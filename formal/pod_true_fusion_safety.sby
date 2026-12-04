@@ -1,0 +1,44 @@
+[tasks]
+bmc
+prove
+cover
+mutant_skip_wb_drain
+mutant_dcls_bypass
+mutant_fused_no_snoop
+
+[options]
+bmc: mode bmc
+bmc: depth 14
+prove: mode prove
+prove: depth 8
+cover: mode cover
+cover: depth 16
+mutant_skip_wb_drain: mode bmc
+mutant_skip_wb_drain: depth 10
+mutant_skip_wb_drain: expect fail
+mutant_dcls_bypass: mode bmc
+mutant_dcls_bypass: depth 14
+mutant_dcls_bypass: expect fail
+mutant_fused_no_snoop: mode bmc
+mutant_fused_no_snoop: depth 12
+mutant_fused_no_snoop: expect fail
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+bmc: read -formal -sv mosaic_core_fusion.sv mosaic_trimode_dcls_ctrl.sv mosaic_tile_l0_pod_coh.sv pod_true_fusion_safety.sv
+prove: read -formal -sv mosaic_core_fusion.sv mosaic_trimode_dcls_ctrl.sv mosaic_tile_l0_pod_coh.sv pod_true_fusion_safety.sv
+cover: read -formal -sv mosaic_core_fusion.sv mosaic_trimode_dcls_ctrl.sv mosaic_tile_l0_pod_coh.sv pod_true_fusion_safety.sv
+mutant_skip_wb_drain: read -formal -sv -DMOSAIC_POD_MUTANT_SKIP_WB_DRAIN mosaic_core_fusion.sv mosaic_trimode_dcls_ctrl.sv mosaic_tile_l0_pod_coh.sv pod_true_fusion_safety.sv
+mutant_dcls_bypass: read -formal -sv -DMOSAIC_DCLS_MUTANT_BYPASS_GATE mosaic_core_fusion.sv mosaic_trimode_dcls_ctrl.sv mosaic_tile_l0_pod_coh.sv pod_true_fusion_safety.sv
+mutant_fused_no_snoop: read -formal -sv -DMOSAIC_POD_L0_MUTANT_SUPPRESS_FUSED_SNOOP mosaic_core_fusion.sv mosaic_trimode_dcls_ctrl.sv mosaic_tile_l0_pod_coh.sv pod_true_fusion_safety.sv
+prep -flatten -top pod_true_fusion_safety
+memory_map
+opt -full
+
+[files]
+rtl/core/mosaic_core_fusion.sv
+rtl/core/mosaic_trimode_dcls_ctrl.sv
+rtl/core/mosaic_tile_l0_pod_coh.sv
+formal/pod_true_fusion_safety.sv

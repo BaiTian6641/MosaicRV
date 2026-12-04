@@ -54,9 +54,11 @@
 //        `MOSAIC_POD_L0_MUTANT_NO_SNOOP` causes an immediate stale-read safety
 //        violation caught by `formal/pod_tile_l0_coherency.sby`.
 //
-// Active negative-control mutant (never defined in normal builds):
+// Active negative-control mutants (never defined in normal builds):
 //   - MOSAIC_POD_L0_MUTANT_NO_SNOOP : omits Split-mode cross-slice SWMR snoop
 //     invalidation (killed by `formal/pod_tile_l0_coherency.sby`).
+//   - MOSAIC_POD_L0_MUTANT_SUPPRESS_FUSED_SNOOP : silently suppresses external
+//     cross-pod snoops in Fused mode (killed by `formal/pod_true_fusion_safety.sby`).
 // ============================================================================
 
 `default_nettype none
@@ -65,8 +67,9 @@ module mosaic_tile_l0_pod_coh #(
     parameter int unsigned BANK_LINES    = 64,   // 64 x 64B = 4 KiB/bank (8 KiB fused)
     parameter int unsigned LINE_WORDS    = 8,    // 8 x 64b = 512b (64B line)
     parameter int unsigned PA_W          = 64,   // Physical address width (>= 8 + $clog2(BANK_LINES))
-    parameter bit          SYNC_DATA_RD  = 1'b1, // 1 = 1-cycle sync 1R1W SRAM read; 0 = comb read
-    parameter bit          XOR_BANK_HASH = 1'b0  // Wave 18B XOR-3: 1 = pa[6]^pa[12] Fused bank hash
+    parameter bit          SYNC_DATA_RD  = 1'b1, // 1 = 1-cycle sync 1RW SRAM read; 0 = comb read
+    parameter bit          XOR_BANK_HASH = 1'b0, // Wave 18B XOR-3: 1 = pa[6]^pa[12] Fused bank hash
+    parameter bit          SYNC_TAG_RD   = 1'b0  // Wave 21 P0-POD-0: 1 = true sync 1RW $mem_v2 tag+data SRAMs
 ) (
     input  logic                        clk_i,
     input  logic                        rst_i,
@@ -183,12 +186,14 @@ module mosaic_tile_l0_pod_coh #(
     localparam int unsigned TAG_W   = PA_W - TAG_LO;
 
     // -------------------------------------------------------------------------
-    // Reset-free 1D `$mem_v2` SRAM storage (strictly 1R1W per bank)
+    // Reset-free 1D `$mem_v2` SRAM storage (strictly single-port 1RW per bank)
     // -------------------------------------------------------------------------
     logic [TAG_W-1:0]  b0_tag_mem_q  [0:BANK_LINES-1];
     logic [TAG_W-1:0]  b1_tag_mem_q  [0:BANK_LINES-1];
     logic [LINE_W-1:0] b0_data_mem_q [0:BANK_LINES-1];
     logic [LINE_W-1:0] b1_data_mem_q [0:BANK_LINES-1];
+    logic [TAG_W-1:0]  b0_rtag_q;
+    logic [TAG_W-1:0]  b1_rtag_q;
     logic [LINE_W-1:0] b0_rline_q;
     logic [LINE_W-1:0] b1_rline_q;
 
@@ -200,12 +205,18 @@ module mosaic_tile_l0_pod_coh #(
     logic                  mode_fused_q;
     logic                  fused_rr_q;
 
-    // 1-cycle synchronous read pipeline metadata (used when SYNC_DATA_RD=1)
+    // 1-cycle synchronous read pipeline metadata (used when SYNC_DATA_RD=1 or SYNC_TAG_RD=1)
     logic                  s0_rsp_valid_q;
     logic                  s0_rsp_bank_q;
+    logic [IDX_W-1:0]      s0_rsp_idx_q;
+    logic [TAG_W-1:0]      s0_rsp_tag_q;
+    logic                  s0_rsp_fused_q;
     logic [WORD_W-1:0]     s0_rsp_word_q;
     logic                  s1_rsp_valid_q;
     logic                  s1_rsp_bank_q;
+    logic [IDX_W-1:0]      s1_rsp_idx_q;
+    logic [TAG_W-1:0]      s1_rsp_tag_q;
+    logic                  s1_rsp_fused_q;
     logic [WORD_W-1:0]     s1_rsp_word_q;
 
     // Telemetry counters
@@ -288,6 +299,12 @@ module mosaic_tile_l0_pod_coh #(
     assign s0_to_xbar_snoop_pa_o    = {PA_W{1'b0}};
     assign s1_to_xbar_snoop_valid_o = 1'b0;
     assign s1_to_xbar_snoop_pa_o    = {PA_W{1'b0}};
+`elsif MOSAIC_POD_L0_MUTANT_SUPPRESS_FUSED_SNOOP
+    // NEGATIVE CONTROL: silently suppress cross-pod snoop broadcasts in Fused Mode
+    assign s0_to_xbar_snoop_valid_o = !lockstep_mode_i && !eff_mode_fused_c && s0_wr_valid_i;
+    assign s0_to_xbar_snoop_pa_o    = s0_wr_pa_i;
+    assign s1_to_xbar_snoop_valid_o = !lockstep_mode_i && !eff_mode_fused_c && s1_wr_valid_i;
+    assign s1_to_xbar_snoop_pa_o    = s1_wr_pa_i;
 `else
     // Wave 20B.2 Multi-Pod Coherence + P0-POD-1 + Lockstep:
     // Emit outgoing xbar snoop notifications in BOTH Split and Fused modes so
@@ -345,6 +362,7 @@ module mosaic_tile_l0_pod_coh #(
                 if (!fused_bank_bit(s1_wr_pa_i)) b0_inv_mask_c[s1_wr_idx_c] = 1'b1;
                 else                             b1_inv_mask_c[s1_wr_idx_c] = 1'b1;
             end
+`ifndef MOSAIC_POD_L0_MUTANT_SUPPRESS_FUSED_SNOOP
             if (xbar_s0_snoop_valid_i) begin
                 any_snoop_inv_c = 1'b1;
                 if (xbar_s0_snoop_all_i) begin
@@ -367,6 +385,7 @@ module mosaic_tile_l0_pod_coh #(
                     b1_inv_mask_c[xs1_idx_c] = 1'b1;
                 end
             end
+`endif
         end
     end
 
@@ -504,43 +523,82 @@ module mosaic_tile_l0_pod_coh #(
         end
     end
 
-    // 1R1W Tag Read & Hit Evaluation (same-cycle invalidation & fill-write precedence)
-    wire [TAG_W-1:0] b0_tag_rd_c = b0_tag_mem_q[b0_rd_idx_c];
-    wire [TAG_W-1:0] b1_tag_rd_c = b1_tag_mem_q[b1_rd_idx_c];
+    // -------------------------------------------------------------------------
+    // Single-Port 1RW Tag & Data Read Evaluation (SYNC_TAG_RD=1 pure sync 1RW
+    // `$mem_v2` with zero async tag reads; SYNC_TAG_RD=0 legacy 0-wait tag)
+    // -------------------------------------------------------------------------
+    wire [IDX_W-1:0] b0_sram_addr_c = b0_fill_we_c ? b0_fill_idx_c : b0_rd_idx_c;
+    wire [IDX_W-1:0] b1_sram_addr_c = b1_fill_we_c ? b1_fill_idx_c : b1_rd_idx_c;
 
-    wire b0_rw_hazard_c = b0_fill_we_c && (b0_fill_idx_c == b0_rd_idx_c);
-    wire b1_rw_hazard_c = b1_fill_we_c && (b1_fill_idx_c == b1_rd_idx_c);
+    // Strict 1RW port hazard: a bank servicing a fill write cannot serve a read
+    // in the same cycle (single address port per 1RW SRAM bank).
+    wire b0_rw_hazard_c = b0_fill_we_c;
+    wire b1_rw_hazard_c = b1_fill_we_c;
 
-    wire b0_hit_c = b0_rd_en_c && b0_valid_q[b0_rd_idx_c] &&
-                    !b0_inv_mask_c[b0_rd_idx_c] && !b0_rw_hazard_c &&
-                    (b0_tag_rd_c == b0_rd_tag_c);
-    wire b1_hit_c = b1_rd_en_c && b1_valid_q[b1_rd_idx_c] &&
-                    !b1_inv_mask_c[b1_rd_idx_c] && !b1_rw_hazard_c &&
-                    (b1_tag_rd_c == b1_rd_tag_c);
+    logic b0_hit_c, b1_hit_c;
+    if (SYNC_TAG_RD) begin : g_sync_tag_issue
+        /* verilator lint_off UNUSEDSIGNAL */
+        wire _unused_comb_rd_tag_c = (^b0_rd_tag_c) ^ (^b1_rd_tag_c);
+        /* verilator lint_on UNUSEDSIGNAL */
+        assign b0_hit_c = b0_rd_en_c && b0_valid_q[b0_rd_idx_c] &&
+                          !b0_inv_mask_c[b0_rd_idx_c] && !b0_rw_hazard_c;
+        assign b1_hit_c = b1_rd_en_c && b1_valid_q[b1_rd_idx_c] &&
+                          !b1_inv_mask_c[b1_rd_idx_c] && !b1_rw_hazard_c;
+    end else begin : g_comb_tag_issue
+        wire [TAG_W-1:0] b0_tag_rd_c = b0_tag_mem_q[b0_rd_idx_c];
+        wire [TAG_W-1:0] b1_tag_rd_c = b1_tag_mem_q[b1_rd_idx_c];
+        assign b0_hit_c = b0_rd_en_c && b0_valid_q[b0_rd_idx_c] &&
+                          !b0_inv_mask_c[b0_rd_idx_c] && !b0_rw_hazard_c &&
+                          (b0_tag_rd_c == b0_rd_tag_c);
+        assign b1_hit_c = b1_rd_en_c && b1_valid_q[b1_rd_idx_c] &&
+                          !b1_inv_mask_c[b1_rd_idx_c] && !b1_rw_hazard_c &&
+                          (b1_tag_rd_c == b1_rd_tag_c);
+    end
 
     wire s0_hit_c = s0_grant_c && (s0_tgt_bank_c ? b1_hit_c : b0_hit_c);
     wire s1_hit_c = s1_grant_c && (s1_tgt_bank_c ? b1_hit_c : b0_hit_c);
 
-    assign s0_req_ready_o     = service_en_c && !s0_conflict_c;
-    assign s1_req_ready_o     = service_en_c && !s1_conflict_c;
+    // Stage-1 synchronous tag comparison (used when SYNC_TAG_RD == 1)
+    wire [TAG_W-1:0] s0_rtag_sel_c = s0_rsp_bank_q ? b1_rtag_q : b0_rtag_q;
+    wire [TAG_W-1:0] s1_rtag_sel_c = s1_rsp_bank_q ? b1_rtag_q : b0_rtag_q;
+    wire             s0_rsp_inv_c  = s0_rsp_bank_q ? b1_inv_mask_c[s0_rsp_idx_q]
+                                                   : b0_inv_mask_c[s0_rsp_idx_q];
+    wire             s1_rsp_inv_c  = s1_rsp_bank_q ? b1_inv_mask_c[s1_rsp_idx_q]
+                                                   : b0_inv_mask_c[s1_rsp_idx_q];
+    wire s0_sync_tag_hit_c = s0_rsp_valid_q && !do_flash_inv_c && !s0_rsp_inv_c &&
+                             (s0_rtag_sel_c == s0_rsp_tag_q);
+    wire s1_sync_tag_hit_c = s1_rsp_valid_q && !do_flash_inv_c && !s1_rsp_inv_c &&
+                             (s1_rtag_sel_c == s1_rsp_tag_q);
+
+    wire s0_hit_eff_c = SYNC_TAG_RD ? s0_sync_tag_hit_c : s0_hit_c;
+    wire s1_hit_eff_c = SYNC_TAG_RD ? s1_sync_tag_hit_c : s1_hit_c;
+
+    assign s0_req_ready_o     = service_en_c && !s0_conflict_c &&
+                                (!SYNC_TAG_RD || !(s0_tgt_bank_c ? b1_fill_we_c : b0_fill_we_c));
+    assign s1_req_ready_o     = service_en_c && !s1_conflict_c &&
+                                (!SYNC_TAG_RD || !(s1_tgt_bank_c ? b1_fill_we_c : b0_fill_we_c));
     assign s0_bank_conflict_o = s0_conflict_c;
     assign s1_bank_conflict_o = s1_conflict_c;
-    assign s0_req_hit_o       = s0_hit_c;
-    assign s1_req_hit_o       = s1_hit_c;
-    assign dual_bank_hit_o    = mode_fused_q && s0_hit_c && s1_hit_c &&
-                                (s0_tgt_bank_c != s1_tgt_bank_c);
+    assign s0_req_hit_o       = s0_hit_eff_c;
+    assign s1_req_hit_o       = s1_hit_eff_c;
+    assign dual_bank_hit_o    = SYNC_TAG_RD
+                              ? (s0_rsp_fused_q && s1_rsp_fused_q &&
+                                 s0_sync_tag_hit_c && s1_sync_tag_hit_c &&
+                                 (s0_rsp_bank_q != s1_rsp_bank_q))
+                              : (mode_fused_q && s0_hit_c && s1_hit_c &&
+                                 (s0_tgt_bank_c != s1_tgt_bank_c));
 
     // -------------------------------------------------------------------------
-    // Data Word Extraction (SYNC_DATA_RD=1 registered 1R1W SRAM or 0 comb)
+    // Data Word Extraction (SYNC_DATA_RD=1/SYNC_TAG_RD=1 registered 1RW SRAM)
     // -------------------------------------------------------------------------
     logic [LINE_W-1:0] s0_sel_line_c, s1_sel_line_c;
     logic [WORD_W-1:0] s0_sel_word_c, s1_sel_word_c;
 
-    if (SYNC_DATA_RD) begin : g_sync_rd
+    if (SYNC_DATA_RD || SYNC_TAG_RD) begin : g_sync_rd
         // P0-POD-2: Mask registered synchronous response during flash invalidation
         // so invalidated responses never escape on a transition/flash-inv cycle.
-        assign s0_rsp_valid_o = s0_rsp_valid_q && !do_flash_inv_c;
-        assign s1_rsp_valid_o = s1_rsp_valid_q && !do_flash_inv_c;
+        assign s0_rsp_valid_o = SYNC_TAG_RD ? s0_sync_tag_hit_c : (s0_rsp_valid_q && !do_flash_inv_c);
+        assign s1_rsp_valid_o = SYNC_TAG_RD ? s1_sync_tag_hit_c : (s1_rsp_valid_q && !do_flash_inv_c);
         assign s0_sel_line_c  = s0_rsp_bank_q ? b1_rline_q : b0_rline_q;
         assign s1_sel_line_c  = s1_rsp_bank_q ? b1_rline_q : b0_rline_q;
         assign s0_sel_word_c  = s0_rsp_word_q;
@@ -591,19 +649,24 @@ module mosaic_tile_l0_pod_coh #(
     end
 
     // -------------------------------------------------------------------------
-    // Unreset Clock-Only 1R1W `$mem_v2` SRAM Block (`[RegisterHasNoReset]` clean)
+    // Unreset Clock-Only Single-Port 1RW `$mem_v2` SRAM Block
+    // (`[RegisterHasNoReset]` clean; zero combinational tag CAM when SYNC_TAG_RD=1)
     // -------------------------------------------------------------------------
     always_ff @(posedge clk_i) begin : pod_l0_sram_ff
         if (b0_fill_we_c) begin
-            b0_tag_mem_q[b0_fill_idx_c]  <= b0_fill_tag_c;
-            b0_data_mem_q[b0_fill_idx_c] <= b0_fill_data_c;
+            b0_tag_mem_q[b0_sram_addr_c]  <= b0_fill_tag_c;
+            b0_data_mem_q[b0_sram_addr_c] <= b0_fill_data_c;
+        end else if (b0_rd_en_c) begin
+            b0_rtag_q  <= b0_tag_mem_q[b0_sram_addr_c];
+            b0_rline_q <= b0_data_mem_q[b0_sram_addr_c];
         end
         if (b1_fill_we_c) begin
-            b1_tag_mem_q[b1_fill_idx_c]  <= b1_fill_tag_c;
-            b1_data_mem_q[b1_fill_idx_c] <= b1_fill_data_c;
+            b1_tag_mem_q[b1_sram_addr_c]  <= b1_fill_tag_c;
+            b1_data_mem_q[b1_sram_addr_c] <= b1_fill_data_c;
+        end else if (b1_rd_en_c) begin
+            b1_rtag_q  <= b1_tag_mem_q[b1_sram_addr_c];
+            b1_rline_q <= b1_data_mem_q[b1_sram_addr_c];
         end
-        b0_rline_q <= b0_data_mem_q[b0_rd_idx_c];
-        b1_rline_q <= b1_data_mem_q[b1_rd_idx_c];
     end
 
     // -------------------------------------------------------------------------
@@ -620,9 +683,15 @@ module mosaic_tile_l0_pod_coh #(
             fused_rr_q          <= 1'b0;
             s0_rsp_valid_q      <= 1'b0;
             s0_rsp_bank_q       <= 1'b0;
+            s0_rsp_idx_q        <= {IDX_W{1'b0}};
+            s0_rsp_tag_q        <= {TAG_W{1'b0}};
+            s0_rsp_fused_q      <= 1'b0;
             s0_rsp_word_q       <= {WORD_W{1'b0}};
             s1_rsp_valid_q      <= 1'b0;
             s1_rsp_bank_q       <= 1'b0;
+            s1_rsp_idx_q        <= {IDX_W{1'b0}};
+            s1_rsp_tag_q        <= {TAG_W{1'b0}};
+            s1_rsp_fused_q      <= 1'b0;
             s1_rsp_word_q       <= {WORD_W{1'b0}};
             s0_hit_cnt_q        <= 32'd0;
             s1_hit_cnt_q        <= 32'd0;
@@ -634,9 +703,15 @@ module mosaic_tile_l0_pod_coh #(
             // 1-cycle synchronous lookup response metadata
             s0_rsp_valid_q <= s0_hit_c;
             s0_rsp_bank_q  <= s0_tgt_bank_c;
+            s0_rsp_idx_q   <= s0_req_idx_c;
+            s0_rsp_tag_q   <= s0_req_tag_c;
+            s0_rsp_fused_q <= eff_mode_fused_c;
             s0_rsp_word_q  <= s0_req_word_c;
             s1_rsp_valid_q <= s1_hit_c;
             s1_rsp_bank_q  <= s1_tgt_bank_c;
+            s1_rsp_idx_q   <= s1_req_idx_c;
+            s1_rsp_tag_q   <= s1_req_tag_c;
+            s1_rsp_fused_q <= eff_mode_fused_c;
             s1_rsp_word_q  <= s1_req_word_c;
 
             if (fused_bank_coll_c) begin
@@ -644,8 +719,8 @@ module mosaic_tile_l0_pod_coh #(
                 bank_conflict_cnt_q <= bank_conflict_cnt_q + 32'd1;
             end
 
-            if (s0_hit_c)        s0_hit_cnt_q        <= s0_hit_cnt_q + 32'd1;
-            if (s1_hit_c)        s1_hit_cnt_q        <= s1_hit_cnt_q + 32'd1;
+            if (s0_hit_eff_c)    s0_hit_cnt_q        <= s0_hit_cnt_q + 32'd1;
+            if (s1_hit_eff_c)    s1_hit_cnt_q        <= s1_hit_cnt_q + 32'd1;
             if (dual_bank_hit_o) dual_bank_hit_cnt_q <= dual_bank_hit_cnt_q + 32'd1;
 
             if (do_flash_inv_c) begin

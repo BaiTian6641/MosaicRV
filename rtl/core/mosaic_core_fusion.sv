@@ -61,6 +61,10 @@ module mosaic_core_fusion #(
     // Wave 15B-1: Optional Tile-L0 1-cycle Flash-Invalidate barrier completion
     // handshake (default 1'b1 preserves 100% standalone & legacy compatibility).
     input  logic        l0_barrier_done_i = 1'b1,
+    // Wave 21 P0-POD-0: Optional WB-L1D dirty writeback drain completion &
+    // DCLS lockstep safety-first interlock (defaults preserve 100% legacy compat).
+    input  logic        wb_drain_done_i   = 1'b1,
+    input  logic        lockstep_active_i = 1'b0,
 
     // Outputs
     output logic [2:0]  fusion_state_o,
@@ -112,6 +116,15 @@ module mosaic_core_fusion #(
     assign retired_ops_o           = retired_q;
 
     wire asid_compat = (h0_asid_i == h1_asid_i);
+`ifdef MOSAIC_POD_MUTANT_SKIP_WB_DRAIN
+    // NEGATIVE CONTROL: skip WB-L1D dirty writeback drain completion check!
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire _mut_unused_wb_drain_c = wb_drain_done_i;
+    /* verilator lint_on UNUSEDSIGNAL */
+    wire eff_wb_drain_done_c = 1'b1;
+`else
+    wire eff_wb_drain_done_c = wb_drain_done_i;
+`endif
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -141,7 +154,7 @@ module mosaic_core_fusion #(
                         oblig_q       <= pending_obligations_i;
                         state_q       <= FS_FUSED_RUN;
 `else
-                        if (!sw_coop_ack_i || !asid_compat || !POW2_W_OK) begin
+                        if (!sw_coop_ack_i || !asid_compat || !POW2_W_OK || lockstep_active_i) begin
                             reject_q <= 1'b1;
                         end else begin
                             h0_pc_saved_q   <= h0_pc_i;
@@ -168,7 +181,8 @@ module mosaic_core_fusion #(
 `else
                     if (oblig_q != 8'd0) begin
                         oblig_q <= oblig_q - 8'd1;
-                    end else if (!h0_inflight_busy_i && !h1_inflight_busy_i && l0_barrier_done_i) begin
+                    end else if (!h0_inflight_busy_i && !h1_inflight_busy_i &&
+                                 l0_barrier_done_i && eff_wb_drain_done_c) begin
                         if (phase_cnt_q >= 8'(RECONFIG_CYCLES)) begin
                             phase_cnt_q <= 8'd0;
                             state_q     <= FS_FUSED_RUN;
@@ -205,7 +219,8 @@ module mosaic_core_fusion #(
 `else
                     if (oblig_q != 8'd0) begin
                         oblig_q <= oblig_q - 8'd1;
-                    end else if (!h0_inflight_busy_i && !h1_inflight_busy_i && l0_barrier_done_i) begin
+                    end else if (!h0_inflight_busy_i && !h1_inflight_busy_i &&
+                                 l0_barrier_done_i && eff_wb_drain_done_c) begin
                         state_q <= FS_RESTORE;
                     end
 `endif

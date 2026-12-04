@@ -82,12 +82,43 @@ localparam int unsigned DROB_CNT_W       = $clog2(DROB_TOTAL_CAP + 1);
 localparam int unsigned DROB_Q_N         = (FUS_RET_N <= 2) ? 16 : ((FUS_RET_N <= 4) ? 64 : 128);
 localparam int unsigned DROB_Q_PTR_W     = $clog2(DROB_Q_N);
 localparam int unsigned DROB_Q_CNT_W     = $clog2(DROB_Q_N + 1);
+`ifdef MOSAIC_VEC_ENABLE
+localparam bit          FUS_VEC_ENABLE_DEF = (`MOSAIC_VEC_ENABLE != 0);
+`else
+localparam bit          FUS_VEC_ENABLE_DEF = 1'b1;
+`endif
 
 module mosaic_fused_dualcore #(
     parameter logic [63:0] CORE0_RESET_PC       = mosaic_cfg_pkg::MOSAIC_RESET_VECTOR,
     parameter logic [63:0] CORE1_RESET_PC       = mosaic_cfg_pkg::MOSAIC_RESET_VECTOR,
     parameter int unsigned BASE_WIDTH           = FUS_RET_N,
-    parameter bit          ENABLE_TRIMODE_DCLS  = 1'b0
+    parameter bit          ENABLE_TRIMODE_DCLS  = 1'b0,
+    // Wave 21 P0-POD-0: True Dual-W2 W4 Pod Hardware Execution + Full DCLS
+    //   TRUE_POD_EN      : 1 = run real compiled RVA23 ELFs on u_c0/u_c1 in all 3 modes
+    //                      (prunes legacy synthetic RV64IM engine cleanly);
+    //                      0 = preserve 100% bit-exact legacy compatibility.
+    //   SPLIT_W2_PACE_EN : 1 = enforce symmetric 2W+2W <= 4W admission pacing in SPLIT mode.
+    //   L0_XOR_BANK_HASH : 1 = enable pa[6]^pa[12] Fused bank hash in u_tile_l0_coh.
+    //   L0_SYNC_TAG_RD   : 1 = pure synchronous 1RW $mem_v2 tag+data SRAMs in u_tile_l0_coh.
+    //   DCLS_TIME_SKEW   : Temporal diversity skew (cycles) in u_trimode_dcls.
+    parameter bit          TRUE_POD_EN          = 1'b0,
+    parameter bit          SPLIT_W2_PACE_EN     = 1'b0,
+    parameter bit          L0_XOR_BANK_HASH     = 1'b0,
+    parameter bit          L0_SYNC_TAG_RD       = 1'b0,
+    parameter int unsigned DCLS_TIME_SKEW       = 2,
+    // Canonical mosaic_core SKU forwarding parameters (defaults match mosaic_core exactly)
+    parameter bit          VEC_ENABLE           = FUS_VEC_ENABLE_DEF,
+    parameter int unsigned BR_CKPTS             = 16,
+    parameter bit          VEC_COMPACT_PIPE128  = 1'b0,
+    parameter bit          GENERATE_UNCONV      = 1'b1,
+    parameter bit          PMM_PMLEN16_EN       = 1'b0,
+    parameter bit          ENABLE_PG16K         = 1'b1,
+    parameter int unsigned CORE_FE_LBUF_LINES   = 0,
+    parameter int unsigned CORE_LB_DEPTH        = 0,
+    parameter int unsigned CORE_BPU_UPD_N       = 0,
+    parameter int unsigned CORE_FE_PF_N         = 0,
+    parameter bit          L1_REG_DOUT_EN       = 1'b0,
+    parameter bit          ICG_EN               = 1'b1
 ) (
     input  logic                          clk,
     input  logic                          rst,
@@ -317,8 +348,26 @@ module mosaic_fused_dualcore #(
     input  logic                          lockstep_hard_lock_i = 1'b0,
     input  logic                          safety_rst_n_i       = 1'b1,
     // Wave 20B.2 RDC / DFT scan-reset bypass hooks (default 0/1 = legacy sync `rst` compat)
-    input  logic                          dft_rst_bypass_i     = 1'b0,
-    input  logic                          dft_rst_ni           = 1'b1
+    input  logic                          dft_rst_bypass_i       = 1'b0,
+    input  logic                          dft_rst_ni             = 1'b1,
+    // Wave 21 P0-POD-0: Full Tri-Mode DCLS, True Pod Pacing, Fault Injection & Telemetry
+    // (default-valued inputs ONLY to maintain 0 PINMISSING on all legacy callers)
+    input  logic                          dcls_selftest_en_i     = 1'b0,
+    input  logic                          dcls_inj_err_i         = 1'b0,
+    input  logic [2:0]                    dcls_inj_field_sel_i   = 3'd0,
+    input  logic                          dcls_inj_fsm_seu_i     = 1'b0,
+    input  logic                          dcls_ecc_dbe_i         = 1'b0,
+    input  logic                          dcls_sync_state_done_i = 1'b1,
+    input  logic                          dcls_obs_en_i          = 1'b0,
+    input  logic [15:0]                   pod_irq_vec_i          = 16'd0,
+    input  logic [63:0]                   pod_mtime_i            = 64'd0,
+    input  logic                          split_w2_pace_en_i     = SPLIT_W2_PACE_EN,
+    input  logic [1:0]                    split_w2_pace_mode_i   = 2'd0,
+    input  logic                          peer_l1_snoop_en_i     = 1'b1,
+    input  logic                          s1_inj_ret_val_flip_i  = 1'b0,
+    input  logic                          s1_inj_ret_pc_flip_i   = 1'b0,
+    input  logic                          s1_inj_st_data_flip_i  = 1'b0,
+    input  logic                          s1_inj_st_addr_flip_i  = 1'b0
 );
 
   localparam int unsigned FUS_HART0_PARAM = int'(FUS_HART_W'(0));
@@ -327,18 +376,33 @@ module mosaic_fused_dualcore #(
   localparam int unsigned POD_MAX_W       = 2 * POD_W;
   localparam int unsigned POD_FQ_N        = 8;
   localparam int unsigned POD_SQ_N        = 8;
+  localparam int unsigned EFF_DCLS_SKEW   = (DCLS_TIME_SKEW >= 1) ? DCLS_TIME_SKEW : 1;
+  localparam int unsigned DCLS_SKEW_W     = (EFF_DCLS_SKEW <= 1) ? 1 : $clog2(EFF_DCLS_SKEW + 1);
+
+  // Hamming(7,4) safe FSM codewords matching mosaic_trimode_dcls_ctrl.sv
+  localparam logic [6:0] DCLS_FS_INDEPENDENT   = 7'b0000_000;
+  localparam logic [6:0] DCLS_FS_STOP_ADMIT    = 7'b0001_011;
+  localparam logic [6:0] DCLS_FS_SPLIT_DRAIN   = 7'b0100_110;
+  localparam logic [6:0] DCLS_FS_LOCKSTEP_SYNC = 7'b0110_011;
+  localparam logic [6:0] DCLS_FS_LOCKSTEP_RUN  = 7'b0111_000;
+  localparam logic [6:0] DCLS_FS_LOCKSTEP_EXIT = 7'b1000_111;
+  localparam logic [6:0] DCLS_FS_SAFE_FAULT    = 7'b1111_111;
+
+  // Legacy RV64IM synthetic pod engine is active ONLY when TRUE_POD_EN == 0 && pod_exec_en_i == 1
+  wire use_legacy_pod_c = (!TRUE_POD_EN) && pod_exec_en_i;
 
   assign o_geom_hart_w_o = 32'(FUS_HART_W);
   assign o_geom_ret_n_o  = 32'(BASE_WIDTH);
 
   // Wave 20B.2 RDC / DFT Reset Hygiene:
   // `u_fusion` (`mosaic_core_fusion`) and `u_drob` (`mosaic_distributed_rob`)
-  // currently retain async `negedge rst_n` sensitivity and require 0-cycle
-  // post-reset release (`tb_fusion_live` Phases 1a & 3). In DFT/ATPG scan mode
+  // retain async `negedge rst_n` sensitivity and require 0-cycle post-reset
+  // release (`tb_fusion_live` Phases 1a & 3). In DFT/ATPG scan mode
   // (`dft_rst_bypass_i == 1`), `dft_rst_ni` cleanly bypasses the `!rst`
   // inverter so async clear pins remain 100% scan-controllable.
   /* verilator lint_off SYNCASYNCNET */
-  wire rst_n_c = dft_rst_bypass_i ? dft_rst_ni : !rst;
+  wire rst_n_c   = dft_rst_bypass_i ? dft_rst_ni : !rst;
+  wire pod_rst_c = rst || !safety_rst_n_i;
   /* verilator lint_on SYNCASYNCNET */
 
   // Packed struct adapters for Core 0 and Core 1 memory interfaces
@@ -349,7 +413,7 @@ module mosaic_fused_dualcore #(
   mosaic_uop_pkg::mem_rsp_t c0_imem_rsp_s, c0_dmem_rsp_s;
   mosaic_uop_pkg::mem_rsp_t c1_imem_rsp_s, c1_dmem_rsp_s;
 
-  // Legacy u_c0 / u_c1 IMEM & telemetry wires (muxed with Wave 15B-1 Pod engine)
+  // u_c0 / u_c1 IMEM & telemetry wires
   logic                     c0_core_imem_req_valid, c1_core_imem_req_valid;
   logic [FUS_REQ_ID_W-1:0]  c0_core_imem_req_id,    c1_core_imem_req_id;
   logic [FUS_EPOCH_W-1:0]   c0_core_imem_req_epoch, c1_core_imem_req_epoch;
@@ -358,7 +422,7 @@ module mosaic_fused_dualcore #(
   logic [31:0]              c0_core_l0_hit_cnt,     c1_core_l0_hit_cnt;
   logic [31:0]              c0_core_l0_inv_cnt,     c1_core_l0_inv_cnt;
 
-  // Wave 15B-1 Pairwise Pod engine IMEM / DMEM / Tile-L0 / Status wires
+  // Legacy Wave 15B-1 Pairwise Pod engine IMEM / DMEM / Tile-L0 / Status wires
   logic                     pod_c0_imem_req_valid, pod_c1_imem_req_valid;
   logic [63:0]              pod_c0_imem_req_addr,  pod_c1_imem_req_addr;
   logic [2:0]               pod_c0_imem_req_size,  pod_c1_imem_req_size;
@@ -377,9 +441,12 @@ module mosaic_fused_dualcore #(
   logic                     pod_l0_s0_to_xbar_valid_w, pod_l0_s1_to_xbar_valid_w;
   logic [63:0]              pod_l0_s0_to_xbar_pa_w,    pod_l0_s1_to_xbar_pa_w;
   logic [31:0]              pod_l0_s0_hit_cnt_w,       pod_l0_s1_hit_cnt_w;
+  /* verilator lint_off UNUSEDSIGNAL */
   logic [31:0]              pod_l0_dual_bank_hit_cnt_w;
   logic [31:0]              pod_l0_snoop_inv_cnt_w;
   logic [31:0]              pod_l0_flash_inv_cnt_w;
+  logic [31:0]              pod_l0_bank_conflict_cnt_w;
+  /* verilator lint_on UNUSEDSIGNAL */
 
   logic [63:0]              pod_s0_pc_q, pod_s1_pc_q;
   logic                     pod_s0_busy_c, pod_s1_busy_c;
@@ -389,7 +456,15 @@ module mosaic_fused_dualcore #(
   logic [31:0]              pod_s0_retire_cnt_q, pod_s1_retire_cnt_q;
   logic                     pod_s0_halted_q,     pod_s1_halted_q;
 
-  // Pod retired event wires feeding u_drob when pod_exec_en_i == 1
+  // Legacy hierarchical observability wires (kept at module scope for tb_pod_fusion_w2_w4_top)
+  logic [63:0]              pod_s0_dbg_reg_w, pod_s1_dbg_reg_w;
+  logic [31:0]              pod_co_steered_cnt_q;
+  logic [31:0]              pod_local_bypass_cnt_q;
+  logic [31:0]              pod_remote_stall_cnt_q;
+  logic [31:0]              pod_lsq_fwd_cnt_q;
+  logic [31:0]              pod_lsq_stall_cnt_q;
+
+  // Pod retired event wires feeding u_drob when use_legacy_pod_c == 1
   logic [POD_MAX_W-1:0]     pod_ev_valid_c;
   logic [1:0]               pod_ev_seg_c   [0:POD_MAX_W-1];
   logic [63:0]              pod_ev_pc_c    [0:POD_MAX_W-1];
@@ -398,6 +473,7 @@ module mosaic_fused_dualcore #(
   logic                     pod_ev_fault_c [0:POD_MAX_W-1];
   logic [5:0]               pod_ev_cause_c [0:POD_MAX_W-1];
 
+  // Core DMEM, Xbar, and True-Pod Tile-L0 Accelerator (l0a) wires
   logic        c0_core_dmem_req_valid, c1_core_dmem_req_valid;
   logic        c0_core_dmem_req_ready, c1_core_dmem_req_ready;
   logic        c0_core_dmem_rsp_valid, c1_core_dmem_rsp_valid;
@@ -411,29 +487,267 @@ module mosaic_fused_dualcore #(
   logic [3:0]  xbar_c0_snoop_bytes,    xbar_c1_snoop_bytes;
   logic        xbar_c0_snoop_all,      xbar_c1_snoop_all;
 
-  assign c0_imem_req_valid_o = pod_exec_en_i ? pod_c0_imem_req_valid : c0_core_imem_req_valid;
-  assign c0_imem_req_addr_o  = pod_exec_en_i ? pod_c0_imem_req_addr  : c0_imem_req_s.addr;
-  assign c0_imem_req_size_o  = pod_exec_en_i ? pod_c0_imem_req_size  : c0_imem_req_s.size;
-  assign c0_imem_req_id_o    = pod_exec_en_i ? {FUS_REQ_ID_W{1'b0}}  : c0_core_imem_req_id;
-  assign c0_imem_req_epoch_o = pod_exec_en_i ? {FUS_EPOCH_W{1'b0}}   : c0_core_imem_req_epoch;
-  assign c0_imem_rsp_ready_o = pod_exec_en_i ? pod_c0_imem_rsp_ready : c0_core_imem_rsp_ready;
+  // Unified downstream DMEM request/response channel (shared by direct RAM & u_coh_xbar)
+  logic                     dn0_req_valid_c, dn1_req_valid_c;
+  mosaic_uop_pkg::mem_req_t dn0_req_s_c,     dn1_req_s_c;
+  logic                     dn0_rsp_ready_c, dn1_rsp_ready_c;
+  wire                      dn0_req_ready_c = coh_xbar_en_i ? xbar_c0_dmem_req_ready : c0_dmem_req_ready_i;
+  wire                      dn0_rsp_valid_c = coh_xbar_en_i ? xbar_c0_dmem_rsp_valid : c0_dmem_rsp_valid_i;
+  wire [63:0]               dn0_rsp_rdata_c = coh_xbar_en_i ? xbar_c0_dmem_rsp_rdata : c0_dmem_rsp_rdata_i;
+  wire                      dn0_rsp_fault_c = coh_xbar_en_i ? xbar_c0_dmem_rsp_fault : c0_dmem_rsp_fault_i;
+  wire                      dn1_req_ready_c = coh_xbar_en_i ? xbar_c1_dmem_req_ready : c1_dmem_req_ready_i;
+  wire                      dn1_rsp_valid_c = coh_xbar_en_i ? xbar_c1_dmem_rsp_valid : c1_dmem_rsp_valid_i;
+  wire [63:0]               dn1_rsp_rdata_c = coh_xbar_en_i ? xbar_c1_dmem_rsp_rdata : c1_dmem_rsp_rdata_i;
+  wire                      dn1_rsp_fault_c = coh_xbar_en_i ? xbar_c1_dmem_rsp_fault : c1_dmem_rsp_fault_i;
 
-  assign c1_imem_req_valid_o = pod_exec_en_i ? pod_c1_imem_req_valid : c1_core_imem_req_valid;
-  assign c1_imem_req_addr_o  = pod_exec_en_i ? pod_c1_imem_req_addr  : c1_imem_req_s.addr;
-  assign c1_imem_req_size_o  = pod_exec_en_i ? pod_c1_imem_req_size  : c1_imem_req_s.size;
-  assign c1_imem_req_id_o    = pod_exec_en_i ? {FUS_REQ_ID_W{1'b0}}  : c1_core_imem_req_id;
-  assign c1_imem_req_epoch_o = pod_exec_en_i ? {FUS_EPOCH_W{1'b0}}   : c1_core_imem_req_epoch;
-  assign c1_imem_rsp_ready_o = pod_exec_en_i ? pod_c1_imem_rsp_ready : c1_core_imem_rsp_ready;
+  // True-Pod Tile-L0 Data Accelerator (l0a) interface wires
+  logic                     l0a0_dn_req_valid_c, l0a1_dn_req_valid_c;
+  logic                     l0a0_core_req_ready_c, l0a1_core_req_ready_c;
+  logic                     l0a0_core_rsp_valid_c, l0a1_core_rsp_valid_c;
+  logic [63:0]              l0a0_core_rsp_rdata_c, l0a1_core_rsp_rdata_c;
+  logic                     l0a0_core_rsp_fault_c, l0a1_core_rsp_fault_c;
+  logic                     l0a0_dn_rsp_ready_c,   l0a1_dn_rsp_ready_c;
+  logic                     l0a0_l0_req_valid_c,   l0a1_l0_req_valid_c;
+  logic [63:0]              l0a0_l0_req_pa_c,      l0a1_l0_req_pa_c;
+  logic                     l0a0_l0_fill_valid_c,  l0a1_l0_fill_valid_c;
+  logic [63:0]              l0a0_l0_fill_pa_c,     l0a1_l0_fill_pa_c;
+  logic [511:0]             l0a0_l0_fill_data_c,   l0a1_l0_fill_data_c;
+  logic                     l0a_busy_c;
 
-  assign c0_dmem_req_valid_o    = coh_xbar_en_i ? 1'b0 : (pod_exec_en_i ? pod_c0_dmem_req_valid : c0_core_dmem_req_valid);
-  assign c0_dmem_rsp_ready_o    = coh_xbar_en_i ? 1'b0 : (pod_exec_en_i ? pod_c0_dmem_rsp_ready : c0_core_dmem_rsp_ready);
-  assign c0_core_dmem_req_ready = pod_exec_en_i ? 1'b0 : (coh_xbar_en_i ? xbar_c0_dmem_req_ready : c0_dmem_req_ready_i);
-  assign c0_core_dmem_rsp_valid = pod_exec_en_i ? 1'b0 : (coh_xbar_en_i ? xbar_c0_dmem_rsp_valid : c0_dmem_rsp_valid_i);
+  // Full Tri-Mode DCLS wires
+  logic [6:0]               dcls_fsm_state_code_w;
+  logic [2:0]               dcls_legacy_fusion_state_w;
+  logic [1:0]               dcls_active_mode_w;
+  logic                     dcls_s0_admit_hold_w;
+  logic                     dcls_s1_admit_hold_w;
+  logic                     dcls_s0_uarch_rst_w;
+  logic                     dcls_s1_uarch_rst_w;
+  logic                     dcls_irq_mask_w;
+  logic                     dcls_l0_flash_inv_w;
+  logic                     dcls_l0_snoop_en_w;
+  logic                     dcls_l0_lockstep_mode_w;
+  logic                     dcls_bus_clamp_w;
+  logic                     dcls_safe_fault_w;
+  logic                     dcls_lockstep_locked_w;
+  logic                     dcls_protocol_reject_w;
+  logic [1:0]               dcls_err_dr_w;
+  logic [7:0]               dcls_fault_cause_mask_w;
+  logic [31:0]              dcls_lockstep_cyc_w;
+  logic [31:0]              dcls_fault_cnt_w;
+  logic                     dcls_ext_store_valid_w;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [FUS_XLEN-1:0]      dcls_ext_store_addr_w;
+  logic [FUS_XLEN-1:0]      dcls_ext_store_data_w;
+  logic [7:0]               dcls_ext_store_strb_w;
+  /* verilator lint_on UNUSEDSIGNAL */
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [15:0]              dcls_s0_irq_vec_w, dcls_s1_irq_vec_w;
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic [63:0]              dcls_s0_mtime_w,   dcls_s1_mtime_w;
 
-  assign c1_dmem_req_valid_o    = coh_xbar_en_i ? 1'b0 : (pod_exec_en_i ? pod_c1_dmem_req_valid : c1_core_dmem_req_valid);
-  assign c1_dmem_rsp_ready_o    = coh_xbar_en_i ? 1'b0 : (pod_exec_en_i ? pod_c1_dmem_rsp_ready : c1_core_dmem_rsp_ready);
-  assign c1_core_dmem_req_ready = pod_exec_en_i ? 1'b0 : (coh_xbar_en_i ? xbar_c1_dmem_req_ready : c1_dmem_req_ready_i);
-  assign c1_core_dmem_rsp_valid = pod_exec_en_i ? 1'b0 : (coh_xbar_en_i ? xbar_c1_dmem_rsp_valid : c1_dmem_rsp_valid_i);
+  wire dcls_in_sync_c         = ENABLE_TRIMODE_DCLS && (dcls_fsm_state_code_w == DCLS_FS_LOCKSTEP_SYNC);
+  wire dcls_lockstep_active_c = ENABLE_TRIMODE_DCLS &&
+                                ((dcls_fsm_state_code_w == DCLS_FS_LOCKSTEP_RUN) ||
+                                 (dcls_fsm_state_code_w == DCLS_FS_LOCKSTEP_EXIT));
+  wire dcls_in_lockstep_c     = dcls_in_sync_c || dcls_lockstep_active_c;
+  wire dcls_latched_fault_c   = ENABLE_TRIMODE_DCLS && (dcls_fsm_state_code_w == DCLS_FS_SAFE_FAULT);
+
+  // DCLS Pre-Publication External Store Gate FSM (`escaped_stores == 0`)
+  typedef enum logic [2:0] {
+    DST_IDLE     = 3'd0,
+    DST_WAIT_CHK = 3'd1,
+    DST_EXT_REQ  = 3'd2,
+    DST_EXT_RSP  = 3'd3,
+    DST_CLAMPED  = 3'd4
+  } dcls_st_e;
+
+  dcls_st_e                 dcls_st_q;
+  logic [DCLS_SKEW_W-1:0]   dcls_st_cnt_q;
+  mosaic_uop_pkg::mem_req_t dcls_st_req_q;
+  logic [4:0]               dcls_rd_out_q;
+  logic [31:0]              dcls_escaped_stores_q;
+
+  // DCLS Temporal Stagger Delay Lines for u_c1 (IMEM, DMEM, External Snoop)
+  localparam int unsigned DCLS_IM_PKT_W = 1 + 1 + FUS_XLEN + 1 + FUS_REQ_ID_W + FUS_EPOCH_W + 3;
+  localparam int unsigned DCLS_DM_PKT_W = 1 + 1 + FUS_XLEN + 1;
+  localparam int unsigned DCLS_EW_PKT_W = 1 + 64 + 4 + 1;
+
+  logic [DCLS_IM_PKT_W-1:0] dcls_imem_pipe_q  [0:EFF_DCLS_SKEW-1];
+  logic [DCLS_DM_PKT_W-1:0] dcls_dmem_pipe_q  [0:EFF_DCLS_SKEW-1];
+  logic [DCLS_EW_PKT_W-1:0] dcls_extwr_pipe_q [0:EFF_DCLS_SKEW-1];
+
+  logic                     c0_imem_req_ready_to_core_c;
+  logic                     c0_imem_rsp_valid_to_core_c;
+  logic                     c1_imem_req_ready_to_core_c;
+  logic                     c1_imem_rsp_valid_to_core_c;
+  logic [FUS_XLEN-1:0]      c1_imem_rsp_rdata_to_core_c;
+  logic                     c1_imem_rsp_fault_to_core_c;
+  logic [FUS_REQ_ID_W-1:0]  c1_imem_rsp_id_to_core_c;
+  logic [FUS_EPOCH_W-1:0]   c1_imem_rsp_epoch_to_core_c;
+  logic [2:0]               c1_imem_rsp_len_to_core_c;
+
+  logic                     dcls_s1_dm_req_ready_c;
+  logic                     dcls_s1_dm_rsp_valid_c;
+  logic [FUS_XLEN-1:0]      dcls_s1_dm_rsp_rdata_c;
+  logic                     dcls_s1_dm_rsp_fault_c;
+
+  logic                     dcls_s1_ew_valid_c;
+  logic [63:0]              dcls_s1_ew_addr_c;
+  logic [3:0]               dcls_s1_ew_bytes_c;
+  logic                     dcls_s1_ew_all_c;
+
+  wire c0_req_is_wr_c      = c0_dmem_req_s.we || c0_dmem_req_s.amo;
+  wire c1_req_is_wr_c      = c1_dmem_req_s.we || c1_dmem_req_s.amo;
+  wire dcls_s0_st_accept_c = dcls_lockstep_active_c && !dcls_bus_clamp_w &&
+                             (dcls_st_q == DST_IDLE) && (dcls_rd_out_q == 5'd0) &&
+                             c0_core_dmem_req_valid && c0_req_is_wr_c;
+
+  // IMEM Bus Routing (supports Legacy Pod, Lockstep Stagger, and True Dual-Core)
+  assign c0_imem_req_valid_o = use_legacy_pod_c
+                               ? pod_c0_imem_req_valid
+                               : ((dcls_bus_clamp_w || dcls_in_sync_c) ? 1'b0 : c0_core_imem_req_valid);
+  assign c0_imem_req_addr_o  = use_legacy_pod_c ? pod_c0_imem_req_addr  : c0_imem_req_s.addr;
+  assign c0_imem_req_size_o  = use_legacy_pod_c ? pod_c0_imem_req_size  : c0_imem_req_s.size;
+  assign c0_imem_req_id_o    = use_legacy_pod_c ? {FUS_REQ_ID_W{1'b0}}  : c0_core_imem_req_id;
+  assign c0_imem_req_epoch_o = use_legacy_pod_c ? {FUS_EPOCH_W{1'b0}}   : c0_core_imem_req_epoch;
+  assign c0_imem_rsp_ready_o = use_legacy_pod_c ? pod_c0_imem_rsp_ready : c0_core_imem_rsp_ready;
+
+  assign c1_imem_req_valid_o = use_legacy_pod_c
+                               ? pod_c1_imem_req_valid
+                               : ((dcls_in_lockstep_c || dcls_safe_fault_w || dcls_bus_clamp_w)
+                                  ? 1'b0 : c1_core_imem_req_valid);
+  assign c1_imem_req_addr_o  = use_legacy_pod_c ? pod_c1_imem_req_addr  : c1_imem_req_s.addr;
+  assign c1_imem_req_size_o  = use_legacy_pod_c ? pod_c1_imem_req_size  : c1_imem_req_s.size;
+  assign c1_imem_req_id_o    = use_legacy_pod_c ? {FUS_REQ_ID_W{1'b0}}  : c1_core_imem_req_id;
+  assign c1_imem_req_epoch_o = use_legacy_pod_c ? {FUS_EPOCH_W{1'b0}}   : c1_core_imem_req_epoch;
+  assign c1_imem_rsp_ready_o = use_legacy_pod_c ? pod_c1_imem_rsp_ready
+                               : ((dcls_in_lockstep_c || dcls_latched_fault_c) ? 1'b0 : c1_core_imem_rsp_ready);
+
+  assign c0_imem_req_ready_to_core_c = !use_legacy_pod_c && !dcls_latched_fault_c && !dcls_in_sync_c && c0_imem_req_ready_i;
+  assign c0_imem_rsp_valid_to_core_c = !use_legacy_pod_c && !dcls_latched_fault_c && !dcls_in_sync_c && c0_imem_rsp_valid_i;
+
+  assign {c1_imem_req_ready_to_core_c, c1_imem_rsp_valid_to_core_c,
+          c1_imem_rsp_rdata_to_core_c, c1_imem_rsp_fault_to_core_c,
+          c1_imem_rsp_id_to_core_c,    c1_imem_rsp_epoch_to_core_c,
+          c1_imem_rsp_len_to_core_c} =
+      dcls_in_sync_c         ? {DCLS_IM_PKT_W{1'b0}} :
+      dcls_lockstep_active_c ? dcls_imem_pipe_q[EFF_DCLS_SKEW - 1] :
+      {(!use_legacy_pod_c && !dcls_latched_fault_c && c1_imem_req_ready_i),
+       (!use_legacy_pod_c && !dcls_latched_fault_c && c1_imem_rsp_valid_i),
+       c1_imem_rsp_rdata_i, c1_imem_rsp_fault_i,
+       c1_imem_rsp_id_i, c1_imem_rsp_epoch_i, c1_imem_rsp_len_i};
+
+  assign {dcls_s1_dm_req_ready_c, dcls_s1_dm_rsp_valid_c,
+          dcls_s1_dm_rsp_rdata_c, dcls_s1_dm_rsp_fault_c} =
+      dcls_in_sync_c ? {DCLS_DM_PKT_W{1'b0}} : dcls_dmem_pipe_q[EFF_DCLS_SKEW - 1];
+
+  assign {dcls_s1_ew_valid_c, dcls_s1_ew_addr_c, dcls_s1_ew_bytes_c, dcls_s1_ew_all_c} =
+      dcls_in_sync_c ? {DCLS_EW_PKT_W{1'b0}} : dcls_extwr_pipe_q[EFF_DCLS_SKEW - 1];
+
+  // Unified Downstream DMEM Routing (Legacy Pod / DCLS Pre-Pub Gate / True Pod L0A / Direct Core)
+  always_comb begin : dmem_route_comb
+    dn0_req_valid_c        = 1'b0;
+    dn0_req_s_c            = '0;
+    dn0_rsp_ready_c        = 1'b0;
+    dn1_req_valid_c        = 1'b0;
+    dn1_req_s_c            = '0;
+    dn1_rsp_ready_c        = 1'b0;
+
+    c0_core_dmem_req_ready = 1'b0;
+    c0_core_dmem_rsp_valid = 1'b0;
+    c1_core_dmem_req_ready = 1'b0;
+    c1_core_dmem_rsp_valid = 1'b0;
+
+    c0_dmem_rsp_s          = '0;
+    c1_dmem_rsp_s          = '0;
+
+    if (use_legacy_pod_c) begin
+      dn0_req_valid_c        = pod_c0_dmem_req_valid;
+      dn0_req_s_c.we         = pod_c0_dmem_req_we;
+      dn0_req_s_c.addr       = pod_c0_dmem_req_addr;
+      dn0_req_s_c.size       = pod_c0_dmem_req_size;
+      dn0_req_s_c.wstrb      = pod_c0_dmem_req_wstrb;
+      dn0_req_s_c.wdata      = pod_c0_dmem_req_wdata;
+      dn0_rsp_ready_c        = pod_c0_dmem_rsp_ready;
+
+      dn1_req_valid_c        = pod_c1_dmem_req_valid;
+      dn1_req_s_c.we         = pod_c1_dmem_req_we;
+      dn1_req_s_c.addr       = pod_c1_dmem_req_addr;
+      dn1_req_s_c.size       = pod_c1_dmem_req_size;
+      dn1_req_s_c.wstrb      = pod_c1_dmem_req_wstrb;
+      dn1_req_s_c.wdata      = pod_c1_dmem_req_wdata;
+      dn1_rsp_ready_c        = pod_c1_dmem_rsp_ready;
+    end else if (dcls_in_lockstep_c || dcls_latched_fault_c) begin
+      // Lockstep Pre-Publication Store Gate (`escaped_stores == 0`):
+      //   - Reads pass through while dcls_st_q == DST_IDLE && !dcls_bus_clamp_w.
+      //   - Writes/AMOs are held in dcls_st_req_q for EFF_DCLS_SKEW cycles and
+      //     released ONLY after u_trimode_dcls validates bit-exact S0 == S1 match!
+      //   - Slice 1 never drives external DMEM; receives skewed S0 responses.
+      if (!dcls_bus_clamp_w && !dcls_in_sync_c) begin
+        if (dcls_st_q == DST_EXT_REQ) begin
+          dn0_req_valid_c = 1'b1;
+          dn0_req_s_c     = dcls_st_req_q;
+        end else if ((dcls_st_q == DST_IDLE) && c0_core_dmem_req_valid && !c0_req_is_wr_c) begin
+          dn0_req_valid_c = 1'b1;
+          dn0_req_s_c     = c0_dmem_req_s;
+        end
+        dn0_rsp_ready_c = c0_core_dmem_rsp_ready;
+
+        if (dcls_s0_st_accept_c) begin
+          c0_core_dmem_req_ready = 1'b1;
+        end else if ((dcls_st_q == DST_IDLE) && !c0_req_is_wr_c) begin
+          c0_core_dmem_req_ready = dn0_req_ready_c;
+        end
+
+        if (dcls_st_q == DST_EXT_RSP) begin
+          c0_core_dmem_rsp_valid = dn0_rsp_valid_c;
+        end else if (dcls_st_q == DST_IDLE) begin
+          c0_core_dmem_rsp_valid = (dcls_rd_out_q != 5'd0) && dn0_rsp_valid_c;
+        end
+      end
+      c0_dmem_rsp_s.rdata    = dn0_rsp_rdata_c;
+      c0_dmem_rsp_s.fault    = dn0_rsp_fault_c;
+
+      c1_core_dmem_req_ready = dcls_s1_dm_req_ready_c;
+      c1_core_dmem_rsp_valid = dcls_s1_dm_rsp_valid_c;
+      c1_dmem_rsp_s.rdata    = dcls_s1_dm_rsp_rdata_c;
+      c1_dmem_rsp_s.fault    = dcls_s1_dm_rsp_fault_c;
+    end else if (TRUE_POD_EN) begin
+      // True Pod Mode (SPLIT / FUSED) with live coherent Tile-L0 data accelerator (l0a)
+      dn0_req_valid_c        = dcls_bus_clamp_w ? 1'b0 : l0a0_dn_req_valid_c;
+      dn0_req_s_c            = c0_dmem_req_s;
+      dn0_rsp_ready_c        = l0a0_dn_rsp_ready_c;
+      c0_core_dmem_req_ready = dcls_latched_fault_c ? 1'b0 : l0a0_core_req_ready_c;
+      c0_core_dmem_rsp_valid = l0a0_core_rsp_valid_c;
+      c0_dmem_rsp_s.rdata    = l0a0_core_rsp_rdata_c;
+      c0_dmem_rsp_s.fault    = l0a0_core_rsp_fault_c;
+
+      dn1_req_valid_c        = dcls_bus_clamp_w ? 1'b0 : l0a1_dn_req_valid_c;
+      dn1_req_s_c            = c1_dmem_req_s;
+      dn1_rsp_ready_c        = l0a1_dn_rsp_ready_c;
+      c1_core_dmem_req_ready = dcls_latched_fault_c ? 1'b0 : l0a1_core_req_ready_c;
+      c1_core_dmem_rsp_valid = l0a1_core_rsp_valid_c;
+      c1_dmem_rsp_s.rdata    = l0a1_core_rsp_rdata_c;
+      c1_dmem_rsp_s.fault    = l0a1_core_rsp_fault_c;
+    end else begin
+      // Legacy Dual-Core Mode (TRUE_POD_EN == 0, pod_exec_en_i == 0)
+      dn0_req_valid_c        = dcls_bus_clamp_w ? 1'b0 : c0_core_dmem_req_valid;
+      dn0_req_s_c            = c0_dmem_req_s;
+      dn0_rsp_ready_c        = c0_core_dmem_rsp_ready;
+      c0_core_dmem_req_ready = dcls_latched_fault_c ? 1'b0 : dn0_req_ready_c;
+      c0_core_dmem_rsp_valid = dn0_rsp_valid_c;
+      c0_dmem_rsp_s.rdata    = dn0_rsp_rdata_c;
+      c0_dmem_rsp_s.fault    = dn0_rsp_fault_c;
+
+      dn1_req_valid_c        = dcls_bus_clamp_w ? 1'b0 : c1_core_dmem_req_valid;
+      dn1_req_s_c            = c1_dmem_req_s;
+      dn1_rsp_ready_c        = c1_core_dmem_rsp_ready;
+      c1_core_dmem_req_ready = dcls_latched_fault_c ? 1'b0 : dn1_req_ready_c;
+      c1_core_dmem_rsp_valid = dn1_rsp_valid_c;
+      c1_dmem_rsp_s.rdata    = dn1_rsp_rdata_c;
+      c1_dmem_rsp_s.fault    = dn1_rsp_fault_c;
+    end
+  end
 
   always_comb begin
     c0_imem_rsp_s       = '0;
@@ -441,82 +755,95 @@ module mosaic_fused_dualcore #(
     c0_imem_rsp_s.fault = c0_imem_rsp_fault_i;
 
     c1_imem_rsp_s       = '0;
-    c1_imem_rsp_s.rdata = c1_imem_rsp_rdata_i;
-    c1_imem_rsp_s.fault = c1_imem_rsp_fault_i;
-
-    c0_dmem_rsp_s       = '0;
-    c0_dmem_rsp_s.rdata = coh_xbar_en_i ? xbar_c0_dmem_rsp_rdata : c0_dmem_rsp_rdata_i;
-    c0_dmem_rsp_s.fault = coh_xbar_en_i ? xbar_c0_dmem_rsp_fault : c0_dmem_rsp_fault_i;
-
-    c1_dmem_rsp_s       = '0;
-    c1_dmem_rsp_s.rdata = coh_xbar_en_i ? xbar_c1_dmem_rsp_rdata : c1_dmem_rsp_rdata_i;
-    c1_dmem_rsp_s.fault = coh_xbar_en_i ? xbar_c1_dmem_rsp_fault : c1_dmem_rsp_fault_i;
+    c1_imem_rsp_s.rdata = c1_imem_rsp_rdata_to_core_c;
+    c1_imem_rsp_s.fault = c1_imem_rsp_fault_to_core_c;
   end
 
-  assign c0_dmem_req_we_o     = pod_exec_en_i ? pod_c0_dmem_req_we    : c0_dmem_req_s.we;
-  assign c0_dmem_req_addr_o   = pod_exec_en_i ? pod_c0_dmem_req_addr  : c0_dmem_req_s.addr;
-  assign c0_dmem_req_size_o   = pod_exec_en_i ? pod_c0_dmem_req_size  : c0_dmem_req_s.size;
-  assign c0_dmem_req_wstrb_o  = pod_exec_en_i ? pod_c0_dmem_req_wstrb : c0_dmem_req_s.wstrb;
-  assign c0_dmem_req_wdata_o  = pod_exec_en_i ? pod_c0_dmem_req_wdata : c0_dmem_req_s.wdata;
-  assign c0_dmem_req_amo_o    = pod_exec_en_i ? 1'b0                  : c0_dmem_req_s.amo;
-  assign c0_dmem_req_amo_op_o = pod_exec_en_i ? 4'd0                  : 4'(c0_dmem_req_s.amo_op);
-  assign c0_dmem_req_aq_o     = pod_exec_en_i ? 1'b0                  : c0_dmem_req_s.aq;
-  assign c0_dmem_req_rl_o     = pod_exec_en_i ? 1'b0                  : c0_dmem_req_s.rl;
+  assign c0_dmem_req_valid_o  = coh_xbar_en_i ? 1'b0 : dn0_req_valid_c;
+  assign c0_dmem_rsp_ready_o  = coh_xbar_en_i ? 1'b0 : dn0_rsp_ready_c;
+  assign c0_dmem_req_we_o     = dn0_req_s_c.we;
+  assign c0_dmem_req_addr_o   = dn0_req_s_c.addr;
+  assign c0_dmem_req_size_o   = dn0_req_s_c.size;
+  assign c0_dmem_req_wstrb_o  = dn0_req_s_c.wstrb;
+  assign c0_dmem_req_wdata_o  = dn0_req_s_c.wdata;
+  assign c0_dmem_req_amo_o    = dn0_req_s_c.amo;
+  assign c0_dmem_req_amo_op_o = 4'(dn0_req_s_c.amo_op);
+  assign c0_dmem_req_aq_o     = dn0_req_s_c.aq;
+  assign c0_dmem_req_rl_o     = dn0_req_s_c.rl;
 
-  assign c1_dmem_req_we_o     = pod_exec_en_i ? pod_c1_dmem_req_we    : c1_dmem_req_s.we;
-  assign c1_dmem_req_addr_o   = pod_exec_en_i ? pod_c1_dmem_req_addr  : c1_dmem_req_s.addr;
-  assign c1_dmem_req_size_o   = pod_exec_en_i ? pod_c1_dmem_req_size  : c1_dmem_req_s.size;
-  assign c1_dmem_req_wstrb_o  = pod_exec_en_i ? pod_c1_dmem_req_wstrb : c1_dmem_req_s.wstrb;
-  assign c1_dmem_req_wdata_o  = pod_exec_en_i ? pod_c1_dmem_req_wdata : c1_dmem_req_s.wdata;
-  assign c1_dmem_req_amo_o    = pod_exec_en_i ? 1'b0                  : c1_dmem_req_s.amo;
-  assign c1_dmem_req_amo_op_o = pod_exec_en_i ? 4'd0                  : 4'(c1_dmem_req_s.amo_op);
-  assign c1_dmem_req_aq_o     = pod_exec_en_i ? 1'b0                  : c1_dmem_req_s.aq;
-  assign c1_dmem_req_rl_o     = pod_exec_en_i ? 1'b0                  : c1_dmem_req_s.rl;
+  assign c1_dmem_req_valid_o  = coh_xbar_en_i ? 1'b0 : dn1_req_valid_c;
+  assign c1_dmem_rsp_ready_o  = coh_xbar_en_i ? 1'b0 : dn1_rsp_ready_c;
+  assign c1_dmem_req_we_o     = dn1_req_s_c.we;
+  assign c1_dmem_req_addr_o   = dn1_req_s_c.addr;
+  assign c1_dmem_req_size_o   = dn1_req_s_c.size;
+  assign c1_dmem_req_wstrb_o  = dn1_req_s_c.wstrb;
+  assign c1_dmem_req_wdata_o  = dn1_req_s_c.wdata;
+  assign c1_dmem_req_amo_o    = dn1_req_s_c.amo;
+  assign c1_dmem_req_amo_op_o = 4'(dn1_req_s_c.amo_op);
+  assign c1_dmem_req_aq_o     = dn1_req_s_c.aq;
+  assign c1_dmem_req_rl_o     = dn1_req_s_c.rl;
 
-  // Fusion orchestration wires
+  // Fusion orchestration & live retire/CSR/trap wires
   logic                    c0_inflight_busy, c1_inflight_busy;
   logic [FUS_XLEN-1:0]     c0_arch_pc, c1_arch_pc;
   logic [15:0]             c0_arch_asid, c1_arch_asid;
   logic                    c0_trap_valid, c1_trap_valid;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [FUS_XLEN-1:0]     c0_trap_cause_w, c1_trap_cause_w;
+  /* verilator lint_on UNUSEDSIGNAL */
 
   logic [FUS_RET_N-1:0]          c0_ev_valid, c1_ev_valid;
   logic [FUS_RET_N-1:0]          c0_ev_trap, c1_ev_trap;
   logic [FUS_RET_N*FUS_XLEN-1:0] c0_ev_pc, c1_ev_pc;
+  logic [FUS_RET_N-1:0]          c0_ev_reg_we_w, c1_ev_reg_we_w;
   logic [FUS_RET_N*FUS_RD_W-1:0] c0_ev_rd, c1_ev_rd;
   logic [FUS_RET_N*FUS_XLEN-1:0] c0_ev_value, c1_ev_value;
+  logic [FUS_RET_N-1:0]          c0_ev_store_w, c1_ev_store_w;
+  logic [FUS_RET_N*FUS_XLEN-1:0] c0_ev_store_addr_w, c1_ev_store_addr_w;
+  logic [FUS_RET_N*FUS_XLEN-1:0] c0_ev_store_data_w, c1_ev_store_data_w;
+  logic [FUS_RET_N-1:0]          c0_ev_csr_we_w, c1_ev_csr_we_w;
+  logic [FUS_RET_N*12-1:0]       c0_ev_csr_addr_w, c1_ev_csr_addr_w;
+  logic [FUS_RET_N*FUS_XLEN-1:0] c0_ev_csr_value_w, c1_ev_csr_value_w;
   /* verilator lint_off UNUSEDSIGNAL */
   logic [FUS_RET_N*FUS_XLEN-1:0] c0_ev_trap_cause, c1_ev_trap_cause;
   /* verilator lint_on UNUSEDSIGNAL */
 
-  assign o_c0_ev_valid_o      = c0_ev_valid;
-  assign o_c0_ev_trap_o       = c0_ev_trap;
-  assign o_c0_ev_pc_o         = c0_ev_pc;
-  assign o_c0_ev_rd_o         = c0_ev_rd;
-  assign o_c0_ev_value_o      = c0_ev_value;
-  assign o_c0_ev_trap_cause_o = c0_ev_trap_cause;
-  assign o_c0_arch_pc_o       = pod_exec_en_i ? pod_s0_pc_q         : c0_arch_pc;
-  assign o_c0_arch_asid_o     = c0_arch_asid;
-  assign o_c0_inflight_busy_o = pod_exec_en_i ? pod_s0_busy_c       : c0_inflight_busy;
-  assign o_c0_trap_valid_o    = pod_exec_en_i ? pod_trap_pulse_c    : c0_trap_valid;
-  assign o_c0_commit_ctr_o    = pod_exec_en_i ? pod_s0_retire_cnt_q : c0_core_commit_ctr;
-  assign o_c0_unconv_l0_hit_cnt_o = pod_exec_en_i ? pod_l0_s0_hit_cnt_w : c0_core_l0_hit_cnt;
-  assign o_c0_unconv_l0_inv_cnt_o = pod_exec_en_i ? pod_l0_snoop_inv_cnt_w : c0_core_l0_inv_cnt;
+  assign o_c0_ev_valid_o          = c0_ev_valid;
+  assign o_c0_ev_trap_o           = c0_ev_trap;
+  assign o_c0_ev_pc_o             = c0_ev_pc;
+  assign o_c0_ev_reg_we_o         = c0_ev_reg_we_w;
+  assign o_c0_ev_rd_o             = c0_ev_rd;
+  assign o_c0_ev_value_o          = c0_ev_value;
+  assign o_c0_ev_store_o          = c0_ev_store_w;
+  assign o_c0_ev_store_addr_o     = c0_ev_store_addr_w;
+  assign o_c0_ev_store_data_o     = c0_ev_store_data_w;
+  assign o_c0_ev_trap_cause_o     = c0_ev_trap_cause;
+  assign o_c0_arch_pc_o           = use_legacy_pod_c ? pod_s0_pc_q            : c0_arch_pc;
+  assign o_c0_arch_asid_o         = c0_arch_asid;
+  assign o_c0_inflight_busy_o     = use_legacy_pod_c ? pod_s0_busy_c          : c0_inflight_busy;
+  assign o_c0_trap_valid_o        = use_legacy_pod_c ? pod_trap_pulse_c       : c0_trap_valid;
+  assign o_c0_commit_ctr_o        = use_legacy_pod_c ? pod_s0_retire_cnt_q    : c0_core_commit_ctr;
+  assign o_c0_unconv_l0_hit_cnt_o = (use_legacy_pod_c || TRUE_POD_EN) ? pod_l0_s0_hit_cnt_w    : c0_core_l0_hit_cnt;
+  assign o_c0_unconv_l0_inv_cnt_o = (use_legacy_pod_c || TRUE_POD_EN) ? pod_l0_snoop_inv_cnt_w : c0_core_l0_inv_cnt;
 
-  assign o_c1_ev_valid_o      = c1_ev_valid;
-  assign o_c1_ev_trap_o       = c1_ev_trap;
-  assign o_c1_ev_pc_o         = c1_ev_pc;
-  assign o_c1_ev_rd_o         = c1_ev_rd;
-  assign o_c1_ev_value_o      = c1_ev_value;
-  assign o_c1_ev_trap_cause_o = c1_ev_trap_cause;
-  assign o_c1_arch_pc_o       = pod_exec_en_i ? pod_s1_pc_q         : c1_arch_pc;
-  assign o_c1_arch_asid_o     = c1_arch_asid;
-  assign o_c1_inflight_busy_o = pod_exec_en_i ? pod_s1_busy_c       : c1_inflight_busy;
-  assign o_c1_trap_valid_o    = pod_exec_en_i ? 1'b0                : c1_trap_valid;
-  assign o_c1_commit_ctr_o    = pod_exec_en_i ? pod_s1_retire_cnt_q : c1_core_commit_ctr;
-  assign o_c1_unconv_l0_hit_cnt_o = pod_exec_en_i ? pod_l0_s1_hit_cnt_w : c1_core_l0_hit_cnt;
-  assign o_c1_unconv_l0_inv_cnt_o = pod_exec_en_i ? pod_l0_snoop_inv_cnt_w : c1_core_l0_inv_cnt;
-
-  logic [63:0] pod_s0_dbg_reg_w, pod_s1_dbg_reg_w;
+  assign o_c1_ev_valid_o          = c1_ev_valid;
+  assign o_c1_ev_trap_o           = c1_ev_trap;
+  assign o_c1_ev_pc_o             = c1_ev_pc;
+  assign o_c1_ev_reg_we_o         = c1_ev_reg_we_w;
+  assign o_c1_ev_rd_o             = c1_ev_rd;
+  assign o_c1_ev_value_o          = c1_ev_value;
+  assign o_c1_ev_store_o          = c1_ev_store_w;
+  assign o_c1_ev_store_addr_o     = c1_ev_store_addr_w;
+  assign o_c1_ev_store_data_o     = c1_ev_store_data_w;
+  assign o_c1_ev_trap_cause_o     = c1_ev_trap_cause;
+  assign o_c1_arch_pc_o           = use_legacy_pod_c ? pod_s1_pc_q            : c1_arch_pc;
+  assign o_c1_arch_asid_o         = c1_arch_asid;
+  assign o_c1_inflight_busy_o     = use_legacy_pod_c ? pod_s1_busy_c          : c1_inflight_busy;
+  assign o_c1_trap_valid_o        = use_legacy_pod_c ? 1'b0                   : c1_trap_valid;
+  assign o_c1_commit_ctr_o        = use_legacy_pod_c ? pod_s1_retire_cnt_q    : c1_core_commit_ctr;
+  assign o_c1_unconv_l0_hit_cnt_o = (use_legacy_pod_c || TRUE_POD_EN) ? pod_l0_s1_hit_cnt_w    : c1_core_l0_hit_cnt;
+  assign o_c1_unconv_l0_inv_cnt_o = TRUE_POD_EN                       ? pod_l0_flash_inv_cnt_w
+                                    : (use_legacy_pod_c               ? pod_l0_snoop_inv_cnt_w : c1_core_l0_inv_cnt);
 
   logic [FUS_CNT_W-1:0] c0_retire_cnt, c1_retire_cnt;
   logic [4:0]           step_uops_sum_c, step_uops_c;
@@ -531,138 +858,555 @@ module mosaic_fused_dualcore #(
     step_uops_c     = (step_uops_sum_c > 5'(2 * FUS_RET_N)) ? 5'(2 * FUS_RET_N) : step_uops_sum_c;
   end
 
-  logic [2:0] fusion_state;
-  logic       fusion_active;
-  logic       fusion_trans_hold;
-  logic       c0_admit_hold, c1_admit_hold;
+  // -------------------------------------------------------------------------
+  // Authoritative Fusion / Tri-Mode State, WB-L1D Drain-Flush Sequencer, &
+  // Symmetric 2xW2 Split Admission Pacing (`TRUE_POD_EN == 1`)
+  // -------------------------------------------------------------------------
+  logic [2:0]  fusion_state_u;
+  logic        fusion_active_u;
+  logic        fusion_reject_u;
+  logic [4:0]  fusion_eff_w_u;
+  logic [15:0] fusion_remote_cost_u;
+  logic [15:0] fusion_rob_ineff_u;
 
-  assign o_fusion_state_o  = fusion_state;
-  assign o_fusion_active_o = fusion_active;
+  wire         dcls_authoritative_c = TRUE_POD_EN && ENABLE_TRIMODE_DCLS;
+  logic [2:0]  fusion_state;
+  logic        fusion_active;
+  logic        fusion_trans_hold;
+  logic        c0_admit_hold, c1_admit_hold;
 
-  logic       dcls_l0_lockstep_mode_w;
-  logic       dcls_l0_flash_inv_w;
-  logic       dcls_s0_admit_hold_w;
-  logic       dcls_s1_admit_hold_w;
+  assign fusion_state  = dcls_authoritative_c ? dcls_legacy_fusion_state_w : fusion_state_u;
+  assign fusion_active = dcls_authoritative_c
+                         ? ((dcls_active_mode_w == 2'd1) && (dcls_legacy_fusion_state_w == 3'd3))
+                         : fusion_active_u;
+
+  assign o_fusion_state_o           = fusion_state;
+  assign o_fusion_active_o          = fusion_active;
+  assign o_fusion_protocol_reject_o = dcls_authoritative_c ? dcls_protocol_reject_w : fusion_reject_u;
+  assign o_fusion_effective_width_o = dcls_authoritative_c
+                                      ? ((dcls_active_mode_w == 2'd3) ? 5'd0
+                                         : (fusion_active ? 5'(2 * BASE_WIDTH) : 5'(BASE_WIDTH)))
+                                      : fusion_eff_w_u;
+  assign o_fusion_remote_op_cost_cycles_o = dcls_obs_en_i ? pod_l0_dual_bank_hit_cnt_w[15:0] : fusion_remote_cost_u;
+  assign o_fusion_rob_ineff_cycles_o      = dcls_obs_en_i ? pod_l0_bank_conflict_cnt_w[15:0] : fusion_rob_ineff_u;
+
+  // WB-L1D Transition Drain-Flush Sequencer (`TRUE_POD_EN == 1`):
+  // Guarantees ZERO lost committed stores across SPLIT <-> FUSED <-> DCLS
+  // transitions by draining both cores' pipelines, flushing u_c0 WB-L1D then
+  // u_c1 WB-L1D to RAM via loc_snoop_all_i, and waiting for complete writeback
+  // before releasing `both_idle_c` to u_trimode_dcls / u_fusion.
+  typedef enum logic [2:0] {
+    TF_IDLE           = 3'd0,
+    TF_WAIT_PIPE      = 3'd1,
+    TF_FLUSH_C0_PULSE = 3'd2,
+    TF_FLUSH_C0_WAIT  = 3'd3,
+    TF_FLUSH_C1_PULSE = 3'd4,
+    TF_FLUSH_C1_WAIT  = 3'd5,
+    TF_DONE           = 3'd6
+  } tf_drain_e;
+
+  tf_drain_e   tf_st_q;
+  logic [1:0]  tf_settle_q;
+  logic [3:0]  tf_wb_drain_cnt_q;
+  logic        c0_coh_snoop_busy, c1_coh_snoop_busy;
+
+  wire tf_need_drain_c = TRUE_POD_EN &&
+                         (ENABLE_TRIMODE_DCLS
+                          ? ((dcls_fsm_state_code_w == DCLS_FS_STOP_ADMIT) ||
+                             (dcls_fsm_state_code_w == DCLS_FS_SPLIT_DRAIN) ||
+                             (dcls_fsm_state_code_w == DCLS_FS_LOCKSTEP_SYNC))
+                          : ((fusion_state_u == 3'd1) || (fusion_state_u == 3'd4)));
+
+  wire tf_busy_c          = tf_need_drain_c && (tf_st_q != TF_DONE);
+  wire tf_wb_drain_done_c = !tf_busy_c;
+  wire tf_c0_flush_all_c  = TRUE_POD_EN && (tf_st_q == TF_FLUSH_C0_PULSE);
+  wire tf_c1_flush_all_c  = TRUE_POD_EN && (tf_st_q == TF_FLUSH_C1_PULSE);
+
+  always_ff @(posedge clk) begin : ff_tf_wb_drain
+    if (pod_rst_c) begin
+      tf_st_q           <= TF_IDLE;
+      tf_settle_q       <= 2'd0;
+      tf_wb_drain_cnt_q <= 4'd0;
+    end else if (!TRUE_POD_EN || !tf_need_drain_c) begin
+      tf_st_q     <= TF_IDLE;
+      tf_settle_q <= 2'd0;
+    end else begin
+      case (tf_st_q)
+        TF_IDLE: begin
+          tf_st_q <= TF_WAIT_PIPE;
+        end
+        TF_WAIT_PIPE: begin
+          if (!c0_inflight_busy && !c1_inflight_busy && !l0a_busy_c &&
+              (dcls_st_q == DST_IDLE) && (dcls_rd_out_q == 5'd0)) begin
+            if (cache_en_i) begin
+              tf_st_q <= TF_FLUSH_C0_PULSE;
+            end else begin
+              tf_st_q           <= TF_DONE;
+              tf_wb_drain_cnt_q <= tf_wb_drain_cnt_q + 4'd1;
+            end
+          end
+        end
+        TF_FLUSH_C0_PULSE: begin
+          tf_st_q     <= TF_FLUSH_C0_WAIT;
+          tf_settle_q <= 2'd2;
+        end
+        TF_FLUSH_C0_WAIT: begin
+          if (tf_settle_q != 2'd0) begin
+            tf_settle_q <= tf_settle_q - 2'd1;
+          end else if (!c0_coh_snoop_busy && !c0_inflight_busy && !l0a_busy_c) begin
+            tf_st_q <= TF_FLUSH_C1_PULSE;
+          end
+        end
+        TF_FLUSH_C1_PULSE: begin
+          tf_st_q     <= TF_FLUSH_C1_WAIT;
+          tf_settle_q <= 2'd2;
+        end
+        TF_FLUSH_C1_WAIT: begin
+          if (tf_settle_q != 2'd0) begin
+            tf_settle_q <= tf_settle_q - 2'd1;
+          end else if (!c1_coh_snoop_busy && !c1_inflight_busy &&
+                       !c0_coh_snoop_busy && !c0_inflight_busy && !l0a_busy_c) begin
+            tf_st_q           <= TF_DONE;
+            tf_wb_drain_cnt_q <= tf_wb_drain_cnt_q + 4'd1;
+          end
+        end
+        TF_DONE: begin
+          tf_st_q <= TF_DONE;
+        end
+        default: tf_st_q <= TF_IDLE;
+      endcase
+    end
+  end
+
+  // Symmetric 2xW2 Split Admission Pacing (enforces 2W+2W <= 4W budget in SPLIT mode)
+  logic [1:0] split_pace_q;
+  logic       split_s0_pace_hold_c, split_s1_pace_hold_c;
+  wire        in_true_split_run_c = TRUE_POD_EN && !fusion_active && !fusion_trans_hold &&
+                                    !dcls_in_lockstep_c && !dcls_latched_fault_c &&
+                                    core_en_i[0] && core_en_i[1];
+
+  always_ff @(posedge clk) begin : ff_split_pace
+    if (rst || !in_true_split_run_c || !split_w2_pace_en_i) begin
+      split_pace_q <= 2'd0;
+    end else begin
+      case (split_w2_pace_mode_i)
+        2'd0:    split_pace_q <= (split_pace_q == 2'd1) ? 2'd0 : 2'd1;
+        2'd1,
+        2'd3:    split_pace_q <= (split_pace_q == 2'd2) ? 2'd0 : (split_pace_q + 2'd1);
+        default: split_pace_q <= split_pace_q + 2'd1;
+      endcase
+    end
+  end
+
+  always_comb begin : comb_split_pace
+    split_s0_pace_hold_c = 1'b0;
+    split_s1_pace_hold_c = 1'b0;
+    if (in_true_split_run_c && split_w2_pace_en_i) begin
+      case (split_w2_pace_mode_i)
+        2'd0: begin // 1-of-2 alternating (strict 2W+2W <= 4W budget)
+          split_s0_pace_hold_c = (split_pace_q == 2'd1);
+          split_s1_pace_hold_c = (split_pace_q == 2'd0);
+        end
+        2'd1: begin // 2-of-3 staggered
+          split_s0_pace_hold_c = (split_pace_q == 2'd2);
+          split_s1_pace_hold_c = (split_pace_q == 2'd0);
+        end
+        2'd2: begin // 3-of-4 staggered
+          split_s0_pace_hold_c = (split_pace_q == 2'd3);
+          split_s1_pace_hold_c = (split_pace_q == 2'd0);
+        end
+        default: begin // 1-of-3 low-power budget
+          split_s0_pace_hold_c = (split_pace_q != 2'd0);
+          split_s1_pace_hold_c = (split_pace_q != 2'd1);
+        end
+      endcase
+    end
+  end
 
   // Hold admission during FS_STOP_ADMIT(1), FS_DRAIN_EXPORT(2), FS_SPLIT_DRAIN(4), FS_RESTORE(5)
   assign fusion_trans_hold = (fusion_state == 3'd1) || (fusion_state == 3'd2) ||
                              (fusion_state == 3'd4) || (fusion_state == 3'd5);
-  assign c0_admit_hold     = fusion_trans_hold || !core_en_i[0] || pod_exec_en_i || dcls_s0_admit_hold_w;
+  assign c0_admit_hold     = fusion_trans_hold || !core_en_i[0] || use_legacy_pod_c ||
+                             dcls_s0_admit_hold_w || split_s0_pace_hold_c;
   assign c1_admit_hold     = fusion_trans_hold || !core_en_i[1] ||
-                             (fusion_active && !fused_donor_exec_en_i) || pod_exec_en_i || dcls_s1_admit_hold_w;
+                             (fusion_active && (!fused_donor_exec_en_i || TRUE_POD_EN)) ||
+                             use_legacy_pod_c || dcls_s1_admit_hold_w || split_s1_pace_hold_c;
 
-  generate
-    if (ENABLE_TRIMODE_DCLS) begin : g_trimode_dcls
-      /* verilator lint_off PINCONNECTEMPTY */
-      mosaic_trimode_dcls_ctrl #(
-          .TIME_SKEW (2),
-          .IRQ_W     (16),
-          .XLEN      (FUS_XLEN),
-          .RET_W     (1)
-      ) u_trimode_dcls (
-          .clk_i                 (clk),
-          .safety_rst_n_i        (safety_rst_n_i),
-          .fuse_req_i            (fuse_req_i),
-          .split_req_i           (split_req_i),
-          .lockstep_req_i        (lockstep_req_i),
-          .lockstep_exit_req_i   (lockstep_exit_req_i),
-          .lockstep_hard_lock_i  (lockstep_hard_lock_i),
-          .sw_coop_ack_i         (sw_coop_ack_i),
-          .pending_obligations_i (pending_obligations_i),
-          .h0_asid_i             (asid_override_en_i ? c0_asid_override_i : c0_arch_asid),
-          .h1_asid_i             (asid_override_en_i ? c1_asid_override_i : c1_arch_asid),
-          .s0_inflight_busy_i    (pod_exec_en_i ? pod_s0_busy_c : c0_inflight_busy),
-          .s1_inflight_busy_i    (pod_exec_en_i ? pod_s1_busy_c : c1_inflight_busy),
-          .sync_state_done_i     (1'b1),
-          .pod_irq_vec_i         (16'd0),
-          .pod_mtime_i           (64'd0),
-          .pod_imem_rsp_v_i      (c0_imem_rsp_valid_i),
-          .pod_imem_rsp_data_i   (c0_imem_rsp_rdata_i),
-          .pod_dmem_rsp_v_i      (c0_dmem_rsp_valid_i),
-          .pod_dmem_rsp_data_i   (c0_dmem_rsp_rdata_i),
-          .s0_irq_vec_o          (),
-          .s0_mtime_o            (),
-          .s0_imem_rsp_v_o       (),
-          .s0_imem_rsp_data_o    (),
-          .s0_dmem_rsp_v_o       (),
-          .s0_dmem_rsp_data_o    (),
-          .s1_irq_vec_o          (),
-          .s1_mtime_o            (),
-          .s1_imem_rsp_v_o       (),
-          .s1_imem_rsp_data_o    (),
-          .s1_dmem_rsp_v_o       (),
-          .s1_dmem_rsp_data_o    (),
-          .s0_retire_valid_i     (c0_retire_cnt != {FUS_CNT_W{1'b0}}),
-          .s0_retire_pc_i        (c0_arch_pc),
-          .s0_retire_rd_i        (5'd0),
-          .s0_retire_val_i       (64'd0),
-          .s0_store_valid_i      (c0_dmem_req_valid_o && c0_dmem_req_we_o),
-          .s0_store_addr_i       (c0_dmem_req_addr_o),
-          .s0_store_data_i       (c0_dmem_req_wdata_o),
-          .s0_store_strb_i       (c0_dmem_req_wstrb_o),
-          .s0_csr_we_i           (1'b0),
-          .s0_csr_addr_i         (12'd0),
-          .s0_csr_val_i          (64'd0),
-          .s0_trap_valid_i       (c0_trap_valid),
-          .s0_trap_cause_i       (6'd0),
-          .s0_chimera_oob_i      (1'b0),
-          .s1_retire_valid_i     (c1_retire_cnt != {FUS_CNT_W{1'b0}}),
-          .s1_retire_pc_i        (c1_arch_pc),
-          .s1_retire_rd_i        (5'd0),
-          .s1_retire_val_i       (64'd0),
-          .s1_store_valid_i      (c1_dmem_req_valid_o && c1_dmem_req_we_o),
-          .s1_store_addr_i       (c1_dmem_req_addr_o),
-          .s1_store_data_i       (c1_dmem_req_wdata_o),
-          .s1_store_strb_i       (c1_dmem_req_wstrb_o),
-          .s1_csr_we_i           (1'b0),
-          .s1_csr_addr_i         (12'd0),
-          .s1_csr_val_i          (64'd0),
-          .s1_trap_valid_i       (c1_trap_valid),
-          .s1_trap_cause_i       (6'd0),
-          .s1_chimera_oob_i      (1'b0),
-          .ecc_dbe_i             (1'b0),
-          .selftest_en_i         (1'b0),
-          .inj_err_i             (1'b0),
-          .inj_field_sel_i       (3'd0),
-          .inj_fsm_seu_i         (1'b0),
-          .ext_store_valid_o     (),
-          .ext_store_addr_o      (),
-          .ext_store_data_o      (),
-          .ext_store_strb_o      (),
-          .fsm_state_code_o      (),
-          .legacy_fusion_state_o (),
-          .active_mode_o         (),
-          .admit_hold_o          (),
-          .s0_admit_hold_o       (dcls_s0_admit_hold_w),
-          .s1_admit_hold_o       (dcls_s1_admit_hold_w),
-          .s0_uarch_rst_o        (),
-          .s1_uarch_rst_o        (),
-          .irq_mask_o            (),
-          .l0_flash_inv_o        (dcls_l0_flash_inv_w),
-          .l0_snoop_en_o         (),
-          .l0_lockstep_mode_o    (dcls_l0_lockstep_mode_w),
-          .pred_lockstep_clear_o (),
-          .bus_clamp_o           (),
-          .safe_fault_o          (),
-          .lockstep_locked_o     (),
-          .protocol_reject_o     (),
-          .err_dr_o              (),
-          .fault_cause_mask_o    (),
-          .o_lockstep_cyc_o      (),
-          .o_fault_cnt_o         ()
-      );
-      /* verilator lint_on PINCONNECTEMPTY */
-    end else begin : g_trimode_dcls_off
-      assign dcls_l0_lockstep_mode_w = 1'b0;
-      assign dcls_l0_flash_inv_w     = 1'b0;
-      assign dcls_s0_admit_hold_w    = 1'b0;
-      assign dcls_s1_admit_hold_w    = 1'b0;
-      /* verilator lint_off UNUSEDSIGNAL */
-      wire _unused_dcls_hooks = &{1'b0, lockstep_req_i, lockstep_exit_req_i,
-                                  lockstep_hard_lock_i, safety_rst_n_i};
-      /* verilator lint_on UNUSEDSIGNAL */
+  // -------------------------------------------------------------------------
+  // Full RET_W = FUS_RET_N Safety Comparison Taps for u_trimode_dcls
+  // -------------------------------------------------------------------------
+  logic [FUS_RET_N-1:0]          dcls_s0_ret_v_c,   dcls_s1_ret_v_c;
+  logic [FUS_RET_N*FUS_XLEN-1:0] dcls_s0_ret_pc_c,  dcls_s1_ret_pc_c;
+  logic [FUS_RET_N*5-1:0]        dcls_s0_ret_rd_c,  dcls_s1_ret_rd_c;
+  logic [FUS_RET_N*FUS_XLEN-1:0] dcls_s0_ret_val_c, dcls_s1_ret_val_c;
+  logic                          dcls_s0_csr_we_c,  dcls_s1_csr_we_c;
+  logic [11:0]                   dcls_s0_csr_addr_c, dcls_s1_csr_addr_c;
+  logic [FUS_XLEN-1:0]           dcls_s0_csr_val_c,  dcls_s1_csr_val_c;
+  logic                          dcls_s0_st_v_c,    dcls_s1_st_v_c;
+  logic [FUS_XLEN-1:0]           dcls_s0_st_addr_c, dcls_s1_st_addr_c;
+  logic [FUS_XLEN-1:0]           dcls_s0_st_data_c, dcls_s1_st_data_c;
+  logic [7:0]                    dcls_s0_st_strb_c, dcls_s1_st_strb_c;
+
+  always_comb begin : comb_dcls_taps
+    dcls_s0_ret_v_c    = c0_ev_valid;
+    dcls_s1_ret_v_c    = c1_ev_valid;
+    dcls_s0_ret_pc_c   = c0_ev_pc;
+    dcls_s1_ret_pc_c   = c1_ev_pc;
+    dcls_s0_ret_rd_c   = '0;
+    dcls_s1_ret_rd_c   = '0;
+    dcls_s0_ret_val_c  = '0;
+    dcls_s1_ret_val_c  = '0;
+
+    for (int unsigned l = 0; l < FUS_RET_N; l++) begin
+      dcls_s0_ret_rd_c[l*5 +: 5] = c0_ev_reg_we_w[l] ? c0_ev_rd[l*FUS_RD_W +: 5] : 5'd0;
+      dcls_s1_ret_rd_c[l*5 +: 5] = c1_ev_reg_we_w[l] ? c1_ev_rd[l*FUS_RD_W +: 5] : 5'd0;
+      dcls_s0_ret_val_c[l*FUS_XLEN +: FUS_XLEN] =
+          c0_ev_reg_we_w[l] ? c0_ev_value[l*FUS_XLEN +: FUS_XLEN] :
+          (c0_ev_store_w[l] ? (c0_ev_store_addr_w[l*FUS_XLEN +: FUS_XLEN] ^
+                               c0_ev_store_data_w[l*FUS_XLEN +: FUS_XLEN]) : {FUS_XLEN{1'b0}});
+      dcls_s1_ret_val_c[l*FUS_XLEN +: FUS_XLEN] =
+          c1_ev_reg_we_w[l] ? c1_ev_value[l*FUS_XLEN +: FUS_XLEN] :
+          (c1_ev_store_w[l] ? (c1_ev_store_addr_w[l*FUS_XLEN +: FUS_XLEN] ^
+                               c1_ev_store_data_w[l*FUS_XLEN +: FUS_XLEN]) : {FUS_XLEN{1'b0}});
     end
-  endgenerate
+
+    // Live single-cycle Slice-1 fault injection taps (for DCLS verification)
+    if (s1_inj_ret_val_flip_i) begin
+      dcls_s1_ret_val_c[0] = ~dcls_s1_ret_val_c[0];
+    end
+    if (s1_inj_ret_pc_flip_i) begin
+      dcls_s1_ret_pc_c[2] = ~dcls_s1_ret_pc_c[2];
+    end
+
+    dcls_s0_csr_we_c   = 1'b0;
+    dcls_s0_csr_addr_c = 12'd0;
+    dcls_s0_csr_val_c  = {FUS_XLEN{1'b0}};
+    dcls_s1_csr_we_c   = 1'b0;
+    dcls_s1_csr_addr_c = 12'd0;
+    dcls_s1_csr_val_c  = {FUS_XLEN{1'b0}};
+    for (int unsigned l = 0; l < FUS_RET_N; l++) begin
+      if (c0_ev_csr_we_w[l] && !dcls_s0_csr_we_c) begin
+        dcls_s0_csr_we_c   = 1'b1;
+        dcls_s0_csr_addr_c = c0_ev_csr_addr_w[l*12 +: 12];
+        dcls_s0_csr_val_c  = c0_ev_csr_value_w[l*FUS_XLEN +: FUS_XLEN];
+      end
+      if (c1_ev_csr_we_w[l] && !dcls_s1_csr_we_c) begin
+        dcls_s1_csr_we_c   = 1'b1;
+        dcls_s1_csr_addr_c = c1_ev_csr_addr_w[l*12 +: 12];
+        dcls_s1_csr_val_c  = c1_ev_csr_value_w[l*FUS_XLEN +: FUS_XLEN];
+      end
+    end
+
+    dcls_s0_st_v_c    = dcls_lockstep_active_c
+                        ? dcls_s0_st_accept_c
+                        : (c0_core_dmem_req_valid && c0_req_is_wr_c);
+    dcls_s0_st_addr_c = c0_dmem_req_s.addr;
+    dcls_s0_st_data_c = c0_dmem_req_s.wdata;
+    dcls_s0_st_strb_c = c0_dmem_req_s.wstrb;
+
+    dcls_s1_st_v_c    = dcls_lockstep_active_c &&
+                        c1_core_dmem_req_valid && c1_req_is_wr_c && dcls_s1_dm_req_ready_c;
+    dcls_s1_st_addr_c = c1_dmem_req_s.addr ^
+                        (s1_inj_st_addr_flip_i ? 64'h0000_0000_0000_0008 : 64'd0);
+    dcls_s1_st_data_c = c1_dmem_req_s.wdata ^
+                        (s1_inj_st_data_flip_i ? 64'h0000_0000_0000_0001 : 64'd0);
+    dcls_s1_st_strb_c = c1_dmem_req_s.wstrb;
+  end
+
+  // Register core busy signals feeding u_trimode_dcls to cut all combinational
+  // paths from u_c{0,1}.o_inflight_busy -> u_trimode_dcls -> admit_hold/l0_flash_inv.
+  logic s0_busy_dcls_q, s1_busy_dcls_q;
+  wire  dcls_gate_busy_c  = (dcls_st_q != DST_IDLE) && (dcls_st_q != DST_CLAMPED);
+  wire  s0_busy_raw_c     = use_legacy_pod_c ? pod_s0_busy_c
+                            : (c0_inflight_busy || l0a_busy_c ||
+                               dcls_gate_busy_c || (dcls_rd_out_q != 5'd0));
+  wire  s1_busy_raw_c     = use_legacy_pod_c ? pod_s1_busy_c
+                            : (c1_inflight_busy || l0a_busy_c);
+  always_ff @(posedge clk) begin : ff_dcls_busy_reg
+    if (pod_rst_c) begin
+      s0_busy_dcls_q <= 1'b1;
+      s1_busy_dcls_q <= 1'b1;
+    end else begin
+      s0_busy_dcls_q <= s0_busy_raw_c;
+      s1_busy_dcls_q <= s1_busy_raw_c;
+    end
+  end
+  wire s0_busy_for_fsm_c  = s0_busy_dcls_q || tf_busy_c;
+  wire s1_busy_for_fsm_c  = s1_busy_dcls_q || tf_busy_c;
+
+  // DCLS Pre-Publication Store Gate + Stagger Delay Lines + Escaped-Store Monitor
+  logic c0_ext_wr_valid_raw_c, c0_snoop_coll_raw_c;
+  logic [63:0] c0_ext_wr_addr_raw_c;
+  logic [3:0]  c0_ext_wr_bytes_raw_c;
+
+  if (ENABLE_TRIMODE_DCLS) begin : g_trimode_dcls
+    always_ff @(posedge clk) begin : ff_dcls_gate_and_pipes
+      logic dcls_rd_fire_v, dcls_rd_rsp_v;
+      logic [DCLS_IM_PKT_W-1:0] im_pkt_v;
+      logic [DCLS_DM_PKT_W-1:0] dm_pkt_v;
+      logic [DCLS_EW_PKT_W-1:0] ew_pkt_v;
+
+      if (pod_rst_c) begin
+        dcls_st_q             <= DST_IDLE;
+        dcls_st_cnt_q         <= {DCLS_SKEW_W{1'b0}};
+        dcls_st_req_q         <= '0;
+        dcls_rd_out_q         <= 5'd0;
+        dcls_escaped_stores_q <= 32'd0;
+        for (int unsigned d = 0; d < EFF_DCLS_SKEW; d++) begin
+          dcls_imem_pipe_q[d]  <= {DCLS_IM_PKT_W{1'b0}};
+          dcls_dmem_pipe_q[d]  <= {DCLS_DM_PKT_W{1'b0}};
+          dcls_extwr_pipe_q[d] <= {DCLS_EW_PKT_W{1'b0}};
+        end
+      end else begin
+        // Monitor any external store emitted during clamp/fault (mathematically 0 in clean RTL)
+        if ((dcls_bus_clamp_w || dcls_safe_fault_w) &&
+            ((dn0_req_valid_c && (dn0_req_s_c.we || dn0_req_s_c.amo)) ||
+             (dn1_req_valid_c && (dn1_req_s_c.we || dn1_req_s_c.amo)))) begin
+          dcls_escaped_stores_q <= dcls_escaped_stores_q + 32'd1;
+        end
+
+        // Stagger delay pipelines cleared during FS_LOCKSTEP_SYNC and shifted in lockstep
+        im_pkt_v = {(c0_core_imem_req_valid && c0_imem_req_ready_to_core_c),
+                    c0_imem_rsp_valid_to_core_c,
+                    c0_imem_rsp_rdata_i, c0_imem_rsp_fault_i,
+                    c0_imem_rsp_id_i, c0_imem_rsp_epoch_i, c0_imem_rsp_len_i};
+        dm_pkt_v = {(c0_core_dmem_req_valid && c0_core_dmem_req_ready),
+                    c0_core_dmem_rsp_valid,
+                    c0_dmem_rsp_s.rdata, c0_dmem_rsp_s.fault};
+        ew_pkt_v = {c0_ext_wr_valid_raw_c, c0_ext_wr_addr_raw_c,
+                    c0_ext_wr_bytes_raw_c, c0_snoop_coll_raw_c};
+
+        if (dcls_in_sync_c || !dcls_lockstep_active_c) begin
+          for (int unsigned d = 0; d < EFF_DCLS_SKEW; d++) begin
+            dcls_imem_pipe_q[d]  <= {DCLS_IM_PKT_W{1'b0}};
+            dcls_dmem_pipe_q[d]  <= {DCLS_DM_PKT_W{1'b0}};
+            dcls_extwr_pipe_q[d] <= {DCLS_EW_PKT_W{1'b0}};
+          end
+        end else begin
+          dcls_imem_pipe_q[0]  <= im_pkt_v;
+          dcls_dmem_pipe_q[0]  <= dm_pkt_v;
+          dcls_extwr_pipe_q[0] <= ew_pkt_v;
+          for (int unsigned d = 1; d < EFF_DCLS_SKEW; d++) begin
+            dcls_imem_pipe_q[d]  <= dcls_imem_pipe_q[d - 1];
+            dcls_dmem_pipe_q[d]  <= dcls_dmem_pipe_q[d - 1];
+            dcls_extwr_pipe_q[d] <= dcls_extwr_pipe_q[d - 1];
+          end
+        end
+
+        // Outstanding read beat tracker in lockstep
+        dcls_rd_fire_v = dcls_lockstep_active_c && !dcls_bus_clamp_w &&
+                         (dcls_st_q == DST_IDLE) && c0_core_dmem_req_valid &&
+                         !c0_req_is_wr_c && dn0_req_ready_c;
+        dcls_rd_rsp_v  = dcls_lockstep_active_c && !dcls_bus_clamp_w &&
+                         (dcls_st_q == DST_IDLE) && (dcls_rd_out_q != 5'd0) &&
+                         dn0_rsp_valid_c && c0_core_dmem_rsp_ready;
+        if (dcls_in_sync_c || !dcls_lockstep_active_c) begin
+          dcls_rd_out_q <= 5'd0;
+        end else begin
+          dcls_rd_out_q <= dcls_rd_out_q + {4'd0, dcls_rd_fire_v} - {4'd0, dcls_rd_rsp_v};
+        end
+
+        // Pre-Publication Store Hold & Release FSM
+        if (dcls_bus_clamp_w) begin
+          dcls_st_q <= DST_CLAMPED;
+        end else if (!dcls_lockstep_active_c) begin
+          if (dcls_st_q != DST_CLAMPED) dcls_st_q <= DST_IDLE;
+        end else begin
+          case (dcls_st_q)
+            DST_IDLE: begin
+              if (dcls_s0_st_accept_c) begin
+                dcls_st_q     <= DST_WAIT_CHK;
+                dcls_st_cnt_q <= DCLS_SKEW_W'(EFF_DCLS_SKEW - 1);
+                dcls_st_req_q <= c0_dmem_req_s;
+              end
+            end
+            DST_WAIT_CHK: begin
+              if (dcls_st_cnt_q != {DCLS_SKEW_W{1'b0}}) begin
+                dcls_st_cnt_q <= dcls_st_cnt_q - DCLS_SKEW_W'(1);
+              end else if (dcls_ext_store_valid_w) begin
+                dcls_st_q <= DST_EXT_REQ;
+              end else begin
+                dcls_st_q <= DST_CLAMPED;
+              end
+            end
+            DST_EXT_REQ: begin
+              if (dn0_req_ready_c) begin
+                dcls_st_q <= DST_EXT_RSP;
+              end
+            end
+            DST_EXT_RSP: begin
+              if (dn0_rsp_valid_c && c0_core_dmem_rsp_ready) begin
+                dcls_st_q <= DST_IDLE;
+              end
+            end
+            default: dcls_st_q <= DST_CLAMPED;
+          endcase
+        end
+      end
+    end
+
+    /* verilator lint_off PINCONNECTEMPTY */
+    mosaic_trimode_dcls_ctrl #(
+        .TIME_SKEW (EFF_DCLS_SKEW),
+        .IRQ_W     (16),
+        .XLEN      (FUS_XLEN),
+        .RET_W     (FUS_RET_N)
+    ) u_trimode_dcls (
+        .clk_i                 (clk),
+        .safety_rst_n_i        (safety_rst_n_i),
+        .fuse_req_i            (fuse_req_i),
+        .split_req_i           (split_req_i),
+        .lockstep_req_i        (lockstep_req_i),
+        .lockstep_exit_req_i   (lockstep_exit_req_i),
+        .lockstep_hard_lock_i  (lockstep_hard_lock_i),
+        .sw_coop_ack_i         (sw_coop_ack_i),
+        .pending_obligations_i (pending_obligations_i),
+        .h0_asid_i             (asid_override_en_i ? c0_asid_override_i : c0_arch_asid),
+        .h1_asid_i             (asid_override_en_i ? c1_asid_override_i : c1_arch_asid),
+        .s0_inflight_busy_i    (s0_busy_for_fsm_c),
+        .s1_inflight_busy_i    (s1_busy_for_fsm_c),
+        .sync_state_done_i     (dcls_sync_state_done_i),
+        .pod_irq_vec_i         (pod_irq_vec_i),
+        .pod_mtime_i           (pod_mtime_i),
+        .pod_imem_rsp_v_i      (c0_imem_rsp_valid_to_core_c),
+        .pod_imem_rsp_data_i   (c0_imem_rsp_rdata_i),
+        .pod_dmem_rsp_v_i      (dn0_rsp_valid_c),
+        .pod_dmem_rsp_data_i   (dn0_rsp_rdata_c),
+        .s0_irq_vec_o          (dcls_s0_irq_vec_w),
+        .s0_mtime_o            (dcls_s0_mtime_w),
+        .s0_imem_rsp_v_o       (),
+        .s0_imem_rsp_data_o    (),
+        .s0_dmem_rsp_v_o       (),
+        .s0_dmem_rsp_data_o    (),
+        .s1_irq_vec_o          (dcls_s1_irq_vec_w),
+        .s1_mtime_o            (dcls_s1_mtime_w),
+        .s1_imem_rsp_v_o       (),
+        .s1_imem_rsp_data_o    (),
+        .s1_dmem_rsp_v_o       (),
+        .s1_dmem_rsp_data_o    (),
+        .s0_retire_valid_i     (dcls_s0_ret_v_c),
+        .s0_retire_pc_i        (dcls_s0_ret_pc_c),
+        .s0_retire_rd_i        (dcls_s0_ret_rd_c),
+        .s0_retire_val_i       (dcls_s0_ret_val_c),
+        .s0_store_valid_i      (dcls_s0_st_v_c),
+        .s0_store_addr_i       (dcls_s0_st_addr_c),
+        .s0_store_data_i       (dcls_s0_st_data_c),
+        .s0_store_strb_i       (dcls_s0_st_strb_c),
+        .s0_csr_we_i           (dcls_s0_csr_we_c),
+        .s0_csr_addr_i         (dcls_s0_csr_addr_c),
+        .s0_csr_val_i          (dcls_s0_csr_val_c),
+        .s0_trap_valid_i       (c0_trap_valid),
+        .s0_trap_cause_i       (c0_trap_cause_w[5:0]),
+        .s0_chimera_oob_i      (1'b0),
+        .s1_retire_valid_i     (dcls_s1_ret_v_c),
+        .s1_retire_pc_i        (dcls_s1_ret_pc_c),
+        .s1_retire_rd_i        (dcls_s1_ret_rd_c),
+        .s1_retire_val_i       (dcls_s1_ret_val_c),
+        .s1_store_valid_i      (dcls_s1_st_v_c),
+        .s1_store_addr_i       (dcls_s1_st_addr_c),
+        .s1_store_data_i       (dcls_s1_st_data_c),
+        .s1_store_strb_i       (dcls_s1_st_strb_c),
+        .s1_csr_we_i           (dcls_s1_csr_we_c),
+        .s1_csr_addr_i         (dcls_s1_csr_addr_c),
+        .s1_csr_val_i          (dcls_s1_csr_val_c),
+        .s1_trap_valid_i       (c1_trap_valid),
+        .s1_trap_cause_i       (c1_trap_cause_w[5:0]),
+        .s1_chimera_oob_i      (1'b0),
+        .ecc_dbe_i             (dcls_ecc_dbe_i),
+        .selftest_en_i         (dcls_selftest_en_i),
+        .inj_err_i             (dcls_inj_err_i),
+        .inj_field_sel_i       (dcls_inj_field_sel_i),
+        .inj_fsm_seu_i         (dcls_inj_fsm_seu_i),
+        .ext_store_valid_o     (dcls_ext_store_valid_w),
+        .ext_store_addr_o      (dcls_ext_store_addr_w),
+        .ext_store_data_o      (dcls_ext_store_data_w),
+        .ext_store_strb_o      (dcls_ext_store_strb_w),
+        .fsm_state_code_o      (dcls_fsm_state_code_w),
+        .legacy_fusion_state_o (dcls_legacy_fusion_state_w),
+        .active_mode_o         (dcls_active_mode_w),
+        .admit_hold_o          (),
+        .s0_admit_hold_o       (dcls_s0_admit_hold_w),
+        .s1_admit_hold_o       (dcls_s1_admit_hold_w),
+        .s0_uarch_rst_o        (dcls_s0_uarch_rst_w),
+        .s1_uarch_rst_o        (dcls_s1_uarch_rst_w),
+        .irq_mask_o            (dcls_irq_mask_w),
+        .l0_flash_inv_o        (dcls_l0_flash_inv_w),
+        .l0_snoop_en_o         (dcls_l0_snoop_en_w),
+        .l0_lockstep_mode_o    (dcls_l0_lockstep_mode_w),
+        .pred_lockstep_clear_o (),
+        .bus_clamp_o           (dcls_bus_clamp_w),
+        .safe_fault_o          (dcls_safe_fault_w),
+        .lockstep_locked_o     (dcls_lockstep_locked_w),
+        .protocol_reject_o     (dcls_protocol_reject_w),
+        .err_dr_o              (dcls_err_dr_w),
+        .fault_cause_mask_o    (dcls_fault_cause_mask_w),
+        .o_lockstep_cyc_o      (dcls_lockstep_cyc_w),
+        .o_fault_cnt_o         (dcls_fault_cnt_w)
+    );
+    /* verilator lint_on PINCONNECTEMPTY */
+  end else begin : g_trimode_dcls_off
+    assign dcls_fsm_state_code_w      = DCLS_FS_INDEPENDENT;
+    assign dcls_legacy_fusion_state_w = 3'd0;
+    assign dcls_active_mode_w         = 2'd0;
+    assign dcls_s0_admit_hold_w       = 1'b0;
+    assign dcls_s1_admit_hold_w       = 1'b0;
+    assign dcls_s0_uarch_rst_w        = 1'b0;
+    assign dcls_s1_uarch_rst_w        = 1'b0;
+    assign dcls_irq_mask_w            = 1'b0;
+    assign dcls_l0_flash_inv_w        = 1'b0;
+    assign dcls_l0_snoop_en_w         = 1'b1;
+    assign dcls_l0_lockstep_mode_w    = 1'b0;
+    assign dcls_bus_clamp_w           = 1'b0;
+    assign dcls_safe_fault_w          = 1'b0;
+    assign dcls_lockstep_locked_w     = 1'b0;
+    assign dcls_protocol_reject_w     = 1'b0;
+    assign dcls_err_dr_w              = 2'b01;
+    assign dcls_fault_cause_mask_w    = 8'd0;
+    assign dcls_lockstep_cyc_w        = 32'd0;
+    assign dcls_fault_cnt_w           = 32'd0;
+    assign dcls_ext_store_valid_w     = 1'b0;
+    assign dcls_ext_store_addr_w      = {FUS_XLEN{1'b0}};
+    assign dcls_ext_store_data_w      = {FUS_XLEN{1'b0}};
+    assign dcls_ext_store_strb_w      = 8'd0;
+    assign dcls_s0_irq_vec_w          = pod_irq_vec_i;
+    assign dcls_s1_irq_vec_w          = pod_irq_vec_i;
+    assign dcls_s0_mtime_w            = pod_mtime_i;
+    assign dcls_s1_mtime_w            = pod_mtime_i;
+    assign dcls_st_q                  = DST_IDLE;
+    assign dcls_st_cnt_q              = {DCLS_SKEW_W{1'b0}};
+    assign dcls_st_req_q              = '0;
+    assign dcls_rd_out_q              = 5'd0;
+    assign dcls_escaped_stores_q      = 32'd0;
+    for (genvar gd = 0; gd < EFF_DCLS_SKEW; gd++) begin : g_dcls_pipe_off
+      assign dcls_imem_pipe_q[gd]  = {DCLS_IM_PKT_W{1'b0}};
+      assign dcls_dmem_pipe_q[gd]  = {DCLS_DM_PKT_W{1'b0}};
+      assign dcls_extwr_pipe_q[gd] = {DCLS_EW_PKT_W{1'b0}};
+    end
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire _unused_dcls_hooks = &{1'b0, lockstep_req_i, lockstep_exit_req_i,
+                                lockstep_hard_lock_i, safety_rst_n_i,
+                                dcls_selftest_en_i, dcls_inj_err_i,
+                                dcls_inj_field_sel_i, dcls_inj_fsm_seu_i,
+                                dcls_ecc_dbe_i, dcls_sync_state_done_i,
+                                dcls_s0_ret_v_c, dcls_s1_ret_v_c,
+                                dcls_s0_ret_pc_c, dcls_s1_ret_pc_c,
+                                dcls_s0_ret_rd_c, dcls_s1_ret_rd_c,
+                                dcls_s0_ret_val_c, dcls_s1_ret_val_c,
+                                dcls_s0_csr_we_c, dcls_s1_csr_we_c,
+                                dcls_s0_csr_addr_c, dcls_s1_csr_addr_c,
+                                dcls_s0_csr_val_c, dcls_s1_csr_val_c,
+                                dcls_s0_st_v_c, dcls_s1_st_v_c,
+                                dcls_s0_st_addr_c, dcls_s1_st_addr_c,
+                                dcls_s0_st_data_c, dcls_s1_st_data_c,
+                                dcls_s0_st_strb_c, dcls_s1_st_strb_c,
+                                dcls_ext_store_valid_w, dcls_st_cnt_q,
+                                c0_ext_wr_valid_raw_c, c0_ext_wr_addr_raw_c,
+                                c0_ext_wr_bytes_raw_c, c0_snoop_coll_raw_c,
+                                dcls_s1_ew_valid_c, dcls_s1_ew_addr_c,
+                                dcls_s1_ew_bytes_c, dcls_s1_ew_all_c,
+                                s0_busy_for_fsm_c, s1_busy_for_fsm_c};
+    /* verilator lint_on UNUSEDSIGNAL */
+  end
 
   mosaic_core_fusion #(
       .RECONFIG_CYCLES (4),
@@ -673,35 +1417,37 @@ module mosaic_fused_dualcore #(
       .fuse_req_i               (fuse_req_i),
       .split_req_i              (split_req_i),
       .sw_coop_ack_i            (sw_coop_ack_i),
-      .h0_inflight_busy_i       (pod_exec_en_i ? pod_s0_busy_c : c0_inflight_busy),
-      .h1_inflight_busy_i       (pod_exec_en_i ? pod_s1_busy_c : c1_inflight_busy),
+      .h0_inflight_busy_i       (use_legacy_pod_c ? pod_s0_busy_c : c0_inflight_busy),
+      .h1_inflight_busy_i       (use_legacy_pod_c ? pod_s1_busy_c : c1_inflight_busy),
       .pending_obligations_i    (pending_obligations_i),
-      .h0_pc_i                  (pod_exec_en_i ? pod_s0_pc_q : c0_arch_pc),
-      .h1_pc_i                  (pod_exec_en_i ? pod_s1_pc_q : c1_arch_pc),
+      .h0_pc_i                  (use_legacy_pod_c ? pod_s0_pc_q : c0_arch_pc),
+      .h1_pc_i                  (use_legacy_pod_c ? pod_s1_pc_q : c1_arch_pc),
       .h0_asid_i                (asid_override_en_i ? c0_asid_override_i : c0_arch_asid),
       .h1_asid_i                (asid_override_en_i ? c1_asid_override_i : c1_arch_asid),
-      .step_valid_i             (pod_exec_en_i
+      .step_valid_i             (use_legacy_pod_c
                                    ? (pod_step_uops_c != 5'd0)
                                    : ((c0_retire_cnt != {FUS_CNT_W{1'b0}}) ||
                                       (c1_retire_cnt != {FUS_CNT_W{1'b0}}))),
-      .step_uops_i              (pod_exec_en_i ? pod_step_uops_c : step_uops_c),
-      .step_remote_op_i         (pod_exec_en_i
+      .step_uops_i              (use_legacy_pod_c ? pod_step_uops_c : step_uops_c),
+      .step_remote_op_i         (use_legacy_pod_c
                                    ? pod_step_remote_c
                                    : (fusion_active && (c1_retire_cnt != {FUS_CNT_W{1'b0}}))),
-      .fault_or_irq_i           (pod_exec_en_i
+      .fault_or_irq_i           (use_legacy_pod_c
                                    ? (pod_trap_pulse_c || fault_or_irq_i)
                                    : (c0_trap_valid || c1_trap_valid || fault_or_irq_i)),
-      .l0_barrier_done_i        (pod_exec_en_i ? pod_l0_barrier_clean_w : 1'b1),
-      .fusion_state_o           (fusion_state),
-      .fused_active_o           (fusion_active),
-      .protocol_reject_o        (o_fusion_protocol_reject_o),
-      .effective_width_o        (o_fusion_effective_width_o),
+      .l0_barrier_done_i        ((use_legacy_pod_c || TRUE_POD_EN) ? pod_l0_barrier_clean_w : 1'b1),
+      .wb_drain_done_i          (TRUE_POD_EN ? tf_wb_drain_done_c : 1'b1),
+      .lockstep_active_i        (dcls_in_lockstep_c || dcls_safe_fault_w),
+      .fusion_state_o           (fusion_state_u),
+      .fused_active_o           (fusion_active_u),
+      .protocol_reject_o        (fusion_reject_u),
+      .effective_width_o        (fusion_eff_w_u),
       .h0_saved_pc_o            (o_fusion_h0_saved_pc_o),
       .h1_saved_pc_o            (o_fusion_h1_saved_pc_o),
       .remaining_obligations_o  (o_fusion_remaining_obligations_o),
       .reconfig_cost_cycles_o   (o_fusion_reconfig_cost_cycles_o),
-      .remote_op_cost_cycles_o  (o_fusion_remote_op_cost_cycles_o),
-      .rob_ineff_cycles_o       (o_fusion_rob_ineff_cycles_o),
+      .remote_op_cost_cycles_o  (fusion_remote_cost_u),
+      .rob_ineff_cycles_o       (fusion_rob_ineff_u),
       .retired_ops_o            (o_fusion_retired_ops_o)
   );
 
@@ -761,7 +1507,7 @@ module mosaic_fused_dualcore #(
       in_ev_cause_c[i] = 6'd0;
     end
     if (!drob_ext_en_i) begin
-      if (pod_exec_en_i) begin
+      if (use_legacy_pod_c) begin
         for (int unsigned l = 0; l < POD_MAX_W; l++) begin
           if (pod_ev_valid_c[l] && (in_ev_cnt_c < FUS_SUM_W'(2 * FUS_RET_N))) begin
             wr_idx_v                = in_ev_cnt_c[IN_EV_IDX_W-1:0];
@@ -866,6 +1612,34 @@ module mosaic_fused_dualcore #(
     end
   end
 
+  logic [63:0] drob_retire_pc_w;
+  logic [63:0] drob_retire_value_w;
+
+  // Synthesizable packed DCLS + Tile-L0 hardware status/telemetry bus when `dcls_obs_en_i == 1`
+  // (keeps mosaic_fused_dualcore 100% PINMISSING-clean for all legacy callers while giving
+  // `w4_pod_top.sv` zero-hierarchical-reference synthesizable observability!)
+  wire [63:0] dcls_obs_word0_c = {
+      dcls_lockstep_cyc_w[31:0],
+      tf_wb_drain_cnt_q[3:0],
+      tf_wb_drain_done_c,
+      dcls_irq_mask_w,
+      dcls_l0_snoop_en_w,
+      dcls_l0_lockstep_mode_w,
+      pod_l0_barrier_clean_w,
+      pod_l0_mode_fused_w,
+      dcls_fault_cause_mask_w[7:0],
+      dcls_err_dr_w[1:0],
+      dcls_lockstep_locked_w,
+      dcls_safe_fault_w,
+      dcls_bus_clamp_w,
+      dcls_fsm_state_code_w[6:0],
+      dcls_active_mode_w[1:0]
+  };
+  wire [63:0] dcls_obs_word1_c = {dcls_escaped_stores_q[31:0], dcls_fault_cnt_w[31:0]};
+
+  assign o_drob_retire_value_o = dcls_obs_en_i ? dcls_obs_word0_c : drob_retire_value_w;
+  assign o_drob_retire_pc_o    = dcls_obs_en_i ? dcls_obs_word1_c : drob_retire_pc_w;
+
   mosaic_distributed_rob #(
       .NUM_SEGMENTS (4),
       .SEG_ENTRIES  (DROB_SEG_ENTRIES)
@@ -889,9 +1663,9 @@ module mosaic_fused_dualcore #(
       .retire_trap_o       (o_drob_retire_trap_o),
       .retire_seq_o        (o_drob_retire_seq_o),
       .retire_seg_o        (o_drob_retire_seg_o),
-      .retire_pc_o         (o_drob_retire_pc_o),
+      .retire_pc_o         (drob_retire_pc_w),
       .retire_rd_o         (o_drob_retire_rd_o),
-      .retire_value_o      (o_drob_retire_value_o),
+      .retire_value_o      (drob_retire_value_w),
       .retire_cause_o      (o_drob_retire_cause_o),
       .seg_flush_mask_o    (o_drob_seg_flush_mask_o),
       .head_seq_o          (o_drob_head_seq_o),
@@ -911,9 +1685,8 @@ module mosaic_fused_dualcore #(
   logic [63:0] c0_coh_wr_addr,  c1_coh_wr_addr;
   logic [3:0]  c0_coh_wr_bytes, c1_coh_wr_bytes;
   logic        c0_coh_wr_all,   c1_coh_wr_all;
-  logic        c0_coh_snoop_busy, c1_coh_snoop_busy;
 
-  // Wave 11D + 15B-1: SWMR Directory-Backed Coherent Dual-Core Crossbar
+  // Wave 11D + 15B-1 + 21: SWMR Directory-Backed Coherent Dual-Core Crossbar
   mosaic_dualcore_coh_xbar #(
       .NUM_LINES  (64),
       .LINE_WORDS (8)
@@ -921,46 +1694,46 @@ module mosaic_fused_dualcore #(
       .clk                     (clk),
       .rst                     (rst),
       .coh_xbar_en_i           (coh_xbar_en_i),
-      .c0_dmem_req_valid_i     (coh_xbar_en_i && (pod_exec_en_i ? pod_c0_dmem_req_valid : c0_core_dmem_req_valid)),
+      .c0_dmem_req_valid_i     (coh_xbar_en_i && dn0_req_valid_c),
       .c0_dmem_req_ready_o     (xbar_c0_dmem_req_ready),
-      .c0_dmem_req_we_i        (pod_exec_en_i ? pod_c0_dmem_req_we    : c0_dmem_req_s.we),
-      .c0_dmem_req_addr_i      (pod_exec_en_i ? pod_c0_dmem_req_addr  : c0_dmem_req_s.addr),
-      .c0_dmem_req_size_i      (pod_exec_en_i ? pod_c0_dmem_req_size  : c0_dmem_req_s.size),
-      .c0_dmem_req_wstrb_i     (pod_exec_en_i ? pod_c0_dmem_req_wstrb : c0_dmem_req_s.wstrb),
-      .c0_dmem_req_wdata_i     (pod_exec_en_i ? pod_c0_dmem_req_wdata : c0_dmem_req_s.wdata),
-      .c0_dmem_req_amo_i       (pod_exec_en_i ? 1'b0                  : c0_dmem_req_s.amo),
-      .c0_dmem_req_amo_op_i    (pod_exec_en_i ? 4'd0                  : 4'(c0_dmem_req_s.amo_op)),
-      .c0_dmem_req_aq_i        (pod_exec_en_i ? 1'b0                  : c0_dmem_req_s.aq),
-      .c0_dmem_req_rl_i        (pod_exec_en_i ? 1'b0                  : c0_dmem_req_s.rl),
+      .c0_dmem_req_we_i        (dn0_req_s_c.we),
+      .c0_dmem_req_addr_i      (dn0_req_s_c.addr),
+      .c0_dmem_req_size_i      (dn0_req_s_c.size),
+      .c0_dmem_req_wstrb_i     (dn0_req_s_c.wstrb),
+      .c0_dmem_req_wdata_i     (dn0_req_s_c.wdata),
+      .c0_dmem_req_amo_i       (dn0_req_s_c.amo),
+      .c0_dmem_req_amo_op_i    (4'(dn0_req_s_c.amo_op)),
+      .c0_dmem_req_aq_i        (dn0_req_s_c.aq),
+      .c0_dmem_req_rl_i        (dn0_req_s_c.rl),
       .c0_dmem_rsp_valid_o     (xbar_c0_dmem_rsp_valid),
-      .c0_dmem_rsp_ready_i     (pod_exec_en_i ? pod_c0_dmem_rsp_ready : c0_core_dmem_rsp_ready),
+      .c0_dmem_rsp_ready_i     (dn0_rsp_ready_c),
       .c0_dmem_rsp_rdata_o     (xbar_c0_dmem_rsp_rdata),
       .c0_dmem_rsp_fault_o     (xbar_c0_dmem_rsp_fault),
-      .c1_dmem_req_valid_i     (coh_xbar_en_i && (pod_exec_en_i ? pod_c1_dmem_req_valid : c1_core_dmem_req_valid)),
+      .c1_dmem_req_valid_i     (coh_xbar_en_i && dn1_req_valid_c),
       .c1_dmem_req_ready_o     (xbar_c1_dmem_req_ready),
-      .c1_dmem_req_we_i        (pod_exec_en_i ? pod_c1_dmem_req_we    : c1_dmem_req_s.we),
-      .c1_dmem_req_addr_i      (pod_exec_en_i ? pod_c1_dmem_req_addr  : c1_dmem_req_s.addr),
-      .c1_dmem_req_size_i      (pod_exec_en_i ? pod_c1_dmem_req_size  : c1_dmem_req_s.size),
-      .c1_dmem_req_wstrb_i     (pod_exec_en_i ? pod_c1_dmem_req_wstrb : c1_dmem_req_s.wstrb),
-      .c1_dmem_req_wdata_i     (pod_exec_en_i ? pod_c1_dmem_req_wdata : c1_dmem_req_s.wdata),
-      .c1_dmem_req_amo_i       (pod_exec_en_i ? 1'b0                  : c1_dmem_req_s.amo),
-      .c1_dmem_req_amo_op_i    (pod_exec_en_i ? 4'd0                  : 4'(c1_dmem_req_s.amo_op)),
-      .c1_dmem_req_aq_i        (pod_exec_en_i ? 1'b0                  : c1_dmem_req_s.aq),
-      .c1_dmem_req_rl_i        (pod_exec_en_i ? 1'b0                  : c1_dmem_req_s.rl),
+      .c1_dmem_req_we_i        (dn1_req_s_c.we),
+      .c1_dmem_req_addr_i      (dn1_req_s_c.addr),
+      .c1_dmem_req_size_i      (dn1_req_s_c.size),
+      .c1_dmem_req_wstrb_i     (dn1_req_s_c.wstrb),
+      .c1_dmem_req_wdata_i     (dn1_req_s_c.wdata),
+      .c1_dmem_req_amo_i       (dn1_req_s_c.amo),
+      .c1_dmem_req_amo_op_i    (4'(dn1_req_s_c.amo_op)),
+      .c1_dmem_req_aq_i        (dn1_req_s_c.aq),
+      .c1_dmem_req_rl_i        (dn1_req_s_c.rl),
       .c1_dmem_rsp_valid_o     (xbar_c1_dmem_rsp_valid),
-      .c1_dmem_rsp_ready_i     (pod_exec_en_i ? pod_c1_dmem_rsp_ready : c1_core_dmem_rsp_ready),
+      .c1_dmem_rsp_ready_i     (dn1_rsp_ready_c),
       .c1_dmem_rsp_rdata_o     (xbar_c1_dmem_rsp_rdata),
       .c1_dmem_rsp_fault_o     (xbar_c1_dmem_rsp_fault),
-      .c0_coh_wr_valid_i       (pod_exec_en_i ? pod_l0_s0_to_xbar_valid_w : c0_coh_wr_valid),
-      .c0_coh_wr_addr_i        (pod_exec_en_i ? pod_l0_s0_to_xbar_pa_w    : c0_coh_wr_addr),
-      .c0_coh_wr_bytes_i       (pod_exec_en_i ? 4'd8                      : c0_coh_wr_bytes),
-      .c0_coh_wr_all_i         (pod_exec_en_i ? 1'b0                      : c0_coh_wr_all),
-      .c0_coh_snoop_busy_i     (pod_exec_en_i ? 1'b0                      : c0_coh_snoop_busy),
-      .c1_coh_wr_valid_i       (pod_exec_en_i ? pod_l0_s1_to_xbar_valid_w : c1_coh_wr_valid),
-      .c1_coh_wr_addr_i        (pod_exec_en_i ? pod_l0_s1_to_xbar_pa_w    : c1_coh_wr_addr),
-      .c1_coh_wr_bytes_i       (pod_exec_en_i ? 4'd8                      : c1_coh_wr_bytes),
-      .c1_coh_wr_all_i         (pod_exec_en_i ? 1'b0                      : c1_coh_wr_all),
-      .c1_coh_snoop_busy_i     (pod_exec_en_i ? 1'b0                      : c1_coh_snoop_busy),
+      .c0_coh_wr_valid_i       (use_legacy_pod_c ? pod_l0_s0_to_xbar_valid_w : c0_coh_wr_valid),
+      .c0_coh_wr_addr_i        (use_legacy_pod_c ? pod_l0_s0_to_xbar_pa_w    : c0_coh_wr_addr),
+      .c0_coh_wr_bytes_i       (use_legacy_pod_c ? 4'd8                      : c0_coh_wr_bytes),
+      .c0_coh_wr_all_i         (use_legacy_pod_c ? 1'b0                      : c0_coh_wr_all),
+      .c0_coh_snoop_busy_i     (use_legacy_pod_c ? 1'b0                      : c0_coh_snoop_busy),
+      .c1_coh_wr_valid_i       (use_legacy_pod_c ? pod_l0_s1_to_xbar_valid_w : (!dcls_in_lockstep_c && c1_coh_wr_valid)),
+      .c1_coh_wr_addr_i        (use_legacy_pod_c ? pod_l0_s1_to_xbar_pa_w    : c1_coh_wr_addr),
+      .c1_coh_wr_bytes_i       (use_legacy_pod_c ? 4'd8                      : c1_coh_wr_bytes),
+      .c1_coh_wr_all_i         (use_legacy_pod_c ? 1'b0                      : (!dcls_in_lockstep_c && c1_coh_wr_all)),
+      .c1_coh_snoop_busy_i     (use_legacy_pod_c ? 1'b0                      : (!dcls_in_lockstep_c && c1_coh_snoop_busy)),
       .c0_snoop_valid_o        (xbar_c0_snoop_valid),
       .c0_snoop_addr_o         (xbar_c0_snoop_addr),
       .c0_snoop_bytes_o        (xbar_c0_snoop_bytes),
@@ -996,8 +1769,10 @@ module mosaic_fused_dualcore #(
       .o_coh_wb_drain_ctr_o    (o_coh_wb_drain_ctr_o),
       .o_coh_evict_snoop_ctr_o (o_coh_evict_snoop_ctr_o),
       .o_coh_upg_ctr_o         (o_coh_upg_ctr_o),
-      .pod_fused_mode_i        (pod_exec_en_i && pod_l0_mode_fused_w),
-      .pod_flash_inv_i         (pod_exec_en_i && fusion_trans_hold)
+      // Keep full WB-L1D directory tracking intact in TRUE_POD_EN so external DMA
+      // snoops properly drain dirty WB-L1D lines in both SPLIT and FUSED modes!
+      .pod_fused_mode_i        (use_legacy_pod_c && pod_l0_mode_fused_w),
+      .pod_flash_inv_i         (use_legacy_pod_c && fusion_trans_hold)
   );
 
   logic        c0_dmem_wr_valid_q, c1_dmem_wr_valid_q;
@@ -1013,14 +1788,14 @@ module mosaic_fused_dualcore #(
       c1_dmem_wr_addr_q  <= 64'd0;
       c1_dmem_wr_bytes_q <= 4'd0;
     end else begin
-      c0_dmem_wr_valid_q <= c0_dmem_req_valid_o && c0_dmem_req_ready_i &&
-                            (c0_dmem_req_s.we || c0_dmem_req_s.amo);
-      c0_dmem_wr_addr_q  <= c0_dmem_req_s.addr;
-      c0_dmem_wr_bytes_q <= c0_dmem_req_s.size[2] ? 4'd8 : 4'(1 << c0_dmem_req_s.size[1:0]);
-      c1_dmem_wr_valid_q <= c1_dmem_req_valid_o && c1_dmem_req_ready_i &&
-                            (c1_dmem_req_s.we || c1_dmem_req_s.amo);
-      c1_dmem_wr_addr_q  <= c1_dmem_req_s.addr;
-      c1_dmem_wr_bytes_q <= c1_dmem_req_s.size[2] ? 4'd8 : 4'(1 << c1_dmem_req_s.size[1:0]);
+      c0_dmem_wr_valid_q <= dn0_req_valid_c && dn0_req_ready_c &&
+                            (dn0_req_s_c.we || dn0_req_s_c.amo);
+      c0_dmem_wr_addr_q  <= dn0_req_s_c.addr;
+      c0_dmem_wr_bytes_q <= dn0_req_s_c.size[2] ? 4'd8 : 4'(1 << dn0_req_s_c.size[1:0]);
+      c1_dmem_wr_valid_q <= dn1_req_valid_c && dn1_req_ready_c &&
+                            (dn1_req_s_c.we || dn1_req_s_c.amo);
+      c1_dmem_wr_addr_q  <= dn1_req_s_c.addr;
+      c1_dmem_wr_bytes_q <= dn1_req_s_c.size[2] ? 4'd8 : 4'(1 << dn1_req_s_c.size[1:0]);
     end
   end
 
@@ -1033,13 +1808,15 @@ module mosaic_fused_dualcore #(
   logic [3:0]  c0_ext_wr_bytes_c, c1_ext_wr_bytes_c;
   logic        c0_snoop_coll_c,   c1_snoop_coll_c;
 
+  wire peer_snoop_active_c = peer_l1_snoop_en_i && !dcls_in_lockstep_c && !dcls_latched_fault_c;
+
 `ifdef MOSAIC_FUS_MUTANT_NO_WB_L1D_SNOOP
   // NEGATIVE CONTROL: pre-Wave-10E blind spot -- ignore CPU-side WB-L1D store commits
-  assign c0_peer_wr_v_c     = c1_dmem_wr_valid_q;
+  assign c0_peer_wr_v_c     = peer_snoop_active_c && c1_dmem_wr_valid_q;
   assign c0_peer_wr_addr_c  = c1_dmem_wr_addr_q;
   assign c0_peer_wr_bytes_c = c1_dmem_wr_bytes_q;
   assign c0_peer_wr_all_c   = 1'b0;
-  assign c1_peer_wr_v_c     = c0_dmem_wr_valid_q;
+  assign c1_peer_wr_v_c     = peer_snoop_active_c && c0_dmem_wr_valid_q;
   assign c1_peer_wr_addr_c  = c0_dmem_wr_addr_q;
   assign c1_peer_wr_bytes_c = c0_dmem_wr_bytes_q;
   assign c1_peer_wr_all_c   = 1'b0;
@@ -1050,40 +1827,67 @@ module mosaic_fused_dualcore #(
                             c0_coh_wr_all ^ c1_coh_wr_all;
   /* verilator lint_on UNUSEDSIGNAL */
 `else
-  assign c0_peer_wr_v_c     = c1_coh_wr_valid || c1_dmem_wr_valid_q;
+  assign c0_peer_wr_v_c     = peer_snoop_active_c && (c1_coh_wr_valid || c1_dmem_wr_valid_q);
   assign c0_peer_wr_addr_c  = c1_coh_wr_valid ? c1_coh_wr_addr  : c1_dmem_wr_addr_q;
   assign c0_peer_wr_bytes_c = c1_coh_wr_valid ? c1_coh_wr_bytes : c1_dmem_wr_bytes_q;
-  assign c0_peer_wr_all_c   = c1_coh_wr_all ||
+  assign c0_peer_wr_all_c   = peer_snoop_active_c && (c1_coh_wr_all ||
                               (c1_coh_wr_valid && c1_dmem_wr_valid_q &&
-                               (c1_coh_wr_addr[63:6] != c1_dmem_wr_addr_q[63:6]));
-  assign c1_peer_wr_v_c     = c0_coh_wr_valid || c0_dmem_wr_valid_q;
+                               (c1_coh_wr_addr[63:6] != c1_dmem_wr_addr_q[63:6])));
+  assign c1_peer_wr_v_c     = peer_snoop_active_c && (c0_coh_wr_valid || c0_dmem_wr_valid_q);
   assign c1_peer_wr_addr_c  = c0_coh_wr_valid ? c0_coh_wr_addr  : c0_dmem_wr_addr_q;
   assign c1_peer_wr_bytes_c = c0_coh_wr_valid ? c0_coh_wr_bytes : c0_dmem_wr_bytes_q;
-  assign c1_peer_wr_all_c   = c0_coh_wr_all ||
+  assign c1_peer_wr_all_c   = peer_snoop_active_c && (c0_coh_wr_all ||
                               (c0_coh_wr_valid && c0_dmem_wr_valid_q &&
-                               (c0_coh_wr_addr[63:6] != c0_dmem_wr_addr_q[63:6]));
+                               (c0_coh_wr_addr[63:6] != c0_dmem_wr_addr_q[63:6])));
 `endif
 
-  assign c0_ext_wr_valid_c = coh_xbar_en_i ? xbar_c0_snoop_valid : (c0_ext_write_valid_i || c0_peer_wr_v_c);
-  assign c0_ext_wr_addr_c  = coh_xbar_en_i ? xbar_c0_snoop_addr  : (c0_ext_write_valid_i ? c0_ext_write_addr_i : c0_peer_wr_addr_c);
-  assign c0_ext_wr_bytes_c = coh_xbar_en_i ? xbar_c0_snoop_bytes : (c0_ext_write_valid_i ? c0_ext_write_bytes_i : c0_peer_wr_bytes_c);
-  assign c0_snoop_coll_c   = coh_xbar_en_i ? xbar_c0_snoop_all   : (c0_peer_wr_all_c ||
-                             (c0_ext_write_valid_i && c0_peer_wr_v_c &&
-                              (c0_ext_write_addr_i[63:6] != c0_peer_wr_addr_c[63:6])));
+  assign c0_ext_wr_valid_raw_c = coh_xbar_en_i ? xbar_c0_snoop_valid : (c0_ext_write_valid_i || c0_peer_wr_v_c);
+  assign c0_ext_wr_addr_raw_c  = coh_xbar_en_i ? xbar_c0_snoop_addr  : (c0_ext_write_valid_i ? c0_ext_write_addr_i : c0_peer_wr_addr_c);
+  assign c0_ext_wr_bytes_raw_c = coh_xbar_en_i ? xbar_c0_snoop_bytes : (c0_ext_write_valid_i ? c0_ext_write_bytes_i : c0_peer_wr_bytes_c);
+  assign c0_snoop_coll_raw_c   = coh_xbar_en_i ? xbar_c0_snoop_all   : (c0_peer_wr_all_c ||
+                                 (c0_ext_write_valid_i && c0_peer_wr_v_c &&
+                                  (c0_ext_write_addr_i[63:6] != c0_peer_wr_addr_c[63:6])));
 
-  assign c1_ext_wr_valid_c = coh_xbar_en_i ? xbar_c1_snoop_valid : (c1_ext_write_valid_i || c1_peer_wr_v_c);
-  assign c1_ext_wr_addr_c  = coh_xbar_en_i ? xbar_c1_snoop_addr  : (c1_ext_write_valid_i ? c1_ext_write_addr_i : c1_peer_wr_addr_c);
-  assign c1_ext_wr_bytes_c = coh_xbar_en_i ? xbar_c1_snoop_bytes : (c1_ext_write_valid_i ? c1_ext_write_bytes_i : c1_peer_wr_bytes_c);
-  assign c1_snoop_coll_c   = coh_xbar_en_i ? xbar_c1_snoop_all   : (c1_peer_wr_all_c ||
-                             (c1_ext_write_valid_i && c1_peer_wr_v_c &&
-                              (c1_ext_write_addr_i[63:6] != c1_peer_wr_addr_c[63:6])));
+  assign c0_ext_wr_valid_c = dcls_in_sync_c ? 1'b0 : c0_ext_wr_valid_raw_c;
+  assign c0_ext_wr_addr_c  = c0_ext_wr_addr_raw_c;
+  assign c0_ext_wr_bytes_c = c0_ext_wr_bytes_raw_c;
+  assign c0_snoop_coll_c   = (dcls_in_sync_c ? 1'b0 : c0_snoop_coll_raw_c) || tf_c0_flush_all_c;
+
+  assign c1_ext_wr_valid_c = dcls_in_sync_c         ? 1'b0
+                           : dcls_lockstep_active_c ? dcls_s1_ew_valid_c
+                           : (coh_xbar_en_i ? xbar_c1_snoop_valid : (c1_ext_write_valid_i || c1_peer_wr_v_c));
+  assign c1_ext_wr_addr_c  = dcls_lockstep_active_c ? dcls_s1_ew_addr_c
+                           : (coh_xbar_en_i ? xbar_c1_snoop_addr  : (c1_ext_write_valid_i ? c1_ext_write_addr_i : c1_peer_wr_addr_c));
+  assign c1_ext_wr_bytes_c = dcls_lockstep_active_c ? dcls_s1_ew_bytes_c
+                           : (coh_xbar_en_i ? xbar_c1_snoop_bytes : (c1_ext_write_valid_i ? c1_ext_write_bytes_i : c1_peer_wr_bytes_c));
+  assign c1_snoop_coll_c   = (dcls_in_sync_c         ? 1'b0
+                            : dcls_lockstep_active_c ? dcls_s1_ew_all_c
+                            : (coh_xbar_en_i ? xbar_c1_snoop_all : (c1_peer_wr_all_c ||
+                               (c1_ext_write_valid_i && c1_peer_wr_v_c &&
+                                (c1_ext_write_addr_i[63:6] != c1_peer_wr_addr_c[63:6]))))) ||
+                             tf_c1_flush_all_c;
+
+  wire c0_rst_c = rst || (ENABLE_TRIMODE_DCLS && dcls_s0_uarch_rst_w);
+  wire c1_rst_c = rst || (ENABLE_TRIMODE_DCLS && dcls_s1_uarch_rst_w);
 
   mosaic_core #(
-      .HART_ID  (FUS_HART0_PARAM),
-      .RESET_PC (CORE0_RESET_PC)
+      .HART_ID             (FUS_HART0_PARAM),
+      .RESET_PC            (CORE0_RESET_PC),
+      .VEC_ENABLE          (VEC_ENABLE),
+      .BR_CKPTS            (BR_CKPTS),
+      .VEC_COMPACT_PIPE128 (VEC_COMPACT_PIPE128),
+      .GENERATE_UNCONV     (GENERATE_UNCONV),
+      .PMM_PMLEN16_EN      (PMM_PMLEN16_EN),
+      .ENABLE_PG16K        (ENABLE_PG16K),
+      .CORE_FE_LBUF_LINES  (CORE_FE_LBUF_LINES),
+      .CORE_LB_DEPTH       (CORE_LB_DEPTH),
+      .CORE_BPU_UPD_N      (CORE_BPU_UPD_N),
+      .CORE_FE_PF_N        (CORE_FE_PF_N),
+      .L1_REG_DOUT_EN      (L1_REG_DOUT_EN),
+      .ICG_EN              (ICG_EN)
   ) u_c0 (
       .clk                  (clk),
-      .rst                  (rst),
+      .rst                  (c0_rst_c),
       .fab_dyn_i            (fab_dyn_i),
       .fab_sched_mode_i     (2'b00),
       .cache_en_i           (cache_en_i),
@@ -1096,10 +1900,10 @@ module mosaic_fused_dualcore #(
       .vec_coalesce_dis_i   (1'b0),
       .imem_req_valid       (c0_core_imem_req_valid),
       .imem_req             (c0_imem_req_s),
-      .imem_req_ready       (!pod_exec_en_i && c0_imem_req_ready_i),
+      .imem_req_ready       (c0_imem_req_ready_to_core_c),
       .imem_req_id          (c0_core_imem_req_id),
       .imem_req_epoch       (c0_core_imem_req_epoch),
-      .imem_rsp_valid       (!pod_exec_en_i && c0_imem_rsp_valid_i),
+      .imem_rsp_valid       (c0_imem_rsp_valid_to_core_c),
       .imem_rsp_ready       (c0_core_imem_rsp_ready),
       .imem_rsp             (c0_imem_rsp_s),
       .imem_rsp_id          (c0_imem_rsp_id_i),
@@ -1145,16 +1949,16 @@ module mosaic_fused_dualcore #(
       .ev_len               (),
       .ev_insn              (),
       .ev_id                (),
-      .ev_reg_we            (o_c0_ev_reg_we_o),
+      .ev_reg_we            (c0_ev_reg_we_w),
       .ev_rd                (c0_ev_rd),
       .ev_value             (c0_ev_value),
-      .ev_store             (o_c0_ev_store_o),
-      .ev_store_addr        (o_c0_ev_store_addr_o),
-      .ev_store_data        (o_c0_ev_store_data_o),
+      .ev_store             (c0_ev_store_w),
+      .ev_store_addr        (c0_ev_store_addr_w),
+      .ev_store_data        (c0_ev_store_data_w),
       .ev_store_size        (),
-      .ev_csr_we            (),
-      .ev_csr_addr          (),
-      .ev_csr_value         (),
+      .ev_csr_we            (c0_ev_csr_we_w),
+      .ev_csr_addr          (c0_ev_csr_addr_w),
+      .ev_csr_value         (c0_ev_csr_value_w),
       .ev_trap_cause        (c0_ev_trap_cause),
       .ev_trap_tval         (),
       .o_mem_lq_alloc       (),
@@ -1239,10 +2043,11 @@ module mosaic_fused_dualcore #(
       .o_ckpt_ctr           (),
       .o_dbg_redir_bundle   (),
       .o_dbg_fetch_state    (),
-      .irq_soft_i           (1'b0),
-      .irq_timer_i          (1'b0),
-      .irq_ext_i            (1'b0),
-      .mtime_i              (64'd0),
+      .irq_soft_i           (dcls_s0_irq_vec_w[0]),
+      .irq_timer_i          (dcls_s0_irq_vec_w[1]),
+      .irq_ext_i            (dcls_s0_irq_vec_w[2]),
+      .irq_seip_i           (dcls_s0_irq_vec_w[3]),
+      .mtime_i              (dcls_s0_mtime_w),
       .o_csr_mstatus        (),
       .o_csr_mtvec          (),
       .o_csr_mepc           (),
@@ -1312,7 +2117,7 @@ module mosaic_fused_dualcore #(
       .o_csr_mret_ctr       (),
       .o_trap_valid         (c0_trap_valid),
       .o_trap_is_irq        (),
-      .o_trap_cause         (),
+      .o_trap_cause         (c0_trap_cause_w),
       .o_trap_tval          (),
       .o_trap_epc           (),
       .o_trap_target        (),
@@ -1465,11 +2270,23 @@ module mosaic_fused_dualcore #(
   );
 
   mosaic_core #(
-      .HART_ID  (FUS_HART1_PARAM),
-      .RESET_PC (CORE1_RESET_PC)
+      .HART_ID             (FUS_HART1_PARAM),
+      .RESET_PC            (CORE1_RESET_PC),
+      .VEC_ENABLE          (VEC_ENABLE),
+      .BR_CKPTS            (BR_CKPTS),
+      .VEC_COMPACT_PIPE128 (VEC_COMPACT_PIPE128),
+      .GENERATE_UNCONV     (GENERATE_UNCONV),
+      .PMM_PMLEN16_EN      (PMM_PMLEN16_EN),
+      .ENABLE_PG16K        (ENABLE_PG16K),
+      .CORE_FE_LBUF_LINES  (CORE_FE_LBUF_LINES),
+      .CORE_LB_DEPTH       (CORE_LB_DEPTH),
+      .CORE_BPU_UPD_N      (CORE_BPU_UPD_N),
+      .CORE_FE_PF_N        (CORE_FE_PF_N),
+      .L1_REG_DOUT_EN      (L1_REG_DOUT_EN),
+      .ICG_EN              (ICG_EN)
   ) u_c1 (
       .clk                  (clk),
-      .rst                  (rst),
+      .rst                  (c1_rst_c),
       .fab_dyn_i            (fab_dyn_i),
       .fab_sched_mode_i     (2'b00),
       .cache_en_i           (cache_en_i),
@@ -1482,15 +2299,15 @@ module mosaic_fused_dualcore #(
       .vec_coalesce_dis_i   (1'b0),
       .imem_req_valid       (c1_core_imem_req_valid),
       .imem_req             (c1_imem_req_s),
-      .imem_req_ready       (!pod_exec_en_i && c1_imem_req_ready_i),
+      .imem_req_ready       (c1_imem_req_ready_to_core_c),
       .imem_req_id          (c1_core_imem_req_id),
       .imem_req_epoch       (c1_core_imem_req_epoch),
-      .imem_rsp_valid       (!pod_exec_en_i && c1_imem_rsp_valid_i),
+      .imem_rsp_valid       (c1_imem_rsp_valid_to_core_c),
       .imem_rsp_ready       (c1_core_imem_rsp_ready),
       .imem_rsp             (c1_imem_rsp_s),
-      .imem_rsp_id          (c1_imem_rsp_id_i),
-      .imem_rsp_epoch       (c1_imem_rsp_epoch_i),
-      .imem_rsp_len         (c1_imem_rsp_len_i),
+      .imem_rsp_id          (c1_imem_rsp_id_to_core_c),
+      .imem_rsp_epoch       (c1_imem_rsp_epoch_to_core_c),
+      .imem_rsp_len         (c1_imem_rsp_len_to_core_c),
       .dmem_req_valid       (c1_core_dmem_req_valid),
       .dmem_req             (c1_dmem_req_s),
       .dmem_req_ready       (c1_core_dmem_req_ready),
@@ -1531,16 +2348,16 @@ module mosaic_fused_dualcore #(
       .ev_len               (),
       .ev_insn              (),
       .ev_id                (),
-      .ev_reg_we            (o_c1_ev_reg_we_o),
+      .ev_reg_we            (c1_ev_reg_we_w),
       .ev_rd                (c1_ev_rd),
       .ev_value             (c1_ev_value),
-      .ev_store             (o_c1_ev_store_o),
-      .ev_store_addr        (o_c1_ev_store_addr_o),
-      .ev_store_data        (o_c1_ev_store_data_o),
+      .ev_store             (c1_ev_store_w),
+      .ev_store_addr        (c1_ev_store_addr_w),
+      .ev_store_data        (c1_ev_store_data_w),
       .ev_store_size        (),
-      .ev_csr_we            (),
-      .ev_csr_addr          (),
-      .ev_csr_value         (),
+      .ev_csr_we            (c1_ev_csr_we_w),
+      .ev_csr_addr          (c1_ev_csr_addr_w),
+      .ev_csr_value         (c1_ev_csr_value_w),
       .ev_trap_cause        (c1_ev_trap_cause),
       .ev_trap_tval         (),
       .o_mem_lq_alloc       (),
@@ -1625,10 +2442,11 @@ module mosaic_fused_dualcore #(
       .o_ckpt_ctr           (),
       .o_dbg_redir_bundle   (),
       .o_dbg_fetch_state    (),
-      .irq_soft_i           (1'b0),
-      .irq_timer_i          (1'b0),
-      .irq_ext_i            (1'b0),
-      .mtime_i              (64'd0),
+      .irq_soft_i           (dcls_s1_irq_vec_w[0]),
+      .irq_timer_i          (dcls_s1_irq_vec_w[1]),
+      .irq_ext_i            (dcls_s1_irq_vec_w[2]),
+      .irq_seip_i           (dcls_s1_irq_vec_w[3]),
+      .mtime_i              (dcls_s1_mtime_w),
       .o_csr_mstatus        (),
       .o_csr_mtvec          (),
       .o_csr_mepc           (),
@@ -1698,7 +2516,7 @@ module mosaic_fused_dualcore #(
       .o_csr_mret_ctr       (),
       .o_trap_valid         (c1_trap_valid),
       .o_trap_is_irq        (),
-      .o_trap_cause         (),
+      .o_trap_cause         (c1_trap_cause_w),
       .o_trap_tval          (),
       .o_trap_epc           (),
       .o_trap_target        (),
@@ -1852,25 +2670,611 @@ module mosaic_fused_dualcore #(
   /* verilator lint_on PINCONNECTEMPTY */
 
   // =========================================================================
-  // Wave 15B-1: Split/Merge Tile-L0 Coherency Controller (`u_tile_l0_coh`)
-  // + Live Power-of-2 Pairwise Pod Execution Engine (`pod_exec_en_i == 1`)
+  // Split/Merge Tile-L0 Coherency Controller (`u_tile_l0_coh`)
   // =========================================================================
-  // Pedagogical Design Note (UW-Madison ECE 551 + ECE 552):
-  //   * In Split Mode (`FS_INDEPENDENT`), Slice 0 and Slice 1 each execute up
-  //     to `POD_W` instructions/cycle (`1W` for W2 Pod, `2W` for W4 Pod) over
-  //     private `4 KiB` Tile-L0 banks with cross-slice SWMR snoop invalidation.
-  //   * On `FUSE` (`FS_STOP_ADMIT -> FS_DRAIN_EXPORT`), buffered stores in
-  //     `pod_lsq_bridge` drain to shared RAM, `u_tile_l0_coh` executes a 1-cyc
-  //     Flash-Invalidate barrier, and both slices switch into `FS_FUSED_RUN`:
-  //       - `pod_steer_c` tracks `rd_slice_q[0:31]` + `rd_fresh_q[0:31]` to
-  //         keep short dependent ALU chains local (0-cycle bypass) while
-  //         spreading independent ops across both slices (`2*POD_W` peak IPC).
-  //       - `pod_lsq_bridge` disambiguates cross-slice loads vs active stores
-  //         using global `u_drob`-aligned sequence ages (0-cycle cross-slice
-  //         forwarding on full byte coverage, clean stall/drain on partial).
-  //       - `u_tile_l0_coh` automatically interleaves Bank 0 (`pa[6]==0`) and
-  //         Bank 1 (`pa[6]==1`) into a unified `8 KiB` 2-bank L0 feeding BOTH
-  //         LSUs concurrently with strictly 1R1W SRAMs (zero 3-port SRAM).
+  // Shared by BOTH `TRUE_POD_EN == 1` (live coherent data accelerator for
+  // real RVA23 u_c0/u_c1 in 4K+4K Split / 8K XOR-interleaved Fused / isolated
+  // Lockstep) AND `TRUE_POD_EN == 0` (legacy Wave 15B-1 synthetic pod engine).
+  logic         pod_l0_s0_req_valid_c, pod_l0_s1_req_valid_c;
+  logic [63:0]  pod_l0_s0_req_pa_c,    pod_l0_s1_req_pa_c;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic         pod_l0_s0_req_ready_w, pod_l0_s1_req_ready_w;
+  logic         pod_l0_s0_fill_acc_w,  pod_l0_s1_fill_acc_w;
+  logic         pod_l0_dual_bank_hit_w;
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic         pod_l0_s0_req_hit_w,   pod_l0_s1_req_hit_w;
+  logic         pod_l0_s0_rsp_valid_w, pod_l0_s1_rsp_valid_w;
+  logic [63:0]  pod_l0_s0_rsp_rdata_w, pod_l0_s1_rsp_rdata_w;
+  logic         pod_l0_s0_conflict_w,  pod_l0_s1_conflict_w;
+  logic         pod_l0_s0_fill_valid_c, pod_l0_s1_fill_valid_c;
+  logic [63:0]  pod_l0_s0_fill_pa_c,    pod_l0_s1_fill_pa_c;
+  logic [511:0] pod_l0_s0_fill_data_c,  pod_l0_s1_fill_data_c;
+  logic         pod_l0_s0_wr_valid_c,   pod_l0_s1_wr_valid_c;
+  logic [63:0]  pod_l0_s0_wr_pa_c,      pod_l0_s1_wr_pa_c;
+
+  wire l0a0_dm_wr_fire_c = TRUE_POD_EN && c0_core_dmem_req_valid && c0_req_is_wr_c &&
+                           !dcls_in_lockstep_c && !dcls_latched_fault_c;
+  wire l0a1_dm_wr_fire_c = TRUE_POD_EN && c1_core_dmem_req_valid && c1_req_is_wr_c &&
+                           !dcls_in_lockstep_c && !dcls_latched_fault_c;
+  wire l0_xs0_coll_c     = TRUE_POD_EN && (c0_coh_wr_all ||
+                           (c0_coh_wr_valid && l0a0_dm_wr_fire_c &&
+                            (c0_coh_wr_addr[63:6] != c0_dmem_req_s.addr[63:6])));
+  wire l0_xs1_coll_c     = TRUE_POD_EN && (c1_coh_wr_all ||
+                           (c1_coh_wr_valid && l0a1_dm_wr_fire_c &&
+                            (c1_coh_wr_addr[63:6] != c1_dmem_req_s.addr[63:6])));
+
+  mosaic_tile_l0_pod_coh #(
+      .BANK_LINES    (64),
+      .LINE_WORDS    (8),
+      .PA_W          (64),
+      .SYNC_DATA_RD  (1'b1),
+      .XOR_BANK_HASH (L0_XOR_BANK_HASH),
+      .SYNC_TAG_RD   (L0_SYNC_TAG_RD)
+  ) u_tile_l0_coh (
+      .clk_i                    (clk),
+      .rst_i                    (rst),
+      .fusion_state_i           (fusion_state),
+      .flash_inv_i              (dcls_l0_flash_inv_w),
+      .lockstep_mode_i          (dcls_l0_lockstep_mode_w),
+      .mode_fused_o             (pod_l0_mode_fused_w),
+      .barrier_clean_o          (pod_l0_barrier_clean_w),
+      .s0_req_valid_i           (TRUE_POD_EN ? l0a0_l0_req_valid_c  : (use_legacy_pod_c && pod_l0_s0_req_valid_c)),
+      .s0_req_pa_i              (TRUE_POD_EN ? l0a0_l0_req_pa_c     : pod_l0_s0_req_pa_c),
+      .s0_req_ready_o           (pod_l0_s0_req_ready_w),
+      .s0_req_hit_o             (pod_l0_s0_req_hit_w),
+      .s0_rsp_valid_o           (pod_l0_s0_rsp_valid_w),
+      .s0_rsp_rdata_o           (pod_l0_s0_rsp_rdata_w),
+      .s0_bank_conflict_o       (pod_l0_s0_conflict_w),
+      .s1_req_valid_i           (TRUE_POD_EN ? l0a1_l0_req_valid_c  : (use_legacy_pod_c && pod_l0_s1_req_valid_c)),
+      .s1_req_pa_i              (TRUE_POD_EN ? l0a1_l0_req_pa_c     : pod_l0_s1_req_pa_c),
+      .s1_req_ready_o           (pod_l0_s1_req_ready_w),
+      .s1_req_hit_o             (pod_l0_s1_req_hit_w),
+      .s1_rsp_valid_o           (pod_l0_s1_rsp_valid_w),
+      .s1_rsp_rdata_o           (pod_l0_s1_rsp_rdata_w),
+      .s1_bank_conflict_o       (pod_l0_s1_conflict_w),
+      .s0_fill_valid_i          (TRUE_POD_EN ? l0a0_l0_fill_valid_c : (use_legacy_pod_c && pod_l0_s0_fill_valid_c)),
+      .s0_fill_pa_i             (TRUE_POD_EN ? l0a0_l0_fill_pa_c    : pod_l0_s0_fill_pa_c),
+      .s0_fill_data_i           (TRUE_POD_EN ? l0a0_l0_fill_data_c  : pod_l0_s0_fill_data_c),
+      .s0_fill_accepted_o       (pod_l0_s0_fill_acc_w),
+      .s1_fill_valid_i          (TRUE_POD_EN ? l0a1_l0_fill_valid_c : (use_legacy_pod_c && pod_l0_s1_fill_valid_c)),
+      .s1_fill_pa_i             (TRUE_POD_EN ? l0a1_l0_fill_pa_c    : pod_l0_s1_fill_pa_c),
+      .s1_fill_data_i           (TRUE_POD_EN ? l0a1_l0_fill_data_c  : pod_l0_s1_fill_data_c),
+      .s1_fill_accepted_o       (pod_l0_s1_fill_acc_w),
+      .s0_wr_valid_i            (TRUE_POD_EN ? (c0_coh_wr_valid || l0a0_dm_wr_fire_c)
+                                             : (use_legacy_pod_c && pod_l0_s0_wr_valid_c)),
+      .s0_wr_pa_i               (TRUE_POD_EN ? (c0_coh_wr_valid ? c0_coh_wr_addr : c0_dmem_req_s.addr)
+                                             : pod_l0_s0_wr_pa_c),
+      .s1_wr_valid_i            (TRUE_POD_EN ? (c1_coh_wr_valid || l0a1_dm_wr_fire_c)
+                                             : (use_legacy_pod_c && pod_l0_s1_wr_valid_c)),
+      .s1_wr_pa_i               (TRUE_POD_EN ? (c1_coh_wr_valid ? c1_coh_wr_addr : c1_dmem_req_s.addr)
+                                             : pod_l0_s1_wr_pa_c),
+      .xbar_s0_snoop_valid_i    ((coh_xbar_en_i ? xbar_c0_snoop_valid : c0_ext_write_valid_i) || l0_xs0_coll_c),
+      .xbar_s0_snoop_pa_i       (coh_xbar_en_i ? xbar_c0_snoop_addr  : c0_ext_write_addr_i),
+      .xbar_s0_snoop_all_i      ((coh_xbar_en_i ? xbar_c0_snoop_all   : 1'b0) || l0_xs0_coll_c),
+      .xbar_s1_snoop_valid_i    ((coh_xbar_en_i ? xbar_c1_snoop_valid : c1_ext_write_valid_i) || l0_xs1_coll_c),
+      .xbar_s1_snoop_pa_i       (coh_xbar_en_i ? xbar_c1_snoop_addr  : c1_ext_write_addr_i),
+      .xbar_s1_snoop_all_i      ((coh_xbar_en_i ? xbar_c1_snoop_all   : 1'b0) || l0_xs1_coll_c),
+      .s0_to_xbar_snoop_valid_o (pod_l0_s0_to_xbar_valid_w),
+      .s0_to_xbar_snoop_pa_o    (pod_l0_s0_to_xbar_pa_w),
+      .s1_to_xbar_snoop_valid_o (pod_l0_s1_to_xbar_valid_w),
+      .s1_to_xbar_snoop_pa_o    (pod_l0_s1_to_xbar_pa_w),
+      .dual_bank_hit_o          (pod_l0_dual_bank_hit_w),
+      .o_s0_hit_cnt_o           (pod_l0_s0_hit_cnt_w),
+      .o_s1_hit_cnt_o           (pod_l0_s1_hit_cnt_w),
+      .o_dual_bank_hit_cnt_o    (pod_l0_dual_bank_hit_cnt_w),
+      .o_snoop_inv_cnt_o        (pod_l0_snoop_inv_cnt_w),
+      .o_flash_inv_cnt_o        (pod_l0_flash_inv_cnt_w),
+      .o_bank_conflict_cnt_o    (pod_l0_bank_conflict_cnt_w)
+  );
+
+  // =========================================================================
+  // Wave 21 P0-POD-0: True Hardware Dual-W2 Pod Coherent Tile-L0 Accelerator
+  // (`TRUE_POD_EN == 1`) vs Legacy Synthetic RV64IM Pod Engine (`TRUE_POD_EN == 0`)
+  // =========================================================================
+  if (TRUE_POD_EN) begin : g_true_pod_l0a
+    // Tie off pruned legacy synthetic RV64IM pod wires cleanly
+    assign pod_c0_imem_req_valid = 1'b0;
+    assign pod_c0_imem_req_addr  = 64'd0;
+    assign pod_c0_imem_req_size  = 3'd0;
+    assign pod_c0_imem_rsp_ready = 1'b0;
+    assign pod_c1_imem_req_valid = 1'b0;
+    assign pod_c1_imem_req_addr  = 64'd0;
+    assign pod_c1_imem_req_size  = 3'd0;
+    assign pod_c1_imem_rsp_ready = 1'b0;
+
+    assign pod_c0_dmem_req_valid = 1'b0;
+    assign pod_c0_dmem_req_we    = 1'b0;
+    assign pod_c0_dmem_req_addr  = 64'd0;
+    assign pod_c0_dmem_req_size  = 3'd0;
+    assign pod_c0_dmem_req_wstrb = 8'd0;
+    assign pod_c0_dmem_req_wdata = 64'd0;
+    assign pod_c0_dmem_rsp_ready = 1'b0;
+    assign pod_c1_dmem_req_valid = 1'b0;
+    assign pod_c1_dmem_req_we    = 1'b0;
+    assign pod_c1_dmem_req_addr  = 64'd0;
+    assign pod_c1_dmem_req_size  = 3'd0;
+    assign pod_c1_dmem_req_wstrb = 8'd0;
+    assign pod_c1_dmem_req_wdata = 64'd0;
+    assign pod_c1_dmem_rsp_ready = 1'b0;
+
+    assign pod_s0_pc_q            = 64'd0;
+    assign pod_s1_pc_q            = 64'd0;
+    assign pod_s0_busy_c          = 1'b0;
+    assign pod_s1_busy_c          = 1'b0;
+    assign pod_step_uops_c        = 5'd0;
+    assign pod_step_remote_c      = 1'b0;
+    assign pod_trap_pulse_c       = 1'b0;
+    assign pod_s0_retire_cnt_q    = 32'd0;
+    assign pod_s1_retire_cnt_q    = 32'd0;
+    assign pod_s0_halted_q        = 1'b0;
+    assign pod_s1_halted_q        = 1'b0;
+    assign pod_s0_dbg_reg_w       = 64'd0;
+    assign pod_s1_dbg_reg_w       = 64'd0;
+    assign pod_co_steered_cnt_q   = 32'd0;
+    assign pod_local_bypass_cnt_q = 32'd0;
+    assign pod_remote_stall_cnt_q = 32'd0;
+    assign pod_lsq_fwd_cnt_q      = 32'd0;
+    assign pod_lsq_stall_cnt_q    = 32'd0;
+
+    assign pod_l0_s0_req_valid_c  = 1'b0;
+    assign pod_l0_s0_req_pa_c     = 64'd0;
+    assign pod_l0_s1_req_valid_c  = 1'b0;
+    assign pod_l0_s1_req_pa_c     = 64'd0;
+    assign pod_l0_s0_fill_valid_c = 1'b0;
+    assign pod_l0_s0_fill_pa_c    = 64'd0;
+    assign pod_l0_s0_fill_data_c  = 512'd0;
+    assign pod_l0_s1_fill_valid_c = 1'b0;
+    assign pod_l0_s1_fill_pa_c    = 64'd0;
+    assign pod_l0_s1_fill_data_c  = 512'd0;
+    assign pod_l0_s0_wr_valid_c   = 1'b0;
+    assign pod_l0_s0_wr_pa_c      = 64'd0;
+    assign pod_l0_s1_wr_valid_c   = 1'b0;
+    assign pod_l0_s1_wr_pa_c      = 64'd0;
+
+    assign pod_ev_valid_c = {POD_MAX_W{1'b0}};
+    for (genvar gl = 0; gl < POD_MAX_W; gl++) begin : g_true_pod_ev_zero
+      assign pod_ev_seg_c[gl]   = 2'd0;
+      assign pod_ev_pc_c[gl]    = 64'd0;
+      assign pod_ev_rd_c[gl]    = 5'd0;
+      assign pod_ev_val_c[gl]   = 64'd0;
+      assign pod_ev_fault_c[gl] = 1'b0;
+      assign pod_ev_cause_c[gl] = 6'd0;
+    end
+
+    // -----------------------------------------------------------------------
+    // Live Coherent Tile-L0 Data Accelerator (`l0a`) for u_c0 & u_c1
+    //   - Probes `u_tile_l0_coh` (pure sync 1RW SRAMs, XOR bank hash) on beat 0
+    //     of cacheable reads.
+    //   - On L0 hit: serves 64b word directly from Tile-L0 without RAM traffic.
+    //   - On L0 miss: latches `miss_line` so beats 1..7 bypass with 0 added
+    //     cycles (<0.15% cold-miss overhead on CoreMark), captures all 8 beats
+    //     into an unreset fill buffer guarded by live snoops/writes, and fills
+    //     `u_tile_l0_coh` on clean beat-7 completion.
+    // -----------------------------------------------------------------------
+    typedef enum logic [1:0] {
+      L0A_IDLE    = 2'd0,
+      L0A_PROBE   = 2'd1,
+      L0A_HIT_RSP = 2'd2
+    } l0a_st_e;
+
+    l0a_st_e      l0a0_st_q, l0a1_st_q;
+    logic [63:0]  l0a0_probe_addr_q, l0a1_probe_addr_q;
+    logic [63:0]  l0a0_hit_rdata_q,  l0a1_hit_rdata_q;
+    logic         l0a0_miss_v_q,     l0a1_miss_v_q;
+    logic [57:0]  l0a0_miss_line_q,  l0a1_miss_line_q;
+    logic [4:0]   l0a0_dn_out_q,     l0a1_dn_out_q;
+
+    // 8-entry downstream request tracker + 64B line-capture fill buffer
+    logic [2:0]   l0a0_rdq_head_q, l0a0_rdq_tail_q;
+    logic [2:0]   l0a1_rdq_head_q, l0a1_rdq_tail_q;
+    logic [7:0]   l0a0_rdq_iscache_q, l0a1_rdq_iscache_q;
+    logic         l0a0_fbuf_v_q,     l0a1_fbuf_v_q;
+    logic         l0a0_fbuf_dirty_q, l0a1_fbuf_dirty_q;
+    logic [57:0]  l0a0_fbuf_line_q,  l0a1_fbuf_line_q;
+    logic [7:0]   l0a0_fbuf_mask_q,  l0a1_fbuf_mask_q;
+    logic         l0a0_fill_pend_q,  l0a1_fill_pend_q;
+    logic [63:0]  l0a0_fill_pa_q,    l0a1_fill_pa_q;
+
+    // Bulk unreset arrays (clock-only always_ff for [RegisterHasNoReset]!)
+    logic [60:0]  l0a0_rdq_addr_q [0:7];
+    logic [60:0]  l0a1_rdq_addr_q [0:7];
+    logic [511:0] l0a0_fbuf_q,      l0a1_fbuf_q;
+    logic [511:0] l0a0_fill_data_q, l0a1_fill_data_q;
+
+    wire l0a_en_c = !dcls_in_lockstep_c && !dcls_latched_fault_c && !fusion_trans_hold && !dcls_l0_flash_inv_w;
+
+    wire c0_is_cache_rd_c = c0_core_dmem_req_valid && !c0_req_is_wr_c &&
+                            mosaic_cfg_pkg::mosaic_pa_cacheable(c0_dmem_req_s.addr);
+    wire c1_is_cache_rd_c = c1_core_dmem_req_valid && !c1_req_is_wr_c &&
+                            mosaic_cfg_pkg::mosaic_pa_cacheable(c1_dmem_req_s.addr);
+
+    wire l0a0_can_probe_c = l0a_en_c && (l0a0_st_q == L0A_IDLE) && (l0a0_dn_out_q == 5'd0) &&
+                            c0_is_cache_rd_c && !l0a0_fill_pend_q &&
+                            !(l0a0_miss_v_q && (l0a0_miss_line_q == c0_dmem_req_s.addr[63:6]));
+    wire l0a1_can_probe_c = l0a_en_c && (l0a1_st_q == L0A_IDLE) && (l0a1_dn_out_q == 5'd0) &&
+                            c1_is_cache_rd_c && !l0a1_fill_pend_q &&
+                            !(l0a1_miss_v_q && (l0a1_miss_line_q == c1_dmem_req_s.addr[63:6]));
+
+    wire l0a0_probe_hit_c = (l0a0_st_q == L0A_PROBE) && pod_l0_s0_rsp_valid_w &&
+                            c0_core_dmem_req_valid && !c0_req_is_wr_c &&
+                            (c0_dmem_req_s.addr == l0a0_probe_addr_q);
+    wire l0a1_probe_hit_c = (l0a1_st_q == L0A_PROBE) && pod_l0_s1_rsp_valid_w &&
+                            c1_core_dmem_req_valid && !c1_req_is_wr_c &&
+                            (c1_dmem_req_s.addr == l0a1_probe_addr_q);
+
+    assign l0a0_l0_req_valid_c  = l0a0_can_probe_c;
+    assign l0a0_l0_req_pa_c     = c0_dmem_req_s.addr;
+    assign l0a1_l0_req_valid_c  = l0a1_can_probe_c;
+    assign l0a1_l0_req_pa_c     = c1_dmem_req_s.addr;
+
+    assign l0a0_l0_fill_valid_c = l0a_en_c && l0a0_fill_pend_q;
+    assign l0a0_l0_fill_pa_c    = l0a0_fill_pa_q;
+    assign l0a0_l0_fill_data_c  = l0a0_fill_data_q;
+    assign l0a1_l0_fill_valid_c = l0a_en_c && l0a1_fill_pend_q;
+    assign l0a1_l0_fill_pa_c    = l0a1_fill_pa_q;
+    assign l0a1_l0_fill_data_c  = l0a1_fill_data_q;
+
+    always_comb begin : comb_l0a_bus
+      // Slice 0 bus steering
+      l0a0_dn_req_valid_c   = 1'b0;
+      l0a0_core_req_ready_c = 1'b0;
+      l0a0_core_rsp_valid_c = dn0_rsp_valid_c;
+      l0a0_core_rsp_rdata_c = dn0_rsp_rdata_c;
+      l0a0_core_rsp_fault_c = dn0_rsp_fault_c;
+      l0a0_dn_rsp_ready_c   = c0_core_dmem_rsp_ready;
+
+      if (l0a0_st_q == L0A_HIT_RSP) begin
+        l0a0_dn_req_valid_c   = 1'b0;
+        l0a0_core_req_ready_c = 1'b0;
+        l0a0_core_rsp_valid_c = 1'b1;
+        l0a0_core_rsp_rdata_c = l0a0_hit_rdata_q;
+        l0a0_core_rsp_fault_c = 1'b0;
+        l0a0_dn_rsp_ready_c   = 1'b0;
+      end else if (l0a0_st_q == L0A_PROBE) begin
+        if (l0a0_probe_hit_c) begin
+          l0a0_dn_req_valid_c   = 1'b0;
+          l0a0_core_req_ready_c = 1'b1;
+        end else begin
+          l0a0_dn_req_valid_c   = c0_core_dmem_req_valid;
+          l0a0_core_req_ready_c = dn0_req_ready_c;
+        end
+      end else begin
+        if (l0a0_can_probe_c && pod_l0_s0_req_ready_w) begin
+          l0a0_dn_req_valid_c   = 1'b0;
+          l0a0_core_req_ready_c = 1'b0;
+        end else begin
+          l0a0_dn_req_valid_c   = c0_core_dmem_req_valid;
+          l0a0_core_req_ready_c = dn0_req_ready_c;
+        end
+      end
+
+      // Slice 1 bus steering
+      l0a1_dn_req_valid_c   = 1'b0;
+      l0a1_core_req_ready_c = 1'b0;
+      l0a1_core_rsp_valid_c = dn1_rsp_valid_c;
+      l0a1_core_rsp_rdata_c = dn1_rsp_rdata_c;
+      l0a1_core_rsp_fault_c = dn1_rsp_fault_c;
+      l0a1_dn_rsp_ready_c   = c1_core_dmem_rsp_ready;
+
+      if (l0a1_st_q == L0A_HIT_RSP) begin
+        l0a1_dn_req_valid_c   = 1'b0;
+        l0a1_core_req_ready_c = 1'b0;
+        l0a1_core_rsp_valid_c = 1'b1;
+        l0a1_core_rsp_rdata_c = l0a1_hit_rdata_q;
+        l0a1_core_rsp_fault_c = 1'b0;
+        l0a1_dn_rsp_ready_c   = 1'b0;
+      end else if (l0a1_st_q == L0A_PROBE) begin
+        if (l0a1_probe_hit_c) begin
+          l0a1_dn_req_valid_c   = 1'b0;
+          l0a1_core_req_ready_c = 1'b1;
+        end else begin
+          l0a1_dn_req_valid_c   = c1_core_dmem_req_valid;
+          l0a1_core_req_ready_c = dn1_req_ready_c;
+        end
+      end else begin
+        if (l0a1_can_probe_c && pod_l0_s1_req_ready_w) begin
+          l0a1_dn_req_valid_c   = 1'b0;
+          l0a1_core_req_ready_c = 1'b0;
+        end else begin
+          l0a1_dn_req_valid_c   = c1_core_dmem_req_valid;
+          l0a1_core_req_ready_c = dn1_req_ready_c;
+        end
+      end
+    end
+
+    wire l0a0_dn_req_fire_c = !dcls_in_lockstep_c && !dcls_latched_fault_c && !dcls_bus_clamp_w &&
+                              l0a0_dn_req_valid_c && dn0_req_ready_c;
+    wire l0a0_dn_rsp_fire_c = !dcls_in_lockstep_c && !dcls_latched_fault_c &&
+                              (l0a0_st_q != L0A_HIT_RSP) && dn0_rsp_valid_c && l0a0_dn_rsp_ready_c;
+    wire l0a1_dn_req_fire_c = !dcls_in_lockstep_c && !dcls_latched_fault_c && !dcls_bus_clamp_w &&
+                              l0a1_dn_req_valid_c && dn1_req_ready_c;
+    wire l0a1_dn_rsp_fire_c = !dcls_in_lockstep_c && !dcls_latched_fault_c &&
+                              (l0a1_st_q != L0A_HIT_RSP) && dn1_rsp_valid_c && l0a1_dn_rsp_ready_c;
+
+    // Any local store, peer store, external snoop, or flash-inv dirties an active capture buffer
+    wire l0a0_any_inv_c = fusion_trans_hold || dcls_l0_flash_inv_w || dcls_in_lockstep_c ||
+                          c0_coh_wr_valid || l0a0_dm_wr_fire_c ||
+                          c1_coh_wr_valid || l0a1_dm_wr_fire_c ||
+                          c0_ext_wr_valid_c || c0_snoop_coll_c;
+    wire l0a1_any_inv_c = fusion_trans_hold || dcls_l0_flash_inv_w || dcls_in_lockstep_c ||
+                          c1_coh_wr_valid || l0a1_dm_wr_fire_c ||
+                          c0_coh_wr_valid || l0a0_dm_wr_fire_c ||
+                          c1_ext_wr_valid_c || c1_snoop_coll_c;
+
+    logic [511:0] l0a0_fbuf_next_c, l0a1_fbuf_next_c;
+    logic [7:0]   l0a0_fmask_next_c, l0a1_fmask_next_c;
+    logic [60:0]  l0a0_pop_addr_c, l0a1_pop_addr_c;
+    logic         l0a0_pop_cache_c, l0a1_pop_cache_c;
+
+    assign l0a0_pop_addr_c  = l0a0_rdq_addr_q[l0a0_rdq_head_q];
+    assign l0a0_pop_cache_c = l0a0_rdq_iscache_q[l0a0_rdq_head_q];
+    assign l0a1_pop_addr_c  = l0a1_rdq_addr_q[l0a1_rdq_head_q];
+    assign l0a1_pop_cache_c = l0a1_rdq_iscache_q[l0a1_rdq_head_q];
+
+    always_comb begin : comb_l0a_fbuf
+      l0a0_fbuf_next_c  = l0a0_fbuf_q;
+      l0a0_fmask_next_c = l0a0_fbuf_mask_q;
+      if (l0a0_dn_rsp_fire_c && l0a0_pop_cache_c && !dn0_rsp_fault_c) begin
+        if (!l0a0_fbuf_v_q || (l0a0_fbuf_line_q != l0a0_pop_addr_c[60:3])) begin
+          l0a0_fbuf_next_c  = 512'd0;
+          l0a0_fmask_next_c = 8'h01 << l0a0_pop_addr_c[2:0];
+        end else begin
+          l0a0_fmask_next_c = l0a0_fbuf_mask_q | (8'h01 << l0a0_pop_addr_c[2:0]);
+        end
+        l0a0_fbuf_next_c[{l0a0_pop_addr_c[2:0], 6'd0} +: 64] = dn0_rsp_rdata_c;
+      end
+
+      l0a1_fbuf_next_c  = l0a1_fbuf_q;
+      l0a1_fmask_next_c = l0a1_fbuf_mask_q;
+      if (l0a1_dn_rsp_fire_c && l0a1_pop_cache_c && !dn1_rsp_fault_c) begin
+        if (!l0a1_fbuf_v_q || (l0a1_fbuf_line_q != l0a1_pop_addr_c[60:3])) begin
+          l0a1_fbuf_next_c  = 512'd0;
+          l0a1_fmask_next_c = 8'h01 << l0a1_pop_addr_c[2:0];
+        end else begin
+          l0a1_fmask_next_c = l0a1_fbuf_mask_q | (8'h01 << l0a1_pop_addr_c[2:0]);
+        end
+        l0a1_fbuf_next_c[{l0a1_pop_addr_c[2:0], 6'd0} +: 64] = dn1_rsp_rdata_c;
+      end
+    end
+
+    // Unreset bulk payload storage (clock-only always_ff for [RegisterHasNoReset])
+    always_ff @(posedge clk) begin : ff_l0a_bulk_mem
+      if (l0a0_dn_req_fire_c) begin
+        l0a0_rdq_addr_q[l0a0_rdq_tail_q] <= c0_dmem_req_s.addr[63:3];
+      end
+      if (l0a1_dn_req_fire_c) begin
+        l0a1_rdq_addr_q[l0a1_rdq_tail_q] <= c1_dmem_req_s.addr[63:3];
+      end
+      if (l0a0_dn_rsp_fire_c && l0a0_pop_cache_c && !dn0_rsp_fault_c) begin
+        l0a0_fbuf_q <= l0a0_fbuf_next_c;
+        if ((&l0a0_fmask_next_c) && !l0a0_fbuf_dirty_q && !l0a0_any_inv_c) begin
+          l0a0_fill_data_q <= l0a0_fbuf_next_c;
+        end
+      end
+      if (l0a1_dn_rsp_fire_c && l0a1_pop_cache_c && !dn1_rsp_fault_c) begin
+        l0a1_fbuf_q <= l0a1_fbuf_next_c;
+        if ((&l0a1_fmask_next_c) && !l0a1_fbuf_dirty_q && !l0a1_any_inv_c) begin
+          l0a1_fill_data_q <= l0a1_fbuf_next_c;
+        end
+      end
+    end
+
+    // Compact resettable L0A control FSM
+    always_ff @(posedge clk) begin : ff_l0a_ctl
+      if (pod_rst_c) begin
+        l0a0_st_q          <= L0A_IDLE;
+        l0a0_probe_addr_q  <= 64'd0;
+        l0a0_hit_rdata_q   <= 64'd0;
+        l0a0_miss_v_q      <= 1'b0;
+        l0a0_miss_line_q   <= 58'd0;
+        l0a0_dn_out_q      <= 5'd0;
+        l0a0_rdq_head_q    <= 3'd0;
+        l0a0_rdq_tail_q    <= 3'd0;
+        l0a0_rdq_iscache_q <= 8'd0;
+        l0a0_fbuf_v_q      <= 1'b0;
+        l0a0_fbuf_dirty_q  <= 1'b0;
+        l0a0_fbuf_line_q   <= 58'd0;
+        l0a0_fbuf_mask_q   <= 8'd0;
+        l0a0_fill_pend_q   <= 1'b0;
+        l0a0_fill_pa_q     <= 64'd0;
+
+        l0a1_st_q          <= L0A_IDLE;
+        l0a1_probe_addr_q  <= 64'd0;
+        l0a1_hit_rdata_q   <= 64'd0;
+        l0a1_miss_v_q      <= 1'b0;
+        l0a1_miss_line_q   <= 58'd0;
+        l0a1_dn_out_q      <= 5'd0;
+        l0a1_rdq_head_q    <= 3'd0;
+        l0a1_rdq_tail_q    <= 3'd0;
+        l0a1_rdq_iscache_q <= 8'd0;
+        l0a1_fbuf_v_q      <= 1'b0;
+        l0a1_fbuf_dirty_q  <= 1'b0;
+        l0a1_fbuf_line_q   <= 58'd0;
+        l0a1_fbuf_mask_q   <= 8'd0;
+        l0a1_fill_pend_q   <= 1'b0;
+        l0a1_fill_pa_q     <= 64'd0;
+      end else begin
+        // Slice 0 L0A state machine
+        if (dcls_in_lockstep_c || dcls_safe_fault_w) begin
+          l0a0_st_q         <= L0A_IDLE;
+          l0a0_miss_v_q     <= 1'b0;
+          l0a0_dn_out_q     <= 5'd0;
+          l0a0_rdq_head_q   <= 3'd0;
+          l0a0_rdq_tail_q   <= 3'd0;
+          l0a0_fbuf_v_q     <= 1'b0;
+          l0a0_fbuf_dirty_q <= 1'b0;
+          l0a0_fill_pend_q  <= 1'b0;
+        end else begin
+          l0a0_dn_out_q <= l0a0_dn_out_q + {4'd0, l0a0_dn_req_fire_c} - {4'd0, l0a0_dn_rsp_fire_c};
+          if (l0a0_dn_req_fire_c) begin
+            l0a0_rdq_iscache_q[l0a0_rdq_tail_q] <= c0_is_cache_rd_c;
+            l0a0_rdq_tail_q                     <= l0a0_rdq_tail_q + 3'd1;
+          end
+          if (l0a0_dn_rsp_fire_c) begin
+            l0a0_rdq_head_q <= l0a0_rdq_head_q + 3'd1;
+          end
+
+          case (l0a0_st_q)
+            L0A_IDLE: begin
+              if (l0a0_can_probe_c && pod_l0_s0_req_ready_w) begin
+                l0a0_st_q         <= L0A_PROBE;
+                l0a0_probe_addr_q <= c0_dmem_req_s.addr;
+              end
+            end
+            L0A_PROBE: begin
+              if (l0a0_probe_hit_c) begin
+                l0a0_hit_rdata_q <= pod_l0_s0_rsp_rdata_w;
+                l0a0_st_q        <= L0A_HIT_RSP;
+              end else begin
+                l0a0_miss_v_q    <= 1'b1;
+                l0a0_miss_line_q <= l0a0_probe_addr_q[63:6];
+                l0a0_st_q        <= L0A_IDLE;
+              end
+            end
+            L0A_HIT_RSP: begin
+              if (c0_core_dmem_rsp_ready) begin
+                l0a0_st_q <= L0A_IDLE;
+              end
+            end
+            default: l0a0_st_q <= L0A_IDLE;
+          endcase
+
+          // Fill pulse auto-clears after 1 cycle
+          l0a0_fill_pend_q <= 1'b0;
+          if (l0a0_any_inv_c) begin
+            l0a0_fbuf_v_q     <= 1'b0;
+            l0a0_fbuf_dirty_q <= 1'b1;
+            l0a0_miss_v_q     <= 1'b0;
+          end else if (l0a0_dn_rsp_fire_c && l0a0_pop_cache_c && !dn0_rsp_fault_c) begin
+            if (!l0a0_fbuf_v_q || (l0a0_fbuf_line_q != l0a0_pop_addr_c[60:3])) begin
+              l0a0_fbuf_v_q     <= 1'b1;
+              l0a0_fbuf_dirty_q <= 1'b0;
+              l0a0_fbuf_line_q  <= l0a0_pop_addr_c[60:3];
+              l0a0_fbuf_mask_q  <= l0a0_fmask_next_c;
+            end else if ((&l0a0_fmask_next_c) && !l0a0_fbuf_dirty_q) begin
+              l0a0_fill_pend_q  <= 1'b1;
+              l0a0_fill_pa_q    <= {l0a0_fbuf_line_q, 6'd0};
+              l0a0_fbuf_v_q     <= 1'b0;
+              l0a0_fbuf_mask_q  <= 8'd0;
+              l0a0_miss_v_q     <= 1'b0;
+            end else begin
+              l0a0_fbuf_mask_q  <= l0a0_fmask_next_c;
+            end
+          end
+        end
+
+        // Slice 1 L0A state machine
+        if (dcls_in_lockstep_c || dcls_safe_fault_w) begin
+          l0a1_st_q         <= L0A_IDLE;
+          l0a1_miss_v_q     <= 1'b0;
+          l0a1_dn_out_q     <= 5'd0;
+          l0a1_rdq_head_q   <= 3'd0;
+          l0a1_rdq_tail_q   <= 3'd0;
+          l0a1_fbuf_v_q     <= 1'b0;
+          l0a1_fbuf_dirty_q <= 1'b0;
+          l0a1_fill_pend_q  <= 1'b0;
+        end else begin
+          l0a1_dn_out_q <= l0a1_dn_out_q + {4'd0, l0a1_dn_req_fire_c} - {4'd0, l0a1_dn_rsp_fire_c};
+          if (l0a1_dn_req_fire_c) begin
+            l0a1_rdq_iscache_q[l0a1_rdq_tail_q] <= c1_is_cache_rd_c;
+            l0a1_rdq_tail_q                     <= l0a1_rdq_tail_q + 3'd1;
+          end
+          if (l0a1_dn_rsp_fire_c) begin
+            l0a1_rdq_head_q <= l0a1_rdq_head_q + 3'd1;
+          end
+
+          case (l0a1_st_q)
+            L0A_IDLE: begin
+              if (l0a1_can_probe_c && pod_l0_s1_req_ready_w) begin
+                l0a1_st_q         <= L0A_PROBE;
+                l0a1_probe_addr_q <= c1_dmem_req_s.addr;
+              end
+            end
+            L0A_PROBE: begin
+              if (l0a1_probe_hit_c) begin
+                l0a1_hit_rdata_q <= pod_l0_s1_rsp_rdata_w;
+                l0a1_st_q        <= L0A_HIT_RSP;
+              end else begin
+                l0a1_miss_v_q    <= 1'b1;
+                l0a1_miss_line_q <= l0a1_probe_addr_q[63:6];
+                l0a1_st_q        <= L0A_IDLE;
+              end
+            end
+            L0A_HIT_RSP: begin
+              if (c1_core_dmem_rsp_ready) begin
+                l0a1_st_q <= L0A_IDLE;
+              end
+            end
+            default: l0a1_st_q <= L0A_IDLE;
+          endcase
+
+          l0a1_fill_pend_q <= 1'b0;
+          if (l0a1_any_inv_c) begin
+            l0a1_fbuf_v_q     <= 1'b0;
+            l0a1_fbuf_dirty_q <= 1'b1;
+            l0a1_miss_v_q     <= 1'b0;
+          end else if (l0a1_dn_rsp_fire_c && l0a1_pop_cache_c && !dn1_rsp_fault_c) begin
+            if (!l0a1_fbuf_v_q || (l0a1_fbuf_line_q != l0a1_pop_addr_c[60:3])) begin
+              l0a1_fbuf_v_q     <= 1'b1;
+              l0a1_fbuf_dirty_q <= 1'b0;
+              l0a1_fbuf_line_q  <= l0a1_pop_addr_c[60:3];
+              l0a1_fbuf_mask_q  <= l0a1_fmask_next_c;
+            end else if ((&l0a1_fmask_next_c) && !l0a1_fbuf_dirty_q) begin
+              l0a1_fill_pend_q  <= 1'b1;
+              l0a1_fill_pa_q    <= {l0a1_fbuf_line_q, 6'd0};
+              l0a1_fbuf_v_q     <= 1'b0;
+              l0a1_fbuf_mask_q  <= 8'd0;
+              l0a1_miss_v_q     <= 1'b0;
+            end else begin
+              l0a1_fbuf_mask_q  <= l0a1_fmask_next_c;
+            end
+          end
+        end
+      end
+    end
+
+    assign l0a_busy_c = (l0a0_st_q != L0A_IDLE) || (l0a1_st_q != L0A_IDLE) ||
+                        (l0a0_dn_out_q != 5'd0) || (l0a1_dn_out_q != 5'd0) ||
+                        l0a0_fill_pend_q || l0a1_fill_pend_q;
+
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire _unused_true_pod_c = &{1'b0, pod_steer_en_i, pod_dbg_reg_idx_i,
+                                pod_l0_s0_req_hit_w, pod_l0_s1_req_hit_w,
+                                pod_l0_s0_conflict_w, pod_l0_s1_conflict_w,
+                                pod_l0_s0_to_xbar_valid_w, pod_l0_s0_to_xbar_pa_w,
+                                pod_l0_s1_to_xbar_valid_w, pod_l0_s1_to_xbar_pa_w,
+                                pod_l0_s0_fill_acc_w, pod_l0_s1_fill_acc_w,
+                                pod_l0_dual_bank_hit_w,
+                                pod_s0_dbg_reg_w, pod_s1_dbg_reg_w,
+                                pod_co_steered_cnt_q, pod_local_bypass_cnt_q,
+                                pod_remote_stall_cnt_q, pod_lsq_fwd_cnt_q,
+                                pod_lsq_stall_cnt_q, pod_s0_halted_q, pod_s1_halted_q};
+    /* verilator lint_on UNUSEDSIGNAL */
+  end else begin : g_legacy_pod_engine
+    // Tie off True-Pod L0A wires when running legacy engine (TRUE_POD_EN == 0)
+    assign l0a0_dn_req_valid_c   = 1'b0;
+    assign l0a1_dn_req_valid_c   = 1'b0;
+    assign l0a0_core_req_ready_c = 1'b0;
+    assign l0a1_core_req_ready_c = 1'b0;
+    assign l0a0_core_rsp_valid_c = 1'b0;
+    assign l0a1_core_rsp_valid_c = 1'b0;
+    assign l0a0_core_rsp_rdata_c = 64'd0;
+    assign l0a1_core_rsp_rdata_c = 64'd0;
+    assign l0a0_core_rsp_fault_c = 1'b0;
+    assign l0a1_core_rsp_fault_c = 1'b0;
+    assign l0a0_dn_rsp_ready_c   = 1'b0;
+    assign l0a1_dn_rsp_ready_c   = 1'b0;
+    assign l0a0_l0_req_valid_c   = 1'b0;
+    assign l0a1_l0_req_valid_c   = 1'b0;
+    assign l0a0_l0_req_pa_c      = 64'd0;
+    assign l0a1_l0_req_pa_c      = 64'd0;
+    assign l0a0_l0_fill_valid_c  = 1'b0;
+    assign l0a1_l0_fill_valid_c  = 1'b0;
+    assign l0a0_l0_fill_pa_c     = 64'd0;
+    assign l0a1_l0_fill_pa_c     = 64'd0;
+    assign l0a0_l0_fill_data_c   = 512'd0;
+    assign l0a1_l0_fill_data_c   = 512'd0;
+    assign l0a_busy_c            = 1'b0;
 
   // -------------------------------------------------------------------------
   // Pure Combinational RV64IM Decode, ALU, Branch & Byte-Lane Helpers
@@ -2100,13 +3504,6 @@ module mosaic_fused_dualcore #(
   logic [7:0]   pod_dm0_wstrb_q, pod_dm1_wstrb_q;
   logic [63:0]  pod_dm0_wdata_q, pod_dm1_wdata_q;
 
-  // Telemetry counters
-  logic [31:0]  pod_co_steered_cnt_q;
-  logic [31:0]  pod_local_bypass_cnt_q;
-  logic [31:0]  pod_remote_stall_cnt_q;
-  logic [31:0]  pod_lsq_fwd_cnt_q;
-  logic [31:0]  pod_lsq_stall_cnt_q;
-
   // Architectural GPR readback (x0 always hardwired 0)
   assign pod_s0_dbg_reg_w = ((pod_dbg_reg_idx_i != 5'd0) && pod_s0_rf_valid_q[pod_dbg_reg_idx_i])
                             ? pod_s0_rf_q[pod_dbg_reg_idx_i] : 64'd0;
@@ -2129,83 +3526,6 @@ module mosaic_fused_dualcore #(
   wire        pod_c1_dmem_req_ready_c = coh_xbar_en_i ? xbar_c1_dmem_req_ready : c1_dmem_req_ready_i;
   wire        pod_c1_dmem_rsp_valid_c = coh_xbar_en_i ? xbar_c1_dmem_rsp_valid : c1_dmem_rsp_valid_i;
   wire [63:0] pod_c1_dmem_rsp_rdata_c = coh_xbar_en_i ? xbar_c1_dmem_rsp_rdata : c1_dmem_rsp_rdata_i;
-
-  // Tile-L0 Split/Merge Coherency Controller wires
-  logic         pod_l0_s0_req_valid_c, pod_l0_s1_req_valid_c;
-  logic [63:0]  pod_l0_s0_req_pa_c,    pod_l0_s1_req_pa_c;
-  /* verilator lint_off UNUSEDSIGNAL */
-  logic         pod_l0_s0_req_ready_w, pod_l0_s1_req_ready_w;
-  logic         pod_l0_s0_fill_acc_w,  pod_l0_s1_fill_acc_w;
-  logic         pod_l0_dual_bank_hit_w;
-  logic [31:0]  pod_l0_bank_conflict_cnt_w;
-  /* verilator lint_on UNUSEDSIGNAL */
-  logic         pod_l0_s0_req_hit_w,   pod_l0_s1_req_hit_w;
-  logic         pod_l0_s0_rsp_valid_w, pod_l0_s1_rsp_valid_w;
-  logic [63:0]  pod_l0_s0_rsp_rdata_w, pod_l0_s1_rsp_rdata_w;
-  logic         pod_l0_s0_conflict_w,  pod_l0_s1_conflict_w;
-  logic         pod_l0_s0_fill_valid_c, pod_l0_s1_fill_valid_c;
-  logic [63:0]  pod_l0_s0_fill_pa_c,    pod_l0_s1_fill_pa_c;
-  logic [511:0] pod_l0_s0_fill_data_c,  pod_l0_s1_fill_data_c;
-  logic         pod_l0_s0_wr_valid_c,   pod_l0_s1_wr_valid_c;
-  logic [63:0]  pod_l0_s0_wr_pa_c,      pod_l0_s1_wr_pa_c;
-
-  mosaic_tile_l0_pod_coh #(
-      .BANK_LINES   (64),
-      .LINE_WORDS   (8),
-      .PA_W         (64),
-      .SYNC_DATA_RD (1'b1)
-  ) u_tile_l0_coh (
-      .clk_i                    (clk),
-      .rst_i                    (rst),
-      .fusion_state_i           (fusion_state),
-      .flash_inv_i              (dcls_l0_flash_inv_w),
-      .lockstep_mode_i          (dcls_l0_lockstep_mode_w),
-      .mode_fused_o             (pod_l0_mode_fused_w),
-      .barrier_clean_o          (pod_l0_barrier_clean_w),
-      .s0_req_valid_i           (pod_exec_en_i && pod_l0_s0_req_valid_c),
-      .s0_req_pa_i              (pod_l0_s0_req_pa_c),
-      .s0_req_ready_o           (pod_l0_s0_req_ready_w),
-      .s0_req_hit_o             (pod_l0_s0_req_hit_w),
-      .s0_rsp_valid_o           (pod_l0_s0_rsp_valid_w),
-      .s0_rsp_rdata_o           (pod_l0_s0_rsp_rdata_w),
-      .s0_bank_conflict_o       (pod_l0_s0_conflict_w),
-      .s1_req_valid_i           (pod_exec_en_i && pod_l0_s1_req_valid_c),
-      .s1_req_pa_i              (pod_l0_s1_req_pa_c),
-      .s1_req_ready_o           (pod_l0_s1_req_ready_w),
-      .s1_req_hit_o             (pod_l0_s1_req_hit_w),
-      .s1_rsp_valid_o           (pod_l0_s1_rsp_valid_w),
-      .s1_rsp_rdata_o           (pod_l0_s1_rsp_rdata_w),
-      .s1_bank_conflict_o       (pod_l0_s1_conflict_w),
-      .s0_fill_valid_i          (pod_exec_en_i && pod_l0_s0_fill_valid_c),
-      .s0_fill_pa_i             (pod_l0_s0_fill_pa_c),
-      .s0_fill_data_i           (pod_l0_s0_fill_data_c),
-      .s0_fill_accepted_o       (pod_l0_s0_fill_acc_w),
-      .s1_fill_valid_i          (pod_exec_en_i && pod_l0_s1_fill_valid_c),
-      .s1_fill_pa_i             (pod_l0_s1_fill_pa_c),
-      .s1_fill_data_i           (pod_l0_s1_fill_data_c),
-      .s1_fill_accepted_o       (pod_l0_s1_fill_acc_w),
-      .s0_wr_valid_i            (pod_exec_en_i && pod_l0_s0_wr_valid_c),
-      .s0_wr_pa_i               (pod_l0_s0_wr_pa_c),
-      .s1_wr_valid_i            (pod_exec_en_i && pod_l0_s1_wr_valid_c),
-      .s1_wr_pa_i               (pod_l0_s1_wr_pa_c),
-      .xbar_s0_snoop_valid_i    (coh_xbar_en_i ? xbar_c0_snoop_valid : c0_ext_write_valid_i),
-      .xbar_s0_snoop_pa_i       (coh_xbar_en_i ? xbar_c0_snoop_addr  : c0_ext_write_addr_i),
-      .xbar_s0_snoop_all_i      (coh_xbar_en_i ? xbar_c0_snoop_all   : 1'b0),
-      .xbar_s1_snoop_valid_i    (coh_xbar_en_i ? xbar_c1_snoop_valid : c1_ext_write_valid_i),
-      .xbar_s1_snoop_pa_i       (coh_xbar_en_i ? xbar_c1_snoop_addr  : c1_ext_write_addr_i),
-      .xbar_s1_snoop_all_i      (coh_xbar_en_i ? xbar_c1_snoop_all   : 1'b0),
-      .s0_to_xbar_snoop_valid_o (pod_l0_s0_to_xbar_valid_w),
-      .s0_to_xbar_snoop_pa_o    (pod_l0_s0_to_xbar_pa_w),
-      .s1_to_xbar_snoop_valid_o (pod_l0_s1_to_xbar_valid_w),
-      .s1_to_xbar_snoop_pa_o    (pod_l0_s1_to_xbar_pa_w),
-      .dual_bank_hit_o          (pod_l0_dual_bank_hit_w),
-      .o_s0_hit_cnt_o           (pod_l0_s0_hit_cnt_w),
-      .o_s1_hit_cnt_o           (pod_l0_s1_hit_cnt_w),
-      .o_dual_bank_hit_cnt_o    (pod_l0_dual_bank_hit_cnt_w),
-      .o_snoop_inv_cnt_o        (pod_l0_snoop_inv_cnt_w),
-      .o_flash_inv_cnt_o        (pod_l0_flash_inv_cnt_w),
-      .o_bank_conflict_cnt_o    (pod_l0_bank_conflict_cnt_w)
-  );
 
   // Busy flags exported to u_fusion: guarantees all buffered stores, active
   // memory beats, and in-flight fetches drain before FUSE or SPLIT completes!
@@ -4011,8 +5331,10 @@ module mosaic_fused_dualcore #(
                           (^pod_s0_dbg_reg_w) ^ (^pod_s1_dbg_reg_w) ^
                           (^pod_co_steered_cnt_q) ^ (^pod_local_bypass_cnt_q) ^
                           (^pod_remote_stall_cnt_q) ^ (^pod_lsq_fwd_cnt_q) ^ (^pod_lsq_stall_cnt_q) ^
-                          (^pod_l0_dual_bank_hit_cnt_w) ^ (^pod_l0_flash_inv_cnt_w);
+                          (^pod_l0_dual_bank_hit_cnt_w) ^ (^pod_l0_flash_inv_cnt_w) ^
+                          (^pod_l0_bank_conflict_cnt_w);
   /* verilator lint_on UNUSEDSIGNAL */
+  end // g_legacy_pod_engine
 
 endmodule : mosaic_fused_dualcore
 
