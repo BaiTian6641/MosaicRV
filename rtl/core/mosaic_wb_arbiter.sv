@@ -821,6 +821,31 @@ module mosaic_wb_arbiter #(
         end
       endfunction
 
+      // Lightweight balanced 2-level ROB-ID one-hot mux (WBA_IDX_W+WBA_UOP_W bits
+      // only, keeping Stage-2 duplicate checks decoupled from 104b payload muxes).
+      function automatic logic [WBA_IDX_W+WBA_UOP_W-1:0] oh_mux_pend_rob_id(
+          input logic [WBA_PRODUCERS-1:0] oh
+      );
+        logic [WBA_IDX_W+WBA_UOP_W-1:0] grp_v [0:WBA_PGRP_N-1];
+        logic [WBA_IDX_W+WBA_UOP_W-1:0] acc;
+        begin
+          for (int unsigned g = 0; g < WBA_PGRP_N; g++) begin
+            grp_v[g] = '0;
+            for (int unsigned j = 0; j < 4; j++) begin
+              if ((4*g + j) < WBA_PRODUCERS) begin
+                if (oh[4*g + j]) begin
+                  grp_v[g] = grp_v[g] |
+                             {pend_ev[4*g + j].id.rob_index, pend_ev[4*g + j].id.uop_index};
+                end
+              end
+            end
+          end
+          acc = '0;
+          for (int unsigned g = 0; g < WBA_PGRP_N; g++) acc = acc | grp_v[g];
+          oh_mux_pend_rob_id = acc;
+        end
+      endfunction
+
       function automatic mosaic_uop_pkg::wb_event_t oh_mux_fp_nodst(
           input logic [WBA_TOTAL_SLOTS-1:0] oh
       );
@@ -871,11 +896,18 @@ module mosaic_wb_arbiter #(
       logic [WBA_BANKS-1:0]       p_dst_contend;
       logic [WBA_SEL_W-1:0]       p_dst_idx      [0:WBA_BANKS-1];
       mosaic_uop_pkg::wb_event_t  p_dst_ev       [0:WBA_BANKS-1];
+      logic [WBA_ND_ID_W-1:0]     p_dst_rob_id   [0:WBA_BANKS-1];
+      /* verilator lint_off UNUSEDSIGNAL */
       logic [WBA_PRODUCERS-1:0]   p_dst_blk_mask;
+      logic [WBA_PRODUCERS-1:0]   p_dst_won_all;
+      /* verilator lint_on UNUSEDSIGNAL */
 
       logic [WBA_BANKS-1:0]       c_bank_dst_pend_v;
       logic [WBA_BANKS-1:0]       c_bank_dst_fast_v;
       mosaic_uop_pkg::wb_event_t  c_bank_dst_f_ev [0:WBA_BANKS-1];
+      logic [WBA_BANKS-1:0]       p_dup_dst_c;
+      logic [WBA_TOTAL_SLOTS-1:0] p_dup_rob_c;
+      logic                       any_p_fast_block_c;
 
       // ARCH-P1-01: Reuse registered per-bank / no-dest masks for collision count
       always_comb begin
@@ -888,6 +920,7 @@ module mosaic_wb_arbiter #(
       always_comb begin
         logic [WBA_PRODUCERS-1:0] req_v, gnt_lsb_v, gnt_msb_v, gnt_mid_lsb_v, gnt_mid_msb_v, blk_v;
         p_dst_blk_mask = '0;
+        p_dst_won_all  = '0;
         for (int unsigned b = 0; b < WBA_BANKS; b++) begin
           if (b == 0) begin
             req_v = fast_dual_wb_en_i ? pend_bank_req_q[0] : pend_v;
@@ -908,11 +941,13 @@ module mosaic_wb_arbiter #(
           p_dst_any[b]     = |req_v;
           p_dst_idx[b]     = oh_p_to_idx(p_dst_gnt[b]);
           p_dst_ev[b]      = oh_mux_pend(p_dst_gnt[b]);
+          p_dst_rob_id[b]  = oh_mux_pend_rob_id(p_dst_gnt[b]);
           p_dst_contend[b] = |blocked_by_lsb(req_v);
           if ((b == 0) && nodst_take_b0_c) begin
             p_dst_blk_mask = p_dst_blk_mask | req_v;
           end else begin
             p_dst_blk_mask = p_dst_blk_mask | blk_v;
+            p_dst_won_all  = p_dst_won_all  | p_dst_gnt[b];
           end
         end
       end
@@ -1069,23 +1104,50 @@ module mosaic_wb_arbiter #(
             c_f_ev[WBA_BANKS + d]   = oh_mux_fp_nodst(f_nd_gnt[d]);
             fp_won_mask_c           = fp_won_mask_c | f_nd_gnt[d];
           end
+
+          // Pre-decoded Stage-2 pending duplicate-(rob_index, uop_index) check
+          // directly from lightweight 10b ROB-ID muxes (decoupled from 104b payload).
+          begin
+            logic [WBA_ND_ID_W-1:0] ded_rob_id_v [0:WBA_TOTAL_SLOTS-1];
+            for (int unsigned b = 0; b < WBA_BANKS; b++) begin
+              ded_rob_id_v[b] = p_dst_rob_id[b];
+            end
+            for (int unsigned d = 0; d < WBA_NODEST_SLOTS; d++) begin
+              ded_rob_id_v[WBA_BANKS + d] = oh_mux_pend_rob_id(p_nd_gnt[d]);
+            end
+            for (int unsigned s = 0; s < WBA_TOTAL_SLOTS; s++) begin
+              logic dup_s_v;
+              dup_s_v = 1'b0;
+              for (int unsigned m = 0; m < s; m++) begin
+                if (c_pend_v[m] && (ded_rob_id_v[m] == ded_rob_id_v[s])) begin
+                  dup_s_v = 1'b1;
+                end
+              end
+              p_dup_rob_c[s] = c_pend_v[s] && dup_s_v;
+            end
+            for (int unsigned b = 0; b < WBA_BANKS; b++) begin
+              p_dup_dst_c[b] = p_dup_rob_c[b];
+            end
+            any_p_fast_block_c = |p_dup_rob_c;
+          end
         end
       end else begin : g_idle_bank_nodst
         // WBA_NODEST_SLOTS == 0 (e.g. W4_130NM / W4_STD: 4 PRF banks, 4 total WB slots):
         // PRF-dest completions strictly own their home bank slot (with PRF/RT/wakeup
-        // payloads decoupled from idle-bank no-dest filling!), while up to WBA_ND_POOL
-        // pending + fast no-dest completions fill idle bank slots in parallel.
-        logic [WBA_PRODUCERS-1:0]   p_blocked_mask;
+        // payloads AND Stage-2 duplicate checks decoupled from idle-bank 104b muxes!),
+        // while up to WBA_ND_POOL pending + fast no-dest completions fill idle banks.
+        localparam int unsigned WBA_BNK_CNT_W = $clog2(WBA_BANKS + 1);
         logic [WBA_TOTAL_SLOTS-1:0] fp_ok_c;
         logic [WBA_TOTAL_SLOTS-1:0] f_dst_gnt [0:WBA_BANKS-1];
         logic [WBA_BANKS-1:0]       f_dst_any;
         logic [WBA_BANKS-1:0]       dst_any;
         logic [WBA_BANKS-1:0]       bank_idle;
 
-        logic [WBA_PRODUCERS-1:0]   p_nd_gnt  [0:WBA_ND_POOL-1];
+        logic [WBA_PRODUCERS-1:0]   p_nd_gnt    [0:WBA_ND_POOL-1];
         logic [WBA_ND_POOL-1:0]     p_nd_any;
-        logic [WBA_SEL_W-1:0]       p_nd_idx  [0:WBA_ND_POOL-1];
-        mosaic_uop_pkg::wb_event_t  p_nd_ev   [0:WBA_ND_POOL-1];
+        logic [WBA_SEL_W-1:0]       p_nd_idx    [0:WBA_ND_POOL-1];
+        mosaic_uop_pkg::wb_event_t  p_nd_ev     [0:WBA_ND_POOL-1];
+        logic [WBA_ND_ID_W-1:0]     p_nd_rob_id [0:WBA_ND_POOL-1];
 
         logic [WBA_TOTAL_SLOTS-1:0] f_nd_gnt  [0:WBA_ND_POOL-1];
         logic [WBA_ND_POOL-1:0]     f_nd_any;
@@ -1109,8 +1171,15 @@ module mosaic_wb_arbiter #(
           logic                       rem2_cont_v;
           /* verilator lint_on UNUSEDSIGNAL */
           logic [WBA_TOTAL_SLOTS-1:0] fp_nd_req_v;
-          logic [WBA_ND_CNT_W-1:0]    p_nd_cnt_v, r_v, fk_v, ir_v;
+          logic [WBA_ND_CNT_W-1:0]    p_nd_cnt_v, r_v, fk_v;
+          logic [WBA_BNK_CNT_W-1:0]   ir_v;
+          logic [WBA_BNK_CNT_W-1:0]   idle_cnt_v [0:WBA_BANKS-1];
           logic [WBA_ND_IDX_W-1:0]    ri_v, fki_v, iri_v;
+          logic [WBA_BANKS-1:0]       dd_eq_v    [0:WBA_BANKS-1];
+          logic [WBA_ND_POOL-1:0]     dn_eq_v    [0:WBA_BANKS-1];
+          logic [WBA_ND_POOL-1:0]     nn_dup_v;
+          logic [WBA_ND_POOL-1:0]     nd_dup_if_k [0:WBA_BANKS-1];
+          logic [WBA_BANKS-1:0]       p_dup_nd_v;
 
           r_v           = '0;
           fk_v          = '0;
@@ -1130,12 +1199,19 @@ module mosaic_wb_arbiter #(
             c_f_ev[s]   = '0;
           end
 
-          // Acyclic PRF-dest blocked mask unlocks zero-bubble consecutive cycles!
-          p_blocked_mask = p_dst_blk_mask | pend_nodst_v_q;
+          // Acyclic PRF-dest fast-bypass gate: checks registered `pend_nodst_v_q`
+          // and `pend_v` in parallel with `p_dst_won_all` (eliminating `p_dst_blk_mask`
+          // invert+AND+OR serialization). Because `pend_nodst_v_q` blocks ALL fast-path
+          // events from pending no-dest producers, a Stage-2 no-dest duplicate drop can
+          // NEVER conflict with any fast-path event.
           for (int unsigned f = 0; f < WBA_TOTAL_SLOTS; f++) begin
+            logic fp_in_pend_v, fp_in_nodst_v, fp_in_won_v;
+            fp_in_pend_v   = |(fp_prod_oh_c[f] & pend_v);
+            fp_in_nodst_v  = |(fp_prod_oh_c[f] & pend_nodst_v_q);
+            fp_in_won_v    = |(fp_prod_oh_c[f] & p_dst_won_all);
             fp_ok_c[f]     = fp_en_c[f] && (32'(fp_idx_c[f]) < WBA_PRODUCERS) &&
                              !fp_dup_fp_c[f] && !fp_rob_hits_pend_c[f] &&
-                             !(|(fp_prod_oh_c[f] & p_blocked_mask));
+                             !fp_in_nodst_v && (!fp_in_pend_v || fp_in_won_v);
             fp_nd_req_v[f] = fast_dual_wb_en_i && fp_ok_c[f] && !fp_has_dst_c[f];
           end
 
@@ -1189,9 +1265,41 @@ module mosaic_wb_arbiter #(
               p_nd_gnt[k] = rem2_cont_v ? rem2_msb_v : '0;
               p_nd_any[k] = rem2_cont_v;
             end
-            p_nd_idx[k] = oh_p_to_idx(p_nd_gnt[k]);
-            p_nd_ev[k]  = oh_mux_pend_nodst(p_nd_gnt[k]);
+            p_nd_idx[k]    = oh_p_to_idx(p_nd_gnt[k]);
+            p_nd_ev[k]     = oh_mux_pend_nodst(p_nd_gnt[k]);
+            p_nd_rob_id[k] = oh_mux_pend_rob_id(p_nd_gnt[k]);
             if (p_nd_any[k]) p_nd_cnt_v = p_nd_cnt_v + WBA_ND_CNT_W'(1);
+          end
+
+          // Pre-compute ALL pairwise pending ROB-ID comparisons in Stage 1 in
+          // parallel with `fp_ok_c` / `f_dst_any` / `bank_idle`, eliminating the
+          // `bank_idle -> ir_v -> nd_p_ev -> c_p_ev -> 10b compare` critical path!
+          for (int unsigned b = 0; b < WBA_BANKS; b++) begin
+            dd_eq_v[b] = '0;
+            for (int unsigned m = 0; m < b; m++) begin
+              dd_eq_v[b][m] = (p_dst_rob_id[m] == p_dst_rob_id[b]);
+            end
+            for (int unsigned k = 0; k < WBA_ND_POOL; k++) begin
+              dn_eq_v[b][k] = (p_nd_rob_id[k] == p_dst_rob_id[b]);
+            end
+          end
+          for (int unsigned k = 0; k < WBA_ND_POOL; k++) begin
+            logic n_dup_v;
+            n_dup_v = 1'b0;
+            for (int unsigned k0 = 0; k0 < k; k0++) begin
+              if (p_nd_any[k0] && (p_nd_rob_id[k0] == p_nd_rob_id[k])) n_dup_v = 1'b1;
+            end
+            nn_dup_v[k] = n_dup_v;
+          end
+          for (int unsigned b = 0; b < WBA_BANKS; b++) begin
+            for (int unsigned k = 0; k < WBA_ND_POOL; k++) begin
+              logic hit_d_v;
+              hit_d_v = 1'b0;
+              for (int unsigned m = 0; m < b; m++) begin
+                if (c_bank_dst_pend_v[m] && dn_eq_v[m][k]) hit_d_v = 1'b1;
+              end
+              nd_dup_if_k[b][k] = nn_dup_v[k] || hit_d_v;
+            end
           end
 
           // Compact all fast no-dest completions via parallel rank count
@@ -1249,9 +1357,10 @@ module mosaic_wb_arbiter #(
             b_yield_v = (b == 0) && nodst_take_b0_c;
             ir_v = '0;
             for (int unsigned q = 0; q < b; q++) begin
-              if (bank_idle[q]) ir_v = ir_v + WBA_ND_CNT_W'(1);
+              if (bank_idle[q]) ir_v = ir_v + WBA_BNK_CNT_W'(1);
             end
-            iri_v = ir_v[WBA_ND_IDX_W-1:0];
+            idle_cnt_v[b] = ir_v;
+            iri_v         = ir_v[WBA_ND_IDX_W-1:0];
             if (p_dst_any[b] && !b_yield_v) begin
               c_pend_v[b] = 1'b1;
               c_p_gnt[b]  = p_dst_gnt[b];
@@ -1276,49 +1385,53 @@ module mosaic_wb_arbiter #(
               end
             end
           end
+
+          // 2-gate Stage-2 duplicate resolution using pre-computed `dd_eq_v`,
+          // `dn_eq_v`, and `nd_dup_if_k` (zero 104b muxes or 10b compares after `bank_idle`!).
+          for (int unsigned b = 0; b < WBA_BANKS; b++) begin
+            logic d_dup_v, nd_dup_v;
+            d_dup_v  = 1'b0;
+            nd_dup_v = 1'b0;
+            for (int unsigned m = 0; m < b; m++) begin
+              if (c_bank_dst_pend_v[m] && dd_eq_v[b][m]) d_dup_v = 1'b1;
+            end
+            for (int unsigned k = 0; k < WBA_ND_POOL; k++) begin
+              if ((k < b) && p_nd_any[k] &&
+                  (WBA_BNK_CNT_W'(k) < idle_cnt_v[b]) && dn_eq_v[b][k]) begin
+                d_dup_v = 1'b1;
+              end
+              if ((k <= b) && (idle_cnt_v[b] == WBA_BNK_CNT_W'(k)) && nd_dup_if_k[b][k]) begin
+                nd_dup_v = 1'b1;
+              end
+            end
+            p_dup_dst_c[b] = c_bank_dst_pend_v[b] && d_dup_v;
+            p_dup_nd_v[b]  = c_pend_v[b] && !c_bank_dst_pend_v[b] && nd_dup_v;
+            p_dup_rob_c[b] = c_bank_dst_pend_v[b] ? p_dup_dst_c[b] : p_dup_nd_v[b];
+          end
+          // Only a Stage-2 PRF-dest duplicate drop can conflict with fast-bypass
+          // (`pend_nodst_v_q` already blocks all pending no-dest producers from `fp_ok_c`).
+          any_p_fast_block_c = |p_dup_dst_c;
         end
       end
 
-      // Stage 2: Pend-only duplicate-(rob_index, uop_index) check!
-      // All fast-vs-fast and fast-vs-pend collisions were ALREADY eliminated in
-      // parallel at Stage 1 (`fp_dup_fp_c` & `fp_rob_hits_pend_c`), so `w_fast_v`
-      // needs only a 1-gate guard against a Stage-2 pending ROB-ID drop!
-      logic [WBA_IDX_W+WBA_UOP_W-1:0] p_rob_id_c [0:WBA_TOTAL_SLOTS-1];
-      logic [WBA_TOTAL_SLOTS-1:0]     p_dup_rob_c;
-      logic                           any_p_dup_c;
+      // Stage 2: Final pending/fast publication gating using pre-computed
+      // `p_dup_rob_c`, `p_dup_dst_c`, and `any_p_fast_block_c`.
       logic [WBA_TOTAL_SLOTS-1:0]     w_pend_v;
       logic [WBA_TOTAL_SLOTS-1:0]     w_fast_v;
       logic [WBA_TOTAL_SLOTS-1:0]     w_pub_v;
       mosaic_uop_pkg::wb_event_t      w_ev       [0:WBA_TOTAL_SLOTS-1];
 
       always_comb begin
-        logic drop_p_v;
-        drop_p_v = 1'b0;
         for (int unsigned s = 0; s < WBA_TOTAL_SLOTS; s++) begin
-          w_ev[s]       = c_pend_v[s] ? c_p_ev[s] : c_f_ev[s];
-          p_rob_id_c[s] = {c_p_ev[s].id.rob_index, c_p_ev[s].id.uop_index};
-        end
-
-        for (int unsigned s = 0; s < WBA_TOTAL_SLOTS; s++) begin
-          drop_p_v = 1'b0;
-          for (int unsigned m = 0; m < s; m++) begin
-            if (c_pend_v[m] && (p_rob_id_c[m] == p_rob_id_c[s])) begin
-              drop_p_v = 1'b1;
-            end
-          end
-          p_dup_rob_c[s] = c_pend_v[s] && drop_p_v;
-          w_pend_v[s]    = c_pend_v[s] && !drop_p_v;
-        end
-        any_p_dup_c = |p_dup_rob_c;
-
-        for (int unsigned s = 0; s < WBA_TOTAL_SLOTS; s++) begin
-          w_fast_v[s] = c_fast_v[s] && !any_p_dup_c;
+          w_ev[s]     = c_pend_v[s] ? c_p_ev[s] : c_f_ev[s];
+          w_pend_v[s] = c_pend_v[s] && !p_dup_rob_c[s];
+          w_fast_v[s] = c_fast_v[s] && !any_p_fast_block_c;
           w_pub_v[s]  = w_pend_v[s] || w_fast_v[s];
         end
 
         for (int unsigned b = 0; b < WBA_BANKS; b++) begin
-          w_bank_dst_v[b]  = (c_bank_dst_pend_v[b] && !p_dup_rob_c[b]) ||
-                             (c_bank_dst_fast_v[b] && !any_p_dup_c);
+          w_bank_dst_v[b]  = (c_bank_dst_pend_v[b] && !p_dup_dst_c[b]) ||
+                             (c_bank_dst_fast_v[b] && !any_p_fast_block_c);
           w_bank_dst_ev[b] = c_bank_dst_pend_v[b] ? p_dst_ev[b] : c_bank_dst_f_ev[b];
         end
 
@@ -1329,7 +1442,7 @@ module mosaic_wb_arbiter #(
 
         f_skip_mask_c = '0;
         for (int unsigned f = 0; f < WBA_TOTAL_SLOTS; f++) begin
-          if (fp_won_mask_c[f] && !any_p_dup_c) begin
+          if (fp_won_mask_c[f] && !any_p_fast_block_c) begin
             f_skip_mask_c = f_skip_mask_c | fp_prod_oh_c[f];
           end
         end

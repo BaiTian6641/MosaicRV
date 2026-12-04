@@ -976,6 +976,37 @@ module mosaic_iq #(
     end
     return oh;
   endfunction
+
+  // O(1) 3-gate check for popcount(mask) >= 2 (decouples `found1_second_c`
+  // from `SelectSecondOldestOh` + DEPTH-input OR).
+  function automatic logic AtLeastTwoBits(input logic [DEPTH-1:0] mask);
+    localparam int unsigned NGRP = (DEPTH + 3) / 4;
+    logic [NGRP-1:0] grp_any;
+    logic [NGRP-1:0] grp_ge2;
+    logic            two_grps;
+    begin
+      for (int unsigned g = 0; g < NGRP; g++) begin
+        logic [3:0] nib;
+        logic       lo_or, hi_or, lo_and, hi_and;
+        for (int unsigned j = 0; j < 4; j++) begin
+          nib[j] = ((4*g + j) < DEPTH) ? mask[4*g + j] : 1'b0;
+        end
+        lo_or      = nib[0] | nib[1];
+        hi_or      = nib[2] | nib[3];
+        lo_and     = nib[0] & nib[1];
+        hi_and     = nib[2] & nib[3];
+        grp_any[g] = lo_or | hi_or;
+        grp_ge2[g] = lo_and | hi_and | (lo_or & hi_or);
+      end
+      two_grps = 1'b0;
+      for (int unsigned g = 0; g < NGRP; g++) begin
+        for (int unsigned q = g + 1; q < NGRP; q++) begin
+          if (grp_any[g] && grp_any[q]) two_grps = 1'b1;
+        end
+      end
+      return (|grp_ge2) || two_grps;
+    end
+  endfunction
   /* verilator lint_on UNUSEDSIGNAL */
 `endif
 
@@ -1034,15 +1065,20 @@ module mosaic_iq #(
   logic [GRANTS-1:0] grant_from_ins;
   logic [GRANTS-1:0] grant_from_ins1;
   logic [IDX_W-1:0]  grant_idx_arb [GRANTS];
+  logic [DEPTH-1:0]  grant_win_oh  [GRANTS];
   logic [IDX_W-1:0]  grant_idx     [GRANTS];
   logic [GRANTS-1:0] grant_fire;
   logic [GRANTS-1:0] grant_taken;
+  logic [GRANTS-1:0] lane_rm_c;
   logic [DEPTH-1:0]  grant_present_mask;
   logic              ins_present, ins1_present;
   logic              ins_taken, ins1_taken;
   logic [IDX_W-1:0]  alloc_slot1_eff;
   logic [DEPTH-1:0]  grant_rm_mask;
+  logic [CNT_W-1:0]  grant_rm_cnt;
+  /* verilator lint_off UNUSEDSIGNAL */
   logic [CNT_W-1:0]  grant_count;
+  /* verilator lint_on UNUSEDSIGNAL */
 
   // Parallel 2-lane oldest + 2nd-oldest picker (eliminates serial Lane0 -> Lane1
   // `SelectOldestOh` + `OneHotToIdx` cascade!) and `ALLOW_INS_BYPASS` gating.
@@ -1072,7 +1108,9 @@ module mosaic_iq #(
     idx1_first_c     = OneHotToIdx(win1_first_oh_c);
     idx1_second_c    = OneHotToIdx(win1_second_oh_c);
     found1_first_c   = |cand1_base;
-    found1_second_c  = |win1_second_oh_c;
+    // Total order on live slots guarantees a 2nd-oldest iff >= 2 candidates
+    // exist, decoupling `grant_valid[1]` from `SelectSecondOldestOh` + OR-tree.
+    found1_second_c  = AtLeastTwoBits(cand1_base);
     lane0_uses_c1_c  = (!pend_valid_q[0] && grant_enable[0]) && |(win0_oh_c & entry_alu_lane_ok);
 `endif
 
@@ -1092,8 +1130,10 @@ module mosaic_iq #(
       win_idx             = alloc_slot;
       found               = 1'b0;
       grant_idx_arb[lane] = alloc_slot;
+      grant_win_oh[lane]  = {DEPTH{1'b0}};
       if (pend_valid_q[lane]) begin
         grant_idx_arb[lane] = pend_idx_q[lane];
+        grant_win_oh[lane]  = (DEPTH'(1) << pend_idx_q[lane]);
         grant_valid[lane]   = !rst && !kill_mask[pend_idx_q[lane]];
       end else if (grant_enable[lane]) begin
         if (lane == 0) begin
@@ -1121,6 +1161,7 @@ module mosaic_iq #(
         end
         if (found) begin
           grant_idx_arb[lane] = win_idx;
+          grant_win_oh[lane]  = win_oh;
           reserved            = reserved | win_oh;
           grant_valid[lane]   = !rst;
         end else if ((ALLOW_INS_BYPASS ? ins_ready_now : (ALLOW_PRE_READY_BYPASS && ins_pre_ready_now)) &&
@@ -1155,18 +1196,24 @@ module mosaic_iq #(
     ins1_present       = 1'b0;
     ins_taken          = 1'b0;
     ins1_taken         = 1'b0;
+    lane_rm_c          = '0;
+    grant_rm_cnt       = '0;
     grant_count        = '0;
     for (int unsigned lane = 0; lane < GRANTS; lane++) begin
       if (grant_valid[lane]) begin
         if (grant_from_ins[lane])       ins_present  = 1'b1;
         else if (grant_from_ins1[lane]) ins1_present = 1'b1;
-        else                            grant_present_mask[grant_idx_arb[lane]] = 1'b1;
+        else                            grant_present_mask = grant_present_mask | grant_win_oh[lane];
       end
       if (grant_taken[lane]) begin
         grant_count = grant_count + CNT_W'(1);
         if (grant_from_ins[lane])       ins_taken  = ins_fire;
         else if (grant_from_ins1[lane]) ins1_taken = ins1_fire;
-        else                            grant_rm_mask[grant_idx_arb[lane]] = 1'b1;
+        else begin
+          lane_rm_c[lane] = 1'b1;
+          grant_rm_cnt    = grant_rm_cnt + CNT_W'(1);
+          grant_rm_mask   = grant_rm_mask | grant_win_oh[lane];
+        end
       end
     end
   end
@@ -1183,14 +1230,12 @@ module mosaic_iq #(
   end
 
   // Because killed slots are excluded from both pending and fresh grants,
-  // `grant_rm_mask` and `kill_mask` are structurally disjoint; `kill_total_q`
-  // counts `kill_mask` directly without waiting on the grant arbitration chain.
+  // `grant_rm_mask` and `kill_mask` are structurally disjoint; `kill_only_count`
+  // runs completely in parallel with wakeup/grant arbitration.
   logic [DEPTH-1:0] rm_mask;
   assign rm_mask = grant_rm_mask | kill_mask;
 
-  logic [CNT_W-1:0] rm_count;
   logic [CNT_W-1:0] kill_only_count;
-  assign rm_count        = PopCountTree(rm_mask);
   assign kill_only_count = PopCountTree(kill_mask);
 
   // ---------------------------------------------------------------- the ages
@@ -1200,9 +1245,13 @@ module mosaic_iq #(
   // `[base_age_q, base_age_q + occ_cnt - 1]`, so `obs_age` derives directly on
   // the non-critical observation port from `base_age_q + PopCount(older_than)`.
   logic [DEPTH-1:0] oldest_oh;
+  logic             base_killed;
+  logic             base_rm_by_grant;
   logic             base_removed;
-  assign oldest_oh    = SelectOldestOh(slot_valid);
-  assign base_removed = |(oldest_oh & rm_mask);
+  assign oldest_oh        = SelectOldestOh(slot_valid);
+  assign base_killed      = |(oldest_oh & kill_mask);
+  assign base_rm_by_grant = |(oldest_oh & grant_rm_mask);
+  assign base_removed     = base_killed || base_rm_by_grant;
 
   logic             ins_adv;
 `ifdef MOSAIC_IQ_MUTANT_REFUSED_INSERT_ADVANCES
@@ -1212,6 +1261,8 @@ module mosaic_iq #(
 `endif
 
 `ifdef MOSAIC_IQ_MUTANT_NARROW_AGE
+  logic [CNT_W-1:0] rm_count;
+  assign rm_count = kill_only_count + grant_rm_cnt;
   logic [AGE_W-1:0] ent_age_next [0:DEPTH-1];
   always_comb begin : p_age_next
     for (int unsigned i = 0; i < DEPTH; i++) begin
@@ -1225,9 +1276,66 @@ module mosaic_iq #(
   assign ins1_age = ins_age + AGE_W'(ins_wr ? 1 : 0);
 `endif
 
+  // Speculative carry-select updates for `age_ctr`, `occ_cnt`, and
+  // `grant_total_q`: pre-compute all offsets from the early kill-only bases
+  // in parallel with wakeup/grant, then mux with the late 1-bit grant flags
+  // (eliminating `PopCountTree(rm_mask)` + chained adders after `grant_taken`).
+  logic [AGE_W-1:0] age_base_c;
+  logic [CNT_W-1:0] occ_base_c;
   logic [AGE_W-1:0] age_ctr_next;
-  assign age_ctr_next = age_ctr - AGE_W'(rm_count) + AGE_W'(base_removed) +
-                        AGE_W'(ins_adv ? 1 : 0) + AGE_W'(ins1_wr ? 1 : 0);
+  logic [CNT_W-1:0] occ_cnt_next;
+  logic [31:0]      grant_total_next;
+  assign age_base_c = age_ctr - AGE_W'(kill_only_count) + AGE_W'(base_killed);
+  assign occ_base_c = occ_cnt - kill_only_count;
+
+  always_comb begin : p_age_occ_csel
+    logic [2:0]  grant_rm_cnt3;
+    logic [2:0]  age_didx_v, occ_didx_v;
+    logic [31:0] gt_p1, gt_p2;
+    grant_rm_cnt3 = 3'd0;
+    for (int unsigned l = 0; l < GRANTS; l++) begin
+      grant_rm_cnt3 = grant_rm_cnt3 + 3'(lane_rm_c[l]);
+    end
+    if (GRANTS <= 2) begin
+      age_didx_v = 3'd2 + 3'(ins_adv) + 3'(ins1_wr) + 3'(base_rm_by_grant) - grant_rm_cnt3;
+      case (age_didx_v)
+        3'd0:    age_ctr_next = age_base_c - AGE_W'(2);
+        3'd1:    age_ctr_next = age_base_c - AGE_W'(1);
+        3'd2:    age_ctr_next = age_base_c;
+        3'd3:    age_ctr_next = age_base_c + AGE_W'(1);
+        default: age_ctr_next = age_base_c + AGE_W'(2);
+      endcase
+      occ_didx_v = 3'd2 + 3'(ins_wr) + 3'(ins1_wr) - grant_rm_cnt3;
+      case (occ_didx_v)
+        3'd0:    occ_cnt_next = occ_base_c - CNT_W'(2);
+        3'd1:    occ_cnt_next = occ_base_c - CNT_W'(1);
+        3'd2:    occ_cnt_next = occ_base_c;
+        3'd3:    occ_cnt_next = occ_base_c + CNT_W'(1);
+        default: occ_cnt_next = occ_base_c + CNT_W'(2);
+      endcase
+    end else begin
+      age_ctr_next = age_base_c - AGE_W'(grant_rm_cnt) + AGE_W'(base_rm_by_grant) +
+                     AGE_W'(ins_adv) + AGE_W'(ins1_wr);
+      occ_cnt_next = occ_base_c - grant_rm_cnt + CNT_W'(ins_wr) + CNT_W'(ins1_wr);
+    end
+
+    gt_p1 = grant_total_q + 32'd1;
+    gt_p2 = grant_total_q + 32'd2;
+    if (GRANTS <= 2) begin
+      logic [1:0] g2_cnt_v;
+      g2_cnt_v = 2'd0;
+      for (int unsigned l = 0; l < GRANTS; l++) begin
+        g2_cnt_v = g2_cnt_v + 2'(grant_taken[l]);
+      end
+      case (g2_cnt_v)
+        2'd1:    grant_total_next = gt_p1;
+        2'd2:    grant_total_next = gt_p2;
+        default: grant_total_next = grant_total_q;
+      endcase
+    end else begin
+      grant_total_next = (grant_count != '0) ? (grant_total_q + 32'(grant_count)) : grant_total_q;
+    end
+  end
 
   logic [IDX_W-1:0] obs_meta_idx;
 `ifdef MOSAIC_IQ_MUTANT_META_SWAP
@@ -1575,7 +1683,7 @@ module mosaic_iq #(
         end
       end
 
-      occ_cnt <= occ_cnt + CNT_W'(ins_wr) + CNT_W'(ins1_wr) - rm_count;
+      occ_cnt <= occ_cnt_next;
 
       if (ins1_wr) begin
         alloc_ptr <= (alloc_slot1_eff == IDX_W'(DEPTH - 1)) ? {IDX_W{1'b0}}
@@ -1591,8 +1699,8 @@ module mosaic_iq #(
       end
 `endif
 
-      if (ins_fire || ins1_fire) ins_total_q   <= ins_total_q + 32'(ins_fire) + 32'(ins1_fire);
-      if (grant_count != '0)     grant_total_q <= grant_total_q + 32'(grant_count);
+      if (ins_fire || ins1_fire) ins_total_q <= ins_total_q + 32'(ins_fire) + 32'(ins1_fire);
+      grant_total_q <= grant_total_next;
       if (kill_mask != {DEPTH{1'b0}}) begin
         kill_total_q <= kill_total_q + 32'(kill_only_count);
       end

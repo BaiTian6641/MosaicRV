@@ -238,6 +238,37 @@ module mosaic_store_queue #(
     end
   endfunction
 
+  function automatic logic [IDX_W-1:0] SqDistFromHead(
+      input logic [IDX_W-1:0] p_idx,
+      input logic [IDX_W-1:0] h_idx
+  );
+    begin
+      if (POW2_ENTRIES) begin
+        SqDistFromHead = p_idx - h_idx;
+      end else if (p_idx >= h_idx) begin
+        SqDistFromHead = p_idx - h_idx;
+      end else begin
+        SqDistFromHead = IDX_W'((CNT_W'(ENTRIES) - CNT_W'(h_idx)) + CNT_W'(p_idx));
+      end
+    end
+  endfunction
+
+  // Balanced O(log2 N) inclusive prefix-OR (out[p] = |m[p:0]).
+  function automatic logic [ENTRIES-1:0] sq_prefix_or_incl(
+      input logic [ENTRIES-1:0] m
+  );
+    logic [ENTRIES-1:0] stg_v;
+    begin
+      stg_v = m;
+      for (int unsigned s = 0; s < IDX_W; s++) begin
+        int unsigned step;
+        step  = 1 << s;
+        stg_v = stg_v | (stg_v << step);
+      end
+      sq_prefix_or_incl = stg_v;
+    end
+  endfunction
+
   function automatic logic [ENTRIES-1:0] SqRotMaskByHead(
       input logic [ENTRIES-1:0] phys_m,
       input logic [IDX_W-1:0]   h_idx
@@ -348,6 +379,41 @@ module mosaic_store_queue #(
     end
   endfunction
 
+  // Circular oldest-first picker directly on stationary physical indices using
+  // the registered `ge_head_q` thermometer (no rotator, no wrap adder).
+  function automatic void sq_pick_first_circ(
+      input  logic [ENTRIES-1:0] phys_m,
+      input  logic [ENTRIES-1:0] ge_head_m,
+      output logic               found,
+      output logic [IDX_W-1:0]   phys_idx
+  );
+    logic             hi_f, lo_f;
+    logic [IDX_W-1:0] hi_i, lo_i;
+    begin
+      sq_pick_first(phys_m & ge_head_m,  hi_f, hi_i);
+      sq_pick_first(phys_m & ~ge_head_m, lo_f, lo_i);
+      found    = hi_f || lo_f;
+      phys_idx = hi_f ? hi_i : lo_i;
+    end
+  endfunction
+
+  // Circular youngest-first picker directly on stationary physical indices.
+  function automatic void sq_pick_last_circ(
+      input  logic [ENTRIES-1:0] phys_m,
+      input  logic [ENTRIES-1:0] ge_head_m,
+      output logic               found,
+      output logic [IDX_W-1:0]   phys_idx
+  );
+    logic             hi_f, lo_f;
+    logic [IDX_W-1:0] hi_i, lo_i;
+    begin
+      sq_pick_last(phys_m & ~ge_head_m, lo_f, lo_i);
+      sq_pick_last(phys_m & ge_head_m,  hi_f, hi_i);
+      found    = lo_f || hi_f;
+      phys_idx = lo_f ? lo_i : hi_i;
+    end
+  endfunction
+
   // Balanced O(log2 N) popcount over ENTRIES bits.
   function automatic logic [CNT_W-1:0] sq_popcount(input logic [ENTRIES-1:0] bits);
     localparam int unsigned N_POW2 = 1 << IDX_W;
@@ -369,10 +435,13 @@ module mosaic_store_queue #(
 
   // ------------------------------------------------------------------ state
   sq_entry_t          ent_q [0:ENTRIES-1];
-  logic [IDX_W-1:0]   head_q, tail_q;
+  logic [IDX_W-1:0]   head_q, head1_q, tail_q;
+  logic [ENTRIES-1:0] head_oh_q;
+  logic [ENTRIES-1:0] ge_head_q;
   logic [CNT_W-1:0]   count_q;
   logic [CNT_W-1:0]   auth_cnt_q;
   logic [ENTRIES-1:0] slot_valid_q;
+  logic [ENTRIES-1:0] auth_phys_q;
 
   logic                    drain_inflight_q;
   mosaic_uop_pkg::uop_id_t drain_id_q;
@@ -446,29 +515,38 @@ module mosaic_store_queue #(
     end
   endfunction
 
-  logic [ENTRIES-1:0] squash_region_c;
-  logic [ENTRIES-1:0] squash_spared_c;
+  // Evaluate squash/pflush directly on stationary physical `ent_q[p].id` and
+  // `auth_phys_q[p]` to avoid waiting on the 152b `p_log_barrel_rot` rotator.
+  logic [ENTRIES-1:0] squash_match_phys_c;
+  logic [ENTRIES-1:0] squash_spared_phys_c;
+  logic [ENTRIES-1:0] squash_drop_phys_c;
+  /* verilator lint_off UNUSEDSIGNAL */
   logic [ENTRIES-1:0] squash_drop_c;
+  /* verilator lint_on UNUSEDSIGNAL */
   always_comb begin : p_squash_eval
-    for (int unsigned i = 0; i < ENTRIES; i++) begin
-      squash_region_c[i] = resident_c[i] &&
-                           ((squash_valid_i &&
-                             (squash_all_i ||
-                              ((log_ent_c[i].id.rob_gen == squash_gen_i) &&
-                               ((log_ent_c[i].id.rob_index - squash_from_index_i) <
-                                squash_win_len_c)))) ||
-                            (pflush_valid_i &&
-                             (SqRobDistFromHead(log_ent_c[i].id.rob_index, pflush_head_i) >=
-                              pflush_keep_i)));
-      squash_spared_c[i] = SQUASH_SPARES_AUTHORISED && squash_region_c[i] && auth_c[i];
-      squash_drop_c[i]   = squash_region_c[i] && !squash_spared_c[i];
+    for (int unsigned p = 0; p < ENTRIES; p++) begin
+      squash_match_phys_c[p] = slot_valid_q[p] &&
+                               ((squash_valid_i &&
+                                 (squash_all_i ||
+                                  ((ent_q[p].id.rob_gen == squash_gen_i) &&
+                                   ((ent_q[p].id.rob_index - squash_from_index_i) <
+                                    squash_win_len_c)))) ||
+                                (pflush_valid_i &&
+                                 (SqRobDistFromHead(ent_q[p].id.rob_index, pflush_head_i) >=
+                                  pflush_keep_i)));
+      squash_spared_phys_c[p] = SQUASH_SPARES_AUTHORISED &&
+                                squash_match_phys_c[p] && auth_phys_q[p];
+      squash_drop_phys_c[p]   = squash_match_phys_c[p] && !squash_spared_phys_c[p];
     end
+    // Logical-order drop mask (consumed only by non-shipping mutant fallbacks;
+    // pruned automatically in shipping synthesis).
+    squash_drop_c = SqRotMaskByHead(squash_drop_phys_c, head_q);
   end
 
   logic [CNT_W-1:0] squash_drop_cnt_c;
   logic [CNT_W-1:0] squash_spared_cnt_c;
-  assign squash_drop_cnt_c   = sq_popcount(squash_drop_c);
-  assign squash_spared_cnt_c = sq_popcount(squash_spared_c);
+  assign squash_drop_cnt_c   = sq_popcount(squash_drop_phys_c);
+  assign squash_spared_cnt_c = sq_popcount(squash_spared_phys_c);
 
   // ------------------------------------------------------- allocation accept
   logic alloc_room_c, alloc2_room_c;
@@ -503,19 +581,16 @@ module mosaic_store_queue #(
   end
 
   // ------------------------------------------------------------------ the fill
-  // Evaluate ID matches directly in physical `ent_q` slots, rotate only 1-bit
-  // hit vectors by `head_q` to preserve oldest-first priority, and map the
-  // winning logical index back to its stationary physical slot.
+  // Evaluate ID matches directly in physical `ent_q` slots and resolve circular
+  // oldest-first priority using registered `ge_head_q` (no rotator/wrap adder).
   logic             fill_found_c, fill2_found_c;
   logic [IDX_W-1:0] fill_phys_idx_c, fill2_phys_idx_c;
   always_comb begin : p_fill_match
     logic [ENTRIES-1:0] phys_any1_m, phys_need1_m, phys_any2_m, phys_need2_m;
-    logic [ENTRIES-1:0] fill_any_m, fill_need_m, fill2_any_m, fill2_need_m;
     logic               fill_need_found_v, fill2_need_found_v;
     logic [IDX_W-1:0]   fill_need_idx_v, fill2_need_idx_v;
     logic               fill_any_found_v, fill2_any_found_v;
     logic [IDX_W-1:0]   fill_any_idx_v, fill2_any_idx_v;
-    logic [IDX_W-1:0]   fill_log_idx_v, fill2_log_idx_v;
     for (int unsigned p = 0; p < ENTRIES; p++) begin
       logic m1_v, m2_v;
       m1_v            = slot_valid_q[p] && mosaic_uop_pkg::uop_id_eq(ent_q[p].id, fill_id_i);
@@ -527,23 +602,16 @@ module mosaic_store_queue #(
       phys_need2_m[p] = m2_v && ((fill2_addr_valid_i && !ent_q[p].addr_valid) ||
                                  (fill2_data_valid_i && !ent_q[p].data_valid));
     end
-    fill_any_m   = SqRotMaskByHead(phys_any1_m,  head_q);
-    fill_need_m  = SqRotMaskByHead(phys_need1_m, head_q);
-    fill2_any_m  = SqRotMaskByHead(phys_any2_m,  head_q);
-    fill2_need_m = SqRotMaskByHead(phys_need2_m, head_q);
 
-    sq_pick_first(fill_need_m,  fill_need_found_v,  fill_need_idx_v);
-    sq_pick_first(fill_any_m,   fill_any_found_v,   fill_any_idx_v);
-    sq_pick_first(fill2_need_m, fill2_need_found_v, fill2_need_idx_v);
-    sq_pick_first(fill2_any_m,  fill2_any_found_v,  fill2_any_idx_v);
+    sq_pick_first_circ(phys_need1_m, ge_head_q, fill_need_found_v,  fill_need_idx_v);
+    sq_pick_first_circ(phys_any1_m,  ge_head_q, fill_any_found_v,   fill_any_idx_v);
+    sq_pick_first_circ(phys_need2_m, ge_head_q, fill2_need_found_v, fill2_need_idx_v);
+    sq_pick_first_circ(phys_any2_m,  ge_head_q, fill2_any_found_v,  fill2_any_idx_v);
 
     fill_found_c     = fill_need_found_v  ? 1'b1             : fill_any_found_v;
-    fill_log_idx_v   = fill_need_found_v  ? fill_need_idx_v  : fill_any_idx_v;
+    fill_phys_idx_c  = fill_need_found_v  ? fill_need_idx_v  : fill_any_idx_v;
     fill2_found_c    = fill2_need_found_v ? 1'b1             : fill2_any_found_v;
-    fill2_log_idx_v  = fill2_need_found_v ? fill2_need_idx_v : fill2_any_idx_v;
-
-    fill_phys_idx_c  = SqWrapSum(head_q, CNT_W'(fill_log_idx_v));
-    fill2_phys_idx_c = SqWrapSum(head_q, CNT_W'(fill2_log_idx_v));
+    fill2_phys_idx_c = fill2_need_found_v ? fill2_need_idx_v : fill2_any_idx_v;
   end
 
   assign fill_hit_o    = fill_valid_i && fill_found_c;
@@ -610,6 +678,15 @@ module mosaic_store_queue #(
   end
   assign drain_req_valid_o = drain_found_c && !squash_drop_c[drain_log_idx_c] && drain_slot_free_c;
 `else
+  logic [ENTRIES-1:0] phys_mat_ready_c;
+  always_comb begin : p_phys_mat_ready
+    for (int unsigned p = 0; p < ENTRIES; p++) begin
+      phys_mat_ready_c[p] = ent_q[p].addr_valid && ent_q[p].data_valid;
+    end
+  end
+  logic head_mat_ready_c, head_squash_drop_c;
+  assign head_mat_ready_c  = |(head_oh_q & phys_mat_ready_c);
+  assign head_squash_drop_c = |(head_oh_q & squash_drop_phys_c);
   assign drain_found_c     = (count_q != {CNT_W{1'b0}});
   assign drain_log_idx_c   = {IDX_W{1'b0}};
   assign drain_ent_c       = ent_q[head_q];
@@ -618,9 +695,9 @@ module mosaic_store_queue #(
                                 ? (auth_cnt_q != {CNT_W{1'b0}})
                                 : 1'b1) &&
                              (DRAIN_NEEDS_MATERIAL
-                                ? (drain_ent_c.addr_valid && drain_ent_c.data_valid)
+                                ? head_mat_ready_c
                                 : 1'b1) &&
-                             !squash_drop_c[0] && drain_slot_free_c;
+                             !head_squash_drop_c && drain_slot_free_c;
 `endif
 
   always_comb begin : p_drain_req
@@ -683,7 +760,7 @@ module mosaic_store_queue #(
       c_phys_v      = SqWrapSum(head_q, cand_v_c[s] ? c_pos_v[CNT_W-1:0] : {CNT_W{1'b0}});
       cand_id_v[s]  = ent_q[c_phys_v].id;
       cand_drop_c[s]= cand_v_c[s] &&
-                      (squash_drop_c[c_pos_v[IDX_W-1:0]] ||
+                      (squash_drop_phys_c[c_phys_v] ||
                        (drain_removes_c && (c_pos_v[IDX_W-1:0] == drain_log_idx_c)));
     end
 
@@ -734,52 +811,84 @@ module mosaic_store_queue #(
   end
 
   // ------------------------------------------------------------- next state
-  logic [ENTRIES-1:0] keep_log_c;
   logic [CNT_W-1:0]   kept_cnt_c;
   logic [CNT_W-1:0]   next_count_c;
   logic [CNT_W-1:0]   next_auth_cnt_c;
   logic [IDX_W-1:0]   head_next_c;
+  logic [IDX_W-1:0]   head1_next_c;
+  logic [ENTRIES-1:0] head_oh_next_c;
+  logic [ENTRIES-1:0] ge_head_next_c;
   logic [IDX_W-1:0]   tail_next_c;
   logic [ENTRIES-1:0] slot_valid_next_c;
+  logic [ENTRIES-1:0] auth_phys_next_c;
   logic [ENTRIES-1:0] ent_we_c;
   sq_entry_t          ent_wdata_c [0:ENTRIES-1];
 
   always_comb begin : p_ring_next
     logic               head_adv_c;
     logic               any_non_head_drop_c;
+    logic [CNT_W-1:0]   kept_no_drain_v;
+    logic [CNT_W-1:0]   next_cnt_nodrn_v;
     logic [IDX_W-1:0]   tail_after_keep_v;
     logic [IDX_W-1:0]   alloc_base_ptr_v;
     logic               a1_en_v, a2_en_v;
     logic [CNT_W-1:0]   cnt_after_a1_v;
     logic [IDX_W-1:0]   a1_phys_v, a2_phys_v;
     logic [CNT_W-1:0]   old_auth_kept_v, new_auth_kept_v;
+    logic [ENTRIES-1:0] keep_log_v;
     logic [ENTRIES-1:0] auth_next_m, lead_auth_m;
     logic               earlier_unauth_v;
-    logic               hole_seen_v;
-    int unsigned        src_i_v;
-    logic [ENTRIES-1:0] shift_pull_log_m;
+    logic [ENTRIES-1:0] ge_head1_m;
+    logic [IDX_W-1:0]   dist_next_c [0:ENTRIES-1];
+    logic [IDX_W-1:0]   drain_phys_idx_v;
+    logic [ENTRIES-1:0] hole_phys_m;
+    logic [ENTRIES-1:0] hi_pref_m, lo_pref_m;
+    logic               hi_any_v;
+    logic [ENTRIES-1:0] hole_seen_phys_m;
     logic [ENTRIES-1:0] shift_pull_phys_m;
     logic               is_a1_v, is_a2_v, is_f1_v, is_f2_v, is_sh_v;
 
-    for (int unsigned i = 0; i < ENTRIES; i++) begin
-      keep_log_c[i] = resident_c[i] && !squash_drop_c[i] &&
-                      !(drain_removes_c && (IDX_W'(i) == drain_log_idx_c));
-    end
-    kept_cnt_c = sq_popcount(keep_log_c);
+    // Drain always targets a resident, non-squashed entry, so kept_cnt_c is
+    // exact without waiting on `drain_removes_c -> keep_log -> sq_popcount`.
+    kept_no_drain_v = count_q - squash_drop_cnt_c;
+    kept_cnt_c      = drain_removes_c ? (kept_no_drain_v - CNT_W'(1)) : kept_no_drain_v;
 
     // Advance head_q only when logical entry 0 drains normally; when the queue
     // empties via squash, rewinding tail_q onto head_q resets the ring cleanly.
-    head_adv_c  = drain_removes_c && (drain_log_idx_c == {IDX_W{1'b0}});
-    head_next_c = head_adv_c ? SqNextIdx(head_q) : head_q;
+    head_adv_c     = drain_removes_c && (drain_log_idx_c == {IDX_W{1'b0}});
+    head_next_c    = head_adv_c ? head1_q : head_q;
+    head1_next_c   = head_adv_c ? SqNextIdx(head1_q) : head1_q;
+    head_oh_next_c = head_adv_c ? {head_oh_q[ENTRIES-2:0], head_oh_q[ENTRIES-1]} : head_oh_q;
+    for (int unsigned p = 0; p < ENTRIES; p++) begin
+      ge_head1_m[p]  = (IDX_W'(p) >= head1_q);
+      dist_next_c[p] = head_adv_c ? SqDistFromHead(IDX_W'(p), head1_q)
+                                  : SqDistFromHead(IDX_W'(p), head_q);
+    end
+    ge_head_next_c = head_adv_c ? ge_head1_m : ge_head_q;
 
-    tail_after_keep_v   = SqWrapSum(head_next_c, kept_cnt_c);
+    if (!DRAIN_OOO_MUTANT) begin
+      // When head_adv_c=1: head_next_c=head_q+1 and kept_cnt_c=kept_no_drain_v-1,
+      // so (head_next_c + kept_cnt_c) mod ENTRIES == (head_q + kept_no_drain_v) mod ENTRIES.
+      tail_after_keep_v = SqWrapSum(head_q, kept_no_drain_v);
+    end else begin
+      tail_after_keep_v = SqWrapSum(head_next_c, kept_cnt_c);
+    end
     any_non_head_drop_c = squash_valid_i || pflush_valid_i || DRAIN_OOO_MUTANT;
     alloc_base_ptr_v    = any_non_head_drop_c ? tail_after_keep_v : tail_q;
 
-    a1_en_v        = alloc_ok_c  && (kept_cnt_c < CNT_W'(ENTRIES));
-    cnt_after_a1_v = kept_cnt_c  + CNT_W'(a1_en_v);
-    a2_en_v        = alloc2_ok_c && (cnt_after_a1_v < CNT_W'(ENTRIES));
-    next_count_c   = cnt_after_a1_v + CNT_W'(a2_en_v);
+    cnt_after_a1_v   = '0;
+    next_cnt_nodrn_v = '0;
+    if (ALLOC_REQUIRES_ROOM) begin
+      a1_en_v          = alloc_ok_c;
+      a2_en_v          = alloc2_ok_c;
+      next_cnt_nodrn_v = kept_no_drain_v + CNT_W'(a1_en_v) + CNT_W'(a2_en_v);
+      next_count_c     = drain_removes_c ? (next_cnt_nodrn_v - CNT_W'(1)) : next_cnt_nodrn_v;
+    end else begin
+      a1_en_v        = alloc_ok_c  && (kept_cnt_c < CNT_W'(ENTRIES));
+      cnt_after_a1_v = kept_cnt_c  + CNT_W'(a1_en_v);
+      a2_en_v        = alloc2_ok_c && (cnt_after_a1_v < CNT_W'(ENTRIES));
+      next_count_c   = cnt_after_a1_v + CNT_W'(a2_en_v);
+    end
 
     a1_phys_v   = alloc_base_ptr_v;
     a2_phys_v   = a1_en_v ? SqNextIdx(alloc_base_ptr_v) : alloc_base_ptr_v;
@@ -789,6 +898,7 @@ module mosaic_store_queue #(
     // O(1) leading-authorised watermark update in shipping configuration.
     old_auth_kept_v  = auth_cnt_q - CNT_W'(head_adv_c && (auth_cnt_q != {CNT_W{1'b0}}));
     new_auth_kept_v  = '0;
+    keep_log_v       = '0;
     auth_next_m      = '0;
     lead_auth_m      = '0;
     earlier_unauth_v = 1'b0;
@@ -801,6 +911,8 @@ module mosaic_store_queue #(
       next_auth_cnt_c = old_auth_kept_v + new_auth_kept_v;
     end else begin
       for (int unsigned i = 0; i < ENTRIES; i++) begin
+        keep_log_v[i] = resident_c[i] && !squash_drop_c[i] &&
+                        !(drain_removes_c && (IDX_W'(i) == drain_log_idx_c));
         if (COMMIT_NAMES_NEXT) begin
           auth_next_m[i] = (CNT_W'(i) < commit_watermark_c);
         end else begin
@@ -810,49 +922,48 @@ module mosaic_store_queue #(
                              (commit_ok_c[lane] && (IDX_W'(i) == commit_idx_c[lane]));
           end
         end
-        lead_auth_m[i] = keep_log_c[i] && auth_next_m[i] && !earlier_unauth_v;
-        if (keep_log_c[i] && !auth_next_m[i]) earlier_unauth_v = 1'b1;
+        lead_auth_m[i] = keep_log_v[i] && auth_next_m[i] && !earlier_unauth_v;
+        if (keep_log_v[i] && !auth_next_m[i]) earlier_unauth_v = 1'b1;
       end
       next_auth_cnt_c = sq_popcount(lead_auth_m);
     end
 
-    // Detect single-slot interior hole (only possible in unit tests when
-    // `squash_valid_i && !squash_all_i` kills a mid-queue entry, or under
-    // MOSAIC_SQ_MUTANT_DRAIN_OUT_OF_ORDER; constant-0 in mosaic_core where
-    // `squash_all_i == 1'b1`).
-    hole_seen_v       = 1'b0;
-    src_i_v           = 0;
-    shift_pull_log_m  = '0;
+    // Detect single-slot interior hole in O(log2 N) using circular prefix-OR
+    // on physical slots (replaces the 16-stage linear ripple + scatter mux).
+    drain_phys_idx_v  = DRAIN_OOO_MUTANT ? SqWrapSum(head_q, CNT_W'(drain_log_idx_c)) : head_q;
+    hole_phys_m       = '0;
+    hi_pref_m         = '0;
+    lo_pref_m         = '0;
+    hi_any_v          = 1'b0;
+    hole_seen_phys_m  = '0;
     shift_pull_phys_m = '0;
     if ((squash_valid_i && !squash_all_i) || DRAIN_OOO_MUTANT) begin
-      for (int unsigned k = 0; k < ENTRIES; k++) begin
-        src_i_v = k + (head_adv_c ? 1 : 0);
-        if ((src_i_v < ENTRIES) && resident_c[src_i_v] && !keep_log_c[src_i_v]) begin
-          hole_seen_v = 1'b1;
-        end
-        if (hole_seen_v && (CNT_W'(k) < kept_cnt_c)) begin
-          shift_pull_log_m[k] = 1'b1;
-        end
+      for (int unsigned p = 0; p < ENTRIES; p++) begin
+        hole_phys_m[p] = squash_drop_phys_c[p] ||
+                         (DRAIN_OOO_MUTANT && drain_removes_c && !head_adv_c &&
+                          (IDX_W'(p) == drain_phys_idx_v));
       end
-      for (int unsigned k = 0; k < ENTRIES; k++) begin
-        if (shift_pull_log_m[k]) begin
-          shift_pull_phys_m[SqWrapSum(head_next_c, CNT_W'(k))] = 1'b1;
-        end
+      hi_pref_m = sq_prefix_or_incl(hole_phys_m & ge_head_q);
+      lo_pref_m = sq_prefix_or_incl(hole_phys_m & ~ge_head_q);
+      hi_any_v  = hi_pref_m[ENTRIES-1];
+      for (int unsigned p = 0; p < ENTRIES; p++) begin
+        hole_seen_phys_m[p]  = ge_head_q[p] ? hi_pref_m[p] : (hi_any_v || lo_pref_m[p]);
+        shift_pull_phys_m[p] = hole_seen_phys_m[p] && (CNT_W'(dist_next_c[p]) < kept_cnt_c);
       end
     end
 
     if (!any_non_head_drop_c) begin
       slot_valid_next_c = slot_valid_q;
-      if (head_adv_c) slot_valid_next_c[head_q] = 1'b0;
+      if (head_adv_c) slot_valid_next_c[head_q]    = 1'b0;
       if (a1_en_v)    slot_valid_next_c[a1_phys_v] = 1'b1;
       if (a2_en_v)    slot_valid_next_c[a2_phys_v] = 1'b1;
     end else begin
-      slot_valid_next_c = '0;
-      for (int unsigned k = 0; k < ENTRIES; k++) begin
-        if (CNT_W'(k) < next_count_c) begin
-          slot_valid_next_c[SqWrapSum(head_next_c, CNT_W'(k))] = 1'b1;
-        end
+      for (int unsigned p = 0; p < ENTRIES; p++) begin
+        slot_valid_next_c[p] = (CNT_W'(dist_next_c[p]) < next_count_c);
       end
+    end
+    for (int unsigned p = 0; p < ENTRIES; p++) begin
+      auth_phys_next_c[p] = (CNT_W'(dist_next_c[p]) < next_auth_cnt_c);
     end
 
     ent_we_c = '0;
@@ -933,9 +1044,7 @@ module mosaic_store_queue #(
   logic             fwd_blocked_c;
   always_comb begin : p_fwd_query
     logic [ENTRIES-1:0] phys_match_m;
-    logic [ENTRIES-1:0] log_match_m;
     logic [ENTRIES-1:0] phys_blk_m;
-    logic [IDX_W-1:0]   fwd_log_idx_v;
     for (int unsigned p = 0; p < ENTRIES; p++) begin
       logic            elig_v;
       logic [XLEN-4:0] e_dw_g, q_dw_g;
@@ -949,10 +1058,8 @@ module mosaic_store_queue #(
       phys_match_m[p] = elig_v && (e_dw_g == q_dw_g) &&
                         ((fwd_q_mask_c & ~e_mask_v) == 16'd0);
     end
-    fwd_blocked_c  = |phys_blk_m;
-    log_match_m    = SqRotMaskByHead(phys_match_m, head_q);
-    sq_pick_last(log_match_m, fwd_found_c, fwd_log_idx_v);
-    fwd_phys_idx_c = SqWrapSum(head_q, CNT_W'(fwd_log_idx_v));
+    fwd_blocked_c = |phys_blk_m;
+    sq_pick_last_circ(phys_match_m, ge_head_q, fwd_found_c, fwd_phys_idx_c);
   end
 
   assign fwd_valid_o   = fwd_found_c;
@@ -974,10 +1081,14 @@ module mosaic_store_queue #(
       drain_inflight_q    <= 1'b0;
       drain_id_q          <= '0;
       head_q              <= {IDX_W{1'b0}};
+      head1_q             <= IDX_W'(1);
+      head_oh_q           <= {{(ENTRIES-1){1'b0}}, 1'b1};
+      ge_head_q           <= {ENTRIES{1'b1}};
       tail_q              <= {IDX_W{1'b0}};
       count_q             <= {CNT_W{1'b0}};
       auth_cnt_q          <= {CNT_W{1'b0}};
       slot_valid_q        <= {ENTRIES{1'b0}};
+      auth_phys_q         <= {ENTRIES{1'b0}};
       alloc_ctr_q         <= 32'd0;
       fill_ctr_q          <= 32'd0;
       fill_stale_ctr_q    <= 32'd0;
@@ -997,10 +1108,14 @@ module mosaic_store_queue #(
         drain_id_q       <= drain_req_o.id;
       end
       head_q       <= head_next_c;
+      head1_q      <= head1_next_c;
+      head_oh_q    <= head_oh_next_c;
+      ge_head_q    <= ge_head_next_c;
       tail_q       <= tail_next_c;
       count_q      <= next_count_c;
       auth_cnt_q   <= next_auth_cnt_c;
       slot_valid_q <= slot_valid_next_c;
+      auth_phys_q  <= auth_phys_next_c;
 
       if (alloc_ok_c || alloc2_ok_c)
         alloc_ctr_q <= alloc_ctr_q + 32'(alloc_ok_c) + 32'(alloc2_ok_c);

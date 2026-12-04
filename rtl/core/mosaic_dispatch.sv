@@ -1400,7 +1400,10 @@ module mosaic_dispatch #(
   logic [DSP_XLEN-1:0]           hx_s3_val [0:DSP_EX_SLOT_N-1];
   /* verilator lint_off UNUSEDSIGNAL */
   logic [DSP_EX_SLOT_N-1:0]      hx_clu_fire, hx_clu_slot1, hx_mem_offer, hx_mem2_offer, hx_mem3_offer, hx_fire;
+  logic [DSP_RING_W-1:0]         q_head_h0_q, q_head_h1_q;
+  logic [DSP_RING_W-1:0]         q_head_hx_q [0:DSP_EX_SLOT_N-1];
   /* verilator lint_on UNUSEDSIGNAL */
+  logic [DSP_CLS_W-1:0]          h1_cluster_eff;
   logic [DSP_CLS_W-1:0]          hx_cluster_eff [0:DSP_EX_SLOT_N-1];
   logic [DSP_EX_SLOT_N-1:0]      hx_is_mem, hx_is_store;
   logic [DSP_EX_SLOT_N-1:0]      hx_raw_need1, hx_raw_need2, hx_raw_need3;
@@ -2017,9 +2020,17 @@ module mosaic_dispatch #(
   // faults is ready by a different arm. The unit is still in the capability
   // matrix below, so the router's model of the machine is complete; it is just
   // never asked.
-  assign head_steerable = head_valid && !head.sys && !head_is_mem;
+  assign head_steerable = head_valid && !head.sys && !head.vec && !head_is_mem;
   assign head_age       = head.age;
   assign clu1_blocked   = (fab_sched_mode == 2'd3) && (clu_own_stop_admit || clu_own_gen[0]);
+  // Wave 20B.2: Canonicalize steerable class to {UOP_ALU, UOP_MULDIV} because
+  // `head_steerable` guarantees class_ in {ALU, BRANCH, MULDIV, FP}, where
+  // ALU/BRANCH and MULDIV/FP share identical capability & fixed-unit rows.
+  // Allows synthesis to prune dead LSU unit from u_steer's min_occ/min_age
+  // serial chain while remaining 100% exact (incl. IGNORE_CAPABILITY mutant).
+  mosaic_uop_pkg::uop_class_e steer_req_class_c;
+  assign steer_req_class_c = head_is_shared_c ? mosaic_uop_pkg::UOP_MULDIV
+                                              : mosaic_uop_pkg::UOP_ALU;
 
   always_comb begin
     s1_has_cls        = !head.s1_x0 && !head.s1_const && tag_cluster_valid_q[head.s1_tag];
@@ -2120,7 +2131,7 @@ module mosaic_dispatch #(
       // strategy is dynamic, and then it is dynamic.
       .mode_dyn       (fab_dyn),
       .req_valid      (fab_dyn && head_steerable && !recovering),
-      .req_class      (head_meta.class_),
+      .req_class      (steer_req_class_c),
       .req_locality   (steer_req_locality),
       .req_locality_en(steer_req_locality_en),
       .req_age        (head_age),
@@ -2209,6 +2220,103 @@ module mosaic_dispatch #(
   );
   /* verilator lint_on PINCONNECTEMPTY */
 
+  // Wave 20B.2: Parallel 1-level pre-decoded tag-cluster provenance updates.
+  // Decodes 1-hot tag masks directly from stationary queue/AGU slots in
+  // parallel with steering & hx routing, eliminating both `g_ins_bus` muxing
+  // and the 6-to-8-stage sequential priority write chain on `tag_cluster_valid_q`.
+  logic [DSP_ENTRIES-1:0] tc_set_mask_c;
+  logic [DSP_ENTRIES-1:0] tc_clr_mask_c;
+  logic [DSP_CLS_W-1:0]   tc_pay_wdata_c [0:DSP_ENTRIES-1];
+
+  always_comb begin : tag_cluster_upd_comb
+    logic [DSP_ENTRIES-1:0] h0_oh_v, h1_oh_v, agu0_oh_v, agu1_oh_v, agu2_oh_v;
+    logic [DSP_ENTRIES-1:0] hx_oh_v [0:DSP_EX_SLOT_N-1];
+    logic                   h0_clu_acc_v, h0_set_v, h0_clr_v;
+    logic                   h1_is_sh_v, h1_clu_acc_v, h1_set_v, h1_clr_v;
+    logic [DSP_EX_SLOT_N-1:0] hx_set_v, hx_clr_v;
+    logic                   agu0_clr_v, agu1_clr_v, agu2_clr_v;
+
+    h0_oh_v   = (!head.dst_x0 && (head.dst_tag != {DSP_TAG_W{1'b0}}))
+                ? ({{(DSP_ENTRIES-1){1'b0}}, 1'b1} << head.dst_tag) : {DSP_ENTRIES{1'b0}};
+    h1_oh_v   = (!head1.dst_x0 && (head1.dst_tag != {DSP_TAG_W{1'b0}}))
+                ? ({{(DSP_ENTRIES-1){1'b0}}, 1'b1} << head1.dst_tag) : {DSP_ENTRIES{1'b0}};
+    agu0_oh_v = (!agu0_ent_c.dst_x0 && (agu0_ent_c.dst_tag != {DSP_TAG_W{1'b0}}))
+                ? ({{(DSP_ENTRIES-1){1'b0}}, 1'b1} << agu0_ent_c.dst_tag) : {DSP_ENTRIES{1'b0}};
+    agu1_oh_v = (DSP_DUAL_MEM && !agu1_ent_c.dst_x0 && (agu1_ent_c.dst_tag != {DSP_TAG_W{1'b0}}))
+                ? ({{(DSP_ENTRIES-1){1'b0}}, 1'b1} << agu1_ent_c.dst_tag) : {DSP_ENTRIES{1'b0}};
+    agu2_oh_v = (DSP_LSU_2L1S && !agu2_ent_c.dst_x0 && (agu2_ent_c.dst_tag != {DSP_TAG_W{1'b0}}))
+                ? ({{(DSP_ENTRIES-1){1'b0}}, 1'b1} << agu2_ent_c.dst_tag) : {DSP_ENTRIES{1'b0}};
+
+    h0_clu_acc_v = ins_ok_cluster && c_ins_ready[fab_cluster_eff];
+    h0_set_v     = h0_clu_acc_v && !head_is_shared_c;
+    h0_clr_v     = (h0_clu_acc_v && head_is_shared_c) ||
+                   (mem_ins_offer && mem_ins_ready) ||
+                   (sys_ins_offer && sys_ins_ready);
+
+    h1_is_sh_v   = (head1_meta.class_ == mosaic_uop_pkg::UOP_MULDIV) ||
+                   (head1_meta.class_ == mosaic_uop_pkg::UOP_FP);
+    h1_clu_acc_v = head1_fire && !head1_is_mem &&
+                   (h1_uses_ins1 ? (DSP_DUAL_CLU_INS && c_ins1_ready[h1_cluster_eff])
+                                 : c_ins_ready[h1_cluster_eff]);
+    h1_set_v     = h1_clu_acc_v && !h1_is_sh_v;
+    h1_clr_v     = (h1_clu_acc_v && h1_is_sh_v) ||
+                   (head1_fire && ((h1_mem_offer_c && mem_ins_ready) ||
+                                   (DSP_DUAL_MEM && h1_mem2_offer_c && mem_ins2_ready)));
+
+    agu0_clr_v   = agu0_fire;
+    agu1_clr_v   = DSP_DUAL_MEM && agu1_fire;
+    agu2_clr_v   = DSP_LSU_2L1S && agu2_fire;
+
+    hx_set_v = '0;
+    hx_clr_v = '0;
+    for (int unsigned e = 0; e < DSP_EX_SLOT_N; e++) begin
+      hx_oh_v[e] = {DSP_ENTRIES{1'b0}};
+    end
+    if (DSP_EXTRA_ISS > 0) begin
+      for (int e = 0; e < int'(DSP_EXTRA_ISS); e++) begin
+        logic e_is_sh_v, e_clu_acc_v;
+        hx_oh_v[e]  = (!hx_ent[e].dst_x0 && (hx_ent[e].dst_tag != {DSP_TAG_W{1'b0}}))
+                      ? ({{(DSP_ENTRIES-1){1'b0}}, 1'b1} << hx_ent[e].dst_tag) : {DSP_ENTRIES{1'b0}};
+        e_is_sh_v   = (hx_meta[e].class_ == mosaic_uop_pkg::UOP_MULDIV) ||
+                      (hx_meta[e].class_ == mosaic_uop_pkg::UOP_FP);
+        e_clu_acc_v = hx_clu_fire[e] &&
+                      (hx_clu_slot1[e] ? (DSP_DUAL_CLU_INS && c_ins1_ready[hx_cluster_eff[e]])
+                                       : c_ins_ready[hx_cluster_eff[e]]);
+        hx_set_v[e] = e_clu_acc_v && !e_is_sh_v;
+        hx_clr_v[e] = (e_clu_acc_v && e_is_sh_v) ||
+                      (hx_fire[e] && ((hx_mem_offer[e] && mem_ins_ready) ||
+                                      (DSP_DUAL_MEM && hx_mem2_offer[e] && mem_ins2_ready) ||
+                                      (DSP_LSU_2L1S && hx_mem3_offer[e] && mem_ins3_ready)));
+      end
+    end
+
+    tc_set_mask_c = (h0_set_v ? h0_oh_v : {DSP_ENTRIES{1'b0}}) |
+                    (h1_set_v ? h1_oh_v : {DSP_ENTRIES{1'b0}});
+    tc_clr_mask_c = (h0_clr_v ? h0_oh_v : {DSP_ENTRIES{1'b0}}) |
+                    (h1_clr_v ? h1_oh_v : {DSP_ENTRIES{1'b0}}) |
+                    (agu0_clr_v ? agu0_oh_v : {DSP_ENTRIES{1'b0}}) |
+                    (agu1_clr_v ? agu1_oh_v : {DSP_ENTRIES{1'b0}}) |
+                    (agu2_clr_v ? agu2_oh_v : {DSP_ENTRIES{1'b0}});
+    if (DSP_EXTRA_ISS > 0) begin
+      for (int e = 0; e < int'(DSP_EXTRA_ISS); e++) begin
+        if (hx_set_v[e]) tc_set_mask_c = tc_set_mask_c | hx_oh_v[e];
+        if (hx_clr_v[e]) tc_clr_mask_c = tc_clr_mask_c | hx_oh_v[e];
+      end
+    end
+
+    for (int unsigned t = 0; t < DSP_ENTRIES; t++) begin
+      logic [DSP_CLS_W-1:0] wd_v;
+      wd_v = ((h0_set_v && h0_oh_v[t]) ? fab_cluster_eff : {DSP_CLS_W{1'b0}}) |
+             ((h1_set_v && h1_oh_v[t]) ? h1_cluster_eff  : {DSP_CLS_W{1'b0}});
+      if (DSP_EXTRA_ISS > 0) begin
+        for (int e = 0; e < int'(DSP_EXTRA_ISS); e++) begin
+          if (hx_set_v[e] && hx_oh_v[e][t]) wd_v = wd_v | hx_cluster_eff[e];
+        end
+      end
+      tc_pay_wdata_c[t] = wd_v;
+    end
+  end
+
   always_ff @(posedge clk) begin : tag_cluster_ctl_ff
     if (rst) begin
       tag_cluster_valid_q <= '0;
@@ -2217,36 +2325,7 @@ module mosaic_dispatch #(
       clu_lease_ins_q     <= 3'd0;
       clu_lease_pending_q <= 1'b0;
     end else begin
-      for (int unsigned c = 0; c < DSP_CLUSTERS; c++) begin
-        if (c_ins_valid[c] && c_ins_ready[c] && (c_ins_dst_tag[c] != '0)) begin
-          if ((c_ins_meta[c].class_ == mosaic_uop_pkg::UOP_MULDIV) ||
-              (c_ins_meta[c].class_ == mosaic_uop_pkg::UOP_FP)) begin
-            tag_cluster_valid_q[c_ins_dst_tag[c]] <= 1'b0;
-          end else begin
-            tag_cluster_valid_q[c_ins_dst_tag[c]] <= 1'b1;
-          end
-        end
-        if (DSP_DUAL_CLU_INS && c_ins1_valid[c] && c_ins1_ready[c] && (c_ins1_dst_tag[c] != '0)) begin
-          if ((c_ins1_meta[c].class_ == mosaic_uop_pkg::UOP_MULDIV) ||
-              (c_ins1_meta[c].class_ == mosaic_uop_pkg::UOP_FP)) begin
-            tag_cluster_valid_q[c_ins1_dst_tag[c]] <= 1'b0;
-          end else begin
-            tag_cluster_valid_q[c_ins1_dst_tag[c]] <= 1'b1;
-          end
-        end
-      end
-      if (mem_ins_valid && mem_ins_ready && !mem_ins_dst_x0 && (mem_ins_dst_tag != '0)) begin
-        tag_cluster_valid_q[mem_ins_dst_tag] <= 1'b0;
-      end
-      if (DSP_DUAL_MEM && mem_ins2_valid && mem_ins2_ready && !mem_ins2_dst_x0 && (mem_ins2_dst_tag != '0)) begin
-        tag_cluster_valid_q[mem_ins2_dst_tag] <= 1'b0;
-      end
-      if (DSP_LSU_2L1S && mem_ins3_valid && mem_ins3_ready && !mem_ins3_dst_x0 && (mem_ins3_dst_tag != '0)) begin
-        tag_cluster_valid_q[mem_ins3_dst_tag] <= 1'b0;
-      end
-      if (sys_ins_valid && sys_ins_ready && !sys_ins_dst_x0 && (sys_ins_dst_tag != '0)) begin
-        tag_cluster_valid_q[sys_ins_dst_tag] <= 1'b0;
-      end
+      tag_cluster_valid_q <= (tag_cluster_valid_q | tc_set_mask_c) & ~tc_clr_mask_c;
       if (ins_ok_cluster) begin
         last_steered_cls_q <= fab_cluster_eff[0];
       end
@@ -2270,16 +2349,9 @@ module mosaic_dispatch #(
   // Clock-only unreset payload array guarded by reset tag_cluster_valid_q
   // (eliminates DSP_ENTRIES reset write ports; slang-tidy compliant).
   always_ff @(posedge clk) begin : tag_cluster_pay_ff
-    for (int unsigned c = 0; c < DSP_CLUSTERS; c++) begin
-      if (c_ins_valid[c] && c_ins_ready[c] && (c_ins_dst_tag[c] != '0) &&
-          (c_ins_meta[c].class_ != mosaic_uop_pkg::UOP_MULDIV) &&
-          (c_ins_meta[c].class_ != mosaic_uop_pkg::UOP_FP)) begin
-        tag_cluster_q[c_ins_dst_tag[c]] <= DSP_CLS_W'(c);
-      end
-      if (DSP_DUAL_CLU_INS && c_ins1_valid[c] && c_ins1_ready[c] && (c_ins1_dst_tag[c] != '0) &&
-          (c_ins1_meta[c].class_ != mosaic_uop_pkg::UOP_MULDIV) &&
-          (c_ins1_meta[c].class_ != mosaic_uop_pkg::UOP_FP)) begin
-        tag_cluster_q[c_ins1_dst_tag[c]] <= DSP_CLS_W'(c);
+    for (int unsigned t = 0; t < DSP_ENTRIES; t++) begin
+      if (tc_set_mask_c[t]) begin
+        tag_cluster_q[t] <= tc_pay_wdata_c[t];
       end
     end
   end
@@ -3061,12 +3133,19 @@ module mosaic_dispatch #(
 
   // Wave 20B: Zero-shift stationary circular ring (q_head_q / q_tail_q / q_slot_v_q)
   // eliminates the 9-to-1 * 295b collapsing barrel shifter on q_mem[0..DSP_DEPTH-1]!
+  // Wave 20B.2: Replicate low-fanout head read pointers (`q_head_h0_q`, `q_head_h1_q`,
+  // `q_head_hx_q`) to remove +1/+2/+3 adders and cut head mux fanout by 4x.
   always_ff @(posedge clk) begin : q_cnt_ctl_ff
     if (rst || recovering) begin
-      q_cnt      <= {DSP_CNT_W{1'b0}};
-      q_head_q   <= {DSP_RING_W{1'b0}};
-      q_tail_q   <= {DSP_RING_W{1'b0}};
-      q_slot_v_q <= '0;
+      q_cnt       <= {DSP_CNT_W{1'b0}};
+      q_head_q    <= {DSP_RING_W{1'b0}};
+      q_head_h0_q <= {DSP_RING_W{1'b0}};
+      q_head_h1_q <= DSP_RING_W'(1);
+      for (int unsigned e = 0; e < DSP_EX_SLOT_N; e++) begin
+        q_head_hx_q[e] <= DSP_RING_W'(e + 2);
+      end
+      q_tail_q    <= {DSP_RING_W{1'b0}};
+      q_slot_v_q  <= '0;
     end else if (pflush_valid_i) begin
       q_cnt    <= pflush_keep_q_cnt_c;
       q_tail_q <= q_head_q + DSP_RING_W'(pflush_keep_q_cnt_c);
@@ -3080,6 +3159,11 @@ module mosaic_dispatch #(
       next_head_v = q_head_q + DSP_RING_W'(pop_n);
       q_cnt       <= q_cnt_next;
       q_head_q    <= next_head_v;
+      q_head_h0_q <= next_head_v;
+      q_head_h1_q <= next_head_v + DSP_RING_W'(1);
+      for (int unsigned e = 0; e < DSP_EX_SLOT_N; e++) begin
+        q_head_hx_q[e] <= next_head_v + DSP_RING_W'(e + 2);
+      end
       q_tail_q    <= q_tail_q + DSP_RING_W'(accepted_count);
       for (int unsigned s = 0; s < DSP_DEPTH; s++) begin
         logic [DSP_RING_W-1:0] h_off;
@@ -3106,14 +3190,14 @@ module mosaic_dispatch #(
   end
 
   assign head_valid    = (q_cnt != {DSP_CNT_W{1'b0}});
-  assign head          = q_mem[q_head_q];
+  assign head          = q_mem[q_head_h0_q];
   assign head_meta     = ent_meta(head);
   assign head_sys_pay  = ent_sys(head);
   assign head_imm      = ent_imm(head);
   assign head_s1_cval  = ent_s1_cval(head, const_val_q[head.s1_cidx]);
   assign head_s2_cval  = ent_s2_cval(head, const_val_q[head.s2_cidx]);
   assign head1_valid   = (q_cnt > DSP_CNT_W'(1));
-  assign head1         = q_mem[q_head_q + DSP_RING_W'(1)];
+  assign head1         = q_mem[q_head_h1_q];
   assign head1_meta    = ent_meta(head1);
   assign head1_imm     = ent_imm(head1);
   assign head1_s1_cval = ent_s1_cval(head1, const_val_q[head1.s1_cidx]);
@@ -3285,7 +3369,7 @@ module mosaic_dispatch #(
               logic                  ev_rq_v;
               logic [DSP_RING_W-1:0] ev_slot_v;
               ev_rq_v   = (int'(q_cnt) > (e + 2));
-              ev_slot_v = q_head_q + DSP_RING_W'(e + 2);
+              ev_slot_v = q_head_hx_q[e];
               rqx_valid_o[3*(e+1)+0]                          = ev_rq_v && !q_mem[ev_slot_v].s1_x0 && !q_mem[ev_slot_v].s1_const;
               rqx_tag_o[(3*(e+1)+0)*DSP_TAG_W +: DSP_TAG_W]   = q_mem[ev_slot_v].s1_tag;
               rqx_gen_o[(3*(e+1)+0)*DSP_IGEN_W +: DSP_IGEN_W] = q_mem[ev_slot_v].s1_gen;
@@ -3736,112 +3820,234 @@ module mosaic_dispatch #(
   assign mut_no_pair_c = 1'b0;
 `endif
 
-  logic [DSP_CLS_W-1:0] h1_cluster_eff;
-  always_comb begin
+  logic                 h1_mem_offer_base_c;
+  logic                 h1_agu_enq_k0_c, h1_agu_enq_k12_c;
+  logic [DSP_CLS_W-1:0] h1_cls_sp_c [0:2];
+  logic [2:0]           h1_sl1_sp_c;
+  logic [2:0]           h1_ok_sp_c;
+  logic [1:0]           h0_clu_k_c;
+
+  // Wave 20B.2: Speculative 3-way carry-select on `head`'s cluster outcome
+  // (`k=0: !ins_ok_cluster`, `k=1: clu0`, `k=2: clu1`) for DSP_CLUSTERS==2 so
+  // h1 + hx cluster/mem routing executes in parallel with `u_steer`!
+  assign h0_clu_k_c = !ins_ok_cluster ? 2'd0 : (fab_cluster_eff[0] ? 2'd2 : 2'd1);
+
+  always_comb begin : h1_cluster_sel_comb
     logic                 picked_v;
     logic                 h1_s1_loc_v, h1_s2_loc_v, h1_prod_v;
     logic [DSP_CLS_W-1:0] h1_prod_c, h1_pref_c, cand_c, sh1_pref_v, sh1_alt_v;
+    logic                 h1_base_ok_v;
+
     picked_v       = 1'b0;
     cand_c         = '0;
     sh1_pref_v     = '0;
     sh1_alt_v      = '0;
     h1_cluster_eff = head1.cluster;
     h1_uses_ins1   = 1'b0;
+    for (int unsigned k = 0; k < 3; k++) begin
+      h1_cls_sp_c[k] = head1.cluster;
+      h1_sl1_sp_c[k] = 1'b0;
+      h1_ok_sp_c[k]  = 1'b0;
+    end
+`ifdef MOSAIC_DISPATCH_MUTANT_H1_NO_CTRL
+    h1_base_ok_v = (fab_sched_mode == 2'd0) &&
+                   head1_valid && !recovering && !pflush_valid_i && !head1_is_mem &&
+                   !head1_is_sys && !head1_is_ctrl && h1_s1_ok && h1_s2_ok && h1_s3_ok;
+`else
+    h1_base_ok_v = (fab_sched_mode == 2'd0) &&
+                   head1_valid && !recovering && !pflush_valid_i && !head1_is_mem &&
+                   !head1_is_sys &&
+                   (fast_disp_en_i || (head1_meta.class_ != mosaic_uop_pkg::UOP_BRANCH)) &&
+                   h1_s1_ok && h1_s2_ok && h1_s3_ok;
+`endif
+
 `ifndef MOSAIC_DISPATCH_MUTANT_SINGLE_CLUSTER
-    h1_s1_loc_v    = !head1.s1_x0 && !head1.s1_const && tag_cluster_valid_q[head1.s1_tag];
-    h1_s2_loc_v    = !head1.s2_x0 && !head1.s2_const && tag_cluster_valid_q[head1.s2_tag];
-    h1_prod_v      = h1_s1_loc_v || h1_s2_loc_v;
-    h1_prod_c      = h1_s1_loc_v ? tag_cluster_q[head1.s1_tag] : tag_cluster_q[head1.s2_tag];
-    h1_pref_c      = ((DSP_CLUSTERS >= 3) && h1_prod_v &&
-                      (c_count_i[h1_prod_c] <= (c_count_i[head1.cluster] + 32'd2)))
-                   ? h1_prod_c : head1.cluster;
-    if (fast_disp_en_i && (DSP_CLUSTERS >= 2) &&
-        ((head1_meta.class_ == mosaic_uop_pkg::UOP_ALU) ||
-         (head1_meta.class_ == mosaic_uop_pkg::UOP_BRANCH))) begin
-      if ((DSP_EXTRA_ISS > 0) && (DSP_CLUSTERS >= 3) && !mut_no_pair_c) begin
-        if ((!head_goes_clu || (h1_pref_c != fab_cluster_eff)) && c_ins_ready[h1_pref_c]) begin
-          h1_cluster_eff = h1_pref_c;
-        end else if (DSP_DUAL_CLU_INS && head_goes_clu && (h1_pref_c == fab_cluster_eff) &&
-                     (c_count_i[h1_pref_c] <= 32'd2) && c_ins1_ready[h1_pref_c]) begin
-          h1_cluster_eff = h1_pref_c;
-          h1_uses_ins1   = 1'b1;
-        end else if ((head_goes_clu && (head1.cluster == fab_cluster_eff)) || !c_ins_ready[head1.cluster]) begin
-          picked_v = 1'b0;
-          for (int unsigned off = 1; off < DSP_CLUSTERS; off++) begin
-            cand_c = add_mod_cls_once(head1.cluster, DSP_CLS_W'(off));
-            if (!picked_v && (!head_goes_clu || (cand_c != fab_cluster_eff)) && c_ins_ready[cand_c]) begin
-              h1_cluster_eff = cand_c;
-              picked_v = 1'b1;
+    if (DSP_CLUSTERS == 2) begin
+      for (int unsigned k = 0; k < 3; k++) begin
+        logic                 hk_goes_v;
+        logic [DSP_CLS_W-1:0] hk_cls_v, c_v, sp_v, sa_v, alt_v;
+        logic                 sl1_v, rdy_v;
+        hk_goes_v = (k != 0);
+        hk_cls_v  = (k == 2) ? DSP_CLS1_SAFE : {DSP_CLS_W{1'b0}};
+        c_v       = head1.cluster;
+        sl1_v     = 1'b0;
+        sp_v      = '0;
+        sa_v      = '0;
+        alt_v     = '0;
+        if (fast_disp_en_i &&
+            ((head1_meta.class_ == mosaic_uop_pkg::UOP_ALU) ||
+             (head1_meta.class_ == mosaic_uop_pkg::UOP_BRANCH))) begin
+          if (hk_goes_v && (head1.cluster == hk_cls_v)) begin
+            alt_v = (hk_cls_v == {DSP_CLS_W{1'b0}}) ? DSP_CLS1_SAFE : {DSP_CLS_W{1'b0}};
+            if (!DSP_DUAL_CLU_INS || mut_no_pair_c || c_ins_ready[alt_v]) begin
+              c_v = alt_v;
+            end else if (c_ins1_ready[head1.cluster]) begin
+              c_v   = head1.cluster;
+              sl1_v = 1'b1;
+            end else begin
+              c_v = alt_v;
             end
+          end else if (DSP_DUAL_CLU_INS && !mut_no_pair_c &&
+                       !c_ins_ready[head1.cluster] && hk_goes_v && c_ins1_ready[hk_cls_v]) begin
+            c_v   = hk_cls_v;
+            sl1_v = 1'b1;
           end
-          if (!picked_v && DSP_DUAL_CLU_INS) begin
-            for (int unsigned off = 0; off < DSP_CLUSTERS; off++) begin
+        end else if (DSP_DUAL_FPMD && fast_disp_en_i && (fab_sched_mode == 2'd0) && !mut_no_pair_c &&
+                     ((head1_meta.class_ == mosaic_uop_pkg::UOP_MULDIV) ||
+                      (head1_meta.class_ == mosaic_uop_pkg::UOP_FP))) begin
+          sp_v = (hk_goes_v && (hk_cls_v == {DSP_CLS_W{1'b0}})) ? DSP_CLS1_SAFE
+               : ((hk_goes_v && (hk_cls_v == DSP_CLS1_SAFE)) ? {DSP_CLS_W{1'b0}}
+               : (fpmd_rr_q ? DSP_CLS1_SAFE : {DSP_CLS_W{1'b0}}));
+          sa_v = (sp_v == {DSP_CLS_W{1'b0}}) ? DSP_CLS1_SAFE : {DSP_CLS_W{1'b0}};
+          if ((!hk_goes_v || (hk_cls_v != sp_v)) &&
+              c_ins_ready[sp_v] && !((sp_v == DSP_CLS1_SAFE) && clu1_blocked)) begin
+            c_v   = sp_v;
+            sl1_v = 1'b0;
+          end else if ((!hk_goes_v || (hk_cls_v != sa_v)) &&
+                       c_ins_ready[sa_v] && !((sa_v == DSP_CLS1_SAFE) && clu1_blocked)) begin
+            c_v   = sa_v;
+            sl1_v = 1'b0;
+          end else if (DSP_DUAL_CLU_INS && hk_goes_v && (hk_cls_v == sp_v) &&
+                       c_ins1_ready[sp_v] && !((sp_v == DSP_CLS1_SAFE) && clu1_blocked)) begin
+            c_v   = sp_v;
+            sl1_v = 1'b1;
+          end else if (DSP_DUAL_CLU_INS && hk_goes_v && (hk_cls_v == sa_v) &&
+                       c_ins1_ready[sa_v] && !((sa_v == DSP_CLS1_SAFE) && clu1_blocked)) begin
+            c_v   = sa_v;
+            sl1_v = 1'b1;
+          end
+        end else if (DSP_DUAL_CLU_INS && fast_disp_en_i && !mut_no_pair_c &&
+                     ((head1_meta.class_ == mosaic_uop_pkg::UOP_MULDIV) ||
+                      (head1_meta.class_ == mosaic_uop_pkg::UOP_FP)) &&
+                     hk_goes_v && (hk_cls_v == {DSP_CLS_W{1'b0}}) && c_ins1_ready[0]) begin
+          c_v   = {DSP_CLS_W{1'b0}};
+          sl1_v = 1'b1;
+        end
+        rdy_v = (sl1_v ? c_ins1_ready[c_v] : c_ins_ready[c_v]) &&
+                !((c_v == DSP_CLS1_SAFE) && clu1_blocked);
+        h1_cls_sp_c[k] = c_v;
+        h1_sl1_sp_c[k] = sl1_v;
+        h1_ok_sp_c[k]  = h1_base_ok_v && rdy_v &&
+                         (!hk_goes_v || (hk_cls_v != c_v) || sl1_v);
+      end
+      h1_cluster_eff = (h0_clu_k_c == 2'd2) ? h1_cls_sp_c[2]
+                     : ((h0_clu_k_c == 2'd1) ? h1_cls_sp_c[1] : h1_cls_sp_c[0]);
+      h1_uses_ins1   = (h0_clu_k_c == 2'd2) ? h1_sl1_sp_c[2]
+                     : ((h0_clu_k_c == 2'd1) ? h1_sl1_sp_c[1] : h1_sl1_sp_c[0]);
+    end else begin
+      h1_s1_loc_v    = !head1.s1_x0 && !head1.s1_const && tag_cluster_valid_q[head1.s1_tag];
+      h1_s2_loc_v    = !head1.s2_x0 && !head1.s2_const && tag_cluster_valid_q[head1.s2_tag];
+      h1_prod_v      = h1_s1_loc_v || h1_s2_loc_v;
+      h1_prod_c      = h1_s1_loc_v ? tag_cluster_q[head1.s1_tag] : tag_cluster_q[head1.s2_tag];
+      h1_pref_c      = ((DSP_CLUSTERS >= 3) && h1_prod_v &&
+                        (c_count_i[h1_prod_c] <= (c_count_i[head1.cluster] + 32'd2)))
+                     ? h1_prod_c : head1.cluster;
+      if (fast_disp_en_i && (DSP_CLUSTERS >= 2) &&
+          ((head1_meta.class_ == mosaic_uop_pkg::UOP_ALU) ||
+           (head1_meta.class_ == mosaic_uop_pkg::UOP_BRANCH))) begin
+        if ((DSP_EXTRA_ISS > 0) && (DSP_CLUSTERS >= 3) && !mut_no_pair_c) begin
+          if ((!head_goes_clu || (h1_pref_c != fab_cluster_eff)) && c_ins_ready[h1_pref_c]) begin
+            h1_cluster_eff = h1_pref_c;
+          end else if (DSP_DUAL_CLU_INS && head_goes_clu && (h1_pref_c == fab_cluster_eff) &&
+                       (c_count_i[h1_pref_c] <= 32'd2) && c_ins1_ready[h1_pref_c]) begin
+            h1_cluster_eff = h1_pref_c;
+            h1_uses_ins1   = 1'b1;
+          end else if ((head_goes_clu && (head1.cluster == fab_cluster_eff)) || !c_ins_ready[head1.cluster]) begin
+            picked_v = 1'b0;
+            for (int unsigned off = 1; off < DSP_CLUSTERS; off++) begin
               cand_c = add_mod_cls_once(head1.cluster, DSP_CLS_W'(off));
-              if (!picked_v && (!head_goes_clu || (cand_c == fab_cluster_eff)) && c_ins1_ready[cand_c]) begin
+              if (!picked_v && (!head_goes_clu || (cand_c != fab_cluster_eff)) && c_ins_ready[cand_c]) begin
                 h1_cluster_eff = cand_c;
-                h1_uses_ins1   = 1'b1;
-                picked_v       = 1'b1;
+                picked_v = 1'b1;
+              end
+            end
+            if (!picked_v && DSP_DUAL_CLU_INS) begin
+              for (int unsigned off = 0; off < DSP_CLUSTERS; off++) begin
+                cand_c = add_mod_cls_once(head1.cluster, DSP_CLS_W'(off));
+                if (!picked_v && (!head_goes_clu || (cand_c == fab_cluster_eff)) && c_ins1_ready[cand_c]) begin
+                  h1_cluster_eff = cand_c;
+                  h1_uses_ins1   = 1'b1;
+                  picked_v       = 1'b1;
+                end
               end
             end
           end
-        end
-      end else if (head_goes_clu && (head1.cluster == fab_cluster_eff)) begin
-        cand_c = (fab_cluster_eff == {DSP_CLS_W{1'b0}})
-               ? DSP_CLS_W'(1) : {DSP_CLS_W{1'b0}};
-        if (!DSP_DUAL_CLU_INS || !fast_disp_en_i || mut_no_pair_c || c_ins_ready[cand_c]) begin
-          h1_cluster_eff = cand_c;
-        end else if (c_ins1_ready[head1.cluster]) begin
-          h1_cluster_eff = head1.cluster;
+        end else if (head_goes_clu && (head1.cluster == fab_cluster_eff)) begin
+          cand_c = (fab_cluster_eff == {DSP_CLS_W{1'b0}})
+                 ? DSP_CLS_W'(1) : {DSP_CLS_W{1'b0}};
+          if (!DSP_DUAL_CLU_INS || !fast_disp_en_i || mut_no_pair_c || c_ins_ready[cand_c]) begin
+            h1_cluster_eff = cand_c;
+          end else if (c_ins1_ready[head1.cluster]) begin
+            h1_cluster_eff = head1.cluster;
+            h1_uses_ins1   = 1'b1;
+          end else begin
+            h1_cluster_eff = cand_c;
+          end
+        end else if (DSP_DUAL_CLU_INS && fast_disp_en_i && !mut_no_pair_c &&
+                     !c_ins_ready[head1.cluster] && head_goes_clu && c_ins1_ready[fab_cluster_eff]) begin
+          h1_cluster_eff = fab_cluster_eff;
           h1_uses_ins1   = 1'b1;
-        end else begin
-          h1_cluster_eff = cand_c;
+        end
+      end else if (DSP_DUAL_FPMD && fast_disp_en_i && (fab_sched_mode == 2'd0) && !mut_no_pair_c &&
+                   ((head1_meta.class_ == mosaic_uop_pkg::UOP_MULDIV) ||
+                    (head1_meta.class_ == mosaic_uop_pkg::UOP_FP))) begin
+        sh1_pref_v = (head_goes_clu && (fab_cluster_eff == {DSP_CLS_W{1'b0}})) ? DSP_CLS1_SAFE
+                   : ((head_goes_clu && (fab_cluster_eff == DSP_CLS1_SAFE)) ? {DSP_CLS_W{1'b0}}
+                   : (fpmd_rr_q ? DSP_CLS1_SAFE : {DSP_CLS_W{1'b0}}));
+        sh1_alt_v  = (sh1_pref_v == {DSP_CLS_W{1'b0}}) ? DSP_CLS1_SAFE : {DSP_CLS_W{1'b0}};
+        if ((!head_goes_clu || (fab_cluster_eff != sh1_pref_v)) &&
+            c_ins_ready[sh1_pref_v] && !((sh1_pref_v == DSP_CLS1_SAFE) && clu1_blocked)) begin
+          h1_cluster_eff = sh1_pref_v;
+          h1_uses_ins1   = 1'b0;
+        end else if ((!head_goes_clu || (fab_cluster_eff != sh1_alt_v)) &&
+                     c_ins_ready[sh1_alt_v] && !((sh1_alt_v == DSP_CLS1_SAFE) && clu1_blocked)) begin
+          h1_cluster_eff = sh1_alt_v;
+          h1_uses_ins1   = 1'b0;
+        end else if (DSP_DUAL_CLU_INS && head_goes_clu && (fab_cluster_eff == sh1_pref_v) &&
+                     c_ins1_ready[sh1_pref_v] && !((sh1_pref_v == DSP_CLS1_SAFE) && clu1_blocked)) begin
+          h1_cluster_eff = sh1_pref_v;
+          h1_uses_ins1   = 1'b1;
+        end else if (DSP_DUAL_CLU_INS && head_goes_clu && (fab_cluster_eff == sh1_alt_v) &&
+                     c_ins1_ready[sh1_alt_v] && !((sh1_alt_v == DSP_CLS1_SAFE) && clu1_blocked)) begin
+          h1_cluster_eff = sh1_alt_v;
+          h1_uses_ins1   = 1'b1;
         end
       end else if (DSP_DUAL_CLU_INS && fast_disp_en_i && !mut_no_pair_c &&
-                   !c_ins_ready[head1.cluster] && head_goes_clu && c_ins1_ready[fab_cluster_eff]) begin
-        h1_cluster_eff = fab_cluster_eff;
+                   ((head1_meta.class_ == mosaic_uop_pkg::UOP_MULDIV) ||
+                    (head1_meta.class_ == mosaic_uop_pkg::UOP_FP)) &&
+                   head_goes_clu && (fab_cluster_eff == {DSP_CLS_W{1'b0}}) && c_ins1_ready[0]) begin
+        h1_cluster_eff = {DSP_CLS_W{1'b0}};
+        h1_uses_ins1   = 1'b1;
+      end else if (DSP_DUAL_CLU_INS && (DSP_CLUSTERS == 1) && fast_disp_en_i && !mut_no_pair_c &&
+                   head_goes_clu && c_ins1_ready[0]) begin
+        h1_cluster_eff = {DSP_CLS_W{1'b0}};
         h1_uses_ins1   = 1'b1;
       end
-    end else if (DSP_DUAL_FPMD && fast_disp_en_i && (fab_sched_mode == 2'd0) && !mut_no_pair_c &&
-                 ((head1_meta.class_ == mosaic_uop_pkg::UOP_MULDIV) ||
-                  (head1_meta.class_ == mosaic_uop_pkg::UOP_FP))) begin
-      sh1_pref_v = (head_goes_clu && (fab_cluster_eff == {DSP_CLS_W{1'b0}})) ? DSP_CLS1_SAFE
-                 : ((head_goes_clu && (fab_cluster_eff == DSP_CLS1_SAFE)) ? {DSP_CLS_W{1'b0}}
-                 : (fpmd_rr_q ? DSP_CLS1_SAFE : {DSP_CLS_W{1'b0}}));
-      sh1_alt_v  = (sh1_pref_v == {DSP_CLS_W{1'b0}}) ? DSP_CLS1_SAFE : {DSP_CLS_W{1'b0}};
-      if ((!head_goes_clu || (fab_cluster_eff != sh1_pref_v)) &&
-          c_ins_ready[sh1_pref_v] && !((sh1_pref_v == DSP_CLS1_SAFE) && clu1_blocked)) begin
-        h1_cluster_eff = sh1_pref_v;
-        h1_uses_ins1   = 1'b0;
-      end else if ((!head_goes_clu || (fab_cluster_eff != sh1_alt_v)) &&
-                   c_ins_ready[sh1_alt_v] && !((sh1_alt_v == DSP_CLS1_SAFE) && clu1_blocked)) begin
-        h1_cluster_eff = sh1_alt_v;
-        h1_uses_ins1   = 1'b0;
-      end else if (DSP_DUAL_CLU_INS && head_goes_clu && (fab_cluster_eff == sh1_pref_v) &&
-                   c_ins1_ready[sh1_pref_v] && !((sh1_pref_v == DSP_CLS1_SAFE) && clu1_blocked)) begin
-        h1_cluster_eff = sh1_pref_v;
-        h1_uses_ins1   = 1'b1;
-      end else if (DSP_DUAL_CLU_INS && head_goes_clu && (fab_cluster_eff == sh1_alt_v) &&
-                   c_ins1_ready[sh1_alt_v] && !((sh1_alt_v == DSP_CLS1_SAFE) && clu1_blocked)) begin
-        h1_cluster_eff = sh1_alt_v;
-        h1_uses_ins1   = 1'b1;
-      end
-    end else if (DSP_DUAL_CLU_INS && fast_disp_en_i && !mut_no_pair_c &&
-                 ((head1_meta.class_ == mosaic_uop_pkg::UOP_MULDIV) ||
-                  (head1_meta.class_ == mosaic_uop_pkg::UOP_FP)) &&
-                 head_goes_clu && (fab_cluster_eff == {DSP_CLS_W{1'b0}}) && c_ins1_ready[0]) begin
-      h1_cluster_eff = {DSP_CLS_W{1'b0}};
-      h1_uses_ins1   = 1'b1;
-    end else if (DSP_DUAL_CLU_INS && (DSP_CLUSTERS == 1) && fast_disp_en_i && !mut_no_pair_c &&
-                 head_goes_clu && c_ins1_ready[0]) begin
-      h1_cluster_eff = {DSP_CLS_W{1'b0}};
-      h1_uses_ins1   = 1'b1;
     end
 `endif
   end
   assign ins_ready1   = (h1_uses_ins1 ? c_ins1_ready[h1_cluster_eff] : c_ins_ready[h1_cluster_eff]) &&
                         !((h1_cluster_eff == DSP_CLS1_SAFE) && clu1_blocked);
+`ifndef MOSAIC_DISPATCH_MUTANT_SINGLE_CLUSTER
+  assign h1_ins_ok    = (DSP_CLUSTERS == 2)
+                        ? ((h0_clu_k_c == 2'd2) ? h1_ok_sp_c[2]
+                           : ((h0_clu_k_c == 2'd1) ? h1_ok_sp_c[1] : h1_ok_sp_c[0]))
 `ifdef MOSAIC_DISPATCH_MUTANT_H1_NO_CTRL
-  // DIAGNOSTIC: lane 1 must not be a control transfer.
+                        : ((fab_sched_mode == 2'd0) &&
+                           head1_valid && !recovering && !pflush_valid_i && !head1_is_mem &&
+                           !head1_is_sys && !head1_is_ctrl && h1_s1_ok && h1_s2_ok && h1_s3_ok &&
+                           ins_ready1 &&
+                           (!head_goes_clu || (fab_cluster_eff != h1_cluster_eff) || h1_uses_ins1));
+`else
+                        : ((fab_sched_mode == 2'd0) &&
+                           head1_valid && !recovering && !pflush_valid_i && !head1_is_mem &&
+                           !head1_is_sys &&
+                           (fast_disp_en_i || (head1_meta.class_ != mosaic_uop_pkg::UOP_BRANCH)) &&
+                           h1_s1_ok && h1_s2_ok && h1_s3_ok && ins_ready1 &&
+                           (!head_goes_clu || (fab_cluster_eff != h1_cluster_eff) || h1_uses_ins1));
+`endif
+`else
+`ifdef MOSAIC_DISPATCH_MUTANT_H1_NO_CTRL
   assign h1_ins_ok    = (fab_sched_mode == 2'd0) &&
                         head1_valid && !recovering && !pflush_valid_i && !head1_is_mem &&
                         !head1_is_sys && !head1_is_ctrl && h1_s1_ok && h1_s2_ok && h1_s3_ok &&
@@ -3854,6 +4060,7 @@ module mosaic_dispatch #(
                         (fast_disp_en_i || (head1_meta.class_ != mosaic_uop_pkg::UOP_BRANCH)) &&
                         h1_s1_ok && h1_s2_ok && h1_s3_ok && ins_ready1 &&
                         (!head_goes_clu || (fab_cluster_eff != h1_cluster_eff) || h1_uses_ins1);
+`endif
 `endif
 
   assign head1_is_store  = (head1_meta.class_ == mosaic_uop_pkg::UOP_STORE);
@@ -3876,16 +4083,17 @@ module mosaic_dispatch #(
                                h1_s2_ok && h1_s2_rdy &&
                                h1_s3_ok && !h1_s3_rdy &&
                                !head1.s3_x0 && !head1.s3_const;
-  assign h1_mem_offer_c  = !mut_no_pair_c && fast_disp_en_i && (fab_sched_mode == 2'd0) &&
-                           (agu_cnt_q == {DSP_AGU_CNT_W{1'b0}}) && !head_agu_enq_c &&
-                           ins_ok_cluster && head1_valid && !recovering && !pflush_valid_i &&
-                           head1_is_mem && !head1_is_sys &&
-                           !head1_is_atomic && !head1_is_cbo &&
-                           h1_s1_ok && h1_s1_rdy &&
-                           ((!head1_is_store && (head1_meta.fus_shamt == 2'd0) && !head1_meta.fus_ld_br && !head1_meta.fus_ld_post_alu) ||
-                            (h1_s2_ok && (h1_s2_rdy || h1_early_st_ok_c))) &&
-                           (!(head1_meta.fus_st_uses_s3 || head1_meta.fus_st_post_alu || head1_meta.fus_st_br) ||
-                            (h1_s3_ok && (h1_s3_rdy || h1_early_st_s3_ok_c)));
+  assign h1_mem_offer_base_c = !mut_no_pair_c && fast_disp_en_i && (fab_sched_mode == 2'd0) &&
+                               (agu_cnt_q == {DSP_AGU_CNT_W{1'b0}}) && !head_agu_enq_c &&
+                               head1_valid && !recovering && !pflush_valid_i &&
+                               head1_is_mem && !head1_is_sys &&
+                               !head1_is_atomic && !head1_is_cbo &&
+                               h1_s1_ok && h1_s1_rdy &&
+                               ((!head1_is_store && (head1_meta.fus_shamt == 2'd0) && !head1_meta.fus_ld_br && !head1_meta.fus_ld_post_alu) ||
+                                (h1_s2_ok && (h1_s2_rdy || h1_early_st_ok_c))) &&
+                               (!(head1_meta.fus_st_uses_s3 || head1_meta.fus_st_post_alu || head1_meta.fus_st_br) ||
+                                (h1_s3_ok && (h1_s3_rdy || h1_early_st_s3_ok_c)));
+  assign h1_mem_offer_c  = ins_ok_cluster && h1_mem_offer_base_c;
   assign h1_mem2_offer_c = DSP_DUAL_MEM && !mut_no_pair_c && fast_disp_en_i &&
                            (fab_sched_mode == 2'd0) &&
                            (agu_cnt_q == {DSP_AGU_CNT_W{1'b0}}) && !head_agu_enq_c &&
@@ -3901,11 +4109,17 @@ module mosaic_dispatch #(
                             (h1_s2_ok && (h1_s2_rdy || h1_early_st_ok_c))) &&
                            (!(head1_meta.fus_st_uses_s3 || head1_meta.fus_st_post_alu || head1_meta.fus_st_br) ||
                             (h1_s3_ok && (h1_s3_rdy || h1_early_st_s3_ok_c)));
-  assign h1_agu_enq_c    = agu_en_c && head1_valid && !recovering && !pflush_valid_i &&
+  assign h1_agu_enq_k0_c = agu_en_c && head1_valid && !recovering && !pflush_valid_i &&
                            head1_is_mem && !head1_is_sys && !head1_is_atomic && !head1_is_cbo &&
                            h1_s1_ok && h1_s2_ok && h1_s3_ok &&
-                           !(h1_mem_offer_c || h1_mem2_offer_c) &&
+                           !h1_mem2_offer_c &&
                            ((int'(agu_cnt_q) + int'(head_agu_enq_c)) < int'(DSP_AGU_N));
+  assign h1_agu_enq_k12_c = agu_en_c && head1_valid && !recovering && !pflush_valid_i &&
+                            head1_is_mem && !head1_is_sys && !head1_is_atomic && !head1_is_cbo &&
+                            h1_s1_ok && h1_s2_ok && h1_s3_ok &&
+                            !h1_mem_offer_base_c &&
+                            (int'(agu_cnt_q) < int'(DSP_AGU_N));
+  assign h1_agu_enq_c    = ins_ok_cluster ? h1_agu_enq_k12_c : h1_agu_enq_k0_c;
   assign head1_fire      = mut_no_pair_c ? 1'b0 :
                            (head_fire && (h1_ins_ok || (h1_mem_offer_c && mem_ins_ready) ||
                                           (h1_mem2_offer_c && mem_ins2_ready) || h1_agu_enq_c));
@@ -3951,7 +4165,7 @@ module mosaic_dispatch #(
         e_s1_loc_v = 1'b0; e_s2_loc_v = 1'b0; e_prod_v = 1'b0; e_prod_c = '0;
 
         for (int unsigned e = 0; e < DSP_EXTRA_ISS; e++) begin
-          ent_v         = q_mem[q_head_q + DSP_RING_W'(e + 2)];
+          ent_v         = q_mem[q_head_hx_q[e]];
           meta_v        = ent_meta(ent_v);
           hx_ent[e]     = ent_v;
           hx_meta[e]    = meta_v;
@@ -4093,19 +4307,12 @@ module mosaic_dispatch #(
         end
       end
 
-      // Phase B1: post-PRF-response operand readiness/values & pre-ready LSU offer.
-      always_comb begin
-        logic [1:0]                clu_cnt_nomem_v [0:DSP_CLUSTERS-1];
-        logic [1:0]                mem_cnt_v, ld_cnt_v, st_cnt_v;
-        logic                      mem0_serial_v;
-        logic                      prefix_no_mem_v;
-        logic                      agu_active_v;
-        logic [DSP_AGU_CNT_W-1:0]  agu_occ_v;
+      // Phase B0: Flat parallel operand value & readiness extraction (decoupled from steering/routing).
+      always_comb begin : hx_op_val_comb
         /* verilator lint_off UNUSEDSIGNAL */
         disp_ent_t                 ent_v;
         mosaic_uop_pkg::uop_meta_t meta_v;
         /* verilator lint_on UNUSEDSIGNAL */
-        logic                      is_sys_v, is_atomic_v, is_cbo_v, is_shared_v;
         logic                      is_x0_v, is_co_v, use_v, wu_v, sh_v, rd_v, rd_p1_v, owner_p1_v;
         logic [3:0]                sh_sl_v;
         logic [1:0]                sh_sr_v;
@@ -4113,59 +4320,16 @@ module mosaic_dispatch #(
         logic [DSP_BANK_IDX_W-1:0] b_v, owner_b_v;
         logic [DSP_EX_IDX_W-1:0]   sh_idx_v;
         logic                      res_rdy_v;
-        logic                      clu_found_v;
-        logic [DSP_CLS_W-1:0]      clu_sel_v, cand_c, sh_pref_c, sh_alt_c, e_pref_c;
-        logic                      rdy1_v, rdy2_v, rdy3_v, e_early_st_v, e_early_st_s3_v;
 
-        ent_v = '0; meta_v = '0; is_sys_v = 1'b0; is_atomic_v = 1'b0; is_cbo_v = 1'b0; is_shared_v = 1'b0;
+        ent_v = '0; meta_v = '0;
         is_x0_v = 1'b0; is_co_v = 1'b0; use_v = 1'b0; wu_v = 1'b0; sh_v = 1'b0; rd_v = 1'b0;
         rd_p1_v = 1'b0; owner_p1_v = 1'b0;
         sh_sl_v = 4'd0; sh_sr_v = 2'd0; cval_v = '0; wval_v = '0; res_val_v = '0;
         b_v = '0; owner_b_v = '0; sh_idx_v = '0; res_rdy_v = 1'b0;
-        clu_found_v = 1'b0; clu_sel_v = '0; cand_c = '0; sh_pref_c = '0; sh_alt_c = '0; e_pref_c = '0;
-        rdy1_v = 1'b0; rdy2_v = 1'b0; rdy3_v = 1'b0; e_early_st_v = 1'b0; e_early_st_s3_v = 1'b0;
-
-        for (int unsigned c = 0; c < DSP_CLUSTERS; c++) clu_cnt_nomem_v[c] = 2'd0;
-        if (ins_ok_cluster) clu_cnt_nomem_v[fab_cluster_eff] = 2'd1;
-        if ((ins_ok_cluster || mem_ins_offer || head_agu_enq_c) && h1_ins_ok && !mut_no_pair_c) begin
-          clu_cnt_nomem_v[h1_cluster_eff] = clu_cnt_nomem_v[h1_cluster_eff] + 2'd1;
-        end
-
-        mem_cnt_v     = 2'd0;
-        ld_cnt_v      = 2'd0;
-        st_cnt_v      = 2'd0;
-        mem0_serial_v = 1'b0;
-        if (mem_ins_offer) begin
-          mem_cnt_v     = h1_mem2_offer_c ? 2'd2 : 2'd1;
-          ld_cnt_v      = 2'(!head_is_store) + (h1_mem2_offer_c ? 2'(!head1_is_store) : 2'd0);
-          st_cnt_v      = 2'(head_is_store)  + (h1_mem2_offer_c ? 2'(head1_is_store)  : 2'd0);
-          mem0_serial_v = head_meta.is_amo || head_meta.is_lr || head_meta.is_sc ||
-                          head_meta.amo_aq || head_meta.amo_rl || head_meta.mem_size[2];
-        end else if (h1_mem_offer_c) begin
-          mem_cnt_v     = 2'd1;
-          ld_cnt_v      = 2'(!head1_is_store);
-          st_cnt_v      = 2'(head1_is_store);
-          mem0_serial_v = 1'b0;
-        end
-        agu_active_v = (agu_cnt_q != {DSP_AGU_CNT_W{1'b0}}) || head_agu_enq_c || h1_agu_enq_c;
-        agu_occ_v    = agu_cnt_q + DSP_AGU_CNT_W'(head_agu_enq_c) + DSP_AGU_CNT_W'(h1_agu_enq_c);
-        prefix_no_mem_v = !mut_no_pair_c &&
-                          (((ins_ok_cluster || head_agu_enq_c) && (h1_ins_ok || h1_mem_offer_c || h1_agu_enq_c)) ||
-                           (mem_ins_offer && (h1_ins_ok || h1_mem2_offer_c || h1_agu_enq_c)));
 
         for (int unsigned e = 0; e < DSP_EXTRA_ISS; e++) begin
-          ent_v       = hx_ent[e];
-          meta_v      = hx_meta[e];
-          is_sys_v    = ent_v.sys || ent_v.vec;
-          is_atomic_v = meta_v.is_amo || meta_v.is_lr || meta_v.is_sc ||
-                        meta_v.amo_aq || meta_v.amo_rl;
-          is_cbo_v    = meta_v.mem_size[2];
-          is_shared_v = (meta_v.class_ == mosaic_uop_pkg::UOP_MULDIV) ||
-                        (meta_v.class_ == mosaic_uop_pkg::UOP_FP);
-          rdy1_v = 1'b0;
-          rdy2_v = 1'b0;
-          rdy3_v = 1'b0;
-
+          ent_v  = hx_ent[e];
+          meta_v = hx_meta[e];
           for (int unsigned sc = 0; sc < 3; sc++) begin
             if (sc == 0) begin
               use_v = 1'b1; is_x0_v = ent_v.s1_x0; is_co_v = ent_v.s1_const;
@@ -4233,283 +4397,331 @@ module mosaic_dispatch #(
                         : prf_rsp_data_a[b_v];
             end
 
-            if (sc == 0) begin rdy1_v = res_rdy_v; hx_s1_rdy[e] = res_rdy_v; hx_s1_val[e] = res_val_v; end
-            else if (sc == 1) begin rdy2_v = res_rdy_v; hx_s2_rdy[e] = res_rdy_v; hx_s2_val[e] = res_val_v; end
-            else begin rdy3_v = res_rdy_v; hx_s3_rdy[e] = res_rdy_v; hx_s3_val[e] = res_val_v; end
-          end
-
-          hx_mem_offer[e]  = 1'b0;
-          hx_mem2_offer[e] = 1'b0;
-          hx_mem3_offer[e] = 1'b0;
-          hx_agu_enq[e]    = 1'b0;
-          if (hx_valid[e] && !is_sys_v) begin
-            if (!hx_is_mem[e]) begin
-              clu_found_v = 1'b0;
-              clu_sel_v   = ent_v.cluster;
-              if (is_shared_v) begin
-                if (DSP_DUAL_FPMD) begin
-                  sh_pref_c = (fpmd_rr_q ^ ((e & 1) != 0)) ? DSP_CLS1_SAFE : {DSP_CLS_W{1'b0}};
-                  sh_alt_c  = (fpmd_rr_q ^ ((e & 1) != 0)) ? {DSP_CLS_W{1'b0}} : DSP_CLS1_SAFE;
-                  if ((clu_cnt_nomem_v[sh_pref_c] == 2'd0) && c_ins_ready[sh_pref_c] &&
-                      !((sh_pref_c == DSP_CLS1_SAFE) && clu1_blocked)) begin
-                    clu_found_v = 1'b1;
-                    clu_sel_v   = sh_pref_c;
-                  end else if ((clu_cnt_nomem_v[sh_alt_c] == 2'd0) && c_ins_ready[sh_alt_c] &&
-                               !((sh_alt_c == DSP_CLS1_SAFE) && clu1_blocked)) begin
-                    clu_found_v = 1'b1;
-                    clu_sel_v   = sh_alt_c;
-                  end else if (DSP_DUAL_CLU_INS && (clu_cnt_nomem_v[sh_pref_c] == 2'd1) &&
-                               c_ins1_ready[sh_pref_c] && !((sh_pref_c == DSP_CLS1_SAFE) && clu1_blocked)) begin
-                    clu_found_v = 1'b1;
-                    clu_sel_v   = sh_pref_c;
-                  end else if (DSP_DUAL_CLU_INS && (clu_cnt_nomem_v[sh_alt_c] == 2'd1) &&
-                               c_ins1_ready[sh_alt_c] && !((sh_alt_c == DSP_CLS1_SAFE) && clu1_blocked)) begin
-                    clu_found_v = 1'b1;
-                    clu_sel_v   = sh_alt_c;
-                  end
-                end else begin
-                  if ((clu_cnt_nomem_v[0] == 2'd0) && c_ins_ready[0]) begin
-                    clu_found_v = 1'b1;
-                    clu_sel_v   = {DSP_CLS_W{1'b0}};
-                  end else if (DSP_DUAL_CLU_INS && (clu_cnt_nomem_v[0] == 2'd1) && c_ins1_ready[0]) begin
-                    clu_found_v = 1'b1;
-                    clu_sel_v   = {DSP_CLS_W{1'b0}};
-                  end
-                end
-              end else if ((meta_v.class_ == mosaic_uop_pkg::UOP_ALU) ||
-                           (meta_v.class_ == mosaic_uop_pkg::UOP_BRANCH)) begin
-                e_pref_c = hx_pref_c[e];
-                if ((clu_cnt_nomem_v[e_pref_c] == 2'd0) && c_ins_ready[e_pref_c]) begin
-                  clu_found_v = 1'b1;
-                  clu_sel_v   = e_pref_c;
-                end else if ((clu_cnt_nomem_v[ent_v.cluster] == 2'd0) && c_ins_ready[ent_v.cluster]) begin
-                  clu_found_v = 1'b1;
-                  clu_sel_v   = ent_v.cluster;
-                end else begin
-                  for (int unsigned off = 1; off < DSP_CLUSTERS; off++) begin
-                    cand_c = add_mod_cls_once(ent_v.cluster, DSP_CLS_W'(off));
-                    if (!clu_found_v && (clu_cnt_nomem_v[cand_c] == 2'd0) && c_ins_ready[cand_c]) begin
-                      clu_found_v = 1'b1;
-                      clu_sel_v   = cand_c;
-                    end
-                  end
-                end
-                if (!clu_found_v && DSP_DUAL_CLU_INS) begin
-                  if ((clu_cnt_nomem_v[e_pref_c] == 2'd1) && c_ins1_ready[e_pref_c]) begin
-                    clu_found_v = 1'b1;
-                    clu_sel_v   = e_pref_c;
-                  end else if ((clu_cnt_nomem_v[ent_v.cluster] == 2'd1) && c_ins1_ready[ent_v.cluster]) begin
-                    clu_found_v = 1'b1;
-                    clu_sel_v   = ent_v.cluster;
-                  end else begin
-                    for (int unsigned off = 1; off < DSP_CLUSTERS; off++) begin
-                      cand_c = add_mod_cls_once(ent_v.cluster, DSP_CLS_W'(off));
-                      if (!clu_found_v && (clu_cnt_nomem_v[cand_c] == 2'd1) && c_ins1_ready[cand_c]) begin
-                        clu_found_v = 1'b1;
-                        clu_sel_v   = cand_c;
-                      end
-                    end
-                  end
-                end
-              end
-              if (prefix_no_mem_v && hx_s1_ok[e] && hx_s2_ok[e] && hx_s3_ok[e] && clu_found_v) begin
-                clu_cnt_nomem_v[clu_sel_v] = clu_cnt_nomem_v[clu_sel_v] + 2'd1;
-              end else begin
-                prefix_no_mem_v = 1'b0;
-              end
-            end else begin
-              e_early_st_v = DSP_DUAL_MEM && fast_disp_en_i && hx_is_store[e] &&
-                             !is_atomic_v && !is_cbo_v &&
-                             !meta_v.fus_st_uses_s3 &&
-                             !meta_v.fus_st_alu_data &&
-                             !(meta_v.fus_st_br && ((meta_v.fus_br_s1_sel == 2'd2) || (meta_v.fus_br_s2_sel == 2'd2))) &&
-                             hx_s1_ok[e] && rdy1_v &&
-                             hx_s2_ok[e] && !rdy2_v &&
-                             !ent_v.s2_x0 && !ent_v.s2_const;
-              e_early_st_s3_v = DSP_DUAL_MEM && fast_disp_en_i && hx_is_store[e] &&
-                                !is_atomic_v && !is_cbo_v &&
-                                meta_v.fus_st_uses_s3 &&
-                                hx_s1_ok[e] && rdy1_v &&
-                                hx_s2_ok[e] && rdy2_v &&
-                                hx_s3_ok[e] && !rdy3_v &&
-                                !ent_v.s3_x0 && !ent_v.s3_const;
-              if (prefix_no_mem_v && !agu_active_v && !is_atomic_v && !is_cbo_v &&
-                  hx_s1_ok[e] && rdy1_v &&
-                  ((!hx_is_store[e] && (meta_v.fus_shamt == 2'd0) && !meta_v.fus_ld_br && !meta_v.fus_ld_post_alu) ||
-                   (hx_s2_ok[e] && (rdy2_v || e_early_st_v))) &&
-                  (!(meta_v.fus_st_uses_s3 || meta_v.fus_st_post_alu || meta_v.fus_st_br) ||
-                   (hx_s3_ok[e] && (rdy3_v || e_early_st_s3_v))) &&
-                  ((mem_cnt_v == 2'd0) ||
-                   (DSP_DUAL_MEM && (mem_cnt_v == 2'd1) && !mem0_serial_v && !meta_v.fus_ld_aux_wb) ||
-                   (DSP_LSU_2L1S && (mem_cnt_v == 2'd2) && !mem0_serial_v && !meta_v.fus_ld_aux_wb &&
-                    ((!hx_is_store[e] && (ld_cnt_v < 2'd2)) ||
-                     (hx_is_store[e]  && (st_cnt_v == 2'd0)))))) begin
-                if (mem_cnt_v == 2'd0) begin
-                  hx_mem_offer[e] = 1'b1;
-                  mem_cnt_v       = 2'd1;
-                end else if (mem_cnt_v == 2'd1) begin
-                  hx_mem2_offer[e] = 1'b1;
-                  mem_cnt_v        = 2'd2;
-                end else begin
-                  hx_mem3_offer[e] = 1'b1;
-                  mem_cnt_v        = 2'd3;
-                end
-                if (hx_is_store[e]) st_cnt_v = st_cnt_v + 2'd1;
-                else                ld_cnt_v = ld_cnt_v + 2'd1;
-              end else if (agu_en_c && prefix_no_mem_v && !is_atomic_v && !is_cbo_v &&
-                           hx_s1_ok[e] && hx_s2_ok[e] && hx_s3_ok[e] &&
-                           (int'(agu_occ_v) < int'(DSP_AGU_N))) begin
-                hx_agu_enq[e] = 1'b1;
-                agu_active_v  = 1'b1;
-                agu_occ_v     = agu_occ_v + DSP_AGU_CNT_W'(1);
-              end else begin
-                prefix_no_mem_v = 1'b0;
-              end
-            end
-          end else begin
-            prefix_no_mem_v = 1'b0;
+            if (sc == 0) begin hx_s1_rdy[e] = res_rdy_v; hx_s1_val[e] = res_val_v; end
+            else if (sc == 1) begin hx_s2_rdy[e] = res_rdy_v; hx_s2_val[e] = res_val_v; end
+            else begin hx_s3_rdy[e] = res_rdy_v; hx_s3_val[e] = res_val_v; end
           end
         end
       end
 
-      // Phase B2: cluster routing & prefix fire acknowledgment (reads head1_fire / mem_ins_ready / mem_ins2_ready).
-      always_comb begin
-        logic [1:0]                clu_cnt_v [0:DSP_CLUSTERS-1];
-        logic                      prefix_fire_v;
+      // Phase B1 (Wave 20B.2 unified single-pass cluster routing & LSU offer):
+      // Computes cluster assignment ONCE (removing the duplicate Phase B2
+      // cluster search completely!). Under DSP_CLUSTERS==2, speculates all 3
+      // head-cluster hypotheses in parallel with `u_steer` and selects via 3:1 mux.
+      logic [DSP_EX_SLOT_N-1:0] hx_clu_ok_c;
+
+      always_comb begin : hx_route_mem_comb
+        logic [DSP_EX_SLOT_N-1:0] sp_clu_ok   [0:2];
+        logic [DSP_EX_SLOT_N-1:0] sp_clu_sl1  [0:2];
+        logic [DSP_CLS_W-1:0]     sp_clu_sel  [0:2][0:DSP_EX_SLOT_N-1];
+        logic [DSP_EX_SLOT_N-1:0] sp_mem1     [0:2];
+        logic [DSP_EX_SLOT_N-1:0] sp_mem2     [0:2];
+        logic [DSP_EX_SLOT_N-1:0] sp_mem3     [0:2];
+        logic [DSP_EX_SLOT_N-1:0] sp_agu      [0:2];
         /* verilator lint_off UNUSEDSIGNAL */
         disp_ent_t                 ent_v;
         mosaic_uop_pkg::uop_meta_t meta_v;
         /* verilator lint_on UNUSEDSIGNAL */
-        logic                      is_sys_v, is_shared_v;
+        logic [1:0]                clu_cnt_v [0:DSP_CLUSTERS-1];
+        logic [1:0]                mem_cnt_v, ld_cnt_v, st_cnt_v;
+        logic                      mem0_serial_v, prefix_ok_v, agu_active_v;
+        logic [DSP_AGU_CNT_W-1:0]  agu_occ_v;
+        logic                      is_sys_v, is_atomic_v, is_cbo_v, is_shared_v;
         logic                      clu_found_v, clu_slot1_v;
         logic [DSP_CLS_W-1:0]      clu_sel_v, cand_c, sh_pref_c, sh_alt_c, e_pref_c;
-        logic                      efire_v;
-        logic [DSP_CNT_W-1:0]      pop_tree [0:DSP_EX_POW2-1];
+        logic                      e_early_st_v, e_early_st_s3_v;
+        logic                      h0_mem_v, h0_agu_v, h1_ok_v, h1_m1_v, h1_m2_v, h1_agu_v;
+        logic [DSP_CLS_W-1:0]      h1_cls_v;
+        int unsigned               n_cases;
 
-        ent_v = '0; meta_v = '0; is_sys_v = 1'b0; is_shared_v = 1'b0;
+        ent_v = '0; meta_v = '0;
+        mem_cnt_v = 2'd0; ld_cnt_v = 2'd0; st_cnt_v = 2'd0;
+        mem0_serial_v = 1'b0; prefix_ok_v = 1'b0; agu_active_v = 1'b0; agu_occ_v = '0;
+        is_sys_v = 1'b0; is_atomic_v = 1'b0; is_cbo_v = 1'b0; is_shared_v = 1'b0;
         clu_found_v = 1'b0; clu_slot1_v = 1'b0; clu_sel_v = '0; cand_c = '0;
         sh_pref_c = '0; sh_alt_c = '0; e_pref_c = '0;
-        efire_v = 1'b0;
-        for (int unsigned i = 0; i < DSP_EX_POW2; i++) pop_tree[i] = '0;
-
+        e_early_st_v = 1'b0; e_early_st_s3_v = 1'b0;
+        h0_mem_v = 1'b0; h0_agu_v = 1'b0; h1_ok_v = 1'b0; h1_m1_v = 1'b0; h1_m2_v = 1'b0; h1_agu_v = 1'b0;
+        h1_cls_v = '0;
         for (int unsigned c = 0; c < DSP_CLUSTERS; c++) clu_cnt_v[c] = 2'd0;
-        if (ins_ok_cluster) clu_cnt_v[fab_cluster_eff] = 2'd1;
-        if (head1_fire && !head1_is_mem) begin
-          clu_cnt_v[h1_cluster_eff] = clu_cnt_v[h1_cluster_eff] + 2'd1;
+        for (int unsigned k = 0; k < 3; k++) begin
+          sp_clu_ok[k]  = '0;
+          sp_clu_sl1[k] = '0;
+          sp_mem1[k]    = '0;
+          sp_mem2[k]    = '0;
+          sp_mem3[k]    = '0;
+          sp_agu[k]     = '0;
+          for (int unsigned e = 0; e < DSP_EX_SLOT_N; e++) sp_clu_sel[k][e] = '0;
         end
-        prefix_fire_v = head1_fire;
 
-        for (int unsigned e = 0; e < DSP_EXTRA_ISS; e++) begin
-          ent_v             = hx_ent[e];
-          meta_v            = hx_meta[e];
-          is_sys_v          = ent_v.sys || ent_v.vec;
-          is_shared_v       = (meta_v.class_ == mosaic_uop_pkg::UOP_MULDIV) ||
-                              (meta_v.class_ == mosaic_uop_pkg::UOP_FP);
-          hx_clu_fire[e]    = 1'b0;
-          hx_clu_slot1[e]   = 1'b0;
-          hx_cluster_eff[e] = ent_v.cluster;
-          efire_v           = 1'b0;
+`ifndef MOSAIC_DISPATCH_MUTANT_SINGLE_CLUSTER
+        n_cases = (DSP_CLUSTERS == 2) ? 3 : 1;
+`else
+        n_cases = 1;
+`endif
+        for (int unsigned k = 0; k < 3; k++) begin
+          if (k < n_cases) begin
+            for (int unsigned c = 0; c < DSP_CLUSTERS; c++) clu_cnt_v[c] = 2'd0;
+            if (n_cases == 3) begin
+              if (k == 1) clu_cnt_v[0] = 2'd1;
+              else if (k == 2) clu_cnt_v[DSP_CLS1_SAFE] = 2'd1;
+              h0_mem_v = (k == 0) ? mem_ins_offer   : 1'b0;
+              h0_agu_v = (k == 0) ? head_agu_enq_c  : 1'b0;
+              h1_ok_v  = h1_ok_sp_c[k];
+              h1_cls_v = h1_cls_sp_c[k];
+              h1_m1_v  = (k != 0) ? h1_mem_offer_base_c : 1'b0;
+              h1_m2_v  = (k == 0) ? h1_mem2_offer_c     : 1'b0;
+              h1_agu_v = (k == 0) ? h1_agu_enq_k0_c     : h1_agu_enq_k12_c;
+              if (((k != 0) || h0_mem_v || h0_agu_v) && h1_ok_v && !mut_no_pair_c) begin
+                clu_cnt_v[h1_cls_v] = clu_cnt_v[h1_cls_v] + 2'd1;
+              end
+              prefix_ok_v = !mut_no_pair_c &&
+                            ((((k != 0) || h0_agu_v) && (h1_ok_v || h1_m1_v || h1_agu_v)) ||
+                             (h0_mem_v && (h1_ok_v || h1_m2_v || h1_agu_v)));
+            end else begin
+              if (ins_ok_cluster) clu_cnt_v[fab_cluster_eff] = 2'd1;
+              h0_mem_v = mem_ins_offer;
+              h0_agu_v = head_agu_enq_c;
+              h1_ok_v  = h1_ins_ok;
+              h1_cls_v = h1_cluster_eff;
+              h1_m1_v  = h1_mem_offer_c;
+              h1_m2_v  = h1_mem2_offer_c;
+              h1_agu_v = h1_agu_enq_c;
+              if ((ins_ok_cluster || h0_mem_v || h0_agu_v) && h1_ok_v && !mut_no_pair_c) begin
+                clu_cnt_v[h1_cls_v] = clu_cnt_v[h1_cls_v] + 2'd1;
+              end
+              prefix_ok_v = !mut_no_pair_c &&
+                            (((ins_ok_cluster || h0_agu_v) && (h1_ok_v || h1_m1_v || h1_agu_v)) ||
+                             (h0_mem_v && (h1_ok_v || h1_m2_v || h1_agu_v)));
+            end
 
-          if (hx_valid[e] && !is_sys_v) begin
-            if (!hx_is_mem[e]) begin
-              clu_found_v = 1'b0;
-              clu_slot1_v = 1'b0;
-              clu_sel_v   = ent_v.cluster;
-              if (is_shared_v) begin
-                if (DSP_DUAL_FPMD) begin
-                  sh_pref_c = (fpmd_rr_q ^ ((e & 1) != 0)) ? DSP_CLS1_SAFE : {DSP_CLS_W{1'b0}};
-                  sh_alt_c  = (fpmd_rr_q ^ ((e & 1) != 0)) ? {DSP_CLS_W{1'b0}} : DSP_CLS1_SAFE;
-                  if ((clu_cnt_v[sh_pref_c] == 2'd0) && c_ins_ready[sh_pref_c] &&
-                      !((sh_pref_c == DSP_CLS1_SAFE) && clu1_blocked)) begin
-                    clu_found_v = 1'b1;
-                    clu_sel_v   = sh_pref_c;
-                  end else if ((clu_cnt_v[sh_alt_c] == 2'd0) && c_ins_ready[sh_alt_c] &&
-                               !((sh_alt_c == DSP_CLS1_SAFE) && clu1_blocked)) begin
-                    clu_found_v = 1'b1;
-                    clu_sel_v   = sh_alt_c;
-                  end else if (DSP_DUAL_CLU_INS && (clu_cnt_v[sh_pref_c] == 2'd1) &&
-                               c_ins1_ready[sh_pref_c] && !((sh_pref_c == DSP_CLS1_SAFE) && clu1_blocked)) begin
-                    clu_found_v = 1'b1;
-                    clu_slot1_v = 1'b1;
-                    clu_sel_v   = sh_pref_c;
-                  end else if (DSP_DUAL_CLU_INS && (clu_cnt_v[sh_alt_c] == 2'd1) &&
-                               c_ins1_ready[sh_alt_c] && !((sh_alt_c == DSP_CLS1_SAFE) && clu1_blocked)) begin
-                    clu_found_v = 1'b1;
-                    clu_slot1_v = 1'b1;
-                    clu_sel_v   = sh_alt_c;
-                  end
-                end else begin
-                  if ((clu_cnt_v[0] == 2'd0) && c_ins_ready[0]) begin
-                    clu_found_v = 1'b1;
-                    clu_sel_v   = {DSP_CLS_W{1'b0}};
-                  end else if (DSP_DUAL_CLU_INS && (clu_cnt_v[0] == 2'd1) && c_ins1_ready[0]) begin
-                    clu_found_v = 1'b1;
-                    clu_slot1_v = 1'b1;
-                    clu_sel_v   = {DSP_CLS_W{1'b0}};
-                  end
-                end
-              end else if ((meta_v.class_ == mosaic_uop_pkg::UOP_ALU) ||
-                           (meta_v.class_ == mosaic_uop_pkg::UOP_BRANCH)) begin
-                e_pref_c = hx_pref_c[e];
-                if ((clu_cnt_v[e_pref_c] == 2'd0) && c_ins_ready[e_pref_c]) begin
-                  clu_found_v = 1'b1;
-                  clu_sel_v   = e_pref_c;
-                end else if ((clu_cnt_v[ent_v.cluster] == 2'd0) && c_ins_ready[ent_v.cluster]) begin
-                  clu_found_v = 1'b1;
+            mem_cnt_v     = 2'd0;
+            ld_cnt_v      = 2'd0;
+            st_cnt_v      = 2'd0;
+            mem0_serial_v = 1'b0;
+            if (h0_mem_v) begin
+              mem_cnt_v     = h1_m2_v ? 2'd2 : 2'd1;
+              ld_cnt_v      = 2'(!head_is_store) + (h1_m2_v ? 2'(!head1_is_store) : 2'd0);
+              st_cnt_v      = 2'(head_is_store)  + (h1_m2_v ? 2'(head1_is_store)  : 2'd0);
+              mem0_serial_v = head_meta.is_amo || head_meta.is_lr || head_meta.is_sc ||
+                              head_meta.amo_aq || head_meta.amo_rl || head_meta.mem_size[2];
+            end else if (h1_m1_v) begin
+              mem_cnt_v     = 2'd1;
+              ld_cnt_v      = 2'(!head1_is_store);
+              st_cnt_v      = 2'(head1_is_store);
+              mem0_serial_v = 1'b0;
+            end
+            agu_active_v = (agu_cnt_q != {DSP_AGU_CNT_W{1'b0}}) || h0_agu_v || h1_agu_v;
+            agu_occ_v    = agu_cnt_q + DSP_AGU_CNT_W'(h0_agu_v) + DSP_AGU_CNT_W'(h1_agu_v);
+
+            for (int unsigned e = 0; e < DSP_EXTRA_ISS; e++) begin
+              ent_v       = hx_ent[e];
+              meta_v      = hx_meta[e];
+              is_sys_v    = ent_v.sys || ent_v.vec;
+              is_atomic_v = meta_v.is_amo || meta_v.is_lr || meta_v.is_sc ||
+                            meta_v.amo_aq || meta_v.amo_rl;
+              is_cbo_v    = meta_v.mem_size[2];
+              is_shared_v = (meta_v.class_ == mosaic_uop_pkg::UOP_MULDIV) ||
+                            (meta_v.class_ == mosaic_uop_pkg::UOP_FP);
+              sp_clu_ok[k][e]  = 1'b0;
+              sp_clu_sl1[k][e] = 1'b0;
+              sp_clu_sel[k][e] = ent_v.cluster;
+              sp_mem1[k][e]    = 1'b0;
+              sp_mem2[k][e]    = 1'b0;
+              sp_mem3[k][e]    = 1'b0;
+              sp_agu[k][e]     = 1'b0;
+
+              if (hx_valid[e] && !is_sys_v) begin
+                if (!hx_is_mem[e]) begin
+                  clu_found_v = 1'b0;
+                  clu_slot1_v = 1'b0;
                   clu_sel_v   = ent_v.cluster;
-                end else begin
-                  for (int unsigned off = 1; off < DSP_CLUSTERS; off++) begin
-                    cand_c = add_mod_cls_once(ent_v.cluster, DSP_CLS_W'(off));
-                    if (!clu_found_v && (clu_cnt_v[cand_c] == 2'd0) && c_ins_ready[cand_c]) begin
-                      clu_found_v = 1'b1;
-                      clu_sel_v   = cand_c;
-                    end
-                  end
-                end
-                if (!clu_found_v && DSP_DUAL_CLU_INS) begin
-                  if ((clu_cnt_v[e_pref_c] == 2'd1) && c_ins1_ready[e_pref_c]) begin
-                    clu_found_v = 1'b1;
-                    clu_slot1_v = 1'b1;
-                    clu_sel_v   = e_pref_c;
-                  end else if ((clu_cnt_v[ent_v.cluster] == 2'd1) && c_ins1_ready[ent_v.cluster]) begin
-                    clu_found_v = 1'b1;
-                    clu_slot1_v = 1'b1;
-                    clu_sel_v   = ent_v.cluster;
-                  end else begin
-                    for (int unsigned off = 1; off < DSP_CLUSTERS; off++) begin
-                      cand_c = add_mod_cls_once(ent_v.cluster, DSP_CLS_W'(off));
-                      if (!clu_found_v && (clu_cnt_v[cand_c] == 2'd1) && c_ins1_ready[cand_c]) begin
+                  if (is_shared_v) begin
+                    if (DSP_DUAL_FPMD) begin
+                      sh_pref_c = (fpmd_rr_q ^ ((e & 1) != 0)) ? DSP_CLS1_SAFE : {DSP_CLS_W{1'b0}};
+                      sh_alt_c  = (fpmd_rr_q ^ ((e & 1) != 0)) ? {DSP_CLS_W{1'b0}} : DSP_CLS1_SAFE;
+                      if ((clu_cnt_v[sh_pref_c] == 2'd0) && c_ins_ready[sh_pref_c] &&
+                          !((sh_pref_c == DSP_CLS1_SAFE) && clu1_blocked)) begin
+                        clu_found_v = 1'b1;
+                        clu_sel_v   = sh_pref_c;
+                      end else if ((clu_cnt_v[sh_alt_c] == 2'd0) && c_ins_ready[sh_alt_c] &&
+                                   !((sh_alt_c == DSP_CLS1_SAFE) && clu1_blocked)) begin
+                        clu_found_v = 1'b1;
+                        clu_sel_v   = sh_alt_c;
+                      end else if (DSP_DUAL_CLU_INS && (clu_cnt_v[sh_pref_c] == 2'd1) &&
+                                   c_ins1_ready[sh_pref_c] && !((sh_pref_c == DSP_CLS1_SAFE) && clu1_blocked)) begin
                         clu_found_v = 1'b1;
                         clu_slot1_v = 1'b1;
-                        clu_sel_v   = cand_c;
+                        clu_sel_v   = sh_pref_c;
+                      end else if (DSP_DUAL_CLU_INS && (clu_cnt_v[sh_alt_c] == 2'd1) &&
+                                   c_ins1_ready[sh_alt_c] && !((sh_alt_c == DSP_CLS1_SAFE) && clu1_blocked)) begin
+                        clu_found_v = 1'b1;
+                        clu_slot1_v = 1'b1;
+                        clu_sel_v   = sh_alt_c;
+                      end
+                    end else begin
+                      if ((clu_cnt_v[0] == 2'd0) && c_ins_ready[0]) begin
+                        clu_found_v = 1'b1;
+                        clu_sel_v   = {DSP_CLS_W{1'b0}};
+                      end else if (DSP_DUAL_CLU_INS && (clu_cnt_v[0] == 2'd1) && c_ins1_ready[0]) begin
+                        clu_found_v = 1'b1;
+                        clu_slot1_v = 1'b1;
+                        clu_sel_v   = {DSP_CLS_W{1'b0}};
+                      end
+                    end
+                  end else if ((meta_v.class_ == mosaic_uop_pkg::UOP_ALU) ||
+                               (meta_v.class_ == mosaic_uop_pkg::UOP_BRANCH)) begin
+                    e_pref_c = hx_pref_c[e];
+                    if ((clu_cnt_v[e_pref_c] == 2'd0) && c_ins_ready[e_pref_c]) begin
+                      clu_found_v = 1'b1;
+                      clu_sel_v   = e_pref_c;
+                    end else if ((clu_cnt_v[ent_v.cluster] == 2'd0) && c_ins_ready[ent_v.cluster]) begin
+                      clu_found_v = 1'b1;
+                      clu_sel_v   = ent_v.cluster;
+                    end else begin
+                      for (int unsigned off = 1; off < DSP_CLUSTERS; off++) begin
+                        cand_c = add_mod_cls_once(ent_v.cluster, DSP_CLS_W'(off));
+                        if (!clu_found_v && (clu_cnt_v[cand_c] == 2'd0) && c_ins_ready[cand_c]) begin
+                          clu_found_v = 1'b1;
+                          clu_sel_v   = cand_c;
+                        end
+                      end
+                    end
+                    if (!clu_found_v && DSP_DUAL_CLU_INS) begin
+                      if ((clu_cnt_v[e_pref_c] == 2'd1) && c_ins1_ready[e_pref_c]) begin
+                        clu_found_v = 1'b1;
+                        clu_slot1_v = 1'b1;
+                        clu_sel_v   = e_pref_c;
+                      end else if ((clu_cnt_v[ent_v.cluster] == 2'd1) && c_ins1_ready[ent_v.cluster]) begin
+                        clu_found_v = 1'b1;
+                        clu_slot1_v = 1'b1;
+                        clu_sel_v   = ent_v.cluster;
+                      end else begin
+                        for (int unsigned off = 1; off < DSP_CLUSTERS; off++) begin
+                          cand_c = add_mod_cls_once(ent_v.cluster, DSP_CLS_W'(off));
+                          if (!clu_found_v && (clu_cnt_v[cand_c] == 2'd1) && c_ins1_ready[cand_c]) begin
+                            clu_found_v = 1'b1;
+                            clu_slot1_v = 1'b1;
+                            clu_sel_v   = cand_c;
+                          end
+                        end
                       end
                     end
                   end
+                  if (prefix_ok_v && hx_s1_ok[e] && hx_s2_ok[e] && hx_s3_ok[e] && clu_found_v) begin
+                    sp_clu_ok[k][e]      = 1'b1;
+                    sp_clu_sl1[k][e]     = clu_slot1_v;
+                    sp_clu_sel[k][e]     = clu_sel_v;
+                    clu_cnt_v[clu_sel_v] = clu_cnt_v[clu_sel_v] + 2'd1;
+                  end else begin
+                    prefix_ok_v = 1'b0;
+                  end
+                end else begin
+                  e_early_st_v = DSP_DUAL_MEM && fast_disp_en_i && hx_is_store[e] &&
+                                 !is_atomic_v && !is_cbo_v &&
+                                 !meta_v.fus_st_uses_s3 &&
+                                 !meta_v.fus_st_alu_data &&
+                                 !(meta_v.fus_st_br && ((meta_v.fus_br_s1_sel == 2'd2) || (meta_v.fus_br_s2_sel == 2'd2))) &&
+                                 hx_s1_ok[e] && hx_s1_rdy[e] &&
+                                 hx_s2_ok[e] && !hx_s2_rdy[e] &&
+                                 !ent_v.s2_x0 && !ent_v.s2_const;
+                  e_early_st_s3_v = DSP_DUAL_MEM && fast_disp_en_i && hx_is_store[e] &&
+                                    !is_atomic_v && !is_cbo_v &&
+                                    meta_v.fus_st_uses_s3 &&
+                                    hx_s1_ok[e] && hx_s1_rdy[e] &&
+                                    hx_s2_ok[e] && hx_s2_rdy[e] &&
+                                    hx_s3_ok[e] && !hx_s3_rdy[e] &&
+                                    !ent_v.s3_x0 && !ent_v.s3_const;
+                  if (prefix_ok_v && !agu_active_v && !is_atomic_v && !is_cbo_v &&
+                      hx_s1_ok[e] && hx_s1_rdy[e] &&
+                      ((!hx_is_store[e] && (meta_v.fus_shamt == 2'd0) && !meta_v.fus_ld_br && !meta_v.fus_ld_post_alu) ||
+                       (hx_s2_ok[e] && (hx_s2_rdy[e] || e_early_st_v))) &&
+                      (!(meta_v.fus_st_uses_s3 || meta_v.fus_st_post_alu || meta_v.fus_st_br) ||
+                       (hx_s3_ok[e] && (hx_s3_rdy[e] || e_early_st_s3_v))) &&
+                      ((mem_cnt_v == 2'd0) ||
+                       (DSP_DUAL_MEM && (mem_cnt_v == 2'd1) && !mem0_serial_v && !meta_v.fus_ld_aux_wb) ||
+                       (DSP_LSU_2L1S && (mem_cnt_v == 2'd2) && !mem0_serial_v && !meta_v.fus_ld_aux_wb &&
+                        ((!hx_is_store[e] && (ld_cnt_v < 2'd2)) ||
+                         (hx_is_store[e]  && (st_cnt_v == 2'd0)))))) begin
+                    if (mem_cnt_v == 2'd0) begin
+                      sp_mem1[k][e] = 1'b1;
+                      mem_cnt_v     = 2'd1;
+                    end else if (mem_cnt_v == 2'd1) begin
+                      sp_mem2[k][e] = 1'b1;
+                      mem_cnt_v     = 2'd2;
+                    end else begin
+                      sp_mem3[k][e] = 1'b1;
+                      mem_cnt_v     = 2'd3;
+                    end
+                    if (hx_is_store[e]) st_cnt_v = st_cnt_v + 2'd1;
+                    else                ld_cnt_v = ld_cnt_v + 2'd1;
+                  end else if (agu_en_c && prefix_ok_v && !is_atomic_v && !is_cbo_v &&
+                               hx_s1_ok[e] && hx_s2_ok[e] && hx_s3_ok[e] &&
+                               (int'(agu_occ_v) < int'(DSP_AGU_N))) begin
+                    sp_agu[k][e] = 1'b1;
+                    agu_active_v = 1'b1;
+                    agu_occ_v    = agu_occ_v + DSP_AGU_CNT_W'(1);
+                  end else begin
+                    prefix_ok_v = 1'b0;
+                  end
                 end
+              end else begin
+                prefix_ok_v = 1'b0;
               end
-              if (prefix_fire_v && hx_s1_ok[e] && hx_s2_ok[e] && hx_s3_ok[e] && clu_found_v) begin
-                hx_clu_fire[e]        = 1'b1;
-                hx_clu_slot1[e]       = clu_slot1_v;
-                hx_cluster_eff[e]     = clu_sel_v;
-                efire_v               = 1'b1;
-                clu_cnt_v[clu_sel_v]  = clu_cnt_v[clu_sel_v] + 2'd1;
-              end
-            end else begin
-              efire_v = prefix_fire_v &&
-                        ((hx_mem_offer[e] && mem_ins_ready) ||
-                         (hx_mem2_offer[e] && mem_ins2_ready) ||
-                         (hx_mem3_offer[e] && mem_ins3_ready) ||
-                         hx_agu_enq[e]);
             end
           end
+        end
 
+        if (n_cases == 3) begin
+          hx_clu_ok_c   = (h0_clu_k_c == 2'd2) ? sp_clu_ok[2]  : ((h0_clu_k_c == 2'd1) ? sp_clu_ok[1]  : sp_clu_ok[0]);
+          hx_clu_slot1  = (h0_clu_k_c == 2'd2) ? sp_clu_sl1[2] : ((h0_clu_k_c == 2'd1) ? sp_clu_sl1[1] : sp_clu_sl1[0]);
+          hx_mem_offer  = (h0_clu_k_c == 2'd2) ? sp_mem1[2]    : ((h0_clu_k_c == 2'd1) ? sp_mem1[1]    : sp_mem1[0]);
+          hx_mem2_offer = (h0_clu_k_c == 2'd2) ? sp_mem2[2]    : ((h0_clu_k_c == 2'd1) ? sp_mem2[1]    : sp_mem2[0]);
+          hx_mem3_offer = (h0_clu_k_c == 2'd2) ? sp_mem3[2]    : ((h0_clu_k_c == 2'd1) ? sp_mem3[1]    : sp_mem3[0]);
+          hx_agu_enq    = (h0_clu_k_c == 2'd2) ? sp_agu[2]     : ((h0_clu_k_c == 2'd1) ? sp_agu[1]     : sp_agu[0]);
+          for (int unsigned e = 0; e < DSP_EXTRA_ISS; e++) begin
+            hx_cluster_eff[e] = (h0_clu_k_c == 2'd2) ? sp_clu_sel[2][e]
+                              : ((h0_clu_k_c == 2'd1) ? sp_clu_sel[1][e] : sp_clu_sel[0][e]);
+          end
+        end else begin
+          hx_clu_ok_c   = sp_clu_ok[0];
+          hx_clu_slot1  = sp_clu_sl1[0];
+          hx_mem_offer  = sp_mem1[0];
+          hx_mem2_offer = sp_mem2[0];
+          hx_mem3_offer = sp_mem3[0];
+          hx_agu_enq    = sp_agu[0];
+          for (int unsigned e = 0; e < DSP_EXTRA_ISS; e++) begin
+            hx_cluster_eff[e] = sp_clu_sel[0][e];
+          end
+        end
+      end
+
+      // Phase B2: Flat 2-gate prefix fire acknowledgment (ZERO duplicate cluster search!).
+      always_comb begin : hx_fire_comb
+        logic                 prefix_fire_v, efire_v;
+        logic [DSP_CNT_W-1:0] pop_tree [0:DSP_EX_POW2-1];
+
+        for (int unsigned i = 0; i < DSP_EX_POW2; i++) pop_tree[i] = '0;
+        prefix_fire_v = head1_fire;
+
+        for (int unsigned e = 0; e < DSP_EXTRA_ISS; e++) begin
+          hx_clu_fire[e] = prefix_fire_v && hx_clu_ok_c[e];
+          if (!hx_is_mem[e]) begin
+            efire_v = hx_clu_fire[e];
+          end else begin
+            efire_v = prefix_fire_v &&
+                      ((hx_mem_offer[e]  && mem_ins_ready)  ||
+                       (hx_mem2_offer[e] && mem_ins2_ready) ||
+                       (hx_mem3_offer[e] && mem_ins3_ready) ||
+                       hx_agu_enq[e]);
+          end
           hx_fire[e]    = efire_v;
           prefix_fire_v = efire_v;
           pop_tree[e]   = DSP_CNT_W'(efire_v);
         end
         // Balanced O(log N) popcount tree for hx_pop_n.
-        for (int unsigned lvl = 0; lvl < DSP_EX_LVLS; lvl++) begin
-          for (int unsigned j = 0; j < (DSP_EX_POW2 >> (lvl + 1)); j++) begin
+        for (int lvl = 0; lvl < int'(DSP_EX_LVLS); lvl++) begin
+          for (int j = 0; j < int'(DSP_EX_POW2 >> (lvl + 1)); j++) begin
             pop_tree[j] = pop_tree[2*j] + pop_tree[2*j + 1];
           end
         end
