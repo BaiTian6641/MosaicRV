@@ -370,8 +370,8 @@ module mosaic_fused_dualcore #(
     input  logic                          s1_inj_st_addr_flip_i  = 1'b0
 );
 
-  localparam int unsigned FUS_HART0_PARAM = int'(FUS_HART_W'(0));
-  localparam int unsigned FUS_HART1_PARAM = int'(FUS_HART_W'(1));
+  localparam int unsigned FUS_HART0_PARAM = 32'd0;
+  localparam int unsigned FUS_HART1_PARAM = 32'd1;
   localparam int unsigned POD_W           = (BASE_WIDTH >= 2) ? 2 : 1;
   localparam int unsigned POD_MAX_W       = 2 * POD_W;
   localparam int unsigned POD_FQ_N        = 8;

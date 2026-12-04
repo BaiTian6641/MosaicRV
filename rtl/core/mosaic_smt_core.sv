@@ -316,8 +316,8 @@ module mosaic_smt_core #(
     input  logic                                dft_rst_ni             = 1'b1
 );
 
-  localparam int unsigned SMT_HART0_PARAM = int'(SMT_HART_W'(0));
-  localparam int unsigned SMT_HART1_PARAM = int'(SMT_HART_W'(1));
+  localparam int unsigned SMT_HART0_PARAM = 32'd0;
+  localparam int unsigned SMT_HART1_PARAM = 32'd1;
 
   assign o_geom_hart_w_o = 32'(SMT_HART_W);
   assign o_geom_ret_n_o  = 32'(SMT_RET_N);
