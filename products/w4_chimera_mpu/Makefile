@@ -144,11 +144,12 @@ CORE_RTL     := $(CORE_RTL_DIR)/mosaic_ztso_snoop.sv \
 VLINT_FLAGS  := --lint-only -Wall -Wno-DECLFILENAME
 CORE_VLT     := verify/mosaic_core_lint.vlt
 
-.PHONY: help ensure-manifest lint formal sim-axi4 sim-elf-axi4 sim-wb sim-w1-mcu sim-chimera-complex sim-smt synth-bridges synth-ihp-cmos5l verify clean
+.PHONY: help ensure-manifest lint lint-cluster formal sim-axi4 sim-elf-axi4 sim-wb sim-w1-mcu sim-chimera-complex sim-smt sim-cluster synth-bridges synth-ihp-cmos5l verify clean
 
 help:
-	@echo "MosaicRV W4-Chimera-MPU Product Targets (SKU=W4_STD|W4_N1|W4_SMT):"
+	@echo "MosaicRV W4-Chimera-MPU Product Targets (SKU=W4_STD|W4_STD_PROD|W4_N1|W4_SMT):"
 	@echo "  make lint                 Verilator -Wall + slang-tidy on all product RTL"
+	@echo "  make lint-cluster         Verilator -Wall + slang-tidy on w4_cluster_top (1/2/4/6/8C)"
 	@echo "  make formal               Run all 3 SBY formal suites (incl. AXI4 mutant KILLED)"
 	@echo "  make sim-axi4             Build & run live w4_chimera_mpu_axi4_top 6-part regression (incl. KVM H-ext)"
 	@echo "  make sim-elf-axi4         Run 4 real RVA23/RVV/Wasm-SW ELFs on w4_chimera_mpu_axi4_top vs Spike"
@@ -156,6 +157,7 @@ help:
 	@echo "  make sim-w1-mcu           Build & run live w1_mosaic_mcu_wb_macro differential boot sim"
 	@echo "  make sim-chimera-complex  Build & run live w4_chimera_v2_complex_top (W4 + Chimera v2 FE) E2E sim"
 	@echo "  make sim-smt              Build & run live w4_chimera_mpu_smt_top 2-thread SMT sim (SKU=W4_SMT)"
+	@echo "  make sim-cluster          Build & run live w4_cluster_top E2E sims (2C + 6C 3-Pod)"
 	@echo "  make synth-bridges        Native Yosys read_slang synth on Nangate45 & Sky130HD"
 	@echo "  make synth-ihp-cmos5l     Native Yosys read_slang synth on IHP SG13CMOS5L node wrappers"
 	@echo "  make verify               Run full product verification suite"
@@ -316,6 +318,81 @@ sim-w1-mcu: ensure-manifest
 	  pnr/rtl/tb_w1_mosaic_mcu_wb_top.sv \
 	  pnr/rtl/tb_w1_mosaic_mcu_wb.cpp
 	./$(BUILD_DIR)/sim_w1_mcu/sim_w1_mcu
+
+# --------------------------------------------------------- Multi-Core Cluster
+SOC_RTL_DIR    := $(REPO_ROOT)/rtl/soc
+CLUSTER_JOBS   ?= 1
+CLUSTER_INC    := $(INC_FLAGS) -DMOSAIC_CLUSTER_SOC_MMIO -I$(SOC_RTL_DIR)
+CLUSTER_VLIB   := $(VLIB_FLAGS) -y $(SOC_RTL_DIR)
+CLUSTER_VSRCS  := $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) \
+                  $(PROD_TOP) rtl/w4_pod_top.sv \
+                  bus/w4_chimera_mpu_tilelink_bridge.sv \
+                  cluster/w4_cluster_top.sv
+CLUSTER_SOC_SL := $(SOC_RTL_DIR)/mosaic_aclint.sv \
+                  $(SOC_RTL_DIR)/mosaic_plic.sv \
+                  $(SOC_RTL_DIR)/mosaic_aplic.sv \
+                  $(SOC_RTL_DIR)/mosaic_imsic.sv \
+                  $(SOC_RTL_DIR)/mosaic_jtag_dtm.sv \
+                  $(SOC_RTL_DIR)/mosaic_debug_dm.sv \
+                  $(SOC_RTL_DIR)/mosaic_uart16550.sv \
+                  $(SOC_RTL_DIR)/mosaic_virtio_mmio.sv
+CLUSTER_L2_SL  := $(CORE_RTL_DIR)/mosaic_l2_xor_comp.sv \
+                  $(CORE_RTL_DIR)/mosaic_l2_bank.sv \
+                  $(CORE_RTL_DIR)/mosaic_l2_coh_dir.sv \
+                  $(CORE_RTL_DIR)/mosaic_cluster_xver_ras.sv \
+                  $(CORE_RTL_DIR)/mosaic_coh_sentinel.sv \
+                  $(CORE_RTL_DIR)/mosaic_coherence_dir.sv \
+                  $(CORE_RTL_DIR)/mosaic_distributed_rob.sv \
+                  $(CORE_RTL_DIR)/mosaic_core_fusion.sv \
+                  $(CORE_RTL_DIR)/mosaic_dualcore_coh_xbar.sv \
+                  $(CORE_RTL_DIR)/mosaic_pod_network.sv \
+                  $(CORE_RTL_DIR)/mosaic_pod_transfer.sv \
+                  $(CORE_RTL_DIR)/mosaic_tile_l0_pod_coh.sv \
+                  $(CORE_RTL_DIR)/mosaic_trimode_dcls_ctrl.sv \
+                  $(CORE_RTL_DIR)/mosaic_fused_dualcore.sv \
+                  $(COMM_RTL_DIR)/mosaic_sram_1rw.sv \
+                  $(COMM_RTL_DIR)/mosaic_sram_1r1w.sv \
+                  $(COMM_RTL_DIR)/mosaic_icg.sv \
+                  $(COMM_RTL_DIR)/mosaic_fifo.sv \
+                  $(COMM_RTL_DIR)/mosaic_skid_buffer.sv
+
+lint-cluster: ensure-manifest
+	@echo "=== Verilator -Wall + slang-tidy: w4_cluster_top (1 / 2 / 4 / 6 [SMP+3-Pod] / 8C) ==="
+	@for cfg in "1 2 0" "2 2 0" "4 4 0" "6 4 0" "6 4 1" "8 8 0"; do \
+	  set -- $$cfg; NC=$$1; NB=$$2; PM=$$3; \
+	  echo "--- Lint NUM_CORES=$$NC NUM_BANKS=$$NB POD_MODE_EN=$$PM ---"; \
+	  $(VERILATOR) $(VLINT_FLAGS) $(CLUSTER_INC) $(CLUSTER_VLIB) $(CORE_VLT) \
+	    -GNUM_CORES=$$NC -GNUM_BANKS=$$NB -GPOD_MODE_EN=$$PM \
+	    --top-module w4_cluster_top $(CLUSTER_VSRCS) || exit 1; \
+	  $(SLANG_TIDY) --std 1800-2017 --single-unit --top w4_cluster_top \
+	    -G NUM_CORES=$$NC -G NUM_BANKS=$$NB -G POD_MODE_EN=$$PM \
+	    $(CLUSTER_INC) \
+	    $(CORE_PKGS) $(PROD_PKG) $(CORE_RTL) $(CLUSTER_L2_SL) $(CLUSTER_SOC_SL) \
+	    $(PROD_TOP) rtl/w4_pod_top.sv bus/w4_chimera_mpu_tilelink_bridge.sv \
+	    cluster/w4_cluster_top.sv || exit 1; \
+	done
+	@echo "PASS: w4_cluster_top lint-clean across 1 / 2 / 4 / 6 (SMP + 3-Pod) / 8 cores."
+
+sim-cluster: ensure-manifest
+	@mkdir -p $(BUILD_DIR)/sim_cluster_2c $(BUILD_DIR)/sim_cluster_6c
+	$(VERILATOR) --cc --exe --build -j $(CLUSTER_JOBS) --x-assign 0 --x-initial unique \
+	  -Wall -Wno-DECLFILENAME -Wno-UNOPTFLAT \
+	  $(CLUSTER_INC) $(CLUSTER_VLIB) $(CORE_VLT) \
+	  -GNUM_CORES=2 -GNUM_BANKS=2 -GL2_WAYS=4 -GL2_SETS=32 -GENABLE_XOR_COMP=1 -GENABLE_XVER_RAS=1 -GPOD_MODE_EN=0 \
+	  --top-module w4_cluster_top --Mdir $(BUILD_DIR)/sim_cluster_2c -o sim_w4_cluster_2c \
+	  -CFLAGS "-O1 -std=c++17 -DCLUSTER_NUM_CORES=2 -DCLUSTER_NUM_BANKS=2" \
+	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) bus/w4_chimera_mpu_tilelink_bridge.sv \
+	  cluster/w4_cluster_top.sv $(REPO_ROOT)/sim/tb/tb_w4_cluster_top.cpp
+	./$(BUILD_DIR)/sim_cluster_2c/sim_w4_cluster_2c
+	$(VERILATOR) --cc --exe --build -j $(CLUSTER_JOBS) --x-assign 0 --x-initial unique \
+	  -Wall -Wno-DECLFILENAME -Wno-UNOPTFLAT \
+	  $(CLUSTER_INC) $(CLUSTER_VLIB) $(CORE_VLT) \
+	  -GNUM_CORES=6 -GNUM_BANKS=4 -GL2_WAYS=4 -GL2_SETS=32 -GENABLE_XOR_COMP=1 -GENABLE_XVER_RAS=1 -GPOD_MODE_EN=0 \
+	  --top-module w4_cluster_top --Mdir $(BUILD_DIR)/sim_cluster_6c -o sim_w4_cluster_6c \
+	  -CFLAGS "-O1 -std=c++17 -DCLUSTER_NUM_CORES=6 -DCLUSTER_NUM_BANKS=4" \
+	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) bus/w4_chimera_mpu_tilelink_bridge.sv \
+	  cluster/w4_cluster_top.sv $(REPO_ROOT)/sim/tb/tb_w4_cluster_top.cpp
+	./$(BUILD_DIR)/sim_cluster_6c/sim_w4_cluster_6c
 
 # ----------------------------------------------------------- Yosys Synthesis
 YOSYS          ?= yosys

@@ -19727,6 +19727,34 @@ module mosaic_core #(
         in_region = (((addr - mosaic_cfg_pkg::MOSAIC_RAM_BASE) + bytes) <=
                      mosaic_cfg_pkg::MOSAIC_RAM_SIZE);
       end
+`ifdef MOSAIC_CLUSTER_SOC_MMIO
+      // Wave 21-D Cluster SoC MMIO regions (ACLINT 64K, PLIC 64M,
+      // UART16550/VirtIO/APLIC/Cluster-CSR 192K, AIA IMSIC 32M).
+      if ((addr - CORE_XLEN'(64'h0000_0000_0200_0000)) < CORE_XLEN'(64'h0000_0000_0001_0000)) begin
+        covered   = 1'b1;
+        writable  = 1'b1;
+        in_region = (((addr - CORE_XLEN'(64'h0000_0000_0200_0000)) + bytes) <=
+                     CORE_XLEN'(64'h0000_0000_0001_0000));
+      end
+      if ((addr - CORE_XLEN'(64'h0000_0000_0C00_0000)) < CORE_XLEN'(64'h0000_0000_0400_0000)) begin
+        covered   = 1'b1;
+        writable  = 1'b1;
+        in_region = (((addr - CORE_XLEN'(64'h0000_0000_0C00_0000)) + bytes) <=
+                     CORE_XLEN'(64'h0000_0000_0400_0000));
+      end
+      if ((addr - CORE_XLEN'(64'h0000_0000_1000_0000)) < CORE_XLEN'(64'h0000_0000_0003_0000)) begin
+        covered   = 1'b1;
+        writable  = 1'b1;
+        in_region = (((addr - CORE_XLEN'(64'h0000_0000_1000_0000)) + bytes) <=
+                     CORE_XLEN'(64'h0000_0000_0003_0000));
+      end
+      if ((addr - CORE_XLEN'(64'h0000_0000_2400_0000)) < CORE_XLEN'(64'h0000_0000_0200_0000)) begin
+        covered   = 1'b1;
+        writable  = 1'b1;
+        in_region = (((addr - CORE_XLEN'(64'h0000_0000_2400_0000)) + bytes) <=
+                     CORE_XLEN'(64'h0000_0000_0200_0000));
+      end
+`endif
 
       if ((addr & (bytes - CORE_XLEN'(1))) != {CORE_XLEN{1'b0}}) begin
         store_fault_kind = STORE_MISALIGN;

@@ -431,7 +431,15 @@ package mosaic_uop_pkg;
                    mosaic_cfg_pkg::MOSAIC_TEST_HARNESS_SIZE;
       in_clint   = (addr - mosaic_cfg_pkg::MOSAIC_CLINT_BASE) <
                    mosaic_cfg_pkg::MOSAIC_CLINT_SIZE;
+`ifdef MOSAIC_CLUSTER_SOC_MMIO
+      is_device_addr = in_uart || in_harness || in_clint ||
+                       ((addr - XLEN'(64'h0000_0000_0200_0000)) < XLEN'(64'h0000_0000_0001_0000)) ||
+                       ((addr - XLEN'(64'h0000_0000_0C00_0000)) < XLEN'(64'h0000_0000_0400_0000)) ||
+                       ((addr - XLEN'(64'h0000_0000_1000_0000)) < XLEN'(64'h0000_0000_0003_0000)) ||
+                       ((addr - XLEN'(64'h0000_0000_2400_0000)) < XLEN'(64'h0000_0000_0200_0000));
+`else
       is_device_addr = in_uart || in_harness || in_clint;
+`endif
     end
   endfunction
 
