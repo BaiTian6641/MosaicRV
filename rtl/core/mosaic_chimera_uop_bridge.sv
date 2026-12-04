@@ -64,6 +64,14 @@ module mosaic_chimera_uop_bridge #(
     input  logic [1:0]                  ptr_pmm_i            = 2'd0,
     input  logic [EMIT_W*8-1:0]         emit_tag_meta_i      = '0,
 
+    // Wave 22B: Exact 1..15B guest macro boundary & aux6 metadata (all safely defaulted -> 0 PINMISSING!)
+    input  logic [EMIT_W*4-1:0]         emit_guest_len_i     = '0,
+    input  logic [EMIT_W-1:0]           emit_macro_first_i   = {EMIT_W{1'b1}},
+    input  logic [EMIT_W-1:0]           emit_macro_last_i    = {EMIT_W{1'b1}},
+    input  logic [EMIT_W-1:0]           emit_wr_aux6_i       = '0,
+    input  logic [EMIT_W-1:0]           emit_rd_aux6_i       = '0,
+    input  logic                        guest_meta_pack_en_i = 1'b0,
+
     // Wave 20A: Optional 1-Cycle Output Slice Register Handshake (REG_OUT_EN=1 breaks 130nm UOC->Bridge->IQ path)
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic                        clk_i                = 1'b0,
@@ -86,16 +94,22 @@ module mosaic_chimera_uop_bridge #(
     output logic [EMIT_W*2-1:0]         inj_tag_pmm_o,
     output logic [EMIT_W*8-1:0]         inj_tag_meta_o,
     output logic                        emit_ready_o
+`ifdef MOSAIC_CHIMERA_V25_EXT_PORTS
+    ,
+    output logic [EMIT_W*4-1:0]         inj_guest_len_o,
+    output logic [EMIT_W-1:0]           inj_macro_first_o,
+    output logic [EMIT_W-1:0]           inj_macro_last_o,
+    output logic [EMIT_W-1:0]           inj_wr_aux6_o,
+    output logic [EMIT_W-1:0]           inj_rd_aux6_o
+`endif
 );
 
 `ifndef YOSYS
     // ARCH-P2-02: Compile-time guard catching any YOSYS_CTL_W vs decode_ctl_t drift immediately
-    generate
-        if ($bits(mosaic_pkg::decode_ctl_t) != YOSYS_CTL_W) begin : g_err_ctl_w_mismatch
-            $error("mosaic_chimera_uop_bridge: YOSYS_CTL_W (%0d) != $bits(mosaic_pkg::decode_ctl_t) (%0d)",
-                   YOSYS_CTL_W, $bits(mosaic_pkg::decode_ctl_t));
-        end
-    endgenerate
+    if ($bits(mosaic_pkg::decode_ctl_t) != YOSYS_CTL_W) begin : g_err_ctl_w_mismatch
+        $error("mosaic_chimera_uop_bridge: YOSYS_CTL_W (%0d) != $bits(mosaic_pkg::decode_ctl_t) (%0d)",
+               YOSYS_CTL_W, $bits(mosaic_pkg::decode_ctl_t));
+    end
 `endif
 
     localparam logic [2:0] UOP_ALU            = 3'd0;
@@ -167,6 +181,13 @@ module mosaic_chimera_uop_bridge #(
     logic [EMIT_W-1:0]           comb_inj_tag_valid_c;
     logic [EMIT_W*2-1:0]         comb_inj_tag_pmm_c;
     logic [EMIT_W*8-1:0]         comb_inj_tag_meta_c;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [EMIT_W*4-1:0]         comb_inj_guest_len_c;
+    logic [EMIT_W-1:0]           comb_inj_macro_first_c;
+    logic [EMIT_W-1:0]           comb_inj_macro_last_c;
+    logic [EMIT_W-1:0]           comb_inj_wr_aux6_c;
+    logic [EMIT_W-1:0]           comb_inj_rd_aux6_c;
+    /* verilator lint_on UNUSEDSIGNAL */
 
     assign comb_inj_en_c = chimera_active_i;
 
@@ -181,6 +202,9 @@ module mosaic_chimera_uop_bridge #(
         logic [63:0]             solo_cfi_pc_v;
         logic                    uimm_v, amo_v, ext_v, f0_v, f1_v;
         logic [7:0]              tag_v;
+        logic [3:0]              glen_v;
+        logic                    mfirst_v, mlast_v, waux_v, raux_v;
+        logic [31:0]             meta_bits_v;
         logic                    squash_younger_v;
         logic                    is_sys_int_v;
         logic                    is_cfi_lpad_v;
@@ -203,6 +227,11 @@ module mosaic_chimera_uop_bridge #(
         comb_inj_tag_valid_c     = '0;
         comb_inj_tag_pmm_c       = '0;
         comb_inj_tag_meta_c      = '0;
+        comb_inj_guest_len_c     = '0;
+        comb_inj_macro_first_c   = '0;
+        comb_inj_macro_last_c    = '0;
+        comb_inj_wr_aux6_c       = '0;
+        comb_inj_rd_aux6_c       = '0;
         cnt_v                    = '0;
         ctl_v                    = '0;
         cls_v                    = 3'd0;
@@ -222,6 +251,12 @@ module mosaic_chimera_uop_bridge #(
         f0_v                     = 1'b0;
         f1_v                     = 1'b0;
         tag_v                    = 8'd0;
+        glen_v                   = 4'd4;
+        mfirst_v                 = 1'b1;
+        mlast_v                  = 1'b1;
+        waux_v                   = 1'b0;
+        raux_v                   = 1'b0;
+        meta_bits_v              = 32'h0000_0013;
         squash_younger_v         = 1'b0;
         is_sys_int_v             = 1'b0;
         is_cfi_lpad_v            = 1'b0;
@@ -264,6 +299,9 @@ module mosaic_chimera_uop_bridge #(
                 comb_inj_ctl_c[0 +: CTL_W] = ctl_v;
                 comb_inj_len_c[0 +: 3]     = 3'd4;
                 comb_inj_bits_c[0 +: 32]   = 32'h0000_0073;
+                comb_inj_guest_len_c[3:0]  = 4'd4;
+                comb_inj_macro_first_c[0]  = 1'b1;
+                comb_inj_macro_last_c[0]   = 1'b1;
                 if (!trap_valid_i && cfi_trap_valid_i) begin
                     comb_inj_cfi_trap_c[0]   = 1'b1;
                     comb_inj_cfi_kind_c[1:0] = (cfi_trap_kind_i != 2'd0) ? cfi_trap_kind_i : 2'd3;
@@ -284,9 +322,14 @@ module mosaic_chimera_uop_bridge #(
                         uimm_v = emit_use_imm_i[k];
                         amo_v  = emit_is_amo_i[k];
                         ext_v  = emit_is_ext_alu_i[k];
-                        f0_v   = emit_op_flag0_i[k];
-                        f1_v   = emit_op_flag1_i[k];
-                        tag_v  = emit_tag_meta_i[k*8 +: 8];
+                        f0_v     = emit_op_flag0_i[k];
+                        f1_v     = emit_op_flag1_i[k];
+                        tag_v    = emit_tag_meta_i[k*8 +: 8];
+                        glen_v   = (emit_guest_len_i[k*4 +: 4] != 4'd0) ? emit_guest_len_i[k*4 +: 4] : 4'd4;
+                        mfirst_v = emit_macro_first_i[k];
+                        mlast_v  = emit_macro_last_i[k];
+                        waux_v   = emit_wr_aux6_i[k];
+                        raux_v   = emit_rd_aux6_i[k];
 
                         // ARCH-P0-09(c): Guard sys_intercept_mask_i indexing with !op_v[5] (zero 32..63 aliasing!)
                         is_sys_int_v  = !MUT_SKIP_SYS_INTERCEPT && (cls_v == UOP_SYSTEM) &&
@@ -311,11 +354,17 @@ module mosaic_chimera_uop_bridge #(
                             ctl_v.is_system                          = 1'b1;
                             ctl_v.is_fetch_fault                     = 1'b1;
                             ctl_v.fetch_fault_cause                  = CAUSE_VIRTUAL_INSN;
+                            meta_bits_v                              = {16'h4348, 3'd0, 1'b1, raux_v, waux_v, 1'b1, 1'b1, 4'd0, glen_v};
                             comb_inj_pc_c[int'(cnt_v)*XLEN +: XLEN]  = pc_v[XLEN-1:0];
                             comb_inj_ctl_c[int'(cnt_v)*CTL_W +: CTL_W] = ctl_v;
                             comb_inj_len_c[int'(cnt_v)*3 +: 3]       = 3'd4;
-                            comb_inj_bits_c[int'(cnt_v)*32 +: 32]    = 32'h0000_0073;
+                            comb_inj_bits_c[int'(cnt_v)*32 +: 32]    = guest_meta_pack_en_i ? meta_bits_v : 32'h0000_0073;
                             comb_inj_sys_intercept_c[int'(cnt_v)]    = 1'b1;
+                            comb_inj_guest_len_c[int'(cnt_v)*4 +: 4] = glen_v;
+                            comb_inj_macro_first_c[cnt_v[1:0]]       = 1'b1;
+                            comb_inj_macro_last_c[cnt_v[1:0]]        = 1'b1;
+                            comb_inj_wr_aux6_c[cnt_v[1:0]]           = 1'b0;
+                            comb_inj_rd_aux6_c[cnt_v[1:0]]           = 1'b0;
                             cnt_v                                    = cnt_v + CNT_W'(1);
                             squash_younger_v                         = 1'b1;
                         end else if (is_cfi_fail_v) begin
@@ -330,6 +379,9 @@ module mosaic_chimera_uop_bridge #(
                             comb_inj_bits_c[int'(cnt_v)*32 +: 32]    = 32'h0000_0073;
                             comb_inj_cfi_trap_c[int'(cnt_v)]         = 1'b1;
                             comb_inj_cfi_kind_c[int'(cnt_v)*2 +: 2]  = cfi_kind_v;
+                            comb_inj_guest_len_c[int'(cnt_v)*4 +: 4] = glen_v;
+                            comb_inj_macro_first_c[cnt_v[1:0]]       = 1'b1;
+                            comb_inj_macro_last_c[cnt_v[1:0]]        = 1'b1;
                             cnt_v                                    = cnt_v + CNT_W'(1);
                             squash_younger_v                         = 1'b1;
                         end else begin
@@ -746,6 +798,12 @@ module mosaic_chimera_uop_bridge #(
                                 end
                             endcase
 
+                            // Wave 22B I05 AtomicMacro Store/AMO Gate: mid-macro (!macro_last)
+                            // stores/AMOs are strictly forbidden (traps illegal & squashes younger!)
+                            if (!mlast_v && ((cls_v == UOP_STORE) || ((cls_v == UOP_LOAD) && amo_v))) begin
+                                lane_illegal_v = 1'b1;
+                            end
+
                             if (lane_illegal_v) begin
                                 ctl_v                                      = '0;
                                 ctl_v.valid                                = 1'b1;
@@ -757,13 +815,22 @@ module mosaic_chimera_uop_bridge #(
                                 comb_inj_ctl_c[int'(cnt_v)*CTL_W +: CTL_W] = ctl_v;
                                 comb_inj_len_c[int'(cnt_v)*3 +: 3]         = 3'd4;
                                 comb_inj_bits_c[int'(cnt_v)*32 +: 32]      = 32'h0000_0073;
+                                comb_inj_guest_len_c[int'(cnt_v)*4 +: 4]   = glen_v;
+                                comb_inj_macro_first_c[cnt_v[1:0]]         = 1'b1;
+                                comb_inj_macro_last_c[cnt_v[1:0]]          = 1'b1;
                                 cnt_v                                      = cnt_v + CNT_W'(1);
                                 squash_younger_v                           = 1'b1;
                             end else begin
+                                meta_bits_v                                = {16'h4348, 3'd0, 1'b0, raux_v, waux_v, mlast_v, mfirst_v, 4'd0, glen_v};
                                 comb_inj_pc_c[int'(cnt_v)*XLEN +: XLEN]    = pc_v[XLEN-1:0];
                                 comb_inj_ctl_c[int'(cnt_v)*CTL_W +: CTL_W] = ctl_v;
                                 comb_inj_len_c[int'(cnt_v)*3 +: 3]         = 3'd4;
-                                comb_inj_bits_c[int'(cnt_v)*32 +: 32]      = 32'h0000_0013;
+                                comb_inj_bits_c[int'(cnt_v)*32 +: 32]      = guest_meta_pack_en_i ? meta_bits_v : 32'h0000_0013;
+                                comb_inj_guest_len_c[int'(cnt_v)*4 +: 4]   = glen_v;
+                                comb_inj_macro_first_c[cnt_v[1:0]]         = mfirst_v;
+                                comb_inj_macro_last_c[cnt_v[1:0]]          = mlast_v;
+                                comb_inj_wr_aux6_c[cnt_v[1:0]]             = waux_v;
+                                comb_inj_rd_aux6_c[cnt_v[1:0]]             = raux_v;
                                 // D3: Clean pointer-tag / masking metadata passthrough aligned to compacted slot
                                 if (ptr_mask_en_i) begin
                                     comb_inj_tag_valid_c[int'(cnt_v)]        = (cls_v == UOP_LOAD) || (cls_v == UOP_STORE) || (tag_v != 8'd0);
@@ -783,88 +850,117 @@ module mosaic_chimera_uop_bridge #(
 
     // Optional 1-Cycle Output Slice Register (`REG_OUT_EN=1` for 130nm timing closure;
     // `REG_OUT_EN=0` default preserves literal 0-cycle combinational compatibility!)
-    generate
-        if (!REG_OUT_EN) begin : g_comb_out
-            assign emit_ready_o        = inj_ready_i;
-            assign inj_en_o            = comb_inj_en_c;
-            assign inj_valid_o         = comb_inj_valid_c;
-            assign inj_count_o         = comb_inj_count_c;
-            assign inj_pc_o            = comb_inj_pc_c;
-            assign inj_ctl_o           = comb_inj_ctl_c;
-            assign inj_len_o           = comb_inj_len_c;
-            assign inj_bits_o          = comb_inj_bits_c;
-            assign inj_sys_intercept_o = comb_inj_sys_intercept_c;
-            assign inj_cfi_trap_o      = comb_inj_cfi_trap_c;
-            assign inj_cfi_kind_o      = comb_inj_cfi_kind_c;
-            assign inj_tag_valid_o     = comb_inj_tag_valid_c;
-            assign inj_tag_pmm_o       = comb_inj_tag_pmm_c;
-            assign inj_tag_meta_o      = comb_inj_tag_meta_c;
-        end else begin : g_reg_out
-            logic                        reg_valid_q;
-            logic [CNT_W-1:0]            reg_count_q;
-            logic [EMIT_W*XLEN-1:0]      reg_pc_q;
-            logic [EMIT_W*CTL_W-1:0]     reg_ctl_q;
-            logic [EMIT_W*3-1:0]         reg_len_q;
-            logic [EMIT_W*32-1:0]        reg_bits_q;
-            logic [EMIT_W-1:0]           reg_sys_intercept_q;
-            logic [EMIT_W-1:0]           reg_cfi_trap_q;
-            logic [EMIT_W*2-1:0]         reg_cfi_kind_q;
-            logic [EMIT_W-1:0]           reg_tag_valid_q;
-            logic [EMIT_W*2-1:0]         reg_tag_pmm_q;
-            logic [EMIT_W*8-1:0]         reg_tag_meta_q;
+    if (!REG_OUT_EN) begin : g_comb_out
+        assign emit_ready_o        = inj_ready_i;
+        assign inj_en_o            = comb_inj_en_c;
+        assign inj_valid_o         = comb_inj_valid_c;
+        assign inj_count_o         = comb_inj_count_c;
+        assign inj_pc_o            = comb_inj_pc_c;
+        assign inj_ctl_o           = comb_inj_ctl_c;
+        assign inj_len_o           = comb_inj_len_c;
+        assign inj_bits_o          = comb_inj_bits_c;
+        assign inj_sys_intercept_o = comb_inj_sys_intercept_c;
+        assign inj_cfi_trap_o      = comb_inj_cfi_trap_c;
+        assign inj_cfi_kind_o      = comb_inj_cfi_kind_c;
+        assign inj_tag_valid_o     = comb_inj_tag_valid_c;
+        assign inj_tag_pmm_o       = comb_inj_tag_pmm_c;
+        assign inj_tag_meta_o      = comb_inj_tag_meta_c;
+`ifdef MOSAIC_CHIMERA_V25_EXT_PORTS
+        assign inj_guest_len_o     = comb_inj_guest_len_c;
+        assign inj_macro_first_o   = comb_inj_macro_first_c;
+        assign inj_macro_last_o    = comb_inj_macro_last_c;
+        assign inj_wr_aux6_o       = comb_inj_wr_aux6_c;
+        assign inj_rd_aux6_o       = comb_inj_rd_aux6_c;
+`endif
+    end else begin : g_reg_out
+        logic                        reg_valid_q;
+        logic [CNT_W-1:0]            reg_count_q;
+        logic [EMIT_W*XLEN-1:0]      reg_pc_q;
+        logic [EMIT_W*CTL_W-1:0]     reg_ctl_q;
+        logic [EMIT_W*3-1:0]         reg_len_q;
+        logic [EMIT_W*32-1:0]        reg_bits_q;
+        logic [EMIT_W-1:0]           reg_sys_intercept_q;
+        logic [EMIT_W-1:0]           reg_cfi_trap_q;
+        logic [EMIT_W*2-1:0]         reg_cfi_kind_q;
+        logic [EMIT_W-1:0]           reg_tag_valid_q;
+        logic [EMIT_W*2-1:0]         reg_tag_pmm_q;
+        logic [EMIT_W*8-1:0]         reg_tag_meta_q;
+        /* verilator lint_off UNUSEDSIGNAL */
+        logic [EMIT_W*4-1:0]         reg_guest_len_q;
+        logic [EMIT_W-1:0]           reg_macro_first_q;
+        logic [EMIT_W-1:0]           reg_macro_last_q;
+        logic [EMIT_W-1:0]           reg_wr_aux6_q;
+        logic [EMIT_W-1:0]           reg_rd_aux6_q;
+        /* verilator lint_on UNUSEDSIGNAL */
 
-            logic                        slice_accept_c;
-            assign slice_accept_c = !reg_valid_q || inj_ready_i;
-            assign emit_ready_o   = slice_accept_c;
+        logic                        slice_accept_c;
+        assign slice_accept_c = !reg_valid_q || inj_ready_i;
+        assign emit_ready_o   = slice_accept_c;
 
-            always_ff @(posedge clk_i) begin : ff_out_slice
-                if (!rst_n_i) begin
-                    reg_valid_q         <= 1'b0;
-                    reg_count_q         <= '0;
-                    reg_pc_q            <= '0;
-                    reg_ctl_q           <= '0;
-                    reg_len_q           <= '0;
-                    reg_bits_q          <= '0;
-                    reg_sys_intercept_q <= '0;
-                    reg_cfi_trap_q      <= '0;
-                    reg_cfi_kind_q      <= '0;
-                    reg_tag_valid_q     <= '0;
-                    reg_tag_pmm_q       <= '0;
-                    reg_tag_meta_q      <= '0;
-                end else if (flush_i) begin
-                    reg_valid_q         <= 1'b0;
-                end else if (slice_accept_c) begin
-                    reg_valid_q         <= comb_inj_valid_c;
-                    if (comb_inj_valid_c) begin
-                        reg_count_q         <= comb_inj_count_c;
-                        reg_pc_q            <= comb_inj_pc_c;
-                        reg_ctl_q           <= comb_inj_ctl_c;
-                        reg_len_q           <= comb_inj_len_c;
-                        reg_bits_q          <= comb_inj_bits_c;
-                        reg_sys_intercept_q <= comb_inj_sys_intercept_c;
-                        reg_cfi_trap_q      <= comb_inj_cfi_trap_c;
-                        reg_cfi_kind_q      <= comb_inj_cfi_kind_c;
-                        reg_tag_valid_q     <= comb_inj_tag_valid_c;
-                        reg_tag_pmm_q       <= comb_inj_tag_pmm_c;
-                        reg_tag_meta_q      <= comb_inj_tag_meta_c;
-                    end
+        always_ff @(posedge clk_i) begin : ff_out_slice
+            if (!rst_n_i) begin
+                reg_valid_q         <= 1'b0;
+                reg_count_q         <= '0;
+                reg_pc_q            <= '0;
+                reg_ctl_q           <= '0;
+                reg_len_q           <= '0;
+                reg_bits_q          <= '0;
+                reg_sys_intercept_q <= '0;
+                reg_cfi_trap_q      <= '0;
+                reg_cfi_kind_q      <= '0;
+                reg_tag_valid_q     <= '0;
+                reg_tag_pmm_q       <= '0;
+                reg_tag_meta_q      <= '0;
+                reg_guest_len_q     <= '0;
+                reg_macro_first_q   <= '0;
+                reg_macro_last_q    <= '0;
+                reg_wr_aux6_q       <= '0;
+                reg_rd_aux6_q       <= '0;
+            end else if (flush_i) begin
+                reg_valid_q         <= 1'b0;
+            end else if (slice_accept_c) begin
+                reg_valid_q         <= comb_inj_valid_c;
+                if (comb_inj_valid_c) begin
+                    reg_count_q         <= comb_inj_count_c;
+                    reg_pc_q            <= comb_inj_pc_c;
+                    reg_ctl_q           <= comb_inj_ctl_c;
+                    reg_len_q           <= comb_inj_len_c;
+                    reg_bits_q          <= comb_inj_bits_c;
+                    reg_sys_intercept_q <= comb_inj_sys_intercept_c;
+                    reg_cfi_trap_q      <= comb_inj_cfi_trap_c;
+                    reg_cfi_kind_q      <= comb_inj_cfi_kind_c;
+                    reg_tag_valid_q     <= comb_inj_tag_valid_c;
+                    reg_tag_pmm_q       <= comb_inj_tag_pmm_c;
+                    reg_tag_meta_q      <= comb_inj_tag_meta_c;
+                    reg_guest_len_q     <= comb_inj_guest_len_c;
+                    reg_macro_first_q   <= comb_inj_macro_first_c;
+                    reg_macro_last_q    <= comb_inj_macro_last_c;
+                    reg_wr_aux6_q       <= comb_inj_wr_aux6_c;
+                    reg_rd_aux6_q       <= comb_inj_rd_aux6_c;
                 end
             end
-
-            assign inj_en_o            = comb_inj_en_c || reg_valid_q;
-            assign inj_valid_o         = reg_valid_q;
-            assign inj_count_o         = reg_valid_q ? reg_count_q         : '0;
-            assign inj_pc_o            = reg_valid_q ? reg_pc_q            : '0;
-            assign inj_ctl_o           = reg_valid_q ? reg_ctl_q           : '0;
-            assign inj_len_o           = reg_valid_q ? reg_len_q           : '0;
-            assign inj_bits_o          = reg_valid_q ? reg_bits_q          : '0;
-            assign inj_sys_intercept_o = reg_valid_q ? reg_sys_intercept_q : '0;
-            assign inj_cfi_trap_o      = reg_valid_q ? reg_cfi_trap_q      : '0;
-            assign inj_cfi_kind_o      = reg_valid_q ? reg_cfi_kind_q      : '0;
-            assign inj_tag_valid_o     = reg_valid_q ? reg_tag_valid_q     : '0;
-            assign inj_tag_pmm_o       = reg_valid_q ? reg_tag_pmm_q       : '0;
-            assign inj_tag_meta_o      = reg_valid_q ? reg_tag_meta_q      : '0;
         end
-    endgenerate
+
+        assign inj_en_o            = comb_inj_en_c || reg_valid_q;
+        assign inj_valid_o         = reg_valid_q;
+        assign inj_count_o         = reg_valid_q ? reg_count_q         : '0;
+        assign inj_pc_o            = reg_valid_q ? reg_pc_q            : '0;
+        assign inj_ctl_o           = reg_valid_q ? reg_ctl_q           : '0;
+        assign inj_len_o           = reg_valid_q ? reg_len_q           : '0;
+        assign inj_bits_o          = reg_valid_q ? reg_bits_q          : '0;
+        assign inj_sys_intercept_o = reg_valid_q ? reg_sys_intercept_q : '0;
+        assign inj_cfi_trap_o      = reg_valid_q ? reg_cfi_trap_q      : '0;
+        assign inj_cfi_kind_o      = reg_valid_q ? reg_cfi_kind_q      : '0;
+        assign inj_tag_valid_o     = reg_valid_q ? reg_tag_valid_q     : '0;
+        assign inj_tag_pmm_o       = reg_valid_q ? reg_tag_pmm_q       : '0;
+        assign inj_tag_meta_o      = reg_valid_q ? reg_tag_meta_q      : '0;
+`ifdef MOSAIC_CHIMERA_V25_EXT_PORTS
+        assign inj_guest_len_o     = reg_valid_q ? reg_guest_len_q     : '0;
+        assign inj_macro_first_o   = reg_valid_q ? reg_macro_first_q   : '0;
+        assign inj_macro_last_o    = reg_valid_q ? reg_macro_last_q    : '0;
+        assign inj_wr_aux6_o       = reg_valid_q ? reg_wr_aux6_q       : '0;
+        assign inj_rd_aux6_o       = reg_valid_q ? reg_rd_aux6_q       : '0;
+`endif
+    end
 
 endmodule

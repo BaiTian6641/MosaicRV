@@ -181,6 +181,9 @@ module mosaic_chimera_v25_fe #(
     input  logic [EMIT_W*3-1:0]             nat_af_uop_aux_i            = '0,
     input  logic [EMIT_W-1:0]               nat_af_uop_use_imm_i        = '0,
     input  logic [EMIT_W*64-1:0]            nat_af_uop_imm_i            = '0,
+    // Wave 22B: Exact 1..15B guest macro length refill & packed meta enable (default-0 -> 0 PINMISSING!)
+    input  logic [EMIT_W*4-1:0]             uoc_rf_uop_guest_len_i      = '0,
+    input  logic                            guest_meta_pack_en_i        = 1'b0,
 
     // Hardware 4-Window Call-Frame Stack Port
     input  logic                            call_push_i,
@@ -287,6 +290,10 @@ module mosaic_chimera_v25_fe #(
     output logic [31:0]                     o_uc_hit_ctr_o,
     output logic [31:0]                     o_uc_miss_ctr_o,
     output logic [31:0]                     o_uc_fill_ctr_o
+`ifdef MOSAIC_CHIMERA_V25_EXT_PORTS
+    ,
+    output logic [EMIT_W*4-1:0]             emit_guest_len_o
+`endif
 );
 
     localparam logic [7:0] FAULT_LINMEM_OOB = 8'd24;
@@ -575,6 +582,12 @@ module mosaic_chimera_v25_fe #(
 
     logic            base_fetch_ready_w;
     logic [SP_W-1:0] base_sp_depth_w;
+    logic [31:0]     base_duc_miss_ctr_w;
+    logic [COLD_EMIT_W-1:0]   base_dec_valid_w;
+    logic [COLD_EMIT_W*5-1:0] base_dec_len_w;
+    logic                     base_emit_in_ready_w;
+    logic [EMIT_W*4-1:0]      cold_glen_s1_q;
+    logic [EMIT_W*4-1:0]      iso_emit_glen_w;
     assign fetch_ready_o = base_fetch_ready_w && cold_tick_c;
 
     /* verilator lint_off PINCONNECTEMPTY */
@@ -725,7 +738,7 @@ module mosaic_chimera_v25_fe #(
         .linmem_base_o            (fe_linmem_base_w),
         .linmem_limit_o           (fe_linmem_limit_w),
         .o_duc_hit_ctr_o          (o_duc_hit_ctr_o),
-        .o_duc_miss_ctr_o         (o_duc_miss_ctr_o),
+        .o_duc_miss_ctr_o         (base_duc_miss_ctr_w),
         .o_duc_inv_ctr_o          (),
         .o_parse_cam_hit_ctr_o    (),
         .o_parse_vm_accept_ctr_o  (),
@@ -765,14 +778,14 @@ module mosaic_chimera_v25_fe #(
         .pod_peer_in_f0_i         ('0),
         .pod_peer_in_f1_i         ('0),
         .sp_delta_o               (),
-        .pod_dec_valid_o          (),
+        .pod_dec_valid_o          (base_dec_valid_w),
         .pod_dec_tpl_id_o         (),
         .pod_dec_pc_o             (),
-        .pod_dec_len_o            (),
+        .pod_dec_len_o            (base_dec_len_w),
         .pod_dec_f0_o             (),
         .pod_dec_f1_o             (),
         .pod_pre_emit_busy_o      (base_pre_emit_busy_w),
-        .pod_emit_in_ready_o      (),
+        .pod_emit_in_ready_o      (base_emit_in_ready_w),
         .pod_hi_emit_valid_o      (),
         .pod_hi_emit_class_o      (),
         .pod_hi_emit_domain_o     (),
@@ -816,6 +829,37 @@ module mosaic_chimera_v25_fe #(
             end
         end
     end
+    // Wave 22B: Cycle-aligned exact 1..15B cold guest length latch (mirrors i_base_fe.i_emit S0->S1)
+    // plus compact 16-entry warm UOC per-lane guest_len sideband table
+    logic [15:0][EMIT_W*4-1:0] uoc_glen_tab_q;
+    logic [EMIT_W*4-1:0]       af_uop_glen_q;
+    logic [EMIT_W*4-1:0]       uc_uop_glen_c;
+    logic [EMIT_W*4-1:0]       cold_glen_next_c;
+
+    always_comb begin : comb_cold_glen_clamp
+        logic [4:0] raw_l_v;
+        cold_glen_next_c = '0;
+        raw_l_v          = 5'd0;
+        for (int unsigned gl = 0; gl < COLD_EMIT_W; gl = gl + 1) begin
+            raw_l_v = base_dec_len_w[gl*5 +: 5];
+            cold_glen_next_c[gl*4 +: 4] = (raw_l_v == 5'd0) ? 4'd4
+                                        : (raw_l_v > 5'd15) ? 4'd15
+                                                            : raw_l_v[3:0];
+        end
+    end
+
+    always_ff @(posedge clk_i) begin : ff_cold_glen_track
+        if (!rst_n_i) begin
+            cold_glen_s1_q <= '0;
+        end else if (cold_tick_c) begin
+            if (native_bypass_o || flush_i || rollback_valid_i) begin
+                cold_glen_s1_q <= '0;
+            end else if ((|base_dec_valid_w) && base_emit_in_ready_w) begin
+                cold_glen_s1_q <= cold_glen_next_c;
+            end
+        end
+    end
+
     // Chimera v2.5 Post-Fold Native Superblock Cache + 4-Window Call-Frame Stack
     logic [EMIT_W-1:0]     uc_uop_valid_w;
     logic [EMIT_W*3-1:0]   uc_uop_cls_w;
@@ -965,6 +1009,7 @@ module mosaic_chimera_v25_fe #(
         logic [EMIT_W-1:0]     ciso_mf_q;
         logic [EMIT_W-1:0]     ciso_ml_q;
         logic [EMIT_W-1:0]     ciso_sa_q;
+        logic [EMIT_W*4-1:0]   ciso_glen_q;
         logic                  ciso_trap_v_q;
         logic                  ciso_oob_q;
         logic [7:0]            ciso_trap_code_q;
@@ -979,6 +1024,7 @@ module mosaic_chimera_v25_fe #(
         always_ff @(posedge clk_i) begin : ff_cold_iso
             if (!rst_n_i) begin
                 ciso_valid_q     <= '0;
+                ciso_glen_q      <= '0;
                 ciso_trap_v_q    <= 1'b0;
                 ciso_oob_q       <= 1'b0;
                 ciso_trap_code_q <= 8'd0;
@@ -1018,6 +1064,7 @@ module mosaic_chimera_v25_fe #(
                 ciso_mf_q        <= fe_emit_mf_w;
                 ciso_ml_q        <= fe_emit_ml_w;
                 ciso_sa_q        <= fe_emit_sa_w;
+                ciso_glen_q      <= cold_glen_s1_q;
                 ciso_trap_v_q    <= fe_trap_valid_w;
                 ciso_oob_q       <= fe_oob_trap_w;
                 ciso_trap_code_q <= fe_trap_code_w;
@@ -1032,6 +1079,7 @@ module mosaic_chimera_v25_fe #(
                 // Consume 1-cycle isolated bundle on !cold_tick_c so OI-3 idle gating
                 // can NEVER re-emit stale cold bundles!
                 ciso_valid_q     <= '0;
+                ciso_glen_q      <= '0;
                 ciso_trap_v_q    <= 1'b0;
                 ciso_oob_q       <= 1'b0;
                 ciso_fcons_v_q   <= 1'b0;
@@ -1067,6 +1115,7 @@ module mosaic_chimera_v25_fe #(
         assign iso_emit_mf_w     = ciso_mf_q;
         assign iso_emit_ml_w     = ciso_ml_q;
         assign iso_emit_sa_w     = ciso_sa_q;
+        assign iso_emit_glen_w   = ciso_glen_q;
         assign iso_trap_valid_w  = !cold_tick_c && ciso_trap_v_q;
         assign iso_oob_trap_w    = !cold_tick_c && ciso_oob_q;
         assign iso_trap_code_w   = ciso_trap_code_q;
@@ -1106,6 +1155,7 @@ module mosaic_chimera_v25_fe #(
         assign iso_emit_mf_w     = fe_emit_mf_w;
         assign iso_emit_ml_w     = fe_emit_ml_w;
         assign iso_emit_sa_w     = fe_emit_sa_w;
+        assign iso_emit_glen_w   = cold_glen_s1_q;
         assign iso_trap_valid_w  = fe_trap_valid_w;
         assign iso_oob_trap_w    = fe_oob_trap_w;
         assign iso_trap_code_w   = fe_trap_code_w;
@@ -1161,6 +1211,7 @@ module mosaic_chimera_v25_fe #(
             af_uop_sa_q     <= '0;
             af_uop_mprev_q  <= '0;
             af_uop_mnext_q  <= '0;
+            af_uop_glen_q   <= '0;
             af_uop_imm32_q  <= '0;
             af_imm_ok_q     <= 1'b1;
             af_has_sys_q    <= 1'b0;
@@ -1217,6 +1268,7 @@ module mosaic_chimera_v25_fe #(
                     af_uop_sa_q      <= '0;
                     af_uop_mprev_q   <= '0;
                     af_uop_mnext_q   <= '0;
+                    af_uop_glen_q    <= {EMIT_W{4'd4}};
                     for (int unsigned nl = 0; nl < EMIT_W; nl = nl + 1) begin
                         nat_imm_v = nat_af_uop_imm_i[nl*64 +: 64];
                         af_uop_imm32_q[nl*32 +: 32] <= nat_imm_v[31:0];
@@ -1321,6 +1373,8 @@ module mosaic_chimera_v25_fe #(
                             af_uop_sa_q[cnt_v[1:0]]               <= iso_emit_sa_w[l];
                             af_uop_mprev_q[cnt_v[1:0]]            <= !iso_emit_mf_w[l];
                             af_uop_mnext_q[cnt_v[1:0]]            <= !iso_emit_ml_w[l];
+                            af_uop_glen_q[cnt_v[1:0]*4 +: 4]      <= (iso_emit_glen_w[l*4 +: 4] != 4'd0)
+                                                                     ? iso_emit_glen_w[l*4 +: 4] : 4'd4;
                             af_uop_imm32_q[cnt_v[1:0]*32 +: 32]   <= iso_emit_linmem_w[l] ? lo_diff_v[31:0] : raw_imm_v[31:0];
                             if (iso_emit_class_w[l*3 +: 3] == 3'd1) begin
                                 has_br_v = 1'b1;
@@ -1620,13 +1674,72 @@ module mosaic_chimera_v25_fe #(
     assign emit_rd_aux6_o       = use_uc_c ? uc_uop_raux_w  : iso_emit_raux_w;
     assign emit_op_flag0_o      = use_uc_c ? uc_uop_f0_w    : iso_emit_f0_w;
     assign emit_op_flag1_o      = use_uc_c ? uc_uop_f1_w    : iso_emit_f1_w;
+    // Wave 22B: Warm UOC per-lane exact 1..15B guest_len sideband table (16x16b resettable)
+    always_ff @(posedge clk_i) begin : ff_uoc_glen_tab
+        if (!rst_n_i) begin
+            uoc_glen_tab_q <= '0;
+        end else if (uoc_inv_all_c || coh_inv_valid_i) begin
+            uoc_glen_tab_q <= '0;
+        end else if (uoc_rf_valid_i || use_af_rf_c) begin
+            if (use_af_data_c) begin
+                uoc_glen_tab_q[af_pc_q[3:0]] <= af_uop_glen_q;
+            end else if (uoc_rf_uop_guest_len_i != '0) begin
+                uoc_glen_tab_q[uoc_rf_pc_i[3:0]] <= uoc_rf_uop_guest_len_i;
+            end else begin
+                uoc_glen_tab_q[uoc_rf_pc_i[3:0]] <= {EMIT_W{(uoc_rf_guest_bytes_i == 7'd0) ? 4'd4
+                                                            : (uoc_rf_guest_bytes_i > 7'd15) ? 4'd15
+                                                                                             : uoc_rf_guest_bytes_i[3:0]}};
+            end
+        end
+    end
+
+    always_comb begin : comb_uc_glen_rd
+        logic [EMIT_W*4-1:0] raw_g_v;
+        logic [3:0]          def_g_v;
+        raw_g_v = uoc_glen_tab_q[uoc_hit_pc_c[3:0]];
+        def_g_v = (uoc_guest_bytes_o == 7'd0) ? 4'd4
+                : (uoc_guest_bytes_o > 7'd15) ? 4'd15
+                                              : uoc_guest_bytes_o[3:0];
+        uc_uop_glen_c = '0;
+        for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
+            uc_uop_glen_c[k*4 +: 4] = (raw_g_v[k*4 +: 4] != 4'd0) ? raw_g_v[k*4 +: 4] : def_g_v;
+        end
+    end
+
+    logic [EMIT_W*4-1:0] final_emit_glen_c;
+    logic [31:0]         v25_guest_meta_pack_c;
+
+    always_comb begin : comb_final_glen_and_pack
+        logic [EMIT_W*4-1:0] src_g_v;
+        src_g_v               = use_uc_c ? uc_uop_glen_c : iso_emit_glen_w;
+        final_emit_glen_c     = '0;
+        v25_guest_meta_pack_c = 32'd0;
+        for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
+            if (filt_emit_valid_c[k]) begin
+                final_emit_glen_c[k*4 +: 4] = (src_g_v[k*4 +: 4] != 4'd0) ? src_g_v[k*4 +: 4] : 4'd4;
+            end
+            if (k < 4) begin
+                v25_guest_meta_pack_c[k*4 +: 4] = final_emit_glen_c[k*4 +: 4];
+                v25_guest_meta_pack_c[16 + k]   = emit_wr_aux6_o[k];
+                v25_guest_meta_pack_c[20 + k]   = emit_macro_first_o[k];
+                v25_guest_meta_pack_c[24 + k]   = emit_macro_last_o[k];
+                v25_guest_meta_pack_c[28 + k]   = filt_sys_int_c[k];
+            end
+        end
+    end
+
     assign emit_macro_first_o   = use_uc_c ? uc_uop_mf_w    : iso_emit_mf_w;
     assign emit_macro_last_o    = use_uc_c ? uc_uop_ml_w    : iso_emit_ml_w;
-    assign emit_store_auth_o    = filt_emit_sa_c;
+    // I05 strict AtomicMacro store gate: NEVER authorize a store/AMO when macro_last == 0!
+    assign emit_store_auth_o    = filt_emit_sa_c & emit_macro_last_o;
     assign emit_sys_intercept_o = filt_sys_int_c;
     assign sys_intercept_hit_o  = filt_sys_hit_c;
     assign sys_intercept_op_o   = filt_sys_op_c;
     assign sys_intercept_pc_o   = filt_sys_pc_c;
+    assign o_duc_miss_ctr_o     = guest_meta_pack_en_i ? v25_guest_meta_pack_c : base_duc_miss_ctr_w;
+`ifdef MOSAIC_CHIMERA_V25_EXT_PORTS
+    assign emit_guest_len_o     = final_emit_glen_c;
+`endif
 
     assign trap_valid_o         = uc_any_oob_w || iso_trap_valid_w;
     assign oob_trap_o           = uc_any_oob_w || iso_oob_trap_w;

@@ -100,6 +100,8 @@ FP_RM_ALIASES = {
 # ---------------------------------------------------------------------------
 
 DEFAULT_WASM_PACK_PATH = os.path.join(SCRIPT_DIR, "packs", "wasm_core_v1.json")
+DEFAULT_CISC_V2_PACK_PATH = os.path.join(SCRIPT_DIR, "packs", "cisc_varlen_reg_v2.json")
+DEFAULT_RISC64_V2_PACK_PATH = os.path.join(SCRIPT_DIR, "packs", "risc64_fixed32_v2.json")
 
 CHIMERA_V2_MANIFEST_MAGIC = 0x43484D34  # "CHM4"
 V2_SRAM_LUT_ENTRIES = 256
@@ -126,12 +128,21 @@ V2_EXTRA_HW_CAPS_BITS: Dict[str, int] = {
     "CAP_ZALASR": 17,
     "CAP_SRAM_LUT_256": 18,
     "CAP_PARSEVM_LEB128": 19,
+    "CAP_AUX6_RENAME": 20,
+    "CAP_PMLEN16": 21,
+    "CAP_SYS_INTERCEPT": 22,
+    "CAP_PARSEVM_PREFIX": 23,
+    "CAP_VM_FETCH_16B": 24,
 }
 
 V2_EXTRA_PARSEVM_OPCODES: Dict[str, int] = {
     "DECODE_ULEB128": 10,
     "DECODE_SLEB128": 11,
     "PEEK_LE": 12,
+    "PREFIX_ACC": 13,
+    "VEC_HINT": 13,
+    "SEC_DISPATCH": 14,
+    "BITFIELD_ASM": 15,
 }
 
 V2_LUT_DELEGATE_CODES: Dict[str, int] = {
@@ -363,6 +374,14 @@ V2_RVA23_OP_CODES: Dict[str, int] = {
     "RVV_VSETIVLI": 168,
     "RVV_VSLIDEDOWN": 169,
     "RVV_VCONST_128": 170,
+    # Chimera v2.5 Generic System Intercept, Pair Memory & Aux6 Condition-Flag Ops (171..177)
+    "SYS_INTERCEPT": 171,
+    "MEM_LDP": 172,
+    "MEM_STP": 173,
+    "ALU_ADDS": 174,
+    "ALU_SUBS": 175,
+    "ALU_CMOV_AUX6": 176,
+    "BR_AUX6_CC": 177,
 }
 
 V2_OP_IMPLIED_CAPS: Dict[str, str] = {
@@ -389,6 +408,11 @@ V2_OP_IMPLIED_CAPS: Dict[str, str] = {
     "FP_ROUND_RNE": "CAP_ZFA",
     "FP_CVTMOD": "CAP_ZFA",
     "AMO_CAS": "CAP_ZACAS",
+    "SYS_INTERCEPT": "CAP_SYS_INTERCEPT",
+    "ALU_ADDS": "CAP_AUX6_RENAME",
+    "ALU_SUBS": "CAP_AUX6_RENAME",
+    "ALU_CMOV_AUX6": "CAP_AUX6_RENAME",
+    "BR_AUX6_CC": "CAP_AUX6_RENAME",
 }
 
 
@@ -1681,6 +1705,9 @@ class CompiledPackV2:
     linmem_guard_cfg: Dict[str, Any]
     utilization: Dict[str, Any]
     signature_verified: Optional[bool]
+    prefix_spec_cfg: Dict[str, Any] = dataclasses.field(default_factory=dict)
+    macro_boundary_cfg: Dict[str, Any] = dataclasses.field(default_factory=dict)
+    bitfield_profiles_cfg: Dict[str, Any] = dataclasses.field(default_factory=dict)
 
 
 def _verify_parsevm_cfg_v2(
@@ -1691,8 +1718,9 @@ def _verify_parsevm_cfg_v2(
     op_accept: int,
     op_reject: int,
     op_branch: int,
+    op_sec_dispatch: int = 14,
 ) -> int:
-    """Verify Chimera v2 ParseVM CFG from all entry points (acyclic, bounded LEB128, I16 MAX_STEPS)."""
+    """Verify Chimera v2 ParseVM CFG from all entry points (acyclic, bounded LEB128/prefix/dispatch, I16 MAX_STEPS)."""
     n = len(prog_meta)
     if n == 0:
         raise PackCompileError("Chimera v2 ParseVM program cannot be empty")
@@ -1716,6 +1744,13 @@ def _verify_parsevm_cfg_v2(
                 adj[pc] = [tgt, pc + 1]
             else:
                 raise PackCompileError(f"ParseVM v2 pc={pc} invalid BRANCH_FWD cond_mode {cmode}")
+        elif op == op_sec_dispatch and insn["target_pc"] >= 0:
+            tgt = insn["target_pc"]
+            if not (0 <= tgt < n):
+                raise PackCompileError(f"ParseVM v2 pc={pc} SEC_DISPATCH target {tgt} out of 0..{n-1}")
+            if pc + 1 >= n:
+                raise PackCompileError(f"ParseVM v2 pc={pc} SEC_DISPATCH fallthrough can fall off end")
+            adj[pc] = [tgt, pc + 1]
         else:
             if pc + 1 >= n:
                 raise PackCompileError(f"ParseVM v2 pc={pc} ({insn['op_name']}) falls off end of program")
@@ -1840,6 +1875,79 @@ def compile_pack_v2(
         "page_bytes": parse_int(linmem_cfg.get("page_bytes", 65536)),
     }
 
+    # 1b. Optional Chimera v2.5 prefix_spec, macro_boundary, and bitfield_profiles metadata
+    has_v25_meta = any(k in pack_data for k in ("prefix_spec", "macro_boundary", "bitfield_profiles"))
+    prefix_spec_cfg: Dict[str, Any] = {}
+    if "prefix_spec" in pack_data:
+        raw_ps = pack_data["prefix_spec"]
+        if not isinstance(raw_ps, dict):
+            raise PackCompileError(f"Pack '{pack_name}': prefix_spec must be an object")
+        max_pfx = parse_int(raw_ps.get("max_prefixes", 4))
+        if not (1 <= max_pfx <= 4):
+            raise PackCompileError(f"Pack '{pack_name}': prefix_spec.max_prefixes={max_pfx} must be in 1..4")
+        if "CAP_PARSEVM_PREFIX" not in req_cap_set:
+            raise PackCompileError(f"Pack '{pack_name}': prefix_spec requires 'CAP_PARSEVM_PREFIX' in hw_caps_req")
+        esc_bytes = [parse_int(b) & 0xFF for b in raw_ps.get("escape_bytes", [])]
+        prefix_spec_cfg = {
+            "max_prefixes": max_pfx,
+            "escape_bytes": esc_bytes,
+            "flag_bits": copy.deepcopy(raw_ps.get("flag_bits", {})),
+        }
+
+    macro_boundary_cfg: Dict[str, Any] = {}
+    if "macro_boundary" in pack_data:
+        raw_mb = pack_data["macro_boundary"]
+        if not isinstance(raw_mb, dict):
+            raise PackCompileError(f"Pack '{pack_name}': macro_boundary must be an object")
+        min_b = parse_int(raw_mb.get("min_bytes", 1))
+        max_b = parse_int(raw_mb.get("max_bytes", 15))
+        if not (1 <= min_b <= max_b <= 15):
+            raise PackCompileError(
+                f"Pack '{pack_name}': macro_boundary min_bytes={min_b}/max_bytes={max_b} out of 1..15"
+            )
+        sys_cause = parse_int(raw_mb.get("sys_intercept_cause", 22))
+        if sys_cause != 22:
+            raise PackCompileError(
+                f"Pack '{pack_name}': macro_boundary.sys_intercept_cause must be 22 (got {sys_cause})"
+            )
+        mb_aux6 = bool(raw_mb.get("aux6_rename", False))
+        mb_pmlen16 = bool(raw_mb.get("pmlen16", False))
+        if mb_aux6 and "CAP_AUX6_RENAME" not in req_cap_set:
+            raise PackCompileError(
+                f"Pack '{pack_name}': macro_boundary.aux6_rename=true requires 'CAP_AUX6_RENAME'"
+            )
+        if mb_pmlen16 and "CAP_PMLEN16" not in req_cap_set:
+            raise PackCompileError(
+                f"Pack '{pack_name}': macro_boundary.pmlen16=true requires 'CAP_PMLEN16'"
+            )
+        macro_boundary_cfg = {
+            "min_bytes": min_b,
+            "max_bytes": max_b,
+            "atomic_rollback": bool(raw_mb.get("atomic_rollback", True)),
+            "sys_intercept_cause": sys_cause,
+            "aux6_rename": mb_aux6,
+            "pmlen16": mb_pmlen16,
+        }
+
+    bitfield_profiles_cfg: Dict[str, Any] = {}
+    if "bitfield_profiles" in pack_data:
+        raw_bp = pack_data["bitfield_profiles"]
+        if not isinstance(raw_bp, dict):
+            raise PackCompileError(f"Pack '{pack_name}': bitfield_profiles must be an object")
+        for pname, pfields in raw_bp.items():
+            if not isinstance(pfields, dict):
+                raise PackCompileError(f"Pack '{pack_name}': bitfield_profiles['{pname}'] must be an object")
+            norm_pf: Dict[str, Dict[str, Any]] = {}
+            for fname, fdef in pfields.items():
+                hi_b = parse_int(fdef["hi"])
+                lo_b = parse_int(fdef["lo"])
+                if not (0 <= lo_b <= hi_b < 128):
+                    raise PackCompileError(
+                        f"Pack '{pack_name}': bitfield '{pname}.{fname}' [{hi_b}:{lo_b}] out of 0..127"
+                    )
+                norm_pf[str(fname)] = {"hi": hi_b, "lo": lo_b, "sign_ext": bool(fdef.get("sign_ext", False))}
+            bitfield_profiles_cfg[str(pname)] = norm_pf
+
     # 2. Budgets check
     budgets = pack_data.get("budgets", {})
     parse_step_budget = parse_int(budgets.get("ParseStepBudget", V2_PARSEVM_MAX_STEPS))
@@ -1918,6 +2026,25 @@ def compile_pack_v2(
             raise PackCompileError(
                 f"Emitter template '{tname}' sets req_ztso=true but pack_req_ztso=0"
             )
+        if bool(tdef.get("is_sys_intercept", False)):
+            if "CAP_SYS_INTERCEPT" not in req_cap_set:
+                raise PackCompileError(
+                    f"Emitter template '{tname}' sets is_sys_intercept=true without 'CAP_SYS_INTERCEPT'"
+                )
+            tpl_req_caps_mask |= 1 << cap_name_to_bit["CAP_SYS_INTERCEPT"]
+        if bool(tdef.get("pmlen16", False)):
+            if "CAP_PMLEN16" not in req_cap_set:
+                raise PackCompileError(
+                    f"Emitter template '{tname}' sets pmlen16=true without 'CAP_PMLEN16'"
+                )
+            tpl_req_caps_mask |= 1 << cap_name_to_bit["CAP_PMLEN16"]
+        if "guest_len_min" in tdef or "guest_len_max" in tdef:
+            gl_min = parse_int(tdef.get("guest_len_min", 1))
+            gl_max = parse_int(tdef.get("guest_len_max", 15))
+            if not (1 <= gl_min <= gl_max <= 15):
+                raise PackCompileError(
+                    f"Emitter template '{tname}' guest_len_min={gl_min}/guest_len_max={gl_max} out of 1..15"
+                )
 
         pop_arity = parse_int(tdef.get("pop_arity", 0))
         push_arity = parse_int(tdef.get("push_arity", 0))
@@ -2121,6 +2248,51 @@ def compile_pack_v2(
                 )
             width = nbytes
             step_cost = 2 if nbytes == 16 else 1
+        elif op_name == "PREFIX_ACC":
+            if "max_prefixes" in insn:
+                mp = parse_int(insn["max_prefixes"])
+                if not (1 <= mp <= 4):
+                    raise PackCompileError(f"ParseVM v2 pc={idx} (PREFIX_ACC): max_prefixes={mp} out of 1..4")
+            if "mask" in insn or "pattern" in insn or "flags" in insn:
+                pm = parse_int(insn.get("mask", 0xFF)) & 0xFF
+                pp = parse_int(insn.get("pattern", 0)) & 0xFF
+                pf = parse_int(insn.get("flags", 0)) & 0xFFFF
+                imm32 = pm | (pp << 8) | (pf << 16)
+            step_cost = 1
+        elif op_name == "VEC_HINT":
+            if "CAP_RVV128" not in req_cap_set:
+                raise PackCompileError(f"ParseVM v2 pc={idx} (VEC_HINT) requires 'CAP_RVV128'")
+            cmode = 0xC | (cmode & 0x3)
+            if "hint" in insn:
+                aux8 = parse_int(insn["hint"]) & 0xFF
+            step_cost = 1
+        elif op_name == "SEC_DISPATCH":
+            if "mask" in insn or "pattern" in insn:
+                pm = parse_int(insn.get("mask", 0xFF)) & 0xFF
+                pp = parse_int(insn.get("pattern", 0)) & 0xFF
+                imm32 = pm | (pp << 8)
+            step_cost = 1
+        elif op_name == "BITFIELD_ASM":
+            if "hi" in insn and "lo" in insn:
+                hi_b = parse_int(insn["hi"])
+                lo_b = parse_int(insn["lo"])
+                if not (0 <= lo_b <= hi_b < 64):
+                    raise PackCompileError(
+                        f"ParseVM v2 pc={idx} (BITFIELD_ASM): invalid slice [{hi_b}:{lo_b}]"
+                    )
+                offset = lo_b
+                width = (hi_b - lo_b + 1) & 0x3F
+            if "shift" in insn:
+                aux8 = parse_int(insn["shift"]) & 0x3F
+            if bool(insn.get("from_window", False)):
+                cmode |= 1
+            if bool(insn.get("sign_ext", False)):
+                cmode |= 2
+            if bool(insn.get("or_acc", False)):
+                cmode |= 4
+            if bool(insn.get("to_field", False)):
+                cmode |= 8
+            step_cost = 1
 
         target_pc = -1
         if op_name == "BRANCH_FWD":
@@ -2136,6 +2308,13 @@ def compile_pack_v2(
                     target_pc = aux8 & 0xFF
                 else:
                     target_pc = idx + (aux8 & 0xFF)
+        elif op_name == "SEC_DISPATCH" and "target" in insn:
+            tlbl = str(insn["target"])
+            if tlbl not in parse_labels:
+                raise PackCompileError(f"ParseVM v2 pc={idx}: undefined SEC_DISPATCH target '{tlbl}'")
+            target_pc = parse_labels[tlbl]
+            cmode |= 8
+            aux8 = target_pc
         elif op_name == "ACCEPT":
             if "template" in insn:
                 tname = str(insn["template"])
@@ -2474,6 +2653,18 @@ def compile_pack_v2(
         payload.extend(t.tpl_id.to_bytes(2, "little") + t.desc_word.to_bytes(8, "little"))
     for ew in emitter_prog:
         payload.extend(ew.to_bytes(8, "little"))
+    if has_v25_meta:
+        v25_meta_bytes = json.dumps(
+            {
+                "prefix_spec": prefix_spec_cfg,
+                "macro_boundary": macro_boundary_cfg,
+                "bitfield_profiles": bitfield_profiles_cfg,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        payload.extend(struct.pack("<I", len(v25_meta_bytes)))
+        payload.extend(v25_meta_bytes)
 
     digest = hashlib.sha256(payload).digest()
     sha256_hex = digest.hex()
@@ -2577,6 +2768,9 @@ def compile_pack_v2(
         linmem_guard_cfg=linmem_cfg,
         utilization=utilization,
         signature_verified=sig_verified,
+        prefix_spec_cfg=prefix_spec_cfg,
+        macro_boundary_cfg=macro_boundary_cfg,
+        bitfield_profiles_cfg=bitfield_profiles_cfg,
     )
 
 
@@ -2640,6 +2834,18 @@ def serialize_pack_v2_binary(cp: CompiledPackV2) -> bytes:
         body.extend(t.tpl_id.to_bytes(2, "little") + t.desc_word.to_bytes(8, "little"))
     for ew in cp.emitter_prog:
         body.extend(ew.to_bytes(8, "little"))
+    if cp.prefix_spec_cfg or cp.macro_boundary_cfg or cp.bitfield_profiles_cfg:
+        v25_meta_bytes = json.dumps(
+            {
+                "prefix_spec": cp.prefix_spec_cfg,
+                "macro_boundary": cp.macro_boundary_cfg,
+                "bitfield_profiles": cp.bitfield_profiles_cfg,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        body.extend(struct.pack("<I", len(v25_meta_bytes)))
+        body.extend(v25_meta_bytes)
 
     header = (
         struct.pack("<III", cp.pack_hash, cp.crc32, len(body))
@@ -2672,6 +2878,9 @@ def serialize_pack_v2_json(cp: CompiledPackV2) -> dict:
             },
             "stack_rat": cp.stack_rat_cfg,
             "linmem_guard": cp.linmem_guard_cfg,
+            **({"prefix_spec": cp.prefix_spec_cfg} if cp.prefix_spec_cfg else {}),
+            **({"macro_boundary": cp.macro_boundary_cfg} if cp.macro_boundary_cfg else {}),
+            **({"bitfield_profiles": cp.bitfield_profiles_cfg} if cp.bitfield_profiles_cfg else {}),
         },
         "utilization": cp.utilization,
         "tables": {
@@ -2760,6 +2969,17 @@ def format_utilization_report_v2(cp: CompiledPackV2) -> str:
         f"  EmitterProg: {u['emitter_prog_used']:4d}/{u['emitter_prog_capacity']} ({u['emitter_prog_pct']:5.1f}%) "
         f"[worst={u['emitter_worst_uops']}/{u['short_expansion_max']} uops/tpl, total_opcodes={u['total_mapped_opcodes']}, bin={u['binary_bytes']}B]",
     ]
+    if cp.macro_boundary_cfg:
+        mb = cp.macro_boundary_cfg
+        lines.append(
+            f"  MacroBound : len={mb['min_bytes']}..{mb['max_bytes']}B atomic_rb={mb['atomic_rollback']} "
+            f"sys_cause={mb['sys_intercept_cause']} aux6={mb['aux6_rename']} pmlen16={mb['pmlen16']}"
+        )
+    if cp.prefix_spec_cfg:
+        ps = cp.prefix_spec_cfg
+        lines.append(
+            f"  PrefixSpec : max_prefixes={ps['max_prefixes']} escapes={[f'0x{b:02x}' for b in ps['escape_bytes']]}"
+        )
     return "\n".join(lines)
 
 
@@ -3321,6 +3541,23 @@ def run_self_test(spec: dict, pack_a_raw: dict, pack_b_raw: dict) -> int:
     c10 = copy.deepcopy(v2_base)
     c10["emitter_templates"]["T_ADD"]["ops"][0]["rva23_op"] = "ALU_NOT_REAL"
     v2_neg_cases.append(("unknown native RVA23 op", c10))
+    # (v2-11) prefix_spec max_prefixes > 4
+    c11 = copy.deepcopy(v2_base)
+    c11["hw_caps_req"].append("CAP_PARSEVM_PREFIX")
+    c11["prefix_spec"] = {"max_prefixes": 5, "escape_bytes": ["0x0F"]}
+    v2_neg_cases.append(("prefix_spec max_prefixes > 4", c11))
+    # (v2-12) macro_boundary max_bytes > 15
+    c12 = copy.deepcopy(v2_base)
+    c12["macro_boundary"] = {"min_bytes": 1, "max_bytes": 16, "sys_intercept_cause": 22}
+    v2_neg_cases.append(("macro_boundary max_bytes > 15", c12))
+    # (v2-13) SEC_DISPATCH CFG cycle
+    c13 = copy.deepcopy(v2_base)
+    c13["parsevm_program"][1] = {"label": "p_mem", "op": "SEC_DISPATCH", "mask": "0xFF", "pattern": "0x0F", "target": "p_mem"}
+    v2_neg_cases.append(("SEC_DISPATCH CFG cycle", c13))
+    # (v2-14) is_sys_intercept without CAP_SYS_INTERCEPT
+    c14 = copy.deepcopy(v2_base)
+    c14["emitter_templates"]["T_ADD"]["is_sys_intercept"] = True
+    v2_neg_cases.append(("is_sys_intercept without CAP_SYS_INTERCEPT", c14))
 
     for desc, bad_v2 in v2_neg_cases:
         try:
@@ -3329,25 +3566,30 @@ def run_self_test(spec: dict, pack_a_raw: dict, pack_b_raw: dict) -> int:
         except PackCompileError:
             pass
 
-    wasm_msg = ""
-    if os.path.isfile(DEFAULT_WASM_PACK_PATH):
-        with open(DEFAULT_WASM_PACK_PATH, "r", encoding="utf-8") as fh:
-            wasm_raw = json.load(fh)
-        cp_w = compile_pack(wasm_raw, spec, verify_signature=True)
-        assert isinstance(cp_w, CompiledPackV2)
-        wasm_msg = (
-            f" WasmV2(hash=0x{cp_w.pack_hash:08x}, crc32=0x{cp_w.crc32:08x}, "
-            f"lut={cp_w.utilization['sram_lut_used']}/256, cam={cp_w.utilization['cam_used']}/32, "
-            f"parse={cp_w.utilization['parsevm_used']}/256/{cp_w.parse_worst_steps}st, "
-            f"tpl={cp_w.utilization['templates_used']}/256, emit={cp_w.utilization['emitter_prog_used']}/1024)"
-        )
+    extra_msg = ""
+    for tag, ppath in (
+        ("WasmV2", DEFAULT_WASM_PACK_PATH),
+        ("CiscV2", DEFAULT_CISC_V2_PACK_PATH),
+        ("Risc64V2", DEFAULT_RISC64_V2_PACK_PATH),
+    ):
+        if os.path.isfile(ppath):
+            with open(ppath, "r", encoding="utf-8") as fh:
+                praw = json.load(fh)
+            cp_p = compile_pack(praw, spec, verify_signature=True)
+            assert isinstance(cp_p, CompiledPackV2)
+            extra_msg += (
+                f" {tag}(hash=0x{cp_p.pack_hash:08x}, crc32=0x{cp_p.crc32:08x}, "
+                f"lut={cp_p.utilization['sram_lut_used']}/256, cam={cp_p.utilization['cam_used']}/32, "
+                f"parse={cp_p.utilization['parsevm_used']}/256/{cp_p.parse_worst_steps}st, "
+                f"tpl={cp_p.utilization['templates_used']}/256, emit={cp_p.utilization['emitter_prog_used']}/1024)"
+            )
 
     print(
-        f"pack_compiler.py --self-test PASS: 12/12 v0.4 + 10/10 v2 negative controls rejected (incl. CLI rc!=0); "
+        f"pack_compiler.py --self-test PASS: 12/12 v0.4 + {len(v2_neg_cases)}/{len(v2_neg_cases)} v2 negative controls rejected (incl. CLI rc!=0); "
         f"PackA(hash=0x{cp_a.pack_hash:08x}, cam={len(cp_a.cam_entries)}, parse={len(cp_a.parse_prog)}/{cp_a.parse_worst_steps}st, "
         f"micro={len(cp_a.micro_prog)}/{cp_a.micro_worst_steps}st) "
         f"PackB(hash=0x{cp_b.pack_hash:08x}, cam={len(cp_b.cam_entries)}, parse={len(cp_b.parse_prog)}/{cp_b.parse_worst_steps}st, "
-        f"micro={len(cp_b.micro_prog)}/{cp_b.micro_worst_steps}st){wasm_msg}"
+        f"micro={len(cp_b.micro_prog)}/{cp_b.micro_worst_steps}st){extra_msg}"
     )
     return 0
 

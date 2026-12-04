@@ -1,0 +1,1632 @@
+{
+  "schema_version": 2,
+  "pack_name": "cisc_varlen_reg_v2",
+  "isa_family": "generic_cisc_varlen_1_to_15b_regmem_aux6_ztso",
+  "version": "2.5.0",
+  "manifest_magic": "0x43484d34",
+  "target_core": "MosaicRV W4-Chimera-MPU / W4-SMT Chimera v2.5 VM-Passthrough",
+  "r01_compliance": "zero_hardcoded_external_isa_generic_dynamic_pack_only",
+  "pack_req_ztso": 1,
+  "hw_caps_req": [
+    "CAP_ZTSO",
+    "CAP_ZACAS",
+    "CAP_ZALASR",
+    "CAP_ZBB",
+    "CAP_ZICOND",
+    "CAP_RVV128",
+    "CAP_LINMEM_GUARD",
+    "CAP_SRAM_LUT_256",
+    "CAP_AUX6_RENAME",
+    "CAP_SYS_INTERCEPT",
+    "CAP_PARSEVM_PREFIX",
+    "CAP_VM_FETCH_16B"
+  ],
+  "budgets": {
+    "ParseStepBudget": 32,
+    "ShortExpansionMax": 4,
+    "OverflowCamEntries": 32
+  },
+  "stack_rat": {
+    "enabled": false,
+    "depth": 16,
+    "local_slots": 16,
+    "temp_ssa_regs": 8,
+    "folding": false
+  },
+  "linmem_guard": {
+    "enabled": true,
+    "addr_bits": 48,
+    "guard_width_bits": 66,
+    "page_bytes": 4096
+  },
+  "prefix_spec": {
+    "max_prefixes": 4,
+    "escape_bytes": [
+      "0x0F"
+    ],
+    "flag_bits": {
+      "op_size": 0,
+      "addr_size": 1,
+      "ext_reg": 2,
+      "repeat": 3,
+      "lock_atomic": 4,
+      "sec_table": 5,
+      "vec_128": 6,
+      "w64": 7
+    }
+  },
+  "macro_boundary": {
+    "min_bytes": 1,
+    "max_bytes": 15,
+    "atomic_rollback": true,
+    "sys_intercept_cause": 22,
+    "aux6_rename": true,
+    "pmlen16": false
+  },
+  "bitfield_profiles": {
+    "regmem_desc": {
+      "mode": {
+        "hi": 7,
+        "lo": 6,
+        "sign_ext": false
+      },
+      "reg": {
+        "hi": 5,
+        "lo": 3,
+        "sign_ext": false
+      },
+      "rm": {
+        "hi": 2,
+        "lo": 0,
+        "sign_ext": false
+      }
+    },
+    "scaled_index_desc": {
+      "scale": {
+        "hi": 7,
+        "lo": 6,
+        "sign_ext": false
+      },
+      "index": {
+        "hi": 5,
+        "lo": 3,
+        "sign_ext": false
+      },
+      "base": {
+        "hi": 2,
+        "lo": 0,
+        "sign_ext": false
+      }
+    },
+    "ext_prefix": {
+      "w64": {
+        "hi": 3,
+        "lo": 3,
+        "sign_ext": false
+      },
+      "r_hi": {
+        "hi": 2,
+        "lo": 2,
+        "sign_ext": false
+      },
+      "x_hi": {
+        "hi": 1,
+        "lo": 1,
+        "sign_ext": false
+      },
+      "b_hi": {
+        "hi": 0,
+        "lo": 0,
+        "sign_ext": false
+      }
+    }
+  },
+  "sram_lut": {
+    "op_shift": 0,
+    "op_mask": "0xFF",
+    "mode_val": "0x08",
+    "mode_mask": "0xFF",
+    "entries": [
+      {
+        "opcode": "0x90",
+        "name": "cisc_nop",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_CISC_NOP",
+        "category": "cisc_ctrl"
+      },
+      {
+        "opcode": "0x01",
+        "name": "cisc_add_rr",
+        "delegate_tier": "parsevm",
+        "insn_len": 2,
+        "parse_entry": "p_regmem_alu",
+        "template": "T_CISC_ADD_F",
+        "category": "cisc_alu_flags"
+      },
+      {
+        "opcode": "0x03",
+        "name": "cisc_add_rm",
+        "delegate_tier": "parsevm",
+        "insn_len": 3,
+        "parse_entry": "p_regmem_load_alu",
+        "template": "T_CISC_RM_ADD_F",
+        "category": "cisc_regmem_macro"
+      },
+      {
+        "opcode": "0x29",
+        "name": "cisc_sub_rr",
+        "delegate_tier": "parsevm",
+        "insn_len": 2,
+        "parse_entry": "p_regmem_alu",
+        "template": "T_CISC_SUB_F",
+        "category": "cisc_alu_flags"
+      },
+      {
+        "opcode": "0x39",
+        "name": "cisc_cmp_rr",
+        "delegate_tier": "parsevm",
+        "insn_len": 2,
+        "parse_entry": "p_regmem_alu",
+        "template": "T_CISC_CMP_F",
+        "category": "cisc_alu_flags"
+      },
+      {
+        "opcode": "0x21",
+        "name": "cisc_and_rr",
+        "delegate_tier": "parsevm",
+        "insn_len": 2,
+        "parse_entry": "p_regmem_alu",
+        "template": "T_CISC_AND_F",
+        "category": "cisc_alu_flags"
+      },
+      {
+        "opcode": "0x09",
+        "name": "cisc_or_rr",
+        "delegate_tier": "parsevm",
+        "insn_len": 2,
+        "parse_entry": "p_regmem_alu",
+        "template": "T_CISC_OR_F",
+        "category": "cisc_alu_flags"
+      },
+      {
+        "opcode": "0x31",
+        "name": "cisc_xor_rr",
+        "delegate_tier": "parsevm",
+        "insn_len": 2,
+        "parse_entry": "p_regmem_alu",
+        "template": "T_CISC_XOR_F",
+        "category": "cisc_alu_flags"
+      },
+      {
+        "opcode": "0x8B",
+        "name": "cisc_ld32_rm",
+        "delegate_tier": "parsevm",
+        "insn_len": 3,
+        "parse_entry": "p_regmem_load_alu",
+        "template": "T_CISC_TSO_LD32",
+        "category": "cisc_tso_mem"
+      },
+      {
+        "opcode": "0x89",
+        "name": "cisc_st32_mr",
+        "delegate_tier": "parsevm",
+        "insn_len": 3,
+        "parse_entry": "p_regmem_load_alu",
+        "template": "T_CISC_TSO_ST32",
+        "category": "cisc_tso_mem"
+      },
+      {
+        "opcode": "0xB8",
+        "name": "cisc_movi",
+        "delegate_tier": "emit",
+        "insn_len": 5,
+        "template": "T_CISC_MOVI",
+        "category": "cisc_alu"
+      },
+      {
+        "opcode": "0x74",
+        "name": "cisc_je_rel8",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_CISC_JCC_AUX6",
+        "category": "cisc_branch_aux6"
+      },
+      {
+        "opcode": "0x75",
+        "name": "cisc_jne_rel8",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_CISC_JCC_AUX6",
+        "category": "cisc_branch_aux6"
+      },
+      {
+        "opcode": "0x7C",
+        "name": "cisc_jl_rel8",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_CISC_JCC_AUX6",
+        "category": "cisc_branch_aux6"
+      },
+      {
+        "opcode": "0x7D",
+        "name": "cisc_jge_rel8",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_CISC_JCC_AUX6",
+        "category": "cisc_branch_aux6"
+      },
+      {
+        "opcode": "0xEB",
+        "name": "cisc_jmp_rel8",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_CISC_JMP_REL",
+        "category": "cisc_branch"
+      },
+      {
+        "opcode": "0xE9",
+        "name": "cisc_jmp_rel32",
+        "delegate_tier": "emit",
+        "insn_len": 5,
+        "template": "T_CISC_JMP_REL",
+        "category": "cisc_branch"
+      },
+      {
+        "opcode": "0x66",
+        "name": "pfx_op_size",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_varlen_pfx",
+        "category": "cisc_prefix"
+      },
+      {
+        "opcode": "0x67",
+        "name": "pfx_addr_size",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_varlen_pfx",
+        "category": "cisc_prefix"
+      },
+      {
+        "opcode": "0x48",
+        "name": "pfx_ext_w64",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_varlen_pfx",
+        "category": "cisc_prefix"
+      },
+      {
+        "opcode": "0xF0",
+        "name": "pfx_lock_atomic",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_varlen_pfx",
+        "category": "cisc_prefix"
+      },
+      {
+        "opcode": "0xF3",
+        "name": "pfx_repeat_vec",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_varlen_pfx",
+        "category": "cisc_prefix"
+      },
+      {
+        "opcode": "0x0F",
+        "name": "esc_sec_table",
+        "delegate_tier": "cam",
+        "insn_len": 2,
+        "category": "cisc_escape"
+      }
+    ]
+  },
+  "cam_rules": [
+    {
+      "name": "CISC_SYSCALL_0F05",
+      "priority": 0,
+      "mask": "0xFFFF",
+      "pattern": "0x050F",
+      "mode_val": "0x08",
+      "mode_mask": "0xFF",
+      "insn_len": 2,
+      "template": "T_CISC_SYS_INTERCEPT"
+    },
+    {
+      "name": "CISC_CMOVE_0F44",
+      "priority": 1,
+      "mask": "0xFFFF",
+      "pattern": "0x440F",
+      "mode_val": "0x08",
+      "mode_mask": "0xFF",
+      "insn_len": 3,
+      "template": "T_CISC_CMOV_AUX6",
+      "fields": [
+        {
+          "slot": 0,
+          "offset": 19,
+          "width": 3,
+          "sign_ext": false
+        },
+        {
+          "slot": 1,
+          "offset": 16,
+          "width": 3,
+          "sign_ext": false
+        }
+      ]
+    },
+    {
+      "name": "CISC_JCC32_0F84",
+      "priority": 2,
+      "mask": "0xFFFF",
+      "pattern": "0x840F",
+      "mode_val": "0x08",
+      "mode_mask": "0xFF",
+      "insn_len": 6,
+      "template": "T_CISC_JCC_AUX6",
+      "fields": [
+        {
+          "slot": 1,
+          "offset": 16,
+          "width": 32,
+          "sign_ext": true
+        }
+      ]
+    },
+    {
+      "name": "CISC_JCC32_0F85",
+      "priority": 3,
+      "mask": "0xFFFF",
+      "pattern": "0x850F",
+      "mode_val": "0x08",
+      "mode_mask": "0xFF",
+      "insn_len": 6,
+      "template": "T_CISC_JCC_AUX6",
+      "fields": [
+        {
+          "slot": 1,
+          "offset": 16,
+          "width": 32,
+          "sign_ext": true
+        }
+      ]
+    },
+    {
+      "name": "CISC_CLZ_0FBD",
+      "priority": 4,
+      "mask": "0xFFFF",
+      "pattern": "0xBD0F",
+      "mode_val": "0x08",
+      "mode_mask": "0xFF",
+      "insn_len": 3,
+      "template": "T_CISC_CLZ",
+      "fields": [
+        {
+          "slot": 0,
+          "offset": 19,
+          "width": 3,
+          "sign_ext": false
+        },
+        {
+          "slot": 1,
+          "offset": 16,
+          "width": 3,
+          "sign_ext": false
+        }
+      ]
+    },
+    {
+      "name": "CISC_IMUL_0FAF",
+      "priority": 5,
+      "mask": "0xFFFF",
+      "pattern": "0xAF0F",
+      "mode_val": "0x08",
+      "mode_mask": "0xFF",
+      "insn_len": 3,
+      "template": "T_CISC_MUL64",
+      "fields": [
+        {
+          "slot": 0,
+          "offset": 19,
+          "width": 3,
+          "sign_ext": false
+        },
+        {
+          "slot": 1,
+          "offset": 16,
+          "width": 3,
+          "sign_ext": false
+        }
+      ]
+    },
+    {
+      "name": "CISC_VEC_LD_0F10",
+      "priority": 6,
+      "mask": "0xFFFF",
+      "pattern": "0x100F",
+      "mode_val": "0x08",
+      "mode_mask": "0xFF",
+      "insn_len": 4,
+      "template": "T_CISC_VEC128_LD",
+      "fields": [
+        {
+          "slot": 0,
+          "offset": 19,
+          "width": 3,
+          "sign_ext": false
+        },
+        {
+          "slot": 1,
+          "offset": 24,
+          "width": 8,
+          "sign_ext": true
+        }
+      ]
+    },
+    {
+      "name": "CISC_VEC_ST_0F11",
+      "priority": 7,
+      "mask": "0xFFFF",
+      "pattern": "0x110F",
+      "mode_val": "0x08",
+      "mode_mask": "0xFF",
+      "insn_len": 4,
+      "template": "T_CISC_VEC128_ST",
+      "fields": [
+        {
+          "slot": 0,
+          "offset": 19,
+          "width": 3,
+          "sign_ext": false
+        },
+        {
+          "slot": 1,
+          "offset": 24,
+          "width": 8,
+          "sign_ext": true
+        }
+      ]
+    },
+    {
+      "name": "CISC_VEC_ADD_0FFE",
+      "priority": 8,
+      "mask": "0xFFFF",
+      "pattern": "0xFE0F",
+      "mode_val": "0x08",
+      "mode_mask": "0xFF",
+      "insn_len": 4,
+      "template": "T_CISC_VEC128_ADD32",
+      "fields": [
+        {
+          "slot": 0,
+          "offset": 19,
+          "width": 3,
+          "sign_ext": false
+        },
+        {
+          "slot": 1,
+          "offset": 16,
+          "width": 3,
+          "sign_ext": false
+        }
+      ]
+    },
+    {
+      "name": "CISC_VEC_FADD_0F58",
+      "priority": 9,
+      "mask": "0xFFFF",
+      "pattern": "0x580F",
+      "mode_val": "0x08",
+      "mode_mask": "0xFF",
+      "insn_len": 4,
+      "template": "T_CISC_VEC128_FADD32",
+      "fields": [
+        {
+          "slot": 0,
+          "offset": 19,
+          "width": 3,
+          "sign_ext": false
+        },
+        {
+          "slot": 1,
+          "offset": 16,
+          "width": 3,
+          "sign_ext": false
+        }
+      ]
+    },
+    {
+      "name": "CISC_VEC_SHUF_0F70",
+      "priority": 10,
+      "mask": "0xFFFF",
+      "pattern": "0x700F",
+      "mode_val": "0x08",
+      "mode_mask": "0xFF",
+      "insn_len": 4,
+      "template": "T_CISC_VEC128_SHUF",
+      "fields": [
+        {
+          "slot": 0,
+          "offset": 19,
+          "width": 3,
+          "sign_ext": false
+        },
+        {
+          "slot": 1,
+          "offset": 24,
+          "width": 8,
+          "sign_ext": false
+        }
+      ]
+    }
+  ],
+  "parsevm_program": [
+    {
+      "label": "root",
+      "op": "BRANCH_FWD",
+      "cond_mode": 0,
+      "target": "p_varlen_pfx"
+    },
+    {
+      "label": "p_varlen_pfx",
+      "op": "PREFIX_ACC",
+      "dst": 3,
+      "mask": "0xFF",
+      "pattern": "0xF0",
+      "flags": "0x0010",
+      "max_prefixes": 4
+    },
+    {
+      "op": "PREFIX_ACC",
+      "dst": 3,
+      "mask": "0xFF",
+      "pattern": "0x66",
+      "flags": "0x0001",
+      "max_prefixes": 4
+    },
+    {
+      "op": "PREFIX_ACC",
+      "dst": 3,
+      "mask": "0xFF",
+      "pattern": "0x67",
+      "flags": "0x0002",
+      "max_prefixes": 4
+    },
+    {
+      "op": "PREFIX_ACC",
+      "dst": 3,
+      "mask": "0xF0",
+      "pattern": "0x40",
+      "flags": "0x0084",
+      "cond_mode": 1,
+      "max_prefixes": 4
+    },
+    {
+      "op": "SEC_DISPATCH",
+      "dst": 1,
+      "mask": "0xFF",
+      "pattern": "0x0F",
+      "cond_mode": 2,
+      "target": "p_sec_table"
+    },
+    {
+      "op": "PEEK_LE",
+      "dst": 1,
+      "nbytes": 1
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 1,
+      "cond_mode": 3,
+      "imm32": "0x8B"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "p_regmem_load64"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 1,
+      "cond_mode": 3,
+      "imm32": "0x89"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "p_regmem_store64"
+    },
+    {
+      "label": "p_regmem_alu",
+      "op": "PEEK_LE",
+      "dst": 2,
+      "nbytes": 1
+    },
+    {
+      "op": "BITFIELD_ASM",
+      "dst": 0,
+      "src": 2,
+      "hi": 5,
+      "lo": 3,
+      "shift": 0
+    },
+    {
+      "op": "BITFIELD_ASM",
+      "dst": 0,
+      "src": 2,
+      "hi": 2,
+      "lo": 0,
+      "shift": 8,
+      "or_acc": true,
+      "to_field": true
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 1
+    },
+    {
+      "op": "ACCEPT",
+      "cond_mode": 0,
+      "template": "T_CISC_ADD_F"
+    },
+    {
+      "label": "p_regmem_load_alu",
+      "op": "PEEK_LE",
+      "dst": 2,
+      "nbytes": 1
+    },
+    {
+      "op": "BITFIELD_ASM",
+      "dst": 0,
+      "src": 2,
+      "hi": 5,
+      "lo": 3,
+      "shift": 0
+    },
+    {
+      "op": "BITFIELD_ASM",
+      "dst": 0,
+      "src": 2,
+      "hi": 2,
+      "lo": 0,
+      "shift": 8,
+      "or_acc": true,
+      "to_field": true
+    },
+    {
+      "op": "PEEK_LE",
+      "dst": 1,
+      "nbytes": 4,
+      "cond_mode": 10
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 1
+    },
+    {
+      "op": "ACCEPT",
+      "cond_mode": 0,
+      "template": "T_CISC_RM_ADD_F"
+    },
+    {
+      "label": "p_regmem_load64",
+      "op": "PEEK_LE",
+      "dst": 2,
+      "nbytes": 1
+    },
+    {
+      "op": "BITFIELD_ASM",
+      "dst": 0,
+      "src": 2,
+      "hi": 5,
+      "lo": 3,
+      "shift": 0
+    },
+    {
+      "op": "BITFIELD_ASM",
+      "dst": 0,
+      "src": 2,
+      "hi": 2,
+      "lo": 0,
+      "shift": 8,
+      "or_acc": true,
+      "to_field": true
+    },
+    {
+      "op": "PEEK_LE",
+      "dst": 1,
+      "nbytes": 4,
+      "cond_mode": 10
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 1
+    },
+    {
+      "op": "ACCEPT",
+      "cond_mode": 0,
+      "template": "T_CISC_TSO_LD64"
+    },
+    {
+      "label": "p_regmem_store64",
+      "op": "PEEK_LE",
+      "dst": 2,
+      "nbytes": 1
+    },
+    {
+      "op": "BITFIELD_ASM",
+      "dst": 0,
+      "src": 2,
+      "hi": 5,
+      "lo": 3,
+      "shift": 16
+    },
+    {
+      "op": "BITFIELD_ASM",
+      "dst": 0,
+      "src": 2,
+      "hi": 2,
+      "lo": 0,
+      "shift": 8,
+      "or_acc": true,
+      "to_field": true
+    },
+    {
+      "op": "PEEK_LE",
+      "dst": 1,
+      "nbytes": 4,
+      "cond_mode": 10
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 1
+    },
+    {
+      "op": "ACCEPT",
+      "cond_mode": 0,
+      "template": "T_CISC_TSO_ST64"
+    },
+    {
+      "label": "p_sec_table",
+      "op": "TEST_MASK",
+      "src": 1,
+      "cond_mode": 3,
+      "imm32": "0xB1"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "p_sec_cas64"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 1,
+      "cond_mode": 3,
+      "imm32": "0xC1"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "p_sec_xadd64"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 1,
+      "cond_mode": 3,
+      "imm32": "0xFE"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "p_sec_vec128"
+    },
+    {
+      "op": "REJECT",
+      "aux_imm8": 1
+    },
+    {
+      "label": "p_sec_cas64",
+      "op": "PEEK_LE",
+      "dst": 2,
+      "nbytes": 1
+    },
+    {
+      "op": "BITFIELD_ASM",
+      "dst": 0,
+      "src": 2,
+      "hi": 5,
+      "lo": 3,
+      "shift": 0
+    },
+    {
+      "op": "BITFIELD_ASM",
+      "dst": 0,
+      "src": 2,
+      "hi": 2,
+      "lo": 0,
+      "shift": 8,
+      "or_acc": true,
+      "to_field": true
+    },
+    {
+      "op": "PEEK_LE",
+      "dst": 1,
+      "nbytes": 4,
+      "cond_mode": 10
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 1
+    },
+    {
+      "op": "ACCEPT",
+      "cond_mode": 0,
+      "template": "T_CISC_LOCK_CAS64"
+    },
+    {
+      "label": "p_sec_xadd64",
+      "op": "PEEK_LE",
+      "dst": 2,
+      "nbytes": 1
+    },
+    {
+      "op": "BITFIELD_ASM",
+      "dst": 0,
+      "src": 2,
+      "hi": 5,
+      "lo": 3,
+      "shift": 0
+    },
+    {
+      "op": "BITFIELD_ASM",
+      "dst": 0,
+      "src": 2,
+      "hi": 2,
+      "lo": 0,
+      "shift": 8,
+      "or_acc": true,
+      "to_field": true
+    },
+    {
+      "op": "PEEK_LE",
+      "dst": 1,
+      "nbytes": 4,
+      "cond_mode": 10
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 1
+    },
+    {
+      "op": "ACCEPT",
+      "cond_mode": 0,
+      "template": "T_CISC_LOCK_XADD64"
+    },
+    {
+      "label": "p_sec_vec128",
+      "op": "VEC_HINT",
+      "dst": 3,
+      "hint": "0x12"
+    },
+    {
+      "op": "PEEK_LE",
+      "dst": 2,
+      "nbytes": 1
+    },
+    {
+      "op": "BITFIELD_ASM",
+      "dst": 0,
+      "src": 2,
+      "hi": 5,
+      "lo": 3,
+      "shift": 0
+    },
+    {
+      "op": "BITFIELD_ASM",
+      "dst": 0,
+      "src": 2,
+      "hi": 2,
+      "lo": 0,
+      "shift": 8,
+      "or_acc": true,
+      "to_field": true
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 1
+    },
+    {
+      "op": "ACCEPT",
+      "cond_mode": 0,
+      "template": "T_CISC_VEC128_ADD32"
+    }
+  ],
+  "emitter_templates": {
+    "T_CISC_NOP": {
+      "id": 0,
+      "category": "cisc_ctrl",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 1,
+      "guest_len_max": 1,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_ADD",
+          "width": "64b"
+        }
+      ]
+    },
+    "T_CISC_ADD_F": {
+      "id": 1,
+      "category": "cisc_alu_flags",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "wr_aux6": true,
+      "rd_aux6": false,
+      "guest_len_min": 2,
+      "guest_len_max": 15,
+      "req_caps": [
+        "CAP_AUX6_RENAME"
+      ],
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_ADDS",
+          "width": "64b"
+        }
+      ]
+    },
+    "T_CISC_SUB_F": {
+      "id": 2,
+      "category": "cisc_alu_flags",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "wr_aux6": true,
+      "rd_aux6": false,
+      "guest_len_min": 2,
+      "guest_len_max": 15,
+      "req_caps": [
+        "CAP_AUX6_RENAME"
+      ],
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SUBS",
+          "width": "64b"
+        }
+      ]
+    },
+    "T_CISC_CMP_F": {
+      "id": 3,
+      "category": "cisc_alu_flags",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "wr_aux6": true,
+      "rd_aux6": false,
+      "guest_len_min": 2,
+      "guest_len_max": 15,
+      "req_caps": [
+        "CAP_AUX6_RENAME"
+      ],
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SUBS",
+          "width": "64b"
+        }
+      ]
+    },
+    "T_CISC_AND_F": {
+      "id": 4,
+      "category": "cisc_alu_flags",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "wr_aux6": true,
+      "rd_aux6": false,
+      "guest_len_min": 2,
+      "guest_len_max": 15,
+      "req_caps": [
+        "CAP_AUX6_RENAME"
+      ],
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_AND",
+          "width": "64b"
+        }
+      ]
+    },
+    "T_CISC_OR_F": {
+      "id": 5,
+      "category": "cisc_alu_flags",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "wr_aux6": true,
+      "rd_aux6": false,
+      "guest_len_min": 2,
+      "guest_len_max": 15,
+      "req_caps": [
+        "CAP_AUX6_RENAME"
+      ],
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_OR",
+          "width": "64b"
+        }
+      ]
+    },
+    "T_CISC_XOR_F": {
+      "id": 6,
+      "category": "cisc_alu_flags",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "wr_aux6": true,
+      "rd_aux6": false,
+      "guest_len_min": 2,
+      "guest_len_max": 15,
+      "req_caps": [
+        "CAP_AUX6_RENAME"
+      ],
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_XOR",
+          "width": "64b"
+        }
+      ]
+    },
+    "T_CISC_SHL_F": {
+      "id": 7,
+      "category": "cisc_alu_flags",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "wr_aux6": true,
+      "rd_aux6": false,
+      "guest_len_min": 3,
+      "guest_len_max": 10,
+      "req_caps": [
+        "CAP_AUX6_RENAME"
+      ],
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SLL",
+          "width": "64b"
+        }
+      ]
+    },
+    "T_CISC_SHR_F": {
+      "id": 8,
+      "category": "cisc_alu_flags",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "wr_aux6": true,
+      "rd_aux6": false,
+      "guest_len_min": 3,
+      "guest_len_max": 10,
+      "req_caps": [
+        "CAP_AUX6_RENAME"
+      ],
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SRL",
+          "width": "64b"
+        }
+      ]
+    },
+    "T_CISC_ROL": {
+      "id": 9,
+      "category": "cisc_bitmanip",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 3,
+      "guest_len_max": 10,
+      "req_caps": [
+        "CAP_ZBB"
+      ],
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_ROL",
+          "width": "64b"
+        }
+      ]
+    },
+    "T_CISC_CLZ": {
+      "id": 10,
+      "category": "cisc_bitmanip",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 3,
+      "guest_len_max": 10,
+      "req_caps": [
+        "CAP_ZBB"
+      ],
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_CLZ",
+          "width": "64b"
+        }
+      ]
+    },
+    "T_CISC_MUL64": {
+      "id": 11,
+      "category": "cisc_muldiv",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 3,
+      "guest_len_max": 12,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_MULDIV",
+          "rva23_op": "MD_MUL",
+          "width": "64b"
+        }
+      ]
+    },
+    "T_CISC_MOVI": {
+      "id": 12,
+      "category": "cisc_alu",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 5,
+      "guest_len_max": 10,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b"
+        }
+      ]
+    },
+    "T_CISC_CMOV_AUX6": {
+      "id": 13,
+      "category": "cisc_cond_aux6",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "wr_aux6": false,
+      "rd_aux6": true,
+      "guest_len_min": 3,
+      "guest_len_max": 12,
+      "req_caps": [
+        "CAP_AUX6_RENAME",
+        "CAP_ZICOND"
+      ],
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_CMOV_AUX6",
+          "width": "64b"
+        }
+      ]
+    },
+    "T_CISC_JCC_AUX6": {
+      "id": 14,
+      "category": "cisc_branch_aux6",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "wr_aux6": false,
+      "rd_aux6": true,
+      "guest_len_min": 2,
+      "guest_len_max": 6,
+      "req_caps": [
+        "CAP_AUX6_RENAME"
+      ],
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_AUX6_CC",
+          "width": "64b",
+          "aux": 1
+        }
+      ]
+    },
+    "T_CISC_JMP_REL": {
+      "id": 15,
+      "category": "cisc_branch",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 2,
+      "guest_len_max": 5,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_JAL",
+          "width": "64b"
+        }
+      ]
+    },
+    "T_CISC_TSO_LD32": {
+      "id": 16,
+      "category": "cisc_tso_mem",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 2,
+      "guest_len_max": 15,
+      "req_caps": [
+        "CAP_LINMEM_GUARD",
+        "CAP_ZTSO",
+        "CAP_ZALASR"
+      ],
+      "req_ztso": true,
+      "ops": [
+        {
+          "kind": "linmem_load",
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "MEM_LW_AQ",
+          "width": "32b",
+          "bounds_guard": true,
+          "ztso_ord": true
+        }
+      ]
+    },
+    "T_CISC_TSO_LD64": {
+      "id": 17,
+      "category": "cisc_tso_mem",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 3,
+      "guest_len_max": 15,
+      "req_caps": [
+        "CAP_LINMEM_GUARD",
+        "CAP_ZTSO",
+        "CAP_ZALASR"
+      ],
+      "req_ztso": true,
+      "ops": [
+        {
+          "kind": "linmem_load",
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "MEM_LD_AQ",
+          "width": "64b",
+          "bounds_guard": true,
+          "ztso_ord": true
+        }
+      ]
+    },
+    "T_CISC_TSO_ST32": {
+      "id": 18,
+      "category": "cisc_tso_mem",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 2,
+      "guest_len_max": 15,
+      "req_caps": [
+        "CAP_LINMEM_GUARD",
+        "CAP_ZTSO",
+        "CAP_ZALASR"
+      ],
+      "req_ztso": true,
+      "ops": [
+        {
+          "kind": "linmem_store",
+          "uop_class": "UOP_STORE",
+          "rva23_op": "MEM_SW_RL",
+          "width": "32b",
+          "bounds_guard": true,
+          "ztso_ord": true
+        }
+      ]
+    },
+    "T_CISC_TSO_ST64": {
+      "id": 19,
+      "category": "cisc_tso_mem",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 3,
+      "guest_len_max": 15,
+      "req_caps": [
+        "CAP_LINMEM_GUARD",
+        "CAP_ZTSO",
+        "CAP_ZALASR"
+      ],
+      "req_ztso": true,
+      "ops": [
+        {
+          "kind": "linmem_store",
+          "uop_class": "UOP_STORE",
+          "rva23_op": "MEM_SD_RL",
+          "width": "64b",
+          "bounds_guard": true,
+          "ztso_ord": true
+        }
+      ]
+    },
+    "T_CISC_RM_ADD_F": {
+      "id": 20,
+      "category": "cisc_regmem_macro",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "wr_aux6": true,
+      "rd_aux6": false,
+      "guest_len_min": 3,
+      "guest_len_max": 15,
+      "req_caps": [
+        "CAP_LINMEM_GUARD",
+        "CAP_ZTSO",
+        "CAP_ZALASR",
+        "CAP_AUX6_RENAME"
+      ],
+      "req_ztso": true,
+      "ops": [
+        {
+          "kind": "linmem_load",
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "MEM_LD_AQ",
+          "width": "64b",
+          "bounds_guard": true,
+          "ztso_ord": true
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_ADDS",
+          "width": "64b"
+        }
+      ]
+    },
+    "T_CISC_LOCK_CAS64": {
+      "id": 21,
+      "category": "cisc_atomic",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "wr_aux6": true,
+      "guest_len_min": 4,
+      "guest_len_max": 15,
+      "req_caps": [
+        "CAP_LINMEM_GUARD",
+        "CAP_ZTSO",
+        "CAP_ZACAS",
+        "CAP_AUX6_RENAME"
+      ],
+      "req_ztso": true,
+      "ops": [
+        {
+          "kind": "linmem_atomic",
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "AMO_CAS",
+          "width": "64b",
+          "bounds_guard": true,
+          "ztso_ord": true
+        }
+      ]
+    },
+    "T_CISC_LOCK_XADD64": {
+      "id": 22,
+      "category": "cisc_atomic",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "wr_aux6": true,
+      "guest_len_min": 4,
+      "guest_len_max": 15,
+      "req_caps": [
+        "CAP_LINMEM_GUARD",
+        "CAP_ZTSO",
+        "CAP_AUX6_RENAME"
+      ],
+      "req_ztso": true,
+      "ops": [
+        {
+          "kind": "linmem_atomic",
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "AMO_ADD",
+          "width": "64b",
+          "bounds_guard": true,
+          "ztso_ord": true
+        }
+      ]
+    },
+    "T_CISC_VEC128_LD": {
+      "id": 23,
+      "category": "cisc_vec128",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 4,
+      "guest_len_max": 15,
+      "req_caps": [
+        "CAP_LINMEM_GUARD",
+        "CAP_ZTSO",
+        "CAP_RVV128"
+      ],
+      "req_ztso": true,
+      "ops": [
+        {
+          "kind": "linmem_load",
+          "uop_class": "UOP_VEC",
+          "rva23_op": "RVV_VLE32",
+          "width": "v128_i32",
+          "bounds_guard": true,
+          "ztso_ord": true
+        }
+      ]
+    },
+    "T_CISC_VEC128_ST": {
+      "id": 24,
+      "category": "cisc_vec128",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 15,
+      "req_caps": [
+        "CAP_LINMEM_GUARD",
+        "CAP_ZTSO",
+        "CAP_RVV128"
+      ],
+      "req_ztso": true,
+      "ops": [
+        {
+          "kind": "linmem_store",
+          "uop_class": "UOP_VEC",
+          "rva23_op": "RVV_VSE32",
+          "width": "v128_i32",
+          "bounds_guard": true,
+          "ztso_ord": true
+        }
+      ]
+    },
+    "T_CISC_VEC128_ADD32": {
+      "id": 25,
+      "category": "cisc_vec128",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 4,
+      "guest_len_max": 12,
+      "req_caps": [
+        "CAP_RVV128"
+      ],
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_VEC",
+          "rva23_op": "RVV_VADD_VV",
+          "width": "v128_i32"
+        }
+      ]
+    },
+    "T_CISC_VEC128_FADD32": {
+      "id": 26,
+      "category": "cisc_vec128",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 4,
+      "guest_len_max": 12,
+      "req_caps": [
+        "CAP_RVV128"
+      ],
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_VEC",
+          "rva23_op": "RVV_VFADD_VV",
+          "width": "v128_f32"
+        }
+      ]
+    },
+    "T_CISC_VEC128_SHUF": {
+      "id": 27,
+      "category": "cisc_vec128",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 4,
+      "guest_len_max": 12,
+      "req_caps": [
+        "CAP_RVV128"
+      ],
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_VEC",
+          "rva23_op": "RVV_VRGATHER_VV",
+          "width": "v128_i32"
+        }
+      ]
+    },
+    "T_CISC_SYS_INTERCEPT": {
+      "id": 28,
+      "category": "cisc_sys_intercept",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "is_sys_intercept": true,
+      "guest_len_min": 2,
+      "guest_len_max": 2,
+      "req_caps": [
+        "CAP_SYS_INTERCEPT"
+      ],
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_SYSTEM",
+          "rva23_op": "SYS_INTERCEPT",
+          "width": "64b",
+          "aux": 0
+        }
+      ]
+    }
+  },
+  "signature": {
+    "algorithm": "SHA256+CRC32+CHM4",
+    "signer": "mosaicrv-chimera-v2-pack-compiler",
+    "pack_hash": "0x51251097",
+    "crc32": "0x9899ebd5",
+    "sha256": "97102551037fe51aa468a5588f1a8043f3cd999a31dd32bc8e5de9afe20217b5"
+  }
+}

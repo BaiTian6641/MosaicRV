@@ -77,6 +77,8 @@ module mosaic_chimera_parsevm #(
     input  logic [7:0]   cfg_lut_idx_i        = 8'd0,
     input  logic [1:0]   cfg_lut_subword_i    = 2'd0,
     input  logic [63:0]  cfg_lut_wdata_i      = 64'd0,
+    // Wave 22B: Optional ParseVM v2 metadata packing onto field3_o when not written (default 0 -> 0 PINMISSING)
+    input  logic         pvm_v2_meta_en_i     = 1'b0,
 
     // Parse outcome & extracted generic fields
     output logic         accept_o,
@@ -98,6 +100,14 @@ module mosaic_chimera_parsevm #(
     output logic [31:0]  o_cam_hit_ctr_o,
     output logic [31:0]  o_vm_accept_ctr_o,
     output logic [31:0]  o_reject_ctr_o
+`ifdef MOSAIC_CHIMERA_PARSEVM_EXT_PORTS
+    ,
+    output logic [15:0]  pfx_flags_o,
+    output logic [2:0]   pfx_cnt_o,
+    output logic         sec_table_o,
+    output logic [7:0]   vec_lane_hint_o,
+    output logic [3:0]   guest_len_o
+`endif
 );
 
     localparam int unsigned CAM_ADDR_W      = (CAM_ENTRIES <= 1)  ? 1 : $clog2(CAM_ENTRIES);
@@ -123,7 +133,17 @@ module mosaic_chimera_parsevm #(
     //   cmode[0]: 0=unsigned, 1=signed; cmode[1]: 0=32b (max 5B), 1=64b (max 10B)
     //   cmode[2]: 1=strict canonical overflow check on final byte
     //   cmode[3]: 1=also write decoded value directly to field[dst]
-    localparam logic [3:0] PVM_VARINT7    = 4'd10;
+    localparam logic [3:0] PVM_VARINT7      = 4'd10;
+    // Signed 7-bit-continuation varint alias (aligned 1:1 with pack_compiler DECODE_SLEB128)
+    localparam logic [3:0] PVM_VARINT7_S    = 4'd11;
+    // Little-endian multi-byte peek + optional auto-consume (aligned 1:1 with PEEK_LE)
+    localparam logic [3:0] PVM_PEEK_LE      = 4'd12;
+    // Generic multi-byte prefix accumulator (up to 4 prefix bytes) + 128b vec lane hint (cmode[3:2]==2'b11)
+    localparam logic [3:0] PVM_PREFIX_ACC   = 4'd13;
+    // Generic 2-level opcode table escape dispatch
+    localparam logic [3:0] PVM_SEC_DISPATCH = 4'd14;
+    // Generic [hi:lo] bitfield extract, shift, OR-assemble for fixed-32b and reg-mem descriptors
+    localparam logic [3:0] PVM_BITFIELD_ASM = 4'd15;
 
     // Fault codes (frozen in spec/chimera_idl.json)
     localparam logic [7:0] FAULT_NONE             = 8'd0;
@@ -233,6 +253,11 @@ module mosaic_chimera_parsevm #(
     /* verilator lint_on UNUSEDSIGNAL */
     logic [3:0][63:0]          acc_q;
     logic [3:0][63:0]          field_q;
+    // Wave 22B ParseVM v2 prefix accumulator, 2-level escape, and 128b vec lane hint state
+    logic [15:0]               pfx_flags_q;
+    logic [2:0]                pfx_cnt_q;
+    logic [7:0]                vec_lane_hint_q;
+    logic                      vm_field3_wr_q;
 
     // Registered output pulse state (CAM & ParseVM)
     logic                  accept_q;
@@ -242,6 +267,10 @@ module mosaic_chimera_parsevm #(
     logic [5:0]            template_id_q;
     logic [3:0][63:0]      out_field_q;
     logic [7:0]            fault_code_q;
+    logic [15:0]           out_pfx_flags_q;
+    logic [2:0]            out_pfx_cnt_q;
+    logic [7:0]            out_vec_lane_hint_q;
+    logic                  out_field3_wr_q;
 
     logic [31:0]           cam_hit_ctr_q;
     logic [31:0]           vm_accept_ctr_q;
@@ -746,6 +775,10 @@ module mosaic_chimera_parsevm #(
     logic                    vm_wr_field_c;
     logic [1:0]              vm_wr_field_idx_c;
     logic [63:0]             vm_wr_field_val_c;
+    logic [15:0]             vm_next_pfx_flags_c;
+    logic [2:0]              vm_next_pfx_cnt_c;
+    logic [7:0]              vm_next_vec_hint_c;
+    logic                    vm_sec_branched_c;
 
     logic [PROG_ADDR_W-1:0]  prog_rd_addr_c;
     logic [PROG_ADDR_W-1:0]  prog_sram_addr_c;
@@ -795,6 +828,7 @@ module mosaic_chimera_parsevm #(
         logic [5:0]    end_byte_v;
         logic [5:0]    cand_len_v;
         logic [63:0]   src_acc_v;
+        logic [63:0]   dst_acc_v;
         logic [63:0]   sext32_v;
         logic [63:0]   zext32_v;
         logic [6:0]    bit_off_v;
@@ -806,6 +840,16 @@ module mosaic_chimera_parsevm #(
         logic          take_br_v;
         logic [PC_W:0] br_tgt_v;
         logic          mode_ok_v;
+        // ParseVM v2 prefix / secondary-table / bitfield-assemble working variables
+        logic [7:0]    p_byte_v;
+        logic [15:0]   p_new_flags_v;
+        logic [63:0]   bf_ext_v;
+        logic [63:0]   bf_sh_v;
+        logic [63:0]   bf_res_v;
+        logic [63:0]   le_val_v;
+        logic [7:0]    vh_v;
+        logic [8:0]    bf_end_bit_v;
+        logic [5:0]    bf_end_byte_v;
 
         // Varint7 / LEB128 working variables
         logic          v_signed_v;
@@ -842,6 +886,20 @@ module mosaic_chimera_parsevm #(
         vm_wr_field_c           = 1'b0;
         vm_wr_field_idx_c       = 2'd0;
         vm_wr_field_val_c       = 64'd0;
+        vm_next_pfx_flags_c     = pfx_flags_q;
+        vm_next_pfx_cnt_c       = pfx_cnt_q;
+        vm_next_vec_hint_c      = vec_lane_hint_q;
+        vm_sec_branched_c       = 1'b0;
+
+        p_byte_v       = 8'd0;
+        p_new_flags_v  = 16'd0;
+        bf_ext_v       = 64'd0;
+        bf_sh_v        = 64'd0;
+        bf_res_v       = 64'd0;
+        le_val_v       = 64'd0;
+        vh_v           = 8'd0;
+        bf_end_bit_v   = 9'd0;
+        bf_end_byte_v  = 6'd0;
 
         bit_off_v      = 7'd0;
         bit_off8_v     = 8'd0;
@@ -886,6 +944,12 @@ module mosaic_chimera_parsevm #(
             2'd1:    src_acc_v = acc_q[1];
             2'd2:    src_acc_v = acc_q[2];
             default: src_acc_v = acc_q[3];
+        endcase
+        case (dst_v)
+            2'd0:    dst_acc_v = acc_q[0];
+            2'd1:    dst_acc_v = acc_q[1];
+            2'd2:    dst_acc_v = acc_q[2];
+            default: dst_acc_v = acc_q[3];
         endcase
         sext32_v  = {{32{imm32_v[31]}}, imm32_v};
         zext32_v  = {32'd0, imm32_v};
@@ -1065,8 +1129,9 @@ module mosaic_chimera_parsevm #(
                         vm_step_fault_c  = (aux8_v != 8'd0) ? aux8_v : FAULT_PARSE_REJECT;
                     end
 
-                    PVM_VARINT7: begin
-                        v_signed_v   = cmode_v[0];
+                    PVM_VARINT7,
+                    PVM_VARINT7_S: begin
+                        v_signed_v   = (op_v == PVM_VARINT7_S) ? 1'b1 : cmode_v[0];
                         v_is64_v     = cmode_v[1];
                         v_strict_v   = cmode_v[2];
                         v_to_fld_v   = cmode_v[3];
@@ -1153,6 +1218,207 @@ module mosaic_chimera_parsevm #(
                         end
                     end
 
+                    PVM_PEEK_LE: begin
+                        // Little-endian multi-byte peek + optional auto-consume (1..8 bytes)
+                        start_byte_v = cmode_v[0] ? {1'b0, off_v[3:0]} : (ptr_q + {1'b0, off_v[3:0]});
+                        if (wid_v[3:0] == 4'd0) begin
+                            nbytes_v = 5'd1;
+                        end else if (wid_v[3:0] > 4'd8) begin
+                            nbytes_v = 5'd8;
+                        end else begin
+                            nbytes_v = {1'b0, wid_v[3:0]};
+                        end
+                        end_byte_v = {1'b0, start_byte_v} + {1'b0, nbytes_v};
+                        if (end_byte_v > {1'b0, valid_bytes_q}) begin
+                            vm_step_reject_c = 1'b1;
+                            vm_step_fault_c  = FAULT_PARSE_TRUNCATED;
+                        end else begin
+                            peek_shift_v = win_bytes_q >> ({start_byte_v[3:0], 3'b000});
+                            if (nbytes_v == 5'd8) begin
+                                le_val_v = peek_shift_v[63:0];
+                            end else begin
+                                le_val_v = extract_bits_128(
+                                    win_bytes_q,
+                                    {start_byte_v[3:0], 3'b000},
+                                    {nbytes_v[2:0], 3'b000},
+                                    cmode_v[1]
+                                );
+                            end
+                            vm_wr_acc_c     = 1'b1;
+                            vm_wr_acc_idx_c = dst_v;
+                            vm_wr_acc_val_c = le_val_v;
+                            if (cmode_v[3]) begin
+                                vm_wr_field_c     = 1'b1;
+                                vm_wr_field_idx_c = dst_v;
+                                vm_wr_field_val_c = le_val_v;
+                            end
+                            if (!cmode_v[2]) begin
+                                vm_next_ptr_c = end_byte_v[4:0];
+                            end
+                        end
+                    end
+
+                    PVM_PREFIX_ACC: begin
+                        // Generic multi-byte prefix accumulator (up to 4 prefix bytes) +
+                        // 128b vector-register lane routing hint (cmode[3:2] == 2'b11)
+                        if (cmode_v[3:2] == 2'b11) begin
+                            vh_v                = cmode_v[0] ? src_acc_v[7:0] : aux8_v;
+                            vm_next_vec_hint_c  = vh_v;
+                            vm_next_pfx_flags_c = pfx_flags_q | 16'h0040; // PFX_VEC_128
+                            if (cmode_v[1]) begin
+                                vm_wr_acc_c       = 1'b1;
+                                vm_wr_acc_idx_c   = dst_v;
+                                vm_wr_acc_val_c   = {56'd0, vh_v};
+                                vm_wr_field_c     = 1'b1;
+                                vm_wr_field_idx_c = dst_v;
+                                vm_wr_field_val_c = {56'd0, vh_v};
+                            end
+                        end else if (cmode_v[2]) begin
+                            // Read accumulated prefix flags into acc[dst] (and field[dst] if cmode[0])
+                            vm_wr_acc_c     = 1'b1;
+                            vm_wr_acc_idx_c = dst_v;
+                            vm_wr_acc_val_c = {48'd0, pfx_flags_q};
+                            if (cmode_v[0]) begin
+                                vm_wr_field_c     = 1'b1;
+                                vm_wr_field_idx_c = dst_v;
+                                vm_wr_field_val_c = {48'd0, pfx_flags_q};
+                            end
+                        end else begin
+                            // Match current byte against pack-programmed (byte & mask) == pattern
+                            if (ptr_q >= valid_bytes_q) begin
+                                vm_step_reject_c = 1'b1;
+                                vm_step_fault_c  = FAULT_PARSE_TRUNCATED;
+                            end else begin
+                                peek_shift_v = win_bytes_q >> ({ptr_q[3:0], 3'b000});
+                                p_byte_v     = peek_shift_v[7:0];
+                                if ((p_byte_v & imm32_v[7:0]) == imm32_v[15:8]) begin
+                                    if ((pfx_cnt_q >= 3'd4) && cmode_v[1]) begin
+                                        vm_step_reject_c = 1'b1;
+                                        vm_step_fault_c  = FAULT_PARSE_REJECT;
+                                    end else begin
+                                        p_new_flags_v = pfx_flags_q | imm32_v[31:16];
+                                        if (cmode_v[0]) begin
+                                            p_new_flags_v[11:8] = p_byte_v[3:0];
+                                        end
+                                        vm_next_ptr_c       = ptr_q + 5'd1;
+                                        vm_next_pfx_flags_c = p_new_flags_v;
+                                        vm_next_pfx_cnt_c   = (pfx_cnt_q < 3'd4) ? (pfx_cnt_q + 3'd1) : 3'd4;
+                                        vm_next_pred_c      = 1'b1;
+                                        if (cmode_v[3]) begin
+                                            vm_wr_acc_c     = 1'b1;
+                                            vm_wr_acc_idx_c = dst_v;
+                                            vm_wr_acc_val_c = {48'd0, p_new_flags_v};
+                                        end
+                                    end
+                                end else begin
+                                    vm_next_pred_c = 1'b0;
+                                end
+                            end
+                        end
+                    end
+
+                    PVM_SEC_DISPATCH: begin
+                        // Generic 2-level opcode table escape dispatch
+                        if (cmode_v[0]) begin
+                            // Test accumulated PFX_ESC_SEC flag (bit 5) and branch if set
+                            vm_next_pred_c = pfx_flags_q[5];
+                            if (pfx_flags_q[5] && (aux8_v != 8'd0)) begin
+                                br_tgt_v = cmode_v[3]
+                                         ? {1'b0, aux8_v[PC_W-1:0]}
+                                         : ({1'b0, pc_q} + {1'b0, aux8_v[PC_W-1:0]});
+                                if (br_tgt_v >= (PC_W+1)'(PROG_ENTRIES)) begin
+                                    vm_step_reject_c = 1'b1;
+                                    vm_step_fault_c  = FAULT_PARSE_UNDEF;
+                                end else begin
+                                    vm_next_pc_c      = br_tgt_v[PC_W-1:0];
+                                    vm_sec_branched_c = 1'b1;
+                                end
+                            end
+                        end else begin
+                            if (ptr_q >= valid_bytes_q) begin
+                                vm_step_reject_c = 1'b1;
+                                vm_step_fault_c  = FAULT_PARSE_TRUNCATED;
+                            end else begin
+                                peek_shift_v = win_bytes_q >> ({ptr_q[3:0], 3'b000});
+                                p_byte_v     = peek_shift_v[7:0];
+                                if ((p_byte_v & imm32_v[7:0]) == imm32_v[15:8]) begin
+                                    if (({1'b0, ptr_q} + 6'd2) > {1'b0, valid_bytes_q}) begin
+                                        vm_step_reject_c = 1'b1;
+                                        vm_step_fault_c  = FAULT_PARSE_TRUNCATED;
+                                    end else begin
+                                        vm_next_pfx_flags_c = pfx_flags_q | 16'h0020; // PFX_ESC_SEC
+                                        vm_next_ptr_c       = cmode_v[1] ? (ptr_q + 5'd2) : (ptr_q + 5'd1);
+                                        vm_next_pred_c      = 1'b1;
+                                        vm_wr_acc_c         = 1'b1;
+                                        vm_wr_acc_idx_c     = dst_v;
+                                        vm_wr_acc_val_c     = {56'd0, peek_shift_v[15:8]};
+                                        if (aux8_v != 8'd0) begin
+                                            br_tgt_v = cmode_v[3]
+                                                     ? {1'b0, aux8_v[PC_W-1:0]}
+                                                     : ({1'b0, pc_q} + {1'b0, aux8_v[PC_W-1:0]});
+                                            if (br_tgt_v >= (PC_W+1)'(PROG_ENTRIES)) begin
+                                                vm_step_reject_c = 1'b1;
+                                                vm_step_fault_c  = FAULT_PARSE_UNDEF;
+                                            end else begin
+                                                vm_next_pc_c      = br_tgt_v[PC_W-1:0];
+                                                vm_sec_branched_c = 1'b1;
+                                            end
+                                        end
+                                    end
+                                end else begin
+                                    vm_next_pred_c = 1'b0;
+                                end
+                            end
+                        end
+                    end
+
+                    PVM_BITFIELD_ASM: begin
+                        // Generic [off + wid - 1 : off] bitfield extract + shift + OR-assemble
+                        if (cmode_v[0]) begin
+                            bit_off8_v    = {1'b0, ptr_q[3:0], 3'b000} + {2'b00, off_v};
+                            bf_end_bit_v  = {1'b0, bit_off8_v} + ((wid_v == 6'd0) ? 9'd64 : {3'b000, wid_v});
+                            bf_end_byte_v = bf_end_bit_v[8:3] + {5'd0, (|bf_end_bit_v[2:0])};
+                            if ((bit_off8_v > 8'd127) || (bf_end_byte_v > {1'b0, valid_bytes_q})) begin
+                                vm_step_reject_c = 1'b1;
+                                vm_step_fault_c  = FAULT_PARSE_TRUNCATED;
+                            end else begin
+                                bit_off_v = bit_off8_v[6:0];
+                                if (wid_v == 6'd0) begin
+                                    peek_shift_v = win_bytes_q >> bit_off_v;
+                                    bf_ext_v     = peek_shift_v[63:0];
+                                end else begin
+                                    bf_ext_v     = extract_bits_128(win_bytes_q, bit_off_v, wid_v, cmode_v[1]);
+                                end
+                                bf_sh_v          = bf_ext_v << aux8_v[5:0];
+                                bf_res_v         = cmode_v[2] ? (dst_acc_v | bf_sh_v) : bf_sh_v;
+                                vm_wr_acc_c      = 1'b1;
+                                vm_wr_acc_idx_c  = dst_v;
+                                vm_wr_acc_val_c  = bf_res_v;
+                                if (cmode_v[3]) begin
+                                    vm_wr_field_c     = 1'b1;
+                                    vm_wr_field_idx_c = dst_v;
+                                    vm_wr_field_val_c = bf_res_v;
+                                end
+                            end
+                        end else begin
+                            if (wid_v == 6'd0) begin
+                                bf_ext_v = src_acc_v >> off_v;
+                            end else begin
+                                bf_ext_v = extract_bits_64(src_acc_v, off_v, wid_v, cmode_v[1]);
+                            end
+                            bf_sh_v          = bf_ext_v << aux8_v[5:0];
+                            bf_res_v         = cmode_v[2] ? (dst_acc_v | bf_sh_v) : bf_sh_v;
+                            vm_wr_acc_c      = 1'b1;
+                            vm_wr_acc_idx_c  = dst_v;
+                            vm_wr_acc_val_c  = bf_res_v;
+                            if (cmode_v[3]) begin
+                                vm_wr_field_c     = 1'b1;
+                                vm_wr_field_idx_c = dst_v;
+                                vm_wr_field_val_c = bf_res_v;
+                            end
+                        end
+                    end
+
                     default: begin
                         vm_step_reject_c = 1'b1;
                         vm_step_fault_c  = FAULT_PARSE_UNDEF;
@@ -1166,7 +1432,8 @@ module mosaic_chimera_parsevm #(
                     vm_step_fault_c  = FAULT_PARSE_STEP_LIMIT;
                 end else if (!vm_step_accept_c && !vm_step_reject_c &&
                              (op_v != PVM_BRANCH_FWD) &&
-                             !((op_v == PVM_VARINT7) && vm_next_varint_active_c) &&
+                             !vm_sec_branched_c &&
+                             !(((op_v == PVM_VARINT7) || (op_v == PVM_VARINT7_S)) && vm_next_varint_active_c) &&
                              ({1'b0, pc_q} + (PC_W+1)'(1) >= (PC_W+1)'(PROG_ENTRIES))) begin
                     vm_step_reject_c = 1'b1;
                     vm_step_fault_c  = FAULT_PARSE_UNDEF;
@@ -1204,6 +1471,10 @@ module mosaic_chimera_parsevm #(
             cam_scan_row_q  <= {CAM_SCAN_ROW_W{1'b0}};
             acc_q           <= '0;
             field_q         <= '0;
+            pfx_flags_q     <= 16'd0;
+            pfx_cnt_q       <= 3'd0;
+            vec_lane_hint_q <= 8'd0;
+            vm_field3_wr_q  <= 1'b0;
             out_field_q     <= '0;
             accept_q        <= 1'b0;
             reject_q        <= 1'b0;
@@ -1211,6 +1482,10 @@ module mosaic_chimera_parsevm #(
             insn_len_q      <= 5'd0;
             template_id_q   <= 6'd0;
             fault_code_q    <= FAULT_NONE;
+            out_pfx_flags_q     <= 16'd0;
+            out_pfx_cnt_q       <= 3'd0;
+            out_vec_lane_hint_q <= 8'd0;
+            out_field3_wr_q     <= 1'b0;
             cam_hit_ctr_q   <= 32'd0;
             vm_accept_ctr_q <= 32'd0;
             reject_ctr_q    <= 32'd0;
@@ -1249,6 +1524,10 @@ module mosaic_chimera_parsevm #(
                 step_cnt_q      <= 8'd0;
                 varint_active_q <= 1'b0;
                 varint_cnt_q    <= 4'd0;
+                pfx_flags_q     <= 16'd0;
+                pfx_cnt_q       <= 3'd0;
+                vec_lane_hint_q <= 8'd0;
+                vm_field3_wr_q  <= 1'b0;
             end else begin
                 // Account counters for direct 1-cycle LUT / deferred-CAM completions
                 if (lut_eval_accept_c || cam_defer_accept_c) begin
@@ -1270,6 +1549,10 @@ module mosaic_chimera_parsevm #(
                                 vm_insn_len_q   <= 5'd0;
                                 varint_active_q <= 1'b0;
                                 varint_cnt_q    <= 4'd0;
+                                pfx_flags_q     <= 16'd0;
+                                pfx_cnt_q       <= 3'd0;
+                                vec_lane_hint_q <= 8'd0;
+                                vm_field3_wr_q  <= 1'b0;
                                 acc_q[0]        <= {58'd0, lut_tpl_c};
                                 acc_q[1]        <= 64'd0;
                                 acc_q[2]        <= 64'd0;
@@ -1295,6 +1578,10 @@ module mosaic_chimera_parsevm #(
                                     template_id_q <= cam_tpl_c;
                                     fault_code_q  <= FAULT_NONE;
                                     out_field_q   <= shared_field_c;
+                                    out_pfx_flags_q     <= 16'd0;
+                                    out_pfx_cnt_q       <= 3'd0;
+                                    out_vec_lane_hint_q <= 8'd0;
+                                    out_field3_wr_q     <= 1'b1;
                                     cam_hit_ctr_q <= cam_hit_ctr_q + 32'd1;
                                 end else begin
                                     // Back-to-back LUT/CAM -> CAM edge: extract on next cycle (still 1-cycle latency!)
@@ -1325,6 +1612,10 @@ module mosaic_chimera_parsevm #(
                                 vm_insn_len_q   <= 5'd0;
                                 varint_active_q <= 1'b0;
                                 varint_cnt_q    <= 4'd0;
+                                pfx_flags_q     <= 16'd0;
+                                pfx_cnt_q       <= 3'd0;
+                                vec_lane_hint_q <= 8'd0;
+                                vm_field3_wr_q  <= 1'b0;
                                 acc_q           <= '0;
                                 field_q         <= '0;
                             end
@@ -1350,6 +1641,10 @@ module mosaic_chimera_parsevm #(
                             vm_insn_len_q   <= 5'd0;
                             varint_active_q <= 1'b0;
                             varint_cnt_q    <= 4'd0;
+                            pfx_flags_q     <= 16'd0;
+                            pfx_cnt_q       <= 3'd0;
+                            vec_lane_hint_q <= 8'd0;
+                            vm_field3_wr_q  <= 1'b0;
                             acc_q           <= '0;
                             field_q         <= '0;
                         end
@@ -1357,17 +1652,21 @@ module mosaic_chimera_parsevm #(
 
                     ST_VM_RUN: begin
                         if (vm_step_accept_c) begin
-                            state_q         <= ST_IDLE;
-                            accept_q        <= 1'b1;
-                            used_cam_q      <= 1'b0;
-                            insn_len_q      <= vm_accept_len_c;
-                            template_id_q   <= vm_accept_tpl_c;
-                            fault_code_q    <= FAULT_NONE;
-                            out_field_q     <= field_q;
-                            vm_accept_ctr_q <= vm_accept_ctr_q + 32'd1;
-                            step_cnt_q      <= 8'd0;
-                            varint_active_q <= 1'b0;
-                            varint_cnt_q    <= 4'd0;
+                            state_q             <= ST_IDLE;
+                            accept_q            <= 1'b1;
+                            used_cam_q          <= 1'b0;
+                            insn_len_q          <= vm_accept_len_c;
+                            template_id_q       <= vm_accept_tpl_c;
+                            fault_code_q        <= FAULT_NONE;
+                            out_field_q         <= field_q;
+                            out_pfx_flags_q     <= pfx_flags_q;
+                            out_pfx_cnt_q       <= pfx_cnt_q;
+                            out_vec_lane_hint_q <= vec_lane_hint_q;
+                            out_field3_wr_q     <= vm_field3_wr_q;
+                            vm_accept_ctr_q     <= vm_accept_ctr_q + 32'd1;
+                            step_cnt_q          <= 8'd0;
+                            varint_active_q     <= 1'b0;
+                            varint_cnt_q        <= 4'd0;
                         end else if (vm_step_reject_c) begin
                             state_q         <= ST_IDLE;
                             reject_q        <= 1'b1;
@@ -1384,6 +1683,9 @@ module mosaic_chimera_parsevm #(
                             vm_insn_len_q   <= vm_next_len_c;
                             varint_active_q <= vm_next_varint_active_c;
                             varint_cnt_q    <= vm_next_varint_cnt_c;
+                            pfx_flags_q     <= vm_next_pfx_flags_c;
+                            pfx_cnt_q       <= vm_next_pfx_cnt_c;
+                            vec_lane_hint_q <= vm_next_vec_hint_c;
                             step_cnt_q      <= step_cnt_q + 8'd1;
                             if (vm_wr_acc_c) begin
                                 case (vm_wr_acc_idx_c)
@@ -1398,7 +1700,10 @@ module mosaic_chimera_parsevm #(
                                     2'd0:    field_q[0] <= vm_wr_field_val_c;
                                     2'd1:    field_q[1] <= vm_wr_field_val_c;
                                     2'd2:    field_q[2] <= vm_wr_field_val_c;
-                                    default: field_q[3] <= vm_wr_field_val_c;
+                                    default: begin
+                                        field_q[3]     <= vm_wr_field_val_c;
+                                        vm_field3_wr_q <= 1'b1;
+                                    end
                                 endcase
                             end
                         end
@@ -1436,7 +1741,11 @@ module mosaic_chimera_parsevm #(
     assign field0_o                 = fast_comb_accept_c ? shared_field_c[0] : out_field_q[0];
     assign field1_o                 = fast_comb_accept_c ? shared_field_c[1] : out_field_q[1];
     assign field2_o                 = fast_comb_accept_c ? shared_field_c[2] : out_field_q[2];
-    assign field3_o                 = fast_comb_accept_c ? shared_field_c[3] : out_field_q[3];
+    assign field3_o                 = fast_comb_accept_c
+                                      ? shared_field_c[3]
+                                      : ((pvm_v2_meta_en_i && !out_field3_wr_q)
+                                         ? {36'd0, out_vec_lane_hint_q, out_pfx_cnt_q, out_pfx_flags_q[5], out_pfx_flags_q}
+                                         : out_field_q[3]);
     assign fault_code_o             = fast_comb_accept_c ? FAULT_NONE
                                     : (lut_eval_reject_c ? FAULT_PARSE_TRUNCATED : fault_code_q);
     assign step_cnt_o               = step_cnt_q;
@@ -1445,6 +1754,13 @@ module mosaic_chimera_parsevm #(
     assign o_cam_hit_ctr_o          = cam_hit_ctr_q;
     assign o_vm_accept_ctr_o        = vm_accept_ctr_q;
     assign o_reject_ctr_o           = reject_ctr_q;
+`ifdef MOSAIC_CHIMERA_PARSEVM_EXT_PORTS
+    assign pfx_flags_o              = fast_comb_accept_c ? 16'd0 : out_pfx_flags_q;
+    assign pfx_cnt_o                = fast_comb_accept_c ? 3'd0  : out_pfx_cnt_q;
+    assign sec_table_o              = fast_comb_accept_c ? 1'b0  : out_pfx_flags_q[5];
+    assign vec_lane_hint_o          = fast_comb_accept_c ? 8'd0  : out_vec_lane_hint_q;
+    assign guest_len_o              = (insn_len_o > 5'd15) ? 4'd15 : insn_len_o[3:0];
+`endif
 
 endmodule : mosaic_chimera_parsevm
 

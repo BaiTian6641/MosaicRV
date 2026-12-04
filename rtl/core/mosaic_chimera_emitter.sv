@@ -96,11 +96,12 @@ module mosaic_chimera_emitter #(
     output logic                            in_ready_o,
     input  logic [EMIT_W*TPL_IDX_W-1:0]     in_tpl_id_i,
     input  logic [EMIT_W*64-1:0]            in_pc_i,
-    /* verilator lint_off UNUSEDSIGNAL */
     input  logic [EMIT_W*5-1:0]             in_len_i,
-    /* verilator lint_on UNUSEDSIGNAL */
     input  logic [EMIT_W*64-1:0]            in_field0_i,
     input  logic [EMIT_W*64-1:0]            in_field1_i,
+    // Wave 22B: Default-0 128b vector lane routing hint & packed guest-meta enable (0 PINMISSING!)
+    input  logic [EMIT_W*8-1:0]             in_vec_hint_i        = '0,
+    input  logic                            guest_meta_pack_en_i = 1'b0,
 
     // Emitted native RVA23 micro-op bundle (EMIT_W lanes/cycle)
     output logic [EMIT_W-1:0]               emit_valid_o,
@@ -170,6 +171,12 @@ module mosaic_chimera_emitter #(
     output logic [CKPT_N*STACK_DEPTH*6-1:0] f_ckpt_rat_o,
     output logic [CKPT_N*STACK_DEPTH*2-1:0] f_ckpt_dom_o,
     output logic                            stack_rat_canonical_o
+`ifdef MOSAIC_CHIMERA_EMITTER_EXT_PORTS
+    ,
+    output logic [EMIT_W*4-1:0]             emit_guest_len_o,
+    output logic [EMIT_W-1:0]               emit_is_sys_intercept_o,
+    output logic [EMIT_W*8-1:0]             emit_vec_hint_o
+`endif
 );
 
     // -------------------------------------------------------------------------
@@ -417,10 +424,17 @@ module mosaic_chimera_emitter #(
     logic                         trap_any_c;
 
     logic [EMIT_W*64-1:0]         s1_pc_w;
+    logic [EMIT_W*4-1:0]          s1_len_w;
+    logic [EMIT_W*8-1:0]          s1_vhint_w;
     logic [EMIT_W*64-1:0]         s1_f0_w;
     logic [EMIT_W*64-1:0]         s1_f1_w;
     logic [EMIT_W*TPL_IDX_W-1:0]  s1_tpl_id_w;
     logic [EMIT_W*64-1:0]         tpl_rdata_w;
+    logic [EMIT_W*4-1:0]          out_guest_len_w;
+    logic [EMIT_W-1:0]            out_sys_int_w;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [EMIT_W*8-1:0]          out_vec_hint_w;
+    /* verilator lint_on UNUSEDSIGNAL */
 
     // Parallel per-lane pre-decoded fields & 66-bit bounds check results
     logic [EMIT_W-1:0]            p_is_linmem_w;
@@ -517,9 +531,13 @@ module mosaic_chimera_emitter #(
     for (genvar b = 0; b < EMIT_W; b++) begin : g_tpl_bank
         logic [63:0]           bank_rdata_q;
         logic [63:0]           lane_pc_q;
+        logic [3:0]            lane_len_q;
+        logic [7:0]            lane_vhint_q;
         logic [63:0]           lane_f0_q;
         logic [63:0]           lane_f1_q;
         logic [TPL_IDX_W-1:0]  lane_tpl_id_q;
+        logic [4:0]            in_len_raw_c;
+        logic [3:0]            in_len_clamp_c;
         logic [TPL_IDX_W-1:0]  bank_in_id_c;
         logic [TPL_IDX_W-1:0]  bank_addr_c;
         logic                  bank_re_c;
@@ -579,9 +597,16 @@ module mosaic_chimera_emitter #(
         end
 
         // Unreset Stage-1 payload latch (guarded by reset s1_valid_q[b])
+        assign in_len_raw_c   = in_len_i[b*5 +: 5];
+        assign in_len_clamp_c = (in_len_raw_c == 5'd0)  ? 4'd4
+                              : (in_len_raw_c > 5'd15)  ? 4'd15
+                                                        : in_len_raw_c[3:0];
+
         always_ff @(posedge clk_i) begin : ff_s1_payload
             if (cold_en_i && bank_re_c) begin
                 lane_pc_q     <= in_pc_i[b*64 +: 64];
+                lane_len_q    <= in_len_clamp_c;
+                lane_vhint_q  <= in_vec_hint_i[b*8 +: 8];
                 lane_f0_q     <= in_field0_i[b*64 +: 64];
                 lane_f1_q     <= in_field1_i[b*64 +: 64];
                 lane_tpl_id_q <= bank_in_id_c;
@@ -615,6 +640,8 @@ module mosaic_chimera_emitter #(
 
         assign tpl_rdata_w[b*64 +: 64]               = bank_rdata_q;
         assign s1_pc_w[b*64 +: 64]                   = lane_pc_q;
+        assign s1_len_w[b*4 +: 4]                    = lane_len_q;
+        assign s1_vhint_w[b*8 +: 8]                  = lane_vhint_q;
         assign s1_f0_w[b*64 +: 64]                   = lane_f0_q;
         assign s1_f1_w[b*64 +: 64]                   = lane_f1_q;
         assign s1_tpl_id_w[b*TPL_IDX_W +: TPL_IDX_W] = lane_tpl_id_q;
@@ -1865,6 +1892,8 @@ module mosaic_chimera_emitter #(
         logic [2:0]            msz_c;
         logic [2:0]            aux_c;
         logic [63:0]           pc_c;
+        logic [3:0]            glen_c;
+        logic [7:0]            vhint_c;
         logic [63:0]           imm_c;
         logic                  uimm_c;
         logic                  amo_c;
@@ -1900,6 +1929,8 @@ module mosaic_chimera_emitter #(
             msz_c  = MSZ_4B;
             aux_c  = 3'd0;
             pc_c   = 64'd0;
+            glen_c = 4'd4;
+            vhint_c = 8'd0;
             imm_c  = 64'd0;
             uimm_c = 1'b0;
             amo_c  = 1'b0;
@@ -1933,6 +1964,8 @@ module mosaic_chimera_emitter #(
                     msz_c  = l_msz_c[i*3 +: 3];
                     aux_c  = l_aux_c[i*3 +: 3];
                     pc_c   = s1_pc_w[i*64 +: 64];
+                    glen_c = s1_len_w[i*4 +: 4];
+                    vhint_c = s1_vhint_w[i*8 +: 8];
                     imm_c  = l_imm_zero_c[i] ? 64'd0
                            : ((i > 0 && l_imm_prev_c[i]) ? s1_f0_w[((i > 0) ? (i - 1) : 0)*64 +: 64]
                                                          : p_lane_imm_w[i*64 +: 64]);
@@ -2031,6 +2064,9 @@ module mosaic_chimera_emitter #(
         assign emit_macro_first_o[k]    = slot_valid_c[k] && mf_c;
         assign emit_macro_last_o[k]     = slot_valid_c[k] && ml_c;
         assign emit_store_auth_o[k]     = slot_valid_c[k] && sa_c;
+        assign out_guest_len_w[k*4 +: 4] = slot_valid_c[k] ? glen_c : 4'd0;
+        assign out_sys_int_w[k]          = slot_valid_c[k] && (cls_c == UOP_SYSTEM);
+        assign out_vec_hint_w[k*8 +: 8]  = slot_valid_c[k] ? vhint_c : 8'd0;
     end
 
     // -------------------------------------------------------------------------
@@ -2218,11 +2254,29 @@ module mosaic_chimera_emitter #(
     assign linmem_limit_o   = linmem_limit_q;
     assign linmem_en_o      = linmem_en_q;
 
+    logic [31:0] guest_meta_pack_c;
+    always_comb begin : comb_guest_meta_pack
+        guest_meta_pack_c = 32'd0;
+        for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
+            if (k < 4) begin
+                guest_meta_pack_c[k*4 +: 4]  = out_guest_len_w[k*4 +: 4];
+                guest_meta_pack_c[16 + k]    = out_sys_int_w[k];
+                guest_meta_pack_c[20 + k]    = emit_macro_first_o[k];
+                guest_meta_pack_c[24 + k]    = emit_macro_last_o[k];
+            end
+        end
+    end
+
     assign o_guest_op_ctr_o = guest_op_ctr_q;
     assign o_emit_uop_ctr_o = emit_uop_ctr_q;
-    assign o_fold_ctr_o     = fold_ctr_q;
+    assign o_fold_ctr_o     = guest_meta_pack_en_i ? guest_meta_pack_c : fold_ctr_q;
     assign o_oob_trap_ctr_o = oob_trap_ctr_q;
     assign o_rollback_ctr_o = rollback_ctr_q;
+`ifdef MOSAIC_CHIMERA_EMITTER_EXT_PORTS
+    assign emit_guest_len_o        = out_guest_len_w;
+    assign emit_is_sys_intercept_o = out_sys_int_w;
+    assign emit_vec_hint_o         = out_vec_hint_w;
+`endif
 
     assign f_s1_valid_o     = s1_valid_q;
     assign f_s1_tpl_ok_o    = s1_tpl_ok_q;
