@@ -1,0 +1,100 @@
+[tasks]
+prove_cells_comb
+prove_icg_equiv
+bmc_xor_biject_128b
+bmc_xor_fe_iq
+bmc_rob_pc
+cover_xor_fe_iq
+cover_rob_pc
+mutant_csa_drop_carry
+mutant_picker_wrong_prio
+mutant_tag_mask_bit
+mutant_xor_iq_drop_bit
+mutant_rob_pc_bad_page_idx
+
+[options]
+prove_cells_comb: mode prove
+prove_cells_comb: depth 2
+prove_icg_equiv: mode prove
+prove_icg_equiv: depth 8
+prove_icg_equiv: multiclock on
+bmc_xor_biject_128b: mode bmc
+bmc_xor_biject_128b: depth 4
+bmc_xor_fe_iq: mode bmc
+bmc_xor_fe_iq: depth 4
+bmc_rob_pc: mode bmc
+bmc_rob_pc: depth 5
+cover_xor_fe_iq: mode cover
+cover_xor_fe_iq: depth 10
+cover_rob_pc: mode cover
+cover_rob_pc: depth 12
+mutant_csa_drop_carry: mode bmc
+mutant_csa_drop_carry: depth 2
+mutant_csa_drop_carry: expect fail
+mutant_picker_wrong_prio: mode bmc
+mutant_picker_wrong_prio: depth 2
+mutant_picker_wrong_prio: expect fail
+mutant_tag_mask_bit: mode bmc
+mutant_tag_mask_bit: depth 2
+mutant_tag_mask_bit: expect fail
+mutant_xor_iq_drop_bit: mode bmc
+mutant_xor_iq_drop_bit: depth 6
+mutant_xor_iq_drop_bit: expect fail
+mutant_rob_pc_bad_page_idx: mode bmc
+mutant_rob_pc_bad_page_idx: depth 6
+mutant_rob_pc_bad_page_idx: expect fail
+
+[engines]
+prove_cells_comb: smtbmc --nopresat z3
+prove_icg_equiv: abc pdr
+bmc_xor_biject_128b: abc bmc3
+bmc_xor_fe_iq: abc bmc3
+bmc_rob_pc: abc bmc3
+cover_xor_fe_iq: smtbmc --nopresat z3
+cover_rob_pc: smtbmc --nopresat z3
+mutant_csa_drop_carry: smtbmc --nopresat z3
+mutant_picker_wrong_prio: smtbmc --nopresat z3
+mutant_tag_mask_bit: smtbmc --nopresat z3
+mutant_xor_iq_drop_bit: smtbmc --nopresat z3
+mutant_rob_pc_bad_page_idx: smtbmc --nopresat z3
+
+[script]
+prove_cells_comb: read -formal -sv -DFORMAL_CELLS_COMB ics55_9t_sim_cells.sv ics55_9t_primitives.sv ics55_csa42_vec.sv ics55_prefix_viota_popcnt.sv ics55_aoi_picker_select.sv ics55_xnor_tag_cmp.sv ics55_cell_and_xor_fe_equiv.sv
+prove_icg_equiv: read -formal -sv -DFORMAL_ICG ics55_9t_sim_cells.sv ics55_multi_vt_icg.sv ics55_cell_and_xor_fe_equiv.sv
+bmc_xor_biject_128b: read -formal -sv -DFORMAL_XOR_BIJECT mosaic_xor_fe_iq_comp.sv ics55_cell_and_xor_fe_equiv.sv
+bmc_xor_fe_iq: read -formal -sv -DFORMAL_XOR_IQ mosaic_xor_fe_iq_comp.sv ics55_cell_and_xor_fe_equiv.sv
+bmc_rob_pc: read -formal -sv -DFORMAL_ROB_PC mosaic_rob_pc_comp.sv ics55_cell_and_xor_fe_equiv.sv
+cover_xor_fe_iq: read -formal -sv -DFORMAL_XOR_IQ -DFORMAL_COVER mosaic_xor_fe_iq_comp.sv ics55_cell_and_xor_fe_equiv.sv
+cover_rob_pc: read -formal -sv -DFORMAL_ROB_PC -DFORMAL_COVER mosaic_rob_pc_comp.sv ics55_cell_and_xor_fe_equiv.sv
+mutant_csa_drop_carry: read -formal -sv -DFORMAL_CELLS_COMB -DMUTANT_CSA_DROP_CARRY ics55_9t_sim_cells.sv ics55_9t_primitives.sv ics55_csa42_vec.sv ics55_prefix_viota_popcnt.sv ics55_aoi_picker_select.sv ics55_xnor_tag_cmp.sv ics55_cell_and_xor_fe_equiv.sv
+mutant_picker_wrong_prio: read -formal -sv -DFORMAL_CELLS_COMB -DMUTANT_PICKER_WRONG_PRIO ics55_9t_sim_cells.sv ics55_9t_primitives.sv ics55_csa42_vec.sv ics55_prefix_viota_popcnt.sv ics55_aoi_picker_select.sv ics55_xnor_tag_cmp.sv ics55_cell_and_xor_fe_equiv.sv
+mutant_tag_mask_bit: read -formal -sv -DFORMAL_CELLS_COMB -DMUTANT_TAG_MASK_BIT ics55_9t_sim_cells.sv ics55_9t_primitives.sv ics55_csa42_vec.sv ics55_prefix_viota_popcnt.sv ics55_aoi_picker_select.sv ics55_xnor_tag_cmp.sv ics55_cell_and_xor_fe_equiv.sv
+mutant_xor_iq_drop_bit: read -formal -sv -DFORMAL_XOR_IQ -DMUTANT_XOR_IQ_DROP_BIT mosaic_xor_fe_iq_comp.sv ics55_cell_and_xor_fe_equiv.sv
+mutant_rob_pc_bad_page_idx: read -formal -sv -DFORMAL_ROB_PC -DMUTANT_ROB_PC_BAD_PAGE_IDX mosaic_rob_pc_comp.sv ics55_cell_and_xor_fe_equiv.sv
+prep -flatten -top ics55_cell_and_xor_fe_equiv
+memory_map
+prove_icg_equiv: techmap
+prove_icg_equiv: setundef -zero -params
+prove_icg_equiv: setundef -init -zero
+bmc_xor_biject_128b: techmap
+bmc_xor_biject_128b: setundef -zero -params
+bmc_xor_biject_128b: setundef -init -zero
+bmc_xor_fe_iq: techmap
+bmc_xor_fe_iq: setundef -zero -params
+bmc_xor_fe_iq: setundef -init -zero
+bmc_rob_pc: techmap
+bmc_rob_pc: setundef -zero -params
+bmc_rob_pc: setundef -init -zero
+opt -full
+
+[files]
+products/w4_chimera_mpu/nodes/icsprout55/cell_lib/ics55_9t_sim_cells.sv
+products/w4_chimera_mpu/nodes/icsprout55/cell_lib/ics55_9t_primitives.sv
+products/w4_chimera_mpu/nodes/icsprout55/cell_lib/ics55_csa42_vec.sv
+products/w4_chimera_mpu/nodes/icsprout55/cell_lib/ics55_prefix_viota_popcnt.sv
+products/w4_chimera_mpu/nodes/icsprout55/cell_lib/ics55_aoi_picker_select.sv
+products/w4_chimera_mpu/nodes/icsprout55/cell_lib/ics55_xnor_tag_cmp.sv
+products/w4_chimera_mpu/nodes/icsprout55/cell_lib/ics55_multi_vt_icg.sv
+rtl/core/mosaic_xor_fe_iq_comp.sv
+rtl/core/mosaic_rob_pc_comp.sv
+formal/ics55_cell_and_xor_fe_equiv.sv
