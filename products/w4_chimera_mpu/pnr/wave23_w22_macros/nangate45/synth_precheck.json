@@ -1,0 +1,108 @@
+{
+  "pdk": "nangate45",
+  "pdk_display": "Nangate45 45nm Open Cell Library (nangate45)",
+  "corner": "TT 25C 1.10V",
+  "stage": "yosys_read_slang_precheck",
+  "macros": [
+    {
+      "macro": "mosaic_chimera_vm_fetch",
+      "module": "mosaic_chimera_vm_fetch",
+      "pdk": "nangate45",
+      "params": [],
+      "synth_time_s": 7.04,
+      "synth_cells": 7230,
+      "synth_area_um2": 11418.85,
+      "synth_kge": 14.31,
+      "synth_seq_pct": 31.52,
+      "io_port_bits": 1129,
+      "pin_order_check": {
+        "west": 247,
+        "east": 367,
+        "north": 269,
+        "south": 246,
+        "total": 1129,
+        "unmatched_pins": 0,
+        "multi_matched_pins": 0
+      },
+      "wire_bits": 8706,
+      "zero_dlatch_mod_div": true,
+      "recommended_util_pct": 20.9
+    },
+    {
+      "macro": "mosaic_aux6_rename",
+      "module": "mosaic_aux6_rename",
+      "pdk": "nangate45",
+      "params": [
+        "-GNUM_THREADS=2",
+        "-GPHYS_AUX_N=16",
+        "-GBR_CKPTS=8"
+      ],
+      "synth_time_s": 8.41,
+      "synth_cells": 6762,
+      "synth_area_um2": 9358.68,
+      "synth_kge": 11.73,
+      "synth_seq_pct": 20.68,
+      "io_port_bits": 283,
+      "pin_order_check": {
+        "west": 94,
+        "east": 61,
+        "north": 81,
+        "south": 47,
+        "total": 283,
+        "unmatched_pins": 0,
+        "multi_matched_pins": 0
+      },
+      "wire_bits": 7291,
+      "zero_dlatch_mod_div": true,
+      "recommended_util_pct": 38.0
+    },
+    {
+      "macro": "mosaic_smt_shared_ctrl",
+      "module": "mosaic_smt_shared_ctrl",
+      "pdk": "nangate45",
+      "params": [],
+      "synth_time_s": 0.54,
+      "synth_cells": 490,
+      "synth_area_um2": 653.03,
+      "synth_kge": 0.82,
+      "synth_seq_pct": 18.0,
+      "io_port_bits": 237,
+      "pin_order_check": {
+        "west": 70,
+        "east": 61,
+        "north": 61,
+        "south": 45,
+        "total": 237,
+        "unmatched_pins": 0,
+        "multi_matched_pins": 0
+      },
+      "wire_bits": 671,
+      "zero_dlatch_mod_div": true,
+      "recommended_util_pct": 10.2
+    },
+    {
+      "macro": "mosaic_cfi_unit",
+      "module": "mosaic_cfi_unit",
+      "pdk": "nangate45",
+      "params": [],
+      "synth_time_s": 4.5,
+      "synth_cells": 5903,
+      "synth_area_um2": 14289.79,
+      "synth_kge": 17.91,
+      "synth_seq_pct": 52.79,
+      "io_port_bits": 892,
+      "pin_order_check": {
+        "west": 285,
+        "east": 202,
+        "north": 260,
+        "south": 145,
+        "total": 892,
+        "unmatched_pins": 0,
+        "multi_matched_pins": 0
+      },
+      "wire_bits": 7825,
+      "zero_dlatch_mod_div": true,
+      "recommended_util_pct": 36.0
+    }
+  ]
+}
