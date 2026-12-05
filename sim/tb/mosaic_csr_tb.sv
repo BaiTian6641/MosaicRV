@@ -256,7 +256,22 @@ module mosaic_csr_tb #(
       .o_illegal_wr_ctr(o_illegal_wr_ctr),
       .o_trap_ctr      (o_trap_ctr),
       .o_mret_ctr      (o_mret_ctr),
-      .o_ztso_en_o     ()
+      .o_ztso_en_o     (),
+      .cfi_ssp_we_o       (),
+      .cfi_ssp_wdata_o    (),
+      .aux6_we_o          (),
+      .aux6_wdata_o       (),
+      .o_mcfg_mmu_o       (),
+      .o_hs_pg16k_en_o    (),
+      .o_vs_pg16k_en_o    (),
+      .o_g_pg16k_en_o     (),
+      .o_pg16k_split_en_o (),
+      .o_mseccfg_o        (),
+      .o_mseccfg_we_o     (),
+      .o_scfg_chimera_o   (),
+      .o_slinmem_base_o   (),
+      .o_slinmem_limit_o  (),
+      .o_ssys_intercept_o ()
   );
 
 /* verilator lint_on PINCONNECTEMPTY */

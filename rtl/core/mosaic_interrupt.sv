@@ -363,16 +363,6 @@ module mosaic_interrupt (
   localparam int unsigned BIT_VSEIP = 10;
 `endif
 
-  // A profile with no S-mode has no STIP bit for the Sstc comparison to drive,
-  // so the input is consumed here rather than left dangling (the module is
-  // linted as its own top, and an unread input port is a warning there).
-  `ifndef MOSAIC_CSR_HAS_S
-    // verilator lint_off UNUSED
-    logic unused_stimecmp_pending_c;
-    assign unused_stimecmp_pending_c = stimecmp_pending_i ^ platform_seip ^ sw_seip_q;
-    // verilator lint_on UNUSED
-  `endif
-
   // The software-writable mip bits. This used to be a literal with a comment
   // saying that a profile which made another bit writable would have to move
   // both it and the CSR table together; I-044 is that profile, so the literal is
@@ -451,6 +441,16 @@ module mosaic_interrupt (
   logic sw_seip_d;
   logic sw_lcofip_d;
   logic [63:0] mip_write_data;
+
+  // A profile with no S-mode has no STIP bit for the Sstc comparison to drive,
+  // so the input is consumed here rather than left dangling (the module is
+  // linted as its own top, and an unread input port is a warning there).
+  `ifndef MOSAIC_CSR_HAS_S
+    // verilator lint_off UNUSED
+    logic unused_stimecmp_pending_c;
+    assign unused_stimecmp_pending_c = stimecmp_pending_i ^ platform_seip ^ sw_seip_q;
+    // verilator lint_on UNUSED
+  `endif
 
   // A write to a read-only bit is not a write: the mask is the one place the
   // writable set is written down, and the latch bits below are its members.

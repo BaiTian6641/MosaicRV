@@ -7641,11 +7641,11 @@ module mosaic_core #(
             // and OPMVX (110, vector-scalar), from riscv-opcodes' `rv_v`
             // extension: the integer multiply and its widening forms, the
             // widening integer add/sub, the fractional saturating add/sub, the
-            // integer reductions, vcompress.vm, and the two mask families. Only
-            // the operations and forms with delivered unit-level evidence are
-            // decoded; everything else (divide/remainder, the
-            // multiply-accumulate forms, the `.wv`/`.wx` mixtures, viota/vid,
-            // vzext/vsext, vmv.x.s, the mask-logical vm=0 encodings) falls
+            // the integer reductions, vcompress.vm, integer divide/remainder,
+            // viota.m/vid.v, and the two mask families. Only the operations
+            // and forms with delivered unit-level evidence are decoded;
+            // everything else (the multiply-accumulate forms, vzext/vsext,
+            // vmv.x.s, vpopc/vfirst, the mask-logical vm=0 encodings) falls
             // through to `default` and is refused rather than mapped to
             // something plausible.
             vec_kind_c    = 3'd1;
@@ -7653,13 +7653,26 @@ module mosaic_core #(
             vec_mask_en_c = !fetch_out_bits[25];
             if (vec_f3_c == 3'b010) begin
               if (vec_f6_c == 6'b010100) begin
-                // vmsbf.m / vmsof.m / vmsif.m. rs1 = 1/2/3 names the operation;
+                // vmsbf.m / vmsof.m / vmsif.m (rs1 = 1/2/3, mask-to-mask) and
+                // mandatory RVV 1.0 viota.m (rs1 = 16) / vid.v (rs1 = 17, vs2 = 0).
                 // vm selects the masked form (v0.t).
                 vec_class_c = 5'd8;              // VOP_VMASKMV
                 case (fetch_out_bits[19:15])
-                  5'd1: begin vec_family_c = 5'd11; vec_op_c = 4'd0; vec_legal_c = 1'b1; end  // vmsbf
-                  5'd2: begin vec_family_c = 5'd11; vec_op_c = 4'd2; vec_legal_c = 1'b1; end  // vmsof
-                  5'd3: begin vec_family_c = 5'd11; vec_op_c = 4'd1; vec_legal_c = 1'b1; end  // vmsif
+                  5'd1:  begin vec_family_c = 5'd11; vec_op_c = 4'd0; vec_legal_c = 1'b1; end  // vmsbf
+                  5'd2:  begin vec_family_c = 5'd11; vec_op_c = 4'd2; vec_legal_c = 1'b1; end  // vmsof
+                  5'd3:  begin vec_family_c = 5'd11; vec_op_c = 4'd1; vec_legal_c = 1'b1; end  // vmsif
+                  5'd16: begin
+                    vec_class_c  = 5'd0;         // VOP_IVV (dst SEW/LMUL; vs2 overlap & vstart checked in VEC_FAM_VIOTA)
+                    vec_family_c = 5'd19;
+                    vec_op_c     = 4'd0;
+                    vec_legal_c  = 1'b1;         // viota.m
+                  end
+                  5'd17: if (vec_vs2_c == 5'd0) begin
+                    vec_class_c  = 5'd0;         // VOP_IVV (dst SEW/LMUL; vs2!=0 stays illegal)
+                    vec_family_c = 5'd19;
+                    vec_op_c     = 4'd1;
+                    vec_legal_c  = 1'b1;         // vid.v
+                  end
                   default: ;
                 endcase
               end else if (vec_f6_c == 6'b010010) begin
@@ -14083,6 +14096,7 @@ module mosaic_core #(
   // refuse it.
   assign vec_desc_src1_scalar =
       ((vec_pay_q.kind == 3'd1) && (vec_pay_q.form != 2'd0)) ||
+      ((vec_pay_q.kind == 3'd1) && (vec_pay_q.family == 5'd19)) ||
       ((vec_pay_q.kind == 3'd1) && (vec_pay_q.family == 5'd17) &&
        ((vec_pay_q.op == 4'd3)  || (vec_pay_q.op == 4'd4)  || (vec_pay_q.op == 4'd5) ||
         (vec_pay_q.op == 4'd8)  || (vec_pay_q.op == 4'd9)  || (vec_pay_q.op == 4'd10) ||

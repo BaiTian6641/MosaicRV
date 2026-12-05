@@ -82,12 +82,15 @@ module mosaic_vec_exec_pool #(
 
   localparam logic [4:0] VEC_FAM_CRYPTO = 5'd17;
   localparam logic [4:0] VEC_FAM_DIV    = 5'd18;
-  logic crypto_req_c, div_req_c, pool_exec_valid_c;
+  localparam logic [4:0] VEC_FAM_VIOTA  = 5'd19; // op 0 = viota.m, op 1 = vid.v
+  logic crypto_req_c, div_req_c, viota_req_c, pool_exec_valid_c;
   assign crypto_req_c      = ENABLE_VEC_CRYPTO && exec_valid_i && !exec_fp_i &&
                              (exec_family_i == VEC_FAM_CRYPTO);
   assign div_req_c         = exec_valid_i && !exec_fp_i &&
                              (exec_family_i == VEC_FAM_DIV);
-  assign pool_exec_valid_c = exec_valid_i && !crypto_req_c && !div_req_c;
+  assign viota_req_c       = exec_valid_i && !exec_fp_i &&
+                             (exec_family_i == VEC_FAM_VIOTA);
+  assign pool_exec_valid_c = exec_valid_i && !crypto_req_c && !div_req_c && !viota_req_c;
 
   // Internal pool outputs (muxed with optional Wave 22 Zvkng/Zvksg/Zvbc unit
   // and mandatory RVV 1.0 iterative integer divider engine)
@@ -3202,18 +3205,312 @@ module mosaic_vec_exec_pool #(
     end
   end
 
-  logic div_active_c;
-  assign div_active_c = (div_state_q != DIV_IDLE);
+  // ==========================================================================
+  // Mandatory RVV 1.0 Mask Prefix-Count & Element-Index (`viota.m` / `vid.v`)
+  // Intercepts `exec_family_i == 5'd19` (`!exec_fp_i`, op 0 = viota.m, op 1 =
+  // vid.v) cleanly above both `g_compact_pipe128` and `g_legacy_pool`.
+  // Synthesizable (0 `$dlatch`, 0 `$div`, 0 `$mod`), enforcing exact RVV 1.0
+  // legality:
+  //   - `viota.m`: `vstart != 0` traps illegal; `vd` group overlapping single
+  //     source mask register `vs2` traps illegal; masked `vd` overlapping `v0`
+  //     traps illegal; unaligned `vd` for LMUL > 1 traps illegal.
+  //   - `vid.v`: `vs2 != 0` traps illegal; masked `vd` overlapping `v0` traps
+  //     illegal; unaligned `vd` for LMUL > 1 traps illegal; supports `vstart`
+  //     resume (prestart elements untouched; `vstart >= vl` is no-op).
+  // ==========================================================================
+  typedef enum logic [3:0] {
+    VI_IDLE    = 4'd0,
+    VI_STEP    = 4'd1,
+    VI_RD_MASK = 4'd2,
+    VI_RD_VS2  = 4'd3,
+    VI_WR      = 4'd4,
+    VI_COMP    = 4'd5,
+    VI_TAIL_WR = 4'd6,
+    VI_FINISH  = 4'd7
+  } vi_state_t;
 
-  assign exec_busy_o       = div_active_c ? 1'b1 : base_exec_busy;
-  assign exec_done_o       = div_active_c ? ((div_state_q == DIV_FINISH) && !flush_i) : base_exec_done;
-  assign exec_illegal_o    = div_active_c ? div_illegal_q : base_exec_illegal;
-  assign exec_trap_o       = div_active_c ? 1'b0 : base_exec_trap;
-  assign exec_trap_elem_o  = div_active_c ? 7'd0 : base_exec_trap_elem;
-  assign exec_sat_o        = div_active_c ? 1'b0 : base_exec_sat;
-  assign exec_elems_o      = div_active_c ? div_elems_q : base_exec_elems;
-  assign exec_cur_o        = div_active_c ? div_cur_q : base_exec_cur;
-  assign exec_acc_o        = div_active_c ? div_res_q : base_exec_acc;
+  vi_state_t              vi_state_q;
+  logic                   vi_rd_pend_q;
+  logic [7:0]             vi_epoch_q;
+  logic [15:0]            vi_rd_tag_q;
+  logic                   vi_illegal_q;
+  logic                   vi_is_vid_q;     // 0 = viota.m, 1 = vid.v
+  logic                   vi_mask_en_q;
+  logic                   vi_vta_q, vi_vma_q;
+  logic [1:0]             vi_sew_q;        // 0=8b, 1=16b, 2=32b, 3=64b
+  logic [2:0]             vi_lmul_q;       // raw vtype[2:0]
+  logic [4:0]             vi_vd_q, vi_vs2_q;
+  logic [7:0]             vi_vl_q, vi_vlmax_q, vi_cur_q, vi_sum_q, vi_elems_q;
+  logic [63:0]            vi_res_q;
+  logic [GEN_W-1:0]       vi_gen_q;
+  logic [ROB_INDEX_W-1:0] vi_rob_q;
+  logic [UOP_INDEX_W-1:0] vi_uop_q;
+
+  logic [2:0]             vi_in_vsew_c, vi_in_lmul_c;
+  logic [7:0]             vi_in_vlen_elems_c, vi_in_vlmax_c;
+  logic [4:0]             vi_in_vd_align_mask_c, vi_in_vd_base_c;
+  logic                   vi_in_vd_unaligned_c, vi_in_vs2_overlap_c;
+  logic                   vi_in_illegal_c, vi_in_noop_c;
+
+  always_comb begin : p_viota_in_dec
+    vi_in_vsew_c       = cfg_vtype_i[5:3];
+    vi_in_lmul_c       = cfg_vtype_i[2:0];
+    vi_in_vlen_elems_c = 8'(VLEN >> (4'd3 + {2'd0, vi_in_vsew_c[1:0]}));
+    case (vi_in_lmul_c)
+      3'd0:    vi_in_vlmax_c = vi_in_vlen_elems_c;
+      3'd1:    vi_in_vlmax_c = vi_in_vlen_elems_c << 1;
+      3'd2:    vi_in_vlmax_c = vi_in_vlen_elems_c << 2;
+      3'd3:    vi_in_vlmax_c = vi_in_vlen_elems_c << 3;
+      3'd5:    vi_in_vlmax_c = vi_in_vlen_elems_c >> 3;
+      3'd6:    vi_in_vlmax_c = vi_in_vlen_elems_c >> 2;
+      3'd7:    vi_in_vlmax_c = vi_in_vlen_elems_c >> 1;
+      default: vi_in_vlmax_c = 8'd0;
+    endcase
+    case (vi_in_lmul_c)
+      3'd1:    vi_in_vd_align_mask_c = 5'b11110;
+      3'd2:    vi_in_vd_align_mask_c = 5'b11100;
+      3'd3:    vi_in_vd_align_mask_c = 5'b11000;
+      default: vi_in_vd_align_mask_c = 5'b11111;
+    endcase
+    vi_in_vd_base_c      = exec_vd_i & vi_in_vd_align_mask_c;
+    vi_in_vd_unaligned_c = (vi_in_vd_base_c != exec_vd_i);
+    // Source mask vs2 is a single vector register (EMUL=1): it overlaps the
+    // destination group [vd_base, vd_base + grp_regs - 1] iff their aligned
+    // bases match.
+    vi_in_vs2_overlap_c  = ((exec_vs2_i & vi_in_vd_align_mask_c) == vi_in_vd_base_c);
+
+    vi_in_illegal_c = cfg_vtype_i[63] ||
+                      (vi_in_vsew_c > 3'd3) ||
+                      (vi_in_lmul_c == 3'd4) ||
+                      ((vi_in_lmul_c == 3'd5) && (vi_in_vsew_c != 3'd0)) ||
+                      ((vi_in_lmul_c == 3'd6) && (vi_in_vsew_c > 3'd1)) ||
+                      ((vi_in_lmul_c == 3'd7) && (vi_in_vsew_c > 3'd2)) ||
+                      (exec_form_i != 2'd0) ||
+                      (exec_op_i > 4'd1) ||
+                      vi_in_vd_unaligned_c ||
+                      (exec_mask_en_i && (vi_in_vd_base_c == 5'd0)) ||
+                      ((exec_op_i == 4'd0) && ((cfg_vstart_i != 7'd0) || vi_in_vs2_overlap_c)) ||
+                      ((exec_op_i == 4'd1) && (exec_vs2_i != 5'd0));
+    vi_in_noop_c = (cfg_vl_i == 8'd0) || ({1'b0, cfg_vstart_i} >= cfg_vl_i);
+  end
+
+  logic [2:0]  vi_vrf_sew_c;
+  logic [3:0]  vi_vrf_lmul_c;
+  logic [63:0] vi_sew_mask_c;
+
+  always_comb begin : p_viota_geom_comb
+    vi_vrf_sew_c = {1'b0, vi_sew_q} + 3'd3;
+    case (vi_lmul_q)
+      3'd0:    vi_vrf_lmul_c = 4'd0;
+      3'd1:    vi_vrf_lmul_c = 4'd1;
+      3'd2:    vi_vrf_lmul_c = 4'd2;
+      3'd3:    vi_vrf_lmul_c = 4'd3;
+      3'd5:    vi_vrf_lmul_c = 4'hD; // -3 (mf8)
+      3'd6:    vi_vrf_lmul_c = 4'hE; // -2 (mf4)
+      3'd7:    vi_vrf_lmul_c = 4'hF; // -1 (mf2)
+      default: vi_vrf_lmul_c = 4'd0;
+    endcase
+    case (vi_sew_q)
+      2'd0:    vi_sew_mask_c = 64'h0000_0000_0000_00FF;
+      2'd1:    vi_sew_mask_c = 64'h0000_0000_0000_FFFF;
+      2'd2:    vi_sew_mask_c = 64'h0000_0000_FFFF_FFFF;
+      default: vi_sew_mask_c = 64'hFFFF_FFFF_FFFF_FFFF;
+    endcase
+  end
+
+  logic        vi_rd_v_c, vi_wr_v_c, vi_rd_rsp_ok_c;
+  logic [4:0]  vi_rd_base_c;
+  logic [6:0]  vi_rd_elem_c;
+  logic [15:0] vi_rd_tag_c;
+  logic [63:0] vi_wr_data_c;
+  logic [7:0]  vi_mask_byte_c;
+
+  assign vi_rd_tag_c    = {vi_epoch_q, 4'hA, vi_state_q};
+  assign vi_rd_rsp_ok_c = vrf_rd_rsp_valid_i[0] && vi_rd_pend_q && !flush_i &&
+                          (vrf_rd_rsp_tag_i[0 +: 16] == vi_rd_tag_q);
+  assign vi_mask_byte_c = vrf_rd_rsp_data_i[7:0];
+
+  always_comb begin : p_viota_vrf_drv
+    vi_rd_v_c    = 1'b0;
+    vi_rd_base_c = 5'd0;
+    vi_rd_elem_c = {3'd0, vi_cur_q[6:3]};
+    case (vi_state_q)
+      VI_RD_MASK: begin
+        vi_rd_v_c    = !vi_rd_pend_q;
+        vi_rd_base_c = 5'd0;
+      end
+      VI_RD_VS2: begin
+        vi_rd_v_c    = !vi_rd_pend_q;
+        vi_rd_base_c = vi_vs2_q;
+      end
+      default: vi_rd_v_c = 1'b0;
+    endcase
+    vi_wr_v_c    = ((vi_state_q == VI_WR) || (vi_state_q == VI_TAIL_WR)) && !flush_i;
+    vi_wr_data_c = (vi_state_q == VI_TAIL_WR) ? vi_sew_mask_c : vi_res_q;
+  end
+
+  always_ff @(posedge clk_i) begin : p_viota_fsm
+    if (rst_i) begin
+      vi_state_q   <= VI_IDLE;
+      vi_rd_pend_q <= 1'b0;
+      vi_epoch_q   <= 8'd0;
+      vi_rd_tag_q  <= 16'd0;
+      vi_illegal_q <= 1'b0;
+      vi_is_vid_q  <= 1'b0;
+      vi_mask_en_q <= 1'b0;
+      vi_vta_q     <= 1'b0;
+      vi_vma_q     <= 1'b0;
+      vi_sew_q     <= 2'd0;
+      vi_lmul_q    <= 3'd0;
+      vi_vd_q      <= 5'd0;
+      vi_vs2_q     <= 5'd0;
+      vi_vl_q      <= 8'd0;
+      vi_vlmax_q   <= 8'd0;
+      vi_cur_q     <= 8'd0;
+      vi_sum_q     <= 8'd0;
+      vi_elems_q   <= 8'd0;
+      vi_res_q     <= 64'd0;
+      vi_gen_q     <= '0;
+      vi_rob_q     <= '0;
+      vi_uop_q     <= '0;
+    end else if (flush_i) begin
+      vi_state_q   <= VI_IDLE;
+      vi_rd_pend_q <= 1'b0;
+      vi_epoch_q   <= vi_epoch_q + 8'd1;
+    end else begin
+      if (vi_rd_v_c && vrf_rd_gnt_i[0]) begin
+        vi_rd_pend_q <= 1'b1;
+        vi_rd_tag_q  <= vi_rd_tag_c;
+      end
+
+      case (vi_state_q)
+        VI_IDLE: begin
+          if (viota_req_c) begin
+            vi_epoch_q   <= vi_epoch_q + 8'd1;
+            vi_rd_pend_q <= 1'b0;
+            vi_illegal_q <= vi_in_illegal_c;
+            vi_is_vid_q  <= exec_op_i[0];
+            vi_mask_en_q <= exec_mask_en_i;
+            vi_vta_q     <= cfg_vtype_i[6];
+            vi_vma_q     <= cfg_vtype_i[7];
+            vi_sew_q     <= cfg_vtype_i[4:3];
+            vi_lmul_q    <= cfg_vtype_i[2:0];
+            vi_vd_q      <= exec_vd_i;
+            vi_vs2_q     <= exec_vs2_i;
+            vi_vl_q      <= cfg_vl_i;
+            vi_vlmax_q   <= vi_in_vlmax_c;
+            vi_cur_q     <= {1'b0, cfg_vstart_i};
+            vi_sum_q     <= 8'd0;
+            vi_elems_q   <= 8'd0;
+            vi_res_q     <= 64'd0;
+            vi_gen_q     <= exec_gen_i;
+            vi_rob_q     <= exec_rob_index_i;
+            vi_uop_q     <= exec_uop_index_i;
+            if (vi_in_illegal_c || vi_in_noop_c)
+              vi_state_q <= VI_FINISH;
+            else
+              vi_state_q <= VI_STEP;
+          end
+        end
+
+        VI_STEP: begin
+          if (vi_cur_q >= vi_vlmax_q) begin
+            vi_state_q <= VI_FINISH;
+          end else if (vi_cur_q >= vi_vl_q) begin
+            if (vi_vta_q) begin
+              vi_res_q   <= vi_sew_mask_c;
+              vi_state_q <= VI_TAIL_WR;
+            end else begin
+              vi_state_q <= VI_FINISH;
+            end
+          end else if (vi_mask_en_q) begin
+            vi_state_q <= VI_RD_MASK;
+          end else if (vi_is_vid_q) begin
+            vi_res_q   <= {56'd0, vi_cur_q} & vi_sew_mask_c;
+            vi_state_q <= VI_WR;
+          end else begin
+            vi_state_q <= VI_RD_VS2;
+          end
+        end
+
+        VI_RD_MASK: if (vi_rd_rsp_ok_c) begin
+          vi_rd_pend_q <= 1'b0;
+          if (vi_mask_byte_c[vi_cur_q[2:0]]) begin
+            if (vi_is_vid_q) begin
+`ifdef MOSAIC_VEC_MUTANT_BAD_VIOTA_VID
+              // NEGATIVE CONTROL: vid.v writes compressed active count instead
+              // of architectural element index i (breaks Astra's dual-check).
+              vi_res_q   <= {56'd0, vi_sum_q} & vi_sew_mask_c;
+              vi_sum_q   <= vi_sum_q + 8'd1;
+`else
+              vi_res_q   <= {56'd0, vi_cur_q} & vi_sew_mask_c;
+`endif
+              vi_state_q <= VI_WR;
+            end else begin
+              vi_state_q <= VI_RD_VS2;
+            end
+          end else if (vi_vma_q) begin
+            vi_res_q   <= vi_sew_mask_c;
+            vi_state_q <= VI_WR;
+          end else begin
+            vi_res_q   <= 64'd0;
+            vi_state_q <= VI_COMP;
+          end
+        end
+
+        VI_RD_VS2: if (vi_rd_rsp_ok_c) begin
+          vi_rd_pend_q <= 1'b0;
+`ifdef MOSAIC_VEC_MUTANT_BAD_VIOTA_VID
+          // NEGATIVE CONTROL: viota.m writes inclusive prefix count instead of
+          // strict preceding count (off-by-1 whenever vs2[i] == 1).
+          vi_res_q     <= {56'd0, vi_sum_q + {7'd0, vi_mask_byte_c[vi_cur_q[2:0]]}} & vi_sew_mask_c;
+`else
+          vi_res_q     <= {56'd0, vi_sum_q} & vi_sew_mask_c;
+`endif
+          vi_sum_q     <= vi_sum_q + {7'd0, vi_mask_byte_c[vi_cur_q[2:0]]};
+          vi_state_q   <= VI_WR;
+        end
+
+        VI_WR: if (vrf_wr_gnt_i[0]) begin
+          vi_state_q <= VI_COMP;
+        end
+
+        VI_COMP: if (comp_ready_i[0]) begin
+          vi_elems_q <= vi_elems_q + 8'd1;
+          vi_cur_q   <= vi_cur_q + 8'd1;
+          vi_state_q <= VI_STEP;
+        end
+
+        VI_TAIL_WR: if (vrf_wr_gnt_i[0]) begin
+          vi_cur_q   <= vi_cur_q + 8'd1;
+          vi_state_q <= VI_STEP;
+        end
+
+        VI_FINISH: vi_state_q <= VI_IDLE;
+        default:   vi_state_q <= VI_IDLE;
+      endcase
+    end
+  end
+
+  logic div_active_c, vi_active_c;
+  assign div_active_c = (div_state_q != DIV_IDLE);
+  assign vi_active_c  = (vi_state_q  != VI_IDLE);
+
+  assign exec_busy_o       = div_active_c ? 1'b1 : (vi_active_c ? 1'b1 : base_exec_busy);
+  assign exec_done_o       = div_active_c ? ((div_state_q == DIV_FINISH) && !flush_i)
+                           : (vi_active_c ? ((vi_state_q  == VI_FINISH)  && !flush_i)
+                                          : base_exec_done);
+  assign exec_illegal_o    = div_active_c ? div_illegal_q
+                           : (vi_active_c ? vi_illegal_q : base_exec_illegal);
+  assign exec_trap_o       = (div_active_c || vi_active_c) ? 1'b0 : base_exec_trap;
+  assign exec_trap_elem_o  = (div_active_c || vi_active_c) ? 7'd0 : base_exec_trap_elem;
+  assign exec_sat_o        = (div_active_c || vi_active_c) ? 1'b0 : base_exec_sat;
+  assign exec_elems_o      = div_active_c ? div_elems_q
+                           : (vi_active_c ? vi_elems_q : base_exec_elems);
+  assign exec_cur_o        = div_active_c ? div_cur_q
+                           : (vi_active_c ? vi_cur_q : base_exec_cur);
+  assign exec_acc_o        = div_active_c ? div_res_q
+                           : (vi_active_c ? vi_res_q : base_exec_acc);
   assign fflags_pending_o  = pool_fflags_pending;
   assign fflags_arch_o     = pool_fflags_arch;
   assign o_commit_o        = pool_o_commit;
@@ -3223,8 +3520,8 @@ module mosaic_vec_exec_pool #(
   assign o_src_rd_ctr_o    = pool_o_src_rd_ctr;
   assign o_fpu_issues_o    = pool_o_fpu_issues;
   assign o_fpu_latency_o   = pool_o_fpu_latency;
-  assign o_last_latency_o  = div_active_c ? 8'd1 : base_o_last_latency;
-  assign active_slots_o    = div_active_c ? 5'd1 : base_active_slots;
+  assign o_last_latency_o  = (div_active_c || vi_active_c) ? 8'd1 : base_o_last_latency;
+  assign active_slots_o    = (div_active_c || vi_active_c) ? 5'd1 : base_active_slots;
 
   always_comb begin : p_div_slot_mux
     if (div_active_c) begin
@@ -3271,6 +3568,50 @@ module mosaic_vec_exec_pool #(
       comp_rob_index_o[ROB_INDEX_W-1:0] = div_rob_q;
       comp_uop_index_o[UOP_INDEX_W-1:0] = div_uop_q;
       wave_read_done_o[0]               = (div_state_q >= DIV_PREP);
+    end else if (vi_active_c) begin
+      vrf_rd_valid_o   = '0;
+      vrf_rd_base_o    = '0;
+      vrf_rd_elem_o    = '0;
+      vrf_rd_sew_o     = '0;
+      vrf_rd_lmul_o    = '0;
+      vrf_rd_tag_o     = '0;
+      vrf_wr_valid_o   = '0;
+      vrf_wr_base_o    = '0;
+      vrf_wr_elem_o    = '0;
+      vrf_wr_sew_o     = '0;
+      vrf_wr_lmul_o    = '0;
+      vrf_wr_data_o    = '0;
+      comp_valid_o     = '0;
+      comp_index_o     = '0;
+      comp_data_o      = '0;
+      comp_gen_o       = '0;
+      comp_rob_index_o = '0;
+      comp_uop_index_o = '0;
+      wave_read_done_o = '0;
+      numeric_req_o    = '0;
+      numeric_rsp_o    = '0;
+
+      vrf_rd_valid_o[0]    = vi_rd_v_c && !flush_i;
+      vrf_rd_base_o[4:0]   = vi_rd_base_c;
+      vrf_rd_elem_o[6:0]   = vi_rd_elem_c;
+      vrf_rd_sew_o[2:0]    = 3'd3; // mask byte read (8-bit)
+      vrf_rd_lmul_o[3:0]   = 4'd0; // single mask register (EMUL=1)
+      vrf_rd_tag_o[15:0]   = vi_rd_tag_c;
+
+      vrf_wr_valid_o[0]    = vi_wr_v_c;
+      vrf_wr_base_o[4:0]   = vi_vd_q;
+      vrf_wr_elem_o[6:0]   = vi_cur_q[6:0];
+      vrf_wr_sew_o[2:0]    = vi_vrf_sew_c;
+      vrf_wr_lmul_o[3:0]   = vi_vrf_lmul_c;
+      vrf_wr_data_o[63:0]  = vi_wr_data_c;
+
+      comp_valid_o[0]                   = (vi_state_q == VI_COMP) && !flush_i;
+      comp_index_o[6:0]                 = vi_cur_q[6:0];
+      comp_data_o[63:0]                 = vi_res_q;
+      comp_gen_o[GEN_W-1:0]             = vi_gen_q;
+      comp_rob_index_o[ROB_INDEX_W-1:0] = vi_rob_q;
+      comp_uop_index_o[UOP_INDEX_W-1:0] = vi_uop_q;
+      wave_read_done_o[0]               = (vi_state_q >= VI_WR);
     end else begin
       vrf_rd_valid_o   = base_vrf_rd_valid;
       vrf_rd_base_o    = base_vrf_rd_base;

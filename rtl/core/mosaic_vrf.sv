@@ -227,11 +227,15 @@ module mosaic_vrf #(
 );
 
   // ------------------------------------------------------------- localparams
-  localparam int unsigned WORDS_PER_REG = VLEN / BANK_W;              // 4
-  localparam int unsigned REGS_PER_ROW  = BANKS / WORDS_PER_REG;      // 8
-  localparam int unsigned ROWS          = VREGS / REGS_PER_ROW;       // 4
-  localparam int unsigned LAT_MAX       = RD_LATENCY + 1;             // one spare stage for the control
-  localparam int unsigned HZ_DEPTH      = LANES_MAX * LAT_MAX;
+  localparam int unsigned WORDS_PER_REG      = VLEN / BANK_W;              // 4
+  localparam int unsigned REGS_PER_ROW       = BANKS / WORDS_PER_REG;      // 8
+  localparam int unsigned ROWS               = VREGS / REGS_PER_ROW;       // 4
+  localparam int unsigned BANK_W_LOG2        = $clog2(BANK_W);             // 5
+  localparam int unsigned VLEN_LOG2          = $clog2(VLEN);               // 7
+  localparam int unsigned WORDS_PER_REG_LOG2 = $clog2(WORDS_PER_REG);      // 2
+  localparam int unsigned REGS_PER_ROW_LOG2  = $clog2(REGS_PER_ROW);       // 3
+  localparam int unsigned LAT_MAX            = RD_LATENCY + 1;             // one spare stage for the control
+  localparam int unsigned HZ_DEPTH           = LANES_MAX * LAT_MAX;
 
   localparam logic [ROWS-1:0] ROW_ONE = ROWS'(1);
 
@@ -318,7 +322,7 @@ module mosaic_vrf #(
     begin
       r = int'(regs);
       b = int'(bit_idx);
-      bank_of = 5'(((r % REGS_PER_ROW) * WORDS_PER_REG) + (b / BANK_W));
+      bank_of = 5'(((r & (REGS_PER_ROW - 1)) << WORDS_PER_REG_LOG2) + (b >> BANK_W_LOG2));
     end
   endfunction
 
@@ -329,9 +333,9 @@ module mosaic_vrf #(
 `ifdef MOSAIC_VRF_MUTANT_LOSE_ELEMENT
       // NEGATIVE CONTROL: the top row bit is dropped, so the four rows collapse
       // to two and registers 16-31 alias 0-15.
-      row_of = 2'((r / REGS_PER_ROW) % (ROWS / 2));
+      row_of = 2'((r >> REGS_PER_ROW_LOG2) & ((ROWS >> 1) - 1));
 `else
-      row_of = 2'(r / REGS_PER_ROW);
+      row_of = 2'(r >> REGS_PER_ROW_LOG2);
 `endif
     end
   endfunction
@@ -357,8 +361,8 @@ module mosaic_vrf #(
       bit_off  = int'(elem) * sew;
       a.ok     = (sew >= 8) && (sew <= int'(ELEN)) && (lmul >= -3) && (lmul <= 3) &&
                  ((bit_off + sew) <= grp_bits) && ((grp_base + grp_regs) <= int'(VREGS));
-      reg_off  = bit_off / int'(VLEN);
-      bit_in   = bit_off % int'(VLEN);
+      reg_off  = bit_off >> VLEN_LOG2;
+      bit_in   = bit_off & (int'(VLEN) - 1);
       phys     = grp_base + reg_off;
       a.phys   = phys;
       a.row    = int'(row_of(5'(phys)));
@@ -390,7 +394,7 @@ module mosaic_vrf #(
     int off;
     begin
       w0   = mem_q[row][bank0];
-      off  = int'(lo) % BANK_W;
+      off  = int'(lo) & (int'(BANK_W) - 1);
       data = '0;
       if (nbanks == 2'd1) begin
         data = ELEN'(w0 >> off);
@@ -435,7 +439,7 @@ module mosaic_vrf #(
 `ifdef MOSAIC_VRF_MUTANT_LANE_PERMUTE
       // NEGATIVE CONTROL: the physical register is offset by the runtime lane
       // quota, so a change of lane count permutes and aliases elements.
-      rd_ad[s].phys  = (rd_ad[s].phys + int'(lane_eff)) % int'(VREGS);
+      rd_ad[s].phys  = (rd_ad[s].phys + int'(lane_eff)) & (int'(VREGS) - 1);
       rd_ad[s].row   = int'(row_of(5'(rd_ad[s].phys)));
       rd_ad[s].bank0 = int'(bank_of(5'(rd_ad[s].phys), 7'(rd_ad[s].lo)));
       if (rd_ad[s].nbanks == 2) begin
@@ -511,7 +515,7 @@ module mosaic_vrf #(
       wr_ad[s] = resolve(wr_base_i[s*5 +: 5], wr_elem_i[s*7 +: 7], wr_sew_i[s*3 +: 3],
                          wr_lmul_i[s*4 +: 4]);
 `ifdef MOSAIC_VRF_MUTANT_LANE_PERMUTE
-      wr_ad[s].phys  = (wr_ad[s].phys + int'(lane_eff)) % int'(VREGS);
+      wr_ad[s].phys  = (wr_ad[s].phys + int'(lane_eff)) & (int'(VREGS) - 1);
       wr_ad[s].row   = int'(row_of(5'(wr_ad[s].phys)));
       wr_ad[s].bank0 = int'(bank_of(5'(wr_ad[s].phys), 7'(wr_ad[s].lo)));
       if (wr_ad[s].nbanks == 2) begin
@@ -578,7 +582,7 @@ module mosaic_vrf #(
   always_comb begin
     q_ad = resolve(q_base_i, q_elem_i, q_sew_i, q_lmul_i);
 `ifdef MOSAIC_VRF_MUTANT_LANE_PERMUTE
-    q_ad.phys  = (q_ad.phys + int'(lane_eff)) % int'(VREGS);
+    q_ad.phys  = (q_ad.phys + int'(lane_eff)) & (int'(VREGS) - 1);
     q_ad.row   = int'(row_of(5'(q_ad.phys)));
     q_ad.bank0 = int'(bank_of(5'(q_ad.phys), 7'(q_ad.lo)));
     if (q_ad.nbanks == 2) begin
@@ -668,7 +672,7 @@ module mosaic_vrf #(
           if (wr_ad[s].nbanks == 1) begin
             int unsigned off;
             logic [BANK_W-1:0] mask_w;
-            off    = wr_ad[s].lo % BANK_W;
+            off    = wr_ad[s].lo & (BANK_W - 1);
             mask_w = BANK_W'((64'(1) << (wr_ad[s].hi - wr_ad[s].lo)) - 64'd1) << off;
             mem_q[wr_ad[s].row][wr_ad[s].bank0] <=
                 ((mem_q[wr_ad[s].row][wr_ad[s].bank0] & ~mask_w) |

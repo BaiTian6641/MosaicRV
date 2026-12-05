@@ -1,0 +1,293 @@
+{
+  "schema_version": 1,
+  "audit_id": "w24-track-a1-rvv10-completeness-audit",
+  "date": "2026-12-05",
+  "baseline_commit": "7f58940f",
+  "target_sku": "W4_STD_PROD",
+  "target_top": "w4_chimera_mpu_axi4_top",
+  "target_profiles": {
+    "W4_STD_PROD": {
+      "vlen_bits": 128,
+      "elen_bits": 64,
+      "vec_enable": true,
+      "vec_compact_pipe128": true,
+      "vec_alu_caps_hex": "0x1FFDF",
+      "vec_fp_caps_hex": "0x7FFF",
+      "vec_lsu_caps_hex": "0x01",
+      "enable_w22_csrs": true,
+      "enable_vec_crypto": true
+    },
+    "p3": {
+      "vlen_bits": 128,
+      "elen_bits": 64,
+      "vec_enable": true,
+      "vec_compact_pipe128": false,
+      "vec_alu_caps_hex": "0x1FFDF",
+      "vec_fp_caps_hex": "0x7FFF",
+      "vec_lsu_caps_hex": "0x01"
+    }
+  },
+  "audited_rtl_sources": [
+    "rtl/core/mosaic_core.sv",
+    "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_vec_alu.sv",
+    "rtl/core/mosaic_vec_fp.sv",
+    "rtl/core/mosaic_vec_lsu.sv",
+    "rtl/core/mosaic_vec_desc.sv",
+    "rtl/core/mosaic_vec_cfg.sv",
+    "rtl/core/mosaic_vec_crypto.sv",
+    "rtl/core/mosaic_vrf.sv"
+  ],
+  "synthesis_hygiene": {
+    "tool": "yosys 0.69 + read_slang (--std 1800-2017 --single-unit -D SYNTHESIS)",
+    "mosaic_vrf": {
+      "dlatch": 0,
+      "div": 0,
+      "mod": 0,
+      "note": "All 16 pre-existing power-of-2 / and % cells in mosaic_vrf.sv replaced with shift/mask expressions."
+    },
+    "mosaic_vec_exec_pool_compact0": {
+      "dlatch": 0,
+      "div": 0,
+      "mod": 0
+    },
+    "w4_chimera_mpu_axi4_top": {
+      "dlatch": 0,
+      "div": 0,
+      "mod": 0,
+      "total_cells": 602564,
+      "assertion": "select -assert-none t:$dlatch t:$div t:$mod PASS"
+    }
+  },
+  "honest_verdict": {
+    "w4_std_prod_full_rvv10_instruction_completeness": "PARTIAL_WITH_FAIL_CLOSED_GAPS_DOCUMENTED",
+    "newly_closed_in_s1_and_a1": [
+      "vdivu.vv", "vdivu.vx", "vdiv.vv", "vdiv.vx",
+      "vremu.vv", "vremu.vx", "vrem.vv", "vrem.vx",
+      "viota.m", "vid.v"
+    ],
+    "fail_closed_behavior": "Every undecoded or unsupported RVV 1.0 encoding falls through mosaic_core.sv:8113 to vec_family_c=5'd31 and traps EXC_ILLEGAL_INSN (mcause=2) at the ROB head with zero VRF/CSR/memory side effects."
+  },
+  "groups": [
+    {
+      "section": "RVV 1.0 §6 Configuration-Setting & CSRs",
+      "status": "COMPLETE",
+      "implemented_and_decoded": [
+        "vsetvli", "vsetivli", "vsetvl",
+        "CSR vstart (0x008)", "CSR vxsat (0x009)", "CSR vxrm (0x00A)", "CSR vcsr (0x00F)",
+        "CSR vl (0xC20)", "CSR vtype (0xC21)", "CSR vlenb (0xC22)"
+      ],
+      "unimplemented_fail_closed": [],
+      "rtl_location": "rtl/core/mosaic_core.sv:7522-7541, rtl/core/mosaic_vec_cfg.sv"
+    },
+    {
+      "section": "RVV 1.0 §7 Vector Loads and Stores",
+      "status": "PARTIAL",
+      "implemented_and_decoded": [
+        "vle8.v", "vle16.v", "vle32.v", "vle64.v",
+        "vse8.v", "vse16.v", "vse32.v", "vse64.v"
+      ],
+      "unimplemented_fail_closed": [
+        "vlse{8,16,32,64}.v (strided loads -- implemented in standalone mosaic_vec_lsu.sv, gated off by VEC_LSU_CAPS=0x01 and undecoded in mosaic_core.sv)",
+        "vsse{8,16,32,64}.v (strided stores -- standalone LSU only, undecoded at core)",
+        "vluxei{8,16,32,64}.v, vloxei{8,16,32,64}.v, vsuxei{8,16,32,64}.v, vsoxei{8,16,32,64}.v (indexed loads/stores -- standalone LSU only, undecoded at core)",
+        "vle{8,16,32,64}ff.v (unit-stride fault-only-first loads -- standalone restart/LSU only, undecoded at core)",
+        "vlm.v, vsm.v (unit-stride mask load/store -- standalone LSU only, undecoded at core)",
+        "vl{1,2,4,8}re{8,16,32,64}.v, vs{1,2,4,8}r.v (whole-register loads/stores -- standalone LSU only, undecoded at core)",
+        "vlseg*, vsseg*, vlsseg*, vssseg*, vluxseg*, vloxseg*, vsuxseg*, vsoxseg*, vlseg*ff (segmented loads/stores -- standalone LSU only, undecoded at core)"
+      ],
+      "rtl_location": "rtl/core/mosaic_core.sv:8009-8041, rtl/core/mosaic_core.sv:2920, rtl/core/mosaic_vec_lsu.sv"
+    },
+    {
+      "section": "RVV 1.0 §11 Vector Integer Arithmetic",
+      "status": "PARTIAL",
+      "implemented_and_decoded": [
+        "vadd.vv", "vadd.vx", "vadd.vi", "vsub.vv", "vsub.vx", "vrsub.vx", "vrsub.vi",
+        "vwaddu.vv", "vwaddu.vx", "vwaddu.wv", "vwaddu.wx",
+        "vwadd.vv", "vwadd.vx", "vwadd.wv", "vwadd.wx",
+        "vwsubu.vv", "vwsubu.vx", "vwsubu.wv", "vwsubu.wx",
+        "vwsub.vv", "vwsub.vx", "vwsub.wv", "vwsub.wx",
+        "vand.vv", "vand.vx", "vand.vi", "vor.vv", "vor.vx", "vor.vi", "vxor.vv", "vxor.vx", "vxor.vi",
+        "vsll.vv", "vsll.vx", "vsll.vi", "vsrl.vv", "vsrl.vx", "vsrl.vi", "vsra.vv", "vsra.vx", "vsra.vi",
+        "vmseq.vv", "vmseq.vx", "vmsne.vv", "vmsne.vx",
+        "vmsltu.vv", "vmsltu.vx", "vmslt.vv", "vmslt.vx",
+        "vmsleu.vv", "vmsleu.vx", "vmsle.vv", "vmsle.vx",
+        "vmsgtu.vv", "vmsgtu.vx", "vmsgt.vv", "vmsgt.vx",
+        "vminu.vv", "vminu.vx", "vmin.vv", "vmin.vx", "vmaxu.vv", "vmaxu.vx", "vmax.vv", "vmax.vx",
+        "vmul.vv", "vmul.vx", "vmulh.vv", "vmulh.vx", "vmulhu.vv", "vmulhu.vx", "vmulhsu.vv", "vmulhsu.vx",
+        "vdivu.vv", "vdivu.vx", "vdiv.vv", "vdiv.vx", "vremu.vv", "vremu.vx", "vrem.vv", "vrem.vx",
+        "vwmulu.vv", "vwmulu.vx", "vwmulsu.vv", "vwmulsu.vx", "vwmul.vv", "vwmul.vx"
+      ],
+      "unimplemented_fail_closed": [
+        "vzext.vf2", "vzext.vf4", "vzext.vf8", "vsext.vf2", "vsext.vf4", "vsext.vf8",
+        "vadc.vvm", "vadc.vxm", "vadc.vim", "vmadc.vvm", "vmadc.vxm", "vmadc.vim", "vmadc.vv", "vmadc.vx", "vmadc.vi",
+        "vsbc.vvm", "vsbc.vxm", "vmsbc.vvm", "vmsbc.vxm", "vmsbc.vv", "vmsbc.vx",
+        "vnsrl.wv", "vnsrl.wx", "vnsrl.wi", "vnsra.wv", "vnsra.wx", "vnsra.wi (F_NARROW bit 5 disabled in VEC_ALU_CAPS=0x1FFDF and undecoded in mosaic_core.sv)",
+        "vmseq.vi", "vmsne.vi", "vmsleu.vi", "vmsle.vi", "vmsgtu.vi", "vmsgt.vi (mosaic_core.sv:7587 excludes OPIVI form)",
+        "vmacc.vv", "vmacc.vx", "vnmsac.vv", "vnmsac.vx", "vmadd.vv", "vmadd.vx", "vnmsub.vv", "vnmsub.vx (pipe128 has internal family 2 ops 4..7, undecoded in mosaic_core.sv)",
+        "vwmaccu.vv", "vwmaccu.vx", "vwmacc.vv", "vwmacc.vx", "vwmaccsu.vv", "vwmaccsu.vx", "vwmaccus.vx",
+        "vmerge.vvm", "vmerge.vxm", "vmerge.vim", "vmv.v.v", "vmv.v.x", "vmv.v.i"
+      ],
+      "rtl_location": "rtl/core/mosaic_core.sv:7542-7780, rtl/core/mosaic_vec_exec_pool.sv:2839-3203"
+    },
+    {
+      "section": "RVV 1.0 §12 Vector Fixed-Point Arithmetic",
+      "status": "PARTIAL",
+      "implemented_and_decoded": [
+        "vsaddu.vv", "vsaddu.vx", "vsadd.vv", "vsadd.vx",
+        "vssubu.vv", "vssubu.vx", "vssub.vv", "vssub.vx",
+        "vaaddu.vv", "vaaddu.vx", "vaadd.vv", "vaadd.vx",
+        "vasubu.vv", "vasubu.vx", "vasub.vv", "vasub.vx"
+      ],
+      "unimplemented_fail_closed": [
+        "vsaddu.vi", "vsadd.vi (mosaic_core.sv:7592 excludes OPIVI form)",
+        "vsmul.vv", "vsmul.vx",
+        "vssrl.vv", "vssrl.vx", "vssrl.vi", "vssra.vv", "vssra.vx", "vssra.vi",
+        "vnclipu.wv", "vnclipu.wx", "vnclipu.wi", "vnclip.wv", "vnclip.wx", "vnclip.wi (F_NARROW bit 5 disabled in VEC_ALU_CAPS=0x1FFDF and undecoded)"
+      ],
+      "rtl_location": "rtl/core/mosaic_core.sv:7592-7595, 7755-7759"
+    },
+    {
+      "section": "RVV 1.0 §13 Vector Floating-Point + Zvfhmin",
+      "status": "PARTIAL_ON_W4_STD_PROD_COMPLETE_ON_P3_FOR_DECODED_F32_F64",
+      "implemented_and_decoded": [
+        "vfadd.vv", "vfadd.vf", "vfsub.vv", "vfsub.vf", "vfrsub.vf",
+        "vfmul.vv", "vfmul.vf", "vfdiv.vv", "vfdiv.vf", "vfrdiv.vf",
+        "vfwadd.vv", "vfwadd.vf", "vfwadd.wv", "vfwadd.wf",
+        "vfwsub.vv", "vfwsub.vf", "vfwsub.wv", "vfwsub.wf",
+        "vfwmul.vv", "vfwmul.vf",
+        "vfmacc.vv", "vfmacc.vf", "vfnmacc.vv", "vfnmacc.vf",
+        "vfmsac.vv", "vfmsac.vf", "vfnmsac.vv", "vfnmsac.vf",
+        "vfmadd.vv", "vfmadd.vf", "vfnmadd.vv", "vfnmadd.vf",
+        "vfmsub.vv", "vfmsub.vf", "vfnmsub.vv", "vfnmsub.vf",
+        "vfwmacc.vv", "vfwmacc.vf", "vfwnmacc.vv", "vfwnmacc.vf",
+        "vfwmsac.vv", "vfwmsac.vf", "vfwnmsac.vv", "vfwnmsac.vf",
+        "vfsqrt.v", "vfrsqrt7.v", "vfrec7.v", "vfclass.v",
+        "vfmin.vv", "vfmin.vf", "vfmax.vv", "vfmax.vf",
+        "vfsgnj.vv", "vfsgnj.vf", "vfsgnjn.vv", "vfsgnjn.vf", "vfsgnjx.vv", "vfsgnjx.vf",
+        "vmfeq.vv", "vmfeq.vf", "vmfne.vv", "vmfne.vf", "vmflt.vv", "vmflt.vf", "vmfle.vv", "vmfle.vf", "vmfgt.vf", "vmfge.vf",
+        "vfmerge.vfm", "vfmv.v.f", "vfmv.f.s", "vfmv.s.f",
+        "vfcvt.xu.f.v", "vfcvt.x.f.v", "vfcvt.f.xu.v", "vfcvt.f.x.v", "vfcvt.rtz.xu.f.v", "vfcvt.rtz.x.f.v",
+        "vfwcvt.f.f.v (Zvfhmin f16->f32 and f32->f64)",
+        "vfncvt.f.f.w (Zvfhmin f32->f16 and f64->f32)",
+        "vfncvt.rod.f.f.w"
+      ],
+      "decoded_on_p3_fail_closed_on_w4_std_prod_compact_pipe128": [
+        "vfwcvt.xu.f.v", "vfwcvt.x.f.v", "vfwcvt.f.xu.v", "vfwcvt.f.x.v", "vfwcvt.rtz.xu.f.v", "vfwcvt.rtz.x.f.v",
+        "vfncvt.xu.f.w", "vfncvt.x.f.w", "vfncvt.f.xu.w", "vfncvt.f.x.w", "vfncvt.rtz.xu.f.w", "vfncvt.rtz.x.f.w"
+      ],
+      "unimplemented_fail_closed": [
+        "Zvfh optional FP16 arithmetic (not claimed; only mandatory Zvfhmin f16<->f32 conversions are claimed)"
+      ],
+      "rtl_location": "rtl/core/mosaic_core.sv:7781-8007, rtl/core/mosaic_vec_exec_pool.sv:299-308, rtl/core/mosaic_vec_fp.sv"
+    },
+    {
+      "section": "RVV 1.0 §14 Vector Reduction Operations",
+      "status": "COMPLETE",
+      "implemented_and_decoded": [
+        "vredsum.vs", "vredand.vs", "vredor.vs", "vredxor.vs",
+        "vredminu.vs", "vredmin.vs", "vredmaxu.vs", "vredmax.vs",
+        "vwredsumu.vs", "vwredsum.vs",
+        "vfredosum.vs", "vfredusum.vs", "vfredmin.vs", "vfredmax.vs",
+        "vfwredosum.vs", "vfwredusum.vs"
+      ],
+      "unimplemented_fail_closed": [],
+      "rtl_location": "rtl/core/mosaic_core.sv:7615-7620, 7702-7718, 7800-7814, 7904-7909"
+    },
+    {
+      "section": "RVV 1.0 §15 Vector Mask Instructions",
+      "status": "PARTIAL",
+      "implemented_and_decoded": [
+        "vmand.mm", "vmnand.mm", "vmandn.mm", "vmxor.mm", "vmor.mm", "vmnor.mm", "vmorn.mm", "vmxnor.mm",
+        "vmsbf.m", "vmsif.m", "vmsof.m",
+        "viota.m (Track A1: 157/157 functional + 17/17 illegal-trap + BAD_VIOTA_VID mutant KILLED)",
+        "vid.v (Track A1: 157/157 functional + 17/17 illegal-trap + BAD_VIOTA_VID mutant KILLED)"
+      ],
+      "unimplemented_fail_closed": [
+        "vcpop.m / vpopc.m (OPMVV funct6=010000 rs1=10000 -- writes scalar GPR rd, undecoded in mosaic_core.sv)",
+        "vfirst.m (OPMVV funct6=010000 rs1=10001 -- writes scalar GPR rd, undecoded in mosaic_core.sv)"
+      ],
+      "rtl_location": "rtl/core/mosaic_core.sv:7655-7715, rtl/core/mosaic_vec_exec_pool.sv:3206-3520"
+    },
+    {
+      "section": "RVV 1.0 §16 Vector Permutation Instructions",
+      "status": "PARTIAL",
+      "implemented_and_decoded": [
+        "vslideup.vx", "vslideup.vi", "vslidedown.vx", "vslidedown.vi",
+        "vfslide1up.vf", "vfslide1down.vf",
+        "vrgather.vv", "vrgather.vx", "vrgather.vi",
+        "vcompress.vm",
+        "vfmv.f.s", "vfmv.s.f"
+      ],
+      "unimplemented_fail_closed": [
+        "vmv.x.s", "vmv.s.x (integer scalar moves)",
+        "vslide1up.vx", "vslide1down.vx (implemented in mosaic_vec_alu/exec_pool family 12 ops 2/3, undecoded in mosaic_core.sv OPMVX)",
+        "vrgatherei16.vv",
+        "vmv1r.v", "vmv2r.v", "vmv4r.v", "vmv8r.v (whole-register moves)"
+      ],
+      "rtl_location": "rtl/core/mosaic_core.sv:7576-7584, 7732-7738, 7818-7825, 7983-7991"
+    },
+    {
+      "section": "Mandatory RVA23 Zvbb (Vector Basic Bit-Manipulation)",
+      "status": "COMPLETE",
+      "implemented_and_decoded": [
+        "vandn.vv", "vandn.vx",
+        "vbrev.v", "vbrev8.v", "vrev8.v", "vclz.v", "vctz.v", "vcpop.v",
+        "vrol.vv", "vrol.vx", "vror.vv", "vror.vx", "vror.vi",
+        "vwsll.vv", "vwsll.vx", "vwsll.vi"
+      ],
+      "unimplemented_fail_closed": [],
+      "rtl_location": "rtl/core/mosaic_core.sv:7566-7568, 7599-7614, 7677-7696"
+    },
+    {
+      "section": "Optional Vector Crypto (Zvkng / Zvksg / Zvbc, ENABLE_W22_CSRS=1)",
+      "status": "PARTIAL",
+      "implemented_and_decoded": [
+        "vclmul.vv", "vclmulh.vv",
+        "vaesdm.vv", "vaesdf.vv", "vaesem.vv", "vaesef.vv",
+        "vaesdm.vs", "vaesdf.vs", "vaesem.vs", "vaesef.vs", "vaesz.vs",
+        "vaeskf1.vi", "vaeskf2.vi",
+        "vgmul.vv", "vghsh.vv",
+        "vsha2ms.vv", "vsha2ch.vv", "vsha2cl.vv",
+        "vsm4r.vv", "vsm4r.vs", "vsm3c.vi"
+      ],
+      "unimplemented_fail_closed": [
+        "vclmul.vx", "vclmulh.vx (Zvbc .vx forms)",
+        "vsm4k.vi (Zvksed key schedule)",
+        "vsm3me.vv (Zvksh message expansion)"
+      ],
+      "rtl_location": "rtl/core/mosaic_core.sv:7738-7750, 8043-8101, rtl/core/mosaic_vec_crypto.sv"
+    }
+  ],
+  "verification_receipts": {
+    "viota_vid_functional_cases": {
+      "passed": 157,
+      "total": 157,
+      "astra_dual_check_passed": 32,
+      "astra_dual_check_total": 32,
+      "legal_sew_lmul_pairs_covered": 22,
+      "legal_sew_lmul_pairs_total": 22,
+      "harness": "sim/tb/tb_w24_rvv_viota_vid.cpp",
+      "oracle": "sim/tb/rvv_viota_vid_oracle.py"
+    },
+    "viota_vid_illegal_traps": {
+      "passed": 17,
+      "total": 17,
+      "checks": "mcause==2, exact mepc, vstart preserved, 0 VRF clobber"
+    },
+    "viota_vid_negative_control_mutant": {
+      "define": "MOSAIC_VEC_MUTANT_BAD_VIOTA_VID",
+      "killed": true,
+      "exit_code": 1,
+      "observed_failed_cases": 103,
+      "observed_passed_cases": 54,
+      "total_cases": 157
+    },
+    "rvv_div_rem_regression": {
+      "passed": 81,
+      "total": 81,
+      "harness": "sim/tb/tb_w24_rvv_div_and_identity.cpp",
+      "oracle": "sim/tb/rvv_div_oracle.py"
+    }
+  }
+}

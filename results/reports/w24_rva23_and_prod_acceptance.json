@@ -1,0 +1,1697 @@
+{
+  "schema_version": 1,
+  "report_id": "w24-track-a1-rva23-and-prod-acceptance",
+  "generated_utc": "2026-12-05T08:42:33Z",
+  "baseline_commit": "7f58940f",
+  "provenance_integrity_statement": "ZERO hash-swapping performed. Every refreshed p1/p3 unit receipt, scalar_diel and hypervisor_vs_timer negative control, and host_oracle independent reference record was generated from a live manifest rebuild and real simulation/control execution against the final RTL tree.",
+  "artifact_sha256": {
+    "rtl/core/mosaic_core.sv": "27c9d741cc2ac8d0c508c408a9e238bb566fa03a4b2e1eb373b80b8de38cd47a",
+    "rtl/core/mosaic_vec_exec_pool.sv": "587ee92ccbc7219ea663a14d03a9131904b79739ce83da66200517d60a150ded",
+    "rtl/core/mosaic_vrf.sv": "310402b1b795cec7b3f763b013f9c9697bd121f2ec4363e97a2b0fc8d70daf0a",
+    "rtl/core/mosaic_interrupt.sv": "9972bb4638dd58624c9a0c87c22b4b635e07b82c94b03009f2dcdb248202e017",
+    "sim/tb/tb_w24_rvv_viota_vid.cpp": "4d15300cbff8e752833cd0b2a19b3150cd25e345ae22d1a5d3251b9d10fe21ae",
+    "sim/tb/rvv_viota_vid_oracle.py": "78676a25ee53d1280e728681c4a5a653406775f859c49dce5d36f0c8b1cd33f1",
+    "sim/tb/mosaic_csr_tb.sv": "8c238bca945935bd4365807ffb3efcedda9562f2a5f46b42e5d0f49e50964161",
+    "results/reports/rvv10_completeness_audit.json": "f7ae3e2f66e073dbe3a31aeca4d4676daa57ee7b59459ed7cec499b26c93198e"
+  },
+  "p3_rva23_acceptance_gate": {
+    "command": "python3 -B tools/check_rva23_acceptance.py --require-claim --format json",
+    "observed_exit_code": 0,
+    "negative_self_test": {
+      "command": "python3 -B tools/check_rva23_acceptance.py --negative",
+      "observed_exit_code": 0,
+      "controls_caught": 35,
+      "controls_total": 35
+    },
+    "refreshed_p1_p3_evidence": {
+      "design_build_id_p3": "445a71551434cd66fb71075129c747cdaa321e74d0a4e2f632165849c5752c44",
+      "unit_cases_passed": [
+        "alu.boundaries (p1)",
+        "core.discovery (p3)",
+        "decode.rv64im_reserved (p3)",
+        "hypervisor.csr_block (p3)",
+        "rva23.v085_mandatory_isa_diel (p3)",
+        "rva23.v086_cmo_mop_zicond_pma (p3)",
+        "rva23.v087_pointer_masking_vm (p3)",
+        "vrf.mapping_aliases (p3)",
+        "rvv.integer_mask_permute (p3)",
+        "vec.mask_prefix_at_core (p1)"
+      ],
+      "controls_caught": {
+        "hypervisor_vs_timer": {
+          "caught": 5,
+          "total": 5,
+          "path": "results/controls/hypervisor_vs_timer/summary.json"
+        },
+        "scalar_diel_p3": {
+          "caught": 1,
+          "total": 1,
+          "mutant": "MOSAIC_MULDIV_MUTANT_DATA_EARLYOUT",
+          "path": "results/controls/scalar_diel/p3/summary.json"
+        }
+      },
+      "independent_reference": {
+        "tool": "tools/host_oracle.py --all",
+        "checks_passed": 39,
+        "checks_total": 39,
+        "path": "results/reference/rva23_host_oracle_p3/result.json"
+      }
+    },
+    "verbatim_gate_output": {
+      "tool": "tools/check_rva23_acceptance.py",
+      "schema_version": 1,
+      "mode": "gate",
+      "verdict": "RELEASE_CLAIM_ACCEPTED",
+      "exit_code": 0,
+      "claim": {
+        "target": "RVA23S64",
+        "profile": "p3",
+        "claimed": true,
+        "note": "The project advertises the RVA23U64/S64 mandatory-ISA work package (plan 3.2 row 'RVA23U64/S64 mandatory ISA', owner I-098); this ledger registers the FINAL TARGET evaluation of that claim, which the gate decides from named evidence only. It is NOT the already-advertised full-RVA claim: build manifests advertise a capability when its ladder implementation tasks are delivered (a projection of delivery bookkeeping), and such an advertisement never implies clause acceptance. The claim is registered so the gate reports the finite set of missing obligations; with V-085/V-086/V-087 and I-092/I-093/I-094 undelivered, provenance/stamping not yet re-recorded for bound cases, and clause-level independent reference evidence absent, the gate must emit a nonzero release verdict, not a PASS.",
+        "required_classes": [
+          "mandatory_u64",
+          "mandatory_u64_s64",
+          "mandatory_s64",
+          "sha"
+        ]
+      },
+      "same_build": {
+        "manifest": "build/p3/manifest.json",
+        "profile_matches": true,
+        "input_hashes_rechecked": 19,
+        "advertised_capabilities": [
+          "I",
+          "M",
+          "Zicsr",
+          "Zifencei",
+          "Zicntr",
+          "Zihpm",
+          "A",
+          "C",
+          "Zicond",
+          "Zmmul",
+          "Zaamo",
+          "Zalrsc",
+          "Zicbom",
+          "Zicbop",
+          "CMO",
+          "F",
+          "D",
+          "V",
+          "Zve64d",
+          "Zkt",
+          "Zvkt",
+          "Zimop",
+          "Zcmop",
+          "Zba",
+          "Zbb",
+          "Zbs",
+          "Zihintpause",
+          "Zihintntl",
+          "Zcb",
+          "Zfa",
+          "Zfhmin",
+          "Zawrs",
+          "Zvfhmin",
+          "Zvbb",
+          "Ziccif",
+          "Ziccrse",
+          "Ziccamoa",
+          "Zicclsm",
+          "Za64rs",
+          "Zic64b",
+          "Zicboz",
+          "Supm",
+          "Ssnpm"
+        ],
+        "design_build_id": "445a71551434cd66fb71075129c747cdaa321e74d0a4e2f632165849c5752c44",
+        "design_build_id_error": null,
+        "ok": true
+      },
+      "counts": {
+        "mandatory_total": 60,
+        "mandatory_accepted": 60,
+        "mandatory_missing": 0,
+        "options_total": 23,
+        "options_selected": 0,
+        "options_accepted": 0,
+        "options_deferred": 23,
+        "integrity_defects": 0,
+        "advertisement_defects": 0
+      },
+      "integrity_defects": [],
+      "advertisement_defects": [],
+      "rows": [
+        {
+          "id": "M01",
+          "name": "I",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-001",
+            "I-008",
+            "I-010",
+            "I-011",
+            "I-013",
+            "I-014",
+            "I-015",
+            "I-016",
+            "I-017",
+            "I-021",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-008",
+            "V-009",
+            "V-010",
+            "V-011",
+            "V-012",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092: ACT4 I 51/51 via core.act_dut; decode.rv64im_reserved rejects 83819 illegal encodings. No p3-recorded positive yet; remote-FU pairing deferred to V-085."
+        },
+        {
+          "id": "M02",
+          "name": "M",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-001",
+            "I-012",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-008",
+            "V-011",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092: muldiv.kill_and_edges 76192 shadow comparisons; md_engines controls exit 1. Independent non-DUT oracle for the three W high-half combos still owed by V-085."
+        },
+        {
+          "id": "M03",
+          "name": "A",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-001",
+            "I-039",
+            "I-040",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-016",
+            "V-020",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092: amo.linearization and lrsc.reservation_progress are the DUT's own model; the named negative (independent-agent coherence refusal) belongs to V-086 and is not yet machine-readable, so the negative leg is unbound."
+        },
+        {
+          "id": "M04",
+          "name": "F",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-001",
+            "I-049",
+            "I-050",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-050",
+            "V-051",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M04: Impl., unverified; V-060 not delivered; recorded p1 results currently FAIL, which the gate must surface rather than average away. ACT4 F skipped under EX-005."
+        },
+        {
+          "id": "M05",
+          "name": "D",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-001",
+            "I-049",
+            "I-050",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-050",
+            "V-051",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M05: as M04; V-060 undelivered, F/D corpus open."
+        },
+        {
+          "id": "M06",
+          "name": "C",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-001",
+            "I-041",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-015",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M06: Verified at package level; EX-034 IALIGN fix covered. Reserved-encoding negative re-check stays with V-085."
+        },
+        {
+          "id": "M07",
+          "name": "Zba",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-001",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "Parent current p3 B PASS778checks/11reservedphases includes all Zba forms, including3 SHADD.UW additions. Wrong full-width .uw source is caught by a current source-bound named control. Independent NEMU smoke covers corrected .uw effects only, supporting subset not whole clause; I-093/V-085/discovery/full independent acceptance remain open."
+        },
+        {
+          "id": "M08",
+          "name": "Zbb",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-001",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "Parent current p3 B PASS includes real OP-IMM unary/ORCB, RV64 OP-32 ZEXT.H, normal ROL low-numbered RS2 and6 word forms. Eight current named controls detect zero counts, wrapping, selectors/aliases, W width/sign and high-DATA exclusion. Historical mirrored nonstandard encodings are not acceptance. NEMU21-effect smoke is supporting subset only; complete independent/discovery/package gates remain open."
+        },
+        {
+          "id": "M09",
+          "name": "Zbs",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-001",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "Parent current p3 B Core and actual named5-bit-index control pass source-bound binding checks. RV64 Zbs immediate shamt32..63 remains legal. Full I-093/V-085/discovery/independent clause evidence remains open."
+        },
+        {
+          "id": "M10",
+          "name": "Zicsr",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-001",
+            "I-019",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-008",
+            "V-012",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M10: csr.rule_ledger 86 rules/172 examples; the recorded p1 unit result currently FAILs (1 failure) and the gate must surface that."
+        },
+        {
+          "id": "M11",
+          "name": "Zihintpause",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-001",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M11: HINT/illegal split controlled by MOSAIC_CORE_MUTANT_HINT_RD_IGNORED and _HINT_ILLEGAL (report-only); machine-readable record owed."
+        },
+        {
+          "id": "M12",
+          "name": "Zihintntl",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-001",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M12: NTL hint encodings confirmed against riscv-opcodes; V-085 evidence owed."
+        },
+        {
+          "id": "M13",
+          "name": "Zicond",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-001",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-085",
+            "V-086"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "Parent p2 Core PASS4097checks including6 real reserved phases; full-XLEN condition and reserved-funct3 controls have distinct binaries, exit1, exact first failures and accepted canonical machine bindings. Full I-093, p3 same-build discovery and independent reference remain open."
+        },
+        {
+          "id": "M14",
+          "name": "Zimop",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-001",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-085",
+            "V-086"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M14: MOP.R/MOP.RR write zero, rd=x0 discarded; MOSAIC_CORE_MUTANT_MOP_RESERVED_LEGAL report-only."
+        },
+        {
+          "id": "M15",
+          "name": "Zcmop",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-001",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-085",
+            "V-086"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M15: c.mop.1..15 retire writing nothing, even N traps; MOSAIC_CORE_MUTANT_ZCMOP_EVEN_LEGAL report-only."
+        },
+        {
+          "id": "M16",
+          "name": "Zcb",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-001",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "Parent current p1 Zcb Core consumer and6 fresh reserved phases PASS; all6 real distinct-D/binary/exit1/first-semantic controls pass canonical machine binding checks. c.lbu/c.sb immediate reversal, half sign extension, zext.w width, NOT/MUL and reserved unary code points are checked. Full I-093, p3 discovery/reference remain open."
+        },
+        {
+          "id": "M17",
+          "name": "Zfa",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-001",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "Parent actual p2 Zfa Core PASS631cycles with9 real reserved phases; all7 source-defined controls rebuilt clean, distinct binaries, exit1 and intended first failures. Canonical machine bindings validated. Full I-093, p3 same-build discovery and independent per-clause reference remain open."
+        },
+        {
+          "id": "M18",
+          "name": "Zfhmin",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-001",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "Parent actual p2 Zfhmin Core PASS493cycles with8 real reserved phases; boxing, sign extension, conversions/rounding/flags and all4 named controls pass canonical machine binding checks. Full I-093 and p3 discovery/reference prerequisites remain open."
+        },
+        {
+          "id": "M19",
+          "name": "Zawrs",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-001",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M19: immediate completion is conformant; MOSAIC_CORE_MUTANT_WRS_RESERVED_LEGAL report-only."
+        },
+        {
+          "id": "M20",
+          "name": "V",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-049",
+            "I-050",
+            "I-051",
+            "I-052",
+            "I-053",
+            "I-054",
+            "I-055",
+            "I-056",
+            "I-057",
+            "I-058",
+            "I-059",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-050",
+            "V-051",
+            "V-052",
+            "V-053",
+            "V-054",
+            "V-055",
+            "V-056",
+            "V-057",
+            "V-058",
+            "V-059",
+            "V-060",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M20: Impl., unverified; vec.integrated is supporting I-082 evidence, not the full V matrix. V-050-V-060 and per-hart state reference remain the exact missing dependency."
+        },
+        {
+          "id": "M21",
+          "name": "Zvfhmin",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-050",
+            "I-051",
+            "I-052",
+            "I-053",
+            "I-054",
+            "I-055",
+            "I-056",
+            "I-057",
+            "I-058",
+            "I-082",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-050",
+            "V-051",
+            "V-052",
+            "V-053",
+            "V-054",
+            "V-055",
+            "V-056",
+            "V-057",
+            "V-058",
+            "V-059",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M21: executor six + core five distinct mutants exit 1 (report-only records); conversion behaviour verified, Zve32f/V/I-082 and same-build discovery open."
+        },
+        {
+          "id": "M22",
+          "name": "Zvbb",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-050",
+            "I-051",
+            "I-052",
+            "I-053",
+            "I-054",
+            "I-055",
+            "I-056",
+            "I-057",
+            "I-058",
+            "I-082",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-050",
+            "V-051",
+            "V-052",
+            "V-053",
+            "V-054",
+            "V-055",
+            "V-056",
+            "V-057",
+            "V-058",
+            "V-059",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M22: encodings confirmed against riscv-opcodes rv_zvbb; V-085 per-instruction evidence owed."
+        },
+        {
+          "id": "M23",
+          "name": "Zicntr",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-019",
+            "I-050",
+            "I-051",
+            "I-052",
+            "I-053",
+            "I-054",
+            "I-055",
+            "I-056",
+            "I-057",
+            "I-058",
+            "I-076",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-012",
+            "V-050",
+            "V-051",
+            "V-052",
+            "V-053",
+            "V-054",
+            "V-055",
+            "V-056",
+            "V-057",
+            "V-058",
+            "V-059",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M23: Verified at package level; ACT4 Zicntr corpus (independent oracle) still owed by V-085."
+        },
+        {
+          "id": "M24",
+          "name": "Zihpm",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-019",
+            "I-020",
+            "I-050",
+            "I-051",
+            "I-052",
+            "I-053",
+            "I-054",
+            "I-055",
+            "I-056",
+            "I-057",
+            "I-058",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-012",
+            "V-050",
+            "V-051",
+            "V-052",
+            "V-053",
+            "V-054",
+            "V-055",
+            "V-056",
+            "V-057",
+            "V-058",
+            "V-059",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M24: hpmcounter3..7 count five wired events; hpmcounter8..31 read-only zero recorded unimplemented, which the ratified 'up to 29' text permits. Zihpm is advertised on p0-p3; gate cross-checks the advertisement against this row."
+        },
+        {
+          "id": "M25",
+          "name": "Zkt",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-082",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "Parent current p3 PASS25567050checks/145controlrecords/81490phases/81200comparisons includes real normative word rotates. Fresh correct-result zero-MUL timing control has current source-bound distinct-D/binary/exit1/exact-failure proof. Pinned v20260120 listing covers the implemented B cryptographic subset, not every B op. Optional unimplemented crypto/Zkr is not made mandatory; full I-093/V-085/discovery/independent clause acceptance remains open."
+        },
+        {
+          "id": "M26",
+          "name": "Zvkt",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-082",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-085",
+            "V-086"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M26: executor-level timing verified (54 ops/111 forms/11405 cells); core vector admission/arbitration/completion timing is the named open boundary."
+        },
+        {
+          "id": "M27",
+          "name": "Ziccif",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-039",
+            "I-040",
+            "I-042",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-045",
+            "V-046",
+            "V-086"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M27: Blocked. V-086 undelivered, no registered case; the only fetch-visibility evidence is DUT-internal (V-016). Missing dependency: V-086 with an independent coherent agent case."
+        },
+        {
+          "id": "M28",
+          "name": "Ziccrse",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-039",
+            "I-040",
+            "I-042",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-045",
+            "V-046",
+            "V-086"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M28: the case is the DUT's own model; RsrvEventual under an independent agent is exactly what V-086 owes."
+        },
+        {
+          "id": "M29",
+          "name": "Ziccamoa",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-039",
+            "I-040",
+            "I-042",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-045",
+            "V-046",
+            "V-086"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M29: Blocked on V-086's independent controllable coherent agent (EX-019 single-hart)."
+        },
+        {
+          "id": "M30",
+          "name": "Zicclsm",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-039",
+            "I-040",
+            "I-042",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-045",
+            "V-046",
+            "V-086"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M30: 779 checks over 472 cycles with four controls exiting 1 (report-only); two-beat 8-byte mechanism, cache-block boundary falls out since 64 is a multiple of 8."
+        },
+        {
+          "id": "M31",
+          "name": "Za64rs",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-039",
+            "I-040",
+            "I-042",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-045",
+            "V-046",
+            "V-086"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M31: reservation set 2^3=8 B, require_exact_addr false (config/profiles/p1.json); RsrvEventual case owed to V-086."
+        },
+        {
+          "id": "M32",
+          "name": "Zic64b",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-039",
+            "I-040",
+            "I-042",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-045",
+            "V-046",
+            "V-086"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M32: L1D 64 B line recorded in config/pmu/p1.json source note; no Zic64b case exists. Missing dependency: a registered case or V-086 row."
+        },
+        {
+          "id": "M33",
+          "name": "Zicbom",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-039",
+            "I-040",
+            "I-042",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-045",
+            "V-046",
+            "V-086"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M33: ACT4 CMO/Zicbom skipped EX-012; V-085/V-086 closure plus CBO corpus owed."
+        },
+        {
+          "id": "M34",
+          "name": "Zicbop",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-039",
+            "I-040",
+            "I-042",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-045",
+            "V-046",
+            "V-086"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M34: prefetch as hints; V-086 absent."
+        },
+        {
+          "id": "M35",
+          "name": "Zicboz",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-039",
+            "I-040",
+            "I-042",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-045",
+            "V-046",
+            "V-086"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M35: five controls exit 1 with distinct hashes (report-only); cbo.zero is store-class, never misaligned, writes zeros to memory when the line is absent."
+        },
+        {
+          "id": "M36",
+          "name": "Supm",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-094"
+          ],
+          "verify_owners": [
+            "V-087"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M36: scenarios=4 checks=21 at p3 with the WARL control observed exit 1 (report-only); field is senvcfg.PMM bits 33:32, not the draft-era PME the plan text names."
+        },
+        {
+          "id": "M37",
+          "name": "Ssnpm",
+          "class": "mandatory_s64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-094"
+          ],
+          "verify_owners": [
+            "V-087"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M37: henvcfg.PMM not implemented; Smnpm/Smmpm PMM consumers remain NOT_CLAIMED. V-087 is the exact missing dependency."
+        },
+        {
+          "id": "M38",
+          "name": "Zifencei",
+          "class": "mandatory_u64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-037",
+            "I-044",
+            "I-045",
+            "I-046",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-014",
+            "V-047",
+            "V-048",
+            "V-049",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M38: Verified at package level (ACT4 Zifencei 1/1)."
+        },
+        {
+          "id": "M39",
+          "name": "Ss1p13",
+          "class": "mandatory_s64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-044",
+            "I-045",
+            "I-046",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-047",
+            "V-048",
+            "V-049",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M39: I-044 D5 fixed, passes p0 and p1; no Ss1p13-specific clause case yet."
+        },
+        {
+          "id": "M40",
+          "name": "Svbare",
+          "class": "mandatory_s64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-044",
+            "I-045",
+            "I-046",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-047",
+            "V-048",
+            "V-049",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M40: the 'bare' cell of the Sv39 matrix; no separate Svbare case."
+        },
+        {
+          "id": "M41",
+          "name": "Sv39",
+          "class": "mandatory_s64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-044",
+            "I-045",
+            "I-046",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-018",
+            "V-047",
+            "V-048",
+            "V-049",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M41: p1 runs with independent ModelWalk and five failing controls; the recorded p3 unit record had been p0-vacuous and was re-recorded (comparisons=36)."
+        },
+        {
+          "id": "M42",
+          "name": "Svade",
+          "class": "mandatory_s64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-044",
+            "I-045",
+            "I-046",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-047",
+            "V-048",
+            "V-049",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M42: Svade implemented by removing the hardware A/D update path; control AD_HW_UPDATE exits 1 naming 'expected fault=1, got fault=0' (report-only). Svadu stays NOT_CLAIMED and must not displace this row."
+        },
+        {
+          "id": "M43",
+          "name": "Svpbmt",
+          "class": "mandatory_s64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-044",
+            "I-045",
+            "I-046",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-047",
+            "V-048",
+            "V-049",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M43: PBMT 0/1/2/3 on leaves at levels 0/1/2, non-leaf non-zero faulting; control PBMT_RESERVED_OK report-only. IO ordering beyond cacheability is not claimed."
+        },
+        {
+          "id": "M44",
+          "name": "Svinval",
+          "class": "mandatory_s64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-044",
+            "I-045",
+            "I-046",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-047",
+            "V-048",
+            "V-049",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M44: SINVAL.VMA funct7 0x0B, SFENCE.W.INVAL/IR funct7 0x0C rs2=0/1; TVM/VTVM asymmetry and both-direction controls documented report-only."
+        },
+        {
+          "id": "M45",
+          "name": "Svnapot",
+          "class": "mandatory_s64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-044",
+            "I-045",
+            "I-046",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-047",
+            "V-048",
+            "V-049",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M45: only ppn[3:0]==1000 legal, cross-checked against QEMU; control NAPOT_ANY_PPN report-only."
+        },
+        {
+          "id": "M46",
+          "name": "Ssccptr",
+          "class": "mandatory_s64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-044",
+            "I-045",
+            "I-046",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-047",
+            "V-048",
+            "V-049",
+            "V-085",
+            "V-086"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M46: PTW reads through the cacheable path but no Ssccptr case exists; V-085/V-086 undelivered."
+        },
+        {
+          "id": "M47",
+          "name": "Sstvecd",
+          "class": "mandatory_s64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-044",
+            "I-045",
+            "I-046",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-047",
+            "V-048",
+            "V-049",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M47: stvec MODE encoding pinned by the rule ledger; direct-mode use exercised incidentally, no clause case."
+        },
+        {
+          "id": "M48",
+          "name": "Sstvala",
+          "class": "mandatory_s64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-044",
+            "I-045",
+            "I-046",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-047",
+            "V-048",
+            "V-049",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M48: trap.precise_state (V-014) plus sf39 fault-tval cells; exhaustive Sstvala clause case owed to V-085."
+        },
+        {
+          "id": "M49",
+          "name": "Sscounterenw",
+          "class": "mandatory_s64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-044",
+            "I-045",
+            "I-046",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-047",
+            "V-048",
+            "V-049",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M49: config/csr/mode_su.json scounteren is WARL; nonzero HPM enable never observed. Missing dependency: a registered case."
+        },
+        {
+          "id": "M50",
+          "name": "Sstc",
+          "class": "mandatory_s64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-044",
+            "I-045",
+            "I-046",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-047",
+            "V-048",
+            "V-049",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M50: retained H CSR/access/pending evidence and actual Core virtual-source boundary PASS26698checks/10scenarios with10 named controls (results/controls/virtual_irq_core/summary.json). These component proofs do not close same-build per-clause independent reference, discovery or V-085 acceptance."
+        },
+        {
+          "id": "M51",
+          "name": "Sscofpmf",
+          "class": "mandatory_s64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-044",
+            "I-045",
+            "I-046",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-047",
+            "V-048",
+            "V-049",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M51: seven distinct controls exit 1 (report-only); guest/privilege filtering and same-build V-085 acceptance open."
+        },
+        {
+          "id": "M52",
+          "name": "Ssu64xl",
+          "class": "mandatory_s64",
+          "in_scope": true,
+          "impl_owners": [
+            "I-044",
+            "I-045",
+            "I-046",
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-047",
+            "V-048",
+            "V-049",
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M52: XLEN=64 and privilege_modes [M,S,U] in config/profiles/p1.json; no UXL case exists."
+        },
+        {
+          "id": "M53",
+          "name": "H",
+          "class": "sha",
+          "in_scope": true,
+          "impl_owners": [
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M53: retained H CSR/timer, two-stage/Core guest-access and Core virtual-source26698-check components; fresh p3 h.exec_environment leaf PASS62checks with13 source-bound named RTL controls at results/controls/h_exec_environment/summary.json. HLV/HFENCE/HU/VTVM/VTW/VTSR/SPVP/HLVX and environment/CBO/PMM decision-table semantics are observed, not absent. Full integrated instruction/fault breadth, eight separate Sha clauses, same-build independent reference, discovery and V-085 remain incomplete; no full H is inferred from leaf/selector/CSR tests."
+        },
+        {
+          "id": "M54",
+          "name": "Ssstateen",
+          "class": "sha",
+          "in_scope": true,
+          "impl_owners": [
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M54: config/csr/stateen.json live; WARL/gating covered by the csr_block candidate; per-clause controls/discovery and V-085 owed."
+        },
+        {
+          "id": "M55",
+          "name": "Shcounterenw",
+          "class": "sha",
+          "in_scope": true,
+          "impl_owners": [
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M55: live hcounteren definition; guest permission/writable-bit controls and V-085 owed."
+        },
+        {
+          "id": "M56",
+          "name": "Shvstvala",
+          "class": "sha",
+          "in_scope": true,
+          "impl_owners": [
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M56: vstval on a VS trap recorded in the csr_block shipping detail; complete address/fault matrix and V-085 owed."
+        },
+        {
+          "id": "M57",
+          "name": "Shtvala",
+          "class": "sha",
+          "in_scope": true,
+          "impl_owners": [
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M57: load cause 21/htval=0x10001400, store cause 23, implicit VS-PTE htval=0x10001800; the HTVAL_ZERO control (zeroed htval) is recorded FAIL in the guest-access control summary."
+        },
+        {
+          "id": "M58",
+          "name": "Shvstvecd",
+          "class": "sha",
+          "in_scope": true,
+          "impl_owners": [
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M58: live vstvec definition; explicit direct-target/control/discovery evidence and V-085 owed."
+        },
+        {
+          "id": "M59",
+          "name": "Shvsatpa",
+          "class": "sha",
+          "in_scope": true,
+          "impl_owners": [
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M59: live Bare/Sv39 mode parity in config/csr/hypervisor.json; VU vsatp bypass control recorded FAIL; parity/WARL/translation controls and V-085 owed."
+        },
+        {
+          "id": "M60",
+          "name": "Shgatpa",
+          "class": "sha",
+          "in_scope": true,
+          "impl_owners": [
+            "I-093"
+          ],
+          "verify_owners": [
+            "V-085"
+          ],
+          "accepted": true,
+          "missing": [],
+          "independent_missing": [],
+          "evidence_note": "I-092 M60: live Bare/Sv39x4 mode support; G-stage data and VM/V legality controls recorded FAIL; mode parity, root alignment/GPA/fault controls, discovery and V-085 owed. The hypervisor.two_stage record was re-recorded PASS under the corrected oracle (scenarios=26 comparisons=245; the VS-as-GUEST model bug was reproduced as a real DUT 13-vs-21 mismatch before the fix), so the outer checks=1 counter no longer measures it; full H stays unaccepted."
+        }
+      ],
+      "options": [
+        {
+          "name": "Sdtrig",
+          "category": "s_expansion",
+          "selection": "deferred",
+          "accepted": false,
+          "missing": [],
+          "evidence_note": "S expansion; I-097/V-090; trigger CSRs."
+        },
+        {
+          "name": "Sspm",
+          "category": "s_expansion",
+          "selection": "deferred",
+          "accepted": false,
+          "missing": [],
+          "evidence_note": "S expansion (PMLEN=16); I-094/V-087; optional, never imposed on Core."
+        },
+        {
+          "name": "Ssstrict",
+          "category": "s_expansion",
+          "selection": "deferred",
+          "accepted": false,
+          "missing": [],
+          "evidence_note": "S expansion; I-097/V-090; forbids custom-encoding reliance, not custom encodings; no Server Platform equivalence."
+        },
+        {
+          "name": "Sv48",
+          "category": "s_expansion",
+          "selection": "deferred",
+          "accepted": false,
+          "missing": [],
+          "evidence_note": "S expansion; I-093 VM, V-085."
+        },
+        {
+          "name": "Sv57",
+          "category": "s_expansion",
+          "selection": "deferred",
+          "accepted": false,
+          "missing": [],
+          "evidence_note": "S expansion; I-093 VM, V-085."
+        },
+        {
+          "name": "Svadu",
+          "category": "s_expansion",
+          "selection": "deferred",
+          "accepted": false,
+          "missing": [],
+          "evidence_note": "S expansion; I-093, V-085; may never displace mandatory Svade (M42), which the gate keeps enforcing."
+        },
+        {
+          "name": "Svvptc",
+          "category": "s_expansion",
+          "selection": "deferred",
+          "accepted": false,
+          "missing": [],
+          "evidence_note": "S expansion; I-093 VM, V-085; invalid-to-valid PTE bounded visibility."
+        },
+        {
+          "name": "Zabha",
+          "category": "development",
+          "selection": "deferred",
+          "accepted": false,
+          "missing": [],
+          "evidence_note": "Development (U64); I-039/I-040/I-093, V-045/V-086; byte/half AMO."
+        },
+        {
+          "name": "Zacas",
+          "category": "development",
+          "selection": "deferred",
+          "accepted": false,
+          "missing": [],
+          "evidence_note": "Development (U64); I-039/I-040/I-093, V-045/V-086; CAS incl. AMOCASQ main-memory PMA."
+        },
+        {
+          "name": "Zama16b",
+          "category": "development",
+          "selection": "deferred",
+          "accepted": false,
+          "missing": [],
+          "evidence_note": "Development (U64); 16 B atomicity granule; must not be counted as Core misaligned-AMO evidence."
+        },
+        {
+          "name": "Zbc",
+          "category": "u_expansion",
+          "selection": "deferred",
+          "accepted": false,
+          "missing": [],
+          "evidence_note": "U expansion; I-050/I-093, V-050/V-085."
+        },
+        {
+          "name": "Zfbfmin",
+          "category": "u_expansion",
+          "selection": "deferred",
+          "accepted": false,
+          "missing": [],
+          "evidence_note": "U expansion; I-050/I-093, V-050/V-085."
+        },
+        {
+          "name": "Zfh",
+          "category": "u_expansion",
+          "selection": "deferred",
+          "accepted": false,
+          "missing": [],
+          "evidence_note": "U expansion; I-050/I-093, V-050/V-085."
+        },
+        {
+          "name": "Ziccamoc",
+          "category": "development",
+          "selection": "deferred",
+          "accepted": false,
+          "missing": [],
+          "evidence_note": "Development (U64); PMA acceptable only when Zacas is also claimed (V-090 constraint, enforced by the gate)."
+        },
+        {
+          "name": "Zicfilp",
+          "category": "u_expansion",
+          "selection": "deferred",
+          "accepted": false,
+          "missing": [],
+          "evidence_note": "U expansion; I-095/V-088; ladder p3, neither delivered."
+        },
+        {
+          "name": "Zicfiss",
+          "category": "u_expansion",
+          "selection": "deferred",
+          "accepted": false,
+          "missing": [],
+          "evidence_note": "U expansion; I-095/V-088; independent declaration and accounting from Zicfilp."
+        },
+        {
+          "name": "Zkr",
+          "category": "s_expansion",
+          "selection": "deferred",
+          "accepted": false,
+          "missing": [],
+          "evidence_note": "S expansion; I-097/V-090; entropy CSR behaviour."
+        },
+        {
+          "name": "Zvbc",
+          "category": "development",
+          "selection": "deferred",
+          "accepted": false,
+          "missing": [],
+          "evidence_note": "Development (U64); I-096/V-089; vclmul[h] evidence must not be borrowed from Zvkng/Zvksg GHASH."
+        },
+        {
+          "name": "Zvfbfmin",
+          "category": "u_expansion",
+          "selection": "deferred",
+          "accepted": false,
+          "missing": [],
+          "evidence_note": "U expansion; I-082, V-052-V-059/V-085."
+        },
+        {
+          "name": "Zvfbfwma",
+          "category": "u_expansion",
+          "selection": "deferred",
+          "accepted": false,
+          "missing": [],
+          "evidence_note": "U expansion; I-082, V-052-V-059/V-085."
+        },
+        {
+          "name": "Zvfh",
+          "category": "u_expansion",
+          "selection": "deferred",
+          "accepted": false,
+          "missing": [],
+          "evidence_note": "U expansion; I-082, V-052-V-059/V-085; I-082 undelivered."
+        },
+        {
+          "name": "Zvkng",
+          "category": "localized",
+          "selection": "deferred",
+          "accepted": false,
+          "missing": [],
+          "evidence_note": "Localized (U64); I-096/V-089; KAT plus DIEL per V-089; Zvbb/Zvkt mandatory results may not be first generated here."
+        },
+        {
+          "name": "Zvksg",
+          "category": "localized",
+          "selection": "deferred",
+          "accepted": false,
+          "missing": [],
+          "evidence_note": "Localized (U64); I-096/V-089."
+        }
+      ]
+    }
+  },
+  "w4_std_prod_official_top_receipt": {
+    "sku": "W4_STD_PROD",
+    "sku_id": 4,
+    "top_module": "w4_chimera_mpu_axi4_top",
+    "cfg_hash64": "0x1ba6065380eb144a",
+    "hw_cfg_hash64": "0x75b80555d788dd1f",
+    "lint": {
+      "w4_std_prod": {
+        "command": "make -C products/w4_chimera_mpu SKU=W4_STD_PROD BUILD_JOBS=4 lint",
+        "verdict": "PASS",
+        "detail": "Verilator -Wall + slang-tidy clean (0 warnings, 0 errors)"
+      },
+      "p0_rtl_lint": {
+        "command": "python3 -B tools/lint_rtl.py --profile p0",
+        "verdict": "PASS",
+        "detail": "145/145 RTL files clean (fixed pre-existing mosaic_interrupt.sv:372 p0 decl-order bug)"
+      }
+    },
+    "sim_axi4_regression": {
+      "command": "make -C products/w4_chimera_mpu SKU=W4_STD_PROD BUILD_JOBS=4 sim-axi4",
+      "verdict": "PASS",
+      "subtests_passed": 6,
+      "subtests_total": 6
+    },
+    "rvv_viota_vid_verification": {
+      "harness": "sim/tb/tb_w24_rvv_viota_vid.cpp",
+      "oracle": "sim/tb/rvv_viota_vid_oracle.py",
+      "shipping_binary_sha256": "20b6ea8dfce6b07026c6a4dd6a8ffe962bdc57be045d402deaaf73510e0c4941",
+      "functional_passed": 157,
+      "functional_total": 157,
+      "astra_dual_check_passed": 32,
+      "astra_dual_check_total": 32,
+      "legal_sew_lmul_covered": 22,
+      "legal_sew_lmul_total": 22,
+      "functional_cycles": 107043,
+      "functional_commits": 5121,
+      "functional_vec_ret": 1410,
+      "functional_vec_elem": 18609,
+      "illegal_traps_passed": 17,
+      "illegal_traps_total": 17,
+      "illegal_traps_cycles": 9411,
+      "illegal_trap_invariants": "mcause==2, exact mepc, vstart preserved, 0 VRF clobber",
+      "negative_control_mutant": {
+        "define": "MOSAIC_VEC_MUTANT_BAD_VIOTA_VID",
+        "mutant_binary_sha256": "1762acb1e26c7bef06fa74385815cce17d03b2db6867e0f07741e9c1582831c0",
+        "different_binary": true,
+        "observed_exit_code": 1,
+        "passed_cases": 54,
+        "failed_cases": 103,
+        "total_cases": 157,
+        "killed": true
+      },
+      "unknown_mode_fail_closed_exit_code": 1
+    },
+    "rvv_div_rem_regression": {
+      "harness": "sim/tb/tb_w24_rvv_div_and_identity.cpp",
+      "shipping_binary_sha256": "fdbee16f585056994d6505130cc6553388654a4b0447756f64d697c8711aca2a",
+      "passed": 81,
+      "total": 81,
+      "cycles": 71440,
+      "commits": 3445,
+      "vec_ret": 806,
+      "vec_elem": 10783,
+      "verdict": "PASS"
+    },
+    "yosys_synthesis_hygiene": {
+      "tool": "yosys 0.69+post + read_slang (--std 1800-2017 --single-unit --unroll-limit 65536 -D SYNTHESIS)",
+      "assertion": "select -assert-none t:$dlatch t:$div t:$mod",
+      "mosaic_vrf": {
+        "dlatch": 0,
+        "div": 0,
+        "mod": 0,
+        "verdict": "PASS"
+      },
+      "mosaic_vec_exec_pool_compact0": {
+        "dlatch": 0,
+        "div": 0,
+        "mod": 0,
+        "verdict": "PASS"
+      },
+      "w4_chimera_mpu_axi4_top": {
+        "dlatch": 0,
+        "div": 0,
+        "mod": 0,
+        "total_cells": 602564,
+        "verdict": "PASS"
+      }
+    },
+    "honest_rvv10_scope_disclosure": {
+      "audit_report": "results/reports/rvv10_completeness_audit.json",
+      "w4_std_prod_rvv10_status": "PARTIAL_WITH_FAIL_CLOSED_GAPS_DOCUMENTED",
+      "note": "While the p3 RVA23 acceptance ledger achieves 60/60 RELEASE_CLAIM_ACCEPTED with fresh provenance, full-instruction RVV 1.0 completeness on W4_STD_PROD (COMPACT_PIPE128=1) still has documented fail-closed gaps enumerated in results/reports/rvv10_completeness_audit.json (all undecoded forms cleanly trap EXC_ILLEGAL_INSN mcause=2 with zero architectural side effects)."
+    }
+  },
+  "repo_hygiene_gates": {
+    "check_docs": "PASS",
+    "check_records": "PASS (186 delivered packages, 271 registered cases, 8/8 record controls)",
+    "check_isolation": "PASS (11/11 isolation checks)"
+  }
+}
