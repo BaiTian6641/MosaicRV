@@ -1,65 +1,65 @@
 === REGISTER-TO-REGISTER HOLD CRITICAL PATH ===
-Startpoint: _94777_ (rising edge-triggered flip-flop clocked by clk)
-Endpoint: _94777_ (rising edge-triggered flip-flop clocked by clk)
+Startpoint: _94678_ (rising edge-triggered flip-flop clocked by clk)
+Endpoint: _94678_ (rising edge-triggered flip-flop clocked by clk)
 Path Group: clk
 Path Type: min
 
    Delay     Time   Description
 -----------------------------------------------------------
    0.000    0.000   clock clk (rise edge)
-   0.868    0.868   clock network delay (propagated)
-   0.000    0.868 ^ _94777_/CLK (sg13g2_dfrbpq_1)
-   0.178    1.047 v _94777_/Q (sg13g2_dfrbpq_1)
-   0.036    1.083 ^ _89829_/Y (sg13g2_nand2_1)
-   0.036    1.119 v _89830_/Y (sg13g2_o21ai_1)
-   0.000    1.119 v _94777_/D (sg13g2_dfrbpq_1)
-            1.119   data arrival time
+   0.863    0.863   clock network delay (propagated)
+   0.000    0.863 ^ _94678_/CLK (sg13g2_dfrbpq_1)
+   0.176    1.039 v _94678_/Q (sg13g2_dfrbpq_1)
+   0.036    1.075 ^ _88830_/Y (sg13g2_nand2_1)
+   0.036    1.111 v _88831_/Y (sg13g2_o21ai_1)
+   0.000    1.111 v _94678_/D (sg13g2_dfrbpq_1)
+            1.111   data arrival time
 
    0.000    0.000   clock clk (rise edge)
-   0.902    0.902   clock network delay (propagated)
-   0.060    0.962   clock uncertainty
-  -0.034    0.928   clock reconvergence pessimism
-            0.928 ^ _94777_/CLK (sg13g2_dfrbpq_1)
-  -0.036    0.893   library hold time
-            0.893   data required time
+   0.896    0.896   clock network delay (propagated)
+   0.060    0.956   clock uncertainty
+  -0.034    0.923   clock reconvergence pessimism
+            0.923 ^ _94678_/CLK (sg13g2_dfrbpq_1)
+  -0.036    0.887   library hold time
+            0.887   data required time
 -----------------------------------------------------------
-            0.893   data required time
-           -1.119   data arrival time
+            0.887   data required time
+           -1.111   data arrival time
 -----------------------------------------------------------
-            0.227   slack (MET)
+            0.224   slack (MET)
 
 
 
 
 === FULL-DESIGN HOLD CRITICAL PATH ===
-Startpoint: _94777_ (rising edge-triggered flip-flop clocked by clk)
-Endpoint: _94777_ (rising edge-triggered flip-flop clocked by clk)
+Startpoint: _94678_ (rising edge-triggered flip-flop clocked by clk)
+Endpoint: _94678_ (rising edge-triggered flip-flop clocked by clk)
 Path Group: clk
 Path Type: min
 
    Delay     Time   Description
 -----------------------------------------------------------
    0.000    0.000   clock clk (rise edge)
-   0.868    0.868   clock network delay (propagated)
-   0.000    0.868 ^ _94777_/CLK (sg13g2_dfrbpq_1)
-   0.178    1.047 v _94777_/Q (sg13g2_dfrbpq_1)
-   0.036    1.083 ^ _89829_/Y (sg13g2_nand2_1)
-   0.036    1.119 v _89830_/Y (sg13g2_o21ai_1)
-   0.000    1.119 v _94777_/D (sg13g2_dfrbpq_1)
-            1.119   data arrival time
+   0.863    0.863   clock network delay (propagated)
+   0.000    0.863 ^ _94678_/CLK (sg13g2_dfrbpq_1)
+   0.176    1.039 v _94678_/Q (sg13g2_dfrbpq_1)
+   0.036    1.075 ^ _88830_/Y (sg13g2_nand2_1)
+   0.036    1.111 v _88831_/Y (sg13g2_o21ai_1)
+   0.000    1.111 v _94678_/D (sg13g2_dfrbpq_1)
+            1.111   data arrival time
 
    0.000    0.000   clock clk (rise edge)
-   0.902    0.902   clock network delay (propagated)
-   0.060    0.962   clock uncertainty
-  -0.034    0.928   clock reconvergence pessimism
-            0.928 ^ _94777_/CLK (sg13g2_dfrbpq_1)
-  -0.036    0.893   library hold time
-            0.893   data required time
+   0.896    0.896   clock network delay (propagated)
+   0.060    0.956   clock uncertainty
+  -0.034    0.923   clock reconvergence pessimism
+            0.923 ^ _94678_/CLK (sg13g2_dfrbpq_1)
+  -0.036    0.887   library hold time
+            0.887   data required time
 -----------------------------------------------------------
-            0.893   data required time
-           -1.119   data arrival time
+            0.887   data required time
+           -1.111   data arrival time
 -----------------------------------------------------------
-            0.227   slack (MET)
+            0.224   slack (MET)
 
 
 

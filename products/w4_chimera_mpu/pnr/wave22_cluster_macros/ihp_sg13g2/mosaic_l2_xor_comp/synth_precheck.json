@@ -8,7 +8,7 @@
     "-GSTRICT_DOM_ISO=1",
     "-GCONST_LAT_EN=1"
   ],
-  "synth_time_s": 140.41,
+  "synth_time_s": 131.83,
   "synth_cells": 51739,
   "synth_area_um2": 816944.49,
   "synth_kge": 112.56,
@@ -16,5 +16,5 @@
   "io_port_bits": 3538,
   "wire_bits": 0,
   "zero_dlatch_mod_div": true,
-  "recommended_util_pct": 26.0
+  "recommended_util_pct": 15.0
 }

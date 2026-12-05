@@ -190,10 +190,9 @@ def make_sdc_text(macro_name: str, pdk_name: str, timing: dict) -> str:
         rst_delay = macro.get("rst_sync_io_ns_per_pdk", {}).get(pdk_name, iod)
         io_block = (
             f"set non_clk_inputs [all_inputs -no_clocks]\n"
-            f"set data_inputs [remove_from_collection $non_clk_inputs [get_ports {rst_sync}]]\n"
-            f"set_input_delay  {iod:.3f} -clock clk $data_inputs\n"
+            f"set_input_delay  {iod:.3f} -clock clk $non_clk_inputs\n"
             f"# Synchronous active-high reset ({ref}):\n"
-            f"# Constrained to clock budget (never false-pathed).\n"
+            f"# Constrained to clock budget (never false-pathed; overrides default input delay).\n"
             f"set_input_delay  {rst_delay:.3f} -clock clk [get_ports {rst_sync}]\n"
             f"set_output_delay {iod:.3f} -clock clk [all_outputs]"
         )

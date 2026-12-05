@@ -7,33 +7,33 @@ Path Type: min
    Delay     Time   Description
 -----------------------------------------------------------
    0.000    0.000   clock clk (rise edge)
-   0.251    0.251   clock network delay (propagated)
-   0.000    0.251 ^ _100038_/CK (DFF_X1)
-   0.067    0.318 v _100038_/QN (DFF_X1)
-   0.017    0.335 ^ _083426_/ZN (NAND2_X1)
-   0.013    0.347 v _083429_/ZN (AOI21_X1)
-   0.000    0.347 v _100038_/D (DFF_X1)
-            0.347   data arrival time
+   0.243    0.243   clock network delay (propagated)
+   0.000    0.243 ^ _100038_/CK (DFF_X1)
+   0.065    0.308 ^ _100038_/QN (DFF_X1)
+   0.012    0.320 v _083426_/ZN (NAND2_X1)
+   0.023    0.343 ^ _083429_/ZN (AOI21_X1)
+   0.000    0.343 ^ _100038_/D (DFF_X1)
+            0.343   data arrival time
 
    0.000    0.000   clock clk (rise edge)
-   0.251    0.251   clock network delay (propagated)
-   0.030    0.281   clock uncertainty
-   0.000    0.281   clock reconvergence pessimism
-            0.281 ^ _100038_/CK (DFF_X1)
-   0.003    0.284   library hold time
-            0.284   data required time
+   0.243    0.243   clock network delay (propagated)
+   0.030    0.273   clock uncertainty
+   0.000    0.273   clock reconvergence pessimism
+            0.273 ^ _100038_/CK (DFF_X1)
+   0.010    0.282   library hold time
+            0.282   data required time
 -----------------------------------------------------------
-            0.284   data required time
-           -0.347   data arrival time
+            0.282   data required time
+           -0.343   data arrival time
 -----------------------------------------------------------
-            0.063   slack (MET)
+            0.061   slack (MET)
 
 
 
 
 === FULL-DESIGN HOLD CRITICAL PATH ===
-Startpoint: tpl512_wr_data_i[139] (input port clocked by clk)
-Endpoint: _097595_ (rising edge-triggered flip-flop clocked by clk)
+Startpoint: tpl512_wr_data_i[326] (input port clocked by clk)
+Endpoint: _095478_ (rising edge-triggered flip-flop clocked by clk)
 Path Group: clk
 Path Type: min
 
@@ -42,24 +42,24 @@ Path Type: min
    0.000    0.000   clock clk (rise edge)
    0.000    0.000   clock network delay (propagated)
    0.250    0.250 ^ input external delay
-   0.033    0.283 ^ tpl512_wr_data_i[139] (in)
-   0.023    0.305 v _086398_/ZN (AOI22_X1)
-   0.011    0.316 ^ _086399_/ZN (INV_X1)
-   0.000    0.316 ^ _097595_/D (DFF_X1)
-            0.316   data arrival time
+   0.039    0.289 ^ tpl512_wr_data_i[326] (in)
+   0.024    0.313 v _090828_/ZN (AOI22_X1)
+   0.011    0.325 ^ _090829_/ZN (INV_X1)
+   0.000    0.325 ^ _095478_/D (DFF_X1)
+            0.325   data arrival time
 
    0.000    0.000   clock clk (rise edge)
-   0.224    0.224   clock network delay (propagated)
-   0.030    0.254   clock uncertainty
-   0.000    0.254   clock reconvergence pessimism
-            0.254 ^ _097595_/CK (DFF_X1)
-   0.007    0.261   library hold time
-            0.261   data required time
+   0.227    0.227   clock network delay (propagated)
+   0.030    0.257   clock uncertainty
+   0.000    0.257   clock reconvergence pessimism
+            0.257 ^ _095478_/CK (DFF_X1)
+   0.007    0.264   library hold time
+            0.264   data required time
 -----------------------------------------------------------
-            0.261   data required time
-           -0.316   data arrival time
+            0.264   data required time
+           -0.325   data arrival time
 -----------------------------------------------------------
-            0.055   slack (MET)
+            0.061   slack (MET)
 
 
 
