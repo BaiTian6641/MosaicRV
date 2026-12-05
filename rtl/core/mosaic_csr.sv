@@ -191,7 +191,20 @@ module mosaic_csr #(
     parameter bit          ENABLE_W22_CSRS = 1'b0,
     /* verilator lint_on UNUSEDPARAM */
     localparam int unsigned RETIRE_COUNT_W =
-        $clog2(mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH + 1)
+        $clog2(mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH + 1),
+    // Truthful MISA privilege-mode advertisement (Astra §4.2):
+    // Reflect implemented privilege modes H (bit 7), S (bit 18), U (bit 20)
+    // for full-stack H-capable profiles (`p3` / `W4_STD_PROD` where
+    // `MOSAIC_CSR_HAS_H=1` and `ENABLE_W22_CSRS=1`) while keeping M-only `p0`
+    // (`0x8000000000001100`), `p1`/`p2` manifest lock, and standalone `tb_csr`
+    // (`ENABLE_W22_CSRS=0`) 100% bit-exact.
+    localparam logic [63:0] MISA_PRIV_MASK =
+        (ENABLE_W22_CSRS && mosaic_csr_pkg::MOSAIC_CSR_HAS_H)
+        ? ((mosaic_csr_pkg::MOSAIC_CSR_HAS_H ? (64'd1 << 7)  : 64'd0) |
+           (mosaic_csr_pkg::MOSAIC_CSR_HAS_S ? (64'd1 << 18) : 64'd0) |
+           (mosaic_csr_pkg::MOSAIC_CSR_HAS_U ? (64'd1 << 20) : 64'd0))
+        : 64'd0,
+    localparam logic [63:0] MISA_EFF = mosaic_csr_pkg::MOSAIC_CSR_RESET_MISA | MISA_PRIV_MASK
 ) (
     input  logic                   clk_i,
     input  logic                   rst_i,
@@ -1761,7 +1774,7 @@ module mosaic_csr #(
     // 0x300..0x33F: M-mode setup, envcfg, stateen, mhpmevent
     case (csr_addr_i[5:0])
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATUS[5:0]:    rdata_m0_c = mstatus_view_c;
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MISA[5:0]:       rdata_m0_c = mosaic_csr_pkg::MOSAIC_CSR_RESET_MISA;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_MISA[5:0]:       rdata_m0_c = MISA_EFF;
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_MEDELEG[5:0]:    rdata_m0_c = medeleg_q;
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_MIDELEG[5:0]:    rdata_m0_c = mideleg_q;
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_MIE[5:0]:        rdata_m0_c = mie_q;
@@ -3902,7 +3915,7 @@ module mosaic_csr #(
   assign o_mscratch_o = mscratch_q;
   assign o_mie_o      = mie_q;
   assign o_mip_o      = mip_i & mosaic_csr_pkg::MOSAIC_CSR_RMASK_MIP;
-  assign o_misa_o     = mosaic_csr_pkg::MOSAIC_CSR_RESET_MISA;
+  assign o_misa_o     = MISA_EFF;
   assign o_mcycle_o   = mcycle_q;
   assign o_minstret_o = minstret_q;
   assign o_fcsr_o     = {56'b0, fcsr_q};

@@ -205,6 +205,10 @@ module mosaic_retire (
 
     // Recovery owns a flush cycle outright: nothing retires in it.
     input  logic                            flush_valid,
+    // An in-flight architectural redirect (e.g. MRET/SRET/branch recovery)
+    // suppresses speculative head exceptions at the ROB head so no spurious
+    // rvfi_trap pulse leaks for a fall-through word being squashed (BUG-UVM-3).
+    input  logic                            redirect_valid = 1'b0,
 
     // --------------------------------------------------------- to the buffer
     output logic                          retire_req [0:RET_WIDTH-1],
@@ -302,7 +306,7 @@ module mosaic_retire (
   assign trap_now = head_trap || sys_trap_valid;
 `endif
 
-  assign head_trap   = rob_valid[0] && rob_exc[0];
+  assign head_trap   = rob_valid[0] && rob_exc[0] && !redirect_valid;
   assign trap_flush  = trap_now;
 
   assign trap_valid  = trap_now;

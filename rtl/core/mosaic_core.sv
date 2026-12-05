@@ -7736,18 +7736,22 @@ module mosaic_core #(
                 vec_legal_c  = 1'b1;
               end
             end
-            // The multiply, widening and fractional families are encoded in
-            // both OPMVV (.vv) and OPMVX (.vx); their operation mapping is the
-            // same for either form.
+            // The multiply, divide/remainder, widening and fractional families
+            // are encoded in both OPMVV (.vv) and OPMVX (.vx); their operation
+            // mapping is the same for either form.
             case (vec_f6_c)
-              6'b001000: begin vec_family_c = 5'd9; vec_op_c = 4'd4; vec_legal_c = 1'b1; end  // vaaddu
-              6'b001001: begin vec_family_c = 5'd9; vec_op_c = 4'd5; vec_legal_c = 1'b1; end  // vaadd
-              6'b001010: begin vec_family_c = 5'd9; vec_op_c = 4'd6; vec_legal_c = 1'b1; end  // vasubu
-              6'b001011: begin vec_family_c = 5'd9; vec_op_c = 4'd7; vec_legal_c = 1'b1; end  // vasub
-              6'b100100: begin vec_family_c = 5'd2; vec_op_c = 4'd2; vec_class_c = 5'd1; vec_legal_c = 1'b1; end  // vmulhu
-              6'b100101: begin vec_family_c = 5'd2; vec_op_c = 4'd0; vec_class_c = 5'd1; vec_legal_c = 1'b1; end  // vmul
-              6'b100110: begin vec_family_c = 5'd2; vec_op_c = 4'd3; vec_class_c = 5'd1; vec_legal_c = 1'b1; end  // vmulhsu
-              6'b100111: begin vec_family_c = 5'd2; vec_op_c = 4'd1; vec_class_c = 5'd1; vec_legal_c = 1'b1; end  // vmulh
+              6'b001000: begin vec_family_c = 5'd9;  vec_op_c = 4'd4; vec_legal_c = 1'b1; end  // vaaddu
+              6'b001001: begin vec_family_c = 5'd9;  vec_op_c = 4'd5; vec_legal_c = 1'b1; end  // vaadd
+              6'b001010: begin vec_family_c = 5'd9;  vec_op_c = 4'd6; vec_legal_c = 1'b1; end  // vasubu
+              6'b001011: begin vec_family_c = 5'd9;  vec_op_c = 4'd7; vec_legal_c = 1'b1; end  // vasub
+              6'b100000: begin vec_family_c = 5'd18; vec_op_c = 4'd0; vec_class_c = 5'd2; vec_legal_c = 1'b1; end  // vdivu
+              6'b100001: begin vec_family_c = 5'd18; vec_op_c = 4'd1; vec_class_c = 5'd2; vec_legal_c = 1'b1; end  // vdiv
+              6'b100010: begin vec_family_c = 5'd18; vec_op_c = 4'd2; vec_class_c = 5'd2; vec_legal_c = 1'b1; end  // vremu
+              6'b100011: begin vec_family_c = 5'd18; vec_op_c = 4'd3; vec_class_c = 5'd2; vec_legal_c = 1'b1; end  // vrem
+              6'b100100: begin vec_family_c = 5'd2;  vec_op_c = 4'd2; vec_class_c = 5'd1; vec_legal_c = 1'b1; end  // vmulhu
+              6'b100101: begin vec_family_c = 5'd2;  vec_op_c = 4'd0; vec_class_c = 5'd1; vec_legal_c = 1'b1; end  // vmul
+              6'b100110: begin vec_family_c = 5'd2;  vec_op_c = 4'd3; vec_class_c = 5'd1; vec_legal_c = 1'b1; end  // vmulhsu
+              6'b100111: begin vec_family_c = 5'd2;  vec_op_c = 4'd1; vec_class_c = 5'd1; vec_legal_c = 1'b1; end  // vmulh
               6'b110000: begin vec_family_c = 5'd1; vec_op_c = 4'd0; vec_class_c = 5'd3; vec_legal_c = 1'b1; end  // vwaddu
               6'b110001: begin vec_family_c = 5'd1; vec_op_c = 4'd1; vec_class_c = 5'd3; vec_legal_c = 1'b1; end  // vwadd
               6'b110010: begin vec_family_c = 5'd1; vec_op_c = 4'd2; vec_class_c = 5'd3; vec_legal_c = 1'b1; end  // vwsubu
@@ -13021,6 +13025,34 @@ module mosaic_core #(
     end
   endgenerate
 
+  // Track per-cluster bypass slot 1-cycle TTL so a captured local bypass entry
+  // never persists indefinitely and aliases a recycled (tag, gen) after PRF
+  // generation wraparound (BUG-UVM-1).
+  logic [CORE_CLUSTERS-1:0] fab_dyn_bp_cap_lsb_q;
+  logic [CORE_CLUSTERS-1:0] fab_dyn_bp_stale_q;
+  logic [CORE_CLUSTERS-1:0] fab_dyn_bp_fresh_c;
+  logic [CORE_CLUSTERS-1:0] fab_dyn_bp_en_c;
+  for (genvar c = 0; c < CORE_CLUSTERS; c++) begin : g_bp_ttl
+    assign fab_dyn_bp_fresh_c[c] = (c_bp_captured[c][0] != fab_dyn_bp_cap_lsb_q[c]);
+    assign fab_dyn_bp_en_c[c]    = fab_dyn_bp && !(fab_dyn_bp_stale_q[c] && !fab_dyn_bp_fresh_c[c]);
+    always_ff @(posedge clk) begin : ff_bp_ttl
+      if (rst) begin
+        fab_dyn_bp_cap_lsb_q[c] <= 1'b0;
+        fab_dyn_bp_stale_q[c]   <= 1'b0;
+      end else if (cluster_flush_pulse || !fab_dyn_bp) begin
+        fab_dyn_bp_cap_lsb_q[c] <= c_bp_captured[c][0];
+        fab_dyn_bp_stale_q[c]   <= 1'b0;
+      end else begin
+        fab_dyn_bp_cap_lsb_q[c] <= c_bp_captured[c][0];
+        if (fab_dyn_bp_fresh_c[c]) begin
+          fab_dyn_bp_stale_q[c] <= 1'b1;
+        end else if (fab_dyn_bp_stale_q[c]) begin
+          fab_dyn_bp_stale_q[c] <= 1'b0;
+        end
+      end
+    end
+  end
+
   for (genvar c = 0; c < CORE_CLUSTERS; c++) begin : g_cluster
     mosaic_cluster #(
         .HART_ID          (HART_ID),
@@ -13164,7 +13196,7 @@ module mosaic_core #(
         .o_refuse_ctr    (),
         .o_purge_ctr     (),
         .o_wu_miss_ctr   (),
-        .fab_dyn         (fab_dyn_bp),
+        .fab_dyn         (fab_dyn_bp_en_c[c]),
         .o_wu2_matched   (c_wu2_matched[c]),
         .o_bp_captured_ctr(c_bp_captured[c]),
         .o_bp_unauth_ctr (c_bp_unauth[c]),
@@ -15854,13 +15886,15 @@ module mosaic_core #(
     prf_rd_tag_eff   = prf_rd_tag;
     prf_rd_gen_eff   = prf_rd_gen;
     if (cas_prf_rd_en_c) begin
-      prf_rd_valid_eff = {{(CORE_BANKS-1){1'b0}}, 1'b1} << cas_prf_bank_c;
+      prf_rd_valid_eff[cas_prf_bank_c] = 1'b1;
       prf_rd_tag_eff[cas_prf_bank_c * CORE_TAG_W +: CORE_TAG_W] = cas_cmt_tag_c;
       prf_rd_gen_eff[cas_prf_bank_c * CORE_PGEN_W +: CORE_PGEN_W] =
           {{(CORE_PGEN_W - CORE_IGEN_W){1'b0}}, cas_cmt_gen_c};
     end
   end
-  assign disp_prf_rsp_valid = cas_prf_rd_en_c ? {CORE_BANKS{1'b0}} : prf_rsp_valid;
+  assign disp_prf_rsp_valid = cas_prf_rd_en_c
+      ? (prf_rsp_valid & ~({{(CORE_BANKS-1){1'b0}}, 1'b1} << cas_prf_bank_c))
+      : prf_rsp_valid;
   assign cas_exp_val_c      = cas_prf_rd_en_c
                             ? (prf_rsp_never[cas_prf_bank_c]
                                ? {CORE_XLEN{1'b0}}
@@ -18882,8 +18916,9 @@ module mosaic_core #(
   end
   logic rob_head_exc_ret_c [0:CORE_RET_N-1];
   for (genvar l = 0; l < CORE_RET_N; l++) begin : g_ret_exc_mask
-    assign rob_head_exc_ret_c[l] = (l == 0) ? (rob_head_exc[0] && !rob_head_replay_c)
-                                            : rob_head_exc[l];
+    assign rob_head_exc_ret_c[l] = (l == 0)
+        ? (rob_head_exc[0] && !rob_head_replay_c && !redirect_valid && !recovering)
+        : rob_head_exc[l];
   end
   mosaic_retire u_retire (
       .clk            (clk),
@@ -18914,6 +18949,7 @@ module mosaic_core #(
       .sys_trap_cause (trap_cause),
       .sys_trap_tval  (trap_tval),
       .flush_valid    (rob_flush_pulse),
+      .redirect_valid (redirect_valid || recovering),
       .retire_req     (ret_req),
       .trap_flush     (retire_unused_trap_flush),
       .ev_valid       (ev_valid),

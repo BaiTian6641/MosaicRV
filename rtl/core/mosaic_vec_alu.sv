@@ -1066,7 +1066,7 @@ module mosaic_vec_alu #(
           4'd6:    sel_mres = bbit & (~abit);       // vmandn
           default: sel_mres = bbit | (~abit);       // vmorn
         endcase
-        rd2 = 64'(idx / 8);
+        rd2 = {59'd0, ef_index[7:3]};
       end
       F_MASKPFX: begin
         // ---------------------------------------------------- the three rules
@@ -1111,7 +1111,7 @@ module mosaic_vec_alu #(
         if ((ef_op == 4'd0) && (ef_index == 8'd0)) sel_mres = 1'b1;
 `endif
         sel_pfx = ef_pfx | bbit;
-        rd2     = 64'(idx / 8);
+        rd2     = {59'd0, ef_index[7:3]};
       end
       F_SLIDE: begin
         off = (ef_op == 4'd0 || ef_op == 4'd1) ? int'(ef_scalar[7:0]) : 1;

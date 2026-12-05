@@ -592,7 +592,7 @@ module w4_cluster_top #(
       logic [63:0]            c_vec_vlenb_w;
       logic [63:0]            c_vec_vl_w;
       logic [31:0]            c_prod_id_w;
-      logic [1:0]             c_prod_sku_w;
+      logic [2:0]             c_prod_sku_w;
       logic [2:0]             c_prod_node_w;
       logic [7:0]             c_g_dec_w, c_g_ren_w, c_g_ret_w, c_g_lq_w, c_g_sq_w;
       logic [7:0]             c_g_lsu_w, c_g_fpu_w, c_g_vpu_w;
@@ -2773,7 +2773,7 @@ module w4_cluster_top #(
             9'h000: csr_rsp_rdata_q <= {32'h5734_434C, // "W4CL"
                                         4'(NUM_BANKS), 4'(NUM_CORES),
                                         2'(ENABLE_XOR_COMP), POD_EN_EFF, ENABLE_XVER_RAS,
-                                        2'd0, SKU, 16'h0100};
+                                        1'd0, SKU, 16'h0100};
             9'h001: csr_rsp_rdata_q <= {32'd0, csr_wdg_limit_q, 3'd0, csr_sentinel_en_q,
                                         {{(8-NUM_CORES){1'b0}}, csr_audit_group_b_q},
                                         3'd0, eff_skew_sel_c, csr_ras_mode_sw_en_q, eff_ras_mode_c};

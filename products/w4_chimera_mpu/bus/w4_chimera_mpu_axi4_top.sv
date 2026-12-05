@@ -22,13 +22,17 @@ module w4_chimera_mpu_axi4_top #(
     parameter logic [63:0]                RESET_PC        = mosaic_cfg_pkg::MOSAIC_RESET_VECTOR,
     parameter w4_chimera_mpu_pkg::w4_sku_e  SKU           = w4_chimera_mpu_pkg::W4_DEFAULT_SKU,
     parameter w4_chimera_mpu_pkg::w4_node_e NODE          = w4_chimera_mpu_pkg::NODE_NANGATE45,
-    parameter bit                         ZTSO_SNOOP_EN   = w4_chimera_mpu_pkg::W4_ZTSO_SNOOP_EN,
-    parameter int unsigned                RST_SYNC_STAGES = 2,
-    parameter bit                         PMM_PMLEN16_EN  = 1'b0,
-    parameter bit                         ENABLE_PG16K    = 1'b1,
-    parameter bit                         L1_REG_DOUT_EN  = 1'b0,
-    parameter bit                         ICG_EN          = 1'b1,
-    parameter int unsigned                AXI_ID_W        = w4_chimera_mpu_pkg::W4_AXI_ID_W,
+    parameter bit                         ZTSO_SNOOP_EN           = w4_chimera_mpu_pkg::W4_ZTSO_SNOOP_EN,
+    parameter int unsigned                RST_SYNC_STAGES         = 2,
+    parameter bit                         PMM_PMLEN16_EN          = w4_chimera_mpu_pkg::w4_sku_pmm_pmlen16(SKU),
+    parameter bit                         ENABLE_PG16K            = w4_chimera_mpu_pkg::w4_sku_enable_pg16k(SKU),
+    parameter bit                         L1_REG_DOUT_EN          = 1'b0,
+    parameter bit                         ICG_EN                  = 1'b1,
+    parameter bit                         ENABLE_W22_CSRS         = 1'b1,
+    parameter bit                         ENABLE_AUX6_RENAME      = 1'b1,
+    parameter bit                         ENABLE_CHIMERA_VM_FETCH = w4_chimera_mpu_pkg::w4_sku_chimera_vm_fetch(SKU),
+    parameter logic [63:0]                EXPECTED_CFG_HASH       = 64'd0,
+    parameter int unsigned                AXI_ID_W                = w4_chimera_mpu_pkg::W4_AXI_ID_W,
     localparam int unsigned               XLEN            = mosaic_cfg_pkg::MOSAIC_XLEN,
     localparam int unsigned               FETCH_N         = mosaic_cfg_pkg::MOSAIC_FETCH_OUTSTANDING,
     localparam int unsigned               REQ_ID_W        = (FETCH_N <= 1) ? 1 : $clog2(FETCH_N),
@@ -133,8 +137,10 @@ module w4_chimera_mpu_axi4_top #(
     output logic [63:0]             vec_vlenb_o,
     output logic [63:0]             vec_vl_o,
     output logic [31:0]             product_id_o,
-    output logic [1:0]              product_sku_o,
+    output logic [2:0]              product_sku_o,
     output logic [2:0]              product_node_o,
+    output logic [63:0]             product_cfg_hash_o,
+    output logic                    cfg_hash_match_o,
     output logic [7:0]              geom_decode_w_o,
     output logic [7:0]              geom_rename_w_o,
     output logic [7:0]              geom_retire_w_o,
@@ -159,8 +165,55 @@ module w4_chimera_mpu_axi4_top #(
     output logic [RET_N*3-1:0]      rvfi_mem_size_o,
     output logic [RET_N-1:0]        rvfi_csr_we_o,
     output logic [RET_N*12-1:0]     rvfi_csr_addr_o,
-    output logic [RET_N*XLEN-1:0]   rvfi_csr_wdata_o
+    output logic [RET_N*XLEN-1:0]   rvfi_csr_wdata_o,
+    // Optional Wave 22 / Chimera v2.5 sideband inputs (default 0 for legacy AXI4 TBs)
+    input  logic                    pg16k_en_i              = 1'b0,
+    input  logic [15:0]             entropy_seed_i          = 16'd0,
+    input  logic                    chimera_cfg_valid_i     = 1'b0,
+    input  logic [2:0]              chimera_cfg_op_i        = 3'd0,
+    input  logic [9:0]              chimera_cfg_idx_i       = 10'd0,
+    input  logic [2:0]              chimera_cfg_subword_i   = 3'd0,
+    input  logic [63:0]             chimera_cfg_data_i      = 64'd0,
+    input  logic                    chimera_xcmd_valid_i    = 1'b0,
+    input  logic [2:0]              chimera_xcmd_op_i       = 3'd0,
+    input  logic [63:0]             chimera_xcmd_arg_i      = 64'd0
 );
+
+  localparam logic [63:0] AXI4_ELAB_CFG_HASH = w4_chimera_mpu_pkg::w4_compute_cfg_hash64(
+      SKU,
+      8'(mosaic_cfg_pkg::MOSAIC_DECODE_WIDTH),
+      8'(mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH),
+      16'(mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES),
+      16'(mosaic_cfg_pkg::MOSAIC_INT_PRF_ENTRIES),
+      8'(mosaic_cfg_pkg::MOSAIC_LQ_ENTRIES),
+      8'(mosaic_cfg_pkg::MOSAIC_SQ_ENTRIES),
+      8'(mosaic_cfg_pkg::MOSAIC_LSU_UNITS),
+      8'(mosaic_cfg_pkg::MOSAIC_FP_UNITS),
+      8'(mosaic_cfg_pkg::MOSAIC_VEC_LANES),
+      8'(mosaic_cfg_pkg::MOSAIC_IDEC_QUEUE_ENTRIES),
+      8'(mosaic_cfg_pkg::MOSAIC_IQ_ENTRIES),
+      16'(mosaic_cfg_pkg::MOSAIC_L1I_SETS),
+      16'(mosaic_cfg_pkg::MOSAIC_L1D_SETS),
+      8'(w4_chimera_mpu_pkg::w4_sku_br_ckpts(SKU)),
+      16'(w4_chimera_mpu_pkg::w4_sku_fe_lbuf_lines(SKU)),
+      8'(w4_chimera_mpu_pkg::w4_sku_lb_depth(SKU)),
+      8'(w4_chimera_mpu_pkg::w4_sku_bpu_upd_n(SKU)),
+      8'(w4_chimera_mpu_pkg::w4_sku_fe_pf_n(SKU)),
+      8'd1,
+      ENABLE_CHIMERA_VM_FETCH,
+      PMM_PMLEN16_EN,
+      ENABLE_PG16K,
+      ZTSO_SNOOP_EN,
+      ENABLE_W22_CSRS,
+      ENABLE_AUX6_RENAME,
+      w4_chimera_mpu_pkg::w4_sku_vec_compact_pipe128(SKU),
+      w4_chimera_mpu_pkg::w4_sku_generate_unconv(SKU)
+  );
+  localparam bit AXI4_CFG_HASH_MATCH =
+      (EXPECTED_CFG_HASH == 64'd0) || (AXI4_ELAB_CFG_HASH == EXPECTED_CFG_HASH);
+
+  assign product_cfg_hash_o = AXI4_ELAB_CFG_HASH;
+  assign cfg_hash_match_o   = AXI4_CFG_HASH_MATCH;
 
   logic                 rst_sync;
 
@@ -197,16 +250,20 @@ module w4_chimera_mpu_axi4_top #(
   logic                 dmem_rsp_fault;
 
   w4_chimera_mpu_top #(
-      .HART_ID         (HART_ID),
-      .RESET_PC        (RESET_PC),
-      .SKU             (SKU),
-      .NODE            (NODE),
-      .ZTSO_SNOOP_EN   (ZTSO_SNOOP_EN),
-      .RST_SYNC_STAGES (RST_SYNC_STAGES),
-      .PMM_PMLEN16_EN  (PMM_PMLEN16_EN),
-      .ENABLE_PG16K    (ENABLE_PG16K),
-      .L1_REG_DOUT_EN  (L1_REG_DOUT_EN),
-      .ICG_EN          (ICG_EN)
+      .HART_ID                 (HART_ID),
+      .RESET_PC                (RESET_PC),
+      .SKU                     (SKU),
+      .NODE                    (NODE),
+      .ZTSO_SNOOP_EN           (ZTSO_SNOOP_EN),
+      .RST_SYNC_STAGES         (RST_SYNC_STAGES),
+      .PMM_PMLEN16_EN          (PMM_PMLEN16_EN),
+      .ENABLE_PG16K            (ENABLE_PG16K),
+      .L1_REG_DOUT_EN          (L1_REG_DOUT_EN),
+      .ICG_EN                  (ICG_EN),
+      .ENABLE_W22_CSRS         (ENABLE_W22_CSRS),
+      .ENABLE_AUX6_RENAME      (ENABLE_AUX6_RENAME),
+      .ENABLE_CHIMERA_VM_FETCH (ENABLE_CHIMERA_VM_FETCH),
+      .EXPECTED_CFG_HASH       (EXPECTED_CFG_HASH)
   ) u_mpu_core (
       .clk_i               (clk_i),
       .rst_ni              (rst_ni),
@@ -306,6 +363,16 @@ module w4_chimera_mpu_axi4_top #(
       .rvfi_csr_we_o       (rvfi_csr_we_o),
       .rvfi_csr_addr_o     (rvfi_csr_addr_o),
       .rvfi_csr_wdata_o    (rvfi_csr_wdata_o),
+      .pg16k_en_i          (pg16k_en_i),
+      .entropy_seed_i      (entropy_seed_i),
+      .chimera_cfg_valid_i (chimera_cfg_valid_i),
+      .chimera_cfg_op_i    (chimera_cfg_op_i),
+      .chimera_cfg_idx_i   (chimera_cfg_idx_i),
+      .chimera_cfg_subword_i(chimera_cfg_subword_i),
+      .chimera_cfg_data_i  (chimera_cfg_data_i),
+      .chimera_xcmd_valid_i(chimera_xcmd_valid_i),
+      .chimera_xcmd_op_i   (chimera_xcmd_op_i),
+      .chimera_xcmd_arg_i  (chimera_xcmd_arg_i),
       /* verilator lint_off PINCONNECTEMPTY */
       .chimera_inj_ready_o ()
       /* verilator lint_on PINCONNECTEMPTY */

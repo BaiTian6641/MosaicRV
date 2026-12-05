@@ -66,12 +66,132 @@ SKU_SPECS = {
     },
     "W4_STD_PROD": {
         "config_file": PROD_DIR / "sku" / "w4_chimera_mpu_std_prod.json",
-        "sku_enum_val": 0,
+        "sku_enum_val": 4,
         "sku_enum_name": "SKU_STD_PROD",
         "sku_profile_val": 4,
         "sq_override": None,
     },
 }
+
+MASK64 = (1 << 64) - 1
+W4_PRODUCT_ID = 0x57344D50
+
+
+def _rotl64(v: int, k: int) -> int:
+    return ((v << k) | (v >> (64 - k))) & MASK64
+
+
+def _w4_mix64(h: int, x: int) -> int:
+    v = (h ^ ((x + 0x9E3779B97F4A7C15) & MASK64)) & MASK64
+    v = (v ^ _rotl64(v, 27)) & MASK64
+    v = (v + _rotl64(v, 13)) & MASK64
+    v = (v ^ _rotl64(v, 35)) & MASK64
+    return v
+
+
+def compute_hw_cfg_hash64(
+    *,
+    sku_enum_val: int,
+    decode_w: int,
+    retire_w: int,
+    rob_n: int,
+    prf_n: int,
+    lq_n: int,
+    sq_n: int,
+    lsu_n: int,
+    fpu_n: int,
+    vpu_lanes: int,
+    idec_n: int,
+    iq_n: int,
+    l1i_sets: int,
+    l1d_sets: int,
+    br_ckpts: int,
+    fe_lbuf_lines: int,
+    lb_depth: int,
+    bpu_upd_n: int,
+    fe_pf_n: int,
+    core_threads: int,
+    enable_chimera_vm_fetch: int,
+    pmm_pmlen16_en: int,
+    enable_pg16k: int,
+    ztso_snoop_en: int,
+    enable_w22_csrs: int,
+    enable_aux6_rename: int,
+    vec_compact_pipe128: int,
+    generate_unconv: int,
+) -> int:
+    """Bit-identical Python mirror of w4_chimera_mpu_pkg::w4_compute_cfg_hash64."""
+    w0 = (
+        ((W4_PRODUCT_ID & 0xFFFFFFFF) << 32)
+        | ((sku_enum_val & 0x7) << 16)
+        | ((decode_w & 0xFF) << 8)
+        | (retire_w & 0xFF)
+    )
+    w1 = (
+        ((rob_n & 0xFFFF) << 48)
+        | ((prf_n & 0xFFFF) << 32)
+        | ((lq_n & 0xFF) << 24)
+        | ((sq_n & 0xFF) << 16)
+        | ((lsu_n & 0xFF) << 8)
+        | (fpu_n & 0xFF)
+    )
+    w2 = (
+        ((vpu_lanes & 0xFF) << 56)
+        | ((idec_n & 0xFF) << 48)
+        | ((iq_n & 0xFF) << 40)
+        | ((l1i_sets & 0xFFFF) << 24)
+        | ((l1d_sets & 0xFFFF) << 8)
+        | (br_ckpts & 0xFF)
+    )
+    flags = (
+        ((enable_chimera_vm_fetch & 1) << 7)
+        | ((pmm_pmlen16_en & 1) << 6)
+        | ((enable_pg16k & 1) << 5)
+        | ((ztso_snoop_en & 1) << 4)
+        | ((enable_w22_csrs & 1) << 3)
+        | ((enable_aux6_rename & 1) << 2)
+        | ((vec_compact_pipe128 & 1) << 1)
+        | (generate_unconv & 1)
+    )
+    w3 = (
+        ((fe_lbuf_lines & 0xFFFF) << 48)
+        | ((lb_depth & 0xFF) << 40)
+        | ((bpu_upd_n & 0xFF) << 32)
+        | ((fe_pf_n & 0xFF) << 24)
+        | ((core_threads & 0xFF) << 16)
+        | flags
+    )
+    h = 0x57344D5043464731  # "W4MPCFG1"
+    for w in (w0, w1, w2, w3):
+        h = _w4_mix64(h, w)
+    return h
+
+
+def enrich_isa_string(base_isa_string: str, sku_cfg: dict) -> str:
+    """Merge SKU JSON mandatory multi-letter extensions (Zacas/Zabha/Zalasr/Ztso/Smnpm)
+    into the manifest isa_string while preserving canonical lowercase ordering."""
+    parts = base_isa_string.split("_")
+    head = parts[0]
+    tokens = set(parts[1:])
+    for ext in sku_cfg.get("isa", {}).get("mandatory_extensions", []):
+        tok = str(ext).strip().lower()
+        if len(tok) > 1:
+            tokens.add(tok)
+    return "_".join([head] + sorted(tokens))
+
+
+def enrich_misa_reset(base_misa: int, sku_cfg: dict) -> int:
+    """Set truthful architectural H (bit 7), S (bit 18), U (bit 20) privilege bits
+    matching mosaic_csr.sv MISA_EFF for full-stack H-capable W4 SKUs."""
+    privs = {str(p).upper() for p in sku_cfg.get("isa", {}).get("privilege_modes", [])}
+    misa = int(base_misa)
+    if "H" in privs:
+        misa |= 1 << 7
+        if "S" in privs:
+            misa |= 1 << 18
+        if "U" in privs:
+            misa |= 1 << 20
+    return misa
 
 
 def build_p3_geometry_from_sku(sku_name: str, sku_cfg: dict, sq_override: int | None) -> dict:
@@ -162,6 +282,18 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sku", default="W4_STD", choices=sorted(SKU_SPECS.keys()))
     parser.add_argument("--out", default="", help="Output build directory (default: build/sku_<SKU>)")
+    parser.add_argument("--enable-pg16k", type=int, choices=[0, 1], default=None)
+    parser.add_argument("--pmm-pmlen16-en", type=int, choices=[0, 1], default=None)
+    parser.add_argument("--enable-chimera-vm-fetch", type=int, choices=[0, 1], default=None)
+    parser.add_argument("--ztso-snoop-en", type=int, choices=[0, 1], default=None)
+    parser.add_argument("--enable-w22-csrs", type=int, choices=[0, 1], default=None)
+    parser.add_argument("--enable-aux6-rename", type=int, choices=[0, 1], default=None)
+    parser.add_argument("--br-ckpts", type=int, default=None)
+    parser.add_argument(
+        "--check-cfg-hash",
+        default="",
+        help="Optional 64-bit hex hash (matches cfg_hash64 or hw_cfg_hash64); exits non-zero on mismatch.",
+    )
     args = parser.parse_args()
 
     spec = SKU_SPECS[args.sku]
@@ -196,18 +328,105 @@ def _run_locked(args: argparse.Namespace, spec: dict, sku_cfg: dict, out_dir: pa
 
     manifest_path = out_dir / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["isa_string"] = enrich_isa_string(manifest["isa_string"], sku_cfg)
+    manifest["misa_reset"] = enrich_misa_reset(manifest["misa_reset"], sku_cfg)
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+    uarch = sku_cfg["microarchitecture"]
+    is_prod = args.sku == "W4_STD_PROD"
+    is_130nm = args.sku == "W4_130NM"
+    br_ckpts = int(args.br_ckpts if args.br_ckpts is not None else uarch.get("br_ckpts", 8 if is_prod else (4 if is_130nm else 16)))
+    vec_compact_pipe128 = int(bool(uarch.get("vec_compact_pipe128", is_prod or is_130nm)))
+    generate_unconv = int(bool(uarch.get("generate_unconv", not (is_prod or is_130nm))))
+    fe_lbuf_lines = int(uarch.get("fe_lbuf_lines", 4 if (is_prod or is_130nm) else 128))
+    lb_depth = int(uarch.get("lb_depth", 16))
+    bpu_upd_n = int(uarch.get("bpu_upd_n", 16 if (is_prod or is_130nm) else 32))
+    fe_pf_n = int(uarch.get("fe_pf_n", 16 if (is_prod or is_130nm) else 32))
+    core_threads = int(uarch.get("smt_threads", 2 if args.sku == "W4_SMT" else 1))
+    enable_pg16k = int(args.enable_pg16k if args.enable_pg16k is not None else bool(uarch.get("enable_pg16k", True)))
+    pmm_pmlen16_en = int(args.pmm_pmlen16_en if args.pmm_pmlen16_en is not None else bool(uarch.get("pmm_pmlen16_en", is_prod)))
+    enable_chimera_vm_fetch = int(
+        args.enable_chimera_vm_fetch if args.enable_chimera_vm_fetch is not None else bool(uarch.get("enable_chimera_vm_fetch", is_prod))
+    )
+    ztso_snoop_en = int(args.ztso_snoop_en if args.ztso_snoop_en is not None else bool(uarch.get("ztso_snoop_en", True)))
+    enable_w22_csrs = int(args.enable_w22_csrs if args.enable_w22_csrs is not None else bool(uarch.get("enable_w22_csrs", True)))
+    enable_aux6_rename = int(args.enable_aux6_rename if args.enable_aux6_rename is not None else bool(uarch.get("enable_aux6_rename", True)))
+
+    feature_flags = {
+        "br_ckpts": br_ckpts,
+        "vec_compact_pipe128": vec_compact_pipe128,
+        "generate_unconv": generate_unconv,
+        "fe_lbuf_lines": fe_lbuf_lines,
+        "lb_depth": lb_depth,
+        "bpu_upd_n": bpu_upd_n,
+        "fe_pf_n": fe_pf_n,
+        "core_num_threads": core_threads,
+        "enable_pg16k": enable_pg16k,
+        "pmm_pmlen16_en": pmm_pmlen16_en,
+        "enable_chimera_vm_fetch": enable_chimera_vm_fetch,
+        "ztso_snoop_en": ztso_snoop_en,
+        "enable_w22_csrs": enable_w22_csrs,
+        "enable_aux6_rename": enable_aux6_rename,
+    }
+
+    hw_cfg_hash64 = compute_hw_cfg_hash64(
+        sku_enum_val=spec["sku_enum_val"],
+        decode_w=geom_dict["frontend"]["decode_width"],
+        retire_w=geom_dict["rob"]["commit_width"],
+        rob_n=geom_dict["rob"]["entries"],
+        prf_n=geom_dict["int_prf"]["entries"],
+        lq_n=geom_dict["lsu"]["lq_entries"],
+        sq_n=geom_dict["lsu"]["sq_entries"],
+        lsu_n=geom_dict["lsu"]["units"],
+        fpu_n=geom_dict["fabric"]["fp_units"],
+        vpu_lanes=geom_dict["vector"]["lanes"],
+        idec_n=geom_dict["frontend"]["idec_queue_entries"],
+        iq_n=geom_dict["fabric"]["iq_entries_per_cluster"],
+        l1i_sets=geom_dict["caches"]["l1i_sets"],
+        l1d_sets=geom_dict["caches"]["l1d_sets"],
+        br_ckpts=br_ckpts,
+        fe_lbuf_lines=fe_lbuf_lines,
+        lb_depth=lb_depth,
+        bpu_upd_n=bpu_upd_n,
+        fe_pf_n=fe_pf_n,
+        core_threads=core_threads,
+        enable_chimera_vm_fetch=enable_chimera_vm_fetch,
+        pmm_pmlen16_en=pmm_pmlen16_en,
+        enable_pg16k=enable_pg16k,
+        ztso_snoop_en=ztso_snoop_en,
+        enable_w22_csrs=enable_w22_csrs,
+        enable_aux6_rename=enable_aux6_rename,
+        vec_compact_pipe128=vec_compact_pipe128,
+        generate_unconv=generate_unconv,
+    )
+
     hash_payload = json.dumps(
         {
             "sku": args.sku,
             "sku_enum_name": spec["sku_enum_name"],
+            "sku_enum_val": spec["sku_enum_val"],
             "geometry": manifest["geometry"],
+            "feature_flags": feature_flags,
             "isa_string": manifest["isa_string"],
             "misa_reset": manifest["misa_reset"],
+            "hw_cfg_hash64": f"0x{hw_cfg_hash64:016x}",
         },
         sort_keys=True,
     ).encode("utf-8")
     full_sha256 = hashlib.sha256(hash_payload).hexdigest()
     cfg_hash64 = full_sha256[:16]
+
+    if args.check_cfg_hash:
+        want = args.check_cfg_hash.strip().lower()
+        if not want.startswith("0x"):
+            want = "0x" + want
+        got_sha = f"0x{cfg_hash64}"
+        got_hw = f"0x{hw_cfg_hash64:016x}"
+        if want not in (got_sha, got_hw):
+            sys.stderr.write(
+                f"ERROR [cfg_hash mismatch]: expected {want}, computed cfg_hash64={got_sha} hw_cfg_hash64={got_hw}\n"
+            )
+            return 2
 
     identity = {
         "sku": args.sku,
@@ -217,6 +436,10 @@ def _run_locked(args: argparse.Namespace, spec: dict, sku_cfg: dict, out_dir: pa
         "config_source": os.path.relpath(spec["config_file"], REPO_ROOT),
         "cfg_sha256": full_sha256,
         "cfg_hash64_hex": f"0x{cfg_hash64}",
+        "hw_cfg_hash64_hex": f"0x{hw_cfg_hash64:016x}",
+        "isa_string": manifest["isa_string"],
+        "misa_reset_hex": f"0x{manifest['misa_reset']:016x}",
+        "feature_flags": feature_flags,
         "expected_geometry": {
             "decode_width": geom_dict["frontend"]["decode_width"],
             "rename_width": geom_dict["rename"]["rename_width"],
@@ -234,12 +457,13 @@ def _run_locked(args: argparse.Namespace, spec: dict, sku_cfg: dict, out_dir: pa
             "muldiv_units": geom_dict["fabric"]["mul_div_units"],
             "idec_queue_entries": geom_dict["frontend"]["idec_queue_entries"],
             "iq_entries_per_cluster": geom_dict["fabric"]["iq_entries_per_cluster"],
-            "br_ckpts": int(sku_cfg["microarchitecture"].get("br_ckpts", 16)),
-            "vec_compact_pipe128": int(bool(sku_cfg["microarchitecture"].get("vec_compact_pipe128", False))),
-            "generate_unconv": int(bool(sku_cfg["microarchitecture"].get("generate_unconv", True))),
-            "fe_lbuf_lines": int(sku_cfg["microarchitecture"].get(
-                "fe_lbuf_lines", 4 if args.sku == "W4_130NM" else 128
-            )),
+            "br_ckpts": br_ckpts,
+            "vec_compact_pipe128": vec_compact_pipe128,
+            "generate_unconv": generate_unconv,
+            "fe_lbuf_lines": fe_lbuf_lines,
+            "lb_depth": lb_depth,
+            "bpu_upd_n": bpu_upd_n,
+            "fe_pf_n": fe_pf_n,
         },
     }
     (out_dir / "sku_identity.json").write_text(json.dumps(identity, indent=2) + "\n", encoding="utf-8")
@@ -255,28 +479,40 @@ def _run_locked(args: argparse.Namespace, spec: dict, sku_cfg: dict, out_dir: pa
 #include <cstdint>
 
 namespace w4_sku_expected {{
-inline constexpr const char* kSkuName       = "{args.sku}";
-inline constexpr const char* kSkuEnumName   = "{spec['sku_enum_name']}";
-inline constexpr uint32_t    kSkuEnumVal    = {spec['sku_enum_val']}u;
-inline constexpr uint32_t    kSkuProfileVal = {identity['sku_profile_val']}u;
-inline constexpr const char* kCfgSha256     = "{full_sha256}";
-inline constexpr uint64_t    kCfgHash64     = 0x{cfg_hash64}ULL;
-inline constexpr uint32_t    kDecodeWidth   = {eg['decode_width']}u;
-inline constexpr uint32_t    kRenameWidth   = {eg['rename_width']}u;
-inline constexpr uint32_t    kRetireWidth   = {eg['retire_width']}u;
-inline constexpr uint32_t    kRobEntries    = {eg['rob_entries']}u;
-inline constexpr uint32_t    kPrfEntries    = {eg['prf_entries']}u;
-inline constexpr uint32_t    kLqEntries     = {eg['lq_entries']}u;
-inline constexpr uint32_t    kSqEntries     = {eg['sq_entries']}u;
-inline constexpr uint32_t    kLsuUnits      = {eg['lsu_units']}u;
-inline constexpr uint32_t    kFpuUnits      = {eg['fpu_units']}u;
-inline constexpr uint32_t    kVpuLanes      = {eg['vpu_lanes']}u;
-inline constexpr uint32_t    kIdecQueueN    = {eg['idec_queue_entries']}u;
-inline constexpr uint32_t    kIqEntries     = {eg['iq_entries_per_cluster']}u;
-inline constexpr uint32_t    kBrCkpts       = {eg['br_ckpts']}u;
-inline constexpr uint32_t    kVecCompact128 = {eg['vec_compact_pipe128']}u;
-inline constexpr uint32_t    kGenUnconv     = {eg['generate_unconv']}u;
-inline constexpr uint32_t    kFeLbufLines   = {eg['fe_lbuf_lines']}u;
+inline constexpr const char* kSkuName              = "{args.sku}";
+inline constexpr const char* kSkuEnumName          = "{spec['sku_enum_name']}";
+inline constexpr uint32_t    kSkuEnumVal           = {spec['sku_enum_val']}u;
+inline constexpr uint32_t    kSkuProfileVal        = {identity['sku_profile_val']}u;
+inline constexpr const char* kCfgSha256            = "{full_sha256}";
+inline constexpr uint64_t    kCfgHash64            = 0x{cfg_hash64}ULL;
+inline constexpr uint64_t    kHwCfgHash64          = 0x{hw_cfg_hash64:016x}ULL;
+inline constexpr const char* kIsaString            = "{manifest['isa_string']}";
+inline constexpr uint64_t    kMisaReset            = 0x{manifest['misa_reset']:016x}ULL;
+inline constexpr uint32_t    kDecodeWidth          = {eg['decode_width']}u;
+inline constexpr uint32_t    kRenameWidth          = {eg['rename_width']}u;
+inline constexpr uint32_t    kRetireWidth          = {eg['retire_width']}u;
+inline constexpr uint32_t    kRobEntries           = {eg['rob_entries']}u;
+inline constexpr uint32_t    kPrfEntries           = {eg['prf_entries']}u;
+inline constexpr uint32_t    kLqEntries            = {eg['lq_entries']}u;
+inline constexpr uint32_t    kSqEntries            = {eg['sq_entries']}u;
+inline constexpr uint32_t    kLsuUnits             = {eg['lsu_units']}u;
+inline constexpr uint32_t    kFpuUnits             = {eg['fpu_units']}u;
+inline constexpr uint32_t    kVpuLanes             = {eg['vpu_lanes']}u;
+inline constexpr uint32_t    kIdecQueueN           = {eg['idec_queue_entries']}u;
+inline constexpr uint32_t    kIqEntries            = {eg['iq_entries_per_cluster']}u;
+inline constexpr uint32_t    kBrCkpts              = {eg['br_ckpts']}u;
+inline constexpr uint32_t    kVecCompact128        = {eg['vec_compact_pipe128']}u;
+inline constexpr uint32_t    kGenUnconv            = {eg['generate_unconv']}u;
+inline constexpr uint32_t    kFeLbufLines          = {eg['fe_lbuf_lines']}u;
+inline constexpr uint32_t    kLbDepth              = {eg['lb_depth']}u;
+inline constexpr uint32_t    kBpuUpdN              = {eg['bpu_upd_n']}u;
+inline constexpr uint32_t    kFePfN                = {eg['fe_pf_n']}u;
+inline constexpr uint32_t    kEnablePg16k          = {enable_pg16k}u;
+inline constexpr uint32_t    kPmmPmlen16En         = {pmm_pmlen16_en}u;
+inline constexpr uint32_t    kEnableChimeraVmFetch = {enable_chimera_vm_fetch}u;
+inline constexpr uint32_t    kZtsoSnoopEn          = {ztso_snoop_en}u;
+inline constexpr uint32_t    kEnableW22Csrs        = {enable_w22_csrs}u;
+inline constexpr uint32_t    kEnableAux6Rename     = {enable_aux6_rename}u;
 }}  // namespace w4_sku_expected
 
 #endif  // W4_SKU_EXPECTED_H_
@@ -284,12 +520,13 @@ inline constexpr uint32_t    kFeLbufLines   = {eg['fe_lbuf_lines']}u;
     (sim_dir / "w4_sku_expected.h").write_text(hdr, encoding="utf-8")
 
     print(
-        f"SKU {args.sku} ({spec['sku_enum_name']}): "
+        f"SKU {args.sku} ({spec['sku_enum_name']}={spec['sku_enum_val']}): "
         f"W={eg['decode_width']}/{eg['rename_width']}/{eg['retire_width']} "
         f"ROB={eg['rob_entries']} PRF={eg['prf_entries']} "
         f"LQ={eg['lq_entries']} SQ={eg['sq_entries']} "
         f"LSU={eg['lsu_units']} FPU={eg['fpu_units']} VPU_LANES={eg['vpu_lanes']} "
-        f"cfg_hash=0x{cfg_hash64}"
+        f"PG16K={enable_pg16k} PMLEN16={pmm_pmlen16_en} CHIMERA_VM={enable_chimera_vm_fetch} "
+        f"cfg_hash=0x{cfg_hash64} hw_hash=0x{hw_cfg_hash64:016x}"
     )
     return 0
 

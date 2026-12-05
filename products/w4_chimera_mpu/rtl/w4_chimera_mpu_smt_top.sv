@@ -114,7 +114,7 @@ module w4_chimera_mpu_smt_top #(
 
     // SKU Identity, SMT Geometry & Live Dual-Thread Telemetry
     output logic [31:0]                   product_id_o,
-    output logic [1:0]                    product_sku_o,
+    output logic [2:0]                    product_sku_o,
     output logic [2:0]                    product_node_o,
     output logic [3:0]                    smt_threads_o,
     output logic                          geom_sku_match_o,

@@ -37,17 +37,19 @@ module w4_chimera_mpu_top #(
     parameter int unsigned                BR_CKPTS            = w4_chimera_mpu_pkg::w4_sku_br_ckpts(SKU),
     parameter bit                         VEC_COMPACT_PIPE128 = w4_chimera_mpu_pkg::w4_sku_vec_compact_pipe128(SKU),
     parameter bit                         GENERATE_UNCONV     = w4_chimera_mpu_pkg::w4_sku_generate_unconv(SKU),
-    // Wave 20A MMU / Pointer-Masking controls
-    parameter bit                         PMM_PMLEN16_EN      = 1'b0,
-    parameter bit                         ENABLE_PG16K        = 1'b1,
+    // Wave 20A MMU / Pointer-Masking controls (SKU-derived defaults)
+    parameter bit                         PMM_PMLEN16_EN          = w4_chimera_mpu_pkg::w4_sku_pmm_pmlen16(SKU),
+    parameter bit                         ENABLE_PG16K            = w4_chimera_mpu_pkg::w4_sku_enable_pg16k(SKU),
     parameter bit                         L1_REG_DOUT_EN          = 1'b0,
     parameter bit                         ICG_EN                  = 1'b1,
     // Wave 22 Phase 2: Full-stack virtualization, security, Zvkng/Zicfi/Zkr,
     // Chimera v2.5 virtual-memory fetch, aux6 rename, & 2T SMT pass-through
     parameter bit                         ENABLE_W22_CSRS         = 1'b1,
     parameter bit                         ENABLE_AUX6_RENAME      = 1'b1,
-    parameter bit                         ENABLE_CHIMERA_VM_FETCH = 1'b0,
+    parameter bit                         ENABLE_CHIMERA_VM_FETCH = w4_chimera_mpu_pkg::w4_sku_chimera_vm_fetch(SKU),
     parameter int unsigned                CORE_NUM_THREADS        = 1,
+    // Optional 64-bit hardware config-hash lock (0 = unlocked; non-zero = strict match)
+    parameter logic [63:0]                EXPECTED_CFG_HASH       = 64'd0,
     // Derived widths from canonical mosaic_cfg_pkg / mosaic_id_pkg
     localparam int unsigned XLEN          = mosaic_cfg_pkg::MOSAIC_XLEN,
     localparam int unsigned FETCH_N       = mosaic_cfg_pkg::MOSAIC_FETCH_OUTSTANDING,
@@ -149,7 +151,7 @@ module w4_chimera_mpu_top #(
     output logic [63:0]                   vec_vlenb_o,
     output logic [63:0]                   vec_vl_o,
     output logic [31:0]                   product_id_o,
-    output logic [1:0]                    product_sku_o,
+    output logic [2:0]                    product_sku_o,
     output logic [2:0]                    product_node_o,
     output logic [7:0]                    geom_decode_w_o,
     output logic [7:0]                    geom_rename_w_o,
@@ -254,10 +256,50 @@ module w4_chimera_mpu_top #(
       (VEC_COMPACT_PIPE128                       == w4_chimera_mpu_pkg::w4_sku_vec_compact_pipe128(SKU)) &&
       (GENERATE_UNCONV                           == w4_chimera_mpu_pkg::w4_sku_generate_unconv(SKU));
 
+  localparam logic [63:0] ELAB_CFG_HASH = w4_chimera_mpu_pkg::w4_compute_cfg_hash64(
+      SKU,
+      8'(mosaic_cfg_pkg::MOSAIC_DECODE_WIDTH),
+      8'(mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH),
+      16'(mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES),
+      16'(mosaic_cfg_pkg::MOSAIC_INT_PRF_ENTRIES),
+      8'(mosaic_cfg_pkg::MOSAIC_LQ_ENTRIES),
+      8'(mosaic_cfg_pkg::MOSAIC_SQ_ENTRIES),
+      8'(mosaic_cfg_pkg::MOSAIC_LSU_UNITS),
+      8'(mosaic_cfg_pkg::MOSAIC_FP_UNITS),
+      8'(mosaic_cfg_pkg::MOSAIC_VEC_LANES),
+      8'(mosaic_cfg_pkg::MOSAIC_IDEC_QUEUE_ENTRIES),
+      8'(mosaic_cfg_pkg::MOSAIC_IQ_ENTRIES),
+      16'(mosaic_cfg_pkg::MOSAIC_L1I_SETS),
+      16'(mosaic_cfg_pkg::MOSAIC_L1D_SETS),
+      8'(BR_CKPTS),
+      16'(w4_chimera_mpu_pkg::w4_sku_fe_lbuf_lines(SKU)),
+      8'(w4_chimera_mpu_pkg::w4_sku_lb_depth(SKU)),
+      8'(w4_chimera_mpu_pkg::w4_sku_bpu_upd_n(SKU)),
+      8'(w4_chimera_mpu_pkg::w4_sku_fe_pf_n(SKU)),
+      8'(CORE_NUM_THREADS),
+      ENABLE_CHIMERA_VM_FETCH,
+      PMM_PMLEN16_EN,
+      ENABLE_PG16K,
+      ZTSO_SNOOP_EN,
+      ENABLE_W22_CSRS,
+      ENABLE_AUX6_RENAME,
+      VEC_COMPACT_PIPE128,
+      GENERATE_UNCONV
+  );
+  localparam bit CFG_HASH_MATCH = (EXPECTED_CFG_HASH == 64'd0) || (ELAB_CFG_HASH == EXPECTED_CFG_HASH);
+
 `ifdef W4_ENFORCE_SKU_GEOM
   generate
     if (!SKU_GEOM_MATCH) begin : gen_sku_geom_mismatch
       $error("w4_chimera_mpu_top: elaborated mosaic_cfg_pkg geometry does not match selected SKU");
+    end
+  endgenerate
+`endif
+
+`ifdef W4_ENFORCE_CFG_HASH
+  generate
+    if (!CFG_HASH_MATCH) begin : gen_cfg_hash_mismatch
+      $error("w4_chimera_mpu_top: elaborated cfg_hash does not match EXPECTED_CFG_HASH");
     end
   endgenerate
 `endif
@@ -275,7 +317,7 @@ module w4_chimera_mpu_top #(
   assign geom_lsu_n_o     = 8'(mosaic_cfg_pkg::MOSAIC_LSU_UNITS);
   assign geom_fpu_n_o     = 8'(mosaic_cfg_pkg::MOSAIC_FP_UNITS);
   assign geom_vpu_lanes_o = 8'(mosaic_cfg_pkg::MOSAIC_VEC_LANES);
-  assign geom_sku_match_o = SKU_GEOM_MATCH;
+  assign geom_sku_match_o = SKU_GEOM_MATCH && CFG_HASH_MATCH;
 
   // ------------------------------------------------ Reset Synchronizer (2-FF)
   // Asynchronous assert on rst_ni == 0, synchronous deassert after RST_SYNC_STAGES

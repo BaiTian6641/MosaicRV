@@ -3790,14 +3790,6 @@ module mosaic_dispatch #(
     d0_h1_s1_ok = d0_head1_valid;
     d0_h1_s2_ok = d0_head1_valid;
     d0_h1_s3_ok = d0_head1_valid;
-`else
-    d0_h1_s1_ok = d0_head1.s1_x0 || d0_head1.s1_const || h1_s1_wu_hit_c || h1_s1_not_wr_c ||
-                  h1_s1_share_c || h1_rd1;
-    d0_h1_s2_ok = d0_head1.s2_x0 || d0_head1.s2_const || h1_s2_wu_hit_c || h1_s2_not_wr_c ||
-                  h1_s2_share_c || h1_s2_same_s1_c || h1_rd2;
-    d0_h1_s3_ok = !d0_head1_meta.uses_rs3 || d0_head1.s3_x0 || d0_head1.s3_const ||
-                  h1_s3_wu_hit_c || h1_s3_not_wr_c || h1_s3_share_c ||
-                  h1_s3_same_s1_c || h1_s3_same_s2_c || h1_rd3;
 `endif
   end
 
@@ -3882,6 +3874,11 @@ module mosaic_dispatch #(
                    : (h1_s3_share_c ? h1_s3_share_val_c
                    : (h1_s3_use_p1_v ? prf_rsp2_data_a[bank_of_src1[2]]
                                      : prf_rsp_data_a[bank_of_src1[2]])));
+    // BUG-UVM-2 fix: an already-written operand (`!not_wr`) must never enter D1
+    // with rdy=0 if its PRF response was suppressed (e.g. CAS PRF port borrow).
+    d0_h1_s1_ok = h1_s1_not_wr_c || d0_h1_s1_rdy;
+    d0_h1_s2_ok = h1_s2_not_wr_c || d0_h1_s2_rdy;
+    d0_h1_s3_ok = !d0_head1_meta.uses_rs3 || h1_s3_not_wr_c || d0_h1_s3_rdy;
 `endif
   end
 
@@ -3988,7 +3985,6 @@ module mosaic_dispatch #(
         logic [DSP_IGEN_W-1:0] g_v;
         logic [3:0]            sh_sl_v;
         logic [1:0]            sh_sr_v;
-        logic                  pref_ok_v;
 
         s0_av[0] = d0_head_valid && !d0_head.s1_x0 && !d0_head.s1_const && (operand_held_q[0] || s1_present);
         s0_av[1] = d0_head_valid && !d0_head.s2_x0 && !d0_head.s2_const &&
@@ -3997,7 +3993,6 @@ module mosaic_dispatch #(
                    (operand_held_q[2] || s3_rc_hit || s3_present || s3_present2);
 
         raw_v = 1'b0; sh_v = 1'b0; t_v = '0; g_v = '0; sh_sl_v = 4'd0; sh_sr_v = 2'd0;
-        pref_ok_v = d0_h1_ok_c;
         for (int unsigned e = 0; e < DSP_EXTRA_ISS; e++) begin
           hx_sh1[e] = 1'b0; hx_sh1_slot[e] = 4'd0; hx_sh1_src[e] = 2'd0;
           hx_sh2[e] = 1'b0; hx_sh2_slot[e] = 4'd0; hx_sh2_src[e] = 2'd0;
@@ -4048,17 +4043,6 @@ module mosaic_dispatch #(
               end
             end
           end
-
-          hx_s1_ok[e] = d0_hx_ent[e].s1_x0 || d0_hx_ent[e].s1_const || hx_wu_hit1[e] ||
-                        hx_nwr1[e] || hx_sh1[e] || hx_rd1[e];
-          hx_s2_ok[e] = d0_hx_ent[e].s2_x0 || d0_hx_ent[e].s2_const || hx_wu_hit2[e] ||
-                        hx_nwr2[e] || hx_sh2[e] || hx_rd2[e];
-          hx_s3_ok[e] = !d0_hx_meta[e].uses_rs3 || d0_hx_ent[e].s3_x0 || d0_hx_ent[e].s3_const ||
-                        hx_wu_hit3[e] || hx_nwr3[e] || hx_sh3[e] || hx_rd3[e];
-          d0_hx_ok_c[e] = pref_ok_v && d0_hx_valid[e] &&
-                          ((int'(d1_cnt_q) + int'(e) + 2) < int'(DSP_D1_N)) &&
-                          hx_s1_ok[e] && hx_s2_ok[e] && hx_s3_ok[e];
-          pref_ok_v     = d0_hx_ok_c[e];
         end
       end
 
@@ -4074,12 +4058,14 @@ module mosaic_dispatch #(
         logic [DSP_BANK_IDX_W-1:0] b_v, owner_b_v;
         logic [DSP_EX_IDX_W-1:0]   sh_idx_v;
         logic                      res_rdy_v;
+        logic                      pref_ok_v;
 
         ent_v = '0; meta_v = '0;
         is_x0_v = 1'b0; is_co_v = 1'b0; use_v = 1'b0; wu_v = 1'b0; sh_v = 1'b0; rd_v = 1'b0;
         rd_p1_v = 1'b0; owner_p1_v = 1'b0;
         sh_sl_v = 4'd0; sh_sr_v = 2'd0; cval_v = '0; wval_v = '0; res_val_v = '0;
         b_v = '0; owner_b_v = '0; sh_idx_v = '0; res_rdy_v = 1'b0;
+        pref_ok_v = d0_h1_ok_c;
 
         for (int unsigned e = 0; e < DSP_EXTRA_ISS; e++) begin
           ent_v  = d0_hx_ent[e];
@@ -4155,6 +4141,16 @@ module mosaic_dispatch #(
             else if (sc == 1) begin d0_hx_s2_rdy[e] = res_rdy_v; d0_hx_s2_val[e] = res_val_v; end
             else begin d0_hx_s3_rdy[e] = res_rdy_v; d0_hx_s3_val[e] = res_val_v; end
           end
+
+          // BUG-UVM-2 fix: require actual ready (incl. prf_rsp_valid) for any
+          // already-written operand (`!hx_nwr`) before admitting into D1.
+          hx_s1_ok[e]   = hx_nwr1[e] || d0_hx_s1_rdy[e];
+          hx_s2_ok[e]   = hx_nwr2[e] || d0_hx_s2_rdy[e];
+          hx_s3_ok[e]   = !meta_v.uses_rs3 || hx_nwr3[e] || d0_hx_s3_rdy[e];
+          d0_hx_ok_c[e] = pref_ok_v && d0_hx_valid[e] &&
+                          ((int'(d1_cnt_q) + int'(e) + 2) < int'(DSP_D1_N)) &&
+                          hx_s1_ok[e] && hx_s2_ok[e] && hx_s3_ok[e];
+          pref_ok_v     = d0_hx_ok_c[e];
         end
       end
     end else begin : g_no_d0_extra_iss

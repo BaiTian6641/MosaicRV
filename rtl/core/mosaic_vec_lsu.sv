@@ -757,7 +757,7 @@ module mosaic_vec_lsu #(
     emul_regs  = (!lmul_exp_q[3]) ? (4'd1 << lmul_exp_q[2:0]) : 4'd1;
 
     evl      = (int'(vl_q) + 7) >> 3;
-    elem_end = is_whole ? (int'(nf_q) * (VLEN / (1 << eew_log2_q)))
+    elem_end = is_whole ? (int'(nf_q) * int'(VLEN >> eew_log2_q))
              : is_mask  ? evl
              : int'(vl_q);
     tail_end = is_mask ? (VLEN / 8) : nm_vlmax(int'(eew_log2_q), nm_i4(lmul_exp_q));

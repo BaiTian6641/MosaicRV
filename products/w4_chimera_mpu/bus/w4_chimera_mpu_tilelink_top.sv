@@ -137,7 +137,7 @@ module w4_chimera_mpu_tilelink_top #(
     output logic [63:0]             vec_vlenb_o,
     output logic [63:0]             vec_vl_o,
     output logic [31:0]             product_id_o,
-    output logic [1:0]              product_sku_o,
+    output logic [2:0]              product_sku_o,
     output logic [2:0]              product_node_o,
     output logic [7:0]              geom_decode_w_o,
     output logic [7:0]              geom_rename_w_o,

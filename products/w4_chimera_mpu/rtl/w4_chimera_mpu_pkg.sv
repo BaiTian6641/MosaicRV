@@ -19,15 +19,16 @@ package w4_chimera_mpu_pkg;
   localparam logic [15:0] W4_VERSION_MINOR  = 16'd0;
 
   // ------------------------------------------------ SKU & Node Enumerations
-  typedef enum logic [1:0] {
-    SKU_STANDARD = 2'd0, // 1x 128-bit RVV 1.0 VPU lane (default single-thread MPU)
-    SKU_N1       = 2'd1, // 2x 128-bit RVV 1.0 VPU lanes (high-throughput vector MPU)
-    SKU_SMT      = 2'd2, // Optional 2-thread adaptive SMT W4-Chimera-MPU-SMT (SMT_THREADS=2)
-    SKU_130NM    = 2'd3  // Trimmed 130nm silicon profile (ROB=64, PRF=128, BR_CKPTS=4, PIPE128, no unconv)
+  // Distinct 3-bit wire SKU IDs: W4_STD_PROD (3'd4) is NEVER aliased to W4_STD (3'd0).
+  typedef enum logic [2:0] {
+    SKU_STANDARD = 3'd0, // 1x 128-bit RVV 1.0 VPU lane (default single-thread MPU)
+    SKU_N1       = 3'd1, // 2x 128-bit RVV 1.0 VPU lanes (high-throughput vector MPU)
+    SKU_SMT      = 3'd2, // Optional 2-thread adaptive SMT W4-Chimera-MPU-SMT (SMT_THREADS=2)
+    SKU_130NM    = 3'd3, // Trimmed 130nm silicon profile (ROB=64, PRF=128, BR_CKPTS=4, PIPE128, no unconv)
+    SKU_STD_PROD = 3'd4  // Industrial production full-geometry SKU (ROB=128, PRF=160, PIPE128, PG16K, PMLEN16, Chimera VM fetch)
   } w4_sku_e;
 
-  // Extended 3-bit SKU profile ID (keeps 2-bit product_sku_o wire compatibility
-  // while distinguishing full-geometry W4_STD from industrial W4_STD_PROD).
+  // Extended 3-bit SKU profile ID (1:1 aligned with distinct 3-bit w4_sku_e wire IDs).
   typedef enum logic [2:0] {
     SKU_PROFILE_STANDARD = 3'd0,
     SKU_PROFILE_N1       = 3'd1,
@@ -35,9 +36,6 @@ package w4_chimera_mpu_pkg;
     SKU_PROFILE_130NM    = 3'd3,
     SKU_PROFILE_STD_PROD = 3'd4
   } w4_sku_profile_e;
-
-  // Wire-compatible alias for industrial production full-geometry SKU.
-  localparam w4_sku_e SKU_STD_PROD = SKU_STANDARD;
 
 `ifdef W4_DEFAULT_SKU_STD_PROD
   localparam w4_sku_e         W4_DEFAULT_SKU         = SKU_STD_PROD;
@@ -206,7 +204,7 @@ package w4_chimera_mpu_pkg;
     begin
       case (sku)
         SKU_130NM:    w4_sku_br_ckpts = W4_130NM_BR_CKPTS;
-        SKU_STANDARD: w4_sku_br_ckpts = W4_STD_PROD_EN ? W4_STD_PROD_BR_CKPTS : W4_STD_BR_CKPTS;
+        SKU_STD_PROD: w4_sku_br_ckpts = W4_STD_PROD_BR_CKPTS;
         default:      w4_sku_br_ckpts = W4_STD_BR_CKPTS;
       endcase
     end
@@ -217,7 +215,7 @@ package w4_chimera_mpu_pkg;
     begin
       case (sku)
         SKU_130NM:    w4_sku_vec_compact_pipe128 = W4_130NM_VEC_COMPACT_PIPE128;
-        SKU_STANDARD: w4_sku_vec_compact_pipe128 = W4_STD_PROD_EN ? W4_STD_PROD_VEC_COMPACT_PIPE128 : W4_STD_VEC_COMPACT_PIPE128;
+        SKU_STD_PROD: w4_sku_vec_compact_pipe128 = W4_STD_PROD_VEC_COMPACT_PIPE128;
         default:      w4_sku_vec_compact_pipe128 = W4_STD_VEC_COMPACT_PIPE128;
       endcase
     end
@@ -228,7 +226,7 @@ package w4_chimera_mpu_pkg;
     begin
       case (sku)
         SKU_130NM:    w4_sku_generate_unconv = W4_130NM_GENERATE_UNCONV;
-        SKU_STANDARD: w4_sku_generate_unconv = W4_STD_PROD_EN ? W4_STD_PROD_GENERATE_UNCONV : W4_STD_GENERATE_UNCONV;
+        SKU_STD_PROD: w4_sku_generate_unconv = W4_STD_PROD_GENERATE_UNCONV;
         default:      w4_sku_generate_unconv = W4_STD_GENERATE_UNCONV;
       endcase
     end
@@ -239,7 +237,7 @@ package w4_chimera_mpu_pkg;
     begin
       case (sku)
         SKU_130NM:    w4_sku_fe_lbuf_lines = W4_130NM_FE_LBUF_LINES;
-        SKU_STANDARD: w4_sku_fe_lbuf_lines = W4_STD_PROD_EN ? W4_STD_PROD_FE_LBUF_LINES : W4_STD_FE_LBUF_LINES;
+        SKU_STD_PROD: w4_sku_fe_lbuf_lines = W4_STD_PROD_FE_LBUF_LINES;
         default:      w4_sku_fe_lbuf_lines = W4_STD_FE_LBUF_LINES;
       endcase
     end
@@ -250,7 +248,7 @@ package w4_chimera_mpu_pkg;
     begin
       case (sku)
         SKU_130NM:    w4_sku_lb_depth = W4_130NM_LB_DEPTH;
-        SKU_STANDARD: w4_sku_lb_depth = W4_STD_PROD_EN ? W4_STD_PROD_LB_DEPTH : W4_STD_LB_DEPTH;
+        SKU_STD_PROD: w4_sku_lb_depth = W4_STD_PROD_LB_DEPTH;
         default:      w4_sku_lb_depth = W4_STD_LB_DEPTH;
       endcase
     end
@@ -261,7 +259,7 @@ package w4_chimera_mpu_pkg;
     begin
       case (sku)
         SKU_130NM:    w4_sku_bpu_upd_n = W4_130NM_BPU_UPD_N;
-        SKU_STANDARD: w4_sku_bpu_upd_n = W4_STD_PROD_EN ? W4_STD_PROD_BPU_UPD_N : W4_STD_BPU_UPD_N;
+        SKU_STD_PROD: w4_sku_bpu_upd_n = W4_STD_PROD_BPU_UPD_N;
         default:      w4_sku_bpu_upd_n = W4_STD_BPU_UPD_N;
       endcase
     end
@@ -272,9 +270,102 @@ package w4_chimera_mpu_pkg;
     begin
       case (sku)
         SKU_130NM:    w4_sku_fe_pf_n = W4_130NM_FE_PF_N;
-        SKU_STANDARD: w4_sku_fe_pf_n = W4_STD_PROD_EN ? W4_STD_PROD_FE_PF_N : W4_STD_FE_PF_N;
+        SKU_STD_PROD: w4_sku_fe_pf_n = W4_STD_PROD_FE_PF_N;
         default:      w4_sku_fe_pf_n = W4_STD_FE_PF_N;
       endcase
+    end
+  endfunction
+
+  // Helper: Default PROD feature-flag profile per SKU
+  function automatic bit w4_sku_enable_pg16k(input w4_sku_e sku);
+    begin
+      case (sku)
+        default: w4_sku_enable_pg16k = 1'b1;
+      endcase
+    end
+  endfunction
+
+  function automatic bit w4_sku_pmm_pmlen16(input w4_sku_e sku);
+    begin
+      case (sku)
+        SKU_STD_PROD: w4_sku_pmm_pmlen16 = 1'b1;
+        default:      w4_sku_pmm_pmlen16 = 1'b0;
+      endcase
+    end
+  endfunction
+
+  function automatic bit w4_sku_chimera_vm_fetch(input w4_sku_e sku);
+    begin
+      case (sku)
+        SKU_STD_PROD: w4_sku_chimera_vm_fetch = 1'b1;
+        default:      w4_sku_chimera_vm_fetch = 1'b0;
+      endcase
+    end
+  endfunction
+
+  // Pure ARX 64-bit mixing helper (zero $mul/$div/$mod; evaluated at elaboration
+  // to a constant 64-bit hardware identity hash matching gen_product_manifest.py).
+  function automatic logic [63:0] w4_mix64(
+      input logic [63:0] h,
+      input logic [63:0] x
+  );
+    logic [63:0] v;
+    begin
+      v = h ^ (x + 64'h9E37_79B9_7F4A_7C15);
+      v = v ^ {v[36:0], v[63:37]}; // rotl 27
+      v = v + {v[50:0], v[63:51]}; // + rotl 13
+      v = v ^ {v[28:0], v[63:29]}; // rotl 35
+      w4_mix64 = v;
+    end
+  endfunction
+
+  // Canonical 64-bit hardware configuration hash covering SKU wire ID,
+  // elaborated core geometry, buffer depths, and ALL PROD feature flags.
+  function automatic logic [63:0] w4_compute_cfg_hash64(
+      input w4_sku_e     sku,
+      input logic [7:0]  decode_w,
+      input logic [7:0]  retire_w,
+      input logic [15:0] rob_n,
+      input logic [15:0] prf_n,
+      input logic [7:0]  lq_n,
+      input logic [7:0]  sq_n,
+      input logic [7:0]  lsu_n,
+      input logic [7:0]  fpu_n,
+      input logic [7:0]  vpu_lanes,
+      input logic [7:0]  idec_n,
+      input logic [7:0]  iq_n,
+      input logic [15:0] l1i_sets,
+      input logic [15:0] l1d_sets,
+      input logic [7:0]  br_ckpts,
+      input logic [15:0] fe_lbuf_lines,
+      input logic [7:0]  lb_depth,
+      input logic [7:0]  bpu_upd_n,
+      input logic [7:0]  fe_pf_n,
+      input logic [7:0]  core_threads,
+      input bit          enable_chimera_vm_fetch,
+      input bit          pmm_pmlen16_en,
+      input bit          enable_pg16k,
+      input bit          ztso_snoop_en,
+      input bit          enable_w22_csrs,
+      input bit          enable_aux6_rename,
+      input bit          vec_compact_pipe128,
+      input bit          generate_unconv
+  );
+    logic [63:0] w0, w1, w2, w3, h;
+    begin
+      w0 = {W4_PRODUCT_ID, 13'd0, 3'(sku), decode_w, retire_w};
+      w1 = {rob_n, prf_n, lq_n, sq_n, lsu_n, fpu_n};
+      w2 = {vpu_lanes, idec_n, iq_n, l1i_sets, l1d_sets, br_ckpts};
+      w3 = {fe_lbuf_lines, lb_depth, bpu_upd_n, fe_pf_n, core_threads,
+            8'd0,
+            enable_chimera_vm_fetch, pmm_pmlen16_en, enable_pg16k, ztso_snoop_en,
+            enable_w22_csrs, enable_aux6_rename, vec_compact_pipe128, generate_unconv};
+      h = 64'h5734_4D50_4346_4731; // "W4MPCFG1"
+      h = w4_mix64(h, w0);
+      h = w4_mix64(h, w1);
+      h = w4_mix64(h, w2);
+      h = w4_mix64(h, w3);
+      w4_compute_cfg_hash64 = h;
     end
   endfunction
 
