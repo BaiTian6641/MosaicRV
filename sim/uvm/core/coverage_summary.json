@@ -1,0 +1,409 @@
+{
+  "dut": "w4_chimera_mpu_top",
+  "sku": "W4_STD_PROD",
+  "params": {
+    "ENABLE_PG16K": 1,
+    "PMM_PMLEN16_EN": 1,
+    "ENABLE_CHIMERA_VM_FETCH": 1,
+    "ENABLE_W22_CSRS": 1,
+    "ENABLE_AUX6_RENAME": 1
+  },
+  "simulator": "Verilator 5.052",
+  "total_random_seeds": 105,
+  "seeds_per_sequence": 35,
+  "random_retired_insns": 110842,
+  "elf_retired_insns": 446213,
+  "total_retired_insns": 557055,
+  "total_cycles": 833318,
+  "uvm_errors": 0,
+  "uvm_fatals": 0,
+  "sva_errors": 0,
+  "negative_control_killed": 4,
+  "negative_control_total": 4,
+  "covered_bins": 64,
+  "total_bins": 64,
+  "coverage_pct": 100.0,
+  "per_suite": {
+    "test_rva23_rvv_rand": {
+      "seeds": 35,
+      "retired_insns": 54638,
+      "cycles": 317343
+    },
+    "test_mmu_pg16k_hext_rand": {
+      "seeds": 35,
+      "retired_insns": 38558,
+      "cycles": 208361
+    },
+    "test_chimera_aux6_rand": {
+      "seeds": 35,
+      "retired_insns": 17646,
+      "cycles": 75474
+    }
+  },
+  "spike_golden_elfs": {
+    "coremark_perf_rva23": {
+      "retired_insns": 335752,
+      "cycles": 170466,
+      "uvm_errors": 0,
+      "sva_errors": 0,
+      "spike_golden_match": true
+    },
+    "dhrystone_rva23": {
+      "retired_insns": 110461,
+      "cycles": 61674,
+      "uvm_errors": 0,
+      "sva_errors": 0,
+      "spike_golden_match": true
+    }
+  },
+  "groups": {
+    "isa_rva23_rvv_sec": {
+      "bins": {
+        "rv64i_alu": {
+          "hits": 66743,
+          "goal": 1,
+          "cross": false
+        },
+        "rv64i_branch_jump": {
+          "hits": 26817,
+          "goal": 1,
+          "cross": false
+        },
+        "rv64i_load_store": {
+          "hits": 12409,
+          "goal": 1,
+          "cross": false
+        },
+        "rv64m_muldiv": {
+          "hits": 271,
+          "goal": 1,
+          "cross": false
+        },
+        "rv64c_compressed": {
+          "hits": 245,
+          "goal": 1,
+          "cross": false
+        },
+        "zba_address_gen": {
+          "hits": 166,
+          "goal": 1,
+          "cross": false
+        },
+        "zbb_bitmanip": {
+          "hits": 386,
+          "goal": 1,
+          "cross": false
+        },
+        "zbs_single_bit": {
+          "hits": 108,
+          "goal": 1,
+          "cross": false
+        },
+        "zicond_cond_zero": {
+          "hits": 92,
+          "goal": 1,
+          "cross": false
+        },
+        "rv64a_amo_lrsc": {
+          "hits": 175,
+          "goal": 1,
+          "cross": false
+        },
+        "zacas_zabha_cas": {
+          "hits": 224,
+          "goal": 1,
+          "cross": false
+        },
+        "zacas_amocas_q": {
+          "hits": 49,
+          "goal": 1,
+          "cross": false
+        },
+        "scalar_fp_fd": {
+          "hits": 420,
+          "goal": 1,
+          "cross": false
+        },
+        "rvv10_vset_alu_lsu": {
+          "hits": 7070,
+          "goal": 1,
+          "cross": false
+        },
+        "zvkng_aes_gcm_sha256": {
+          "hits": 2765,
+          "goal": 1,
+          "cross": false
+        },
+        "zkr_seed_valid": {
+          "hits": 105,
+          "goal": 1,
+          "cross": false
+        },
+        "zkr_seed_ro_trap": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "zicfilp_lpad_pass": {
+          "hits": 70,
+          "goal": 1,
+          "cross": false
+        },
+        "zicfilp_missing_lpad_trap": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "zicfiss_shadow_stack": {
+          "hits": 245,
+          "goal": 1,
+          "cross": false
+        },
+        "zicfiss_mismatch_trap": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "branch_mispredict_recovery": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "async_irq_mtip": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "async_irq_meip_seip": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        }
+      },
+      "covered": 24,
+      "total": 24,
+      "pct": 100.0
+    },
+    "mmu_pg16k_hext_smepmp": {
+      "bins": {
+        "sv39_4kb_xlate": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "sv48_4kb_xlate": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "sv48_16kb_xlate": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "superpage_2m_32m_boundary": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "hext_hybrid_4k_g_16k_vs": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "hext_hybrid_16k_g_4k_vs": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "hcfg_mmu_deleg_and_vs_trap": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "svade_adue0_page_fault": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "svadu_adue1_hw_ad_update": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "sfence_vma_flush": {
+          "hits": 175,
+          "goal": 1,
+          "cross": false
+        },
+        "hfence_vvma_selective": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "hfence_gvma_selective": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "smepmp_mml_mmwp_rlb_sticky": {
+          "hits": 210,
+          "goal": 1,
+          "cross": false
+        },
+        "smepmp_mmwp_unmatch_trap": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "smepmp_mml_su_only_trap": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "uncached_mmio_sw_lwu_4k": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "uncached_mmio_sd_ld_16k": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "pmm_pmlen16_active": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        }
+      },
+      "covered": 18,
+      "total": 18,
+      "pct": 100.0
+    },
+    "chimera_v25_aux6_vmfetch": {
+      "bins": {
+        "csr_scfg_chimera_rw": {
+          "hits": 140,
+          "goal": 1,
+          "cross": false
+        },
+        "csr_saux6_rw": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "csr_slinmem_base_limit_rw": {
+          "hits": 70,
+          "goal": 1,
+          "cross": false
+        },
+        "csr_ssys_intercept_rw": {
+          "hits": 70,
+          "goal": 1,
+          "cross": false
+        },
+        "aux6_alu_flag_update": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "aux6_branch_mispred_rollback": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "ssys_intercept_cause22": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "mode_key_switch_native_guest": {
+          "hits": 105,
+          "goal": 1,
+          "cross": false
+        },
+        "chimera_vm_fetch_sv48_exec": {
+          "hits": 105,
+          "goal": 1,
+          "cross": false
+        },
+        "chimera_vm_cross_page_cause12": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "linmem_66b_in_bounds": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        },
+        "linmem_66b_oob_wrap_trap": {
+          "hits": 35,
+          "goal": 1,
+          "cross": false
+        }
+      },
+      "covered": 12,
+      "total": 12,
+      "pct": 100.0
+    },
+    "cross_priv_feature_trap": {
+      "bins": {
+        "priv_m_x_alu_csr": {
+          "hits": 69707,
+          "goal": 1,
+          "cross": true
+        },
+        "priv_s_x_mmu_xlate": {
+          "hits": 11857,
+          "goal": 1,
+          "cross": true
+        },
+        "priv_u_x_ecall_or_chimera": {
+          "hits": 420,
+          "goal": 1,
+          "cross": true
+        },
+        "multi_lane_retire_x_2plus": {
+          "hits": 17381,
+          "goal": 1,
+          "cross": true
+        },
+        "multi_lane_retire_x_3plus": {
+          "hits": 4582,
+          "goal": 1,
+          "cross": true
+        },
+        "csr_write_x_priv_transition": {
+          "hits": 1295,
+          "goal": 1,
+          "cross": true
+        },
+        "trap_exc_x_precise_epc": {
+          "hits": 1609,
+          "goal": 1,
+          "cross": true
+        },
+        "trap_irq_x_precise_epc": {
+          "hits": 70,
+          "goal": 1,
+          "cross": true
+        },
+        "vec_crypto_x_store_check": {
+          "hits": 665,
+          "goal": 1,
+          "cross": true
+        },
+        "chimera_vm_x_aux6_preserved": {
+          "hits": 35,
+          "goal": 1,
+          "cross": true
+        }
+      },
+      "covered": 10,
+      "total": 10,
+      "pct": 100.0
+    }
+  }
+}
