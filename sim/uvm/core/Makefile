@@ -75,7 +75,7 @@ help:
 	@echo "  make build         Build sim_uvm_core (-j 1, -Wall clean)"
 	@echo "  make run-smoke     Run 1 seed of each of the 3 constrained-random UVM tests"
 	@echo "  make run-elf       Run CoreMark & Dhrystone ELFs vs Spike-golden signatures"
-	@echo "  make run-neg-ctrl  Run 4/4 negative-control fault-injection scoreboard checks"
+	@echo "  make run-neg-ctrl  Run 6/6 negative-control fault-injection scoreboard checks"
 	@echo "  make run-regress   Run $(SEEDS_PER_SEQ)x3 (>=100) seeds + ELFs + neg-ctrl -> $(COV_SUMMARY)"
 	@echo "  make clean         Remove $(BUILD_DIR)"
 
@@ -130,19 +130,23 @@ run-elf: build
 	@echo "PASS: CoreMark & Dhrystone matched Spike-golden 256-bit signatures via RVFI scoreboard."
 
 run-neg-ctrl: build
-	@echo "=== Negative Control 1/4: Injected rd_wdata mismatch ==="
+	@echo "=== Negative Control 1/6: Injected rd_wdata mismatch ==="
 	$(SIM_BIN) --test test_rva23_rvv_rand --seed 9001 --inject-sb-mismatch 1 --expect-fail
-	@echo "=== Negative Control 2/4: Injected PC mismatch ==="
+	@echo "=== Negative Control 2/6: Injected PC mismatch ==="
 	$(SIM_BIN) --test test_rva23_rvv_rand --seed 9002 --inject-sb-mismatch 2 --expect-fail
-	@echo "=== Negative Control 3/4: Injected CSR wdata mismatch ==="
+	@echo "=== Negative Control 3/6: Injected CSR wdata mismatch ==="
 	$(SIM_BIN) --test test_chimera_aux6_rand --seed 9003 --inject-sb-mismatch 3 --expect-fail
-	@echo "=== Negative Control 4/4: Injected trap_cause mismatch ==="
+	@echo "=== Negative Control 4/6: Injected trap_cause mismatch ==="
 	$(SIM_BIN) --test test_chimera_aux6_rand --seed 9004 --inject-sb-mismatch 4 --expect-fail
-	@echo "PASS: 4/4 negative-control fault injections KILLED by RVFI scoreboard!"
+	@echo "=== Negative Control 5/6: Injected bad_chimera_load mismatch ==="
+	$(SIM_BIN) --test test_chimera_aux6_rand --seed 9005 --inject-sb-mismatch 5 --expect-fail
+	@echo "=== Negative Control 6/6: Injected bad_chimera_store mismatch ==="
+	$(SIM_BIN) --test test_chimera_aux6_rand --seed 9006 --inject-sb-mismatch 6 --expect-fail
+	@echo "PASS: 6/6 negative-control fault injections KILLED by RVFI scoreboard!"
 
 run-regress: build
 	@rm -f $(COV_TMP_DIR)/*.json
-	@echo "=== Running $(SEEDS_PER_SEQ)x3 constrained-random UVM seeds + 2 Spike-golden ELFs + 4 neg-controls (SIM_JOBS=$(SIM_JOBS)) ==="
+	@echo "=== Running $(SEEDS_PER_SEQ)x3 constrained-random UVM seeds + 2 Spike-golden ELFs + 6 neg-controls (SIM_JOBS=$(SIM_JOBS)) ==="
 	@printf '%s\n' \
 	  'import concurrent.futures, json, os, subprocess, sys, time' \
 	  't0 = time.monotonic()' \
@@ -195,7 +199,9 @@ run-regress: build
 	  '    ("rd_wdata_mismatch",   "test_rva23_rvv_rand",    "9001", "1"),' \
 	  '    ("pc_mismatch",         "test_rva23_rvv_rand",    "9002", "2"),' \
 	  '    ("csr_wdata_mismatch",  "test_chimera_aux6_rand", "9003", "3"),' \
-	  '    ("trap_cause_mismatch", "test_chimera_aux6_rand", "9004", "4")' \
+	  '    ("trap_cause_mismatch", "test_chimera_aux6_rand", "9004", "4"),' \
+	  '    ("bad_chimera_load",    "test_chimera_aux6_rand", "9005", "5"),' \
+	  '    ("bad_chimera_store",   "test_chimera_aux6_rand", "9006", "6")' \
 	  ']' \
 	  'def run_neg(item):' \
 	  '    cname, tname, sd, fmode = item' \
@@ -239,7 +245,14 @@ run-regress: build
 	  'overall_pct = round(100.0 * cov_bins / tot_bins, 2) if tot_bins else 0.0' \
 	  'elf_ret = sum(v["retired_insns"] for v in elf_summary.values())' \
 	  'elf_cyc = sum(v["cycles"] for v in elf_summary.values())' \
+	  'git_sha = subprocess.check_output(["git", "-C", repo, "rev-parse", "HEAD"], text=True).strip()' \
+	  'sku_id = json.load(open("$(SKU_DIR)/sku_identity.json"))' \
+	  'cfg_hash = sku_id["cfg_hash64_hex"]' \
+	  'cfg_sha256 = sku_id["cfg_sha256"]' \
 	  'summary = {' \
+	  '    "git_sha": git_sha,' \
+	  '    "cfg_hash": cfg_hash,' \
+	  '    "cfg_sha256": cfg_sha256,' \
 	  '    "dut": "w4_chimera_mpu_top",' \
 	  '    "sku": "W4_STD_PROD",' \
 	  '    "params": {"ENABLE_PG16K": 1, "PMM_PMLEN16_EN": 1, "ENABLE_CHIMERA_VM_FETCH": 1, "ENABLE_W22_CSRS": 1, "ENABLE_AUX6_RENAME": 1},' \

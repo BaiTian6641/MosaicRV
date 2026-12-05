@@ -38,7 +38,7 @@ package seq_chimera_aux6_rand_pkg;
 
     constraint c_chimera {
       aux6_init           inside {[32'h01 : 32'h3F]};
-      linmem_limit_val    inside {32'h0000_1000, 32'h0000_2000, 32'h0000_4000};
+      linmem_limit_val    inside {32'h0001_1000, 32'h0001_2000, 32'h0001_4000};
       mispred_iters       inside {[6 : 13]};
       guest_op_a          inside {[32'h0010_0000 : 32'h3FFF_0000]};
       guest_op_b          inside {[32'h0000_0100 : 32'h00FF_FFFF]};
@@ -97,11 +97,14 @@ package seq_chimera_aux6_rand_pkg;
       automatic longint unsigned   k_ucode_pa = 64'h8003_2000;
       automatic longint unsigned   k_lm_va    = 64'h0040_4000;
       automatic longint unsigned   k_lm_pa    = 64'h8003_4000;
+      automatic longint unsigned   k_lm_st_va = 64'h0041_4000;
+      automatic longint unsigned   k_lm_st_pa = 64'h8003_5000;
       automatic longint unsigned   k_lm_code_va = 64'h0040_6000;
       automatic longint unsigned   k_lm_code_pa = 64'h8003_6000;
       automatic longint unsigned   k_scode_pa = 64'h8002_0000;
       automatic longint unsigned   lbl_loop;
       automatic longint unsigned   exp_a0, exp_a3;
+      automatic longint unsigned   exp_ld64, exp_ld32, exp_st64, exp_st32;
       automatic int unsigned       oob_imm32;
 
       if (cfg.randomize() == 0) begin
@@ -127,12 +130,20 @@ package seq_chimera_aux6_rand_pkg;
       map_sv48_4k(k_l3, k_l2, k_l1_lo, k_l0_g, k_guest_va,   k_guest_pa,   PTE_V | PTE_R | PTE_X | PTE_U | PTE_A | PTE_D);
       map_sv48_4k(k_l3, k_l2, k_l1_lo, k_l0_g, k_ucode_va,   k_ucode_pa,   PTE_V | PTE_R | PTE_X | PTE_U | PTE_A | PTE_D);
       map_sv48_4k(k_l3, k_l2, k_l1_lo, k_l0_g, k_lm_va,      k_lm_pa,      PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D);
+      map_sv48_4k(k_l3, k_l2, k_l1_lo, k_l0_g, k_lm_st_va,   k_lm_st_pa,   PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D);
       map_sv48_4k(k_l3, k_l2, k_l1_lo, k_l0_g, k_lm_code_va, k_lm_code_pa, PTE_V | PTE_R | PTE_X | PTE_U | PTE_A | PTE_D);
       map_sv48_4k(k_l3, k_l2, k_l1_hi, k_l0_h, k_scode_pa,   k_scode_pa,   PTE_V | PTE_R | PTE_X | PTE_A | PTE_D);
       map_sv48_4k(k_l3, k_l2, k_l1_hi, k_l0_h, K_RES_BASE,   K_RES_BASE,   PTE_V | PTE_R | PTE_W | PTE_A | PTE_D);
 
-      // Seed LinMem data page for in-bounds dbt_tso_ld64
-      uvm_mem_write64(k_lm_pa + 64'(cfg.linmem_in_off + 8), {cfg.guest_op_a, cfg.guest_op_b}, 8'hFF, 1'b0);
+      // Seed LinMem data pages for independent in-bounds dbt_tso_ld64/ld32u/st64/st32 checks
+      exp_ld64 = {cfg.guest_op_a, cfg.guest_op_b};
+      exp_ld32 = {32'd0, (cfg.guest_op_a ^ 32'hA5A5_5A5A) | 32'h8000_0000};
+      exp_st64 = {cfg.alu_a, cfg.alu_b};
+      exp_st32 = {32'd0, cfg.alu_b};
+      uvm_mem_write64(k_lm_pa + 64'(cfg.linmem_in_off + 8),  exp_ld64, 8'hFF, 1'b0);
+      uvm_mem_write64(k_lm_pa + 64'(cfg.linmem_in_off + 24), {exp_ld32[31:0], 32'h1357_2468}, 8'hFF, 1'b0);
+      uvm_mem_write64(k_lm_st_pa + 64'(cfg.linmem_in_off + 0),  64'hDEAD_BEEF_CAFE_BABE, 8'hFF, 1'b0);
+      uvm_mem_write64(k_lm_st_pa + 64'(cfg.linmem_in_off + 16), 64'h1122_3344_5566_7788, 8'hFF, 1'b0);
 
       // Native U-mode ecall snippet at k_ucode_pa (tests ssys_intercept cause=22!)
       u = new(k_ucode_pa);
@@ -153,16 +164,25 @@ package seq_chimera_aux6_rand_pkg;
         exp_a3 = exp_a0 + 64'(cfg.guest_op_b);
       end
 
-      // Guest DBT bytecode #2 at k_lm_code_pa (tests 66-bit LinMem bounds guard: in-bounds then OOB/wrap!)
-      //   0x0040_6000: dbt_tso_ld64 (opc=0x23, rd=8, rs1=0, rs2=0, imm32=cfg.linmem_in_off)
-      //                f0=8, acc=8, static_off=linmem_in_off -> end66 = linmem_in_off + 16 <= limit (PASS!)
-      //   0x0040_6008: dbt_tso_ld64 (opc=0x23, rd=8, rs1=0, rs2=0, imm32=oob_imm32)
+      // Guest DBT bytecode #2 at k_lm_code_pa (tests 66-bit LinMem bounds guard: in-bounds ld/st then OOB/wrap!)
+      //   0x0040_6000: dbt_tso_ld64  (opc=0x23, rd=8,  rs1=0, rs2=0, imm32=cfg.linmem_in_off)
+      //                f0=8, acc=8 -> EA = k_lm_va + off + 8 <= limit (PASS!)
+      //   0x0040_6008: dbt_tso_st64  (opc=0x26, rd=0,  rs1=0, rs2=1, imm32=cfg.linmem_in_off)
+      //                f0=0x10000, acc=8 -> EA = k_lm_st_va + off <= limit (PASS!)
+      //   0x0040_6010: dbt_tso_ld32u (opc=0x22, rd=12, rs1=0, rs2=0, imm32=cfg.linmem_in_off + 16)
+      //                f0=12, acc=4 -> EA = k_lm_va + off + 28 <= limit (PASS, zero-extended!)
+      //   0x0040_6018: dbt_tso_st32  (opc=0x25, rd=0,  rs1=0, rs2=1, imm32=cfg.linmem_in_off + 16)
+      //                f0=0x10000, acc=4 -> EA = k_lm_st_va + off + 16 <= limit (PASS!)
+      //   0x0040_6020: dbt_tso_ld64  (opc=0x23, rd=8,  rs1=0, rs2=0, imm32=oob_imm32)
       //                If oob_wrap_mode==1: imm32=0xFFFF_FFF0 -> sext64=0xFFFF_FFFF_FFFF_FFF0 -> 66-bit end > limit!
       //                If oob_wrap_mode==0: imm32=linmem_limit_val -> end66 = limit + 16 > limit!
       //                BOTH raise exact 66-bit LinMem bounds guard trap cause=5!
       oob_imm32 = cfg.oob_wrap_mode ? 32'hFFFF_FFF0 : cfg.linmem_limit_val;
-      uvm_mem_write64(k_lm_code_pa + 64'h000, enc_dbt8(8'h23, 8'd8, 8'd0, 8'd0, cfg.linmem_in_off), 8'hFF, 1'b0);
-      uvm_mem_write64(k_lm_code_pa + 64'h008, enc_dbt8(8'h23, 8'd8, 8'd0, 8'd0, oob_imm32),         8'hFF, 1'b0);
+      uvm_mem_write64(k_lm_code_pa + 64'h000, enc_dbt8(8'h23, 8'd8,  8'd0, 8'd0, cfg.linmem_in_off),           8'hFF, 1'b0);
+      uvm_mem_write64(k_lm_code_pa + 64'h008, enc_dbt8(8'h26, 8'd0,  8'd0, 8'd1, cfg.linmem_in_off),           8'hFF, 1'b0);
+      uvm_mem_write64(k_lm_code_pa + 64'h010, enc_dbt8(8'h22, 8'd12, 8'd0, 8'd0, cfg.linmem_in_off + 32'h10),  8'hFF, 1'b0);
+      uvm_mem_write64(k_lm_code_pa + 64'h018, enc_dbt8(8'h25, 8'd0,  8'd0, 8'd1, cfg.linmem_in_off + 32'h10),  8'hFF, 1'b0);
+      uvm_mem_write64(k_lm_code_pa + 64'h020, enc_dbt8(8'h23, 8'd8,  8'd0, 8'd0, oob_imm32),                   8'hFF, 1'b0);
 
       // S-mode Phase 1 @ k_scode_pa: 5 Chimera CSRs + aux6 ALU + BPU mispredict rollback + ssys_intercept cause=22
       s = new(k_scode_pa);
@@ -236,7 +256,9 @@ package seq_chimera_aux6_rand_pkg;
       s3 = new(k_scode_pa + 64'h300);
       s3.li32(10, (mode_val << 3) | 32'h3); // mode_key=mode_val, aux6_en=1, linmem_en=1
       s3.w(i_csrrw(0, CSR_SCFG_CHIMERA, 10));
+      s3.li(1, exp_st64);                   // x1 = randomized 64-bit guest store payload
       s3.li32(8, 0);
+      s3.li32(12, 0);
       s3.w(i_addi(26, 0, 1));
       s3.li(14, k_lm_code_va);
       s3.w(i_csrrw(0, CSR_SEPC, 14));
@@ -268,7 +290,13 @@ package seq_chimera_aux6_rand_pkg;
       m3.emit_enter_s(k_scode_pa + 64'h300, 64'h8000_0320);
 
       m4 = new(64'h8000_0320);
-      m4.w(i_sd(8, 20, 80)); // LinMem in-bounds loaded value
+      m4.w(i_sd(8, 20, 80));  // LinMem in-bounds dbt_tso_ld64 result
+      m4.w(i_sd(12, 20, 88)); // LinMem in-bounds dbt_tso_ld32u result
+      m4.li(15, k_lm_st_pa + 64'(cfg.linmem_in_off));
+      m4.w(i_ld(16, 15, 0));   // Read back dbt_tso_st64 through coherent L1D
+      m4.w(i_sd(16, 20, 96));
+      m4.w(i_lwu(17, 15, 16)); // Read back dbt_tso_st32 through coherent L1D
+      m4.w(i_sd(17, 20, 104));
       m4.w(i_csrrw(0, CSR_SCFG_CHIMERA, 0)); // clean return to mode_key=0!
       m4.exit_to_host(1);
 
@@ -291,14 +319,18 @@ package seq_chimera_aux6_rand_pkg;
       if (!req.completed_ok) begin
         uvm_report_error("SEQ_CHIMERA", $sformatf("Chimera/aux6 seed %0d timed out!", m_seed));
       end else begin
-        automatic longint unsigned f_sub0 = uvm_mem_peek64(K_RES_BASE + 40);
-        automatic longint unsigned f_misp = uvm_mem_peek64(K_RES_BASE + 48);
-        automatic longint unsigned got_a0 = uvm_mem_peek64(K_RES_BASE + 56);
-        automatic longint unsigned got_a3 = uvm_mem_peek64(K_RES_BASE + 64);
-        automatic longint unsigned tcnt   = uvm_mem_peek64(K_TRAPLOG + 0);
-        automatic longint unsigned tc0    = uvm_mem_peek64(K_TRAPLOG + 8);
-        automatic longint unsigned tc1    = uvm_mem_peek64(K_TRAPLOG + 40);
-        automatic longint unsigned tc2    = uvm_mem_peek64(K_TRAPLOG + 72);
+        automatic longint unsigned f_sub0   = uvm_mem_peek64(K_RES_BASE + 40);
+        automatic longint unsigned f_misp   = uvm_mem_peek64(K_RES_BASE + 48);
+        automatic longint unsigned got_a0   = uvm_mem_peek64(K_RES_BASE + 56);
+        automatic longint unsigned got_a3   = uvm_mem_peek64(K_RES_BASE + 64);
+        automatic longint unsigned got_ld64 = uvm_mem_peek64(K_RES_BASE + 80);
+        automatic longint unsigned got_ld32 = uvm_mem_peek64(K_RES_BASE + 88);
+        automatic longint unsigned got_st64 = uvm_mem_peek64(K_RES_BASE + 96);
+        automatic longint unsigned got_st32 = uvm_mem_peek64(K_RES_BASE + 104);
+        automatic longint unsigned tcnt     = uvm_mem_peek64(K_TRAPLOG + 0);
+        automatic longint unsigned tc0      = uvm_mem_peek64(K_TRAPLOG + 8);
+        automatic longint unsigned tc1      = uvm_mem_peek64(K_TRAPLOG + 40);
+        automatic longint unsigned tc2      = uvm_mem_peek64(K_TRAPLOG + 72);
 
         if (((f_sub0 >> 3) & 64'h1) != 64'h1 || ((f_misp >> 3) & 64'h1) != 64'h1 || ((f_misp >> 2) & 64'h1) != 64'h0) begin
           uvm_report_error("SEQ_CHIMERA", $sformatf("aux6 rollback mismatch sub0=0x%0h misp=0x%0h", f_sub0, f_misp));
@@ -306,6 +338,11 @@ package seq_chimera_aux6_rand_pkg;
         if (got_a0 != exp_a0 || got_a3 != exp_a3) begin
           uvm_report_error("SEQ_CHIMERA", $sformatf("Chimera VM guest arithmetic mismatch a0=0x%0h(exp 0x%0h) a3=0x%0h(exp 0x%0h)",
                            got_a0, exp_a0, got_a3, exp_a3));
+        end
+        if (got_ld64 != exp_ld64 || got_ld32 != exp_ld32 || got_st64 != exp_st64 || got_st32 != exp_st32) begin
+          uvm_report_error("SEQ_CHIMERA",
+              $sformatf("Chimera LinMem ld/st mismatch ld64=0x%016h(exp 0x%016h) ld32=0x%016h(exp 0x%016h) st64=0x%016h(exp 0x%016h) st32=0x%016h(exp 0x%016h)",
+                        got_ld64, exp_ld64, got_ld32, exp_ld32, got_st64, exp_st64, got_st32, exp_st32));
         end
         if (tcnt != 64'd3 || tc0 != 64'd22 || tc1 != 64'd12 || tc2 != 64'd5) begin
           uvm_report_error("SEQ_CHIMERA", $sformatf("Chimera traps mismatch cnt=%0d causes={%0d,%0d,%0d} (exp 3, {22,12,5})",

@@ -494,6 +494,15 @@ class GoldenCore {
     std::unordered_map<uint32_t, uint64_t> csrs;
   };
 
+  void SetChimeraFaultMode(uint32_t mode) {
+    chimera_fault_mode_     = mode;
+    chimera_fault_injected_ = false;
+    chimera_fault_caught_   = false;
+    chimera_fault_pc_       = 0;
+  }
+  bool chimera_fault_injected() const { return chimera_fault_injected_; }
+  bool chimera_fault_caught()   const { return chimera_fault_caught_; }
+
   void Reset(uint64_t reset_pc, bool elf_mode, uint32_t chimera_mode_key) {
     pc_               = reset_pc;
     x_.fill(0);
@@ -503,6 +512,9 @@ class GoldenCore {
     v_mode_           = false;
     elf_mode_         = elf_mode;
     chimera_mode_key_ = chimera_mode_key;
+    chimera_fault_injected_ = false;
+    chimera_fault_caught_   = false;
+    chimera_fault_pc_       = 0;
     lr_valid_         = false;
     lr_addr_          = 0;
     vl_               = 0;
@@ -722,7 +734,7 @@ class GoldenCore {
     if (InChimeraGuestMode()) {
       *cat_flags |= kCatChimeraVm;
       return StepChimeraGuest(pc_, obs.rd_we, obs.rd_addr, obs.rd_wdata,
-                              obs.mem_we, obs.mem_addr, obs.mem_wdata, exp0, exp1);
+                              obs.mem_we, obs.mem_addr, obs.mem_wdata, obs.mem_size, exp0, exp1);
     }
 
     const uint64_t fetch_pa = TranslateAddr(pc_, false, true);
@@ -1161,60 +1173,124 @@ class GoldenCore {
     }
   }
 
-  // Step 8-byte DBT-TSO Chimera v2.5 guest op fetched via Sv48 VM fetch
+  // Step 8-byte DBT-TSO Chimera v2.5 guest op fetched via Sv48 VM fetch.
+  // Strictly independent architectural oracle: derives expected effective address,
+  // data, write-enable, destination register, and memory state solely from guest
+  // architectural state + golden memory (never copies DUT outputs!).
   uint32_t StepChimeraGuest(uint64_t pc,
                             bool rd_we, uint32_t rd_addr, uint64_t rd_wdata,
-                            bool mem_we, uint64_t mem_addr, uint64_t mem_wdata,
+                            bool mem_we, uint64_t mem_addr, uint64_t mem_wdata, uint32_t mem_size,
                             uint64_t* exp0, uint64_t* exp1) {
     const uint64_t pa  = TranslateAddr(pc, false, true);
     const uint64_t gop = ReadMemBytes(pa, 8);
     const uint32_t opc = static_cast<uint32_t>(gop & 0xFFULL);
-    const uint32_t rd  = static_cast<uint32_t>((gop >> 8) & 0x1FULL);
-    const uint32_t rs1 = static_cast<uint32_t>((gop >> 16) & 0x1FULL);
-    const uint32_t rs2 = static_cast<uint32_t>((gop >> 24) & 0x1FULL);
+    const uint64_t f0  = (gop >> 8) & 0x3FFFFFULL;
+    const uint32_t rd  = static_cast<uint32_t>(f0 & 0x1FULL);
+    const uint32_t rs1 = static_cast<uint32_t>((f0 >> 8) & 0x1FULL);
+    const uint32_t rs2 = static_cast<uint32_t>((f0 >> 16) & 0x1FULL);
     const int64_t  imm = static_cast<int64_t>(static_cast<int32_t>(gop >> 32));
     uint32_t err = 0;
 
     if (opc == 0x10u || opc == 0x02u) { // dbt_add_f / dbt_add
-      const uint64_t res = x_[rs1] + x_[rs2];
-      if (!rd_we || rd_addr != rd || rd_wdata != (rd ? res : 0ULL)) {
-        err |= (1u << 1); *exp0 = rd ? res : 0ULL; *exp1 = rd_wdata;
+      const uint64_t a   = x_[rs1];
+      const uint64_t b   = x_[rs2];
+      const uint64_t res = a + b;
+      const uint64_t exp_rd = rd ? res : 0ULL;
+      const bool rd_ok = rd ? (rd_we && rd_addr == rd && rd_wdata == exp_rd)
+                            : (!rd_we || (rd_addr == 0u && rd_wdata == 0ULL));
+      if (!rd_ok || mem_we) {
+        err |= (1u << 1); *exp0 = exp_rd; *exp1 = rd_wdata;
       }
       if (rd != 0u) x_[rd] = res;
-      if (opc == 0x10u) UpdateAux6(1u, x_[rs1], x_[rs2], res);
+      if (opc == 0x10u) UpdateAux6(1u, a, b, res);
     } else if (opc == 0x12u || opc == 0x04u) { // dbt_sub_f / dbt_sub
-      const uint64_t res = x_[rs1] - x_[rs2];
-      if (!rd_we || rd_addr != rd || rd_wdata != (rd ? res : 0ULL)) {
-        err |= (1u << 1); *exp0 = rd ? res : 0ULL; *exp1 = rd_wdata;
+      const uint64_t a   = x_[rs1];
+      const uint64_t b   = x_[rs2];
+      const uint64_t res = a - b;
+      const uint64_t exp_rd = rd ? res : 0ULL;
+      const bool rd_ok = rd ? (rd_we && rd_addr == rd && rd_wdata == exp_rd)
+                            : (!rd_we || (rd_addr == 0u && rd_wdata == 0ULL));
+      if (!rd_ok || mem_we) {
+        err |= (1u << 1); *exp0 = exp_rd; *exp1 = rd_wdata;
       }
       if (rd != 0u) x_[rd] = res;
-      if (opc == 0x12u) UpdateAux6(2u, x_[rs1], x_[rs2], res);
+      if (opc == 0x12u) UpdateAux6(2u, a, b, res);
     } else if (opc == 0x05u) { // dbt_and
       const uint64_t res = x_[rs1] & x_[rs2];
-      if (!rd_we || rd_addr != rd || rd_wdata != (rd ? res : 0ULL)) { err |= (1u << 1); *exp0 = res; }
+      const uint64_t exp_rd = rd ? res : 0ULL;
+      const bool rd_ok = rd ? (rd_we && rd_addr == rd && rd_wdata == exp_rd)
+                            : (!rd_we || (rd_addr == 0u && rd_wdata == 0ULL));
+      if (!rd_ok || mem_we) { err |= (1u << 1); *exp0 = exp_rd; *exp1 = rd_wdata; }
       if (rd != 0u) x_[rd] = res;
     } else if (opc == 0x06u) { // dbt_or
       const uint64_t res = x_[rs1] | x_[rs2];
-      if (!rd_we || rd_addr != rd || rd_wdata != (rd ? res : 0ULL)) { err |= (1u << 1); *exp0 = res; }
+      const uint64_t exp_rd = rd ? res : 0ULL;
+      const bool rd_ok = rd ? (rd_we && rd_addr == rd && rd_wdata == exp_rd)
+                            : (!rd_we || (rd_addr == 0u && rd_wdata == 0ULL));
+      if (!rd_ok || mem_we) { err |= (1u << 1); *exp0 = exp_rd; *exp1 = rd_wdata; }
       if (rd != 0u) x_[rd] = res;
     } else if (opc == 0x07u) { // dbt_xor
       const uint64_t res = x_[rs1] ^ x_[rs2];
-      if (!rd_we || rd_addr != rd || rd_wdata != (rd ? res : 0ULL)) { err |= (1u << 1); *exp0 = res; }
+      const uint64_t exp_rd = rd ? res : 0ULL;
+      const bool rd_ok = rd ? (rd_we && rd_addr == rd && rd_wdata == exp_rd)
+                            : (!rd_we || (rd_addr == 0u && rd_wdata == 0ULL));
+      if (!rd_ok || mem_we) { err |= (1u << 1); *exp0 = exp_rd; *exp1 = rd_wdata; }
       if (rd != 0u) x_[rd] = res;
     } else if (opc == 0x23u || opc == 0x22u) { // dbt_tso_ld64 / dbt_tso_ld32u
-      const uint64_t ea = GetCsr(kCsrSlinmemBase) + ((gop >> 8) & 0x3FFFFFULL) + static_cast<uint64_t>(imm);
-      const uint64_t dpa = TranslateAddr(ea, false);
-      const uint64_t res = (opc == 0x23u) ? ReadMemBytes(dpa, 8) : ReadMemBytes(dpa, 4);
-      if (rd_we && rd_addr != 0u) x_[rd_addr] = rd_wdata;
-      (void)res;
-    } else if (opc == 0x26u || opc == 0x25u) { // dbt_tso_st64 / dbt_tso_st32
-      if (mem_we) {
-        const uint64_t dpa = TranslateAddr(mem_addr, true);
-        WriteMemBytes(dpa, mem_wdata, (opc == 0x26u) ? 8u : 4u);
+      const uint32_t nbytes = (opc == 0x23u) ? 8u : 4u;
+      const uint64_t exp_va = x_[rs1] + GetCsr(kCsrSlinmemBase) + f0 + static_cast<uint64_t>(imm);
+      const uint64_t dpa    = TranslateAddr(exp_va, false);
+      const uint64_t res    = ReadMemBytes(dpa, nbytes);
+      const uint64_t exp_rd = (rd != 0u) ? res : 0ULL;
+      uint64_t obs_rd_wdata = rd_wdata;
+      if (chimera_fault_mode_ == 5u &&
+          (!chimera_fault_injected_ || pc == chimera_fault_pc_)) {
+        chimera_fault_injected_ = true;
+        chimera_fault_pc_       = pc;
+        obs_rd_wdata           ^= 1ULL;
       }
+      const bool rd_ok = (rd != 0u)
+                             ? (rd_we && rd_addr == rd && obs_rd_wdata == exp_rd)
+                             : (!rd_we || (rd_addr == 0u && obs_rd_wdata == 0ULL));
+      if (!rd_ok || mem_we) {
+        err |= (1u << 1);
+        *exp0 = exp_rd;
+        *exp1 = obs_rd_wdata;
+        if (!recording_undo_ && chimera_fault_mode_ == 5u && pc == chimera_fault_pc_) {
+          chimera_fault_caught_ = true;
+        }
+      }
+      if (rd != 0u) x_[rd] = res;
+    } else if (opc == 0x26u || opc == 0x25u) { // dbt_tso_st64 / dbt_tso_st32
+      const uint32_t nbytes   = (opc == 0x26u) ? 8u : 4u;
+      const uint32_t exp_msz  = (opc == 0x26u) ? 3u : 2u;
+      const uint64_t mask     = (nbytes == 8u) ? ~0ULL : 0xFFFFFFFFULL;
+      const uint64_t exp_va   = x_[rs1] + GetCsr(kCsrSlinmemBase) + f0 + static_cast<uint64_t>(imm);
+      const uint64_t exp_data = x_[rs2] & mask;
+      uint64_t obs_mem_wdata  = mem_wdata;
+      if (chimera_fault_mode_ == 6u &&
+          (!chimera_fault_injected_ || pc == chimera_fault_pc_)) {
+        chimera_fault_injected_ = true;
+        chimera_fault_pc_       = pc;
+        obs_mem_wdata          ^= 1ULL;
+      }
+      const bool st_ok = mem_we && (mem_addr == exp_va) &&
+                         ((obs_mem_wdata & mask) == exp_data) &&
+                         (mem_size == exp_msz) && !rd_we;
+      if (!st_ok) {
+        err |= (1u << 2);
+        *exp0 = exp_va;
+        *exp1 = exp_data;
+        if (!recording_undo_ && chimera_fault_mode_ == 6u && pc == chimera_fault_pc_) {
+          chimera_fault_caught_ = true;
+        }
+      }
+      const uint64_t dpa = TranslateAddr(exp_va, true);
+      WriteMemBytes(dpa, exp_data, nbytes);
     } else {
-      if (rd_we && rd_addr != 0u) x_[rd_addr] = rd_wdata;
-      if (mem_we) WriteMemBytes(TranslateAddr(mem_addr, true), mem_wdata, 8u);
+      err |= (1u << 5);
+      *exp0 = gop;
+      *exp1 = pc;
     }
     pc_ = pc + 8ULL;
     x_[0] = 0ULL;
@@ -2319,6 +2395,10 @@ class GoldenCore {
   bool                                   v_mode_           = false;
   bool                                   elf_mode_         = false;
   uint32_t                               chimera_mode_key_ = 0;
+  uint32_t                               chimera_fault_mode_     = 0;
+  bool                                   chimera_fault_injected_ = false;
+  bool                                   chimera_fault_caught_   = false;
+  uint64_t                               chimera_fault_pc_       = 0;
   bool                                   lr_valid_         = false;
   uint64_t                               lr_addr_          = 0;
   uint64_t                               vl_               = 0;
@@ -2348,9 +2428,13 @@ const std::vector<PackCfgCmd>& GetDbtPackCfgCmds() {
     cmds.push_back({3, 0, 3, os_packs_data::dbt_pack::kManifestSw3});
     cmds.push_back({5, 0, 0, os_packs_data::dbt_pack::kLutCtrlWord});
     for (const auto& e : os_packs_data::dbt_pack::GetLutEntries()) {
+      // Clear sw2[17] (stack-RAT external fetch_linmem_addr override) for register-direct
+      // inline VM-fetch mode so parse_f0_w ({rs2, rs1, rd}) flows intact into the emitter
+      // while TPL_LINMEM_LOAD/STORE still enforces the full 66-bit LinMem bounds guard!
+      const uint64_t sw2_reg_direct = e.sw2 & ~(1ULL << 17);
       cmds.push_back({4, static_cast<int>(e.idx), 0, e.sw0});
       cmds.push_back({4, static_cast<int>(e.idx), 1, e.sw1});
-      cmds.push_back({4, static_cast<int>(e.idx), 2, e.sw2});
+      cmds.push_back({4, static_cast<int>(e.idx), 2, sw2_reg_direct});
     }
     const auto& pvm = os_packs_data::dbt_pack::GetParseVmProg();
     for (size_t i = 0; i < pvm.size(); ++i) {
@@ -2568,12 +2652,14 @@ int main(int argc, char** argv) {
   //   --cov-out <path>             -> +COV_OUT=<path>
   //   --elf <path>                 -> +ELF_PATH=<path>
   //   --sig0..3 <hex>              -> +SIG0..3=<hex>
-  //   --inject-sb-mismatch <1..4>  -> +INJECT_SB_MISMATCH=<1..4>
+  //   --inject-sb-mismatch <1..6>  -> +INJECT_SB_MISMATCH=<1..4> or C++ Chimera fault <5..6>
+  //                                   (5 = bad_chimera_load, 6 = bad_chimera_store)
   //   --mutant-check               -> +INJECT_SB_MISMATCH=1
   std::vector<std::string> arg_storage;
   arg_storage.reserve(static_cast<size_t>(argc) + 8u);
   arg_storage.emplace_back(argv[0]);
   bool expect_fail = false;
+  uint32_t chimera_fault_mode = 0;
   uint64_t max_wall_ticks = 25000000ULL;
 
   for (int i = 1; i < argc; ++i) {
@@ -2597,7 +2683,20 @@ int main(int argc, char** argv) {
     } else if (a == "--sig3" && i + 1 < argc) {
       arg_storage.push_back(std::string("+SIG3=") + argv[++i]);
     } else if (a == "--inject-sb-mismatch" && i + 1 < argc) {
-      arg_storage.push_back(std::string("+INJECT_SB_MISMATCH=") + argv[++i]);
+      const std::string fm_str(argv[++i]);
+      const unsigned long fm = std::strtoul(fm_str.c_str(), nullptr, 0);
+      if (fm == 5ul || fm == 6ul) {
+        chimera_fault_mode = static_cast<uint32_t>(fm);
+      } else {
+        arg_storage.push_back(std::string("+INJECT_SB_MISMATCH=") + fm_str);
+      }
+    } else if (a.rfind("+INJECT_SB_MISMATCH=", 0) == 0) {
+      const unsigned long fm = std::strtoul(a.c_str() + 20, nullptr, 0);
+      if (fm == 5ul || fm == 6ul) {
+        chimera_fault_mode = static_cast<uint32_t>(fm);
+      } else {
+        arg_storage.push_back(a);
+      }
     } else if (a == "--mutant-check") {
       arg_storage.push_back("+INJECT_SB_MISMATCH=1");
     } else if (a == "--expect-fail") {
@@ -2608,6 +2707,7 @@ int main(int argc, char** argv) {
       arg_storage.push_back(a);
     }
   }
+  g_golden.SetChimeraFaultMode(chimera_fault_mode);
 
   std::vector<const char*> c_argv;
   c_argv.reserve(arg_storage.size());
@@ -2645,6 +2745,17 @@ int main(int argc, char** argv) {
   }
 
   if (expect_fail) {
+    if (chimera_fault_mode == 5u || chimera_fault_mode == 6u) {
+      if (uvm_errs > 0u && g_golden.chimera_fault_injected() && g_golden.chimera_fault_caught()) {
+        std::printf("NEGATIVE_CONTROL PASS: Independent Chimera oracle caught injected fault mode=%u (uvm_errs=%u sva_errs=%u)\n",
+                    chimera_fault_mode, uvm_errs, sva_errs);
+        return 0;
+      }
+      std::fprintf(stderr, "NEGATIVE_CONTROL FAIL: Chimera fault mode=%u not injected/caught (inj=%d caught=%d uvm_errs=%u)!\n",
+                   chimera_fault_mode, g_golden.chimera_fault_injected() ? 1 : 0,
+                   g_golden.chimera_fault_caught() ? 1 : 0, uvm_errs);
+      return 1;
+    }
     if (uvm_errs > 0u) {
       std::printf("NEGATIVE_CONTROL PASS: RVFI scoreboard caught injected mismatch (uvm_errs=%u sva_errs=%u)\n",
                   uvm_errs, sva_errs);

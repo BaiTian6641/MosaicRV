@@ -28,6 +28,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -192,6 +193,7 @@ V2_WIDTH_FMT_CODES: Dict[str, int] = {
     "v128_i64": 10,
     "v128_f32": 11,
     "v128_f64": 12,
+    "128b": 13,
     "void": 15,
 }
 
@@ -374,7 +376,7 @@ V2_RVA23_OP_CODES: Dict[str, int] = {
     "RVV_VSETIVLI": 168,
     "RVV_VSLIDEDOWN": 169,
     "RVV_VCONST_128": 170,
-    # Chimera v2.5 Generic System Intercept, Pair Memory & Aux6 Condition-Flag Ops (171..177)
+    # Chimera v2.5 Generic System Intercept, Pair Memory & Aux6 Condition-Flag Ops (171..187)
     "SYS_INTERCEPT": 171,
     "MEM_LDP": 172,
     "MEM_STP": 173,
@@ -382,6 +384,16 @@ V2_RVA23_OP_CODES: Dict[str, int] = {
     "ALU_SUBS": 175,
     "ALU_CMOV_AUX6": 176,
     "BR_AUX6_CC": 177,
+    "ALU_ANDN": 178,
+    "ALU_ORN": 179,
+    "ALU_XNOR": 180,
+    "ALU_REV8": 181,
+    "ALU_BEXT": 182,
+    "ALU_ADCS": 183,
+    "ALU_SBCS": 184,
+    "MEM_LR_D": 185,
+    "MEM_SC_D": 186,
+    "AMO_CASP": 187,
 }
 
 V2_OP_IMPLIED_CAPS: Dict[str, str] = {
@@ -400,6 +412,10 @@ V2_OP_IMPLIED_CAPS: Dict[str, str] = {
     "ALU_SEXT_B": "CAP_ZBB",
     "ALU_SEXT_H": "CAP_ZBB",
     "ALU_ZEXT_H": "CAP_ZBB",
+    "ALU_ANDN": "CAP_ZBB",
+    "ALU_ORN": "CAP_ZBB",
+    "ALU_XNOR": "CAP_ZBB",
+    "ALU_REV8": "CAP_ZBB",
     "FP_MINM": "CAP_ZFA",
     "FP_MAXM": "CAP_ZFA",
     "FP_ROUND_RUP": "CAP_ZFA",
@@ -408,9 +424,12 @@ V2_OP_IMPLIED_CAPS: Dict[str, str] = {
     "FP_ROUND_RNE": "CAP_ZFA",
     "FP_CVTMOD": "CAP_ZFA",
     "AMO_CAS": "CAP_ZACAS",
+    "AMO_CASP": "CAP_ZACAS",
     "SYS_INTERCEPT": "CAP_SYS_INTERCEPT",
     "ALU_ADDS": "CAP_AUX6_RENAME",
     "ALU_SUBS": "CAP_AUX6_RENAME",
+    "ALU_ADCS": "CAP_AUX6_RENAME",
+    "ALU_SBCS": "CAP_AUX6_RENAME",
     "ALU_CMOV_AUX6": "CAP_AUX6_RENAME",
     "BR_AUX6_CC": "CAP_AUX6_RENAME",
 }
@@ -3594,6 +3613,284 @@ def run_self_test(spec: dict, pack_a_raw: dict, pack_b_raw: dict) -> int:
     return 0
 
 
+def serialize_pack_v2_hw_cpp_header(
+    raw: Dict[str, Any],
+    cp: CompiledPackV2,
+    *,
+    linmem_guard_hw: bool = False,
+) -> str:
+    """Lower a compiled Chimera v2 register-direct pack to C++17 mosaic_chimera_v25_fe cfg tables."""
+    ns = re.sub(r"[^a-zA-Z0-9_]", "_", cp.pack_name)
+    guard = f"CHIMERA_V2_HW_{ns.upper()}_H_"
+
+    # Hardware emitter template kinds & domains (rtl/core/mosaic_chimera_emitter.sv)
+    TPL_ALU = 6
+    TPL_MULDIV = 7
+    TPL_VEC = 9
+    TPL_LINMEM_LOAD = 10
+    TPL_LINMEM_STORE = 11
+    TPL_LINMEM_AMO = 12
+    TPL_BRANCH = 13
+
+    DOM_INT = 0
+    DOM_VEC = 2
+
+    hw_alu = {
+        "ALU_ADD": 0, "ALU_SUB": 1, "ALU_SLL": 2, "ALU_SLT": 3, "ALU_SLTU": 4,
+        "ALU_XOR": 5, "ALU_SRL": 6, "ALU_SRA": 7, "ALU_OR": 8, "ALU_AND": 9,
+        "ALU_ADDW": 10, "ALU_SUBW": 11, "ALU_SLLW": 12, "ALU_SRLW": 13, "ALU_SRAW": 14,
+        "ALU_PASSB": 15, "ALU_CZERO_EQZ": 16, "ALU_CZERO_NEZ": 17,
+        "ALU_SH1ADD": 18, "ALU_SH2ADD": 19, "ALU_SH3ADD": 20, "ALU_ADD_UW": 21,
+        "ALU_ANDN": 23, "ALU_ORN": 24, "ALU_XNOR": 25,
+        "ALU_CLZ": 26, "ALU_CTZ": 27, "ALU_CPOP": 28,
+        "ALU_SEXT_B": 33, "ALU_SEXT_H": 34, "ALU_ZEXT_H": 35,
+        "ALU_ROL": 36, "ALU_ROR": 37, "ALU_REV8": 40, "ALU_BEXT": 43,
+        "ALU_ZERO": 49, "ALU_ROLW": 50, "ALU_RORW": 51, "ALU_CLZW": 53, "ALU_CTZW": 54,
+        "ALU_ADDS": 0, "ALU_SUBS": 1, "ALU_ADCS": 0, "ALU_SBCS": 1,
+        "ALU_CMOV_AUX6": 16, "ALU_SEXT_W": 10, "ALU_ZEXT_W": 21,
+    }
+    hw_md = {
+        "MD_MUL": 0, "MD_MULW": 8, "MD_DIV": 4, "MD_DIVU": 5,
+        "MD_DIVW": 12, "MD_DIVUW": 13, "MD_REM": 6, "MD_REMU": 7,
+    }
+    hw_amo = {
+        "AMO_ADD": 0, "AMO_SWAP": 1, "AMO_XOR": 2, "AMO_AND": 3, "AMO_OR": 4,
+        "AMO_CAS": 9, "AMO_CASP": 9, "MEM_LR_D": 0, "MEM_SC_D": 1,
+    }
+    hw_vec = {
+        "RVV_VADD_VV": 1, "RVV_VSUB_VV": 2, "RVV_VAND_VV": 3, "RVV_VOR_VV": 4,
+        "RVV_VMUL_VV": 5, "RVV_VXOR_VV": 6, "RVV_VFMV_V_F": 8, "RVV_VFADD_VV": 9,
+        "RVV_VFMUL_VV": 10, "RVV_VRGATHER_VV": 12, "RVV_VSLL_VX": 14, "RVV_VSRL_VX": 15,
+        "RVV_VSRA_VX": 16, "RVV_VFMACC_VV": 22, "RVV_VSLIDEDOWN": 27, "RVV_VSETIVLI": 28,
+        "RVV_VLE32": 29, "RVV_VSE32": 30,
+    }
+    width_msz = {"8b": 0, "16b": 1, "32b": 2, "64b": 3, "128b": 4, "v128_i32": 2, "v128_f32": 2}
+
+    def pack_tpl(
+        kind: int, *, dom: int = DOM_INT, push_en: bool = False, use_imm: bool = False,
+        wr_aux6: bool = False, rd_aux6: bool = False, is_ext_alu: bool = False,
+        flag0: bool = False, flag1: bool = False, native_op: int = 0,
+        aux_ctrl: int = 0, is_sys: bool = False, aux_ext: int = 0, aux_ext_en: bool = False,
+        imm32: int = 0,
+    ) -> int:
+        return (
+            (kind & 0xF)
+            | ((dom & 0x3) << 4)
+            | ((1 if push_en else 0) << 8)
+            | ((1 if use_imm else 0) << 10)
+            | ((1 if wr_aux6 else 0) << 11)
+            | ((1 if rd_aux6 else 0) << 12)
+            | ((1 if is_ext_alu else 0) << 13)
+            | ((1 if flag0 else 0) << 14)
+            | ((1 if flag1 else 0) << 15)
+            | ((native_op & 0x3F) << 16)
+            | ((aux_ctrl & 0x7) << 22)
+            | ((1 if is_sys else 0) << 27)
+            | ((aux_ext & 0x7) << 28)
+            | ((1 if aux_ext_en else 0) << 31)
+            | ((imm32 & MASK32) << 32)
+        )
+
+    parse_labels: Dict[str, int] = {}
+    for idx, insn in enumerate(raw.get("parsevm_program", [])):
+        if "label" in insn:
+            parse_labels[str(insn["label"])] = idx
+
+    tpl_words: List[Tuple[int, int]] = []
+    tpl_flags: Dict[str, Tuple[int, bool, bool]] = {}  # name -> (tid, break_after, solo_before)
+    for tname, tdef in raw["emitter_templates"].items():
+        tid = parse_int(tdef["id"])
+        op0 = tdef["ops"][0]
+        ucls = str(op0.get("uop_class", "UOP_ALU"))
+        rop = str(op0.get("rva23_op", "ALU_ADD"))
+        wstr = str(op0.get("width", "64b"))
+        aux = parse_int(op0.get("aux", 0)) & 0x7
+        push_en = parse_int(tdef.get("push_arity", 0)) > 0
+        wr_aux6 = bool(tdef.get("wr_aux6", False))
+        rd_aux6 = bool(tdef.get("rd_aux6", False))
+        brk = False
+        solo = False
+
+        if ucls == "UOP_VEC":
+            vop = hw_vec.get(rop, 1)
+            msz = width_msz.get(wstr, 2)
+            w64 = pack_tpl(
+                TPL_VEC, dom=DOM_VEC, push_en=True, use_imm=(rop == "RVV_VSETIVLI"),
+                native_op=vop, aux_ctrl=msz,
+            )
+            brk = rop in ("RVV_VSETIVLI", "RVV_VLE32", "RVV_VSE32")
+            solo = rop in ("RVV_VSETIVLI", "RVV_VLE32", "RVV_VSE32")
+        elif ucls == "UOP_LOAD":
+            msz = width_msz.get(wstr, 3)
+            if str(op0.get("kind", "")) == "linmem_atomic":
+                w64 = pack_tpl(
+                    TPL_LINMEM_AMO, dom=DOM_INT, push_en=True,
+                    flag0=True, flag1=True, native_op=hw_amo.get(rop, 0), aux_ctrl=msz,
+                )
+                brk = True
+                solo = True
+            else:
+                unsigned_ld = rop in ("MEM_LBU", "MEM_LHU", "MEM_LWU")
+                fused_idx = (aux == 4)
+                w64 = pack_tpl(
+                    TPL_LINMEM_LOAD, dom=DOM_INT, push_en=True,
+                    is_ext_alu=fused_idx, flag0=unsigned_ld,
+                    native_op=0, aux_ctrl=msz, aux_ext=(4 if fused_idx else 0),
+                    aux_ext_en=fused_idx,
+                )
+                brk = not fused_idx
+        elif ucls == "UOP_STORE":
+            msz = width_msz.get(wstr, 3)
+            fused_idx = (aux == 4)
+            w64 = pack_tpl(
+                TPL_LINMEM_STORE, dom=DOM_INT, push_en=False,
+                is_ext_alu=fused_idx, flag1=(rop == "MEM_SD_RL"),
+                native_op=0, aux_ctrl=msz, aux_ext=(4 if fused_idx else 0),
+                aux_ext_en=fused_idx,
+            )
+            brk = True
+            solo = fused_idx
+        elif ucls == "UOP_MULDIV":
+            w64 = pack_tpl(
+                TPL_MULDIV, dom=DOM_INT, push_en=push_en,
+                flag0=(rop in ("MD_DIVU", "MD_DIVUW", "MD_REMU")),
+                native_op=hw_md.get(rop, 0),
+            )
+        elif ucls == "UOP_BRANCH":
+            w64 = pack_tpl(
+                TPL_BRANCH, dom=DOM_INT, push_en=False, use_imm=True,
+                rd_aux6=rd_aux6, native_op=0, aux_ctrl=aux,
+            )
+            brk = True
+            solo = True
+        elif ucls == "UOP_SYSTEM":
+            is_int = bool(tdef.get("is_sys_intercept", False))
+            w64 = pack_tpl(
+                TPL_ALU, dom=DOM_INT, push_en=False,
+                native_op=(aux if is_int else 2), is_sys=True,
+            )
+            brk = True
+            solo = True
+        else:
+            aop = hw_alu.get(rop, 0)
+            if rop == "ALU_ADDS" and wstr == "32b":
+                aop = 10
+            elif rop == "ALU_SUBS" and wstr == "32b":
+                aop = 11
+            use_imm = (aux == 1) or (rop in ("ALU_SEXT_W", "ALU_ZEXT_W"))
+            w64 = pack_tpl(
+                TPL_ALU, dom=DOM_INT, push_en=push_en, use_imm=use_imm,
+                wr_aux6=wr_aux6, rd_aux6=rd_aux6, native_op=aop,
+            )
+        tpl_words.append((tid, w64))
+        tpl_flags[tname] = (tid, brk, solo)
+    tpl_words.sort(key=lambda x: x[0])
+
+    sram_lut = raw["sram_lut"]
+    op_shift = parse_int(sram_lut.get("op_shift", 24))
+    op_mask = parse_int(sram_lut.get("op_mask", 0xFF))
+    mode_val = parse_int(sram_lut.get("mode_val", 0x09))
+    mode_mask = parse_int(sram_lut.get("mode_mask", 0xFF))
+    lut_ctrl = (
+        1
+        | ((op_shift & 0x3F) << 1)
+        | ((op_mask & 0xFF) << 7)
+        | ((mode_val & 0xFF) << 15)
+        | ((mode_mask & 0xFF) << 23)
+    )
+
+    lut_hw: List[Tuple[int, int, int, int]] = []
+    for entry in sram_lut["entries"]:
+        opc = parse_int(entry["opcode"])
+        ilen = parse_int(entry["insn_len"])
+        tname = str(entry["template"])
+        tid, brk, solo = tpl_flags[tname]
+        if ilen >= 4:
+            # Keep fixed-32bit DuC bundles at 1 op (4B) so warm hits never exceed a 4B
+            # 4-mod-8 fetch beat or overflow the 4-bit vm_fetch consume_len_i[3:0] port.
+            brk = True
+        to_vm = 1 if entry.get("delegate_tier") == "parsevm" else 0
+        vm_pc = parse_labels[str(entry["parse_entry"])] if to_vm else 0
+        sw0 = (
+            1
+            | ((ilen & 0x1F) << 1)
+            | ((tid & 0x3F) << 6)
+            | ((to_vm & 1) << 12)
+            | ((vm_pc & 0xFF) << 13)
+            | (1 << 21)  # imm_valid
+            | (3 << 22)  # imm_slot = 3 -> field3 carries full 8-bit tid + break/solo flags
+        )
+        sw1 = 0
+        sw2 = (tid & 0xFF) | (1 << 8) | ((1 if brk else 0) << 16) | ((1 if solo else 0) << 18)
+        lut_hw.append((opc, sw0, sw1, sw2))
+    lut_hw.sort(key=lambda x: x[0])
+
+    # Mask caps to u_cvm_fe hw_caps_i (bits [19:0]) and control linmem_guard_en cleanly
+    hw_caps_masked = cp.req_caps & 0x000FFFFF
+    if not linmem_guard_hw:
+        hw_caps_masked &= ~(1 << 15)  # CAP_LINMEM_GUARD
+    pack_hash = cp.pack_hash & MASK32
+    sw0_m = pack_hash | (pack_hash << 32)
+    sw1_m = 0x43484D34 | (hw_caps_masked << 32)
+    sw2_m = (
+        (0 & 0xFFFF)
+        | ((len(cp.parse_prog) & 0xFFFF) << 16)
+        | ((len(tpl_words) & 0xFFFF) << 32)
+        | ((32 & 0xFFFF) << 48)
+    )
+    sw3_m = (
+        (1 if cp.pack_req_ztso else 0)
+        | (0 << 1)
+        | ((1 if linmem_guard_hw else 0) << 2)
+        | (1 << 3)
+    )
+
+    lines: List[str] = [
+        "// Auto-generated by tools/chimera/pack_compiler.py --emit-v2-hw-header",
+        f"#ifndef {guard}",
+        f"#define {guard}",
+        "#include <cstdint>",
+        "#include <vector>",
+        f"namespace chimera_v2_hw_{ns} {{",
+        f"constexpr uint8_t  kModeVal     = 0x{mode_val:02X}u;",
+        f"constexpr uint32_t kPackHash    = 0x{pack_hash:08X}u;",
+        f"constexpr uint32_t kPackCrc32   = 0x{cp.crc32:08X}u;",
+        f"constexpr uint32_t kNumOpcodes  = {len(lut_hw)}u;",
+        f"constexpr uint64_t kManifestSw0 = 0x{sw0_m:016X}ULL;",
+        f"constexpr uint64_t kManifestSw1 = 0x{sw1_m:016X}ULL;",
+        f"constexpr uint64_t kManifestSw2 = 0x{sw2_m:016X}ULL;",
+        f"constexpr uint64_t kManifestSw3 = 0x{sw3_m:016X}ULL;",
+        f"constexpr uint64_t kLutCtrlWord = 0x{lut_ctrl:016X}ULL;",
+        "struct LutEntry { uint16_t idx; uint64_t sw0; uint64_t sw1; uint64_t sw2; };",
+        "struct TplEntry { uint16_t idx; uint64_t word; };",
+        "inline const std::vector<LutEntry>& GetLutEntries() {",
+        "  static const std::vector<LutEntry> v = {",
+    ]
+    for opc, sw0, sw1, sw2 in lut_hw:
+        lines.append(f"    {{{opc}u, 0x{sw0:016X}ULL, 0x{sw1:016X}ULL, 0x{sw2:016X}ULL}},")
+    lines += [
+        "  }; return v; }",
+        "inline const std::vector<uint64_t>& GetParseVmProg() {",
+        "  static const std::vector<uint64_t> v = {",
+    ]
+    for w in cp.parse_prog:
+        lines.append(f"    0x{w:016X}ULL,")
+    lines += [
+        "  }; return v; }",
+        "inline const std::vector<TplEntry>& GetTplEntries() {",
+        "  static const std::vector<TplEntry> v = {",
+    ]
+    for tid, w in tpl_words:
+        lines.append(f"    {{{tid}u, 0x{w:016X}ULL}},")
+    lines += [
+        "  }; return v; }",
+        f"}} // namespace chimera_v2_hw_{ns}",
+        f"#endif // {guard}",
+        "",
+    ]
+    return "\n".join(lines)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Project Chimera v0.4 & v2 Pack Compiler")
     parser.add_argument("--spec", default=DEFAULT_SPEC_PATH, help="Path to spec/chimera_idl.json")
@@ -3607,6 +3904,7 @@ def main() -> int:
     parser.add_argument("--emit-bin", help="Write deterministic Chimera v2 binary bundle (.bin) to path")
     parser.add_argument("--emit-json", help="Write deterministic Chimera v2 compiled JSON bundle to path")
     parser.add_argument("--emit-sv-hex", help="Write deterministic Chimera v2 SV $readmemh hex image to path")
+    parser.add_argument("--emit-v2-hw-header", help="Write deterministic C++17 mosaic_chimera_v25_fe hw cfg header (v2)")
     parser.add_argument("--header", default=DEFAULT_HEADER_PATH, help="Header path checked by --verify")
     parser.add_argument("--verify", action="store_true", help="Compile Pack A & Pack B and verify header matches")
     parser.add_argument("--self-test", action="store_true", help="Run compiler negative & positive self-tests")
@@ -3635,6 +3933,10 @@ def main() -> int:
                     os.makedirs(os.path.dirname(os.path.abspath(args.emit_sv_hex)), exist_ok=True)
                     with open(args.emit_sv_hex, "w", encoding="utf-8") as hf:
                         hf.write(serialize_pack_v2_sv_hex(cp))
+                if args.emit_v2_hw_header:
+                    os.makedirs(os.path.dirname(os.path.abspath(args.emit_v2_hw_header)), exist_ok=True)
+                    with open(args.emit_v2_hw_header, "w", encoding="utf-8") as cf:
+                        cf.write(serialize_pack_v2_hw_cpp_header(raw, cp))
                 if args.disasm:
                     print(format_disasm_v2(cp))
                 elif args.report:
