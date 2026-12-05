@@ -1,0 +1,5 @@
+MACRO_INST g_ics55_hard_sram.u_ics55_data.g_slice[0].u_sram_64x128 ics55_ecos_sram_64x128_m4 76.000 57.600 567.630 34.535 R0 FIRM 1 1
+MACRO_INST g_ics55_hard_sram.u_ics55_data.g_slice[1].u_sram_64x128 ics55_ecos_sram_64x128_m4 76.000 104.400 567.630 34.535 MX FIRM 1 1
+MACRO_INST g_ics55_hard_sram.u_ics55_data.g_slice[2].u_sram_64x128 ics55_ecos_sram_64x128_m4 76.000 435.600 567.630 34.535 R0 FIRM 1 1
+MACRO_INST g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram_64x128 ics55_ecos_sram_64x128_m4 76.000 482.400 567.630 34.535 MX FIRM 1 1
+PDN_SPECIALNETS VDD_swires=1 VSS_swires=1
