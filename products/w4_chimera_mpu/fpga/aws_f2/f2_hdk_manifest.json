@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "cl_name": "cl_mosaicrv",
+  "sku": "W4_STD_PROD",
+  "target_platform": {
+    "cloud_instance": "AWS EC2 F2 (f2.6xlarge / f2.12xlarge / f2.48xlarge)",
+    "fpga_part": "xcvu47p-fsvh2892-2-e",
+    "fpga_family": "UltraScale+ (xcup)",
+    "shell_version": "0x06152400 (AWS EC2 F2 Shell v2.x)"
+  },
+  "toolchain_lock": {
+    "aws_fpga_repo": "https://github.com/aws/aws-fpga",
+    "aws_fpga_hdk_branch": "f2",
+    "aws_fpga_hdk_tag_min": "v2.0.0",
+    "vivado_version_lock": "2024.2",
+    "vivado_required_patches": [
+      "AWS F2 Developer AMI (FPGA Developer AMI - Vivado 2024.2)"
+    ],
+    "clock_recipe_a": "A1 (clk_main_a0 = 125 MHz bring-up / A0 = 250 MHz production target)",
+    "clock_recipe_b": "B0",
+    "clock_recipe_c": "C0",
+    "clock_recipe_hbm": "H0 (450 MHz HBM2E AXI3/AXI4 shell channel)"
+  },
+  "dcp_entrypoint": {
+    "shell_wrapper": "hdk/aws_build_dcp_from_cl.sh",
+    "vivado_synth_tcl": "hdk/synth_cl_mosaicrv.tcl",
+    "xdc_constraints": "hdk/cl_mosaicrv_f2_constraints.xdc",
+    "defines_header": "hdk/cl_mosaicrv_defines.vh",
+    "expected_output_dcp": "$CL_DIR/build/checkpoints/to_aws/<timestamp>.SH_CL_routed.dcp",
+    "afi_creation_cmd": "aws ec2 create-fpga-image --region us-east-1 --name cl_mosaicrv_w4_std_prod --input-storage-location Bucket=<bucket>,Key=<dcp_tar_key> --logs-storage-location Bucket=<bucket>,Key=logs/"
+  },
+  "errata_and_safety_enforcements": {
+    "axi_lock_zero_hardwired": true,
+    "ocl_watchdog_max_us": 8.0,
+    "ocl_watchdog_cycles_default": 256,
+    "ocl_watchdog_latency_125mhz_us": 2.048,
+    "ocl_watchdog_latency_250mhz_us": 1.024,
+    "pcie_flr_handshake_verified": true,
+    "max_routable_lut_util_pct": 65.0
+  },
+  "verification_status": {
+    "local_verilator_lint_wall": "PASS",
+    "local_slang_tidy": "PASS",
+    "local_yosys_synth_xilinx_xcup": "PASS",
+    "local_verilator_cosim_4_checks": "PASS",
+    "local_canonical_benchmarks_4_of_4": "PASS",
+    "vivado_dcp_and_afi_build": "SCHEDULED_DEC_12_17_CLOUD_WINDOW",
+    "real_ec2_f2_board_run": "SCHEDULED_DEC_12_17_CLOUD_WINDOW"
+  }
+}

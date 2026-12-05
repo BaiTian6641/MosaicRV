@@ -104,7 +104,9 @@ WAVE22_MACROS: dict[str, dict] = {
         "module": "mosaic_l2_xor_comp",
         "role": "16B-Quantum Zero-Adder MoXOR Compression, Domain-Private Templates & MoXOR-RAS Self-Healing Engine (4D/8Q)",
         "clk": "clk_i",
-        "rst_false_path": "rst_i",
+        "rst_false_path": None,
+        "rst_sync": "rst_i",
+        "rst_sync_rtl_ref": "rtl/core/mosaic_l2_xor_comp.sv:326,455,1092",
         "sources": ["rtl/core/mosaic_l2_xor_comp.sv"],
         "params": [
             "-GNUM_DOMAINS=4",
@@ -178,10 +180,36 @@ def make_sdc_text(macro_name: str, pdk_name: str, timing: dict) -> str:
     macro = WAVE22_MACROS[macro_name]
     pdk = base_pnr.PDKS[pdk_name]
     clk = macro["clk"]
-    rst = macro["rst_false_path"]
+    rst_async = macro.get("rst_false_path")
+    rst_sync = macro.get("rst_sync")
     per = timing["period_ns"]
     iod = timing["io_ns"]
     max_fo = macro.get("max_fanout", pdk["max_fanout"])
+    if rst_sync:
+        ref = macro.get("rst_sync_rtl_ref", "synchronous always_ff")
+        rst_delay = macro.get("rst_sync_io_ns_per_pdk", {}).get(pdk_name, iod)
+        io_block = (
+            f"set non_clk_inputs [all_inputs -no_clocks]\n"
+            f"set data_inputs [remove_from_collection $non_clk_inputs [get_ports {rst_sync}]]\n"
+            f"set_input_delay  {iod:.3f} -clock clk $data_inputs\n"
+            f"# Synchronous active-high reset ({ref}):\n"
+            f"# Constrained to clock budget (never false-pathed).\n"
+            f"set_input_delay  {rst_delay:.3f} -clock clk [get_ports {rst_sync}]\n"
+            f"set_output_delay {iod:.3f} -clock clk [all_outputs]"
+        )
+    elif rst_async:
+        io_block = (
+            f"set non_clk_inputs [all_inputs -no_clocks]\n"
+            f"set_input_delay  {iod:.3f} -clock clk $non_clk_inputs\n"
+            f"set_output_delay {iod:.3f} -clock clk [all_outputs]\n\n"
+            f"set_false_path -from [get_ports {rst_async}]"
+        )
+    else:
+        io_block = (
+            f"set non_clk_inputs [all_inputs -no_clocks]\n"
+            f"set_input_delay  {iod:.3f} -clock clk $non_clk_inputs\n"
+            f"set_output_delay {iod:.3f} -clock clk [all_outputs]"
+        )
     return f"""# ============================================================================
 # {pdk['display']} Signoff Timing Constraints ({pdk['corner']})
 # Wave 22 Cluster Macro: {macro_name} ({' '.join(macro['params'])})
@@ -193,11 +221,7 @@ set_clock_uncertainty -setup {pdk['clk_unc_setup_ns']:.3f} [get_clocks clk]
 set_clock_uncertainty -hold  {pdk['clk_unc_hold_ns']:.3f} [get_clocks clk]
 set_clock_transition {pdk['clk_slew_ns']:.3f} [get_clocks clk]
 
-set non_clk_inputs [all_inputs -no_clocks]
-set_input_delay  {iod:.3f} -clock clk $non_clk_inputs
-set_output_delay {iod:.3f} -clock clk [all_outputs]
-
-set_false_path -from [get_ports {rst}]
+{io_block}
 
 set_driving_cell -lib_cell {pdk['drive_cell']} -pin {pdk['drive_pin']} $non_clk_inputs
 set_load {pdk['out_load_pf']:.3f} [all_outputs]
@@ -919,6 +943,150 @@ def rebuild_summary(pdk_name: str, stage: str) -> None:
         )
 
 
+class PnRSignoffError(RuntimeError):
+    """Raised when a post-route PnR run fails fail-closed signoff gates."""
+
+    def __init__(self, message: str, failures: list[str], metrics: dict):
+        super().__init__(message)
+        self.failures = failures
+        self.metrics = metrics
+
+
+def evaluate_pnr_signoff(metrics: dict) -> list[str]:
+    """Fail-closed physical signoff check for OpenROAD + OpenRCX results.
+
+    Returns an empty list on PASS, or a non-empty list of violation strings if
+    any gate fails:
+      - `drc_violations != 0` (or missing)
+      - `setup_wns_ns < 0.0` (or missing)
+      - `hold_wns_ns < 0.0` (or missing) or `hold_r2r_wns_ns < 0.0`
+      - `rcx_nets <= 0` (or missing)
+    """
+    failures: list[str] = []
+
+    drc = metrics.get("drc_violations")
+    if drc is None or isinstance(drc, bool) or not isinstance(drc, (int, float)) or int(drc) != 0:
+        failures.append(f"DRC={drc} (must be 0)")
+
+    s_wns = metrics.get("setup_wns_ns")
+    if s_wns is None or isinstance(s_wns, bool) or not isinstance(s_wns, (int, float)) or float(s_wns) < 0.0:
+        failures.append(f"setup_WNS={s_wns}ns (must be >= 0.0ns)")
+
+    h_wns = metrics.get("hold_wns_ns")
+    if h_wns is None or isinstance(h_wns, bool) or not isinstance(h_wns, (int, float)) or float(h_wns) < 0.0:
+        failures.append(f"hold_WNS={h_wns}ns (must be >= 0.0ns)")
+
+    h_r2r = metrics.get("hold_r2r_wns_ns")
+    if h_r2r is not None and (isinstance(h_r2r, bool) or not isinstance(h_r2r, (int, float)) or float(h_r2r) < 0.0):
+        failures.append(f"hold_r2r_WNS={h_r2r}ns (must be >= 0.0ns)")
+
+    rcx_nets = metrics.get("rcx_nets")
+    if rcx_nets is None or isinstance(rcx_nets, bool) or not isinstance(rcx_nets, (int, float)) or int(rcx_nets) <= 0:
+        failures.append(f"rcx_nets={rcx_nets} (must be > 0)")
+
+    return failures
+
+
+def finalize_pnr_metrics(metrics: dict, out_dir: Path | None = None) -> tuple[bool, str, list[str]]:
+    """Evaluate signoff, persist metrics.json if out_dir is set, and format status line.
+
+    NEVER formats `P&R OK` when any signoff violation is present.
+    """
+    failures = evaluate_pnr_signoff(metrics)
+    passed = len(failures) == 0
+    metrics["signoff_pass"] = passed
+    metrics["signoff_failures"] = failures
+
+    if out_dir is not None:
+        (out_dir / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")
+
+    status_tag = "P&R OK" if passed else "P&R FAIL"
+    line = (
+        f"     {status_tag} ({metrics.get('pnr_time_s')}s): die={metrics.get('die_w_um')}x{metrics.get('die_h_um')}um "
+        f"({metrics.get('die_area_mm2')}mm2), util={metrics.get('final_util_pct')}%, kGE={metrics.get('cell_kge')}, "
+        f"DRC={metrics.get('drc_violations')}, WL={metrics.get('wirelength_mm')}mm, "
+        f"rcx_nets={metrics.get('rcx_nets')}, "
+        f"post_r2r={metrics.get('post_r2r_ns')}ns (Fmax={metrics.get('post_fmax_mhz')}MHz), "
+        f"setup_WNS={metrics.get('setup_wns_ns')}ns, hold_WNS={metrics.get('hold_wns_ns')}ns, "
+        f"P={metrics.get('total_mw')}mW @{metrics.get('power_ref_mhz')}MHz"
+    )
+    if failures:
+        line += f" | SIGNOFF_FAILURES: {'; '.join(failures)}"
+    return passed, line, failures
+
+
+def run_neg_controls() -> int:
+    """Self-test fail-closed signoff gate against 1 healthy control + 3 injected failure records."""
+    healthy_base = {
+        "macro": "mosaic_l2_xor_comp",
+        "pdk": "ihp_sg13g2",
+        "pnr_time_s": 120.0,
+        "die_w_um": 2357.95,
+        "die_h_um": 2357.95,
+        "die_area_mm2": 5.55993,
+        "final_util_pct": 22.0,
+        "cell_kge": 162.5,
+        "drc_violations": 0,
+        "wirelength_mm": 11465.793,
+        "rcx_nets": 81511,
+        "post_r2r_ns": 4.391,
+        "post_fmax_mhz": 227.7,
+        "setup_wns_ns": 0.284,
+        "hold_wns_ns": 0.227,
+        "hold_r2r_wns_ns": 0.227,
+        "total_mw": 89.1,
+        "power_ref_mhz": 100.0,
+    }
+
+    print("=== Wave 22 PnR Fail-Closed Signoff Negative-Control Self-Test ===")
+
+    # Positive control: clean signoff record must pass and print P&R OK
+    ok_pass, ok_line, ok_fails = finalize_pnr_metrics(dict(healthy_base), out_dir=None)
+    if not ok_pass or "P&R OK" not in ok_line or ok_fails:
+        print(f"FAIL: healthy control did not pass: {ok_line}", file=sys.stderr)
+        return 1
+    print(f"  [PASS] healthy_control: {ok_line.strip()}")
+
+    # Three mandatory injected failure records (+ isolated rcx_nets=0 sub-check)
+    neg_cases = [
+        ("neg1_drc_gt_0", {**healthy_base, "drc_violations": 3}, ["DRC=3"]),
+        ("neg2_setup_wns_lt_0", {**healthy_base, "setup_wns_ns": -0.145}, ["setup_WNS=-0.145ns"]),
+        (
+            "neg3_hold_wns_lt_0_and_rcx_0",
+            {**healthy_base, "hold_wns_ns": -0.042, "rcx_nets": 0},
+            ["hold_WNS=-0.042ns", "rcx_nets=0"],
+        ),
+    ]
+
+    caught = 0
+    for name, rec, expected_tokens in neg_cases:
+        passed, line, fails = finalize_pnr_metrics(dict(rec), out_dir=None)
+        joined = " ; ".join(fails)
+        tokens_ok = all(tok in joined for tok in expected_tokens)
+        if passed or ("P&R OK" in line) or ("P&R FAIL" not in line) or not tokens_ok:
+            print(
+                f"FAIL: negative control {name!r} escaped signoff gate! passed={passed} line={line}",
+                file=sys.stderr,
+            )
+            return 1
+        caught += 1
+        print(f"  [CAUGHT {caught}/{len(neg_cases)}] {name}: {line.strip()}")
+
+    # Extra isolated verification that missing/zero RCX alone triggers failure even if DRC/timing pass
+    for rcx_val in (0, None):
+        rcx_pass, rcx_line, rcx_fails = finalize_pnr_metrics(
+            {**healthy_base, "rcx_nets": rcx_val}, out_dir=None
+        )
+        if rcx_pass or ("P&R OK" in rcx_line) or not any("rcx_nets" in f for f in rcx_fails):
+            print(f"FAIL: isolated rcx_nets={rcx_val!r} escaped gate!", file=sys.stderr)
+            return 1
+    print("  [CAUGHT extra] isolated rcx_nets=0 and rcx_nets=None both rejected (no 'P&R OK')")
+    print(
+        f"RESULT: {caught}/{len(neg_cases)} injected failure records caught + healthy control PASS (fail-closed verified)."
+    )
+    return 0
+
+
 def run_one(
     macro_name: str,
     pdk_name: str,
@@ -1017,16 +1185,15 @@ def run_one(
     metrics["synth_cells"] = syn["synth_cells"]
     metrics["synth_area_um2"] = syn["synth_area_um2"]
     metrics["synth_seq_pct"] = syn["synth_seq_pct"]
-    (out_dir / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")
-    print(
-        f"     P&R OK ({metrics['pnr_time_s']}s): die={metrics['die_w_um']}x{metrics['die_h_um']}um "
-        f"({metrics['die_area_mm2']}mm2), util={metrics['final_util_pct']}%, kGE={metrics['cell_kge']}, "
-        f"DRC={metrics['drc_violations']}, WL={metrics['wirelength_mm']}mm, "
-        f"post_r2r={metrics['post_r2r_ns']}ns (Fmax={metrics['post_fmax_mhz']}MHz), "
-        f"setup_WNS={metrics['setup_wns_ns']}ns, hold_WNS={metrics['hold_wns_ns']}ns, "
-        f"P={metrics['total_mw']}mW @{metrics['power_ref_mhz']}MHz",
-        flush=True,
-    )
+
+    passed, status_line, failures = finalize_pnr_metrics(metrics, out_dir=out_dir)
+    print(status_line, flush=True)
+    if not passed:
+        raise PnRSignoffError(
+            f"Signoff FAILED for {macro_name} [{pdk_name}]: {'; '.join(failures)}",
+            failures=failures,
+            metrics=metrics,
+        )
     return metrics
 
 
@@ -1048,7 +1215,15 @@ def main() -> int:
     ap.add_argument("--io", type=float, default=None)
     ap.add_argument("--util", type=float, default=None)
     ap.add_argument("--reuse-synth", action="store_true", help="Reuse staged Yosys netlist if present")
+    ap.add_argument(
+        "--test-neg-controls",
+        action="store_true",
+        help="Run fail-closed signoff negative controls (DRC>0, setup_WNS<0, hold_WNS<0/missing RCX) without Docker",
+    )
     args = ap.parse_args()
+
+    if args.test_neg_controls:
+        return run_neg_controls()
 
     pdks = list(WAVE22_PDKS) if args.pdk == "all" else [args.pdk]
     if args.macro == "all":
@@ -1059,20 +1234,32 @@ def main() -> int:
             if m not in WAVE22_MACROS:
                 raise SystemExit(f"Unknown Wave 22 macro: {m!r} (valid: {list(WAVE22_MACROS)})")
 
+    signoff_errors: list[str] = []
     for pdk_name in pdks:
         for mname in macros:
-            run_one(
-                macro_name=mname,
-                pdk_name=pdk_name,
-                stage=args.stage,
-                threads=args.threads,
-                period_override=args.period,
-                abc_d_override=args.abc_d,
-                io_override=args.io,
-                util_override=args.util,
-                reuse_synth=args.reuse_synth,
-            )
-            rebuild_summary(pdk_name, args.stage)
+            try:
+                run_one(
+                    macro_name=mname,
+                    pdk_name=pdk_name,
+                    stage=args.stage,
+                    threads=args.threads,
+                    period_override=args.period,
+                    abc_d_override=args.abc_d,
+                    io_override=args.io,
+                    util_override=args.util,
+                    reuse_synth=args.reuse_synth,
+                )
+            except PnRSignoffError as exc:
+                signoff_errors.append(str(exc))
+                print(f"ERROR: {exc}", file=sys.stderr, flush=True)
+            finally:
+                rebuild_summary(pdk_name, args.stage)
+    if signoff_errors:
+        print(
+            f"\nFAIL-CLOSED: {len(signoff_errors)} macro signoff run(s) failed; refusing exit 0.",
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 

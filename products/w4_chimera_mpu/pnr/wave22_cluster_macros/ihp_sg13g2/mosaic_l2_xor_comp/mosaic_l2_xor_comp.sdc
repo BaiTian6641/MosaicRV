@@ -10,10 +10,12 @@ set_clock_uncertainty -hold  0.060 [get_clocks clk]
 set_clock_transition 0.150 [get_clocks clk]
 
 set non_clk_inputs [all_inputs -no_clocks]
-set_input_delay  0.800 -clock clk $non_clk_inputs
+set data_inputs [remove_from_collection $non_clk_inputs [get_ports rst_i]]
+set_input_delay  0.800 -clock clk $data_inputs
+# Synchronous active-high reset (rtl/core/mosaic_l2_xor_comp.sv:326,455,1092):
+# Constrained to clock budget (never false-pathed).
+set_input_delay  0.800 -clock clk [get_ports rst_i]
 set_output_delay 0.800 -clock clk [all_outputs]
-
-set_false_path -from [get_ports rst_i]
 
 set_driving_cell -lib_cell sg13g2_buf_4 -pin X $non_clk_inputs
 set_load 0.040 [all_outputs]
