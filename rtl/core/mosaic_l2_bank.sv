@@ -820,8 +820,9 @@ module mosaic_l2_bank #(
   logic                   dirty_wb_committed_q;
   logic                   c_served_q;
 
-  // Downstream AXI4 Dirty-Writeback Buffer (INCR 8-beat / 4-beat burst)
+  // Downstream AXI4 Dirty-Writeback / Write-Through Buffer (INCR 8-beat / 4-beat burst)
   logic                   wb_active_q;
+  logic                   wb_wait_q;
   logic                   wb_aw_sent_q;
   logic                   wb_w_done_q;
   logic [AXI_BEAT_W-1:0]  wb_beat_cnt_q;
@@ -901,7 +902,7 @@ module mosaic_l2_bank #(
       m_is_pa = (m_op == OP_C_PROBE_ACK) || (m_op == OP_C_PROBE_ACK_DATA);
       if (tl_c_valid_i[m]) begin
         c_elig_vec_c[m] = m_is_pa ? !ztso_snoop_busy_i[m]
-                                  : (!rel_ack_pend_q && (fsm_q == ST_IDLE));
+                                  : (!rel_ack_pend_q && (fsm_q == ST_IDLE) && !wb_active_q);
       end
     end
   end
@@ -1192,10 +1193,13 @@ module mosaic_l2_bank #(
   // Writeback / refill / store data preparation -> MoXOR encoder
   logic [511:0] write_line_src_c;
   logic         c_dirty_write_c;
+  logic         wb_needed_c;
   logic         mshr_data_write_c;
 
   assign c_dirty_write_c   = c_can_accept_c && c_has_data_c;
-  assign mshr_data_write_c = (fsm_q == ST_DECODE_RSP) && need_data_wr_q;
+  assign wb_needed_c       = (req_needs_write_c && !req_is_acquire_c) || probe_got_dirty_q;
+  assign mshr_data_write_c = (fsm_q == ST_DECODE_RSP) && need_data_wr_q &&
+                             !(wb_needed_c && wb_active_q);
 
   always_comb begin : comb_enc_feed
     comp_enc_valid_c = 1'b0;
@@ -1206,12 +1210,12 @@ module mosaic_l2_bank #(
     if (c_dirty_write_c) begin
       comp_enc_valid_c = 1'b1;
       comp_enc_dom_c   = c_dom_c;
-      comp_enc_dirty_c = 1'b1;
+      comp_enc_dirty_c = !c_is_release_c;
       write_line_src_c = c_line_c;
     end else if (mshr_data_write_c) begin
       comp_enc_valid_c = 1'b1;
       comp_enc_dom_c   = req_dom_q;
-      comp_enc_dirty_c = hit_dirty_q || req_needs_write_c;
+      comp_enc_dirty_c = wb_needed_c ? 1'b0 : (hit_dirty_q || req_needs_write_c);
       write_line_src_c = mshr_line_q;
     end
     comp_enc_line_c = write_line_src_c;
@@ -1229,8 +1233,8 @@ module mosaic_l2_bank #(
     tag_wset_c   = req_set_c;
     tag_wway_c   = hit_tway_q;
     tag_wmeta_c  = {req_tag_c, comp_enc_mode_c, comp_enc_meta_c, hit_dway_q,
-                    (hit_dirty_q || req_needs_write_c), comp_enc_ras_mir_c,
-                    comp_enc_buddy_mir_c, req_dom_q};
+                    (wb_needed_c ? 1'b0 : (hit_dirty_q || req_needs_write_c)),
+                    comp_enc_ras_mir_c, comp_enc_buddy_mir_c, req_dom_q};
 
     if (c_dirty_write_c) begin
 `ifdef MOSAIC_L2_MUTANT_DROP_DIRTY_PROBEACK
@@ -1248,7 +1252,7 @@ module mosaic_l2_bank #(
       tag_wset_c   = c_addr_c[6 +: SET_W];
       tag_wway_c   = hit_tway_q;
       tag_wmeta_c  = {c_addr_c[PA_W-1 : 6+SET_W], comp_enc_mode_c, comp_enc_meta_c,
-                      hit_dway_q, 1'b1, comp_enc_ras_mir_c, comp_enc_buddy_mir_c, c_dom_c};
+                      hit_dway_q, !c_is_release_c, comp_enc_ras_mir_c, comp_enc_buddy_mir_c, c_dom_c};
 `endif
     end else if ((fsm_q == ST_TAG_DIR) && pod_fastlane_ok_c &&
                  !req_needs_write_c && (tag_hit_mode_c != 3'd0)) begin
@@ -1296,7 +1300,8 @@ module mosaic_l2_bank #(
   // -------------------------------------------------------------------------
   // Downstream AXI4 Master Outputs (WRAP CWF demand read, INCR WB/PF)
   // -------------------------------------------------------------------------
-  assign axi_arvalid_o = (fsm_q == ST_AXI_RD) && !axi_ar_sent_q;
+  // Gate AR behind !wb_active_q so demand refill reads never overtake an in-flight WB
+  assign axi_arvalid_o = (fsm_q == ST_AXI_RD) && !axi_ar_sent_q && !wb_active_q;
   assign axi_araddr_o  = {req_addr_q[PA_W-1:3], 3'b000}; // Critical-Word-First aligned beat!
   assign axi_arlen_o   = AXI_LEN_VAL;
   assign axi_arsize_o  = AXI_SZ_VAL;
@@ -1360,9 +1365,11 @@ module mosaic_l2_bank #(
   assign rsp_data_avail_c  = (fsm_q == ST_DECODE_RSP) &&
                              (mshr_line_valid_q || dec_sram_ready_c);
   // Gate Channel D response so Grant/AccessAck ONLY fires on the exact cycle
-  // ST_DECODE_RSP completes (never prematurely during need_data_wr_q or RMW!).
+  // ST_DECODE_RSP completes (never prematurely during need_data_wr_q, RMW, or
+  // in-flight AXI4 write-through `wb_wait_q`!).
   assign rsp_ready_line_c = rsp_data_avail_c &&
                             !need_data_wr_q &&
+                            !wb_wait_q &&
                             !(!mshr_line_valid_q && req_needs_write_c && !req_is_acquire_c);
   function automatic logic [3:0] mode_to_beats(
       input logic [2:0] enc_mode,
@@ -1480,6 +1487,7 @@ module mosaic_l2_bank #(
       dirty_wb_committed_q <= 1'b0;
       c_served_q           <= 1'b0;
       wb_active_q          <= 1'b0;
+      wb_wait_q            <= 1'b0;
       wb_aw_sent_q         <= 1'b0;
       wb_w_done_q          <= 1'b0;
       wb_beat_cnt_q        <= {AXI_BEAT_W{1'b0}};
@@ -1614,6 +1622,7 @@ module mosaic_l2_bank #(
         end
         if (wb_aw_sent_q && wb_w_done_q && axi_bvalid_i && axi_bready_o) begin
           wb_active_q  <= 1'b0;
+          wb_wait_q    <= 1'b0;
           wb_aw_sent_q <= 1'b0;
           wb_w_done_q  <= 1'b0;
         end
@@ -1725,6 +1734,7 @@ module mosaic_l2_bank #(
             s3_sram_valid_q   <= 1'b0;
             probe_got_dirty_q <= 1'b0;
             need_data_wr_q    <= 1'b0;
+            wb_wait_q         <= 1'b0;
             fsm_q             <= ST_TAG_DIR;
           end
         end
@@ -1879,14 +1889,15 @@ module mosaic_l2_bank #(
           // Wait until ALL targeted probes have completed via Channel C
           if (probe_ack_wait_q == {NUM_MASTERS{1'b0}}) begin
             if (probe_got_dirty_q) begin
-              // Dirty line arrived via ProbeAckData — serve directly (or apply AMO/Put)
+              // Dirty line arrived via ProbeAckData — always write through to AXI4 DRAM
+              // (applying AMO/Put first when needed) so zero dirty lines are ever lost!
               if (req_needs_write_c && !req_is_acquire_c) begin
                 amo_old_word_q <= mshr_line_q[req_word_idx_c*64 +: 64];
                 mshr_line_q[req_word_idx_c*64 +: 64] <= eval_far_amo(
                     req_opcode_q, req_param_q, req_size_q, req_cas_q,
                     mshr_line_q[req_word_idx_c*64 +: 64], req_wdata_q, req_cas_cmp_q, req_mask_q);
-                need_data_wr_q <= 1'b1;
               end
+              need_data_wr_q <= 1'b1;
               fsm_q <= ST_DECODE_RSP;
             end else if (hit_q) begin
               fsm_q <= ST_DATA_RD;
@@ -1956,13 +1967,28 @@ module mosaic_l2_bank #(
             axi_ar_sent_q   <= 1'b0;
             fsm_q           <= ST_AXI_RD;
           end else if (need_data_wr_q) begin
-            // Commit encoded line to Data SRAM + Tag metadata cleanly
-            hit_enc_mode_q                     <= comp_enc_mode_c;
-            hit_enc_meta_q                     <= comp_enc_meta_c;
-            hit_ras_mir_q                      <= comp_enc_ras_mir_c;
-            hit_buddy_mir_q                    <= comp_enc_buddy_mir_c;
-            tag_valid_q[req_set_c][hit_tway_q] <= 1'b1;
-            need_data_wr_q                     <= 1'b0;
+            // Commit encoded line to Data SRAM + Tag metadata cleanly, and for
+            // Channel A Put/AMO or dirty ProbeAckData launch AXI4 write-through
+            // before returning Channel D completion (guarantees DRAM coherence
+            // for non-coherent DMA and zero dirty-victim loss on capacity evict!).
+            if (!wb_needed_c || !wb_active_q) begin
+              hit_enc_mode_q                     <= comp_enc_mode_c;
+              hit_enc_meta_q                     <= comp_enc_meta_c;
+              hit_dirty_q                        <= wb_needed_c ? 1'b0 : (hit_dirty_q || req_needs_write_c);
+              hit_ras_mir_q                      <= comp_enc_ras_mir_c;
+              hit_buddy_mir_q                    <= comp_enc_buddy_mir_c;
+              tag_valid_q[req_set_c][hit_tway_q] <= 1'b1;
+              need_data_wr_q                     <= 1'b0;
+              if (wb_needed_c) begin
+                wb_active_q   <= 1'b1;
+                wb_wait_q     <= 1'b1;
+                wb_aw_sent_q  <= 1'b0;
+                wb_w_done_q   <= 1'b0;
+                wb_beat_cnt_q <= {AXI_BEAT_W{1'b0}};
+                wb_addr_q     <= req_line_addr_c;
+                wb_line_q     <= mshr_line_q;
+              end
+            end
           end else if (!mshr_line_valid_q && rsp_data_avail_c && req_needs_write_c && !req_is_acquire_c) begin
             // Apply Put / Far Atomic RMW on hit line, then commit write
             amo_old_word_q    <= comp_dec_line_o_c[req_word_idx_c*64 +: 64];

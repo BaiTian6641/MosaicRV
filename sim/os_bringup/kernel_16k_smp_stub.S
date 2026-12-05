@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # ============================================================================
 # sim/os_bringup/kernel_16k_smp_stub.S -- S-Mode 16 KiB-Granule Sv48 SMP
-# POSIX-Style Kernel + U-Mode User Program Bring-Up Suite
+# POSIX-Style Kernel + Genuine Software-Created Dynamic VirtIO-MMIO v2 DMA
 #
 # Linked at:
 #   - Kernel .text / .rodata : 0x8002_0000 (16 KiB page, L0_RAM[8])
@@ -13,9 +13,11 @@
 #   Bit 0 (0x01): Live FDT v17 (.dtb) parse in RAM (0xd00dfeed, cpus=2, pg16k)
 #   Bit 1 (0x02): Dynamic Sv48 16 KiB-granule (PG16K) page tables + satp + sfence.vma
 #   Bit 2 (0x04): SMP Hart 1 wakeup via SBI_EXT_HSM + SBI_EXT_IPI + MoXOR-L2 AMO barrier
-#   Bit 3 (0x08): S-mode timer interrupt via SBI_EXT_TIME (scause=0x8000000000000005)
+#   Bit 3 (0x08): S-mode timer interrupt via SBI_EXT_TIME/Sstc (scause=0x8000000000000005)
 #   Bit 4 (0x10): Direct UART16550A console output through Sv48-PG16K virtual MMIO
-#   Bit 5 (0x20): VirtIO-MMIO v2 split-virtqueue block read + IEEE CRC32 check
+#   Bit 5 (0x20): Genuine S-mode software-created VirtIO-MMIO v2 3-desc chains:
+#                 READ Sector 0 + WRITE Sector 1 + WRITE Sector 2 +
+#                 MULTI-SECTOR READ Sectors 1+2 (1024B) + SW IEEE CRC32 round-trip!
 #   Bit 6 (0x40): U-mode sret @ non-identity 16 KiB VA + 4x4 KiB sub-pages + ecall (scause=8)
 # ============================================================================
 
@@ -23,25 +25,34 @@
 .equ VIRTIO_BASE,          0x10001000
 .equ CLUSTER_CSR_BASE,     0x10020000
 
+.equ SBI_NEG_CFG_ADDR,     0x80004010
+
 .equ KERNEL_TEXT_PA,       0x80020000
 .equ KERNEL_DATA_PAGE_PA,  0x80024000
 .equ USER_PAGE_PA,         0x80030000
 .equ USER_PAGE_VA,         0x41770000
 .equ USER_STACK_VA,        0x41773F00
 
-# 16 KiB-aligned Sv48-PG16K page tables (zero L2 dirty-set collisions)
+# 16 KiB-aligned Sv48-PG16K page tables
 .equ PT_L3_PA,             0x80040000
 .equ PT_L2_PA,             0x80044000
 .equ PT_L1_PA,             0x80048000
 .equ PT_L0_USER_PA,        0x80054000
 .equ PT_L0_RAM_PA,         0x80080000
 
-# VirtIO-MMIO DMA page (mapped with Svpbmt PBMT_NC)
+# VirtIO-MMIO DMA page (mapped with Svpbmt PBMT_NC; strictly ZERO at reset!)
 .equ VIRTIO_DMA_PAGE_PA,   0x800A0000
 .equ VIRTIO_DESC_PA,       0x800A0100
 .equ VIRTIO_AVAIL_PA,      0x800A0200
 .equ VIRTIO_USED_PA,       0x800A0300
-.equ VIRTIO_BUF_PA,        0x800A1400
+.equ VIRTIO_HDR_PA,        0x800A0400
+.equ VIRTIO_STAT_PA,       0x800A0500
+.equ VIRTIO_WBUF_PA,       0x800A0800
+.equ VIRTIO_RBUF0_PA,      0x800A1000
+.equ VIRTIO_RBUF12_PA,     0x800A1400
+
+# Clean L2-set eviction scratch window (64 KiB = 4 x 16 KiB pages, PBMT_NC)
+.equ L2_EVICT_SCRATCH_PA,  0x80100000
 
 .equ DTB_PAGE_PA,          0x80180000
 
@@ -62,7 +73,10 @@
 .equ KD_USER_CAUSE,        0x80025460
 .equ KD_USER_DIGEST,       0x80025468
 .equ KD_SBI_SPEC_VER,      0x80025470
+.equ KD_NEG_FLAGS,         0x80025478
 .equ KD_TOHOST,            0x80025480
+.equ KD_VIRTIO_RT_CRC32,   0x80025488
+.equ KD_VIRTIO_W_CRC32,    0x80025490
 
 .equ KD_H0_STACK_TOP,      0x80025800
 .equ KD_H1_STACK_TOP,      0x80025B00
@@ -71,17 +85,13 @@
 .equ SBI_EXT_BASE,         0x00000010
 .equ SBI_EXT_TIME,         0x54494D45
 .equ SBI_EXT_IPI,          0x00735049
+.equ SBI_EXT_RFENCE,       0x52464E43
 .equ SBI_EXT_HSM,          0x0048534D
+.equ SBI_EXT_SRST,         0x53525354
 .equ SBI_EXT_DBCN,         0x4442434E
 
 # PTE flag masks
 .equ PTE_V,                0x001
-.equ PTE_R,                0x002
-.equ PTE_W,                0x004
-.equ PTE_X,                0x008
-.equ PTE_U,                0x010
-.equ PTE_A,                0x040
-.equ PTE_D,                0x080
 .equ PTE_KRO,              0x043   # V|R|A
 .equ PTE_KRX,              0x04B   # V|R|X|A
 .equ PTE_KRW,              0x0C7   # V|R|W|A|D
@@ -91,7 +101,9 @@
 .equ FDT_MAGIC,            0xD00DFEED
 .equ SMP_MAGIC_H0,         0x534D5031364B4F4B  # "SMP16KOK"
 .equ SMP_MAGIC_H1,         0x48415254314F4B21  # "HART1OK!"
-.equ VIRTIO_SECT_MAGIC,    0x304B4C425652534D  # "MSRVBLK0"
+.equ VIRTIO_SECT0_MAGIC,   0x304B4C425652534D  # "MSRVBLK0"
+.equ VIRTIO_SECT1_MAGIC,   0x314345535652534D  # "MSRVSEC1"
+.equ VIRTIO_SECT2_MAGIC,   0x324345535652534D  # "MSRVSEC2"
 .equ USER_EXIT_TOKEN,      0x55AA164B
 .equ USER_EXP_DIGEST,      0xFF553355FFDD1111
 .equ SYS_EXIT_NUM,         93
@@ -108,8 +120,14 @@ _kernel_start:
     mv    s0, a1                    # s0 = DTB physical address
     li    s11, 0                    # s11 = live stage pass bitmask (bits 0..6)
 
+    # Capture optional negative-control flags from boot config before MMU enable
+    li    t0, SBI_NEG_CFG_ADDR
+    ld    t1, 0(t0)
+    li    t2, KD_NEG_FLAGS
+    sd    t1, 0(t2)
+
     # ------------------------------------------------------------------------
-    # Stage 0: Probe SBI v2.0 Base Extensions & Print Early SBI Console Line
+    # Stage 0: Probe ALL 7 OpenSBI v2.0 Extensions & Print Early SBI Console
     # ------------------------------------------------------------------------
     li    a7, SBI_EXT_BASE
     li    a6, 0                     # sbi_get_spec_version
@@ -118,9 +136,9 @@ _kernel_start:
     li    t0, KD_SBI_SPEC_VER
     sd    a1, 0(t0)
 
-    # Probe TIME, IPI, HSM, DBCN extensions
+    # Probe TIME, IPI, RFENCE, HSM, SRST, DBCN extensions
     li    a7, SBI_EXT_BASE
-    li    a6, 3                     # sbi_probe_extension
+    li    a6, 3
     li    a0, SBI_EXT_TIME
     ecall
     beqz  a1, kernel_fail
@@ -131,7 +149,17 @@ _kernel_start:
     beqz  a1, kernel_fail
     li    a7, SBI_EXT_BASE
     li    a6, 3
+    li    a0, SBI_EXT_RFENCE
+    ecall
+    beqz  a1, kernel_fail
+    li    a7, SBI_EXT_BASE
+    li    a6, 3
     li    a0, SBI_EXT_HSM
+    ecall
+    beqz  a1, kernel_fail
+    li    a7, SBI_EXT_BASE
+    li    a6, 3
+    li    a0, SBI_EXT_SRST
     ecall
     beqz  a1, kernel_fail
     li    a7, SBI_EXT_BASE
@@ -185,7 +213,6 @@ dtb_walk_loop:
     j     kernel_fail
 
 dtb_tok_begin:
-    # Check if node name starts with "cpu@" (0x63, 0x70, 0x75, 0x40)
     lbu   t0, 0(s1)
     li    t1, 0x63                  # 'c'
     bne   t0, t1, dtb_skip_name
@@ -204,7 +231,6 @@ dtb_skip_name:
     lbu   t0, 0(s1)
     addi  s1, s1, 1
     bnez  t0, dtb_skip_name
-    # Align s1 up to 4 bytes
     addi  s1, s1, 3
     andi  s1, s1, -4
     j     dtb_walk_loop
@@ -218,7 +244,6 @@ dtb_tok_prop:
     add   t2, s2, a0                # t2 = &strings[nameoff]
     addi  s1, s1, 8
 
-    # Check if property starts with "mosaic,pg16k"
     la    t3, str_prop_pg16k
 dtb_cmp_pg16k:
     lbu   t0, 0(t3)
@@ -244,87 +269,101 @@ dtb_walk_done:
     li    t0, KD_DTB_PG16K
     sd    s4, 0(t0)
     li    t0, 2
-    bne   s3, t0, kernel_fail       # Verify 2 CPUs in DTB
-    beqz  s4, kernel_fail           # Verify mosaic,pg16k-capable present
+    bne   s3, t0, kernel_fail
+    beqz  s4, kernel_fail
     ori   s11, s11, 0x01            # Stage 0 PASS: DTB verified!
 
     # ------------------------------------------------------------------------
     # Stage 2 (Bit 1): Build Sv48 16 KiB-Granule (PG16K) Page Tables & Enable MMU
     # ------------------------------------------------------------------------
-    # L3[0] -> PT_L2
     li    t0, PT_L3_PA
     li    t1, PT_L2_PA
     srli  t1, t1, 2
     ori   t1, t1, PTE_V
     sd    t1, 0(t0)
 
-    # L2[0] -> PT_L1
     li    t0, PT_L2_PA
     li    t1, PT_L1_PA
     srli  t1, t1, 2
     ori   t1, t1, PTE_V
     sd    t1, 0(t0)
 
-    # L1[8]  (0x1000_0000..0x11FF_FFFF): 32 MiB Sv48-PG16K L1 leaf superpage
-    #        covering UART16550A (+0x0000), VirtIO-MMIO (+0x1000), APLIC (+0x10000),
-    #        and Cluster CSRs (+0x20000) in a single hot TLB superpage entry!
+    # L1[8]  (0x1000_0000..0x11FF_FFFF): 32 MiB Sv48-PG16K L1 leaf superpage (MMIO)
     li    t0, PT_L1_PA
-    li    t1, UART_BASE             # 0x1000_0000 is 32 MiB aligned (ppn[12:0] == 0)
+    li    t1, UART_BASE
     srli  t1, t1, 2
     ori   t1, t1, PTE_KRW
-    sd    t1, 64(t0)                # 8 * 8 = 64
+    sd    t1, 64(t0)
 
-    # L1[32] (0x4000_0000 User)  -> PT_L0_USER
+    # L1[32] (0x4000_0000 User) -> PT_L0_USER
     li    t1, PT_L0_USER_PA
     srli  t1, t1, 2
     ori   t1, t1, PTE_V
-    sd    t1, 256(t0)               # 32 * 8 = 256
+    sd    t1, 256(t0)
 
-    # L1[64] (0x8000_0000 RAM)   -> PT_L0_RAM
+    # L1[64] (0x8000_0000 RAM)  -> PT_L0_RAM
     li    t1, PT_L0_RAM_PA
     srli  t1, t1, 2
     ori   t1, t1, PTE_V
-    sd    t1, 512(t0)               # 64 * 8 = 512
+    sd    t1, 512(t0)
 
     # L0_USER[1500] (VA 0x4177_0000 -> PA 0x8003_0000, proves 11-bit PG16K index!)
     li    t0, PT_L0_USER_PA
-    li    t2, 12000                 # 1500 * 8 = 12000 (0x2EE0)
+    li    t2, 12000
     add   t0, t0, t2
     li    t1, USER_PAGE_PA
     srli  t1, t1, 2
     ori   t1, t1, PTE_URWX
     sd    t1, 0(t0)
 
-    # L0_RAM entries (each 16 KiB = 0x4000):
+    # L0_RAM entries (each 16 KiB = 0x4000)
     li    t0, PT_L0_RAM_PA
-    # L0_RAM[8]  (0x8002_0000 Kernel .text): R|X|A
     li    t1, KERNEL_TEXT_PA
     srli  t1, t1, 2
     ori   t1, t1, PTE_KRX
-    sd    t1, 64(t0)                # 8 * 8
+    sd    t1, 64(t0)                # L0_RAM[8]  0x8002_0000
 
-    # L0_RAM[9]  (0x8002_4000 Kernel .data/stacks): R|W|A|D
     li    t1, KERNEL_DATA_PAGE_PA
     srli  t1, t1, 2
     ori   t1, t1, PTE_KRW
-    sd    t1, 72(t0)                # 9 * 8
+    sd    t1, 72(t0)                # L0_RAM[9]  0x8002_4000
 
-    # L0_RAM[40] (0x800A_0000 VirtIO DMA page): R|W|A|D | Svpbmt PBMT_NC (bit 61)
+    li    t2, 0x2000000000000000    # PTE_PBMT_NC = (1 << 61)
     li    t1, VIRTIO_DMA_PAGE_PA
     srli  t1, t1, 2
     ori   t1, t1, PTE_KRW
-    li    t2, 0x2000000000000000    # PTE_PBMT_NC = (1 << 61)
     or    t1, t1, t2
-    sd    t1, 320(t0)               # 40 * 8 = 320
+    sd    t1, 320(t0)               # L0_RAM[40] 0x800A_0000 (VirtIO DMA, PBMT_NC)
 
-    # L0_RAM[96] (0x8018_0000 Live DTB page): R|A (read-only)
+    # L0_RAM[64..67] (0x8010_0000..0x8010_FFFF): 64 KiB clean L2-set eviction scratch (PBMT_NC)
+    li    t1, 0x80100000
+    srli  t1, t1, 2
+    ori   t1, t1, PTE_KRO
+    or    t1, t1, t2
+    sd    t1, 512(t0)               # L0_RAM[64]
+    li    t1, 0x80104000
+    srli  t1, t1, 2
+    ori   t1, t1, PTE_KRO
+    or    t1, t1, t2
+    sd    t1, 520(t0)               # L0_RAM[65]
+    li    t1, 0x80108000
+    srli  t1, t1, 2
+    ori   t1, t1, PTE_KRO
+    or    t1, t1, t2
+    sd    t1, 528(t0)               # L0_RAM[66]
+    li    t1, 0x8010C000
+    srli  t1, t1, 2
+    ori   t1, t1, PTE_KRO
+    or    t1, t1, t2
+    sd    t1, 536(t0)               # L0_RAM[67]
+
+    # L0_RAM[96] (0x8018_0000 Live DTB page): R|A
     li    t1, DTB_PAGE_PA
     srli  t1, t1, 2
     ori   t1, t1, PTE_KRO
-    sd    t1, 768(t0)               # 96 * 8 = 768
+    sd    t1, 768(t0)
 
     # Flush all newly written page-table cache lines from WB-L1D -> MoXOR-L2 via Zicbom
-    # so both Core 0 and Core 1 hardware PTWs observe every PTE immediately!
     li    t0, PT_L3_PA
     cbo.flush 0(t0)
     li    t0, PT_L2_PA
@@ -345,6 +384,8 @@ dtb_walk_done:
     cbo.flush 0(t1)
     addi  t1, t0, 320
     cbo.flush 0(t1)
+    addi  t1, t0, 512
+    cbo.flush 0(t1)
     addi  t1, t0, 768
     cbo.flush 0(t1)
 
@@ -354,7 +395,7 @@ dtb_walk_done:
     li    s6, PT_L3_PA
     srli  s6, s6, 12
     li    t0, 0x9000000000000000
-    or    s6, s6, t0                # s6 = Sv48-PG16K satp (shared with Hart 1!)
+    or    s6, s6, t0
     csrw  satp, s6
     sfence.vma zero, zero
 
@@ -374,11 +415,10 @@ dtb_walk_done:
     # ------------------------------------------------------------------------
     la    t0, s_trap_vector
     csrw  stvec, t0
-    li    t0, 0x222                 # sie = SSIE(1) | STIE(5) | SEIE(9)
+    li    t0, 0x222
     csrw  sie, t0
-    csrsi sstatus, 2                # sstatus.SIE = 1
+    csrsi sstatus, 2
 
-    # Publish coherent shared-memory message from Hart 0
     li    t0, KD_SMP_MSG_H0
     li    t1, SMP_MAGIC_H0
     sd    t1, 0(t0)
@@ -389,11 +429,10 @@ dtb_walk_done:
     li    a6, 0
     li    a0, 1
     la    a1, kernel_secondary_entry
-    mv    a2, s6                    # pass Sv48-PG16K satp in opaque!
+    mv    a2, s6
     ecall
     bnez  a0, kernel_fail
 
-    # Wait for Hart 1 to enable Sv48-PG16K MMU and come online
     li    t0, KD_HART1_ONLINE
 wait_h1_online:
     ld    t1, 0(t0)
@@ -402,12 +441,11 @@ wait_h1_online:
     # Send cross-core S-mode software IPI to Hart 1 via SBI_EXT_IPI
     li    a7, SBI_EXT_IPI
     li    a6, 0
-    li    a0, 2                     # bit 1 = Hart 1
-    li    a1, 0                     # hart_mask_base = 0
+    li    a0, 2
+    li    a1, 0
     ecall
     bnez  a0, kernel_fail
 
-    # Wait for Hart 1 to catch S-mode SSIP (scause = 0x8000000000000001)
     li    t0, KD_HART1_IPI
 wait_h1_ipi:
     ld    t1, 0(t0)
@@ -422,7 +460,6 @@ wait_smp_barrier:
     ld    t1, 0(t0)
     bne   t1, t2, wait_smp_barrier
 
-    # Verify Hart 1 coherent reply payload
     li    t0, KD_SMP_MSG_H1
     ld    t1, 0(t0)
     li    t2, SMP_MAGIC_H1
@@ -430,10 +467,10 @@ wait_smp_barrier:
     ori   s11, s11, 0x04            # Stage 2 PASS: SMP HSM + IPI + MoXOR-L2!
 
     # ------------------------------------------------------------------------
-    # Stage 4 (Bit 3): S-Mode Timer Interrupt via SBI_EXT_TIME (scause=...005)
+    # Stage 4 (Bit 3): S-Mode Timer Interrupt via SBI_EXT_TIME / Sstc
     # ------------------------------------------------------------------------
-    csrr  t0, time                  # rdtime (live ACLINT mtime)
-    addi  a0, t0, 256               # schedule timer 256 ticks ahead
+    csrr  t0, time
+    addi  a0, t0, 256
     li    a7, SBI_EXT_TIME
     li    a6, 0
     ecall
@@ -449,7 +486,7 @@ stimer_irq_arrived:
 
     li    t0, KD_STIMER_CAUSE
     ld    t1, 0(t0)
-    li    t2, 0x8000000000000005    # S-mode Timer Interrupt cause
+    li    t2, 0x8000000000000005
     bne   t1, t2, kernel_fail
     ori   s11, s11, 0x08            # Stage 3 PASS: S-mode Timer IRQ!
 
@@ -461,7 +498,8 @@ stimer_irq_arrived:
     ori   s11, s11, 0x10            # Stage 4 PASS: Direct UART16550A MMIO!
 
     # ------------------------------------------------------------------------
-    # Stage 6 (Bit 5): VirtIO-MMIO v2 Split-Virtqueue Block Read + IEEE CRC32
+    # Stage 6 (Bit 5): Genuine S-Mode Dynamic VirtIO-MMIO v2 Multi-Sector
+    # READ + WRITE + Round-Trip IEEE CRC32 (ZERO Host Descriptor Pre-Pop!)
     # ------------------------------------------------------------------------
     li    s7, VIRTIO_BASE
     lwu   t0, 0x000(s7)             # MagicValue == 0x74726976 ("virt")
@@ -476,20 +514,20 @@ stimer_irq_arrived:
     li    t1, 0x4D535256
     bne   t0, t1, kernel_fail
 
-    # VirtIO v2 initialization sequence (with standard MMIO write->read fences)
+    # VirtIO v2 initialization sequence
     sw    zero, 0x070(s7)           # Status = 0 (reset)
     fence rw, rw
     li    t0, 3                     # ACKNOWLEDGE | DRIVER
     sw    t0, 0x070(s7)
     fence rw, rw
     li    t0, 1
-    sw    t0, 0x014(s7)             # DeviceFeaturesSel = 1 (bits 63:32)
+    sw    t0, 0x014(s7)             # DeviceFeaturesSel = 1
     fence rw, rw
-    lwu   t1, 0x010(s7)             # Must have VIRTIO_F_VERSION_1 (bit 0)
+    lwu   t1, 0x010(s7)             # VIRTIO_F_VERSION_1 (bit 0)
     andi  t1, t1, 1
     beqz  t1, kernel_fail
     sw    t0, 0x024(s7)             # DriverFeaturesSel = 1
-    sw    t0, 0x020(s7)             # DriverFeatures[63:32] = VIRTIO_F_VERSION_1
+    sw    t0, 0x020(s7)             # DriverFeatures[63:32] = 1
     li    t0, 0x0B                  # ACKNOWLEDGE | DRIVER | FEATURES_OK
     sw    t0, 0x070(s7)
 
@@ -502,68 +540,136 @@ stimer_irq_arrived:
     sw    t1, 0x038(s7)             # QueueNum = 16
 
     li    t0, VIRTIO_DESC_PA
-    sw    t0, 0x080(s7)             # QueueDescLow
-    sw    zero, 0x084(s7)           # QueueDescHigh
+    sw    t0, 0x080(s7)
+    sw    zero, 0x084(s7)
     li    t0, VIRTIO_AVAIL_PA
-    sw    t0, 0x090(s7)             # QueueDriverLow
-    sw    zero, 0x094(s7)           # QueueDriverHigh
+    sw    t0, 0x090(s7)
+    sw    zero, 0x094(s7)
     li    t0, VIRTIO_USED_PA
-    sw    t0, 0x0A0(s7)             # QueueDeviceLow
-    sw    zero, 0x0A4(s7)           # QueueDeviceHigh
+    sw    t0, 0x0A0(s7)
+    sw    zero, 0x0A4(s7)
 
     li    t0, 1
     sw    t0, 0x044(s7)             # QueueReady = 1
     li    t0, 0x0F                  # + DRIVER_OK
     sw    t0, 0x070(s7)
-
-    # Populate desc[0] (addr=VIRTIO_BUF_PA, len=512, flags=WRITE(2), next=0) & avail
-    li    t0, VIRTIO_DESC_PA
-    li    t1, VIRTIO_BUF_PA
-    sd    t1, 0(t0)
-    li    t1, 0x0000000200000200    # next=0 | flags=2 (VRING_DESC_F_WRITE) | len=512
-    sd    t1, 8(t0)
-
-    li    t0, VIRTIO_AVAIL_PA
-    li    t1, 0x0000000000010000    # ring[0]=0 | idx=1 | flags=0
-    sd    t1, 0(t0)
     fence rw, rw
 
-    # Ring QueueNotify doorbell = 0
-    sw    zero, 0x050(s7)
-    fence rw, rw
+    # ---- Chain 0 (desc 0..2): Dynamic READ Sector 0 (512B -> VIRTIO_RBUF0_PA) ----
+    li    a0, 0                     # head_idx = 0
+    li    a1, 0                     # req_type = VIRTIO_BLK_T_IN (READ)
+    li    a2, 0                     # sector = 0
+    li    a3, VIRTIO_RBUF0_PA       # data_pa
+    li    a4, 512                   # data_len
+    li    a5, 0                     # slot = 0
+    call  virtio_submit_chain
 
-    # Wait for VirtIO Used Buffer Notification in InterruptStatus (+0x60)
-wait_virtio_irq:
-    lwu   t0, 0x060(s7)
-    andi  t0, t0, 1
-    beqz  t0, wait_virtio_irq
-    sw    t0, 0x064(s7)             # InterruptACK = 1
-    fence rw, rw
-
-    # Read live DMA-written used ring (0x800A_0300) via Svpbmt NC -> AXI4 refill
-    li    t0, VIRTIO_USED_PA
-    lhu   t1, 2(t0)                 # used.idx == 1
-    li    t2, 1
-    bne   t1, t2, kernel_fail
-    lwu   t1, 4(t0)                 # used.ring[0].id == 0
-    bnez  t1, kernel_fail
-    lwu   t1, 8(t0)                 # used.ring[0].len == 512
-    li    t2, 512
-    bne   t1, t2, kernel_fail
-
-    # Verify virtual disk sector header magic ("MSRVBLK0") & compute IEEE CRC32
-    li    t0, VIRTIO_BUF_PA
+    # Verify Sector 0 header magic ("MSRVBLK0") & compute IEEE CRC32
+    li    t0, VIRTIO_RBUF0_PA
     ld    t1, 0(t0)
-    li    t2, VIRTIO_SECT_MAGIC
+    li    t2, VIRTIO_SECT0_MAGIC
     bne   t1, t2, kernel_fail
 
-    li    a0, VIRTIO_BUF_PA
+    li    a0, VIRTIO_RBUF0_PA
     li    a1, 512
-    call  crc32_ieee                # returns 32-bit CRC32 in a0
-    mv    s8, a0                    # s8 = virtio sector CRC32
+    call  crc32_ieee
+    mv    s8, a0                    # s8 = Sector 0 CRC32
     li    t0, KD_VIRTIO_CRC32
     sd    s8, 0(t0)
-    ori   s11, s11, 0x20            # Stage 5 PASS: VirtIO-MMIO v2 sector read!
+
+    # ---- Synthesize 2-Sector (1024B) Deterministic Write Payload in VIRTIO_WBUF_PA ----
+    # Sector 1 (+0..511):   "MSRVSEC1" + ((i * 37) ^ 0x5A) for i=8..511
+    li    t0, VIRTIO_WBUF_PA
+    li    t1, VIRTIO_SECT1_MAGIC
+    sd    t1, 0(t0)
+    li    t2, 8
+    li    t3, 512
+gen_sec1_loop:
+    slli  t4, t2, 2                 # 4*i
+    slli  t5, t2, 5                 # 32*i
+    add   t4, t4, t5                # 36*i
+    add   t4, t4, t2                # 37*i
+    xori  t4, t4, 0x5A
+    add   t5, t0, t2
+    sb    t4, 0(t5)
+    addi  t2, t2, 1
+    blt   t2, t3, gen_sec1_loop
+
+    # Sector 2 (+512..1023): "MSRVSEC2" + ((i * 25) ^ 0xC3) for i=8..511
+    addi  t0, t0, 512
+    li    t1, VIRTIO_SECT2_MAGIC
+    sd    t1, 0(t0)
+    li    t2, 8
+gen_sec2_loop:
+    slli  t4, t2, 3                 # 8*i
+    slli  t5, t2, 4                 # 16*i
+    add   t4, t4, t5                # 24*i
+    add   t4, t4, t2                # 25*i
+    xori  t4, t4, 0xC3
+    add   t5, t0, t2
+    sb    t4, 0(t5)
+    addi  t2, t2, 1
+    blt   t2, t3, gen_sec2_loop
+    fence rw, rw
+
+    # Compute expected 1024B write-payload CRC32 in software BEFORE DMA WRITE!
+    li    a0, VIRTIO_WBUF_PA
+    li    a1, 1024
+    call  crc32_ieee
+    mv    s10, a0                   # s10 = expected write CRC32
+    li    t0, KD_VIRTIO_W_CRC32
+    sd    s10, 0(t0)
+
+    # ---- Chain 1 (desc 3..5): Dynamic WRITE Sector 1 (512B from VIRTIO_WBUF_PA+0) ----
+    li    a0, 3                     # head_idx = 3
+    li    a1, 1                     # req_type = VIRTIO_BLK_T_OUT (WRITE)
+    li    a2, 1                     # sector = 1
+    li    a3, VIRTIO_WBUF_PA        # data_pa
+    li    a4, 512                   # data_len
+    li    a5, 1                     # slot = 1
+    call  virtio_submit_chain
+
+    # ---- Chain 2 (desc 6..8): Dynamic WRITE Sector 2 (512B from VIRTIO_WBUF_PA+512) ----
+    li    a0, 6                     # head_idx = 6
+    li    a1, 1                     # req_type = VIRTIO_BLK_T_OUT (WRITE)
+    li    a2, 2                     # sector = 2
+    li    a3, VIRTIO_WBUF_PA
+    addi  a3, a3, 512               # data_pa = WBUF + 512
+    li    a4, 512                   # data_len
+    li    a5, 2                     # slot = 2
+    call  virtio_submit_chain
+
+    # ---- Chain 3 (desc 9..11): Multi-Sector READ Sectors 1+2 (1024B -> VIRTIO_RBUF12_PA) ----
+    li    a0, 9                     # head_idx = 9
+    li    a1, 0                     # req_type = VIRTIO_BLK_T_IN (READ)
+    li    a2, 1                     # start sector = 1 (reads Sectors 1 & 2!)
+    li    a3, VIRTIO_RBUF12_PA      # data_pa
+    li    a4, 1024                  # 2 sectors = 1024 bytes!
+    li    a5, 3                     # slot = 3
+    call  virtio_submit_chain
+
+    # Verify read-back magics ("MSRVSEC1", "MSRVSEC2") & exact 1024B round-trip CRC32!
+    li    t0, VIRTIO_RBUF12_PA
+    ld    t1, 0(t0)
+    li    t2, VIRTIO_SECT1_MAGIC
+    bne   t1, t2, kernel_fail_crc
+    ld    t1, 512(t0)
+    li    t2, VIRTIO_SECT2_MAGIC
+    bne   t1, t2, kernel_fail_crc
+
+    li    a0, VIRTIO_RBUF12_PA
+    li    a1, 1024
+    call  crc32_ieee
+    li    t0, KD_VIRTIO_RT_CRC32
+    sd    a0, 0(t0)
+    cbo.flush 0(t0)
+    bne   a0, s10, kernel_fail_crc  # Negative control catches corrupted DMA byte here!
+
+    # Publish round-trip CRC32 in Cluster CSR MAILBOX3 (+0x78)
+    li    t0, CLUSTER_CSR_BASE
+    sd    a0, 0x78(t0)
+
+    ori   s11, s11, 0x20            # Stage 5 PASS: Dynamic multi-sector VirtIO READ/WRITE!
 
     la    a0, str_virtio_ok
     call  uart_puts
@@ -571,11 +677,10 @@ wait_virtio_irq:
     # ------------------------------------------------------------------------
     # Stage 7 (Bit 6): Enter U-Mode via sret @ Non-Identity 16 KiB VA 0x4177_0000
     # ------------------------------------------------------------------------
-    csrw  sscratch, sp              # Save Hart 0 kernel stack for U-mode trap
+    csrw  sscratch, sp
     li    t0, USER_PAGE_VA
     csrw  sepc, t0
 
-    # Set sstatus: SPP=0 (U-mode), SPIE=1, SIE=0 (sret restores SIE=SPIE=1)
     csrr  t0, sstatus
     li    t1, 0x102                 # clear SPP(8) and SIE(1)
     not   t1, t1
@@ -583,11 +688,10 @@ wait_virtio_irq:
     ori   t0, t0, 0x20              # set SPIE(5)
     csrw  sstatus, t0
 
-    li    sp, USER_STACK_VA         # User stack in sub-page 3 of 16 KiB page
+    li    sp, USER_STACK_VA
     sret
 
 kernel_after_user_syscall:
-    # Returned cleanly from s_trap_vector after U-mode ecall (scause == 8)!
     li    t0, KD_USER_SYSCALL
     ld    t1, 0(t0)
     li    t2, 1
@@ -597,7 +701,7 @@ kernel_after_user_syscall:
     li    t2, 8
     bne   t1, t2, kernel_fail
     li    t0, KD_USER_DIGEST
-    ld    s9, 0(t0)                 # s9 = 64-bit XOR digest of all 4x4 KiB sub-pages
+    ld    s9, 0(t0)
     li    t2, USER_EXP_DIGEST
     bne   s9, t2, kernel_fail
     ori   s11, s11, 0x40            # Stage 6 PASS: U-mode 16KB VA + ecall (scause=8)!
@@ -606,29 +710,49 @@ kernel_after_user_syscall:
     call  uart_puts
 
     # ------------------------------------------------------------------------
-    # Stage 8: Publish Verified Completion Signature + tohost = 1
+    # Stage 8: Publish Verified Completion Signature + tohost=1 + SBI_EXT_SRST
     # ------------------------------------------------------------------------
     li    t0, KD_STAGE_MASK
     sd    s11, 0(t0)
     li    t0, KD_TOHOST
     li    t1, 1
     sd    t1, 0(t0)
+    cbo.flush 0(t0)
     fence rw, rw
 
-    # Publish telemetry in uncacheable Cluster CSR MAILBOX1 & MAILBOX0
     li    t0, CLUSTER_CSR_BASE
     slli  t1, s9, 32                # upper 32b = user_digest[31:0]
     slli  t2, s8, 32
-    srli  t2, t2, 32                # lower 32b = virtio_crc32[31:0]
+    srli  t2, t2, 32                # lower 32b = virtio_sector0_crc32[31:0]
     or    t1, t1, t2
     sd    t1, 0x68(t0)              # MAILBOX1 = {user_digest_lo32, virtio_crc32}
 
     li    t1, DONE_MAGIC_HI         # "W22O" << 32
     or    t1, t1, s11               # | 0x7F (all 7 stages PASS!)
     sd    t1, 0x60(t0)              # MAILBOX0 = 0x5732324F_0000007F
+    fence rw, rw
+
+    # Clean system shutdown via OpenSBI v2.0 SBI_EXT_SRST (type=0 SHUTDOWN, reason=0)
+    li    a7, SBI_EXT_SRST
+    li    a6, 0
+    li    a0, 0
+    li    a1, 0
+    ecall
 
 kernel_halt:
     wfi
+    j     kernel_halt
+
+kernel_fail_crc:
+    li    t0, CLUSTER_CSR_BASE
+    li    t1, 0xFA1100000000C321
+    sd    t1, 0x60(t0)
+    j     kernel_halt
+
+kernel_fail_notify:
+    li    t0, CLUSTER_CSR_BASE
+    li    t1, 0xFA1100000000D001
+    sd    t1, 0x60(t0)
     j     kernel_halt
 
 kernel_fail:
@@ -640,11 +764,9 @@ kernel_fail:
 
 # ============================================================================
 # Secondary Hart (Hart 1) S-Mode SMP Entry (woken via SBI_EXT_HSM)
-#   a0 = hartid (1), a1 = Sv48-PG16K satp passed via HSM opaque!
 # ============================================================================
 .p2align 2
 kernel_secondary_entry:
-    # Activate shared Sv48 16 KiB-granule page tables built by Hart 0
     csrw  satp, a1
     sfence.vma zero, zero
 
@@ -652,17 +774,15 @@ kernel_secondary_entry:
     csrw  sscratch, zero
     la    t0, s_trap_vector
     csrw  stvec, t0
-    li    t0, 0x222                 # sie = SSIE | STIE | SEIE
+    li    t0, 0x222
     csrw  sie, t0
-    csrsi sstatus, 2                # sstatus.SIE = 1
+    csrsi sstatus, 2
 
-    # Announce Hart 1 online in coherent shared memory
     li    t0, KD_HART1_ONLINE
     li    t1, 1
     sd    t1, 0(t0)
     fence rw, rw
 
-    # Wait for cross-core S-mode software interrupt (SSIP) from Hart 0
     li    t0, KD_HART1_IPI
 h1_wait_ipi:
     ld    t1, 0(t0)
@@ -671,13 +791,11 @@ h1_wait_ipi:
     j     h1_wait_ipi
 h1_ipi_arrived:
 
-    # Verify Hart 0 coherent message via MoXOR-L2 + Sv48-PG16K virtual memory
     li    t0, KD_SMP_MSG_H0
     ld    t1, 0(t0)
     li    t2, SMP_MAGIC_H0
     bne   t1, t2, h1_halt
 
-    # Publish Hart 1 reply and join atomic SMP barrier
     li    t0, KD_SMP_MSG_H1
     li    t1, SMP_MAGIC_H1
     sd    t1, 0(t0)
@@ -695,7 +813,6 @@ h1_halt:
 # ============================================================================
 .p2align 2
 s_trap_vector:
-    # Standard S-mode / U-mode stack switch via sscratch (0 when in S-mode)
     csrrw sp, sscratch, sp
     bnez  sp, s_trap_stack_ready
     csrrw sp, sscratch, sp
@@ -714,17 +831,14 @@ s_trap_stack_ready:
     csrr  t0, scause
     bltz  t0, s_trap_is_irq
 
-    # Synchronous exception: check for U-mode ecall (scause == 8)
     li    t1, 8
     bne   t0, t1, s_trap_unexpected
 
-    # Validate U-mode syscall arguments: a7 == SYS_EXIT_NUM (93), a0 == USER_EXIT_TOKEN
     li    t1, SYS_EXIT_NUM
     bne   a7, t1, s_trap_unexpected
     li    t1, USER_EXIT_TOKEN
     bne   a0, t1, s_trap_unexpected
 
-    # Record verified U-mode syscall telemetry
     li    t1, KD_USER_CAUSE
     sd    t0, 0(t1)
     li    t1, KD_USER_DIGEST
@@ -733,21 +847,20 @@ s_trap_stack_ready:
     li    t2, 1
     sd    t2, 0(t1)
 
-    # Clear sscratch=0 and return directly into S-mode kernel_after_user_syscall
     csrw  sscratch, zero
     la    t1, kernel_after_user_syscall
     csrw  sepc, t1
     csrr  t1, sstatus
-    ori   t1, t1, 0x100             # set SPP=1 (return to S-mode)
+    ori   t1, t1, 0x100
     csrw  sstatus, t1
-    addi  sp, sp, 128               # unwind trap frame cleanly back to Hart 0 kernel sp
+    addi  sp, sp, 128
     sret
 
 s_trap_is_irq:
     andi  t1, t0, 0x3F
-    li    t2, 5                     # Supervisor Timer Interrupt (STIP)
+    li    t2, 5
     beq   t1, t2, s_irq_timer
-    li    t2, 1                     # Supervisor Software Interrupt (SSIP)
+    li    t2, 1
     beq   t1, t2, s_irq_soft
     j     s_trap_unexpected
 
@@ -757,7 +870,6 @@ s_irq_timer:
     li    t1, KD_STIMER_SEEN
     li    t2, 1
     sd    t2, 0(t1)
-    # Clear STIP via standard SBI_EXT_TIME set_timer(-1)
     li    a7, SBI_EXT_TIME
     li    a6, 0
     li    a0, -1
@@ -765,7 +877,6 @@ s_irq_timer:
     j     s_trap_ret
 
 s_irq_soft:
-    # Clear sip.SSIP (bit 1) and record Hart 1 S-mode IPI receipt
     li    t1, 2
     csrc  sip, t1
     li    t1, KD_HART1_IPI
@@ -800,6 +911,162 @@ s_trap_ret:
 # ============================================================================
 # Helper Subroutines
 # ============================================================================
+
+# l2_evict_line(a0 = target_pa in 0x800A_0000..0x800B_FFFF)
+# Rotates all 4 MoXOR-L2 tag ways in the exact same bank+set using 8 distinct
+# PBMT_NC scratch loads at 0x8010_0000 | (pa & 0x1FC0) | (k << 13), k=0..7.
+l2_evict_line:
+    li    t0, 0x1FC0
+    and   t1, a0, t0
+    li    t0, L2_EVICT_SCRATCH_PA
+    or    t1, t1, t0
+    li    t2, 0
+    li    t3, 8
+    li    t5, 0x2000
+l2_evict_loop:
+    ld    t4, 0(t1)
+    add   t1, t1, t5
+    addi  t2, t2, 1
+    blt   t2, t3, l2_evict_loop
+    fence rw, rw
+    ret
+
+# virtio_submit_chain(a0=head_idx, a1=req_type(0=RD,1=WR), a2=sector,
+#                     a3=data_pa, a4=data_len, a5=slot_idx)
+# Uses s7 = VIRTIO_BASE. Builds a live 3-descriptor VirtIO-blk v1.2 chain in
+# guest RAM (PBMT_NC -> L2 write-through -> AXI4), rings QueueNotify, waits
+# for IRQ, evicts used/status lines from L2, and verifies used ring + status==0.
+virtio_submit_chain:
+    addi  sp, sp, -48
+    sd    ra,  0(sp)
+    sd    s1,  8(sp)
+    sd    s2, 16(sp)
+    sd    s3, 24(sp)
+    sd    s4, 32(sp)
+    sd    s5, 40(sp)
+
+    mv    s1, a0                    # s1 = head_idx
+    mv    s2, a1                    # s2 = req_type (0=READ, 1=WRITE)
+    mv    s3, a4                    # s3 = data_len
+    mv    s4, a5                    # s4 = slot_idx
+
+    # 1. Populate 16B virtio_blk_req_hdr at VIRTIO_HDR_PA + 64*slot
+    li    t0, VIRTIO_HDR_PA
+    slli  t1, s4, 6
+    add   t0, t0, t1                # t0 = hdr_pa
+    sw    s2, 0(t0)                 # type (0=IN, 1=OUT)
+    sw    zero, 4(t0)               # reserved
+    sd    a2, 8(t0)                 # sector
+
+    # 2. Pre-poison status byte at VIRTIO_STAT_PA + 64*slot with 0xFF
+    li    s5, VIRTIO_STAT_PA
+    add   s5, s5, t1                # s5 = stat_pa
+    li    t2, 0xFF
+    sb    t2, 0(s5)
+
+    # 3. Build 3-descriptor chain at VIRTIO_DESC_PA + 16*head_idx
+    li    t2, VIRTIO_DESC_PA
+    slli  t3, s1, 4
+    add   t2, t2, t3                # t2 = &desc[head_idx]
+
+    # desc[head+0]: header (16B, device-readable, NEXT -> head+1)
+    sd    t0, 0(t2)
+    li    t3, 16
+    sw    t3, 8(t2)
+    li    t3, 1                     # VRING_DESC_F_NEXT
+    sh    t3, 12(t2)
+    addi  t3, s1, 1
+    sh    t3, 14(t2)
+
+    # desc[head+1]: data buffer (data_len, NEXT | [WRITE if READ], next=head+2)
+    sd    a3, 16(t2)
+    sw    s3, 24(t2)
+    li    t3, 3                     # NEXT | WRITE (for READ)
+    beqz  s2, vq_flags_ready
+    li    t3, 1                     # NEXT only (device-readable for WRITE)
+vq_flags_ready:
+    sh    t3, 28(t2)
+    addi  t3, s1, 2
+    sh    t3, 30(t2)
+
+    # desc[head+2]: 1B status byte (device-writable, last in chain)
+    sd    s5, 32(t2)
+    li    t3, 1
+    sw    t3, 40(t2)
+    li    t3, 2                     # VRING_DESC_F_WRITE
+    sh    t3, 44(t2)
+    sh    zero, 46(t2)
+
+    # 4. Write avail.ring[slot] = head_idx, fence, update avail.idx = slot + 1, fence
+    li    t0, VIRTIO_AVAIL_PA
+    sh    zero, 0(t0)               # avail.flags = 0
+    slli  t1, s4, 1                 # slot * 2
+    add   t2, t0, t1
+    sh    s1, 4(t2)                 # avail.ring[slot] = head_idx
+    fence rw, rw
+    addi  t1, s4, 1                 # new_idx = slot + 1
+    sh    t1, 2(t0)                 # avail.idx = slot + 1
+    fence rw, rw
+
+    # 5. Negative-control gate: skip QueueNotify if KD_NEG_FLAGS[0] == 1
+    li    t0, KD_NEG_FLAGS
+    ld    t1, 0(t0)
+    andi  t1, t1, 1
+    bnez  t1, vq_wait_irq_begin
+
+    # Ring QueueNotify doorbell = 0
+    sw    zero, 0x050(s7)
+    fence rw, rw
+
+vq_wait_irq_begin:
+    # 6. Wait for Used Buffer Notification IRQ with bounded timeout (4096 polls)
+    li    t2, 4096
+vq_wait_irq:
+    lwu   t0, 0x060(s7)
+    andi  t0, t0, 1
+    bnez  t0, vq_irq_got
+    addi  t2, t2, -1
+    bnez  t2, vq_wait_irq
+    j     kernel_fail_notify
+
+vq_irq_got:
+    sw    t0, 0x064(s7)             # InterruptACK = 1
+    fence rw, rw
+
+    # 7. Evict used ring & status line from L2 so reads fetch live DMA bytes from AXI4!
+    li    a0, VIRTIO_USED_PA
+    call  l2_evict_line
+    mv    a0, s5
+    call  l2_evict_line
+
+    # 8. Verify used.idx == slot + 1, used.ring[slot].id == head_idx, len, status==0
+    li    t0, VIRTIO_USED_PA
+    lhu   t1, 2(t0)                 # used.idx
+    addi  t2, s4, 1
+    bne   t1, t2, kernel_fail
+
+    slli  t1, s4, 3                 # slot * 8
+    add   t2, t0, t1
+    lwu   t3, 4(t2)                 # used.ring[slot].id
+    bne   t3, s1, kernel_fail
+    lwu   t3, 8(t2)                 # used.ring[slot].len
+    li    t4, 1                     # WRITE returns 1 (status byte)
+    bnez  s2, vq_chk_len
+    addi  t4, s3, 1                 # READ returns data_len + 1 (data + status byte)
+vq_chk_len:
+    bne   t3, t4, kernel_fail
+
+    lbu   t3, 0(s5)                 # VIRTIO_BLK_S_OK == 0
+    bnez  t3, kernel_fail
+
+    ld    ra,  0(sp)
+    ld    s1,  8(sp)
+    ld    s2, 16(sp)
+    ld    s3, 24(sp)
+    ld    s4, 32(sp)
+    ld    s5, 40(sp)
+    addi  sp, sp, 48
+    ret
 
 # be32_load(a0 = byte_addr) -> a0 = zero-extended big-endian uint32
 be32_load:
@@ -842,10 +1109,10 @@ uart_puts_loop:
     lbu   t1, 0(a0)
     beqz  t1, uart_puts_done
 uart_puts_wait:
-    lwu   t2, 0x14(t0)              # LSR
-    andi  t2, t2, 0x20              # THRE (bit 5)
+    lwu   t2, 0x14(t0)
+    andi  t2, t2, 0x20
     beqz  t2, uart_puts_wait
-    sw    t1, 0x00(t0)              # THR
+    sw    t1, 0x00(t0)
     fence rw, rw
     addi  a0, a0, 1
     j     uart_puts_loop
@@ -854,12 +1121,11 @@ uart_puts_done:
 
 # crc32_ieee(a0 = buf_ptr, a1 = len_bytes) -> a0 = IEEE 802.3 CRC32 (nibble LUT)
 crc32_ieee:
-    li    t0, 0xFFFFFFFF            # crc = ~0
+    li    t0, 0xFFFFFFFF
     la    t4, crc32_nibble_lut
 crc32_byte_loop:
     beqz  a1, crc32_done
     lbu   t1, 0(a0)
-    # Low nibble
     xor   t2, t0, t1
     andi  t2, t2, 0xF
     slli  t2, t2, 2
@@ -867,7 +1133,6 @@ crc32_byte_loop:
     lwu   t3, 0(t3)
     srli  t0, t0, 4
     xor   t0, t0, t3
-    # High nibble
     srli  t1, t1, 4
     xor   t2, t0, t1
     andi  t2, t2, 0xF
@@ -898,22 +1163,19 @@ str_prop_pg16k:
     .asciz "mosaic,pg16k"
 
 str_sbi_banner:
-    .asciz "[SBI] MosaicRV OpenSBI-compat v2.0 (PG16K=1, Sv48)\n"
+    .asciz "[SBI] MosaicRV OpenSBI-compat v2.0 (PG16K=1, Sv48, Sstc)\n"
 
 str_os_progress:
     .asciz "[OS ] DTB OK (magic=0xd00dfeed, cpus=2, pg16k=1)\n[OS ] MMU Sv48-16KB active (L0_idx=1500, 14b offset)\n[OS ] SMP 2/2 harts online (HSM+IPI+MoXOR-L2 OK)\n[OS ] STIMER IRQ OK (scause=0x8000000000000005)\n"
 
 str_virtio_ok:
-    .asciz "[OS ] VIRTIO-BLK v2 sector 0 OK\n"
+    .asciz "[OS ] VIRTIO-BLK v2 dynamic DMA (RD s0 + WR s1/s2 + RD s1+s2 CRC32 OK)\n"
 
 str_boot_complete:
     .asciz "[OS ] U-MODE SYSCALL OK (scause=8)\n[OS ] BOOT COMPLETE\n"
 
 # ============================================================================
 # U-Mode User Program (PA 0x8003_0000, mapped ONLY at VA 0x4177_0000!)
-# Reads verification words across all four 4 KiB sub-pages of the single
-# 16 KiB user page (+0x0800, +0x1800, +0x2800, +0x3800), writes to user
-# stack (+0x3E80), and executes SYS_EXIT ecall (trapping to S-mode scause=8).
 # ============================================================================
 .section .text.user
 .globl _user_start
@@ -921,24 +1183,23 @@ _user_start:
     li    t0, USER_PAGE_VA
     li    t1, 0x0800
     add   t2, t0, t1
-    ld    a1, 0(t2)                 # Sub-page 0 (+0x0800)
+    ld    a1, 0(t2)
 
     li    t1, 0x1800
     add   t2, t0, t1
-    ld    t3, 0(t2)                 # Sub-page 1 (+0x1800)
+    ld    t3, 0(t2)
     xor   a1, a1, t3
 
     li    t1, 0x2800
     add   t2, t0, t1
-    ld    t3, 0(t2)                 # Sub-page 2 (+0x2800)
+    ld    t3, 0(t2)
     xor   a1, a1, t3
 
     li    t1, 0x3800
     add   t2, t0, t1
-    ld    t3, 0(t2)                 # Sub-page 3 (+0x3800)
+    ld    t3, 0(t2)
     xor   a1, a1, t3
 
-    # Exercise U-mode writable stack inside the same 16 KiB page
     addi  sp, sp, -16
     sd    a1, 0(sp)
     ld    a1, 0(sp)

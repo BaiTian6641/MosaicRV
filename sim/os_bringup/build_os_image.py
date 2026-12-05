@@ -51,10 +51,16 @@ SBI_BASE = 0x8000_0000
 KERNEL_BASE = 0x8002_0000
 USER_PA = 0x8003_0000
 USER_VA = 0x4177_0000
+VIRTIO_DMA_PAGE_PA = 0x800A_0000
 VIRTIO_DESC_PA = 0x800A_0100
 VIRTIO_AVAIL_PA = 0x800A_0200
 VIRTIO_USED_PA = 0x800A_0300
-VIRTIO_BUF_PA = 0x800A_1400
+VIRTIO_HDR_PA = 0x800A_0400
+VIRTIO_STAT_PA = 0x800A_0500
+VIRTIO_WBUF_PA = 0x800A_0800
+VIRTIO_RBUF0_PA = 0x800A_1000
+VIRTIO_RBUF12_PA = 0x800A_1400
+VIRTIO_BUF_PA = VIRTIO_RBUF0_PA
 DTB_PA = 0x8018_0000
 
 # Four 4 KiB sub-page constants placed inside the single 16 KiB user page
@@ -88,14 +94,14 @@ REG_MAP: dict[str, int] = {
 CSR_MAP: dict[str, int] = {
     "sstatus": 0x100, "sie": 0x104, "stvec": 0x105, "scounteren": 0x106,
     "senvcfg": 0x10A, "sscratch": 0x140, "sepc": 0x141, "scause": 0x142,
-    "stval": 0x143, "sip": 0x144, "satp": 0x180,
+    "stval": 0x143, "sip": 0x144, "stimecmp": 0x14D, "satp": 0x180,
     "mstatus": 0x300, "misa": 0x301, "medeleg": 0x302, "mideleg": 0x303,
     "mie": 0x304, "mtvec": 0x305, "mcounteren": 0x306, "menvcfg": 0x30A,
     "mscratch": 0x340, "mepc": 0x341, "mcause": 0x342, "mtval": 0x343,
     "mip": 0x344, "pmpcfg0": 0x3A0, "pmpaddr0": 0x3B0,
     "mcfg_ztso": 0x7C1, "mcfg_mmu": 0x7C2,
     "cycle": 0xC00, "time": 0xC01, "instret": 0xC02,
-    "mhartid": 0xF14,
+    "mvendorid": 0xF11, "marchid": 0xF12, "mimpid": 0xF13, "mhartid": 0xF14,
 }
 
 
@@ -508,14 +514,35 @@ class Rv64Assembler:
                 elif op == "bgtz":
                     off = _eval_imm(args[1], equs, labels) - pc
                     emit_w(sec, _enc_b(off, _reg(args[0]), 0, 4))
-                # Atomics
-                elif op.startswith("amoadd.d"):
+                # Atomics (RV64A: amoadd.d, amoswap.d, amoor.d, amoand.d, amoxor.d, lr.d, sc.d)
+                elif op.split(".")[0] in ("amoadd", "amoswap", "amoor", "amoand", "amoxor"):
+                    amo_f5 = {
+                        "amoadd": 0x00, "amoswap": 0x01, "amoxor": 0x04,
+                        "amoand": 0x0C, "amoor": 0x08,
+                    }[op.split(".")[0]]
+                    f3 = 3 if ".d" in op else 2
                     aq = 1 if "aq" in op else 0
                     rl = 1 if "rl" in op else 0
                     off, base = _parse_mem_op(args[2], equs)
                     if off != 0:
                         raise ValueError("AMO offset must be 0")
-                    f7 = (0x00 << 2) | (aq << 1) | rl
+                    f7 = (amo_f5 << 2) | (aq << 1) | rl
+                    emit_w(sec, _enc_r(f7, _reg(args[1]), base, f3, _reg(args[0]), 0x2F))
+                elif op.startswith("lr.d"):
+                    aq = 1 if "aq" in op else 0
+                    rl = 1 if "rl" in op else 0
+                    off, base = _parse_mem_op(args[1], equs)
+                    if off != 0:
+                        raise ValueError("LR offset must be 0")
+                    f7 = (0x02 << 2) | (aq << 1) | rl
+                    emit_w(sec, _enc_r(f7, 0, base, 3, _reg(args[0]), 0x2F))
+                elif op.startswith("sc.d"):
+                    aq = 1 if "aq" in op else 0
+                    rl = 1 if "rl" in op else 0
+                    off, base = _parse_mem_op(args[2], equs)
+                    if off != 0:
+                        raise ValueError("SC offset must be 0")
+                    f7 = (0x03 << 2) | (aq << 1) | rl
                     emit_w(sec, _enc_r(f7, _reg(args[1]), base, 3, _reg(args[0]), 0x2F))
                 # CSRs
                 elif op == "csrr":
@@ -585,6 +612,20 @@ def build_virtio_sector0() -> tuple[bytes, int]:
     return bytes(buf), crc
 
 
+def build_virtio_roundtrip_sectors12() -> tuple[bytes, int]:
+    """Deterministic 2-sector (1024B) write payload synthesized live by S-mode guest."""
+    s1 = bytearray(512)
+    s1[0:8] = b"MSRVSEC1"  # 0x314345535652534D
+    for i in range(8, 512):
+        s1[i] = ((i * 37) ^ 0x5A) & 0xFF
+    s2 = bytearray(512)
+    s2[0:8] = b"MSRVSEC2"  # 0x324345535652534D
+    for i in range(8, 512):
+        s2[i] = ((i * 25) ^ 0xC3) & 0xFF
+    both = bytes(s1) + bytes(s2)
+    return both, (zlib.crc32(both) & 0xFFFFFFFF)
+
+
 def build_user_page(user_code: bytes) -> bytes:
     """Build complete 16 KiB user page with code at +0x0000 and 4x4 KiB sub-page magics."""
     page = bytearray(0x4000)
@@ -643,14 +684,18 @@ def build_all(
     sbi_bin = sbi_secs[".text.sbi"]
     kernel_bin = kernel_secs[".text.kernel"]
     user_page_bin = build_user_page(kernel_secs[".text.user"])
-    dtb_bin = fdt_gen.generate_dtb(num_cores=num_cores)
+    dtb_bin = fdt_gen.generate_dtb(num_cores=num_cores, pg16k=1)
     fdt_gen.validate_cluster_dtb(dtb_bin, expected_cores=num_cores)
+    dtb_4k_bin = fdt_gen.generate_dtb(num_cores=num_cores, pg16k=0)
+    fdt_gen.validate_cluster_dtb(dtb_4k_bin, expected_cores=num_cores)
     sector0_bin, sector0_crc = build_virtio_sector0()
+    sectors12_bin, sectors12_crc = build_virtio_roundtrip_sectors12()
 
     assert len(bootrom_bin) <= 0x1000, f"BootROM overflow: {len(bootrom_bin)} > 4096"
     assert len(sbi_bin) <= 0x4000, f"SBI overflow: {len(sbi_bin)} > 16384"
     assert len(kernel_bin) <= 0x4000, f"Kernel overflow: {len(kernel_bin)} > 16384"
     assert len(dtb_bin) <= 0x4000, f"DTB overflow: {len(dtb_bin)} > 16384"
+    assert len(dtb_4k_bin) <= 0x4000, f"DTB 4K overflow: {len(dtb_4k_bin)} > 16384"
 
     return {
         "num_cores": num_cores,
@@ -660,8 +705,11 @@ def build_all(
         "kernel_bin": kernel_bin,
         "user_page_bin": user_page_bin,
         "dtb_bin": dtb_bin,
+        "dtb_4k_bin": dtb_4k_bin,
         "sector0_bin": sector0_bin,
         "sector0_crc32": sector0_crc,
+        "sectors12_bin": sectors12_bin,
+        "sectors12_crc32": sectors12_crc,
         "user_expected_digest": USER_EXPECTED_DIGEST,
         "symbols": {
             "bootrom": bootrom_syms,
@@ -697,15 +745,22 @@ static constexpr uint64_t kSbiBase             = 0x{SBI_BASE:016X}ULL;
 static constexpr uint64_t kKernelBase          = 0x{KERNEL_BASE:016X}ULL;
 static constexpr uint64_t kUserPagePa          = 0x{USER_PA:016X}ULL;
 static constexpr uint64_t kUserPageVa          = 0x{USER_VA:016X}ULL;
+static constexpr uint64_t kVirtioDmaPagePa     = 0x{VIRTIO_DMA_PAGE_PA:016X}ULL;
 static constexpr uint64_t kVirtioDescPa        = 0x{VIRTIO_DESC_PA:016X}ULL;
 static constexpr uint64_t kVirtioAvailPa       = 0x{VIRTIO_AVAIL_PA:016X}ULL;
 static constexpr uint64_t kVirtioUsedPa        = 0x{VIRTIO_USED_PA:016X}ULL;
+static constexpr uint64_t kVirtioHdrPa         = 0x{VIRTIO_HDR_PA:016X}ULL;
+static constexpr uint64_t kVirtioStatPa        = 0x{VIRTIO_STAT_PA:016X}ULL;
+static constexpr uint64_t kVirtioWbufPa        = 0x{VIRTIO_WBUF_PA:016X}ULL;
+static constexpr uint64_t kVirtioRbuf0Pa       = 0x{VIRTIO_RBUF0_PA:016X}ULL;
+static constexpr uint64_t kVirtioRbuf12Pa      = 0x{VIRTIO_RBUF12_PA:016X}ULL;
 static constexpr uint64_t kVirtioBufPa         = 0x{VIRTIO_BUF_PA:016X}ULL;
 static constexpr uint64_t kDtbPa               = 0x{DTB_PA:016X}ULL;
 
 static constexpr uint64_t kDoneMagicHi         = 0x5732324F00000000ULL;
 static constexpr uint32_t kExpectedStageMask   = 0x0000007FU;
 static constexpr uint32_t kExpectedVirtioCrc32 = 0x{img['sector0_crc32']:08X}U;
+static constexpr uint32_t kExpectedVirtioRtCrc32 = 0x{img['sectors12_crc32']:08X}U;
 static constexpr uint64_t kExpectedUserDigest  = 0x{img['user_expected_digest']:016X}ULL;
 
 {_fmt_cpp_array('kBootromBytes', img['bootrom_bin'])}
@@ -718,7 +773,11 @@ static constexpr uint64_t kExpectedUserDigest  = 0x{img['user_expected_digest']:
 
 {_fmt_cpp_array('kDtbBytes', img['dtb_bin'])}
 
+{_fmt_cpp_array('kDtb4kBytes', img['dtb_4k_bin'])}
+
 {_fmt_cpp_array('kVirtioSector0Bytes', img['sector0_bin'])}
+
+{_fmt_cpp_array('kVirtioExpectedSectors12Bytes', img['sectors12_bin'])}
 
 }}  // namespace w22_os_img
 """

@@ -1,0 +1,51 @@
+[tasks]
+bmc
+prove
+cover
+mutant_bypass_dwell
+mutant_sw_override_fault
+mutant_allow_unsafe_store_on_fault
+mutant_skip_thrash_lockout
+mutant_unquiesced_transition
+
+[options]
+bmc: mode bmc
+bmc: depth 20
+prove: mode prove
+prove: depth 12
+cover: mode cover
+cover: depth 24
+mutant_bypass_dwell: mode bmc
+mutant_bypass_dwell: depth 14
+mutant_bypass_dwell: expect fail
+mutant_sw_override_fault: mode bmc
+mutant_sw_override_fault: depth 14
+mutant_sw_override_fault: expect fail
+mutant_allow_unsafe_store_on_fault: mode bmc
+mutant_allow_unsafe_store_on_fault: depth 10
+mutant_allow_unsafe_store_on_fault: expect fail
+mutant_skip_thrash_lockout: mode bmc
+mutant_skip_thrash_lockout: depth 20
+mutant_skip_thrash_lockout: expect fail
+mutant_unquiesced_transition: mode bmc
+mutant_unquiesced_transition: depth 14
+mutant_unquiesced_transition: expect fail
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+bmc: read -formal -sv -I. mosaic_sched_governor.sv mosaic_sched_failsafe.sv
+prove: read -formal -sv -I. mosaic_sched_governor.sv mosaic_sched_failsafe.sv
+cover: read -formal -sv -DFORMAL_COVER -I. mosaic_sched_governor.sv mosaic_sched_failsafe.sv
+mutant_bypass_dwell: read -formal -sv -DMUTANT_BYPASS_DWELL -I. mosaic_sched_governor.sv mosaic_sched_failsafe.sv
+mutant_sw_override_fault: read -formal -sv -DMUTANT_SW_OVERRIDE_FAULT -I. mosaic_sched_governor.sv mosaic_sched_failsafe.sv
+mutant_allow_unsafe_store_on_fault: read -formal -sv -DMUTANT_ALLOW_UNSAFE_STORE_ON_FAULT -I. mosaic_sched_governor.sv mosaic_sched_failsafe.sv
+mutant_skip_thrash_lockout: read -formal -sv -DMUTANT_SKIP_THRASH_LOCKOUT -I. mosaic_sched_governor.sv mosaic_sched_failsafe.sv
+mutant_unquiesced_transition: read -formal -sv -DMUTANT_UNQUIESCED_TRANSITION -I. mosaic_sched_governor.sv mosaic_sched_failsafe.sv
+prep -flatten -top mosaic_sched_failsafe
+opt -full
+
+[files]
+../rtl/core/mosaic_sched_governor.sv
+mosaic_sched_failsafe.sv

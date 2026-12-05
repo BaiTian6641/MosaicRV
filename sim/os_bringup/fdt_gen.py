@@ -233,6 +233,7 @@ def build_cluster_fdt_tree(
     enable_xver_ras: int = 1,
     clock_hz: int = 100_000_000,
     timebase_hz: int = 10_000_000,
+    pg16k: int = 1,
 ) -> FdtNode:
     """Build the complete Devicetree node hierarchy for MosaicRV `w4_cluster_top`."""
     if num_cores not in VALID_NUM_CORES:
@@ -241,6 +242,8 @@ def build_cluster_fdt_tree(
         num_banks = 2 if num_cores <= 2 else (4 if num_cores <= 6 else 8)
     if num_banks not in VALID_NUM_BANKS:
         raise ValueError(f"num_banks={num_banks} must be in {VALID_NUM_BANKS}")
+    if pg16k not in (0, 1):
+        raise ValueError(f"pg16k={pg16k} must be 0 or 1")
 
     # Deterministic phandle allocation
     ph_l2 = 1
@@ -261,7 +264,7 @@ def build_cluster_fdt_tree(
     chosen.add_prop("stdout-path", prop_str("/soc/serial@10000000:115200n8"))
     chosen.add_prop(
         "bootargs",
-        prop_str("console=ttyS0,115200 earlycon=sbi pg16k=1"),
+        prop_str(f"console=ttyS0,115200 earlycon=sbi pg16k={pg16k}"),
     )
 
     # /memory@80000000
@@ -431,6 +434,7 @@ def generate_dtb(
     ram_size: int = DEFAULT_RAM_SIZE,
     enable_xor_comp: int = 1,
     enable_xver_ras: int = 1,
+    pg16k: int = 1,
 ) -> bytes:
     tree = build_cluster_fdt_tree(
         num_cores=num_cores,
@@ -440,6 +444,7 @@ def generate_dtb(
         ram_size=ram_size,
         enable_xor_comp=enable_xor_comp,
         enable_xver_ras=enable_xver_ras,
+        pg16k=pg16k,
     )
     return FdtBuilder(boot_cpuid_phys=0).compile(tree)
 
@@ -707,16 +712,17 @@ def validate_cluster_dtb(blob: bytes, expected_cores: int, expected_ram_size: in
 
 
 def run_self_test() -> int:
-    print("=== MosaicRV FDT v17 Generator Self-Test (NUM_CORES in {1,2,4,6,8}) ===")
-    for nc in VALID_NUM_CORES:
-        blob = generate_dtb(num_cores=nc)
-        info = validate_cluster_dtb(blob, expected_cores=nc)
-        print(
-            f"  [PASS] NUM_CORES={nc}: DTB magic=0xd00dfeed v17 "
-            f"totalsize={info['totalsize']}B (struct={info['struct_bytes']}B, "
-            f"strings={info['strings_bytes']}B, soc_nodes={info['soc_nodes']})"
-        )
-    print("PASS: All 5 cluster DTB topologies generated and binary-validated (0 errors).")
+    print("=== MosaicRV FDT v17 Generator Self-Test (NUM_CORES in {1,2,4,6,8}, PG16K in {0,1}) ===")
+    for pg16k in (1, 0):
+        for nc in VALID_NUM_CORES:
+            blob = generate_dtb(num_cores=nc, pg16k=pg16k)
+            info = validate_cluster_dtb(blob, expected_cores=nc)
+            print(
+                f"  [PASS] NUM_CORES={nc} PG16K={pg16k}: DTB magic=0xd00dfeed v17 "
+                f"totalsize={info['totalsize']}B (struct={info['struct_bytes']}B, "
+                f"strings={info['strings_bytes']}B, soc_nodes={info['soc_nodes']})"
+            )
+    print("PASS: All 10 cluster DTB topologies (4KB + 16KB) generated and binary-validated (0 errors).")
     return 0
 
 
@@ -736,6 +742,7 @@ def main() -> int:
     )
     ap.add_argument("--enable-xor-comp", type=int, default=1, choices=(0, 1, 2))
     ap.add_argument("--enable-xver-ras", type=int, default=1, choices=(0, 1))
+    ap.add_argument("--pg16k", type=int, default=1, choices=(0, 1))
     ap.add_argument("--out", type=Path, default=None, help="Output .dtb file path")
     ap.add_argument("--dump-dts", action="store_true", help="Print human-readable DTS")
     ap.add_argument(
@@ -756,6 +763,7 @@ def main() -> int:
         ram_size=args.ram_size,
         enable_xor_comp=args.enable_xor_comp,
         enable_xver_ras=args.enable_xver_ras,
+        pg16k=args.pg16k,
     )
     info = validate_cluster_dtb(
         blob, expected_cores=args.num_cores, expected_ram_size=args.ram_size
