@@ -1,0 +1,62 @@
+{
+  "suite": "MosaicRV Wave 23 Track 23-B Cluster/Bus/RAS IEEE 1800.2 UVM Suite",
+  "simulator": "Verilator 5.052",
+  "base_seed": 1,
+  "seeds_executed": 108,
+  "uvm_errors": 0,
+  "uvm_fatals": 0,
+  "sva_evaluations": 1251226,
+  "sva_violations": 0,
+  "scoreboard_checks": 14475,
+  "transactions": {
+    "total": 6258,
+    "coherence_litmus_moxor": 5178,
+    "bus_irq_debug": 756,
+    "dcls_tmr_sentinel": 324
+  },
+  "functional_cross_coverage": {
+    "hit_bins": 239,
+    "total_bins": 239,
+    "coverage_pct": 100.00,
+    "gate_min_pct": 95.00,
+    "gate_pass":  true
+  },
+  "suites": {
+    "seq_multicore_coherence_litmus": {
+      "hit_bins": 94, "total_bins": 94, "coverage_pct": 100.00,
+      "covergroups": {
+        "cx_cluster_x_litmus": {"hit": 18, "total": 18},
+        "cx_master_x_bank_6m4b": {"hit": 24, "total": 24},
+        "cx_prct_x_probe": {"hit": 6, "total": 6},
+        "cx_moxor_mode_x_ras": {"hit": 12, "total": 12},
+        "cx_moxor_ras_recovery": {"hit": 4, "total": 4},
+        "cx_dom_iso_x_barrier": {"hit": 16, "total": 16},
+        "cx_far_amo_ops": {"hit": 10, "total": 10},
+        "cx_order_x_snoop": {"hit": 4, "total": 4}
+      }
+    },
+    "seq_bus_irq_debug_rand": {
+      "hit_bins": 71, "total_bins": 71, "coverage_pct": 100.00,
+      "covergroups": {
+        "cx_axi4_burst_x_resp": {"hit": 24, "total": 24},
+        "cx_tlc_op_x_burst": {"hit": 8, "total": 8},
+        "cx_aclint_mode_x_hart": {"hit": 12, "total": 12},
+        "cx_plic_trig_x_prio": {"hit": 6, "total": 6},
+        "cx_aia_src_x_target": {"hit": 9, "total": 9},
+        "cx_imsic_race_x_endian": {"hit": 4, "total": 4},
+        "cx_jtag_dbg_ops": {"hit": 8, "total": 8}
+      }
+    },
+    "seq_dcls_tmr_fault_inject": {
+      "hit_bins": 74, "total_bins": 74, "coverage_pct": 100.00,
+      "covergroups": {
+        "cx_dcls_mode_trans": {"hit": 6, "total": 6},
+        "cx_dcls_fault_channels": {"hit": 10, "total": 10},
+        "cx_tmr_skew_x_fault": {"hit": 12, "total": 12},
+        "cx_xver_mode_x_event": {"hit": 8, "total": 8},
+        "cx_audit_fence_cores": {"hit": 12, "total": 12},
+        "cx_sentinel_cause_x_bank_and_rail": {"hit": 26, "total": 26}
+      }
+    }
+  }
+}
