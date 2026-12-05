@@ -3,6 +3,7 @@ port1
 port2
 banked
 banked4
+banked4_1rw
 
 [options]
 mode prove
@@ -16,6 +17,7 @@ port1: read -formal -I. -DFORMAL_PORT1_ONLY mosaic_tile_l0.sv tile_l0_security_t
 port2: read -formal -I. -DFORMAL_PORT2_ONLY mosaic_tile_l0.sv tile_l0_security_top.sv
 banked: read -formal -I. -DFORMAL_BANKED mosaic_tile_l0_bank.sv mosaic_tile_l0.sv tile_l0_security_top.sv
 banked4: read -formal -I. -DFORMAL_BANKED4 mosaic_tile_l0_bank.sv mosaic_tile_l0.sv tile_l0_security_top.sv
+banked4_1rw: read -formal -I. -DFORMAL_BANKED4_1RW w4_tile_l0_data_ics55.sv mosaic_tile_l0_bank.sv mosaic_tile_l0.sv tile_l0_security_top.sv
 prep -flatten -top tile_l0_security_top
 memory_map
 opt -full
@@ -124,7 +126,17 @@ module tile_l0_security_top (
     wire [51:0] evict_ppn_o;
     wire        evict_refused_o;
 
-`ifdef FORMAL_BANKED4
+`ifdef FORMAL_BANKED4_1RW
+    mosaic_tile_l0 #(
+        .SETS                (4),
+        .WAYS                (2),
+        .LINES_PER_PAGE      (4),
+        .BANKED_EN           (1'b1),
+        .SYNC_DATA_RD        (1'b1),
+        .NUM_BANKS           (4),
+        .USE_ICS55_HARD_SRAM (1'b1)
+    ) u_dut (
+`elsif FORMAL_BANKED4
     mosaic_tile_l0 #(
         .SETS          (4),
         .WAYS          (2),
@@ -255,7 +267,26 @@ module tile_l0_security_top (
         .evict_inst_gen_o     (evict_inst_gen_o),
         .evict_ppn_o          (evict_ppn_o),
         .evict_refused_o      (evict_refused_o),
-`ifdef FORMAL_BANKED4
+`ifdef FORMAL_BANKED4_1RW
+        .fill2_valid_i        (fill2_valid_i),
+        .fill2_clean_ok_i     (fill2_clean_ok_i),
+        .fill2_conf_i         (fill2_conf_i),
+        .fill2_pa_i           (fill2_pa_i),
+        .fill2_sector_mask_i  (fill2_sector_mask_i),
+        .fill2_data_i         (fill2_data_i),
+        .fill2_line_inst_gen_i(fill2_line_inst_gen_i),
+        .fill2_line_ver_i     (fill2_line_ver_i),
+        .fill2_perm_gen_i     (fill2_perm_gen_i),
+        .fill2_asid_i         (fill2_asid_i),
+        .fill2_owner_gen_i    (fill2_owner_gen_i),
+        .fill2_hart_id_i      (fill2_hart_id_i),
+        .fill2_priv_i         (fill2_priv_i),
+        .fill2_virt_i         (fill2_virt_i),
+        .fill2_vmid_i         (fill2_vmid_i),
+        .fill2_spec_i         (fill2_spec_i),
+        .fill2_installed_o    (fill2_installed_o),
+        .fill2_rejected_o     (fill2_rejected_o),
+`elsif FORMAL_BANKED4
         .fill2_valid_i        (fill2_valid_i),
         .fill2_clean_ok_i     (fill2_clean_ok_i),
         .fill2_conf_i         (fill2_conf_i),
@@ -325,6 +356,11 @@ module tile_l0_security_top (
         .upd_store_pa_i       (upd_store_pa_i),
         .upd_store_wdata_i    (upd_store_wdata_i),
         .upd_store_wstrb_i    (upd_store_wstrb_i),
+`elsif FORMAL_BANKED4_1RW
+        .upd_store_i          (upd_store_i),
+        .upd_store_pa_i       (upd_store_pa_i),
+        .upd_store_wdata_i    (upd_store_wdata_i),
+        .upd_store_wstrb_i    (upd_store_wstrb_i),
 `else
         .upd_store_i          (1'b0),
         .upd_store_pa_i       (64'd0),
@@ -384,3 +420,4 @@ endmodule
 [files]
 rtl/core/mosaic_tile_l0_bank.sv
 rtl/core/mosaic_tile_l0.sv
+products/w4_chimera_mpu/nodes/icsprout55/w4_tile_l0_data_ics55.sv

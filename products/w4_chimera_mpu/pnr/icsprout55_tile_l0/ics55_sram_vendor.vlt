@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+// Narrow Verilator waiver strictly scoped to unmodified third-party vendor
+// ICsprout55 SRAM behavioral model (`ics55_ecos_sram_64x128_m4.v`).
+// ZERO waivers are applied to any MosaicRV RTL file.
+
+`verilator_config
+lint_off -file "*ics55_ecos_sram_64x128_m4*.v"
+lint_off -rule SPECIFYIGN  -file "*ics55_ecos_sram_64x128_m4*.v"
+lint_off -rule STMTDLY     -file "*ics55_ecos_sram_64x128_m4*.v"
+lint_off -rule MULTIDRIVEN -file "*ics55_ecos_sram_64x128_m4*.v"
+lint_off -rule CASEWITHX   -file "*ics55_ecos_sram_64x128_m4*.v"

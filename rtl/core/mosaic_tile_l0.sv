@@ -76,9 +76,10 @@ module mosaic_tile_l0 #(
     parameter bit          BANKED_EN        = 1'b0,
     parameter bit          SYNC_DATA_RD     = 1'b0,
     parameter int unsigned NUM_BANKS        = 2,
-    parameter bit          ENABLE_DTCM_MODE = 1'b0,
-    parameter int unsigned DTCM_WAYS        = 0,
-    parameter logic [63:0] DTCM_BASE_PA     = 64'h0000_0000_2000_0000
+    parameter bit          ENABLE_DTCM_MODE    = 1'b0,
+    parameter int unsigned DTCM_WAYS           = 0,
+    parameter logic [63:0] DTCM_BASE_PA        = 64'h0000_0000_2000_0000,
+    parameter bit          USE_ICS55_HARD_SRAM = 1'b0
 ) (
     input  logic         clk_i,
     input  logic         rst_i,
@@ -230,6 +231,11 @@ module mosaic_tile_l0 #(
     output logic [31:0]  race_refuse_ctr_o,
     output logic [31:0]  scrub_ctr_o,
     output logic [31:0]  evict_refused_ctr_o
+`ifdef MOSAIC_TILE_L0_OPT_PORTS
+    , output logic [((NUM_BANKS >= 4) ? 15 : 7):0] sram_active_slices_o
+    , output logic [1:0]                           l0_hit_suppress_l1d_o
+    , output logic [((NUM_BANKS >= 4) ? 3 : 1):0]  bank_1rw_conflict_o
+`endif
 );
 
 `ifdef MOSAIC_L0_MUTANT_IGNORE_INV
@@ -1753,6 +1759,11 @@ module mosaic_tile_l0 #(
             end
 `endif
 
+`ifdef MOSAIC_TILE_L0_OPT_PORTS
+            assign sram_active_slices_o  = {((NUM_BANKS >= 4) ? 16 : 8){1'b0}};
+            assign l0_hit_suppress_l1d_o = {req2_hit_o, req_hit_o};
+            assign bank_1rw_conflict_o   = {((NUM_BANKS >= 4) ? 4 : 2){1'b0}};
+`endif
         end else begin : g_banked
             // =================================================================
             // Generate Mode 1: Wave 11B + 14A-1 Multi-Bank Unreset 1R1W SRAM
@@ -1815,10 +1826,14 @@ module mosaic_tile_l0 #(
             logic        b_lk_virt      [NB];
             logic [13:0] b_lk_vmid      [NB];
             logic        b_lk_pin       [NB];
+            logic [3:0]  b_lk_extra_sec [NB];
 
             logic        b_lk_hit       [NB];
             /* verilator lint_off UNUSEDSIGNAL */
             logic        b_lk_fallback  [NB];
+            logic [3:0]  b_sram_active_slices  [NB];
+            logic        b_l0_hit_suppress_l1d [NB];
+            logic        b_lk_1rw_conflict     [NB];
             /* verilator lint_on UNUSEDSIGNAL */
             logic        b_lk_raw_hit   [NB];
             logic        b_lk_inv_blk   [NB];
@@ -1901,6 +1916,8 @@ module mosaic_tile_l0 #(
                         b_lk_virt[b]      = req_virt_i;
                         b_lk_vmid[b]      = req_vmid_i;
                         b_lk_pin[b]       = req_pin_i;
+                        b_lk_extra_sec[b] = (req2_valid_i && !p1_own_bank_c && p0_p1_same_dom_c && !p1_cross_64b_c)
+                                            ? p1_sec_mask_c : 4'b0000;
                     end else if (p1_own_bank_c && (p1_bank_c == b[BANK_W-1:0])) begin
                         b_lk_valid[b]     = 1'b1;
                         b_lk_pa[b]        = req2_pa_i;
@@ -1915,6 +1932,7 @@ module mosaic_tile_l0 #(
                         b_lk_virt[b]      = req2_virt_i;
                         b_lk_vmid[b]      = req2_vmid_i;
                         b_lk_pin[b]       = 1'b0;
+                        b_lk_extra_sec[b] = 4'b0000;
                     end else begin
                         b_lk_valid[b]     = 1'b0;
                         b_lk_pa[b]        = 64'd0;
@@ -1929,6 +1947,7 @@ module mosaic_tile_l0 #(
                         b_lk_virt[b]      = 1'b0;
                         b_lk_vmid[b]      = 14'd0;
                         b_lk_pin[b]       = 1'b0;
+                        b_lk_extra_sec[b] = 4'b0000;
                     end
 
                     if (fill_valid_i && (f0_bank_c == b[BANK_W-1:0])) begin
@@ -1998,15 +2017,16 @@ module mosaic_tile_l0 #(
             genvar gb;
             for (gb = 0; gb < NB; gb = gb + 1) begin : g_b
                 mosaic_tile_l0_bank #(
-                    .BANK_W          (BANK_W),
-                    .BANK_ID         (gb),
-                    .BANK_SETS       (BANK_SETS),
-                    .WAYS            (WAYS),
-                    .LINES_PER_PAGE  (LINES_PER_PAGE),
-                    .SYNC_DATA_RD    (SYNC_DATA_RD),
-                    .ENABLE_DTCM_MODE(ENABLE_DTCM_MODE),
-                    .DTCM_WAYS       (DTCM_WAYS),
-                    .DTCM_BASE_PA    (DTCM_BASE_PA)
+                    .BANK_W             (BANK_W),
+                    .BANK_ID            (gb),
+                    .BANK_SETS          (BANK_SETS),
+                    .WAYS               (WAYS),
+                    .LINES_PER_PAGE     (LINES_PER_PAGE),
+                    .SYNC_DATA_RD       (SYNC_DATA_RD),
+                    .ENABLE_DTCM_MODE   (ENABLE_DTCM_MODE),
+                    .DTCM_WAYS          (DTCM_WAYS),
+                    .DTCM_BASE_PA       (DTCM_BASE_PA),
+                    .USE_ICS55_HARD_SRAM(USE_ICS55_HARD_SRAM)
                 ) u_bank (
                     .clk_i                (clk_i),
                     .rst_i                (rst_i),
@@ -2025,6 +2045,7 @@ module mosaic_tile_l0 #(
                     .lk_virt_i            (b_lk_virt[gb]),
                     .lk_vmid_i            (b_lk_vmid[gb]),
                     .lk_pin_i             (b_lk_pin[gb]),
+                    .lk_extra_sec_mask_i  (b_lk_extra_sec[gb]),
                     .lk_hit_o             (b_lk_hit[gb]),
                     .lk_fallback_o        (b_lk_fallback[gb]),
                     .lk_raw_hit_o         (b_lk_raw_hit[gb]),
@@ -2033,6 +2054,9 @@ module mosaic_tile_l0 #(
                     .lk_hit_sec_valid_o   (b_lk_hit_sec[gb]),
                     .lk_data_o            (b_lk_data[gb]),
                     .lk_rline_q_o         (b_lk_rline_q[gb]),
+                    .sram_active_slices_o (b_sram_active_slices[gb]),
+                    .l0_hit_suppress_l1d_o(b_l0_hit_suppress_l1d[gb]),
+                    .lk_1rw_conflict_o    (b_lk_1rw_conflict[gb]),
                     .fill_valid_i         (b_f_valid[gb]),
                     .fill_clean_ok_i      (b_f_clean_ok[gb]),
                     .fill_conf_i          (b_f_conf[gb]),
@@ -2311,6 +2335,17 @@ module mosaic_tile_l0 #(
             assign race_refuse_ctr_o   = race_refuse_ctr_q;
             assign scrub_ctr_o         = scrub_ctr_q;
             assign evict_refused_ctr_o = evict_refused_ctr_q;
+
+`ifdef MOSAIC_TILE_L0_OPT_PORTS
+            for (gb = 0; gb < NB; gb = gb + 1) begin : g_telem_pack
+                assign sram_active_slices_o[gb * 4 +: 4] = b_sram_active_slices[gb];
+                assign bank_1rw_conflict_o[gb]           = b_lk_1rw_conflict[gb];
+            end
+            assign l0_hit_suppress_l1d_o = {
+                p1_own_bank_c ? b_l0_hit_suppress_l1d[p1_bank_c] : p1_shared_hit_c,
+                req_valid_i && b_l0_hit_suppress_l1d[p0_bank_c]
+            };
+`endif
 
 `ifdef FORMAL
             logic fb_past_valid_q = 1'b0;

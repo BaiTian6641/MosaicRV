@@ -48,9 +48,10 @@ module mosaic_tile_l0_bank #(
     parameter int unsigned WAYS             = 4,
     parameter int unsigned LINES_PER_PAGE   = 16,
     parameter bit          SYNC_DATA_RD     = 1'b1,
-    parameter bit          ENABLE_DTCM_MODE = 1'b0,
-    parameter int unsigned DTCM_WAYS        = 0,
-    parameter logic [63:0] DTCM_BASE_PA     = 64'h0000_0000_2000_0000
+    parameter bit          ENABLE_DTCM_MODE    = 1'b0,
+    parameter int unsigned DTCM_WAYS           = 0,
+    parameter logic [63:0] DTCM_BASE_PA        = 64'h0000_0000_2000_0000,
+    parameter bit          USE_ICS55_HARD_SRAM = 1'b0
 ) (
     input  logic         clk_i,
     input  logic         rst_i,
@@ -73,6 +74,7 @@ module mosaic_tile_l0_bank #(
     input  logic         lk_virt_i,
     input  logic [13:0]  lk_vmid_i,
     input  logic         lk_pin_i,
+    input  logic [3:0]   lk_extra_sec_mask_i = 4'b0000,
     output logic         lk_hit_o,
     output logic         lk_fallback_o,
     output logic         lk_raw_hit_o,
@@ -81,6 +83,9 @@ module mosaic_tile_l0_bank #(
     output logic [3:0]   lk_hit_sec_valid_o,
     output logic [63:0]  lk_data_o,
     output logic [511:0] lk_rline_q_o,
+    output logic [3:0]   sram_active_slices_o,
+    output logic         l0_hit_suppress_l1d_o,
+    output logic         lk_1rw_conflict_o,
 
     // Single bank fill port (pre-steered by bank hash == BANK_ID)
     input  logic         fill_valid_i,
@@ -296,10 +301,15 @@ module mosaic_tile_l0_bank #(
     assign fill_ctx_diff_c  = active_ctx_v_q && (|valid_q) && !fill_ctx_match_c;
 
     // -------------------------------------------------------------------------
-    // Unreset Bulk 1R1W Data SRAM (clock-only always_ff, NO if (rst_i))
+    // Data SRAM Readback / Telemetry Wires (instantiated below as either
+    // legacy behavioral 1R1W `$mem_v2` or 4x ICsprout55 64x128 1RW hard macros)
     // -------------------------------------------------------------------------
-    (* ram_style = "block" *) logic [511:0] data_mem_q [0:BANK_LINES-1];
-    logic [511:0] sram_rline_q;
+    logic [511:0] sram_rline_w;
+    logic [3:0]   sram_active_slices_w;
+    logic [63:0]  dbg_data_w0_w;
+`ifdef FORMAL
+    logic [(BANK_LINES*512)-1:0] f_mem_flat_w;
+`endif
 
     // Derived line/page/set identities
     logic [57:0]       lk_pa_line_c, fill_pa_line_c;
@@ -830,46 +840,111 @@ module mosaic_tile_l0_bank #(
                                  !fill_ctx_spec_blk_c && !fill_ctx_pin_blk_c;
     assign inv_entry_mask_c    = ctx_flash_inv_c ? valid_q : inv_entry_mask_base_c;
 
-    generate
-        if (SYNC_DATA_RD) begin : g_sync_data_out
-            assign hit_data_c = 64'd0;
-        end else begin : g_comb_data_out
-            always_comb begin : comb_data_extract
-                logic [511:0] hit_line_v;
-                logic [2:0]   w0, w1;
-                logic [127:0] two_words;
-                /* verilator lint_off UNUSEDSIGNAL */
-                logic [127:0] shifted_words;
-                /* verilator lint_on UNUSEDSIGNAL */
-                hit_line_v    = data_mem_q[hit_idx_c];
-                w0            = lk_pa_i[5:3];
-                w1            = (w0 == 3'd7) ? 3'd7 : (w0 + 3'd1);
-                two_words     = {hit_line_v[w1 * 64 +: 64],
-                                 hit_line_v[w0 * 64 +: 64]};
-                shifted_words = two_words >> {lk_pa_i[2:0], 3'b000};
-                case (lk_size_i)
-                    2'd0:    hit_data_c = {56'd0, shifted_words[7:0]};
-                    2'd1:    hit_data_c = {48'd0, shifted_words[15:0]};
-                    2'd2:    hit_data_c = {32'd0, shifted_words[31:0]};
-                    default: hit_data_c = shifted_words[63:0];
-                endcase
+    // -------------------------------------------------------------------------
+    // O(1) Decoupled Zero-Scrub Selector & True-1RW Arbitration Priority:
+    //   * Legacy 1R1W (`USE_ICS55_HARD_SRAM=0`): `upd_fire_c > fill_ok_c > scrub_fire_c`
+    //     (bit-exact original behavior).
+    //   * Hard-SRAM 1RW (`USE_ICS55_HARD_SRAM=1`): `upd_fire_c > scrub_fire_c > lk_hit_o > fill_ok_c`
+    //     so committed-store updates and security zero-scrub NEVER drop or starve,
+    //     while contended lookups cleanly assert `lk_fallback_o` to L1D and clean
+    //     advisory fills yield to active lookup hits (zero corrupted reads, zero
+    //     lost updates, zero simultaneous read+write on any 1RW macro).
+    // -------------------------------------------------------------------------
+    logic                  scrub_any_c, scrub_fire_c;
+    logic [IDX_W-1:0]      scrub_idx_c;
+    logic [BSET_W-1:0]     scrub_set_c;
+    logic [WAY_W-1:0]      scrub_way_c;
+
+    always_comb begin : scrub_pick_comb
+        logic             p_found_v, sp_found_v, ev_found_v;
+        logic [WAY_W-1:0] p_way_v, sp_way_v, ev_way_v;
+        logic [IDX_W-1:0] sp_idx_v, ev_idx_v;
+
+        p_found_v  = 1'b0;
+        p_way_v    = {WAY_W{1'b0}};
+        sp_found_v = 1'b0;
+        sp_way_v   = {WAY_W{1'b0}};
+        sp_idx_v   = {IDX_W{1'b0}};
+        ev_found_v = 1'b0;
+        ev_way_v   = {WAY_W{1'b0}};
+        ev_idx_v   = {IDX_W{1'b0}};
+
+        for (int unsigned w = 0; w < WAYS; w++) begin
+            if (!p_found_v && probe_inv_all_c[w]) begin
+                p_found_v = 1'b1;
+                p_way_v   = w[WAY_W-1:0];
             end
+            sp_idx_v = (WAYS == 1) ? IDX_W'(last_spec_set_q) : {last_spec_set_q, w[WAY_W-1:0]};
+            if (!sp_found_v && spec_squash_i && valid_q[sp_idx_v] && spec_q[sp_idx_v]) begin
+                sp_found_v = 1'b1;
+                sp_way_v   = w[WAY_W-1:0];
+            end
+            ev_idx_v = (WAYS == 1) ? IDX_W'(l1_evict_set_c) : {l1_evict_set_c, w[WAY_W-1:0]};
+            if (!ev_found_v && eff_inv_l1_evict_c && valid_q[ev_idx_v]) begin
+                ev_found_v = 1'b1;
+                ev_way_v   = w[WAY_W-1:0];
+            end
+        end
+
+        scrub_any_c = 1'b0;
+        scrub_idx_c = {IDX_W{1'b0}};
+        if (ev_found_v) begin
+            scrub_any_c = 1'b1;
+            scrub_idx_c = (WAYS == 1) ? IDX_W'(l1_evict_set_c) : {l1_evict_set_c, ev_way_v};
+        end else if (sp_found_v) begin
+            scrub_any_c = 1'b1;
+            scrub_idx_c = (WAYS == 1) ? IDX_W'(last_spec_set_q) : {last_spec_set_q, sp_way_v};
+        end else if (p_found_v) begin
+            scrub_any_c = 1'b1;
+            scrub_idx_c = (WAYS == 1) ? IDX_W'(inv_probe_set_c) : {inv_probe_set_c, p_way_v};
+        end else if (scrub_pend_q[scrub_ptr_q] && !valid_q[scrub_ptr_q]) begin
+            scrub_any_c = 1'b1;
+            scrub_idx_c = scrub_ptr_q;
+        end
+        if (USE_ICS55_HARD_SRAM) begin
+            scrub_fire_c = !MUT_NO_SCRUB && scrub_any_c && !upd_fire_c;
+        end else begin
+            scrub_fire_c = !MUT_NO_SCRUB && scrub_any_c && !upd_fire_c && !fill_valid_i;
+        end
+    end
+
+    generate
+        if (BANK_SETS <= 1) begin : g_sc_set1
+            assign scrub_set_c = {BSET_W{1'b0}};
+        end else if (WAYS == 1) begin : g_sc_w1
+            assign scrub_set_c = scrub_idx_c[BSET_W-1:0];
+        end else begin : g_sc_wn
+            assign scrub_set_c = scrub_idx_c[WAY_W +: BSET_W];
+        end
+        if (WAYS == 1) begin : g_sc_way1
+            assign scrub_way_c = {WAY_W{1'b0}};
+        end else begin : g_sc_wayn
+            assign scrub_way_c = scrub_idx_c[WAY_W-1:0];
         end
     endgenerate
 
     logic lk_inv_blocked_c;
-    assign lk_inv_blocked_c   = inv_any_lk_c || lk_way_inv_base_c[hit_way_c];
-    assign lk_hit_o           = lk_valid_i && raw_hit_c && !lk_inv_blocked_c;
-    assign lk_fallback_o      = lk_valid_i && !lk_hit_o;
-    assign lk_raw_hit_o       = raw_hit_c;
-    assign lk_inv_blocked_o   = lk_inv_blocked_c;
-    assign lk_hit_way_o       = hit_way_c[0];
-    assign lk_hit_sec_valid_o = lk_hit_o ? sector_valid_q[hit_idx_c] : 4'b0000;
-    assign lk_data_o          = (!SYNC_DATA_RD && lk_hit_o) ? hit_data_c : 64'd0;
-    assign lk_rline_q_o       = sram_rline_q;
+    logic lk_1rw_blocked_c;
+    assign lk_inv_blocked_c      = inv_any_lk_c || lk_way_inv_base_c[hit_way_c];
+    assign lk_1rw_blocked_c      = USE_ICS55_HARD_SRAM && (upd_fire_c || scrub_fire_c);
+    assign lk_hit_o              = lk_valid_i && raw_hit_c && !lk_inv_blocked_c && !lk_1rw_blocked_c;
+    assign lk_fallback_o         = lk_valid_i && !lk_hit_o;
+    assign lk_raw_hit_o          = raw_hit_c;
+    assign lk_inv_blocked_o      = lk_inv_blocked_c;
+    assign lk_hit_way_o          = hit_way_c[0];
+    assign lk_hit_sec_valid_o    = lk_hit_o ? sector_valid_q[hit_idx_c] : 4'b0000;
+    assign lk_data_o             = (!SYNC_DATA_RD && !USE_ICS55_HARD_SRAM && lk_hit_o) ? hit_data_c : 64'd0;
+    assign lk_rline_q_o          = sram_rline_w;
+    assign sram_active_slices_o  = sram_active_slices_w;
+    assign l0_hit_suppress_l1d_o = lk_hit_o;
+    assign lk_1rw_conflict_o     = USE_ICS55_HARD_SRAM && lk_valid_i && raw_hit_c && !lk_inv_blocked_c && lk_1rw_blocked_c;
 
     // Fill victim selection & security gating.
-    // Strict single write port: mandatory `upd_fire_c` takes priority over advisory fill.
+    // Strict single write port: mandatory `upd_fire_c` takes priority over advisory fill;
+    // in 1RW hard-SRAM mode, advisory fills also yield to active `scrub_fire_c` / `lk_hit_o`.
+    logic             fill_1rw_blocked_c;
+    assign fill_1rw_blocked_c = USE_ICS55_HARD_SRAM && (scrub_fire_c || lk_hit_o);
+
     logic [WAYS-1:0]  fill_merge_c;
     logic [WAY_W-1:0] fill_way_c;
     logic [IDX_W-1:0] fill_target_idx_c;
@@ -1036,7 +1111,7 @@ module mosaic_tile_l0_bank #(
             end
         end
 
-        fill_ok_c         = fill_base_ok_c && !fill_ctx_diff_c && !fill_refuse_evict_c;
+        fill_ok_c         = fill_base_ok_c && !fill_ctx_diff_c && !fill_refuse_evict_c && !fill_1rw_blocked_c;
         fill_target_idx_c = (WAYS == 1) ? IDX_W'(fill_set_c) : {fill_set_c, fill_way_c};
         fill_evicts_c     = fill_ok_c && !merge_found_v &&
                             valid_q[fill_target_idx_c] && !f_way_inv_v[fill_way_c];
@@ -1054,81 +1129,6 @@ module mosaic_tile_l0_bank #(
     assign evict_inst_gen_o  = fill_evicts_c ? evict_tag_c[TAG_IGEN_LO +: 16]    : 16'd0;
     assign evict_ppn_o       = fill_evicts_c ? evict_tag_c[TAG_PA_LO + 6 +: 52]  : 52'd0;
     assign evict_refused_o   = fill_base_ok_c && fill_refuse_evict_c;
-
-    // -------------------------------------------------------------------------
-    // Single-Port SRAM Write Arbitration: upd_fire_c > fill_ok_c > scrub_fire_c
-    // O(1) decoupled scrub selector (no BANK_LINES serial priority chain!):
-    // immediate inline scrub on inv_l1_evict / spec_squash / probed set, plus
-    // 1-line/cycle background pointer sweep for bulk/flash invalidations.
-    // -------------------------------------------------------------------------
-    logic                  scrub_any_c, scrub_fire_c;
-    logic [IDX_W-1:0]      scrub_idx_c;
-    logic [BSET_W-1:0]     scrub_set_c;
-    logic [WAY_W-1:0]      scrub_way_c;
-
-    always_comb begin : scrub_pick_comb
-        logic             p_found_v, sp_found_v, ev_found_v;
-        logic [WAY_W-1:0] p_way_v, sp_way_v, ev_way_v;
-        logic [IDX_W-1:0] sp_idx_v, ev_idx_v;
-
-        p_found_v  = 1'b0;
-        p_way_v    = {WAY_W{1'b0}};
-        sp_found_v = 1'b0;
-        sp_way_v   = {WAY_W{1'b0}};
-        sp_idx_v   = {IDX_W{1'b0}};
-        ev_found_v = 1'b0;
-        ev_way_v   = {WAY_W{1'b0}};
-        ev_idx_v   = {IDX_W{1'b0}};
-
-        for (int unsigned w = 0; w < WAYS; w++) begin
-            if (!p_found_v && probe_inv_all_c[w]) begin
-                p_found_v = 1'b1;
-                p_way_v   = w[WAY_W-1:0];
-            end
-            sp_idx_v = (WAYS == 1) ? IDX_W'(last_spec_set_q) : {last_spec_set_q, w[WAY_W-1:0]};
-            if (!sp_found_v && spec_squash_i && valid_q[sp_idx_v] && spec_q[sp_idx_v]) begin
-                sp_found_v = 1'b1;
-                sp_way_v   = w[WAY_W-1:0];
-            end
-            ev_idx_v = (WAYS == 1) ? IDX_W'(l1_evict_set_c) : {l1_evict_set_c, w[WAY_W-1:0]};
-            if (!ev_found_v && eff_inv_l1_evict_c && valid_q[ev_idx_v]) begin
-                ev_found_v = 1'b1;
-                ev_way_v   = w[WAY_W-1:0];
-            end
-        end
-
-        scrub_any_c = 1'b0;
-        scrub_idx_c = {IDX_W{1'b0}};
-        if (ev_found_v) begin
-            scrub_any_c = 1'b1;
-            scrub_idx_c = (WAYS == 1) ? IDX_W'(l1_evict_set_c) : {l1_evict_set_c, ev_way_v};
-        end else if (sp_found_v) begin
-            scrub_any_c = 1'b1;
-            scrub_idx_c = (WAYS == 1) ? IDX_W'(last_spec_set_q) : {last_spec_set_q, sp_way_v};
-        end else if (p_found_v) begin
-            scrub_any_c = 1'b1;
-            scrub_idx_c = (WAYS == 1) ? IDX_W'(inv_probe_set_c) : {inv_probe_set_c, p_way_v};
-        end else if (scrub_pend_q[scrub_ptr_q] && !valid_q[scrub_ptr_q]) begin
-            scrub_any_c = 1'b1;
-            scrub_idx_c = scrub_ptr_q;
-        end
-        scrub_fire_c = !MUT_NO_SCRUB && scrub_any_c && !upd_fire_c && !fill_valid_i;
-    end
-
-    generate
-        if (BANK_SETS <= 1) begin : g_sc_set1
-            assign scrub_set_c = {BSET_W{1'b0}};
-        end else if (WAYS == 1) begin : g_sc_w1
-            assign scrub_set_c = scrub_idx_c[BSET_W-1:0];
-        end else begin : g_sc_wn
-            assign scrub_set_c = scrub_idx_c[WAY_W +: BSET_W];
-        end
-        if (WAYS == 1) begin : g_sc_way1
-            assign scrub_way_c = {WAY_W{1'b0}};
-        end else begin : g_sc_wayn
-            assign scrub_way_c = scrub_idx_c[WAY_W-1:0];
-        end
-    endgenerate
 
     // Tag SRAM 1W control (fill > scrub; compact 90b word)
     always_comb begin : tag_wr_mux_comb
@@ -1191,24 +1191,113 @@ module mosaic_tile_l0_bank #(
         end
     end
 
-    // -------------------------------------------------------------------------
-    // Dedicated Unreset Bulk 1R1W Data SRAM Block (NO if (rst_i)!)
-    // -------------------------------------------------------------------------
-    always_ff @(posedge clk_i) begin : sram_unreset_ff
-        // 1. Synchronous 1R read port
-        if (lk_hit_o) begin
-            sram_rline_q <= data_mem_q[hit_idx_c];
-        end
+    // Debug index (computed before data SRAM generate so g_behav_sram can serve dbg_data_w0_w)
+    logic [IDX_W-1:0] dbg_idx_c;
+    logic [WAY_W-1:0] dbg_way_sel_c;
+    assign dbg_way_sel_c = (WAYS == 1) ? {WAY_W{1'b0}} : dbg_way_i[WAY_W-1:0];
+    assign dbg_idx_c     = (WAYS == 1) ? IDX_W'(dbg_bset_idx_c)
+                                       : {dbg_bset_idx_c, dbg_way_sel_c};
 
-        // 2. Synchronous 1W byte-enabled write port on data SRAM
-        if (sram_wr_en_c) begin
-            for (int unsigned b = 0; b < 64; b++) begin
-                if (sram_wbe_c[b]) begin
-                    data_mem_q[sram_wr_addr_c][b * 8 +: 8] <= sram_wdata_c[b * 8 +: 8];
+    // -------------------------------------------------------------------------
+    // Data SRAM Array: Parameter-Selectable 55nm Hard-SRAM (`4x 64x128 1RW`)
+    // vs Legacy Unreset Bulk Behavioral 1R1W `$mem_v2` (NO if (rst_i)!)
+    // -------------------------------------------------------------------------
+    logic [3:0] sram_rd_slice_mask_c;
+    assign sram_rd_slice_mask_c = lk_sec_mask_c | (lk_extra_sec_mask_i & sector_valid_q[hit_idx_c]);
+
+    generate
+        if (USE_ICS55_HARD_SRAM) begin : g_ics55_hard_sram
+            logic [IDX_W-1:0] sram_1rw_addr_c;
+            assign sram_1rw_addr_c = sram_wr_en_c ? sram_wr_addr_c : hit_idx_c;
+
+            w4_tile_l0_data_ics55 #(
+                .DEPTH (BANK_LINES)
+            ) u_ics55_data (
+                .clk_i           (clk_i),
+                .rd_en_i         (lk_hit_o),
+                .rd_slice_mask_i (sram_rd_slice_mask_c),
+                .wr_en_i         (sram_wr_en_c),
+                .addr_i          (sram_1rw_addr_c),
+                .wdata_i         (sram_wdata_c),
+                .wbe_i           (sram_wbe_c),
+                .rdata_o         (sram_rline_w),
+                .active_slices_o (sram_active_slices_w)
+`ifdef FORMAL
+                , .f_mem_flat_o  (f_mem_flat_w)
+`endif
+            );
+
+            assign hit_data_c    = 64'd0;
+            assign dbg_data_w0_w = 64'd0;
+        end else begin : g_behav_sram
+            (* ram_style = "block" *) logic [511:0] data_mem_q [0:BANK_LINES-1];
+            logic [511:0] sram_rline_q;
+
+            always_ff @(posedge clk_i) begin : sram_unreset_ff
+                // 1. Synchronous 1R read port
+                if (lk_hit_o) begin
+                    sram_rline_q <= data_mem_q[hit_idx_c];
+                end
+
+                // 2. Synchronous 1W byte-enabled write port on data SRAM
+                if (sram_wr_en_c) begin
+                    for (int unsigned b = 0; b < 64; b++) begin
+                        if (sram_wbe_c[b]) begin
+                            data_mem_q[sram_wr_addr_c][b * 8 +: 8] <= sram_wdata_c[b * 8 +: 8];
+                        end
+                    end
                 end
             end
+
+            assign sram_rline_w = sram_rline_q;
+
+            always_comb begin : behav_slice_act_comb
+                logic [3:0] rd_m_v, wr_m_v;
+                rd_m_v = lk_hit_o ? sram_rd_slice_mask_c : 4'b0000;
+                for (int unsigned s = 0; s < 4; s++) begin
+                    wr_m_v[s] = sram_wr_en_c && (|sram_wbe_c[s * 16 +: 16]);
+                end
+                sram_active_slices_w = rd_m_v | wr_m_v;
+            end
+
+            if (SYNC_DATA_RD) begin : g_sync_data_out
+                assign hit_data_c = 64'd0;
+            end else begin : g_comb_data_out
+                always_comb begin : comb_data_extract
+                    logic [511:0] hit_line_v;
+                    logic [2:0]   w0, w1;
+                    logic [127:0] two_words;
+                    /* verilator lint_off UNUSEDSIGNAL */
+                    logic [127:0] shifted_words;
+                    /* verilator lint_on UNUSEDSIGNAL */
+                    hit_line_v    = data_mem_q[hit_idx_c];
+                    w0            = lk_pa_i[5:3];
+                    w1            = (w0 == 3'd7) ? 3'd7 : (w0 + 3'd1);
+                    two_words     = {hit_line_v[w1 * 64 +: 64],
+                                     hit_line_v[w0 * 64 +: 64]};
+                    shifted_words = two_words >> {lk_pa_i[2:0], 3'b000};
+                    case (lk_size_i)
+                        2'd0:    hit_data_c = {56'd0, shifted_words[7:0]};
+                        2'd1:    hit_data_c = {48'd0, shifted_words[15:0]};
+                        2'd2:    hit_data_c = {32'd0, shifted_words[31:0]};
+                        default: hit_data_c = shifted_words[63:0];
+                    endcase
+                end
+            end
+
+`ifdef SYNTHESIS
+            assign dbg_data_w0_w = 64'd0;
+`else
+            assign dbg_data_w0_w = data_mem_q[dbg_idx_c][63:0];
+`endif
+
+`ifdef FORMAL
+            for (genvar gfd = 0; gfd < BANK_LINES; gfd = gfd + 1) begin : g_f_behav_flat
+                assign f_mem_flat_w[gfd * 512 +: 512] = data_mem_q[gfd];
+            end
+`endif
         end
-    end
+    endgenerate
 
     // -------------------------------------------------------------------------
     // Compact Resettable Control State
@@ -1296,25 +1385,16 @@ module mosaic_tile_l0_bank #(
 
     // Debug & event pulses (debug data/tag SRAM readback gated off under SYNTHESIS
     // so data_mem_q closes strictly as 1R1W SRAM and way_tag_q as 3R1W SRAM)
-    logic [IDX_W-1:0] dbg_idx_c;
-    logic [WAY_W-1:0] dbg_way_sel_c;
     /* verilator lint_off UNUSEDSIGNAL */
     logic [TAG_W-1:0] dbg_tag_sel_c;
     /* verilator lint_on UNUSEDSIGNAL */
-    assign dbg_way_sel_c       = (WAYS == 1) ? {WAY_W{1'b0}} : dbg_way_i[WAY_W-1:0];
-    assign dbg_idx_c           = (WAYS == 1) ? IDX_W'(dbg_bset_idx_c)
-                                             : {dbg_bset_idx_c, dbg_way_sel_c};
     assign dbg_tag_sel_c       = dbg_way_tag_w[dbg_way_sel_c];
     assign dbg_valid_o         = valid_q[dbg_idx_c];
     assign dbg_pa_line_o       = dbg_tag_sel_c[TAG_PA_LO +: 58];
     assign dbg_sector_valid_o  = sector_valid_q[dbg_idx_c];
     assign dbg_line_inst_gen_o = dbg_tag_sel_c[TAG_IGEN_LO +: 16];
     assign dbg_line_ver_o      = dbg_tag_sel_c[TAG_VER_LO +: 16];
-`ifdef SYNTHESIS
-    assign dbg_data_w0_o       = 64'd0;
-`else
-    assign dbg_data_w0_o       = data_mem_q[dbg_idx_c][63:0];
-`endif
+    assign dbg_data_w0_o       = dbg_data_w0_w;
     assign dbg_spec_o          = spec_q[dbg_idx_c];
     assign dbg_scrub_pend_o    = scrub_pend_q[dbg_idx_c];
 
@@ -1374,14 +1454,44 @@ module mosaic_tile_l0_bank #(
             if (!lk_hit_o) begin
                 assert(lk_data_o == 64'd0);
             end
+            // L0-hit L1D-suppress telemetry matches exact clean hit
+            assert(l0_hit_suppress_l1d_o == lk_hit_o);
+            // Idle bank puts all 4 data SRAM slices to sleep
+            if (!lk_hit_o && !sram_wr_en_c) begin
+                assert(sram_active_slices_o == 4'b0000);
+            end
+            // True single-port 1RW hard-SRAM arbitration safety invariants
+            if (USE_ICS55_HARD_SRAM) begin
+                // Never simultaneously read and write any 1RW SRAM macro
+                assert(!(lk_hit_o && sram_wr_en_c));
+                // Strict priority order: upd_fire_c > scrub_fire_c > lk_hit_o > fill_ok_c
+                if (upd_fire_c) begin
+                    assert(!scrub_fire_c && !lk_hit_o && !fill_ok_c);
+                end
+                if (scrub_fire_c) begin
+                    assert(!lk_hit_o && !fill_ok_c);
+                end
+                if (lk_hit_o) begin
+                    assert(!fill_ok_c);
+                end
+                // Contended lookup cleanly falls back to L1D (zero corrupted read)
+                if (lk_valid_i && (upd_fire_c || scrub_fire_c)) begin
+                    assert(!lk_hit_o && lk_fallback_o);
+                end
+                // Slice CEB gating on single-port lookup hit
+                if (lk_hit_o && (lk_extra_sec_mask_i == 4'b0000)) begin
+                    assert(sram_active_slices_o == lk_sec_mask_c);
+                end
+            end
         end
     end
 
     genvar f_w;
     generate
         for (f_w = 0; f_w < WAYS; f_w = f_w + 1) begin : g_formal_bank_way
-            wire [IDX_W-1:0] f_idx_w = (WAYS == 1) ? IDX_W'(f_sym_bset) : {f_sym_bset, f_w[WAY_W-1:0]};
-            wire [TAG_W-1:0] f_tag_w = f_sym_way_tag_w[f_w];
+            wire [IDX_W-1:0] f_idx_w  = (WAYS == 1) ? IDX_W'(f_sym_bset) : {f_sym_bset, f_w[WAY_W-1:0]};
+            wire [511:0]     f_line_w = f_mem_flat_w[f_idx_w * 512 +: 512];
+            wire [TAG_W-1:0] f_tag_w  = f_sym_way_tag_w[f_w];
             wire [57:0]      f_pa_w  = f_tag_w[TAG_PA_LO   +: 58];
             wire [15:0]      f_ig_w  = f_tag_w[TAG_IGEN_LO +: 16];
             wire [15:0]      f_vr_w  = f_tag_w[TAG_VER_LO  +: 16];
@@ -1412,7 +1522,7 @@ module mosaic_tile_l0_bank #(
                         assert(f_pa_w                  == 58'd0);
                         assert(f_ig_w                  == 16'd0);
                         assert(f_vr_w                  == 16'd0);
-                        assert(data_mem_q[f_idx_w][f_sym_sec * 128 +: 128] == 128'd0);
+                        assert(f_line_w[f_sym_sec * 128 +: 128] == 128'd0);
                     end
                     if (!valid_q[f_idx_w]) begin
                         assert(sector_valid_q[f_idx_w] == 4'd0);
@@ -1425,7 +1535,7 @@ module mosaic_tile_l0_bank #(
 
                     // 2. Unpopulated sectors on valid entries are physically zeroed
                     if (valid_q[f_idx_w] && !sector_valid_q[f_idx_w][f_sym_sec]) begin
-                        assert(data_mem_q[f_idx_w][f_sym_sec * 128 +: 128] == 128'd0);
+                        assert(f_line_w[f_sym_sec * 128 +: 128] == 128'd0);
                     end
 
                     // 3. Bank & set placement invariants: XOR bank hash == BANK_ID & set == f_sym_bset
@@ -1471,8 +1581,8 @@ module mosaic_tile_l0_bank #(
                         assert(active_ctx_q            == $past(active_ctx_q));
                         assert(f_pa_w                  == $past(f_pa_w));
                         assert(sector_valid_q[f_idx_w] == $past(sector_valid_q[f_idx_w]));
-                        assert(data_mem_q[f_idx_w][f_sym_sec * 128 +: 128] ==
-                               $past(data_mem_q[f_idx_w][f_sym_sec * 128 +: 128]));
+                        assert(f_line_w[f_sym_sec * 128 +: 128] ==
+                               $past(f_line_w[f_sym_sec * 128 +: 128]));
                     end
 
                     // 6. Pinned lookup hit survives next clock intact
@@ -1509,12 +1619,20 @@ module mosaic_tile_l0_bank #(
                         !($past(fill_ok_c) && ($past(fill_target_idx_c) == f_idx_w))) begin
                         assert(valid_q[f_idx_w]);
                         if ($past(upd_store_wstrb_i[f_sym_byte])) begin
-                            assert(data_mem_q[f_idx_w][($past(upd_word_c) * 64) + (f_sym_byte * 8) +: 8] ==
+                            assert(f_line_w[($past(upd_word_c) * 64) + (f_sym_byte * 8) +: 8] ==
                                    $past(upd_store_wdata_i[f_sym_byte * 8 +: 8]));
                         end else begin
-                            assert(data_mem_q[f_idx_w][($past(upd_word_c) * 64) + (f_sym_byte * 8) +: 8] ==
-                                   $past(data_mem_q[f_idx_w][(upd_word_c * 64) + (f_sym_byte * 8) +: 8]));
+                            assert(f_line_w[($past(upd_word_c) * 64) + (f_sym_byte * 8) +: 8] ==
+                                   $past(f_line_w[(upd_word_c * 64) + (f_sym_byte * 8) +: 8]));
                         end
+                    end
+
+                    // 10. 1RW synchronous 1-cycle read integrity (zero stale read from gated slices!)
+                    if (USE_ICS55_HARD_SRAM && !$past(rst_i) &&
+                        $past(lk_hit_o) && ($past(hit_idx_c) == f_idx_w) &&
+                        $past(sram_rd_slice_mask_c[f_sym_sec])) begin
+                        assert(lk_rline_q_o[f_sym_sec * 128 +: 128] ==
+                               $past(f_line_w[f_sym_sec * 128 +: 128]));
                     end
 
                     // 9. When st_upd_en_i == 0, upd_store_i MUST strictly invalidate
