@@ -3,7 +3,7 @@
   "module": "mosaic_smt_shared_ctrl",
   "pdk": "ihp_sg13g2",
   "params": [],
-  "synth_time_s": 0.48,
+  "synth_time_s": 0.54,
   "synth_cells": 513,
   "synth_area_um2": 6063.38,
   "synth_kge": 0.84,

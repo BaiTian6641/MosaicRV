@@ -3,7 +3,7 @@
   "module": "mosaic_cfi_unit",
   "pdk": "ihp_sg13g2",
   "params": [],
-  "synth_time_s": 4.98,
+  "synth_time_s": 5.26,
   "synth_cells": 5431,
   "synth_area_um2": 126695.24,
   "synth_kge": 17.46,

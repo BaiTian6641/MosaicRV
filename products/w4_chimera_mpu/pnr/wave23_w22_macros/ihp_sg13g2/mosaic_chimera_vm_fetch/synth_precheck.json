@@ -3,7 +3,7 @@
   "module": "mosaic_chimera_vm_fetch",
   "pdk": "ihp_sg13g2",
   "params": [],
-  "synth_time_s": 6.95,
+  "synth_time_s": 7.32,
   "synth_cells": 7431,
   "synth_area_um2": 108938.43,
   "synth_kge": 15.01,

@@ -1,0 +1,61 @@
+=== REGISTER-TO-REGISTER HOLD CRITICAL PATH ===
+Startpoint: _11334_ (rising edge-triggered flip-flop clocked by clk)
+Endpoint: _11334_ (rising edge-triggered flip-flop clocked by clk)
+Path Group: clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock clk (rise edge)
+   0.167    0.167   clock network delay (propagated)
+   0.000    0.167 ^ _11334_/CK (DFFR_X1)
+   0.090    0.257 v _11334_/Q (DFFR_X1)
+   0.021    0.278 ^ _09436_/ZN (AOI22_X1)
+   0.007    0.285 v _09437_/ZN (INV_X1)
+   0.000    0.285 v _11334_/D (DFFR_X1)
+            0.285   data arrival time
+
+   0.000    0.000   clock clk (rise edge)
+   0.167    0.167   clock network delay (propagated)
+   0.030    0.197   clock uncertainty
+   0.000    0.197   clock reconvergence pessimism
+            0.197 ^ _11334_/CK (DFFR_X1)
+   0.004    0.201   library hold time
+            0.201   data required time
+-----------------------------------------------------------
+            0.201   data required time
+           -0.285   data arrival time
+-----------------------------------------------------------
+            0.084   slack (MET)
+
+
+
+
+=== FULL-DESIGN HOLD CRITICAL PATH ===
+Startpoint: ss_mem_rsp_rdata_i[44] (input port clocked by clk)
+Endpoint: _11390_ (rising edge-triggered flip-flop clocked by clk)
+Path Group: clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock clk (rise edge)
+   0.000    0.000   clock network delay (propagated)
+   0.200    0.200 ^ input external delay
+   0.026    0.226 ^ ss_mem_rsp_rdata_i[44] (in)
+   0.040    0.265 ^ _09368_/Z (MUX2_X1)
+   0.000    0.265 ^ _11390_/D (DFFR_X1)
+            0.265   data arrival time
+
+   0.000    0.000   clock clk (rise edge)
+   0.167    0.167   clock network delay (propagated)
+   0.030    0.197   clock uncertainty
+   0.000    0.197   clock reconvergence pessimism
+            0.197 ^ _11390_/CK (DFFR_X1)
+   0.008    0.205   library hold time
+            0.205   data required time
+-----------------------------------------------------------
+            0.205   data required time
+           -0.265   data arrival time
+-----------------------------------------------------------
+            0.060   slack (MET)

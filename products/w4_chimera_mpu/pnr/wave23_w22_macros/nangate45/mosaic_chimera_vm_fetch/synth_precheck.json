@@ -3,7 +3,7 @@
   "module": "mosaic_chimera_vm_fetch",
   "pdk": "nangate45",
   "params": [],
-  "synth_time_s": 7.04,
+  "synth_time_s": 7.61,
   "synth_cells": 7230,
   "synth_area_um2": 11418.85,
   "synth_kge": 14.31,

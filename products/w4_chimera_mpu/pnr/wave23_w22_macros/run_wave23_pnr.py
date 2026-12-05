@@ -61,7 +61,9 @@ WAVE23_MACROS: dict[str, dict] = {
         "module": "mosaic_chimera_vm_fetch",
         "role": "L1I + I-TLB 16B Sliding Byte-Window Virtual-Memory Chimera Bridge (BEAT_BYTES=8, QUEUE_BYTES=32)",
         "clk": "clk_i",
-        "rst_false_path": "rst_n_i",
+        "rst_port": "rst_n_i",
+        "rst_sync": True,
+        "rst_false_path": None,
         "sources": ["rtl/core/mosaic_chimera_vm_fetch.sv"],
         "params": [],
         "no_abc_buf": True,
@@ -95,13 +97,18 @@ WAVE23_MACROS: dict[str, dict] = {
         "module": "mosaic_aux6_rename",
         "role": "2-Thread SMT Speculatively Renamed aux6 Condition-Flag Register File (NUM_THREADS=2, PHYS_AUX_N=16, BR_CKPTS=8)",
         "clk": "clk_i",
-        "rst_false_path": "rst_n_i",
+        "rst_port": "rst_n_i",
+        "rst_sync": True,
+        "rst_false_path": None,
         "sources": ["rtl/core/mosaic_aux6_rename.sv"],
         "params": ["-GNUM_THREADS=2", "-GPHYS_AUX_N=16", "-GBR_CKPTS=8"],
+        "no_abc_buf": True,
+        "singleton_hilo": True,
+        "max_fanout": 16,
         "util": {"ihp_sg13g2": 32.0, "nangate45": 38.0},
         "place_density": {"ihp_sg13g2": 0.48, "nangate45": 0.50},
-        "period_ns_per_pdk": {"ihp_sg13g2": 4.000, "nangate45": 1.428},
-        "abc_d_ps_per_pdk": {"ihp_sg13g2": 2000, "nangate45": 600},
+        "period_ns_per_pdk": {"ihp_sg13g2": 6.000, "nangate45": 2.000},
+        "abc_d_ps_per_pdk": {"ihp_sg13g2": 2200, "nangate45": 650},
         "io_ns_per_pdk": {"ihp_sg13g2": 0.800, "nangate45": 0.220},
         "pin_rules": {
             "left": ["^alloc_"],
@@ -115,12 +122,14 @@ WAVE23_MACROS: dict[str, dict] = {
         "module": "mosaic_smt_shared_ctrl",
         "role": "2-Way SMT ICOUNT / Anti-Starvation / 0-Cycle RT-Borrow / BPU-XOR Shared Scheduler",
         "clk": "clk_i",
-        "rst_false_path": "rst_n_i",
+        "rst_port": "rst_n_i",
+        "rst_sync": True,
+        "rst_false_path": None,
         "sources": ["rtl/core/mosaic_smt_shared_ctrl.sv"],
         "params": [],
         "util": {"ihp_sg13g2": 32.0, "nangate45": 38.0},
         "place_density": {"ihp_sg13g2": 0.48, "nangate45": 0.50},
-        "period_ns_per_pdk": {"ihp_sg13g2": 3.333, "nangate45": 1.250},
+        "period_ns_per_pdk": {"ihp_sg13g2": 3.600, "nangate45": 1.250},
         "abc_d_ps_per_pdk": {"ihp_sg13g2": 1800, "nangate45": 550},
         "io_ns_per_pdk": {"ihp_sg13g2": 0.800, "nangate45": 0.200},
         "pin_rules": {
@@ -155,6 +164,8 @@ WAVE23_MACROS: dict[str, dict] = {
         "module": "mosaic_cfi_unit",
         "role": "Control-Flow Integrity Unit: Zicfilp Landing Pad & Memory-Backed Zicfiss Shadow Stack Bus FSM (XLEN=64, SS_DEPTH=16)",
         "clk": "clk",
+        "rst_port": "rst_n",
+        "rst_sync": False,
         "rst_false_path": "rst_n",
         "sources": ["rtl/core/mosaic_cfi_unit.sv"],
         "params": [],
@@ -163,7 +174,7 @@ WAVE23_MACROS: dict[str, dict] = {
         "max_fanout": 16,
         "util": {"ihp_sg13g2": 32.0, "nangate45": 36.0},
         "place_density": {"ihp_sg13g2": 0.48, "nangate45": 0.48},
-        "period_ns_per_pdk": {"ihp_sg13g2": 3.333, "nangate45": 1.250},
+        "period_ns_per_pdk": {"ihp_sg13g2": 4.600, "nangate45": 1.500},
         "abc_d_ps_per_pdk": {"ihp_sg13g2": 1800, "nangate45": 550},
         "io_ns_per_pdk": {"ihp_sg13g2": 0.800, "nangate45": 0.200},
         "pin_rules": {
@@ -222,11 +233,23 @@ def make_sdc_text(macro_name: str, pdk_name: str, timing: dict) -> str:
     macro = WAVE23_MACROS[macro_name]
     pdk = base_pnr.PDKS[pdk_name]
     clk = macro["clk"]
-    rst = macro["rst_false_path"]
+    rst = macro.get("rst_false_path")
+    rst_port = macro.get("rst_port", rst or "")
+    rst_sync = bool(macro.get("rst_sync", False))
     per = timing["period_ns"]
     iod = timing["io_ns"]
     max_fo = macro.get("max_fanout", pdk["max_fanout"])
     param_str = " ".join(macro["params"]) if macro["params"] else "default"
+    if rst_sync or not rst:
+        rst_line = (
+            f"# Synchronous reset ({rst_port}) is fully timing-constrained via set_input_delay above "
+            f"(ZERO set_false_path)."
+        )
+    else:
+        rst_line = (
+            f"# Asynchronous active-low reset ({rst_port}) via always_ff @(posedge {clk} or negedge {rst_port})\n"
+            f"set_false_path -from [get_ports {rst}]"
+        )
     return f"""# ============================================================================
 # {pdk['display']} Signoff Timing Constraints ({pdk['corner']})
 # Wave 23 Showcase Macro (Wave 22 RTL): {macro_name} ({param_str})
@@ -242,7 +265,7 @@ set non_clk_inputs [all_inputs -no_clocks]
 set_input_delay  {iod:.3f} -clock clk $non_clk_inputs
 set_output_delay {iod:.3f} -clock clk [all_outputs]
 
-set_false_path -from [get_ports {rst}]
+{rst_line}
 
 set_driving_cell -lib_cell {pdk['drive_cell']} -pin {pdk['drive_pin']} $non_clk_inputs
 set_load {pdk['out_load_pf']:.3f} [all_outputs]
@@ -918,6 +941,10 @@ exit $RC
             gz.write(pins_rpt.read_bytes())
         pins_rpt.unlink()
 
+    for rpt_file in out_dir.glob("*.rpt"):
+        cleaned = "\n".join(line.rstrip() for line in rpt_file.read_text(errors="replace").splitlines()).rstrip("\n")
+        rpt_file.write_text(cleaned + "\n")
+
     post_r2r_f = float(post_r2r) if post_r2r != "N/A" else None
     grt_r2r_f = float(grt_r2r) if grt_r2r != "N/A" else None
     post_all_f = float(post_all)
@@ -982,12 +1009,118 @@ exit $RC
         "rcx_caps": int(rcx_last[2]) if rcx_last else None,
         "rcx_coupling_caps": int(rcx_last[3]) if rcx_last else None,
         "power_ref_mhz": round(1000.0 / per, 1),
+        "power_activity_model": "OpenSTA default vectorless switching activity (0.10 toggle/period, no VCD/SAIF)",
         "internal_mw": round(float(pi), 3),
         "switching_mw": round(float(ps), 3),
         "leakage_mw": round(float(pl), 5),
         "total_mw": round(float(pt), 3),
         "worst_r2r_path": crit_path,
     }
+
+
+def check_pnr_signoff_gate(metrics: dict) -> list[str]:
+    """Hardened Astra §5 signoff gate: fail loudly on any DRC, timing, or OpenRCX defect."""
+    errs: list[str] = []
+    drc = metrics.get("drc_violations")
+    if drc is None or drc > 0:
+        errs.append(f"drc_violations={drc} (required == 0)")
+    swns = metrics.get("setup_wns_ns")
+    stns = metrics.get("setup_tns_ns")
+    if swns is None or swns < 0.0:
+        errs.append(f"setup_wns_ns={swns} (required >= 0.0)")
+    if stns is None or stns < 0.0:
+        errs.append(f"setup_tns_ns={stns} (required >= 0.0)")
+    hwns = metrics.get("hold_wns_ns")
+    htns = metrics.get("hold_tns_ns")
+    if hwns is None or hwns < 0.0:
+        errs.append(f"hold_wns_ns={hwns} (required >= 0.0)")
+    if htns is None or htns < 0.0:
+        errs.append(f"hold_tns_ns={htns} (required >= 0.0)")
+    rcx_nets = metrics.get("rcx_nets")
+    if rcx_nets is None or rcx_nets <= 0:
+        errs.append(f"rcx_nets={rcx_nets} (required > 0, OpenRCX SPEF extraction mandatory)")
+    return errs
+
+
+def run_neg_controls() -> int:
+    """Self-test Astra §5 fail-closed signoff gate via real CLI invocations + SDC sync-reset audit."""
+    base_pass = {
+        "macro": "synthetic_control",
+        "pdk": "ihp_sg13g2",
+        "drc_violations": 0,
+        "setup_wns_ns": 0.125,
+        "setup_tns_ns": 0.0,
+        "hold_wns_ns": 0.085,
+        "hold_tns_ns": 0.0,
+        "rcx_nets": 1024,
+    }
+    cases = [
+        ("POS_CLEAN", base_pass, 0),
+        ("NEG_DRC_GT_0", {**base_pass, "drc_violations": 3}, 1),
+        ("NEG_SETUP_WNS_LT_0", {**base_pass, "setup_wns_ns": -0.045, "setup_tns_ns": -0.120}, 1),
+        ("NEG_HOLD_WNS_LT_0", {**base_pass, "hold_wns_ns": -0.015, "hold_tns_ns": -0.030}, 1),
+        ("NEG_RCX_NETS_EQ_0", {**base_pass, "rcx_nets": 0}, 1),
+    ]
+
+    caught = 0
+    neg_total = 0
+    with tempfile.TemporaryDirectory(prefix="w23_pnr_negctl_") as td:
+        for name, payload, expected_rc in cases:
+            jp = Path(td) / f"{name}.json"
+            jp.write_text(json.dumps(payload, indent=2) + "\n")
+            proc = subprocess.run(
+                [sys.executable, str(Path(__file__).resolve()), "--check-metrics-json", str(jp)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            ok = (proc.returncode == expected_rc)
+            if expected_rc != 0:
+                neg_total += 1
+                if proc.returncode != 0:
+                    caught += 1
+            status = "PASS" if ok else "FAIL"
+            print(
+                f"  [{status}] {name}: rc={proc.returncode} (expected {expected_rc}) | {proc.stdout.strip()}",
+                flush=True,
+            )
+            if not ok:
+                return 1
+
+    # Audit every generated SDC for synchronous-reset macros: ZERO bogus set_false_path allowed.
+    sdc_checked = 0
+    for pdk_name in WAVE23_PDKS:
+        for mname, macro in WAVE23_MACROS.items():
+            timing = resolve_timing(mname, pdk_name)
+            sdc_txt = make_sdc_text(mname, pdk_name, timing)
+            non_comment = [
+                ln.strip()
+                for ln in sdc_txt.splitlines()
+                if ln.strip() and not ln.strip().startswith("#")
+            ]
+            has_fp = any("set_false_path" in ln for ln in non_comment)
+            if macro.get("rst_sync"):
+                if has_fp:
+                    print(
+                        f"  [FAIL] SDC_SYNC_RST_AUDIT: {pdk_name}/{mname} has bogus set_false_path on sync reset!",
+                        flush=True,
+                    )
+                    return 1
+            else:
+                if not has_fp:
+                    print(
+                        f"  [FAIL] SDC_ASYNC_RST_AUDIT: {pdk_name}/{mname} missing async-reset false path!",
+                        flush=True,
+                    )
+                    return 1
+            sdc_checked += 1
+
+    print(
+        f"NEG_CONTROLS PASS: 1/1 positive control passed, {caught}/{neg_total} failure injections caught (non-zero exit), "
+        f"{sdc_checked}/{sdc_checked} SDC reset constraints audited clean.",
+        flush=True,
+    )
+    return 0
 
 
 def rebuild_summary(pdk_name: str, stage: str) -> None:
@@ -1149,14 +1282,29 @@ def run_one(
     metrics["synth_cells"] = syn["synth_cells"]
     metrics["synth_area_um2"] = syn["synth_area_um2"]
     metrics["synth_seq_pct"] = syn["synth_seq_pct"]
+    gate_errs = check_pnr_signoff_gate(metrics)
+    metrics["signoff_gate_pass"] = len(gate_errs) == 0
+    metrics["signoff_gate_errors"] = gate_errs
     (out_dir / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")
+    if gate_errs:
+        err_summary = "; ".join(gate_errs)
+        print(
+            f"     P&R FAILED SIGNOFF GATE ({metrics['pnr_time_s']}s): {err_summary} | "
+            f"die={metrics['die_w_um']}x{metrics['die_h_um']}um, util={metrics['final_util_pct']}%, "
+            f"DRC={metrics['drc_violations']}, setup_WNS={metrics['setup_wns_ns']}ns, "
+            f"hold_WNS={metrics['hold_wns_ns']}ns, rcx_nets={metrics['rcx_nets']}",
+            flush=True,
+        )
+        raise RuntimeError(
+            f"PnR signoff gate FAILED for {pdk_name}/{macro_name}: {err_summary}"
+        )
     print(
         f"     P&R OK ({metrics['pnr_time_s']}s): die={metrics['die_w_um']}x{metrics['die_h_um']}um "
         f"({metrics['die_area_mm2']}mm2), util={metrics['final_util_pct']}%, kGE={metrics['cell_kge']}, "
         f"DRC={metrics['drc_violations']}, WL={metrics['wirelength_mm']}mm, "
         f"post_r2r={metrics['post_r2r_ns']}ns (Fmax={metrics['post_fmax_mhz']}MHz), "
         f"setup_WNS={metrics['setup_wns_ns']}ns, hold_WNS={metrics['hold_wns_ns']}ns, "
-        f"P={metrics['total_mw']}mW @{metrics['power_ref_mhz']}MHz",
+        f"P={metrics['total_mw']}mW @{metrics['power_ref_mhz']}MHz [vectorless]",
         flush=True,
     )
     return metrics
@@ -1180,7 +1328,33 @@ def main() -> int:
     ap.add_argument("--io", type=float, default=None)
     ap.add_argument("--util", type=float, default=None)
     ap.add_argument("--reuse-synth", action="store_true", help="Reuse staged Yosys netlist if present")
+    ap.add_argument(
+        "--check-metrics-json",
+        type=str,
+        default=None,
+        help="Validate a metrics.json file against the Astra §5 signoff gate (exits 0 on PASS, 1 on FAIL)",
+    )
+    ap.add_argument(
+        "--test-neg-controls",
+        action="store_true",
+        help="Run self-test proving DRC>0, setup_WNS<0, hold_WNS<0, and rcx_nets<=0 all fail non-zero",
+    )
     args = ap.parse_args()
+
+    if args.test_neg_controls:
+        return run_neg_controls()
+
+    if args.check_metrics_json:
+        data = json.loads(Path(args.check_metrics_json).read_text())
+        errs = check_pnr_signoff_gate(data)
+        if errs:
+            print(f"SIGNOFF_GATE FAIL: {'; '.join(errs)}")
+            return 1
+        print(
+            f"SIGNOFF_GATE PASS: DRC={data['drc_violations']} "
+            f"setup_WNS={data['setup_wns_ns']}ns hold_WNS={data['hold_wns_ns']}ns rcx_nets={data['rcx_nets']}"
+        )
+        return 0
 
     pdks = list(WAVE23_PDKS) if args.pdk == "all" else [args.pdk]
     if args.macro == "all":

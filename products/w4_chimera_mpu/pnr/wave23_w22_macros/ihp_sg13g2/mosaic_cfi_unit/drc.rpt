@@ -1,0 +1,7 @@
+# TritonRoute Detailed Route DRC Signoff -- mosaic_cfi_unit (IHP 130nm BiCMOS SG13G2 (ihp-sg13g2))
+Routing layers       : Metal2-Metal5 (clock: Metal3-Metal5)
+Final DRC violations : 0
+Total wire length    : 646236 um (646.236 mm)
+Total vias           : 57079
+Wirelength by layer  : Metal1=0 um, Metal2=266010 um, Metal3=308261 um, Metal4=50932 um, Metal5=21032 um, TopMetal1=0 um, TopMetal2=0 um
+DRT violation log    : CLEAN (0 violations)

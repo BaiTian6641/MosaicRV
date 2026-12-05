@@ -3,7 +3,7 @@
   "module": "mosaic_cfi_unit",
   "pdk": "nangate45",
   "params": [],
-  "synth_time_s": 4.5,
+  "synth_time_s": 4.73,
   "synth_cells": 5903,
   "synth_area_um2": 14289.79,
   "synth_kge": 17.91,

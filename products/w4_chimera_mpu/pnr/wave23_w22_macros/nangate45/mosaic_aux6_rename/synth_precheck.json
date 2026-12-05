@@ -7,11 +7,11 @@
     "-GPHYS_AUX_N=16",
     "-GBR_CKPTS=8"
   ],
-  "synth_time_s": 8.41,
-  "synth_cells": 6762,
-  "synth_area_um2": 9358.68,
-  "synth_kge": 11.73,
-  "synth_seq_pct": 20.68,
+  "synth_time_s": 7.47,
+  "synth_cells": 6185,
+  "synth_area_um2": 8704.85,
+  "synth_kge": 10.91,
+  "synth_seq_pct": 22.23,
   "io_port_bits": 283,
   "pin_order_check": {
     "west": 94,
@@ -22,7 +22,7 @@
     "unmatched_pins": 0,
     "multi_matched_pins": 0
   },
-  "wire_bits": 7291,
+  "wire_bits": 6714,
   "zero_dlatch_mod_div": true,
   "recommended_util_pct": 38.0
 }

@@ -1,0 +1,7 @@
+# TritonRoute Detailed Route DRC Signoff -- mosaic_chimera_vm_fetch (Nangate45 45nm Open Cell Library (nangate45))
+Routing layers       : metal2-metal10 (clock: metal4-metal10)
+Final DRC violations : 0
+Total wire length    : 247862 um (247.862 mm)
+Total vias           : 59953
+Wirelength by layer  : metal1=0 um, metal2=71178 um, metal3=91064 um, metal4=34721 um, metal5=37947 um, metal6=12839 um, metal7=110 um, metal8=0 um, metal9=0 um, metal10=0 um
+DRT violation log    : CLEAN (0 violations)

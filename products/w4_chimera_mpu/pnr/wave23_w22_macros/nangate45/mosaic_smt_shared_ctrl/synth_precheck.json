@@ -3,7 +3,7 @@
   "module": "mosaic_smt_shared_ctrl",
   "pdk": "nangate45",
   "params": [],
-  "synth_time_s": 0.54,
+  "synth_time_s": 0.6,
   "synth_cells": 490,
   "synth_area_um2": 653.03,
   "synth_kge": 0.82,

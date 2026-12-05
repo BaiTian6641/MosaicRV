@@ -1,0 +1,62 @@
+=== REGISTER-TO-REGISTER HOLD CRITICAL PATH ===
+Startpoint: _11928_ (rising edge-triggered flip-flop clocked by clk)
+Endpoint: _11928_ (rising edge-triggered flip-flop clocked by clk)
+Path Group: clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock clk (rise edge)
+   0.117    0.117   clock network delay (propagated)
+   0.000    0.117 ^ _11928_/CK (DFF_X1)
+   0.085    0.202 v _11928_/Q (DFF_X1)
+   0.014    0.216 ^ _10777_/ZN (NAND2_X1)
+   0.012    0.228 v _10779_/ZN (AOI21_X1)
+   0.000    0.228 v _11928_/D (DFF_X1)
+            0.228   data arrival time
+
+   0.000    0.000   clock clk (rise edge)
+   0.117    0.117   clock network delay (propagated)
+   0.030    0.147   clock uncertainty
+   0.000    0.147   clock reconvergence pessimism
+            0.147 ^ _11928_/CK (DFF_X1)
+   0.003    0.150   library hold time
+            0.150   data required time
+-----------------------------------------------------------
+            0.150   data required time
+           -0.228   data arrival time
+-----------------------------------------------------------
+            0.078   slack (MET)
+
+
+
+
+=== FULL-DESIGN HOLD CRITICAL PATH ===
+Startpoint: _11928_ (rising edge-triggered flip-flop clocked by clk)
+Endpoint: _11928_ (rising edge-triggered flip-flop clocked by clk)
+Path Group: clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock clk (rise edge)
+   0.117    0.117   clock network delay (propagated)
+   0.000    0.117 ^ _11928_/CK (DFF_X1)
+   0.085    0.202 v _11928_/Q (DFF_X1)
+   0.014    0.216 ^ _10777_/ZN (NAND2_X1)
+   0.012    0.228 v _10779_/ZN (AOI21_X1)
+   0.000    0.228 v _11928_/D (DFF_X1)
+            0.228   data arrival time
+
+   0.000    0.000   clock clk (rise edge)
+   0.117    0.117   clock network delay (propagated)
+   0.030    0.147   clock uncertainty
+   0.000    0.147   clock reconvergence pessimism
+            0.147 ^ _11928_/CK (DFF_X1)
+   0.003    0.150   library hold time
+            0.150   data required time
+-----------------------------------------------------------
+            0.150   data required time
+           -0.228   data arrival time
+-----------------------------------------------------------
+            0.078   slack (MET)

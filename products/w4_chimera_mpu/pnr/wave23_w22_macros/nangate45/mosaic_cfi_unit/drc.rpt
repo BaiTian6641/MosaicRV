@@ -1,0 +1,7 @@
+# TritonRoute Detailed Route DRC Signoff -- mosaic_cfi_unit (Nangate45 45nm Open Cell Library (nangate45))
+Routing layers       : metal2-metal10 (clock: metal4-metal10)
+Final DRC violations : 0
+Total wire length    : 213947 um (213.947 mm)
+Total vias           : 54252
+Wirelength by layer  : metal1=0 um, metal2=62279 um, metal3=74995 um, metal4=37750 um, metal5=31536 um, metal6=7162 um, metal7=224 um, metal8=0 um, metal9=0 um, metal10=0 um
+DRT violation log    : CLEAN (0 violations)
