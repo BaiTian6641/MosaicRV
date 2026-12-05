@@ -12,7 +12,8 @@ module mosaic_vec_exec_pool #(
     parameter int unsigned GEN_W=7, ROB_INDEX_W=6, UOP_INDEX_W=3,
     parameter bit          COMPACT_PIPE128   = 1'b0,
     parameter int unsigned COMPACT_VPU_LANES = 1,
-    parameter int unsigned VEC_FP64_MODE     = 1
+    parameter int unsigned VEC_FP64_MODE     = 1,
+    parameter bit          ENABLE_VEC_CRYPTO = 1'b1
 ) (
     input logic clk_i, rst_i, flush_i,
     input logic [4:0] quota_i,
@@ -78,6 +79,45 @@ module mosaic_vec_exec_pool #(
     assert (COMPACT_VPU_LANES == 1 || COMPACT_VPU_LANES == 2)
       else $fatal(1, "COMPACT_VPU_LANES must be 1 or 2");
   end
+
+  localparam logic [4:0] VEC_FAM_CRYPTO = 5'd17;
+  logic crypto_req_c, pool_exec_valid_c;
+  assign crypto_req_c      = ENABLE_VEC_CRYPTO && exec_valid_i && !exec_fp_i &&
+                             (exec_family_i == VEC_FAM_CRYPTO);
+  assign pool_exec_valid_c = exec_valid_i && !crypto_req_c;
+
+  // Internal pool outputs (muxed with optional Wave 22 Zvkng/Zvksg/Zvbc unit)
+  logic                  pool_exec_busy, pool_exec_done, pool_exec_illegal, pool_exec_trap, pool_exec_sat;
+  logic [6:0]            pool_exec_trap_elem;
+  logic [7:0]            pool_exec_elems, pool_exec_cur;
+  logic [63:0]           pool_exec_acc;
+  logic [4:0]            pool_fflags_pending, pool_fflags_arch;
+  logic                  pool_o_commit;
+  logic [4:0]            pool_o_commit_fflags;
+  logic [15:0]           pool_o_commit_ctr;
+  logic                  pool_o_macro_pending;
+  logic [31:0]           pool_o_src_rd_ctr, pool_o_fpu_issues;
+  logic [7:0]            pool_o_fpu_latency, pool_o_last_latency;
+  logic [4:0]            pool_active_slots;
+  logic [S-1:0]          pool_wave_read_done, pool_numeric_req, pool_numeric_rsp;
+  logic [S-1:0]          pool_comp_valid;
+  logic [S*7-1:0]        pool_comp_index;
+  logic [S*64-1:0]       pool_comp_data;
+  logic [S*GEN_W-1:0]    pool_comp_gen;
+  logic [S*ROB_INDEX_W-1:0] pool_comp_rob_index;
+  logic [S*UOP_INDEX_W-1:0] pool_comp_uop_index;
+  logic [S-1:0]          pool_vrf_rd_valid;
+  logic [S*5-1:0]        pool_vrf_rd_base;
+  logic [S*7-1:0]        pool_vrf_rd_elem;
+  logic [S*3-1:0]        pool_vrf_rd_sew;
+  logic [S*4-1:0]        pool_vrf_rd_lmul;
+  logic [S*16-1:0]       pool_vrf_rd_tag;
+  logic [S-1:0]          pool_vrf_wr_valid;
+  logic [S*5-1:0]        pool_vrf_wr_base;
+  logic [S*7-1:0]        pool_vrf_wr_elem;
+  logic [S*3-1:0]        pool_vrf_wr_sew;
+  logic [S*4-1:0]        pool_vrf_wr_lmul;
+  logic [S*64-1:0]       pool_vrf_wr_data;
 
   if (COMPACT_PIPE128) begin : g_compact_pipe128
     // ========================================================================
@@ -1217,52 +1257,52 @@ module mosaic_vec_exec_pool #(
 
     // Drive all S slots cleanly (slot 0 active, slots 1..S-1 tied off)
     always_comb begin : compact_slot_outputs
-      vrf_rd_valid_o   = '0;
-      vrf_rd_base_o    = '0;
-      vrf_rd_elem_o    = '0;
-      vrf_rd_sew_o     = '0;
-      vrf_rd_lmul_o    = '0;
-      vrf_rd_tag_o     = '0;
-      vrf_wr_valid_o   = '0;
-      vrf_wr_base_o    = '0;
-      vrf_wr_elem_o    = '0;
-      vrf_wr_sew_o     = '0;
-      vrf_wr_lmul_o    = '0;
-      vrf_wr_data_o    = '0;
-      comp_valid_o     = '0;
-      comp_index_o     = '0;
-      comp_data_o      = '0;
-      comp_gen_o       = '0;
-      comp_rob_index_o = '0;
-      comp_uop_index_o = '0;
-      wave_read_done_o = '0;
-      numeric_req_o    = '0;
-      numeric_rsp_o    = '0;
+      pool_vrf_rd_valid   = '0;
+      pool_vrf_rd_base    = '0;
+      pool_vrf_rd_elem    = '0;
+      pool_vrf_rd_sew     = '0;
+      pool_vrf_rd_lmul    = '0;
+      pool_vrf_rd_tag     = '0;
+      pool_vrf_wr_valid   = '0;
+      pool_vrf_wr_base    = '0;
+      pool_vrf_wr_elem    = '0;
+      pool_vrf_wr_sew     = '0;
+      pool_vrf_wr_lmul    = '0;
+      pool_vrf_wr_data    = '0;
+      pool_comp_valid     = '0;
+      pool_comp_index     = '0;
+      pool_comp_data      = '0;
+      pool_comp_gen       = '0;
+      pool_comp_rob_index = '0;
+      pool_comp_uop_index = '0;
+      pool_wave_read_done = '0;
+      pool_numeric_req    = '0;
+      pool_numeric_rsp    = '0;
 
-      vrf_rd_valid_o[0]    = s0_rd_v_c && !flush_i;
-      vrf_rd_base_o[4:0]   = s0_rd_base_c;
-      vrf_rd_elem_o[6:0]   = s0_rd_elem_c;
-      vrf_rd_sew_o[2:0]    = s0_rd_sew_c;
-      vrf_rd_lmul_o[3:0]   = s0_rd_lmul_c;
-      vrf_rd_tag_o[15:0]   = s0_rd_tag_c;
+      pool_vrf_rd_valid[0]    = s0_rd_v_c && !flush_i;
+      pool_vrf_rd_base[4:0]   = s0_rd_base_c;
+      pool_vrf_rd_elem[6:0]   = s0_rd_elem_c;
+      pool_vrf_rd_sew[2:0]    = s0_rd_sew_c;
+      pool_vrf_rd_lmul[3:0]   = s0_rd_lmul_c;
+      pool_vrf_rd_tag[15:0]   = s0_rd_tag_c;
 
-      vrf_wr_valid_o[0]    = s0_wr_v_c;
-      vrf_wr_base_o[4:0]   = s0_wr_base_c;
-      vrf_wr_elem_o[6:0]   = s0_wr_elem_c;
-      vrf_wr_sew_o[2:0]    = s0_wr_sew_c;
-      vrf_wr_lmul_o[3:0]   = s0_wr_lmul_c;
-      vrf_wr_data_o[63:0]  = s0_wr_data_c;
+      pool_vrf_wr_valid[0]    = s0_wr_v_c;
+      pool_vrf_wr_base[4:0]   = s0_wr_base_c;
+      pool_vrf_wr_elem[6:0]   = s0_wr_elem_c;
+      pool_vrf_wr_sew[2:0]    = s0_wr_sew_c;
+      pool_vrf_wr_lmul[3:0]   = s0_wr_lmul_c;
+      pool_vrf_wr_data[63:0]  = s0_wr_data_c;
 
-      comp_valid_o[0]                   = (c_state_q == C_COMP) && !flush_i;
-      comp_index_o[6:0]                 = c_elem_base_c;
-      comp_data_o[63:0]                 = c_res_d_q[63:0];
-      comp_gen_o[GEN_W-1:0]             = c_gen_q;
-      comp_rob_index_o[ROB_INDEX_W-1:0] = c_rob_q;
-      comp_uop_index_o[UOP_INDEX_W-1:0] = c_uop_q;
+      pool_comp_valid[0]                   = (c_state_q == C_COMP) && !flush_i;
+      pool_comp_index[6:0]                 = c_elem_base_c;
+      pool_comp_data[63:0]                 = c_res_d_q[63:0];
+      pool_comp_gen[GEN_W-1:0]             = c_gen_q;
+      pool_comp_rob_index[ROB_INDEX_W-1:0] = c_rob_q;
+      pool_comp_uop_index[UOP_INDEX_W-1:0] = c_uop_q;
 
-      wave_read_done_o[0] = (c_state_q >= C_VPU_ISS) && (c_state_q != C_IDLE);
-      numeric_req_o[0]    = c_fp_q && vpu_req_valid_c && vpu_req_ready_c;
-      numeric_rsp_o[0]    = c_fp_q && vpu_rsp_valid_c;
+      pool_wave_read_done[0] = (c_state_q >= C_VPU_ISS) && (c_state_q != C_IDLE);
+      pool_numeric_req[0]    = c_fp_q && vpu_req_valid_c && vpu_req_ready_c;
+      pool_numeric_rsp[0]    = c_fp_q && vpu_rsp_valid_c;
     end
 
     // ARCH-P2-05: Clamp c_elems_q increment to remaining c_vl_q
@@ -1341,7 +1381,7 @@ module mosaic_vec_exec_pool #(
 
         case (c_state_q)
           C_IDLE: begin
-            if (exec_valid_i) begin
+            if (pool_exec_valid_c) begin
               c_epoch_q         <= c_epoch_q + 8'd1;
               c_reg_idx_q       <= 4'd0;
               c_reg_end_q       <= in_reg_cnt_c;
@@ -1687,7 +1727,7 @@ module mosaic_vec_exec_pool #(
 
     // Compact pool bulk payload registers (clock-only, unreset)
     always_ff @(posedge clk_i) begin : compact_pay_ff
-      if (c_state_q == C_IDLE && exec_valid_i) begin
+      if (c_state_q == C_IDLE && pool_exec_valid_c) begin
         c_fp_q        <= exec_fp_i;
         c_mask_q      <= exec_mask_en_i;
         c_vta_q       <= cfg_vtype_i[6];
@@ -1785,26 +1825,26 @@ module mosaic_vec_exec_pool #(
     end
 
     // Top-level pool status outputs
-    assign exec_busy_o       = (c_state_q != C_IDLE);
-    assign exec_done_o       = (c_state_q == C_FINISH) && !flush_i;
-    assign exec_illegal_o    = c_illegal_q;
-    assign exec_trap_o       = c_trap_q;
-    assign exec_trap_elem_o  = 7'd0;
-    assign exec_sat_o        = c_sat_q;
-    assign exec_elems_o      = c_elems_q;
-    assign exec_cur_o        = (c_state_q >= CA_INIT) ? ca_cur_q : {1'b0, c_elem_base_c};
-    assign exec_acc_o        = c_res_d_q[63:0];
-    assign fflags_pending_o  = c_flags_q;
-    assign fflags_arch_o     = c_arch_q;
-    assign o_commit_o        = c_commit_q && !flush_i;
-    assign o_commit_fflags_o = c_commit_flags_q;
-    assign o_commit_ctr_o    = c_commit_ctr_q;
-    assign o_macro_pending_o = c_macro_pending_q;
-    assign o_src_rd_ctr_o    = c_src_rd_ctr_q;
-    assign o_fpu_issues_o    = vpu_fpu_issues_c;
-    assign o_fpu_latency_o   = vpu_fpu_lat_c;
-    assign o_last_latency_o  = c_last_lat_q;
-    assign active_slots_o    = c_quota_q;
+    assign pool_exec_busy       = (c_state_q != C_IDLE);
+    assign pool_exec_done       = (c_state_q == C_FINISH) && !flush_i;
+    assign pool_exec_illegal    = c_illegal_q;
+    assign pool_exec_trap       = c_trap_q;
+    assign pool_exec_trap_elem  = 7'd0;
+    assign pool_exec_sat        = c_sat_q;
+    assign pool_exec_elems      = c_elems_q;
+    assign pool_exec_cur        = (c_state_q >= CA_INIT) ? ca_cur_q : {1'b0, c_elem_base_c};
+    assign pool_exec_acc        = c_res_d_q[63:0];
+    assign pool_fflags_pending  = c_flags_q;
+    assign pool_fflags_arch     = c_arch_q;
+    assign pool_o_commit        = c_commit_q && !flush_i;
+    assign pool_o_commit_fflags = c_commit_flags_q;
+    assign pool_o_commit_ctr    = c_commit_ctr_q;
+    assign pool_o_macro_pending = c_macro_pending_q;
+    assign pool_o_src_rd_ctr    = c_src_rd_ctr_q;
+    assign pool_o_fpu_issues    = vpu_fpu_issues_c;
+    assign pool_o_fpu_latency   = vpu_fpu_lat_c;
+    assign pool_o_last_latency  = c_last_lat_q;
+    assign pool_active_slots    = c_quota_q;
 
   end else begin : g_legacy_pool
 
@@ -1916,35 +1956,35 @@ module mosaic_vec_exec_pool #(
     assign read_done_c[s] = (fp_q ? fp_read_done[s] : alu_read_done[s]) || done_c[s];
   end
   assign writes_allowed_c = serial_q || (&read_done_c);
-  assign exec_busy_o = state_q != IDLE;
-  assign exec_done_o = state_q == FINISH && !flush_i;
-  assign exec_illegal_o = illegal_q;
-  assign exec_trap_o = trap_q;
-  assign exec_trap_elem_o = trap_elem_q;
-  assign exec_sat_o = sat_q;
-  assign exec_elems_o = elems_q;
-  assign exec_cur_o = selected[0].cur;
-  assign exec_acc_o = selected[0].acc;
-  assign active_slots_o = quota_q;
-  assign wave_read_done_o = read_done_c & active_c;
-  assign fflags_pending_o = flags_q;
-  assign fflags_arch_o = arch_q;
-  assign o_commit_o = commit_q && !flush_i;
-  assign o_commit_fflags_o = commit_flags_q;
-  assign o_commit_ctr_o = commit_ctr_q;
-  assign o_macro_pending_o = macro_pending_q;
-  assign o_src_rd_ctr_o = source_ctr_q;
-  assign o_fpu_issues_o = numeric_ctr_q;
+  assign pool_exec_busy = state_q != IDLE;
+  assign pool_exec_done = state_q == FINISH && !flush_i;
+  assign pool_exec_illegal = illegal_q;
+  assign pool_exec_trap = trap_q;
+  assign pool_exec_trap_elem = trap_elem_q;
+  assign pool_exec_sat = sat_q;
+  assign pool_exec_elems = elems_q;
+  assign pool_exec_cur = selected[0].cur;
+  assign pool_exec_acc = selected[0].acc;
+  assign pool_active_slots = quota_q;
+  assign pool_wave_read_done = read_done_c & active_c;
+  assign pool_fflags_pending = flags_q;
+  assign pool_fflags_arch = arch_q;
+  assign pool_o_commit = commit_q && !flush_i;
+  assign pool_o_commit_fflags = commit_flags_q;
+  assign pool_o_commit_ctr = commit_ctr_q;
+  assign pool_o_macro_pending = macro_pending_q;
+  assign pool_o_src_rd_ctr = source_ctr_q;
+  assign pool_o_fpu_issues = numeric_ctr_q;
   // A pool observation covers the active physical lanes, not just slot zero.
   always_comb begin : leg_lat_comb
-    o_fpu_latency_o = '0;
-    o_last_latency_o = '0;
+    pool_o_fpu_latency = '0;
+    pool_o_last_latency = '0;
     for (int s=0; s<S; s++) begin
       if (active_c[s]) begin
-        if (fpu_latency[s*8 +: 8] > o_fpu_latency_o)
-          o_fpu_latency_o = fpu_latency[s*8 +: 8];
-        if (last_latency[s*8 +: 8] > o_last_latency_o)
-          o_last_latency_o = last_latency[s*8 +: 8];
+        if (fpu_latency[s*8 +: 8] > pool_o_fpu_latency)
+          pool_o_fpu_latency = fpu_latency[s*8 +: 8];
+        if (last_latency[s*8 +: 8] > pool_o_last_latency)
+          pool_o_last_latency = last_latency[s*8 +: 8];
       end
     end
   end
@@ -1957,11 +1997,11 @@ module mosaic_vec_exec_pool #(
       source_inc=0;
       numeric_inc=0;
       for (int s=0; s<S; s++) begin
-        if (!fp_q && vrf_rd_valid_o[s] && vrf_rd_gnt_i[s] &&
+        if (!fp_q && pool_vrf_rd_valid[s] && vrf_rd_gnt_i[s] &&
             selected[s].rd_tag == 16'h2000) source_inc++;
-        if (numeric_req_o[s]) numeric_inc++;
+        if (pool_numeric_req[s]) numeric_inc++;
       end
-      if (state_q == IDLE && exec_valid_i) source_ctr_q <= 0;
+      if (state_q == IDLE && pool_exec_valid_c) source_ctr_q <= 0;
       else source_ctr_q <= source_ctr_q + source_inc;
       numeric_ctr_q <= numeric_ctr_q + numeric_inc;
     end
@@ -1975,47 +2015,47 @@ module mosaic_vec_exec_pool #(
       vrf_rd_rsp_tag_i[s*16 +: 16] == rd_expected_q[s*16 +: 16] &&
       vrf_rd_rsp_tag_i[s*16+8 +: 8] == epoch_q && state_q == RUN && !flush_i;
     assign rsp_role_c[s*16 +: 16] = {vrf_rd_rsp_tag_i[s*16 +: 4], 12'd0};
-    assign vrf_rd_valid_o[s] = selected[s].rd_valid && active_c[s] &&
+    assign pool_vrf_rd_valid[s] = selected[s].rd_valid && active_c[s] &&
       !rd_pending_q[s] && state_q == RUN && !flush_i;
-    assign vrf_rd_base_o[s*5 +: 5] = selected[s].rd_base;
-    assign vrf_rd_elem_o[s*7 +: 7] = selected[s].rd_elem;
-    assign vrf_rd_sew_o[s*3 +: 3] = selected[s].rd_sew;
-    assign vrf_rd_lmul_o[s*4 +: 4] = selected[s].rd_lmul;
-    assign vrf_rd_tag_o[s*16 +: 16] = {epoch_q, 4'd0, selected[s].rd_tag[15:12]};
+    assign pool_vrf_rd_base[s*5 +: 5] = selected[s].rd_base;
+    assign pool_vrf_rd_elem[s*7 +: 7] = selected[s].rd_elem;
+    assign pool_vrf_rd_sew[s*3 +: 3] = selected[s].rd_sew;
+    assign pool_vrf_rd_lmul[s*4 +: 4] = selected[s].rd_lmul;
+    assign pool_vrf_rd_tag[s*16 +: 16] = {epoch_q, 4'd0, selected[s].rd_tag[15:12]};
     `ifdef MOSAIC_VEC_POOL_MUTANT_LOST_LANE
     localparam bit LostLane = (s > 0);
 `else
     localparam bit LostLane = 1'b0;
 `endif
-    assign vrf_wr_valid_o[s] = (LostLane == 0) && selected[s].wr_valid && active_c[s] &&
+    assign pool_vrf_wr_valid[s] = (LostLane == 0) && selected[s].wr_valid && active_c[s] &&
       writes_allowed_c && state_q == RUN && !flush_i;
-    assign vrf_wr_base_o[s*5 +: 5] = selected[s].wr_base;
+    assign pool_vrf_wr_base[s*5 +: 5] = selected[s].wr_base;
     `ifdef MOSAIC_VEC_POOL_MUTANT_ALIAS_CLOBBER
-    assign vrf_wr_elem_o[s*7 +: 7] = (!serial_q && s > 0) ? wave_q[6:0] : selected[s].wr_elem;
+    assign pool_vrf_wr_elem[s*7 +: 7] = (!serial_q && s > 0) ? wave_q[6:0] : selected[s].wr_elem;
 `else
-    assign vrf_wr_elem_o[s*7 +: 7] = selected[s].wr_elem;
+    assign pool_vrf_wr_elem[s*7 +: 7] = selected[s].wr_elem;
 `endif
-    assign vrf_wr_sew_o[s*3 +: 3] = selected[s].wr_sew;
-    assign vrf_wr_lmul_o[s*4 +: 4] = selected[s].wr_lmul;
-    assign vrf_wr_data_o[s*64 +: 64] = selected[s].wr_data;
-    assign wr_gnt_c[s] = (vrf_wr_gnt_i[s] && vrf_wr_valid_o[s]) ||
+    assign pool_vrf_wr_sew[s*3 +: 3] = selected[s].wr_sew;
+    assign pool_vrf_wr_lmul[s*4 +: 4] = selected[s].wr_lmul;
+    assign pool_vrf_wr_data[s*64 +: 64] = selected[s].wr_data;
+    assign wr_gnt_c[s] = (vrf_wr_gnt_i[s] && pool_vrf_wr_valid[s]) ||
       (LostLane && selected[s].wr_valid && writes_allowed_c && state_q == RUN && !flush_i);
-    assign comp_valid_o[s] = selected[s].comp_valid && active_c[s] &&
+    assign pool_comp_valid[s] = selected[s].comp_valid && active_c[s] &&
       state_q == RUN && !flush_i;
-    assign comp_index_o[s*7 +: 7] = selected[s].comp_index;
-    assign comp_data_o[s*64 +: 64] = selected[s].comp_data;
-    assign comp_gen_o[s*GEN_W +: GEN_W] = gen_q;
-    assign comp_rob_index_o[s*ROB_INDEX_W +: ROB_INDEX_W] = rob_q;
-    assign comp_uop_index_o[s*UOP_INDEX_W +: UOP_INDEX_W] = uop_q;
+    assign pool_comp_index[s*7 +: 7] = selected[s].comp_index;
+    assign pool_comp_data[s*64 +: 64] = selected[s].comp_data;
+    assign pool_comp_gen[s*GEN_W +: GEN_W] = gen_q;
+    assign pool_comp_rob_index[s*ROB_INDEX_W +: ROB_INDEX_W] = rob_q;
+    assign pool_comp_uop_index[s*UOP_INDEX_W +: UOP_INDEX_W] = uop_q;
     always_ff @(posedge clk_i) begin
       if (rst_i || flush_i) begin
         rd_pending_q[s] <= 1'b0;
         rd_expected_q[s*16 +: 16] <= 16'd0;
       end else begin
         if (rsp_valid_c[s]) rd_pending_q[s] <= 1'b0;
-        if (vrf_rd_valid_o[s] && vrf_rd_gnt_i[s]) begin
+        if (pool_vrf_rd_valid[s] && vrf_rd_gnt_i[s]) begin
           rd_pending_q[s] <= 1'b1;
-          rd_expected_q[s*16 +: 16] <= vrf_rd_tag_o[s*16 +: 16];
+          rd_expected_q[s*16 +: 16] <= pool_vrf_rd_tag[s*16 +: 16];
         end
       end
     end
@@ -2051,7 +2091,7 @@ module mosaic_vec_exec_pool #(
       .exec_elems_o(alu[s].elems),
       .exec_cur_o(alu[s].cur),
       .exec_acc_o(alu[s].acc),
-      .vrf_rd_gnt_i(vrf_rd_gnt_i[s] && vrf_rd_valid_o[s] && (fp_q == 0)),
+      .vrf_rd_gnt_i(vrf_rd_gnt_i[s] && pool_vrf_rd_valid[s] && (fp_q == 0)),
       .vrf_rd_rsp_valid_i(rsp_valid_c[s] && (fp_q == 0)),
       .vrf_rd_rsp_tag_i(rsp_role_c[s*16 +: 16]),
       .vrf_rd_rsp_data_i(vrf_rd_rsp_data_i[s*64 +: 64]),
@@ -2129,7 +2169,7 @@ module mosaic_vec_exec_pool #(
       .exec_elems_o(fp[s].elems),
       .exec_cur_o(fp[s].cur),
       .exec_acc_o(fp[s].acc),
-      .vrf_rd_gnt_i(vrf_rd_gnt_i[s] && vrf_rd_valid_o[s] && fp_q),
+      .vrf_rd_gnt_i(vrf_rd_gnt_i[s] && pool_vrf_rd_valid[s] && fp_q),
       .vrf_rd_rsp_valid_i(rsp_valid_c[s] && fp_q),
       .vrf_rd_rsp_tag_i(rsp_role_c[s*16 +: 16]),
       .vrf_rd_rsp_data_i(vrf_rd_rsp_data_i[s*64 +: 64]),
@@ -2151,8 +2191,8 @@ module mosaic_vec_exec_pool #(
       .commit_valid_i(1'b0),
       .flush_i(flush_i),
       .o_fflags_pending_o(fp[s].flags),
-      .numeric_req_o(numeric_req_o[s]),
-      .numeric_rsp_o(numeric_rsp_o[s]),
+      .numeric_req_o(pool_numeric_req[s]),
+      .numeric_rsp_o(pool_numeric_rsp[s]),
       .exec_busy_o(),
       .exec_writes_o(),
       .o_fflags_arch_o(),
@@ -2203,7 +2243,7 @@ module mosaic_vec_exec_pool #(
         flags_q <= 0;
       end
       case (state_q)
-        IDLE: if (exec_valid_i) begin
+        IDLE: if (pool_exec_valid_c) begin
           state_q<=LAUNCH;
           macro_pending_q<=0;
           fp_q<=exec_fp_i; serial_q<=!eligible_c; mask_q<=exec_mask_en_i;
@@ -2260,6 +2300,527 @@ module mosaic_vec_exec_pool #(
     end
   end
 
+  end
+
+  // ==========================================================================
+  // Wave 22: NIST-Exact Vector Cryptography (`Zvkng`/`Zvksg`/`Zvbc` + `Zkt`)
+  // Intercepts `exec_family_i == 5'd17` (`!exec_fp_i`) cleanly above both
+  // `g_compact_pipe128` and `g_legacy_pool` with ZERO impact on non-crypto ops.
+  // ==========================================================================
+  if (ENABLE_VEC_CRYPTO) begin : g_vec_crypto
+    typedef enum logic [4:0] {
+      CR_IDLE        = 5'd0,
+      CR_RD_VS2_LO   = 5'd1,
+      CR_RD_VS2_HI   = 5'd2,
+      CR_RD_VS2_HILO = 5'd3,
+      CR_RD_VS2_HIHI = 5'd4,
+      CR_RD_VS1_LO   = 5'd5,
+      CR_RD_VS1_HI   = 5'd6,
+      CR_RD_VS1_HILO = 5'd7,
+      CR_RD_VS1_HIHI = 5'd8,
+      CR_RD_VD_LO    = 5'd9,
+      CR_RD_VD_HI    = 5'd10,
+      CR_RD_VD_HILO  = 5'd11,
+      CR_RD_VD_HIHI  = 5'd12,
+      CR_ISS         = 5'd13,
+      CR_WAIT        = 5'd14,
+      CR_WR_LO       = 5'd15,
+      CR_WR_HI       = 5'd16,
+      CR_WR_HILO     = 5'd17,
+      CR_WR_HIHI     = 5'd18,
+      CR_COMP        = 5'd19,
+      CR_FINISH      = 5'd20
+    } cr_state_t;
+
+    cr_state_t              cr_state_q;
+    logic                   cr_rd_pend_q;
+    logic [1:0]             cr_pipe_live_q;
+    logic [7:0]             cr_epoch_q;
+    logic [3:0]             cr_reg_idx_q, cr_reg_end_q;
+    logic                   cr_illegal_q;
+    logic [7:0]             cr_elems_q, cr_last_lat_q;
+    logic [3:0]             cr_op_q;
+    logic [1:0]             cr_form_q;
+    logic [2:0]             cr_vsew_q;
+    logic [4:0]             cr_vd_q, cr_vs1_q, cr_vs2_q, cr_rcon_q;
+    logic [7:0]             cr_vl_q;
+    logic [6:0]             cr_vstart_q;
+    logic                   cr_sha512_q;
+    logic [GEN_W-1:0]       cr_gen_q;
+    logic [ROB_INDEX_W-1:0] cr_rob_q;
+    logic [UOP_INDEX_W-1:0] cr_uop_q;
+    logic [15:0]            cr_rd_tag_q;
+    logic [127:0]           cr_vs2_lo_q, cr_vs2_hi_q;
+    logic [127:0]           cr_vs1_lo_q, cr_vs1_hi_q;
+    logic [127:0]           cr_vd_lo_q,  cr_vd_hi_q;
+    logic [127:0]           cr_res_lo_q, cr_res_hi_q;
+
+    logic [2:0]             cr_in_vsew_c, cr_in_lmul_c;
+    logic [3:0]             cr_in_max_regs_c, cr_in_reg_end_c;
+    logic [7:0]             cr_in_regs_raw_c;
+    logic                   cr_in_sha512_c, cr_in_clmul_c, cr_in_illegal_c, cr_in_noop_c;
+
+    always_comb begin : p_cr_in_dec
+      cr_in_vsew_c   = cfg_vtype_i[5:3];
+      cr_in_lmul_c   = cfg_vtype_i[2:0];
+      cr_in_sha512_c = (cr_in_vsew_c == 3'b011) &&
+                       ((exec_op_i == 4'd6) || (exec_op_i == 4'd7) || (exec_op_i == 4'd14));
+      cr_in_clmul_c  = (exec_op_i == 4'd0) || (exec_op_i == 4'd1);
+      case (cr_in_lmul_c)
+        3'd0:    cr_in_max_regs_c = 4'd1;
+        3'd1:    cr_in_max_regs_c = 4'd2;
+        3'd2:    cr_in_max_regs_c = 4'd4;
+        3'd3:    cr_in_max_regs_c = 4'd8;
+        default: cr_in_max_regs_c = 4'd0;
+      endcase
+      cr_in_noop_c    = (cfg_vl_i == 8'd0);
+      cr_in_illegal_c = 1'b0;
+      if (cfg_vtype_i[63] || (cr_in_lmul_c > 3'd3) || exec_mask_en_i) begin
+        cr_in_illegal_c = 1'b1;
+      end else if (!cr_in_noop_c) begin
+        if (cfg_vstart_i != 7'd0) begin
+          cr_in_illegal_c = 1'b1;
+        end else if (cr_in_sha512_c) begin
+          if ((cr_in_lmul_c == 3'd0) || (cfg_vl_i[1:0] != 2'd0))
+            cr_in_illegal_c = 1'b1;
+        end else if (cr_in_clmul_c) begin
+          if (cr_in_vsew_c != 3'b011)
+            cr_in_illegal_c = 1'b1;
+        end else begin
+          if ((cr_in_vsew_c != 3'b010) || (cfg_vl_i[1:0] != 2'd0))
+            cr_in_illegal_c = 1'b1;
+        end
+      end
+      cr_in_regs_raw_c = (cr_in_vsew_c == 3'b011)
+                         ? ((cfg_vl_i + 8'd1) >> 1)
+                         : ((cfg_vl_i + 8'd3) >> 2);
+      if (cr_in_regs_raw_c > {4'd0, cr_in_max_regs_c})
+        cr_in_reg_end_c = cr_in_max_regs_c;
+      else if (cr_in_regs_raw_c == 8'd0)
+        cr_in_reg_end_c = 4'd1;
+      else
+        cr_in_reg_end_c = cr_in_regs_raw_c[3:0];
+    end
+
+    logic cr_need_vs1_c, cr_vs2_scalar_c, cr_is_clmul_q_c;
+    logic [3:0] cr_reg_step_c;
+    logic [6:0] cr_elem_base_c;
+    logic [7:0] cr_elems_per_iter_c, cr_elems_clamped_c;
+
+    assign cr_need_vs1_c      = (cr_op_q == 4'd0) || (cr_op_q == 4'd1) ||
+                                (cr_op_q == 4'd2) || (cr_op_q == 4'd6) ||
+                                (cr_op_q == 4'd7) || (cr_op_q == 4'd9) ||
+                                (cr_op_q == 4'd14);
+    assign cr_vs2_scalar_c    = (cr_form_q == 2'd1);
+    assign cr_is_clmul_q_c    = (cr_op_q == 4'd0) || (cr_op_q == 4'd1);
+    assign cr_reg_step_c      = cr_sha512_q ? 4'd2 : 4'd1;
+    assign cr_elem_base_c     = (cr_vsew_q == 3'b011)
+                                ? {2'd0, cr_reg_idx_q, 1'b0}
+                                : {1'b0, cr_reg_idx_q, 2'b00};
+    assign cr_elems_per_iter_c = (cr_vsew_q == 3'b011)
+                                 ? (cr_sha512_q ? 8'd4 : 8'd2)
+                                 : 8'd4;
+    assign cr_elems_clamped_c = (({1'b0, cr_elems_q} + {1'b0, cr_elems_per_iter_c}) > {1'b0, cr_vl_q})
+                                ? cr_vl_q : (cr_elems_q + cr_elems_per_iter_c);
+
+    // Instantiate NIST-exact Zvkng/Zvksg/Zvbc + Zkt fixed-latency unit
+    logic        cr_req_ready_w, cr_resp_valid_w, cr_resp_illegal_w;
+    logic [127:0] cr_resp_lo_w, cr_resp_hi_w;
+    logic [3:0]  cr_resp_lat_w;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic        cr_unused_ready_c;
+    assign cr_unused_ready_c = cr_req_ready_w;
+    /* verilator lint_on UNUSEDSIGNAL */
+
+    /* verilator lint_off SYNCASYNCNET */
+    wire cr_rst_n_c = !rst_i;
+    /* verilator lint_on SYNCASYNCNET */
+
+    mosaic_vec_crypto #(
+      .VLEN           (VLEN),
+      .CRYPTO_LATENCY (2)
+    ) u_vec_crypto (
+      .clk                   (clk_i),
+      .rst_n                 (cr_rst_n_c),
+      .req_valid_i           ((cr_state_q == CR_ISS) && !flush_i),
+      .op_sel_i              (cr_op_q),
+      .vsew_i                (cr_vsew_q),
+      .vl_i                  (cr_vl_q[6:0]),
+      .vstart_i              (cr_vstart_q),
+      .vs1_data_i            (cr_vs1_lo_q),
+      .vs2_data_i            (cr_vs2_lo_q),
+      .vd_old_data_i         (cr_vd_lo_q),
+      .rcon_imm_i            (cr_rcon_q),
+      .req_ready_o           (cr_req_ready_w),
+      .resp_valid_o          (cr_resp_valid_w),
+      .resp_illegal_o        (cr_resp_illegal_w),
+      .resp_data_o           (cr_resp_lo_w),
+      .resp_latency_cycles_o (cr_resp_lat_w),
+      .vs1_hi_data_i         (cr_vs1_hi_q),
+      .vs2_hi_data_i         (cr_vs2_hi_q),
+      .vd_old_hi_data_i      (cr_vd_hi_q),
+      .resp_hi_data_o        (cr_resp_hi_w)
+    );
+
+    // Slot-0 VRF read/write driver for crypto unit
+    logic        cr_rd_v_c, cr_wr_v_c, cr_rd_rsp_ok_c;
+    logic [4:0]  cr_rd_base_c, cr_wr_base_c;
+    logic [6:0]  cr_rd_elem_c, cr_wr_elem_c;
+    logic [15:0] cr_rd_tag_c;
+    logic [63:0] cr_wr_data_c;
+    logic [4:0]  cr_vs2_base_c, cr_vs1_base_c, cr_vd_base_c;
+
+    assign cr_vs2_base_c  = cr_vs2_scalar_c ? cr_vs2_q : (cr_vs2_q + {1'b0, cr_reg_idx_q});
+    assign cr_vs1_base_c  = cr_vs1_q + {1'b0, cr_reg_idx_q};
+    assign cr_vd_base_c   = cr_vd_q  + {1'b0, cr_reg_idx_q};
+    assign cr_rd_tag_c    = {cr_epoch_q, 3'd7, cr_state_q};
+    assign cr_rd_rsp_ok_c = vrf_rd_rsp_valid_i[0] && cr_rd_pend_q && !flush_i &&
+                            (vrf_rd_rsp_tag_i[0 +: 16] == cr_rd_tag_q);
+
+    always_comb begin : p_cr_vrf_drv
+      cr_rd_v_c    = 1'b0;
+      cr_rd_base_c = 5'd0;
+      cr_rd_elem_c = 7'd0;
+      case (cr_state_q)
+        CR_RD_VS2_LO:   begin cr_rd_v_c = !cr_rd_pend_q; cr_rd_base_c = cr_vs2_base_c;        cr_rd_elem_c = 7'd0; end
+        CR_RD_VS2_HI:   begin cr_rd_v_c = !cr_rd_pend_q; cr_rd_base_c = cr_vs2_base_c;        cr_rd_elem_c = 7'd1; end
+        CR_RD_VS2_HILO: begin cr_rd_v_c = !cr_rd_pend_q; cr_rd_base_c = cr_vs2_base_c + 5'd1; cr_rd_elem_c = 7'd0; end
+        CR_RD_VS2_HIHI: begin cr_rd_v_c = !cr_rd_pend_q; cr_rd_base_c = cr_vs2_base_c + 5'd1; cr_rd_elem_c = 7'd1; end
+        CR_RD_VS1_LO:   begin cr_rd_v_c = !cr_rd_pend_q; cr_rd_base_c = cr_vs1_base_c;        cr_rd_elem_c = 7'd0; end
+        CR_RD_VS1_HI:   begin cr_rd_v_c = !cr_rd_pend_q; cr_rd_base_c = cr_vs1_base_c;        cr_rd_elem_c = 7'd1; end
+        CR_RD_VS1_HILO: begin cr_rd_v_c = !cr_rd_pend_q; cr_rd_base_c = cr_vs1_base_c + 5'd1; cr_rd_elem_c = 7'd0; end
+        CR_RD_VS1_HIHI: begin cr_rd_v_c = !cr_rd_pend_q; cr_rd_base_c = cr_vs1_base_c + 5'd1; cr_rd_elem_c = 7'd1; end
+        CR_RD_VD_LO:    begin cr_rd_v_c = !cr_rd_pend_q; cr_rd_base_c = cr_vd_base_c;         cr_rd_elem_c = 7'd0; end
+        CR_RD_VD_HI:    begin cr_rd_v_c = !cr_rd_pend_q; cr_rd_base_c = cr_vd_base_c;         cr_rd_elem_c = 7'd1; end
+        CR_RD_VD_HILO:  begin cr_rd_v_c = !cr_rd_pend_q; cr_rd_base_c = cr_vd_base_c  + 5'd1; cr_rd_elem_c = 7'd0; end
+        CR_RD_VD_HIHI:  begin cr_rd_v_c = !cr_rd_pend_q; cr_rd_base_c = cr_vd_base_c  + 5'd1; cr_rd_elem_c = 7'd1; end
+        default:        cr_rd_v_c = 1'b0;
+      endcase
+
+      cr_wr_v_c    = 1'b0;
+      cr_wr_base_c = cr_vd_base_c;
+      cr_wr_elem_c = 7'd0;
+      cr_wr_data_c = cr_res_lo_q[63:0];
+      case (cr_state_q)
+        CR_WR_LO:   begin cr_wr_v_c = !flush_i; cr_wr_base_c = cr_vd_base_c;        cr_wr_elem_c = 7'd0; cr_wr_data_c = cr_res_lo_q[63:0];   end
+        CR_WR_HI:   begin cr_wr_v_c = !flush_i; cr_wr_base_c = cr_vd_base_c;        cr_wr_elem_c = 7'd1; cr_wr_data_c = cr_res_lo_q[127:64]; end
+        CR_WR_HILO: begin cr_wr_v_c = !flush_i; cr_wr_base_c = cr_vd_base_c + 5'd1; cr_wr_elem_c = 7'd0; cr_wr_data_c = cr_res_hi_q[63:0];   end
+        CR_WR_HIHI: begin cr_wr_v_c = !flush_i; cr_wr_base_c = cr_vd_base_c + 5'd1; cr_wr_elem_c = 7'd1; cr_wr_data_c = cr_res_hi_q[127:64]; end
+        default:    cr_wr_v_c = 1'b0;
+      endcase
+    end
+
+    always_ff @(posedge clk_i) begin : p_cr_fsm
+      if (rst_i) begin
+        cr_state_q     <= CR_IDLE;
+        cr_rd_pend_q   <= 1'b0;
+        cr_pipe_live_q <= 2'b00;
+        cr_epoch_q     <= 8'd0;
+        cr_reg_idx_q   <= 4'd0;
+        cr_reg_end_q   <= 4'd1;
+        cr_illegal_q   <= 1'b0;
+        cr_elems_q     <= 8'd0;
+        cr_last_lat_q  <= 8'd0;
+        cr_op_q        <= 4'd0;
+        cr_form_q      <= 2'd0;
+        cr_vsew_q      <= 3'd0;
+        cr_vd_q        <= 5'd0;
+        cr_vs1_q       <= 5'd0;
+        cr_vs2_q       <= 5'd0;
+        cr_rcon_q      <= 5'd0;
+        cr_vl_q        <= 8'd0;
+        cr_vstart_q    <= 7'd0;
+        cr_sha512_q    <= 1'b0;
+        cr_gen_q       <= '0;
+        cr_rob_q       <= '0;
+        cr_uop_q       <= '0;
+        cr_rd_tag_q    <= 16'd0;
+        cr_vs2_lo_q    <= 128'd0;
+        cr_vs2_hi_q    <= 128'd0;
+        cr_vs1_lo_q    <= 128'd0;
+        cr_vs1_hi_q    <= 128'd0;
+        cr_vd_lo_q     <= 128'd0;
+        cr_vd_hi_q     <= 128'd0;
+        cr_res_lo_q    <= 128'd0;
+        cr_res_hi_q    <= 128'd0;
+      end else if (flush_i) begin
+        cr_state_q     <= CR_IDLE;
+        cr_rd_pend_q   <= 1'b0;
+        cr_pipe_live_q <= 2'b00;
+        cr_epoch_q     <= cr_epoch_q + 8'd1;
+      end else begin
+        cr_pipe_live_q <= {cr_pipe_live_q[0], (cr_state_q == CR_ISS)};
+
+        if (cr_rd_v_c && vrf_rd_gnt_i[0]) begin
+          cr_rd_pend_q <= 1'b1;
+          cr_rd_tag_q  <= cr_rd_tag_c;
+        end
+
+        case (cr_state_q)
+          CR_IDLE: begin
+            if (crypto_req_c) begin
+              cr_epoch_q   <= cr_epoch_q + 8'd1;
+              cr_reg_idx_q <= 4'd0;
+              cr_reg_end_q <= cr_in_reg_end_c;
+              cr_illegal_q <= cr_in_illegal_c;
+              cr_elems_q   <= 8'd0;
+              cr_op_q      <= exec_op_i;
+              cr_form_q    <= exec_form_i;
+              cr_vsew_q    <= cr_in_vsew_c;
+              cr_vd_q      <= exec_vd_i;
+              cr_vs1_q     <= exec_vs1_i;
+              cr_vs2_q     <= exec_vs2_i;
+              cr_rcon_q    <= exec_scalar_i[4:0];
+              cr_vl_q      <= cfg_vl_i;
+              cr_vstart_q  <= cfg_vstart_i;
+              cr_sha512_q  <= cr_in_sha512_c;
+              cr_gen_q     <= exec_gen_i;
+              cr_rob_q     <= exec_rob_index_i;
+              cr_uop_q     <= exec_uop_index_i;
+              if (cr_in_illegal_c || cr_in_noop_c)
+                cr_state_q <= CR_FINISH;
+              else
+                cr_state_q <= CR_RD_VS2_LO;
+            end
+          end
+
+          CR_RD_VS2_LO: if (cr_rd_rsp_ok_c) begin
+            cr_rd_pend_q       <= 1'b0;
+            cr_vs2_lo_q[63:0]  <= vrf_rd_rsp_data_i[63:0];
+            cr_state_q         <= CR_RD_VS2_HI;
+          end
+          CR_RD_VS2_HI: if (cr_rd_rsp_ok_c) begin
+            cr_rd_pend_q        <= 1'b0;
+            cr_vs2_lo_q[127:64] <= vrf_rd_rsp_data_i[63:0];
+            if (cr_sha512_q)        cr_state_q <= CR_RD_VS2_HILO;
+            else if (cr_need_vs1_c) cr_state_q <= CR_RD_VS1_LO;
+            else                    cr_state_q <= CR_RD_VD_LO;
+          end
+          CR_RD_VS2_HILO: if (cr_rd_rsp_ok_c) begin
+            cr_rd_pend_q       <= 1'b0;
+            cr_vs2_hi_q[63:0]  <= vrf_rd_rsp_data_i[63:0];
+            cr_state_q         <= CR_RD_VS2_HIHI;
+          end
+          CR_RD_VS2_HIHI: if (cr_rd_rsp_ok_c) begin
+            cr_rd_pend_q        <= 1'b0;
+            cr_vs2_hi_q[127:64] <= vrf_rd_rsp_data_i[63:0];
+            cr_state_q          <= cr_need_vs1_c ? CR_RD_VS1_LO : CR_RD_VD_LO;
+          end
+
+          CR_RD_VS1_LO: if (cr_rd_rsp_ok_c) begin
+            cr_rd_pend_q       <= 1'b0;
+            cr_vs1_lo_q[63:0]  <= vrf_rd_rsp_data_i[63:0];
+            cr_state_q         <= CR_RD_VS1_HI;
+          end
+          CR_RD_VS1_HI: if (cr_rd_rsp_ok_c) begin
+            cr_rd_pend_q        <= 1'b0;
+            cr_vs1_lo_q[127:64] <= vrf_rd_rsp_data_i[63:0];
+            cr_state_q          <= cr_sha512_q ? CR_RD_VS1_HILO : CR_RD_VD_LO;
+          end
+          CR_RD_VS1_HILO: if (cr_rd_rsp_ok_c) begin
+            cr_rd_pend_q       <= 1'b0;
+            cr_vs1_hi_q[63:0]  <= vrf_rd_rsp_data_i[63:0];
+            cr_state_q         <= CR_RD_VS1_HIHI;
+          end
+          CR_RD_VS1_HIHI: if (cr_rd_rsp_ok_c) begin
+            cr_rd_pend_q        <= 1'b0;
+            cr_vs1_hi_q[127:64] <= vrf_rd_rsp_data_i[63:0];
+            cr_state_q          <= CR_RD_VD_LO;
+          end
+
+          CR_RD_VD_LO: if (cr_rd_rsp_ok_c) begin
+            cr_rd_pend_q      <= 1'b0;
+            cr_vd_lo_q[63:0]  <= vrf_rd_rsp_data_i[63:0];
+            cr_state_q        <= CR_RD_VD_HI;
+          end
+          CR_RD_VD_HI: if (cr_rd_rsp_ok_c) begin
+            cr_rd_pend_q       <= 1'b0;
+            cr_vd_lo_q[127:64] <= vrf_rd_rsp_data_i[63:0];
+            cr_state_q         <= cr_sha512_q ? CR_RD_VD_HILO : CR_ISS;
+          end
+          CR_RD_VD_HILO: if (cr_rd_rsp_ok_c) begin
+            cr_rd_pend_q      <= 1'b0;
+            cr_vd_hi_q[63:0]  <= vrf_rd_rsp_data_i[63:0];
+            cr_state_q        <= CR_RD_VD_HIHI;
+          end
+          CR_RD_VD_HIHI: if (cr_rd_rsp_ok_c) begin
+            cr_rd_pend_q       <= 1'b0;
+            cr_vd_hi_q[127:64] <= vrf_rd_rsp_data_i[63:0];
+            cr_state_q         <= CR_ISS;
+          end
+
+          CR_ISS: begin
+            cr_state_q <= CR_WAIT;
+          end
+          CR_WAIT: if (cr_resp_valid_w && cr_pipe_live_q[1]) begin
+            cr_last_lat_q <= {4'd0, cr_resp_lat_w};
+            if (cr_resp_illegal_w) begin
+              cr_illegal_q <= 1'b1;
+              cr_state_q   <= CR_FINISH;
+            end else begin
+              cr_res_lo_q[63:0]   <= cr_resp_lo_w[63:0];
+              cr_res_lo_q[127:64] <= (cr_is_clmul_q_c && (({1'b0, cr_elem_base_c} + 8'd1) >= cr_vl_q))
+                                     ? cr_vd_lo_q[127:64] : cr_resp_lo_w[127:64];
+              cr_res_hi_q         <= cr_resp_hi_w;
+              cr_elems_q          <= cr_elems_clamped_c;
+              cr_state_q          <= CR_WR_LO;
+            end
+          end
+
+          CR_WR_LO:   if (vrf_wr_gnt_i[0]) cr_state_q <= CR_WR_HI;
+          CR_WR_HI:   if (vrf_wr_gnt_i[0]) cr_state_q <= cr_sha512_q ? CR_WR_HILO : CR_COMP;
+          CR_WR_HILO: if (vrf_wr_gnt_i[0]) cr_state_q <= CR_WR_HIHI;
+          CR_WR_HIHI: if (vrf_wr_gnt_i[0]) cr_state_q <= CR_COMP;
+
+          CR_COMP: if (comp_ready_i[0]) begin
+            if ((cr_reg_idx_q + cr_reg_step_c) >= cr_reg_end_q) begin
+              cr_state_q <= CR_FINISH;
+            end else begin
+              cr_reg_idx_q <= cr_reg_idx_q + cr_reg_step_c;
+              cr_state_q   <= CR_RD_VS2_LO;
+            end
+          end
+          CR_FINISH: cr_state_q <= CR_IDLE;
+          default:   cr_state_q <= CR_IDLE;
+        endcase
+      end
+    end
+
+    logic cr_active_c;
+    assign cr_active_c = (cr_state_q != CR_IDLE);
+
+    assign exec_busy_o       = cr_active_c ? 1'b1 : pool_exec_busy;
+    assign exec_done_o       = cr_active_c ? ((cr_state_q == CR_FINISH) && !flush_i) : pool_exec_done;
+    assign exec_illegal_o    = cr_active_c ? cr_illegal_q : pool_exec_illegal;
+    assign exec_trap_o       = cr_active_c ? 1'b0 : pool_exec_trap;
+    assign exec_trap_elem_o  = cr_active_c ? 7'd0 : pool_exec_trap_elem;
+    assign exec_sat_o        = cr_active_c ? 1'b0 : pool_exec_sat;
+    assign exec_elems_o      = cr_active_c ? cr_elems_q : pool_exec_elems;
+    assign exec_cur_o        = cr_active_c ? {1'b0, cr_elem_base_c} : pool_exec_cur;
+    assign exec_acc_o        = cr_active_c ? cr_res_lo_q[63:0] : pool_exec_acc;
+    assign fflags_pending_o  = pool_fflags_pending;
+    assign fflags_arch_o     = pool_fflags_arch;
+    assign o_commit_o        = pool_o_commit;
+    assign o_commit_fflags_o = pool_o_commit_fflags;
+    assign o_commit_ctr_o    = pool_o_commit_ctr;
+    assign o_macro_pending_o = pool_o_macro_pending;
+    assign o_src_rd_ctr_o    = pool_o_src_rd_ctr;
+    assign o_fpu_issues_o    = pool_o_fpu_issues;
+    assign o_fpu_latency_o   = pool_o_fpu_latency;
+    assign o_last_latency_o  = cr_active_c ? cr_last_lat_q : pool_o_last_latency;
+    assign active_slots_o    = cr_active_c ? 5'd1 : pool_active_slots;
+
+    always_comb begin : p_cr_slot_mux
+      if (cr_active_c) begin
+        vrf_rd_valid_o   = '0;
+        vrf_rd_base_o    = '0;
+        vrf_rd_elem_o    = '0;
+        vrf_rd_sew_o     = '0;
+        vrf_rd_lmul_o    = '0;
+        vrf_rd_tag_o     = '0;
+        vrf_wr_valid_o   = '0;
+        vrf_wr_base_o    = '0;
+        vrf_wr_elem_o    = '0;
+        vrf_wr_sew_o     = '0;
+        vrf_wr_lmul_o    = '0;
+        vrf_wr_data_o    = '0;
+        comp_valid_o     = '0;
+        comp_index_o     = '0;
+        comp_data_o      = '0;
+        comp_gen_o       = '0;
+        comp_rob_index_o = '0;
+        comp_uop_index_o = '0;
+        wave_read_done_o = '0;
+        numeric_req_o    = '0;
+        numeric_rsp_o    = '0;
+
+        vrf_rd_valid_o[0]    = cr_rd_v_c && !flush_i;
+        vrf_rd_base_o[4:0]   = cr_rd_base_c;
+        vrf_rd_elem_o[6:0]   = cr_rd_elem_c;
+        vrf_rd_sew_o[2:0]    = 3'd6;
+        vrf_rd_lmul_o[3:0]   = 4'd0;
+        vrf_rd_tag_o[15:0]   = cr_rd_tag_c;
+
+        vrf_wr_valid_o[0]    = cr_wr_v_c;
+        vrf_wr_base_o[4:0]   = cr_wr_base_c;
+        vrf_wr_elem_o[6:0]   = cr_wr_elem_c;
+        vrf_wr_sew_o[2:0]    = 3'd6;
+        vrf_wr_lmul_o[3:0]   = 4'd0;
+        vrf_wr_data_o[63:0]  = cr_wr_data_c;
+
+        comp_valid_o[0]                   = (cr_state_q == CR_COMP) && !flush_i;
+        comp_index_o[6:0]                 = cr_elem_base_c;
+        comp_data_o[63:0]                 = cr_res_lo_q[63:0];
+        comp_gen_o[GEN_W-1:0]             = cr_gen_q;
+        comp_rob_index_o[ROB_INDEX_W-1:0] = cr_rob_q;
+        comp_uop_index_o[UOP_INDEX_W-1:0] = cr_uop_q;
+        wave_read_done_o[0]               = (cr_state_q >= CR_ISS);
+      end else begin
+        vrf_rd_valid_o   = pool_vrf_rd_valid;
+        vrf_rd_base_o    = pool_vrf_rd_base;
+        vrf_rd_elem_o    = pool_vrf_rd_elem;
+        vrf_rd_sew_o     = pool_vrf_rd_sew;
+        vrf_rd_lmul_o    = pool_vrf_rd_lmul;
+        vrf_rd_tag_o     = pool_vrf_rd_tag;
+        vrf_wr_valid_o   = pool_vrf_wr_valid;
+        vrf_wr_base_o    = pool_vrf_wr_base;
+        vrf_wr_elem_o    = pool_vrf_wr_elem;
+        vrf_wr_sew_o     = pool_vrf_wr_sew;
+        vrf_wr_lmul_o    = pool_vrf_wr_lmul;
+        vrf_wr_data_o    = pool_vrf_wr_data;
+        comp_valid_o     = pool_comp_valid;
+        comp_index_o     = pool_comp_index;
+        comp_data_o      = pool_comp_data;
+        comp_gen_o       = pool_comp_gen;
+        comp_rob_index_o = pool_comp_rob_index;
+        comp_uop_index_o = pool_comp_uop_index;
+        wave_read_done_o = pool_wave_read_done;
+        numeric_req_o    = pool_numeric_req;
+        numeric_rsp_o    = pool_numeric_rsp;
+      end
+    end
+  end else begin : g_no_vec_crypto
+    assign exec_busy_o       = pool_exec_busy;
+    assign exec_done_o       = pool_exec_done;
+    assign exec_illegal_o    = pool_exec_illegal;
+    assign exec_trap_o       = pool_exec_trap;
+    assign exec_trap_elem_o  = pool_exec_trap_elem;
+    assign exec_sat_o        = pool_exec_sat;
+    assign exec_elems_o      = pool_exec_elems;
+    assign exec_cur_o        = pool_exec_cur;
+    assign exec_acc_o        = pool_exec_acc;
+    assign fflags_pending_o  = pool_fflags_pending;
+    assign fflags_arch_o     = pool_fflags_arch;
+    assign o_commit_o        = pool_o_commit;
+    assign o_commit_fflags_o = pool_o_commit_fflags;
+    assign o_commit_ctr_o    = pool_o_commit_ctr;
+    assign o_macro_pending_o = pool_o_macro_pending;
+    assign o_src_rd_ctr_o    = pool_o_src_rd_ctr;
+    assign o_fpu_issues_o    = pool_o_fpu_issues;
+    assign o_fpu_latency_o   = pool_o_fpu_latency;
+    assign o_last_latency_o  = pool_o_last_latency;
+    assign active_slots_o    = pool_active_slots;
+    assign wave_read_done_o  = pool_wave_read_done;
+    assign numeric_req_o     = pool_numeric_req;
+    assign numeric_rsp_o     = pool_numeric_rsp;
+    assign comp_valid_o      = pool_comp_valid;
+    assign comp_index_o      = pool_comp_index;
+    assign comp_data_o       = pool_comp_data;
+    assign comp_gen_o        = pool_comp_gen;
+    assign comp_rob_index_o  = pool_comp_rob_index;
+    assign comp_uop_index_o  = pool_comp_uop_index;
+    assign vrf_rd_valid_o    = pool_vrf_rd_valid;
+    assign vrf_rd_base_o     = pool_vrf_rd_base;
+    assign vrf_rd_elem_o     = pool_vrf_rd_elem;
+    assign vrf_rd_sew_o      = pool_vrf_rd_sew;
+    assign vrf_rd_lmul_o     = pool_vrf_rd_lmul;
+    assign vrf_rd_tag_o      = pool_vrf_rd_tag;
+    assign vrf_wr_valid_o    = pool_vrf_wr_valid;
+    assign vrf_wr_base_o     = pool_vrf_wr_base;
+    assign vrf_wr_elem_o     = pool_vrf_wr_elem;
+    assign vrf_wr_sew_o      = pool_vrf_wr_sew;
+    assign vrf_wr_lmul_o     = pool_vrf_wr_lmul;
+    assign vrf_wr_data_o     = pool_vrf_wr_data;
   end
 endmodule
 `default_nettype wire

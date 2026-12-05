@@ -69,6 +69,7 @@ CORE_RTL     := $(CORE_RTL_DIR)/mosaic_ztso_snoop.sv \
                 $(CORE_RTL_DIR)/mosaic_amo_alu.sv \
                 $(CORE_RTL_DIR)/mosaic_amo_unit.sv \
                 $(CORE_RTL_DIR)/mosaic_arbiter.sv \
+                $(CORE_RTL_DIR)/mosaic_aux6_rename.sv \
                 $(CORE_RTL_DIR)/mosaic_bottleneck_ctrl.sv \
                 $(CORE_RTL_DIR)/mosaic_branch_cmp.sv \
                 $(CORE_RTL_DIR)/mosaic_branch_target.sv \
@@ -76,6 +77,15 @@ CORE_RTL     := $(CORE_RTL_DIR)/mosaic_ztso_snoop.sv \
                 $(CORE_RTL_DIR)/mosaic_cache_bank.sv \
                 $(CORE_RTL_DIR)/mosaic_cache_line_bridge.sv \
                 $(CORE_RTL_DIR)/mosaic_cfi_unit.sv \
+                $(CORE_RTL_DIR)/mosaic_chimera_cbc.sv \
+                $(CORE_RTL_DIR)/mosaic_chimera_ctrl.sv \
+                $(CORE_RTL_DIR)/mosaic_chimera_emitter.sv \
+                $(CORE_RTL_DIR)/mosaic_chimera_parsevm.sv \
+                $(CORE_RTL_DIR)/mosaic_chimera_uop_bridge.sv \
+                $(CORE_RTL_DIR)/mosaic_chimera_uop_cache.sv \
+                $(CORE_RTL_DIR)/mosaic_chimera_v2_fe.sv \
+                $(CORE_RTL_DIR)/mosaic_chimera_v25_fe.sv \
+                $(CORE_RTL_DIR)/mosaic_chimera_vm_fetch.sv \
                 $(CORE_RTL_DIR)/mosaic_cluster.sv \
                 $(CORE_RTL_DIR)/mosaic_cluster_bypass.sv \
                 $(CORE_RTL_DIR)/mosaic_csr.sv \
@@ -120,6 +130,7 @@ CORE_RTL     := $(CORE_RTL_DIR)/mosaic_ztso_snoop.sv \
                 $(CORE_RTL_DIR)/mosaic_rob.sv \
                 $(CORE_RTL_DIR)/mosaic_rva23_opt_unit.sv \
                 $(CORE_RTL_DIR)/mosaic_shadow_dvr.sv \
+                $(CORE_RTL_DIR)/mosaic_smt_shared_ctrl.sv \
                 $(CORE_RTL_DIR)/mosaic_steering.sv \
                 $(CORE_RTL_DIR)/mosaic_store_queue.sv \
                 $(CORE_RTL_DIR)/mosaic_tile_l0.sv \

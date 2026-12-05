@@ -79,6 +79,7 @@ module mosaic_cluster #(
     parameter int unsigned EXTRA_WU = 0,
     parameter bit          FUS_ALU_PER_LANE = 1'b0,
     parameter bit          HAS_RS3          = 1'b1,
+    parameter int unsigned NUM_THREADS      = 1,
     localparam int unsigned CL_EWU_N = (EXTRA_WU > 0) ? EXTRA_WU : 1,
     localparam int unsigned CL_FUS_LANES = (FUS_ALU_PER_LANE && (CL_ALU_PER_CLUSTER >= 2)) ? CL_ALU_PER_CLUSTER : 1,
     localparam int unsigned CL_FUS_LANE1 = (CL_FUS_LANES >= 2) ? 1 : 0
@@ -269,7 +270,11 @@ module mosaic_cluster #(
     input  logic                        fast_bypass_i = 1'b0,
     input  logic                        pflush_valid_i = 1'b0,
     input  logic [CL_IDX_W-1:0]         pflush_head_i = '0,
-    input  logic [CL_OCC_W-1:0]         pflush_keep_i = '0
+    input  logic [CL_OCC_W-1:0]         pflush_keep_i = '0,
+    // Wave 22: Per-ALU-lane exact `{C, V, Z, N/S, P, A}` aux6 flag writeback taps
+    output logic [CL_ALU_PER_CLUSTER-1:0]          aux6_wb_valid_o,
+    output logic [CL_ALU_PER_CLUSTER*CL_IDX_W-1:0] aux6_wb_rob_idx_o,
+    output logic [CL_ALU_PER_CLUSTER*6-1:0]        aux6_wb_flags_o
 );
 
   // -------------------------------------------------------------------- IQ
@@ -350,6 +355,9 @@ module mosaic_cluster #(
   assign iq_kill_gen     = kill_gen_q;
   assign iq_kill_younger = 1'b1;
 
+  // Forward-declared for Wave 22 per-lane aux6 writeback tap
+  logic [CL_ALU_PER_CLUSTER-1:0] is_alu, grant_fire;
+
   // ------------------------------------------------------------------- ALUs
   // Geometry is the generated count, bounded by the number of IQ candidates.
   logic [CL_XLEN-1:0] alu_result [CL_ALU_PER_CLUSTER];
@@ -359,15 +367,85 @@ module mosaic_cluster #(
       mosaic_cluster_contract_violation u_alu_units();
     end
     for (genvar lane = 0; lane < CL_ALU_PER_CLUSTER; lane++) begin : g_alu
+      logic [CL_XLEN-1:0] alu_b_eff_l;
+      logic [5:0]         alu_aux6_l;
+      assign alu_b_eff_l = (((lane == 0) && iq_grant_meta[0].fus_indep_br) || iq_grant_meta[lane].fus_alu1_use_imm)
+                           ? {{(CL_XLEN-12){iq_grant_meta[lane].fus_aux_imm12[11]}}, iq_grant_meta[lane].fus_aux_imm12}
+                           : iq_grant_b[lane];
       mosaic_alu #(.XLEN(CL_XLEN)) u_alu (
           .a      (iq_grant_a[lane]),
-          .b      ((((lane == 0) && iq_grant_meta[0].fus_indep_br) || iq_grant_meta[lane].fus_alu1_use_imm)
-                   ? {{(CL_XLEN-12){iq_grant_meta[lane].fus_aux_imm12[11]}}, iq_grant_meta[lane].fus_aux_imm12}
-                   : iq_grant_b[lane]),
+          .b      (alu_b_eff_l),
           .op     (iq_grant_meta[lane].alu_op),
           .result (alu_result[lane]),
           .zero   (alu_zero_unused[lane])
       );
+      // Wave 22: Exact `{C, V, Z, N/S, P, A}` flag tap matching mosaic_alu.sv
+      always_comb begin : p_lane_aux6
+        logic [CL_XLEN:0] sum65_v;
+        logic [32:0]      sum33_v;
+        /* verilator lint_off UNUSEDSIGNAL */
+        logic [4:0]       nib5_v;
+        /* verilator lint_on UNUSEDSIGNAL */
+        logic             fc_v, fv_v, fz_v, fn_v, fp_v, fa_v;
+        logic [CL_XLEN-1:0] a_v, b_v, r_v;
+        a_v     = iq_grant_a[lane];
+        b_v     = alu_b_eff_l;
+        r_v     = alu_result[lane];
+        sum65_v = {1'b0, a_v} + {1'b0, b_v};
+        sum33_v = {1'b0, a_v[31:0]} + {1'b0, b_v[31:0]};
+        nib5_v  = {1'b0, a_v[3:0]} + {1'b0, b_v[3:0]};
+        fc_v = 1'b0; fv_v = 1'b0; fa_v = 1'b0;
+        fz_v = (r_v == {CL_XLEN{1'b0}});
+        fn_v = r_v[CL_XLEN-1];
+        fp_v = ~(^r_v[7:0]);
+        case (iq_grant_meta[lane].alu_op)
+          mosaic_pkg::ALU_ADD: begin
+            fc_v = sum65_v[CL_XLEN];
+            fv_v = (a_v[CL_XLEN-1] == b_v[CL_XLEN-1]) && (sum65_v[CL_XLEN-1] != a_v[CL_XLEN-1]);
+            fz_v = (sum65_v[CL_XLEN-1:0] == {CL_XLEN{1'b0}});
+            fn_v = sum65_v[CL_XLEN-1];
+            fp_v = ~(^sum65_v[7:0]);
+            fa_v = nib5_v[4];
+          end
+          mosaic_pkg::ALU_SUB: begin
+            sum65_v = {1'b0, a_v} + {1'b0, ~b_v} + {{CL_XLEN{1'b0}}, 1'b1};
+            nib5_v  = {1'b0, a_v[3:0]} + {1'b0, ~b_v[3:0]} + 5'd1;
+            fc_v = ~sum65_v[CL_XLEN];
+            fv_v = (a_v[CL_XLEN-1] == ~b_v[CL_XLEN-1]) && (sum65_v[CL_XLEN-1] != a_v[CL_XLEN-1]);
+            fz_v = (sum65_v[CL_XLEN-1:0] == {CL_XLEN{1'b0}});
+            fn_v = sum65_v[CL_XLEN-1];
+            fp_v = ~(^sum65_v[7:0]);
+            fa_v = ~nib5_v[4];
+          end
+          mosaic_pkg::ALU_ADDW: begin
+            fc_v = sum33_v[32];
+            fv_v = (a_v[31] == b_v[31]) && (sum33_v[31] != a_v[31]);
+            fz_v = (sum33_v[31:0] == 32'd0);
+            fn_v = sum33_v[31];
+            fp_v = ~(^sum33_v[7:0]);
+            fa_v = nib5_v[4];
+          end
+          mosaic_pkg::ALU_SUBW: begin
+            sum33_v = {1'b0, a_v[31:0]} + {1'b0, ~b_v[31:0]} + 33'd1;
+            nib5_v  = {1'b0, a_v[3:0]} + {1'b0, ~b_v[3:0]} + 5'd1;
+            fc_v = ~sum33_v[32];
+            fv_v = (a_v[31] == ~b_v[31]) && (sum33_v[31] != a_v[31]);
+            fz_v = (sum33_v[31:0] == 32'd0);
+            fn_v = sum33_v[31];
+            fp_v = ~(^sum33_v[7:0]);
+            fa_v = ~nib5_v[4];
+          end
+          default: begin
+            fc_v = 1'b0;
+            fv_v = 1'b0;
+            fa_v = 1'b0;
+          end
+        endcase
+        alu_aux6_l = {fc_v, fv_v, fz_v, fn_v, fp_v, fa_v};
+      end
+      assign aux6_wb_valid_o[lane]                          = grant_fire[lane] && is_alu[lane];
+      assign aux6_wb_rob_idx_o[lane*CL_IDX_W +: CL_IDX_W]   = iq_grant_uop[lane][CL_UOP_ID_W-1 -: CL_IDX_W];
+      assign aux6_wb_flags_o[lane*6 +: 6]                   = alu_aux6_l;
     end
   endgenerate
 
@@ -623,7 +701,6 @@ module mosaic_cluster #(
   assign redir_req_taken     = rr_taken_q;
 
   // ----------------------------------------------------------------- routing
-  logic [CL_ALU_PER_CLUSTER-1:0] is_alu, grant_fire;
   logic is_branch, is_md, is_fp, is_other;
   always_comb begin
     is_branch = iq_grant_meta[0].class_ == mosaic_uop_pkg::UOP_BRANCH;
@@ -1050,7 +1127,8 @@ module mosaic_cluster #(
   mosaic_iq #(
       .EXTRA_WU        (EXTRA_WU),
       .FUS_ALU_ANY_LANE(FUS_ALU_PER_LANE && (CL_ALU_PER_CLUSTER >= 2)),
-      .HAS_RS3         (HAS_RS3)
+      .HAS_RS3         (HAS_RS3),
+      .NUM_THREADS     (NUM_THREADS)
   ) u_iq (
       .clk             (clk),
       .rst             (rst),

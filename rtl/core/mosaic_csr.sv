@@ -183,6 +183,12 @@ module mosaic_csr #(
     /* verilator lint_off UNUSEDPARAM */
     parameter bit          ENABLE_PG16K   = 1'b1,
     parameter bit          ENABLE_SV48    = (mosaic_cfg_pkg::MOSAIC_RENAME_WIDTH >= 4),
+    // Wave 22: Optional extended virtualization/security/Chimera CSR suite
+    // (`mcfg_mmu` split bits, `hcfg_mmu` 0x6C0, `menvcfg`/`henvcfg` ADUE/LPE/SSE,
+    // `hgatp` 14b VMID, `mseccfg` 0x747, `seed` 0x015, `ssp` 0x011, and S-mode
+    // Chimera context CSRs 0x5C0..0x5C4). Default 0 preserves standalone legacy
+    // CSR unit tests 100% bit-exact; `mosaic_core` enables it cleanly.
+    parameter bit          ENABLE_W22_CSRS = 1'b0,
     /* verilator lint_on UNUSEDPARAM */
     localparam int unsigned RETIRE_COUNT_W =
         $clog2(mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH + 1)
@@ -425,7 +431,30 @@ module mosaic_csr #(
     output logic [31:0]            o_priv_change_ctr,
     // Wave 13B-5: Dynamic per-hart Ztso memory-ordering enable (CSR 0x7C1
     // `mcfg_ztso` bit 0; reset 0 = default RVWMO with 0% overhead).
-    output logic                   o_ztso_en_o
+    output logic                   o_ztso_en_o,
+
+    // Wave 22: Hybrid PG16K, Smepmp, Zkr, Zicfiss, & S-mode Chimera CSR hooks
+    // (all inputs defaulted for 100% backward compatibility with legacy callers).
+    input  logic                   csr_write_intent_i = 1'b1,
+    input  logic                   pmp_any_locked_i   = 1'b0,
+    input  logic [15:0]            entropy_seed_i     = 16'd0,
+    input  logic [63:0]            cfi_ssp_i          = 64'd0,
+    output logic                   cfi_ssp_we_o,
+    output logic [63:0]            cfi_ssp_wdata_o,
+    input  logic [5:0]             aux6_rdata_i       = 6'd0,
+    output logic                   aux6_we_o,
+    output logic [5:0]             aux6_wdata_o,
+    output logic [4:0]             o_mcfg_mmu_o,
+    output logic                   o_hs_pg16k_en_o,
+    output logic                   o_vs_pg16k_en_o,
+    output logic                   o_g_pg16k_en_o,
+    output logic                   o_pg16k_split_en_o,
+    output logic [63:0]            o_mseccfg_o,
+    output logic                   o_mseccfg_we_o,
+    output logic [63:0]            o_scfg_chimera_o,
+    output logic [63:0]            o_slinmem_base_o,
+    output logic [63:0]            o_slinmem_limit_o,
+    output logic [63:0]            o_ssys_intercept_o
 );
 
 /* verilator lint_on UNUSEDSIGNAL */
@@ -518,10 +547,30 @@ module mosaic_csr #(
   // Wave 13B-5: Machine custom RW CSR `mcfg_ztso` (0x7C1, adjacent to 0x7C0
   // `mfe_policy_q`). Bit [0] = `ztso_en_q` (reset 0 = RVWMO); bits [63:1] WARL 0.
   localparam logic [11:0] CSR_MCFG_ZTSO = 12'h7C1;
-  // Wave 20A: Machine custom RW CSR `mcfg_mmu` (0x7C2). Bit [0] = `pg16k_en_q`
-  // (reset 0 = standard 4 KiB granule; 1 = 16 KiB granule when ENABLE_PG16K=1).
+  // Wave 20A / Wave 22: Machine custom RW CSR `mcfg_mmu` (0x7C2):
+  //   [0] hs_pg16k_en (legacy pg16k_en), [1] vs_pg16k_en, [2] g_pg16k_en,
+  //   [3] pg16k_split_en (0 => all 3 mirror [0]), [4] hcfg_mmu_deleg.
+  // Plus HS-mode `hcfg_mmu` (0x6C0), Smepmp `mseccfg` (0x747), Zkr `seed`
+  // (0x015), Zicfiss `ssp` (0x011), and S-mode Chimera context CSRs (0x5C0..0x5C4).
   /* verilator lint_off UNUSEDPARAM */
-  localparam logic [11:0] CSR_MCFG_MMU  = 12'h7C2;
+  localparam logic [11:0] CSR_MCFG_MMU       = 12'h7C2;
+  localparam logic [11:0] CSR_HCFG_MMU       = 12'h6C0;
+  localparam logic [11:0] CSR_MSECCFG        = 12'h747;
+  localparam logic [11:0] CSR_SEED           = 12'h015;
+  localparam logic [11:0] CSR_SSP            = 12'h011;
+  localparam logic [11:0] CSR_SCFG_CHIMERA   = 12'h5C0;
+  localparam logic [11:0] CSR_SAUX6          = 12'h5C1;
+  localparam logic [11:0] CSR_SLINMEM_BASE   = 12'h5C2;
+  localparam logic [11:0] CSR_SLINMEM_LIMIT  = 12'h5C3;
+  localparam logic [11:0] CSR_SSYS_INTERCEPT = 12'h5C4;
+  // Wave 22 extra writable bits when ENABLE_W22_CSRS=1:
+  //   menvcfg/henvcfg: ADUE(61) | SSE(3) | LPE(2)
+  //   senvcfg:         SSE(3) | LPE(2)
+  //   hgatp:           VMID[57:44]
+  localparam logic [63:0] W22_MENVCFG_EXTRA  = ENABLE_W22_CSRS ? 64'h2000_0000_0000_000C : 64'd0;
+  localparam logic [63:0] W22_HENVCFG_EXTRA  = ENABLE_W22_CSRS ? 64'h2000_0000_0000_000C : 64'd0;
+  localparam logic [63:0] W22_SENVCFG_EXTRA  = ENABLE_W22_CSRS ? 64'h0000_0000_0000_000C : 64'd0;
+  localparam logic [63:0] W22_HGATP_EXTRA    = ENABLE_W22_CSRS ? 64'h03FF_F000_0000_0000 : 64'd0;
   /* verilator lint_on UNUSEDPARAM */
 
   function automatic logic [1:0] canonical_pmm(input logic [1:0] pmm);
@@ -567,6 +616,19 @@ module mosaic_csr #(
   logic        ztso_en_d;
   logic        pg16k_en_q;
   logic        pg16k_en_d;
+  logic        vs_pg16k_en_q, vs_pg16k_en_d;
+  logic        g_pg16k_en_q, g_pg16k_en_d;
+  logic        pg16k_split_en_q, pg16k_split_en_d;
+  logic        hcfg_mmu_deleg_q, hcfg_mmu_deleg_d;
+  // Smepmp `mseccfg` (0x747): {MLPE=bit10, SSEED=bit9, USEED=bit8, RLB=bit2, MMWP=bit1, MML=bit0}
+  logic [63:0] mseccfg_q, mseccfg_d;
+  // Zkr `seed` (0x015) internal 16-bit Galois LFSR conditioned with entropy_seed_i
+  logic [15:0] seed_lfsr_q, seed_lfsr_d;
+  // S-mode Chimera context-switch CSRs (0x5C0..0x5C4)
+  logic [10:0] scfg_chimera_q, scfg_chimera_d;
+  logic [63:0] slinmem_base_q, slinmem_base_d;
+  logic [63:0] slinmem_limit_q, slinmem_limit_d;
+  logic [63:0] ssys_intercept_q, ssys_intercept_d;
 
   // The implemented Zihpm counters (I-076). Five events already have a pulse in
   // mosaic_core.sv and a row in the PMU mapping, so hpmcounter3..7 are real
@@ -1107,13 +1169,38 @@ module mosaic_csr #(
       wr_legal  = 1'b1;
     end
     `ifdef MOSAIC_CSR_HAS_S
-      // Wave 20A: per-hart MMU granule control CSR (`mcfg_mmu`, 0x7C2, M-mode RW,
-      // present only when S-mode/MMU is configured and ENABLE_PG16K=1).
+      // Wave 20A / Wave 22: per-hart MMU granule control CSR (`mcfg_mmu`, 0x7C2,
+      // M-mode RW, present only when S-mode/MMU is configured and ENABLE_PG16K=1).
       if (ENABLE_PG16K && (csr_addr_i == CSR_MCFG_MMU)) begin
         addr_impl = 1'b1;
         wr_legal  = 1'b1;
       end
+      // Wave 22: S-mode Chimera context-switch CSRs (0x5C0..0x5C4)
+      if (ENABLE_W22_CSRS &&
+          ((csr_addr_i == CSR_SCFG_CHIMERA) ||
+           (csr_addr_i == CSR_SAUX6) ||
+           (csr_addr_i == CSR_SLINMEM_BASE) ||
+           (csr_addr_i == CSR_SLINMEM_LIMIT) ||
+           (csr_addr_i == CSR_SSYS_INTERCEPT))) begin
+        addr_impl = 1'b1;
+        wr_legal  = 1'b1;
+      end
     `endif
+    `ifdef MOSAIC_CSR_HAS_H
+      // Wave 22: HS-mode `hcfg_mmu` (0x6C0) controlling {g_pg16k_en, vs_pg16k_en}
+      if (ENABLE_W22_CSRS && ENABLE_PG16K && (csr_addr_i == CSR_HCFG_MMU)) begin
+        addr_impl = 1'b1;
+        wr_legal  = 1'b1;
+      end
+    `endif
+    // Wave 22: Smepmp `mseccfg` (0x747), Zkr `seed` (0x015), Zicfiss `ssp` (0x011)
+    if (ENABLE_W22_CSRS &&
+        ((csr_addr_i == CSR_MSECCFG) ||
+         (csr_addr_i == CSR_SEED) ||
+         (csr_addr_i == CSR_SSP))) begin
+      addr_impl = 1'b1;
+      wr_legal  = 1'b1;
+    end
 
     `ifdef MOSAIC_CSR_MUTANT_RO_WRITE_ACCEPTED
       // MUTANT: every implemented CSR is treated as writable, so a write to a
@@ -1444,6 +1531,45 @@ module mosaic_csr #(
   assign fp_state_illegal_c = fp_csr_access_c && !fp_context_on_c;
 `endif
 
+  // Wave 22 extra legality gates:
+  //   - `hcfg_mmu` (0x6C0) requires `mcfg_mmu[4]` (`hcfg_mmu_deleg_q`) in HS-mode
+  //     (M-mode always allowed; VS/VU/U already refused by csr[9:8] == 2'b10).
+  //   - `seed` (0x015, Zkr) requires write intent (`csr_write_intent_i == 1`)
+  //     and M-mode OR `mseccfg.sseed` (S/HS) OR `mseccfg.useed` (U).
+  //   - `ssp` (0x011, Zicfiss) requires M-mode OR active-privilege `xenvcfg.SSE`.
+  logic w22_hcfg_illegal_c, w22_seed_illegal_c, w22_ssp_illegal_c, w22_csr_illegal_c;
+  logic w22_sse_active_c;
+  always_comb begin
+    w22_sse_active_c = (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_M);
+    `ifdef MOSAIC_CSR_HAS_S
+      if (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_U) begin
+        w22_sse_active_c = senvcfg_q[3];
+      end else if (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S) begin
+        `ifdef MOSAIC_CSR_HAS_STIMECMP
+          `ifdef MOSAIC_CSR_HAS_H
+            w22_sse_active_c = v_q ? henvcfg_view[3] : menvcfg_q[3];
+          `else
+            w22_sse_active_c = menvcfg_q[3];
+          `endif
+        `else
+          w22_sse_active_c = 1'b0;
+        `endif
+      end
+    `endif
+    w22_hcfg_illegal_c = ENABLE_W22_CSRS && ENABLE_PG16K &&
+                         (csr_addr_i == CSR_HCFG_MMU) &&
+                         (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S) && !v_q &&
+                         !hcfg_mmu_deleg_q;
+    w22_seed_illegal_c = ENABLE_W22_CSRS && (csr_addr_i == CSR_SEED) &&
+                         (!csr_write_intent_i ||
+                          ((priv_q != mosaic_csr_pkg::MOSAIC_PRIV_M) &&
+                           (v_q ||
+                            ((priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S) && !mseccfg_q[9]) ||
+                            ((priv_q == mosaic_csr_pkg::MOSAIC_PRIV_U) && !mseccfg_q[8]))));
+    w22_ssp_illegal_c  = ENABLE_W22_CSRS && (csr_addr_i == CSR_SSP) && !w22_sse_active_c;
+    w22_csr_illegal_c  = w22_hcfg_illegal_c | w22_seed_illegal_c | w22_ssp_illegal_c;
+  end
+
   `ifdef MOSAIC_CSR_HAS_H
     logic csr_virtual_insn_c;
     logic csr_hs_qualified_c;
@@ -1452,7 +1578,11 @@ module mosaic_csr #(
     assign csr_hs_qualified_c = addr_impl &&
                                 (mosaic_csr_pkg::MOSAIC_PRIV_H >= csr_min_priv_r) &&
                                 (~csr_we_i || (mosaic_csr_pkg::MOSAIC_PRIV_H >= csr_min_priv_w)) &&
-                                csr_counter_ok_hs_c && !stateen_illegal
+                                csr_counter_ok_hs_c && !stateen_illegal &&
+                                !(ENABLE_W22_CSRS && ENABLE_PG16K &&
+                                  (csr_addr_i == CSR_HCFG_MMU) && !hcfg_mmu_deleg_q) &&
+                                !(ENABLE_W22_CSRS && (csr_addr_i == CSR_SEED) &&
+                                  (!csr_write_intent_i || !mseccfg_q[9]))
                                 `ifdef MOSAIC_CSR_HAS_STIMECMP
                                   && !timecmp_machine_illegal_c
                                 `endif
@@ -1468,7 +1598,7 @@ module mosaic_csr #(
 
   assign csr_illegal_o    = ~addr_impl | ~csr_priv_ok_r | ~csr_counter_ok |
                             satp_tvm_illegal | hgatp_tvm_illegal | stimecmp_priv_illegal |
-                            stateen_illegal | fp_state_illegal_c;
+                            stateen_illegal | fp_state_illegal_c | w22_csr_illegal_c;
   // The refusal set, shared by the two ports and by the write-accept gate below.
   // A write must be refused not only when the address is unimplemented or the
   // access mode read-only, but also when the *current mode* may not touch it, a
@@ -1479,13 +1609,14 @@ module mosaic_csr #(
   logic csr_refuse_c;
   assign csr_refuse_c = ~addr_impl | ~csr_priv_ok_r | ~csr_priv_ok_w |
                         ~csr_counter_ok | satp_tvm_illegal | hgatp_tvm_illegal |
-                        stimecmp_priv_illegal | stateen_illegal | fp_state_illegal_c;
+                        stimecmp_priv_illegal | stateen_illegal | fp_state_illegal_c |
+                        w22_csr_illegal_c;
 
   assign csr_wr_illegal_o = csr_we_i & (~addr_impl | ~wr_legal | ~csr_priv_ok_r |
                                         ~csr_priv_ok_w | ~csr_counter_ok |
                                         satp_tvm_illegal | hgatp_tvm_illegal |
                                         stimecmp_priv_illegal | stateen_illegal |
-                                        fp_state_illegal_c);
+                                        fp_state_illegal_c | w22_csr_illegal_c);
 
   // A write that is accepted by the ports and not pre-empted by the boundary.
   // The trap/mret terms are what make a trap outrank a retiring CSR instruction.
@@ -1526,8 +1657,11 @@ module mosaic_csr #(
   // parallel quadrant sub-muxes keyed on `csr_addr_i[11:8]` (eliminates the
   // 9-stage sequential overriding `$pmux` priority cascade feeding `csr_op_result`).
   logic [63:0] rdata_u_c, rdata_s_c, rdata_vs_c, rdata_m0_c, rdata_m1_c;
+  logic [63:0] rdata_scfg_c;
   logic [63:0] rdata_h_c, rdata_mcfg_c, rdata_mcnt_c, rdata_ucnt_c, rdata_ro_c;
   logic [63:0] rdata_quad_c;
+  logic [15:0] seed_out_16_c;
+  assign seed_out_16_c = (entropy_seed_i != 16'd0) ? (entropy_seed_i ^ seed_lfsr_q) : seed_lfsr_q;
 
   always_comb begin
     rdata_u_c    = 64'd0;
@@ -1535,17 +1669,20 @@ module mosaic_csr #(
     rdata_vs_c   = 64'd0;
     rdata_m0_c   = 64'd0;
     rdata_m1_c   = 64'd0;
+    rdata_scfg_c = 64'd0;
     rdata_h_c    = 64'd0;
     rdata_mcfg_c = 64'd0;
     rdata_mcnt_c = 64'd0;
     rdata_ucnt_c = 64'd0;
     rdata_ro_c   = 64'd0;
 
-    // 0x000..0x0FF: U-mode FP CSRs
+    // 0x000..0x0FF: U-mode FP, Zicfiss (`ssp` 0x011), & Zkr (`seed` 0x015) CSRs
     case (csr_addr_i[7:0])
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_FFLAGS[7:0]: rdata_u_c = {59'b0, fcsr_q[4:0]};
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_FRM[7:0]:    rdata_u_c = {61'b0, fcsr_q[7:5]};
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_FCSR[7:0]:   rdata_u_c = {56'b0, fcsr_q};
+      CSR_SSP[7:0]:                                rdata_u_c = ENABLE_W22_CSRS ? cfi_ssp_i : 64'd0;
+      CSR_SEED[7:0]:                               rdata_u_c = ENABLE_W22_CSRS ? {32'd0, 2'b10, 14'd0, seed_out_16_c} : 64'd0;
       default:                                     rdata_u_c = 64'd0;
     endcase
 
@@ -1655,6 +1792,18 @@ module mosaic_csr #(
       default:                                       rdata_m1_c = 64'd0;
     endcase
 
+    // 0x500..0x5FF: S-mode custom Chimera context-switch CSRs
+`ifdef MOSAIC_CSR_HAS_S
+    case (csr_addr_i[7:0])
+      CSR_SCFG_CHIMERA[7:0]:   rdata_scfg_c = ENABLE_W22_CSRS ? {53'd0, scfg_chimera_q} : 64'd0;
+      CSR_SAUX6[7:0]:          rdata_scfg_c = ENABLE_W22_CSRS ? {58'd0, aux6_rdata_i}   : 64'd0;
+      CSR_SLINMEM_BASE[7:0]:   rdata_scfg_c = ENABLE_W22_CSRS ? slinmem_base_q          : 64'd0;
+      CSR_SLINMEM_LIMIT[7:0]:  rdata_scfg_c = ENABLE_W22_CSRS ? slinmem_limit_q         : 64'd0;
+      CSR_SSYS_INTERCEPT[7:0]: rdata_scfg_c = ENABLE_W22_CSRS ? ssys_intercept_q        : 64'd0;
+      default:                 rdata_scfg_c = 64'd0;
+    endcase
+`endif
+
     // 0x600..0x6FF: Hypervisor & HSTATEEN CSRs
     case (csr_addr_i[7:0])
 `ifdef MOSAIC_CSR_HAS_H
@@ -1672,6 +1821,7 @@ module mosaic_csr #(
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_HVIP[7:0]:       rdata_h_c = hvip_q;
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_HTINST[7:0]:     rdata_h_c = htinst_q;
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_HGATP[7:0]:      rdata_h_c = hgatp_q;
+      CSR_HCFG_MMU[7:0]:                               rdata_h_c = (ENABLE_W22_CSRS && ENABLE_PG16K) ? {62'd0, g_pg16k_en_q, vs_pg16k_en_q} : 64'd0;
 `endif
 `ifdef MOSAIC_CSR_HAS_STATEEN
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN0[7:0]:  rdata_h_c = hstateen0_view;
@@ -1682,11 +1832,16 @@ module mosaic_csr #(
       default:                                         rdata_h_c = 64'd0;
     endcase
 
-    // 0x700..0x7FF: Machine custom config CSRs
+    // 0x700..0x7FF: Machine security (`mseccfg` 0x747) & custom config CSRs
     case (csr_addr_i[7:0])
+      CSR_MSECCFG[7:0]:   rdata_mcfg_c = ENABLE_W22_CSRS ? mseccfg_q : 64'd0;
       CSR_MCFG_ZTSO[7:0]: rdata_mcfg_c = {63'b0, ztso_en_q};
 `ifdef MOSAIC_CSR_HAS_S
-      CSR_MCFG_MMU[7:0]:  rdata_mcfg_c = ENABLE_PG16K ? {63'b0, pg16k_en_q} : 64'b0;
+      CSR_MCFG_MMU[7:0]:  rdata_mcfg_c = ENABLE_PG16K
+                                       ? (ENABLE_W22_CSRS
+                                          ? {59'd0, hcfg_mmu_deleg_q, pg16k_split_en_q, g_pg16k_en_q, vs_pg16k_en_q, pg16k_en_q}
+                                          : {63'b0, pg16k_en_q})
+                                       : 64'b0;
 `endif
       default:            rdata_mcfg_c = 64'd0;
     endcase
@@ -1749,6 +1904,7 @@ module mosaic_csr #(
       4'h1:    rdata_quad_c = rdata_s_c;
       4'h2:    rdata_quad_c = rdata_vs_c;
       4'h3:    rdata_quad_c = csr_addr_i[7] ? 64'd0 : (csr_addr_i[6] ? rdata_m1_c : rdata_m0_c);
+      4'h5:    rdata_quad_c = rdata_scfg_c;
       4'h6:    rdata_quad_c = rdata_h_c;
       4'h7:    rdata_quad_c = rdata_mcfg_c;
       4'hb:    rdata_quad_c = rdata_mcnt_c;
@@ -1875,9 +2031,10 @@ module mosaic_csr #(
 
   function automatic logic [63:0] hgatp_warled(input logic [63:0] w, input logic [63:0] q);
     logic [63:0] merged;
+    logic [63:0] eff_mask;
     begin
-      merged = (q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HGATP)
-             | (w & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HGATP);
+      eff_mask = mosaic_csr_pkg::MOSAIC_CSR_WMASK_HGATP | W22_HGATP_EXTRA;
+      merged = (q & ~eff_mask) | (w & eff_mask);
       hgatp_warled = ((merged[63:60] == 4'd8) || (ENABLE_SV48 && (merged[63:60] == 4'd9)))
                      ? merged : {4'd0, merged[59:0]};
     end
@@ -2317,8 +2474,18 @@ module mosaic_csr #(
     mtval_d    = mtval_q;
     mcycle_d   = mcycle_q;
     minstret_d = minstret_q;
-    ztso_en_d  = ztso_en_q;
-    pg16k_en_d = pg16k_en_q;
+    ztso_en_d        = ztso_en_q;
+    pg16k_en_d       = pg16k_en_q;
+    vs_pg16k_en_d    = vs_pg16k_en_q;
+    g_pg16k_en_d     = g_pg16k_en_q;
+    pg16k_split_en_d = pg16k_split_en_q;
+    hcfg_mmu_deleg_d = hcfg_mmu_deleg_q;
+    mseccfg_d        = mseccfg_q;
+    seed_lfsr_d      = seed_lfsr_q;
+    scfg_chimera_d   = scfg_chimera_q;
+    slinmem_base_d   = slinmem_base_q;
+    slinmem_limit_d  = slinmem_limit_q;
+    ssys_intercept_d = ssys_intercept_q;
     medeleg_d  = medeleg_q;
     mideleg_d  = mideleg_q;
     mcounteren_d = mcounteren_q;
@@ -2722,8 +2889,8 @@ module mosaic_csr #(
             scounteren_d = (scounteren_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_SCOUNTEREN)
                          | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_SCOUNTEREN);
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_SENVCFG: begin
-            senvcfg_d = (senvcfg_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_SENVCFG)
-                      | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_SENVCFG);
+            senvcfg_d = (senvcfg_q & ~(mosaic_csr_pkg::MOSAIC_CSR_WMASK_SENVCFG | W22_SENVCFG_EXTRA))
+                      | (csr_op_result & (mosaic_csr_pkg::MOSAIC_CSR_WMASK_SENVCFG | W22_SENVCFG_EXTRA));
             // PMM (bits 33:32) is the pointer-masking enable Ssnpm installs in
             // senvcfg (Zpm 17.1.2.7; Priv "Supervisor Environment
             // Configuration (senvcfg) Register" Table 4). The field is WARL
@@ -2900,8 +3067,8 @@ module mosaic_csr #(
               // be armed by a write that lands before the enable, and must not
               // become armed retroactively when the enable is later set). Every
               // other henvcfg field is written normally.
-              henvcfg_d = (henvcfg_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HENVCFG)
-                        | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HENVCFG
+              henvcfg_d = (henvcfg_q & ~(mosaic_csr_pkg::MOSAIC_CSR_WMASK_HENVCFG | W22_HENVCFG_EXTRA))
+                        | (csr_op_result & (mosaic_csr_pkg::MOSAIC_CSR_WMASK_HENVCFG | W22_HENVCFG_EXTRA)
                            & henvcfg_mgate);
               henvcfg_d = canonical_envcfg(henvcfg_d);
             end
@@ -3020,8 +3187,8 @@ module mosaic_csr #(
         // and the edge's own event tick is added on top (see the header).
         `ifdef MOSAIC_CSR_HAS_STIMECMP
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_MENVCFG: begin
-            menvcfg_d = (menvcfg_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_MENVCFG)
-                      | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_MENVCFG);
+            menvcfg_d = (menvcfg_q & ~(mosaic_csr_pkg::MOSAIC_CSR_WMASK_MENVCFG | W22_MENVCFG_EXTRA))
+                      | (csr_op_result & (mosaic_csr_pkg::MOSAIC_CSR_WMASK_MENVCFG | W22_MENVCFG_EXTRA));
             menvcfg_d = canonical_envcfg(menvcfg_d);
           end
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_STIMECMP: begin
@@ -3066,9 +3233,50 @@ module mosaic_csr #(
         // Wave 13B-5: per-hart dynamic Ztso enable (`mcfg_ztso` bit 0, WARL).
         CSR_MCFG_ZTSO: ztso_en_d  = csr_op_result[0];
         `ifdef MOSAIC_CSR_HAS_S
-        // Wave 20A: per-hart 16 KiB page granule enable (`mcfg_mmu` bit 0, WARL).
-        CSR_MCFG_MMU:  pg16k_en_d = ENABLE_PG16K ? csr_op_result[0] : 1'b0;
+        // Wave 20A / Wave 22: per-hart hybrid 4KB/16KB MMU granule control (`mcfg_mmu` 0x7C2).
+        CSR_MCFG_MMU: if (ENABLE_PG16K) begin
+          pg16k_en_d = csr_op_result[0];
+          if (ENABLE_W22_CSRS) begin
+            vs_pg16k_en_d    = csr_op_result[1];
+            g_pg16k_en_d     = csr_op_result[2];
+            pg16k_split_en_d = csr_op_result[3];
+            hcfg_mmu_deleg_d = csr_op_result[4];
+          end
+        end
+        // Wave 22: S-mode Chimera context-switch CSRs (`0x5C0..0x5C4`).
+        CSR_SCFG_CHIMERA:   if (ENABLE_W22_CSRS) scfg_chimera_d   = csr_op_result[10:0];
+        CSR_SLINMEM_BASE:   if (ENABLE_W22_CSRS) slinmem_base_d   = csr_op_result;
+        CSR_SLINMEM_LIMIT:  if (ENABLE_W22_CSRS) slinmem_limit_d  = csr_op_result;
+        CSR_SSYS_INTERCEPT: if (ENABLE_W22_CSRS) ssys_intercept_d = csr_op_result;
         `endif
+        `ifdef MOSAIC_CSR_HAS_H
+        // Wave 22: HS-mode delegated `hcfg_mmu` (0x6C0) controlling {g_pg16k_en, vs_pg16k_en}.
+        CSR_HCFG_MMU: if (ENABLE_W22_CSRS && ENABLE_PG16K) begin
+          vs_pg16k_en_d = csr_op_result[0];
+          g_pg16k_en_d  = csr_op_result[1];
+        end
+        `endif
+        // Wave 22: Smepmp `mseccfg` (0x747): MML/MMWP sticky once set; RLB sticky-0
+        // whenever any locked PMP entry exists and RLB is currently 0.
+        CSR_MSECCFG: if (ENABLE_W22_CSRS) begin
+          mseccfg_d     = 64'd0;
+          mseccfg_d[0]  = mseccfg_q[0] | csr_op_result[0];
+          mseccfg_d[1]  = mseccfg_q[1] | csr_op_result[1];
+          mseccfg_d[2]  = (pmp_any_locked_i && !mseccfg_q[2]) ? 1'b0 : csr_op_result[2];
+          mseccfg_d[8]  = csr_op_result[8];
+          mseccfg_d[9]  = csr_op_result[9];
+          mseccfg_d[10] = csr_op_result[10];
+        end
+        // Wave 22: Zkr `seed` (0x015) — advance conditioned 16-bit Galois LFSR on access.
+        CSR_SEED: if (ENABLE_W22_CSRS) begin
+          seed_lfsr_d = (({seed_lfsr_q[14:0],
+                           seed_lfsr_q[15] ^ seed_lfsr_q[13] ^ seed_lfsr_q[12] ^ seed_lfsr_q[10]}
+                         ^ mcycle_q[15:0] ^ entropy_seed_i ^ csr_op_result[15:0]) == 16'd0)
+                        ? 16'hBEEF
+                        : ({seed_lfsr_q[14:0],
+                            seed_lfsr_q[15] ^ seed_lfsr_q[13] ^ seed_lfsr_q[12] ^ seed_lfsr_q[10]}
+                          ^ mcycle_q[15:0] ^ entropy_seed_i ^ csr_op_result[15:0]);
+        end
         // medeleg and mideleg need no arm here: the generator gives them a write
         // mask of 0, because p0 has no S or U mode for a delegation target to be,
         // so an accepted write canonicalises to zero by construction. mip has no
@@ -3290,8 +3498,18 @@ module mosaic_csr #(
       mtval_q    <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MTVAL;
       mcycle_q   <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MCYCLE;
       minstret_q <= mosaic_csr_pkg::MOSAIC_CSR_RESET_MINSTRET;
-      ztso_en_q  <= 1'b0;
-      pg16k_en_q <= 1'b0;
+      ztso_en_q        <= 1'b0;
+      pg16k_en_q       <= 1'b0;
+      vs_pg16k_en_q    <= 1'b0;
+      g_pg16k_en_q     <= 1'b0;
+      pg16k_split_en_q <= 1'b0;
+      hcfg_mmu_deleg_q <= 1'b0;
+      mseccfg_q        <= 64'd0;
+      seed_lfsr_q      <= 16'hACE1;
+      scfg_chimera_q   <= 11'd0;
+      slinmem_base_q   <= 64'd0;
+      slinmem_limit_q  <= 64'd0;
+      ssys_intercept_q <= 64'd0;
       `ifdef MOSAIC_CSR_HAS_HPM
         // The Zihpm counters reset to the generated zero (I-076). A counter with
         // no event source is never assigned here or below, so it holds the read
@@ -3402,8 +3620,18 @@ module mosaic_csr #(
       mideleg_q  <= mideleg_d;
       mcounteren_q <= mcounteren_d;
       fcsr_q     <= fcsr_d;
-      ztso_en_q  <= ztso_en_d;
-      pg16k_en_q <= pg16k_en_d;
+      ztso_en_q        <= ztso_en_d;
+      pg16k_en_q       <= pg16k_en_d;
+      vs_pg16k_en_q    <= vs_pg16k_en_d;
+      g_pg16k_en_q     <= g_pg16k_en_d;
+      pg16k_split_en_q <= pg16k_split_en_d;
+      hcfg_mmu_deleg_q <= hcfg_mmu_deleg_d;
+      mseccfg_q        <= mseccfg_d;
+      seed_lfsr_q      <= seed_lfsr_d;
+      scfg_chimera_q   <= scfg_chimera_d;
+      slinmem_base_q   <= slinmem_base_d;
+      slinmem_limit_q  <= slinmem_limit_d;
+      ssys_intercept_q <= ssys_intercept_d;
       priv_q     <= priv_d;
       // V follows the same boundary as the privilege: it is the mode state the
       // trap, MRET and SRET transitions above produce.
@@ -3665,7 +3893,26 @@ module mosaic_csr #(
   assign o_fcsr_o     = {56'b0, fcsr_q};
   assign o_fflags_o   = fcsr_q[4:0];
   assign o_frm_o      = fcsr_q[7:5];
-  assign o_ztso_en_o  = ztso_en_q;
+  assign o_ztso_en_o        = ztso_en_q;
+  assign o_mcfg_mmu_o       = ENABLE_PG16K
+                              ? (ENABLE_W22_CSRS
+                                 ? {hcfg_mmu_deleg_q, pg16k_split_en_q, g_pg16k_en_q, vs_pg16k_en_q, pg16k_en_q}
+                                 : {4'd0, pg16k_en_q})
+                              : 5'd0;
+  assign o_pg16k_split_en_o = ENABLE_PG16K && ENABLE_W22_CSRS && pg16k_split_en_q;
+  assign o_hs_pg16k_en_o    = ENABLE_PG16K && pg16k_en_q;
+  assign o_vs_pg16k_en_o    = ENABLE_PG16K && (o_pg16k_split_en_o ? vs_pg16k_en_q : pg16k_en_q);
+  assign o_g_pg16k_en_o     = ENABLE_PG16K && (o_pg16k_split_en_o ? g_pg16k_en_q  : pg16k_en_q);
+  assign o_mseccfg_o        = ENABLE_W22_CSRS ? mseccfg_q : 64'd0;
+  assign o_mseccfg_we_o     = ENABLE_W22_CSRS && wr_accept && (csr_addr_i == CSR_MSECCFG);
+  assign cfi_ssp_we_o       = ENABLE_W22_CSRS && wr_accept && (csr_addr_i == CSR_SSP);
+  assign cfi_ssp_wdata_o    = {csr_op_result[63:3], 3'b000};
+  assign aux6_we_o          = ENABLE_W22_CSRS && wr_accept && (csr_addr_i == CSR_SAUX6);
+  assign aux6_wdata_o       = csr_op_result[5:0];
+  assign o_scfg_chimera_o   = ENABLE_W22_CSRS ? {53'd0, scfg_chimera_q} : 64'd0;
+  assign o_slinmem_base_o   = ENABLE_W22_CSRS ? slinmem_base_q          : 64'd0;
+  assign o_slinmem_limit_o  = ENABLE_W22_CSRS ? slinmem_limit_q         : 64'd0;
+  assign o_ssys_intercept_o = ENABLE_W22_CSRS ? ssys_intercept_q        : 64'd0;
 
 endmodule : mosaic_csr
 

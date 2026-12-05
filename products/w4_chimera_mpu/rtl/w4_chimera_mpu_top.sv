@@ -40,8 +40,14 @@ module w4_chimera_mpu_top #(
     // Wave 20A MMU / Pointer-Masking controls
     parameter bit                         PMM_PMLEN16_EN      = 1'b0,
     parameter bit                         ENABLE_PG16K        = 1'b1,
-    parameter bit                         L1_REG_DOUT_EN      = 1'b0,
-    parameter bit                         ICG_EN              = 1'b1,
+    parameter bit                         L1_REG_DOUT_EN          = 1'b0,
+    parameter bit                         ICG_EN                  = 1'b1,
+    // Wave 22 Phase 2: Full-stack virtualization, security, Zvkng/Zicfi/Zkr,
+    // Chimera v2.5 virtual-memory fetch, aux6 rename, & 2T SMT pass-through
+    parameter bit                         ENABLE_W22_CSRS         = 1'b1,
+    parameter bit                         ENABLE_AUX6_RENAME      = 1'b1,
+    parameter bit                         ENABLE_CHIMERA_VM_FETCH = 1'b0,
+    parameter int unsigned                CORE_NUM_THREADS        = 1,
     // Derived widths from canonical mosaic_cfg_pkg / mosaic_id_pkg
     localparam int unsigned XLEN          = mosaic_cfg_pkg::MOSAIC_XLEN,
     localparam int unsigned FETCH_N       = mosaic_cfg_pkg::MOSAIC_FETCH_OUTSTANDING,
@@ -179,8 +185,18 @@ module w4_chimera_mpu_top #(
     input  logic [DEC_W*XLEN-1:0]         chimera_inj_pc_i    = '0,
     input  logic [DEC_W*CTL_W-1:0]        chimera_inj_ctl_i   = '0,
     input  logic [DEC_W*3-1:0]            chimera_inj_len_i   = '0,
-    input  logic [DEC_W*32-1:0]           chimera_inj_bits_i  = '0,
-    output logic                          chimera_inj_ready_o
+    input  logic [DEC_W*32-1:0]           chimera_inj_bits_i     = '0,
+    output logic                          chimera_inj_ready_o,
+    // Wave 22 Phase 2: Optional hardware entropy seed (Zkr) & Chimera v2.5 pack config
+    input  logic [15:0]                   entropy_seed_i         = 16'd0,
+    input  logic                          chimera_cfg_valid_i    = 1'b0,
+    input  logic [2:0]                    chimera_cfg_op_i       = 3'd0,
+    input  logic [9:0]                    chimera_cfg_idx_i      = 10'd0,
+    input  logic [2:0]                    chimera_cfg_subword_i  = 3'd0,
+    input  logic [63:0]                   chimera_cfg_data_i     = 64'd0,
+    input  logic                          chimera_xcmd_valid_i   = 1'b0,
+    input  logic [2:0]                    chimera_xcmd_op_i      = 3'd0,
+    input  logic [63:0]                   chimera_xcmd_arg_i     = 64'd0
 );
 
   // ----------------------------------------- Product Identity & Geometry Lock
@@ -347,9 +363,13 @@ module w4_chimera_mpu_top #(
       .GENERATE_UNCONV     (GENERATE_UNCONV),
       .PMM_PMLEN16_EN      (PMM_PMLEN16_EN),
       .ENABLE_PG16K        (ENABLE_PG16K),
-      .L1_REG_DOUT_EN      (L1_REG_DOUT_EN),
-      .ICG_EN              (ICG_EN),
-      .ZTSO_OBS_EXPORT     (1'b1)
+      .L1_REG_DOUT_EN          (L1_REG_DOUT_EN),
+      .ICG_EN                  (ICG_EN),
+      .ZTSO_OBS_EXPORT         (1'b1),
+      .ENABLE_W22_CSRS         (ENABLE_W22_CSRS),
+      .ENABLE_AUX6_RENAME      (ENABLE_AUX6_RENAME),
+      .ENABLE_CHIMERA_VM_FETCH (ENABLE_CHIMERA_VM_FETCH),
+      .CORE_NUM_THREADS        (CORE_NUM_THREADS)
   ) u_core (
       .clk                  (clk_i),
       .rst                  (rst_sync_c),
@@ -770,7 +790,16 @@ module w4_chimera_mpu_top #(
       .pg16k_en_i              (pg16k_en_i),
       .ztso_replay_valid_i     (ztso_replay_valid_o),
       .ztso_replay_rob_idx_i   (ztso_replay_rob_o),
-      .ztso_track_full_i       (ztso_track_full_c)
+      .ztso_track_full_i       (ztso_track_full_c),
+      .entropy_seed_i          (entropy_seed_i),
+      .chimera_cfg_valid_i     (chimera_cfg_valid_i),
+      .chimera_cfg_op_i        (chimera_cfg_op_i),
+      .chimera_cfg_idx_i       (chimera_cfg_idx_i),
+      .chimera_cfg_subword_i   (chimera_cfg_subword_i),
+      .chimera_cfg_data_i      (chimera_cfg_data_i),
+      .chimera_xcmd_valid_i    (chimera_xcmd_valid_i),
+      .chimera_xcmd_op_i       (chimera_xcmd_op_i),
+      .chimera_xcmd_arg_i      (chimera_xcmd_arg_i)
   );
   /* verilator lint_on PINCONNECTEMPTY */
 
