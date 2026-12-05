@@ -1,18 +1,20 @@
 {
   "schema_version": 1,
   "report_id": "w24-track-a1-rva23-and-prod-acceptance",
-  "generated_utc": "2026-12-05T08:42:33Z",
-  "baseline_commit": "7f58940f",
+  "generated_utc": "2026-12-05T21:48:41Z",
+  "baseline_commit": "a2fff531",
   "provenance_integrity_statement": "ZERO hash-swapping performed. Every refreshed p1/p3 unit receipt, scalar_diel and hypervisor_vs_timer negative control, and host_oracle independent reference record was generated from a live manifest rebuild and real simulation/control execution against the final RTL tree.",
   "artifact_sha256": {
-    "rtl/core/mosaic_core.sv": "27c9d741cc2ac8d0c508c408a9e238bb566fa03a4b2e1eb373b80b8de38cd47a",
+    "rtl/core/mosaic_core.sv": "5e410c7782470c9ed14a24fe919d7393219d5c795dde63edef3ff0babd9ff563",
     "rtl/core/mosaic_vec_exec_pool.sv": "587ee92ccbc7219ea663a14d03a9131904b79739ce83da66200517d60a150ded",
     "rtl/core/mosaic_vrf.sv": "310402b1b795cec7b3f763b013f9c9697bd121f2ec4363e97a2b0fc8d70daf0a",
     "rtl/core/mosaic_interrupt.sv": "9972bb4638dd58624c9a0c87c22b4b635e07b82c94b03009f2dcdb248202e017",
     "sim/tb/tb_w24_rvv_viota_vid.cpp": "4d15300cbff8e752833cd0b2a19b3150cd25e345ae22d1a5d3251b9d10fe21ae",
     "sim/tb/rvv_viota_vid_oracle.py": "78676a25ee53d1280e728681c4a5a653406775f859c49dce5d36f0c8b1cd33f1",
     "sim/tb/mosaic_csr_tb.sv": "8c238bca945935bd4365807ffb3efcedda9562f2a5f46b42e5d0f49e50964161",
-    "results/reports/rvv10_completeness_audit.json": "f7ae3e2f66e073dbe3a31aeca4d4676daa57ee7b59459ed7cec499b26c93198e"
+    "results/reports/rvv10_completeness_audit.json": "f7ae3e2f66e073dbe3a31aeca4d4676daa57ee7b59459ed7cec499b26c93198e",
+    "rtl/core/mosaic_predictor.sv": "39be50ce37f02291959269de625b1ff384f0f50a708bc2da18f50e32b9167488",
+    "products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv": "b885f7e4b42f1c47e4efbf76ac18eeaf3b734b756418e81943b6648e1695f317"
   },
   "p3_rva23_acceptance_gate": {
     "command": "python3 -B tools/check_rva23_acceptance.py --require-claim --format json",
@@ -24,7 +26,7 @@
       "controls_total": 35
     },
     "refreshed_p1_p3_evidence": {
-      "design_build_id_p3": "445a71551434cd66fb71075129c747cdaa321e74d0a4e2f632165849c5752c44",
+      "design_build_id_p3": "c55b330789d72d7461e95bf0f624952cbcb9d642e8cc05e3c3140ef539c7453b",
       "unit_cases_passed": [
         "alu.boundaries (p1)",
         "core.discovery (p3)",
@@ -124,7 +126,7 @@
           "Supm",
           "Ssnpm"
         ],
-        "design_build_id": "445a71551434cd66fb71075129c747cdaa321e74d0a4e2f632165849c5752c44",
+        "design_build_id": "c55b330789d72d7461e95bf0f624952cbcb9d642e8cc05e3c3140ef539c7453b",
         "design_build_id_error": null,
         "ok": true
       },
@@ -1693,5 +1695,6 @@
     "check_docs": "PASS",
     "check_records": "PASS (186 delivered packages, 271 registered cases, 8/8 record controls)",
     "check_isolation": "PASS (11/11 isolation checks)"
-  }
+  },
+  "unified_rtl_candidate_sha": "a2fff531f1e9be971e7134c3df51e02cdd496882"
 }

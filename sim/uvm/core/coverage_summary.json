@@ -1,7 +1,7 @@
 {
-  "git_sha": "62cb4357049f5727ec0cb10d31226d6ab2a701d4",
-  "cfg_hash": "0x6f4324a3230105d8",
-  "cfg_sha256": "6f4324a3230105d812fba81ae1e573bf93dec0ab14b4dde63947e4a35d8137c8",
+  "git_sha": "a2fff531f1e9be971e7134c3df51e02cdd496882",
+  "cfg_hash": "0x1ba6065380eb144a",
+  "cfg_sha256": "1ba6065380eb144a4a07a7cb2f47dd441deb10be17e88df25495b910bec0f431",
   "dut": "w4_chimera_mpu_top",
   "sku": "W4_STD_PROD",
   "params": {
@@ -14,10 +14,10 @@
   "simulator": "Verilator 5.052",
   "total_random_seeds": 105,
   "seeds_per_sequence": 35,
-  "random_retired_insns": 111612,
-  "elf_retired_insns": 446213,
-  "total_retired_insns": 557825,
-  "total_cycles": 846521,
+  "random_retired_insns": 110702,
+  "elf_retired_insns": 446037,
+  "total_retired_insns": 556739,
+  "total_cycles": 851543,
   "uvm_errors": 0,
   "uvm_fatals": 0,
   "sva_errors": 0,
@@ -29,31 +29,31 @@
   "per_suite": {
     "test_rva23_rvv_rand": {
       "seeds": 35,
-      "retired_insns": 54638,
-      "cycles": 317565
+      "retired_insns": 54498,
+      "cycles": 318125
     },
     "test_mmu_pg16k_hext_rand": {
       "seeds": 35,
-      "retired_insns": 38558,
-      "cycles": 217133
+      "retired_insns": 37998,
+      "cycles": 218322
     },
     "test_chimera_aux6_rand": {
       "seeds": 35,
-      "retired_insns": 18416,
-      "cycles": 79683
+      "retired_insns": 18206,
+      "cycles": 80228
     }
   },
   "spike_golden_elfs": {
     "coremark_perf_rva23": {
-      "retired_insns": 335752,
-      "cycles": 170466,
+      "retired_insns": 335753,
+      "cycles": 173618,
       "uvm_errors": 0,
       "sva_errors": 0,
       "spike_golden_match": true
     },
     "dhrystone_rva23": {
-      "retired_insns": 110461,
-      "cycles": 61674,
+      "retired_insns": 110284,
+      "cycles": 61250,
       "uvm_errors": 0,
       "sva_errors": 0,
       "spike_golden_match": true
@@ -63,7 +63,7 @@
     "isa_rva23_rvv_sec": {
       "bins": {
         "rv64i_alu": {
-          "hits": 67268,
+          "hits": 67267,
           "goal": 1,
           "cross": false
         },
@@ -354,7 +354,7 @@
     "cross_priv_feature_trap": {
       "bins": {
         "priv_m_x_alu_csr": {
-          "hits": 69812,
+          "hits": 69811,
           "goal": 1,
           "cross": true
         },
@@ -364,17 +364,17 @@
           "cross": true
         },
         "priv_u_x_ecall_or_chimera": {
-          "hits": 525,
+          "hits": 420,
           "goal": 1,
           "cross": true
         },
         "multi_lane_retire_x_2plus": {
-          "hits": 18357,
+          "hits": 17852,
           "goal": 1,
           "cross": true
         },
         "multi_lane_retire_x_3plus": {
-          "hits": 4656,
+          "hits": 4635,
           "goal": 1,
           "cross": true
         },
@@ -384,7 +384,7 @@
           "cross": true
         },
         "trap_exc_x_precise_epc": {
-          "hits": 1609,
+          "hits": 700,
           "goal": 1,
           "cross": true
         },

@@ -5,9 +5,9 @@
   "seeds_executed": 108,
   "uvm_errors": 0,
   "uvm_fatals": 0,
-  "active_sva_evals": 532265,
-  "total_monitor_ticks": 1243071,
-  "sva_evaluations": 532265,
+  "active_sva_evals": 570949,
+  "total_monitor_ticks": 1301381,
+  "sva_evaluations": 570949,
   "sva_violations": 0,
   "scoreboard_checks": 14592,
   "transactions": {
