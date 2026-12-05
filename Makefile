@@ -17,10 +17,20 @@ VALID_PROFILES := p0 p1 p2 p3
 BUILD_DIR := build/$(PROFILE)
 RESULTS_DIR := results/$(PROFILE)
 PYTHON ?= python3
-JOBS ?= 2
-BUILD_JOBS ?= 8
+JOBS ?= 4
+BUILD_JOBS ?= 4
 SIM_THREADS ?= 1
 VERIFY_PARALLEL_FLAGS := --jobs $(JOBS) --build-jobs $(BUILD_JOBS) --threads $(SIM_THREADS)
+
+# Transparent cross-worktree ccache acceleration (zero change to build_command provenance).
+CCACHE_LIBEXEC := $(wildcard /opt/homebrew/opt/ccache/libexec)
+ifneq ($(CCACHE_LIBEXEC),)
+  export PATH := $(CCACHE_LIBEXEC):$(PATH)
+  export CCACHE_DIR ?= /Users/flare/MosaicRV/build/.ccache
+  export CCACHE_BASEDIR ?= /Users/flare
+  export CCACHE_NOHASHDIR ?= 1
+  export CCACHE_SLOPPINESS ?= time_macros,include_file_mtime
+endif
 
 RTL_SRCS := $(shell find rtl -name '*.sv' -not -path 'build/*' 2>/dev/null | sort)
 TB_SRCS := $(shell find sim -name '*_tb.sv' 2>/dev/null | sort)

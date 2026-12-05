@@ -8,11 +8,24 @@
 
 REPO_ROOT  ?= ../../..
 VERILATOR  ?= verilator
+BUILD_JOBS ?= 4
+VFAST_SPLIT ?= --output-split 15000 --output-split-cfuncs 500
+VFAST_MFLAGS ?= OPT_FAST=-O1 OPT_SLOW=-O0
 BUILD_DIR  := $(REPO_ROOT)/build/uvm_cluster
 BIN        := $(BUILD_DIR)/Vtb_uvm_cluster_top
 SEEDS      ?= 108
 BASE_SEED  ?= 1
 COV_OUT    := cluster_uvm_coverage.json
+
+# Transparent cross-worktree ccache acceleration.
+CCACHE_LIBEXEC := $(wildcard /opt/homebrew/opt/ccache/libexec)
+ifneq ($(CCACHE_LIBEXEC),)
+  export PATH := $(CCACHE_LIBEXEC):$(PATH)
+  export CCACHE_DIR ?= /Users/flare/MosaicRV/build/.ccache
+  export CCACHE_BASEDIR ?= /Users/flare
+  export CCACHE_NOHASHDIR ?= 1
+  export CCACHE_SLOPPINESS ?= time_macros,include_file_mtime
+endif
 
 RTL_SRCS := \
 	$(REPO_ROOT)/rtl/common/mosaic_sram_1rw.sv \
@@ -41,7 +54,9 @@ UVM_SRCS := \
 VERILATOR_FLAGS := \
 	--cc --exe --build --timing --assert \
 	-Wall -Wno-DECLFILENAME \
-	-j 1 --build-jobs 1 \
+	-j $(BUILD_JOBS) --build-jobs $(BUILD_JOBS) \
+	$(VFAST_SPLIT) -MAKEFLAGS "$(VFAST_MFLAGS)" \
+	-CFLAGS "-O1 -std=c++17" \
 	-I$(REPO_ROOT)/rtl/common \
 	-I$(REPO_ROOT)/rtl/core \
 	-I$(REPO_ROOT)/rtl/soc \
@@ -82,7 +97,8 @@ mutant-check:
 	  echo "=== [MUTANT $$total] Compiling real RTL mutant -D$$macro (suite=$$suite) ==="; \
 	  rm -rf "$$mdir"; mkdir -p "$$mdir"; \
 	  $(VERILATOR) --cc --exe --build --timing --assert \
-	    -Wall -Wno-DECLFILENAME -j 1 --build-jobs 1 \
+	    -Wall -Wno-DECLFILENAME -j $(BUILD_JOBS) --build-jobs $(BUILD_JOBS) \
+	    $(VFAST_SPLIT) -MAKEFLAGS "$(VFAST_MFLAGS)" -CFLAGS "-O1 -std=c++17" \
 	    -D$$macro \
 	    -I$(REPO_ROOT)/rtl/common -I$(REPO_ROOT)/rtl/core -I$(REPO_ROOT)/rtl/soc \
 	    -I$(REPO_ROOT)/products/w4_chimera_mpu/bus \

@@ -23,8 +23,24 @@ COV_TMP_DIR  := $(BUILD_DIR)/cov_seeds
 
 VERILATOR    ?= verilator
 PYTHON       ?= python3
-BUILD_JOBS   ?= 1
+BUILD_JOBS   ?= 4
+SIM_JOBS     ?= 8
 SEEDS_PER_SEQ ?= 35
+VFAST_SPLIT  ?= --output-split 15000 --output-split-cfuncs 500
+VFAST_MFLAGS ?= OPT_FAST=-O1 OPT_SLOW=-O0
+
+# Transparent cross-worktree ccache acceleration (works across all git worktrees).
+CCACHE_LIBEXEC := $(wildcard /opt/homebrew/opt/ccache/libexec)
+ifneq ($(CCACHE_LIBEXEC),)
+  export PATH := $(CCACHE_LIBEXEC):$(PATH)
+  export CCACHE_DIR ?= /Users/flare/MosaicRV/build/.ccache
+  export CCACHE_BASEDIR ?= /Users/flare
+  export CCACHE_NOHASHDIR ?= 1
+  export CCACHE_SLOPPINESS ?= time_macros,include_file_mtime
+endif
+
+CORE_ALL_RTL := $(shell find $(CORE_RTL_DIR) $(COMM_RTL_DIR) -type f \( -name '*.sv' -o -name '*.svh' \) 2>/dev/null | sort)
+SKU_DEPS     := $(PROD_DIR)/sku/w4_chimera_mpu_std_prod.json $(PROD_DIR)/scripts/gen_product_manifest.py
 
 SKU_DEFS     := -DW4_ENFORCE_SKU_GEOM -DW4_DEFAULT_SKU_STD_PROD
 INC_FLAGS    := $(SKU_DEFS) -I$(GEN_RTL_DIR) -I$(COMM_RTL_DIR) -I$(CORE_RTL_DIR) \
@@ -77,9 +93,10 @@ lint: ensure-deps
 
 build: $(SIM_BIN)
 
-$(SIM_BIN): $(UVM_SV_SRCS) tb_uvm_core_main.cpp
+$(SIM_BIN): $(UVM_SV_SRCS) tb_uvm_core_main.cpp $(CORE_ALL_RTL) $(PROD_PKG) $(PROD_TOP) $(SKU_DEPS) $(CORE_VLT)
 	@$(MAKE) ensure-deps
-	$(VERILATOR) --cc --exe --build --timing -j $(BUILD_JOBS) \
+	$(VERILATOR) --cc --exe --build --timing -j $(BUILD_JOBS) --build-jobs $(BUILD_JOBS) \
+	  $(VFAST_SPLIT) -MAKEFLAGS "$(VFAST_MFLAGS)" \
 	  -Wall -Wno-DECLFILENAME --x-assign 0 --x-initial unique \
 	  --Mdir $(MDIR) -o sim_uvm_core \
 	  --top-module tb_uvm_core_top \
@@ -125,58 +142,73 @@ run-neg-ctrl: build
 
 run-regress: build
 	@rm -f $(COV_TMP_DIR)/*.json
-	@echo "=== Running $(SEEDS_PER_SEQ)x3 constrained-random UVM seeds + 2 Spike-golden ELFs + 4 neg-controls ==="
+	@echo "=== Running $(SEEDS_PER_SEQ)x3 constrained-random UVM seeds + 2 Spike-golden ELFs + 4 neg-controls (SIM_JOBS=$(SIM_JOBS)) ==="
 	@printf '%s\n' \
-	  'import json, os, subprocess, sys' \
+	  'import concurrent.futures, json, os, subprocess, sys, time' \
+	  't0 = time.monotonic()' \
 	  'sim = "$(SIM_BIN)"' \
 	  'tmp = "$(COV_TMP_DIR)"' \
 	  'n = int("$(SEEDS_PER_SEQ)")' \
+	  'sim_jobs = max(1, int("$(SIM_JOBS)"))' \
 	  'repo = "$(REPO_ROOT)"' \
 	  'suites = [("test_rva23_rvv_rand", 1), ("test_mmu_pg16k_hext_rand", 1 + n), ("test_chimera_aux6_rand", 1 + 2 * n)]' \
-	  'cov_files = []' \
+	  'jobs = []' \
 	  'for tname, base_seed in suites:' \
 	  '    for k in range(n):' \
 	  '        sd = base_seed + k' \
 	  '        outp = os.path.join(tmp, f"{tname}_seed{sd}.json")' \
-	  '        cmd = [sim, "--test", tname, "--seed", str(sd), "--cov-out", outp]' \
-	  '        r = subprocess.run(cmd, capture_output=True, text=True)' \
-	  '        if r.returncode != 0:' \
-	  '            sys.stderr.write(f"FAIL {tname} seed={sd} rc={r.returncode}\n{r.stdout}\n{r.stderr}\n")' \
+	  '        jobs.append((tname, sd, outp))' \
+	  'def run_seed(item):' \
+	  '    tname, sd, outp = item' \
+	  '    r = subprocess.run([sim, "--test", tname, "--seed", str(sd), "--cov-out", outp], capture_output=True, text=True)' \
+	  '    return (tname, sd, outp, r.returncode, r.stdout, r.stderr)' \
+	  'cov_files = []' \
+	  'with concurrent.futures.ThreadPoolExecutor(max_workers=sim_jobs) as pool:' \
+	  '    for tname, sd, outp, rc, out, err in pool.map(run_seed, jobs):' \
+	  '        if rc != 0:' \
+	  '            sys.stderr.write(f"FAIL {tname} seed={sd} rc={rc}\n{out}\n{err}\n")' \
 	  '            sys.exit(1)' \
 	  '        cov_files.append(outp)' \
+	  'for tname, base_seed in suites:' \
 	  '    print(f"  [PASS] {tname}: {n}/{n} seeds (seeds {base_seed}..{base_seed+n-1}, 0 UVM_ERROR, 0 SVA)", flush=True)' \
 	  'elfs = [' \
 	  '    ("coremark_perf_rva23", os.path.join(repo, "tests/benchmarks/elf/coremark_perf_rva23.elf"), "434f524500000000", "e9f5e7141fd78e3a", "0000e71400000001", "434f52454d41524b"),' \
 	  '    ("dhrystone_rva23",     os.path.join(repo, "tests/benchmarks/elf/dhrystone_rva23.elf"),     "4448525900170000", "6b705f33111484ff", "000000c800000017", "4448525953544f4e")' \
 	  ']' \
-	  'elf_summary = {}' \
-	  'for ename, epath, s0, s1, s2, s3 in elfs:' \
+	  'def run_elf(item):' \
+	  '    ename, epath, s0, s1, s2, s3 = item' \
 	  '    outp = os.path.join(tmp, f"elf_{ename}.json")' \
-	  '    cmd = [sim, "--test", "test_elf_spike_golden", "--seed", "1001", "--elf", epath, "--sig0", s0, "--sig1", s1, "--sig2", s2, "--sig3", s3, "--cov-out", outp]' \
-	  '    r = subprocess.run(cmd, capture_output=True, text=True)' \
-	  '    if r.returncode != 0:' \
-	  '        sys.stderr.write(f"FAIL ELF {ename} rc={r.returncode}\n{r.stdout}\n{r.stderr}\n")' \
-	  '        sys.exit(1)' \
-	  '    ed = json.load(open(outp))' \
-	  '    elf_summary[ename] = {"retired_insns": ed["retired_insns"], "cycles": ed["cycles"], "uvm_errors": ed["uvm_errors"], "sva_errors": ed["sva_errors"], "spike_golden_match": True}' \
-	  '    er = ed["retired_insns"]' \
-	  '    ec = ed["cycles"]' \
-	  '    print(f"  [PASS] ELF {ename}: retired={er} cycles={ec} Spike-golden EXACT", flush=True)' \
+	  '    r = subprocess.run([sim, "--test", "test_elf_spike_golden", "--seed", "1001", "--elf", epath, "--sig0", s0, "--sig1", s1, "--sig2", s2, "--sig3", s3, "--cov-out", outp], capture_output=True, text=True)' \
+	  '    return (ename, outp, r.returncode, r.stdout, r.stderr)' \
+	  'elf_summary = {}' \
+	  'with concurrent.futures.ThreadPoolExecutor(max_workers=min(sim_jobs, len(elfs))) as pool:' \
+	  '    for ename, outp, rc, out, err in pool.map(run_elf, elfs):' \
+	  '        if rc != 0:' \
+	  '            sys.stderr.write(f"FAIL ELF {ename} rc={rc}\n{out}\n{err}\n")' \
+	  '            sys.exit(1)' \
+	  '        ed = json.load(open(outp))' \
+	  '        elf_summary[ename] = {"retired_insns": ed["retired_insns"], "cycles": ed["cycles"], "uvm_errors": ed["uvm_errors"], "sva_errors": ed["sva_errors"], "spike_golden_match": True}' \
+	  '        er = ed["retired_insns"]' \
+	  '        ec = ed["cycles"]' \
+	  '        print(f"  [PASS] ELF {ename}: retired={er} cycles={ec} Spike-golden EXACT", flush=True)' \
 	  'neg_cases = [' \
 	  '    ("rd_wdata_mismatch",   "test_rva23_rvv_rand",    "9001", "1"),' \
 	  '    ("pc_mismatch",         "test_rva23_rvv_rand",    "9002", "2"),' \
 	  '    ("csr_wdata_mismatch",  "test_chimera_aux6_rand", "9003", "3"),' \
 	  '    ("trap_cause_mismatch", "test_chimera_aux6_rand", "9004", "4")' \
 	  ']' \
+	  'def run_neg(item):' \
+	  '    cname, tname, sd, fmode = item' \
+	  '    r = subprocess.run([sim, "--test", tname, "--seed", sd, "--inject-sb-mismatch", fmode, "--expect-fail"], capture_output=True, text=True)' \
+	  '    return (cname, r.returncode, r.stdout, r.stderr)' \
 	  'neg_killed = 0' \
-	  'for cname, tname, sd, fmode in neg_cases:' \
-	  '    cmd = [sim, "--test", tname, "--seed", sd, "--inject-sb-mismatch", fmode, "--expect-fail"]' \
-	  '    r = subprocess.run(cmd, capture_output=True, text=True)' \
-	  '    if r.returncode != 0:' \
-	  '        sys.stderr.write(f"FAIL NEG-CTRL {cname}\n{r.stdout}\n{r.stderr}\n")' \
-	  '        sys.exit(1)' \
-	  '    neg_killed += 1' \
-	  'print(f"  [PASS] Negative-control fault injection: {neg_killed}/{len(neg_cases)} KILLED", flush=True)' \
+	  'with concurrent.futures.ThreadPoolExecutor(max_workers=min(sim_jobs, len(neg_cases))) as pool:' \
+	  '    for cname, rc, out, err in pool.map(run_neg, neg_cases):' \
+	  '        if rc != 0:' \
+	  '            sys.stderr.write(f"FAIL NEG-CTRL {cname}\n{out}\n{err}\n")' \
+	  '            sys.exit(1)' \
+	  '        neg_killed += 1' \
+	  'print(f"  [PASS] Negative-control fault injection: {neg_killed}/{len(neg_cases)} KILLED (wall={time.monotonic()-t0:.2f}s)", flush=True)' \
 	  'merged_groups = {}' \
 	  'total_ret = total_cyc = total_uvm_err = total_sva_err = 0' \
 	  'per_suite = {t: {"seeds": 0, "retired_insns": 0, "cycles": 0} for t, _ in suites}' \

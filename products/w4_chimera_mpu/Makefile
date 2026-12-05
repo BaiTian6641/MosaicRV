@@ -29,7 +29,20 @@ VERILATOR    ?= verilator
 SLANG_TIDY   ?= slang-tidy
 SBY          ?= sby
 PYTHON       ?= python3
-BUILD_JOBS   ?= 8
+BUILD_JOBS   ?= 4
+SIM_OPT      ?= -O1
+VFAST_SPLIT  ?= --output-split 15000 --output-split-cfuncs 500
+VFAST_MFLAGS ?= OPT_FAST=$(SIM_OPT) OPT_SLOW=-O0
+
+# Transparent cross-worktree ccache acceleration.
+CCACHE_LIBEXEC := $(wildcard /opt/homebrew/opt/ccache/libexec)
+ifneq ($(CCACHE_LIBEXEC),)
+  export PATH := $(CCACHE_LIBEXEC):$(PATH)
+  export CCACHE_DIR ?= /Users/flare/MosaicRV/build/.ccache
+  export CCACHE_BASEDIR ?= /Users/flare
+  export CCACHE_NOHASHDIR ?= 1
+  export CCACHE_SLOPPINESS ?= time_macros,include_file_mtime
+endif
 
 INC_FLAGS    := $(SKU_DEFS) -I$(GEN_RTL_DIR) -I$(COMM_RTL_DIR) -I$(CORE_RTL_DIR) -Irtl -Ibus
 VLIB_FLAGS   := -y $(CORE_RTL_DIR) -y $(COMM_RTL_DIR)
@@ -226,13 +239,14 @@ formal:
 # ---------------------------------------------------- Live Verilator Product Boot
 sim-axi4: ensure-manifest
 	@mkdir -p $(SKU_OUT_DIR)/sim_axi4
-	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) --build-jobs $(BUILD_JOBS) \
+	  $(VFAST_SPLIT) -MAKEFLAGS "$(VFAST_MFLAGS)" \
 	  -Wall -Wno-DECLFILENAME \
 	  --Mdir $(SKU_OUT_DIR)/sim_axi4 \
 	  -o sim_w4_axi4 \
 	  --top-module w4_chimera_mpu_axi4_top \
 	  $(INC_FLAGS) $(VLIB_FLAGS) $(CORE_VLT) \
-	  -CFLAGS "-O2 -std=c++17 -I$(abspath verify) -I$(abspath $(GEN_SIM_DIR))" \
+	  -CFLAGS "$(SIM_OPT) -std=c++17 -I$(abspath verify) -I$(abspath $(GEN_SIM_DIR))" \
 	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) \
 	  bus/w4_chimera_mpu_axi4_bridge.sv bus/w4_chimera_mpu_axi4_top.sv \
 	  verify/tb_w4_axi4.cpp
@@ -265,13 +279,14 @@ sim-elf-axi4: sim-axi4
 sim-chimera-complex: ensure-manifest
 	@mkdir -p $(SKU_OUT_DIR)/sim_chimera_complex $(REPO_ROOT)/build/p0
 	@$(PYTHON) $(REPO_ROOT)/tools/chimera/os_packs_bench.py --emit-cpp-header $(REPO_ROOT)/build/p0/os_packs_data.h >/dev/null
-	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) --build-jobs $(BUILD_JOBS) \
+	  $(VFAST_SPLIT) -MAKEFLAGS "$(VFAST_MFLAGS)" \
 	  -Wall -Wno-DECLFILENAME \
 	  --Mdir $(SKU_OUT_DIR)/sim_chimera_complex \
 	  -o sim_w4_chimera_complex \
 	  --top-module w4_chimera_v2_complex_top \
 	  $(INC_FLAGS) $(VLIB_FLAGS) $(CORE_VLT) \
-	  -CFLAGS "-O2 -std=c++17 -I$(abspath verify) -I$(abspath $(GEN_SIM_DIR)) -I$(REPO_ROOT)/build/p0" \
+	  -CFLAGS "$(SIM_OPT) -std=c++17 -I$(abspath verify) -I$(abspath $(GEN_SIM_DIR)) -I$(REPO_ROOT)/build/p0" \
 	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) \
 	  rtl/w4_chimera_v2_complex_top.sv \
 	  verify/tb_w4_chimera_v2_complex.cpp
@@ -332,7 +347,7 @@ sim-w1-mcu: ensure-manifest
 
 # --------------------------------------------------------- Multi-Core Cluster
 SOC_RTL_DIR    := $(REPO_ROOT)/rtl/soc
-CLUSTER_JOBS   ?= 1
+CLUSTER_JOBS   ?= 4
 CLUSTER_INC    := $(INC_FLAGS) -DMOSAIC_CLUSTER_SOC_MMIO -I$(SOC_RTL_DIR)
 CLUSTER_VLIB   := $(VLIB_FLAGS) -y $(SOC_RTL_DIR)
 CLUSTER_VSRCS  := $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) \
@@ -386,7 +401,8 @@ lint-cluster: ensure-manifest
 
 sim-cluster: ensure-manifest
 	@mkdir -p $(BUILD_DIR)/sim_cluster_2c $(BUILD_DIR)/sim_cluster_6c
-	$(VERILATOR) --cc --exe --build -j $(CLUSTER_JOBS) --x-assign 0 --x-initial unique \
+	$(VERILATOR) --cc --exe --build -j $(CLUSTER_JOBS) --build-jobs $(CLUSTER_JOBS) \
+	  $(VFAST_SPLIT) -MAKEFLAGS "$(VFAST_MFLAGS)" --x-assign 0 --x-initial unique \
 	  -Wall -Wno-DECLFILENAME -Wno-UNOPTFLAT \
 	  $(CLUSTER_INC) $(CLUSTER_VLIB) $(CORE_VLT) \
 	  -GNUM_CORES=2 -GNUM_BANKS=2 -GL2_WAYS=4 -GL2_SETS=32 -GENABLE_XOR_COMP=1 -GENABLE_XVER_RAS=1 -GPOD_MODE_EN=0 \
@@ -395,7 +411,8 @@ sim-cluster: ensure-manifest
 	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) bus/w4_chimera_mpu_tilelink_bridge.sv \
 	  cluster/w4_cluster_top.sv $(REPO_ROOT)/sim/tb/tb_w4_cluster_top.cpp
 	./$(BUILD_DIR)/sim_cluster_2c/sim_w4_cluster_2c
-	$(VERILATOR) --cc --exe --build -j $(CLUSTER_JOBS) --x-assign 0 --x-initial unique \
+	$(VERILATOR) --cc --exe --build -j $(CLUSTER_JOBS) --build-jobs $(CLUSTER_JOBS) \
+	  $(VFAST_SPLIT) -MAKEFLAGS "$(VFAST_MFLAGS)" --x-assign 0 --x-initial unique \
 	  -Wall -Wno-DECLFILENAME -Wno-UNOPTFLAT \
 	  $(CLUSTER_INC) $(CLUSTER_VLIB) $(CORE_VLT) \
 	  -GNUM_CORES=6 -GNUM_BANKS=4 -GL2_WAYS=4 -GL2_SETS=32 -GENABLE_XOR_COMP=1 -GENABLE_XVER_RAS=1 -GPOD_MODE_EN=0 \
