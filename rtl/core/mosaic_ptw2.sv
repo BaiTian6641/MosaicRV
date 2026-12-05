@@ -107,6 +107,10 @@ module mosaic_ptw2 #(
     input  logic        adue_en_i        = 1'b0,
     input  logic        vs_adue_en_i     = 1'b0,
     input  logic        svvptc_en_i      = 1'b0,
+    // Zicfiss: shadow-stack PTE (R=0, W=1, X=0) enable for S/VS stages.
+    input  logic        sse_en_i         = 1'b0,
+    input  logic        vs_sse_en_i      = 1'b0,
+    input  logic        xl_ss_op_i       = 1'b0,
 
     // -------------------------------------------------------- translation result
     output logic        xl_rsp_valid_o,
@@ -302,6 +306,7 @@ module mosaic_ptw2 #(
   logic        pbmte_q, vs_pbmte_q;
   logic        vs_pg16k_q, g_pg16k_q;
   logic        adue_q, vs_adue_q, svvptc_q;
+  logic        vs_sse_en_q, xl_ss_op_q;
   logic        vs_paged_q;
   logic        g_active_q;
   logic [1:0]  vs_level_q;
@@ -594,6 +599,8 @@ module mosaic_ptw2 #(
       .pg16k_en_i      (v ? vs_pg16k_q : hs_pg16k_eff_c),
       .adue_en_i       (v ? vs_adue_q  : adue_en_i),
       .svvptc_en_i     (v ? svvptc_q   : svvptc_en_i),
+      .sse_en_i        (v ? vs_sse_en_q : sse_en_i),
+      .xl_ss_op_i      (v ? xl_ss_op_q  : xl_ss_op_i),
       .xl_cancel_i     (vs_cancel),
       .xl_rsp_valid_o  (vs_rsp_valid),
       .xl_rsp_ready_i  (vs_rsp_ready),
@@ -728,6 +735,8 @@ module mosaic_ptw2 #(
       adue_q          <= 1'b0;
       vs_adue_q       <= 1'b0;
       svvptc_q        <= 1'b0;
+      vs_sse_en_q     <= 1'b0;
+      xl_ss_op_q      <= 1'b0;
       vs_paged_q      <= 1'b0;
       g_active_q      <= 1'b0;
       vs_level_q      <= 2'd0;
@@ -790,6 +799,8 @@ module mosaic_ptw2 #(
             adue_q     <= adue_en_i;
             vs_adue_q  <= vs_adue_en_i;
             svvptc_q   <= svvptc_en_i;
+            vs_sse_en_q<= vs_sse_en_i;
+            xl_ss_op_q <= xl_ss_op_i;
             vs_paged_q <= (xl_vsatp_mode_i != MODE_BARE);
             vs_level_q <= 2'd3;
             vs_perms_q <= 4'hF;

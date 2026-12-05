@@ -36,18 +36,19 @@ module mosaic_chimera_uop_cache #(
     parameter int unsigned CALL_DEPTH      = 32,
     parameter int unsigned FRAME_WIN       = 4,
     parameter bit          SKEWED_XOR_WAYS = 1'b1,
-    parameter bit          SYNC_UOC_RD     = 1'b0
+    parameter bit          SYNC_UOC_RD     = 1'b0,
+    parameter int unsigned VMID_W          = 8
 ) (
     input  logic                            clk_i,
     input  logic                            rst_n_i,
 
-    // Context & Security Isolation (KVM VMID + OS ASID + ModeKey + Chimera Pack/Epoch + I10 ExecPerm)
+    // Context & Security Isolation (H-ext VMID + OS ASID + ModeKey + Chimera Pack/Epoch + I10 ExecPerm)
     input  logic                            en_i,
     input  logic                            stack_rat_en_i,
     input  logic                            exec_perm_ok_i,
     input  logic                            linmem_guard_en_i,
     input  logic [7:0]                      mode_key_i,
-    input  logic [7:0]                      vmid_i,
+    input  logic [VMID_W-1:0]               vmid_i,
     input  logic [15:0]                     asid_i,
     input  logic [31:0]                     pack_hash_i,
     input  logic [7:0]                      decode_epoch_i,
@@ -249,7 +250,7 @@ module mosaic_chimera_uop_cache #(
     // -------------------------------------------------------------------------
     logic        ctx_valid_q;
     logic [7:0]  ctx_mode_key_q;
-    logic [7:0]  ctx_vmid_q;
+    logic [VMID_W-1:0] ctx_vmid_q;
     logic [15:0] ctx_asid_q;
     logic [31:0] ctx_pack_hash_q;
     logic [7:0]  ctx_decode_epoch_q;
@@ -800,7 +801,7 @@ module mosaic_chimera_uop_cache #(
         if (!rst_n_i) begin
             ctx_valid_q        <= 1'b0;
             ctx_mode_key_q     <= 8'd0;
-            ctx_vmid_q         <= 8'd0;
+            ctx_vmid_q         <= {VMID_W{1'b0}};
             ctx_asid_q         <= 16'd0;
             ctx_pack_hash_q    <= 32'd0;
             ctx_decode_epoch_q <= 8'd0;

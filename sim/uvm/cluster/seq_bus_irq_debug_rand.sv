@@ -364,7 +364,19 @@ interface bus_irq_dbg_if (input logic clk_i);
       sva_tla_addr_q  <= 64'd0; sva_tlc_addr_q <= 64'd0; sva_tlc_data_q <= 64'd0;
       sva_tle_sink_q  <= 4'd0;
     end else begin
-      uvm_sva_tick();
+      logic bus_active_v;
+      bus_active_v = m_axi_arvalid_o || m_axi_rvalid_i || m_axi_awvalid_o ||
+                     m_axi_wvalid_o || m_axi_bvalid_i ||
+                     sva_ar_stall_q || sva_aw_stall_q || sva_w_stall_q || sva_b_stall_q ||
+                     tl_a_valid_o || tl_b_valid_i || tl_c_valid_o || tl_d_valid_i || tl_e_valid_o ||
+                     sva_tla_stall_q || sva_tlc_stall_q || sva_tle_stall_q ||
+                     acl_mmio_req_valid_i || plic_mmio_req_valid_i ||
+                     aplic_mmio_req_valid_i || aplic_msi_req_valid_o ||
+                     imsic_mmio_req_valid_i || imsic_csr_req_valid_i || imsic_topei_claim_valid_i ||
+                     dm_abs_reg_req_valid_o || dm_sba_req_valid_o || (|dm_progbuf_exec_req_o) ||
+                     dtm_busy_tck_o || dtm_sys_busy_o ||
+                     neg_ctrl_inject_axi_drop || neg_ctrl_inject_tlc_drop;
+      uvm_sva_tick(bus_active_v);
 
       // AMBA AXI4 A3.2.1 VALID & payload stability checks
       if (sva_ar_stall_q) begin

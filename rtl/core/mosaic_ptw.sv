@@ -228,6 +228,10 @@ module mosaic_ptw #(
     // and Svvptc (never cache negative/invalid PTEs).
     input  logic        adue_en_i   = 1'b0,
     input  logic        svvptc_en_i = 1'b0,
+    // Zicfiss: when sse_en_i=1 (and !xl_gstage_i), leaf PTE (R=0, W=1, X=0)
+    // is a valid shadow-stack page rather than a reserved encoding.
+    input  logic        sse_en_i    = 1'b0,
+    input  logic        xl_ss_op_i  = 1'b0,
 
     // A redirect or a context change withdraws the request. Level-sensitive.
     input  logic        xl_cancel_i,
@@ -331,6 +335,8 @@ module mosaic_ptw #(
   logic        sv48_q;
   logic        pg16k_q;
   logic        adue_q;
+  logic        sse_en_q;
+  logic        xl_ss_op_q;
   /* verilator lint_off UNUSEDSIGNAL */
   logic        svvptc_q;
   /* verilator lint_on UNUSEDSIGNAL */
@@ -472,8 +478,11 @@ module mosaic_ptw #(
     end
   end
 
-  // A leaf PTE has R=1 or X=1; W=1 with R=0 is the reserved encoding.
-  assign leaf_c = pte_q[1] | pte_q[3];
+  // A leaf PTE has R=1 or X=1; under Zicfiss (sse_en_q=1, !gstage_q),
+  // R=0, W=1, X=0 is a valid shadow-stack leaf PTE instead of reserved.
+  logic pte_is_ss_c;
+  assign pte_is_ss_c = sse_en_q && !gstage_q && !pte_q[3] && pte_q[2] && !pte_q[1];
+  assign leaf_c = pte_q[1] | pte_q[3] | pte_is_ss_c;
   assign pbmt_c = pte_q[62:61];
   assign napot_c = pte_q[63];
 
@@ -488,8 +497,8 @@ module mosaic_ptw #(
   //   * a *non-leaf* PTE reserves bits 63:54 (N, PBMT and the rest must be 0);
   //   * a *leaf* PTE reserves bits 60:54, reserves the PBMT value 3, and
   //     reserves an N=1 encoding whose PPN is not a valid NAPOT region.
-  // W=1 with R=0 is reserved in either class. W=1&R=0 with X=0 leaves `leaf_c`
-  // low, so it is tested explicitly here and not left to the class test.
+  // W=1 with R=0 is reserved except for a Zicfiss shadow-stack leaf (X=0,
+  // sse_en_q=1, !gstage_q).
 `ifdef MOSAIC_PTW_MUTANT_PBMT_RESERVED_OK
   // NEGATIVE CONTROL (Svpbmt): PBMT=3 is accepted instead of faulting.
   wire reserved_leaf_c = (pte_q[60:54] != 7'd0) | (napot_c & !napot_valid_c);
@@ -503,7 +512,7 @@ module mosaic_ptw #(
 `endif
   wire reserved_ptr_c = (pte_q[63:54] != 10'd0);
   assign reserved_c   = (leaf_c ? reserved_leaf_c : reserved_ptr_c) |
-                        (pte_q[2] & ~pte_q[1]) |
+                        (pte_q[2] & ~pte_q[1] & ~pte_is_ss_c) |
                         (!pbmte_q && pbmt_c != 0);
 
   // Step 5, with the U-bit rule in front: U-mode needs U=1; S-mode needs SUM=1
@@ -649,6 +658,8 @@ module mosaic_ptw #(
       sv48_q           <= 1'b0;
       pg16k_q          <= 1'b0;
       adue_q           <= 1'b0;
+      sse_en_q         <= 1'b0;
+      xl_ss_op_q       <= 1'b0;
       svvptc_q         <= 1'b0;
       leaf_level_q     <= 2'd0;
       perm_kind_q      <= KIND_LOAD;
@@ -689,6 +700,8 @@ module mosaic_ptw #(
             sv48_q       <= req_is_sv48_c;
             pg16k_q      <= req_pg16k_c;
             adue_q       <= adue_en_i;
+            sse_en_q     <= sse_en_i;
+            xl_ss_op_q   <= xl_ss_op_i;
             svvptc_q     <= svvptc_en_i;
             leaf_level_q <= 2'd0;
             perm_kind_q  <= (xl_perm_kind_i == 2'b11) ? xl_kind_i : xl_perm_kind_i;
@@ -896,7 +909,8 @@ module mosaic_ptw #(
               state_q     <= ST_DONE;
 `endif
             end else if (ad_fault_c) begin
-              if (adue_q) begin
+              // Never allow Svadu to set D=1 on a faulting ordinary store to a shadow-stack page.
+              if (adue_q && !(pte_is_ss_c && (perm_kind_q == KIND_STORE) && !xl_ss_op_q)) begin
 `ifdef MOSAIC_PTW_MUTANT_SVADU_NO_WRITE
                 // NEGATIVE CONTROL (Svadu): skips atomic PTE writeback to memory!
                 pte_q   <= pte_ad_wdata_c;

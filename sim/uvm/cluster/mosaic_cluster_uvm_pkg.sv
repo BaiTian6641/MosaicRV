@@ -71,6 +71,8 @@ package mosaic_cluster_uvm_pkg;
     int unsigned error_cnt;
     int unsigned fatal_cnt;
     int unsigned sva_eval_cnt;
+    int unsigned active_sva_eval_cnt;
+    int unsigned monitor_tick_cnt;
     int unsigned sva_viol_cnt;
     int unsigned sb_check_cnt;
     /* verilator lint_off UNUSEDSIGNAL */
@@ -97,6 +99,8 @@ package mosaic_cluster_uvm_pkg;
       error_cnt            = 0;
       fatal_cnt            = 0;
       sva_eval_cnt         = 0;
+      active_sva_eval_cnt  = 0;
+      monitor_tick_cnt     = 0;
       sva_viol_cnt         = 0;
       sb_check_cnt         = 0;
       txn_total_cnt        = 0;
@@ -160,8 +164,12 @@ package mosaic_cluster_uvm_pkg;
       endcase
     endfunction
 
-    function void record_sva_eval();
-      sva_eval_cnt++;
+    function void record_sva_eval(bit active = 1'b1);
+      monitor_tick_cnt++;
+      if (active) begin
+        active_sva_eval_cnt++;
+        sva_eval_cnt++;
+      end
     endfunction
 
     function void record_sva_violation(string tag, string msg);
@@ -189,10 +197,10 @@ package mosaic_cluster_uvm_pkg;
   endclass
 
   // Global helper functions callable directly from SVA `else` clauses & modules
-  function automatic void uvm_sva_tick();
+  function automatic void uvm_sva_tick(bit active = 1'b1);
     uvm_report_server srv;
     srv = uvm_report_server::get_server();
-    srv.record_sva_eval();
+    srv.record_sva_eval(active);
   endfunction
 
   function automatic void uvm_sva_fail(string tag, string msg);
@@ -1099,7 +1107,9 @@ package mosaic_cluster_uvm_pkg;
       $fwrite(fd, "  \"seeds_executed\": %0d,\n", srv.seeds_executed);
       $fwrite(fd, "  \"uvm_errors\": %0d,\n", srv.error_cnt);
       $fwrite(fd, "  \"uvm_fatals\": %0d,\n", srv.fatal_cnt);
-      $fwrite(fd, "  \"sva_evaluations\": %0d,\n", srv.sva_eval_cnt);
+      $fwrite(fd, "  \"active_sva_evals\": %0d,\n", srv.active_sva_eval_cnt);
+      $fwrite(fd, "  \"total_monitor_ticks\": %0d,\n", srv.monitor_tick_cnt);
+      $fwrite(fd, "  \"sva_evaluations\": %0d,\n", srv.active_sva_eval_cnt);
       $fwrite(fd, "  \"sva_violations\": %0d,\n", srv.sva_viol_cnt);
       $fwrite(fd, "  \"scoreboard_checks\": %0d,\n", srv.sb_check_cnt);
       $fwrite(fd, "  \"transactions\": {\n");

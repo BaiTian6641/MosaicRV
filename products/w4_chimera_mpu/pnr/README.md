@@ -1,6 +1,6 @@
 # MosaicRV Open-Silicon Post-Route P&R Deliverables (`IHP SG13G2` Primary · `IHP SG13CMOS5L` 5-Metal · `Nangate45` 45nm · `Sky130HD` Backup)
 
-> **Honest Physical Attribution (`docs/validation-plan.md` §10.3):** Every die dimension, gate count, wirelength, DRC count, post-route `Fmax`, setup/hold slack, and power figure below is 100% measured directly from real end-to-end Yosys `0.69` (`read_slang` + Kogge-Stone parallel-prefix `lcu_kogge_stone.v` + `dont_use`-filtered Liberty + delay-driven `abc` + `setundef -zero` + `hilomap`, `0` `$dlatch`/`$mod`/`$div`/`$mul`) + OpenROAD (`openroad/orfs:latest`) Place & Route (Floorplan → Explicit 4-Edge Perimeter Pin Placement → Timing- & Routability-Driven Global Placement → `repair_design` → CTS → Post-CTS & Post-GRT Incremental Setup/Hold Repair → TritonRoute Detailed Route → OpenRCX SPEF Parasitic Extraction → Post-Route STA & Liberty Power). All **25/25** committed post-route layouts (`9` `ihp_sg13g2` + `6` `ihp_sg13cmos5l` + `1` `nangate45` + `9` `sky130hd`) achieve **`0` TritonRoute DRC violations** AND **`0` hold violations** (`hold_WNS >= +0.164 ns` across all 130nm runs and `+0.061 ns` on 45nm, checked on BOTH full-design and R2R paths) with conservative, un-relaxed SDC clock uncertainty (`0.20/0.06 ns` IHP, `0.08/0.03 ns` Nangate45, `0.25/0.08 ns` Sky130HD).
+> **Honest Physical Attribution (`docs/validation-plan.md` §10.3):** Every die dimension, gate count, wirelength, DRC count, post-route `Fmax`, setup/hold slack, and power figure below is 100% measured directly from real end-to-end Yosys `0.69` (`read_slang` + Kogge-Stone parallel-prefix `lcu_kogge_stone.v` + `dont_use`-filtered Liberty + delay-driven `abc` + `setundef -zero` + `hilomap`, `0` `$dlatch`/`$mod`/`$div`/`$mul`) + OpenROAD (`openroad/orfs:latest`) Place & Route (Floorplan → Explicit 4-Edge Perimeter Pin Placement → Timing- & Routability-Driven Global Placement → `repair_design` → CTS → Post-CTS & Post-GRT Incremental Setup/Hold Repair → TritonRoute Detailed Route → OpenRCX SPEF Parasitic Extraction → Post-Route STA & Liberty Power). All **33/33** committed post-route layouts (**`25/25` Wave 15B 4-PDK core/bus macros** [`9` `ihp_sg13g2` + `6` `ihp_sg13cmos5l` + `1` `nangate45` + `9` `sky130hd`] + **`8/8` Wave 22 cluster & SoC macros** [`4` `ihp_sg13g2` + `4` `nangate45` under `wave22_cluster_macros/`]) achieve **`0` TritonRoute DRC violations** AND **`0` hold violations** (`hold_WNS >= +0.159 ns` across all 130nm runs and `>= +0.053 ns` on 45nm, checked on BOTH full-design and R2R paths) with conservative, un-relaxed SDC clock uncertainty (`0.20/0.06 ns` IHP, `0.08/0.03 ns` Nangate45, `0.25/0.08 ns` Sky130HD).
 >
 > **Strategic PDK Priority (Wave 15B-3):**
 > 1. **Primary 130nm Open Foundry:** **`IHP SG13G2`** (`1.20V` TT 25°C, 7-metal BiCMOS `M1–M5+TM1–TM2`) — flagship 130nm silicon target.
@@ -54,7 +54,30 @@ All per-bus macros achieve **`0` DRC**, **`0` Hold** (`hold_WNS >= +0.164 ns` fu
 
 ---
 
-## 3. Explicit 4-Edge Standard Industry Bus Pinouts
+## 3. Wave 22 Cluster Innovation & SoC Macros (`8/8` 0-DRC / 0-Hold / `+Setup` SPEF Signoff — [`wave22_cluster_macros/PNR_SIGNOFF.md`](wave22_cluster_macros/PNR_SIGNOFF.md))
+
+Wave 22 added **`8/8`** new OpenROAD + OpenRCX SPEF post-route macros (`4` Wave 21/22 cluster & SoC blocks × `2` PDKs: **`IHP SG13G2`** 130nm 7M and **`Nangate45`** 45nm, **`11.73 MiB < 12 MiB`** compressed footprint, `6,280` placed perimeter pins per PDK, **`0` DRC**, **`setup_WNS > 0`**, **`hold_WNS > 0`**), bringing the repository's committed post-route OpenROAD PnR catalog to **`33/33` total macros (`25/25` Wave 15B + `8/8` Wave 22)**:
+
+| Hardened Macro | PDK (`TT 25°C`) | `kGE` | Die Area (`mm²`) | FFs | DRC | Wirelength (`mm`) | Signoff SDC (`MHz`) | Post-Route `Fmax` (`MHz`) | Setup / Hold WNS (`ns`) | Power (`mW`) | Pins |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| **`mosaic_coh_sentinel`** (`4B/12b`) | **IHP SG13G2** | `1.61` | `0.040` | `94` | **`0`** | `26.68` | `300.0` | **`421.4`** | `+0.024 / +0.219` | `2.80` `@300` | `92` |
+| **`mosaic_aclint`** (`6H`) | **IHP SG13G2** | `10.13` | `0.197` | `532` | **`0`** | `253.24` | `300.0` | **`361.7`** | `+0.029 / +0.232` | `18.90` `@300` | `257` |
+| **`mosaic_cluster_xver_ras`** (`6C/S4`) | **IHP SG13G2** | `91.37` | `1.539` | `6,001` | **`0`** | `3,223.55` | `166.7` | **`232.3`** | `+0.173 / +0.159` | `123.00` `@167` | `2,393` |
+| **`mosaic_l2_xor_comp`** (`4D/8Q`) | **IHP SG13G2** | `162.50` | `5.560` | `5,722` | **`0`** | `11,465.79` | `100.0` | **`227.7`** | `+0.284 / +0.227` | `89.10` `@100` | `3,538` |
+| **`mosaic_coh_sentinel`** (`4B/12b`) | **Nangate45** | `1.56` | `0.009` | `94` | **`0`** | `10.00` | `800.0` | **`1,228.5`** | `+0.173 / +0.062` | `1.97` `@800` | `92` |
+| **`mosaic_aclint`** (`6H`) | **Nangate45** | `9.25` | `0.021` | `532` | **`0`** | `76.45` | `800.0` | **`1,109.9`** | `+0.105 / +0.064` | `9.84` `@800` | `257` |
+| **`mosaic_l2_xor_comp`** (`4D/8Q`) | **Nangate45** | `123.20` | `0.624` | `5,722` | **`0`** | `3,556.78` | `333.3` | **`861.3`** | `+0.244 / +0.055` | `44.60` `@333` | `3,538` |
+| **`mosaic_cluster_xver_ras`** (`6C/S4`) | **Nangate45** | `65.64` | `0.302` | `6,001` | **`0`** | `1,068.77` | `450.0` | **`754.1`** | `+0.221 / +0.053` | `45.30` `@450` | `2,393` |
+
+### Honest Wave 22 3-Corner OpenROAD STA Findings (Pre-PnR Architectural Handoff to Wave 25)
+
+In addition to the `33/33` post-route PnR macros above, Wave 22 measured 8 standalone core/cluster blocks across `Nangate45` TT `1.10V 25°C`, `IHP SG13G2` TT `1.20V 25°C`, and `IHP SG13G2` SS `1.08V 125°C` ([`wave22-hybrid-16kb-virt-chimera-vm-smt-os-pnr-verification.md`](../../../results/reports/wave22-hybrid-16kb-virt-chimera-vm-smt-os-pnr-verification.md) §3):
+- **Closing cleanly:** `mosaic_smt_shared_ctrl` (`0.77 kGE`, `1,625.5 MHz` N45 / `355.2 MHz` SG13 SS), `mosaic_chimera_vm_fetch` (`16.06 kGE`, `1,027.6 MHz` N45 / `167.8 MHz` SG13 SS), `mosaic_aux6_rename` (`11.96 kGE`, `525.9 MHz` N45 / `86.0 MHz` SG13 SS), `mosaic_l2_bank` (`246.2 kGE`, `22.29 KiB` SRAM, `293.8 MHz` N45 / `49.9 MHz` SG13 SS, `+17.1%` SS lift from `S3->S4` ECC capture), and `mosaic_load_queue` (`509.1 kGE`, `275.1 MHz` N45 / `49.2 MHz` SG13 SS, `+15.2%` SS lift).
+- **Honest open physical-closure targets for Wave 25:** `mosaic_dispatch` (`771.8 kGE` SG13, `189.5 MHz` N45 / `38.5 MHz` SG13 SS — deeper internal combo cone), `mosaic_vec_crypto` (`311.7 kGE` SG13, `279.3 MHz` N45 single-stage `in->reg` — needs 2-stage pipeline cut for `>100 MHz` 130nm), and flat 64-entry FF-CAM `mosaic_tlb` + `ptw2` + `ptw` + `pmp` (`464.8 kGE` SG13, `112.5 MHz` N45 / `21.1 MHz` SG13 SS — split into 16-entry L1-TLB + SRAM-backed L2-STLB in Wave 25).
+
+---
+
+## 4. Explicit 4-Edge Standard Industry Bus Pinouts
 
 | Macro | WEST (`left:*`) | EAST (`right:*`) | NORTH (`top:*`) | SOUTH (`bottom:*`) | Total |
 |---|---|---|---|---|---:|
@@ -63,14 +86,18 @@ All per-bus macros achieve **`0` DRC**, **`0` Hold** (`hold_WNS >= +0.164 ns` fu
 | **`w4_chimera_mpu_variant_axi4`** | **245** — Core Cmd/Rsp (`core_cmd_*`, `core_rsp_*`) | **346** — Pure 64b AXI4 (`m_axi_*`) | **137** — Ztso Snoop + Chimera (`snoop_inv_*`, `ztso_*`, `chimera_*`) | **115** — Clk/Rst, CLINT/PLIC/IMSIC IRQ, WFI, Product ID | **843** |
 | **`w4_chimera_mpu_variant_tilelink`** | **245** — Core Cmd/Rsp (`core_cmd_*`, `core_rsp_*`) | **242** — TileLink Master `A/D/E` (`tl_a_*`, `tl_d_*`, `tl_e_*`) | **302** — TileLink Probe `B/C` (`tl_b_*`, `tl_c_*`) + Ztso/Chimera | **115** — Clk/Rst, CLINT/PLIC/IMSIC IRQ, WFI, Product ID | **904** |
 | **`w4_chimera_mpu_variant_wishbone`** | **245** — Core Cmd/Rsp (`core_cmd_*`, `core_rsp_*`) | **207** — Pure 64b Wishbone B4 (`wb_*`) | **137** — Ztso Snoop + Chimera (`snoop_inv_*`, `ztso_*`, `chimera_*`) | **115** — Clk/Rst, CLINT/PLIC/IMSIC IRQ, WFI, Product ID | **704** |
+| **`mosaic_coh_sentinel`** *(W22)* | **24** — Bank Status | **48** — Fault/Clamp Telemetry | **5** — Clk/Rst/Mode | **15** — Watchdog & Control | **92** |
+| **`mosaic_aclint`** *(W22)* | **91** — Bus Request | **67** — Bus Response | **94** — Hart MSIP/MTIP/SSIP | **5** — Clk/Rst/RTC | **257** |
+| **`mosaic_cluster_xver_ras`** *(W22)* | **768** — Slice Commit Inputs | **604** — Voted / Audited Outputs | **858** — RAS/MISR/Fence Telemetry | **163** — Mode/Skew/Control | **2,393** |
+| **`mosaic_l2_xor_comp`** *(W22)* | **1,049** — Encode Line & Meta | **1,050** — Decode Line & RAS | **883** — Compressed Payload | **556** — Domain/Template/Status | **3,538** |
 
 ---
 
-## 4. Directory Layout & Reproducibility (`26.8 MiB` Total Compressed Footprint, 25/25 0-DRC Layouts)
+## 5. Directory Layout & Reproducibility (`33/33` 0-DRC Layouts: `25/25` W15B + `8/8` W22)
 
 ```text
 products/w4_chimera_mpu/pnr/
-├── README.md                                 # This 4-PDK post-route signoff summary
+├── README.md                                 # This 33/33 post-route signoff summary (W15B + W22)
 ├── rtl/
 │   ├── w1_mosaic_mcu_wb_macro.sv             # Complete 5-stage RV64IM+Zicsr core + 64b Wishbone B4 + Chimera Ctrl
 │   ├── tb_w1_mosaic_mcu_wb_{top.sv,.cpp}     # Verilator lockstep diff TB vs mosaic_bringup_core (119/119 bit-exact)
@@ -85,7 +112,8 @@ products/w4_chimera_mpu/pnr/
 ├── ihp_sg13g2/                               # Primary 130nm 7-Metal BiCMOS (9/9 0-DRC/0-Hold, 9.0 MB)
 ├── ihp_sg13cmos5l/                           # Secondary 130nm 5-Metal Pure CMOS (6/6 0-DRC/0-Hold, 8.3 MB)
 ├── nangate45/                                # 45nm Academic Reference (1/1 Full W1 MCU 723.1 MHz, 2.6 MB)
-└── sky130hd/                                 # Backup Validation / Future Low-Power Track (9/9 0-DRC/0-Hold, 7.4 MB)
+├── sky130hd/                                 # Backup Validation / Future Low-Power Track (9/9 0-DRC/0-Hold, 7.4 MB)
+└── wave22_cluster_macros/                    # Wave 22 Cluster & SoC Macros (8/8 0-DRC/0-Hold/+Setup, 11.73 MiB)
 ```
 
 Re-run any PDK cleanly in one command (requires native `yosys` + `slang.so`, `openroad/orfs:latest`, and for `ihp_sg13cmos5l` the sparse-checkout documented in [nodes/ihp_sg13cmos5l/README.md](../nodes/ihp_sg13cmos5l/README.md)):
@@ -95,4 +123,5 @@ Re-run any PDK cleanly in one command (requires native `yosys` + `slang.so`, `op
 ./products/w4_chimera_mpu/pnr/ihp_sg13cmos5l/run_pnr.sh
 ./products/w4_chimera_mpu/pnr/nangate45/run_pnr.sh
 ./products/w4_chimera_mpu/pnr/sky130hd/run_pnr.sh
+make -C products/w4_chimera_mpu/pnr/wave22_cluster_macros precheck pnr-ihp pnr-n45
 ```

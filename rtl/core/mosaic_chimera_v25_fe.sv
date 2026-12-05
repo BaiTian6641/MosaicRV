@@ -43,6 +43,7 @@ module mosaic_chimera_v25_fe #(
     parameter int unsigned COLD_EMIT_W     = EMIT_W,
     parameter int unsigned CAM_MATCH_W     = 64,
     parameter bit          CAM_SEQ_SRAM    = 1'b0,
+    parameter int unsigned VMID_W          = 8,
     localparam int unsigned CKPT_W         = (CKPT_N <= 1) ? 1 : $clog2(CKPT_N),
     localparam int unsigned SP_W           = $clog2(STACK_DEPTH + 1),
     localparam int unsigned CSTACK_SP_W    = $clog2(CSTACK_DEPTH + 1)
@@ -50,9 +51,9 @@ module mosaic_chimera_v25_fe #(
     input  logic                            clk_i,
     input  logic                            rst_n_i,
 
-    // Mode, Capabilities & KVM Hypervisor VMID Context
+    // Mode, Capabilities & H-ext Hypervisor VMID Context
     input  logic [7:0]                      mode_key_i,
-    input  logic [7:0]                      vmid_i,
+    input  logic [VMID_W-1:0]               vmid_i,
     input  logic [31:0]                     hw_caps_i,
     input  logic                            flush_i,
     input  logic                            out_ready_i,
@@ -1435,7 +1436,8 @@ module mosaic_chimera_v25_fe #(
         .CALL_DEPTH      (CSTACK_DEPTH),
         .FRAME_WIN       (FRAME_WIN),
         .SKEWED_XOR_WAYS (SKEWED_XOR_WAYS),
-        .SYNC_UOC_RD     (SYNC_UOC_RD)
+        .SYNC_UOC_RD     (SYNC_UOC_RD),
+        .VMID_W          (VMID_W)
     ) i_uop_cache (
         .clk_i               (clk_i),
         .rst_n_i             (rst_n_i),

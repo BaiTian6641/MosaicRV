@@ -5,12 +5,14 @@
   "seeds_executed": 108,
   "uvm_errors": 0,
   "uvm_fatals": 0,
-  "sva_evaluations": 1251226,
+  "active_sva_evals": 532265,
+  "total_monitor_ticks": 1243071,
+  "sva_evaluations": 532265,
   "sva_violations": 0,
-  "scoreboard_checks": 14475,
+  "scoreboard_checks": 14592,
   "transactions": {
-    "total": 6258,
-    "coherence_litmus_moxor": 5178,
+    "total": 6494,
+    "coherence_litmus_moxor": 5414,
     "bus_irq_debug": 756,
     "dcls_tmr_sentinel": 324
   },

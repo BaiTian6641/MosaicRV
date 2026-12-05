@@ -215,7 +215,20 @@ interface dcls_tmr_if (input logic clk_i);
       prev_dcls_safe_fault_q <= 1'b0;
       prev_dcls_hardlock_q   <= 1'b0;
     end else begin
-      uvm_sva_tick();
+      logic dcls_active_v;
+      dcls_active_v = dcls_s0_retire_valid_i || dcls_s1_retire_valid_i ||
+                      dcls_s0_store_valid_i || dcls_s1_store_valid_i ||
+                      dcls_ext_store_valid_o || dcls_bus_clamp_o || dcls_safe_fault_o ||
+                      dcls_fuse_req_i || dcls_split_req_i || dcls_lockstep_req_i ||
+                      dcls_lockstep_exit_req_i || dcls_inj_err_i || dcls_inj_fsm_seu_i ||
+                      dcls_ecc_dbe_i || (|xver_core_valid_i) || xver_vote_valid_o ||
+                      xver_tmr_single_masked_o || xver_tmr_uncorr_fault_o ||
+                      xver_dcls_mismatch_o || xver_audit_mismatch_o || xver_audit_check_i ||
+                      xver_bus_clamp_o || (|xver_core_fenced_o) ||
+                      sent_fault_o || sent_bus_clamp_o || sent_inj_fault_en_i ||
+                      sent_inj_dualrail_seu_i ||
+                      neg_ctrl_inject_esc_store || neg_ctrl_inject_tmr_bypass;
+      uvm_sva_tick(dcls_active_v);
       if (prev_dcls_safe_fault_q && (!dcls_safe_fault_o || !dcls_bus_clamp_o)) begin
         uvm_sva_fail("SVA_DCLS_FAULT_STICKY", "DCLS exited FS_SAFE_FAULT without cold safety reset");
       end

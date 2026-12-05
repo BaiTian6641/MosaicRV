@@ -58,13 +58,18 @@ constexpr uint64_t kClintBasePa = 0x02000000ULL; // MOSAIC_CLINT_BASE (is_device
 constexpr uint32_t CSR_SSP            = 0x011;
 constexpr uint32_t CSR_SEED           = 0x015;
 constexpr uint32_t CSR_SSTATUS        = 0x100;
+constexpr uint32_t CSR_STVEC          = 0x105;
+constexpr uint32_t CSR_SENVCFG        = 0x10A;
 constexpr uint32_t CSR_SEPC           = 0x141;
+constexpr uint32_t CSR_SCAUSE         = 0x142;
+constexpr uint32_t CSR_STVAL          = 0x143;
 constexpr uint32_t CSR_SATP           = 0x180;
 constexpr uint32_t CSR_VSATP          = 0x280;
 constexpr uint32_t CSR_MSTATUS        = 0x300;
 constexpr uint32_t CSR_MEDELEG        = 0x302;
 constexpr uint32_t CSR_MTVEC          = 0x305;
 constexpr uint32_t CSR_MENVCFG        = 0x30A;
+constexpr uint32_t CSR_MSTATEEN0      = 0x30C;
 constexpr uint32_t CSR_MEPC           = 0x341;
 constexpr uint32_t CSR_MCAUSE         = 0x342;
 constexpr uint32_t CSR_MTVAL          = 0x343;
@@ -72,6 +77,8 @@ constexpr uint32_t CSR_PMPCFG0        = 0x3A0;
 constexpr uint32_t CSR_PMPADDR0       = 0x3B0;
 constexpr uint32_t CSR_PMPADDR1       = 0x3B1;
 constexpr uint32_t CSR_PMPADDR2       = 0x3B2;
+constexpr uint32_t CSR_PMPADDR3       = 0x3B3;
+constexpr uint32_t CSR_PMPADDR4       = 0x3B4;
 constexpr uint32_t CSR_SCFG_CHIMERA   = 0x5C0;
 constexpr uint32_t CSR_SAUX6          = 0x5C1;
 constexpr uint32_t CSR_SLINMEM_BASE   = 0x5C2;
@@ -1797,6 +1804,800 @@ void TestT6_Sv48UncachedMmioNoFence(CoreHarness& h) {
   CHECK(all_sd_ok, "T6b: all 4 back-to-back Sv48-16KB sd->ld MMIO readbacks bit-exact");
 }
 
+// ============================================================================
+// T7 (Wave 23 P0-1): Live Dirty-L1D Cached-PTE `sd -> Svadu` + Sibling-PTE
+//     Preservation in the Exact Same 64B Cache Line (ZERO `cbo.flush`!)
+// ============================================================================
+void TestT7_P0_1_SvaduDirtyL1dCoherence(CoreHarness& h) {
+  std::printf("=== T7 (P0-1): Dirty-L1D Cached-PTE sd->Svadu + Sibling-PTE Preservation (No cbo.flush) ===\n");
+  SparseBusMem ram;
+  EmitTrapHandler(&ram);
+
+  const uint64_t kL3       = 0x80100000ULL;
+  const uint64_t kL2       = 0x80101000ULL;
+  const uint64_t kL1       = 0x80102000ULL;
+  const uint64_t kL0       = 0x80103000ULL;
+  const uint64_t kSCodePa  = 0x80020000ULL;
+  const uint64_t kDataPa0  = 0x80030000ULL; // vpn0=0x30 -> L0 PTE at kL0+0x180 (same 64B line!)
+  const uint64_t kDataPa1  = 0x80031000ULL; // vpn0=0x31 -> L0 PTE at kL0+0x188 (sibling in same 64B line!)
+  const uint64_t kPte0Pa   = kL0 + (0x30ULL * 8ULL);
+  const uint64_t kPte1Pa   = kL0 + (0x31ULL * 8ULL);
+  const uint64_t kCanaryPa = kL0 + (0x32ULL * 8ULL); // 3rd word in exact same 64B cache line!
+
+  // Map S-mode code & kResBase statically; LEAVE kPte0Pa, kPte1Pa, kCanaryPa = 0 in backing RAM!
+  MapSv48_4k(&ram, kL3, kL2, kL1, kL0, kSCodePa, kSCodePa, PTE_V | PTE_R | PTE_X | PTE_A | PTE_D);
+  MapSv48_4k(&ram, kL3, kL2, kL1, kL0, kResBase, kResBase, PTE_V | PTE_R | PTE_W | PTE_A | PTE_D);
+  ram.Write64(kPte0Pa,   0ULL);
+  ram.Write64(kPte1Pa,   0ULL);
+  ram.Write64(kCanaryPa, 0ULL);
+  ram.Write64(kDataPa0,  0x11223344AABBCCDDULL);
+  ram.Write64(kDataPa1,  0x55667788EEFF0011ULL);
+
+  // S-mode workload: reads kDataPa0 (Svadu A=1), writes kDataPa0 (Svadu D=1), reads sibling kDataPa1 (Svadu A=1)
+  {
+    Asm s{&ram, kSCodePa};
+    s.Li(10, kDataPa0);
+    s.W(Ld(11, 10, 0)); // Triggers PTW on dirty L1D PTE0 -> MUST flush dirty line & set A=1!
+    s.Li(13, 0x9988776655443322ULL);
+    s.W(Sd(13, 10, 0)); // Triggers Svadu D=1 writeback on PTE0!
+    s.Li(10, kDataPa1);
+    s.W(Ld(12, 10, 0)); // Triggers PTW on sibling PTE1 in same 64B line -> MUST survive & set A=1!
+    s.W(Ecall());
+  }
+
+  Asm m{&ram, kProgM};
+  m.Li(10, kTrapM);
+  m.W(Csrrw(0, CSR_MTVEC, 10));
+  m.W(Csrrw(0, CSR_MEDELEG, 0));
+  EmitPmpAllowAll(m);
+  m.W(Addi(26, 0, 0));
+  m.Li(20, kResBase);
+  m.Li(10, 1ULL << 61); // menvcfg.ADUE = 1 (Svadu)
+  m.W(Csrrw(0, CSR_MENVCFG, 10));
+  m.Li(10, (9ULL << 60) | (kL3 >> 12)); // Sv48
+  m.W(Csrrw(0, CSR_SATP, 10));
+
+  // Warm the 64B L0 PTE line into write-back L1D, then write PTE0, sibling PTE1, and sibling canary
+  // via ordinary cached `sd` with ZERO `cbo.flush`!
+  m.Li(10, kPte0Pa);
+  m.W(Ld(14, 10, 0)); // Fill 64B line kL0+0x180 into L1D
+  m.Li(14, MakePte(kDataPa0, PTE_V | PTE_R | PTE_W)); // A=0, D=0!
+  m.W(Sd(14, 10, 0));
+  m.Li(14, MakePte(kDataPa1, PTE_V | PTE_R | PTE_W)); // A=0, D=0 sibling in same 64B line!
+  m.W(Sd(14, 10, 8));
+  m.Li(14, 0xDEADBEEFCAFEBABEULL); // Unrelated dirty sibling word in same 64B line!
+  m.W(Sd(14, 10, 16));
+  m.W(SfenceVma(0, 0)); // NO cbo.flush! PTW MUST drain dirty L1D before reading/updating PTEs!
+
+  EmitEnterS(m, kSCodePa, 0x80000280ULL);
+
+  {
+    Asm m2{&ram, 0x80000280ULL};
+    m2.W(Sd(11, 20, 0));  // [0] = loaded data from kDataPa0
+    m2.W(Sd(12, 20, 8));  // [8] = loaded data from sibling kDataPa1
+    m2.Li(10, kPte0Pa);
+    m2.W(Ld(14, 10, 0));
+    m2.W(Sd(14, 20, 16)); // [16] = PTE0 (must have A=1, D=1)
+    m2.W(Ld(14, 10, 8));
+    m2.W(Sd(14, 20, 24)); // [24] = sibling PTE1 (must have A=1, D=0)
+    m2.W(Ld(14, 10, 16));
+    m2.W(Sd(14, 20, 32)); // [32] = sibling canary (must be 0xDEADBEEFCAFEBABE!)
+    m2.Li(10, kDataPa0);
+    m2.W(Ld(14, 10, 0));
+    m2.W(Sd(14, 20, 40)); // [40] = stored data at kDataPa0
+    m2.ExitToHost(1);
+  }
+
+  RunOpts opt{};
+  opt.cache_en = true;
+  const RunResult r = h.Run(&ram, opt);
+  CHECK(r.halted_ok, "T7 completed without timeout (cycles=%llu)", (unsigned long long)r.cycles);
+  CHECK(ram.Peek64(kTrapLog + 0) == 0ULL,
+        "T7: ZERO page faults on dirty-L1D cached PTEs without cbo.flush (traps=%llu cause=%llu)",
+        (unsigned long long)ram.Peek64(kTrapLog + 0), (unsigned long long)ram.Peek64(kTrapLog + 8));
+  CHECK(ram.Peek64(kResBase + 0) == 0x11223344AABBCCDDULL,
+        "T7: PTW read fresh dirty-L1D PTE0 -> exact data (got 0x%llx)", (unsigned long long)ram.Peek64(kResBase + 0));
+  CHECK(ram.Peek64(kResBase + 8) == 0x55667788EEFF0011ULL,
+        "T7: dirty sibling PTE1 in same 64B line survived & translated (got 0x%llx)", (unsigned long long)ram.Peek64(kResBase + 8));
+  CHECK(ram.Peek64(kResBase + 16) == MakePte(kDataPa0, PTE_V | PTE_R | PTE_W | PTE_A | PTE_D),
+        "T7: Svadu atomically updated PTE0 A=1,D=1 coherently (got 0x%llx)", (unsigned long long)ram.Peek64(kResBase + 16));
+  CHECK(ram.Peek64(kResBase + 24) == MakePte(kDataPa1, PTE_V | PTE_R | PTE_W | PTE_A),
+        "T7: Svadu atomically updated sibling PTE1 A=1,D=0 coherently (got 0x%llx)", (unsigned long long)ram.Peek64(kResBase + 24));
+  CHECK(ram.Peek64(kResBase + 32) == 0xDEADBEEFCAFEBABEULL,
+        "T7: unrelated dirty sibling word in same 64B L1D line 100%% preserved (got 0x%llx)", (unsigned long long)ram.Peek64(kResBase + 32));
+  CHECK(ram.Peek64(kResBase + 40) == 0x9988776655443322ULL,
+        "T7: S-mode store through dirty-L1D PTE0 committed exact word (got 0x%llx)", (unsigned long long)ram.Peek64(kResBase + 40));
+}
+
+// ============================================================================
+// T8 (Wave 23 P0-2A & P0-2B): Zicfiss Bare-Mode PMP Enforcement + Real Paged
+//     Shadow-Stack PTE (R=0,W=1,X=0) Mutual Exclusion (Ordinary Store Faults
+//     on SS Page, SS Ops Fault on Normal RW Page, Ordinary Load Succeeds!)
+// ============================================================================
+void TestT8_P0_2_ZicfissBarePmpAndPagedPteSs(CoreHarness& h) {
+  std::printf("=== T8 (P0-2A/2B): Zicfiss Bare-Mode PMP Deny + Real Paged SS PTE Enforcement ===\n");
+  SparseBusMem ram;
+  EmitTrapHandler(&ram);
+
+  const uint64_t kL3         = 0x80100000ULL;
+  const uint64_t kL2         = 0x80101000ULL;
+  const uint64_t kL1         = 0x80102000ULL;
+  const uint64_t kL0         = 0x80103000ULL;
+  const uint64_t kSCodeBare  = 0x80020000ULL;
+  const uint64_t kSCodePaged = 0x80021000ULL;
+  const uint64_t kSsVa       = 0x80032000ULL; // Paged REAL SS page (R=0, W=1, X=0)
+  const uint64_t kNormVa     = 0x80033000ULL; // Paged normal RW page (R=1, W=1, X=0)
+  const uint64_t kSsDeniedPa = 0x80038000ULL; // PMP1 TOR [0x80038000..0x80039000): R=0,W=0,X=0!
+
+  ram.Write64(kSsDeniedPa + 0xF8,  0x1111222233334444ULL);
+  ram.Write64(kSsDeniedPa + 0x200, 0x5555666677778888ULL);
+  ram.Write64(kSsVa + 0x200,       0xAAAA0000BBBB1111ULL);
+  ram.Write64(kSsVa + 0x300,       0xFACEFEED12345678ULL);
+
+  MapSv48_4k(&ram, kL3, kL2, kL1, kL0, kSCodePaged, kSCodePaged, PTE_V | PTE_R | PTE_X | PTE_A | PTE_D);
+  MapSv48_4k(&ram, kL3, kL2, kL1, kL0, kResBase,    kResBase,    PTE_V | PTE_R | PTE_W | PTE_A | PTE_D);
+  MapSv48_4k(&ram, kL3, kL2, kL1, kL0, kSsVa,       kSsVa,       PTE_V | PTE_W | PTE_A | PTE_D);         // REAL SS PTE!
+  MapSv48_4k(&ram, kL3, kL2, kL1, kL0, kNormVa,     kNormVa,     PTE_V | PTE_R | PTE_W | PTE_A | PTE_D); // Normal RW!
+
+  // Part A (Bare mode): sspush, sspopchk, ssamoswap.d targeting PMP-denied PA MUST trap cause=7!
+  {
+    Asm sb{&ram, kSCodeBare};
+    sb.Li(1, 0xDEADC0DE11223344ULL);
+    sb.Li(6, kSsDeniedPa + 0x100ULL);
+    sb.W(Csrrw(0, CSR_SSP, 6));
+    sb.W(Sspush(1));                 // Trap #0: cause=7, mtval=kSsDeniedPa+0xF8
+    sb.W(Ssrdp(11));
+    sb.W(Sd(11, 20, 0));             // [0] = ssp MUST remain kSsDeniedPa+0x100!
+    sb.Li(6, kSsDeniedPa + 0xF8ULL);
+    sb.W(Csrrw(0, CSR_SSP, 6));
+    sb.W(Sspopchk(1));               // Trap #1: cause=7, mtval=kSsDeniedPa+0xF8
+    sb.Li(6, kSsDeniedPa + 0x200ULL);
+    sb.Li(13, 0x9999888877776666ULL);
+    sb.W(SsamoswapD(14, 13, 6));     // Trap #2: cause=7, mtval=kSsDeniedPa+0x200
+    sb.W(Ecall());
+  }
+
+  // Part B (Paged Sv48): SS ops succeed on SS page, ordinary ld succeeds on SS page,
+  // ordinary sd FAULTS on SS page (cause=15), and SS ops FAULT on normal RW page (cause=15)!
+  {
+    Asm sp{&ram, kSCodePaged};
+    sp.Li(1, 0xDEADC0DE87654321ULL);
+    sp.Li(6, kSsVa + 0x100ULL);
+    sp.W(Csrrw(0, CSR_SSP, 6));
+    sp.W(Sspush(1));                 // OK on real SS page!
+    sp.Li(7, kSsVa + 0xF8ULL);
+    sp.W(Ld(12, 7, 0));              // Ordinary load on SS page -> OK!
+    sp.W(Sd(12, 20, 8));             // [8] = 0xDEADC0DE87654321
+    sp.W(Sspopchk(1));               // OK on real SS page!
+    sp.W(Ssrdp(12));
+    sp.W(Sd(12, 20, 16));            // [16] = kSsVa+0x100
+    sp.Li(6, kSsVa + 0x200ULL);
+    sp.Li(13, 0x13572468ACE0BDF1ULL);
+    sp.W(SsamoswapD(14, 13, 6));     // OK on real SS page!
+    sp.W(Sd(14, 20, 24));            // [24] = old 0xAAAA0000BBBB1111
+    // Ordinary store to real SS page -> MUST trap Store Page Fault (cause=15)!
+    sp.Li(6, kSsVa + 0x300ULL);
+    sp.W(Sd(13, 6, 0));              // Trap #3: cause=15, mtval=kSsVa+0x300!
+    // SS ops on normal RW page -> MUST trap Store Page Fault (cause=15)!
+    sp.Li(6, kNormVa + 0x100ULL);
+    sp.W(Csrrw(0, CSR_SSP, 6));
+    sp.W(Sspush(1));                 // Trap #4: cause=15, mtval=kNormVa+0xF8!
+    sp.W(Sspopchk(1));               // Trap #5: cause=15, mtval=kNormVa+0x100!
+    sp.Li(6, kNormVa + 0x200ULL);
+    sp.W(SsamoswapD(15, 13, 6));     // Trap #6: cause=15, mtval=kNormVa+0x200!
+    sp.W(Ecall());
+  }
+
+  Asm m{&ram, kProgM};
+  m.Li(10, kTrapM);
+  m.W(Csrrw(0, CSR_MTVEC, 10));
+  m.W(Csrrw(0, CSR_MEDELEG, 0));
+  // PMP0: TOR [0 .. kSsDeniedPa) R|W|X (0x0F)
+  // PMP1: TOR [kSsDeniedPa .. kSsDeniedPa+0x1000) DENIED (0x08)
+  // PMP2: NAPOT full-space catch-all R|W|X (0x1F)
+  m.Li(10, kSsDeniedPa >> 2);
+  m.W(Csrrw(0, CSR_PMPADDR0, 10));
+  m.Li(10, (kSsDeniedPa + 0x1000ULL) >> 2);
+  m.W(Csrrw(0, CSR_PMPADDR1, 10));
+  m.Li(10, 0x003FFFFFFFFFFFFFULL);
+  m.W(Csrrw(0, CSR_PMPADDR2, 10));
+  m.Li32(10, 0x001F080Fu);
+  m.W(Csrrw(0, CSR_PMPCFG0, 10));
+  m.W(Addi(26, 0, 0));
+  m.Li(20, kResBase);
+  m.Li(10, 1ULL << 3); // menvcfg.SSE = 1
+  m.W(Csrrw(0, CSR_MENVCFG, 10));
+  m.W(Csrrw(0, CSR_SATP, 0)); // Bare mode for Part A
+  EmitEnterS(m, kSCodeBare, 0x80000400ULL);
+
+  {
+    Asm m2{&ram, 0x80000400ULL};
+    m2.Li(10, (9ULL << 60) | (kL3 >> 12)); // Sv48 for Part B
+    m2.W(Csrrw(0, CSR_SATP, 10));
+    m2.W(SfenceVma(0, 0));
+    EmitEnterS(m2, kSCodePaged, 0x80000600ULL);
+  }
+  {
+    Asm m3{&ram, 0x80000600ULL};
+    m3.Li(10, kSsDeniedPa + 0xF8ULL);
+    m3.W(Ld(11, 10, 0));
+    m3.W(Sd(11, 20, 32)); // [32] = denied RAM+0xF8 untouched
+    m3.Li(10, kSsDeniedPa + 0x200ULL);
+    m3.W(Ld(11, 10, 0));
+    m3.W(Sd(11, 20, 40)); // [40] = denied RAM+0x200 untouched
+    m3.Li(10, kSsVa + 0x200ULL);
+    m3.W(Ld(11, 10, 0));
+    m3.W(Sd(11, 20, 48)); // [48] = ssamoswap.d new value on SS page
+    m3.Li(10, kSsVa + 0x300ULL);
+    m3.W(Ld(11, 10, 0));
+    m3.W(Sd(11, 20, 56)); // [56] = SS page word untouched by faulting ordinary sd!
+    m3.ExitToHost(1);
+  }
+
+  RunOpts opt{};
+  opt.cache_en = true;
+  const RunResult r = h.Run(&ram, opt);
+  CHECK(r.halted_ok, "T8 completed without timeout (cycles=%llu)", (unsigned long long)r.cycles);
+  CHECK(ram.Peek64(kTrapLog + 0) == 7ULL,
+        "T8: exact 7 traps recorded (3 Bare PMP + 1 ord-sd-on-SS + 3 SS-on-normal; got %llu)",
+        (unsigned long long)ram.Peek64(kTrapLog + 0));
+  CHECK(ram.Peek64(kTrapLog + 8) == 7ULL && ram.Peek64(kTrapLog + 16) == (kSsDeniedPa + 0xF8ULL),
+        "T8a: Bare sspush PMP deny -> cause=7 tval=0x%llx (got cause=%llu tval=0x%llx)",
+        (unsigned long long)(kSsDeniedPa + 0xF8ULL),
+        (unsigned long long)ram.Peek64(kTrapLog + 8), (unsigned long long)ram.Peek64(kTrapLog + 16));
+  CHECK(ram.Peek64(kTrapLog + 40) == 7ULL && ram.Peek64(kTrapLog + 48) == (kSsDeniedPa + 0xF8ULL),
+        "T8a: Bare sspopchk PMP deny -> cause=7 tval=0x%llx (got cause=%llu tval=0x%llx)",
+        (unsigned long long)(kSsDeniedPa + 0xF8ULL),
+        (unsigned long long)ram.Peek64(kTrapLog + 40), (unsigned long long)ram.Peek64(kTrapLog + 48));
+  CHECK(ram.Peek64(kTrapLog + 72) == 7ULL && ram.Peek64(kTrapLog + 80) == (kSsDeniedPa + 0x200ULL),
+        "T8a: Bare ssamoswap.d PMP deny -> cause=7 tval=0x%llx (got cause=%llu tval=0x%llx)",
+        (unsigned long long)(kSsDeniedPa + 0x200ULL),
+        (unsigned long long)ram.Peek64(kTrapLog + 72), (unsigned long long)ram.Peek64(kTrapLog + 80));
+  CHECK(ram.Peek64(kResBase + 0) == (kSsDeniedPa + 0x100ULL) &&
+        ram.Peek64(kResBase + 32) == 0x1111222233334444ULL &&
+        ram.Peek64(kResBase + 40) == 0x5555666677778888ULL,
+        "T8a: Bare PMP deny left ssp & denied RAM untouched");
+  CHECK(ram.Peek64(kResBase + 8) == 0xDEADC0DE87654321ULL &&
+        ram.Peek64(kResBase + 16) == (kSsVa + 0x100ULL) &&
+        ram.Peek64(kResBase + 24) == 0xAAAA0000BBBB1111ULL &&
+        ram.Peek64(kResBase + 48) == 0x13572468ACE0BDF1ULL,
+        "T8b: Paged SS PTE (R=0,W=1,X=0) allowed sspush/ld/sspopchk/ssamoswap.d bit-exact");
+  CHECK(ram.Peek64(kTrapLog + 104) == 15ULL && ram.Peek64(kTrapLog + 112) == (kSsVa + 0x300ULL) &&
+        ram.Peek64(kResBase + 56) == 0xFACEFEED12345678ULL,
+        "T8b: ordinary sd to SS page faulted cause=15 tval=0x%llx & left RAM untouched (got cause=%llu tval=0x%llx)",
+        (unsigned long long)(kSsVa + 0x300ULL),
+        (unsigned long long)ram.Peek64(kTrapLog + 104), (unsigned long long)ram.Peek64(kTrapLog + 112));
+  CHECK(ram.Peek64(kTrapLog + 136) == 15ULL && ram.Peek64(kTrapLog + 144) == (kNormVa + 0xF8ULL),
+        "T8b: sspush on normal RW page faulted cause=15 tval=0x%llx (got cause=%llu tval=0x%llx)",
+        (unsigned long long)(kNormVa + 0xF8ULL),
+        (unsigned long long)ram.Peek64(kTrapLog + 136), (unsigned long long)ram.Peek64(kTrapLog + 144));
+  CHECK(ram.Peek64(kTrapLog + 168) == 15ULL && ram.Peek64(kTrapLog + 176) == (kNormVa + 0x100ULL),
+        "T8b: sspopchk on normal RW page faulted cause=15 tval=0x%llx (got cause=%llu tval=0x%llx)",
+        (unsigned long long)(kNormVa + 0x100ULL),
+        (unsigned long long)ram.Peek64(kTrapLog + 168), (unsigned long long)ram.Peek64(kTrapLog + 176));
+  CHECK(ram.Peek64(kTrapLog + 200) == 15ULL && ram.Peek64(kTrapLog + 208) == (kNormVa + 0x200ULL),
+        "T8b: ssamoswap.d on normal RW page faulted cause=15 tval=0x%llx (got cause=%llu tval=0x%llx)",
+        (unsigned long long)(kNormVa + 0x200ULL),
+        (unsigned long long)ram.Peek64(kTrapLog + 200), (unsigned long long)ram.Peek64(kTrapLog + 208));
+}
+
+// ============================================================================
+// T9 (Wave 23 P0-2C): Zicfilp Synchronous Trap `mstatus.MPELP` (bit 41) &
+//     `sstatus.SPELP` (bit 23) Preservation Across Page Fault -> `mret`/`sret`
+// ============================================================================
+void TestT9_P0_2c_ZicfilpSyncTrapPelp(CoreHarness& h) {
+  std::printf("=== T9 (P0-2C): Zicfilp Sync-Trap mstatus.MPELP & sstatus.SPELP Preservation ===\n");
+  SparseBusMem ram;
+
+  const uint64_t kL3          = 0x80100000ULL;
+  const uint64_t kL2          = 0x80101000ULL;
+  const uint64_t kL1          = 0x80102000ULL;
+  const uint64_t kL0          = 0x80103000ULL;
+  const uint64_t kT9TrapM     = 0x80004000ULL;
+  const uint64_t kSCodePa     = 0x80020000ULL;
+  const uint64_t kSCodeB      = 0x80021000ULL;
+  const uint64_t kT9TrapS     = 0x80022000ULL;
+  const uint64_t kLpadPg1Va   = 0x80030000ULL; // Initially UNMAPPED! Starts with LPAD 0x54321
+  const uint64_t kLpadPg2Va   = 0x80031000ULL; // Initially UNMAPPED! NO LPAD (plain addi!)
+  const uint64_t kUCodePa     = 0x80032000ULL; // U-mode caller for Part B (delegated to S-mode)
+  const uint64_t kULpadBadVa  = 0x80034000ULL; // Initially UNMAPPED! U-mode target with NO LPAD!
+
+  // Map active pages; intentionally LEAVE kLpadPg1Va, kLpadPg2Va, kULpadBadVa UNMAPPED!
+  MapSv48_4k(&ram, kL3, kL2, kL1, kL0, kSCodePa, kSCodePa, PTE_V | PTE_R | PTE_X | PTE_A | PTE_D);
+  MapSv48_4k(&ram, kL3, kL2, kL1, kL0, kSCodeB,  kSCodeB,  PTE_V | PTE_R | PTE_X | PTE_A | PTE_D);
+  MapSv48_4k(&ram, kL3, kL2, kL1, kL0, kT9TrapS, kT9TrapS, PTE_V | PTE_R | PTE_X | PTE_A | PTE_D);
+  MapSv48_4k(&ram, kL3, kL2, kL1, kL0, kResBase, kResBase, PTE_V | PTE_R | PTE_W | PTE_A | PTE_D);
+  MapSv48_4k(&ram, kL3, kL2, kL1, kL0, kUCodePa, kUCodePa, PTE_V | PTE_R | PTE_X | PTE_U | PTE_A | PTE_D);
+  // Also map L0 page table itself RW in S-mode so kT9TrapS can dynamically map kULpadBadVa!
+  // Note: 0x80103000 has vpn3=0, vpn2=2, vpn1=0, vpn0=0x103 -> same kL3/kL2/kL1/kL0!
+  MapSv48_4k(&ram, kL3, kL2, kL1, kL0, kL0,      kL0,      PTE_V | PTE_R | PTE_W | PTE_A | PTE_D);
+
+  // Target 1 (kLpadPg1Va): valid LPAD 0x54321
+  {
+    Asm t1{&ram, kLpadPg1Va};
+    t1.W(Lpad(0x54321u));
+    t1.W(Addi(15, 0, 0x5A));
+    t1.W(Jalr(0, 1, 0));
+  }
+  // Target 2 (kLpadPg2Va): NO LPAD -> MUST trap cause=18, tval=2 after mret restores MPELP=1!
+  {
+    Asm t2{&ram, kLpadPg2Va};
+    t2.W(Addi(16, 0, 0x7B));
+    t2.W(Lpad(0));
+    t2.W(Jalr(0, 1, 0));
+  }
+  // Target 3 (kULpadBadVa): U-mode NO LPAD -> MUST trap scause=18, stval=2 after sret restores SPELP=1!
+  {
+    Asm t3{&ram, kULpadBadVa};
+    t3.W(Addi(17, 0, 0x6C));
+    t3.W(Lpad(0));
+    t3.W(Jalr(0, 1, 0));
+  }
+
+  // Custom M-mode trap handler at kT9TrapM:
+  //   - mcause 8/9: return to M-mode at x27
+  //   - logs {mcause, mtval, mepc, mstatus} at kTrapLog + 8 + slot*32 (cnt at kTrapLog+0)
+  //   - mcause == 12: maps mtval (S-mode RX) into kL0, sfence.vma, MRET to SAME mepc (restoring MPELP!)
+  //   - mcause == 18: advances mepc += 4 (lands on Lpad(0)), MRET
+  {
+    Asm tm{&ram, kT9TrapM};
+    tm.W(Csrrs(29, CSR_MCAUSE, 0));
+    tm.W(Addi(30, 0, 8));
+    const uint64_t br_u = tm.pc; tm.W(Nop());
+    tm.W(Addi(30, 0, 9));
+    const uint64_t br_s = tm.pc; tm.W(Nop());
+    const uint64_t br_log = tm.pc; tm.W(Nop());
+
+    const uint64_t lbl_ret_m = tm.pc;
+    tm.W(Csrrw(0, CSR_MEPC, 27));
+    tm.Li32(30, 0x1800);
+    tm.W(Csrrs(0, CSR_MSTATUS, 30)); // MPP = M
+    tm.W(Mret());
+
+    const uint64_t lbl_log = tm.pc;
+    ram.Write32(br_u,   Beq(29, 30, static_cast<int32_t>(lbl_ret_m - br_u)));
+    ram.Write32(br_s,   Beq(29, 30, static_cast<int32_t>(lbl_ret_m - br_s)));
+    ram.Write32(br_log, Jal(0,      static_cast<int32_t>(lbl_log   - br_log)));
+
+    // Log {mcause, mtval, mepc, mstatus} (stride 32B, clamped to 32 slots so kResBase is safe)
+    tm.Li(28, kTrapLog);
+    tm.W(Ld(30, 28, 0));      // idx
+    tm.Li32(31, 0x1Fu);
+    tm.W(And(31, 30, 31));    // idx & 31
+    tm.W(Slli(31, 31, 5));    // (idx & 31) * 32
+    tm.W(Add(31, 28, 31));
+    tm.W(Sd(29, 31, 8));      // [8]  = mcause
+    tm.W(Csrrs(28, CSR_MTVAL, 0));
+    tm.W(Sd(28, 31, 16));     // [16] = mtval
+    tm.W(Csrrs(28, CSR_MEPC, 0));
+    tm.W(Sd(28, 31, 24));     // [24] = mepc
+    tm.W(Csrrs(28, CSR_MSTATUS, 0));
+    tm.W(Sd(28, 31, 32));     // [32] = mstatus (bit 41 = MPELP!)
+    tm.Li(28, kTrapLog);
+    tm.W(Addi(30, 30, 1));
+    tm.W(Sd(30, 28, 0));      // cnt++
+
+    // If mcause == 12: map page at mtval -> PA=mtval (V|R|X|A|D), sfence.vma, MRET to SAME mepc!
+    tm.W(Addi(30, 0, 12));
+    const uint64_t br_not12 = tm.pc; tm.W(Nop());
+    tm.W(Csrrs(28, CSR_MTVAL, 0)); // mtval = page VA == PA
+    tm.W(Srli(29, 28, 12));        // PPN
+    tm.W(Slli(30, 29, 10));        // PPN << 10
+    tm.Li32(31, static_cast<uint32_t>(PTE_V | PTE_R | PTE_X | PTE_A | PTE_D));
+    tm.W(Or(30, 30, 31));          // PTE value
+    tm.Li32(31, 0x1FFu);
+    tm.W(And(29, 29, 31));         // vpn0
+    tm.W(Slli(29, 29, 3));         // vpn0 * 8
+    tm.Li(28, kL0);
+    tm.W(Add(28, 28, 29));
+    tm.W(Sd(30, 28, 0));           // Write L0 PTE (exercises P0-1 dirty-L1D I-PTW coherence too!)
+    tm.W(SfenceVma(0, 0));
+    tm.W(Mret());
+
+    // Else (mcause == 18): advance mepc += 4 (lands on Lpad(0)) and MRET!
+    const uint64_t lbl_skip = tm.pc;
+    ram.Write32(br_not12, Bne(29, 30, static_cast<int32_t>(lbl_skip - br_not12)));
+    tm.W(Csrrs(28, CSR_MEPC, 0));
+    tm.W(Addi(28, 28, 4));
+    tm.W(Csrrw(0, CSR_MEPC, 28));
+    tm.W(Mret());
+  }
+
+  // Custom S-mode trap handler at kT9TrapS (for Part B delegated U-mode sync traps):
+  //   - logs {scause, stval, sepc, sstatus} at kResBase + 64 + idx*32 (cnt at kResBase + 56)
+  //   - scause == 12: maps stval (V|R|X|U|A|D) into kL0, sfence.vma, SRET to SAME sepc (restoring SPELP!)
+  //   - scause == 18: advances sepc += 4 (lands on Lpad(0)), SRET
+  {
+    Asm ts{&ram, kT9TrapS};
+    ts.W(Csrrs(29, CSR_SCAUSE, 0));
+    ts.W(Ld(30, 20, 56));          // idx = kResBase[56]
+    ts.W(Slli(31, 30, 5));         // idx * 32
+    ts.W(Add(31, 20, 31));
+    ts.W(Sd(29, 31, 64));          // [64] = scause
+    ts.W(Csrrs(28, CSR_STVAL, 0));
+    ts.W(Sd(28, 31, 72));          // [72] = stval
+    ts.W(Csrrs(28, CSR_SEPC, 0));
+    ts.W(Sd(28, 31, 80));          // [80] = sepc
+    ts.W(Csrrs(28, CSR_SSTATUS, 0));
+    ts.W(Sd(28, 31, 88));          // [88] = sstatus (bit 23 = SPELP!)
+    ts.W(Addi(30, 30, 1));
+    ts.W(Sd(30, 20, 56));          // cnt++
+
+    ts.W(Addi(30, 0, 12));
+    const uint64_t br_s_not12 = ts.pc; ts.W(Nop());
+    ts.W(Csrrs(28, CSR_STVAL, 0));
+    ts.W(Srli(29, 28, 12));
+    ts.W(Slli(30, 29, 10));
+    ts.Li32(31, static_cast<uint32_t>(PTE_V | PTE_R | PTE_X | PTE_U | PTE_A | PTE_D));
+    ts.W(Or(30, 30, 31));
+    ts.Li32(31, 0x1FFu);
+    ts.W(And(29, 29, 31));
+    ts.W(Slli(29, 29, 3));
+    ts.Li(28, kL0);
+    ts.W(Add(28, 28, 29));
+    ts.W(Sd(30, 28, 0));
+    ts.W(SfenceVma(0, 0));
+    ts.W(Sret());
+
+    const uint64_t lbl_s_skip = ts.pc;
+    ram.Write32(br_s_not12, Bne(29, 30, static_cast<int32_t>(lbl_s_skip - br_s_not12)));
+    ts.W(Csrrs(28, CSR_SEPC, 0));
+    ts.W(Addi(28, 28, 4));
+    ts.W(Csrrw(0, CSR_SEPC, 28));
+    ts.W(Sret());
+  }
+
+  // S-mode Part A: indirect calls to unmapped kLpadPg1Va (LPAD) & kLpadPg2Va (no LPAD)
+  {
+    Asm sa{&ram, kSCodePa};
+    sa.W(Addi(15, 0, 0));
+    sa.W(Addi(16, 0, 0));
+    sa.W(Lui(7, 0x54321u));
+    sa.Li(6, kLpadPg1Va);
+    sa.W(Jalr(1, 6, 0)); // Sets ELP=1 -> sync cause=12 -> M-mode maps & mret restores ELP=1 -> LPAD passes!
+    sa.Li(6, kLpadPg2Va);
+    sa.W(Jalr(1, 6, 0)); // Sets ELP=1 -> sync cause=12 -> M-mode maps & mret restores ELP=1 -> cause=18/tval=2!
+    sa.W(Sd(15, 20, 0)); // [0] = 0x5A
+    sa.W(Sd(16, 20, 8)); // [8] = 0 (skipped Addi!)
+    sa.W(Ecall());
+  }
+
+  // S-mode Part B launcher: sets stvec=kT9TrapS, senvcfg.LPE=1, enters U-mode at kUCodePa
+  {
+    Asm sb{&ram, kSCodeB};
+    sb.W(Addi(17, 0, 0));
+    sb.Li(10, kT9TrapS);
+    sb.W(Csrrw(0, CSR_STVEC, 10));
+    sb.Li32(10, 1u << 2); // senvcfg.LPE = 1 (U-mode Zicfilp enabled!)
+    sb.W(Csrrw(0, CSR_SENVCFG, 10));
+    sb.Li(10, kUCodePa);
+    sb.W(Csrrw(0, CSR_SEPC, 10));
+    sb.Li32(10, 1u << 8); // clear SPP -> U-mode
+    sb.W(Csrrc(0, CSR_SSTATUS, 10));
+    sb.W(Sret());
+  }
+
+  // U-mode Part B: indirect call to unmapped non-LPAD kULpadBadVa -> delegated to S-mode!
+  {
+    Asm u{&ram, kUCodePa};
+    u.Li(6, kULpadBadVa);
+    u.W(Jalr(1, 6, 0)); // Sets ELP=1 -> sync scause=12 -> S-mode maps & sret restores ELP=1 -> scause=18/stval=2!
+    u.W(Ecall());       // cause=8 (not delegated -> returns to M-mode at x27!)
+  }
+
+  Asm m{&ram, kProgM};
+  m.Li(10, kT9TrapM);
+  m.W(Csrrw(0, CSR_MTVEC, 10));
+  m.W(Csrrw(0, CSR_MEDELEG, 0)); // Part A: M-mode catches cause=12 & cause=18
+  EmitPmpAllowAll(m);
+  m.Li(20, kResBase);
+  m.Li32(10, 1u << 2); // menvcfg.LPE = 1 (S-mode Zicfilp enabled!)
+  m.W(Csrrw(0, CSR_MENVCFG, 10));
+  m.Li(10, (9ULL << 60) | (kL3 >> 12)); // Sv48
+  m.W(Csrrw(0, CSR_SATP, 10));
+  m.W(SfenceVma(0, 0));
+  EmitEnterS(m, kSCodePa, 0x80000400ULL);
+
+  // Part B: delegate cause=12 & cause=18 to S-mode, allow S-mode senvcfg (mstateen0.ENVCFG=1)!
+  {
+    Asm m2{&ram, 0x80000400ULL};
+    m2.Li(10, 1ULL << 62); // mstateen0.ENVCFG = 1
+    m2.W(Csrrs(0, CSR_MSTATEEN0, 10));
+    m2.Li(10, (1ULL << 12) | (1ULL << 18));
+    m2.W(Csrrw(0, CSR_MEDELEG, 10));
+    EmitEnterS(m2, kSCodeB, 0x80000600ULL);
+  }
+  {
+    Asm m3{&ram, 0x80000600ULL};
+    m3.W(Sd(17, 20, 16)); // [16] = x17 (must stay 0!)
+    m3.ExitToHost(1);
+  }
+
+  RunOpts opt{};
+  opt.cache_en = true;
+  const RunResult r = h.Run(&ram, opt);
+  CHECK(r.halted_ok, "T9 completed without timeout (cycles=%llu)", (unsigned long long)r.cycles);
+  CHECK(ram.Peek64(kTrapLog + 0) == 3ULL,
+        "T9a: exact 3 M-mode traps (2x sync cause=12 + 1x cause=18; got %llu)",
+        (unsigned long long)ram.Peek64(kTrapLog + 0));
+  CHECK(ram.Peek64(kTrapLog + 8) == 12ULL && ram.Peek64(kTrapLog + 16) == kLpadPg1Va &&
+        (((ram.Peek64(kTrapLog + 32) >> 41) & 1ULL) == 1ULL) &&
+        ram.Peek64(kResBase + 0) == 0x5AULL,
+        "T9a: sync cause=12 on LPAD page saved mstatus.MPELP=1 & mret passed LPAD (mpelp=%llu x15=0x%llx)",
+        (unsigned long long)((ram.Peek64(kTrapLog + 32) >> 41) & 1ULL),
+        (unsigned long long)ram.Peek64(kResBase + 0));
+  CHECK(ram.Peek64(kTrapLog + 40) == 12ULL && ram.Peek64(kTrapLog + 48) == kLpadPg2Va &&
+        (((ram.Peek64(kTrapLog + 64) >> 41) & 1ULL) == 1ULL),
+        "T9a: sync cause=12 on non-LPAD page saved mstatus.MPELP=1 (mpelp=%llu)",
+        (unsigned long long)((ram.Peek64(kTrapLog + 64) >> 41) & 1ULL));
+  CHECK(ram.Peek64(kTrapLog + 72) == 18ULL && ram.Peek64(kTrapLog + 80) == 2ULL &&
+        ram.Peek64(kTrapLog + 88) == kLpadPg2Va && ram.Peek64(kResBase + 8) == 0ULL,
+        "T9a: mret restored ELP=1 from MPELP -> non-LPAD trapped cause=18 tval=2 (cause=%llu tval=%llu x16=%llu)",
+        (unsigned long long)ram.Peek64(kTrapLog + 72),
+        (unsigned long long)ram.Peek64(kTrapLog + 80),
+        (unsigned long long)ram.Peek64(kResBase + 8));
+  CHECK(ram.Peek64(kResBase + 56) == 2ULL,
+        "T9b: exact 2 delegated S-mode traps (scause=12 + scause=18; got %llu)",
+        (unsigned long long)ram.Peek64(kResBase + 56));
+  CHECK(ram.Peek64(kResBase + 64) == 12ULL && ram.Peek64(kResBase + 72) == kULpadBadVa &&
+        (((ram.Peek64(kResBase + 88) >> 23) & 1ULL) == 1ULL),
+        "T9b: delegated sync scause=12 saved sstatus.SPELP=1 (spelp=%llu)",
+        (unsigned long long)((ram.Peek64(kResBase + 88) >> 23) & 1ULL));
+  CHECK(ram.Peek64(kResBase + 96) == 18ULL && ram.Peek64(kResBase + 104) == 2ULL &&
+        ram.Peek64(kResBase + 112) == kULpadBadVa && ram.Peek64(kResBase + 16) == 0ULL,
+        "T9b: sret restored ELP=1 from SPELP -> U-mode non-LPAD trapped scause=18 stval=2 (cause=%llu tval=%llu x17=%llu)",
+        (unsigned long long)ram.Peek64(kResBase + 96),
+        (unsigned long long)ram.Peek64(kResBase + 104),
+        (unsigned long long)ram.Peek64(kResBase + 16));
+}
+
+// ============================================================================
+// T10 (Wave 23 P1-6): Live `mosaic_aux6_rename` Speculative Read Ports
+//      (Zero-CSR Back-to-Back `wr_aux6 -> rd_aux6` Carry/Borrow/Cmov/Branch
+//       Chain + Real BPU Mispredict Rollback in Chimera VM Mode!)
+// ============================================================================
+void TestT10_P1_6_Aux6SpeculativeReadChainAndRollback(CoreHarness& h) {
+  std::printf("=== T10 (P1-6): Live mosaic_aux6_rename Speculative Read Chain + Mispredict Rollback ===\n");
+  SparseBusMem ram;
+  EmitTrapHandler(&ram);
+
+  auto DbtInsn = [](uint8_t op, uint8_t rd, uint8_t rs1, uint8_t rs2, int32_t imm32 = 0) -> uint64_t {
+    const uint32_t w0 = static_cast<uint32_t>(op) |
+                        (static_cast<uint32_t>(rd  & 0x3Fu) << 8)  |
+                        (static_cast<uint32_t>(rs1 & 0x3Fu) << 16) |
+                        (static_cast<uint32_t>(rs2 & 0x3Fu) << 24);
+    return static_cast<uint64_t>(w0) | (static_cast<uint64_t>(static_cast<uint32_t>(imm32)) << 32);
+  };
+
+  const uint64_t kL3       = 0x80100000ULL;
+  const uint64_t kL2       = 0x80101000ULL;
+  const uint64_t kL1Lo     = 0x80102000ULL;
+  const uint64_t kL0Guest  = 0x80103000ULL;
+  const uint64_t kL1Hi     = 0x80105000ULL;
+  const uint64_t kL0Hi     = 0x80106000ULL;
+  const uint64_t kGuestVa  = 0x0000000000400000ULL;
+  const uint64_t kGuestPa  = 0x0000000080030000ULL;
+  const uint64_t kSCodePa  = 0x0000000080020000ULL;
+
+  MapSv48_4k(&ram, kL3, kL2, kL1Lo, kL0Guest, kGuestVa, kGuestPa, PTE_V | PTE_R | PTE_X | PTE_U | PTE_A | PTE_D);
+  MapSv48_4k(&ram, kL3, kL2, kL1Hi, kL0Hi,    kSCodePa, kSCodePa, PTE_V | PTE_R | PTE_X | PTE_A | PTE_D);
+  MapSv48_4k(&ram, kL3, kL2, kL1Hi, kL0Hi,    kResBase, kResBase, PTE_V | PTE_R | PTE_W | PTE_A | PTE_D);
+
+  // Guest DBT bytecode at kGuestVa + 0xF80..0xFFF (0x1000 unmapped -> clean cause=12 return!)
+  // Inputs preloaded: x10=-1, x11=1, x12=10, x13=0, x14=0x1234, x23=0 (poison canary)
+  uint64_t gp = kGuestPa + 0xF80ULL;
+  auto EmitG = [&](uint64_t w64) { ram.Write64(gp, w64); gp += 8; };
+  EmitG(DbtInsn(0x10, 15, 10, 11, 0)); // 0xF80: dbt_add_f  x15 = -1 + 1 = 0 -> C=1, Z=1
+  EmitG(DbtInsn(0x02, 16, 12, 11, 0)); // 0xF88: dbt_add    x16 = 10 + 1 = 11 (non-flag -> preserves C=1, Z=1!)
+  EmitG(DbtInsn(0x15, 17, 12, 13, 0)); // 0xF90: dbt_adc_f  x17 = 10 + 0 + C(1) = 11 -> C=0, Z=0
+  EmitG(DbtInsn(0x15, 18, 12, 13, 0)); // 0xF98: dbt_adc_f  x18 = 10 + 0 + C(0) = 10 -> C=0, Z=0
+  EmitG(DbtInsn(0x12, 19, 13, 11, 0)); // 0xFA0: dbt_sub_f  x19 = 0 - 1 = -1 -> C=1 (borrow!), Z=0
+  EmitG(DbtInsn(0x16, 21, 12, 13, 0)); // 0xFA8: dbt_sbb_f  x21 = 10 - 0 - C(1) = 9 -> C=0, Z=0
+  EmitG(DbtInsn(0x12, 22, 11, 11, 0)); // 0xFB0: dbt_sub_f  x22 = 1 - 1 = 0 -> Z=1, C=0
+  EmitG(DbtInsn(0x17, 8,  14, 11, 0)); // 0xFB8: dbt_cmov_f x8  = (Z==1 ? 0 : x14) = 0! (rs2=x11=1!)
+  EmitG(DbtInsn(0x12, 9,  12, 11, 0)); // 0xFC0: dbt_sub_f  x9  = 10 - 1 = 9 -> C=0, Z=0
+  EmitG(DbtInsn(0x30, 0,  0,  0,  static_cast<int32_t>(kGuestVa + 0xFE8ULL))); // 0xFC8: dbt_br_cc_f (!Z -> TAKEN!)
+  // Wrong-path speculative fallthrough (MUST be squashed & aux6 rolled back to C=0!):
+  EmitG(DbtInsn(0x10, 23, 10, 12, 0)); // 0xFD0: dbt_add_f x23 = -1 + 10 = 9, C=1 (SQUASHED!)
+  EmitG(DbtInsn(0x10, 23, 10, 12, 0)); // 0xFD8: dbt_add_f x23 = -1 + 10 = 9, C=1 (SQUASHED!)
+  EmitG(DbtInsn(0x10, 23, 10, 12, 0)); // 0xFE0: dbt_add_f x23 = -1 + 10 = 9, C=1 (SQUASHED!)
+  // Branch target 0xFE8: consumes rolled-back C=0 from 0xFC0!
+  EmitG(DbtInsn(0x15, 24, 11, 11, 0)); // 0xFE8: dbt_adc_f x24 = 1 + 1 + C(0) = 2! (would be 3 if C=1 leaked!)
+  EmitG(DbtInsn(0x12, 25, 11, 11, 0)); // 0xFF0: dbt_sub_f x25 = 1 - 1 = 0 -> Z=1
+  EmitG(DbtInsn(0x30, 0,  0,  0,  static_cast<int32_t>(kGuestVa + 0xF80ULL))); // 0xFF8: dbt_br_cc_f (Z==1 -> NOT TAKEN!)
+  // 0x1000: UNMAPPED -> cause=12 returns cleanly to M-mode!
+
+  // S-mode launcher into Chimera VM U-mode at kGuestVa + 0xF80
+  {
+    Asm s{&ram, kSCodePa};
+    s.W(Csrrw(0, CSR_SSYS_INTERCEPT, 0));
+    s.Li32(10, (static_cast<uint32_t>(os_packs_data::dbt_pack::kModeVal) << 3) | 0x2u);
+    s.W(Csrrw(0, CSR_SCFG_CHIMERA, 10));
+    s.Li(10, 0xFFFFFFFFFFFFFFFFULL);
+    s.Li32(11, 1);
+    s.Li32(12, 10);
+    s.Li32(13, 0);
+    s.Li32(14, 0x1234u);
+    s.Li32(23, 0);
+    s.Li32(8, 0xBEEFu);
+    s.W(Addi(26, 0, 1)); // Trap handler catches cross-page cause=12 & returns to M-mode!
+    s.Li(5, kGuestVa + 0xF80ULL);
+    s.W(Csrrw(0, CSR_SEPC, 5));
+    s.Li32(5, 1u << 8); // SPP=0 -> U-mode
+    s.W(Csrrc(0, CSR_SSTATUS, 5));
+    s.W(Sret());
+  }
+
+  Asm m{&ram, kProgM};
+  m.Li(10, kTrapM);
+  m.W(Csrrw(0, CSR_MTVEC, 10));
+  m.W(Csrrw(0, CSR_MEDELEG, 0));
+  EmitPmpAllowAll(m);
+  m.W(Addi(26, 0, 0));
+  m.Li(20, kResBase);
+  m.Li(10, (9ULL << 60) | (kL3 >> 12)); // Sv48
+  m.W(Csrrw(0, CSR_SATP, 10));
+  m.W(SfenceVma(0, 0));
+  EmitEnterS(m, kSCodePa, 0x80000240ULL);
+
+  {
+    Asm m2{&ram, 0x80000240ULL};
+    m2.W(Sd(15, 20, 0));   // [0]  = 0
+    m2.W(Sd(16, 20, 8));   // [8]  = 11
+    m2.W(Sd(17, 20, 16));  // [16] = 11 (adc with C=1!)
+    m2.W(Sd(18, 20, 24));  // [24] = 10 (adc with C=0!)
+    m2.W(Sd(19, 20, 32));  // [32] = -1ULL
+    m2.W(Sd(21, 20, 40));  // [40] = 9 (sbb with borrow C=1!)
+    m2.W(Sd(8,  20, 48));  // [48] = 0 (cmov_f zeroed on Z==1!)
+    m2.W(Sd(23, 20, 56));  // [56] = 0 (wrong-path squashed!)
+    m2.W(Sd(24, 20, 64));  // [64] = 2 (adc after mispredict rollback saw C=0!)
+    m2.W(Sd(25, 20, 72));  // [72] = 0
+    m2.W(Csrrw(0, CSR_SCFG_CHIMERA, 0));
+    m2.ExitToHost(1);
+  }
+
+  RunOpts opt{};
+  opt.load_dbt_pack = true;
+  opt.cache_en      = true;
+  opt.bpu_en        = true;
+  opt.fast_fetch_en = true;
+  const RunResult r = h.Run(&ram, opt);
+  CHECK(r.halted_ok, "T10 completed without timeout (cycles=%llu commits=%llu)",
+        (unsigned long long)r.cycles, (unsigned long long)r.commits);
+  CHECK(ram.Peek64(kTrapLog + 0) == 1ULL && ram.Peek64(kTrapLog + 8) == 12ULL &&
+        ram.Peek64(kTrapLog + 16) == (kGuestVa + 0x1000ULL),
+        "T10: exact 1 cross-page exit cause=12 at 0x%llx (cnt=%llu cause=%llu tval=0x%llx)",
+        (unsigned long long)(kGuestVa + 0x1000ULL),
+        (unsigned long long)ram.Peek64(kTrapLog + 0),
+        (unsigned long long)ram.Peek64(kTrapLog + 8),
+        (unsigned long long)ram.Peek64(kTrapLog + 16));
+  CHECK(ram.Peek64(kResBase + 0) == 0ULL && ram.Peek64(kResBase + 8) == 11ULL &&
+        ram.Peek64(kResBase + 16) == 11ULL && ram.Peek64(kResBase + 24) == 10ULL,
+        "T10: back-to-back speculative dbt_add_f -> non-flag -> dbt_adc_f(C=1)->dbt_adc_f(C=0) exact (17=%llu 18=%llu)",
+        (unsigned long long)ram.Peek64(kResBase + 16), (unsigned long long)ram.Peek64(kResBase + 24));
+  CHECK(ram.Peek64(kResBase + 32) == 0xFFFFFFFFFFFFFFFFULL && ram.Peek64(kResBase + 40) == 9ULL,
+        "T10: speculative dbt_sub_f -> dbt_sbb_f borrow chain exact (x21=%llu)",
+        (unsigned long long)ram.Peek64(kResBase + 40));
+  CHECK(ram.Peek64(kResBase + 48) == 0ULL,
+        "T10: speculative dbt_cmov_f consumed renamed Z=1 (x8=0x%llx)",
+        (unsigned long long)ram.Peek64(kResBase + 48));
+  CHECK(ram.Peek64(kResBase + 56) == 0ULL && ram.Peek64(kResBase + 64) == 2ULL && ram.Peek64(kResBase + 72) == 0ULL,
+        "T10: speculative dbt_br_cc_f taken mispredict rolled back wrong-path C=1 -> x24=2, x23=0 (got x24=%llu x23=%llu)",
+        (unsigned long long)ram.Peek64(kResBase + 64), (unsigned long long)ram.Peek64(kResBase + 56));
+}
+
+// ============================================================================
+// T11 (Wave 23 P2-11): Paged Sv48 S-Mode Smepmp Defense-in-Depth with Live L1D
+//      (Verifies st0/ep/l0 TLB Hit Paths Enforce Locked M-Only PMP Under MML=1!)
+// ============================================================================
+void TestT11_P2_11_SmepmpPagedDefenseInDepth(CoreHarness& h) {
+  std::printf("=== T11 (P2-11): Paged Sv48 Smepmp Defense-in-Depth (cache_en=1, MML=1, MMWP=1) ===\n");
+  SparseBusMem ram;
+  EmitTrapHandler(&ram);
+
+  const uint64_t kL3       = 0x80100000ULL;
+  const uint64_t kL2       = 0x80101000ULL;
+  const uint64_t kL1       = 0x80102000ULL;
+  const uint64_t kL0       = 0x80103000ULL;
+  const uint64_t kSCodePa  = 0x80020000ULL;
+  const uint64_t kMOnlyPa  = 0x80030000ULL; // PMP3: L=1, R=1, W=1, X=0 -> M-ONLY under MML=1!
+  const uint64_t kSuDataPa = 0x80031000ULL; // PMP4: L=0, R=1, W=1, X=0 -> S/U RW under MML=1!
+
+  ram.Write64(kMOnlyPa,  0xDEAD0000BEEF1111ULL);
+  ram.Write64(kSuDataPa, 0xCAFE2222BABE3333ULL);
+
+  MapSv48_4k(&ram, kL3, kL2, kL1, kL0, kSCodePa,  kSCodePa,  PTE_V | PTE_R | PTE_X | PTE_A | PTE_D);
+  MapSv48_4k(&ram, kL3, kL2, kL1, kL0, kMOnlyPa,  kMOnlyPa,  PTE_V | PTE_R | PTE_W | PTE_A | PTE_D);
+  MapSv48_4k(&ram, kL3, kL2, kL1, kL0, kSuDataPa, kSuDataPa, PTE_V | PTE_R | PTE_W | PTE_A | PTE_D);
+
+  // S-mode workload (Sv48 paged, cache_en=1, MML=1):
+  //   - Allowed S/U RW page kSuDataPa succeeds (load -> store -> reload via L1D!)
+  //   - Locked M-only page kMOnlyPa MUST trap cause=5 (ld) & cause=7 (sd) even though Sv48 PTE is RW!
+  {
+    Asm s{&ram, kSCodePa};
+    s.Li(10, kSuDataPa);
+    s.W(Ld(11, 10, 0));              // Allowed: 0xCAFE2222BABE3333
+    s.Li(12, 0x1122334455667788ULL);
+    s.W(Sd(12, 10, 0));              // Allowed write to S/U page
+    s.W(Ld(13, 10, 0));              // Reload from L1D: 0x1122334455667788
+    s.Li(10, kMOnlyPa);
+    s.W(Addi(14, 0, 0));
+    s.W(Ld(14, 10, 0));              // Trap #0: Load Access Fault (cause=5, mtval=kMOnlyPa)!
+    s.W(Sd(12, 10, 0));              // Trap #1: Store Access Fault (cause=7, mtval=kMOnlyPa)!
+    s.W(Ecall());
+  }
+
+  Asm m{&ram, kProgM};
+  m.Li(10, kTrapM);
+  m.W(Csrrw(0, CSR_MTVEC, 10));
+  m.W(Csrrw(0, CSR_MEDELEG, 0));
+  m.W(Addi(26, 0, 0));
+  m.Li(20, kResBase);
+
+  // Set RLB=1 while building W^X-compliant Smepmp entries:
+  //   PMP0: TOR [0 .. 0x80005000)         L=1, RX (0x8D) -> M-mode code (kProgM, kTrapM)
+  //   PMP1: TOR [0x80005000 .. 0x80020000) L=1, RW (0x8B) -> M-mode data (kToHost, kTrapLog, kResBase)
+  //   PMP2: TOR [0x80020000 .. 0x80030000) L=0, RX (0x0D) -> S/U code (kSCodePa)
+  //   PMP3: TOR [0x80030000 .. 0x80031000) L=1, RW (0x8B) -> Locked M-ONLY RW (kMOnlyPa)!
+  //   PMP4: TOR [0x80031000 .. 0x80180000) L=0, RW (0x0B) -> S/U RW (kSuDataPa + Sv48 tables!)
+  m.Li32(10, 0x4); // RLB=1
+  m.W(Csrrw(0, CSR_MSECCFG, 10));
+  m.Li(10, 0x80005000ULL >> 2); m.W(Csrrw(0, CSR_PMPADDR0, 10));
+  m.Li(10, 0x80020000ULL >> 2); m.W(Csrrw(0, CSR_PMPADDR1, 10));
+  m.Li(10, 0x80030000ULL >> 2); m.W(Csrrw(0, CSR_PMPADDR2, 10));
+  m.Li(10, 0x80031000ULL >> 2); m.W(Csrrw(0, CSR_PMPADDR3, 10));
+  m.Li(10, 0x80180000ULL >> 2); m.W(Csrrw(0, CSR_PMPADDR4, 10));
+  m.Li(10, 0x0000000B8B0D8B8DULL); // pmp0=8D, pmp1=8B, pmp2=0D, pmp3=8B, pmp4=0B
+  m.W(Csrrw(0, CSR_PMPCFG0, 10));
+
+  // Warm kMOnlyPa into L1D from M-mode BEFORE entering S-mode!
+  m.Li(10, kMOnlyPa);
+  m.W(Ld(15, 10, 0));
+  m.W(Sd(15, 20, 0)); // [0] = M-mode warm load (0xDEAD0000BEEF1111)
+
+  // Activate MML=1, MMWP=1, RLB=0 (0x3) + Sv48!
+  m.Li32(10, 0x3);
+  m.W(Csrrw(0, CSR_MSECCFG, 10));
+  m.Li(10, (9ULL << 60) | (kL3 >> 12));
+  m.W(Csrrw(0, CSR_SATP, 10));
+  m.W(SfenceVma(0, 0));
+  EmitEnterS(m, kSCodePa, 0x800002C0ULL);
+
+  {
+    Asm m2{&ram, 0x800002C0ULL};
+    m2.W(Sd(11, 20, 8));  // [8]  = S-mode read kSuDataPa (0xCAFE2222BABE3333)
+    m2.W(Sd(13, 20, 16)); // [16] = S-mode reload kSuDataPa (0x1122334455667788)
+    m2.W(Sd(14, 20, 24)); // [24] = x14 (must remain 0!)
+    m2.Li(10, kMOnlyPa);
+    m2.W(Ld(15, 10, 0));
+    m2.W(Sd(15, 20, 32)); // [32] = kMOnlyPa still 0xDEAD0000BEEF1111!
+    m2.ExitToHost(1);
+  }
+
+  RunOpts opt{};
+  opt.cache_en = true;
+  const RunResult r = h.Run(&ram, opt);
+  CHECK(r.halted_ok, "T11 completed without timeout (cycles=%llu)", (unsigned long long)r.cycles);
+  CHECK(ram.Peek64(kResBase + 0) == 0xDEAD0000BEEF1111ULL &&
+        ram.Peek64(kResBase + 8) == 0xCAFE2222BABE3333ULL &&
+        ram.Peek64(kResBase + 16) == 0x1122334455667788ULL,
+        "T11: M-mode warmed kMOnlyPa & paged S-mode RW to kSuDataPa succeeded with L1D ON");
+  CHECK(ram.Peek64(kTrapLog + 0) == 2ULL,
+        "T11: exact 2 paged Smepmp access-fault traps recorded (got %llu)",
+        (unsigned long long)ram.Peek64(kTrapLog + 0));
+  CHECK(ram.Peek64(kTrapLog + 8) == 5ULL && ram.Peek64(kTrapLog + 16) == kMOnlyPa &&
+        ram.Peek64(kResBase + 24) == 0ULL,
+        "T11: paged S-mode ld to locked M-only PA trapped cause=5 (cause=%llu tval=0x%llx x14=0x%llx)",
+        (unsigned long long)ram.Peek64(kTrapLog + 8),
+        (unsigned long long)ram.Peek64(kTrapLog + 16),
+        (unsigned long long)ram.Peek64(kResBase + 24));
+  CHECK(ram.Peek64(kTrapLog + 40) == 7ULL && ram.Peek64(kTrapLog + 48) == kMOnlyPa &&
+        ram.Peek64(kResBase + 32) == 0xDEAD0000BEEF1111ULL,
+        "T11: paged S-mode sd to locked M-only PA trapped cause=7 & left RAM untouched (cause=%llu tval=0x%llx)",
+        (unsigned long long)ram.Peek64(kTrapLog + 40),
+        (unsigned long long)ram.Peek64(kTrapLog + 48));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1808,6 +2609,11 @@ int main(int argc, char** argv) {
   TestT4_ZkrZvkngZicfi(harness);
   TestT5_ChimeraVmAux6Csrs(harness);
   TestT6_Sv48UncachedMmioNoFence(harness);
+  TestT7_P0_1_SvaduDirtyL1dCoherence(harness);
+  TestT8_P0_2_ZicfissBarePmpAndPagedPteSs(harness);
+  TestT9_P0_2c_ZicfilpSyncTrapPelp(harness);
+  TestT10_P1_6_Aux6SpeculativeReadChainAndRollback(harness);
+  TestT11_P2_11_SmepmpPagedDefenseInDepth(harness);
 
   std::printf("\n===========================================================\n");
   std::printf("tb_w22_core_fullstack: %d PASS, %d FAIL\n", g_pass, g_fail);

@@ -643,8 +643,8 @@ module mosaic_cache #(
       /* verilator lint_off UNUSEDSIGNAL */
       logic unused_nb_ports;
       assign unused_nb_ports = nb_pipe_en_i ^ cpu_req2_valid ^ (^cpu_req2_addr) ^
-                               (^cpu_req2_id_i) ^ (^cpu_req2_epoch_i) ^
-                               snoop_valid_i ^ (^snoop_addr_i) ^ snoop_all_i ^ NB_MSHR_EN;
+                               (^cpu_req2_id_i) ^ (^cpu_req2_epoch_i) ^ NB_MSHR_EN ^
+                               (READ_ONLY ? (snoop_valid_i ^ (^snoop_addr_i) ^ snoop_all_i) : 1'b0);
       /* verilator lint_on UNUSEDSIGNAL */
 
   //  ------------------------------------------------------------------ storage
@@ -668,6 +668,7 @@ module mosaic_cache #(
   logic                    e_ready   [MSHR_ENTRIES];
   logic                    e_fault   [MSHR_ENTRIES];
   logic                    e_installed [MSHR_ENTRIES];
+  logic                    e_snooped [MSHR_ENTRIES];
   logic [LINE_BITS-1:0]    e_data    [MSHR_ENTRIES];
   // Per-entry waiter FIFO: the requests that asked for this line, in the order
   // they were accepted. `whead` is the oldest unanswered waiter.
@@ -819,9 +820,12 @@ module mosaic_cache #(
     end
   end
 
+  logic [ADDR_WIDTH-1:0] snoop_line_c;
+  assign snoop_line_c = {snoop_addr_i[ADDR_WIDTH - 1 : OFFSET_BITS], {OFFSET_BITS{1'b0}}};
+
   logic inst_avail;
   assign inst_avail = (state == ST_RUN) && have_oldest && e_ready[oldest_idx] &&
-                      !e_installed[oldest_idx] && !rd_pending;
+                      !e_installed[oldest_idx] && !e_snooped[oldest_idx] && !rd_pending;
 
   logic [INDEX_BITS-1:0] oldest_set;
   assign oldest_set = e_line[oldest_idx][OFFSET_BITS + INDEX_BITS - 1 : OFFSET_BITS];
@@ -947,10 +951,12 @@ module mosaic_cache #(
   end
   assign cpu_req_ready = (state == ST_RUN) && !flush_valid && !inv_pending_q &&
                          !cbo_pending_q && !inst_avail && !miss_inflight &&
+                         !(!READ_ONLY && (snoop_valid_i || snoop_all_i)) &&
                          (is_icache_store || hit_c || miss_accept_c);
 `else
   assign cpu_req_ready = (state == ST_RUN) && !flush_valid && !inv_pending_q &&
                          !cbo_pending_q && !inst_avail &&
+                         !(!READ_ONLY && (snoop_valid_i || snoop_all_i)) &&
                          (is_icache_store || hit_c || miss_accept_c);
 `endif
 `undef MOSAIC_CACHE_STALL_HITS
@@ -1491,6 +1497,7 @@ module mosaic_cache #(
         e_ready[i]     <= 1'b0;
         e_fault[i]     <= 1'b0;
         e_installed[i] <= 1'b0;
+        e_snooped[i]   <= 1'b0;
         whead[i]       <= '0;
         wcnt[i]        <= '0;
         for (int unsigned k = 0; k < W; k++) begin
@@ -1519,7 +1526,7 @@ module mosaic_cache #(
         hit_resp_is_store_r   <= cpu_req_we;
         hit_resp_way_r        <= hit_way;
         hit_resp_word_r       <= req_word;
-        hit_resp_line_valid_r <= !cpu_req_we;
+        hit_resp_line_valid_r <= !cpu_req_we && !(!READ_ONLY && (snoop_valid_i || snoop_all_i));
         hit_resp_line_pa_r    <= req_line;
       end else if (hit_resp_valid_r) begin
         hit_resp_valid_r      <= 1'b0;
@@ -1547,6 +1554,7 @@ module mosaic_cache #(
           e_ready[free_idx]     <= 1'b0;
           e_fault[free_idx]     <= 1'b0;
           e_installed[free_idx] <= 1'b0;
+          e_snooped[free_idx]   <= 1'b0;
           whead[free_idx]       <= '0;
           wcnt[free_idx]        <= {{(WCNT_BITS-1){1'b0}}, 1'b1};
           wword[free_idx][0]    <= req_word;
@@ -1564,10 +1572,26 @@ module mosaic_cache #(
         if (drain_free_c) e_valid[oldest_idx] <= 1'b0;
       end
 
-      // ------------------------------------------------------- invalidate
-      if (inv_valid && !inv_pending_q) begin
+      // ------------------------------------------------ snoop & invalidate
+      // Coherent snoop invalidation on legacy blocking L1D (DUAL_BANK_EN==0):
+      // discard & re-fetch any matching in-flight MSHR and trigger line invalidation.
+      if (!READ_ONLY && (snoop_valid_i || snoop_all_i)) begin
+        for (int unsigned i = 0; i < MSHR_ENTRIES; i++) begin
+          if (e_valid[i] && !e_installed[i] && !e_fault[i] &&
+              (snoop_all_i || (e_line[i] == snoop_line_c))) begin
+            if (e_ready[i]) begin
+              e_ready[i]   <= 1'b0;
+              e_issued[i]  <= 1'b0;
+              e_snooped[i] <= 1'b0;
+            end else if (e_issued[i]) begin
+              e_snooped[i] <= 1'b1;
+            end
+          end
+        end
+      end
+      if ((inv_valid || (!READ_ONLY && snoop_valid_i)) && !inv_pending_q) begin
         inv_pending_q <= 1'b1;
-        inv_addr_q    <= inv_addr;
+        inv_addr_q    <= inv_valid ? inv_addr : snoop_addr_i;
       end
 
       // ------------------------------------------------ cache-block operation
@@ -1586,8 +1610,15 @@ module mosaic_cache #(
         e_issued[rd_issue_idx] <= 1'b1;
       end
       if (mem_resp_valid && rd_pending) begin
+        logic snoop_hit_rd_v;
+        snoop_hit_rd_v = e_snooped[rd_idx] ||
+                         (!READ_ONLY && (snoop_valid_i || snoop_all_i) &&
+                          (snoop_all_i || (e_line[rd_idx] == snoop_line_c)));
         rd_pending <= 1'b0;
-        if (mem_resp_fault) begin
+        if (snoop_hit_rd_v) begin
+          e_issued[rd_idx]  <= 1'b0;
+          e_snooped[rd_idx] <= 1'b0;
+        end else if (mem_resp_fault) begin
 `ifdef MOSAIC_CACHE_MUTANT_FAULT_VALID
           // MUTANT: a faulted refill is still installed as if it had succeeded.
           e_ready[rd_idx] <= 1'b1;

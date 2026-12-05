@@ -1311,7 +1311,8 @@ module tb_uvm_cluster_top (
         $display("  Total Transactions  : %0d (coh=%0d, bus_irq_dbg=%0d, dcls_tmr=%0d)",
                  srv.txn_total_cnt, srv.txn_coh_cnt, srv.txn_bus_cnt, srv.txn_dcls_cnt);
         $display("  Scoreboard Checks   : %0d", srv.sb_check_cnt);
-        $display("  SVA Evaluations     : %0d (Violations: %0d)", srv.sva_eval_cnt, srv.sva_viol_cnt);
+        $display("  Active SVA Evals    : %0d (Total Monitor Ticks: %0d, Violations: %0d)",
+                 srv.active_sva_eval_cnt, srv.monitor_tick_cnt, srv.sva_viol_cnt);
         $display("  DCLS Escaped Stores : %0d | Faults Detected: %0d/%0d | TMR 0-Stall Masks: %0d",
                  env.dcls_drv.escaped_stores_cnt,
                  env.dcls_drv.faults_detected_cnt,

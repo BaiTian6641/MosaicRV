@@ -442,7 +442,26 @@ interface coh_cluster_if (input logic clk_i);
       l6_ar_stall_q <= '0; l6_aw_stall_q <= '0; l6_w_stall_q <= '0;
       l6_ar_addr_q  <= '0; l6_aw_addr_q  <= '0; l6_w_data_q  <= '0;
     end else begin
-      uvm_sva_tick();
+      logic coh_active_v;
+      coh_active_v = (|l4_tl_a_valid_i) || (|l4_tl_b_valid_o) || (|l4_tl_c_valid_i) ||
+                     (|l4_tl_d_valid_o) || (|l4_tl_e_valid_i) ||
+                     (|l4_axi_arvalid_o) || (|l4_axi_rvalid_i) || (|l4_axi_awvalid_o) ||
+                     (|l4_axi_wvalid_o) || (|l4_axi_bvalid_i) ||
+                     l4_barrier_req_valid_i || l4_page_inv_bcast_valid_o ||
+                     (|l4_bank_ras_healed_o) || (|l4_bank_ras_refetch_o) || (|l4_bank_ras_uncorr_o) ||
+                     (|l6_tl_a_valid_i) || (|l6_tl_b_valid_o) || (|l6_tl_c_valid_i) ||
+                     (|l6_tl_d_valid_o) || (|l6_tl_e_valid_i) ||
+                     (|l6_axi_arvalid_o) || (|l6_axi_rvalid_i) || (|l6_axi_awvalid_o) ||
+                     (|l6_axi_wvalid_o) || (|l6_axi_bvalid_i) ||
+                     l6_barrier_req_valid_i || l6_page_inv_bcast_valid_o ||
+                     (|l6_bank_ras_healed_o) || (|l6_bank_ras_refetch_o) || (|l6_bank_ras_uncorr_o) ||
+                     (|rb_tl_a_valid_i) || rb_tl_b_valid_o || (|rb_tl_c_valid_i) ||
+                     rb_tl_d_valid_o || (|rb_tl_e_valid_i) ||
+                     rb_axi_arvalid_o || rb_axi_rvalid_i || rb_axi_awvalid_o ||
+                     rb_axi_wvalid_o || rb_axi_bvalid_i ||
+                     rb_mbist_en_i || rb_ras_mbu_healed_o || rb_ras_refetch_o || rb_ras_uncorr_fault_o ||
+                     neg_ctrl_inject_swmr_viol || neg_ctrl_inject_moxor_corrupt;
+      uvm_sva_tick(coh_active_v);
       for (int b = 0; b < 2; b++) begin
         if (l4_ar_stall_q[b] && (!l4_axi_arvalid_o[b] || l4_axi_araddr_o[b*48 +: 48] !== l4_ar_addr_q[b*48 +: 48]))
           uvm_sva_fail("SVA_L2_4M_AXI_AR_STABLE", $sformatf("Bank %0d AR dropped/mutated while !ARREADY", b));
@@ -1260,6 +1279,213 @@ package seq_multicore_coherence_litmus_pkg;
       driven_cnt++;
     endtask
 
+    // Wave 23 (P1-8): Issue genuinely overlapping concurrent multi-master 2-step
+    // TileLink-A sequences on 4M/2B or 6M/4B (both m0 & m1 drive Channel A on the
+    // exact same cycles and race concurrently across banks / arbitration!).
+    task do_tl_a_concurrent_litmus(
+      bit          is_6m,
+      int unsigned m0,
+      int unsigned m1,
+      logic [2:0]  op0_a, logic [47:0] addr0_a, logic [63:0] wdata0_a,
+      logic [2:0]  op0_b, logic [47:0] addr0_b, logic [63:0] wdata0_b,
+      logic [2:0]  op1_a, logic [47:0] addr1_a, logic [63:0] wdata1_a,
+      logic [2:0]  op1_b, logic [47:0] addr1_b, logic [63:0] wdata1_b,
+      logic [1:0]  dom,
+      bit          ztso_hold,
+      output logic [63:0] rd0_a_o,
+      output logic [63:0] rd0_b_o,
+      output logic [63:0] rd1_a_o,
+      output logic [63:0] rd1_b_o,
+      output bit          overlap_seen_o,
+      output bit          ok_o
+    );
+      int unsigned st0, st1;
+      bit          sent0, sent1;
+      bit          a0_fire, a1_fire, d0_fire, d1_fire;
+      logic [2:0]  d0_op, d1_op;
+      logic [1:0]  d0_param, d1_param;
+      logic [3:0]  d0_sink, d1_sink;
+      logic [63:0] d0_data, d1_data;
+      logic [2:0]  cur_op0, cur_op1;
+      logic [47:0] cur_ad0, cur_ad1;
+      logic [63:0] cur_wd0, cur_wd1;
+      int unsigned cyc;
+      bit          hold_now;
+      uvm_report_server srv;
+
+      srv            = uvm_report_server::get_server();
+      st0            = 0;
+      st1            = 0;
+      sent0          = 1'b0;
+      sent1          = 1'b0;
+      rd0_a_o        = 64'd0;
+      rd0_b_o        = 64'd0;
+      rd1_a_o        = 64'd0;
+      rd1_b_o        = 64'd0;
+      overlap_seen_o = 1'b0;
+      ok_o           = 1'b0;
+      cyc            = 0;
+
+      while ((st0 < 2 || st1 < 2) && cyc < 360) begin
+        hold_now = ztso_hold && (cyc < 6);
+        cur_op0  = (st0 == 0) ? op0_a   : op0_b;
+        cur_ad0  = (st0 == 0) ? addr0_a : addr0_b;
+        cur_wd0  = (st0 == 0) ? wdata0_a : wdata0_b;
+        cur_op1  = (st1 == 0) ? op1_a   : op1_b;
+        cur_ad1  = (st1 == 0) ? addr1_a : addr1_b;
+        cur_wd1  = (st1 == 0) ? wdata1_a : wdata1_b;
+
+        @(negedge vif.clk_i);
+        if (!is_6m) begin
+          vif.l4_tl_a_valid_i = 4'd0;
+          vif.l4_tl_a_cas_i   = 4'd0;
+          vif.l4_tl_a_pg16k_i = 4'd0;
+          if (st0 < 2 && !sent0) begin
+            vif.l4_tl_a_valid_i[m0]           = 1'b1;
+            vif.l4_tl_a_opcode_i[m0*3 +: 3]   = cur_op0;
+            vif.l4_tl_a_param_i[m0*3 +: 3]    = 3'd0;
+            vif.l4_tl_a_size_i[m0*3 +: 3]     = (cur_op0 == 3'd6 || cur_op0 == 3'd7) ? 3'd6 : 3'd3;
+            vif.l4_tl_a_source_i[m0*4 +: 4]   = 4'(m0);
+            vif.l4_tl_a_addr_i[m0*48 +: 48]   = cur_ad0;
+            vif.l4_tl_a_mask_i[m0*8 +: 8]     = 8'hFF;
+            vif.l4_tl_a_data_i[m0*64 +: 64]   = cur_wd0;
+            vif.l4_tl_a_dom_i[m0*2 +: 2]      = dom;
+          end
+          if (st1 < 2 && !sent1) begin
+            vif.l4_tl_a_valid_i[m1]           = 1'b1;
+            vif.l4_tl_a_opcode_i[m1*3 +: 3]   = cur_op1;
+            vif.l4_tl_a_param_i[m1*3 +: 3]    = 3'd0;
+            vif.l4_tl_a_size_i[m1*3 +: 3]     = (cur_op1 == 3'd6 || cur_op1 == 3'd7) ? 3'd6 : 3'd3;
+            vif.l4_tl_a_source_i[m1*4 +: 4]   = 4'(m1);
+            vif.l4_tl_a_addr_i[m1*48 +: 48]   = cur_ad1;
+            vif.l4_tl_a_mask_i[m1*8 +: 8]     = 8'hFF;
+            vif.l4_tl_a_data_i[m1*64 +: 64]   = cur_wd1;
+            vif.l4_tl_a_dom_i[m1*2 +: 2]      = dom;
+          end
+        end else begin
+          vif.l6_tl_a_valid_i = 6'd0;
+          vif.l6_tl_a_cas_i   = 6'd0;
+          vif.l6_tl_a_pg16k_i = 6'd0;
+          if (st0 < 2 && !sent0) begin
+            vif.l6_tl_a_valid_i[m0]           = 1'b1;
+            vif.l6_tl_a_opcode_i[m0*3 +: 3]   = cur_op0;
+            vif.l6_tl_a_param_i[m0*3 +: 3]    = 3'd0;
+            vif.l6_tl_a_size_i[m0*3 +: 3]     = (cur_op0 == 3'd6 || cur_op0 == 3'd7) ? 3'd6 : 3'd3;
+            vif.l6_tl_a_source_i[m0*4 +: 4]   = 4'(m0);
+            vif.l6_tl_a_addr_i[m0*48 +: 48]   = cur_ad0;
+            vif.l6_tl_a_mask_i[m0*8 +: 8]     = 8'hFF;
+            vif.l6_tl_a_data_i[m0*64 +: 64]   = cur_wd0;
+            vif.l6_tl_a_dom_i[m0*2 +: 2]      = dom;
+          end
+          if (st1 < 2 && !sent1) begin
+            vif.l6_tl_a_valid_i[m1]           = 1'b1;
+            vif.l6_tl_a_opcode_i[m1*3 +: 3]   = cur_op1;
+            vif.l6_tl_a_param_i[m1*3 +: 3]    = 3'd0;
+            vif.l6_tl_a_size_i[m1*3 +: 3]     = (cur_op1 == 3'd6 || cur_op1 == 3'd7) ? 3'd6 : 3'd3;
+            vif.l6_tl_a_source_i[m1*4 +: 4]   = 4'(m1);
+            vif.l6_tl_a_addr_i[m1*48 +: 48]   = cur_ad1;
+            vif.l6_tl_a_mask_i[m1*8 +: 8]     = 8'hFF;
+            vif.l6_tl_a_data_i[m1*64 +: 64]   = cur_wd1;
+            vif.l6_tl_a_dom_i[m1*2 +: 2]      = dom;
+          end
+        end
+
+        if ((st0 < 2) && (st1 < 2)) overlap_seen_o = 1'b1;
+
+        #1;
+        d0_op = 3'd0; d0_param = 2'd0; d0_sink = 4'd0; d0_data = 64'd0;
+        d1_op = 3'd0; d1_param = 2'd0; d1_sink = 4'd0; d1_data = 64'd0;
+        if (!is_6m) begin
+          a0_fire = (st0 < 2) && !sent0 && vif.l4_tl_a_ready_o[m0];
+          a1_fire = (st1 < 2) && !sent1 && vif.l4_tl_a_ready_o[m1];
+          d0_fire = (st0 < 2) && sent0 && vif.l4_tl_d_valid_o[m0];
+          d1_fire = (st1 < 2) && sent1 && vif.l4_tl_d_valid_o[m1];
+          if (d0_fire) begin
+            d0_op    = vif.l4_tl_d_opcode_o[m0*3 +: 3];
+            d0_param = vif.l4_tl_d_param_o[m0*2 +: 2];
+            d0_sink  = vif.l4_tl_d_sink_o[m0*4 +: 4];
+            d0_data  = vif.l4_tl_d_data_o[m0*64 +: 64];
+          end
+          if (d1_fire) begin
+            d1_op    = vif.l4_tl_d_opcode_o[m1*3 +: 3];
+            d1_param = vif.l4_tl_d_param_o[m1*2 +: 2];
+            d1_sink  = vif.l4_tl_d_sink_o[m1*4 +: 4];
+            d1_data  = vif.l4_tl_d_data_o[m1*64 +: 64];
+          end
+          step_4m_posedge(hold_now);
+        end else begin
+          a0_fire = (st0 < 2) && !sent0 && vif.l6_tl_a_ready_o[m0];
+          a1_fire = (st1 < 2) && !sent1 && vif.l6_tl_a_ready_o[m1];
+          d0_fire = (st0 < 2) && sent0 && vif.l6_tl_d_valid_o[m0];
+          d1_fire = (st1 < 2) && sent1 && vif.l6_tl_d_valid_o[m1];
+          if (d0_fire) begin
+            d0_op    = vif.l6_tl_d_opcode_o[m0*3 +: 3];
+            d0_param = vif.l6_tl_d_param_o[m0*2 +: 2];
+            d0_sink  = vif.l6_tl_d_sink_o[m0*4 +: 4];
+            d0_data  = vif.l6_tl_d_data_o[m0*64 +: 64];
+          end
+          if (d1_fire) begin
+            d1_op    = vif.l6_tl_d_opcode_o[m1*3 +: 3];
+            d1_param = vif.l6_tl_d_param_o[m1*2 +: 2];
+            d1_sink  = vif.l6_tl_d_sink_o[m1*4 +: 4];
+            d1_data  = vif.l6_tl_d_data_o[m1*64 +: 64];
+          end
+          step_6m_posedge(hold_now);
+        end
+
+        cyc++;
+        if (a0_fire) sent0 = 1'b1;
+        if (a1_fire) sent1 = 1'b1;
+        if (d0_fire) begin
+          if (st0 == 0) rd0_a_o = d0_data;
+          else          rd0_b_o = d0_data;
+          if (d0_op == 3'd4 || d0_op == 3'd5) begin
+            if (!is_6m) begin
+              mc4[m0].e_pend = 1'b1; mc4[m0].e_sink = d0_sink;
+              if (d0_param == 2'd0) begin mc4[m0].has_t = 1'b1; mc4[m0].has_b = 1'b0; end
+              else                  begin mc4[m0].has_t = 1'b0; mc4[m0].has_b = 1'b1; end
+            end else begin
+              mc6[m0].e_pend = 1'b1; mc6[m0].e_sink = d0_sink;
+              if (d0_param == 2'd0) begin mc6[m0].has_t = 1'b1; mc6[m0].has_b = 1'b0; end
+              else                  begin mc6[m0].has_t = 1'b0; mc6[m0].has_b = 1'b1; end
+            end
+          end
+          st0++;
+          sent0 = 1'b0;
+        end
+        if (d1_fire) begin
+          if (st1 == 0) rd1_a_o = d1_data;
+          else          rd1_b_o = d1_data;
+          if (d1_op == 3'd4 || d1_op == 3'd5) begin
+            if (!is_6m) begin
+              mc4[m1].e_pend = 1'b1; mc4[m1].e_sink = d1_sink;
+              if (d1_param == 2'd0) begin mc4[m1].has_t = 1'b1; mc4[m1].has_b = 1'b0; end
+              else                  begin mc4[m1].has_t = 1'b0; mc4[m1].has_b = 1'b1; end
+            end else begin
+              mc6[m1].e_pend = 1'b1; mc6[m1].e_sink = d1_sink;
+              if (d1_param == 2'd0) begin mc6[m1].has_t = 1'b1; mc6[m1].has_b = 1'b0; end
+              else                  begin mc6[m1].has_t = 1'b0; mc6[m1].has_b = 1'b1; end
+            end
+          end
+          st1++;
+          sent1 = 1'b0;
+        end
+      end
+
+      ok_o = (st0 == 2) && (st1 == 2);
+      @(negedge vif.clk_i);
+      vif.l4_tl_a_valid_i = 4'd0;
+      vif.l6_tl_a_valid_i = 6'd0;
+      if (!is_6m) begin
+        for (int k = 0; k < 4 && (mc4[m0].e_pend || mc4[m1].e_pend); k++) step_4m(1'b0);
+      end else begin
+        for (int k = 0; k < 4 && (mc6[m0].e_pend || mc6[m1].e_pend); k++) step_6m(1'b0);
+      end
+      srv.txn_total_cnt += 4;
+      srv.txn_coh_cnt   += 4;
+      driven_cnt        += 4;
+    endtask
+
     // Inner helper: drive responders on already-entered negedge & clock 1 posedge
     task step_4m_posedge(bit ztso_hold);
       logic [1:0]  ar_fire, r_fire, aw_fire, w_fire, b_fire;
@@ -1602,33 +1828,53 @@ package seq_multicore_coherence_litmus_pkg;
             cov.sample_prct(cl, 1); // PROMOTE_DIRTY_PROBEACK
         end
 
-        // 2. SB (Store Buffering): M_A writes X, reads Y; M_B writes Y, reads X (with global order)
+        // 2. SB (Concurrent Store Buffering): M_A (PutFull X -> Get Y) || M_B (PutFull Y -> Get X)
+        //    Issued with genuinely overlapping concurrent multi-master TileLink-A beats!
         LITMUS_SB: begin
-          do_tl_a_cluster(is6, int'(it.master_a), 3'd0, 3'd0, px, it.val_a, it.dom_id, 1'b0, 64'd0,
-                          1'b0, rd0, ln0, dp0, em0, ok0);
-          do_tl_a_cluster(is6, int'(it.master_b), 3'd0, 3'd0, py, it.val_b, it.dom_id, 1'b0, 64'd0,
-                          1'b0, rd1, ln1, dp1, em1, ok1);
-          do_tl_a_cluster(is6, int'(it.master_a), 3'd4, 3'd0, py, 64'd0, it.dom_id, 1'b0, 64'd0,
-                          it.ztso_holdoff, rd2, ln2, dp2, em2, ok2);
-          do_tl_a_cluster(is6, int'(it.master_b), 3'd4, 3'd0, px, 64'd0, it.dom_id, 1'b0, 64'd0,
-                          it.ztso_holdoff, rd3, ln3, dp3, em3, ok3);
-          sb.check_cond(ok0 && ok1 && ok2 && ok3, "LITMUS_SB", "SB transactions completed");
-          sb.check_eq64(rd2, it.val_b, "LITMUS_SB_AY", "SB M_A saw M_B write to Y");
-          sb.check_eq64(rd3, it.val_a, "LITMUS_SB_BX", "SB M_B saw M_A write to X");
+          bit sb_ov, sb_ok;
+          logic [63:0] va_nz, vb_nz;
+          va_nz = (it.val_a == 64'd0) ? 64'h0000_0000_0000_00A1 : it.val_a;
+          vb_nz = (it.val_b == 64'd0) ? 64'h0000_0000_0000_00B2 : it.val_b;
+          // Ensure baseline [X]=0, [Y]=0 cleanly in L2 before concurrent race
+          do_tl_a_cluster(is6, int'(it.master_a), 3'd0, 3'd0, px, 64'd0, it.dom_id, 1'b0, 64'd0, 1'b0, rd0, ln0, dp0, em0, ok0);
+          do_tl_a_cluster(is6, int'(it.master_b), 3'd0, 3'd0, py, 64'd0, it.dom_id, 1'b0, 64'd0, 1'b0, rd1, ln1, dp1, em1, ok1);
+          do_tl_a_concurrent_litmus(
+            is6, int'(it.master_a), int'(it.master_b),
+            3'd0, px, va_nz, 3'd4, py, 64'd0,
+            3'd0, py, vb_nz, 3'd4, px, 64'd0,
+            it.dom_id, it.ztso_holdoff,
+            rd0, rd2, rd1, rd3, sb_ov, sb_ok
+          );
+          sb.check_cond(ok0 && ok1 && sb_ok && sb_ov, "LITMUS_SB", "Concurrent SB multi-master transactions completed with overlap");
+          sb.check_cond(!(rd2 == 64'd0 && rd3 == 64'd0), "LITMUS_SB_GLOBAL_ORDER",
+                        $sformatf("Concurrent SB forbids (0,0) global-order violation (rd_ay=0x%0h rd_bx=0x%0h)", rd2, rd3));
+          sb.check_cond((rd2 == 64'd0 || rd2 == vb_nz) && (rd3 == 64'd0 || rd3 == va_nz),
+                        "LITMUS_SB_COH_VALS",
+                        $sformatf("Concurrent SB reads strictly coherent (rd_ay=0x%0h rd_bx=0x%0h)", rd2, rd3));
         end
 
-        // 3. LB (Load Buffering): no out-of-thin-air circular reads!
+        // 3. LB (Concurrent Load Buffering): M_A (Get X -> PutFull Y) || M_B (Get Y -> PutFull X)
+        //    Issued with genuinely overlapping concurrent multi-master beats: forbids circular OOTA!
         LITMUS_LB: begin
+          bit lb_ov, lb_ok;
+          logic [63:0] va_nz, vb_nz;
+          va_nz = (it.val_a == 64'd0) ? 64'h0000_0000_0000_00A1 : it.val_a;
+          vb_nz = (it.val_b == 64'd0) ? 64'h0000_0000_0000_00B2 : it.val_b;
           do_tl_a_cluster(is6, int'(it.master_a), 3'd0, 3'd0, px, 64'd0, it.dom_id, 1'b0, 64'd0, 1'b0, rd0, ln0, dp0, em0, ok0);
-          do_tl_a_cluster(is6, int'(it.master_b), 3'd0, 3'd0, py, 64'd0, it.dom_id, 1'b0, 64'd0, 1'b0, rd0, ln0, dp0, em0, ok0);
-          // M_A reads X (sees 0), writes Y=val_a; M_B reads Y (sees val_a), writes X=val_b
-          do_tl_a_cluster(is6, int'(it.master_a), 3'd4, 3'd0, px, 64'd0, it.dom_id, 1'b0, 64'd0, 1'b0, rd0, ln0, dp0, em0, ok0);
-          do_tl_a_cluster(is6, int'(it.master_a), 3'd0, 3'd0, py, it.val_a, it.dom_id, 1'b0, 64'd0, 1'b0, rd1, ln1, dp1, em1, ok1);
-          do_tl_a_cluster(is6, int'(it.master_b), 3'd4, 3'd0, py, 64'd0, it.dom_id, 1'b0, 64'd0, 1'b0, rd2, ln2, dp2, em2, ok2);
-          do_tl_a_cluster(is6, int'(it.master_b), 3'd0, 3'd0, px, it.val_b, it.dom_id, 1'b0, 64'd0, 1'b0, rd3, ln3, dp3, em3, ok3);
-          sb.check_cond(!(rd0 == it.val_b && rd2 == it.val_a), "LITMUS_LB_OOTA", "LB forbids circular OOTA read");
-          sb.check_eq64(rd0, 64'd0, "LITMUS_LB_R0", "LB M_A read initial 0");
-          sb.check_eq64(rd2, it.val_a, "LITMUS_LB_R2", "LB M_B read M_A write");
+          do_tl_a_cluster(is6, int'(it.master_b), 3'd0, 3'd0, py, 64'd0, it.dom_id, 1'b0, 64'd0, 1'b0, rd1, ln1, dp1, em1, ok1);
+          do_tl_a_concurrent_litmus(
+            is6, int'(it.master_a), int'(it.master_b),
+            3'd4, px, 64'd0, 3'd0, py, va_nz,
+            3'd4, py, 64'd0, 3'd0, px, vb_nz,
+            it.dom_id, it.ztso_holdoff,
+            rd0, rd1, rd2, rd3, lb_ov, lb_ok
+          );
+          sb.check_cond(ok0 && ok1 && lb_ok && lb_ov, "LITMUS_LB", "Concurrent LB multi-master transactions completed with overlap");
+          sb.check_cond(!(rd0 == vb_nz && rd2 == va_nz), "LITMUS_LB_OOTA",
+                        $sformatf("Concurrent LB forbids circular OOTA read (rd_ax=0x%0h rd_by=0x%0h)", rd0, rd2));
+          sb.check_cond((rd0 == 64'd0 || rd0 == vb_nz) && (rd2 == 64'd0 || rd2 == va_nz),
+                        "LITMUS_LB_COH_VALS",
+                        $sformatf("Concurrent LB reads strictly coherent (rd_ax=0x%0h rd_by=0x%0h)", rd0, rd2));
         end
 
         // 4. IRIW (Independent Reads of Independent Writes across 3+ masters)
@@ -1638,6 +1884,7 @@ package seq_multicore_coherence_litmus_pkg;
           // Master C reads X then Y (shared NtoB AcquireBlock -> exercises SHARED_READ_TOB!)
           do_tl_a_cluster(is6, int'(it.master_c), 3'd6, 3'd0, px, 64'd0, it.dom_id, 1'b0, 64'd0, it.ztso_holdoff, rd2, ln2, dp2, em2, ok2);
           do_tl_a_cluster(is6, int'(it.master_c), 3'd6, 3'd0, py, 64'd0, it.dom_id, 1'b0, 64'd0, it.ztso_holdoff, rd3, ln3, dp3, em3, ok3);
+          sb.check_cond(ok0 && ok1 && ok2 && ok3, "LITMUS_IRIW_OK", "IRIW transactions completed");
           sb.check_eq64(ln2[63:0], it.val_a, "LITMUS_IRIW_X", "IRIW observer M_C saw exact X");
           sb.check_eq64(ln3[63:0], it.val_b, "LITMUS_IRIW_Y", "IRIW observer M_C saw exact Y");
           if (dp2 == 2'd1 || dp3 == 2'd1 || dp2 == 2'd0)
@@ -2108,11 +2355,11 @@ package seq_multicore_coherence_litmus_pkg;
 
         // Read back corrupted line -> MUST self-heal 100% bit-exact from mirror half!
         do_rb_get(mbu_pa, dom, got_l, em, max_ce, healed, refetch, fastlane, ok);
-        sb.check_cond(ok && (got_l === exp_l), "MOXOR_RAS_MBU_HEAL",
+        sb.check_cond(ok && (got_l === exp_l) && healed, "MOXOR_RAS_MBU_HEAL",
                       $sformatf("MoXOR-RAS survived 256-bit %s MBU bit-exact (healed=%0b)",
                                 inject_h1 ? "H1" : "H0", healed));
         if (!inject_h1 && healed) cov.sample_moxor_ras(0); // H0_256B_MBU_HEAL
-        if (inject_h1)            cov.sample_moxor_ras(1); // H1_256B_MBU_HEAL
+        if (inject_h1 && healed)  cov.sample_moxor_ras(1); // H1_256B_MBU_HEAL
       end
 
       // Clean RAW_64B SECDED DBE -> Self-Healing Miss-Refetch!

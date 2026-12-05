@@ -340,6 +340,12 @@ module mosaic_tlb #(
     input  logic        adue_en_i              = 1'b0,
     input  logic        vs_adue_en_i           = 1'b0,
     input  logic        svvptc_en_i            = 1'b0,
+    // Zicfiss: shadow-stack PTE (R=0, W=1, X=0) enables & backward-compatible
+    // packed pte_ss reporting on xl_tval_o[0] when !xl_fault_o (0 PINMISSING).
+    input  logic        sse_en_i               = 1'b0,
+    input  logic        vs_sse_en_i            = 1'b0,
+    input  logic        xl_ss_op_i             = 1'b0,
+    input  logic        xl_pte_ss_pack_en_i    = 1'b0,
 
     input  logic        probe_v_i              = 1'b0,
     input  logic [13:0] probe_vmid_i           = 14'd0,
@@ -480,6 +486,9 @@ module mosaic_tlb #(
   logic        adue_q;
   logic        vs_adue_q;
   logic        svvptc_q;
+  logic        sse_en_q;
+  logic        vs_sse_en_q;
+  logic        xl_ss_op_q;
   logic        vs_paged_q;
   logic        g_paged_q;
   logic        bypass_q;      // Bare / M / unsupported mode: forward, never cache
@@ -501,6 +510,7 @@ module mosaic_tlb #(
   logic [2:0]  rsp_attr_q;
   logic [1:0]  rsp_pbmt_q;
   logic        rsp_bare_q;
+  logic        rsp_pte_ss_q;
   logic        rsp_guest_q;
   logic [63:0] rsp_htval_q;
   logic [63:0] rsp_htinst_q;
@@ -901,10 +911,14 @@ module mosaic_tlb #(
   assign any_tag_c = set_hit_c || sup_hit_c;
   assign hit_idx_c = set_hit_c ? set_hit_idx_c : sup_idx_c;
 
+  logic             hit_pte_ss_c;
+  assign hit_pte_ss_c = (!xl_v_i || req_vs_paged_c) && (ent_perms_q[hit_idx_c][3:1] == 3'b010);
+
   always_comb begin : hit_perm_eval
     if (!xl_v_i) begin
       vs_perm_ok_c = mosaic_pkg::leaf_perm_ok(ent_perms_q[hit_idx_c], xl_kind_i,
                                               eff_perm_kind_c, xl_priv_i, xl_sum_i, xl_mxr_i) &&
+                     (sse_en_i || !hit_pte_ss_c) &&
                      (xl_pbmte_i || (ent_pbmt_q[hit_idx_c] == 2'd0));
       g_perm_ok_c  = 1'b1;
       a_ok_c       = ent_a_q[hit_idx_c];
@@ -915,6 +929,7 @@ module mosaic_tlb #(
                      (mosaic_pkg::leaf_perm_ok(ent_perms_q[hit_idx_c], xl_kind_i,
                                                eff_perm_kind_c, xl_priv_i,
                                                xl_vs_sum_i, xl_vs_mxr_i | xl_mxr_i) &&
+                      (vs_sse_en_i || !hit_pte_ss_c) &&
                       (xl_vs_pbmte_i || (ent_pbmt_q[hit_idx_c] == 2'd0)));
       g_perm_ok_c  = !req_g_paged_c ||
                      (mosaic_pkg::leaf_perm_ok(ent_g_perms_q[hit_idx_c], xl_kind_i,
@@ -1048,6 +1063,8 @@ module mosaic_tlb #(
                            mosaic_pkg::leaf_perm_ok(ent_perms_q[probe_hit_idx_c],
                                                     KIND_LOAD, KIND_LOAD,
                                                     probe_priv_i, probe_sum_i, probe_mxr_i) &&
+                           ((probe_v_i ? vs_sse_en_i : sse_en_i) ||
+                            (ent_perms_q[probe_hit_idx_c][3:1] != 3'b010)) &&
                            (probe_pbmte_i || (ent_pbmt_q[probe_hit_idx_c] == 2'd0));
   assign probe_a_ok_o    = probe_hit_c && ent_a_q[probe_hit_idx_c];
   assign probe_pbmt_o    = probe_hit_c ? ent_pbmt_q[probe_hit_idx_c] : 2'd0;
@@ -1166,6 +1183,9 @@ module mosaic_tlb #(
       .adue_en_i       (adue_q),
       .vs_adue_en_i    (vs_adue_q),
       .svvptc_en_i     (svvptc_q),
+      .sse_en_i        (sse_en_q),
+      .vs_sse_en_i     (vs_sse_en_q),
+      .xl_ss_op_i      (xl_ss_op_q),
       .xl_cancel_i     (ptw_xl_cancel),
       .xl_rsp_valid_o  (ptw_xl_rsp_valid),
       .xl_rsp_ready_i  (1'b1),
@@ -1228,7 +1248,7 @@ module mosaic_tlb #(
   assign xl_pa_o        = rsp_pa_q;
   assign xl_fault_o     = rsp_fault_q;
   assign xl_cause_o     = rsp_cause_q;
-  assign xl_tval_o      = rsp_tval_q;
+  assign xl_tval_o      = (xl_pte_ss_pack_en_i && !rsp_fault_q) ? {63'd0, rsp_pte_ss_q} : rsp_tval_q;
   assign xl_perms_o     = rsp_perms_q;
   assign xl_attr_o      = PMP_IN_TLB_EN ? {last_inst_ok_q, last_inst_lvl_q} : rsp_attr_q;
   assign xl_pbmt_o      = rsp_pbmt_q;
@@ -1343,6 +1363,9 @@ module mosaic_tlb #(
       adue_q        <= 1'b0;
       vs_adue_q     <= 1'b0;
       svvptc_q      <= 1'b0;
+      sse_en_q      <= 1'b0;
+      vs_sse_en_q   <= 1'b0;
+      xl_ss_op_q    <= 1'b0;
       vs_paged_q    <= 1'b0;
       g_paged_q     <= 1'b0;
       v_q           <= 1'b0;
@@ -1365,6 +1388,7 @@ module mosaic_tlb #(
       rsp_attr_q    <= 3'd0;
       rsp_pbmt_q    <= 2'd0;
       rsp_bare_q    <= 1'b0;
+      rsp_pte_ss_q  <= 1'b0;
       rsp_guest_q   <= 1'b0;
       rsp_htval_q   <= 64'd0;
       rsp_htinst_q  <= 64'd0;
@@ -1528,6 +1552,9 @@ module mosaic_tlb #(
             adue_q        <= adue_en_i;
             vs_adue_q     <= vs_adue_en_i;
             svvptc_q      <= svvptc_en_i;
+            sse_en_q      <= sse_en_i;
+            vs_sse_en_q   <= vs_sse_en_i;
+            xl_ss_op_q    <= xl_ss_op_i;
             vs_paged_q    <= req_vs_paged_c;
             g_paged_q     <= req_g_paged_c;
             v_q           <= xl_v_i;
@@ -1549,6 +1576,7 @@ module mosaic_tlb #(
               rsp_attr_q  <= 3'd0;
               rsp_pbmt_q  <= hit_pbmt_c;
               rsp_bare_q  <= 1'b0;
+              rsp_pte_ss_q<= hit_pte_ss_c;
               rsp_guest_q <= 1'b0;
               rsp_htval_q <= 64'd0;
               rsp_htinst_q<= 64'd0;
@@ -1566,6 +1594,7 @@ module mosaic_tlb #(
               rsp_attr_q  <= 3'd0;
               rsp_pbmt_q  <= 2'd0;
               rsp_bare_q  <= 1'b0;
+              rsp_pte_ss_q<= 1'b0;
               rsp_guest_q <= 1'b0;
               rsp_htval_q <= 64'd0;
               rsp_htinst_q<= 64'd0;
@@ -1619,6 +1648,8 @@ module mosaic_tlb #(
             rsp_attr_q  <= ptw_xl_attr;
             rsp_pbmt_q  <= ptw_xl_pbmt;
             rsp_bare_q  <= ptw_xl_bare;
+            rsp_pte_ss_q<= !ptw_xl_fault && !ptw_xl_bare && (!v_q || vs_paged_q) &&
+                           ((v_q ? ptw_xl_vs_perms[3:1] : ptw_xl_perms[3:1]) == 3'b010);
             rsp_valid_q <= 1'b1;
             state_q     <= ST_DONE;
           end

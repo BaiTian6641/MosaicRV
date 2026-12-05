@@ -274,7 +274,13 @@ module mosaic_cluster #(
     // Wave 22: Per-ALU-lane exact `{C, V, Z, N/S, P, A}` aux6 flag writeback taps
     output logic [CL_ALU_PER_CLUSTER-1:0]          aux6_wb_valid_o,
     output logic [CL_ALU_PER_CLUSTER*CL_IDX_W-1:0] aux6_wb_rob_idx_o,
-    output logic [CL_ALU_PER_CLUSTER*6-1:0]        aux6_wb_flags_o
+    output logic [CL_ALU_PER_CLUSTER*6-1:0]        aux6_wb_flags_o,
+    output logic [CL_ALU_PER_CLUSTER-1:0]          aux6_grant_valid_o,
+    // Wave 23 (P1-6): Speculative renamed aux6 flag execute read inputs
+    // (defaulted for 100% backward compatibility with legacy callers).
+    input  logic [CL_ALU_PER_CLUSTER-1:0]          aux6_rd_en_i    = '0,
+    input  logic [CL_ALU_PER_CLUSTER-1:0]          aux6_rd_ready_i = {CL_ALU_PER_CLUSTER{1'b1}},
+    input  logic [CL_ALU_PER_CLUSTER*6-1:0]        aux6_rd_val_i   = '0
 );
 
   // -------------------------------------------------------------------- IQ
@@ -361,6 +367,7 @@ module mosaic_cluster #(
   // ------------------------------------------------------------------- ALUs
   // Geometry is the generated count, bounded by the number of IQ candidates.
   logic [CL_XLEN-1:0] alu_result [CL_ALU_PER_CLUSTER];
+  logic [CL_XLEN-1:0] alu_res_eff [CL_ALU_PER_CLUSTER];
   logic [CL_ALU_PER_CLUSTER-1:0] alu_zero_unused;
   generate
     if (CL_ALU_PER_CLUSTER < 1 || CL_ALU_PER_CLUSTER > CL_DEPTH) begin : g_bad_alu_units
@@ -379,27 +386,30 @@ module mosaic_cluster #(
           .result (alu_result[lane]),
           .zero   (alu_zero_unused[lane])
       );
-      // Wave 22: Exact `{C, V, Z, N/S, P, A}` flag tap matching mosaic_alu.sv
+      // Wave 22 + Wave 23 (P1-6): Exact `{C, V, Z, N/S, P, A}` flag tap + speculative
+      // carry/borrow/conditional aux6 execution directly from mosaic_aux6_rename.
       always_comb begin : p_lane_aux6
         logic [CL_XLEN:0] sum65_v;
         logic [32:0]      sum33_v;
         /* verilator lint_off UNUSEDSIGNAL */
         logic [4:0]       nib5_v;
+        logic [5:0]       rd_f_v;
         /* verilator lint_on UNUSEDSIGNAL */
+        logic             cin_v;
         logic             fc_v, fv_v, fz_v, fn_v, fp_v, fa_v;
         logic [CL_XLEN-1:0] a_v, b_v, r_v;
         a_v     = iq_grant_a[lane];
         b_v     = alu_b_eff_l;
+        rd_f_v  = aux6_rd_val_i[lane*6 +: 6];
+        cin_v   = aux6_rd_en_i[lane] ? rd_f_v[5] : 1'b0;
         r_v     = alu_result[lane];
-        sum65_v = {1'b0, a_v} + {1'b0, b_v};
-        sum33_v = {1'b0, a_v[31:0]} + {1'b0, b_v[31:0]};
-        nib5_v  = {1'b0, a_v[3:0]} + {1'b0, b_v[3:0]};
+        sum65_v = {1'b0, a_v} + {1'b0, b_v} + {{CL_XLEN{1'b0}}, cin_v};
+        sum33_v = {1'b0, a_v[31:0]} + {1'b0, b_v[31:0]} + {32'd0, cin_v};
+        nib5_v  = {1'b0, a_v[3:0]} + {1'b0, b_v[3:0]} + {4'd0, cin_v};
         fc_v = 1'b0; fv_v = 1'b0; fa_v = 1'b0;
-        fz_v = (r_v == {CL_XLEN{1'b0}});
-        fn_v = r_v[CL_XLEN-1];
-        fp_v = ~(^r_v[7:0]);
         case (iq_grant_meta[lane].alu_op)
           mosaic_pkg::ALU_ADD: begin
+            if (aux6_rd_en_i[lane]) r_v = sum65_v[CL_XLEN-1:0];
             fc_v = sum65_v[CL_XLEN];
             fv_v = (a_v[CL_XLEN-1] == b_v[CL_XLEN-1]) && (sum65_v[CL_XLEN-1] != a_v[CL_XLEN-1]);
             fz_v = (sum65_v[CL_XLEN-1:0] == {CL_XLEN{1'b0}});
@@ -408,8 +418,9 @@ module mosaic_cluster #(
             fa_v = nib5_v[4];
           end
           mosaic_pkg::ALU_SUB: begin
-            sum65_v = {1'b0, a_v} + {1'b0, ~b_v} + {{CL_XLEN{1'b0}}, 1'b1};
-            nib5_v  = {1'b0, a_v[3:0]} + {1'b0, ~b_v[3:0]} + 5'd1;
+            sum65_v = {1'b0, a_v} + {1'b0, ~b_v} + {{CL_XLEN{1'b0}}, ~cin_v};
+            nib5_v  = {1'b0, a_v[3:0]} + {1'b0, ~b_v[3:0]} + {4'd0, ~cin_v};
+            if (aux6_rd_en_i[lane]) r_v = sum65_v[CL_XLEN-1:0];
             fc_v = ~sum65_v[CL_XLEN];
             fv_v = (a_v[CL_XLEN-1] == ~b_v[CL_XLEN-1]) && (sum65_v[CL_XLEN-1] != a_v[CL_XLEN-1]);
             fz_v = (sum65_v[CL_XLEN-1:0] == {CL_XLEN{1'b0}});
@@ -418,6 +429,7 @@ module mosaic_cluster #(
             fa_v = ~nib5_v[4];
           end
           mosaic_pkg::ALU_ADDW: begin
+            if (aux6_rd_en_i[lane]) r_v = {{(CL_XLEN-32){sum33_v[31]}}, sum33_v[31:0]};
             fc_v = sum33_v[32];
             fv_v = (a_v[31] == b_v[31]) && (sum33_v[31] != a_v[31]);
             fz_v = (sum33_v[31:0] == 32'd0);
@@ -426,8 +438,9 @@ module mosaic_cluster #(
             fa_v = nib5_v[4];
           end
           mosaic_pkg::ALU_SUBW: begin
-            sum33_v = {1'b0, a_v[31:0]} + {1'b0, ~b_v[31:0]} + 33'd1;
-            nib5_v  = {1'b0, a_v[3:0]} + {1'b0, ~b_v[3:0]} + 5'd1;
+            sum33_v = {1'b0, a_v[31:0]} + {1'b0, ~b_v[31:0]} + {32'd0, ~cin_v};
+            nib5_v  = {1'b0, a_v[3:0]} + {1'b0, ~b_v[3:0]} + {4'd0, ~cin_v};
+            if (aux6_rd_en_i[lane]) r_v = {{(CL_XLEN-32){sum33_v[31]}}, sum33_v[31:0]};
             fc_v = ~sum33_v[32];
             fv_v = (a_v[31] == ~b_v[31]) && (sum33_v[31] != a_v[31]);
             fz_v = (sum33_v[31:0] == 32'd0);
@@ -435,17 +448,37 @@ module mosaic_cluster #(
             fp_v = ~(^sum33_v[7:0]);
             fa_v = ~nib5_v[4];
           end
+          mosaic_pkg::ALU_CZERO_EQZ: begin
+            if (aux6_rd_en_i[lane]) r_v = rd_f_v[3] ? {CL_XLEN{1'b0}} : a_v;
+            fz_v = (r_v == {CL_XLEN{1'b0}});
+            fn_v = r_v[CL_XLEN-1];
+            fp_v = ~(^r_v[7:0]);
+          end
+          mosaic_pkg::ALU_CZERO_NEZ: begin
+            if (aux6_rd_en_i[lane]) r_v = !rd_f_v[3] ? {CL_XLEN{1'b0}} : a_v;
+            fz_v = (r_v == {CL_XLEN{1'b0}});
+            fn_v = r_v[CL_XLEN-1];
+            fp_v = ~(^r_v[7:0]);
+          end
+          mosaic_pkg::ALU_PASSB: begin
+            if (aux6_rd_en_i[lane]) r_v = {{(CL_XLEN-6){1'b0}}, rd_f_v};
+            fz_v = (r_v == {CL_XLEN{1'b0}});
+            fn_v = r_v[CL_XLEN-1];
+            fp_v = ~(^r_v[7:0]);
+          end
           default: begin
-            fc_v = 1'b0;
-            fv_v = 1'b0;
-            fa_v = 1'b0;
+            fz_v = (r_v == {CL_XLEN{1'b0}});
+            fn_v = r_v[CL_XLEN-1];
+            fp_v = ~(^r_v[7:0]);
           end
         endcase
-        alu_aux6_l = {fc_v, fv_v, fz_v, fn_v, fp_v, fa_v};
+        alu_res_eff[lane] = r_v;
+        alu_aux6_l        = {fc_v, fv_v, fz_v, fn_v, fp_v, fa_v};
       end
       assign aux6_wb_valid_o[lane]                          = grant_fire[lane] && is_alu[lane];
       assign aux6_wb_rob_idx_o[lane*CL_IDX_W +: CL_IDX_W]   = iq_grant_uop[lane][CL_UOP_ID_W-1 -: CL_IDX_W];
       assign aux6_wb_flags_o[lane*6 +: 6]                   = alu_aux6_l;
+      assign aux6_grant_valid_o[lane]                       = iq_grant_valid[lane];
     end
   endgenerate
 
@@ -557,9 +590,29 @@ module mosaic_cluster #(
       default: fus_cmp_taken_c = br_taken;
     endcase
   end
+  // Wave 23 (P1-6): Speculative aux6 condition-code branch resolution (lane 0)
+  logic aux6_br_taken_c;
+  always_comb begin : p_aux6_br_cond
+    logic fc_b, fv_b, fz_b, fn_b;
+    fc_b = aux6_rd_val_i[5];
+    fv_b = aux6_rd_val_i[4];
+    fz_b = aux6_rd_val_i[3];
+    fn_b = aux6_rd_val_i[2];
+    case (iq_grant_meta[0].br_funct)
+      3'b000:  aux6_br_taken_c =  fz_b;
+      3'b001:  aux6_br_taken_c = !fz_b;
+      3'b010:  aux6_br_taken_c =  fc_b;
+      3'b011:  aux6_br_taken_c = !fc_b;
+      3'b100:  aux6_br_taken_c = (fn_b ^ fv_b);
+      3'b101:  aux6_br_taken_c = !(fn_b ^ fv_b);
+      3'b110:  aux6_br_taken_c = fz_b || (fn_b ^ fv_b);
+      default: aux6_br_taken_c = !fz_b; // 3'b111: BR_AUX_CC_NZ (dbt_pack JNZ_AUX6)
+    endcase
+  end
   assign br_taken_eff = iq_grant_meta[0].fus_alu_j    ? 1'b1
+                      : (aux6_rd_en_i[0]              ? aux6_br_taken_c
                       : (iq_grant_meta[0].fus_indep_br ? br_taken
-                      : (iq_grant_meta[0].fus_cmpbr    ? fus_cmp_taken_c : br_taken));
+                      : (iq_grant_meta[0].fus_cmpbr    ? fus_cmp_taken_c : br_taken)));
 
   // A JALR's target base is a *register* (rs1), not the PC, and
   // mosaic_branch_target has a single `pc` input that it adds the immediate to
@@ -710,12 +763,14 @@ module mosaic_cluster #(
       is_alu[lane] = iq_grant_meta[lane].class_ == mosaic_uop_pkg::UOP_ALU;
       iq_grant_enable[lane] = !flush && !pflush_valid_i && (purge_state == ST_RUN);
       iq_grant_ready[lane] = iq_grant_enable[lane] && is_alu[lane] && res_free[lane] &&
+                             (!aux6_rd_en_i[lane] || aux6_rd_ready_i[lane]) &&
                              ((lane < CL_FUS_LANES)
                               ? (!(iq_grant_meta[lane].fus_alu2 && iq_grant_meta[lane].fus_dst2_v) ||
                                  fus_res_free_c[(lane < CL_FUS_LANES) ? lane : 0])
                               : !iq_grant_meta[lane].fus_alu2);
       if (lane == 0 && iq_grant_enable[lane]) begin
-        if (is_branch) iq_grant_ready[lane] = res_free[lane] && rr_free;
+        if (is_branch) iq_grant_ready[lane] = res_free[lane] && rr_free &&
+                                              (!aux6_rd_en_i[0] || aux6_rd_ready_i[0]);
         else if (is_md) iq_grant_ready[lane] = md_req_ready;
         else if (is_fp) iq_grant_ready[lane] = fp_req_ready;
       end
@@ -864,7 +919,7 @@ module mosaic_cluster #(
                                  ? br_link
                                  : (((lane < CL_FUS_LANES) && is_alu[lane] &&
                                      iq_grant_meta[lane].fus_alu2 && !iq_grant_meta[lane].fus_dst2_v)
-                                    ? fus_alu2_res_c[(lane < CL_FUS_LANES) ? lane : 0] : alu_result[lane]);
+                                    ? fus_alu2_res_c[(lane < CL_FUS_LANES) ? lane : 0] : alu_res_eff[lane]);
             wb_ev_q[lane].exc.valid <= 1'b0;
             wb_ev_q[lane].exc.cause <= '0;
             wb_ev_q[lane].exc.tval <= '0;
@@ -1053,7 +1108,7 @@ module mosaic_cluster #(
       .p_uop_index    (iq_grant_uop[0][CL_UOP_W-1:0]),
       .p_value        ((is_branch && !iq_grant_meta[0].fus_cmpbr) ? br_link
                        : ((is_alu[0] && iq_grant_meta[0].fus_alu2 && !iq_grant_meta[0].fus_dst2_v)
-                          ? fus_alu2_res_c[0] : alu_result[0])),
+                          ? fus_alu2_res_c[0] : alu_res_eff[0])),
       .flush          (flush || (pflush_valid_i && bp_slot_valid && ClRobIsYounger(bp_slot_rob_index))),
       // The durable broadcast, so the unit's own fallback rule is the same one
       // the queue already takes.

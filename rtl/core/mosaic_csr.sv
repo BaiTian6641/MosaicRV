@@ -439,6 +439,7 @@ module mosaic_csr #(
     input  logic                   pmp_any_locked_i   = 1'b0,
     input  logic [15:0]            entropy_seed_i     = 16'd0,
     input  logic [63:0]            cfi_ssp_i          = 64'd0,
+    input  logic                   cfi_elp_i          = 1'b0,
     output logic                   cfi_ssp_we_o,
     output logic [63:0]            cfi_ssp_wdata_o,
     input  logic [5:0]             aux6_rdata_i       = 6'd0,
@@ -567,10 +568,17 @@ module mosaic_csr #(
   //   menvcfg/henvcfg: ADUE(61) | SSE(3) | LPE(2)
   //   senvcfg:         SSE(3) | LPE(2)
   //   hgatp:           VMID[57:44]
+  //   mstatus/sstatus: Zicfilp MPELP(41) | SPELP(23)
+  localparam logic [63:0] MSTATUS_MPELP      = 64'h0000_0200_0000_0000;
+  localparam logic [63:0] MSTATUS_SPELP      = 64'h0000_0000_0080_0000;
+  localparam logic [63:0] W22_MSTATUS_EXTRA  = ENABLE_W22_CSRS ? (MSTATUS_MPELP | MSTATUS_SPELP) : 64'd0;
+  localparam logic [63:0] W22_SSTATUS_EXTRA  = ENABLE_W22_CSRS ? MSTATUS_SPELP : 64'd0;
+  localparam logic [63:0] SSTATUS_FIELDS_EFF = SSTATUS_FIELDS | W22_SSTATUS_EXTRA;
   localparam logic [63:0] W22_MENVCFG_EXTRA  = ENABLE_W22_CSRS ? 64'h2000_0000_0000_000C : 64'd0;
   localparam logic [63:0] W22_HENVCFG_EXTRA  = ENABLE_W22_CSRS ? 64'h2000_0000_0000_000C : 64'd0;
   localparam logic [63:0] W22_SENVCFG_EXTRA  = ENABLE_W22_CSRS ? 64'h0000_0000_0000_000C : 64'd0;
   localparam logic [63:0] W22_HGATP_EXTRA    = ENABLE_W22_CSRS ? 64'h03FF_F000_0000_0000 : 64'd0;
+  localparam logic [63:0] W22_EDELEG_EXTRA   = ENABLE_W22_CSRS ? 64'h0000_0000_0004_0000 : 64'd0;
   /* verilator lint_on UNUSEDPARAM */
 
   function automatic logic [1:0] canonical_pmm(input logic [1:0] pmm);
@@ -1690,7 +1698,7 @@ module mosaic_csr #(
     case (csr_addr_i[7:0])
 `ifdef MOSAIC_CSR_HAS_S
   `ifdef MOSAIC_CSR_HAS_H
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATUS[7:0]:    rdata_s_c = (v_q ? vsstatus_view_c : mstatus_view_c) & SSTATUS_FIELDS;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATUS[7:0]:    rdata_s_c = (v_q ? vsstatus_view_c : mstatus_view_c) & SSTATUS_FIELDS_EFF;
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_SIE[7:0]:        rdata_s_c = v_q ? vsie_view   : (mie_q & SIE_VIEW_MASK);
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_STVEC[7:0]:      rdata_s_c = v_q ? vstvec_q    : stvec_q;
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_SCOUNTEREN[7:0]: rdata_s_c = scounteren_q;
@@ -1702,7 +1710,7 @@ module mosaic_csr #(
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_SIP[7:0]:        rdata_s_c = v_q ? vsip_view   : (mip_i & SIP_VIEW_MASK);
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_SATP[7:0]:       rdata_s_c = v_q ? vsatp_q     : satp_q;
   `else
-      mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATUS[7:0]:    rdata_s_c = mstatus_view_c & SSTATUS_FIELDS;
+      mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATUS[7:0]:    rdata_s_c = mstatus_view_c & SSTATUS_FIELDS_EFF;
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_SIE[7:0]:        rdata_s_c = mie_q & SIE_VIEW_MASK;
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_STVEC[7:0]:      rdata_s_c = stvec_q;
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_SCOUNTEREN[7:0]: rdata_s_c = scounteren_q;
@@ -2581,9 +2589,10 @@ module mosaic_csr #(
         // the HS-level sstatus are not modified, and the virtualization mode V
         // remains 1. A trap into VS-mode also writes fields SPIE and SIE in
         // vsstatus and writes CSRs vsepc, vscause, and vstval."
-        vsstatus_d = (vsstatus_q & ~(VSSTATUS_SIE | VSSTATUS_SPIE | VSSTATUS_SPP))
+        vsstatus_d = (vsstatus_q & ~(VSSTATUS_SIE | VSSTATUS_SPIE | VSSTATUS_SPP | W22_SSTATUS_EXTRA))
                    | (vsstatus_q[1] ? VSSTATUS_SPIE : 64'd0)
-                   | (priv_q[0] ? VSSTATUS_SPP : 64'd0);
+                   | (priv_q[0] ? VSSTATUS_SPP : 64'd0)
+                   | ((ENABLE_W22_CSRS && cfi_elp_i) ? MSTATUS_SPELP : 64'd0);
         vsepc_d    = trap_epc_i & mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSEPC;
         vscause_d  = trap_cause_vs_c;
         vstval_d   = trap_tval_i;
@@ -2599,9 +2608,10 @@ module mosaic_csr #(
       if (trap_deleg_o) begin
         // Trap into S-mode: SPP <- the mode the trap was taken from (one bit),
         // SPIE <- SIE, SIE <- 0, and the trap frame is the supervisor's.
-        mstatus_d = (mstatus_q & ~(MSTATUS_SIE | MSTATUS_SPIE | MSTATUS_SPP))
+        mstatus_d = (mstatus_q & ~(MSTATUS_SIE | MSTATUS_SPIE | MSTATUS_SPP | W22_SSTATUS_EXTRA))
                   | (mstatus_q[1] ? MSTATUS_SPIE : 64'd0)
-                  | (priv_q[0] ? MSTATUS_SPP : 64'd0);
+                  | (priv_q[0] ? MSTATUS_SPP : 64'd0)
+                  | ((ENABLE_W22_CSRS && cfi_elp_i) ? MSTATUS_SPELP : 64'd0);
         sepc_d    = trap_epc_i & mosaic_csr_pkg::MOSAIC_CSR_WMASK_SEPC;
         scause_d  = trap_cause_i;
         stval_d   = trap_tval_i;
@@ -2649,9 +2659,10 @@ module mosaic_csr #(
         // (src/hypervisor.tex L3046-L3060): "the MPV bit ... is set to the value
         // of the virtualization mode V at the time of the trap" and GVA is set
         // for a trap that writes a guest virtual address to mtval. V is cleared.
-        mstatus_d = (mstatus_q & ~(MSTATUS_MIE | MSTATUS_MPIE | MSTATUS_MPP))
+        mstatus_d = (mstatus_q & ~(MSTATUS_MIE | MSTATUS_MPIE | MSTATUS_MPP | (ENABLE_W22_CSRS ? MSTATUS_MPELP : 64'd0)))
                   | (mstatus_q[3] ? MSTATUS_MPIE : 64'd0)
-                  | ({{62{1'b0}}, priv_q} << 11);
+                  | ({{62{1'b0}}, priv_q} << 11)
+                  | ((ENABLE_W22_CSRS && cfi_elp_i) ? MSTATUS_MPELP : 64'd0);
 `ifdef MOSAIC_CSR_HAS_H
         // Field GVA is set "for any trap (breakpoint, address misaligned,
         // access fault, page fault, or guest-page fault) that writes a guest
@@ -2691,7 +2702,7 @@ module mosaic_csr #(
       // xIE is set to xPIE; the privilege mode is changed to y; xPIE is set to
       // 1; and xPP is set to the least-privileged supported mode (U if U-mode is
       // implemented, else M). If y != M, xRET also sets MPRV=0."
-      mstatus_d = (mstatus_q & ~(MSTATUS_MIE | MSTATUS_MPIE | MSTATUS_MPP | MSTATUS_MPRV))
+      mstatus_d = (mstatus_q & ~(MSTATUS_MIE | MSTATUS_MPIE | MSTATUS_MPP | MSTATUS_MPRV | (ENABLE_W22_CSRS ? MSTATUS_MPELP : 64'd0)))
                 | (mstatus_q[7] ? MSTATUS_MIE : 64'd0)
                 | MSTATUS_MPIE
                 | ({{62{1'b0}}, mosaic_csr_pkg::MOSAIC_PRIV_LEAST} << 11)
@@ -2730,7 +2741,7 @@ module mosaic_csr #(
         // VS-mode (i.e., V=1), SRET sets the privilege mode according to Table
         // h-vspp, in vsstatus sets SPP=0, SIE=SPIE, and SPIE=1, and lastly sets
         // pc=vsepc." V stays 1 and hstatus/sstatus are untouched.
-        vsstatus_d = (vsstatus_q & ~(VSSTATUS_SIE | VSSTATUS_SPIE | VSSTATUS_SPP))
+        vsstatus_d = (vsstatus_q & ~(VSSTATUS_SIE | VSSTATUS_SPIE | VSSTATUS_SPP | W22_SSTATUS_EXTRA))
                    | (vsstatus_q[5] ? VSSTATUS_SIE : 64'd0)
                    | VSSTATUS_SPIE;
         priv_d     = {1'b0, vsstatus_q[8]};   // SPP is one bit: 0 = U, 1 = S
@@ -2744,7 +2755,7 @@ module mosaic_csr #(
         // and SPIE=1" (src/hypervisor.tex L3557-L3563). Without H there is no
         // SPV and V stays 0, so the `ifdef` term is absent and the base rule is
         // bit-identical to before.
-        mstatus_d = (mstatus_q & ~(MSTATUS_SIE | MSTATUS_SPIE | MSTATUS_SPP | MSTATUS_MPRV))
+        mstatus_d = (mstatus_q & ~(MSTATUS_SIE | MSTATUS_SPIE | MSTATUS_SPP | MSTATUS_MPRV | W22_SSTATUS_EXTRA))
                   | (mstatus_q[5] ? MSTATUS_SIE : 64'd0)
                   | MSTATUS_SPIE
                   | (mosaic_csr_pkg::MOSAIC_PRIV_LEAST[0] ? MSTATUS_SPP : 64'd0);
@@ -2772,8 +2783,8 @@ module mosaic_csr #(
           mstatus_d = csr_op_result;
 `else
         mosaic_csr_pkg::MOSAIC_CSR_ADDR_MSTATUS:
-          mstatus_d = (mstatus_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_MSTATUS)
-                    | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_MSTATUS);
+          mstatus_d = (mstatus_q & ~(mosaic_csr_pkg::MOSAIC_CSR_WMASK_MSTATUS | W22_MSTATUS_EXTRA))
+                    | (csr_op_result & (mosaic_csr_pkg::MOSAIC_CSR_WMASK_MSTATUS | W22_MSTATUS_EXTRA));
 `endif
         // F/D (I-050): fflags, frm and fcsr are three addresses over one 8-bit
         // register. A write to one leaves the other field's bits alone, and the
@@ -2812,8 +2823,10 @@ module mosaic_csr #(
         mosaic_csr_pkg::MOSAIC_CSR_ADDR_MCYCLE:  mcycle_d = csr_op_result;
         mosaic_csr_pkg::MOSAIC_CSR_ADDR_MINSTRET: minstret_d = csr_op_result;
         mosaic_csr_pkg::MOSAIC_CSR_ADDR_MEDELEG:
-          medeleg_d = (medeleg_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_MEDELEG)
-                    | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_MEDELEG);
+          medeleg_d = (medeleg_q & ~(mosaic_csr_pkg::MOSAIC_CSR_WMASK_MEDELEG |
+                                     ((mosaic_csr_pkg::MOSAIC_CSR_WMASK_MEDELEG != 64'd0) ? W22_EDELEG_EXTRA : 64'd0)))
+                    | (csr_op_result & (mosaic_csr_pkg::MOSAIC_CSR_WMASK_MEDELEG |
+                                        ((mosaic_csr_pkg::MOSAIC_CSR_WMASK_MEDELEG != 64'd0) ? W22_EDELEG_EXTRA : 64'd0)));
         mosaic_csr_pkg::MOSAIC_CSR_ADDR_MIDELEG:
 `ifdef MOSAIC_CSR_HAS_H
           // The three VS-level interrupt bits are read-only one with H
@@ -2864,12 +2877,12 @@ module mosaic_csr #(
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_SSTATUS:
 `ifdef MOSAIC_CSR_HAS_H
             if (v_q)
-              vsstatus_d = (vsstatus_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_SSTATUS)
-                         | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_SSTATUS);
+              vsstatus_d = (vsstatus_q & ~(mosaic_csr_pkg::MOSAIC_CSR_WMASK_SSTATUS | W22_SSTATUS_EXTRA))
+                         | (csr_op_result & (mosaic_csr_pkg::MOSAIC_CSR_WMASK_SSTATUS | W22_SSTATUS_EXTRA));
             else
 `endif
-              mstatus_d = (mstatus_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_SSTATUS)
-                        | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_SSTATUS);
+              mstatus_d = (mstatus_q & ~(mosaic_csr_pkg::MOSAIC_CSR_WMASK_SSTATUS | W22_SSTATUS_EXTRA))
+                        | (csr_op_result & (mosaic_csr_pkg::MOSAIC_CSR_WMASK_SSTATUS | W22_SSTATUS_EXTRA));
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_SIE:
 `ifdef MOSAIC_CSR_HAS_H
             if (v_q)
@@ -3019,8 +3032,10 @@ module mosaic_csr #(
             // writability check names it.
             hedeleg_d = hedeleg_q;
 `else
-            hedeleg_d = (hedeleg_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HEDELEG)
-                      | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HEDELEG);
+            hedeleg_d = (hedeleg_q & ~(mosaic_csr_pkg::MOSAIC_CSR_WMASK_HEDELEG |
+                                       ((mosaic_csr_pkg::MOSAIC_CSR_WMASK_HEDELEG != 64'd0) ? W22_EDELEG_EXTRA : 64'd0)))
+                      | (csr_op_result & (mosaic_csr_pkg::MOSAIC_CSR_WMASK_HEDELEG |
+                                          ((mosaic_csr_pkg::MOSAIC_CSR_WMASK_HEDELEG != 64'd0) ? W22_EDELEG_EXTRA : 64'd0)));
 `endif
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_HIDELEG:
             hideleg_d = (hideleg_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_HIDELEG)
@@ -3090,8 +3105,8 @@ module mosaic_csr #(
                    | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_HIP);
 `endif
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSSTATUS:
-            vsstatus_d = (vsstatus_q & ~mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSSTATUS)
-                       | (csr_op_result & mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSSTATUS);
+            vsstatus_d = (vsstatus_q & ~(mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSSTATUS | W22_SSTATUS_EXTRA))
+                       | (csr_op_result & (mosaic_csr_pkg::MOSAIC_CSR_WMASK_VSSTATUS | W22_SSTATUS_EXTRA));
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSIE:
             hie_d = (hie_q & ~vsie_alias_mask) | vsie_write_bits;
           mosaic_csr_pkg::MOSAIC_CSR_ADDR_VSIP:
@@ -3792,7 +3807,7 @@ module mosaic_csr #(
       // In V=1 the supervisor observability is the substituted VS register: the
       // core reads `o_satp_o` as the first-stage root and the trap view for its
       // own checks, and both must follow src/hypervisor.tex L109-L113.
-      assign o_sstatus_o  = v_q ? (vsstatus_view_c & SSTATUS_FIELDS) : (mstatus_view_c & SSTATUS_FIELDS);
+      assign o_sstatus_o  = v_q ? (vsstatus_view_c & SSTATUS_FIELDS_EFF) : (mstatus_view_c & SSTATUS_FIELDS_EFF);
       assign o_sie_o      = v_q ? vsie_view : (mie_q & SIE_VIEW_MASK);
       assign o_sip_o      = v_q ? vsip_view : (mip_i & SIP_VIEW_MASK);
       assign o_stvec_o    = v_q ? vstvec_q : stvec_q;
@@ -3802,7 +3817,7 @@ module mosaic_csr #(
       assign o_sscratch_o = v_q ? vsscratch_q : sscratch_q;
       assign o_satp_o     = v_q ? vsatp_q : satp_q;
     `else
-      assign o_sstatus_o  = mstatus_view_c & SSTATUS_FIELDS;
+      assign o_sstatus_o  = mstatus_view_c & SSTATUS_FIELDS_EFF;
       assign o_sie_o      = mie_q & SIE_VIEW_MASK;
       assign o_sip_o      = mip_i & SIP_VIEW_MASK;
       assign o_stvec_o    = stvec_q;

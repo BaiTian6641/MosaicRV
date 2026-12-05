@@ -662,7 +662,10 @@ package mosaic_pkg;
       case (perm_kind)
         2'd1:    perm_ok = perms[2];
         2'd2:    perm_ok = perms[3];
-        default: perm_ok = perms[1] | (mxr & perms[3]);
+        // Zicfiss: shadow-stack leaf PTE (X=0, W=1, R=0) is readable by loads
+        // and sspopchk when SSE is enabled; non-SSE walks reject W=1,R=0 before
+        // reaching leaf_perm_ok.
+        default: perm_ok = perms[1] | (mxr & perms[3]) | (perms[3:1] == 3'b010);
       endcase
 `ifdef MOSAIC_PTW_MUTANT_SUM_IGNORED
       // NEGATIVE CONTROL (I-045): the SUM rule is dropped, so S-mode reads a U

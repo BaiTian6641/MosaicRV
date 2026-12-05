@@ -49,7 +49,7 @@ VERILATOR_FLAGS := \
 	--top-module tb_uvm_cluster_top \
 	--Mdir $(BUILD_DIR)
 
-.PHONY: all build run neg-control clean
+.PHONY: all build run neg-control mutant-check clean
 
 all: build run neg-control
 
@@ -64,6 +64,44 @@ run: $(BIN)
 
 neg-control: $(BIN)
 	$(BIN) --negative-control
+
+# Wave 23 Track 23-D (P1-8): Real Compile-Time RTL Mutant Kill Proof (-j 1 low-RAM)
+MUTANTS := \
+	MOSAIC_L2_MUTANT_SKIP_PRCT_PROMOTE_PROBE:coh \
+	MOSAIC_MOXOR_MUTANT_RAS_NO_MIRROR_FAILOVER:coh \
+	MOSAIC_XVER_MUTANT_TMR_BYPASS_S0:dcls \
+	MOSAIC_SENTINEL_MUTANT_SUPPRESS_CLAMP:dcls
+
+mutant-check:
+	@set -e; \
+	killed=0; total=0; \
+	for entry in $(MUTANTS); do \
+	  macro=$${entry%%:*}; suite=$${entry##*:}; \
+	  total=$$((total + 1)); \
+	  mdir="$(BUILD_DIR)/mut_$$macro"; \
+	  echo "=== [MUTANT $$total] Compiling real RTL mutant -D$$macro (suite=$$suite) ==="; \
+	  rm -rf "$$mdir"; mkdir -p "$$mdir"; \
+	  $(VERILATOR) --cc --exe --build --timing --assert \
+	    -Wall -Wno-DECLFILENAME -j 1 --build-jobs 1 \
+	    -D$$macro \
+	    -I$(REPO_ROOT)/rtl/common -I$(REPO_ROOT)/rtl/core -I$(REPO_ROOT)/rtl/soc \
+	    -I$(REPO_ROOT)/products/w4_chimera_mpu/bus \
+	    --top-module tb_uvm_cluster_top --Mdir "$$mdir" \
+	    $(RTL_SRCS) $(UVM_SRCS) tb_uvm_cluster_main.cpp >/dev/null; \
+	  if "$$mdir/Vtb_uvm_cluster_top" --seed 1 --seeds 12 --suite "$$suite" --cov-out "$$mdir/mut_cov.json" >"$$mdir/run.log" 2>&1; then \
+	    echo "[FAIL] RTL mutant -D$$macro SURVIVED (exit 0)! Log:"; \
+	    tail -n 30 "$$mdir/run.log"; \
+	    exit 1; \
+	  else \
+	    echo "[KILLED] Real RTL mutant -D$$macro caught cleanly by live UVM suite (suite=$$suite)!"; \
+	    grep -m 3 -E "UVM_ERROR|SVA_VIOLATION|Result" "$$mdir/run.log" || true; \
+	    killed=$$((killed + 1)); \
+	  fi; \
+	  rm -rf "$$mdir"; \
+	done; \
+	echo "========================================================================"; \
+	echo "CLUSTER UVM REAL RTL MUTANT PROOF: $$killed / $$total KILLED (PASS)"; \
+	echo "========================================================================"
 
 clean:
 	rm -rf $(BUILD_DIR)

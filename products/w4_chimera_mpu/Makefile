@@ -162,7 +162,7 @@ help:
 	@echo "  make lint                 Verilator -Wall + slang-tidy on all product RTL"
 	@echo "  make lint-cluster         Verilator -Wall + slang-tidy on w4_cluster_top (1/2/4/6/8C)"
 	@echo "  make formal               Run all 3 SBY formal suites (incl. AXI4 mutant KILLED)"
-	@echo "  make sim-axi4             Build & run live w4_chimera_mpu_axi4_top 6-part regression (incl. KVM H-ext)"
+	@echo "  make sim-axi4             Build & run live w4_chimera_mpu_axi4_top 6-part regression (incl. H-ext virtualization)"
 	@echo "  make sim-elf-axi4         Run 4 real RVA23/RVV/Wasm-SW ELFs on w4_chimera_mpu_axi4_top vs Spike"
 	@echo "  make sim-wb               Build & run live w4_chimera_mpu_wishbone_top 5-part regression"
 	@echo "  make sim-w1-mcu           Build & run live w1_mosaic_mcu_wb_macro differential boot sim"
