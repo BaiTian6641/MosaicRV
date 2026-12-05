@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // ============================================================================
 // ics55_uncomp_baselines.sv
-// Iso-Interface Uncompressed Reference Baselines for Exact Apples-to-Apples
+// Uncompressed Reference Baselines for Exact Iso-Interface
 // ICsprout55 9T Synthesis PPA Comparison (FF count, um^2 area, delay, leakage):
 //   1. `ics55_uncomp_fe_iq_ref`: Uncompressed 32-bundle x 4-wide (128-insn)
 //      fetch-packet / IQ FIFO (`32 x 396b` = 12,672 data FFs) matching the

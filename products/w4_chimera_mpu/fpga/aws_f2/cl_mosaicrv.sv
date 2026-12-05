@@ -614,6 +614,8 @@ module cl_mosaicrv #(
           .geom_fpu_n_o        (),
           .geom_vpu_lanes_o    (),
           .geom_sku_match_o    (core_geom_sku_match),
+          .product_cfg_hash_o  (),
+          .cfg_hash_match_o    (),
           .rvfi_valid_o        (),
           .rvfi_trap_o         (),
           .rvfi_pc_o           (),

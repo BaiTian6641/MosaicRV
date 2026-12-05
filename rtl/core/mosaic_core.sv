@@ -301,7 +301,11 @@ module mosaic_core #(
     parameter bit          ENABLE_W22_CSRS         = 1'b1,
     parameter bit          ENABLE_AUX6_RENAME      = (CORE_ALLOC_N >= 4),
     parameter bit          ENABLE_CHIMERA_VM_FETCH = 1'b0,
-    parameter int unsigned CORE_NUM_THREADS        = 1
+    parameter int unsigned CORE_NUM_THREADS        = 1,
+    // Phase 2 FPGA/55nm SRAM Cut: optional 1-cycle synchronous 1RW predictor SRAM
+    // path (default 0 preserves 100% bit-exact p0..p3 & W4_STD combinational BPU;
+    // W4_STD_PROD sets 1 with zero-bubble F0 pre-query & RMW-safe update gating).
+    parameter bit          SYNC_PRED_SRAM          = 1'b0
 ) (
     input  logic                        clk,
     input  logic                        rst,
@@ -3432,6 +3436,19 @@ module mosaic_core #(
   logic                       fe_pred_q2_valid;
   logic [CORE_XLEN-1:0]       fe_pred_q2_pc;
   logic                       fe_pred_q2_taken_w, fe_pred_q2_valid_w;
+  // Sync-predictor F0/F1 pipeline interface (pure wires when SYNC_PRED_SRAM == 0)
+  logic                       fe_pred_in_valid_c;
+  logic [CORE_XLEN-1:0]       fe_pred_in_pc_c;
+  logic                       fe_pred_in_is_br_c, fe_pred_in_is_jmp_c;
+  logic                       fe_pred_in_is_ret_c, fe_pred_in_is_ind_c;
+  logic                       fe_pred_in_q2_valid_c, fe_pred_in_q2_b1t_c;
+  logic [CORE_XLEN-1:0]       fe_pred_in_q2_pc_c;
+  logic                       fe_pred_out_taken_c, fe_pred_out_btb_hit_c, fe_pred_out_bpu_valid_c;
+  logic [CORE_XLEN-1:0]       fe_pred_out_target_c;
+  logic                       fe_pred_out_q2_taken_c, fe_pred_out_q2_valid_c;
+  logic                       fe_pred_sync_wait_c;
+  logic                       fe_pred_upd_block_misp_c;
+  logic                       fe_pred_upd_block_q_c;
   logic                       fe_spec_br_valid_c, fe_spec_br_taken_c;
   logic                       fe_spec_br2_valid_c, fe_spec_br2_taken_c;
   /* verilator lint_off UNUSEDSIGNAL */
@@ -4052,7 +4069,7 @@ module mosaic_core #(
       fe_pred_upd_ghr64_c  = fe_bpu_en_i ? fe_next_arch_ghr_c    : 64'd0;
       fe_pred_upd_ghr_hi_c = fe_bpu_en_i ? fe_next_arch_ghr_hi_c : 64'd0;
       fe_pred_upd_phr16_c  = fe_bpu_en_i ? fe_next_arch_phr_c    : 16'd0;
-    end else if (CORE_BR_EXEC_RECOVER && bpu_misp_upd_v_q) begin
+    end else if (CORE_BR_EXEC_RECOVER && bpu_misp_upd_v_q && !fe_pred_upd_block_misp_c) begin
       bpu_upd_pop_c         = 1'b0;
       fe_pred_upd_valid_c   = 1'b1;
       fe_pred_upd_skip_lp_c = 1'b1;
@@ -4071,7 +4088,7 @@ module mosaic_core #(
       fe_pred_upd_phr16_c   = bpu_misp_upd_phr16_q;
     end else if (bpu_upd_cnt_q == {BPU_UPDQ_CNT_W{1'b0}}) begin
       bpu_upd_pop_c         = 1'b0;
-      fe_pred_upd_valid_c   = bpu_bypass_valid_c;
+      fe_pred_upd_valid_c   = bpu_bypass_valid_c && !fe_pred_upd_block_q_c;
       fe_pred_upd_lp_only_c = bpu_bypass_lp_only_c;
       fe_pred_upd_pc_c      = bpu_bypass_pc_c;
       fe_pred_upd_is_br_c   = bot_is_branch_q[byp_bidx_v];
@@ -4087,8 +4104,8 @@ module mosaic_core #(
       fe_pred_upd_ghr_hi_c  = bpu_bypass_valid_c ? bot_ghr_hi_q[byp_bidx_v] : fe_next_arch_ghr_hi_c;
       fe_pred_upd_phr16_c   = bpu_bypass_valid_c ? bot_phr_q[byp_bidx_v]    : fe_next_arch_phr_c;
     end else begin
-      bpu_upd_pop_c         = 1'b1;
-      fe_pred_upd_valid_c   = 1'b1;
+      bpu_upd_pop_c         = !fe_pred_upd_block_q_c;
+      fe_pred_upd_valid_c   = !fe_pred_upd_block_q_c;
       fe_pred_upd_lp_only_c = bpu_upd_lp_only_q[bpu_upd_head_q];
       fe_pred_upd_pc_c      = bpu_upd_pc_q[bpu_upd_head_q];
       fe_pred_upd_is_br_c   = bpu_upd_is_br_q[bpu_upd_head_q];
@@ -4149,21 +4166,22 @@ module mosaic_core #(
   end
 
   mosaic_predictor #(
-      .XLEN        (CORE_XLEN),
-      .BPU_ENTRIES (mosaic_cfg_pkg::MOSAIC_BPU_ENTRIES),
-      .BTB_ENTRIES (mosaic_cfg_pkg::MOSAIC_BTB_ENTRIES),
-      .RAS_ENTRIES (mosaic_cfg_pkg::MOSAIC_RAS_ENTRIES),
-      .ENABLE_TAGE (1'b1),
-      .WIDE_PRED   (CORE_DECODE_W >= 4),
-      .MCU_PRED    (CORE_DECODE_W <= 2)
+      .XLEN           (CORE_XLEN),
+      .BPU_ENTRIES    (mosaic_cfg_pkg::MOSAIC_BPU_ENTRIES),
+      .BTB_ENTRIES    (mosaic_cfg_pkg::MOSAIC_BTB_ENTRIES),
+      .RAS_ENTRIES    (mosaic_cfg_pkg::MOSAIC_RAS_ENTRIES),
+      .ENABLE_TAGE    (1'b1),
+      .WIDE_PRED      (CORE_DECODE_W >= 4),
+      .MCU_PRED       (CORE_DECODE_W <= 2),
+      .SYNC_PRED_SRAM (SYNC_PRED_SRAM)
   ) u_fe_pred (
       .clk               (clk),
       .rst               (rst),
-      .q_pc              (fe_pred_q_pc),
-      .q_valid           (fe_pred_q_valid),
-      .q_is_branch       (fe_pred_q_is_branch),
-      .q_is_jump         (fe_pred_q_is_jump),
-      .q_is_return       (fe_pred_q_is_return),
+      .q_pc              (fe_pred_in_pc_c),
+      .q_valid           (fe_pred_in_valid_c),
+      .q_is_branch       (fe_pred_in_is_br_c),
+      .q_is_jump         (fe_pred_in_is_jmp_c),
+      .q_is_return       (fe_pred_in_is_ret_c),
       .upd_valid         (fe_pred_upd_valid_c),
       .upd_pc            (fe_pred_upd_pc_c),
       .upd_is_branch     (fe_pred_upd_is_br_c),
@@ -4178,9 +4196,9 @@ module mosaic_core #(
       .flush             (1'b0),
       .spec_br_valid_i   (fe_spec_br_valid_c),
       .spec_br_taken_i   (fe_spec_br_taken_c),
-      .q2_valid_i        (fe_pred_q2_valid),
-      .q2_pc_i           (fe_pred_q2_pc),
-      .q2_br1_taken_i    (fe_pred_q2_br1_taken_c),
+      .q2_valid_i        (fe_pred_in_q2_valid_c),
+      .q2_pc_i           (fe_pred_in_q2_pc_c),
+      .q2_br1_taken_i    (fe_pred_in_q2_b1t_c),
       .spec_br2_valid_i  (fe_spec_br2_valid_c),
       .spec_br2_taken_i  (fe_spec_br2_taken_c),
       .upd_ghr_hi_i      (fe_pred_upd_ghr_hi_c),
@@ -4196,7 +4214,7 @@ module mosaic_core #(
       .upd_ghr64_i       (fe_pred_upd_ghr64_c),
       .use_ghr64_i       (1'b1),
       .upd_phr16_i       (fe_pred_upd_phr16_c),
-      .q_is_indir_i      (fe_pred_q_is_indir),
+      .q_is_indir_i      (fe_pred_in_is_ind_c),
       .upd_is_indir_i    (fe_pred_upd_is_ind_c),
       .pred_taken        (fe_pred_taken_w),
       .pred_target       (fe_pred_target_w),
@@ -4886,7 +4904,8 @@ module mosaic_core #(
     sl_tail_ctrl_v        = 1'b0;
     sl_raw_v              = 32'd0;
     sl_pre_v              = '0;
-    fe_pkt_push_valid_c   = fe_lb_replay_active_c ? 1'b1 : fe_q_push_valid_c;
+    fe_pkt_push_valid_c   = fe_pred_sync_wait_c ? 1'b0
+                          : (fe_lb_replay_active_c ? 1'b1 : fe_q_push_valid_c);
     fe_pkt_push_count_c   = FE_PREFUS_CNT_W'(1);
     fe_pkt_lbuf_hit_c     = 1'b0;
     fe_pkt_miss_req_c     = 1'b0;
@@ -4930,15 +4949,15 @@ module mosaic_core #(
         q_pred_taken  = 1'b1;
         q_pred_target = fe_q_imm_tgt_c;
       end else if (fe_q_is_br_c) begin
-        q_pred_taken  = fe_pred_bpu_valid_w ? fe_pred_taken_w : fe_q_is_bwd_c;
+        q_pred_taken  = fe_pred_out_bpu_valid_c ? fe_pred_out_taken_c : fe_q_is_bwd_c;
         q_pred_target = q_pred_taken ? fe_q_imm_tgt_c : fe_q_link_pc_c;
       end else if (fe_q_is_jalr_c) begin
         if (fe_q_is_ret_c && (fe_sras_sp_q != 5'd0)) begin
           q_pred_taken  = 1'b1;
           q_pred_target = fe_sras_mem_q[fe_sras_sp_q[3:0] - 4'd1];
-        end else if (fe_pred_btb_hit_w) begin
+        end else if (fe_pred_out_btb_hit_c) begin
           q_pred_taken  = 1'b1;
-          q_pred_target = fe_pred_target_w;
+          q_pred_target = fe_pred_out_target_c;
         end else begin
           q_pred_taken  = 1'b0;
           q_pred_target = fe_q_link_pc_c;
@@ -4971,11 +4990,11 @@ module mosaic_core #(
       br0_is_tail_v = lb_rd_is_tail_q && rd_br0_act_v && !rd_br1_act_v;
       br0_taken_v   = rd_br0_act_v ? q_pred_taken : 1'b0;
       br1_taken_v   = rd_br1_act_v
-                    ? (rd_br0_act_v ? (fe_pred_q2_valid_w ? fe_pred_q2_taken_w : lb_rd_br1_bwd_c)
+                    ? (rd_br0_act_v ? (fe_pred_out_q2_valid_c ? fe_pred_out_q2_taken_c : lb_rd_br1_bwd_c)
                                     : q_pred_taken)
                     : 1'b0;
       fe_lb_br_taken_c  = br1_is_tail_v ? br1_taken_v : br0_taken_v;
-      fe_lb_br2_taken_c = fe_pred_q2_valid_w ? fe_pred_q2_taken_w : lb_rd_br_bwd_c;
+      fe_lb_br2_taken_c = fe_pred_out_q2_valid_c ? fe_pred_out_q2_taken_c : lb_rd_br_bwd_c;
       fe_lb_unroll2_c   = fe_policy_eff_c[11] && !lb_rd_has_br1_q &&
                           (start_l_v == {FE_PREFUS_IDX_W{1'b0}}) &&
                           (CORE_DECODE_W >= 4) && (lb_last_row_q == {LB_ROW_W{1'b0}}) &&
@@ -5133,7 +5152,7 @@ module mosaic_core #(
             l_pred_t   = l_is_ctrl ? q_pred_taken  : 1'b0;
             l_pred_tgt = l_is_ctrl ? q_pred_target : fe_q_lane_pre_c[l].link_pc;
           end else if (l_is_tail_br2) begin
-            l_pred_t   = fe_pred_q2_valid_w ? fe_pred_q2_taken_w : fe_q_lane_pre_c[l].is_bwd;
+            l_pred_t   = fe_pred_out_q2_valid_c ? fe_pred_out_q2_taken_c : fe_q_lane_pre_c[l].is_bwd;
             l_pred_tgt = l_pred_t ? fe_q_lane_pre_c[l].imm_target : fe_q_lane_pre_c[l].link_pc;
           end else begin
             l_pred_t   = l_allow_ctrl2;
@@ -5719,47 +5738,46 @@ module mosaic_core #(
       end
 
       for (genvar gbk = 0; gbk < 2; gbk++) begin : g_sram_bk
-        logic [563:0] bk_mem0 [0:63];
-        logic [563:0] bk_mem1 [0:63];
+        (* ram_style = "block" *) logic [563:0] bk_mem0 [0:63];
+        (* ram_style = "block" *) logic [563:0] bk_mem1 [0:63];
         logic [563:0] bk_dout0_q, bk_dout1_q;
         logic [63:0]  bk_v0_q, bk_v1_q, bk_repl_q;
         logic [5:0]   bk_ridx_q;
         logic         bk_rd_v0_q, bk_rd_v1_q;
         logic         bk_we_c, bk_wr_way_c, bk_re_c;
-        logic         bk_ce0_c, bk_ce1_c, bk_we0_c, bk_we1_c;
+        logic         bk_we0_c, bk_we1_c;
+        logic         bk_sram_we0_c, bk_sram_re0_c, bk_sram_we1_c, bk_sram_re1_c;
         logic [5:0]   bk_addr_c;
 
         always_comb begin : p_bk_ctrl
-          bk_we_c     = fe_sram_we_c && (fe_sram_wr_bk_c == 1'(gbk));
-          bk_wr_way_c = !bk_v0_q[fe_sram_wr_idx_c] ? 1'b0
-                      : (!bk_v1_q[fe_sram_wr_idx_c] ? 1'b1 : bk_repl_q[fe_sram_wr_idx_c]);
-          bk_we0_c    = bk_we_c && !bk_wr_way_c;
-          bk_we1_c    = bk_we_c &&  bk_wr_way_c;
-          bk_re_c     = !bk_we_c && fe_fast_fetch_en_i && !fe_sram_inv_all_c &&
-                        (bk_v0_q[fe_sram_rd_idx_c[gbk]] || bk_v1_q[fe_sram_rd_idx_c[gbk]]) &&
-                        (!(bk_rd_v0_q || bk_rd_v1_q) || (bk_ridx_q != fe_sram_rd_idx_c[gbk]));
-          bk_ce0_c    = !rst && (bk_we0_c || (bk_re_c && bk_v0_q[fe_sram_rd_idx_c[gbk]]));
-          bk_ce1_c    = !rst && (bk_we1_c || (bk_re_c && bk_v1_q[fe_sram_rd_idx_c[gbk]]));
-          bk_addr_c   = bk_we_c ? fe_sram_wr_idx_c : fe_sram_rd_idx_c[gbk];
+          bk_we_c       = fe_sram_we_c && (fe_sram_wr_bk_c == 1'(gbk));
+          bk_wr_way_c   = !bk_v0_q[fe_sram_wr_idx_c] ? 1'b0
+                        : (!bk_v1_q[fe_sram_wr_idx_c] ? 1'b1 : bk_repl_q[fe_sram_wr_idx_c]);
+          bk_we0_c      = bk_we_c && !bk_wr_way_c;
+          bk_we1_c      = bk_we_c &&  bk_wr_way_c;
+          bk_re_c       = !bk_we_c && fe_fast_fetch_en_i && !fe_sram_inv_all_c &&
+                          (bk_v0_q[fe_sram_rd_idx_c[gbk]] || bk_v1_q[fe_sram_rd_idx_c[gbk]]) &&
+                          (!(bk_rd_v0_q || bk_rd_v1_q) || (bk_ridx_q != fe_sram_rd_idx_c[gbk]));
+          bk_sram_we0_c = !rst && bk_we0_c;
+          bk_sram_re0_c = !rst && bk_re_c && bk_v0_q[fe_sram_rd_idx_c[gbk]];
+          bk_sram_we1_c = !rst && bk_we1_c;
+          bk_sram_re1_c = !rst && bk_re_c && bk_v1_q[fe_sram_rd_idx_c[gbk]];
+          bk_addr_c     = bk_we_c ? fe_sram_wr_idx_c : fe_sram_rd_idx_c[gbk];
         end
 
         always_ff @(posedge clk) begin : ff_bk_sram0_1rw
-          if (bk_ce0_c) begin
-            if (bk_we0_c) begin
-              bk_mem0[bk_addr_c] <= fe_sram_wdata_c;
-            end else begin
-              bk_dout0_q <= bk_mem0[bk_addr_c];
-            end
+          if (bk_sram_we0_c) begin
+            bk_mem0[bk_addr_c] <= fe_sram_wdata_c;
+          end else if (bk_sram_re0_c) begin
+            bk_dout0_q <= bk_mem0[bk_addr_c];
           end
         end
 
         always_ff @(posedge clk) begin : ff_bk_sram1_1rw
-          if (bk_ce1_c) begin
-            if (bk_we1_c) begin
-              bk_mem1[bk_addr_c] <= fe_sram_wdata_c;
-            end else begin
-              bk_dout1_q <= bk_mem1[bk_addr_c];
-            end
+          if (bk_sram_we1_c) begin
+            bk_mem1[bk_addr_c] <= fe_sram_wdata_c;
+          end else if (bk_sram_re1_c) begin
+            bk_dout1_q <= bk_mem1[bk_addr_c];
           end
         end
 
@@ -6145,6 +6163,450 @@ module mosaic_core #(
       end
     end
   end
+
+  // =========================================================================
+  // 1e. Phase 2 Synchronous 1RW Predictor SRAM Alignment (`SYNC_PRED_SRAM`)
+  // =========================================================================
+  // When SYNC_PRED_SRAM == 0: direct combinational wire-through (0 logic/FFs,
+  // 100% bit-exact p0..p3 & W4_STD).
+  // When SYNC_PRED_SRAM == 1 (W4_STD_PROD default): zero-bubble F0 pre-query
+  // across Loop Buffer replay (100% exact via per-row 5b branch offsets) and
+  // normal fetch (64-entry fetch-block branch-offset cache), plus 1-entry
+  // backpressure hold latch and 1RW RMW-safe BPU update scheduling.
+  generate
+    if (SYNC_PRED_SRAM) begin : g_sync_pred_sram
+      localparam int unsigned BPC_SETS  = 128;
+      localparam int unsigned BPC_W     = 7;
+      localparam int unsigned BPC_TAG_W = 11;
+      localparam int unsigned BPC_PAY_W = BPC_TAG_W + 5 + 4 + 1 + 5; // 26b
+
+      // Per-LB-row 5-bit halfword offsets for zero-bubble LB_REPLAY F0 pre-query
+      logic [4:0] lb_mem_br_off_q  [0:LB_ROWS-1];
+      logic [4:0] lb_mem_br1_off_q [0:LB_ROWS-1];
+      logic [4:0] lb_row0_br_off_q, lb_row0_br1_off_q;
+
+      // 256-entry 2-way set-associative Fetch-Block Control-Offset Cache (`fe_f0_bpc`)
+      // Eliminates direct-mapped ping-pong conflicts while keeping total storage compact (2x128x26b).
+      logic [BPC_SETS-1:0]  bpc_v0_q, bpc_v1_q, bpc_lru_q;
+      logic [BPC_PAY_W-1:0] bpc_pay0_q [0:BPC_SETS-1];
+      logic [BPC_PAY_W-1:0] bpc_pay1_q [0:BPC_SETS-1];
+
+      // Registered F1 query identity (tracks exact query launched into u_fe_pred at F0)
+      logic                 f1_pred_valid_q;
+      logic [CORE_XLEN-1:0] f1_pred_pc_q;
+      logic                 f1_pred_is_br_q, f1_pred_is_ind_q;
+      logic                 f1_pred_q2_v_q, f1_pred_q2_b1t_q;
+      logic [CORE_XLEN-1:0] f1_pred_q2_pc_q;
+
+      // 1-entry F1 prediction hold latch (survives decode-queue stalls while bpu_upd drains)
+      logic                 hold_pred_v_q;
+      logic [CORE_XLEN-1:0] hold_pred_pc_q;
+      logic                 hold_pred_is_br_q, hold_pred_is_ind_q;
+      logic                 hold_pred_q2_v_q, hold_pred_q2_b1t_q;
+      logic [CORE_XLEN-1:0] hold_pred_q2_pc_q;
+      logic                 hold_taken_q, hold_bpu_v_q, hold_btb_h_q;
+      logic [CORE_XLEN-1:0] hold_tgt_q;
+      logic                 hold_q2_v_q, hold_q2_t_q;
+
+      logic pred_need_sram_c;
+      logic pred_active_pkt_c;
+      logic hold_hit_c;
+      logic f1_hit_c;
+      logic f1_src_hit_c;
+
+      assign pred_need_sram_c  = fe_pred_q_valid &&
+                                 (fe_q_is_br_c ||
+                                  (fe_q_is_jalr_c && !(fe_q_is_ret_c && (fe_sras_sp_q != 5'd0))));
+      assign pred_active_pkt_c = fe_lb_replay_active_c || fe_q_push_valid_c;
+
+      assign hold_hit_c = hold_pred_v_q &&
+                          (hold_pred_pc_q == fe_pred_q_pc) &&
+                          (hold_pred_is_br_q == fe_pred_q_is_branch) &&
+                          (hold_pred_is_ind_q == fe_pred_q_is_indir) &&
+                          (!fe_pred_q2_valid ||
+                           (hold_pred_q2_v_q &&
+                            (hold_pred_q2_pc_q == fe_pred_q2_pc) &&
+                            (hold_pred_q2_b1t_q == fe_pred_q2_br1_taken_c)));
+
+      assign f1_hit_c   = f1_pred_valid_q &&
+                          (f1_pred_pc_q == fe_pred_q_pc) &&
+                          (f1_pred_is_br_q == fe_pred_q_is_branch) &&
+                          (f1_pred_is_ind_q == fe_pred_q_is_indir) &&
+                          (!fe_pred_q2_valid ||
+                           (f1_pred_q2_v_q &&
+                            (f1_pred_q2_pc_q == fe_pred_q2_pc) &&
+                            (f1_pred_q2_b1t_q == fe_pred_q2_br1_taken_c)));
+
+      assign f1_src_hit_c = hold_hit_c || f1_hit_c;
+
+      assign fe_pred_sync_wait_c = fe_fast_fetch_en_i && fe_bpu_en_i && !cvm_active_c &&
+                                   !fe_any_redir_c && !fe_lbuf_inv_c &&
+                                   pred_active_pkt_c && pred_need_sram_c && !f1_src_hit_c;
+
+      assign fe_pred_out_taken_c     = hold_hit_c ? hold_taken_q : fe_pred_taken_w;
+      assign fe_pred_out_bpu_valid_c = hold_hit_c ? hold_bpu_v_q : fe_pred_bpu_valid_w;
+      assign fe_pred_out_btb_hit_c   = hold_hit_c ? hold_btb_h_q : fe_pred_btb_hit_w;
+      assign fe_pred_out_target_c    = hold_hit_c ? hold_tgt_q   : fe_pred_target_w;
+      assign fe_pred_out_q2_valid_c  = hold_hit_c ? hold_q2_v_q  : fe_pred_q2_valid_w;
+      assign fe_pred_out_q2_taken_c  = hold_hit_c ? hold_q2_t_q  : fe_pred_q2_taken_w;
+
+      // Zero-bubble F0 pre-query address generator (acyclic: reads F1/pack -> drives F0 SRAM regs)
+      always_comb begin : p_sync_pred_f0_gen
+        /* verilator lint_off UNUSEDSIGNAL */
+        logic [CORE_XLEN-1:0]       nxt_fpc_v;
+        /* verilator lint_on UNUSEDSIGNAL */
+        logic                       nxt_is_lb_v;
+        logic                       nxt_lb_has_br_v, nxt_lb_has_br1_v, nxt_lb_is_tail_v;
+        logic [FE_PREFUS_IDX_W-1:0] nxt_lb_br_lane_v, nxt_lb_br1_lane_v, nxt_lb_start_v;
+        logic [FE_PREFUS_CNT_W-1:0] nxt_lb_cnt_v;
+        logic [LB_ROW_W-1:0]        nxt_lb_last_row_v;
+        logic [CORE_XLEN-1:0]       nxt_lb_br0_pc_v, nxt_lb_br1_pc_v;
+        logic                       nxt_rd_br0_v, nxt_rd_br1_v;
+        logic [BPC_W-1:0]           bpc_ridx_v;
+        logic [BPC_TAG_W-1:0]       bpc_rtag_v;
+        logic [BPC_PAY_W-1:0]       bpc_rpay0_v, bpc_rpay1_v;
+        logic [14:0]                bpc_rpay_v;
+        logic                       bpc_rh0_v, bpc_rh1_v;
+        logic                       stall_hold_v;
+
+        fe_pred_in_valid_c    = 1'b0;
+        fe_pred_in_pc_c       = {CORE_XLEN{1'b0}};
+        fe_pred_in_is_br_c    = 1'b0;
+        fe_pred_in_is_jmp_c   = 1'b0;
+        fe_pred_in_is_ret_c   = 1'b0;
+        fe_pred_in_is_ind_c   = 1'b0;
+        fe_pred_in_q2_valid_c = 1'b0;
+        fe_pred_in_q2_pc_c    = {CORE_XLEN{1'b0}};
+        fe_pred_in_q2_b1t_c   = 1'b0;
+
+        nxt_fpc_v         = fetch_pc_q;
+        nxt_is_lb_v       = 1'b0;
+        nxt_lb_has_br_v   = 1'b0;
+        nxt_lb_has_br1_v  = 1'b0;
+        nxt_lb_is_tail_v  = 1'b0;
+        nxt_lb_br_lane_v  = {FE_PREFUS_IDX_W{1'b0}};
+        nxt_lb_br1_lane_v = {FE_PREFUS_IDX_W{1'b0}};
+        nxt_lb_start_v    = {FE_PREFUS_IDX_W{1'b0}};
+        nxt_lb_cnt_v      = {FE_PREFUS_CNT_W{1'b0}};
+        nxt_lb_last_row_v = lb_last_row_q;
+        nxt_lb_br0_pc_v   = {CORE_XLEN{1'b0}};
+        nxt_lb_br1_pc_v   = {CORE_XLEN{1'b0}};
+        nxt_rd_br0_v      = 1'b0;
+        nxt_rd_br1_v      = 1'b0;
+        bpc_ridx_v        = {BPC_W{1'b0}};
+        bpc_rtag_v        = {BPC_TAG_W{1'b0}};
+        bpc_rpay0_v       = {BPC_PAY_W{1'b0}};
+        bpc_rpay1_v       = {BPC_PAY_W{1'b0}};
+        bpc_rpay_v        = 15'd0;
+        bpc_rh0_v         = 1'b0;
+        bpc_rh1_v         = 1'b0;
+        stall_hold_v      = !fe_any_redir_c && !fe_pkt_push_fire_c &&
+                            (hold_pred_v_q || (pred_active_pkt_c && pred_need_sram_c && f1_src_hit_c));
+
+        if (!rst && fe_fast_fetch_en_i && fe_bpu_en_i && !cvm_active_c && !fe_lbuf_inv_c) begin
+          if (fe_pred_sync_wait_c) begin
+            // Priority 1: F1 miss recovery — launch exact current packet query into F0
+            fe_pred_in_valid_c    = 1'b1;
+            fe_pred_in_pc_c       = fe_pred_q_pc;
+            fe_pred_in_is_br_c    = fe_pred_q_is_branch;
+            fe_pred_in_is_jmp_c   = fe_pred_q_is_jump;
+            fe_pred_in_is_ret_c   = fe_pred_q_is_return;
+            fe_pred_in_is_ind_c   = fe_pred_q_is_indir;
+            fe_pred_in_q2_valid_c = fe_pred_q2_valid;
+            fe_pred_in_q2_pc_c    = fe_pred_q2_pc;
+            fe_pred_in_q2_b1t_c   = fe_pred_q2_br1_taken_c;
+          end else begin
+            // Determine if next cycle executes from Loop Buffer replay
+            if (CORE_FTQ_LBUF && !fe_lb_inv_c && !fe_any_redir_c) begin
+              if ((lb_state_q == LB_CAPTURE) && fe_pkt_push_fire_c &&
+                  !fe_lb_cap_bad_c && fe_lb_cap_hit_tail_c) begin
+                nxt_is_lb_v       = 1'b1;
+                nxt_lb_start_v    = {FE_PREFUS_IDX_W{1'b0}};
+                nxt_lb_last_row_v = lb_wr_row_q;
+                if (lb_wr_row_q == {LB_ROW_W{1'b0}}) begin
+                  nxt_lb_has_br_v   = fe_lb_cap_has_br_c;
+                  nxt_lb_br_lane_v  = fe_lb_cap_br_lane_c;
+                  nxt_lb_has_br1_v  = fe_lb_cap_has_br1_c;
+                  nxt_lb_br1_lane_v = fe_lb_cap_br1_lane_c;
+                  nxt_lb_is_tail_v  = 1'b1;
+                  nxt_lb_cnt_v      = fe_consumed_raw_cnt_c;
+                  nxt_lb_br0_pc_v   = fe_pkt_pc_c[fe_lb_cap_br_lane_c];
+                  nxt_lb_br1_pc_v   = fe_pkt_pc_c[fe_lb_cap_br1_lane_c];
+                end else begin
+                  nxt_lb_has_br_v   = lb_row0_has_br_q;
+                  nxt_lb_br_lane_v  = lb_row0_br_lane_q;
+                  nxt_lb_has_br1_v  = lb_row0_has_br1_q;
+                  nxt_lb_br1_lane_v = lb_row0_br1_lane_q;
+                  nxt_lb_is_tail_v  = lb_row0_is_tail_q;
+                  nxt_lb_cnt_v      = lb_row0_cnt_q;
+                  nxt_lb_br0_pc_v   = lb_row0_pc0_q + {58'd0, lb_row0_br_off_q, 1'b0};
+                  nxt_lb_br1_pc_v   = lb_row0_pc0_q + {58'd0, lb_row0_br1_off_q, 1'b0};
+                end
+              end else if (fe_lb_enter_replay_c) begin
+                nxt_is_lb_v       = 1'b1;
+                nxt_lb_start_v    = {FE_PREFUS_IDX_W{1'b0}};
+                nxt_lb_last_row_v = lb_last_row_q;
+                nxt_lb_has_br_v   = lb_row0_has_br_q;
+                nxt_lb_br_lane_v  = lb_row0_br_lane_q;
+                nxt_lb_has_br1_v  = lb_row0_has_br1_q;
+                nxt_lb_br1_lane_v = lb_row0_br1_lane_q;
+                nxt_lb_is_tail_v  = lb_row0_is_tail_q;
+                nxt_lb_cnt_v      = lb_row0_cnt_q;
+                nxt_lb_br0_pc_v   = lb_row0_pc0_q + {58'd0, lb_row0_br_off_q, 1'b0};
+                nxt_lb_br1_pc_v   = lb_row0_pc0_q + {58'd0, lb_row0_br1_off_q, 1'b0};
+              end else if (fe_lb_replay_active_c && fe_pkt_push_fire_c && !fe_lb_exit_c &&
+                           (fe_consumed_raw_cnt_c == fe_pkt_push_count_c)) begin
+                nxt_is_lb_v       = 1'b1;
+                nxt_lb_start_v    = fe_lb_nxt_start_lane_c;
+                nxt_lb_last_row_v = lb_last_row_q;
+                if (fe_lb_nxt_row_c == {LB_ROW_W{1'b0}}) begin
+                  nxt_lb_has_br_v   = lb_row0_has_br_q;
+                  nxt_lb_br_lane_v  = lb_row0_br_lane_q;
+                  nxt_lb_has_br1_v  = lb_row0_has_br1_q;
+                  nxt_lb_br1_lane_v = lb_row0_br1_lane_q;
+                  nxt_lb_is_tail_v  = lb_row0_is_tail_q;
+                  nxt_lb_cnt_v      = lb_row0_cnt_q;
+                  nxt_lb_br0_pc_v   = lb_row0_pc0_q + {58'd0, lb_row0_br_off_q, 1'b0};
+                  nxt_lb_br1_pc_v   = lb_row0_pc0_q + {58'd0, lb_row0_br1_off_q, 1'b0};
+                end else begin
+                  nxt_lb_has_br_v   = lb_mem_has_br_q[fe_lb_nxt_row_c];
+                  nxt_lb_br_lane_v  = lb_mem_br_lane_q[fe_lb_nxt_row_c];
+                  nxt_lb_has_br1_v  = lb_mem_has_br1_q[fe_lb_nxt_row_c];
+                  nxt_lb_br1_lane_v = lb_mem_br1_lane_q[fe_lb_nxt_row_c];
+                  nxt_lb_is_tail_v  = lb_mem_is_tail_q[fe_lb_nxt_row_c];
+                  nxt_lb_cnt_v      = lb_mem_cnt_q[fe_lb_nxt_row_c];
+                  nxt_lb_br0_pc_v   = lb_mem_pc0_q[fe_lb_nxt_row_c] +
+                                      {58'd0, lb_mem_br_off_q[fe_lb_nxt_row_c], 1'b0};
+                  nxt_lb_br1_pc_v   = lb_mem_pc0_q[fe_lb_nxt_row_c] +
+                                      {58'd0, lb_mem_br1_off_q[fe_lb_nxt_row_c], 1'b0};
+                end
+              end
+            end
+
+            if (nxt_is_lb_v) begin
+              // Priority 2: Loop Buffer exact next-row F0 pre-query (0 stall cycles)
+              nxt_rd_br0_v = nxt_lb_has_br_v && (nxt_lb_br_lane_v >= nxt_lb_start_v);
+              nxt_rd_br1_v = fe_policy_eff_c[10] && nxt_lb_has_br1_v &&
+                             (nxt_lb_br1_lane_v >= nxt_lb_start_v);
+              if (nxt_rd_br0_v) begin
+                fe_pred_in_valid_c = 1'b1;
+                fe_pred_in_pc_c    = nxt_lb_br0_pc_v;
+                fe_pred_in_is_br_c = 1'b1;
+                if (nxt_rd_br1_v) begin
+                  fe_pred_in_q2_valid_c = 1'b1;
+                  fe_pred_in_q2_pc_c    = nxt_lb_br1_pc_v;
+                  fe_pred_in_q2_b1t_c   = 1'b0;
+                end else if (fe_policy_eff_c[11] && !nxt_lb_has_br1_v &&
+                             (nxt_lb_start_v == {FE_PREFUS_IDX_W{1'b0}}) &&
+                             (CORE_DECODE_W >= 4) &&
+                             (nxt_lb_last_row_v == {LB_ROW_W{1'b0}}) &&
+                             nxt_lb_is_tail_v &&
+                             (({1'b0, nxt_lb_cnt_v} << 1) <= (FE_PREFUS_CNT_W+1)'(CORE_DECODE_W))) begin
+                  fe_pred_in_q2_valid_c = 1'b1;
+                  fe_pred_in_q2_pc_c    = nxt_lb_br0_pc_v;
+                  fe_pred_in_q2_b1t_c   = 1'b1;
+                end
+              end else if (nxt_rd_br1_v) begin
+                fe_pred_in_valid_c = 1'b1;
+                fe_pred_in_pc_c    = nxt_lb_br1_pc_v;
+                fe_pred_in_is_br_c = 1'b1;
+              end
+            end else if (!stall_hold_v) begin
+              // Priority 4: Normal fetch next-PC F0 pre-query via 256-entry BPC table
+              if (fetch_redir_valid) begin
+                nxt_fpc_v = redirect_pc;
+              end else if (br_rec_fire_c) begin
+                nxt_fpc_v = br_rec_tgt_c;
+              end else if (fe_pkt_push_fire_c) begin
+                nxt_fpc_v = fe_eff_next_pc_c;
+              end else begin
+                nxt_fpc_v = fetch_pc_q;
+              end
+
+              bpc_ridx_v  = nxt_fpc_v[7:1] ^ nxt_fpc_v[14:8];
+              bpc_rtag_v  = nxt_fpc_v[18:8];
+              bpc_rpay0_v = bpc_pay0_q[bpc_ridx_v];
+              bpc_rpay1_v = bpc_pay1_q[bpc_ridx_v];
+              bpc_rh0_v   = bpc_v0_q[bpc_ridx_v] && (bpc_rpay0_v[25:15] == bpc_rtag_v);
+              bpc_rh1_v   = bpc_v1_q[bpc_ridx_v] && (bpc_rpay1_v[25:15] == bpc_rtag_v);
+              bpc_rpay_v  = bpc_rh0_v ? bpc_rpay0_v[14:0] : bpc_rpay1_v[14:0];
+              if (bpc_rh0_v || bpc_rh1_v) begin
+                fe_pred_in_valid_c    = 1'b1;
+                fe_pred_in_pc_c       = nxt_fpc_v + {58'd0, bpc_rpay_v[14:10], 1'b0};
+                fe_pred_in_is_br_c    = bpc_rpay_v[9];
+                fe_pred_in_is_jmp_c   = bpc_rpay_v[8];
+                fe_pred_in_is_ret_c   = bpc_rpay_v[7];
+                fe_pred_in_is_ind_c   = bpc_rpay_v[6];
+                fe_pred_in_q2_valid_c = bpc_rpay_v[5];
+                fe_pred_in_q2_pc_c    = nxt_fpc_v + {58'd0, bpc_rpay_v[4:0], 1'b0};
+                fe_pred_in_q2_b1t_c   = 1'b0;
+              end
+            end
+          end
+        end
+      end
+
+      // Replicated 1R1W SDP predictor tables sustain 1 update/cycle with zero RMW bubbles!
+      assign fe_pred_upd_block_misp_c = 1'b0;
+      assign fe_pred_upd_block_q_c    = 1'b0;
+
+      // 2-way BPC write-way selection (shared by payload RAM and valid/LRU FFs)
+      logic [BPC_W-1:0]     bpc_widx_c;
+      logic [BPC_TAG_W-1:0] bpc_wtag_c;
+      logic                 bpc_wh0_c, bpc_wh1_c, bpc_wsel_w1_c;
+      assign bpc_widx_c    = fetch_pc_q[7:1] ^ fetch_pc_q[14:8];
+      assign bpc_wtag_c    = fetch_pc_q[18:8];
+      assign bpc_wh0_c     = bpc_v0_q[bpc_widx_c] && (bpc_pay0_q[bpc_widx_c][25:15] == bpc_wtag_c);
+      assign bpc_wh1_c     = bpc_v1_q[bpc_widx_c] && (bpc_pay1_q[bpc_widx_c][25:15] == bpc_wtag_c);
+      assign bpc_wsel_w1_c = bpc_wh1_c ? 1'b1
+                           : (bpc_wh0_c ? 1'b0
+                                        : (!bpc_v0_q[bpc_widx_c] ? 1'b0
+                                                                 : (!bpc_v1_q[bpc_widx_c] ? 1'b1 : bpc_lru_q[bpc_widx_c])));
+
+      // Unreset Loop Buffer branch-offset & BPC payload storage
+      always_ff @(posedge clk) begin : ff_sync_pred_tables
+        /* verilator lint_off UNUSEDSIGNAL */
+        logic [CORE_XLEN-1:0] lb_br0_diff_v, lb_br1_diff_v;
+        logic [CORE_XLEN-1:0] bpc_off0_diff_v, bpc_off2_diff_v;
+        /* verilator lint_on UNUSEDSIGNAL */
+        logic [BPC_PAY_W-1:0] bpc_wpay_v;
+
+        if (CORE_FTQ_LBUF && (lb_state_q == LB_CAPTURE) && !fe_lb_inv_c && !fe_any_redir_c &&
+            fe_pkt_push_fire_c && !fe_lb_cap_bad_c) begin
+          lb_br0_diff_v = fe_pkt_pc_c[fe_lb_cap_br_lane_c]  - fe_pkt_pc_c[0];
+          lb_br1_diff_v = fe_pkt_pc_c[fe_lb_cap_br1_lane_c] - fe_pkt_pc_c[0];
+          lb_mem_br_off_q[lb_wr_row_q]  <= lb_br0_diff_v[5:1];
+          lb_mem_br1_off_q[lb_wr_row_q] <= lb_br1_diff_v[5:1];
+          if (lb_wr_row_q == {LB_ROW_W{1'b0}}) begin
+            lb_row0_br_off_q  <= lb_br0_diff_v[5:1];
+            lb_row0_br1_off_q <= lb_br1_diff_v[5:1];
+          end
+        end
+
+        if (!rst && fe_fast_fetch_en_i && fe_bpu_en_i && !cvm_active_c &&
+            !fe_lbuf_inv_c && !fe_any_redir_c && fe_pkt_push_fire_c &&
+            !fe_lb_replay_active_c && !fe_cross_pg_q && pred_need_sram_c) begin
+          bpc_off0_diff_v = fe_pred_q_pc  - fetch_pc_q;
+          bpc_off2_diff_v = fe_pred_q2_pc - fetch_pc_q;
+          bpc_wpay_v      = {bpc_wtag_c,
+                             bpc_off0_diff_v[5:1],
+                             fe_pred_q_is_branch,
+                             fe_pred_q_is_jump,
+                             fe_pred_q_is_return,
+                             fe_pred_q_is_indir,
+                             fe_pred_q2_valid,
+                             bpc_off2_diff_v[5:1]};
+          if (bpc_wsel_w1_c) bpc_pay1_q[bpc_widx_c] <= bpc_wpay_v;
+          else               bpc_pay0_q[bpc_widx_c] <= bpc_wpay_v;
+        end
+      end
+
+      // Resettable F1 tracking, hold latch, and 2-way BPC valid/LRU vectors
+      always_ff @(posedge clk) begin : ff_sync_pred_ctrl
+        if (rst) begin
+          bpc_v0_q           <= {BPC_SETS{1'b0}};
+          bpc_v1_q           <= {BPC_SETS{1'b0}};
+          bpc_lru_q          <= {BPC_SETS{1'b0}};
+          f1_pred_valid_q    <= 1'b0;
+          f1_pred_pc_q       <= {CORE_XLEN{1'b0}};
+          f1_pred_is_br_q    <= 1'b0;
+          f1_pred_is_ind_q   <= 1'b0;
+          f1_pred_q2_v_q     <= 1'b0;
+          f1_pred_q2_pc_q    <= {CORE_XLEN{1'b0}};
+          f1_pred_q2_b1t_q   <= 1'b0;
+          hold_pred_v_q      <= 1'b0;
+          hold_pred_pc_q     <= {CORE_XLEN{1'b0}};
+          hold_pred_is_br_q  <= 1'b0;
+          hold_pred_is_ind_q <= 1'b0;
+          hold_pred_q2_v_q   <= 1'b0;
+          hold_pred_q2_pc_q  <= {CORE_XLEN{1'b0}};
+          hold_pred_q2_b1t_q <= 1'b0;
+          hold_taken_q       <= 1'b0;
+          hold_bpu_v_q       <= 1'b0;
+          hold_btb_h_q       <= 1'b0;
+          hold_tgt_q         <= {CORE_XLEN{1'b0}};
+          hold_q2_v_q        <= 1'b0;
+          hold_q2_t_q        <= 1'b0;
+        end else begin
+          // 2-way BPC valid & LRU maintenance
+          if (fe_lbuf_inv_c) begin
+            bpc_v0_q  <= {BPC_SETS{1'b0}};
+            bpc_v1_q  <= {BPC_SETS{1'b0}};
+            bpc_lru_q <= {BPC_SETS{1'b0}};
+          end else if (fe_fast_fetch_en_i && fe_bpu_en_i && !cvm_active_c &&
+                       !fe_any_redir_c && fe_pkt_push_fire_c &&
+                       !fe_lb_replay_active_c && !fe_cross_pg_q) begin
+            if (pred_need_sram_c) begin
+              if (bpc_wsel_w1_c) begin
+                bpc_v1_q[bpc_widx_c]  <= 1'b1;
+                bpc_lru_q[bpc_widx_c] <= 1'b0;
+              end else begin
+                bpc_v0_q[bpc_widx_c]  <= 1'b1;
+                bpc_lru_q[bpc_widx_c] <= 1'b1;
+              end
+            end else begin
+              if (bpc_wh0_c) bpc_v0_q[bpc_widx_c] <= 1'b0;
+              if (bpc_wh1_c) bpc_v1_q[bpc_widx_c] <= 1'b0;
+            end
+          end
+
+          // Dedicated Port-A F0 launch always succeeds (zero Port-B conflict)
+          if (!fe_fast_fetch_en_i || !fe_bpu_en_i || cvm_active_c || fe_lbuf_inv_c) begin
+            f1_pred_valid_q <= 1'b0;
+          end else if (fe_pred_in_valid_c) begin
+            f1_pred_valid_q  <= 1'b1;
+            f1_pred_pc_q     <= fe_pred_in_pc_c;
+            f1_pred_is_br_q  <= fe_pred_in_is_br_c;
+            f1_pred_is_ind_q <= fe_pred_in_is_ind_c;
+            f1_pred_q2_v_q   <= fe_pred_in_q2_valid_c;
+            f1_pred_q2_pc_q  <= fe_pred_in_q2_pc_c;
+            f1_pred_q2_b1t_q <= fe_pred_in_q2_b1t_c;
+          end else begin
+            f1_pred_valid_q  <= 1'b0;
+          end
+
+          // Backpressure hold latch for valid F1 prediction across stall cycles
+          if (!fe_fast_fetch_en_i || !fe_bpu_en_i || cvm_active_c ||
+              fe_lbuf_inv_c || fe_any_redir_c || fe_pkt_push_fire_c) begin
+            hold_pred_v_q <= 1'b0;
+          end else if (!hold_pred_v_q && pred_active_pkt_c && pred_need_sram_c && f1_hit_c) begin
+            hold_pred_v_q      <= 1'b1;
+            hold_pred_pc_q     <= fe_pred_q_pc;
+            hold_pred_is_br_q  <= fe_pred_q_is_branch;
+            hold_pred_is_ind_q <= fe_pred_q_is_indir;
+            hold_pred_q2_v_q   <= fe_pred_q2_valid;
+            hold_pred_q2_pc_q  <= fe_pred_q2_pc;
+            hold_pred_q2_b1t_q <= fe_pred_q2_br1_taken_c;
+            hold_taken_q       <= fe_pred_taken_w;
+            hold_bpu_v_q       <= fe_pred_bpu_valid_w;
+            hold_btb_h_q       <= fe_pred_btb_hit_w;
+            hold_tgt_q         <= fe_pred_target_w;
+            hold_q2_v_q        <= fe_pred_q2_valid_w;
+            hold_q2_t_q        <= fe_pred_q2_taken_w;
+          end
+        end
+      end
+    end else begin : g_async_pred_sram
+      assign fe_pred_in_valid_c       = fe_pred_q_valid;
+      assign fe_pred_in_pc_c          = fe_pred_q_pc;
+      assign fe_pred_in_is_br_c       = fe_pred_q_is_branch;
+      assign fe_pred_in_is_jmp_c      = fe_pred_q_is_jump;
+      assign fe_pred_in_is_ret_c      = fe_pred_q_is_return;
+      assign fe_pred_in_is_ind_c      = fe_pred_q_is_indir;
+      assign fe_pred_in_q2_valid_c    = fe_pred_q2_valid;
+      assign fe_pred_in_q2_pc_c       = fe_pred_q2_pc;
+      assign fe_pred_in_q2_b1t_c      = fe_pred_q2_br1_taken_c;
+      assign fe_pred_out_taken_c      = fe_pred_taken_w;
+      assign fe_pred_out_bpu_valid_c  = fe_pred_bpu_valid_w;
+      assign fe_pred_out_btb_hit_c    = fe_pred_btb_hit_w;
+      assign fe_pred_out_target_c     = fe_pred_target_w;
+      assign fe_pred_out_q2_valid_c   = fe_pred_q2_valid_w;
+      assign fe_pred_out_q2_taken_c   = fe_pred_q2_taken_w;
+      assign fe_pred_sync_wait_c      = 1'b0;
+      assign fe_pred_upd_block_misp_c = 1'b0;
+      assign fe_pred_upd_block_q_c    = 1'b0;
+    end
+  endgenerate
 
   // Compact reset control FSM for FTQ + Loop Buffer
   always_ff @(posedge clk) begin : fe_ftq_lb_ctl_ff
@@ -11121,7 +11583,7 @@ module mosaic_core #(
         trained_v  = CORE_BR_EXEC_RECOVER && bot_bpu_trained_q[ub_v];
         need_upd_v = !trained_v || bot_is_branch_q[ub_v];
         bypass_this_v = (bpu_upd_cnt_q == {BPU_UPDQ_CNT_W{1'b0}}) &&
-                        !(CORE_BR_EXEC_RECOVER && bpu_misp_upd_v_q) &&
+                        !(CORE_BR_EXEC_RECOVER && bpu_misp_upd_v_q && !fe_pred_upd_block_misp_c) &&
                         !bpu_upd_pop_c && fe_pred_upd_valid_c &&
                         (ridx_v == bpu_bypass_idx_c);
         if (fe_head_is_ctrl_c[l] && fe_head_res_ready_c[l] && need_upd_v &&
@@ -11471,7 +11933,7 @@ module mosaic_core #(
             bpu_misp_upd_v_q <= 1'b1;
           end else if (fetch_redir_valid || redirect_valid || !fe_bpu_en_i) begin
             bpu_misp_upd_v_q <= 1'b0;
-          end else if (bpu_misp_upd_v_q) begin
+          end else if (bpu_misp_upd_v_q && !fe_pred_upd_block_misp_c) begin
             bpu_misp_upd_v_q <= 1'b0;
           end
         end

@@ -358,6 +358,10 @@ module mosaic_predictor #(
   logic                 q_btb_idx_ok_eff;
   /* verilator lint_on UNUSEDSIGNAL */
   logic                 q2_valid_eff;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic                 q_pc_bit_eff;
+  logic                 q2_pc_bit_eff;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic                 ras_top_valid_eff;
   logic [XLEN-1:0]      ras_rdata_eff;
 
@@ -426,6 +430,8 @@ module mosaic_predictor #(
       logic [BPU_IDX_W-1:0] f1_q_bpu_idx_q;
       logic                 f1_q_bpu_idx_ok_q;
       logic                 f1_q2_valid_q;
+      logic                 f1_last_q_pc_bit_q;
+      logic                 f1_last_q2_pc_bit_q;
       logic                 f1_ras_top_valid_q;
       logic [XLEN-1:0]      f1_ras_rdata_q;
 
@@ -443,6 +449,8 @@ module mosaic_predictor #(
           f1_q_bpu_idx_q     <= {BPU_IDX_W{1'b0}};
           f1_q_bpu_idx_ok_q  <= 1'b0;
           f1_q2_valid_q      <= 1'b0;
+          f1_last_q_pc_bit_q <= 1'b0;
+          f1_last_q2_pc_bit_q <= 1'b0;
           f1_ras_top_valid_q <= 1'b0;
           f1_ras_rdata_q     <= {XLEN{1'b0}};
         end else begin
@@ -458,6 +466,12 @@ module mosaic_predictor #(
           f1_q_bpu_idx_q     <= q_bpu_idx;
           f1_q_bpu_idx_ok_q  <= q_bpu_idx_ok;
           f1_q2_valid_q      <= q2_valid_i;
+          if (q_valid) begin
+            f1_last_q_pc_bit_q  <= q_pc[2] ^ q_pc[1];
+          end
+          if (q2_valid_i) begin
+            f1_last_q2_pc_bit_q <= q2_pc_i[2] ^ q2_pc_i[1];
+          end
           f1_ras_top_valid_q <= ras_top_valid;
           f1_ras_rdata_q     <= ras_mem[ras_rd_idx];
         end
@@ -475,6 +489,8 @@ module mosaic_predictor #(
       assign q_bpu_idx_eff     = f1_q_bpu_idx_q;
       assign q_bpu_idx_ok_eff  = f1_q_bpu_idx_ok_q;
       assign q2_valid_eff      = f1_q2_valid_q;
+      assign q_pc_bit_eff      = f1_last_q_pc_bit_q;
+      assign q2_pc_bit_eff     = f1_last_q2_pc_bit_q;
       assign ras_top_valid_eff = f1_ras_top_valid_q;
       assign ras_rdata_eff     = f1_ras_rdata_q;
     end else begin : g_f0_comb
@@ -490,6 +506,8 @@ module mosaic_predictor #(
       assign q_bpu_idx_eff     = q_bpu_idx;
       assign q_bpu_idx_ok_eff  = q_bpu_idx_ok;
       assign q2_valid_eff      = q2_valid_i;
+      assign q_pc_bit_eff      = q_pc[2] ^ q_pc[1];
+      assign q2_pc_bit_eff     = q2_pc_i[2] ^ q2_pc_i[1];
       assign ras_top_valid_eff = ras_top_valid;
       assign ras_rdata_eff     = ras_mem[ras_rd_idx];
     end
@@ -708,12 +726,15 @@ module mosaic_predictor #(
             end
           end
         end else begin : g_bpu_pack8_sync_1rw
-          (* ram_style = "block" *) logic [23:0] bpu_mem_q [0:BPU_PACK_ROWS-1];
-          logic [23:0]          bpu_sram_dout_q;
-          logic [23:0]          bpu_f1_byp_row_q;
-          logic                 bpu_f1_byp_v_q;
-          logic                 bpu_f1_rd_ok_q;
-          logic                 bpu_f1_q2_ok_q;
+          // 3x pure 1R1W SDP sync SRAM copies (`q`, `q2`, `upd`):
+          // zero query/update conflicts, full dual-branch q2 coverage, 1-upd/cycle pipelined RMW.
+          (* ram_style = "block" *) logic [23:0] bpu_mem_q  [0:BPU_PACK_ROWS-1];
+          (* ram_style = "block" *) logic [23:0] bpu_mem_q2 [0:BPU_PACK_ROWS-1];
+          (* ram_style = "block" *) logic [23:0] bpu_mem_u  [0:BPU_PACK_ROWS-1];
+          logic [23:0]          bpu_u_dout_q, bpu_q_dout_q, bpu_q2_dout_q;
+          logic [23:0]          bpu_last_wr_q;
+          logic                 bpu_f1_byp_v_q, bpu_f1_q2_byp_v_q, bpu_u_byp_v_q;
+          logic                 bpu_f1_rd_ok_q, bpu_f1_q2_ok_q;
           logic [2:0]           bpu_f1_qlane_q, bpu_f1_q2lane_q;
           logic                 bpu_rst_scrub_q;
           logic [BPU_ROW_W-1:0] bpu_scrub_ptr_q;
@@ -724,23 +745,27 @@ module mosaic_predictor #(
           logic                 bpu_rmw_row_ready_q;
 
           logic [BPU_ROW_W-1:0] q_bpu_rrow_c, q2_bpu_rrow_c, u_bpu_rrow_c;
-          logic                 q_row_ready_c, bpu_upd_allow_c;
-          logic                 bpu_sram_we_c, bpu_sram_re_c;
-          logic [BPU_ROW_W-1:0] bpu_sram_addr_c;
-          logic [23:0]          bpu_sram_wdata_c;
+          logic                 q_row_ready_c, q2_row_ready_c, bpu_upd_allow_c, bpu_rst_row_c;
+          logic                 bpu_sram_we_c, bpu_u_re_c;
+          logic [BPU_ROW_W-1:0] bpu_sram_waddr_c;
+          logic [23:0]          bpu_sram_wdata_c, bpu_u_row_c;
           logic [2:0]           rmw_old_c;
           logic [1:0]           rmw_ctr_nxt_c;
-          logic [23:0]          f1_row_c;
+          logic [23:0]          f1_row_c, f1_q2_row_c;
           logic [2:0]           q_bpu_rd_c, q2_bpu_rd_c;
 
           assign q_bpu_rrow_c    = q_bpu_idx_ok ? q_bpu_idx[BPU_IDX_W-1:3] : {BPU_ROW_W{1'b0}};
           assign q2_bpu_rrow_c   = (q2_valid_i && q2_bpu_idx_ok) ? q2_bpu_idx[BPU_IDX_W-1:3] : {BPU_ROW_W{1'b0}};
           assign u_bpu_rrow_c    = u_bpu_idx[BPU_IDX_W-1:3];
           assign q_row_ready_c   = !(bpu_rst_scrub_q && (q_bpu_rrow_c >= bpu_scrub_ptr_q));
+          assign q2_row_ready_c  = !(bpu_rst_scrub_q && (q2_bpu_rrow_c >= bpu_scrub_ptr_q));
           assign bpu_upd_allow_c = bpu_upd_fire_c &&
                                    (!bpu_rst_scrub_q || (u_bpu_rrow_c < bpu_scrub_ptr_q));
+          assign bpu_rst_row_c   = !rst && !bpu_rmw_q && bpu_rst_scrub_q;
+          assign bpu_u_re_c      = !rst && bpu_upd_allow_c;
 
-          assign rmw_old_c     = bpu_sram_dout_q[3*bpu_rmw_lane_q +: 3];
+          assign bpu_u_row_c   = bpu_u_byp_v_q ? bpu_last_wr_q : bpu_u_dout_q;
+          assign rmw_old_c     = bpu_u_row_c[3*bpu_rmw_lane_q +: 3];
           assign u_bpu_valid_c = bpu_rmw_q && rmw_old_c[2] && bpu_rmw_row_ready_q;
           assign u_bpu_ctr_c   = rmw_old_c[1:0];
 
@@ -756,37 +781,38 @@ module mosaic_predictor #(
 
           always_comb begin
             bpu_sram_we_c    = 1'b0;
-            bpu_sram_re_c    = 1'b0;
-            bpu_sram_addr_c  = q_bpu_rrow_c;
-            bpu_sram_wdata_c = bpu_sram_dout_q;
+            bpu_sram_waddr_c = bpu_rmw_row_q;
+            bpu_sram_wdata_c = bpu_u_row_c;
             if (!rst) begin
               if (bpu_rmw_q) begin
 `ifndef MOSAIC_PREDICTOR_MUTANT_NO_TRAIN
                 bpu_sram_we_c    = 1'b1;
-                bpu_sram_addr_c  = bpu_rmw_row_q;
-                bpu_sram_wdata_c = bpu_sram_dout_q;
+                bpu_sram_waddr_c = bpu_rmw_row_q;
+                bpu_sram_wdata_c = bpu_u_row_c;
                 bpu_sram_wdata_c[3*bpu_rmw_lane_q +: 3] = {1'b1, rmw_ctr_nxt_c};
 `endif
-              end else if (bpu_rst_scrub_q && !bpu_upd_allow_c) begin
+              end else if (bpu_rst_row_c) begin
                 bpu_sram_we_c    = 1'b1;
-                bpu_sram_addr_c  = bpu_scrub_ptr_q;
+                bpu_sram_waddr_c = bpu_scrub_ptr_q;
                 bpu_sram_wdata_c = 24'd0;
-              end else if (bpu_upd_allow_c) begin
-                bpu_sram_re_c   = 1'b1;
-                bpu_sram_addr_c = u_bpu_rrow_c;
-              end else if (q_valid && q_bpu_idx_ok) begin
-                bpu_sram_re_c   = 1'b1;
-                bpu_sram_addr_c = q_bpu_rrow_c;
               end
             end
           end
 
-          always_ff @(posedge clk) begin : ff_bpu_mem_1rw
-            if (bpu_sram_we_c) begin
-              bpu_mem_q[bpu_sram_addr_c] <= bpu_sram_wdata_c;
-            end else if (bpu_sram_re_c) begin
-              bpu_sram_dout_q <= bpu_mem_q[bpu_sram_addr_c];
-            end
+          // 3 independent 1R1W SDP BRAM/SRAM banks (RD_CLK_ENABLE=1'1, WR_CLK_ENABLE=1'1)
+          always_ff @(posedge clk) begin : ff_bpu_mem_q_sdp
+            if (bpu_sram_we_c)                     bpu_mem_q[bpu_sram_waddr_c] <= bpu_sram_wdata_c;
+            if (!rst && q_valid && q_bpu_idx_ok)   bpu_q_dout_q <= bpu_mem_q[q_bpu_rrow_c];
+          end
+
+          always_ff @(posedge clk) begin : ff_bpu_mem_q2_sdp
+            if (bpu_sram_we_c)                        bpu_mem_q2[bpu_sram_waddr_c] <= bpu_sram_wdata_c;
+            if (!rst && q2_valid_i && q2_bpu_idx_ok)  bpu_q2_dout_q <= bpu_mem_q2[q2_bpu_rrow_c];
+          end
+
+          always_ff @(posedge clk) begin : ff_bpu_mem_u_sdp
+            if (bpu_sram_we_c) bpu_mem_u[bpu_sram_waddr_c] <= bpu_sram_wdata_c;
+            if (bpu_u_re_c)    bpu_u_dout_q <= bpu_mem_u[u_bpu_rrow_c];
           end
 
           always_ff @(posedge clk) begin : ff_bpu_sync_ctrl
@@ -802,8 +828,10 @@ module mosaic_predictor #(
               bpu_rmw_lane_q      <= 3'd0;
               bpu_rmw_taken_q     <= 1'b0;
               bpu_rmw_row_ready_q <= 1'b0;
+              bpu_last_wr_q       <= 24'd0;
               bpu_f1_byp_v_q      <= 1'b0;
-              bpu_f1_byp_row_q    <= 24'd0;
+              bpu_f1_q2_byp_v_q   <= 1'b0;
+              bpu_u_byp_v_q       <= 1'b0;
               bpu_f1_rd_ok_q      <= 1'b0;
               bpu_f1_q2_ok_q      <= 1'b0;
               bpu_f1_qlane_q      <= 3'd0;
@@ -811,48 +839,36 @@ module mosaic_predictor #(
             end else begin
               bpu_f1_qlane_q  <= q_bpu_idx[2:0];
               bpu_f1_q2lane_q <= q2_bpu_idx[2:0];
+              if (bpu_sram_we_c) bpu_last_wr_q <= bpu_sram_wdata_c;
 
-              // 2-phase 1RW RMW & cold-reset scrub progression
-              if (bpu_rmw_q) begin
-                bpu_rmw_q <= 1'b0;
-              end else if (bpu_rst_scrub_q && !bpu_upd_allow_c) begin
-                if (bpu_scrub_ptr_q == BPU_LAST_ROW) bpu_rst_scrub_q <= 1'b0;
-                else bpu_scrub_ptr_q <= bpu_scrub_ptr_q + BPU_ROW_W'(1);
-              end else if (bpu_upd_allow_c) begin
-                bpu_rmw_q           <= 1'b1;
+              // Pipelined 1-update/cycle RMW & cold-reset scrub
+              bpu_rmw_q <= bpu_upd_allow_c;
+              if (bpu_upd_allow_c) begin
                 bpu_rmw_row_q       <= u_bpu_rrow_c;
                 bpu_rmw_lane_q      <= u_bpu_idx[2:0];
                 bpu_rmw_taken_q     <= upd_taken;
                 bpu_rmw_row_ready_q <= 1'b1;
               end
-
-              // F0->F1 bypass & read-valid tracking
-              if (bpu_sram_we_c) begin
-                if (q_valid && q_bpu_idx_ok && (bpu_sram_addr_c == q_bpu_rrow_c)) begin
-                  bpu_f1_byp_v_q   <= 1'b1;
-                  bpu_f1_byp_row_q <= bpu_sram_wdata_c;
-                  bpu_f1_rd_ok_q   <= 1'b1;
-                  bpu_f1_q2_ok_q   <= q2_valid_i && q2_bpu_idx_ok && (q2_bpu_rrow_c == q_bpu_rrow_c);
-                end else begin
-                  bpu_f1_byp_v_q   <= 1'b0;
-                  bpu_f1_rd_ok_q   <= 1'b0;
-                  bpu_f1_q2_ok_q   <= 1'b0;
-                end
-              end else if (bpu_sram_re_c && (bpu_sram_addr_c == q_bpu_rrow_c) && q_valid && q_bpu_idx_ok) begin
-                bpu_f1_byp_v_q <= 1'b0;
-                bpu_f1_rd_ok_q <= q_row_ready_c;
-                bpu_f1_q2_ok_q <= q2_valid_i && q2_bpu_idx_ok && q_row_ready_c && (q2_bpu_rrow_c == q_bpu_rrow_c);
-              end else begin
-                bpu_f1_byp_v_q <= 1'b0;
-                bpu_f1_rd_ok_q <= 1'b0;
-                bpu_f1_q2_ok_q <= 1'b0;
+              if (bpu_rst_row_c) begin
+                if (bpu_scrub_ptr_q == BPU_LAST_ROW) bpu_rst_scrub_q <= 1'b0;
+                else bpu_scrub_ptr_q <= bpu_scrub_ptr_q + BPU_ROW_W'(1);
               end
+
+              // Independent write-to-read bypasses for u, q, and q2
+              bpu_u_byp_v_q     <= bpu_sram_we_c && bpu_u_re_c && (bpu_sram_waddr_c == u_bpu_rrow_c);
+              bpu_f1_byp_v_q    <= bpu_sram_we_c && q_valid && q_bpu_idx_ok && (bpu_sram_waddr_c == q_bpu_rrow_c);
+              bpu_f1_q2_byp_v_q <= bpu_sram_we_c && q2_valid_i && q2_bpu_idx_ok && (bpu_sram_waddr_c == q2_bpu_rrow_c);
+              bpu_f1_rd_ok_q    <= q_valid && q_bpu_idx_ok &&
+                                   (q_row_ready_c || (bpu_sram_we_c && (bpu_sram_waddr_c == q_bpu_rrow_c)));
+              bpu_f1_q2_ok_q    <= q2_valid_i && q2_bpu_idx_ok &&
+                                   (q2_row_ready_c || (bpu_sram_we_c && (bpu_sram_waddr_c == q2_bpu_rrow_c)));
             end
           end
 
-          assign f1_row_c       = bpu_f1_byp_v_q ? bpu_f1_byp_row_q : bpu_sram_dout_q;
+          assign f1_row_c       = bpu_f1_byp_v_q    ? bpu_last_wr_q : bpu_q_dout_q;
+          assign f1_q2_row_c    = bpu_f1_q2_byp_v_q ? bpu_last_wr_q : bpu_q2_dout_q;
           assign q_bpu_rd_c     = f1_row_c[3*bpu_f1_qlane_q +: 3];
-          assign q2_bpu_rd_c    = f1_row_c[3*bpu_f1_q2lane_q +: 3];
+          assign q2_bpu_rd_c    = f1_q2_row_c[3*bpu_f1_q2lane_q +: 3];
           assign q_bpu_valid_c  = bpu_f1_rd_ok_q && q_bpu_rd_c[2];
           assign q_bpu_msb_c    = q_bpu_rd_c[1];
           assign q2_bpu_valid_c = bpu_f1_q2_ok_q && q2_bpu_rd_c[2];
@@ -1319,21 +1335,20 @@ module mosaic_predictor #(
       logic [BTB_W0_WORD_W-1:0] btb_w0_dout_q, btb_w0_byp_data_q, btb_w0_entry_c;
       logic                     btb_w0_byp_v_q, btb_w0_rd_ok_q;
       logic                     btb_w0_sram_we_c, btb_w0_sram_re_c;
-      logic [BTB_IDX_W-1:0]     btb_w0_sram_addr_c;
       logic [BTB_W0_WORD_W-1:0] btb_w0_sram_wdata_c;
       logic                     btb_tag_ok, btb_kind_ok;
 
       assign btb_w0_sram_we_c    = !rst && btb_w0_we_c;
-      assign btb_w0_sram_re_c    = !rst && !btb_w0_we_c && q_valid && q_btb_idx_ok;
-      assign btb_w0_sram_addr_c  = btb_w0_sram_we_c ? u_btb_idx
-                                                    : (q_btb_idx_ok ? q_btb_idx : {BTB_IDX_W{1'b0}});
+      assign btb_w0_sram_re_c    = !rst && q_valid && q_btb_idx_ok;
       assign btb_w0_sram_wdata_c = {upd_pc, upd_target, (upd_is_branch ? KIND_BRANCH : KIND_JUMP)};
 
+      // Conflict-free 1R1W SDP BRAM/SRAM: Port A = F0 read, Port B = update write
       always_ff @(posedge clk) begin : ff_btb_w0_1rw
         if (btb_w0_sram_we_c) begin
-          btb_w0_sram_q[btb_w0_sram_addr_c] <= btb_w0_sram_wdata_c;
-        end else if (btb_w0_sram_re_c) begin
-          btb_w0_dout_q <= btb_w0_sram_q[btb_w0_sram_addr_c];
+          btb_w0_sram_q[u_btb_idx] <= btb_w0_sram_wdata_c;
+        end
+        if (btb_w0_sram_re_c) begin
+          btb_w0_dout_q <= btb_w0_sram_q[q_btb_idx];
         end
       end
 
@@ -1342,15 +1357,10 @@ module mosaic_predictor #(
           btb_w0_byp_v_q    <= 1'b0;
           btb_w0_byp_data_q <= {BTB_W0_WORD_W{1'b0}};
           btb_w0_rd_ok_q    <= 1'b0;
-        end else if (btb_w0_we_c) begin
-          if (q_valid && q_btb_idx_ok && (u_btb_idx == q_btb_idx)) begin
-            btb_w0_byp_v_q    <= 1'b1;
-            btb_w0_byp_data_q <= btb_w0_sram_wdata_c;
-            btb_w0_rd_ok_q    <= 1'b1;
-          end else begin
-            btb_w0_byp_v_q    <= 1'b0;
-            btb_w0_rd_ok_q    <= 1'b0;
-          end
+        end else if (btb_w0_we_c && q_valid && q_btb_idx_ok && (u_btb_idx == q_btb_idx)) begin
+          btb_w0_byp_v_q    <= 1'b1;
+          btb_w0_byp_data_q <= btb_w0_sram_wdata_c;
+          btb_w0_rd_ok_q    <= 1'b1;
         end else begin
           btb_w0_byp_v_q <= 1'b0;
           btb_w0_rd_ok_q <= q_valid && q_btb_idx_ok && btb_valid[q_btb_idx];
@@ -3445,6 +3455,35 @@ module mosaic_predictor #(
                                               : (use_ghr32_i ? {32'd0, upd_ghr32_i}
                                                              : {52'd0, upd_ghr_i}))};
 
+        // Next-cycle speculative GHR/PHR used to align F0 SRAM hash lookups
+        // with the exact GHR/PHR state observed at F1 consumption & commit.
+        logic [127:0] f0_spec_ghr128_c;
+        logic [15:0]  f0_spec_phr16_c;
+        always_comb begin : p_wt_sync_next_ghr
+          f0_spec_ghr128_c = spec_ghr128_q;
+          f0_spec_phr16_c  = spec_phr16_q;
+          if (ghr_recover_i) begin
+            if (upd_valid && upd_is_branch) begin
+              f0_spec_ghr128_c = {eff_upd_ghr128[126:0], upd_taken};
+              f0_spec_phr16_c  = upd_taken ? {upd_phr16_i[14:0], upd_pc[2] ^ upd_pc[1]} : upd_phr16_i;
+            end else begin
+              f0_spec_ghr128_c = eff_upd_ghr128;
+              f0_spec_phr16_c  = upd_phr16_i;
+            end
+          end else if (spec_br_valid_i && spec_br2_valid_i) begin
+            f0_spec_ghr128_c = {spec_ghr128_q[125:0], spec_br_taken_i, spec_br2_taken_i};
+            if (spec_br_taken_i && spec_br2_taken_i)
+              f0_spec_phr16_c = {spec_phr16_q[13:0], q_pc_bit_eff, q2_pc_bit_eff};
+            else if (spec_br_taken_i)
+              f0_spec_phr16_c = {spec_phr16_q[14:0], q_pc_bit_eff};
+            else if (spec_br2_taken_i)
+              f0_spec_phr16_c = {spec_phr16_q[14:0], q2_pc_bit_eff};
+          end else if (spec_br_valid_i) begin
+            f0_spec_ghr128_c = {spec_ghr128_q[126:0], spec_br_taken_i};
+            f0_spec_phr16_c  = spec_br_taken_i ? {spec_phr16_q[14:0], q_pc_bit_eff} : spec_phr16_q;
+          end
+        end
+
         // ------------------------------------------ 2-Way BTB Way 1 (1RW SRAM)
         (* ram_style = "block" *) logic [BTB_W1_WORD_W-1:0] btb_w1_sram_q [BTB_ENTRIES];
         logic [BTB_W1_WORD_W-1:0] btb_w1_dout_q, btb_w1_byp_q, btb_w1_entry_c;
@@ -3454,7 +3493,6 @@ module mosaic_predictor #(
         logic                     upd_btb_w0_sel, upd_btb_w1_sel;
         logic                     wt_btb_upd_c, wt_btb_w1_we_c, wt_btb_w0_lru_c;
         logic                     btb_w1_sram_re_c;
-        logic [BTB_IDX_W-1:0]     btb_w1_sram_addr_c;
         logic [BTB_W1_WORD_W-1:0] btb_w1_sram_wdata_c;
 
         // Pure valid + LRU replacement (zero extra tag-SRAM read port on update)
@@ -3465,14 +3503,13 @@ module mosaic_predictor #(
         assign wt_btb_upd_c       = !rst && upd_writes_btb && !upd_lp_only_i && u_btb_idx_ok && !flush;
         assign wt_btb_w1_we_c     = wt_btb_upd_c && upd_btb_w1_sel;
         assign wt_btb_w0_lru_c    = wt_btb_upd_c && !upd_btb_w1_sel;
-        assign btb_w1_sram_re_c   = !rst && !wt_btb_w1_we_c && q_valid && q_btb_idx_ok;
-        assign btb_w1_sram_addr_c = wt_btb_w1_we_c ? u_btb_idx
-                                                   : (q_btb_idx_ok ? q_btb_idx : {BTB_IDX_W{1'b0}});
+        assign btb_w1_sram_re_c   = !rst && q_valid && q_btb_idx_ok;
         assign btb_w1_sram_wdata_c = {upd_pc, upd_target, (upd_is_branch ? KIND_BRANCH : KIND_JUMP)};
 
+        // Conflict-free 1R1W SDP BRAM/SRAM: Port A = F0 read, Port B = update write
         always_ff @(posedge clk) begin : ff_btb_w1_1rw
-          if (wt_btb_w1_we_c)        btb_w1_sram_q[btb_w1_sram_addr_c] <= btb_w1_sram_wdata_c;
-          else if (btb_w1_sram_re_c) btb_w1_dout_q <= btb_w1_sram_q[btb_w1_sram_addr_c];
+          if (wt_btb_w1_we_c)   btb_w1_sram_q[u_btb_idx] <= btb_w1_sram_wdata_c;
+          if (btb_w1_sram_re_c) btb_w1_dout_q <= btb_w1_sram_q[q_btb_idx];
         end
 
         assign btb_w1_entry_c  = btb_w1_byp_v_q ? btb_w1_byp_q : btb_w1_dout_q;
@@ -3503,15 +3540,15 @@ module mosaic_predictor #(
         // F0 TAGE indices/tags (q and q2) + update indices/tags
         logic [127:0] q2_ghr128_c;
         logic [15:0]  q2_phr16_c;
-        assign q2_ghr128_c = {spec_ghr128_q[126:0], q2_br1_taken_i};
-        assign q2_phr16_c  = q2_br1_taken_i ? {spec_phr16_q[14:0], q_pc[2] ^ q_pc[1]} : spec_phr16_q;
+        assign q2_ghr128_c = {f0_spec_ghr128_c[126:0], q2_br1_taken_i};
+        assign q2_phr16_c  = q2_br1_taken_i ? {f0_spec_phr16_c[14:0], q_pc[2] ^ q_pc[1]} : f0_spec_phr16_c;
 
         logic [WT_TAGE_W-1:0] q_idx [1:6], q2_idx [1:6], u_idx [1:6];
         logic [10:0]          q_tag [1:6], q2_tag [1:6], u_tag [1:6];
         logic [6:1]           u_row_ready_c;
         for (genvar gt0 = 1; gt0 <= 6; gt0++) begin : g_wt_sync_hash
-          assign q_idx[gt0]         = wt_index(gt0, q_pc[29:1], spec_ghr128_q, spec_phr16_q);
-          assign q_tag[gt0]         = wt_tag_fn(gt0, q_pc[31:1], spec_ghr128_q, spec_phr16_q);
+          assign q_idx[gt0]         = wt_index(gt0, q_pc[29:1], f0_spec_ghr128_c, f0_spec_phr16_c);
+          assign q_tag[gt0]         = wt_tag_fn(gt0, q_pc[31:1], f0_spec_ghr128_c, f0_spec_phr16_c);
           assign q2_idx[gt0]        = wt_index(gt0, q2_pc_i[29:1], q2_ghr128_c, q2_phr16_c);
           assign q2_tag[gt0]        = wt_tag_fn(gt0, q2_pc_i[31:1], q2_ghr128_c, q2_phr16_c);
           assign u_idx[gt0]         = wt_index(gt0, upd_pc[29:1], eff_upd_ghr128, upd_phr16_i);
@@ -3597,33 +3634,43 @@ module mosaic_predictor #(
                             (!u_prov_any || (u_prov_ctr[2] != wt_rmw_taken_q));
         end
 
-        // 6 Independent 1RW Sync TAGE Banks (256x68b WIDE / 128x68b MCU)
+        // 6 Independent 3x 1R1W SDP Sync TAGE Banks (256x68b WIDE / 128x68b MCU)
+        // Replicated `q`, `q2`, `u` 1R1W SDP copies: 1 RAMB36E2 each (72b SDP mode),
+        // zero query/q2/update contention, full 1-update/cycle pipelined RMW.
         logic wt_rst_row_c, wt_age_rd_fire_c, wt_age_wr_fire_c;
-        assign wt_rst_row_c     = !rst && !wt_rmw_q && wt_rst_scrub_q && !wt_upd_en_c;
+        assign wt_rst_row_c     = !rst && !wt_rmw_q && wt_rst_scrub_q;
         assign wt_age_wr_fire_c = !rst && !wt_rmw_q && !wt_rst_scrub_q && wt_age_active_q && wt_age_rd_q;
-        assign wt_age_rd_fire_c = !rst && !wt_rmw_q && !wt_rst_scrub_q && wt_age_active_q && !wt_age_rd_q && !wt_upd_en_c;
+        assign wt_age_rd_fire_c = !rst && !wt_rst_scrub_q && wt_age_active_q && !wt_age_rd_q && !wt_upd_en_c;
 
         for (genvar gt = 1; gt <= 6; gt++) begin : g_wt_bank_1rw
-          (* ram_style = "block" *) logic [67:0] bank_mem_q [0:WT_TAGE_ROWS-1];
-          logic [67:0]              bank_dout_q, f1_byp_row_q, f1_row_c;
-          logic                     f1_byp_v_q, f1_rd_ok_q, f1_q2_ok_q;
+          (* ram_style = "block" *) logic [67:0] bank_mem_q  [0:WT_TAGE_ROWS-1];
+          (* ram_style = "block" *) logic [67:0] bank_mem_q2 [0:WT_TAGE_ROWS-1];
+          (* ram_style = "block" *) logic [67:0] bank_mem_u  [0:WT_TAGE_ROWS-1];
+          logic [67:0]              bank_u_dout_q, bank_q_dout_q, bank_q2_dout_q;
+          logic [67:0]              last_wr_row_q, u_row_c, f1_row_c, f1_q2_row_c;
+          logic                     f1_byp_v_q, f1_q2_byp_v_q, u_byp_v_q;
+          logic                     f1_rd_ok_q, f1_q2_ok_q;
           logic [1:0]               f1_qlane_q, f1_q2lane_q;
-          logic [WT_TAGE_ROW_W-1:0] q_rrow_c, q2_rrow_c, u_rrow_c;
-          logic                     q_row_ready_c;
+          logic [WT_TAGE_ROW_W-1:0] q_rrow_c, q2_rrow_c, u_rrow_c, bank_u_raddr_c;
+          logic                     q_row_ready_c, q2_row_ready_c, bank_u_re_c;
           logic [16:0]              q_rd_c, q2_rd_c, u_rd_c;
           logic                     do_prov_c, do_prov_u_c, do_alloc_c, do_dec_u_c;
           logic [1:0]               prov_nu_c, dec_du_c;
           logic                     prov_uhi_n_c, prov_ulo_n_c;
-          logic                     bank_we_c, bank_re_c;
-          logic [WT_TAGE_ROW_W-1:0] bank_addr_c;
+          logic                     bank_we_c;
+          logic [WT_TAGE_ROW_W-1:0] bank_waddr_c;
           logic [67:0]              bank_wdata_c;
 
-          assign q_rrow_c      = q_idx[gt][WT_TAGE_W-1:2];
-          assign q2_rrow_c     = q2_idx[gt][WT_TAGE_W-1:2];
-          assign u_rrow_c      = u_idx[gt][WT_TAGE_W-1:2];
-          assign q_row_ready_c = !(wt_rst_scrub_q && (q_rrow_c >= wt_scrub_ptr_q));
+          assign q_rrow_c       = q_idx[gt][WT_TAGE_W-1:2];
+          assign q2_rrow_c      = q2_idx[gt][WT_TAGE_W-1:2];
+          assign u_rrow_c       = u_idx[gt][WT_TAGE_W-1:2];
+          assign q_row_ready_c  = !(wt_rst_scrub_q && (q_rrow_c >= wt_scrub_ptr_q));
+          assign q2_row_ready_c = !(wt_rst_scrub_q && (q2_rrow_c >= wt_scrub_ptr_q));
+          assign bank_u_re_c    = (!rst && wt_upd_en_c) || wt_age_rd_fire_c;
+          assign bank_u_raddr_c = wt_upd_en_c ? u_rrow_c : wt_scrub_ptr_q;
 
-          assign u_rd_c             = bank_dout_q[17*wt_rmw_idx_q[gt][1:0] +: 17];
+          assign u_row_c            = u_byp_v_q ? last_wr_row_q : bank_u_dout_q;
+          assign u_rd_c             = u_row_c[17*wt_rmw_idx_q[gt][1:0] +: 17];
           assign u_tage_val_rd[gt]  = wt_rmw_q && u_rd_c[16] && wt_rmw_rdy_q[gt];
           assign u_tage_uhi_rd[gt]  = wt_rmw_q && u_rd_c[15];
           assign u_tage_ulo_rd[gt]  = u_rd_c[14];
@@ -3643,54 +3690,57 @@ module mosaic_predictor #(
             logic [16:0] slot_wdata_v;
             slot_wdata_v = u_rd_c;
             bank_we_c    = 1'b0;
-            bank_re_c    = 1'b0;
-            bank_addr_c  = q_rrow_c;
-            bank_wdata_c = bank_dout_q;
+            bank_waddr_c = wt_rmw_idx_q[gt][WT_TAGE_W-1:2];
+            bank_wdata_c = u_row_c;
             if (!rst) begin
               if (wt_rmw_q && (do_alloc_c || do_prov_c || do_dec_u_c)) begin
-                bank_we_c   = 1'b1;
-                bank_addr_c = wt_rmw_idx_q[gt][WT_TAGE_W-1:2];
+                bank_we_c    = 1'b1;
+                bank_waddr_c = wt_rmw_idx_q[gt][WT_TAGE_W-1:2];
                 if (do_alloc_c)     slot_wdata_v = {1'b1, 1'b0, 1'b0, wt_rmw_tag_q[gt], (wt_rmw_taken_q ? 3'd4 : 3'd3)};
                 else if (do_prov_c) slot_wdata_v = {1'b1, prov_uhi_n_c, prov_ulo_n_c, u_rd_c[13:3], w_sat_ctr3(u_rd_c[2:0], wt_rmw_taken_q)};
                 else                slot_wdata_v = {u_rd_c[16], dec_du_c[1], dec_du_c[0], u_rd_c[13:0]};
                 bank_wdata_c[17*wt_rmw_idx_q[gt][1:0] +: 17] = slot_wdata_v;
               end else if (wt_rst_row_c) begin
                 bank_we_c    = 1'b1;
-                bank_addr_c  = wt_scrub_ptr_q;
+                bank_waddr_c = wt_scrub_ptr_q;
                 bank_wdata_c = 68'd0;
               end else if (wt_age_wr_fire_c) begin
                 bank_we_c    = 1'b1;
-                bank_addr_c  = wt_scrub_ptr_q;
-                bank_wdata_c = {bank_dout_q[67], 1'b0, bank_dout_q[65:51],
-                                bank_dout_q[50], 1'b0, bank_dout_q[48:34],
-                                bank_dout_q[33], 1'b0, bank_dout_q[31:17],
-                                bank_dout_q[16], 1'b0, bank_dout_q[14:0]};
-              end else if (!wt_rmw_q && wt_upd_en_c) begin
-                bank_re_c   = 1'b1;
-                bank_addr_c = u_rrow_c;
-              end else if (wt_age_rd_fire_c) begin
-                bank_re_c   = 1'b1;
-                bank_addr_c = wt_scrub_ptr_q;
-              end else if (q_valid) begin
-                bank_re_c   = 1'b1;
-                bank_addr_c = q_rrow_c;
+                bank_waddr_c = wt_scrub_ptr_q;
+                bank_wdata_c = {u_row_c[67], 1'b0, u_row_c[65:51],
+                                u_row_c[50], 1'b0, u_row_c[48:34],
+                                u_row_c[33], 1'b0, u_row_c[31:17],
+                                u_row_c[16], 1'b0, u_row_c[14:0]};
               end
             end
           end
 
-          always_ff @(posedge clk) begin : ff_wt_bank_1rw
-            if (bank_we_c)      bank_mem_q[bank_addr_c] <= bank_wdata_c;
-            else if (bank_re_c) bank_dout_q <= bank_mem_q[bank_addr_c];
+          // 3 independent 1R1W SDP BRAM/SRAM banks (RD_CLK_ENABLE=1'1, WR_CLK_ENABLE=1'1)
+          always_ff @(posedge clk) begin : ff_wt_bank_q_sdp
+            if (bank_we_c)         bank_mem_q[bank_waddr_c] <= bank_wdata_c;
+            if (!rst && q_valid)   bank_q_dout_q <= bank_mem_q[q_rrow_c];
+          end
+
+          always_ff @(posedge clk) begin : ff_wt_bank_q2_sdp
+            if (bank_we_c)            bank_mem_q2[bank_waddr_c] <= bank_wdata_c;
+            if (!rst && q2_valid_i)   bank_q2_dout_q <= bank_mem_q2[q2_rrow_c];
+          end
+
+          always_ff @(posedge clk) begin : ff_wt_bank_u_sdp
+            if (bank_we_c)   bank_mem_u[bank_waddr_c] <= bank_wdata_c;
+            if (bank_u_re_c) bank_u_dout_q <= bank_mem_u[bank_u_raddr_c];
           end
 
           always_ff @(posedge clk) begin : ff_wt_bank_f1
             if (rst) begin
-              f1_byp_v_q     <= 1'b0;
-              f1_byp_row_q   <= 68'd0;
-              f1_rd_ok_q     <= 1'b0;
-              f1_q2_ok_q     <= 1'b0;
-              f1_qlane_q     <= 2'd0;
-              f1_q2lane_q    <= 2'd0;
+              last_wr_row_q   <= 68'd0;
+              f1_byp_v_q      <= 1'b0;
+              f1_q2_byp_v_q   <= 1'b0;
+              u_byp_v_q       <= 1'b0;
+              f1_rd_ok_q      <= 1'b0;
+              f1_q2_ok_q      <= 1'b0;
+              f1_qlane_q      <= 2'd0;
+              f1_q2lane_q     <= 2'd0;
               f1_q_tag_q[gt]  <= 11'd0;
               f1_q2_tag_q[gt] <= 11'd0;
             end else begin
@@ -3698,26 +3748,22 @@ module mosaic_predictor #(
               f1_q2lane_q     <= q2_idx[gt][1:0];
               f1_q_tag_q[gt]  <= q_tag[gt];
               f1_q2_tag_q[gt] <= q2_tag[gt];
-              if (bank_we_c && q_valid && (bank_addr_c == q_rrow_c)) begin
-                f1_byp_v_q   <= 1'b1;
-                f1_byp_row_q <= bank_wdata_c;
-                f1_rd_ok_q   <= 1'b1;
-                f1_q2_ok_q   <= q2_valid_i && (q2_rrow_c == q_rrow_c);
-              end else if (!bank_we_c && bank_re_c && q_valid && (bank_addr_c == q_rrow_c)) begin
-                f1_byp_v_q <= 1'b0;
-                f1_rd_ok_q <= q_row_ready_c;
-                f1_q2_ok_q <= q2_valid_i && q_row_ready_c && (q2_rrow_c == q_rrow_c);
-              end else begin
-                f1_byp_v_q <= 1'b0;
-                f1_rd_ok_q <= 1'b0;
-                f1_q2_ok_q <= 1'b0;
-              end
+              if (bank_we_c) last_wr_row_q <= bank_wdata_c;
+
+              u_byp_v_q     <= bank_we_c && bank_u_re_c && (bank_waddr_c == bank_u_raddr_c);
+              f1_byp_v_q    <= bank_we_c && q_valid && (bank_waddr_c == q_rrow_c);
+              f1_q2_byp_v_q <= bank_we_c && q2_valid_i && (bank_waddr_c == q2_rrow_c);
+              f1_rd_ok_q    <= q_valid &&
+                               (q_row_ready_c || (bank_we_c && (bank_waddr_c == q_rrow_c)));
+              f1_q2_ok_q    <= q2_valid_i &&
+                               (q2_row_ready_c || (bank_we_c && (bank_waddr_c == q2_rrow_c)));
             end
           end
 
-          assign f1_row_c           = f1_byp_v_q ? f1_byp_row_q : bank_dout_q;
+          assign f1_row_c           = f1_byp_v_q    ? last_wr_row_q : bank_q_dout_q;
+          assign f1_q2_row_c        = f1_q2_byp_v_q ? last_wr_row_q : bank_q2_dout_q;
           assign q_rd_c             = f1_row_c[17*f1_qlane_q +: 17];
-          assign q2_rd_c            = f1_row_c[17*f1_q2lane_q +: 17];
+          assign q2_rd_c            = f1_q2_row_c[17*f1_q2lane_q +: 17];
           assign q_tage_val_rd[gt]  = f1_rd_ok_q && q_rd_c[16];
           assign q_tage_tag_rd[gt]  = q_rd_c[13:3];
           assign q_tage_ctr_rd[gt]  = q_rd_c[2:0];
@@ -3806,13 +3852,24 @@ module mosaic_predictor #(
                            : ((q2_prov_weak && use_alt_on_na_q[3]) ? q2_alt_pred : q2_prov_ctr[2]);
         end
 
-        // -------------------------------- 3-table Statistical Corrector (3 x 1RW SRAM)
-        (* ram_style = "block" *) logic [27:0] sc_mem0 [0:WT_SC_ROWS-1];
-        (* ram_style = "block" *) logic [27:0] sc_mem1 [0:WT_SC_ROWS-1];
-        (* ram_style = "block" *) logic [27:0] sc_mem2 [0:WT_SC_ROWS-1];
-        logic [27:0] sc0_dout_q, sc1_dout_q, sc2_dout_q;
-        logic [27:0] sc0_byp_q, sc1_byp_q, sc2_byp_q;
+        // -------------------------------- 3-table Statistical Corrector (3x 3-SDP SRAM)
+        (* ram_style = "block" *) logic [27:0] sc_mem0_q  [0:WT_SC_ROWS-1];
+        (* ram_style = "block" *) logic [27:0] sc_mem0_q2 [0:WT_SC_ROWS-1];
+        (* ram_style = "block" *) logic [27:0] sc_mem0_u  [0:WT_SC_ROWS-1];
+        (* ram_style = "block" *) logic [27:0] sc_mem1_q  [0:WT_SC_ROWS-1];
+        (* ram_style = "block" *) logic [27:0] sc_mem1_q2 [0:WT_SC_ROWS-1];
+        (* ram_style = "block" *) logic [27:0] sc_mem1_u  [0:WT_SC_ROWS-1];
+        (* ram_style = "block" *) logic [27:0] sc_mem2_q  [0:WT_SC_ROWS-1];
+        (* ram_style = "block" *) logic [27:0] sc_mem2_q2 [0:WT_SC_ROWS-1];
+        (* ram_style = "block" *) logic [27:0] sc_mem2_u  [0:WT_SC_ROWS-1];
+        logic [27:0] sc0_u_dout_q, sc1_u_dout_q, sc2_u_dout_q;
+        logic [27:0] sc0_q_dout_q, sc1_q_dout_q, sc2_q_dout_q;
+        logic [27:0] sc0_q2_dout_q, sc1_q2_dout_q, sc2_q2_dout_q;
+        logic [27:0] sc0_last_wr_q, sc1_last_wr_q, sc2_last_wr_q;
+        logic [27:0] sc0_u_row_c, sc1_u_row_c, sc2_u_row_c;
         logic        sc0_byp_v_q, sc1_byp_v_q, sc2_byp_v_q;
+        logic        sc0_q2_byp_v_q, sc1_q2_byp_v_q, sc2_q2_byp_v_q;
+        logic        sc0_u_byp_v_q, sc1_u_byp_v_q, sc2_u_byp_v_q;
         logic        sc0_rd_ok_q, sc1_rd_ok_q, sc2_rd_ok_q;
         logic        sc0_q2_ok_q, sc1_q2_ok_q, sc2_q2_ok_q;
         logic [1:0]  f1_q_sc_l0_q, f1_q_sc_l1_q, f1_q_sc_l2_q;
@@ -3830,20 +3887,20 @@ module mosaic_predictor #(
         logic [WT_SC_ROW_W-1:0] q2_sc_rrow0, q2_sc_rrow1, q2_sc_rrow2;
         logic [WT_SC_ROW_W-1:0] u_sc_rrow0, u_sc_rrow1, u_sc_rrow2;
         logic                   q_sc0_rdy_c, q_sc1_rdy_c, q_sc2_rdy_c;
+        logic                   q2_sc0_rdy_c, q2_sc1_rdy_c, q2_sc2_rdy_c;
         logic                   u_sc0_rdy_c, u_sc1_rdy_c, u_sc2_rdy_c;
-        logic                   sc_rst_row_c;
+        logic                   sc_rst_row_c, sc_u_re_c;
         logic                   sc0_we_c, sc1_we_c, sc2_we_c;
-        logic                   sc0_re_c, sc1_re_c, sc2_re_c;
-        logic [WT_SC_ROW_W-1:0] sc0_addr_c, sc1_addr_c, sc2_addr_c;
+        logic [WT_SC_ROW_W-1:0] sc0_waddr_c, sc1_waddr_c, sc2_waddr_c;
         logic [27:0]            sc0_wdata_c, sc1_wdata_c, sc2_wdata_c;
         logic [6:0]             u_sc_rd0, u_sc_rd1, u_sc_rd2;
         logic                   u_sc_v0, u_sc_v1, u_sc_v2;
         logic signed [7:0]      u_sc_sum;
         logic                   u_sc_mag_ok, u_sc_dir;
 
-        assign q_sc_raw0  = q_pc[8:1] ^ {4'd0, spec_ghr128_q[3:0]} ^ {spec_ghr128_q[3:0], 4'd0};
-        assign q_sc_raw1  = q_pc[8:1] ^ spec_ghr128_q[7:0] ^ spec_phr16_q[7:0];
-        assign q_sc_raw2  = (q_pc[8:1] ^ spec_phr16_q[15:8]) ^ (spec_ghr128_q[15:8] ^ spec_ghr128_q[7:0]);
+        assign q_sc_raw0  = q_pc[8:1] ^ {4'd0, f0_spec_ghr128_c[3:0]} ^ {f0_spec_ghr128_c[3:0], 4'd0};
+        assign q_sc_raw1  = q_pc[8:1] ^ f0_spec_ghr128_c[7:0] ^ f0_spec_phr16_c[7:0];
+        assign q_sc_raw2  = (q_pc[8:1] ^ f0_spec_phr16_c[15:8]) ^ (f0_spec_ghr128_c[15:8] ^ f0_spec_ghr128_c[7:0]);
         assign q_sc_idx0  = q_sc_raw0[WT_SC_W-1:0];
         assign q_sc_idx1  = q_sc_raw1[WT_SC_W-1:0];
         assign q_sc_idx2  = q_sc_raw2[WT_SC_W-1:0];
@@ -3874,17 +3931,24 @@ module mosaic_predictor #(
         assign q_sc0_rdy_c  = !(sc_rst_scrub_q && (q_sc_rrow0 >= sc_scrub_ptr_q));
         assign q_sc1_rdy_c  = !(sc_rst_scrub_q && (q_sc_rrow1 >= sc_scrub_ptr_q));
         assign q_sc2_rdy_c  = !(sc_rst_scrub_q && (q_sc_rrow2 >= sc_scrub_ptr_q));
+        assign q2_sc0_rdy_c = !(sc_rst_scrub_q && (q2_sc_rrow0 >= sc_scrub_ptr_q));
+        assign q2_sc1_rdy_c = !(sc_rst_scrub_q && (q2_sc_rrow1 >= sc_scrub_ptr_q));
+        assign q2_sc2_rdy_c = !(sc_rst_scrub_q && (q2_sc_rrow2 >= sc_scrub_ptr_q));
         assign u_sc0_rdy_c  = !sc_rst_scrub_q || (u_sc_rrow0 < sc_scrub_ptr_q);
         assign u_sc1_rdy_c  = !sc_rst_scrub_q || (u_sc_rrow1 < sc_scrub_ptr_q);
         assign u_sc2_rdy_c  = !sc_rst_scrub_q || (u_sc_rrow2 < sc_scrub_ptr_q);
-        assign sc_rst_row_c = !rst && !wt_rmw_q && sc_rst_scrub_q && !wt_upd_en_c;
+        assign sc_rst_row_c = !rst && !wt_rmw_q && sc_rst_scrub_q;
+        assign sc_u_re_c    = !rst && wt_upd_en_c;
 
-        assign u_sc_rd0 = sc0_dout_q[7*wt_rmw_sc_idx0_q[1:0] +: 7];
-        assign u_sc_rd1 = sc1_dout_q[7*wt_rmw_sc_idx1_q[1:0] +: 7];
-        assign u_sc_rd2 = sc2_dout_q[7*wt_rmw_sc_idx2_q[1:0] +: 7];
-        assign u_sc_v0  = wt_rmw_q && u_sc_rd0[6] && wt_rmw_sc_rdy0_q;
-        assign u_sc_v1  = wt_rmw_q && u_sc_rd1[6] && wt_rmw_sc_rdy1_q;
-        assign u_sc_v2  = wt_rmw_q && u_sc_rd2[6] && wt_rmw_sc_rdy2_q;
+        assign sc0_u_row_c = sc0_u_byp_v_q ? sc0_last_wr_q : sc0_u_dout_q;
+        assign sc1_u_row_c = sc1_u_byp_v_q ? sc1_last_wr_q : sc1_u_dout_q;
+        assign sc2_u_row_c = sc2_u_byp_v_q ? sc2_last_wr_q : sc2_u_dout_q;
+        assign u_sc_rd0    = sc0_u_row_c[7*wt_rmw_sc_idx0_q[1:0] +: 7];
+        assign u_sc_rd1    = sc1_u_row_c[7*wt_rmw_sc_idx1_q[1:0] +: 7];
+        assign u_sc_rd2    = sc2_u_row_c[7*wt_rmw_sc_idx2_q[1:0] +: 7];
+        assign u_sc_v0     = wt_rmw_q && u_sc_rd0[6] && wt_rmw_sc_rdy0_q;
+        assign u_sc_v1     = wt_rmw_q && u_sc_rd1[6] && wt_rmw_sc_rdy1_q;
+        assign u_sc_v2     = wt_rmw_q && u_sc_rd2[6] && wt_rmw_sc_rdy2_q;
 
         always_comb begin
           logic signed [7:0] us0, us1, us2;
@@ -3901,62 +3965,67 @@ module mosaic_predictor #(
           nxt1 = u_sc_v1 ? w_sat_ctr6(signed'(u_sc_rd1[5:0]), wt_rmw_taken_q) : (wt_rmw_taken_q ? 6'sd1 : -6'sd1);
           nxt2 = u_sc_v2 ? w_sat_ctr6(signed'(u_sc_rd2[5:0]), wt_rmw_taken_q) : (wt_rmw_taken_q ? 6'sd1 : -6'sd1);
 
-          sc0_we_c = 1'b0; sc0_re_c = 1'b0; sc0_addr_c = q_sc_rrow0; sc0_wdata_c = sc0_dout_q;
-          sc1_we_c = 1'b0; sc1_re_c = 1'b0; sc1_addr_c = q_sc_rrow1; sc1_wdata_c = sc1_dout_q;
-          sc2_we_c = 1'b0; sc2_re_c = 1'b0; sc2_addr_c = q_sc_rrow2; sc2_wdata_c = sc2_dout_q;
+          sc0_we_c = 1'b0; sc0_waddr_c = wt_rmw_sc_idx0_q[WT_SC_W-1:2]; sc0_wdata_c = sc0_u_row_c;
+          sc1_we_c = 1'b0; sc1_waddr_c = wt_rmw_sc_idx1_q[WT_SC_W-1:2]; sc1_wdata_c = sc1_u_row_c;
+          sc2_we_c = 1'b0; sc2_waddr_c = wt_rmw_sc_idx2_q[WT_SC_W-1:2]; sc2_wdata_c = sc2_u_row_c;
 
           if (!rst) begin
             if (wt_rmw_q && wt_rmw_sc_rdy0_q) begin
-              sc0_we_c = 1'b1; sc0_addr_c = wt_rmw_sc_idx0_q[WT_SC_W-1:2];
+              sc0_we_c = 1'b1; sc0_waddr_c = wt_rmw_sc_idx0_q[WT_SC_W-1:2];
               sc0_wdata_c[7*wt_rmw_sc_idx0_q[1:0] +: 7] = {1'b1, nxt0};
             end else if (sc_rst_row_c) begin
-              sc0_we_c = 1'b1; sc0_addr_c = sc_scrub_ptr_q; sc0_wdata_c = 28'd0;
-            end else if (!wt_rmw_q && wt_upd_en_c) begin
-              sc0_re_c = 1'b1; sc0_addr_c = u_sc_rrow0;
-            end else if (q_valid) begin
-              sc0_re_c = 1'b1; sc0_addr_c = q_sc_rrow0;
+              sc0_we_c = 1'b1; sc0_waddr_c = sc_scrub_ptr_q; sc0_wdata_c = 28'd0;
             end
 
             if (wt_rmw_q && wt_rmw_sc_rdy1_q) begin
-              sc1_we_c = 1'b1; sc1_addr_c = wt_rmw_sc_idx1_q[WT_SC_W-1:2];
+              sc1_we_c = 1'b1; sc1_waddr_c = wt_rmw_sc_idx1_q[WT_SC_W-1:2];
               sc1_wdata_c[7*wt_rmw_sc_idx1_q[1:0] +: 7] = {1'b1, nxt1};
             end else if (sc_rst_row_c) begin
-              sc1_we_c = 1'b1; sc1_addr_c = sc_scrub_ptr_q; sc1_wdata_c = 28'd0;
-            end else if (!wt_rmw_q && wt_upd_en_c) begin
-              sc1_re_c = 1'b1; sc1_addr_c = u_sc_rrow1;
-            end else if (q_valid) begin
-              sc1_re_c = 1'b1; sc1_addr_c = q_sc_rrow1;
+              sc1_we_c = 1'b1; sc1_waddr_c = sc_scrub_ptr_q; sc1_wdata_c = 28'd0;
             end
 
             if (wt_rmw_q && wt_rmw_sc_rdy2_q) begin
-              sc2_we_c = 1'b1; sc2_addr_c = wt_rmw_sc_idx2_q[WT_SC_W-1:2];
+              sc2_we_c = 1'b1; sc2_waddr_c = wt_rmw_sc_idx2_q[WT_SC_W-1:2];
               sc2_wdata_c[7*wt_rmw_sc_idx2_q[1:0] +: 7] = {1'b1, nxt2};
             end else if (sc_rst_row_c) begin
-              sc2_we_c = 1'b1; sc2_addr_c = sc_scrub_ptr_q; sc2_wdata_c = 28'd0;
-            end else if (!wt_rmw_q && wt_upd_en_c) begin
-              sc2_re_c = 1'b1; sc2_addr_c = u_sc_rrow2;
-            end else if (q_valid) begin
-              sc2_re_c = 1'b1; sc2_addr_c = q_sc_rrow2;
+              sc2_we_c = 1'b1; sc2_waddr_c = sc_scrub_ptr_q; sc2_wdata_c = 28'd0;
             end
           end
         end
 
-        always_ff @(posedge clk) begin : ff_sc_1rw
-          if (sc0_we_c)      sc_mem0[sc0_addr_c] <= sc0_wdata_c;
-          else if (sc0_re_c) sc0_dout_q <= sc_mem0[sc0_addr_c];
+        // 3x3 pure 1R1W SDP BRAM/SRAM banks for SC (`q`, `q2`, `u`)
+        always_ff @(posedge clk) begin : ff_sc_sdp
+          if (sc0_we_c)        sc_mem0_q[sc0_waddr_c]  <= sc0_wdata_c;
+          if (!rst && q_valid) sc0_q_dout_q            <= sc_mem0_q[q_sc_rrow0];
+          if (sc0_we_c)           sc_mem0_q2[sc0_waddr_c] <= sc0_wdata_c;
+          if (!rst && q2_valid_i) sc0_q2_dout_q           <= sc_mem0_q2[q2_sc_rrow0];
+          if (sc0_we_c)        sc_mem0_u[sc0_waddr_c]  <= sc0_wdata_c;
+          if (sc_u_re_c)       sc0_u_dout_q            <= sc_mem0_u[u_sc_rrow0];
 
-          if (sc1_we_c)      sc_mem1[sc1_addr_c] <= sc1_wdata_c;
-          else if (sc1_re_c) sc1_dout_q <= sc_mem1[sc1_addr_c];
+          if (sc1_we_c)        sc_mem1_q[sc1_waddr_c]  <= sc1_wdata_c;
+          if (!rst && q_valid) sc1_q_dout_q            <= sc_mem1_q[q_sc_rrow1];
+          if (sc1_we_c)           sc_mem1_q2[sc1_waddr_c] <= sc1_wdata_c;
+          if (!rst && q2_valid_i) sc1_q2_dout_q           <= sc_mem1_q2[q2_sc_rrow1];
+          if (sc1_we_c)        sc_mem1_u[sc1_waddr_c]  <= sc1_wdata_c;
+          if (sc_u_re_c)       sc1_u_dout_q            <= sc_mem1_u[u_sc_rrow1];
 
-          if (sc2_we_c)      sc_mem2[sc2_addr_c] <= sc2_wdata_c;
-          else if (sc2_re_c) sc2_dout_q <= sc_mem2[sc2_addr_c];
+          if (sc2_we_c)        sc_mem2_q[sc2_waddr_c]  <= sc2_wdata_c;
+          if (!rst && q_valid) sc2_q_dout_q            <= sc_mem2_q[q_sc_rrow2];
+          if (sc2_we_c)           sc_mem2_q2[sc2_waddr_c] <= sc2_wdata_c;
+          if (!rst && q2_valid_i) sc2_q2_dout_q           <= sc_mem2_q2[q2_sc_rrow2];
+          if (sc2_we_c)        sc_mem2_u[sc2_waddr_c]  <= sc2_wdata_c;
+          if (sc_u_re_c)       sc2_u_dout_q            <= sc_mem2_u[u_sc_rrow2];
         end
 
-        // -------------------------------- Loop Predictor (1RW meta SRAM + FF iters)
-        (* ram_style = "block" *) logic [WT_LP_META_W-1:0] lp_meta_mem_q [0:WT_LP_N-1];
-        logic [WT_LP_META_W-1:0] lp_dout_q, lp_byp_q, f1_lp_meta_c;
-        logic                    lp_byp_v_q, lp_rd_ok_q, lp_q2_ok_q;
-        logic [WT_LP_W-1:0]      f1_q_lp_idx_q, lp_rmw_idx_q;
+        // -------------------------------- Loop Predictor (3x 1R1W SDP meta SRAM + FF iters)
+        (* ram_style = "block" *) logic [WT_LP_META_W-1:0] lp_meta_q  [0:WT_LP_N-1];
+        (* ram_style = "block" *) logic [WT_LP_META_W-1:0] lp_meta_q2 [0:WT_LP_N-1];
+        (* ram_style = "block" *) logic [WT_LP_META_W-1:0] lp_meta_u  [0:WT_LP_N-1];
+        logic [WT_LP_META_W-1:0] lp_u_dout_q, lp_q_dout_q, lp_q2_dout_q;
+        logic [WT_LP_META_W-1:0] lp_last_wr_q, lp_u_row_c, f1_lp_meta_c, f1_q2_lp_meta_c;
+        logic                    lp_byp_v_q, lp_q2_byp_v_q, lp_u_byp_v_q;
+        logic                    lp_rd_ok_q, lp_q2_ok_q, f1_q2_b1t_q;
+        logic [WT_LP_W-1:0]      f1_q_lp_idx_q, f1_q2_lp_idx_q, lp_rmw_idx_q;
         logic [WT_LP_TAG_W-1:0]  f1_q_lp_tag_q, f1_q2_lp_tag_q, lp_rmw_tag_q;
         logic                    lp_rmw_q, lp_rmw_taken_q, lp_rmw_skip_q, lp_rmw_bwd_q, lp_rmw_rec_q;
         logic [WT_LP_N-1:0]      lp_valid;
@@ -3966,11 +4035,11 @@ module mosaic_predictor #(
         logic [WT_LP_W-1:0]      q_lp_idx, q2_lp_idx, u_lp_idx;
         logic [WT_LP_TAG_W-1:0]  q_lp_tag, q2_lp_tag, u_lp_tag;
         logic [WT_LP_TAG_W-1:0]  u_lp_tag_rd;
-        logic [9:0]              u_lp_past_rd, u_lp_arch_rd;
+        logic [9:0]              u_lp_past_rd, u_lp_arch_rd, q2_lp_eff_iter_c;
         logic [1:0]              u_lp_conf_rd;
         logic                    u_lp_match_c, u_lp_alloc_c, u_lp_hit_upd_c, u_lp_skip_hit_c;
-        logic                    lp_we_c, lp_re_c;
-        logic [WT_LP_W-1:0]      lp_addr_c;
+        logic                    lp_we_c, lp_u_re_c;
+        logic [WT_LP_W-1:0]      lp_waddr_c;
         logic [WT_LP_META_W-1:0] lp_wdata_c;
         logic                    q_lp_hit, q_lp_taken, q2_lp_hit, q2_lp_taken;
 
@@ -3980,10 +4049,12 @@ module mosaic_predictor #(
         assign q2_lp_tag = q2_pc_i[19:WT_LP_W+1];
         assign u_lp_idx  = upd_pc[WT_LP_W:1];
         assign u_lp_tag  = upd_pc[19:WT_LP_W+1];
+        assign lp_u_re_c = !rst && u_lp_en_c;
 
-        assign u_lp_tag_rd     = lp_dout_q[WT_LP_META_W-1:12];
-        assign u_lp_past_rd    = lp_dout_q[11:2];
-        assign u_lp_conf_rd    = lp_dout_q[1:0];
+        assign lp_u_row_c      = lp_u_byp_v_q ? lp_last_wr_q : lp_u_dout_q;
+        assign u_lp_tag_rd     = lp_u_row_c[WT_LP_META_W-1:12];
+        assign u_lp_past_rd    = lp_u_row_c[11:2];
+        assign u_lp_conf_rd    = lp_u_row_c[1:0];
         assign u_lp_arch_rd    = lp_arch_iter[lp_rmw_idx_q];
         assign u_lp_match_c    = lp_rmw_q && lp_valid[lp_rmw_idx_q] && (u_lp_tag_rd == lp_rmw_tag_q);
         assign u_lp_alloc_c    = lp_rmw_q && !lp_rmw_skip_q && !u_lp_match_c &&
@@ -3998,65 +4069,67 @@ module mosaic_predictor #(
           next_past_v = u_lp_past_rd;
           next_conf_v = 2'd0;
           lp_we_c     = 1'b0;
-          lp_re_c     = 1'b0;
-          lp_addr_c   = q_lp_idx;
-          lp_wdata_c  = lp_dout_q;
-          if (!rst) begin
-            if (u_lp_alloc_c || (u_lp_hit_upd_c && !lp_rmw_taken_q)) begin
-              lp_we_c   = 1'b1;
-              lp_addr_c = lp_rmw_idx_q;
-              if (u_lp_alloc_c) begin
-                lp_wdata_c = {lp_rmw_tag_q, 10'd0, 2'd0};
+          lp_waddr_c  = lp_rmw_idx_q;
+          lp_wdata_c  = lp_u_row_c;
+          if (!rst && (u_lp_alloc_c || (u_lp_hit_upd_c && !lp_rmw_taken_q))) begin
+            lp_we_c    = 1'b1;
+            lp_waddr_c = lp_rmw_idx_q;
+            if (u_lp_alloc_c) begin
+              lp_wdata_c = {lp_rmw_tag_q, 10'd0, 2'd0};
+            end else begin
+              if ((u_lp_arch_rd >= 10'd2) && (u_lp_past_rd == u_lp_arch_rd)) begin
+                next_past_v = u_lp_past_rd;
+                next_conf_v = (u_lp_conf_rd == 2'd3) ? 2'd3 : (u_lp_conf_rd + 2'd1);
+              end else if (u_lp_arch_rd >= 10'd2) begin
+                next_past_v = u_lp_arch_rd;
+                next_conf_v = 2'd1;
               end else begin
-                if ((u_lp_arch_rd >= 10'd2) && (u_lp_past_rd == u_lp_arch_rd)) begin
-                  next_past_v = u_lp_past_rd;
-                  next_conf_v = (u_lp_conf_rd == 2'd3) ? 2'd3 : (u_lp_conf_rd + 2'd1);
-                end else if (u_lp_arch_rd >= 10'd2) begin
-                  next_past_v = u_lp_arch_rd;
-                  next_conf_v = 2'd1;
-                end else begin
-                  next_past_v = u_lp_past_rd;
-                  next_conf_v = 2'd0;
-                end
-                lp_wdata_c = {u_lp_tag_rd, next_past_v, next_conf_v};
+                next_past_v = u_lp_past_rd;
+                next_conf_v = 2'd0;
               end
-            end else if (!lp_rmw_q && u_lp_en_c) begin
-              lp_re_c   = 1'b1;
-              lp_addr_c = u_lp_idx;
-            end else if (q_valid) begin
-              lp_re_c   = 1'b1;
-              lp_addr_c = q_lp_idx;
+              lp_wdata_c = {u_lp_tag_rd, next_past_v, next_conf_v};
             end
           end
         end
 
-        always_ff @(posedge clk) begin : ff_lp_meta_1rw
-          if (lp_we_c)      lp_meta_mem_q[lp_addr_c] <= lp_wdata_c;
-          else if (lp_re_c) lp_dout_q <= lp_meta_mem_q[lp_addr_c];
+        always_ff @(posedge clk) begin : ff_lp_meta_sdp
+          if (lp_we_c)            lp_meta_q[lp_waddr_c]  <= lp_wdata_c;
+          if (!rst && q_valid)    lp_q_dout_q            <= lp_meta_q[q_lp_idx];
+          if (lp_we_c)            lp_meta_q2[lp_waddr_c] <= lp_wdata_c;
+          if (!rst && q2_valid_i) lp_q2_dout_q           <= lp_meta_q2[q2_lp_idx];
+          if (lp_we_c)            lp_meta_u[lp_waddr_c]  <= lp_wdata_c;
+          if (lp_u_re_c)          lp_u_dout_q            <= lp_meta_u[u_lp_idx];
         end
 
-        assign f1_lp_meta_c = lp_byp_v_q ? lp_byp_q : lp_dout_q;
-        assign q_lp_hit     = q_valid_eff && lp_rd_ok_q && lp_valid[f1_q_lp_idx_q] &&
-                              (f1_lp_meta_c[WT_LP_META_W-1:12] == f1_q_lp_tag_q) &&
-                              (f1_lp_meta_c[1:0] >= 2'd2) && (f1_lp_meta_c[11:2] >= 10'd2);
-        assign q_lp_taken   = (lp_spec_iter[f1_q_lp_idx_q] != f1_lp_meta_c[11:2]);
-        assign q2_lp_hit    = q2_valid_eff && lp_q2_ok_q && lp_valid[f1_q_lp_idx_q] &&
-                              (f1_lp_meta_c[WT_LP_META_W-1:12] == f1_q2_lp_tag_q) &&
-                              (f1_lp_meta_c[1:0] >= 2'd2) && (f1_lp_meta_c[11:2] >= 10'd2);
-        assign q2_lp_taken  = (lp_spec_iter[f1_q_lp_idx_q] != f1_lp_meta_c[11:2]);
+        assign f1_lp_meta_c     = lp_byp_v_q    ? lp_last_wr_q : lp_q_dout_q;
+        assign f1_q2_lp_meta_c  = lp_q2_byp_v_q ? lp_last_wr_q : lp_q2_dout_q;
+        assign q_lp_hit         = q_valid_eff && lp_rd_ok_q && lp_valid[f1_q_lp_idx_q] &&
+                                  (f1_lp_meta_c[WT_LP_META_W-1:12] == f1_q_lp_tag_q) &&
+                                  (f1_lp_meta_c[1:0] >= 2'd2) && (f1_lp_meta_c[11:2] >= 10'd2);
+        assign q_lp_taken       = (lp_spec_iter[f1_q_lp_idx_q] != f1_lp_meta_c[11:2]);
+        assign q2_lp_hit        = q2_valid_eff && lp_q2_ok_q && lp_valid[f1_q2_lp_idx_q] &&
+                                  (f1_q2_lp_meta_c[WT_LP_META_W-1:12] == f1_q2_lp_tag_q) &&
+                                  (f1_q2_lp_meta_c[1:0] >= 2'd2) && (f1_q2_lp_meta_c[11:2] >= 10'd2);
+        assign q2_lp_eff_iter_c = (f1_q2_b1t_q && (f1_q2_lp_idx_q == f1_q_lp_idx_q))
+                                ? (lp_spec_iter[f1_q2_lp_idx_q] + 10'd1)
+                                : lp_spec_iter[f1_q2_lp_idx_q];
+        assign q2_lp_taken      = (q2_lp_eff_iter_c != f1_q2_lp_meta_c[11:2]);
 
         // F1 SC + LP + TAGE final direction assembly
         always_comb begin
-          logic [27:0] r0, r1, r2;
+          logic [27:0] r0, r1, r2, r20, r21, r22;
           logic [6:0]  d0, d1, d2, d20, d21, d22;
           logic        v0, v1, v2, v20, v21, v22;
           logic signed [7:0] s0, s1, s2, q_sc_sum, q2_sc_sum;
           logic        q_sc_mag_ok, q_sc_dir, q_sc_override;
           logic        q2_sc_mag_ok, q2_sc_dir, q2_sc_override;
 
-          r0 = sc0_byp_v_q ? sc0_byp_q : sc0_dout_q;
-          r1 = sc1_byp_v_q ? sc1_byp_q : sc1_dout_q;
-          r2 = sc2_byp_v_q ? sc2_byp_q : sc2_dout_q;
+          r0  = sc0_byp_v_q    ? sc0_last_wr_q : sc0_q_dout_q;
+          r1  = sc1_byp_v_q    ? sc1_last_wr_q : sc1_q_dout_q;
+          r2  = sc2_byp_v_q    ? sc2_last_wr_q : sc2_q_dout_q;
+          r20 = sc0_q2_byp_v_q ? sc0_last_wr_q : sc0_q2_dout_q;
+          r21 = sc1_q2_byp_v_q ? sc1_last_wr_q : sc1_q2_dout_q;
+          r22 = sc2_q2_byp_v_q ? sc2_last_wr_q : sc2_q2_dout_q;
 
           d0  = r0[7*f1_q_sc_l0_q +: 7];
           d1  = r1[7*f1_q_sc_l1_q +: 7];
@@ -4076,9 +4149,9 @@ module mosaic_predictor #(
           tage_dir_valid = q_valid_eff && (q_lp_hit || q_sc_override || q_prov_any);
           tage_dir_taken = q_lp_hit ? q_lp_taken : (q_sc_override ? q_sc_dir : q_tage_base_dir);
 
-          d20 = r0[7*f1_q2_sc_l0_q +: 7];
-          d21 = r1[7*f1_q2_sc_l1_q +: 7];
-          d22 = r2[7*f1_q2_sc_l2_q +: 7];
+          d20 = r20[7*f1_q2_sc_l0_q +: 7];
+          d21 = r21[7*f1_q2_sc_l1_q +: 7];
+          d22 = r22[7*f1_q2_sc_l2_q +: 7];
           v20 = q2_valid_eff && sc0_q2_ok_q && d20[6];
           v21 = q2_valid_eff && sc1_q2_ok_q && d21[6];
           v22 = q2_valid_eff && sc2_q2_ok_q && d22[6];
@@ -4095,21 +4168,25 @@ module mosaic_predictor #(
           tage2_dir_taken = q2_lp_hit ? q2_lp_taken : (q2_sc_override ? q2_sc_dir : q2_tage_base_dir);
         end
 
-        // -------------------------------- 3-table ITTAGE (6 x 1RW Sync SRAMs)
-        (* ram_style = "block" *) logic [67:0]     itt_tag0 [0:WT_ITT_ROWS-1];
-        (* ram_style = "block" *) logic [XLEN-1:0] itt_tgt0 [0:WT_ITT0_N-1];
-        (* ram_style = "block" *) logic [35:0]     itt_tag1 [0:WT_ITT_ROWS-1];
-        (* ram_style = "block" *) logic [XLEN-1:0] itt_tgt1 [0:WT_ITT12_N-1];
-        (* ram_style = "block" *) logic [35:0]     itt_tag2 [0:WT_ITT_ROWS-1];
-        (* ram_style = "block" *) logic [XLEN-1:0] itt_tgt2 [0:WT_ITT12_N-1];
+        // -------------------------------- 3-table ITTAGE (9 x pure 1R1W SDP SRAMs)
+        (* ram_style = "block" *) logic [67:0]     itt_tag0_q [0:WT_ITT_ROWS-1];
+        (* ram_style = "block" *) logic [67:0]     itt_tag0_u [0:WT_ITT_ROWS-1];
+        (* ram_style = "block" *) logic [XLEN-1:0] itt_tgt0   [0:WT_ITT0_N-1];
+        (* ram_style = "block" *) logic [35:0]     itt_tag1_q [0:WT_ITT_ROWS-1];
+        (* ram_style = "block" *) logic [35:0]     itt_tag1_u [0:WT_ITT_ROWS-1];
+        (* ram_style = "block" *) logic [XLEN-1:0] itt_tgt1   [0:WT_ITT12_N-1];
+        (* ram_style = "block" *) logic [35:0]     itt_tag2_q [0:WT_ITT_ROWS-1];
+        (* ram_style = "block" *) logic [35:0]     itt_tag2_u [0:WT_ITT_ROWS-1];
+        (* ram_style = "block" *) logic [XLEN-1:0] itt_tgt2   [0:WT_ITT12_N-1];
 
-        logic [67:0]             itt0_tag_dout_q, itt0_tag_byp_q;
-        logic [35:0]             itt1_tag_dout_q, itt1_tag_byp_q;
-        logic [35:0]             itt2_tag_dout_q, itt2_tag_byp_q;
+        logic [67:0]             itt0_tag_u_dout_q, itt0_tag_q_dout_q, itt0_tag_last_wr_q, itt0_tag_u_row_c;
+        logic [35:0]             itt1_tag_u_dout_q, itt1_tag_q_dout_q, itt1_tag_last_wr_q, itt1_tag_u_row_c;
+        logic [35:0]             itt2_tag_u_dout_q, itt2_tag_q_dout_q, itt2_tag_last_wr_q, itt2_tag_u_row_c;
         logic [XLEN-1:0]         itt0_tgt_dout_q, itt0_tgt_byp_q;
         logic [XLEN-1:0]         itt1_tgt_dout_q, itt1_tgt_byp_q;
         logic [XLEN-1:0]         itt2_tgt_dout_q, itt2_tgt_byp_q;
         logic                    itt0_tag_byp_v_q, itt1_tag_byp_v_q, itt2_tag_byp_v_q;
+        logic                    itt0_tag_u_byp_v_q, itt1_tag_u_byp_v_q, itt2_tag_u_byp_v_q;
         logic                    itt0_tgt_byp_v_q, itt1_tgt_byp_v_q, itt2_tgt_byp_v_q;
         logic                    itt0_rd_ok_q, itt1_rd_ok_q, itt2_rd_ok_q;
         logic [15:0]             f1_itt_tag0_q, f1_itt_tag1_q, f1_itt_tag2_q;
@@ -4134,9 +4211,10 @@ module mosaic_predictor #(
         logic [WT_ITT12_W-1:0]   q_itt_idx1, q_itt_idx2, u_itt_idx1, u_itt_idx2;
         logic [WT_ITT_ROW_W-1:0] q_itt_rrow0, q_itt_rrow1, q_itt_rrow2;
         logic [WT_ITT_ROW_W-1:0] u_itt_rrow0, u_itt_rrow1, u_itt_rrow2;
+        logic [WT_ITT_ROW_W-1:0] itt1_u_raddr_c, itt2_u_raddr_c;
         logic [15:0]             q_itt_tag0, q_itt_tag1, q_itt_tag2;
         logic [15:0]             u_itt_tag0, u_itt_tag1, u_itt_tag2;
-        logic                    q_itt_re_c;
+        logic                    q_itt_re_c, itt0_u_re_c, itt12_u_re_c;
         logic                    q_itt0_rdy_c, q_itt1_rdy_c, q_itt2_rdy_c;
         logic                    u_itt0_rdy_c, u_itt1_rdy_c, u_itt2_rdy_c;
         logic                    itt_rst_row_c, itt_age_rd_fire_c, itt_age_wr_fire_c;
@@ -4148,10 +4226,8 @@ module mosaic_predictor #(
         logic                    itt_prov1_c, itt_prov2_c, itt_prov3_c;
         logic                    itt_alloc0_c, itt_alloc1_c, itt_alloc2_c;
         logic                    itt_clru1_c, itt_clru2_c;
-        logic                    itt0_tag_we_c, itt0_tag_re_c;
-        logic                    itt1_tag_we_c, itt1_tag_re_c;
-        logic                    itt2_tag_we_c, itt2_tag_re_c;
-        logic [WT_ITT_ROW_W-1:0] itt0_tag_addr_c, itt1_tag_addr_c, itt2_tag_addr_c;
+        logic                    itt0_tag_we_c, itt1_tag_we_c, itt2_tag_we_c;
+        logic [WT_ITT_ROW_W-1:0] itt0_tag_waddr_c, itt1_tag_waddr_c, itt2_tag_waddr_c;
         logic [67:0]             itt0_tag_wdata_c;
         logic [35:0]             itt1_tag_wdata_c, itt2_tag_wdata_c;
         logic                    itt0_tgt_we_c, itt0_tgt_re_c;
@@ -4161,12 +4237,12 @@ module mosaic_predictor #(
         logic [WT_ITT12_W-1:0]   itt1_tgt_addr_c, itt2_tgt_addr_c;
 
         assign q_itt_re_c  = q_valid && q_is_indir_i;
-        assign q_itt_raw0  = q_pc[8:1] ^ spec_ghr128_q[7:0] ^ spec_phr16_q[7:0];
-        assign q_itt_raw1  = (q_pc[7:1] ^ spec_phr16_q[6:0]) ^
-                             ((spec_ghr128_q[6:0] ^ spec_ghr128_q[13:7]) ^ spec_ghr128_q[20:14]);
-        assign q_itt_raw2  = (q_pc[7:1] ^ spec_phr16_q[13:7]) ^
-                             ((spec_ghr128_q[27:21] ^ spec_ghr128_q[48:42]) ^
-                              (spec_ghr128_q[69:63] ^ spec_ghr128_q[90:84]));
+        assign q_itt_raw0  = q_pc[8:1] ^ f0_spec_ghr128_c[7:0] ^ f0_spec_phr16_c[7:0];
+        assign q_itt_raw1  = (q_pc[7:1] ^ f0_spec_phr16_c[6:0]) ^
+                             ((f0_spec_ghr128_c[6:0] ^ f0_spec_ghr128_c[13:7]) ^ f0_spec_ghr128_c[20:14]);
+        assign q_itt_raw2  = (q_pc[7:1] ^ f0_spec_phr16_c[13:7]) ^
+                             ((f0_spec_ghr128_c[27:21] ^ f0_spec_ghr128_c[48:42]) ^
+                              (f0_spec_ghr128_c[69:63] ^ f0_spec_ghr128_c[90:84]));
         assign q_itt_idx0  = WIDE_PRED ? q_itt_raw0[WT_ITT0_W-1:0]
                                        : (q_itt_raw0[WT_ITT0_W-1:0] ^ {{(WT_ITT0_W-1){1'b0}}, q_itt_raw0[7]});
         assign q_itt_idx1  = WIDE_PRED ? q_itt_raw1[WT_ITT12_W-1:0]
@@ -4176,12 +4252,12 @@ module mosaic_predictor #(
         assign q_itt_rrow0 = q_itt_idx0[WT_ITT0_W-1:2];
         assign q_itt_rrow1 = q_itt_idx1[WT_ITT12_W-1:1];
         assign q_itt_rrow2 = q_itt_idx2[WT_ITT12_W-1:1];
-        assign q_itt_tag0  = (q_pc[16:1] ^ q_pc[32:17]) ^ (spec_ghr128_q[15:0] ^ spec_phr16_q);
+        assign q_itt_tag0  = (q_pc[16:1] ^ q_pc[32:17]) ^ (f0_spec_ghr128_c[15:0] ^ f0_spec_phr16_c);
         assign q_itt_tag1  = (q_pc[16:1] ^ q_pc[32:17]) ^
-                             ((spec_ghr128_q[31:16] ^ spec_ghr128_q[15:0]) ^
-                              {spec_phr16_q[7:0], spec_phr16_q[15:8]});
-        assign q_itt_tag2  = (q_pc[16:1] ^ spec_phr16_q) ^
-                             ((spec_ghr128_q[63:48] ^ spec_ghr128_q[95:80]) ^ spec_ghr128_q[127:112]);
+                             ((f0_spec_ghr128_c[31:16] ^ f0_spec_ghr128_c[15:0]) ^
+                              {f0_spec_phr16_c[7:0], f0_spec_phr16_c[15:8]});
+        assign q_itt_tag2  = (q_pc[16:1] ^ f0_spec_phr16_c) ^
+                             ((f0_spec_ghr128_c[63:48] ^ f0_spec_ghr128_c[95:80]) ^ f0_spec_ghr128_c[127:112]);
 
         assign u_itt_raw0  = upd_pc[8:1] ^ eff_upd_ghr128[7:0] ^ upd_phr16_i[7:0];
         assign u_itt_raw1  = (upd_pc[7:1] ^ upd_phr16_i[6:0]) ^
@@ -4211,13 +4287,21 @@ module mosaic_predictor #(
         assign u_itt0_rdy_c      = !itt_rst_scrub_q || (u_itt_rrow0 < itt_scrub_ptr_q);
         assign u_itt1_rdy_c      = !itt_rst_scrub_q || (u_itt_rrow1 < itt_scrub_ptr_q);
         assign u_itt2_rdy_c      = !itt_rst_scrub_q || (u_itt_rrow2 < itt_scrub_ptr_q);
-        assign itt_rst_row_c     = !rst && !itt_rmw_q && itt_rst_scrub_q && !u_itt_en_c;
+        assign itt_rst_row_c     = !rst && !itt_rmw_q && itt_rst_scrub_q;
         assign itt_age_wr_fire_c = !rst && !itt_rmw_q && !itt_rst_scrub_q && itt_age_active_q && itt_age_rd_q;
-        assign itt_age_rd_fire_c = !rst && !itt_rmw_q && !itt_rst_scrub_q && itt_age_active_q && !itt_age_rd_q && !u_itt_en_c;
+        assign itt_age_rd_fire_c = !rst && !itt_rst_scrub_q && itt_age_active_q && !itt_age_rd_q && !u_itt_en_c;
+        assign itt0_u_re_c       = !rst && u_itt_en_c;
+        assign itt12_u_re_c      = (!rst && u_itt_en_c) || itt_age_rd_fire_c;
+        assign itt1_u_raddr_c    = u_itt_en_c ? u_itt_rrow1 : itt_scrub_ptr_q;
+        assign itt2_u_raddr_c    = u_itt_en_c ? u_itt_rrow2 : itt_scrub_ptr_q;
 
-        assign u_itt_rd0  = itt0_tag_dout_q[17*itt_rmw_idx0_q[1:0] +: 17];
-        assign u_itt_rd1  = itt_rmw_idx1_q[0] ? itt1_tag_dout_q[35:18] : itt1_tag_dout_q[17:0];
-        assign u_itt_rd2  = itt_rmw_idx2_q[0] ? itt2_tag_dout_q[35:18] : itt2_tag_dout_q[17:0];
+        assign itt0_tag_u_row_c = itt0_tag_u_byp_v_q ? itt0_tag_last_wr_q : itt0_tag_u_dout_q;
+        assign itt1_tag_u_row_c = itt1_tag_u_byp_v_q ? itt1_tag_last_wr_q : itt1_tag_u_dout_q;
+        assign itt2_tag_u_row_c = itt2_tag_u_byp_v_q ? itt2_tag_last_wr_q : itt2_tag_u_dout_q;
+
+        assign u_itt_rd0  = itt0_tag_u_row_c[17*itt_rmw_idx0_q[1:0] +: 17];
+        assign u_itt_rd1  = itt_rmw_idx1_q[0] ? itt1_tag_u_row_c[35:18] : itt1_tag_u_row_c[17:0];
+        assign u_itt_rd2  = itt_rmw_idx2_q[0] ? itt2_tag_u_row_c[35:18] : itt2_tag_u_row_c[17:0];
         assign u_itt_v0   = itt_rmw_q && u_itt_rd0[16] && itt_rmw_rdy0_q;
         assign u_itt_v1   = itt_rmw_q && u_itt_rd1[17] && itt_rmw_rdy1_q;
         assign u_itt_v2   = itt_rmw_q && u_itt_rd2[17] && itt_rmw_rdy2_q;
@@ -4247,110 +4331,95 @@ module mosaic_predictor #(
           slot1_v = u_itt_rd1;
           slot2_v = u_itt_rd2;
 
-          itt0_tag_we_c = 1'b0; itt0_tag_re_c = 1'b0; itt0_tag_addr_c = q_itt_rrow0; itt0_tag_wdata_c = itt0_tag_dout_q;
-          itt1_tag_we_c = 1'b0; itt1_tag_re_c = 1'b0; itt1_tag_addr_c = q_itt_rrow1; itt1_tag_wdata_c = itt1_tag_dout_q;
-          itt2_tag_we_c = 1'b0; itt2_tag_re_c = 1'b0; itt2_tag_addr_c = q_itt_rrow2; itt2_tag_wdata_c = itt2_tag_dout_q;
-          itt0_tgt_we_c = 1'b0; itt0_tgt_re_c = 1'b0; itt0_tgt_addr_c = q_itt_idx0;
-          itt1_tgt_we_c = 1'b0; itt1_tgt_re_c = 1'b0; itt1_tgt_addr_c = q_itt_idx1;
-          itt2_tgt_we_c = 1'b0; itt2_tgt_re_c = 1'b0; itt2_tgt_addr_c = q_itt_idx2;
+          itt0_tag_we_c = 1'b0; itt0_tag_waddr_c = itt_rmw_idx0_q[WT_ITT0_W-1:2]; itt0_tag_wdata_c = itt0_tag_u_row_c;
+          itt1_tag_we_c = 1'b0; itt1_tag_waddr_c = itt_rmw_idx1_q[WT_ITT12_W-1:1]; itt1_tag_wdata_c = itt1_tag_u_row_c;
+          itt2_tag_we_c = 1'b0; itt2_tag_waddr_c = itt_rmw_idx2_q[WT_ITT12_W-1:1]; itt2_tag_wdata_c = itt2_tag_u_row_c;
+          itt0_tgt_we_c = 1'b0; itt0_tgt_re_c = !rst && q_itt_re_c; itt0_tgt_addr_c = itt_rmw_idx0_q;
+          itt1_tgt_we_c = 1'b0; itt1_tgt_re_c = !rst && q_itt_re_c; itt1_tgt_addr_c = itt_rmw_idx1_q;
+          itt2_tgt_we_c = 1'b0; itt2_tgt_re_c = !rst && q_itt_re_c; itt2_tgt_addr_c = itt_rmw_idx2_q;
 
           if (!rst) begin
             if (itt_alloc0_c) begin
-              itt0_tag_we_c   = 1'b1;
-              itt0_tag_addr_c = itt_rmw_idx0_q[WT_ITT0_W-1:2];
+              itt0_tag_we_c    = 1'b1;
+              itt0_tag_waddr_c = itt_rmw_idx0_q[WT_ITT0_W-1:2];
               itt0_tag_wdata_c[17*itt_rmw_idx0_q[1:0] +: 17] = {1'b1, itt_rmw_tag0_q};
             end else if (itt_rst_row_c) begin
-              itt0_tag_we_c = 1'b1; itt0_tag_addr_c = itt_scrub_ptr_q; itt0_tag_wdata_c = 68'd0;
-            end else if (!itt_rmw_q && u_itt_en_c) begin
-              itt0_tag_re_c = 1'b1; itt0_tag_addr_c = u_itt_rrow0;
-            end else if (q_itt_re_c) begin
-              itt0_tag_re_c = 1'b1; itt0_tag_addr_c = q_itt_rrow0;
+              itt0_tag_we_c = 1'b1; itt0_tag_waddr_c = itt_scrub_ptr_q; itt0_tag_wdata_c = 68'd0;
             end
 
             if (itt_alloc1_c || itt_prov2_c || itt_clru1_c) begin
-              itt1_tag_we_c   = 1'b1;
-              itt1_tag_addr_c = itt_rmw_idx1_q[WT_ITT12_W-1:1];
+              itt1_tag_we_c    = 1'b1;
+              itt1_tag_waddr_c = itt_rmw_idx1_q[WT_ITT12_W-1:1];
               if (itt_alloc1_c)     slot1_v = {1'b1, 1'b0, itt_rmw_tag1_q};
               else if (itt_prov2_c) slot1_v = {1'b1, !itt_rmw_mispred_q, u_itt_rd1[15:0]};
               else                  slot1_v = {u_itt_rd1[17], 1'b0, u_itt_rd1[15:0]};
               if (itt_rmw_idx1_q[0]) itt1_tag_wdata_c[35:18] = slot1_v;
               else                   itt1_tag_wdata_c[17:0]  = slot1_v;
             end else if (itt_rst_row_c) begin
-              itt1_tag_we_c = 1'b1; itt1_tag_addr_c = itt_scrub_ptr_q; itt1_tag_wdata_c = 36'd0;
+              itt1_tag_we_c = 1'b1; itt1_tag_waddr_c = itt_scrub_ptr_q; itt1_tag_wdata_c = 36'd0;
             end else if (itt_age_wr_fire_c) begin
               itt1_tag_we_c    = 1'b1;
-              itt1_tag_addr_c  = itt_scrub_ptr_q;
-              itt1_tag_wdata_c = {itt1_tag_dout_q[35], 1'b0, itt1_tag_dout_q[33:18],
-                                  itt1_tag_dout_q[17], 1'b0, itt1_tag_dout_q[15:0]};
-            end else if (!itt_rmw_q && u_itt_en_c) begin
-              itt1_tag_re_c = 1'b1; itt1_tag_addr_c = u_itt_rrow1;
-            end else if (itt_age_rd_fire_c) begin
-              itt1_tag_re_c = 1'b1; itt1_tag_addr_c = itt_scrub_ptr_q;
-            end else if (q_itt_re_c) begin
-              itt1_tag_re_c = 1'b1; itt1_tag_addr_c = q_itt_rrow1;
+              itt1_tag_waddr_c = itt_scrub_ptr_q;
+              itt1_tag_wdata_c = {itt1_tag_u_row_c[35], 1'b0, itt1_tag_u_row_c[33:18],
+                                  itt1_tag_u_row_c[17], 1'b0, itt1_tag_u_row_c[15:0]};
             end
 
             if (itt_alloc2_c || itt_prov3_c || itt_clru2_c) begin
-              itt2_tag_we_c   = 1'b1;
-              itt2_tag_addr_c = itt_rmw_idx2_q[WT_ITT12_W-1:1];
+              itt2_tag_we_c    = 1'b1;
+              itt2_tag_waddr_c = itt_rmw_idx2_q[WT_ITT12_W-1:1];
               if (itt_alloc2_c)     slot2_v = {1'b1, 1'b0, itt_rmw_tag2_q};
               else if (itt_prov3_c) slot2_v = {1'b1, !itt_rmw_mispred_q, u_itt_rd2[15:0]};
               else                  slot2_v = {u_itt_rd2[17], 1'b0, u_itt_rd2[15:0]};
               if (itt_rmw_idx2_q[0]) itt2_tag_wdata_c[35:18] = slot2_v;
               else                   itt2_tag_wdata_c[17:0]  = slot2_v;
             end else if (itt_rst_row_c) begin
-              itt2_tag_we_c = 1'b1; itt2_tag_addr_c = itt_scrub_ptr_q; itt2_tag_wdata_c = 36'd0;
+              itt2_tag_we_c = 1'b1; itt2_tag_waddr_c = itt_scrub_ptr_q; itt2_tag_wdata_c = 36'd0;
             end else if (itt_age_wr_fire_c) begin
               itt2_tag_we_c    = 1'b1;
-              itt2_tag_addr_c  = itt_scrub_ptr_q;
-              itt2_tag_wdata_c = {itt2_tag_dout_q[35], 1'b0, itt2_tag_dout_q[33:18],
-                                  itt2_tag_dout_q[17], 1'b0, itt2_tag_dout_q[15:0]};
-            end else if (!itt_rmw_q && u_itt_en_c) begin
-              itt2_tag_re_c = 1'b1; itt2_tag_addr_c = u_itt_rrow2;
-            end else if (itt_age_rd_fire_c) begin
-              itt2_tag_re_c = 1'b1; itt2_tag_addr_c = itt_scrub_ptr_q;
-            end else if (q_itt_re_c) begin
-              itt2_tag_re_c = 1'b1; itt2_tag_addr_c = q_itt_rrow2;
+              itt2_tag_waddr_c = itt_scrub_ptr_q;
+              itt2_tag_wdata_c = {itt2_tag_u_row_c[35], 1'b0, itt2_tag_u_row_c[33:18],
+                                  itt2_tag_u_row_c[17], 1'b0, itt2_tag_u_row_c[15:0]};
             end
 
             if (itt_prov1_c || itt_alloc0_c) begin
               itt0_tgt_we_c = 1'b1; itt0_tgt_addr_c = itt_rmw_idx0_q;
-            end else if (q_itt_re_c) begin
-              itt0_tgt_re_c = 1'b1; itt0_tgt_addr_c = q_itt_idx0;
             end
 
             if (itt_prov2_c || itt_alloc1_c) begin
               itt1_tgt_we_c = 1'b1; itt1_tgt_addr_c = itt_rmw_idx1_q;
-            end else if (q_itt_re_c) begin
-              itt1_tgt_re_c = 1'b1; itt1_tgt_addr_c = q_itt_idx1;
             end
 
             if (itt_prov3_c || itt_alloc2_c) begin
               itt2_tgt_we_c = 1'b1; itt2_tgt_addr_c = itt_rmw_idx2_q;
-            end else if (q_itt_re_c) begin
-              itt2_tgt_re_c = 1'b1; itt2_tgt_addr_c = q_itt_idx2;
             end
           end
         end
 
-        always_ff @(posedge clk) begin : ff_itt_1rw
-          if (itt0_tag_we_c)      itt_tag0[itt0_tag_addr_c] <= itt0_tag_wdata_c;
-          else if (itt0_tag_re_c) itt0_tag_dout_q <= itt_tag0[itt0_tag_addr_c];
+        // Pure 1R1W SDP BRAM/SRAMs for ITTAGE tags (`q`, `u`) + targets
+        always_ff @(posedge clk) begin : ff_itt_sdp
+          if (itt0_tag_we_c)      itt_tag0_q[itt0_tag_waddr_c] <= itt0_tag_wdata_c;
+          if (!rst && q_itt_re_c) itt0_tag_q_dout_q            <= itt_tag0_q[q_itt_rrow0];
+          if (itt0_tag_we_c)      itt_tag0_u[itt0_tag_waddr_c] <= itt0_tag_wdata_c;
+          if (itt0_u_re_c)        itt0_tag_u_dout_q            <= itt_tag0_u[u_itt_rrow0];
 
-          if (itt1_tag_we_c)      itt_tag1[itt1_tag_addr_c] <= itt1_tag_wdata_c;
-          else if (itt1_tag_re_c) itt1_tag_dout_q <= itt_tag1[itt1_tag_addr_c];
+          if (itt1_tag_we_c)      itt_tag1_q[itt1_tag_waddr_c] <= itt1_tag_wdata_c;
+          if (!rst && q_itt_re_c) itt1_tag_q_dout_q            <= itt_tag1_q[q_itt_rrow1];
+          if (itt1_tag_we_c)      itt_tag1_u[itt1_tag_waddr_c] <= itt1_tag_wdata_c;
+          if (itt12_u_re_c)       itt1_tag_u_dout_q            <= itt_tag1_u[itt1_u_raddr_c];
 
-          if (itt2_tag_we_c)      itt_tag2[itt2_tag_addr_c] <= itt2_tag_wdata_c;
-          else if (itt2_tag_re_c) itt2_tag_dout_q <= itt_tag2[itt2_tag_addr_c];
+          if (itt2_tag_we_c)      itt_tag2_q[itt2_tag_waddr_c] <= itt2_tag_wdata_c;
+          if (!rst && q_itt_re_c) itt2_tag_q_dout_q            <= itt_tag2_q[q_itt_rrow2];
+          if (itt2_tag_we_c)      itt_tag2_u[itt2_tag_waddr_c] <= itt2_tag_wdata_c;
+          if (itt12_u_re_c)       itt2_tag_u_dout_q            <= itt_tag2_u[itt2_u_raddr_c];
 
           if (itt0_tgt_we_c)      itt_tgt0[itt0_tgt_addr_c] <= itt_rmw_target_q;
-          else if (itt0_tgt_re_c) itt0_tgt_dout_q <= itt_tgt0[itt0_tgt_addr_c];
+          if (itt0_tgt_re_c)      itt0_tgt_dout_q           <= itt_tgt0[q_itt_idx0];
 
           if (itt1_tgt_we_c)      itt_tgt1[itt1_tgt_addr_c] <= itt_rmw_target_q;
-          else if (itt1_tgt_re_c) itt1_tgt_dout_q <= itt_tgt1[itt1_tgt_addr_c];
+          if (itt1_tgt_re_c)      itt1_tgt_dout_q           <= itt_tgt1[q_itt_idx1];
 
           if (itt2_tgt_we_c)      itt_tgt2[itt2_tgt_addr_c] <= itt_rmw_target_q;
-          else if (itt2_tgt_re_c) itt2_tgt_dout_q <= itt_tgt2[itt2_tgt_addr_c];
+          if (itt2_tgt_re_c)      itt2_tgt_dout_q           <= itt_tgt2[q_itt_idx2];
         end
 
         always_comb begin
@@ -4362,9 +4431,9 @@ module mosaic_predictor #(
           /* verilator lint_on UNUSEDSIGNAL */
           logic            h0, h1, h2;
           logic [XLEN-1:0] t0, t1, t2;
-          r0 = itt0_tag_byp_v_q ? itt0_tag_byp_q : itt0_tag_dout_q;
-          r1 = itt1_tag_byp_v_q ? itt1_tag_byp_q : itt1_tag_dout_q;
-          r2 = itt2_tag_byp_v_q ? itt2_tag_byp_q : itt2_tag_dout_q;
+          r0 = itt0_tag_byp_v_q ? itt0_tag_last_wr_q : itt0_tag_q_dout_q;
+          r1 = itt1_tag_byp_v_q ? itt1_tag_last_wr_q : itt1_tag_q_dout_q;
+          r2 = itt2_tag_byp_v_q ? itt2_tag_last_wr_q : itt2_tag_q_dout_q;
           d0 = r0[17*f1_itt_l0_q +: 17];
           d1 = f1_itt_l1_q ? r1[35:18] : r1[17:0];
           d2 = f1_itt_l2_q ? r2[35:18] : r2[17:0];
@@ -4419,8 +4488,10 @@ module mosaic_predictor #(
               wt_rmw_idx_q[t] <= {WT_TAGE_W{1'b0}};
               wt_rmw_tag_q[t] <= 11'd0;
             end
+            sc0_last_wr_q    <= 28'd0; sc1_last_wr_q <= 28'd0; sc2_last_wr_q <= 28'd0;
             sc0_byp_v_q      <= 1'b0; sc1_byp_v_q <= 1'b0; sc2_byp_v_q <= 1'b0;
-            sc0_byp_q        <= 28'd0; sc1_byp_q <= 28'd0; sc2_byp_q <= 28'd0;
+            sc0_q2_byp_v_q   <= 1'b0; sc1_q2_byp_v_q <= 1'b0; sc2_q2_byp_v_q <= 1'b0;
+            sc0_u_byp_v_q    <= 1'b0; sc1_u_byp_v_q <= 1'b0; sc2_u_byp_v_q <= 1'b0;
             sc0_rd_ok_q      <= 1'b0; sc1_rd_ok_q <= 1'b0; sc2_rd_ok_q <= 1'b0;
             sc0_q2_ok_q      <= 1'b0; sc1_q2_ok_q <= 1'b0; sc2_q2_ok_q <= 1'b0;
             f1_q_sc_l0_q     <= 2'd0; f1_q_sc_l1_q <= 2'd0; f1_q_sc_l2_q <= 2'd0;
@@ -4433,11 +4504,15 @@ module mosaic_predictor #(
             lp_rmw_skip_q    <= 1'b0;
             lp_rmw_bwd_q     <= 1'b0;
             lp_rmw_rec_q     <= 1'b0;
+            lp_last_wr_q     <= {WT_LP_META_W{1'b0}};
             lp_byp_v_q       <= 1'b0;
-            lp_byp_q         <= {WT_LP_META_W{1'b0}};
+            lp_q2_byp_v_q    <= 1'b0;
+            lp_u_byp_v_q     <= 1'b0;
             lp_rd_ok_q       <= 1'b0;
             lp_q2_ok_q       <= 1'b0;
+            f1_q2_b1t_q      <= 1'b0;
             f1_q_lp_idx_q    <= {WT_LP_W{1'b0}};
+            f1_q2_lp_idx_q   <= {WT_LP_W{1'b0}};
             f1_q_lp_tag_q    <= {WT_LP_TAG_W{1'b0}};
             f1_q2_lp_tag_q   <= {WT_LP_TAG_W{1'b0}};
             itt_age_active_q <= 1'b0;
@@ -4455,35 +4530,18 @@ module mosaic_predictor #(
             itt_rmw_rdy0_q   <= 1'b0;
             itt_rmw_rdy1_q   <= 1'b0;
             itt_rmw_rdy2_q   <= 1'b0;
-            itt0_tag_byp_v_q <= 1'b0; itt1_tag_byp_v_q <= 1'b0; itt2_tag_byp_v_q <= 1'b0;
-            itt0_tgt_byp_v_q <= 1'b0; itt1_tgt_byp_v_q <= 1'b0; itt2_tgt_byp_v_q <= 1'b0;
-            itt0_tag_byp_q   <= 68'd0; itt1_tag_byp_q <= 36'd0; itt2_tag_byp_q <= 36'd0;
-            itt0_tgt_byp_q   <= {XLEN{1'b0}}; itt1_tgt_byp_q <= {XLEN{1'b0}}; itt2_tgt_byp_q <= {XLEN{1'b0}};
-            itt0_rd_ok_q     <= 1'b0; itt1_rd_ok_q <= 1'b0; itt2_rd_ok_q <= 1'b0;
-            f1_itt_tag0_q    <= 16'd0; f1_itt_tag1_q <= 16'd0; f1_itt_tag2_q <= 16'd0;
-            f1_itt_l0_q      <= 2'd0; f1_itt_l1_q <= 1'b0; f1_itt_l2_q <= 1'b0;
+            itt0_tag_last_wr_q <= 68'd0; itt1_tag_last_wr_q <= 36'd0; itt2_tag_last_wr_q <= 36'd0;
+            itt0_tag_byp_v_q   <= 1'b0; itt1_tag_byp_v_q <= 1'b0; itt2_tag_byp_v_q <= 1'b0;
+            itt0_tag_u_byp_v_q <= 1'b0; itt1_tag_u_byp_v_q <= 1'b0; itt2_tag_u_byp_v_q <= 1'b0;
+            itt0_tgt_byp_v_q   <= 1'b0; itt1_tgt_byp_v_q <= 1'b0; itt2_tgt_byp_v_q <= 1'b0;
+            itt0_tgt_byp_q     <= {XLEN{1'b0}}; itt1_tgt_byp_q <= {XLEN{1'b0}}; itt2_tgt_byp_q <= {XLEN{1'b0}};
+            itt0_rd_ok_q       <= 1'b0; itt1_rd_ok_q <= 1'b0; itt2_rd_ok_q <= 1'b0;
+            f1_itt_tag0_q      <= 16'd0; f1_itt_tag1_q <= 16'd0; f1_itt_tag2_q <= 16'd0;
+            f1_itt_l0_q        <= 2'd0; f1_itt_l1_q <= 1'b0; f1_itt_l2_q <= 1'b0;
           end else begin
-            // GHR & PHR maintenance
-            if (ghr_recover_i) begin
-              if (upd_valid && upd_is_branch) begin
-                spec_ghr128_q <= {eff_upd_ghr128[126:0], upd_taken};
-                spec_phr16_q  <= upd_taken ? {upd_phr16_i[14:0], upd_pc[2] ^ upd_pc[1]} : upd_phr16_i;
-              end else begin
-                spec_ghr128_q <= eff_upd_ghr128;
-                spec_phr16_q  <= upd_phr16_i;
-              end
-            end else if (spec_br_valid_i && spec_br2_valid_i) begin
-              spec_ghr128_q <= {spec_ghr128_q[125:0], spec_br_taken_i, spec_br2_taken_i};
-              if (spec_br_taken_i && spec_br2_taken_i)
-                spec_phr16_q <= {spec_phr16_q[13:0], q_pc[2] ^ q_pc[1], q2_pc_i[2] ^ q2_pc_i[1]};
-              else if (spec_br_taken_i)
-                spec_phr16_q <= {spec_phr16_q[14:0], q_pc[2] ^ q_pc[1]};
-              else if (spec_br2_taken_i)
-                spec_phr16_q <= {spec_phr16_q[14:0], q2_pc_i[2] ^ q2_pc_i[1]};
-            end else if (spec_br_valid_i) begin
-              spec_ghr128_q <= {spec_ghr128_q[126:0], spec_br_taken_i};
-              spec_phr16_q  <= spec_br_taken_i ? {spec_phr16_q[14:0], q_pc[2] ^ q_pc[1]} : spec_phr16_q;
-            end
+            // GHR & PHR maintenance (uses shared next-state computed in p_wt_sync_next_ghr)
+            spec_ghr128_q <= f0_spec_ghr128_c;
+            spec_phr16_q  <= f0_spec_phr16_c;
 
             // BTB Way 1 valid/LRU + F0->F1 bypass
             if (wt_btb_w1_we_c) begin
@@ -4496,7 +4554,7 @@ module mosaic_predictor #(
               btb_w1_byp_v_q <= 1'b1;
               btb_w1_byp_q   <= btb_w1_sram_wdata_c;
               btb_w1_rd_ok_q <= 1'b1;
-            end else if (!wt_btb_w1_we_c && q_valid && q_btb_idx_ok) begin
+            end else if (q_valid && q_btb_idx_ok) begin
               btb_w1_byp_v_q <= 1'b0;
               btb_w1_rd_ok_q <= btb_w1_valid[q_btb_idx];
             end else begin
@@ -4504,9 +4562,24 @@ module mosaic_predictor #(
               btb_w1_rd_ok_q <= 1'b0;
             end
 
-            // TAGE + SC 2-phase 1RW RMW + scrubbers
+            // TAGE + SC pipelined 1-update/cycle RMW + scrubbers
+            wt_rmw_q <= wt_upd_en_c;
+            if (wt_upd_en_c) begin
+              wt_rmw_rdy_q     <= u_row_ready_c;
+              wt_rmw_sc_idx0_q <= u_sc_idx0;
+              wt_rmw_sc_idx1_q <= u_sc_idx1;
+              wt_rmw_sc_idx2_q <= u_sc_idx2;
+              wt_rmw_sc_rdy0_q <= u_sc0_rdy_c;
+              wt_rmw_sc_rdy1_q <= u_sc1_rdy_c;
+              wt_rmw_sc_rdy2_q <= u_sc2_rdy_c;
+              wt_rmw_taken_q   <= upd_taken;
+              wt_rmw_mispred_q <= upd_mispred_i;
+              for (int t = 1; t <= 6; t++) begin
+                wt_rmw_idx_q[t] <= u_idx[t];
+                wt_rmw_tag_q[t] <= u_tag[t];
+              end
+            end
             if (wt_rmw_q) begin
-              wt_rmw_q    <= 1'b0;
               tage_tick_q <= tage_tick_q + 15'd1;
               if ((u_sc_v0 || u_sc_v1 || u_sc_v2) && u_sc_mag_ok && (u_sc_dir != u_tage_base_dir)) begin
                 if (u_sc_dir == wt_rmw_taken_q) begin
@@ -4527,92 +4600,73 @@ module mosaic_predictor #(
                 wt_age_rd_q     <= 1'b0;
                 wt_scrub_ptr_q  <= {WT_TAGE_ROW_W{1'b0}};
               end
-            end else begin
-              if (wt_upd_en_c) begin
-                wt_rmw_q         <= 1'b1;
-                wt_rmw_rdy_q     <= u_row_ready_c;
-                wt_rmw_sc_idx0_q <= u_sc_idx0;
-                wt_rmw_sc_idx1_q <= u_sc_idx1;
-                wt_rmw_sc_idx2_q <= u_sc_idx2;
-                wt_rmw_sc_rdy0_q <= u_sc0_rdy_c;
-                wt_rmw_sc_rdy1_q <= u_sc1_rdy_c;
-                wt_rmw_sc_rdy2_q <= u_sc2_rdy_c;
-                wt_rmw_taken_q   <= upd_taken;
-                wt_rmw_mispred_q <= upd_mispred_i;
-                for (int t = 1; t <= 6; t++) begin
-                  wt_rmw_idx_q[t] <= u_idx[t];
-                  wt_rmw_tag_q[t] <= u_tag[t];
-                end
-              end
-              if (wt_rst_row_c) begin
-                if (wt_scrub_ptr_q == {WT_TAGE_ROW_W{1'b1}}) begin
-                  wt_rst_scrub_q <= 1'b0;
-                  wt_scrub_ptr_q <= {WT_TAGE_ROW_W{1'b0}};
-                end else wt_scrub_ptr_q <= wt_scrub_ptr_q + WT_TAGE_ROW_W'(1);
-              end else if (wt_age_wr_fire_c) begin
-                wt_age_rd_q <= 1'b0;
-                if (wt_scrub_ptr_q == {WT_TAGE_ROW_W{1'b1}}) begin
-                  wt_age_active_q <= 1'b0;
-                  wt_scrub_ptr_q  <= {WT_TAGE_ROW_W{1'b0}};
-                end else wt_scrub_ptr_q <= wt_scrub_ptr_q + WT_TAGE_ROW_W'(1);
-              end else if (wt_age_rd_fire_c) begin
-                wt_age_rd_q <= 1'b1;
-              end
-              if (sc_rst_row_c) begin
-                if (sc_scrub_ptr_q == {WT_SC_ROW_W{1'b1}}) begin
-                  sc_rst_scrub_q <= 1'b0;
-                  sc_scrub_ptr_q <= {WT_SC_ROW_W{1'b0}};
-                end else sc_scrub_ptr_q <= sc_scrub_ptr_q + WT_SC_ROW_W'(1);
-              end
+            end
+            if (wt_rst_row_c) begin
+              if (wt_scrub_ptr_q == {WT_TAGE_ROW_W{1'b1}}) begin
+                wt_rst_scrub_q <= 1'b0;
+                wt_scrub_ptr_q <= {WT_TAGE_ROW_W{1'b0}};
+              end else wt_scrub_ptr_q <= wt_scrub_ptr_q + WT_TAGE_ROW_W'(1);
+            end else if (wt_age_wr_fire_c) begin
+              wt_age_rd_q <= 1'b0;
+              if (wt_scrub_ptr_q == {WT_TAGE_ROW_W{1'b1}}) begin
+                wt_age_active_q <= 1'b0;
+                wt_scrub_ptr_q  <= {WT_TAGE_ROW_W{1'b0}};
+              end else wt_scrub_ptr_q <= wt_scrub_ptr_q + WT_TAGE_ROW_W'(1);
+            end else if (wt_age_rd_fire_c) begin
+              wt_age_rd_q <= 1'b1;
+            end
+            if (sc_rst_row_c) begin
+              if (sc_scrub_ptr_q == {WT_SC_ROW_W{1'b1}}) begin
+                sc_rst_scrub_q <= 1'b0;
+                sc_scrub_ptr_q <= {WT_SC_ROW_W{1'b0}};
+              end else sc_scrub_ptr_q <= sc_scrub_ptr_q + WT_SC_ROW_W'(1);
             end
 
-            // SC F0->F1 bypass & lane tracking
+            // SC independent bypasses for u, q, and q2
             f1_q_sc_l0_q  <= q_sc_idx0[1:0];  f1_q_sc_l1_q  <= q_sc_idx1[1:0];  f1_q_sc_l2_q  <= q_sc_idx2[1:0];
             f1_q2_sc_l0_q <= q2_sc_idx0[1:0]; f1_q2_sc_l1_q <= q2_sc_idx1[1:0]; f1_q2_sc_l2_q <= q2_sc_idx2[1:0];
-            if (sc0_we_c && q_valid && (sc0_addr_c == q_sc_rrow0)) begin
-              sc0_byp_v_q <= 1'b1; sc0_byp_q <= sc0_wdata_c; sc0_rd_ok_q <= 1'b1;
-              sc0_q2_ok_q <= q2_valid_i && (q2_sc_rrow0 == q_sc_rrow0);
-            end else if (!sc0_we_c && sc0_re_c && q_valid && (sc0_addr_c == q_sc_rrow0)) begin
-              sc0_byp_v_q <= 1'b0; sc0_rd_ok_q <= q_sc0_rdy_c;
-              sc0_q2_ok_q <= q2_valid_i && q_sc0_rdy_c && (q2_sc_rrow0 == q_sc_rrow0);
-            end else begin
-              sc0_byp_v_q <= 1'b0; sc0_rd_ok_q <= 1'b0; sc0_q2_ok_q <= 1'b0;
-            end
-            if (sc1_we_c && q_valid && (sc1_addr_c == q_sc_rrow1)) begin
-              sc1_byp_v_q <= 1'b1; sc1_byp_q <= sc1_wdata_c; sc1_rd_ok_q <= 1'b1;
-              sc1_q2_ok_q <= q2_valid_i && (q2_sc_rrow1 == q_sc_rrow1);
-            end else if (!sc1_we_c && sc1_re_c && q_valid && (sc1_addr_c == q_sc_rrow1)) begin
-              sc1_byp_v_q <= 1'b0; sc1_rd_ok_q <= q_sc1_rdy_c;
-              sc1_q2_ok_q <= q2_valid_i && q_sc1_rdy_c && (q2_sc_rrow1 == q_sc_rrow1);
-            end else begin
-              sc1_byp_v_q <= 1'b0; sc1_rd_ok_q <= 1'b0; sc1_q2_ok_q <= 1'b0;
-            end
-            if (sc2_we_c && q_valid && (sc2_addr_c == q_sc_rrow2)) begin
-              sc2_byp_v_q <= 1'b1; sc2_byp_q <= sc2_wdata_c; sc2_rd_ok_q <= 1'b1;
-              sc2_q2_ok_q <= q2_valid_i && (q2_sc_rrow2 == q_sc_rrow2);
-            end else if (!sc2_we_c && sc2_re_c && q_valid && (sc2_addr_c == q_sc_rrow2)) begin
-              sc2_byp_v_q <= 1'b0; sc2_rd_ok_q <= q_sc2_rdy_c;
-              sc2_q2_ok_q <= q2_valid_i && q_sc2_rdy_c && (q2_sc_rrow2 == q_sc_rrow2);
-            end else begin
-              sc2_byp_v_q <= 1'b0; sc2_rd_ok_q <= 1'b0; sc2_q2_ok_q <= 1'b0;
-            end
+            if (sc0_we_c) sc0_last_wr_q <= sc0_wdata_c;
+            if (sc1_we_c) sc1_last_wr_q <= sc1_wdata_c;
+            if (sc2_we_c) sc2_last_wr_q <= sc2_wdata_c;
+            sc0_u_byp_v_q  <= sc0_we_c && sc_u_re_c && (sc0_waddr_c == u_sc_rrow0);
+            sc1_u_byp_v_q  <= sc1_we_c && sc_u_re_c && (sc1_waddr_c == u_sc_rrow1);
+            sc2_u_byp_v_q  <= sc2_we_c && sc_u_re_c && (sc2_waddr_c == u_sc_rrow2);
+            sc0_byp_v_q    <= sc0_we_c && q_valid && (sc0_waddr_c == q_sc_rrow0);
+            sc1_byp_v_q    <= sc1_we_c && q_valid && (sc1_waddr_c == q_sc_rrow1);
+            sc2_byp_v_q    <= sc2_we_c && q_valid && (sc2_waddr_c == q_sc_rrow2);
+            sc0_q2_byp_v_q <= sc0_we_c && q2_valid_i && (sc0_waddr_c == q2_sc_rrow0);
+            sc1_q2_byp_v_q <= sc1_we_c && q2_valid_i && (sc1_waddr_c == q2_sc_rrow1);
+            sc2_q2_byp_v_q <= sc2_we_c && q2_valid_i && (sc2_waddr_c == q2_sc_rrow2);
+            sc0_rd_ok_q    <= q_valid && (q_sc0_rdy_c || (sc0_we_c && (sc0_waddr_c == q_sc_rrow0)));
+            sc1_rd_ok_q    <= q_valid && (q_sc1_rdy_c || (sc1_we_c && (sc1_waddr_c == q_sc_rrow1)));
+            sc2_rd_ok_q    <= q_valid && (q_sc2_rdy_c || (sc2_we_c && (sc2_waddr_c == q_sc_rrow2)));
+            sc0_q2_ok_q    <= q2_valid_i && (q2_sc0_rdy_c || (sc0_we_c && (sc0_waddr_c == q2_sc_rrow0)));
+            sc1_q2_ok_q    <= q2_valid_i && (q2_sc1_rdy_c || (sc1_we_c && (sc1_waddr_c == q2_sc_rrow1)));
+            sc2_q2_ok_q    <= q2_valid_i && (q2_sc2_rdy_c || (sc2_we_c && (sc2_waddr_c == q2_sc_rrow2)));
 
-            // LP 2-phase 1RW RMW + F0->F1 bypass + iteration counters
+            // LP pipelined 1-update/cycle RMW + independent bypasses + iteration counters
             f1_q_lp_idx_q  <= q_lp_idx;
+            f1_q2_lp_idx_q <= q2_lp_idx;
             f1_q_lp_tag_q  <= q_lp_tag;
             f1_q2_lp_tag_q <= q2_lp_tag;
-            if (lp_we_c && q_valid && (lp_addr_c == q_lp_idx)) begin
-              lp_byp_v_q <= 1'b1; lp_byp_q <= lp_wdata_c; lp_rd_ok_q <= 1'b1;
-              lp_q2_ok_q <= q2_valid_i && (q2_lp_idx == q_lp_idx);
-            end else if (!lp_we_c && lp_re_c && q_valid && (lp_addr_c == q_lp_idx)) begin
-              lp_byp_v_q <= 1'b0; lp_rd_ok_q <= 1'b1;
-              lp_q2_ok_q <= q2_valid_i && (q2_lp_idx == q_lp_idx);
-            end else begin
-              lp_byp_v_q <= 1'b0; lp_rd_ok_q <= 1'b0; lp_q2_ok_q <= 1'b0;
-            end
+            f1_q2_b1t_q    <= q2_br1_taken_i;
+            if (lp_we_c) lp_last_wr_q <= lp_wdata_c;
+            lp_u_byp_v_q  <= lp_we_c && lp_u_re_c && (lp_waddr_c == u_lp_idx);
+            lp_byp_v_q    <= lp_we_c && q_valid && (lp_waddr_c == q_lp_idx);
+            lp_q2_byp_v_q <= lp_we_c && q2_valid_i && (lp_waddr_c == q2_lp_idx);
+            lp_rd_ok_q    <= q_valid;
+            lp_q2_ok_q    <= q2_valid_i;
 
+            lp_rmw_q <= u_lp_en_c;
+            if (u_lp_en_c) begin
+              lp_rmw_idx_q   <= u_lp_idx;
+              lp_rmw_tag_q   <= u_lp_tag;
+              lp_rmw_taken_q <= upd_taken;
+              lp_rmw_skip_q  <= upd_skip_lp_i;
+              lp_rmw_bwd_q   <= wt_lt_u64(upd_target, upd_pc);
+              lp_rmw_rec_q   <= ghr_recover_i;
+            end
             if (lp_rmw_q) begin
-              lp_rmw_q <= 1'b0;
               if (u_lp_alloc_c) begin
                 lp_valid[lp_rmw_idx_q]     <= 1'b1;
                 lp_arch_iter[lp_rmw_idx_q] <= 10'd1;
@@ -4625,14 +4679,6 @@ module mosaic_predictor #(
                   lp_spec_iter[lp_rmw_idx_q] <= lp_rmw_taken_q ? (u_lp_arch_rd + 10'd1) : 10'd0;
                 end
               end
-            end else if (u_lp_en_c) begin
-              lp_rmw_q       <= 1'b1;
-              lp_rmw_idx_q   <= u_lp_idx;
-              lp_rmw_tag_q   <= u_lp_tag;
-              lp_rmw_taken_q <= upd_taken;
-              lp_rmw_skip_q  <= upd_skip_lp_i;
-              lp_rmw_bwd_q   <= wt_lt_u64(upd_target, upd_pc);
-              lp_rmw_rec_q   <= ghr_recover_i;
             end
             if (ghr_recover_i) begin
               for (int li = 0; li < WT_LP_N; li++) begin
@@ -4641,77 +4687,81 @@ module mosaic_predictor #(
                   lp_spec_iter[li] <= lp_arch_iter[li];
                 end
               end
-            end else if (spec_br_valid_i && q_lp_hit) begin
-              lp_spec_iter[f1_q_lp_idx_q] <= spec_br_taken_i
-                  ? ((!(&lp_spec_iter[f1_q_lp_idx_q][9:2])) ? (lp_spec_iter[f1_q_lp_idx_q] + 10'd1)
-                                                            : lp_spec_iter[f1_q_lp_idx_q])
-                  : 10'd0;
+            end else begin
+              if (spec_br_valid_i && q_lp_hit) begin
+                if (spec_br2_valid_i && q2_lp_hit && (f1_q2_lp_idx_q == f1_q_lp_idx_q)) begin
+                  lp_spec_iter[f1_q_lp_idx_q] <= (!spec_br_taken_i || !spec_br2_taken_i)
+                      ? (spec_br2_taken_i ? 10'd1 : 10'd0)
+                      : ((!(&lp_spec_iter[f1_q_lp_idx_q][9:2])) ? (lp_spec_iter[f1_q_lp_idx_q] + 10'd2)
+                                                                : lp_spec_iter[f1_q_lp_idx_q]);
+                end else begin
+                  lp_spec_iter[f1_q_lp_idx_q] <= spec_br_taken_i
+                      ? ((!(&lp_spec_iter[f1_q_lp_idx_q][9:2])) ? (lp_spec_iter[f1_q_lp_idx_q] + 10'd1)
+                                                                : lp_spec_iter[f1_q_lp_idx_q])
+                      : 10'd0;
+                end
+              end
+              if (spec_br_valid_i && spec_br2_valid_i && q2_lp_hit &&
+                  !(q_lp_hit && (f1_q2_lp_idx_q == f1_q_lp_idx_q))) begin
+                lp_spec_iter[f1_q2_lp_idx_q] <= spec_br2_taken_i
+                    ? ((!(&lp_spec_iter[f1_q2_lp_idx_q][9:2])) ? (lp_spec_iter[f1_q2_lp_idx_q] + 10'd1)
+                                                               : lp_spec_iter[f1_q2_lp_idx_q])
+                    : 10'd0;
+              end
             end
 
-            // ITTAGE 2-phase 1RW RMW + scrubbers + F0->F1 bypass
+            // ITTAGE pipelined 1-update/cycle RMW + scrubbers + independent bypasses
             f1_itt_tag0_q <= q_itt_tag0; f1_itt_tag1_q <= q_itt_tag1; f1_itt_tag2_q <= q_itt_tag2;
             f1_itt_l0_q   <= q_itt_idx0[1:0]; f1_itt_l1_q <= q_itt_idx1[0]; f1_itt_l2_q <= q_itt_idx2[0];
+            itt_rmw_q <= u_itt_en_c;
+            if (u_itt_en_c) begin
+              itt_rmw_mispred_q <= upd_mispred_i;
+              itt_rmw_target_q  <= upd_target;
+              itt_rmw_idx0_q    <= u_itt_idx0;
+              itt_rmw_idx1_q    <= u_itt_idx1;
+              itt_rmw_idx2_q    <= u_itt_idx2;
+              itt_rmw_tag0_q    <= u_itt_tag0;
+              itt_rmw_tag1_q    <= u_itt_tag1;
+              itt_rmw_tag2_q    <= u_itt_tag2;
+              itt_rmw_rdy0_q    <= u_itt0_rdy_c;
+              itt_rmw_rdy1_q    <= u_itt1_rdy_c;
+              itt_rmw_rdy2_q    <= u_itt2_rdy_c;
+            end
             if (itt_rmw_q) begin
-              itt_rmw_q  <= 1'b0;
               itt_tick_q <= itt_tick_q + 10'd1;
               if (!itt_rst_scrub_q && !itt_age_active_q && (itt_tick_q == 10'h3ff)) begin
                 itt_age_active_q <= 1'b1;
                 itt_age_rd_q     <= 1'b0;
                 itt_scrub_ptr_q  <= {WT_ITT_ROW_W{1'b0}};
               end
-            end else begin
-              if (u_itt_en_c) begin
-                itt_rmw_q         <= 1'b1;
-                itt_rmw_mispred_q <= upd_mispred_i;
-                itt_rmw_target_q  <= upd_target;
-                itt_rmw_idx0_q    <= u_itt_idx0;
-                itt_rmw_idx1_q    <= u_itt_idx1;
-                itt_rmw_idx2_q    <= u_itt_idx2;
-                itt_rmw_tag0_q    <= u_itt_tag0;
-                itt_rmw_tag1_q    <= u_itt_tag1;
-                itt_rmw_tag2_q    <= u_itt_tag2;
-                itt_rmw_rdy0_q    <= u_itt0_rdy_c;
-                itt_rmw_rdy1_q    <= u_itt1_rdy_c;
-                itt_rmw_rdy2_q    <= u_itt2_rdy_c;
-              end
-              if (itt_rst_row_c) begin
-                if (itt_scrub_ptr_q == {WT_ITT_ROW_W{1'b1}}) begin
-                  itt_rst_scrub_q <= 1'b0;
-                  itt_scrub_ptr_q <= {WT_ITT_ROW_W{1'b0}};
-                end else itt_scrub_ptr_q <= itt_scrub_ptr_q + WT_ITT_ROW_W'(1);
-              end else if (itt_age_wr_fire_c) begin
-                itt_age_rd_q <= 1'b0;
-                if (itt_scrub_ptr_q == {WT_ITT_ROW_W{1'b1}}) begin
-                  itt_age_active_q <= 1'b0;
-                  itt_scrub_ptr_q  <= {WT_ITT_ROW_W{1'b0}};
-                end else itt_scrub_ptr_q <= itt_scrub_ptr_q + WT_ITT_ROW_W'(1);
-              end else if (itt_age_rd_fire_c) begin
-                itt_age_rd_q <= 1'b1;
-              end
+            end
+            if (itt_rst_row_c) begin
+              if (itt_scrub_ptr_q == {WT_ITT_ROW_W{1'b1}}) begin
+                itt_rst_scrub_q <= 1'b0;
+                itt_scrub_ptr_q <= {WT_ITT_ROW_W{1'b0}};
+              end else itt_scrub_ptr_q <= itt_scrub_ptr_q + WT_ITT_ROW_W'(1);
+            end else if (itt_age_wr_fire_c) begin
+              itt_age_rd_q <= 1'b0;
+              if (itt_scrub_ptr_q == {WT_ITT_ROW_W{1'b1}}) begin
+                itt_age_active_q <= 1'b0;
+                itt_scrub_ptr_q  <= {WT_ITT_ROW_W{1'b0}};
+              end else itt_scrub_ptr_q <= itt_scrub_ptr_q + WT_ITT_ROW_W'(1);
+            end else if (itt_age_rd_fire_c) begin
+              itt_age_rd_q <= 1'b1;
             end
 
-            // ITTAGE F0->F1 bypasses
-            if (itt0_tag_we_c && q_itt_re_c && (itt0_tag_addr_c == q_itt_rrow0)) begin
-              itt0_tag_byp_v_q <= 1'b1; itt0_tag_byp_q <= itt0_tag_wdata_c; itt0_rd_ok_q <= 1'b1;
-            end else if (!itt0_tag_we_c && itt0_tag_re_c && q_itt_re_c && (itt0_tag_addr_c == q_itt_rrow0)) begin
-              itt0_tag_byp_v_q <= 1'b0; itt0_rd_ok_q <= q_itt0_rdy_c;
-            end else begin
-              itt0_tag_byp_v_q <= 1'b0; itt0_rd_ok_q <= 1'b0;
-            end
-            if (itt1_tag_we_c && q_itt_re_c && (itt1_tag_addr_c == q_itt_rrow1)) begin
-              itt1_tag_byp_v_q <= 1'b1; itt1_tag_byp_q <= itt1_tag_wdata_c; itt1_rd_ok_q <= 1'b1;
-            end else if (!itt1_tag_we_c && itt1_tag_re_c && q_itt_re_c && (itt1_tag_addr_c == q_itt_rrow1)) begin
-              itt1_tag_byp_v_q <= 1'b0; itt1_rd_ok_q <= q_itt1_rdy_c;
-            end else begin
-              itt1_tag_byp_v_q <= 1'b0; itt1_rd_ok_q <= 1'b0;
-            end
-            if (itt2_tag_we_c && q_itt_re_c && (itt2_tag_addr_c == q_itt_rrow2)) begin
-              itt2_tag_byp_v_q <= 1'b1; itt2_tag_byp_q <= itt2_tag_wdata_c; itt2_rd_ok_q <= 1'b1;
-            end else if (!itt2_tag_we_c && itt2_tag_re_c && q_itt_re_c && (itt2_tag_addr_c == q_itt_rrow2)) begin
-              itt2_tag_byp_v_q <= 1'b0; itt2_rd_ok_q <= q_itt2_rdy_c;
-            end else begin
-              itt2_tag_byp_v_q <= 1'b0; itt2_rd_ok_q <= 1'b0;
-            end
+            if (itt0_tag_we_c) itt0_tag_last_wr_q <= itt0_tag_wdata_c;
+            if (itt1_tag_we_c) itt1_tag_last_wr_q <= itt1_tag_wdata_c;
+            if (itt2_tag_we_c) itt2_tag_last_wr_q <= itt2_tag_wdata_c;
+            itt0_tag_u_byp_v_q <= itt0_tag_we_c && itt0_u_re_c  && (itt0_tag_waddr_c == u_itt_rrow0);
+            itt1_tag_u_byp_v_q <= itt1_tag_we_c && itt12_u_re_c && (itt1_tag_waddr_c == itt1_u_raddr_c);
+            itt2_tag_u_byp_v_q <= itt2_tag_we_c && itt12_u_re_c && (itt2_tag_waddr_c == itt2_u_raddr_c);
+            itt0_tag_byp_v_q   <= itt0_tag_we_c && q_itt_re_c && (itt0_tag_waddr_c == q_itt_rrow0);
+            itt1_tag_byp_v_q   <= itt1_tag_we_c && q_itt_re_c && (itt1_tag_waddr_c == q_itt_rrow1);
+            itt2_tag_byp_v_q   <= itt2_tag_we_c && q_itt_re_c && (itt2_tag_waddr_c == q_itt_rrow2);
+            itt0_rd_ok_q       <= q_itt_re_c && (q_itt0_rdy_c || (itt0_tag_we_c && (itt0_tag_waddr_c == q_itt_rrow0)));
+            itt1_rd_ok_q       <= q_itt_re_c && (q_itt1_rdy_c || (itt1_tag_we_c && (itt1_tag_waddr_c == q_itt_rrow1)));
+            itt2_rd_ok_q       <= q_itt_re_c && (q_itt2_rdy_c || (itt2_tag_we_c && (itt2_tag_waddr_c == q_itt_rrow2)));
 
             itt0_tgt_byp_v_q <= itt0_tgt_we_c && q_itt_re_c && (itt0_tgt_addr_c == q_itt_idx0);
             itt1_tgt_byp_v_q <= itt1_tgt_we_c && q_itt_re_c && (itt1_tgt_addr_c == q_itt_idx1);

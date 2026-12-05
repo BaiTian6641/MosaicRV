@@ -172,7 +172,7 @@ module mosaic_chimera_vm_fetch #(
     logic              q_ppn1_v_q;
     logic [43:0]       q_ppn1_q;
 
-    // 2-entry in-order outstanding request tracker (zero comb loop rsp -> req!)
+    // 2-entry in-order outstanding request tracker (zero comb loop resp -> req!)
     logic [1:0]        slot_valid_q;
     logic [1:0]        slot_live_q;
     logic [1:0][63:0]  slot_va_q;

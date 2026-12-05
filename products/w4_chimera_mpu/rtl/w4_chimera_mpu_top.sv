@@ -48,6 +48,9 @@ module w4_chimera_mpu_top #(
     parameter bit                         ENABLE_AUX6_RENAME      = 1'b1,
     parameter bit                         ENABLE_CHIMERA_VM_FETCH = w4_chimera_mpu_pkg::w4_sku_chimera_vm_fetch(SKU),
     parameter int unsigned                CORE_NUM_THREADS        = 1,
+    // Phase 2 FPGA/55nm SRAM Cut: enable synchronous 1RW predictor SRAMs by default
+    // on W4_STD_PROD (preserving 0-cycle default on legacy/other SKUs unless overridden).
+    parameter bit                         SYNC_PRED_SRAM          = (SKU == w4_chimera_mpu_pkg::SKU_STD_PROD),
     // Optional 64-bit hardware config-hash lock (0 = unlocked; non-zero = strict match)
     parameter logic [63:0]                EXPECTED_CFG_HASH       = 64'd0,
     // Derived widths from canonical mosaic_cfg_pkg / mosaic_id_pkg
@@ -411,7 +414,8 @@ module w4_chimera_mpu_top #(
       .ENABLE_W22_CSRS         (ENABLE_W22_CSRS),
       .ENABLE_AUX6_RENAME      (ENABLE_AUX6_RENAME),
       .ENABLE_CHIMERA_VM_FETCH (ENABLE_CHIMERA_VM_FETCH),
-      .CORE_NUM_THREADS        (CORE_NUM_THREADS)
+      .CORE_NUM_THREADS        (CORE_NUM_THREADS),
+      .SYNC_PRED_SRAM          (SYNC_PRED_SRAM)
   ) u_core (
       .clk                  (clk_i),
       .rst                  (rst_sync_c),
