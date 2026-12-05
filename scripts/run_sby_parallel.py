@@ -100,17 +100,38 @@ def discover_sby_files(patterns: List[str], suite_filters: List[str]) -> List[st
     return sorted(set(files))
 
 
+def detect_sby_cwd(sby_abs: str) -> Tuple[str, str]:
+    """Choose cwd (REPO_ROOT vs sby_dir) by checking where [files] entries resolve."""
+    sby_dir = os.path.dirname(sby_abs)
+    in_files = False
+    with open(sby_abs, "r", encoding="utf-8") as fh:
+        for raw in fh:
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("[") and line.endswith("]"):
+                in_files = (line.lower() == "[files]")
+                continue
+            if in_files:
+                cand = line.split()[-1]
+                if os.path.exists(os.path.join(sby_dir, cand)):
+                    return sby_dir, os.path.basename(sby_abs)
+                if os.path.exists(os.path.join(REPO_ROOT, cand)):
+                    return REPO_ROOT, os.path.relpath(sby_abs, REPO_ROOT)
+                break
+    return sby_dir, os.path.basename(sby_abs)
+
+
 def run_one(task: SbyTask, out_root: str, sby_bin: str, timeout_sec: int) -> dict:
     sby_abs = os.path.join(REPO_ROOT, task.sby_rel)
-    sby_dir = os.path.dirname(sby_abs)
-    sby_file = os.path.basename(sby_abs)
+    sby_cwd, sby_arg = detect_sby_cwd(sby_abs)
     safe_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", task.label)
     work_dir = os.path.join(out_root, safe_id)
     if os.path.exists(work_dir):
         shutil.rmtree(work_dir, ignore_errors=True)
     os.makedirs(os.path.dirname(work_dir), exist_ok=True)
 
-    cmd = [sby_bin, "-f", "-d", work_dir, sby_file]
+    cmd = [sby_bin, "-f", "-d", work_dir, sby_arg]
     if task.task_name:
         cmd.append(task.task_name)
 
@@ -119,7 +140,7 @@ def run_one(task: SbyTask, out_root: str, sby_bin: str, timeout_sec: int) -> dic
     try:
         proc = subprocess.run(
             cmd,
-            cwd=sby_dir,
+            cwd=sby_cwd,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             timeout=timeout_sec,
@@ -135,7 +156,7 @@ def run_one(task: SbyTask, out_root: str, sby_bin: str, timeout_sec: int) -> dic
     elapsed = round(time.monotonic() - t0, 2)
     log_path = os.path.join(out_root, f"{safe_id}.log")
     with open(log_path, "w", encoding="utf-8") as lfh:
-        lfh.write(f"$ {' '.join(cmd)}  (cwd={sby_dir})\n")
+        lfh.write(f"$ {' '.join(cmd)}  (cwd={sby_cwd})\n")
         lfh.write(output)
 
     if timed_out:
