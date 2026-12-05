@@ -140,6 +140,9 @@ module mosaic_cache #(
   // Wave 10D-3: default-off 2-bank (pa[OFFSET_BITS]) non-blocking L1D
   parameter bit  NB_MSHR_EN    = 1'b0,
   parameter bit  DUAL_BANK_EN  = 1'b0,
+  // Track B1: default-off ICsprout55 55nm hard-SRAM macro binding
+  parameter bit  USE_ICS55_HARD_SRAM = 1'b0,
+  parameter bit  USE_ICS55_TAG_SRAM  = USE_ICS55_HARD_SRAM,
   // Derived, and therefore not overridable.
   localparam int CPU_BYTES     = CPU_DATA_WIDTH / 8,
   localparam int LINE_BITS     = LINE_BYTES * 8,
@@ -470,9 +473,11 @@ module mosaic_cache #(
           .WAYS           (WAYS),
           .ADDR_WIDTH     (ADDR_WIDTH),
           .BANK_MSHRS     (BANK_MSHRS),
-          .ID_WIDTH       (ID_WIDTH),
-          .EPOCH_WIDTH    (EPOCH_WIDTH),
-          .BANK_ID        (b[0])
+          .ID_WIDTH            (ID_WIDTH),
+          .EPOCH_WIDTH         (EPOCH_WIDTH),
+          .BANK_ID             (b[0]),
+          .USE_ICS55_HARD_SRAM (USE_ICS55_HARD_SRAM),
+          .USE_ICS55_TAG_SRAM  (USE_ICS55_TAG_SRAM)
         ) u_bank (
           .clk              (clk),
           .rst              (rst),
@@ -1263,25 +1268,52 @@ module mosaic_cache #(
   // ------------------------------------------------ 1D per-way SRAM instances
   // Clock-only UNRESET 1D per-way storage arrays: 1RW synchronous data SRAM
   // and 1R1W shared-index tag SRAM per way (`[RegisterHasNoReset]` clean).
+  // Under `USE_ICS55_HARD_SRAM=1` (SETS=256, LINE_BITS=512), data maps to
+  // 4x `ics55_ecos_sram_256x128_m4` per way (16x for 4-way = 64 KiB).
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic unused_ics55_tag_param;
+  assign unused_ics55_tag_param = USE_ICS55_TAG_SRAM;
+  /* verilator lint_on UNUSEDSIGNAL */
   for (genvar w = 0; w < WAYS; w++) begin : g_way
-    (* ram_style = "block" *) logic [LINE_BITS-1:0] way_data_q [SETS];
     (* ram_style = "block" *) logic [TAG_WIDTH-1:0] way_tag_q  [SETS];
-    logic [LINE_BITS-1:0] rdata_q;
     logic                 way_data_we_c;
     logic                 way_tag_we_c;
 
     assign way_data_we_c = data_sram_we_c && (data_sram_way_c == WAY_BITS'(w));
     assign way_tag_we_c  = (state == ST_INSTALL) && (inst_way == WAY_BITS'(w));
 
-    always_ff @(posedge clk) begin : g_data_sram
-      for (int unsigned b = 0; b < LINE_BYTES; b++) begin
-        if (way_data_we_c && data_sram_wbe_c[b]) begin
-          way_data_q[data_sram_set_c][b*8 +: 8] <= data_sram_wdata_c[b*8 +: 8];
+    if (USE_ICS55_HARD_SRAM && (SETS == 256) && (LINE_BITS == 512)) begin : g_ics55_data
+      for (genvar sl = 0; sl < 4; sl++) begin : g_slice
+        w4_sram_1rw_ics55 #(
+          .DEPTH         (256),
+          .DATA_W        (128),
+          .USE_HARD_SRAM (1'b1)
+        ) u_data_256x128 (
+          .clk_i   (clk),
+          .ce_i    (way_data_we_c || data_sram_re_c),
+          .we_i    (way_data_we_c),
+          .wmask_i (data_sram_wbe_c[sl * 16 +: 16]),
+          .addr_i  (data_sram_set_c),
+          .wdata_i (data_sram_wdata_c[sl * 128 +: 128]),
+          .rdata_o (sram_rdata_w[w][sl * 128 +: 128])
+        );
+      end
+    end else begin : g_behav_data
+      (* ram_style = "block" *) logic [LINE_BITS-1:0] way_data_q [SETS];
+      logic [LINE_BITS-1:0] rdata_q;
+
+      always_ff @(posedge clk) begin : g_data_sram
+        for (int unsigned b = 0; b < LINE_BYTES; b++) begin
+          if (way_data_we_c && data_sram_wbe_c[b]) begin
+            way_data_q[data_sram_set_c][b*8 +: 8] <= data_sram_wdata_c[b*8 +: 8];
+          end
+        end
+        if (!way_data_we_c && data_sram_re_c) begin
+          rdata_q <= way_data_q[data_sram_set_c];
         end
       end
-      if (!way_data_we_c && data_sram_re_c) begin
-        rdata_q <= way_data_q[data_sram_set_c];
-      end
+
+      assign sram_rdata_w[w] = rdata_q;
     end
 
     always_ff @(posedge clk) begin : g_tag_sram
@@ -1290,7 +1322,6 @@ module mosaic_cache #(
       end
     end
 
-    assign sram_rdata_w[w] = rdata_q;
     assign sram_rtag_w[w]  = way_tag_q[tag_sram_set_c];
   end
 

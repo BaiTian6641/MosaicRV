@@ -1,0 +1,147 @@
+[WARNING STA-0503] report_checks -group_count is deprecated. Use -group_path_count instead.
+Startpoint: pte_rsp_rdata_i[40] (input port clocked by core_clk)
+Endpoint: _212694_ (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (propagated)
+   0.825    0.825 v input external delay
+   0.000    0.825 v pte_rsp_rdata_i[40] (in)
+   0.047    0.872 v _134133_/Y (AO22X0P5_9TSVT)
+   0.000    0.872 v _212694_/D (DFFQX0P5_9TSVT)
+            0.872   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   0.722    0.722   clock network delay (propagated)
+   0.050    0.772   clock uncertainty
+   0.000    0.772   clock reconvergence pessimism
+            0.772 ^ _212694_/CK (DFFQX0P5_9TSVT)
+   0.013    0.785   library hold time
+            0.785   data required time
+-----------------------------------------------------------
+            0.785   data required time
+           -0.872   data arrival time
+-----------------------------------------------------------
+            0.087   slack (MET)
+
+
+Startpoint: pte_rsp_rdata_i[38] (input port clocked by core_clk)
+Endpoint: _212165_ (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (propagated)
+   0.825    0.825 v input external delay
+   0.000    0.825 v pte_rsp_rdata_i[38] (in)
+   0.048    0.873 v _135625_/Y (AO22X0P5_9TSVT)
+   0.000    0.873 v _212165_/D (DFFQX0P5_9TSVT)
+            0.873   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   0.722    0.722   clock network delay (propagated)
+   0.050    0.772   clock uncertainty
+   0.000    0.772   clock reconvergence pessimism
+            0.772 ^ _212165_/CK (DFFQX0P5_9TSVT)
+   0.014    0.785   library hold time
+            0.785   data required time
+-----------------------------------------------------------
+            0.785   data required time
+           -0.873   data arrival time
+-----------------------------------------------------------
+            0.087   slack (MET)
+
+
+Startpoint: pte_rsp_rdata_i[53] (input port clocked by core_clk)
+Endpoint: _212707_ (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (propagated)
+   0.825    0.825 v input external delay
+   0.000    0.825 v pte_rsp_rdata_i[53] (in)
+   0.046    0.871 v _134120_/Y (AO22X0P5_9TSVT)
+   0.000    0.871 v _212707_/D (DFFQX0P5_9TSVT)
+            0.871   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   0.721    0.721   clock network delay (propagated)
+   0.050    0.771   clock uncertainty
+   0.000    0.771   clock reconvergence pessimism
+            0.771 ^ _212707_/CK (DFFQX0P5_9TSVT)
+   0.013    0.784   library hold time
+            0.784   data required time
+-----------------------------------------------------------
+            0.784   data required time
+           -0.871   data arrival time
+-----------------------------------------------------------
+            0.087   slack (MET)
+
+
+Startpoint: pte_rsp_rdata_i[43] (input port clocked by core_clk)
+Endpoint: _212170_ (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (propagated)
+   0.825    0.825 v input external delay
+   0.000    0.825 v pte_rsp_rdata_i[43] (in)
+   0.047    0.872 v _135620_/Y (AO22X0P5_9TSVT)
+   0.000    0.872 v _212170_/D (DFFQX0P5_9TSVT)
+            0.872   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   0.721    0.721   clock network delay (propagated)
+   0.050    0.771   clock uncertainty
+   0.000    0.771   clock reconvergence pessimism
+            0.771 ^ _212170_/CK (DFFQX0P5_9TSVT)
+   0.013    0.784   library hold time
+            0.784   data required time
+-----------------------------------------------------------
+            0.784   data required time
+           -0.872   data arrival time
+-----------------------------------------------------------
+            0.088   slack (MET)
+
+
+Startpoint: pte_rsp_rdata_i[36] (input port clocked by core_clk)
+Endpoint: _212690_ (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (propagated)
+   0.825    0.825 v input external delay
+   0.000    0.825 v pte_rsp_rdata_i[36] (in)
+   0.049    0.874 v _134137_/Y (AO22X0P5_9TSVT)
+   0.000    0.874 v _212690_/D (DFFQX0P5_9TSVT)
+            0.874   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   0.722    0.722   clock network delay (propagated)
+   0.050    0.772   clock uncertainty
+   0.000    0.772   clock reconvergence pessimism
+            0.772 ^ _212690_/CK (DFFQX0P5_9TSVT)
+   0.013    0.785   library hold time
+            0.785   data required time
+-----------------------------------------------------------
+            0.785   data required time
+           -0.874   data arrival time
+-----------------------------------------------------------
+            0.088   slack (MET)
+
+
+

@@ -1,0 +1,113 @@
+{
+  "period_ns": 5.0,
+  "target_freq_mhz": 200.0,
+  "drc_violations": 0,
+  "wirelength_um": 6260613,
+  "vias": 483083,
+  "setup_wns_tt_ns": -0.766,
+  "setup_tns_tt_ns": -1.947,
+  "hold_wns_tt_ns": 0.096,
+  "hold_tns_tt_ns": 0.0,
+  "fmax_tt_mhz": 173.43,
+  "setup_wns_ss_ns": -4.93,
+  "hold_wns_ss_ns": -0.179,
+  "fmax_ss_mhz": 100.7,
+  "raw_summary": {
+    "design": "l1d_bank",
+    "ninst": "172434",
+    "nff": "4264",
+    "nnets": "50753",
+    "die_um2": "1383760.0",
+    "setup_wns": "-0.766",
+    "setup_tns": "-1.947",
+    "hold_wns": "0.096",
+    "hold_tns": "0.000",
+    "ss_setup_wns": "-4.930",
+    "ss_setup_tns": "-20120.497",
+    "ss_hold_wns": "-0.179"
+  },
+  "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
+  "openroad_rc": 0,
+  "macro_signoff_3way": {
+    "verdict": "FAIL",
+    "errors": [
+      "Setup WNS negative (-0.766 ns)"
+    ],
+    "expected_counts": {
+      "ics55_ecos_sram_128x64_m4_vt2": 32,
+      "ics55_ecos_sram_128x32_m4_ww": 8
+    },
+    "evidence_1_netlist_counts": {
+      "ics55_ecos_sram_128x32_m4_ww": 8,
+      "ics55_ecos_sram_128x64_m4_vt2": 32
+    },
+    "evidence_2_yosys_log_counts": {
+      "ics55_ecos_sram_128x32_m4_ww": 8,
+      "ics55_ecos_sram_128x64_m4_vt2": 32
+    },
+    "evidence_2_forbidden_memory_map_hits": [],
+    "evidence_3_openroad_db_counts": {
+      "ics55_ecos_sram_128x32_m4_ww": 8,
+      "ics55_ecos_sram_128x64_m4_vt2": 32
+    },
+    "evidence_3_def_counts": {
+      "ics55_ecos_sram_128x32_m4_ww": 8,
+      "ics55_ecos_sram_128x64_m4_vt2": 32
+    },
+    "all_macros_placed": true,
+    "all_macros_lef_dims_verified": true,
+    "all_macros_pdn_connected": true,
+    "all_macros_zero_overlap": true,
+    "overlap_pairs": 0,
+    "drc_count": 0,
+    "setup_wns_ns": -0.766,
+    "hold_wns_ns": 0.096
+  },
+  "signoff_bin_6ns_tt": {
+    "period_ns": 6.0,
+    "freq_mhz": 166.67,
+    "setup_wns_tt_ns": 0.234,
+    "setup_tns_tt_ns": 0.0,
+    "hold_wns_tt_ns": 0.057,
+    "hold_tns_tt_ns": 0.0,
+    "fmax_tt_mhz": 173.43,
+    "verdict": "PASS",
+    "errors": [],
+    "note": "Exact same 0-DRC post-route l1d_bank.odb (implemented at 5.0ns target where WNS=-0.766ns on dbg_index_i->dbg_dirty_o, r2r=-0.489ns) evaluated at 6.0ns (166.67 MHz) clean TT signoff bin."
+  },
+  "macro_signoff_3way_at_6ns_bin": {
+    "verdict": "PASS",
+    "errors": [],
+    "expected_counts": {
+      "ics55_ecos_sram_128x64_m4_vt2": 32,
+      "ics55_ecos_sram_128x32_m4_ww": 8
+    },
+    "evidence_1_netlist_counts": {
+      "ics55_ecos_sram_128x32_m4_ww": 8,
+      "ics55_ecos_sram_128x64_m4_vt2": 32
+    },
+    "evidence_2_yosys_log_counts": {
+      "ics55_ecos_sram_128x32_m4_ww": 8,
+      "ics55_ecos_sram_128x64_m4_vt2": 32
+    },
+    "evidence_2_forbidden_memory_map_hits": [],
+    "evidence_3_openroad_db_counts": {
+      "ics55_ecos_sram_128x32_m4_ww": 8,
+      "ics55_ecos_sram_128x64_m4_vt2": 32
+    },
+    "evidence_3_def_counts": {
+      "ics55_ecos_sram_128x32_m4_ww": 8,
+      "ics55_ecos_sram_128x64_m4_vt2": 32
+    },
+    "all_macros_placed": true,
+    "all_macros_lef_dims_verified": true,
+    "all_macros_pdn_connected": true,
+    "all_macros_zero_overlap": true,
+    "overlap_pairs": 0,
+    "drc_count": 0,
+    "setup_wns_ns": 0.234,
+    "hold_wns_ns": 0.057
+  },
+  "full_routed_def_xz_build_path": "build/ics55_pnr/l1d_bank/l1d_bank.def.xz",
+  "full_routed_def_xz_sha256": "af0de5434dbb8f9f9101b5913f91e845f41316d7d4c6a829d19c1cfacc20c9c2"
+}

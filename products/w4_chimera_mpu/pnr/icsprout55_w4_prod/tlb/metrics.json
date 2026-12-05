@@ -1,0 +1,39 @@
+{
+  "period_ns": 5.5,
+  "target_freq_mhz": 181.82,
+  "drc_violations": 0,
+  "wirelength_um": 8462676,
+  "vias": 1153399,
+  "setup_wns_tt_ns": 0.034,
+  "setup_tns_tt_ns": 0.0,
+  "hold_wns_tt_ns": 0.087,
+  "hold_tns_tt_ns": 0.0,
+  "fmax_tt_mhz": 182.95,
+  "setup_wns_ss_ns": -4.617,
+  "hold_wns_ss_ns": -0.018,
+  "fmax_ss_mhz": 98.84,
+  "raw_summary": {
+    "design": "tlb",
+    "ninst": "512416",
+    "nff": "14020",
+    "nnets": "144171",
+    "die_um2": "1962801.0",
+    "setup_wns": "0.034",
+    "setup_tns": "0.000",
+    "hold_wns": "0.087",
+    "hold_tns": "0.000",
+    "ss_setup_wns": "-4.617",
+    "ss_setup_tns": "-45970.575",
+    "ss_hold_wns": "-0.018"
+  },
+  "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
+  "openroad_rc": 0,
+  "yosys_cell_area_um2": 397553.04,
+  "l1_l2_stlb_assessment": {
+    "closes_250mhz_tt": false,
+    "closes_200mhz_ss": false,
+    "recommendation": "64-entry flat FF-CAM is timing/area-heavy at SS 1.08V 125C; split into 16-entry FF-CAM L1-TLB + 256-entry SRAM L2-STLB (ics55_ecos_sram_256x64_m4_ww + 256x32_m4_lp) for >250 MHz 55nm SS closure."
+  },
+  "full_routed_def_xz_build_path": "build/ics55_pnr/tlb/tlb.def.xz",
+  "full_routed_def_xz_sha256": "476652ee3c6c5b704116fc52328f5f80506c315f70a71a8f9b96b583859d01d0"
+}

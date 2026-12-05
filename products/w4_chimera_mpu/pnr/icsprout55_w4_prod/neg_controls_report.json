@@ -1,0 +1,45 @@
+{
+  "verdict": "PASS",
+  "controls": {
+    "remove_macro_binding": {
+      "caught": true,
+      "errors": [
+        "Target SRAM arrays fell back to memory_map DFF/MUX: ['g_way[3].g_behav_tag.way_tag_q', 'g_way[3].g_word[7].g_behav_word.word_data_q', 'g_way[3].g_word[6].g_behav_word.word_data_q', 'g_way[3].g_word[5].g_behav_word.word_data_q', 'g_way[3].g_word[4].g_behav_word.word_data_q', 'g_way[3].g_word[3].g_behav_word.word_data_q', 'g_way[3].g_word[2].g_behav_word.word_data_q', 'g_way[3].g_word[1].g_behav_word.word_data_q'] (total 36)",
+        "Netlist count mismatch for ics55_ecos_sram_128x64_m4_vt2: got 0, expected 32",
+        "Yosys log stat count mismatch for ics55_ecos_sram_128x64_m4_vt2: got 0, expected 32",
+        "OpenROAD DB count mismatch for ics55_ecos_sram_128x64_m4_vt2: got 0, expected 32",
+        "Netlist count mismatch for ics55_ecos_sram_128x32_m4_ww: got 0, expected 8",
+        "Yosys log stat count mismatch for ics55_ecos_sram_128x32_m4_ww: got 0, expected 8",
+        "OpenROAD DB count mismatch for ics55_ecos_sram_128x32_m4_ww: got 0, expected 8"
+      ],
+      "forbidden_memory_map_count": 36
+    },
+    "netlist_vs_odb_count_mismatch": {
+      "caught": true,
+      "errors": [
+        "OpenROAD DB count mismatch for ics55_ecos_sram_128x64_m4_vt2: got 31, expected 32",
+        "Instance set mismatch netlist vs OpenROAD: missing=[('g_way[3].g_word[7].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro', 'ics55_ecos_sram_128x64_m4_vt2')], extra=[]"
+      ]
+    },
+    "macro_bbox_overlap": {
+      "caught": true,
+      "overlap_pairs": 1,
+      "errors": [
+        "1 macro pair(s) physically overlap in OpenROAD DB"
+      ]
+    },
+    "drc_nonzero": {
+      "caught": true,
+      "errors": [
+        "TritonRoute DRC count > 0 (3 violations)"
+      ]
+    },
+    "negative_wns_and_openroad_rc": {
+      "caught": true,
+      "errors": [
+        "OpenROAD exited non-zero (rc=1)",
+        "Setup WNS negative (-0.250 ns)"
+      ]
+    }
+  }
+}

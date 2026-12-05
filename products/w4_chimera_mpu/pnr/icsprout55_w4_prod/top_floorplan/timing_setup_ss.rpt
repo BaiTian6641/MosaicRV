@@ -1,0 +1,271 @@
+[WARNING STA-0503] report_checks -group_count is deprecated. Use -group_path_count instead.
+Startpoint: _16449_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _16580_ (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock core_clk (rise edge)
+                            1.008    1.008   clock network delay (propagated)
+                   0.043    0.000    1.008 ^ _16449_/CK (DFFQX0P5_9TSVT)
+     1    0.001    0.033    0.230    1.238 v _16449_/Q (DFFQX0P5_9TSVT)
+                   0.033    0.000    1.238 v wire20784/A (BUFX2_9TSVT)
+     3    0.033    0.116    0.144    1.382 v wire20784/Y (BUFX2_9TSVT)
+                   0.116    0.002    1.385 v wire20783/A (BUFX2_9TSVT)
+     1    0.035    0.123    0.189    1.574 v wire20783/Y (BUFX2_9TSVT)
+                   0.124    0.003    1.577 v wire20782/A (BUFX2_9TSVT)
+     1    0.033    0.119    0.190    1.767 v wire20782/Y (BUFX2_9TSVT)
+                   0.120    0.003    1.770 v fanout20758/A (BUFX0P5_9TSVT)
+     2    0.011    0.154    0.208    1.978 v fanout20758/Y (BUFX0P5_9TSVT)
+                   0.154    0.000    1.978 v wire20759/A (BUFX5_9TSVT)
+     1    0.024    0.047    0.146    2.123 v wire20759/Y (BUFX5_9TSVT)
+                   0.047    0.000    2.124 v _08392_/A (CLKINVX24_9TSVT)
+     1    0.001    0.017    0.025    2.149 ^ _08392_/Y (CLKINVX24_9TSVT)
+                   0.017    0.000    2.149 ^ fanout18731/A (BUFX0P5_9TSVT)
+    12    1.023   18.479   12.426   14.574 ^ fanout18731/Y (BUFX0P5_9TSVT)
+                  18.504    0.555   15.130 ^ _12086_/C0 (AOI221X0P5_9TSVT)
+     1    0.107   28.476   33.874   49.004 v _12086_/Y (AOI221X0P5_9TSVT)
+                  28.476    0.028   49.032 v _12092_/A1 (AOI221X1_9TSVT)
+     1    0.029    5.133   13.390   62.422 ^ _12092_/Y (AOI221X1_9TSVT)
+                   5.133    0.002   62.425 ^ _12093_/B0 (AOI21X0P5_9TSVT)
+     3    0.005    1.351    1.368   63.793 v _12093_/Y (AOI21X0P5_9TSVT)
+                   1.351    0.000   63.793 v _12140_/B (OR4X0P5_9TSVT)
+     1    0.001    0.201    0.563   64.356 v _12140_/Y (OR4X0P5_9TSVT)
+                   0.201    0.000   64.356 v _12144_/A1 (OAI21X0P5_9TSVT)
+     1    0.002    0.753    0.190   64.546 ^ _12144_/Y (OAI21X0P5_9TSVT)
+                   0.753    0.000   64.546 ^ _12145_/B (NAND2X0P5_9TSVT)
+     2    0.014    0.466    0.669   65.215 v _12145_/Y (NAND2X0P5_9TSVT)
+                   0.466    0.001   65.215 v _13450_/C (NOR4X0P5_9TSVT)
+     2    0.555   42.359   31.341   96.556 ^ _13450_/Y (NOR4X0P5_9TSVT)
+                  42.381    0.821   97.376 ^ _13459_/B0 (OAI21X0P5_9TSVT)
+     1    0.004    8.723   13.219  110.595 v _13459_/Y (OAI21X0P5_9TSVT)
+                   8.723    0.000  110.595 v _13461_/B0 (AO22X1_9TSVT)
+     1    0.001    0.334    2.037  112.632 v _13461_/Y (AO22X1_9TSVT)
+                   0.334    0.000  112.632 v _16580_/D (DFFQX0P5_9TSVT)
+                                   112.632   data arrival time
+
+                            4.000    4.000   clock core_clk (rise edge)
+                            1.015    5.015   clock network delay (propagated)
+                           -0.150    4.865   clock uncertainty
+                            0.000    4.865   clock reconvergence pessimism
+                                     4.865 ^ _16580_/CK (DFFQX0P5_9TSVT)
+                           -0.123    4.742   library setup time
+                                     4.742   data required time
+---------------------------------------------------------------------------------
+                                     4.742   data required time
+                                  -112.632   data arrival time
+---------------------------------------------------------------------------------
+                                  -107.890   slack (VIOLATED)
+
+
+Startpoint: _16449_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _16581_ (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock core_clk (rise edge)
+                            1.008    1.008   clock network delay (propagated)
+                   0.043    0.000    1.008 ^ _16449_/CK (DFFQX0P5_9TSVT)
+     1    0.001    0.033    0.230    1.238 v _16449_/Q (DFFQX0P5_9TSVT)
+                   0.033    0.000    1.238 v wire20784/A (BUFX2_9TSVT)
+     3    0.033    0.116    0.144    1.382 v wire20784/Y (BUFX2_9TSVT)
+                   0.116    0.002    1.385 v wire20783/A (BUFX2_9TSVT)
+     1    0.035    0.123    0.189    1.574 v wire20783/Y (BUFX2_9TSVT)
+                   0.124    0.003    1.577 v wire20782/A (BUFX2_9TSVT)
+     1    0.033    0.119    0.190    1.767 v wire20782/Y (BUFX2_9TSVT)
+                   0.120    0.003    1.770 v fanout20758/A (BUFX0P5_9TSVT)
+     2    0.011    0.154    0.208    1.978 v fanout20758/Y (BUFX0P5_9TSVT)
+                   0.154    0.000    1.978 v wire20759/A (BUFX5_9TSVT)
+     1    0.024    0.047    0.146    2.123 v wire20759/Y (BUFX5_9TSVT)
+                   0.047    0.000    2.124 v _08392_/A (CLKINVX24_9TSVT)
+     1    0.001    0.017    0.025    2.149 ^ _08392_/Y (CLKINVX24_9TSVT)
+                   0.017    0.000    2.149 ^ fanout18731/A (BUFX0P5_9TSVT)
+    12    1.023   18.479   12.426   14.574 ^ fanout18731/Y (BUFX0P5_9TSVT)
+                  18.504    0.555   15.130 ^ _12086_/C0 (AOI221X0P5_9TSVT)
+     1    0.107   28.476   33.874   49.004 v _12086_/Y (AOI221X0P5_9TSVT)
+                  28.476    0.028   49.032 v _12092_/A1 (AOI221X1_9TSVT)
+     1    0.029    5.133   13.390   62.422 ^ _12092_/Y (AOI221X1_9TSVT)
+                   5.133    0.002   62.425 ^ _12093_/B0 (AOI21X0P5_9TSVT)
+     3    0.005    1.351    1.368   63.793 v _12093_/Y (AOI21X0P5_9TSVT)
+                   1.351    0.000   63.793 v _12140_/B (OR4X0P5_9TSVT)
+     1    0.001    0.201    0.563   64.356 v _12140_/Y (OR4X0P5_9TSVT)
+                   0.201    0.000   64.356 v _12144_/A1 (OAI21X0P5_9TSVT)
+     1    0.002    0.753    0.190   64.546 ^ _12144_/Y (OAI21X0P5_9TSVT)
+                   0.753    0.000   64.546 ^ _12145_/B (NAND2X0P5_9TSVT)
+     2    0.014    0.466    0.669   65.215 v _12145_/Y (NAND2X0P5_9TSVT)
+                   0.466    0.001   65.215 v _13450_/C (NOR4X0P5_9TSVT)
+     2    0.555   42.359   31.341   96.556 ^ _13450_/Y (NOR4X0P5_9TSVT)
+                  42.381    0.821   97.376 ^ _13452_/A (CLKNAND2X0P5_9TSVT)
+     2    0.002    9.698    8.267  105.643 v _13452_/Y (CLKNAND2X0P5_9TSVT)
+                   9.698    0.000  105.643 v _13455_/B (NOR2X0P5_9TSVT)
+     1    0.004    1.865    3.055  108.698 ^ _13455_/Y (NOR2X0P5_9TSVT)
+                   1.865    0.000  108.698 ^ _13456_/B0 (AO31X0P5_9TSVT)
+     1    0.001    0.327    0.498  109.196 ^ _13456_/Y (AO31X0P5_9TSVT)
+                   0.327    0.000  109.196 ^ _16581_/D (DFFQX0P5_9TSVT)
+                                   109.196   data arrival time
+
+                            4.000    4.000   clock core_clk (rise edge)
+                            0.967    4.967   clock network delay (propagated)
+                           -0.150    4.817   clock uncertainty
+                            0.000    4.817   clock reconvergence pessimism
+                                     4.817 ^ _16581_/CK (DFFQX0P5_9TSVT)
+                           -0.171    4.646   library setup time
+                                     4.646   data required time
+---------------------------------------------------------------------------------
+                                     4.646   data required time
+                                  -109.196   data arrival time
+---------------------------------------------------------------------------------
+                                  -104.550   slack (VIOLATED)
+
+
+Startpoint: _16449_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _16582_ (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock core_clk (rise edge)
+                            1.008    1.008   clock network delay (propagated)
+                   0.043    0.000    1.008 ^ _16449_/CK (DFFQX0P5_9TSVT)
+     1    0.001    0.033    0.230    1.238 v _16449_/Q (DFFQX0P5_9TSVT)
+                   0.033    0.000    1.238 v wire20784/A (BUFX2_9TSVT)
+     3    0.033    0.116    0.144    1.382 v wire20784/Y (BUFX2_9TSVT)
+                   0.116    0.002    1.385 v wire20783/A (BUFX2_9TSVT)
+     1    0.035    0.123    0.189    1.574 v wire20783/Y (BUFX2_9TSVT)
+                   0.124    0.003    1.577 v wire20782/A (BUFX2_9TSVT)
+     1    0.033    0.119    0.190    1.767 v wire20782/Y (BUFX2_9TSVT)
+                   0.120    0.003    1.770 v fanout20758/A (BUFX0P5_9TSVT)
+     2    0.011    0.154    0.208    1.978 v fanout20758/Y (BUFX0P5_9TSVT)
+                   0.154    0.000    1.978 v wire20759/A (BUFX5_9TSVT)
+     1    0.024    0.047    0.146    2.123 v wire20759/Y (BUFX5_9TSVT)
+                   0.047    0.000    2.124 v _08392_/A (CLKINVX24_9TSVT)
+     1    0.001    0.017    0.025    2.149 ^ _08392_/Y (CLKINVX24_9TSVT)
+                   0.017    0.000    2.149 ^ fanout18731/A (BUFX0P5_9TSVT)
+    12    1.023   18.479   12.426   14.574 ^ fanout18731/Y (BUFX0P5_9TSVT)
+                  18.504    0.555   15.130 ^ _12086_/C0 (AOI221X0P5_9TSVT)
+     1    0.107   28.476   33.874   49.004 v _12086_/Y (AOI221X0P5_9TSVT)
+                  28.476    0.028   49.032 v _12092_/A1 (AOI221X1_9TSVT)
+     1    0.029    5.133   13.390   62.422 ^ _12092_/Y (AOI221X1_9TSVT)
+                   5.133    0.002   62.425 ^ _12093_/B0 (AOI21X0P5_9TSVT)
+     3    0.005    1.351    1.368   63.793 v _12093_/Y (AOI21X0P5_9TSVT)
+                   1.351    0.000   63.793 v _12140_/B (OR4X0P5_9TSVT)
+     1    0.001    0.201    0.563   64.356 v _12140_/Y (OR4X0P5_9TSVT)
+                   0.201    0.000   64.356 v _12144_/A1 (OAI21X0P5_9TSVT)
+     1    0.002    0.753    0.190   64.546 ^ _12144_/Y (OAI21X0P5_9TSVT)
+                   0.753    0.000   64.546 ^ _12145_/B (NAND2X0P5_9TSVT)
+     2    0.014    0.466    0.669   65.215 v _12145_/Y (NAND2X0P5_9TSVT)
+                   0.466    0.001   65.215 v _13450_/C (NOR4X0P5_9TSVT)
+     2    0.555   42.359   31.341   96.556 ^ _13450_/Y (NOR4X0P5_9TSVT)
+                  42.381    0.821   97.376 ^ _13452_/A (CLKNAND2X0P5_9TSVT)
+     2    0.002    9.698    8.267  105.643 v _13452_/Y (CLKNAND2X0P5_9TSVT)
+                   9.698    0.000  105.643 v _13453_/C (NOR3BX1_9TSVT)
+     1    0.002    1.357    1.964  107.607 ^ _13453_/Y (NOR3BX1_9TSVT)
+                   1.357    0.000  107.607 ^ _13454_/B0 (AO31X1_9TSVT)
+     1    0.002    0.309    0.356  107.963 ^ _13454_/Y (AO31X1_9TSVT)
+                   0.309    0.000  107.963 ^ _16582_/D (DFFQX0P5_9TSVT)
+                                   107.963   data arrival time
+
+                            4.000    4.000   clock core_clk (rise edge)
+                            0.967    4.967   clock network delay (propagated)
+                           -0.150    4.817   clock uncertainty
+                            0.000    4.817   clock reconvergence pessimism
+                                     4.817 ^ _16582_/CK (DFFQX0P5_9TSVT)
+                           -0.166    4.651   library setup time
+                                     4.651   data required time
+---------------------------------------------------------------------------------
+                                     4.651   data required time
+                                  -107.963   data arrival time
+---------------------------------------------------------------------------------
+                                  -103.312   slack (VIOLATED)
+
+
+Startpoint: _16743_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: g_bpu_256x64[0].u_bpu_sram.g_hard_sram.g_256x64_ww.u_macro
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock core_clk (rise edge)
+                            0.918    0.918   clock network delay (propagated)
+                   0.031    0.000    0.918 ^ _16743_/CK (DFFQX0P5_9TSVT)
+     4    0.077    1.435    1.138    2.057 ^ _16743_/Q (DFFQX0P5_9TSVT)
+                   1.435    0.003    2.059 ^ _16072_/B (CLKNAND2X0P5_9TSVT)
+     4    0.105    3.074    3.295    5.355 v _16072_/Y (CLKNAND2X0P5_9TSVT)
+                   3.074    0.001    5.356 v _16111_/C (NOR3X0P5_9TSVT)
+    14    0.831   47.116   43.492   48.848 ^ _16111_/Y (NOR3X0P5_9TSVT)
+                  47.203    1.744   50.592 ^ _16326_/A1 (AOI21X0P5_9TSVT)
+     1    0.080    1.088   42.794   93.387 v _16326_/Y (AOI21X0P5_9TSVT)
+                   0.726    0.011   93.397 v g_bpu_256x64[0].u_bpu_sram.g_hard_sram.g_256x64_ww.u_macro/GWEB (ics55_ecos_sram_256x64_m4_ww)
+                                    93.397   data arrival time
+
+                            4.000    4.000   clock core_clk (rise edge)
+                            1.083    5.083   clock network delay (propagated)
+                           -0.150    4.933   clock uncertainty
+                            0.000    4.933   clock reconvergence pessimism
+                                     4.933 ^ g_bpu_256x64[0].u_bpu_sram.g_hard_sram.g_256x64_ww.u_macro/CLK (ics55_ecos_sram_256x64_m4_ww)
+                           -0.586    4.347   library setup time
+                                     4.347   data required time
+---------------------------------------------------------------------------------
+                                     4.347   data required time
+                                   -93.397   data arrival time
+---------------------------------------------------------------------------------
+                                   -89.050   slack (VIOLATED)
+
+
+Startpoint: _16449_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _16507_ (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock core_clk (rise edge)
+                            1.008    1.008   clock network delay (propagated)
+                   0.043    0.000    1.008 ^ _16449_/CK (DFFQX0P5_9TSVT)
+     1    0.001    0.033    0.230    1.238 v _16449_/Q (DFFQX0P5_9TSVT)
+                   0.033    0.000    1.238 v wire20784/A (BUFX2_9TSVT)
+     3    0.033    0.116    0.144    1.382 v wire20784/Y (BUFX2_9TSVT)
+                   0.116    0.002    1.385 v wire20783/A (BUFX2_9TSVT)
+     1    0.035    0.123    0.189    1.574 v wire20783/Y (BUFX2_9TSVT)
+                   0.124    0.003    1.577 v wire20782/A (BUFX2_9TSVT)
+     1    0.033    0.119    0.190    1.767 v wire20782/Y (BUFX2_9TSVT)
+                   0.120    0.003    1.770 v fanout20758/A (BUFX0P5_9TSVT)
+     2    0.011    0.154    0.208    1.978 v fanout20758/Y (BUFX0P5_9TSVT)
+                   0.154    0.000    1.978 v wire20759/A (BUFX5_9TSVT)
+     1    0.024    0.047    0.146    2.123 v wire20759/Y (BUFX5_9TSVT)
+                   0.047    0.000    2.124 v _08392_/A (CLKINVX24_9TSVT)
+     1    0.001    0.017    0.025    2.149 ^ _08392_/Y (CLKINVX24_9TSVT)
+                   0.017    0.000    2.149 ^ fanout18731/A (BUFX0P5_9TSVT)
+    12    1.023   18.479   12.426   14.574 ^ fanout18731/Y (BUFX0P5_9TSVT)
+                  18.482    0.176   14.750 ^ _14314_/C0 (AOI211X0P5_9TSVT)
+     1    0.002    4.221    3.763   18.513 v _14314_/Y (AOI211X0P5_9TSVT)
+                   4.221    0.000   18.513 v _14328_/A1 (OAI31X0P5_9TSVT)
+     1    0.263   14.717   17.820   36.333 ^ _14328_/Y (OAI31X0P5_9TSVT)
+                  14.721    0.193   36.526 ^ _14330_/B0 (AOI221X0P5_9TSVT)
+     1    0.184    6.226   49.321   85.847 v _14330_/Y (AOI221X0P5_9TSVT)
+                   6.226    0.083   85.930 v _14331_/B1 (AOI221X0P5_9TSVT)
+     1    0.001    2.285    1.835   87.765 ^ _14331_/Y (AOI221X0P5_9TSVT)
+                   2.285    0.000   87.765 ^ _16507_/D (DFFQX0P5_9TSVT)
+                                    87.765   data arrival time
+
+                            4.000    4.000   clock core_clk (rise edge)
+                            1.015    5.015   clock network delay (propagated)
+                           -0.150    4.865   clock uncertainty
+                            0.000    4.865   clock reconvergence pessimism
+                                     4.865 ^ _16507_/CK (DFFQX0P5_9TSVT)
+                           -0.683    4.182   library setup time
+                                     4.182   data required time
+---------------------------------------------------------------------------------
+                                     4.182   data required time
+                                   -87.765   data arrival time
+---------------------------------------------------------------------------------
+                                   -83.582   slack (VIOLATED)
+
+
+

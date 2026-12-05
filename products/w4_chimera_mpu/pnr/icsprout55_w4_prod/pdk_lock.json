@@ -1,0 +1,861 @@
+{
+  "schema_version": 1,
+  "generated_utc": "2026-12-05T09:05:11Z",
+  "target_sku": "W4_STD_PROD",
+  "sku_wire_val": 4,
+  "hw_cfg_hash64": "0x75b80555d788dd1f",
+  "pdk": {
+    "name": "ICsprout55 v2 (55nm 9-track 1P6M: MET1-MET5 + T4M2 + RDL)",
+    "root": "/Users/flare/mosaic-ref/pdk/icsprout55-pdk",
+    "git_commit": "b021e8329b29a8407550563ed769f7f7a15a8683",
+    "git_tag": "v2-2026.10.28-r1",
+    "ecc_pdk_release": "v2-2026.10.28-7d83e6d",
+    "core_voltage_v": 1.2,
+    "io_voltage_v": 2.5,
+    "stdcell_track_height": "9T (SC9T_site 0.200 x 1.800 um)",
+    "files": {
+      "prtech/techLEF/N551P6M_ecos.lef": {
+        "path": "/Users/flare/mosaic-ref/pdk/icsprout55-pdk/prtech/techLEF/N551P6M_ecos.lef",
+        "bytes": 14303,
+        "sha256": "8fae4f13f733e77460cf79573df7ffbbd48ee73841d701792e4b7416c118b3ed"
+      },
+      "prtech/techLEF/N551P6M.lef": {
+        "path": "/Users/flare/mosaic-ref/pdk/icsprout55-pdk/prtech/techLEF/N551P6M.lef",
+        "bytes": 13714,
+        "sha256": "60c9396cabea1b8ee5eafab82db68c2ee84ded174c6b580403cbbefd88d2a6bf"
+      },
+      "IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/lef/ICsprout55_9TSVT_basic.lef": {
+        "path": "/Users/flare/mosaic-ref/pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/lef/ICsprout55_9TSVT_basic.lef",
+        "bytes": 2101773,
+        "sha256": "f15864a159ef6518170bdfa56ff931e226741007f7d84ce19f9f98d3695c2fed"
+      },
+      "IP/STD_cell/ICsprout55_SC9T_BASIC_LVT/lef/ICsprout55_9TLVT_basic.lef": {
+        "path": "/Users/flare/mosaic-ref/pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_LVT/lef/ICsprout55_9TLVT_basic.lef",
+        "bytes": 2165565,
+        "sha256": "675b2a5f2264d60269f2b73db663f97ed733e71eac79d71de9f8dd41870861e2"
+      },
+      "IP/STD_cell/ICsprout55_SC9T_BASIC_HVT/lef/ICsprout55_9THVT_basic.lef": {
+        "path": "/Users/flare/mosaic-ref/pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_HVT/lef/ICsprout55_9THVT_basic.lef",
+        "bytes": 2165565,
+        "sha256": "1839a6ab4345bee4d195a7c659924546a651f6848bb3b28297fbe4a7779cb340"
+      },
+      "IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_tt_v1p2_25c_basic_nldm.lib": {
+        "path": "/Users/flare/mosaic-ref/pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_tt_v1p2_25c_basic_nldm.lib",
+        "bytes": 114977716,
+        "sha256": "3b1f37c3a9f2a51bb88e9d89414605d3a52a7b0aec69971b57715cc404a4c08a"
+      },
+      "IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_ss_v1p08_125c_basic_nldm.lib": {
+        "path": "/Users/flare/mosaic-ref/pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_ss_v1p08_125c_basic_nldm.lib",
+        "bytes": 115280927,
+        "sha256": "5514129f090ec6e6b20ec38e89e4b971db98184a796c0b2324dcffd8121d961c"
+      },
+      "IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_ff_v1p32_-40c_basic_nldm.lib": {
+        "path": "/Users/flare/mosaic-ref/pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_ff_v1p32_-40c_basic_nldm.lib",
+        "bytes": 115172464,
+        "sha256": "73d3cb93272bc835bd63971a335b2468020686a6e781612bf9eff5cc5c04ea58"
+      },
+      "IP/STD_cell/ICsprout55_SC9T_BASIC_LVT/liberty/ICsprout55_9TLVT_tt_v1p2_25c_basic_nldm.lib": {
+        "path": "/Users/flare/mosaic-ref/pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_LVT/liberty/ICsprout55_9TLVT_tt_v1p2_25c_basic_nldm.lib",
+        "bytes": 115695255,
+        "sha256": "8c92cd211f71acbab0fea5bf689b1e08e182f193ca54ac7a39fd5cf9bae2fbea"
+      },
+      "IP/STD_cell/ICsprout55_SC9T_BASIC_LVT/liberty/ICsprout55_9TLVT_ss_v1p08_125c_basic_nldm.lib": {
+        "path": "/Users/flare/mosaic-ref/pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_LVT/liberty/ICsprout55_9TLVT_ss_v1p08_125c_basic_nldm.lib",
+        "bytes": 115337367,
+        "sha256": "17967689fc0e80bd62c6f86174f741564c1a88bf0a0f5c0b7eb0d9d753660cc3"
+      },
+      "IP/STD_cell/ICsprout55_SC9T_BASIC_HVT/liberty/ICsprout55_9THVT_tt_v1p2_25c_basic_nldm.lib": {
+        "path": "/Users/flare/mosaic-ref/pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_HVT/liberty/ICsprout55_9THVT_tt_v1p2_25c_basic_nldm.lib",
+        "bytes": 114514824,
+        "sha256": "cba3fa94922851c0d245e799f827681a505388516768fd9efb466f6f8433e364"
+      },
+      "IP/STD_cell/ICsprout55_SC9T_BASIC_HVT/liberty/ICsprout55_9THVT_ss_v1p08_125c_basic_nldm.lib": {
+        "path": "/Users/flare/mosaic-ref/pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_HVT/liberty/ICsprout55_9THVT_ss_v1p08_125c_basic_nldm.lib",
+        "bytes": 114029697,
+        "sha256": "fc825a6aa0ebbad47b150d4a5ee781d905a98d3a97c28cf26fa7462ab5b6ddda"
+      },
+      "IP/IO/lef/IC055L_GPIO3P3V_CDG_6M.lef": {
+        "path": "/Users/flare/mosaic-ref/pdk/icsprout55-pdk/IP/IO/lef/IC055L_GPIO3P3V_CDG_6M.lef",
+        "bytes": 246961,
+        "sha256": "c7f86be69b313e4ee32fb6d38dd1530166dcd5d0fb75522f511a34ed167e34e8"
+      },
+      "IP/IO/lef/IC055L_PAD_1P6M_5IM_T4M2.lef": {
+        "path": "/Users/flare/mosaic-ref/pdk/icsprout55-pdk/IP/IO/lef/IC055L_PAD_1P6M_5IM_T4M2.lef",
+        "bytes": 1785384,
+        "sha256": "6d07835764d8c84c791759bcc01a29107cecd56d649f2a825ced7b21d948efb4"
+      },
+      "IP/IO/liberty/ic055l_gpio3p3v_cdg_tt_v1p20_v2p50_25c_nldm.lib": {
+        "path": "/Users/flare/mosaic-ref/pdk/icsprout55-pdk/IP/IO/liberty/ic055l_gpio3p3v_cdg_tt_v1p20_v2p50_25c_nldm.lib",
+        "bytes": 220463,
+        "sha256": "dc1e8fdedcc119f0747c3d926c3e280268bd92426c64264568bddc833530b917"
+      },
+      "IP/IO/liberty/ic055l_gpio3p3v_cdg_ss_v1p08_v2p25_125c_nldm.lib": {
+        "path": "/Users/flare/mosaic-ref/pdk/icsprout55-pdk/IP/IO/liberty/ic055l_gpio3p3v_cdg_ss_v1p08_v2p25_125c_nldm.lib",
+        "bytes": 220230,
+        "sha256": "8b7c85c573a008885f36e95595262397ba9bfb68dec253cc2641689816d687a8"
+      },
+      "techfile/icsprout55.layermap": {
+        "path": "/Users/flare/mosaic-ref/pdk/icsprout55-pdk/techfile/icsprout55.layermap",
+        "bytes": 4442,
+        "sha256": "513a9aefb48de2b3eadec1dd2fa1fb1c84bb0460cf40bf32cc56797b86a8b05d"
+      }
+    }
+  },
+  "sram_macros": {
+    "root": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros",
+    "git_commit": "7e69553fea6f31b2b6e052022c16d18070ed3d3c",
+    "compiler_family": "TMHDSPZ055ABA (ICsprout55 ECOS SRAM)",
+    "macros": {
+      "ics55_ecos_sram_256x128_m4": {
+        "macro_dir": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x128_m4/ics55_ecos_sram_256x128_m4",
+        "gds_present": false,
+        "cdl_present": false,
+        "file_count": 14,
+        "files": {
+          "lef/ics55_ecos_sram_256x128_m4.lef": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x128_m4/ics55_ecos_sram_256x128_m4/lef/ics55_ecos_sram_256x128_m4.lef",
+            "bytes": 487959,
+            "sha256": "ac9af2541ec6306cfa168d630ab6b275ba4ae17797aec918e213ccce9895afa6"
+          },
+          "lib/ics55_ecos_sram_256x128_m4_ff1p32v0ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x128_m4/ics55_ecos_sram_256x128_m4/lib/ics55_ecos_sram_256x128_m4_ff1p32v0ccmin.lib",
+            "bytes": 1794441,
+            "sha256": "55608b56dfe31f9c4176388a815400a71a2b4fb0b78f6daf2dc8af097de98146"
+          },
+          "lib/ics55_ecos_sram_256x128_m4_ff1p32v125ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x128_m4/ics55_ecos_sram_256x128_m4/lib/ics55_ecos_sram_256x128_m4_ff1p32v125ccmin.lib",
+            "bytes": 1794460,
+            "sha256": "4e3cd73dd3f1fc68efd33f3e7d9db13b97b866fd327b64f66a3d4ce4aa41bea3"
+          },
+          "lib/ics55_ecos_sram_256x128_m4_ff1p32vm40ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x128_m4/ics55_ecos_sram_256x128_m4/lib/ics55_ecos_sram_256x128_m4_ff1p32vm40ccmin.lib",
+            "bytes": 1794449,
+            "sha256": "a57f3d68267ef4c4c870113163665ca80c3e7db8fd026d5e62d6f4f6771661e0"
+          },
+          "lib/ics55_ecos_sram_256x128_m4_ss1p08v0ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x128_m4/ics55_ecos_sram_256x128_m4/lib/ics55_ecos_sram_256x128_m4_ss1p08v0ccmax.lib",
+            "bytes": 1794437,
+            "sha256": "882af9e54263af28a16c12acc256807ad0cee710cb80a5ae6e3c35bab374629f"
+          },
+          "lib/ics55_ecos_sram_256x128_m4_ss1p08v125ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x128_m4/ics55_ecos_sram_256x128_m4/lib/ics55_ecos_sram_256x128_m4_ss1p08v125ccmax.lib",
+            "bytes": 1794449,
+            "sha256": "6f9e63e7b40c9049cc2ab86d780adb2923b8ee409d385e639a68e219961a5313"
+          },
+          "lib/ics55_ecos_sram_256x128_m4_ss1p08vm40ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x128_m4/ics55_ecos_sram_256x128_m4/lib/ics55_ecos_sram_256x128_m4_ss1p08vm40ccmax.lib",
+            "bytes": 1794437,
+            "sha256": "a0df7b89582063b29e3f56cd0c3d03f8fe7b8f2046df39ae399f19a4e6a410f2"
+          },
+          "lib/ics55_ecos_sram_256x128_m4_tt1p2v25cctyp.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x128_m4/ics55_ecos_sram_256x128_m4/lib/ics55_ecos_sram_256x128_m4_tt1p2v25cctyp.lib",
+            "bytes": 1794447,
+            "sha256": "756d92d2313cc44672f975effa7a3e58c2dedd49309ee15ca9d84f319e8862a7"
+          },
+          "lib/ics55_ecos_sram_256x128_m4_tt1p2v85cctyp.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x128_m4/ics55_ecos_sram_256x128_m4/lib/ics55_ecos_sram_256x128_m4_tt1p2v85cctyp.lib",
+            "bytes": 1794440,
+            "sha256": "cc712fa31dba6971082b674a0377688c18ac717abc0f02c0752bba990d29a31f"
+          },
+          "verilog/ics55_ecos_sram_256x128_m4.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x128_m4/ics55_ecos_sram_256x128_m4/verilog/ics55_ecos_sram_256x128_m4.v",
+            "bytes": 160951,
+            "sha256": "ac8a634b4d68a7678f40851417154b1da2bb25d9dad7123a5bc09bfa8c3f1067"
+          },
+          "verilog/ics55_ecos_sram_256x128_m4_core.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x128_m4/ics55_ecos_sram_256x128_m4/verilog/ics55_ecos_sram_256x128_m4_core.v",
+            "bytes": 32236,
+            "sha256": "e54c87774c3d4e1d4336dfa07f90529eb96559706b839d83a4ee9dbd5071805f"
+          },
+          "verilog/ics55_ecos_sram_256x128_m4_stub.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x128_m4/ics55_ecos_sram_256x128_m4/verilog/ics55_ecos_sram_256x128_m4_stub.v",
+            "bytes": 465,
+            "sha256": "b5491f7d176c7450563a229dc085afe16c341663a482bc8c05cd734831914cd0"
+          },
+          "power/ics55_ecos_sram_256x128_m4.cpf": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x128_m4/ics55_ecos_sram_256x128_m4/power/ics55_ecos_sram_256x128_m4.cpf",
+            "bytes": 685,
+            "sha256": "c59a9d055438884263720f0be39a5bfa487bd0e8e8f0df985855ebc8a5cfb409"
+          },
+          "doc/ics55_ecos_sram_256x128_m4.ds": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x128_m4/ics55_ecos_sram_256x128_m4/doc/ics55_ecos_sram_256x128_m4.ds",
+            "bytes": 36546,
+            "sha256": "419472d2240105784a6260ffd7f0e458beaffff1adc1ff8cc41936fcac7b9231"
+          }
+        }
+      },
+      "ics55_ecos_sram_128x64_m4_vt2": {
+        "macro_dir": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x64_m4_vt2/ics55_ecos_sram_128x64_m4_vt2",
+        "gds_present": false,
+        "cdl_present": false,
+        "file_count": 14,
+        "files": {
+          "lef/ics55_ecos_sram_128x64_m4_vt2.lef": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x64_m4_vt2/ics55_ecos_sram_128x64_m4_vt2/lef/ics55_ecos_sram_128x64_m4_vt2.lef",
+            "bytes": 253693,
+            "sha256": "be1be6a92e754fb7eaff88577045248326eab9bc5ff435e08d86959ac407752d"
+          },
+          "lib/ics55_ecos_sram_128x64_m4_vt2_ff1p32v0ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x64_m4_vt2/ics55_ecos_sram_128x64_m4_vt2/lib/ics55_ecos_sram_128x64_m4_vt2_ff1p32v0ccmin.lib",
+            "bytes": 914213,
+            "sha256": "083cc739107c0b20e4151462e389805bacfbcd5ac1e2499f22efc239e85e9b43"
+          },
+          "lib/ics55_ecos_sram_128x64_m4_vt2_ff1p32v125ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x64_m4_vt2/ics55_ecos_sram_128x64_m4_vt2/lib/ics55_ecos_sram_128x64_m4_vt2_ff1p32v125ccmin.lib",
+            "bytes": 914217,
+            "sha256": "dd9f7f7a6bb99fd981aec762cb784f66b3e80a31be7a900b89a325b5903295dc"
+          },
+          "lib/ics55_ecos_sram_128x64_m4_vt2_ff1p32vm40ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x64_m4_vt2/ics55_ecos_sram_128x64_m4_vt2/lib/ics55_ecos_sram_128x64_m4_vt2_ff1p32vm40ccmin.lib",
+            "bytes": 914203,
+            "sha256": "b16125c4f46a3fd6ea596ea8ca37b81600f703ab755a86450ca98fa5c1fce4af"
+          },
+          "lib/ics55_ecos_sram_128x64_m4_vt2_ss1p08v0ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x64_m4_vt2/ics55_ecos_sram_128x64_m4_vt2/lib/ics55_ecos_sram_128x64_m4_vt2_ss1p08v0ccmax.lib",
+            "bytes": 914203,
+            "sha256": "952b52b3e2d4998428d8575893386612ad114ca2f181a29beef38732125ad0d3"
+          },
+          "lib/ics55_ecos_sram_128x64_m4_vt2_ss1p08v125ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x64_m4_vt2/ics55_ecos_sram_128x64_m4_vt2/lib/ics55_ecos_sram_128x64_m4_vt2_ss1p08v125ccmax.lib",
+            "bytes": 914221,
+            "sha256": "c0785c2bee7bfbcf6d72bdb12f5ab69214ced5081ee76f7d06c4b492f6b31465"
+          },
+          "lib/ics55_ecos_sram_128x64_m4_vt2_ss1p08vm40ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x64_m4_vt2/ics55_ecos_sram_128x64_m4_vt2/lib/ics55_ecos_sram_128x64_m4_vt2_ss1p08vm40ccmax.lib",
+            "bytes": 914220,
+            "sha256": "8533191f0278222079cd3dc23235d51a21e0e7e1eb2afee736ddcac55f8ef438"
+          },
+          "lib/ics55_ecos_sram_128x64_m4_vt2_tt1p2v25cctyp.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x64_m4_vt2/ics55_ecos_sram_128x64_m4_vt2/lib/ics55_ecos_sram_128x64_m4_vt2_tt1p2v25cctyp.lib",
+            "bytes": 914192,
+            "sha256": "f8f778383b941c11a6db5c50d0cd8d200ebfe8a89b3e7a0d2b37f6275a5af548"
+          },
+          "lib/ics55_ecos_sram_128x64_m4_vt2_tt1p2v85cctyp.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x64_m4_vt2/ics55_ecos_sram_128x64_m4_vt2/lib/ics55_ecos_sram_128x64_m4_vt2_tt1p2v85cctyp.lib",
+            "bytes": 914194,
+            "sha256": "3b59f49339d8dd661637eda672d7eebcec20152a5120d37c57a3b5521cbd0cbf"
+          },
+          "verilog/ics55_ecos_sram_128x64_m4_vt2.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x64_m4_vt2/ics55_ecos_sram_128x64_m4_vt2/verilog/ics55_ecos_sram_128x64_m4_vt2.v",
+            "bytes": 92656,
+            "sha256": "2ad666b70f68d21224e82d237e21642d9804a2675bd7d30a4f77208588e79bfa"
+          },
+          "verilog/ics55_ecos_sram_128x64_m4_vt2_core.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x64_m4_vt2/ics55_ecos_sram_128x64_m4_vt2/verilog/ics55_ecos_sram_128x64_m4_vt2_core.v",
+            "bytes": 16182,
+            "sha256": "6582844d9a418ce9354c59727d6b5bf044f2794bd8c574baf72e5fc9a4140a72"
+          },
+          "verilog/ics55_ecos_sram_128x64_m4_vt2_stub.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x64_m4_vt2/ics55_ecos_sram_128x64_m4_vt2/verilog/ics55_ecos_sram_128x64_m4_vt2_stub.v",
+            "bytes": 465,
+            "sha256": "f9b8e98194dc87076aaf7d45c36fc513c18aaf81433a49bb8643fca7eb4f1275"
+          },
+          "power/ics55_ecos_sram_128x64_m4_vt2.cpf": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x64_m4_vt2/ics55_ecos_sram_128x64_m4_vt2/power/ics55_ecos_sram_128x64_m4_vt2.cpf",
+            "bytes": 700,
+            "sha256": "abb6559c8e0de098db4fa4e05de9b921f135a98462e6fb81fc67f36ba21b4f38"
+          },
+          "doc/ics55_ecos_sram_128x64_m4_vt2.ds": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x64_m4_vt2/ics55_ecos_sram_128x64_m4_vt2/doc/ics55_ecos_sram_128x64_m4_vt2.ds",
+            "bytes": 36525,
+            "sha256": "681dfa3482f1d8a88f0860a111f8a2a8a8eb7d4fe0403ac14568bf8727bff471"
+          }
+        }
+      },
+      "ics55_ecos_sram_64x128_m4": {
+        "macro_dir": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x128_m4/ics55_ecos_sram_64x128_m4",
+        "gds_present": false,
+        "cdl_present": false,
+        "file_count": 14,
+        "files": {
+          "lef/ics55_ecos_sram_64x128_m4.lef": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x128_m4/ics55_ecos_sram_64x128_m4/lef/ics55_ecos_sram_64x128_m4.lef",
+            "bytes": 485662,
+            "sha256": "4e2e429030fb05b1b14dc8113e63fedb1ff757ce5ec349a9fa389a94273ecb7c"
+          },
+          "lib/ics55_ecos_sram_64x128_m4_ff1p32v0ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x128_m4/ics55_ecos_sram_64x128_m4/lib/ics55_ecos_sram_64x128_m4_ff1p32v0ccmin.lib",
+            "bytes": 1789796,
+            "sha256": "2cec15f2fd04087d4a72dc87782aa5a24a1c6d3bbc1cccbc8a640d3b547d6fd1"
+          },
+          "lib/ics55_ecos_sram_64x128_m4_ff1p32v125ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x128_m4/ics55_ecos_sram_64x128_m4/lib/ics55_ecos_sram_64x128_m4_ff1p32v125ccmin.lib",
+            "bytes": 1789809,
+            "sha256": "1bf4992ab327e28c1178f5841dd09082a14791f5ecd3285b055f88e39159c4c3"
+          },
+          "lib/ics55_ecos_sram_64x128_m4_ff1p32vm40ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x128_m4/ics55_ecos_sram_64x128_m4/lib/ics55_ecos_sram_64x128_m4_ff1p32vm40ccmin.lib",
+            "bytes": 1789798,
+            "sha256": "cc21f667f659058c3d1ee98e2b1995b0ac946646765b7b95f92ca7511f19c716"
+          },
+          "lib/ics55_ecos_sram_64x128_m4_ss1p08v0ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x128_m4/ics55_ecos_sram_64x128_m4/lib/ics55_ecos_sram_64x128_m4_ss1p08v0ccmax.lib",
+            "bytes": 1789785,
+            "sha256": "17d0de017e48fc4b3c544a250adbdf6abf7187b5fe260c9080797582c85c2277"
+          },
+          "lib/ics55_ecos_sram_64x128_m4_ss1p08v125ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x128_m4/ics55_ecos_sram_64x128_m4/lib/ics55_ecos_sram_64x128_m4_ss1p08v125ccmax.lib",
+            "bytes": 1789796,
+            "sha256": "89b7e66656788300a4c9682d48a2dd60324a9a01f8a4367344b147afd8bd5a74"
+          },
+          "lib/ics55_ecos_sram_64x128_m4_ss1p08vm40ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x128_m4/ics55_ecos_sram_64x128_m4/lib/ics55_ecos_sram_64x128_m4_ss1p08vm40ccmax.lib",
+            "bytes": 1789786,
+            "sha256": "3ef28d764c68f4deedc9cc8234e7ecdc6d81c56b8f0188f3e5df91ec76b75221"
+          },
+          "lib/ics55_ecos_sram_64x128_m4_tt1p2v25cctyp.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x128_m4/ics55_ecos_sram_64x128_m4/lib/ics55_ecos_sram_64x128_m4_tt1p2v25cctyp.lib",
+            "bytes": 1789796,
+            "sha256": "0896753512bfb4b8db98c03dfe92ad5c1d396d383713ea5f5b07307da88ed275"
+          },
+          "lib/ics55_ecos_sram_64x128_m4_tt1p2v85cctyp.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x128_m4/ics55_ecos_sram_64x128_m4/lib/ics55_ecos_sram_64x128_m4_tt1p2v85cctyp.lib",
+            "bytes": 1789797,
+            "sha256": "ee5b879b8f1edc721ad060f3e84f99741a58aa50d4c5d6b293710240e9a17c76"
+          },
+          "verilog/ics55_ecos_sram_64x128_m4.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x128_m4/ics55_ecos_sram_64x128_m4/verilog/ics55_ecos_sram_64x128_m4.v",
+            "bytes": 160453,
+            "sha256": "ce4e0378927f90bf876d89cba6b193af68b8c925925fd0ddfce45f9f8df7e47e"
+          },
+          "verilog/ics55_ecos_sram_64x128_m4_core.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x128_m4/ics55_ecos_sram_64x128_m4/verilog/ics55_ecos_sram_64x128_m4_core.v",
+            "bytes": 32234,
+            "sha256": "c46b969d056b5982827ccb4365590688d7c7572f51eb534e26cc1a1b5cccad61"
+          },
+          "verilog/ics55_ecos_sram_64x128_m4_stub.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x128_m4/ics55_ecos_sram_64x128_m4/verilog/ics55_ecos_sram_64x128_m4_stub.v",
+            "bytes": 464,
+            "sha256": "b25ba41e5993b4307d4af8f216ed76e088e0e688a2fdf94937d299d44b2a6b0e"
+          },
+          "power/ics55_ecos_sram_64x128_m4.cpf": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x128_m4/ics55_ecos_sram_64x128_m4/power/ics55_ecos_sram_64x128_m4.cpf",
+            "bytes": 680,
+            "sha256": "b36886a7bd3703cba4879a0edc0e339b86992a1a9d52b099b65ba6cb66ea4eec"
+          },
+          "doc/ics55_ecos_sram_64x128_m4.ds": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x128_m4/ics55_ecos_sram_64x128_m4/doc/ics55_ecos_sram_64x128_m4.ds",
+            "bytes": 36546,
+            "sha256": "7168306cb7ab91f01aac026fecfcd4fe238bdd70ab133dc19cd9174c12c58a51"
+          }
+        }
+      },
+      "ics55_ecos_sram_32x128_m4_vt2": {
+        "macro_dir": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_32x128_m4_vt2/ics55_ecos_sram_32x128_m4_vt2",
+        "gds_present": false,
+        "cdl_present": false,
+        "file_count": 14,
+        "files": {
+          "lef/ics55_ecos_sram_32x128_m4_vt2.lef": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_32x128_m4_vt2/ics55_ecos_sram_32x128_m4_vt2/lef/ics55_ecos_sram_32x128_m4_vt2.lef",
+            "bytes": 484527,
+            "sha256": "88e62a6a1ed941cbfbfcb9c9d6429c960eddddc9eb46d66722de055375ef4697"
+          },
+          "lib/ics55_ecos_sram_32x128_m4_vt2_ff1p32v0ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_32x128_m4_vt2/ics55_ecos_sram_32x128_m4_vt2/lib/ics55_ecos_sram_32x128_m4_vt2_ff1p32v0ccmin.lib",
+            "bytes": 1808394,
+            "sha256": "787ee89884f4bf443e76fe254d1862df57fc89154764b8eaa351833256c13bd5"
+          },
+          "lib/ics55_ecos_sram_32x128_m4_vt2_ff1p32v125ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_32x128_m4_vt2/ics55_ecos_sram_32x128_m4_vt2/lib/ics55_ecos_sram_32x128_m4_vt2_ff1p32v125ccmin.lib",
+            "bytes": 1808414,
+            "sha256": "69876fe3737649a2c5dcaef7e8532a0c6e16626dccc01da520c3b93274507b2b"
+          },
+          "lib/ics55_ecos_sram_32x128_m4_vt2_ff1p32vm40ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_32x128_m4_vt2/ics55_ecos_sram_32x128_m4_vt2/lib/ics55_ecos_sram_32x128_m4_vt2_ff1p32vm40ccmin.lib",
+            "bytes": 1808410,
+            "sha256": "9f96866aaefc5655adbcba0066afb6caba2d63ce4745ae5bc4adf3c9737ef135"
+          },
+          "lib/ics55_ecos_sram_32x128_m4_vt2_ss1p08v0ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_32x128_m4_vt2/ics55_ecos_sram_32x128_m4_vt2/lib/ics55_ecos_sram_32x128_m4_vt2_ss1p08v0ccmax.lib",
+            "bytes": 1808380,
+            "sha256": "e0d1e6b7435057a2ce84c882d7b0c333a83239505b52311ed64610e29fe55630"
+          },
+          "lib/ics55_ecos_sram_32x128_m4_vt2_ss1p08v125ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_32x128_m4_vt2/ics55_ecos_sram_32x128_m4_vt2/lib/ics55_ecos_sram_32x128_m4_vt2_ss1p08v125ccmax.lib",
+            "bytes": 1808410,
+            "sha256": "7ff36240ba1b6d5e4991433744a68f84184da775e5fe92ec3d930832535de4ab"
+          },
+          "lib/ics55_ecos_sram_32x128_m4_vt2_ss1p08vm40ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_32x128_m4_vt2/ics55_ecos_sram_32x128_m4_vt2/lib/ics55_ecos_sram_32x128_m4_vt2_ss1p08vm40ccmax.lib",
+            "bytes": 1808409,
+            "sha256": "2251f8f0229893bdefca84ce59cb76dac33019c9a5597edaca71b11ae36a4dfa"
+          },
+          "lib/ics55_ecos_sram_32x128_m4_vt2_tt1p2v25cctyp.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_32x128_m4_vt2/ics55_ecos_sram_32x128_m4_vt2/lib/ics55_ecos_sram_32x128_m4_vt2_tt1p2v25cctyp.lib",
+            "bytes": 1808399,
+            "sha256": "19e1094eb290a4ed49561919d225ed6db26a572dfc6b3ba84857460052ec613f"
+          },
+          "lib/ics55_ecos_sram_32x128_m4_vt2_tt1p2v85cctyp.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_32x128_m4_vt2/ics55_ecos_sram_32x128_m4_vt2/lib/ics55_ecos_sram_32x128_m4_vt2_tt1p2v85cctyp.lib",
+            "bytes": 1808393,
+            "sha256": "97d12d9225f00a85131136336f43d29449fb4c87084acbf693b15f12f58858fb"
+          },
+          "verilog/ics55_ecos_sram_32x128_m4_vt2.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_32x128_m4_vt2/ics55_ecos_sram_32x128_m4_vt2/verilog/ics55_ecos_sram_32x128_m4_vt2.v",
+            "bytes": 160218,
+            "sha256": "4a2b16f251d7d581ad5c0eb30152e3eb4fb1d22f8da56864c20324eff62db979"
+          },
+          "verilog/ics55_ecos_sram_32x128_m4_vt2_core.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_32x128_m4_vt2/ics55_ecos_sram_32x128_m4_vt2/verilog/ics55_ecos_sram_32x128_m4_vt2_core.v",
+            "bytes": 32238,
+            "sha256": "1528cf4fca62eca480b927b88c58ac204c55847ff11746562ad04ba6604aee83"
+          },
+          "verilog/ics55_ecos_sram_32x128_m4_vt2_stub.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_32x128_m4_vt2/ics55_ecos_sram_32x128_m4_vt2/verilog/ics55_ecos_sram_32x128_m4_vt2_stub.v",
+            "bytes": 468,
+            "sha256": "ebbcce3362dcce9aa24745efcaf324c5c9cce55704b682a3fea0ee00c3d5f7bf"
+          },
+          "power/ics55_ecos_sram_32x128_m4_vt2.cpf": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_32x128_m4_vt2/ics55_ecos_sram_32x128_m4_vt2/power/ics55_ecos_sram_32x128_m4_vt2.cpf",
+            "bytes": 700,
+            "sha256": "1c9cdfe4ac7f3465d87d573777fa781815b9dea60da88295db9fe8bc4352453a"
+          },
+          "doc/ics55_ecos_sram_32x128_m4_vt2.ds": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_32x128_m4_vt2/ics55_ecos_sram_32x128_m4_vt2/doc/ics55_ecos_sram_32x128_m4_vt2.ds",
+            "bytes": 36546,
+            "sha256": "277878027e18d415a847d00e03efcefcd1e903b891cb67bc8ee35f7f2ab4bdb7"
+          }
+        }
+      },
+      "ics55_ecos_sram_128x32_m4_ww": {
+        "macro_dir": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x32_m4_ww/ics55_ecos_sram_128x32_m4_ww",
+        "gds_present": false,
+        "cdl_present": false,
+        "file_count": 14,
+        "files": {
+          "lef/ics55_ecos_sram_128x32_m4_ww.lef": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x32_m4_ww/ics55_ecos_sram_128x32_m4_ww/lef/ics55_ecos_sram_128x32_m4_ww.lef",
+            "bytes": 100735,
+            "sha256": "1f5c83b8bbfb8fd09c19bb3a6559719145b1a294232e7bbfd8c43274f1b3ce88"
+          },
+          "lib/ics55_ecos_sram_128x32_m4_ww_ff1p32v0ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x32_m4_ww/ics55_ecos_sram_128x32_m4_ww/lib/ics55_ecos_sram_128x32_m4_ww_ff1p32v0ccmin.lib",
+            "bytes": 32151,
+            "sha256": "3a85b97546903085cbbec13199a95ed6574fb85e9bc0f4de9e4ebcb0a94b1acd"
+          },
+          "lib/ics55_ecos_sram_128x32_m4_ww_ff1p32v125ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x32_m4_ww/ics55_ecos_sram_128x32_m4_ww/lib/ics55_ecos_sram_128x32_m4_ww_ff1p32v125ccmin.lib",
+            "bytes": 32156,
+            "sha256": "4feafc6b6c415c82cab380075552a3502cc0a052366a220196337059d1d8201b"
+          },
+          "lib/ics55_ecos_sram_128x32_m4_ww_ff1p32vm40ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x32_m4_ww/ics55_ecos_sram_128x32_m4_ww/lib/ics55_ecos_sram_128x32_m4_ww_ff1p32vm40ccmin.lib",
+            "bytes": 32152,
+            "sha256": "719d7205a83bc7e7e2573875371809a363bbd1e79b8cc6d3335e6761d7d0327e"
+          },
+          "lib/ics55_ecos_sram_128x32_m4_ww_ss1p08v0ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x32_m4_ww/ics55_ecos_sram_128x32_m4_ww/lib/ics55_ecos_sram_128x32_m4_ww_ss1p08v0ccmax.lib",
+            "bytes": 32151,
+            "sha256": "c65a8c872bca6b4c5975ce84a607f29bf9634c926c3a0dda547768da6b5c51fc"
+          },
+          "lib/ics55_ecos_sram_128x32_m4_ww_ss1p08v125ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x32_m4_ww/ics55_ecos_sram_128x32_m4_ww/lib/ics55_ecos_sram_128x32_m4_ww_ss1p08v125ccmax.lib",
+            "bytes": 32161,
+            "sha256": "4164525cbce907b30286b58b537c85e8685dbdb66ef2eb88ecee209d2c00c3ca"
+          },
+          "lib/ics55_ecos_sram_128x32_m4_ww_ss1p08vm40ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x32_m4_ww/ics55_ecos_sram_128x32_m4_ww/lib/ics55_ecos_sram_128x32_m4_ww_ss1p08vm40ccmax.lib",
+            "bytes": 32161,
+            "sha256": "0fb400afdb4660aa00152a1c5d877ecc91bc3086725846a4ef89494463627b2f"
+          },
+          "lib/ics55_ecos_sram_128x32_m4_ww_tt1p2v25cctyp.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x32_m4_ww/ics55_ecos_sram_128x32_m4_ww/lib/ics55_ecos_sram_128x32_m4_ww_tt1p2v25cctyp.lib",
+            "bytes": 32139,
+            "sha256": "f0dab1f69a1c074f6fd8cd4a563220b9eb00fbd31976d3b0307f821952dae061"
+          },
+          "lib/ics55_ecos_sram_128x32_m4_ww_tt1p2v85cctyp.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x32_m4_ww/ics55_ecos_sram_128x32_m4_ww/lib/ics55_ecos_sram_128x32_m4_ww_tt1p2v85cctyp.lib",
+            "bytes": 32149,
+            "sha256": "e9ab5fc19c9b6f80c377b89b63746e879d1178c8ff7d9321c90cb307fefbffec"
+          },
+          "verilog/ics55_ecos_sram_128x32_m4_ww.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x32_m4_ww/ics55_ecos_sram_128x32_m4_ww/verilog/ics55_ecos_sram_128x32_m4_ww.v",
+            "bytes": 46055,
+            "sha256": "f28a5f811196d70d0ecc77cbf458407009cbbfa2af177928f357801875d437bb"
+          },
+          "verilog/ics55_ecos_sram_128x32_m4_ww_core.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x32_m4_ww/ics55_ecos_sram_128x32_m4_ww/verilog/ics55_ecos_sram_128x32_m4_ww_core.v",
+            "bytes": 720,
+            "sha256": "11bf1545dafdfc5d88e592c0e3468aefd20ff9c602c950ddfb14d65df1637155"
+          },
+          "verilog/ics55_ecos_sram_128x32_m4_ww_stub.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x32_m4_ww/ics55_ecos_sram_128x32_m4_ww/verilog/ics55_ecos_sram_128x32_m4_ww_stub.v",
+            "bytes": 435,
+            "sha256": "fedc9d7af590fafb348ced15e6446f126e8aca11bafb9035c66cfa5e5cb1fa7d"
+          },
+          "power/ics55_ecos_sram_128x32_m4_ww.cpf": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x32_m4_ww/ics55_ecos_sram_128x32_m4_ww/power/ics55_ecos_sram_128x32_m4_ww.cpf",
+            "bytes": 687,
+            "sha256": "ffff8932267b74e7fc512886f6a70ab768e240079e8063b3ca28158ee9cf5a6f"
+          },
+          "doc/ics55_ecos_sram_128x32_m4_ww.ds": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_128x32_m4_ww/ics55_ecos_sram_128x32_m4_ww/doc/ics55_ecos_sram_128x32_m4_ww.ds",
+            "bytes": 35215,
+            "sha256": "24290ff088e4277b6a1f940d0b140ded42d25fb1ace9547c7d1577aa8fe07ffc"
+          }
+        }
+      },
+      "ics55_ecos_sram_256x64_m4_ww": {
+        "macro_dir": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x64_m4_ww/ics55_ecos_sram_256x64_m4_ww",
+        "gds_present": false,
+        "cdl_present": false,
+        "file_count": 14,
+        "files": {
+          "lef/ics55_ecos_sram_256x64_m4_ww.lef": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x64_m4_ww/ics55_ecos_sram_256x64_m4_ww/lef/ics55_ecos_sram_256x64_m4_ww.lef",
+            "bytes": 181533,
+            "sha256": "07794a55a2f31ac3724f9ba6db1ac2f3364fdf37ebb929a18136ae2cd9026c5d"
+          },
+          "lib/ics55_ecos_sram_256x64_m4_ww_ff1p32v0ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x64_m4_ww/ics55_ecos_sram_256x64_m4_ww/lib/ics55_ecos_sram_256x64_m4_ww_ff1p32v0ccmin.lib",
+            "bytes": 32161,
+            "sha256": "c6a83ed1e9609bb48bb860b75f959019552c84e0fe49cce0a7165c0419d2704c"
+          },
+          "lib/ics55_ecos_sram_256x64_m4_ww_ff1p32v125ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x64_m4_ww/ics55_ecos_sram_256x64_m4_ww/lib/ics55_ecos_sram_256x64_m4_ww_ff1p32v125ccmin.lib",
+            "bytes": 32174,
+            "sha256": "02a2d73ccd2c5d5d9792b894becc2469429630dc4b6e6c50fe4b4d319d6bf968"
+          },
+          "lib/ics55_ecos_sram_256x64_m4_ww_ff1p32vm40ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x64_m4_ww/ics55_ecos_sram_256x64_m4_ww/lib/ics55_ecos_sram_256x64_m4_ww_ff1p32vm40ccmin.lib",
+            "bytes": 32172,
+            "sha256": "231ce953a2314d76a1d6a28b3c5fa11b652dd15b552abdc934e640a0743ea142"
+          },
+          "lib/ics55_ecos_sram_256x64_m4_ww_ss1p08v0ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x64_m4_ww/ics55_ecos_sram_256x64_m4_ww/lib/ics55_ecos_sram_256x64_m4_ww_ss1p08v0ccmax.lib",
+            "bytes": 32143,
+            "sha256": "85648ceeefd5a8344c987775b93b9c82fb5c2e304d463386de2cc93264d0e141"
+          },
+          "lib/ics55_ecos_sram_256x64_m4_ww_ss1p08v125ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x64_m4_ww/ics55_ecos_sram_256x64_m4_ww/lib/ics55_ecos_sram_256x64_m4_ww_ss1p08v125ccmax.lib",
+            "bytes": 32153,
+            "sha256": "922c4082ec0ffbcd80dc50487ee26b52ae20f693a4f9eb3173cb52494b3b624f"
+          },
+          "lib/ics55_ecos_sram_256x64_m4_ww_ss1p08vm40ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x64_m4_ww/ics55_ecos_sram_256x64_m4_ww/lib/ics55_ecos_sram_256x64_m4_ww_ss1p08vm40ccmax.lib",
+            "bytes": 32160,
+            "sha256": "9eb7810a9367f5dacbf192afd9a404a18aff992ee13af723ec89970b37213496"
+          },
+          "lib/ics55_ecos_sram_256x64_m4_ww_tt1p2v25cctyp.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x64_m4_ww/ics55_ecos_sram_256x64_m4_ww/lib/ics55_ecos_sram_256x64_m4_ww_tt1p2v25cctyp.lib",
+            "bytes": 32142,
+            "sha256": "cd5e7f72838eb2ee3a42bab54c4b16ed4971f23e86e881970aab5be3d1a3aa37"
+          },
+          "lib/ics55_ecos_sram_256x64_m4_ww_tt1p2v85cctyp.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x64_m4_ww/ics55_ecos_sram_256x64_m4_ww/lib/ics55_ecos_sram_256x64_m4_ww_tt1p2v85cctyp.lib",
+            "bytes": 32144,
+            "sha256": "ac703e0aef1b69ed08788c26fcb5e6956c6c9c2bbcae464016635b3dbdcb0112"
+          },
+          "verilog/ics55_ecos_sram_256x64_m4_ww.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x64_m4_ww/ics55_ecos_sram_256x64_m4_ww/verilog/ics55_ecos_sram_256x64_m4_ww.v",
+            "bytes": 67750,
+            "sha256": "d81fd7904740602d9dbdc4815937bf13a71d6459b28165d2bb1b99e059cf67b6"
+          },
+          "verilog/ics55_ecos_sram_256x64_m4_ww_core.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x64_m4_ww/ics55_ecos_sram_256x64_m4_ww/verilog/ics55_ecos_sram_256x64_m4_ww_core.v",
+            "bytes": 720,
+            "sha256": "6a4817c1acb8e6e31d8fca89b06ad17a4563f9674b87263ce20ab78738cb84e5"
+          },
+          "verilog/ics55_ecos_sram_256x64_m4_ww_stub.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x64_m4_ww/ics55_ecos_sram_256x64_m4_ww/verilog/ics55_ecos_sram_256x64_m4_ww_stub.v",
+            "bytes": 435,
+            "sha256": "80eea10b3a6675cfee5ecc37ec29ce0a40d8fd4703e7ad75baa483cd41767c41"
+          },
+          "power/ics55_ecos_sram_256x64_m4_ww.cpf": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x64_m4_ww/ics55_ecos_sram_256x64_m4_ww/power/ics55_ecos_sram_256x64_m4_ww.cpf",
+            "bytes": 687,
+            "sha256": "8c2b9a8d80d6137fca77ca02facd57de3a1b0ccc646e38ee793db73ef1f70dda"
+          },
+          "doc/ics55_ecos_sram_256x64_m4_ww.ds": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x64_m4_ww/ics55_ecos_sram_256x64_m4_ww/doc/ics55_ecos_sram_256x64_m4_ww.ds",
+            "bytes": 35215,
+            "sha256": "77d45b2d1f40e6a83e5811cf1d857b0765a1bf864dad5b39099f3a0cfff6f8c5"
+          }
+        }
+      },
+      "ics55_ecos_sram_256x32_m4_lp": {
+        "macro_dir": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x32_m4_lp/ics55_ecos_sram_256x32_m4_lp",
+        "gds_present": false,
+        "cdl_present": false,
+        "file_count": 14,
+        "files": {
+          "lef/ics55_ecos_sram_256x32_m4_lp.lef": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x32_m4_lp/ics55_ecos_sram_256x32_m4_lp/lef/ics55_ecos_sram_256x32_m4_lp.lef",
+            "bytes": 136780,
+            "sha256": "a89a2e0b0c0b2a63722f2a2db2059b5e8557b30a08b645f9e774673e6f222ec2"
+          },
+          "lib/ics55_ecos_sram_256x32_m4_lp_ff1p32v0ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x32_m4_lp/ics55_ecos_sram_256x32_m4_lp/lib/ics55_ecos_sram_256x32_m4_lp_ff1p32v0ccmin.lib",
+            "bytes": 584347,
+            "sha256": "d60332bb06ee127ac7ddad9ef913e1c357625567c2229707c30744d783f34c45"
+          },
+          "lib/ics55_ecos_sram_256x32_m4_lp_ff1p32v125ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x32_m4_lp/ics55_ecos_sram_256x32_m4_lp/lib/ics55_ecos_sram_256x32_m4_lp_ff1p32v125ccmin.lib",
+            "bytes": 584347,
+            "sha256": "5fb92182cffbcf11d068e5adbc71534af6f629cef47eeeaa32fb16ea3d488cc4"
+          },
+          "lib/ics55_ecos_sram_256x32_m4_lp_ff1p32vm40ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x32_m4_lp/ics55_ecos_sram_256x32_m4_lp/lib/ics55_ecos_sram_256x32_m4_lp_ff1p32vm40ccmin.lib",
+            "bytes": 584355,
+            "sha256": "890db494a535a6bcad9dcd030510edfd24a5a744c3a10593e748d496aba6e3de"
+          },
+          "lib/ics55_ecos_sram_256x32_m4_lp_ss1p08v0ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x32_m4_lp/ics55_ecos_sram_256x32_m4_lp/lib/ics55_ecos_sram_256x32_m4_lp_ss1p08v0ccmax.lib",
+            "bytes": 584454,
+            "sha256": "4362e868c1217c0ee0834f2a5f742ce163b26da45224bf3b040029e940e143ee"
+          },
+          "lib/ics55_ecos_sram_256x32_m4_lp_ss1p08v125ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x32_m4_lp/ics55_ecos_sram_256x32_m4_lp/lib/ics55_ecos_sram_256x32_m4_lp_ss1p08v125ccmax.lib",
+            "bytes": 584457,
+            "sha256": "23734c1e5024bd61a87c154ec15d83bdddc2374d62399604f6a2ad22d16d45ea"
+          },
+          "lib/ics55_ecos_sram_256x32_m4_lp_ss1p08vm40ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x32_m4_lp/ics55_ecos_sram_256x32_m4_lp/lib/ics55_ecos_sram_256x32_m4_lp_ss1p08vm40ccmax.lib",
+            "bytes": 584434,
+            "sha256": "aecd24e3e5abb36ecc4b9a699dc3a3af77462e8ab562e800cccb513a5cdc8514"
+          },
+          "lib/ics55_ecos_sram_256x32_m4_lp_tt1p2v25cctyp.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x32_m4_lp/ics55_ecos_sram_256x32_m4_lp/lib/ics55_ecos_sram_256x32_m4_lp_tt1p2v25cctyp.lib",
+            "bytes": 584333,
+            "sha256": "db6771885da9abd714ab831b8fc9fb8b9e73a57454076acfc6bb2db7f5a8efdb"
+          },
+          "lib/ics55_ecos_sram_256x32_m4_lp_tt1p2v85cctyp.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x32_m4_lp/ics55_ecos_sram_256x32_m4_lp/lib/ics55_ecos_sram_256x32_m4_lp_tt1p2v85cctyp.lib",
+            "bytes": 584326,
+            "sha256": "7929a0032e32930a9965a11f3cb3aeff5d59b1dbe0ea119d7f22f23f3fcb796a"
+          },
+          "verilog/ics55_ecos_sram_256x32_m4_lp.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x32_m4_lp/ics55_ecos_sram_256x32_m4_lp/verilog/ics55_ecos_sram_256x32_m4_lp.v",
+            "bytes": 77944,
+            "sha256": "35f74e657459936c27bc1431b69a3273348594c2fa5f5d8e212ef52e3aee2b04"
+          },
+          "verilog/ics55_ecos_sram_256x32_m4_lp_core.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x32_m4_lp/ics55_ecos_sram_256x32_m4_lp/verilog/ics55_ecos_sram_256x32_m4_lp_core.v",
+            "bytes": 8402,
+            "sha256": "cc8c9eb9fefbdd63829f13dabeb63e9494f0b913e4603f734bedcec8b8c0a8ac"
+          },
+          "verilog/ics55_ecos_sram_256x32_m4_lp_stub.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x32_m4_lp/ics55_ecos_sram_256x32_m4_lp/verilog/ics55_ecos_sram_256x32_m4_lp_stub.v",
+            "bytes": 557,
+            "sha256": "e1a64f825f103a09c6fb891e2a2bef1296f57f1c9c368fc6989282ff7720e5ff"
+          },
+          "power/ics55_ecos_sram_256x32_m4_lp.cpf": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x32_m4_lp/ics55_ecos_sram_256x32_m4_lp/power/ics55_ecos_sram_256x32_m4_lp.cpf",
+            "bytes": 2824,
+            "sha256": "77bf8da5058a2dbccf0b4ce557e30e71eb477e2e6401463d184b093d924740df"
+          },
+          "doc/ics55_ecos_sram_256x32_m4_lp.ds": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x32_m4_lp/ics55_ecos_sram_256x32_m4_lp/doc/ics55_ecos_sram_256x32_m4_lp.ds",
+            "bytes": 51904,
+            "sha256": "49e963329242420c378162dec9e60ad5038394497caab9ded79b92be24d8c6bf"
+          }
+        }
+      },
+      "ics55_ecos_sram_512x64_m4": {
+        "macro_dir": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_512x64_m4/ics55_ecos_sram_512x64_m4",
+        "gds_present": false,
+        "cdl_present": false,
+        "file_count": 14,
+        "files": {
+          "lef/ics55_ecos_sram_512x64_m4.lef": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_512x64_m4/ics55_ecos_sram_512x64_m4/lef/ics55_ecos_sram_512x64_m4.lef",
+            "bytes": 255975,
+            "sha256": "465ce3bb9dbe883bc3111cfd4736a5d582cb0aa9eb8c763ce0713db5b1991517"
+          },
+          "lib/ics55_ecos_sram_512x64_m4_ff1p32v0ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_512x64_m4/ics55_ecos_sram_512x64_m4/lib/ics55_ecos_sram_512x64_m4_ff1p32v0ccmin.lib",
+            "bytes": 904823,
+            "sha256": "b96252f01cae97a22316c523ba6fd8253783fd01556b77825b023e80257cae8a"
+          },
+          "lib/ics55_ecos_sram_512x64_m4_ff1p32v125ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_512x64_m4/ics55_ecos_sram_512x64_m4/lib/ics55_ecos_sram_512x64_m4_ff1p32v125ccmin.lib",
+            "bytes": 904836,
+            "sha256": "91b4c10240623455638b4b7a2cfac880d5f1037cef673284a05657c4571a6962"
+          },
+          "lib/ics55_ecos_sram_512x64_m4_ff1p32vm40ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_512x64_m4/ics55_ecos_sram_512x64_m4/lib/ics55_ecos_sram_512x64_m4_ff1p32vm40ccmin.lib",
+            "bytes": 904834,
+            "sha256": "711a2406f96bf5b3e26309e51d8623b7b04345421dbf6dc6fc672ce69bc4ed6d"
+          },
+          "lib/ics55_ecos_sram_512x64_m4_ss1p08v0ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_512x64_m4/ics55_ecos_sram_512x64_m4/lib/ics55_ecos_sram_512x64_m4_ss1p08v0ccmax.lib",
+            "bytes": 904813,
+            "sha256": "81e0c68bbd997b59cbde4ad4388c7609f39fb5992528ebee6d5e7ff8bb1dbec4"
+          },
+          "lib/ics55_ecos_sram_512x64_m4_ss1p08v125ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_512x64_m4/ics55_ecos_sram_512x64_m4/lib/ics55_ecos_sram_512x64_m4_ss1p08v125ccmax.lib",
+            "bytes": 904823,
+            "sha256": "bbf058c02dc93e54603ade7dedd1dbf135c05675ceb2048f288986382cdfb75a"
+          },
+          "lib/ics55_ecos_sram_512x64_m4_ss1p08vm40ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_512x64_m4/ics55_ecos_sram_512x64_m4/lib/ics55_ecos_sram_512x64_m4_ss1p08vm40ccmax.lib",
+            "bytes": 904815,
+            "sha256": "996eaf9614e61da03552461806f9fc4fa349dacb51c36c5362ccae800226ae2c"
+          },
+          "lib/ics55_ecos_sram_512x64_m4_tt1p2v25cctyp.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_512x64_m4/ics55_ecos_sram_512x64_m4/lib/ics55_ecos_sram_512x64_m4_tt1p2v25cctyp.lib",
+            "bytes": 904804,
+            "sha256": "215c4f02695a83a7597d0c71e258e4060cc8c9f8e94f25cb48fdb917fd29506d"
+          },
+          "lib/ics55_ecos_sram_512x64_m4_tt1p2v85cctyp.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_512x64_m4/ics55_ecos_sram_512x64_m4/lib/ics55_ecos_sram_512x64_m4_tt1p2v85cctyp.lib",
+            "bytes": 904814,
+            "sha256": "afca09662c17ba391c73b726b2a3962988cc085eff4e65fa62b0a9f0feef331b"
+          },
+          "verilog/ics55_ecos_sram_512x64_m4.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_512x64_m4/ics55_ecos_sram_512x64_m4/verilog/ics55_ecos_sram_512x64_m4.v",
+            "bytes": 93146,
+            "sha256": "5d3f5988881989b0e144a3eee73fbe061ac34a88004cd4410a1f27694d4ebf07"
+          },
+          "verilog/ics55_ecos_sram_512x64_m4_core.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_512x64_m4/ics55_ecos_sram_512x64_m4/verilog/ics55_ecos_sram_512x64_m4_core.v",
+            "bytes": 16178,
+            "sha256": "18a51c705f38274664b2da2762e4afda0d17df259bb5af467903dd9592dc1582"
+          },
+          "verilog/ics55_ecos_sram_512x64_m4_stub.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_512x64_m4/ics55_ecos_sram_512x64_m4/verilog/ics55_ecos_sram_512x64_m4_stub.v",
+            "bytes": 461,
+            "sha256": "9bdeb29deab5651374adc1bb90710adcd8e70db328a7d32c1fe0771b8a525641"
+          },
+          "power/ics55_ecos_sram_512x64_m4.cpf": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_512x64_m4/ics55_ecos_sram_512x64_m4/power/ics55_ecos_sram_512x64_m4.cpf",
+            "bytes": 680,
+            "sha256": "fbb0798335f19e08e402c451e62514e9930399d943031259ae40d75d160708cb"
+          },
+          "doc/ics55_ecos_sram_512x64_m4.ds": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_512x64_m4/ics55_ecos_sram_512x64_m4/doc/ics55_ecos_sram_512x64_m4.ds",
+            "bytes": 36525,
+            "sha256": "f53242ec1d2ee3e9e15885e761c9e0ab573a7c5ed58e6a006054b94e46c81f82"
+          }
+        }
+      },
+      "ics55_ecos_sram_64x64_m4_ww": {
+        "macro_dir": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x64_m4_ww/ics55_ecos_sram_64x64_m4_ww",
+        "gds_present": false,
+        "cdl_present": false,
+        "file_count": 14,
+        "files": {
+          "lef/ics55_ecos_sram_64x64_m4_ww.lef": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x64_m4_ww/ics55_ecos_sram_64x64_m4_ww/lef/ics55_ecos_sram_64x64_m4_ww.lef",
+            "bytes": 179236,
+            "sha256": "b28724a5ce54ffcf913a386e35490d6c590acf5fe9856954ddea428f5f47c6d0"
+          },
+          "lib/ics55_ecos_sram_64x64_m4_ww_ff1p32v0ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x64_m4_ww/ics55_ecos_sram_64x64_m4_ww/lib/ics55_ecos_sram_64x64_m4_ww_ff1p32v0ccmin.lib",
+            "bytes": 32076,
+            "sha256": "81792155b51770756ea78bd092088774e91f60abf4b5088a9670ac8e839c4bad"
+          },
+          "lib/ics55_ecos_sram_64x64_m4_ww_ff1p32v125ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x64_m4_ww/ics55_ecos_sram_64x64_m4_ww/lib/ics55_ecos_sram_64x64_m4_ww_ff1p32v125ccmin.lib",
+            "bytes": 32089,
+            "sha256": "a926a88f3e6d5a3cf92c6a12170a97b34d071ed4676fed663a4562c24115a723"
+          },
+          "lib/ics55_ecos_sram_64x64_m4_ww_ff1p32vm40ccmin.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x64_m4_ww/ics55_ecos_sram_64x64_m4_ww/lib/ics55_ecos_sram_64x64_m4_ww_ff1p32vm40ccmin.lib",
+            "bytes": 32076,
+            "sha256": "79adb6a21cc716dff9e0d9465820d0440c4c111ec26a5bb77b294c50cd0f0f9c"
+          },
+          "lib/ics55_ecos_sram_64x64_m4_ww_ss1p08v0ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x64_m4_ww/ics55_ecos_sram_64x64_m4_ww/lib/ics55_ecos_sram_64x64_m4_ww_ss1p08v0ccmax.lib",
+            "bytes": 32086,
+            "sha256": "f15eada4298a1214fe3d2183b603003a9abbe45d41b105f89e65e975931c8541"
+          },
+          "lib/ics55_ecos_sram_64x64_m4_ww_ss1p08v125ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x64_m4_ww/ics55_ecos_sram_64x64_m4_ww/lib/ics55_ecos_sram_64x64_m4_ww_ss1p08v125ccmax.lib",
+            "bytes": 32087,
+            "sha256": "1cbbf06e9c21d90f61549c2c892ea317b9a653c0fcc10ed9033d341291cae428"
+          },
+          "lib/ics55_ecos_sram_64x64_m4_ww_ss1p08vm40ccmax.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x64_m4_ww/ics55_ecos_sram_64x64_m4_ww/lib/ics55_ecos_sram_64x64_m4_ww_ss1p08vm40ccmax.lib",
+            "bytes": 32086,
+            "sha256": "064a76e8c610bd027c5dc21a999cd06618a67d5a738c75f83fe437ccc25d9f80"
+          },
+          "lib/ics55_ecos_sram_64x64_m4_ww_tt1p2v25cctyp.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x64_m4_ww/ics55_ecos_sram_64x64_m4_ww/lib/ics55_ecos_sram_64x64_m4_ww_tt1p2v25cctyp.lib",
+            "bytes": 32065,
+            "sha256": "206ed8c275b0b79f3624a7c28eb50205d79f281a12905173fe8f0a528dacfcb9"
+          },
+          "lib/ics55_ecos_sram_64x64_m4_ww_tt1p2v85cctyp.lib": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x64_m4_ww/ics55_ecos_sram_64x64_m4_ww/lib/ics55_ecos_sram_64x64_m4_ww_tt1p2v85cctyp.lib",
+            "bytes": 32075,
+            "sha256": "72db69e5a5a8362a583eeb4022a470360fa7b24cb29d0f2c259ced6f6079964b"
+          },
+          "verilog/ics55_ecos_sram_64x64_m4_ww.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x64_m4_ww/ics55_ecos_sram_64x64_m4_ww/verilog/ics55_ecos_sram_64x64_m4_ww.v",
+            "bytes": 67248,
+            "sha256": "1e44f27de87ee03b22650d32b0a0ab8c1b65ec6b49eaaa877af179cce8cf1f12"
+          },
+          "verilog/ics55_ecos_sram_64x64_m4_ww_core.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x64_m4_ww/ics55_ecos_sram_64x64_m4_ww/verilog/ics55_ecos_sram_64x64_m4_ww_core.v",
+            "bytes": 718,
+            "sha256": "ac224f35ee0a8ffc59dcd062159ca09b616360b43faf832cdccd74b1dff51a73"
+          },
+          "verilog/ics55_ecos_sram_64x64_m4_ww_stub.v": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x64_m4_ww/ics55_ecos_sram_64x64_m4_ww/verilog/ics55_ecos_sram_64x64_m4_ww_stub.v",
+            "bytes": 434,
+            "sha256": "bb040863b9c94611b6731df7447f210f52f5c49999145cde9b8d7cd679929ec8"
+          },
+          "power/ics55_ecos_sram_64x64_m4_ww.cpf": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x64_m4_ww/ics55_ecos_sram_64x64_m4_ww/power/ics55_ecos_sram_64x64_m4_ww.cpf",
+            "bytes": 682,
+            "sha256": "51c395ddb2e580af507daf75740e6d4a6af729d5649c23ac053b9eab5c9f444e"
+          },
+          "doc/ics55_ecos_sram_64x64_m4_ww.ds": {
+            "path": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x64_m4_ww/ics55_ecos_sram_64x64_m4_ww/doc/ics55_ecos_sram_64x64_m4_ww.ds",
+            "bytes": 35215,
+            "sha256": "e246dbd6a4725dec76d6a3a1f2e24a0d6054e140351800e795f57e223b86f391"
+          }
+        }
+      }
+    }
+  },
+  "tools": {
+    "yosys": "Yosys 0.69+post (git sha1 143eb14f9cc55d6f8927e68523b0c9d2166ed02c, Release, AppleClang clang++ 21.0.0.21000101)",
+    "yosys_slang_so": {
+      "path": "/Users/flare/mosaic-ref/eda/yosys-slang/build/slang.so",
+      "bytes": 9162952,
+      "sha256": "ca0f06c27f7f0f49ea54f40372b6eed699f027cf5041956a38876db6045503c1"
+    },
+    "verilator": "Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905",
+    "slang_tidy": "slang-tidy version 11.0.0+0",
+    "openroad_container": {
+      "lima_vm": "mosaic-rosetta",
+      "image": "openroad/orfs:latest",
+      "inspect": "sha256:b7be8a1b7be792eface91b4df4a737bee93ec15136a77a03ed0bdf1416905510 [openroad/orfs@sha256:b7be8a1b7be792eface91b4df4a737bee93ec15136a77a03ed0bdf1416905510] 2026-11-26T16:35:35.741645987Z",
+      "binary": "/OpenROAD-flow-scripts/tools/install/OpenROAD/bin/openroad"
+    }
+  },
+  "evidence_tier": {
+    "tier_label": "public_pdk_lef_liberty_behavioral_pnr_and_floorplan",
+    "verified_on_disk": [
+      "ICsprout55 v2 public tech LEF (N551P6M_ecos.lef) & 9T SVT/LVT/HVT stdcell LEF + NLDM Liberty",
+      "ICsprout55 IO pad LEF & NLDM Liberty (IC055L_GPIO3P3V_CDG_6M, IC055L_PAD_1P6M_5IM_T4M2)",
+      "Official ics55_ecos_sram_* LEF abstracts, 8-corner NLDM Liberty, CPF power intent, and behavioral Verilog models (*.v, *_core.v, *_stub.v)",
+      "Verilator behavioral equivalence + negative-control verification against official SRAM Verilog models",
+      "Yosys + OpenROAD physical placement, PDN, CTS, TritonRoute detailed routing, STA, and VCD-annotated OpenSTA power"
+    ],
+    "shuttle_signoff_gates_open": [
+      {
+        "gate": "foundry_shuttle_pdk_revision",
+        "status": "OPEN_NOT_CLAIMED",
+        "detail": "Public icsprout55-pdk v2-2026.10.28-r1 README marks this PDK as preview/engineering-shuttle only; tapeout requires frozen foundry shuttle PDK revision."
+      },
+      {
+        "gate": "signoff_parasitic_rcx_deck",
+        "status": "OPEN_NOT_CLAIMED",
+        "detail": "No calibrated foundry QRC/StarRC/OpenRCX signoff RCX extraction rules ship in public icsprout55-pdk; STA uses N551P6M_ecos.lef nominal layer R/C estimates (explicitly labeled estimated_lef_rc, not foundry extracted SPEF)."
+      },
+      {
+        "gate": "calibre_drc_lvs_antenna_signoff",
+        "status": "OPEN_NOT_CLAIMED",
+        "detail": "Public pv/DRC and pv/LVS preview rules exist, but licensed Calibre full-chip DRC/LVS/ANT signoff on merged GDSII is not run here."
+      },
+      {
+        "gate": "sram_gds_cdl_merge_owner",
+        "status": "OPEN_NOT_CLAIMED",
+        "detail": "Public ics55_ecos_sram packages ship doc/lef/lib/verilog/power only (gds_present=false, cdl_present=false); foundry/ECOS shuttle owner must merge SRAM GDSII and CDL for final tapeout stream-out and LVS."
+      }
+    ]
+  }
+}

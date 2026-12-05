@@ -37,6 +37,8 @@ module mosaic_cache_bank #(
 `else
   parameter bit  L1_REG_DOUT_EN = 1'b0,
 `endif
+  parameter bit  USE_ICS55_HARD_SRAM = 1'b0,
+  parameter bit  USE_ICS55_TAG_SRAM  = USE_ICS55_HARD_SRAM,
   localparam int CPU_BYTES      = CPU_DATA_WIDTH / 8,
   localparam int LINE_BITS      = LINE_BYTES * 8,
   localparam int OFFSET_BITS    = $clog2(LINE_BYTES),
@@ -826,10 +828,11 @@ module mosaic_cache_bank #(
 
   // ----------------------------------------- 1D 64b Word-Subbanked 1RW SRAMs
   // Explicit single-write-port / single-read-port (1RW) per word subbank and
-  // per tag array so flat synthesis infers clean `$mem_v2` 1RW blocks directly.
+  // per tag array so flat synthesis infers clean `$mem_v2` 1RW blocks directly
+  // (default `USE_ICS55_HARD_SRAM=0`), or binds directly to official ICsprout55
+  // 55nm hard SRAM macros (`USE_ICS55_HARD_SRAM=1`: 32x 128x64_m4_vt2 data +
+  // optional 8x 128x32_m4_ww tag per bank).
   for (genvar w = 0; w < WAYS; w++) begin : g_way
-    (* ram_style = "block" *) logic [TAG_WIDTH-1:0] way_tag_q [BANK_SETS];
-    logic [TAG_WIDTH-1:0] rtag_q;
     logic                 way_data_we_c;
     logic                 way_tag_we_c;
 
@@ -837,32 +840,95 @@ module mosaic_cache_bank #(
     assign way_tag_we_c  = way_data_we_c && sram_wr_tag_c;
 
     for (genvar wd = 0; wd < WORDS_PER_LINE; wd++) begin : g_word
-      (* ram_style = "block" *) logic [CPU_DATA_WIDTH-1:0] word_data_q [BANK_SETS];
-      logic [CPU_DATA_WIDTH-1:0] word_rdata_q;
       logic                      word_we_c;
-
       assign word_we_c = way_data_we_c && sram_word_we_c[wd];
 
-      always_ff @(posedge clk) begin : g_word_sram
-        if (word_we_c) begin
-          word_data_q[sram_set_c] <= sram_wdata_c[wd * CPU_DATA_WIDTH +: CPU_DATA_WIDTH];
-        end else if (word_re_c[wd]) begin
-          word_rdata_q <= word_data_q[sram_set_c];
+      if (USE_ICS55_HARD_SRAM && (BANK_SETS == 128) && (CPU_DATA_WIDTH == 64)) begin : g_ics55_word
+        logic [CPU_DATA_WIDTH-1:0] word_rdata_w;
+        w4_sram_1rw_ics55 #(
+          .DEPTH         (128),
+          .DATA_W        (64),
+          .USE_HARD_SRAM (1'b1)
+        ) u_word_sram (
+          .clk_i   (clk),
+          .ce_i    (word_we_c || word_re_c[wd]),
+          .we_i    (word_we_c),
+          .wmask_i ({CPU_BYTES{1'b1}}),
+          .addr_i  (sram_set_c),
+          .wdata_i (sram_wdata_c[wd * CPU_DATA_WIDTH +: CPU_DATA_WIDTH]),
+          .rdata_o (word_rdata_w)
+        );
+        assign sram_rdata_w[w][wd * CPU_DATA_WIDTH +: CPU_DATA_WIDTH] = word_rdata_w;
+      end else begin : g_behav_word
+        (* ram_style = "block" *) logic [CPU_DATA_WIDTH-1:0] word_data_q [BANK_SETS];
+        logic [CPU_DATA_WIDTH-1:0] word_rdata_q;
+
+        always_ff @(posedge clk) begin : g_word_sram
+          if (word_we_c) begin
+            word_data_q[sram_set_c] <= sram_wdata_c[wd * CPU_DATA_WIDTH +: CPU_DATA_WIDTH];
+          end else if (word_re_c[wd]) begin
+            word_rdata_q <= word_data_q[sram_set_c];
+          end
+        end
+
+        assign sram_rdata_w[w][wd * CPU_DATA_WIDTH +: CPU_DATA_WIDTH] = word_rdata_q;
+      end
+    end
+
+    if (USE_ICS55_HARD_SRAM && USE_ICS55_TAG_SRAM && (BANK_SETS == 128) && (TAG_WIDTH <= 64)) begin : g_ics55_tag
+      logic [63:0] tag_wdata_pad_c;
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic [63:0] tag_rdata_pad_w;
+      /* verilator lint_on UNUSEDSIGNAL */
+
+      always_comb begin
+        tag_wdata_pad_c                = 64'd0;
+        tag_wdata_pad_c[TAG_WIDTH-1:0] = sram_wtag_c;
+      end
+
+      w4_sram_1rw_ics55 #(
+        .DEPTH         (128),
+        .DATA_W        (32),
+        .USE_HARD_SRAM (1'b1)
+      ) u_tag_sram_lo (
+        .clk_i   (clk),
+        .ce_i    (way_tag_we_c || sram_tag_re_c),
+        .we_i    (way_tag_we_c),
+        .wmask_i (4'hF),
+        .addr_i  (sram_set_c),
+        .wdata_i (tag_wdata_pad_c[31:0]),
+        .rdata_o (tag_rdata_pad_w[31:0])
+      );
+
+      w4_sram_1rw_ics55 #(
+        .DEPTH         (128),
+        .DATA_W        (32),
+        .USE_HARD_SRAM (1'b1)
+      ) u_tag_sram_hi (
+        .clk_i   (clk),
+        .ce_i    (way_tag_we_c || sram_tag_re_c),
+        .we_i    (way_tag_we_c),
+        .wmask_i (4'hF),
+        .addr_i  (sram_set_c),
+        .wdata_i (tag_wdata_pad_c[63:32]),
+        .rdata_o (tag_rdata_pad_w[63:32])
+      );
+
+      assign sram_rtag_w[w] = tag_rdata_pad_w[TAG_WIDTH-1:0];
+    end else begin : g_behav_tag
+      (* ram_style = "block" *) logic [TAG_WIDTH-1:0] way_tag_q [BANK_SETS];
+      logic [TAG_WIDTH-1:0] rtag_q;
+
+      always_ff @(posedge clk) begin : g_tag_sram
+        if (way_tag_we_c) begin
+          way_tag_q[sram_set_c] <= sram_wtag_c;
+        end else if (sram_tag_re_c) begin
+          rtag_q <= way_tag_q[sram_set_c];
         end
       end
 
-      assign sram_rdata_w[w][wd * CPU_DATA_WIDTH +: CPU_DATA_WIDTH] = word_rdata_q;
+      assign sram_rtag_w[w] = rtag_q;
     end
-
-    always_ff @(posedge clk) begin : g_tag_sram
-      if (way_tag_we_c) begin
-        way_tag_q[sram_set_c] <= sram_wtag_c;
-      end else if (sram_tag_re_c) begin
-        rtag_q <= way_tag_q[sram_set_c];
-      end
-    end
-
-    assign sram_rtag_w[w] = rtag_q;
   end
 
   // Single shared WBB capture way/set mux (avoids 4x redundant 512b way muxes)

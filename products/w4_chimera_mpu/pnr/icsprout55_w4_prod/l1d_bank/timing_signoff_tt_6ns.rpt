@@ -1,0 +1,1403 @@
+OpenROAD unknown 
+Features included (+) or not (-): -GPU +GUI
+This program is licensed under the BSD-3 license. See the LICENSE file for details.
+Components of this program may be licensed under more restrictive licenses which must be honored.
+[WARNING ORD-2001] LEF macro BENCX0P5_9TSVT pin MET1 missing from liberty cell.
+[WARNING ORD-2001] LEF macro BENCX0P5_9TSVT pin MET2 missing from liberty cell.
+[WARNING ORD-2001] LEF macro BENCX1_9TSVT pin MET1 missing from liberty cell.
+[WARNING ORD-2001] LEF macro BENCX1_9TSVT pin MET2 missing from liberty cell.
+[WARNING ORD-2001] LEF macro BENCX2_9TSVT pin MET1 missing from liberty cell.
+[WARNING ORD-2001] LEF macro BENCX2_9TSVT pin MET2 missing from liberty cell.
+[WARNING ORD-2001] LEF macro BENCX4_9TSVT pin MET1 missing from liberty cell.
+[WARNING ORD-2001] LEF macro BENCX4_9TSVT pin MET2 missing from liberty cell.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[19] in net net22015.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[19] in net net22015.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[24] in net net22025.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[25] in net net22029.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[26] in net net22032.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[28] in net net22038.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[28] in net net22039.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[28] in net net22037.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[29] in net net22041.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[30] in net net22043.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[32] in net net22050.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[33] in net net22052.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[33] in net net22051.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[33] in net net22051.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[36] in net net22057.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[37] in net net22060.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[38] in net net22064.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[38] in net net22063.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[40] in net net22068.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[42] in net net22072.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[43] in net net22075.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[43] in net net22075.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[52] in net net22093.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[53] in net net22096.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[55] in net net22101.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[55] in net net22102.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[57] in net net22107.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[60] in net net22116.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/GWEB in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.gweb_c.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[0] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[0\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[10] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[10\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[12] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[12\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[13] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[13\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[15] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[15\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[16] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[16\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[1] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[1\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[20] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[20\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[21] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[21\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[22] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[22\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[23] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[23\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[24] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[24\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[25] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[25\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[26] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[26\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[27] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[27\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[28] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[28\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[2] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[2\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[30] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[30\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[31] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[31\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[35] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[35\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[42] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[42\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[45] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[45\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[48] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[48\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[49] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[49\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[4] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[4\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[51] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[51\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[52] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[52\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[53] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[53\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[55] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[55\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[56] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[56\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[57] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[57\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[58] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[58\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[59] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[59\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[60] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[60\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[61] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[61\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[62] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[62\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[63] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[63\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[7] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[7\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[8] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[8\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[9] in net g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[9\].
+[WARNING EST-0026] Missing route to pin _30290_/Y in net _06522_.
+[WARNING EST-0026] Missing route to pin _45548_/Y in net _19566_.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[0] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[0\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[10] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[10\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[12] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[12\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[13] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[13\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[16] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[16\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[17] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[17\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[18] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[18\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[19] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[19\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[1] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[1\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[20] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[20\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[21] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[21\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[23] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[23\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[24] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[24\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[25] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[25\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[26] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[26\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[27] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[27\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[28] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[28\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[29] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[29\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[2] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[2\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[30] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[30\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[31] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[31\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[32] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[32\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[33] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[33\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[34] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[34\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[36] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[36\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[37] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[37\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[39] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[39\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[3] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[3\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[40] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[40\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[41] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[41\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[43] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[43\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[45] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[45\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[46] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[46\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[48] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[48\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[49] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[49\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[4] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[4\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[50] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[50\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[51] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[51\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[52] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[52\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[53] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[53\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[54] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[54\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[55] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[55\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[56] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[56\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/A[5] in net net22534.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[57] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[57\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[59] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[59\].
+[WARNING EST-0026] Missing route to pin _47415_/S0 in net net24374.
+[WARNING EST-0026] Missing route to pin _47406_/S0 in net net24374.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[5] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[5\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[60] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[60\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[62] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[62\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[63] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[63\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[6] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[6\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[0] in net net22285.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[7] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[7\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[8] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[8\].
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[0] in net net22285.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[9] in net g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[9\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[1] in net net22287.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[1] in net net22289.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[3] in net net22293.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[3] in net net22293.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[3] in net net22295.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[4] in net net22298.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[4] in net net22298.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[5] in net net22299.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[5] in net net22301.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[5] in net net22301.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[6] in net net22304.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[7] in net net22306.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[7] in net net22305.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[8] in net net22308.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[8] in net net22307.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[8] in net net22307.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[9] in net net22311.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[9] in net net22312.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[10] in net net22313.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[11] in net net22316.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[11] in net net22315.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[11] in net net22317.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[12] in net net22319.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[12] in net net22319.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[12] in net net22318.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[12] in net net22318.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[13] in net net22321.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[13] in net net22320.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[13] in net net22320.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[15] in net net22325.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[15] in net net22324.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[15] in net net22324.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[15] in net net22326.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[16] in net net22328.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[16] in net net22327.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[0] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[0\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[17] in net net22331.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[17] in net net22331.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[10] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[10\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[11] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[11\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[12] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[12\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[17] in net net22330.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[13] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[13\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[14] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[14\].
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[17] in net net22330.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[15] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[15\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[16] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[16\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[18] in net net22334.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[17] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[17\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[18] in net net22333.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[18] in net net22333.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[19] in net net22337.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[19] in net net22336.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[19] in net net22336.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[1] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[1\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[20] in net net22340.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[20] in net net22340.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[20] in net net22339.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[20] in net net22339.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[20] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[20\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[21] in net net22343.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[21] in net net22343.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[21] in net net22342.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[24] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[24\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[22] in net net22346.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[26] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[26\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[22] in net net22345.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[22] in net net22345.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[28] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[28\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[23] in net net22348.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[2] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[2\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[30] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[30\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[24] in net net22352.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[31] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[31\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[24] in net net22351.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[24] in net net22353.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[34] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[34\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[25] in net net22355.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[25] in net net22354.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[25] in net net22354.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[26] in net net22358.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[26] in net net22357.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[27] in net net22361.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[3] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[3\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[27] in net net22360.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[27] in net net22360.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[28] in net net22364.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[28] in net net22365.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[28] in net net22363.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[28] in net net22363.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[29] in net net22367.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[29] in net net22368.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[29] in net net22366.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[29] in net net22366.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[30] in net net22370.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[30] in net net22371.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[43] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[43\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[30] in net net22369.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[31] in net net22374.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[31] in net net22372.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[48] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[48\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[49] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[49\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[32] in net net22376.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[32] in net net22376.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[4] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[4\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[50] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[50\].
+[WARNING EST-0026] Missing route to pin place22377/Y in net net22377.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[32] in net net22375.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[32] in net net22375.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[51] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[51\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[33] in net net22379.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[33] in net net22379.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[53] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[53\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[54] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[54\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[55] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[55\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[56] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[56\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[33] in net net22378.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[57] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[57\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[58] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[58\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[34] in net net22382.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[34] in net net22382.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[59] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[59\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[5] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[5\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[60] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[60\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[34] in net net22381.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[34] in net net22381.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[61] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[61\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[62] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[62\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[35] in net net22385.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[35] in net net22385.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[35] in net net22384.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[35] in net net22384.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[6] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[6\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[36] in net net22387.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[7] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[7\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[8] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[8\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[9] in net g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[9\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[37] in net net22390.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[38] in net net22393.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[39] in net net22397.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[39] in net net22397.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[39] in net net22396.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[39] in net net22396.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[40] in net net22400.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[40] in net net22400.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[40] in net net22399.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[40] in net net22399.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[41] in net net22403.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[42] in net net22406.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[42] in net net22406.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[42] in net net22405.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[42] in net net22405.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[43] in net net22409.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[43] in net net22409.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[43] in net net22408.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[43] in net net22408.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[44] in net net22412.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[44] in net net22412.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[44] in net net22411.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[44] in net net22411.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[45] in net net22414.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[45] in net net22414.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[46] in net net22418.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[46] in net net22417.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[47] in net net22421.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[47] in net net22420.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[47] in net net22420.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[48] in net net22424.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[48] in net net22423.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[48] in net net22423.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[49] in net net22426.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[49] in net net22426.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/A[1] in net net22492.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/A[1] in net net22492.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[50] in net net22430.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[53] in net net22438.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[54] in net net22440.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[0] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[0\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[10] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[10\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[55] in net net22444.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[11] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[11\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[12] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[12\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[13] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[13\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[55] in net net22443.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[14] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[14\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[15] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[15\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[16] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[16\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[17] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[17\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[18] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[18\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[19] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[19\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[1] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[1\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[20] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[20\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[21] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[21\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[22] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[22\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[56] in net net22446.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[23] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[23\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[24] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[24\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[25] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[25\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[26] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[26\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[27] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[27\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[28] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[28\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[29] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[29\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[57] in net net22449.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[2] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[2\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[30] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[30\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[31] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[31\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[58] in net net22452.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[32] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[32\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[33] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[33\].
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[58] in net net22451.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[35] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[35\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[36] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[36\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[59] in net net22455.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[38] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[38\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[39] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[39\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[3] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[3\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[60] in net net22458.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[42] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[42\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[61] in net net22461.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[48] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[48\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[49] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[49\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[62] in net net22465.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[4] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[4\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[50] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[50\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[51] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[51\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[52] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[52\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[53] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[53\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[62] in net net22464.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[54] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[54\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[55] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[55\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[56] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[56\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[57] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[57\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[58] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[58\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[59] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[59\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[5] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[5\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[60] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[60\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[61] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[61\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[62] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[62\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[6] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[6\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[7] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[7\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[8] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[8\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[9] in net g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[9\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/Q[10] in net g_way\[3\].g_ics55_tag.u_tag_sram_hi.rdata_o\[10\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/Q[12] in net g_way\[3\].g_ics55_tag.u_tag_sram_hi.rdata_o\[12\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/Q[14] in net g_way\[3\].g_ics55_tag.u_tag_sram_hi.rdata_o\[14\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/Q[15] in net g_way\[3\].g_ics55_tag.u_tag_sram_hi.rdata_o\[15\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/Q[17] in net g_way\[3\].g_ics55_tag.u_tag_sram_hi.rdata_o\[17\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/A[4] in net net22518.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/A[4] in net net22511.
+[WARNING EST-0026] Missing route to pin place22511/Y in net net22511.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/Q[5] in net g_way\[3\].g_ics55_tag.u_tag_sram_hi.rdata_o\[5\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/Q[7] in net g_way\[3\].g_ics55_tag.u_tag_sram_hi.rdata_o\[7\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/Q[8] in net g_way\[3\].g_ics55_tag.u_tag_sram_hi.rdata_o\[8\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/A[4] in net net22519.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/Q[9] in net g_way\[3\].g_ics55_tag.u_tag_sram_hi.rdata_o\[9\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/A[5] in net net22533.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[10] in net g_way\[3\].g_ics55_tag.u_tag_sram_lo.rdata_o\[10\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[11] in net g_way\[3\].g_ics55_tag.u_tag_sram_lo.rdata_o\[11\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[12] in net g_way\[3\].g_ics55_tag.u_tag_sram_lo.rdata_o\[12\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[13] in net g_way\[3\].g_ics55_tag.u_tag_sram_lo.rdata_o\[13\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[14] in net g_way\[3\].g_ics55_tag.u_tag_sram_lo.rdata_o\[14\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[15] in net g_way\[3\].g_ics55_tag.u_tag_sram_lo.rdata_o\[15\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/A[5] in net net22525.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[16] in net g_way\[3\].g_ics55_tag.u_tag_sram_lo.rdata_o\[16\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[17] in net g_way\[3\].g_ics55_tag.u_tag_sram_lo.rdata_o\[17\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[18] in net g_way\[3\].g_ics55_tag.u_tag_sram_lo.rdata_o\[18\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[19] in net g_way\[3\].g_ics55_tag.u_tag_sram_lo.rdata_o\[19\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[20] in net g_way\[3\].g_ics55_tag.u_tag_sram_lo.rdata_o\[20\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[21] in net g_way\[3\].g_ics55_tag.u_tag_sram_lo.rdata_o\[21\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[22] in net g_way\[3\].g_ics55_tag.u_tag_sram_lo.rdata_o\[22\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[23] in net g_way\[3\].g_ics55_tag.u_tag_sram_lo.rdata_o\[23\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[24] in net g_way\[3\].g_ics55_tag.u_tag_sram_lo.rdata_o\[24\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[29] in net g_way\[3\].g_ics55_tag.u_tag_sram_lo.rdata_o\[29\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[2] in net g_way\[3\].g_ics55_tag.u_tag_sram_lo.rdata_o\[2\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[3] in net g_way\[3\].g_ics55_tag.u_tag_sram_lo.rdata_o\[3\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[4] in net g_way\[3\].g_ics55_tag.u_tag_sram_lo.rdata_o\[4\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[6] in net g_way\[3\].g_ics55_tag.u_tag_sram_lo.rdata_o\[6\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[7] in net g_way\[3\].g_ics55_tag.u_tag_sram_lo.rdata_o\[7\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[8] in net g_way\[3\].g_ics55_tag.u_tag_sram_lo.rdata_o\[8\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[9] in net g_way\[3\].g_ics55_tag.u_tag_sram_lo.rdata_o\[9\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[10] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[10\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[14] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[14\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[21] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[21\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[22] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[22\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[23] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[23\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[26] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[26\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[28] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[28\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[2] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[2\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[31] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[31\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[38] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[38\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[41] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[41\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[42] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[42\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[43] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[43\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[44] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[44\].
+[WARNING EST-0026] Missing route to pin _47737_/Y in net _21035_.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[45] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[45\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[47] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[47\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[48] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[48\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[49] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[49\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[50] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[50\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[51] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[51\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[52] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[52\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[53] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[53\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[5] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[5\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[62] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[62\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[63] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[63\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[7] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[7\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[8] in net g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[8\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/A[3] in net net22947.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[0] in net g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[0\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[10] in net g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[10\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[11] in net g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[11\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[12] in net g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[12\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[13] in net g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[13\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[1] in net g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[1\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[25] in net g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[25\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[2] in net g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[2\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[34] in net g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[34\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[41] in net g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[41\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[46] in net g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[46\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[48] in net g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[48\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[49] in net g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[49\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[50] in net g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[50\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[51] in net g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[51\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[52] in net g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[52\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[53] in net g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[53\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[55] in net g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[55\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[5] in net g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[5\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[6] in net g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[6\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[0] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[0\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[12] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[12\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[14] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[14\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[1] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[1\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[24] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[24\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[28] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[28\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[2] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[2\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[38] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[38\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[39] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[39\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[3] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[3\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[42] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[42\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[45] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[45\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[46] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[46\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[48] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[48\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[49] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[49\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[4] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[4\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[50] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[50\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[51] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[51\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[52] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[52\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[53] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[53\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[54] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[54\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[55] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[55\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[59] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[59\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[5] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[5\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[60] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[60\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[61] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[61\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[6] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[6\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[9] in net g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[9\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[0] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[0\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[11] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[11\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[12] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[12\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[13] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[13\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[14] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[14\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[17] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[17\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[18] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[18\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[1] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[1\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[24] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[24\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[25] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[25\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[26] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[26\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[2] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[2\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[39] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[39\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[3] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[3\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[48] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[48\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[4] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[4\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[50] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[50\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[52] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[52\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[53] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[53\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[55] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[55\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[58] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[58\].
+[WARNING EST-0026] Missing route to pin clkbuf_leaf_34_clk_regs/Y in net clknet_leaf_34_clk_regs.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[59] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[59\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[5] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[5\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[6] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[6\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[7] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[7\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[8] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[8\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[9] in net g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[9\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MAR[3] in net net32708.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MAR[3] in net net32706.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MAR[3] in net net32704.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/MAR[3] in net net32701.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/MAR[3] in net net32702.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MAR[3] in net net32716.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MAR[3] in net net32714.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MAR[3] in net net32718.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/MAR[3] in net net32721.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MAR[3] in net net32720.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MAR[3] in net net32730.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MAR[3] in net net32728.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MAR[3] in net net32724.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/MAR[3] in net net32722.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MAR[3] in net net32726.
+[WARNING EST-0026] Missing route to pin clkbuf_leaf_6_clk_regs/Y in net clknet_leaf_6_clk_regs.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[52] in net net32538.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[51] in net net32537.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[50] in net net32536.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[4] in net net32535.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[47] in net net32532.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[46] in net net32531.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[45] in net net32530.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[44] in net net32529.
+[WARNING EST-0026] Missing route to pin _28649_/Y in net _04881_.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[43] in net net32528.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[42] in net net32527.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[30] in net net32514.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[29] in net net32512.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[2] in net net32513.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[39] in net net32523.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[38] in net net32522.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[32] in net net32516.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[34] in net net32518.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[33] in net net32517.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[37] in net net32521.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[36] in net net32520.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[35] in net net32519.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[40] in net net32525.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[15] in net net32497.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[14] in net net32496.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[13] in net net32495.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[12] in net net32494.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[11] in net net32493.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[24] in net net32507.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[23] in net net32506.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[16] in net net32498.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[22] in net net32505.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[18] in net net32500.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[17] in net net32499.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[21] in net net32504.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[20] in net net32503.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[1] in net net32502.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[19] in net net32501.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[25] in net net32508.
+[WARNING EST-0026] Missing route to pin _33089_/Y in net _09250_.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MAR[1] in net net32489.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MAR[0] in net net32488.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[0] in net net32491.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[10] in net net32492.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[7] in net net32416.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[6] in net net32415.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[63] in net net32414.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[62] in net net32413.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[61] in net net32412.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[60] in net net32411.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[5] in net net32410.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[59] in net net32409.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[58] in net net32408.
+[WARNING EST-0026] Missing route to pin _60069_/Q in net e_data\[0\]\[488\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[55] in net net32405.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[57] in net net32407.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[51] in net net32401.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[50] in net net32400.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[48] in net net32397.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[46] in net net32395.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[45] in net net32394.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[42] in net net32391.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[41] in net net32390.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[40] in net net32389.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[3] in net net32388.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[39] in net net32387.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[37] in net net32385.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[38] in net net32386.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[33] in net net32381.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[32] in net net32380.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[31] in net net32379.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[30] in net net32378.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[2] in net net32377.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[29] in net net32376.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[28] in net net32375.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[27] in net net32374.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[24] in net net32371.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[22] in net net32369.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[21] in net net32368.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[1] in net net32366.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[19] in net net32365.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[18] in net net32364.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[17] in net net32363.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[16] in net net32362.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[15] in net net32361.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[14] in net net32360.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[13] in net net32359.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[12] in net net32358.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[11] in net net32357.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[10] in net net32356.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[0] in net net32355.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MAR[2] in net net32354.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MAR[1] in net net32353.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MAR[0] in net net32352.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MARE in net net32351.
+[WARNING EST-0026] Missing route to pin _46401_/S0 in net net24321.
+[WARNING EST-0026] Missing route to pin _42754_/B0 in net _17215_.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[13] in net g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[13\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[8] in net net32281.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[9] in net net32282.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[7] in net net32280.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[6] in net net32279.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[1] in net g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[1\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[23] in net g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[23\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[26] in net g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[26\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[27] in net g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[27\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[28] in net g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[28\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[63] in net net32278.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[50] in net net32264.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[51] in net net32265.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[4] in net net32263.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[49] in net net32262.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[48] in net net32261.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[47] in net net32260.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[46] in net net32259.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[32] in net g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[32\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[33] in net g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[33\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[45] in net net32258.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[34] in net g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[34\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[44] in net net32257.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[35] in net g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[35\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[41] in net net32254.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[43] in net net32256.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[42] in net net32255.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[40] in net net32253.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[3] in net net32252.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[39] in net net32251.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[37] in net net32249.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[35] in net net32247.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[36] in net net32248.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[38] in net net32250.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[34] in net net32246.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[33] in net net32245.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[32] in net net32244.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[2] in net net32241.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[31] in net net32243.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[30] in net net32242.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[28] in net net32239.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[27] in net net32238.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[29] in net net32240.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[26] in net net32237.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[25] in net net32236.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[40] in net g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[40\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[24] in net net32235.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[23] in net net32234.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[41] in net g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[41\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[22] in net net32233.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[21] in net net32232.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[42] in net g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[42\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[20] in net net32231.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[1] in net net32230.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[19] in net net32229.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[18] in net net32228.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[17] in net net32227.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[44] in net g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[44\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[16] in net net32226.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[15] in net net32225.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[45] in net g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[45\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[13] in net net32223.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[14] in net net32224.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[11] in net net32221.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[46] in net g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[46\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[12] in net net32222.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[10] in net net32220.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MAR[2] in net net32218.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[0] in net net32219.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MAR[1] in net net32217.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MAR[0] in net net32216.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MARE in net net32215.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[48] in net g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[48\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[49] in net g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[49\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[4] in net g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[4\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[52] in net g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[52\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[54] in net g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[54\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[56] in net g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[56\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[58] in net g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[58\].
+[WARNING EST-0026] Missing route to pin place24428/Y in net net24428.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[8] in net g_way\[1\].g_word\[3\].g_ics55_word.u_word_sram.rdata_o\[8\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/D[3] in net g_way\[0\].g_ics55_tag.tag_wdata_pad_c\[3\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/GWEB in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.gweb_c.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[0] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[0\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[15] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[15\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[16] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[16\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[18] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[18\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[19] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[19\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[20] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[20\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[21] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[21\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[22] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[22\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[23] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[23\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[25] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[25\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[26] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[26\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[27] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[27\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[28] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[28\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[29] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[29\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[32] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[32\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[33] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[33\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[34] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[34\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[35] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[35\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[37] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[37\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[38] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[38\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[39] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[39\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[40] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[40\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[41] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[41\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[42] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[42\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[44] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[44\].
+[WARNING EST-0026] Missing route to pin _43208_/Y in net _17664_.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[45] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[45\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[47] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[47\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/MAR[2] in net net32146.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/MAR[1] in net net32145.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/MAR[0] in net net32144.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/MARE in net net32143.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/MAR[2] in net net32142.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/MAR[1] in net net32141.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[51] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[51\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/MAR[0] in net net32140.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/MARE in net net32139.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/D[31] in net net32138.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/D[30] in net net32137.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/D[29] in net net32136.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/D[28] in net net32135.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/D[27] in net net32134.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/D[26] in net net32133.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[56] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[56\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/D[25] in net net32132.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/D[24] in net net32131.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/D[23] in net net32130.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/D[22] in net net32129.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[58] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[58\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/D[21] in net net32128.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/D[20] in net net32127.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/D[19] in net net32126.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/D[18] in net net32125.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[61] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[61\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[62] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[62\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[7] in net g_way\[1\].g_word\[5\].g_ics55_word.u_word_sram.rdata_o\[7\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[9] in net net32124.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[8] in net net32123.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[7] in net net32122.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[6] in net net32121.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[63] in net net32120.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[62] in net net32119.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[59] in net net32115.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[10] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[10\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[11] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[11\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[12] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[12\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[13] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[13\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[14] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[14\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[15] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[15\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[16] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[16\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[17] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[17\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[19] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[19\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[20] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[20\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[21] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[21\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[22] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[22\].
+[WARNING EST-0026] Missing route to pin _43479_/Y in net _17827_.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[25] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[25\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[26] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[26\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[27] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[27\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[28] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[28\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[29] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[29\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[2] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[2\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[33] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[33\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[34] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[34\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[35] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[35\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[37] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[37\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[38] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[38\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[39] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[39\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[3] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[3\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[41] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[41\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[42] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[42\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[43] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[43\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[45] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[45\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[46] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[46\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[47] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[47\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[48] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[48\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[49] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[49\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[4] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[4\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[50] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[50\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[51] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[51\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[52] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[52\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[53] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[53\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[54] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[54\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[55] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[55\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[56] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[56\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[57] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[57\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[58] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[58\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[59] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[59\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[5] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[5\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[60] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[60\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[61] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[61\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[62] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[62\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[9] in net g_way\[1\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[9\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[57] in net net32113.
+[WARNING EST-0026] Missing route to pin _40878_/Y in net net13208.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[56] in net net32112.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[55] in net net32111.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[54] in net net32110.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[53] in net net32109.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[52] in net net32108.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/CEB in net g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.ceb_c.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/GWEB in net g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.gweb_c.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[51] in net net32107.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[28] in net g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[28\].
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[33] in net g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[33\].
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[34] in net g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[34\].
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[38] in net g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[38\].
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[39] in net g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[39\].
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[40] in net g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[40\].
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[41] in net g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[41\].
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[42] in net g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[42\].
+[WARNING EST-0026] Missing route to pin _44382_/Y in net _18585_.
+[WARNING EST-0026] Missing route to pin _39001_/Y in net net3128.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[51] in net g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[51\].
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[52] in net g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[52\].
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[61] in net g_way\[0\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[61\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[4] in net net32105.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[47] in net net32102.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[35] in net g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[35\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[38] in net g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[38\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[41] in net g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[41\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[42] in net g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[42\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[46] in net g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[46\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[49] in net g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[49\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/Q[12] in net g_way\[1\].g_ics55_tag.u_tag_sram_hi.rdata_o\[12\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[4] in net g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[4\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/Q[14] in net g_way\[1\].g_ics55_tag.u_tag_sram_hi.rdata_o\[14\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/Q[15] in net g_way\[1\].g_ics55_tag.u_tag_sram_hi.rdata_o\[15\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[54] in net g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[54\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/Q[16] in net g_way\[1\].g_ics55_tag.u_tag_sram_hi.rdata_o\[16\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[56] in net g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[56\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/Q[17] in net g_way\[1\].g_ics55_tag.u_tag_sram_hi.rdata_o\[17\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[5] in net g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[5\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/Q[2] in net g_way\[1\].g_ics55_tag.u_tag_sram_hi.rdata_o\[2\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/Q[5] in net g_way\[1\].g_ics55_tag.u_tag_sram_hi.rdata_o\[5\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/Q[6] in net g_way\[1\].g_ics55_tag.u_tag_sram_hi.rdata_o\[6\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro/Q[9] in net g_way\[1\].g_ics55_tag.u_tag_sram_hi.rdata_o\[9\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[0] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[0\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[11] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[11\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[9] in net net31988.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[8] in net net31987.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[12] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[12\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[7] in net net31986.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[6] in net net31985.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[63] in net net31984.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[62] in net net31983.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[13] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[13\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[61] in net net31982.
+[WARNING EST-0026] Missing route to pin _57930_/Q in net rr\[137\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[16] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[16\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[60] in net net31981.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[5] in net net31980.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[59] in net net31979.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[58] in net net31978.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[57] in net net31977.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[56] in net net31976.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[55] in net net31975.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[54] in net net31974.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[18] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[18\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[53] in net net31973.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[52] in net net31972.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[51] in net net31971.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[50] in net net31970.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[19] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[19\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[4] in net net31969.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[49] in net net31968.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[48] in net net31967.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[1] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[1\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[47] in net net31966.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[46] in net net31965.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[45] in net net31964.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[20] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[20\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[44] in net net31963.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[43] in net net31962.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/CEB in net g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.ceb_c.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[21] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[21\].
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/GWEB in net g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.gweb_c.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[42] in net net31961.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/GWEB in net g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.gweb_c.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[41] in net net31960.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[0] in net g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[0\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[40] in net net31959.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[3] in net net31958.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[22] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[22\].
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[10] in net g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[10\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[39] in net net31957.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[38] in net net31956.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[11] in net g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[11\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[37] in net net31955.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[36] in net net31954.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[12] in net g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[12\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[23] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[23\].
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[13] in net g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[13\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[35] in net net31953.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[14] in net g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[14\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[34] in net net31952.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[33] in net net31951.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[32] in net net31950.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[15] in net g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[15\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[31] in net net31949.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[12] in net g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[12\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[24] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[24\].
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[16] in net g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[16\].
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[17] in net g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[17\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[25] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[25\].
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[28] in net g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[28\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[15] in net g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[15\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[26] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[26\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[16] in net g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[16\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[17] in net g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[17\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[27] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[27\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[18] in net g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[18\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[28] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[28\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[29] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[29\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[2] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[2\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[23] in net g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[23\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[29] in net net31946.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[27] in net net31944.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[30] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[30\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[26] in net net31943.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[1] in net g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[1\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[25] in net net31942.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[20] in net g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[20\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[26] in net g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[26\].
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[22] in net g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[22\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[24] in net net32643.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[23] in net net32642.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[11] in net net32629.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[29] in net g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[29\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[24] in net net31941.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[22] in net net32641.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[22] in net net31939.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[4] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[4\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[18] in net net31934.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[2] in net g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[2\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[27] in net g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[27\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[19] in net net31935.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[21] in net net32640.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[30] in net g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[30\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[37] in net net32657.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[5] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[5\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[17] in net net31933.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[31] in net g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[31\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[6] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[6\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[16] in net net31932.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[15] in net net31931.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[29] in net g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[29\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[7] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[7\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[13] in net net31929.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[14] in net net31930.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[23] in net g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[23\].
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[8] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[8\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[11] in net net31927.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[12] in net net31928.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[24] in net g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[24\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[10] in net net31926.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[9] in net g_way\[1\].g_ics55_tag.u_tag_sram_lo.rdata_o\[9\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[0] in net net31925.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[25] in net g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[25\].
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[26] in net g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[26\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MAR[2] in net net31924.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[31] in net g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[31\].
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MARE in net net31921.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MAR[0] in net net31922.
+[WARNING EST-0026] Missing route to pin g_way\[2\].g_word\[5\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/MAR[1] in net net31923.
+[WARNING EST-0026] Missing route to pin g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[33] in net g_way\[1\].g_word\[1\].g_ics55_word.u_word_sram.rdata_o\[33\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[15] in net net32633.
+[WARNING EST-0026] Missing route to pin g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/Q[33] in net g_way\[0\].g_word\[7\].g_ics55_word.u_word_sram.rdata_o\[33\].
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[10] in net net32628.
+[WARNING EST-0026] Missing route to pin g_way\[3\].g_word\[7\].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/WEB[14] in net net32632.
+[WARNING EST-0026] message limit (1000) reached. This message will no longer print.
+=== R2R_MAX_6NS ===
+Startpoint: _59101_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _61871_ (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.635    0.635   clock network delay (propagated)
+   0.000    0.635 ^ _59101_/CK (DFFQX0P5_9TSVT)
+   0.129    0.764 v _59101_/Q (DFFQX0P5_9TSVT)
+   0.101    0.865 v place29427/Y (BUFX3_9TSVT)
+   0.485    1.350 ^ _30470_/Y (AOI22X1_9TSVT)
+   0.256    1.606 v _30471_/Y (NAND4X0P5_9TSVT)
+   0.150    1.756 ^ _31034_/Y (NOR4X1_9TSVT)
+   0.180    1.936 ^ place28150/Y (BUFX0P5_9TSVT)
+   0.055    1.991 v _31035_/Y (OAI21X1_9TSVT)
+   0.194    2.185 v place27739/Y (BUFX0P5_9TSVT)
+   0.290    2.476 v _31036_/Y (OAI21BBX0P5_9TSVT)
+   0.199    2.675 ^ _31038_/Y (AOI21X0P5_9TSVT)
+   0.164    2.839 ^ _31039_/Y (OA21X0P5_9TSVT)
+   0.376    3.215 ^ _31040_/Y (OA21X0P5_9TSVT)
+   0.205    3.420 v _43921_/Y (OAI21X0P5_9TSVT)
+   0.304    3.724 ^ _43927_/Y (AOI21X2_9TSVT)
+   0.692    4.416 v _44472_/Y (NAND3X1_9TSVT)
+   0.481    4.897 ^ _44481_/Y (NAND3X2_9TSVT)
+   0.450    5.346 v _44482_/Y (OAI22X0P5_9TSVT)
+   0.173    5.519 ^ _44483_/Y (OAI22X0P5_9TSVT)
+   0.131    5.650 ^ place23550/Y (BUFX2_9TSVT)
+   0.102    5.752 v _44484_/Y (AOI33X2_9TSVT)
+   0.092    5.844 v place22812/Y (BUFX4_9TSVT)
+   0.070    5.914 ^ _44703_/Y (OAI211X0P5_9TSVT)
+   0.000    5.914 ^ _61871_/D (DFFQX1_9TSVT)
+            5.914   data arrival time
+
+   6.000    6.000   clock core_clk (rise edge)
+   0.623    6.623   clock network delay (propagated)
+  -0.150    6.473   clock uncertainty
+   0.000    6.473   clock reconvergence pessimism
+            6.473 ^ _61871_/CK (DFFQX1_9TSVT)
+  -0.048    6.425   library setup time
+            6.425   data required time
+-----------------------------------------------------------
+            6.425   data required time
+           -5.914   data arrival time
+-----------------------------------------------------------
+            0.511   slack (MET)
+
+
+Startpoint: g_way[2].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro
+            (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _61306_ (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.561    0.561   clock network delay (propagated)
+   0.000    0.561 ^ g_way[2].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/CLK (ics55_ecos_sram_128x32_m4_ww)
+   1.014    1.575 ^ g_way[2].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[11] (ics55_ecos_sram_128x32_m4_ww)
+   0.085    1.659 v _29080_/Y (CLKINVX0P5_9TSVT)
+   0.215    1.874 ^ _42677_/Y (AOI22X0P5_9TSVT)
+   0.245    2.120 v _42683_/Y (NAND4X0P5_9TSVT)
+   0.387    2.507 ^ _42689_/Y (NOR4X3_9TSVT)
+   0.132    2.640 v _42690_/Y (NAND3X0P5_9TSVT)
+   0.158    2.797 ^ _42988_/Y (OAI21X0P5_9TSVT)
+   0.196    2.993 ^ _44761_/Y (OA21X2_9TSVT)
+   0.116    3.109 v _44784_/Y (MX3X0P5_9TSVT)
+   0.200    3.309 v _44830_/Y (MX3X1_9TSVT)
+   0.110    3.419 ^ _44934_/Y (AOI21X1_9TSVT)
+   0.052    3.471 v _45653_/Y (NOR3X2_9TSVT)
+   0.324    3.794 ^ _45659_/Y (NOR2X0P5_9TSVT)
+   0.298    4.092 ^ _45935_/Y (AO31X4_9TSVT)
+   0.232    4.324 ^ place24180/Y (BUFX3_9TSVT)
+   0.164    4.488 ^ place24174/Y (BUFX2_9TSVT)
+   0.128    4.617 ^ place24172/Y (BUFX2_9TSVT)
+   0.103    4.720 v _47136_/Y (MX4X0P5_9TSVT)
+   0.167    4.887 ^ _47137_/Y (AOI21X0P5_9TSVT)
+   0.449    5.337 ^ place22735/Y (BUFX0P5_9TSVT)
+   0.069    5.405 v _47138_/Y (AOI21BBX0P5_9TSVT)
+   0.000    5.405 v _61306_/D (DFFQX0P5_9TSVT)
+            5.405   data arrival time
+
+   6.000    6.000   clock core_clk (rise edge)
+   0.631    6.631   clock network delay (propagated)
+  -0.150    6.481   clock uncertainty
+   0.000    6.481   clock reconvergence pessimism
+            6.481 ^ _61306_/CK (DFFQX0P5_9TSVT)
+  -0.053    6.428   library setup time
+            6.428   data required time
+-----------------------------------------------------------
+            6.428   data required time
+           -5.405   data arrival time
+-----------------------------------------------------------
+            1.023   slack (MET)
+
+
+Startpoint: g_way[2].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro
+            (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _61321_ (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.561    0.561   clock network delay (propagated)
+   0.000    0.561 ^ g_way[2].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/CLK (ics55_ecos_sram_128x32_m4_ww)
+   1.014    1.575 ^ g_way[2].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[11] (ics55_ecos_sram_128x32_m4_ww)
+   0.085    1.659 v _29080_/Y (CLKINVX0P5_9TSVT)
+   0.215    1.874 ^ _42677_/Y (AOI22X0P5_9TSVT)
+   0.245    2.120 v _42683_/Y (NAND4X0P5_9TSVT)
+   0.387    2.507 ^ _42689_/Y (NOR4X3_9TSVT)
+   0.132    2.640 v _42690_/Y (NAND3X0P5_9TSVT)
+   0.158    2.797 ^ _42988_/Y (OAI21X0P5_9TSVT)
+   0.196    2.993 ^ _44761_/Y (OA21X2_9TSVT)
+   0.116    3.109 v _44784_/Y (MX3X0P5_9TSVT)
+   0.200    3.309 v _44830_/Y (MX3X1_9TSVT)
+   0.110    3.419 ^ _44934_/Y (AOI21X1_9TSVT)
+   0.052    3.471 v _45653_/Y (NOR3X2_9TSVT)
+   0.324    3.794 ^ _45659_/Y (NOR2X0P5_9TSVT)
+   0.298    4.092 ^ _45935_/Y (AO31X4_9TSVT)
+   0.232    4.324 ^ place24180/Y (BUFX3_9TSVT)
+   0.164    4.488 ^ place24174/Y (BUFX2_9TSVT)
+   0.296    4.784 ^ place24173/Y (BUFX1_9TSVT)
+   0.136    4.920 v _47091_/Y (MX4X0P5_9TSVT)
+   0.056    4.976 ^ _47092_/Y (AOI21X0P5_9TSVT)
+   0.361    5.337 ^ place22750/Y (BUFX0P5_9TSVT)
+   0.057    5.394 v _47093_/Y (AOI21BBX0P5_9TSVT)
+   0.000    5.394 v _61321_/D (DFFQX0P5_9TSVT)
+            5.394   data arrival time
+
+   6.000    6.000   clock core_clk (rise edge)
+   0.620    6.620   clock network delay (propagated)
+  -0.150    6.470   clock uncertainty
+   0.000    6.470   clock reconvergence pessimism
+            6.470 ^ _61321_/CK (DFFQX0P5_9TSVT)
+  -0.047    6.423   library setup time
+            6.423   data required time
+-----------------------------------------------------------
+            6.423   data required time
+           -5.394   data arrival time
+-----------------------------------------------------------
+            1.029   slack (MET)
+
+
+=== ALL_MAX_6NS ===
+Startpoint: dbg_index_i[0] (input port clocked by core_clk)
+Endpoint: dbg_dirty_o (output port clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (propagated)
+   0.750    0.750 ^ input external delay
+   0.000    0.750 ^ dbg_index_i[0] (in)
+   0.345    1.095 ^ fanout5504/Y (BUFX3_9TSVT)
+   0.242    1.337 ^ fanout5501/Y (BUFX0P5_9TSVT)
+   0.231    1.568 ^ fanout5500/Y (BUFX1_9TSVT)
+   0.267    1.836 ^ fanout5499/Y (BUFX1_9TSVT)
+   0.108    1.944 v _56767_/Y (AOI21X0P5_9TSVT)
+   0.110    2.054 ^ _56770_/Y (AOI211X0P5_9TSVT)
+   0.110    2.164 v _56771_/Y (AOI211X1_9TSVT)
+   1.659    3.823 ^ _56772_/Y (AOI211X0P5_9TSVT)
+   0.138    3.961 v _56773_/Y (AOI21X0P5_9TSVT)
+   0.196    4.157 v place26838/Y (BUFX1_9TSVT)
+   0.096    4.253 ^ _56795_/Y (AOI21X0P5_9TSVT)
+   0.081    4.333 ^ place26670/Y (BUFX0P5_9TSVT)
+   0.071    4.404 ^ _56839_/Y (AO211X0P5_9TSVT)
+   0.114    4.518 v _56840_/Y (OAI211X0P5_9TSVT)
+   0.064    4.581 ^ _56841_/Y (OAI31X4_9TSVT)
+   0.127    4.708 ^ place25628/Y (BUFX5_9TSVT)
+   0.144    4.852 ^ wire3047/Y (BUFX6_9TSVT)
+   0.014    4.866 ^ dbg_dirty_o (out)
+            4.866   data arrival time
+
+   6.000    6.000   clock core_clk (rise edge)
+   0.000    6.000   clock network delay (propagated)
+  -0.150    5.850   clock uncertainty
+   0.000    5.850   clock reconvergence pessimism
+  -0.750    5.100   output external delay
+            5.100   data required time
+-----------------------------------------------------------
+            5.100   data required time
+           -4.866   data arrival time
+-----------------------------------------------------------
+            0.234   slack (MET)
+
+
+Startpoint: _59101_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _61871_ (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.635    0.635   clock network delay (propagated)
+   0.000    0.635 ^ _59101_/CK (DFFQX0P5_9TSVT)
+   0.129    0.764 v _59101_/Q (DFFQX0P5_9TSVT)
+   0.101    0.865 v place29427/Y (BUFX3_9TSVT)
+   0.485    1.350 ^ _30470_/Y (AOI22X1_9TSVT)
+   0.256    1.606 v _30471_/Y (NAND4X0P5_9TSVT)
+   0.150    1.756 ^ _31034_/Y (NOR4X1_9TSVT)
+   0.180    1.936 ^ place28150/Y (BUFX0P5_9TSVT)
+   0.055    1.991 v _31035_/Y (OAI21X1_9TSVT)
+   0.194    2.185 v place27739/Y (BUFX0P5_9TSVT)
+   0.290    2.476 v _31036_/Y (OAI21BBX0P5_9TSVT)
+   0.199    2.675 ^ _31038_/Y (AOI21X0P5_9TSVT)
+   0.164    2.839 ^ _31039_/Y (OA21X0P5_9TSVT)
+   0.376    3.215 ^ _31040_/Y (OA21X0P5_9TSVT)
+   0.205    3.420 v _43921_/Y (OAI21X0P5_9TSVT)
+   0.304    3.724 ^ _43927_/Y (AOI21X2_9TSVT)
+   0.692    4.416 v _44472_/Y (NAND3X1_9TSVT)
+   0.481    4.897 ^ _44481_/Y (NAND3X2_9TSVT)
+   0.450    5.346 v _44482_/Y (OAI22X0P5_9TSVT)
+   0.173    5.519 ^ _44483_/Y (OAI22X0P5_9TSVT)
+   0.131    5.650 ^ place23550/Y (BUFX2_9TSVT)
+   0.102    5.752 v _44484_/Y (AOI33X2_9TSVT)
+   0.092    5.844 v place22812/Y (BUFX4_9TSVT)
+   0.070    5.914 ^ _44703_/Y (OAI211X0P5_9TSVT)
+   0.000    5.914 ^ _61871_/D (DFFQX1_9TSVT)
+            5.914   data arrival time
+
+   6.000    6.000   clock core_clk (rise edge)
+   0.623    6.623   clock network delay (propagated)
+  -0.150    6.473   clock uncertainty
+   0.000    6.473   clock reconvergence pessimism
+            6.473 ^ _61871_/CK (DFFQX1_9TSVT)
+  -0.048    6.425   library setup time
+            6.425   data required time
+-----------------------------------------------------------
+            6.425   data required time
+           -5.914   data arrival time
+-----------------------------------------------------------
+            0.511   slack (MET)
+
+
+Startpoint: g_way[3].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro
+            (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: resp_rdata_o[52] (output port clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.559    0.559   clock network delay (propagated)
+   0.000    0.559 ^ g_way[3].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/CLK (ics55_ecos_sram_128x32_m4_ww)
+   1.035    1.594 ^ g_way[3].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro/Q[28] (ics55_ecos_sram_128x32_m4_ww)
+   0.178    1.772 v _28901_/Y (XOR2X0P5_9TSVT)
+   0.121    1.892 ^ _28902_/Y (NOR4X2_9TSVT)
+   0.092    1.985 v _28903_/Y (NAND4X1_9TSVT)
+   0.124    2.109 ^ _28904_/Y (NOR4X3_9TSVT)
+   0.105    2.214 v _28959_/Y (OAI211X2_9TSVT)
+   0.095    2.309 ^ _29371_/Y (OAI32X4_9TSVT)
+   0.072    2.381 ^ place27146/Y (BUFX16_9TSVT)
+   0.190    2.571 ^ place27133/Y (BUFX2_9TSVT)
+   0.171    2.742 ^ place27132/Y (BUFX2_9TSVT)
+   0.392    3.134 ^ _32034_/Y (OA21X1_9TSVT)
+   0.112    3.246 ^ place26364/Y (BUFX2_9TSVT)
+   0.082    3.328 ^ _32038_/Y (MX2X0P5_9TSVT)
+   0.184    3.512 v _32043_/Y (OAI22X2_9TSVT)
+   0.117    3.629 v place25601/Y (BUFX1_9TSVT)
+   0.139    3.768 ^ _32051_/Y (OAI32X0P5_9TSVT)
+   0.108    3.876 ^ place25179/Y (BUFX2_9TSVT)
+   0.050    3.926 v _32052_/Y (AOI211X0P5_9TSVT)
+   0.097    4.022 ^ _32062_/Y (MOAI22X1_9TSVT)
+   0.073    4.095 v _41177_/Y (CLKNAND2X0P5_9TSVT)
+   0.094    4.189 ^ _41178_/Y (OAI21X2_9TSVT)
+   0.061    4.250 ^ place21034/Y (BUFX4_9TSVT)
+   0.095    4.345 ^ wire50/Y (BUFX6_9TSVT)
+   0.027    4.372 ^ resp_rdata_o[52] (out)
+            4.372   data arrival time
+
+   6.000    6.000   clock core_clk (rise edge)
+   0.000    6.000   clock network delay (propagated)
+  -0.150    5.850   clock uncertainty
+   0.000    5.850   clock reconvergence pessimism
+  -0.750    5.100   output external delay
+            5.100   data required time
+-----------------------------------------------------------
+            5.100   data required time
+           -4.372   data arrival time
+-----------------------------------------------------------
+            0.728   slack (MET)
+
+
+=== ALL_MIN_6NS ===
+Startpoint: _61080_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: g_way[2].g_word[3].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.611    0.611   clock network delay (propagated)
+   0.000    0.611 ^ _61080_/CK (DFFQX2_9TSVT)
+   0.107    0.717 ^ _61080_/Q (DFFQX2_9TSVT)
+   0.065    0.783 ^ _34200_/Y (CLKAND2X1_9TSVT)
+   0.048    0.830 ^ place24654/Y (BUFX4_9TSVT)
+   0.060    0.890 ^ _37002_/Y (AO211X2_9TSVT)
+   0.051    0.941 ^ place21656/Y (BUFX24_9TSVT)
+   0.000    0.941 ^ g_way[2].g_word[3].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[12] (ics55_ecos_sram_128x64_m4_vt2)
+            0.941   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   0.569    0.569   clock network delay (propagated)
+   0.050    0.619   clock uncertainty
+   0.000    0.619   clock reconvergence pessimism
+            0.619 ^ g_way[2].g_word[3].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/CLK (ics55_ecos_sram_128x64_m4_vt2)
+   0.266    0.885   library hold time
+            0.885   data required time
+-----------------------------------------------------------
+            0.885   data required time
+           -0.941   data arrival time
+-----------------------------------------------------------
+            0.057   slack (MET)
+
+
+Startpoint: mem_req_ready_i (input port clocked by core_clk)
+Endpoint: _61061_ (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (propagated)
+   0.750    0.750 v input external delay
+   0.000    0.750 v mem_req_ready_i (in)
+   0.040    0.790 v _56468_/Y (AND3X0P5_9TSVT)
+   0.000    0.790 v _61061_/D (DFFQX0P5_9TSVT)
+            0.790   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   0.633    0.633   clock network delay (propagated)
+   0.050    0.683   clock uncertainty
+   0.000    0.683   clock reconvergence pessimism
+            0.683 ^ _61061_/CK (DFFQX0P5_9TSVT)
+   0.011    0.695   library hold time
+            0.695   data required time
+-----------------------------------------------------------
+            0.695   data required time
+           -0.790   data arrival time
+-----------------------------------------------------------
+            0.096   slack (MET)
+
+
+Startpoint: _61080_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: g_way[3].g_word[7].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.611    0.611   clock network delay (propagated)
+   0.000    0.611 ^ _61080_/CK (DFFQX2_9TSVT)
+   0.107    0.717 ^ _61080_/Q (DFFQX2_9TSVT)
+   0.065    0.783 ^ _34200_/Y (CLKAND2X1_9TSVT)
+   0.048    0.830 ^ place24654/Y (BUFX4_9TSVT)
+   0.051    0.881 ^ place24653/Y (BUFX4_9TSVT)
+   0.054    0.934 ^ _34201_/Y (AO211X4_9TSVT)
+   0.049    0.983 ^ place22319/Y (BUFX24_9TSVT)
+   0.000    0.983 ^ g_way[3].g_word[7].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/D[12] (ics55_ecos_sram_128x64_m4_vt2)
+            0.983   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   0.570    0.570   clock network delay (propagated)
+   0.050    0.620   clock uncertainty
+   0.000    0.620   clock reconvergence pessimism
+            0.620 ^ g_way[3].g_word[7].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro/CLK (ics55_ecos_sram_128x64_m4_vt2)
+   0.267    0.887   library hold time
+            0.887   data required time
+-----------------------------------------------------------
+            0.887   data required time
+           -0.983   data arrival time
+-----------------------------------------------------------
+            0.096   slack (MET)
+
+
+BIN6_SUMMARY setup_wns=0.234|setup_tns=0.000|hold_wns=0.057|hold_tns=0.000

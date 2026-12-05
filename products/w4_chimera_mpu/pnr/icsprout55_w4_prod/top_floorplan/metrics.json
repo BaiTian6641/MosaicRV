@@ -1,0 +1,169 @@
+{
+  "period_ns": 4.0,
+  "target_freq_mhz": 250.0,
+  "drc_violations": null,
+  "wirelength_um": null,
+  "vias": null,
+  "setup_wns_tt_ns": -51.988,
+  "setup_tns_tt_ns": -178786.946,
+  "hold_wns_tt_ns": -0.327,
+  "hold_tns_tt_ns": -42.71,
+  "fmax_tt_mhz": 17.86,
+  "setup_wns_ss_ns": -107.89,
+  "hold_wns_ss_ns": -0.392,
+  "fmax_ss_mhz": 8.94,
+  "raw_summary": {
+    "design": "top_floorplan",
+    "ninst": "100112",
+    "nff": "448",
+    "nnets": "41195",
+    "die_um2": "11560000.0",
+    "setup_wns": "-51.988",
+    "setup_tns": "-178786.946",
+    "hold_wns": "-0.327",
+    "hold_tns": "-42.710",
+    "ss_setup_wns": "-107.890",
+    "ss_setup_tns": "-401190.639",
+    "ss_hold_wns": "-0.392"
+  },
+  "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
+  "openroad_rc": 0,
+  "die_mm2": 11.56,
+  "core_mm2": 9.2416,
+  "io_pad_ring": {
+    "library": "IC055L_GPIO3P3V_CDG_6M + IC055L_PAD_1P6M_5IM_T4M2",
+    "corners": 4,
+    "signal_pads_pdbsdu": 128,
+    "core_power_pads_pvdd1_pvss1": 16,
+    "io_power_pads_pvdd2_pvss2": 16,
+    "total_io_cells": 164
+  },
+  "grt_total_overflow": 145,
+  "macro_signoff_3way": {
+    "verdict": "PASS",
+    "errors": [],
+    "expected_counts": {
+      "ics55_ecos_sram_256x128_m4": 16,
+      "ics55_ecos_sram_256x64_m4_ww": 12,
+      "ics55_ecos_sram_128x64_m4_vt2": 64,
+      "ics55_ecos_sram_128x32_m4_ww": 16,
+      "ics55_ecos_sram_64x128_m4": 16,
+      "ics55_ecos_sram_32x128_m4_vt2": 4,
+      "ics55_ecos_sram_256x32_m4_lp": 4,
+      "ics55_ecos_sram_512x64_m4": 16
+    },
+    "evidence_1_netlist_counts": {
+      "ics55_ecos_sram_256x64_m4_ww": 12,
+      "ics55_ecos_sram_512x64_m4": 16,
+      "ics55_ecos_sram_256x32_m4_lp": 4,
+      "ics55_ecos_sram_64x128_m4": 16,
+      "ics55_ecos_sram_32x128_m4_vt2": 4,
+      "ics55_ecos_sram_128x32_m4_ww": 16,
+      "ics55_ecos_sram_128x64_m4_vt2": 64,
+      "ics55_ecos_sram_256x128_m4": 16
+    },
+    "evidence_2_yosys_log_counts": {
+      "ics55_ecos_sram_128x32_m4_ww": 16,
+      "ics55_ecos_sram_128x64_m4_vt2": 64,
+      "ics55_ecos_sram_256x128_m4": 16,
+      "ics55_ecos_sram_256x32_m4_lp": 4,
+      "ics55_ecos_sram_256x64_m4_ww": 12,
+      "ics55_ecos_sram_32x128_m4_vt2": 4,
+      "ics55_ecos_sram_512x64_m4": 16,
+      "ics55_ecos_sram_64x128_m4": 16
+    },
+    "evidence_2_forbidden_memory_map_hits": [],
+    "evidence_3_openroad_db_counts": {
+      "ics55_ecos_sram_256x64_m4_ww": 12,
+      "ics55_ecos_sram_512x64_m4": 16,
+      "ics55_ecos_sram_256x32_m4_lp": 4,
+      "ics55_ecos_sram_64x128_m4": 16,
+      "ics55_ecos_sram_32x128_m4_vt2": 4,
+      "ics55_ecos_sram_128x32_m4_ww": 16,
+      "ics55_ecos_sram_128x64_m4_vt2": 64,
+      "ics55_ecos_sram_256x128_m4": 16
+    },
+    "evidence_3_def_counts": {
+      "ics55_ecos_sram_256x64_m4_ww": 12,
+      "ics55_ecos_sram_512x64_m4": 16,
+      "ics55_ecos_sram_256x32_m4_lp": 4,
+      "ics55_ecos_sram_64x128_m4": 16,
+      "ics55_ecos_sram_32x128_m4_vt2": 4,
+      "ics55_ecos_sram_128x32_m4_ww": 16,
+      "ics55_ecos_sram_128x64_m4_vt2": 64,
+      "ics55_ecos_sram_256x128_m4": 16
+    },
+    "all_macros_placed": true,
+    "all_macros_lef_dims_verified": true,
+    "all_macros_pdn_connected": true,
+    "all_macros_zero_overlap": true,
+    "overlap_pairs": 0,
+    "drc_count": null,
+    "setup_wns_ns": -51.988,
+    "hold_wns_ns": -0.327
+  },
+  "core_stdcell_area_estimate_55nm": {
+    "measured_55nm_blocks": {
+      "mosaic_alu": {
+        "count_in_w4_std_prod": 4,
+        "unit_area_um2": 9356.4,
+        "total_area_um2": 37425.6,
+        "unit_cells": 0
+      },
+      "mosaic_muldiv": {
+        "count_in_w4_std_prod": 2,
+        "unit_area_um2": 22969.8,
+        "total_area_um2": 45939.6,
+        "unit_cells": 0
+      },
+      "mosaic_decoder": {
+        "count_in_w4_std_prod": 4,
+        "unit_area_um2": 1185.8,
+        "total_area_um2": 4743.4,
+        "unit_cells": 0
+      },
+      "mosaic_fpu": {
+        "count_in_w4_std_prod": 1,
+        "unit_area_um2": 77700.6,
+        "total_area_um2": 77700.6,
+        "unit_cells": 0
+      },
+      "mosaic_chimera_vm_fetch": {
+        "count_in_w4_std_prod": 1,
+        "unit_area_um2": 19787.8,
+        "total_area_um2": 19787.8,
+        "unit_cells": 0
+      },
+      "mosaic_aux6_rename": {
+        "count_in_w4_std_prod": 1,
+        "unit_area_um2": 10999.4,
+        "total_area_um2": 10999.4,
+        "unit_cells": 0
+      },
+      "mosaic_cfi_unit": {
+        "count_in_w4_std_prod": 1,
+        "unit_area_um2": 23716.1,
+        "total_area_um2": 23716.1,
+        "unit_cells": 0
+      },
+      "mosaic_cache_bank_logic": {
+        "count_in_w4_std_prod": 2,
+        "unit_area_um2": 117577.8,
+        "total_area_um2": 235155.6,
+        "source": "Run 1 direct 55nm Yosys measurement (stdcell excl. 40 SRAM macros)"
+      },
+      "mosaic_tlb_64ent": {
+        "count_in_w4_std_prod": 2,
+        "unit_area_um2": 397553.0,
+        "total_area_um2": 795106.1,
+        "source": "Run 2 direct 55nm Yosys/OpenROAD measurement"
+      }
+    },
+    "measured_blocks_total_mm2": 1.2506,
+    "remaining_ooo_vpu_fe_budget_mm2": 1.45,
+    "total_estimated_stdcell_area_mm2": 2.7006,
+    "free_core_stdcell_area_in_floorplan_mm2": 4.9,
+    "projected_stdcell_utilization_pct": 55.1,
+    "disclosure": "measured_blocks_total_mm2 comes directly from host Yosys ICsprout55_9TSVT synthesis; remaining_ooo_vpu_fe_budget_mm2 is an explicit engineering budget for ROB/PRF/IQ/LSU/VPU/Chimera-FE stdcells (after hard-SRAM removal of L1I/L1D/Tile-L0/BPU/Chimera-uOp/MoXOR-L2)."
+  }
+}

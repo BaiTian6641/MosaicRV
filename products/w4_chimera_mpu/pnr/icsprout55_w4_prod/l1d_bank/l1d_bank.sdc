@@ -1,0 +1,10 @@
+create_clock -name core_clk -period 5.000 [get_ports clk]
+set_clock_uncertainty -setup 0.150 [get_clocks core_clk]
+set_clock_uncertainty -hold  0.050 [get_clocks core_clk]
+set_clock_transition 0.100 [get_clocks core_clk]
+set non_clk_in [all_inputs -no_clocks]
+set_input_delay  0.750 -clock [get_clocks core_clk] $non_clk_in
+set_output_delay 0.750 -clock [get_clocks core_clk] [all_outputs]
+set_false_path -from [get_ports rst]
+set_max_transition 0.450 [current_design]
+set_max_fanout 16 [current_design]

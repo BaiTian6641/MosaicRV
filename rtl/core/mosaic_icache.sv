@@ -10,11 +10,12 @@
 `resetall
 
 module mosaic_icache #(
-  parameter int unsigned SETS       = 64,
-  parameter int unsigned WAYS       = 2,
-  parameter int unsigned LINE_BYTES = 64,
-  parameter int unsigned ADDR_WIDTH = 64,
-  parameter int unsigned DATA_WIDTH = 64
+  parameter int unsigned SETS                = 64,
+  parameter int unsigned WAYS                = 2,
+  parameter int unsigned LINE_BYTES          = 64,
+  parameter int unsigned ADDR_WIDTH          = 64,
+  parameter int unsigned DATA_WIDTH          = 64,
+  parameter bit          USE_ICS55_HARD_SRAM = 1'b0
 ) (
   input  logic                  clk,
   input  logic                  rst_n,
@@ -192,35 +193,117 @@ module mosaic_icache #(
   assign tag_sram_addr_c  = line_install_c ? lat_set_c        : in_set_c;
 
   // Per-way 1D synchronous 1RW SRAM arrays (clock-only, no reset)
+  // Default `USE_ICS55_HARD_SRAM=0` preserves 100% bit-identical behavioral RTL;
+  // `USE_ICS55_HARD_SRAM=1` binds directly to official ICsprout55 55nm SRAMs.
   for (genvar w = 0; w < WAYS; w++) begin : g_way
-    (* ram_style = "block" *) logic [DATA_WIDTH-1:0] way_data_q [0:DATA_DEPTH-1];
-    (* ram_style = "block" *) logic [TAG_BITS-1:0]   way_tag_q  [0:SETS-1];
-    logic [DATA_WIDTH-1:0] rdata_q;
-    logic [TAG_BITS-1:0]   rtag_q;
     logic                  way_data_we_c;
     logic                  way_tag_we_c;
 
     assign way_data_we_c = fill_beat_ok_c && (fill_way_q == w[0]);
     assign way_tag_we_c  = line_install_c && (fill_way_q == w[0]);
 
-    always_ff @(posedge clk) begin : g_data_sram
-      if (way_data_we_c) begin
-        way_data_q[data_sram_addr_c] <= mem_rsp_rdata_i;
-      end else if (cache_accept_c) begin
-        rdata_q <= way_data_q[data_sram_addr_c];
+    if (USE_ICS55_HARD_SRAM && (DATA_DEPTH == 512) && (DATA_WIDTH == 64)) begin : g_ics55_data_512x64
+      logic [DATA_WIDTH-1:0] rdata_w;
+      w4_sram_1rw_ics55 #(
+        .DEPTH         (512),
+        .DATA_W        (64),
+        .USE_HARD_SRAM (1'b1)
+      ) u_data_sram (
+        .clk_i   (clk),
+        .ce_i    (way_data_we_c || cache_accept_c),
+        .we_i    (way_data_we_c),
+        .wmask_i ({WORD_BYTES{1'b1}}),
+        .addr_i  (data_sram_addr_c),
+        .wdata_i (mem_rsp_rdata_i),
+        .rdata_o (rdata_w)
+      );
+      assign way_rdata_w[w] = rdata_w;
+    end else if (USE_ICS55_HARD_SRAM && (DATA_DEPTH == 256) && (DATA_WIDTH == 64)) begin : g_ics55_data_256x64
+      logic [DATA_WIDTH-1:0] rdata_w;
+      w4_sram_1rw_ics55 #(
+        .DEPTH         (256),
+        .DATA_W        (64),
+        .USE_HARD_SRAM (1'b1)
+      ) u_data_sram (
+        .clk_i   (clk),
+        .ce_i    (way_data_we_c || cache_accept_c),
+        .we_i    (way_data_we_c),
+        .wmask_i ({WORD_BYTES{1'b1}}),
+        .addr_i  (data_sram_addr_c),
+        .wdata_i (mem_rsp_rdata_i),
+        .rdata_o (rdata_w)
+      );
+      assign way_rdata_w[w] = rdata_w;
+    end else begin : g_behav_data
+      (* ram_style = "block" *) logic [DATA_WIDTH-1:0] way_data_q [0:DATA_DEPTH-1];
+      logic [DATA_WIDTH-1:0] rdata_q;
+
+      always_ff @(posedge clk) begin : g_data_sram
+        if (way_data_we_c) begin
+          way_data_q[data_sram_addr_c] <= mem_rsp_rdata_i;
+        end else if (cache_accept_c) begin
+          rdata_q <= way_data_q[data_sram_addr_c];
+        end
       end
+      assign way_rdata_w[w] = rdata_q;
     end
 
-    always_ff @(posedge clk) begin : g_tag_sram
-      if (way_tag_we_c) begin
-        way_tag_q[tag_sram_addr_c] <= lat_tag_c;
-      end else if (cache_accept_c) begin
-        rtag_q <= way_tag_q[tag_sram_addr_c];
-      end
-    end
+    if (USE_ICS55_HARD_SRAM && (SETS <= 128) && (TAG_BITS <= 64)) begin : g_ics55_tag_128x32
+      logic [6:0]  tag_addr_pad_c;
+      logic [63:0] tag_wdata_pad_c;
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic [63:0] tag_rdata_pad_w;
+      /* verilator lint_on UNUSEDSIGNAL */
 
-    assign way_rdata_w[w] = rdata_q;
-    assign way_rtag_w[w]  = rtag_q;
+      always_comb begin
+        tag_addr_pad_c                = 7'd0;
+        tag_addr_pad_c[SET_BITS-1:0]  = tag_sram_addr_c;
+        tag_wdata_pad_c               = 64'd0;
+        tag_wdata_pad_c[TAG_BITS-1:0] = lat_tag_c;
+      end
+
+      w4_sram_1rw_ics55 #(
+        .DEPTH         (128),
+        .DATA_W        (32),
+        .USE_HARD_SRAM (1'b1)
+      ) u_tag_sram_lo (
+        .clk_i   (clk),
+        .ce_i    (way_tag_we_c || cache_accept_c),
+        .we_i    (way_tag_we_c),
+        .wmask_i (4'hF),
+        .addr_i  (tag_addr_pad_c),
+        .wdata_i (tag_wdata_pad_c[31:0]),
+        .rdata_o (tag_rdata_pad_w[31:0])
+      );
+
+      w4_sram_1rw_ics55 #(
+        .DEPTH         (128),
+        .DATA_W        (32),
+        .USE_HARD_SRAM (1'b1)
+      ) u_tag_sram_hi (
+        .clk_i   (clk),
+        .ce_i    (way_tag_we_c || cache_accept_c),
+        .we_i    (way_tag_we_c),
+        .wmask_i (4'hF),
+        .addr_i  (tag_addr_pad_c),
+        .wdata_i (tag_wdata_pad_c[63:32]),
+        .rdata_o (tag_rdata_pad_w[63:32])
+      );
+
+      assign way_rtag_w[w] = tag_rdata_pad_w[TAG_BITS-1:0];
+    end else begin : g_behav_tag
+      (* ram_style = "block" *) logic [TAG_BITS-1:0] way_tag_q [0:SETS-1];
+      logic [TAG_BITS-1:0] rtag_q;
+
+      always_ff @(posedge clk) begin : g_tag_sram
+        if (way_tag_we_c) begin
+          way_tag_q[tag_sram_addr_c] <= lat_tag_c;
+        end else if (cache_accept_c) begin
+          rtag_q <= way_tag_q[tag_sram_addr_c];
+        end
+      end
+      assign way_rtag_w[w] = rtag_q;
+    end
   end
 
   // Core response outputs

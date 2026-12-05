@@ -1,0 +1,161 @@
+OpenROAD unknown 
+Features included (+) or not (-): -GPU +GUI
+This program is licensed under the BSD-3 license. See the LICENSE file for details.
+Components of this program may be licensed under more restrictive licenses which must be honored.
+[WARNING ORD-2001] LEF macro BENCX0P5_9TSVT pin MET1 missing from liberty cell.
+[WARNING ORD-2001] LEF macro BENCX0P5_9TSVT pin MET2 missing from liberty cell.
+[WARNING ORD-2001] LEF macro BENCX1_9TSVT pin MET1 missing from liberty cell.
+[WARNING ORD-2001] LEF macro BENCX1_9TSVT pin MET2 missing from liberty cell.
+[WARNING ORD-2001] LEF macro BENCX2_9TSVT pin MET1 missing from liberty cell.
+[WARNING ORD-2001] LEF macro BENCX2_9TSVT pin MET2 missing from liberty cell.
+[WARNING ORD-2001] LEF macro BENCX4_9TSVT pin MET1 missing from liberty cell.
+[WARNING ORD-2001] LEF macro BENCX4_9TSVT pin MET2 missing from liberty cell.
+[WARNING EST-0026] Missing route to pin _104960_/Y in net _036342_.
+[WARNING EST-0026] Missing route to pin _161875_/Y in net _091579_.
+[WARNING EST-0026] Missing route to pin _101181_/A in net net14233.
+[WARNING EST-0026] Missing route to pin _182818_/Y in net _021365_.
+[WARNING EST-0026] Missing route to pin _107464_/Y in net _038846_.
+[WARNING EST-0026] Missing route to pin _163381_/Y in net _093079_.
+[WARNING EST-0026] Missing route to pin _108215_/Y in net _039597_.
+[WARNING EST-0026] Missing route to pin _108464_/Y in net _039846_.
+[WARNING EST-0026] Missing route to pin _200281_/Q in net ent_vpn_q\[47\]\[24\].
+[WARNING EST-0026] Missing route to pin _127658_/Y in net _058980_.
+[WARNING EST-0026] Missing route to pin _146914_/Y in net _076654_.
+[WARNING EST-0026] Missing route to pin _116992_/A in net ent_vpn_q\[59\]\[16\].
+[WARNING EST-0026] Missing route to pin _128144_/Y in net _059466_.
+[WARNING EST-0026] Missing route to pin _165460_/Y in net _095151_.
+[WARNING EST-0026] Missing route to pin _100897_/A in net ent_vpn_q\[61\]\[1\].
+[WARNING EST-0026] Missing route to pin _165539_/Y in net _095229_.
+[WARNING EST-0026] Missing route to pin _166018_/Y in net _095707_.
+[WARNING EST-0026] Missing route to pin _111034_/Y in net _042416_.
+[WARNING EST-0026] Missing route to pin _166738_/Y in net _096424_.
+[WARNING EST-0026] Missing route to pin _148865_/Y in net _078605_.
+[WARNING EST-0026] Missing route to pin _149031_/Y in net _078771_.
+[WARNING EST-0026] Missing route to pin _130564_/B in net _061871_.
+[WARNING EST-0026] Missing route to pin _131074_/Y in net _062396_.
+[WARNING EST-0026] Missing route to pin _150371_/Y in net _080111_.
+[WARNING EST-0026] Missing route to pin _150471_/Y in net _080211_.
+[WARNING EST-0026] Missing route to pin _150630_/Y in net _080370_.
+[WARNING EST-0026] Missing route to pin _169358_/Y in net _098991_.
+[WARNING EST-0026] Missing route to pin _133040_/Y in net _064330_.
+[WARNING EST-0026] Missing route to pin _210147_/Q in net ent_asid_q\[10\]\[8\].
+[WARNING EST-0026] Missing route to pin _118305_/A in net ent_asid_q\[14\]\[1\].
+[WARNING EST-0026] Missing route to pin _100074_/Y in net _031456_.
+[WARNING EST-0026] Missing route to pin _152310_/Y in net _082048_.
+[WARNING EST-0026] Missing route to pin _212097_/Q in net u_xl.u_g.napot_ppn_c\[14\].
+[WARNING EST-0026] Missing route to pin _212265_/Q in net u_xl.u_g.napot_ppn_c\[2\].
+[WARNING EST-0026] Missing route to pin _133762_/Y in net _064982_.
+[WARNING EST-0026] Missing route to pin place54738/Y in net net54721.
+[WARNING EST-0026] Missing route to pin _134283_/S in net _065318_.
+[WARNING EST-0026] Missing route to pin _123640_/A in net ent_asid_q\[35\]\[12\].
+[WARNING EST-0026] Missing route to pin _116850_/Y in net _048172_.
+[WARNING EST-0026] Missing route to pin _124794_/A in net ent_asid_q\[44\]\[6\].
+[WARNING EST-0026] Missing route to pin _133915_/AN0 in net u_xl.u_vs.pte_ad_wdata_c\[3\].
+[WARNING EST-0026] Missing route to pin _117610_/A in net ent_asid_q\[58\]\[6\].
+[WARNING EST-0026] Missing route to pin _119343_/A in net ent_asid_q\[6\]\[3\].
+[WARNING EST-0026] Missing route to pin _154341_/Y in net _084072_.
+[WARNING EST-0026] Missing route to pin _121409_/Y in net _052731_.
+[WARNING EST-0026] Missing route to pin _119288_/Y in net _050610_.
+[WARNING EST-0026] Missing route to pin _206030_/Q in net ent_g_perms_q\[39\]\[1\].
+[WARNING EST-0026] Missing route to pin _205965_/Q in net ent_g_perms_q\[55\]\[2\].
+[WARNING EST-0026] Missing route to pin _205951_/Q in net ent_g_perms_q\[59\]\[0\].
+[WARNING EST-0026] Missing route to pin _122458_/Y in net _053780_.
+[WARNING EST-0026] Missing route to pin _188522_/B in net ent_g_perms_q\[7\]\[3\].
+[WARNING EST-0026] Missing route to pin _156039_/Y in net _085764_.
+[WARNING EST-0026] Missing route to pin place52618/Y in net net52609.
+[WARNING EST-0026] Missing route to pin _119840_/A in net ent_g_sv48_q\[2\].
+[WARNING EST-0026] Missing route to pin _203901_/Q in net ent_gpa_q\[16\]\[14\].
+[WARNING EST-0026] Missing route to pin _207331_/Q in net ent_ppn_q\[43\]\[36\].
+[WARNING EST-0026] Missing route to pin place57832/Y in net net57810.
+[WARNING EST-0026] Missing route to pin _206651_/Q in net ent_ppn_q\[59\]\[31\].
+[WARNING EST-0026] Missing route to pin _204232_/Q in net ent_gpa_q\[7\]\[25\].
+[WARNING EST-0026] Missing route to pin _202312_/Q in net ent_gpa_q\[58\]\[7\].
+[WARNING EST-0026] Missing route to pin _208708_/Q in net ent_ppn_q\[12\]\[23\].
+[WARNING EST-0026] Missing route to pin _127149_/S0 in net net62783.
+[WARNING EST-0026] Missing route to pin _146596_/A in net net70302.
+[WARNING EST-0026] Missing route to pin _142587_/A in net net70316.
+[WARNING EST-0026] Missing route to pin _127811_/S0 in net net62681.
+[WARNING EST-0026] Missing route to pin _119044_/A in net ent_vmid_q\[11\]\[0\].
+[WARNING EST-0026] Missing route to pin _110479_/S0 in net net66667.
+[WARNING EST-0026] Missing route to pin _110619_/S0 in net net66663.
+[WARNING EST-0026] Missing route to pin _122296_/A in net ent_vmid_q\[30\]\[5\].
+[WARNING EST-0026] Missing route to pin _130086_/S in net net62941.
+[WARNING EST-0026] Missing route to pin place67617/Y in net net67594.
+[WARNING EST-0026] Missing route to pin place67658/Y in net net67635.
+[WARNING EST-0026] Missing route to pin _148477_/S0 in net net67711.
+[WARNING EST-0026] Missing route to pin _131498_/S in net net57041.
+[WARNING EST-0026] Missing route to pin place53698/Y in net net53687.
+[WARNING EST-0026] Missing route to pin _113442_/S0 in net net55915.
+[WARNING EST-0026] Missing route to pin _140475_/A in net net68836.
+[WARNING EST-0026] Missing route to pin _116673_/S0 in net net56248.
+[WARNING EST-0026] Missing route to pin place54763/Y in net net54746.
+[WARNING EST-0026] Missing route to pin place76085/Y in net net76062.
+[WARNING EST-0026] Missing route to pin place54246/Y in net net54229.
+[WARNING EST-0026] Missing route to pin _140796_/A in net net69539.
+[WARNING EST-0026] Missing route to pin _142672_/A in net net69689.
+[WARNING EST-0026] Missing route to pin clkbuf_leaf_550_clk/Y in net clknet_leaf_550_clk.
+[WARNING EST-0026] Missing route to pin _158860_/A in net net73965.
+[WARNING EST-0026] Missing route to pin _146698_/A in net net69873.
+[WARNING EST-0026] Missing route to pin _144860_/A in net net69887.
+[WARNING EST-0026] Missing route to pin _160889_/A in net net73713.
+[WARNING EST-0026] Missing route to pin _142124_/A in net net69890.
+[WARNING EST-0026] Missing route to pin _142125_/A in net net69907.
+[WARNING EST-0026] Missing route to pin place73682/Y in net net73659.
+[WARNING EST-0026] Missing route to pin _108726_/S0 in net net66861.
+[WARNING EST-0026] Missing route to pin place73721/Y in net net73698.
+[WARNING EST-0026] Missing route to pin _162477_/A in net net73491.
+[WARNING EST-0026] Missing route to pin place78479/Y in net net78456.
+[WARNING EST-0026] Missing route to pin place78409/Y in net net78386.
+[WARNING EST-0026] Missing route to pin clkbuf_leaf_857_clk/Y in net clknet_leaf_857_clk.
+[WARNING EST-0026] Missing route to pin _166836_/A in net net72917.
+[WARNING EST-0026] Missing route to pin _109476_/S0 in net net66690.
+[WARNING EST-0026] Missing route to pin clkbuf_leaf_809_clk/Y in net clknet_leaf_809_clk.
+[WARNING EST-0026] Missing route to pin _111501_/S0 in net net66729.
+[WARNING EST-0026] Missing route to pin _109722_/S in net net66772.
+[WARNING EST-0026] Missing route to pin _111380_/S0 in net net66799.
+[WARNING EST-0026] Missing route to pin place66835/Y in net net66812.
+[WARNING EST-0026] Missing route to pin _108102_/S0 in net net66825.
+[WARNING EST-0026] Missing route to pin _109910_/S0 in net net66840.
+[WARNING EST-0026] Missing route to pin clkbuf_leaf_950_clk/Y in net clknet_leaf_950_clk.
+[WARNING EST-0026] Missing route to pin _152956_/A in net net71423.
+[WARNING EST-0026] Missing route to pin _148576_/S0 in net net67385.
+[WARNING EST-0026] Missing route to pin clkbuf_leaf_1151_clk/Y in net clknet_leaf_1151_clk.
+[WARNING EST-0026] Missing route to pin place69445/Y in net net69422.
+[WARNING EST-0026] Missing route to pin place69184/Y in net net69161.
+[WARNING EST-0026] Missing route to pin _142564_/B0 in net net68702.
+[WARNING EST-0026] Missing route to pin place78684/Y in net net78661.
+[WARNING EST-0026] Missing route to pin _130131_/S0 in net net78799.
+[WARNING EST-0026] Missing route to pin load_slew51986/Y in net net51983.
+=== VECTORLESS_POWER ===
+[WARNING STA-2402] power activity propagation through registers did not converge after 50 passes.
+Group                  Internal  Switching    Leakage      Total
+                          Power      Power      Power      Power (Watts)
+----------------------------------------------------------------
+Sequential             2.02e-02   1.50e-04   7.50e-06   2.03e-02  29.3%
+Combinational          4.78e-03   1.18e-02   6.19e-05   1.66e-02  24.0%
+Clock                  1.70e-02   1.53e-02   8.38e-06   3.23e-02  46.6%
+Macro                  0.00e+00   0.00e+00   0.00e+00   0.00e+00   0.0%
+Pad                    0.00e+00   0.00e+00   0.00e+00   0.00e+00   0.0%
+----------------------------------------------------------------
+Total                  4.20e-02   2.73e-02   7.78e-05   6.93e-02 100.0%
+                          60.6%      39.3%       0.1%
+=== READ_VCD_ACTIVITY ===
+[WARNING STA-1452] clock core_clk vcd period 4.000 differs from SDC clock period 5.500
+Annotated 15248 pin activities.
+vcd         15248
+unannotated 481753
+=== VCD_ACTIVITY_POWER ===
+Group                  Internal  Switching    Leakage      Total
+                          Power      Power      Power      Power (Watts)
+----------------------------------------------------------------
+Sequential             2.01e-02   0.00e+00   7.52e-06   2.02e-02  38.4%
+Combinational          4.38e-08   2.42e-07   6.44e-05   6.46e-05   0.1%
+Clock                  1.70e-02   1.53e-02   8.38e-06   3.23e-02  61.5%
+Macro                  0.00e+00   0.00e+00   0.00e+00   0.00e+00   0.0%
+Pad                    0.00e+00   0.00e+00   0.00e+00   0.00e+00   0.0%
+----------------------------------------------------------------
+Total                  3.71e-02   1.53e-02   8.03e-05   5.25e-02 100.0%
+                          70.7%      29.1%       0.2%
+=== POST_PROP_ANNOTATION ===
+vcd         15248
+unannotated 481753
