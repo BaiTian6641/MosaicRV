@@ -1,0 +1,1546 @@
+{
+  "schema_version": 2,
+  "pack_name": "p4_ebpf_v1",
+  "isa_family": "p4_16_rfc9669_ebpf_v1",
+  "version": "2.5.0",
+  "manifest_magic": "0x43484d34",
+  "target_core": "MosaicRV W4-Chimera-Omni",
+  "r01_compliance": "zero_hardcoded_external_isa_generic_dynamic_pack_only",
+  "pack_req_ztso": 0,
+  "spec_provenance": {
+    "summary": "P4_16 wire-format packet header parser (ustate_mode=3, fold_csum RFC1071) + RFC 9669 eBPF XDP filter/redirect",
+    "mode_val": "0x19"
+  },
+  "omni_config": {
+    "endian_be": true,
+    "pkt_buf_mode": true,
+    "pkt_fast": true,
+    "be_extract": true,
+    "ustate_mode": 3,
+    "vreg_win": false,
+    "vreg_acc": false,
+    "vec_vlen256": false
+  },
+  "hw_caps_req": [
+    "PARSEVM_HYBRID_CAM",
+    "MICROVM_ATOMIC_MACRO",
+    "AUX6_BIT_PERMUTE_PACK",
+    "FAST_DONE_FOLD",
+    "CAP_SRAM_LUT_256",
+    "CAP_VM_FETCH_16B",
+    "CAP_ZBB",
+    "CAP_LINMEM_GUARD",
+    "CAP_PARSEVM_PREFIX"
+  ],
+  "budgets": {
+    "ParseStepBudget": 128,
+    "ShortExpansionMax": 8,
+    "OverflowCamEntries": 32
+  },
+  "stack_rat": {
+    "enabled": false,
+    "depth": 16,
+    "local_slots": 16,
+    "temp_ssa_regs": 8,
+    "folding": false
+  },
+  "linmem_guard": {
+    "enabled": true,
+    "addr_bits": 32,
+    "guard_width_bits": 66,
+    "page_bytes": 4096
+  },
+  "macro_boundary": {
+    "min_bytes": 4,
+    "max_bytes": 16,
+    "atomic_rollback": true,
+    "sys_intercept_cause": 22,
+    "aux6_rename": false,
+    "pmlen16": false
+  },
+  "sram_lut": {
+    "op_shift": 0,
+    "op_mask": "0xFF",
+    "mode_val": "0x19",
+    "mode_mask": "0xFF",
+    "entries": [
+      {
+        "opcode": "0x00",
+        "name": "p4_eth_00",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_p4_root",
+        "template": "T_P4_ETH",
+        "category": "p4_hdr"
+      },
+      {
+        "opcode": "0x01",
+        "name": "p4_eth_01_mc",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_p4_root",
+        "template": "T_P4_ETH",
+        "category": "p4_hdr"
+      },
+      {
+        "opcode": "0x02",
+        "name": "p4_eth_02_la",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_p4_root",
+        "template": "T_P4_ETH",
+        "category": "p4_hdr"
+      },
+      {
+        "opcode": "0x05",
+        "name": "bpf_ja",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_ebpf_gate",
+        "template": "T_BPF_JA",
+        "category": "bpf_br"
+      },
+      {
+        "opcode": "0x07",
+        "name": "bpf_add64_i",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_ebpf_gate",
+        "template": "T_BPF_ALU64",
+        "category": "bpf_alu"
+      },
+      {
+        "opcode": "0x0F",
+        "name": "bpf_add64_r",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_ebpf_gate",
+        "template": "T_BPF_ALU64",
+        "category": "bpf_alu"
+      },
+      {
+        "opcode": "0x15",
+        "name": "bpf_jeq_i",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_ebpf_gate",
+        "template": "T_BPF_JCC",
+        "category": "bpf_br"
+      },
+      {
+        "opcode": "0x37",
+        "name": "bpf_sdiv64_i",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_ebpf_gate",
+        "template": "T_BPF_SDIV_RFC9669",
+        "category": "bpf_rfc9669"
+      },
+      {
+        "opcode": "0x47",
+        "name": "bpf_or64_i",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_ebpf_gate",
+        "template": "T_BPF_ALU64",
+        "category": "bpf_alu"
+      },
+      {
+        "opcode": "0x55",
+        "name": "bpf_jne_i",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_ebpf_gate",
+        "template": "T_BPF_JCC",
+        "category": "bpf_br"
+      },
+      {
+        "opcode": "0x57",
+        "name": "bpf_and64_i",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_ebpf_gate",
+        "template": "T_BPF_ALU64",
+        "category": "bpf_alu"
+      },
+      {
+        "opcode": "0x61",
+        "name": "bpf_ldxw",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_ebpf_gate",
+        "template": "T_BPF_LDX",
+        "category": "bpf_mem"
+      },
+      {
+        "opcode": "0x67",
+        "name": "bpf_lsh64_i",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_ebpf_gate",
+        "template": "T_BPF_ALU64",
+        "category": "bpf_alu"
+      },
+      {
+        "opcode": "0x69",
+        "name": "bpf_ldxh",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_ebpf_gate",
+        "template": "T_BPF_LDX",
+        "category": "bpf_mem"
+      },
+      {
+        "opcode": "0x71",
+        "name": "bpf_ldxb",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_ebpf_gate",
+        "template": "T_BPF_LDX",
+        "category": "bpf_mem"
+      },
+      {
+        "opcode": "0x77",
+        "name": "bpf_rsh64_i",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_ebpf_gate",
+        "template": "T_BPF_ALU64",
+        "category": "bpf_alu"
+      },
+      {
+        "opcode": "0x95",
+        "name": "bpf_exit",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_ebpf_gate",
+        "template": "T_BPF_EXIT",
+        "category": "bpf_br"
+      },
+      {
+        "opcode": "0xA7",
+        "name": "bpf_xor64_i",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_ebpf_gate",
+        "template": "T_BPF_ALU64",
+        "category": "bpf_alu"
+      },
+      {
+        "opcode": "0xAF",
+        "name": "bpf_xor64_r",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_ebpf_gate",
+        "template": "T_BPF_ALU64",
+        "category": "bpf_alu"
+      },
+      {
+        "opcode": "0xB7",
+        "name": "bpf_mov64_i",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_ebpf_gate",
+        "template": "T_BPF_ALU64",
+        "category": "bpf_alu"
+      },
+      {
+        "opcode": "0xBF",
+        "name": "bpf_movsx_r",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_ebpf_gate",
+        "template": "T_BPF_MOVSX_RFC9669",
+        "category": "bpf_rfc9669"
+      }
+    ]
+  },
+  "cam_rules": [],
+  "parsevm_program": [
+    {
+      "label": "p_ebpf_gate",
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x00"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 2,
+      "target": "p_p4_root"
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 8
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "p_p4_root",
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x00"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_s_eth"
+    },
+    {
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x11"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_s_vlan"
+    },
+    {
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x13"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_s_mpls"
+    },
+    {
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x10"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_s_ipv4_a"
+    },
+    {
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x14"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_s_ipv4_b"
+    },
+    {
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x12"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_s_ipv6_a"
+    },
+    {
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x15"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_s_ipv6_b_udp"
+    },
+    {
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x17"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_s_ipv6_b_srv6"
+    },
+    {
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x16"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_s_ipv6_c_udp"
+    },
+    {
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x1B"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_s_ipv6_c_srv6"
+    },
+    {
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x18"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_s_srv6_h"
+    },
+    {
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x19"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_s_srv6_s0"
+    },
+    {
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x1A"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_s_srv6_s1"
+    },
+    {
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x20"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_s_udp"
+    },
+    {
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x21"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_s_tcp_a"
+    },
+    {
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x22"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_s_tcp_b"
+    },
+    {
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x24"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_s_quic"
+    },
+    {
+      "op": "REJECT",
+      "aux_imm8": 1
+    },
+    {
+      "label": "_s_eth",
+      "op": "PEEK",
+      "dst": 0,
+      "offset": 12,
+      "width": 2,
+      "cond_mode": 1
+    },
+    {
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 256
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 14
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 0,
+      "target": "_dispatch_etype"
+    },
+    {
+      "label": "_s_vlan",
+      "op": "PEEK",
+      "dst": 0,
+      "offset": 2,
+      "width": 2,
+      "cond_mode": 1
+    },
+    {
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 257
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "label": "_dispatch_etype",
+      "op": "TEST_MASK",
+      "src": 0,
+      "cond_mode": 3,
+      "imm32": 2048
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_nxt_ipv4"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 0,
+      "cond_mode": 3,
+      "imm32": 33024
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_nxt_vlan"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 0,
+      "cond_mode": 3,
+      "imm32": 34525
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_nxt_ipv6"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 0,
+      "cond_mode": 3,
+      "imm32": 34887
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_nxt_mpls"
+    },
+    {
+      "op": "REJECT",
+      "aux_imm8": 1
+    },
+    {
+      "label": "_nxt_ipv4",
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 16
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "_nxt_vlan",
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 17
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "_nxt_ipv6",
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 18
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "_nxt_mpls",
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 19
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "_s_mpls",
+      "op": "PEEK",
+      "dst": 0,
+      "offset": 0,
+      "width": 4,
+      "cond_mode": 1
+    },
+    {
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 258
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 0,
+      "cond_mode": 0,
+      "imm32": 256
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 2,
+      "target": "_nxt_mpls"
+    },
+    {
+      "op": "PEEK",
+      "dst": 1,
+      "offset": 4,
+      "width": 1,
+      "cond_mode": 1
+    },
+    {
+      "op": "EXTRACT",
+      "dst": 1,
+      "src": 1,
+      "offset": 4,
+      "width": 4,
+      "cond_mode": 0
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 1,
+      "cond_mode": 3,
+      "imm32": 6
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_nxt_ipv6"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 1,
+      "cond_mode": 3,
+      "imm32": 4
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_nxt_ipv4"
+    },
+    {
+      "op": "REJECT",
+      "aux_imm8": 1
+    },
+    {
+      "label": "_s_ipv4_a",
+      "op": "PEEK",
+      "dst": 0,
+      "offset": 0,
+      "width": 1,
+      "cond_mode": 1
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 0,
+      "cond_mode": 3,
+      "imm32": 69
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 2,
+      "target": "_bad_v4"
+    },
+    {
+      "op": "PEEK",
+      "dst": 1,
+      "offset": 9,
+      "width": 1,
+      "cond_mode": 1
+    },
+    {
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 259
+    },
+    {
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 20
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 10
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "_bad_v4",
+      "op": "REJECT",
+      "aux_imm8": 1
+    },
+    {
+      "label": "_s_ipv4_b",
+      "op": "PEEK",
+      "dst": 0,
+      "offset": 0,
+      "width": 2,
+      "cond_mode": 1
+    },
+    {
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 260
+    },
+    {
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 32
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 10
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "_s_ipv6_a",
+      "op": "PEEK",
+      "dst": 1,
+      "offset": 6,
+      "width": 1,
+      "cond_mode": 1
+    },
+    {
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 261
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 16
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 1,
+      "cond_mode": 3,
+      "imm32": 43
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_v6a_srv6"
+    },
+    {
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 21
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "_v6a_srv6",
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 23
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "_s_ipv6_b_udp",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 262
+    },
+    {
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 22
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 16
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "_s_ipv6_b_srv6",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 262
+    },
+    {
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 27
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 16
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "_s_ipv6_c_udp",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 263
+    },
+    {
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 32
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 8
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "_s_ipv6_c_srv6",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 263
+    },
+    {
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 24
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 8
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "_s_srv6_h",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 264
+    },
+    {
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 25
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 8
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "_s_srv6_s0",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 265
+    },
+    {
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 26
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 16
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "_s_srv6_s1",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 265
+    },
+    {
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 33
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 16
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "_s_udp",
+      "op": "PEEK",
+      "dst": 0,
+      "offset": 2,
+      "width": 2,
+      "cond_mode": 1
+    },
+    {
+      "op": "PEEK",
+      "dst": 1,
+      "offset": 8,
+      "width": 1,
+      "cond_mode": 1
+    },
+    {
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 266
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 8
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 0,
+      "cond_mode": 3,
+      "imm32": 443
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 2,
+      "target": "_hdr_accept"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 1,
+      "cond_mode": 1,
+      "imm32": 4194496
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 2,
+      "target": "_hdr_accept"
+    },
+    {
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 36
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "_s_tcp_a",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 267
+    },
+    {
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 34
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 16
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "_s_tcp_b",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 268
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 0,
+      "target": "_hdr_accept"
+    },
+    {
+      "label": "_s_quic",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 269
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 13
+    },
+    {
+      "label": "_hdr_accept",
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 63
+    },
+    {
+      "op": "ACCEPT"
+    }
+  ],
+  "emitter_templates": {
+    "T_P4_ETH": {
+      "id": 0,
+      "category": "p4_hdr",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 14,
+      "guest_len_max": 14,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_P4_VLAN": {
+      "id": 1,
+      "category": "p4_hdr",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_AND",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_P4_MPLS": {
+      "id": 2,
+      "category": "p4_hdr",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SRLW",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_P4_IPV4_A": {
+      "id": 3,
+      "category": "p4_l3",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 10,
+      "guest_len_max": 10,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_P4_IPV4_B_CSUM": {
+      "id": 4,
+      "category": "p4_csum",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 10,
+      "guest_len_max": 10,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "fold_csum",
+          "csum_mode": "rfc1071",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_ADD",
+          "width": "16b"
+        },
+        {
+          "kind": "fold_csum",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_ADD",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_P4_IPV6_A": {
+      "id": 5,
+      "category": "p4_l3",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 16,
+      "guest_len_max": 16,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_P4_IPV6_B": {
+      "id": 6,
+      "category": "p4_l3",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 16,
+      "guest_len_max": 16,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_P4_IPV6_C": {
+      "id": 7,
+      "category": "p4_l3",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 8,
+      "guest_len_max": 8,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_P4_SRV6_HDR": {
+      "id": 8,
+      "category": "p4_srv6",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 8,
+      "guest_len_max": 8,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_P4_SRV6_SID": {
+      "id": 9,
+      "category": "p4_srv6",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 16,
+      "guest_len_max": 16,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "MEM_LD",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_P4_UDP": {
+      "id": 10,
+      "category": "p4_l4",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 8,
+      "guest_len_max": 8,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_P4_TCP_A": {
+      "id": 11,
+      "category": "p4_l4",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 16,
+      "guest_len_max": 16,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_P4_TCP_B": {
+      "id": 12,
+      "category": "p4_l4",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_P4_QUIC_SHORT": {
+      "id": 13,
+      "category": "p4_quic",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 13,
+      "guest_len_max": 13,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_BPF_ALU64": {
+      "id": 14,
+      "category": "bpf_alu",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 8,
+      "guest_len_max": 8,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_ADD",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_BPF_MOVSX_RFC9669": {
+      "id": 15,
+      "category": "bpf_rfc9669",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 8,
+      "guest_len_max": 8,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SEXT_B",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_BPF_SDIV_RFC9669": {
+      "id": 16,
+      "category": "bpf_rfc9669",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 8,
+      "guest_len_max": 8,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_MULDIV",
+          "rva23_op": "MD_DIV",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_BPF_LDX": {
+      "id": 17,
+      "category": "bpf_mem",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 8,
+      "guest_len_max": 8,
+      "linmem_guard": true,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "linmem_load",
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "MEM_LW",
+          "width": "32b",
+          "bounds_guard": true
+        }
+      ]
+    },
+    "T_BPF_JCC": {
+      "id": 18,
+      "category": "bpf_br",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 8,
+      "guest_len_max": 8,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_NE",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_BPF_JA": {
+      "id": 19,
+      "category": "bpf_br",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 8,
+      "guest_len_max": 8,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_JAL",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_BPF_EXIT": {
+      "id": 20,
+      "category": "bpf_br",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 8,
+      "guest_len_max": 8,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_RET",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ],
+      "idx31_is_zero": true
+    }
+  },
+  "signature": {
+    "algorithm": "sha256+crc32",
+    "pack_hash": "0xca67ca85",
+    "crc32": "0x62f49873",
+    "sha256": "85ca67caa80da050fa55a4e09d22ecc0448d50fdb1ce585409978873d5fa411c"
+  }
+}

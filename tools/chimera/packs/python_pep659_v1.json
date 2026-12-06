@@ -1,0 +1,736 @@
+{
+  "schema_version": 2,
+  "pack_name": "python_pep659_v1",
+  "isa_family": "cpython_314_pep659_v1",
+  "version": "2.5.0",
+  "manifest_magic": "0x43484d34",
+  "target_core": "MosaicRV W4-Chimera-Omni",
+  "r01_compliance": "zero_hardcoded_external_isa_generic_dynamic_pack_only",
+  "pack_req_ztso": 0,
+  "spec_provenance": {
+    "summary": "CPython 3.14 PEP 659 quickened bytecode + Stack-RAT + tag_guard_eq + shape_ic_guard + inline CACHE skips",
+    "mode_val": "0x15"
+  },
+  "omni_config": {
+    "endian_be": false,
+    "pkt_buf_mode": false,
+    "pkt_fast": false,
+    "be_extract": false,
+    "ustate_mode": 0,
+    "vreg_win": false,
+    "vreg_acc": false,
+    "vec_vlen256": false
+  },
+  "hw_caps_req": [
+    "PARSEVM_HYBRID_CAM",
+    "MICROVM_ATOMIC_MACRO",
+    "AUX6_BIT_PERMUTE_PACK",
+    "FAST_DONE_FOLD",
+    "CAP_SRAM_LUT_256",
+    "CAP_VM_FETCH_16B",
+    "CAP_STACK_RAT",
+    "CAP_PMLEN16"
+  ],
+  "budgets": {
+    "ParseStepBudget": 128,
+    "ShortExpansionMax": 8,
+    "OverflowCamEntries": 32
+  },
+  "stack_rat": {
+    "enabled": true,
+    "depth": 16,
+    "local_slots": 16,
+    "temp_ssa_regs": 8,
+    "folding": true
+  },
+  "linmem_guard": {
+    "enabled": false,
+    "addr_bits": 48,
+    "guard_width_bits": 66,
+    "page_bytes": 4096
+  },
+  "macro_boundary": {
+    "min_bytes": 2,
+    "max_bytes": 16,
+    "atomic_rollback": true,
+    "sys_intercept_cause": 22,
+    "aux6_rename": false,
+    "pmlen16": true
+  },
+  "sram_lut": {
+    "op_shift": 0,
+    "op_mask": "0xFF",
+    "mode_val": "0x15",
+    "mode_mask": "0xFF",
+    "entries": [
+      {
+        "opcode": "0x00",
+        "name": "CACHE",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_PY_CACHE",
+        "category": "py_cache"
+      },
+      {
+        "opcode": "0x09",
+        "name": "END_FOR",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_PY_END_FOR",
+        "category": "py_ctrl"
+      },
+      {
+        "opcode": "0x10",
+        "name": "GET_ITER",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_PY_GET_ITER",
+        "category": "py_iter"
+      },
+      {
+        "opcode": "0x1E",
+        "name": "POP_ITER",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_PY_END_FOR",
+        "category": "py_ctrl"
+      },
+      {
+        "opcode": "0x23",
+        "name": "RETURN_VALUE",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_PY_RETURN",
+        "category": "py_br"
+      },
+      {
+        "opcode": "0x29",
+        "name": "UNARY_NEGATIVE",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_PY_UNARY_NEG",
+        "category": "py_alu"
+      },
+      {
+        "opcode": "0x2C",
+        "name": "BINARY_OP",
+        "delegate_tier": "emit",
+        "insn_len": 12,
+        "template": "T_PY_BINOP_INT",
+        "category": "py_pep659"
+      },
+      {
+        "opcode": "0x56",
+        "name": "LOAD_FAST_BORROW",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_PY_LOAD_FAST",
+        "category": "py_local"
+      },
+      {
+        "opcode": "0x57",
+        "name": "LOAD_FAST_BORROW_2X",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_PY_LOAD_FAST_2X",
+        "category": "py_local"
+      },
+      {
+        "opcode": "0x5E",
+        "name": "LOAD_SMALL_INT",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_PY_LOAD_CONST",
+        "category": "py_const"
+      },
+      {
+        "opcode": "0x70",
+        "name": "STORE_FAST",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_PY_STORE_FAST",
+        "category": "py_local"
+      },
+      {
+        "opcode": "0x82",
+        "name": "BINARY_OP_ADD_INT",
+        "delegate_tier": "emit",
+        "insn_len": 12,
+        "template": "T_PY_BINOP_INT",
+        "category": "py_pep659"
+      },
+      {
+        "opcode": "0x84",
+        "name": "BINARY_OP_EXTEND",
+        "delegate_tier": "emit",
+        "insn_len": 12,
+        "template": "T_PY_BINOP_EXTEND",
+        "category": "py_pep659"
+      },
+      {
+        "opcode": "0x86",
+        "name": "BINARY_OP_MULTIPLY_INT",
+        "delegate_tier": "emit",
+        "insn_len": 12,
+        "template": "T_PY_BINOP_MUL_INT",
+        "category": "py_pep659"
+      },
+      {
+        "opcode": "0x8E",
+        "name": "BINARY_OP_SUBTRACT_INT",
+        "delegate_tier": "emit",
+        "insn_len": 12,
+        "template": "T_PY_BINOP_INT",
+        "category": "py_pep659"
+      },
+      {
+        "opcode": "0x92",
+        "name": "CALL_BUILTIN_CLASS",
+        "delegate_tier": "emit",
+        "insn_len": 8,
+        "template": "T_PY_CALL_BI_CLASS",
+        "category": "py_ic"
+      },
+      {
+        "opcode": "0xAC",
+        "name": "FOR_ITER_LIST",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_PY_FOR_ITER_RANGE",
+        "category": "py_br"
+      },
+      {
+        "opcode": "0xAD",
+        "name": "FOR_ITER_RANGE",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_PY_FOR_ITER_RANGE",
+        "category": "py_br"
+      },
+      {
+        "opcode": "0xB0",
+        "name": "JUMP_BACKWARD_NO_JIT",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_PY_JUMP_BWD",
+        "category": "py_br"
+      },
+      {
+        "opcode": "0xB4",
+        "name": "LOAD_ATTR_INSTANCE_VALUE",
+        "delegate_tier": "emit",
+        "insn_len": 16,
+        "template": "T_PY_LOAD_ATTR_INST",
+        "category": "py_ic"
+      },
+      {
+        "opcode": "0xBF",
+        "name": "LOAD_CONST_MORTAL",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_PY_LOAD_CONST",
+        "category": "py_const"
+      },
+      {
+        "opcode": "0xC0",
+        "name": "LOAD_GLOBAL_BUILTIN",
+        "delegate_tier": "emit",
+        "insn_len": 10,
+        "template": "T_PY_LOAD_GLOBAL_BI",
+        "category": "py_ic"
+      },
+      {
+        "opcode": "0xC4",
+        "name": "RESUME_CHECK",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_PY_RESUME",
+        "category": "py_ctrl"
+      }
+    ]
+  },
+  "cam_rules": [],
+  "parsevm_program": [
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 2
+    },
+    {
+      "op": "ACCEPT"
+    }
+  ],
+  "emitter_templates": {
+    "T_PY_CACHE": {
+      "id": 0,
+      "category": "py_cache",
+      "foldable": true,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 2,
+      "guest_len_max": 2,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "BR_NOP",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_PY_RESUME": {
+      "id": 1,
+      "category": "py_ctrl",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 2,
+      "guest_len_max": 2,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "BR_NOP",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_PY_LOAD_FAST": {
+      "id": 2,
+      "category": "py_local",
+      "foldable": true,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 2,
+      "guest_len_max": 2,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "local_get",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_PY_LOAD_FAST_2X": {
+      "id": 3,
+      "category": "py_local",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 0,
+      "push_arity": 2,
+      "guest_len_min": 2,
+      "guest_len_max": 2,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "local_get",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b"
+        },
+        {
+          "kind": "local_get",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_PY_STORE_FAST": {
+      "id": 4,
+      "category": "py_local",
+      "foldable": true,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 1,
+      "push_arity": 0,
+      "guest_len_min": 2,
+      "guest_len_max": 2,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "local_set",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_PY_LOAD_CONST": {
+      "id": 5,
+      "category": "py_const",
+      "foldable": true,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 2,
+      "guest_len_max": 2,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "stack_push",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_PY_UNARY_NEG": {
+      "id": 6,
+      "category": "py_alu",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 1,
+      "push_arity": 1,
+      "guest_len_min": 2,
+      "guest_len_max": 2,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "tag_guard_eq",
+          "mask_imm": "0x7",
+          "expect_imm": "0x1",
+          "deopt_id": 1,
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SNE",
+          "width": "64b"
+        },
+        {
+          "kind": "fold_unop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SUB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_PY_BINOP_INT": {
+      "id": 7,
+      "category": "py_pep659",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 2,
+      "push_arity": 1,
+      "guest_len_min": 12,
+      "guest_len_max": 12,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "tag_guard_eq",
+          "mask_imm": "0x7",
+          "expect_imm": "0x1",
+          "deopt_id": 1,
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SNE",
+          "width": "64b"
+        },
+        {
+          "kind": "fold_binop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_ADD",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_PY_BINOP_MUL_INT": {
+      "id": 8,
+      "category": "py_pep659",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 2,
+      "push_arity": 1,
+      "guest_len_min": 12,
+      "guest_len_max": 12,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "tag_guard_eq",
+          "mask_imm": "0x7",
+          "expect_imm": "0x1",
+          "deopt_id": 1,
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SNE",
+          "width": "64b"
+        },
+        {
+          "kind": "fold_binop",
+          "uop_class": "UOP_MULDIV",
+          "rva23_op": "MD_MUL",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_PY_BINOP_EXTEND": {
+      "id": 9,
+      "category": "py_pep659",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 2,
+      "push_arity": 1,
+      "guest_len_min": 12,
+      "guest_len_max": 12,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "tag_guard_eq",
+          "mask_imm": "0x7",
+          "expect_imm": "0x1",
+          "deopt_id": 1,
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SNE",
+          "width": "64b"
+        },
+        {
+          "kind": "fold_binop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_XOR",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_PY_LOAD_GLOBAL_BI": {
+      "id": 10,
+      "category": "py_ic",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 10,
+      "guest_len_max": 10,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "shape_ic_guard",
+          "shape_off": 8,
+          "expect_shape": "0x101",
+          "deopt_id": 2,
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "MEM_LD",
+          "width": "64b"
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_PY_CALL_BI_CLASS": {
+      "id": 11,
+      "category": "py_ic",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 8,
+      "guest_len_max": 8,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "shape_ic_guard",
+          "shape_off": 8,
+          "expect_shape": "0x102",
+          "deopt_id": 3,
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "MEM_LD",
+          "width": "64b"
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_PY_FOR_ITER_RANGE": {
+      "id": 12,
+      "category": "py_br",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_NE",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_PY_JUMP_BWD": {
+      "id": 13,
+      "category": "py_br",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_JAL",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_PY_END_FOR": {
+      "id": 14,
+      "category": "py_ctrl",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 1,
+      "push_arity": 0,
+      "guest_len_min": 2,
+      "guest_len_max": 2,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "BR_NOP",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_PY_GET_ITER": {
+      "id": 15,
+      "category": "py_iter",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 2,
+      "guest_len_max": 2,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_PY_LOAD_ATTR_INST": {
+      "id": 16,
+      "category": "py_ic",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 1,
+      "push_arity": 1,
+      "guest_len_min": 16,
+      "guest_len_max": 16,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "shape_ic_guard",
+          "shape_off": 16,
+          "expect_shape": "0x103",
+          "deopt_id": 4,
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "MEM_LD",
+          "width": "64b"
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "MEM_LD",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_PY_RETURN": {
+      "id": 17,
+      "category": "py_br",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 1,
+      "push_arity": 0,
+      "guest_len_min": 2,
+      "guest_len_max": 2,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_RET",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    }
+  },
+  "signature": {
+    "algorithm": "sha256+crc32",
+    "pack_hash": "0x7caa723a",
+    "crc32": "0x24eb21fe",
+    "sha256": "3a72aa7c7b4295c68afd46ec24feb6c1dbdecd62e038b995dc48ca9ce1510c1d"
+  }
+}

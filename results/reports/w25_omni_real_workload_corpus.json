@@ -1,0 +1,1566 @@
+{
+  "track": "W25-3A_chimera_omni_real_workload_corpus",
+  "schema_version": 2,
+  "r01_clean": true,
+  "r01_rtl_files_checked": [
+    "rtl/core/mosaic_chimera_cbc.sv",
+    "rtl/core/mosaic_chimera_complex.sv",
+    "rtl/core/mosaic_chimera_ctrl.sv",
+    "rtl/core/mosaic_chimera_emitter.sv",
+    "rtl/core/mosaic_chimera_microvm.sv",
+    "rtl/core/mosaic_chimera_parsevm.sv",
+    "rtl/core/mosaic_chimera_pod_fe.sv",
+    "rtl/core/mosaic_chimera_top.sv",
+    "rtl/core/mosaic_chimera_uop_bridge.sv",
+    "rtl/core/mosaic_chimera_uop_cache.sv",
+    "rtl/core/mosaic_chimera_v25_fe.sv",
+    "rtl/core/mosaic_chimera_v2_fe.sv",
+    "rtl/core/mosaic_chimera_vm_fetch.sv"
+  ],
+  "shared_c_source": "tools/chimera/omni_workloads/c_kernels/omni_kernels.c",
+  "shared_c_source_sha256": "6dd79868785b8f871d7679ad9922edbcf44b27362c2135dba0aaf527f9b2087d",
+  "host_compilers_and_runtimes": {
+    "clang": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+    "riscv64_gcc": "riscv64-elf-gcc (GCC) 16.2.0",
+    "node": "v26.13.1",
+    "spike_isa": "rv64gc_zba_zbb_zbs",
+    "python3": "CPython 3.14.7"
+  },
+  "existing_packs_verified": {
+    "wasm_core_v1": {
+      "mode_val": "0x03",
+      "pack_hash": "0x000a7be1",
+      "crc32": "0x7f4d0978",
+      "sha256": "e17b0a00cb32d67b2fa97d886c5c18d2eddf16badecce2298053d6388328c31e",
+      "signature_verified": true
+    },
+    "cisc_varlen_reg_v2": {
+      "mode_val": "0x08",
+      "pack_hash": "0x51251097",
+      "crc32": "0x9899ebd5",
+      "sha256": "97102551037fe51aa468a5588f1a8043f3cd999a31dd32bc8e5de9afe20217b5",
+      "signature_verified": true
+    },
+    "risc64_fixed32_v2": {
+      "mode_val": "0x09",
+      "pack_hash": "0xabbf6d2e",
+      "crc32": "0x91647fb0",
+      "sha256": "2e6dbfab1c20ae928ddd28545eaedb93a4879c45b48b27314954279bbee6c537",
+      "signature_verified": true
+    },
+    "x86_64_modern_v1": {
+      "mode_val": "0x0a",
+      "pack_hash": "0x9f1579c1",
+      "crc32": "0xd5cea56c",
+      "sha256": "c179159f5eea20a076b79ef37eccfb3815a35e9a13ad843d0aae3c5d09bcf913",
+      "signature_verified": true
+    },
+    "aarch64_v82a_v1": {
+      "mode_val": "0x0b",
+      "pack_hash": "0x20c282a6",
+      "crc32": "0x0b560340",
+      "sha256": "a682c220d4fe53153e96716a77dbae113697d48969440c3a94e32ae3f5a46a7a",
+      "signature_verified": true
+    },
+    "ebpf_core_v1": {
+      "mode_val": "0x02",
+      "pack_hash": "0x0feee733",
+      "crc32": "0xb72772e8",
+      "sha256": "33e7ee0f47cffd43e8504767f10de5f1402ad3c9f505e1e6e4c25daad822ad76",
+      "signature_verified": true
+    }
+  },
+  "generated_cpp17_headers": [
+    "build/w25_omni_workloads/omni_native_workloads.h",
+    "build/w25_omni_workloads/omni_vm_workloads.h",
+    "build/w25_omni_workloads/omni_accel_net_workloads.h",
+    "build/w25_omni_workloads/omni_compiled_packs.h",
+    "build/w25_omni_workloads/omni_real_workloads_all.h"
+  ],
+  "targets": {
+    "T01_rva23_baseline": {
+      "compiler": "riscv64-elf-gcc (GCC) 16.2.0",
+      "spike_isa": "rv64gc_zba_zbb_zbs",
+      "text_bytes": 814,
+      "insn_count": 278,
+      "rvc_16b_insns": 149,
+      "spike_minstret_total": 27538,
+      "golden_outputs_hex": {
+        "crc32": "0xdcf36eda",
+        "matvec": "0xcb68e0aa",
+        "fsm": "0xee88ad7f",
+        "bitmix": "0x74b150f7",
+        "all": "0x327bc3a5bfd9b05d"
+      },
+      "spike_verified": true
+    },
+    "T02_aarch64": {
+      "compiler": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+      "pack": "aarch64_v82a_v1 (existing frozen)",
+      "text_bytes": 1104,
+      "insn_count": 276,
+      "advsimd_insns": 27,
+      "frozen_pack_audit": {
+        "pack_name": "aarch64_v82a_v1",
+        "pack_hash": "0x20c282a6",
+        "signature_verified": true,
+        "decoded_insns": 135,
+        "total_insns": 276,
+        "decoded_bytes": 540,
+        "total_bytes": 1104,
+        "coverage_pct": 48.91,
+        "unmapped_mnemonics": {
+          "add": 4,
+          "addv": 2,
+          "adrp": 8,
+          "and": 11,
+          "b.hi": 3,
+          "b.ls": 1,
+          "bic": 1,
+          "bl": 4,
+          "cbnz": 1,
+          "cbz": 5,
+          "cinc": 1,
+          "cmeq": 1,
+          "cnt": 1,
+          "csel": 14,
+          "dup": 3,
+          "eor": 9,
+          "ext": 1,
+          "fmov": 6,
+          "ldp": 3,
+          "ldr": 2,
+          "lsl": 7,
+          "lsr": 4,
+          "mla": 1,
+          "mov": 5,
+          "movi": 3,
+          "movk": 14,
+          "mul": 1,
+          "mvni": 1,
+          "orr": 6,
+          "ret": 6,
+          "ror": 4,
+          "sbfx": 1,
+          "stp": 3,
+          "str": 1,
+          "tst": 1,
+          "ushr": 2
+        }
+      },
+      "w25_1_alignment_note": "Clang -O2 uses adrp/movk/csel/cbz/ldp/stp/AdvSIMD (dup/cmeq/ext/addv) + idx31_is_zero (XZR vs SP); candidate for W25-1 pack table expansion."
+    },
+    "T03_loongarch64": {
+      "pack": "loongarch64_v1 (NEW, 0x10)",
+      "text_bytes": 472,
+      "insn_count": 118,
+      "kernels": {
+        "la_crc32": {
+          "off": 0,
+          "out_hex": "0xdcf36eda",
+          "steps": 4686
+        },
+        "la_bitmix": {
+          "off": 124,
+          "out_hex": "0x74b150f7",
+          "steps": 9431
+        },
+        "la_lasx_dot": {
+          "off": 412,
+          "out_hex": "0x00000090",
+          "lanes": [
+            528,
+            640,
+            720,
+            768,
+            784,
+            768,
+            720,
+            640
+          ],
+          "steps": 106
+        }
+      },
+      "golden_matched": true,
+      "pack_decode": {
+        "pack_hash": "0x230c970c",
+        "crc32": "0x1ad47b00",
+        "sha256": "0c970c23751a947e3e19a4e60c206ec9e477b855d0777327a963fca10936a002",
+        "mode_val": "0x10",
+        "omni_config": {
+          "endian_be": false,
+          "pkt_buf_mode": false,
+          "pkt_fast": false,
+          "be_extract": false,
+          "vreg_win": false,
+          "vreg_acc": false,
+          "vec_vlen256": true,
+          "ustate_mode": 0
+        },
+        "utilization": {
+          "sram_lut_used": 22,
+          "sram_lut_capacity": 256,
+          "sram_lut_breakdown": {
+            "direct_emit": 19,
+            "parsevm_imm": 3,
+            "tier2_cam_prefix": 0,
+            "explicit_trap": 0
+          },
+          "sram_lut_categories": {
+            "la_alu": 1,
+            "la_br": 8,
+            "la_imm": 5,
+            "la_lasx": 5,
+            "la_mem": 3
+          },
+          "cam_used": 0,
+          "cam_capacity": 32,
+          "parsevm_used": 57,
+          "parsevm_capacity": 256,
+          "parsevm_entry_points": 3,
+          "parsevm_leb128_ops": 0,
+          "parsevm_worst_steps": 27,
+          "parsevm_step_budget": 128,
+          "templates_used": 40,
+          "templates_capacity": 256,
+          "emitter_prog_used": 40,
+          "emitter_prog_capacity": 1024,
+          "emitter_worst_uops": 1,
+          "short_expansion_max": 8,
+          "total_mapped_opcodes": 22,
+          "binary_bytes": 3681
+        },
+        "signature_verified": true,
+        "total_stream_bytes": 472,
+        "total_decoded_bytes": 472,
+        "total_decoded_insns": 118,
+        "overall_coverage_pct": 100.0,
+        "streams": {
+          "la64_all": {
+            "stream_bytes": 472,
+            "decoded_bytes": 472,
+            "insn_count": 118,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 27,
+            "tiers": {
+              "lut_emit": 28,
+              "parsevm": 90
+            },
+            "unique_templates": 18
+          }
+        }
+      }
+    },
+    "T04_mips64": {
+      "pack": "mips64_v1 (NEW, 0x11)",
+      "text_bytes": 444,
+      "insn_count": 111,
+      "kernels": {
+        "mips_crc32": {
+          "off": 0,
+          "out_hex": "0xdcf36eda",
+          "steps": 4750,
+          "delay_slots_executed": 512
+        },
+        "mips_matvec": {
+          "off": 128,
+          "out_hex": "0xcb68e0aa",
+          "steps": 11029,
+          "delay_slots_executed": 577
+        }
+      },
+      "golden_matched": true,
+      "pack_decode": {
+        "pack_hash": "0x52b1ac65",
+        "crc32": "0x3a94550c",
+        "sha256": "65acb152a45901ce325bbb778374bac5fbc5a3d3246473d86e32adf66b672889",
+        "mode_val": "0x11",
+        "omni_config": {
+          "endian_be": true,
+          "pkt_buf_mode": false,
+          "pkt_fast": false,
+          "be_extract": true,
+          "vreg_win": false,
+          "vreg_acc": false,
+          "vec_vlen256": false,
+          "ustate_mode": 2
+        },
+        "utilization": {
+          "sram_lut_used": 12,
+          "sram_lut_capacity": 256,
+          "sram_lut_breakdown": {
+            "direct_emit": 0,
+            "parsevm_imm": 12,
+            "tier2_cam_prefix": 0,
+            "explicit_trap": 0
+          },
+          "sram_lut_categories": {
+            "mips_alu": 1,
+            "mips_br": 3,
+            "mips_imm": 5,
+            "mips_mem": 2,
+            "mips_mul": 1
+          },
+          "cam_used": 0,
+          "cam_capacity": 32,
+          "parsevm_used": 23,
+          "parsevm_capacity": 256,
+          "parsevm_entry_points": 4,
+          "parsevm_leb128_ops": 0,
+          "parsevm_worst_steps": 9,
+          "parsevm_step_budget": 128,
+          "templates_used": 26,
+          "templates_capacity": 256,
+          "emitter_prog_used": 26,
+          "emitter_prog_capacity": 1024,
+          "emitter_worst_uops": 1,
+          "short_expansion_max": 8,
+          "total_mapped_opcodes": 12,
+          "binary_bytes": 3150
+        },
+        "signature_verified": true,
+        "total_stream_bytes": 444,
+        "total_decoded_bytes": 444,
+        "total_decoded_insns": 111,
+        "overall_coverage_pct": 100.0,
+        "streams": {
+          "mips64_all": {
+            "stream_bytes": 444,
+            "decoded_bytes": 444,
+            "insn_count": 111,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 9,
+            "tiers": {
+              "parsevm": 100,
+              "ustate_set": 11
+            },
+            "unique_templates": 2
+          }
+        }
+      }
+    },
+    "T05_thumb2": {
+      "compiler": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+      "pack": "thumb2_v1 (NEW, 0x12)",
+      "text_bytes": 1552,
+      "insn_count": 565,
+      "insns_16b": 354,
+      "insns_32b": 211,
+      "it_blocks": 43,
+      "push_pop_insns": 10,
+      "oracle_steps_run_all": 13788,
+      "oracle_verified": true,
+      "pack_decode": {
+        "pack_hash": "0x87acd450",
+        "crc32": "0x36391e42",
+        "sha256": "50d4ac8792f518aaccb08b050dc99c47d3d537e15838fb9753e987aef5e743e0",
+        "mode_val": "0x12",
+        "omni_config": {
+          "endian_be": false,
+          "pkt_buf_mode": false,
+          "pkt_fast": false,
+          "be_extract": false,
+          "vreg_win": false,
+          "vreg_acc": false,
+          "vec_vlen256": false,
+          "ustate_mode": 1
+        },
+        "utilization": {
+          "sram_lut_used": 139,
+          "sram_lut_capacity": 256,
+          "sram_lut_breakdown": {
+            "direct_emit": 138,
+            "parsevm_imm": 1,
+            "tier2_cam_prefix": 0,
+            "explicit_trap": 0
+          },
+          "sram_lut_categories": {
+            "t2_alu16": 76,
+            "t2_alu32": 8,
+            "t2_bitmask": 2,
+            "t2_bitmask32": 2,
+            "t2_br16": 27,
+            "t2_br32": 2,
+            "t2_it": 1,
+            "t2_mem16": 16,
+            "t2_mem32": 2,
+            "t2_mul32": 1,
+            "t2_zbb": 1,
+            "t2_zbb32": 1
+          },
+          "cam_used": 0,
+          "cam_capacity": 32,
+          "parsevm_used": 11,
+          "parsevm_capacity": 256,
+          "parsevm_entry_points": 2,
+          "parsevm_leb128_ops": 0,
+          "parsevm_worst_steps": 8,
+          "parsevm_step_budget": 128,
+          "templates_used": 26,
+          "templates_capacity": 256,
+          "emitter_prog_used": 28,
+          "emitter_prog_capacity": 1024,
+          "emitter_worst_uops": 2,
+          "short_expansion_max": 8,
+          "total_mapped_opcodes": 139,
+          "binary_bytes": 3069
+        },
+        "signature_verified": true,
+        "total_stream_bytes": 1552,
+        "total_decoded_bytes": 1552,
+        "total_decoded_insns": 565,
+        "overall_coverage_pct": 100.0,
+        "streams": {
+          "thumb2_clang_text": {
+            "stream_bytes": 1552,
+            "decoded_bytes": 1552,
+            "insn_count": 565,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 8,
+            "tiers": {
+              "lut_emit": 518,
+              "parsevm": 4,
+              "ustate_set": 43
+            },
+            "unique_templates": 26
+          }
+        }
+      }
+    },
+    "T06_wasm32": {
+      "compiler": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+      "runtime": "v26.13.1",
+      "pack": "wasm_core_v1 (existing frozen)",
+      "wasm_bytes": 1472,
+      "stats": {
+        "wasm_bytes": 1472,
+        "n_functions": 5,
+        "table_entries": 0,
+        "code_bytes": 1303,
+        "active_data_bytes": 0,
+        "static_op_count": 688,
+        "distinct_opcodes": 38,
+        "opcodes_hex": [
+          "0x02",
+          "0x03",
+          "0x0b",
+          "0x0c",
+          "0x0d",
+          "0x0e",
+          "0x0f",
+          "0x10",
+          "0x1b",
+          "0x20",
+          "0x21",
+          "0x22",
+          "0x23",
+          "0x28",
+          "0x36",
+          "0x37",
+          "0x41",
+          "0x42",
+          "0x45",
+          "0x46",
+          "0x47",
+          "0x49",
+          "0x4b",
+          "0x69",
+          "0x6a",
+          "0x6b",
+          "0x6c",
+          "0x71",
+          "0x72",
+          "0x73",
+          "0x74",
+          "0x75",
+          "0x76",
+          "0x77",
+          "0x78",
+          "0x84",
+          "0x86",
+          "0xad"
+        ]
+      },
+      "node_v8_verified": true,
+      "frozen_pack_audit": {
+        "pack_name": "wasm_core_v1",
+        "pack_hash": "0x000a7be1",
+        "node_v8_verified": true,
+        "clang_static_ops": 688,
+        "distinct_opcodes": 38,
+        "missing_opcodes_in_pack": []
+      },
+      "w25_1_alignment_note": "Existing wasm_core_v1.json has legacy CONSUME 1 in p_blocktype/p_uleb32 vs RTL ptr_q=lut_len_c; W24 TB uses lower_pack_to_hw_cfg() which omits the extra CONSUME."
+    },
+    "T07_x86_64": {
+      "compiler": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+      "pack": "x86_64_modern_v1 (existing frozen)",
+      "text_bytes": 1249,
+      "insn_count": 324,
+      "avx_sse_insns": 56,
+      "frozen_pack_audit": {
+        "pack_name": "x86_64_modern_v1",
+        "pack_hash": "0x9f1579c1",
+        "signature_verified": true,
+        "decoded_insns": 197,
+        "total_insns": 324,
+        "decoded_bytes": 696,
+        "total_bytes": 1249,
+        "coverage_pct": 55.72,
+        "unmapped_mnemonics": {
+          "addl": 3,
+          "andl": 4,
+          "callq": 4,
+          "cmovael": 8,
+          "cmovbl": 1,
+          "cmpl": 4,
+          "decl": 1,
+          "imull": 2,
+          "incl": 3,
+          "ja": 3,
+          "jbe": 1,
+          "leal": 1,
+          "movq": 1,
+          "negl": 1,
+          "nopl": 1,
+          "nopw": 7,
+          "notl": 3,
+          "popq": 11,
+          "pushq": 12,
+          "retq": 6,
+          "roll": 1,
+          "rorl": 1,
+          "setb": 1,
+          "setne": 1,
+          "shrl": 2,
+          "testb": 1,
+          "vextracti128": 1,
+          "vmovd": 9,
+          "vmovdqa": 6,
+          "vmovdqu": 2,
+          "vpand": 3,
+          "vpblendd": 5,
+          "vpbroadcastd": 3,
+          "vperm2i128": 1,
+          "vpermq": 1,
+          "vpinsrd": 1,
+          "vpshufd": 4,
+          "vpsllvd": 1,
+          "vpsrad": 1,
+          "vpsrld": 1,
+          "vzeroupper": 1,
+          "xorl": 3
+        }
+      },
+      "w25_1_alignment_note": "Clang -O2 -msse4.2 -mavx2 emits VEX C4/C5 AVX2 (vpbroadcastd/vpand/vpblendd/vpsllvd), cmovcc, setcc, multi-byte nopw, and F7/D3 bitops; requires W25 prefix_scale + VLEN=256 pack upgrade."
+    },
+    "T08_jvm_se21": {
+      "pack": "jvm_se21_v1 (NEW, 0x13)",
+      "classfile_bytes": 451,
+      "primitive_tag_guards": 0,
+      "golden_outputs": {
+        "crc32_hex": "0xdcf36eda",
+        "array_dot": 129408,
+        "point_field_sum": 10464
+      },
+      "stats": {
+        "crc32": {
+          "steps": 8731,
+          "tag_checks": 0,
+          "ic_checks": 0
+        },
+        "array_dot": {
+          "steps": 1419,
+          "tag_checks": 0,
+          "ic_checks": 0
+        },
+        "point_field_sum": {
+          "steps": 1228,
+          "tag_checks": 0,
+          "ic_checks": 128
+        }
+      },
+      "pack_decode": {
+        "pack_hash": "0x765cf229",
+        "crc32": "0x98cb1d35",
+        "sha256": "29f25c7617379d22da379d714142f30df971fc8154654254685ba202995059c6",
+        "mode_val": "0x13",
+        "omni_config": {
+          "endian_be": true,
+          "pkt_buf_mode": false,
+          "pkt_fast": false,
+          "be_extract": true,
+          "vreg_win": false,
+          "vreg_acc": false,
+          "vec_vlen256": false,
+          "ustate_mode": 3
+        },
+        "utilization": {
+          "sram_lut_used": 53,
+          "sram_lut_capacity": 256,
+          "sram_lut_breakdown": {
+            "direct_emit": 47,
+            "parsevm_imm": 6,
+            "tier2_cam_prefix": 0,
+            "explicit_trap": 0
+          },
+          "sram_lut_categories": {
+            "jvm_alu": 9,
+            "jvm_br": 6,
+            "jvm_ic": 1,
+            "jvm_local": 21,
+            "jvm_mem": 4,
+            "jvm_pfx": 1,
+            "jvm_stack": 11
+          },
+          "cam_used": 0,
+          "cam_capacity": 32,
+          "parsevm_used": 25,
+          "parsevm_capacity": 256,
+          "parsevm_entry_points": 4,
+          "parsevm_leb128_ops": 0,
+          "parsevm_worst_steps": 7,
+          "parsevm_step_budget": 128,
+          "templates_used": 19,
+          "templates_capacity": 256,
+          "emitter_prog_used": 20,
+          "emitter_prog_capacity": 1024,
+          "emitter_worst_uops": 2,
+          "short_expansion_max": 8,
+          "total_mapped_opcodes": 53,
+          "binary_bytes": 3053
+        },
+        "signature_verified": true,
+        "total_stream_bytes": 155,
+        "total_decoded_bytes": 155,
+        "total_decoded_insns": 104,
+        "overall_coverage_pct": 100.0,
+        "streams": {
+          "crc32_jvm": {
+            "stream_bytes": 68,
+            "decoded_bytes": 68,
+            "insn_count": 46,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 6,
+            "tiers": {
+              "lut_emit": 42,
+              "parsevm": 4
+            },
+            "unique_templates": 11
+          },
+          "array_dot_wide_jvm": {
+            "stream_bytes": 46,
+            "decoded_bytes": 46,
+            "insn_count": 30,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 7,
+            "tiers": {
+              "lut_emit": 19,
+              "ustate_set": 10,
+              "parsevm": 1
+            },
+            "unique_templates": 10
+          },
+          "point_field_sum_jvm": {
+            "stream_bytes": 41,
+            "decoded_bytes": 41,
+            "insn_count": 28,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 6,
+            "tiers": {
+              "lut_emit": 24,
+              "parsevm": 4
+            },
+            "unique_templates": 11
+          }
+        }
+      }
+    },
+    "T09_dalvik_dex": {
+      "pack": "dalvik_dex_v1 (NEW, 0x14)",
+      "dex_bytes": 491,
+      "primitive_tag_guards": 0,
+      "golden_outputs": {
+        "crc32_hex": "0xdcf36eda",
+        "array_dot": 129408,
+        "point_iget": 10464
+      },
+      "stats": {
+        "crc32": {
+          "steps": 4049,
+          "vreg_spills": 0,
+          "ic_checks": 0,
+          "tag_checks": 0
+        },
+        "array_dot": {
+          "steps": 646,
+          "vreg_spills": 130,
+          "ic_checks": 0,
+          "tag_checks": 0
+        },
+        "point_iget": {
+          "steps": 581,
+          "vreg_spills": 0,
+          "ic_checks": 128,
+          "tag_checks": 0
+        }
+      },
+      "pack_decode": {
+        "pack_hash": "0x53a3fdc3",
+        "crc32": "0xc8e0e8ba",
+        "sha256": "c3fda3539475ec301e441ce780b039dda322ce05c768ae33ea045f73214eb8dc",
+        "mode_val": "0x14",
+        "omni_config": {
+          "endian_be": false,
+          "pkt_buf_mode": false,
+          "pkt_fast": false,
+          "be_extract": false,
+          "vreg_win": true,
+          "vreg_acc": false,
+          "vec_vlen256": false,
+          "ustate_mode": 0
+        },
+        "utilization": {
+          "sram_lut_used": 52,
+          "sram_lut_capacity": 256,
+          "sram_lut_breakdown": {
+            "direct_emit": 52,
+            "parsevm_imm": 0,
+            "tier2_cam_prefix": 0,
+            "explicit_trap": 0
+          },
+          "sram_lut_categories": {
+            "dex_alu": 28,
+            "dex_br": 14,
+            "dex_const": 3,
+            "dex_ctrl": 1,
+            "dex_ic": 1,
+            "dex_mem": 3,
+            "dex_vreg": 1,
+            "dex_vreg_spill": 1
+          },
+          "cam_used": 0,
+          "cam_capacity": 32,
+          "parsevm_used": 2,
+          "parsevm_capacity": 256,
+          "parsevm_entry_points": 1,
+          "parsevm_leb128_ops": 0,
+          "parsevm_worst_steps": 2,
+          "parsevm_step_budget": 128,
+          "templates_used": 17,
+          "templates_capacity": 256,
+          "emitter_prog_used": 18,
+          "emitter_prog_capacity": 1024,
+          "emitter_worst_uops": 2,
+          "short_expansion_max": 8,
+          "total_mapped_opcodes": 52,
+          "binary_bytes": 2831
+        },
+        "signature_verified": true,
+        "total_stream_bytes": 174,
+        "total_decoded_bytes": 174,
+        "total_decoded_insns": 54,
+        "overall_coverage_pct": 100.0,
+        "streams": {
+          "crc32_dex": {
+            "stream_bytes": 84,
+            "decoded_bytes": 84,
+            "insn_count": 26,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 1,
+            "tiers": {
+              "lut_emit": 26
+            },
+            "unique_templates": 9
+          },
+          "array_dot_spill_dex": {
+            "stream_bytes": 50,
+            "decoded_bytes": 50,
+            "insn_count": 15,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 1,
+            "tiers": {
+              "lut_emit": 15
+            },
+            "unique_templates": 9
+          },
+          "point_iget_dex": {
+            "stream_bytes": 40,
+            "decoded_bytes": 40,
+            "insn_count": 13,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 1,
+            "tiers": {
+              "lut_emit": 13
+            },
+            "unique_templates": 10
+          }
+        }
+      }
+    },
+    "T10_python_pep659": {
+      "runtime": "CPython 3.14.7",
+      "pack": "python_pep659_v1 (NEW, 0x15)",
+      "functions": {
+        "crc32_py": {
+          "adaptive_bytes": 280,
+          "instruction_count": 57,
+          "specialized_ops": [
+            "BINARY_OP_ADD_INT",
+            "BINARY_OP_EXTEND",
+            "BINARY_OP_MULTIPLY_INT",
+            "CALL_BUILTIN_CLASS",
+            "FOR_ITER_RANGE",
+            "JUMP_BACKWARD_NO_JIT",
+            "LOAD_CONST_MORTAL",
+            "LOAD_GLOBAL_BUILTIN",
+            "RESUME_CHECK"
+          ]
+        },
+        "dot_loop_py": {
+          "adaptive_bytes": 118,
+          "instruction_count": 25,
+          "specialized_ops": [
+            "BINARY_OP_ADD_INT",
+            "BINARY_OP_MULTIPLY_INT",
+            "BINARY_OP_SUBTRACT_INT",
+            "CALL_BUILTIN_CLASS",
+            "FOR_ITER_RANGE",
+            "JUMP_BACKWARD_NO_JIT",
+            "LOAD_CONST_MORTAL",
+            "LOAD_GLOBAL_BUILTIN",
+            "RESUME_CHECK"
+          ]
+        },
+        "point_attr_sum_py": {
+          "adaptive_bytes": 126,
+          "instruction_count": 23,
+          "specialized_ops": [
+            "BINARY_OP_ADD_INT",
+            "BINARY_OP_MULTIPLY_INT",
+            "FOR_ITER_LIST",
+            "JUMP_BACKWARD_NO_JIT",
+            "LOAD_ATTR_INSTANCE_VALUE",
+            "LOAD_CONST_MORTAL",
+            "RESUME_CHECK"
+          ]
+        },
+        "poly_add_py": {
+          "adaptive_bytes": 18,
+          "instruction_count": 4,
+          "specialized_ops": [
+            "BINARY_OP_ADD_INT",
+            "RESUME_CHECK"
+          ]
+        }
+      },
+      "micropython_mpy": {
+        "bytecode_bytes": 89,
+        "steps": 11491,
+        "crc32_hex": "0xdcf36eda",
+        "alignment_note": "MicroPython MP_BC_* opcodes share byte-0 space with CPython 3.14 PEP 659 and swap cleanly via 1.5 KiB pack load."
+      },
+      "golden_outputs": {
+        "crc32_hex": "0xdcf36eda",
+        "dot_loop": 129408,
+        "point_attr_sum": 10464,
+        "poly_deopt_float": 4.0,
+        "micropython_crc32_hex": "0xdcf36eda"
+      },
+      "deopt_case": {
+        "function": "poly_add_py",
+        "warm_type": "SMI_INT",
+        "deopt_inputs": [
+          1.5,
+          2.5
+        ],
+        "expected_guard": "tag_guard_eq",
+        "expected_scause": 22,
+        "expected_deopt_id": 1
+      },
+      "pack_decode": {
+        "pack_hash": "0x7caa723a",
+        "crc32": "0x24eb21fe",
+        "sha256": "3a72aa7c7b4295c68afd46ec24feb6c1dbdecd62e038b995dc48ca9ce1510c1d",
+        "mode_val": "0x15",
+        "omni_config": {
+          "endian_be": false,
+          "pkt_buf_mode": false,
+          "pkt_fast": false,
+          "be_extract": false,
+          "vreg_win": false,
+          "vreg_acc": false,
+          "vec_vlen256": false,
+          "ustate_mode": 0
+        },
+        "utilization": {
+          "sram_lut_used": 23,
+          "sram_lut_capacity": 256,
+          "sram_lut_breakdown": {
+            "direct_emit": 23,
+            "parsevm_imm": 0,
+            "tier2_cam_prefix": 0,
+            "explicit_trap": 0
+          },
+          "sram_lut_categories": {
+            "py_alu": 1,
+            "py_br": 4,
+            "py_cache": 1,
+            "py_const": 2,
+            "py_ctrl": 3,
+            "py_ic": 3,
+            "py_iter": 1,
+            "py_local": 3,
+            "py_pep659": 5
+          },
+          "cam_used": 0,
+          "cam_capacity": 32,
+          "parsevm_used": 2,
+          "parsevm_capacity": 256,
+          "parsevm_entry_points": 1,
+          "parsevm_leb128_ops": 0,
+          "parsevm_worst_steps": 2,
+          "parsevm_step_budget": 128,
+          "templates_used": 18,
+          "templates_capacity": 256,
+          "emitter_prog_used": 26,
+          "emitter_prog_capacity": 1024,
+          "emitter_worst_uops": 2,
+          "short_expansion_max": 8,
+          "total_mapped_opcodes": 23,
+          "binary_bytes": 2915
+        },
+        "signature_verified": true,
+        "total_stream_bytes": 542,
+        "total_decoded_bytes": 542,
+        "total_decoded_insns": 113,
+        "overall_coverage_pct": 100.0,
+        "streams": {
+          "crc32_py": {
+            "stream_bytes": 280,
+            "decoded_bytes": 280,
+            "insn_count": 57,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 1,
+            "tiers": {
+              "lut_emit": 57
+            },
+            "unique_templates": 16
+          },
+          "dot_loop_py": {
+            "stream_bytes": 118,
+            "decoded_bytes": 118,
+            "insn_count": 25,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 1,
+            "tiers": {
+              "lut_emit": 25
+            },
+            "unique_templates": 14
+          },
+          "point_attr_sum_py": {
+            "stream_bytes": 126,
+            "decoded_bytes": 126,
+            "insn_count": 27,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 1,
+            "tiers": {
+              "lut_emit": 27
+            },
+            "unique_templates": 14
+          },
+          "poly_add_py": {
+            "stream_bytes": 18,
+            "decoded_bytes": 18,
+            "insn_count": 4,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 1,
+            "tiers": {
+              "lut_emit": 4
+            },
+            "unique_templates": 4
+          }
+        }
+      }
+    },
+    "T11_lua54": {
+      "pack": "lua54_v1 (NEW, 0x16)",
+      "luac_crc_bytes": 210,
+      "golden_outputs": {
+        "crc32_hex": "0xdcf36eda",
+        "table_field_sum": 35,
+        "metatable_deopt": "DEOPT_SHAPE_MT"
+      },
+      "stats": {
+        "crc32": {
+          "steps": 3405,
+          "tag_guards": 1737,
+          "ic_guards": 0
+        },
+        "table_field": {
+          "steps": 6,
+          "tag_guards": 2,
+          "ic_guards": 2
+        },
+        "deopt": {
+          "steps": 1,
+          "ic_guards": 1,
+          "scause": 22
+        }
+      },
+      "pack_decode": {
+        "pack_hash": "0xbe47615b",
+        "crc32": "0xf069e375",
+        "sha256": "5b6147bee827702db0dda6e06f0fdb9daa1e94e4a195dbd14c6f71b2d6b78baa",
+        "mode_val": "0x16",
+        "omni_config": {
+          "endian_be": false,
+          "pkt_buf_mode": false,
+          "pkt_fast": false,
+          "be_extract": false,
+          "vreg_win": true,
+          "vreg_acc": false,
+          "vec_vlen256": false,
+          "ustate_mode": 3
+        },
+        "utilization": {
+          "sram_lut_used": 22,
+          "sram_lut_capacity": 256,
+          "sram_lut_breakdown": {
+            "direct_emit": 20,
+            "parsevm_imm": 2,
+            "tier2_cam_prefix": 0,
+            "explicit_trap": 0
+          },
+          "sram_lut_categories": {
+            "lua_alu": 9,
+            "lua_br": 5,
+            "lua_const": 2,
+            "lua_ctrl": 2,
+            "lua_ic": 1,
+            "lua_loop": 2,
+            "lua_vreg": 1
+          },
+          "cam_used": 0,
+          "cam_capacity": 32,
+          "parsevm_used": 6,
+          "parsevm_capacity": 256,
+          "parsevm_entry_points": 2,
+          "parsevm_leb128_ops": 0,
+          "parsevm_worst_steps": 6,
+          "parsevm_step_budget": 128,
+          "templates_used": 12,
+          "templates_capacity": 256,
+          "emitter_prog_used": 18,
+          "emitter_prog_capacity": 1024,
+          "emitter_worst_uops": 2,
+          "short_expansion_max": 8,
+          "total_mapped_opcodes": 22,
+          "binary_bytes": 2809
+        },
+        "signature_verified": true,
+        "total_stream_bytes": 148,
+        "total_decoded_bytes": 148,
+        "total_decoded_insns": 37,
+        "overall_coverage_pct": 100.0,
+        "streams": {
+          "crc32_lua": {
+            "stream_bytes": 124,
+            "decoded_bytes": 124,
+            "insn_count": 31,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 6,
+            "tiers": {
+              "lut_emit": 26,
+              "parsevm": 5
+            },
+            "unique_templates": 11
+          },
+          "table_field_sum_lua": {
+            "stream_bytes": 24,
+            "decoded_bytes": 24,
+            "insn_count": 6,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 6,
+            "tiers": {
+              "parsevm": 2,
+              "lut_emit": 4
+            },
+            "unique_templates": 5
+          }
+        }
+      }
+    },
+    "T12_js_v8": {
+      "runtime": "v26.13.1",
+      "pack": "js_v8_v1 (NEW, 0x17)",
+      "functions": {
+        "crc32_js": {
+          "bytecode_bytes": 111,
+          "insn_count": 50
+        },
+        "dot_loop_js": {
+          "bytecode_bytes": 51,
+          "insn_count": 25
+        },
+        "obj_prop_sum_js": {
+          "bytecode_bytes": 57,
+          "insn_count": 25
+        }
+      },
+      "golden_outputs": {
+        "crc32_hex": "0xdcf36eda",
+        "dot_loop": 129408,
+        "obj_prop_sum": 10464,
+        "poly_deopt_sum": 18
+      },
+      "deopt_case": {
+        "function": "obj_prop_sum_js",
+        "expected_guard": "shape_ic_guard",
+        "expected_scause": 22,
+        "reason": "Polymorphic Map* hidden-class shape change {x,y} -> {y,x,z}"
+      },
+      "pack_decode": {
+        "pack_hash": "0x8321f0c1",
+        "crc32": "0x980a8fa2",
+        "sha256": "c1f021836a75e997dedb5c3ff5964f140bc42d2debd885488e96c5462215a1ba",
+        "mode_val": "0x17",
+        "omni_config": {
+          "endian_be": false,
+          "pkt_buf_mode": false,
+          "pkt_fast": false,
+          "be_extract": false,
+          "vreg_win": true,
+          "vreg_acc": true,
+          "vec_vlen256": false,
+          "ustate_mode": 3
+        },
+        "utilization": {
+          "sram_lut_used": 40,
+          "sram_lut_capacity": 256,
+          "sram_lut_breakdown": {
+            "direct_emit": 29,
+            "parsevm_imm": 11,
+            "tier2_cam_prefix": 0,
+            "explicit_trap": 0
+          },
+          "sram_lut_categories": {
+            "js_acc": 17,
+            "js_alu": 10,
+            "js_br": 6,
+            "js_const": 3,
+            "js_ic": 1,
+            "js_mem": 1,
+            "js_pfx": 2
+          },
+          "cam_used": 0,
+          "cam_capacity": 32,
+          "parsevm_used": 21,
+          "parsevm_capacity": 256,
+          "parsevm_entry_points": 4,
+          "parsevm_leb128_ops": 0,
+          "parsevm_worst_steps": 8,
+          "parsevm_step_budget": 128,
+          "templates_used": 17,
+          "templates_capacity": 256,
+          "emitter_prog_used": 23,
+          "emitter_prog_capacity": 1024,
+          "emitter_worst_uops": 2,
+          "short_expansion_max": 8,
+          "total_mapped_opcodes": 40,
+          "binary_bytes": 3025
+        },
+        "signature_verified": true,
+        "total_stream_bytes": 219,
+        "total_decoded_bytes": 219,
+        "total_decoded_insns": 101,
+        "overall_coverage_pct": 100.0,
+        "streams": {
+          "crc32_js": {
+            "stream_bytes": 111,
+            "decoded_bytes": 111,
+            "insn_count": 51,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 7,
+            "tiers": {
+              "lut_emit": 36,
+              "parsevm": 13,
+              "ustate_set": 2
+            },
+            "unique_templates": 12
+          },
+          "dot_loop_js": {
+            "stream_bytes": 51,
+            "decoded_bytes": 51,
+            "insn_count": 25,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 7,
+            "tiers": {
+              "lut_emit": 19,
+              "parsevm": 6
+            },
+            "unique_templates": 10
+          },
+          "obj_prop_sum_js": {
+            "stream_bytes": 57,
+            "decoded_bytes": 57,
+            "insn_count": 25,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 7,
+            "tiers": {
+              "lut_emit": 20,
+              "parsevm": 5
+            },
+            "unique_templates": 11
+          }
+        }
+      }
+    },
+    "T13_spirv_ml": {
+      "pack": "spirv_ml_v1 (NEW, 0x18)",
+      "spirv_bytes": 404,
+      "spirv_insns": 29,
+      "spirv_exec": {
+        "wave_hashes_hex": [
+          "0x173604c7",
+          "0xf7f142ea",
+          "0xc065dfe9",
+          "0x51ad6a2c",
+          "0x049fd070",
+          "0x4d3c18ad",
+          "0x8b4730c2",
+          "0xcec3652f"
+        ],
+        "final_hash_hex": "0xcec3652f",
+        "total_lanes_executed": 64,
+        "divergent_branches": 8,
+        "steps": 120
+      },
+      "ml_tosa_bytes": 72,
+      "ml_tosa_descs": 9,
+      "ml_tosa_exec": {
+        "signature": 1895347559,
+        "tile_steps": 9,
+        "mac_ops": 1152,
+        "acc_i32_0_4": [
+          270,
+          87,
+          -222,
+          -4
+        ],
+        "acc_bf16_0_4": [
+          -0.5625,
+          0.4688,
+          0.9375,
+          0.0
+        ]
+      },
+      "golden_outputs": {
+        "spirv_wave_final_hash": "0xcec3652f",
+        "tosa_signature_hex": "0x70f8b567",
+        "tosa_mac_ops": 1152
+      },
+      "pack_decode": {
+        "pack_hash": "0x10dd8596",
+        "crc32": "0x58caf6b1",
+        "sha256": "9685dd10775049f2082886ab86033fb51bba404c70b0f18452fcba8280b4e1e6",
+        "mode_val": "0x18",
+        "omni_config": {
+          "endian_be": false,
+          "pkt_buf_mode": false,
+          "pkt_fast": false,
+          "be_extract": false,
+          "vreg_win": true,
+          "vreg_acc": false,
+          "vec_vlen256": true,
+          "ustate_mode": 3
+        },
+        "utilization": {
+          "sram_lut_used": 29,
+          "sram_lut_capacity": 256,
+          "sram_lut_breakdown": {
+            "direct_emit": 12,
+            "parsevm_imm": 17,
+            "tier2_cam_prefix": 0,
+            "explicit_trap": 0
+          },
+          "sram_lut_categories": {
+            "spv_cfg": 5,
+            "spv_fp": 4,
+            "spv_hdr": 1,
+            "spv_meta": 8,
+            "spv_simt": 4,
+            "tosa_ctrl": 1,
+            "tosa_mem": 2,
+            "tosa_vlen256": 4
+          },
+          "cam_used": 0,
+          "cam_capacity": 32,
+          "parsevm_used": 40,
+          "parsevm_capacity": 256,
+          "parsevm_entry_points": 3,
+          "parsevm_leb128_ops": 0,
+          "parsevm_worst_steps": 18,
+          "parsevm_step_budget": 128,
+          "templates_used": 18,
+          "templates_capacity": 256,
+          "emitter_prog_used": 22,
+          "emitter_prog_capacity": 1024,
+          "emitter_worst_uops": 2,
+          "short_expansion_max": 8,
+          "total_mapped_opcodes": 29,
+          "binary_bytes": 3180
+        },
+        "signature_verified": true,
+        "total_stream_bytes": 476,
+        "total_decoded_bytes": 476,
+        "total_decoded_insns": 38,
+        "overall_coverage_pct": 100.0,
+        "streams": {
+          "spirv_shader": {
+            "stream_bytes": 404,
+            "decoded_bytes": 404,
+            "insn_count": 29,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 18,
+            "tiers": {
+              "parsevm": 20,
+              "lut_emit": 9
+            },
+            "unique_templates": 4
+          },
+          "ml_tosa_vlen256": {
+            "stream_bytes": 72,
+            "decoded_bytes": 72,
+            "insn_count": 9,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 1,
+            "tiers": {
+              "lut_emit": 9
+            },
+            "unique_templates": 7
+          }
+        }
+      }
+    },
+    "T14_p4_ebpf": {
+      "packs": [
+        "p4_ebpf_v1 (NEW, 0x19)",
+        "ebpf_core_v1 (existing frozen)"
+      ],
+      "packets": {
+        "pkt_eth_ipv4_udp": {
+          "bytes": 64,
+          "hdr_bytes": 42,
+          "oracle": {
+            "ok": true,
+            "parsed": [
+              "ETH",
+              "IPV4",
+              "UDP"
+            ],
+            "hdr_len": 42,
+            "vlan_id": null,
+            "mpls_labels": [],
+            "ipv4_csum_ok": true,
+            "srv6_segs": 0,
+            "dport": 443,
+            "quic_dcid": null
+          }
+        },
+        "pkt_eth_vlan_ipv6_udp_quic": {
+          "bytes": 90,
+          "hdr_bytes": 79,
+          "oracle": {
+            "ok": true,
+            "parsed": [
+              "ETH",
+              "VLAN",
+              "IPV6",
+              "UDP",
+              "QUIC_SHORT"
+            ],
+            "hdr_len": 79,
+            "vlan_id": 100,
+            "mpls_labels": [],
+            "ipv4_csum_ok": null,
+            "srv6_segs": 0,
+            "dport": 443,
+            "quic_dcid": "1122334455667788"
+          }
+        },
+        "pkt_eth_mpls2_ipv6_srv6_tcp": {
+          "bytes": 130,
+          "hdr_bytes": 122,
+          "oracle": {
+            "ok": true,
+            "parsed": [
+              "ETH",
+              "MPLS",
+              "MPLS",
+              "IPV6",
+              "SRV6",
+              "TCP"
+            ],
+            "hdr_len": 122,
+            "vlan_id": null,
+            "mpls_labels": [
+              1001,
+              2002
+            ],
+            "ipv4_csum_ok": null,
+            "srv6_segs": 1,
+            "dport": 8080,
+            "quic_dcid": null
+          }
+        }
+      },
+      "ebpf_programs": {
+        "xdp_core_filter": {
+          "bytes": 104,
+          "insn_count": 13,
+          "p1_action": 4,
+          "p2_action": 2
+        },
+        "xdp_rfc9669_redirect": {
+          "bytes": 120,
+          "insn_count": 15,
+          "p1_action": 4,
+          "p2_action": 2
+        }
+      },
+      "golden_outputs": {
+        "p1_hdr_len": 42,
+        "p2_hdr_len": 79,
+        "p3_hdr_len": 122,
+        "xdp_p1_action": 4,
+        "xdp_p2_action": 2
+      },
+      "ebpf_core_v1_audit": {
+        "pack_name": "ebpf_core_v1",
+        "pack_hash": "0x0feee733",
+        "xdp_core_decoded_bytes": 104,
+        "xdp_core_insns": 13,
+        "coverage_pct": 100.0
+      },
+      "pack_decode": {
+        "pack_hash": "0xca67ca85",
+        "crc32": "0x62f49873",
+        "sha256": "85ca67caa80da050fa55a4e09d22ecc0448d50fdb1ce585409978873d5fa411c",
+        "mode_val": "0x19",
+        "omni_config": {
+          "endian_be": true,
+          "pkt_buf_mode": true,
+          "pkt_fast": true,
+          "be_extract": true,
+          "vreg_win": false,
+          "vreg_acc": false,
+          "vec_vlen256": false,
+          "ustate_mode": 3
+        },
+        "utilization": {
+          "sram_lut_used": 21,
+          "sram_lut_capacity": 256,
+          "sram_lut_breakdown": {
+            "direct_emit": 0,
+            "parsevm_imm": 21,
+            "tier2_cam_prefix": 0,
+            "explicit_trap": 0
+          },
+          "sram_lut_categories": {
+            "bpf_alu": 9,
+            "bpf_br": 4,
+            "bpf_mem": 3,
+            "bpf_rfc9669": 2,
+            "p4_hdr": 3
+          },
+          "cam_used": 0,
+          "cam_capacity": 32,
+          "parsevm_used": 147,
+          "parsevm_capacity": 256,
+          "parsevm_entry_points": 3,
+          "parsevm_leb128_ops": 0,
+          "parsevm_worst_steps": 40,
+          "parsevm_step_budget": 128,
+          "templates_used": 21,
+          "templates_capacity": 256,
+          "emitter_prog_used": 22,
+          "emitter_prog_capacity": 1024,
+          "emitter_worst_uops": 2,
+          "short_expansion_max": 8,
+          "total_mapped_opcodes": 21,
+          "binary_bytes": 4064
+        },
+        "signature_verified": true,
+        "total_stream_bytes": 467,
+        "total_decoded_bytes": 467,
+        "total_decoded_insns": 50,
+        "overall_coverage_pct": 100.0,
+        "streams": {
+          "pkt_eth_ipv4_udp": {
+            "stream_bytes": 64,
+            "decoded_bytes": 42,
+            "insn_count": 4,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 40,
+            "tiers": {
+              "ustate_set": 4
+            },
+            "unique_templates": 4
+          },
+          "pkt_eth_vlan_ipv6_udp_quic": {
+            "stream_bytes": 90,
+            "decoded_bytes": 79,
+            "insn_count": 7,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 40,
+            "tiers": {
+              "ustate_set": 7
+            },
+            "unique_templates": 7
+          },
+          "pkt_eth_mpls2_ipv6_srv6_tcp": {
+            "stream_bytes": 130,
+            "decoded_bytes": 122,
+            "insn_count": 11,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 37,
+            "tiers": {
+              "ustate_set": 11
+            },
+            "unique_templates": 9
+          },
+          "xdp_core_filter": {
+            "stream_bytes": 104,
+            "decoded_bytes": 104,
+            "insn_count": 13,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 4,
+            "tiers": {
+              "parsevm": 13
+            },
+            "unique_templates": 1
+          },
+          "xdp_rfc9669_redirect": {
+            "stream_bytes": 120,
+            "decoded_bytes": 120,
+            "insn_count": 15,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 4,
+            "tiers": {
+              "parsevm": 15
+            },
+            "unique_templates": 1
+          }
+        },
+        "total_wire_plus_bpf_bytes": 508,
+        "negative_controls_verified": {
+          "truncated_eth": "need_more",
+          "bad_ethertype": "reject",
+          "bad_ipv4_ihl": "reject",
+          "bad_ipv4_csum": "RFC1071_FOLD_MISMATCH"
+        }
+      }
+    }
+  }
+}

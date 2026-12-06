@@ -1,0 +1,1062 @@
+{
+  "schema_version": 2,
+  "pack_name": "jvm_se21_v1",
+  "isa_family": "jvm_se21_bytecode_v1",
+  "version": "2.5.0",
+  "manifest_magic": "0x43484d34",
+  "target_core": "MosaicRV W4-Chimera-Omni",
+  "r01_compliance": "zero_hardcoded_external_isa_generic_dynamic_pack_only",
+  "pack_req_ztso": 0,
+  "spec_provenance": {
+    "summary": "Java SE 21 classfile bytecode (big-endian, Stack-RAT, wide ustate, getfield shape_ic_guard, 0 primitive tag guards)",
+    "mode_val": "0x13"
+  },
+  "omni_config": {
+    "endian_be": true,
+    "pkt_buf_mode": false,
+    "pkt_fast": false,
+    "be_extract": true,
+    "ustate_mode": 3,
+    "vreg_win": false,
+    "vreg_acc": false,
+    "vec_vlen256": false
+  },
+  "hw_caps_req": [
+    "PARSEVM_HYBRID_CAM",
+    "MICROVM_ATOMIC_MACRO",
+    "AUX6_BIT_PERMUTE_PACK",
+    "FAST_DONE_FOLD",
+    "CAP_SRAM_LUT_256",
+    "CAP_VM_FETCH_16B",
+    "CAP_STACK_RAT",
+    "CAP_LINMEM_GUARD",
+    "CAP_PARSEVM_PREFIX"
+  ],
+  "budgets": {
+    "ParseStepBudget": 128,
+    "ShortExpansionMax": 8,
+    "OverflowCamEntries": 32
+  },
+  "stack_rat": {
+    "enabled": true,
+    "depth": 16,
+    "local_slots": 16,
+    "temp_ssa_regs": 8,
+    "folding": true
+  },
+  "linmem_guard": {
+    "enabled": true,
+    "addr_bits": 32,
+    "guard_width_bits": 66,
+    "page_bytes": 4096
+  },
+  "macro_boundary": {
+    "min_bytes": 1,
+    "max_bytes": 5,
+    "atomic_rollback": true,
+    "sys_intercept_cause": 22,
+    "aux6_rename": false,
+    "pmlen16": false
+  },
+  "sram_lut": {
+    "op_shift": 0,
+    "op_mask": "0xFF",
+    "mode_val": "0x13",
+    "mode_mask": "0xFF",
+    "entries": [
+      {
+        "opcode": "0x02",
+        "name": "iconst_02",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ICONST",
+        "category": "jvm_stack"
+      },
+      {
+        "opcode": "0x03",
+        "name": "iconst_03",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ICONST",
+        "category": "jvm_stack"
+      },
+      {
+        "opcode": "0x04",
+        "name": "iconst_04",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ICONST",
+        "category": "jvm_stack"
+      },
+      {
+        "opcode": "0x05",
+        "name": "iconst_05",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ICONST",
+        "category": "jvm_stack"
+      },
+      {
+        "opcode": "0x06",
+        "name": "iconst_06",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ICONST",
+        "category": "jvm_stack"
+      },
+      {
+        "opcode": "0x07",
+        "name": "iconst_07",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ICONST",
+        "category": "jvm_stack"
+      },
+      {
+        "opcode": "0x08",
+        "name": "iconst_08",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ICONST",
+        "category": "jvm_stack"
+      },
+      {
+        "opcode": "0x10",
+        "name": "bipush",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_JVM_ICONST",
+        "category": "jvm_stack"
+      },
+      {
+        "opcode": "0x11",
+        "name": "sipush",
+        "delegate_tier": "emit",
+        "insn_len": 3,
+        "template": "T_JVM_ICONST",
+        "category": "jvm_stack"
+      },
+      {
+        "opcode": "0x12",
+        "name": "ldc",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_JVM_ICONST",
+        "category": "jvm_stack"
+      },
+      {
+        "opcode": "0x15",
+        "name": "iload",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_jvm_idx_u1_u2",
+        "template": "T_JVM_ILOAD",
+        "category": "jvm_local"
+      },
+      {
+        "opcode": "0x19",
+        "name": "aload",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_jvm_idx_u1_u2",
+        "template": "T_JVM_ILOAD",
+        "category": "jvm_local"
+      },
+      {
+        "opcode": "0x1A",
+        "name": "iload_0",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ILOAD",
+        "category": "jvm_local"
+      },
+      {
+        "opcode": "0x1B",
+        "name": "iload_1",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ILOAD",
+        "category": "jvm_local"
+      },
+      {
+        "opcode": "0x1C",
+        "name": "iload_2",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ILOAD",
+        "category": "jvm_local"
+      },
+      {
+        "opcode": "0x1D",
+        "name": "iload_3",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ILOAD",
+        "category": "jvm_local"
+      },
+      {
+        "opcode": "0x2A",
+        "name": "aload_0",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ILOAD",
+        "category": "jvm_local"
+      },
+      {
+        "opcode": "0x2B",
+        "name": "aload_1",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ILOAD",
+        "category": "jvm_local"
+      },
+      {
+        "opcode": "0x2C",
+        "name": "aload_2",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ILOAD",
+        "category": "jvm_local"
+      },
+      {
+        "opcode": "0x2D",
+        "name": "aload_3",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ILOAD",
+        "category": "jvm_local"
+      },
+      {
+        "opcode": "0x2E",
+        "name": "iaload",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_IALOAD",
+        "category": "jvm_mem"
+      },
+      {
+        "opcode": "0x32",
+        "name": "aaload",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_IALOAD",
+        "category": "jvm_mem"
+      },
+      {
+        "opcode": "0x36",
+        "name": "istore",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_jvm_idx_u1_u2",
+        "template": "T_JVM_ISTORE",
+        "category": "jvm_local"
+      },
+      {
+        "opcode": "0x3A",
+        "name": "astore",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_jvm_idx_u1_u2",
+        "template": "T_JVM_ISTORE",
+        "category": "jvm_local"
+      },
+      {
+        "opcode": "0x3B",
+        "name": "istore_0",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ISTORE",
+        "category": "jvm_local"
+      },
+      {
+        "opcode": "0x3C",
+        "name": "istore_1",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ISTORE",
+        "category": "jvm_local"
+      },
+      {
+        "opcode": "0x3D",
+        "name": "istore_2",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ISTORE",
+        "category": "jvm_local"
+      },
+      {
+        "opcode": "0x3E",
+        "name": "istore_3",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ISTORE",
+        "category": "jvm_local"
+      },
+      {
+        "opcode": "0x4B",
+        "name": "astore_0",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ISTORE",
+        "category": "jvm_local"
+      },
+      {
+        "opcode": "0x4C",
+        "name": "astore_1",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ISTORE",
+        "category": "jvm_local"
+      },
+      {
+        "opcode": "0x4D",
+        "name": "astore_2",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ISTORE",
+        "category": "jvm_local"
+      },
+      {
+        "opcode": "0x4E",
+        "name": "astore_3",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ISTORE",
+        "category": "jvm_local"
+      },
+      {
+        "opcode": "0x4F",
+        "name": "iastore",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_IASTORE",
+        "category": "jvm_mem"
+      },
+      {
+        "opcode": "0x59",
+        "name": "dup",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_DUP",
+        "category": "jvm_stack"
+      },
+      {
+        "opcode": "0x60",
+        "name": "iadd",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_IADD",
+        "category": "jvm_alu"
+      },
+      {
+        "opcode": "0x64",
+        "name": "isub",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ISUB",
+        "category": "jvm_alu"
+      },
+      {
+        "opcode": "0x68",
+        "name": "imul",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_IMUL",
+        "category": "jvm_alu"
+      },
+      {
+        "opcode": "0x78",
+        "name": "ishl",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ISHIFT",
+        "category": "jvm_alu"
+      },
+      {
+        "opcode": "0x7A",
+        "name": "ishr",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ISHIFT",
+        "category": "jvm_alu"
+      },
+      {
+        "opcode": "0x7C",
+        "name": "iushr",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ISHIFT",
+        "category": "jvm_alu"
+      },
+      {
+        "opcode": "0x7E",
+        "name": "iand",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_IBIT",
+        "category": "jvm_alu"
+      },
+      {
+        "opcode": "0x80",
+        "name": "ior",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_IBIT",
+        "category": "jvm_alu"
+      },
+      {
+        "opcode": "0x82",
+        "name": "ixor",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_IBIT",
+        "category": "jvm_alu"
+      },
+      {
+        "opcode": "0x84",
+        "name": "iinc",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_jvm_iinc",
+        "template": "T_JVM_IINC",
+        "category": "jvm_local"
+      },
+      {
+        "opcode": "0x99",
+        "name": "ifeq",
+        "delegate_tier": "emit",
+        "insn_len": 3,
+        "template": "T_JVM_IFEQ",
+        "category": "jvm_br"
+      },
+      {
+        "opcode": "0x9F",
+        "name": "if_icmpeq",
+        "delegate_tier": "emit",
+        "insn_len": 3,
+        "template": "T_JVM_IF_ICMP",
+        "category": "jvm_br"
+      },
+      {
+        "opcode": "0xA1",
+        "name": "if_icmplt",
+        "delegate_tier": "emit",
+        "insn_len": 3,
+        "template": "T_JVM_IF_ICMP",
+        "category": "jvm_br"
+      },
+      {
+        "opcode": "0xA2",
+        "name": "if_icmpge",
+        "delegate_tier": "emit",
+        "insn_len": 3,
+        "template": "T_JVM_IF_ICMP",
+        "category": "jvm_br"
+      },
+      {
+        "opcode": "0xA7",
+        "name": "goto",
+        "delegate_tier": "emit",
+        "insn_len": 3,
+        "template": "T_JVM_GOTO",
+        "category": "jvm_br"
+      },
+      {
+        "opcode": "0xAC",
+        "name": "ireturn",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_IRETURN",
+        "category": "jvm_br"
+      },
+      {
+        "opcode": "0xB4",
+        "name": "getfield",
+        "delegate_tier": "emit",
+        "insn_len": 3,
+        "template": "T_JVM_GETFIELD",
+        "category": "jvm_ic"
+      },
+      {
+        "opcode": "0xBE",
+        "name": "arraylength",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JVM_ARRAYLEN",
+        "category": "jvm_mem"
+      },
+      {
+        "opcode": "0xC4",
+        "name": "wide",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_jvm_wide_set",
+        "template": "T_JVM_WIDE_PFX",
+        "category": "jvm_pfx"
+      }
+    ]
+  },
+  "cam_rules": [],
+  "parsevm_program": [
+    {
+      "label": "p_jvm_wide_set",
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 1
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 1
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "p_jvm_idx_u1_u2",
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0x01",
+      "expect": "0x01"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_j_w2"
+    },
+    {
+      "op": "PEEK",
+      "dst": 0,
+      "offset": 0,
+      "width": 1,
+      "cond_mode": 0
+    },
+    {
+      "op": "CONSUME",
+      "aux_imm8": 1
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 1
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "_j_w2",
+      "op": "PEEK",
+      "dst": 0,
+      "offset": 0,
+      "width": 2,
+      "cond_mode": 0
+    },
+    {
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 0
+    },
+    {
+      "op": "CONSUME",
+      "aux_imm8": 2
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 1
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "p_jvm_iinc",
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0x01",
+      "expect": "0x01"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_j_iinc_w"
+    },
+    {
+      "op": "PEEK",
+      "dst": 0,
+      "offset": 0,
+      "width": 1,
+      "cond_mode": 0
+    },
+    {
+      "op": "CONSUME",
+      "aux_imm8": 2
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 1
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "_j_iinc_w",
+      "op": "PEEK",
+      "dst": 0,
+      "offset": 0,
+      "width": 2,
+      "cond_mode": 0
+    },
+    {
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 0
+    },
+    {
+      "op": "CONSUME",
+      "aux_imm8": 4
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 1
+    },
+    {
+      "op": "ACCEPT"
+    }
+  ],
+  "emitter_templates": {
+    "T_JVM_ICONST": {
+      "id": 0,
+      "category": "jvm_stack",
+      "foldable": true,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 16,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "stack_push",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "32b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JVM_ILOAD": {
+      "id": 1,
+      "category": "jvm_local",
+      "foldable": true,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 16,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "local_get",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "32b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JVM_ISTORE": {
+      "id": 2,
+      "category": "jvm_local",
+      "foldable": true,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 1,
+      "push_arity": 0,
+      "guest_len_min": 1,
+      "guest_len_max": 16,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "local_set",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "32b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JVM_IALOAD": {
+      "id": 3,
+      "category": "jvm_mem",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 2,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 16,
+      "linmem_guard": true,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "linmem_load",
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "MEM_LW",
+          "width": "32b",
+          "bounds_guard": true
+        }
+      ]
+    },
+    "T_JVM_IASTORE": {
+      "id": 4,
+      "category": "jvm_mem",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 3,
+      "push_arity": 0,
+      "guest_len_min": 1,
+      "guest_len_max": 16,
+      "linmem_guard": true,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "linmem_store",
+          "uop_class": "UOP_STORE",
+          "rva23_op": "MEM_SW",
+          "width": "32b",
+          "bounds_guard": true
+        }
+      ]
+    },
+    "T_JVM_DUP": {
+      "id": 5,
+      "category": "jvm_stack",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 1,
+      "push_arity": 2,
+      "guest_len_min": 1,
+      "guest_len_max": 16,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "stack_push",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JVM_IADD": {
+      "id": 6,
+      "category": "jvm_alu",
+      "foldable": true,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 2,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 16,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "fold_binop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_ADDW",
+          "width": "32b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JVM_ISUB": {
+      "id": 7,
+      "category": "jvm_alu",
+      "foldable": true,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 2,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 16,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "fold_binop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SUBW",
+          "width": "32b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JVM_IMUL": {
+      "id": 8,
+      "category": "jvm_alu",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 2,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 16,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "fold_binop",
+          "uop_class": "UOP_MULDIV",
+          "rva23_op": "MD_MULW",
+          "width": "32b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JVM_ISHIFT": {
+      "id": 9,
+      "category": "jvm_alu",
+      "foldable": true,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 2,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 16,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "fold_binop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SRLW",
+          "width": "32b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JVM_IBIT": {
+      "id": 10,
+      "category": "jvm_alu",
+      "foldable": true,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 2,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 16,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "fold_binop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_XOR",
+          "width": "32b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JVM_IINC": {
+      "id": 11,
+      "category": "jvm_local",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 1,
+      "guest_len_max": 16,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "local_set",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_ADDW",
+          "width": "32b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JVM_IFEQ": {
+      "id": 12,
+      "category": "jvm_br",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 1,
+      "push_arity": 0,
+      "guest_len_min": 1,
+      "guest_len_max": 16,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_EQ",
+          "width": "32b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JVM_IF_ICMP": {
+      "id": 13,
+      "category": "jvm_br",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 2,
+      "push_arity": 0,
+      "guest_len_min": 1,
+      "guest_len_max": 16,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_NE",
+          "width": "32b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JVM_GOTO": {
+      "id": 14,
+      "category": "jvm_br",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 1,
+      "guest_len_max": 16,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_JAL",
+          "width": "32b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JVM_IRETURN": {
+      "id": 15,
+      "category": "jvm_br",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 1,
+      "push_arity": 0,
+      "guest_len_min": 1,
+      "guest_len_max": 16,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_RET",
+          "width": "32b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JVM_GETFIELD": {
+      "id": 16,
+      "category": "jvm_ic",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 1,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 16,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "shape_ic_guard",
+          "shape_off": 0,
+          "expect_shape": "0x11",
+          "deopt_id": 3,
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "MEM_LD",
+          "width": "64b"
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "MEM_LW",
+          "width": "32b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JVM_ARRAYLEN": {
+      "id": 17,
+      "category": "jvm_mem",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 1,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 16,
+      "linmem_guard": true,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "linmem_load",
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "MEM_LW",
+          "width": "32b",
+          "bounds_guard": true
+        }
+      ]
+    },
+    "T_JVM_WIDE_PFX": {
+      "id": 18,
+      "category": "jvm_pfx",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": false,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 1,
+      "guest_len_max": 1,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "BR_NOP",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    }
+  },
+  "signature": {
+    "algorithm": "sha256+crc32",
+    "pack_hash": "0x765cf229",
+    "crc32": "0x98cb1d35",
+    "sha256": "29f25c7617379d22da379d714142f30df971fc8154654254685ba202995059c6"
+  }
+}

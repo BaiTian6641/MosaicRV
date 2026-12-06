@@ -1,0 +1,614 @@
+{
+  "schema_version": 2,
+  "pack_name": "lua54_v1",
+  "isa_family": "lua54_bytecode_v1",
+  "version": "2.5.0",
+  "manifest_magic": "0x43484d34",
+  "target_core": "MosaicRV W4-Chimera-Omni",
+  "r01_compliance": "zero_hardcoded_external_isa_generic_dynamic_pack_only",
+  "pack_req_ztso": 0,
+  "spec_provenance": {
+    "summary": "Lua 5.4 32-bit iABC/iABx/isJ bytecode + VReg-Window + NaN-box tag_guard_eq + GETFIELD shape_ic_guard",
+    "mode_val": "0x16"
+  },
+  "omni_config": {
+    "endian_be": false,
+    "pkt_buf_mode": false,
+    "pkt_fast": false,
+    "be_extract": false,
+    "ustate_mode": 3,
+    "vreg_win": true,
+    "vreg_acc": false,
+    "vec_vlen256": false
+  },
+  "hw_caps_req": [
+    "PARSEVM_HYBRID_CAM",
+    "MICROVM_ATOMIC_MACRO",
+    "AUX6_BIT_PERMUTE_PACK",
+    "FAST_DONE_FOLD",
+    "CAP_SRAM_LUT_256",
+    "CAP_VM_FETCH_16B",
+    "CAP_PMLEN16"
+  ],
+  "budgets": {
+    "ParseStepBudget": 128,
+    "ShortExpansionMax": 8,
+    "OverflowCamEntries": 32
+  },
+  "stack_rat": {
+    "enabled": false,
+    "depth": 16,
+    "local_slots": 16,
+    "temp_ssa_regs": 8,
+    "folding": false
+  },
+  "linmem_guard": {
+    "enabled": false,
+    "addr_bits": 48,
+    "guard_width_bits": 66,
+    "page_bytes": 4096
+  },
+  "macro_boundary": {
+    "min_bytes": 4,
+    "max_bytes": 4,
+    "atomic_rollback": true,
+    "sys_intercept_cause": 22,
+    "aux6_rename": false,
+    "pmlen16": true
+  },
+  "sram_lut": {
+    "op_shift": 0,
+    "op_mask": "0x7F",
+    "mode_val": "0x16",
+    "mode_mask": "0xFF",
+    "entries": [
+      {
+        "opcode": "0x00",
+        "name": "MOVE",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_LUA_MOVE",
+        "category": "lua_vreg"
+      },
+      {
+        "opcode": "0x01",
+        "name": "LOADI",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_LUA_LOADI",
+        "category": "lua_const"
+      },
+      {
+        "opcode": "0x03",
+        "name": "LOADK",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_LUA_LOADK",
+        "category": "lua_const"
+      },
+      {
+        "opcode": "0x0E",
+        "name": "GETFIELD",
+        "delegate_tier": "parsevm",
+        "insn_len": 4,
+        "parse_entry": "p_lua_iabc",
+        "template": "T_LUA_GETFIELD",
+        "category": "lua_ic"
+      },
+      {
+        "opcode": "0x15",
+        "name": "ADDI",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_LUA_ALU_INT",
+        "category": "lua_alu"
+      },
+      {
+        "opcode": "0x20",
+        "name": "SHRI",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_LUA_ALU_INT",
+        "category": "lua_alu"
+      },
+      {
+        "opcode": "0x21",
+        "name": "SHLI",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_LUA_ALU_INT",
+        "category": "lua_alu"
+      },
+      {
+        "opcode": "0x22",
+        "name": "ADD",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_LUA_ALU_INT",
+        "category": "lua_alu"
+      },
+      {
+        "opcode": "0x23",
+        "name": "SUB",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_LUA_ALU_INT",
+        "category": "lua_alu"
+      },
+      {
+        "opcode": "0x24",
+        "name": "MUL",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_LUA_MUL_INT",
+        "category": "lua_alu"
+      },
+      {
+        "opcode": "0x29",
+        "name": "BAND",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_LUA_ALU_INT",
+        "category": "lua_alu"
+      },
+      {
+        "opcode": "0x2A",
+        "name": "BOR",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_LUA_ALU_INT",
+        "category": "lua_alu"
+      },
+      {
+        "opcode": "0x2B",
+        "name": "BXOR",
+        "delegate_tier": "parsevm",
+        "insn_len": 4,
+        "parse_entry": "p_lua_iabc",
+        "template": "T_LUA_ALU_INT",
+        "category": "lua_alu"
+      },
+      {
+        "opcode": "0x2E",
+        "name": "MMBIN",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_LUA_MMBIN",
+        "category": "lua_ctrl"
+      },
+      {
+        "opcode": "0x2F",
+        "name": "MMBINI",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_LUA_MMBIN",
+        "category": "lua_ctrl"
+      },
+      {
+        "opcode": "0x38",
+        "name": "JMP",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_LUA_JMP",
+        "category": "lua_br"
+      },
+      {
+        "opcode": "0x39",
+        "name": "EQ",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_LUA_CMP_SKIP",
+        "category": "lua_br"
+      },
+      {
+        "opcode": "0x3A",
+        "name": "LT",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_LUA_CMP_SKIP",
+        "category": "lua_br"
+      },
+      {
+        "opcode": "0x3B",
+        "name": "LE",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_LUA_CMP_SKIP",
+        "category": "lua_br"
+      },
+      {
+        "opcode": "0x48",
+        "name": "RETURN1",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_LUA_RETURN1",
+        "category": "lua_br"
+      },
+      {
+        "opcode": "0x49",
+        "name": "FORLOOP",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_LUA_FORLOOP",
+        "category": "lua_loop"
+      },
+      {
+        "opcode": "0x4A",
+        "name": "FORPREP",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_LUA_FORPREP",
+        "category": "lua_loop"
+      }
+    ]
+  },
+  "cam_rules": [],
+  "parsevm_program": [
+    {
+      "label": "p_lua_iabc",
+      "op": "PEEK_LE",
+      "dst": 1,
+      "offset": 0,
+      "nbytes": 4,
+      "cond_mode": 5
+    },
+    {
+      "op": "EXTRACT",
+      "dst": 0,
+      "src": 1,
+      "offset": 7,
+      "width": 8,
+      "cond_mode": 0
+    },
+    {
+      "op": "EXTRACT",
+      "dst": 1,
+      "src": 1,
+      "offset": 16,
+      "width": 8,
+      "cond_mode": 0
+    },
+    {
+      "op": "EXTRACT",
+      "dst": 2,
+      "src": 1,
+      "offset": 24,
+      "width": 8,
+      "cond_mode": 0
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT"
+    }
+  ],
+  "emitter_templates": {
+    "T_LUA_MOVE": {
+      "id": 0,
+      "category": "lua_vreg",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_LUA_LOADI": {
+      "id": 1,
+      "category": "lua_const",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_LUA_LOADK": {
+      "id": 2,
+      "category": "lua_const",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "MEM_LD",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_LUA_GETFIELD": {
+      "id": 3,
+      "category": "lua_ic",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "shape_ic_guard",
+          "shape_off": 8,
+          "expect_shape": "0x201",
+          "deopt_id": 2,
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "MEM_LD",
+          "width": "64b"
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "MEM_LD",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_LUA_ALU_INT": {
+      "id": 4,
+      "category": "lua_alu",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "tag_guard_eq",
+          "mask_imm": "0xFFFF",
+          "expect_imm": "0xFFF8",
+          "deopt_id": 1,
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SNE",
+          "width": "64b"
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_ADD",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_LUA_MUL_INT": {
+      "id": 5,
+      "category": "lua_alu",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "tag_guard_eq",
+          "mask_imm": "0xFFFF",
+          "expect_imm": "0xFFF8",
+          "deopt_id": 1,
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SNE",
+          "width": "64b"
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_MULDIV",
+          "rva23_op": "MD_MUL",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_LUA_MMBIN": {
+      "id": 6,
+      "category": "lua_ctrl",
+      "foldable": true,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "BR_NOP",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_LUA_JMP": {
+      "id": 7,
+      "category": "lua_br",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_JAL",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_LUA_CMP_SKIP": {
+      "id": 8,
+      "category": "lua_br",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "tag_guard_eq",
+          "mask_imm": "0xFFFF",
+          "expect_imm": "0xFFF8",
+          "deopt_id": 1,
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SNE",
+          "width": "64b"
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_NE",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_LUA_FORPREP": {
+      "id": 9,
+      "category": "lua_loop",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "tag_guard_eq",
+          "mask_imm": "0xFFFF",
+          "expect_imm": "0xFFF8",
+          "deopt_id": 1,
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SNE",
+          "width": "64b"
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SUB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_LUA_FORLOOP": {
+      "id": 10,
+      "category": "lua_loop",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "tag_guard_eq",
+          "mask_imm": "0xFFFF",
+          "expect_imm": "0xFFF8",
+          "deopt_id": 1,
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SNE",
+          "width": "64b"
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_ADD",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_LUA_RETURN1": {
+      "id": 11,
+      "category": "lua_br",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_RET",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    }
+  },
+  "signature": {
+    "algorithm": "sha256+crc32",
+    "pack_hash": "0xbe47615b",
+    "crc32": "0xf069e375",
+    "sha256": "5b6147bee827702db0dda6e06f0fdb9daa1e94e4a195dbd14c6f71b2d6b78baa"
+  }
+}

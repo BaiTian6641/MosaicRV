@@ -1,0 +1,939 @@
+{
+  "schema_version": 2,
+  "pack_name": "js_v8_v1",
+  "isa_family": "v8_ignition_bytecode_v1",
+  "version": "2.5.0",
+  "manifest_magic": "0x43484d34",
+  "target_core": "MosaicRV W4-Chimera-Omni",
+  "r01_compliance": "zero_hardcoded_external_isa_generic_dynamic_pack_only",
+  "pack_req_ztso": 0,
+  "spec_provenance": {
+    "summary": "Node V8 Ignition bytecode + VReg-Window + Temp_Acc + Wide/ExtraWide ustate_mode=3 + Smi tag_guard_eq + Map* shape_ic_guard",
+    "mode_val": "0x17"
+  },
+  "omni_config": {
+    "endian_be": false,
+    "pkt_buf_mode": false,
+    "pkt_fast": false,
+    "be_extract": false,
+    "ustate_mode": 3,
+    "vreg_win": true,
+    "vreg_acc": true,
+    "vec_vlen256": false
+  },
+  "hw_caps_req": [
+    "PARSEVM_HYBRID_CAM",
+    "MICROVM_ATOMIC_MACRO",
+    "AUX6_BIT_PERMUTE_PACK",
+    "FAST_DONE_FOLD",
+    "CAP_SRAM_LUT_256",
+    "CAP_VM_FETCH_16B",
+    "CAP_LINMEM_GUARD",
+    "CAP_PARSEVM_PREFIX",
+    "CAP_PMLEN16"
+  ],
+  "budgets": {
+    "ParseStepBudget": 128,
+    "ShortExpansionMax": 8,
+    "OverflowCamEntries": 32
+  },
+  "stack_rat": {
+    "enabled": false,
+    "depth": 16,
+    "local_slots": 16,
+    "temp_ssa_regs": 8,
+    "folding": false
+  },
+  "linmem_guard": {
+    "enabled": true,
+    "addr_bits": 32,
+    "guard_width_bits": 66,
+    "page_bytes": 4096
+  },
+  "macro_boundary": {
+    "min_bytes": 1,
+    "max_bytes": 10,
+    "atomic_rollback": true,
+    "sys_intercept_cause": 22,
+    "aux6_rename": false,
+    "pmlen16": true
+  },
+  "sram_lut": {
+    "op_shift": 0,
+    "op_mask": "0xFF",
+    "mode_val": "0x17",
+    "mode_mask": "0xFF",
+    "entries": [
+      {
+        "opcode": "0x00",
+        "name": "Wide",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_js_wide",
+        "template": "T_JS_WIDE_PFX",
+        "category": "js_pfx"
+      },
+      {
+        "opcode": "0x01",
+        "name": "ExtraWide",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_js_xwide",
+        "template": "T_JS_WIDE_PFX",
+        "category": "js_pfx"
+      },
+      {
+        "opcode": "0x0B",
+        "name": "Ldar",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_JS_LDAR",
+        "category": "js_acc"
+      },
+      {
+        "opcode": "0x0C",
+        "name": "LdaZero",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JS_LDAZERO",
+        "category": "js_const"
+      },
+      {
+        "opcode": "0x0D",
+        "name": "LdaSmi",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_JS_LDASMI",
+        "category": "js_const"
+      },
+      {
+        "opcode": "0x13",
+        "name": "LdaConstant",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_JS_LDACONST",
+        "category": "js_const"
+      },
+      {
+        "opcode": "0x33",
+        "name": "GetNamedProperty",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_JS_GETNAMEDPROP",
+        "category": "js_ic"
+      },
+      {
+        "opcode": "0x35",
+        "name": "GetKeyedProperty",
+        "delegate_tier": "emit",
+        "insn_len": 3,
+        "template": "T_JS_GETKEYEDPROP",
+        "category": "js_mem"
+      },
+      {
+        "opcode": "0x40",
+        "name": "Add",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_js_2op_scale",
+        "template": "T_JS_ADD_SUB",
+        "category": "js_alu"
+      },
+      {
+        "opcode": "0x41",
+        "name": "Sub",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_js_2op_scale",
+        "template": "T_JS_ADD_SUB",
+        "category": "js_alu"
+      },
+      {
+        "opcode": "0x42",
+        "name": "Mul",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_js_2op_scale",
+        "template": "T_JS_MUL",
+        "category": "js_alu"
+      },
+      {
+        "opcode": "0x47",
+        "name": "BitwiseXor",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_js_2op_scale",
+        "template": "T_JS_BIT_SMI",
+        "category": "js_alu"
+      },
+      {
+        "opcode": "0x4D",
+        "name": "AddSmi",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_js_2op_scale",
+        "template": "T_JS_ADD_SUB",
+        "category": "js_alu"
+      },
+      {
+        "opcode": "0x4F",
+        "name": "MulSmi",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_js_2op_scale",
+        "template": "T_JS_MUL",
+        "category": "js_alu"
+      },
+      {
+        "opcode": "0x53",
+        "name": "BitwiseOrSmi",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_js_2op_scale",
+        "template": "T_JS_BIT_SMI",
+        "category": "js_alu"
+      },
+      {
+        "opcode": "0x55",
+        "name": "BitwiseAndSmi",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_js_2op_scale",
+        "template": "T_JS_BIT_SMI",
+        "category": "js_alu"
+      },
+      {
+        "opcode": "0x58",
+        "name": "ShiftRightLogicalSmi",
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_js_2op_scale",
+        "template": "T_JS_BIT_SMI",
+        "category": "js_alu"
+      },
+      {
+        "opcode": "0x59",
+        "name": "Inc",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_JS_INC",
+        "category": "js_alu"
+      },
+      {
+        "opcode": "0x77",
+        "name": "TestLessThan",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_JS_TEST_LT",
+        "category": "js_br"
+      },
+      {
+        "opcode": "0x95",
+        "name": "JumpLoop",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_JS_JUMP_LOOP",
+        "category": "js_br"
+      },
+      {
+        "opcode": "0x96",
+        "name": "Jump",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_JS_JUMP",
+        "category": "js_br"
+      },
+      {
+        "opcode": "0xA4",
+        "name": "JumpIfToBooleanFalse",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_JS_JUMP_IF",
+        "category": "js_br"
+      },
+      {
+        "opcode": "0xA6",
+        "name": "JumpIfFalse",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_JS_JUMP_IF",
+        "category": "js_br"
+      },
+      {
+        "opcode": "0xB7",
+        "name": "Return",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JS_RETURN",
+        "category": "js_br"
+      },
+      {
+        "opcode": "0xC3",
+        "name": "Star15",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JS_STAR",
+        "category": "js_acc"
+      },
+      {
+        "opcode": "0xC4",
+        "name": "Star14",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JS_STAR",
+        "category": "js_acc"
+      },
+      {
+        "opcode": "0xC5",
+        "name": "Star13",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JS_STAR",
+        "category": "js_acc"
+      },
+      {
+        "opcode": "0xC6",
+        "name": "Star12",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JS_STAR",
+        "category": "js_acc"
+      },
+      {
+        "opcode": "0xC7",
+        "name": "Star11",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JS_STAR",
+        "category": "js_acc"
+      },
+      {
+        "opcode": "0xC8",
+        "name": "Star10",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JS_STAR",
+        "category": "js_acc"
+      },
+      {
+        "opcode": "0xC9",
+        "name": "Star9",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JS_STAR",
+        "category": "js_acc"
+      },
+      {
+        "opcode": "0xCA",
+        "name": "Star8",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JS_STAR",
+        "category": "js_acc"
+      },
+      {
+        "opcode": "0xCB",
+        "name": "Star7",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JS_STAR",
+        "category": "js_acc"
+      },
+      {
+        "opcode": "0xCC",
+        "name": "Star6",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JS_STAR",
+        "category": "js_acc"
+      },
+      {
+        "opcode": "0xCD",
+        "name": "Star5",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JS_STAR",
+        "category": "js_acc"
+      },
+      {
+        "opcode": "0xCE",
+        "name": "Star4",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JS_STAR",
+        "category": "js_acc"
+      },
+      {
+        "opcode": "0xCF",
+        "name": "Star3",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JS_STAR",
+        "category": "js_acc"
+      },
+      {
+        "opcode": "0xD0",
+        "name": "Star2",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JS_STAR",
+        "category": "js_acc"
+      },
+      {
+        "opcode": "0xD1",
+        "name": "Star1",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JS_STAR",
+        "category": "js_acc"
+      },
+      {
+        "opcode": "0xD2",
+        "name": "Star0",
+        "delegate_tier": "emit",
+        "insn_len": 1,
+        "template": "T_JS_STAR",
+        "category": "js_acc"
+      }
+    ]
+  },
+  "cam_rules": [],
+  "parsevm_program": [
+    {
+      "label": "p_js_wide",
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 1
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 1
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "p_js_xwide",
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 2
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 1
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "p_js_2op_scale",
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x01"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_js_2op_w"
+    },
+    {
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x02"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_js_2op_xw"
+    },
+    {
+      "op": "CONSUME",
+      "aux_imm8": 2
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 1
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "_js_2op_w",
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 0
+    },
+    {
+      "op": "CONSUME",
+      "aux_imm8": 4
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 1
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "_js_2op_xw",
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 0
+    },
+    {
+      "op": "CONSUME",
+      "aux_imm8": 8
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 1
+    },
+    {
+      "op": "ACCEPT"
+    }
+  ],
+  "emitter_templates": {
+    "T_JS_WIDE_PFX": {
+      "id": 0,
+      "category": "js_pfx",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 1,
+      "guest_len_max": 1,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "BR_NOP",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JS_LDAR": {
+      "id": 1,
+      "category": "js_acc",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 1,
+      "guest_len_max": 5,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JS_STAR": {
+      "id": 2,
+      "category": "js_acc",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 1,
+      "guest_len_max": 3,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JS_LDAZERO": {
+      "id": 3,
+      "category": "js_const",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 1,
+      "guest_len_max": 1,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_ZERO",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JS_LDASMI": {
+      "id": 4,
+      "category": "js_const",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 2,
+      "guest_len_max": 5,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JS_LDACONST": {
+      "id": 5,
+      "category": "js_const",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 2,
+      "guest_len_max": 5,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "MEM_LD",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JS_GETNAMEDPROP": {
+      "id": 6,
+      "category": "js_ic",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 10,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "shape_ic_guard",
+          "shape_off": 0,
+          "expect_shape": "0x301",
+          "deopt_id": 2,
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "MEM_LD",
+          "width": "64b"
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "MEM_LD",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JS_GETKEYEDPROP": {
+      "id": 7,
+      "category": "js_mem",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 3,
+      "guest_len_max": 7,
+      "linmem_guard": true,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "linmem_load",
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "MEM_LW",
+          "width": "32b",
+          "bounds_guard": true
+        }
+      ]
+    },
+    "T_JS_ADD_SUB": {
+      "id": 8,
+      "category": "js_alu",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 3,
+      "guest_len_max": 7,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "tag_guard_eq",
+          "mask_imm": "0x1",
+          "expect_imm": "0x0",
+          "deopt_id": 1,
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SNE",
+          "width": "64b"
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_ADD",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JS_MUL": {
+      "id": 9,
+      "category": "js_alu",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 3,
+      "guest_len_max": 7,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "tag_guard_eq",
+          "mask_imm": "0x1",
+          "expect_imm": "0x0",
+          "deopt_id": 1,
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SNE",
+          "width": "64b"
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_MULDIV",
+          "rva23_op": "MD_MUL",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JS_BIT_SMI": {
+      "id": 10,
+      "category": "js_alu",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 3,
+      "guest_len_max": 9,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "tag_guard_eq",
+          "mask_imm": "0x1",
+          "expect_imm": "0x0",
+          "deopt_id": 1,
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SNE",
+          "width": "64b"
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_AND",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JS_INC": {
+      "id": 11,
+      "category": "js_alu",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 2,
+      "guest_len_max": 5,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "tag_guard_eq",
+          "mask_imm": "0x1",
+          "expect_imm": "0x0",
+          "deopt_id": 1,
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SNE",
+          "width": "64b"
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_ADD",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JS_TEST_LT": {
+      "id": 12,
+      "category": "js_br",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 8,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "tag_guard_eq",
+          "mask_imm": "0x1",
+          "expect_imm": "0x0",
+          "deopt_id": 1,
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SNE",
+          "width": "64b"
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SLT",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JS_JUMP_LOOP": {
+      "id": 13,
+      "category": "js_br",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 10,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_JAL",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JS_JUMP": {
+      "id": 14,
+      "category": "js_br",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 2,
+      "guest_len_max": 5,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_JAL",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JS_JUMP_IF": {
+      "id": 15,
+      "category": "js_br",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 2,
+      "guest_len_max": 5,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_EQ",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_JS_RETURN": {
+      "id": 16,
+      "category": "js_br",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 1,
+      "guest_len_max": 1,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_RET",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    }
+  },
+  "signature": {
+    "algorithm": "sha256+crc32",
+    "pack_hash": "0x8321f0c1",
+    "crc32": "0x980a8fa2",
+    "sha256": "c1f021836a75e997dedb5c3ff5964f140bc42d2debd885488e96c5462215a1ba"
+  }
+}
