@@ -1,0 +1,57 @@
+[tasks]
+prove_44
+prove_42
+bmc_44
+bmc_42
+cover_44
+cover_42
+cover_buddy_44
+cover_buddy_42
+
+[options]
+prove_44: mode prove
+prove_44: depth 3
+prove_42: mode prove
+prove_42: depth 3
+bmc_44: mode bmc
+bmc_44: depth 15
+bmc_42: mode bmc
+bmc_42: depth 15
+cover_44: mode cover
+cover_44: depth 24
+cover_42: mode cover
+cover_42: depth 24
+cover_buddy_44: mode cover
+cover_buddy_44: depth 36
+cover_buddy_42: mode cover
+cover_buddy_42: depth 36
+
+[engines]
+prove_44: smtbmc --nopresat z3
+prove_42: smtbmc --nopresat z3
+bmc_44: abc bmc3
+bmc_42: abc bmc3
+cover_44: smtbmc --nopresat z3
+cover_42: smtbmc --nopresat z3
+cover_buddy_44: smtbmc --nopresat z3
+cover_buddy_42: smtbmc --nopresat z3
+
+[script]
+prove_44: read -formal -sv -DFORMAL_MOXOR_BANK -DFORMAL_PROVE_ONLY -DFORMAL_DATA_WAYS=4 -I. mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv l2_moxor_bank_coherence.sv
+prove_42: read -formal -sv -DFORMAL_MOXOR_BANK -DFORMAL_PROVE_ONLY -DFORMAL_DATA_WAYS=2 -I. mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv l2_moxor_bank_coherence.sv
+bmc_44: read -formal -sv -DFORMAL_MOXOR_BANK -DFORMAL_DATA_WAYS=4 -I. mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv l2_moxor_bank_coherence.sv
+bmc_42: read -formal -sv -DFORMAL_MOXOR_BANK -DFORMAL_DATA_WAYS=2 -I. mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv l2_moxor_bank_coherence.sv
+cover_44: read -formal -sv -DFORMAL_MOXOR_BANK -DFORMAL_COVER -DFORMAL_DATA_WAYS=4 -I. mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv l2_moxor_bank_coherence.sv
+cover_42: read -formal -sv -DFORMAL_MOXOR_BANK -DFORMAL_COVER -DFORMAL_DATA_WAYS=2 -I. mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv l2_moxor_bank_coherence.sv
+cover_buddy_44: read -formal -sv -DFORMAL_MOXOR_BANK -DFORMAL_COVER -DFORMAL_COVER_BUDDY -DFORMAL_DATA_WAYS=4 -I. mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv l2_moxor_bank_coherence.sv
+cover_buddy_42: read -formal -sv -DFORMAL_MOXOR_BANK -DFORMAL_COVER -DFORMAL_COVER_BUDDY -DFORMAL_DATA_WAYS=2 -I. mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv l2_moxor_bank_coherence.sv
+prep -flatten -top l2_moxor_bank_coherence
+memory_map
+opt -full
+
+[files]
+rtl/common/mosaic_icg.sv
+rtl/common/mosaic_sram_1rw.sv
+rtl/core/mosaic_l2_xor_comp.sv
+rtl/core/mosaic_l2_bank.sv
+formal/l2_moxor_bank_coherence.sv

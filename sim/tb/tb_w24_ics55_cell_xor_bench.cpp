@@ -50,6 +50,242 @@
 #include <unordered_set>
 #include <vector>
 
+#ifdef PROD_ROB_AUDIT_MODE
+#include "Vmosaic_rob.h"
+
+double sc_time_stamp() { return 0.0; }
+
+namespace {
+
+int RunDirectedProdMosaicRobAudit() {
+  struct LiveEntry {
+    int idx;
+    uint8_t gen;
+    uint64_t pc;
+  };
+
+  auto dut = std::make_unique<Vmosaic_rob>();
+  int checks = 0;
+
+  auto tick = [&]() {
+    dut->clk = 0;
+    dut->eval();
+    dut->clk = 1;
+    dut->eval();
+    dut->clk = 0;
+    dut->eval();
+  };
+
+  auto clear_alloc = [&]() {
+    for (int l = 0; l < 4; ++l) {
+      dut->alloc_valid[l] = 0;
+      dut->alloc_num_uops[l] = 0;
+      dut->alloc_pc[l] = 0;
+      dut->alloc_open[l] = 0;
+      dut->alloc_exc[l] = 0;
+      dut->alloc_tag[l] = 0;
+    }
+  };
+
+  auto set_pc = [&](int lane, uint64_t pc) {
+    dut->alloc_valid[lane] = 1;
+    dut->alloc_num_uops[lane] = 1;
+    dut->alloc_pc[lane] = pc;
+    dut->alloc_open[lane] = 0;
+    dut->alloc_exc[lane] = 0;
+    dut->alloc_tag[lane] = 0;
+  };
+
+  auto require_ok = [&](bool cond, const char* msg) {
+    if (!cond) {
+      std::cerr << "FAIL [PROD_MOSAIC_ROB]: " << msg << "\n";
+      std::exit(1);
+    }
+    ++checks;
+  };
+
+  std::vector<LiveEntry> live;
+  auto read_all_live = [&]() {
+    for (const auto& e : live) {
+      dut->rd_index_i = static_cast<uint8_t>(e.idx);
+      dut->obs_index = static_cast<uint8_t>(e.idx);
+      dut->eval();
+      const bool ok = dut->obs_valid && (dut->obs_pc == e.pc) && (dut->rd_pc_o == e.pc);
+      if (!ok) {
+        std::cerr << "FAIL [PROD_MOSAIC_ROB]: PC readback idx=" << e.idx
+                  << " expected=0x" << std::hex << e.pc
+                  << " obs=0x" << dut->obs_pc
+                  << " rd=0x" << dut->rd_pc_o << std::dec << "\n";
+      }
+      require_ok(ok, "live ROB PC readback (obs_pc + rd_pc_o)");
+    }
+  };
+
+  dut->rst = 1;
+  clear_alloc();
+  for (int l = 0; l < 4; ++l) {
+    dut->retire_req[l] = 0;
+  }
+  dut->flush_valid = 0;
+  dut->flush_all_i = 0;
+  dut->flush_tid_i = 0;
+  dut->partial_flush_valid = 0;
+  dut->partial_flush_keep_idx = 0;
+  dut->pflush_tid_i = 0;
+  dut->alloc_tid_i = 0;
+  dut->ret_tid_i = 0;
+  dut->status_tid_i = 0;
+  dut->smt_occ_pack_en_i = 0;
+  dut->close_valid = 0;
+  dut->close_index = 0;
+  dut->close_gen = 0;
+  dut->cmp_valid = 0;
+  dut->cmp_index = 0;
+  dut->cmp_gen = 0;
+  dut->cmp_uop = 0;
+  dut->cmp_exc = 0;
+  dut->cmp1_valid = 0;
+  dut->cmp1_index = 0;
+  dut->cmp1_gen = 0;
+  dut->cmp1_uop = 0;
+  dut->cmp1_exc = 0;
+  dut->cmpx_valid = 0;
+  dut->cmpx_index = 0;
+  dut->cmpx_gen = 0;
+  dut->cmpx_uop = 0;
+  dut->cmpx_exc = 0;
+  dut->rd_index_i = 0;
+  dut->obs_index = 0;
+  tick();
+  tick();
+  dut->rst = 0;
+  tick();
+
+  require_ok(dut->o_free == 128 && dut->o_occupied == 0, "reset ROB geometry == 128 free / 0 occupied");
+
+  auto alloc_batch = [&](const std::array<uint64_t, 4>& pcs) {
+    for (int l = 0; l < 4; ++l) {
+      set_pc(l, pcs[static_cast<size_t>(l)]);
+    }
+    dut->eval();
+    for (int l = 0; l < 4; ++l) {
+      require_ok(dut->alloc_ok[l] != 0, "expected 4-lane ROB allocation accepted");
+      live.push_back(LiveEntry{static_cast<int>(dut->alloc_index[l]),
+                               static_cast<uint8_t>(dut->alloc_gen[l]),
+                               pcs[static_cast<size_t>(l)]});
+    }
+    tick();
+    clear_alloc();
+    dut->eval();
+    read_all_live();
+  };
+
+  auto pg = [](unsigned p, unsigned off) -> uint64_t {
+    return 0xFFFFFFC000000000ULL + (static_cast<uint64_t>(p) << 12) + static_cast<uint64_t>(off);
+  };
+
+  // 1. Allocate 16 instructions across 16 distinct 4 KiB pages (occupying 16/128 ROB entries
+  //    and all 16 active page-table entries).
+  for (unsigned g = 0; g < 4; ++g) {
+    std::array<uint64_t, 4> pcs{};
+    for (unsigned l = 0; l < 4; ++l) {
+      pcs[l] = pg(4u * g + l, (g + 1u) * 32u + 2u * l);
+    }
+    alloc_batch(pcs);
+  }
+  require_ok(dut->o_occupied == 16, "16 entries occupied across 16 distinct pages");
+
+  // 2. Prove 17th distinct active page backpressures cleanly (`alloc_ok[0] == 0`),
+  //    whereas an existing active page (`pg(0, 0x80)`) remains allocatable (`alloc_ok[0] == 1`).
+  set_pc(0, pg(16, 2));
+  dut->eval();
+  const unsigned occ_at_bp  = static_cast<unsigned>(dut->o_occupied);
+  const unsigned free_at_bp = static_cast<unsigned>(dut->o_free);
+  const unsigned p17_ok     = static_cast<unsigned>(dut->alloc_ok[0]);
+  require_ok(p17_ok == 0, "17th distinct active page backpressures cleanly (alloc_ok[0]==0)");
+
+  set_pc(0, pg(0, 0x80));
+  dut->eval();
+  require_ok(dut->alloc_ok[0] == 1, "existing active page remains allocatable while 16 pages live");
+  clear_alloc();
+  dut->eval();
+  read_all_live();
+
+  // 3. Partial flush retaining oldest 8 entries -> frees 8 younger page-table entries cleanly,
+  //    allowing 8 brand-new pages + 4 mixed repeated/new-page entries to allocate cleanly.
+  dut->partial_flush_valid = 1;
+  dut->partial_flush_keep_idx = static_cast<uint8_t>(live[7].idx);
+  tick();
+  dut->partial_flush_valid = 0;
+  live.resize(8);
+  dut->eval();
+  require_ok(dut->o_occupied == 8, "partial flush retains exact 8 older entries");
+  read_all_live();
+
+  for (unsigned g = 0; g < 2; ++g) {
+    std::array<uint64_t, 4> pcs{};
+    for (unsigned l = 0; l < 4; ++l) {
+      pcs[l] = pg(16u + g * 4u + l, 0xFF8u + 2u * l);
+    }
+    alloc_batch(pcs);
+  }
+  alloc_batch({pg(0, 0xFFE), pg(3, 0x020), pg(3, 0x024), pg(20, 0x000)});
+  require_ok(live.size() == 20 && dut->o_occupied == 20, "20 live entries after partial-flush reuse");
+
+  // 4. Mark oldest 4 entries complete and retire 4-wide (`4-alloc / 4-retire`), freeing page refcounts.
+  for (int k = 0; k < 4; ++k) {
+    dut->cmp_valid = 1;
+    dut->cmp_index = static_cast<uint8_t>(live[static_cast<size_t>(k)].idx);
+    dut->cmp_gen   = live[static_cast<size_t>(k)].gen;
+    dut->cmp_uop   = 0;
+    dut->cmp_exc   = 0;
+    tick();
+  }
+  dut->cmp_valid = 0;
+  for (int l = 0; l < 4; ++l) {
+    dut->retire_req[l] = 1;
+  }
+  dut->eval();
+  for (int l = 0; l < 4; ++l) {
+    require_ok(dut->retire_ack[l] != 0 &&
+               dut->head_pc[l] == live[static_cast<size_t>(l)].pc,
+               "4-wide retire PC matches golden ROB head");
+  }
+  tick();
+  for (int l = 0; l < 4; ++l) {
+    dut->retire_req[l] = 0;
+  }
+  live.erase(live.begin(), live.begin() + 4);
+  dut->eval();
+  require_ok(dut->o_occupied == 16, "4-wide retire decrements occupancy to 16");
+  read_all_live();
+
+  // 5. Full flush -> occupancy=0, free=128, followed by 4-lane cross-page + same-page readback.
+  dut->flush_valid = 1;
+  tick();
+  dut->flush_valid = 0;
+  live.clear();
+  dut->eval();
+  require_ok(dut->o_occupied == 0 && dut->o_free == 128, "full flush resets occupancy=0, free=128");
+  alloc_batch({pg(24, 0xFFE), pg(25, 0x000), pg(25, 0x002), pg(25, 0x006)});
+
+  std::cout << "[PROD_MOSAIC_ROB] PASS: reset_free=128, 16_pages_occ=" << occ_at_bp
+            << " (o_free=" << free_at_bp << ", 17th_new_page_alloc_ok=" << p17_ok
+            << "), partial_flush+reuse_live=20, 4wide_retire=PASS, full_flush_cross_page=PASS ("
+            << checks << " checks)\n";
+  dut->final();
+  return 0;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+  Verilated::commandArgs(argc, argv);
+  return RunDirectedProdMosaicRobAudit();
+}
+
+#else // !PROD_ROB_AUDIT_MODE
+
 #include "Vics55_cell_xor_bench_top.h"
 
 namespace {
@@ -350,6 +586,16 @@ struct WorkloadMetrics {
   uint64_t iq_mismatches = 0;
   uint64_t rob_mismatches = 0;
   uint64_t flush_checks = 0;
+  uint64_t iq_active_cycles = 0;
+  uint64_t iq_resident_bundle_sum = 0;
+  uint32_t iq_max_resident_bundles = 0;
+  uint32_t iq_max_used_slots = 0;
+  uint64_t iq_push_attempts = 0;
+  uint64_t iq_push_accepts = 0;
+  uint64_t iq_slot_stalls = 0;
+  uint64_t iq_fallback_stalls = 0;
+  double iq_avg_resident_bundles = 0.0;
+  double iq_accept_rate_pct = 100.0;
   double stream_payload_comp_ratio = 1.0;
   double fair_basepc_stream_comp_ratio = 1.0;
   double effective_iq_capacity_gain = 1.0;
@@ -494,6 +740,115 @@ bool VerifyAllFiveCellPrimitives(Vics55_cell_xor_bench_top* top,
   *out_vectors_checked = kIters;
   *out_icg_rst_ungate_checks = icg_rst_checks;
   return mismatches == 0;
+}
+
+// ============================================================================
+// Part 1b: Directed XOR-IQ 2-Cross-Page Backpressure & Raw-PC Slot Verification
+// Proves: "2 cross-page fetch bundles occupying only 2/32 payload slots still
+// backpressure next same-page bundle" (RAW_PC_SLOTS=2 exhausted while 30/32
+// payload slots remain free), and popping 1 bundle immediately clears stall.
+// ============================================================================
+bool VerifyDirectedXorIqCrossPageBackpressure(Vics55_cell_xor_bench_top* top,
+                                              uint32_t* out_used_at_bp,
+                                              uint32_t* out_bundles_at_bp) {
+  top->rst_i = 1;
+  top->iq_push_valid_i = 0;
+  top->iq_push_count_i = 0;
+  top->iq_pop_count_i  = 0;
+  top->iq_flush_i      = 0;
+  top->iq_hold_i       = 0;
+  top->rob_alloc_valid_i      = 0;
+  top->rob_alloc_count_i      = 0;
+  top->rob_retire_valid_i     = 0;
+  top->rob_retire_count_i     = 0;
+  top->rob_ckpt_alloc_valid_i = 0;
+  top->rob_ckpt_free_valid_i  = 0;
+  top->rob_rollback_valid_i   = 0;
+  top->rob_flush_i            = 0;
+  Tick(top);
+  Tick(top);
+  top->rst_i = 0;
+  top->eval();
+
+  auto make_2insn = [](uint64_t base_pc, uint32_t w0, uint32_t w1) {
+    Bundle b{};
+    b.count   = 2;
+    b.pc[0]   = base_pc;
+    b.pc[1]   = base_pc + 4ULL;
+    b.bits[0] = w0;
+    b.bits[1] = w1;
+    b.len[0]  = 4;
+    b.len[1]  = 4;
+    return b;
+  };
+
+  // Bundle 0 crosses 4 KiB boundary 0x0FFC -> 0x1000 (consumes 1 payload slot + 1 raw_pc slot)
+  const Bundle b0 = make_2insn(0x0FFCULL, 0x00000013U, 0x00100093U);
+  // Bundle 1 crosses 4 KiB boundary 0x2FFC -> 0x3000 (consumes 1 payload slot + 2nd raw_pc slot)
+  const Bundle b1 = make_2insn(0x2FFCULL, 0x00000013U, 0x00200113U);
+  // Bundle 2 is sequential same-page 0x4000 -> 0x4004 (still requires push_ready_o)
+  const Bundle b2 = make_2insn(0x4000ULL, 0x00300193U, 0x00400213U);
+
+  SetPushBundle(top, b0, true);
+  top->eval();
+  if (!top->iq_push_ready_o) return false;
+  Tick(top);
+
+  SetPushBundle(top, b1, true);
+  top->eval();
+  if (!top->iq_push_ready_o) return false;
+  Tick(top);
+
+  // Offer same-page bundle b2: used_slots == 2/32, bundle_count == 2, push_ready_o MUST be 0!
+  SetPushBundle(top, b2, true);
+  top->eval();
+  *out_used_at_bp    = top->iq_used_slots_o;
+  *out_bundles_at_bp = top->iq_bundle_count_o;
+  if (top->iq_used_slots_o != 2 || top->iq_bundle_count_o != 2 || top->iq_push_ready_o != 0) {
+    return false;
+  }
+
+  // Verify head readback of b0 BEFORE popping, then pop b0 (pop_count=2)
+  if ((top->iq_out_valid_o & 0x3U) != 0x3U ||
+      GetOutPc(top, 0) != b0.pc[0] || GetOutInsn(top, 0) != b0.bits[0] ||
+      GetOutPc(top, 1) != b0.pc[1] || GetOutInsn(top, 1) != b0.bits[1]) {
+    return false;
+  }
+  SetPushBundle(top, Bundle{}, false);
+  top->iq_pop_count_i = 2;
+  Tick(top);
+  top->iq_pop_count_i = 0;
+
+  // Now 1 raw_pc slot freed: used_slots == 1, bundle_count == 1, push_ready_o MUST recover to 1!
+  SetPushBundle(top, b2, true);
+  top->eval();
+  if (top->iq_used_slots_o != 1 || top->iq_bundle_count_o != 1 || top->iq_push_ready_o != 1) {
+    return false;
+  }
+  Tick(top); // pushes b2 cleanly
+
+  // Drain b1 (head bundle, 2 lanes) then b2 (next head bundle, 2 lanes) bit-exact!
+  SetPushBundle(top, Bundle{}, false);
+  top->eval();
+  if ((top->iq_out_valid_o & 0xFU) != 0x3U ||
+      GetOutPc(top, 0) != b1.pc[0] || GetOutInsn(top, 0) != b1.bits[0] ||
+      GetOutPc(top, 1) != b1.pc[1] || GetOutInsn(top, 1) != b1.bits[1]) {
+    return false;
+  }
+  top->iq_pop_count_i = 2;
+  Tick(top);
+  top->iq_pop_count_i = 0;
+  top->eval();
+  if ((top->iq_out_valid_o & 0xFU) != 0x3U ||
+      GetOutPc(top, 0) != b2.pc[0] || GetOutInsn(top, 0) != b2.bits[0] ||
+      GetOutPc(top, 1) != b2.pc[1] || GetOutInsn(top, 1) != b2.bits[1]) {
+    return false;
+  }
+  top->iq_pop_count_i = 2;
+  Tick(top);
+  top->iq_pop_count_i = 0;
+  top->eval();
+  return top->iq_empty_o && (top->iq_used_slots_o == 0) && (top->iq_bundle_count_o == 0);
 }
 
 // ============================================================================
@@ -741,6 +1096,27 @@ WorkloadMetrics RunWorkloadOnRtl(Vics55_cell_xor_bench_top* top,
     const bool iq_did_push = (try_push && top->iq_push_ready_o);
     const bool ck_did_alloc = (!do_rb && try_ck_alloc && top->rob_ckpt_alloc_ready_o);
 
+    m.iq_active_cycles++;
+    m.iq_resident_bundle_sum += top->iq_bundle_count_o;
+    if (top->iq_bundle_count_o > m.iq_max_resident_bundles) {
+      m.iq_max_resident_bundles = top->iq_bundle_count_o;
+    }
+    if (top->iq_used_slots_o > m.iq_max_used_slots) {
+      m.iq_max_used_slots = top->iq_used_slots_o;
+    }
+    if (try_push) {
+      m.iq_push_attempts++;
+      if (top->iq_push_ready_o) {
+        m.iq_push_accepts++;
+      } else if (top->iq_used_slots_o <= 30) {
+        // Free payload slots >= 2 (`used_slots <= 30`), so backpressure came from
+        // the 2-entry raw-PC fallback table or 4-entry page table!
+        m.iq_fallback_stalls++;
+      } else {
+        m.iq_slot_stalls++;
+      }
+    }
+
     Tick(top);
 
     // Update golden IQ model
@@ -885,6 +1261,14 @@ WorkloadMetrics RunWorkloadOnRtl(Vics55_cell_xor_bench_top* top,
     m.fair_basepc_ff_per_held_bundle = iso_fair_ffs / m.effective_bundles_held;
     m.physical_ff_efficiency_vs_fair_basepc = iso_fair_ffs / kXorIqPhysicalFfs;
   }
+  if (m.iq_active_cycles > 0) {
+    m.iq_avg_resident_bundles = static_cast<double>(m.iq_resident_bundle_sum) /
+                                static_cast<double>(m.iq_active_cycles);
+  }
+  if (m.iq_push_attempts > 0) {
+    m.iq_accept_rate_pct = 100.0 * static_cast<double>(m.iq_push_accepts) /
+                           static_cast<double>(m.iq_push_attempts);
+  }
   if (m.raw_bus_toggles > 0) {
     m.toggle_reduction_pct = 100.0 *
         (static_cast<double>(m.raw_bus_toggles) - static_cast<double>(m.comp_bus_toggles)) /
@@ -933,6 +1317,16 @@ int main(int argc, char** argv) {
             << " (" << cell_vecs << " vectors, " << icg_rst_checks
             << " ICG reset-ungate checks, 0 warmup skip)\n";
   if (!cells_ok) return 1;
+
+  uint32_t bp_used_slots = 0;
+  uint32_t bp_bundles    = 0;
+  const bool xpage_bp_ok = VerifyDirectedXorIqCrossPageBackpressure(
+      top.get(), &bp_used_slots, &bp_bundles);
+  std::cout << "[XOR_IQ_DIRECTED] 2 cross-page bundles occupied " << bp_used_slots
+            << "/32 payload slots (bundles=" << bp_bundles
+            << "), next same-page bundle push_ready=0, pop->push_ready=1: "
+            << (xpage_bp_ok ? "PASS" : "FAIL") << "\n";
+  if (!xpage_bp_ok) return 1;
 
   if (quick_mutant_check) {
     auto r64_insns = BuildRisc64GuestContainerStream();
@@ -1039,6 +1433,10 @@ int main(int argc, char** argv) {
               << " payCR=" << std::setprecision(2) << r.stream_payload_comp_ratio << "x"
               << " fairCR=" << std::setprecision(2) << r.fair_basepc_stream_comp_ratio << "x"
               << " physFF=" << std::setprecision(2) << r.physical_ff_efficiency_vs_fair_basepc << "x"
+              << " resBnd=" << std::setprecision(2) << r.iq_avg_resident_bundles
+              << "(max=" << r.iq_max_resident_bundles << ")"
+              << " acc=" << std::setprecision(1) << r.iq_accept_rate_pct << "%"
+              << " fbStl=" << r.iq_fallback_stalls
               << " tog=" << std::setprecision(1) << std::setw(5) << r.toggle_reduction_pct << "%"
               << " rb=" << std::setw(3) << r.rob_rollbacks_checked
               << "(st=" << r.rob_same_tail_rollbacks_checked << ")"
@@ -1144,6 +1542,12 @@ int main(int argc, char** argv) {
     ofs << "      \"fair_basepc_stream_comp_ratio\": " << std::setprecision(4) << r.fair_basepc_stream_comp_ratio << ",\n";
     ofs << "      \"effective_iq_capacity_gain\": " << std::setprecision(4) << r.effective_iq_capacity_gain << ",\n";
     ofs << "      \"effective_bundles_held\": " << std::setprecision(2) << r.effective_bundles_held << ",\n";
+    ofs << "      \"iq_avg_resident_bundles\": " << std::setprecision(3) << r.iq_avg_resident_bundles << ",\n";
+    ofs << "      \"iq_max_resident_bundles\": " << r.iq_max_resident_bundles << ",\n";
+    ofs << "      \"iq_max_used_slots\": " << r.iq_max_used_slots << ",\n";
+    ofs << "      \"iq_accept_rate_pct\": " << std::setprecision(2) << r.iq_accept_rate_pct << ",\n";
+    ofs << "      \"iq_raw_pc_fallback_stalls\": " << r.iq_fallback_stalls << ",\n";
+    ofs << "      \"iq_slot_stalls\": " << r.iq_slot_stalls << ",\n";
     ofs << "      \"physical_ff_per_held_bundle\": " << std::setprecision(2) << r.physical_ff_per_held_bundle << ",\n";
     ofs << "      \"fair_basepc_ff_per_held_bundle\": " << std::setprecision(2) << r.fair_basepc_ff_per_held_bundle << ",\n";
     ofs << "      \"physical_ff_efficiency_vs_fair_basepc\": " << std::setprecision(4) << r.physical_ff_efficiency_vs_fair_basepc << ",\n";
@@ -1171,3 +1575,5 @@ int main(int argc, char** argv) {
             << out_json << "\n";
   return 0;
 }
+
+#endif // !PROD_ROB_AUDIT_MODE

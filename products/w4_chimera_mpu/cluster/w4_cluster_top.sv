@@ -84,6 +84,8 @@ module w4_cluster_top #(
     localparam int unsigned               XLEN              = mosaic_cfg_pkg::MOSAIC_XLEN,
     localparam int unsigned               CORE_W            = (NUM_CORES <= 1) ? 1 : $clog2(NUM_CORES),
     localparam int unsigned               BANK_W            = (NUM_BANKS <= 1) ? 1 : $clog2(NUM_BANKS),
+    localparam int unsigned               L2_SET_W          = (L2_SETS <= 1) ? 1 : $clog2(L2_SETS),
+    localparam int unsigned               L2_DWAY_W         = (L2_WAYS <= 1) ? 1 : $clog2(L2_WAYS),
     localparam int unsigned               DOM_W             = (NUM_DOMAINS <= 1) ? 1 : $clog2(NUM_DOMAINS),
     localparam int unsigned               PPN_W             = PA_W - 12,
     localparam int unsigned               NUM_PODS_EFF      = (NUM_CORES >= 2) ? (NUM_CORES >> 1) : 1,
@@ -282,6 +284,40 @@ module w4_cluster_top #(
     output logic [NUM_CORES*XLEN-1:0]         core_arch_pc_flat_o,
     output logic [63:0]                       mailbox0_o,
     output logic [63:0]                       mailbox1_o
+`ifdef MOSAIC_L2_CLUSTER_AUDIT_PORTS
+    ,
+    input  logic                              l2_mbist_en_i            = 1'b0,
+    input  logic [BANK_W-1:0]                 l2_mbist_bank_i          = '0,
+    input  logic                              l2_mbist_ce_i            = 1'b0,
+    input  logic                              l2_mbist_we_i            = 1'b0,
+    input  logic [2:0]                        l2_mbist_sub_i           = 3'd0,
+    input  logic [L2_DWAY_W-1:0]              l2_mbist_way_i           = '0,
+    input  logic [L2_SET_W-1:0]               l2_mbist_set_i           = '0,
+    input  logic [71:0]                       l2_mbist_wdata_i         = 72'd0,
+    output logic [71:0]                       l2_mbist_rdata_o,
+    output logic [NUM_BANKS*8-1:0]            l2_bank_subbank_ce_o,
+    output logic [NUM_BANKS-1:0]              l2_bank_ras_healed_obs_o,
+    output logic [NUM_BANKS-1:0]              l2_bank_ras_refetch_obs_o,
+    output logic [NUM_BANKS-1:0]              l2_bank_ras_uncorr_obs_o,
+    output logic [31:0]                       l2_zero_hits_obs_o,
+    output logic [NUM_CORES-1:0]              l2_tl_d_fire_obs_o,
+    output logic [NUM_CORES*4-1:0]            l2_tl_d_link_beats_obs_o,
+    output logic [NUM_CORES*3-1:0]            l2_tl_d_enc_mode_obs_o,
+    input  logic [NUM_CORES-1:0]              tlc_probe_dirty_i        = '0,
+    input  logic [NUM_CORES*512-1:0]          tlc_probe_wb_line_i      = '0,
+    input  logic [NUM_CORES-1:0]              tlc_rel_req_valid_i      = '0,
+    input  logic [NUM_CORES-1:0]              tlc_rel_req_dirty_i      = '0,
+    input  logic [NUM_CORES*3-1:0]            tlc_rel_req_param_i      = '0,
+    input  logic [NUM_CORES*3-1:0]            tlc_rel_req_size_i       = '0,
+    input  logic [NUM_CORES*XLEN-1:0]         tlc_rel_req_addr_i       = '0,
+    input  logic [NUM_CORES*512-1:0]          tlc_rel_req_line_i       = '0,
+    input  logic [NUM_CORES-1:0]              tlc_c_stall_i            = '0,
+    output logic [NUM_CORES-1:0]              tlc_c_beat_fire_obs_o,
+    output logic [NUM_CORES-1:0]              tlc_rel_ack_fire_obs_o,
+    input  logic                              l2_tpl64_wr_valid_i      = 1'b0,
+    input  logic [1:0]                        l2_tpl64_wr_idx_i        = 2'd0,
+    input  logic [63:0]                       l2_tpl64_wr_data_i       = 64'd0
+`endif
 );
 
   // =========================================================================
@@ -1498,20 +1534,31 @@ module w4_cluster_top #(
   logic [NUM_CORES-1:0]           l2_ztso_snoop_busy_c;
 
   for (genvar m = 0; m < NUM_CORES; m = m + 1) begin : g_tl_bridge
-    logic [XLEN-1:0] br_a_addr_w;
-    logic [XLEN-1:0] br_c_addr_w;
-    logic [XLEN-1:0] br_c_data_w;
-    logic            br_snoop_v_w;
-    logic            br_snoop_all_w;
-    logic [XLEN-1:0] br_snoop_pa_w;
-    logic            br_imem_req_v_c;
-    logic            br_imem_req_r_w;
+    logic [XLEN-1:0]      br_a_addr_w;
+    logic                 br_c_valid_w;
+    logic                 br_c_ready_c;
+    logic [2:0]           br_c_opcode_w;
+    logic [2:0]           br_c_param_w;
+    logic [2:0]           br_c_size_w;
+    logic [TL_SRC_W-1:0]  br_c_source_w;
+    logic [XLEN-1:0]      br_c_addr_w;
+    logic [XLEN-1:0]      br_c_data_w;
+    logic                 br_c_is_burst64_c;
+    logic                 br_c_ext_stall_c;
+    logic [2:0]           c_asm_cnt_q;
+    logic [447:0]         c_asm_buf_q;
+    logic                 br_snoop_v_w;
+    logic                 br_snoop_all_w;
+    logic [XLEN-1:0]      br_snoop_pa_w;
+    logic                 br_imem_req_v_c;
+    logic                 br_imem_req_r_w;
 
     /* verilator lint_off UNUSEDSIGNAL */
     logic br_a_corrupt_w, br_c_corrupt_w;
     logic unused_br_hi;
     assign unused_br_hi = br_a_corrupt_w ^ br_c_corrupt_w ^
-                          (|br_a_addr_w[XLEN-1:PA_W]) ^ (|br_c_addr_w[XLEN-1:PA_W]);
+                          (|br_a_addr_w[XLEN-1:PA_W]) ^ (|br_c_addr_w[XLEN-1:PA_W]) ^
+                          (|L2_SET_W'(0)) ^ (|L2_DWAY_W'(0));
     /* verilator lint_on UNUSEDSIGNAL */
 
     // Gate new instruction fetch admission cleanly when hart is debug-halted
@@ -1591,12 +1638,12 @@ module w4_cluster_top #(
         .tl_b_size_i       (l2_tl_b_size[m*3 +: 3]),
         .tl_b_source_i     (l2_tl_b_source[m*TL_SRC_W +: TL_SRC_W]),
         .tl_b_address_i    ({{(XLEN-PA_W){1'b0}}, l2_tl_b_addr[m*PA_W +: PA_W]}),
-        .tl_c_valid_o      (l2_tl_c_valid[m]),
-        .tl_c_ready_i      (l2_tl_c_ready[m]),
-        .tl_c_opcode_o     (l2_tl_c_opcode[m*3 +: 3]),
-        .tl_c_param_o      (l2_tl_c_param[m*3 +: 3]),
-        .tl_c_size_o       (l2_tl_c_size[m*3 +: 3]),
-        .tl_c_source_o     (l2_tl_c_source[m*TL_SRC_W +: TL_SRC_W]),
+        .tl_c_valid_o      (br_c_valid_w),
+        .tl_c_ready_i      (br_c_ready_c),
+        .tl_c_opcode_o     (br_c_opcode_w),
+        .tl_c_param_o      (br_c_param_w),
+        .tl_c_size_o       (br_c_size_w),
+        .tl_c_source_o     (br_c_source_w),
         .tl_c_address_o    (br_c_addr_w),
         .tl_c_data_o       (br_c_data_w),
         .tl_c_corrupt_o    (br_c_corrupt_w),
@@ -1613,11 +1660,83 @@ module w4_cluster_top #(
         .tl_e_valid_o      (l2_tl_e_valid[m]),
         .tl_e_ready_i      (l2_tl_e_ready[m]),
         .tl_e_sink_o       (l2_tl_e_sink[m*TL_SINK_W +: TL_SINK_W])
+`ifdef MOSAIC_L2_CLUSTER_AUDIT_PORTS
+        ,
+        .probe_dirty_i     (tlc_probe_dirty_i[m]),
+        .probe_wb_line_i   (tlc_probe_wb_line_i[m*512 +: 512]),
+        .rel_req_valid_i   (tlc_rel_req_valid_i[m]),
+        .rel_req_dirty_i   (tlc_rel_req_dirty_i[m]),
+        .rel_req_param_i   (tlc_rel_req_param_i[m*3 +: 3]),
+        .rel_req_size_i    (tlc_rel_req_size_i[m*3 +: 3]),
+        .rel_req_source_i  (TL_SRC_W'(1)),
+        .rel_req_addr_i    (tlc_rel_req_addr_i[m*XLEN +: XLEN]),
+        .rel_req_line_i    (tlc_rel_req_line_i[m*512 +: 512])
+`endif
     );
 
-    assign l2_tl_a_addr[m*PA_W +: PA_W]   = br_a_addr_w[PA_W-1:0];
-    assign l2_tl_c_addr[m*PA_W +: PA_W]   = br_c_addr_w[PA_W-1:0];
-    assign l2_tl_c_line[m*512 +: 512]     = {8{br_c_data_w}};
+    // True 8-Beat 64b -> 512b TileLink TL-C Channel C Line Assembler
+    // Collects beats 0..6 into `c_asm_buf_q` and presents `{beat7, c_asm_buf_q}`
+    // atomically on beat 7 with full backpressure support (`br_c_ready_c`).
+`ifdef MOSAIC_L2_CLUSTER_AUDIT_PORTS
+    assign br_c_ext_stall_c = tlc_c_stall_i[m];
+`else
+    assign br_c_ext_stall_c = 1'b0;
+`endif
+    assign br_c_is_burst64_c = ((br_c_opcode_w == 3'd5) || (br_c_opcode_w == 3'd7)) &&
+                               (br_c_size_w == 3'd6);
+
+    always_ff @(posedge clk_i) begin : ff_c_line_asm
+      if (sys_rst_sync_c) begin
+        c_asm_cnt_q <= 3'd0;
+        c_asm_buf_q <= 448'd0;
+      end else if (br_c_valid_w && br_c_ready_c) begin
+        if (br_c_is_burst64_c) begin
+          if (c_asm_cnt_q != 3'd7) begin
+            c_asm_buf_q[c_asm_cnt_q*64 +: 64] <= br_c_data_w;
+            c_asm_cnt_q                       <= c_asm_cnt_q + 3'd1;
+          end else begin
+            c_asm_cnt_q <= 3'd0;
+          end
+        end else begin
+          c_asm_cnt_q <= 3'd0;
+        end
+      end
+    end
+
+    always_comb begin : comb_c_line_asm
+      logic [511:0] single_beat_line_v;
+      single_beat_line_v                           = 512'd0;
+      single_beat_line_v[br_c_addr_w[5:3]*64 +: 64] = br_c_data_w;
+
+      l2_tl_c_opcode[m*3 +: 3]              = br_c_opcode_w;
+      l2_tl_c_param[m*3 +: 3]               = br_c_param_w;
+      l2_tl_c_size[m*3 +: 3]                = br_c_size_w;
+      l2_tl_c_source[m*TL_SRC_W +: TL_SRC_W] = br_c_source_w;
+      l2_tl_c_addr[m*PA_W +: PA_W]          = br_c_addr_w[PA_W-1:0];
+
+      if (br_c_is_burst64_c) begin
+        if (c_asm_cnt_q != 3'd7) begin
+          l2_tl_c_valid[m]             = 1'b0;
+          br_c_ready_c                 = !br_c_ext_stall_c;
+          l2_tl_c_line[m*512 +: 512]   = {br_c_data_w, c_asm_buf_q};
+        end else begin
+          l2_tl_c_valid[m]             = br_c_valid_w && !br_c_ext_stall_c;
+          br_c_ready_c                 = l2_tl_c_ready[m] && !br_c_ext_stall_c;
+          l2_tl_c_line[m*512 +: 512]   = {br_c_data_w, c_asm_buf_q};
+        end
+      end else begin
+        l2_tl_c_valid[m]             = br_c_valid_w && !br_c_ext_stall_c;
+        br_c_ready_c                 = l2_tl_c_ready[m] && !br_c_ext_stall_c;
+        l2_tl_c_line[m*512 +: 512]   = single_beat_line_v;
+      end
+    end
+
+    assign l2_tl_a_addr[m*PA_W +: PA_W] = br_a_addr_w[PA_W-1:0];
+`ifdef MOSAIC_L2_CLUSTER_AUDIT_PORTS
+    assign tlc_c_beat_fire_obs_o[m]  = br_c_valid_w && br_c_ready_c;
+    assign tlc_rel_ack_fire_obs_o[m] = l2_tl_d_valid[m] && l2_tl_d_ready[m] &&
+                                       (l2_tl_d_opcode[m*3 +: 3] == 3'd6);
+`endif
 
     // Merge dirty-drain snoop, peer-store snoop, and L2 TL-B/Ztso snoop
     logic dr_snoop_this_c;
@@ -1733,10 +1852,17 @@ module w4_cluster_top #(
       .pod_home_master_i        ({CORE_W{1'b0}}),
       .pod_mode_rebind_i        (1'b0),
       .pod_rebind_owner_i       ({CORE_W{1'b0}}),
+`ifdef MOSAIC_L2_CLUSTER_AUDIT_PORTS
+      .tpl64_wr_valid_i         (l2_tpl64_wr_valid_i),
+      .tpl64_wr_dom_i           ({DOM_W{1'b0}}),
+      .tpl64_wr_idx_i           (l2_tpl64_wr_idx_i),
+      .tpl64_wr_data_i          (l2_tpl64_wr_data_i),
+`else
       .tpl64_wr_valid_i         (1'b0),
       .tpl64_wr_dom_i           ({DOM_W{1'b0}}),
       .tpl64_wr_idx_i           (2'd0),
       .tpl64_wr_data_i          (64'd0),
+`endif
       .tpl512_wr_valid_i        (1'b0),
       .tpl512_wr_dom_i          ({DOM_W{1'b0}}),
       .tpl512_wr_idx_i          (1'b0),
@@ -1845,7 +1971,30 @@ module w4_cluster_top #(
       .total_comp_16b_o         (l2_total_comp_16b_o),
       .total_comp_32b_o         (l2_total_comp_32b_o),
       .total_fastlane_hits_o    (l2_fl_hits_w)
+`ifdef MOSAIC_L2_CLUSTER_AUDIT_PORTS
+      ,
+      .mbist_en_i               (l2_mbist_en_i),
+      .mbist_bank_i             (l2_mbist_bank_i),
+      .mbist_ce_i               (l2_mbist_ce_i),
+      .mbist_we_i               (l2_mbist_we_i),
+      .mbist_sub_i              (l2_mbist_sub_i),
+      .mbist_way_i              (l2_mbist_way_i),
+      .mbist_set_i              (l2_mbist_set_i),
+      .mbist_wdata_i            (l2_mbist_wdata_i),
+      .mbist_rdata_o            (l2_mbist_rdata_o),
+      .bank_data_subbank_ce_o   (l2_bank_subbank_ce_o)
+`endif
   );
+
+`ifdef MOSAIC_L2_CLUSTER_AUDIT_PORTS
+  assign l2_bank_ras_healed_obs_o  = l2_bank_healed_w;
+  assign l2_bank_ras_refetch_obs_o = l2_bank_refetch_w;
+  assign l2_bank_ras_uncorr_obs_o  = l2_bank_ras_uncorr_w;
+  assign l2_zero_hits_obs_o        = l2_zero_hits_w;
+  assign l2_tl_d_fire_obs_o        = l2_tl_d_valid & l2_tl_d_ready;
+  assign l2_tl_d_link_beats_obs_o  = l2_tl_d_beats;
+  assign l2_tl_d_enc_mode_obs_o    = l2_tl_d_enc_mode;
+`endif
 
   // =========================================================================
   // 9. Cluster XVer/TMR/RAS & Coh-Sentinel Safety Subsystem

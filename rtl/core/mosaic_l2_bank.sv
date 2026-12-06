@@ -257,6 +257,24 @@ module mosaic_l2_bank #(
     output logic                            f_ids_valid_o,
     output logic                            f_c_served_o,
     output logic                            f_dirty_wb_committed_o
+`ifdef FORMAL_MOXOR_BANK
+    ,
+    output logic                            f_no_data_alias_o,
+    output logic                            f_healed_auth_ok_o,
+    output logic [PA_W-1:0]                 f_healed_addr_o,
+    output logic [DOM_W-1:0]                f_healed_dom_o,
+    output logic [511:0]                    f_healed_line_o,
+    output logic                            f_scrub_pend_o,
+    output logic                            f_scrub_exec_o,
+    output logic                            f_scrub_cancelled_o,
+    output logic                            f_scrub_target_ok_o,
+    output logic [PA_W-1:0]                 f_scrub_addr_o,
+    output logic [DOM_W-1:0]                f_scrub_dom_o,
+    output logic [511:0]                    f_scrub_line_o,
+    output logic                            f_buddy_wr_pend_o,
+    output logic                            f_axi_r_err_q_o,
+    output logic                            f_tag_install_pulse_o
+`endif
 `endif
 );
 
@@ -710,14 +728,48 @@ module mosaic_l2_bank #(
   assign data_subbank_ce_o = data_ce_c;
 
   // -------------------------------------------------------------------------
-  // Tag Metadata Arrays (Resettable valid bits; reset-free 1D payload arrays)
+  // Tag Metadata Arrays (Resettable valid & version bits; reset-free 1D payload)
   // -------------------------------------------------------------------------
-  localparam int unsigned TAG_META_W = TAG_W + 3 + 5 + DWAY_W + 1 + 1 + 1 + DOM_W;
-  // Packed Tag Metadata: {tag, enc_mode[2:0], enc_meta[4:0], data_way, dirty, ras_mirrored, buddy_mirrored, dom_id}
-  logic [TAG_WAYS-1:0]   tag_valid_q  [0:NUM_SETS-1];
-  logic [DOM_W-1:0]      tag_dom_q    [0:NUM_SETS-1][0:TAG_WAYS-1];
-  logic [TWAY_W-1:0]     repl_ptr_q   [0:NUM_SETS-1];
-  logic [TAG_META_W-1:0] tag_meta_mem_q [0:NUM_SETS*TAG_WAYS-1]; // Reset-free 1D payload array
+  localparam int unsigned TAG_META_W = TAG_W + 3 + 5 + DWAY_W + 1 + 1 + 1 + 1 + DOM_W;
+  // Packed Tag Metadata: {tag, enc_mode[2:0], enc_meta[4:0], data_way, data_half, dirty, ras_mirrored, buddy_mirrored, dom_id}
+  logic [TAG_WAYS-1:0]   tag_valid_q     [0:NUM_SETS-1];
+  logic [DOM_W-1:0]      tag_dom_q       [0:NUM_SETS-1][0:TAG_WAYS-1];
+  logic [7:0]            tag_ver_q       [0:NUM_SETS-1][0:TAG_WAYS-1];
+  logic [7:0]            alloc_ver_ctr_q [0:NUM_SETS-1];
+  logic [TWAY_W-1:0]     repl_ptr_q      [0:NUM_SETS-1];
+  logic [TAG_META_W-1:0] tag_meta_mem_q  [0:NUM_SETS*TAG_WAYS-1]; // Reset-free 1D payload array
+
+  // Per-Set Authentic ECC-Protected Buddy Tracker (for Dirty RAW_64B in RAS Mode)
+  logic [NUM_SETS-1:0]   buddy_valid_q;
+  logic [DWAY_W-1:0]     buddy_dway_q    [0:NUM_SETS-1];
+  logic [TWAY_W-1:0]     buddy_tway_q    [0:NUM_SETS-1];
+  logic [TAG_W-1:0]      buddy_tag_q     [0:NUM_SETS-1];
+  logic [DOM_W-1:0]      buddy_dom_q     [0:NUM_SETS-1];
+  logic [7:0]            buddy_ver_q     [0:NUM_SETS-1];
+
+  // Pending 1-cycle Buddy SRAM Write Queue
+  logic                  buddy_wr_pend_q;
+  logic [SET_W-1:0]      buddy_wr_set_q;
+  logic [DWAY_W-1:0]     buddy_wr_dway_q;
+  logic [TWAY_W-1:0]     buddy_wr_tway_q;
+  logic [TAG_W-1:0]      buddy_wr_tag_q;
+  logic [DOM_W-1:0]      buddy_wr_dom_q;
+  logic [7:0]            buddy_wr_ver_q;
+  logic [511:0]          buddy_wr_line_q;
+
+  // Pending 1-cycle MoXOR-RAS SRAM Scrub Writeback Queue (with live provenance revalidation)
+  logic                  scrub_pend_q;
+  logic [SET_W-1:0]      scrub_set_q;
+  logic [TWAY_W-1:0]     scrub_tway_q;
+  logic [DWAY_W-1:0]     scrub_dway_q;
+  logic                  scrub_half_q;
+  logic [TAG_W-1:0]      scrub_tag_q;
+  logic [DOM_W-1:0]      scrub_dom_q;
+  logic [7:0]            scrub_ver_q;
+  logic                  scrub_dirty_q;
+  logic [2:0]            scrub_mode_q;
+  logic                  scrub_ras_mir_q;
+  logic [511:0]          scrub_line_q;
 
   // Tag array write signals
   logic                 tag_we_c;
@@ -792,6 +844,8 @@ module mosaic_l2_bank #(
   logic                   hit_q;
   logic [TWAY_W-1:0]      hit_tway_q;
   logic [DWAY_W-1:0]      hit_dway_q;
+  logic                   hit_half_q;
+  logic [7:0]             hit_ver_q;
   logic [2:0]             hit_enc_mode_q;
   logic [4:0]             hit_enc_meta_q;
   logic                   hit_dirty_q;
@@ -806,12 +860,18 @@ module mosaic_l2_bank #(
   logic                   mshr_line_valid_q;
   // Wave 22 STA cut (S3 -> S4): Register Data SRAM ECC output before MoXOR decode
   logic                   sram_rd_pend_q;
+  logic                   buddy_rd_req_q;
+  logic                   buddy_rd_pend_q;
   logic                   s3_sram_valid_q;
   logic [511:0]           s3_sram_line_q;
   logic                   s3_sram_h0_dbe_q;
   logic                   s3_sram_h1_dbe_q;
+  logic                   s3_buddy_valid_q;
+  logic [511:0]           s3_buddy_line_q;
   logic [AXI_BEAT_W-1:0]  axi_beat_cnt_q;
   logic                   axi_ar_sent_q;
+  logic                   axi_r_err_q;
+  logic                   wb_err_rsp_q;
   logic [1:0]             grant_param_q;
   logic [SINK_W-1:0]      grant_sink_q;
   logic [15:0]            last_line_ver_q;
@@ -828,6 +888,10 @@ module mosaic_l2_bank #(
   logic [AXI_BEAT_W-1:0]  wb_beat_cnt_q;
   logic [LINE_ADDR_W-1:0] wb_addr_q;
   logic [511:0]           wb_line_q;
+  // 1-entry overflow queue for unsolicited Channel C ProbeAckData arriving while wb_active_q
+  logic                   wb_pend_q;
+  logic [LINE_ADDR_W-1:0] wb_pend_addr_q;
+  logic [511:0]           wb_pend_line_q;
 
   // Pending ReleaseAck (from voluntary Channel C Release/ReleaseData)
   logic                   rel_ack_pend_q;
@@ -984,6 +1048,8 @@ module mosaic_l2_bank #(
   logic                   tag_hit_c;
   logic [TWAY_W-1:0]      tag_hit_way_c;
   logic [DWAY_W-1:0]      tag_hit_dway_c;
+  logic                   tag_hit_half_c;
+  logic [7:0]             tag_hit_ver_c;
   logic [2:0]             tag_hit_mode_c;
   logic [4:0]             tag_hit_meta_c;
   logic                   tag_hit_dirty_c;
@@ -998,6 +1064,8 @@ module mosaic_l2_bank #(
     tag_hit_c         = 1'b0;
     tag_hit_way_c     = {TWAY_W{1'b0}};
     tag_hit_dway_c    = {DWAY_W{1'b0}};
+    tag_hit_half_c    = 1'b0;
+    tag_hit_ver_c     = 8'd0;
     tag_hit_mode_c    = 3'd5;
     tag_hit_meta_c    = 5'd0;
     tag_hit_dirty_c   = 1'b0;
@@ -1012,13 +1080,14 @@ module mosaic_l2_bank #(
       logic [2:0]            e_mode;
       logic [4:0]            e_meta;
       logic [DWAY_W-1:0]     e_dway;
+      logic                  e_half;
       logic                  e_dirty;
       logic                  e_ras;
       logic                  e_buddy;
       logic [DOM_W-1:0]      e_dom;
 
       entry_v = tag_meta_mem_q[{req_set_c, TWAY_W'(w)}];
-      {e_tag, e_mode, e_meta, e_dway, e_dirty, e_ras, e_buddy, e_dom} = entry_v;
+      {e_tag, e_mode, e_meta, e_dway, e_half, e_dirty, e_ras, e_buddy, e_dom} = entry_v;
 
       if (!tag_valid_q[req_set_c][w] && !found_inv_way) begin
         tag_alloc_way_c = TWAY_W'(w);
@@ -1029,6 +1098,8 @@ module mosaic_l2_bank #(
           tag_hit_c         = 1'b1;
           tag_hit_way_c     = TWAY_W'(w);
           tag_hit_dway_c    = e_dway;
+          tag_hit_half_c    = e_half;
+          tag_hit_ver_c     = tag_ver_q[req_set_c][w];
           tag_hit_mode_c    = e_mode;
           tag_hit_meta_c    = e_meta;
           tag_hit_dirty_c   = e_dirty;
@@ -1130,11 +1201,13 @@ module mosaic_l2_bank #(
   end
 
   // Pod-Elastic Local Home-Bank 3-Cycle Fast-Lane Eligibility
+  // Gated off while a 1-cycle buddy write or RAS scrub writeback is pending so S1/S2 leaves SRAM free
   assign pod_fastlane_ok_c = pod_fused_en_i &&
                              (req_master_q == pod_home_master_i) &&
                              prct_hit_c && (prct_st_c == PRCT_PRIV_CORE) &&
                              (prct_own_c == pod_home_master_i) &&
-                             tag_hit_c && !(|probe_targets_c) && !(|tl_c_valid_i);
+                             tag_hit_c && !(|probe_targets_c) && !(|tl_c_valid_i) &&
+                             !buddy_wr_pend_q && !scrub_pend_q;
 
   // -------------------------------------------------------------------------
   // Channel B Probe Selection (lowest set bit in probe_pend_mask_q)
@@ -1180,8 +1253,12 @@ module mosaic_l2_bank #(
     end
   endfunction
 
+  logic [3:0] base_qmask_rd_c;
   logic [3:0] active_qmask_rd_c;
-  assign active_qmask_rd_c = mode_to_qmask(hit_enc_mode_q, hit_ras_mir_q);
+  assign base_qmask_rd_c   = mode_to_qmask(hit_enc_mode_q, hit_ras_mir_q);
+  assign active_qmask_rd_c = (hit_half_q && !hit_ras_mir_q && (hit_enc_mode_q != 3'd5))
+                             ? {base_qmask_rd_c[1:0], 2'b00}
+                             : base_qmask_rd_c;
 
   // Helper to expand 4-bit quantum mask to 8-bit 64b sub-bank CE mask
   function automatic logic [7:0] qmask_to_subce(input logic [3:0] qm);
@@ -1190,16 +1267,186 @@ module mosaic_l2_bank #(
     end
   endfunction
 
-  // Writeback / refill / store data preparation -> MoXOR encoder
+  // -------------------------------------------------------------------------
+  // Dedicated Channel C Tag Lookup, Non-Aliasing Half-Way Slot Allocator,
+  // Buddy Partner-Way Selector & Scrub Provenance Revalidator
+  // -------------------------------------------------------------------------
+  logic [SET_W-1:0]      c_set_c;
+  logic [TAG_W-1:0]      c_tag_c;
+  logic                  c_matches_active_probe_c;
+  logic [DOM_W-1:0]      c_eff_dom_c;
+  logic                  c_avoid_mshr_c;
+  logic                  c_tag_hit_c;
+  logic [TWAY_W-1:0]     c_hit_tway_c;
+  logic [DWAY_W-1:0]     c_hit_dway_c;
+  logic                  c_hit_half_c;
+  logic [2:0]            c_hit_mode_c;
+  logic [TWAY_W-1:0]     c_alloc_tway_c;
+  logic [TWAY_W-1:0]     c_target_tway_c;
+
+  assign c_set_c = c_addr_c[6 +: SET_W];
+  assign c_tag_c = c_addr_c[PA_W-1 : 6+SET_W];
+  assign c_matches_active_probe_c =
+      c_is_probe_ack_c &&
+      ((fsm_q == ST_PROBE_SEND) || (fsm_q == ST_PROBE_WAIT)) &&
+      (c_addr_c[PA_W-1:6] == req_line_addr_c);
+  assign c_eff_dom_c = c_matches_active_probe_c ? req_dom_q : c_dom_c;
+  assign c_avoid_mshr_c =
+      (fsm_q != ST_IDLE) && (c_set_c == req_set_c) && !c_matches_active_probe_c;
+
+  always_comb begin : comb_c_tag_lookup
+    logic found_inv_c;
+    found_inv_c    = 1'b0;
+    c_tag_hit_c    = 1'b0;
+    c_hit_tway_c   = {TWAY_W{1'b0}};
+    c_hit_dway_c   = {DWAY_W{1'b0}};
+    c_hit_half_c   = 1'b0;
+    c_hit_mode_c   = 3'd5;
+    c_alloc_tway_c = repl_ptr_q[c_set_c];
+
+    if (c_avoid_mshr_c && (TAG_WAYS >= 2) && (c_alloc_tway_c == hit_tway_q)) begin
+      c_alloc_tway_c = hit_tway_q + {{(TWAY_W-1){1'b0}}, 1'b1};
+    end
+
+    for (int unsigned w = 0; w < TAG_WAYS; w = w + 1) begin
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic [TAG_META_W-1:0] entry_v;
+      logic [TAG_W-1:0]      e_tag;
+      logic [2:0]            e_mode;
+      logic [4:0]            e_meta;
+      logic [DWAY_W-1:0]     e_dway;
+      logic                  e_half;
+      logic                  e_dirty;
+      logic                  e_ras;
+      logic                  e_buddy;
+      logic [DOM_W-1:0]      e_dom;
+      /* verilator lint_on UNUSEDSIGNAL */
+
+      entry_v = tag_meta_mem_q[{c_set_c, TWAY_W'(w)}];
+      {e_tag, e_mode, e_meta, e_dway, e_half, e_dirty, e_ras, e_buddy, e_dom} = entry_v;
+
+      if (!tag_valid_q[c_set_c][w] && !found_inv_c &&
+          !(c_avoid_mshr_c && (TWAY_W'(w) == hit_tway_q))) begin
+        c_alloc_tway_c = TWAY_W'(w);
+        found_inv_c    = 1'b1;
+      end
+      if (tag_valid_q[c_set_c][w] && (e_tag == c_tag_c) && !c_tag_hit_c) begin
+        if (!strict_dom_iso_i || !STRICT_DOM_ISO || (e_dom == c_eff_dom_c)) begin
+          c_tag_hit_c  = 1'b1;
+          c_hit_tway_c = TWAY_W'(w);
+          c_hit_dway_c = e_dway;
+          c_hit_half_c = e_half;
+          c_hit_mode_c = e_mode;
+        end
+      end
+    end
+  end
+
+  assign c_target_tway_c = c_tag_hit_c ? c_hit_tway_c :
+                           (c_matches_active_probe_c ? hit_tway_q : c_alloc_tway_c);
+
+  // Live provenance revalidation for queued RAS scrub
+  logic        scrub_still_valid_c;
+  logic        scrub_cur_dirty_c;
+  logic        scrub_cur_buddy_c;
+  always_comb begin : comb_scrub_reval
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [TAG_META_W-1:0] sc_entry_v;
+    logic [TAG_W-1:0]      sc_tag;
+    logic [2:0]            sc_mode;
+    logic [4:0]            sc_meta;
+    logic [DWAY_W-1:0]     sc_dway;
+    logic                  sc_half;
+    logic                  sc_dirty;
+    logic                  sc_ras;
+    logic                  sc_buddy;
+    logic [DOM_W-1:0]      sc_dom;
+    /* verilator lint_on UNUSEDSIGNAL */
+
+    sc_entry_v = tag_meta_mem_q[{scrub_set_q, scrub_tway_q}];
+    {sc_tag, sc_mode, sc_meta, sc_dway, sc_half, sc_dirty, sc_ras, sc_buddy, sc_dom} = sc_entry_v;
+
+    scrub_cur_dirty_c   = sc_dirty;
+    scrub_cur_buddy_c   = sc_buddy;
+    scrub_still_valid_c = scrub_pend_q &&
+                          tag_valid_q[scrub_set_q][scrub_tway_q] &&
+                          (sc_mode != 3'd0) &&
+                          (sc_mode == scrub_mode_q) &&
+                          (sc_ras  == scrub_ras_mir_q) &&
+                          (sc_tag  == scrub_tag_q) &&
+                          (sc_dom  == scrub_dom_q) &&
+                          (sc_dway == scrub_dway_q) &&
+                          (sc_half == scrub_half_q) &&
+                          (tag_ver_q[scrub_set_q][scrub_tway_q] == scrub_ver_q);
+  end
+
+  // Live provenance revalidation for pending 1-cycle buddy SRAM write
+  logic buddy_wr_still_valid_c;
+  always_comb begin : comb_buddy_wr_reval
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [TAG_META_W-1:0] bw_entry_v;
+    logic [TAG_W-1:0]      bw_tag;
+    logic [2:0]            bw_mode;
+    logic [4:0]            bw_meta;
+    logic [DWAY_W-1:0]     bw_dway;
+    logic                  bw_half;
+    logic                  bw_dirty;
+    logic                  bw_ras;
+    logic                  bw_buddy;
+    logic [DOM_W-1:0]      bw_dom;
+    /* verilator lint_on UNUSEDSIGNAL */
+
+    bw_entry_v = tag_meta_mem_q[{buddy_wr_set_q, buddy_wr_tway_q}];
+    {bw_tag, bw_mode, bw_meta, bw_dway, bw_half, bw_dirty, bw_ras, bw_buddy, bw_dom} = bw_entry_v;
+
+    buddy_wr_still_valid_c = buddy_wr_pend_q &&
+                             (ras_mode_i != 2'b00) &&
+                             tag_valid_q[buddy_wr_set_q][buddy_wr_tway_q] &&
+                             (bw_mode == 3'd5) &&
+                             bw_dirty &&
+                             (bw_dway != buddy_wr_dway_q) &&
+                             (bw_tag  == buddy_wr_tag_q) &&
+                             (bw_dom  == buddy_wr_dom_q) &&
+                             (tag_ver_q[buddy_wr_set_q][buddy_wr_tway_q] == buddy_wr_ver_q);
+  end
+
+  // Authentic buddy hit check for active request in req_set_c
+  logic auth_buddy_hit_c;
+  assign auth_buddy_hit_c = (ras_mode_i != 2'b00) &&
+                            buddy_valid_q[req_set_c] &&
+                            (buddy_tway_q[req_set_c] == hit_tway_q) &&
+                            (buddy_tag_q[req_set_c]  == req_tag_c) &&
+                            (buddy_dom_q[req_set_c]  == req_dom_q) &&
+                            (buddy_ver_q[req_set_c]  == hit_ver_q);
+
+  // Writeback / refill / store / scrub data preparation -> MoXOR encoder
   logic [511:0] write_line_src_c;
   logic         c_dirty_write_c;
   logic         wb_needed_c;
+  logic         mshr_store_dirty_c;
   logic         mshr_data_write_c;
+  logic         fastlane_sram_rd_c;
+  logic         sram_port_busy_hi_c;
+  logic         buddy_wr_exec_c;
+  logic         scrub_exec_c;
 
-  assign c_dirty_write_c   = c_can_accept_c && c_has_data_c;
-  assign wb_needed_c       = (req_needs_write_c && !req_is_acquire_c) || probe_got_dirty_q;
-  assign mshr_data_write_c = (fsm_q == ST_DECODE_RSP) && need_data_wr_q &&
-                             !(wb_needed_c && wb_active_q);
+  assign c_dirty_write_c     = c_can_accept_c && c_has_data_c;
+  assign wb_needed_c         = (req_needs_write_c && !req_is_acquire_c) || probe_got_dirty_q;
+  assign mshr_store_dirty_c  = (ras_mode_i != 2'b00)
+                               ? (hit_dirty_q || req_needs_write_c || probe_got_dirty_q)
+                               : (wb_needed_c ? 1'b0 : (hit_dirty_q || req_needs_write_c));
+  assign mshr_data_write_c   = (fsm_q == ST_DECODE_RSP) && need_data_wr_q && !axi_r_err_q &&
+                               !buddy_rd_req_q && !buddy_rd_pend_q && !sram_rd_pend_q &&
+                               !c_dirty_write_c && !mbist_en_i &&
+                               !(wb_needed_c && (wb_active_q || wb_pend_q));
+  assign fastlane_sram_rd_c  = (fsm_q == ST_TAG_DIR) && pod_fastlane_ok_c &&
+                               !req_needs_write_c && (tag_hit_mode_c != 3'd0);
+  assign sram_port_busy_hi_c = c_dirty_write_c || fastlane_sram_rd_c ||
+                               (fsm_q == ST_DATA_RD) ||
+                               ((fsm_q == ST_DECODE_RSP) && buddy_rd_req_q) ||
+                               mshr_data_write_c || mbist_en_i;
+  assign buddy_wr_exec_c     = !sram_port_busy_hi_c && buddy_wr_still_valid_c;
+  assign scrub_exec_c        = !sram_port_busy_hi_c && !buddy_wr_exec_c && scrub_still_valid_c;
 
   always_comb begin : comb_enc_feed
     comp_enc_valid_c = 1'b0;
@@ -1209,32 +1456,314 @@ module mosaic_l2_bank #(
 
     if (c_dirty_write_c) begin
       comp_enc_valid_c = 1'b1;
-      comp_enc_dom_c   = c_dom_c;
+      comp_enc_dom_c   = c_eff_dom_c;
       comp_enc_dirty_c = !c_is_release_c;
       write_line_src_c = c_line_c;
     end else if (mshr_data_write_c) begin
       comp_enc_valid_c = 1'b1;
       comp_enc_dom_c   = req_dom_q;
-      comp_enc_dirty_c = wb_needed_c ? 1'b0 : (hit_dirty_q || req_needs_write_c);
+      comp_enc_dirty_c = mshr_store_dirty_c;
       write_line_src_c = mshr_line_q;
+    end else if (scrub_exec_c) begin
+      comp_enc_valid_c = 1'b1;
+      comp_enc_dom_c   = scrub_dom_q;
+      comp_enc_dirty_c = scrub_cur_dirty_c;
+      write_line_src_c = scrub_line_q;
     end
     comp_enc_line_c = write_line_src_c;
   end
 
-  // Data SRAM port multiplexing: S3 read vs Channel C dirty WB / MSHR write
+  // Combinational Physical Data-Way & Half-Way Slot Selector + Eviction Mask
+  // Enforces strict pairwise disjointness across all valid tags & active buddy!
+  logic [DWAY_W-1:0]  wr_sel_dway_c;
+  logic               wr_sel_half_c;
+  logic [TAG_WAYS-1:0] wr_evict_tways_c;
+  logic               wr_kill_buddy_c;
+  logic               wr_buddy_alloc_ok_c;
+  logic [DWAY_W-1:0]  wr_buddy_dway_c;
+
+  always_comb begin : comb_slot_alloc
+    logic [SET_W-1:0]    s_idx;
+    logic [TWAY_W-1:0]   self_tw;
+    logic                was_hit_v;
+    logic [2:0]          old_mode_v;
+    logic [DWAY_W-1:0]   old_dw_v;
+    logic                old_hf_v;
+    logic                avoid_dw_en;
+    logic [DWAY_W-1:0]   avoid_dw;
+    logic [DATA_WAYS-1:0] busy_h0;
+    logic [DATA_WAYS-1:0] busy_h1;
+    logic [DATA_WAYS-1:0] dirty_dw;
+    logic [DATA_WAYS-1:0] buddy_dw;
+    logic [DATA_WAYS-1:0] resv_dw;
+    logic                picked_slot;
+    logic [DWAY_W-1:0]   fallback_dw;
+    logic                need_h0;
+    logic                need_h1;
+    logic                picked_bd;
+
+    if (c_dirty_write_c) begin
+      s_idx       = c_set_c;
+      self_tw     = c_target_tway_c;
+      was_hit_v   = c_tag_hit_c;
+      old_mode_v  = c_hit_mode_c;
+      old_dw_v    = c_hit_dway_c;
+      old_hf_v    = c_hit_half_c;
+      avoid_dw_en = c_avoid_mshr_c && hit_q;
+      avoid_dw    = hit_dway_q;
+    end else begin
+      s_idx       = req_set_c;
+      self_tw     = hit_tway_q;
+      was_hit_v   = hit_q;
+      old_mode_v  = hit_enc_mode_q;
+      old_dw_v    = hit_dway_q;
+      old_hf_v    = hit_half_q;
+      avoid_dw_en = 1'b0;
+      avoid_dw    = {DWAY_W{1'b0}};
+    end
+
+    busy_h0  = {DATA_WAYS{1'b0}};
+    busy_h1  = {DATA_WAYS{1'b0}};
+    dirty_dw = {DATA_WAYS{1'b0}};
+    buddy_dw = {DATA_WAYS{1'b0}};
+    resv_dw  = {DATA_WAYS{1'b0}};
+    need_h0  = 1'b0;
+    need_h1  = 1'b0;
+
+    for (int unsigned d = 0; d < DATA_WAYS; d = d + 1) begin
+      if (buddy_valid_q[s_idx] && (buddy_dway_q[s_idx] == DWAY_W'(d))) begin
+        buddy_dw[d] = 1'b1;
+      end
+      if (buddy_wr_pend_q && (buddy_wr_set_q == s_idx) && (buddy_wr_dway_q == DWAY_W'(d))) begin
+        buddy_dw[d] = 1'b1;
+      end
+      if (avoid_dw_en && (avoid_dw == DWAY_W'(d))) begin
+        resv_dw[d] = 1'b1;
+      end
+    end
+
+    for (int unsigned w = 0; w < TAG_WAYS; w = w + 1) begin
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic [TAG_META_W-1:0] w_ent;
+      logic [TAG_W-1:0]      w_tag;
+      logic [2:0]            w_mode;
+      logic [4:0]            w_meta;
+      logic [DWAY_W-1:0]     w_dway;
+      logic                  w_half;
+      logic                  w_dirty;
+      logic                  w_ras;
+      logic                  w_buddy;
+      logic [DOM_W-1:0]      w_dom;
+      /* verilator lint_on UNUSEDSIGNAL */
+
+      w_ent = tag_meta_mem_q[{s_idx, TWAY_W'(w)}];
+      {w_tag, w_mode, w_meta, w_dway, w_half, w_dirty, w_ras, w_buddy, w_dom} = w_ent;
+
+      if ((TWAY_W'(w) != self_tw) && tag_valid_q[s_idx][w] && (w_mode != 3'd0)) begin
+        if ((w_mode == 3'd5) || w_ras) begin
+          busy_h0[w_dway] = 1'b1;
+          busy_h1[w_dway] = 1'b1;
+        end else if (!w_half) begin
+          busy_h0[w_dway] = 1'b1;
+        end else begin
+          busy_h1[w_dway] = 1'b1;
+        end
+        if (w_dirty) begin
+          dirty_dw[w_dway] = 1'b1;
+        end
+      end
+    end
+
+    fallback_dw = self_tw[DWAY_W-1:0];
+    if (avoid_dw_en && (DATA_WAYS >= 2) && (fallback_dw == avoid_dw)) begin
+      fallback_dw = avoid_dw ^ {{(DWAY_W-1){1'b0}}, 1'b1};
+    end
+
+    wr_sel_dway_c = fallback_dw;
+    wr_sel_half_c = 1'b0;
+    picked_slot   = 1'b0;
+
+    if (comp_enc_mode_c == 3'd0) begin
+      // ZERO_0B occupies 0 physical SRAM halves
+      wr_sel_dway_c = {DWAY_W{1'b0}};
+      wr_sel_half_c = 1'b0;
+      picked_slot   = 1'b1;
+    end else if ((comp_enc_mode_c != 3'd5) && !comp_enc_ras_mir_c) begin
+      // 16B / 32B unmirrored line: occupies exactly 1 half (dway, half)
+      if (was_hit_v && (old_mode_v != 3'd0) && !resv_dw[old_dw_v]) begin
+        wr_sel_dway_c = old_dw_v;
+        wr_sel_half_c = old_hf_v;
+        picked_slot   = 1'b1;
+      end
+      for (int unsigned d = 0; d < DATA_WAYS; d = d + 1) begin
+        if (!picked_slot && !busy_h0[d] && !buddy_dw[d] && !resv_dw[d]) begin
+          wr_sel_dway_c = DWAY_W'(d);
+          wr_sel_half_c = 1'b0;
+          picked_slot   = 1'b1;
+        end
+      end
+      for (int unsigned d = 0; d < DATA_WAYS; d = d + 1) begin
+        if (!picked_slot && !busy_h1[d] && !buddy_dw[d] && !resv_dw[d]) begin
+          wr_sel_dway_c = DWAY_W'(d);
+          wr_sel_half_c = 1'b1;
+          picked_slot   = 1'b1;
+        end
+      end
+      for (int unsigned d = 0; d < DATA_WAYS; d = d + 1) begin
+        if (!picked_slot && !busy_h0[d] && !resv_dw[d]) begin
+          wr_sel_dway_c = DWAY_W'(d);
+          wr_sel_half_c = 1'b0;
+          picked_slot   = 1'b1;
+        end
+      end
+      for (int unsigned d = 0; d < DATA_WAYS; d = d + 1) begin
+        if (!picked_slot && !busy_h1[d] && !resv_dw[d]) begin
+          wr_sel_dway_c = DWAY_W'(d);
+          wr_sel_half_c = 1'b1;
+          picked_slot   = 1'b1;
+        end
+      end
+    end else begin
+      // RAW_64B or RAS-mirrored <=32B line: occupies full 64B dway (both halves)
+      wr_sel_half_c = 1'b0;
+      if (was_hit_v && (old_mode_v != 3'd0) && !resv_dw[old_dw_v]) begin
+        wr_sel_dway_c = old_dw_v;
+        picked_slot   = 1'b1;
+      end
+      for (int unsigned d = 0; d < DATA_WAYS; d = d + 1) begin
+        if (!picked_slot && !busy_h0[d] && !busy_h1[d] && !buddy_dw[d] && !resv_dw[d]) begin
+          wr_sel_dway_c = DWAY_W'(d);
+          picked_slot   = 1'b1;
+        end
+      end
+      for (int unsigned d = 0; d < DATA_WAYS; d = d + 1) begin
+        if (!picked_slot && !busy_h0[d] && !busy_h1[d] && !resv_dw[d]) begin
+          wr_sel_dway_c = DWAY_W'(d);
+          picked_slot   = 1'b1;
+        end
+      end
+    end
+
+    // Partner Data-Way selection for Dirty RAW_64B Buddy in RAS Mode
+    wr_buddy_alloc_ok_c = 1'b0;
+    wr_buddy_dway_c     = {DWAY_W{1'b0}};
+    picked_bd           = 1'b0;
+    if (comp_enc_buddy_mir_c && (DATA_WAYS >= 2)) begin
+      for (int unsigned d = 0; d < DATA_WAYS; d = d + 1) begin
+        if (!picked_bd && (DWAY_W'(d) != wr_sel_dway_c) &&
+            !busy_h0[d] && !busy_h1[d] && !resv_dw[d]) begin
+          wr_buddy_alloc_ok_c = 1'b1;
+          wr_buddy_dway_c     = DWAY_W'(d);
+          picked_bd           = 1'b1;
+        end
+      end
+      for (int unsigned d = 0; d < DATA_WAYS; d = d + 1) begin
+        if (!picked_bd && (DWAY_W'(d) != wr_sel_dway_c) &&
+            !dirty_dw[d] && !resv_dw[d]) begin
+          wr_buddy_alloc_ok_c = 1'b1;
+          wr_buddy_dway_c     = DWAY_W'(d);
+          picked_bd           = 1'b1;
+        end
+      end
+    end
+
+    // Compute exact tag eviction mask & buddy invalidation so zero physical aliasing can ever exist
+    wr_evict_tways_c = {TAG_WAYS{1'b0}};
+    wr_kill_buddy_c  = 1'b0;
+
+    if (comp_enc_mode_c != 3'd0) begin
+      need_h0 = (comp_enc_mode_c == 3'd5) || comp_enc_ras_mir_c || !wr_sel_half_c;
+      need_h1 = (comp_enc_mode_c == 3'd5) || comp_enc_ras_mir_c || wr_sel_half_c;
+
+      if (buddy_valid_q[s_idx] &&
+          ((buddy_dway_q[s_idx] == wr_sel_dway_c) ||
+           (buddy_tway_q[s_idx] == self_tw) ||
+           wr_buddy_alloc_ok_c)) begin
+        wr_kill_buddy_c = 1'b1;
+      end
+    end else if (buddy_valid_q[s_idx] && (buddy_tway_q[s_idx] == self_tw)) begin
+      wr_kill_buddy_c = 1'b1;
+    end
+
+    for (int unsigned w = 0; w < TAG_WAYS; w = w + 1) begin
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic [TAG_META_W-1:0] w_ent2;
+      logic [TAG_W-1:0]      w_tag2;
+      logic [2:0]            w_mode2;
+      logic [4:0]            w_meta2;
+      logic [DWAY_W-1:0]     w_dway2;
+      logic                  w_half2;
+      logic                  w_dirty2;
+      logic                  w_ras2;
+      logic                  w_buddy2;
+      logic [DOM_W-1:0]      w_dom2;
+      /* verilator lint_on UNUSEDSIGNAL */
+      logic                  w_u_h0;
+      logic                  w_u_h1;
+
+      w_ent2 = tag_meta_mem_q[{s_idx, TWAY_W'(w)}];
+      {w_tag2, w_mode2, w_meta2, w_dway2, w_half2, w_dirty2, w_ras2, w_buddy2, w_dom2} = w_ent2;
+      w_u_h0 = (w_mode2 == 3'd5) || w_ras2 || !w_half2;
+      w_u_h1 = (w_mode2 == 3'd5) || w_ras2 || w_half2;
+
+      if ((comp_enc_mode_c != 3'd0) && (TWAY_W'(w) != self_tw) &&
+          tag_valid_q[s_idx][w] && (w_mode2 != 3'd0)) begin
+        if ((w_dway2 == wr_sel_dway_c) && ((need_h0 && w_u_h0) || (need_h1 && w_u_h1))) begin
+          wr_evict_tways_c[w] = 1'b1;
+        end
+        if (wr_buddy_alloc_ok_c && (w_dway2 == wr_buddy_dway_c)) begin
+          wr_evict_tways_c[w] = 1'b1;
+        end
+      end
+    end
+
+    for (int unsigned w = 0; w < TAG_WAYS; w = w + 1) begin
+      if (wr_evict_tways_c[w] && buddy_valid_q[s_idx] && (buddy_tway_q[s_idx] == TWAY_W'(w))) begin
+        wr_kill_buddy_c = 1'b1;
+      end
+    end
+  end
+
+  // Helper to shift encoded qmask & 256b payload into upper half when sel_half == 1
+  logic [3:0]   enc_eff_qmask_c;
+  logic [511:0] enc_eff_wline_c;
+  assign enc_eff_qmask_c = (wr_sel_half_c && !comp_enc_ras_mir_c && (comp_enc_mode_c != 3'd5))
+                           ? {comp_enc_qmask_c[1:0], 2'b00}
+                           : comp_enc_qmask_c;
+  assign enc_eff_wline_c = (wr_sel_half_c && !comp_enc_ras_mir_c && (comp_enc_mode_c != 3'd5))
+                           ? {comp_enc_stored_c[255:0], 256'd0}
+                           : comp_enc_stored_c;
+
+  // Footprint safety guard: a queued half-way scrub may NEVER expand to a full-way write
+  // (e.g. if ras_mode_i transitions 0->1 while queued, or in k-induction arbitrary state)
+  logic scrub_footprint_ok_c;
+  assign scrub_footprint_ok_c = (scrub_mode_q == 3'd5) || scrub_ras_mir_q ||
+                                ((comp_enc_mode_c != 3'd5) && !comp_enc_ras_mir_c);
+
+  // Data SRAM port multiplexing: Channel C > Fast-Lane/S3/Buddy Read > MSHR Write > Buddy Write > Scrub
   always_comb begin : comb_data_sram_ctrl
+    logic [3:0] fl_qm;
+    logic [3:0] sc_qm;
+
+    fl_qm = mode_to_qmask(tag_hit_mode_c, tag_hit_ras_mir_c);
+    if (tag_hit_half_c && !tag_hit_ras_mir_c && (tag_hit_mode_c != 3'd5)) begin
+      fl_qm = {fl_qm[1:0], 2'b00};
+    end
+    sc_qm = (scrub_half_q && !comp_enc_ras_mir_c && (comp_enc_mode_c != 3'd5))
+            ? {comp_enc_qmask_c[1:0], 2'b00}
+            : comp_enc_qmask_c;
+
     data_ce_c    = 8'd0;
     data_we_c    = 1'b0;
     data_way_c   = hit_dway_q;
     data_set_c   = req_set_c;
-    data_wline_c = comp_enc_stored_c;
+    data_wline_c = enc_eff_wline_c;
 
     tag_we_c     = 1'b0;
     tag_wset_c   = req_set_c;
     tag_wway_c   = hit_tway_q;
-    tag_wmeta_c  = {req_tag_c, comp_enc_mode_c, comp_enc_meta_c, hit_dway_q,
-                    (wb_needed_c ? 1'b0 : (hit_dirty_q || req_needs_write_c)),
-                    comp_enc_ras_mir_c, comp_enc_buddy_mir_c, req_dom_q};
+    tag_wmeta_c  = {req_tag_c, comp_enc_mode_c, comp_enc_meta_c, wr_sel_dway_c, wr_sel_half_c,
+                    mshr_store_dirty_c, comp_enc_ras_mir_c, wr_buddy_alloc_ok_c, req_dom_q};
 
     if (c_dirty_write_c) begin
 `ifdef MOSAIC_L2_MUTANT_DROP_DIRTY_PROBEACK
@@ -1243,21 +1772,20 @@ module mosaic_l2_bank #(
       data_we_c = 1'b0;
       tag_we_c  = 1'b0;
 `else
-      data_ce_c    = qmask_to_subce(comp_enc_qmask_c);
+      data_ce_c    = qmask_to_subce(enc_eff_qmask_c);
       data_we_c    = 1'b1;
-      data_way_c   = hit_dway_q;
-      data_set_c   = c_addr_c[6 +: SET_W];
-      data_wline_c = comp_enc_stored_c;
+      data_way_c   = wr_sel_dway_c;
+      data_set_c   = c_set_c;
+      data_wline_c = enc_eff_wline_c;
       tag_we_c     = 1'b1;
-      tag_wset_c   = c_addr_c[6 +: SET_W];
-      tag_wway_c   = hit_tway_q;
-      tag_wmeta_c  = {c_addr_c[PA_W-1 : 6+SET_W], comp_enc_mode_c, comp_enc_meta_c,
-                      hit_dway_q, !c_is_release_c, comp_enc_ras_mir_c, comp_enc_buddy_mir_c, c_dom_c};
+      tag_wset_c   = c_set_c;
+      tag_wway_c   = c_target_tway_c;
+      tag_wmeta_c  = {c_tag_c, comp_enc_mode_c, comp_enc_meta_c, wr_sel_dway_c, wr_sel_half_c,
+                      !c_is_release_c, comp_enc_ras_mir_c, wr_buddy_alloc_ok_c, c_eff_dom_c};
 `endif
-    end else if ((fsm_q == ST_TAG_DIR) && pod_fastlane_ok_c &&
-                 !req_needs_write_c && (tag_hit_mode_c != 3'd0)) begin
+    end else if (fastlane_sram_rd_c) begin
       // Pod-Elastic 3c local home-bank fast-lane: issue winning-way Data SRAM read directly in S1/S2
-      data_ce_c  = qmask_to_subce(mode_to_qmask(tag_hit_mode_c, tag_hit_ras_mir_c));
+      data_ce_c  = qmask_to_subce(fl_qm);
       data_we_c  = 1'b0;
       data_way_c = tag_hit_dway_c;
       data_set_c = req_set_c;
@@ -1267,41 +1795,69 @@ module mosaic_l2_bank #(
       data_we_c  = 1'b0;
       data_way_c = hit_dway_q;
       data_set_c = req_set_c;
+    end else if (buddy_rd_req_q) begin
+      // Authentic partner-way buddy SRAM read on primary dirty RAW_64B SECDED DBE
+      data_ce_c  = 8'hFF;
+      data_we_c  = 1'b0;
+      data_way_c = buddy_dway_q[req_set_c];
+      data_set_c = req_set_c;
     end else if (mshr_data_write_c) begin
-      data_ce_c    = qmask_to_subce(comp_enc_qmask_c);
+      data_ce_c    = qmask_to_subce(enc_eff_qmask_c);
       data_we_c    = 1'b1;
-      data_way_c   = hit_dway_q;
+      data_way_c   = wr_sel_dway_c;
       data_set_c   = req_set_c;
-      data_wline_c = comp_enc_stored_c;
+      data_wline_c = enc_eff_wline_c;
       tag_we_c     = 1'b1;
+    end else if (buddy_wr_exec_c) begin
+      // Commit authentic ECC-protected buddy copy into partner physical Data Way
+      data_ce_c    = 8'hFF;
+      data_we_c    = 1'b1;
+      data_way_c   = buddy_wr_dway_q;
+      data_set_c   = buddy_wr_set_q;
+      data_wline_c = buddy_wr_line_q;
+    end else if (scrub_exec_c && scrub_footprint_ok_c) begin
+      // Commit MoXOR-RAS repaired encoded line + fresh SECDED ECC back to Data SRAM
+      data_ce_c    = qmask_to_subce(sc_qm);
+      data_we_c    = 1'b1;
+      data_way_c   = scrub_dway_q;
+      data_set_c   = scrub_set_q;
+      data_wline_c = (scrub_half_q && !comp_enc_ras_mir_c && (comp_enc_mode_c != 3'd5))
+                     ? {comp_enc_stored_c[255:0], 256'd0}
+                     : comp_enc_stored_c;
+      tag_we_c     = 1'b1;
+      tag_wset_c   = scrub_set_q;
+      tag_wway_c   = scrub_tway_q;
+      tag_wmeta_c  = {scrub_tag_q, comp_enc_mode_c, comp_enc_meta_c, scrub_dway_q, scrub_half_q,
+                      scrub_cur_dirty_c, comp_enc_ras_mir_c, scrub_cur_buddy_c, scrub_dom_q};
     end
   end
 
   // Decoder input wiring (driven from registered S3->S4 SRAM stage, severing SRAM->ECC->MoXOR path)
   logic dec_drive_sram_c;
-  assign dec_drive_sram_c     = (fsm_q == ST_DECODE_RSP) && !mshr_line_valid_q && s3_sram_valid_q;
-  assign comp_dec_valid_c     = dec_drive_sram_c;
-  assign comp_dec_dom_c       = req_dom_q;
-  assign comp_dec_mode_c      = hit_enc_mode_q;
-  assign comp_dec_meta_c      = hit_enc_meta_q;
-  assign comp_dec_dirty_c     = hit_dirty_q;
-  assign comp_dec_ras_mir_c   = hit_ras_mir_q;
-  assign comp_dec_stored_c    = s3_sram_line_q;
-  assign comp_dec_h0_dbe_c    = s3_sram_h0_dbe_q;
-  assign comp_dec_h1_dbe_c    = s3_sram_h1_dbe_q;
-  assign comp_dec_buddy_v_c   = hit_buddy_mir_q;
-  assign comp_dec_buddy_line_c = mshr_line_q;
+  assign dec_drive_sram_c      = (fsm_q == ST_DECODE_RSP) && !mshr_line_valid_q && s3_sram_valid_q;
+  assign comp_dec_valid_c      = dec_drive_sram_c;
+  assign comp_dec_dom_c        = req_dom_q;
+  assign comp_dec_mode_c       = hit_enc_mode_q;
+  assign comp_dec_meta_c       = hit_enc_meta_q;
+  assign comp_dec_dirty_c      = hit_dirty_q;
+  assign comp_dec_ras_mir_c    = hit_ras_mir_q;
+  assign comp_dec_stored_c     = s3_sram_line_q;
+  assign comp_dec_h0_dbe_c     = s3_sram_h0_dbe_q;
+  assign comp_dec_h1_dbe_c     = s3_sram_h1_dbe_q;
+  assign comp_dec_buddy_v_c    = s3_buddy_valid_q;
+  assign comp_dec_buddy_line_c = s3_buddy_line_q;
 
   /* verilator lint_off UNUSEDSIGNAL */
   logic [7:0] unused_sram_status;
-  assign unused_sram_status = data_rvalid_c ^ data_sbe_c ^ {4'd0, comp_enc_qcnt_c, |comp_enc_beats_c};
+  assign unused_sram_status = data_rvalid_c ^ data_sbe_c ^
+                              {3'd0, hit_buddy_mir_q, comp_enc_qcnt_c, |comp_enc_beats_c};
   /* verilator lint_on UNUSEDSIGNAL */
 
   // -------------------------------------------------------------------------
   // Downstream AXI4 Master Outputs (WRAP CWF demand read, INCR WB/PF)
   // -------------------------------------------------------------------------
-  // Gate AR behind !wb_active_q so demand refill reads never overtake an in-flight WB
-  assign axi_arvalid_o = (fsm_q == ST_AXI_RD) && !axi_ar_sent_q && !wb_active_q;
+  // Gate AR behind !wb_active_q && !wb_pend_q so demand refill reads never overtake an in-flight WB
+  assign axi_arvalid_o = (fsm_q == ST_AXI_RD) && !axi_ar_sent_q && !wb_active_q && !wb_pend_q;
   assign axi_araddr_o  = {req_addr_q[PA_W-1:3], 3'b000}; // Critical-Word-First aligned beat!
   assign axi_arlen_o   = AXI_LEN_VAL;
   assign axi_arsize_o  = AXI_SZ_VAL;
@@ -1370,7 +1926,8 @@ module mosaic_l2_bank #(
   assign rsp_ready_line_c = rsp_data_avail_c &&
                             !need_data_wr_q &&
                             !wb_wait_q &&
-                            !(!mshr_line_valid_q && req_needs_write_c && !req_is_acquire_c);
+                            !(!mshr_line_valid_q && !dec_uncorr_eff_c &&
+                              req_needs_write_c && !req_is_acquire_c);
   function automatic logic [3:0] mode_to_beats(
       input logic [2:0] enc_mode,
       input logic       opt_tpl_en
@@ -1391,11 +1948,14 @@ module mosaic_l2_bank #(
     end
   endfunction
 
-  assign rsp_line_eff_c  = mshr_line_valid_q ? mshr_line_q : comp_dec_line_o_c;
+  logic rsp_err_c;
+  assign rsp_err_c       = dec_uncorr_eff_c || axi_r_err_q || wb_err_rsp_q;
+  assign rsp_line_eff_c  = rsp_err_c ? 512'd0 : (mshr_line_valid_q ? mshr_line_q : comp_dec_line_o_c);
   assign rsp_beats_eff_c = mshr_line_valid_q ? mode_to_beats(hit_enc_mode_q, opt_local_tpl_en_i)
                                              : comp_dec_beats_o_c;
 
   always_comb begin : comb_tl_d
+    logic d_has_payload_v;
     tl_d_valid_o      = 1'b0;
     tl_d_master_o     = req_master_q;
     tl_d_opcode_o     = OP_D_ACCESS_ACK_DATA;
@@ -1404,11 +1964,13 @@ module mosaic_l2_bank #(
     tl_d_source_o     = req_source_q;
     tl_d_sink_o       = grant_sink_q;
     tl_d_line_o       = rsp_line_eff_c;
-    tl_d_data_o       = req_is_amo_c ? amo_old_word_q : rsp_line_eff_c[req_word_idx_c*64 +: 64];
+    tl_d_data_o       = rsp_err_c ? 64'd0
+                                  : (req_is_amo_c ? amo_old_word_q : rsp_line_eff_c[req_word_idx_c*64 +: 64]);
     tl_d_link_beats_o = rsp_beats_eff_c;
     tl_d_enc_mode_o   = hit_enc_mode_q;
     tl_d_denied_o     = 1'b0;
-    tl_d_corrupt_o    = dec_uncorr_eff_c;
+    tl_d_corrupt_o    = 1'b0;
+    d_has_payload_v   = 1'b1;
 
     if (rel_ack_pend_q) begin
       tl_d_valid_o      = 1'b1;
@@ -1422,18 +1984,25 @@ module mosaic_l2_bank #(
       tl_d_data_o       = 64'd0;
       tl_d_link_beats_o = 4'd1;
       tl_d_enc_mode_o   = 3'd0;
+      tl_d_denied_o     = 1'b0;
       tl_d_corrupt_o    = 1'b0;
     end else if (rsp_ready_line_c && !dec_refetch_eff_c) begin
       tl_d_valid_o = 1'b1;
       if (req_opcode_q == OP_A_ACQ_BLOCK) begin
-        tl_d_opcode_o = OP_D_GRANT_DATA;
+        tl_d_opcode_o   = OP_D_GRANT_DATA;
+        d_has_payload_v = 1'b1;
       end else if (req_opcode_q == OP_A_ACQ_PERM) begin
-        tl_d_opcode_o = OP_D_GRANT;
+        tl_d_opcode_o   = OP_D_GRANT;
+        d_has_payload_v = 1'b0;
       end else if ((req_opcode_q == OP_A_PUT_FULL) || (req_opcode_q == OP_A_PUT_PARTIAL)) begin
-        tl_d_opcode_o = OP_D_ACCESS_ACK;
+        tl_d_opcode_o   = OP_D_ACCESS_ACK;
+        d_has_payload_v = 1'b0;
       end else begin
-        tl_d_opcode_o = OP_D_ACCESS_ACK_DATA;
+        tl_d_opcode_o   = OP_D_ACCESS_ACK_DATA;
+        d_has_payload_v = 1'b1;
       end
+      tl_d_denied_o  = rsp_err_c;
+      tl_d_corrupt_o = rsp_err_c && d_has_payload_v;
     end
   end
 
@@ -1460,6 +2029,8 @@ module mosaic_l2_bank #(
       hit_q                <= 1'b0;
       hit_tway_q           <= {TWAY_W{1'b0}};
       hit_dway_q           <= {DWAY_W{1'b0}};
+      hit_half_q           <= 1'b0;
+      hit_ver_q            <= 8'd0;
       hit_enc_mode_q       <= 3'd5;
       hit_enc_meta_q       <= 5'd0;
       hit_dirty_q          <= 1'b0;
@@ -1473,12 +2044,18 @@ module mosaic_l2_bank #(
       mshr_line_q          <= 512'd0;
       mshr_line_valid_q    <= 1'b0;
       sram_rd_pend_q       <= 1'b0;
+      buddy_rd_req_q       <= 1'b0;
+      buddy_rd_pend_q      <= 1'b0;
       s3_sram_valid_q      <= 1'b0;
       s3_sram_line_q       <= 512'd0;
       s3_sram_h0_dbe_q     <= 1'b0;
       s3_sram_h1_dbe_q     <= 1'b0;
+      s3_buddy_valid_q     <= 1'b0;
+      s3_buddy_line_q      <= 512'd0;
       axi_beat_cnt_q       <= {AXI_BEAT_W{1'b0}};
       axi_ar_sent_q        <= 1'b0;
+      axi_r_err_q          <= 1'b0;
+      wb_err_rsp_q         <= 1'b0;
       grant_param_q        <= CAP_TOB;
       grant_sink_q         <= SINK_W'(BANK_ID);
       last_line_ver_q      <= 16'd0;
@@ -1493,6 +2070,29 @@ module mosaic_l2_bank #(
       wb_beat_cnt_q        <= {AXI_BEAT_W{1'b0}};
       wb_addr_q            <= {LINE_ADDR_W{1'b0}};
       wb_line_q            <= 512'd0;
+      wb_pend_q            <= 1'b0;
+      wb_pend_addr_q       <= {LINE_ADDR_W{1'b0}};
+      wb_pend_line_q       <= 512'd0;
+      buddy_wr_pend_q      <= 1'b0;
+      buddy_wr_set_q       <= {SET_W{1'b0}};
+      buddy_wr_dway_q      <= {DWAY_W{1'b0}};
+      buddy_wr_tway_q      <= {TWAY_W{1'b0}};
+      buddy_wr_tag_q       <= {TAG_W{1'b0}};
+      buddy_wr_dom_q       <= {DOM_W{1'b0}};
+      buddy_wr_ver_q       <= 8'd0;
+      buddy_wr_line_q      <= 512'd0;
+      scrub_pend_q         <= 1'b0;
+      scrub_set_q          <= {SET_W{1'b0}};
+      scrub_tway_q         <= {TWAY_W{1'b0}};
+      scrub_dway_q         <= {DWAY_W{1'b0}};
+      scrub_half_q         <= 1'b0;
+      scrub_tag_q          <= {TAG_W{1'b0}};
+      scrub_dom_q          <= {DOM_W{1'b0}};
+      scrub_ver_q          <= 8'd0;
+      scrub_dirty_q        <= 1'b0;
+      scrub_mode_q         <= 3'd0;
+      scrub_ras_mir_q      <= 1'b0;
+      scrub_line_q         <= 512'd0;
       rel_ack_pend_q       <= 1'b0;
       rel_ack_master_q     <= {MID_W{1'b0}};
       rel_ack_size_q       <= 3'd0;
@@ -1525,10 +2125,18 @@ module mosaic_l2_bank #(
         ph_conf_q[k]    <= 2'd0;
       end
       for (int unsigned s = 0; s < NUM_SETS; s = s + 1) begin
-        tag_valid_q[s] <= {TAG_WAYS{1'b0}};
-        repl_ptr_q[s]  <= {TWAY_W{1'b0}};
+        tag_valid_q[s]     <= {TAG_WAYS{1'b0}};
+        repl_ptr_q[s]      <= {TWAY_W{1'b0}};
+        alloc_ver_ctr_q[s] <= 8'd1;
+        buddy_valid_q[s]   <= 1'b0;
+        buddy_dway_q[s]    <= {DWAY_W{1'b0}};
+        buddy_tway_q[s]    <= {TWAY_W{1'b0}};
+        buddy_tag_q[s]     <= {TAG_W{1'b0}};
+        buddy_dom_q[s]     <= {DOM_W{1'b0}};
+        buddy_ver_q[s]     <= 8'd0;
         for (int unsigned w = 0; w < TAG_WAYS; w = w + 1) begin
           tag_dom_q[s][w] <= {DOM_W{1'b0}};
+          tag_ver_q[s][w] <= 8'd0;
         end
       end
       prct_valid_q <= {PRCT_ENTRIES{1'b0}};
@@ -1561,6 +2169,34 @@ module mosaic_l2_bank #(
       ras_refetch_q        <= 1'b0;
       ras_uncorr_q         <= 1'b0;
 
+      // Leaving RAS mode invalidates buddy state cleanly
+      if (ras_mode_i == 2'b00) begin
+        buddy_valid_q   <= {NUM_SETS{1'b0}};
+        buddy_wr_pend_q <= 1'b0;
+      end
+
+      // Background 1-cycle Buddy SRAM Write Queue drain / stale cancellation
+      if (buddy_wr_pend_q) begin
+        if (!buddy_wr_still_valid_c) begin
+          buddy_wr_pend_q <= 1'b0;
+        end else if (buddy_wr_exec_c) begin
+          buddy_wr_pend_q               <= 1'b0;
+          buddy_valid_q[buddy_wr_set_q] <= 1'b1;
+          buddy_dway_q[buddy_wr_set_q]  <= buddy_wr_dway_q;
+          buddy_tway_q[buddy_wr_set_q]  <= buddy_wr_tway_q;
+          buddy_tag_q[buddy_wr_set_q]   <= buddy_wr_tag_q;
+          buddy_dom_q[buddy_wr_set_q]   <= buddy_wr_dom_q;
+          buddy_ver_q[buddy_wr_set_q]   <= buddy_wr_ver_q;
+        end
+      end
+
+      // Background 1-cycle MoXOR-RAS Scrub Queue drain / stale cancellation
+      if (scrub_pend_q) begin
+        if (!scrub_still_valid_c || scrub_exec_c) begin
+          scrub_pend_q <= 1'b0;
+        end
+      end
+
       // 1-cycle Pod mode rebind (FUSE <-> SPLIT <-> DCLS): rebind PRCT owner
       // without flushing a single L2 cache line!
       if (pod_mode_rebind_i) begin
@@ -1592,7 +2228,7 @@ module mosaic_l2_bank #(
         page_inv_epoch_q <= next_ep;
       end
 
-      // Domain flush invalidates tags belonging to that domain (zero bulk SRAM read)
+      // Domain flush invalidates tags, buddies & pending scrubs belonging to that domain
       if (dom_flush_valid_i) begin
         for (int unsigned s = 0; s < NUM_SETS; s = s + 1) begin
           for (int unsigned w = 0; w < TAG_WAYS; w = w + 1) begin
@@ -1600,6 +2236,15 @@ module mosaic_l2_bank #(
               tag_valid_q[s][w] <= 1'b0;
             end
           end
+          if (buddy_valid_q[s] && (buddy_dom_q[s] == dom_flush_id_i)) begin
+            buddy_valid_q[s] <= 1'b0;
+          end
+        end
+        if (buddy_wr_pend_q && (buddy_wr_dom_q == dom_flush_id_i)) begin
+          buddy_wr_pend_q <= 1'b0;
+        end
+        if (scrub_pend_q && (scrub_dom_q == dom_flush_id_i)) begin
+          scrub_pend_q <= 1'b0;
         end
         for (int unsigned k = 0; k < 4; k = k + 1) begin
           if (ph_valid_q[k] && (ph_dom_q[k] == dom_flush_id_i)) begin
@@ -1608,7 +2253,7 @@ module mosaic_l2_bank #(
         end
       end
 
-      // Independent AXI4 INCR Dirty-Writeback FSM (AW + W + B)
+      // Independent AXI4 INCR Dirty-Writeback FSM (AW + W + B, propagating axi_bresp_i errors!)
       if (wb_active_q) begin
         if (!wb_aw_sent_q && axi_awvalid_o && axi_awready_i) begin
           wb_aw_sent_q <= 1'b1;
@@ -1621,10 +2266,31 @@ module mosaic_l2_bank #(
           end
         end
         if (wb_aw_sent_q && wb_w_done_q && axi_bvalid_i && axi_bready_o) begin
-          wb_active_q  <= 1'b0;
+          if (axi_bresp_i != 2'b00) begin
+            if (wb_wait_q) begin
+              // Propagate synchronous write-through SLVERR/DECERR to waiting Channel D response
+              wb_err_rsp_q                       <= 1'b1;
+              tag_valid_q[req_set_c][hit_tway_q] <= 1'b0;
+              if (buddy_valid_q[req_set_c] && (buddy_tway_q[req_set_c] == hit_tway_q)) begin
+                buddy_valid_q[req_set_c] <= 1'b0;
+              end
+            end else begin
+              // Flag asynchronous writeback bus error
+              ras_uncorr_q <= 1'b1;
+            end
+          end
           wb_wait_q    <= 1'b0;
           wb_aw_sent_q <= 1'b0;
           wb_w_done_q  <= 1'b0;
+          if (wb_pend_q) begin
+            wb_active_q   <= 1'b1;
+            wb_beat_cnt_q <= {AXI_BEAT_W{1'b0}};
+            wb_addr_q     <= wb_pend_addr_q;
+            wb_line_q     <= wb_pend_line_q;
+            wb_pend_q     <= 1'b0;
+          end else begin
+            wb_active_q <= 1'b0;
+          end
         end
       end
 
@@ -1644,41 +2310,26 @@ module mosaic_l2_bank #(
         rr_c_ptr_q <= rr_rotate_next(c_grant_oh_c);
 
         if (c_is_probe_ack_c) begin
-          // Clear probed master from probe wait mask & update SLO
-          probe_ack_wait_q[c_grant_mid_c] <= 1'b0;
-          if (slo_valid_q[req_slo_idx_c] && (slo_line_addr_q[req_slo_idx_c] == req_line_addr_c)) begin
-            if (probe_cap_q == CAP_TON) begin
-              slo_sharers_q[req_slo_idx_c][c_grant_mid_c] <= 1'b0;
-              if ((slo_state_q[req_slo_idx_c] == SLO_TRUNK) &&
-                  (slo_owner_q[req_slo_idx_c] == c_grant_mid_c)) begin
-                slo_state_q[req_slo_idx_c] <= SLO_NONE;
-              end
-            end else begin
-              // Downgraded TRUNK -> BRANCH
-              if ((slo_state_q[req_slo_idx_c] == SLO_TRUNK) &&
-                  (slo_owner_q[req_slo_idx_c] == c_grant_mid_c)) begin
-                slo_state_q[req_slo_idx_c]                  <= SLO_BRANCH;
-                slo_sharers_q[req_slo_idx_c][c_grant_mid_c] <= 1'b1;
+          // Clear probed master from probe wait mask & update SLO when probe active
+          if (((fsm_q == ST_PROBE_SEND) || (fsm_q == ST_PROBE_WAIT)) &&
+              (c_addr_c[PA_W-1:6] == req_line_addr_c)) begin
+            probe_ack_wait_q[c_grant_mid_c] <= 1'b0;
+            if (slo_valid_q[req_slo_idx_c] && (slo_line_addr_q[req_slo_idx_c] == req_line_addr_c)) begin
+              if (probe_cap_q == CAP_TON) begin
+                slo_sharers_q[req_slo_idx_c][c_grant_mid_c] <= 1'b0;
+                if ((slo_state_q[req_slo_idx_c] == SLO_TRUNK) &&
+                    (slo_owner_q[req_slo_idx_c] == c_grant_mid_c)) begin
+                  slo_state_q[req_slo_idx_c] <= SLO_NONE;
+                end
+              end else begin
+                // Downgraded TRUNK -> BRANCH
+                if ((slo_state_q[req_slo_idx_c] == SLO_TRUNK) &&
+                    (slo_owner_q[req_slo_idx_c] == c_grant_mid_c)) begin
+                  slo_state_q[req_slo_idx_c]                  <= SLO_BRANCH;
+                  slo_sharers_q[req_slo_idx_c][c_grant_mid_c] <= 1'b1;
+                end
               end
             end
-          end
-
-          if (c_has_data_c) begin
-`ifdef MOSAIC_L2_MUTANT_DROP_DIRTY_PROBEACK
-            // Mutant skips dirty capture
-            probe_got_dirty_q <= 1'b0;
-`else
-            mshr_line_q          <= c_line_c;
-            mshr_line_valid_q    <= 1'b1;
-            probe_got_dirty_q    <= 1'b1;
-            hit_dirty_q          <= 1'b1;
-            hit_enc_mode_q       <= comp_enc_mode_c;
-            hit_enc_meta_q       <= comp_enc_meta_c;
-            hit_ras_mir_q        <= comp_enc_ras_mir_c;
-            hit_buddy_mir_q      <= comp_enc_buddy_mir_c;
-            tag_valid_q[c_addr_c[6 +: SET_W]][hit_tway_q] <= 1'b1;
-            dirty_wb_committed_q <= 1'b1;
-`endif
           end
         end else if (c_is_release_c) begin
           // Voluntary Release / ReleaseData from master
@@ -1691,24 +2342,88 @@ module mosaic_l2_bank #(
               slo_state_q[rel_slo_idx] <= SLO_NONE;
             end
           end
-          if (c_has_data_c) begin
-`ifndef MOSAIC_L2_MUTANT_DROP_DIRTY_PROBEACK
-            tag_valid_q[c_addr_c[6 +: SET_W]][hit_tway_q] <= 1'b1;
-            dirty_wb_committed_q <= 1'b1;
-            if (!wb_active_q) begin
+          rel_ack_pend_q   <= 1'b1;
+          rel_ack_master_q <= c_grant_mid_c;
+          rel_ack_size_q   <= c_size_c;
+          rel_ack_source_q <= c_src_c;
+        end
+
+        // Unified non-aliasing tag/data commit for BOTH ProbeAckData and ReleaseData!
+        if (c_has_data_c) begin
+`ifdef MOSAIC_L2_MUTANT_DROP_DIRTY_PROBEACK
+          if (c_is_probe_ack_c && c_matches_active_probe_c) begin
+            probe_got_dirty_q <= 1'b0;
+          end
+`else
+          for (int unsigned w = 0; w < TAG_WAYS; w = w + 1) begin
+            if (wr_evict_tways_c[w]) begin
+              tag_valid_q[c_set_c][w] <= 1'b0;
+            end
+          end
+          if (wr_kill_buddy_c) begin
+            buddy_valid_q[c_set_c] <= 1'b0;
+          end
+          if (scrub_pend_q && (scrub_set_q == c_set_c) &&
+              ((scrub_tway_q == c_target_tway_c) || wr_evict_tways_c[scrub_tway_q])) begin
+            scrub_pend_q <= 1'b0;
+          end
+          if (buddy_wr_pend_q && (buddy_wr_set_q == c_set_c) &&
+              ((buddy_wr_tway_q == c_target_tway_c) || wr_evict_tways_c[buddy_wr_tway_q] ||
+               ((comp_enc_mode_c != 3'd0) && (buddy_wr_dway_q == wr_sel_dway_c)) ||
+               wr_buddy_alloc_ok_c)) begin
+            buddy_wr_pend_q <= 1'b0;
+          end
+
+          tag_valid_q[c_set_c][c_target_tway_c] <= 1'b1;
+          tag_ver_q[c_set_c][c_target_tway_c]   <= alloc_ver_ctr_q[c_set_c];
+          alloc_ver_ctr_q[c_set_c]              <= alloc_ver_ctr_q[c_set_c] + 8'd1;
+          if (!c_tag_hit_c) begin
+            repl_ptr_q[c_set_c] <= c_target_tway_c + {{(TWAY_W-1){1'b0}}, 1'b1};
+          end
+
+          if (wr_buddy_alloc_ok_c) begin
+            buddy_wr_pend_q <= 1'b1;
+            buddy_wr_set_q  <= c_set_c;
+            buddy_wr_dway_q <= wr_buddy_dway_c;
+            buddy_wr_tway_q <= c_target_tway_c;
+            buddy_wr_tag_q  <= c_tag_c;
+            buddy_wr_dom_q  <= c_eff_dom_c;
+            buddy_wr_ver_q  <= alloc_ver_ctr_q[c_set_c];
+            buddy_wr_line_q <= c_line_c;
+          end
+
+          dirty_wb_committed_q <= 1'b1;
+
+          if (c_is_probe_ack_c && c_matches_active_probe_c) begin
+            mshr_line_q       <= c_line_c;
+            mshr_line_valid_q <= 1'b1;
+            probe_got_dirty_q <= 1'b1;
+            hit_q             <= 1'b1;
+            hit_tway_q        <= c_target_tway_c;
+            hit_dway_q        <= wr_sel_dway_c;
+            hit_half_q        <= wr_sel_half_c;
+            hit_ver_q         <= alloc_ver_ctr_q[c_set_c];
+            hit_dirty_q       <= 1'b1;
+            hit_enc_mode_q    <= comp_enc_mode_c;
+            hit_enc_meta_q    <= comp_enc_meta_c;
+            hit_ras_mir_q     <= comp_enc_ras_mir_c;
+            hit_buddy_mir_q   <= wr_buddy_alloc_ok_c;
+          end else begin
+            // Voluntary ReleaseData or standalone ProbeAckData -> write through to AXI DRAM
+            if (!wb_active_q && !(wb_aw_sent_q && wb_w_done_q && axi_bvalid_i && axi_bready_o)) begin
               wb_active_q   <= 1'b1;
               wb_aw_sent_q  <= 1'b0;
               wb_w_done_q   <= 1'b0;
               wb_beat_cnt_q <= {AXI_BEAT_W{1'b0}};
               wb_addr_q     <= c_addr_c[PA_W-1:6];
               wb_line_q     <= c_line_c;
+            end else if (!wb_pend_q) begin
+              wb_pend_q      <= 1'b1;
+              wb_pend_addr_q <= c_addr_c[PA_W-1:6];
+              wb_pend_line_q <= c_line_c;
             end
-`endif
           end
-          rel_ack_pend_q   <= 1'b1;
-          rel_ack_master_q <= c_grant_mid_c;
-          rel_ack_size_q   <= c_size_c;
-          rel_ack_source_q <= c_src_c;
+`endif
         end
       end
 
@@ -1731,11 +2446,22 @@ module mosaic_l2_bank #(
             req_cas_cmp_q     <= tl_a_cas_cmp_i[a_grant_mid_c*64 +: 64];
             mshr_line_valid_q <= 1'b0;
             sram_rd_pend_q    <= 1'b0;
+            buddy_rd_req_q    <= 1'b0;
+            buddy_rd_pend_q   <= 1'b0;
             s3_sram_valid_q   <= 1'b0;
+            s3_buddy_valid_q  <= 1'b0;
             probe_got_dirty_q <= 1'b0;
             need_data_wr_q    <= 1'b0;
             wb_wait_q         <= 1'b0;
+            axi_r_err_q       <= 1'b0;
+            wb_err_rsp_q      <= 1'b0;
             fsm_q             <= ST_TAG_DIR;
+          end else begin
+            sram_rd_pend_q   <= 1'b0;
+            buddy_rd_req_q   <= 1'b0;
+            buddy_rd_pend_q  <= 1'b0;
+            s3_sram_valid_q  <= 1'b0;
+            s3_buddy_valid_q <= 1'b0;
           end
         end
 
@@ -1744,6 +2470,8 @@ module mosaic_l2_bank #(
           hit_q           <= tag_hit_c;
           hit_tway_q      <= tag_hit_c ? tag_hit_way_c : tag_alloc_way_c;
           hit_dway_q      <= tag_hit_c ? tag_hit_dway_c : tag_alloc_way_c[DWAY_W-1:0];
+          hit_half_q      <= tag_hit_c ? tag_hit_half_c : 1'b0;
+          hit_ver_q       <= tag_hit_c ? tag_hit_ver_c  : 8'd0;
           hit_enc_mode_q  <= tag_hit_c ? tag_hit_mode_c : 3'd5;
           hit_enc_meta_q  <= tag_hit_c ? tag_hit_meta_c : 5'd0;
           hit_dirty_q     <= tag_hit_c ? tag_hit_dirty_c : 1'b0;
@@ -1861,9 +2589,13 @@ module mosaic_l2_bank #(
               fsm_q <= ST_DECODE_RSP;
             end else if (pod_fastlane_ok_c && !req_needs_write_c) begin
               // Pod-Elastic local home-bank fast-lane: SRAM read issued in S1/S2
-              sram_rd_pend_q  <= 1'b1;
-              s3_sram_valid_q <= 1'b0;
-              fsm_q           <= ST_DECODE_RSP;
+              mshr_line_valid_q <= 1'b0;
+              sram_rd_pend_q    <= 1'b1;
+              buddy_rd_req_q    <= 1'b0;
+              buddy_rd_pend_q   <= 1'b0;
+              s3_sram_valid_q   <= 1'b0;
+              s3_buddy_valid_q  <= 1'b0;
+              fsm_q             <= ST_DECODE_RSP;
             end else begin
               fsm_q <= ST_DATA_RD;
             end
@@ -1871,6 +2603,7 @@ module mosaic_l2_bank #(
             // Cache miss: launch downstream AXI4 CWF WRAP refill
             axi_beat_cnt_q <= {AXI_BEAT_W{1'b0}};
             axi_ar_sent_q  <= 1'b0;
+            axi_r_err_q    <= 1'b0;
             fsm_q          <= ST_AXI_RD;
           end
         end
@@ -1897,13 +2630,15 @@ module mosaic_l2_bank #(
                     req_opcode_q, req_param_q, req_size_q, req_cas_q,
                     mshr_line_q[req_word_idx_c*64 +: 64], req_wdata_q, req_cas_cmp_q, req_mask_q);
               end
-              need_data_wr_q <= 1'b1;
-              fsm_q <= ST_DECODE_RSP;
+              mshr_line_valid_q <= 1'b1;
+              need_data_wr_q    <= 1'b1;
+              fsm_q             <= ST_DECODE_RSP;
             end else if (hit_q) begin
               fsm_q <= ST_DATA_RD;
             end else begin
               axi_beat_cnt_q <= {AXI_BEAT_W{1'b0}};
               axi_ar_sent_q  <= 1'b0;
+              axi_r_err_q    <= 1'b0;
               fsm_q          <= ST_AXI_RD;
             end
           end
@@ -1915,18 +2650,25 @@ module mosaic_l2_bank #(
               axi_ar_sent_q <= 1'b1;
             end
           end else if (axi_rvalid_i && axi_rready_o) begin
+            logic nxt_r_err_v;
+            nxt_r_err_v    = axi_r_err_q || (axi_rresp_i != 2'b00);
+            axi_r_err_q    <= nxt_r_err_v;
             mshr_line_q    <= axi_r_next_line_c;
             axi_beat_cnt_q <= axi_beat_cnt_q + {{(AXI_BEAT_W-1){1'b0}}, 1'b1};
             if (axi_rlast_i || (axi_beat_cnt_q == AXI_BEAT_W'(AXI_BEATS - 1))) begin
               mshr_line_valid_q <= 1'b1;
-              need_data_wr_q    <= 1'b1;
-              repl_ptr_q[req_set_c] <= repl_ptr_q[req_set_c] + {{(TWAY_W-1){1'b0}}, 1'b1};
-              tag_valid_q[req_set_c][hit_tway_q] <= 1'b1;
-              if (req_needs_write_c && !req_is_acquire_c) begin
-                amo_old_word_q <= axi_r_cur_word_c;
-                mshr_line_q[req_word_idx_c*64 +: 64] <= eval_far_amo(
-                    req_opcode_q, req_param_q, req_size_q, req_cas_q,
-                    axi_r_cur_word_c, req_wdata_q, req_cas_cmp_q, req_mask_q);
+              if (nxt_r_err_v) begin
+                // Failed AXI refill burst (SLVERR/DECERR on ANY beat): NEVER install valid tag!
+                need_data_wr_q <= 1'b0;
+              end else begin
+                need_data_wr_q        <= 1'b1;
+                repl_ptr_q[req_set_c] <= hit_tway_q + {{(TWAY_W-1){1'b0}}, 1'b1};
+                if (req_needs_write_c && !req_is_acquire_c) begin
+                  amo_old_word_q <= axi_r_cur_word_c;
+                  mshr_line_q[req_word_idx_c*64 +: 64] <= eval_far_amo(
+                      req_opcode_q, req_param_q, req_size_q, req_cas_q,
+                      axi_r_cur_word_c, req_wdata_q, req_cas_cmp_q, req_mask_q);
+                end
               end
               fsm_q <= ST_DECODE_RSP;
             end
@@ -1934,51 +2676,159 @@ module mosaic_l2_bank #(
         end
 
         ST_DATA_RD: begin
-          // S3 -> S4: 1-cycle sync Data SRAM output ready next cycle (wait if Channel C holds SRAM write port)
-          if (!c_dirty_write_c) begin
-            sram_rd_pend_q  <= 1'b1;
-            s3_sram_valid_q <= 1'b0;
-            fsm_q           <= ST_DECODE_RSP;
+          // S3 -> S4: 1-cycle sync Data SRAM output ready next cycle (wait if Channel C/MBIST holds SRAM)
+          if (!c_dirty_write_c && !mbist_en_i) begin
+            mshr_line_valid_q <= 1'b0;
+            sram_rd_pend_q    <= 1'b1;
+            buddy_rd_req_q    <= 1'b0;
+            buddy_rd_pend_q   <= 1'b0;
+            s3_sram_valid_q   <= 1'b0;
+            s3_buddy_valid_q  <= 1'b0;
+            fsm_q             <= ST_DECODE_RSP;
           end
         end
 
         ST_DECODE_RSP: begin
           // S3 -> S4 registered boundary: capture Data SRAM ECC read output cleanly
           if (!mshr_line_valid_q && sram_rd_pend_q) begin
-            s3_sram_line_q   <= data_rline_c;
-            s3_sram_h0_dbe_q <= |data_dbe_c[3:0];
-            s3_sram_h1_dbe_q <= |data_dbe_c[7:4];
-            s3_sram_valid_q  <= 1'b1;
+            logic         use_hi_half_v;
+            logic [511:0] cap_line_v;
+            logic         cap_h0_dbe_v;
+            logic         cap_h1_dbe_v;
+
+            use_hi_half_v = hit_half_q && !hit_ras_mir_q && (hit_enc_mode_q != 3'd5);
+            cap_line_v    = use_hi_half_v ? {256'd0, data_rline_c[511:256]} : data_rline_c;
+            cap_h0_dbe_v  = use_hi_half_v ? (|data_dbe_c[7:4]) : (|data_dbe_c[3:0]);
+            cap_h1_dbe_v  = use_hi_half_v ? 1'b0               : (|data_dbe_c[7:4]);
+
+            s3_sram_line_q   <= cap_line_v;
+            s3_sram_h0_dbe_q <= cap_h0_dbe_v;
+            s3_sram_h1_dbe_q <= cap_h1_dbe_v;
             sram_rd_pend_q   <= 1'b0;
+
+            if ((hit_enc_mode_q == 3'd5) && hit_dirty_q &&
+                (cap_h0_dbe_v || cap_h1_dbe_v) && auth_buddy_hit_c) begin
+              // Primary dirty RAW_64B suffered DBE -> read ECC-protected partner-way buddy!
+              buddy_rd_req_q   <= 1'b1;
+              s3_sram_valid_q  <= 1'b0;
+              s3_buddy_valid_q <= 1'b0;
+            end else begin
+              s3_sram_valid_q  <= 1'b1;
+              s3_buddy_valid_q <= 1'b0;
+            end
+          end else if (!mshr_line_valid_q && buddy_rd_req_q) begin
+            if (!auth_buddy_hit_c) begin
+              // Buddy invalidated/replaced before read could issue -> fail-safe uncorrectable
+              buddy_rd_req_q   <= 1'b0;
+              s3_buddy_valid_q <= 1'b0;
+              s3_sram_valid_q  <= 1'b1;
+            end else if (!c_dirty_write_c && !mbist_en_i) begin
+              buddy_rd_req_q   <= 1'b0;
+              buddy_rd_pend_q  <= 1'b1;
+            end
+          end else if (!mshr_line_valid_q && buddy_rd_pend_q) begin
+            buddy_rd_pend_q <= 1'b0;
+            s3_sram_valid_q <= 1'b1;
+            if (auth_buddy_hit_c && (|data_dbe_c == 1'b0)) begin
+              s3_buddy_valid_q <= 1'b1;
+              s3_buddy_line_q  <= data_rline_c;
+            end else begin
+              // Buddy also suffered SECDED DBE or lost provenance -> fail-safe uncorrectable!
+              s3_buddy_valid_q         <= 1'b0;
+              buddy_valid_q[req_set_c] <= 1'b0;
+            end
           end
 
-          // Apply Put/AMO onto decompressed SRAM line if needed
+          // Capture RAS status & enqueue SRAM scrub writeback on healed lines
           if (!mshr_line_valid_q && dec_sram_ready_c && comp_dec_valid_o_c) begin
             ras_healed_q  <= comp_dec_healed_o_c;
             ras_refetch_q <= comp_dec_refetch_o_c;
             ras_uncorr_q  <= comp_dec_uncorr_o_c;
+            if (comp_dec_scrub_o_c && !(req_needs_write_c && !req_is_acquire_c) &&
+                !(dom_flush_valid_i && (dom_flush_id_i == req_dom_q)) &&
+                !(c_dirty_write_c && (c_set_c == req_set_c) &&
+                  ((c_target_tway_c == hit_tway_q) || wr_evict_tways_c[hit_tway_q]))) begin
+              scrub_pend_q  <= 1'b1;
+              scrub_set_q   <= req_set_c;
+              scrub_tway_q  <= hit_tway_q;
+              scrub_dway_q  <= hit_dway_q;
+              scrub_half_q  <= hit_half_q;
+              scrub_tag_q   <= req_tag_c;
+              scrub_dom_q   <= req_dom_q;
+              scrub_ver_q     <= hit_ver_q;
+              scrub_dirty_q   <= hit_dirty_q;
+              scrub_mode_q    <= hit_enc_mode_q;
+              scrub_ras_mir_q <= hit_ras_mir_q;
+              scrub_line_q    <= comp_dec_line_o_c;
+            end
           end
 
           if (dec_refetch_eff_c) begin
-            // Self-healing clean RAW_64B DBE -> automatic miss-refetch!
-            sram_rd_pend_q  <= 1'b0;
-            s3_sram_valid_q <= 1'b0;
-            axi_beat_cnt_q  <= {AXI_BEAT_W{1'b0}};
+            // Self-healing clean line DBE -> invalidate corrupted tag & launch AXI miss-refetch!
+            tag_valid_q[req_set_c][hit_tway_q] <= 1'b0;
+            if (buddy_valid_q[req_set_c] && (buddy_tway_q[req_set_c] == hit_tway_q)) begin
+              buddy_valid_q[req_set_c] <= 1'b0;
+            end
+            if (scrub_pend_q && (scrub_set_q == req_set_c) && (scrub_tway_q == hit_tway_q)) begin
+              scrub_pend_q <= 1'b0;
+            end
+            hit_q            <= 1'b0;
+            sram_rd_pend_q   <= 1'b0;
+            buddy_rd_req_q   <= 1'b0;
+            buddy_rd_pend_q  <= 1'b0;
+            s3_sram_valid_q  <= 1'b0;
+            s3_buddy_valid_q <= 1'b0;
+            axi_beat_cnt_q   <= {AXI_BEAT_W{1'b0}};
             axi_ar_sent_q   <= 1'b0;
+            axi_r_err_q     <= 1'b0;
             fsm_q           <= ST_AXI_RD;
           end else if (need_data_wr_q) begin
-            // Commit encoded line to Data SRAM + Tag metadata cleanly, and for
-            // Channel A Put/AMO or dirty ProbeAckData launch AXI4 write-through
-            // before returning Channel D completion (guarantees DRAM coherence
-            // for non-coherent DMA and zero dirty-victim loss on capacity evict!).
-            if (!wb_needed_c || !wb_active_q) begin
+            // Commit encoded line to Data SRAM + Tag metadata cleanly (yielding if Channel C writes)
+            if (mshr_data_write_c) begin
+              for (int unsigned w = 0; w < TAG_WAYS; w = w + 1) begin
+                if (wr_evict_tways_c[w]) begin
+                  tag_valid_q[req_set_c][w] <= 1'b0;
+                end
+              end
+              if (wr_kill_buddy_c) begin
+                buddy_valid_q[req_set_c] <= 1'b0;
+              end
+              if (scrub_pend_q && (scrub_set_q == req_set_c) &&
+                  ((scrub_tway_q == hit_tway_q) || wr_evict_tways_c[scrub_tway_q])) begin
+                scrub_pend_q <= 1'b0;
+              end
+              if (buddy_wr_pend_q && (buddy_wr_set_q == req_set_c) &&
+                  ((buddy_wr_tway_q == hit_tway_q) || wr_evict_tways_c[buddy_wr_tway_q] ||
+                   ((comp_enc_mode_c != 3'd0) && (buddy_wr_dway_q == wr_sel_dway_c)) ||
+                   wr_buddy_alloc_ok_c)) begin
+                buddy_wr_pend_q <= 1'b0;
+              end
+
+              hit_q                              <= 1'b1;
+              hit_dway_q                         <= wr_sel_dway_c;
+              hit_half_q                         <= wr_sel_half_c;
+              hit_ver_q                          <= alloc_ver_ctr_q[req_set_c];
               hit_enc_mode_q                     <= comp_enc_mode_c;
               hit_enc_meta_q                     <= comp_enc_meta_c;
-              hit_dirty_q                        <= wb_needed_c ? 1'b0 : (hit_dirty_q || req_needs_write_c);
+              hit_dirty_q                        <= mshr_store_dirty_c;
               hit_ras_mir_q                      <= comp_enc_ras_mir_c;
-              hit_buddy_mir_q                    <= comp_enc_buddy_mir_c;
+              hit_buddy_mir_q                    <= wr_buddy_alloc_ok_c;
               tag_valid_q[req_set_c][hit_tway_q] <= 1'b1;
+              tag_ver_q[req_set_c][hit_tway_q]   <= alloc_ver_ctr_q[req_set_c];
+              alloc_ver_ctr_q[req_set_c]         <= alloc_ver_ctr_q[req_set_c] + 8'd1;
               need_data_wr_q                     <= 1'b0;
+
+              if (wr_buddy_alloc_ok_c) begin
+                buddy_wr_pend_q <= 1'b1;
+                buddy_wr_set_q  <= req_set_c;
+                buddy_wr_dway_q <= wr_buddy_dway_c;
+                buddy_wr_tway_q <= hit_tway_q;
+                buddy_wr_tag_q  <= req_tag_c;
+                buddy_wr_dom_q  <= req_dom_q;
+                buddy_wr_ver_q  <= alloc_ver_ctr_q[req_set_c];
+                buddy_wr_line_q <= mshr_line_q;
+              end
+
               if (wb_needed_c) begin
                 wb_active_q   <= 1'b1;
                 wb_wait_q     <= 1'b1;
@@ -1989,8 +2839,9 @@ module mosaic_l2_bank #(
                 wb_line_q     <= mshr_line_q;
               end
             end
-          end else if (!mshr_line_valid_q && rsp_data_avail_c && req_needs_write_c && !req_is_acquire_c) begin
-            // Apply Put / Far Atomic RMW on hit line, then commit write
+          end else if (!mshr_line_valid_q && rsp_data_avail_c && !dec_uncorr_eff_c &&
+                       req_needs_write_c && !req_is_acquire_c) begin
+            // Apply Put / Far Atomic RMW on clean/healed hit line, then commit write
             amo_old_word_q    <= comp_dec_line_o_c[req_word_idx_c*64 +: 64];
             mshr_line_q       <= comp_dec_line_o_c;
             mshr_line_q[req_word_idx_c*64 +: 64] <= eval_far_amo(
@@ -1998,12 +2849,19 @@ module mosaic_l2_bank #(
                 comp_dec_line_o_c[req_word_idx_c*64 +: 64], req_wdata_q, req_cas_cmp_q, req_mask_q);
             mshr_line_valid_q <= 1'b1;
             s3_sram_valid_q   <= 1'b0;
+            s3_buddy_valid_q  <= 1'b0;
             need_data_wr_q    <= 1'b1;
           end else if (tl_d_valid_o && tl_d_ready_i && !rel_ack_pend_q) begin
-            sram_rd_pend_q  <= 1'b0;
-            s3_sram_valid_q <= 1'b0;
-            // Update SLO directory permissions & monotonic line_version upon Grant!
-            if (slo_valid_q[req_slo_idx_c] && (slo_line_addr_q[req_slo_idx_c] == req_line_addr_c)) begin
+            sram_rd_pend_q   <= 1'b0;
+            buddy_rd_req_q   <= 1'b0;
+            buddy_rd_pend_q  <= 1'b0;
+            s3_sram_valid_q  <= 1'b0;
+            s3_buddy_valid_q <= 1'b0;
+            axi_r_err_q      <= 1'b0;
+            wb_err_rsp_q     <= 1'b0;
+            // Update SLO directory permissions & monotonic line_version upon non-denied Grant!
+            if (!rsp_err_c && slo_valid_q[req_slo_idx_c] &&
+                (slo_line_addr_q[req_slo_idx_c] == req_line_addr_c)) begin
               slo_version_q[req_slo_idx_c] <= slo_version_q[req_slo_idx_c] + 16'd1;
               last_line_ver_q              <= slo_version_q[req_slo_idx_c] + 16'd1;
               if (req_is_acquire_c) begin
@@ -2016,7 +2874,7 @@ module mosaic_l2_bank #(
                   slo_sharers_q[req_slo_idx_c][req_master_q]  <= 1'b1;
                 end
               end
-            end else begin
+            end else if (!rsp_err_c) begin
               last_line_ver_q <= last_line_ver_q + 16'd1;
             end
 
@@ -2065,14 +2923,12 @@ module mosaic_l2_bank #(
   end
 
   /* verilator lint_off UNUSEDSIGNAL */
-  logic [3:0] unused_axi_resp;
-  assign unused_axi_resp = {axi_rresp_i, axi_bresp_i};
   logic [2:0] unused_c_param;
   assign unused_c_param = c_param_c;
   logic [5:0] unused_c_addr_lo;
   assign unused_c_addr_lo = c_addr_c[5:0];
   logic unused_dec_misc;
-  assign unused_dec_misc = comp_dec_scrub_o_c ^ (|comp_dec_dom_o_c) ^ (|tag_hit_dom_c) ^
+  assign unused_dec_misc = scrub_dirty_q ^ (|comp_dec_dom_o_c) ^ (|tag_hit_dom_c) ^
                            dirty_wb_committed_q ^ c_served_q;
   /* verilator lint_on UNUSEDSIGNAL */
 
@@ -2102,12 +2958,12 @@ module mosaic_l2_bank #(
 `ifdef FORMAL
   logic f_ids_ok_c;
   always_comb begin : comb_f_ids_ok
-    f_ids_ok_c = (req_master_q < MID_W'(NUM_MASTERS));
+    f_ids_ok_c = (32'(req_master_q) < NUM_MASTERS);
     for (int unsigned p = 0; p < PRCT_ENTRIES; p = p + 1) begin
-      if (prct_owner_q[p] >= MID_W'(NUM_MASTERS)) f_ids_ok_c = 1'b0;
+      if (32'(prct_owner_q[p]) >= NUM_MASTERS) f_ids_ok_c = 1'b0;
     end
     for (int unsigned l = 0; l < SLO_ENTRIES; l = l + 1) begin
-      if (slo_owner_q[l] >= MID_W'(NUM_MASTERS)) f_ids_ok_c = 1'b0;
+      if (32'(slo_owner_q[l]) >= NUM_MASTERS) f_ids_ok_c = 1'b0;
     end
   end
 
@@ -2126,6 +2982,135 @@ module mosaic_l2_bank #(
   assign f_ids_valid_o          = f_ids_ok_c;
   assign f_c_served_o           = c_served_q;
   assign f_dirty_wb_committed_o = dirty_wb_committed_q;
+
+`ifdef FORMAL_MOXOR_BANK
+  // White-box inductive invariants for formal/l2_moxor_bank_coherence.sv
+  logic f_no_alias_c;
+  always_comb begin : comb_f_no_alias
+    f_no_alias_c = 1'b1;
+    for (int unsigned s = 0; s < NUM_SETS; s = s + 1) begin
+      logic [DATA_WAYS-1:0] seen_h0;
+      logic [DATA_WAYS-1:0] seen_h1;
+      seen_h0 = {DATA_WAYS{1'b0}};
+      seen_h1 = {DATA_WAYS{1'b0}};
+
+      if (buddy_valid_q[s]) begin
+        seen_h0[buddy_dway_q[s]] = 1'b1;
+        seen_h1[buddy_dway_q[s]] = 1'b1;
+      end
+
+      for (int unsigned w = 0; w < TAG_WAYS; w = w + 1) begin
+        /* verilator lint_off UNUSEDSIGNAL */
+        logic [TAG_W-1:0]  ft_tag;
+        logic [2:0]        ft_mode;
+        logic [4:0]        ft_meta;
+        logic [DWAY_W-1:0] ft_dway;
+        logic              ft_half;
+        logic              ft_dirty;
+        logic              ft_ras;
+        logic              ft_buddy;
+        logic [DOM_W-1:0]  ft_dom;
+        /* verilator lint_on UNUSEDSIGNAL */
+        logic              u_h0;
+        logic              u_h1;
+
+        {ft_tag, ft_mode, ft_meta, ft_dway, ft_half, ft_dirty, ft_ras, ft_buddy, ft_dom} =
+            tag_meta_mem_q[{SET_W'(s), TWAY_W'(w)}];
+        u_h0 = (ft_mode == 3'd5) || ft_ras || !ft_half;
+        u_h1 = (ft_mode == 3'd5) || ft_ras || ft_half;
+        if (tag_valid_q[s][w] && (ft_mode != 3'd0)) begin
+          if ((u_h0 && seen_h0[ft_dway]) || (u_h1 && seen_h1[ft_dway])) begin
+            f_no_alias_c = 1'b0;
+          end
+          if (buddy_wr_pend_q && buddy_wr_still_valid_c &&
+              (buddy_wr_set_q == SET_W'(s)) && (ft_dway == buddy_wr_dway_q)) begin
+            f_no_alias_c = 1'b0;
+          end
+          if (u_h0) seen_h0[ft_dway] = 1'b1;
+          if (u_h1) seen_h1[ft_dway] = 1'b1;
+        end
+      end
+    end
+  end
+
+  // Track whether s3_buddy_valid_q came from an authentic matching buddy
+  // and register healed-response provenance synchronously with ras_healed_q!
+  logic             f_buddy_auth_ok_q;
+  logic             f_heal_auth_ok_q;
+  logic [PA_W-1:0]  f_heal_addr_q;
+  logic [DOM_W-1:0] f_heal_dom_q;
+  logic [511:0]     f_heal_line_q;
+  logic             f_scrub_cancel_q;
+
+  always_ff @(posedge clk_i) begin : ff_f_buddy_auth
+    if (rst_i) begin
+      f_buddy_auth_ok_q <= 1'b0;
+      f_heal_auth_ok_q  <= 1'b1;
+      f_heal_addr_q     <= {PA_W{1'b0}};
+      f_heal_dom_q      <= {DOM_W{1'b0}};
+      f_heal_line_q     <= 512'd0;
+      f_scrub_cancel_q  <= 1'b0;
+    end else begin
+      f_scrub_cancel_q <= (scrub_pend_q && !scrub_exec_c &&
+                           (!scrub_still_valid_c ||
+                            (dom_flush_valid_i && (dom_flush_id_i == scrub_dom_q)) ||
+                            (c_dirty_write_c && (c_set_c == scrub_set_q) &&
+                             ((c_target_tway_c == scrub_tway_q) || wr_evict_tways_c[scrub_tway_q])) ||
+                            (mshr_data_write_c && (req_set_c == scrub_set_q) &&
+                             ((hit_tway_q == scrub_tway_q) || wr_evict_tways_c[scrub_tway_q])))) ||
+                          (scrub_exec_c && !scrub_footprint_ok_c);
+
+      if ((fsm_q == ST_DECODE_RSP) && !mshr_line_valid_q &&
+          !sram_rd_pend_q && !buddy_rd_req_q && buddy_rd_pend_q) begin
+        f_buddy_auth_ok_q <= auth_buddy_hit_c && (|data_dbe_c == 1'b0);
+      end else if (!s3_buddy_valid_q) begin
+        f_buddy_auth_ok_q <= 1'b0;
+      end
+
+      if (!mshr_line_valid_q && dec_sram_ready_c && comp_dec_valid_o_c && comp_dec_healed_o_c) begin
+        f_heal_auth_ok_q <= hit_q &&
+                            ((hit_enc_mode_q != 3'd5)
+                             ? (hit_ras_mir_q && !(s3_sram_h0_dbe_q && s3_sram_h1_dbe_q))
+                             : (hit_dirty_q && s3_buddy_valid_q && f_buddy_auth_ok_q));
+        f_heal_addr_q    <= {req_addr_q[PA_W-1:6], 6'b000000};
+        f_heal_dom_q     <= req_dom_q;
+        f_heal_line_q    <= comp_dec_line_o_c;
+      end
+    end
+  end
+
+  logic f_s3_pipe_wf_c;
+  assign f_s3_pipe_wf_c = ((fsm_q == ST_DECODE_RSP) ||
+                           !(sram_rd_pend_q || buddy_rd_req_q || buddy_rd_pend_q ||
+                             s3_sram_valid_q || s3_buddy_valid_q)) &&
+                          (({2'd0, sram_rd_pend_q} + {2'd0, buddy_rd_req_q} +
+                            {2'd0, buddy_rd_pend_q} + {2'd0, s3_sram_valid_q}) <= 3'd1) &&
+                          (!mshr_line_valid_q ||
+                           !(sram_rd_pend_q || buddy_rd_req_q || buddy_rd_pend_q ||
+                             s3_sram_valid_q || s3_buddy_valid_q)) &&
+                          (!need_data_wr_q || ((fsm_q == ST_DECODE_RSP) && mshr_line_valid_q)) &&
+                          (!s3_buddy_valid_q || (s3_sram_valid_q && f_buddy_auth_ok_q));
+
+  assign f_no_data_alias_o     = f_no_alias_c;
+  assign f_healed_auth_ok_o    = f_s3_pipe_wf_c &&
+                                 (!((fsm_q == ST_DATA_RD) || sram_rd_pend_q || s3_sram_valid_q ||
+                                    buddy_rd_req_q || buddy_rd_pend_q) || hit_q) &&
+                                 (!s3_buddy_valid_q || f_buddy_auth_ok_q) &&
+                                 (!ras_healed_q || f_heal_auth_ok_q);
+  assign f_healed_addr_o       = f_heal_addr_q;
+  assign f_healed_dom_o        = f_heal_dom_q;
+  assign f_healed_line_o       = f_heal_line_q;
+  assign f_scrub_pend_o        = scrub_pend_q;
+  assign f_scrub_exec_o        = scrub_exec_c && scrub_footprint_ok_c;
+  assign f_scrub_cancelled_o   = f_scrub_cancel_q;
+  assign f_scrub_target_ok_o   = !(scrub_exec_c && scrub_footprint_ok_c) || scrub_still_valid_c;
+  assign f_scrub_addr_o        = {scrub_tag_q, scrub_set_q, 6'b000000};
+  assign f_scrub_dom_o         = scrub_dom_q;
+  assign f_scrub_line_o        = scrub_line_q;
+  assign f_buddy_wr_pend_o     = buddy_wr_pend_q;
+  assign f_axi_r_err_q_o       = axi_r_err_q;
+  assign f_tag_install_pulse_o = mshr_data_write_c;
+`endif
 `endif
 
 endmodule : mosaic_l2_bank

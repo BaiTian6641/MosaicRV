@@ -46,6 +46,8 @@ module mosaic_l2_coh_dir #(
     parameter bit          CONST_LAT_EN            = 1'b1,
     localparam int unsigned MID_W                  = (NUM_MASTERS <= 1) ? 1 : $clog2(NUM_MASTERS),
     localparam int unsigned BANK_W                 = (NUM_BANKS <= 1) ? 1 : $clog2(NUM_BANKS),
+    localparam int unsigned SET_W                  = (NUM_SETS <= 1) ? 1 : $clog2(NUM_SETS),
+    localparam int unsigned DWAY_W                 = (DATA_WAYS <= 1) ? 1 : $clog2(DATA_WAYS),
     localparam int unsigned DOM_W                  = (NUM_DOMAINS <= 1) ? 1 : $clog2(NUM_DOMAINS),
     localparam int unsigned PPN_W                  = PA_W - 12,
     localparam int unsigned AXI_STRB_W             = AXI_DATA_W >> 3
@@ -199,6 +201,19 @@ module mosaic_l2_coh_dir #(
     output logic [31:0]                       total_comp_16b_o,
     output logic [31:0]                       total_comp_32b_o,
     output logic [31:0]                       total_fastlane_hits_o
+`ifdef MOSAIC_L2_CLUSTER_AUDIT_PORTS
+    ,
+    input  logic                              mbist_en_i    = 1'b0,
+    input  logic [BANK_W-1:0]                 mbist_bank_i  = {BANK_W{1'b0}},
+    input  logic                              mbist_ce_i    = 1'b0,
+    input  logic                              mbist_we_i    = 1'b0,
+    input  logic [2:0]                        mbist_sub_i   = 3'd0,
+    input  logic [DWAY_W-1:0]                 mbist_way_i   = {DWAY_W{1'b0}},
+    input  logic [SET_W-1:0]                  mbist_set_i   = {SET_W{1'b0}},
+    input  logic [71:0]                       mbist_wdata_i = 72'd0,
+    output logic [71:0]                       mbist_rdata_o,
+    output logic [NUM_BANKS*8-1:0]            bank_data_subbank_ce_o
+`endif
 );
 
   // -------------------------------------------------------------------------
@@ -324,13 +339,20 @@ module mosaic_l2_coh_dir #(
     end
   end
 
+  logic [71:0] b_mbist_rd_c [0:NUM_BANKS-1];
+  logic [7:0]  b_sub_ce_c   [0:NUM_BANKS-1];
+
   // Instantiate NUM_BANKS independent MoXOR-L2 Banks
   for (genvar bk = 0; bk < NUM_BANKS; bk = bk + 1) begin : g_l2_bank
     /* verilator lint_off UNUSEDSIGNAL */
-    logic [71:0] bk_mbist_rd_c;
-    logic [7:0]  bk_sub_ce_c;
     logic [15:0] bk_lver_c;
     /* verilator lint_on UNUSEDSIGNAL */
+    logic        bk_mb_en_c;
+`ifdef MOSAIC_L2_CLUSTER_AUDIT_PORTS
+    assign bk_mb_en_c = mbist_en_i && (mbist_bank_i == BANK_W'(bk));
+`else
+    assign bk_mb_en_c = 1'b0;
+`endif
 
     mosaic_l2_bank #(
         .NUM_MASTERS             (NUM_MASTERS),
@@ -464,16 +486,26 @@ module mosaic_l2_coh_dir #(
         .axi_bvalid_i           (axi_bvalid_i[bk]),
         .axi_bready_o           (axi_bready_o[bk]),
         .axi_bresp_i            (axi_bresp_i[bk*2 +: 2]),
-        .mbist_en_i             (1'b0),
+`ifdef MOSAIC_L2_CLUSTER_AUDIT_PORTS
+        .mbist_en_i             (bk_mb_en_c),
+        .mbist_ce_i             (mbist_ce_i),
+        .mbist_we_i             (mbist_we_i),
+        .mbist_sub_i            (mbist_sub_i),
+        .mbist_way_i            (mbist_way_i),
+        .mbist_set_i            (mbist_set_i),
+        .mbist_wdata_i          (mbist_wdata_i),
+`else
+        .mbist_en_i             (bk_mb_en_c),
         .mbist_ce_i             (1'b0),
         .mbist_we_i             (1'b0),
         .mbist_sub_i            (3'd0),
         .mbist_way_i            ('0),
         .mbist_set_i            ('0),
         .mbist_wdata_i          (72'd0),
-        .mbist_rdata_o          (bk_mbist_rd_c),
+`endif
+        .mbist_rdata_o          (b_mbist_rd_c[bk]),
         .pod_fastlane_hit_o     (bank_fastlane_hit_o[bk]),
-        .data_subbank_ce_o      (bk_sub_ce_c),
+        .data_subbank_ce_o      (b_sub_ce_c[bk]),
         .ras_mbu_healed_o       (bank_ras_healed_o[bk]),
         .ras_refetch_o          (bank_ras_refetch_o[bk]),
         .ras_uncorr_fault_o     (bank_ras_uncorr_o[bk]),
@@ -645,6 +677,27 @@ module mosaic_l2_coh_dir #(
       total_fastlane_hits_o = total_fastlane_hits_o + b_fl_c[b];
     end
   end
+
+`ifdef MOSAIC_L2_CLUSTER_AUDIT_PORTS
+  assign mbist_rdata_o = b_mbist_rd_c[mbist_bank_i];
+  always_comb begin : comb_sub_ce_pack
+    bank_data_subbank_ce_o = {(NUM_BANKS*8){1'b0}};
+    for (int unsigned b = 0; b < NUM_BANKS; b = b + 1) begin
+      bank_data_subbank_ce_o[b*8 +: 8] = b_sub_ce_c[b];
+    end
+  end
+`else
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic unused_mb_sub_ce;
+  always_comb begin : comb_unused_mb_sub_ce
+    unused_mb_sub_ce = 1'b0;
+    for (int unsigned b = 0; b < NUM_BANKS; b = b + 1) begin
+      unused_mb_sub_ce = unused_mb_sub_ce ^ (|b_mbist_rd_c[b]) ^ (|b_sub_ce_c[b]) ^
+                         (|SET_W'(0)) ^ (|DWAY_W'(0));
+    end
+  end
+  /* verilator lint_on UNUSEDSIGNAL */
+`endif
 
 endmodule : mosaic_l2_coh_dir
 
