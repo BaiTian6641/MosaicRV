@@ -7,6 +7,12 @@
 `ifndef W4_CHIMERA_MPU_AXI4_TOP_SV_
 `define W4_CHIMERA_MPU_AXI4_TOP_SV_
 
+`ifdef VERILATOR
+`verilator_config
+lint_off -rule PINMISSING -file "*" -match "*coh_cmo_*"
+`verilog
+`endif
+
 `default_nettype none
 
 /* verilator lint_off UNUSEDPARAM */
@@ -176,7 +182,12 @@ module w4_chimera_mpu_axi4_top #(
     input  logic [63:0]             chimera_cfg_data_i      = 64'd0,
     input  logic                    chimera_xcmd_valid_i    = 1'b0,
     input  logic [2:0]              chimera_xcmd_op_i       = 3'd0,
-    input  logic [63:0]             chimera_xcmd_arg_i      = 64'd0
+    input  logic [63:0]             chimera_xcmd_arg_i      = 64'd0,
+    // Wave 24 P0-17: External coherent Zicbom CMO propagation sideband
+    output logic                    coh_cmo_valid_o,
+    output logic [1:0]              coh_cmo_op_o,
+    output logic [XLEN-1:0]         coh_cmo_pa_o,
+    input  logic                    coh_cmo_ready_i         = 1'b1
 );
 
   localparam logic [63:0] AXI4_ELAB_CFG_HASH = w4_chimera_mpu_pkg::w4_compute_cfg_hash64(
@@ -244,6 +255,7 @@ module w4_chimera_mpu_axi4_top #(
   logic [3:0]           dmem_req_amo_op;
   logic                 dmem_req_aq;
   logic                 dmem_req_rl;
+  logic [1:0]           dmem_req_pbmt;
   logic                 dmem_rsp_valid;
   logic                 dmem_rsp_ready;
   logic [XLEN-1:0]      dmem_rsp_rdata;
@@ -373,6 +385,11 @@ module w4_chimera_mpu_axi4_top #(
       .chimera_xcmd_valid_i(chimera_xcmd_valid_i),
       .chimera_xcmd_op_i   (chimera_xcmd_op_i),
       .chimera_xcmd_arg_i  (chimera_xcmd_arg_i),
+      .dmem_req_pbmt_o     (dmem_req_pbmt),
+      .coh_cmo_valid_o     (coh_cmo_valid_o),
+      .coh_cmo_op_o        (coh_cmo_op_o),
+      .coh_cmo_pa_o        (coh_cmo_pa_o),
+      .coh_cmo_ready_i     (coh_cmo_ready_i),
       /* verilator lint_off PINCONNECTEMPTY */
       .chimera_inj_ready_o ()
       /* verilator lint_on PINCONNECTEMPTY */
@@ -411,6 +428,7 @@ module w4_chimera_mpu_axi4_top #(
       .dmem_req_amo_op_i (dmem_req_amo_op),
       .dmem_req_aq_i     (dmem_req_aq),
       .dmem_req_rl_i     (dmem_req_rl),
+      .dmem_req_pbmt_i   (dmem_req_pbmt),
       .dmem_rsp_valid_o  (dmem_rsp_valid),
       .dmem_rsp_ready_i  (dmem_rsp_ready),
       .dmem_rsp_rdata_o  (dmem_rsp_rdata),

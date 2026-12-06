@@ -139,8 +139,10 @@ module w4_chimera_mpu_axi4_bridge #(
     input  logic                 snoop_inv_valid_i = 1'b0,
     input  logic                 snoop_inv_all_i   = 1'b0,
     /* verilator lint_off UNUSEDSIGNAL */
-    input  logic [ADDR_W-1:0]    snoop_inv_pa_i    = {ADDR_W{1'b0}}
+    input  logic [ADDR_W-1:0]    snoop_inv_pa_i    = {ADDR_W{1'b0}},
     /* verilator lint_on UNUSEDSIGNAL */
+    // Wave 24 P0-18: Svpbmt attribute for DMEM requests (0=PMA/WB, 1=NC, 2=IO)
+    input  logic [1:0]           dmem_req_pbmt_i   = 2'd0
 `ifdef FORMAL
     ,
     output logic [1:0]           f_im_state_o,
@@ -253,6 +255,7 @@ module w4_chimera_mpu_axi4_bridge #(
   logic                dm_rd_aq_q;
   logic                dm_rd_rl_q;
   logic                dm_rd_cacheable_q;
+  logic [1:0]          dm_rd_pbmt_q;
   logic [2:0]          dm_rd_req_beat_q;
   logic [DATA_W-1:0]   dm_rsp_rdata_q;
   logic                dm_rsp_fault_q;
@@ -280,6 +283,7 @@ module w4_chimera_mpu_axi4_bridge #(
   logic                wr_aq_q;
   logic                wr_rl_q;
   logic                wr_cacheable_q;
+  logic [1:0]          wr_pbmt_q;
   logic [3:0]          wr_cnt_q;      // 1..8 collected beats
   logic [2:0]          wr_len_q;      // 0..7 = AXI4 AWLEN
   logic [2:0]          w_beat_q;      // 0..wr_len_q current W beat
@@ -344,11 +348,13 @@ module w4_chimera_mpu_axi4_bridge #(
                                !imem_crosses_8b_c;
 
   assign dm_rd_burst_elig_c  = BURST_64B_EN && dmem_in_cacheable_c &&
+                               (dmem_req_pbmt_i == 2'd0) &&
                                (dmem_req_addr_i[5:0] == 6'd0) &&
                                (dmem_req_size_i == 3'd3) &&
                                !dmem_req_amo_i && !dmem_req_aq_i && !dmem_req_rl_i;
 
   assign wr_burst_elig_c     = BURST_64B_EN && dmem_in_cacheable_c &&
+                               (dmem_req_pbmt_i == 2'd0) &&
                                (dmem_req_addr_i[5:0] == 6'd0) &&
                                (dmem_req_size_i == 3'd3) &&
                                (&dmem_req_wstrb_i) &&
@@ -388,6 +394,7 @@ module w4_chimera_mpu_axi4_bridge #(
 
   logic dm_lbuf_hit_c;
   assign dm_lbuf_hit_c = dm_lbuf_valid_q && !snoop_dm_hit_c &&
+                         (dmem_req_pbmt_i == 2'd0) &&
                          (dmem_req_addr_i[ADDR_W-1:6] == dm_lbuf_line_q) &&
                          (dmem_req_addr_i[5:3] == dm_lbuf_next_beat_q) &&
                          (dmem_req_addr_i[2:0] == 3'd0) &&
@@ -397,6 +404,7 @@ module w4_chimera_mpu_axi4_bridge #(
   // Sequential write beat matching current WR_COLLECT 64B line
   logic wr_seq_addr_ok_c;
   assign wr_seq_addr_ok_c = dmem_req_we_i &&
+                            (dmem_req_pbmt_i == 2'd0) &&
                             !dmem_req_amo_i && !dmem_req_aq_i && !dmem_req_rl_i &&
                             (dmem_req_size_i == 3'd3) && (&dmem_req_wstrb_i) &&
                             (wr_cnt_q < 4'd8) &&
@@ -460,24 +468,40 @@ module w4_chimera_mpu_axi4_bridge #(
       im_arcache_c = AXI_CACHE_WB_ALLOC_EN ? AXI_CACHE_WB_RAWA : AXI_CACHE_NORM_NCB;
     end
 
-    // DMEM read cacheability (AMO/aq/rl NC-NB, MMIO Device-NB 4'b0000, RAM WB-RAWA)
+    // DMEM read cacheability (Wave 24 P0-18: Svpbmt IO=4'b0000, Svpbmt NC=4'b0010,
+    // AMO/aq/rl NC-NB 4'b0010, MMIO Device-NB 4'b0000, RAM PMA WB-RAWA 4'b1111)
     if (dm_rd_amo_q) begin
       dm_arcache_c = AXI_CACHE_NORM_NCNB;
+`ifdef W4_AXI4_MUTANT_IGNORE_PBMT
     end else if (!dm_rd_cacheable_q) begin
       dm_arcache_c = AXI_CACHE_DEV_NB;
     end else if (dm_rd_aq_q || dm_rd_rl_q) begin
       dm_arcache_c = AXI_CACHE_NORM_NCNB;
+`else
+    end else if (!dm_rd_cacheable_q || dm_rd_pbmt_q[1]) begin
+      dm_arcache_c = AXI_CACHE_DEV_NB;
+    end else if ((dm_rd_pbmt_q == 2'd1) || dm_rd_aq_q || dm_rd_rl_q) begin
+      dm_arcache_c = AXI_CACHE_NORM_NCNB;
+`endif
     end else begin
       dm_arcache_c = AXI_CACHE_WB_ALLOC_EN ? AXI_CACHE_WB_RAWA : AXI_CACHE_NORM_NCB;
     end
 
-    // DMEM write cacheability (AMO/aq/rl NC-NB, MMIO Device-NB 4'b0000, RAM WB-RAWA)
+    // DMEM write cacheability (Wave 24 P0-18: Svpbmt IO=4'b0000, Svpbmt NC=4'b0010,
+    // AMO/aq/rl NC-NB 4'b0010, MMIO Device-NB 4'b0000, RAM PMA WB-RAWA 4'b1111)
     if (wr_amo_q) begin
       wr_awcache_c = AXI_CACHE_NORM_NCNB;
+`ifdef W4_AXI4_MUTANT_IGNORE_PBMT
     end else if (!wr_cacheable_q) begin
       wr_awcache_c = AXI_CACHE_DEV_NB;
     end else if (wr_aq_q || wr_rl_q) begin
       wr_awcache_c = AXI_CACHE_NORM_NCNB;
+`else
+    end else if (!wr_cacheable_q || wr_pbmt_q[1]) begin
+      wr_awcache_c = AXI_CACHE_DEV_NB;
+    end else if ((wr_pbmt_q == 2'd1) || wr_aq_q || wr_rl_q) begin
+      wr_awcache_c = AXI_CACHE_NORM_NCNB;
+`endif
     end else begin
       wr_awcache_c = AXI_CACHE_WB_ALLOC_EN ? AXI_CACHE_WB_RAWA : AXI_CACHE_NORM_NCB;
     end
@@ -653,8 +677,10 @@ module w4_chimera_mpu_axi4_bridge #(
   assign f_wr_rsp_fault_o   = wr_rsp_fault_q;
   assign f_im_burst_attrs_ok_o = (im_addr_q[5:0] == 6'd0) && im_q_cacheable_c && !im_split_q;
   assign f_dm_burst_attrs_ok_o = (dm_rd_addr_q[5:0] == 6'd0) && dm_rd_cacheable_q &&
+                                 (dm_rd_pbmt_q == 2'd0) &&
                                  (dm_rd_size_q == 3'd3) && !dm_rd_amo_q && !dm_rd_aq_q && !dm_rd_rl_q;
   assign f_wr_burst_attrs_ok_o = (wr_addr_q[5:0] == 6'd0) && wr_cacheable_q &&
+                                 (wr_pbmt_q == 2'd0) &&
                                  (wr_size_q == 3'd3) && (&wr_wstrb_q) && !wr_amo_q && !wr_aq_q && !wr_rl_q;
   assign f_dm_cache_match_o    = (dm_rd_cacheable_q == (dm_rd_addr_q >= CACHEABLE_BASE));
   assign f_wr_cache_match_o    = (wr_cacheable_q == (wr_addr_q >= CACHEABLE_BASE));
@@ -709,6 +735,7 @@ module w4_chimera_mpu_axi4_bridge #(
       dm_rd_aq_q          <= 1'b0;
       dm_rd_rl_q          <= 1'b0;
       dm_rd_cacheable_q   <= 1'b0;
+      dm_rd_pbmt_q        <= 2'd0;
       dm_rd_req_beat_q    <= 3'd0;
       dm_rsp_rdata_q      <= {DATA_W{1'b0}};
       dm_rsp_fault_q      <= 1'b0;
@@ -733,6 +760,7 @@ module w4_chimera_mpu_axi4_bridge #(
       wr_aq_q             <= 1'b0;
       wr_rl_q             <= 1'b0;
       wr_cacheable_q      <= 1'b0;
+      wr_pbmt_q           <= 2'd0;
       wr_cnt_q            <= 4'd0;
       wr_len_q            <= 3'd0;
       w_beat_q            <= 3'd0;
@@ -979,6 +1007,7 @@ module w4_chimera_mpu_axi4_bridge #(
             dm_rd_aq_q        <= dmem_req_aq_i;
             dm_rd_rl_q        <= dmem_req_rl_i;
             dm_rd_cacheable_q <= dmem_in_cacheable_c;
+            dm_rd_pbmt_q      <= dmem_req_pbmt_i;
             if (dm_lbuf_hit_c) begin
               dm_rd_req_beat_q <= dm_lbuf_next_beat_q;
               if (dm_lbuf_next_beat_q == 3'd7) begin
@@ -1070,6 +1099,7 @@ module w4_chimera_mpu_axi4_bridge #(
             wr_aq_q        <= dmem_req_aq_i;
             wr_rl_q        <= dmem_req_rl_i;
             wr_cacheable_q <= dmem_in_cacheable_c;
+            wr_pbmt_q      <= dmem_req_pbmt_i;
             wr_cnt_q       <= 4'd1;
             wr_rsp_rem_q   <= 4'd1;
             wr_wait_q      <= 2'd0;

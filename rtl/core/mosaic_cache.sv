@@ -124,6 +124,12 @@
 // them. See results/reports/memory-subsystem-scale.md for the control table.
 // ============================================================================
 
+`ifdef VERILATOR
+`verilator_config
+lint_off -rule PINMISSING -file "*" -match "*o_st_wr_all*"
+`verilog
+`endif
+
 `default_nettype none
 `resetall
 
@@ -309,7 +315,20 @@ module mosaic_cache #(
   /* verilator lint_on UNUSEDSIGNAL */
   input  logic                        snoop_all_i = 1'b0,
   output logic                        o_st_wr_valid,
-  output logic [ADDR_WIDTH-1:0]       o_st_wr_pa
+  output logic [ADDR_WIDTH-1:0]       o_st_wr_pa,
+  output logic                        o_st_wr_all
+`ifdef TOP0_L1D_CACHE_FORMAL_OBS
+  ,
+  output logic [1:0]                  f_b_st_wr_valid_o,
+  output logic [ADDR_WIDTH-1:0]       f_b0_st_wr_pa_o,
+  output logic [ADDR_WIDTH-1:0]       f_b1_st_wr_pa_o,
+  output logic                        f_skid_valid_o,
+  output logic [ADDR_WIDTH-1:0]       f_skid_pa_o,
+  output logic [3:0]                  f_leg_state_o,
+  output logic                        f_leg_inv_pend_o,
+  output logic                        f_leg_snoop_all_pend_o,
+  output logic                        f_leg_any_valid_o
+`endif
 );
 
   generate
@@ -408,6 +427,9 @@ module mosaic_cache #(
       logic [RD_CNT_W-1:0]  bank_rd_cnt_q;
       logic [1:0]           flush_done_seen_q;
       logic                 flushing_q;
+      // Wave 24 P0-5: 1-entry skid buffer for simultaneous Bank 0 + Bank 1 dirty-write broadcasts
+      logic                 st_wr_skid_valid_q;
+      logic [ADDR_WIDTH-1:0] st_wr_skid_pa_q;
 
       always_comb begin
         b_inst_grant = 2'b00;
@@ -565,11 +587,22 @@ module mosaic_cache #(
       assign cpu_resp2_line_o       = b_resp_line[1];
       assign cpu_resp2_line_pa_o    = b_resp_line_pa[1];
 
-      // Single-source eviction & store-snoop hook
+      // Single-source eviction & store-snoop hook (Wave 24 P0-5: 1-entry skid buffer
+      // preserves BOTH Bank 0 and Bank 1 dirty-write PAs on simultaneous collision;
+      // asserts o_st_wr_all on back-to-back 3-way overflow).
       assign ev_evict_o    = |b_ev_evict;
       assign ev_evict_pa_o = b_ev_evict[0] ? b_ev_evict_pa[0] : b_ev_evict_pa[1];
+`ifdef MOSAIC_CACHE_MUTANT_P0_5_DROP_ST_WR
+      // NEGATIVE CONTROL (P0-5): drop Bank 1 dirty-write PA on simultaneous collision.
       assign o_st_wr_valid = |b_st_wr_valid;
       assign o_st_wr_pa    = b_st_wr_valid[0] ? b_st_wr_pa[0] : b_st_wr_pa[1];
+      assign o_st_wr_all   = 1'b0;
+`else
+      assign o_st_wr_valid = st_wr_skid_valid_q || (|b_st_wr_valid);
+      assign o_st_wr_pa    = st_wr_skid_valid_q ? st_wr_skid_pa_q
+                           : (b_st_wr_valid[0] ? b_st_wr_pa[0] : b_st_wr_pa[1]);
+      assign o_st_wr_all   = st_wr_skid_valid_q && (&b_st_wr_valid);
+`endif
 
       assign ev_hit        = |b_ev_hit;
       assign ev_miss       = |b_ev_miss;
@@ -586,6 +619,18 @@ module mosaic_cache #(
       assign o_outstanding = ENT_CNT_BITS'(b_outstanding[0]) +
                              ENT_CNT_BITS'(b_outstanding[1]);
 
+`ifdef TOP0_L1D_CACHE_FORMAL_OBS
+      assign f_b_st_wr_valid_o      = b_st_wr_valid;
+      assign f_b0_st_wr_pa_o        = b_st_wr_pa[0];
+      assign f_b1_st_wr_pa_o        = b_st_wr_pa[1];
+      assign f_skid_valid_o         = st_wr_skid_valid_q;
+      assign f_skid_pa_o            = st_wr_skid_pa_q;
+      assign f_leg_state_o          = 4'd0;
+      assign f_leg_inv_pend_o       = 1'b0;
+      assign f_leg_snoop_all_pend_o = 1'b0;
+      assign f_leg_any_valid_o      = 1'b0;
+`endif
+
       always_ff @(posedge clk) begin
         if (rst) begin
           inst_rr_q         <= 1'b0;
@@ -597,6 +642,8 @@ module mosaic_cache #(
           bank_rd_cnt_q     <= '0;
           flushing_q        <= 1'b0;
           flush_done_seen_q <= 2'b00;
+          st_wr_skid_valid_q <= 1'b0;
+          st_wr_skid_pa_q    <= {ADDR_WIDTH{1'b0}};
         end else begin
           logic rd_push_v, rd_pop_v;
           rd_push_v = mem_req_valid && mem_req_ready && !mem_req_we;
@@ -605,6 +652,30 @@ module mosaic_cache #(
           if (b_inst_req == 2'b11) inst_rr_q <= ~inst_rr_q;
           if (mem_req_valid && mem_req_ready) mem_rr_q <= ~mem_sel_bank_c;
           if (b_resp_line_valid == 2'b11) line_rr_q <= ~line_rr_q;
+
+`ifdef MOSAIC_CACHE_MUTANT_P0_5_DROP_ST_WR
+          st_wr_skid_valid_q <= 1'b0;
+          st_wr_skid_pa_q    <= {ADDR_WIDTH{1'b0}};
+`else
+          if (!st_wr_skid_valid_q) begin
+            if (&b_st_wr_valid) begin
+              // Simultaneous Bank 0 + Bank 1: emit Bank 0 now, skid Bank 1
+              st_wr_skid_valid_q <= 1'b1;
+              st_wr_skid_pa_q    <= b_st_wr_pa[1];
+            end
+          end else begin
+            // Skid entry emits this cycle; rotate single new write in or clear on idle/overflow
+            if (b_st_wr_valid == 2'b01) begin
+              st_wr_skid_valid_q <= 1'b1;
+              st_wr_skid_pa_q    <= b_st_wr_pa[0];
+            end else if (b_st_wr_valid == 2'b10) begin
+              st_wr_skid_valid_q <= 1'b1;
+              st_wr_skid_pa_q    <= b_st_wr_pa[1];
+            end else begin
+              st_wr_skid_valid_q <= 1'b0;
+            end
+          end
+`endif
 
           if (rd_push_v) begin
             bank_rd_fifo_q[bank_rd_tail_q] <= mem_sel_bank_c;
@@ -645,6 +716,7 @@ module mosaic_cache #(
       assign cpu_resp2_line_pa_o    = {ADDR_WIDTH{1'b0}};
       assign o_st_wr_valid          = 1'b0;
       assign o_st_wr_pa             = {ADDR_WIDTH{1'b0}};
+      assign o_st_wr_all            = 1'b0;
       /* verilator lint_off UNUSEDSIGNAL */
       logic unused_nb_ports;
       assign unused_nb_ports = nb_pipe_en_i ^ cpu_req2_valid ^ (^cpu_req2_addr) ^
@@ -773,8 +845,11 @@ module mosaic_cache #(
   // The flush walk.
   logic [INDEX_BITS:0]     flush_set;
   logic [WAY_BITS:0]       flush_way;
-  // The pending invalidate (a bypassed atomic's line).
+  // The pending invalidate (a bypassed atomic's line) and Wave 24 P0-6 sticky
+  // full-cache snoop-flush promotion (on colliding snoop_valid_i or snoop_all_i).
   logic                    inv_pending_q;
+  logic                    snoop_all_pend_q;
+  logic                    flush_from_snoop_q;
   /* verilator lint_off UNUSEDSIGNAL */
   logic [ADDR_WIDTH-1:0]   inv_addr_q;   // only the set/tag bits are decoded
   logic [ADDR_WIDTH-1:0]   cbo_addr_q;   // only the set/tag bits are decoded
@@ -828,9 +903,20 @@ module mosaic_cache #(
   logic [ADDR_WIDTH-1:0] snoop_line_c;
   assign snoop_line_c = {snoop_addr_i[ADDR_WIDTH - 1 : OFFSET_BITS], {OFFSET_BITS{1'b0}}};
 
+  logic inst_snoop_hit_c;
+  assign inst_snoop_hit_c = !READ_ONLY && (snoop_valid_i || snoop_all_i) &&
+                            (snoop_all_i || (e_line[oldest_idx] == snoop_line_c));
+
   logic inst_avail;
   assign inst_avail = (state == ST_RUN) && have_oldest && e_ready[oldest_idx] &&
-                      !e_installed[oldest_idx] && !e_snooped[oldest_idx] && !rd_pending;
+                      !e_installed[oldest_idx] && !e_snooped[oldest_idx] &&
+                      !inst_snoop_hit_c && !snoop_all_pend_q && !rd_pending;
+
+  logic legacy_inst_abort_c;
+  assign legacy_inst_abort_c = (state == ST_INSTALL) && !READ_ONLY &&
+                               (!e_ready[inst_idx] || e_snooped[inst_idx] ||
+                                ((snoop_valid_i || snoop_all_i) &&
+                                 (snoop_all_i || (e_line[inst_idx] == snoop_line_c))));
 
   logic [INDEX_BITS-1:0] oldest_set;
   assign oldest_set = e_line[oldest_idx][OFFSET_BITS + INDEX_BITS - 1 : OFFSET_BITS];
@@ -955,11 +1041,13 @@ module mosaic_cache #(
     end
   end
   assign cpu_req_ready = (state == ST_RUN) && !flush_valid && !inv_pending_q &&
+                         !snoop_all_pend_q &&
                          !cbo_pending_q && !inst_avail && !miss_inflight &&
                          !(!READ_ONLY && (snoop_valid_i || snoop_all_i)) &&
                          (is_icache_store || hit_c || miss_accept_c);
 `else
   assign cpu_req_ready = (state == ST_RUN) && !flush_valid && !inv_pending_q &&
+                         !snoop_all_pend_q &&
                          !cbo_pending_q && !inst_avail &&
                          !(!READ_ONLY && (snoop_valid_i || snoop_all_i)) &&
                          (is_icache_store || hit_c || miss_accept_c);
@@ -1038,6 +1126,7 @@ module mosaic_cache #(
   end
 
   assign cbo_ready = (state == ST_RUN) && !cbo_pending_q && !inv_pending_q &&
+                     !snoop_all_pend_q &&
                      !flush_valid && !have_oldest && !rd_pending && !hit_resp_valid_r;
 
   // The line the install in progress will write: the refill bytes with every
@@ -1104,7 +1193,7 @@ module mosaic_cache #(
     data_sram_way_c   = '0;
     data_sram_wbe_c   = {LINE_BYTES{1'b0}};
 
-    if (state == ST_INSTALL) begin
+    if ((state == ST_INSTALL) && !legacy_inst_abort_c) begin
       data_sram_we_c  = 1'b1;
       data_sram_set_c = inst_set;
       data_sram_way_c = inst_way;
@@ -1195,14 +1284,16 @@ module mosaic_cache #(
         end
       end
       ST_INSTALL: begin
-        meta_val_we_c = 1'b1;
-        meta_val_d_c  = 1'b1;
-        meta_dir_we_c = 1'b1;
-        meta_dir_d_c  = inst_dirty && !READ_ONLY;
-        meta_rr_we_c  = 1'b1;
-        meta_rr_d_c   = (inst_way == WAY_BITS'(WAYS - 1)) ? '0 : (inst_way + WAY_BITS'(1));
-        meta_set_c    = inst_set;
-        meta_way_c    = inst_way;
+        if (!legacy_inst_abort_c) begin
+          meta_val_we_c = 1'b1;
+          meta_val_d_c  = 1'b1;
+          meta_dir_we_c = 1'b1;
+          meta_dir_d_c  = inst_dirty && !READ_ONLY;
+          meta_rr_we_c  = 1'b1;
+          meta_rr_d_c   = (inst_way == WAY_BITS'(WAYS - 1)) ? '0 : (inst_way + WAY_BITS'(1));
+          meta_set_c    = inst_set;
+          meta_way_c    = inst_way;
+        end
       end
       ST_FLUSH_SCAN: begin
         if ((flush_set != (INDEX_BITS + 1)'(SETS)) &&
@@ -1280,7 +1371,7 @@ module mosaic_cache #(
     logic                 way_tag_we_c;
 
     assign way_data_we_c = data_sram_we_c && (data_sram_way_c == WAY_BITS'(w));
-    assign way_tag_we_c  = (state == ST_INSTALL) && (inst_way == WAY_BITS'(w));
+    assign way_tag_we_c  = (state == ST_INSTALL) && !legacy_inst_abort_c && (inst_way == WAY_BITS'(w));
 
     if (USE_ICS55_HARD_SRAM && (SETS == 256) && (LINE_BITS == 512)) begin : g_ics55_data
       for (genvar sl = 0; sl < 4; sl++) begin : g_slice
@@ -1343,7 +1434,7 @@ module mosaic_cache #(
       end
 `endif
     end
-    if (state == ST_INSTALL) begin
+    if ((state == ST_INSTALL) && !legacy_inst_abort_c) begin
       e_data[inst_idx] <= inst_line_data;
     end
   end
@@ -1376,7 +1467,8 @@ module mosaic_cache #(
                      cbo_wb_active || cbo_zero_mem;
 
   assign mem_req_valid = wb_active ||
-                         (rd_issue_valid && !rd_pending && !inst_avail && (state == ST_RUN));
+                         (rd_issue_valid && !rd_pending && !inst_avail &&
+                          !snoop_all_pend_q && (state == ST_RUN));
   assign mem_req_we    = wb_active;
   assign mem_req_addr  = cbo_zero_mem ? cbo_line_addr
                        : wb_active      ? inst_victim_addr
@@ -1463,7 +1555,8 @@ module mosaic_cache #(
 
   // ------------------------------------------------------------------ flush
   assign flush_ready = (state == ST_RUN) && !have_oldest && !rd_pending &&
-                       !hit_resp_valid_r && !inv_pending_q && !cbo_pending_q;
+                       !hit_resp_valid_r && !inv_pending_q && !cbo_pending_q &&
+                       !snoop_all_pend_q;
   assign flush_busy  = (state == ST_FLUSH_SCAN) || (state == ST_FLUSH_WB);
 
   // ------------------------------------------------------------- debug view
@@ -1481,6 +1574,23 @@ module mosaic_cache #(
     end
   end
   assign o_outstanding = outstanding_sum[ENT_CNT_BITS-1:0];
+
+`ifdef TOP0_L1D_CACHE_FORMAL_OBS
+  assign f_b_st_wr_valid_o      = 2'b00;
+  assign f_b0_st_wr_pa_o        = {ADDR_WIDTH{1'b0}};
+  assign f_b1_st_wr_pa_o        = {ADDR_WIDTH{1'b0}};
+  assign f_skid_valid_o         = 1'b0;
+  assign f_skid_pa_o            = {ADDR_WIDTH{1'b0}};
+  assign f_leg_state_o          = state;
+  assign f_leg_inv_pend_o       = inv_pending_q;
+  assign f_leg_snoop_all_pend_o = snoop_all_pend_q;
+  always_comb begin
+    f_leg_any_valid_o = 1'b0;
+    for (int unsigned s = 0; s < SETS; s++) begin
+      if (|valid[s]) f_leg_any_valid_o = 1'b1;
+    end
+  end
+`endif
 
   // ---------------------------------------------------------------- FSM
   always_ff @(posedge clk) begin
@@ -1505,8 +1615,10 @@ module mosaic_cache #(
       inst_way         <= '0;
       flush_set        <= '0;
       flush_way        <= '0;
-      inv_pending_q    <= 1'b0;
-      inv_addr_q       <= '0;
+      inv_pending_q      <= 1'b0;
+      inv_addr_q         <= '0;
+      snoop_all_pend_q   <= 1'b0;
+      flush_from_snoop_q <= 1'b0;
       cbo_pending_q    <= 1'b0;
       cbo_op_q         <= '0;
       cbo_addr_q       <= '0;
@@ -1620,10 +1732,24 @@ module mosaic_cache #(
           end
         end
       end
+`ifdef MOSAIC_CACHE_MUTANT_P0_6_DROP_LEGACY_SNOOP
+      // NEGATIVE CONTROL (P0-6): drop colliding snoop_valid_i and skip snoop_all_i resident scan.
       if ((inv_valid || (!READ_ONLY && snoop_valid_i)) && !inv_pending_q) begin
         inv_pending_q <= 1'b1;
         inv_addr_q    <= inv_valid ? inv_addr : snoop_addr_i;
       end
+`else
+      // Wave 24 P0-6: Promote any snoop_all_i OR colliding snoop_valid_i (arriving while
+      // inv_pending_q==1 or simultaneously with local AMO inv_valid) to sticky
+      // snoop_all_pend_q so ST_FLUSH_SCAN reliably flushes/invalidates all resident lines.
+      if (!READ_ONLY && (snoop_all_i || (snoop_valid_i && (inv_pending_q || inv_valid)))) begin
+        snoop_all_pend_q <= 1'b1;
+      end
+      if ((inv_valid || (!READ_ONLY && snoop_valid_i && !snoop_all_i)) && !inv_pending_q) begin
+        inv_pending_q <= 1'b1;
+        inv_addr_q    <= inv_valid ? inv_addr : snoop_addr_i;
+      end
+`endif
 
       // ------------------------------------------------ cache-block operation
       // Latched only when the cache is quiescent (`cbo_ready`), so the operation
@@ -1639,6 +1765,10 @@ module mosaic_cache #(
         rd_pending             <= 1'b1;
         rd_idx                 <= rd_issue_idx;
         e_issued[rd_issue_idx] <= 1'b1;
+        if (!READ_ONLY && (snoop_valid_i || snoop_all_i) &&
+            (snoop_all_i || (e_line[rd_issue_idx] == snoop_line_c))) begin
+          e_snooped[rd_issue_idx] <= 1'b1;
+        end
       end
       if (mem_resp_valid && rd_pending) begin
         logic snoop_hit_rd_v;
@@ -1745,6 +1875,12 @@ module mosaic_cache #(
                 end
               end
             endcase
+          end else if (!READ_ONLY && snoop_all_pend_q && !rd_pending && !hit_resp_valid_r) begin
+            flush_set          <= '0;
+            flush_way          <= '0;
+            flush_from_snoop_q <= 1'b1;
+            snoop_all_pend_q   <= 1'b0;
+            state              <= ST_FLUSH_SCAN;
           end else if (inst_avail) begin
             inst_idx <= oldest_idx;
             inst_way <= rr[oldest_set];
@@ -1756,9 +1892,10 @@ module mosaic_cache #(
               state <= ST_INSTALL;
             end
           end else if (flush_valid && !have_oldest && !rd_pending && !hit_resp_valid_r) begin
-            flush_set <= '0;
-            flush_way <= '0;
-            state     <= ST_FLUSH_SCAN;
+            flush_set          <= '0;
+            flush_way          <= '0;
+            flush_from_snoop_q <= 1'b0;
+            state              <= ST_FLUSH_SCAN;
           end
         end
 
@@ -1770,13 +1907,15 @@ module mosaic_cache #(
         end
 
         ST_INSTALL: begin
-          if (valid[inst_set][inst_way]) begin
-            ev_evict_o    <= 1'b1;
-            ev_evict_pa_o <= {sram_rtag_w[inst_way], inst_set, {OFFSET_BITS{1'b0}}};
+          if (!legacy_inst_abort_c) begin
+            if (valid[inst_set][inst_way]) begin
+              ev_evict_o    <= 1'b1;
+              ev_evict_pa_o <= {sram_rtag_w[inst_way], inst_set, {OFFSET_BITS{1'b0}}};
+            end
+            e_installed[inst_idx] <= 1'b1;
+            ev_refill             <= 1'b1;
           end
-          e_installed[inst_idx] <= 1'b1;
-          ev_refill             <= 1'b1;
-          state                 <= ST_RUN;
+          state <= ST_RUN;
         end
 
         ST_FLUSH_SCAN: begin
@@ -1875,8 +2014,11 @@ module mosaic_cache #(
         end
 
         ST_FLUSH_DONE: begin
-          flush_done <= 1'b1;
-          state      <= ST_RUN;
+          if (!flush_from_snoop_q) begin
+            flush_done <= 1'b1;
+          end
+          flush_from_snoop_q <= 1'b0;
+          state              <= ST_RUN;
         end
 
         default: state <= ST_RUN;

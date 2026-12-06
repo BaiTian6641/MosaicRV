@@ -1,0 +1,97 @@
+[tasks]
+p0_4_bmc
+p0_4_cover
+mutant_p0_4_snoop_st_install
+p0_5_bmc
+p0_5_cover
+mutant_p0_5_drop_st_wr
+p0_6_bmc
+p0_6_cover
+mutant_p0_6_drop_legacy_snoop
+p0_18_bmc
+p0_18_cover
+mutant_p0_18_ignore_pbmt
+
+[options]
+p0_4_bmc: mode bmc
+p0_4_bmc: depth 18
+p0_4_cover: mode cover
+p0_4_cover: depth 20
+mutant_p0_4_snoop_st_install: mode bmc
+mutant_p0_4_snoop_st_install: depth 14
+mutant_p0_4_snoop_st_install: expect fail
+
+p0_5_bmc: mode bmc
+p0_5_bmc: depth 12
+p0_5_cover: mode cover
+p0_5_cover: depth 14
+mutant_p0_5_drop_st_wr: mode bmc
+mutant_p0_5_drop_st_wr: depth 12
+mutant_p0_5_drop_st_wr: expect fail
+
+p0_6_bmc: mode bmc
+p0_6_bmc: depth 14
+p0_6_cover: mode cover
+p0_6_cover: depth 18
+mutant_p0_6_drop_legacy_snoop: mode bmc
+mutant_p0_6_drop_legacy_snoop: depth 10
+mutant_p0_6_drop_legacy_snoop: expect fail
+
+p0_18_bmc: mode bmc
+p0_18_bmc: depth 10
+p0_18_cover: mode cover
+p0_18_cover: depth 10
+mutant_p0_18_ignore_pbmt: mode bmc
+mutant_p0_18_ignore_pbmt: depth 8
+mutant_p0_18_ignore_pbmt: expect fail
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+plugin -i /Users/flare/mosaic-ref/eda/yosys-slang/build/slang.so
+
+p0_4_bmc: read_slang --single-unit -D FORMAL -D TOP0_FORMAL_P0_4 -D TOP0_L1D_BANK_FORMAL_OBS -I. --top top0_p0_4_bank_harness mosaic_cache_bank.sv top0_l1d_pbmt_cbo_coherence.sv
+p0_4_bmc: prep -flatten -top top0_p0_4_bank_harness
+
+p0_4_cover: read_slang --single-unit -D FORMAL -D FORMAL_COVER -D TOP0_FORMAL_P0_4 -D TOP0_L1D_BANK_FORMAL_OBS -I. --top top0_p0_4_bank_harness mosaic_cache_bank.sv top0_l1d_pbmt_cbo_coherence.sv
+p0_4_cover: prep -flatten -top top0_p0_4_bank_harness
+
+mutant_p0_4_snoop_st_install: read_slang --single-unit -D FORMAL -D TOP0_FORMAL_P0_4 -D TOP0_L1D_BANK_FORMAL_OBS -D MOSAIC_CACHE_MUTANT_P0_4_SNOOP_ST_INSTALL -I. --top top0_p0_4_bank_harness mosaic_cache_bank.sv top0_l1d_pbmt_cbo_coherence.sv
+mutant_p0_4_snoop_st_install: prep -flatten -top top0_p0_4_bank_harness
+
+p0_5_bmc: read_slang --single-unit -D FORMAL -D TOP0_FORMAL_P0_5 -D TOP0_L1D_CACHE_FORMAL_OBS -I. --top top0_p0_5_skid_harness mosaic_cache_bank.sv mosaic_cache.sv top0_l1d_pbmt_cbo_coherence.sv
+p0_5_bmc: prep -flatten -top top0_p0_5_skid_harness
+
+p0_5_cover: read_slang --single-unit -D FORMAL -D FORMAL_COVER -D TOP0_FORMAL_P0_5 -D TOP0_L1D_CACHE_FORMAL_OBS -I. --top top0_p0_5_skid_harness mosaic_cache_bank.sv mosaic_cache.sv top0_l1d_pbmt_cbo_coherence.sv
+p0_5_cover: prep -flatten -top top0_p0_5_skid_harness
+
+mutant_p0_5_drop_st_wr: read_slang --single-unit -D FORMAL -D TOP0_FORMAL_P0_5 -D TOP0_L1D_CACHE_FORMAL_OBS -D MOSAIC_CACHE_MUTANT_P0_5_DROP_ST_WR -I. --top top0_p0_5_skid_harness mosaic_cache_bank.sv mosaic_cache.sv top0_l1d_pbmt_cbo_coherence.sv
+mutant_p0_5_drop_st_wr: prep -flatten -top top0_p0_5_skid_harness
+
+p0_6_bmc: read_slang --single-unit -D FORMAL -D TOP0_FORMAL_P0_6 -D TOP0_L1D_CACHE_FORMAL_OBS -I. --top top0_p0_6_legacy_snoop_harness mosaic_cache_bank.sv mosaic_cache.sv top0_l1d_pbmt_cbo_coherence.sv
+p0_6_bmc: prep -flatten -top top0_p0_6_legacy_snoop_harness
+
+p0_6_cover: read_slang --single-unit -D FORMAL -D FORMAL_COVER -D TOP0_FORMAL_P0_6 -D TOP0_L1D_CACHE_FORMAL_OBS -I. --top top0_p0_6_legacy_snoop_harness mosaic_cache_bank.sv mosaic_cache.sv top0_l1d_pbmt_cbo_coherence.sv
+p0_6_cover: prep -flatten -top top0_p0_6_legacy_snoop_harness
+
+mutant_p0_6_drop_legacy_snoop: read_slang --single-unit -D FORMAL -D TOP0_FORMAL_P0_6 -D TOP0_L1D_CACHE_FORMAL_OBS -D MOSAIC_CACHE_MUTANT_P0_6_DROP_LEGACY_SNOOP -I. --top top0_p0_6_legacy_snoop_harness mosaic_cache_bank.sv mosaic_cache.sv top0_l1d_pbmt_cbo_coherence.sv
+mutant_p0_6_drop_legacy_snoop: prep -flatten -top top0_p0_6_legacy_snoop_harness
+
+p0_18_bmc: read_slang --single-unit -D TOP0_FORMAL_P0_18 -I. --top top0_p0_18_axi4_pbmt_harness w4_chimera_mpu_axi4_bridge.sv top0_l1d_pbmt_cbo_coherence.sv
+p0_18_bmc: prep -flatten -top top0_p0_18_axi4_pbmt_harness
+
+p0_18_cover: read_slang --single-unit -D FORMAL_COVER -D TOP0_FORMAL_P0_18 -I. --top top0_p0_18_axi4_pbmt_harness w4_chimera_mpu_axi4_bridge.sv top0_l1d_pbmt_cbo_coherence.sv
+p0_18_cover: prep -flatten -top top0_p0_18_axi4_pbmt_harness
+
+mutant_p0_18_ignore_pbmt: read_slang --single-unit -D TOP0_FORMAL_P0_18 -D W4_AXI4_MUTANT_IGNORE_PBMT -I. --top top0_p0_18_axi4_pbmt_harness w4_chimera_mpu_axi4_bridge.sv top0_l1d_pbmt_cbo_coherence.sv
+mutant_p0_18_ignore_pbmt: prep -flatten -top top0_p0_18_axi4_pbmt_harness
+
+memory_map
+opt -full
+
+[files]
+rtl/core/mosaic_cache_bank.sv
+rtl/core/mosaic_cache.sv
+products/w4_chimera_mpu/bus/w4_chimera_mpu_axi4_bridge.sv
+formal/top0_l1d_pbmt_cbo_coherence.sv

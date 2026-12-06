@@ -136,6 +136,20 @@ module mosaic_cache_bank #(
   output logic                        o_st_wr_valid,
   output logic [ADDR_WIDTH-1:0]       o_st_wr_pa,
   output logic [ENT_CNT_BITS-1:0]     o_outstanding
+`ifdef TOP0_L1D_BANK_FORMAL_OBS
+  ,
+  output logic [3:0]                       f_state_o,
+  output logic [BANK_MSHRS-1:0]            f_e_valid_o,
+  output logic [BANK_MSHRS-1:0]            f_e_issued_o,
+  output logic [BANK_MSHRS-1:0]            f_e_ready_o,
+  output logic [BANK_MSHRS-1:0]            f_e_installed_o,
+  output logic [BANK_MSHRS-1:0]            f_e_has_store_o,
+  output logic [BANK_MSHRS-1:0]            f_e_snooped_o,
+  output logic [BANK_MSHRS*ADDR_WIDTH-1:0] f_e_line_flat_o,
+  output logic [ENT_IDX_BITS-1:0]          f_inst_idx_o,
+  output logic                             f_inst_fire_o,
+  output logic                             f_inst_snoop_abort_o
+`endif
 );
 
   typedef int unsigned bank_uint_t;
@@ -359,18 +373,40 @@ module mosaic_cache_bank #(
   assign s1_ap_slot_c = whead[s1_dup_idx_c] + wcnt[s1_dup_idx_c][WIDX_BITS-1:0];
 
   // --------------------------------------------------------- install & drain selection
+  // Wave 24 P0-4: Never start or commit an MSHR install (load-miss or store-miss)
+  // when a matching peer snoop arrives on the same cycle; discard the stale
+  // pre-snoop refill and re-fetch before merging any pending store bytes.
   logic                    inst_avail_c;
   logic [ENT_IDX_BITS-1:0] inst_cand_idx_c;
+  logic                    inst_snoop_abort_c;
   always_comb begin
     inst_avail_c    = 1'b0;
     inst_cand_idx_c = '0;
     for (int unsigned i = 0; i < BANK_MSHRS; i++) begin
-      if (!inst_avail_c && e_valid[i] && e_ready[i] && !e_installed[i] && !e_snooped[i]) begin
+      logic mshr_snoop_hit_v;
+`ifdef MOSAIC_CACHE_MUTANT_P0_4_SNOOP_ST_INSTALL
+      // NEGATIVE CONTROL (P0-4): allow MSHR install to race a same-cycle peer snoop.
+      mshr_snoop_hit_v = 1'b0;
+`else
+      mshr_snoop_hit_v = (snoop_valid_i || snoop_all_i) &&
+                         (snoop_all_i || (e_line[i] == snoop_line_c));
+`endif
+      if (!inst_avail_c && e_valid[i] && e_ready[i] && !e_installed[i] && !e_snooped[i] &&
+          !mshr_snoop_hit_v) begin
         inst_avail_c    = 1'b1;
         inst_cand_idx_c = i[ENT_IDX_BITS-1:0];
       end
     end
   end
+
+`ifdef MOSAIC_CACHE_MUTANT_P0_4_SNOOP_ST_INSTALL
+  assign inst_snoop_abort_c = 1'b0;
+`else
+  assign inst_snoop_abort_c = ((state_q == ST_INST_WB_CAP) || (state_q == ST_INST_CLEAN)) &&
+                              (!e_ready[inst_idx_q] || e_snooped[inst_idx_q] ||
+                               ((snoop_valid_i || snoop_all_i) &&
+                                (snoop_all_i || (e_line[inst_idx_q] == snoop_line_c))));
+`endif
 
   logic [BANK_IDX_BITS-1:0] inst_cand_set_c;
   logic [WAY_BITS-1:0]      inst_cand_way_c;
@@ -770,7 +806,7 @@ module mosaic_cache_bank #(
           sram_word_we_c[wd] = 1'b1;
         end
       end
-    end else if (state_q == ST_INST_WB_CAP || state_q == ST_INST_CLEAN) begin
+    end else if ((state_q == ST_INST_WB_CAP || state_q == ST_INST_CLEAN) && !inst_snoop_abort_c) begin
       // Write newly refilled line + tag
       sram_we_c      = 1'b1;
       sram_wr_tag_c  = 1'b1;
@@ -935,7 +971,7 @@ module mosaic_cache_bank #(
     wbb_cap_zero_c = 1'b0;
     wbb_cap_set_c  = inst_set_q;
     wbb_cap_way_c  = inst_way_q;
-    if (state_q == ST_INST_WB_CAP) begin
+    if ((state_q == ST_INST_WB_CAP) && !inst_snoop_abort_c) begin
       wbb_cap_en_c  = 1'b1;
       wbb_cap_set_c = inst_set_q;
       wbb_cap_way_c = inst_way_q;
@@ -1004,15 +1040,17 @@ module mosaic_cache_bank #(
           end
         end
         ST_INST_WB_CAP, ST_INST_CLEAN: begin
-          meta_val_we_c = 1'b1;
-          meta_val_d_c  = 1'b1;
-          meta_dir_we_c = 1'b1;
-          meta_dir_d_c  = inst_dirty_c;
-          meta_rr_we_c  = 1'b1;
-          meta_rr_d_c   = (inst_way_q == WAY_BITS'(WAYS - 1))
-                        ? '0 : (inst_way_q + WAY_BITS'(1));
-          meta_set_c    = inst_set_q;
-          meta_way_c    = inst_way_q;
+          if (!inst_snoop_abort_c) begin
+            meta_val_we_c = 1'b1;
+            meta_val_d_c  = 1'b1;
+            meta_dir_we_c = 1'b1;
+            meta_dir_d_c  = inst_dirty_c;
+            meta_rr_we_c  = 1'b1;
+            meta_rr_d_c   = (inst_way_q == WAY_BITS'(WAYS - 1))
+                          ? '0 : (inst_way_q + WAY_BITS'(1));
+            meta_set_c    = inst_set_q;
+            meta_way_c    = inst_way_q;
+          end
         end
         ST_FLUSH_SCAN: begin
           if (!bank_any_dirty_c) begin
@@ -1108,7 +1146,7 @@ module mosaic_cache_bank #(
     end
 
     if ((state_q == ST_RUN && inst_fire_c && !inst_cand_valid_c) ||
-        (state_q == ST_INST_WB_CAP) || (state_q == ST_INST_CLEAN)) begin
+        ((state_q == ST_INST_WB_CAP || state_q == ST_INST_CLEAN) && !inst_snoop_abort_c)) begin
       e_data[inst_merge_idx_c] <= inst_line_data_c;
     end
 
@@ -1133,6 +1171,24 @@ module mosaic_cache_bank #(
   // Debug view
   assign dbg_valid_o = valid[dbg_index_i][dbg_way_i];
   assign dbg_dirty_o = dirty[dbg_index_i][dbg_way_i];
+
+`ifdef TOP0_L1D_BANK_FORMAL_OBS
+  assign f_state_o            = state_q;
+  assign f_inst_idx_o         = inst_idx_q;
+  assign f_inst_fire_o        = inst_fire_c;
+  assign f_inst_snoop_abort_o = inst_snoop_abort_c;
+  always_comb begin
+    for (int unsigned i = 0; i < BANK_MSHRS; i++) begin
+      f_e_valid_o[i]                                 = e_valid[i];
+      f_e_issued_o[i]                                = e_issued[i];
+      f_e_ready_o[i]                                 = e_ready[i];
+      f_e_installed_o[i]                             = e_installed[i];
+      f_e_has_store_o[i]                             = e_has_store[i];
+      f_e_snooped_o[i]                               = e_snooped[i];
+      f_e_line_flat_o[i * ADDR_WIDTH +: ADDR_WIDTH]  = e_line[i];
+    end
+  end
+`endif
 
   // --------------------------------------------------------- Control & FSM (reset)
   always_ff @(posedge clk) begin
@@ -1340,6 +1396,12 @@ module mosaic_cache_bank #(
         rd_fifo_tail_q <= (rd_fifo_tail_q == ENT_IDX_BITS'(BANK_MSHRS - 1))
                           ? '0 : (rd_fifo_tail_q + ENT_IDX_BITS'(1));
         e_issued[rd_issue_idx_c] <= 1'b1;
+`ifndef MOSAIC_CACHE_MUTANT_P0_4_SNOOP_ST_INSTALL
+        if ((snoop_valid_i || snoop_all_i) &&
+            (snoop_all_i || (e_line[rd_issue_idx_c] == snoop_line_c))) begin
+          e_snooped[rd_issue_idx_c] <= 1'b1;
+        end
+`endif
       end
       if (rd_pop_v) begin
         logic [ENT_IDX_BITS-1:0] ridx_v;
@@ -1419,30 +1481,35 @@ module mosaic_cache_bank #(
         end
 
         ST_INST_WB_CAP: begin
-          // Victim tag/data captured into WBB in unreset block; now install new line
-          wbb_valid_q    <= 1'b1;
-          wbb_from_cbo_q <= 1'b0;
-          wbb_from_inv_q <= 1'b0;
-          wbb_is_zero_q  <= 1'b0;
-          ev_evict_o     <= 1'b1;
-          ev_evict_pa_o  <= {sram_rtag_w[inst_way_q], inst_set_q, BANK_ID, {OFFSET_BITS{1'b0}}};
-          e_installed[inst_idx_q] <= 1'b1;
-          ev_refill_o <= 1'b1;
-          if (inst_dirty_c) begin
-            o_st_wr_valid <= 1'b1;
-            o_st_wr_pa    <= e_line[inst_idx_q];
+          // Victim tag/data captured into WBB in unreset block; install new line
+          // unless a matching peer snoop aborted the stale pre-snoop refill (P0-4).
+          if (!inst_snoop_abort_c) begin
+            wbb_valid_q    <= 1'b1;
+            wbb_from_cbo_q <= 1'b0;
+            wbb_from_inv_q <= 1'b0;
+            wbb_is_zero_q  <= 1'b0;
+            ev_evict_o     <= 1'b1;
+            ev_evict_pa_o  <= {sram_rtag_w[inst_way_q], inst_set_q, BANK_ID, {OFFSET_BITS{1'b0}}};
+            e_installed[inst_idx_q] <= 1'b1;
+            ev_refill_o <= 1'b1;
+            if (inst_dirty_c) begin
+              o_st_wr_valid <= 1'b1;
+              o_st_wr_pa    <= e_line[inst_idx_q];
+            end
           end
           state_q <= ST_RUN;
         end
 
         ST_INST_CLEAN: begin
-          ev_evict_o     <= 1'b1;
-          ev_evict_pa_o  <= {sram_rtag_w[inst_way_q], inst_set_q, BANK_ID, {OFFSET_BITS{1'b0}}};
-          e_installed[inst_idx_q] <= 1'b1;
-          ev_refill_o <= 1'b1;
-          if (inst_dirty_c) begin
-            o_st_wr_valid <= 1'b1;
-            o_st_wr_pa    <= e_line[inst_idx_q];
+          if (!inst_snoop_abort_c) begin
+            ev_evict_o     <= 1'b1;
+            ev_evict_pa_o  <= {sram_rtag_w[inst_way_q], inst_set_q, BANK_ID, {OFFSET_BITS{1'b0}}};
+            e_installed[inst_idx_q] <= 1'b1;
+            ev_refill_o <= 1'b1;
+            if (inst_dirty_c) begin
+              o_st_wr_valid <= 1'b1;
+              o_st_wr_pa    <= e_line[inst_idx_q];
+            end
           end
           state_q <= ST_RUN;
         end

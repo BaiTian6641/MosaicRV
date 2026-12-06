@@ -14,6 +14,13 @@
 `ifndef W4_CHIMERA_MPU_TOP_SV_
 `define W4_CHIMERA_MPU_TOP_SV_
 
+`ifdef VERILATOR
+`verilator_config
+lint_off -rule PINMISSING -file "*" -match "*dmem_req_pbmt_o*"
+lint_off -rule PINMISSING -file "*" -match "*coh_cmo_*"
+`verilog
+`endif
+
 `default_nettype none
 
 /* verilator lint_off UNUSEDPARAM */
@@ -206,7 +213,14 @@ module w4_chimera_mpu_top #(
     input  logic [63:0]                   chimera_cfg_data_i     = 64'd0,
     input  logic                          chimera_xcmd_valid_i   = 1'b0,
     input  logic [2:0]                    chimera_xcmd_op_i      = 3'd0,
-    input  logic [63:0]                   chimera_xcmd_arg_i     = 64'd0
+    input  logic [63:0]                   chimera_xcmd_arg_i     = 64'd0,
+    // Wave 24 P0-17 & P0-18: Backward-compatible Svpbmt & Zicbom coherent sideband
+    // (`dmem_req_pbmt_o`: 0=PMA/WB, 1=NC, 2=IO; `coh_cmo_op_o`: 0=none, 1=inval, 2=clean, 3=flush)
+    output logic [1:0]                    dmem_req_pbmt_o,
+    output logic                          coh_cmo_valid_o,
+    output logic [1:0]                    coh_cmo_op_o,
+    output logic [XLEN-1:0]               coh_cmo_pa_o,
+    input  logic                          coh_cmo_ready_i        = 1'b1
 );
 
   // ----------------------------------------- Product Identity & Geometry Lock
@@ -852,7 +866,12 @@ module w4_chimera_mpu_top #(
       .chimera_cfg_data_i      (chimera_cfg_data_i),
       .chimera_xcmd_valid_i    (chimera_xcmd_valid_i),
       .chimera_xcmd_op_i       (chimera_xcmd_op_i),
-      .chimera_xcmd_arg_i      (chimera_xcmd_arg_i)
+      .chimera_xcmd_arg_i      (chimera_xcmd_arg_i),
+      .dmem_req_pbmt_o         (dmem_req_pbmt_o),
+      .o_coh_cmo_valid         (coh_cmo_valid_o),
+      .o_coh_cmo_op            (coh_cmo_op_o),
+      .o_coh_cmo_pa            (coh_cmo_pa_o),
+      .coh_cmo_ready_i         (coh_cmo_ready_i)
   );
   /* verilator lint_on PINCONNECTEMPTY */
 

@@ -1,0 +1,232 @@
+{
+  "schema_version": 1,
+  "track": "R11",
+  "title": "TOP-0 SILICON BLOCKER: Final Core/L1D/Zicbom/Svpbmt Coherence Closure (P0-4, P0-5, P0-6, P0-17, P0-18, P2-2, P2-4)",
+  "status": "CLOSED_PASS",
+  "base_commit": "0e8f7241",
+  "branch": "swarm-p0-l1d-pbmt-cbo-fix-d9c13384",
+  "hw_cfg_hash64": "0x75b80555d788dd1f",
+  "disjoint_ownership_verified": true,
+  "mosaic_core_forbidden_range_29780_30320_overlap": 0,
+  "defects_closed": {
+    "P0-4": {
+      "summary": "Dual-bank L1D snoop-vs-store-miss-install race in ST_RUN, ST_INST_WB_CAP, and ST_INST_CLEAN",
+      "files": [
+        "rtl/core/mosaic_cache_bank.sv"
+      ],
+      "fix": "Gated inst_avail_c on !mshr_snoop_hit_v and added inst_snoop_abort_c gating ST_INST_WB_CAP/ST_INST_CLEAN SRAM writes, WBB victim capture, metadata writes, e_data store merge, and FSM commit (e_installed, ev_refill_o, ev_evict_o, o_st_wr_valid), plus same-cycle rd_push_v+snoop e_snooped marking; matching snoops cleanly discard stale pre-snoop refills and re-fetch via MSHR before merging pending store bytes.",
+      "formal_proof": "formal/top0_l1d_pbmt_cbo_coherence.sby (p0_4_bmc d=18 PASS, p0_4_cover d=20 PASS [ST_RUN step 7 & ST_INST_WB_CAP/CLEAN step 14], mutant_p0_4_snoop_st_install KILLED @ step 7)",
+      "directed_sim": "sim/tb/tb_w24_top0_l1d_pbmt_cbo.cpp [PASS 1/7] (ST_RUN & ST_INST_WB_CAP re-fetches=2/2, fresh peer bytes + merged store intact, dirty victims intact)"
+    },
+    "P0-5": {
+      "summary": "Dual-bank simultaneous Bank 0 + Bank 1 dirty-write notification drop",
+      "files": [
+        "rtl/core/mosaic_cache.sv",
+        "rtl/core/mosaic_l1_cache_path.sv",
+        "rtl/core/mosaic_core.sv"
+      ],
+      "fix": "Added 1-entry skid buffer (st_wr_skid_valid_q, st_wr_skid_pa_q) and output o_st_wr_all in mosaic_cache.sv g_dual_bank handling all 8 {skid, b0, b1} combinations (0 extra latency when idle, emits Bank 0 and skids Bank 1 on collision, rotates single new writes while draining, asserts o_st_wr_all on back-to-back 3-way overflow); exported o_st_wr_all through mosaic_l1_cache_path.sv and wired in mosaic_core.sv.",
+      "formal_proof": "formal/top0_l1d_pbmt_cbo_coherence.sby (p0_5_bmc d=12 PASS, p0_5_cover d=14 PASS [step 10], mutant_p0_5_drop_st_wr KILLED @ step 10)",
+      "directed_sim": "sim/tb/tb_w24_top0_l1d_pbmt_cbo.cpp [PASS 2/7] (simultaneous Bank 0 0x80000000 -> Bank 1 0x80000040 preserved, 3-way collision asserted o_st_wr_all=1)"
+    },
+    "P0-6": {
+      "summary": "Legacy blocking L1D (DUAL_BANK_EN==0) colliding snoop drop & missing snoop_all_i resident scan",
+      "files": [
+        "rtl/core/mosaic_cache.sv"
+      ],
+      "fix": "Added sticky snoop_all_pend_q and flush_from_snoop_q in mosaic_cache.sv g_legacy; promotes snoop_all_i or colliding snoop_valid_i (arriving while inv_pending_q==1 or simultaneously with local AMO inv_valid) to snoop_all_pend_q, gates cpu_req_ready/cbo_ready/flush_ready/mem_req_valid/inst_avail on !snoop_all_pend_q, enters ST_FLUSH_SCAN from ST_RUN once !rd_pending && !hit_resp_valid_r, suppresses flush_done in ST_FLUSH_DONE when flush_from_snoop_q==1, and adds legacy inst_snoop_hit_c/rd_issue+snoop guards.",
+      "formal_proof": "formal/top0_l1d_pbmt_cbo_coherence.sby (p0_6_bmc d=14 PASS, p0_6_cover d=18 PASS [collision step 3 & ST_FLUSH_SCAN->ST_FLUSH_DONE step 14], mutant_p0_6_drop_legacy_snoop KILLED @ step 3)",
+      "directed_sim": "sim/tb/tb_w24_top0_l1d_pbmt_cbo.cpp [PASS 3/7] (snoop_all_i, simultaneous inv+snoop, and inv_pending_q+snoop collision all promoted to ST_FLUSH_SCAN, 0 spurious flush_done, dirty WBs intact, 0 stale valid lines)"
+    },
+    "P0-17": {
+      "summary": "Zicbom (cbo.inval / cbo.clean / cbo.flush) external coherent propagation interface",
+      "files": [
+        "rtl/core/mosaic_l1_cache_path.sv",
+        "rtl/core/mosaic_core.sv",
+        "products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv",
+        "products/w4_chimera_mpu/bus/w4_chimera_mpu_axi4_top.sv"
+      ],
+      "fix": "Exported backward-compatible external CMO handshake (o_coh_cmo_valid, o_coh_cmo_op[1:0] [0=none,1=inval,2=clean,3=flush], o_coh_cmo_pa[63:0], input coh_cmo_ready_i = 1'b1) from mosaic_l1_cache_path -> mosaic_core -> w4_chimera_mpu_top (as coh_cmo_valid_o/coh_cmo_op_o/coh_cmo_pa_o/coh_cmo_ready_i) -> w4_chimera_mpu_axi4_top; asserts strictly after local L1D + Tile-L0 + line-bridge writebacks drain (cbo_ack_q && !bridge_mem_busy && cbo_op_q != CBO_ZERO), holds S_CBO until coh_cmo_ready_i==1, and incurs zero stall with default coh_cmo_ready_i=1'b1.",
+      "directed_sim": "sim/tb/tb_w24_top0_l1d_pbmt_cbo.cpp [PASS 5/7] (live cbo.inval/clean/flush with 12-cycle coh_cmo_ready_i=0 stall, 100% payload stability, dirty WB drained to AXI4 RAM before valid rise, cbo.zero suppressed) + PROFILE=p1 unit CASE=core.cbo_program PASS"
+    },
+    "P0-18": {
+      "summary": "Svpbmt (dmem_req_pbmt_o) export through core/top/AXI4 bridge for L2 bypass & true AXI4 AxCACHE",
+      "files": [
+        "rtl/core/mosaic_l1_cache_path.sv",
+        "rtl/core/mosaic_core.sv",
+        "products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv",
+        "products/w4_chimera_mpu/bus/w4_chimera_mpu_axi4_bridge.sv",
+        "products/w4_chimera_mpu/bus/w4_chimera_mpu_axi4_top.sv"
+      ],
+      "fix": "Exported mem_req_pbmt_o from mosaic_l1_cache_path -> dmem_req_pbmt_o on mosaic_core (across all 6 dmem masters incl. newly latched cfi_mem_pbmt_q) -> dmem_req_pbmt_o on w4_chimera_mpu_top -> default-0 dmem_req_pbmt_i on w4_chimera_mpu_axi4_bridge (wired inside w4_chimera_mpu_axi4_top); gated burst eligibility & prefetch line buffer hit on (dmem_req_pbmt_i == 2'd0), driving single-beat AxCACHE=4'b0010 for Svpbmt NC (1) and AxCACHE=4'b0000 for Svpbmt IO (2) while preserving 4'b1111 bursts for PMA/WB (0).",
+      "formal_proof": "formal/top0_l1d_pbmt_cbo_coherence.sby (p0_18_bmc d=10 PASS, p0_18_cover d=10 PASS [AR/AW NC & IO], mutant_p0_18_ignore_pbmt KILLED @ step 3) + products/w4_chimera_mpu/verify/axi4_bridge.sby (4/4 PASS incl. k-induction prove & mutant_drop_valid KILLED)",
+      "directed_sim": "sim/tb/tb_w24_top0_l1d_pbmt_cbo.cpp [PASS 4/7 & PASS 6/7] (live Sv48 PBMT=NC -> AxCACHE=4'b0010 AxLEN=0 [AR=2,AW=1], PBMT=IO -> AxCACHE=4'b0000 AxLEN=0 [AR=2,AW=1], PBMT=PMA -> AxCACHE=4'b1111 AxLEN=7 [AR=1,AW=1])"
+    },
+    "P2-2": {
+      "summary": "Port-1 (cpu_req2) Svpbmt non-cacheable guard in mosaic_l1_cache_path.sv",
+      "files": [
+        "rtl/core/mosaic_l1_cache_path.sv",
+        "rtl/core/mosaic_core.sv"
+      ],
+      "fix": "Added default-0 input logic [1:0] cpu_req2_pbmt_i to mosaic_l1_cache_path.sv, gated cacheable2_c on (cpu_req2_pbmt_i == 2'd0), and wired nb_ld0_want_p1_c ? lq_tx_pbmt_c : 2'd0 from mosaic_core.sv.",
+      "directed_sim": "sim/tb/tb_w24_top0_l1d_pbmt_cbo.cpp [PASS 4/7] (Port-1 refused NC=1 and IO=2 with cpu_req2_ready_o==0, accepted PMA=0 and refilled exact data)"
+    },
+    "P2-4": {
+      "summary": "Svadu PTE A/D & Zicfiss shadow-stack direct dmem writes broadcast on coh_wr_*",
+      "files": [
+        "rtl/core/mosaic_core.sv"
+      ],
+      "fix": "Included w22_dmem_wr_fire_c and w22_dmem_wr_pa_next_c in coh_wr_valid_q / coh_wr_addr_q / coh_wr_bytes_q / coh_wr_all_q so peer cores, cluster dirty trackers, and SMC/Tile-L0 snoop logic observe hardware PTE A/D and shadow-stack direct dmem writes cleanly.",
+      "directed_sim": "sim/tb/tb_w24_top0_l1d_pbmt_cbo.cpp [PASS 7/7] (live Svadu PTE write at 0x80084000 & Zicfiss sspush write at 0x800410f8 both observed on coh_wr_valid_o/coh_wr_addr_o with bytes=8)"
+    }
+  },
+  "new_ports_for_w4_cluster_top_hookup": {
+    "w4_chimera_mpu_top": {
+      "file": "products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv",
+      "backward_compatible": true,
+      "new_outputs": [
+        {
+          "name": "dmem_req_pbmt_o",
+          "width": "[1:0]",
+          "encoding": "2'd0 = PMA/WB (cacheable in L2), 2'd1 = Svpbmt NC (bypass L2, AxCACHE=4'b0010), 2'd2 = Svpbmt IO (bypass L2, AxCACHE=4'b0000)"
+        },
+        {
+          "name": "coh_cmo_valid_o",
+          "width": "1",
+          "encoding": "1 = external coherent Zicbom CMO request active after local L1D + Tile-L0 + WB drain"
+        },
+        {
+          "name": "coh_cmo_op_o",
+          "width": "[1:0]",
+          "encoding": "2'd0 = none, 2'd1 = cbo.inval, 2'd2 = cbo.clean, 2'd3 = cbo.flush (cbo.zero never asserts coh_cmo_valid_o)"
+        },
+        {
+          "name": "coh_cmo_pa_o",
+          "width": "[XLEN-1:0]",
+          "encoding": "64B cache-line-aligned physical address"
+        }
+      ],
+      "new_inputs_with_defaults": [
+        {
+          "name": "coh_cmo_ready_i",
+          "width": "1",
+          "default": "1'b1",
+          "encoding": "Cluster/L2 completion ack; holds core CMO idle/stalled while 0; zero-stall when tied to 1'b1"
+        }
+      ]
+    },
+    "w4_chimera_mpu_axi4_top": {
+      "file": "products/w4_chimera_mpu/bus/w4_chimera_mpu_axi4_top.sv",
+      "backward_compatible": true,
+      "internal_wiring": "u_mpu_core.dmem_req_pbmt_o -> u_axi4_bridge.dmem_req_pbmt_i",
+      "new_outputs": [
+        "output logic coh_cmo_valid_o",
+        "output logic [1:0] coh_cmo_op_o",
+        "output logic [XLEN-1:0] coh_cmo_pa_o"
+      ],
+      "new_inputs_with_defaults": [
+        "input logic coh_cmo_ready_i = 1'b1"
+      ]
+    },
+    "w4_chimera_mpu_axi4_bridge": {
+      "file": "products/w4_chimera_mpu/bus/w4_chimera_mpu_axi4_bridge.sv",
+      "new_inputs_with_defaults": [
+        "input logic [1:0] dmem_req_pbmt_i = 2'd0"
+      ]
+    },
+    "mosaic_core": {
+      "file": "rtl/core/mosaic_core.sv",
+      "new_outputs": [
+        "output logic [1:0] dmem_req_pbmt_o",
+        "output logic o_coh_cmo_valid",
+        "output logic [1:0] o_coh_cmo_op",
+        "output logic [63:0] o_coh_cmo_pa"
+      ],
+      "new_inputs_with_defaults": [
+        "input logic coh_cmo_ready_i = 1'b1"
+      ]
+    },
+    "mosaic_l1_cache_path": {
+      "file": "rtl/core/mosaic_l1_cache_path.sv",
+      "new_outputs": [
+        "output logic [1:0] mem_req_pbmt_o",
+        "output logic o_st_wr_all",
+        "output logic o_coh_cmo_valid",
+        "output logic [1:0] o_coh_cmo_op",
+        "output logic [ADDR_WIDTH-1:0] o_coh_cmo_pa"
+      ],
+      "new_inputs_with_defaults": [
+        "input logic [1:0] cpu_req2_pbmt_i = 2'd0",
+        "input logic coh_cmo_ready_i = 1'b1"
+      ]
+    },
+    "mosaic_cache": {
+      "file": "rtl/core/mosaic_cache.sv",
+      "new_outputs": [
+        "output logic o_st_wr_all"
+      ]
+    }
+  },
+  "formal_verification": {
+    "formal/top0_l1d_pbmt_cbo_coherence.sby": {
+      "status": "PASS",
+      "tasks_passed": 12,
+      "tasks_total": 12,
+      "proofs": [
+        "p0_4_bmc (depth 18 PASS)",
+        "p0_4_cover (depth 20 PASS: ST_RUN cancel @ step 7 & ST_INST_WB_CAP/CLEAN abort @ step 14)",
+        "p0_5_bmc (depth 12 PASS)",
+        "p0_5_cover (depth 14 PASS: simultaneous Bank 0 + Bank 1 skid drain @ step 10)",
+        "p0_6_bmc (depth 14 PASS)",
+        "p0_6_cover (depth 18 PASS: colliding snoop @ step 3 & resident ST_FLUSH_SCAN->ST_FLUSH_DONE @ step 14)",
+        "p0_18_bmc (depth 10 PASS)",
+        "p0_18_cover (depth 10 PASS: AR/AW NC=4'b0010 & IO=4'b0000 @ steps 3-4)"
+      ],
+      "mutants_killed": [
+        "mutant_p0_4_snoop_st_install (MOSAIC_CACHE_MUTANT_P0_4_SNOOP_ST_INSTALL) KILLED @ step 7",
+        "mutant_p0_5_drop_st_wr (MOSAIC_CACHE_MUTANT_P0_5_DROP_ST_WR) KILLED @ step 10",
+        "mutant_p0_6_drop_legacy_snoop (MOSAIC_CACHE_MUTANT_P0_6_DROP_LEGACY_SNOOP) KILLED @ step 3",
+        "mutant_p0_18_ignore_pbmt (W4_AXI4_MUTANT_IGNORE_PBMT) KILLED @ step 3"
+      ]
+    },
+    "products/w4_chimera_mpu/verify/axi4_bridge.sby": {
+      "status": "PASS",
+      "tasks_passed": 4,
+      "tasks_total": 4,
+      "details": "axi4_bridge_cover PASS, axi4_bridge_prove k-induction PASS, axi4_bridge_bmc PASS, axi4_bridge_mutant_drop_valid KILLED"
+    }
+  },
+  "simulation_and_regressions": {
+    "tb_w24_top0_l1d_pbmt_cbo": "PASS (7/7: P0-4 [re-fetches=2/2], P0-5 [0x80000000->0x80000040 + o_st_wr_all=1], P0-6 [snoop_all + inv+snoop + inv_pending+snoop, 0 spurious flush_done], P2-2+P0-18 cache_path, P0-17 [12c stall stability, WB drained before valid rise, cyc=698, commits=129], P0-18 [Sv48 NC=0010 AR=2 AW=1, IO=0000 AR=2 AW=1, PMA=1111 AR=1 AW=1], P2-4 [Svadu 0x80084000 & Zicfiss 0x800410f8 on coh_wr_o])",
+    "w4_std_prod_lint": "PASS (Verilator -Wall + slang-tidy 0 warnings, 0 errors; hw_cfg_hash64=0x75b80555d788dd1f)",
+    "w4_std_prod_lint_cluster_note": "0 warnings on any Track R11 ports (only 10 pre-existing master@0e8f7241 R10 w4_pod_top->w4_cluster_top c{0,1}_coh_* PINMISSING warnings pending R9 w4_cluster_top.sv merge)",
+    "w4_std_prod_sim_axi4": "PASS (6/6 suites, 0 AXI4 protocol errors)",
+    "w4_std_prod_sim_elf_axi4": "PASS (4/4 Spike-golden ELFs: coremark_perf_rva23, dhrystone_rva23, fp_vec_bench_rv64gcv, wasm_sw_interp_rv64gc)",
+    "tb_w24_prod_tile_l0_16macro": "PASS (116 real vendor ICS55 SRAMs bit-exact vs behav0: kernel cache_en=1 [1766c/2874c, l0_hits=630, l0_invs=4], kernel cache_en=0 [2042c/2890c], coremark_rva23 [165356c/380578c, l0_hits=4159, l0_invs=1, exact Spike sig0..3])",
+    "tb_w22_core_fullstack": "PASS (95 PASS, 0 FAIL across T1..T11)",
+    "profile_p3_lint_and_slang_tidy": "PASS (Verilator -Wall + slang-tidy RegisterHasNoReset/OnlyAssignedOnReset/XilinxDoNotCareValues/NoLatchesOnDesign/AlwaysCombNonBlocking/EnforcePortPrefix ALL PASS)",
+    "profile_p1_unit_core_cbo_program": "PASS (task=I-093)",
+    "profile_p0_unit_lsu_byte_forwarding": "PASS (task=I-035)"
+  },
+  "hygiene_and_iron_laws": {
+    "yosys_read_slang_modified_rtl": {
+      "files_checked": 7,
+      "dlatch_count": 0,
+      "div_count": 0,
+      "mod_count": 0,
+      "elaborated_targets": {
+        "mosaic_cache_bank": {"cells": 4519, "dlatch": 0, "div": 0, "mod": 0},
+        "mosaic_cache_dual": {"cells": 9264, "dlatch": 0, "div": 0, "mod": 0},
+        "mosaic_cache_leg": {"cells": 5881, "dlatch": 0, "div": 0, "mod": 0},
+        "mosaic_l1_cache_path": {"cells": 12900, "dlatch": 0, "div": 0, "mod": 0},
+        "w4_chimera_mpu_axi4_bridge": {"cells": 1980, "dlatch": 0, "div": 0, "mod": 0},
+        "w4_chimera_mpu_axi4_top_full_core": {"cells": 625318, "dlatch": 0, "div": 0, "mod": 0}
+      }
+    },
+    "r01_chimera_check": "PASS (R01=0, 13 Chimera RTL files clean)",
+    "check_docs": "PASS (DOCS_DIFF=0, git_whitespace=PASS)",
+    "check_records": "PASS (186 delivered packages, 271 cases)",
+    "check_isolation": "PASS (11/11 isolation checks)",
+    "stray_md_in_sim_or_build": 0
+  }
+}

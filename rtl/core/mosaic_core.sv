@@ -21,6 +21,13 @@
 // generations remain monotonic across flush, rejecting late completions.
 // ============================================================================
 
+`ifdef VERILATOR
+`verilator_config
+lint_off -rule PINMISSING -file "*" -match "*dmem_req_pbmt_o*"
+lint_off -rule PINMISSING -file "*" -match "*o_coh_cmo_*"
+`verilog
+`endif
+
 `default_nettype none
 `resetall
 
@@ -994,7 +1001,13 @@ module mosaic_core #(
     input  logic [63:0]                 chimera_cfg_data_i     = 64'd0,
     input  logic                        chimera_xcmd_valid_i   = 1'b0,
     input  logic [2:0]                  chimera_xcmd_op_i      = 3'd0,
-    input  logic [63:0]                 chimera_xcmd_arg_i     = 64'd0
+    input  logic [63:0]                 chimera_xcmd_arg_i     = 64'd0,
+    // Wave 24 P0-17 & P0-18: External coherent Zicbom CMO propagation & Svpbmt dmem attribute
+    output logic [1:0]                  dmem_req_pbmt_o,
+    output logic                        o_coh_cmo_valid,
+    output logic [1:0]                  o_coh_cmo_op,
+    output logic [63:0]                 o_coh_cmo_pa,
+    input  logic                        coh_cmo_ready_i        = 1'b1
 );
 
   // I-064: the hart identity as a 2-bit field, from the parameter. Declared
@@ -2327,6 +2340,7 @@ module mosaic_core #(
   logic [63:0]                dc_cpu_rsp2_line_pa;
   logic                       dc_st_wr_valid;
   logic [63:0]                dc_st_wr_pa;
+  logic                       dc_st_wr_all;
   /* verilator lint_on UNUSEDSIGNAL */
   logic                       dc_cpu_rsp_is_imc_c, dc_cpu_rsp2_is_imc_c;
   logic                       dc_cpu_rsp_is_vec_c, dc_cpu_rsp2_is_vec_c;
@@ -3157,6 +3171,7 @@ module mosaic_core #(
   logic                       uc_imc_prio_c;
   logic                       uc_imc_dc_req_valid_c, uc_imc_dc_req_ready_c;
   logic [1:0]                 dc_cpu_req_pbmt_c;
+  logic [1:0]                 dc_cpu_req2_pbmt_c;
   logic [CORE_DC_ID_W-1:0]    dc_cpu_req_id_c;
   logic                       uc_l0_fast_fire_c, uc_l0_fast2_fire_c, uc_l0_tok_direct0_c, uc_l0_tok_direct1_c;
   logic [63:0]                uc_l0_req2_data_w;
@@ -3880,6 +3895,7 @@ module mosaic_core #(
   logic [CORE_DC_ID_W-1:0]  dc_mem_req_id;
   /* verilator lint_on UNUSEDSIGNAL */
   logic dc_mem_req_cpu, dmem_cpu_owner;
+  logic [1:0]               dc_mem_req_pbmt;
   logic                     dc_mem_rsp_valid;
   logic                     dc_mem_rsp_ready;
   mosaic_uop_pkg::mem_rsp_t dc_mem_rsp;
@@ -7020,6 +7036,7 @@ module mosaic_core #(
       .mem_req_tag_o   (),
       .mem_req_cpu_o   (),
       .mem_req_epoch_o (imem_req_epoch),
+      .mem_req_pbmt_o  (),
       .mem_rsp_valid_i (imem_rsp_valid),
       .mem_rsp_ready_o (imem_rsp_ready),
       .mem_rsp_i       (imem_rsp),
@@ -7077,6 +7094,7 @@ module mosaic_core #(
       .cpu_req2_i      ('0),
       .cpu_req2_id_i   ({CORE_REQ_ID_W{1'b0}}),
       .cpu_req2_epoch_i({CORE_EPOCH_W{1'b0}}),
+      .cpu_req2_pbmt_i (2'd0),
       .cpu_rsp2_valid_o(),
       .cpu_rsp2_ready_i(1'b1),
       .cpu_rsp2_o      (),
@@ -7087,7 +7105,12 @@ module mosaic_core #(
       .cpu_rsp2_line_pa_o(),
       .o_st_wr_valid   (),
       .o_st_wr_pa      (),
-      .o_snoop_busy_o  ()
+      .o_st_wr_all     (),
+      .o_snoop_busy_o  (),
+      .o_coh_cmo_valid (),
+      .o_coh_cmo_op    (),
+      .o_coh_cmo_pa    (),
+      .coh_cmo_ready_i (1'b1)
   );
 
   // ==========================================================================
@@ -17782,6 +17805,7 @@ module mosaic_core #(
   cfi_mem_st_e cfi_mem_st_q;
   logic        cfi_xl_sent_q;
   logic [1:0]  cfi_mem_op_q;
+  logic [1:0]  cfi_mem_pbmt_q;
   logic [63:0] cfi_mem_pa_q, cfi_mem_wdata_q, cfi_amo_old_q;
   logic        cfi_ss_launched_q, cfi_ss_done_q, cfi_ss_exc_q, cfi_dc_flushing_q, cfi_dc_cleaned_q;
   logic [63:0] cfi_ss_exc_cause_q, cfi_ss_exc_tval_q;
@@ -17857,6 +17881,7 @@ module mosaic_core #(
       cfi_mem_st_q       <= CFI_M_IDLE;
       cfi_xl_sent_q      <= 1'b0;
       cfi_mem_op_q       <= 2'd0;
+      cfi_mem_pbmt_q     <= 2'd0;
       cfi_mem_pa_q       <= 64'd0;
       cfi_mem_wdata_q    <= 64'd0;
       cfi_amo_old_q      <= 64'd0;
@@ -17906,6 +17931,7 @@ module mosaic_core #(
           cfi_xl_sent_q <= 1'b0;
           if (cfi_u_req_valid_w) begin
             cfi_mem_op_q    <= cfi_u_req_op_w;
+            cfi_mem_pbmt_q  <= 2'd0;
             cfi_mem_pa_q    <= cfi_u_req_addr_w;
             cfi_mem_wdata_q <= cfi_u_req_wdata_w;
             cfi_mem_st_q    <= xlate_active_c ? CFI_M_XL : (CORE_HAS_PMP ? CFI_M_PMP : CFI_M_REQ);
@@ -17921,8 +17947,9 @@ module mosaic_core #(
             if (ptw_xl_fault || !ptw_xl_pte_ss) begin
               cfi_mem_st_q <= CFI_M_IDLE;
             end else begin
-              cfi_mem_pa_q <= ptw_xl_pa;
-              cfi_mem_st_q <= CORE_HAS_PMP ? CFI_M_PMP : CFI_M_REQ;
+              cfi_mem_pa_q   <= ptw_xl_pa;
+              cfi_mem_pbmt_q <= ptw_xl_pbmt;
+              cfi_mem_st_q   <= CORE_HAS_PMP ? CFI_M_PMP : CFI_M_REQ;
             end
           end
         end
@@ -20275,6 +20302,7 @@ module mosaic_core #(
                          : (cfi_dmem_req_valid_c ? MEM_OWN_CFI
                          : ((dc_mem_req_valid && !uc_imc_prio_c) ? MEM_OWN_EP : MEM_OWN_IMC))));
   always_comb begin
+    dmem_req_pbmt_o = 2'd0;
     if (ptw_mem_req_valid) begin
       // A PTE access is always an 8-byte access to the PTE's physical address.
       dmem_req.we     = ptw_mem_we;
@@ -20286,6 +20314,7 @@ module mosaic_core #(
       dmem_req.amo_op = mosaic_pkg::AMO_ADD;
       dmem_req.aq     = 1'b0;
       dmem_req.rl     = 1'b0;
+      dmem_req_pbmt_o = 2'd0;
     end else if (iptw_mem_req_valid) begin
       // The instruction-side walker's PTE access: the same shape, its own port.
       dmem_req.we     = iptw_mem_we;
@@ -20297,6 +20326,7 @@ module mosaic_core #(
       dmem_req.amo_op = mosaic_pkg::AMO_ADD;
       dmem_req.aq     = 1'b0;
       dmem_req.rl     = 1'b0;
+      dmem_req_pbmt_o = 2'd0;
     end else if (vec_mem_dmem_req_valid_c) begin
       // The packetizer's one request per element: the 8-byte-aligned beat, the
       // byte enables relative to it and the lane-positioned data. Never an
@@ -20310,6 +20340,7 @@ module mosaic_core #(
       dmem_req.amo_op = mosaic_pkg::AMO_ADD;
       dmem_req.aq     = 1'b0;
       dmem_req.rl     = 1'b0;
+      dmem_req_pbmt_o = vec_xl_pbmt_c;
     end else if (cfi_dmem_req_valid_c) begin
       // Wave 22: Zicfiss shadow-stack 8B read/write beat on MEM_OWN_CFI
       dmem_req.we     = cfi_dmem_req_we_c;
@@ -20321,10 +20352,13 @@ module mosaic_core #(
       dmem_req.amo_op = mosaic_pkg::AMO_ADD;
       dmem_req.aq     = 1'b0;
       dmem_req.rl     = 1'b0;
+      dmem_req_pbmt_o = cfi_mem_pbmt_q;
     end else if (dc_mem_req_valid && !uc_imc_prio_c) begin
-      dmem_req = dc_mem_req;
+      dmem_req        = dc_mem_req;
+      dmem_req_pbmt_o = dc_mem_req_pbmt;
     end else begin
-      dmem_req = uc_imc_bus_req;
+      dmem_req        = uc_imc_bus_req;
+      dmem_req_pbmt_o = 2'd0;
     end
   end
   assign dmem_rsp_ready = (mem_owner_q == MEM_OWN_PTW)  ? ptw_mem_rsp_ready
@@ -20469,6 +20503,7 @@ module mosaic_core #(
       .mem_req_tag_o   (dc_unused_mem_req_tag),
       .mem_req_cpu_o   (dc_mem_req_cpu),
       .mem_req_epoch_o (dc_unused_mem_req_epoch),
+      .mem_req_pbmt_o  (dc_mem_req_pbmt),
       .mem_rsp_valid_i (dc_mem_rsp_valid),
       .mem_rsp_ready_o (dc_mem_rsp_ready),
       .mem_rsp_i       (dc_mem_rsp),
@@ -20526,6 +20561,7 @@ module mosaic_core #(
       .cpu_req2_i      (dc_cpu_req2),
       .cpu_req2_id_i   (dc_cpu_req2_id_c),
       .cpu_req2_epoch_i(1'b0),
+      .cpu_req2_pbmt_i (dc_cpu_req2_pbmt_c),
       .cpu_rsp2_valid_o(dc_cpu_rsp2_valid),
       .cpu_rsp2_ready_i(dc_cpu_rsp2_ready),
       .cpu_rsp2_o      (dc_cpu_rsp2),
@@ -20536,7 +20572,12 @@ module mosaic_core #(
       .cpu_rsp2_line_pa_o(dc_cpu_rsp2_line_pa),
       .o_st_wr_valid   (dc_st_wr_valid),
       .o_st_wr_pa      (dc_st_wr_pa),
-      .o_snoop_busy_o  (o_coh_snoop_busy)
+      .o_st_wr_all     (dc_st_wr_all),
+      .o_snoop_busy_o  (o_coh_snoop_busy),
+      .o_coh_cmo_valid (o_coh_cmo_valid),
+      .o_coh_cmo_op    (o_coh_cmo_op),
+      .o_coh_cmo_pa    (o_coh_cmo_pa),
+      .coh_cmo_ready_i (coh_cmo_ready_i)
   );
 
   // --------------------------------------------------------------------------
@@ -20957,6 +20998,7 @@ module mosaic_core #(
 
       assign dc_cpu_req2_valid = nb_ld0_want_p1_c || nb_ld1_want_p1_c ||
                                  uc_imc_dc_p1_want_c || l1d_pf_dc_p1_want_c;
+      assign dc_cpu_req2_pbmt_c = nb_ld0_want_p1_c ? lq_tx_pbmt_c : 2'd0;
       always_comb begin
         dc_cpu_req2        = '0;
         dc_cpu_req2.amo_op = mosaic_pkg::AMO_ADD;
@@ -21168,7 +21210,8 @@ module mosaic_core #(
       assign dc_cpu_req_valid  = uc_dc_imc_inflight_q ? 1'b0
                                : (ep_mem_req_valid ? 1'b1 : uc_imc_dc_req_valid_c);
       assign dc_cpu_req        = (!uc_dc_imc_inflight_q && ep_mem_req_valid) ? ep_mem_req : uc_imc_bus_req;
-      assign dc_cpu_req_pbmt_c = (!uc_dc_imc_inflight_q && ep_mem_req_valid) ? ep_pbmt_q : 2'd0;
+      assign dc_cpu_req_pbmt_c  = (!uc_dc_imc_inflight_q && ep_mem_req_valid) ? ep_pbmt_q : 2'd0;
+      assign dc_cpu_req2_pbmt_c = 2'd0;
       assign dc_cpu_req_id_c   = (!uc_dc_imc_inflight_q && ep_mem_req_valid) ? ep_mem_req_id : {CORE_DC_ID_W{1'b0}};
       assign ep_mem_req_ready  = !uc_dc_imc_inflight_q && dc_cpu_req_ready;
       assign ep_mem_rsp_valid  = dc_cpu_rsp_valid && !uc_dc_imc_inflight_q;
@@ -25241,19 +25284,27 @@ module mosaic_core #(
       coh_wr_bytes_q <= 4'd0;
       coh_wr_all_q   <= 1'b0;
     end else begin
-      logic sc_coh_v, vc_coh_v;
-      sc_coh_v = ep_mem_req_valid && ep_mem_req_ready &&
-                 (ep_mem_req.we || ep_mem_req.amo || ep_mem_req.size[2]);
-      vc_coh_v = vec_mem_req_valid && vec_mem_req_ready && vec_mem_req_we;
-      coh_wr_valid_q <= sc_coh_v || vc_coh_v;
-      coh_wr_addr_q  <= sc_coh_v ? ep_mem_req.addr : vec_mem_req_addr;
+      // Wave 24 P2-4: Include w22_dmem_wr_fire_c (Svadu PTE A/D & Zicfiss shadow-stack
+      // direct dmem writes) in architectural coherent write broadcast so peer cores
+      // and cluster dirty trackers observe them without stale L1D/L0 lines.
+      logic sc_coh_v, vc_coh_v, w22_coh_v;
+      sc_coh_v  = ep_mem_req_valid && ep_mem_req_ready &&
+                  (ep_mem_req.we || ep_mem_req.amo || ep_mem_req.size[2]);
+      vc_coh_v  = vec_mem_req_valid && vec_mem_req_ready && vec_mem_req_we;
+      w22_coh_v = w22_dmem_wr_fire_c;
+      coh_wr_valid_q <= sc_coh_v || vc_coh_v || w22_coh_v;
+      coh_wr_addr_q  <= sc_coh_v  ? ep_mem_req.addr
+                      : (vc_coh_v ? vec_mem_req_addr : w22_dmem_wr_pa_next_c);
       coh_wr_bytes_q <= sc_coh_v
                       ? (ep_mem_req.size[2] ? 4'd8 : 4'(1 << ep_mem_req.size[1:0]))
                       : 4'd8;
       coh_wr_all_q   <= (sc_coh_v && vc_coh_v && (ep_mem_req.addr[63:6] != vec_mem_req_addr[63:6])) ||
+                        (sc_coh_v && w22_coh_v && (ep_mem_req.addr[63:6] != w22_dmem_wr_pa_next_c[63:6])) ||
+                        (vc_coh_v && w22_coh_v && (vec_mem_req_addr[63:6] != w22_dmem_wr_pa_next_c[63:6])) ||
                         (sc_coh_v && !ep_mem_req.size[2] &&
                          (({1'b0, ep_mem_req.addr[5:0]} + (7'd1 << ep_mem_req.size[1:0])) > 7'd64)) ||
-                        (vc_coh_v && (vec_mem_req_addr[5:0] > 6'd56));
+                        (vc_coh_v && (vec_mem_req_addr[5:0] > 6'd56)) ||
+                        (w22_coh_v && (w22_dmem_wr_pa_next_c[5:0] > 6'd56));
     end
   end
 

@@ -58,6 +58,14 @@
 //     Only ordinary cache loads overlap; stores and bypasses drain the owners.
 // ============================================================================
 
+`ifdef VERILATOR
+`verilator_config
+lint_off -rule PINMISSING -file "*" -match "*o_st_wr_all*"
+lint_off -rule PINMISSING -file "*" -match "*mem_req_pbmt_o*"
+lint_off -rule PINMISSING -file "*" -match "*o_coh_cmo_*"
+`verilog
+`endif
+
 `default_nettype none
 `resetall
 
@@ -157,6 +165,7 @@ module mosaic_l1_cache_path #(
   output logic [ID_W-1:0]               mem_req_id_o,
   output logic                          mem_req_cpu_o,
   output logic [EPOCH_W-1:0]            mem_req_epoch_o,
+  output logic [1:0]                    mem_req_pbmt_o,
   input  logic                          mem_rsp_valid_i,
   output logic                          mem_rsp_ready_o,
   input  mosaic_uop_pkg::mem_rsp_t      mem_rsp_i,
@@ -236,6 +245,7 @@ module mosaic_l1_cache_path #(
   /* verilator lint_on UNUSEDSIGNAL */
   input  logic [ID_W-1:0]               cpu_req2_id_i = {ID_W{1'b0}},
   input  logic [EPOCH_W-1:0]            cpu_req2_epoch_i = {EPOCH_W{1'b0}},
+  input  logic [1:0]                    cpu_req2_pbmt_i = 2'd0,
   output logic                          cpu_rsp2_valid_o,
   input  logic                          cpu_rsp2_ready_i = 1'b1,
   output mosaic_uop_pkg::mem_rsp_t      cpu_rsp2_o,
@@ -246,7 +256,13 @@ module mosaic_l1_cache_path #(
   output logic [ADDR_WIDTH-1:0]         cpu_rsp2_line_pa_o,
   output logic                          o_st_wr_valid,
   output logic [ADDR_WIDTH-1:0]         o_st_wr_pa,
-  output logic                          o_snoop_busy_o
+  output logic                          o_st_wr_all,
+  output logic                          o_snoop_busy_o,
+  // Wave 24 P0-17: External coherent Zicbom propagation (0=none, 1=inval, 2=clean, 3=flush)
+  output logic                          o_coh_cmo_valid,
+  output logic [1:0]                    o_coh_cmo_op,
+  output logic [ADDR_WIDTH-1:0]         o_coh_cmo_pa,
+  input  logic                          coh_cmo_ready_i = 1'b1
 );
 
   localparam int LINE_BITS = LINE_BYTES * 8;
@@ -478,6 +494,7 @@ module mosaic_l1_cache_path #(
       assign cache2_cpu_resp_line_pa   = {ADDR_WIDTH{1'b0}};
       assign o_st_wr_valid             = 1'b0;
       assign o_st_wr_pa                = {ADDR_WIDTH{1'b0}};
+      assign o_st_wr_all               = 1'b0;
       assign o_evict_valid             = 1'b0;
       assign o_evict_pa                = {ADDR_WIDTH{1'b0}};
       always_comb begin : ic_resp_epoch_comb
@@ -520,7 +537,7 @@ module mosaic_l1_cache_path #(
       assign cache_cbo_done       = 1'b1;
       /* verilator lint_off UNUSEDSIGNAL */
       logic unused_cbo;
-      assign unused_cbo = cache_cbo_valid ^ (^cache_cbo_op) ^ (^cache_cbo_addr);
+      assign unused_cbo = cache_cbo_valid ^ (^cache_cbo_op) ^ (^cache_cbo_addr) ^ coh_cmo_ready_i;
       /* verilator lint_on UNUSEDSIGNAL */
       // A read-only cache never writes back, and an instruction cache has no
       // store path: nothing drives these here.
@@ -669,7 +686,8 @@ module mosaic_l1_cache_path #(
         .snoop_addr_i   (loc_inv_snoop_pa_i),
         .snoop_all_i    (loc_inv_snoop_all_i),
         .o_st_wr_valid  (o_st_wr_valid),
-        .o_st_wr_pa     (o_st_wr_pa)
+        .o_st_wr_pa     (o_st_wr_pa),
+        .o_st_wr_all    (o_st_wr_all)
       );
     end
   endgenerate
@@ -943,7 +961,8 @@ module mosaic_l1_cache_path #(
                        (!serialized_c || (!owners_live_c && !bridge_mem_busy));
 `endif
   assign cacheable2_c = en_i && mosaic_cfg_pkg::mosaic_pa_cacheable(cpu_req2_i.addr) &&
-                        !cpu_req2_i.we && !cpu_req2_i.amo && !cpu_req2_i.size[2];
+                        !cpu_req2_i.we && !cpu_req2_i.amo && !cpu_req2_i.size[2] &&
+                        (cpu_req2_pbmt_i == 2'd0);
   assign admission2_c = DUAL_BANK_EN && !IS_FETCH &&
                         (state == S_IDLE) && !req_block_c && !flush_pending_c &&
                         !serial_live_c && !(cpu_req_valid_i && serialized_c) &&
@@ -999,6 +1018,18 @@ module mosaic_l1_cache_path #(
   // Cache refill/writeback beats have no architectural CPU request identity.
   assign mem_req_cpu_o = bypass_offer_c;
   assign mem_req_epoch_o = bypass_offer_c ? cpu_req_epoch_i : '0;
+  assign mem_req_pbmt_o  = bypass_offer_c ? cpu_req_pbmt_i : 2'd0;
+
+  // Wave 24 P0-17: Export coherent Zicbom (cbo.inval/clean/flush) after local L1D +
+  // bridge writebacks complete, holding S_CBO until coh_cmo_ready_i acknowledges.
+  logic cmo_ext_req_c;
+  assign cmo_ext_req_c   = (!IS_FETCH) && (state == S_CBO) && cbo_ack_q &&
+                           !bridge_mem_busy && (cbo_op_q != CBO_ZERO);
+  assign o_coh_cmo_valid = cmo_ext_req_c;
+  assign o_coh_cmo_op    = cmo_ext_req_c ? (cbo_op_q + 2'd1) : 2'd0;
+  assign o_coh_cmo_pa    = cmo_ext_req_c
+                         ? {cbo_addr_q[ADDR_WIDTH-1:OFFSET_BITS], {OFFSET_BITS{1'b0}}}
+                         : {ADDR_WIDTH{1'b0}};
   assign mem_rsp_ready_o = bypass_owner_found_c
     ? (!direct_bypass_c || cpu_rsp_ready_i)
     : bridge_mem_busy;
@@ -1438,7 +1469,8 @@ module mosaic_l1_cache_path #(
         S_CBO, S_INV: begin
           if (cache_cbo_valid && cache_cbo_ready) cbo_sent_q <= 1'b1;
           if (cbo_sent_q && cache_cbo_done) cbo_ack_q <= 1'b1;
-          if (cbo_ack_q && !bridge_mem_busy) begin
+          if (cbo_ack_q && !bridge_mem_busy &&
+              ((state == S_INV) || !cmo_ext_req_c || coh_cmo_ready_i)) begin
             if (state == S_INV) begin
               if (inv_src_snoop_q) begin
                 snoop_inv_pending_q <= 1'b0;
