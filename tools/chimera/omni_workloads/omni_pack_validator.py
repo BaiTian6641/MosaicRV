@@ -131,6 +131,12 @@ def validate_omni_config(pack_data: Dict[str, Any], pack_name: str) -> Optional[
     if umode not in (0, 1, 2, 3):
         raise OmniPackError(f"Pack '{pack_name}': omni_config.ustate_mode={umode} must be 0..3")
     norm["ustate_mode"] = umode
+    if norm["endian_be"] and norm["be_extract"]:
+        raise OmniPackError(
+            f"Pack '{pack_name}': invalid omni_config: endian_be=True and be_extract=True "
+            f"cannot both be enabled (double-swap conflict; lock endian_be=False with be_extract=True "
+            f"for byte-sequential ParseVM big-endian extraction)"
+        )
     return norm
 
 
@@ -1139,6 +1145,16 @@ def _build_win128(chunk: bytes) -> int:
     return int.from_bytes(b, "little")
 
 
+def _swizzle_be32_window(chunk: bytes) -> bytes:
+    """Model vm_fetch 32-bit word byte-swap when omni_config.endian_be=True."""
+    n = min(16, len(chunk))
+    padded = chunk[:n].ljust(16, b"\x00")
+    sw = bytearray(16)
+    for i in range(0, 16, 4):
+        sw[i : i + 4] = padded[i : i + 4][::-1]
+    return bytes(sw[:n])
+
+
 def _pred_shift_step(u: int) -> int:
     mask4 = u & 0x0F
     if mask4 == 0:
@@ -1172,7 +1188,12 @@ def simulate_omni_decode(
       - `I08` packet-end truncation guard (`pkt_len`)
     """
     oc = cp.omni_config or {}
+    endian_be = bool(oc.get("endian_be", False))
     be_extract = bool(oc.get("be_extract", False))
+    if endian_be and be_extract:
+        raise OmniPackError(
+            f"Pack '{cp.pack_name}': endian_be=True and be_extract=True cannot both be enabled"
+        )
     pkt_buf_mode = bool(oc.get("pkt_buf_mode", False))
     ustate_mode = int(oc.get("ustate_mode", 0))
 
@@ -1185,7 +1206,8 @@ def simulate_omni_decode(
     def _load_window(base: int) -> Tuple[int, bytes, int, int]:
         rem = max(0, total_avail - base)
         vb = min(16, rem)
-        wbytes = eff_stream[base : base + vb]
+        raw_slice = eff_stream[base : base + vb]
+        wbytes = _swizzle_be32_window(raw_slice) if endian_be else raw_slice
         w128 = _build_win128(wbytes)
         return vb, wbytes, w128, (w128 & MASK64)
 
@@ -1879,6 +1901,72 @@ def self_test_rtl_semantics_and_existing_packs() -> Dict[str, Any]:
     r_movq = simulate_omni_decode(x86_raw, x86_cp, bytes.fromhex("4889e5") + bytes(13), 0x0A)
     assert r_movq["status"] == "accept" and r_movq["tpl_name"] == "T_X86_MOV64", f"REX.W broken: {r_movq}"
 
+    # Negative Control 6 (P0 Contract): Reject endian_be=True && be_extract=True double-swap misconfiguration
+    bad_be_pack = copy.deepcopy(leb_pack)
+    bad_be_pack["omni_config"] = {
+        "endian_be": True, "be_extract": True, "pkt_buf_mode": False, "pkt_fast": False,
+        "ustate_mode": 0, "vreg_win": False, "vreg_acc": False, "vec_vlen256": False,
+    }
+    double_be_rejected = False
+    try:
+        validate_and_compile_omni_pack(bad_be_pack, spec)
+    except OmniPackError:
+        double_be_rejected = True
+    assert double_be_rejected, "Validator MUST reject endian_be=True && be_extract=True double-swap!"
+
+    # Positive Control 7 (P0 Contract): Faithful endian_be=True 32b word-swizzle vs endian_be=False + be_extract=True
+    swiz_pack = {
+        "schema_version": 2, "pack_name": "test_endian_be_swiz", "hw_caps_req": ["CAP_SRAM_LUT_256"],
+        "omni_config": {
+            "endian_be": True, "be_extract": False, "pkt_buf_mode": False, "pkt_fast": False,
+            "ustate_mode": 0, "vreg_win": False, "vreg_acc": False, "vec_vlen256": False,
+        },
+        "sram_lut": {"op_shift": 24, "op_mask": "0xFF", "mode_val": "0x7E", "mode_mask": "0xFF",
+                     "entries": [{"opcode": "0x11", "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_be", "template": "T0"}]},
+        "parsevm_program": [
+            {"label": "p_be", "op": "PEEK", "dst": 1, "offset": 0, "width": 4, "cond_mode": 1},
+            {"op": "SET_FIELD", "dst": 0, "src": 1, "cond_mode": 0},
+            {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 4},
+            {"op": "ACCEPT", "cond_mode": 1, "src": 0},
+        ],
+        "emitter_templates": {"T0": {"id": 0, "ops": [{"kind": "native_uop", "rva23_op": "ALU_ADD"}]}},
+    }
+    cp_swiz = validate_and_compile_omni_pack(swiz_pack, spec)
+    r_swiz = simulate_omni_decode(swiz_pack, cp_swiz, bytes([0x11, 0x22, 0x33, 0x44]) + bytes(12), 0x7E)
+    assert r_swiz["status"] == "accept" and r_swiz["f0"] == 0x11223344, f"endian_be swizzle broken: {r_swiz}"
+
+    be_ext_pack = {
+        "schema_version": 2, "pack_name": "test_be_extract_varlen", "hw_caps_req": ["CAP_SRAM_LUT_256"],
+        "omni_config": {
+            "endian_be": False, "be_extract": True, "pkt_buf_mode": False, "pkt_fast": False,
+            "ustate_mode": 0, "vreg_win": False, "vreg_acc": False, "vec_vlen256": False,
+        },
+        "sram_lut": {"op_shift": 0, "op_mask": "0xFF", "mode_val": "0x7D", "mode_mask": "0xFF",
+                     "entries": [{"opcode": "0x41", "delegate_tier": "parsevm", "insn_len": 1, "parse_entry": "p_u16", "template": "T0"}]},
+        "parsevm_program": [
+            {"label": "p_u16", "op": "PEEK", "dst": 1, "offset": 0, "width": 2, "cond_mode": 0},
+            {"op": "SET_FIELD", "dst": 0, "src": 1, "cond_mode": 0},
+            {"op": "CONSUME", "aux_imm8": 2},
+            {"op": "SET_LEN", "cond_mode": 1},
+            {"op": "ACCEPT", "cond_mode": 1, "src": 0},
+        ],
+        "emitter_templates": {"T0": {"id": 0, "ops": [{"kind": "native_uop", "rva23_op": "ALU_ADD"}]}},
+    }
+    cp_bext = validate_and_compile_omni_pack(be_ext_pack, spec)
+    r_bext = simulate_omni_decode(be_ext_pack, cp_bext, bytes([0x41, 0x12, 0x34]), 0x7D)
+    assert r_bext["status"] == "accept" and r_bext["insn_len"] == 3 and r_bext["f0"] == 0x1234, f"be_extract broken: {r_bext}"
+
+    # Positive Control 8 (P0 Contract): Verify mips64_v1, jvm_se21_v1, p4_ebpf_v1 lock endian_be=False, be_extract=True
+    be_contract_packs: Dict[str, Dict[str, bool]] = {}
+    for pname in ("mips64_v1", "jvm_se21_v1", "p4_ebpf_v1"):
+        raw_be = json.loads((CHIMERA_DIR / "packs" / f"{pname}.json").read_text(encoding="utf-8"))
+        cp_be = validate_and_compile_omni_pack(raw_be, spec, verify_signature=True)
+        oc_be = cp_be.omni_config or {}
+        assert oc_be.get("endian_be") is False and oc_be.get("be_extract") is True, (
+            f"P0 contract violation on {pname}: expected endian_be=False, be_extract=True, got {oc_be}"
+        )
+        be_contract_packs[pname] = {"endian_be": False, "be_extract": True}
+
     return {
         "frozen_packs_bit_exact": frozen_ok,
         "leb128_strict_verified": True,
@@ -1886,6 +1974,9 @@ def self_test_rtl_semantics_and_existing_packs() -> Dict[str, Any]:
         "i16_cycle_check_verified": True,
         "multi_chunk_16b_streaming_verified": True,
         "prefix_acc_rex_wrxb_verified": True,
+        "double_be_swap_rejected": True,
+        "endian_be_swizzle_and_be_extract_verified": True,
+        "be_extract_only_packs_verified": be_contract_packs,
     }
 
 

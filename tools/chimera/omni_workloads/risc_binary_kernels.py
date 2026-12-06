@@ -151,13 +151,38 @@ class LoongArchAssembler:
     def bltu(self, rj: int, rd: int, tgt: str) -> None: self._br("off16", 0x68000000, rj, rd, tgt)
     def bgeu(self, rj: int, rd: int, tgt: str) -> None: self._br("off16", 0x6c000000, rj, rd, tgt)
 
+    # Official LoongArch64 LASX 256-bit opcodes (LoongArch64 Vol. 1 / LASX spec):
+    # LASX = LSX_BASE | 0x04000000; size field bits[16:15]: .b=0, .h=1, .w=2 (+2<<15), .d=3
+    LASX_BIT = 0x04000000
+    LASX_SZ_W = 2 << 15
+    LASX_W_SPEC = {
+        "xvadd.w":  (0x700A0000, 0x740B0000, 0x0E816),
+        "xvsub.w":  (0x700C0000, 0x740D0000, 0x0E81A),
+        "xvmul.w":  (0x70840000, 0x74850000, 0x0E90A),
+        "xvmadd.w": (0x70A80000, 0x74A90000, 0x0E952),
+    }
+
+    @classmethod
+    def verify_lasx_opcodes(cls) -> Dict[str, str]:
+        """Self-check all LASX .w encodings against the official LSX | 0x04000000 | (2<<15) formula."""
+        checked: Dict[str, str] = {}
+        for mnem, (lsx_b_base, exp_enc, exp_op17) in cls.LASX_W_SPEC.items():
+            calc_enc = lsx_b_base | cls.LASX_BIT | cls.LASX_SZ_W
+            assert calc_enc == exp_enc, f"{mnem}: 0x{calc_enc:08x} != 0x{exp_enc:08x}"
+            assert (calc_enc >> 15) == exp_op17, f"{mnem}: op17 0x{calc_enc >> 15:05x} != 0x{exp_op17:05x}"
+            checked[mnem] = f"0x{calc_enc:08x}"
+        # Also verify xvxor.v = vxor.v (0x71270000) | LASX_BIT
+        assert (0x71270000 | cls.LASX_BIT) == 0x75270000 and (0x75270000 >> 15) == 0x0EA4E
+        checked["xvxor.v"] = "0x75270000"
+        return checked
+
     # LASX 256-bit
     def xvld(self, xd: int, rj: int, si12: int) -> None:    self._i12(0x2c800000, xd, rj, si12)
     def xvst(self, xd: int, rj: int, si12: int) -> None:    self._i12(0x2cc00000, xd, rj, si12)
-    def xvadd_w(self, xd: int, xj: int, xk: int) -> None:  self._r3(0x740a0000, xd, xj, xk)
-    def xvsub_w(self, xd: int, xj: int, xk: int) -> None:  self._r3(0x740e0000, xd, xj, xk)
-    def xvmul_w(self, xd: int, xj: int, xk: int) -> None:  self._r3(0x74840000, xd, xj, xk)
-    def xvmadd_w(self, xd: int, xj: int, xk: int) -> None: self._r3(0x74a80000, xd, xj, xk)
+    def xvadd_w(self, xd: int, xj: int, xk: int) -> None:  self._r3(0x740B0000, xd, xj, xk)
+    def xvsub_w(self, xd: int, xj: int, xk: int) -> None:  self._r3(0x740D0000, xd, xj, xk)
+    def xvmul_w(self, xd: int, xj: int, xk: int) -> None:  self._r3(0x74850000, xd, xj, xk)
+    def xvmadd_w(self, xd: int, xj: int, xk: int) -> None: self._r3(0x74A90000, xd, xj, xk)
     def xvxor_v(self, xd: int, xj: int, xk: int) -> None:  self._r3(0x75270000, xd, xj, xk)
 
     def link(self) -> bytes:
@@ -334,15 +359,15 @@ class LoongArch64Oracle:
                 base = self.gpr[rj] + si12
                 for l in range(8):
                     self._w32(base + 4 * l, self.xr[rd][l])
-            elif op17 == 0x0E814:  # xvadd.w
+            elif op17 == 0x0E816:  # xvadd.w (0x740B0000)
                 self.xr[rd] = [(self.xr[rj][l] + self.xr[rk][l]) & MASK32 for l in range(8)]
-            elif op17 == 0x0E81C:  # xvsub.w
+            elif op17 == 0x0E81A:  # xvsub.w (0x740D0000)
                 self.xr[rd] = [(self.xr[rj][l] - self.xr[rk][l]) & MASK32 for l in range(8)]
-            elif op17 == 0x0E908:  # xvmul.w
+            elif op17 == 0x0E90A:  # xvmul.w (0x74850000)
                 self.xr[rd] = [(self.xr[rj][l] * self.xr[rk][l]) & MASK32 for l in range(8)]
-            elif op17 == 0x0E950:  # xvmadd.w (xd = xd + xj * xk)
+            elif op17 == 0x0E952:  # xvmadd.w (0x74A90000: xd = xd + xj * xk)
                 self.xr[rd] = [(self.xr[rd][l] + self.xr[rj][l] * self.xr[rk][l]) & MASK32 for l in range(8)]
-            elif op17 == 0x0EA4E:  # xvxor.v
+            elif op17 == 0x0EA4E:  # xvxor.v (0x75270000)
                 self.xr[rd] = [(self.xr[rj][l] ^ self.xr[rk][l]) & MASK32 for l in range(8)]
             elif op6 == 0x13:  # jirl
                 tgt = (self.gpr[rj] + (_sext((w >> 10) & 0xFFFF, 16) << 2)) & MASK64
@@ -376,6 +401,7 @@ class LoongArch64Oracle:
 
 
 def build_loongarch64_corpus(golden_outputs: Dict[str, int]) -> Dict[str, Any]:
+    lasx_checked = LoongArchAssembler.verify_lasx_opcodes()
     a = LoongArchAssembler()
 
     # Kernel 1: crc32_bench(r4=n_bytes, r5=seed) -> r4
@@ -508,6 +534,8 @@ def build_loongarch64_corpus(golden_outputs: Dict[str, int]) -> Dict[str, Any]:
     a.addi_w(12, 12, 1)
     a.b("lasx_lp")
     a.label("lasx_done")
+    a.xvmul_w(3, 0, 1)          # xv3 = xv0 * xv1 (exercises official xvmul.w 0x74850000!)
+    a.xvadd_w(2, 2, 3)          # xv2 += xv3 -> (rounds + 1) * a * b
     a.xvst(2, 6, 0)
     a.ld_wu(4, 6, 0)
     a.ld_wu(13, 6, 28)
@@ -532,7 +560,7 @@ def build_loongarch64_corpus(golden_outputs: Dict[str, int]) -> Dict[str, Any]:
         ora._w32(0x20020 + 4 * l, vec_b[l])
     lasx_rounds = 16
     lasx_out = ora.call(a.labels["la_lasx_dot"] * 4, [0x20000, 0x20020, 0x20040, lasx_rounds])
-    exp_lanes = [(lasx_rounds * vec_a[l] * vec_b[l]) & MASK32 for l in range(8)]
+    exp_lanes = [((lasx_rounds + 1) * vec_a[l] * vec_b[l]) & MASK32 for l in range(8)]
     got_lanes = [ora._r32(0x20040 + 4 * l) for l in range(8)]
     assert got_lanes == exp_lanes and lasx_out == (exp_lanes[0] ^ exp_lanes[7])
 
@@ -542,6 +570,7 @@ def build_loongarch64_corpus(golden_outputs: Dict[str, int]) -> Dict[str, Any]:
         "code_bytes": len(code),
         "code_hex": code.hex(),
         "insn_count": len(code) // 4,
+        "lasx_opcodes_verified": lasx_checked,
         "kernels": {
             "la_crc32": {"off": a.labels["la_crc32"] * 4, "out_hex": f"0x{crc_out:08x}", "steps": crc_steps},
             "la_bitmix": {"off": a.labels["la_bitmix"] * 4, "out_hex": f"0x{bm_out:08x}", "steps": bm_steps},
@@ -725,8 +754,8 @@ class Mips64Oracle:
                 elif fn == 0x2B:  self._set(rd, 1 if self.gpr[rs] < self.gpr[rt] else 0)
                 elif fn == 0x2D:  self._set(rd, self.gpr[rs] + self.gpr[rt])
                 elif fn == 0x2F:  self._set(rd, self.gpr[rs] - self.gpr[rt])
-                elif fn == 0x35:  self._set(rd, 0 if self.gpr[rt] == 0 else self.gpr[rs])
-                elif fn == 0x37:  self._set(rd, 0 if self.gpr[rt] != 0 else self.gpr[rs])
+                elif fn == 0x35:  self._set(rd, self.gpr[rs] if self.gpr[rt] == 0 else 0)  # R6 SELEQZ: (rt==0) ? rs : 0
+                elif fn == 0x37:  self._set(rd, self.gpr[rs] if self.gpr[rt] != 0 else 0)  # R6 SELNEZ: (rt!=0) ? rs : 0
                 else:
                     raise RuntimeError(f"Unsupported MIPS64 SPECIAL fn=0x{fn:02x}")
             elif op == 0x02:  # j
@@ -887,45 +916,88 @@ def build_mips64_corpus(golden_outputs: Dict[str, int]) -> Dict[str, Any]:
     m.j("mv_r")
     m.nop()
     m.label("mv_done")
-    # Also exercise R6 seleqz/selnez + clz preserving $2!
+    # Pure MIPS64 R2 stream: exercise R2 SPECIAL2 clz without mixing R6-only seleqz/selnez!
     m.clz(20, 2)
-    m.seleqz(21, 2, 0)
-    m.selnez(22, 2, 20)
-    m.or_(2, 21, 22)
     m.jr(31)
     m.daddiu(29, 29, 80)        # DELAY SLOT: restore $sp!
 
-    code = m.link()
-    ora = Mips64Oracle(code)
-    crc_out = ora.call(m.labels["mips_crc32"] * 4, [64, 0x12345678])
-    assert crc_out == golden_outputs["crc32"], f"MIPS64 crc32 mismatch: 0x{crc_out:08x}"
-    crc_steps = ora.steps
-    crc_ds = ora.delay_slots_executed
+    r2_code = m.link()
+    ora_r2 = Mips64Oracle(r2_code)
+    crc_out = ora_r2.call(m.labels["mips_crc32"] * 4, [64, 0x12345678])
+    assert crc_out == golden_outputs["crc32"], f"MIPS64 R2 crc32 mismatch: 0x{crc_out:08x}"
+    crc_steps = ora_r2.steps
+    crc_ds = ora_r2.delay_slots_executed
 
-    mv_out = ora.call(m.labels["mips_matvec"] * 4, [8])
-    assert mv_out == golden_outputs["matvec"], f"MIPS64 matvec mismatch: 0x{mv_out:08x}"
-    mv_steps = ora.steps
-    mv_ds = ora.delay_slots_executed
+    mv_out = ora_r2.call(m.labels["mips_matvec"] * 4, [8])
+    assert mv_out == golden_outputs["matvec"], f"MIPS64 R2 matvec mismatch: 0x{mv_out:08x}"
+    mv_steps = ora_r2.steps
+    mv_ds = ora_r2.delay_slots_executed
+
+    # Separate Pure MIPS64 R6 stream (NO R2 SPECIAL2/dmult/mflo):
+    # Exercises SELEQZ (rt==0 ? rs : 0) and SELNEZ (rt!=0 ? rs : 0) with BOTH rt==0 and non-zero rt!
+    m_r6 = Mips64Assembler()
+    m_r6.label("mips_r6_cmov")
+    # cmov(a0=$4=val_if_z, a1=$5=val_if_nz, a2=$6=cond) -> v0=$2 = (cond==0) ? a0 : a1
+    m_r6.seleqz(8, 4, 6)        # $8 = ($6 == 0) ? $4 : 0
+    m_r6.selnez(9, 5, 6)        # $9 = ($6 != 0) ? $5 : 0
+    m_r6.jr(31)
+    m_r6.or_(2, 8, 9)           # delay slot: $2 = $8 | $9
+
+    m_r6.label("mips_r6_seleqz_only")
+    m_r6.jr(31)
+    m_r6.seleqz(2, 4, 5)        # delay slot: $2 = ($5 == 0) ? $4 : 0
+
+    m_r6.label("mips_r6_selnez_only")
+    m_r6.jr(31)
+    m_r6.selnez(2, 4, 5)        # delay slot: $2 = ($5 != 0) ? $4 : 0
+
+    r6_code = m_r6.link()
+    ora_r6 = Mips64Oracle(r6_code)
+    cmov_z = ora_r6.call(m_r6.labels["mips_r6_cmov"] * 4, [0x11112222, 0x33334444, 0])
+    cmov_nz1 = ora_r6.call(m_r6.labels["mips_r6_cmov"] * 4, [0x11112222, 0x33334444, 1])
+    cmov_nz7 = ora_r6.call(m_r6.labels["mips_r6_cmov"] * 4, [0x11112222, 0x33334444, 7])
+    assert cmov_z == 0x11112222, f"MIPS64 R6 cmov(cond=0) failed: 0x{cmov_z:08x}"
+    assert cmov_nz1 == 0x33334444, f"MIPS64 R6 cmov(cond=1) failed: 0x{cmov_nz1:08x}"
+    assert cmov_nz7 == 0x33334444, f"MIPS64 R6 cmov(cond=7) failed: 0x{cmov_nz7:08x}"
+    # Direct single-op polarity tests with both rt==0 and non-zero rt!=0 (cannot cancel!)
+    assert ora_r6.call(m_r6.labels["mips_r6_seleqz_only"] * 4, [0xCAFEBABE, 0]) == 0xCAFEBABE
+    assert ora_r6.call(m_r6.labels["mips_r6_seleqz_only"] * 4, [0xCAFEBABE, 7]) == 0
+    assert ora_r6.call(m_r6.labels["mips_r6_selnez_only"] * 4, [0xCAFEBABE, 0]) == 0
+    assert ora_r6.call(m_r6.labels["mips_r6_selnez_only"] * 4, [0xCAFEBABE, 7]) == 0xCAFEBABE
 
     return {
         "target_id": "T04",
         "mode_val": "0x11",
         "endian": "big",
-        "code_bytes": len(code),
-        "code_hex": code.hex(),
-        "insn_count": len(code) // 4,
+        "isa_separation_note": "R2 (SPECIAL2 mul/clz, dmult/mflo, delay slots) and R6 (seleqz/selnez) strictly separated into disjoint binary streams.",
+        "code_bytes": len(r2_code),
+        "code_hex": r2_code.hex(),
+        "insn_count": len(r2_code) // 4,
+        "r6_code_bytes": len(r6_code),
+        "r6_code_hex": r6_code.hex(),
+        "r6_insn_count": len(r6_code) // 4,
         "kernels": {
-            "mips_crc32": {
+            "mips_r2_crc32": {
+                "isa_profile": "MIPS64_R2",
                 "off": m.labels["mips_crc32"] * 4,
                 "out_hex": f"0x{crc_out:08x}",
                 "steps": crc_steps,
                 "delay_slots_executed": crc_ds,
             },
-            "mips_matvec": {
+            "mips_r2_matvec": {
+                "isa_profile": "MIPS64_R2",
                 "off": m.labels["mips_matvec"] * 4,
                 "out_hex": f"0x{mv_out:08x}",
                 "steps": mv_steps,
                 "delay_slots_executed": mv_ds,
+            },
+            "mips_r6_select": {
+                "isa_profile": "MIPS64_R6",
+                "off": m_r6.labels["mips_r6_cmov"] * 4,
+                "cmov_cond0_hex": f"0x{cmov_z:08x}",
+                "cmov_cond1_hex": f"0x{cmov_nz1:08x}",
+                "cmov_cond7_hex": f"0x{cmov_nz7:08x}",
+                "nonzero_rt_polarity_verified": True,
             },
         },
         "golden_matched": True,

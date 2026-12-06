@@ -8,11 +8,11 @@
   "r01_compliance": "zero_hardcoded_external_isa_generic_dynamic_pack_only",
   "pack_req_ztso": 0,
   "spec_provenance": {
-    "summary": "Java SE 21 classfile bytecode (big-endian, Stack-RAT, wide ustate, getfield shape_ic_guard, 0 primitive tag guards)",
+    "summary": "Java SE 21 classfile bytecode (be_extract=True, endian_be=False byte-sequential fetch, Stack-RAT, wide ustate, getfield shape_ic_guard, 0 primitive tag guards)",
     "mode_val": "0x13"
   },
   "omni_config": {
-    "endian_be": true,
+    "endian_be": false,
     "pkt_buf_mode": false,
     "pkt_fast": false,
     "be_extract": true,
@@ -1094,8 +1094,8 @@
   },
   "signature": {
     "algorithm": "sha256+crc32",
-    "pack_hash": "0xc065f184",
-    "crc32": "0x718de403",
-    "sha256": "84f165c0dfa05affef13b5b49472997295d4baa6ff9190fda775d6087a89cd2a"
+    "pack_hash": "0xeaa17913",
+    "crc32": "0x1cf27ae2",
+    "sha256": "1379a1ea13aef8561ab47bae8c9c90c1e183bad7004f89db29ad51727ee467b9"
   }
 }

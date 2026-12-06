@@ -100,7 +100,23 @@
       },
       {
         "opcode": "0x14",
-        "name": "b_fwd",
+        "name": "b_0",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_A64_B",
+        "category": "a64_br"
+      },
+      {
+        "opcode": "0x15",
+        "name": "b_1",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_A64_B",
+        "category": "a64_br"
+      },
+      {
+        "opcode": "0x16",
+        "name": "b_2",
         "delegate_tier": "emit",
         "insn_len": 4,
         "template": "T_A64_B",
@@ -108,7 +124,7 @@
       },
       {
         "opcode": "0x17",
-        "name": "b_bwd",
+        "name": "b_3",
         "delegate_tier": "emit",
         "insn_len": 4,
         "template": "T_A64_B",
@@ -228,7 +244,31 @@
       },
       {
         "opcode": "0x90",
-        "name": "adrp",
+        "name": "adrp_0",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_A64_ADRP",
+        "category": "a64_imm"
+      },
+      {
+        "opcode": "0xB0",
+        "name": "adrp_1",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_A64_ADRP",
+        "category": "a64_imm"
+      },
+      {
+        "opcode": "0xD0",
+        "name": "adrp_2",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_A64_ADRP",
+        "category": "a64_imm"
+      },
+      {
+        "opcode": "0xF0",
+        "name": "adrp_3",
         "delegate_tier": "emit",
         "insn_len": 4,
         "template": "T_A64_ADRP",
@@ -244,7 +284,31 @@
       },
       {
         "opcode": "0x94",
-        "name": "bl",
+        "name": "bl_0",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_A64_BL",
+        "category": "a64_br"
+      },
+      {
+        "opcode": "0x95",
+        "name": "bl_1",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_A64_BL",
+        "category": "a64_br"
+      },
+      {
+        "opcode": "0x96",
+        "name": "bl_2",
+        "delegate_tier": "emit",
+        "insn_len": 4,
+        "template": "T_A64_BL",
+        "category": "a64_br"
+      },
+      {
+        "opcode": "0x97",
+        "name": "bl_3",
         "delegate_tier": "emit",
         "insn_len": 4,
         "template": "T_A64_BL",
@@ -2850,8 +2914,8 @@
   },
   "signature": {
     "algorithm": "sha256+crc32",
-    "pack_hash": "0x862ccb47",
-    "crc32": "0x468b3742",
-    "sha256": "47cb2c86a1975b986854889c3803d0e7fb805358b4dff57738881ac86b43e514"
+    "pack_hash": "0xb60c22a9",
+    "crc32": "0xc9a6b7e3",
+    "sha256": "a9220cb657d095933cc922d333e357ffcd5a430a6386280f3d26a8b37cd7f201"
   }
 }

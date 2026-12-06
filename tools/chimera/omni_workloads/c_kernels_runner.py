@@ -94,6 +94,7 @@ def parse_elf_sections_and_syms(elf_bytes: bytes) -> Dict[str, Any]:
             "size": sh_size,
             "link": sh_link,
             "info": sh_info,
+            "addralign": sh_addralign,
             "entsize": sh_entsize,
         })
 
@@ -159,27 +160,229 @@ def parse_elf_sections_and_syms(elf_bytes: bytes) -> Dict[str, Any]:
                         r_addend = 0
                     r_sym = r_info >> 8
                     r_type = r_info & 0xFF
-                sym_rec = sym_list[r_sym] if r_sym < len(sym_list) else {"name": "", "value": 0}
+                sym_rec = sym_list[r_sym] if r_sym < len(sym_list) else {"name": "", "value": 0, "shndx": 0}
+                sym_shndx = int(sym_rec.get("shndx", 0))
+                sym_sec_name = shdrs[sym_shndx]["name"] if 0 <= sym_shndx < len(shdrs) else ""
                 relocs.append({
                     "offset": r_offset,
                     "type": r_type,
                     "sym_idx": r_sym,
                     "sym_name": sym_rec["name"],
                     "sym_val": sym_rec["value"],
+                    "sym_shndx": sym_shndx,
+                    "sym_sec_name": sym_sec_name,
                     "addend": r_addend,
                 })
 
     return {
         "is64": is64,
         "text": by_name[".text"]["data"] if ".text" in by_name else b"",
+        "sections": shdrs,
+        "sections_by_name": by_name,
         "symbols": symbols,
         "relocs": relocs,
     }
 
 
-def _patch_thumb2_text_relocs(text: bytes, relocs: List[Dict[str, Any]]) -> bytes:
+def _patch_elf_text_for_disasm(elf_bytes: bytes, elf_info: Dict[str, Any], patched_text: bytes) -> bytes:
+    """Return a copy of the ELF object with .text replaced by relocated bytes for exact objdump."""
+    text_sh = elf_info["sections_by_name"][".text"]
+    assert len(patched_text) == text_sh["size"]
+    buf = bytearray(elf_bytes)
+    off = text_sh["offset"]
+    buf[off : off + len(patched_text)] = patched_text
+    return bytes(buf)
+
+
+def _link_elf_flat_image(elf_bytes: bytes, arch: str) -> Dict[str, Any]:
+    """Relocate .text + all SHF_ALLOC .rodata* sections into a position-independent flat image.
+
+    Layout (base 0x0000, invariant under any 4 KiB-aligned load address for ADRP/LO12/RIP-rel):
+      [0x0000 .. text_size)                : relocated .text
+      [text_size .. rodata_offset)         : zero padding (64B-aligned boundary)
+      [rodata_offset .. rodata_offset+sz)  : combined aligned .rodata* sections
+    """
+    info = parse_elf_sections_and_syms(elf_bytes)
+    text_sh = info["sections_by_name"][".text"]
+    text_buf = bytearray(info["text"])
+    text_size = len(text_buf)
+
+    sec_vaddr: Dict[int, int] = {text_sh["idx"]: 0}
+    rodata_offset = (text_size + 63) & ~63
+    rodata_buf = bytearray()
+    rodata_sections: List[Dict[str, Any]] = []
+
+    for sh in info["sections"]:
+        if sh["idx"] == text_sh["idx"]:
+            continue
+        is_alloc = bool(sh["flags"] & 0x2)
+        if not is_alloc or sh["size"] == 0:
+            continue
+        if not (sh["name"].startswith(".rodata") or sh["name"].startswith(".data")):
+            continue
+        align = max(1, int(sh.get("addralign", 1)))
+        pad = (-len(rodata_buf)) & (align - 1)
+        if pad:
+            rodata_buf.extend(b"\x00" * pad)
+        vaddr = rodata_offset + len(rodata_buf)
+        sec_vaddr[sh["idx"]] = vaddr
+        rodata_buf.extend(sh["data"])
+        rodata_sections.append({"name": sh["name"], "vaddr": vaddr, "size": sh["size"], "align": align})
+
+    resolved_count = 0
+    for rel in info["relocs"]:
+        shndx = rel["sym_shndx"]
+        if shndx not in sec_vaddr:
+            raise RuntimeError(
+                f"{arch}: relocation at 0x{rel['offset']:x} references unmapped section "
+                f"shndx={shndx} ({rel['sym_sec_name']}) sym='{rel['sym_name']}'"
+            )
+        S = sec_vaddr[shndx] + int(rel["sym_val"])
+        A = int(rel["addend"])
+        P = int(rel["offset"])
+        rtype = int(rel["type"])
+
+        if arch == "x86_64":
+            if rtype in (2, 4):  # R_X86_64_PC32=2, R_X86_64_PLT32=4
+                val = S + A - P
+                if not (-0x80000000 <= val <= 0x7FFFFFFF):
+                    raise RuntimeError(f"x86_64 reloc overflow: {val}")
+                struct.pack_into("<i", text_buf, P, val)
+                resolved_count += 1
+            else:
+                raise RuntimeError(f"Unsupported x86_64 relocation type {rtype}: {rel}")
+        elif arch == "aarch64":
+            insn, = struct.unpack_from("<I", text_buf, P)
+            if rtype == 275:  # R_AARCH64_ADR_PREL_PG_HI21
+                delta_pages = (((S + A) & ~0xFFF) - (P & ~0xFFF)) >> 12
+                if not (-(1 << 20) <= delta_pages < (1 << 20)):
+                    raise RuntimeError(f"aarch64 ADRP page delta overflow: {delta_pages}")
+                imm21 = delta_pages & 0x1FFFFF
+                immlo = imm21 & 0x3
+                immhi = (imm21 >> 2) & 0x7FFFF
+                insn = (insn & ~((0x3 << 29) | (0x7FFFF << 5))) | (immlo << 29) | (immhi << 5)
+                struct.pack_into("<I", text_buf, P, insn)
+                resolved_count += 1
+            elif rtype in (277, 278, 284, 285, 286, 299):  # *_ABS_LO12_NC
+                shift_map = {277: 0, 278: 0, 284: 1, 285: 2, 286: 3, 299: 4}
+                sh_amt = shift_map[rtype]
+                lo12 = (S + A) & 0xFFF
+                if lo12 & ((1 << sh_amt) - 1):
+                    raise RuntimeError(f"aarch64 unaligned LO12 0x{lo12:x} for rtype={rtype}")
+                imm12 = (lo12 >> sh_amt) & 0xFFF
+                insn = (insn & ~(0xFFF << 10)) | (imm12 << 10)
+                struct.pack_into("<I", text_buf, P, insn)
+                resolved_count += 1
+            elif rtype in (282, 283):  # R_AARCH64_JUMP26=282, R_AARCH64_CALL26=283
+                disp = S + A - P
+                if (disp & 3) != 0 or not (-(1 << 27) <= disp < (1 << 27)):
+                    raise RuntimeError(f"aarch64 CALL26/JUMP26 overflow: {disp}")
+                imm26 = (disp >> 2) & 0x03FFFFFF
+                insn = (insn & ~0x03FFFFFF) | imm26
+                struct.pack_into("<I", text_buf, P, insn)
+                resolved_count += 1
+            else:
+                raise RuntimeError(f"Unsupported aarch64 relocation type {rtype}: {rel}")
+        else:
+            raise ValueError(f"Unsupported flat linker arch: {arch}")
+
+    unresolved = len(info["relocs"]) - resolved_count
+    assert unresolved == 0, f"{arch}: {unresolved} unresolved relocations remain!"
+
+    patched_text = bytes(text_buf)
+    rodata_bytes = bytes(rodata_buf)
+    pad_bytes = b"\x00" * (rodata_offset - text_size) if rodata_bytes else b""
+    flat_image = patched_text + pad_bytes + rodata_bytes
+
+    fn_offs = {
+        k: int(v["value"])
+        for k, v in sorted(info["symbols"].items())
+        if k.startswith("omni_") and v["type"] == 2 and v["shndx"] == text_sh["idx"]
+    }
+
+    return {
+        "elf_info": info,
+        "text": patched_text,
+        "rodata": rodata_bytes,
+        "rodata_offset": rodata_offset if rodata_bytes else text_size,
+        "rodata_sections": rodata_sections,
+        "flat_image": flat_image,
+        "relocs_resolved": resolved_count,
+        "unresolved_relocs": unresolved,
+        "functions": fn_offs,
+    }
+
+
+def _exec_flat_image_live(
+    flat_image: bytes,
+    fn_offs: Dict[str, int],
+    arch: str,
+    tdir: pathlib.Path,
+) -> Dict[str, int]:
+    """Load the exact relocated flat image into page-aligned RWX/MAP_JIT memory and run all 5 kernels live."""
+    img_path = tdir / f"flat_{arch}.bin"
+    img_path.write_bytes(flat_image)
+    runner_c = tdir / f"run_flat_{arch}.c"
+    runner_bin = tdir / f"run_flat_{arch}"
+    is_arm64 = (arch == "aarch64")
+    c_src = (
+        "#include <stdint.h>\n"
+        "#include <stdio.h>\n"
+        "#include <stdlib.h>\n"
+        "#include <string.h>\n"
+        "#include <sys/mman.h>\n"
+        + ("#include <libkern/OSCacheControl.h>\n#include <pthread.h>\n" if is_arm64 else "")
+        + "typedef uint32_t (*fn_u2_t)(uint32_t, uint32_t);\n"
+        "typedef uint32_t (*fn_u1_t)(uint32_t);\n"
+        "typedef uint64_t (*fn_u0_t)(void);\n"
+        "int main(int argc, char** argv) {\n"
+        "  if (argc < 2) return 2;\n"
+        "  FILE* f = fopen(argv[1], \"rb\");\n"
+        "  if (!f) return 3;\n"
+        "  fseek(f, 0, SEEK_END);\n"
+        "  long sz = ftell(f);\n"
+        "  fseek(f, 0, SEEK_SET);\n"
+        "  size_t msz = (size_t)((sz + 4095) & ~4095L);\n"
+        + (
+            "  void* mem = mmap(NULL, msz, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);\n"
+            "  if (mem == MAP_FAILED) return 4;\n"
+            "  pthread_jit_write_protect_np(0);\n"
+            "  if ((long)fread(mem, 1, (size_t)sz, f) != sz) return 5;\n"
+            "  fclose(f);\n"
+            "  pthread_jit_write_protect_np(1);\n"
+            "  sys_icache_invalidate(mem, msz);\n"
+            if is_arm64
+            else
+            "  void* mem = mmap(NULL, msz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);\n"
+            "  if (mem == MAP_FAILED) return 4;\n"
+            "  if ((long)fread(mem, 1, (size_t)sz, f) != sz) return 5;\n"
+            "  fclose(f);\n"
+            "  if (mprotect(mem, msz, PROT_READ | PROT_EXEC) != 0) return 6;\n"
+        )
+        + f"  uint8_t* base = (uint8_t*)mem;\n"
+        f"  fn_u2_t f_crc = (fn_u2_t)(base + {fn_offs['omni_crc32_bench']}u);\n"
+        f"  fn_u1_t f_mv  = (fn_u1_t)(base + {fn_offs['omni_mat_vec_dot']}u);\n"
+        f"  fn_u2_t f_fsm = (fn_u2_t)(base + {fn_offs['omni_state_fsm_crc']}u);\n"
+        f"  fn_u2_t f_bm  = (fn_u2_t)(base + {fn_offs['omni_bitmanip_mix']}u);\n"
+        f"  fn_u0_t f_all = (fn_u0_t)(base + {fn_offs['omni_run_all']}u);\n"
+        "  printf(\"{\\\"crc32\\\":%u,\\\"matvec\\\":%u,\\\"fsm\\\":%u,\\\"bitmix\\\":%u,\\\"all\\\":%llu}\\n\",\n"
+        "    f_crc(64u, 0x12345678u), f_mv(8u), f_fsm(128u, 0x87654321u),\n"
+        "    f_bm(64u, 0x0F1E2D3Cu), (unsigned long long)f_all());\n"
+        "  munmap(mem, msz);\n"
+        "  return 0;\n"
+        "}\n"
+    )
+    runner_c.write_text(c_src, encoding="utf-8")
+    clang_arch = "arm64" if is_arm64 else "x86_64"
+    _run([CLANG_BIN, "-arch", clang_arch, "-O2", str(runner_c), "-o", str(runner_bin)])
+    run_cmd = [str(runner_bin), str(img_path)] if is_arm64 else ["arch", "-x86_64", str(runner_bin), str(img_path)]
+    return json.loads(_run(run_cmd).stdout.strip())
+
+
+def _patch_thumb2_text_relocs(text: bytes, relocs: List[Dict[str, Any]]) -> Tuple[bytes, int]:
     """Resolve intra-.text R_ARM_THM_CALL (type 10) BL relocations for standalone execution."""
     buf = bytearray(text)
+    resolved = 0
     for rel in relocs:
         if rel["type"] == 10:  # R_ARM_THM_CALL
             off = rel["offset"]
@@ -195,7 +398,11 @@ def _patch_thumb2_text_relocs(text: bytes, relocs: List[Dict[str, Any]]) -> byte
             hw0 = 0xF000 | (s << 10) | imm10
             hw1 = 0xD000 | (j1 << 13) | (j2 << 11) | imm11
             struct.pack_into("<HH", buf, off, hw0, hw1)
-    return bytes(buf)
+            resolved += 1
+        else:
+            raise RuntimeError(f"Unsupported Thumb-2 relocation type {rel['type']}: {rel}")
+    assert resolved == len(relocs)
+    return bytes(buf), resolved
 
 
 def parse_objdump_insns(disasm_text: str) -> List[Dict[str, Any]]:
@@ -740,13 +947,18 @@ class Thumb2Oracle:
                             r = a ^ imm32
                             if rd != 15: self.regs[rd] = r
                             if S and not in_it: self._set_nz(r)
-                        elif dp_op == 0x8:
+                        elif dp_op == 0x8:  # ADD / CMN
                             r = self._add_flags(a, imm32) if (S and not in_it) else ((a + imm32) & MASK32)
                             if rd != 15: self.regs[rd] = r
-                        elif dp_op == 0xA:
-                            r = self._sub_flags(a, imm32) if (S and not in_it) else ((a - imm32) & MASK32)
+                        elif dp_op == 0xA:  # ADC (modified immediate)
+                            cin = self.C
+                            r = self._add_flags(a, imm32, cin) if (S and not in_it) else ((a + imm32 + cin) & MASK32)
                             if rd != 15: self.regs[rd] = r
-                        elif dp_op == 0xD:
+                        elif dp_op == 0xB:  # SBC (modified immediate)
+                            cin = self.C
+                            r = self._add_flags(a, (~imm32) & MASK32, cin) if (S and not in_it) else ((a + ((~imm32) & MASK32) + cin) & MASK32)
+                            if rd != 15: self.regs[rd] = r
+                        elif dp_op == 0xD:  # SUB / CMP
                             r = self._sub_flags(a, imm32) if (S and not in_it) else ((a - imm32) & MASK32)
                             if rd != 15: self.regs[rd] = r
                         else:
@@ -959,23 +1171,43 @@ def build_and_verify_c_kernels() -> Dict[str, Any]:
         rv_insns = parse_objdump_insns(rv_dis)
         rvc_count = sum(1 for i in rv_insns if i["len"] == 2)
 
-        # 3. x86-64 (Clang 21 -O2 -msse4.2 -mavx2)
+        # 3. x86-64 (Clang 21 -O2 -msse4.2 -mavx2 + flat .text/.rodata relocation + live execution!)
         x86_obj = tdir / "x86_kernels.o"
         _run([
             CLANG_BIN, "--target=x86_64-unknown-none-elf", "-O2", "-msse4.2", "-mavx2",
             "-ffreestanding", "-fno-builtin", "-nostdlib", f"-I{C_DIR}", "-c", str(src_c), "-o", str(x86_obj),
         ])
-        x86_elf = parse_elf_sections_and_syms(x86_obj.read_bytes())
-        x86_insns = parse_objdump_insns(_run([OBJDUMP_BIN, "-d", str(x86_obj)]).stdout)
+        x86_obj_bytes = x86_obj.read_bytes()
+        x86_linked = _link_elf_flat_image(x86_obj_bytes, "x86_64")
+        x86_patched_obj = tdir / "x86_kernels_patched.o"
+        x86_patched_obj.write_bytes(
+            _patch_elf_text_for_disasm(x86_obj_bytes, x86_linked["elf_info"], x86_linked["text"])
+        )
+        x86_insns = parse_objdump_insns(_run([OBJDUMP_BIN, "-d", str(x86_patched_obj)]).stdout)
+        assert b"".join(bytes.fromhex(i["bytes_hex"]) for i in x86_insns) == x86_linked["text"], (
+            "x86_64 disassembled instructions must match relocated .text byte-for-byte"
+        )
+        x86_live_out = _exec_flat_image_live(x86_linked["flat_image"], x86_linked["functions"], "x86_64", tdir)
+        assert x86_live_out == golden, f"x86_64 flat image live execution mismatch: {x86_live_out} != {golden}"
 
-        # 4. AArch64 (Clang 21 -O2)
+        # 4. AArch64 (Clang 21 -O2 + flat .text/.rodata relocation + live Apple Silicon execution!)
         a64_obj = tdir / "a64_kernels.o"
         _run([
             CLANG_BIN, "--target=aarch64-unknown-none-elf", "-O2",
             "-ffreestanding", "-fno-builtin", "-nostdlib", f"-I{C_DIR}", "-c", str(src_c), "-o", str(a64_obj),
         ])
-        a64_elf = parse_elf_sections_and_syms(a64_obj.read_bytes())
-        a64_insns = parse_objdump_insns(_run([OBJDUMP_BIN, "-d", str(a64_obj)]).stdout)
+        a64_obj_bytes = a64_obj.read_bytes()
+        a64_linked = _link_elf_flat_image(a64_obj_bytes, "aarch64")
+        a64_patched_obj = tdir / "a64_kernels_patched.o"
+        a64_patched_obj.write_bytes(
+            _patch_elf_text_for_disasm(a64_obj_bytes, a64_linked["elf_info"], a64_linked["text"])
+        )
+        a64_insns = parse_objdump_insns(_run([OBJDUMP_BIN, "-d", str(a64_patched_obj)]).stdout)
+        assert b"".join(bytes.fromhex(i["bytes_hex"]) for i in a64_insns) == a64_linked["text"], (
+            "aarch64 disassembled instructions must match relocated .text byte-for-byte"
+        )
+        a64_live_out = _exec_flat_image_live(a64_linked["flat_image"], a64_linked["functions"], "aarch64", tdir)
+        assert a64_live_out == golden, f"aarch64 flat image live execution mismatch: {a64_live_out} != {golden}"
 
         # 5. Thumb-2 (Clang 21 thumbv7em-none-eabi -mthumb -O2 + Python Thumb-2 ELF simulator!)
         t2_obj = tdir / "t2_kernels.o"
@@ -983,9 +1215,15 @@ def build_and_verify_c_kernels() -> Dict[str, Any]:
             CLANG_BIN, "--target=thumbv7em-none-eabi", "-mthumb", "-O2",
             "-ffreestanding", "-fno-builtin", "-nostdlib", f"-I{C_DIR}", "-c", str(src_c), "-o", str(t2_obj),
         ])
-        t2_elf = parse_elf_sections_and_syms(t2_obj.read_bytes())
-        t2_text = _patch_thumb2_text_relocs(t2_elf["text"], t2_elf["relocs"])
-        t2_insns = parse_objdump_insns(_run([OBJDUMP_BIN, "-d", str(t2_obj)]).stdout)
+        t2_obj_bytes = t2_obj.read_bytes()
+        t2_elf = parse_elf_sections_and_syms(t2_obj_bytes)
+        t2_text, t2_relocs_resolved = _patch_thumb2_text_relocs(t2_elf["text"], t2_elf["relocs"])
+        t2_patched_obj = tdir / "t2_kernels_patched.o"
+        t2_patched_obj.write_bytes(_patch_elf_text_for_disasm(t2_obj_bytes, t2_elf, t2_text))
+        t2_insns = parse_objdump_insns(_run([OBJDUMP_BIN, "-d", str(t2_patched_obj)]).stdout)
+        assert b"".join(bytes.fromhex(i["bytes_hex"]) for i in t2_insns) == t2_text, (
+            "Thumb-2 disassembled instructions must match patched t2_text byte-for-byte"
+        )
 
         # Execute ALL 4 kernels + omni_run_all on Thumb2Oracle!
         t2_ora = Thumb2Oracle(t2_text)
@@ -1001,6 +1239,13 @@ def build_and_verify_c_kernels() -> Dict[str, Any]:
         assert t2_fsm == golden["fsm"], f"Thumb-2 fsm mismatch: 0x{t2_fsm:08x}"
         assert t2_bm == golden["bitmix"], f"Thumb-2 bitmix mismatch: 0x{t2_bm:08x}"
         assert t2_all == golden["all"], f"Thumb-2 omni_run_all mismatch: 0x{t2_all:016x}"
+
+        # Unit self-test for Thumb-2 modified-immediate ADC (dp_op=0xA) with C=1 carry-in
+        # 0x3001 = adds r0, #1 (0xFFFFFFFF + 1 -> 0, C=1); 0xF140 0x0005 = adc.w r0, r0, #5 (-> 6); 0x4770 = bx lr
+        adc_code = struct.pack("<HHHH", 0x3001, 0xF140, 0x0005, 0x4770)
+        adc_ora = Thumb2Oracle(adc_code)
+        assert adc_ora.call(0, [0xFFFFFFFF]) == 6, "Thumb2Oracle dp_op=0xA (ADC) carry-in check failed"
+        assert adc_ora.call(0, [0x00000001]) == 7, "Thumb2Oracle dp_op=0xA (ADC) C=0 check failed"
 
         t2_16b = sum(1 for i in t2_insns if i["len"] == 2)
         t2_32b = sum(1 for i in t2_insns if i["len"] == 4)
@@ -1071,28 +1316,46 @@ def build_and_verify_c_kernels() -> Dict[str, Any]:
                 "x86_64": {
                     "target_id": "T07",
                     "mode_val": "0x0A",
-                    "text_bytes": len(x86_elf["text"]),
-                    "text_hex": x86_elf["text"].hex(),
+                    "text_bytes": len(x86_linked["text"]),
+                    "text_hex": x86_linked["text"].hex(),
+                    "rodata_bytes": len(x86_linked["rodata"]),
+                    "rodata_offset": x86_linked["rodata_offset"],
+                    "rodata_hex": x86_linked["rodata"].hex(),
+                    "flat_image_bytes": len(x86_linked["flat_image"]),
+                    "flat_image_hex": x86_linked["flat_image"].hex(),
+                    "relocs_resolved": x86_linked["relocs_resolved"],
+                    "unresolved_relocs": x86_linked["unresolved_relocs"],
+                    "live_exec_verified": True,
                     "insn_count": len(x86_insns),
                     "insns": x86_insns,
                     "avx_sse_insns": sum(1 for i in x86_insns if i["mnem"].startswith("vp") or i["mnem"].startswith("vm")),
-                    "functions": {k: int(v["value"]) for k, v in x86_elf["symbols"].items() if k.startswith("omni_")},
+                    "functions": x86_linked["functions"],
                 },
                 "aarch64": {
                     "target_id": "T02",
                     "mode_val": "0x0B",
-                    "text_bytes": len(a64_elf["text"]),
-                    "text_hex": a64_elf["text"].hex(),
+                    "text_bytes": len(a64_linked["text"]),
+                    "text_hex": a64_linked["text"].hex(),
+                    "rodata_bytes": len(a64_linked["rodata"]),
+                    "rodata_offset": a64_linked["rodata_offset"],
+                    "rodata_hex": a64_linked["rodata"].hex(),
+                    "flat_image_bytes": len(a64_linked["flat_image"]),
+                    "flat_image_hex": a64_linked["flat_image"].hex(),
+                    "relocs_resolved": a64_linked["relocs_resolved"],
+                    "unresolved_relocs": a64_linked["unresolved_relocs"],
+                    "live_exec_verified": True,
                     "insn_count": len(a64_insns),
                     "insns": a64_insns,
                     "advsimd_insns": sum(1 for i in a64_insns if "v" in i["asm"] and (".4s" in i["asm"] or ".16b" in i["asm"] or ".8b" in i["asm"])),
-                    "functions": {k: int(v["value"]) for k, v in a64_elf["symbols"].items() if k.startswith("omni_")},
+                    "functions": a64_linked["functions"],
                 },
                 "thumb2": {
                     "target_id": "T05",
                     "mode_val": "0x12",
                     "text_bytes": len(t2_text),
                     "text_hex": t2_text.hex(),
+                    "relocs_resolved": t2_relocs_resolved,
+                    "unresolved_relocs": 0,
                     "insn_count": len(t2_insns),
                     "insns_16b": t2_16b,
                     "insns_32b": t2_32b,
@@ -1101,7 +1364,11 @@ def build_and_verify_c_kernels() -> Dict[str, Any]:
                     "insns": t2_insns,
                     "oracle_steps_run_all": t2_ora.steps,
                     "oracle_verified": True,
-                    "functions": {k: int(v["value"]) & ~1 for k, v in t2_elf["symbols"].items() if k.startswith("omni_")},
+                    "functions": {
+                        k: int(v["value"]) & ~1
+                        for k, v in sorted(t2_elf["symbols"].items())
+                        if k.startswith("omni_") and v["type"] == 2 and v["shndx"] == t2_elf["sections_by_name"][".text"]["idx"]
+                    },
                 },
                 "wasm32": {
                     "target_id": "T06",

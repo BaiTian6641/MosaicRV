@@ -8,11 +8,11 @@
   "r01_compliance": "zero_hardcoded_external_isa_generic_dynamic_pack_only",
   "pack_req_ztso": 0,
   "spec_provenance": {
-    "summary": "P4_16 wire-format packet header parser (ustate_mode=3, IPv4 proto dispatch, fold_csum RFC1071) + RFC 9669 eBPF XDP",
+    "summary": "P4_16 wire-format packet header parser (be_extract=True, endian_be=False byte-sequential fetch, ustate=0x01 ETH_START, IPv4 proto dispatch, fold_csum RFC1071) + RFC 9669 eBPF XDP (ustate=0x00)",
     "mode_val": "0x19"
   },
   "omni_config": {
-    "endian_be": true,
+    "endian_be": false,
     "pkt_buf_mode": true,
     "pkt_fast": true,
     "be_extract": true,
@@ -64,33 +64,6 @@
     "mode_val": "0x19",
     "mode_mask": "0xFF",
     "entries": [
-      {
-        "opcode": "0x00",
-        "name": "p4_eth_00",
-        "delegate_tier": "parsevm",
-        "insn_len": 1,
-        "parse_entry": "p_p4_eth_entry",
-        "template": "T_P4_ETH",
-        "category": "p4_hdr"
-      },
-      {
-        "opcode": "0x01",
-        "name": "p4_eth_01_mc",
-        "delegate_tier": "parsevm",
-        "insn_len": 1,
-        "parse_entry": "p_p4_eth_entry",
-        "template": "T_P4_ETH",
-        "category": "p4_hdr"
-      },
-      {
-        "opcode": "0x02",
-        "name": "p4_eth_02_la",
-        "delegate_tier": "parsevm",
-        "insn_len": 1,
-        "parse_entry": "p_p4_eth_entry",
-        "template": "T_P4_ETH",
-        "category": "p4_hdr"
-      },
       {
         "opcode": "0x05",
         "name": "bpf_ja",
@@ -296,11 +269,11 @@
       "src": 0
     },
     {
-      "label": "p_p4_eth_entry",
+      "label": "p_p4_active",
       "op": "USTATE_CMP",
       "dst": 3,
       "mask": "0xFF",
-      "expect": "0x00"
+      "expect": "0x01"
     },
     {
       "op": "BRANCH_FWD",
@@ -308,7 +281,6 @@
       "target": "_s_eth"
     },
     {
-      "label": "p_p4_active",
       "op": "USTATE_CMP",
       "dst": 3,
       "mask": "0xFF",
@@ -1624,8 +1596,8 @@
   },
   "signature": {
     "algorithm": "sha256+crc32",
-    "pack_hash": "0x1499bf56",
-    "crc32": "0xda0edf04",
-    "sha256": "56bf9914142a2b708d98413f44dca613d54035a8fa391697f47b434e0c9f8f9c"
+    "pack_hash": "0x3a6c67d6",
+    "crc32": "0x21be7b8f",
+    "sha256": "d6676c3a1b6fdd72943779746563c86c313d6cf6036af848927dff4dea0fd40a"
   }
 }

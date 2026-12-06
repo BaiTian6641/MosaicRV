@@ -325,13 +325,15 @@ def build_loongarch64_pack() -> Dict[str, Any]:
         {"op": "TEST_MASK", "src": 3, "cond_mode": 3, "imm32": 0x0B3}, {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_la_xvst"},
         {"op": "REJECT", "aux_imm8": 1},
 
-        # 0x74: LASX 256-bit ALU (xvadd.w, xvsub.w, xvmul.w, xvmadd.w)
+        # 0x74: Official LoongArch64 LASX 256-bit ALU (LSX | 0x04000000, .w = +2<<15):
+        #   xvadd.w=0x740B0000 (0x0E816), xvsub.w=0x740D0000 (0x0E81A),
+        #   xvmul.w=0x74850000 (0x0E90A), xvmadd.w=0x74A90000 (0x0E952)
         {"label": "p_la_74", "op": "PEEK_LE", "dst": 2, "offset": 0, "nbytes": 4, "cond_mode": 5},
         {"op": "BITFIELD_ASM", "dst": 3, "src": 2, "hi": 31, "lo": 15, "shift": 0},
-        {"op": "TEST_MASK", "src": 3, "cond_mode": 3, "imm32": 0x0E814}, {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_la_xvaddw"},
-        {"op": "TEST_MASK", "src": 3, "cond_mode": 3, "imm32": 0x0E81C}, {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_la_xvsubw"},
-        {"op": "TEST_MASK", "src": 3, "cond_mode": 3, "imm32": 0x0E908}, {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_la_xvmulw"},
-        {"op": "TEST_MASK", "src": 3, "cond_mode": 3, "imm32": 0x0E950}, {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_la_xvmaddw"},
+        {"op": "TEST_MASK", "src": 3, "cond_mode": 3, "imm32": 0x0E816}, {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_la_xvaddw"},
+        {"op": "TEST_MASK", "src": 3, "cond_mode": 3, "imm32": 0x0E81A}, {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_la_xvsubw"},
+        {"op": "TEST_MASK", "src": 3, "cond_mode": 3, "imm32": 0x0E90A}, {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_la_xvmulw"},
+        {"op": "TEST_MASK", "src": 3, "cond_mode": 3, "imm32": 0x0E952}, {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_la_xvmaddw"},
         {"op": "REJECT", "aux_imm8": 1},
     ]
 
@@ -421,8 +423,10 @@ def build_mips64_pack() -> Dict[str, Any]:
         "T_MIPS_SLL": _tpl(7, "mips_shift", "ALU_SLLW", gmin=4, gmax=4),
         "T_MIPS_SRL": _tpl(8, "mips_shift", "ALU_SRLW", gmin=4, gmax=4),
         "T_MIPS_SRA": _tpl(9, "mips_shift", "ALU_SRAW", gmin=4, gmax=4),
-        "T_MIPS_SELEQZ": _tpl(10, "mips_r6", "ALU_CZERO_EQZ", gmin=4, gmax=4),
-        "T_MIPS_SELNEZ": _tpl(11, "mips_r6", "ALU_CZERO_NEZ", gmin=4, gmax=4),
+        # MIPS64 R6 SELEQZ (rt==0 ? rs : 0) == RV Zicond czero.nez (rs2!=0 ? 0 : rs1)
+        # MIPS64 R6 SELNEZ (rt!=0 ? rs : 0) == RV Zicond czero.eqz (rs2==0 ? 0 : rs1)
+        "T_MIPS_SELEQZ": _tpl(10, "mips_r6", "ALU_CZERO_NEZ", gmin=4, gmax=4),
+        "T_MIPS_SELNEZ": _tpl(11, "mips_r6", "ALU_CZERO_EQZ", gmin=4, gmax=4),
         "T_MIPS_MUL": _tpl(12, "mips_mul", "MD_MULW", uop_class="UOP_MULDIV", gmin=4, gmax=4),
         "T_MIPS_CLZ": _tpl(13, "mips_zbb", "ALU_CLZW", gmin=4, gmax=4),
         "T_MIPS_ADDIU": _tpl(14, "mips_imm", "ALU_ADDW", gmin=4, gmax=4),
@@ -537,8 +541,8 @@ def build_mips64_pack() -> Dict[str, Any]:
         pack_name="mips64_v1",
         isa_family="mips64_r2_r6_be_v1",
         mode_val="0x11",
-        provenance_note="MIPS64 Big-Endian + ustate_mode=2 DEFER_BR_1 branch delay slots + exact SPECIAL/SPECIAL2 funct dispatch",
-        omni_config={"endian_be": True, "pkt_buf_mode": False, "pkt_fast": False, "be_extract": True, "ustate_mode": 2, "vreg_win": False, "vreg_acc": False, "vec_vlen256": False},
+        provenance_note="MIPS64 Big-Endian (be_extract=True, endian_be=False byte-sequential fetch) + ustate_mode=2 DEFER_BR_1 branch delay slots + exact SPECIAL/SPECIAL2 funct dispatch",
+        omni_config={"endian_be": False, "pkt_buf_mode": False, "pkt_fast": False, "be_extract": True, "ustate_mode": 2, "vreg_win": False, "vreg_acc": False, "vec_vlen256": False},
         hw_caps_req=["CAP_ZBB", "CAP_ZICOND", "CAP_AUX6_RENAME"],
         op_shift=2, op_mask=0x3F, lut_entries=lut, templates=tpls, parse_vm=pvm, gmin=4, gmax=4,
     )
@@ -807,8 +811,8 @@ def build_jvm_pack() -> Dict[str, Any]:
         pack_name="jvm_se21_v1",
         isa_family="jvm_se21_bytecode_v1",
         mode_val="0x13",
-        provenance_note="Java SE 21 classfile bytecode (big-endian, Stack-RAT, wide ustate, getfield shape_ic_guard, 0 primitive tag guards)",
-        omni_config={"endian_be": True, "pkt_buf_mode": False, "pkt_fast": False, "be_extract": True, "ustate_mode": 3, "vreg_win": False, "vreg_acc": False, "vec_vlen256": False},
+        provenance_note="Java SE 21 classfile bytecode (be_extract=True, endian_be=False byte-sequential fetch, Stack-RAT, wide ustate, getfield shape_ic_guard, 0 primitive tag guards)",
+        omni_config={"endian_be": False, "pkt_buf_mode": False, "pkt_fast": False, "be_extract": True, "ustate_mode": 3, "vreg_win": False, "vreg_acc": False, "vec_vlen256": False},
         hw_caps_req=["CAP_STACK_RAT", "CAP_LINMEM_GUARD", "CAP_PARSEVM_PREFIX"],
         stack_rat={"enabled": True, "depth": 16, "local_slots": 16, "temp_ssa_regs": 8, "folding": True},
         linmem_guard={"enabled": True, "addr_bits": 32, "guard_width_bits": 66, "page_bytes": 4096},
@@ -1168,7 +1172,7 @@ def build_spirv_ml_pack() -> Dict[str, Any]:
 
     lut = [
         {"opcode": "0x03", "name": "spv_magic_hdr", "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_spv_hdr", "template": "T_SPV_HDR", "category": "spv_hdr"},
-        *[{"opcode": f"0x{op:02X}", "name": f"spv_meta_{op:02x}", "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_spv_by_wc", "template": "T_SPV_META", "category": "spv_meta"} for op in (14, 17, 19, 20, 22, 23, 33, 43)],
+        *[{"opcode": f"0x{op:02X}", "name": f"spv_meta_{op:02x}", "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_spv_by_wc", "template": "T_SPV_META", "category": "spv_meta"} for op in (14, 15, 17, 19, 20, 22, 23, 33, 43)],
         {"opcode": "0x36", "name": "OpFunction", "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_spv_by_wc", "template": "T_SPV_FN", "category": "spv_cfg"},
         {"opcode": "0x37", "name": "OpFunctionParameter", "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_spv_by_wc", "template": "T_SPV_FN", "category": "spv_cfg"},
         {"opcode": "0x38", "name": "OpFunctionEnd", "delegate_tier": "emit", "insn_len": 4, "template": "T_SPV_RET", "category": "spv_cfg"},
@@ -1194,7 +1198,7 @@ def build_spirv_ml_pack() -> Dict[str, Any]:
         pack_name="spirv_ml_v1",
         isa_family="spirv_tosa_ml_vlen256",
         mode_val="0x18",
-        provenance_note="Khronos SPIR-V binary SIMT shader (16B multi-chunk streaming + exact template dispatch) + ML/TOSA VLEN=256 loop_tile_mac",
+        provenance_note="Khronos SPIR-V 1.5 binary SIMT shader (OpEntryPoint + 16B multi-chunk streaming) + custom 64b Chimera-Omni ML micro-tile descriptor IR (TOSA-inspired VLEN=256 loop_tile_mac, not Arm TOSA FlatBuffer)",
         omni_config={"endian_be": False, "pkt_buf_mode": False, "pkt_fast": False, "be_extract": False, "ustate_mode": 3, "vreg_win": True, "vreg_acc": False, "vec_vlen256": True},
         hw_caps_req=["CAP_RVV128", "CAP_AUX6_RENAME", "VEC_SIMD_128B", "FP_IEEE754_F32_F64"],
         op_shift=0, op_mask=0xFF, lut_entries=lut, templates=tpls, parse_vm=pvm, gmin=4, gmax=16,
@@ -1231,10 +1235,14 @@ def build_p4_ebpf_pack() -> Dict[str, Any]:
         "T_BPF_EXIT": _tpl(20, "bpf_br", "BR_RET", uop_class="UOP_BRANCH", idx31_is_zero=True, gmin=8, gmax=8),
     }
 
-    # Strict forward-only DAG:
-    #   pc=0 (p_root_miss): if ustate==0 -> REJECT (blocks illegal opcodes!); else jump to p_p4_active.
-    #   p_ebpf_gate: if ustate!=0 -> jump to p_p4_active; else SET_LEN 8, ACCEPT cond_mode=1 src=0 (exact eBPF tpl!).
-    #   p_p4_eth_entry: if ustate!=0 -> jump to p_p4_active; else jump to _s_eth!
+    # Strict forward-only DAG with clean ustate domain separation (ZERO MAC/eBPF collision!):
+    #   - eBPF programs run at ustate == 0x00:
+    #       LUT hit  -> p_ebpf_gate -> sees ustate==0x00 -> SET_LEN 8, ACCEPT exact eBPF tpl in acc[0].
+    #       LUT miss -> p_root_miss -> sees ustate==0x00 -> REJECT illegal eBPF opcode!
+    #   - P4 wire packets (`pkt_buf_mode=1`) enter at initial ustate == 0x01 (`ETH_START`):
+    #       ANY of the 256 possible dst MAC first-octets (0x00..0xFF, incl. 0xFF broadcast,
+    #       0x33 IPv6 multicast, and eBPF-colliding bytes like 0xB7/0x07/0x69) enters either
+    #       p_ebpf_gate or p_root_miss, sees ustate!=0x00, jumps straight to p_p4_active -> _s_eth!
     pvm: List[Dict[str, Any]] = [
         {"label": "p_root_miss", "op": "USTATE_CMP", "dst": 3, "mask": "0xFF", "expect": "0x00"},
         {"op": "BRANCH_FWD", "cond_mode": 2, "target": "p_p4_active"},
@@ -1244,10 +1252,9 @@ def build_p4_ebpf_pack() -> Dict[str, Any]:
         {"op": "BRANCH_FWD", "cond_mode": 2, "target": "p_p4_active"},
         {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 8}, {"op": "ACCEPT", "cond_mode": 1, "src": 0},
 
-        {"label": "p_p4_eth_entry", "op": "USTATE_CMP", "dst": 3, "mask": "0xFF", "expect": "0x00"},
+        {"label": "p_p4_active", "op": "USTATE_CMP", "dst": 3, "mask": "0xFF", "expect": "0x01"},
         {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_s_eth"},
-
-        {"label": "p_p4_active", "op": "USTATE_CMP", "dst": 3, "mask": "0xFF", "expect": "0x11"},
+        {"op": "USTATE_CMP", "dst": 3, "mask": "0xFF", "expect": "0x11"},
         {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_s_vlan"},
         {"op": "USTATE_CMP", "dst": 3, "mask": "0xFF", "expect": "0x13"},
         {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_s_mpls"},
@@ -1398,10 +1405,8 @@ def build_p4_ebpf_pack() -> Dict[str, Any]:
         {"label": "_hdr_accept", "op": "USTATE_SET", "dst": 3, "cond_mode": 1, "ustate_val": 0x3F}, {"op": "ACCEPT"},
     ]
 
+    # Pure eBPF opcode LUT (all 256 P4 dst MAC byte-0 values route cleanly via ustate=0x01 ETH_START!)
     lut: List[Dict[str, Any]] = [
-        {"opcode": "0x00", "name": "p4_eth_00", "delegate_tier": "parsevm", "insn_len": 1, "parse_entry": "p_p4_eth_entry", "template": "T_P4_ETH", "category": "p4_hdr"},
-        {"opcode": "0x01", "name": "p4_eth_01_mc", "delegate_tier": "parsevm", "insn_len": 1, "parse_entry": "p_p4_eth_entry", "template": "T_P4_ETH", "category": "p4_hdr"},
-        {"opcode": "0x02", "name": "p4_eth_02_la", "delegate_tier": "parsevm", "insn_len": 1, "parse_entry": "p_p4_eth_entry", "template": "T_P4_ETH", "category": "p4_hdr"},
         {"opcode": "0x05", "name": "bpf_ja", "delegate_tier": "parsevm", "insn_len": 1, "parse_entry": "p_ebpf_gate", "template": "T_BPF_JA", "category": "bpf_br"},
         {"opcode": "0x07", "name": "bpf_add64_i", "delegate_tier": "parsevm", "insn_len": 1, "parse_entry": "p_ebpf_gate", "template": "T_BPF_ALU64", "category": "bpf_alu"},
         {"opcode": "0x0F", "name": "bpf_add64_r", "delegate_tier": "parsevm", "insn_len": 1, "parse_entry": "p_ebpf_gate", "template": "T_BPF_ALU64", "category": "bpf_alu"},
@@ -1425,8 +1430,8 @@ def build_p4_ebpf_pack() -> Dict[str, Any]:
         pack_name="p4_ebpf_v1",
         isa_family="p4_16_rfc9669_ebpf_v1",
         mode_val="0x19",
-        provenance_note="P4_16 wire-format packet header parser (ustate_mode=3, IPv4 proto dispatch, fold_csum RFC1071) + RFC 9669 eBPF XDP",
-        omni_config={"endian_be": True, "pkt_buf_mode": True, "pkt_fast": True, "be_extract": True, "ustate_mode": 3, "vreg_win": False, "vreg_acc": False, "vec_vlen256": False},
+        provenance_note="P4_16 wire-format packet header parser (be_extract=True, endian_be=False byte-sequential fetch, ustate=0x01 ETH_START, IPv4 proto dispatch, fold_csum RFC1071) + RFC 9669 eBPF XDP (ustate=0x00)",
+        omni_config={"endian_be": False, "pkt_buf_mode": True, "pkt_fast": True, "be_extract": True, "ustate_mode": 3, "vreg_win": False, "vreg_acc": False, "vec_vlen256": False},
         hw_caps_req=["CAP_ZBB", "CAP_LINMEM_GUARD", "CAP_PARSEVM_PREFIX"],
         linmem_guard={"enabled": True, "addr_bits": 32, "guard_width_bits": 66, "page_bytes": 4096},
         op_shift=0, op_mask=0xFF, lut_entries=lut, templates=tpls, parse_vm=pvm, gmin=4, gmax=16,

@@ -8,11 +8,11 @@
   "r01_compliance": "zero_hardcoded_external_isa_generic_dynamic_pack_only",
   "pack_req_ztso": 0,
   "spec_provenance": {
-    "summary": "MIPS64 Big-Endian + ustate_mode=2 DEFER_BR_1 branch delay slots + exact SPECIAL/SPECIAL2 funct dispatch",
+    "summary": "MIPS64 Big-Endian (be_extract=True, endian_be=False byte-sequential fetch) + ustate_mode=2 DEFER_BR_1 branch delay slots + exact SPECIAL/SPECIAL2 funct dispatch",
     "mode_val": "0x11"
   },
   "omni_config": {
-    "endian_be": true,
+    "endian_be": false,
     "pkt_buf_mode": false,
     "pkt_fast": false,
     "be_extract": true,
@@ -1027,7 +1027,7 @@
         {
           "kind": "native_uop",
           "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_CZERO_EQZ",
+          "rva23_op": "ALU_CZERO_NEZ",
           "width": "64b",
           "bounds_guard": false
         }
@@ -1049,7 +1049,7 @@
         {
           "kind": "native_uop",
           "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_CZERO_NEZ",
+          "rva23_op": "ALU_CZERO_EQZ",
           "width": "64b",
           "bounds_guard": false
         }
@@ -1411,8 +1411,8 @@
   },
   "signature": {
     "algorithm": "sha256+crc32",
-    "pack_hash": "0x89e65969",
-    "crc32": "0xcbdb9604",
-    "sha256": "6959e68941461c594e2ecd51a37cfe6a5311206d4174fd8cfef36d0d563fbb2c"
+    "pack_hash": "0x116c8424",
+    "crc32": "0xaadffa26",
+    "sha256": "24846c119e494add237705cf73e867f0545bed3db892b5e90aa910239c9d2feb"
   }
 }

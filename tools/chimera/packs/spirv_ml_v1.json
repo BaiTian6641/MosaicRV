@@ -8,7 +8,7 @@
   "r01_compliance": "zero_hardcoded_external_isa_generic_dynamic_pack_only",
   "pack_req_ztso": 0,
   "spec_provenance": {
-    "summary": "Khronos SPIR-V binary SIMT shader (16B multi-chunk streaming + exact template dispatch) + ML/TOSA VLEN=256 loop_tile_mac",
+    "summary": "Khronos SPIR-V 1.5 binary SIMT shader (OpEntryPoint + 16B multi-chunk streaming) + custom 64b Chimera-Omni ML micro-tile descriptor IR (TOSA-inspired VLEN=256 loop_tile_mac, not Arm TOSA FlatBuffer)",
     "mode_val": "0x18"
   },
   "omni_config": {
@@ -77,6 +77,15 @@
       {
         "opcode": "0x0E",
         "name": "spv_meta_0e",
+        "delegate_tier": "parsevm",
+        "insn_len": 4,
+        "parse_entry": "p_spv_by_wc",
+        "template": "T_SPV_META",
+        "category": "spv_meta"
+      },
+      {
+        "opcode": "0x0F",
+        "name": "spv_meta_0f",
         "delegate_tier": "parsevm",
         "insn_len": 4,
         "parse_entry": "p_spv_by_wc",
@@ -945,8 +954,8 @@
   },
   "signature": {
     "algorithm": "sha256+crc32",
-    "pack_hash": "0xe72db905",
-    "crc32": "0x1411cf84",
-    "sha256": "05b92de79d2343c96883fce0e07578642ae4a11fa81352c8d374017d11183d2c"
+    "pack_hash": "0xa93a6a9c",
+    "crc32": "0xe75aa746",
+    "sha256": "9c6a3aa9f6c59baa5f36535082ca85c746f12073e7eb1f289b9ac40185c947b7"
   }
 }

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Real Managed & Dynamic VM Bytecode Workloads + Host/Oracle Verification:
-  - T08: JVM SE 21 (.class v65 big-endian, 0 primitive tag guards, wide prefix, getfield IC)
-  - T09: Dalvik / ART (.dex v035 16b-unit LE, 0 primitive tag guards, move/from16 spill, iget IC)
-  - T10: Python 3.14 (live compile() + PEP 659 _co_code_adaptive + MicroPython + deopt)
-  - T11: Lua 5.4 (.luac 32b iABC/iABx/isJ + metatable/type deopt)
-  - T12: JavaScript (live Node v26.13.1 V8 Ignition --print-bytecode + Wide + QuickJS + Map* deopt)
+  - T08: JVM SE 21 (.class v65 big-endian, strict I/A verifier, 0 primitive tag guards, wide prefix, getfield IC)
+  - T09: Dalvik / ART (.dex v035 16b-unit LE with proto_ids/class_defs/class_data_item, container round-trip)
+  - T10: Python 3.14 (live compile() + PEP 659 _co_code_adaptive + polymorphic deopt; 100% pack-verified)
+  - T11: Lua 5.4 (canonical .luac 7-bit MSB-terminated varints, excess-127 sC, FORPREP + container round-trip)
+  - T12: JavaScript (live Node v26.13.1 V8 Ignition --print-bytecode + Wide + Map* deopt)
 """
 from __future__ import annotations
 
@@ -221,22 +221,59 @@ def parse_and_exec_jvm_class(cls_bytes: bytes, method_name: str, args: List[Any]
             _an, aln = struct.unpack_from(">HI", cls_bytes, pos); pos += 6 + aln
     mcnt, = struct.unpack_from(">H", cls_bytes, pos); pos += 2
     target_code = None
+    target_desc = ""
     max_locals = 16
     for _ in range(mcnt):
-        _ma, mn_i, _md_i, mac = struct.unpack_from(">HHHH", cls_bytes, pos); pos += 8
+        _ma, mn_i, md_i, mac = struct.unpack_from(">HHHH", cls_bytes, pos); pos += 8
         mname = cp[mn_i][1]
+        mdesc = cp[md_i][1]
         for _ in range(mac):
             an_i, aln = struct.unpack_from(">HI", cls_bytes, pos); pos += 6
             if cp[an_i][1] == "Code" and mname == method_name:
                 _ms, max_locals, clen = struct.unpack_from(">HHI", cls_bytes, pos)
                 target_code = cls_bytes[pos + 8 : pos + 8 + clen]
+                target_desc = mdesc
             pos += aln
     assert target_code is not None, f"Method {method_name} not found"
 
-    locals_arr = [0] * max(max_locals, len(args) + 4)
-    for i, a in enumerate(args):
+    # Parse JVM method parameter descriptor to enforce strict I (int) vs A (ref) verification!
+    param_types: List[str] = []
+    assert target_desc.startswith("(")
+    di = 1
+    while target_desc[di] != ")":
+        ch = target_desc[di]
+        if ch == "[":
+            while target_desc[di] == "[":
+                di += 1
+            if target_desc[di] == "L":
+                di = target_desc.index(";", di) + 1
+            else:
+                di += 1
+            param_types.append("A")
+        elif ch == "L":
+            di = target_desc.index(";", di) + 1
+            param_types.append("A")
+        elif ch in ("I", "B", "C", "S", "Z"):
+            di += 1
+            param_types.append("I")
+        else:
+            raise ValueError(f"Unsupported JVM descriptor char '{ch}' in {target_desc}")
+    assert len(param_types) == len(args), f"JVM arg count mismatch for {method_name}: {len(args)} vs {param_types}"
+
+    nloc = max(max_locals, len(args) + 4)
+    locals_arr: List[Any] = [0] * nloc
+    local_types: List[Optional[str]] = [None] * nloc
+    for i, (a, pt) in enumerate(zip(args, param_types)):
         locals_arr[i] = a
-    stack: List[Any] = []
+        local_types[i] = pt
+    stack: List[Tuple[str, Any]] = []
+
+    def _pop(expect_t: str) -> Any:
+        t, v = stack.pop()
+        if t != expect_t:
+            raise AssertionError(f"JVM VerifyError in {method_name} at pc={pc - 1}: expected '{expect_t}', got '{t}'")
+        return v
+
     pc = 0
     steps = 0
     ic_checks = 0
@@ -249,58 +286,79 @@ def parse_and_exec_jvm_class(cls_bytes: bytes, method_name: str, args: List[Any]
         if op == 0xC4:  # wide
             wide = True
             continue
-        elif op in (0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08): stack.append(op - 0x03)
-        elif op == 0x10: v, = struct.unpack_from(">b", target_code, pc); pc += 1; stack.append(v)
-        elif op == 0x11: v, = struct.unpack_from(">h", target_code, pc); pc += 2; stack.append(v)
-        elif op == 0x12: idx = target_code[pc]; pc += 1; stack.append(cp[idx][1])
-        elif op in (0x15, 0x19):  # iload / aload
+        elif op in (0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08): stack.append(("I", op - 0x03))
+        elif op == 0x10: v, = struct.unpack_from(">b", target_code, pc); pc += 1; stack.append(("I", v))
+        elif op == 0x11: v, = struct.unpack_from(">h", target_code, pc); pc += 2; stack.append(("I", v))
+        elif op == 0x12: idx = target_code[pc]; pc += 1; stack.append(("I", cp[idx][1]))
+        elif op == 0x15:  # iload
             idx, = struct.unpack_from(">H" if wide else ">B", target_code, pc)
-            pc += 2 if wide else 1; wide = False; stack.append(locals_arr[idx])
-        elif 0x1A <= op <= 0x1D: stack.append(locals_arr[op - 0x1A])
-        elif 0x2A <= op <= 0x2D: stack.append(locals_arr[op - 0x2A])
-        elif op == 0x2E: idx = stack.pop(); arr = stack.pop(); stack.append(heap[arr][idx])
-        elif op == 0x32: idx = stack.pop(); arr = stack.pop(); stack.append(heap[arr][idx])
-        elif op in (0x36, 0x3A):  # istore / astore
+            pc += 2 if wide else 1; wide = False
+            assert local_types[idx] == "I", f"JVM VerifyError: iload {idx} has type {local_types[idx]}"
+            stack.append(("I", locals_arr[idx]))
+        elif op == 0x19:  # aload
             idx, = struct.unpack_from(">H" if wide else ">B", target_code, pc)
-            pc += 2 if wide else 1; wide = False; locals_arr[idx] = stack.pop()
-        elif 0x3B <= op <= 0x3E: locals_arr[op - 0x3B] = stack.pop()
-        elif 0x4B <= op <= 0x4E: locals_arr[op - 0x4B] = stack.pop()
-        elif op == 0x4F: val = stack.pop(); idx = stack.pop(); arr = stack.pop(); heap[arr][idx] = _s32(val)
+            pc += 2 if wide else 1; wide = False
+            assert local_types[idx] == "A", f"JVM VerifyError: aload {idx} has type {local_types[idx]}"
+            stack.append(("A", locals_arr[idx]))
+        elif 0x1A <= op <= 0x1D:
+            idx = op - 0x1A
+            assert local_types[idx] == "I", f"JVM VerifyError: iload_{idx} has type {local_types[idx]}"
+            stack.append(("I", locals_arr[idx]))
+        elif 0x2A <= op <= 0x2D:
+            idx = op - 0x2A
+            assert local_types[idx] == "A", f"JVM VerifyError: aload_{idx} has type {local_types[idx]}"
+            stack.append(("A", locals_arr[idx]))
+        elif op == 0x2E: idx = _pop("I"); arr = _pop("A"); stack.append(("I", heap[arr][idx]))
+        elif op == 0x32: idx = _pop("I"); arr = _pop("A"); stack.append(("A", heap[arr][idx]))
+        elif op == 0x36:  # istore
+            idx, = struct.unpack_from(">H" if wide else ">B", target_code, pc)
+            pc += 2 if wide else 1; wide = False
+            locals_arr[idx] = _pop("I"); local_types[idx] = "I"
+        elif op == 0x3A:  # astore
+            idx, = struct.unpack_from(">H" if wide else ">B", target_code, pc)
+            pc += 2 if wide else 1; wide = False
+            locals_arr[idx] = _pop("A"); local_types[idx] = "A"
+        elif 0x3B <= op <= 0x3E:
+            idx = op - 0x3B; locals_arr[idx] = _pop("I"); local_types[idx] = "I"
+        elif 0x4B <= op <= 0x4E:
+            idx = op - 0x4B; locals_arr[idx] = _pop("A"); local_types[idx] = "A"
+        elif op == 0x4F: val = _pop("I"); idx = _pop("I"); arr = _pop("A"); heap[arr][idx] = _s32(val)
         elif op == 0x59: stack.append(stack[-1])
-        elif op == 0x60: b = stack.pop(); a = stack.pop(); stack.append(_s32(a + b))
-        elif op == 0x64: b = stack.pop(); a = stack.pop(); stack.append(_s32(a - b))
-        elif op == 0x68: b = stack.pop(); a = stack.pop(); stack.append(_s32(a * b))
-        elif op == 0x78: b = stack.pop() & 0x1F; a = stack.pop(); stack.append(_s32((a & MASK32) << b))
-        elif op == 0x7A: b = stack.pop() & 0x1F; a = stack.pop(); stack.append(_s32(_s32(a) >> b))
-        elif op == 0x7C: b = stack.pop() & 0x1F; a = stack.pop(); stack.append(_s32((a & MASK32) >> b))
-        elif op == 0x7E: b = stack.pop(); a = stack.pop(); stack.append(_s32((a & MASK32) & (b & MASK32)))
-        elif op == 0x80: b = stack.pop(); a = stack.pop(); stack.append(_s32((a & MASK32) | (b & MASK32)))
-        elif op == 0x82: b = stack.pop(); a = stack.pop(); stack.append(_s32((a & MASK32) ^ (b & MASK32)))
+        elif op == 0x60: b = _pop("I"); a = _pop("I"); stack.append(("I", _s32(a + b)))
+        elif op == 0x64: b = _pop("I"); a = _pop("I"); stack.append(("I", _s32(a - b)))
+        elif op == 0x68: b = _pop("I"); a = _pop("I"); stack.append(("I", _s32(a * b)))
+        elif op == 0x78: b = _pop("I") & 0x1F; a = _pop("I"); stack.append(("I", _s32((a & MASK32) << b)))
+        elif op == 0x7A: b = _pop("I") & 0x1F; a = _pop("I"); stack.append(("I", _s32(_s32(a) >> b)))
+        elif op == 0x7C: b = _pop("I") & 0x1F; a = _pop("I"); stack.append(("I", _s32((a & MASK32) >> b)))
+        elif op == 0x7E: b = _pop("I"); a = _pop("I"); stack.append(("I", _s32((a & MASK32) & (b & MASK32))))
+        elif op == 0x80: b = _pop("I"); a = _pop("I"); stack.append(("I", _s32((a & MASK32) | (b & MASK32))))
+        elif op == 0x82: b = _pop("I"); a = _pop("I"); stack.append(("I", _s32((a & MASK32) ^ (b & MASK32))))
         elif op == 0x84:
             if wide:
                 idx, c = struct.unpack_from(">Hh", target_code, pc); pc += 4; wide = False
             else:
                 idx, c = struct.unpack_from(">Bb", target_code, pc); pc += 2
+            assert local_types[idx] == "I", f"JVM VerifyError: iinc {idx} has type {local_types[idx]}"
             locals_arr[idx] = _s32(locals_arr[idx] + c)
         elif op == 0x99:
-            off, = struct.unpack_from(">h", target_code, pc); v = stack.pop()
+            off, = struct.unpack_from(">h", target_code, pc); v = _pop("I")
             pc = (pc - 1 + off) if v == 0 else (pc + 2)
         elif op in (0x9F, 0xA1, 0xA2):
-            off, = struct.unpack_from(">h", target_code, pc); b = stack.pop(); a = stack.pop()
+            off, = struct.unpack_from(">h", target_code, pc); b = _pop("I"); a = _pop("I")
             tk = (op == 0x9F and a == b) or (op == 0xA1 and a < b) or (op == 0xA2 and a >= b)
             pc = (pc - 1 + off) if tk else (pc + 2)
         elif op == 0xA7:
             off, = struct.unpack_from(">h", target_code, pc); pc = (pc - 1 + off)
         elif op == 0xAC:
-            return stack.pop() & MASK32, {"steps": steps, "tag_checks": tag_checks, "ic_checks": ic_checks}
+            return _pop("I") & MASK32, {"steps": steps, "tag_checks": tag_checks, "ic_checks": ic_checks}
         elif op == 0xB4:  # getfield
             cp_i, = struct.unpack_from(">H", target_code, pc); pc += 2
             ic_checks += 1
-            obj = heap[stack.pop()]
+            obj = heap[_pop("A")]
             fname = cp[cp[cp[cp_i][3]][2]][1]
-            stack.append(obj[fname])
+            stack.append(("I", obj[fname]))
         elif op == 0xBE:
-            stack.append(len(heap[stack.pop()]))
+            stack.append(("I", len(heap[_pop("A")])))
         else:
             raise ValueError(f"Unsupported JVM op 0x{op:02x} at pc={pc-1}")
     raise RuntimeError("JVM fell off end of method")
@@ -367,7 +425,7 @@ def build_jvm_corpus(golden_outputs: Dict[str, int]) -> Dict[str, Any]:
     j3.aload(0); j3.arraylength(); j3.istore(3)
     j3.label("lp")
     j3.iload(2); j3.iload(3); j3.if_icmpge("ret")
-    j3.aload(0); j3.iload(2); j3.aaload(); j3.istore(4)
+    j3.aload(0); j3.iload(2); j3.aaload(); j3.astore(4)
     j3.aload(4); j3.getfield(CP_FIELD_X); j3.iconst(3); j3.imul()
     j3.aload(4); j3.getfield(CP_FIELD_Y); j3.iadd()
     j3.iload(1); j3.iadd(); j3.istore(1)
@@ -470,63 +528,293 @@ class DexAsm:
         return b"".join(u.to_bytes(2, "little") for u in self.units)
 
 
-def build_valid_dex_container(methods: List[Tuple[str, int, bytes]]) -> bytes:
-    """Emit a genuine Android .dex file (dex\\n035\\0) with valid SHA-1 & Adler-32."""
-    # Minimal valid DEX layout: header (0x70) + string_ids + type_ids + proto_ids + field_ids + method_ids + class_defs + code_items + string_data
-    strings = sorted({m[0] for m in methods} | {"LOmniDex;", "I", "V", "x", "y"})
-    str_idx = {s: i for i, s in enumerate(strings)}
-    string_data = bytearray()
-    string_offs = []
-    for s in strings:
-        string_offs.append(len(string_data))
-        b = s.encode("utf-8")
-        string_data.append(len(b) & 0x7F)
-        string_data.extend(b + b"\x00")
+def _enc_uleb128(v: int) -> bytes:
+    assert v >= 0
+    out = bytearray()
+    while True:
+        b = v & 0x7F
+        v >>= 7
+        if v:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            break
+    return bytes(out)
 
+
+def _dec_uleb128(buf: bytes, pos: int) -> Tuple[int, int]:
+    val = 0
+    shift = 0
+    while True:
+        b = buf[pos]; pos += 1
+        val |= (b & 0x7F) << shift
+        if (b & 0x80) == 0:
+            return val, pos
+        shift += 7
+
+
+def build_valid_dex_container(methods: List[Tuple[str, str, List[str], str, int, int, bytes]]) -> bytes:
+    """Emit a spec-compliant Android .dex file (dex\\n035\\0) with sorted ID tables,
+    valid proto_ids + type_lists, class_defs + ULEB128 class_data_item linking every
+    method's code_item, valid map_list, and authentic SHA-1 & Adler-32 checksums.
+    """
+    # methods: List[(name, shorty, param_types, ret_type, reg_cnt, ins_cnt, insns_bytes)]
+    all_types = sorted(
+        {"I", "LOmniDex;", "Ljava/lang/Object;", "V", "[I", "[LOmniDex;"}
+        | {m[3] for m in methods}
+        | {pt for m in methods for pt in m[2]}
+    )
+    all_strings = sorted(
+        set(all_types)
+        | {m[0] for m in methods}
+        | {m[1] for m in methods}
+        | {"OmniDex.java", "x", "y"}
+    )
+    str_idx = {s: i for i, s in enumerate(all_strings)}
+    # DEX type_ids sorted by descriptor_idx (already sorted since all_strings is sorted!)
+    types_desc = [str_idx[t] for t in all_types]
+    type_idx = {t: i for i, t in enumerate(all_types)}
+
+    # Unique protos sorted by (return_type_idx, tuple(param_type_idxs))
+    proto_keys = sorted(
+        {(type_idx[m[3]], tuple(type_idx[pt] for pt in m[2]), str_idx[m[1]]) for m in methods},
+        key=lambda x: (x[0], x[1]),
+    )
+    proto_idx_map = {(pk[0], pk[1]): i for i, pk in enumerate(proto_keys)}
+
+    # field_ids sorted by (class_idx, name_idx, type_idx)
+    omni_cls_t = type_idx["LOmniDex;"]
+    fields = sorted(
+        [(omni_cls_t, type_idx["I"], str_idx["x"]), (omni_cls_t, type_idx["I"], str_idx["y"])],
+        key=lambda f: (f[0], f[2], f[1]),
+    )
+
+    # method_ids sorted by (class_idx, name_idx, proto_idx)
+    method_entries = []
+    for mname, shorty, ptypes, rtype, reg_cnt, ins_cnt, insns in methods:
+        pidx = proto_idx_map[(type_idx[rtype], tuple(type_idx[pt] for pt in ptypes))]
+        method_entries.append({
+            "class_idx": omni_cls_t,
+            "proto_idx": pidx,
+            "name_idx": str_idx[mname],
+            "name": mname,
+            "reg_cnt": reg_cnt,
+            "ins_cnt": ins_cnt,
+            "insns": insns,
+        })
+    method_entries.sort(key=lambda e: (e["class_idx"], e["name_idx"], e["proto_idx"]))
+
+    # Fixed header + ID tables + class_defs
     hdr_sz = 0x70
     str_ids_off = hdr_sz
-    type_ids_off = str_ids_off + 4 * len(strings)
-    types = [str_idx["LOmniDex;"], str_idx["I"], str_idx["V"]]
-    field_ids_off = type_ids_off + 4 * len(types)
-    fields = [(0, 1, str_idx["x"]), (0, 1, str_idx["y"])]
+    type_ids_off = str_ids_off + 4 * len(all_strings)
+    proto_ids_off = type_ids_off + 4 * len(types_desc)
+    field_ids_off = proto_ids_off + 12 * len(proto_keys)
     method_ids_off = field_ids_off + 8 * len(fields)
-    code_off = (method_ids_off + 8 * len(methods) + 3) & ~3
-    code_blob = bytearray()
-    code_item_offs = []
-    for _mname, reg_cnt, insns in methods:
-        while len(code_blob) % 4 != 0:
-            code_blob.append(0)
-        code_item_offs.append(code_off + len(code_blob))
-        code_blob.extend(struct.pack("<HHHHII", reg_cnt, 2, 0, 0, 0, len(insns) // 2))
-        code_blob.extend(insns)
-    sdata_off = code_off + len(code_blob)
-    file_size = sdata_off + len(string_data)
+    class_defs_off = method_ids_off + 8 * len(method_entries)
+    data_off = (class_defs_off + 32 * 1 + 3) & ~3
 
+    data = bytearray()
+
+    def _align4() -> None:
+        while (data_off + len(data)) % 4 != 0:
+            data.append(0)
+
+    # 1. type_list items for protos with parameters
+    proto_param_offs: List[int] = []
+    type_list_count = 0
+    type_list_first_off = 0
+    for _rt, p_tids, _sh in proto_keys:
+        if p_tids:
+            _align4()
+            off = data_off + len(data)
+            if type_list_count == 0:
+                type_list_first_off = off
+            type_list_count += 1
+            proto_param_offs.append(off)
+            data.extend(struct.pack("<I", len(p_tids)))
+            for ptid in p_tids:
+                data.extend(struct.pack("<H", ptid))
+        else:
+            proto_param_offs.append(0)
+
+    # 2. code_item entries (4-byte aligned)
+    _align4()
+    code_items_first_off = data_off + len(data)
+    code_item_offs: List[int] = []
+    for me in method_entries:
+        _align4()
+        code_item_offs.append(data_off + len(data))
+        insns = me["insns"]
+        data.extend(struct.pack("<HHHHII", me["reg_cnt"], me["ins_cnt"], 0, 0, 0, len(insns) // 2))
+        data.extend(insns)
+
+    # 3. string_data_item entries
+    string_data_first_off = data_off + len(data)
+    string_offs: List[int] = []
+    for s in all_strings:
+        string_offs.append(data_off + len(data))
+        b = s.encode("utf-8")
+        data.extend(_enc_uleb128(len(s)))
+        data.extend(b + b"\x00")
+
+    # 4. class_data_item (ULEB128 linking instance_fields + direct_methods -> code_items!)
+    class_data_off = data_off + len(data)
+    data.extend(_enc_uleb128(0))                    # static_fields_size
+    data.extend(_enc_uleb128(len(fields)))          # instance_fields_size
+    data.extend(_enc_uleb128(len(method_entries)))  # direct_methods_size
+    data.extend(_enc_uleb128(0))                    # virtual_methods_size
+    prev_fi = 0
+    for fi in range(len(fields)):
+        data.extend(_enc_uleb128(fi - prev_fi))
+        data.extend(_enc_uleb128(0x0001))           # ACC_PUBLIC
+        prev_fi = fi
+    prev_mi = 0
+    for mi, coff in enumerate(code_item_offs):
+        data.extend(_enc_uleb128(mi - prev_mi))
+        data.extend(_enc_uleb128(0x0009))           # ACC_PUBLIC | ACC_STATIC
+        data.extend(_enc_uleb128(coff))
+        prev_mi = mi
+
+    # 5. map_list (4-byte aligned)
+    _align4()
+    map_off = data_off + len(data)
+    map_items = [
+        (0x0000, 1, 0),                              # TYPE_HEADER_ITEM
+        (0x0001, len(all_strings), str_ids_off),     # TYPE_STRING_ID_ITEM
+        (0x0002, len(types_desc), type_ids_off),     # TYPE_TYPE_ID_ITEM
+        (0x0003, len(proto_keys), proto_ids_off),    # TYPE_PROTO_ID_ITEM
+        (0x0004, len(fields), field_ids_off),        # TYPE_FIELD_ID_ITEM
+        (0x0005, len(method_entries), method_ids_off),  # TYPE_METHOD_ID_ITEM
+        (0x0006, 1, class_defs_off),                 # TYPE_CLASS_DEF_ITEM
+    ]
+    if type_list_count > 0:
+        map_items.append((0x1001, type_list_count, type_list_first_off))  # TYPE_TYPE_LIST
+    map_items.extend([
+        (0x2001, len(code_item_offs), code_items_first_off),  # TYPE_CODE_ITEM
+        (0x2002, len(all_strings), string_data_first_off),    # TYPE_STRING_DATA_ITEM
+        (0x2000, 1, class_data_off),                          # TYPE_CLASS_DATA_ITEM
+        (0x1000, 1, map_off),                                 # TYPE_MAP_LIST
+    ])
+    data.extend(struct.pack("<I", len(map_items)))
+    for mtype, mcnt, moff in map_items:
+        data.extend(struct.pack("<HHII", mtype, 0, mcnt, moff))
+
+    file_size = data_off + len(data)
     buf = bytearray(file_size)
-    # string_ids
+
     for i, so in enumerate(string_offs):
-        struct.pack_into("<I", buf, str_ids_off + 4 * i, sdata_off + so)
-    for i, ti in enumerate(types):
-        struct.pack_into("<I", buf, type_ids_off + 4 * i, ti)
+        struct.pack_into("<I", buf, str_ids_off + 4 * i, so)
+    for i, td in enumerate(types_desc):
+        struct.pack_into("<I", buf, type_ids_off + 4 * i, td)
+    for i, ((rt, _pt, sh), poff) in enumerate(zip(proto_keys, proto_param_offs)):
+        struct.pack_into("<III", buf, proto_ids_off + 12 * i, sh, rt, poff)
     for i, (ci, ti, ni) in enumerate(fields):
         struct.pack_into("<HHI", buf, field_ids_off + 8 * i, ci, ti, ni)
-    for i, (mn, _, _) in enumerate(methods):
-        struct.pack_into("<HHI", buf, method_ids_off + 8 * i, 0, 0, str_idx[mn])
-    buf[code_off : code_off + len(code_blob)] = code_blob
-    buf[sdata_off : sdata_off + len(string_data)] = string_data
+    for i, me in enumerate(method_entries):
+        struct.pack_into("<HHI", buf, method_ids_off + 8 * i, me["class_idx"], me["proto_idx"], me["name_idx"])
+    # class_def_item (32 bytes)
+    struct.pack_into(
+        "<IIIIIIII", buf, class_defs_off,
+        omni_cls_t, 0x0001, type_idx["Ljava/lang/Object;"], 0,
+        str_idx["OmniDex.java"], 0, class_data_off, 0,
+    )
+    buf[data_off : data_off + len(data)] = data
 
     # Header 0x70 bytes
     buf[0:8] = b"dex\n035\x00"
-    struct.pack_into("<IIIIIIIIIIIIIIIIIIIIII", buf, 32,
-                     file_size, hdr_sz, 0x12345678, 0, 0, 0,
-                     len(strings), str_ids_off, len(types), type_ids_off,
-                     0, 0, len(fields), field_ids_off,
-                     len(methods), method_ids_off, 0, 0,
-                     file_size - sdata_off, sdata_off, 0, 0)
+    struct.pack_into(
+        "<IIIIIIIIIIIIIIIIIIII", buf, 32,
+        file_size, hdr_sz, 0x12345678, 0, 0, map_off,
+        len(all_strings), str_ids_off,
+        len(types_desc), type_ids_off,
+        len(proto_keys), proto_ids_off,
+        len(fields), field_ids_off,
+        len(method_entries), method_ids_off,
+        1, class_defs_off,
+        file_size - data_off, data_off,
+    )
     # SHA-1 over [32:] and Adler-32 over [12:]
     buf[12:32] = hashlib.sha1(bytes(buf[32:])).digest()
     struct.pack_into("<I", buf, 8, zlib.adler32(bytes(buf[12:])) & MASK32)
     return bytes(buf)
+
+
+def parse_dex_container(dex_bytes: bytes) -> Dict[str, Any]:
+    """Parse and verify a DEX v035 container (header, SHA-1/Adler-32, proto_ids, class_defs, class_data_item, code_items)."""
+    assert dex_bytes[:8] == b"dex\n035\x00", "Invalid DEX magic"
+    adler_hdr, = struct.unpack_from("<I", dex_bytes, 8)
+    assert adler_hdr == (zlib.adler32(dex_bytes[12:]) & MASK32), "DEX Adler-32 mismatch"
+    assert dex_bytes[12:32] == hashlib.sha1(dex_bytes[32:]).digest(), "DEX SHA-1 mismatch"
+    (
+        file_size, hdr_sz, endian_tag, _lsz, _loff, map_off,
+        str_sz, str_off, typ_sz, typ_off,
+        pro_sz, pro_off, fld_sz, fld_off,
+        mth_sz, mth_off, cls_sz, cls_off,
+        data_sz, data_off,
+    ) = struct.unpack_from("<IIIIIIIIIIIIIIIIIIII", dex_bytes, 32)
+    assert file_size == len(dex_bytes) and hdr_sz == 0x70 and endian_tag == 0x12345678
+    assert pro_sz > 0 and cls_sz == 1 and map_off >= data_off and data_off + data_sz == file_size
+
+    strings: List[str] = []
+    for i in range(str_sz):
+        s_off, = struct.unpack_from("<I", dex_bytes, str_off + 4 * i)
+        _utf16_len, p = _dec_uleb128(dex_bytes, s_off)
+        end = dex_bytes.index(0, p)
+        strings.append(dex_bytes[p:end].decode("utf-8"))
+
+    types = [strings[struct.unpack_from("<I", dex_bytes, typ_off + 4 * i)[0]] for i in range(typ_sz)]
+    protos = []
+    for i in range(pro_sz):
+        sh_i, rt_i, par_off = struct.unpack_from("<III", dex_bytes, pro_off + 12 * i)
+        params: List[str] = []
+        if par_off:
+            pcnt, = struct.unpack_from("<I", dex_bytes, par_off)
+            for j in range(pcnt):
+                t_i, = struct.unpack_from("<H", dex_bytes, par_off + 4 + 2 * j)
+                params.append(types[t_i])
+        protos.append({"shorty": strings[sh_i], "ret": types[rt_i], "params": params})
+
+    methods_meta = []
+    for i in range(mth_sz):
+        ci, pi, ni = struct.unpack_from("<HHI", dex_bytes, mth_off + 8 * i)
+        assert 0 <= pi < pro_sz, f"OOB proto_idx {pi} >= {pro_sz}"
+        methods_meta.append({"class": types[ci], "proto": protos[pi], "name": strings[ni]})
+
+    cls_idx, _acc, _sup, _ifoff, _sfi, _ann, cdata_off, _svoff = struct.unpack_from("<IIIIIIII", dex_bytes, cls_off)
+    assert cdata_off >= data_off, "Missing class_data_off in class_def_item"
+    p = cdata_off
+    sf_cnt, p = _dec_uleb128(dex_bytes, p)
+    if_cnt, p = _dec_uleb128(dex_bytes, p)
+    dm_cnt, p = _dec_uleb128(dex_bytes, p)
+    vm_cnt, p = _dec_uleb128(dex_bytes, p)
+    for _ in range(sf_cnt + if_cnt):
+        _, p = _dec_uleb128(dex_bytes, p)
+        _, p = _dec_uleb128(dex_bytes, p)
+    parsed_methods: Dict[str, Dict[str, Any]] = {}
+    mid = 0
+    for _ in range(dm_cnt + vm_cnt):
+        diff, p = _dec_uleb128(dex_bytes, p)
+        acc, p = _dec_uleb128(dex_bytes, p)
+        coff, p = _dec_uleb128(dex_bytes, p)
+        mid += diff
+        assert coff >= data_off, f"Unlinked method {methods_meta[mid]['name']} has code_off=0"
+        regs_sz, ins_sz, _outs, _tries, _dbg, insns_u16 = struct.unpack_from("<HHHHII", dex_bytes, coff)
+        code = dex_bytes[coff + 16 : coff + 16 + insns_u16 * 2]
+        parsed_methods[methods_meta[mid]["name"]] = {
+            "access_flags": acc,
+            "registers_size": regs_sz,
+            "ins_size": ins_sz,
+            "proto": methods_meta[mid]["proto"],
+            "code_off": coff,
+            "code": code,
+        }
+    return {
+        "class_name": types[cls_idx],
+        "proto_count": pro_sz,
+        "class_defs_count": cls_sz,
+        "methods": parsed_methods,
+    }
 
 
 def exec_dex_code(code: bytes, regs_init: List[Any], heap: Dict[int, Any]) -> Tuple[int, Dict[str, Any]]:
@@ -694,19 +982,25 @@ def build_dalvik_dex_corpus(golden_outputs: Dict[str, int]) -> Dict[str, Any]:
     code_pts = d3.link()
 
     dex_bytes = build_valid_dex_container([
-        ("crc32_dex", 12, code_crc),
-        ("array_dot_spill_dex", 20, code_dot),
-        ("point_iget_dex", 8, code_pts),
+        ("crc32_dex", "III", ["I", "I"], "I", 12, 2, code_crc),
+        ("array_dot_spill_dex", "ILLI", ["[I", "[I", "I"], "I", 20, 3, code_dot),
+        ("point_iget_dex", "IL", ["[LOmniDex;"], "I", 8, 1, code_pts),
     ])
+    parsed_dex = parse_dex_container(dex_bytes)
+    assert parsed_dex["proto_count"] == 3 and parsed_dex["class_defs_count"] == 1
+    assert parsed_dex["methods"]["crc32_dex"]["code"] == code_crc
+    assert parsed_dex["methods"]["array_dot_spill_dex"]["code"] == code_dot
+    assert parsed_dex["methods"]["point_iget_dex"]["code"] == code_pts
 
     heap: Dict[int, Any] = {1: [3 + i for i in range(64)], 2: [100 - i for i in range(64)], 3: [10 + i for i in range(64)]}
     for i in range(64):
         heap[10 + i] = {"x": i + 1, "y": i * 2 + 3}
-    crc_out, st_crc = exec_dex_code(code_crc, [64, 0x12345678], heap)
+    # Execute bytecode parsed back directly from the verified DEX container (no container bypass!)
+    crc_out, st_crc = exec_dex_code(parsed_dex["methods"]["crc32_dex"]["code"], [64, 0x12345678], heap)
     assert crc_out == golden_outputs["crc32"], f"DEX crc32 mismatch: 0x{crc_out:08x}"
-    dot_out, st_dot = exec_dex_code(code_dot, [1, 2, 64], heap)
+    dot_out, st_dot = exec_dex_code(parsed_dex["methods"]["array_dot_spill_dex"]["code"], [1, 2, 64], heap)
     assert dot_out == (sum((3 + i) * (100 - i) for i in range(64)) & MASK32)
-    pts_out, st_pts = exec_dex_code(code_pts, [3], heap)
+    pts_out, st_pts = exec_dex_code(parsed_dex["methods"]["point_iget_dex"]["code"], [3], heap)
     assert pts_out == (sum((i + 1) * 3 + (i * 2 + 3) for i in range(64)) & MASK32)
 
     return {
@@ -714,6 +1008,12 @@ def build_dalvik_dex_corpus(golden_outputs: Dict[str, int]) -> Dict[str, Any]:
         "mode_val": "0x14",
         "dex_bytes": len(dex_bytes),
         "dex_hex": dex_bytes.hex(),
+        "dex_container_verified": {
+            "class_name": parsed_dex["class_name"],
+            "proto_count": parsed_dex["proto_count"],
+            "class_defs_count": parsed_dex["class_defs_count"],
+            "linked_methods": sorted(parsed_dex["methods"].keys()),
+        },
         "code_streams": {
             "crc32_dex": code_crc.hex(),
             "array_dot_spill_dex": code_dot.hex(),
@@ -726,7 +1026,7 @@ def build_dalvik_dex_corpus(golden_outputs: Dict[str, int]) -> Dict[str, Any]:
 
 
 # =============================================================================
-# 3. Python 3.14 (Live compile() + PEP 659 Quickened) & MicroPython + Deopt
+# 3. Python 3.14 (Live compile() + PEP 659 Quickened) + Polymorphic Deopt
 # =============================================================================
 
 def build_python_pep659_corpus(golden_outputs: Dict[str, int]) -> Dict[str, Any]:
@@ -825,27 +1125,16 @@ print(json.dumps({
     assert "LOAD_ATTR_INSTANCE_VALUE" in funcs_info["point_attr_sum_py"]["specialized_ops"]
     assert "BINARY_OP_ADD_INT" in funcs_info["poly_add_py"]["specialized_ops"]
 
-    # Also emit a compact MicroPython v6 (.mpy) bytecode kernel with varint small-ints & verify oracle
-    mpy_bc, mpy_crc, mpy_steps = _build_and_exec_micropython_crc32(64, 0x12345678)
-    assert mpy_crc == golden_outputs["crc32"], f"MicroPython crc32 mismatch: 0x{mpy_crc:08x}"
-
     return {
         "target_id": "T10",
         "mode_val": "0x15",
         "python_version": py_sub["py_ver"],
         "functions": funcs_info,
-        "micropython_mpy": {
-            "bytecode_hex": mpy_bc.hex(),
-            "bytecode_bytes": len(mpy_bc),
-            "steps": mpy_steps,
-            "crc32_hex": f"0x{mpy_crc:08x}",
-        },
         "golden_outputs": {
             "crc32_hex": f"0x{crc_out:08x}",
             "dot_loop": dot_out,
             "point_attr_sum": pts_out,
             "poly_deopt_float": deopt_float,
-            "micropython_crc32_hex": f"0x{mpy_crc:08x}",
         },
         "deopt_case": {
             "function": "poly_add_py",
@@ -858,137 +1147,11 @@ print(json.dumps({
     }
 
 
-def _build_and_exec_micropython_crc32(n_bytes: int, seed: int) -> Tuple[bytes, int, int]:
-    """Emit canonical MicroPython v6 bytecode (MP_BC_* + signed varint) and run reference VM."""
-    # Canonical MicroPython v6 MP_BC opcodes (subset)
-    MP_LOAD_CONST_SMALL_INT = 0x22
-    MP_LOAD_CONST_OBJ = 0x23
-    MP_LOAD_FAST_N = 0x28
-    MP_STORE_FAST_N = 0x33
-    MP_LOAD_FAST_BASE = 0xB0
-    MP_STORE_FAST_BASE = 0xC0
-    MP_JUMP = 0x42
-    MP_POP_JUMP_IF_FALSE = 0x44
-    MP_RETURN_VALUE = 0x63
-    MP_BINARY_OP_LT = 0xD0
-    MP_BINARY_OP_XOR = 0xE2
-    MP_BINARY_OP_AND = 0xE1
-    MP_BINARY_OP_RSHIFT = 0xE4
-    MP_BINARY_OP_ADD = 0xE5
-    MP_BINARY_OP_MUL = 0xE7
-
-    def enc_svarint(val: int) -> bytes:
-        # MicroPython small-int signed varint: first byte holds top 6 bits + bit6 sign, tail bytes 7 bits
-        neg = val < 0
-        mag = (-val - 1) if neg else val
-        chunks = []
-        while mag >= 0x40:
-            chunks.append(mag & 0x7F)
-            mag >>= 7
-        chunks.append(mag | (0x40 if neg else 0))
-        chunks.reverse()
-        out = bytearray()
-        for idx, ch in enumerate(chunks):
-            out.append(ch | (0x80 if idx + 1 < len(chunks) else 0))
-        return bytes(out)
-
-    code = bytearray()
-    labels: Dict[str, int] = {}
-    fixups: List[Tuple[int, str]] = []
-    consts = [0xFFFFFFFF, 0xEDB88320]
-
-    def lf(n: int) -> None:
-        if n < 16: code.append(MP_LOAD_FAST_BASE + n)
-        else: code.append(MP_LOAD_FAST_N); code.append(n)
-
-    def sf(n: int) -> None:
-        if n < 16: code.append(MP_STORE_FAST_BASE + n)
-        else: code.append(MP_STORE_FAST_N); code.append(n)
-
-    def lsi(v: int) -> None: code.append(MP_LOAD_CONST_SMALL_INT); code.extend(enc_svarint(v))
-    def lco(i: int) -> None: code.append(MP_LOAD_CONST_OBJ); code.append(i)
-    def br(op: int, lbl: str) -> None:
-        code.append(op); fixups.append((len(code), lbl)); code.extend(b"\x00\x00")
-
-    # locals: 0=n, 1=seed, 2=crc, 3=i, 4=byte_val, 5=b
-    lf(1); lco(0); code.append(MP_BINARY_OP_XOR); sf(2)
-    lsi(0); sf(3)
-    labels["outer"] = len(code)
-    lf(3); lf(0); code.append(MP_BINARY_OP_LT); br(MP_POP_JUMP_IF_FALSE, "done")
-    lf(3); lsi(37); code.append(MP_BINARY_OP_MUL); lsi(13); code.append(MP_BINARY_OP_ADD)
-    lf(3); lsi(2); code.append(MP_BINARY_OP_RSHIFT); code.append(MP_BINARY_OP_XOR)
-    lsi(255); code.append(MP_BINARY_OP_AND); sf(4)
-    lf(2); lf(4); code.append(MP_BINARY_OP_XOR); sf(2)
-    lsi(0); sf(5)
-    labels["inner"] = len(code)
-    lf(5); lsi(8); code.append(MP_BINARY_OP_LT); br(MP_POP_JUMP_IF_FALSE, "inner_end")
-    lf(2); lsi(1); code.append(MP_BINARY_OP_AND); br(MP_POP_JUMP_IF_FALSE, "no_poly")
-    lf(2); lsi(1); code.append(MP_BINARY_OP_RSHIFT); lco(1); code.append(MP_BINARY_OP_XOR); sf(2)
-    br(MP_JUMP, "after_bit")
-    labels["no_poly"] = len(code)
-    lf(2); lsi(1); code.append(MP_BINARY_OP_RSHIFT); sf(2)
-    labels["after_bit"] = len(code)
-    lf(5); lsi(1); code.append(MP_BINARY_OP_ADD); sf(5)
-    br(MP_JUMP, "inner")
-    labels["inner_end"] = len(code)
-    lf(3); lsi(1); code.append(MP_BINARY_OP_ADD); sf(3)
-    br(MP_JUMP, "outer")
-    labels["done"] = len(code)
-    lf(2); lco(0); code.append(MP_BINARY_OP_XOR); code.append(MP_RETURN_VALUE)
-
-    for pos, lbl in fixups:
-        rel = (labels[lbl] - (pos + 2)) + 0x8000
-        struct.pack_into("<H", code, pos, rel)
-
-    # Execute MicroPython reference VM
-    raw = bytes(code)
-    loc = [n_bytes, seed, 0, 0, 0, 0]
-    stk: List[int] = []
-    pc = 0
-    steps = 0
-    while pc < len(raw):
-        steps += 1
-        op = raw[pc]; pc += 1
-        if op == MP_LOAD_CONST_SMALL_INT:
-            b = raw[pc]; pc += 1
-            neg = bool(b & 0x40)
-            v = b & 0x3F
-            while b & 0x80:
-                b = raw[pc]; pc += 1
-                v = (v << 7) | (b & 0x7F)
-            stk.append((-v - 1) if neg else v)
-        elif op == MP_LOAD_CONST_OBJ:
-            stk.append(consts[raw[pc]]); pc += 1
-        elif MP_LOAD_FAST_BASE <= op < MP_LOAD_FAST_BASE + 16:
-            stk.append(loc[op - MP_LOAD_FAST_BASE])
-        elif MP_STORE_FAST_BASE <= op < MP_STORE_FAST_BASE + 16:
-            loc[op - MP_STORE_FAST_BASE] = stk.pop()
-        elif op in (MP_JUMP, MP_POP_JUMP_IF_FALSE):
-            rel = struct.unpack_from("<H", raw, pc)[0] - 0x8000; pc += 2
-            if op == MP_JUMP or not stk.pop():
-                pc += rel
-        elif op == MP_BINARY_OP_LT:
-            b = stk.pop(); a = stk.pop(); stk.append(1 if a < b else 0)
-        elif op == MP_BINARY_OP_XOR:
-            b = stk.pop(); a = stk.pop(); stk.append((a & MASK32) ^ (b & MASK32))
-        elif op == MP_BINARY_OP_AND:
-            b = stk.pop(); a = stk.pop(); stk.append((a & MASK32) & (b & MASK32))
-        elif op == MP_BINARY_OP_RSHIFT:
-            b = stk.pop(); a = stk.pop(); stk.append((a & MASK32) >> (b & 31))
-        elif op == MP_BINARY_OP_ADD:
-            b = stk.pop(); a = stk.pop(); stk.append((a + b) & MASK32)
-        elif op == MP_BINARY_OP_MUL:
-            b = stk.pop(); a = stk.pop(); stk.append((a * b) & MASK32)
-        elif op == MP_RETURN_VALUE:
-            return raw, stk.pop() & MASK32, steps
-        else:
-            raise ValueError(f"Unsupported MP_BC 0x{op:02x}")
-    raise RuntimeError("MicroPython fell off end")
-
-
 # =============================================================================
-# 4. Lua 5.4 (.luac 32b iABC/iAsBx/isJ) Emitter + Reference VM + Deopt
+# 4. Lua 5.4 (.luac 32b iABC/iAsBx/isJ) Emitter + Container Parser + VM + Deopt
 # =============================================================================
+
+LUA54_OFFSET_SC = 127  # Upstream Lua 5.4 lopcodes.h: OFFSET_sC = MAXARG_C >> 1 = 127
 
 LUA54_OP = {
     "MOVE": 0, "LOADI": 1, "LOADK": 3,
@@ -1010,6 +1173,10 @@ class Lua54Asm:
     def label(self, nm: str) -> None: self.labels[nm] = len(self.words)
     def iABC(self, op: int, a: int, b: int, c: int, k: int = 0) -> None:
         self.words.append((op & 0x7F) | ((a & 0xFF) << 7) | ((k & 1) << 15) | ((b & 0xFF) << 16) | ((c & 0xFF) << 24))
+    def iABsC(self, op: int, a: int, b: int, sc: int, k: int = 0) -> None:
+        """Encode signed C immediate in Lua 5.4 excess-127 bias (int2sC = sc + 127)."""
+        assert -127 <= sc <= 128, f"Lua 5.4 sC out of range: {sc}"
+        self.iABC(op, a, b, (sc + LUA54_OFFSET_SC) & 0xFF, k=k)
     def iABx(self, op: int, a: int, bx: int) -> None:
         self.words.append((op & 0x7F) | ((a & 0xFF) << 7) | ((bx & 0x1FFFF) << 15))
     def iAsBx(self, op: int, a: int, sbx: int) -> None:
@@ -1018,10 +1185,10 @@ class Lua54Asm:
         self.fixups.append((len(self.words), "isJ", tgt))
         self.words.append(LUA54_OP["JMP"])
     def forprep(self, a: int, tgt: str) -> None:
-        self.fixups.append((len(self.words), "Bx", tgt))
+        self.fixups.append((len(self.words), "ForPrepBx", tgt))
         self.words.append((LUA54_OP["FORPREP"] & 0x7F) | ((a & 0xFF) << 7))
     def forloop(self, a: int, tgt: str) -> None:
-        self.fixups.append((len(self.words), "Bx", tgt))
+        self.fixups.append((len(self.words), "ForLoopBx", tgt))
         self.words.append((LUA54_OP["FORLOOP"] & 0x7F) | ((a & 0xFF) << 7))
 
     def link(self) -> bytes:
@@ -1029,31 +1196,137 @@ class Lua54Asm:
             if kind == "isJ":
                 sj = self.labels[tgt] - (idx + 1)
                 self.words[idx] |= ((sj + 16777215) & 0x1FFFFFF) << 7
-            elif kind == "Bx":
-                dist = abs(self.labels[tgt] - (idx + 1))
+            elif kind == "ForPrepBx":
+                # Upstream Lua 5.4 lvm.c: FORPREP skips loop via pc += Bx + 1 (tgt = instruction after FORLOOP)
+                dist = (self.labels[tgt] - (idx + 1)) - 1
+                assert dist >= 0, f"Invalid FORPREP target '{tgt}' distance {dist}"
+                self.words[idx] |= (dist & 0x1FFFF) << 15
+            elif kind == "ForLoopBx":
+                # Upstream Lua 5.4 lvm.c: FORLOOP loops back via pc -= Bx (pc already advanced to idx + 1)
+                dist = (idx + 1) - self.labels[tgt]
+                assert dist >= 0, f"Invalid FORLOOP target '{tgt}' distance {dist}"
                 self.words[idx] |= (dist & 0x1FFFF) << 15
         return b"".join(w.to_bytes(4, "little") for w in self.words)
 
 
-def build_luac_chunk(code_bytes: bytes, consts: List[int]) -> bytes:
-    """Emit a canonical Lua 5.4 binary chunk (.luac) wrapping code & constants."""
+def _luac_dump_unsigned(x: int) -> bytes:
+    """Upstream Lua 5.4 ldump.c dumpUnsigned: big-endian 7-bit chunks with MSB=1 ONLY on final byte."""
+    assert x >= 0
+    chunks = [x & 0x7F]
+    x >>= 7
+    while x > 0:
+        chunks.append(x & 0x7F)
+        x >>= 7
+    chunks.reverse()
+    chunks[-1] |= 0x80
+    return bytes(chunks)
+
+
+def _luac_load_unsigned(data: bytes, pos: int) -> Tuple[int, int]:
+    """Upstream Lua 5.4 lundump.c loadUnsigned: decode 7-bit MSB-terminated varint."""
+    x = 0
+    while True:
+        b = data[pos]; pos += 1
+        x = (x << 7) | (b & 0x7F)
+        if b & 0x80:
+            return x, pos
+
+
+def build_luac_chunk(
+    code_bytes: bytes,
+    consts: List[Any],
+    *,
+    numparams: int = 2,
+    maxstack: int = 20,
+    source: str = "@omni.lua",
+) -> bytes:
+    """Emit a canonical Lua 5.4 binary chunk (.luac) with real 7-bit MSB-terminated varints & maxstack=20."""
     buf = bytearray(b"\x1bLua\x54\x00\x19\x93\r\n\x1a\n\x04\x08\x08")
     buf.extend(struct.pack("<qd", 0x5678, 370.5))
-    buf.extend(b"\x01\x01")  # 1 upvalue, source="@omni.lua"
-    buf.extend(struct.pack("<B", 9) + b"@omni.lua")
-    buf.extend(b"\x01\x01\x02\x00\x01")  # linedefined, lastlinedefined, nparams=2, is_vararg=0, maxstack=16
+    buf.append(1)  # sizeupvalues of main closure
+    # dumpString(source): dumpSize(len + 1) + raw bytes (no NUL)
+    src_b = source.encode("utf-8")
+    buf.extend(_luac_dump_unsigned(len(src_b) + 1))
+    buf.extend(src_b)
+    # linedefined, lastlinedefined (varints), numparams, is_vararg, maxstacksize (bytes)
+    buf.extend(_luac_dump_unsigned(1))
+    buf.extend(_luac_dump_unsigned(1))
+    buf.extend(bytes([numparams & 0xFF, 0, maxstack & 0xFF]))
+    # dumpCode: dumpInt(n_insns) + insns
     n_insns = len(code_bytes) // 4
-    buf.extend(struct.pack("<I", n_insns))
+    buf.extend(_luac_dump_unsigned(n_insns))
     buf.extend(code_bytes)
-    buf.extend(struct.pack("<I", len(consts)))
+    # dumpConstants: dumpInt(n_consts) + typed constants
+    buf.extend(_luac_dump_unsigned(len(consts)))
     for c in consts:
-        buf.append(0x03)  # LUA_VNUMINT
-        buf.extend(struct.pack("<q", c))
-    buf.extend(struct.pack("<III", 0, 0, 0))
+        if isinstance(c, int):
+            buf.append(0x03)  # LUA_VNUMINT
+            buf.extend(struct.pack("<q", c))
+        elif isinstance(c, str):
+            sb = c.encode("utf-8")
+            buf.append(0x04)  # LUA_VSHRSTR
+            buf.extend(_luac_dump_unsigned(len(sb) + 1))
+            buf.extend(sb)
+        else:
+            raise TypeError(f"Unsupported Lua 5.4 constant type: {type(c)}")
+    # dumpUpvalues(0), dumpProtos(0), dumpDebug: lineinfo(0), abslineinfo(0), locvars(0), upvalues(0)
+    for _ in range(6):
+        buf.extend(_luac_dump_unsigned(0))
     return bytes(buf)
 
 
-def exec_lua54(code: bytes, consts: List[int], reg_init: List[Any]) -> Tuple[Any, Dict[str, Any]]:
+def parse_luac_chunk(luac_bytes: bytes) -> Dict[str, Any]:
+    """Parse & validate a canonical Lua 5.4 .luac binary chunk (varints, header, code, constants)."""
+    assert luac_bytes[:15] == b"\x1bLua\x54\x00\x19\x93\r\n\x1a\n\x04\x08\x08", "Invalid Lua 5.4 header"
+    luac_int, luac_num = struct.unpack_from("<qd", luac_bytes, 15)
+    assert luac_int == 0x5678 and luac_num == 370.5, "Invalid Lua 5.4 endian/number signature"
+    pos = 31
+    main_upvals = luac_bytes[pos]; pos += 1
+    assert main_upvals == 1
+    src_sz, pos = _luac_load_unsigned(luac_bytes, pos)
+    source = "" if src_sz == 0 else luac_bytes[pos : pos + src_sz - 1].decode("utf-8")
+    if src_sz > 0:
+        pos += src_sz - 1
+    linedef, pos = _luac_load_unsigned(luac_bytes, pos)
+    lastlinedef, pos = _luac_load_unsigned(luac_bytes, pos)
+    numparams, is_vararg, maxstack = luac_bytes[pos], luac_bytes[pos + 1], luac_bytes[pos + 2]
+    pos += 3
+    assert maxstack >= 17, f"Lua 5.4 maxstack={maxstack} too small for R0..R16"
+    n_insns, pos = _luac_load_unsigned(luac_bytes, pos)
+    code = luac_bytes[pos : pos + n_insns * 4]
+    pos += n_insns * 4
+    n_consts, pos = _luac_load_unsigned(luac_bytes, pos)
+    consts: List[Any] = []
+    for _ in range(n_consts):
+        tag = luac_bytes[pos]; pos += 1
+        if tag == 0x03:  # LUA_VNUMINT
+            v, = struct.unpack_from("<q", luac_bytes, pos); pos += 8
+            consts.append(v)
+        elif tag == 0x04:  # LUA_VSHRSTR
+            slen, pos = _luac_load_unsigned(luac_bytes, pos)
+            s = "" if slen == 0 else luac_bytes[pos : pos + slen - 1].decode("utf-8")
+            if slen > 0:
+                pos += slen - 1
+            consts.append(s)
+        else:
+            raise ValueError(f"Unsupported .luac constant tag 0x{tag:02x}")
+    for _ in range(6):
+        z, pos = _luac_load_unsigned(luac_bytes, pos)
+        assert z == 0
+    assert pos == len(luac_bytes), f".luac trailing bytes: {pos} != {len(luac_bytes)}"
+    return {
+        "source": source,
+        "linedefined": linedef,
+        "lastlinedefined": lastlinedef,
+        "numparams": numparams,
+        "is_vararg": is_vararg,
+        "maxstack": maxstack,
+        "code": code,
+        "consts": consts,
+    }
+
+
+def exec_lua54(code: bytes, consts: List[Any], reg_init: List[Any]) -> Tuple[Any, Dict[str, Any]]:
     insns = [struct.unpack_from("<I", code, i)[0] for i in range(0, len(code), 4)]
     R: List[Any] = [0] * 32
     for i, val in enumerate(reg_init):
@@ -1070,6 +1343,7 @@ def exec_lua54(code: bytes, consts: List[int], reg_init: List[Any]) -> Tuple[Any
         k = (w >> 15) & 1
         b = (w >> 16) & 0xFF
         c = (w >> 24) & 0xFF
+        sc = c - LUA54_OFFSET_SC  # Official Lua 5.4 excess-127 sC = C - 127!
         bx = (w >> 15) & 0x1FFFF
         sbx = bx - 65535
         sj = ((w >> 7) & 0x1FFFFFF) - 16777215
@@ -1080,13 +1354,16 @@ def exec_lua54(code: bytes, consts: List[int], reg_init: List[Any]) -> Tuple[Any
         elif op == LUA54_OP["ADDI"]:
             tag_guards += 1
             if not isinstance(R[b], int): return ("DEOPT_TAG", {"steps": steps, "tag_guards": tag_guards, "scause": 22})
-            R[a] = (R[b] + _sext(c, 8)) & MASK32
+            R[a] = (R[b] + sc) & MASK32
         elif op == LUA54_OP["SHRI"]:
             tag_guards += 1
-            R[a] = (R[b] & MASK32) >> (c & 31)
+            if sc >= 0:
+                R[a] = (R[b] & MASK32) >> (sc & 31)
+            else:
+                R[a] = ((R[b] & MASK32) << ((-sc) & 31)) & MASK32
         elif op == LUA54_OP["SHLI"]:
             tag_guards += 1
-            R[a] = ((R[b] & MASK32) << (c & 31)) & MASK32
+            R[a] = ((sc & MASK32) << (R[b] & 31)) & MASK32
         elif op in (LUA54_OP["ADD"], LUA54_OP["SUB"], LUA54_OP["MUL"], LUA54_OP["BAND"], LUA54_OP["BOR"], LUA54_OP["BXOR"]):
             tag_guards += 1
             if not (isinstance(R[b], int) and isinstance(R[c], int)):
@@ -1125,9 +1402,9 @@ def exec_lua54(code: bytes, consts: List[int], reg_init: List[Any]) -> Tuple[Any
                 return ("DEOPT_SHAPE_MT", {"steps": steps, "ic_guards": ic_guards, "scause": 22})
             R[a] = tbl[consts[c]]
         elif op == LUA54_OP["FORPREP"]:
-            # R[a]=init, R[a+1]=limit, R[a+2]=step
+            # Official Lua 5.4 lvm.c: R[a]=init, R[a+1]=limit, R[a+2]=step; skip via pc += bx + 1!
             if R[a] > R[a + 1]:
-                pc += bx
+                pc += bx + 1
             else:
                 R[a + 3] = R[a]
         elif op == LUA54_OP["FORLOOP"]:
@@ -1159,8 +1436,8 @@ def build_lua54_corpus(golden_outputs: Dict[str, int]) -> Dict[str, Any]:
     l1.iABC(LUA54_OP["LT"], 5, 0, 0, k=0)    # if i < n_bytes else skip jmp
     l1.jmp("done")
     l1.iABC(LUA54_OP["MUL"], 10, 5, 6)
-    l1.iABC(LUA54_OP["ADDI"], 10, 10, 13)
-    l1.iABC(LUA54_OP["SHRI"], 11, 5, 2)
+    l1.iABsC(LUA54_OP["ADDI"], 10, 10, 13)   # official Lua 5.4 excess-127 sC (C = 140)
+    l1.iABsC(LUA54_OP["SHRI"], 11, 5, 2)     # official Lua 5.4 excess-127 sC (C = 129)
     l1.iABC(LUA54_OP["BXOR"], 10, 10, 11)
     l1.iABC(LUA54_OP["BAND"], 10, 10, 7)
     l1.iABC(LUA54_OP["BXOR"], 3, 3, 10)
@@ -1171,14 +1448,14 @@ def build_lua54_corpus(golden_outputs: Dict[str, int]) -> Dict[str, Any]:
     l1.forprep(12, "inner_end")
     l1.label("inner")
     l1.iABC(LUA54_OP["BAND"], 16, 3, 9)      # R16 = crc & 1 (uses VReg-Window Tile-L0!)
-    l1.iABC(LUA54_OP["SHRI"], 3, 3, 1)
+    l1.iABsC(LUA54_OP["SHRI"], 3, 3, 1)      # official Lua 5.4 excess-127 sC (C = 128)
     l1.iABC(LUA54_OP["EQ"], 16, 9, 0, k=0)   # if R16 == 1 -> skip jmp("no_poly")
     l1.jmp("no_poly")
     l1.iABC(LUA54_OP["BXOR"], 3, 3, 4)
     l1.label("no_poly")
     l1.forloop(12, "inner")
     l1.label("inner_end")
-    l1.iABC(LUA54_OP["ADDI"], 5, 5, 1)
+    l1.iABsC(LUA54_OP["ADDI"], 5, 5, 1)      # official Lua 5.4 excess-127 sC (C = 128)
     l1.jmp("outer")
     l1.label("done")
     l1.iABC(LUA54_OP["BXOR"], 3, 3, 2)
@@ -1186,7 +1463,7 @@ def build_lua54_corpus(golden_outputs: Dict[str, int]) -> Dict[str, Any]:
     code_crc = l1.link()
 
     # 2. table_field_sum_lua(R0=pts_arr, R1=n_minus_1) - 64-iteration hot loop + metatable deopt!
-    #    Matches JVM/DEX/Python/JS 64-point field-sum hot loop (>= 640 dynamic ops for warm DµC).
+    #    Matches JVM/DEX/Python/JS 64-point field-sum hot loop (>= 450 dynamic ops for warm DµC).
     l2 = Lua54Asm()
     l2.iAsBx(LUA54_OP["LOADI"], 2, 0)         # R2 = sum = 0
     l2.iAsBx(LUA54_OP["LOADI"], 3, 3)         # R3 = 3
@@ -1206,15 +1483,32 @@ def build_lua54_corpus(golden_outputs: Dict[str, int]) -> Dict[str, Any]:
     l2.iABC(LUA54_OP["RETURN1"], 2, 0, 0)
     code_tbl = l2.link()
 
-    luac_crc = build_luac_chunk(code_crc, [0xFFFFFFFF, 0xEDB88320])
-    crc_out, st_crc = exec_lua54(code_crc, consts, [64, 0x12345678])
+    # Emit canonical .luac binary chunks (7-bit MSB-terminated varints, maxstack=20) AND parse them back!
+    luac_crc = build_luac_chunk(code_crc, [0xFFFFFFFF, 0xEDB88320], numparams=2, maxstack=20)
+    luac_tbl = build_luac_chunk(code_tbl, consts, numparams=2, maxstack=20)
+    parsed_crc = parse_luac_chunk(luac_crc)
+    parsed_tbl = parse_luac_chunk(luac_tbl)
+    assert parsed_crc["code"] == code_crc and parsed_crc["maxstack"] == 20
+    assert parsed_tbl["code"] == code_tbl and parsed_tbl["consts"] == consts and parsed_tbl["maxstack"] == 20
+
+    # Execute parsed .luac bytecode & constants directly (zero container bypass!)
+    crc_out, st_crc = exec_lua54(parsed_crc["code"], parsed_crc["consts"], [64, 0x12345678])
     assert crc_out == golden_outputs["crc32"], f"Lua 5.4 crc32 mismatch: 0x{crc_out:08x}"
     pts64 = [{"x": i + 1, "y": i * 2 + 3} for i in range(64)]
-    tbl_out, st_tbl = exec_lua54(code_tbl, consts, [pts64, 63])
+    tbl_out, st_tbl = exec_lua54(parsed_tbl["code"], parsed_tbl["consts"], [pts64, 63])
     exp_pts = sum((i + 1) * 3 + (i * 2 + 3) for i in range(64)) & MASK32
     assert tbl_out == exp_pts and st_tbl["steps"] >= 450, f"Lua table_field_sum mismatch: {tbl_out} {st_tbl}"
+    # Exercise FORPREP skip path (limit < init -> pc += bx + 1 lands directly on RETURN1 returning 0!)
+    skip_out, _ = exec_lua54(parsed_tbl["code"], parsed_tbl["consts"], [pts64, -1])
+    assert skip_out == 0, f"Lua 5.4 FORPREP skip (pc += bx + 1) broken: {skip_out}"
+    # Exercise negative sC (-5) in excess-127 ADDI encoding
+    l_neg = Lua54Asm()
+    l_neg.iABsC(LUA54_OP["ADDI"], 0, 0, -5)
+    l_neg.iABC(LUA54_OP["RETURN1"], 0, 0, 0)
+    neg_out, _ = exec_lua54(l_neg.link(), [], [42])
+    assert neg_out == 37, f"Lua 5.4 negative ADDI sC broken: {neg_out}"
     pts_mt = [{"x": 10, "y": 5, "__mt": True}]
-    deopt_res, st_deopt = exec_lua54(code_tbl, consts, [pts_mt, 0])
+    deopt_res, st_deopt = exec_lua54(parsed_tbl["code"], parsed_tbl["consts"], [pts_mt, 0])
     assert deopt_res == "DEOPT_SHAPE_MT" and st_deopt["scause"] == 22
 
     return {
@@ -1222,6 +1516,12 @@ def build_lua54_corpus(golden_outputs: Dict[str, int]) -> Dict[str, Any]:
         "mode_val": "0x16",
         "luac_crc_bytes": len(luac_crc),
         "luac_crc_hex": luac_crc.hex(),
+        "luac_container_verified": {
+            "source": parsed_crc["source"],
+            "maxstack": parsed_crc["maxstack"],
+            "varint_7bit_msb_terminated": True,
+            "excess_127_sC_and_forprep_skip_verified": True,
+        },
         "code_streams": {
             "crc32_lua": code_crc.hex(),
             "table_field_sum_lua": code_tbl.hex(),

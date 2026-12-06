@@ -56,6 +56,7 @@ SPV_MAGIC = 0x07230203
 SPV_OP = {
     "OpCapability": 17,
     "OpMemoryModel": 14,
+    "OpEntryPoint": 15,
     "OpTypeVoid": 19,
     "OpTypeBool": 20,
     "OpTypeFloat": 22,
@@ -109,9 +110,11 @@ def build_spirv_divergent_shader() -> Tuple[bytes, int]:
     BOUND = 21
 
     body: List[int] = []
-    # Preamble metadata & types (<= 4 words each, except OpTypeFunction / OpFunction = 5 words)
+    # Preamble metadata & types (incl. canonical OpEntryPoint GLCompute %FN_ID "main")
     body += spv_inst(SPV_OP["OpCapability"], 1)                        # Shader
     body += spv_inst(SPV_OP["OpMemoryModel"], 0, 1)                    # Logical, GLSL450
+    # OpEntryPoint (wc=5, 20B): ExecutionModel=GLCompute(5), EntryPoint=%FN_ID, Name="main\0" (2 LE words)
+    body += spv_inst(SPV_OP["OpEntryPoint"], 5, FN_ID, 0x6E69616D, 0x00000000)
     body += spv_inst(SPV_OP["OpTypeBool"], T_BOOL)
     body += spv_inst(SPV_OP["OpTypeFloat"], T_F32, 32)
     body += spv_inst(SPV_OP["OpTypeVector"], T_VEC4, T_F32, 4)
@@ -166,12 +169,17 @@ def parse_and_exec_spirv_8lane(spv_bytes: bytes, vec4_pairs_8waves: List[List[Tu
     lbl_pc: Dict[int, int] = {}
     insns: List[Tuple[int, List[int]]] = []
     fn_entry = None
+    entry_point_info: Optional[Dict[str, Any]] = None
     while pos < len(words):
         w0 = words[pos]
         wc = (w0 >> 16) & 0xFFFF
         op = w0 & 0xFFFF
         ops = words[pos + 1 : pos + wc]
-        if op == SPV_OP["OpConstant"]:
+        if op == SPV_OP["OpEntryPoint"]:
+            name_raw = b"".join(w.to_bytes(4, "little") for w in ops[2:])
+            ep_name = name_raw.split(b"\x00", 1)[0].decode("utf-8")
+            entry_point_info = {"exec_model": ops[0], "fn_id": ops[1], "name": ep_name}
+        elif op == SPV_OP["OpConstant"]:
             consts[ops[1]] = _bits_to_f32(ops[2])
         elif op == SPV_OP["OpLabel"]:
             lbl_pc[ops[0]] = len(insns)
@@ -180,6 +188,7 @@ def parse_and_exec_spirv_8lane(spv_bytes: bytes, vec4_pairs_8waves: List[List[Tu
         insns.append((op, ops))
         pos += wc
     assert fn_entry is not None
+    assert entry_point_info is not None and entry_point_info["name"] == "main" and entry_point_info["fn_id"] == 8
 
     wave_hashes: List[int] = []
     diverge_branches = 0
@@ -317,7 +326,9 @@ def parse_and_exec_spirv_8lane(spv_bytes: bytes, vec4_pairs_8waves: List[List[Tu
 
 
 # =============================================================================
-# 2. T13B: 64-bit ML / TOSA 32xINT8 & 16xBF16 VLEN=256 Micro-Tile Descriptors
+# 2. T13B: Custom 64-bit Chimera-Omni ML Micro-Tile Descriptor IR (VLEN=256)
+#    Note: Compact 64-bit hardware tile-MAC descriptor IR inspired by TOSA
+#    GEMM/CONV2D lowered micro-kernels (NOT binary Arm TOSA FlatBuffer).
 # =============================================================================
 
 TOSA_OP = {
@@ -332,6 +343,7 @@ TOSA_OP = {
 
 
 def pack_tosa_desc(op: int, dst: int, lhs: int, rhs: int, k_iters: int, mode: int = 0, scale_imm: int = 0) -> bytes:
+    """Pack a custom 64-bit Chimera-Omni ML VLEN=256 micro-tile descriptor word."""
     assert 1 <= k_iters <= 16
     w = (
         (op & 0xFF)
@@ -350,7 +362,7 @@ def exec_tosa_tile_stream(
     int8_tiles: Dict[int, List[List[int]]],
     bf16_tiles: Dict[int, List[List[int]]],
 ) -> Dict[str, Any]:
-    """Execute 64-bit ML/TOSA VLEN=256 micro-tile stream (loop_tile_mac 1..16) and verify."""
+    """Execute custom 64-bit Chimera-Omni ML VLEN=256 micro-tile descriptor stream (loop_tile_mac 1..16)."""
     assert len(stream) % 8 == 0
     acc_i32 = {r: [0] * 32 for r in range(16)}
     acc_f32 = {r: [0.0] * 16 for r in range(16)}
@@ -461,6 +473,7 @@ def build_spirv_ml_corpus() -> Dict[str, Any]:
             "exec": spv_res,
         },
         "ml_tosa_vlen256": {
+            "ir_format": "custom_chimera_omni_64b_ml_tile_descriptor_ir",
             "bytes": len(tosa_stream),
             "desc_count": len(tosa_stream) // 8,
             "hex": tosa_stream.hex(),
@@ -503,8 +516,16 @@ def _eth(dst: bytes, src: bytes, etype: int) -> bytes:
     return dst + src + struct.pack(">H", etype)
 
 
-def _ipv4(total_len: int, proto: int, src_ip: bytes, dst_ip: bytes, bad_csum: bool = False, ver_ihl: int = 0x45) -> bytes:
-    pre = struct.pack(">BBHHHBBH4s4s", ver_ihl, 0, total_len, 0x1A2B, 0x4000, 64, proto, 0, src_ip, dst_ip)
+def _ipv4(
+    total_len: int,
+    proto: int,
+    src_ip: bytes,
+    dst_ip: bytes,
+    bad_csum: bool = False,
+    ver_ihl: int = 0x45,
+    ttl: int = 64,
+) -> bytes:
+    pre = struct.pack(">BBHHHBBH4s4s", ver_ihl, 0, total_len, 0x1A2B, 0x4000, ttl & 0xFF, proto, 0, src_ip, dst_ip)
     csum = rfc1071_checksum(pre)
     if bad_csum:
         csum ^= 0x0001
@@ -652,11 +673,11 @@ def exec_ebpf_xdp(prog: bytes, mem: Dict[int, bytes], r1_ctx: int) -> Tuple[int,
             else:
                 u = imm & MASK32
                 R[dst] = (0 if u == 0 else (R[dst] // u)) & MASK64
-        elif op == 0x47: R[dst] = (R[dst] | (imm & MASK32)) & MASK64    # or64 imm
-        elif op == 0x57: R[dst] = (R[dst] & (imm & MASK32)) & MASK64    # and64 imm
+        elif op == 0x47: R[dst] = (R[dst] | (imm & MASK64)) & MASK64    # or64 imm (RFC 9669 sext32->64)
+        elif op == 0x57: R[dst] = (R[dst] & (imm & MASK64)) & MASK64    # and64 imm (RFC 9669 sext32->64)
         elif op == 0x67: R[dst] = (R[dst] << (imm & 63)) & MASK64       # lsh64 imm
         elif op == 0x77: R[dst] = (R[dst] >> (imm & 63)) & MASK64       # rsh64 imm
-        elif op == 0xA7: R[dst] = (R[dst] ^ (imm & MASK32)) & MASK64    # xor64 imm
+        elif op == 0xA7: R[dst] = (R[dst] ^ (imm & MASK64)) & MASK64    # xor64 imm (RFC 9669 sext32->64)
         elif op == 0xAF: R[dst] = (R[dst] ^ R[src]) & MASK64            # xor64 reg
         elif op == 0x71: R[dst] = read_mem((R[src] + off) & MASK64, 1)  # ldxb
         elif op == 0x69: R[dst] = read_mem((R[src] + off) & MASK64, 2)  # ldxh
@@ -708,6 +729,33 @@ def build_p4_ebpf_corpus() -> Dict[str, Any]:
     )
     assert len(p3) == 130
 
+    # Packet 4 (P1-4): Broadcast MAC FF:FF:FF:FF:FF:FF + IPv4(20) + TCP(20) + 10B payload = 64B (hdr_len = 54)
+    p4_bcast = (
+        _eth(bytes.fromhex("ffffffffffff"), bytes.fromhex("0242ac110005"), 0x0800)
+        + _ipv4(50, 6, bytes([10, 0, 0, 1]), bytes([10, 0, 0, 2]), ttl=128)
+        + struct.pack(">HHIIHHHH", 12345, 80, 0x01020304, 0x05060708, 0x5018, 32768, 0, 0)
+        + b"BCAST_TCP!"
+    )
+    assert len(p4_bcast) == 64
+
+    # Packet 5 (P1-4): IPv6 multicast MAC 33:33:00:00:00:01 + IPv6(40) + UDP(8) + 8B payload = 70B (hdr_len = 62)
+    p5_mcast6 = (
+        _eth(bytes.fromhex("333300000001"), bytes.fromhex("0242ac110006"), 0x86DD)
+        + _ipv6(16, 17, bytes.fromhex("fe80" + "00" * 13 + "01"), bytes.fromhex("ff02" + "00" * 13 + "01"))
+        + struct.pack(">HHHH", 5353, 5353, 16, 0)
+        + b"MCASTV6!"
+    )
+    assert len(p5_mcast6) == 70
+
+    # Packet 6 (P1-4 + P2-4): eBPF-opcode-colliding MAC B7:07:69:95:05:BF + IPv4(ttl=0xFE negative byte!) + UDP(8) + 14B = 56B (hdr_len = 42)
+    p6_ebpf_mac = (
+        _eth(bytes.fromhex("b707699505bf"), bytes.fromhex("0242ac110007"), 0x0800)
+        + _ipv4(42, 17, bytes([10, 1, 2, 3]), bytes([192, 168, 10, 20]), ttl=0xFE)
+        + struct.pack(">HHHH", 40000, 53, 22, 0)
+        + b"EBPF_MAC_TEST!"
+    )
+    assert len(p6_ebpf_mac) == 56
+
     # Negative controls
     p_neg_trunc = p1[:10]
     p_neg_bad_etype = _eth(bytes.fromhex("001b21abcdef"), bytes.fromhex("0242ac110002"), 0xDEAD) + bytes(16)
@@ -725,9 +773,15 @@ def build_p4_ebpf_corpus() -> Dict[str, Any]:
     o1 = parse_p4_packet_oracle(p1)
     o2 = parse_p4_packet_oracle(p2)
     o3 = parse_p4_packet_oracle(p3)
+    o4 = parse_p4_packet_oracle(p4_bcast)
+    o5 = parse_p4_packet_oracle(p5_mcast6)
+    o6 = parse_p4_packet_oracle(p6_ebpf_mac)
     assert o1["ok"] and o1["parsed"] == ["ETH", "IPV4", "UDP"] and o1["hdr_len"] == 42 and o1["ipv4_csum_ok"]
     assert o2["ok"] and o2["parsed"] == ["ETH", "VLAN", "IPV6", "UDP", "QUIC_SHORT"] and o2["hdr_len"] == 79
     assert o3["ok"] and o3["parsed"] == ["ETH", "MPLS", "MPLS", "IPV6", "SRV6", "TCP"] and o3["hdr_len"] == 122
+    assert o4["ok"] and o4["parsed"] == ["ETH", "IPV4", "TCP"] and o4["hdr_len"] == 54 and o4["ipv4_csum_ok"]
+    assert o5["ok"] and o5["parsed"] == ["ETH", "IPV6", "UDP"] and o5["hdr_len"] == 62
+    assert o6["ok"] and o6["parsed"] == ["ETH", "IPV4", "UDP"] and o6["hdr_len"] == 42 and o6["ipv4_csum_ok"]
     assert not parse_p4_packet_oracle(p_neg_trunc)["ok"]
     assert not parse_p4_packet_oracle(p_neg_bad_etype)["ok"]
     assert not parse_p4_packet_oracle(p_neg_bad_csum)["ok"]
@@ -750,31 +804,49 @@ def build_p4_ebpf_corpus() -> Dict[str, Any]:
         ebpf_insn(0xB7, 0, 0, imm=1),               # 11: r0 = XDP_DROP(1)
         ebpf_insn(0x95, 0, 0),                      # 12: exit
     ])
-    # Full RFC 9669 eBPF XDP program using SDIV(off=1) + MOVSX8(off=8) + core XDP redirect!
+    # Full RFC 9669 eBPF XDP program using SDIV64(off=1) + MOVSX8(off=8) on BOTH positive & negative (>=0x80) bytes
+    # + 64-bit sign-extended XOR64_IMM (0xA7 imm=-1)!
     xdp_rfc9669 = b"".join([
         ebpf_insn(0x69, 2, 1, off=12),              # 0: r2 = *(u16*)(pkt + 12)
-        ebpf_insn(0x55, 2, 0, off=9, imm=0x0008),   # 1: if r2 != 0x0008 -> 11 (XDP_PASS)
-        ebpf_insn(0x71, 3, 1, off=22),              # 2: r3 = ttl
-        ebpf_insn(0xBF, 5, 3, off=8),               # 3: RFC 9669 MOVSX8: r5 = sext8(r3)
-        ebpf_insn(0xB7, 6, 0, imm=-32),             # 4: r6 = -32
-        ebpf_insn(0x37, 6, 0, off=1, imm=4),        # 5: RFC 9669 SDIV64: r6 = -32 / 4 = -8
-        ebpf_insn(0x0F, 5, 6),                      # 6: r5 = 64 + (-8) = 56
-        ebpf_insn(0x15, 5, 0, off=1, imm=56),       # 7: if r5 == 56 -> 9 (XDP_REDIRECT)
-        ebpf_insn(0x05, 0, 0, off=4),               # 8: mismatch -> 13 (XDP_DROP)
-        ebpf_insn(0xB7, 0, 0, imm=4),               # 9: r0 = XDP_REDIRECT(4)
-        ebpf_insn(0x95, 0, 0),                      # 10: exit
-        ebpf_insn(0xB7, 0, 0, imm=2),               # 11: r0 = XDP_PASS(2)
-        ebpf_insn(0x95, 0, 0),                      # 12: exit
-        ebpf_insn(0xB7, 0, 0, imm=1),               # 13: r0 = XDP_DROP(1)
-        ebpf_insn(0x95, 0, 0),                      # 14: exit
+        ebpf_insn(0x55, 2, 0, off=14, imm=0x0008),  # 1: if r2 != 0x0008 -> 16 (XDP_PASS)
+        ebpf_insn(0x71, 3, 1, off=22),              # 2: r3 = ttl (0x40 on p1, 0xFE on p6_ebpf_mac)
+        ebpf_insn(0xBF, 5, 3, off=8),               # 3: RFC 9669 MOVSX8: r5 = sext8(ttl) (+64 on p1, -2 on p6)
+        ebpf_insn(0x71, 7, 1, off=30),              # 4: r7 = dst_ip[0] (0xC0 = 192 >= 0x80 on p1 & p6!)
+        ebpf_insn(0xBF, 8, 7, off=8),               # 5: RFC 9669 MOVSX8 (neg byte!): r8 = sext8(0xC0) = -64
+        ebpf_insn(0x0F, 5, 8),                      # 6: r5 = sext8(ttl) + sext8(dst_ip[0]) (0 on p1, -66 on p6)
+        ebpf_insn(0xB7, 6, 0, imm=-32),             # 7: r6 = -32
+        ebpf_insn(0x37, 6, 0, off=1, imm=4),        # 8: RFC 9669 SDIV64: r6 = -32 / 4 = -8
+        ebpf_insn(0x0F, 5, 6),                      # 9: r5 = r5 + (-8) (-8 on p1, -74 on p6)
+        ebpf_insn(0xA7, 5, 0, imm=-1),              # 10: RFC 9669 XOR64 imm64(sext32(-1)): -8^-1=7, -74^-1=73
+        ebpf_insn(0x15, 5, 0, off=2, imm=7),        # 11: if r5 == 7  -> 14 (XDP_REDIRECT)
+        ebpf_insn(0x15, 5, 0, off=1, imm=73),       # 12: if r5 == 73 -> 14 (XDP_REDIRECT for ttl=0xFE)
+        ebpf_insn(0x05, 0, 0, off=4),               # 13: mismatch -> 18 (XDP_DROP)
+        ebpf_insn(0xB7, 0, 0, imm=4),               # 14: r0 = XDP_REDIRECT(4)
+        ebpf_insn(0x95, 0, 0),                      # 15: exit
+        ebpf_insn(0xB7, 0, 0, imm=2),               # 16: r0 = XDP_PASS(2)
+        ebpf_insn(0x95, 0, 0),                      # 17: exit
+        ebpf_insn(0xB7, 0, 0, imm=1),               # 18: r0 = XDP_DROP(1)
+        ebpf_insn(0x95, 0, 0),                      # 19: exit
     ])
+
+    # Unit self-check: RFC 9669 64-bit sign-extension of imm32 on OR64(0x47)/AND64(0x57)/XOR64(0xA7)
+    alu64_sext_test = b"".join([
+        ebpf_insn(0xB7, 0, 0, imm=0),               # r0 = 0
+        ebpf_insn(0x47, 0, 0, imm=-16),             # r0 |= sext64(-16) -> 0xFFFFFFFFFFFFFFF0
+        ebpf_insn(0x57, 0, 0, imm=-256),            # r0 &= sext64(-256) -> 0xFFFFFFFFFFFFFF00
+        ebpf_insn(0xA7, 0, 0, imm=-1),              # r0 ^= sext64(-1) -> 0x00000000000000FF
+        ebpf_insn(0x95, 0, 0),
+    ])
+    r_sext_chk, _ = exec_ebpf_xdp(alu64_sext_test, {0x1000: p1}, 0x1000)
+    assert r_sext_chk == 0xFF, f"RFC 9669 ALU64 imm sign-extension broken: 0x{r_sext_chk:016x}"
 
     r_p1_core, _ = exec_ebpf_xdp(xdp_core, {0x1000: p1}, 0x1000)
     r_p2_core, _ = exec_ebpf_xdp(xdp_core, {0x1000: p2}, 0x1000)
     r_p1_rfc, _ = exec_ebpf_xdp(xdp_rfc9669, {0x1000: p1}, 0x1000)
     r_p2_rfc, _ = exec_ebpf_xdp(xdp_rfc9669, {0x1000: p2}, 0x1000)
+    r_p6_rfc, _ = exec_ebpf_xdp(xdp_rfc9669, {0x1000: p6_ebpf_mac}, 0x1000)
     assert r_p1_core == 4 and r_p2_core == 2
-    assert r_p1_rfc == 4 and r_p2_rfc == 2
+    assert r_p1_rfc == 4 and r_p2_rfc == 2 and r_p6_rfc == 4
 
     return {
         "target_id": "T14",
@@ -783,6 +855,9 @@ def build_p4_ebpf_corpus() -> Dict[str, Any]:
             "pkt_eth_ipv4_udp": {"bytes": len(p1), "hdr_bytes": o1["hdr_len"], "hex": p1.hex(), "oracle": o1},
             "pkt_eth_vlan_ipv6_udp_quic": {"bytes": len(p2), "hdr_bytes": o2["hdr_len"], "hex": p2.hex(), "oracle": o2},
             "pkt_eth_mpls2_ipv6_srv6_tcp": {"bytes": len(p3), "hdr_bytes": o3["hdr_len"], "hex": p3.hex(), "oracle": o3},
+            "pkt_eth_bcast_ipv4_tcp": {"bytes": len(p4_bcast), "hdr_bytes": o4["hdr_len"], "hex": p4_bcast.hex(), "oracle": o4},
+            "pkt_eth_ipv6_mcast_udp": {"bytes": len(p5_mcast6), "hdr_bytes": o5["hdr_len"], "hex": p5_mcast6.hex(), "oracle": o5},
+            "pkt_eth_ebpf_colliding_mac": {"bytes": len(p6_ebpf_mac), "hdr_bytes": o6["hdr_len"], "hex": p6_ebpf_mac.hex(), "oracle": o6},
         },
         "negative_controls": {
             "truncated_eth": {"hex": p_neg_trunc.hex(), "expected_status": "need_more"},
@@ -792,14 +867,26 @@ def build_p4_ebpf_corpus() -> Dict[str, Any]:
         },
         "ebpf_programs": {
             "xdp_core_filter": {"bytes": len(xdp_core), "insn_count": len(xdp_core) // 8, "hex": xdp_core.hex(), "p1_action": r_p1_core, "p2_action": r_p2_core},
-            "xdp_rfc9669_redirect": {"bytes": len(xdp_rfc9669), "insn_count": len(xdp_rfc9669) // 8, "hex": xdp_rfc9669.hex(), "p1_action": r_p1_rfc, "p2_action": r_p2_rfc},
+            "xdp_rfc9669_redirect": {
+                "bytes": len(xdp_rfc9669),
+                "insn_count": len(xdp_rfc9669) // 8,
+                "hex": xdp_rfc9669.hex(),
+                "p1_action": r_p1_rfc,
+                "p2_action": r_p2_rfc,
+                "p6_neg_ttl_action": r_p6_rfc,
+                "neg_byte_movsx8_and_alu64_sext_verified": True,
+            },
         },
         "golden_outputs": {
             "p1_hdr_len": o1["hdr_len"],
             "p2_hdr_len": o2["hdr_len"],
             "p3_hdr_len": o3["hdr_len"],
+            "p4_bcast_hdr_len": o4["hdr_len"],
+            "p5_mcast6_hdr_len": o5["hdr_len"],
+            "p6_ebpf_mac_hdr_len": o6["hdr_len"],
             "xdp_p1_action": r_p1_rfc,
             "xdp_p2_action": r_p2_rfc,
+            "xdp_p6_neg_ttl_action": r_p6_rfc,
         },
     }
 

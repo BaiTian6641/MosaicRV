@@ -109,3 +109,53 @@ Verified live with `Lean 4.19.0` (`lean -DwarningAsError=true --stdin`, **`0 sor
 | R01 Zero-Hardcoded-ISA Compliance | `python3 -B tools/chimera/isa_oracles.py --check-r01` | **PASS** (`13` Chimera RTL files clean, `R01 = 0`) |
 | Repo Docs / Records / Isolation Gates | `make check-docs check-records check-isolation` | **PASS** (`25` docs, `186` packages / `271` cases, `11` isolation checks) |
 | Hygiene & Exclusive Ownership | `DOCS_DIFF=0`, `0` `.md` in `sim/`/`build/`, `0` commercial EDA names, `0` diff on `rtl/`, `pack_compiler.py`, & 6 frozen W24 packs | **PASS** |
+
+---
+
+## 7. Wave 25 Blast-Radius Audit (`#642`) P0 / P1 / P2 Closure (`w25-corpus-fix-neon`)
+
+- **Hardening Engineer:** `w25-corpus-fix-neon` (Gemini 4 Neon XHigh)
+- **Base Commit:** `master @ 742daf9e`
+- **Contract Alignment:** Locked `#636` binary encoding (`op=13` `cmode=0x8/0x9/0xA/0xB`, `_pack_omni_emit_op`, `idx31_is_zero` bit 24, `omni_config` hash tail) preserved 100% bit-exact; P0 `endian_be=False, be_extract=True` contract synchronized with `@w25-omni-rtl-carbon` (`#644`).
+- **Exclusive Scope Preserved:** `0` diff on `rtl/`, `products/`, `formal/`, `docs/`, `tools/chimera/pack_compiler.py`, and all 6 frozen W24 packs.
+
+### 7.1 Item-by-Item Closure Ledger (`1 P0 + 4 P1 + 5 P2 = 10/10 Closed`)
+
+| ID | Severity | Files Hardened | Fix Implemented & Live Verification Proof |
+|---|:---:|---|---|
+| **P0** | **P0** | `pack_builders.py`, `omni_pack_validator.py`, `build_omni_real_workloads.py`, `{mips64,jvm_se21,p4_ebpf}_v1.json` | Locked single-source-of-truth `endian_be=False, be_extract=True` on `mips64_v1`, `jvm_se21_v1`, and `p4_ebpf_v1` so `vm_fetch` stays strictly byte-sequential (zero 32b swizzling of variable-length JVM/P4 streams, zero MIPS64 double-swap). Implemented faithful 32b word-swizzle (`_swizzle_be32_window`) for `endian_be=True` in `omni_pack_validator.py`, added fail-closed `OmniPackError` guard rejecting `endian_be=True && be_extract=True`, exported `be_extract` in `OmniPackConfig`, and locked 3 unit self-tests in `self_test_rtl_semantics_and_existing_packs()`. |
+| **P1-1** | **P1** | `c_kernels_runner.py`, `omni_native_v2_builders.py`, `build_omni_real_workloads.py`, `aarch64_omni_v2.json` | Implemented `_link_elf_flat_image()` relocating `.text` + all aligned `SHF_ALLOC .rodata*` sections into position-independent flat executable images: **x86-64** (`1249B` `.text` + `172B` `.rodata` = `1452B` flat, **`13/13`** `PC32`/`PLT32` relocs resolved, `0` unresolved) and **AArch64** (`1104B` `.text` + `112B` `.rodata` = `1264B` flat, **`20/20`** `ADRP`/`LO12`/`CALL26` relocs resolved, `0` unresolved). Relocating AArch64 caught missing backward-`BL` (`0x95..0x97`), `B` (`0x15..0x16`), and `ADRP` (`0xB0/0xD0/0xF0`) LUT entries in `aarch64_omni_v2`, now closed to **`276/276 (100.0%)`** alongside `x86_64_omni_v2` **`324/324 (100.0%)`**. Exported `.rodata`, offsets, flat images, and `STT_FUNC` entry offsets in `omni_native_workloads.h`. **Live silicon execution verified:** BOTH flat binary images loaded into page-aligned `MAP_JIT`/`RWX` memory and executed live (AArch64 native Apple Silicon + x86-64 AVX2 via Rosetta 2), matching Spike RVA23 bit-for-bit on all 5 kernels (`crc32=0xdcf36eda`, `matvec=0xcb68e0aa`, `fsm=0xee88ad7f`, `bitmix=0x74b150f7`, `all=0x327bc3a5bfd9b05d`). |
+| **P1-2** | **P1** | `risc_binary_kernels.py`, `pack_builders.py`, `loongarch64_v1.json` | Fixed all 4 official LoongArch64 LASX `.w` opcodes (`LSX \| 0x04000000 \| (2<<15)`): `xvadd.w=0x740B0000` (`0x0E816`), `xvsub.w=0x740D0000` (`0x0E81A`), `xvmul.w=0x74850000` (`0x0E90A`), `xvmadd.w=0x74A90000` (`0x0E952`) across `LoongArchAssembler`, `LoongArch64Oracle`, and `pack_builders.py`; added `verify_lasx_opcodes()` bitfield-formula self-check, exercised `xvmul.w` live in `la_lasx_dot` (`120/120`, `34` unique templates), and verified all 4 old bogus LASX opcodes strictly `REJECT`. |
+| **P1-3** | **P1** | `risc_binary_kernels.py`, `pack_builders.py`, `mips64_v1.json` | Fixed inverted MIPS64 R6 `SELEQZ` (`(rt==0)?rs:0` $\to$ `ALU_CZERO_NEZ`) and `SELNEZ` (`(rt!=0)?rs:0` $\to$ `ALU_CZERO_EQZ`) in both `pack_builders.py` and `Mips64Oracle`. Strictly separated pure **MIPS64 R2** (`mips_r2_crc32`, `mips_r2_matvec`, `108` insns, `SPECIAL2`/delay slots) from pure **MIPS64 R6** (`mips_r6_select`, `8` insns, `seleqz`/`selnez`) into disjoint streams, verifying all 4 `(op, rt==0 / rt!=0)` combinations with non-zero `rt` (`1`, `7`) so polarity can never cancel. |
+| **P1-4** | **P1** | `pack_builders.py`, `accel_net_builders.py`, `build_omni_real_workloads.py`, `p4_ebpf_v1.json` | Eliminated the hardcoded 3-MAC-prefix (`0x00..0x02`) LUT hack in `p4_ebpf_v1`. P4 wire packets (`pkt_buf_mode=1`) enter at `ustate=0x01` (`ETH_START`) and dispatch directly to `_s_eth` regardless of MAC byte 0, while eBPF runs at `ustate=0x00` with a pure 18-entry eBPF LUT. Added 3 live verification packets (`FF:FF:FF:FF:FF:FF` broadcast IPv4+TCP, `33:33:...` IPv6 multicast UDP, `B7:07:...` eBPF-opcode-colliding MAC IPv4+UDP), proved **256/256** arbitrary MAC first-octets (`0x00..0xFF`) decode cleanly to `T_P4_ETH` at `ustate=0x01`, and verified illegal eBPF opcodes (`0x00`, `0xFF`) strictly reject at `ustate=0x00`. |
+| **P2-1** | **P2** | `managed_vm_builders.py` | Fixed JVM `point_field_sum_jvm` `j3.istore(4)` $\to$ `j3.astore(4)` (`0x3A 0x04`) and upgraded `parse_and_exec_jvm_class()` with strict JVM `I` vs `A` operand-stack/local-slot type verification from method descriptors. |
+| **P2-2** | **P2** | `managed_vm_builders.py` | Fixed Lua 5.4 `ADDI`/`SHRI`/`SHLI` excess-127 `sC = C - 127` (`iABsC`) with live negative-`sC` test (`42 + (-5) == 37`), fixed `FORPREP` `Bx` (`pc += bx + 1`) with live 0-iteration skip test, replaced `.luac` raw integer writes with canonical Lua 5.4 7-bit MSB-terminated varints + `maxstack=20`, and added `parse_luac_chunk()` so the oracle executes bytecode & constants parsed directly from the `.luac` container. |
+| **P2-3** | **P2** | `managed_vm_builders.py`, `build_omni_real_workloads.py` | Upgraded `build_valid_dex_container()` to emit spec-compliant DEX v035 (`sorted` ID tables, non-empty `proto_ids` + `type_lists`, `class_defs`, ULEB128 `class_data_item` linking every `code_item`, `map_list`, valid SHA-1 & Adler-32) and added `parse_dex_container()` so all 3 Dalvik kernels execute directly from container-parsed `code_items`. Removed the untested, non-pack-mapped MicroPython orphan stub (`_build_and_exec_micropython_crc32` / `kMicroPythonMpy`) so 100% of corpus workloads are backed by verified packs. |
+| **P2-4** | **P2** | `accel_net_builders.py`, `pack_builders.py`, `build_omni_real_workloads.py`, `spirv_ml_v1.json` | Fixed RFC 9669 64-bit sign-extension on ALU64 immediate ops (`0x47`/`0x57`/`0xA7`) in `exec_ebpf_xdp` (verified via live unit check), upgraded `xdp_rfc9669` (`20` insns) to test `MOVSX8` on negative bytes (`dst_ip[0]=0xC0=-64`, `ttl=0xFE=-2`) + `XOR64_IMM -1`, added canonical `OpEntryPoint GLCompute %8 "main"` (`0x0F`, 20B 2-chunk) to SPIR-V module + `spirv_ml_v1` LUT, and explicitly documented `TOSA_OP` (`0xE0..0xE6`) as a custom 64-bit Chimera-Omni ML micro-tile descriptor IR (not binary Arm TOSA FlatBuffer). |
+| **P2-5** | **P2** | `c_kernels_runner.py` | Fixed `Thumb2Oracle` modified-immediate `dp_op==0xA` (`ADC` $\to$ `_add_flags(..., self.C)`) + `0xB` (`SBC`) with live carry-in unit self-test, and disassembled `t2_insns` (plus `x86_insns`/`a64_insns`) directly from relocated `.text` ELF copies with byte-for-byte assertion against patched `.text`. |
+
+### 7.2 Refreshed 12-Pack Scoreboard & Verification Gates (`master @ 742daf9e` + P0/P1/P2 Closure)
+
+| Target | Pack | Mode | `pack_hash` | `endian_be`/`be_extract` | LUT | PVM | Tpls | Worst Steps | Max Chunks | Decoded Insns | Decoded Bytes (Cov) |
+|---|---|---:|---|:---:|---:|---:|---:|---:|---:|---:|---:|
+| `T02_aarch64` | `aarch64_omni_v2` | `0x1b` | `0xb60c22a9` | `F / F` | 52 | 177 | 61 | 23 | 1 | 276 | `1104/1104 (100.0%)` |
+| `T03_loongarch64` | `loongarch64_v1` | `0x10` | `0x2141c186` | `F / F` | 41 | 179 | 49 | 43 | 1 | 120 | `480/480 (100.0%)` |
+| `T04_mips64` | `mips64_v1` | `0x11` | `0x116c8424` | **`F / T`** | 12 | 112 | 28 | 38 | 1 | 116 | `464/464 (100.0%)` |
+| `T05_thumb2` | `thumb2_v1` | `0x12` | `0x7b65b343` | `F / F` | 141 | 63 | 31 | 8 | 1 | 565 | `1552/1552 (100.0%)` |
+| `T07_x86_64` | `x86_64_omni_v2` | `0x1a` | `0xb39732de` | `F / F` | 89 | 230 | 45 | 71 | 1 | 324 | `1249/1249 (100.0%)` |
+| `T08_jvm_se21` | `jvm_se21_v1` | `0x13` | `0xeaa17913` | **`F / T`** | 53 | 30 | 19 | 8 | 1 | 104 | `155/155 (100.0%)` |
+| `T09_dalvik_dex` | `dalvik_dex_v1` | `0x14` | `0x20068401` | `F / F` | 52 | 1 | 17 | 1 | 1 | 54 | `174/174 (100.0%)` |
+| `T10_python_pep659` | `python_pep659_v1` | `0x15` | `0x1afeefb1` | `F / F` | 23 | 5 | 18 | 4 | 2 | 109 | `542/542 (100.0%)` |
+| `T11_lua54` | `lua54_v1` | `0x16` | `0x6425642a` | `F / F` | 23 | 10 | 13 | 9 | 1 | 45 | `180/180 (100.0%)` |
+| `T12_js_v8` | `js_v8_v1` | `0x17` | `0xef3f98a2` | `F / F` | 40 | 52 | 17 | 8 | 1 | 101 | `219/219 (100.0%)` |
+| `T13_spirv_ml` | `spirv_ml_v1` | `0x18` | `0xa93a6a9c` | `F / F` | 30 | 43 | 18 | 18 | 2 | 39 | `496/496 (100.0%)` |
+| `T14_p4_ebpf` | `p4_ebpf_v1` | `0x19` | `0x3a6c67d6` | **`F / T`** | 18 | 163 | 21 | 42 | 1 | 69 | `665/665 (100.0%)` |
+
+All post-hardening verification gates passed live:
+- `python3 -B tools/chimera/build_omni_real_workloads.py --verify-all`: **PASS** (`14` targets, `12` Wave 25 packs `100.0%`, `6` frozen W24 packs bit-exact, live flat-image execution on Apple Silicon `arm64` + Rosetta 2 AVX2 `x86_64`)
+- 2-run SHA-256 bit-identical determinism across all `18` generated files (`corpus_json_sha256=cb02b9a7...`): **PASS** (`DETERMINISM_BIT_IDENTICAL=PASS`)
+- `clang++ -std=c++17 -Wall -Wextra -Werror -x c++-header -fsyntax-only build/w25_omni_workloads/omni_real_workloads_all.h`: **PASS** (`CLANGPP_WERROR_HEADERS=PASS`)
+- `python3 -B tools/chimera/isa_oracles.py --check-r01`: **PASS** (`13` Chimera RTL files clean)
+- `python3 -B formal/chimera_frontend/check_pack_fixtures.py`: **PASS**
+- `make check-docs check-records check-isolation`: **PASS** (`25` docs, `186` packages / `271` cases, `11` isolation checks)
+- Hygiene & Exclusive Ownership: `DOCS_DIFF=0`, `0` `.md` in `sim/`/`build/`, `0` commercial EDA names, `0` diff on `rtl/`, `products/`, `formal/`, `docs/`, `tools/chimera/pack_compiler.py`, and all 6 frozen W24 packs.

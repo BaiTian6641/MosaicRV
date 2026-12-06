@@ -83,7 +83,23 @@
     "cam_prefix_invariant_verified": true,
     "i16_cycle_check_verified": true,
     "multi_chunk_16b_streaming_verified": true,
-    "prefix_acc_rex_wrxb_verified": true
+    "prefix_acc_rex_wrxb_verified": true,
+    "double_be_swap_rejected": true,
+    "endian_be_swizzle_and_be_extract_verified": true,
+    "be_extract_only_packs_verified": {
+      "mips64_v1": {
+        "endian_be": false,
+        "be_extract": true
+      },
+      "jvm_se21_v1": {
+        "endian_be": false,
+        "be_extract": true
+      },
+      "p4_ebpf_v1": {
+        "endian_be": false,
+        "be_extract": true
+      }
+    }
   },
   "generated_cpp17_headers": [
     "build/w25_omni_workloads/omni_native_workloads.h",
@@ -113,6 +129,19 @@
       "compiler": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
       "pack": "aarch64_omni_v2 (NEW, 0x1B) + aarch64_v82a_v1 (frozen audit)",
       "text_bytes": 1104,
+      "rodata_bytes": 112,
+      "rodata_offset": 1152,
+      "flat_image_bytes": 1264,
+      "relocs_resolved": 20,
+      "unresolved_relocs": 0,
+      "live_exec_verified": true,
+      "functions": {
+        "omni_bitmanip_mix": 728,
+        "omni_crc32_bench": 0,
+        "omni_mat_vec_dot": 176,
+        "omni_run_all": 992,
+        "omni_state_fsm_crc": 460
+      },
       "insn_count": 276,
       "advsimd_insns": 27,
       "frozen_pack_audit": {
@@ -164,9 +193,9 @@
         }
       },
       "pack_decode": {
-        "pack_hash": "0x862ccb47",
-        "crc32": "0x468b3742",
-        "sha256": "47cb2c86a1975b986854889c3803d0e7fb805358b4dff57738881ac86b43e514",
+        "pack_hash": "0xb60c22a9",
+        "crc32": "0xc9a6b7e3",
+        "sha256": "a9220cb657d095933cc922d333e357ffcd5a430a6386280f3d26a8b37cd7f201",
         "mode_val": "0x1b",
         "omni_config": {
           "endian_be": false,
@@ -179,20 +208,20 @@
           "ustate_mode": 0
         },
         "utilization": {
-          "sram_lut_used": 44,
+          "sram_lut_used": 52,
           "sram_lut_capacity": 256,
           "sram_lut_breakdown": {
-            "direct_emit": 31,
+            "direct_emit": 39,
             "parsevm_imm": 13,
             "tier2_cam_prefix": 0,
             "explicit_trap": 0
           },
           "sram_lut_categories": {
             "a64_alu": 6,
-            "a64_br": 7,
+            "a64_br": 12,
             "a64_flags": 3,
             "a64_fp": 2,
-            "a64_imm": 8,
+            "a64_imm": 11,
             "a64_mem": 5,
             "a64_mul": 1,
             "a64_shift": 2,
@@ -214,7 +243,7 @@
           "emitter_prog_capacity": 1024,
           "emitter_worst_uops": 1,
           "short_expansion_max": 8,
-          "total_mapped_opcodes": 44,
+          "total_mapped_opcodes": 52,
           "binary_bytes": 5022
         },
         "signature_verified": true,
@@ -304,12 +333,19 @@
           "udf_0x00000000": "reject"
         }
       },
-      "w25_1_alignment_note": "Frozen W24 aarch64_v82a_v1 remains untouched (48.91%, 135/276 insns); new Wave 25 aarch64_omni_v2 (0x1B) uses idx31_is_zero + sub-opcode ParseVM to reach 100.0% (276/276 insns, 1104/1104B)."
+      "w25_1_alignment_note": "Frozen W24 aarch64_v82a_v1 remains untouched; new Wave 25 aarch64_omni_v2 (0x1B) decodes 100.0% (276/276 insns, 1104/1104B) of the relocated flat executable image (20/20 ADRP/LO12/BL relocs resolved, 112B .rodata, live-verified on Apple Silicon)."
     },
     "T03_loongarch64": {
       "pack": "loongarch64_v1 (NEW, 0x10)",
-      "text_bytes": 472,
-      "insn_count": 118,
+      "text_bytes": 480,
+      "insn_count": 120,
+      "lasx_opcodes_verified": {
+        "xvadd.w": "0x740b0000",
+        "xvsub.w": "0x740d0000",
+        "xvmul.w": "0x74850000",
+        "xvmadd.w": "0x74a90000",
+        "xvxor.v": "0x75270000"
+      },
       "kernels": {
         "la_crc32": {
           "off": 0,
@@ -323,25 +359,25 @@
         },
         "la_lasx_dot": {
           "off": 412,
-          "out_hex": "0x00000090",
+          "out_hex": "0x00000099",
           "lanes": [
-            528,
-            640,
-            720,
-            768,
-            784,
-            768,
-            720,
-            640
+            561,
+            680,
+            765,
+            816,
+            833,
+            816,
+            765,
+            680
           ],
-          "steps": 106
+          "steps": 108
         }
       },
       "golden_matched": true,
       "pack_decode": {
-        "pack_hash": "0xd6e0134e",
-        "crc32": "0xd2458e10",
-        "sha256": "4e13e0d61faee49332c3cce4ab2a675cfcf72beab304066dacb0b63c7277ee06",
+        "pack_hash": "0x2141c186",
+        "crc32": "0x3efa4f9d",
+        "sha256": "86c14121fe9cf553d5e39318438147a206eb63e319c980a1115fc171e1191be1",
         "mode_val": "0x10",
         "omni_config": {
           "endian_be": false,
@@ -387,23 +423,23 @@
           "binary_bytes": 4851
         },
         "signature_verified": true,
-        "total_stream_bytes": 472,
-        "total_decoded_bytes": 472,
-        "total_decoded_insns": 118,
+        "total_stream_bytes": 480,
+        "total_decoded_bytes": 480,
+        "total_decoded_insns": 120,
         "overall_coverage_pct": 100.0,
         "streams": {
           "la64_all": {
-            "stream_bytes": 472,
-            "decoded_bytes": 472,
-            "insn_count": 118,
+            "stream_bytes": 480,
+            "decoded_bytes": 480,
+            "insn_count": 120,
             "coverage_pct": 100.0,
             "max_parse_steps": 43,
             "max_chunks": 1,
             "tiers": {
               "lut_emit": 22,
-              "parsevm": 96
+              "parsevm": 98
             },
-            "unique_templates": 33,
+            "unique_templates": 34,
             "template_hist": {
               "T_LA_ADDI_W": 9,
               "T_LA_ADD_W": 2,
@@ -432,43 +468,60 @@
               "T_LA_SRL_W": 2,
               "T_LA_SUB_W": 3,
               "T_LA_XOR": 12,
-              "T_LA_XVADD_W": 1,
+              "T_LA_XVADD_W": 2,
               "T_LA_XVLD": 2,
               "T_LA_XVMADD_W": 1,
+              "T_LA_XVMUL_W": 1,
               "T_LA_XVST": 1,
               "T_LA_XVSUB_W": 1,
               "T_LA_XVXOR_V": 1
             }
           }
+        },
+        "negative_controls_verified": {
+          "bogus_lasx_opcodes_rejected": 4
         }
       }
     },
     "T04_mips64": {
       "pack": "mips64_v1 (NEW, 0x11)",
-      "text_bytes": 444,
-      "insn_count": 111,
+      "isa_separation_note": "R2 (SPECIAL2 mul/clz, dmult/mflo, delay slots) and R6 (seleqz/selnez) strictly separated into disjoint binary streams.",
+      "text_bytes": 432,
+      "insn_count": 108,
+      "r6_code_bytes": 32,
+      "r6_insn_count": 8,
       "kernels": {
-        "mips_crc32": {
+        "mips_r2_crc32": {
+          "isa_profile": "MIPS64_R2",
           "off": 0,
           "out_hex": "0xdcf36eda",
           "steps": 4750,
           "delay_slots_executed": 512
         },
-        "mips_matvec": {
+        "mips_r2_matvec": {
+          "isa_profile": "MIPS64_R2",
           "off": 128,
           "out_hex": "0xcb68e0aa",
-          "steps": 11029,
+          "steps": 11026,
           "delay_slots_executed": 577
+        },
+        "mips_r6_select": {
+          "isa_profile": "MIPS64_R6",
+          "off": 0,
+          "cmov_cond0_hex": "0x11112222",
+          "cmov_cond1_hex": "0x33334444",
+          "cmov_cond7_hex": "0x33334444",
+          "nonzero_rt_polarity_verified": true
         }
       },
       "golden_matched": true,
       "pack_decode": {
-        "pack_hash": "0x89e65969",
-        "crc32": "0xcbdb9604",
-        "sha256": "6959e68941461c594e2ecd51a37cfe6a5311206d4174fd8cfef36d0d563fbb2c",
+        "pack_hash": "0x116c8424",
+        "crc32": "0xaadffa26",
+        "sha256": "24846c119e494add237705cf73e867f0545bed3db892b5e90aa910239c9d2feb",
         "mode_val": "0x11",
         "omni_config": {
-          "endian_be": true,
+          "endian_be": false,
           "pkt_buf_mode": false,
           "pkt_fast": false,
           "be_extract": true,
@@ -508,26 +561,26 @@
           "emitter_worst_uops": 1,
           "short_expansion_max": 8,
           "total_mapped_opcodes": 12,
-          "binary_bytes": 3898
+          "binary_bytes": 3899
         },
         "signature_verified": true,
-        "total_stream_bytes": 444,
-        "total_decoded_bytes": 444,
-        "total_decoded_insns": 111,
+        "total_stream_bytes": 464,
+        "total_decoded_bytes": 464,
+        "total_decoded_insns": 116,
         "overall_coverage_pct": 100.0,
         "streams": {
-          "mips64_all": {
-            "stream_bytes": 444,
-            "decoded_bytes": 444,
-            "insn_count": 111,
+          "mips64_r2": {
+            "stream_bytes": 432,
+            "decoded_bytes": 432,
+            "insn_count": 108,
             "coverage_pct": 100.0,
-            "max_parse_steps": 37,
+            "max_parse_steps": 33,
             "max_chunks": 1,
             "tiers": {
-              "parsevm": 100,
+              "parsevm": 97,
               "ustate_set": 11
             },
-            "unique_templates": 27,
+            "unique_templates": 25,
             "template_hist": {
               "T_MIPS_ADDIU": 11,
               "T_MIPS_ADDU": 5,
@@ -546,16 +599,33 @@
               "T_MIPS_MFLO": 1,
               "T_MIPS_MUL": 5,
               "T_MIPS_NOP": 4,
-              "T_MIPS_OR": 2,
+              "T_MIPS_OR": 1,
               "T_MIPS_ORI": 21,
-              "T_MIPS_SELEQZ": 1,
-              "T_MIPS_SELNEZ": 1,
               "T_MIPS_SLL": 5,
               "T_MIPS_SRA": 1,
               "T_MIPS_SRL": 3,
               "T_MIPS_SUBU": 1,
               "T_MIPS_SW": 4,
               "T_MIPS_XOR": 7
+            }
+          },
+          "mips64_r6_select": {
+            "stream_bytes": 32,
+            "decoded_bytes": 32,
+            "insn_count": 8,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 38,
+            "max_chunks": 1,
+            "tiers": {
+              "parsevm": 5,
+              "ustate_set": 3
+            },
+            "unique_templates": 4,
+            "template_hist": {
+              "T_MIPS_JR_DEFER": 3,
+              "T_MIPS_OR": 1,
+              "T_MIPS_SELEQZ": 2,
+              "T_MIPS_SELNEZ": 2
             }
           }
         },
@@ -568,6 +638,8 @@
       "compiler": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
       "pack": "thumb2_v1 (NEW, 0x12)",
       "text_bytes": 1552,
+      "relocs_resolved": 4,
+      "unresolved_relocs": 0,
       "insn_count": 565,
       "insns_16b": 354,
       "insns_32b": 211,
@@ -755,6 +827,19 @@
       "compiler": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
       "pack": "x86_64_omni_v2 (NEW, 0x1A) + x86_64_modern_v1 (frozen audit)",
       "text_bytes": 1249,
+      "rodata_bytes": 172,
+      "rodata_offset": 1280,
+      "flat_image_bytes": 1452,
+      "relocs_resolved": 13,
+      "unresolved_relocs": 0,
+      "live_exec_verified": true,
+      "functions": {
+        "omni_bitmanip_mix": 880,
+        "omni_crc32_bench": 0,
+        "omni_mat_vec_dot": 208,
+        "omni_run_all": 1152,
+        "omni_state_fsm_crc": 592
+      },
       "insn_count": 324,
       "avx_sse_insns": 56,
       "frozen_pack_audit": {
@@ -936,7 +1021,7 @@
           "illegal_0x06": "reject"
         }
       },
-      "w25_1_alignment_note": "Frozen W24 x86_64_modern_v1 remains untouched (55.72%, 197/324 insns); new Wave 25 x86_64_omni_v2 (0x1A) adds full ModR/M+SIB+RIP-rel, PREFIX_ACC REX.WRXB, SUB_LUT ALU/stack, and VEX2/VEX3 AVX2 (vec_vlen256=True) to reach 100.0% (324/324 insns, 1249/1249B) while trapping EVEX 0x62."
+      "w25_1_alignment_note": "Frozen W24 x86_64_modern_v1 remains untouched; new Wave 25 x86_64_omni_v2 (0x1A) decodes 100.0% (324/324 insns, 1249/1249B) of the relocated flat executable image (13/13 PC32/PLT32 relocs resolved, 172B .rodata, live-verified via Rosetta 2 AVX2) while trapping EVEX 0x62."
     },
     "T08_jvm_se21": {
       "pack": "jvm_se21_v1 (NEW, 0x13)",
@@ -965,12 +1050,12 @@
         }
       },
       "pack_decode": {
-        "pack_hash": "0xc065f184",
-        "crc32": "0x718de403",
-        "sha256": "84f165c0dfa05affef13b5b49472997295d4baa6ff9190fda775d6087a89cd2a",
+        "pack_hash": "0xeaa17913",
+        "crc32": "0x1cf27ae2",
+        "sha256": "1379a1ea13aef8561ab47bae8c9c90c1e183bad7004f89db29ad51727ee467b9",
         "mode_val": "0x13",
         "omni_config": {
-          "endian_be": true,
+          "endian_be": false,
           "pkt_buf_mode": false,
           "pkt_fast": false,
           "be_extract": true,
@@ -1012,7 +1097,7 @@
           "emitter_worst_uops": 2,
           "short_expansion_max": 8,
           "total_mapped_opcodes": 53,
-          "binary_bytes": 3093
+          "binary_bytes": 3094
         },
         "signature_verified": true,
         "total_stream_bytes": 155,
@@ -1107,7 +1192,17 @@
     },
     "T09_dalvik_dex": {
       "pack": "dalvik_dex_v1 (NEW, 0x14)",
-      "dex_bytes": 491,
+      "dex_bytes": 860,
+      "dex_container_verified": {
+        "class_name": "LOmniDex;",
+        "proto_count": 3,
+        "class_defs_count": 1,
+        "linked_methods": [
+          "array_dot_spill_dex",
+          "crc32_dex",
+          "point_iget_dex"
+        ]
+      },
       "primitive_tag_guards": 0,
       "golden_outputs": {
         "crc32_hex": "0xdcf36eda",
@@ -1320,18 +1415,11 @@
           ]
         }
       },
-      "micropython_mpy": {
-        "bytecode_bytes": 89,
-        "steps": 11491,
-        "crc32_hex": "0xdcf36eda",
-        "alignment_note": "MicroPython MP_BC_* opcodes share byte-0 space with CPython 3.14 PEP 659 and swap cleanly via 1.5 KiB pack load."
-      },
       "golden_outputs": {
         "crc32_hex": "0xdcf36eda",
         "dot_loop": 129408,
         "point_attr_sum": 10464,
-        "poly_deopt_float": 4.0,
-        "micropython_crc32_hex": "0xdcf36eda"
+        "poly_deopt_float": 4.0
       },
       "deopt_case": {
         "function": "poly_add_py",
@@ -1511,7 +1599,13 @@
     },
     "T11_lua54": {
       "pack": "lua54_v1 (NEW, 0x16)",
-      "luac_crc_bytes": 210,
+      "luac_crc_bytes": 197,
+      "luac_container_verified": {
+        "source": "@omni.lua",
+        "maxstack": 20,
+        "varint_7bit_msb_terminated": true,
+        "excess_127_sC_and_forprep_skip_verified": true
+      },
       "golden_outputs": {
         "crc32_hex": "0xdcf36eda",
         "table_field_sum": 10464,
@@ -1818,8 +1912,8 @@
     },
     "T13_spirv_ml": {
       "pack": "spirv_ml_v1 (NEW, 0x18)",
-      "spirv_bytes": 404,
-      "spirv_insns": 29,
+      "spirv_bytes": 424,
+      "spirv_insns": 30,
       "spirv_exec": {
         "wave_hashes_hex": [
           "0x173604c7",
@@ -1836,6 +1930,7 @@
         "divergent_branches": 8,
         "steps": 120
       },
+      "ml_tile_ir_format": "custom_chimera_omni_64b_ml_tile_descriptor_ir",
       "ml_tosa_bytes": 72,
       "ml_tosa_descs": 9,
       "ml_tosa_exec": {
@@ -1861,9 +1956,9 @@
         "tosa_mac_ops": 1152
       },
       "pack_decode": {
-        "pack_hash": "0xe72db905",
-        "crc32": "0x1411cf84",
-        "sha256": "05b92de79d2343c96883fce0e07578642ae4a11fa81352c8d374017d11183d2c",
+        "pack_hash": "0xa93a6a9c",
+        "crc32": "0xe75aa746",
+        "sha256": "9c6a3aa9f6c59baa5f36535082ca85c746f12073e7eb1f289b9ac40185c947b7",
         "mode_val": "0x18",
         "omni_config": {
           "endian_be": false,
@@ -1876,11 +1971,11 @@
           "ustate_mode": 3
         },
         "utilization": {
-          "sram_lut_used": 29,
+          "sram_lut_used": 30,
           "sram_lut_capacity": 256,
           "sram_lut_breakdown": {
             "direct_emit": 12,
-            "parsevm_imm": 17,
+            "parsevm_imm": 18,
             "tier2_cam_prefix": 0,
             "explicit_trap": 0
           },
@@ -1888,7 +1983,7 @@
             "spv_cfg": 5,
             "spv_fp": 4,
             "spv_hdr": 1,
-            "spv_meta": 8,
+            "spv_meta": 9,
             "spv_simt": 4,
             "tosa_ctrl": 1,
             "tosa_mem": 2,
@@ -1908,24 +2003,24 @@
           "emitter_prog_capacity": 1024,
           "emitter_worst_uops": 1,
           "short_expansion_max": 8,
-          "total_mapped_opcodes": 29,
+          "total_mapped_opcodes": 30,
           "binary_bytes": 3172
         },
         "signature_verified": true,
-        "total_stream_bytes": 476,
-        "total_decoded_bytes": 476,
-        "total_decoded_insns": 38,
+        "total_stream_bytes": 496,
+        "total_decoded_bytes": 496,
+        "total_decoded_insns": 39,
         "overall_coverage_pct": 100.0,
         "streams": {
           "spirv_shader": {
-            "stream_bytes": 404,
-            "decoded_bytes": 404,
-            "insn_count": 29,
+            "stream_bytes": 424,
+            "decoded_bytes": 424,
+            "insn_count": 30,
             "coverage_pct": 100.0,
             "max_parse_steps": 18,
             "max_chunks": 2,
             "tiers": {
-              "parsevm": 20,
+              "parsevm": 21,
               "lut_emit": 9
             },
             "unique_templates": 11,
@@ -1938,7 +2033,7 @@
               "T_SPV_HDR": 1,
               "T_SPV_LABEL": 4,
               "T_SPV_MERGE_BR": 4,
-              "T_SPV_META": 9,
+              "T_SPV_META": 10,
               "T_SPV_PHI": 1,
               "T_SPV_RET": 2
             }
@@ -2037,6 +2132,63 @@
             "dport": 8080,
             "quic_dcid": null
           }
+        },
+        "pkt_eth_bcast_ipv4_tcp": {
+          "bytes": 64,
+          "hdr_bytes": 54,
+          "oracle": {
+            "ok": true,
+            "parsed": [
+              "ETH",
+              "IPV4",
+              "TCP"
+            ],
+            "hdr_len": 54,
+            "vlan_id": null,
+            "mpls_labels": [],
+            "ipv4_csum_ok": true,
+            "srv6_segs": 0,
+            "dport": 80,
+            "quic_dcid": null
+          }
+        },
+        "pkt_eth_ipv6_mcast_udp": {
+          "bytes": 70,
+          "hdr_bytes": 62,
+          "oracle": {
+            "ok": true,
+            "parsed": [
+              "ETH",
+              "IPV6",
+              "UDP"
+            ],
+            "hdr_len": 62,
+            "vlan_id": null,
+            "mpls_labels": [],
+            "ipv4_csum_ok": null,
+            "srv6_segs": 0,
+            "dport": 5353,
+            "quic_dcid": null
+          }
+        },
+        "pkt_eth_ebpf_colliding_mac": {
+          "bytes": 56,
+          "hdr_bytes": 42,
+          "oracle": {
+            "ok": true,
+            "parsed": [
+              "ETH",
+              "IPV4",
+              "UDP"
+            ],
+            "hdr_len": 42,
+            "vlan_id": null,
+            "mpls_labels": [],
+            "ipv4_csum_ok": true,
+            "srv6_segs": 0,
+            "dport": 53,
+            "quic_dcid": null
+          }
         }
       },
       "ebpf_programs": {
@@ -2047,18 +2199,24 @@
           "p2_action": 2
         },
         "xdp_rfc9669_redirect": {
-          "bytes": 120,
-          "insn_count": 15,
+          "bytes": 160,
+          "insn_count": 20,
           "p1_action": 4,
-          "p2_action": 2
+          "p2_action": 2,
+          "p6_neg_ttl_action": 4,
+          "neg_byte_movsx8_and_alu64_sext_verified": true
         }
       },
       "golden_outputs": {
         "p1_hdr_len": 42,
         "p2_hdr_len": 79,
         "p3_hdr_len": 122,
+        "p4_bcast_hdr_len": 54,
+        "p5_mcast6_hdr_len": 62,
+        "p6_ebpf_mac_hdr_len": 42,
         "xdp_p1_action": 4,
-        "xdp_p2_action": 2
+        "xdp_p2_action": 2,
+        "xdp_p6_neg_ttl_action": 4
       },
       "ebpf_core_v1_audit": {
         "pack_name": "ebpf_core_v1",
@@ -2068,12 +2226,12 @@
         "coverage_pct": 100.0
       },
       "pack_decode": {
-        "pack_hash": "0x1499bf56",
-        "crc32": "0xda0edf04",
-        "sha256": "56bf9914142a2b708d98413f44dca613d54035a8fa391697f47b434e0c9f8f9c",
+        "pack_hash": "0x3a6c67d6",
+        "crc32": "0x21be7b8f",
+        "sha256": "d6676c3a1b6fdd72943779746563c86c313d6cf6036af848927dff4dea0fd40a",
         "mode_val": "0x19",
         "omni_config": {
-          "endian_be": true,
+          "endian_be": false,
           "pkt_buf_mode": true,
           "pkt_fast": true,
           "be_extract": true,
@@ -2083,11 +2241,11 @@
           "ustate_mode": 3
         },
         "utilization": {
-          "sram_lut_used": 21,
+          "sram_lut_used": 18,
           "sram_lut_capacity": 256,
           "sram_lut_breakdown": {
             "direct_emit": 0,
-            "parsevm_imm": 21,
+            "parsevm_imm": 18,
             "tier2_cam_prefix": 0,
             "explicit_trap": 0
           },
@@ -2095,16 +2253,15 @@
             "bpf_alu": 9,
             "bpf_br": 4,
             "bpf_mem": 3,
-            "bpf_rfc9669": 2,
-            "p4_hdr": 3
+            "bpf_rfc9669": 2
           },
           "cam_used": 0,
           "cam_capacity": 32,
           "parsevm_used": 163,
           "parsevm_capacity": 256,
-          "parsevm_entry_points": 3,
+          "parsevm_entry_points": 2,
           "parsevm_leb128_ops": 0,
-          "parsevm_worst_steps": 40,
+          "parsevm_worst_steps": 42,
           "parsevm_step_budget": 128,
           "templates_used": 21,
           "templates_capacity": 256,
@@ -2112,13 +2269,13 @@
           "emitter_prog_capacity": 1024,
           "emitter_worst_uops": 1,
           "short_expansion_max": 8,
-          "total_mapped_opcodes": 21,
-          "binary_bytes": 4184
+          "total_mapped_opcodes": 18,
+          "binary_bytes": 4185
         },
         "signature_verified": true,
-        "total_stream_bytes": 467,
-        "total_decoded_bytes": 467,
-        "total_decoded_insns": 50,
+        "total_stream_bytes": 665,
+        "total_decoded_bytes": 665,
+        "total_decoded_insns": 69,
         "overall_coverage_pct": 100.0,
         "streams": {
           "pkt_eth_ipv4_udp": {
@@ -2126,7 +2283,7 @@
             "decoded_bytes": 42,
             "insn_count": 4,
             "coverage_pct": 100.0,
-            "max_parse_steps": 40,
+            "max_parse_steps": 42,
             "max_chunks": 1,
             "tiers": {
               "ustate_set": 4
@@ -2144,7 +2301,7 @@
             "decoded_bytes": 79,
             "insn_count": 7,
             "coverage_pct": 100.0,
-            "max_parse_steps": 40,
+            "max_parse_steps": 42,
             "max_chunks": 1,
             "tiers": {
               "ustate_set": 7
@@ -2165,7 +2322,7 @@
             "decoded_bytes": 122,
             "insn_count": 11,
             "coverage_pct": 100.0,
-            "max_parse_steps": 39,
+            "max_parse_steps": 41,
             "max_chunks": 1,
             "tiers": {
               "ustate_set": 11
@@ -2181,6 +2338,62 @@
               "T_P4_SRV6_SID": 2,
               "T_P4_TCP_A": 1,
               "T_P4_TCP_B": 1
+            }
+          },
+          "pkt_eth_bcast_ipv4_tcp": {
+            "stream_bytes": 64,
+            "decoded_bytes": 54,
+            "insn_count": 5,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 41,
+            "max_chunks": 1,
+            "tiers": {
+              "ustate_set": 5
+            },
+            "unique_templates": 5,
+            "template_hist": {
+              "T_P4_ETH": 1,
+              "T_P4_IPV4_A": 1,
+              "T_P4_IPV4_B_CSUM": 1,
+              "T_P4_TCP_A": 1,
+              "T_P4_TCP_B": 1
+            }
+          },
+          "pkt_eth_ipv6_mcast_udp": {
+            "stream_bytes": 70,
+            "decoded_bytes": 62,
+            "insn_count": 5,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 39,
+            "max_chunks": 1,
+            "tiers": {
+              "ustate_set": 5
+            },
+            "unique_templates": 5,
+            "template_hist": {
+              "T_P4_ETH": 1,
+              "T_P4_IPV6_A": 1,
+              "T_P4_IPV6_B": 1,
+              "T_P4_IPV6_C": 1,
+              "T_P4_UDP": 1
+            }
+          },
+          "pkt_eth_ebpf_colliding_mac": {
+            "stream_bytes": 56,
+            "decoded_bytes": 42,
+            "insn_count": 4,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 39,
+            "max_chunks": 1,
+            "tiers": {
+              "ustate_set": 4
+            },
+            "unique_templates": 4,
+            "template_hist": {
+              "T_P4_ETH": 1,
+              "T_P4_IPV4_A": 1,
+              "T_P4_IPV4_B_CSUM": 1,
+              "T_P4_UDP": 1
             }
           },
           "xdp_core_filter": {
@@ -2203,34 +2416,36 @@
             }
           },
           "xdp_rfc9669_redirect": {
-            "stream_bytes": 120,
-            "decoded_bytes": 120,
-            "insn_count": 15,
+            "stream_bytes": 160,
+            "decoded_bytes": 160,
+            "insn_count": 20,
             "coverage_pct": 100.0,
             "max_parse_steps": 4,
             "max_chunks": 1,
             "tiers": {
-              "parsevm": 15
+              "parsevm": 20
             },
             "unique_templates": 7,
             "template_hist": {
-              "T_BPF_ALU64": 5,
+              "T_BPF_ALU64": 7,
               "T_BPF_EXIT": 3,
               "T_BPF_JA": 1,
-              "T_BPF_JCC": 2,
-              "T_BPF_LDX": 2,
-              "T_BPF_MOVSX_RFC9669": 1,
+              "T_BPF_JCC": 3,
+              "T_BPF_LDX": 3,
+              "T_BPF_MOVSX_RFC9669": 2,
               "T_BPF_SDIV_RFC9669": 1
             }
           }
         },
-        "total_wire_plus_bpf_bytes": 508,
+        "total_wire_plus_bpf_bytes": 738,
+        "arbitrary_mac_256_verified": true,
         "negative_controls_verified": {
           "truncated_eth": "need_more",
           "bad_ethertype": "reject",
           "bad_ipv4_ihl": "reject",
           "bad_ipv4_csum": "T_P4_IPV4_B_CSUM:rfc1071_verify=False",
-          "illegal_opcode_0xff": "reject"
+          "illegal_ebpf_opcode_0xff": "reject",
+          "illegal_ebpf_opcode_0x00": "reject"
         }
       }
     }
