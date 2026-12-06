@@ -595,21 +595,82 @@ module mosaic_vec_lsu #(
   // EEW=SEW load. `exec_eew_i == 0` means the port was not driven (the
   // EEW = SEW identity the other mode cases rely on).
   logic [2:0]  eff_eew_l2;
+  int          eff_emul_int;
   logic [3:0]  eff_emul_exp;
   logic [4:0]  eff_data_reg;
   logic [4:0]  eff_group_regs;
   logic        eff_data_group_illegal;
+  logic [3:0]  eff_nf_eff;
+  int          eff_seg_total_regs;
+  logic        eff_seg_illegal;
+  logic        eff_whole_illegal;
+  int          eff_idx_emul_int;
+  logic [4:0]  eff_idx_group_regs;
+  int          eff_data_end;
+  int          eff_idx_end;
+  logic        eff_idx_overlap;
+  logic        eff_idx_illegal;
   always_comb begin
-    eff_eew_l2  = (exec_eew_i != 0) ? exec_eew_i : cfg_vsew[2:0];
-    eff_emul_exp = nm_e4(cfg_lmul_exp);
-    if ((exec_mode_i != LM_WHOLE) && (exec_mode_i != LM_MASK)) begin
-      eff_emul_exp = nm_e4(cfg_lmul_exp + int'(eff_eew_l2) - int'(cfg_vsew));
+    eff_eew_l2 = (exec_mode_i == LM_MASK) ? 3'd3
+               : ((exec_eew_i != 0) ? exec_eew_i : cfg_vsew[2:0]);
+    if ((exec_mode_i == LM_WHOLE) || (exec_mode_i == LM_MASK)) begin
+      eff_emul_int = 0;
+    end else begin
+      eff_emul_int = cfg_lmul_exp + int'(eff_eew_l2) - int'(cfg_vsew);
     end
+    eff_emul_exp = nm_e4(eff_emul_int);
     eff_data_reg = exec_we_i ? exec_data_i : exec_vd_i;
-    eff_group_regs = eff_emul_exp[3] ? 5'd1 : (5'd1 << eff_emul_exp[2:0]);
-    eff_data_group_illegal = (nm_i4(eff_emul_exp) < -3) ||
-        (nm_i4(eff_emul_exp) > 3) ||
-        ((eff_data_reg & (eff_group_regs - 5'd1)) != 0);
+    eff_group_regs = (eff_emul_int < 0) ? 5'd1
+                   : (eff_emul_int > 3) ? 5'd16
+                   : (5'd1 << eff_emul_exp[1:0]);
+    eff_data_group_illegal = (eff_emul_int < -3) ||
+        (eff_emul_int > 3) ||
+        ((eff_data_reg & (eff_group_regs - 5'd1)) != 5'd0);
+
+    eff_nf_eff         = (exec_nf_i == 4'd0) ? 4'd1 : exec_nf_i;
+    eff_seg_total_regs = int'(eff_nf_eff) * int'(eff_group_regs);
+    eff_seg_illegal    = ((exec_mode_i == LM_SEG_UNIT) ||
+                          (exec_mode_i == LM_SEG_STRIDED) ||
+                          (exec_mode_i == LM_SEG_INDEXED)) &&
+                         ((exec_nf_i > 4'd8) ||
+                          (eff_seg_total_regs > 8) ||
+                          ((int'(eff_data_reg) + eff_seg_total_regs) > 32) ||
+                          (!exec_we_i && exec_mask_en_i && (eff_data_reg == 5'd0)));
+
+    eff_whole_illegal  = (exec_mode_i == LM_WHOLE) &&
+                         (!((exec_nf_i == 4'd1) || (exec_nf_i == 4'd2) ||
+                            (exec_nf_i == 4'd4) || (exec_nf_i == 4'd8)) ||
+                          (eff_eew_l2 < 3'd3) || (eff_eew_l2 > 3'd6) ||
+                          ((1 << int'(eff_eew_l2)) > int'(ELEN)) ||
+                          ((eff_data_reg & (5'(exec_nf_i) - 5'd1)) != 5'd0));
+
+    eff_idx_emul_int   = cfg_lmul_exp + int'(exec_idx_sew_i) - int'(cfg_vsew);
+    eff_idx_group_regs = (eff_idx_emul_int < 0) ? 5'd1
+                       : (eff_idx_emul_int > 3) ? 5'd16
+                       : (5'd1 << eff_idx_emul_int[1:0]);
+    eff_data_end       = int'(eff_data_reg) +
+                         ((exec_mode_i == LM_SEG_INDEXED) ? eff_seg_total_regs
+                                                          : int'(eff_group_regs));
+    eff_idx_end        = int'(exec_index_i) + int'(eff_idx_group_regs);
+    eff_idx_overlap    = (int'(eff_data_reg) < eff_idx_end) &&
+                         (int'(exec_index_i) < eff_data_end);
+    eff_idx_illegal    = 1'b0;
+    if ((exec_mode_i == LM_INDEXED) || (exec_mode_i == LM_SEG_INDEXED)) begin
+      if ((int'(exec_idx_sew_i) < 3) || (int'(exec_idx_sew_i) > 6) ||
+          (eff_idx_emul_int < -3) || (eff_idx_emul_int > 3) ||
+          ((exec_index_i & (eff_idx_group_regs - 5'd1)) != 5'd0)) begin
+        eff_idx_illegal = 1'b1;
+      end else if (!exec_we_i && eff_idx_overlap) begin
+        if (exec_mode_i == LM_SEG_INDEXED) begin
+          eff_idx_illegal = 1'b1;
+        end else if (!((eff_eew_l2 == exec_idx_sew_i) ||
+                       ((eff_eew_l2 < exec_idx_sew_i) && (eff_data_reg == exec_index_i)) ||
+                       ((eff_eew_l2 > exec_idx_sew_i) && (eff_idx_emul_int >= 0) &&
+                        (eff_data_end == eff_idx_end)))) begin
+          eff_idx_illegal = 1'b1;
+        end
+      end
+    end
   end
   logic [3:0]  nf_q;
   logic [4:0]  vd_q;
@@ -1522,8 +1583,9 @@ module mosaic_vec_lsu #(
             end else if (!caps_i[exec_mode_i[2:0]]) begin
               illegal_r <= 1'b1;
               state_q   <= ST_DONE;
-            end else if ((int'(cfg_vsew) < 3) || (int'(cfg_vsew) > 6) ||
-                         ((1 << int'(cfg_vsew)) > int'(ELEN))) begin
+            end else if ((exec_mode_i != LM_WHOLE) &&
+                         ((int'(cfg_vsew) < 3) || (int'(cfg_vsew) > 6) ||
+                          ((1 << int'(cfg_vsew)) > int'(ELEN)))) begin
               illegal_r <= 1'b1;
               state_q   <= ST_DONE;
             end else if ((exec_mode_i != LM_WHOLE) && (exec_mode_i != LM_MASK) &&
@@ -1532,27 +1594,13 @@ module mosaic_vec_lsu #(
                           eff_data_group_illegal)) begin
               illegal_r <= 1'b1;
               state_q   <= ST_DONE;
-            end else if ((exec_mode_i == LM_WHOLE) &&
-                         !((exec_nf_i == 4'd1) || (exec_nf_i == 4'd2) ||
-                           (exec_nf_i == 4'd4) || (exec_nf_i == 4'd8))) begin
+            end else if (eff_whole_illegal || eff_seg_illegal || eff_idx_illegal) begin
               illegal_r <= 1'b1;
               state_q   <= ST_DONE;
             end else if ((exec_mode_i != LM_WHOLE) && (exec_mode_i != LM_MASK) &&
                          (cfg_vlmax < 1)) begin
               illegal_r <= 1'b1;
               state_q   <= ST_DONE;
-            end else if ((exec_mode_i == LM_INDEXED) ||
-                         (exec_mode_i == LM_SEG_INDEXED)) begin
-              if ((int'(exec_idx_sew_i) < 3) || (int'(exec_idx_sew_i) > 6)) begin
-                illegal_r <= 1'b1;
-                state_q   <= ST_DONE;
-              end else if ((int'(exec_idx_sew_i) + cfg_lmul_exp - int'(cfg_vsew) > 3) ||
-                           (int'(exec_idx_sew_i) + cfg_lmul_exp - int'(cfg_vsew) < -3)) begin
-                illegal_r <= 1'b1;
-                state_q   <= ST_DONE;
-              end else begin
-                state_q <= ST_SCAN;
-              end
             end else begin
               state_q <= ST_SCAN;
             end
@@ -1843,12 +1891,13 @@ module mosaic_vec_lsu #(
         ST_DRAIN: begin
           if ((outstanding_q == 3'd0) && (wf_count_q == 3'd0)) begin
             if (abort_q || we_q || is_whole ||
+                (!is_mask && ((vl_q == 8'd0) || (vstart_q >= vl_q))) ||
                 (!is_mask && !vta_q && !vma_q) ||
                 (!is_mask && (!mask_en_q || !vma_q) && (!vta_q || (int'(vl_q) >= tail_end))) ||
-                (is_mask && (((int'(vl_q) + 7) >> 3) >= (VLEN / 8)))) begin
+                (is_mask && ((evl == 0) || (int'(vstart_q) >= evl) || (evl >= (VLEN / 8))))) begin
               state_q <= ST_DONE;
             end else begin
-              t_elem_q  <= is_mask ? 8'((int'(vl_q) + 7) >> 3)
+              t_elem_q  <= is_mask ? 8'(evl)
                          : ((!mask_en_q || !vma_q)
                             ? ((vl_q > vstart_q) ? vl_q : vstart_q)
                             : vstart_q);

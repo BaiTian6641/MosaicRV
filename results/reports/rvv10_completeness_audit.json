@@ -1,8 +1,9 @@
 {
   "schema_version": 1,
-  "audit_id": "w24-track-a1-rvv10-completeness-audit",
+  "audit_id": "w24-track-r1-rvv-lsu-and-v10-audit",
   "date": "2026-12-05",
-  "baseline_commit": "7f58940f",
+  "baseline_commit": "cf1a5efa",
+  "frozen_rtl_baseline": "a2fff531",
   "target_sku": "W4_STD_PROD",
   "target_top": "w4_chimera_mpu_axi4_top",
   "target_profiles": {
@@ -13,7 +14,7 @@
       "vec_compact_pipe128": true,
       "vec_alu_caps_hex": "0x1FFDF",
       "vec_fp_caps_hex": "0x7FFF",
-      "vec_lsu_caps_hex": "0x01",
+      "vec_lsu_caps_hex": "0xFF",
       "enable_w22_csrs": true,
       "enable_vec_crypto": true
     },
@@ -24,7 +25,7 @@
       "vec_compact_pipe128": false,
       "vec_alu_caps_hex": "0x1FFDF",
       "vec_fp_caps_hex": "0x7FFF",
-      "vec_lsu_caps_hex": "0x01"
+      "vec_lsu_caps_hex": "0xFF"
     }
   },
   "audited_rtl_sources": [
@@ -35,6 +36,7 @@
     "rtl/core/mosaic_vec_lsu.sv",
     "rtl/core/mosaic_vec_desc.sv",
     "rtl/core/mosaic_vec_cfg.sv",
+    "rtl/core/mosaic_vec_restart.sv",
     "rtl/core/mosaic_vec_crypto.sv",
     "rtl/core/mosaic_vrf.sv"
   ],
@@ -51,56 +53,106 @@
       "div": 0,
       "mod": 0
     },
+    "mosaic_vec_lsu": {
+      "dlatch": 0,
+      "div": 0,
+      "mod": 0,
+      "assertion": "select -assert-none t:$dlatch t:$div t:$mod PASS"
+    },
     "w4_chimera_mpu_axi4_top": {
       "dlatch": 0,
       "div": 0,
       "mod": 0,
-      "total_cells": 602564,
+      "total_cells": 605065,
       "assertion": "select -assert-none t:$dlatch t:$div t:$mod PASS"
     }
   },
   "honest_verdict": {
     "w4_std_prod_full_rvv10_instruction_completeness": "PARTIAL_WITH_FAIL_CLOSED_GAPS_DOCUMENTED",
+    "p0_vsm_v_overwrite_bug_status": "CLOSED_AND_VERIFIED",
+    "p0_vsm_v_root_cause_and_fix": "On a2fff531, mosaic_core.sv checked only insn[31:26]==0, hardcoded vec_lsu_mode_c=LM_UNIT, ignored lumop/sumop/mop/mew/nf, and gated VEC_LSU_CAPS=0x01, causing vsm.v (e8,m1,vl=16) to write 16 bytes instead of evl=ceil(16/8)=2 bytes. Track R1 enables VEC_LSU_CAPS=0xFF, implements full RVV 1.0 §7 decode/legality/FOF-vl-update/bus-fault-VA in mosaic_core.sv and mosaic_vec_lsu.sv, and closes the bug with zero adjacent byte overwrite (word0=0xA5A5A5A5A5A5FFFF, words 1..3=0xA5A5A5A5A5A5A5A5, AXI wstrb=0x03).",
+    "newly_closed_in_r1": [
+      "vlm.v", "vsm.v",
+      "vl1re8.v", "vl1re16.v", "vl1re32.v", "vl1re64.v",
+      "vl2re8.v", "vl2re16.v", "vl2re32.v", "vl2re64.v",
+      "vl4re8.v", "vl4re16.v", "vl4re32.v", "vl4re64.v",
+      "vl8re8.v", "vl8re16.v", "vl8re32.v", "vl8re64.v",
+      "vs1r.v", "vs2r.v", "vs4r.v", "vs8r.v",
+      "vle8ff.v", "vle16ff.v", "vle32ff.v", "vle64ff.v",
+      "vlse8.v", "vlse16.v", "vlse32.v", "vlse64.v",
+      "vsse8.v", "vsse16.v", "vsse32.v", "vsse64.v",
+      "vluxei8.v", "vluxei16.v", "vluxei32.v", "vluxei64.v",
+      "vloxei8.v", "vloxei16.v", "vloxei32.v", "vloxei64.v",
+      "vsuxei8.v", "vsuxei16.v", "vsuxei32.v", "vsuxei64.v",
+      "vsoxei8.v", "vsoxei16.v", "vsoxei32.v", "vsoxei64.v",
+      "vlseg{2..8}e{8,16,32,64}.v", "vsseg{2..8}e{8,16,32,64}.v",
+      "vlsseg{2..8}e{8,16,32,64}.v", "vssseg{2..8}e{8,16,32,64}.v",
+      "vluxseg{2..8}ei{8,16,32,64}.v", "vloxseg{2..8}ei{8,16,32,64}.v",
+      "vsuxseg{2..8}ei{8,16,32,64}.v", "vsoxseg{2..8}ei{8,16,32,64}.v",
+      "vaaddu/vaadd/vasubu/vasub OPMVV/OPMVX vec_class_c decode fix",
+      "vstart preservation across EXC_ILLEGAL_INSN traps on vector load/store encodings"
+    ],
     "newly_closed_in_s1_and_a1": [
       "vdivu.vv", "vdivu.vx", "vdiv.vv", "vdiv.vx",
       "vremu.vv", "vremu.vx", "vrem.vv", "vrem.vx",
       "viota.m", "vid.v"
     ],
-    "fail_closed_behavior": "Every undecoded or unsupported RVV 1.0 encoding falls through mosaic_core.sv:8113 to vec_family_c=5'd31 and traps EXC_ILLEGAL_INSN (mcause=2) at the ROB head with zero VRF/CSR/memory side effects."
+    "fail_closed_behavior": "Every undecoded, reserved, or unsupported RVV 1.0 encoding (including mew=1, all 28 reserved lumop values, all 29 reserved sumop values including 10000, illegal vlm/vsm/whole-reg/segment/indexed/EMUL/alignment/v0-overlap encodings, and every documented unimplemented mandatory V 1.0 instruction) falls through mosaic_core.sv:8727-8739 to vec_family_c=5'd31 or fails launch legality in mosaic_vec_lsu/exec_pool, raising EXC_ILLEGAL_INSN (mcause=2) at the ROB head with exact mepc, preserved vstart, and zero VRF/CSR/memory side effects."
   },
   "groups": [
     {
       "section": "RVV 1.0 §6 Configuration-Setting & CSRs",
       "status": "COMPLETE",
+      "execution_audit_status": "EXECUTED_PASS",
+      "unimplemented_trap_status": "NONE_ALL_IMPLEMENTED",
       "implemented_and_decoded": [
         "vsetvli", "vsetivli", "vsetvl",
         "CSR vstart (0x008)", "CSR vxsat (0x009)", "CSR vxrm (0x00A)", "CSR vcsr (0x00F)",
         "CSR vl (0xC20)", "CSR vtype (0xC21)", "CSR vlenb (0xC22)"
       ],
       "unimplemented_fail_closed": [],
-      "rtl_location": "rtl/core/mosaic_core.sv:7522-7541, rtl/core/mosaic_vec_cfg.sv"
+      "rtl_location": "rtl/core/mosaic_core.sv:8004-8024, 14637-14660, rtl/core/mosaic_vec_cfg.sv"
     },
     {
       "section": "RVV 1.0 §7 Vector Loads and Stores",
-      "status": "PARTIAL",
+      "status": "NEAR_COMPLETE_SEGMENT_FOF_FAIL_CLOSED",
+      "execution_audit_status": "EXECUTED_PASS",
+      "unimplemented_trap_status": "TRAPS_ILLEGAL_MCAUSE2",
       "implemented_and_decoded": [
         "vle8.v", "vle16.v", "vle32.v", "vle64.v",
-        "vse8.v", "vse16.v", "vse32.v", "vse64.v"
+        "vse8.v", "vse16.v", "vse32.v", "vse64.v",
+        "vlm.v", "vsm.v",
+        "vl1re8.v", "vl1re16.v", "vl1re32.v", "vl1re64.v",
+        "vl2re8.v", "vl2re16.v", "vl2re32.v", "vl2re64.v",
+        "vl4re8.v", "vl4re16.v", "vl4re32.v", "vl4re64.v",
+        "vl8re8.v", "vl8re16.v", "vl8re32.v", "vl8re64.v",
+        "vs1r.v", "vs2r.v", "vs4r.v", "vs8r.v",
+        "vle8ff.v", "vle16ff.v", "vle32ff.v", "vle64ff.v",
+        "vlse8.v", "vlse16.v", "vlse32.v", "vlse64.v",
+        "vsse8.v", "vsse16.v", "vsse32.v", "vsse64.v",
+        "vluxei8.v", "vluxei16.v", "vluxei32.v", "vluxei64.v",
+        "vloxei8.v", "vloxei16.v", "vloxei32.v", "vloxei64.v",
+        "vsuxei8.v", "vsuxei16.v", "vsuxei32.v", "vsuxei64.v",
+        "vsoxei8.v", "vsoxei16.v", "vsoxei32.v", "vsoxei64.v",
+        "vlseg{2..8}e{8,16,32,64}.v", "vsseg{2..8}e{8,16,32,64}.v",
+        "vlsseg{2..8}e{8,16,32,64}.v", "vssseg{2..8}e{8,16,32,64}.v",
+        "vluxseg{2..8}ei{8,16,32,64}.v", "vloxseg{2..8}ei{8,16,32,64}.v",
+        "vsuxseg{2..8}ei{8,16,32,64}.v", "vsoxseg{2..8}ei{8,16,32,64}.v"
       ],
       "unimplemented_fail_closed": [
-        "vlse{8,16,32,64}.v (strided loads -- implemented in standalone mosaic_vec_lsu.sv, gated off by VEC_LSU_CAPS=0x01 and undecoded in mosaic_core.sv)",
-        "vsse{8,16,32,64}.v (strided stores -- standalone LSU only, undecoded at core)",
-        "vluxei{8,16,32,64}.v, vloxei{8,16,32,64}.v, vsuxei{8,16,32,64}.v, vsoxei{8,16,32,64}.v (indexed loads/stores -- standalone LSU only, undecoded at core)",
-        "vle{8,16,32,64}ff.v (unit-stride fault-only-first loads -- standalone restart/LSU only, undecoded at core)",
-        "vlm.v, vsm.v (unit-stride mask load/store -- standalone LSU only, undecoded at core)",
-        "vl{1,2,4,8}re{8,16,32,64}.v, vs{1,2,4,8}r.v (whole-register loads/stores -- standalone LSU only, undecoded at core)",
-        "vlseg*, vsseg*, vlsseg*, vssseg*, vluxseg*, vloxseg*, vsuxseg*, vsoxseg*, vlseg*ff (segmented loads/stores -- standalone LSU only, undecoded at core)"
+        "vlseg{2..8}e{8,16,32,64}ff.v (segment fault-only-first loads -- mosaic_vec_restart.sv restricts fof_absorb_c to LM_UNIT; intentionally undecoded in mosaic_core.sv and verified live to trap mcause=2 in tb_w24_rvv_lsu_mask_and_v10)"
       ],
-      "rtl_location": "rtl/core/mosaic_core.sv:8009-8041, rtl/core/mosaic_core.sv:2920, rtl/core/mosaic_vec_lsu.sv"
+      "architectural_notes": [
+        "Arbitrary byte-unaligned base addresses (addr % 8 = 0..7) are supported and verified for e8 operations (vsm.v, vlm.v, vle8.v, vse8.v, vs{1,2,4,8}r.v, vl{1,2,4,8}re8.v).",
+        "Multi-byte elements (e16, e32, e64) use single-beat 64-bit packetization in mosaic_vec_lsu.sv and require naturally-aligned / non-8B-beat-straddling element addresses."
+      ],
+      "rtl_location": "rtl/core/mosaic_core.sv:2924, 7875-7905, 8493-8658, 14637-14660, 15073, rtl/core/mosaic_vec_lsu.sv"
     },
     {
       "section": "RVV 1.0 §11 Vector Integer Arithmetic",
       "status": "PARTIAL",
+      "execution_audit_status": "EXECUTED_PASS",
+      "unimplemented_trap_status": "TRAPS_ILLEGAL_MCAUSE2",
       "implemented_and_decoded": [
         "vadd.vv", "vadd.vx", "vadd.vi", "vsub.vv", "vsub.vx", "vrsub.vx", "vrsub.vi",
         "vwaddu.vv", "vwaddu.vx", "vwaddu.wv", "vwaddu.wx",
@@ -119,37 +171,41 @@
         "vwmulu.vv", "vwmulu.vx", "vwmulsu.vv", "vwmulsu.vx", "vwmul.vv", "vwmul.vx"
       ],
       "unimplemented_fail_closed": [
-        "vzext.vf2", "vzext.vf4", "vzext.vf8", "vsext.vf2", "vsext.vf4", "vsext.vf8",
-        "vadc.vvm", "vadc.vxm", "vadc.vim", "vmadc.vvm", "vmadc.vxm", "vmadc.vim", "vmadc.vv", "vmadc.vx", "vmadc.vi",
-        "vsbc.vvm", "vsbc.vxm", "vmsbc.vvm", "vmsbc.vxm", "vmsbc.vv", "vmsbc.vx",
-        "vnsrl.wv", "vnsrl.wx", "vnsrl.wi", "vnsra.wv", "vnsra.wx", "vnsra.wi (F_NARROW bit 5 disabled in VEC_ALU_CAPS=0x1FFDF and undecoded in mosaic_core.sv)",
-        "vmseq.vi", "vmsne.vi", "vmsleu.vi", "vmsle.vi", "vmsgtu.vi", "vmsgt.vi (mosaic_core.sv:7587 excludes OPIVI form)",
-        "vmacc.vv", "vmacc.vx", "vnmsac.vv", "vnmsac.vx", "vmadd.vv", "vmadd.vx", "vnmsub.vv", "vnmsub.vx (pipe128 has internal family 2 ops 4..7, undecoded in mosaic_core.sv)",
-        "vwmaccu.vv", "vwmaccu.vx", "vwmacc.vv", "vwmacc.vx", "vwmaccsu.vv", "vwmaccsu.vx", "vwmaccus.vx",
-        "vmerge.vvm", "vmerge.vxm", "vmerge.vim", "vmv.v.v", "vmv.v.x", "vmv.v.i"
+        "vzext.vf2", "vzext.vf4", "vzext.vf8", "vsext.vf2", "vsext.vf4", "vsext.vf8 (live mcause=2 trap verified)",
+        "vadc.vvm", "vadc.vxm", "vadc.vim", "vmadc.vvm", "vmadc.vxm", "vmadc.vim", "vmadc.vv", "vmadc.vx", "vmadc.vi (live mcause=2 trap verified)",
+        "vsbc.vvm", "vsbc.vxm", "vmsbc.vvm", "vmsbc.vxm", "vmsbc.vv", "vmsbc.vx (live mcause=2 trap verified)",
+        "vnsrl.wv", "vnsrl.wx", "vnsrl.wi", "vnsra.wv", "vnsra.wx", "vnsra.wi (F_NARROW bit 5 disabled in VEC_ALU_CAPS=0x1FFDF; live mcause=2 trap verified)",
+        "vmseq.vi", "vmsne.vi", "vmsleu.vi", "vmsle.vi", "vmsgtu.vi", "vmsgt.vi (OPIVI excluded; live mcause=2 trap verified)",
+        "vmacc.vv", "vmacc.vx", "vnmsac.vv", "vnmsac.vx", "vmadd.vv", "vmadd.vx", "vnmsub.vv", "vnmsub.vx (undecoded in mosaic_core.sv; live mcause=2 trap verified)",
+        "vwmaccu.vv", "vwmaccu.vx", "vwmacc.vv", "vwmacc.vx", "vwmaccsu.vv", "vwmaccsu.vx", "vwmaccus.vx (live mcause=2 trap verified)",
+        "vmerge.vvm", "vmerge.vxm", "vmerge.vim", "vmv.v.v", "vmv.v.x", "vmv.v.i (live mcause=2 trap verified)"
       ],
-      "rtl_location": "rtl/core/mosaic_core.sv:7542-7780, rtl/core/mosaic_vec_exec_pool.sv:2839-3203"
+      "rtl_location": "rtl/core/mosaic_core.sv:8025-8264, rtl/core/mosaic_vec_exec_pool.sv:2839-3203"
     },
     {
       "section": "RVV 1.0 §12 Vector Fixed-Point Arithmetic",
       "status": "PARTIAL",
+      "execution_audit_status": "EXECUTED_PASS",
+      "unimplemented_trap_status": "TRAPS_ILLEGAL_MCAUSE2",
       "implemented_and_decoded": [
         "vsaddu.vv", "vsaddu.vx", "vsadd.vv", "vsadd.vx",
         "vssubu.vv", "vssubu.vx", "vssub.vv", "vssub.vx",
-        "vaaddu.vv", "vaaddu.vx", "vaadd.vv", "vaadd.vx",
-        "vasubu.vv", "vasubu.vx", "vasub.vv", "vasub.vx"
+        "vaaddu.vv", "vaaddu.vx", "vaadd.vv", "vaadd.vx (Track R1 fixed OPMVV/OPMVX vec_class_c; live-executed PASS)",
+        "vasubu.vv", "vasubu.vx", "vasub.vv", "vasub.vx (Track R1 fixed OPMVV/OPMVX vec_class_c)"
       ],
       "unimplemented_fail_closed": [
-        "vsaddu.vi", "vsadd.vi (mosaic_core.sv:7592 excludes OPIVI form)",
-        "vsmul.vv", "vsmul.vx",
-        "vssrl.vv", "vssrl.vx", "vssrl.vi", "vssra.vv", "vssra.vx", "vssra.vi",
-        "vnclipu.wv", "vnclipu.wx", "vnclipu.wi", "vnclip.wv", "vnclip.wx", "vnclip.wi (F_NARROW bit 5 disabled in VEC_ALU_CAPS=0x1FFDF and undecoded)"
+        "vsaddu.vi", "vsadd.vi (OPIVI excluded; live mcause=2 trap verified)",
+        "vsmul.vv", "vsmul.vx (live mcause=2 trap verified)",
+        "vssrl.vv", "vssrl.vx", "vssrl.vi", "vssra.vv", "vssra.vx", "vssra.vi (live mcause=2 trap verified)",
+        "vnclipu.wv", "vnclipu.wx", "vnclipu.wi", "vnclip.wv", "vnclip.wx", "vnclip.wi (F_NARROW bit 5 disabled; live mcause=2 trap verified)"
       ],
-      "rtl_location": "rtl/core/mosaic_core.sv:7592-7595, 7755-7759"
+      "rtl_location": "rtl/core/mosaic_core.sv:8074-8079, 8240-8246"
     },
     {
       "section": "RVV 1.0 §13 Vector Floating-Point + Zvfhmin",
       "status": "PARTIAL_ON_W4_STD_PROD_COMPLETE_ON_P3_FOR_DECODED_F32_F64",
+      "execution_audit_status": "EXECUTED_PASS",
+      "unimplemented_trap_status": "TRAPS_ILLEGAL_MCAUSE2",
       "implemented_and_decoded": [
         "vfadd.vv", "vfadd.vf", "vfsub.vv", "vfsub.vf", "vfrsub.vf",
         "vfmul.vv", "vfmul.vf", "vfdiv.vv", "vfdiv.vf", "vfrdiv.vf",
@@ -173,17 +229,19 @@
         "vfncvt.rod.f.f.w"
       ],
       "decoded_on_p3_fail_closed_on_w4_std_prod_compact_pipe128": [
-        "vfwcvt.xu.f.v", "vfwcvt.x.f.v", "vfwcvt.f.xu.v", "vfwcvt.f.x.v", "vfwcvt.rtz.xu.f.v", "vfwcvt.rtz.x.f.v",
-        "vfncvt.xu.f.w", "vfncvt.x.f.w", "vfncvt.f.xu.w", "vfncvt.f.x.w", "vfncvt.rtz.xu.f.w", "vfncvt.rtz.x.f.w"
+        "vfwcvt.xu.f.v", "vfwcvt.x.f.v", "vfwcvt.f.xu.v", "vfwcvt.f.x.v", "vfwcvt.rtz.xu.f.v", "vfwcvt.rtz.x.f.v (live mcause=2 trap verified on W4_STD_PROD)",
+        "vfncvt.xu.f.w", "vfncvt.x.f.w", "vfncvt.f.xu.w", "vfncvt.f.x.w", "vfncvt.rtz.xu.f.w", "vfncvt.rtz.x.f.w (live mcause=2 trap verified on W4_STD_PROD)"
       ],
       "unimplemented_fail_closed": [
         "Zvfh optional FP16 arithmetic (not claimed; only mandatory Zvfhmin f16<->f32 conversions are claimed)"
       ],
-      "rtl_location": "rtl/core/mosaic_core.sv:7781-8007, rtl/core/mosaic_vec_exec_pool.sv:299-308, rtl/core/mosaic_vec_fp.sv"
+      "rtl_location": "rtl/core/mosaic_core.sv:8265-8492, rtl/core/mosaic_vec_exec_pool.sv:299-308, rtl/core/mosaic_vec_fp.sv"
     },
     {
       "section": "RVV 1.0 §14 Vector Reduction Operations",
       "status": "COMPLETE",
+      "execution_audit_status": "EXECUTED_PASS",
+      "unimplemented_trap_status": "NONE_ALL_IMPLEMENTED",
       "implemented_and_decoded": [
         "vredsum.vs", "vredand.vs", "vredor.vs", "vredxor.vs",
         "vredminu.vs", "vredmin.vs", "vredmaxu.vs", "vredmax.vs",
@@ -192,26 +250,30 @@
         "vfwredosum.vs", "vfwredusum.vs"
       ],
       "unimplemented_fail_closed": [],
-      "rtl_location": "rtl/core/mosaic_core.sv:7615-7620, 7702-7718, 7800-7814, 7904-7909"
+      "rtl_location": "rtl/core/mosaic_core.sv:8138-8205, 8297-8313, 8401-8406"
     },
     {
       "section": "RVV 1.0 §15 Vector Mask Instructions",
       "status": "PARTIAL",
+      "execution_audit_status": "EXECUTED_PASS",
+      "unimplemented_trap_status": "TRAPS_ILLEGAL_MCAUSE2",
       "implemented_and_decoded": [
         "vmand.mm", "vmnand.mm", "vmandn.mm", "vmxor.mm", "vmor.mm", "vmnor.mm", "vmorn.mm", "vmxnor.mm",
         "vmsbf.m", "vmsif.m", "vmsof.m",
-        "viota.m (Track A1: 157/157 functional + 17/17 illegal-trap + BAD_VIOTA_VID mutant KILLED)",
-        "vid.v (Track A1: 157/157 functional + 17/17 illegal-trap + BAD_VIOTA_VID mutant KILLED)"
+        "viota.m (157/157 functional + 17/17 illegal-trap + BAD_VIOTA_VID mutant KILLED; re-verified PASS in Track R1)",
+        "vid.v (157/157 functional + 17/17 illegal-trap + BAD_VIOTA_VID mutant KILLED; re-verified PASS in Track R1)"
       ],
       "unimplemented_fail_closed": [
-        "vcpop.m / vpopc.m (OPMVV funct6=010000 rs1=10000 -- writes scalar GPR rd, undecoded in mosaic_core.sv)",
-        "vfirst.m (OPMVV funct6=010000 rs1=10001 -- writes scalar GPR rd, undecoded in mosaic_core.sv)"
+        "vcpop.m / vpopc.m (OPMVV funct6=010000 rs1=10000 -- scalar GPR write; live mcause=2 trap verified)",
+        "vfirst.m (OPMVV funct6=010000 rs1=10001 -- scalar GPR write; live mcause=2 trap verified)"
       ],
-      "rtl_location": "rtl/core/mosaic_core.sv:7655-7715, rtl/core/mosaic_vec_exec_pool.sv:3206-3520"
+      "rtl_location": "rtl/core/mosaic_core.sv:8138-8205, rtl/core/mosaic_vec_exec_pool.sv:3206-3520"
     },
     {
       "section": "RVV 1.0 §16 Vector Permutation Instructions",
       "status": "PARTIAL",
+      "execution_audit_status": "EXECUTED_PASS",
+      "unimplemented_trap_status": "TRAPS_ILLEGAL_MCAUSE2",
       "implemented_and_decoded": [
         "vslideup.vx", "vslideup.vi", "vslidedown.vx", "vslidedown.vi",
         "vfslide1up.vf", "vfslide1down.vf",
@@ -220,16 +282,18 @@
         "vfmv.f.s", "vfmv.s.f"
       ],
       "unimplemented_fail_closed": [
-        "vmv.x.s", "vmv.s.x (integer scalar moves)",
-        "vslide1up.vx", "vslide1down.vx (implemented in mosaic_vec_alu/exec_pool family 12 ops 2/3, undecoded in mosaic_core.sv OPMVX)",
-        "vrgatherei16.vv",
-        "vmv1r.v", "vmv2r.v", "vmv4r.v", "vmv8r.v (whole-register moves)"
+        "vmv.x.s", "vmv.s.x (integer scalar moves; live mcause=2 trap verified)",
+        "vslide1up.vx", "vslide1down.vx (undecoded in mosaic_core.sv OPMVX; live mcause=2 trap verified)",
+        "vrgatherei16.vv (live mcause=2 trap verified)",
+        "vmv1r.v", "vmv2r.v", "vmv4r.v", "vmv8r.v (whole-register moves; live mcause=2 trap verified)"
       ],
-      "rtl_location": "rtl/core/mosaic_core.sv:7576-7584, 7732-7738, 7818-7825, 7983-7991"
+      "rtl_location": "rtl/core/mosaic_core.sv:8058-8066, 8216-8222, 8315-8323, 8479-8488"
     },
     {
       "section": "Mandatory RVA23 Zvbb (Vector Basic Bit-Manipulation)",
       "status": "COMPLETE",
+      "execution_audit_status": "EXECUTED_PASS",
+      "unimplemented_trap_status": "NONE_ALL_IMPLEMENTED",
       "implemented_and_decoded": [
         "vandn.vv", "vandn.vx",
         "vbrev.v", "vbrev8.v", "vrev8.v", "vclz.v", "vctz.v", "vcpop.v",
@@ -237,11 +301,13 @@
         "vwsll.vv", "vwsll.vx", "vwsll.vi"
       ],
       "unimplemented_fail_closed": [],
-      "rtl_location": "rtl/core/mosaic_core.sv:7566-7568, 7599-7614, 7677-7696"
+      "rtl_location": "rtl/core/mosaic_core.sv:8048-8050, 8081-8096, 8160-8180"
     },
     {
       "section": "Optional Vector Crypto (Zvkng / Zvksg / Zvbc, ENABLE_W22_CSRS=1)",
       "status": "PARTIAL",
+      "execution_audit_status": "OPTIONAL_EXTENSION_OUTSIDE_MANDATORY_V10_AUDIT",
+      "unimplemented_trap_status": "FAIL_CLOSED_BY_DEFAULT_TRAP_PATH",
       "implemented_and_decoded": [
         "vclmul.vv", "vclmulh.vv",
         "vaesdm.vv", "vaesdf.vv", "vaesem.vv", "vaesef.vv",
@@ -256,10 +322,66 @@
         "vsm4k.vi (Zvksed key schedule)",
         "vsm3me.vv (Zvksh message expansion)"
       ],
-      "rtl_location": "rtl/core/mosaic_core.sv:7738-7750, 8043-8101, rtl/core/mosaic_vec_crypto.sv"
+      "rtl_location": "rtl/core/mosaic_core.sv:8222-8235, 8659-8715, rtl/core/mosaic_vec_crypto.sv"
     }
   ],
   "verification_receipts": {
+    "rvv_lsu_mask_and_v10": {
+      "harness": "sim/tb/tb_w24_rvv_lsu_mask_and_v10.cpp",
+      "target": "w4_chimera_mpu_axi4_top (W4_STD_PROD)",
+      "astra_repro": {
+        "cached": "PASS",
+        "uncached": "PASS",
+        "vsm_vl16_word0_hex": "0xA5A5A5A5A5A5FFFF",
+        "vsm_vl16_words_1_to_3_hex": "0xA5A5A5A5A5A5A5A5",
+        "axi_wstrb_hex": "0x03",
+        "vse8_control_bytes": 16
+      },
+      "mask_ls": {
+        "passed": 62,
+        "total": 62,
+        "scope": "vsm.v & vlm.v cached+uncached across vl={0,1,7,8,9,15,16,17,63,64,128}, addr%8={0..7}, v0/v3/v5/v31, vstart resume & >=evl, exact AXI4 wstrb"
+      },
+      "whole_reg": {
+        "passed": 26,
+        "total": 26,
+        "scope": "vl{1,2,4,8}re{8,16,32,64}.v & vs{1,2,4,8}r.v incl. vtype.vill=1, vl=0, vstart resume, unaligned e8, adjacent VRF/memory guards"
+      },
+      "fault_only_first": {
+        "passed": 20,
+        "total": 20,
+        "scope": "vle{8,16,32,64}ff.v across AXI unmapped (0x80200000) & locked M-mode PMP [0x80040000,0x80041000): elem 0 mcause=5 trap vs elem k>0 0-trap vl truncation"
+      },
+      "strided_indexed_segment": {
+        "passed": 12,
+        "total": 12,
+        "scope": "strided (+/0/-, masked), indexed unordered & ordered (repeated-offset last-wins, in-place vd==vs2), segment unit/strided/indexed nf=2..8 m1/m2"
+      },
+      "illegal_lsu_traps": {
+        "passed": 119,
+        "total": 119,
+        "checks": "mcause==2, exact mepc, vstart=3 preserved, 0 memory writes, 0 VRF clobber across mew=1, all 28 reserved lumop, all 29 reserved sumop, illegal vlm/vsm/whole-reg/fof/seg/idx/EMUL/align/v0/vill/VS=Off"
+      },
+      "mandatory_v10_audit": {
+        "implemented_groups_executed_pass": [
+          "sec6_cfg", "sec7_lsu", "sec11_int", "sec12_fixp",
+          "sec13_fp_zvfhmin", "sec14_red", "sec15_mask", "sec16_perm", "zvbb"
+        ],
+        "unimplemented_traps_proved_mcause2": 26,
+        "unimplemented_traps_total": 26
+      },
+      "negative_control_mutant": {
+        "define": "MOSAIC_VEC_MUTANT_BAD_VSM_LEN",
+        "killed": true,
+        "exit_code": 1,
+        "observed_failure": "astra_repro_cached reproduced P0 bug (w0=0xffffffffffffffff w1=0xffffffffffffffff) and mask_ls_cached failed"
+      }
+    },
+    "standalone_vec_lsu_unit_tests": {
+      "rvv_memory_modes_I056": "PASS",
+      "rvv_partial_fault_restart_I057": "PASS",
+      "coalesce_element_faults_I061": "PASS"
+    },
     "viota_vid_functional_cases": {
       "passed": 157,
       "total": 157,
@@ -267,12 +389,14 @@
       "astra_dual_check_total": 32,
       "legal_sew_lmul_pairs_covered": 22,
       "legal_sew_lmul_pairs_total": 22,
+      "reverified_in_r1": true,
       "harness": "sim/tb/tb_w24_rvv_viota_vid.cpp",
       "oracle": "sim/tb/rvv_viota_vid_oracle.py"
     },
     "viota_vid_illegal_traps": {
       "passed": 17,
       "total": 17,
+      "reverified_in_r1": true,
       "checks": "mcause==2, exact mepc, vstart preserved, 0 VRF clobber"
     },
     "viota_vid_negative_control_mutant": {
@@ -286,8 +410,17 @@
     "rvv_div_rem_regression": {
       "passed": 81,
       "total": 81,
+      "reverified_in_r1": true,
       "harness": "sim/tb/tb_w24_rvv_div_and_identity.cpp",
       "oracle": "sim/tb/rvv_div_oracle.py"
+    },
+    "w4_std_prod_non_regression": {
+      "w4_lint": "PASS",
+      "w4_sim_axi4": "6/6 PASS (proto_err=0)",
+      "w4_sim_elf_axi4": "4/4 PASS bit-exact Spike golden (CoreMark 2.262 IPC, Dhrystone 1.880 IPC, FP+Vec 0.785 IPC, Wasm-SW 1.428 IPC, proto_err=0)",
+      "p3_lint_and_slang": "PASS (147 RTL sources)",
+      "r01_check": "PASS (0 hits)",
+      "docs_records_isolation": "PASS (DOCS_DIFF=0, check-records + 9 controls PASS, 11/11 isolation PASS)"
     }
   }
 }

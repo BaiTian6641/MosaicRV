@@ -2920,8 +2920,8 @@ module mosaic_core #(
   logic [7:0]                 vec_alu_trace_elem;
   logic [31:0]                vec_alu_src_rd_ctr;
 
-  // mosaic_vec_lsu: the memory packetizer.
-  localparam logic [7:0]      VEC_LSU_CAPS = 8'b0000_0001;  // unit-stride only
+  // mosaic_vec_lsu: the memory packetizer (unit/strided/indexed/segment/whole/mask).
+  localparam logic [7:0]      VEC_LSU_CAPS = 8'hFF;
   logic                       vec_lsu_exec_valid;
   logic [3:0]                 vec_lsu_mode;
   logic                       vec_lsu_we, vec_lsu_ordered;
@@ -7954,30 +7954,51 @@ module mosaic_core #(
   logic [1:0]  vec_form_c;
   logic [3:0]  vec_lsu_mode_c;
   logic        vec_lsu_we_c;
+  logic        vec_lsu_ordered_c;
+  logic        vec_lsu_fof_c;
+  logic [3:0]  vec_nf_c;
+  logic [2:0]  vec_idx_sew_c;
   logic [2:0]  vec_eew_sew_c;
   logic [63:0] vec_imm_c;
+  logic [2:0]  vec_lsu_nf_enc_c;
+  logic        vec_lsu_mew_c;
+  logic [1:0]  vec_lsu_mop_c;
+  logic        vec_lsu_width_ok_c;
+  logic [2:0]  vec_lsu_width_l2_c;
 
 
   always_comb begin
-    vec_legal_c     = 1'b0;
-    vec_f6_c        = fetch_out_bits[31:26];
-    vec_f3_c        = fetch_out_bits[14:12];
-    vec_kind_c      = 3'd0;
-    vec_class_c     = 5'd16;   // VOP_VSET
-    vec_vset_kind_c = 2'd0;
-    vec_vset_uimm_c = 5'd0;
-    vec_vtypei_c    = 11'd0;
-    vec_vd_c        = fetch_out_bits[11:7];
-    vec_vs1_c       = fetch_out_bits[19:15];
-    vec_vs2_c       = fetch_out_bits[24:20];
-    vec_mask_en_c   = 1'b0;
-    vec_family_c    = 5'd0;
-    vec_op_c        = 4'd0;
-    vec_form_c      = 2'd0;
-    vec_lsu_mode_c  = 4'd0;
-    vec_lsu_we_c    = 1'b0;
-    vec_eew_sew_c   = 3'd3;
-    vec_imm_c       = 64'd0;
+    vec_legal_c        = 1'b0;
+    vec_f6_c           = fetch_out_bits[31:26];
+    vec_f3_c           = fetch_out_bits[14:12];
+    vec_kind_c         = 3'd0;
+    vec_class_c        = 5'd16;   // VOP_VSET
+    vec_vset_kind_c    = 2'd0;
+    vec_vset_uimm_c    = 5'd0;
+    vec_vtypei_c       = 11'd0;
+    vec_vd_c           = fetch_out_bits[11:7];
+    vec_vs1_c          = fetch_out_bits[19:15];
+    vec_vs2_c          = fetch_out_bits[24:20];
+    vec_mask_en_c      = 1'b0;
+    vec_family_c       = 5'd0;
+    vec_op_c           = 4'd0;
+    vec_form_c         = 2'd0;
+    vec_lsu_mode_c     = 4'd0;
+    vec_lsu_we_c       = 1'b0;
+    vec_lsu_ordered_c  = 1'b0;
+    vec_lsu_fof_c      = 1'b0;
+    vec_nf_c           = 4'd1;
+    vec_idx_sew_c      = 3'd0;
+    vec_eew_sew_c      = 3'd3;
+    vec_imm_c          = 64'd0;
+    vec_lsu_nf_enc_c   = fetch_out_bits[31:29];
+    vec_lsu_mew_c      = fetch_out_bits[28];
+    vec_lsu_mop_c      = fetch_out_bits[27:26];
+    vec_lsu_width_ok_c = (vec_f3_c == 3'b000) || (vec_f3_c == 3'b101) ||
+                         (vec_f3_c == 3'b110) || (vec_f3_c == 3'b111);
+    vec_lsu_width_l2_c = (vec_f3_c == 3'b000) ? 3'd3
+                       : (vec_f3_c == 3'b101) ? 3'd4
+                       : (vec_f3_c == 3'b110) ? 3'd5 : 3'd6;
     if (VEC_ENABLE && !fetch_insn16) begin
       case (fetch_out_bits[6:0])
         mosaic_pkg::OP_V: begin
@@ -8111,6 +8132,7 @@ module mosaic_core #(
             // through to `default` and is refused rather than mapped to
             // something plausible.
             vec_kind_c    = 3'd1;
+            vec_class_c   = 5'd0;   // VOP_IVV default (overridden by widening/mul/div/mask/red/slide)
             vec_form_c    = (vec_f3_c == 3'b010) ? 2'd0 : 2'd1;  // .vv / .vx
             vec_mask_en_c = !fetch_out_bits[25];
             if (vec_f3_c == 3'b010) begin
@@ -8469,37 +8491,167 @@ module mosaic_core #(
           end
         end
         mosaic_pkg::OP_LOAD_FP: begin
-          // A vector load reuses the scalar FP load's opcode; funct3 carries the
-          // element width and bits[31:26] are nf/mew/mop. Only unit-stride with
-          // no fields (nf=0, mew=0, mop=00) is wired; funct3 010/011 are the
-          // scalar flw/fld and are left to the FP arm below.
-          if ((vec_f6_c == 6'd0) &&
-              ((vec_f3_c == 3'b000) || (vec_f3_c == 3'b101) ||
-               (vec_f3_c == 3'b110) || (vec_f3_c == 3'b111))) begin
-            vec_kind_c     = 3'd2;
-            vec_class_c    = 5'd13;  // VOP_VLOAD
-            vec_lsu_mode_c = 4'd0;
-            vec_lsu_we_c   = 1'b0;
-            vec_mask_en_c  = !fetch_out_bits[25];
-            vec_eew_sew_c  = (vec_f3_c == 3'b000) ? 3'd3
-                           : (vec_f3_c == 3'b101) ? 3'd4
-                           : (vec_f3_c == 3'b110) ? 3'd5 : 3'd6;
-            vec_legal_c    = 1'b1;
+          // RVV 1.0 §7 vector load decode: nf[31:29], mew[28], mop[27:26],
+          // vm[25], lumop/rs2/vs2[24:20], rs1[19:15], width[14:12], vd[11:7].
+          // mew==1, reserved lumop values, illegal nf/vm/width/alignment, and
+          // unsupported forms leave vec_legal_c==0 and trap mcause=2 cleanly.
+          // funct3 001/010/011 belong to scalar FP loads below.
+          if (!vec_lsu_mew_c && vec_lsu_width_ok_c) begin
+            vec_kind_c    = 3'd2;
+            vec_class_c   = 5'd13;  // VOP_VLOAD
+            vec_lsu_we_c  = 1'b0;
+            vec_mask_en_c = !fetch_out_bits[25];
+            vec_nf_c      = {1'b0, vec_lsu_nf_enc_c} + 4'd1;
+            case (vec_lsu_mop_c)
+              2'b00: begin
+                // Unit-stride: lumop = insn[24:20]
+                case (vec_vs2_c)
+                  5'b00000: begin
+                    // vle<eew>.v (nf=0) / vlseg<nf>e<eew>.v (nf=1..7)
+                    vec_lsu_mode_c = (vec_lsu_nf_enc_c == 3'd0) ? 4'd0 : 4'd3;
+                    vec_eew_sew_c  = vec_lsu_width_l2_c;
+                    vec_legal_c    = 1'b1;
+                  end
+                  5'b01011: begin
+                    // vlm.v: ONLY legal with nf==0, vm==1, width==000 (e8)
+                    if ((vec_lsu_nf_enc_c == 3'd0) && fetch_out_bits[25] &&
+                        (vec_f3_c == 3'b000)) begin
+                      vec_lsu_mode_c = 4'd7;  // LM_MASK
+                      vec_eew_sew_c  = 3'd3;
+                      vec_mask_en_c  = 1'b0;
+                      vec_nf_c       = 4'd1;
+                      vec_legal_c    = 1'b1;
+                    end
+                  end
+                  5'b01000: begin
+                    // vl<1,2,4,8>re<8,16,32,64>.v: vm==1, nf in {0,1,3,7}, vd aligned, vtype-free
+                    if (fetch_out_bits[25] &&
+                        ((vec_lsu_nf_enc_c == 3'd0) || (vec_lsu_nf_enc_c == 3'd1) ||
+                         (vec_lsu_nf_enc_c == 3'd3) || (vec_lsu_nf_enc_c == 3'd7)) &&
+                        ((vec_vd_c & {2'b00, vec_lsu_nf_enc_c}) == 5'd0)) begin
+                      vec_class_c    = 5'd15; // VOP_VWHOLE (ignores vtype.vill & vl)
+                      vec_lsu_mode_c = 4'd6;  // LM_WHOLE
+                      vec_eew_sew_c  = vec_lsu_width_l2_c;
+                      vec_mask_en_c  = 1'b0;
+                      vec_legal_c    = 1'b1;
+                    end
+                  end
+                  5'b10000: begin
+                    // vle<eew>ff.v (unit-stride fault-only-first load, nf==0)
+                    if (vec_lsu_nf_enc_c == 3'd0) begin
+                      vec_lsu_mode_c = 4'd0;  // LM_UNIT
+                      vec_lsu_fof_c  = 1'b1;
+                      vec_eew_sew_c  = vec_lsu_width_l2_c;
+                      vec_legal_c    = 1'b1;
+                    end
+                  end
+                  default: ; // All reserved lumop encodings trap mcause=2
+                endcase
+              end
+              2'b10: begin
+                // Constant-strided: vlse<eew>.v (nf=0) / vlsseg<nf>e<eew>.v (nf=1..7)
+                vec_lsu_mode_c = (vec_lsu_nf_enc_c == 3'd0) ? 4'd1 : 4'd4;
+                vec_eew_sew_c  = vec_lsu_width_l2_c;
+                vec_legal_c    = 1'b1;
+              end
+              2'b01: begin
+                // Indexed-unordered: vluxei<eew>.v / vluxseg<nf>ei<eew>.v
+                vec_lsu_mode_c    = (vec_lsu_nf_enc_c == 3'd0) ? 4'd2 : 4'd5;
+                vec_lsu_ordered_c = 1'b0;
+                vec_idx_sew_c     = vec_lsu_width_l2_c;
+                vec_eew_sew_c     = 3'd0;  // Data EEW comes from vtype.SEW
+                vec_legal_c       = 1'b1;
+              end
+              2'b11: begin
+                // Indexed-ordered: vloxei<eew>.v / vloxseg<nf>ei<eew>.v
+                vec_lsu_mode_c    = (vec_lsu_nf_enc_c == 3'd0) ? 4'd2 : 4'd5;
+                vec_lsu_ordered_c = 1'b1;
+                vec_idx_sew_c     = vec_lsu_width_l2_c;
+                vec_eew_sew_c     = 3'd0;  // Data EEW comes from vtype.SEW
+                vec_legal_c       = 1'b1;
+              end
+              default: ;
+            endcase
           end
         end
         mosaic_pkg::OP_STORE_FP: begin
-          if ((vec_f6_c == 6'd0) &&
-              ((vec_f3_c == 3'b000) || (vec_f3_c == 3'b101) ||
-               (vec_f3_c == 3'b110) || (vec_f3_c == 3'b111))) begin
-            vec_kind_c     = 3'd3;
-            vec_class_c    = 5'd14;  // VOP_VSTORE
-            vec_lsu_mode_c = 4'd0;
-            vec_lsu_we_c   = 1'b1;
-            vec_mask_en_c  = !fetch_out_bits[25];
-            vec_eew_sew_c  = (vec_f3_c == 3'b000) ? 3'd3
-                           : (vec_f3_c == 3'b101) ? 3'd4
-                           : (vec_f3_c == 3'b110) ? 3'd5 : 3'd6;
-            vec_legal_c    = 1'b1;
+          // RVV 1.0 §7 vector store decode: exact symmetry with OP_LOAD_FP,
+          // except sumop==10000 is reserved (no fault-only-first store) and
+          // vs<nf>r.v requires width==000 (e8) per RVV 1.0 §7.9.
+          if (!vec_lsu_mew_c && vec_lsu_width_ok_c) begin
+            vec_kind_c    = 3'd3;
+            vec_class_c   = 5'd14;  // VOP_VSTORE
+            vec_lsu_we_c  = 1'b1;
+            vec_mask_en_c = !fetch_out_bits[25];
+            vec_nf_c      = {1'b0, vec_lsu_nf_enc_c} + 4'd1;
+            case (vec_lsu_mop_c)
+              2'b00: begin
+                // Unit-stride: sumop = insn[24:20]
+                case (vec_vs2_c)
+                  5'b00000: begin
+                    // vse<eew>.v (nf=0) / vsseg<nf>e<eew>.v (nf=1..7)
+                    vec_lsu_mode_c = (vec_lsu_nf_enc_c == 3'd0) ? 4'd0 : 4'd3;
+                    vec_eew_sew_c  = vec_lsu_width_l2_c;
+                    vec_legal_c    = 1'b1;
+                  end
+                  5'b01011: begin
+                    // vsm.v: ONLY legal with nf==0, vm==1, width==000 (e8)
+                    if ((vec_lsu_nf_enc_c == 3'd0) && fetch_out_bits[25] &&
+                        (vec_f3_c == 3'b000)) begin
+`ifdef MOSAIC_VEC_MUTANT_BAD_VSM_LEN
+                      // NEGATIVE CONTROL: forces LM_UNIT on vsm.v (reproduces
+                      // the P0 16B-vs-2B overwrite bug); proved KILLED by
+                      // tb_w24_rvv_lsu_mask_and_v10.
+                      vec_lsu_mode_c = 4'd0;
+`else
+                      vec_lsu_mode_c = 4'd7;  // LM_MASK (evl = ceil(vl/8))
+`endif
+                      vec_eew_sew_c  = 3'd3;
+                      vec_mask_en_c  = 1'b0;
+                      vec_nf_c       = 4'd1;
+                      vec_legal_c    = 1'b1;
+                    end
+                  end
+                  5'b01000: begin
+                    // vs<1,2,4,8>r.v: vm==1, width==000 (e8), nf in {0,1,3,7}, vs3 aligned, vtype-free
+                    if (fetch_out_bits[25] && (vec_f3_c == 3'b000) &&
+                        ((vec_lsu_nf_enc_c == 3'd0) || (vec_lsu_nf_enc_c == 3'd1) ||
+                         (vec_lsu_nf_enc_c == 3'd3) || (vec_lsu_nf_enc_c == 3'd7)) &&
+                        ((vec_vd_c & {2'b00, vec_lsu_nf_enc_c}) == 5'd0)) begin
+                      vec_class_c    = 5'd15; // VOP_VWHOLE (ignores vtype.vill & vl)
+                      vec_lsu_mode_c = 4'd6;  // LM_WHOLE
+                      vec_eew_sew_c  = 3'd3;
+                      vec_mask_en_c  = 1'b0;
+                      vec_legal_c    = 1'b1;
+                    end
+                  end
+                  default: ; // Includes sumop==10000 and all reserved encodings -> trap mcause=2
+                endcase
+              end
+              2'b10: begin
+                // Constant-strided: vsse<eew>.v (nf=0) / vssseg<nf>e<eew>.v (nf=1..7)
+                vec_lsu_mode_c = (vec_lsu_nf_enc_c == 3'd0) ? 4'd1 : 4'd4;
+                vec_eew_sew_c  = vec_lsu_width_l2_c;
+                vec_legal_c    = 1'b1;
+              end
+              2'b01: begin
+                // Indexed-unordered: vsuxei<eew>.v / vsuxseg<nf>ei<eew>.v
+                vec_lsu_mode_c    = (vec_lsu_nf_enc_c == 3'd0) ? 4'd2 : 4'd5;
+                vec_lsu_ordered_c = 1'b0;
+                vec_idx_sew_c     = vec_lsu_width_l2_c;
+                vec_eew_sew_c     = 3'd0;  // Data EEW comes from vtype.SEW
+                vec_legal_c       = 1'b1;
+              end
+              2'b11: begin
+                // Indexed-ordered: vsoxei<eew>.v / vsoxseg<nf>ei<eew>.v
+                vec_lsu_mode_c    = (vec_lsu_nf_enc_c == 3'd0) ? 4'd2 : 4'd5;
+                vec_lsu_ordered_c = 1'b1;
+                vec_idx_sew_c     = vec_lsu_width_l2_c;
+                vec_eew_sew_c     = 3'd0;  // Data EEW comes from vtype.SEW
+                vec_legal_c       = 1'b1;
+              end
+              default: ;
+            endcase
           end
         end
         7'b1110111: begin
@@ -9401,10 +9553,10 @@ module mosaic_core #(
       dbuf_ctl_new.vec_form          = vec_form_c;
       dbuf_ctl_new.vec_lsu_mode      = vec_lsu_mode_c;
       dbuf_ctl_new.vec_lsu_we        = vec_lsu_we_c;
-      dbuf_ctl_new.vec_lsu_ordered   = 1'b0;
-      dbuf_ctl_new.vec_lsu_fof       = 1'b0;
-      dbuf_ctl_new.vec_nf            = 4'd1;
-      dbuf_ctl_new.vec_idx_sew       = 3'd0;
+      dbuf_ctl_new.vec_lsu_ordered   = vec_lsu_ordered_c;
+      dbuf_ctl_new.vec_lsu_fof       = vec_lsu_fof_c;
+      dbuf_ctl_new.vec_nf            = vec_nf_c;
+      dbuf_ctl_new.vec_idx_sew       = vec_idx_sew_c;
       dbuf_ctl_new.vec_eew_sew       = vec_eew_sew_c;
       dbuf_ctl_new.vec_imm           = vec_imm_c;
       dbuf_ctl_new.mem_kind          = mosaic_pkg::MEM_NONE;
@@ -9459,15 +9611,17 @@ module mosaic_core #(
           dbuf_ctl_new.fp_dst_fp = 1'b1;
         end
       end else begin
-        // Vector load or store: the base address is x[rs1]; neither writes an
-        // integer register. The element register is named by the instruction's
-        // `vd` field and is owned by the VRF.
+        // Vector load or store: the base address is x[rs1]; strided modes
+        // (LM_STRIDED=1, LM_SEG_STRIDED=4) also read byte stride x[rs2].
+        // Neither writes an integer register. The element register is named by
+        // the instruction's `vd` field and is owned by the VRF.
         dbuf_ctl_new.rd        = 5'd0;
         dbuf_ctl_new.reg_write = 1'b0;
         dbuf_ctl_new.uses_rs1  = 1'b1;
-        dbuf_ctl_new.uses_rs2  = 1'b0;
+        dbuf_ctl_new.uses_rs2  = (vec_lsu_mode_c == 4'd1) || (vec_lsu_mode_c == 4'd4);
         dbuf_ctl_new.rs1       = vec_vs1_c;
-        dbuf_ctl_new.rs2       = 5'd0;
+        dbuf_ctl_new.rs2       = ((vec_lsu_mode_c == 4'd1) || (vec_lsu_mode_c == 4'd4))
+                                 ? vec_vs2_c : 5'd0;
       end
     end else if (fp_load_c) begin
       // flw / fld / flh / c.fld / c.fldsp (I-050 + RV64DC Zcd). An ordinary
@@ -14478,20 +14632,26 @@ module mosaic_core #(
   assign vec_fp_fs_off  = fp_state_off_c;
 `endif
 
+  // Fault-only-first (vle<eew>ff.v) vl trim commit strobe: updates vl to
+  // vec_rst_vl_new while preserving vtype and clearing vstart to 0.
+  logic vec_fof_vl_upd_c;
+  assign vec_fof_vl_upd_c = vec_wb_valid && vec_is_mem &&
+                            vec_pay_q.lsu_fof && vec_rst_vl_write;
+
   mosaic_vec_cfg #(
       .VLEN (CORE_VEC_VLEN)
   ) u_vec_cfg (
       .clk_i            (clk),
       .rst_i            (rst),
-      .vset_valid_i     (vec_vset_valid),
-      .vset_kind_i      (vec_vset_kind),
-      .vset_rd_i        (vec_vset_rd),
-      .vset_rs1_i       (vec_pay_q_vs1),
-      .vset_rs1_val_i   (vec_src1_q),
-      .vset_rs2_val_i   (vec_src2_q),
+      .vset_valid_i     (vec_vset_valid || vec_fof_vl_upd_c),
+      .vset_kind_i      (vec_fof_vl_upd_c ? 2'd2 : vec_vset_kind),
+      .vset_rd_i        (vec_fof_vl_upd_c ? 5'd0 : vec_vset_rd),
+      .vset_rs1_i       (vec_fof_vl_upd_c ? 5'd1 : vec_pay_q_vs1),
+      .vset_rs1_val_i   (vec_fof_vl_upd_c ? {56'd0, vec_rst_vl_new} : vec_src1_q),
+      .vset_rs2_val_i   (vec_fof_vl_upd_c ? vec_vtype : vec_src2_q),
       .vset_uimm_i      (vec_vset_uimm),
       .vset_vtypei_i    (vec_vtypei),
-      .vset_vs_off_i    (vec_vset_vs_off),
+      .vset_vs_off_i    (vec_fof_vl_upd_c ? 1'b0 : vec_vset_vs_off),
       .vset_illegal_o   (),
       .vset_commit_o    (),
       .vset_rd_we_o     (),
@@ -14597,7 +14757,7 @@ module mosaic_core #(
       .mask_en_i             (vec_desc_mask_en),
       .src1_scalar_i         (vec_desc_src1_scalar),
       .src2_wide_i           (vec_desc_vs2_wide),
-      .memory_eew_i          (vec_is_mem ? vec_pay_q.eew_sew : 3'd0),
+      .memory_eew_i          (vec_is_mem ? ((vec_pay_q.lsu_mode == 4'd7) ? 3'd0 : vec_pay_q.eew_sew) : 3'd0),
       .lane_count_i          (lane_quota[3:0]),
       .o_vtype_legal_o       (vec_desc_vtype_legal),
       .o_cfg_legal_o         (vec_desc_cfg_legal),
@@ -14995,6 +15155,10 @@ module mosaic_core #(
   assign vec_rst_exec_we   = vec_pay_q.lsu_we;
   assign vec_rst_exec_fof  = vec_pay_q.lsu_fof;
   assign vec_rst_exec_nf   = vec_pay_q.nf;
+  logic [63:0] vec_rst_cfg_vtype_c;
+  assign vec_rst_cfg_vtype_c = (vec_pay_q.lsu_mode == 4'd6)
+      ? {vec_vtype[63:6], (vec_pay_q.eew_sew - 3'd3), vec_vtype[2:0]}
+      : vec_vtype;
 
   mosaic_vec_restart #(
       .VLEN (CORE_VEC_VLEN),
@@ -15007,7 +15171,7 @@ module mosaic_core #(
       .exec_we_i          (vec_rst_exec_we),
       .exec_fof_i         (vec_rst_exec_fof),
       .exec_nf_i          (vec_rst_exec_nf),
-      .cfg_vtype_i        (vec_vtype),
+      .cfg_vtype_i        (vec_rst_cfg_vtype_c),
       .cfg_vl_i           (vec_vl[7:0]),
       .cfg_vstart_i       (vec_vstart[6:0]),
       .lsu_busy_i         (vec_lsu_busy),
@@ -15223,8 +15387,9 @@ module mosaic_core #(
                            ({1'b0, vec_pay_q.eew_sew} != ({1'b0, vec_vtype[5:3]} + 4'd3));
 `else
   assign vec_eew_illegal = ((vec_pay_q.kind == 3'd2) || (vec_pay_q.kind == 3'd3)) &&
-                           ((vec_pay_q.eew_sew < 3'd3) ||
-                            (vec_pay_q.eew_sew > 3'd6));
+                           (((vec_pay_q.lsu_mode == 4'd2) || (vec_pay_q.lsu_mode == 4'd5))
+                              ? ((vec_pay_q.idx_sew < 3'd3) || (vec_pay_q.idx_sew > 3'd6))
+                              : ((vec_pay_q.eew_sew < 3'd3) || (vec_pay_q.eew_sew > 3'd6)));
 `endif
   assign vec_illegal_launch = vec_vset_vs_off || vec_eew_illegal ||
                               // A vector FP macro (kind 4: arithmetic,
@@ -15270,9 +15435,8 @@ module mosaic_core #(
   assign vec_pay_q_vs1 = vec_pay_q.vs1;
 
   // `vec_pay_q_vtype_dep` is "the descriptor must be legal for this macro to
-  // execute": true for everything except vset (which defines the configuration
-  // rather than depending on it).
-  assign vec_pay_q_vtype_dep = (vec_pay_q.kind != 3'd0);
+  // execute": true for everything except vset and whole-register load/store.
+  assign vec_pay_q_vtype_dep = (vec_pay_q.kind != 3'd0) && (vec_pay_q.op_class != 5'd15);
 
   assign vec_lsu_owns_vrf = vec_lsu_busy;
 
@@ -15318,6 +15482,9 @@ module mosaic_core #(
   // form this integration wires).
   logic [63:0] vec_trap_cause_mem;
   logic [63:0] vec_trap_tval_mem;
+  logic [63:0] vec_mem_rsp_va_q;
+  logic        vec_bus_fault_va_valid_q;
+  logic [63:0] vec_bus_fault_va_q;
   always_comb begin
     vec_trap_cause_mem = vec_lsu_we ? mosaic_pkg::EXC_STORE_ACCESS
                                     : mosaic_pkg::EXC_LOAD_ACCESS;
@@ -15329,17 +15496,16 @@ module mosaic_core #(
       default: vec_trap_cause_mem = vec_lsu_we ? mosaic_pkg::EXC_STORE_ACCESS
                                                : mosaic_pkg::EXC_LOAD_ACCESS;
     endcase
-    // `eew_sew` is log2(EEW in *bits*) (3..6, the packetizer's own encoding, see
-    // mosaic_vec_lsu's `be64 = 1 << (eew_log2_q - 3)`), so the element's byte
-    // offset is `vstart << (eew_sew - 3)`. Shifting by `eew_sew` itself made the
-    // address eight times the real one for e32/lmul=1: the case drove a fault at
-    // element 2 of a 32-bit unit-stride load at 0x801FFFF8 and the DUT named
-    // 0x80200038 where the faulting element is at 0x80200000.
+    // Prefer exact captured element VA from TLB/PMP (`vec_fault_va_q`) or bus
+    // response (`vec_bus_fault_va_q`) so strided/indexed/segment/mask/whole
+    // faults all report the exact faulting byte address in mtval.
     vec_trap_tval_mem = vec_fault_va_valid_q
         ? vec_fault_va_q
-        : mosaic_pkg::pmm_data_addr(
-              vec_lsu_base + (64'(vec_rst_vstart) << (vec_pay_q.eew_sew - 3'd3)),
-              vec_pmm_i, vec_pmm_priv_c, xlate_active_c);
+        : (vec_bus_fault_va_valid_q
+            ? vec_bus_fault_va_q
+            : mosaic_pkg::pmm_data_addr(
+                  vec_lsu_base + (64'(vec_rst_vstart) << (vec_pay_q.eew_sew - 3'd3)),
+                  vec_pmm_i, vec_pmm_priv_c, xlate_active_c));
   end
 
   // ---------------------------------------------------------- the FSM outputs
@@ -15371,10 +15537,14 @@ module mosaic_core #(
                                     (redirect_valid && vec_valid_q))
                                  : vec_macro_leave;
 
-  // internal CSR writes: clear vstart when a non-vset macro completes, and set
-  // it to the faulting element when a memory macro traps.
-  assign vec_vstart_clear = vec_wb_valid && (vec_pay_q.kind != 3'd0);
-  assign vec_csr_internal = vec_vstart_clear || (vec_trap_take && vec_is_mem);
+  // internal CSR writes: clear vstart when a non-vset macro completes (FOF vl
+  // updates clear vstart via u_vec_cfg), and set vstart to the faulting element
+  // ONLY when a memory macro takes a memory fault (never on illegal-insn trap,
+  // which must preserve vstart unchanged per RVV 1.0).
+  assign vec_vstart_clear = vec_wb_valid && (vec_pay_q.kind != 3'd0) && !vec_fof_vl_upd_c;
+  assign vec_csr_internal = vec_vstart_clear ||
+                            (vec_trap_take && vec_is_mem &&
+                             (vec_trap_cause_q != mosaic_pkg::EXC_ILLEGAL_INSN));
   assign vec_csr_internal_addr  = 12'h008;
   assign vec_csr_internal_wdata = vec_trap_take ? {57'd0, vec_vstart_q}
                                                 : 64'd0;
@@ -15757,13 +15927,36 @@ module mosaic_core #(
   // request it answers. The core's data port serves one accepted request at a
   // time, so the request currently outstanding is exactly the one the latch
   // holds; the fault flag and its class come from the reply itself.
+  logic [2:0]  vec_req_first_lane_c;
+  logic [63:0] vec_req_elem_va_c;
+  always_comb begin
+    vec_req_first_lane_c = 3'd0;
+    for (int b = 7; b >= 0; b--) begin
+      if (vec_mem_req_wmask[b]) vec_req_first_lane_c = 3'(b);
+    end
+    vec_req_elem_va_c = {vec_lsu_mreq_va[63:3], vec_req_first_lane_c};
+  end
+
   always_ff @(posedge clk) begin
     if (rst) begin
-      vec_mem_rsp_elem_q  <= 7'd0;
-      vec_mem_rsp_field_q <= 4'd0;
-    end else if (vec_mem_req_valid && vec_mem_req_ready) begin
-      vec_mem_rsp_elem_q  <= vec_mem_req_elem;
-      vec_mem_rsp_field_q <= vec_mem_req_field;
+      vec_mem_rsp_elem_q       <= 7'd0;
+      vec_mem_rsp_field_q      <= 4'd0;
+      vec_mem_rsp_va_q         <= 64'd0;
+      vec_bus_fault_va_valid_q <= 1'b0;
+      vec_bus_fault_va_q       <= 64'd0;
+    end else begin
+      if (vec_launch_unit) begin
+        vec_bus_fault_va_valid_q <= 1'b0;
+      end
+      if (vec_mem_req_valid && vec_mem_req_ready) begin
+        vec_mem_rsp_elem_q  <= vec_mem_req_elem;
+        vec_mem_rsp_field_q <= vec_mem_req_field;
+        vec_mem_rsp_va_q    <= vec_req_elem_va_c;
+      end
+      if (vec_mem_rsp_fault && !vec_bus_fault_va_valid_q) begin
+        vec_bus_fault_va_valid_q <= 1'b1;
+        vec_bus_fault_va_q       <= vec_mem_rsp_va_q;
+      end
     end
   end
 
