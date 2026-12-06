@@ -61,6 +61,7 @@
 #include <vector>
 
 #include "Vw4_chimera_mpu_top.h"
+#include "Vw4_chimera_mpu_top___024root.h"
 #include "risc64_fixed32_v2_hw.h"
 #include "w4_sku_expected.h"
 
@@ -73,6 +74,7 @@ constexpr uint64_t kRamBase       = 0x80000000ULL;
 constexpr uint64_t kToHostPa      = 0x80001000ULL;
 constexpr uint64_t kTrapMPa       = 0x80002000ULL;
 constexpr uint64_t kSLaunchPa     = 0x80020000ULL; // 16 KiB page (vpn1=64, vpn0=8)
+constexpr uint64_t kPackStatusPa  = 0x80023F00ULL; // Live u_cvm_fe hw pack-load status (in kSLaunchPa page)
 constexpr uint64_t kResBasePa     = 0x80030000ULL; // Final register/aux6 dump
 constexpr uint64_t kTrapLogPa     = 0x80032000ULL; // Trap log (cnt + 32B/entry)
 constexpr uint64_t kGuestTextPa   = 0x80040000ULL; // VA 0x0004_0000 (mapped RX U)
@@ -1054,11 +1056,24 @@ void BuildContainerImage(SparseMem* ram, const ContainerConfig& cfg) {
     s.Csrrw(0, CSR_SSYS_INTERCEPT, 10);
     s.Csrrw(0, CSR_SAUX6, 0);
     if (!cfg.native_ecall_probe) {
+      // Read live hardware pack-load status (captured from u_cvm_fe ctrl registers).
+      // If hardware rejected the pack (pack_loaded == 0 / cfg_err != 0), keep
+      // CSR_SCFG_CHIMERA == 0 so sret attempts guest execution in native RV64 mode
+      // and deterministically raises EXC_ILLEGAL_INSN (cause == 2) on entry word!
+      s.Li32(11, static_cast<uint32_t>(kPackStatusPa));
+      s.Ld(11, 11, 0); // x11 = hw_pack_loaded (1 iff active_valid && entered && pack_state==ACTIVE)
+      const uint64_t j_no_pack = s.BeqPh();
       // mode_key = 0x09 (risc64_fixed32_v2) << 3 | (aux6_en << 1)
       const uint32_t scfg = (static_cast<uint32_t>(chimera_v2_hw_risc64_fixed32_v2::kModeVal) << 3) |
                             (cfg.enable_aux6 ? 0x2u : 0x0u);
       s.Li32(10, scfg);
       s.Csrrw(0, CSR_SCFG_CHIMERA, 10);
+      const uint64_t j_cfg_done = s.JalPh();
+      const uint64_t lbl_no_pack = s.pc();
+      s.Csrrw(0, CSR_SCFG_CHIMERA, 0);
+      const uint64_t lbl_cfg_done = s.pc();
+      s.PatchBeq(j_no_pack, 11, 0, lbl_no_pack);
+      s.PatchJal(j_cfg_done, 0, lbl_cfg_done);
     } else {
       s.Csrrw(0, CSR_SCFG_CHIMERA, 0);
     }
@@ -1147,6 +1162,12 @@ void BuildContainerImage(SparseMem* ram, const ContainerConfig& cfg) {
   // 4c. Main Guest Container Program at `kGuestTextVa` (`0x0004_0000`)
   {
     Risc64Asm g(ram, kGuestTextVa, kGuestTextPa);
+
+    // Entry prologue: `r64_movz x0, #0` (0x2000_0000).
+    // - Under valid active `risc64_fixed32_v2` pack: architectural guest NOP (x0 = 0).
+    // - Under rejected/unloaded pack (native RV64 mode): low 16 bits == 0x0000,
+    //   which is the permanently reserved illegal instruction -> deterministic cause=2 trap!
+    g.Movz(0, 0);
 
     // --- Section A: 64b/32b Integer ALU, Shifts, Zbb Bitmanip, Mul/Div, Mov, Ext ---
     g.Movz(10, 0x1234);      // x10 = 0x1234
@@ -1391,6 +1412,22 @@ void BuildContainerImage(SparseMem* ram, const ContainerConfig& cfg) {
 // Live Verilator Harness for `w4_chimera_mpu_top` (`W4_STD_PROD`, `PG16K=1`,
 // `PMM_PMLEN16_EN=1`, `ENABLE_CHIMERA_VM_FETCH=1`, `ENABLE_AUX6_RENAME=1`)
 // ============================================================================
+struct PackLoadStatus {
+  bool     cfg_err            = false;
+  bool     pack_loaded        = false;
+  bool     validate_rejected  = false;
+  bool     activate_rejected  = false;
+  bool     enter_rejected     = false;
+  uint8_t  pack_state         = 0;
+  uint8_t  active_valid       = 0;
+  uint8_t  chimera_entered    = 0;
+  uint32_t active_pack_hash   = 0;
+  uint32_t staged_pack_hash   = 0;
+  uint32_t staged_verify_hash = 0;
+  uint32_t reject_ctr         = 0;
+  uint32_t activate_ctr       = 0;
+};
+
 struct SimResult {
   bool halted_ok  = false;
   uint64_t cycles = 0;
@@ -1398,7 +1435,24 @@ struct SimResult {
   uint64_t tohost  = 0;
   uint32_t vec_ret = 0;
   uint32_t vec_elem = 0;
+  PackLoadStatus pack_status{};
 };
+
+// Fail-closed Mutant 4 scorer:
+// REFUSES to mark Mutant 4 KILLED on silent timeout, tohost==0, cause==0,
+// non-cause-2 trap, wrong epc, or if hardware did NOT reject the tampered pack.
+bool IsMutant4Killed(const SimResult& mr, uint64_t trap_cnt,
+                     uint64_t trapped_cause, uint64_t trapped_epc) {
+  if (!mr.pack_status.cfg_err || mr.pack_status.pack_loaded) return false;
+  if (!mr.pack_status.validate_rejected || mr.pack_status.active_valid != 0) return false;
+  if (!mr.halted_ok) return false;
+  if (mr.tohost == 0ULL || mr.tohost == 1ULL) return false;
+  if ((mr.tohost & 0xFFULL) != 0xFFULL || ((mr.tohost >> 8) != 2ULL)) return false;
+  if (trap_cnt == 0ULL) return false;
+  if (trapped_cause == 0ULL || trapped_cause != 2ULL) return false;
+  if (trapped_epc != kGuestTextVa) return false;
+  return true;
+}
 
 class ContainerHarness {
  public:
@@ -1410,7 +1464,7 @@ class ContainerHarness {
     dut->clk_i = 1; dut->eval();
   }
 
-  void LoadRisc64Pack(bool tamper_hash) {
+  PackLoadStatus LoadRisc64Pack(bool tamper_hash) {
     auto PulseCfg = [&](uint8_t op, uint16_t idx, uint8_t sw, uint64_t data) {
       dut->chimera_cfg_valid_i   = 1;
       dut->chimera_cfg_op_i      = op;
@@ -1428,6 +1482,7 @@ class ContainerHarness {
       dut->chimera_xcmd_valid_i = 0;
     };
 
+    const auto* rp = dut->rootp;
     namespace pk = chimera_v2_hw_risc64_fixed32_v2;
     PulseXcmd(1, 0); // XCMD_STAGE
     PulseCfg(3, 0, 0, tamper_hash ? (pk::kManifestSw0 ^ 1ULL) : pk::kManifestSw0);
@@ -1447,11 +1502,36 @@ class ContainerHarness {
     for (const auto& t : pk::GetTplEntries()) {
       PulseCfg(2, t.idx, 0, t.word);
     }
+
+    const uint32_t rej_pre =
+        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__reject_ctr_q;
     PulseXcmd(2, 0); // XCMD_VALIDATE
+    const uint32_t rej_post_val =
+        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__reject_ctr_q;
     PulseXcmd(3, 0); // XCMD_ACTIVATE
     for (int i = 0; i < 6; ++i) RawTick();
+    const uint32_t rej_post_act =
+        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__reject_ctr_q;
     PulseXcmd(4, 0); // XCMD_ENTER
     for (int i = 0; i < 4; ++i) RawTick();
+    const uint32_t rej_post_ent =
+        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__reject_ctr_q;
+
+    PackLoadStatus ps{};
+    ps.validate_rejected  = (rej_post_val > rej_pre);
+    ps.activate_rejected  = (rej_post_act > rej_post_val);
+    ps.enter_rejected     = (rej_post_ent > rej_post_act);
+    ps.cfg_err            = (rej_post_ent > rej_pre);
+    ps.pack_state         = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__pack_state_q;
+    ps.active_valid       = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__active_valid_q;
+    ps.chimera_entered    = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__chimera_entered_q;
+    ps.active_pack_hash   = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__active_pack_hash_q;
+    ps.staged_pack_hash   = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__staged_pack_hash_q;
+    ps.staged_verify_hash = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__staged_verify_hash_q;
+    ps.reject_ctr         = rej_post_ent;
+    ps.activate_ctr       = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__activate_ctr_q;
+    ps.pack_loaded        = (ps.active_valid != 0) && (ps.chimera_entered != 0) && (ps.pack_state == 3u) && !ps.cfg_err;
+    return ps;
   }
 
   SimResult Run(SparseMem* ram, bool tamper_pack = false, uint64_t max_cycles = 120000ULL) {
@@ -1499,7 +1579,12 @@ class ContainerHarness {
     dut->rst_ni = 1;
     for (int i = 0; i < 4; ++i) RawTick();
 
-    LoadRisc64Pack(tamper_pack);
+    const PackLoadStatus pack_status = LoadRisc64Pack(tamper_pack);
+    // Publish live hardware pack-load status from u_cvm_fe ctrl into S-mode RAM page
+    // so S-mode firmware decides CSR_SCFG_CHIMERA from genuine DUT hardware status.
+    ram->Write64(kPackStatusPa + 0,  pack_status.pack_loaded ? 1ULL : 0ULL);
+    ram->Write64(kPackStatusPa + 8,  pack_status.cfg_err ? 1ULL : 0ULL);
+    ram->Write64(kPackStatusPa + 16, pack_status.reject_ctr);
 
     struct ImBeat { uint64_t rdata; uint8_t id; uint8_t ep; uint8_t len; };
     struct DmBeat { uint64_t rdata; };
@@ -1512,6 +1597,7 @@ class ContainerHarness {
     first_recs.reserve(64);
 
     SimResult res;
+    res.pack_status = pack_status;
     int drain = 0;
     for (uint64_t cyc = 0; cyc < max_cycles; ++cyc) {
       const bool in_rst       = (dut->rst_sync_o != 0);
@@ -1664,6 +1750,9 @@ int main(int argc, char** argv) {
   Check(gold.exited_clean, "Golden reference model executed guest container cleanly to SYS_EXIT");
 
   const SimResult pos = h.Run(&ram, /*tamper_pack=*/false);
+  Check(pos.pack_status.pack_loaded && !pos.pack_status.cfg_err &&
+        pos.pack_status.active_pack_hash == pk::kPackHash,
+        "Positive run: live u_cvm_fe accepted risc64_fixed32_v2 pack (pack_loaded=1, cfg_err=0)");
   Check(h.dut->geom_sku_match_o == 1, "W4_STD_PROD SKU geometry lock geom_sku_match_o == 1");
   Check(h.dut->vec_vlenb_o == 16ULL,  "RVV 1.0 VLENB == 16 (128-bit VRF)");
   Check(h.dut->ztso_en_o == 0,        "risc64_fixed32_v2 preserves RVWMO (ztso_en == 0)");
@@ -1804,18 +1893,70 @@ int main(int argc, char** argv) {
                 static_cast<unsigned long long>(got_cause));
   }
 
-  // Mutant 4: `mut_bad_pack_tamper` (1-bit flipped `kManifestSw0` -> rejected by `u_cvm_fe`, traps `cause=2`!)
+  // Mutant 4: `mut_bad_pack_tamper` (1-bit flipped `kManifestSw0` -> hardware rejects pack
+  //           with cfg_err=1/pack_loaded=0, guest execution attempt deterministically traps
+  //           mcause==2 illegal instruction via trap handler with tohost==0x2FF!)
   {
+    // Fail-closed scorer self-check: silent timeout (cause==0 / tohost==0) MUST be refused!
+    {
+      SimResult syn_timeout{};
+      syn_timeout.pack_status.cfg_err = true;
+      syn_timeout.pack_status.validate_rejected = true;
+      syn_timeout.pack_status.pack_loaded = false;
+      syn_timeout.halted_ok = false;
+      syn_timeout.tohost = 0ULL;
+      Check(!IsMutant4Killed(syn_timeout, 0ULL, 0ULL, 0ULL),
+            "Mutant 4 fail-closed scorer REFUSES silent timeout (tohost==0, cause==0)");
+      SimResult syn_zero_cause = syn_timeout;
+      syn_zero_cause.halted_ok = true;
+      syn_zero_cause.tohost = 0xFFULL;
+      Check(!IsMutant4Killed(syn_zero_cause, 1ULL, 0ULL, kGuestTextVa),
+            "Mutant 4 fail-closed scorer REFUSES cause==0");
+      SimResult syn_zero_tohost = syn_timeout;
+      syn_zero_tohost.halted_ok = true;
+      syn_zero_tohost.tohost = 0ULL;
+      Check(!IsMutant4Killed(syn_zero_tohost, 1ULL, 2ULL, kGuestTextVa),
+            "Mutant 4 fail-closed scorer REFUSES tohost==0");
+    }
+
     SparseMem mram;
     ContainerConfig mcfg{};
+    mcfg.tamper_pack_hash = true;
     BuildContainerImage(&mram, mcfg);
     const SimResult mr = h.Run(&mram, /*tamper_pack=*/true);
-    const uint64_t got_cause = mram.Read64(kTrapLogPa + 8ULL);
-    const bool caught = (!mr.halted_ok) || ((mr.tohost != 1ULL) && (got_cause == 2ULL));
-    Check(caught, "Mutant 4 (mut_bad_pack_tamper): tampered pack manifest REJECTED by u_cvm_fe (cause=2)");
+    const uint64_t m4_trap_cnt = mram.Read64(kTrapLogPa + 0);
+    const uint64_t got_cause   = mram.Read64(kTrapLogPa + 8ULL);
+    const uint64_t got_epc     = mram.Read64(kTrapLogPa + 16ULL);
+    const uint64_t got_tval    = mram.Read64(kTrapLogPa + 24ULL);
+
+    // (a) Explicit hardware pack-tamper rejection verification
+    Check(mr.pack_status.cfg_err && !mr.pack_status.pack_loaded &&
+          mr.pack_status.validate_rejected && mr.pack_status.activate_rejected &&
+          mr.pack_status.enter_rejected && mr.pack_status.active_valid == 0 &&
+          mr.pack_status.pack_state == 0 && mr.pack_status.active_pack_hash == 0 &&
+          mr.pack_status.staged_pack_hash != mr.pack_status.staged_verify_hash,
+          "Mutant 4 (mut_bad_pack_tamper): live u_cvm_fe rejected tampered hash (cfg_err=1, pack_loaded=0)");
+
+    // (b) Explicit guest execution trap cause==2 reported via M-mode trap handler (tohost==0x2FF)
+    Check(mr.halted_ok && mr.tohost == 0x2FFULL && m4_trap_cnt == 1ULL &&
+          got_cause == 2ULL && got_epc == kGuestTextVa && got_tval == 0ULL,
+          "Mutant 4 (mut_bad_pack_tamper): guest attempt under rejected pack trapped cause=2 at kGuestTextVa (tohost=0x2ff)");
+
+    // (c) Fail-closed scorer verdict (refuses cause==0 or tohost==0)
+    const bool caught = IsMutant4Killed(mr, m4_trap_cnt, got_cause, got_epc);
+    Check(caught, "Mutant 4 (mut_bad_pack_tamper): fail-closed scorer verified KILLED (cfg_err=1, pack_loaded=0, cause=2, tohost!=0)");
     if (caught) ++mutants_killed;
-    std::printf("  [KILLED] Mutant 4 (mut_bad_pack_tamper): tohost=0x%llx cause=%llu (tampered pack rejected!)\n",
-                static_cast<unsigned long long>(mr.tohost), static_cast<unsigned long long>(got_cause));
+    std::printf("  [KILLED] Mutant 4 (mut_bad_pack_tamper): cfg_err=%d pack_loaded=%d reject_ctr=%u "
+                "halted=%d tohost=0x%llx trap_cnt=%llu cause=%llu epc=0x%llx tval=0x%llx\n",
+                mr.pack_status.cfg_err ? 1 : 0,
+                mr.pack_status.pack_loaded ? 1 : 0,
+                mr.pack_status.reject_ctr,
+                mr.halted_ok ? 1 : 0,
+                static_cast<unsigned long long>(mr.tohost),
+                static_cast<unsigned long long>(m4_trap_cnt),
+                static_cast<unsigned long long>(got_cause),
+                static_cast<unsigned long long>(got_epc),
+                static_cast<unsigned long long>(got_tval));
   }
 
   std::printf("\nSUMMARY [tb_w24_risc64_container_pass]: checks=%d errors=%d ops=%u "

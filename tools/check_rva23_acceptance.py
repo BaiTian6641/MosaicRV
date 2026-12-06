@@ -895,14 +895,26 @@ def check_observed_probe(root: str, registry: Dict[str, Any], probe: Dict[str, A
     return defects
 
 
+def _canonical_json_sha256(obj: Any) -> str:
+    payload = json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
 def check_reference_binding(root: str, registry: Dict[str, Any], binding: Dict[str, Any],
                             reference_sources: Dict[str, Any],
-                            design_cache: Dict[str, Tuple[str, str]]) -> List[str]:
+                            design_cache: Dict[str, Tuple[str, str]],
+                            clause_id: Optional[str] = None,
+                            clause_name: Optional[str] = None,
+                            seen_records: Optional[Dict[str, str]] = None,
+                            seen_checkpoints: Optional[Dict[str, str]] = None) -> List[str]:
     """Clause-level independent verification: a reference/oracle record bound
     to a ledger-pinned source. A source recorded as self-replay or as not
     bindable can never close this leg, the record's echoed reference identity
-    must equal the pin (no substituted reference), and the record is bound to
-    the same design identity as every other piece of evidence."""
+    must equal the pin (no substituted reference), the record is bound to
+    the same design identity as every other piece of evidence, and every
+    clause must carry a genuine, non-vacuous, distinct per-clause checkpoint
+    comparing independent_reference_output == dut_output (refusing raw
+    core.discovery self-clones or duplicated bindings)."""
     kind = binding.get("kind")
     if kind != "reference_record":
         return ["independent: unknown reference-binding kind %r" % kind]
@@ -972,6 +984,157 @@ def check_reference_binding(root: str, registry: Dict[str, Any], binding: Dict[s
                     sha256_file(tool_path) != reference.get("tool_sha256"):
                 defects.append("%s: reference engine %s changed since the "
                                "record" % (where, tool))
+        generator = reference.get("generator")
+        if generator:
+            gen_path = os.path.join(root, generator)
+            gen_sha = reference.get("generator_sha256")
+            if not gen_sha:
+                defects.append("%s: does not pin generator_sha256 for %s"
+                               % (where, generator))
+            elif os.path.isfile(gen_path) and sha256_file(gen_path) != gen_sha:
+                defects.append("%s: reference generator %s changed since the "
+                               "record" % (where, generator))
+
+    # Per-clause independent checkpoint verification: refuse raw core.discovery
+    # self-clones and require explicit clause_id, input_vector,
+    # independent_reference_output == dut_output, comparison_verdict == "MATCH",
+    # DUT record provenance binding, and cross-clause non-duplication.
+    cp = document.get("clause_checkpoint")
+    if not isinstance(cp, dict):
+        if document.get("case") == "core.discovery" or case == "core.discovery":
+            defects.append(
+                "%s: raw core.discovery self-clone without per-clause "
+                "clause_checkpoint comparison is rejected" % where
+            )
+        else:
+            defects.append(
+                "%s: missing per-clause clause_checkpoint object "
+                "(input_vector, independent_reference_output, dut_output, "
+                "comparison_verdict required)" % where
+            )
+    else:
+        if document.get("record_kind") != "rva23_per_clause_independent_reference":
+            defects.append(
+                "%s: record_kind %r is not 'rva23_per_clause_independent_reference'"
+                % (where, document.get("record_kind"))
+            )
+        cp_cid = cp.get("clause_id")
+        if clause_id and cp_cid != clause_id:
+            defects.append(
+                "%s: clause_checkpoint.clause_id %r does not match clause %r"
+                % (where, cp_cid, clause_id)
+            )
+        if clause_id and document.get("clause_id") not in (None, clause_id):
+            defects.append(
+                "%s: document clause_id %r does not match clause %r"
+                % (where, document.get("clause_id"), clause_id)
+            )
+        cp_cname = cp.get("clause_name")
+        if not isinstance(cp_cname, str) or not cp_cname.strip():
+            defects.append("%s: clause_checkpoint missing non-empty clause_name" % where)
+        elif clause_name and cp_cname != clause_name:
+            defects.append(
+                "%s: clause_checkpoint.clause_name %r does not match expected %r"
+                % (where, cp_cname, clause_name)
+            )
+        inp = cp.get("input_vector")
+        if not isinstance(inp, (dict, list)) or not inp:
+            defects.append(
+                "%s: clause_checkpoint missing non-empty input_vector" % where
+            )
+        elif cp.get("input_digest_sha256") and \
+                cp.get("input_digest_sha256") != _canonical_json_sha256(inp):
+            defects.append(
+                "%s: clause_checkpoint.input_digest_sha256 does not match "
+                "canonical SHA-256 of input_vector" % where
+            )
+        ref_out = cp.get("independent_reference_output")
+        dut_out = cp.get("dut_output")
+        if not isinstance(ref_out, (dict, list)) or not ref_out:
+            defects.append(
+                "%s: clause_checkpoint missing non-empty independent_reference_output"
+                % where
+            )
+        if not isinstance(dut_out, (dict, list)) or not dut_out:
+            defects.append(
+                "%s: clause_checkpoint missing non-empty dut_output" % where
+            )
+        verdict_cmp = cp.get("comparison_verdict")
+        if verdict_cmp != "MATCH":
+            defects.append(
+                "%s: clause_checkpoint.comparison_verdict is %r (expected 'MATCH')"
+                % (where, verdict_cmp)
+            )
+        if isinstance(ref_out, (dict, list)) and isinstance(dut_out, (dict, list)) \
+                and ref_out != dut_out:
+            defects.append(
+                "%s: clause_checkpoint independent_reference_output != dut_output "
+                "(comparison mismatch)" % where
+            )
+        dut_rec_rel = cp.get("dut_record_path")
+        dut_bin_sha = cp.get("dut_binary_sha256")
+        if not isinstance(dut_rec_rel, str) or not dut_rec_rel.startswith("results/unit/"):
+            defects.append(
+                "%s: clause_checkpoint.dut_record_path %r must reference a "
+                "recorded results/unit/ receipt" % (where, dut_rec_rel)
+            )
+        else:
+            dut_rec_path = os.path.join(root, dut_rec_rel)
+            if not os.path.isfile(dut_rec_path):
+                defects.append(
+                    "%s: clause_checkpoint.dut_record_path %s not found"
+                    % (where, dut_rec_rel)
+                )
+            else:
+                try:
+                    dut_doc = load_json(dut_rec_path)
+                    rec_bin_sha = (dut_doc.get("provenance") or {}).get("test_binary_sha256")
+                    if not isinstance(dut_bin_sha, str) or len(dut_bin_sha) != 64:
+                        defects.append(
+                            "%s: clause_checkpoint.dut_binary_sha256 missing or invalid"
+                            % where
+                        )
+                    elif rec_bin_sha and dut_bin_sha != rec_bin_sha:
+                        defects.append(
+                            "%s: clause_checkpoint.dut_binary_sha256 %s does not "
+                            "match %s test_binary_sha256 %s"
+                            % (where, dut_bin_sha, dut_rec_rel, rec_bin_sha)
+                        )
+                    prov_bin_sha = (document.get("provenance") or {}).get("test_binary_sha256")
+                    if isinstance(dut_bin_sha, str) and prov_bin_sha and dut_bin_sha != prov_bin_sha:
+                        defects.append(
+                            "%s: clause_checkpoint.dut_binary_sha256 disagrees with "
+                            "provenance.test_binary_sha256" % where
+                        )
+                except (OSError, ValueError) as exc:
+                    defects.append(
+                        "%s: clause_checkpoint.dut_record_path %s unreadable (%s)"
+                        % (where, dut_rec_rel, exc)
+                    )
+        if clause_id and seen_records is not None:
+            prior = seen_records.get(record_rel)
+            if prior is not None and prior != clause_id:
+                defects.append(
+                    "%s: duplicate clause reference record reused across %s and %s "
+                    "(distinct per-clause records required)"
+                    % (where, prior, clause_id)
+                )
+            else:
+                seen_records[record_rel] = clause_id
+        if clause_id and seen_checkpoints is not None and isinstance(inp, (dict, list)) and inp:
+            fp = _canonical_json_sha256({
+                "input_vector": inp,
+                "independent_reference_output": ref_out,
+                "dut_output": dut_out,
+            })
+            prior_cp = seen_checkpoints.get(fp)
+            if prior_cp is not None and prior_cp != clause_id:
+                defects.append(
+                    "%s: duplicate identical clause_checkpoint payload reused across "
+                    "%s and %s" % (where, prior_cp, clause_id)
+                )
+            else:
+                seen_checkpoints[fp] = clause_id
     return defects
 
 
@@ -1154,6 +1317,8 @@ def evaluate(root: str) -> Dict[str, Any]:
 
     # --- per-clause evaluation ------------------------------------------------
     rows_report: List[Dict[str, Any]] = []
+    seen_ref_records: Dict[str, str] = {}
+    seen_checkpoints: Dict[str, str] = {}
     required_classes = TARGET_CLASSES[target]
     for row in CANONICAL_ROWS:
         in_scope = row["class"] in required_classes
@@ -1213,7 +1378,9 @@ def evaluate(root: str) -> Dict[str, Any]:
                 "(clause-level independent verification owed)")
         for reference in independent:
             independent_missing.extend(check_reference_binding(
-                root, registry, reference, reference_sources, design_cache))
+                root, registry, reference, reference_sources, design_cache,
+                clause_id=row["id"], clause_name=row["ladder"] or row["id"],
+                seen_records=seen_ref_records, seen_checkpoints=seen_checkpoints))
         missing.extend(independent_missing)
 
         rows_report.append({
@@ -1471,9 +1638,11 @@ class Sandbox:
         os.makedirs(os.path.join(self.root, "tests", "unit"))
         shutil.copy2(os.path.join(ROOT, REGISTRY),
                      os.path.join(self.root, REGISTRY))
-        for subtree in ("unit", "controls"):
+        for subtree in ("unit", "controls", "reference"):
             source = os.path.join(ROOT, "results", subtree)
             target = os.path.join(self.root, "results", subtree)
+            if not os.path.isdir(source):
+                continue
             for current, _, files in os.walk(source):
                 relative = os.path.relpath(current, source)
                 destination = os.path.join(target, relative)
@@ -1482,6 +1651,12 @@ class Sandbox:
                     if name.endswith(".json"):
                         shutil.copy2(os.path.join(current, name),
                                      os.path.join(destination, name))
+        for rel_tool in ("tools/host_oracle.py", "scripts/gen_rva23_clause_reference.py"):
+            src_tool = os.path.join(ROOT, rel_tool)
+            if os.path.isfile(src_tool):
+                dst_tool = os.path.join(self.root, rel_tool)
+                os.makedirs(os.path.dirname(dst_tool), exist_ok=True)
+                shutil.copy2(src_tool, dst_tool)
         for tree in ("rtl", "sim"):
             shutil.copytree(os.path.join(ROOT, tree),
                             os.path.join(self.root, tree))
@@ -2002,6 +2177,134 @@ def run_negative_controls() -> int:
         sandbox.ledger(mutate)
         return "is not the recomputed design identity"
 
+    def _write_clean_clause_ref(sandbox: Sandbox, rel: str, clause_id: str,
+                                clause_name: str, case: str = "rva23.v085_mandatory_isa_diel") -> Dict[str, Any]:
+        registry = load_json(os.path.join(sandbox.root, REGISTRY))
+        entry = registry["cases"][case]
+        dut_rel = f"results/unit/{case}/p3/result.json"
+        dut_doc = load_json(os.path.join(sandbox.root, dut_rel))
+        dut_bin = dut_doc["provenance"]["test_binary_sha256"]
+        inp = {"clause": clause_name, "x": "0x1234", "y": "0x5678"}
+        ref_out = {"sum": "0x68ac", "ok": True}
+        doc = {
+            "schema_version": 2,
+            "record_kind": "rva23_per_clause_independent_reference",
+            "clause_id": clause_id,
+            "clause_name": clause_name,
+            "case": case,
+            "profile": "p3",
+            "verdict": "PASS",
+            "checks": 2,
+            "failures": 0,
+            "clause_checkpoint": {
+                "clause_id": clause_id,
+                "clause_name": clause_name,
+                "model_engine": "host_oracle_model:selftest",
+                "input_vector": inp,
+                "input_digest_sha256": _canonical_json_sha256(inp),
+                "independent_reference_output": dict(ref_out),
+                "dut_output": dict(ref_out),
+                "comparison_verdict": "MATCH",
+                "dut_record_path": dut_rel,
+                "dut_binary_sha256": dut_bin,
+            },
+            "reference": {
+                "source": "host_oracle_model",
+                "tool": "tools/host_oracle.py",
+                "tool_sha256": sha256_file(os.path.join(sandbox.root, "tools/host_oracle.py")),
+                "generator": "scripts/gen_rva23_clause_reference.py",
+                "generator_sha256": sha256_file(os.path.join(sandbox.root, "scripts/gen_rva23_clause_reference.py")),
+            },
+            "provenance": {
+                "schema_version": 1,
+                "tool": "scripts/gen_rva23_clause_reference.py",
+                "profile": "p3",
+                "case": case,
+                "design_build_id": build_identity.design_build_id(sandbox.root, "p3"),
+                "source_sha256": build_identity.case_source_hashes(
+                    sandbox.root, entry, ["sim/common/sim_common.cpp"]),
+                "test_binary_sha256": dut_bin,
+                "build_command": "selftest",
+                "observed_exit": 0,
+            },
+        }
+        sandbox.write(rel, json.dumps(doc, indent=1))
+        return doc
+
+    def independent_missing_clause_checkpoint(sandbox: Sandbox) -> str:
+        rel = "results/reference/selftest/missing_cp.json"
+        doc = _write_clean_clause_ref(sandbox, rel, "M07", "Zba")
+        del doc["clause_checkpoint"]
+        sandbox.write(rel, json.dumps(doc, indent=1))
+
+        def mutate(document: Dict[str, Any]) -> None:
+            for clause in document["clauses"]:
+                if clause["id"] == "M07":
+                    clause["independent"] = [{
+                        "kind": "reference_record", "source": "host_oracle_model",
+                        "record": rel, "case": "rva23.v085_mandatory_isa_diel",
+                        "profile": "p3"}]
+        sandbox.ledger(mutate)
+        return "missing per-clause clause_checkpoint object"
+
+    def independent_checkpoint_output_mismatch(sandbox: Sandbox) -> str:
+        rel = "results/reference/selftest/mismatch_cp.json"
+        doc = _write_clean_clause_ref(sandbox, rel, "M08", "Zbb")
+        # Corrupt DUT output while forging comparison_verdict == "MATCH"
+        doc["clause_checkpoint"]["dut_output"]["sum"] = "0xdead"
+        doc["clause_checkpoint"]["comparison_verdict"] = "MATCH"
+        sandbox.write(rel, json.dumps(doc, indent=1))
+
+        def mutate(document: Dict[str, Any]) -> None:
+            for clause in document["clauses"]:
+                if clause["id"] == "M08":
+                    clause["independent"] = [{
+                        "kind": "reference_record", "source": "host_oracle_model",
+                        "record": rel, "case": "rva23.v085_mandatory_isa_diel",
+                        "profile": "p3"}]
+        sandbox.ledger(mutate)
+        return "independent_reference_output != dut_output"
+
+    def independent_raw_discovery_clone(sandbox: Sandbox) -> str:
+        # Reproduce the exact old shortcut: copy core.discovery result.json and
+        # bolt on a `reference` dict with NO per-clause checkpoint comparison.
+        rel = "results/reference/selftest/raw_discovery_clone.json"
+        disc_doc = load_json(os.path.join(sandbox.root, "results/unit/core.discovery/p3/result.json"))
+        registry = load_json(os.path.join(sandbox.root, REGISTRY))
+        entry = registry["cases"]["core.discovery"]
+        disc_doc["provenance"]["design_build_id"] = build_identity.design_build_id(sandbox.root, "p3")
+        disc_doc["provenance"]["source_sha256"] = build_identity.case_source_hashes(
+            sandbox.root, entry, ["sim/common/sim_common.cpp"])
+        disc_doc["reference"] = {
+            "source": "host_oracle_model",
+            "tool": "tools/host_oracle.py",
+            "tool_sha256": sha256_file(os.path.join(sandbox.root, "tools/host_oracle.py")),
+        }
+        sandbox.write(rel, json.dumps(disc_doc, indent=1))
+
+        def mutate(document: Dict[str, Any]) -> None:
+            for clause in document["clauses"]:
+                if clause["id"] == "M20":
+                    clause["independent"] = [{
+                        "kind": "reference_record", "source": "host_oracle_model",
+                        "record": rel, "case": "core.discovery",
+                        "profile": "p3"}]
+        sandbox.ledger(mutate)
+        return "raw core.discovery self-clone without per-clause"
+
+    def independent_duplicate_clause_checkpoint(sandbox: Sandbox) -> str:
+        # Bind M02 to M01's exact per-clause reference record -> must reject!
+        def mutate(document: Dict[str, Any]) -> None:
+            m01_ind = None
+            for clause in document["clauses"]:
+                if clause["id"] == "M01":
+                    m01_ind = clause["independent"]
+            for clause in document["clauses"]:
+                if clause["id"] == "M02" and m01_ind:
+                    clause["independent"] = list(m01_ind)
+        sandbox.ledger(mutate)
+        return "duplicate clause reference record reused across"
+
     controls = [
         ("unknown_clause_id", unknown_clause),
         ("missing_clause", missing_clause),
@@ -2038,6 +2341,10 @@ def run_negative_controls() -> int:
         ("independent_self_replay", independent_self_replay),
         ("independent_not_bindable", independent_not_bindable),
         ("independent_design_identity_mismatch", independent_design_identity_mismatch),
+        ("independent_missing_clause_checkpoint", independent_missing_clause_checkpoint),
+        ("independent_checkpoint_output_mismatch", independent_checkpoint_output_mismatch),
+        ("independent_raw_discovery_clone", independent_raw_discovery_clone),
+        ("independent_duplicate_clause_checkpoint", independent_duplicate_clause_checkpoint),
     ]
 
     failures: List[str] = []

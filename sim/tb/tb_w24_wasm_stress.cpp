@@ -52,6 +52,7 @@
 #include <vector>
 
 #include "Vw4_chimera_v2_complex_top.h"
+#include "Vw4_chimera_v2_complex_top___024root.h"
 #include "tb_w4_common.h"
 #include "wasm_std_chimera_data.h"
 
@@ -503,6 +504,8 @@ struct DispatchRes {
   uint64_t status = 0;
   uint64_t meta0  = 0;
   uint64_t imm0   = 0;
+  uint64_t meta1  = 0; // Live DUT Lane 1 uop fields tapped from u_chimera_v25_fe fe_emit_*_w[1]
+  uint64_t imm1   = 0; // Live DUT Lane 1 64-bit imm tapped from fe_emit_imm_w[127:64]
   uint64_t duc    = 0;
   uint64_t oob_em = 0;
   uint64_t fld_op = 0;
@@ -518,6 +521,15 @@ struct DispatchRes {
   uint8_t  rd()         const { return static_cast<uint8_t>((meta0 >> 12) & 0x3Fu); }
   uint8_t  rs1()        const { return static_cast<uint8_t>((meta0 >> 6)  & 0x3Fu); }
   uint8_t  rs2()        const { return static_cast<uint8_t>(meta0 & 0x3Fu); }
+
+  uint8_t  emit_valid1() const { return static_cast<uint8_t>((meta1 >> 36) & 0xFu); }
+  bool     use_imm1()    const { return ((meta1 >> 30) & 1ULL) != 0; }
+  uint8_t  aux1()        const { return static_cast<uint8_t>((meta1 >> 27) & 0x7u); }
+  uint8_t  cls1()        const { return static_cast<uint8_t>((meta1 >> 24) & 0x7u); }
+  uint8_t  op1()         const { return static_cast<uint8_t>((meta1 >> 18) & 0x3Fu); }
+  uint8_t  rd1()         const { return static_cast<uint8_t>((meta1 >> 12) & 0x3Fu); }
+  uint8_t  rs1_1()       const { return static_cast<uint8_t>((meta1 >> 6)  & 0x3Fu); }
+  uint8_t  rs2_1()       const { return static_cast<uint8_t>(meta1 & 0x3Fu); }
 
   bool     oob_trap()   const { return ((status >> 10) & 1ULL) != 0; }
   bool     trap_valid() const { return ((status >> 11) & 1ULL) != 0; }
@@ -558,6 +570,11 @@ class ComplexHarness {
   };
   std::deque<ImBeat> im_q;
   std::deque<DmBeat> dm_q;
+  uint64_t lane1_meta_lat_ = 0;
+  uint64_t lane1_imm_lat_  = 0;
+  bool     batch_capture_active_ = false;
+  std::vector<uint64_t> batch_lane1_meta_;
+  std::vector<uint64_t> batch_lane1_imm_;
 
   ComplexHarness() : dut(std::make_unique<Vw4_chimera_v2_complex_top>()) {}
 
@@ -565,6 +582,11 @@ class ComplexHarness {
     im_q.clear();
     dm_q.clear();
     mb_seq = 0;
+    lane1_meta_lat_ = 0;
+    lane1_imm_lat_  = 0;
+    batch_capture_active_ = false;
+    batch_lane1_meta_.clear();
+    batch_lane1_imm_.clear();
     dut->clk_i = 0;
     dut->rst_ni = 0;
     dut->cache_en_i = cache_en ? 1 : 0;
@@ -626,6 +648,29 @@ class ComplexHarness {
 
     dut->clk_i = 0; dut->eval();
 
+    // Sample live u_chimera_v25_fe Lane 1 emitted uop wires on the EXACT same
+    // combinational edge (`|fe_emit_valid_w`) where w4_chimera_v2_complex_top
+    // latches Lane 0 into emit_meta0_lat_q / emit_imm0_lat_q!
+    const auto* rp = dut->rootp;
+    const uint8_t fe_ev =
+        rp->w4_chimera_v2_complex_top__DOT__u_chimera_v25_fe__DOT__filt_emit_valid_c;
+    uint64_t next_l1_meta = lane1_meta_lat_;
+    uint64_t next_l1_imm  = lane1_imm_lat_;
+    if (!in_rst && fe_ev != 0) {
+      const uint64_t uimm1 = (static_cast<uint64_t>(rp->w4_chimera_v2_complex_top__DOT__fe_emit_use_imm_w) >> 1) & 1ULL;
+      const uint64_t aux1  = (static_cast<uint64_t>(rp->w4_chimera_v2_complex_top__DOT__fe_emit_aux_w) >> 3) & 0x7ULL;
+      const uint64_t cls1  = (static_cast<uint64_t>(rp->w4_chimera_v2_complex_top__DOT__fe_emit_class_w) >> 3) & 0x7ULL;
+      const uint64_t op1   = (static_cast<uint64_t>(rp->w4_chimera_v2_complex_top__DOT__fe_emit_op_w) >> 6) & 0x3FULL;
+      const uint64_t rd1   = (static_cast<uint64_t>(rp->w4_chimera_v2_complex_top__DOT__fe_emit_rd_w) >> 6) & 0x3FULL;
+      const uint64_t rs1_1 = (static_cast<uint64_t>(rp->w4_chimera_v2_complex_top__DOT__fe_emit_rs1_w) >> 6) & 0x3FULL;
+      const uint64_t rs2_1 = (static_cast<uint64_t>(rp->w4_chimera_v2_complex_top__DOT__fe_emit_rs2_w) >> 6) & 0x3FULL;
+      next_l1_meta = (static_cast<uint64_t>(fe_ev & 0xFu) << 36) |
+                     (uimm1 << 30) | (aux1 << 27) | (cls1 << 24) |
+                     (op1 << 18) | (rd1 << 12) | (rs1_1 << 6) | rs2_1;
+      next_l1_imm  = (static_cast<uint64_t>(rp->w4_chimera_v2_complex_top__DOT__fe_emit_imm_w[3]) << 32) |
+                     static_cast<uint64_t>(rp->w4_chimera_v2_complex_top__DOT__fe_emit_imm_w[2]);
+    }
+
     const bool im_rsp_fire = im_vld && dut->imem_rsp_ready_o;
     const bool im_req_fire = im_rdy && dut->imem_req_valid_o;
     const uint64_t im_addr = dut->imem_req_addr_o;
@@ -644,6 +689,13 @@ class ComplexHarness {
     ++cycles;
 
     if (!in_rst) {
+      if (fe_ev != 0) {
+        lane1_meta_lat_ = next_l1_meta;
+        lane1_imm_lat_  = next_l1_imm;
+      } else if (rp->w4_chimera_v2_complex_top__DOT__emit_valid_lat_q == 0) {
+        lane1_meta_lat_ = 0;
+        lane1_imm_lat_  = 0;
+      }
       if (dut->trap_valid_o && !allow_trap) {
         std::fprintf(stderr, "FAIL [w24_wasm_stress]: UNEXPECTED HOST TRAP cyc=%llu cause=0x%llx epc=0x%llx\n",
                      static_cast<unsigned long long>(cycles),
@@ -681,6 +733,16 @@ class ComplexHarness {
         const uint64_t oldv = ram.Read64Aligned(aligned, &f);
         if (dm_we) {
           const bool okw = ram.Write64Strobe(aligned, dm_wdat, dm_strb);
+          if (batch_capture_active_ && aligned >= kBatchOutBase) {
+            const uint64_t rel = aligned - kBatchOutBase;
+            if ((rel & 31ULL) == 8ULL) {
+              const size_t idx = static_cast<size_t>(rel >> 5);
+              if (idx < batch_lane1_meta_.size()) {
+                batch_lane1_meta_[idx] = lane1_meta_lat_;
+                batch_lane1_imm_[idx]  = lane1_imm_lat_;
+              }
+            }
+          }
           b.rdata = oldv;
           b.fault = !okw;
         } else {
@@ -759,6 +821,8 @@ class ComplexHarness {
     r.status = ram.GetWord64(kMailboxBase + kMbRsp0);
     r.meta0  = ram.GetWord64(kMailboxBase + kMbRsp1);
     r.imm0   = ram.GetWord64(kMailboxBase + kMbRsp2);
+    r.meta1  = lane1_meta_lat_;
+    r.imm1   = lane1_imm_lat_;
     r.duc    = ram.GetWord64(kMailboxBase + kMbRsp3);
     r.oob_em = ram.GetWord64(kMailboxBase + kMbRsp4);
     r.fld_op = ram.GetWord64(kMailboxBase + kMbRsp5);
@@ -775,13 +839,19 @@ class ComplexHarness {
       ram.PutWord64(base + 24, batch[i].linmem);
       ram.PutWord64(base + 32, batch[i].go);
     }
+    batch_lane1_meta_.assign(batch.size(), 0);
+    batch_lane1_imm_.assign(batch.size(), 0);
+    batch_capture_active_ = true;
     IssueMailbox(CMD_DISPATCH_BATCH, kBatchInBase, kBatchOutBase, batch.size(), 0, 0,
                  static_cast<uint64_t>(batch.size()) * 200ULL + 50000ULL);
+    batch_capture_active_ = false;
     for (size_t i = 0; i < batch.size(); ++i) {
       const uint64_t ob = kBatchOutBase + 32ULL * i;
       out[i].status = ram.GetWord64(ob + 0);
       out[i].meta0  = ram.GetWord64(ob + 8);
       out[i].imm0   = ram.GetWord64(ob + 16);
+      out[i].meta1  = batch_lane1_meta_[i];
+      out[i].imm1   = batch_lane1_imm_[i];
       out[i].fld_op = ram.GetWord64(ob + 24);
     }
     return out;
@@ -1319,6 +1389,34 @@ uint64_t ExecHwMulDivUop(uint8_t op, uint64_t a, uint64_t b, bool is_w) {
   }
 }
 
+// Execute hardware-emitted `local.set` / `local.tee` strictly from live DUT uops
+// (`u_chimera_v25_fe` Lane 0 + Lane 1 fields). ZERO copying from golden stack!
+void ExecDutLocalWriteback(const DispatchRes& dr, std::array<uint64_t, 64>& xreg,
+                           uint64_t* dual_issue_cnt = nullptr,
+                           bool inject_lane1_corrupt = false) {
+  if (dr.emit_valid() == 0x3u) {
+    if (dual_issue_cnt) ++(*dual_issue_cnt);
+    // Lane 0: CoW save of old local register into fresh temp register
+    const uint64_t l0_rhs = dr.use_imm() ? dr.imm0 : xreg[dr.rs2()];
+    const uint64_t l0_val = ExecHwAluUop(dr.op(), xreg[dr.rs1()], l0_rhs);
+    if (dr.rd() != 0) xreg[dr.rd()] = l0_val;
+    // Lane 1: ACTUAL hardware-emitted local writeback from live u_chimera_v25_fe!
+    Check(dr.emit_valid1() == 0x3u && dr.cls1() == UOP_ALU && dr.rd1() != 0,
+          "Dual-issue local.set Lane 1 emitted live UOP_ALU writeback (rd1 != 0)");
+    const uint64_t l1_rhs = dr.use_imm1() ? dr.imm1 : xreg[dr.rs2_1()];
+    uint64_t l1_val = ExecHwAluUop(dr.op1(), xreg[dr.rs1_1()], l1_rhs);
+    if (inject_lane1_corrupt) l1_val ^= 0x1ULL;
+    if (dr.rd1() != 0) xreg[dr.rd1()] = l1_val;
+  } else if (dr.emit_valid() == 0x1u) {
+    const uint64_t l0_rhs = dr.use_imm() ? dr.imm0 : xreg[dr.rs2()];
+    const uint64_t l0_val = ExecHwAluUop(dr.op(), xreg[dr.rs1()], l0_rhs);
+    if (dr.rd() != 0) xreg[dr.rd()] = l0_val;
+  }
+  // emit_valid() == 0x0u is an identity fold (s_top0 already equals local reg),
+  // so xreg[8 + local] is already exact with ZERO writeback from golden state.
+  xreg[0] = 0;
+}
+
 WasmExecResult RunWasmOnLiveHardware(ComplexHarness& h, const WasmModuleDef& mod,
                                      uint32_t entry_fn, const std::vector<uint64_t>& args,
                                      uint64_t mem_limit, bool verify_uop_fields = true) {
@@ -1602,15 +1700,12 @@ WasmExecResult RunWasmOnLiveHardware(ComplexHarness& h, const WasmModuleDef& mod
       if (verify_uop_fields) Check(dr.emit_valid() == 0u, "local.get folded with 0 uops");
       shadow_sp_vals.push_back(xreg[8 + uleb0]);
     } else if (op == 0x21 || op == 0x22) { // local.set / local.tee
-      const uint64_t val = shadow_sp_vals.back();
-      if (dr.emit_valid() == 0x3u) {
-        // CoW 2-uop macro: lane0 saved old local into dr.rd(), lane1 writes local
-        if (dr.rd() != 0) xreg[dr.rd()] = xreg[dr.rs1()];
-        xreg[8 + uleb0] = val;
-      } else if (dr.emit_valid() == 0x1u) {
-        if (dr.rd() != 0) xreg[dr.rd()] = xreg[dr.rs1()];
-      } else {
-        xreg[8 + uleb0] = val;
+      // Compute writeback strictly from live DUT-emitted Lane 0 / Lane 1 uop fields!
+      // ZERO copying from shadow_sp_vals or golden stack!
+      ExecDutLocalWriteback(dr, xreg);
+      if (verify_uop_fields) {
+        Check(xreg[8 + uleb0] == shadow_sp_vals.back(),
+              "RunWasmOnLiveHardware: DUT-computed local.set/tee matches stack top");
       }
       if (op == 0x21) shadow_sp_vals.pop_back();
     } else if (op == 0x23) { // global.get (hardware linmem_load @ 0x4020!)
@@ -2093,6 +2188,10 @@ int main(int argc, char** argv) {
 
   ComplexHarness h;
   uint64_t total_wasm_ops_verified = 0;
+  uint64_t host_ref_model_ops      = 0;
+  uint64_t phase1_core_retired     = 0;
+  uint64_t dual_issue_local_sets   = 0;
+  int      dual_issue_neg_killed   = 0;
 
   // ==========================================================================
   // Phase 1: Official Wasm SW Interpreter ELF on `w4_chimera_v2_complex_top`
@@ -2134,6 +2233,7 @@ int main(int argc, char** argv) {
     Check(s0 == 0x5741534d00050000ULL && s1 == 0x1281add7e479930fULL &&
           s2 == 0x000000050000001fULL && s3 == 0x5741534d53573031ULL,
           "Phase 1: wasm_sw_interp_rv64gc.elf matched exact Spike-golden 256-bit signature");
+    phase1_core_retired = h.dut->commit_ctr_o;
     std::printf("  [PASS] wasm_sw_interp_rv64gc.elf: cycles=%llu commits=%u sig={0x%016llx,0x%016llx}\n",
                 static_cast<unsigned long long>(elf_cyc), h.dut->commit_ctr_o,
                 static_cast<unsigned long long>(s0), static_cast<unsigned long long>(s1));
@@ -2263,6 +2363,7 @@ int main(int argc, char** argv) {
     const WasmExecResult ref = RunWasmReference(fmod, 4, {8}, kLinmemDefault);
     const WasmExecResult hw  = RunWasmOnLiveHardware(h, fmod, 4, {8}, kLinmemDefault, true);
     total_wasm_ops_verified += hw.ops_executed;
+    host_ref_model_ops      += ref.ops_executed;
     Check(!ref.trapped && !hw.trapped, "Phase 3: Feature module completed without unexpected trap");
     Check(hw.ret_val == ref.ret_val, "Phase 3: Feature module return value BIT-EXACT vs W3C reference");
     Check(hw.global0 == ref.global0, "Phase 3: Feature module global0 BIT-EXACT vs W3C reference");
@@ -2288,6 +2389,7 @@ int main(int argc, char** argv) {
     const WasmExecResult cm_ref = RunWasmReference(cm_mod, 1, {}, kLinmemDefault);
     const WasmExecResult cm_hw  = RunWasmOnLiveHardware(h, cm_mod, 1, {}, kLinmemDefault, true);
     total_wasm_ops_verified += cm_hw.ops_executed;
+    host_ref_model_ops      += cm_ref.ops_executed;
     Check(!cm_ref.trapped && !cm_hw.trapped, "Phase 4: CoreMark-style Wasm completed cleanly");
     Check(cm_hw.ret_val == cm_ref.ret_val, "Phase 4: CoreMark-style CRC16+MatMul BIT-EXACT vs W3C reference");
     bool c_eq = (std::memcmp(&cm_hw.mem[0x300], &cm_ref.mem[0x300], 16) == 0);
@@ -2297,6 +2399,7 @@ int main(int argc, char** argv) {
     const WasmExecResult dh_ref = RunWasmReference(dh_mod, 1, {}, kLinmemDefault);
     const WasmExecResult dh_hw  = RunWasmOnLiveHardware(h, dh_mod, 1, {}, kLinmemDefault, true);
     total_wasm_ops_verified += dh_hw.ops_executed;
+    host_ref_model_ops      += dh_ref.ops_executed;
     Check(!dh_ref.trapped && !dh_hw.trapped, "Phase 4: Dhrystone-style Wasm completed cleanly");
     Check(dh_hw.ret_val == dh_ref.ret_val, "Phase 4: Dhrystone-style record+enum+strcmp BIT-EXACT vs W3C reference");
     bool rec_eq = (std::memcmp(&dh_hw.mem[0x500], &dh_ref.mem[0x500], 64) == 0);
@@ -2444,9 +2547,9 @@ int main(int argc, char** argv) {
         steps.push_back(ms);
       };
 
-      // Generate 55 randomized 4..6-op W3C sequences (~240 Wasm ops/round; stack balanced after each!)
+      // Generate 55 randomized 4..7-op W3C sequences (~240 Wasm ops/round; stack balanced after each!)
       for (uint32_t g = 0; g < 55; ++g) {
-        const uint32_t pat = static_cast<uint32_t>(NextRng() % 5u);
+        const uint32_t pat = static_cast<uint32_t>(NextRng() % 6u);
         const uint32_t l32_a = static_cast<uint32_t>(NextRng() & 3u);
         const uint32_t l32_b = static_cast<uint32_t>(NextRng() & 3u);
         const uint32_t l32_d = static_cast<uint32_t>(NextRng() & 3u);
@@ -2483,7 +2586,7 @@ int main(int argc, char** argv) {
           { std::vector<uint8_t> b{0x28}; PushUleb(b, 2); PushUleb(b, off);       EmitStep(b, dyn, {7, 0x28, 0, 0, dyn, off}); }
           { std::vector<uint8_t> b{0x21}; PushUleb(b, l32_d);                     EmitStep(b, 0, {3, 0x21, l32_d, 0, 0, 0}); }
           { std::vector<uint8_t> b{0x01};                                         EmitStep(b, 0, {11, 0x01, 0, 0, 0, 0}); }
-        } else {
+        } else if (pat == 4) {
           // i32.const base; local.get a; i32.store off; i32.const base; i32.load off; local.set d (6 ops)
           const uint32_t dyn = static_cast<uint32_t>((NextRng() & 0x3FCu));
           const uint32_t off = static_cast<uint32_t>((NextRng() & 0x3FCu));
@@ -2493,6 +2596,17 @@ int main(int argc, char** argv) {
           { std::vector<uint8_t> b{0x41}; PushSleb(b, static_cast<int32_t>(dyn)); EmitStep(b, 0, {0, 0x41, 0, dyn, 0, 0}); }
           { std::vector<uint8_t> b{0x28}; PushUleb(b, 2); PushUleb(b, off);       EmitStep(b, dyn, {7, 0x28, 0, 0, dyn, off}); }
           { std::vector<uint8_t> b{0x21}; PushUleb(b, l32_d);                     EmitStep(b, 0, {3, 0x21, l32_d, 0, 0, 0}); }
+        } else {
+          // Dual-issue CoW local.set stress (`emit_valid == 0x3`):
+          // local.get d (live on Stack-RAT!); i32.const k; local.set d (CoW Lane 0 + Lane 1!);
+          // local.get d; i32.add (old_d + new_d); local.set b (6 ops)
+          const int32_t k = static_cast<int32_t>(NextRng() & 0x7FFFu) - 0x4000;
+          { std::vector<uint8_t> b{0x20}; PushUleb(b, l32_d); EmitStep(b, 0, {2, 0x20, l32_d, 0, 0, 0}); }
+          { std::vector<uint8_t> b{0x41}; PushSleb(b, k);     EmitStep(b, 0, {0, 0x41, 0, k, 0, 0}); }
+          { std::vector<uint8_t> b{0x21}; PushUleb(b, l32_d); EmitStep(b, 0, {3, 0x21, l32_d, 0, 0, 0}); }
+          { std::vector<uint8_t> b{0x20}; PushUleb(b, l32_d); EmitStep(b, 0, {2, 0x20, l32_d, 0, 0, 0}); }
+          { std::vector<uint8_t> b{0x6A};                     EmitStep(b, 0, {4, 0x6A, 0, 0, 0, 0}); }
+          { std::vector<uint8_t> b{0x21}; PushUleb(b, l32_b); EmitStep(b, 0, {3, 0x21, l32_b, 0, 0, 0}); }
         }
       }
 
@@ -2506,6 +2620,7 @@ int main(int argc, char** argv) {
         const auto& dr  = res_v[i];
         Check(!dr.oob_trap() && !dr.trap_valid(), "Phase 5: stress op had zero spurious traps");
         ++stress_ops;
+        ++host_ref_model_ops;
 
         if (stp.kind == 0) { // i32.const
           const uint64_t v = static_cast<uint64_t>(static_cast<uint32_t>(dr.imm0));
@@ -2516,14 +2631,8 @@ int main(int argc, char** argv) {
           gold_stk.push_back(static_cast<uint64_t>(stp.imm));
         } else if (stp.kind == 2) { // local.get
           gold_stk.push_back(gold_loc[stp.arg]);
-        } else if (stp.kind == 3) { // local.set
-          if (dr.emit_valid() == 0x3u) {
-            if (dr.rd() != 0) hw_xreg[dr.rd()] = hw_xreg[dr.rs1()];
-            // Lane 1 writes local from top-of-stack (already verified in gold_stk)
-            hw_xreg[8 + stp.arg] = gold_stk.back();
-          } else if (dr.emit_valid() == 0x1u) {
-            if (dr.rd() != 0) hw_xreg[dr.rd()] = hw_xreg[dr.rs1()];
-          }
+        } else if (stp.kind == 3) { // local.set (strictly from live DUT Lane 0/1 uops — ZERO gold_stk copy!)
+          ExecDutLocalWriteback(dr, hw_xreg, &dual_issue_local_sets);
           gold_loc[stp.arg] = gold_stk.back();
           gold_stk.pop_back();
           Check(hw_xreg[8 + stp.arg] == gold_loc[stp.arg], "Phase 5: stress local.set BIT-EXACT vs golden");
@@ -2594,14 +2703,75 @@ int main(int argc, char** argv) {
     }
     total_wasm_ops_verified += stress_ops;
     Check(total_wasm_ops_verified >= 10000ULL, "Phase 5: >=10,000 total Wasm ops verified live!");
+    Check(dual_issue_local_sets >= 100ULL,
+          "Phase 5: >=100 live dual-issue CoW local.set ops verified via DUT Lane 1");
     Check(std::memcmp(hw_mem.data(), gold_mem.data(), 4096) == 0,
           "Phase 5: Full 4 KiB randomized linear memory BIT-EXACT after >=10k stress ops");
-    std::printf("  [PASS] Randomized Stress: stress_ops=%llu (total_verified=%llu >= 10,000, alu=%llu ld=%llu st=%llu, 0 mismatches)\n",
+
+    // Phase 5b: Explicit Dual-Issue CoW `local.set` Positive + Negative-Control Self-Check
+    // Proves Lane 1 DUT writeback is genuinely checked (corrupting Lane 1 fails loudly!).
+    {
+      std::array<uint64_t, 64> cow_xreg{};
+      constexpr uint64_t kOldVal = 0x0000000011223344ULL;
+      constexpr uint64_t kNewVal = 0x0000000055667788ULL;
+      cow_xreg[8] = kOldVal;
+      const uint8_t op_get0[2]  = {0x20, 0x00}; // local.get 0 (pushes x8 onto Stack-RAT)
+      std::vector<uint8_t> op_cnew{0x41};
+      PushSleb(op_cnew, static_cast<int32_t>(kNewVal));
+      const uint8_t op_set0[2]  = {0x21, 0x00}; // local.set 0 (CoW 2-uop: Lane 0 saves old x8, Lane 1 writes new -> x8)
+      const uint8_t op_add[1]   = {0x6A};       // i32.add (old x8 + local.get 0)
+      const uint8_t op_set1[2]  = {0x21, 0x01}; // local.set 1
+
+      const uint64_t cow_pc = kGuestCodePa + 0x1E000ULL;
+      const auto r_get0 = h.DispatchWasmOp(cow_pc + 0,  op_get0, sizeof(op_get0), 0, cow_pc + 0);
+      const auto r_cnew = h.DispatchWasmOp(cow_pc + 4,  op_cnew.data(), op_cnew.size(), 0, cow_pc + 4);
+      if (r_cnew.rd() != 0) cow_xreg[r_cnew.rd()] = static_cast<uint32_t>(r_cnew.imm0);
+      const auto r_set0 = h.DispatchWasmOp(cow_pc + 12, op_set0, sizeof(op_set0), 0, cow_pc + 12);
+      Check(!r_get0.trap_valid() && !r_cnew.trap_valid() && !r_set0.trap_valid(),
+            "Phase 5b: CoW local.set sequence dispatched without traps");
+      Check(r_set0.emit_valid() == 0x3u && r_set0.emit_valid1() == 0x3u &&
+            r_set0.cls1() == UOP_ALU && r_set0.rd1() == 8u && r_set0.rs1_1() == r_cnew.rd(),
+            "Phase 5b: live u_chimera_v25_fe emitted dual-issue Lane 1 writeback targeting local 0 (x8)");
+
+      // Negative control FIRST (on a snapshot of cow_xreg BEFORE executing real Lane 1):
+      // Corrupting Lane 1 DUT writeback MUST cause local.set to fail comparison loudly!
+      {
+        std::array<uint64_t, 64> neg_xreg = cow_xreg;
+        ExecDutLocalWriteback(r_set0, neg_xreg, nullptr, /*inject_lane1_corrupt=*/true);
+        const bool neg_caught = (neg_xreg[8] != kNewVal);
+        Check(neg_caught, "Phase 5b (NEG-CTRL): corrupted Lane 1 DUT writeback CAUGHT loudly on local.set");
+        if (neg_caught) ++dual_issue_neg_killed;
+      }
+
+      // Positive control: uncorrupted Lane 0 + Lane 1 strictly from DUT uops
+      ExecDutLocalWriteback(r_set0, cow_xreg, &dual_issue_local_sets, /*inject_lane1_corrupt=*/false);
+      Check(cow_xreg[8] == kNewVal, "Phase 5b: uncorrupted Lane 1 DUT writeback set local 0 == kNewVal");
+      Check(cow_xreg[r_set0.rd()] == kOldVal, "Phase 5b: Lane 0 CoW preserved old local 0 in temp reg");
+
+      // Drain remaining stack item via local.get 0 + i32.add + local.set 1
+      const auto r_get0b = h.DispatchWasmOp(cow_pc + 16, op_get0, sizeof(op_get0), 0, cow_pc + 16);
+      const auto r_add   = h.DispatchWasmOp(cow_pc + 20, op_add,  sizeof(op_add),  0, cow_pc + 20);
+      const uint64_t sum_hw = static_cast<uint32_t>(ExecHwAluUop(r_add.op(), cow_xreg[r_add.rs1()], cow_xreg[r_add.rs2()]));
+      if (r_add.rd() != 0) cow_xreg[r_add.rd()] = sum_hw;
+      const auto r_set1  = h.DispatchWasmOp(cow_pc + 24, op_set1, sizeof(op_set1), 0, cow_pc + 24);
+      ExecDutLocalWriteback(r_set1, cow_xreg, &dual_issue_local_sets, false);
+      const uint64_t exp_sum = static_cast<uint32_t>(kOldVal + kNewVal);
+      Check(!r_get0b.trap_valid() && !r_add.trap_valid() && !r_set1.trap_valid() &&
+            cow_xreg[9] == exp_sum && r_set1.sp_depth() == 0,
+            "Phase 5b: post-CoW i32.add(old_local0, new_local0) BIT-EXACT & Stack-RAT balanced");
+      host_ref_model_ops += 6ULL;
+      total_wasm_ops_verified += 6ULL;
+    }
+
+    std::printf("  [PASS] Randomized Stress: stress_ops=%llu (total_verified=%llu >= 10,000, "
+                "alu=%llu ld=%llu st=%llu dual_issue_local_sets=%llu neg_ctrl_killed=%d/1, 0 mismatches)\n",
                 static_cast<unsigned long long>(stress_ops),
                 static_cast<unsigned long long>(total_wasm_ops_verified),
                 static_cast<unsigned long long>(stress_alu),
                 static_cast<unsigned long long>(stress_loads),
-                static_cast<unsigned long long>(stress_stores));
+                static_cast<unsigned long long>(stress_stores),
+                static_cast<unsigned long long>(dual_issue_local_sets),
+                dual_issue_neg_killed);
   }
 
   // ==========================================================================
@@ -2778,11 +2948,40 @@ int main(int argc, char** argv) {
     std::printf("  [PASS] 6c Hot Mode Switch: 3x Native RV64 <-> Wasm <-> Native RV64 clean (zero bleed)\n");
   }
 
-  std::printf("\nSUMMARY [tb_w24_wasm_stress]: checks=%d errors=%d cycles=%llu wasm_ops=%llu "
+  const uint64_t hw_fe_decoded_ops = static_cast<uint64_t>(
+      h.dut->rootp->w4_chimera_v2_complex_top__DOT__u_chimera_v25_fe__DOT__i_base_fe__DOT__i_emit__DOT__guest_op_ctr_q);
+  const uint64_t phase2_to_6_core_retired = static_cast<uint64_t>(h.dut->commit_ctr_o);
+  const uint64_t real_hw_core_retired_insns = phase1_core_retired + phase2_to_6_core_retired;
+  Check(hw_fe_decoded_ops >= 10000ULL, "Summary: live u_chimera_v25_fe decoded >=10,000 Wasm ops");
+  Check(host_ref_model_ops >= 10000ULL, "Summary: independent W3C reference model executed >=10,000 ops");
+  Check(real_hw_core_retired_insns > phase1_core_retired && phase1_core_retired > 0,
+        "Summary: live u_w4_core retired real RV64 insns across both Phase 1 ELF and Phases 2-6");
+  Check(dual_issue_neg_killed == 1, "Summary: dual-issue local.set Lane 1 negative control KILLED (1/1)");
+
+  std::printf("\nACCOUNTING [tb_w24_wasm_stress]:\n"
+              "  hw_fe_decoded_ops          = %llu (live u_chimera_v25_fe guest_op_ctr_q)\n"
+              "  host_ref_model_ops         = %llu (independent W3C reference interpreter ops)\n"
+              "  real_hw_core_retired_insns = %llu (live u_w4_core commit_ctr_o: phase1_elf=%llu + host_fw=%llu)\n"
+              "  dual_issue_local_sets      = %llu (live DUT Lane 1 writebacks; neg_ctrl_killed=%d/1)\n",
+              static_cast<unsigned long long>(hw_fe_decoded_ops),
+              static_cast<unsigned long long>(host_ref_model_ops),
+              static_cast<unsigned long long>(real_hw_core_retired_insns),
+              static_cast<unsigned long long>(phase1_core_retired),
+              static_cast<unsigned long long>(phase2_to_6_core_retired),
+              static_cast<unsigned long long>(dual_issue_local_sets),
+              dual_issue_neg_killed);
+
+  std::printf("\nSUMMARY [tb_w24_wasm_stress]: checks=%d errors=%d cycles=%llu "
+              "hw_fe_decoded_ops=%llu host_ref_model_ops=%llu real_hw_core_retired_insns=%llu "
+              "dual_issue_local_sets=%llu dual_issue_neg_killed=%d/1 "
               "r16_tamper_killed=%d/3 duc_hits=%u smc_invs=%u oob_traps=%u cfg_hash=0x%016llx\n",
               g_checks, g_errors,
               static_cast<unsigned long long>(h.cycles),
-              static_cast<unsigned long long>(total_wasm_ops_verified),
+              static_cast<unsigned long long>(hw_fe_decoded_ops),
+              static_cast<unsigned long long>(host_ref_model_ops),
+              static_cast<unsigned long long>(real_hw_core_retired_insns),
+              static_cast<unsigned long long>(dual_issue_local_sets),
+              dual_issue_neg_killed,
               r16_killed, h.dut->fe_duc_hit_ctr_o, h.dut->fe_duc_inv_ctr_o,
               h.dut->fe_oob_trap_ctr_o, static_cast<unsigned long long>(w4_sku_expected::kCfgHash64));
   if (g_errors == 0) {

@@ -91,8 +91,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M01.json",
+     "case": "rva23.v085_mandatory_isa_diel",
      "profile": "p3"
     }
    ],
@@ -137,8 +137,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M02.json",
+     "case": "decode.rv64im_reserved",
      "profile": "p3"
     }
    ],
@@ -184,8 +184,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M03.json",
+     "case": "rva23.v085_mandatory_isa_diel",
      "profile": "p3"
     }
    ],
@@ -233,8 +233,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M04.json",
+     "case": "rva23.v085_mandatory_isa_diel",
      "profile": "p3"
     }
    ],
@@ -280,8 +280,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M05.json",
+     "case": "rva23.v085_mandatory_isa_diel",
      "profile": "p3"
     }
    ],
@@ -327,8 +327,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M06.json",
+     "case": "rva23.v085_mandatory_isa_diel",
      "profile": "p3"
     }
    ],
@@ -376,8 +376,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M07.json",
+     "case": "rva23.v085_mandatory_isa_diel",
      "profile": "p3"
     }
    ],
@@ -422,8 +422,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M08.json",
+     "case": "rva23.v085_mandatory_isa_diel",
      "profile": "p3"
     }
    ],
@@ -468,8 +468,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M09.json",
+     "case": "rva23.v085_mandatory_isa_diel",
      "profile": "p3"
     }
    ],
@@ -514,8 +514,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M10.json",
+     "case": "rva23.v085_mandatory_isa_diel",
      "profile": "p3"
     }
    ],
@@ -560,8 +560,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M11.json",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
      "profile": "p3"
     }
    ],
@@ -606,8 +606,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M12.json",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
      "profile": "p3"
     }
    ],
@@ -653,8 +653,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M13.json",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
      "profile": "p3"
     }
    ],
@@ -700,8 +700,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M14.json",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
      "profile": "p3"
     }
    ],
@@ -747,8 +747,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M15.json",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
      "profile": "p3"
     }
    ],
@@ -794,8 +794,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M16.json",
+     "case": "rva23.v085_mandatory_isa_diel",
      "profile": "p3"
     }
    ],
@@ -840,8 +840,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M17.json",
+     "case": "rva23.v085_mandatory_isa_diel",
      "profile": "p3"
     }
    ],
@@ -887,8 +887,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M18.json",
+     "case": "rva23.v085_mandatory_isa_diel",
      "profile": "p3"
     }
    ],
@@ -934,8 +934,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M19.json",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
      "profile": "p3"
     }
    ],
@@ -961,6 +961,16 @@
      "case": "rva23.v085_mandatory_isa_diel",
      "profile": "p3",
      "min_checks": 20
+    },
+    {
+     "case": "rvv.integer_mask_permute",
+     "profile": "p3",
+     "min_checks": 100000
+    },
+    {
+     "case": "vrf.mapping_aliases",
+     "profile": "p3",
+     "min_checks": 10
     }
    ],
    "negative": [
@@ -981,8 +991,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M20.json",
+     "case": "rvv.integer_mask_permute",
      "profile": "p3"
     }
    ],
@@ -992,7 +1002,10 @@
     "profile": "p3",
     "contains": [
      "MISA V=1",
-     "VEC vadd=1"
+     "VEC vsetvli vl=4",
+     "VEC vadd=1",
+     "VEC vle-vse=1",
+     "VEC vrgather=1"
     ]
    }
   },
@@ -1028,8 +1041,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M21.json",
+     "case": "rva23.v085_mandatory_isa_diel",
      "profile": "p3"
     }
    ],
@@ -1075,8 +1088,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M22.json",
+     "case": "rva23.v085_mandatory_isa_diel",
      "profile": "p3"
     }
    ],
@@ -1123,8 +1136,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M23.json",
+     "case": "rva23.v085_mandatory_isa_diel",
      "profile": "p3"
     }
    ],
@@ -1171,8 +1184,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M24.json",
+     "case": "rva23.v085_mandatory_isa_diel",
      "profile": "p3"
     }
    ],
@@ -1218,8 +1231,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M25.json",
+     "case": "rva23.v085_mandatory_isa_diel",
      "profile": "p3"
     }
    ],
@@ -1264,8 +1277,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M26.json",
+     "case": "rva23.v085_mandatory_isa_diel",
      "profile": "p3"
     }
    ],
@@ -1310,8 +1323,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M27.json",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
      "profile": "p3"
     }
    ],
@@ -1356,8 +1369,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M28.json",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
      "profile": "p3"
     }
    ],
@@ -1402,8 +1415,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M29.json",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
      "profile": "p3"
     }
    ],
@@ -1448,8 +1461,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M30.json",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
      "profile": "p3"
     }
    ],
@@ -1495,8 +1508,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M31.json",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
      "profile": "p3"
     }
    ],
@@ -1541,8 +1554,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M32.json",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
      "profile": "p3"
     }
    ],
@@ -1587,8 +1600,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M33.json",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
      "profile": "p3"
     }
    ],
@@ -1634,8 +1647,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M34.json",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
      "profile": "p3"
     }
    ],
@@ -1682,8 +1695,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M35.json",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
      "profile": "p3"
     }
    ],
@@ -1728,8 +1741,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M36.json",
+     "case": "rva23.v087_pointer_masking_vm",
      "profile": "p3"
     }
    ],
@@ -1775,8 +1788,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M37.json",
+     "case": "rva23.v087_pointer_masking_vm",
      "profile": "p3"
     }
    ],
@@ -1822,8 +1835,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M38.json",
+     "case": "rva23.v086_cmo_mop_zicond_pma",
      "profile": "p3"
     }
    ],
@@ -1868,8 +1881,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M39.json",
+     "case": "rva23.v087_pointer_masking_vm",
      "profile": "p3"
     }
    ],
@@ -1916,8 +1929,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M40.json",
+     "case": "rva23.v087_pointer_masking_vm",
      "profile": "p3"
     }
    ],
@@ -1963,8 +1976,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M41.json",
+     "case": "rva23.v087_pointer_masking_vm",
      "profile": "p3"
     }
    ],
@@ -2009,8 +2022,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M42.json",
+     "case": "rva23.v087_pointer_masking_vm",
      "profile": "p3"
     }
    ],
@@ -2055,8 +2068,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M43.json",
+     "case": "rva23.v087_pointer_masking_vm",
      "profile": "p3"
     }
    ],
@@ -2102,8 +2115,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M44.json",
+     "case": "rva23.v087_pointer_masking_vm",
      "profile": "p3"
     }
    ],
@@ -2150,8 +2163,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M45.json",
+     "case": "rva23.v087_pointer_masking_vm",
      "profile": "p3"
     }
    ],
@@ -2196,8 +2209,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M46.json",
+     "case": "rva23.v087_pointer_masking_vm",
      "profile": "p3"
     }
    ],
@@ -2242,8 +2255,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M47.json",
+     "case": "rva23.v087_pointer_masking_vm",
      "profile": "p3"
     }
    ],
@@ -2288,8 +2301,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M48.json",
+     "case": "rva23.v087_pointer_masking_vm",
      "profile": "p3"
     }
    ],
@@ -2334,8 +2347,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M49.json",
+     "case": "rva23.v087_pointer_masking_vm",
      "profile": "p3"
     }
    ],
@@ -2380,8 +2393,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M50.json",
+     "case": "rva23.v087_pointer_masking_vm",
      "profile": "p3"
     }
    ],
@@ -2426,8 +2439,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M51.json",
+     "case": "rva23.v087_pointer_masking_vm",
      "profile": "p3"
     }
    ],
@@ -2472,8 +2485,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M52.json",
+     "case": "rva23.v087_pointer_masking_vm",
      "profile": "p3"
     }
    ],
@@ -2525,8 +2538,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M53.json",
+     "case": "hypervisor.csr_block",
      "profile": "p3"
     }
    ],
@@ -2571,8 +2584,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M54.json",
+     "case": "hypervisor.csr_block",
      "profile": "p3"
     }
    ],
@@ -2617,8 +2630,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M55.json",
+     "case": "hypervisor.csr_block",
      "profile": "p3"
     }
    ],
@@ -2663,8 +2676,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M56.json",
+     "case": "hypervisor.csr_block",
      "profile": "p3"
     }
    ],
@@ -2709,8 +2722,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M57.json",
+     "case": "hypervisor.csr_block",
      "profile": "p3"
     }
    ],
@@ -2755,8 +2768,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M58.json",
+     "case": "hypervisor.csr_block",
      "profile": "p3"
     }
    ],
@@ -2801,8 +2814,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M59.json",
+     "case": "hypervisor.csr_block",
      "profile": "p3"
     }
    ],
@@ -2848,8 +2861,8 @@
     {
      "kind": "reference_record",
      "source": "host_oracle_model",
-     "record": "results/reference/rva23_host_oracle_p3/result.json",
-     "case": "core.discovery",
+     "record": "results/reference/rva23_host_oracle_p3/clauses/M60.json",
+     "case": "hypervisor.csr_block",
      "profile": "p3"
     }
    ],
