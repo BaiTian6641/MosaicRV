@@ -1,0 +1,76 @@
+{
+  "profile": "nano",
+  "top": "mosaic_chimera_v25_fe",
+  "period_ns": 7.0,
+  "die_um": [
+    980.0,
+    612.0
+  ],
+  "core_box": [
+    20.0,
+    21.6,
+    960.0,
+    590.4
+  ],
+  "expected_macros": {
+    "ics55_ecos_sram_64x128_m4": 2,
+    "ics55_ecos_sram_64x64_m4_ww": 1,
+    "ics55_ecos_sram_128x64_m4_vt2": 2,
+    "ics55_ecos_sram_256x64_m4_ww": 2
+  },
+  "total_macros": 7,
+  "sram_bare_mm2": 0.10993,
+  "macro_placements_verified_zero_overlap": true,
+  "placements": [
+    {
+      "inst": "u_ics55_sram_ics55_ecos_sram_64x128_m4_0",
+      "master": "ics55_ecos_sram_64x128_m4",
+      "x_um": 40.0,
+      "y_um": 64.8,
+      "orient": "R0"
+    },
+    {
+      "inst": "u_ics55_sram_ics55_ecos_sram_64x128_m4_1",
+      "master": "ics55_ecos_sram_64x128_m4",
+      "x_um": 40.0,
+      "y_um": 111.6,
+      "orient": "MX"
+    },
+    {
+      "inst": "u_ics55_sram_ics55_ecos_sram_64x64_m4_ww_0",
+      "master": "ics55_ecos_sram_64x64_m4_ww",
+      "x_um": 640.0,
+      "y_um": 64.8,
+      "orient": "R0"
+    },
+    {
+      "inst": "u_ics55_sram_ics55_ecos_sram_128x64_m4_vt2_0",
+      "master": "ics55_ecos_sram_128x64_m4_vt2",
+      "x_um": 40.0,
+      "y_um": 450.0,
+      "orient": "R0"
+    },
+    {
+      "inst": "u_ics55_sram_ics55_ecos_sram_128x64_m4_vt2_1",
+      "master": "ics55_ecos_sram_128x64_m4_vt2",
+      "x_um": 40.0,
+      "y_um": 504.0,
+      "orient": "MX"
+    },
+    {
+      "inst": "u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_0",
+      "master": "ics55_ecos_sram_256x64_m4_ww",
+      "x_um": 640.0,
+      "y_um": 450.0,
+      "orient": "R0"
+    },
+    {
+      "inst": "u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_1",
+      "master": "ics55_ecos_sram_256x64_m4_ww",
+      "x_um": 640.0,
+      "y_um": 518.4,
+      "orient": "MX"
+    }
+  ],
+  "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)"
+}

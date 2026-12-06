@@ -1,0 +1,330 @@
+Startpoint: i_uop_cache/_47239_
+            (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: call_caller_sp_o[4] (output port clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock core_clk (rise edge)
+                            0.000    0.000   clock network delay (propagated)
+                   0.000    0.000    0.000 ^ i_uop_cache/_47239_/CK (DFFQX0P5_9TSVT)
+    10    0.026    0.496    0.483    0.483 ^ i_uop_cache/_47239_/Q (DFFQX0P5_9TSVT)
+                   0.496    0.000    0.483 ^ i_uop_cache/_21252_/A (NOR2X0P5_9TSVT)
+     6    0.004    0.184    0.235    0.719 v i_uop_cache/_21252_/Y (NOR2X0P5_9TSVT)
+                   0.184    0.000    0.719 v i_uop_cache/_21253_/A (CLKINVX0P5_9TSVT)
+     4    0.003    0.096    0.134    0.852 ^ i_uop_cache/_21253_/Y (CLKINVX0P5_9TSVT)
+                   0.096    0.000    0.852 ^ i_uop_cache/_21258_/B (NOR2X0P5_9TSVT)
+     2    0.001    0.048    0.074    0.926 v i_uop_cache/_21258_/Y (NOR2X0P5_9TSVT)
+                   0.048    0.000    0.926 v i_uop_cache/_21259_/A (CLKINVX0P5_9TSVT)
+     3    0.002    0.053    0.064    0.991 ^ i_uop_cache/_21259_/Y (CLKINVX0P5_9TSVT)
+                   0.053    0.000    0.991 ^ i_uop_cache/_21260_/A (NOR2X0P5_9TSVT)
+     7    0.004    0.185    0.085    1.076 v i_uop_cache/_21260_/Y (NOR2X0P5_9TSVT)
+                   0.185    0.000    1.076 v i_uop_cache/_21272_/A (NOR2X0P5_9TSVT)
+  1122    0.759   28.227   20.527   21.603 ^ i_uop_cache/_21272_/Y (NOR2X0P5_9TSVT)
+                  28.227    0.000   21.603 ^ i_uop_cache/_21274_/A (CLKINVX0P5_9TSVT)
+  1082    0.692    0.000   77.687   99.290 v i_uop_cache/_21274_/Y (CLKINVX0P5_9TSVT)
+                   0.000    0.000   99.290 v i_uop_cache/_42790_/A (NOR2X0P5_9TSVT)
+     1    0.001    0.054    0.047   99.337 ^ i_uop_cache/_42790_/Y (NOR2X0P5_9TSVT)
+                   0.054    0.000   99.337 ^ i_uop_cache/_42791_/C0 (AOI211X0P5_9TSVT)
+     1    0.001    3.719    0.056   99.393 v i_uop_cache/_42791_/Y (AOI211X0P5_9TSVT)
+                   3.719    0.000   99.393 v i_uop_cache/_42793_/C0 (AOI211X0P5_9TSVT)
+     1    0.001    1.358    1.038  100.431 ^ i_uop_cache/_42793_/Y (AOI211X0P5_9TSVT)
+                   1.358    0.000  100.431 ^ i_uop_cache/_42794_/A (NOR3X0P5_9TSVT)
+     1    0.001    0.365    0.277  100.708 v i_uop_cache/_42794_/Y (NOR3X0P5_9TSVT)
+                   0.365    0.000  100.708 v i_uop_cache/_42815_/A0 (OAI32X0P5_9TSVT)
+     1    0.020    1.220    1.034  101.742 ^ i_uop_cache/_42815_/Y (OAI32X0P5_9TSVT)
+                   1.220    0.000  101.742 ^ call_caller_sp_o[4] (out)
+                                   101.742   data arrival time
+
+                            7.000    7.000   clock core_clk (rise edge)
+                            0.000    7.000   clock network delay (propagated)
+                           -0.150    6.850   clock uncertainty
+                            0.000    6.850   clock reconvergence pessimism
+                           -0.875    5.975   output external delay
+                                     5.975   data required time
+---------------------------------------------------------------------------------
+                                     5.975   data required time
+                                  -101.742   data arrival time
+---------------------------------------------------------------------------------
+                                   -95.767   slack (VIOLATED)
+
+
+Startpoint: i_uop_cache/_47239_
+            (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: call_ret_pc_o[47] (output port clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock core_clk (rise edge)
+                            0.000    0.000   clock network delay (propagated)
+                   0.000    0.000    0.000 ^ i_uop_cache/_47239_/CK (DFFQX0P5_9TSVT)
+    10    0.026    0.496    0.483    0.483 ^ i_uop_cache/_47239_/Q (DFFQX0P5_9TSVT)
+                   0.496    0.000    0.483 ^ i_uop_cache/_21252_/A (NOR2X0P5_9TSVT)
+     6    0.004    0.184    0.235    0.719 v i_uop_cache/_21252_/Y (NOR2X0P5_9TSVT)
+                   0.184    0.000    0.719 v i_uop_cache/_21253_/A (CLKINVX0P5_9TSVT)
+     4    0.003    0.096    0.134    0.852 ^ i_uop_cache/_21253_/Y (CLKINVX0P5_9TSVT)
+                   0.096    0.000    0.852 ^ i_uop_cache/_21258_/B (NOR2X0P5_9TSVT)
+     2    0.001    0.048    0.074    0.926 v i_uop_cache/_21258_/Y (NOR2X0P5_9TSVT)
+                   0.048    0.000    0.926 v i_uop_cache/_21259_/A (CLKINVX0P5_9TSVT)
+     3    0.002    0.053    0.064    0.991 ^ i_uop_cache/_21259_/Y (CLKINVX0P5_9TSVT)
+                   0.053    0.000    0.991 ^ i_uop_cache/_21260_/A (NOR2X0P5_9TSVT)
+     7    0.004    0.185    0.085    1.076 v i_uop_cache/_21260_/Y (NOR2X0P5_9TSVT)
+                   0.185    0.000    1.076 v i_uop_cache/_21272_/A (NOR2X0P5_9TSVT)
+  1122    0.759   28.227   20.527   21.603 ^ i_uop_cache/_21272_/Y (NOR2X0P5_9TSVT)
+                  28.227    0.000   21.603 ^ i_uop_cache/_21274_/A (CLKINVX0P5_9TSVT)
+  1082    0.692    0.000   77.687   99.290 v i_uop_cache/_21274_/Y (CLKINVX0P5_9TSVT)
+                   0.000    0.000   99.290 v i_uop_cache/_22252_/A (NOR2X0P5_9TSVT)
+     1    0.001    0.057    0.049   99.339 ^ i_uop_cache/_22252_/Y (NOR2X0P5_9TSVT)
+                   0.057    0.000   99.339 ^ i_uop_cache/_22253_/A (NOR2X0P5_9TSVT)
+     1    0.001    3.348    0.046   99.385 v i_uop_cache/_22253_/Y (NOR2X0P5_9TSVT)
+                   3.348    0.000   99.385 v i_uop_cache/_22256_/A0 (AOI221X0P5_9TSVT)
+     1    0.001    0.945    0.809  100.194 ^ i_uop_cache/_22256_/Y (AOI221X0P5_9TSVT)
+                   0.945    0.000  100.194 ^ i_uop_cache/_22262_/A (NOR3X0P5_9TSVT)
+     1    0.001    0.362    0.224  100.418 v i_uop_cache/_22262_/Y (NOR3X0P5_9TSVT)
+                   0.362    0.000  100.418 v i_uop_cache/_22274_/A1 (OAI32X0P5_9TSVT)
+     1    0.020    1.236    1.053  101.471 ^ i_uop_cache/_22274_/Y (OAI32X0P5_9TSVT)
+                   1.236    0.000  101.471 ^ call_ret_pc_o[47] (out)
+                                   101.471   data arrival time
+
+                            7.000    7.000   clock core_clk (rise edge)
+                            0.000    7.000   clock network delay (propagated)
+                           -0.150    6.850   clock uncertainty
+                            0.000    6.850   clock reconvergence pessimism
+                           -0.875    5.975   output external delay
+                                     5.975   data required time
+---------------------------------------------------------------------------------
+                                     5.975   data required time
+                                  -101.471   data arrival time
+---------------------------------------------------------------------------------
+                                   -95.496   slack (VIOLATED)
+
+
+Startpoint: i_uop_cache/_47239_
+            (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: call_ret_pc_o[36] (output port clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock core_clk (rise edge)
+                            0.000    0.000   clock network delay (propagated)
+                   0.000    0.000    0.000 ^ i_uop_cache/_47239_/CK (DFFQX0P5_9TSVT)
+    10    0.026    0.496    0.483    0.483 ^ i_uop_cache/_47239_/Q (DFFQX0P5_9TSVT)
+                   0.496    0.000    0.483 ^ i_uop_cache/_21252_/A (NOR2X0P5_9TSVT)
+     6    0.004    0.184    0.235    0.719 v i_uop_cache/_21252_/Y (NOR2X0P5_9TSVT)
+                   0.184    0.000    0.719 v i_uop_cache/_21253_/A (CLKINVX0P5_9TSVT)
+     4    0.003    0.096    0.134    0.852 ^ i_uop_cache/_21253_/Y (CLKINVX0P5_9TSVT)
+                   0.096    0.000    0.852 ^ i_uop_cache/_21258_/B (NOR2X0P5_9TSVT)
+     2    0.001    0.048    0.074    0.926 v i_uop_cache/_21258_/Y (NOR2X0P5_9TSVT)
+                   0.048    0.000    0.926 v i_uop_cache/_21259_/A (CLKINVX0P5_9TSVT)
+     3    0.002    0.053    0.064    0.991 ^ i_uop_cache/_21259_/Y (CLKINVX0P5_9TSVT)
+                   0.053    0.000    0.991 ^ i_uop_cache/_21260_/A (NOR2X0P5_9TSVT)
+     7    0.004    0.185    0.085    1.076 v i_uop_cache/_21260_/Y (NOR2X0P5_9TSVT)
+                   0.185    0.000    1.076 v i_uop_cache/_21272_/A (NOR2X0P5_9TSVT)
+  1122    0.759   28.227   20.527   21.603 ^ i_uop_cache/_21272_/Y (NOR2X0P5_9TSVT)
+                  28.227    0.000   21.603 ^ i_uop_cache/_21274_/A (CLKINVX0P5_9TSVT)
+  1082    0.692    0.000   77.687   99.290 v i_uop_cache/_21274_/Y (CLKINVX0P5_9TSVT)
+                   0.000    0.000   99.290 v i_uop_cache/_22779_/A (NOR2X0P5_9TSVT)
+     1    0.001    0.057    0.049   99.339 ^ i_uop_cache/_22779_/Y (NOR2X0P5_9TSVT)
+                   0.057    0.000   99.339 ^ i_uop_cache/_22780_/A (NOR2X0P5_9TSVT)
+     1    0.001    3.348    0.046   99.385 v i_uop_cache/_22780_/Y (NOR2X0P5_9TSVT)
+                   3.348    0.000   99.385 v i_uop_cache/_22783_/A0 (AOI221X0P5_9TSVT)
+     1    0.001    0.953    0.822  100.207 ^ i_uop_cache/_22783_/Y (AOI221X0P5_9TSVT)
+                   0.953    0.000  100.207 ^ i_uop_cache/_22789_/A0 (OAI31X0P5_9TSVT)
+     1    0.001    0.379    0.202  100.409 v i_uop_cache/_22789_/Y (OAI31X0P5_9TSVT)
+                   0.379    0.000  100.409 v i_uop_cache/_22790_/B0 (OAI32X0P5_9TSVT)
+     1    0.020    1.225    0.780  101.189 ^ i_uop_cache/_22790_/Y (OAI32X0P5_9TSVT)
+                   1.225    0.000  101.189 ^ call_ret_pc_o[36] (out)
+                                   101.189   data arrival time
+
+                            7.000    7.000   clock core_clk (rise edge)
+                            0.000    7.000   clock network delay (propagated)
+                           -0.150    6.850   clock uncertainty
+                            0.000    6.850   clock reconvergence pessimism
+                           -0.875    5.975   output external delay
+                                     5.975   data required time
+---------------------------------------------------------------------------------
+                                     5.975   data required time
+                                  -101.189   data arrival time
+---------------------------------------------------------------------------------
+                                   -95.214   slack (VIOLATED)
+
+
+Startpoint: i_uop_cache/_47239_
+            (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: call_ret_pc_o[4] (output port clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock core_clk (rise edge)
+                            0.000    0.000   clock network delay (propagated)
+                   0.000    0.000    0.000 ^ i_uop_cache/_47239_/CK (DFFQX0P5_9TSVT)
+    10    0.026    0.496    0.483    0.483 ^ i_uop_cache/_47239_/Q (DFFQX0P5_9TSVT)
+                   0.496    0.000    0.483 ^ i_uop_cache/_21252_/A (NOR2X0P5_9TSVT)
+     6    0.004    0.184    0.235    0.719 v i_uop_cache/_21252_/Y (NOR2X0P5_9TSVT)
+                   0.184    0.000    0.719 v i_uop_cache/_21253_/A (CLKINVX0P5_9TSVT)
+     4    0.003    0.096    0.134    0.852 ^ i_uop_cache/_21253_/Y (CLKINVX0P5_9TSVT)
+                   0.096    0.000    0.852 ^ i_uop_cache/_21258_/B (NOR2X0P5_9TSVT)
+     2    0.001    0.048    0.074    0.926 v i_uop_cache/_21258_/Y (NOR2X0P5_9TSVT)
+                   0.048    0.000    0.926 v i_uop_cache/_21259_/A (CLKINVX0P5_9TSVT)
+     3    0.002    0.053    0.064    0.991 ^ i_uop_cache/_21259_/Y (CLKINVX0P5_9TSVT)
+                   0.053    0.000    0.991 ^ i_uop_cache/_21260_/A (NOR2X0P5_9TSVT)
+     7    0.004    0.185    0.085    1.076 v i_uop_cache/_21260_/Y (NOR2X0P5_9TSVT)
+                   0.185    0.000    1.076 v i_uop_cache/_21272_/A (NOR2X0P5_9TSVT)
+  1122    0.759   28.227   20.527   21.603 ^ i_uop_cache/_21272_/Y (NOR2X0P5_9TSVT)
+                  28.227    0.000   21.603 ^ i_uop_cache/_21274_/A (CLKINVX0P5_9TSVT)
+  1082    0.692    0.000   77.687   99.290 v i_uop_cache/_21274_/Y (CLKINVX0P5_9TSVT)
+                   0.000    0.000   99.290 v i_uop_cache/_24283_/A (NOR2X0P5_9TSVT)
+     1    0.001    0.057    0.049   99.339 ^ i_uop_cache/_24283_/Y (NOR2X0P5_9TSVT)
+                   0.057    0.000   99.339 ^ i_uop_cache/_24284_/A (NOR2X0P5_9TSVT)
+     1    0.001    3.348    0.046   99.385 v i_uop_cache/_24284_/Y (NOR2X0P5_9TSVT)
+                   3.348    0.000   99.385 v i_uop_cache/_24287_/A0 (AOI221X0P5_9TSVT)
+     1    0.001    0.953    0.822  100.207 ^ i_uop_cache/_24287_/Y (AOI221X0P5_9TSVT)
+                   0.953    0.000  100.207 ^ i_uop_cache/_24293_/A0 (OAI31X0P5_9TSVT)
+     1    0.001    0.379    0.202  100.409 v i_uop_cache/_24293_/Y (OAI31X0P5_9TSVT)
+                   0.379    0.000  100.409 v i_uop_cache/_24294_/B0 (OAI32X0P5_9TSVT)
+     1    0.020    1.220    0.780  101.189 ^ i_uop_cache/_24294_/Y (OAI32X0P5_9TSVT)
+                   1.220    0.000  101.189 ^ call_ret_pc_o[4] (out)
+                                   101.189   data arrival time
+
+                            7.000    7.000   clock core_clk (rise edge)
+                            0.000    7.000   clock network delay (propagated)
+                           -0.150    6.850   clock uncertainty
+                            0.000    6.850   clock reconvergence pessimism
+                           -0.875    5.975   output external delay
+                                     5.975   data required time
+---------------------------------------------------------------------------------
+                                     5.975   data required time
+                                  -101.189   data arrival time
+---------------------------------------------------------------------------------
+                                   -95.214   slack (VIOLATED)
+
+
+Startpoint: i_uop_cache/_47239_
+            (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: call_ret_pc_o[52] (output port clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock core_clk (rise edge)
+                            0.000    0.000   clock network delay (propagated)
+                   0.000    0.000    0.000 ^ i_uop_cache/_47239_/CK (DFFQX0P5_9TSVT)
+    10    0.026    0.496    0.483    0.483 ^ i_uop_cache/_47239_/Q (DFFQX0P5_9TSVT)
+                   0.496    0.000    0.483 ^ i_uop_cache/_21252_/A (NOR2X0P5_9TSVT)
+     6    0.004    0.184    0.235    0.719 v i_uop_cache/_21252_/Y (NOR2X0P5_9TSVT)
+                   0.184    0.000    0.719 v i_uop_cache/_21253_/A (CLKINVX0P5_9TSVT)
+     4    0.003    0.096    0.134    0.852 ^ i_uop_cache/_21253_/Y (CLKINVX0P5_9TSVT)
+                   0.096    0.000    0.852 ^ i_uop_cache/_21258_/B (NOR2X0P5_9TSVT)
+     2    0.001    0.048    0.074    0.926 v i_uop_cache/_21258_/Y (NOR2X0P5_9TSVT)
+                   0.048    0.000    0.926 v i_uop_cache/_21259_/A (CLKINVX0P5_9TSVT)
+     3    0.002    0.053    0.064    0.991 ^ i_uop_cache/_21259_/Y (CLKINVX0P5_9TSVT)
+                   0.053    0.000    0.991 ^ i_uop_cache/_21260_/A (NOR2X0P5_9TSVT)
+     7    0.004    0.185    0.085    1.076 v i_uop_cache/_21260_/Y (NOR2X0P5_9TSVT)
+                   0.185    0.000    1.076 v i_uop_cache/_21272_/A (NOR2X0P5_9TSVT)
+  1122    0.759   28.227   20.527   21.603 ^ i_uop_cache/_21272_/Y (NOR2X0P5_9TSVT)
+                  28.227    0.000   21.603 ^ i_uop_cache/_21274_/A (CLKINVX0P5_9TSVT)
+  1082    0.692    0.000   77.687   99.290 v i_uop_cache/_21274_/Y (CLKINVX0P5_9TSVT)
+                   0.000    0.000   99.290 v i_uop_cache/_22029_/A (NOR2X0P5_9TSVT)
+     1    0.001    0.057    0.049   99.339 ^ i_uop_cache/_22029_/Y (NOR2X0P5_9TSVT)
+                   0.057    0.000   99.339 ^ i_uop_cache/_22030_/A (NOR2X0P5_9TSVT)
+     1    0.001    3.348    0.046   99.385 v i_uop_cache/_22030_/Y (NOR2X0P5_9TSVT)
+                   3.348    0.000   99.385 v i_uop_cache/_22033_/A0 (AOI221X0P5_9TSVT)
+     1    0.001    0.953    0.822  100.207 ^ i_uop_cache/_22033_/Y (AOI221X0P5_9TSVT)
+                   0.953    0.000  100.207 ^ i_uop_cache/_22039_/A0 (OAI31X0P5_9TSVT)
+     1    0.001    0.379    0.202  100.409 v i_uop_cache/_22039_/Y (OAI31X0P5_9TSVT)
+                   0.379    0.000  100.409 v i_uop_cache/_22040_/B0 (OAI32X0P5_9TSVT)
+     1    0.020    1.225    0.780  101.189 ^ i_uop_cache/_22040_/Y (OAI32X0P5_9TSVT)
+                   1.225    0.000  101.189 ^ call_ret_pc_o[52] (out)
+                                   101.189   data arrival time
+
+                            7.000    7.000   clock core_clk (rise edge)
+                            0.000    7.000   clock network delay (propagated)
+                           -0.150    6.850   clock uncertainty
+                            0.000    6.850   clock reconvergence pessimism
+                           -0.875    5.975   output external delay
+                                     5.975   data required time
+---------------------------------------------------------------------------------
+                                     5.975   data required time
+                                  -101.189   data arrival time
+---------------------------------------------------------------------------------
+                                   -95.214   slack (VIOLATED)
+
+
+
+
+=== REG2REG MAX ===
+Startpoint: i_base_fe/i_parsevm/_82084_
+            (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: i_base_fe/i_parsevm/_78564_
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock core_clk (rise edge)
+                            0.000    0.000   clock network delay (propagated)
+                   0.000    0.000    0.000 ^ i_base_fe/i_parsevm/_82084_/CK (DFFQX0P5_9TSVT)
+     5    0.003    0.056    0.224    0.224 v i_base_fe/i_parsevm/_82084_/Q (DFFQX0P5_9TSVT)
+                   0.056    0.000    0.224 v i_base_fe/i_parsevm/_39116_/A (NOR2X0P5_9TSVT)
+     2    0.001    0.086    0.093    0.317 ^ i_base_fe/i_parsevm/_39116_/Y (NOR2X0P5_9TSVT)
+                   0.086    0.000    0.317 ^ i_base_fe/i_parsevm/_39117_/A (CLKNAND2X0P5_9TSVT)
+    80    0.052    1.517    1.164    1.481 v i_base_fe/i_parsevm/_39117_/Y (CLKNAND2X0P5_9TSVT)
+                   1.517    0.000    1.481 v i_base_fe/i_parsevm/_39132_/A (CLKINVX0P5_9TSVT)
+   161    0.107    1.980    2.496    3.977 ^ i_base_fe/i_parsevm/_39132_/Y (CLKINVX0P5_9TSVT)
+                   1.980    0.000    3.977 ^ i_base_fe/i_parsevm/_53030_/A (CLKNAND2X0P5_9TSVT)
+     4    0.003    0.545    0.543    4.520 v i_base_fe/i_parsevm/_53030_/Y (CLKNAND2X0P5_9TSVT)
+                   0.545    0.000    4.520 v i_base_fe/i_parsevm/_54315_/A (CLKINVX0P5_9TSVT)
+     3    0.002    0.171    0.212    4.732 ^ i_base_fe/i_parsevm/_54315_/Y (CLKINVX0P5_9TSVT)
+                   0.171    0.000    4.732 ^ i_base_fe/i_parsevm/_54316_/A (NOR2X0P5_9TSVT)
+     8    0.005    0.112    0.153    4.885 v i_base_fe/i_parsevm/_54316_/Y (NOR2X0P5_9TSVT)
+                   0.112    0.000    4.885 v i_base_fe/i_parsevm/_76277_/A (NAND3X0P5_9TSVT)
+     1    0.001    0.055    0.073    4.958 ^ i_base_fe/i_parsevm/_76277_/Y (NAND3X0P5_9TSVT)
+                   0.055    0.000    4.958 ^ i_base_fe/_42670_/B (NOR2X0P5_9TSVT)
+     2    0.001    0.057    0.057    5.014 v i_base_fe/_42670_/Y (NOR2X0P5_9TSVT)
+                   0.057    0.000    5.014 v i_base_fe/_42671_/B (NAND4X0P5_9TSVT)
+     1    0.001    0.221    0.058    5.072 ^ i_base_fe/_42671_/Y (NAND4X0P5_9TSVT)
+                   0.221    0.000    5.072 ^ i_base_fe/_42672_/A (CLKNAND2X0P5_9TSVT)
+     1    0.001    0.256    0.114    5.187 v i_base_fe/_42672_/Y (CLKNAND2X0P5_9TSVT)
+                   0.256    0.000    5.187 v i_base_fe/_42673_/A (CLKINVX0P5_9TSVT)
+     7    0.024    0.488    0.475    5.662 ^ i_base_fe/_42673_/Y (CLKINVX0P5_9TSVT)
+                   0.488    0.000    5.662 ^ i_base_fe/i_ctrl/_3481_/A (CLKINVX0P5_9TSVT)
+     2    0.001    0.146    0.179    5.840 v i_base_fe/i_ctrl/_3481_/Y (CLKINVX0P5_9TSVT)
+                   0.146    0.000    5.840 v i_base_fe/i_ctrl/_3482_/B (CLKNAND2X0P5_9TSVT)
+     4    0.003    0.232    0.124    5.964 ^ i_base_fe/i_ctrl/_3482_/Y (CLKNAND2X0P5_9TSVT)
+                   0.232    0.000    5.964 ^ i_base_fe/i_ctrl/_3483_/A (NOR3X0P5_9TSVT)
+     7    0.004    0.148    0.208    6.172 v i_base_fe/i_ctrl/_3483_/Y (NOR3X0P5_9TSVT)
+                   0.148    0.000    6.172 v i_base_fe/i_parsevm/_55327_/A0 (OAI21X0P5_9TSVT)
+  1172    0.790   28.918   20.587   26.760 ^ i_base_fe/i_parsevm/_55327_/Y (OAI21X0P5_9TSVT)
+                  28.918    0.000   26.760 ^ i_base_fe/i_parsevm/_75998_/B (NOR2X0P5_9TSVT)
+   128    0.083    4.514   36.457   63.217 v i_base_fe/i_parsevm/_75998_/Y (NOR2X0P5_9TSVT)
+                   4.514    0.000   63.217 v i_base_fe/i_parsevm/_76942_/A (NOR2X0P5_9TSVT)
+     1    0.001    0.885    0.723   63.939 ^ i_base_fe/i_parsevm/_76942_/Y (NOR2X0P5_9TSVT)
+                   0.885    0.000   63.939 ^ i_base_fe/i_parsevm/_76943_/B0 (AOI21X0P5_9TSVT)
+     1    0.001    0.635    0.209   64.149 v i_base_fe/i_parsevm/_76943_/Y (AOI21X0P5_9TSVT)
+                   0.635    0.000   64.149 v i_base_fe/i_parsevm/_78564_/D (DFFQX0P5_9TSVT)
+                                    64.149   data arrival time
+
+                            7.000    7.000   clock core_clk (rise edge)
+                            0.000    7.000   clock network delay (propagated)
+                           -0.150    6.850   clock uncertainty
+                            0.000    6.850   clock reconvergence pessimism
+                                     6.850 ^ i_base_fe/i_parsevm/_78564_/CK (DFFQX0P5_9TSVT)
+                           -0.259    6.591   library setup time
+                                     6.591   data required time
+---------------------------------------------------------------------------------
+                                     6.591   data required time
+                                   -64.149   data arrival time
+---------------------------------------------------------------------------------
+                                   -57.557   slack (VIOLATED)
+
+
+

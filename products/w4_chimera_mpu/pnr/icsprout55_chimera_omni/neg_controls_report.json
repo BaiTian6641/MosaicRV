@@ -1,0 +1,71 @@
+{
+  "verdict": "PASS",
+  "controls": {
+    "positive_clean_baseline_passes": {
+      "passed": true,
+      "errors": []
+    },
+    "remove_macro_memory_map_fallback": {
+      "caught": true,
+      "forbidden_hits": [
+        "lane3_mem_q",
+        "lane2_mem_q",
+        "lane1_mem_q",
+        "lane0_mem_q",
+        "hdr_mem_q"
+      ],
+      "errors": [
+        "Forbidden memory_map fallback: ['lane3_mem_q', 'lane2_mem_q', 'lane1_mem_q', 'lane0_mem_q', 'hdr_mem_q']",
+        "Forbidden post-map cells present: ['unmapped $dff']",
+        "netlist macro count mismatch (ics55_ecos_sram_256x128_m4): got 0, expected 8",
+        "yosys_stat macro count mismatch (ics55_ecos_sram_256x128_m4): got 0, expected 8",
+        "openroad_db macro count mismatch (ics55_ecos_sram_256x128_m4): got 0, expected 8",
+        "PDN specialnet stripes missing: {'vdd_swires': 0, 'vss_swires': 0}"
+      ]
+    },
+    "netlist_vs_odb_macro_count_mismatch": {
+      "caught": true,
+      "errors": [
+        "openroad_db macro count mismatch (ics55_ecos_sram_256x128_m4): got 7, expected 8",
+        "Instance set mismatch netlist vs OpenROAD DB: missing=[('g_bank[1].g_slice[3].u_sram_256x128', 'ics55_ecos_sram_256x128_m4')], extra=[]"
+      ]
+    },
+    "macro_bbox_overlap": {
+      "caught": true,
+      "overlap_pairs": 1,
+      "errors": [
+        "1 overlapping macro pair(s)"
+      ]
+    },
+    "tritonroute_drc_nonzero": {
+      "caught": true,
+      "errors": [
+        "TritonRoute DRC != 0 (got 3)"
+      ]
+    },
+    "negative_setup_wns_isolated": {
+      "caught": true,
+      "errors": [
+        "Setup WNS negative or missing (-0.25)"
+      ]
+    },
+    "negative_hold_wns_isolated": {
+      "caught": true,
+      "errors": [
+        "Hold WNS negative or missing (-0.05)"
+      ]
+    },
+    "macro_pdn_disconnected_isolated": {
+      "caught": true,
+      "errors": [
+        "1 macro(s) missing VDD/VSS PDN connectivity"
+      ]
+    },
+    "openroad_nonzero_rc_isolated": {
+      "caught": true,
+      "errors": [
+        "OpenROAD exited non-zero (rc=1)"
+      ]
+    }
+  }
+}
