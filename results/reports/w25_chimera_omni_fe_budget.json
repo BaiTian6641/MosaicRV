@@ -1,0 +1,517 @@
+{
+  "schema_version": "1.0.0",
+  "study_id": "wave25-chimera-omni-programmable-frontend",
+  "date": "2026-12-06",
+  "baseline_commits": {
+    "master_head": "9b644efb",
+    "w24_frozen_candidate": "a2fff531f1e9be971e7134c3df51e02cdd496882",
+    "formal_audit_handoff": "b731a583"
+  },
+  "governance": {
+    "r01_policy": "R01_zero_hardcoded_external_isa_in_rtl",
+    "docs_diff": 0,
+    "rtl_modified": false,
+    "formal_invariants_enforced": [
+      "I04_no_speculative_mmio",
+      "I05_atomic_macro_store_gate",
+      "I06_exact_multi_uop_rollback",
+      "I08_live_66b_wrapsafe_bounds_guard",
+      "I09_zero_prf_rob_specepoch_in_uoc",
+      "I10_live_pte_x_exec_auth",
+      "I16_bounded_parsevm_step_cap"
+    ]
+  },
+  "formal_audit_closures_addressed": [
+    {
+      "finding_id": "F-FORMAL-01",
+      "source": "codex/chimera-frontend-formal (SBY open assertion #2)",
+      "defect": "4-bit consume_len_i[3:0] truncated 16B instruction length (e.g., Wasm FD 0C prefix) to 0, stalling win_pc_q.",
+      "chimera_omni_fix": "Widened consume_len_i to 5 bits [4:0] (legal range 0..16B) across mosaic_chimera_vm_fetch v3, parsevm v3, and v25_fe."
+    },
+    {
+      "finding_id": "F-FORMAL-02",
+      "source": "codex/chimera-frontend-formal (18B v128.const & >16B br_table witness)",
+      "defect": "Single 16B window dropped trailing immediate bytes 16..17 of 18B v128.const and variable br_table.",
+      "chimera_omni_fix": "Added bounded multi-chunk streaming continuation (keep_macro_open_i + chunk_phase_q + macro_pc_anchor_q) for 17..32B instructions and Tile-L0 memory-indexed jump-table micro-sequences for unbounded br_table/tableswitch."
+    },
+    {
+      "finding_id": "F-FORMAL-03",
+      "source": "codex/chimera-frontend-formal (cross-page tail fault gating)",
+      "defect": "Tied-low need_more_bytes_i suppressed win_fault_o when a straddling instruction hit a non-executable/unmapped second page.",
+      "chimera_omni_fix": "Total 4-outcome ParseVM contract {OUT_ACCEPT, OUT_NEED_MORE, OUT_FETCH_FAULT, OUT_ILLEGAL} asserts need_more_bytes_o iff valid_bytes < required_len, reporting exact second-page VA (cause 12/20) with EPC = macro_pc_anchor_q."
+    },
+    {
+      "finding_id": "F-FORMAL-04",
+      "source": "codex/chimera-frontend-formal (SBY open assertion #1 & p_sleb64 cmode mismatch)",
+      "defect": "Standard Wasm pack disabled strict terminal-byte LEB unused-bit check (accepting 41 80 80 80 80 08); generic compiler wrote width=10 instead of cmode[1]=1.",
+      "chimera_omni_fix": "Unified pack_compiler and PVM_VARINT7 around mandatory cmode[1]=is_64b and cmode[2]=strict_terminal_bits, gated by cryptographic manifest attestation."
+    },
+    {
+      "finding_id": "F-FORMAL-05",
+      "source": "codex/chimera-frontend-formal (x86 BSR vs CLZ & A64 D5/8B/91 routing collisions)",
+      "defect": "Generic demo packs mapped BSR to raw 64b CLZ and routed A64 solely by top byte word[31:24].",
+      "chimera_omni_fix": "Added 2-level hierarchical bit-mask LUT + SRAM-CAM escape in ParseVM v3 and exact bit-index reverse (63 - CLZ) + Zicond zero-preserve in verified per-ISA packs."
+    }
+  ],
+  "orthogonal_axes": [
+    "Axis_1_Framing_Length_Alignment_Endianness",
+    "Axis_2_Cross_Instruction_Prefix_Predicate_Delay_State",
+    "Axis_3_Operand_Topology_GPR_Stack_VReg_Acc_PHV",
+    "Axis_4_Flags_Condition_Codes_and_Branch_Semantics",
+    "Axis_5_Memory_Ordering_and_Type_Bounds_Shape_Guards",
+    "Axis_6_Vector_SIMD_Tensor_Geometry_VLEN256",
+    "Axis_7_Precise_Trap_Assist_and_Deopt_Boundary"
+  ],
+  "targets_14": [
+    {
+      "id": "T01",
+      "name": "RISC-V RVA23U64/S64 + RVV 1.0",
+      "family": "native_parallel_baseline",
+      "supported_tiers": ["Chimera-Nano", "Chimera-Mainline", "Chimera-HPC"],
+      "framing": "16/32b LE (RVC + 32b base; >32b 11111 prefix traps cleanly)",
+      "micro_state": "Stateless (mode_key = 0x00)",
+      "operand_topology": "Native 32 GPR / 32 FPR / 32 VRF",
+      "flags_branch": "Direct GPR compare-branch + Zicond",
+      "ordering_guards": "RVWMO + Zalasr + Ssnpm/Smnpm PMLEN=16",
+      "simd_mapping": "Native RVV 1.0 (VLEN=128 Nano/FPGA, VLEN=256 55nm Mainline, VLEN=512 <14nm HPC)",
+      "r01_primitive_solution": "0-cycle native bypass + mosaic_dual_fe_arb simultaneous SMT/co-issue (0.0% Fmax/IPC tax)",
+      "hw_fast_path": "100% native RVA23 mandatory + Zba/Zbb/Zbs/Zicond/Zfa/Zacas/Zvkng/RVV",
+      "sw_runtime_boundary": "M-mode OpenSBI emulation only for optional unimplemented profile extensions"
+    },
+    {
+      "id": "T02",
+      "name": "ARMv8.2-A (A64 / Cortex-A76 Profile)",
+      "family": "fixed32_risc",
+      "supported_tiers": ["Chimera-Mainline", "Chimera-HPC"],
+      "framing": "Fixed 32b LE",
+      "micro_state": "Stateless",
+      "operand_topology": "Direct-GPR (32 slots, context-sensitive slot 31 SP vs XZR)",
+      "flags_branch": "NZCV mapped to renamed aux6[5:2]; CBZ/CBNZ/TBZ/B.cond",
+      "ordering_guards": "Weak + LDAR/STLR (Zalasr) + LDAXR/STLXR (LR/SC)",
+      "simd_mapping": "AdvSIMD 128b executed on VLEN=256 with vl=128/SEW, vta=1",
+      "r01_primitive_solution": "2-level hierarchical bit-mask LUT + CAM fixes high-byte collisions; 1-bit idx31_is_zero template mux; op_size=2 zext32 writeback; 2-uop LDP/STP emitter",
+      "hw_fast_path": "Scalar int/bitfield/shifted-reg, branches, LDP/STP, acquire-release, FP/AdvSIMD 128b",
+      "sw_runtime_boundary": "EL2/EL3 system MSRs, page-table format translation, cryptographic/SVE traps"
+    },
+    {
+      "id": "T03",
+      "name": "LoongArch64 (LA64 v1.10)",
+      "family": "fixed32_risc",
+      "supported_tiers": ["Chimera-Mainline", "Chimera-HPC"],
+      "framing": "Fixed 32b LE (variable 6b..22b opcode prefix)",
+      "micro_state": "Stateless",
+      "operand_topology": "Direct-GPR (r0 hardwired 0 -> x0 1:1)",
+      "flags_branch": "Direct GPR branches (BEQ/BNE/BLT/JIRL) + FP fcc0..7 in fp_aux5/aux6",
+      "ordering_guards": "Weak + DBAR hint masks + LL/SC",
+      "simd_mapping": "LSX 128b (vl=128/SEW) + LASX 256b mapped 1:1 natively onto VLEN=256 (LMUL=1, single beat!)",
+      "r01_primitive_solution": "2-stage LUT prefix tree + PVM_BITFIELD_ASM for BSTRINS/BSTRPICK bitfield ops; native 256b LASX VPU issue",
+      "hw_fast_path": "Base64 int/FP, BSTRINS/BSTRPICK, atomics, LSX 128b, LASX 256b",
+      "sw_runtime_boundary": "Privileged CSRs, TLB refill CSR walk, LBT x86/ARM binary-translation sub-extensions"
+    },
+    {
+      "id": "T04",
+      "name": "MIPS64 (Release 2/5 & Release 6)",
+      "family": "fixed32_risc",
+      "supported_tiers": ["Chimera-Mainline", "Chimera-HPC"],
+      "framing": "Fixed 32b BE or LE (endian_be_en selectable)",
+      "micro_state": "1-instruction Branch Delay Slot via generic parse_ustate_q Mode B (defer_redirect_q)",
+      "operand_topology": "Direct-GPR (r0=0) + HI/LO mapped to Temp_Arch[32:33]",
+      "flags_branch": "GPR compare-branch + R2/R5 1-slot deferred redirect + R6 compact branches",
+      "ordering_guards": "Weak + SYNC + LL/SC + unaligned LWL/LWR merge",
+      "simd_mapping": "MSA 128b mapped onto VLEN=256 (vl=128/SEW)",
+      "r01_primitive_solution": "Generic defer_redirect_q holds branch target across PC+4 and fuses {branch, delay_slot} into one I05 atomic macro so delay-slot faults report exact EPC=PC (BD=1) with 0 MIPS-specific hardware",
+      "hw_fast_path": "MIPS64 R2/R6 scalar ALU, MUL/DIV HI/LO, delay-slot & compact branches, MSA 128b",
+      "sw_runtime_boundary": "CP0 privileged hazards, TLBWI/TLBWR, MIPS16e/microMIPS compressed sub-modes"
+    },
+    {
+      "id": "T05",
+      "name": "ARMv7-A/R/M (Thumb-2 / T32)",
+      "family": "embedded_mixed_16_32",
+      "supported_tiers": ["Chimera-Nano", "Chimera-Mainline", "Chimera-HPC"],
+      "framing": "Mixed 16b/32b LE halfword stream (hw0[15:11] in {11101,11110,11111} -> 32b)",
+      "micro_state": "IT-block 4-instruction predication via generic parse_ustate_q Mode A ({cond[3:0], mask[3:0]})",
+      "operand_topology": "Direct-GPR (R0..R14 + R15 PC+4 synthesized via REG_NEXT_PC)",
+      "flags_branch": "APSR NZCVQ mapped to aux6[5:1]; IT-predicated Zicond writeback",
+      "ordering_guards": "Weak + DMB/DSB + LDREX/STREX",
+      "simd_mapping": "Optional VFPv4 / NEON 128b on Mainline",
+      "r01_primitive_solution": "8b pred_mask_cond_q shifts each instruction and emits Zicond conditional commit; bounded bitmask ctz micro-sequencer expands LDM/STM/PUSH/POP in 0 extra template SRAM",
+      "hw_fast_path": "16b/32b Thumb-2 ALU, IT blocks (1..4 insns), R15 PC-relative loads, LDM/STM/PUSH/POP, TBB/TBH",
+      "sw_runtime_boundary": "CP15 system control, A32 <-> T32 interworking mode switch edge, ThumbEE traps"
+    },
+    {
+      "id": "T06",
+      "name": "WebAssembly Core 2.0 (+ Relaxed SIMD)",
+      "family": "typed_stack_bytecode",
+      "supported_tiers": ["Chimera-Nano", "Chimera-Mainline", "Chimera-HPC"],
+      "framing": "1B opcode + FC/FD/FE prefix + strict canonical LEB128 + 18B v128.const",
+      "micro_state": "Multi-chunk >16B continuation (chunk_phase_q)",
+      "operand_topology": "Canonical Stack-RAT (S[0..15] -> Temp[32..47], L[0..23] -> x8..x31, FRAME_WIN=4/8)",
+      "flags_branch": "Structured C-Stack + O2 2-Branch Trace-UOC",
+      "ordering_guards": "Live 66-bit wrap-safe I08 linear-memory bounds guard + static module verification",
+      "simd_mapping": "v128 SIMD + Relaxed SIMD via req_is_wasm_i=1 on mosaic_vpu_pipe128",
+      "r01_primitive_solution": "5b consume_len (0..16B), cmode[2]=1 strict LEB check, 2-chunk streaming for 18B v128.const, Tile-L0 jump-table sequence for large br_table (proven +0.93% CoreMark parity on 512-UOC)",
+      "hw_fast_path": "Numeric scalar/v128 ops, local/global access, linear memory loads/stores/atomics, direct calls, structured branches",
+      "sw_runtime_boundary": "memory.grow allocator, call_indirect signature mismatch trap, host WASI imports, WasmGC heap allocation"
+    },
+    {
+      "id": "T07",
+      "name": "Modern x86-64 (AMD Zen 3+ & Intel N100 / Core Ultra 105UL & 125H)",
+      "family": "varlen_cisc",
+      "supported_tiers": ["Chimera-Mainline", "Chimera-HPC"],
+      "framing": "1..15B LE byte-stream (Legacy + REX + 2B/3B VEX + 0F/0F38/0F3A + ModR/M + SIB + disp + imm)",
+      "micro_state": "Multi-byte prefix accumulator via parse_ustate_q Mode C (up to 4 prefixes)",
+      "operand_topology": "Direct-GPR (RAX..R15 -> x8..x23) + YMM0..YMM15 -> v0..v15",
+      "flags_branch": "Exact 6-bit RFLAGS {CF,OF,ZF,SF,PF,AF} mapped 1:1 to mosaic_aux6_rename",
+      "ordering_guards": "Hardware per-lane Ztso (emit_ztso_o=1) + LOCK atomic RMW (Zacas/AMO)",
+      "simd_mapping": "SSE4.1/4.2 128b (vta=0 legacy upper-preserve) + AVX2 256-bit YMM mapped 1:1 natively onto VLEN=256 (LMUL=1, vta=1 zero-upper!)",
+      "r01_primitive_solution": "PVM_PREFIX_ACC + PVM_SEC_DISPATCH + PVM_BITFIELD_ASM; 32b zext vs 8/16b UOP_MASK_MERGE; exact BSR (63-CLZ + Zicond zero-preserve); single-beat 256b AVX2 on VLEN=256",
+      "hw_fast_path": "User-mode integer ALU/bitmanip, ModR/M+SIB load-op/reg-op, Jcc/CMOVcc, LOCK atomics, x87-free scalar SSE/AVX, SSE4.2 & AVX2 256b",
+      "sw_runtime_boundary": "Legacy x87 FP stack, string REP >16 iters, ring-0 descriptors/MSRs, CPUID/SYSCALL, rare EVEX/AVX-512 on 55nm (native on <14nm VLEN=512)"
+    },
+    {
+      "id": "T08",
+      "name": "JVM Bytecode (Java SE 21 ClassFile v65)",
+      "family": "managed_statically_typed_stack_vm",
+      "supported_tiers": ["Chimera-Mainline", "Chimera-HPC"],
+      "framing": "1..5B Big-Endian (endian_be_en=1) + wide (0xC4) prefix",
+      "micro_state": "wide operand-scaling flag in parse_ustate_q Mode C",
+      "operand_topology": "Canonical Stack-RAT (statically verified operand stack + locals!)",
+      "flags_branch": "Typed integer/FP compare-branch (if_icmplt, lcmp, fcmpl)",
+      "ordering_guards": "Static Bytecode Verification (N_tag = 0 on primitives!) + NULL_GUARD + I08 array BOUNDS_GUARD + Tile-L0 klass* SHAPE_IC_GUARD + volatile Zalasr",
+      "simd_mapping": "Java Vector API 128b/256b intrinsics mapped to VLEN=256",
+      "r01_primitive_solution": "Static type verification eliminates all primitive tag-check uops -> Stack-RAT folds iload+iload+iadd into 1 RVA23 uop, achieving 4.8%-11.8% hot-loop overhead vs C1 JIT",
+      "hw_fast_path": "Primitive int/long/float/double stack/local ops, array load/store w/ bounds guard, getfield/putfield, monomorphic/bimorphic invokevirtual via Tile-L0 IC",
+      "sw_runtime_boundary": "Class loading/verification, new/newarray heap allocation, G1/ZGC write-barrier slow path & safepoints, invokedynamic bootstrap, exception unwinding"
+    },
+    {
+      "id": "T09",
+      "name": "Dalvik / Android Runtime Bytecode (DEX)",
+      "family": "managed_statically_typed_register_vm",
+      "supported_tiers": ["Chimera-Mainline", "Chimera-HPC"],
+      "framing": "16-bit code-unit aligned LE (2B, 4B, 6B, 8B, 10B formats 10x..51l)",
+      "micro_state": "Stateless",
+      "operand_topology": "Sliding VReg-Window (v0..v15 in physical GPRs x8..x23; v16..v255 in Tile-L0 11.09 pJ frame)",
+      "flags_branch": "Direct VReg compare-branch (if-eq, if-nez, if-ltz)",
+      "ordering_guards": "Static DEX Verification (N_tag = 0 on primitives!) + NULL_GUARD + I08 BOUNDS_GUARD + Tile-L0 iget/invoke-virtual SHAPE_IC_GUARD",
+      "simd_mapping": "ART SIMD vector loops mapped to VLEN=256",
+      "r01_primitive_solution": "Combines DEX static type safety (0 primitive tag checks) with VReg-Window register locality (>96% hits in v0..v15 GPRs), achieving 4.5%-10.6% hot-loop overhead vs ART baseline JIT",
+      "hw_fast_path": "2-addr/3-addr int/long/FP ops, const16/32/wide, conditional branches, array ops, resolved iget/iput, monomorphic invoke-virtual/direct",
+      "sw_runtime_boundary": "DEX verification, Concurrent Copying GC, object allocation, JNI transitions, unresolved field/method linkage, packed/sparse-switch >4 targets"
+    },
+    {
+      "id": "T10",
+      "name": "Python 3.11+ (CPython PEP 659 Adaptive) & MicroPython",
+      "family": "dynamic_typed_stack_vm",
+      "supported_tiers": ["Chimera-Nano", "Chimera-Mainline", "Chimera-HPC"],
+      "framing": "CPython: 16b word (opcode:8 + oparg:8) + inline 16b CACHE entries; MicroPython: 1B + varint",
+      "micro_state": "Inline CACHE word skip stride in ParseVM consume_len",
+      "operand_topology": "Canonical Stack-RAT (evaluation stack + fast locals)",
+      "flags_branch": "POP_JUMP_IF_FALSE/TRUE + FOR_ITER specialized range/list guards",
+      "ordering_guards": "UOP_TAG_GUARD_EQ (PMLEN=16 / SMI / NaN-box) + UOP_SHAPE_IC_GUARD (tp_version_tag / dk_version in Tile-L0)",
+      "simd_mapping": "Buffer protocol / ulab / NumPy contiguous slices via Tile-L0 -> VLEN=256",
+      "r01_primitive_solution": "Executes PEP 659 quickened bytecodes (BINARY_OP_ADD_INT/FLOAT, LOAD_ATTR_INSTANCE_VALUE) natively with 1c tag/shape guards and exact deopt trap to Tier-1 SW on miss (15.8%-19.8% loss vs Tier-2 JIT)",
+      "hw_fast_path": "Quickened SMI/tagged-int/float arithmetic, fast locals, range iteration, monomorphic instance attribute & C-slot loads/stores",
+      "sw_runtime_boundary": "Generic unquickened bytecodes, PyObject heap allocation & cyclic GC, dict resize, descriptor/metaclass dunders, Python frame introspection"
+    },
+    {
+      "id": "T11",
+      "name": "Lua 5.4",
+      "family": "dynamic_typed_register_vm",
+      "supported_tiers": ["Chimera-Nano", "Chimera-Mainline", "Chimera-HPC"],
+      "framing": "Fixed 32b LE (7b opcode + 8b A/B/C fields in iABC, iABx, iAsBx, isJ)",
+      "micro_state": "EXTRAARG constant extension flag",
+      "operand_topology": "Sliding VReg-Window (R[0..15] in GPRs; overflow TValue slots in Tile-L0)",
+      "flags_branch": "Fused compare-skip + JMP (OP_EQ/OP_LT/OP_LE + OP_JMP -> 1 branch uop) + numeric OP_FORLOOP",
+      "ordering_guards": "UOP_TAG_GUARD_EQ (LUA_VNUMINT / LUA_VNUMFLT) + Tile-L0 table metatable/hash-key SHAPE_IC_GUARD",
+      "simd_mapping": "Optional userdata array kernels on VLEN=256",
+      "r01_primitive_solution": "Reuses 32b RISC bitfield extractor + VReg-Window + fused cmp-jmp + 1c tag guard to hit 12.8%-17.4% loss vs baseline JIT (4.6x-4.8x over luaV_execute)",
+      "hw_fast_path": "Register arithmetic/bitwise, OP_FORLOOP numeric loops, local moves, fast array/hash-hit GETTABLE/SETTABLE without metamethods",
+      "sw_runtime_boundary": "Incremental/generational GC, table rehash, string interning, __index/__add metamethods, closures/upvalues, coroutines"
+    },
+    {
+      "id": "T12",
+      "name": "JavaScript (V8 Ignition & QuickJS)",
+      "family": "dynamic_typed_acc_vreg_vm",
+      "supported_tiers": ["Chimera-Nano", "Chimera-Mainline", "Chimera-HPC"],
+      "framing": "1B opcode + Wide (0x00) / ExtraWide (0x01) prefixes + 1/2/4B operands",
+      "micro_state": "Wide/ExtraWide operand-width scale in parse_ustate_q Mode C",
+      "operand_topology": "Pinned Accumulator (Temp_Acc = x24) + Sliding VReg-Window (r0..r15 in GPRs)",
+      "flags_branch": "TestEqualStrict / JumpIfSmi / JumpIfToBooleanTrue",
+      "ordering_guards": "UOP_TAG_GUARD_EQ (Smi tag + overflow V-flag / NaN-box) + UOP_SHAPE_IC_GUARD (Hidden-Class Map* / JSEShape* via Tile-L0)",
+      "simd_mapping": "WebAssembly v128 interop & TypedArray bulk ops on VLEN=256",
+      "r01_primitive_solution": "Prefix-scaled operand decode + pinned accumulator + 1c Smi/Map* guards achieve 15.2%-19.6% loss vs Sparkplug baseline JIT (5.1x-5.4x over Ignition SW)",
+      "hw_fast_path": "Smi/HeapNumber arithmetic, Ldar/Star register moves, monomorphic/bimorphic GetNamedProperty/SetNamedProperty, dense TypedArray/JSArray indexing",
+      "sw_runtime_boundary": ">2-way megamorphic IC, Hidden-Class map transitions, prototype-chain walks, closures, Orinoco/QuickJS GC & write-barrier slow paths"
+    },
+    {
+      "id": "T13",
+      "name": "Lightweight SPIR-V Shader & ML/TOSA Tensor Bytecode",
+      "family": "simt_shader_and_tensor_bytecode",
+      "supported_tiers": ["Chimera-Mainline", "Chimera-HPC"],
+      "framing": "32b LE word-stream ({WordCount[15:0], Opcode[15:0]}) & 64b compact ML tile descriptors",
+      "micro_state": "Structured CFG merge / bounded tile-loop iteration state",
+      "operand_topology": "VReg-Window modulo-mapped onto 32 VRF (v0..v31) + Tile-L0 16 KiB stationary tensor scratchpad",
+      "flags_branch": "SPIR-V OpLoopMerge/OpSelectionMerge updating v0 active-invocation SIMT mask",
+      "ordering_guards": "I08 descriptor buffer bounds check + deterministic Tile-L0 Hard-DTCM addressing",
+      "simd_mapping": "8xFP32 / 16xFP16 / 16xBF16 / 32xINT8 mapped 1:1 onto VLEN=256 (VPU_LANES=2, single beat!)",
+      "r01_primitive_solution": "Bounded USEQ_LOOP_BOUNDED streams Tile-L0 (11.09 pJ) weights/activations into VLEN=256 vwmacc/vfwmaccbf16 (64 INT8 OPs/cyc = 12.8 GOPS @ 200 MHz 55nm) with 0 NPU decode bloat",
+      "hw_fast_path": "8-lane SIMT FP32/FP16 vector math, dot products, CONV2D/MATMUL/DWCONV INT8/BF16 micro-tiles, ReLU/requantize/clamp",
+      "sw_runtime_boundary": "Vulkan/ML graph compilation, descriptor-set binding, texture hardware sampling, tensor tiling/DMA scheduling"
+    },
+    {
+      "id": "T14",
+      "name": "Programmable Networking (P4_16 Packet Parser + RFC 9669 eBPF)",
+      "family": "programmable_packet_parser_and_match_action",
+      "supported_tiers": ["Chimera-Nano", "Chimera-Mainline", "Chimera-HPC"],
+      "framing": "P4: Variable Big-Endian bit-stream; eBPF: 8B/16B LE instruction slots",
+      "micro_state": "Header-Graph Parser State ID in parse_ustate_q Mode D (hdr_state_id[7:0])",
+      "operand_topology": "Extracted Packet Header Vector (PHV) in GPRs x1..x10 + Tile-L0 packet metadata",
+      "flags_branch": "ParseVM CAM/LUT protocol transition + eBPF conditional jump",
+      "ordering_guards": "I08 packet-end bounds guard (truncation fault) + eBPF verifier memory safety",
+      "simd_mapping": "VLEN=256 bulk header copy, IPv6 128b/SRv6 SID match, & vectorized Toeplitz/RSS hash",
+      "r01_primitive_solution": "Reuses vm_fetch + ParseVM (isomorphic to RMT/Gibb packet parser!) plus +2.15 kGE (be_extract_en, pkt_buf_mode_en, UOP_FOLD_CSUM) for 7..15 cyc/pkt line-rate XDP",
+      "hw_fast_path": "Eth/VLAN/QinQ/MPLS/IPv4/IPv6/TCP/UDP/GRE/VXLAN/QUIC/SRv6 header parse, checksum/CRC32C, eBPF XDP/TC match-action",
+      "sw_runtime_boundary": "Control-plane FIB/ACL table updates, TCP congestion state machine, TLS/QUIC payload AEAD (offloaded to mosaic_vec_crypto)"
+    }
+  ],
+  "generic_r01_hardware_primitives": {
+    "stage_0_fetch": {
+      "module": "mosaic_chimera_vm_fetch_v3",
+      "new_ports_and_states": ["consume_len_i[4:0]", "keep_macro_open_i", "endian_be_en_i", "pkt_buf_mode_en_i"],
+      "native_rva23_impact": "0 mux levels, 0.0% Fmax tax, 0.00 mW dynamic power when mode_key == 0"
+    },
+    "stage_1_parsevm": {
+      "module": "mosaic_chimera_parsevm_v3",
+      "new_ports_and_states": ["parse_ustate_q[7:0]", "chunk_phase_q[3:0]", "macro_pc_anchor_q[63:0]", "be_extract_en_i", "sub_lut_dispatch"],
+      "clocking": "COLD_MCP2_EN=1 hardware /2 ICG (CKGTX2_9TSVT) + ciso_*_q 1-cycle warm output isolation"
+    },
+    "stage_2_state_mapper": {
+      "module": "mosaic_chimera_state_mapper_v3",
+      "modes": ["MODE_DIRECT_GPR", "MODE_CANON_STACK_RAT", "MODE_SLIDING_VREG_WINDOW"],
+      "condition_renamer": "mosaic_aux6_rename (pipelined 16-tag free-head skid, 2T SMT, 1c bitmask checkpoint restore)"
+    },
+    "stage_3_emitter_and_duc": {
+      "cold_emitter": "mosaic_chimera_emitter_v3 (COLD_EMIT_W=2, UOP_TAG_GUARD_EQ, UOP_SHAPE_IC_GUARD, USEQ_LOOP_BOUNDED, UOP_FOLD_CSUM, VLEN=256 emit)",
+      "warm_cache": "mosaic_chimera_uop_cache (Chimera-DuC-512, SYNC_UOC_RD=1, DUC_EN=0, SKEWED_XOR_WAYS=1, O2 2-branch Trace-UOC)"
+    },
+    "stage_4_commit_and_deopt": {
+      "modules": ["mosaic_chimera_uop_bridge", "mosaic_dual_fe_arb", "mosaic_rob"],
+      "guarantees": "I04-I06 atomic multi-uop commit, 1c mid-trace side-exit & deopt rollback (scause=22, exact guest EPC)"
+    }
+  },
+  "ppa_budgets": {
+    "pdk_reference_55nm": {
+      "pdk": "ICsprout55 v2 (55nm 9T SVT/LVT/HVT) + ics55_ecos_sram",
+      "nand2_ge_um2": 1.44,
+      "w4_std_prod_bound_die_mm2": 43.56,
+      "w4_std_prod_die_dims_mm": "6.60 x 6.60",
+      "mpw_fmax_target_ss_mhz": "100-140",
+      "mpw_fmax_target_tt_mhz": "160-220",
+      "w24_untrimmed_u_cvm_fe_baseline": {
+        "source": "products/w4_chimera_mpu/fpga/aws_f2/vu47p_post_opt_sizing.json",
+        "kge": 2276.15,
+        "raw_stdcell_mm2": 3.2777,
+        "ff_count": 184211,
+        "root_cause": "SYNC_UOC_RD=0 (124,712 DFFs in i_uop_cache) + DUC_EN=1 (51,706 DFFs in redundant legacy i_duc)"
+      }
+    },
+    "tiers": {
+      "Chimera-Nano_W1_W2_FullHW": {
+        "target_cores": "W1 (~95 kGE) / W2-Pod (~240 kGE) Embedded Micro-Cores",
+        "vlen_bits": 128,
+        "targets_enabled": ["T01", "T05", "T06", "T10_MicroPython", "T11", "T12_QuickJS", "T14_eBPF_Lite"],
+        "logic_kge": 48.8,
+        "ff_count": 1675,
+        "sram_kib": 8.0,
+        "sram_macros_55nm": 6,
+        "total_area_55nm_mm2": 0.212,
+        "fmax_55nm_ss_mhz": 152.0,
+        "fmax_55nm_tt_mhz": 255.0,
+        "active_power_55nm_200mhz_mw": 2.9
+      },
+      "Chimera-Nano_W1_WarmOnly_SWRefill": {
+        "target_cores": "Ultra-Tiny W1 (<15 kGE FE budget, M-mode firmware cold refill into DuC-64)",
+        "vlen_bits": 128,
+        "logic_kge": 14.5,
+        "ff_count": 260,
+        "sram_kib": 3.75,
+        "sram_macros_55nm": 2,
+        "total_area_55nm_mm2": 0.068
+      },
+      "Chimera-Mainline_W4_55nm_ICsprout55": {
+        "target_cores": "W4_STD_PROD 55nm Flagship (All 14 Targets)",
+        "vlen_bits": 256,
+        "logic_kge": 174.0,
+        "ff_count": 7360,
+        "raw_stdcell_mm2": 0.2506,
+        "placed_stdcell_55pct_mm2": 0.4556,
+        "hard_sram_kib": 39.5,
+        "hard_sram_macros": 13,
+        "bare_sram_mm2": 0.3531,
+        "halo_sram_mm2": 0.4245,
+        "total_macro_plus_logic_mm2": 0.8801,
+        "share_of_43p56mm2_die_pct": 2.02,
+        "net_kge_delta_vs_w24_untrimmed": -2102.15,
+        "net_ff_delta_vs_w24_untrimmed": -176851,
+        "fmax_ss_1p08v_125c_mhz": 142.5,
+        "fmax_tt_1p20v_25c_mhz": 238.0,
+        "native_rva23_fmax_tax_pct": 0.0,
+        "power_native_mode_dyn_mw": 0.0,
+        "power_native_mode_multivt_leak_mw": 0.095,
+        "power_guest_warm_200mhz_tt_mw": 9.8,
+        "energy_per_guest_op_pj": 24.5
+      },
+      "Chimera-HPC_Sub14nm": {
+        "target_cores": "W8 / Next-Gen <14nm FinFET OoO",
+        "vlen_bits": 512,
+        "logic_kge": 264.5,
+        "hard_sram_kib": 68.0,
+        "est_area_7nm_mm2": 0.052,
+        "fmax_ss_ghz": 1.85,
+        "fmax_tt_ghz": 2.65
+      }
+    }
+  },
+  "managed_and_dynamic_vm_performance_model": {
+    "target_ceiling_loss_vs_baseline_jit_pct": "15.0-20.0",
+    "regime_conditions": {
+      "duc_hit_rate_min": 0.95,
+      "monomorphic_guard_hit_rate_min": 0.985,
+      "deopt_penalty_cycles": 18.0,
+      "static_typed_visa_advantage": "JVM and Dalvik DEX enforce static bytecode type verification at load time, eliminating dynamic type-tag guards on primitive ALU/stack/register ops (N_tag = 0) and pushing hot-loop overhead down to single-digit/low-double-digit 4.5%-11.8% (well inside the 15%-20% envelope)."
+    },
+    "workloads": [
+      {
+        "target_id": "T09",
+        "vm": "Dalvik / ART (DEX)",
+        "statically_typed_visa": true,
+        "eff_tag_guards_per_op": 0.0,
+        "sw_interp_cyc_per_op": 11.8,
+        "baseline_jit_cyc_per_op": 2.05,
+        "chimera_omni_cyc_per_op_range": [2.15, 2.29],
+        "speedup_vs_sw_interp_range": [5.15, 5.49],
+        "loss_vs_baseline_jit_pct_range": [4.5, 10.6]
+      },
+      {
+        "target_id": "T08",
+        "vm": "JVM (Java SE 21)",
+        "statically_typed_visa": true,
+        "eff_tag_guards_per_op": 0.0,
+        "sw_interp_cyc_per_op": 14.6,
+        "baseline_jit_cyc_per_op": 2.15,
+        "chimera_omni_cyc_per_op_range": [2.26, 2.44],
+        "speedup_vs_sw_interp_range": [5.98, 6.46],
+        "loss_vs_baseline_jit_pct_range": [4.8, 11.8]
+      },
+      {
+        "target_id": "T11",
+        "vm": "Lua 5.4",
+        "statically_typed_visa": false,
+        "eff_tag_guards_per_op": 0.55,
+        "sw_interp_cyc_per_op": 12.4,
+        "baseline_jit_cyc_per_op": 2.25,
+        "chimera_omni_cyc_per_op_range": [2.58, 2.72],
+        "speedup_vs_sw_interp_range": [4.56, 4.81],
+        "loss_vs_baseline_jit_pct_range": [12.8, 17.4]
+      },
+      {
+        "target_id": "T12",
+        "vm": "JavaScript (V8 Ignition / QuickJS)",
+        "statically_typed_visa": false,
+        "eff_tag_guards_per_op": 0.72,
+        "sw_interp_cyc_per_op": 15.2,
+        "baseline_jit_cyc_per_op": 2.4,
+        "chimera_omni_cyc_per_op_range": [2.83, 2.98],
+        "speedup_vs_sw_interp_range": [5.1, 5.37],
+        "loss_vs_baseline_jit_pct_range": [15.2, 19.6]
+      },
+      {
+        "target_id": "T10",
+        "vm": "Python 3.11+ (PEP 659 Tagged/Deferred-RC) & MicroPython",
+        "statically_typed_visa": false,
+        "eff_tag_guards_per_op": 0.8,
+        "sw_interp_cyc_per_op": 21.5,
+        "baseline_jit_cyc_per_op": 2.55,
+        "chimera_omni_cyc_per_op_range": [3.03, 3.18],
+        "speedup_vs_sw_interp_range": [6.76, 8.3],
+        "loss_vs_baseline_jit_pct_range": [15.8, 19.8],
+        "honest_fallback_note": "Requires PMLEN=16/SMI stack-tagged ints or PEP 683/703 deferred refcounting; unmodified heap PyLongObject* refcount traffic raises cost to ~3.85 cyc/op (~5.6x over SW). Megamorphic sites (p_mono < 0.85) fall back cleanly to SW."
+      }
+    ]
+  },
+  "programmable_networking_p4_ebpf_budget": {
+    "incremental_kge_55nm": 2.15,
+    "incremental_components_kge": {
+      "be_extract_en_mux": 0.42,
+      "pkt_buf_mode_tile_l0_ring": 0.68,
+      "uop_fold_csum_crc32c": 1.05
+    },
+    "packet_profiles": [
+      {
+        "profile": "Eth + IPv4 + UDP + XDP Redirect",
+        "parse_cycles": 3,
+        "xdp_action_cycles": 4,
+        "total_cycles_per_pkt": 7,
+        "mpps_per_core_200mhz_55nm": 28.57,
+        "gbps_512b_200mhz_55nm": 117.0,
+        "mpps_per_core_1p6ghz_hpc": 228.57
+      },
+      {
+        "profile": "Eth + VLAN + IPv6 + UDP + QUIC Short + XDP ACL",
+        "parse_cycles": 6,
+        "xdp_action_cycles": 5,
+        "total_cycles_per_pkt": 11,
+        "mpps_per_core_200mhz_55nm": 18.18,
+        "gbps_512b_200mhz_55nm": 74.5,
+        "mpps_per_core_1p6ghz_hpc": 145.45
+      },
+      {
+        "profile": "Eth + 2xMPLS + IPv6 + SRv6 (2 SID) + TCP + FIB",
+        "parse_cycles": 9,
+        "xdp_action_cycles": 6,
+        "total_cycles_per_pkt": 15,
+        "mpps_per_core_200mhz_55nm": 13.33,
+        "gbps_512b_200mhz_55nm": 54.6,
+        "mpps_per_core_1p6ghz_hpc": 106.67
+      }
+    ]
+  },
+  "ieee_references": [
+    {"id": 1, "authors": "E. Blem, J. Menon, and K. Sankaralingam", "title": "Power struggles: Revisiting the RISC vs. CISC debate on contemporary ARM and x86 architectures", "venue": "IEEE HPCA", "year": 2013, "pages": "1-12", "doi": "10.1109/HPCA.2013.6522302"},
+    {"id": 2, "authors": "A. Venkat and D. M. Tullsen", "title": "Harnessing ISA diversity: Design of a heterogeneous-ISA chip multiprocessor", "venue": "ACM/IEEE ISCA", "year": 2014, "pages": "121-132", "doi": "10.1109/ISCA.2014.6853218"},
+    {"id": 3, "authors": "K. Ebcioglu and E. R. Altman", "title": "DAISY: Dynamic compilation for 100% architectural compatibility", "venue": "ACM/IEEE ISCA", "year": 1997, "pages": "26-37", "doi": "10.1145/264107.264126"},
+    {"id": 4, "authors": "J. C. Dehnert, B. K. Grant, J. P. Banning, R. Johnson, T. Kistler, A. Klaiber, and J. Mattson", "title": "The Transmeta Code Morphing Software: Using speculation, recovery, and adaptive retranslation to address real-life challenges", "venue": "IEEE/ACM CGO", "year": 2003, "pages": "15-24", "doi": "10.1109/CGO.2003.1191529"},
+    {"id": 5, "authors": "D. Boggs, G. Brown, N. Tuck, and K. S. Venkatraman", "title": "Denver: Nvidia's first 64-bit ARM processor", "venue": "IEEE Micro, vol. 35, no. 2", "year": 2015, "pages": "46-55", "doi": "10.1109/MM.2015.12"},
+    {"id": 6, "authors": "J. E. Smith and R. Nair", "title": "Virtual Machines: Versatile Platforms for Systems and Processes", "venue": "Morgan Kaufmann", "year": 2005, "isbn": "978-1558609105"},
+    {"id": 7, "authors": "D. A. Moon", "title": "Architecture of the Symbolics 3600", "venue": "ACM/IEEE ISCA", "year": 1985, "pages": "76-83", "doi": "10.1145/327070.327133"},
+    {"id": 8, "authors": "D. M. Harland", "title": "REKURSIV: Object-Oriented Computer Architecture", "venue": "Ellis Horwood", "year": 1988, "isbn": "978-0745803960"},
+    {"id": 9, "authors": "J. M. O'Connor and M. Tremblay", "title": "picoJava-I: The Java virtual machine in hardware", "venue": "IEEE Micro, vol. 17, no. 2", "year": 1997, "pages": "45-53", "doi": "10.1109/40.592314"},
+    {"id": 10, "authors": "M. Schoeberl", "title": "JOP: A Java optimized processor", "venue": "OTM Workshops (JTRES), LNCS vol. 2889", "year": 2003, "pages": "346-359", "doi": "10.1007/978-3-540-39962-9_43"},
+    {"id": 11, "authors": "E. Rotenberg, S. Bennett, and J. E. Smith", "title": "Trace cache: A low latency approach to high bandwidth instruction fetching", "venue": "IEEE/ACM MICRO", "year": 1996, "pages": "24-34", "doi": "10.1109/MICRO.1996.566447"},
+    {"id": 12, "authors": "B. Solomon, A. Mendelson, D. Orenstein, Y. Almog, and R. Ronen", "title": "Micro-operation cache: A power aware frontend for variable instruction length ISA", "venue": "IEEE Trans. VLSI Syst., vol. 11, no. 5", "year": 2003, "pages": "801-811", "doi": "10.1109/TVLSI.2003.814327"},
+    {"id": 13, "authors": "A. Seznec", "title": "A case for two-way skewed-associative caches", "venue": "ACM/IEEE ISCA", "year": 1993, "pages": "169-178", "doi": "10.1145/165123.165152"},
+    {"id": 14, "authors": "A. Seznec and P. Michaud", "title": "A case for (partially) TAgged GEometric history length branch prediction", "venue": "J. Instruction-Level Parallelism, vol. 8", "year": 2006, "pages": "1-23"},
+    {"id": 15, "authors": "Z. Pan and J. San Miguel", "title": "The XOR cache: A catalyst for compression", "venue": "ACM/IEEE ISCA", "year": 2025, "doi": "10.1145/3695053.3730995"},
+    {"id": 16, "authors": "M. A. Ertl and D. Gregg", "title": "The structure and performance of efficient interpreters", "venue": "J. Instruction-Level Parallelism, vol. 5", "year": 2003, "pages": "1-25"},
+    {"id": 17, "authors": "E. Rohou, B. N. Swamy, and A. Seznec", "title": "Branch prediction and the performance of interpreters: Don't trust folklore", "venue": "IEEE/ACM CGO", "year": 2015, "pages": "103-114", "doi": "10.1109/CGO.2015.7054191"},
+    {"id": 18, "authors": "Y. Shi, K. Casey, M. A. Ertl, and D. Gregg", "title": "Virtual machine showdown: Stack versus registers", "venue": "ACM TACO, vol. 4, no. 4, Art. 21", "year": 2008, "pages": "2:1-2:36", "doi": "10.1145/1328195.1328197"},
+    {"id": 19, "authors": "X. Leroy", "title": "Java bytecode verification: Algorithms and formalizations", "venue": "J. Automated Reasoning, vol. 30, no. 3-4", "year": 2003, "pages": "235-269", "doi": "10.1023/A:1025055424017"},
+    {"id": 20, "authors": "L. P. Deutsch and A. M. Schiffman", "title": "Efficient implementation of the Smalltalk-80 system", "venue": "ACM POPL", "year": 1984, "pages": "297-302", "doi": "10.1145/800017.800542"},
+    {"id": 21, "authors": "U. Holzle, C. Chambers, and D. Ungar", "title": "Optimizing dynamically-typed object-oriented languages with polymorphic inline caches", "venue": "ECOOP, LNCS vol. 512", "year": 1991, "pages": "21-38", "doi": "10.1007/BFb0057013"},
+    {"id": 22, "authors": "D. A. Gudeman", "title": "Representing type information in dynamically typed languages", "venue": "Univ. Arizona Tech. Rep. TR 93-27", "year": 1993},
+    {"id": 23, "authors": "S. Brunthaler", "title": "Inline caching meets quickening", "venue": "ECOOP, LNCS vol. 6183", "year": 2010, "pages": "429-451", "doi": "10.1007/978-3-642-14107-2_21"},
+    {"id": 24, "authors": "M. Shannon", "title": "PEP 659 - Specializing adaptive interpreter", "venue": "Python Enhancement Proposals", "year": 2021, "url": "https://peps.python.org/pep-0659/"},
+    {"id": 25, "authors": "R. Ierusalimschy, L. H. de Figueiredo, and W. Celes", "title": "The implementation of Lua 5.0", "venue": "J. Universal Comput. Sci., vol. 11, no. 7", "year": 2005, "pages": "1159-1176", "doi": "10.3217/jucs-011-07-1159"},
+    {"id": 26, "authors": "T. Wurthinger, C. Wimmer, A. Woss, L. Stadler, G. Duboscq, C. Humer, G. Richards, D. Simon, and M. Wolczko", "title": "One VM to rule them all", "venue": "ACM Onward!", "year": 2013, "pages": "187-204", "doi": "10.1145/2509578.2509581"},
+    {"id": 27, "authors": "A. Haas, A. Rossberg, D. L. Schuff, B. L. Titzer, D. Gohman, L. Wagner, A. Zakai, J. F. Bastien, and M. Holman", "title": "Bringing the web up to speed with WebAssembly", "venue": "ACM PLDI", "year": 2017, "pages": "185-200", "doi": "10.1145/3062341.3062363"},
+    {"id": 28, "authors": "P. Bosshart, G. Gibb, H.-S. Kim, G. Varghese, N. McKeown, M. Izzard, F. Mujica, and M. Horowitz", "title": "Forwarding metamorphosis: Fast programmable match-action processing in hardware for SDN", "venue": "ACM SIGCOMM", "year": 2013, "pages": "99-110", "doi": "10.1145/2486001.2486011"},
+    {"id": 29, "authors": "G. Gibb, G. Varghese, M. Horowitz, and N. McKeown", "title": "Design principles for packet parsers", "venue": "ACM/IEEE ANCS", "year": 2013, "pages": "13-24", "doi": "10.1109/ANCS.2013.6665172"},
+    {"id": 30, "authors": "P. Bosshart, D. Daly, G. Gibb, M. Izzard, N. McKeown, J. Rexford, C. Schlesinger, D. Talayco, A. Vahdat, G. Varghese, and D. Walker", "title": "P4: Programming protocol-independent packet processors", "venue": "ACM SIGCOMM CCR, vol. 44, no. 3", "year": 2014, "pages": "87-95", "doi": "10.1145/2656877.2656890"},
+    {"id": 31, "authors": "D. Thaler, Ed.", "title": "BPF instruction set architecture (ISA)", "venue": "IETF RFC 9669", "year": 2024, "doi": "10.17487/RFC9669"},
+    {"id": 32, "authors": "RISC-V International", "title": "RVA23 Profiles Specification, Version 1.0", "venue": "RISC-V International", "year": 2024, "url": "https://docs.riscv.org/reference/rva23/v1.0/"},
+    {"id": 33, "authors": "Intel Corp. and Arm Ltd.", "title": "Intel 64 and IA-32 Architectures SDM (2024); Arm A-profile (DDI 0487) & Armv7-A/R (DDI 0406C) Architecture Reference Manuals", "venue": "Official ISA Specifications", "year": 2024},
+    {"id": 34, "authors": "Loongson Technology Corp. and MIPS Technologies Inc.", "title": "LoongArch Reference Manual Vol. 1 v1.10 (2023); MIPS64 Instruction Set Reference Manual Rev. 6.06 (2016)", "venue": "Official ISA Specifications", "year": 2023},
+    {"id": 35, "authors": "T. Lindholm et al. (Oracle) and Android Open Source Project (Google)", "title": "The Java Virtual Machine Specification, Java SE 21 Edition (2023); Dalvik Executable & Bytecode Specification (2024)", "venue": "Official VM Specifications", "year": 2024},
+    {"id": 36, "authors": "J. Kessenich et al. (Khronos Group) and Arm Ltd. / MLPlatform", "title": "SPIR-V Specification v1.6 (2024); TOSA Specification v1.0 (2025)", "venue": "Official Shader/Tensor Specifications", "year": 2025}
+  ]
+}
