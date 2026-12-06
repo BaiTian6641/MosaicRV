@@ -1,0 +1,434 @@
+{
+  "schema_version": 1,
+  "timestamp_utc": "2026-12-06T00:48:49Z",
+  "git_sha": "cf1a5efa",
+  "yosys_version": "Yosys 0.69+post (git sha1 143eb14f9cc55d6f8927e68523b0c9d2166ed02c, Release, AppleClang clang++ 21.0.0.21000101)",
+  "vivado_2024_2_cloud_status": "NOT_RUN_LOCAL (scheduled Dec 12-17 AWS EC2 f2.6xlarge window)",
+  "methodology": "Host-only Yosys read_slang (--keep-hierarchy --no-implicit-memories, OMP_NUM_THREADS=1, 0 $dlatch/$div/$mod) with identical two-step synth_xilinx -family xcup -uram -noiopad -noclkbuf -nosrl + abc -lut 6 and recursive whitebox leaf counting as vu47p_post_opt_sizing.json.",
+  "vu47p_budget": {
+    "device": "XCVU47P (AWS EC2 F2 UltraScale+ xcup)",
+    "part": "xcvu47p-fsvh2892-2-e",
+    "lut6": 1303680,
+    "ff": 2607360,
+    "bram36": 2016,
+    "uram288": 960,
+    "dsp48e2": 9024,
+    "max_lut_util_pct": 65.0,
+    "f2_shell_reserve_lut6": 195552,
+    "f2_shell_reserve_ff": 312883,
+    "f2_shell_reserve_bram36": 202
+  },
+  "r4_cl_shell_overhead_measured": {
+    "blocks": {
+      "cl_mosaicrv_ocl_regs": {
+        "lut6_total": 875,
+        "lut_logic": 843,
+        "lutram_luts": 32,
+        "srl_luts": 0,
+        "ff": 442,
+        "latch": 0,
+        "carry8": 49,
+        "muxf7": 0,
+        "muxf8": 0,
+        "dsp48e2": 0,
+        "ramb36e2": 0,
+        "ramb18e2": 0,
+        "bram36_equiv": 0,
+        "uram288": 0,
+        "raw_cells": {
+          "CARRY4": 49,
+          "FDCE": 437,
+          "FDPE": 5,
+          "INV": 12,
+          "LUT2": 85,
+          "LUT3": 75,
+          "LUT4": 231,
+          "LUT5": 264,
+          "LUT6": 176,
+          "RAM64M8": 4
+        },
+        "submodules_top15": [
+          {
+            "module": "cl_mosaicrv_ocl_regs",
+            "base_module": "cl_mosaicrv_ocl_regs",
+            "inst_path": "cl_mosaicrv_ocl_regs",
+            "lut6_total": 875,
+            "lut_logic": 843,
+            "lutram_luts": 32,
+            "ff": 442,
+            "bram36_equiv": 0,
+            "dsp48e2": 0
+          }
+        ],
+        "synth_time_s": 3.51
+      },
+      "cl_mosaicrv_axi_bridge": {
+        "lut6_total": 1029,
+        "lut_logic": 1029,
+        "lutram_luts": 0,
+        "srl_luts": 0,
+        "ff": 1333,
+        "latch": 0,
+        "carry8": 47,
+        "muxf7": 0,
+        "muxf8": 0,
+        "dsp48e2": 0,
+        "ramb36e2": 0,
+        "ramb18e2": 0,
+        "bram36_equiv": 0,
+        "uram288": 0,
+        "raw_cells": {
+          "CARRY4": 47,
+          "FDCE": 1327,
+          "FDPE": 6,
+          "INV": 5,
+          "LUT2": 28,
+          "LUT3": 95,
+          "LUT4": 592,
+          "LUT5": 83,
+          "LUT6": 226
+        },
+        "submodules_top15": [
+          {
+            "module": "cl_mosaicrv_axi_bridge",
+            "base_module": "cl_mosaicrv_axi_bridge",
+            "inst_path": "cl_mosaicrv_axi_bridge",
+            "lut6_total": 1029,
+            "lut_logic": 1029,
+            "lutram_luts": 0,
+            "ff": 1333,
+            "bram36_equiv": 0,
+            "dsp48e2": 0
+          }
+        ],
+        "synth_time_s": 4.73
+      },
+      "cl_mosaicrv_ddr_arb": {
+        "lut6_total": 831,
+        "lut_logic": 831,
+        "lutram_luts": 0,
+        "srl_luts": 0,
+        "ff": 1312,
+        "latch": 0,
+        "carry8": 0,
+        "muxf7": 0,
+        "muxf8": 0,
+        "dsp48e2": 0,
+        "ramb36e2": 0,
+        "ramb18e2": 0,
+        "bram36_equiv": 0,
+        "uram288": 0,
+        "raw_cells": {
+          "FDCE": 1306,
+          "FDPE": 6,
+          "INV": 1,
+          "LUT2": 19,
+          "LUT3": 89,
+          "LUT4": 10,
+          "LUT5": 27,
+          "LUT6": 685
+        },
+        "submodules_top15": [
+          {
+            "module": "cl_mosaicrv_ddr_arb",
+            "base_module": "cl_mosaicrv_ddr_arb",
+            "inst_path": "cl_mosaicrv_ddr_arb",
+            "lut6_total": 831,
+            "lut_logic": 831,
+            "lutram_luts": 0,
+            "ff": 1312,
+            "bram36_equiv": 0,
+            "dsp48e2": 0
+          }
+        ],
+        "synth_time_s": 2.82
+      },
+      "w4_chimera_mpu_axi4_bridge": {
+        "lut6_total": 2038,
+        "lut_logic": 1838,
+        "lutram_luts": 200,
+        "srl_luts": 0,
+        "ff": 657,
+        "latch": 0,
+        "carry8": 34,
+        "muxf7": 130,
+        "muxf8": 65,
+        "dsp48e2": 0,
+        "ramb36e2": 0,
+        "ramb18e2": 0,
+        "bram36_equiv": 0,
+        "uram288": 0,
+        "raw_cells": {
+          "CARRY4": 34,
+          "FDRE": 656,
+          "FDSE": 1,
+          "INV": 15,
+          "LUT1": 46,
+          "LUT2": 342,
+          "LUT3": 279,
+          "LUT4": 427,
+          "LUT5": 350,
+          "LUT6": 379,
+          "MUXF7": 130,
+          "MUXF8": 65,
+          "RAM32M16": 25
+        },
+        "submodules_top15": [
+          {
+            "module": "w4_chimera_mpu_axi4_bridge",
+            "base_module": "w4_chimera_mpu_axi4_bridge",
+            "inst_path": "w4_chimera_mpu_axi4_bridge",
+            "lut6_total": 2038,
+            "lut_logic": 1838,
+            "lutram_luts": 200,
+            "ff": 657,
+            "bram36_equiv": 0,
+            "dsp48e2": 0
+          }
+        ],
+        "synth_time_s": 5.61
+      }
+    },
+    "total": {
+      "lut6_total": 4773,
+      "lut_logic": 4541,
+      "lutram_luts": 232,
+      "srl_luts": 0,
+      "ff": 3744,
+      "dsp48e2": 0,
+      "bram36_equiv": 0,
+      "uram288": 0
+    },
+    "lut_pct_vu47p": 0.37,
+    "ff_pct_vu47p": 0.14
+  },
+  "profiles_side_by_side": {
+    "W4_STD_PROD": {
+      "role": "Primary full-width industrial production target",
+      "cl_profile_id": 0,
+      "ocl_profile_tag": "0x50524f44 (PROD)",
+      "sku_enum": "SKU_STD_PROD (4)",
+      "hw_cfg_hash64": "0x75b80555d788dd1f",
+      "geometry": "4-wide OoO, ROB=128, PRF=160, 2 clusters x IQ=16, LQ=32, SQ=24, LSU=3, 64KiB/64KiB L1, BR_CKPTS=8, SYNC_PRED_SRAM=1",
+      "isa_features": "RV64GCV + RVA23U64/S64 + Sv39/Sv48 + 16KB + PMLEN16 + H + OpenSBI/Linux + Wasm + Chimera VM",
+      "yosys_xcup_measured": {
+        "core_lut6": 1688784,
+        "shell_lut6": 4773,
+        "total_cl_lut6": 1693557,
+        "lut_pct_vu47p_raw": 129.91,
+        "lut_pct_vu47p_with_f2_shell": 144.91,
+        "total_cl_ff": 334299,
+        "ff_pct_vu47p": 12.82,
+        "total_cl_bram36": 1468,
+        "bram36_pct_vu47p": 72.82,
+        "dsp48e2": 38,
+        "uram288": 0,
+        "fits_65pct_raw_under_yosys": false,
+        "fits_65pct_with_f2_shell_under_yosys": false
+      },
+      "vivado_2024_2_status": "NOT_RUN_LOCAL"
+    },
+    "W4_F2_BRINGUP": {
+      "role": "Explicit separate-identity VU47P FPGA bring-up fallback (NEVER masquerades as W4_STD_PROD)",
+      "cl_profile_id": 1,
+      "ocl_profile_tag": "0x46324255 (F2BU)",
+      "sku_enum": "SKU_130NM (3)",
+      "hw_cfg_hash64": "0xd3f8cbd540e77a3c",
+      "distinct_from_w4_std_prod": true,
+      "geometry": "2-wide OoO, ROB=32, PRF=64, 1 cluster x IQ=4, LQ=4, SQ=4, LSU=1, 16KiB/16KiB L1, BR_CKPTS=4, SYNC_PRED_SRAM=1",
+      "isa_features": "RV64GCV + RVA23U64/S64 + Sv39/Sv48 + 16KB + PMLEN16 + H + OpenSBI/Linux + Wasm + Chimera VM",
+      "yosys_xcup_measured": {
+        "core_lut6": 826848,
+        "core_lut_logic": 802696,
+        "core_lutram_luts": 24152,
+        "shell_lut6": 4773,
+        "total_cl_lut6": 831621,
+        "lut_pct_vu47p_raw": 63.79,
+        "lut_pct_vu47p_with_f2_shell": 78.79,
+        "total_cl_ff": 208571,
+        "ff_pct_vu47p": 8.0,
+        "total_cl_bram36": 1468,
+        "bram36_pct_vu47p": 72.82,
+        "ramb36e2": 840,
+        "ramb18e2": 1255,
+        "dsp48e2": 50,
+        "uram288": 0,
+        "synth_time_s": 413.85,
+        "fits_65pct_raw_under_yosys": true,
+        "fits_65pct_with_f2_shell_under_yosys": false,
+        "submodules_top15": [
+          {
+            "module": "mosaic_core$w4_chimera_mpu_top.u_core",
+            "base_module": "mosaic_core",
+            "inst_path": "w4_chimera_mpu_top.u_core",
+            "lut6_total": 155228,
+            "lut_logic": 155228,
+            "lutram_luts": 0,
+            "ff": 50438,
+            "bram36_equiv": 282,
+            "dsp48e2": 0
+          },
+          {
+            "module": "mosaic_chimera_uop_bridge$w4_chimera_mpu_top.u_core.g_chimera_vm_fetch.u_cvm_bridge",
+            "base_module": "mosaic_chimera_uop_bridge",
+            "inst_path": "w4_chimera_mpu_top.u_core.g_chimera_vm_fetch.u_cvm_bridge",
+            "lut6_total": 93797,
+            "lut_logic": 93797,
+            "lutram_luts": 0,
+            "ff": 0,
+            "bram36_equiv": 0,
+            "dsp48e2": 0
+          },
+          {
+            "module": "mosaic_tlb$w4_chimera_mpu_top.u_core.u_itlb",
+            "base_module": "mosaic_tlb",
+            "inst_path": "w4_chimera_mpu_top.u_core.u_itlb",
+            "lut6_total": 51683,
+            "lut_logic": 51683,
+            "lutram_luts": 0,
+            "ff": 12885,
+            "bram36_equiv": 0,
+            "dsp48e2": 0
+          },
+          {
+            "module": "mosaic_tlb$w4_chimera_mpu_top.u_core.u_tlb",
+            "base_module": "mosaic_tlb",
+            "inst_path": "w4_chimera_mpu_top.u_core.u_tlb",
+            "lut6_total": 51683,
+            "lut_logic": 51683,
+            "lutram_luts": 0,
+            "ff": 12885,
+            "bram36_equiv": 0,
+            "dsp48e2": 0
+          },
+          {
+            "module": "mosaic_rename$w4_chimera_mpu_top.u_core.u_rename",
+            "base_module": "mosaic_rename",
+            "inst_path": "w4_chimera_mpu_top.u_core.u_rename",
+            "lut6_total": 42922,
+            "lut_logic": 42922,
+            "lutram_luts": 0,
+            "ff": 6779,
+            "bram36_equiv": 0,
+            "dsp48e2": 0
+          },
+          {
+            "module": "mosaic_dispatch$w4_chimera_mpu_top.u_core.u_disp",
+            "base_module": "mosaic_dispatch",
+            "inst_path": "w4_chimera_mpu_top.u_core.u_disp",
+            "lut6_total": 39239,
+            "lut_logic": 39239,
+            "lutram_luts": 0,
+            "ff": 9360,
+            "bram36_equiv": 0,
+            "dsp48e2": 0
+          },
+          {
+            "module": "mosaic_vpu_pipe128$w4_chimera_mpu_top.u_core.g_vec_engine.u_vec_pool.g_compact_pipe128.u_vpu_pipe128",
+            "base_module": "mosaic_vpu_pipe128",
+            "inst_path": "w4_chimera_mpu_top.u_core.g_vec_engine.u_vec_pool.g_compact_pipe128.u_vpu_pipe128",
+            "lut6_total": 32907,
+            "lut_logic": 32907,
+            "lutram_luts": 0,
+            "ff": 6976,
+            "bram36_equiv": 0,
+            "dsp48e2": 0
+          },
+          {
+            "module": "mosaic_vec_crypto$w4_chimera_mpu_top.u_core.g_vec_engine.u_vec_pool.g_vec_crypto.u_vec_crypto",
+            "base_module": "mosaic_vec_crypto",
+            "inst_path": "w4_chimera_mpu_top.u_core.g_vec_engine.u_vec_pool.g_vec_crypto.u_vec_crypto",
+            "lut6_total": 29270,
+            "lut_logic": 29270,
+            "lutram_luts": 0,
+            "ff": 516,
+            "bram36_equiv": 0,
+            "dsp48e2": 0
+          },
+          {
+            "module": "mosaic_chimera_uop_cache$w4_chimera_mpu_top.u_core.g_chimera_vm_fetch.u_cvm_fe.i_uop_cache",
+            "base_module": "mosaic_chimera_uop_cache",
+            "inst_path": "w4_chimera_mpu_top.u_core.g_chimera_vm_fetch.u_cvm_fe.i_uop_cache",
+            "lut6_total": 21608,
+            "lut_logic": 5824,
+            "lutram_luts": 15784,
+            "ff": 648,
+            "bram36_equiv": 0,
+            "dsp48e2": 0
+          },
+          {
+            "module": "mosaic_l1_cache_path$w4_chimera_mpu_top.u_core.u_dcache_path",
+            "base_module": "mosaic_l1_cache_path",
+            "inst_path": "w4_chimera_mpu_top.u_core.u_dcache_path",
+            "lut6_total": 18980,
+            "lut_logic": 18980,
+            "lutram_luts": 0,
+            "ff": 7018,
+            "bram36_equiv": 0,
+            "dsp48e2": 0
+          },
+          {
+            "module": "mosaic_load_queue$w4_chimera_mpu_top.u_core.u_lq",
+            "base_module": "mosaic_load_queue",
+            "inst_path": "w4_chimera_mpu_top.u_core.u_lq",
+            "lut6_total": 17370,
+            "lut_logic": 17370,
+            "lutram_luts": 0,
+            "ff": 2835,
+            "bram36_equiv": 0,
+            "dsp48e2": 0
+          },
+          {
+            "module": "mosaic_chimera_parsevm$w4_chimera_mpu_top.u_core.g_chimera_vm_fetch.u_cvm_fe.i_base_fe.i_parsevm",
+            "base_module": "mosaic_chimera_parsevm",
+            "inst_path": "w4_chimera_mpu_top.u_core.g_chimera_vm_fetch.u_cvm_fe.i_base_fe.i_parsevm",
+            "lut6_total": 16118,
+            "lut_logic": 15022,
+            "lutram_luts": 1096,
+            "ff": 6731,
+            "bram36_equiv": 24,
+            "dsp48e2": 0
+          },
+          {
+            "module": "mosaic_chimera_emitter$w4_chimera_mpu_top.u_core.g_chimera_vm_fetch.u_cvm_fe.i_base_fe.i_emit",
+            "base_module": "mosaic_chimera_emitter",
+            "inst_path": "w4_chimera_mpu_top.u_core.g_chimera_vm_fetch.u_cvm_fe.i_base_fe.i_emit",
+            "lut6_total": 15294,
+            "lut_logic": 15294,
+            "lutram_luts": 0,
+            "ff": 3257,
+            "bram36_equiv": 20,
+            "dsp48e2": 0
+          },
+          {
+            "module": "mosaic_chimera_cbc$w4_chimera_mpu_top.u_core.g_chimera_vm_fetch.u_cvm_fe.i_base_fe.g_duc_on.i_duc",
+            "base_module": "mosaic_chimera_cbc",
+            "inst_path": "w4_chimera_mpu_top.u_core.g_chimera_vm_fetch.u_cvm_fe.i_base_fe.g_duc_on.i_duc",
+            "lut6_total": 14038,
+            "lut_logic": 7862,
+            "lutram_luts": 6176,
+            "ff": 2298,
+            "bram36_equiv": 0,
+            "dsp48e2": 0
+          },
+          {
+            "module": "mosaic_iq$w4_chimera_mpu_top.u_core.g_cluster[0].u_cluster.u_iq",
+            "base_module": "mosaic_iq",
+            "inst_path": "w4_chimera_mpu_top.u_core.g_cluster[0].u_cluster.u_iq",
+            "lut6_total": 13076,
+            "lut_logic": 13076,
+            "lutram_luts": 0,
+            "ff": 2288,
+            "bram36_equiv": 0,
+            "dsp48e2": 0
+          }
+        ]
+      },
+      "vivado_2024_2_status": "NOT_RUN_LOCAL"
+    }
+  },
+  "lut6_savings_bringup_vs_prod": {
+    "delta_lut6": -861936,
+    "pct_reduction": 50.9
+  }
+}

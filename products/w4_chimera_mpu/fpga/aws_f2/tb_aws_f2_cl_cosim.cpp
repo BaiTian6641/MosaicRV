@@ -1,30 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
 // ============================================================================
 // tb_aws_f2_cl_cosim.cpp -- Local Verilator Co-Simulation Testbench for the
-// AWS EC2 F2 (VU47P) Custom Logic Shell (`cl_mosaicrv`).
+// AWS EC2 F2 (VU47P) Official Custom Logic Shell (`cl_mosaicrv`).
 //
-// Proves 4 end-to-end verification targets:
-//   1. OCL (32-bit AXI4-Lite) CSR readback of MAGIC, BUILD_GIT_SHA, CFG_HASH,
-//      SKU_ID, PRODUCT_ID, and SCRATCH read/write.
-//   2. AWS F2 PCIe FLR handshake (`sh_cl_flr_assert` -> `cl_sh_flr_done`).
-//   3. NEGATIVE CONTROL (<8 us OCL hardware response watchdog):
-//      - Positive control: healthy downstream OCL target replies in 3 cycles
-//        with OKAY (`wdg_timeout_cnt` remains 0).
-//      - Negative control: stalled downstream OCL target NEVER asserts
-//        `ocl_ext_rsp_valid_i`; proves the hardware watchdog fires in exact
-//        `OCL_WDG_CYCLES` cycles (256 cycles = 2.048 us @ 125 MHz /
-//        1.024 us @ 250 MHz, strictly <8 us), returns AXI4-Lite `SLVERR`
-//        (2'b10) on both read & write WITHOUT hanging the OCL bus, increments
-//        `REG_WDG_TIMEOUT_CNT` (`0 -> 1 -> 2`), and leaves OCL immediately
-//        responsive to normal reads afterward!
-//   4. Live RV64 ELF boot (`fw/f2_boot_selftest.elf` or `--elf <path>`)
-//      through `cl_mosaicrv` + 512-bit AXI4 HBM/DDR memory model:
-//      - Enforces ZERO `cl_sh_ddr_awlock` and ZERO `cl_sh_ddr_arlock` on EVERY
-//        simulation cycle (and confirms live upstream AMO LOCK stripping!).
-//      - Polls UART TX output and injects UART RX byte `'P'` strictly via OCL.
-//      - Verifies 64-byte HBM/DDR golden signature, RV64A atomic result,
-//        UART banner `"MOSAICRV_F2_CL_BOOT_OK SKU=W4_STD_PROD"` + `"PING_ACK"`,
-//        and clean WFI halt.
+// Proves ALL end-to-end verification targets:
+//   1. STRICT OCL Identity & Feature Verification (fail-closed against
+//      generated `w4_sku_expected.h` + build-time defines):
+//      - `REG_MAGIC`, live `REG_CL_GIT_SHA` (non-zero & non-stale!),
+//        full 64-bit `REG_HW_CFG_HASH_{HI,LO}`, `REG_SKU_ID`, `REG_PRODUCT_ID`,
+//        `REG_CL_PROFILE_ID`, `REG_FEATURE_FLAGS` (exact `SYNC_PRED_SRAM`,
+//        `cfg_hash_match == 1`, `geom_sku_match == 1`, `expected_hash_locked == 1`),
+//        and live `REG_GEOM_SUMMARY_{0,1}` (ROB/PRF/Decode/Retire/LQ/SQ).
+//      - Negative controls (`--neg-bad-git-sha`, `--neg-bad-hw-hash`,
+//        `--neg-bad-sync-pred`, `--neg-bad-sku`, `--expect-prod-hash`).
+//   2. Idle PCIe FLR Handshake (`sh_cl_flr_assert` -> `cl_sh_flr_done`).
+//   3. IN-FLIGHT PCIe FLR UNDER STALLED 512-BIT AXI4 TRAFFIC:
+//      - Asserts `sh_cl_flr_assert` WHILE multiple 512-bit AXI4 reads & writes
+//        (both Core & Host PCIS) are actively in-flight with delayed/stalled
+//        `arready`/`awready`/`wready`/`rvalid`/`bvalid`.
+//      - Enforces cycle-exact AMBA AXI4 A3.2.1 protocol checks on `cl_sh_ddr_*`
+//        (ZERO VALID drop/mutation violations, ZERO premature `cl_sh_flr_done`,
+//        ZERO `AWLOCK`/`ARLOCK` violations) and verifies clean drain + restart.
+//      - Also proves bounded FLR abort escalation when DDR slave is permanently
+//        wedged (`FLR_DRAIN_TIMEOUT_CYCLES` -> `flr_abort_cnt` increments,
+//        `cl_sh_flr_done` still pulses within spec, zero PCIe FLR hang).
+//   4. PROGRAMMABLE OCL WATCHDOG RANGE & HARDWARE <8 us CLAMP TEST:
+//      - Healthy downstream target returns OKAY in 3 cycles (`wdg_cnt == 0`).
+//      - Programs thresholds `64`, `256`, `512` cycles, out-of-range HIGH
+//        (`4096 > 2000` cycles -> hardware clamps to `1984` = `7.936 us @ 250 MHz`),
+//        and out-of-range LOW (`2 < 8` -> hardware clamps to `8`), verifying
+//        exact `SLVERR` latency at every setting, `REG_WDG_CLAMP_CNT`, and
+//        zero bus wedging afterward.
+//   5. HOST DMA PCIS 512-BIT ELF LOAD + LIVE BOOT + PCIS SIGNATURE READBACK:
+//      - Loads `f2_boot_selftest.elf` into HBM/DDR strictly through the
+//        official AWS F2 `sh_cl_dma_pcis_*` 512-bit AXI4 slave interface.
+//      - Exercises live RV64IMAC+Zifencei boot, UART TX/RX OCL polling,
+//        upstream AMO LOCK stripping (`AWLOCK_VIOL=0, ARLOCK_VIOL=0`), and
+//        verifies the 64-byte golden signature strictly via PCIS readback!
+//   6. `--bench` Mode: Loads canonical Spike-golden benchmark ELFs strictly
+//      via PCIS DMA and verifies 4/4 Spike golden signatures via PCIS DMA!
 // ============================================================================
 
 #include <verilated.h>
@@ -35,18 +49,33 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 #include "Vcl_mosaicrv.h"
+#include "w4_sku_expected.h"
+
+#ifndef EXPECTED_CL_GIT_SHA
+#define EXPECTED_CL_GIT_SHA 0x00000000u
+#endif
+#ifndef EXPECTED_SYNC_PRED_SRAM
+#define EXPECTED_SYNC_PRED_SRAM 1u
+#endif
+#ifndef EXPECTED_CL_PROFILE_ID
+#define EXPECTED_CL_PROFILE_ID 0u
+#endif
+#ifndef EXPECTED_CL_PROFILE_TAG
+#define EXPECTED_CL_PROFILE_TAG 0x50524F44u
+#endif
 
 namespace {
 
 constexpr uint32_t kRegMagic          = 0x000u;
-constexpr uint32_t kRegBuildGitSha    = 0x004u;
-constexpr uint32_t kRegCfgHash        = 0x008u;
+constexpr uint32_t kRegClGitSha       = 0x004u;
+constexpr uint32_t kRegHwCfgHashLo    = 0x008u;
 constexpr uint32_t kRegSkuId          = 0x00Cu;
 constexpr uint32_t kRegProductId      = 0x010u;
 constexpr uint32_t kRegCoreCtrl       = 0x014u;
@@ -61,14 +90,24 @@ constexpr uint32_t kRegWdgCfg         = 0x04Cu;
 constexpr uint32_t kRegWdgTimeoutCnt  = 0x050u;
 constexpr uint32_t kRegWdgLastAddr    = 0x054u;
 constexpr uint32_t kRegScratch        = 0x058u;
+constexpr uint32_t kRegHwCfgHashHi    = 0x060u;
+constexpr uint32_t kRegFeatureFlags   = 0x064u;
+constexpr uint32_t kRegClProfileId    = 0x068u;
+constexpr uint32_t kRegGeomSummary0   = 0x06Cu;
+constexpr uint32_t kRegGeomSummary1   = 0x070u;
+constexpr uint32_t kRegFlrCount       = 0x074u;
+constexpr uint32_t kRegWdgClampCnt    = 0x078u;
 
 constexpr uint32_t kExpectedMagic     = 0x4D525646u; // "MRVF"
 constexpr uint32_t kExpectedProductId = 0x57344D50u; // "W4MP"
+constexpr uint32_t kStaleGitSha       = 0x62CB4357u;
+constexpr uint32_t kStaleCfgHashLo    = 0x230105D8u;
 constexpr uint32_t kWdgErrRdata       = 0xDEADFA17u;
+constexpr uint32_t kWdgMinCycles      = 8u;
+constexpr uint32_t kWdgMaxCycles      = 1984u; // Strictly <2000 cyc = 8.0 us @ 250 MHz
 constexpr uint8_t  kAxiRespOkay       = 0u;
 constexpr uint8_t  kAxiRespSlverr     = 2u;
 
-// Minimal ELF64 little-endian loader (PT_LOAD segments into sparse byte map)
 struct Elf64Ehdr {
   uint8_t  e_ident[16];
   uint16_t e_type;
@@ -97,53 +136,101 @@ struct Elf64Phdr {
   uint64_t p_align;
 };
 
-// 512-bit (64-byte line) AXI4 HBM/DDR Slave Memory Model
+struct ParsedElfLines {
+  uint64_t entry = 0;
+  std::map<uint64_t, std::array<uint8_t, 64>> lines;
+};
+
+bool ParseElf64ToLines(const std::string& path, ParsedElfLines* out) {
+  std::ifstream f(path, std::ios::binary);
+  if (!f) {
+    std::fprintf(stderr, "ERROR: cannot open ELF '%s'\n", path.c_str());
+    return false;
+  }
+  std::vector<uint8_t> buf((std::istreambuf_iterator<char>(f)),
+                            std::istreambuf_iterator<char>());
+  if (buf.size() < sizeof(Elf64Ehdr)) {
+    std::fprintf(stderr, "ERROR: ELF too small\n");
+    return false;
+  }
+  Elf64Ehdr eh{};
+  std::memcpy(&eh, buf.data(), sizeof(eh));
+  if (eh.e_ident[0] != 0x7Fu || eh.e_ident[1] != 'E' ||
+      eh.e_ident[2] != 'L'  || eh.e_ident[3] != 'F' ||
+      eh.e_ident[4] != 2u) {
+    std::fprintf(stderr, "ERROR: not an ELF64 file\n");
+    return false;
+  }
+  out->entry = eh.e_entry;
+  out->lines.clear();
+  for (uint16_t i = 0; i < eh.e_phnum; ++i) {
+    const size_t off = static_cast<size_t>(eh.e_phoff + i * eh.e_phentsize);
+    if (off + sizeof(Elf64Phdr) > buf.size()) return false;
+    Elf64Phdr ph{};
+    std::memcpy(&ph, buf.data() + off, sizeof(ph));
+    if (ph.p_type != 1u) continue; // PT_LOAD
+    const uint64_t base = (ph.p_paddr != 0) ? ph.p_paddr : ph.p_vaddr;
+    for (uint64_t k = 0; k < ph.p_memsz; ++k) {
+      uint8_t b = 0;
+      if (k < ph.p_filesz && (ph.p_offset + k) < buf.size()) {
+        b = buf[static_cast<size_t>(ph.p_offset + k)];
+      }
+      const uint64_t addr = base + k;
+      const uint64_t line_addr = addr & ~63ULL;
+      auto it = out->lines.find(line_addr);
+      if (it == out->lines.end()) {
+        std::array<uint8_t, 64> zeros{};
+        zeros.fill(0);
+        it = out->lines.emplace(line_addr, zeros).first;
+      }
+      it->second[addr & 63ULL] = b;
+    }
+  }
+  return true;
+}
+
+// 512-bit (64-byte line) AXI4 HBM/DDR Slave Memory Model with Configurable
+// Stall/Delay Injection + Cycle-Exact AMBA AXI4 A3.2.1 Protocol Checker.
 class Hbm512Axi4Model {
  public:
-  bool LoadElf(const std::string& path, uint64_t* entry_out) {
-    std::ifstream f(path, std::ios::binary);
-    if (!f) {
-      std::fprintf(stderr, "ERROR: cannot open ELF '%s'\n", path.c_str());
-      return false;
-    }
-    std::vector<uint8_t> buf((std::istreambuf_iterator<char>(f)),
-                              std::istreambuf_iterator<char>());
-    if (buf.size() < sizeof(Elf64Ehdr)) {
-      std::fprintf(stderr, "ERROR: ELF too small\n");
-      return false;
-    }
-    Elf64Ehdr eh{};
-    std::memcpy(&eh, buf.data(), sizeof(eh));
-    if (eh.e_ident[0] != 0x7Fu || eh.e_ident[1] != 'E' ||
-        eh.e_ident[2] != 'L'  || eh.e_ident[3] != 'F' ||
-        eh.e_ident[4] != 2u) {
-      std::fprintf(stderr, "ERROR: not an ELF64 file\n");
-      return false;
-    }
-    if (entry_out) *entry_out = eh.e_entry;
+  void ClearMemory() { mem_.clear(); }
 
-    for (uint16_t i = 0; i < eh.e_phnum; ++i) {
-      const size_t off = static_cast<size_t>(eh.e_phoff + i * eh.e_phentsize);
-      if (off + sizeof(Elf64Phdr) > buf.size()) return false;
-      Elf64Phdr ph{};
-      std::memcpy(&ph, buf.data() + off, sizeof(ph));
-      if (ph.p_type != 1u) continue; // PT_LOAD
-      const uint64_t base = (ph.p_paddr != 0) ? ph.p_paddr : ph.p_vaddr;
-      for (uint64_t k = 0; k < ph.p_memsz; ++k) {
-        uint8_t b = 0;
-        if (k < ph.p_filesz && (ph.p_offset + k) < buf.size()) {
-          b = buf[static_cast<size_t>(ph.p_offset + k)];
-        }
-        WriteByte(base + k, b);
-      }
-    }
-    return true;
+  void SetDelays(uint32_t arready_d, uint32_t rvalid_d,
+                 uint32_t awready_d, uint32_t wready_d, uint32_t bvalid_d) {
+    arready_delay_cfg_ = arready_d;
+    rvalid_delay_cfg_  = rvalid_d;
+    awready_delay_cfg_ = awready_d;
+    wready_delay_cfg_  = wready_d;
+    bvalid_delay_cfg_  = bvalid_d;
   }
 
-  void WriteByte(uint64_t addr, uint8_t val) {
-    const uint64_t line_addr = addr & ~63ULL;
-    auto& line = mem_[line_addr];
-    line[addr & 63ULL] = val;
+  void SetFreezeAll(bool freeze) {
+    freeze_all_ = freeze;
+    if (!freeze) {
+      ar_wait_cnt_ = 0;
+      aw_wait_cnt_ = 0;
+      w_wait_cnt_  = 0;
+    }
+  }
+
+  void ResetProtocolState() {
+    aw_cap_ = next_aw_cap_ = false;
+    w_cap_  = next_w_cap_  = false;
+    b_pend_ = next_b_pend_ = false;
+    b_valid_ = next_b_valid_ = false;
+    r_pend_ = next_r_pend_ = false;
+    r_valid_ = next_r_valid_ = false;
+    ar_wait_cnt_ = next_ar_wait_cnt_ = 0;
+    aw_wait_cnt_ = next_aw_wait_cnt_ = 0;
+    w_wait_cnt_  = next_w_wait_cnt_  = 0;
+    r_lat_cnt_   = next_r_lat_cnt_   = 0;
+    b_lat_cnt_   = next_b_lat_cnt_   = 0;
+    prev_arvalid_ = false;
+    prev_awvalid_ = false;
+    prev_wvalid_  = false;
+    outstanding_reads_ = 0;
+    outstanding_writes_ = 0;
+    freeze_all_ = false;
   }
 
   uint64_t ReadU64(uint64_t addr) const {
@@ -158,73 +245,196 @@ class Hbm512Axi4Model {
     return v;
   }
 
-  // Combinational drive + sequential update for 512-bit AXI4 slave port
   void DriveOutputs(Vcl_mosaicrv* dut) {
-    dut->sh_cl_ddr_awready = (!aw_cap_ && !b_valid_) ? 1 : 0;
-    dut->sh_cl_ddr_wready  = (!w_cap_  && !b_valid_) ? 1 : 0;
-    dut->sh_cl_ddr_bvalid  = b_valid_ ? 1 : 0;
+    const bool aw_can_accept = !freeze_all_ && !aw_cap_ && !b_pend_ && !b_valid_ &&
+                               (aw_wait_cnt_ >= awready_delay_cfg_);
+    const bool w_can_accept  = !freeze_all_ && !w_cap_  && !b_pend_ && !b_valid_ &&
+                               (w_wait_cnt_  >= wready_delay_cfg_);
+    const bool ar_can_accept = !freeze_all_ && !r_pend_ && !r_valid_ &&
+                               (ar_wait_cnt_ >= arready_delay_cfg_);
+
+    dut->sh_cl_ddr_awready = aw_can_accept ? 1 : 0;
+    dut->sh_cl_ddr_wready  = w_can_accept  ? 1 : 0;
+    dut->sh_cl_ddr_bvalid  = (!freeze_all_ && b_valid_) ? 1 : 0;
     dut->sh_cl_ddr_bid     = b_id_;
     dut->sh_cl_ddr_bresp   = kAxiRespOkay;
 
-    dut->sh_cl_ddr_arready = (!r_valid_) ? 1 : 0;
-    dut->sh_cl_ddr_rvalid  = r_valid_ ? 1 : 0;
+    dut->sh_cl_ddr_arready = ar_can_accept ? 1 : 0;
+    dut->sh_cl_ddr_rvalid  = (!freeze_all_ && r_valid_) ? 1 : 0;
     dut->sh_cl_ddr_rid     = r_id_;
     dut->sh_cl_ddr_rresp   = kAxiRespOkay;
-    dut->sh_cl_ddr_rlast   = r_valid_ ? 1 : 0;
+    dut->sh_cl_ddr_rlast   = (!freeze_all_ && r_valid_ && (r_beats_left_ == 0)) ? 1 : 0;
     for (int w = 0; w < 16; ++w) {
       dut->sh_cl_ddr_rdata[w] = r_data_words_[w];
     }
   }
 
-  // Sample DUT outputs strictly BEFORE posedge clk_main_a0 (exact NBA semantics)
-  void SamplePreEdge(Vcl_mosaicrv* dut) {
+  void SamplePreEdge(Vcl_mosaicrv* dut, bool check_axi_proto) {
     if (dut->cl_sh_ddr_awlock != 0) ++awlock_violations_;
     if (dut->cl_sh_ddr_arlock != 0) ++arlock_violations_;
 
-    next_r_valid_ = r_valid_;
-    next_r_id_    = r_id_;
-    next_r_words_ = r_data_words_;
-    if (r_valid_ && dut->cl_sh_ddr_rready) {
-      next_r_valid_ = false;
-    }
-    if (!r_valid_ && dut->cl_sh_ddr_arvalid && dut->sh_cl_ddr_arready) {
-      const uint64_t line_addr = dut->cl_sh_ddr_araddr & ~63ULL;
-      next_r_id_ = dut->cl_sh_ddr_arid;
-      next_r_words_.fill(0);
-      auto it = mem_.find(line_addr);
-      if (it != mem_.end()) {
-        for (int w = 0; w < 16; ++w) {
-          uint32_t word = 0;
-          for (int b = 0; b < 4; ++b) {
-            word |= static_cast<uint32_t>(it->second[w * 4 + b]) << (b * 8);
-          }
-          next_r_words_[w] = word;
+    // Cycle-exact AMBA AXI4 A3.2.1 VALID stability monitor
+    if (check_axi_proto && !freeze_all_) {
+      if (prev_arvalid_ && !prev_arready_) {
+        if (!dut->cl_sh_ddr_arvalid ||
+            dut->cl_sh_ddr_araddr != prev_araddr_ ||
+            dut->cl_sh_ddr_arid   != prev_arid_   ||
+            dut->cl_sh_ddr_arlen  != prev_arlen_  ||
+            dut->cl_sh_ddr_arsize != prev_arsize_) {
+          ++arvalid_drop_violations_;
         }
       }
-      next_r_valid_ = true;
-      ++rd_512b_cnt_;
+      if (prev_awvalid_ && !prev_awready_) {
+        if (!dut->cl_sh_ddr_awvalid ||
+            dut->cl_sh_ddr_awaddr != prev_awaddr_ ||
+            dut->cl_sh_ddr_awid   != prev_awid_   ||
+            dut->cl_sh_ddr_awlen  != prev_awlen_  ||
+            dut->cl_sh_ddr_awsize != prev_awsize_) {
+          ++awvalid_drop_violations_;
+        }
+      }
+      if (prev_wvalid_ && !prev_wready_) {
+        bool data_same = true;
+        for (int w = 0; w < 16; ++w) {
+          if (dut->cl_sh_ddr_wdata[w] != prev_wdata_[w]) data_same = false;
+        }
+        if (!dut->cl_sh_ddr_wvalid || !data_same ||
+            dut->cl_sh_ddr_wstrb != prev_wstrb_ ||
+            dut->cl_sh_ddr_wlast != prev_wlast_) {
+          ++wvalid_drop_violations_;
+        }
+      }
+      if (dut->cl_sh_flr_done) {
+        if (outstanding_reads_ > 0 || outstanding_writes_ > 0 ||
+            dut->cl_sh_ddr_arvalid || dut->cl_sh_ddr_awvalid || dut->cl_sh_ddr_wvalid) {
+          ++flr_done_while_inflight_violations_;
+        }
+      }
     }
 
-    next_b_valid_ = b_valid_;
-    next_b_id_    = b_id_;
-    next_aw_cap_  = aw_cap_;
-    next_aw_id_   = aw_id_;
-    next_aw_addr_ = aw_addr_;
-    next_w_cap_   = w_cap_;
-    next_w_words_ = w_data_words_;
-    next_w_strb_  = w_strb_;
+    prev_arvalid_ = (dut->cl_sh_ddr_arvalid != 0);
+    prev_arready_ = (dut->sh_cl_ddr_arready != 0);
+    prev_araddr_  = dut->cl_sh_ddr_araddr;
+    prev_arid_    = dut->cl_sh_ddr_arid;
+    prev_arlen_   = dut->cl_sh_ddr_arlen;
+    prev_arsize_  = dut->cl_sh_ddr_arsize;
 
+    prev_awvalid_ = (dut->cl_sh_ddr_awvalid != 0);
+    prev_awready_ = (dut->sh_cl_ddr_awready != 0);
+    prev_awaddr_  = dut->cl_sh_ddr_awaddr;
+    prev_awid_    = dut->cl_sh_ddr_awid;
+    prev_awlen_   = dut->cl_sh_ddr_awlen;
+    prev_awsize_  = dut->cl_sh_ddr_awsize;
+
+    prev_wvalid_  = (dut->cl_sh_ddr_wvalid != 0);
+    prev_wready_  = (dut->sh_cl_ddr_wready != 0);
+    prev_wstrb_   = dut->cl_sh_ddr_wstrb;
+    prev_wlast_   = (dut->cl_sh_ddr_wlast != 0);
+    for (int w = 0; w < 16; ++w) prev_wdata_[w] = dut->cl_sh_ddr_wdata[w];
+
+    // Copy current state to next
+    next_r_pend_       = r_pend_;
+    next_r_valid_      = r_valid_;
+    next_r_id_         = r_id_;
+    next_r_addr_       = r_addr_;
+    next_r_beats_left_ = r_beats_left_;
+    next_r_words_      = r_data_words_;
+    next_r_lat_cnt_    = r_lat_cnt_;
+    next_ar_wait_cnt_  = ar_wait_cnt_;
+
+    next_b_pend_       = b_pend_;
+    next_b_valid_      = b_valid_;
+    next_b_id_         = b_id_;
+    next_b_lat_cnt_    = b_lat_cnt_;
+    next_aw_cap_       = aw_cap_;
+    next_aw_id_        = aw_id_;
+    next_aw_addr_      = aw_addr_;
+    next_w_cap_        = w_cap_;
+    next_w_words_      = w_data_words_;
+    next_w_strb_       = w_strb_;
+    next_aw_wait_cnt_  = aw_wait_cnt_;
+    next_w_wait_cnt_   = w_wait_cnt_;
+
+    if (freeze_all_) return;
+
+    // Stall delay counters
+    if (!r_pend_ && !r_valid_ && dut->cl_sh_ddr_arvalid && !dut->sh_cl_ddr_arready) {
+      ++next_ar_wait_cnt_;
+    } else if (!dut->cl_sh_ddr_arvalid || dut->sh_cl_ddr_arready) {
+      next_ar_wait_cnt_ = 0;
+    }
+
+    if (!aw_cap_ && !b_pend_ && !b_valid_ && dut->cl_sh_ddr_awvalid && !dut->sh_cl_ddr_awready) {
+      ++next_aw_wait_cnt_;
+    } else if (!dut->cl_sh_ddr_awvalid || dut->sh_cl_ddr_awready) {
+      next_aw_wait_cnt_ = 0;
+    }
+
+    if (!w_cap_ && !b_pend_ && !b_valid_ && dut->cl_sh_ddr_wvalid && !dut->sh_cl_ddr_wready) {
+      ++next_w_wait_cnt_;
+    } else if (!dut->cl_sh_ddr_wvalid || dut->sh_cl_ddr_wready) {
+      next_w_wait_cnt_ = 0;
+    }
+
+    // Read channel
+    if (r_valid_ && dut->cl_sh_ddr_rready) {
+      if (r_beats_left_ == 0) {
+        next_r_valid_ = false;
+        if (outstanding_reads_ > 0) --outstanding_reads_;
+      } else {
+        next_r_beats_left_ = r_beats_left_ - 1;
+        next_r_addr_       = r_addr_ + 64ULL;
+        LoadLineWords(next_r_addr_, &next_r_words_);
+      }
+    }
+    if (r_pend_) {
+      if (r_lat_cnt_ >= rvalid_delay_cfg_) {
+        next_r_pend_  = false;
+        next_r_valid_ = true;
+        LoadLineWords(r_addr_, &next_r_words_);
+      } else {
+        next_r_lat_cnt_ = r_lat_cnt_ + 1;
+      }
+    }
+    if (!r_pend_ && !r_valid_ && dut->cl_sh_ddr_arvalid && dut->sh_cl_ddr_arready) {
+      next_r_id_         = dut->cl_sh_ddr_arid;
+      next_r_addr_       = dut->cl_sh_ddr_araddr & ~63ULL;
+      next_r_beats_left_ = dut->cl_sh_ddr_arlen;
+      next_ar_wait_cnt_  = 0;
+      ++outstanding_reads_;
+      ++rd_512b_cnt_;
+      if (rvalid_delay_cfg_ == 0) {
+        next_r_valid_ = true;
+        LoadLineWords(next_r_addr_, &next_r_words_);
+      } else {
+        next_r_pend_    = true;
+        next_r_lat_cnt_ = 1;
+      }
+    }
+
+    // Write channel
     if (b_valid_ && dut->cl_sh_ddr_bready) {
       next_b_valid_ = false;
+      if (outstanding_writes_ > 0) --outstanding_writes_;
     }
-    if (!b_valid_) {
+    if (b_pend_) {
+      if (b_lat_cnt_ >= bvalid_delay_cfg_) {
+        next_b_pend_  = false;
+        next_b_valid_ = true;
+      } else {
+        next_b_lat_cnt_ = b_lat_cnt_ + 1;
+      }
+    }
+    if (!b_pend_ && !b_valid_) {
       if (!aw_cap_ && dut->cl_sh_ddr_awvalid && dut->sh_cl_ddr_awready) {
-        next_aw_cap_  = true;
-        next_aw_id_   = dut->cl_sh_ddr_awid;
-        next_aw_addr_ = dut->cl_sh_ddr_awaddr & ~63ULL;
+        next_aw_cap_      = true;
+        next_aw_id_       = dut->cl_sh_ddr_awid;
+        next_aw_addr_     = dut->cl_sh_ddr_awaddr & ~63ULL;
+        next_aw_wait_cnt_ = 0;
       }
       if (!w_cap_ && dut->cl_sh_ddr_wvalid && dut->sh_cl_ddr_wready) {
-        next_w_cap_ = true;
+        next_w_cap_      = true;
+        next_w_wait_cnt_ = 0;
         for (int w = 0; w < 16; ++w) {
           next_w_words_[w] = dut->cl_sh_ddr_wdata[w];
         }
@@ -241,27 +451,43 @@ class Hbm512Axi4Model {
         if (next_w_strb_ == 0xFFFFFFFFFFFFFFFFULL) {
           ++wr_full_line_cnt_;
         }
-        next_b_id_    = next_aw_id_;
-        next_b_valid_ = true;
-        next_aw_cap_  = false;
-        next_w_cap_   = false;
+        next_b_id_   = next_aw_id_;
+        next_aw_cap_ = false;
+        next_w_cap_  = false;
+        ++outstanding_writes_;
         ++wr_512b_cnt_;
+        if (bvalid_delay_cfg_ == 0) {
+          next_b_valid_ = true;
+        } else {
+          next_b_pend_    = true;
+          next_b_lat_cnt_ = 1;
+        }
       }
     }
   }
 
   void ApplyPostEdge() {
+    r_pend_       = next_r_pend_;
     r_valid_      = next_r_valid_;
     r_id_         = next_r_id_;
+    r_addr_       = next_r_addr_;
+    r_beats_left_ = next_r_beats_left_;
     r_data_words_ = next_r_words_;
+    r_lat_cnt_    = next_r_lat_cnt_;
+    ar_wait_cnt_  = next_ar_wait_cnt_;
+
+    b_pend_       = next_b_pend_;
     b_valid_      = next_b_valid_;
     b_id_         = next_b_id_;
+    b_lat_cnt_    = next_b_lat_cnt_;
     aw_cap_       = next_aw_cap_;
     aw_id_        = next_aw_id_;
     aw_addr_      = next_aw_addr_;
     w_cap_        = next_w_cap_;
     w_data_words_ = next_w_words_;
     w_strb_       = next_w_strb_;
+    aw_wait_cnt_  = next_aw_wait_cnt_;
+    w_wait_cnt_   = next_w_wait_cnt_;
   }
 
   uint64_t rd_512b_cnt() const { return rd_512b_cnt_; }
@@ -269,27 +495,88 @@ class Hbm512Axi4Model {
   uint64_t wr_full_line_cnt() const { return wr_full_line_cnt_; }
   uint64_t awlock_violations() const { return awlock_violations_; }
   uint64_t arlock_violations() const { return arlock_violations_; }
+  uint64_t arvalid_drop_violations() const { return arvalid_drop_violations_; }
+  uint64_t awvalid_drop_violations() const { return awvalid_drop_violations_; }
+  uint64_t wvalid_drop_violations() const { return wvalid_drop_violations_; }
+  uint64_t flr_done_while_inflight_violations() const { return flr_done_while_inflight_violations_; }
+  uint64_t total_axi_proto_violations() const {
+    return awlock_violations_ + arlock_violations_ +
+           arvalid_drop_violations_ + awvalid_drop_violations_ +
+           wvalid_drop_violations_ + flr_done_while_inflight_violations_;
+  }
+  uint32_t outstanding_reads() const { return outstanding_reads_; }
+  uint32_t outstanding_writes() const { return outstanding_writes_; }
 
  private:
+  void LoadLineWords(uint64_t line_addr, std::array<uint32_t, 16>* out_words) const {
+    out_words->fill(0);
+    auto it = mem_.find(line_addr);
+    if (it != mem_.end()) {
+      for (int w = 0; w < 16; ++w) {
+        uint32_t word = 0;
+        for (int b = 0; b < 4; ++b) {
+          word |= static_cast<uint32_t>(it->second[w * 4 + b]) << (b * 8);
+        }
+        (*out_words)[w] = word;
+      }
+    }
+  }
+
   std::unordered_map<uint64_t, std::array<uint8_t, 64>> mem_;
+  uint32_t arready_delay_cfg_ = 0, rvalid_delay_cfg_ = 0;
+  uint32_t awready_delay_cfg_ = 0, wready_delay_cfg_ = 0, bvalid_delay_cfg_ = 0;
+  bool freeze_all_ = false;
+
+  uint32_t ar_wait_cnt_ = 0, next_ar_wait_cnt_ = 0;
+  uint32_t aw_wait_cnt_ = 0, next_aw_wait_cnt_ = 0;
+  uint32_t w_wait_cnt_  = 0, next_w_wait_cnt_  = 0;
+
   bool aw_cap_ = false, next_aw_cap_ = false;
   uint16_t aw_id_ = 0, next_aw_id_ = 0;
   uint64_t aw_addr_ = 0, next_aw_addr_ = 0;
   bool w_cap_ = false, next_w_cap_ = false;
   std::array<uint32_t, 16> w_data_words_{}, next_w_words_{};
   uint64_t w_strb_ = 0, next_w_strb_ = 0;
+  bool b_pend_ = false, next_b_pend_ = false;
+  uint32_t b_lat_cnt_ = 0, next_b_lat_cnt_ = 0;
   bool b_valid_ = false, next_b_valid_ = false;
   uint16_t b_id_ = 0, next_b_id_ = 0;
 
+  bool r_pend_ = false, next_r_pend_ = false;
+  uint32_t r_lat_cnt_ = 0, next_r_lat_cnt_ = 0;
   bool r_valid_ = false, next_r_valid_ = false;
   uint16_t r_id_ = 0, next_r_id_ = 0;
+  uint64_t r_addr_ = 0, next_r_addr_ = 0;
+  uint8_t  r_beats_left_ = 0, next_r_beats_left_ = 0;
   std::array<uint32_t, 16> r_data_words_{}, next_r_words_{};
+
+  bool prev_arvalid_ = false, prev_arready_ = false;
+  uint64_t prev_araddr_ = 0;
+  uint16_t prev_arid_ = 0;
+  uint8_t  prev_arlen_ = 0, prev_arsize_ = 0;
+
+  bool prev_awvalid_ = false, prev_awready_ = false;
+  uint64_t prev_awaddr_ = 0;
+  uint16_t prev_awid_ = 0;
+  uint8_t  prev_awlen_ = 0, prev_awsize_ = 0;
+
+  bool prev_wvalid_ = false, prev_wready_ = false;
+  std::array<uint32_t, 16> prev_wdata_{};
+  uint64_t prev_wstrb_ = 0;
+  bool prev_wlast_ = false;
+
+  uint32_t outstanding_reads_ = 0;
+  uint32_t outstanding_writes_ = 0;
 
   uint64_t rd_512b_cnt_ = 0;
   uint64_t wr_512b_cnt_ = 0;
   uint64_t wr_full_line_cnt_ = 0;
   uint64_t awlock_violations_ = 0;
   uint64_t arlock_violations_ = 0;
+  uint64_t arvalid_drop_violations_ = 0;
+  uint64_t awvalid_drop_violations_ = 0;
+  uint64_t wvalid_drop_violations_ = 0;
+  uint64_t flr_done_while_inflight_violations_ = 0;
 };
 
 class F2CosimHarness {
@@ -310,12 +597,31 @@ class F2CosimHarness {
     dut_->ocl_ext_rsp_valid_i = 0;
     dut_->ocl_ext_rsp_rdata_i = 0;
     dut_->ocl_ext_rsp_err_i = 0;
+    ClearPcisInputs();
     hbm_.DriveOutputs(dut_.get());
     dut_->eval();
   }
 
+  void ClearPcisInputs() {
+    dut_->sh_cl_dma_pcis_awid = 0;
+    dut_->sh_cl_dma_pcis_awaddr = 0;
+    dut_->sh_cl_dma_pcis_awlen = 0;
+    dut_->sh_cl_dma_pcis_awsize = 6;
+    dut_->sh_cl_dma_pcis_awvalid = 0;
+    for (int w = 0; w < 16; ++w) dut_->sh_cl_dma_pcis_wdata[w] = 0;
+    dut_->sh_cl_dma_pcis_wstrb = 0;
+    dut_->sh_cl_dma_pcis_wlast = 0;
+    dut_->sh_cl_dma_pcis_wvalid = 0;
+    dut_->sh_cl_dma_pcis_bready = 0;
+    dut_->sh_cl_dma_pcis_arid = 0;
+    dut_->sh_cl_dma_pcis_araddr = 0;
+    dut_->sh_cl_dma_pcis_arlen = 0;
+    dut_->sh_cl_dma_pcis_arsize = 6;
+    dut_->sh_cl_dma_pcis_arvalid = 0;
+    dut_->sh_cl_dma_pcis_rready = 0;
+  }
+
   void Tick() {
-    // Optional healthy downstream OCL target simulation (when not stalling)
     if (!stall_ext_target_) {
       if (dut_->ocl_ext_req_valid_o) {
         ++ext_delay_cnt_;
@@ -331,7 +637,6 @@ class F2CosimHarness {
         dut_->ocl_ext_rsp_valid_i = 0;
       }
     } else {
-      // Negative control: permanently stalled downstream target!
       dut_->ocl_ext_rsp_valid_i = 0;
       dut_->ocl_ext_rsp_rdata_i = 0;
       dut_->ocl_ext_rsp_err_i   = 0;
@@ -339,14 +644,12 @@ class F2CosimHarness {
 
     hbm_.DriveOutputs(dut_.get());
     dut_->eval();
-    hbm_.SamplePreEdge(dut_.get());
+    hbm_.SamplePreEdge(dut_.get(), check_axi_proto_);
 
-    // Rising edge
     dut_->clk_main_a0 = 1;
     dut_->eval();
     hbm_.ApplyPostEdge();
 
-    // Falling edge
     dut_->clk_main_a0 = 0;
     hbm_.DriveOutputs(dut_.get());
     dut_->eval();
@@ -354,10 +657,135 @@ class F2CosimHarness {
   }
 
   void Reset(int cycles = 12) {
+    check_axi_proto_ = false;
+    ClearPcisInputs();
+    hbm_.ResetProtocolState();
     dut_->rst_main_n = 0;
+    dut_->sh_cl_flr_assert = 0;
     for (int i = 0; i < cycles; ++i) Tick();
     dut_->rst_main_n = 1;
     for (int i = 0; i < 6; ++i) Tick();
+    check_axi_proto_ = true;
+  }
+
+  // Real Host-to-DRAM 512-bit Write via AWS F2 `sh_cl_dma_pcis_*`
+  bool PcisWriteLine(uint64_t line_addr, const std::array<uint8_t, 64>& data,
+                     uint64_t wstrb = 0xFFFFFFFFFFFFFFFFULL, uint8_t id = 0x15u,
+                     uint64_t max_wait = 1000) {
+    dut_->sh_cl_dma_pcis_awid    = id & 0x3Fu;
+    dut_->sh_cl_dma_pcis_awaddr  = line_addr & ~63ULL;
+    dut_->sh_cl_dma_pcis_awlen   = 0;
+    dut_->sh_cl_dma_pcis_awsize  = 6;
+    dut_->sh_cl_dma_pcis_awvalid = 1;
+    for (int w = 0; w < 16; ++w) {
+      uint32_t word = 0;
+      for (int b = 0; b < 4; ++b) {
+        word |= static_cast<uint32_t>(data[w * 4 + b]) << (b * 8);
+      }
+      dut_->sh_cl_dma_pcis_wdata[w] = word;
+    }
+    dut_->sh_cl_dma_pcis_wstrb  = wstrb;
+    dut_->sh_cl_dma_pcis_wlast  = 1;
+    dut_->sh_cl_dma_pcis_wvalid = 1;
+    dut_->sh_cl_dma_pcis_bready = 1;
+
+    bool aw_done = false;
+    bool w_done  = false;
+    for (uint64_t i = 0; i < max_wait; ++i) {
+      dut_->eval();
+      const bool aw_now = !aw_done && dut_->cl_sh_dma_pcis_awready;
+      const bool w_now  = !w_done  && dut_->cl_sh_dma_pcis_wready;
+      if (aw_done && w_done && dut_->cl_sh_dma_pcis_bvalid) {
+        const bool ok = (dut_->cl_sh_dma_pcis_bresp == kAxiRespOkay) &&
+                        (dut_->cl_sh_dma_pcis_bid == (id & 0x3Fu));
+        Tick();
+        dut_->sh_cl_dma_pcis_bready = 0;
+        ++pcis_wr_cnt_;
+        return ok;
+      }
+      Tick();
+      if (aw_now) {
+        aw_done = true;
+        dut_->sh_cl_dma_pcis_awvalid = 0;
+      }
+      if (w_now) {
+        w_done = true;
+        dut_->sh_cl_dma_pcis_wvalid = 0;
+      }
+    }
+    ClearPcisInputs();
+    return false;
+  }
+
+  // Real Host-to-DRAM 512-bit Read via AWS F2 `sh_cl_dma_pcis_*`
+  bool PcisReadLine(uint64_t line_addr, std::array<uint8_t, 64>* out,
+                    uint8_t id = 0x2Au, uint64_t max_wait = 1000) {
+    dut_->sh_cl_dma_pcis_arid    = id & 0x3Fu;
+    dut_->sh_cl_dma_pcis_araddr  = line_addr & ~63ULL;
+    dut_->sh_cl_dma_pcis_arlen   = 0;
+    dut_->sh_cl_dma_pcis_arsize  = 6;
+    dut_->sh_cl_dma_pcis_arvalid = 1;
+    dut_->sh_cl_dma_pcis_rready  = 1;
+
+    bool ar_done = false;
+    for (uint64_t i = 0; i < max_wait; ++i) {
+      dut_->eval();
+      const bool ar_now = !ar_done && dut_->cl_sh_dma_pcis_arready;
+      if (ar_done && dut_->cl_sh_dma_pcis_rvalid) {
+        const bool ok = (dut_->cl_sh_dma_pcis_rresp == kAxiRespOkay) &&
+                        (dut_->cl_sh_dma_pcis_rid == (id & 0x3Fu)) &&
+                        (dut_->cl_sh_dma_pcis_rlast == 1);
+        for (int w = 0; w < 16; ++w) {
+          const uint32_t word = dut_->cl_sh_dma_pcis_rdata[w];
+          for (int b = 0; b < 4; ++b) {
+            (*out)[w * 4 + b] = static_cast<uint8_t>((word >> (b * 8)) & 0xFFu);
+          }
+        }
+        Tick();
+        dut_->sh_cl_dma_pcis_rready = 0;
+        ++pcis_rd_cnt_;
+        return ok;
+      }
+      Tick();
+      if (ar_now) {
+        ar_done = true;
+        dut_->sh_cl_dma_pcis_arvalid = 0;
+      }
+    }
+    ClearPcisInputs();
+    return false;
+  }
+
+  uint64_t PcisReadU64(uint64_t addr) {
+    std::array<uint8_t, 64> line{};
+    if (!PcisReadLine(addr & ~63ULL, &line)) {
+      std::fprintf(stderr, "FATAL: PCIS read timeout at addr 0x%016llx\n",
+                   static_cast<unsigned long long>(addr));
+      std::exit(2);
+    }
+    uint64_t v = 0;
+    const size_t off = static_cast<size_t>(addr & 63ULL);
+    for (int i = 0; i < 8; ++i) {
+      v |= static_cast<uint64_t>(line[off + i]) << (i * 8);
+    }
+    return v;
+  }
+
+  bool LoadElfViaPcis(const std::string& path, uint64_t* entry_out, size_t* lines_written = nullptr) {
+    ParsedElfLines parsed;
+    if (!ParseElf64ToLines(path, &parsed)) return false;
+    if (entry_out) *entry_out = parsed.entry;
+    uint8_t id = 1;
+    for (const auto& kv : parsed.lines) {
+      if (!PcisWriteLine(kv.first, kv.second, 0xFFFFFFFFFFFFFFFFULL, id)) {
+        std::fprintf(stderr, "ERROR: PCIS ELF write failed at line 0x%016llx\n",
+                     static_cast<unsigned long long>(kv.first));
+        return false;
+      }
+      id = static_cast<uint8_t>((id + 1u) & 0x3Fu);
+    }
+    if (lines_written) *lines_written = parsed.lines.size();
+    return true;
   }
 
   struct OclReadResult {
@@ -366,7 +794,7 @@ class F2CosimHarness {
     uint64_t latency_cycles;
   };
 
-  OclReadResult OclRead(uint32_t addr, uint64_t max_wait = 1000) {
+  OclReadResult OclRead(uint32_t addr, uint64_t max_wait = 3000) {
     const uint64_t t0 = cycles_;
     dut_->sh_ocl_araddr  = addr;
     dut_->sh_ocl_arvalid = 1;
@@ -401,7 +829,7 @@ class F2CosimHarness {
     uint64_t latency_cycles;
   };
 
-  OclWriteResult OclWrite(uint32_t addr, uint32_t data, uint8_t strb = 0xFu, uint64_t max_wait = 1000) {
+  OclWriteResult OclWrite(uint32_t addr, uint32_t data, uint8_t strb = 0xFu, uint64_t max_wait = 3000) {
     const uint64_t t0 = cycles_;
     dut_->sh_ocl_awaddr  = addr;
     dut_->sh_ocl_awvalid = 1;
@@ -439,17 +867,436 @@ class F2CosimHarness {
   }
 
   void SetStallExtTarget(bool stall) { stall_ext_target_ = stall; }
+  void SetCheckAxiProto(bool en) { check_axi_proto_ = en; }
   Vcl_mosaicrv* dut() { return dut_.get(); }
   Hbm512Axi4Model& hbm() { return hbm_; }
   uint64_t cycles() const { return cycles_; }
+  uint64_t pcis_rd_cnt() const { return pcis_rd_cnt_; }
+  uint64_t pcis_wr_cnt() const { return pcis_wr_cnt_; }
 
  private:
   std::unique_ptr<Vcl_mosaicrv> dut_;
   Hbm512Axi4Model hbm_;
   uint64_t cycles_ = 0;
+  uint64_t pcis_rd_cnt_ = 0;
+  uint64_t pcis_wr_cnt_ = 0;
   bool stall_ext_target_ = false;
+  bool check_axi_proto_ = true;
   uint32_t ext_delay_cnt_ = 0;
 };
+
+struct IdentityExpect {
+  uint32_t git_sha        = EXPECTED_CL_GIT_SHA;
+  uint64_t hw_cfg_hash64  =
+#ifdef EXPECTED_HW_CFG_HASH64_OVERRIDE
+      EXPECTED_HW_CFG_HASH64_OVERRIDE;
+#else
+      w4_sku_expected::kHwCfgHash64;
+#endif
+  uint32_t sku_enum_val   = w4_sku_expected::kSkuEnumVal;
+  uint32_t sync_pred_sram = EXPECTED_SYNC_PRED_SRAM;
+  uint32_t cl_profile_id  = EXPECTED_CL_PROFILE_ID;
+  uint32_t cl_profile_tag = EXPECTED_CL_PROFILE_TAG;
+};
+
+bool VerifyStrictOclIdentity(F2CosimHarness& sim, const IdentityExpect& exp) {
+  const auto r_magic  = sim.OclRead(kRegMagic);
+  const auto r_sha    = sim.OclRead(kRegClGitSha);
+  const auto r_hlo    = sim.OclRead(kRegHwCfgHashLo);
+  const auto r_hhi    = sim.OclRead(kRegHwCfgHashHi);
+  const auto r_sku    = sim.OclRead(kRegSkuId);
+  const auto r_prod   = sim.OclRead(kRegProductId);
+  const auto r_feat   = sim.OclRead(kRegFeatureFlags);
+  const auto r_prof   = sim.OclRead(kRegClProfileId);
+  const auto r_stat   = sim.OclRead(kRegCoreStatus);
+  const auto r_geom0  = sim.OclRead(kRegGeomSummary0);
+  const auto r_geom1  = sim.OclRead(kRegGeomSummary1);
+
+  const uint64_t got_hash64 = (static_cast<uint64_t>(r_hhi.data) << 32) |
+                               static_cast<uint64_t>(r_hlo.data);
+
+  if (r_magic.resp != kAxiRespOkay || r_magic.data != kExpectedMagic) {
+    std::fprintf(stderr, "FAIL [IDENTITY]: REG_MAGIC=0x%08x exp=0x%08x resp=%u\n",
+                 r_magic.data, kExpectedMagic, r_magic.resp);
+    return false;
+  }
+  if (r_prod.resp != kAxiRespOkay || r_prod.data != kExpectedProductId) {
+    std::fprintf(stderr, "FAIL [IDENTITY]: REG_PRODUCT_ID=0x%08x exp=0x%08x resp=%u\n",
+                 r_prod.data, kExpectedProductId, r_prod.resp);
+    return false;
+  }
+  if (r_sha.resp != kAxiRespOkay || r_sha.data == 0u ||
+      r_sha.data == kStaleGitSha || r_sha.data != exp.git_sha) {
+    std::fprintf(stderr, "FAIL [IDENTITY]: REG_CL_GIT_SHA=0x%08x exp=0x%08x (must be live non-zero & != stale 0x%08x)\n",
+                 r_sha.data, exp.git_sha, kStaleGitSha);
+    return false;
+  }
+  if (r_hlo.resp != kAxiRespOkay || r_hhi.resp != kAxiRespOkay ||
+      r_hlo.data == kStaleCfgHashLo || got_hash64 != exp.hw_cfg_hash64) {
+    std::fprintf(stderr, "FAIL [IDENTITY]: HW_CFG_HASH64=0x%016llx exp=0x%016llx\n",
+                 static_cast<unsigned long long>(got_hash64),
+                 static_cast<unsigned long long>(exp.hw_cfg_hash64));
+    return false;
+  }
+
+  const uint32_t sku_lo   = r_sku.data & 0xFu;
+  const uint32_t sku_mid  = (r_sku.data >> 12) & 0xFu;
+  const uint32_t sku_prof = (r_sku.data >> 16) & 0xFu;
+  const uint32_t sku_nc   = (r_sku.data >> 24) & 0xFFu;
+  if (r_sku.resp != kAxiRespOkay || sku_lo != exp.sku_enum_val ||
+      sku_mid != exp.sku_enum_val || sku_prof != exp.cl_profile_id || sku_nc != 1u) {
+    std::fprintf(stderr, "FAIL [IDENTITY]: REG_SKU_ID=0x%08x (sku=%u/%u prof=%u nc=%u) exp_sku=%u exp_prof=%u\n",
+                 r_sku.data, sku_lo, sku_mid, sku_prof, sku_nc, exp.sku_enum_val, exp.cl_profile_id);
+    return false;
+  }
+
+  if (r_prof.resp != kAxiRespOkay || r_prof.data != exp.cl_profile_tag) {
+    std::fprintf(stderr, "FAIL [IDENTITY]: REG_CL_PROFILE_ID=0x%08x exp=0x%08x\n",
+                 r_prof.data, exp.cl_profile_tag);
+    return false;
+  }
+
+  const uint32_t got_sync_pred  = (r_feat.data >> 0) & 1u;
+  const uint32_t got_pg16k      = (r_feat.data >> 1) & 1u;
+  const uint32_t got_pmlen16    = (r_feat.data >> 2) & 1u;
+  const uint32_t got_chimera_vm = (r_feat.data >> 3) & 1u;
+  const uint32_t got_hash_match = (r_feat.data >> 11) & 1u;
+  const uint32_t got_geom_match = (r_feat.data >> 12) & 1u;
+  const uint32_t got_hash_lock  = (r_feat.data >> 13) & 1u;
+  const uint32_t got_feat_prof  = (r_feat.data >> 16) & 0xFu;
+  const uint32_t got_clk_recipe = (r_feat.data >> 20) & 0xFu;
+  const uint32_t got_abi_ver    = (r_feat.data >> 24) & 0xFFu;
+
+  if (got_sync_pred != exp.sync_pred_sram ||
+      got_pg16k != w4_sku_expected::kEnablePg16k ||
+      got_pmlen16 != w4_sku_expected::kPmmPmlen16En ||
+      got_chimera_vm != w4_sku_expected::kEnableChimeraVmFetch ||
+      got_hash_match != 1u || got_geom_match != 1u || got_hash_lock != 1u ||
+      got_feat_prof != exp.cl_profile_id || got_clk_recipe != 1u || got_abi_ver != 2u) {
+    std::fprintf(stderr,
+                 "FAIL [IDENTITY]: REG_FEATURE_FLAGS=0x%08x "
+                 "(sync_pred=%u exp=%u pg16k=%u pmlen16=%u chimera=%u hash_match=%u geom_match=%u lock=%u prof=%u clk=%u abi=%u)\n",
+                 r_feat.data, got_sync_pred, exp.sync_pred_sram, got_pg16k, got_pmlen16,
+                 got_chimera_vm, got_hash_match, got_geom_match, got_hash_lock,
+                 got_feat_prof, got_clk_recipe, got_abi_ver);
+    return false;
+  }
+
+  const uint32_t stat_geom_match = (r_stat.data >> 6) & 1u;
+  const uint32_t stat_hash_match = (r_stat.data >> 9) & 1u;
+  if (stat_geom_match != 1u || stat_hash_match != 1u) {
+    std::fprintf(stderr, "FAIL [IDENTITY]: REG_CORE_STATUS=0x%08x (geom_match=%u hash_match=%u)\n",
+                 r_stat.data, stat_geom_match, stat_hash_match);
+    return false;
+  }
+
+  const uint32_t exp_geom0 = (w4_sku_expected::kRobEntries << 16) | w4_sku_expected::kPrfEntries;
+  const uint32_t exp_geom1 = (w4_sku_expected::kDecodeWidth << 24) |
+                             (w4_sku_expected::kRetireWidth << 16) |
+                             (w4_sku_expected::kLqEntries << 8) |
+                             w4_sku_expected::kSqEntries;
+  if (r_geom0.data != exp_geom0 || r_geom1.data != exp_geom1) {
+    std::fprintf(stderr, "FAIL [IDENTITY]: GEOM mismatch got=[0x%08x, 0x%08x] exp=[0x%08x, 0x%08x]\n",
+                 r_geom0.data, r_geom1.data, exp_geom0, exp_geom1);
+    return false;
+  }
+
+  const auto w_scr = sim.OclWrite(kRegScratch, 0xA5A55A5Au);
+  const auto r_scr = sim.OclRead(kRegScratch);
+  if (w_scr.resp != kAxiRespOkay || r_scr.data != 0xA5A55A5Au) {
+    std::fprintf(stderr, "FAIL [IDENTITY]: REG_SCRATCH mismatch (0x%08x)\n", r_scr.data);
+    return false;
+  }
+
+  std::printf("[PASS 1/5] Strict OCL Identity: PROFILE=%s(0x%08X) GIT_SHA=0x%08X HW_CFG_HASH=0x%016llX "
+              "SKU_ID=0x%08X SYNC_PRED_SRAM=%u cfg_hash_match=1 geom_sku_match=1 GEOM=W%u/ROB%u/PRF%u/LQ%u/SQ%u\n",
+              w4_sku_expected::kSkuName, r_prof.data, r_sha.data,
+              static_cast<unsigned long long>(got_hash64),
+              r_sku.data, got_sync_pred,
+              w4_sku_expected::kDecodeWidth, w4_sku_expected::kRobEntries,
+              w4_sku_expected::kPrfEntries, w4_sku_expected::kLqEntries, w4_sku_expected::kSqEntries);
+  return true;
+}
+
+bool TestInFlightPcieFlr(F2CosimHarness& sim, const std::string& elf_path) {
+  // 2a) Idle FLR baseline
+  const uint32_t flr_before = sim.OclRead(kRegFlrCount).data & 0xFFFFu;
+  sim.dut()->sh_cl_flr_assert = 1;
+  bool flr_done = false;
+  uint64_t idle_flr_cyc = 0;
+  for (int i = 0; i < 32; ++i) {
+    sim.Tick();
+    if (sim.dut()->cl_sh_flr_done) {
+      flr_done = true;
+      idle_flr_cyc = i + 1;
+      break;
+    }
+  }
+  sim.dut()->sh_cl_flr_assert = 0;
+  for (int i = 0; i < 4; ++i) sim.Tick();
+  if (!flr_done) {
+    std::fprintf(stderr, "FAIL [FLR]: idle cl_sh_flr_done did not assert\n");
+    return false;
+  }
+
+  // 2b) IN-FLIGHT STALLED 512-BIT AXI4 FLR DRAIN TEST:
+  // Load ELF via PCIS first, then turn on stalled DDR delays, launch core +
+  // concurrent PCIS 512b write so BOTH a 512-bit DDR Read AND a 512-bit DDR
+  // Write are simultaneously in-flight with delayed ready/valid, then assert FLR!
+  uint64_t entry_pc = 0;
+  if (!sim.LoadElfViaPcis(elf_path, &entry_pc)) return false;
+
+  // Enable heavy DDR stalls: arready=10, rvalid=14, awready=8, wready=6, bvalid=12
+  sim.hbm().SetDelays(10, 14, 8, 6, 12);
+
+  // Release core so it issues 512-bit DDR instruction fetch reads
+  const uint32_t ctrl_run = (1u << 0) | (1u << 2) | (1u << 3) | (1u << 4);
+  sim.OclWrite(kRegCoreCtrl, ctrl_run);
+
+  // Also kick off a concurrent host PCIS 512b write to scratch line 0x8003_0000
+  sim.dut()->sh_cl_dma_pcis_awid    = 0x11u;
+  sim.dut()->sh_cl_dma_pcis_awaddr  = 0x80030000ULL;
+  sim.dut()->sh_cl_dma_pcis_awlen   = 0;
+  sim.dut()->sh_cl_dma_pcis_awsize  = 6;
+  sim.dut()->sh_cl_dma_pcis_awvalid = 1;
+  for (int w = 0; w < 16; ++w) sim.dut()->sh_cl_dma_pcis_wdata[w] = 0xF1F20000u + w;
+  sim.dut()->sh_cl_dma_pcis_wstrb   = 0xFFFFFFFFFFFFFFFFULL;
+  sim.dut()->sh_cl_dma_pcis_wlast   = 1;
+  sim.dut()->sh_cl_dma_pcis_wvalid  = 1;
+  sim.dut()->sh_cl_dma_pcis_bready  = 1;
+
+  bool pcis_aw_done = false;
+  bool pcis_w_done  = false;
+  bool pcis_b_done  = false;
+  bool both_inflight_seen = false;
+
+  for (int i = 0; i < 400; ++i) {
+    sim.dut()->eval();
+    const bool aw_now = !pcis_aw_done && sim.dut()->cl_sh_dma_pcis_awready;
+    const bool w_now  = !pcis_w_done  && sim.dut()->cl_sh_dma_pcis_wready;
+    const bool b_now  = !pcis_b_done  && sim.dut()->cl_sh_dma_pcis_bvalid;
+    const bool rd_inflight = (sim.dut()->cl_sh_ddr_arvalid != 0) || (sim.hbm().outstanding_reads() > 0);
+    const bool wr_inflight = (sim.dut()->cl_sh_ddr_awvalid != 0) || (sim.dut()->cl_sh_ddr_wvalid != 0) ||
+                             (sim.hbm().outstanding_writes() > 0);
+
+    if (rd_inflight && wr_inflight) {
+      both_inflight_seen = true;
+      break;
+    }
+
+    sim.Tick();
+    if (aw_now) { pcis_aw_done = true; sim.dut()->sh_cl_dma_pcis_awvalid = 0; }
+    if (w_now)  { pcis_w_done  = true; sim.dut()->sh_cl_dma_pcis_wvalid  = 0; }
+    if (b_now)  { pcis_b_done  = true; sim.dut()->sh_cl_dma_pcis_bready  = 0; }
+  }
+
+  if (!both_inflight_seen) {
+    std::fprintf(stderr, "FAIL [FLR]: could not establish simultaneous in-flight 512b RD & WR before FLR!\n");
+    return false;
+  }
+
+  // Assert sh_cl_flr_assert RIGHT WHILE BOTH 512b RD & WR ARE IN-FLIGHT & STALLED!
+  sim.dut()->sh_cl_flr_assert = 1;
+  bool inflight_flr_done = false;
+  uint64_t inflight_flr_cyc = 0;
+  for (int i = 0; i < 200; ++i) {
+    sim.dut()->eval();
+    const bool aw_now = !pcis_aw_done && sim.dut()->cl_sh_dma_pcis_awready;
+    const bool w_now  = !pcis_w_done  && sim.dut()->cl_sh_dma_pcis_wready;
+    const bool b_now  = !pcis_b_done  && sim.dut()->cl_sh_dma_pcis_bvalid;
+    sim.Tick();
+    if (aw_now) { pcis_aw_done = true; sim.dut()->sh_cl_dma_pcis_awvalid = 0; }
+    if (w_now)  { pcis_w_done  = true; sim.dut()->sh_cl_dma_pcis_wvalid  = 0; }
+    if (b_now)  { pcis_b_done  = true; sim.dut()->sh_cl_dma_pcis_bready  = 0; }
+    if (sim.dut()->cl_sh_flr_done) {
+      inflight_flr_done = true;
+      inflight_flr_cyc = i + 1;
+      break;
+    }
+  }
+  sim.dut()->sh_cl_flr_assert = 0;
+  sim.ClearPcisInputs();
+  for (int i = 0; i < 6; ++i) sim.Tick();
+  sim.hbm().SetDelays(0, 0, 0, 0, 0);
+
+  const uint32_t flr_reg_after = sim.OclRead(kRegFlrCount).data;
+  const uint32_t flr_cnt_after = flr_reg_after & 0xFFFFu;
+  const uint32_t flr_abt_after = (flr_reg_after >> 16) & 0xFFFFu;
+  const uint32_t core_ctrl_post = sim.OclRead(kRegCoreCtrl).data;
+  const uint32_t core_stat_post = sim.OclRead(kRegCoreStatus).data;
+
+  if (!inflight_flr_done || flr_cnt_after != flr_before + 2u || flr_abt_after != 0u) {
+    std::fprintf(stderr, "FAIL [FLR]: in-flight FLR drain failed (done=%d cyc=%llu cnt=%u abort=%u)\n",
+                 inflight_flr_done ? 1 : 0, static_cast<unsigned long long>(inflight_flr_cyc),
+                 flr_cnt_after, flr_abt_after);
+    return false;
+  }
+  if ((core_ctrl_post & 1u) != 0u || ((core_stat_post >> 16) & 0xFFFFu) != 0u) {
+    std::fprintf(stderr, "FAIL [FLR]: post-FLR state dirty (ctrl=0x%08x status=0x%08x)\n",
+                 core_ctrl_post, core_stat_post);
+    return false;
+  }
+  if (sim.hbm().total_axi_proto_violations() != 0) {
+    std::fprintf(stderr,
+                 "FAIL [FLR]: AMBA AXI4 protocol violations during in-flight FLR! "
+                 "ar_drop=%llu aw_drop=%llu w_drop=%llu flr_early=%llu awlock=%llu arlock=%llu\n",
+                 static_cast<unsigned long long>(sim.hbm().arvalid_drop_violations()),
+                 static_cast<unsigned long long>(sim.hbm().awvalid_drop_violations()),
+                 static_cast<unsigned long long>(sim.hbm().wvalid_drop_violations()),
+                 static_cast<unsigned long long>(sim.hbm().flr_done_while_inflight_violations()),
+                 static_cast<unsigned long long>(sim.hbm().awlock_violations()),
+                 static_cast<unsigned long long>(sim.hbm().arlock_violations()));
+    return false;
+  }
+
+  // 2c) WEDGED-SLAVE BOUNDED FLR ABORT TEST:
+  // Freeze DDR slave completely during an active PCIS read, assert FLR, verify
+  // bounded FLR timeout (`FLR_DRAIN_TIMEOUT_CYCLES = 512`) triggers clean abort
+  // escalation + `cl_sh_flr_done` without hanging PCIe FLR!
+  sim.hbm().SetFreezeAll(true);
+  sim.dut()->sh_cl_dma_pcis_arid    = 0x07u;
+  sim.dut()->sh_cl_dma_pcis_araddr  = 0x80030040ULL;
+  sim.dut()->sh_cl_dma_pcis_arlen   = 0;
+  sim.dut()->sh_cl_dma_pcis_arsize  = 6;
+  sim.dut()->sh_cl_dma_pcis_arvalid = 1;
+  sim.dut()->sh_cl_dma_pcis_rready  = 1;
+  for (int i = 0; i < 4; ++i) {
+    sim.dut()->eval();
+    const bool ar_now = (sim.dut()->cl_sh_dma_pcis_arready != 0);
+    sim.Tick();
+    if (ar_now) sim.dut()->sh_cl_dma_pcis_arvalid = 0;
+  }
+  sim.dut()->sh_cl_flr_assert = 1;
+  bool wedged_flr_done = false;
+  uint64_t wedged_flr_cyc = 0;
+  for (int i = 0; i < 600; ++i) {
+    sim.Tick();
+    if (sim.dut()->cl_sh_flr_done) {
+      wedged_flr_done = true;
+      wedged_flr_cyc = i + 1;
+      break;
+    }
+  }
+  sim.dut()->sh_cl_flr_assert = 0;
+  sim.ClearPcisInputs();
+  sim.hbm().SetFreezeAll(false);
+  for (int i = 0; i < 4; ++i) sim.Tick();
+  const uint32_t wedged_abt = (sim.OclRead(kRegFlrCount).data >> 16) & 0xFFFFu;
+  if (!wedged_flr_done || wedged_abt != 1u || wedged_flr_cyc < 512 || wedged_flr_cyc > 530) {
+    std::fprintf(stderr, "FAIL [FLR]: wedged-slave bounded abort failed (done=%d cyc=%llu abt=%u)\n",
+                 wedged_flr_done ? 1 : 0, static_cast<unsigned long long>(wedged_flr_cyc), wedged_abt);
+    return false;
+  }
+
+  // Cleanly resync memory model after synthetic wedged-slave test
+  sim.Reset();
+
+  std::printf("[PASS 2/5] PCIe FLR (Idle + In-Flight Stalled 512b RD&WR + Wedged Abort): "
+              "idle=%llu cyc, inflight_drain=%llu cyc (0 AXI4 A3.2.1 viol, 0 early done), "
+              "wedged_abort=%llu cyc (flr_abort_cnt=%u)\n",
+              static_cast<unsigned long long>(idle_flr_cyc),
+              static_cast<unsigned long long>(inflight_flr_cyc),
+              static_cast<unsigned long long>(wedged_flr_cyc),
+              wedged_abt);
+  return true;
+}
+
+bool TestProgrammableWatchdogRange(F2CosimHarness& sim) {
+  // 3a) Positive control: healthy downstream target replies in 3 cycles with OKAY
+  sim.SetStallExtTarget(false);
+  const auto ext_ok = sim.OclRead(0x0100u);
+  const auto cnt_ok = sim.OclRead(kRegWdgTimeoutCnt);
+  if (ext_ok.resp != kAxiRespOkay || ext_ok.data != (0x13572468u ^ 0x0100u) || cnt_ok.data != 0u) {
+    std::fprintf(stderr, "FAIL [WDG]: healthy downstream OCL failed (resp=%u data=0x%08x cnt=%u)\n",
+                 ext_ok.resp, ext_ok.data, cnt_ok.data);
+    return false;
+  }
+
+  // Verify RO max clamp advertisement in REG_WDG_CFG[31:16] == 1984
+  const uint32_t cfg_init = sim.OclRead(kRegWdgCfg).data;
+  if (((cfg_init >> 16) & 0xFFFFu) != kWdgMaxCycles || (cfg_init & 0xFFFFu) != 256u) {
+    std::fprintf(stderr, "FAIL [WDG]: initial REG_WDG_CFG=0x%08x (exp max=%u cur=256)\n",
+                 cfg_init, kWdgMaxCycles);
+    return false;
+  }
+
+  struct WdgCase {
+    uint32_t req_cyc;
+    uint32_t exp_eff_cyc;
+    bool     expect_clamp;
+    uint32_t rd_addr;
+    uint32_t wr_addr;
+  };
+  const std::vector<WdgCase> cases = {
+      {64u,   64u,           false, 0x0110u, 0x0114u},
+      {256u,  256u,          false, 0x0120u, 0x0124u},
+      {512u,  512u,          false, 0x0130u, 0x0134u},
+      {4096u, kWdgMaxCycles, true,  0x0140u, 0x0144u}, // >2000 cyc MUST clamp to 1984 (<8 us @ 250 MHz)!
+      {2u,    kWdgMinCycles, true,  0x0150u, 0x0154u}, // <8 cyc MUST clamp to 8!
+  };
+
+  sim.SetStallExtTarget(true);
+  uint32_t exp_timeouts = 0;
+  uint32_t exp_clamps   = 0;
+
+  for (const auto& tc : cases) {
+    const auto w_cfg = sim.OclWrite(kRegWdgCfg, tc.req_cyc);
+    const auto r_cfg = sim.OclRead(kRegWdgCfg);
+    if (tc.expect_clamp) ++exp_clamps;
+    const uint32_t eff = r_cfg.data & 0xFFFFu;
+    const uint32_t clamp_cnt = sim.OclRead(kRegWdgClampCnt).data;
+    if (w_cfg.resp != kAxiRespOkay || eff != tc.exp_eff_cyc || clamp_cnt != exp_clamps) {
+      std::fprintf(stderr, "FAIL [WDG]: req=%u got_eff=%u exp_eff=%u clamp_cnt=%u exp_clamps=%u\n",
+                   tc.req_cyc, eff, tc.exp_eff_cyc, clamp_cnt, exp_clamps);
+      return false;
+    }
+
+    const auto neg_rd = sim.OclRead(tc.rd_addr, eff + 64u);
+    const auto neg_wr = sim.OclWrite(tc.wr_addr, 0xCAFEBABEu, 0xFu, eff + 64u);
+    exp_timeouts += 2u;
+
+    const auto cnt_now   = sim.OclRead(kRegWdgTimeoutCnt);
+    const auto last_addr = sim.OclRead(kRegWdgLastAddr);
+    const auto post_mag  = sim.OclRead(kRegMagic);
+
+    // Exact cycle-accurate latency check: eff + 1 cycle (AR/AW accept + eff wait cycles)
+    if (neg_rd.resp != kAxiRespSlverr || neg_rd.data != kWdgErrRdata ||
+        neg_wr.resp != kAxiRespSlverr ||
+        neg_rd.latency_cycles != eff + 1u || neg_wr.latency_cycles != eff + 1u) {
+      std::fprintf(stderr,
+                   "FAIL [WDG]: req=%u eff=%u rd=(resp=%u data=0x%08x lat=%llu) wr=(resp=%u lat=%llu)\n",
+                   tc.req_cyc, eff, neg_rd.resp, neg_rd.data,
+                   static_cast<unsigned long long>(neg_rd.latency_cycles),
+                   neg_wr.resp, static_cast<unsigned long long>(neg_wr.latency_cycles));
+      return false;
+    }
+    const double us_250mhz = static_cast<double>(neg_rd.latency_cycles) / 250.0;
+    if (us_250mhz >= 8.0) {
+      std::fprintf(stderr, "FAIL [WDG]: latency %.3f us @ 250 MHz >= 8.0 us AWS F2 limit!\n", us_250mhz);
+      return false;
+    }
+    if (cnt_now.data != exp_timeouts || last_addr.data != tc.wr_addr || post_mag.data != kExpectedMagic) {
+      std::fprintf(stderr, "FAIL [WDG]: telemetry mismatch cnt=%u/%u addr=0x%08x/0x%08x magic=0x%08x\n",
+                   cnt_now.data, exp_timeouts, last_addr.data, tc.wr_addr, post_mag.data);
+      return false;
+    }
+  }
+
+  // Restore default 256-cycle watchdog & confirm healthy downstream again
+  sim.OclWrite(kRegWdgCfg, 256u);
+  sim.SetStallExtTarget(false);
+  const auto ext_rec = sim.OclRead(0x0160u);
+  if (ext_rec.resp != kAxiRespOkay || ext_rec.data != (0x13572468u ^ 0x0160u)) {
+    std::fprintf(stderr, "FAIL [WDG]: post-range healthy recovery failed\n");
+    return false;
+  }
+
+  std::printf("[PASS 3/5] Programmable OCL <8 us Watchdog Range & Clamp: "
+              "64->65 cyc, 256->257 cyc, 512->513 cyc, 4096->clamped 1984 (1985 cyc = 7.940 us @250MHz < 8 us), "
+              "2->clamped 8 (9 cyc); timeouts=%u clamps=%u bus healthy!\n",
+              exp_timeouts, exp_clamps);
+  return true;
+}
 
 int RunBenchmarkMode(const std::string& name,
                      const std::string& elf_path,
@@ -458,12 +1305,15 @@ int RunBenchmarkMode(const std::string& name,
   F2CosimHarness sim;
   sim.Reset();
 
+  IdentityExpect id_exp;
+  if (!VerifyStrictOclIdentity(sim, id_exp)) return 1;
+
   uint64_t entry_pc = 0;
-  if (!sim.hbm().LoadElf(elf_path, &entry_pc)) {
+  size_t elf_lines = 0;
+  if (!sim.LoadElfViaPcis(elf_path, &entry_pc, &elf_lines)) {
     return 1;
   }
 
-  // Release core via OCL REG_CORE_CTRL: core_run=1, cache_en=1, bpu_en=1, fast_fetch=1
   const uint32_t ctrl_run = (1u << 0) | (1u << 2) | (1u << 3) | (1u << 4);
   sim.OclWrite(kRegCoreCtrl, ctrl_run);
 
@@ -484,18 +1334,15 @@ int RunBenchmarkMode(const std::string& name,
       tohost = sim.hbm().ReadU64(kTohostAddr);
       if (tohost != 0ULL) {
         run_cycles = step + 1;
-        // Drain post-tohost fence.i flush + in-flight 512b writes
         for (int d = 0; d < 256; ++d) sim.Tick();
         break;
       }
     }
   }
 
-  if (sim.hbm().awlock_violations() != 0 || sim.hbm().arlock_violations() != 0) {
-    std::fprintf(stderr, "FAIL [%s]: AWS F2 AXI LOCK violation! awlock=%llu arlock=%llu\n",
-                 name.c_str(),
-                 static_cast<unsigned long long>(sim.hbm().awlock_violations()),
-                 static_cast<unsigned long long>(sim.hbm().arlock_violations()));
+  if (sim.hbm().total_axi_proto_violations() != 0) {
+    std::fprintf(stderr, "FAIL [%s]: AXI4/LOCK protocol violation! total=%llu\n",
+                 name.c_str(), static_cast<unsigned long long>(sim.hbm().total_axi_proto_violations()));
     return 1;
   }
 
@@ -507,31 +1354,28 @@ int RunBenchmarkMode(const std::string& name,
     return 1;
   }
 
+  // Read back all 4 Spike golden signature words strictly via Host PCIS DMA!
   std::array<uint64_t, 4> got_sig{};
   for (int i = 0; i < 4; ++i) {
-    got_sig[i] = sim.hbm().ReadU64(kSigBaseAddr + static_cast<uint64_t>(i * 8));
+    got_sig[i] = sim.PcisReadU64(kSigBaseAddr + static_cast<uint64_t>(i * 8));
   }
 
   if (tohost != 1ULL) {
-    const uint64_t mcause = sim.hbm().ReadU64(kTrapMcauseAddr);
-    const uint64_t mepc   = sim.hbm().ReadU64(kTrapMepcAddr);
+    const uint64_t mcause = sim.PcisReadU64(kTrapMcauseAddr);
+    const uint64_t mepc   = sim.PcisReadU64(kTrapMepcAddr);
     std::fprintf(stderr,
                  "FAIL [%s]: tohost=0x%llx (expected 1) mcause=0x%llx mepc=0x%llx sig=[0x%016llx, 0x%016llx, 0x%016llx, 0x%016llx]\n",
-                 name.c_str(),
-                 static_cast<unsigned long long>(tohost),
-                 static_cast<unsigned long long>(mcause),
-                 static_cast<unsigned long long>(mepc),
-                 static_cast<unsigned long long>(got_sig[0]),
-                 static_cast<unsigned long long>(got_sig[1]),
-                 static_cast<unsigned long long>(got_sig[2]),
-                 static_cast<unsigned long long>(got_sig[3]));
+                 name.c_str(), static_cast<unsigned long long>(tohost),
+                 static_cast<unsigned long long>(mcause), static_cast<unsigned long long>(mepc),
+                 static_cast<unsigned long long>(got_sig[0]), static_cast<unsigned long long>(got_sig[1]),
+                 static_cast<unsigned long long>(got_sig[2]), static_cast<unsigned long long>(got_sig[3]));
     return 1;
   }
 
   for (int i = 0; i < 4; ++i) {
     if (got_sig[i] != exp_sig[i]) {
       std::fprintf(stderr,
-                   "FAIL [%s]: signature[%d] mismatch! got=0x%016llx exp=0x%016llx\n",
+                   "FAIL [%s]: PCIS signature[%d] mismatch! got=0x%016llx exp=0x%016llx\n",
                    name.c_str(), i,
                    static_cast<unsigned long long>(got_sig[i]),
                    static_cast<unsigned long long>(exp_sig[i]));
@@ -539,14 +1383,13 @@ int RunBenchmarkMode(const std::string& name,
     }
   }
 
-  const uint64_t telem_cyc  = sim.hbm().ReadU64(kTelemCyclesAddr);
-  const uint64_t telem_inst = sim.hbm().ReadU64(kTelemInstAddr);
+  const uint64_t telem_cyc  = sim.PcisReadU64(kTelemCyclesAddr);
+  const uint64_t telem_inst = sim.PcisReadU64(kTelemInstAddr);
   const auto ras_faults     = sim.OclRead(kRegRasFaultCtr).data;
   const double ipc = (telem_cyc > 0)
       ? (static_cast<double>(telem_inst) / static_cast<double>(telem_cyc))
       : 0.0;
 
-  // Read optional RAM console length for short diagnostic visibility
   const uint64_t con_len = sim.hbm().ReadU64(kConsoleLenAddr);
   std::string con_tail;
   if (con_len > 0 && con_len < 16128) {
@@ -558,10 +1401,10 @@ int RunBenchmarkMode(const std::string& name,
     }
   }
 
-  std::printf("[BENCH PASS] %-22s tohost=1 sig_match=4/4 (0x%016llX) "
+  std::printf("[BENCH PASS] %-22s profile=%s tohost=1 pcis_elf_lines=%zu sig_match=4/4 (0x%016llX) "
               "bench_cyc=%llu bench_inst=%llu IPC=%.3f total_sim_cyc=%llu "
-              "512b_rd=%llu 512b_wr=%llu ras_faults=%u AWLOCK_VIOL=0 ARLOCK_VIOL=0\n",
-              name.c_str(),
+              "512b_rd=%llu 512b_wr=%llu ras_faults=%u AXI_VIOL=0\n",
+              name.c_str(), w4_sku_expected::kSkuName, elf_lines,
               static_cast<unsigned long long>(got_sig[1]),
               static_cast<unsigned long long>(telem_cyc),
               static_cast<unsigned long long>(telem_inst),
@@ -571,7 +1414,6 @@ int RunBenchmarkMode(const std::string& name,
               static_cast<unsigned long long>(sim.hbm().wr_512b_cnt()),
               ras_faults);
   if (!con_tail.empty()) {
-    // Print last non-empty summary line
     size_t pos = con_tail.rfind('\n');
     while (pos != std::string::npos && pos + 1 >= con_tail.size()) {
       con_tail.pop_back();
@@ -591,6 +1433,8 @@ int main(int argc, char** argv) {
   std::string elf_path = "build/fw/f2_boot_selftest.elf";
   bool custom_elf = false;
   bool bench_mode = false;
+  bool identity_only = false;
+  IdentityExpect id_exp;
   std::string bench_name;
   std::array<uint64_t, 4> bench_exp_sig{};
   uint64_t bench_max_cycles = 5000000ULL;
@@ -609,6 +1453,29 @@ int main(int argc, char** argv) {
       }
     } else if (arg == "--max-cycles" && (i + 1) < argc) {
       bench_max_cycles = std::strtoull(argv[++i], nullptr, 0);
+    } else if (arg == "--identity-only") {
+      identity_only = true;
+    } else if (arg == "--neg-bad-git-sha") {
+      id_exp.git_sha ^= 0x00000001u;
+      identity_only = true;
+    } else if (arg == "--neg-bad-hw-hash") {
+      id_exp.hw_cfg_hash64 ^= 1ULL;
+      identity_only = true;
+    } else if (arg == "--neg-bad-sync-pred") {
+      id_exp.sync_pred_sram ^= 1u;
+      identity_only = true;
+    } else if (arg == "--neg-bad-sku") {
+      id_exp.sku_enum_val ^= 1u;
+      identity_only = true;
+    } else if (arg == "--expect-prod-hash") {
+      id_exp.hw_cfg_hash64  = 0x75b80555d788dd1fULL;
+      id_exp.sync_pred_sram = 1u;
+      id_exp.cl_profile_id  = 0u;
+      id_exp.cl_profile_tag = 0x50524F44u;
+      identity_only = true;
+    } else {
+      std::fprintf(stderr, "ERROR: unknown argument '%s'\n", arg.c_str());
+      return 2;
     }
   }
 
@@ -619,120 +1486,54 @@ int main(int argc, char** argv) {
   F2CosimHarness sim;
   sim.Reset();
 
-  std::printf("=== AWS EC2 F2 Custom Logic Shell (`cl_mosaicrv`) Verilator Co-Sim ===\n");
+  std::printf("=== AWS EC2 F2 Official Custom Logic Shell (`cl_mosaicrv`, %s) Verilator Co-Sim ===\n",
+              w4_sku_expected::kSkuName);
 
   // -------------------------------------------------------------------------
-  // 1. OCL Identity & Control Readback
+  // 1. Strict OCL Identity, GIT_SHA, 64-bit HW_CFG_HASH & SYNC_PRED_SRAM
   // -------------------------------------------------------------------------
-  const auto r_magic = sim.OclRead(kRegMagic);
-  const auto r_sha   = sim.OclRead(kRegBuildGitSha);
-  const auto r_hash  = sim.OclRead(kRegCfgHash);
-  const auto r_sku   = sim.OclRead(kRegSkuId);
-  const auto r_prod  = sim.OclRead(kRegProductId);
-
-  if (r_magic.resp != kAxiRespOkay || r_magic.data != kExpectedMagic) {
-    std::fprintf(stderr, "FAIL: REG_MAGIC=0x%08x resp=%u\n", r_magic.data, r_magic.resp);
+  if (!VerifyStrictOclIdentity(sim, id_exp)) {
     return 1;
   }
-  if (r_prod.resp != kAxiRespOkay || r_prod.data != kExpectedProductId) {
-    std::fprintf(stderr, "FAIL: REG_PRODUCT_ID=0x%08x resp=%u\n", r_prod.data, r_prod.resp);
-    return 1;
+  if (identity_only) {
+    return 0;
   }
-  const auto w_scr = sim.OclWrite(kRegScratch, 0xA5A55A5Au);
-  const auto r_scr = sim.OclRead(kRegScratch);
-  if (w_scr.resp != kAxiRespOkay || r_scr.data != 0xA5A55A5Au) {
-    std::fprintf(stderr, "FAIL: REG_SCRATCH mismatch (0x%08x)\n", r_scr.data);
-    return 1;
-  }
-  std::printf("[PASS 1/4] OCL Identity: MAGIC=0x%08X GIT_SHA=0x%08X CFG_HASH=0x%08X SKU_ID=0x%08X PRODUCT_ID=0x%08X\n",
-              r_magic.data, r_sha.data, r_hash.data, r_sku.data, r_prod.data);
 
   // -------------------------------------------------------------------------
-  // 2. PCIe FLR Handshake (`sh_cl_flr_assert` -> `cl_sh_flr_done`)
+  // 2. PCIe FLR (Idle + Stalled In-Flight 512b RD&WR Drain + Wedged Abort)
   // -------------------------------------------------------------------------
-  sim.dut()->sh_cl_flr_assert = 1;
-  bool flr_done_seen = false;
-  uint64_t flr_cycles = 0;
-  for (int i = 0; i < 32; ++i) {
-    sim.Tick();
-    if (sim.dut()->cl_sh_flr_done) {
-      flr_done_seen = true;
-      flr_cycles = i + 1;
-      break;
-    }
-  }
-  sim.dut()->sh_cl_flr_assert = 0;
-  for (int i = 0; i < 4; ++i) sim.Tick();
-  if (!flr_done_seen) {
-    std::fprintf(stderr, "FAIL: cl_sh_flr_done did not assert during FLR\n");
-    return 1;
-  }
-  std::printf("[PASS 2/4] PCIe FLR Handshake: cl_sh_flr_done pulsed in %llu cycles\n",
-              static_cast<unsigned long long>(flr_cycles));
-
-  // -------------------------------------------------------------------------
-  // 3. OCL <8 us Hardware Watchdog: Positive Control + Stalled Negative Control
-  // -------------------------------------------------------------------------
-  const auto r_wdg_cfg = sim.OclRead(kRegWdgCfg);
-  const uint32_t wdg_cycles = r_wdg_cfg.data & 0xFFFFu;
-
-  // 3a) Positive control: healthy downstream target replies in 3 cycles with OKAY
-  sim.SetStallExtTarget(false);
-  const auto ext_ok = sim.OclRead(0x0100u);
-  const auto cnt_after_ok = sim.OclRead(kRegWdgTimeoutCnt);
-  if (ext_ok.resp != kAxiRespOkay || ext_ok.data != (0x13572468u ^ 0x0100u) || cnt_after_ok.data != 0u) {
-    std::fprintf(stderr, "FAIL: healthy downstream OCL failed (resp=%u data=0x%08x wdg_cnt=%u)\n",
-                 ext_ok.resp, ext_ok.data, cnt_after_ok.data);
+  if (!TestInFlightPcieFlr(sim, elf_path)) {
     return 1;
   }
 
-  // 3b) NEGATIVE CONTROL: permanently stalled downstream target -> watchdog MUST
-  //     fire in <= wdg_cycles (+2 handshake cycles), return SLVERR without hang!
-  sim.SetStallExtTarget(true);
-  const auto neg_rd = sim.OclRead(0x0120u, wdg_cycles + 64);
-  const auto neg_wr = sim.OclWrite(0x0124u, 0xCAFEBABEu, 0xFu, wdg_cycles + 64);
-  const auto wdg_cnt = sim.OclRead(kRegWdgTimeoutCnt);
-  const auto wdg_addr = sim.OclRead(kRegWdgLastAddr);
-  const auto post_magic = sim.OclRead(kRegMagic);
-
-  if (neg_rd.resp != kAxiRespSlverr || neg_rd.data != kWdgErrRdata) {
-    std::fprintf(stderr, "FAIL: OCL watchdog read neg-control failed (resp=%u data=0x%08x)\n",
-                 neg_rd.resp, neg_rd.data);
+  // -------------------------------------------------------------------------
+  // 3. Programmable OCL <8 us Watchdog Range & Hardware Clamp
+  // -------------------------------------------------------------------------
+  if (!TestProgrammableWatchdogRange(sim)) {
     return 1;
   }
-  if (neg_wr.resp != kAxiRespSlverr) {
-    std::fprintf(stderr, "FAIL: OCL watchdog write neg-control failed (resp=%u)\n", neg_wr.resp);
-    return 1;
-  }
-  if (wdg_cnt.data != 2u || wdg_addr.data != 0x0124u || post_magic.data != kExpectedMagic) {
-    std::fprintf(stderr, "FAIL: OCL watchdog telemetry mismatch (cnt=%u last_addr=0x%08x post_magic=0x%08x)\n",
-                 wdg_cnt.data, wdg_addr.data, post_magic.data);
-    return 1;
-  }
-  const double us_at_125mhz = static_cast<double>(neg_rd.latency_cycles) / 125.0;
-  const double us_at_250mhz = static_cast<double>(neg_rd.latency_cycles) / 250.0;
-  if (us_at_125mhz >= 8.0) {
-    std::fprintf(stderr, "FAIL: OCL watchdog latency %.3f us @ 125 MHz exceeds <8 us budget!\n",
-                 us_at_125mhz);
-    return 1;
-  }
-  std::printf("[PASS 3/4] OCL <8 us Watchdog Neg-Control: stalled RD/WR caught in %llu/%llu cycles "
-              "(%.3f us @125MHz / %.3f us @250MHz < 8.0 us), SLVERR returned, wdg_cnt=%u, bus healthy!\n",
-              static_cast<unsigned long long>(neg_rd.latency_cycles),
-              static_cast<unsigned long long>(neg_wr.latency_cycles),
-              us_at_125mhz, us_at_250mhz, wdg_cnt.data);
 
   // -------------------------------------------------------------------------
-  // 4. Live RV64 ELF Boot through cl_mosaicrv + 512b HBM/DDR + UART OCL
+  // 4. Host PCIS 512-bit DMA ELF Load + Post-FLR Live RV64 Boot + UART OCL
   // -------------------------------------------------------------------------
+  sim.hbm().ClearMemory();
   uint64_t entry_pc = 0;
-  if (!sim.hbm().LoadElf(elf_path, &entry_pc)) {
+  size_t elf_lines = 0;
+  if (!sim.LoadElfViaPcis(elf_path, &entry_pc, &elf_lines)) {
     return 1;
   }
-  std::printf("  Loaded RV64 ELF '%s' (entry=0x%016llX) into 512b AXI4 HBM/DDR model\n",
-              elf_path.c_str(), static_cast<unsigned long long>(entry_pc));
+  // Verify PCIS readback of entry instruction word before releasing core
+  const uint64_t entry_word = sim.PcisReadU64(entry_pc);
+  if (entry_word == 0ULL) {
+    std::fprintf(stderr, "FAIL [PCIS]: entry_pc=0x%016llx readback was 0!\n",
+                 static_cast<unsigned long long>(entry_pc));
+    return 1;
+  }
+  std::printf("[PASS 4/5] Host PCIS 512-bit DMA ELF Load: loaded '%s' (%zu x 64B lines, entry=0x%016llX, first_u64=0x%016llX)\n",
+              elf_path.c_str(), elf_lines,
+              static_cast<unsigned long long>(entry_pc),
+              static_cast<unsigned long long>(entry_word));
 
-  // Release core via OCL REG_CORE_CTRL: core_run=1, cache_en=1, bpu_en=1, fast_fetch=1
   const uint32_t ctrl_run = (1u << 0) | (1u << 2) | (1u << 3) | (1u << 4);
   sim.OclWrite(kRegCoreCtrl, ctrl_run);
 
@@ -746,7 +1547,6 @@ int main(int argc, char** argv) {
   for (uint64_t step = 0; step < kMaxBootSteps; ++step) {
     sim.Tick();
 
-    // Poll UART TX and core status periodically via OCL (every 64 cycles)
     if ((step % 64) == 0) {
       for (int drain = 0; drain < 16; ++drain) {
         const auto tx = sim.OclRead(kRegUartTxData);
@@ -764,7 +1564,6 @@ int main(int argc, char** argv) {
       commit_ctr = sim.OclRead(kRegCommitCtr).data;
       cycle_ctr  = sim.OclRead(kRegCycleCtr).data;
       if (st.data & 1u) {
-        // Drain any remaining UART bytes
         for (int drain = 0; drain < 64; ++drain) {
           const auto tx = sim.OclRead(kRegUartTxData);
           if ((tx.data & 0x100u) == 0u) break;
@@ -780,14 +1579,13 @@ int main(int argc, char** argv) {
   const auto arch_pc_lo = sim.OclRead(kRegArchPcLo).data;
   const uint16_t lock_stripped = sim.dut()->cl_lock_stripped_cnt_o;
 
-  if (sim.hbm().awlock_violations() != 0 || sim.hbm().arlock_violations() != 0) {
-    std::fprintf(stderr, "FAIL: AWS F2 AXI LOCK violation detected! awlock=%llu arlock=%llu\n",
-                 static_cast<unsigned long long>(sim.hbm().awlock_violations()),
-                 static_cast<unsigned long long>(sim.hbm().arlock_violations()));
+  if (sim.hbm().total_axi_proto_violations() != 0) {
+    std::fprintf(stderr, "FAIL [BOOT]: AXI4/LOCK protocol violations=%llu!\n",
+                 static_cast<unsigned long long>(sim.hbm().total_axi_proto_violations()));
     return 1;
   }
   if (!wfi_seen || commit_ctr == 0) {
-    std::fprintf(stderr, "FAIL: RV64 ELF did not reach WFI halt (wfi=%d commits=%u pc_lo=0x%08x uart='%s')\n",
+    std::fprintf(stderr, "FAIL [BOOT]: RV64 ELF did not reach WFI halt (wfi=%d commits=%u pc_lo=0x%08x uart='%s')\n",
                  wfi_seen ? 1 : 0, commit_ctr, arch_pc_lo, uart_log.c_str());
     return 1;
   }
@@ -795,33 +1593,36 @@ int main(int argc, char** argv) {
   if (!custom_elf) {
     if (uart_log.find("MOSAICRV_F2_CL_BOOT_OK SKU=W4_STD_PROD\n") == std::string::npos ||
         uart_log.find("PING_ACK\n") == std::string::npos) {
-      std::fprintf(stderr, "FAIL: UART banner/echo mismatch! Got:\n%s\n", uart_log.c_str());
+      std::fprintf(stderr, "FAIL [BOOT]: UART banner/echo mismatch! Got:\n%s\n", uart_log.c_str());
       return 1;
     }
-    const uint64_t sig0 = sim.hbm().ReadU64(0x80010000ULL);
-    const uint64_t sig2 = sim.hbm().ReadU64(0x80010010ULL);
-    const uint64_t sig7 = sim.hbm().ReadU64(0x80010038ULL);
+    // Read back 64-byte golden signature STRICTLY via Host PCIS 512-bit AXI4 Read!
+    const uint64_t sig0 = sim.PcisReadU64(0x80010000ULL);
+    const uint64_t sig2 = sim.PcisReadU64(0x80010010ULL);
+    const uint64_t sig7 = sim.PcisReadU64(0x80010038ULL);
     if (sig0 != 0x4D4F534149434632ULL || sig2 != 0x1234ULL || sig7 != 0x504153535F4F4B21ULL) {
-      std::fprintf(stderr, "FAIL: HBM 512b golden signature mismatch! sig0=0x%016llx sig2=0x%016llx sig7=0x%016llx\n",
+      std::fprintf(stderr, "FAIL [BOOT]: PCIS HBM 512b golden signature mismatch! sig0=0x%016llx sig2=0x%016llx sig7=0x%016llx\n",
                    static_cast<unsigned long long>(sig0),
                    static_cast<unsigned long long>(sig2),
                    static_cast<unsigned long long>(sig7));
       return 1;
     }
     if (lock_stripped == 0) {
-      std::fprintf(stderr, "FAIL: expected upstream AMO LOCK to be stripped by cl_mosaicrv_axi_bridge (got 0)\n");
+      std::fprintf(stderr, "FAIL [BOOT]: expected upstream AMO LOCK to be stripped by cl_mosaicrv_axi_bridge (got 0)\n");
       return 1;
     }
   }
 
-  std::printf("[PASS 4/4] Live RV64 ELF Boot on cl_mosaicrv: commits=%u cycles=%u ras_faults=%u "
-              "512b_rd=%llu 512b_wr=%llu (full_line=%llu) lock_stripped=%u AWLOCK_VIOL=0 ARLOCK_VIOL=0\n",
+  std::printf("[PASS 5/5] Post-FLR Live RV64 ELF Boot & PCIS Signature Readback: commits=%u cycles=%u ras_faults=%u "
+              "pcis_wr=%llu pcis_rd=%llu 512b_rd=%llu 512b_wr=%llu (full_line=%llu) lock_stripped=%u AXI_VIOL=0\n",
               commit_ctr, cycle_ctr, ras_faults,
+              static_cast<unsigned long long>(sim.pcis_wr_cnt()),
+              static_cast<unsigned long long>(sim.pcis_rd_cnt()),
               static_cast<unsigned long long>(sim.hbm().rd_512b_cnt()),
               static_cast<unsigned long long>(sim.hbm().wr_512b_cnt()),
               static_cast<unsigned long long>(sim.hbm().wr_full_line_cnt()),
               lock_stripped);
   std::printf("  UART OCL Transcript:\n%s", uart_log.c_str());
-  std::printf("PASS: ALL 4 AWS EC2 F2 CL co-simulation checks passed.\n");
+  std::printf("PASS: ALL 5 AWS EC2 F2 Official CL co-simulation checks passed.\n");
   return 0;
 }

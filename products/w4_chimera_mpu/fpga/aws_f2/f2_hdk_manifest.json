@@ -1,7 +1,8 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "cl_name": "cl_mosaicrv",
-  "sku": "W4_STD_PROD",
+  "primary_profile": "W4_STD_PROD",
+  "bringup_fallback_profile": "W4_F2_BRINGUP",
   "target_platform": {
     "cloud_instance": "AWS EC2 F2 (f2.6xlarge / f2.12xlarge / f2.48xlarge)",
     "fpga_part": "xcvu47p-fsvh2892-2-e",
@@ -16,35 +17,52 @@
     "vivado_required_patches": [
       "AWS F2 Developer AMI (FPGA Developer AMI - Vivado 2024.2)"
     ],
-    "clock_recipe_a": "A1 (clk_main_a0 = 125 MHz bring-up / A0 = 250 MHz production target)",
-    "clock_recipe_b": "B0",
+    "clock_recipe_a": "A1",
+    "clk_main_a0_mhz": 250.0,
+    "clk_main_a0_period_ns": 4.0,
+    "clock_recipe_a_notes": "Per AWS FPGA F2 Clock Recipes User Guide: clk_main_a0 is fixed at 250.0 MHz (4.000 ns) across A0/A1/A2; Recipe A1 (default) provides optional AWS_CLK_GEN clk_extra_a1 = 125.0 MHz (8.000 ns), A0 provides 62.5 MHz, A2 provides 15.625 MHz.",
+    "clock_recipe_b": "B2",
     "clock_recipe_c": "C0",
-    "clock_recipe_hbm": "H0 (450 MHz HBM2E AXI3/AXI4 shell channel)"
+    "clock_recipe_hbm": "H2 (450 MHz HBM2E AXI3/AXI4 shell channel)"
   },
   "dcp_entrypoint": {
     "shell_wrapper": "hdk/aws_build_dcp_from_cl.sh",
+    "official_hdk_invocation": "aws_build_dcp_from_cl.py --cl cl_mosaicrv --mode small_shell --clock_recipe_a A1 --clock_recipe_b B2 --clock_recipe_c C0 --clock_recipe_hbm H2",
     "vivado_synth_tcl": "hdk/synth_cl_mosaicrv.tcl",
-    "xdc_constraints": "hdk/cl_mosaicrv_f2_constraints.xdc",
+    "clock_xdc_constraints": "hdk/cl_mosaicrv_clocks.xdc",
+    "physical_xdc_constraints": "hdk/cl_mosaicrv_f2_constraints.xdc",
     "defines_header": "hdk/cl_mosaicrv_defines.vh",
     "expected_output_dcp": "$CL_DIR/build/checkpoints/to_aws/<timestamp>.SH_CL_routed.dcp",
     "afi_creation_cmd": "aws ec2 create-fpga-image --region us-east-1 --name cl_mosaicrv_w4_std_prod --input-storage-location Bucket=<bucket>,Key=<dcp_tar_key> --logs-storage-location Bucket=<bucket>,Key=logs/"
+  },
+  "shell_interfaces": {
+    "ocl_axi_lite_32b": true,
+    "dma_pcis_axi4_512b_host_dram": true,
+    "ddr_hbm_axi4_512b_master": true,
+    "pcie_flr_inflight_quiesce_drain": true
   },
   "errata_and_safety_enforcements": {
     "axi_lock_zero_hardwired": true,
     "ocl_watchdog_max_us": 8.0,
     "ocl_watchdog_cycles_default": 256,
-    "ocl_watchdog_latency_125mhz_us": 2.048,
-    "ocl_watchdog_latency_250mhz_us": 1.024,
-    "pcie_flr_handshake_verified": true,
+    "ocl_watchdog_cycles_min": 8,
+    "ocl_watchdog_cycles_hw_clamp_max": 1984,
+    "ocl_watchdog_latency_default_250mhz_us": 1.024,
+    "ocl_watchdog_latency_clamped_max_250mhz_us": 7.936,
+    "pcie_flr_inflight_drain_verified": true,
     "max_routable_lut_util_pct": 65.0
   },
   "verification_status": {
     "local_verilator_lint_wall": "PASS",
     "local_slang_tidy": "PASS",
-    "local_yosys_synth_xilinx_xcup": "PASS",
-    "local_verilator_cosim_4_checks": "PASS",
+    "local_hdk_cli_and_xdc_unit_test": "PASS",
+    "local_yosys_synth_xilinx_xcup_w4_std_prod": "PASS",
+    "local_yosys_synth_xilinx_xcup_w4_f2_bringup": "PASS",
+    "local_verilator_cosim_full_suite": "PASS",
     "local_canonical_benchmarks_4_of_4": "PASS",
-    "vivado_dcp_and_afi_build": "SCHEDULED_DEC_12_17_CLOUD_WINDOW",
-    "real_ec2_f2_board_run": "SCHEDULED_DEC_12_17_CLOUD_WINDOW"
+    "vivado_dcp_and_afi_build": "NOT_RUN_LOCAL",
+    "vivado_dcp_and_afi_window": "SCHEDULED_DEC_12_17_CLOUD_WINDOW",
+    "real_ec2_f2_board_run": "NOT_RUN_LOCAL",
+    "real_ec2_f2_board_window": "SCHEDULED_DEC_12_17_CLOUD_WINDOW"
   }
 }

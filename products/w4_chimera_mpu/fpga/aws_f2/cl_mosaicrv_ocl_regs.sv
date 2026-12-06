@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // ============================================================================
 // cl_mosaicrv_ocl_regs.sv -- AWS EC2 F2 Shell OCL (32-bit AXI4-Lite) CSR Bank
-// with <8 us Cycle-Exact Hardware Response Watchdog, Core Run/Reset Control,
-// UART TX/RX Polling FIFOs, and Perf/RAS/Fault Telemetry Readback.
+// with Programmable Clamped <8 us Hardware Response Watchdog, Live Product
+// Identity (64-bit HW_CFG_HASH, GIT_SHA, SKU_ID, SYNC_PRED_SRAM, Profile ID),
+// Core Run/Reset Control, UART TX/RX Polling FIFOs, and FLR/RAS Telemetry.
 //
 // AWS F2 Shell OCL Contract:
 //   * Host PCIe BAR0 OCL transactions MUST NEVER hang.
 //   * Local CSRs (offsets 0x0000..0x00FF) respond in 1 cycle with OKAY.
 //   * Downstream extension OCL space (0x0100..0x0FFF) is guarded by a hardware
-//     response watchdog (`WDG_CYCLES`, default 256 cycles = 2.048 us @ 125 MHz
-//     or 1.024 us @ 250 MHz, strictly <8 us). On timeout, the watchdog aborts
-//     the pending downstream request, returns AXI4-Lite SLVERR (2'b10) cleanly
-//     without bus hang, increments `wdg_timeout_cnt_o`, and discards any late
-//     stale downstream response.
+//     response watchdog (`wdg_limit_q`, default `WDG_CYCLES = 256` cycles =
+//     1.024 us @ 250 MHz, hardware-clamped to `[WDG_MIN_CYCLES .. WDG_MAX_CYCLES]`
+//     = `[8 .. 1984]` cycles so total AXI-Lite latency is ALWAYS strictly
+//     <8.0 us @ 250 MHz = 2000 cycles regardless of software writes).
+//   * On timeout, the watchdog aborts the pending downstream request, returns
+//     AXI4-Lite SLVERR (2'b10) + 0xDEAD_FA17 cleanly without bus hang,
+//     increments `wdg_timeout_cnt_o`, and leaves OCL immediately responsive.
 //
 // Strictly synthesizable SystemVerilog; zero $mod/$div/$dlatch;
 // Lint-clean under -Wall and slang-tidy.
@@ -24,20 +27,25 @@
 `default_nettype none
 
 module cl_mosaicrv_ocl_regs #(
-    parameter int unsigned ADDR_W          = 32,
-    parameter int unsigned DATA_W          = 32,
-    parameter int unsigned WDG_CYCLES      = 256, // 2.048 us @ 125 MHz / 1.024 us @ 250 MHz (<8 us)
-    parameter logic [31:0] BUILD_GIT_SHA   = 32'h62CB_4357,
-    parameter logic [31:0] CFG_HASH        = 32'h5734_5350, // Default W4_STD_PROD hash overrideable at build
-    parameter logic [31:0] SKU_ID          = 32'h0000_0004, // SKU_PROFILE_STD_PROD = 4
-    parameter int unsigned NUM_CORES       = 1,
-    parameter bit          CORE_AUTO_START = 1'b0,
-    parameter int unsigned UART_FIFO_DEPTH = 64,            // Power of 2
-    localparam int unsigned STRB_W         = DATA_W / 8,
-    localparam int unsigned FIFO_AW        = (UART_FIFO_DEPTH <= 1) ? 1 : $clog2(UART_FIFO_DEPTH)
+    parameter int unsigned ADDR_W            = 32,
+    parameter int unsigned DATA_W            = 32,
+    parameter int unsigned WDG_CYCLES        = 256,           // 1.024 us @ 250 MHz (<8 us)
+    parameter int unsigned WDG_MIN_CYCLES    = 8,
+    parameter int unsigned WDG_MAX_CYCLES    = 1984,          // 7.936 us @ 250 MHz (strictly <2000 cyc / 8 us)
+    parameter logic [31:0] CL_GIT_SHA        = 32'h0000_0000, // Build-time git rev-parse --short=8 HEAD (0 = unset)
+    parameter int unsigned CL_PROFILE_ID     = 0,             // 0 = W4_STD_PROD ("PROD"), 1 = W4_F2_BRINGUP ("F2BU")
+    parameter int unsigned CLOCK_RECIPE_A_ID = 1,             // 1 = Official F2 Recipe A1 (clk_main_a0 = 250 MHz)
+    parameter int unsigned NUM_CORES         = 1,
+    parameter bit          CORE_AUTO_START   = 1'b0,
+    parameter int unsigned UART_FIFO_DEPTH   = 64,            // Power of 2
+    localparam int unsigned STRB_W           = DATA_W / 8,
+    localparam int unsigned FIFO_AW          = (UART_FIFO_DEPTH <= 1) ? 1 : $clog2(UART_FIFO_DEPTH)
 ) (
     input  logic                 clk_i,
     input  logic                 rst_ni,
+    input  logic                 flr_reset_i,
+    input  logic                 flr_done_pulse_i,
+    input  logic                 flr_abort_pulse_i,
 
     // ----------------------------------------- AWS F2 Shell OCL AXI4-Lite Slave
     input  logic [ADDR_W-1:0]    s_ocl_awaddr_i,
@@ -83,16 +91,29 @@ module cl_mosaicrv_ocl_regs #(
     output logic                 ztso_force_en_o,
     output logic                 pg16k_en_o,
 
-    // ----------------------------------------- Core / Bridge Status & Telemetry
+    // ----------------------------------------- Live Product Identity & Geometry
     input  logic [31:0]          product_id_i,
     input  logic [3:0]           product_sku_i,
     input  logic [2:0]           product_node_i,
+    input  logic [63:0]          product_cfg_hash_i,
+    input  logic                 cfg_hash_match_i,
+    input  logic                 expected_cfg_hash_locked_i,
     input  logic                 geom_sku_match_i,
+    input  logic [10:0]          feature_bits_i,
+    input  logic [15:0]          geom_rob_n_i,
+    input  logic [15:0]          geom_prf_n_i,
+    input  logic [7:0]           geom_decode_w_i,
+    input  logic [7:0]           geom_retire_w_i,
+    input  logic [7:0]           geom_lq_n_i,
+    input  logic [7:0]           geom_sq_n_i,
+
+    // ----------------------------------------- Core / Bridge Status & Telemetry
     input  logic                 wfi_halt_i,
     input  logic                 inflight_busy_i,
     input  logic [1:0]           priv_mode_i,
     input  logic                 ztso_en_i,
     input  logic                 flr_active_i,
+    input  logic                 pcis_busy_i,
     input  logic [63:0]          arch_pc_i,
     input  logic [31:0]          commit_ctr_i,
     input  logic [31:0]          cycle_ctr_i,
@@ -119,36 +140,50 @@ module cl_mosaicrv_ocl_regs #(
     output logic                 wdg_timeout_pulse_o
 );
 
-  localparam logic [31:0] MAGIC_VALUE     = 32'h4D52_5646; // "MRVF"
-  localparam logic [31:0] WDG_ERR_RDATA   = 32'hDEAD_FA17;
-  localparam logic [1:0]  AXI_RESP_OKAY   = 2'b00;
-  localparam logic [1:0]  AXI_RESP_SLVERR = 2'b10;
+  localparam logic [31:0] MAGIC_VALUE      = 32'h4D52_5646; // "MRVF"
+  localparam logic [31:0] WDG_ERR_RDATA    = 32'hDEAD_FA17;
+  localparam logic [31:0] PROFILE_TAG_PROD = 32'h5052_4F44; // "PROD" (W4_STD_PROD)
+  localparam logic [31:0] PROFILE_TAG_F2BU = 32'h4632_4255; // "F2BU" (W4_F2_BRINGUP)
+  localparam logic [7:0]  OCL_ABI_VERSION  = 8'h02;
+  localparam logic [1:0]  AXI_RESP_OKAY    = 2'b00;
+  localparam logic [1:0]  AXI_RESP_SLVERR  = 2'b10;
+
+  localparam int unsigned WDG_INIT_CLAMPED =
+      (WDG_CYCLES < WDG_MIN_CYCLES) ? WDG_MIN_CYCLES :
+      ((WDG_CYCLES > WDG_MAX_CYCLES) ? WDG_MAX_CYCLES : WDG_CYCLES);
 
   // Register offsets (byte-addressed, lower 12 bits decoded)
-  localparam logic [11:0] REG_MAGIC           = 12'h000;
-  localparam logic [11:0] REG_BUILD_GIT_SHA   = 12'h004;
-  localparam logic [11:0] REG_CFG_HASH        = 12'h008;
-  localparam logic [11:0] REG_SKU_ID          = 12'h00C;
-  localparam logic [11:0] REG_PRODUCT_ID      = 12'h010;
-  localparam logic [11:0] REG_CORE_CTRL       = 12'h014;
-  localparam logic [11:0] REG_CORE_STATUS     = 12'h018;
-  localparam logic [11:0] REG_ARCH_PC_LO      = 12'h01C;
-  localparam logic [11:0] REG_ARCH_PC_HI      = 12'h020;
-  localparam logic [11:0] REG_COMMIT_CTR      = 12'h024;
-  localparam logic [11:0] REG_CYCLE_CTR       = 12'h028;
-  localparam logic [11:0] REG_TRAP_CAUSE_LO   = 12'h02C;
-  localparam logic [11:0] REG_TRAP_EPC_LO     = 12'h030;
-  localparam logic [11:0] REG_TRAP_EPC_HI     = 12'h034;
-  localparam logic [11:0] REG_RAS_FAULT_CTR   = 12'h038;
-  localparam logic [11:0] REG_ZTSO_REPLAY_CTR = 12'h03C;
-  localparam logic [11:0] REG_UART_TX_DATA    = 12'h040;
-  localparam logic [11:0] REG_UART_RX_DATA    = 12'h044;
-  localparam logic [11:0] REG_UART_STATUS     = 12'h048;
-  localparam logic [11:0] REG_WDG_CFG         = 12'h04C;
-  localparam logic [11:0] REG_WDG_TIMEOUT_CNT = 12'h050;
-  localparam logic [11:0] REG_WDG_LAST_ADDR   = 12'h054;
-  localparam logic [11:0] REG_SCRATCH         = 12'h058;
-  localparam logic [11:0] REG_VEC_RETIRE_CTR  = 12'h05C;
+  localparam logic [11:0] REG_MAGIC            = 12'h000;
+  localparam logic [11:0] REG_CL_GIT_SHA       = 12'h004;
+  localparam logic [11:0] REG_HW_CFG_HASH_LO   = 12'h008;
+  localparam logic [11:0] REG_SKU_ID           = 12'h00C;
+  localparam logic [11:0] REG_PRODUCT_ID       = 12'h010;
+  localparam logic [11:0] REG_CORE_CTRL        = 12'h014;
+  localparam logic [11:0] REG_CORE_STATUS      = 12'h018;
+  localparam logic [11:0] REG_ARCH_PC_LO       = 12'h01C;
+  localparam logic [11:0] REG_ARCH_PC_HI       = 12'h020;
+  localparam logic [11:0] REG_COMMIT_CTR       = 12'h024;
+  localparam logic [11:0] REG_CYCLE_CTR        = 12'h028;
+  localparam logic [11:0] REG_TRAP_CAUSE_LO    = 12'h02C;
+  localparam logic [11:0] REG_TRAP_EPC_LO      = 12'h030;
+  localparam logic [11:0] REG_TRAP_EPC_HI      = 12'h034;
+  localparam logic [11:0] REG_RAS_FAULT_CTR    = 12'h038;
+  localparam logic [11:0] REG_ZTSO_REPLAY_CTR  = 12'h03C;
+  localparam logic [11:0] REG_UART_TX_DATA     = 12'h040;
+  localparam logic [11:0] REG_UART_RX_DATA     = 12'h044;
+  localparam logic [11:0] REG_UART_STATUS      = 12'h048;
+  localparam logic [11:0] REG_WDG_CFG          = 12'h04C;
+  localparam logic [11:0] REG_WDG_TIMEOUT_CNT  = 12'h050;
+  localparam logic [11:0] REG_WDG_LAST_ADDR    = 12'h054;
+  localparam logic [11:0] REG_SCRATCH          = 12'h058;
+  localparam logic [11:0] REG_VEC_RETIRE_CTR   = 12'h05C;
+  localparam logic [11:0] REG_HW_CFG_HASH_HI   = 12'h060;
+  localparam logic [11:0] REG_FEATURE_FLAGS    = 12'h064;
+  localparam logic [11:0] REG_CL_PROFILE_ID    = 12'h068;
+  localparam logic [11:0] REG_GEOM_SUMMARY_0   = 12'h06C;
+  localparam logic [11:0] REG_GEOM_SUMMARY_1   = 12'h070;
+  localparam logic [11:0] REG_FLR_COUNT        = 12'h074;
+  localparam logic [11:0] REG_WDG_CLAMP_CNT    = 12'h078;
 
   // Unused upper OCL address bits (4 KiB BAR0 OCL aperture)
   /* verilator lint_off UNUSEDSIGNAL */
@@ -171,6 +206,7 @@ module cl_mosaicrv_ocl_regs #(
   logic        ztso_force_en_q;
   logic        pg16k_en_q;
   logic [15:0] wdg_limit_q;
+  logic [31:0] wdg_clamp_cnt_q;
   logic [31:0] scratch_q;
 
   logic        trap_latched_q;
@@ -180,6 +216,8 @@ module cl_mosaicrv_ocl_regs #(
   logic [31:0] wdg_timeout_cnt_q;
   logic [31:0] wdg_last_addr_q;
   logic        wdg_timeout_pulse_q;
+  logic [15:0] flr_count_q;
+  logic [15:0] flr_abort_cnt_q;
 
   // -------------------------------------------------------------------------
   // Compact UART TX & RX FIFOs (Host OCL <-> Core MMIO)
@@ -213,7 +251,7 @@ module cl_mosaicrv_ocl_regs #(
   assign uart_rx_data_o  = rx_fifo_mem_q[rx_rd_ptr_q[FIFO_AW-1:0]];
 
   // -------------------------------------------------------------------------
-  // AXI4-Lite FSM with Single Active Transaction + <8 us Watchdog
+  // AXI4-Lite FSM with Single Active Transaction + Clamped <8 us Watchdog
   // -------------------------------------------------------------------------
   typedef enum logic [2:0] {
     ST_IDLE     = 3'd0,
@@ -247,8 +285,19 @@ module cl_mosaicrv_ocl_regs #(
   logic        rd_is_ext_c;
   logic [31:0] local_rdata_c;
   logic [15:0] eff_wdg_limit_c;
+  logic [15:0] wdg_write_req_c;
+  logic [31:0] cl_profile_tag_c;
 
-  assign eff_wdg_limit_c = (wdg_limit_q < 16'd8) ? 16'd8 : wdg_limit_q;
+  assign eff_wdg_limit_c =
+      (wdg_limit_q < 16'(WDG_MIN_CYCLES)) ? 16'(WDG_MIN_CYCLES) :
+      ((wdg_limit_q > 16'(WDG_MAX_CYCLES)) ? 16'(WDG_MAX_CYCLES) : wdg_limit_q);
+
+  assign wdg_write_req_c = {
+      eff_wr_strb_c[1] ? eff_wr_data_c[15:8] : wdg_limit_q[15:8],
+      eff_wr_strb_c[0] ? eff_wr_data_c[7:0]  : wdg_limit_q[7:0]
+  };
+
+  assign cl_profile_tag_c = (CL_PROFILE_ID == 0) ? PROFILE_TAG_PROD : PROFILE_TAG_F2BU;
 
   // Accept AW/W independently while IDLE (or capture while waiting for partner)
   assign s_ocl_awready_o = (state_q == ST_IDLE) && !aw_cap_q;
@@ -273,12 +322,12 @@ module cl_mosaicrv_ocl_regs #(
     local_rdata_c = 32'd0;
     case ({s_ocl_araddr_i[11:2], 2'b00})
       REG_MAGIC:           local_rdata_c = MAGIC_VALUE;
-      REG_BUILD_GIT_SHA:   local_rdata_c = BUILD_GIT_SHA;
-      REG_CFG_HASH:        local_rdata_c = CFG_HASH;
-      REG_SKU_ID:          local_rdata_c = {8'(NUM_CORES), product_node_i, 5'd0, product_sku_i, 4'd0, SKU_ID[7:0]};
+      REG_CL_GIT_SHA:      local_rdata_c = CL_GIT_SHA;
+      REG_HW_CFG_HASH_LO:  local_rdata_c = product_cfg_hash_i[31:0];
+      REG_SKU_ID:          local_rdata_c = {8'(NUM_CORES), product_node_i, 1'b0, 4'(CL_PROFILE_ID), product_sku_i, 8'd0, product_sku_i};
       REG_PRODUCT_ID:      local_rdata_c = product_id_i;
       REG_CORE_CTRL:       local_rdata_c = {25'd0, pg16k_en_q, ztso_force_en_q, fe_fast_fetch_en_q, fe_bpu_en_q, cache_en_q, core_soft_rst_q, core_run_q};
-      REG_CORE_STATUS:     local_rdata_c = {axi_inflight_cnt_i, 7'd0, axi_lock_viol_i, flr_active_i, geom_sku_match_i, ztso_en_i, trap_latched_q, priv_mode_i, inflight_busy_i, wfi_halt_i};
+      REG_CORE_STATUS:     local_rdata_c = {axi_inflight_cnt_i, 5'd0, pcis_busy_i, cfg_hash_match_i, axi_lock_viol_i, flr_active_i, geom_sku_match_i, ztso_en_i, trap_latched_q, priv_mode_i, inflight_busy_i, wfi_halt_i};
       REG_ARCH_PC_LO:      local_rdata_c = arch_pc_i[31:0];
       REG_ARCH_PC_HI:      local_rdata_c = arch_pc_i[63:32];
       REG_COMMIT_CTR:      local_rdata_c = commit_ctr_i;
@@ -290,11 +339,27 @@ module cl_mosaicrv_ocl_regs #(
       REG_ZTSO_REPLAY_CTR: local_rdata_c = ztso_replay_ctr_i;
       REG_UART_TX_DATA:    local_rdata_c = {23'd0, !tx_empty_c, tx_empty_c ? 8'd0 : tx_fifo_mem_q[tx_rd_ptr_q[FIFO_AW-1:0]]};
       REG_UART_STATUS:     local_rdata_c = {16'd0, 8'(rx_count_c), 8'(tx_count_c)};
-      REG_WDG_CFG:         local_rdata_c = {16'd0, wdg_limit_q};
+      REG_WDG_CFG:         local_rdata_c = {16'(WDG_MAX_CYCLES), eff_wdg_limit_c};
       REG_WDG_TIMEOUT_CNT: local_rdata_c = wdg_timeout_cnt_q;
       REG_WDG_LAST_ADDR:   local_rdata_c = wdg_last_addr_q;
       REG_SCRATCH:         local_rdata_c = scratch_q;
       REG_VEC_RETIRE_CTR:  local_rdata_c = vec_retire_ctr_i;
+      REG_HW_CFG_HASH_HI:  local_rdata_c = product_cfg_hash_i[63:32];
+      REG_FEATURE_FLAGS:   local_rdata_c = {
+          OCL_ABI_VERSION,
+          4'(CLOCK_RECIPE_A_ID),
+          4'(CL_PROFILE_ID),
+          2'd0,
+          expected_cfg_hash_locked_i,
+          geom_sku_match_i,
+          cfg_hash_match_i,
+          feature_bits_i
+      };
+      REG_CL_PROFILE_ID:   local_rdata_c = cl_profile_tag_c;
+      REG_GEOM_SUMMARY_0:  local_rdata_c = {geom_rob_n_i, geom_prf_n_i};
+      REG_GEOM_SUMMARY_1:  local_rdata_c = {geom_decode_w_i, geom_retire_w_i, geom_lq_n_i, geom_sq_n_i};
+      REG_FLR_COUNT:       local_rdata_c = {flr_abort_cnt_q, flr_count_q};
+      REG_WDG_CLAMP_CNT:   local_rdata_c = wdg_clamp_cnt_q;
       default:             local_rdata_c = 32'd0;
     endcase
   end
@@ -368,7 +433,8 @@ module cl_mosaicrv_ocl_regs #(
       fe_fast_fetch_en_q  <= 1'b1;
       ztso_force_en_q     <= 1'b0;
       pg16k_en_q          <= 1'b0;
-      wdg_limit_q         <= 16'(WDG_CYCLES);
+      wdg_limit_q         <= 16'(WDG_INIT_CLAMPED);
+      wdg_clamp_cnt_q     <= 32'd0;
       scratch_q           <= 32'd0;
 
       trap_latched_q      <= 1'b0;
@@ -378,6 +444,8 @@ module cl_mosaicrv_ocl_regs #(
       wdg_timeout_cnt_q   <= 32'd0;
       wdg_last_addr_q     <= 32'd0;
       wdg_timeout_pulse_q <= 1'b0;
+      flr_count_q         <= 16'd0;
+      flr_abort_cnt_q     <= 16'd0;
 
       tx_wr_ptr_q         <= '0;
       tx_rd_ptr_q         <= '0;
@@ -386,27 +454,48 @@ module cl_mosaicrv_ocl_regs #(
     end else begin
       wdg_timeout_pulse_q <= 1'b0;
 
-      // Latch first/latest trap telemetry from core
-      if (trap_valid_i) begin
-        trap_latched_q  <= 1'b1;
-        trap_cause_lo_q <= trap_cause_i[31:0];
-        trap_epc_q      <= trap_epc_i;
-      end else if (core_soft_rst_q || !core_run_q) begin
-        trap_latched_q  <= 1'b0;
+      if (flr_done_pulse_i) begin
+        flr_count_q <= flr_count_q + 16'd1;
+      end
+      if (flr_abort_pulse_i) begin
+        flr_abort_cnt_q <= flr_abort_cnt_q + 16'd1;
       end
 
-      // UART FIFO pointers
-      if (uart_tx_push_i && !tx_full_c) begin
-        tx_wr_ptr_q <= tx_wr_ptr_q + (FIFO_AW+1)'(1);
-      end
-      if (tx_host_pop_c) begin
-        tx_rd_ptr_q <= tx_rd_ptr_q + (FIFO_AW+1)'(1);
-      end
-      if (rx_host_push_c) begin
-        rx_wr_ptr_q <= rx_wr_ptr_q + (FIFO_AW+1)'(1);
-      end
-      if (uart_rx_pop_i && !rx_empty_c) begin
-        rx_rd_ptr_q <= rx_rd_ptr_q + (FIFO_AW+1)'(1);
+      // FLR cleanly halts core control state and flushes UART FIFOs while
+      // keeping OCL AXI-Lite registers and FLR/identity telemetry live.
+      if (flr_reset_i) begin
+        core_run_q      <= CORE_AUTO_START;
+        core_soft_rst_q <= 1'b0;
+        trap_latched_q  <= 1'b0;
+        trap_cause_lo_q <= 32'd0;
+        trap_epc_q      <= 64'd0;
+        tx_wr_ptr_q     <= '0;
+        tx_rd_ptr_q     <= '0;
+        rx_wr_ptr_q     <= '0;
+        rx_rd_ptr_q     <= '0;
+      end else begin
+        // Latch first/latest trap telemetry from core
+        if (trap_valid_i) begin
+          trap_latched_q  <= 1'b1;
+          trap_cause_lo_q <= trap_cause_i[31:0];
+          trap_epc_q      <= trap_epc_i;
+        end else if (core_soft_rst_q || !core_run_q) begin
+          trap_latched_q  <= 1'b0;
+        end
+
+        // UART FIFO pointers
+        if (uart_tx_push_i && !tx_full_c) begin
+          tx_wr_ptr_q <= tx_wr_ptr_q + (FIFO_AW+1)'(1);
+        end
+        if (tx_host_pop_c) begin
+          tx_rd_ptr_q <= tx_rd_ptr_q + (FIFO_AW+1)'(1);
+        end
+        if (rx_host_push_c) begin
+          rx_wr_ptr_q <= rx_wr_ptr_q + (FIFO_AW+1)'(1);
+        end
+        if (uart_rx_pop_i && !rx_empty_c) begin
+          rx_rd_ptr_q <= rx_rd_ptr_q + (FIFO_AW+1)'(1);
+        end
       end
 
       case (state_q)
@@ -437,7 +526,7 @@ module cl_mosaicrv_ocl_regs #(
             end else begin
               case ({eff_wr_addr_c[11:2], 2'b00})
                 REG_CORE_CTRL: begin
-                  if (eff_wr_strb_c[0]) begin
+                  if (eff_wr_strb_c[0] && !flr_reset_i) begin
                     core_run_q         <= eff_wr_data_c[0];
                     core_soft_rst_q    <= eff_wr_data_c[1];
                     cache_en_q         <= eff_wr_data_c[2];
@@ -448,8 +537,17 @@ module cl_mosaicrv_ocl_regs #(
                   end
                 end
                 REG_WDG_CFG: begin
-                  if (eff_wr_strb_c[0]) wdg_limit_q[7:0]  <= eff_wr_data_c[7:0];
-                  if (eff_wr_strb_c[1]) wdg_limit_q[15:8] <= eff_wr_data_c[15:8];
+                  if (eff_wr_strb_c[0] || eff_wr_strb_c[1]) begin
+                    if (wdg_write_req_c < 16'(WDG_MIN_CYCLES)) begin
+                      wdg_limit_q     <= 16'(WDG_MIN_CYCLES);
+                      wdg_clamp_cnt_q <= wdg_clamp_cnt_q + 32'd1;
+                    end else if (wdg_write_req_c > 16'(WDG_MAX_CYCLES)) begin
+                      wdg_limit_q     <= 16'(WDG_MAX_CYCLES);
+                      wdg_clamp_cnt_q <= wdg_clamp_cnt_q + 32'd1;
+                    end else begin
+                      wdg_limit_q     <= wdg_write_req_c;
+                    end
+                  end
                 end
                 REG_SCRATCH: begin
                   if (eff_wr_strb_c[0]) scratch_q[7:0]   <= eff_wr_data_c[7:0];

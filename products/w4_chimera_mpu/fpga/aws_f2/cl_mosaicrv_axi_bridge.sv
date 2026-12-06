@@ -7,6 +7,12 @@
 //   * HARDWIRED ZERO AXI LOCK (`m_axi_awlock_o = 1'b0`, `m_axi_arlock_o = 1'b0`)
 //     with live simulation SVA assertion — strictly prevents AWS F2 Shell lock
 //     errata / protocol violations even when RV64A/Zacas atomics run upstream.
+//   * FLR-SAFE QUIESCE & DRAIN (`flr_quiesce_i`):
+//       - Stops accepting new upstream requests while `flr_quiesce_i == 1'b1`.
+//       - NEVER drops an already-asserted downstream `m_axi_arvalid_o`,
+//         `m_axi_awvalid_o`, or `m_axi_wvalid_o` (strict AMBA AXI4 A3.2.1).
+//       - Cleanly drains any in-flight downstream `AR->R` or `AW/W->B`
+//         responses before returning to IDLE so PCIe FLR cannot orphan beats.
 //   * 8-beat 64B-aligned INCR cache-line coalescing:
 //       - 8x 64-bit read burst (`ARLEN=7, ARSIZE=3, INCR, addr[5:0]==0`) ->
 //         single 1-beat 512-bit read (`M_ARLEN=0, M_ARSIZE=6`), unpacked cleanly
@@ -36,6 +42,7 @@ module cl_mosaicrv_axi_bridge #(
 ) (
     input  logic                 clk_i,
     input  logic                 rst_ni,
+    input  logic                 flr_quiesce_i = 1'b0,
 
     // ----------------------------------------- Upstream 64-bit AXI4 Slave (Core/Cluster)
     input  logic [S_ID_W-1:0]    s_axi_awid_i,
@@ -187,7 +194,7 @@ module cl_mosaicrv_axi_bridge #(
   assign rd_lane_sel_c   = rd_is_line64_q ? rd_beat_q[2:0] : rd_addr_q[5:3];
   assign rd_step_bytes_c = (rd_burst_q == AXI_BURST_INCR) ? (ADDR_W'(1) << rd_size_q) : '0;
 
-  assign s_axi_arready_o = (rd_state_q == RD_IDLE);
+  assign s_axi_arready_o = (rd_state_q == RD_IDLE) && !flr_quiesce_i;
 
   assign m_axi_arid_o    = {{(M_ID_W-S_ID_W){1'b0}}, rd_id_q};
   assign m_axi_araddr_o  = {rd_addr_q[ADDR_W-1:6], 6'd0};
@@ -205,7 +212,7 @@ module cl_mosaicrv_axi_bridge #(
   assign s_axi_rdata_o   = rd_line_buf_q[rd_lane_sel_c * 64 +: 64];
   assign s_axi_rresp_o   = rd_resp_q;
   assign s_axi_rlast_o   = (rd_beat_q == rd_len_q);
-  assign s_axi_rvalid_o  = (rd_state_q == RD_S_R);
+  assign s_axi_rvalid_o  = (rd_state_q == RD_S_R) && !flr_quiesce_i;
 
   // =========================================================================
   // WRITE CHANNEL FSM (64-bit -> 512-bit Line Packing & Lane Steering)
@@ -249,8 +256,8 @@ module cl_mosaicrv_axi_bridge #(
   assign wr_step_bytes_c   = (wr_burst_q == AXI_BURST_INCR) ? (ADDR_W'(1) << wr_size_q) : '0;
   assign wr_beat_is_last_c = (wr_beat_q == wr_len_q) || s_axi_wlast_i;
 
-  assign s_axi_awready_o = (wr_state_q == WR_IDLE);
-  assign s_axi_wready_o  = (wr_state_q == WR_COLLECT);
+  assign s_axi_awready_o = (wr_state_q == WR_IDLE) && !flr_quiesce_i;
+  assign s_axi_wready_o  = (wr_state_q == WR_COLLECT) && !flr_quiesce_i;
 
   assign m_axi_awid_o    = {{(M_ID_W-S_ID_W){1'b0}}, wr_id_q};
   assign m_axi_awaddr_o  = {wr_addr_q[ADDR_W-1:6], 6'd0};
@@ -271,7 +278,7 @@ module cl_mosaicrv_axi_bridge #(
 
   assign s_axi_bid_o     = wr_id_q;
   assign s_axi_bresp_o   = wr_bresp_acc_q;
-  assign s_axi_bvalid_o  = (wr_state_q == WR_S_B);
+  assign s_axi_bvalid_o  = (wr_state_q == WR_S_B) && !flr_quiesce_i;
 
   // =========================================================================
   // Telemetry Counters
@@ -331,7 +338,7 @@ module cl_mosaicrv_axi_bridge #(
       // -------------------- Read FSM --------------------
       case (rd_state_q)
         RD_IDLE: begin
-          if (s_axi_arvalid_i) begin
+          if (s_axi_arvalid_i && !flr_quiesce_i) begin
             rd_id_q        <= s_axi_arid_i;
             rd_addr_q      <= s_axi_araddr_i;
             rd_len_q       <= s_axi_arlen_i;
@@ -347,6 +354,7 @@ module cl_mosaicrv_axi_bridge #(
         end
 
         RD_M_AR: begin
+          // Never drop m_axi_arvalid_o during flr_quiesce_i (AMBA AXI4 A3.2.1)
           if (m_axi_arready_i) begin
             rd_state_q <= RD_M_R;
           end
@@ -359,12 +367,16 @@ module cl_mosaicrv_axi_bridge #(
             if (m_axi_rresp_i != AXI_RESP_OKAY) begin
               axi_err_cnt_q <= axi_err_cnt_q + 16'd1;
             end
-            rd_state_q <= RD_S_R;
+            // If FLR quiesce is active, discard drained read cleanly
+            rd_state_q <= flr_quiesce_i ? RD_IDLE : RD_S_R;
           end
         end
 
         RD_S_R: begin
-          if (s_axi_rready_i) begin
+          if (flr_quiesce_i) begin
+            // Downstream DDR read already completed; drop upstream return
+            rd_state_q <= RD_IDLE;
+          end else if (s_axi_rready_i) begin
             if (rd_beat_q == rd_len_q) begin
               rd_state_q <= RD_IDLE;
             end else if (rd_is_line64_q) begin
@@ -385,7 +397,7 @@ module cl_mosaicrv_axi_bridge #(
       // -------------------- Write FSM --------------------
       case (wr_state_q)
         WR_IDLE: begin
-          if (s_axi_awvalid_i) begin
+          if (s_axi_awvalid_i && !flr_quiesce_i) begin
             wr_id_q        <= s_axi_awid_i;
             wr_addr_q      <= s_axi_awaddr_i;
             wr_len_q       <= s_axi_awlen_i;
@@ -404,7 +416,10 @@ module cl_mosaicrv_axi_bridge #(
         end
 
         WR_COLLECT: begin
-          if (s_axi_wvalid_i) begin
+          if (flr_quiesce_i) begin
+            // No downstream DDR write issued yet; cancel cleanly
+            wr_state_q <= WR_IDLE;
+          end else if (s_axi_wvalid_i) begin
             wr_line_data_q[wr_lane_sel_c * 64 +: 64] <= s_axi_wdata_i;
             wr_line_strb_q[wr_lane_sel_c * 8  +: 8]  <= s_axi_wstrb_i;
             if (wr_is_line64_q) begin
@@ -425,6 +440,7 @@ module cl_mosaicrv_axi_bridge #(
         end
 
         WR_M_ISSUE: begin
+          // Never drop m_axi_awvalid_o / m_axi_wvalid_o during flr_quiesce_i (AMBA AXI4 A3.2.1)
           if (m_axi_awvalid_o && m_axi_awready_i) begin
             wr_m_aw_done_q <= 1'b1;
           end
@@ -443,7 +459,10 @@ module cl_mosaicrv_axi_bridge #(
               wr_bresp_acc_q <= m_axi_bresp_i;
               axi_err_cnt_q  <= axi_err_cnt_q + 16'd1;
             end
-            if (wr_is_line64_q || (wr_beat_q == wr_len_q)) begin
+            if (flr_quiesce_i) begin
+              // Drained write response under FLR quiesce; return to IDLE
+              wr_state_q <= WR_IDLE;
+            end else if (wr_is_line64_q || (wr_beat_q == wr_len_q)) begin
               wr_state_q <= WR_S_B;
             end else begin
               wr_beat_q      <= wr_beat_q + 8'd1;
@@ -456,7 +475,9 @@ module cl_mosaicrv_axi_bridge #(
         end
 
         WR_S_B: begin
-          if (s_axi_bready_i) begin
+          if (flr_quiesce_i) begin
+            wr_state_q <= WR_IDLE;
+          end else if (s_axi_bready_i) begin
             wr_state_q <= WR_IDLE;
           end
         end

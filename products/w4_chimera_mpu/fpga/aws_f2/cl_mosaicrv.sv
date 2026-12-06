@@ -1,28 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 // ============================================================================
-// cl_mosaicrv.sv -- AWS EC2 F2 (VU47P / UltraScale+ xcup) Cloud-Ready Custom
-// Logic (CL) Top Wrapper for MosaicRV W4-Chimera-MPU.
+// cl_mosaicrv.sv -- AWS EC2 F2 (VU47P / UltraScale+ xcup) Official Cloud-Ready
+// Custom Logic (CL) Top Wrapper for MosaicRV W4-Chimera-MPU.
 //
 // Integrates:
 //   1. Canonical MosaicRV Compute Complex:
-//        - Default (`USE_CLUSTER_TOP = 1'b0`, `NUM_CORES = 1`):
-//            `w4_chimera_mpu_axi4_top` (`SKU = SKU_STD_PROD`, `ENABLE_PG16K=1`,
-//            `PMM_PMLEN16_EN=1`, full RVA23U64+RVA23S64+RVV 1.0+Ztso+Zacas).
-//        - Optional Multi-Core Cluster (`USE_CLUSTER_TOP = 1'b1`, `NUM_CORES`
-//            in {1, 2}, guarded by `` `ifdef CL_MOSAICRV_ENABLE_CLUSTER ``):
-//            `w4_cluster_top` with coherent MoXOR-L2 + ACLINT + UART16550.
+//        - Primary Production Target (`CL_PROFILE_ID = 0`, `SKU = SKU_STD_PROD`,
+//          `SYNC_PRED_SRAM = 1`, `ENABLE_PG16K = 1`, `PMM_PMLEN16_EN = 1`,
+//          `ENABLE_CHIMERA_VM_FETCH = 1`):
+//            Instantiates official `w4_chimera_mpu_axi4_top` directly and wires
+//            live 64-bit `product_cfg_hash_o`, `cfg_hash_match_o`, and
+//            `geom_sku_match_o` into OCL CSRs.
+//        - Parameterized Override / Explicit FPGA Bring-Up Fallback
+//          (`SYNC_PRED_SRAM` override OR `CL_PROFILE_ID = 1` `W4_F2_BRINGUP`):
+//            Instantiates `w4_chimera_mpu_top` with the exact elaborated
+//            `SYNC_PRED_SRAM` parameter + `w4_chimera_mpu_axi4_bridge`, exposing
+//            a provably distinct `OCL_PROFILE_ID` (`"F2BU"` vs `"PROD"`) and
+//            distinct 64-bit `HW_CFG_HASH` so bring-up can NEVER masquerade as
+//            full `W4_STD_PROD`.
 //   2. AWS F2 Shell OCL (`cl_mosaicrv_ocl_regs`):
-//        - 32-bit AXI4-Lite CSR/control bank with <8 us cycle-exact hardware
-//          response watchdog (default 256 cycles = 2.048 us @ 125 MHz /
-//          1.024 us @ 250 MHz), live `BUILD_GIT_SHA`, `CFG_HASH`, `SKU_ID`,
-//          core run/reset control, UART TX/RX polling FIFOs, and telemetry.
-//   3. AWS F2 Shell HBM/DDR/PCIM 512-bit AXI4 Master (`cl_mosaicrv_axi_bridge`):
-//        - 64-bit -> 512-bit width & 64B cache-line burst adapter.
+//        - 32-bit AXI4-Lite CSR/control bank with programmable, hardware-clamped
+//          `<8 us @ 250 MHz` response watchdog (`[8 .. 1984]` cycles, default
+//          `256` cycles = `1.024 us @ 250 MHz`), live build-time `CL_GIT_SHA`,
+//          live 64-bit `HW_CFG_HASH_{LO,HI}`, live `SKU_ID`, live `FEATURE_FLAGS`
+//          (including actual elaborated `SYNC_PRED_SRAM`), core run/reset,
+//          UART TX/RX polling FIFOs, and FLR/RAS telemetry.
+//   3. AWS F2 Shell Host DMA PCIS (`sh_cl_dma_pcis_*`) + HBM/DDR 512-bit AXI4
+//      Master (`cl_mosaicrv_axi_bridge` + `cl_mosaicrv_ddr_arb`):
+//        - Host PCIS 512-bit AXI4 slave arbitrates cleanly onto `cl_sh_ddr_*`
+//          for real host-to-DRAM ELF loading and signature readback.
 //        - Hardwired ZERO `cl_sh_ddr_awlock` / `cl_sh_ddr_arlock` (`1'b0`)
 //          with live simulation SVA per AWS F2 Shell Errata.
-//   4. AWS F2 Reset Synchronizer & PCIe FLR (`sh_cl_flr_assert` / `cl_sh_flr_done`):
+//   4. AWS F2 Reset Synchronizer & In-Flight Safe PCIe FLR FSM:
 //        - 2-stage async-assert, sync-deassert reset synchronizer.
-//        - Deterministic FLR quiesce/reset FSM pulsing `cl_sh_flr_done`.
+//        - 5-state FLR FSM (`IDLE -> QUIESCE -> RESET -> DONE -> WAIT`) that
+//          cleanly drains in-flight 512-bit AXI4 DDR reads & writes without
+//          dropping VALID (AMBA AXI4 A3.2.1), escalates safely on bounded
+//          timeout (`FLR_DRAIN_TIMEOUT_CYCLES`), resets core/bridge/arbiter
+//          for 8 cycles, and pulses `cl_sh_flr_done`.
 //
 // Strictly synthesizable SystemVerilog; zero $mod/$div/$dlatch;
 // Lint-clean under -Wall and slang-tidy; R01 clean.
@@ -42,25 +57,32 @@
 `include "w4_chimera_mpu_pkg.sv"
 `include "cl_mosaicrv_ocl_regs.sv"
 `include "cl_mosaicrv_axi_bridge.sv"
+`include "cl_mosaicrv_ddr_arb.sv"
 
 module cl_mosaicrv #(
-    parameter bit                         USE_CLUSTER_TOP = 1'b0,
-    parameter int unsigned                NUM_CORES       = 1,    // 1 (default) or 2 (cluster mode)
-    parameter w4_chimera_mpu_pkg::w4_sku_e  SKU           = w4_chimera_mpu_pkg::SKU_STD_PROD,
-    parameter w4_chimera_mpu_pkg::w4_node_e NODE          = w4_chimera_mpu_pkg::NODE_NANGATE45,
-    parameter logic [63:0]                RESET_PC        = 64'h0000_0000_8000_0000,
-    parameter bit                         PMM_PMLEN16_EN  = 1'b1,
-    parameter bit                         ENABLE_PG16K    = 1'b1,
-    parameter int unsigned                OCL_WDG_CYCLES  = 256,  // 2.048 us @ 125 MHz (<8 us)
-    parameter logic [31:0]                BUILD_GIT_SHA   = 32'h62CB_4357,
-    parameter logic [31:0]                CFG_HASH        = 32'h2301_05D8, // Low 32b of W4_STD_PROD manifest hash
-    parameter logic [31:0]                SKU_ID          = 32'h0000_0004,
-    parameter bit                         CORE_AUTO_START = 1'b0,
-    parameter int unsigned                M_AXI_ID_W      = 16,
-    localparam int unsigned               S_AXI_ID_W      = 4,
-    localparam int unsigned               ADDR_W          = 64,
-    localparam int unsigned               M_DATA_W        = 512,
-    localparam int unsigned               M_STRB_W        = M_DATA_W / 8
+    parameter bit                         USE_CLUSTER_TOP          = 1'b0,
+    parameter int unsigned                NUM_CORES                = 1,
+    parameter w4_chimera_mpu_pkg::w4_sku_e  SKU                    = w4_chimera_mpu_pkg::W4_DEFAULT_SKU,
+    parameter w4_chimera_mpu_pkg::w4_node_e NODE                   = w4_chimera_mpu_pkg::NODE_NANGATE45,
+    parameter logic [63:0]                RESET_PC                 = 64'h0000_0000_8000_0000,
+    parameter bit                         PMM_PMLEN16_EN           = w4_chimera_mpu_pkg::w4_sku_pmm_pmlen16(SKU),
+    parameter bit                         ENABLE_PG16K             = w4_chimera_mpu_pkg::w4_sku_enable_pg16k(SKU),
+    parameter bit                         ENABLE_CHIMERA_VM_FETCH  = w4_chimera_mpu_pkg::w4_sku_chimera_vm_fetch(SKU),
+    parameter bit                         SYNC_PRED_SRAM           = (SKU == w4_chimera_mpu_pkg::SKU_STD_PROD),
+    parameter int unsigned                CL_PROFILE_ID            = 0,             // 0 = W4_STD_PROD, 1 = W4_F2_BRINGUP
+    parameter int unsigned                CLOCK_RECIPE_A_ID        = 1,             // 1 = Official F2 Recipe A1 (250 MHz)
+    parameter int unsigned                OCL_WDG_CYCLES           = 256,           // 1.024 us @ 250 MHz (<8 us)
+    parameter int unsigned                OCL_WDG_MAX_CYCLES       = 1984,          // Strictly <2000 cyc (8.0 us @ 250 MHz)
+    parameter int unsigned                FLR_DRAIN_TIMEOUT_CYCLES = 512,           // Bounded FLR quiesce cap (2.048 us @ 250 MHz)
+    parameter logic [31:0]                CL_GIT_SHA               = 32'h0000_0000, // Build-time -GCL_GIT_SHA=32'h... (0 = unset!)
+    parameter logic [63:0]                EXPECTED_CFG_HASH        = 64'd0,         // Build-time -GEXPECTED_CFG_HASH=64'h...
+    parameter bit                         CORE_AUTO_START          = 1'b0,
+    parameter int unsigned                M_AXI_ID_W               = 16,
+    parameter int unsigned                PCIS_ID_W                = 6,             // Official AWS F2 sh_cl_dma_pcis_* ID width
+    localparam int unsigned               S_AXI_ID_W               = 4,
+    localparam int unsigned               ADDR_W                   = 64,
+    localparam int unsigned               M_DATA_W                 = 512,
+    localparam int unsigned               M_STRB_W                 = M_DATA_W / 8
 ) (
     // ------------------------------------------- AWS F2 Shell Clock, Reset & FLR
     input  logic                    clk_main_a0,
@@ -91,7 +113,40 @@ module cl_mosaicrv #(
     output logic                    ocl_sh_rvalid,
     input  logic                    sh_ocl_rready,
 
-    // ------------------------------------------- AWS F2 Shell HBM/DDR/PCIM (512b AXI4)
+    // ------------------------------------------- AWS F2 Shell Host DMA PCIS (512b AXI4 Slave)
+    input  logic [PCIS_ID_W-1:0]    sh_cl_dma_pcis_awid    = '0,
+    input  logic [ADDR_W-1:0]       sh_cl_dma_pcis_awaddr  = '0,
+    input  logic [7:0]              sh_cl_dma_pcis_awlen   = 8'd0,
+    input  logic [2:0]              sh_cl_dma_pcis_awsize  = 3'd6,
+    input  logic                    sh_cl_dma_pcis_awvalid = 1'b0,
+    output logic                    cl_sh_dma_pcis_awready,
+
+    input  logic [M_DATA_W-1:0]     sh_cl_dma_pcis_wdata   = '0,
+    input  logic [M_STRB_W-1:0]     sh_cl_dma_pcis_wstrb   = '0,
+    input  logic                    sh_cl_dma_pcis_wlast   = 1'b0,
+    input  logic                    sh_cl_dma_pcis_wvalid  = 1'b0,
+    output logic                    cl_sh_dma_pcis_wready,
+
+    output logic [PCIS_ID_W-1:0]    cl_sh_dma_pcis_bid,
+    output logic [1:0]              cl_sh_dma_pcis_bresp,
+    output logic                    cl_sh_dma_pcis_bvalid,
+    input  logic                    sh_cl_dma_pcis_bready  = 1'b0,
+
+    input  logic [PCIS_ID_W-1:0]    sh_cl_dma_pcis_arid    = '0,
+    input  logic [ADDR_W-1:0]       sh_cl_dma_pcis_araddr  = '0,
+    input  logic [7:0]              sh_cl_dma_pcis_arlen   = 8'd0,
+    input  logic [2:0]              sh_cl_dma_pcis_arsize  = 3'd6,
+    input  logic                    sh_cl_dma_pcis_arvalid = 1'b0,
+    output logic                    cl_sh_dma_pcis_arready,
+
+    output logic [PCIS_ID_W-1:0]    cl_sh_dma_pcis_rid,
+    output logic [M_DATA_W-1:0]     cl_sh_dma_pcis_rdata,
+    output logic [1:0]              cl_sh_dma_pcis_rresp,
+    output logic                    cl_sh_dma_pcis_rlast,
+    output logic                    cl_sh_dma_pcis_rvalid,
+    input  logic                    sh_cl_dma_pcis_rready  = 1'b0,
+
+    // ------------------------------------------- AWS F2 Shell HBM/DDR/PCIM (512b AXI4 Master)
     output logic [M_AXI_ID_W-1:0]   cl_sh_ddr_awid,
     output logic [ADDR_W-1:0]       cl_sh_ddr_awaddr,
     output logic [7:0]              cl_sh_ddr_awlen,
@@ -150,9 +205,27 @@ module cl_mosaicrv #(
     output logic [15:0]             cl_lock_stripped_cnt_o
 );
 
-  localparam logic [31:0] UART_MMIO_BASE     = mosaic_cfg_pkg::MOSAIC_UART_BASE[31:0];
-  localparam logic [31:0] UART_MMIO_ALT_BASE = 32'h1000_0000;
-  localparam logic [1:0]  AXI_RESP_OKAY      = 2'b00;
+  localparam logic [31:0] UART_MMIO_BASE         = mosaic_cfg_pkg::MOSAIC_UART_BASE[31:0];
+  localparam logic [31:0] UART_MMIO_ALT_BASE     = 32'h1000_0000;
+  localparam logic [1:0]  AXI_RESP_OKAY          = 2'b00;
+  localparam bit          DEFAULT_SYNC_PRED_SRAM = (SKU == w4_chimera_mpu_pkg::SKU_STD_PROD);
+  localparam bit          USE_PROD_AXI4_TOP      = (CL_PROFILE_ID == 0) &&
+                                                   (SYNC_PRED_SRAM == DEFAULT_SYNC_PRED_SRAM) &&
+                                                   (ENABLE_CHIMERA_VM_FETCH == w4_chimera_mpu_pkg::w4_sku_chimera_vm_fetch(SKU));
+
+  localparam logic [10:0] ELAB_FEATURE_BITS = {
+      USE_CLUSTER_TOP,
+      1'b0, // ICG_EN = 0 on FPGA
+      w4_chimera_mpu_pkg::w4_sku_generate_unconv(SKU),
+      w4_chimera_mpu_pkg::w4_sku_vec_compact_pipe128(SKU),
+      1'b1, // ENABLE_AUX6_RENAME
+      1'b1, // ENABLE_W22_CSRS
+      1'b1, // ZTSO_SNOOP_EN
+      ENABLE_CHIMERA_VM_FETCH,
+      PMM_PMLEN16_EN,
+      ENABLE_PG16K,
+      SYNC_PRED_SRAM
+  };
 
   // =========================================================================
   // 1. 2-Stage Active-Low Reset Synchronizer (Async Assert, Sync Deassert)
@@ -173,53 +246,86 @@ module cl_mosaicrv #(
   assign sync_rst_n = rst_sync_s1_q;
 
   // =========================================================================
-  // 2. AWS EC2 F2 Function-Level Reset (FLR) Handshake FSM
+  // 2. AWS EC2 F2 In-Flight Safe Function-Level Reset (FLR) Handshake FSM
   // =========================================================================
-  typedef enum logic [1:0] {
-    FLR_IDLE  = 2'd0,
-    FLR_DRAIN = 2'd1,
-    FLR_DONE  = 2'd2,
-    FLR_WAIT  = 2'd3
+  typedef enum logic [2:0] {
+    FLR_IDLE    = 3'd0,
+    FLR_QUIESCE = 3'd1,
+    FLR_RESET   = 3'd2,
+    FLR_DONE    = 3'd3,
+    FLR_WAIT    = 3'd4
   } flr_state_e;
 
-  flr_state_e flr_state_q;
-  logic [3:0] flr_cnt_q;
-  logic       flr_done_q;
-  logic       flr_reset_active_c;
+  flr_state_e  flr_state_q;
+  logic [15:0] flr_cnt_q;
+  logic        flr_done_q;
+  logic        flr_abort_pulse_q;
+  logic        flr_quiesce_c;
+  logic        flr_reset_active_c;
+  logic        flr_any_active_c;
 
-  assign flr_reset_active_c = (flr_state_q == FLR_DRAIN) || (flr_state_q == FLR_DONE);
+  logic        arb_ddr_busy_w;
+  logic        arb_pcis_busy_w;
+  logic [15:0] arb_inflight_cnt_w;
+
+  assign flr_quiesce_c      = (flr_state_q == FLR_QUIESCE);
+  assign flr_reset_active_c = (flr_state_q == FLR_RESET);
+  assign flr_any_active_c   = (flr_state_q != FLR_IDLE);
   assign cl_sh_flr_done     = flr_done_q;
 
   always_ff @(posedge clk_main_a0 or negedge sync_rst_n) begin : ff_flr_fsm
     if (!sync_rst_n) begin
-      flr_state_q <= FLR_IDLE;
-      flr_cnt_q   <= 4'd0;
-      flr_done_q  <= 1'b0;
+      flr_state_q       <= FLR_IDLE;
+      flr_cnt_q         <= 16'd0;
+      flr_done_q        <= 1'b0;
+      flr_abort_pulse_q <= 1'b0;
     end else begin
-      flr_done_q <= 1'b0;
+      flr_done_q        <= 1'b0;
+      flr_abort_pulse_q <= 1'b0;
       case (flr_state_q)
         FLR_IDLE: begin
           if (sh_cl_flr_assert) begin
-            flr_cnt_q   <= 4'd0;
-            flr_state_q <= FLR_DRAIN;
+            flr_cnt_q   <= 16'd0;
+            flr_state_q <= FLR_QUIESCE;
           end
         end
-        FLR_DRAIN: begin
-          if (flr_cnt_q == 4'd7) begin
+
+        FLR_QUIESCE: begin
+          // Wait until ALL in-flight 512b DDR reads & writes drain cleanly
+          // (strict AMBA AXI4 A3.2.1), or escalate on bounded timeout so PCIe
+          // FLR can never hang even if an external slave is wedged.
+          if (!arb_ddr_busy_w) begin
+            flr_cnt_q   <= 16'd0;
+            flr_state_q <= FLR_RESET;
+          end else if (flr_cnt_q >= 16'(FLR_DRAIN_TIMEOUT_CYCLES - 1)) begin
+            flr_cnt_q         <= 16'd0;
+            flr_abort_pulse_q <= 1'b1;
+            flr_state_q       <= FLR_RESET;
+          end else begin
+            flr_cnt_q <= flr_cnt_q + 16'd1;
+          end
+        end
+
+        FLR_RESET: begin
+          // Hold core, bridge, and arbiter in clean reset for 8 cycles after quiesce
+          if (flr_cnt_q == 16'd7) begin
             flr_done_q  <= 1'b1;
             flr_state_q <= FLR_DONE;
           end else begin
-            flr_cnt_q <= flr_cnt_q + 4'd1;
+            flr_cnt_q <= flr_cnt_q + 16'd1;
           end
         end
+
         FLR_DONE: begin
           flr_state_q <= sh_cl_flr_assert ? FLR_WAIT : FLR_IDLE;
         end
+
         FLR_WAIT: begin
           if (!sh_cl_flr_assert) begin
             flr_state_q <= FLR_IDLE;
           end
         end
+
         default: flr_state_q <= FLR_IDLE;
       endcase
     end
@@ -237,10 +343,17 @@ module cl_mosaicrv #(
   logic        ocl_pg16k_en;
 
   logic [31:0] core_product_id;
-  // Width-agnostic SKU wire (`$bits(w4_sku_e)`: 2-bit on 62cb4357, 3-bit post-S1 merge)
   logic [$bits(w4_chimera_mpu_pkg::w4_sku_e)-1:0] core_product_sku;
   logic [2:0]  core_product_node;
+  logic [63:0] core_product_cfg_hash;
+  logic        core_cfg_hash_match;
   logic        core_geom_sku_match;
+  logic [15:0] core_geom_rob_n;
+  logic [15:0] core_geom_prf_n;
+  logic [7:0]  core_geom_decode_w;
+  logic [7:0]  core_geom_retire_w;
+  logic [7:0]  core_geom_lq_n;
+  logic [7:0]  core_geom_sq_n;
   logic        core_wfi_halt;
   logic        core_inflight_busy;
   logic [1:0]  core_priv_mode;
@@ -269,85 +382,105 @@ module cl_mosaicrv #(
 
   logic        wdg_timeout_pulse_w;
 
-  // Combined active-low reset for compute core & AXI bridge
+  // Combined active-low reset for compute core, bridge, and arbiter
+  // NOTE: core_rst_n_c / bridge_rst_n_c stay HIGH during FLR_QUIESCE so active
+  // downstream DDR transactions finish cleanly before FLR_RESET asserts!
   logic        core_rst_n_c;
   logic        bridge_rst_n_c;
-  assign core_rst_n_c   = sync_rst_n && ocl_core_run && !ocl_core_soft_rst && !flr_reset_active_c;
-  assign bridge_rst_n_c = sync_rst_n && !flr_reset_active_c;
+  logic [15:0] total_axi_inflight_c;
+  assign core_rst_n_c         = sync_rst_n && ocl_core_run && !ocl_core_soft_rst && !flr_reset_active_c;
+  assign bridge_rst_n_c       = sync_rst_n && !flr_reset_active_c;
+  assign total_axi_inflight_c = arb_inflight_cnt_w | br_inflight_cnt;
 
   cl_mosaicrv_ocl_regs #(
-      .ADDR_W          (32),
-      .DATA_W          (32),
-      .WDG_CYCLES      (OCL_WDG_CYCLES),
-      .BUILD_GIT_SHA   (BUILD_GIT_SHA),
-      .CFG_HASH        (CFG_HASH),
-      .SKU_ID          (SKU_ID),
-      .NUM_CORES       (NUM_CORES),
-      .CORE_AUTO_START (CORE_AUTO_START)
+      .ADDR_W            (32),
+      .DATA_W            (32),
+      .WDG_CYCLES        (OCL_WDG_CYCLES),
+      .WDG_MIN_CYCLES    (8),
+      .WDG_MAX_CYCLES    (OCL_WDG_MAX_CYCLES),
+      .CL_GIT_SHA        (CL_GIT_SHA),
+      .CL_PROFILE_ID     (CL_PROFILE_ID),
+      .CLOCK_RECIPE_A_ID (CLOCK_RECIPE_A_ID),
+      .NUM_CORES         (NUM_CORES),
+      .CORE_AUTO_START   (CORE_AUTO_START)
   ) u_ocl_regs (
-      .clk_i               (clk_main_a0),
-      .rst_ni              (sync_rst_n),
-      .s_ocl_awaddr_i      (sh_ocl_awaddr),
-      .s_ocl_awvalid_i     (sh_ocl_awvalid),
-      .s_ocl_awready_o     (ocl_sh_awready),
-      .s_ocl_wdata_i       (sh_ocl_wdata),
-      .s_ocl_wstrb_i       (sh_ocl_wstrb),
-      .s_ocl_wvalid_i      (sh_ocl_wvalid),
-      .s_ocl_wready_o      (ocl_sh_wready),
-      .s_ocl_bresp_o       (ocl_sh_bresp),
-      .s_ocl_bvalid_o      (ocl_sh_bvalid),
-      .s_ocl_bready_i      (sh_ocl_bready),
-      .s_ocl_araddr_i      (sh_ocl_araddr),
-      .s_ocl_arvalid_i     (sh_ocl_arvalid),
-      .s_ocl_arready_o     (ocl_sh_arready),
-      .s_ocl_rdata_o       (ocl_sh_rdata),
-      .s_ocl_rresp_o       (ocl_sh_rresp),
-      .s_ocl_rvalid_o      (ocl_sh_rvalid),
-      .s_ocl_rready_i      (sh_ocl_rready),
-      .ext_req_valid_o     (ocl_ext_req_valid_o),
-      .ext_req_we_o        (ocl_ext_req_we_o),
-      .ext_req_addr_o      (ocl_ext_req_addr_o),
-      .ext_req_wdata_o     (ocl_ext_req_wdata_o),
-      .ext_req_wstrb_o     (ocl_ext_req_wstrb_o),
-      .ext_rsp_valid_i     (ocl_ext_rsp_valid_i),
-      .ext_rsp_rdata_i     (ocl_ext_rsp_rdata_i),
-      .ext_rsp_err_i       (ocl_ext_rsp_err_i),
-      .core_run_o          (ocl_core_run),
-      .core_soft_rst_o     (ocl_core_soft_rst),
-      .cache_en_o          (ocl_cache_en),
-      .fe_bpu_en_o         (ocl_fe_bpu_en),
-      .fe_fast_fetch_en_o  (ocl_fe_fast_fetch_en),
-      .ztso_force_en_o     (ocl_ztso_force_en),
-      .pg16k_en_o          (ocl_pg16k_en),
-      .product_id_i        (core_product_id),
-      .product_sku_i       (4'(core_product_sku)),
-      .product_node_i      (core_product_node),
-      .geom_sku_match_i    (core_geom_sku_match),
-      .wfi_halt_i          (core_wfi_halt),
-      .inflight_busy_i     (core_inflight_busy),
-      .priv_mode_i         (core_priv_mode),
-      .ztso_en_i           (core_ztso_en),
-      .flr_active_i        (flr_reset_active_c),
-      .arch_pc_i           (core_arch_pc),
-      .commit_ctr_i        (core_commit_ctr),
-      .cycle_ctr_i         (core_cycle_ctr),
-      .trap_valid_i        (core_trap_valid),
-      .trap_cause_i        (core_trap_cause),
-      .trap_epc_i          (core_trap_epc),
-      .vec_retire_ctr_i    (core_vec_retire_ctr),
-      .ztso_replay_ctr_i   (core_ztso_replay_ctr),
-      .ras_fault_cnt_i     (core_ras_fault_cnt),
-      .axi_err_cnt_i       (br_axi_err_cnt),
-      .axi_inflight_cnt_i  (br_inflight_cnt),
-      .axi_lock_viol_i     (br_axi_lock_viol),
-      .uart_tx_push_i      (uart_tx_push_c),
-      .uart_tx_data_i      (uart_tx_data_c),
-      .uart_tx_full_o      (uart_tx_full_w),
-      .uart_rx_pop_i       (uart_rx_pop_c),
-      .uart_rx_data_o      (uart_rx_data_w),
-      .uart_rx_valid_o     (uart_rx_valid_w),
-      .wdg_timeout_cnt_o   (cl_wdg_timeout_cnt_o),
-      .wdg_timeout_pulse_o (wdg_timeout_pulse_w)
+      .clk_i                      (clk_main_a0),
+      .rst_ni                     (sync_rst_n),
+      .flr_reset_i                (flr_reset_active_c),
+      .flr_done_pulse_i           (flr_done_q),
+      .flr_abort_pulse_i          (flr_abort_pulse_q),
+      .s_ocl_awaddr_i             (sh_ocl_awaddr),
+      .s_ocl_awvalid_i            (sh_ocl_awvalid),
+      .s_ocl_awready_o            (ocl_sh_awready),
+      .s_ocl_wdata_i              (sh_ocl_wdata),
+      .s_ocl_wstrb_i              (sh_ocl_wstrb),
+      .s_ocl_wvalid_i             (sh_ocl_wvalid),
+      .s_ocl_wready_o             (ocl_sh_wready),
+      .s_ocl_bresp_o              (ocl_sh_bresp),
+      .s_ocl_bvalid_o             (ocl_sh_bvalid),
+      .s_ocl_bready_i             (sh_ocl_bready),
+      .s_ocl_araddr_i             (sh_ocl_araddr),
+      .s_ocl_arvalid_i            (sh_ocl_arvalid),
+      .s_ocl_arready_o            (ocl_sh_arready),
+      .s_ocl_rdata_o              (ocl_sh_rdata),
+      .s_ocl_rresp_o              (ocl_sh_rresp),
+      .s_ocl_rvalid_o             (ocl_sh_rvalid),
+      .s_ocl_rready_i             (sh_ocl_rready),
+      .ext_req_valid_o            (ocl_ext_req_valid_o),
+      .ext_req_we_o               (ocl_ext_req_we_o),
+      .ext_req_addr_o             (ocl_ext_req_addr_o),
+      .ext_req_wdata_o            (ocl_ext_req_wdata_o),
+      .ext_req_wstrb_o            (ocl_ext_req_wstrb_o),
+      .ext_rsp_valid_i            (ocl_ext_rsp_valid_i),
+      .ext_rsp_rdata_i            (ocl_ext_rsp_rdata_i),
+      .ext_rsp_err_i              (ocl_ext_rsp_err_i),
+      .core_run_o                 (ocl_core_run),
+      .core_soft_rst_o            (ocl_core_soft_rst),
+      .cache_en_o                 (ocl_cache_en),
+      .fe_bpu_en_o                (ocl_fe_bpu_en),
+      .fe_fast_fetch_en_o         (ocl_fe_fast_fetch_en),
+      .ztso_force_en_o            (ocl_ztso_force_en),
+      .pg16k_en_o                 (ocl_pg16k_en),
+      .product_id_i               (core_product_id),
+      .product_sku_i              (4'(core_product_sku)),
+      .product_node_i             (core_product_node),
+      .product_cfg_hash_i         (core_product_cfg_hash),
+      .cfg_hash_match_i           (core_cfg_hash_match),
+      .expected_cfg_hash_locked_i (EXPECTED_CFG_HASH != 64'd0),
+      .geom_sku_match_i           (core_geom_sku_match),
+      .feature_bits_i             (ELAB_FEATURE_BITS),
+      .geom_rob_n_i               (core_geom_rob_n),
+      .geom_prf_n_i               (core_geom_prf_n),
+      .geom_decode_w_i            (core_geom_decode_w),
+      .geom_retire_w_i            (core_geom_retire_w),
+      .geom_lq_n_i                (core_geom_lq_n),
+      .geom_sq_n_i                (core_geom_sq_n),
+      .wfi_halt_i                 (core_wfi_halt),
+      .inflight_busy_i            (core_inflight_busy),
+      .priv_mode_i                (core_priv_mode),
+      .ztso_en_i                  (core_ztso_en),
+      .flr_active_i               (flr_any_active_c),
+      .pcis_busy_i                (arb_pcis_busy_w),
+      .arch_pc_i                  (core_arch_pc),
+      .commit_ctr_i               (core_commit_ctr),
+      .cycle_ctr_i                (core_cycle_ctr),
+      .trap_valid_i               (core_trap_valid),
+      .trap_cause_i               (core_trap_cause),
+      .trap_epc_i                 (core_trap_epc),
+      .vec_retire_ctr_i           (core_vec_retire_ctr),
+      .ztso_replay_ctr_i          (core_ztso_replay_ctr),
+      .ras_fault_cnt_i            (core_ras_fault_cnt),
+      .axi_err_cnt_i              (br_axi_err_cnt),
+      .axi_inflight_cnt_i         (total_axi_inflight_c),
+      .axi_lock_viol_i            (br_axi_lock_viol),
+      .uart_tx_push_i             (uart_tx_push_c),
+      .uart_tx_data_i             (uart_tx_data_c),
+      .uart_tx_full_o             (uart_tx_full_w),
+      .uart_rx_pop_i              (uart_rx_pop_c),
+      .uart_rx_data_o             (uart_rx_data_w),
+      .uart_rx_valid_o            (uart_rx_valid_w),
+      .wdg_timeout_cnt_o          (cl_wdg_timeout_cnt_o),
+      .wdg_timeout_pulse_o        (wdg_timeout_pulse_w)
   );
 
   // =========================================================================
@@ -485,42 +618,53 @@ module cl_mosaicrv #(
           .cluster_bus_clamp_o(cl_bus_clamp)
       );
 
-      assign uart_tx_push_c       = cl_uart_tx_valid;
-      assign uart_tx_data_c       = cl_uart_tx_data;
-      assign uart_rx_pop_c        = cl_uart_rx_ready && uart_rx_valid_w;
-      assign core_product_id      = w4_chimera_mpu_pkg::W4_PRODUCT_ID;
-      assign core_product_sku     = SKU;
-      assign core_product_node    = NODE;
-      assign core_geom_sku_match  = 1'b1;
-      assign core_wfi_halt        = &cl_core_wfi;
-      assign core_inflight_busy   = 1'b0;
-      assign core_priv_mode       = 2'b11;
-      assign core_ztso_en         = ocl_ztso_force_en;
-      assign core_arch_pc         = 64'd0;
-      assign core_commit_ctr      = 32'd0;
-      assign core_cycle_ctr       = mtime_q[31:0];
-      assign core_trap_valid      = 1'b0;
-      assign core_trap_cause      = 64'd0;
-      assign core_trap_epc        = 64'd0;
-      assign core_vec_retire_ctr  = 32'd0;
-      assign core_ztso_replay_ctr = 32'd0;
-      assign core_ras_fault_cnt   = {14'd0, cl_bus_clamp, |cl_core_fenced};
+      assign uart_tx_push_c        = cl_uart_tx_valid;
+      assign uart_tx_data_c        = cl_uart_tx_data;
+      assign uart_rx_pop_c         = cl_uart_rx_ready && uart_rx_valid_w;
+      assign core_product_id       = w4_chimera_mpu_pkg::W4_PRODUCT_ID;
+      assign core_product_sku      = SKU;
+      assign core_product_node     = NODE;
+      assign core_product_cfg_hash = 64'd0;
+      assign core_cfg_hash_match   = 1'b1;
+      assign core_geom_sku_match   = 1'b1;
+      assign core_geom_rob_n       = 16'(mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES);
+      assign core_geom_prf_n       = 16'(mosaic_cfg_pkg::MOSAIC_INT_PRF_ENTRIES);
+      assign core_geom_decode_w    = 8'(mosaic_cfg_pkg::MOSAIC_DECODE_WIDTH);
+      assign core_geom_retire_w    = 8'(mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH);
+      assign core_geom_lq_n        = 8'(mosaic_cfg_pkg::MOSAIC_LQ_ENTRIES);
+      assign core_geom_sq_n        = 8'(mosaic_cfg_pkg::MOSAIC_SQ_ENTRIES);
+      assign core_wfi_halt         = &cl_core_wfi;
+      assign core_inflight_busy    = 1'b0;
+      assign core_priv_mode        = 2'b11;
+      assign core_ztso_en          = ocl_ztso_force_en;
+      assign core_arch_pc          = 64'd0;
+      assign core_commit_ctr       = 32'd0;
+      assign core_cycle_ctr        = mtime_q[31:0];
+      assign core_trap_valid       = 1'b0;
+      assign core_trap_cause       = 64'd0;
+      assign core_trap_epc         = 64'd0;
+      assign core_vec_retire_ctr   = 32'd0;
+      assign core_ztso_replay_ctr  = 32'd0;
+      assign core_ras_fault_cnt    = {14'd0, cl_bus_clamp, |cl_core_fenced};
     end else
 `endif
-    begin : gen_single_core_axi4
+    if (USE_PROD_AXI4_TOP) begin : gen_single_core_axi4
+      // Official full-width W4_STD_PROD path: direct canonical w4_chimera_mpu_axi4_top
       /* verilator lint_off PINCONNECTEMPTY */
       w4_chimera_mpu_axi4_top #(
-          .HART_ID         (0),
-          .RESET_PC        (RESET_PC),
-          .SKU             (SKU),
-          .NODE            (NODE),
-          .ZTSO_SNOOP_EN   (1'b1),
-          .RST_SYNC_STAGES (2),
-          .PMM_PMLEN16_EN  (PMM_PMLEN16_EN),
-          .ENABLE_PG16K    (ENABLE_PG16K),
-          .L1_REG_DOUT_EN  (1'b0),
-          .ICG_EN          (1'b0), // FPGA-friendly: avoid ASIC latch-based ICG cells on xcup
-          .AXI_ID_W        (S_AXI_ID_W)
+          .HART_ID                 (0),
+          .RESET_PC                (RESET_PC),
+          .SKU                     (SKU),
+          .NODE                    (NODE),
+          .ZTSO_SNOOP_EN           (1'b1),
+          .RST_SYNC_STAGES         (2),
+          .PMM_PMLEN16_EN          (PMM_PMLEN16_EN),
+          .ENABLE_PG16K            (ENABLE_PG16K),
+          .L1_REG_DOUT_EN          (1'b0),
+          .ICG_EN                  (1'b0), // FPGA-friendly: avoid ASIC latch-based ICG cells on xcup
+          .ENABLE_CHIMERA_VM_FETCH (ENABLE_CHIMERA_VM_FETCH),
+          .EXPECTED_CFG_HASH       (EXPECTED_CFG_HASH),
+          .AXI_ID_W                (S_AXI_ID_W)
       ) u_w4_core (
           .clk_i               (clk_main_a0),
           .rst_ni              (core_rst_n_c),
@@ -603,19 +747,20 @@ module cl_mosaicrv #(
           .product_id_o        (core_product_id),
           .product_sku_o       (core_product_sku),
           .product_node_o      (core_product_node),
-          .geom_decode_w_o     (),
+          .geom_decode_w_o     (core_geom_decode_w),
           .geom_rename_w_o     (),
-          .geom_retire_w_o     (),
-          .geom_rob_n_o        (),
-          .geom_prf_n_o        (),
-          .geom_lq_n_o         (),
-          .geom_sq_n_o         (),
+          .geom_retire_w_o     (core_geom_retire_w),
+          .geom_rob_n_o        (core_geom_rob_n),
+          .geom_prf_n_o        (core_geom_prf_n),
+          .geom_lq_n_o         (core_geom_lq_n),
+          .geom_sq_n_o         (core_geom_sq_n),
           .geom_lsu_n_o        (),
           .geom_fpu_n_o        (),
           .geom_vpu_lanes_o    (),
           .geom_sku_match_o    (core_geom_sku_match),
-          .product_cfg_hash_o  (),
-          .cfg_hash_match_o    (),
+          .product_cfg_hash_o  (core_product_cfg_hash),
+          .cfg_hash_match_o    (core_cfg_hash_match),
+          .pg16k_en_i          (ocl_pg16k_en),
           .rvfi_valid_o        (),
           .rvfi_trap_o         (),
           .rvfi_pc_o           (),
@@ -634,11 +779,289 @@ module cl_mosaicrv #(
       /* verilator lint_on PINCONNECTEMPTY */
 
       assign core_ras_fault_cnt = 16'd0;
+    end else begin : gen_param_core_axi4
+      // Parameterized SYNC_PRED_SRAM override OR distinct W4_F2_BRINGUP profile:
+      // directly elaborates w4_chimera_mpu_top with exact SYNC_PRED_SRAM +
+      // canonical w4_chimera_mpu_axi4_bridge, and computes a provably distinct
+      // 64-bit hardware identity hash mixing CL_PROFILE_ID & SYNC_PRED_SRAM.
+      localparam int unsigned P_XLEN    = mosaic_cfg_pkg::MOSAIC_XLEN;
+      localparam int unsigned P_FETCH_N = mosaic_cfg_pkg::MOSAIC_FETCH_OUTSTANDING;
+      localparam int unsigned P_REQ_W   = (P_FETCH_N <= 1) ? 1 : $clog2(P_FETCH_N);
+      localparam int unsigned P_ROB_N   = mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES;
+      localparam int unsigned P_EPOCH_W = (P_ROB_N <= 1) ? 2 : ($clog2(P_ROB_N) + 1);
+
+      localparam logic [63:0] BASE_ELAB_HASH = w4_chimera_mpu_pkg::w4_compute_cfg_hash64(
+          SKU,
+          8'(mosaic_cfg_pkg::MOSAIC_DECODE_WIDTH),
+          8'(mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH),
+          16'(mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES),
+          16'(mosaic_cfg_pkg::MOSAIC_INT_PRF_ENTRIES),
+          8'(mosaic_cfg_pkg::MOSAIC_LQ_ENTRIES),
+          8'(mosaic_cfg_pkg::MOSAIC_SQ_ENTRIES),
+          8'(mosaic_cfg_pkg::MOSAIC_LSU_UNITS),
+          8'(mosaic_cfg_pkg::MOSAIC_FP_UNITS),
+          8'(mosaic_cfg_pkg::MOSAIC_VEC_LANES),
+          8'(mosaic_cfg_pkg::MOSAIC_IDEC_QUEUE_ENTRIES),
+          8'(mosaic_cfg_pkg::MOSAIC_IQ_ENTRIES),
+          16'(mosaic_cfg_pkg::MOSAIC_L1I_SETS),
+          16'(mosaic_cfg_pkg::MOSAIC_L1D_SETS),
+          8'(w4_chimera_mpu_pkg::w4_sku_br_ckpts(SKU)),
+          16'(w4_chimera_mpu_pkg::w4_sku_fe_lbuf_lines(SKU)),
+          8'(w4_chimera_mpu_pkg::w4_sku_lb_depth(SKU)),
+          8'(w4_chimera_mpu_pkg::w4_sku_bpu_upd_n(SKU)),
+          8'(w4_chimera_mpu_pkg::w4_sku_fe_pf_n(SKU)),
+          8'd1,
+          ENABLE_CHIMERA_VM_FETCH,
+          PMM_PMLEN16_EN,
+          ENABLE_PG16K,
+          1'b1,
+          1'b1,
+          1'b1,
+          w4_chimera_mpu_pkg::w4_sku_vec_compact_pipe128(SKU),
+          w4_chimera_mpu_pkg::w4_sku_generate_unconv(SKU)
+      );
+
+      // Mix CL_PROFILE_ID and SYNC_PRED_SRAM deterministically so ANY override
+      // or W4_F2_BRINGUP profile yields a distinct 64-bit HW_CFG_HASH!
+      localparam logic [63:0] PARAM_ELAB_HASH = w4_chimera_mpu_pkg::w4_mix64(
+          BASE_ELAB_HASH,
+          {32'h4632_434C, 16'(CL_PROFILE_ID), 15'd0, SYNC_PRED_SRAM}
+      );
+      localparam bit PARAM_HASH_MATCH =
+          (EXPECTED_CFG_HASH == 64'd0) || (PARAM_ELAB_HASH == EXPECTED_CFG_HASH);
+
+      logic                 p_rst_sync;
+      logic                 p_imem_req_valid, p_imem_req_ready;
+      logic [P_XLEN-1:0]    p_imem_req_addr;
+      logic [2:0]           p_imem_req_size;
+      logic [P_REQ_W-1:0]   p_imem_req_id;
+      logic [P_EPOCH_W-1:0] p_imem_req_epoch;
+      logic                 p_imem_rsp_valid, p_imem_rsp_ready;
+      logic [P_XLEN-1:0]    p_imem_rsp_rdata;
+      logic                 p_imem_rsp_fault;
+      logic [P_REQ_W-1:0]   p_imem_rsp_id;
+      logic [P_EPOCH_W-1:0] p_imem_rsp_epoch;
+      logic [2:0]           p_imem_rsp_len;
+
+      logic                 p_dmem_req_valid, p_dmem_req_ready;
+      logic                 p_dmem_req_we;
+      logic [P_XLEN-1:0]    p_dmem_req_addr;
+      logic [2:0]           p_dmem_req_size;
+      logic [7:0]           p_dmem_req_wstrb;
+      logic [P_XLEN-1:0]    p_dmem_req_wdata;
+      logic                 p_dmem_req_amo;
+      logic [3:0]           p_dmem_req_amo_op;
+      logic                 p_dmem_req_aq, p_dmem_req_rl;
+      logic                 p_dmem_rsp_valid, p_dmem_rsp_ready;
+      logic [P_XLEN-1:0]    p_dmem_rsp_rdata;
+      logic                 p_dmem_rsp_fault;
+      logic                 p_core_geom_match;
+
+      /* verilator lint_off PINCONNECTEMPTY */
+      w4_chimera_mpu_top #(
+          .HART_ID                 (0),
+          .RESET_PC                (RESET_PC),
+          .SKU                     (SKU),
+          .NODE                    (NODE),
+          .ZTSO_SNOOP_EN           (1'b1),
+          .RST_SYNC_STAGES         (2),
+          .PMM_PMLEN16_EN          (PMM_PMLEN16_EN),
+          .ENABLE_PG16K            (ENABLE_PG16K),
+          .L1_REG_DOUT_EN          (1'b0),
+          .ICG_EN                  (1'b0),
+          .ENABLE_CHIMERA_VM_FETCH (ENABLE_CHIMERA_VM_FETCH),
+          .SYNC_PRED_SRAM          (SYNC_PRED_SRAM),
+          .EXPECTED_CFG_HASH       (64'd0)
+      ) u_w4_core (
+          .clk_i               (clk_main_a0),
+          .rst_ni              (core_rst_n_c),
+          .rst_sync_o          (p_rst_sync),
+          .cache_en_i          (ocl_cache_en),
+          .fab_dyn_i           (1'b0),
+          .fab_sched_mode_i    (2'd0),
+          .fe_bpu_en_i         (ocl_fe_bpu_en),
+          .fe_fast_fetch_en_i  (ocl_fe_fast_fetch_en),
+          .ztso_force_en_i     (ocl_ztso_force_en),
+          .imem_req_valid_o    (p_imem_req_valid),
+          .imem_req_ready_i    (p_imem_req_ready),
+          .imem_req_addr_o     (p_imem_req_addr),
+          .imem_req_size_o     (p_imem_req_size),
+          .imem_req_id_o       (p_imem_req_id),
+          .imem_req_epoch_o    (p_imem_req_epoch),
+          .imem_rsp_valid_i    (p_imem_rsp_valid),
+          .imem_rsp_ready_o    (p_imem_rsp_ready),
+          .imem_rsp_rdata_i    (p_imem_rsp_rdata),
+          .imem_rsp_fault_i    (p_imem_rsp_fault),
+          .imem_rsp_id_i       (p_imem_rsp_id),
+          .imem_rsp_epoch_i    (p_imem_rsp_epoch),
+          .imem_rsp_len_i      (p_imem_rsp_len),
+          .dmem_req_valid_o    (p_dmem_req_valid),
+          .dmem_req_ready_i    (p_dmem_req_ready),
+          .dmem_req_we_o       (p_dmem_req_we),
+          .dmem_req_addr_o     (p_dmem_req_addr),
+          .dmem_req_size_o     (p_dmem_req_size),
+          .dmem_req_wstrb_o    (p_dmem_req_wstrb),
+          .dmem_req_wdata_o    (p_dmem_req_wdata),
+          .dmem_req_amo_o      (p_dmem_req_amo),
+          .dmem_req_amo_op_o   (p_dmem_req_amo_op),
+          .dmem_req_aq_o       (p_dmem_req_aq),
+          .dmem_req_rl_o       (p_dmem_req_rl),
+          .dmem_rsp_valid_i    (p_dmem_rsp_valid),
+          .dmem_rsp_ready_o    (p_dmem_rsp_ready),
+          .dmem_rsp_rdata_i    (p_dmem_rsp_rdata),
+          .dmem_rsp_fault_i    (p_dmem_rsp_fault),
+          .snoop_inv_valid_i   (1'b0),
+          .snoop_inv_all_i     (1'b0),
+          .snoop_inv_pa_i      (64'd0),
+          .ztso_en_o           (core_ztso_en),
+          .ztso_replay_valid_o (),
+          .ztso_replay_rob_o   (),
+          .ztso_replay_lq_idx_o(),
+          .ztso_snoop_busy_o   (),
+          .ztso_replay_ctr_o   (core_ztso_replay_ctr),
+          .coh_wr_valid_o      (),
+          .coh_wr_addr_o       (),
+          .coh_wr_bytes_o      (),
+          .coh_wr_all_o        (),
+          .irq_msip_i          (1'b0),
+          .irq_mtip_i          (1'b0),
+          .irq_meip_i          (1'b0),
+          .irq_seip_i          (1'b0),
+          .mtime_i             (mtime_q),
+          .wfi_halt_o          (core_wfi_halt),
+          .inflight_busy_o     (core_inflight_busy),
+          .priv_mode_o         (core_priv_mode),
+          .arch_pc_o           (core_arch_pc),
+          .commit_ctr_o        (core_commit_ctr),
+          .cycle_ctr_o         (core_cycle_ctr),
+          .trap_valid_o        (core_trap_valid),
+          .trap_cause_o        (core_trap_cause),
+          .trap_tval_o         (),
+          .trap_epc_o          (core_trap_epc),
+          .vec_macro_ctr_o     (),
+          .vec_elem_ctr_o      (),
+          .vec_retire_ctr_o    (core_vec_retire_ctr),
+          .vec_vlenb_o         (),
+          .vec_vl_o            (),
+          .product_id_o        (core_product_id),
+          .product_sku_o       (core_product_sku),
+          .product_node_o      (core_product_node),
+          .geom_decode_w_o     (core_geom_decode_w),
+          .geom_rename_w_o     (),
+          .geom_retire_w_o     (core_geom_retire_w),
+          .geom_rob_n_o        (core_geom_rob_n),
+          .geom_prf_n_o        (core_geom_prf_n),
+          .geom_lq_n_o         (core_geom_lq_n),
+          .geom_sq_n_o         (core_geom_sq_n),
+          .geom_lsu_n_o        (),
+          .geom_fpu_n_o        (),
+          .geom_vpu_lanes_o    (),
+          .geom_sku_match_o    (p_core_geom_match),
+          .pg16k_en_i          (ocl_pg16k_en),
+          .chimera_inj_ready_o (),
+          .rvfi_valid_o        (),
+          .rvfi_trap_o         (),
+          .rvfi_pc_o           (),
+          .rvfi_insn_o         (),
+          .rvfi_rd_we_o        (),
+          .rvfi_rd_addr_o      (),
+          .rvfi_rd_wdata_o     (),
+          .rvfi_mem_we_o       (),
+          .rvfi_mem_addr_o     (),
+          .rvfi_mem_wdata_o    (),
+          .rvfi_mem_size_o     (),
+          .rvfi_csr_we_o       (),
+          .rvfi_csr_addr_o     (),
+          .rvfi_csr_wdata_o    ()
+      );
+      /* verilator lint_on PINCONNECTEMPTY */
+
+      w4_chimera_mpu_axi4_bridge #(
+          .ADDR_W   (P_XLEN),
+          .DATA_W   (P_XLEN),
+          .ID_W     (S_AXI_ID_W),
+          .REQ_ID_W (P_REQ_W),
+          .EPOCH_W  (P_EPOCH_W)
+      ) u_w4_axi4_bridge (
+          .clk_i             (clk_main_a0),
+          .rst_i             (p_rst_sync),
+          .imem_req_valid_i  (p_imem_req_valid),
+          .imem_req_ready_o  (p_imem_req_ready),
+          .imem_req_addr_i   (p_imem_req_addr),
+          .imem_req_size_i   (p_imem_req_size),
+          .imem_req_id_i     (p_imem_req_id),
+          .imem_req_epoch_i  (p_imem_req_epoch),
+          .imem_rsp_valid_o  (p_imem_rsp_valid),
+          .imem_rsp_ready_i  (p_imem_rsp_ready),
+          .imem_rsp_rdata_o  (p_imem_rsp_rdata),
+          .imem_rsp_fault_o  (p_imem_rsp_fault),
+          .imem_rsp_id_o     (p_imem_rsp_id),
+          .imem_rsp_epoch_o  (p_imem_rsp_epoch),
+          .imem_rsp_len_o    (p_imem_rsp_len),
+          .dmem_req_valid_i  (p_dmem_req_valid),
+          .dmem_req_ready_o  (p_dmem_req_ready),
+          .dmem_req_we_i     (p_dmem_req_we),
+          .dmem_req_addr_i   (p_dmem_req_addr),
+          .dmem_req_size_i   (p_dmem_req_size),
+          .dmem_req_wstrb_i  (p_dmem_req_wstrb),
+          .dmem_req_wdata_i  (p_dmem_req_wdata),
+          .dmem_req_amo_i    (p_dmem_req_amo),
+          .dmem_req_amo_op_i (p_dmem_req_amo_op),
+          .dmem_req_aq_i     (p_dmem_req_aq),
+          .dmem_req_rl_i     (p_dmem_req_rl),
+          .dmem_rsp_valid_o  (p_dmem_rsp_valid),
+          .dmem_rsp_ready_i  (p_dmem_rsp_ready),
+          .dmem_rsp_rdata_o  (p_dmem_rsp_rdata),
+          .dmem_rsp_fault_o  (p_dmem_rsp_fault),
+          .m_axi_awid_o      (core_awid),
+          .m_axi_awaddr_o    (core_awaddr),
+          .m_axi_awlen_o     (core_awlen),
+          .m_axi_awsize_o    (core_awsize),
+          .m_axi_awburst_o   (core_awburst),
+          .m_axi_awlock_o    (core_awlock),
+          .m_axi_awcache_o   (core_awcache),
+          .m_axi_awprot_o    (core_awprot),
+          .m_axi_awqos_o     (core_awqos),
+          .m_axi_awvalid_o   (core_awvalid),
+          .m_axi_awready_i   (core_awready),
+          .m_axi_wdata_o     (core_wdata),
+          .m_axi_wstrb_o     (core_wstrb),
+          .m_axi_wlast_o     (core_wlast),
+          .m_axi_wvalid_o    (core_wvalid),
+          .m_axi_wready_i    (core_wready),
+          .m_axi_bid_i       (core_bid),
+          .m_axi_bresp_i     (core_bresp),
+          .m_axi_bvalid_i    (core_bvalid),
+          .m_axi_bready_o    (core_bready),
+          .m_axi_arid_o      (core_arid),
+          .m_axi_araddr_o    (core_araddr),
+          .m_axi_arlen_o     (core_arlen),
+          .m_axi_arsize_o    (core_arsize),
+          .m_axi_arburst_o   (core_arburst),
+          .m_axi_arlock_o    (core_arlock),
+          .m_axi_arcache_o   (core_arcache),
+          .m_axi_arprot_o    (core_arprot),
+          .m_axi_arqos_o     (core_arqos),
+          .m_axi_arvalid_o   (core_arvalid),
+          .m_axi_arready_i   (core_arready),
+          .m_axi_rid_i       (core_rid),
+          .m_axi_rdata_i     (core_rdata),
+          .m_axi_rresp_i     (core_rresp),
+          .m_axi_rlast_i     (core_rlast),
+          .m_axi_rvalid_i    (core_rvalid),
+          .m_axi_rready_o    (core_rready)
+      );
+
+      assign core_product_cfg_hash = PARAM_ELAB_HASH;
+      assign core_cfg_hash_match   = PARAM_HASH_MATCH;
+      assign core_geom_sku_match   = (CL_PROFILE_ID == 0) ? (p_core_geom_match && PARAM_HASH_MATCH)
+                                                          : PARAM_HASH_MATCH;
+      assign core_ras_fault_cnt    = 16'd0;
     end
   endgenerate
 
   // =========================================================================
-  // 6. Local UART 16550A-Compatible MMIO Intercept (0x1000_0000..0x1000_0FFF)
+  // 6. Local UART 16550A-Compatible MMIO Intercept (0x0010_0000 / 0x1000_0000)
   //    vs HBM/DDR 64-bit -> 512-bit AXI4 Bridge Demux
   // =========================================================================
   logic        br_awvalid, br_awready;
@@ -695,7 +1118,7 @@ module cl_mosaicrv #(
 
   // AW/W channel handshake multiplexing
   assign br_awvalid   = core_awvalid && !aw_is_uart_c && !wr_route_active_q;
-  assign core_awready = !wr_route_active_q &&
+  assign core_awready = !wr_route_active_q && !flr_quiesce_c &&
                         (aw_is_uart_c ? (uwr_state_q == UWR_IDLE) : br_awready);
 
   assign br_wvalid    = core_wvalid && wr_route_active_q && !wr_route_uart_q;
@@ -712,7 +1135,8 @@ module cl_mosaicrv #(
 
   // AR channel demux
   assign br_arvalid   = core_arvalid && !ar_is_uart_c;
-  assign core_arready = ar_is_uart_c ? !urd_valid_q : br_arready;
+  assign core_arready = !flr_quiesce_c &&
+                        (ar_is_uart_c ? !urd_valid_q : br_arready);
 
   // R-channel burst-locked arbitration
   logic r_sel_uart_c;
@@ -810,8 +1234,53 @@ module cl_mosaicrv #(
   end
 
   // =========================================================================
-  // 7. 64-bit -> 512-bit AXI4 Bridge (Strict Zero AWLOCK/ARLOCK)
+  // 7. 64-bit -> 512-bit Core Bridge + 2-to-1 Host PCIS / Core DDR Arbiter
+  //    (Strict Zero AWLOCK/ARLOCK + FLR-Safe Quiesce)
   // =========================================================================
+  logic [M_AXI_ID_W-1:0] br512_awid;
+  logic [ADDR_W-1:0]     br512_awaddr;
+  logic [7:0]            br512_awlen;
+  logic [2:0]            br512_awsize;
+  logic [1:0]            br512_awburst;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic                  br512_awlock;
+  logic                  br512_arlock;
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic [3:0]            br512_awcache;
+  logic [2:0]            br512_awprot;
+  logic [3:0]            br512_awqos;
+  logic                  br512_awvalid;
+  logic                  br512_awready;
+
+  logic [M_DATA_W-1:0]   br512_wdata;
+  logic [M_STRB_W-1:0]   br512_wstrb;
+  logic                  br512_wlast;
+  logic                  br512_wvalid;
+  logic                  br512_wready;
+
+  logic [M_AXI_ID_W-1:0] br512_bid;
+  logic [1:0]            br512_bresp;
+  logic                  br512_bvalid;
+  logic                  br512_bready;
+
+  logic [M_AXI_ID_W-1:0] br512_arid;
+  logic [ADDR_W-1:0]     br512_araddr;
+  logic [7:0]            br512_arlen;
+  logic [2:0]            br512_arsize;
+  logic [1:0]            br512_arburst;
+  logic [3:0]            br512_arcache;
+  logic [2:0]            br512_arprot;
+  logic [3:0]            br512_arqos;
+  logic                  br512_arvalid;
+  logic                  br512_arready;
+
+  logic [M_AXI_ID_W-1:0] br512_rid;
+  logic [M_DATA_W-1:0]   br512_rdata;
+  logic [1:0]            br512_rresp;
+  logic                  br512_rlast;
+  logic                  br512_rvalid;
+  logic                  br512_rready;
+
   cl_mosaicrv_axi_bridge #(
       .ADDR_W   (ADDR_W),
       .S_DATA_W (64),
@@ -821,6 +1290,7 @@ module cl_mosaicrv #(
   ) u_axi_bridge (
       .clk_i               (clk_main_a0),
       .rst_ni              (bridge_rst_n_c),
+      .flr_quiesce_i       (flr_quiesce_c),
       .s_axi_awid_i        (core_awid),
       .s_axi_awaddr_i      (core_awaddr),
       .s_axi_awlen_i       (core_awlen),
@@ -858,59 +1328,175 @@ module cl_mosaicrv #(
       .s_axi_rlast_o       (br_rlast),
       .s_axi_rvalid_o      (br_rvalid),
       .s_axi_rready_i      (br_rready),
-      .m_axi_awid_o        (cl_sh_ddr_awid),
-      .m_axi_awaddr_o      (cl_sh_ddr_awaddr),
-      .m_axi_awlen_o       (cl_sh_ddr_awlen),
-      .m_axi_awsize_o      (cl_sh_ddr_awsize),
-      .m_axi_awburst_o     (cl_sh_ddr_awburst),
-      .m_axi_awlock_o      (cl_sh_ddr_awlock),
-      .m_axi_awcache_o     (cl_sh_ddr_awcache),
-      .m_axi_awprot_o      (cl_sh_ddr_awprot),
-      .m_axi_awqos_o       (cl_sh_ddr_awqos),
-      .m_axi_awvalid_o     (cl_sh_ddr_awvalid),
-      .m_axi_awready_i     (sh_cl_ddr_awready),
-      .m_axi_wdata_o       (cl_sh_ddr_wdata),
-      .m_axi_wstrb_o       (cl_sh_ddr_wstrb),
-      .m_axi_wlast_o       (cl_sh_ddr_wlast),
-      .m_axi_wvalid_o      (cl_sh_ddr_wvalid),
-      .m_axi_wready_i      (sh_cl_ddr_wready),
-      .m_axi_bid_i         (sh_cl_ddr_bid),
-      .m_axi_bresp_i       (sh_cl_ddr_bresp),
-      .m_axi_bvalid_i      (sh_cl_ddr_bvalid),
-      .m_axi_bready_o      (cl_sh_ddr_bready),
-      .m_axi_arid_o        (cl_sh_ddr_arid),
-      .m_axi_araddr_o      (cl_sh_ddr_araddr),
-      .m_axi_arlen_o       (cl_sh_ddr_arlen),
-      .m_axi_arsize_o      (cl_sh_ddr_arsize),
-      .m_axi_arburst_o     (cl_sh_ddr_arburst),
-      .m_axi_arlock_o      (cl_sh_ddr_arlock),
-      .m_axi_arcache_o     (cl_sh_ddr_arcache),
-      .m_axi_arprot_o      (cl_sh_ddr_arprot),
-      .m_axi_arqos_o       (cl_sh_ddr_arqos),
-      .m_axi_arvalid_o     (cl_sh_ddr_arvalid),
-      .m_axi_arready_i     (sh_cl_ddr_arready),
-      .m_axi_rid_i         (sh_cl_ddr_rid),
-      .m_axi_rdata_i       (sh_cl_ddr_rdata),
-      .m_axi_rresp_i       (sh_cl_ddr_rresp),
-      .m_axi_rlast_i       (sh_cl_ddr_rlast),
-      .m_axi_rvalid_i      (sh_cl_ddr_rvalid),
-      .m_axi_rready_o      (cl_sh_ddr_rready),
+      .m_axi_awid_o        (br512_awid),
+      .m_axi_awaddr_o      (br512_awaddr),
+      .m_axi_awlen_o       (br512_awlen),
+      .m_axi_awsize_o      (br512_awsize),
+      .m_axi_awburst_o     (br512_awburst),
+      .m_axi_awlock_o      (br512_awlock),
+      .m_axi_awcache_o     (br512_awcache),
+      .m_axi_awprot_o      (br512_awprot),
+      .m_axi_awqos_o       (br512_awqos),
+      .m_axi_awvalid_o     (br512_awvalid),
+      .m_axi_awready_i     (br512_awready),
+      .m_axi_wdata_o       (br512_wdata),
+      .m_axi_wstrb_o       (br512_wstrb),
+      .m_axi_wlast_o       (br512_wlast),
+      .m_axi_wvalid_o      (br512_wvalid),
+      .m_axi_wready_i      (br512_wready),
+      .m_axi_bid_i         (br512_bid),
+      .m_axi_bresp_i       (br512_bresp),
+      .m_axi_bvalid_i      (br512_bvalid),
+      .m_axi_bready_o      (br512_bready),
+      .m_axi_arid_o        (br512_arid),
+      .m_axi_araddr_o      (br512_araddr),
+      .m_axi_arlen_o       (br512_arlen),
+      .m_axi_arsize_o      (br512_arsize),
+      .m_axi_arburst_o     (br512_arburst),
+      .m_axi_arlock_o      (br512_arlock),
+      .m_axi_arcache_o     (br512_arcache),
+      .m_axi_arprot_o      (br512_arprot),
+      .m_axi_arqos_o       (br512_arqos),
+      .m_axi_arvalid_o     (br512_arvalid),
+      .m_axi_arready_i     (br512_arready),
+      .m_axi_rid_i         (br512_rid),
+      .m_axi_rdata_i       (br512_rdata),
+      .m_axi_rresp_i       (br512_rresp),
+      .m_axi_rlast_i       (br512_rlast),
+      .m_axi_rvalid_i      (br512_rvalid),
+      .m_axi_rready_o      (br512_rready),
       .inflight_cnt_o      (br_inflight_cnt),
       .axi_err_cnt_o       (br_axi_err_cnt),
       .lock_stripped_cnt_o (br_lock_stripped_cnt),
       .axi_lock_viol_o     (br_axi_lock_viol)
   );
 
+  cl_mosaicrv_ddr_arb #(
+      .ADDR_W  (ADDR_W),
+      .DATA_W  (M_DATA_W),
+      .S0_ID_W (PCIS_ID_W),
+      .S1_ID_W (M_AXI_ID_W),
+      .M_ID_W  (M_AXI_ID_W)
+  ) u_ddr_arb (
+      .clk_i          (clk_main_a0),
+      .rst_ni         (bridge_rst_n_c),
+      .flr_quiesce_i  (flr_quiesce_c),
+      .s0_awid_i      (sh_cl_dma_pcis_awid),
+      .s0_awaddr_i    (sh_cl_dma_pcis_awaddr),
+      .s0_awlen_i     (sh_cl_dma_pcis_awlen),
+      .s0_awsize_i    (sh_cl_dma_pcis_awsize),
+      .s0_awvalid_i   (sh_cl_dma_pcis_awvalid),
+      .s0_awready_o   (cl_sh_dma_pcis_awready),
+      .s0_wdata_i     (sh_cl_dma_pcis_wdata),
+      .s0_wstrb_i     (sh_cl_dma_pcis_wstrb),
+      .s0_wlast_i     (sh_cl_dma_pcis_wlast),
+      .s0_wvalid_i    (sh_cl_dma_pcis_wvalid),
+      .s0_wready_o    (cl_sh_dma_pcis_wready),
+      .s0_bid_o       (cl_sh_dma_pcis_bid),
+      .s0_bresp_o     (cl_sh_dma_pcis_bresp),
+      .s0_bvalid_o    (cl_sh_dma_pcis_bvalid),
+      .s0_bready_i    (sh_cl_dma_pcis_bready),
+      .s0_arid_i      (sh_cl_dma_pcis_arid),
+      .s0_araddr_i    (sh_cl_dma_pcis_araddr),
+      .s0_arlen_i     (sh_cl_dma_pcis_arlen),
+      .s0_arsize_i    (sh_cl_dma_pcis_arsize),
+      .s0_arvalid_i   (sh_cl_dma_pcis_arvalid),
+      .s0_arready_o   (cl_sh_dma_pcis_arready),
+      .s0_rid_o       (cl_sh_dma_pcis_rid),
+      .s0_rdata_o     (cl_sh_dma_pcis_rdata),
+      .s0_rresp_o     (cl_sh_dma_pcis_rresp),
+      .s0_rlast_o     (cl_sh_dma_pcis_rlast),
+      .s0_rvalid_o    (cl_sh_dma_pcis_rvalid),
+      .s0_rready_i    (sh_cl_dma_pcis_rready),
+      .s1_awid_i      (br512_awid),
+      .s1_awaddr_i    (br512_awaddr),
+      .s1_awlen_i     (br512_awlen),
+      .s1_awsize_i    (br512_awsize),
+      .s1_awburst_i   (br512_awburst),
+      .s1_awcache_i   (br512_awcache),
+      .s1_awprot_i    (br512_awprot),
+      .s1_awqos_i     (br512_awqos),
+      .s1_awvalid_i   (br512_awvalid),
+      .s1_awready_o   (br512_awready),
+      .s1_wdata_i     (br512_wdata),
+      .s1_wstrb_i     (br512_wstrb),
+      .s1_wlast_i     (br512_wlast),
+      .s1_wvalid_i    (br512_wvalid),
+      .s1_wready_o    (br512_wready),
+      .s1_bid_o       (br512_bid),
+      .s1_bresp_o     (br512_bresp),
+      .s1_bvalid_o    (br512_bvalid),
+      .s1_bready_i    (br512_bready),
+      .s1_arid_i      (br512_arid),
+      .s1_araddr_i    (br512_araddr),
+      .s1_arlen_i     (br512_arlen),
+      .s1_arsize_i    (br512_arsize),
+      .s1_arburst_i   (br512_arburst),
+      .s1_arcache_i   (br512_arcache),
+      .s1_arprot_i    (br512_arprot),
+      .s1_arqos_i     (br512_arqos),
+      .s1_arvalid_i   (br512_arvalid),
+      .s1_arready_o   (br512_arready),
+      .s1_rid_o       (br512_rid),
+      .s1_rdata_o     (br512_rdata),
+      .s1_rresp_o     (br512_rresp),
+      .s1_rlast_o     (br512_rlast),
+      .s1_rvalid_o    (br512_rvalid),
+      .s1_rready_i    (br512_rready),
+      .m_awid_o       (cl_sh_ddr_awid),
+      .m_awaddr_o     (cl_sh_ddr_awaddr),
+      .m_awlen_o      (cl_sh_ddr_awlen),
+      .m_awsize_o     (cl_sh_ddr_awsize),
+      .m_awburst_o    (cl_sh_ddr_awburst),
+      .m_awlock_o     (cl_sh_ddr_awlock),
+      .m_awcache_o    (cl_sh_ddr_awcache),
+      .m_awprot_o     (cl_sh_ddr_awprot),
+      .m_awqos_o      (cl_sh_ddr_awqos),
+      .m_awvalid_o    (cl_sh_ddr_awvalid),
+      .m_awready_i    (sh_cl_ddr_awready),
+      .m_wdata_o      (cl_sh_ddr_wdata),
+      .m_wstrb_o      (cl_sh_ddr_wstrb),
+      .m_wlast_o      (cl_sh_ddr_wlast),
+      .m_wvalid_o     (cl_sh_ddr_wvalid),
+      .m_wready_i     (sh_cl_ddr_wready),
+      .m_bid_i        (sh_cl_ddr_bid),
+      .m_bresp_i      (sh_cl_ddr_bresp),
+      .m_bvalid_i     (sh_cl_ddr_bvalid),
+      .m_bready_o     (cl_sh_ddr_bready),
+      .m_arid_o       (cl_sh_ddr_arid),
+      .m_araddr_o     (cl_sh_ddr_araddr),
+      .m_arlen_o      (cl_sh_ddr_arlen),
+      .m_arsize_o     (cl_sh_ddr_arsize),
+      .m_arburst_o    (cl_sh_ddr_arburst),
+      .m_arlock_o     (cl_sh_ddr_arlock),
+      .m_arcache_o    (cl_sh_ddr_arcache),
+      .m_arprot_o     (cl_sh_ddr_arprot),
+      .m_arqos_o      (cl_sh_ddr_arqos),
+      .m_arvalid_o    (cl_sh_ddr_arvalid),
+      .m_arready_i    (sh_cl_ddr_arready),
+      .m_rid_i        (sh_cl_ddr_rid),
+      .m_rdata_i      (sh_cl_ddr_rdata),
+      .m_rresp_i      (sh_cl_ddr_rresp),
+      .m_rlast_i      (sh_cl_ddr_rlast),
+      .m_rvalid_i     (sh_cl_ddr_rvalid),
+      .m_rready_o     (cl_sh_ddr_rready),
+      .ddr_busy_o     (arb_ddr_busy_w),
+      .pcis_busy_o    (arb_pcis_busy_w),
+      .inflight_cnt_o (arb_inflight_cnt_w)
+  );
+
   // =========================================================================
   // 8. Top-Level Status Outputs
   // =========================================================================
   assign cl_status_o = {
-      br_inflight_cnt,
-      5'd0,
+      total_axi_inflight_c,
+      3'd0,
+      arb_pcis_busy_w,
+      core_cfg_hash_match,
       ocl_pg16k_en,
       wdg_timeout_pulse_w,
       br_axi_lock_viol,
-      flr_reset_active_c,
+      flr_any_active_c,
       core_geom_sku_match,
       core_ztso_en,
       core_trap_valid,
