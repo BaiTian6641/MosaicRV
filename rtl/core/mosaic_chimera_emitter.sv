@@ -1799,8 +1799,8 @@ module mosaic_chimera_emitter #(
                                 l_use_imm_c[i]      = 1'b1;
                                 l_imm_zero_c[i]     = !s1_f0_w[i*64 + 0];
                                 l_lane_sh32_c[i]    = s1_f0_w[i*64 + 0];
-                                l_mfirst_c[i]       = 1'b1;
-                                l_mlast_c[i]        = 1'b1;
+                                l_mfirst_c[i]       = !cur_open_v;
+                                l_mlast_c[i]        = !macro_cont_v;
                             end else begin
                                 l_cls_c[i*3 +: 3]   = uop_cls_v;
                                 l_dom_c[i*2 +: 2]   = dom_v;
@@ -2095,7 +2095,6 @@ module mosaic_chimera_emitter #(
                         waux_c = 1'b0;
                         raux_c = 1'b0;
                         mf_c   = 1'b0;
-                        ml_c   = 1'b1;
                         if (aux_c == 3'd1) begin
                             imm_c  = (op_c == mosaic_pkg::ALU_CLZW) ? 64'd31 : 64'd63;
                             op_c   = mosaic_pkg::ALU_XOR;
