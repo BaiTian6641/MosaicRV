@@ -545,6 +545,8 @@ module mosaic_chimera_emitter #(
         // Parallel bounds-guard & immediate wires for lane b
         logic [3:0]            b_kind_c;
         logic                  b_use_imm_c;
+        logic                  b_ext_alu_c;
+        logic                  b_flag0_c;
         logic [2:0]            b_aux_ctrl_c;
         logic                  b_is_mmio_c;
         logic [31:0]           b_imm32_c;
@@ -557,6 +559,7 @@ module mosaic_chimera_emitter #(
         logic                  b_is_linmem_c;
         logic                  b_oob_c;
         logic [63:0]           b_ea_c;
+        logic [63:0]           b_br_rel_tgt_c;
         logic                  b_f0_zero_c;
         logic                  b_f1_zero_c;
         logic                  b_imm32_zero_c;
@@ -618,6 +621,8 @@ module mosaic_chimera_emitter #(
         // for fast SMT/k-induction + shallow carry tree).
         assign b_kind_c        = bank_rdata_q[3:0];
         assign b_use_imm_c     = bank_rdata_q[10];
+        assign b_ext_alu_c     = bank_rdata_q[13];
+        assign b_flag0_c       = bank_rdata_q[14];
         assign b_aux_ctrl_c    = bank_rdata_q[24:22];
         assign b_is_mmio_c     = bank_rdata_q[26];
         assign b_imm32_c       = bank_rdata_q[63:32];
@@ -627,15 +632,17 @@ module mosaic_chimera_emitter #(
         assign b_acc_bytes_c   = mem_access_bytes(b_aux_ctrl_c);
         assign b_static_off_c  = b_use_imm_c ? {32'd0, b_imm32_c} : lane_f1_q;
 
-        assign b_f0_plus_acc_c = {1'b0, lane_f0_q} + {59'd0, b_acc_bytes_c};
+        logic [63:0] b_eff_f0_off_c;
+        assign b_eff_f0_off_c  = (!stack_rat_en_i && !linmem_guard_en_i && bank_rdata_q[6]) ? 64'd0 : lane_f0_q;
+        assign b_f0_plus_acc_c = {1'b0, b_eff_f0_off_c} + {59'd0, b_acc_bytes_c};
         assign b_end66_c       = {1'b0, b_f0_plus_acc_c} + {2'b00, b_static_off_c};
         assign b_oob_c         = (b_is_linmem_c && linmem_guard_en_i && !MUT_SKIP_BOUNDS_CHECK)
                                  ? (!linmem_en_q || (b_acc_bytes_c == 6'd0) || (b_end66_c > {2'b00, linmem_limit_q}))
                                  : 1'b0;
 
-        // Effective address starts (linmem_base + f0) straight from FFs, parallel to static_off mux
-        assign b_off_sum_c      = lane_f0_q + b_static_off_c;
-        assign b_base_plus_f0_c = linmem_base_q + lane_f0_q;
+        // Effective address starts (linmem_base + eff_f0_off) straight from FFs, parallel to static_off mux
+        assign b_off_sum_c      = b_eff_f0_off_c + b_static_off_c;
+        assign b_base_plus_f0_c = linmem_base_q + b_eff_f0_off_c;
         assign b_ea_c           = b_base_plus_f0_c + b_static_off_c;
 
         assign tpl_rdata_w[b*64 +: 64]               = bank_rdata_q;
@@ -657,7 +664,9 @@ module mosaic_chimera_emitter #(
         assign p_zero_imm_w[b] = ((b_kind_c == TPL_REG_DIRECT) || !stack_rat_en_i)
                                    ? b_f1_zero_c
                                    : (b_use_imm_c ? b_f0_zero_c : b_imm32_zero_c);
+        assign b_br_rel_tgt_c  = lane_pc_q + (b_ext_alu_c ? {60'd0, lane_len_q} : 64'd0) + lane_f1_q;
         assign p_lane_imm_w[b*64 +: 64]              = b_is_linmem_c ? b_ea_c :
+                                                       ((b_kind_c == TPL_BRANCH) && b_flag0_c) ? b_br_rel_tgt_c :
                                                        ((b_kind_c == TPL_REG_DIRECT) || !stack_rat_en_i) ? lane_f1_q :
                                                        ((b_kind_c == TPL_PUSH_IMM) || b_use_imm_c)
                                                          ? lane_f0_q
@@ -700,6 +709,9 @@ module mosaic_chimera_emitter #(
     logic [EMIT_W-1:0]     l_mfirst_c;
     logic [EMIT_W-1:0]     l_mlast_c;
     logic [EMIT_W-1:0]     l_st_auth_c;
+    logic [EMIT_W-1:0]     l_pair_imm_c;
+    logic [EMIT_W-1:0]     l_post_zext_c;
+    logic [EMIT_W-1:0]     l_lane_sh32_c;
 
     logic [7:0]            trap_code_c;
     logic [63:0]           trap_pc_c;
@@ -1204,11 +1216,19 @@ module mosaic_chimera_emitter #(
                         end
                     end
                     TPL_PUSH_IMM: begin
-                        p_uop_delta_c[i]  = 2'd1;
-                        p_temp_delta_c[i] = 2'd1;
-                        lp_v              = !p_macro_cont_c[i] && !p_open_in_c[i];
-                        lp_lane_v         = SLOT_IDX_W'(i);
-                        lp_imm_ok_v       = (p_dom_c[i] == DOM_INT) && !p_macro_cont_c[i] && !p_open_in_c[i];
+                        if (stack_rat_en_i && (p_dom_c[i] == DOM_INT) && p_op_flag1_c[i]) begin
+                            // Generic 2-uop 128b pair constant push (field0 -> rd_lo, field1 -> rd_hi)
+                            p_uop_delta_c[i]  = 2'd2;
+                            p_temp_delta_c[i] = 2'd1;
+                            lp_v              = 1'b0;
+                            lp_imm_ok_v       = 1'b0;
+                        end else begin
+                            p_uop_delta_c[i]  = 2'd1;
+                            p_temp_delta_c[i] = 2'd1;
+                            lp_v              = !p_macro_cont_c[i] && !p_open_in_c[i];
+                            lp_lane_v         = SLOT_IDX_W'(i);
+                            lp_imm_ok_v       = (p_dom_c[i] == DOM_INT) && !p_macro_cont_c[i] && !p_open_in_c[i];
+                        end
                     end
                     TPL_STACK_OP: begin
                         if (stack_rat_en_i) begin
@@ -1249,13 +1269,31 @@ module mosaic_chimera_emitter #(
                             lp_v              = 1'b0;
                             lp_imm_ok_v       = 1'b0;
                         end else begin
-                            p_uop_delta_c[i]  = 2'd1;
-                            p_temp_delta_c[i] = (p_uses_stack_c[i] && p_push_en_c[i]) ? 2'd1 : 2'd0;
-                            lp_v              = p_uses_stack_c[i] && p_push_en_c[i] && !p_macro_cont_c[i] &&
-                                                (p_kind_c[i] != TPL_LINMEM_STORE) &&
-                                                (p_kind_c[i] != TPL_BRANCH);
-                            lp_lane_v         = SLOT_IDX_W'(i);
-                            lp_imm_ok_v       = 1'b0;
+                            if (!stack_rat_en_i && p_push_en_c[i] && p_is_ext_alu_c[i] && p_op_flag0_c[i] &&
+                                ((p_kind_c[i] == TPL_ALU) || (p_kind_c[i] == TPL_MULDIV) || (p_kind_c[i] == TPL_REG_DIRECT)) &&
+                                !p_is_sys_c[i] && !p_is_mmio_c[i]) begin
+                                // Generic 2-uop 32b zero-extension / MSB-index post-op in reg-direct mode
+                                p_uop_delta_c[i]  = 2'd2;
+                                p_temp_delta_c[i] = 2'd0;
+                                lp_v              = 1'b0;
+                                lp_imm_ok_v       = 1'b0;
+                            end else if (!stack_rat_en_i && p_push_en_c[i] && p_rd_aux6_c[i] && p_is_ext_alu_c[i] && !p_op_flag0_c[i] &&
+                                         (p_kind_c[i] == TPL_ALU) && !p_is_sys_c[i] && !p_is_mmio_c[i]) begin
+                                // Generic 3-uop 2-source conditional select via aux6 in reg-direct mode
+                                p_uop_delta_c[i]  = 2'd3;
+                                p_temp_delta_c[i] = 2'd0;
+                                lp_v              = 1'b0;
+                                lp_imm_ok_v       = 1'b0;
+                            end else begin
+                                p_uop_delta_c[i]  = 2'd1;
+                                p_temp_delta_c[i] = (p_uses_stack_c[i] && p_push_en_c[i]) ? 2'd1 : 2'd0;
+                                lp_v              = p_uses_stack_c[i] && p_push_en_c[i] && !p_macro_cont_c[i] &&
+                                                    (p_kind_c[i] != TPL_LINMEM_STORE) &&
+                                                    (p_kind_c[i] != TPL_BRANCH) &&
+                                                    !(stack_rat_en_i && (p_kind_c[i] == TPL_ALU) && p_op_flag1_c[i]);
+                                lp_lane_v         = SLOT_IDX_W'(i);
+                                lp_imm_ok_v       = 1'b0;
+                            end
                         end
                     end
                     default: ;
@@ -1510,6 +1548,9 @@ module mosaic_chimera_emitter #(
         l_mfirst_c     = '0;
         l_mlast_c      = '0;
         l_st_auth_c    = '0;
+        l_pair_imm_c   = '0;
+        l_post_zext_c  = '0;
+        l_lane_sh32_c  = '0;
 
         s_top0_v = 6'd0; s_top1_v = 6'd0; s_top2_v = 6'd0; d_top0_v = DOM_INT;
         rs1_v = 6'd0; rs2_v = 6'd0; rs3_v = 6'd0;
@@ -1561,10 +1602,13 @@ module mosaic_chimera_emitter #(
                                             (dom_v == DOM_VEC) ? UOP_VEC : UOP_ALU;
                         l_dom_c[i*2 +: 2] = dom_v;
                         l_rd_c[i*6 +: 6]  = dst_reg_v;
+                        l_tmp0_c[i*6 +: 6]= dst_reg_v ^ 6'b00_1000;
                         l_use_imm_c[i]    = 1'b1;
                         l_op_c[i*6 +: 6]  = (dom_v == DOM_FP || dom_v == DOM_VEC)
                                             ? native_op_v : mosaic_pkg::ALU_PASSB;
                         l_op_flag0_c[i]   = p_op_flag0_c[i];
+                        l_op_flag1_c[i]   = p_op_flag1_c[i];
+                        l_pair_imm_c[i]   = stack_rat_en_i && (dom_v == DOM_INT) && p_op_flag1_c[i];
                         l_aux_c[i*3 +: 3] = p_aux_ext_en_c[i] ? p_aux_ext_c[i] : aux_ctrl_v;
                         l_mfirst_c[i]     = !cur_open_v;
                         l_mlast_c[i]      = !macro_cont_v;
@@ -1741,6 +1785,22 @@ module mosaic_chimera_emitter #(
                                 l_mfirst_c[i]       = 1'b1;
                                 l_mlast_c[i]        = 1'b1;
                                 l_st_auth_c[i]      = p_side_eff_w[i];
+                            end else if (stack_rat_en_i && (kind_v == TPL_ALU) && p_op_flag1_c[i]) begin
+                                // Generic 128b pair 32-bit word-lane extract (field0[1]=hi_half, field0[0]=odd_word)
+                                l_cls_c[i*3 +: 3]   = UOP_ALU;
+                                l_dom_c[i*2 +: 2]   = DOM_INT;
+                                l_rd_c[i*6 +: 6]    = dst_reg_v;
+                                l_rs1_c[i*6 +: 6]   = s1_f0_w[i*64 + 1] ? (rs1_v ^ 6'b00_1000) : rs1_v;
+                                l_rs2_c[i*6 +: 6]   = 6'd0;
+                                l_rs3_c[i*6 +: 6]   = 6'd0;
+                                l_op_c[i*6 +: 6]    = s1_f0_w[i*64 + 0] ? mosaic_pkg::ALU_SRA : mosaic_pkg::ALU_ADDW;
+                                l_msz_c[i*3 +: 3]   = aux_ctrl_v;
+                                l_aux_c[i*3 +: 3]   = 3'd0;
+                                l_use_imm_c[i]      = 1'b1;
+                                l_imm_zero_c[i]     = !s1_f0_w[i*64 + 0];
+                                l_lane_sh32_c[i]    = s1_f0_w[i*64 + 0];
+                                l_mfirst_c[i]       = 1'b1;
+                                l_mlast_c[i]        = 1'b1;
                             end else begin
                                 l_cls_c[i*3 +: 3]   = uop_cls_v;
                                 l_dom_c[i*2 +: 2]   = dom_v;
@@ -1764,6 +1824,14 @@ module mosaic_chimera_emitter #(
                                 l_rd_aux6_c[i]      = p_rd_aux6_c[i];
                                 l_op_flag0_c[i]     = p_op_flag0_c[i];
                                 l_op_flag1_c[i]     = p_op_flag1_c[i];
+                                l_post_zext_c[i]    = !stack_rat_en_i && push_en_v && p_is_ext_alu_c[i] && p_op_flag0_c[i] &&
+                                                      ((kind_v == TPL_ALU) || (kind_v == TPL_MULDIV) || (kind_v == TPL_REG_DIRECT)) &&
+                                                      !p_is_sys_c[i] && !p_is_mmio_c[i];
+                                if (!stack_rat_en_i && push_en_v && p_rd_aux6_c[i] && p_is_ext_alu_c[i] && !p_op_flag0_c[i] &&
+                                    (kind_v == TPL_ALU) && !p_is_sys_c[i] && !p_is_mmio_c[i]) begin
+                                    l_tmp0_c[i*6 +: 6] = l_aux_c[i*3 + 2] ? 6'd6 : 6'd29;
+                                    l_tmp1_c[i*6 +: 6] = l_aux_c[i*3 + 2] ? 6'd7 : 6'd30;
+                                end
                                 l_mfirst_c[i]       = !cur_open_v;
                                 l_mlast_c[i]        = !macro_cont_v;
                                 l_st_auth_c[i]      = p_side_eff_w[i] && !macro_cont_v;
@@ -1911,6 +1979,10 @@ module mosaic_chimera_emitter #(
         logic                  mf_c;
         logic                  ml_c;
         logic                  sa_c;
+        logic                  pimm_c;
+        logic                  pzext_c;
+        logic                  sh32_c;
+        logic [63:0]           f1_val_c;
 
         assign s_c   = slot_src_c[k*SLOT_IDX_W +: SLOT_IDX_W];
         assign sub_c = slot_sub_c[k*2 +: 2];
@@ -1948,6 +2020,10 @@ module mosaic_chimera_emitter #(
             mf_c   = 1'b0;
             ml_c   = 1'b0;
             sa_c   = 1'b0;
+            pimm_c = 1'b0;
+            pzext_c = 1'b0;
+            sh32_c  = 1'b0;
+            f1_val_c = 64'd0;
 
             for (int unsigned i = 0; i < EMIT_W; i = i + 1) begin
                 if (s_c == SLOT_IDX_W'(i)) begin
@@ -1966,9 +2042,12 @@ module mosaic_chimera_emitter #(
                     pc_c   = s1_pc_w[i*64 +: 64];
                     glen_c = s1_len_w[i*4 +: 4];
                     vhint_c = s1_vhint_w[i*8 +: 8];
-                    imm_c  = l_imm_zero_c[i] ? 64'd0
+                    sh32_c  = l_lane_sh32_c[i];
+                    f1_val_c = s1_f1_w[i*64 +: 64];
+                    imm_c  = sh32_c ? 64'd32
+                           : (l_imm_zero_c[i] ? 64'd0
                            : ((i > 0 && l_imm_prev_c[i]) ? s1_f0_w[((i > 0) ? (i - 1) : 0)*64 +: 64]
-                                                         : p_lane_imm_w[i*64 +: 64]);
+                                                         : p_lane_imm_w[i*64 +: 64]));
                     uimm_c = l_use_imm_c[i];
                     amo_c  = l_is_amo_c[i];
                     aq_c   = l_amo_aq_c[i];
@@ -1985,30 +2064,98 @@ module mosaic_chimera_emitter #(
                     mf_c   = l_mfirst_c[i];
                     ml_c   = l_mlast_c[i];
                     sa_c   = l_st_auth_c[i];
+                    pimm_c = l_pair_imm_c[i];
+                    pzext_c = l_post_zext_c[i];
                 end
             end
 
-            // Refine multi-uop internal expansions (CoW2 / Zicond3) with zero 64b imm mux
+            // Refine multi-uop internal expansions (CoW2 / PairImm2 / PostZext2 / Zicond3)
             if (em_c == LEMIT_COW2) begin
-                imm_c  = 64'd0;
-                uimm_c = 1'b0;
-                if (sub_c == 2'd1) begin
-                    // Uop 0 of CoW: save old local (rd_c) into tmp0_c
-                    rs2_c = (dom_c == DOM_FP) ? rd_c : 6'd0;
-                    rs1_c = rd_c;
-                    rd_c  = tmp0_c;
-                    ml_c  = 1'b0;
+                if (pimm_c) begin
+                    if (sub_c == 2'd1) begin
+                        // Uop 0 of 128b pair push: lo64 -> rd_c
+                        ml_c = 1'b0;
+                    end else begin
+                        // Uop 1 of 128b pair push: hi64 -> tmp0_c (rd_c ^ 8)
+                        rd_c  = tmp0_c;
+                        imm_c = f1_val_c;
+                        mf_c  = 1'b0;
+                    end
+                end else if (pzext_c) begin
+                    if (sub_c == 2'd1) begin
+                        // Uop 0: primary 32b / leading-zero op (writes rd_c & optional aux6)
+                        ml_c = 1'b0;
+                    end else begin
+                        // Uop 1: generic 32b zero-extend (add.uw rd, rd, x0) or MSB-index invert (xor 31/63)
+                        cls_c  = UOP_ALU;
+                        dom_c  = DOM_INT;
+                        rs1_c  = rd_c;
+                        rs2_c  = 6'd0;
+                        rs3_c  = 6'd0;
+                        waux_c = 1'b0;
+                        raux_c = 1'b0;
+                        mf_c   = 1'b0;
+                        ml_c   = 1'b1;
+                        if (aux_c == 3'd1) begin
+                            imm_c  = (op_c == mosaic_pkg::ALU_CLZW) ? 64'd31 : 64'd63;
+                            op_c   = mosaic_pkg::ALU_XOR;
+                            uimm_c = 1'b1;
+                        end else begin
+                            op_c   = mosaic_pkg::ALU_ADD_UW;
+                            uimm_c = 1'b0;
+                            imm_c  = 64'd0;
+                        end
+                    end
                 end else begin
-                    // Uop 1 of CoW: write TOS (rs1_c) into local (rd_c)
-                    rs2_c = (dom_c == DOM_FP) ? rs1_c : 6'd0;
-                    mf_c  = 1'b0;
+                    imm_c  = 64'd0;
+                    uimm_c = 1'b0;
+                    if (sub_c == 2'd1) begin
+                        // Uop 0 of CoW: save old local (rd_c) into tmp0_c
+                        rs2_c = (dom_c == DOM_FP) ? rd_c : 6'd0;
+                        rs1_c = rd_c;
+                        rd_c  = tmp0_c;
+                        ml_c  = 1'b0;
+                    end else begin
+                        // Uop 1 of CoW: write TOS (rs1_c) into local (rd_c)
+                        rs2_c = (dom_c == DOM_FP) ? rs1_c : 6'd0;
+                        mf_c  = 1'b0;
+                    end
                 end
             end else if (em_c == LEMIT_ZIC3) begin
                 cls_c  = UOP_ALU;
                 dom_c  = DOM_INT;
                 imm_c  = 64'd0;
                 uimm_c = 1'b0;
-                if (sub_c == 2'd1) begin
+                ext_c  = 1'b0;
+                if (raux_c) begin
+                    if (sub_c == 2'd1) begin
+                        // Uop 0: select rs1 when aux6[3] matches !aux_c[0]
+                        op_c   = aux_c[0] ? mosaic_pkg::ALU_CZERO_EQZ : mosaic_pkg::ALU_CZERO_NEZ;
+                        rd_c   = tmp0_c;
+                        rs2_c  = 6'd0;
+                        rs3_c  = 6'd0;
+                        raux_c = 1'b1;
+                        ml_c   = 1'b0;
+                    end else if (sub_c == 2'd2) begin
+                        // Uop 1: select rs2 when aux6[3] matches aux_c[0]
+                        op_c   = aux_c[0] ? mosaic_pkg::ALU_CZERO_NEZ : mosaic_pkg::ALU_CZERO_EQZ;
+                        rd_c   = tmp1_c;
+                        rs1_c  = rs2_c;
+                        rs2_c  = 6'd0;
+                        rs3_c  = 6'd0;
+                        raux_c = 1'b1;
+                        mf_c   = 1'b0;
+                        ml_c   = 1'b0;
+                    end else begin
+                        // Uop 2: combine disjoint conditional arms into rd
+                        op_c   = mosaic_pkg::ALU_OR;
+                        rs1_c  = tmp0_c;
+                        rs2_c  = tmp1_c;
+                        rs3_c  = 6'd0;
+                        raux_c = 1'b0;
+                        mf_c   = 1'b0;
+                    end
+                end else if (sub_c == 2'd1) begin
                     // Uop 0: czero.eqz tmp0, v1(rs1), cond(rs3)
                     op_c  = mosaic_pkg::ALU_CZERO_EQZ;
                     rd_c  = tmp0_c;

@@ -108,18 +108,30 @@ def lower_pack_with_std_fixes() -> dict:
     )
     # 4) Fix p_memarg ParseVM program: route `align` to field[2] (NOT field[0]!) so
     #    field[0] stays 0 and b_ea_c = linmem_base + 0 + offset for ALL LLVM natural alignments
-    #    (align=0/1/2/3/4) without adding align bytes to the linear memory address!
+    #    (align=0/1/2/3/4) without adding align bytes to the linear memory address,
+    #    while strictly preserving cmode[2]=1 (strict LEB128 terminal unused-bit check)!
     pvm_prog = list(hw["parsevm_prog"])
+    leb_meta = [dict(e) for e in hw.get("leb_metadata", [])]
+    p_memarg_pc = hw.get("parsevm_entries", {}).get("p_memarg", -1)
     for i, insn in enumerate(pvm_prog):
-        # Identify p_memarg pair: VARINT7 dst=0 cmode=8 followed by VARINT7 dst=1 cmode=8
         op0 = insn & 0xF
         dst0 = (insn >> 4) & 0x3
         cm0 = (insn >> 20) & 0xF
-        if op0 == wb.PVM_VARINT7 and dst0 == 0 and cm0 == 0b1000 and i + 1 < len(pvm_prog):
+        if (p_memarg_pc >= 0 and i == p_memarg_pc) or (
+            i >= 38 and op0 == wb.PVM_VARINT7 and dst0 == 0 and (cm0 & 0b1011) == 0b1000 and i + 1 < len(pvm_prog)
+        ):
             n_insn = pvm_prog[i + 1]
-            if (n_insn & 0xF) == wb.PVM_VARINT7 and ((n_insn >> 4) & 0x3) == 1 and ((n_insn >> 20) & 0xF) == 0b1000:
-                pvm_prog[i] = wb.pack_pvm_insn(wb.PVM_VARINT7, dst=2, cmode=0b1000)
+            if (n_insn & 0xF) == wb.PVM_VARINT7 and ((n_insn >> 4) & 0x3) == 1 and ((n_insn >> 20) & 0b1011) == 0b1000:
+                new_word = wb.pack_pvm_insn(wb.PVM_VARINT7, dst=2, cmode=(cm0 | 0b0100))
+                pvm_prog[i] = new_word
+                for rec in leb_meta:
+                    if rec["pc"] == i:
+                        rec["dst"] = 2
+                        rec["strict_end"] = True
+                        rec["hw_word"] = f"0x{new_word:016x}"
+                break
     hw["parsevm_prog"] = pvm_prog
+    hw["leb_metadata"] = leb_meta
 
     # 5) Tag multi-uop & structured-CF templates with R01 pack metadata bits (zero RTL opcodes!):
     #    * T_SELECT (3-uop Zicond AtomicMacro) & structured CF opcodes (0x02..0x11):

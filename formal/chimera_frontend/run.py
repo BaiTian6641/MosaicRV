@@ -14,22 +14,30 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-SUITES = ("native_decode", "fetch_boundary", "wasm_pack", "leb_window")
-# A changed design can make a known failure disappear. Review and convert it to
-# an ordinary regression. A different failing assertion is never an accepted result.
+SUITES = ("native_decode", "fetch_boundary", "wasm_pack", "leb_window", "multi_isa_packs")
+# Both conformance failures (`wasm_pack.strict_conformance` and `fetch_boundary.fd_advance`)
+# are now CLOSED and converted to normal PASS regressions. Only the two deliberate
+# sensitivity mutations remain expected FAILs (proving mutation detection is live).
 FAILURES = {
     ("native_decode", "mutation"): ("mutation", "assert(d.alu_op == mosaic_pkg::ALU_ADD && d.imm == imm_i)"),
     ("wasm_pack", "mode_mutation"): ("mutation", "if (mode_key != 1 || avail < meta[5:1]) assert(reject)"),
-    ("wasm_pack", "strict_conformance"): ("conformance", "if (malformed) assert(reject)"),
-    ("fetch_boundary", "fd_advance"): ("conformance", "assert(pc == start_pc + 16)"),
 }
 INPUTS = [
-    "rtl/core/" + name + ".sv" for name in ("mosaic_core", "mosaic_fetch", "mosaic_decoder",
-    "mosaic_pkg", "mosaic_chimera_vm_fetch", "mosaic_chimera_parsevm", "mosaic_chimera_v2_fe",
-    "mosaic_chimera_v25_fe")
-] + ["spec/chimera_idl.json", "tools/chimera/pack_compiler.py", "tools/chimera/wasm_benchmarks.py",
-     "tools/chimera/emit_wasm_std_chimera_header.py"] + [
-     f"tools/chimera/packs/{name}.json" for name in ("wasm_core_v1", "risc64_fixed32_v2", "cisc_varlen_reg_v2")]
+    "rtl/core/" + name + ".sv" for name in (
+        "mosaic_core", "mosaic_fetch", "mosaic_decoder", "mosaic_pkg",
+        "mosaic_chimera_vm_fetch", "mosaic_chimera_parsevm", "mosaic_chimera_emitter",
+        "mosaic_chimera_v2_fe", "mosaic_chimera_v25_fe", "mosaic_chimera_top")
+] + [
+    "spec/chimera_idl.json",
+    "tools/chimera/pack_compiler.py",
+    "tools/chimera/wasm_benchmarks.py",
+    "tools/chimera/emit_wasm_std_chimera_header.py",
+    "tools/chimera/multi_isa_packs.py",
+] + [
+    f"tools/chimera/packs/{name}.json" for name in (
+        "wasm_core_v1", "risc64_fixed32_v2", "cisc_varlen_reg_v2",
+        "x86_64_modern_v1", "aarch64_v82a_v1")
+]
 
 
 def capture(args, cwd=ROOT, data=None):

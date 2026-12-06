@@ -1,0 +1,59 @@
+[tasks]
+x86_nop: x86 s0
+x86_bsr32: x86 s1
+x86_bsr64: x86 s2
+x86_lzcnt32: x86 s3
+x86_evex: x86 s4
+x86_witness: x86 s0 witness
+a64_nop: a64 s0
+a64_add_reg: a64 s1
+a64_add_imm: a64 s2
+a64_sp_imm: a64 s3
+a64_xzr_reg: a64 s4
+a64_cmp_sp: a64 s5
+a64_witness: a64 s0 witness
+
+[options]
+~witness: mode bmc
+witness: mode cover
+x86_nop: depth 15
+x86_bsr32: depth 78
+x86_bsr64: depth 78
+x86_lzcnt32: depth 78
+x86_evex: depth 41
+x86_witness: depth 15
+a64_nop: depth 20
+a64_add_reg: depth 81
+a64_add_imm: depth 59
+a64_sp_imm: depth 57
+a64_xzr_reg: depth 73
+a64_cmp_sp: depth 59
+a64_witness: depth 20
+
+[engines]
+~witness: abc bmc3
+witness: smtbmc z3
+
+[script]
+--pycode-begin--
+import os
+output("plugin -i " + os.environ.get("YOSYS_SLANG_SO", "slang"))
+defs = (" -DX86_MODE" if "x86" in tags else "") + (" -DWITNESS" if "witness" in tags else "")
+output(f"read_slang --single-unit -I. --top multi_isa_packs{defs} mosaic_chimera_parsevm.sv multi_isa_packs.sv")
+--pycode-end--
+prep -top multi_isa_packs
+
+[files]
+rtl/core/mosaic_chimera_parsevm.sv
+formal/chimera_frontend/multi_isa_packs.sv
+
+[file case_image.svh]
+--pycode-begin--
+import runpy, sys
+sys.dont_write_bytecode = True
+mod = runpy.run_path("formal/chimera_frontend/multi_isa_image.py")
+sel = next((i for i in range(6) if f"s{i}" in tags), 0)
+fn = mod["generate_x86"] if "x86" in tags else mod["generate_a64"]
+for line in fn(sel):
+    output(line)
+--pycode-end--

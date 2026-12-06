@@ -5,6 +5,7 @@ mode_mutation
 const_values
 const_witness
 strict_conformance
+sleb64_unified
 
 [options]
 mode bmc
@@ -15,7 +16,6 @@ fast_witness: depth 10
 mode_mutation: expect fail
 mode_mutation: depth 10
 const_witness: mode cover
-strict_conformance: expect fail
 
 [engines]
 smtbmc z3
@@ -31,6 +31,7 @@ mode_mutation: read_slang --single-unit -I. --top wasm_pack -DFAST -DMOSAIC_CHIM
 const_values: read_slang --single-unit -I. --top wasm_pack mosaic_chimera_parsevm.sv wasm_pack.sv
 const_witness: read_slang --single-unit -I. --top wasm_pack mosaic_chimera_parsevm.sv wasm_pack.sv
 strict_conformance: read_slang --single-unit -I. --top wasm_pack -DCONFORM mosaic_chimera_parsevm.sv wasm_pack.sv
+sleb64_unified: read_slang --single-unit -I. --top wasm_pack -DCONFORM -DSLEB64_UNIFIED mosaic_chimera_parsevm.sv wasm_pack.sv
 prep -flatten -top wasm_pack
 
 [files]

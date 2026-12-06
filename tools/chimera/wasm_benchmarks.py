@@ -323,6 +323,14 @@ class WasmCodeBuilder:
     def v128_store(self, offset: int = 0, align: int = 4) -> "WasmCodeBuilder":
         return self.op(0xFD).raw(uleb128(0x0B)).memarg(align, offset)
 
+    def v128_const(self, raw16: bytes) -> "WasmCodeBuilder":
+        assert len(raw16) == 16
+        return self.op(0xFD).raw(uleb128(0x0C)).raw(raw16)
+
+    def i32x4_extract_lane(self, lane: int) -> "WasmCodeBuilder":
+        assert 0 <= lane <= 3
+        return self.op(0xFD).raw(uleb128(0x1B)).raw(bytes([lane]))
+
     def i32x4_splat(self) -> "WasmCodeBuilder":
         return self.op(0xFD).raw(uleb128(0x11))
 
@@ -962,6 +970,16 @@ class WasmRefInterpreter:
                     base = i32_u(stack.pop())
                     ea = self._check_bounds(base, off, 16, op_pc)
                     struct.pack_into("<4I", self.mem, ea, *v)
+                elif sub == 0x0C:  # v128.const
+                    if pc + 16 > len(code):
+                        raise WasmTrap("TRUNCATED_V128_CONST", op_pc, pc)
+                    stack.append(struct.unpack_from("<4I", code, pc))
+                    pc += 16
+                elif sub == 0x1B:  # i32x4.extract_lane
+                    lane = code[pc]
+                    pc += 1
+                    v = stack.pop()
+                    stack.append(i32_u(v[lane & 3]))
                 elif sub == 0x11:  # i32x4.splat
                     s = i32_u(stack.pop())
                     stack.append((s, s, s, s))
@@ -1784,6 +1802,8 @@ PVM_SET_LEN = 7
 PVM_ACCEPT = 8
 PVM_REJECT = 9
 PVM_VARINT7 = 10
+PVM_VARINT7_S = 11
+PVM_PEEK_LE = 12
 
 
 def pack_emitter_tpl_word(
@@ -1887,6 +1907,12 @@ def lower_emitter_template(tname: str, tspec: Dict[str, Any]) -> Tuple[int, bool
     if okind == "fold_ternop" and rop == "ALU_CZERO_EQZ":
         return pack_emitter_tpl_word(TPL_STACK_OP, dom=DOM_INT, native_op=STK_SELECT), False, False
     if okind == "stack_push":
+        if rop == "RVV_VCONST_128":
+            # 128-bit immediate pair push (lo64 -> tmp0, hi64 -> tmp1 via generic flag1=1)
+            return pack_emitter_tpl_word(
+                TPL_PUSH_IMM, dom=DOM_INT, push_en=True, use_imm=True,
+                flag1=True, native_op=15
+            ), True, False
         dom = DOM_FP if ucls == "UOP_FP" else (DOM_VEC if ucls == "UOP_VEC" else DOM_INT)
         nop = RVA23_FP_OPS.get(rop, 15) if dom == DOM_FP else (RVA23_VEC_OPS.get(rop, 11) if dom == DOM_VEC else 15)
         f0 = (width == "32b")
@@ -1931,6 +1957,11 @@ def lower_emitter_template(tname: str, tspec: Dict[str, Any]) -> Tuple[int, bool
         ), False, True
 
     if ucls == "UOP_ALU":
+        if tname == "T_I32X4_EXTRACT_LANE":
+            return pack_emitter_tpl_word(
+                TPL_ALU, dom=DOM_INT, pop_cnt=1, push_en=True,
+                flag0=True, flag1=True, native_op=RVA23_ALU_OPS["ALU_ADDW"]
+            ), True, False
         alu_op = RVA23_ALU_OPS.get(rop, 0)
         is_ext = rop in ("ALU_SEQZ", "ALU_SEQ", "ALU_SNE", "ALU_SGT", "ALU_SGTU",
                          "ALU_SLE", "ALU_SLEU", "ALU_SGE", "ALU_SGEU")
@@ -2011,55 +2042,100 @@ def lower_pack_to_hw_cfg(pack_path: str = DEFAULT_PACK_PATH, mode_val_override: 
         return pc0
 
     # Root at PC=0: handles Tier-3 multi-byte LEB128 fallback for 0xFD/0xFE memargs
-    # (when byte2/byte3 has LEB128 continuation bit 0x80 set and misses Tier-2 CAM).
+    # (when byte2/byte3 has LEB128 continuation bit 0x80 set and misses Tier-2 CAM)
+    # plus 0xFD 0x1B (i32x4.extract_lane) and 0xFD 0x0C (18-byte v128.const fallback).
     tid_v128_ld = tpl_meta["T_V128_LOAD"][0]
     tid_v128_st = tpl_meta["T_V128_STORE"][0]
+    tid_v128_const = tpl_meta["T_V128_CONST"][0]
+    tid_v128_ext_i32 = tpl_meta["T_I32X4_EXTRACT_LANE"][0]
     f3_v128_ld = (tid_v128_ld & 0xFF) | (1 << 8) | (1 << 16) | (1 << 17)
     f3_v128_st = (tid_v128_st & 0xFF) | (1 << 8) | (1 << 16) | (1 << 17)
+    f3_v128_const = (tid_v128_const & 0xFF) | (1 << 8) | (1 << 16) | (1 << 18)
+    f3_v128_ext_i32 = (tid_v128_ext_i32 & 0xFF) | (1 << 8) | (1 << 16) | (1 << 18)
+    root_mode_imm = ((mode_val_override & 0xFF) << 16) | 0xFF
     add_pvm("root", [
-        pack_pvm_insn(PVM_PEEK, dst=0, off=0, wid=2, cmode=1),           # PC 0: peek 2B prefix
-        pack_pvm_insn(PVM_TEST_MASK, src=0, cmode=3, imm32=0x000000FD),  # PC 1: v128.load?
-        pack_pvm_insn(PVM_BRANCH_FWD, cmode=1, aux8=4),                  # PC 2: -> PC 6
-        pack_pvm_insn(PVM_TEST_MASK, src=0, cmode=3, imm32=0x00000BFD),  # PC 3: v128.store?
-        pack_pvm_insn(PVM_BRANCH_FWD, cmode=1, aux8=8),                  # PC 4: -> PC 12
-        pack_pvm_insn(PVM_REJECT, aux8=1),                               # PC 5: reject unknown
-        # PC 6..11: multi-byte LEB128 v128.load
+        pack_pvm_insn(PVM_TEST_MASK, src=0, cmode=2, imm32=root_mode_imm), # PC 0: mode_key check (0B needed)
+        pack_pvm_insn(PVM_BRANCH_FWD, cmode=2, aux8=13),                  # PC 1: !mode_ok -> PC 14 (reject)
+        pack_pvm_insn(PVM_PEEK, dst=0, off=0, wid=1, cmode=1),            # PC 2: peek 1B opcode first
+        pack_pvm_insn(PVM_TEST_MASK, src=0, cmode=3, imm32=0x000000FD),   # PC 3: 0xFD prefix?
+        pack_pvm_insn(PVM_BRANCH_FWD, cmode=2, aux8=10),                  # PC 4: !0xFD -> PC 14 (1B reject)
+        pack_pvm_insn(PVM_PEEK, dst=0, off=0, wid=2, cmode=1),            # PC 5: peek 2B prefix
+        pack_pvm_insn(PVM_TEST_MASK, src=0, cmode=3, imm32=0x000000FD),   # PC 6: v128.load?
+        pack_pvm_insn(PVM_BRANCH_FWD, cmode=1, aux8=8),                   # PC 7: -> PC 15
+        pack_pvm_insn(PVM_TEST_MASK, src=0, cmode=3, imm32=0x00000BFD),   # PC 8: v128.store?
+        pack_pvm_insn(PVM_BRANCH_FWD, cmode=1, aux8=12),                  # PC 9: -> PC 21
+        pack_pvm_insn(PVM_TEST_MASK, src=0, cmode=3, imm32=0x00000CFD),   # PC 10: v128.const?
+        pack_pvm_insn(PVM_BRANCH_FWD, cmode=1, aux8=16),                  # PC 11: -> PC 27
+        pack_pvm_insn(PVM_TEST_MASK, src=0, cmode=3, imm32=0x00001BFD),   # PC 12: i32x4.extract_lane?
+        pack_pvm_insn(PVM_BRANCH_FWD, cmode=1, aux8=24),                  # PC 13: -> PC 37
+        pack_pvm_insn(PVM_REJECT, aux8=1),                                # PC 14: reject unknown
+        # PC 10..15: multi-byte strict LEB128 v128.load
         pack_pvm_insn(PVM_CONSUME, aux8=2),
-        pack_pvm_insn(PVM_VARINT7, dst=0, cmode=0b1000),
-        pack_pvm_insn(PVM_VARINT7, dst=1, cmode=0b1000),
+        pack_pvm_insn(PVM_VARINT7, dst=0, cmode=0b1100),
+        pack_pvm_insn(PVM_VARINT7, dst=1, cmode=0b1100),
         pack_pvm_insn(PVM_SET_FIELD, dst=3, cmode=1, imm32=f3_v128_ld),
         pack_pvm_insn(PVM_SET_LEN, cmode=1),
         pack_pvm_insn(PVM_ACCEPT, cmode=0, aux8=0),
-        # PC 12..17: multi-byte LEB128 v128.store
+        # PC 16..21: multi-byte strict LEB128 v128.store
         pack_pvm_insn(PVM_CONSUME, aux8=2),
-        pack_pvm_insn(PVM_VARINT7, dst=0, cmode=0b1000),
-        pack_pvm_insn(PVM_VARINT7, dst=1, cmode=0b1000),
+        pack_pvm_insn(PVM_VARINT7, dst=0, cmode=0b1100),
+        pack_pvm_insn(PVM_VARINT7, dst=1, cmode=0b1100),
         pack_pvm_insn(PVM_SET_FIELD, dst=3, cmode=1, imm32=f3_v128_st),
         pack_pvm_insn(PVM_SET_LEN, cmode=1),
         pack_pvm_insn(PVM_ACCEPT, cmode=0, aux8=0),
+        # PC 22..31: 18-byte v128.const (root fallback: CONSUME 2 + 2x8B across windows)
+        pack_pvm_insn(PVM_CONSUME, aux8=2),
+        pack_pvm_insn(PVM_PEEK_LE, dst=0, wid=8, cmode=0b0100),
+        pack_pvm_insn(PVM_CONSUME, aux8=8),
+        pack_pvm_insn(PVM_PEEK_LE, dst=1, wid=8, cmode=0b0100),
+        pack_pvm_insn(PVM_CONSUME, aux8=8),
+        pack_pvm_insn(PVM_SET_FIELD, dst=0, src=0, cmode=0),
+        pack_pvm_insn(PVM_SET_FIELD, dst=1, src=1, cmode=0),
+        pack_pvm_insn(PVM_SET_FIELD, dst=3, cmode=1, imm32=f3_v128_const),
+        pack_pvm_insn(PVM_SET_LEN, cmode=1),
+        pack_pvm_insn(PVM_ACCEPT, cmode=0, aux8=0),
+        # PC 32..38: 3-byte i32x4.extract_lane (FD 1B <lane>)
+        pack_pvm_insn(PVM_CONSUME, aux8=2),
+        pack_pvm_insn(PVM_PEEK, dst=0, off=0, wid=1, cmode=0),
+        pack_pvm_insn(PVM_CONSUME, aux8=1),
+        pack_pvm_insn(PVM_SET_FIELD, dst=0, src=0, cmode=0),
+        pack_pvm_insn(PVM_SET_FIELD, dst=3, cmode=1, imm32=f3_v128_ext_i32),
+        pack_pvm_insn(PVM_SET_LEN, cmode=1),
+        pack_pvm_insn(PVM_ACCEPT, cmode=0, aux8=0),
+    ])
+
+    # CAM->VM entry for fd_v128_const (enters with ptr_q=2; writes field0, field1, and field3=f3_v128_const)
+    add_pvm("p_fd_const128", [
+        pack_pvm_insn(PVM_PEEK_LE, dst=0, wid=8, cmode=0b1100),
+        pack_pvm_insn(PVM_CONSUME, aux8=8),
+        pack_pvm_insn(PVM_PEEK_LE, dst=1, wid=8, cmode=0b1100),
+        pack_pvm_insn(PVM_CONSUME, aux8=8),
+        pack_pvm_insn(PVM_SET_FIELD, dst=3, cmode=1, imm32=f3_v128_const),
+        pack_pvm_insn(PVM_SET_LEN, cmode=1),
+        pack_pvm_insn(PVM_ACCEPT, cmode=0, aux8=(tid_v128_const & 0x3F)),
     ])
 
     # Helper entry points matching wasm_core_v1.json parse_entry labels!
     # Notice: when LUT sets to_vm=1 with lut_len=1, parsevm enters with ptr_q=1 and
     # field_q[3] already holding {is_linmem, force_break, 7'd0, 1'b1, tpl_id[7:0]}!
-    # PVM_VARINT7 cmode: bit0=signed, bit1=is64, bit2=strict, bit3=to_field
+    # PVM_VARINT7 cmode: bit0=signed, bit1=is64, bit2=strict(1!), bit3=to_field
     add_pvm("p_blocktype", [
-        pack_pvm_insn(PVM_VARINT7, dst=0, cmode=0b1001),  # signed 32b LEB128 -> acc[0] & field[0]
+        pack_pvm_insn(PVM_VARINT7, dst=0, cmode=0b1101),  # strict signed 32b LEB128 -> acc[0] & field[0]
         pack_pvm_insn(PVM_SET_LEN, cmode=1),              # len = ptr_q
         pack_pvm_insn(PVM_ACCEPT, cmode=0, aux8=0),
     ])
     add_pvm("p_uleb32", [
-        pack_pvm_insn(PVM_VARINT7, dst=0, cmode=0b1000),  # unsigned 32b LEB128 -> field[0]
+        pack_pvm_insn(PVM_VARINT7, dst=0, cmode=0b1100),  # strict unsigned 32b LEB128 -> field[0]
         pack_pvm_insn(PVM_SET_LEN, cmode=1),
         pack_pvm_insn(PVM_ACCEPT, cmode=0, aux8=0),
     ])
     add_pvm("p_sleb32", [
-        pack_pvm_insn(PVM_VARINT7, dst=0, cmode=0b1001),  # signed 32b LEB128 -> field[0]
+        pack_pvm_insn(PVM_VARINT7, dst=0, cmode=0b1101),  # strict signed 32b LEB128 -> field[0]
         pack_pvm_insn(PVM_SET_LEN, cmode=1),
         pack_pvm_insn(PVM_ACCEPT, cmode=0, aux8=0),
     ])
     add_pvm("p_sleb64", [
-        pack_pvm_insn(PVM_VARINT7, dst=0, cmode=0b1011),  # signed 64b LEB128 -> field[0]
+        pack_pvm_insn(PVM_VARINT7, dst=0, cmode=0b1111),  # strict signed 64b LEB128 -> field[0]
         pack_pvm_insn(PVM_SET_LEN, cmode=1),
         pack_pvm_insn(PVM_ACCEPT, cmode=0, aux8=0),
     ])
@@ -2078,8 +2154,8 @@ def lower_pack_to_hw_cfg(pack_path: str = DEFAULT_PACK_PATH, mode_val_override: 
         pack_pvm_insn(PVM_ACCEPT, cmode=0, aux8=0),
     ])
     add_pvm("p_memarg", [
-        pack_pvm_insn(PVM_VARINT7, dst=0, cmode=0b1000),  # align -> field[0]
-        pack_pvm_insn(PVM_VARINT7, dst=1, cmode=0b1000),  # offset -> field[1]
+        pack_pvm_insn(PVM_VARINT7, dst=0, cmode=0b1100),  # strict align -> field[0]
+        pack_pvm_insn(PVM_VARINT7, dst=1, cmode=0b1100),  # strict offset -> field[1]
         pack_pvm_insn(PVM_SET_LEN, cmode=1),
         pack_pvm_insn(PVM_ACCEPT, cmode=0, aux8=0),
     ])
@@ -2091,18 +2167,19 @@ def lower_pack_to_hw_cfg(pack_path: str = DEFAULT_PACK_PATH, mode_val_override: 
         pack_pvm_insn(PVM_ACCEPT, cmode=0, aux8=0),
     ])
     add_pvm("p_br_table", [
-        pack_pvm_insn(PVM_VARINT7, dst=0, cmode=0b1000),
+        pack_pvm_insn(PVM_VARINT7, dst=0, cmode=0b1100),
+        pack_pvm_insn(PVM_CONSUME, dst=2, src=0, cmode=0b0110, aux8=1),
         pack_pvm_insn(PVM_SET_LEN, cmode=1),
         pack_pvm_insn(PVM_ACCEPT, cmode=0, aux8=0),
     ])
     add_pvm("p_call_indirect", [
-        pack_pvm_insn(PVM_VARINT7, dst=0, cmode=0b1000),
-        pack_pvm_insn(PVM_VARINT7, dst=1, cmode=0b1000),
+        pack_pvm_insn(PVM_VARINT7, dst=0, cmode=0b1100),
+        pack_pvm_insn(PVM_VARINT7, dst=1, cmode=0b1100),
         pack_pvm_insn(PVM_SET_LEN, cmode=1),
         pack_pvm_insn(PVM_ACCEPT, cmode=0, aux8=0),
     ])
     add_pvm("p_select_t", [
-        pack_pvm_insn(PVM_VARINT7, dst=0, cmode=0b1000),
+        pack_pvm_insn(PVM_VARINT7, dst=0, cmode=0b1100),
         pack_pvm_insn(PVM_CONSUME, aux8=1),
         pack_pvm_insn(PVM_SET_LEN, cmode=1),
         pack_pvm_insn(PVM_ACCEPT, cmode=0, aux8=0),
@@ -2163,6 +2240,9 @@ def lower_pack_to_hw_cfg(pack_path: str = DEFAULT_PACK_PATH, mode_val_override: 
         tname = rule["template"]
         tid, brk, is_lm = tpl_meta[tname]
         desc64 = 0
+        cam_to_vm = 0
+        cam_vm_pc = 0
+        solo_before = (tname in ("T_V128_CONST", "T_I32X4_EXTRACT_LANE"))
         if rule.get("parse_entry") in ("p_fd_memarg", "p_fe_memarg"):
             # Fast 1-cycle CAM match ONLY when align<128 and offset<128 (MSB==0 on bytes 2,3);
             # multi-byte LEB128 memargs cleanly miss CAM and fall into Tier-3 LEB128 ParseVM!
@@ -2172,9 +2252,15 @@ def lower_pack_to_hw_cfg(pack_path: str = DEFAULT_PACK_PATH, mode_val_override: 
             d1 = pack_desc16(24, 7, False, 1)
             desc64 = d0 | (d1 << 16)
             ilen = 4
+        elif rule.get("parse_entry") == "p_fd_const128":
+            # 2-byte prefix match -> delegate to ParseVM p_fd_const128 for 18-byte 2-chunk read!
+            ilen = 2
+            cam_to_vm = 1
+            cam_vm_pc = pvm_entries["p_fd_const128"]
         # CAM subword 2 ctrl format (mosaic_chimera_parsevm.sv):
         # [0]=valid, [8:1]=mode_val, [16:9]=mode_mask, [21:17]=insn_len,
-        # [27:22]=tpl_lo6, [28]=imm_valid, [30:29]=imm_slot (3 -> field3)
+        # [27:22]=tpl_lo6, [28]=imm_valid, [30:29]=imm_slot (3 -> field3),
+        # [31]=cam_to_vm, [39:32]=cam_vm_pc
         ctrl = (
             1
             | ((lut_mode_val & 0xFF) << 1)
@@ -2183,9 +2269,45 @@ def lower_pack_to_hw_cfg(pack_path: str = DEFAULT_PACK_PATH, mode_val_override: 
             | ((tid & 0x3F) << 22)
             | (1 << 28)
             | (3 << 29)
+            | ((cam_to_vm & 1) << 31)
+            | ((cam_vm_pc & 0xFF) << 32)
         )
-        imm = (tid & 0xFF) | (1 << 8) | ((1 if brk else 0) << 16) | ((1 if is_lm else 0) << 17)
+        imm = (
+            (tid & 0xFF)
+            | (1 << 8)
+            | ((1 if brk else 0) << 16)
+            | ((1 if is_lm else 0) << 17)
+            | ((1 if solo_before else 0) << 18)
+        )
         cam_entries_hw.append((idx, mask, pat, ctrl, desc64, imm))
+
+    # Build auditable LEB128 metadata for every PVM_VARINT7 entry in pvm_prog
+    pc_to_lbl: Dict[int, str] = {}
+    for lbl_k, pc_k in sorted(pvm_entries.items(), key=lambda kv: kv[1]):
+        pc_to_lbl[pc_k] = lbl_k
+    leb_metadata: List[Dict[str, Any]] = []
+    cur_lbl = "root"
+    for pc_i, w_i in enumerate(pvm_prog):
+        if pc_i in pc_to_lbl:
+            cur_lbl = pc_to_lbl[pc_i]
+        op_i = w_i & 0xF
+        if op_i in (PVM_VARINT7, PVM_VARINT7_S):
+            cm_i = (w_i >> 20) & 0xF
+            signed_i = (op_i == PVM_VARINT7_S) or bool(cm_i & 0x1)
+            wide_i = bool(cm_i & 0x2)
+            strict_i = bool(cm_i & 0x4)
+            to_fld_i = bool(cm_i & 0x8)
+            leb_metadata.append({
+                "pc": pc_i,
+                "label": cur_lbl,
+                "hw_word": f"0x{w_i:016x}",
+                "width": 64 if wide_i else 32,
+                "max_bytes": 10 if wide_i else 5,
+                "signed": signed_i,
+                "strict_end": strict_i,
+                "to_field": to_fld_i,
+                "dst": (w_i >> 4) & 0x3,
+            })
 
     # 5. Manifest words for mosaic_chimera_ctrl (CFG_MANIFEST subwords 0..3)
     manifest = {
@@ -2198,14 +2320,14 @@ def lower_pack_to_hw_cfg(pack_path: str = DEFAULT_PACK_PATH, mode_val_override: 
         "cam_used": len(cam_entries_hw),
         "parse_used": len(pvm_prog),
         "micro_used": len(tpl_words),
-        "max_steps": 32,
+        "max_steps": 64,
         "sw0": (cp.pack_hash & MASK32) | ((cp.pack_hash & MASK32) << 32),
         "sw1": (cp.magic & MASK32) | ((cp.req_caps & MASK32) << 32),
         "sw2": (
             (len(cam_entries_hw) & 0xFFFF)
             | ((len(pvm_prog) & 0xFFFF) << 16)
             | ((len(tpl_words) & 0xFFFF) << 32)
-            | ((32 & 0xFFFF) << 48)
+            | ((64 & 0xFFFF) << 48)
         ),
         "sw3": (
             (1 if cp.pack_req_ztso else 0)
@@ -2221,6 +2343,9 @@ def lower_pack_to_hw_cfg(pack_path: str = DEFAULT_PACK_PATH, mode_val_override: 
         "lut_entries": lut_entries_hw,
         "cam_entries": cam_entries_hw,
         "parsevm_prog": pvm_prog,
+        "parsevm_entries": dict(pvm_entries),
+        "leb_metadata": leb_metadata,
+        "compiler_leb_metadata": cp.leb_entries,
         "tpl_words": sorted(tpl_words.items()),
         "tpl_names": {v[0]: k for k, v in tpl_meta.items()},
     }

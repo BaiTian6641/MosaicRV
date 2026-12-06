@@ -96,7 +96,7 @@ module mosaic_chimera_vm_fetch #(
     output logic [63:0]       win_fault_vaddr_o,
 
     input  logic              consume_valid_i   = 1'b0,
-    input  logic [3:0]        consume_len_i     = 4'd0, // 1..15 bytes consumed per cycle
+    input  logic [4:0]        consume_len_i     = 5'd0, // 1..16 bytes consumed per cycle
     input  logic              need_more_bytes_i = 1'b0, // 1 if decoder needs bytes past tail fault
 
     // Observability / telemetry
@@ -290,8 +290,8 @@ module mosaic_chimera_vm_fetch #(
     assign rsp_record_fault_c = rsp_is_live_c && rsp_is_fault_c;
 
     assign do_consume_c = !native_bypass_c && !flush_any_c && consume_valid_i &&
-                          (consume_len_i != 4'd0) &&
-                          ({2'b00, consume_len_i} <= q_count_q);
+                          (consume_len_i != 5'd0) && (consume_len_i <= 5'd16) &&
+                          ({1'b0, consume_len_i} <= q_count_q);
 
     // Slice aligned CHUNK_BYTES (8B or 16B) from BEAT_W response beat without $mod/$div
     if (BEAT_BYTES == 8) begin : g_slice_8b
@@ -329,10 +329,10 @@ module mosaic_chimera_vm_fetch #(
         end
         rsp_chunk_masked_c = rsp_chunk_shifted_c & mask_v;
 
-        cons_sh_v        = {1'b0, consume_len_i, 3'b000};
+        cons_sh_v        = {consume_len_i, 3'b000};
         post_cons_data_c = do_consume_c ? (q_data_q >> cons_sh_v) : q_data_q;
-        post_cons_cnt_c  = do_consume_c ? (q_count_q - {2'b00, consume_len_i}) : q_count_q;
-        post_cons_pc_c   = do_consume_c ? (win_pc_q + {60'd0, consume_len_i}) : win_pc_q;
+        post_cons_cnt_c  = do_consume_c ? (q_count_q - {1'b0, consume_len_i}) : q_count_q;
+        post_cons_pc_c   = do_consume_c ? (win_pc_q + {59'd0, consume_len_i}) : win_pc_q;
 
         add_sh_v         = {post_cons_cnt_c[4:0], 3'b000};
         add_wide_v       = {{(Q_BITS-128){1'b0}}, rsp_chunk_masked_c} << add_sh_v;

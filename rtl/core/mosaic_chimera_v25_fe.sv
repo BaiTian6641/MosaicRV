@@ -79,8 +79,9 @@ module mosaic_chimera_v25_fe #(
     input  logic [63:0]                     linmem_base_i,
     input  logic [63:0]                     linmem_limit_i,
 
-    // Coherence / SMC / KVM VM-Exit Invalidation
+    // Coherence / SMC / KVM VM-Exit / TLB Remap Invalidation
     input  logic                            fence_i_i,
+    input  logic                            uoc_inv_all_i               = 1'b0,
     input  logic                            coh_inv_valid_i,
     input  logic [63:0]                     coh_inv_addr_i,
 
@@ -290,7 +291,11 @@ module mosaic_chimera_v25_fe #(
     output logic [31:0]                     o_fold_ctr_o,
     output logic [31:0]                     o_uc_hit_ctr_o,
     output logic [31:0]                     o_uc_miss_ctr_o,
-    output logic [31:0]                     o_uc_fill_ctr_o
+    output logic [31:0]                     o_uc_fill_ctr_o,
+    output logic                            need_more_bytes_o,
+    output logic                            in_prog_valid_o,
+    output logic [63:0]                     in_prog_pc_o,
+    output logic                            emit_drain_busy_o
 `ifdef MOSAIC_CHIMERA_V25_EXT_PORTS
     ,
     output logic [EMIT_W*4-1:0]             emit_guest_len_o
@@ -587,28 +592,38 @@ module mosaic_chimera_v25_fe #(
     logic [COLD_EMIT_W-1:0]   base_dec_valid_w;
     logic [COLD_EMIT_W*5-1:0] base_dec_len_w;
     logic                     base_emit_in_ready_w;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [COLD_EMIT_W*64-1:0] base_ext_pc_vec_w;
+    logic [COLD_EMIT_W-1:0]    base_s0_no_cache_vec_w;
+    logic [COLD_EMIT_W-1:0]    base_drain_busy_vec_w;
+    logic [COLD_EMIT_W-1:0]    base_need_more_vec_w;
+    logic [COLD_EMIT_W-1:0]    base_in_prog_vec_w;
+    /* verilator lint_on UNUSEDSIGNAL */
+    logic                     cold_no_cache_s1_q;
+    logic                     iso_no_cache_w;
     logic [EMIT_W*4-1:0]      cold_glen_s1_q;
     logic [EMIT_W*4-1:0]      iso_emit_glen_w;
     assign fetch_ready_o = base_fetch_ready_w && cold_tick_c;
 
     /* verilator lint_off PINCONNECTEMPTY */
     mosaic_chimera_v2_fe #(
-        .EMIT_W          (COLD_EMIT_W),
-        .LUT_ENTRIES     (LUT_ENTRIES),
-        .CAM_ENTRIES     (CAM_ENTRIES),
-        .PROG_ENTRIES    (PROG_ENTRIES),
-        .TPL_DEPTH       (TPL_DEPTH),
-        .CBC_ENTRIES     (CBC_ENTRIES),
-        .STACK_DEPTH     (STACK_DEPTH),
-        .LOCAL_DEPTH     (LOCAL_DEPTH),
-        .CSTACK_DEPTH    (CSTACK_DEPTH),
-        .CKPT_N          (CKPT_N),
-        .POD_HOOKS_EN    (1'b0),
-        .TPL_XOR_COMPACT (TPL_XOR_COMPACT),
-        .LUT_XOR_COMPACT (LUT_XOR_COMPACT),
-        .DUC_EN          (DUC_EN),
-        .CAM_MATCH_W     (CAM_MATCH_W),
-        .CAM_SEQ_SRAM    (CAM_SEQ_SRAM)
+        .EMIT_W               (COLD_EMIT_W),
+        .LUT_ENTRIES          (LUT_ENTRIES),
+        .CAM_ENTRIES          (CAM_ENTRIES),
+        .PROG_ENTRIES         (PROG_ENTRIES),
+        .TPL_DEPTH            (TPL_DEPTH),
+        .CBC_ENTRIES          (CBC_ENTRIES),
+        .STACK_DEPTH          (STACK_DEPTH),
+        .LOCAL_DEPTH          (LOCAL_DEPTH),
+        .CSTACK_DEPTH         (CSTACK_DEPTH),
+        .CKPT_N               (CKPT_N),
+        .POD_HOOKS_EN         (1'b0),
+        .TPL_XOR_COMPACT      (TPL_XOR_COMPACT),
+        .LUT_XOR_COMPACT      (LUT_XOR_COMPACT),
+        .DUC_EN               (DUC_EN),
+        .CAM_MATCH_W          (CAM_MATCH_W),
+        .CAM_SEQ_SRAM         (CAM_SEQ_SRAM),
+        .EXT_STREAM_STATUS_EN (1'b1)
     ) i_base_fe (
         .clk_i                    (clk_i),
         .rst_n_i                  (rst_n_i),
@@ -795,22 +810,22 @@ module mosaic_chimera_v25_fe #(
         .pod_hi_emit_rs2_o        (),
         .pod_hi_emit_rs3_o        (),
         .pod_hi_emit_imm_o        (),
-        .pod_hi_emit_pc_o         (),
+        .pod_hi_emit_pc_o         (base_ext_pc_vec_w),
         .pod_hi_emit_op_o         (),
         .pod_hi_emit_mem_size_o   (),
         .pod_hi_emit_use_imm_o    (),
         .pod_hi_emit_is_amo_o     (),
         .pod_hi_emit_amo_aq_o     (),
         .pod_hi_emit_amo_rl_o     (),
-        .pod_hi_emit_ztso_o       (),
-        .pod_hi_emit_is_mmio_o    (),
+        .pod_hi_emit_ztso_o       (base_s0_no_cache_vec_w),
+        .pod_hi_emit_is_mmio_o    (base_drain_busy_vec_w),
         .pod_hi_emit_is_linmem_o  (),
         .pod_hi_emit_bounds_ok_o  (),
         .pod_hi_emit_is_ext_alu_o (),
         .pod_hi_emit_wr_aux6_o    (),
         .pod_hi_emit_rd_aux6_o    (),
-        .pod_hi_emit_op_flag0_o   (),
-        .pod_hi_emit_op_flag1_o   (),
+        .pod_hi_emit_op_flag0_o   (base_need_more_vec_w),
+        .pod_hi_emit_op_flag1_o   (base_in_prog_vec_w),
         .pod_hi_emit_aux_ctrl_o   (),
         .pod_hi_emit_macro_first_o(),
         .pod_hi_emit_macro_last_o (),
@@ -851,12 +866,15 @@ module mosaic_chimera_v25_fe #(
 
     always_ff @(posedge clk_i) begin : ff_cold_glen_track
         if (!rst_n_i) begin
-            cold_glen_s1_q <= '0;
+            cold_glen_s1_q     <= '0;
+            cold_no_cache_s1_q <= 1'b0;
         end else if (cold_tick_c) begin
             if (native_bypass_o || flush_i || rollback_valid_i) begin
-                cold_glen_s1_q <= '0;
+                cold_glen_s1_q     <= '0;
+                cold_no_cache_s1_q <= 1'b0;
             end else if ((|base_dec_valid_w) && base_emit_in_ready_w) begin
-                cold_glen_s1_q <= cold_glen_next_c;
+                cold_glen_s1_q     <= cold_glen_next_c;
+                cold_no_cache_s1_q <= base_s0_no_cache_vec_w[0];
             end
         end
     end
@@ -1011,6 +1029,7 @@ module mosaic_chimera_v25_fe #(
         logic [EMIT_W-1:0]     ciso_ml_q;
         logic [EMIT_W-1:0]     ciso_sa_q;
         logic [EMIT_W*4-1:0]   ciso_glen_q;
+        logic                  ciso_no_cache_q;
         logic                  ciso_trap_v_q;
         logic                  ciso_oob_q;
         logic [7:0]            ciso_trap_code_q;
@@ -1026,6 +1045,7 @@ module mosaic_chimera_v25_fe #(
             if (!rst_n_i) begin
                 ciso_valid_q     <= '0;
                 ciso_glen_q      <= '0;
+                ciso_no_cache_q  <= 1'b0;
                 ciso_trap_v_q    <= 1'b0;
                 ciso_oob_q       <= 1'b0;
                 ciso_trap_code_q <= 8'd0;
@@ -1066,6 +1086,7 @@ module mosaic_chimera_v25_fe #(
                 ciso_ml_q        <= fe_emit_ml_w;
                 ciso_sa_q        <= fe_emit_sa_w;
                 ciso_glen_q      <= cold_glen_s1_q;
+                ciso_no_cache_q  <= cold_no_cache_s1_q;
                 ciso_trap_v_q    <= fe_trap_valid_w;
                 ciso_oob_q       <= fe_oob_trap_w;
                 ciso_trap_code_q <= fe_trap_code_w;
@@ -1081,6 +1102,7 @@ module mosaic_chimera_v25_fe #(
                 // can NEVER re-emit stale cold bundles!
                 ciso_valid_q     <= '0;
                 ciso_glen_q      <= '0;
+                ciso_no_cache_q  <= 1'b0;
                 ciso_trap_v_q    <= 1'b0;
                 ciso_oob_q       <= 1'b0;
                 ciso_fcons_v_q   <= 1'b0;
@@ -1117,6 +1139,7 @@ module mosaic_chimera_v25_fe #(
         assign iso_emit_ml_w     = ciso_ml_q;
         assign iso_emit_sa_w     = ciso_sa_q;
         assign iso_emit_glen_w   = ciso_glen_q;
+        assign iso_no_cache_w    = ciso_no_cache_q;
         assign iso_trap_valid_w  = !cold_tick_c && ciso_trap_v_q;
         assign iso_oob_trap_w    = !cold_tick_c && ciso_oob_q;
         assign iso_trap_code_w   = ciso_trap_code_q;
@@ -1157,6 +1180,7 @@ module mosaic_chimera_v25_fe #(
         assign iso_emit_ml_w     = fe_emit_ml_w;
         assign iso_emit_sa_w     = fe_emit_sa_w;
         assign iso_emit_glen_w   = cold_glen_s1_q;
+        assign iso_no_cache_w    = cold_no_cache_s1_q;
         assign iso_trap_valid_w  = fe_trap_valid_w;
         assign iso_oob_trap_w    = fe_oob_trap_w;
         assign iso_trap_code_w   = fe_trap_code_w;
@@ -1174,7 +1198,8 @@ module mosaic_chimera_v25_fe #(
     assign af_cold_fire_c = uoc_auto_rf_en_i && uoc_en_i && chimera_entered_o &&
                             !native_bypass_o && (pack_state_o == PACK_ACTIVE) &&
                             !flush_i && !rollback_valid_i && !use_uc_c && !uc_any_oob_w &&
-                            !filt_sys_hit_c && !iso_trap_valid_w && out_ready_i && (|iso_emit_valid_w);
+                            !filt_sys_hit_c && !iso_trap_valid_w && !iso_no_cache_w &&
+                            out_ready_i && (|iso_emit_valid_w);
 
     always_ff @(posedge clk_i) begin : ff_uoc_auto_fill
         if (!rst_n_i) begin
@@ -1219,8 +1244,8 @@ module mosaic_chimera_v25_fe #(
             af_linmem_base_q <= 64'd0;
         end else begin
             af_commit_q <= 1'b0;
-            if (!uoc_auto_rf_en_i || flush_i || rollback_valid_i || fence_i_i ||
-                coh_inv_valid_i || iso_trap_valid_w) begin
+            if (!uoc_auto_rf_en_i || flush_i || rollback_valid_i || fence_i_i || uoc_inv_all_i ||
+                coh_inv_valid_i || iso_trap_valid_w || (iso_no_cache_w && (|iso_emit_valid_w))) begin
                 af_active_q    <= 1'b0;
                 af_uop_cnt_q   <= 3'd0;
                 af_uop_valid_q <= '0;
@@ -1422,7 +1447,7 @@ module mosaic_chimera_v25_fe #(
     assign uoc_active_en_c     = uoc_en_i && !flush_i && !rollback_valid_i &&
                                  (native_uoc_mode_c ||
                                   (chimera_entered_o && !native_bypass_o && (pack_state_o == PACK_ACTIVE)));
-    assign uoc_inv_all_c       = fence_i_i ||
+    assign uoc_inv_all_c       = fence_i_i || uoc_inv_all_i ||
                                  (native_uoc_mode_c ? 1'b0
                                                     : (!chimera_entered_o || (pack_state_o == PACK_QUIESCING)));
     assign eff_uoc_lk_valid_c  = uoc_lk_valid_i ||
@@ -1748,5 +1773,11 @@ module mosaic_chimera_v25_fe #(
     assign trap_code_o          = uc_any_oob_w ? FAULT_LINMEM_OOB : iso_trap_code_w;
     assign trap_pc_o            = uc_any_oob_w ? uoc_hit_pc_c     : iso_trap_pc_w;
     assign trap_tval_o          = uc_any_oob_w ? (fe_linmem_base_w + {32'd0, uc_oob_off_w}) : iso_trap_tval_w;
+
+    assign need_more_bytes_o    = !native_bypass_o && !use_uc_c && base_need_more_vec_w[0];
+    assign in_prog_valid_o      = !native_bypass_o && !use_uc_c && base_in_prog_vec_w[0];
+    assign in_prog_pc_o         = base_ext_pc_vec_w[0 +: 64];
+    assign emit_drain_busy_o    = !native_bypass_o &&
+                                  (base_drain_busy_vec_w[0] || (|iso_emit_valid_w));
 
 endmodule

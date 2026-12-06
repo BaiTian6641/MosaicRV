@@ -1727,6 +1727,7 @@ class CompiledPackV2:
     prefix_spec_cfg: Dict[str, Any] = dataclasses.field(default_factory=dict)
     macro_boundary_cfg: Dict[str, Any] = dataclasses.field(default_factory=dict)
     bitfield_profiles_cfg: Dict[str, Any] = dataclasses.field(default_factory=dict)
+    leb_entries: List[Dict[str, Any]] = dataclasses.field(default_factory=list)
 
 
 def _verify_parsevm_cfg_v2(
@@ -2229,8 +2230,12 @@ def compile_pack_v2(
     parse_prog: List[int] = []
     parse_asm: List[str] = []
     parse_meta: List[Dict[str, Any]] = []
+    leb_entries: List[Dict[str, Any]] = []
     leb128_ops_used = 0
+    cur_parse_label = "root"
     for idx, insn in enumerate(raw_parse):
+        if "label" in insn:
+            cur_parse_label = str(insn["label"])
         op_name = str(insn.get("op", ""))
         if op_name not in pvm_opcodes:
             raise PackCompileError(f"Pack '{pack_name}' parse v2 pc={idx}: undefined opcode '{op_name}'")
@@ -2250,14 +2255,49 @@ def compile_pack_v2(
             raise PackCompileError(f"ParseVM v2 pc={idx}: offset/width out of 0..63")
 
         step_cost = 1
+        leb_entry_rec: Optional[Dict[str, Any]] = None
         if op_name in ("DECODE_ULEB128", "DECODE_SLEB128"):
             max_bytes = parse_int(insn.get("max_bytes", width))
             if not (1 <= max_bytes <= 10):
                 raise PackCompileError(
                     f"ParseVM v2 pc={idx} ({op_name}): max_bytes={max_bytes} must be bounded in 1..10 (I16)"
                 )
+            is_signed = (op_name == "DECODE_SLEB128") or bool(insn.get("signed", False))
+            is_wide = bool(insn.get("is64", max_bytes > 5))
+            strict_end = bool(insn.get("strict_end", True))
+            to_field = bool(insn.get("to_field", False))
+            if is_signed:
+                cmode |= 0x1
+            if is_wide:
+                cmode |= 0x2
+            if strict_end:
+                cmode |= 0x4
+            if to_field:
+                cmode |= 0x8
             width = max_bytes
             step_cost = max_bytes
+            leb128_ops_used += 1
+            leb_entry_rec = {
+                "pc": idx,
+                "label": cur_parse_label,
+                "op": op_name,
+                "width": 64 if is_wide else 32,
+                "max_bytes": max_bytes,
+                "signed": is_signed,
+                "strict_end": strict_end,
+                "to_field": to_field,
+                "dst": dst,
+            }
+        elif op_name == "CONSUME" and (bool(insn.get("varint_vec", False)) or ((cmode & 0x2) != 0)):
+            max_vec_bytes = parse_int(insn.get("max_vec_bytes", 56))
+            if not (1 <= max_vec_bytes <= 62):
+                raise PackCompileError(
+                    f"ParseVM v2 pc={idx} (CONSUME varint_vec): max_vec_bytes={max_vec_bytes} out of 1..62"
+                )
+            cmode |= 0x2
+            if bool(insn.get("strict_end", True)):
+                cmode |= 0x4
+            step_cost = max_vec_bytes
             leb128_ops_used += 1
         elif op_name == "PEEK_LE":
             nbytes = parse_int(insn.get("nbytes", width))
@@ -2342,6 +2382,9 @@ def compile_pack_v2(
                 aux8 = tpl_by_name[tname].tpl_id
 
         word = pack_pvm_insn(op_code, dst, src, offset, width, cmode, aux8, imm32)
+        if leb_entry_rec is not None:
+            leb_entry_rec["hw_word"] = f"0x{word:016x}"
+            leb_entries.append(leb_entry_rec)
         parse_prog.append(word)
         lbl_str = f"{insn['label']}: " if "label" in insn else ""
         parse_asm.append(
@@ -2790,6 +2833,7 @@ def compile_pack_v2(
         prefix_spec_cfg=prefix_spec_cfg,
         macro_boundary_cfg=macro_boundary_cfg,
         bitfield_profiles_cfg=bitfield_profiles_cfg,
+        leb_entries=leb_entries,
     )
 
 
@@ -2918,6 +2962,7 @@ def serialize_pack_v2_json(cp: CompiledPackV2) -> dict:
                 for c in cp.cam_entries
             ],
             "parse_prog_hex": [f"0x{w:016x}" for w in cp.parse_prog],
+            "leb_metadata": cp.leb_entries,
             "template_desc_hex": [
                 {"tpl_id": t.tpl_id, "name": t.name, "desc": f"0x{t.desc_word:016x}"}
                 for t in cp.templates
@@ -3518,6 +3563,20 @@ def run_self_test(spec: dict, pack_a_raw: dict, pack_b_raw: dict) -> int:
     assert len(serialize_pack_v2_binary(cp_v2)) > 44
     assert "tables" in serialize_pack_v2_json(cp_v2)
     assert "@0000" in serialize_pack_v2_sv_hex(cp_v2)
+    assert len(cp_v2.leb_entries) == 2 and all(e["strict_end"] is True and e["width"] == 32 for e in cp_v2.leb_entries)
+
+    v2_sleb64_check = copy.deepcopy(v2_base)
+    v2_sleb64_check["parsevm_program"].extend([
+        {"label": "p_sleb64_test", "op": "DECODE_SLEB128", "dst": 0, "max_bytes": 10},
+        {"op": "SET_LEN", "cond_mode": 1},
+        {"op": "ACCEPT", "template": "T_ADD"},
+    ])
+    cp_sleb64 = compile_pack(v2_sleb64_check, spec)
+    assert isinstance(cp_sleb64, CompiledPackV2)
+    sleb64_meta = [e for e in cp_sleb64.leb_entries if e["label"] == "p_sleb64_test"]
+    assert len(sleb64_meta) == 1
+    assert sleb64_meta[0]["width"] == 64 and sleb64_meta[0]["signed"] is True and sleb64_meta[0]["strict_end"] is True
+    assert ((int(sleb64_meta[0]["hw_word"], 16) >> 20) & 0xF) == 0x7
 
     v2_neg_cases: List[Tuple[str, Dict[str, Any]]] = []
     # (v2-1) Duplicate SRAM-LUT opcode
@@ -3666,8 +3725,10 @@ def serialize_pack_v2_hw_cpp_header(
     }
     width_msz = {"8b": 0, "16b": 1, "32b": 2, "64b": 3, "128b": 4, "v128_i32": 2, "v128_f32": 2}
 
+    no_f0_ea = not bool(raw.get("linmem_guard", {}).get("enabled", True))
+
     def pack_tpl(
-        kind: int, *, dom: int = DOM_INT, push_en: bool = False, use_imm: bool = False,
+        kind: int, *, dom: int = DOM_INT, no_f0_off: bool = False, push_en: bool = False, use_imm: bool = False,
         wr_aux6: bool = False, rd_aux6: bool = False, is_ext_alu: bool = False,
         flag0: bool = False, flag1: bool = False, native_op: int = 0,
         aux_ctrl: int = 0, is_sys: bool = False, aux_ext: int = 0, aux_ext_en: bool = False,
@@ -3676,6 +3737,7 @@ def serialize_pack_v2_hw_cpp_header(
         return (
             (kind & 0xF)
             | ((dom & 0x3) << 4)
+            | ((1 if no_f0_off else 0) << 6)
             | ((1 if push_en else 0) << 8)
             | ((1 if use_imm else 0) << 10)
             | ((1 if wr_aux6 else 0) << 11)
@@ -3724,7 +3786,7 @@ def serialize_pack_v2_hw_cpp_header(
             msz = width_msz.get(wstr, 3)
             if str(op0.get("kind", "")) == "linmem_atomic":
                 w64 = pack_tpl(
-                    TPL_LINMEM_AMO, dom=DOM_INT, push_en=True,
+                    TPL_LINMEM_AMO, dom=DOM_INT, no_f0_off=no_f0_ea, push_en=True,
                     flag0=True, flag1=True, native_op=hw_amo.get(rop, 0), aux_ctrl=msz,
                 )
                 brk = True
@@ -3733,7 +3795,7 @@ def serialize_pack_v2_hw_cpp_header(
                 unsigned_ld = rop in ("MEM_LBU", "MEM_LHU", "MEM_LWU")
                 fused_idx = (aux == 4)
                 w64 = pack_tpl(
-                    TPL_LINMEM_LOAD, dom=DOM_INT, push_en=True,
+                    TPL_LINMEM_LOAD, dom=DOM_INT, no_f0_off=no_f0_ea, push_en=True,
                     is_ext_alu=fused_idx, flag0=unsigned_ld,
                     native_op=0, aux_ctrl=msz, aux_ext=(4 if fused_idx else 0),
                     aux_ext_en=fused_idx,
@@ -3743,7 +3805,7 @@ def serialize_pack_v2_hw_cpp_header(
             msz = width_msz.get(wstr, 3)
             fused_idx = (aux == 4)
             w64 = pack_tpl(
-                TPL_LINMEM_STORE, dom=DOM_INT, push_en=False,
+                TPL_LINMEM_STORE, dom=DOM_INT, no_f0_off=no_f0_ea, push_en=False,
                 is_ext_alu=fused_idx, flag1=(rop == "MEM_SD_RL"),
                 native_op=0, aux_ctrl=msz, aux_ext=(4 if fused_idx else 0),
                 aux_ext_en=fused_idx,
@@ -3751,15 +3813,23 @@ def serialize_pack_v2_hw_cpp_header(
             brk = True
             solo = fused_idx
         elif ucls == "UOP_MULDIV":
+            zext32 = bool(tdef.get("zext32", False) or op0.get("zext32", False))
             w64 = pack_tpl(
                 TPL_MULDIV, dom=DOM_INT, push_en=push_en,
-                flag0=(rop in ("MD_DIVU", "MD_DIVUW", "MD_REMU")),
+                is_ext_alu=zext32,
+                flag0=(zext32 or (rop in ("MD_DIVU", "MD_DIVUW", "MD_REMU"))),
                 native_op=hw_md.get(rop, 0),
             )
+            if zext32:
+                brk = True
+                solo = True
         elif ucls == "UOP_BRANCH":
+            pc_rel_start = bool(tdef.get("pc_rel_start", False) or op0.get("pc_rel_start", False))
+            pc_rel_end = bool(tdef.get("pc_rel_end", False) or op0.get("pc_rel_end", False))
             w64 = pack_tpl(
                 TPL_BRANCH, dom=DOM_INT, push_en=False, use_imm=True,
-                rd_aux6=rd_aux6, native_op=0, aux_ctrl=aux,
+                rd_aux6=rd_aux6, is_ext_alu=pc_rel_end, flag0=(pc_rel_start or pc_rel_end),
+                native_op=0, aux_ctrl=aux,
             )
             brk = True
             solo = True
@@ -3777,11 +3847,21 @@ def serialize_pack_v2_hw_cpp_header(
                 aop = 10
             elif rop == "ALU_SUBS" and wstr == "32b":
                 aop = 11
-            use_imm = (aux == 1) or (rop in ("ALU_SEXT_W", "ALU_ZEXT_W"))
+            zext32 = bool(tdef.get("zext32", False) or op0.get("zext32", False))
+            msb_inv = bool(tdef.get("msb_index_invert", False) or op0.get("msb_index_invert", False))
+            cmov2 = bool(tdef.get("cmov2_aux6", False) or op0.get("cmov2_aux6", False))
+            post2 = zext32 or msb_inv
+            use_imm = ((aux == 1) and not msb_inv and not cmov2) or bool(op0.get("use_imm", False)) or (rop in ("ALU_SEXT_W", "ALU_ZEXT_W"))
+            eff_aux = 1 if msb_inv else (aux if (cmov2 or post2) else 0)
             w64 = pack_tpl(
                 TPL_ALU, dom=DOM_INT, push_en=push_en, use_imm=use_imm,
-                wr_aux6=wr_aux6, rd_aux6=rd_aux6, native_op=aop,
+                wr_aux6=wr_aux6, rd_aux6=rd_aux6,
+                is_ext_alu=(post2 or cmov2), flag0=post2,
+                native_op=aop, aux_ctrl=eff_aux,
             )
+            if post2 or cmov2:
+                brk = True
+                solo = True
         tpl_words.append((tid, w64))
         tpl_flags[tname] = (tid, brk, solo)
     tpl_words.sort(key=lambda x: x[0])
@@ -3801,15 +3881,17 @@ def serialize_pack_v2_hw_cpp_header(
 
     lut_hw: List[Tuple[int, int, int, int]] = []
     for entry in sram_lut["entries"]:
+        tier = str(entry.get("delegate_tier", "emit"))
+        if tier in ("cam", "trap"):
+            continue
         opc = parse_int(entry["opcode"])
         ilen = parse_int(entry["insn_len"])
         tname = str(entry["template"])
         tid, brk, solo = tpl_flags[tname]
         if ilen >= 4:
-            # Keep fixed-32bit DuC bundles at 1 op (4B) so warm hits never exceed a 4B
-            # 4-mod-8 fetch beat or overflow the 4-bit vm_fetch consume_len_i[3:0] port.
+            # Keep >=4B DuC bundles at 1 op so warm hits stay aligned with fetch beats.
             brk = True
-        to_vm = 1 if entry.get("delegate_tier") == "parsevm" else 0
+        to_vm = 1 if tier == "parsevm" else 0
         vm_pc = parse_labels[str(entry["parse_entry"])] if to_vm else 0
         sw0 = (
             1
@@ -3825,18 +3907,43 @@ def serialize_pack_v2_hw_cpp_header(
         lut_hw.append((opc, sw0, sw1, sw2))
     lut_hw.sort(key=lambda x: x[0])
 
+    cam_hw: List[Tuple[int, int, int, int, int, int]] = []
+    raw_cam_by_name = {str(r.get("name", f"cam_{i}")): r for i, r in enumerate(raw.get("cam_rules", []))}
+    for c in cp.cam_entries:
+        r_raw = raw_cam_by_name.get(c.name, {})
+        to_vm = 1 if ("parse_entry" in r_raw) else 0
+        vm_pc = parse_labels[str(r_raw["parse_entry"])] if to_vm else 0
+        tname = str(r_raw.get("template", c.tpl_name))
+        tid, brk, solo = tpl_flags.get(tname, (c.tpl_id, True, True))
+        if c.insn_len >= 4:
+            brk = True
+        ctrl_hw = (
+            1
+            | ((c.mode_val & 0xFF) << 1)
+            | ((c.mode_mask & 0xFF) << 9)
+            | ((c.insn_len & 0x1F) << 17)
+            | ((tid & 0x3F) << 22)
+            | (1 << 28)
+            | (3 << 29)
+            | ((to_vm & 1) << 31)
+            | ((vm_pc & 0xFF) << 32)
+        )
+        imm_hw = (tid & 0xFF) | (1 << 8) | ((1 if brk else 0) << 16) | ((1 if solo else 0) << 18)
+        cam_hw.append((c.index, c.mask, c.pattern, ctrl_hw, c.descs, imm_hw))
+
     # Mask caps to u_cvm_fe hw_caps_i (bits [19:0]) and control linmem_guard_en cleanly
     hw_caps_masked = cp.req_caps & 0x000FFFFF
     if not linmem_guard_hw:
         hw_caps_masked &= ~(1 << 15)  # CAP_LINMEM_GUARD
     pack_hash = cp.pack_hash & MASK32
+    max_steps_hw = max(32, cp.parse_step_budget)
     sw0_m = pack_hash | (pack_hash << 32)
     sw1_m = 0x43484D34 | (hw_caps_masked << 32)
     sw2_m = (
-        (0 & 0xFFFF)
+        (len(cam_hw) & 0xFFFF)
         | ((len(cp.parse_prog) & 0xFFFF) << 16)
         | ((len(tpl_words) & 0xFFFF) << 32)
-        | ((32 & 0xFFFF) << 48)
+        | ((max_steps_hw & 0xFFFF) << 48)
     )
     sw3_m = (
         (1 if cp.pack_req_ztso else 0)
@@ -3862,12 +3969,22 @@ def serialize_pack_v2_hw_cpp_header(
         f"constexpr uint64_t kManifestSw3 = 0x{sw3_m:016X}ULL;",
         f"constexpr uint64_t kLutCtrlWord = 0x{lut_ctrl:016X}ULL;",
         "struct LutEntry { uint16_t idx; uint64_t sw0; uint64_t sw1; uint64_t sw2; };",
+        "struct CamEntry { uint16_t idx; uint64_t mask; uint64_t pat; uint64_t ctrl; uint64_t desc; uint64_t imm; };",
         "struct TplEntry { uint16_t idx; uint64_t word; };",
         "inline const std::vector<LutEntry>& GetLutEntries() {",
         "  static const std::vector<LutEntry> v = {",
     ]
     for opc, sw0, sw1, sw2 in lut_hw:
         lines.append(f"    {{{opc}u, 0x{sw0:016X}ULL, 0x{sw1:016X}ULL, 0x{sw2:016X}ULL}},")
+    lines += [
+        "  }; return v; }",
+        "inline const std::vector<CamEntry>& GetCamEntries() {",
+        "  static const std::vector<CamEntry> v = {",
+    ]
+    for idx, mask, pat, ctrl_hw, desc_hw, imm_hw in cam_hw:
+        lines.append(
+            f"    {{{idx}u, 0x{mask:016X}ULL, 0x{pat:016X}ULL, 0x{ctrl_hw:016X}ULL, 0x{desc_hw:016X}ULL, 0x{imm_hw:016X}ULL}},"
+        )
     lines += [
         "  }; return v; }",
         "inline const std::vector<uint64_t>& GetParseVmProg() {",

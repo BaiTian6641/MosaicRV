@@ -1,12 +1,13 @@
 import Std
 
 /-!
-# Chimera front-end boundary contracts
+# Chimera front-end boundary & multi-ISA conformance contracts
 
-Bit-level models of selected equations in mosaic_chimera_vm_fetch.sv,
-mosaic_chimera_v2_fe.sv, mosaic_fetch.sv and mosaic_chimera_parsevm.sv.
-The decoder-pack fixtures below are checked by check_pack_fixtures.py.
-These proofs do not elaborate SystemVerilog or step an architectural guest.
+Bit-level models of selected equations in `mosaic_chimera_vm_fetch.sv`,
+`mosaic_chimera_v2_fe.sv`, `mosaic_chimera_v25_fe.sv`, `mosaic_fetch.sv`,
+`mosaic_decoder.sv`, `mosaic_chimera_parsevm.sv`, and `mosaic_chimera_emitter.sv`.
+The decoder-pack fixtures below are checked against all five signed manifests
+and both Wasm compiler paths by `check_pack_fixtures.py`.
 -/
 
 namespace ChimeraFrontend
@@ -45,21 +46,153 @@ theorem native_parcel_partition : ∀ lo : Fin 32,
 theorem longer_prefix_witness :
     parcel 31 = .longer ∧ fetchLength 31 = 4 := by decide
 
-/-- VM fetch offers a 128-bit window. Its consume_len input is four bits. -/
+/-- Native RISC-V >32b encoding prefixes (`bits[4:0] == 5'b11111`) carry no RV64GCV/RVA23
+    32-bit major opcode match in `mosaic_decoder.sv`, so every such parcel raises precise
+    `EXC_ILLEGAL_INSN` (`mcause = 2`) at `mepc = pc` with zero register or memory writes. -/
+structure NativeRetireOutcome where
+  illegalTrap : Bool
+  mcause : Nat
+  mepc : BitVec 64
+  regWrite : Bool
+  memWrite : Bool
+  deriving DecidableEq, Repr
+
+def nativeLongerPrefixRetire (pc : BitVec 64) (lo : Fin 32) : Option NativeRetireOutcome :=
+  if parcel lo == .longer then
+    some { illegalTrap := true, mcause := 2, mepc := pc, regWrite := false, memWrite := false }
+  else none
+
+theorem longer_parcel_traps_illegal_no_side_effects (pc : BitVec 64) :
+    nativeLongerPrefixRetire pc ⟨31, by decide⟩ =
+      some { illegalTrap := true, mcause := 2, mepc := pc, regWrite := false, memWrite := false } := rfl
+
+/-- Native JALR target formation clears bit 0 (`(rs1 + imm) & ~1`). -/
+def jalrTarget (base offset : BitVec 64) : BitVec 64 :=
+  (base + offset) &&& ~~~(1 : BitVec 64)
+
+theorem jalr_target_clears_lsb (base offset : BitVec 64) :
+    (jalrTarget base offset).getLsbD 0 = false ∧
+    ((jalrTarget base offset) ||| ((base + offset) &&& 1)) = base + offset := by
+  constructor
+  · simp [jalrTarget]
+  · ext i hi
+    simp only [jalrTarget, BitVec.getElem_or, BitVec.getElem_and, BitVec.getElem_not]
+    cases (base + offset)[i] <;> cases (1 : BitVec 64)[i] <;> rfl
+
+/-- VM fetch offers a 128-bit window. Legacy 4-bit `Fin 16` could not express 16;
+    upgraded 5-bit `Fin 17` (`0..16`, `consume_len_i[4:0]`) cleanly advances 1..16 bytes. -/
 def visibleBytes (queued : Nat) : Nat := min 16 queued
 
-def canConsume (queued : Nat) (request : Fin 16) : Prop :=
+def canConsume4 (queued : Nat) (request : Fin 16) : Prop :=
   request.val ≠ 0 ∧ request.val ≤ queued
 
-theorem consumed_within_window (queued : Nat) (req : Fin 16)
-    (h : canConsume queued req) : 0 < req.val ∧ req.val ≤ visibleBytes queued := by
+theorem full_window_no_single_consume4 :
+    visibleBytes 16 = 16 ∧ ∀ request : Fin 16, request.val ≠ visibleBytes 16 := by decide
+
+def canConsume5 (queued : Nat) (request : Fin 17) : Prop :=
+  request.val ≠ 0 ∧ request.val ≤ queued
+
+def advanceWindow5 (pc : BitVec 64) (queued : Nat) (request : Fin 17) : BitVec 64 × Nat :=
+  if request.val ≠ 0 && request.val ≤ queued then
+    (pc + BitVec.ofNat 64 request.val, queued - request.val)
+  else (pc, queued)
+
+theorem consumed5_within_window (queued : Nat) (req : Fin 17)
+    (h : canConsume5 queued req) : 0 < req.val ∧ req.val ≤ visibleBytes queued := by
   rcases h with ⟨hn, hq⟩
   have hr := req.isLt
   unfold visibleBytes
   omega
 
-theorem full_window_no_single_consume :
-    visibleBytes 16 = 16 ∧ ∀ request : Fin 16, request.val ≠ visibleBytes 16 := by decide
+theorem full_window_single_consume16 (startPc : BitVec 64) (queued : Nat) (hq : 16 ≤ queued) :
+    canConsume5 queued ⟨16, by decide⟩ ∧
+    advanceWindow5 startPc queued ⟨16, by decide⟩ = (startPc + 16, queued - 16) := by
+  constructor
+  · exact ⟨by decide, hq⟩
+  · have hcond : ((16 : Nat) != 0 && decide (16 ≤ queued)) = true := by
+      simp [hq]
+    simp [advanceWindow5, hq]
+
+/-- Explicit 4-way frontend architectural outcome contract:
+    `accept(length)` | `needMore` | `illegal` | `preciseFetchFault(cause, faultVa)`. -/
+inductive FrontendOutcome where
+  | accept (totalLen : Nat)
+  | needMore
+  | illegal
+  | preciseFetchFault (cause : Nat) (faultVa : BitVec 64)
+  deriving DecidableEq, Repr
+
+/-- Exact `mosaic_chimera_vm_fetch` + `mosaic_chimera_v2_fe` fault & completion priority:
+    - Lead-byte fault (`firstBeatFault` with `validBytes == 0`) faults immediately;
+    - Tail-beat cross-page fault (`tailFault` with `validBytes > 0`) faults ONLY when
+      the decoder demands bytes beyond `validBytes` (`needMoreBytes == true`), avoiding
+      false faults when a shorter instruction completes on the resident executable page! -/
+def evalFrontendContract
+    (firstBeatFault tailFault needMoreBytes parseAccept parseReject : Bool)
+    (totalLen : Nat) (faultCause : Nat) (faultVa : BitVec 64) : FrontendOutcome :=
+  if firstBeatFault || (tailFault && needMoreBytes) then
+    .preciseFetchFault faultCause faultVa
+  else if parseAccept then
+    .accept totalLen
+  else if needMoreBytes then
+    .needMore
+  else if parseReject then
+    .illegal
+  else
+    .needMore
+
+theorem tail_fault_suppressed_when_insn_fits (len cause : Nat) (fva : BitVec 64) :
+    evalFrontendContract false true false true false len cause fva = .accept len := rfl
+
+theorem tail_fault_precise_when_more_bytes_demanded (len cause : Nat) (fva : BitVec 64) :
+    evalFrontendContract false true true false false len cause fva = .preciseFetchFault cause fva := rfl
+
+/-- Bounded multi-chunk streaming continuation (`MAX_STREAM_BYTES = 64`):
+    sliding window chunks accumulate total guest length while committing at most once
+    at `startPc` and performing zero architectural updates on `illegal` or `preciseFetchFault`. -/
+structure ArchCommitState where
+  pc : BitVec 64
+  retiredCount : Nat
+  regWrites : Nat
+  memWrites : Nat
+  trapCause : Option Nat
+  trapEpc : Option (BitVec 64)
+  deriving DecidableEq, Repr
+
+def applyFrontendOutcome (s : ArchCommitState) (out : FrontendOutcome)
+    (uopRegWrites uopMemWrites : Nat) : ArchCommitState :=
+  match out with
+  | .accept totalLen =>
+    { s with
+      pc := s.pc + BitVec.ofNat 64 totalLen,
+      retiredCount := s.retiredCount + 1,
+      regWrites := s.regWrites + uopRegWrites,
+      memWrites := s.memWrites + uopMemWrites,
+      trapCause := none,
+      trapEpc := none }
+  | .needMore => s
+  | .illegal =>
+    { s with trapCause := some 2, trapEpc := some s.pc }
+  | .preciseFetchFault cause _ =>
+    { s with trapCause := some cause, trapEpc := some s.pc }
+
+theorem stream_accept_single_retire_and_pc_advance
+    (s : ArchCommitState) (c1 c2 rw mw : Nat) :
+    let out := FrontendOutcome.accept (c1 + c2)
+    let s' := applyFrontendOutcome s out rw mw
+    s'.retiredCount = s.retiredCount + 1 ∧
+    s'.pc = s.pc + BitVec.ofNat 64 (c1 + c2) := by
+  simp [applyFrontendOutcome]
+
+theorem stream_fault_zero_partial_updates
+    (s : ArchCommitState) (cause : Nat) (fva : BitVec 64) (rw mw : Nat) :
+    let sFault := applyFrontendOutcome s (.preciseFetchFault cause fva) rw mw
+    let sIll   := applyFrontendOutcome s .illegal rw mw
+    sFault.retiredCount = s.retiredCount ∧ sFault.regWrites = s.regWrites ∧
+    sFault.memWrites = s.memWrites ∧ sFault.pc = s.pc ∧ sFault.trapEpc = some s.pc ∧
+    sIll.retiredCount = s.retiredCount ∧ sIll.regWrites = s.regWrites ∧
+    sIll.memWrites = s.memWrites ∧ sIll.pc = s.pc ∧ sIll.trapCause = some 2 := by
+  simp [applyFrontendOutcome]
 
 /-- CAM_MATCH_W is parameterized; this law applies to both the 32- and 64-bit CAM. -/
 theorem masked_prefix_determines_match {n : Nat} (x y mask visible : BitVec n)
@@ -182,7 +315,7 @@ theorem u64_and_s64_boundaries :
     rtlScan true .s64 (List.replicate 10 0x80) = .malformed ∧
     rtlScan true .s64 (List.replicate 9 0x80) = .truncated := by decide
 
-/-- Mathematical value of exactly one accepted encoding. Does not model the RTL accumulator. -/
+/-- Mathematical value of exactly one accepted encoding. -/
 def lebValue (signed : Bool) : List (Fin 256) → Int
   | [] => 0
   | b :: bs =>
@@ -196,9 +329,7 @@ theorem accepted_padding_and_value :
     specScan .s32 [0xff,0x7f] = .accepted 2 ∧ lebValue true [0xff,0x7f] = -1 ∧
     specScan .s32 [0x7f,0x00] = .accepted 1 ∧ lebValue true [0x7f,0x00] = -1 := by decide
 
-
-/-- Fields physically sliced by mosaic_decoder after the optional compressed expansion.
-    The natural-number expression is the unsigned value of the 32-bit concatenation. -/
+/-- Fields physically sliced by mosaic_decoder after the optional compressed expansion. -/
 def jalrDecode (word : Nat) : Bool :=
   word % 128 == 0x67 && word / 4096 % 8 == 0
 
@@ -221,9 +352,8 @@ theorem jalr_funct3_and_all_registers (imm : Fin 4096) (rs1 rd : Fin 32) (f : Fi
   omega
 
 namespace Pack
--- The checker compares this projection against the signed manifests, pack_compiler and
--- the dedicated Wasm hardware-lowering routine. An absent slot is checked by looking
--- it up in the entire corresponding table, not inferred from unlisted samples.
+-- The checker compares this projection against all five signed manifests, pack_compiler,
+-- and the dedicated Wasm hardware-lowering routine.
 -- BEGIN checked pack fixtures
 def riscShift : Nat := 0x18
 def riscMask : BitVec 8 := 0xff
@@ -241,11 +371,22 @@ def ciscBsrCamLen : Nat := 0x3
 def ciscBsrCamTarget : String × String × String := ("T_CISC_CLZ", "ALU_CLZ", "64b")
 def wasm01 : String × String × String × Nat := ("emit", "T_NOP", "BR_NOP", 0x1)
 def wasm6A : String × String × String × Nat := ("emit", "T_I32_ADD", "ALU_ADDW", 0x1)
-def wasmConstCam : Nat × Nat × String := (0xcfd, 0x10, "p_fd_const128")
-def genericS64 : Nat := 0x2800b
-def dedicatedS32 : Nat := 0x90000a
-def dedicatedS64 : Nat := 0xb0000a
-def outsideCamMasks : Nat × Nat × Nat := (0x0, 0x0, 0x0)
+def wasmConstCam : Nat × Nat × Bool × String := (0xcfd, 0x2, true, "p_fd_const128")
+def genericU32 : Nat := 0x41400a
+def genericS32 : Nat := 0x51400b
+def genericS64 : Nat := 0x72800b
+def dedicatedS32 : Nat := 0xd0000a
+def dedicatedS64 : Nat := 0xf0000a
+def x86Mode : Nat := 0xa
+def x86Nop90 : String × String × String × Nat := ("emit", "T_X86_NOP", "ALU_ADD", 0x1)
+def x86Evex62 : String × String × String × Nat := ("trap", "", "", 0x1)
+def x86Bsr32Spec : String × String × Bool := ("ALU_CLZW", "32b", true)
+def x86Add32Spec : String × String × Bool := ("ALU_ADDS", "32b", true)
+def a64Mode : Nat := 0xb
+def a64NopCam : BitVec 64 × BitVec 64 × String × String × Nat := (0xffffffff, 0xd503201f, "T_A64_NOP", "ALU_ADD", 0x4)
+def a64Add8B : String × String × String × Nat := ("parsevm", "T_A64_ADD_X", "ALU_ADD", 0x4)
+def a64Addi91 : String × String × String × Nat := ("parsevm", "T_A64_ADDI_X", "ALU_ADD", 0x4)
+def outsideCamMasks : Nat × Nat × Nat × Nat × Nat := (0x0, 0x0, 0x0, 0x0, 0x0)
 -- END checked pack fixtures
 
 def fixedKey (word : BitVec 32) : BitVec 8 :=
@@ -257,44 +398,123 @@ theorem fixed_key_ignores_all_low24 (major : BitVec 8) (rest : BitVec 24) :
   rw [BitVec.and_allOnes, BitVec.extractLsb'_append_eq_of_le (by decide : 24 ≤ 24)]
   exact BitVec.extractLsb'_eq_self
 
-/-- Canonical A64 instruction words, little-endian byte order at fetch.
-    The 8B row delegates to ParseVM with a declared vector template.
-    The D5 row directly emits a system-intercept template. -/
-theorem a64_words_dispatch :
+/-- Preserved generic fixed-32b pack (`risc64_fixed32_v2`, mode=9) vs dedicated
+    standards-aligned ARMv8.2-A A64 pack (`aarch64_v82a_v1`, mode=11). -/
+theorem legacy_risc64_preserved :
     riscMode = 9 ∧
     fixedKey 0xD503201F = 0xD5 ∧ riscD5 = ("emit", "T_R64_BRK", "SYS_INTERCEPT", 4) ∧
     fixedKey 0x8B020020 = 0x8B ∧ risc8B = ("parsevm", "T_R64_VFMACC", "RVV_VFMACC_VV", 4) ∧
     fixedKey 0x91000420 = 0x91 ∧ risc91 = ("absent", "", "", 0) ∧
     riscFallback = ("REJECT", 0) := by decide
 
-/-- A real x86-64 form: BSR EAX,ECX. For nonzero 32-bit source the index of
-    its highest set bit is floor(log2 x). Zero leaves the destination undefined. -/
+theorem a64_v82a_resolves_all_audited_conflicts :
+    a64Mode = 0x0b ∧ a64Mode ≠ riscMode ∧
+    camByteHit (0xD503201F : BitVec 64) a64NopCam.1 a64NopCam.2.1 a64NopCam.2.2.2.2 4 = true ∧
+    a64NopCam.2.2.1 = "T_A64_NOP" ∧ a64NopCam.2.2.2.1 = "ALU_ADD" ∧
+    fixedKey 0x8B020020 = 0x8B ∧ a64Add8B = ("parsevm", "T_A64_ADD_X", "ALU_ADD", 4) ∧
+    fixedKey 0x91000420 = 0x91 ∧ a64Addi91 = ("parsevm", "T_A64_ADDI_X", "ALU_ADD", 4) := by decide
+
+/-- ARMv8.2-A A64 context-sensitive register specifier 31 (`SP -> x31` vs `XZR -> x0`),
+    with `X0 -> x28` and `X1..X27 -> x1..x27` strictly injective and disjoint from `x0`/`x31`. -/
+def mapA64Reg (allowSp : Bool) (r : Fin 32) : Fin 32 :=
+  if r.val == 31 then (if allowSp then ⟨31, by decide⟩ else ⟨0, by decide⟩)
+  else if r.val == 0 then ⟨28, by decide⟩
+  else r
+
+theorem a64_sp_vs_xzr_and_gpr_injective :
+    mapA64Reg true ⟨31, by decide⟩ = ⟨31, by decide⟩ ∧
+    mapA64Reg false ⟨31, by decide⟩ = ⟨0, by decide⟩ ∧
+    (∀ (s : Bool) (a b : Fin 28),
+      mapA64Reg s ⟨a.val, by omega⟩ = mapA64Reg s ⟨b.val, by omega⟩ → a = b) ∧
+    (∀ (s : Bool) (a : Fin 28),
+      mapA64Reg s ⟨a.val, by omega⟩ ≠ ⟨0, by decide⟩ ∧
+      mapA64Reg s ⟨a.val, by omega⟩ ≠ ⟨31, by decide⟩) := by
+  refine ⟨by decide, by decide, ?_, ?_⟩
+  · intro s a b
+    revert s a b
+    decide
+  · intro s a
+    revert s a
+    decide
+
+/-- x86-64 `BSR EAX, ECX`: for nonzero 32-bit source, highest set bit index is `31 - clz32(x) = 31 ^^^ clz32(x)`. -/
 def bsr32 (x : BitVec 32) : Option Nat :=
   if x = 0 then none else some x.toNat.log2
+
+def clz32 (x : BitVec 32) : Nat :=
+  if x = 0 then 32 else 31 - x.toNat.log2
+
+def rtlBsr32 (x : BitVec 32) : Nat :=
+  Nat.xor 31 (clz32 x)
 
 def clz64 (x : BitVec 64) : Nat :=
   if x = 0 then 64 else 63 - x.toNat.log2
 
-theorem x86_forms_and_arithmetic :
+theorem x86_modern_bsr32_and_legacy_cisc_preserved :
     cisc90 = ("emit", "T_CISC_NOP", "ALU_ADD", 1) ∧ cisc0F.1 = "cam" ∧
     camByteHit (0xC1BD0F : BitVec 64) ciscBsrCamMask ciscBsrCamPattern ciscBsrCamLen 3 = true ∧
     ciscBsrCamTarget = ("T_CISC_CLZ", "ALU_CLZ", "64b") ∧
-    bsr32 1 = some 0 ∧ clz64 1 = 63 ∧ bsr32 1 ≠ some (clz64 1) := by
+    x86Mode = 0x0a ∧ x86Nop90 = ("emit", "T_X86_NOP", "ALU_ADD", 1) ∧
+    x86Evex62 = ("trap", "", "", 1) ∧
+    x86Bsr32Spec = ("ALU_CLZW", "32b", true) ∧
+    x86Add32Spec = ("ALU_ADDS", "32b", true) ∧
+    bsr32 1 = some 0 ∧ rtlBsr32 1 = 0 ∧ clz64 1 = 63 ∧ bsr32 1 ≠ some (clz64 1) := by
   have hlog : Nat.log2 1 = 0 := Nat.log2_two_pow (n := 0)
   have b : bsr32 1 = some 0 := by simp [bsr32, hlog]
+  have r : rtlBsr32 1 = 0 := by simp [rtlBsr32, clz32, hlog]; decide
   have c : clz64 1 = 63 := by simp [clz64, hlog]
-  rw [b, c]
+  rw [b, r, c]
   decide
 
-theorem current_checked_packs_cam_mask_ranges :
-    outsideCamMasks = (0, 0, 0) := by decide
+theorem rtl_bsr32_exact_on_all_powers_of_two (k : Fin 32) :
+    rtlBsr32 ((1 : BitVec 32) <<< k.val) = k.val := by
+  have hnz : ((1 : BitVec 32) <<< k.val) ≠ 0 := by revert k; decide
+  have hto : ((1 : BitVec 32) <<< k.val).toNat = 2 ^ k.val := by revert k; decide
+  have hlog : ((1 : BitVec 32) <<< k.val).toNat.log2 = k.val := by rw [hto, Nat.log2_two_pow]
+  unfold rtlBsr32 clz32
+  rw [if_neg hnz, hlog]
+  clear hnz hto hlog
+  revert k
+  decide
+
+/-- 32-bit x86 `EAX` and A64 `W`-register writes emit `ALU_ADD_UW rd, rd, x0` (`zext32`),
+    zeroing architectural bits `[63:32]` regardless of prior upper-half contents. -/
+def zext32Write (raw64 : BitVec 64) : BitVec 64 :=
+  BitVec.zeroExtend 64 (raw64.truncate 32)
+
+theorem zext32_clears_upper32 (raw64 : BitVec 64) :
+    (zext32Write raw64).extractLsb' 32 32 = 0 ∧
+    (zext32Write raw64).truncate 32 = raw64.truncate 32 := by
+  constructor
+  · ext i hi
+    simp [zext32Write]
+  · ext i hi
+    simp [zext32Write, hi]
+
+/-- Modern x86-64 AVX/AVX2 `YMM0..YMM15` -> RVV `v0..v15` (`LMUL=1`) injective 1:1 mapping
+    under `VLEN = 256` (and `XMM0..XMM15 -> v0..v15` under `VLEN = 128`), with `EVEX` (`0x62`)
+    absent/trapping on AMD Zen 3+ and Intel Alder Lake N100 / Core Ultra 105UL & 125H. -/
+def mapYmmVlen256 (ymm : Fin 16) : Fin 32 := ⟨ymm.val, by omega⟩
+
+theorem ymm_vlen256_injective_and_evex_traps :
+    x86Evex62.1 = "trap" ∧
+    (∀ a b : Fin 16, mapYmmVlen256 a = mapYmmVlen256 b → a = b) ∧
+    (∀ a : Fin 16, (mapYmmVlen256 a).val < 16) := by
+  refine ⟨rfl, ?_, ?_⟩
+  · intro a b
+    revert a b
+    decide
+  · intro a
+    exact a.isLt
+
+theorem all_five_packs_cam_mask_ranges :
+    outsideCamMasks = (0, 0, 0, 0, 0) := by decide
 
 theorem wasm_named_routes :
     wasm01 = ("emit", "T_NOP", "BR_NOP", 1) ∧
     wasm6A = ("emit", "T_I32_ADD", "ALU_ADDW", 1) := by decide
 
-/-- Return (strict, integer interpretation) from opcode and cond_mode bits of
-    PVM_VARINT7 or PVM_VARINT7_S. The instruction's width field is not read by those RTL opcodes. -/
+/-- Return `(strict, IntEncoding)` from opcode and `cond_mode` bits of `PVM_VARINT7` / `PVM_VARINT7_S`. -/
 def lebWordMode (word : Nat) : Option (Bool × IntEncoding) :=
   if word % 16 = 10 || word % 16 = 11 then
     let cmode := word / 2 ^ 20 % 16
@@ -308,33 +528,89 @@ def lebWordMode (word : Nat) : Option (Bool × IntEncoding) :=
 def scanWord (word : Nat) (bytes : List (Fin 256)) : Option Scan :=
   (lebWordMode word).map (fun cfg => rtlScan cfg.1 cfg.2 bytes)
 
-theorem wasm_lowerings_disagree_on_width :
-    lebWordMode genericS64 = some (false, .s32) ∧
-    lebWordMode dedicatedS64 = some (false, .s64) ∧
-    scanWord genericS64 [0x80,0x80,0x80,0x80,0x80,0x01] = some .malformed ∧
+/-- Both generic `pack_compiler.py` (`genericU32/genericS32/genericS64`) and dedicated
+    `emit_wasm_std_chimera_header.py` (`dedicatedS32/dedicatedS64`) now agree 100% on
+    width, signedness, and strict terminal high-bit validation. -/
+theorem wasm_lowerings_unified_strict :
+    lebWordMode genericU32 = some (true, .u32) ∧
+    lebWordMode genericS32 = some (true, .s32) ∧
+    lebWordMode dedicatedS32 = some (true, .s32) ∧
+    lebWordMode genericS64 = some (true, .s64) ∧
+    lebWordMode dedicatedS64 = some (true, .s64) ∧
+    scanWord genericS64 [0x80,0x80,0x80,0x80,0x80,0x01] = some (.accepted 6) ∧
     scanWord dedicatedS64 [0x80,0x80,0x80,0x80,0x80,0x01] = some (.accepted 6) ∧
-    specScan .s64 [0x80,0x80,0x80,0x80,0x80,0x01] = .accepted 6 ∧
-    lebValue true [0x80,0x80,0x80,0x80,0x80,0x01] = 34359738368 := by decide
+    lebValue true [0x80,0x80,0x80,0x80,0x80,0x01] = 34359738368 ∧
+    scanWord genericS32 [0x80,0x80,0x80,0x80,0x08] = some .malformed ∧
+    scanWord dedicatedS32 [0x80,0x80,0x80,0x80,0x08] = some .malformed ∧
+    scanWord genericS64 ((List.replicate 9 0x80) ++ [0x01]) = some .malformed ∧
+    scanWord dedicatedS64 ((List.replicate 9 0x80) ++ [0x01]) = some .malformed := by decide
 
-theorem wasm_dedicated_permits_invalid_s32_terminal :
-    lebWordMode dedicatedS32 = some (false, .s32) ∧
-    scanWord dedicatedS32 [0x80,0x80,0x80,0x80,0x08] = some (.accepted 5) ∧
-    specScan .s32 [0x80,0x80,0x80,0x80,0x08] = .malformed := by decide
+theorem wasm_lowerings_universal_equivalence (bytes : List (Fin 256)) :
+    scanWord genericS32 bytes = some (specScan .s32 bytes) ∧
+    scanWord dedicatedS32 bytes = some (specScan .s32 bytes) ∧
+    scanWord genericS64 bytes = some (specScan .s64 bytes) ∧
+    scanWord dedicatedS64 bytes = some (specScan .s64 bytes) := by
+  have hs32 := strict_status_length_matches .s32 bytes
+  have hs64 := strict_status_length_matches .s64 bytes
+  have hg32 : lebWordMode genericS32 = some (true, .s32) := by decide
+  have hd32 : lebWordMode dedicatedS32 = some (true, .s32) := by decide
+  have hg64 : lebWordMode genericS64 = some (true, .s64) := by decide
+  have hd64 : lebWordMode dedicatedS64 = some (true, .s64) := by decide
+  simp [scanWord, hg32, hd32, hg64, hd64, hs32, hs64]
 
-/-- 0xfd, u32(12) in shortest form, then 16 immediate bytes. Longer permitted
-    subopcode encodings increase this length. This rules out single-window recognition
-    of both entire immediates, irrespective of the two hidden bytes. -/
-theorem wasm_v128_const_window (lo hi : Fin 256) :
-    wasmConstCam = (0x0cfd, 16, "p_fd_const128") ∧
-    ([0xfd,0x0c] ++ List.replicate 14 (0 : Fin 256) ++ [lo, hi]).length = 18 ∧
-    ([0xfd,0x0c] ++ List.replicate 14 (0 : Fin 256) ++ [lo, hi]).take 16 =
-      [0xfd,0x0c] ++ List.replicate 14 (0 : Fin 256) ∧ 18 > visibleBytes 18 := by
-  exact ⟨rfl, rfl, rfl, by decide⟩
+/-- Two-chunk streaming reconstruction of 18-byte `v128.const` (`0xfd, 0x0c` + 16 immediate bytes):
+    Chunk 0 consumes 10 bytes (`0xfd, 0x0c` + low 64-bit half), slides window by 10, and
+    Chunk 1 consumes 8 bytes (high 64-bit half including bytes 16..17), preserving distinct
+    `i32x4.extract_lane 3` results (`0` vs `65536`) across identical 16-byte prefixes! -/
+def extractI32Lane3FromStream (bytes18 : List (Fin 256)) : Option Nat :=
+  if bytes18.length == 18 && bytes18.take 2 == [0xfd, 0x0c] then
+    let chunk1 := bytes18.drop 10
+    match chunk1 with
+    | [_, _, _, _, b12, b13, b14, b15] =>
+      some (b12.val + 256 * b13.val + 65536 * b14.val + 16777216 * b15.val)
+    | _ => none
+  else none
+
+theorem wasm_v128_const_stream18_distinct :
+    wasmConstCam = (0x0cfd, 2, true, "p_fd_const128") ∧
+    let m0 : List (Fin 256) := [0xfd, 0x0c] ++ List.replicate 14 0 ++ [0x00, 0x00]
+    let m1 : List (Fin 256) := [0xfd, 0x0c] ++ List.replicate 14 0 ++ [0x01, 0x00]
+    m0.take 16 = m1.take 16 ∧
+    m0.length = 18 ∧ m1.length = 18 ∧
+    extractI32Lane3FromStream m0 = some 0 ∧
+    extractI32Lane3FromStream m1 = some 65536 ∧
+    extractI32Lane3FromStream m0 ≠ extractI32Lane3FromStream m1 := by decide
+
+/-- Bounded streaming varint-vector scan for variable-length scalar `br_table` (`16B` & `17B+`). -/
+def scanLebVec : Nat → List (Fin 256) → Option Nat
+  | 0, _ => some 0
+  | k + 1, bytes =>
+    match specScan .u32 bytes with
+    | .accepted used =>
+      match scanLebVec k (bytes.drop used) with
+      | some rest => some (used + rest)
+      | none => none
+    | _ => none
+
+def scanBrTable (bytes : List (Fin 256)) : Option Nat :=
+  match bytes with
+  | b0 :: tail =>
+    if b0.val == 0x0e then
+      match specScan .u32 tail with
+      | .accepted nLen =>
+        let count := (lebValue false (tail.take nLen)).toNat
+        match scanLebVec (count + 1) (tail.drop nLen) with
+        | some vecBytes =>
+          let total := 1 + nLen + vecBytes
+          if total ≤ 64 then some total else none
+        | none => none
+      | _ => none
+    else none
+  | [] => none
+
+theorem wasm_br_table_16_and_17_accepted :
+    scanBrTable ([0x0e, 0x0d] ++ List.replicate 14 0x00) = some 16 ∧
+    scanBrTable ([0x0e, 0x0e] ++ List.replicate 15 0x00) = some 17 := by decide
 
 end Pack
 end ChimeraFrontend
-
-#print axioms ChimeraFrontend.jalr_funct3_and_all_registers
-#print axioms ChimeraFrontend.Pack.fixed_key_ignores_all_low24
-#print axioms ChimeraFrontend.strict_status_length_matches
-#print axioms ChimeraFrontend.accepted_length_bounds

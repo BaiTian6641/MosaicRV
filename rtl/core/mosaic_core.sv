@@ -30708,6 +30708,11 @@ module mosaic_core #(
       logic                       cvm_fe_trap_valid_w;
       logic                       cvm_fe_oob_trap_w;
       logic [63:0]                cvm_fe_trap_pc_w;
+      logic                       cvm_fe_need_more_w;
+      logic                       cvm_fe_in_prog_w;
+      logic [63:0]                cvm_fe_start_pc_w;
+      logic                       cvm_fe_drain_busy_w;
+      logic [63:0]                cvm_fault_pc_c;
 
       logic                                              cvm_br_inj_valid_w;
       /* verilator lint_off UNUSEDSIGNAL */
@@ -30832,6 +30837,21 @@ module mosaic_core #(
         end
       end
 
+      logic        cvm_tlb_or_all_inv_c;
+      logic        cvm_smc_inv_valid_c;
+      logic [63:0] cvm_smc_inv_addr_c;
+      assign cvm_tlb_or_all_inv_c = (sys_wb_valid && !sys_exc && sys_fence_i_q) ||
+                                    loc_snoop_all_i || icache_flush ||
+                                    (coh_wr_valid_q && ext_write_valid) ||
+                                    tlb_sfence_valid || tlb_hfence_vvma_valid ||
+                                    tlb_hfence_gvma_valid || tlb_satp_write ||
+                                    (csr_v != csr_v_prev_q) ||
+                                    (csr_vsatp != csr_vsatp_prev_q) ||
+                                    (csr_hgatp != csr_hgatp_prev_q) ||
+                                    csr_pmp_or_sec_we_c;
+      assign cvm_smc_inv_valid_c  = coh_wr_valid_q || ext_write_valid;
+      assign cvm_smc_inv_addr_c   = ext_write_valid ? ext_write_addr : coh_wr_addr_q;
+
       mosaic_chimera_vm_fetch #(
           .BEAT_BYTES  (8),
           .QUEUE_BYTES (32)
@@ -30846,9 +30866,9 @@ module mosaic_core #(
           .redirect_pc_i            (cvm_redir_pc_c),
           .bpu_pred_taken_i         (1'b0),
           .bpu_pred_target_i        (64'd0),
-          .fence_i_i                (sys_wb_valid && !sys_exc && sys_fence_i_q),
-          .smc_inv_valid_i          (coh_wr_valid_q),
-          .smc_inv_addr_i           (coh_wr_addr_q),
+          .fence_i_i                (cvm_tlb_or_all_inv_c),
+          .smc_inv_valid_i          (cvm_smc_inv_valid_c),
+          .smc_inv_addr_i           (cvm_smc_inv_addr_c),
           .nat_req_valid_i          (1'b0),
           .nat_req_va_i             (64'd0),
           .nat_req_ready_o          (),
@@ -30884,8 +30904,8 @@ module mosaic_core #(
           .win_fault_cause_o        (cvm_win_fault_cause_w),
           .win_fault_vaddr_o        (cvm_win_fault_vaddr_w),
           .consume_valid_i          (cvm_fe_cons_valid_w),
-          .consume_len_i            (cvm_fe_cons_bytes_w[3:0]),
-          .need_more_bytes_i        (1'b0),
+          .consume_len_i            (cvm_fe_cons_bytes_w),
+          .need_more_bytes_i        (cvm_fe_need_more_w),
           .q_count_o                (),
           .inflight_cnt_o           (),
           .o_beat_accept_ctr_o      (cvm_beat_ctr_w),
@@ -30911,7 +30931,7 @@ module mosaic_core #(
           .vmid_i                   (csr_hgatp[57:44]),
           .hw_caps_i                (32'h000F_FFFF),
           .flush_i                  (cvm_redir_valid_c || rob_flush_pulse),
-          .out_ready_i              (cvm_br_emit_ready_w && !cvm_win_fault_w),
+          .out_ready_i              (cvm_br_emit_ready_w && (!cvm_win_fault_w || cvm_fe_drain_busy_w)),
           .native_valid_i           ({CVM_EMIT_W{1'b0}}),
           .native_pc_i              ({(CVM_EMIT_W*64){1'b0}}),
           .native_insn_i            ({(CVM_EMIT_W*32){1'b0}}),
@@ -30927,9 +30947,10 @@ module mosaic_core #(
           .linmem_cfg_en_i          (csr_scfg_chimera[0]),
           .linmem_base_i            (csr_slinmem_base),
           .linmem_limit_i           (csr_slinmem_limit),
-          .fence_i_i                (sys_wb_valid && !sys_exc && sys_fence_i_q),
-          .coh_inv_valid_i          (coh_wr_valid_q),
-          .coh_inv_addr_i           (coh_wr_addr_q),
+          .fence_i_i                (cvm_tlb_or_all_inv_c),
+          .uoc_inv_all_i            (cvm_tlb_or_all_inv_c),
+          .coh_inv_valid_i          (cvm_smc_inv_valid_c),
+          .coh_inv_addr_i           (cvm_smc_inv_addr_c),
           .ckpt_save_i              (1'b0),
           .ckpt_save_id_i           (2'd0),
           .arch_commit_i            (cvm_arch_commit_c),
@@ -31079,7 +31100,11 @@ module mosaic_core #(
           .o_fold_ctr_o             (),
           .o_uc_hit_ctr_o           (),
           .o_uc_miss_ctr_o          (),
-          .o_uc_fill_ctr_o          ()
+          .o_uc_fill_ctr_o          (),
+          .need_more_bytes_o        (cvm_fe_need_more_w),
+          .in_prog_valid_o          (cvm_fe_in_prog_w),
+          .in_prog_pc_o             (cvm_fe_start_pc_w),
+          .emit_drain_busy_o        (cvm_fe_drain_busy_w)
       );
 
       assign cvm_iq_ready_c = cvm_active_c && dbuf_room && !dbuf_hold && !dbuf_purge && !ext_admit_hold_i;
@@ -31139,7 +31164,12 @@ module mosaic_core #(
           .emit_ready_o          (cvm_br_emit_ready_w)
       );
 
-      assign cvm_send_fault_c = cvm_active_c && cvm_win_fault_w && !cvm_fault_sent_q && !cvm_redir_valid_c;
+      assign cvm_send_fault_c = cvm_active_c && cvm_win_fault_w &&
+                                !cvm_fe_drain_busy_w && !(|cvm_emit_valid_w) &&
+                                !cvm_fe_trap_valid_w && !cvm_br_inj_valid_w &&
+                                !cvm_fault_sent_q && !cvm_redir_valid_c;
+      assign cvm_fault_pc_c   = cvm_fe_in_prog_w ? cvm_fe_start_pc_w
+                                                 : (cvm_win_valid_w ? cvm_win_pc_w : cvm_win_fault_vaddr_w);
       always_comb begin : p_cvm_fault_ctl
         cvm_fault_ctl_c                   = '0;
         cvm_fault_ctl_c.valid             = 1'b1;
@@ -31160,7 +31190,7 @@ module mosaic_core #(
       assign eff_chimera_inj_count_c = chimera_inj_en_i ? chimera_inj_count_i
                                      : (cvm_send_fault_c ? CORE_GRP_CNT_W'(1) : cvm_clamped_cnt_c);
       assign eff_chimera_inj_pc_c    = chimera_inj_en_i ? chimera_inj_pc_i
-                                     : (cvm_send_fault_c ? {{((CORE_DECODE_W-1)*CORE_XLEN){1'b0}}, cvm_win_fault_vaddr_w}
+                                     : (cvm_send_fault_c ? {{((CORE_DECODE_W-1)*CORE_XLEN){1'b0}}, cvm_fault_pc_c}
                                                          : cvm_br_inj_pc_w[0 +: CORE_DECODE_W*CORE_XLEN]);
       assign eff_chimera_inj_ctl_c   = chimera_inj_en_i ? chimera_inj_ctl_i
                                      : (cvm_send_fault_c ? {{((CORE_DECODE_W-1)*CORE_CTL_BITS){1'b0}}, cvm_fault_ctl_c}
@@ -31172,10 +31202,6 @@ module mosaic_core #(
                                      : (cvm_send_fault_c ? {(CORE_DECODE_W*32){1'b0}}
                                                          : cvm_br_inj_bits_w[0 +: CORE_DECODE_W*32]);
       assign o_cvm_beat_ctr_o        = cvm_beat_ctr_w;
-      /* verilator lint_off UNUSEDSIGNAL */
-      logic _unused_cvm_bits;
-      assign _unused_cvm_bits = cvm_fe_cons_bytes_w[4];
-      /* verilator lint_on UNUSEDSIGNAL */
     end else begin : g_no_chimera_vm_fetch
       assign cvm_active_c            = 1'b0;
       assign eff_chimera_inj_en_c    = chimera_inj_en_i;

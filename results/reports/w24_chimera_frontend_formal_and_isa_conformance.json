@@ -1,0 +1,985 @@
+{
+  "schema_version": 1,
+  "report_id": "w24_chimera_frontend_formal_and_isa_conformance",
+  "baseline_handoff_branch": "codex/chimera-frontend-formal",
+  "baseline_handoff_commit": "b731a5837694ff0a3a338fbdc331f9425b38147f",
+  "overall_verdict": "PASS",
+  "r01_rtl_hygiene": {
+    "r01_clean": true,
+    "zero_dlatch_div_mod": true,
+    "legacy_packs_preserved_bit_identical": {
+      "cisc_varlen_reg_v2_pack_hash": "0x51251097",
+      "risc64_fixed32_v2_pack_hash": "0xabbf6d2e"
+    }
+  },
+  "formal_before_after_provenance": {
+    "baseline_b731a583": {
+      "receipts_path": "formal/chimera_frontend/receipts_baseline_b731a583.json",
+      "lean_theorem_count": 25,
+      "open_conformance_failures": [
+        "wasm_pack.strict_conformance",
+        "fetch_boundary.fd_advance"
+      ],
+      "mutations_killed": [
+        "native_decode.mutation",
+        "wasm_pack.mode_mutation"
+      ]
+    },
+    "closed_current": {
+      "receipts_path": "formal/chimera_frontend/receipts.json",
+      "witnesses_archive": "formal/chimera_frontend/witnesses.zip",
+      "lean_theorem_count": 38,
+      "lean_foundations": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "sby_total_tasks": 33,
+      "sby_pass_tasks": 31,
+      "sby_open_conformance_failures": 0,
+      "sby_mutations_killed": 2,
+      "closed_handoff_failures": {
+        "wasm_pack.strict_conformance": "PASS",
+        "fetch_boundary.fd_advance": "PASS"
+      }
+    }
+  },
+  "four_way_frontend_contract": {
+    "outcomes": [
+      "accept(total_length)",
+      "need_more",
+      "illegal(mcause=2)",
+      "precise_fetch_fault(mcause=12|20)"
+    ],
+    "consume_len_port_bits": 5,
+    "single_chunk_consume_range_bytes": [
+      1,
+      16
+    ],
+    "multi_chunk_max_stream_bytes": 64,
+    "tail_fault_rule": "win_fault = first_beat_fault || (tail_fault && need_more_bytes); suppressed when instruction completes on resident executable page",
+    "verified_page_granules_bytes": [
+      4096,
+      16384
+    ],
+    "verified_long_insn_lengths_bytes": [
+      15,
+      16,
+      17,
+      18
+    ]
+  },
+  "vlen_tier_matrix": {
+    "VLEN_128_W4_STD_PROD": {
+      "core_vlen_bits": 128,
+      "wasm_simd128": "HW_DIRECT (18B v128.const 2-chunk streaming + RVV 128b)",
+      "aarch64_advsimd_128b": "HW_DIRECT (1:1 Q0..Q15 / V0..V15 -> RVV v0..v15, LMUL=1)",
+      "x86_64_sse_128b": "HW_DIRECT (1:1 XMM0..XMM15 -> RVV v0..v15, LMUL=1)",
+      "x86_64_avx2_256b": "LMUL=2 even-pair / 2x128b split on VLEN=128 hardware"
+    },
+    "VLEN_256_55NM_TARGET": {
+      "core_vlen_bits": 256,
+      "x86_64_avx2_256b": "HW_DIRECT 1:1 injective YMM0..YMM15 -> RVV v0..v15 (LMUL=1, vl=8x32b); requires CORE_VLEN=256 + 55nm macro closure (Track R3/R7)",
+      "x86_64_avx512_evex": "ABSENT_BY_TARGET_SPEC -> precise illegal trap mcause=2"
+    },
+    "VLEN_512_RTL_FORMAL_TIER": {
+      "core_vlen_bits": 512,
+      "scope": "Native RVV 1.0 RTL/formal parameterization tier only (never claimed for Zen 3+ / N100 / Core Ultra 105UL & 125H)"
+    }
+  },
+  "isa_coverage_ledger": {
+    "riscv_rva23": {
+      "frozen_spec": "RISC-V RVA23U64 & RVA23S64 Profiles v1.0 (2024-10)",
+      "canonical_denominator_kind": "mandatory_profile_clauses",
+      "canonical_denominator_count": 60,
+      "host_oracle_matched_clauses": 60,
+      "clause_coverage_pct": 100.0,
+      "longer_gt32b_prefix_5b11111": "PROVEN_ILLEGAL_NO_SIDE_EFFECTS (Lean + SBY unbounded prove + top-level 4K/16K retirement mcause=2)",
+      "jalr_lsb_clear": "PROVEN_AND_RETIRED (Lean + top-level odd-target JALR)",
+      "clauses_m01_m60": {
+        "M01": {
+          "clause_name": "I",
+          "primary_case": "rva23.v085_mandatory_isa_diel",
+          "host_oracle_verdict": "MATCH",
+          "checks": 8,
+          "record_sha256": "2b52984893feabbbfefa698ada4d6cf4dc476f9c15eb9fbe3bac0818e38da9fc"
+        },
+        "M02": {
+          "clause_name": "M",
+          "primary_case": "decode.rv64im_reserved",
+          "host_oracle_verdict": "MATCH",
+          "checks": 10,
+          "record_sha256": "6e270809f93f5ad951fecb78d6d71a958c376273578c11119f2d28a0f265c034"
+        },
+        "M03": {
+          "clause_name": "A",
+          "primary_case": "rva23.v085_mandatory_isa_diel",
+          "host_oracle_verdict": "MATCH",
+          "checks": 7,
+          "record_sha256": "08b6b686dc83142e3c9df0dd2122ebf4bfc999cf5d8a14f26349643b46f717a2"
+        },
+        "M04": {
+          "clause_name": "F",
+          "primary_case": "rva23.v085_mandatory_isa_diel",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "d4f241e90674b2cfe2c18834d60d7c224bfc50d84d31a8f41d51b6e0c11101b0"
+        },
+        "M05": {
+          "clause_name": "D",
+          "primary_case": "rva23.v085_mandatory_isa_diel",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "d3cb9b614b5456c8ca900791a267cfa8b38e7c8482d82d586596af4106ad0a07"
+        },
+        "M06": {
+          "clause_name": "C",
+          "primary_case": "rva23.v085_mandatory_isa_diel",
+          "host_oracle_verdict": "MATCH",
+          "checks": 4,
+          "record_sha256": "4ab1e98ee906272b9effbba32514e72fb223b1195a126dee902b5abe913df260"
+        },
+        "M07": {
+          "clause_name": "Zba",
+          "primary_case": "rva23.v085_mandatory_isa_diel",
+          "host_oracle_verdict": "MATCH",
+          "checks": 5,
+          "record_sha256": "e7aa23e3a72f2bb7fc4b35b118e6b33d5ef8a9378c44dd4b2395f8bc673c9863"
+        },
+        "M08": {
+          "clause_name": "Zbb",
+          "primary_case": "rva23.v085_mandatory_isa_diel",
+          "host_oracle_verdict": "MATCH",
+          "checks": 18,
+          "record_sha256": "4eb1a3d95a63a6b0359844a5305899aa5bfc9cbd31dfca1e40fec0423a31e378"
+        },
+        "M09": {
+          "clause_name": "Zbs",
+          "primary_case": "rva23.v085_mandatory_isa_diel",
+          "host_oracle_verdict": "MATCH",
+          "checks": 8,
+          "record_sha256": "e348ff2e14de5f072b04820f631b2ae5ebd67b16a8acc3417078769b6040a665"
+        },
+        "M10": {
+          "clause_name": "Zicsr",
+          "primary_case": "rva23.v085_mandatory_isa_diel",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "25f8aad01c09ee3041e413b73af8d20e9c880cfd6018f302d6789f1e8c900a52"
+        },
+        "M11": {
+          "clause_name": "Zihintpause",
+          "primary_case": "rva23.v086_cmo_mop_zicond_pma",
+          "host_oracle_verdict": "MATCH",
+          "checks": 2,
+          "record_sha256": "1b67b1a55b20bd2ba1ea36d19e49c4f906b478f7463862a3deb76d82a7a72c0e"
+        },
+        "M12": {
+          "clause_name": "Zihintntl",
+          "primary_case": "rva23.v086_cmo_mop_zicond_pma",
+          "host_oracle_verdict": "MATCH",
+          "checks": 4,
+          "record_sha256": "1c02f764c4d253da4b4e70d3479b8ea8a4af9734cb5559a8f8a5575ae0e06884"
+        },
+        "M13": {
+          "clause_name": "Zicond",
+          "primary_case": "rva23.v086_cmo_mop_zicond_pma",
+          "host_oracle_verdict": "MATCH",
+          "checks": 4,
+          "record_sha256": "17cc41b6b5211ccc9fc92d09e01c95c1a4b62bf57cc28642f3c38ff739716329"
+        },
+        "M14": {
+          "clause_name": "Zimop",
+          "primary_case": "rva23.v086_cmo_mop_zicond_pma",
+          "host_oracle_verdict": "MATCH",
+          "checks": 6,
+          "record_sha256": "c4e7d9f2fe45710524686a5bc6773882e35705844d609483c36090a0bc9ed1db"
+        },
+        "M15": {
+          "clause_name": "Zcmop",
+          "primary_case": "rva23.v086_cmo_mop_zicond_pma",
+          "host_oracle_verdict": "MATCH",
+          "checks": 4,
+          "record_sha256": "40a587b1cefc53fedeb252c338f334d45db0d19c8e2c02a79991d9f4b47c1b41"
+        },
+        "M16": {
+          "clause_name": "Zcb",
+          "primary_case": "rva23.v085_mandatory_isa_diel",
+          "host_oracle_verdict": "MATCH",
+          "checks": 8,
+          "record_sha256": "20b93f8b9dac136bbc6c0f4e6e011bc0608247bdf16fc6c9f6d97ffaa6c892ce"
+        },
+        "M17": {
+          "clause_name": "Zfa",
+          "primary_case": "rva23.v085_mandatory_isa_diel",
+          "host_oracle_verdict": "MATCH",
+          "checks": 2,
+          "record_sha256": "4519ad442e8e48b916cca31f6f0f52a398b14f7fa323b1e65948cbe62d953aa6"
+        },
+        "M18": {
+          "clause_name": "Zfhmin",
+          "primary_case": "rva23.v085_mandatory_isa_diel",
+          "host_oracle_verdict": "MATCH",
+          "checks": 2,
+          "record_sha256": "82860f39b8ae84c814caf763123a350c8a9da3e68b3e737bceab90abff3fd020"
+        },
+        "M19": {
+          "clause_name": "Zawrs",
+          "primary_case": "rva23.v086_cmo_mop_zicond_pma",
+          "host_oracle_verdict": "MATCH",
+          "checks": 8,
+          "record_sha256": "8edd647e0b252a8561faf9f8985ddb303e9cad87d03919bf4073582261aa1476"
+        },
+        "M20": {
+          "clause_name": "V",
+          "primary_case": "rvv.integer_mask_permute",
+          "host_oracle_verdict": "MATCH",
+          "checks": 9,
+          "record_sha256": "c2f71e27ebf1b6a34c53538135477cbebadcc64da4dccf7e02c35f2e3bb752af"
+        },
+        "M21": {
+          "clause_name": "Zvfhmin",
+          "primary_case": "rva23.v085_mandatory_isa_diel",
+          "host_oracle_verdict": "MATCH",
+          "checks": 4,
+          "record_sha256": "945e9d18bc4d4ec5e15a1f552bccf4d1045a95323e32655cd0b84ca96cbed85e"
+        },
+        "M22": {
+          "clause_name": "Zvbb",
+          "primary_case": "rva23.v085_mandatory_isa_diel",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "2c4ccd67c6854f2ddfa457baa8489efd10f882b3217fdd3741de4b70c8c540e5"
+        },
+        "M23": {
+          "clause_name": "Zicntr",
+          "primary_case": "rva23.v085_mandatory_isa_diel",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "b9184b3635d321c905a2ae64f413cab610ac64f92ba75c48e2a655f1528fd6d4"
+        },
+        "M24": {
+          "clause_name": "Zihpm",
+          "primary_case": "rva23.v085_mandatory_isa_diel",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "d0ebe2063ac9f1e0241f02b6f0b6506566bfc5a63710c6d455eb30699c5a452b"
+        },
+        "M25": {
+          "clause_name": "Zkt",
+          "primary_case": "rva23.v085_mandatory_isa_diel",
+          "host_oracle_verdict": "MATCH",
+          "checks": 2,
+          "record_sha256": "16fb97cbba67b71bdbbb5c71e92aa1328ef56450841e4e5ee7f83b616fc1ae17"
+        },
+        "M26": {
+          "clause_name": "Zvkt",
+          "primary_case": "rva23.v085_mandatory_isa_diel",
+          "host_oracle_verdict": "MATCH",
+          "checks": 5,
+          "record_sha256": "26d6360a1bee35735bcc8f726168f96eecceebdf027e73f686cd0af8477542c4"
+        },
+        "M27": {
+          "clause_name": "Ziccif",
+          "primary_case": "rva23.v086_cmo_mop_zicond_pma",
+          "host_oracle_verdict": "MATCH",
+          "checks": 2,
+          "record_sha256": "5b5df3296ebc19f3b51f5e83306c1bb47cfa21c537b3e0ddfd3a0669a06a2b68"
+        },
+        "M28": {
+          "clause_name": "Ziccrse",
+          "primary_case": "rva23.v086_cmo_mop_zicond_pma",
+          "host_oracle_verdict": "MATCH",
+          "checks": 4,
+          "record_sha256": "002b1f47b4269dae860f5867d70ef7588b8cd1f498b9f9627082a83eff721ff3"
+        },
+        "M29": {
+          "clause_name": "Ziccamoa",
+          "primary_case": "rva23.v086_cmo_mop_zicond_pma",
+          "host_oracle_verdict": "MATCH",
+          "checks": 2,
+          "record_sha256": "1652f2cf3755e2d6cc53bf18c61111f3ebeecf4a9f5158092c342536929d3f94"
+        },
+        "M30": {
+          "clause_name": "Zicclsm",
+          "primary_case": "rva23.v086_cmo_mop_zicond_pma",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "60cbc8d0aa2a1ba33e70ac259d7bb148ed79e2a7e934dec88cc65956be9263ad"
+        },
+        "M31": {
+          "clause_name": "Za64rs",
+          "primary_case": "rva23.v086_cmo_mop_zicond_pma",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "f9f8f30ebd6b333f4188fb9d2e2fee01161bd8087c827c91e819f3225588ac4b"
+        },
+        "M32": {
+          "clause_name": "Zic64b",
+          "primary_case": "rva23.v086_cmo_mop_zicond_pma",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "8d41b0e99735b105e9cbd393e2e8e18879cdbdd2d54692c3c8a38a52a79b0912"
+        },
+        "M33": {
+          "clause_name": "Zicbom",
+          "primary_case": "rva23.v086_cmo_mop_zicond_pma",
+          "host_oracle_verdict": "MATCH",
+          "checks": 4,
+          "record_sha256": "3777bb40a2e305c9a92eab6382d4b37d59bc41128c1d9506d04492b3376bc01e"
+        },
+        "M34": {
+          "clause_name": "Zicbop",
+          "primary_case": "rva23.v086_cmo_mop_zicond_pma",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "451b28230420d505b4c8fa0f494c054d2fa8d50b57d2a538d3d7b103646d7174"
+        },
+        "M35": {
+          "clause_name": "Zicboz",
+          "primary_case": "rva23.v086_cmo_mop_zicond_pma",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "72f552e13c17b551688edcbad0f4776116b293120676c3f20b18fbd0c01081b2"
+        },
+        "M36": {
+          "clause_name": "Supm",
+          "primary_case": "rva23.v087_pointer_masking_vm",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "4a4b275dd1a2c18fc3383dbdea48cedb686167dfbb14aaac3869c1356e10ca23"
+        },
+        "M37": {
+          "clause_name": "Ssnpm",
+          "primary_case": "rva23.v087_pointer_masking_vm",
+          "host_oracle_verdict": "MATCH",
+          "checks": 2,
+          "record_sha256": "325ac593c9b05d6fad87ee1d74426240bc5dd0f04b37e063e6e9d197cae8281f"
+        },
+        "M38": {
+          "clause_name": "Zifencei",
+          "primary_case": "rva23.v086_cmo_mop_zicond_pma",
+          "host_oracle_verdict": "MATCH",
+          "checks": 2,
+          "record_sha256": "15f39677e8d572c00b04ee3d65ee401e471a510dfe958aca08e60d648b4562f3"
+        },
+        "M39": {
+          "clause_name": "Ss1p13",
+          "primary_case": "rva23.v087_pointer_masking_vm",
+          "host_oracle_verdict": "MATCH",
+          "checks": 5,
+          "record_sha256": "b3dd6943d54faab03be2a6c04c02c77da093cc0cdf927e86fbe4d5ea8d4b0d0e"
+        },
+        "M40": {
+          "clause_name": "Svbare",
+          "primary_case": "rva23.v087_pointer_masking_vm",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "a5d9e521bbdf48477acd5b448be41394121417835315eca5c19aea7c8aee049f"
+        },
+        "M41": {
+          "clause_name": "Sv39",
+          "primary_case": "rva23.v087_pointer_masking_vm",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "68b1c9e58c4fbd86a3b9ab2d3feaa939725efbad064a783b93a551a7e7b2a744"
+        },
+        "M42": {
+          "clause_name": "Svade",
+          "primary_case": "rva23.v087_pointer_masking_vm",
+          "host_oracle_verdict": "MATCH",
+          "checks": 4,
+          "record_sha256": "a9ce8217b672659e937cb400bed408f73909795226e09ecf8a19824f932a49d1"
+        },
+        "M43": {
+          "clause_name": "Svpbmt",
+          "primary_case": "rva23.v087_pointer_masking_vm",
+          "host_oracle_verdict": "MATCH",
+          "checks": 5,
+          "record_sha256": "91828708a5652cf759233a976a491763dfcce0789d7f84551d3a23b11afa0825"
+        },
+        "M44": {
+          "clause_name": "Svinval",
+          "primary_case": "rva23.v087_pointer_masking_vm",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "292370c12712e563f375b91c49892d97c8c951c5c5f976ad194d8814d217a5b7"
+        },
+        "M45": {
+          "clause_name": "Svnapot",
+          "primary_case": "rva23.v087_pointer_masking_vm",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "8082bc7163ffb3fbaec05e6046a4db49149c475f2e6ce4ab43af3719f602bf83"
+        },
+        "M46": {
+          "clause_name": "Ssccptr",
+          "primary_case": "rva23.v087_pointer_masking_vm",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "f3ed4dbca95163154e5488ee64e52f00eaa34f76df54c8552e4f569de736411d"
+        },
+        "M47": {
+          "clause_name": "Sstvecd",
+          "primary_case": "rva23.v087_pointer_masking_vm",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "aaa80e6fc1509c975618e7209c21c66890c22c16041932823164e36d8c21beb6"
+        },
+        "M48": {
+          "clause_name": "Sstvala",
+          "primary_case": "rva23.v087_pointer_masking_vm",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "db993c5eb24b427f6592bfb25f15d69e3a2158e4a460631f67967c300f4b8a1e"
+        },
+        "M49": {
+          "clause_name": "Sscounterenw",
+          "primary_case": "rva23.v087_pointer_masking_vm",
+          "host_oracle_verdict": "MATCH",
+          "checks": 2,
+          "record_sha256": "061b1d8562b6bba86974621577742c142e68f1f193ae0aee7286852fa4e40682"
+        },
+        "M50": {
+          "clause_name": "Sstc",
+          "primary_case": "rva23.v087_pointer_masking_vm",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "a9715fe2109497111f0384fa809f5fe1d31bfa7af98e18c29961b4691475b756"
+        },
+        "M51": {
+          "clause_name": "Sscofpmf",
+          "primary_case": "rva23.v087_pointer_masking_vm",
+          "host_oracle_verdict": "MATCH",
+          "checks": 2,
+          "record_sha256": "ed013b84f70796eae8f16be2cb8e0b2825f8235f78fabb32cc59cc1e424a1338"
+        },
+        "M52": {
+          "clause_name": "Ssu64xl",
+          "primary_case": "rva23.v087_pointer_masking_vm",
+          "host_oracle_verdict": "MATCH",
+          "checks": 2,
+          "record_sha256": "327b2ebf35b3f20b8bd14b2e73732a80233e3a0e1c245a5bcbd7e0fd37b088e3"
+        },
+        "M53": {
+          "clause_name": "H",
+          "primary_case": "hypervisor.csr_block",
+          "host_oracle_verdict": "MATCH",
+          "checks": 4,
+          "record_sha256": "21d61dda5ab57d97db86035422dbe974358267189f0dd367cdd0699c416064a3"
+        },
+        "M54": {
+          "clause_name": "Ssstateen",
+          "primary_case": "hypervisor.csr_block",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "fd3ef1bbe03395379c960c7f2e49b77494085b54bdf99e22b5f38ee9095972d1"
+        },
+        "M55": {
+          "clause_name": "Shcounterenw",
+          "primary_case": "hypervisor.csr_block",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "93361dff42887c57f15917d8d3228f7a9d19c3857e944fac2161e7100edebebf"
+        },
+        "M56": {
+          "clause_name": "Shvstvala",
+          "primary_case": "hypervisor.csr_block",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "738c4ded1169c64c9993d883d76372257be37d0a42831911674fa111e9e828aa"
+        },
+        "M57": {
+          "clause_name": "Shtvala",
+          "primary_case": "hypervisor.csr_block",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "2421b9f2c00f19ade34e80f7ff2d447f8a8a033b2c747a40248071efacf35136"
+        },
+        "M58": {
+          "clause_name": "Shvstvecd",
+          "primary_case": "hypervisor.csr_block",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "0a4980e94b858326a6929aedb34e72bbac31f56ea6de189be7da300c3b8d895f"
+        },
+        "M59": {
+          "clause_name": "Shvsatpa",
+          "primary_case": "hypervisor.csr_block",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "40dc3ebc8b7ffbad64d44012889315f9399b478e65f37b30fe79c5560b498e73"
+        },
+        "M60": {
+          "clause_name": "Shgatpa",
+          "primary_case": "hypervisor.csr_block",
+          "host_oracle_verdict": "MATCH",
+          "checks": 3,
+          "record_sha256": "80639d7eb016ca80e2e08f0cf5d908fdf2b8bd040c235baa1344ead11b5b98e9"
+        }
+      }
+    },
+    "webassembly_core_2_0": {
+      "frozen_spec": "W3C WebAssembly Core Specification Release 2.0 (2025-03-19)",
+      "pack_manifest": {
+        "path": "tools/chimera/packs/wasm_core_v1.json",
+        "file_sha256": "948a8b80ed256b04afe3536150379bcbd6c7a3147a2db0e2c18efa2b7ed17ca4",
+        "pack_hash": "0x000a7be1",
+        "crc32": "0x7f4d0978",
+        "manifest_sha256": "e17b0a00cb32d67b2fa97d886c5c18d2eddf16badecce2298053d6388328c31e",
+        "signature_verified": true,
+        "sram_lut_entries": 181,
+        "cam_entries": 32,
+        "parsevm_insns": 126,
+        "templates": 202,
+        "leb_entries": [
+          {
+            "pc": 9,
+            "label": "p_fc_fallback",
+            "op": "DECODE_ULEB128",
+            "width": 32,
+            "max_bytes": 5,
+            "signed": false,
+            "strict_end": true,
+            "to_field": false,
+            "dst": 1,
+            "hw_word": "0x000000000041401a"
+          },
+          {
+            "pc": 14,
+            "label": "p_fd_fallback",
+            "op": "DECODE_ULEB128",
+            "width": 32,
+            "max_bytes": 5,
+            "signed": false,
+            "strict_end": true,
+            "to_field": false,
+            "dst": 1,
+            "hw_word": "0x000000000041401a"
+          },
+          {
+            "pc": 26,
+            "label": "p_blocktype",
+            "op": "DECODE_SLEB128",
+            "width": 32,
+            "max_bytes": 5,
+            "signed": true,
+            "strict_end": true,
+            "to_field": false,
+            "dst": 0,
+            "hw_word": "0x000000000051400b"
+          },
+          {
+            "pc": 31,
+            "label": "p_uleb32",
+            "op": "DECODE_ULEB128",
+            "width": 32,
+            "max_bytes": 5,
+            "signed": false,
+            "strict_end": true,
+            "to_field": false,
+            "dst": 0,
+            "hw_word": "0x000000000041400a"
+          },
+          {
+            "pc": 36,
+            "label": "p_sleb32",
+            "op": "DECODE_SLEB128",
+            "width": 32,
+            "max_bytes": 5,
+            "signed": true,
+            "strict_end": true,
+            "to_field": false,
+            "dst": 0,
+            "hw_word": "0x000000000051400b"
+          },
+          {
+            "pc": 41,
+            "label": "p_sleb64",
+            "op": "DECODE_SLEB128",
+            "width": 64,
+            "max_bytes": 10,
+            "signed": true,
+            "strict_end": true,
+            "to_field": false,
+            "dst": 0,
+            "hw_word": "0x000000000072800b"
+          },
+          {
+            "pc": 58,
+            "label": "p_memarg",
+            "op": "DECODE_ULEB128",
+            "width": 32,
+            "max_bytes": 5,
+            "signed": false,
+            "strict_end": true,
+            "to_field": false,
+            "dst": 0,
+            "hw_word": "0x000000000041400a"
+          },
+          {
+            "pc": 59,
+            "label": "p_memarg",
+            "op": "DECODE_ULEB128",
+            "width": 32,
+            "max_bytes": 5,
+            "signed": false,
+            "strict_end": true,
+            "to_field": false,
+            "dst": 1,
+            "hw_word": "0x000000000041401a"
+          },
+          {
+            "pc": 71,
+            "label": "p_br_table",
+            "op": "DECODE_ULEB128",
+            "width": 32,
+            "max_bytes": 5,
+            "signed": false,
+            "strict_end": true,
+            "to_field": false,
+            "dst": 0,
+            "hw_word": "0x000000000041400a"
+          },
+          {
+            "pc": 77,
+            "label": "p_call_indirect",
+            "op": "DECODE_ULEB128",
+            "width": 32,
+            "max_bytes": 5,
+            "signed": false,
+            "strict_end": true,
+            "to_field": false,
+            "dst": 0,
+            "hw_word": "0x000000000041400a"
+          },
+          {
+            "pc": 78,
+            "label": "p_call_indirect",
+            "op": "DECODE_ULEB128",
+            "width": 32,
+            "max_bytes": 5,
+            "signed": false,
+            "strict_end": true,
+            "to_field": false,
+            "dst": 1,
+            "hw_word": "0x000000000041401a"
+          },
+          {
+            "pc": 84,
+            "label": "p_select_t",
+            "op": "DECODE_ULEB128",
+            "width": 32,
+            "max_bytes": 5,
+            "signed": false,
+            "strict_end": true,
+            "to_field": false,
+            "dst": 0,
+            "hw_word": "0x000000000041400a"
+          },
+          {
+            "pc": 103,
+            "label": "p_fd_memarg",
+            "op": "DECODE_ULEB128",
+            "width": 32,
+            "max_bytes": 5,
+            "signed": false,
+            "strict_end": true,
+            "to_field": false,
+            "dst": 0,
+            "hw_word": "0x000000000041400a"
+          },
+          {
+            "pc": 104,
+            "label": "p_fd_memarg",
+            "op": "DECODE_ULEB128",
+            "width": 32,
+            "max_bytes": 5,
+            "signed": false,
+            "strict_end": true,
+            "to_field": false,
+            "dst": 1,
+            "hw_word": "0x000000000041401a"
+          },
+          {
+            "pc": 119,
+            "label": "p_fe_memarg",
+            "op": "DECODE_ULEB128",
+            "width": 32,
+            "max_bytes": 5,
+            "signed": false,
+            "strict_end": true,
+            "to_field": false,
+            "dst": 0,
+            "hw_word": "0x000000000041400a"
+          },
+          {
+            "pc": 120,
+            "label": "p_fe_memarg",
+            "op": "DECODE_ULEB128",
+            "width": 32,
+            "max_bytes": 5,
+            "signed": false,
+            "strict_end": true,
+            "to_field": false,
+            "dst": 1,
+            "hw_word": "0x000000000041401a"
+          }
+        ]
+      },
+      "dedicated_hw_leb_metadata": [
+        {
+          "pc": 16,
+          "label": "root",
+          "hw_word": "0x0000000000c0000a",
+          "width": 32,
+          "max_bytes": 5,
+          "signed": false,
+          "strict_end": true,
+          "to_field": true,
+          "dst": 0
+        },
+        {
+          "pc": 17,
+          "label": "root",
+          "hw_word": "0x0000000000c0001a",
+          "width": 32,
+          "max_bytes": 5,
+          "signed": false,
+          "strict_end": true,
+          "to_field": true,
+          "dst": 1
+        },
+        {
+          "pc": 22,
+          "label": "root",
+          "hw_word": "0x0000000000c0000a",
+          "width": 32,
+          "max_bytes": 5,
+          "signed": false,
+          "strict_end": true,
+          "to_field": true,
+          "dst": 0
+        },
+        {
+          "pc": 23,
+          "label": "root",
+          "hw_word": "0x0000000000c0001a",
+          "width": 32,
+          "max_bytes": 5,
+          "signed": false,
+          "strict_end": true,
+          "to_field": true,
+          "dst": 1
+        },
+        {
+          "pc": 51,
+          "label": "p_blocktype",
+          "hw_word": "0x0000000000d0000a",
+          "width": 32,
+          "max_bytes": 5,
+          "signed": true,
+          "strict_end": true,
+          "to_field": true,
+          "dst": 0
+        },
+        {
+          "pc": 54,
+          "label": "p_uleb32",
+          "hw_word": "0x0000000000c0000a",
+          "width": 32,
+          "max_bytes": 5,
+          "signed": false,
+          "strict_end": true,
+          "to_field": true,
+          "dst": 0
+        },
+        {
+          "pc": 57,
+          "label": "p_sleb32",
+          "hw_word": "0x0000000000d0000a",
+          "width": 32,
+          "max_bytes": 5,
+          "signed": true,
+          "strict_end": true,
+          "to_field": true,
+          "dst": 0
+        },
+        {
+          "pc": 60,
+          "label": "p_sleb64",
+          "hw_word": "0x0000000000f0000a",
+          "width": 64,
+          "max_bytes": 10,
+          "signed": true,
+          "strict_end": true,
+          "to_field": true,
+          "dst": 0
+        },
+        {
+          "pc": 73,
+          "label": "p_memarg",
+          "hw_word": "0x0000000000c0002a",
+          "width": 32,
+          "max_bytes": 5,
+          "signed": false,
+          "strict_end": true,
+          "to_field": true,
+          "dst": 2
+        },
+        {
+          "pc": 74,
+          "label": "p_memarg",
+          "hw_word": "0x0000000000c0001a",
+          "width": 32,
+          "max_bytes": 5,
+          "signed": false,
+          "strict_end": true,
+          "to_field": true,
+          "dst": 1
+        },
+        {
+          "pc": 82,
+          "label": "p_br_table",
+          "hw_word": "0x0000000000c0000a",
+          "width": 32,
+          "max_bytes": 5,
+          "signed": false,
+          "strict_end": true,
+          "to_field": true,
+          "dst": 0
+        },
+        {
+          "pc": 86,
+          "label": "p_call_indirect",
+          "hw_word": "0x0000000000c0000a",
+          "width": 32,
+          "max_bytes": 5,
+          "signed": false,
+          "strict_end": true,
+          "to_field": true,
+          "dst": 0
+        },
+        {
+          "pc": 87,
+          "label": "p_call_indirect",
+          "hw_word": "0x0000000000c0001a",
+          "width": 32,
+          "max_bytes": 5,
+          "signed": false,
+          "strict_end": true,
+          "to_field": true,
+          "dst": 1
+        },
+        {
+          "pc": 90,
+          "label": "p_select_t",
+          "hw_word": "0x0000000000c0000a",
+          "width": 32,
+          "max_bytes": 5,
+          "signed": false,
+          "strict_end": true,
+          "to_field": true,
+          "dst": 0
+        }
+      ],
+      "canonical_denominator_kind": "wasm_2_0_binary_instructions (MVP + sign-ext + nontrap-f2i + bulk-mem/ref + simd128)",
+      "canonical_denominator_forms": 452,
+      "recognized_forms": 210,
+      "translated_hw_direct_forms": 209,
+      "sw_assist_forms": 0,
+      "spec_trap_verified_forms": 3,
+      "retired_verified_forms": 16,
+      "unimplemented_forms": 242,
+      "recognized_pct_of_spec": 46.46,
+      "full_spec_retired_coverage_pct": null,
+      "prevalidation_disclosure": "CoreMark/Dhrystone benchmark driver pre-parses structured CF/br_table targets; raw hardware decoder enforces strict LEB128 terminal bits and bounded 64B streaming on unvalidated byte streams."
+    },
+    "x86_64_modern": {
+      "frozen_spec": "Intel 64 & IA-32 SDM 325462-084US (2024-06) + AMD64 APM Rev 3.42 (2024-03)",
+      "pinned_cpu_skus": [
+        "AMD Zen 3+ (Family 19h)",
+        "Intel Processor N100 (Alder Lake-N)",
+        "Intel Core Ultra 3 105UL (Meteor Lake)",
+        "Intel Core Ultra 5 125H (Meteor Lake)"
+      ],
+      "pack_manifest": {
+        "path": "tools/chimera/packs/x86_64_modern_v1.json",
+        "file_sha256": "198ecf41be90d3746461436f870bba081a5f39ec18b95e219a9d89761b9d30b8",
+        "pack_hash": "0x9f1579c1",
+        "crc32": "0xd5cea56c",
+        "manifest_sha256": "c179159f5eea20a076b79ef37eccfb3815a35e9a13ad843d0aae3c5d09bcf913",
+        "signature_verified": true,
+        "sram_lut_entries": 18,
+        "cam_entries": 14,
+        "parsevm_insns": 256,
+        "templates": 87,
+        "leb_entries": []
+      },
+      "canonical_denominator_kind": "x86_64_long_mode_instruction_forms (unenumerated full XED universe; exact implemented/retired forms reported without percentage inflation)",
+      "canonical_denominator_forms": null,
+      "coverage_pct": null,
+      "implemented_pack_templates": 87,
+      "translated_hw_direct_forms": 85,
+      "sw_assist_forms": 2,
+      "retired_verified_forms": 29,
+      "spec_trap_verified_forms": 2,
+      "unimplemented_evex_avx512": "ABSENT_ON_TARGET_SKUS -> traps mcause=2",
+      "audited_conflicts_closed": {
+        "90_NOP": "HW_DIRECT -> T_X86_NOP (retired)",
+        "0F_BD_C1_BSR_EAX_ECX_ON_1": "HW_DIRECT -> T_X86_BSR32 (31 ^ clz32(1) == 0, retired; legacy cisc_varlen_reg_v2 preserved separately)"
+      }
+    },
+    "aarch64_armv8_2a": {
+      "frozen_spec": "Arm Architecture Reference Manual ARM DDI 0487K.a (ARMv8.2-A A64, Cortex-A76 r3p1 \u00a7A1.2)",
+      "execution_state_scope": "A64 only (A32/T32 separate execution states, out of scope)",
+      "pack_manifest": {
+        "path": "tools/chimera/packs/aarch64_v82a_v1.json",
+        "file_sha256": "0f49dd35195565d930efb23f84e201d1d404bc201eba388e87d92e1883f31409",
+        "pack_hash": "0x20c282a6",
+        "crc32": "0x0b560340",
+        "manifest_sha256": "a682c220d4fe53153e96716a77dbae113697d48969440c3a94e32ae3f5a46a7a",
+        "signature_verified": true,
+        "sram_lut_entries": 40,
+        "cam_entries": 2,
+        "parsevm_insns": 247,
+        "templates": 59,
+        "leb_entries": []
+      },
+      "canonical_denominator_kind": "armv8_2a_a64_instruction_forms (unenumerated full Arm XML universe; exact implemented/retired forms reported without percentage inflation)",
+      "canonical_denominator_forms": null,
+      "coverage_pct": null,
+      "implemented_pack_templates": 59,
+      "translated_hw_direct_forms": 58,
+      "sw_assist_forms": 1,
+      "retired_verified_forms": 24,
+      "spec_trap_verified_forms": 1,
+      "container_abi_note": "GPR specifiers X0..X27 + context-sensitive 31 (SP -> x31 vs XZR -> x0) mapped hardware-direct; X28..X30 reserved for container runtime/CSEL scratch.",
+      "audited_conflicts_closed": {
+        "D503201F_NOP": "HW_DIRECT -> T_A64_NOP (0 traps, never SYS_INTERCEPT)",
+        "8B020020_ADD_X0_X1_X2": "HW_DIRECT -> T_A64_ADD_X (integer 64b add, never VFMACC)",
+        "91000420_ADD_X0_X1_IMM1": "HW_DIRECT -> T_A64_ADDI_X (integer 64b imm add, never REJECT)"
+      }
+    }
+  },
+  "p0_7_coherence_closure": {
+    "rtl_wiring": {
+      "mosaic_core_lines": "29971..30085",
+      "u_cvm_fetch_fence_i": "cvm_tlb_or_all_inv_c (sys_fence_i_q || loc_snoop_all_i || icache_flush || tlb_sfence_valid || tlb_hfence_vvma_valid || tlb_hfence_gvma_valid || tlb_satp_write || csr_v/vsatp/hgatp changes || csr_pmp_or_sec_we_c)",
+      "u_cvm_fetch_smc_inv": "cvm_smc_inv_valid_c (coh_wr_valid_q || ext_write_valid)",
+      "u_cvm_fe_fence_and_uoc_inv": "cvm_tlb_or_all_inv_c",
+      "u_cvm_fe_coh_inv": "cvm_smc_inv_valid_c / cvm_smc_inv_addr_c"
+    },
+    "verified_scenarios": {
+      "p0_7a_external_peer_snoop": "PASS (cache_en=0 isolating u_cvm_fetch+Chimera-DuC+i_uop_cache; snoop_all={0,1} + zero-trap U-mode live hot-loop snoop; 0 fence.i, 0 sfence.vma; Pass 1=101 -> Pass 2=199)",
+      "p0_7b_same_asid_sfence_vma_remap": "PASS (cache_en=1, ASID=1, Sv48 4 KiB & 16 KiB granules; VA 0x40000 remapped PA0->PA1 + sfence.vma with 0 fence.i; Pass 1=101 -> Pass 2=177)"
+    }
+  },
+  "top_level_conformance_tb": {
+    "harness": "sim/tb/tb_w24_chimera_frontend_conformance.cpp",
+    "dut_top": "w4_chimera_mpu_top (SKU=W4_STD_PROD)",
+    "checks": 86,
+    "errors": 0,
+    "verdict": "PASS"
+  }
+}

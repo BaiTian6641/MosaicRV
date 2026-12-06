@@ -864,6 +864,14 @@ module mosaic_chimera_top #(
         .staged_v2_flags_o        (unused_ctrl_staged_v2_flags_w)
     );
 
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic        unused_parse_chunk_req_w;
+    logic [4:0]  unused_parse_chunk_bytes_w;
+    logic        unused_parse_chunk_active_w;
+    logic        unused_parse_need_more_w;
+    logic [6:0]  unused_parse_total_len_w;
+    /* verilator lint_on UNUSEDSIGNAL */
+
     mosaic_chimera_parsevm #(
         .CAM_ENTRIES  (CAM_ENTRIES),
         .PROG_ENTRIES (PROG_ENTRIES),
@@ -886,11 +894,18 @@ module mosaic_chimera_top #(
         .cfg_prog_we_i            (ctrl_parse_prog_we_w),
         .cfg_prog_idx_i           (ctrl_parse_prog_idx_w),
         .cfg_prog_wdata_i         (ctrl_parse_prog_wdata_w),
+        .chunk_ready_i            (1'b0),
+        .chunk_ack_i              (1'b0),
         .accept_o                 (parse_accept_w),
         .reject_o                 (parse_reject_w),
         .busy_o                   (unused_parse_busy_w),
         .used_cam_o               (parse_used_cam_w),
         .insn_len_o               (parse_insn_len_w),
+        .chunk_req_o              (unused_parse_chunk_req_w),
+        .chunk_bytes_o            (unused_parse_chunk_bytes_w),
+        .chunk_active_o           (unused_parse_chunk_active_w),
+        .need_more_o              (unused_parse_need_more_w),
+        .total_insn_len_o         (unused_parse_total_len_w),
         .template_id_o            (parse_tpl_id_w),
         .field0_o                 (parse_f0_w),
         .field1_o                 (parse_f1_w),

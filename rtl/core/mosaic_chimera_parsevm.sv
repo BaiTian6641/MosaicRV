@@ -79,6 +79,14 @@ module mosaic_chimera_parsevm #(
     input  logic [63:0]  cfg_lut_wdata_i      = 64'd0,
     // Wave 22B: Optional ParseVM v2 metadata packing onto field3_o when not written (default 0 -> 0 PINMISSING)
     input  logic         pvm_v2_meta_en_i     = 1'b0,
+    // Generic multi-chunk streaming continuation handshake (defaulted -> 100% standalone compatible)
+    input  logic         chunk_ready_i        = 1'b0,
+    input  logic         chunk_ack_i          = 1'b0,
+    output logic         chunk_req_o,
+    output logic [4:0]   chunk_bytes_o,
+    output logic         chunk_active_o,
+    output logic         need_more_o,
+    output logic [6:0]   total_insn_len_o,
 
     // Parse outcome & extracted generic fields
     output logic         accept_o,
@@ -155,11 +163,14 @@ module mosaic_chimera_parsevm #(
     localparam int unsigned CAM_SCAN_ROWS   = (CAM_ENTRIES + 3) / 4;
     localparam int unsigned CAM_SCAN_ROW_W  = (CAM_SCAN_ROWS <= 1) ? 1 : $clog2(CAM_SCAN_ROWS);
 
-    localparam logic [2:0] ST_IDLE      = 3'd0;
-    localparam logic [2:0] ST_VM_RUN    = 3'd1;
-    localparam logic [2:0] ST_LUT_EVAL  = 3'd2;
-    localparam logic [2:0] ST_CAM_DEFER = 3'd3;
-    localparam logic [2:0] ST_CAM_SCAN  = 3'd4;
+    localparam logic [2:0] ST_IDLE        = 3'd0;
+    localparam logic [2:0] ST_VM_RUN      = 3'd1;
+    localparam logic [2:0] ST_LUT_EVAL    = 3'd2;
+    localparam logic [2:0] ST_CAM_DEFER   = 3'd3;
+    localparam logic [2:0] ST_CAM_SCAN    = 3'd4;
+    localparam logic [2:0] ST_VM_WAIT_WIN = 3'd5;
+
+    localparam logic [6:0] MAX_STREAM_BYTES = 7'd64;
 
     localparam logic [7:0] STEP_LIMIT_LAST = 8'(MAX_STEPS - 1);
 
@@ -232,6 +243,7 @@ module mosaic_chimera_parsevm #(
     logic [7:0]                 lut_mode_mask_q;
 
     logic [CAM_ENTRIES-1:0]     cam_valid_q;
+    logic [CAM_ENTRIES-1:0]     cam_to_vm_vec_q;
     logic [PROG_ENTRIES-1:0]    prog_valid_q;
 
     // ParseVM & fast-path runtime state
@@ -248,6 +260,7 @@ module mosaic_chimera_parsevm #(
     logic [3:0]                varint_cnt_q;
     logic [CAM_ADDR_W-1:0]     cam_defer_idx_q;
     logic [4:0]                cam_defer_len_q;
+    logic                      cam_defer_to_vm_q;
     /* verilator lint_off UNUSEDSIGNAL */
     logic [CAM_SCAN_ROW_W-1:0] cam_scan_row_q;
     /* verilator lint_on UNUSEDSIGNAL */
@@ -258,6 +271,13 @@ module mosaic_chimera_parsevm #(
     logic [2:0]                pfx_cnt_q;
     logic [7:0]                vec_lane_hint_q;
     logic                      vm_field3_wr_q;
+    logic                      vec_scan_active_q;
+    logic [6:0]                stream_bytes_q;
+    logic                      chunk_req_q;
+    logic [4:0]                chunk_bytes_q;
+    logic                      wait_more_q;
+    logic [6:0]                out_total_len_q;
+    logic                      cam_scan_trunc_q;
 
     // Registered output pulse state (CAM & ParseVM)
     logic                  accept_q;
@@ -349,6 +369,7 @@ module mosaic_chimera_parsevm #(
     /* verilator lint_on UNUSEDSIGNAL */
     logic [7:0]            lut_idx_c;
     logic                  lut_mode_ok_c;
+    logic                  lut_op_trunc_c;
     logic                  lut_req_hit_c;
     logic [LUT_ADDR_W-1:0] lut_sram_addr_c;
     logic                  lut_sram_re_c;
@@ -364,13 +385,17 @@ module mosaic_chimera_parsevm #(
     logic                  lut_eval_reject_c;
     logic                  lut_eval_to_vm_c;
     logic                  cam_defer_accept_c;
+    logic                  cam_defer_to_vm_c;
 
-    assign lut_shifted_c = bytes_i[63:0] >> lut_op_shift_q;
-    assign lut_idx_c     = lut_shifted_c[7:0] & lut_op_mask_q;
-    assign lut_mode_ok_c = MUT_IGNORE_MODE
-                         ? 1'b1
-                         : ((mode_key_i & lut_mode_mask_q) == lut_mode_val_q);
-    assign lut_req_hit_c = lut_en_q && lut_mode_ok_c && lut_valid_q[lut_idx_c[LUT_ADDR_W-1:0]];
+    assign lut_shifted_c  = bytes_i[63:0] >> lut_op_shift_q;
+    assign lut_idx_c      = lut_shifted_c[7:0] & lut_op_mask_q;
+    assign lut_mode_ok_c  = MUT_IGNORE_MODE
+                          ? 1'b1
+                          : ((mode_key_i & lut_mode_mask_q) == lut_mode_val_q);
+    assign lut_op_trunc_c = lut_en_q && lut_mode_ok_c &&
+                            ({1'b0, valid_bytes_i} <= {3'b000, lut_op_shift_q[5:3]});
+    assign lut_req_hit_c  = lut_en_q && lut_mode_ok_c && !lut_op_trunc_c &&
+                            lut_valid_q[lut_idx_c[LUT_ADDR_W-1:0]];
 
     assign lut_len_c    = lut_meta_q[4:0];
     assign lut_tpl_c    = lut_meta_q[10:5];
@@ -385,12 +410,13 @@ module mosaic_chimera_parsevm #(
     assign lut_eval_accept_c  = (state_q == ST_LUT_EVAL) && !abort_i && !lut_to_vm_c && lut_bytes_ok_c;
     assign lut_eval_reject_c  = (state_q == ST_LUT_EVAL) && !abort_i && !lut_bytes_ok_c;
     assign lut_eval_to_vm_c   = (state_q == ST_LUT_EVAL) && !abort_i && lut_to_vm_c && lut_bytes_ok_c;
-    assign cam_defer_accept_c = (state_q == ST_CAM_DEFER) && !abort_i;
+    assign cam_defer_accept_c = (state_q == ST_CAM_DEFER) && !abort_i && !cam_defer_to_vm_q;
+    assign cam_defer_to_vm_c  = (state_q == ST_CAM_DEFER) && !abort_i && cam_defer_to_vm_q;
 
     assign req_accept_c    = req_valid_i && !abort_i &&
                              ((state_q == ST_IDLE) ||
                               ((state_q == ST_LUT_EVAL) && !lut_to_vm_c) ||
-                              (state_q == ST_CAM_DEFER));
+                              ((state_q == ST_CAM_DEFER) && !cam_defer_to_vm_q));
     assign lut_sram_re_c   = req_accept_c && lut_req_hit_c;
     assign lut_sram_addr_c = cfg_lut_we_i ? cfg_lut_idx_i[LUT_ADDR_W-1:0] : lut_idx_c[LUT_ADDR_W-1:0];
 
@@ -440,20 +466,25 @@ module mosaic_chimera_parsevm #(
     // Tier 2: Overflow Masked-CAM (Parallel FF Mode vs. 4-Way 1RW SRAM Scanner)
     // -------------------------------------------------------------------------
     // CAM non-match payload in clock-only unreset 1RW `$mem_v2` SRAMs
-    (* ram_style = "block" *) logic [8:0]  cam_meta_mem_q [0:CAM_ENTRIES-1];
+    (* ram_style = "block" *) logic [16:0] cam_meta_mem_q [0:CAM_ENTRIES-1];
     (* ram_style = "block" *) logic [63:0] cam_desc_mem_q [0:CAM_ENTRIES-1];
     (* ram_style = "block" *) logic [63:0] cam_imm_mem_q  [0:CAM_ENTRIES-1];
 
     logic                  cam_hit_c;
+    logic                  cam_partial_trunc_c;
     logic [CAM_ADDR_W-1:0] cam_win_idx_c;
     logic [CAM_ADDR_W-1:0] cam_pay_addr_c;
-    logic [8:0]            cam_meta_rd_c;
+    logic [16:0]           cam_meta_rd_c;
     logic [63:0]           cam_desc_rd_c;
     logic [63:0]           cam_imm_rd_c;
     logic [4:0]            cam_len_c;
     logic [5:0]            cam_tpl_c;
     /* verilator lint_off UNUSEDSIGNAL */
+    logic [7:0]            cam_vm_pc_c;
+    /* verilator lint_on UNUSEDSIGNAL */
+    /* verilator lint_off UNUSEDSIGNAL */
     logic                  cam_scan_hit_c;
+    logic                  cam_scan_part_trunc_c;
     logic [CAM_ADDR_W-1:0] cam_scan_win_idx_c;
     logic [4:0]            cam_scan_win_len_c;
     logic                  cam_scan_more_c;
@@ -467,6 +498,7 @@ module mosaic_chimera_parsevm #(
         if (cold_en_i && cfg_cam_we_i) begin
             case (cfg_cam_subword_i)
                 3'd2: cam_meta_mem_q[cam_pay_addr_c] <= {
+                    cfg_cam_wdata_i[39:32],
                     cfg_cam_wdata_i[27:22],
                     cfg_cam_wdata_i[28],
                     cfg_cam_wdata_i[30:29]
@@ -482,6 +514,7 @@ module mosaic_chimera_parsevm #(
     assign cam_desc_rd_c = cam_desc_mem_q[cam_pay_addr_c];
     assign cam_imm_rd_c  = cam_imm_mem_q[cam_pay_addr_c];
     assign cam_tpl_c     = cam_meta_rd_c[8:3];
+    assign cam_vm_pc_c   = cam_meta_rd_c[16:9];
 
     if (!CAM_SEQ_SRAM) begin : g_cam_parallel
         logic [CAM_ENTRIES*CAM_MATCH_W-1:0] cam_mask_q;
@@ -527,13 +560,25 @@ module mosaic_chimera_parsevm #(
             logic        bytes_ok_v;
             logic        mode_ok_v;
             logic        pat_ok_v;
+            logic        part_ok_v;
+            logic        any_trunc_v;
+            logic [CAM_MATCH_W-1:0] vis_mask_v;
             logic [4:0]  ci_len_v;
 
-            m32_v      = 32'd0;
-            bytes_ok_v = 1'b0;
-            mode_ok_v  = 1'b0;
-            pat_ok_v   = 1'b0;
-            ci_len_v   = 5'd0;
+            m32_v       = 32'd0;
+            bytes_ok_v  = 1'b0;
+            mode_ok_v   = 1'b0;
+            pat_ok_v    = 1'b0;
+            part_ok_v   = 1'b0;
+            any_trunc_v = 1'b0;
+            vis_mask_v  = '0;
+            ci_len_v    = 5'd0;
+
+            for (int unsigned bi = 0; bi < (CAM_MATCH_W / 8); bi = bi + 1) begin
+                if (5'(bi) < valid_bytes_i) begin
+                    vis_mask_v[bi*8 +: 8] = 8'hFF;
+                end
+            end
 
             for (int unsigned i = 0; i < CAM_ENTRIES; i = i + 1) begin
                 ci_len_v   = cam_insn_len_q[i*5 +: 5];
@@ -542,10 +587,18 @@ module mosaic_chimera_parsevm #(
                              (valid_bytes_i >= ci_len_v);
                 pat_ok_v   = ((bytes_i[CAM_MATCH_W-1:0] & cam_mask_q[i*CAM_MATCH_W +: CAM_MATCH_W]) ==
                               cam_pattern_q[i*CAM_MATCH_W +: CAM_MATCH_W]);
+                part_ok_v  = (ci_len_v != 5'd0) &&
+                             (ci_len_v <= 5'd16) &&
+                             (valid_bytes_i < ci_len_v) &&
+                             ((bytes_i[CAM_MATCH_W-1:0] & cam_mask_q[i*CAM_MATCH_W +: CAM_MATCH_W] & vis_mask_v) ==
+                              (cam_pattern_q[i*CAM_MATCH_W +: CAM_MATCH_W] & vis_mask_v));
                 mode_ok_v  = MUT_IGNORE_MODE
                            ? 1'b1
                            : ((mode_key_i & cam_mode_mask_q[i*8 +: 8]) == cam_mode_val_q[i*8 +: 8]);
                 m32_v[i]   = cam_valid_q[i] && bytes_ok_v && pat_ok_v && mode_ok_v;
+                if (cam_valid_q[i] && mode_ok_v && part_ok_v) begin
+                    any_trunc_v = 1'b1;
+                end
             end
 
             for (int unsigned j = 0; j < 16; j = j + 1) begin
@@ -565,9 +618,10 @@ module mosaic_chimera_parsevm #(
                 l4_i[j] = l3_v[2 * j] ? {1'b0, l3_i[2 * j]} : {1'b1, l3_i[2 * j + 1]};
             end
 
-            found_v       = l4_v[0] || l4_v[1];
-            win5_v        = l4_v[0] ? {1'b0, l4_i[0]} : {1'b1, l4_i[1]};
-            cam_hit_c     = found_v;
+            found_v             = l4_v[0] || l4_v[1];
+            win5_v              = l4_v[0] ? {1'b0, l4_i[0]} : {1'b1, l4_i[1]};
+            cam_hit_c           = found_v;
+            cam_partial_trunc_c = !found_v && any_trunc_v && (valid_bytes_i < 5'd16);
             cam_win_idx_c = win5_v[CAM_ADDR_W-1:0];
             cam_len_c     = 5'd0;
             if (found_v) begin
@@ -579,10 +633,11 @@ module mosaic_chimera_parsevm #(
             end
         end
 
-        assign cam_scan_hit_c     = 1'b0;
-        assign cam_scan_win_idx_c = {CAM_ADDR_W{1'b0}};
-        assign cam_scan_win_len_c = 5'd0;
-        assign cam_scan_more_c    = 1'b0;
+        assign cam_scan_hit_c        = 1'b0;
+        assign cam_scan_part_trunc_c = 1'b0;
+        assign cam_scan_win_idx_c    = {CAM_ADDR_W{1'b0}};
+        assign cam_scan_win_len_c    = 5'd0;
+        assign cam_scan_more_c       = 1'b0;
     end else begin : g_cam_seq_sram
         // Wave 19A: 4-Way Chunked 1RW `$mem_v2` SRAM CAM Scanner (0 CAM key FFs!)
         // Stores all CAM_ENTRIES match keys across 4 x SCAN_ROWS 1RW SRAM banks;
@@ -630,13 +685,22 @@ module mosaic_chimera_parsevm #(
             logic [4:0] len4_v [0:3];
             logic [7:0] mv_v, mm_v;
             logic [4:0] ln_v;
-            logic       vld_v, bok_v, pok_v, mok_v;
+            logic       vld_v, bok_v, pok_v, mok_v, ppart_v, any_pt_v;
+            logic [CAM_MATCH_W-1:0] s_vis_mask_v;
             logic [1:0] win_lane_v;
             logic       more_v;
 
-            m4_v       = 4'd0;
-            win_lane_v = 2'd0;
-            more_v     = 1'b0;
+            m4_v         = 4'd0;
+            win_lane_v   = 2'd0;
+            more_v       = 1'b0;
+            any_pt_v     = 1'b0;
+            s_vis_mask_v = '0;
+
+            for (int unsigned bi = 0; bi < (CAM_MATCH_W / 8); bi = bi + 1) begin
+                if (5'(bi) < valid_bytes_q) begin
+                    s_vis_mask_v[bi*8 +: 8] = 8'hFF;
+                end
+            end
 
             for (int unsigned b = 0; b < 4; b = b + 1) begin
                 mm_v      = sb_ctl_rd_w[b][20:13];
@@ -653,8 +717,12 @@ module mosaic_chimera_parsevm #(
                 end
                 bok_v   = (ln_v != 5'd0) && (ln_v <= 5'd16) && (valid_bytes_q >= ln_v);
                 pok_v   = ((win_bytes_q[CAM_MATCH_W-1:0] & sb_mask_rd_w[b]) == sb_pat_rd_w[b]);
+                ppart_v = (ln_v != 5'd0) && (ln_v <= 5'd16) && (valid_bytes_q < ln_v) &&
+                          ((win_bytes_q[CAM_MATCH_W-1:0] & sb_mask_rd_w[b] & s_vis_mask_v) ==
+                           (sb_pat_rd_w[b] & s_vis_mask_v));
                 mok_v   = MUT_IGNORE_MODE ? 1'b1 : ((mode_key_q & mm_v) == mv_v);
                 m4_v[b] = vld_v && bok_v && pok_v && mok_v;
+                if (vld_v && mok_v && ppart_v) any_pt_v = 1'b1;
             end
 
             // Early-exit check: is any higher row populated?
@@ -675,8 +743,9 @@ module mosaic_chimera_parsevm #(
             else if (m4_v[2]) win_lane_v = 2'd2;
             else              win_lane_v = 2'd3;
 
-            cam_scan_hit_c     = (|m4_v);
-            cam_scan_win_len_c = len4_v[win_lane_v];
+            cam_scan_hit_c        = (|m4_v);
+            cam_scan_part_trunc_c = !(|m4_v) && any_pt_v && (valid_bytes_q < 5'd16);
+            cam_scan_win_len_c    = len4_v[win_lane_v];
             if (CAM_SCAN_ROWS <= 1) begin
                 cam_scan_win_idx_c = CAM_ADDR_W'(win_lane_v);
             end else begin
@@ -686,9 +755,10 @@ module mosaic_chimera_parsevm #(
         end
 
         // Zero combinational CAM compare on bytes_i during ST_IDLE!
-        assign cam_hit_c     = 1'b0;
-        assign cam_win_idx_c = {CAM_ADDR_W{1'b0}};
-        assign cam_len_c     = 5'd0;
+        assign cam_hit_c           = 1'b0;
+        assign cam_partial_trunc_c = 1'b0;
+        assign cam_win_idx_c       = {CAM_ADDR_W{1'b0}};
+        assign cam_len_c           = 5'd0;
     end
 
     // -------------------------------------------------------------------------
@@ -779,6 +849,7 @@ module mosaic_chimera_parsevm #(
     logic [2:0]              vm_next_pfx_cnt_c;
     logic [7:0]              vm_next_vec_hint_c;
     logic                    vm_sec_branched_c;
+    logic                    vm_next_vec_scan_c;
 
     logic [PROG_ADDR_W-1:0]  prog_rd_addr_c;
     logic [PROG_ADDR_W-1:0]  prog_sram_addr_c;
@@ -790,10 +861,16 @@ module mosaic_chimera_parsevm #(
         if (lut_eval_to_vm_c) begin
             prog_sram_re_c = 1'b1;
             prog_rd_addr_c = lut_vm_pc_c[PROG_ADDR_W-1:0];
+        end else if (cam_defer_to_vm_c) begin
+            prog_sram_re_c = 1'b1;
+            prog_rd_addr_c = cam_vm_pc_c[PROG_ADDR_W-1:0];
         end else if (state_q == ST_VM_RUN) begin
             prog_sram_re_c = !abort_i && !vm_step_accept_c && !vm_step_reject_c;
             prog_rd_addr_c = vm_next_pc_c[PROG_ADDR_W-1:0];
-        end else if (req_accept_c && !lut_req_hit_c && !cam_hit_c) begin
+        end else if ((state_q == ST_VM_WAIT_WIN) && chunk_ack_i) begin
+            prog_sram_re_c = !abort_i;
+            prog_rd_addr_c = pc_q[PROG_ADDR_W-1:0];
+        end else if (req_accept_c && !lut_op_trunc_c && !lut_req_hit_c && !cam_hit_c && !cam_partial_trunc_c) begin
             prog_sram_re_c = 1'b1;
             prog_rd_addr_c = {PROG_ADDR_W{1'b0}};
         end
@@ -866,6 +943,7 @@ module mosaic_chimera_parsevm #(
         logic [6:0]    v_next_shamt_v;
         logic [63:0]   v_merged_v;
         logic [63:0]   v_final_v;
+        logic [63:0]   v_rem_v;
         logic          v_overlong_v;
         logic          v_noncanon_v;
 
@@ -878,6 +956,7 @@ module mosaic_chimera_parsevm #(
         vm_next_len_c           = vm_insn_len_q;
         vm_next_varint_active_c = 1'b0;
         vm_next_varint_cnt_c    = 4'd0;
+        vm_next_vec_scan_c      = 1'b0;
         vm_accept_tpl_c         = 6'd0;
         vm_accept_len_c         = 5'd0;
         vm_wr_acc_c             = 1'b0;
@@ -927,6 +1006,7 @@ module mosaic_chimera_parsevm #(
         v_next_shamt_v = 7'd0;
         v_merged_v     = 64'd0;
         v_final_v      = 64'd0;
+        v_rem_v        = 64'd0;
         v_overlong_v   = 1'b0;
         v_noncanon_v   = 1'b0;
 
@@ -991,13 +1071,68 @@ module mosaic_chimera_parsevm #(
                     end
 
                     PVM_CONSUME: begin
-                        nbytes_v   = cmode_v[0] ? src_acc_v[4:0] : aux8_v[4:0];
-                        end_byte_v = {1'b0, ptr_q} + {1'b0, nbytes_v};
-                        if (end_byte_v > {1'b0, valid_bytes_q}) begin
-                            vm_step_reject_c = 1'b1;
-                            vm_step_fault_c  = FAULT_PARSE_TRUNCATED;
+                        if (cmode_v[1]) begin
+                            // Generic bounded 7-bit-continuation varint-vector scan across 1..N chunks
+                            v_strict_v   = cmode_v[2];
+                            v_cnt_v      = varint_active_q ? varint_cnt_q : 4'd0;
+                            v_max_last_v = 4'd4;
+                            v_rem_v      = vec_scan_active_q ? dst_acc_v : (src_acc_v + {56'd0, aux8_v});
+                            if (v_rem_v == 64'd0) begin
+                                vm_next_vec_scan_c      = 1'b0;
+                                vm_next_varint_active_c = 1'b0;
+                                vm_next_varint_cnt_c    = 4'd0;
+                            end else if (ptr_q >= valid_bytes_q) begin
+                                vm_step_reject_c = 1'b1;
+                                vm_step_fault_c  = FAULT_PARSE_TRUNCATED;
+                            end else begin
+                                peek_shift_v = win_bytes_q >> ({ptr_q[3:0], 3'b000});
+                                v_byte_v     = peek_shift_v[7:0];
+                                v_cont_v     = v_byte_v[7];
+                                v_pay7_v     = v_byte_v[6:0];
+                                v_overlong_v = (v_cnt_v == v_max_last_v) && v_cont_v;
+                                v_noncanon_v = v_strict_v && (v_cnt_v == v_max_last_v) && !v_cont_v &&
+                                               (v_pay7_v[6:4] != 3'b000);
+                                if (v_overlong_v || v_noncanon_v) begin
+                                    vm_step_reject_c = 1'b1;
+                                    vm_step_fault_c  = FAULT_PARSE_REJECT;
+                                end else if (v_cont_v) begin
+                                    vm_next_ptr_c           = ptr_q + 5'd1;
+                                    vm_next_pc_c            = pc_q;
+                                    vm_next_varint_active_c = 1'b1;
+                                    vm_next_varint_cnt_c    = v_cnt_v + 4'd1;
+                                    vm_next_vec_scan_c      = 1'b1;
+                                    vm_wr_acc_c             = 1'b1;
+                                    vm_wr_acc_idx_c         = dst_v;
+                                    vm_wr_acc_val_c         = v_rem_v;
+                                end else if (v_rem_v > 64'd1) begin
+                                    vm_next_ptr_c           = ptr_q + 5'd1;
+                                    vm_next_pc_c            = pc_q;
+                                    vm_next_varint_active_c = 1'b0;
+                                    vm_next_varint_cnt_c    = 4'd0;
+                                    vm_next_vec_scan_c      = 1'b1;
+                                    vm_wr_acc_c             = 1'b1;
+                                    vm_wr_acc_idx_c         = dst_v;
+                                    vm_wr_acc_val_c         = v_rem_v - 64'd1;
+                                end else begin
+                                    vm_next_ptr_c           = ptr_q + 5'd1;
+                                    vm_next_pc_c            = pc_q + PC_W'(1);
+                                    vm_next_varint_active_c = 1'b0;
+                                    vm_next_varint_cnt_c    = 4'd0;
+                                    vm_next_vec_scan_c      = 1'b0;
+                                    vm_wr_acc_c             = 1'b1;
+                                    vm_wr_acc_idx_c         = dst_v;
+                                    vm_wr_acc_val_c         = 64'd0;
+                                end
+                            end
                         end else begin
-                            vm_next_ptr_c = end_byte_v[4:0];
+                            nbytes_v   = cmode_v[0] ? src_acc_v[4:0] : aux8_v[4:0];
+                            end_byte_v = {1'b0, ptr_q} + {1'b0, nbytes_v};
+                            if (end_byte_v > {1'b0, valid_bytes_q}) begin
+                                vm_step_reject_c = 1'b1;
+                                vm_step_fault_c  = FAULT_PARSE_TRUNCATED;
+                            end else begin
+                                vm_next_ptr_c = end_byte_v[4:0];
+                            end
                         end
                     end
 
@@ -1434,6 +1569,7 @@ module mosaic_chimera_parsevm #(
                              (op_v != PVM_BRANCH_FWD) &&
                              !vm_sec_branched_c &&
                              !(((op_v == PVM_VARINT7) || (op_v == PVM_VARINT7_S)) && vm_next_varint_active_c) &&
+                             !((op_v == PVM_CONSUME) && vm_next_vec_scan_c) &&
                              ({1'b0, pc_q} + (PC_W+1)'(1) >= (PC_W+1)'(PROG_ENTRIES))) begin
                     vm_step_reject_c = 1'b1;
                     vm_step_fault_c  = FAULT_PARSE_UNDEF;
@@ -1454,6 +1590,7 @@ module mosaic_chimera_parsevm #(
             lut_mode_val_q  <= 8'd0;
             lut_mode_mask_q <= 8'd0;
             cam_valid_q     <= {CAM_ENTRIES{1'b0}};
+            cam_to_vm_vec_q <= {CAM_ENTRIES{1'b0}};
             prog_valid_q    <= {PROG_ENTRIES{1'b0}};
             state_q         <= ST_IDLE;
             win_bytes_q     <= 128'd0;
@@ -1466,8 +1603,9 @@ module mosaic_chimera_parsevm #(
             vm_insn_len_q   <= 5'd0;
             varint_active_q <= 1'b0;
             varint_cnt_q    <= 4'd0;
-            cam_defer_idx_q <= {CAM_ADDR_W{1'b0}};
-            cam_defer_len_q <= 5'd0;
+            cam_defer_idx_q   <= {CAM_ADDR_W{1'b0}};
+            cam_defer_len_q   <= 5'd0;
+            cam_defer_to_vm_q <= 1'b0;
             cam_scan_row_q  <= {CAM_SCAN_ROW_W{1'b0}};
             acc_q           <= '0;
             field_q         <= '0;
@@ -1475,6 +1613,13 @@ module mosaic_chimera_parsevm #(
             pfx_cnt_q       <= 3'd0;
             vec_lane_hint_q <= 8'd0;
             vm_field3_wr_q  <= 1'b0;
+            vec_scan_active_q <= 1'b0;
+            stream_bytes_q  <= 7'd0;
+            chunk_req_q     <= 1'b0;
+            chunk_bytes_q   <= 5'd0;
+            wait_more_q     <= 1'b0;
+            out_total_len_q <= 7'd0;
+            cam_scan_trunc_q <= 1'b0;
             out_field_q     <= '0;
             accept_q        <= 1'b0;
             reject_q        <= 1'b0;
@@ -1491,15 +1636,17 @@ module mosaic_chimera_parsevm #(
             reject_ctr_q    <= 32'd0;
         end else if (cold_en_i) begin
             // Output pulses default low every cycle
-            accept_q <= 1'b0;
-            reject_q <= 1'b0;
+            accept_q    <= 1'b0;
+            reject_q    <= 1'b0;
+            chunk_req_q <= 1'b0;
 
             // Config programming
             if (cfg_clear_all_i) begin
-                lut_valid_q  <= {EFF_LUT_ENTRIES{1'b0}};
-                lut_en_q     <= 1'b0;
-                cam_valid_q  <= {CAM_ENTRIES{1'b0}};
-                prog_valid_q <= {PROG_ENTRIES{1'b0}};
+                lut_valid_q     <= {EFF_LUT_ENTRIES{1'b0}};
+                lut_en_q        <= 1'b0;
+                cam_valid_q     <= {CAM_ENTRIES{1'b0}};
+                cam_to_vm_vec_q <= {CAM_ENTRIES{1'b0}};
+                prog_valid_q    <= {PROG_ENTRIES{1'b0}};
             end else begin
                 if (cfg_lut_ctrl_we_i) begin
                     lut_en_q        <= cfg_lut_ctrl_wdata_i[0];
@@ -1512,7 +1659,8 @@ module mosaic_chimera_parsevm #(
                     lut_valid_q[cfg_lut_idx_i[LUT_ADDR_W-1:0]] <= cfg_lut_wdata_i[0];
                 end
                 if (cfg_cam_we_i && (cfg_cam_subword_i == 3'd2)) begin
-                    cam_valid_q[cfg_cam_idx_i[CAM_ADDR_W-1:0]] <= cfg_cam_wdata_i[0];
+                    cam_valid_q[cfg_cam_idx_i[CAM_ADDR_W-1:0]]     <= cfg_cam_wdata_i[0];
+                    cam_to_vm_vec_q[cfg_cam_idx_i[CAM_ADDR_W-1:0]] <= cfg_cam_wdata_i[31];
                 end
                 if (cfg_prog_we_i) begin
                     prog_valid_q[cfg_prog_idx_i[PROG_ADDR_W-1:0]] <= 1'b1;
@@ -1520,14 +1668,20 @@ module mosaic_chimera_parsevm #(
             end
 
             if (abort_i) begin
-                state_q         <= ST_IDLE;
-                step_cnt_q      <= 8'd0;
-                varint_active_q <= 1'b0;
-                varint_cnt_q    <= 4'd0;
-                pfx_flags_q     <= 16'd0;
-                pfx_cnt_q       <= 3'd0;
-                vec_lane_hint_q <= 8'd0;
-                vm_field3_wr_q  <= 1'b0;
+                state_q           <= ST_IDLE;
+                step_cnt_q        <= 8'd0;
+                varint_active_q   <= 1'b0;
+                varint_cnt_q      <= 4'd0;
+                vec_scan_active_q <= 1'b0;
+                stream_bytes_q    <= 7'd0;
+                chunk_req_q       <= 1'b0;
+                chunk_bytes_q     <= 5'd0;
+                wait_more_q       <= 1'b0;
+                cam_scan_trunc_q  <= 1'b0;
+                pfx_flags_q       <= 16'd0;
+                pfx_cnt_q         <= 3'd0;
+                vec_lane_hint_q   <= 8'd0;
+                vm_field3_wr_q    <= 1'b0;
             end else begin
                 // Account counters for direct 1-cycle LUT / deferred-CAM completions
                 if (lut_eval_accept_c || cam_defer_accept_c) begin
@@ -1541,83 +1695,127 @@ module mosaic_chimera_parsevm #(
                         if ((state_q == ST_LUT_EVAL) && lut_to_vm_c) begin
                             if (lut_bytes_ok_c) begin
                                 // Direct LUT -> ParseVM handoff (preloaded ptr, tpl_id in acc[0], fields)
-                                state_q         <= ST_VM_RUN;
-                                pc_q            <= PC_W'(lut_vm_pc_c);
-                                ptr_q           <= lut_len_c;
-                                step_cnt_q      <= 8'd0;
-                                pred_q          <= 1'b0;
-                                vm_insn_len_q   <= 5'd0;
-                                varint_active_q <= 1'b0;
-                                varint_cnt_q    <= 4'd0;
-                                pfx_flags_q     <= 16'd0;
-                                pfx_cnt_q       <= 3'd0;
-                                vec_lane_hint_q <= 8'd0;
-                                vm_field3_wr_q  <= 1'b0;
-                                acc_q[0]        <= {58'd0, lut_tpl_c};
-                                acc_q[1]        <= 64'd0;
-                                acc_q[2]        <= 64'd0;
-                                acc_q[3]        <= 64'd0;
-                                field_q         <= shared_field_c;
+                                state_q           <= ST_VM_RUN;
+                                pc_q              <= PC_W'(lut_vm_pc_c);
+                                ptr_q             <= lut_len_c;
+                                step_cnt_q        <= 8'd0;
+                                pred_q            <= 1'b0;
+                                vm_insn_len_q     <= 5'd0;
+                                varint_active_q   <= 1'b0;
+                                varint_cnt_q      <= 4'd0;
+                                vec_scan_active_q <= 1'b0;
+                                stream_bytes_q    <= 7'd0;
+                                wait_more_q       <= 1'b0;
+                                pfx_flags_q       <= 16'd0;
+                                pfx_cnt_q         <= 3'd0;
+                                vec_lane_hint_q   <= 8'd0;
+                                vm_field3_wr_q    <= 1'b0;
+                                acc_q[0]          <= {58'd0, lut_tpl_c};
+                                acc_q[1]          <= 64'd0;
+                                acc_q[2]          <= 64'd0;
+                                acc_q[3]          <= 64'd0;
+                                field_q           <= shared_field_c;
                             end else begin
                                 state_q <= ST_IDLE;
                             end
+                        end else if ((state_q == ST_CAM_DEFER) && cam_defer_to_vm_q) begin
+                            // Tier 2 CAM -> ParseVM handoff (preloaded ptr, tpl_id in acc[0], fields)
+                            state_q           <= ST_VM_RUN;
+                            pc_q              <= PC_W'(cam_vm_pc_c);
+                            ptr_q             <= cam_defer_len_q;
+                            step_cnt_q        <= 8'd0;
+                            pred_q            <= 1'b0;
+                            vm_insn_len_q     <= 5'd0;
+                            varint_active_q   <= 1'b0;
+                            varint_cnt_q      <= 4'd0;
+                            vec_scan_active_q <= 1'b0;
+                            stream_bytes_q    <= 7'd0;
+                            wait_more_q       <= 1'b0;
+                            pfx_flags_q       <= 16'd0;
+                            pfx_cnt_q         <= 3'd0;
+                            vec_lane_hint_q   <= 8'd0;
+                            vm_field3_wr_q    <= 1'b0;
+                            acc_q[0]          <= {58'd0, cam_tpl_c};
+                            acc_q[1]          <= 64'd0;
+                            acc_q[2]          <= 64'd0;
+                            acc_q[3]          <= 64'd0;
+                            field_q           <= shared_field_c;
                         end else if (req_valid_i) begin
-                            if (lut_req_hit_c) begin
+                            stream_bytes_q <= 7'd0;
+                            wait_more_q    <= 1'b0;
+                            if (lut_op_trunc_c) begin
+                                state_q      <= ST_IDLE;
+                                reject_q     <= 1'b1;
+                                used_cam_q   <= 1'b0;
+                                fault_code_q <= FAULT_PARSE_TRUNCATED;
+                                reject_ctr_q <= reject_ctr_q + 32'd1;
+                            end else if (lut_req_hit_c) begin
                                 // Tier 1 256-entry 1RW SRAM LUT hit (completes next cycle in ST_LUT_EVAL)
                                 state_q       <= ST_LUT_EVAL;
                                 win_bytes_q   <= bytes_i;
                                 valid_bytes_q <= (valid_bytes_i > 5'd16) ? 5'd16 : valid_bytes_i;
                                 mode_key_q    <= mode_key_i;
                             end else if (cam_hit_c) begin
-                                if (state_q == ST_IDLE) begin
+                                if ((state_q == ST_IDLE) && !cam_to_vm_vec_q[cam_win_idx_c]) begin
                                     // Tier 2 Overflow Masked-CAM hit (1 cycle, shared extractor idle)
-                                    state_q       <= ST_IDLE;
-                                    accept_q      <= 1'b1;
-                                    used_cam_q    <= 1'b1;
-                                    insn_len_q    <= cam_len_c;
-                                    template_id_q <= cam_tpl_c;
-                                    fault_code_q  <= FAULT_NONE;
-                                    out_field_q   <= shared_field_c;
+                                    state_q         <= ST_IDLE;
+                                    accept_q        <= 1'b1;
+                                    used_cam_q      <= 1'b1;
+                                    insn_len_q      <= cam_len_c;
+                                    out_total_len_q <= {2'b00, cam_len_c};
+                                    template_id_q   <= cam_tpl_c;
+                                    fault_code_q    <= FAULT_NONE;
+                                    out_field_q     <= shared_field_c;
                                     out_pfx_flags_q     <= 16'd0;
                                     out_pfx_cnt_q       <= 3'd0;
                                     out_vec_lane_hint_q <= 8'd0;
                                     out_field3_wr_q     <= 1'b1;
                                     cam_hit_ctr_q <= cam_hit_ctr_q + 32'd1;
                                 end else begin
-                                    // Back-to-back LUT/CAM -> CAM edge: extract on next cycle (still 1-cycle latency!)
-                                    state_q         <= ST_CAM_DEFER;
-                                    win_bytes_q     <= bytes_i;
-                                    valid_bytes_q   <= (valid_bytes_i > 5'd16) ? 5'd16 : valid_bytes_i;
-                                    mode_key_q      <= mode_key_i;
-                                    cam_defer_idx_q <= cam_win_idx_c;
-                                    cam_defer_len_q <= cam_len_c;
+                                    // Back-to-back LUT/CAM -> CAM edge or CAM -> ParseVM handoff
+                                    state_q           <= ST_CAM_DEFER;
+                                    win_bytes_q       <= bytes_i;
+                                    valid_bytes_q     <= (valid_bytes_i > 5'd16) ? 5'd16 : valid_bytes_i;
+                                    mode_key_q        <= mode_key_i;
+                                    cam_defer_idx_q   <= cam_win_idx_c;
+                                    cam_defer_len_q   <= cam_len_c;
+                                    cam_defer_to_vm_q <= cam_to_vm_vec_q[cam_win_idx_c];
                                 end
+                            end else if (cam_partial_trunc_c) begin
+                                // Visible prefix matches a longer Tier-2 CAM rule: demand more bytes!
+                                state_q      <= ST_IDLE;
+                                reject_q     <= 1'b1;
+                                used_cam_q   <= 1'b0;
+                                fault_code_q <= FAULT_PARSE_TRUNCATED;
+                                reject_ctr_q <= reject_ctr_q + 32'd1;
                             end else if (CAM_SEQ_SRAM && (|cam_valid_q)) begin
                                 // Tier 2 4-Way 1RW SRAM CAM Scan (zero CAM key FFs!)
-                                state_q         <= ST_CAM_SCAN;
-                                win_bytes_q     <= bytes_i;
-                                valid_bytes_q   <= (valid_bytes_i > 5'd16) ? 5'd16 : valid_bytes_i;
-                                mode_key_q      <= mode_key_i;
-                                cam_scan_row_q  <= {CAM_SCAN_ROW_W{1'b0}};
+                                state_q          <= ST_CAM_SCAN;
+                                win_bytes_q      <= bytes_i;
+                                valid_bytes_q    <= (valid_bytes_i > 5'd16) ? 5'd16 : valid_bytes_i;
+                                mode_key_q       <= mode_key_i;
+                                cam_scan_row_q   <= {CAM_SCAN_ROW_W{1'b0}};
+                                cam_scan_trunc_q <= 1'b0;
                             end else begin
                                 // Tier 3 Bounded ParseVM fallback (starts at PC=0)
-                                state_q         <= ST_VM_RUN;
-                                win_bytes_q     <= bytes_i;
-                                valid_bytes_q   <= (valid_bytes_i > 5'd16) ? 5'd16 : valid_bytes_i;
-                                mode_key_q      <= mode_key_i;
-                                pc_q            <= {PC_W{1'b0}};
-                                ptr_q           <= 5'd0;
-                                step_cnt_q      <= 8'd0;
-                                pred_q          <= 1'b0;
-                                vm_insn_len_q   <= 5'd0;
-                                varint_active_q <= 1'b0;
-                                varint_cnt_q    <= 4'd0;
-                                pfx_flags_q     <= 16'd0;
-                                pfx_cnt_q       <= 3'd0;
-                                vec_lane_hint_q <= 8'd0;
-                                vm_field3_wr_q  <= 1'b0;
-                                acc_q           <= '0;
-                                field_q         <= '0;
+                                state_q           <= ST_VM_RUN;
+                                win_bytes_q       <= bytes_i;
+                                valid_bytes_q     <= (valid_bytes_i > 5'd16) ? 5'd16 : valid_bytes_i;
+                                mode_key_q        <= mode_key_i;
+                                pc_q              <= {PC_W{1'b0}};
+                                ptr_q             <= 5'd0;
+                                step_cnt_q        <= 8'd0;
+                                pred_q            <= 1'b0;
+                                vm_insn_len_q     <= 5'd0;
+                                varint_active_q   <= 1'b0;
+                                varint_cnt_q      <= 4'd0;
+                                vec_scan_active_q <= 1'b0;
+                                pfx_flags_q       <= 16'd0;
+                                pfx_cnt_q         <= 3'd0;
+                                vec_lane_hint_q   <= 8'd0;
+                                vm_field3_wr_q    <= 1'b0;
+                                acc_q             <= '0;
+                                field_q           <= '0;
                             end
                         end else begin
                             state_q <= ST_IDLE;
@@ -1626,67 +1824,140 @@ module mosaic_chimera_parsevm #(
 
                     ST_CAM_SCAN: begin
                         if (cam_scan_hit_c) begin
-                            state_q         <= ST_CAM_DEFER;
-                            cam_defer_idx_q <= cam_scan_win_idx_c;
-                            cam_defer_len_q <= cam_scan_win_len_c;
+                            state_q           <= ST_CAM_DEFER;
+                            cam_defer_idx_q   <= cam_scan_win_idx_c;
+                            cam_defer_len_q   <= cam_scan_win_len_c;
+                            cam_defer_to_vm_q <= cam_to_vm_vec_q[cam_scan_win_idx_c];
                         end else if (cam_scan_more_c && (int'(cam_scan_row_q) + 1 < CAM_SCAN_ROWS)) begin
-                            cam_scan_row_q  <= cam_scan_row_q + CAM_SCAN_ROW_W'(1);
+                            cam_scan_row_q   <= cam_scan_row_q + CAM_SCAN_ROW_W'(1);
+                            cam_scan_trunc_q <= cam_scan_trunc_q | cam_scan_part_trunc_c;
+                        end else if (cam_scan_trunc_q || cam_scan_part_trunc_c) begin
+                            state_q          <= ST_IDLE;
+                            reject_q         <= 1'b1;
+                            used_cam_q       <= 1'b0;
+                            fault_code_q     <= FAULT_PARSE_TRUNCATED;
+                            reject_ctr_q     <= reject_ctr_q + 32'd1;
+                            cam_scan_trunc_q <= 1'b0;
                         end else begin
                             // All populated CAM rows missed -> Tier 3 Bounded ParseVM fallback
-                            state_q         <= ST_VM_RUN;
-                            pc_q            <= {PC_W{1'b0}};
-                            ptr_q           <= 5'd0;
-                            step_cnt_q      <= 8'd0;
-                            pred_q          <= 1'b0;
-                            vm_insn_len_q   <= 5'd0;
-                            varint_active_q <= 1'b0;
-                            varint_cnt_q    <= 4'd0;
-                            pfx_flags_q     <= 16'd0;
-                            pfx_cnt_q       <= 3'd0;
-                            vec_lane_hint_q <= 8'd0;
-                            vm_field3_wr_q  <= 1'b0;
-                            acc_q           <= '0;
-                            field_q         <= '0;
+                            state_q           <= ST_VM_RUN;
+                            pc_q              <= {PC_W{1'b0}};
+                            ptr_q             <= 5'd0;
+                            step_cnt_q        <= 8'd0;
+                            pred_q            <= 1'b0;
+                            vm_insn_len_q     <= 5'd0;
+                            varint_active_q   <= 1'b0;
+                            varint_cnt_q      <= 4'd0;
+                            vec_scan_active_q <= 1'b0;
+                            pfx_flags_q       <= 16'd0;
+                            pfx_cnt_q         <= 3'd0;
+                            vec_lane_hint_q   <= 8'd0;
+                            vm_field3_wr_q    <= 1'b0;
+                            acc_q             <= '0;
+                            field_q           <= '0;
+                        end
+                    end
+
+                    ST_VM_WAIT_WIN: begin
+                        if (chunk_ack_i) begin
+                            state_q       <= ST_VM_RUN;
+                            win_bytes_q   <= bytes_i;
+                            valid_bytes_q <= (valid_bytes_i > 5'd16) ? 5'd16 : valid_bytes_i;
+                            wait_more_q   <= 1'b0;
                         end
                     end
 
                     ST_VM_RUN: begin
                         if (vm_step_accept_c) begin
-                            state_q             <= ST_IDLE;
-                            accept_q            <= 1'b1;
-                            used_cam_q          <= 1'b0;
-                            insn_len_q          <= vm_accept_len_c;
-                            template_id_q       <= vm_accept_tpl_c;
-                            fault_code_q        <= FAULT_NONE;
-                            out_field_q         <= field_q;
-                            out_pfx_flags_q     <= pfx_flags_q;
-                            out_pfx_cnt_q       <= pfx_cnt_q;
-                            out_vec_lane_hint_q <= vec_lane_hint_q;
-                            out_field3_wr_q     <= vm_field3_wr_q;
-                            vm_accept_ctr_q     <= vm_accept_ctr_q + 32'd1;
-                            step_cnt_q          <= 8'd0;
-                            varint_active_q     <= 1'b0;
-                            varint_cnt_q        <= 4'd0;
+                            if (({1'b0, stream_bytes_q} + {3'b000, vm_accept_len_c}) > {1'b0, MAX_STREAM_BYTES}) begin
+                                state_q           <= ST_IDLE;
+                                reject_q          <= 1'b1;
+                                used_cam_q        <= 1'b0;
+                                fault_code_q      <= FAULT_PARSE_STEP_LIMIT;
+                                reject_ctr_q      <= reject_ctr_q + 32'd1;
+                                step_cnt_q        <= 8'd0;
+                                varint_active_q   <= 1'b0;
+                                varint_cnt_q      <= 4'd0;
+                                vec_scan_active_q <= 1'b0;
+                                stream_bytes_q    <= 7'd0;
+                                wait_more_q       <= 1'b0;
+                            end else begin
+                                state_q             <= ST_IDLE;
+                                accept_q            <= 1'b1;
+                                used_cam_q          <= 1'b0;
+                                insn_len_q          <= vm_accept_len_c;
+                                out_total_len_q     <= stream_bytes_q + {2'b00, vm_accept_len_c};
+                                template_id_q       <= vm_accept_tpl_c;
+                                fault_code_q        <= FAULT_NONE;
+                                out_field_q         <= field_q;
+                                out_pfx_flags_q     <= pfx_flags_q;
+                                out_pfx_cnt_q       <= pfx_cnt_q;
+                                out_vec_lane_hint_q <= vec_lane_hint_q;
+                                out_field3_wr_q     <= vm_field3_wr_q;
+                                vm_accept_ctr_q     <= vm_accept_ctr_q + 32'd1;
+                                step_cnt_q          <= 8'd0;
+                                varint_active_q     <= 1'b0;
+                                varint_cnt_q        <= 4'd0;
+                                vec_scan_active_q   <= 1'b0;
+                                stream_bytes_q      <= 7'd0;
+                                wait_more_q         <= 1'b0;
+                            end
                         end else if (vm_step_reject_c) begin
-                            state_q         <= ST_IDLE;
-                            reject_q        <= 1'b1;
-                            used_cam_q      <= 1'b0;
-                            fault_code_q    <= vm_step_fault_c;
-                            reject_ctr_q    <= reject_ctr_q + 32'd1;
-                            step_cnt_q      <= 8'd0;
-                            varint_active_q <= 1'b0;
-                            varint_cnt_q    <= 4'd0;
+                            if (chunk_ready_i && (vm_step_fault_c == FAULT_PARSE_TRUNCATED) &&
+                                (valid_bytes_q == 5'd16) && (ptr_q != 5'd0)) begin
+                                if (({1'b0, stream_bytes_q} + {3'b000, ptr_q}) >= {1'b0, MAX_STREAM_BYTES}) begin
+                                    state_q           <= ST_IDLE;
+                                    reject_q          <= 1'b1;
+                                    used_cam_q        <= 1'b0;
+                                    fault_code_q      <= FAULT_PARSE_STEP_LIMIT;
+                                    reject_ctr_q      <= reject_ctr_q + 32'd1;
+                                    step_cnt_q        <= 8'd0;
+                                    varint_active_q   <= 1'b0;
+                                    varint_cnt_q      <= 4'd0;
+                                    vec_scan_active_q <= 1'b0;
+                                    stream_bytes_q    <= 7'd0;
+                                    wait_more_q       <= 1'b0;
+                                end else begin
+                                    // Slide 16B window forward by ptr_q bytes and continue in-place!
+                                    state_q        <= ST_VM_WAIT_WIN;
+                                    chunk_req_q    <= 1'b1;
+                                    chunk_bytes_q  <= ptr_q;
+                                    stream_bytes_q <= stream_bytes_q + {2'b00, ptr_q};
+                                    ptr_q          <= 5'd0;
+                                    vm_insn_len_q  <= 5'd0;
+                                    wait_more_q    <= 1'b0;
+                                end
+                            end else if (chunk_ready_i && (vm_step_fault_c == FAULT_PARSE_TRUNCATED) &&
+                                         (stream_bytes_q != 7'd0) && (valid_bytes_q < 5'd16)) begin
+                                // Subsequent chunk needs another beat in the current window (or page fault!)
+                                state_q     <= ST_VM_WAIT_WIN;
+                                chunk_req_q <= 1'b0;
+                                wait_more_q <= 1'b1;
+                            end else begin
+                                state_q           <= ST_IDLE;
+                                reject_q          <= 1'b1;
+                                used_cam_q        <= 1'b0;
+                                fault_code_q      <= vm_step_fault_c;
+                                reject_ctr_q      <= reject_ctr_q + 32'd1;
+                                step_cnt_q        <= 8'd0;
+                                varint_active_q   <= 1'b0;
+                                varint_cnt_q      <= 4'd0;
+                                vec_scan_active_q <= 1'b0;
+                                stream_bytes_q    <= 7'd0;
+                                wait_more_q       <= 1'b0;
+                            end
                         end else begin
-                            pc_q            <= vm_next_pc_c;
-                            ptr_q           <= vm_next_ptr_c;
-                            pred_q          <= vm_next_pred_c;
-                            vm_insn_len_q   <= vm_next_len_c;
-                            varint_active_q <= vm_next_varint_active_c;
-                            varint_cnt_q    <= vm_next_varint_cnt_c;
-                            pfx_flags_q     <= vm_next_pfx_flags_c;
-                            pfx_cnt_q       <= vm_next_pfx_cnt_c;
-                            vec_lane_hint_q <= vm_next_vec_hint_c;
-                            step_cnt_q      <= step_cnt_q + 8'd1;
+                            pc_q              <= vm_next_pc_c;
+                            ptr_q             <= vm_next_ptr_c;
+                            pred_q            <= vm_next_pred_c;
+                            vm_insn_len_q     <= vm_next_len_c;
+                            varint_active_q   <= vm_next_varint_active_c;
+                            varint_cnt_q      <= vm_next_varint_cnt_c;
+                            vec_scan_active_q <= vm_next_vec_scan_c;
+                            pfx_flags_q       <= vm_next_pfx_flags_c;
+                            pfx_cnt_q         <= vm_next_pfx_cnt_c;
+                            vec_lane_hint_q   <= vm_next_vec_hint_c;
+                            step_cnt_q        <= step_cnt_q + 8'd1;
                             if (vm_wr_acc_c) begin
                                 case (vm_wr_acc_idx_c)
                                     2'd0:    acc_q[0] <= vm_wr_acc_val_c;
@@ -1726,16 +1997,24 @@ module mosaic_chimera_parsevm #(
     assign req_ready_o              = !abort_i &&
                                       ((state_q == ST_IDLE) ||
                                        ((state_q == ST_LUT_EVAL) && !lut_to_vm_c) ||
-                                       (state_q == ST_CAM_DEFER));
+                                       ((state_q == ST_CAM_DEFER) && !cam_defer_to_vm_q));
     assign accept_o                 = accept_q || fast_comb_accept_c;
     assign reject_o                 = reject_q || lut_eval_reject_c;
     assign busy_o                   = (state_q == ST_VM_RUN) ||
+                                      (state_q == ST_VM_WAIT_WIN) ||
                                       (state_q == ST_CAM_SCAN) ||
-                                      ((state_q == ST_LUT_EVAL) && lut_to_vm_c);
+                                      ((state_q == ST_LUT_EVAL) && lut_to_vm_c) ||
+                                      ((state_q == ST_CAM_DEFER) && cam_defer_to_vm_q);
     assign used_cam_o               = fast_comb_accept_c ? 1'b1
                                     : (lut_eval_reject_c ? 1'b0 : used_cam_q);
     assign insn_len_o               = lut_eval_accept_c  ? lut_len_c
                                     : (cam_defer_accept_c ? cam_defer_len_q : insn_len_q);
+    assign chunk_req_o              = chunk_req_q;
+    assign chunk_bytes_o            = chunk_bytes_q;
+    assign chunk_active_o           = (state_q == ST_VM_WAIT_WIN) || (stream_bytes_q != 7'd0);
+    assign need_more_o              = (state_q == ST_VM_WAIT_WIN) && !chunk_req_q && wait_more_q;
+    assign total_insn_len_o         = lut_eval_accept_c   ? {2'b00, lut_len_c}
+                                    : (cam_defer_accept_c ? {2'b00, cam_defer_len_q} : out_total_len_q);
     assign template_id_o            = lut_eval_accept_c  ? lut_tpl_c
                                     : (cam_defer_accept_c ? cam_tpl_c : template_id_q);
     assign field0_o                 = fast_comb_accept_c ? shared_field_c[0] : out_field_q[0];

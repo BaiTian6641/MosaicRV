@@ -1,0 +1,222 @@
+{
+  "tools": {
+    "sby": "SBY v0.69",
+    "yosys": "Yosys 0.69+post (git sha1 143eb14f9cc55d6f8927e68523b0c9d2166ed02c, Release, AppleClang clang++ 21.0.0.21000101)",
+    "z3": "Z3 version 5.1.0 - 64 bit",
+    "lean": "info: downloading https://releases.lean-lang.org/lean4/v4.19.0/lean-4.19.0-darwin_aarch64.tar.zst",
+    "clang": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+    "node": "v26.13.1",
+    "slang_plugin_sha256": "ca0f06c27f7f0f49ea54f40372b6eed699f027cf5041956a38876db6045503c1"
+  },
+  "inputs_sha256": {
+    "rtl/core/mosaic_core.sv": "2fcd98780380c68efd0f0965f74150e2d581e678953ec24253e0b889012556a2",
+    "rtl/core/mosaic_fetch.sv": "35418125295d44d56d4e8d393053ab1c3d8310187e977bb88f7032aa7927d50a",
+    "rtl/core/mosaic_decoder.sv": "022e34c53ff88ccd050ec6220d2ff28339d8b2ecb130cd72a59456ef387bc2a7",
+    "rtl/core/mosaic_pkg.sv": "3e8cdf268dc5de258f8b114e540c55136eb4c010a9a29fbf75b5752d1ed8c3f2",
+    "rtl/core/mosaic_chimera_vm_fetch.sv": "aa2361b6389b8eacde53782cb36813d9085467ee146d72f309471f91315da372",
+    "rtl/core/mosaic_chimera_parsevm.sv": "0e9a204cd7f2d1663b2c8c8e909a9a742e924eea6798e4a7084dfa7857c3cbe1",
+    "rtl/core/mosaic_chimera_v2_fe.sv": "8796df3d25e70e5a2ddf0933b5a8fe6cd4909b1dfbcc5d06a23656930428814b",
+    "rtl/core/mosaic_chimera_v25_fe.sv": "ce57b2a3c9f300bfad5bd2ec901c2bf58601531a8e8e493d6a3a061db4acc26e",
+    "spec/chimera_idl.json": "adaea13373507c3a44012e2dafeceab10968213a1eb29ef1896ae7627210ffc1",
+    "tools/chimera/pack_compiler.py": "6aa5acfa2e6bbdd65e47216479e181b70e55cc2e70af9f10553591771e5159ae",
+    "tools/chimera/wasm_benchmarks.py": "b5c122ccaa11e080197379f655e9763ccf3a172179efae306baac50dfd09d418",
+    "tools/chimera/emit_wasm_std_chimera_header.py": "2217e4e1a3d5ced5e142485416a91f2402dec89f199df682450fd34180568a9f",
+    "tools/chimera/packs/wasm_core_v1.json": "8d35f32911717df0d1599bd86226dbc74ad7a7cf46244857897263400f28a4e1",
+    "tools/chimera/packs/risc64_fixed32_v2.json": "131e4ed82ac76685ad3b808b5092bf0aef637fc6e7bea7a71db94f32f3389580",
+    "tools/chimera/packs/cisc_varlen_reg_v2.json": "b38cb22d3b3d50990fdaf540d41c5c228b5268aec3194a130a5d91cf3ac194ae"
+  },
+  "packs": "PASS: all projected fields match three manifests with verified embedded digests and both Wasm compiler paths.",
+  "independent_vectors": [
+    "br_table_16B valid result=7",
+    "br_table_17B valid result=7",
+    "v128.const_lane3_0 valid result=0",
+    "v128.const_lane3_65536 valid result=65536",
+    "padded_i32_zero valid result=0",
+    "invalid_i32_last invalid",
+    "invalid_i64_last invalid",
+    "valid_i64_2pow35 valid result=1",
+    "PASS: 5 assembly encodings and 8 independent Wasm modules."
+  ],
+  "lean": {
+    "theorems": [
+      "ChimeraFrontend.native_identity",
+      "ChimeraFrontend.native_quiesced",
+      "ChimeraFrontend.guest_isolated",
+      "ChimeraFrontend.native_parcel_partition",
+      "ChimeraFrontend.longer_prefix_witness",
+      "ChimeraFrontend.consumed_within_window",
+      "ChimeraFrontend.full_window_no_single_consume",
+      "ChimeraFrontend.masked_prefix_determines_match",
+      "ChimeraFrontend.cam_equal_valid_prefix",
+      "ChimeraFrontend.unchecked_cam_lookahead",
+      "ChimeraFrontend.strict_last_bits_match_spec",
+      "ChimeraFrontend.strict_status_length_matches",
+      "ChimeraFrontend.accepted_length_bounds",
+      "ChimeraFrontend.strict_s32_good_and_bad",
+      "ChimeraFrontend.u64_and_s64_boundaries",
+      "ChimeraFrontend.accepted_padding_and_value",
+      "ChimeraFrontend.jalr_funct3_and_all_registers",
+      "ChimeraFrontend.Pack.fixed_key_ignores_all_low24",
+      "ChimeraFrontend.Pack.a64_words_dispatch",
+      "ChimeraFrontend.Pack.x86_forms_and_arithmetic",
+      "ChimeraFrontend.Pack.current_checked_packs_cam_mask_ranges",
+      "ChimeraFrontend.Pack.wasm_named_routes",
+      "ChimeraFrontend.Pack.wasm_lowerings_disagree_on_width",
+      "ChimeraFrontend.Pack.wasm_dedicated_permits_invalid_s32_terminal",
+      "ChimeraFrontend.Pack.wasm_v128_const_window"
+    ],
+    "foundations": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ]
+  },
+  "sby": {
+    "native_decode": {
+      "prove": {
+        "solver": "PASS",
+        "witnesses": 0
+      },
+      "mutation": {
+        "solver": "FAIL",
+        "category": "mutation",
+        "assertion": "assert(d.alu_op == mosaic_pkg::ALU_ADD && d.imm == imm_i)",
+        "witnesses": 1
+      }
+    },
+    "fetch_boundary": {
+      "short": {
+        "solver": "PASS",
+        "witnesses": 0
+      },
+      "fd_observed": {
+        "solver": "PASS",
+        "witnesses": 0
+      },
+      "fd_witness": {
+        "solver": "PASS",
+        "covers": [
+          {
+            "source": "fetch_boundary.sv:93",
+            "step": 11
+          }
+        ],
+        "witnesses": 1
+      },
+      "fd_advance": {
+        "solver": "FAIL",
+        "category": "conformance",
+        "assertion": "assert(pc == start_pc + 16)",
+        "witnesses": 1
+      },
+      "tail_tied": {
+        "solver": "PASS",
+        "witnesses": 0
+      },
+      "tail_demand": {
+        "solver": "PASS",
+        "witnesses": 0
+      },
+      "tail_witness": {
+        "solver": "PASS",
+        "covers": [
+          {
+            "source": "fetch_boundary.sv:79",
+            "step": 9
+          },
+          {
+            "source": "fetch_boundary.sv:80",
+            "step": 9
+          }
+        ],
+        "witnesses": 2
+      }
+    },
+    "wasm_pack": {
+      "fast": {
+        "solver": "PASS",
+        "witnesses": 0
+      },
+      "fast_witness": {
+        "solver": "PASS",
+        "covers": [
+          {
+            "source": "wasm_pack.sv:73",
+            "step": 6
+          },
+          {
+            "source": "wasm_pack.sv:74",
+            "step": 7
+          }
+        ],
+        "witnesses": 2
+      },
+      "mode_mutation": {
+        "solver": "FAIL",
+        "category": "mutation",
+        "assertion": "if (mode_key != 1 || avail < meta[5:1]) assert(reject)",
+        "witnesses": 1
+      },
+      "const_values": {
+        "solver": "PASS",
+        "witnesses": 0
+      },
+      "const_witness": {
+        "solver": "PASS",
+        "covers": [
+          {
+            "source": "wasm_pack.sv:77",
+            "step": 14
+          },
+          {
+            "source": "wasm_pack.sv:78",
+            "step": 19
+          },
+          {
+            "source": "wasm_pack.sv:79",
+            "step": 14
+          },
+          {
+            "source": "wasm_pack.sv:80",
+            "step": 19
+          }
+        ],
+        "witnesses": 4
+      },
+      "strict_conformance": {
+        "solver": "FAIL",
+        "category": "conformance",
+        "assertion": "if (malformed) assert(reject)",
+        "witnesses": 1
+      }
+    },
+    "leb_window": {
+      "check": {
+        "solver": "PASS",
+        "witnesses": 0
+      },
+      "witness": {
+        "solver": "PASS",
+        "covers": [
+          {
+            "source": "leb_window.sv:81",
+            "step": 16
+          },
+          {
+            "source": "leb_window.sv:82",
+            "step": 11
+          },
+          {
+            "source": "leb_window.sv:83",
+            "step": 6
+          },
+          {
+            "source": "leb_window.sv:84",
+            "step": 10
+          }
+        ],
+        "witnesses": 4
+      }
+    }
+  }
+}

@@ -18,6 +18,10 @@ module native_decode(input wire [31:0] insn, input wire [15:0] suffix);
             assert(d.rd == rd && d.rs1 == (insn[15:13] == 0 ? rd : 0));
             assert(d.reg_write == (rd != 0) && d.imm == imm_ci);
         end
+        if (insn[4:0] == 5'b11111) begin
+            assert(d.illegal && !d.valid && !d.reg_write &&
+                   d.mem_kind == mosaic_pkg::MEM_NONE && !d.is_branch && !d.is_jal && !d.is_jalr);
+        end
         if (insn[15:0] == 0 || (insn[1:0] == 1 && insn[15:13] == 1 && rd == 0))
             assert(d.illegal);
         if (insn[6:0] == 7'h13 && f3 == 0) begin

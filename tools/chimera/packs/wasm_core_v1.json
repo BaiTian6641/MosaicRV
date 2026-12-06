@@ -22,7 +22,7 @@
     "CAP_PARSEVM_LEB128"
   ],
   "budgets": {
-    "ParseStepBudget": 32,
+    "ParseStepBudget": 64,
     "ShortExpansionMax": 8,
     "OverflowCamEntries": 32
   },
@@ -1627,7 +1627,7 @@
       "pattern": "0x00000CFD",
       "mode_val": "0x03",
       "mode_mask": "0xFF",
-      "insn_len": 16,
+      "insn_len": 2,
       "parse_entry": "p_fd_const128",
       "template": "T_V128_CONST"
     },
@@ -1953,6 +1953,17 @@
       "max_bytes": 5
     },
     {
+      "op": "TEST_MASK",
+      "src": 1,
+      "cond_mode": 3,
+      "imm32": "0x0000001B"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": "IF_PRED",
+      "target": "p_fd_extract_lane_i32x4"
+    },
+    {
       "op": "SET_FIELD",
       "dst": 0,
       "src": 1,
@@ -1965,6 +1976,32 @@
     {
       "op": "ACCEPT",
       "template": "T_V128_ASSIST"
+    },
+    {
+      "label": "p_fd_extract_lane_i32x4",
+      "op": "PEEK",
+      "dst": 0,
+      "offset": 0,
+      "width": 1,
+      "cond_mode": 0
+    },
+    {
+      "op": "CONSUME",
+      "aux_imm8": 1
+    },
+    {
+      "op": "SET_FIELD",
+      "dst": 0,
+      "src": 0,
+      "cond_mode": 0
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 1
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_I32X4_EXTRACT_LANE"
     },
     {
       "label": "p_blocktype",
@@ -2072,7 +2109,8 @@
     {
       "op": "PEEK_LE",
       "dst": 0,
-      "nbytes": 4
+      "nbytes": 4,
+      "cond_mode": 4
     },
     {
       "op": "CONSUME",
@@ -2100,7 +2138,8 @@
     {
       "op": "PEEK_LE",
       "dst": 0,
-      "nbytes": 8
+      "nbytes": 8,
+      "cond_mode": 4
     },
     {
       "op": "CONSUME",
@@ -2196,6 +2235,15 @@
       "op": "DECODE_ULEB128",
       "dst": 0,
       "max_bytes": 5
+    },
+    {
+      "op": "CONSUME",
+      "dst": 2,
+      "src": 0,
+      "aux_imm8": 1,
+      "varint_vec": true,
+      "strict_end": true,
+      "max_vec_bytes": 55
     },
     {
       "op": "SET_FIELD",
@@ -2385,7 +2433,8 @@
     {
       "op": "PEEK_LE",
       "dst": 0,
-      "nbytes": 8
+      "nbytes": 8,
+      "cond_mode": 4
     },
     {
       "op": "CONSUME",
@@ -2394,7 +2443,8 @@
     {
       "op": "PEEK_LE",
       "dst": 1,
-      "nbytes": 8
+      "nbytes": 8,
+      "cond_mode": 4
     },
     {
       "op": "CONSUME",
@@ -6606,13 +6656,35 @@
           "imm32": 252
         }
       ]
+    },
+    "T_I32X4_EXTRACT_LANE": {
+      "id": 201,
+      "category": "simd128",
+      "foldable": false,
+      "atomic_macro": true,
+      "pop_arity": 1,
+      "push_arity": 1,
+      "ops": [
+        {
+          "kind": "fold_unop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_ADDW",
+          "width": "32b",
+          "stack_pop": 1,
+          "stack_push": 1
+        }
+      ],
+      "req_caps": [
+        "CAP_RVV128",
+        "CAP_STACK_RAT"
+      ]
     }
   },
   "signature": {
     "algorithm": "SHA256+CRC32+CHM4",
     "signer": "mosaicrv-chimera-v2-pack-compiler",
-    "pack_hash": "0x4e873878",
-    "crc32": "0xc2839cbd",
-    "sha256": "7838874e87d11496bb7a25964fb9ca31ebac1413d9aa2821e6ea257b799a9781"
+    "pack_hash": "0x000a7be1",
+    "crc32": "0x7f4d0978",
+    "sha256": "e17b0a00cb32d67b2fa97d886c5c18d2eddf16badecce2298053d6388328c31e"
   }
 }
