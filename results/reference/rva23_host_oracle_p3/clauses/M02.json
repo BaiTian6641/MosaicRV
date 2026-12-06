@@ -59,7 +59,7 @@
     "comparison_verdict": "MATCH",
     "dut_record_path": "results/unit/decode.rv64im_reserved/p3/result.json",
     "dut_binary_sha256": "d7b6aae19194a6518c76f3dbca64c4b35df020e133893f2fad29ebdaeede86e7",
-    "discovery_log_path": "build/live_rva23_verify/results/unit/core.discovery/p3/run.log",
+    "discovery_log_path": "results/unit/core.discovery/p3/run.log",
     "supporting_dut_records": [
       {
         "case": "rva23.v085_mandatory_isa_diel",
@@ -68,7 +68,7 @@
         "verdict": "PASS",
         "checks": 21,
         "failures": 0,
-        "dut_binary_sha256": "1f89c798985cca0fa1006ee9ff71d7adda79772d23b17e40954ed0afb0fbfede"
+        "dut_binary_sha256": "2eeb299cd14cdbc732619255730ac0dfd5fabaffe94ccdcd49995d322802867a"
       },
       {
         "case": "core.discovery",
@@ -77,7 +77,7 @@
         "verdict": "PASS",
         "checks": 7,
         "failures": 0,
-        "dut_binary_sha256": "b543403712641eda550366ee0d13a1c11333ee94643975c0ef82566c3a6c3191"
+        "dut_binary_sha256": "5c0e89f20da2304c2d1cd41084f938665a0c679d52f450edd20ea07a294feb0e"
       }
     ],
     "checkpoint_digest_sha256": "f6d17dedfbc1de93af05265c04a42804ec856a4c35e7ef4a2dc9b091c4ca9db2"
@@ -95,7 +95,7 @@
     "tool": "scripts/gen_rva23_clause_reference.py",
     "profile": "p3",
     "case": "decode.rv64im_reserved",
-    "design_build_id": "60666aa4a4acaa669270d1282ee273987c2d3340920f6ebd5e5cacda5cb475a8",
+    "design_build_id": "7f87320371d23cfcc830be10a1363eb4d86a3f3d103df3d697a361835c46b6ee",
     "source_sha256": {
       "rtl/core/mosaic_pkg.sv": "3e8cdf268dc5de258f8b114e540c55136eb4c010a9a29fbf75b5752d1ed8c3f2",
       "rtl/core/mosaic_decoder.sv": "022e34c53ff88ccd050ec6220d2ff28339d8b2ecb130cd72a59456ef387bc2a7",

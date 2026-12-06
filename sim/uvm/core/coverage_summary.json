@@ -1,5 +1,5 @@
 {
-  "git_sha": "a2fff531f1e9be971e7134c3df51e02cdd496882",
+  "git_sha": "0aa384cc7d9e158daef38eea718ed04abdf2b0ca",
   "cfg_hash": "0x1ba6065380eb144a",
   "cfg_sha256": "1ba6065380eb144a4a07a7cb2f47dd441deb10be17e88df25495b910bec0f431",
   "dut": "w4_chimera_mpu_top",
@@ -14,10 +14,10 @@
   "simulator": "Verilator 5.052",
   "total_random_seeds": 105,
   "seeds_per_sequence": 35,
-  "random_retired_insns": 110702,
-  "elf_retired_insns": 446037,
-  "total_retired_insns": 556739,
-  "total_cycles": 851543,
+  "random_retired_insns": 110703,
+  "elf_retired_insns": 446192,
+  "total_retired_insns": 556895,
+  "total_cycles": 865583,
   "uvm_errors": 0,
   "uvm_fatals": 0,
   "sva_errors": 0,
@@ -29,31 +29,31 @@
   "per_suite": {
     "test_rva23_rvv_rand": {
       "seeds": 35,
-      "retired_insns": 54498,
-      "cycles": 318125
+      "retired_insns": 54499,
+      "cycles": 329412
     },
     "test_mmu_pg16k_hext_rand": {
       "seeds": 35,
       "retired_insns": 37998,
-      "cycles": 218322
+      "cycles": 221861
     },
     "test_chimera_aux6_rand": {
       "seeds": 35,
       "retired_insns": 18206,
-      "cycles": 80228
+      "cycles": 80405
     }
   },
   "spike_golden_elfs": {
     "coremark_perf_rva23": {
-      "retired_insns": 335753,
-      "cycles": 173618,
+      "retired_insns": 335686,
+      "cycles": 174119,
       "uvm_errors": 0,
       "sva_errors": 0,
       "spike_golden_match": true
     },
     "dhrystone_rva23": {
-      "retired_insns": 110284,
-      "cycles": 61250,
+      "retired_insns": 110506,
+      "cycles": 59786,
       "uvm_errors": 0,
       "sva_errors": 0,
       "spike_golden_match": true
@@ -63,7 +63,7 @@
     "isa_rva23_rvv_sec": {
       "bins": {
         "rv64i_alu": {
-          "hits": 67267,
+          "hits": 67268,
           "goal": 1,
           "cross": false
         },
@@ -354,7 +354,7 @@
     "cross_priv_feature_trap": {
       "bins": {
         "priv_m_x_alu_csr": {
-          "hits": 69811,
+          "hits": 69812,
           "goal": 1,
           "cross": true
         },
@@ -369,12 +369,12 @@
           "cross": true
         },
         "multi_lane_retire_x_2plus": {
-          "hits": 17852,
+          "hits": 15318,
           "goal": 1,
           "cross": true
         },
         "multi_lane_retire_x_3plus": {
-          "hits": 4635,
+          "hits": 4603,
           "goal": 1,
           "cross": true
         },

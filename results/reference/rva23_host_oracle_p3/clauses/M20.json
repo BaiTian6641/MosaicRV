@@ -131,8 +131,8 @@
     },
     "comparison_verdict": "MATCH",
     "dut_record_path": "results/unit/rvv.integer_mask_permute/p3/result.json",
-    "dut_binary_sha256": "151ec723fd2086c803c91d9fb52ea84bad06e8c969757e430a059c3f0fed9a1c",
-    "discovery_log_path": "build/live_rva23_verify/results/unit/core.discovery/p3/run.log",
+    "dut_binary_sha256": "9fb1b5bd5378e2afe190bc0f34a4cda4b33277ed73303905d3bb09bf2ee2a4bb",
+    "discovery_log_path": "results/unit/core.discovery/p3/run.log",
     "supporting_dut_records": [
       {
         "case": "vrf.mapping_aliases",
@@ -159,7 +159,7 @@
         "verdict": "PASS",
         "checks": 21,
         "failures": 0,
-        "dut_binary_sha256": "1f89c798985cca0fa1006ee9ff71d7adda79772d23b17e40954ed0afb0fbfede"
+        "dut_binary_sha256": "2eeb299cd14cdbc732619255730ac0dfd5fabaffe94ccdcd49995d322802867a"
       },
       {
         "case": "core.discovery",
@@ -168,7 +168,7 @@
         "verdict": "PASS",
         "checks": 7,
         "failures": 0,
-        "dut_binary_sha256": "b543403712641eda550366ee0d13a1c11333ee94643975c0ef82566c3a6c3191"
+        "dut_binary_sha256": "5c0e89f20da2304c2d1cd41084f938665a0c679d52f450edd20ea07a294feb0e"
       }
     ],
     "extra_reference_metadata": {
@@ -218,13 +218,13 @@
     "tool": "scripts/gen_rva23_clause_reference.py",
     "profile": "p3",
     "case": "rvv.integer_mask_permute",
-    "design_build_id": "60666aa4a4acaa669270d1282ee273987c2d3340920f6ebd5e5cacda5cb475a8",
+    "design_build_id": "7f87320371d23cfcc830be10a1363eb4d86a3f3d103df3d697a361835c46b6ee",
     "source_sha256": {
       "rtl/core/mosaic_pkg.sv": "3e8cdf268dc5de258f8b114e540c55136eb4c010a9a29fbf75b5752d1ed8c3f2",
-      "rtl/core/mosaic_vec_desc.sv": "d66a9e07120f0ddfe3df13aca5bfc0a92da442f8cf4605c737eb44253bddff92",
-      "rtl/core/mosaic_vec_cfg.sv": "e1600efd19c8f50b85c11fd5a1c8078b1760e116fb6dfd4fdd2bc4bf17a4866c",
-      "rtl/core/mosaic_vrf.sv": "310402b1b795cec7b3f763b013f9c9697bd121f2ec4363e97a2b0fc8d70daf0a",
-      "rtl/core/mosaic_vec_alu.sv": "1cfe82660deaf2924fcb2e608bc426e7ddfb9891e7e988185d4667bcc0c7ef99",
+      "rtl/core/mosaic_vec_desc.sv": "da42b8a1e9a3baa702bc2059aa3b85e36ce0c03032015beb12c234174a842f5a",
+      "rtl/core/mosaic_vec_cfg.sv": "0da6ea07c80ab4fd241e565d5e9918b599c107f2d0fe43f48c47daa1bc0fa987",
+      "rtl/core/mosaic_vrf.sv": "fb969ef249b0cae799a5a79af74f7101a2a0f480a1f416e2b2d5a9fa59c6e0f4",
+      "rtl/core/mosaic_vec_alu.sv": "dff77c78d9eb6037dd5d629172f6c5f3eb355463cdb38b59eeaccbfbfc5c49d6",
       "sim/tb/mosaic_vec_tb.sv": "2ff507c13212aa8ea61f827974fe13528f569abae9ab50ba7e026649d91a842d",
       "sim/unit/tb_vec.cpp": "cb766125fb2112232eb11d5644de8e7bb44c95bdc95b6a488029fbc54550e14b",
       "sim/common/sim_common.cpp": "8902c767f7f0c63e4ed44f486962a40ee653332bad83ff89f18bae82c84c30b6",
@@ -248,7 +248,7 @@
       "sim/unit/trap_ref.h": "b0ce3f2721a193bafedc0e76493e6531a749390268dc8e1b77bc2526e253f8d6",
       "sim/unit/wb_env.h": "7941ae2c5aa01fe0f388543d77f8e04a17ad405698f129abc017c55b971c36d4"
     },
-    "test_binary_sha256": "151ec723fd2086c803c91d9fb52ea84bad06e8c969757e430a059c3f0fed9a1c",
+    "test_binary_sha256": "9fb1b5bd5378e2afe190bc0f34a4cda4b33277ed73303905d3bb09bf2ee2a4bb",
     "build_command": "verilator --cc --exe --build --build-jobs 4 --threads 1 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_vec_tb -Mdir /Users/flare/MosaicRV/build/p3/unit/rvv.integer_mask_permute/obj_dir -I/Users/flare/MosaicRV/build/p3/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p3/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p3/sim -o /Users/flare/MosaicRV/build/p3/unit/rvv.integer_mask_permute/rvv.integer_mask_permute /Users/flare/MosaicRV/rtl/core/mosaic_pkg.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_desc.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_cfg.sv /Users/flare/MosaicRV/rtl/core/mosaic_vrf.sv /Users/flare/MosaicRV/rtl/core/mosaic_vec_alu.sv /Users/flare/MosaicRV/sim/tb/mosaic_vec_tb.sv /Users/flare/MosaicRV/sim/unit/tb_vec.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
     "observed_exit": 0
   }

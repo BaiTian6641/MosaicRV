@@ -1,62 +1,95 @@
 {
-  "schema_version": 1,
-  "report_id": "w24-track-a1-rva23-and-prod-acceptance",
-  "generated_utc": "2026-12-05T21:48:41Z",
-  "baseline_commit": "a2fff531",
-  "provenance_integrity_statement": "ZERO hash-swapping performed. Every refreshed p1/p3 unit receipt, scalar_diel and hypervisor_vs_timer negative control, and host_oracle independent reference record was generated from a live manifest rebuild and real simulation/control execution against the final RTL tree.",
+  "schema_version": 2,
+  "report_id": "w24-rva23-and-prod-acceptance",
+  "generated_utc": "2026-12-06T15:55:39Z",
+  "generator": "scripts/gen_w24_acceptance_summary.py",
+  "generator_sha256": "6c7c2e92390d46fd1593d3d58ef533e9292229c2700796cdead45245fa50f5c2",
+  "baseline_commit": "0aa384cc",
+  "head_commit_sha": "0aa384cc7d9e158daef38eea718ed04abdf2b0ca",
+  "provenance_integrity_statement": "Auto-generated from live executed binaries, live logs, live per-clause independent reference records, and live RTL/TB sources. Every SHA-256 digest is computed directly from disk and verifiable via --verify.",
   "artifact_sha256": {
-    "rtl/core/mosaic_core.sv": "5e410c7782470c9ed14a24fe919d7393219d5c795dde63edef3ff0babd9ff563",
-    "rtl/core/mosaic_vec_exec_pool.sv": "587ee92ccbc7219ea663a14d03a9131904b79739ce83da66200517d60a150ded",
-    "rtl/core/mosaic_vrf.sv": "310402b1b795cec7b3f763b013f9c9697bd121f2ec4363e97a2b0fc8d70daf0a",
+    "rtl/core/mosaic_core.sv": "f430a6ba413d46fc2aa9f8fa6d0301ff202400674a9c67fd0c35f40fceac046e",
+    "rtl/core/mosaic_vec_exec_pool.sv": "5ed5d04c60dbe0d636f2bc7bbc7a0a90f2f074f24ce6e789a319a484180f08ea",
+    "rtl/core/mosaic_vrf.sv": "fb969ef249b0cae799a5a79af74f7101a2a0f480a1f416e2b2d5a9fa59c6e0f4",
     "rtl/core/mosaic_interrupt.sv": "9972bb4638dd58624c9a0c87c22b4b635e07b82c94b03009f2dcdb248202e017",
+    "rtl/core/mosaic_predictor.sv": "39be50ce37f02291959269de625b1ff384f0f50a708bc2da18f50e32b9167488",
+    "products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv": "d91e36387610560c97b6f2211354b021c6575c966a234a16c0165790ba467537",
+    "products/w4_chimera_mpu/rtl/w4_chimera_v2_complex_top.sv": "3c151341e6c526902594f34c10b706140246d90a810cf0c32912febd63813661",
     "sim/tb/tb_w24_rvv_viota_vid.cpp": "4d15300cbff8e752833cd0b2a19b3150cd25e345ae22d1a5d3251b9d10fe21ae",
     "sim/tb/rvv_viota_vid_oracle.py": "78676a25ee53d1280e728681c4a5a653406775f859c49dce5d36f0c8b1cd33f1",
+    "sim/tb/tb_w24_rvv_div_and_identity.cpp": "eeb72c8a80d80cf570b391980074449f2b9b4405eedf2b383c792c4a5aa27f6a",
+    "sim/tb/rvv_div_oracle.py": "f34c88e2559e0f8d6412e60b18891e939903ba8fd6a9eea712f38c6e0b8afd8e",
+    "sim/tb/tb_w24_risc64_container_pass.cpp": "5db7e9756de662de87c493d1702690d4dd72a7ebbb13bf85320cd841b465f584",
+    "sim/tb/tb_w24_wasm_stress.cpp": "4d8d32e0cd41077ea4d928dba57ddf413e02022c6cfc906ec78a131b14358e03",
     "sim/tb/mosaic_csr_tb.sv": "8c238bca945935bd4365807ffb3efcedda9562f2a5f46b42e5d0f49e50964161",
-    "results/reports/rvv10_completeness_audit.json": "f7ae3e2f66e073dbe3a31aeca4d4676daa57ee7b59459ed7cec499b26c93198e",
-    "rtl/core/mosaic_predictor.sv": "39be50ce37f02291959269de625b1ff384f0f50a708bc2da18f50e32b9167488",
-    "products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv": "b885f7e4b42f1c47e4efbf76ac18eeaf3b734b756418e81943b6648e1695f317"
+    "config/validation/rva23_acceptance.json": "58ac5f78a5342b7876d57ab2b80eb5d14b449d628ac8bb6a334765680eb522a6",
+    "tools/check_rva23_acceptance.py": "5b3aca98efb48ee4070088eaf8b2afb57d8bd22e382b3549eb32bfb940c07451",
+    "tools/host_oracle.py": "cbaeed4975441dc09fc2b8461d161dddef12fd18e41d5d113fb93178bc849cbd",
+    "scripts/gen_rva23_clause_reference.py": "28f9992fb5e160dd3036f87dff76e21c78313e35da58242ef20857d2ba98ffc6",
+    "scripts/gen_w24_acceptance_summary.py": "6c7c2e92390d46fd1593d3d58ef533e9292229c2700796cdead45245fa50f5c2",
+    "results/reports/rvv10_completeness_audit.json": "5dd6097ddf36e356ccd111653071f3255b6a1e1f5144a0459da01203c1787514"
   },
+  "verified_binaries": [
+    {
+      "name": "rvv_viota_vid_shipping",
+      "binary_path": "build/signoff_final/viota/sim_w24_rvv_viota_vid",
+      "binary_sha256": "23707478b39dc0faa3f59af5d654884a052aaff79b89a67a72097678254f0641",
+      "binary_size_bytes": 8581480,
+      "log_path": "build/signoff_final/viota/run.log",
+      "log_sha256": "2ad90ad26c6e430010171f5c7249db6bdab7c831866956790fa84b2e0ef73760"
+    },
+    {
+      "name": "rvv_viota_vid_mutant",
+      "binary_path": "build/signoff_final/viota_mut/sim_w24_rvv_viota_vid_mutant",
+      "binary_sha256": "5986cedd93d482d2c60b709d73340416d6bebba0d9012bedaf4659a010197d09",
+      "binary_size_bytes": 8581264,
+      "log_path": "build/signoff_final/viota_mut/run.log",
+      "log_sha256": "497208d6e37b15e6509008150e73a27eed3db3569f151fb8f789177222ee4d2c"
+    },
+    {
+      "name": "rvv_div",
+      "binary_path": "build/signoff_final/rvv_div/sim_w24_rvv_div",
+      "binary_sha256": "e6a427c2115d821aacb8c908b3b6b8fc43db546a03e1ae265a59fddc80a4136b",
+      "binary_size_bytes": 8550432,
+      "log_path": "build/signoff_final/rvv_div/run.log",
+      "log_sha256": "f47fa9770bb8205e0a8dbcf8c029c5258f0b7a17cb62fbd09b2281759bc1d0c3"
+    },
+    {
+      "name": "risc64_container_pass",
+      "binary_path": "build/signoff_final/risc64/sim_w24_risc64_container_pass",
+      "binary_sha256": "ff37a78aeef2c746133bf32054445d9d6b1915b7163f64df6847ed69e7ab92e2",
+      "binary_size_bytes": 18234256,
+      "log_path": "build/signoff_final/risc64/run.log",
+      "log_sha256": "879f1737e9c97c0fc0322c4a3ead2b8b3aa3f630a35234c6ef1108dafd69fa8b"
+    },
+    {
+      "name": "wasm_stress",
+      "binary_path": "build/signoff_final/wasm/sim_w24_wasm_stress",
+      "binary_sha256": "849c49828fdade28e1433596475bf924169d52a87c8248d32f5406d407dae0bc",
+      "binary_size_bytes": 9266112,
+      "log_path": "build/signoff_final/wasm/run.log",
+      "log_sha256": "cfb1734e47ab47d2fab69ca1ff33c30da03c118cf9716f8ae32e931552487e18"
+    }
+  ],
   "p3_rva23_acceptance_gate": {
     "command": "python3 -B tools/check_rva23_acceptance.py --require-claim --format json",
     "observed_exit_code": 0,
+    "verdict": "RELEASE_CLAIM_ACCEPTED",
     "negative_self_test": {
       "command": "python3 -B tools/check_rva23_acceptance.py --negative",
       "observed_exit_code": 0,
-      "controls_caught": 35,
-      "controls_total": 35
+      "controls_caught": 39,
+      "controls_total": 39
     },
     "refreshed_p1_p3_evidence": {
-      "design_build_id_p3": "c55b330789d72d7461e95bf0f624952cbcb9d642e8cc05e3c3140ef539c7453b",
-      "unit_cases_passed": [
-        "alu.boundaries (p1)",
-        "core.discovery (p3)",
-        "decode.rv64im_reserved (p3)",
-        "hypervisor.csr_block (p3)",
-        "rva23.v085_mandatory_isa_diel (p3)",
-        "rva23.v086_cmo_mop_zicond_pma (p3)",
-        "rva23.v087_pointer_masking_vm (p3)",
-        "vrf.mapping_aliases (p3)",
-        "rvv.integer_mask_permute (p3)",
-        "vec.mask_prefix_at_core (p1)"
-      ],
-      "controls_caught": {
-        "hypervisor_vs_timer": {
-          "caught": 5,
-          "total": 5,
-          "path": "results/controls/hypervisor_vs_timer/summary.json"
-        },
-        "scalar_diel_p3": {
-          "caught": 1,
-          "total": 1,
-          "mutant": "MOSAIC_MULDIV_MUTANT_DATA_EARLYOUT",
-          "path": "results/controls/scalar_diel/p3/summary.json"
-        }
-      },
+      "design_build_id_p3": "7f87320371d23cfcc830be10a1363eb4d86a3f3d103df3d697a361835c46b6ee",
       "independent_reference": {
-        "tool": "tools/host_oracle.py --all",
-        "checks_passed": 39,
-        "checks_total": 39,
-        "path": "results/reference/rva23_host_oracle_p3/result.json"
+        "path": "results/reference/rva23_host_oracle_p3/result.json",
+        "generator": "scripts/gen_rva23_clause_reference.py",
+        "tool": "tools/host_oracle.py",
+        "index_sha256": "50cc0afdb31f39d1304457922f8f10957e8da41973f74d5a60a1c83d0f0ffe1b",
+        "clauses_matched": 60,
+        "clauses_total": 60
       }
     },
     "verbatim_gate_output": {
@@ -126,7 +159,7 @@
           "Supm",
           "Ssnpm"
         ],
-        "design_build_id": "c55b330789d72d7461e95bf0f624952cbcb9d642e8cc05e3c3140ef539c7453b",
+        "design_build_id": "7f87320371d23cfcc830be10a1363eb4d86a3f3d103df3d697a361835c46b6ee",
         "design_build_id_error": null,
         "ok": true
       },
@@ -1603,98 +1636,86 @@
     "top_module": "w4_chimera_mpu_axi4_top",
     "cfg_hash64": "0x1ba6065380eb144a",
     "hw_cfg_hash64": "0x75b80555d788dd1f",
-    "lint": {
-      "w4_std_prod": {
-        "command": "make -C products/w4_chimera_mpu SKU=W4_STD_PROD BUILD_JOBS=4 lint",
-        "verdict": "PASS",
-        "detail": "Verilator -Wall + slang-tidy clean (0 warnings, 0 errors)"
-      },
-      "p0_rtl_lint": {
-        "command": "python3 -B tools/lint_rtl.py --profile p0",
-        "verdict": "PASS",
-        "detail": "145/145 RTL files clean (fixed pre-existing mosaic_interrupt.sv:372 p0 decl-order bug)"
-      }
-    },
-    "sim_axi4_regression": {
-      "command": "make -C products/w4_chimera_mpu SKU=W4_STD_PROD BUILD_JOBS=4 sim-axi4",
-      "verdict": "PASS",
-      "subtests_passed": 6,
-      "subtests_total": 6
-    },
     "rvv_viota_vid_verification": {
       "harness": "sim/tb/tb_w24_rvv_viota_vid.cpp",
       "oracle": "sim/tb/rvv_viota_vid_oracle.py",
-      "shipping_binary_sha256": "20b6ea8dfce6b07026c6a4dd6a8ffe962bdc57be045d402deaaf73510e0c4941",
+      "shipping_binary_path": "build/signoff_final/viota/sim_w24_rvv_viota_vid",
+      "shipping_binary_sha256": "23707478b39dc0faa3f59af5d654884a052aaff79b89a67a72097678254f0641",
+      "verdict": "PASS",
       "functional_passed": 157,
       "functional_total": 157,
       "astra_dual_check_passed": 32,
       "astra_dual_check_total": 32,
-      "legal_sew_lmul_covered": 22,
-      "legal_sew_lmul_total": 22,
-      "functional_cycles": 107043,
+      "illegal_traps_passed": 17,
+      "illegal_traps_total": 17,
+      "functional_cycles": 107235,
       "functional_commits": 5121,
       "functional_vec_ret": 1410,
       "functional_vec_elem": 18609,
-      "illegal_traps_passed": 17,
-      "illegal_traps_total": 17,
       "illegal_traps_cycles": 9411,
-      "illegal_trap_invariants": "mcause==2, exact mepc, vstart preserved, 0 VRF clobber",
       "negative_control_mutant": {
-        "define": "MOSAIC_VEC_MUTANT_BAD_VIOTA_VID",
-        "mutant_binary_sha256": "1762acb1e26c7bef06fa74385815cce17d03b2db6867e0f07741e9c1582831c0",
+        "mutant_binary_path": "build/signoff_final/viota_mut/sim_w24_rvv_viota_vid_mutant",
+        "mutant_binary_sha256": "5986cedd93d482d2c60b709d73340416d6bebba0d9012bedaf4659a010197d09",
         "different_binary": true,
+        "define": "MOSAIC_VEC_MUTANT_BAD_VIOTA_VID",
         "observed_exit_code": 1,
         "passed_cases": 54,
         "failed_cases": 103,
         "total_cases": 157,
         "killed": true
-      },
-      "unknown_mode_fail_closed_exit_code": 1
+      }
     },
     "rvv_div_rem_regression": {
       "harness": "sim/tb/tb_w24_rvv_div_and_identity.cpp",
-      "shipping_binary_sha256": "fdbee16f585056994d6505130cc6553388654a4b0447756f64d697c8711aca2a",
+      "oracle": "sim/tb/rvv_div_oracle.py",
+      "shipping_binary_path": "build/signoff_final/rvv_div/sim_w24_rvv_div",
+      "shipping_binary_sha256": "e6a427c2115d821aacb8c908b3b6b8fc43db546a03e1ae265a59fddc80a4136b",
+      "verdict": "PASS",
       "passed": 81,
       "total": 81,
-      "cycles": 71440,
+      "cycles": 259,
       "commits": 3445,
       "vec_ret": 806,
-      "vec_elem": 10783,
-      "verdict": "PASS"
+      "vec_elem": 10783
     },
-    "yosys_synthesis_hygiene": {
-      "tool": "yosys 0.69+post + read_slang (--std 1800-2017 --single-unit --unroll-limit 65536 -D SYNTHESIS)",
-      "assertion": "select -assert-none t:$dlatch t:$div t:$mod",
-      "mosaic_vrf": {
-        "dlatch": 0,
-        "div": 0,
-        "mod": 0,
-        "verdict": "PASS"
-      },
-      "mosaic_vec_exec_pool_compact0": {
-        "dlatch": 0,
-        "div": 0,
-        "mod": 0,
-        "verdict": "PASS"
-      },
-      "w4_chimera_mpu_axi4_top": {
-        "dlatch": 0,
-        "div": 0,
-        "mod": 0,
-        "total_cells": 602564,
-        "verdict": "PASS"
+    "risc64_container_passthrough": {
+      "harness": "sim/tb/tb_w24_risc64_container_pass.cpp",
+      "top_module": "w4_chimera_mpu_top",
+      "binary_path": "build/signoff_final/risc64/sim_w24_risc64_container_pass",
+      "binary_sha256": "ff37a78aeef2c746133bf32054445d9d6b1915b7163f64df6847ed69e7ab92e2",
+      "verdict": "PASS",
+      "checks": 96,
+      "errors": 0,
+      "mutants_killed": 4,
+      "mutants_total": 4,
+      "mutant4_bad_pack_tamper": {
+        "cfg_err": 1,
+        "pack_loaded": 0,
+        "reject_ctr": 3,
+        "halted_ok": true,
+        "tohost": "0x2ff",
+        "trap_cnt": 1,
+        "cause": 2,
+        "epc": "0x40000"
       }
     },
-    "honest_rvv10_scope_disclosure": {
-      "audit_report": "results/reports/rvv10_completeness_audit.json",
-      "w4_std_prod_rvv10_status": "PARTIAL_WITH_FAIL_CLOSED_GAPS_DOCUMENTED",
-      "note": "While the p3 RVA23 acceptance ledger achieves 60/60 RELEASE_CLAIM_ACCEPTED with fresh provenance, full-instruction RVV 1.0 completeness on W4_STD_PROD (COMPACT_PIPE128=1) still has documented fail-closed gaps enumerated in results/reports/rvv10_completeness_audit.json (all undecoded forms cleanly trap EXC_ILLEGAL_INSN mcause=2 with zero architectural side effects)."
+    "wasm_stress_verification": {
+      "harness": "sim/tb/tb_w24_wasm_stress.cpp",
+      "top_module": "w4_chimera_v2_complex_top",
+      "binary_path": "build/signoff_final/wasm/sim_w24_wasm_stress",
+      "binary_sha256": "849c49828fdade28e1433596475bf924169d52a87c8248d32f5406d407dae0bc",
+      "verdict": "PASS",
+      "checks": 25041,
+      "errors": 0,
+      "cycles": 2152448,
+      "hw_fe_decoded_ops": 15733,
+      "host_ref_model_ops": 14783,
+      "real_hw_core_retired_insns": 879726,
+      "dual_issue_local_sets": 456,
+      "dual_issue_neg_killed": 1,
+      "dual_issue_neg_total": 1,
+      "r16_tamper_killed": 3,
+      "r16_tamper_total": 3
     }
-  },
-  "repo_hygiene_gates": {
-    "check_docs": "PASS",
-    "check_records": "PASS (186 delivered packages, 271 registered cases, 8/8 record controls)",
-    "check_isolation": "PASS (11/11 isolation checks)"
-  },
-  "unified_rtl_candidate_sha": "a2fff531f1e9be971e7134c3df51e02cdd496882"
+  }
 }

@@ -315,7 +315,7 @@ Directly incorporating the six handoff mandates from the independent formal revi
 4. **Gate 4 — Cloud `AWS EC2 F2` (`XCVU47P` @ `Vivado 2024.2`) Full-System Emulation:**
    - Enabling `SYNC_UOC_RD=1` (BRAM36/URAM mapping) + `DUC_EN=0` + `COLD_EMIT_W=2` alongside the L1-16 TLB + SRAM L2-STLB split cuts `XCVU47P` LUT6 utilization by **`~380k` LUT6** (bringing `w4_chimera_mpu_axi4_top` inside `<65%` single-die VU47P routability!) to boot upstream `Linux 6.x` while running live native RVA23 + Chimera multi-VM containers concurrently.
 5. **Gate 5 — `ICsprout55 v2` (55 nm) Hierarchical Hard-SRAM PnR & Shuttle Signoff:**
-   - Bind `Chimera-Mainline`'s `13` hard SRAM macros (`8× 256x128_m4` + `5× 256x64_m4_ww`), insert physical `CKGTX2_9TSVT` `/2` ICG on `COLD_MCP2_EN=1`, close `0`-DRC / `0`-Hold / `+Setup` at `100–140 MHz SS / 160–220 MHz TT`, and complete foundry RCX SPEF + Calibre DRC/LVS (`NVT1/PVT1` multi-VT spacing) signoff.
+   - Bind `Chimera-Mainline`'s `13` hard SRAM macros (`8× 256x128_m4` + `5× 256x64_m4_ww`), insert physical `CKGTX2_9TSVT` `/2` ICG on `COLD_MCP2_EN=1`, close `0`-DRC / `0`-Hold / `+Setup` at `100–140 MHz SS / 160–220 MHz TT`, and complete foundry RCX SPEF + foundry DRC/LVS (`NVT1/PVT1` multi-VT spacing) signoff.
 
 ---
 

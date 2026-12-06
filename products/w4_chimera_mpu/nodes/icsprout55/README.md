@@ -10,4 +10,4 @@ Target foundry process: **ICsprout 55nm Logic Low-Leakage (`ICsprout55 v2`, tag 
 
 ## Evidence Tier & Shuttle Signoff Boundary
 - **Verified locally:** Public tech LEF (`N551P6M_ecos.lef`), 9T SVT/LVT/HVT LEF + NLDM Liberty, IO pad LEF/Liberty, official `ics55_ecos_sram_*` LEF + 8-corner Liberty + behavioral Verilog models.
-- **Open shuttle-signoff gates (NOT claimed done):** Frozen foundry shuttle PDK revision, foundry-calibrated QRC/StarRC/OpenRCX signoff RCX extraction rules, licensed Calibre full-chip DRC/LVS/ANT on merged GDSII, and ECOS/foundry SRAM GDSII/CDL merge.
+- **Open shuttle-signoff gates (NOT claimed done):** Frozen foundry shuttle PDK revision, foundry-calibrated signoff RCX extraction rules, foundry full-chip DRC/LVS/ANT signoff on merged GDSII, and ECOS/foundry SRAM GDSII/CDL merge.

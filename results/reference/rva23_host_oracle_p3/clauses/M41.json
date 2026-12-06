@@ -33,7 +33,7 @@
     "comparison_verdict": "MATCH",
     "dut_record_path": "results/unit/rva23.v087_pointer_masking_vm/p3/result.json",
     "dut_binary_sha256": "5643930f4a2199ba2a9456d0fd8078b2b1e89992122b86977f1ab05816c3b3e0",
-    "discovery_log_path": "build/live_rva23_verify/results/unit/core.discovery/p3/run.log",
+    "discovery_log_path": "results/unit/core.discovery/p3/run.log",
     "supporting_dut_records": [
       {
         "case": "core.discovery",
@@ -42,7 +42,7 @@
         "verdict": "PASS",
         "checks": 7,
         "failures": 0,
-        "dut_binary_sha256": "b543403712641eda550366ee0d13a1c11333ee94643975c0ef82566c3a6c3191"
+        "dut_binary_sha256": "5c0e89f20da2304c2d1cd41084f938665a0c679d52f450edd20ea07a294feb0e"
       }
     ],
     "checkpoint_digest_sha256": "2c45f39a82558d0258aafb0791d40f5354b8f005740196342868b0a245fa1ee1"
@@ -60,7 +60,7 @@
     "tool": "scripts/gen_rva23_clause_reference.py",
     "profile": "p3",
     "case": "rva23.v087_pointer_masking_vm",
-    "design_build_id": "60666aa4a4acaa669270d1282ee273987c2d3340920f6ebd5e5cacda5cb475a8",
+    "design_build_id": "7f87320371d23cfcc830be10a1363eb4d86a3f3d103df3d697a361835c46b6ee",
     "source_sha256": {
       "rtl/core/mosaic_rva23_opt_unit.sv": "9fadf1e11356f9a5d91c661a53b180084e714170786110b4bbafe1f6a46155ff",
       "sim/unit/tb_stage10_rva23_opt.cpp": "4297c0c91a6b51c8f96d182faf3c9b10cd291346d82fc15cc595eb86f4ed41ef",
