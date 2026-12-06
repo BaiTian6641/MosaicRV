@@ -2,13 +2,13 @@
   "schema_version": 2,
   "pack_name": "mips64_v1",
   "isa_family": "mips64_r2_r6_be_v1",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "manifest_magic": "0x43484d34",
   "target_core": "MosaicRV W4-Chimera-Omni",
   "r01_compliance": "zero_hardcoded_external_isa_generic_dynamic_pack_only",
   "pack_req_ztso": 0,
   "spec_provenance": {
-    "summary": "MIPS64 Big-Endian + ustate_mode=2 DEFER_BR_1 branch delay slots",
+    "summary": "MIPS64 Big-Endian + ustate_mode=2 DEFER_BR_1 branch delay slots + exact SPECIAL/SPECIAL2 funct dispatch",
     "mode_val": "0x11"
   },
   "omni_config": {
@@ -150,7 +150,7 @@
         "name": "mips_special2",
         "delegate_tier": "parsevm",
         "insn_len": 4,
-        "parse_entry": "p_mips_slot_clear",
+        "parse_entry": "p_mips_special2",
         "template": "T_MIPS_MUL",
         "category": "mips_mul"
       },
@@ -176,6 +176,11 @@
   },
   "cam_rules": [],
   "parsevm_program": [
+    {
+      "label": "p_root_reject",
+      "op": "REJECT",
+      "aux_imm8": 1
+    },
     {
       "label": "p_mips_special",
       "op": "PEEK",
@@ -212,23 +217,184 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_m_sp_fin"
+      "target": "_m_sp_disp"
     },
     {
       "op": "USTATE_SHIFT",
       "dst": 3
     },
     {
-      "label": "_m_sp_fin",
-      "op": "SET_LEN",
-      "cond_mode": 0,
-      "aux_imm8": 4
+      "label": "_m_sp_disp",
+      "op": "TEST_MASK",
+      "src": 1,
+      "cond_mode": 3,
+      "imm32": 0
     },
     {
-      "op": "ACCEPT"
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_m_nop"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 2,
+      "cond_mode": 3,
+      "imm32": 0
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_m_sll"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 2,
+      "cond_mode": 3,
+      "imm32": 2
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_m_srl"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 2,
+      "cond_mode": 3,
+      "imm32": 3
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_m_sra"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 2,
+      "cond_mode": 3,
+      "imm32": 18
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_m_mflo"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 2,
+      "cond_mode": 3,
+      "imm32": 28
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_m_dmult"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 2,
+      "cond_mode": 3,
+      "imm32": 33
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_m_addu"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 2,
+      "cond_mode": 3,
+      "imm32": 35
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_m_subu"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 2,
+      "cond_mode": 3,
+      "imm32": 36
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_m_and"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 2,
+      "cond_mode": 3,
+      "imm32": 37
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_m_or"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 2,
+      "cond_mode": 3,
+      "imm32": 38
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_m_xor"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 2,
+      "cond_mode": 3,
+      "imm32": 45
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_m_daddu"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 2,
+      "cond_mode": 3,
+      "imm32": 53
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_m_seleqz"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 2,
+      "cond_mode": 3,
+      "imm32": 55
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_m_selnez"
+    },
+    {
+      "op": "REJECT",
+      "aux_imm8": 1
     },
     {
       "label": "_m_jr",
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x01"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_m_bad_slot"
+    },
+    {
       "op": "USTATE_SET",
       "dst": 3,
       "cond_mode": 1,
@@ -250,12 +416,74 @@
       "template": "T_MIPS_JR_DEFER"
     },
     {
-      "label": "p_mips_defer_br",
+      "label": "p_mips_special2",
       "op": "PEEK",
       "dst": 1,
       "offset": 0,
       "width": 4,
       "cond_mode": 1
+    },
+    {
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x01"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 2,
+      "target": "_m_sp2_disp"
+    },
+    {
+      "op": "USTATE_SHIFT",
+      "dst": 3
+    },
+    {
+      "label": "_m_sp2_disp",
+      "op": "EXTRACT",
+      "dst": 2,
+      "src": 1,
+      "offset": 0,
+      "width": 6,
+      "cond_mode": 0
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 2,
+      "cond_mode": 3,
+      "imm32": 2
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_m_mul"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 2,
+      "cond_mode": 3,
+      "imm32": 32
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_m_clz"
+    },
+    {
+      "op": "REJECT",
+      "aux_imm8": 1
+    },
+    {
+      "label": "p_mips_defer_br",
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x01"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_m_bad_slot"
     },
     {
       "op": "USTATE_SET",
@@ -269,17 +497,12 @@
       "aux_imm8": 4
     },
     {
-      "op": "ACCEPT"
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
     },
     {
       "label": "p_mips_slot_clear",
-      "op": "PEEK",
-      "dst": 1,
-      "offset": 0,
-      "width": 4,
-      "cond_mode": 1
-    },
-    {
       "op": "USTATE_CMP",
       "dst": 3,
       "mask": "0xFF",
@@ -301,7 +524,270 @@
       "aux_imm8": 4
     },
     {
-      "op": "ACCEPT"
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
+    },
+    {
+      "label": "_m_bad_slot",
+      "op": "REJECT",
+      "aux_imm8": 1
+    },
+    {
+      "label": "_m_nop",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 256
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_MIPS_NOP"
+    },
+    {
+      "label": "_m_sll",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 263
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_MIPS_SLL"
+    },
+    {
+      "label": "_m_srl",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 264
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_MIPS_SRL"
+    },
+    {
+      "label": "_m_sra",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 265
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_MIPS_SRA"
+    },
+    {
+      "label": "_m_mflo",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 282
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_MIPS_MFLO"
+    },
+    {
+      "label": "_m_dmult",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 281
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_MIPS_DMULT"
+    },
+    {
+      "label": "_m_addu",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 257
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_MIPS_ADDU"
+    },
+    {
+      "label": "_m_subu",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 259
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_MIPS_SUBU"
+    },
+    {
+      "label": "_m_and",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 260
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_MIPS_AND"
+    },
+    {
+      "label": "_m_or",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 261
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_MIPS_OR"
+    },
+    {
+      "label": "_m_xor",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 262
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_MIPS_XOR"
+    },
+    {
+      "label": "_m_daddu",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 258
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_MIPS_DADDU"
+    },
+    {
+      "label": "_m_seleqz",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 266
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_MIPS_SELEQZ"
+    },
+    {
+      "label": "_m_selnez",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 267
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_MIPS_SELNEZ"
+    },
+    {
+      "label": "_m_mul",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 268
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_MIPS_MUL"
+    },
+    {
+      "label": "_m_clz",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 269
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_MIPS_CLZ"
     }
   ],
   "emitter_templates": {
@@ -855,8 +1341,52 @@
         }
       ]
     },
-    "T_MIPS_SLOT_COMMIT": {
+    "T_MIPS_DMULT": {
       "id": 25,
+      "category": "mips_mul",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_MULDIV",
+          "rva23_op": "MD_MUL",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_MIPS_MFLO": {
+      "id": 26,
+      "category": "mips_mul",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_MIPS_SLOT_COMMIT": {
+      "id": 27,
       "category": "mips_slot",
       "foldable": false,
       "atomic_macro": true,
@@ -881,8 +1411,8 @@
   },
   "signature": {
     "algorithm": "sha256+crc32",
-    "pack_hash": "0x52b1ac65",
-    "crc32": "0x3a94550c",
-    "sha256": "65acb152a45901ce325bbb778374bac5fbc5a3d3246473d86e32adf66b672889"
+    "pack_hash": "0x89e65969",
+    "crc32": "0xcbdb9604",
+    "sha256": "6959e68941461c594e2ecd51a37cfe6a5311206d4174fd8cfef36d0d563fbb2c"
   }
 }

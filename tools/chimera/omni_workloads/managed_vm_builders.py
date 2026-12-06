@@ -992,7 +992,7 @@ def _build_and_exec_micropython_crc32(n_bytes: int, seed: int) -> Tuple[bytes, i
 
 LUA54_OP = {
     "MOVE": 0, "LOADI": 1, "LOADK": 3,
-    "GETI": 13, "GETFIELD": 14, "SETI": 17, "SETFIELD": 18,
+    "GETTABLE": 12, "GETI": 13, "GETFIELD": 14, "SETI": 17, "SETFIELD": 18,
     "ADDI": 21, "SHRI": 32, "SHLI": 33,
     "ADD": 34, "SUB": 35, "MUL": 36, "BAND": 41, "BOR": 42, "BXOR": 43,
     "MMBIN": 46, "MMBINI": 47,
@@ -1111,6 +1111,13 @@ def exec_lua54(code: bytes, consts: List[int], reg_init: List[Any]) -> Tuple[Any
         elif op == LUA54_OP["EQ"]:
             cond = R[a] == R[b]
             if cond != bool(k): pc += 1
+        elif op == LUA54_OP["GETTABLE"]:
+            ic_guards += 1
+            arr = R[b]
+            idx = R[c]
+            if not isinstance(arr, list) or not isinstance(idx, int):
+                return ("DEOPT_SHAPE_MT", {"steps": steps, "ic_guards": ic_guards, "scause": 22})
+            R[a] = arr[idx]
         elif op == LUA54_OP["GETFIELD"]:
             ic_guards += 1
             tbl = R[b]
@@ -1178,22 +1185,36 @@ def build_lua54_corpus(golden_outputs: Dict[str, int]) -> Dict[str, Any]:
     l1.iABC(LUA54_OP["RETURN1"], 3, 0, 0)
     code_crc = l1.link()
 
-    # 2. table_field_sum_lua(R0=tbl) + metatable deopt
+    # 2. table_field_sum_lua(R0=pts_arr, R1=n_minus_1) - 64-iteration hot loop + metatable deopt!
+    #    Matches JVM/DEX/Python/JS 64-point field-sum hot loop (>= 640 dynamic ops for warm DµC).
     l2 = Lua54Asm()
-    l2.iABC(LUA54_OP["GETFIELD"], 1, 0, 2)   # R1 = tbl.x
-    l2.iABC(LUA54_OP["GETFIELD"], 2, 0, 3)   # R2 = tbl.y
-    l2.iAsBx(LUA54_OP["LOADI"], 3, 3)
-    l2.iABC(LUA54_OP["MUL"], 1, 1, 3)
-    l2.iABC(LUA54_OP["ADD"], 1, 1, 2)
-    l2.iABC(LUA54_OP["RETURN1"], 1, 0, 0)
+    l2.iAsBx(LUA54_OP["LOADI"], 2, 0)         # R2 = sum = 0
+    l2.iAsBx(LUA54_OP["LOADI"], 3, 3)         # R3 = 3
+    l2.iAsBx(LUA54_OP["LOADI"], 4, 0)         # R4 = init = 0
+    l2.iABC(LUA54_OP["MOVE"], 5, 1, 0)        # R5 = limit = n - 1
+    l2.iAsBx(LUA54_OP["LOADI"], 6, 1)         # R6 = step = 1
+    l2.forprep(4, "tbl_end")
+    l2.label("tbl_lp")
+    l2.iABC(LUA54_OP["GETTABLE"], 8, 0, 7)    # R8 = pts[i] (R7 is loop var)
+    l2.iABC(LUA54_OP["GETFIELD"], 9, 8, 2)    # R9 = p.x
+    l2.iABC(LUA54_OP["GETFIELD"], 10, 8, 3)   # R10 = p.y
+    l2.iABC(LUA54_OP["MUL"], 9, 9, 3)         # R9 = p.x * 3
+    l2.iABC(LUA54_OP["ADD"], 9, 9, 10)        # R9 += p.y
+    l2.iABC(LUA54_OP["ADD"], 2, 2, 9)         # sum += R9
+    l2.forloop(4, "tbl_lp")
+    l2.label("tbl_end")
+    l2.iABC(LUA54_OP["RETURN1"], 2, 0, 0)
     code_tbl = l2.link()
 
     luac_crc = build_luac_chunk(code_crc, [0xFFFFFFFF, 0xEDB88320])
     crc_out, st_crc = exec_lua54(code_crc, consts, [64, 0x12345678])
     assert crc_out == golden_outputs["crc32"], f"Lua 5.4 crc32 mismatch: 0x{crc_out:08x}"
-    tbl_out, st_tbl = exec_lua54(code_tbl, consts, [{"x": 10, "y": 5}])
-    assert tbl_out == 35
-    deopt_res, st_deopt = exec_lua54(code_tbl, consts, [{"x": 10, "y": 5, "__mt": True}])
+    pts64 = [{"x": i + 1, "y": i * 2 + 3} for i in range(64)]
+    tbl_out, st_tbl = exec_lua54(code_tbl, consts, [pts64, 63])
+    exp_pts = sum((i + 1) * 3 + (i * 2 + 3) for i in range(64)) & MASK32
+    assert tbl_out == exp_pts and st_tbl["steps"] >= 450, f"Lua table_field_sum mismatch: {tbl_out} {st_tbl}"
+    pts_mt = [{"x": 10, "y": 5, "__mt": True}]
+    deopt_res, st_deopt = exec_lua54(code_tbl, consts, [pts_mt, 0])
     assert deopt_res == "DEOPT_SHAPE_MT" and st_deopt["scause"] == 22
 
     return {

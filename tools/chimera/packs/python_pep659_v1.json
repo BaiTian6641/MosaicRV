@@ -2,13 +2,13 @@
   "schema_version": 2,
   "pack_name": "python_pep659_v1",
   "isa_family": "cpython_314_pep659_v1",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "manifest_magic": "0x43484d34",
   "target_core": "MosaicRV W4-Chimera-Omni",
   "r01_compliance": "zero_hardcoded_external_isa_generic_dynamic_pack_only",
   "pack_req_ztso": 0,
   "spec_provenance": {
-    "summary": "CPython 3.14 PEP 659 quickened bytecode + Stack-RAT + tag_guard_eq + shape_ic_guard + inline CACHE skips",
+    "summary": "CPython 3.14 PEP 659 quickened bytecode + Stack-RAT + 2-chunk 20B LOAD_ATTR_INSTANCE_VALUE + tag/shape IC guards",
     "mode_val": "0x15"
   },
   "omni_config": {
@@ -218,8 +218,9 @@
       {
         "opcode": "0xB4",
         "name": "LOAD_ATTR_INSTANCE_VALUE",
-        "delegate_tier": "emit",
-        "insn_len": 16,
+        "delegate_tier": "parsevm",
+        "insn_len": 2,
+        "parse_entry": "p_py_20b",
         "template": "T_PY_LOAD_ATTR_INST",
         "category": "py_ic"
       },
@@ -252,12 +253,27 @@
   "cam_rules": [],
   "parsevm_program": [
     {
-      "op": "SET_LEN",
-      "cond_mode": 0,
-      "aux_imm8": 2
+      "label": "p_root_reject",
+      "op": "REJECT",
+      "aux_imm8": 1
     },
     {
-      "op": "ACCEPT"
+      "label": "p_py_20b",
+      "op": "CONSUME",
+      "aux_imm8": 14
+    },
+    {
+      "op": "CONSUME",
+      "aux_imm8": 4
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 1
+    },
+    {
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
     }
   ],
   "emitter_templates": {
@@ -681,8 +697,8 @@
       "reg_direct": false,
       "pop_arity": 1,
       "push_arity": 1,
-      "guest_len_min": 16,
-      "guest_len_max": 16,
+      "guest_len_min": 20,
+      "guest_len_max": 20,
       "linmem_guard": false,
       "req_ztso": false,
       "ops": [
@@ -729,8 +745,8 @@
   },
   "signature": {
     "algorithm": "sha256+crc32",
-    "pack_hash": "0x7caa723a",
-    "crc32": "0x24eb21fe",
-    "sha256": "3a72aa7c7b4295c68afd46ec24feb6c1dbdecd62e038b995dc48ca9ce1510c1d"
+    "pack_hash": "0x1afeefb1",
+    "crc32": "0xe513fc04",
+    "sha256": "b1effe1ad0fd75530e441f86c78d5cdb4f6547bcfb1043a5f5edf7e497cb07c2"
   }
 }

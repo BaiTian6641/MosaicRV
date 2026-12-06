@@ -2,13 +2,13 @@
   "schema_version": 2,
   "pack_name": "js_v8_v1",
   "isa_family": "v8_ignition_bytecode_v1",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "manifest_magic": "0x43484d34",
   "target_core": "MosaicRV W4-Chimera-Omni",
   "r01_compliance": "zero_hardcoded_external_isa_generic_dynamic_pack_only",
   "pack_req_ztso": 0,
   "spec_provenance": {
-    "summary": "Node V8 Ignition bytecode + VReg-Window + Temp_Acc + Wide/ExtraWide ustate_mode=3 + Smi tag_guard_eq + Map* shape_ic_guard",
+    "summary": "Node V8 Ignition bytecode + VReg-Window + Temp_Acc + full 1/2/3-op Wide/ExtraWide ustate_mode=3 + Smi/Map* guards",
     "mode_val": "0x17"
   },
   "omni_config": {
@@ -52,7 +52,7 @@
   },
   "macro_boundary": {
     "min_bytes": 1,
-    "max_bytes": 10,
+    "max_bytes": 13,
     "atomic_rollback": true,
     "sys_intercept_cause": 22,
     "aux6_rename": false,
@@ -85,8 +85,9 @@
       {
         "opcode": "0x0B",
         "name": "Ldar",
-        "delegate_tier": "emit",
-        "insn_len": 2,
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_js_1op_scale",
         "template": "T_JS_LDAR",
         "category": "js_acc"
       },
@@ -101,32 +102,36 @@
       {
         "opcode": "0x0D",
         "name": "LdaSmi",
-        "delegate_tier": "emit",
-        "insn_len": 2,
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_js_1op_scale",
         "template": "T_JS_LDASMI",
         "category": "js_const"
       },
       {
         "opcode": "0x13",
         "name": "LdaConstant",
-        "delegate_tier": "emit",
-        "insn_len": 2,
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_js_1op_scale",
         "template": "T_JS_LDACONST",
         "category": "js_const"
       },
       {
         "opcode": "0x33",
         "name": "GetNamedProperty",
-        "delegate_tier": "emit",
-        "insn_len": 4,
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_js_3op_scale",
         "template": "T_JS_GETNAMEDPROP",
         "category": "js_ic"
       },
       {
         "opcode": "0x35",
         "name": "GetKeyedProperty",
-        "delegate_tier": "emit",
-        "insn_len": 3,
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_js_2op_scale",
         "template": "T_JS_GETKEYEDPROP",
         "category": "js_mem"
       },
@@ -214,48 +219,54 @@
       {
         "opcode": "0x59",
         "name": "Inc",
-        "delegate_tier": "emit",
-        "insn_len": 2,
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_js_1op_scale",
         "template": "T_JS_INC",
         "category": "js_alu"
       },
       {
         "opcode": "0x77",
         "name": "TestLessThan",
-        "delegate_tier": "emit",
-        "insn_len": 4,
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_js_3op_scale",
         "template": "T_JS_TEST_LT",
         "category": "js_br"
       },
       {
         "opcode": "0x95",
         "name": "JumpLoop",
-        "delegate_tier": "emit",
-        "insn_len": 4,
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_js_3op_scale",
         "template": "T_JS_JUMP_LOOP",
         "category": "js_br"
       },
       {
         "opcode": "0x96",
         "name": "Jump",
-        "delegate_tier": "emit",
-        "insn_len": 2,
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_js_1op_scale",
         "template": "T_JS_JUMP",
         "category": "js_br"
       },
       {
         "opcode": "0xA4",
         "name": "JumpIfToBooleanFalse",
-        "delegate_tier": "emit",
-        "insn_len": 2,
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_js_1op_scale",
         "template": "T_JS_JUMP_IF",
         "category": "js_br"
       },
       {
         "opcode": "0xA6",
         "name": "JumpIfFalse",
-        "delegate_tier": "emit",
-        "insn_len": 2,
+        "delegate_tier": "parsevm",
+        "insn_len": 1,
+        "parse_entry": "p_js_1op_scale",
         "template": "T_JS_JUMP_IF",
         "category": "js_br"
       },
@@ -400,6 +411,11 @@
   "cam_rules": [],
   "parsevm_program": [
     {
+      "label": "p_root_reject",
+      "op": "REJECT",
+      "aux_imm8": 1
+    },
+    {
       "label": "p_js_wide",
       "op": "USTATE_SET",
       "dst": 3,
@@ -412,7 +428,9 @@
       "aux_imm8": 1
     },
     {
-      "op": "ACCEPT"
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
     },
     {
       "label": "p_js_xwide",
@@ -427,10 +445,12 @@
       "aux_imm8": 1
     },
     {
-      "op": "ACCEPT"
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
     },
     {
-      "label": "p_js_2op_scale",
+      "label": "p_js_1op_scale",
       "op": "USTATE_CMP",
       "dst": 3,
       "mask": "0xFF",
@@ -439,7 +459,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_js_2op_w"
+      "target": "_p_js_1op_scale_w"
     },
     {
       "op": "USTATE_CMP",
@@ -450,7 +470,27 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_js_2op_xw"
+      "target": "_p_js_1op_scale_xw"
+    },
+    {
+      "op": "CONSUME",
+      "aux_imm8": 1
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 1
+    },
+    {
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
+    },
+    {
+      "label": "_p_js_1op_scale_w",
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 0
     },
     {
       "op": "CONSUME",
@@ -461,10 +501,12 @@
       "cond_mode": 1
     },
     {
-      "op": "ACCEPT"
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
     },
     {
-      "label": "_js_2op_w",
+      "label": "_p_js_1op_scale_xw",
       "op": "USTATE_SET",
       "dst": 3,
       "cond_mode": 1,
@@ -479,10 +521,68 @@
       "cond_mode": 1
     },
     {
-      "op": "ACCEPT"
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
     },
     {
-      "label": "_js_2op_xw",
+      "label": "p_js_2op_scale",
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x01"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_p_js_2op_scale_w"
+    },
+    {
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x02"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_p_js_2op_scale_xw"
+    },
+    {
+      "op": "CONSUME",
+      "aux_imm8": 2
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 1
+    },
+    {
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
+    },
+    {
+      "label": "_p_js_2op_scale_w",
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 0
+    },
+    {
+      "op": "CONSUME",
+      "aux_imm8": 4
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 1
+    },
+    {
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
+    },
+    {
+      "label": "_p_js_2op_scale_xw",
       "op": "USTATE_SET",
       "dst": 3,
       "cond_mode": 1,
@@ -497,7 +597,85 @@
       "cond_mode": 1
     },
     {
-      "op": "ACCEPT"
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
+    },
+    {
+      "label": "p_js_3op_scale",
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x01"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_p_js_3op_scale_w"
+    },
+    {
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x02"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_p_js_3op_scale_xw"
+    },
+    {
+      "op": "CONSUME",
+      "aux_imm8": 3
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 1
+    },
+    {
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
+    },
+    {
+      "label": "_p_js_3op_scale_w",
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 0
+    },
+    {
+      "op": "CONSUME",
+      "aux_imm8": 6
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 1
+    },
+    {
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
+    },
+    {
+      "label": "_p_js_3op_scale_xw",
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 0
+    },
+    {
+      "op": "CONSUME",
+      "aux_imm8": 12
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 1
+    },
+    {
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
     }
   ],
   "emitter_templates": {
@@ -642,7 +820,7 @@
       "pop_arity": 0,
       "push_arity": 0,
       "guest_len_min": 4,
-      "guest_len_max": 10,
+      "guest_len_max": 13,
       "linmem_guard": false,
       "req_ztso": false,
       "ops": [
@@ -673,7 +851,7 @@
       "pop_arity": 0,
       "push_arity": 0,
       "guest_len_min": 3,
-      "guest_len_max": 7,
+      "guest_len_max": 9,
       "linmem_guard": true,
       "req_ztso": false,
       "ops": [
@@ -695,7 +873,7 @@
       "pop_arity": 0,
       "push_arity": 0,
       "guest_len_min": 3,
-      "guest_len_max": 7,
+      "guest_len_max": 9,
       "linmem_guard": false,
       "req_ztso": false,
       "ops": [
@@ -726,7 +904,7 @@
       "pop_arity": 0,
       "push_arity": 0,
       "guest_len_min": 3,
-      "guest_len_max": 7,
+      "guest_len_max": 9,
       "linmem_guard": false,
       "req_ztso": false,
       "ops": [
@@ -819,7 +997,7 @@
       "pop_arity": 0,
       "push_arity": 0,
       "guest_len_min": 4,
-      "guest_len_max": 8,
+      "guest_len_max": 13,
       "linmem_guard": false,
       "req_ztso": false,
       "ops": [
@@ -850,7 +1028,7 @@
       "pop_arity": 0,
       "push_arity": 0,
       "guest_len_min": 4,
-      "guest_len_max": 10,
+      "guest_len_max": 13,
       "linmem_guard": false,
       "req_ztso": false,
       "ops": [
@@ -932,8 +1110,8 @@
   },
   "signature": {
     "algorithm": "sha256+crc32",
-    "pack_hash": "0x8321f0c1",
-    "crc32": "0x980a8fa2",
-    "sha256": "c1f021836a75e997dedb5c3ff5964f140bc42d2debd885488e96c5462215a1ba"
+    "pack_hash": "0xef3f98a2",
+    "crc32": "0x076eb739",
+    "sha256": "a2983fefee634ed9b0a82d9c53005d0b280e19104bf4bf0a4d3acaf064fa86d8"
   }
 }

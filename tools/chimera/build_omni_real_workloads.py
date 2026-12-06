@@ -89,8 +89,9 @@ def audit_frozen_native_pack(
 def verify_all_packs_and_streams(corpus_raw: Dict[str, Any]) -> Dict[str, Any]:
     spec = json.loads((REPO_ROOT / "spec" / "chimera_idl.json").read_text(encoding="utf-8"))
 
-    # 1. Verify R01 zero-hardcoded-ISA compliance across RTL
+    # 1. Verify R01 zero-hardcoded-ISA compliance across RTL + validator RTL self-test
     r01_files = isa_oracles.check_r01(str(REPO_ROOT))
+    validator_self_test = ov.self_test_rtl_semantics_and_existing_packs()
 
     # 2. Verify all 6 existing untouched v2 packs still match pack_compiler.py & pass signatures
     existing_audit: Dict[str, Any] = {}
@@ -105,8 +106,8 @@ def verify_all_packs_and_streams(corpus_raw: Dict[str, Any]) -> Dict[str, Any]:
             "signature_verified": bool(cp.signature_verified),
         }
 
-    # 3. Build, sign, write, and validate all 10 new Chimera-Omni packs
-    new_packs = pack_builders.emit_and_validate_all_10_packs(write_files=True)
+    # 3. Build, sign, write, and validate all 12 Wave 25 Chimera-Omni packs
+    new_packs = pack_builders.emit_and_validate_all_12_packs(write_files=True)
 
     c_targets = corpus_raw["c_kernels"]["targets"]
     la = corpus_raw["loongarch64"]
@@ -129,15 +130,23 @@ def verify_all_packs_and_streams(corpus_raw: Dict[str, Any]) -> Dict[str, Any]:
         tot_dec = 0
         tot_ins = 0
         for lbl, stream, kw in entries:
+            min_ut = int(kw.pop("min_unique_templates", 1))
             rep = ov.decode_stream_100pct(raw_p, cp_p, stream, mkey, **kw)
+            if rep["unique_templates"] < min_ut:
+                raise AssertionError(
+                    f"{pname}::{lbl} decoded only {rep['unique_templates']} unique templates (< {min_ut}); "
+                    f"template_hist={rep['template_hist']}"
+                )
             sub[lbl] = {
                 "stream_bytes": len(stream),
                 "decoded_bytes": rep["decoded_bytes"],
                 "insn_count": rep["insn_count"],
                 "coverage_pct": rep["coverage_pct"],
                 "max_parse_steps": rep["max_parse_steps"],
+                "max_chunks": rep["max_chunks"],
                 "tiers": rep["tiers"],
                 "unique_templates": rep["unique_templates"],
+                "template_hist": rep["template_hist"],
             }
             tot_b += len(stream)
             tot_dec += rep["decoded_bytes"]
@@ -157,43 +166,91 @@ def verify_all_packs_and_streams(corpus_raw: Dict[str, Any]) -> Dict[str, Any]:
             "streams": sub,
         }
 
+    # New Wave 25 Native v2 packs closing real Clang -O2 -mavx2 (x86-64) & -O2 (AArch64) to 100.0%!
+    decode_reports["x86_64_omni_v2"] = _run_streams("x86_64_omni_v2", 0x1A, [
+        ("x86_64_clang_avx2_text", bytes.fromhex(c_targets["x86_64"]["text_hex"]), {
+            "expected_insn_count": c_targets["x86_64"]["insn_count"],
+            "min_unique_templates": 40,
+        }),
+    ])
+    # Per-instruction exact length & zero-ustate verification on all 324 Clang x86-64 instructions
+    x_raw, x_cp = new_packs["x86_64_omni_v2"]["raw"], new_packs["x86_64_omni_v2"]["compiled"]
+    for ins in c_targets["x86_64"]["insns"]:
+        b = bytes.fromhex(ins["bytes_hex"])
+        dx = ov.simulate_omni_decode(x_raw, x_cp, b + b"\x00" * max(0, 16 - len(b)), 0x1A)
+        assert dx["status"] == "accept" and dx["insn_len"] == ins["len"] and dx["ustate_out"] == 0, (ins, dx)
+    d_evex = ov.simulate_omni_decode(x_raw, x_cp, bytes([0x62, 0xF1, 0x7C, 0x48, 0x58, 0xC1]) + b"\x00" * 10, 0x1A)
+    d_x_ill = ov.simulate_omni_decode(x_raw, x_cp, bytes([0x06]) + b"\x00" * 15, 0x1A)
+    assert d_evex["status"] == "reject" and d_x_ill["status"] == "reject"
+    decode_reports["x86_64_omni_v2"]["negative_controls_verified"] = {
+        "evex_0x62_trap": d_evex["status"],
+        "illegal_0x06": d_x_ill["status"],
+    }
+
+    decode_reports["aarch64_omni_v2"] = _run_streams("aarch64_omni_v2", 0x1B, [
+        ("aarch64_clang_o2_text", bytes.fromhex(c_targets["aarch64"]["text_hex"]), {
+            "expected_insn_count": c_targets["aarch64"]["insn_count"],
+            "min_unique_templates": 58,
+        }),
+    ])
+    a_raw, a_cp = new_packs["aarch64_omni_v2"]["raw"], new_packs["aarch64_omni_v2"]["compiled"]
+    for ins in c_targets["aarch64"]["insns"]:
+        b = bytes.fromhex(ins["bytes_hex"])
+        da = ov.simulate_omni_decode(a_raw, a_cp, b + b"\x00" * max(0, 16 - len(b)), 0x1B)
+        assert da["status"] == "accept" and da["insn_len"] == ins["len"], (ins, da)
+    d_udot = ov.simulate_omni_decode(a_raw, a_cp, (0x4E809400).to_bytes(4, "little") + b"\x00" * 12, 0x1B)
+    d_udf = ov.simulate_omni_decode(a_raw, a_cp, bytes(16), 0x1B)
+    assert d_udot["status"] == "reject" and d_udf["status"] == "reject"
+    decode_reports["aarch64_omni_v2"]["negative_controls_verified"] = {
+        "udot_0x4e809400": d_udot["status"],
+        "udf_0x00000000": d_udf["status"],
+    }
+
     decode_reports["loongarch64_v1"] = _run_streams("loongarch64_v1", 0x10, [
-        ("la64_all", bytes.fromhex(la["code_hex"]), {"expected_insn_count": la["insn_count"]}),
+        ("la64_all", bytes.fromhex(la["code_hex"]), {"expected_insn_count": la["insn_count"], "min_unique_templates": 30}),
     ])
     decode_reports["mips64_v1"] = _run_streams("mips64_v1", 0x11, [
-        ("mips64_all", bytes.fromhex(mi["code_hex"]), {"expected_insn_count": mi["insn_count"]}),
+        ("mips64_all", bytes.fromhex(mi["code_hex"]), {"expected_insn_count": mi["insn_count"], "min_unique_templates": 25}),
     ])
+    mi_raw, mi_cp = new_packs["mips64_v1"]["raw"], new_packs["mips64_v1"]["compiled"]
+    d_mi_ds_br = ov.simulate_omni_decode(mi_raw, mi_cp, bytes([0x10, 0x00, 0x00, 0x04]) + b"\x00" * 12, 0x11, ustate_in=1)
+    assert d_mi_ds_br["status"] == "reject", f"MIPS64 branch-in-delay-slot must reject: {d_mi_ds_br}"
+    decode_reports["mips64_v1"]["negative_controls_verified"] = {"branch_in_delay_slot": d_mi_ds_br["status"]}
+
     decode_reports["thumb2_v1"] = _run_streams("thumb2_v1", 0x12, [
-        ("thumb2_clang_text", bytes.fromhex(c_targets["thumb2"]["text_hex"]), {"expected_insn_count": c_targets["thumb2"]["insn_count"]}),
+        ("thumb2_clang_text", bytes.fromhex(c_targets["thumb2"]["text_hex"]), {"expected_insn_count": c_targets["thumb2"]["insn_count"], "min_unique_templates": 30}),
     ])
     decode_reports["jvm_se21_v1"] = _run_streams("jvm_se21_v1", 0x13, [
-        (k, bytes.fromhex(v), {}) for k, v in jvm["code_streams"].items()
+        (k, bytes.fromhex(v), {"min_unique_templates": 10}) for k, v in jvm["code_streams"].items()
     ])
     decode_reports["dalvik_dex_v1"] = _run_streams("dalvik_dex_v1", 0x14, [
-        (k, bytes.fromhex(v), {}) for k, v in dex["code_streams"].items()
+        (k, bytes.fromhex(v), {"min_unique_templates": 8}) for k, v in dex["code_streams"].items()
     ])
     decode_reports["python_pep659_v1"] = _run_streams("python_pep659_v1", 0x15, [
-        (k, bytes.fromhex(v["adaptive_co_code_hex"]), {}) for k, v in py["functions"].items()
+        (k, bytes.fromhex(v["adaptive_co_code_hex"]), {
+            "expected_insn_count": v["instruction_count"],
+            "min_unique_templates": 4 if k == "poly_add_py" else 12,
+        }) for k, v in py["functions"].items()
     ])
     decode_reports["lua54_v1"] = _run_streams("lua54_v1", 0x16, [
-        (k, bytes.fromhex(v), {}) for k, v in lua["code_streams"].items()
+        (k, bytes.fromhex(v), {"min_unique_templates": 8}) for k, v in lua["code_streams"].items()
     ])
     decode_reports["js_v8_v1"] = _run_streams("js_v8_v1", 0x17, [
-        ("crc32_js", bytes.fromhex(js["functions"]["crc32_js"]["bytecode_hex"]), {"expected_insn_count": 51}),
-        ("dot_loop_js", bytes.fromhex(js["functions"]["dot_loop_js"]["bytecode_hex"]), {"expected_insn_count": 25}),
-        ("obj_prop_sum_js", bytes.fromhex(js["functions"]["obj_prop_sum_js"]["bytecode_hex"]), {"expected_insn_count": 25}),
+        ("crc32_js", bytes.fromhex(js["functions"]["crc32_js"]["bytecode_hex"]), {"expected_insn_count": 51, "min_unique_templates": 14}),
+        ("dot_loop_js", bytes.fromhex(js["functions"]["dot_loop_js"]["bytecode_hex"]), {"expected_insn_count": 25, "min_unique_templates": 11}),
+        ("obj_prop_sum_js", bytes.fromhex(js["functions"]["obj_prop_sum_js"]["bytecode_hex"]), {"expected_insn_count": 25, "min_unique_templates": 12}),
     ])
     decode_reports["spirv_ml_v1"] = _run_streams("spirv_ml_v1", 0x18, [
-        ("spirv_shader", bytes.fromhex(t13["spirv_shader"]["hex"]), {"expected_insn_count": t13["spirv_shader"]["insn_count"]}),
-        ("ml_tosa_vlen256", bytes.fromhex(t13["ml_tosa_vlen256"]["hex"]), {"expected_insn_count": t13["ml_tosa_vlen256"]["desc_count"]}),
+        ("spirv_shader", bytes.fromhex(t13["spirv_shader"]["hex"]), {"expected_insn_count": t13["spirv_shader"]["insn_count"], "min_unique_templates": 10}),
+        ("ml_tosa_vlen256", bytes.fromhex(t13["ml_tosa_vlen256"]["hex"]), {"expected_insn_count": t13["ml_tosa_vlen256"]["desc_count"], "min_unique_templates": 7}),
     ])
     # P4 packets + eBPF XDP (p4 headers stop cleanly at ustate=0x3F HDR_ACCEPT)
     p4_streams = [
-        (k, bytes.fromhex(v["hex"]), {"stop_on_ustate": 0x3F})
+        (k, bytes.fromhex(v["hex"]), {"stop_on_ustate": 0x3F, "min_unique_templates": 4})
         for k, v in t14["packets"].items()
     ] + [
-        ("xdp_core_filter", bytes.fromhex(t14["ebpf_programs"]["xdp_core_filter"]["hex"]), {"expected_insn_count": 13}),
-        ("xdp_rfc9669_redirect", bytes.fromhex(t14["ebpf_programs"]["xdp_rfc9669_redirect"]["hex"]), {"expected_insn_count": 15}),
+        ("xdp_core_filter", bytes.fromhex(t14["ebpf_programs"]["xdp_core_filter"]["hex"]), {"expected_insn_count": 13, "min_unique_templates": 5}),
+        ("xdp_rfc9669_redirect", bytes.fromhex(t14["ebpf_programs"]["xdp_rfc9669_redirect"]["hex"]), {"expected_insn_count": 15, "min_unique_templates": 7}),
     ]
     p4_rep = _run_streams("p4_ebpf_v1", 0x19, p4_streams)
     hdr_and_bpf_bytes = 0
@@ -206,21 +263,40 @@ def verify_all_packs_and_streams(corpus_raw: Dict[str, Any]) -> Dict[str, Any]:
     p4_rep["total_stream_bytes"] = hdr_and_bpf_bytes
     p4_rep["overall_coverage_pct"] = round(100.0 * p4_rep["total_decoded_bytes"] / hdr_and_bpf_bytes, 2)
 
-    # Validate P4 negative controls against p4_ebpf_v1 ParseVM
+    # Validate ALL P4 negative controls against p4_ebpf_v1 ParseVM + live RFC 1071 fold_csum verification!
     p4_raw, p4_cp = new_packs["p4_ebpf_v1"]["raw"], new_packs["p4_ebpf_v1"]["compiled"]
     d_trunc = ov.simulate_omni_decode(p4_raw, p4_cp, bytes.fromhex(t14["negative_controls"]["truncated_eth"]["hex"]), 0x19)
     d_etype = ov.simulate_omni_decode(p4_raw, p4_cp, bytes.fromhex(t14["negative_controls"]["bad_ethertype"]["hex"]), 0x19)
     p_ihl = bytes.fromhex(t14["negative_controls"]["bad_ipv4_ihl"]["hex"])
     d_ihl_eth = ov.simulate_omni_decode(p4_raw, p4_cp, p_ihl[:16], 0x19)
     d_ihl_v4 = ov.simulate_omni_decode(p4_raw, p4_cp, p_ihl[14:30], 0x19, ustate_in=d_ihl_eth["ustate_out"])
+    p_bad_csum = bytes.fromhex(t14["negative_controls"]["bad_ipv4_csum"]["hex"])
+    d_cs_eth = ov.simulate_omni_decode(p4_raw, p4_cp, p_bad_csum[0:16], 0x19, ustate_in=0)
+    d_cs_v4a = ov.simulate_omni_decode(p4_raw, p4_cp, p_bad_csum[14:30], 0x19, ustate_in=d_cs_eth["ustate_out"])
+    d_cs_v4b = ov.simulate_omni_decode(p4_raw, p4_cp, p_bad_csum[24:40], 0x19, ustate_in=d_cs_v4a["ustate_out"])
+    bad_csum_ok = accel_net_builders.rfc1071_verify(p_bad_csum[14:34])
+    good_csum_ok = accel_net_builders.rfc1071_verify(bytes.fromhex(t14["packets"]["pkt_eth_ipv4_udp"]["hex"])[14:34])
+    d_p4_ill = ov.simulate_omni_decode(p4_raw, p4_cp, bytes([0xFF] * 16), 0x19, ustate_in=0)
     assert d_trunc["status"] == "need_more"
     assert d_etype["status"] == "reject"
     assert d_ihl_v4["status"] == "reject"
+    assert d_cs_v4b["status"] == "accept" and d_cs_v4b["tpl_name"] == "T_P4_IPV4_B_CSUM"
+    assert (not bad_csum_ok) and good_csum_ok
+    assert d_p4_ill["status"] == "reject"
+    # Verify unmapped-opcode strict rejection on VM packs too
+    for vmp, vmk, badb in (
+        ("jvm_se21_v1", 0x13, 0xFE),
+        ("dalvik_dex_v1", 0x14, 0xFF),
+        ("python_pep659_v1", 0x15, 0xFF),
+    ):
+        d_ill = ov.simulate_omni_decode(new_packs[vmp]["raw"], new_packs[vmp]["compiled"], bytes([badb] * 16), vmk, ustate_in=0)
+        assert d_ill["status"] == "reject", f"{vmp} failed to reject illegal opcode 0x{badb:02x}: {d_ill}"
     p4_rep["negative_controls_verified"] = {
         "truncated_eth": d_trunc["status"],
         "bad_ethertype": d_etype["status"],
         "bad_ipv4_ihl": d_ihl_v4["status"],
-        "bad_ipv4_csum": "RFC1071_FOLD_MISMATCH",
+        "bad_ipv4_csum": f"{d_cs_v4b['tpl_name']}:rfc1071_verify={bad_csum_ok}",
+        "illegal_opcode_0xff": d_p4_ill["status"],
     }
     decode_reports["p4_ebpf_v1"] = p4_rep
 
@@ -258,6 +334,7 @@ def verify_all_packs_and_streams(corpus_raw: Dict[str, Any]) -> Dict[str, Any]:
 
     return {
         "r01_rtl_files_verified": r01_files,
+        "validator_rtl_self_test": validator_self_test,
         "existing_packs_verified": existing_audit,
         "new_packs": new_packs,
         "new_pack_decode_reports": decode_reports,
@@ -432,7 +509,7 @@ def emit_cpp_headers(corpus: Dict[str, Any], pack_bundle: Dict[str, Any]) -> Lis
     # 5. omni_real_workloads_all.h umbrella header
     umb = (
         "// SPDX-License-Identifier: Apache-2.0\n"
-        "// Track W25-3A Umbrella Header: All 14-Target Real Workloads + 10 Chimera-Omni Packs.\n"
+        "// Track W25-3A Umbrella Header: All 14-Target Real Workloads + 12 Chimera-Omni Packs.\n"
         "#pragma once\n"
         '#include "omni_native_workloads.h"\n'
         '#include "omni_vm_workloads.h"\n'
@@ -480,12 +557,13 @@ def verify_all() -> Dict[str, Any]:
         },
         "T02_aarch64": {
             "compiler": c_res["compilers"]["clang"],
-            "pack": "aarch64_v82a_v1 (existing frozen)",
+            "pack": "aarch64_omni_v2 (NEW, 0x1B) + aarch64_v82a_v1 (frozen audit)",
             "text_bytes": c_res["targets"]["aarch64"]["text_bytes"],
             "insn_count": c_res["targets"]["aarch64"]["insn_count"],
             "advsimd_insns": c_res["targets"]["aarch64"]["advsimd_insns"],
             "frozen_pack_audit": pack_bundle["frozen_workload_audits"]["aarch64_v82a_v1"],
-            "w25_1_alignment_note": "Clang -O2 uses adrp/movk/csel/cbz/ldp/stp/AdvSIMD (dup/cmeq/ext/addv) + idx31_is_zero (XZR vs SP); candidate for W25-1 pack table expansion.",
+            "pack_decode": pack_bundle["new_pack_decode_reports"]["aarch64_omni_v2"],
+            "w25_1_alignment_note": "Frozen W24 aarch64_v82a_v1 remains untouched (48.91%, 135/276 insns); new Wave 25 aarch64_omni_v2 (0x1B) uses idx31_is_zero + sub-opcode ParseVM to reach 100.0% (276/276 insns, 1104/1104B).",
         },
         "T03_loongarch64": {
             "pack": "loongarch64_v1 (NEW, 0x10)",
@@ -528,12 +606,13 @@ def verify_all() -> Dict[str, Any]:
         },
         "T07_x86_64": {
             "compiler": c_res["compilers"]["clang"],
-            "pack": "x86_64_modern_v1 (existing frozen)",
+            "pack": "x86_64_omni_v2 (NEW, 0x1A) + x86_64_modern_v1 (frozen audit)",
             "text_bytes": c_res["targets"]["x86_64"]["text_bytes"],
             "insn_count": c_res["targets"]["x86_64"]["insn_count"],
             "avx_sse_insns": c_res["targets"]["x86_64"]["avx_sse_insns"],
             "frozen_pack_audit": pack_bundle["frozen_workload_audits"]["x86_64_modern_v1"],
-            "w25_1_alignment_note": "Clang -O2 -msse4.2 -mavx2 emits VEX C4/C5 AVX2 (vpbroadcastd/vpand/vpblendd/vpsllvd), cmovcc, setcc, multi-byte nopw, and F7/D3 bitops; requires W25 prefix_scale + VLEN=256 pack upgrade.",
+            "pack_decode": pack_bundle["new_pack_decode_reports"]["x86_64_omni_v2"],
+            "w25_1_alignment_note": "Frozen W24 x86_64_modern_v1 remains untouched (55.72%, 197/324 insns); new Wave 25 x86_64_omni_v2 (0x1A) adds full ModR/M+SIB+RIP-rel, PREFIX_ACC REX.WRXB, SUB_LUT ALU/stack, and VEX2/VEX3 AVX2 (vec_vlen256=True) to reach 100.0% (324/324 insns, 1249/1249B) while trapping EVEX 0x62.",
         },
         "T08_jvm_se21": {
             "pack": "jvm_se21_v1 (NEW, 0x13)",
@@ -632,6 +711,7 @@ def verify_all() -> Dict[str, Any]:
             "python3": f"CPython {corpus['python_pep659']['python_version']}",
         },
         "existing_packs_verified": pack_bundle["existing_packs_verified"],
+        "validator_rtl_self_test": pack_bundle["validator_rtl_self_test"],
         "generated_cpp17_headers": cpp_headers,
         "targets": t_summary,
     }

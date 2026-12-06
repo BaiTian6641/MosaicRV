@@ -2,13 +2,13 @@
   "schema_version": 2,
   "pack_name": "lua54_v1",
   "isa_family": "lua54_bytecode_v1",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "manifest_magic": "0x43484d34",
   "target_core": "MosaicRV W4-Chimera-Omni",
   "r01_compliance": "zero_hardcoded_external_isa_generic_dynamic_pack_only",
   "pack_req_ztso": 0,
   "spec_provenance": {
-    "summary": "Lua 5.4 32-bit iABC/iABx/isJ bytecode + VReg-Window + NaN-box tag_guard_eq + GETFIELD shape_ic_guard",
+    "summary": "Lua 5.4 32-bit iABC/iABx/isJ bytecode + VReg-Window + NaN-box tag_guard_eq + GETTABLE/GETFIELD shape_ic_guard",
     "mode_val": "0x16"
   },
   "omni_config": {
@@ -85,6 +85,15 @@
         "insn_len": 4,
         "template": "T_LUA_LOADK",
         "category": "lua_const"
+      },
+      {
+        "opcode": "0x0C",
+        "name": "GETTABLE",
+        "delegate_tier": "parsevm",
+        "insn_len": 4,
+        "parse_entry": "p_lua_iabc",
+        "template": "T_LUA_GETTABLE",
+        "category": "lua_ic"
       },
       {
         "opcode": "0x0E",
@@ -245,6 +254,11 @@
   "cam_rules": [],
   "parsevm_program": [
     {
+      "label": "p_root_reject",
+      "op": "REJECT",
+      "aux_imm8": 1
+    },
+    {
       "label": "p_lua_iabc",
       "op": "PEEK_LE",
       "dst": 1,
@@ -254,18 +268,30 @@
     },
     {
       "op": "EXTRACT",
-      "dst": 0,
+      "dst": 2,
       "src": 1,
       "offset": 7,
       "width": 8,
       "cond_mode": 0
     },
     {
+      "op": "SET_FIELD",
+      "dst": 0,
+      "src": 2,
+      "cond_mode": 0
+    },
+    {
       "op": "EXTRACT",
-      "dst": 1,
+      "dst": 2,
       "src": 1,
       "offset": 16,
       "width": 8,
+      "cond_mode": 0
+    },
+    {
+      "op": "SET_FIELD",
+      "dst": 1,
+      "src": 2,
       "cond_mode": 0
     },
     {
@@ -277,12 +303,20 @@
       "cond_mode": 0
     },
     {
+      "op": "SET_FIELD",
+      "dst": 2,
+      "src": 2,
+      "cond_mode": 0
+    },
+    {
       "op": "SET_LEN",
       "cond_mode": 0,
       "aux_imm8": 4
     },
     {
-      "op": "ACCEPT"
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
     }
   ],
   "emitter_templates": {
@@ -603,12 +637,43 @@
           "bounds_guard": false
         }
       ]
+    },
+    "T_LUA_GETTABLE": {
+      "id": 12,
+      "category": "lua_ic",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "shape_ic_guard",
+          "shape_off": 8,
+          "expect_shape": "0x202",
+          "deopt_id": 3,
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "MEM_LD",
+          "width": "64b"
+        },
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "MEM_LD",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
     }
   },
   "signature": {
     "algorithm": "sha256+crc32",
-    "pack_hash": "0xbe47615b",
-    "crc32": "0xf069e375",
-    "sha256": "5b6147bee827702db0dda6e06f0fdb9daa1e94e4a195dbd14c6f71b2d6b78baa"
+    "pack_hash": "0x6425642a",
+    "crc32": "0x545ab74b",
+    "sha256": "2a6425640a36b690f29350a23f64c2c31c73c581f8c5d80e10319d8438a3a535"
   }
 }

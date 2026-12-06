@@ -2,7 +2,7 @@
   "schema_version": 2,
   "pack_name": "jvm_se21_v1",
   "isa_family": "jvm_se21_bytecode_v1",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "manifest_magic": "0x43484d34",
   "target_core": "MosaicRV W4-Chimera-Omni",
   "r01_compliance": "zero_hardcoded_external_isa_generic_dynamic_pack_only",
@@ -499,6 +499,11 @@
   "cam_rules": [],
   "parsevm_program": [
     {
+      "label": "p_root_reject",
+      "op": "REJECT",
+      "aux_imm8": 1
+    },
+    {
       "label": "p_jvm_wide_set",
       "op": "USTATE_SET",
       "dst": 3,
@@ -511,7 +516,9 @@
       "aux_imm8": 1
     },
     {
-      "op": "ACCEPT"
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
     },
     {
       "label": "p_jvm_idx_u1_u2",
@@ -527,9 +534,15 @@
     },
     {
       "op": "PEEK",
-      "dst": 0,
+      "dst": 1,
       "offset": 0,
       "width": 1,
+      "cond_mode": 0
+    },
+    {
+      "op": "SET_FIELD",
+      "dst": 0,
+      "src": 1,
       "cond_mode": 0
     },
     {
@@ -541,14 +554,22 @@
       "cond_mode": 1
     },
     {
-      "op": "ACCEPT"
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
     },
     {
       "label": "_j_w2",
       "op": "PEEK",
-      "dst": 0,
+      "dst": 1,
       "offset": 0,
       "width": 2,
+      "cond_mode": 0
+    },
+    {
+      "op": "SET_FIELD",
+      "dst": 0,
+      "src": 1,
       "cond_mode": 0
     },
     {
@@ -566,7 +587,9 @@
       "cond_mode": 1
     },
     {
-      "op": "ACCEPT"
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
     },
     {
       "label": "p_jvm_iinc",
@@ -582,9 +605,15 @@
     },
     {
       "op": "PEEK",
-      "dst": 0,
+      "dst": 1,
       "offset": 0,
       "width": 1,
+      "cond_mode": 0
+    },
+    {
+      "op": "SET_FIELD",
+      "dst": 0,
+      "src": 1,
       "cond_mode": 0
     },
     {
@@ -596,14 +625,22 @@
       "cond_mode": 1
     },
     {
-      "op": "ACCEPT"
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
     },
     {
       "label": "_j_iinc_w",
       "op": "PEEK",
-      "dst": 0,
+      "dst": 1,
       "offset": 0,
       "width": 2,
+      "cond_mode": 0
+    },
+    {
+      "op": "SET_FIELD",
+      "dst": 0,
+      "src": 1,
       "cond_mode": 0
     },
     {
@@ -621,7 +658,9 @@
       "cond_mode": 1
     },
     {
-      "op": "ACCEPT"
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
     }
   ],
   "emitter_templates": {
@@ -1055,8 +1094,8 @@
   },
   "signature": {
     "algorithm": "sha256+crc32",
-    "pack_hash": "0x765cf229",
-    "crc32": "0x98cb1d35",
-    "sha256": "29f25c7617379d22da379d714142f30df971fc8154654254685ba202995059c6"
+    "pack_hash": "0xc065f184",
+    "crc32": "0x718de403",
+    "sha256": "84f165c0dfa05affef13b5b49472997295d4baa6ff9190fda775d6087a89cd2a"
   }
 }

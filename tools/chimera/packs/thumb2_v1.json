@@ -2,13 +2,13 @@
   "schema_version": 2,
   "pack_name": "thumb2_v1",
   "isa_family": "armv7_thumb2_v1",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "manifest_magic": "0x43484d34",
   "target_core": "MosaicRV W4-Chimera-Omni",
   "r01_compliance": "zero_hardcoded_external_isa_generic_dynamic_pack_only",
   "pack_req_ztso": 0,
   "spec_provenance": {
-    "summary": "ARMv7-E Thumb-2 16b/32b + ustate_mode=1 IT pred shift + loop_bitmask PUSH/POP",
+    "summary": "ARMv7-E Thumb-2 16b/32b + ustate_mode=1 IT pred shift + exact 32b sub-op dispatch + loop_bitmask PUSH/POP",
     "mode_val": "0x12"
   },
   "omni_config": {
@@ -850,11 +850,27 @@
         "category": "t2_zbb"
       },
       {
+        "opcode": "0xB4",
+        "name": "t2_push_nolr",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_T2_PUSH16",
+        "category": "t2_bitmask"
+      },
+      {
         "opcode": "0xB5",
         "name": "t2_push",
         "delegate_tier": "emit",
         "insn_len": 2,
         "template": "T_T2_PUSH16",
+        "category": "t2_bitmask"
+      },
+      {
+        "opcode": "0xBC",
+        "name": "t2_pop_nopc",
+        "delegate_tier": "emit",
+        "insn_len": 2,
+        "template": "T_T2_POP16",
         "category": "t2_bitmask"
       },
       {
@@ -1061,9 +1077,10 @@
       {
         "opcode": "0xE9",
         "name": "t2_push_ldrd_w",
-        "delegate_tier": "emit",
+        "delegate_tier": "parsevm",
         "insn_len": 4,
-        "template": "T_T2_PUSH_LDRD_W",
+        "parse_entry": "p_t2_e9",
+        "template": "T_T2_PUSH_W",
         "category": "t2_bitmask32"
       },
       {
@@ -1084,98 +1101,110 @@
       },
       {
         "opcode": "0xF0",
-        "name": "t2_alu32_f0",
-        "delegate_tier": "emit",
+        "name": "t2_f0_alu_or_br",
+        "delegate_tier": "parsevm",
         "insn_len": 4,
+        "parse_entry": "p_t2_f0_f7",
         "template": "T_T2_ALU32_IMM",
         "category": "t2_alu32"
       },
       {
         "opcode": "0xF1",
-        "name": "t2_alu32_f1",
-        "delegate_tier": "emit",
+        "name": "t2_f1_alu_or_br",
+        "delegate_tier": "parsevm",
         "insn_len": 4,
+        "parse_entry": "p_t2_f0_f7",
         "template": "T_T2_ALU32_IMM",
         "category": "t2_alu32"
       },
       {
         "opcode": "0xF2",
-        "name": "t2_movw_f2",
-        "delegate_tier": "emit",
+        "name": "t2_f2_movw_or_br",
+        "delegate_tier": "parsevm",
         "insn_len": 4,
+        "parse_entry": "p_t2_f0_f7",
         "template": "T_T2_MOVW_MOVT",
         "category": "t2_alu32"
       },
       {
         "opcode": "0xF3",
-        "name": "t2_misc_f3",
-        "delegate_tier": "emit",
+        "name": "t2_f3_misc_or_br",
+        "delegate_tier": "parsevm",
         "insn_len": 4,
+        "parse_entry": "p_t2_f0_f7",
         "template": "T_T2_ALU32_IMM",
         "category": "t2_alu32"
       },
       {
         "opcode": "0xF4",
-        "name": "t2_br32_f4",
-        "delegate_tier": "emit",
+        "name": "t2_f4_alu_or_br",
+        "delegate_tier": "parsevm",
         "insn_len": 4,
-        "template": "T_T2_BR32_BL",
-        "category": "t2_br32"
+        "parse_entry": "p_t2_f0_f7",
+        "template": "T_T2_ALU32_IMM",
+        "category": "t2_alu32"
       },
       {
         "opcode": "0xF5",
-        "name": "t2_cmp_f5",
-        "delegate_tier": "emit",
+        "name": "t2_f5_cmp_or_br",
+        "delegate_tier": "parsevm",
         "insn_len": 4,
+        "parse_entry": "p_t2_f0_f7",
         "template": "T_T2_ALU32_IMM",
         "category": "t2_alu32"
       },
       {
         "opcode": "0xF6",
-        "name": "t2_movt_f6",
-        "delegate_tier": "emit",
+        "name": "t2_f6_movt_or_br",
+        "delegate_tier": "parsevm",
         "insn_len": 4,
+        "parse_entry": "p_t2_f0_f7",
         "template": "T_T2_MOVW_MOVT",
         "category": "t2_alu32"
       },
       {
         "opcode": "0xF7",
-        "name": "t2_bl_f7",
-        "delegate_tier": "emit",
+        "name": "t2_f7_bl_or_alu",
+        "delegate_tier": "parsevm",
         "insn_len": 4,
-        "template": "T_T2_BR32_BL",
+        "parse_entry": "p_t2_f0_f7",
+        "template": "T_T2_ALU32_IMM",
         "category": "t2_br32"
       },
       {
         "opcode": "0xF8",
         "name": "t2_ldr_str_f8",
-        "delegate_tier": "emit",
+        "delegate_tier": "parsevm",
         "insn_len": 4,
-        "template": "T_T2_MEM32",
+        "parse_entry": "p_t2_f8",
+        "template": "T_T2_LDR32",
         "category": "t2_mem32"
       },
       {
         "opcode": "0xF9",
         "name": "t2_ldrb_f9",
-        "delegate_tier": "emit",
+        "delegate_tier": "parsevm",
         "insn_len": 4,
-        "template": "T_T2_MEM32",
+        "parse_entry": "p_t2_f8",
+        "template": "T_T2_LDR32",
         "category": "t2_mem32"
       },
       {
         "opcode": "0xFA",
         "name": "t2_ror_uxtb_fa",
-        "delegate_tier": "emit",
+        "delegate_tier": "parsevm",
         "insn_len": 4,
-        "template": "T_T2_ROR_UXTB32",
+        "parse_entry": "p_t2_fa",
+        "template": "T_T2_ROR32",
         "category": "t2_zbb32"
       },
       {
         "opcode": "0xFB",
         "name": "t2_mul_mla_fb",
-        "delegate_tier": "emit",
+        "delegate_tier": "parsevm",
         "insn_len": 4,
-        "template": "T_T2_MUL_MLA32",
+        "parse_entry": "p_t2_fb",
+        "template": "T_T2_MUL32",
         "category": "t2_mul32"
       }
     ]
@@ -1183,12 +1212,17 @@
   "cam_rules": [],
   "parsevm_program": [
     {
+      "label": "p_root_reject",
+      "op": "REJECT",
+      "aux_imm8": 1
+    },
+    {
       "label": "p_t2_bf",
       "op": "PEEK_LE",
       "dst": 1,
       "offset": 0,
       "nbytes": 2,
-      "cond_mode": 1
+      "cond_mode": 5
     },
     {
       "op": "BITFIELD_ASM",
@@ -1201,12 +1235,12 @@
     {
       "op": "TEST_MASK",
       "src": 2,
-      "cond_mode": 3,
-      "imm32": 0
+      "cond_mode": 0,
+      "imm32": 15
     },
     {
       "op": "BRANCH_FWD",
-      "cond_mode": 1,
+      "cond_mode": 2,
       "target": "_t2_nop"
     },
     {
@@ -1245,6 +1279,294 @@
     {
       "op": "ACCEPT",
       "template": "T_T2_NOP"
+    },
+    {
+      "label": "p_t2_e9",
+      "op": "PEEK_LE",
+      "dst": 1,
+      "offset": 0,
+      "nbytes": 4,
+      "cond_mode": 5
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 1,
+      "cond_mode": 0,
+      "imm32": 64
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 2,
+      "target": "_t2_push_w"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 1,
+      "cond_mode": 0,
+      "imm32": 16
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_t2_ldrd_w"
+    },
+    {
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 276
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_T2_STRD_W"
+    },
+    {
+      "label": "_t2_push_w",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 274
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_T2_PUSH_W"
+    },
+    {
+      "label": "_t2_ldrd_w",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 275
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_T2_LDRD_W"
+    },
+    {
+      "label": "p_t2_f0_f7",
+      "op": "PEEK_LE",
+      "dst": 1,
+      "offset": 0,
+      "nbytes": 4,
+      "cond_mode": 5
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 1,
+      "cond_mode": 0,
+      "imm32": 2147483648
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_t2_br32"
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
+    },
+    {
+      "label": "_t2_br32",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 280
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_T2_BR32_BL"
+    },
+    {
+      "label": "p_t2_f8",
+      "op": "PEEK_LE",
+      "dst": 1,
+      "offset": 0,
+      "nbytes": 4,
+      "cond_mode": 5
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 1,
+      "cond_mode": 0,
+      "imm32": 16
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_t2_ldr32"
+    },
+    {
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 282
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_T2_STR32"
+    },
+    {
+      "label": "_t2_ldr32",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 281
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_T2_LDR32"
+    },
+    {
+      "label": "p_t2_fa",
+      "op": "PEEK_LE",
+      "dst": 1,
+      "offset": 0,
+      "nbytes": 4,
+      "cond_mode": 5
+    },
+    {
+      "op": "BITFIELD_ASM",
+      "dst": 2,
+      "src": 1,
+      "hi": 7,
+      "lo": 4,
+      "shift": 0
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 2,
+      "cond_mode": 3,
+      "imm32": 5
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_t2_uxtb32"
+    },
+    {
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 286
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_T2_ROR32"
+    },
+    {
+      "label": "_t2_uxtb32",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 285
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_T2_UXTB32"
+    },
+    {
+      "label": "p_t2_fb",
+      "op": "PEEK_LE",
+      "dst": 1,
+      "offset": 0,
+      "nbytes": 4,
+      "cond_mode": 5
+    },
+    {
+      "op": "BITFIELD_ASM",
+      "dst": 2,
+      "src": 1,
+      "hi": 31,
+      "lo": 28,
+      "shift": 0
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 2,
+      "cond_mode": 3,
+      "imm32": 15
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_t2_mul32"
+    },
+    {
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 284
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_T2_MLA32"
+    },
+    {
+      "label": "_t2_mul32",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 283
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 4
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_T2_MUL32"
     }
   ],
   "emitter_templates": {
@@ -1352,7 +1674,7 @@
         {
           "kind": "native_uop",
           "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_SUBW",
+          "rva23_op": "ALU_SUBS",
           "width": "64b",
           "bounds_guard": false
         }
@@ -1505,17 +1827,11 @@
       "ops": [
         {
           "kind": "loop_bitmask",
-          "max_iters": 16,
-          "uop_class": "UOP_STORE",
-          "rva23_op": "MEM_SW",
-          "width": "32b"
-        },
-        {
-          "kind": "loop_bitmask",
           "uop_class": "UOP_STORE",
           "rva23_op": "MEM_SW",
           "width": "32b",
-          "bounds_guard": false
+          "bounds_guard": false,
+          "max_iters": 16
         }
       ]
     },
@@ -1534,17 +1850,11 @@
       "ops": [
         {
           "kind": "loop_bitmask",
-          "max_iters": 16,
-          "uop_class": "UOP_LOAD",
-          "rva23_op": "MEM_LW",
-          "width": "32b"
-        },
-        {
-          "kind": "loop_bitmask",
           "uop_class": "UOP_LOAD",
           "rva23_op": "MEM_LW",
           "width": "32b",
-          "bounds_guard": false
+          "bounds_guard": false,
+          "max_iters": 16
         }
       ]
     },
@@ -1654,11 +1964,12 @@
           "uop_class": "UOP_LOAD",
           "rva23_op": "MEM_LW",
           "width": "32b",
-          "bounds_guard": false
+          "bounds_guard": false,
+          "max_iters": 16
         }
       ]
     },
-    "T_T2_PUSH_LDRD_W": {
+    "T_T2_PUSH_W": {
       "id": 18,
       "category": "t2_bitmask32",
       "foldable": false,
@@ -1674,6 +1985,51 @@
         {
           "kind": "loop_bitmask",
           "uop_class": "UOP_STORE",
+          "rva23_op": "MEM_SW",
+          "width": "32b",
+          "bounds_guard": false,
+          "max_iters": 16
+        }
+      ]
+    },
+    "T_T2_LDRD_W": {
+      "id": 19,
+      "category": "t2_mem32",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "MEM_LDP",
+          "width": "32b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_T2_STRD_W": {
+      "id": 20,
+      "category": "t2_mem32",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_STORE",
           "rva23_op": "MEM_STP",
           "width": "32b",
           "bounds_guard": false
@@ -1681,7 +2037,7 @@
       ]
     },
     "T_T2_ALU32_SH": {
-      "id": 19,
+      "id": 21,
       "category": "t2_alu32",
       "foldable": false,
       "atomic_macro": true,
@@ -1703,7 +2059,7 @@
       ]
     },
     "T_T2_ALU32_IMM": {
-      "id": 20,
+      "id": 22,
       "category": "t2_alu32",
       "foldable": false,
       "atomic_macro": true,
@@ -1725,7 +2081,7 @@
       ]
     },
     "T_T2_MOVW_MOVT": {
-      "id": 21,
+      "id": 23,
       "category": "t2_alu32",
       "foldable": false,
       "atomic_macro": true,
@@ -1747,7 +2103,7 @@
       ]
     },
     "T_T2_BR32_BL": {
-      "id": 22,
+      "id": 24,
       "category": "t2_br32",
       "foldable": false,
       "atomic_macro": true,
@@ -1768,8 +2124,8 @@
         }
       ]
     },
-    "T_T2_MEM32": {
-      "id": 23,
+    "T_T2_LDR32": {
+      "id": 25,
       "category": "t2_mem32",
       "foldable": false,
       "atomic_macro": true,
@@ -1790,8 +2146,30 @@
         }
       ]
     },
-    "T_T2_MUL_MLA32": {
-      "id": 24,
+    "T_T2_STR32": {
+      "id": 26,
+      "category": "t2_mem32",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_STORE",
+          "rva23_op": "MEM_SW",
+          "width": "32b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_T2_MUL32": {
+      "id": 27,
       "category": "t2_mul32",
       "foldable": false,
       "atomic_macro": true,
@@ -1812,8 +2190,52 @@
         }
       ]
     },
-    "T_T2_ROR_UXTB32": {
-      "id": 25,
+    "T_T2_MLA32": {
+      "id": 28,
+      "category": "t2_mul32",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_MULDIV",
+          "rva23_op": "MD_MULW",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_T2_UXTB32": {
+      "id": 29,
+      "category": "t2_zbb32",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 4,
+      "guest_len_max": 4,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_AND",
+          "width": "64b",
+          "bounds_guard": false
+        }
+      ]
+    },
+    "T_T2_ROR32": {
+      "id": 30,
       "category": "t2_zbb32",
       "foldable": false,
       "atomic_macro": true,
@@ -1837,8 +2259,8 @@
   },
   "signature": {
     "algorithm": "sha256+crc32",
-    "pack_hash": "0x87acd450",
-    "crc32": "0x36391e42",
-    "sha256": "50d4ac8792f518aaccb08b050dc99c47d3d537e15838fb9753e987aef5e743e0"
+    "pack_hash": "0x7b65b343",
+    "crc32": "0x2bb775ae",
+    "sha256": "43b3657b586d8ac7b86eb8635295a9217f780437dc0411da93efa959bedf239c"
   }
 }

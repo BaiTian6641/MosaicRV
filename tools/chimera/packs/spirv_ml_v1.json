@@ -2,13 +2,13 @@
   "schema_version": 2,
   "pack_name": "spirv_ml_v1",
   "isa_family": "spirv_tosa_ml_vlen256",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "manifest_magic": "0x43484d34",
   "target_core": "MosaicRV W4-Chimera-Omni",
   "r01_compliance": "zero_hardcoded_external_isa_generic_dynamic_pack_only",
   "pack_req_ztso": 0,
   "spec_provenance": {
-    "summary": "Khronos SPIR-V binary SIMT shader (OpDot/OpSelectionMerge) + ML/TOSA 32xINT8/16xBF16 VLEN=256 loop_tile_mac",
+    "summary": "Khronos SPIR-V binary SIMT shader (16B multi-chunk streaming + exact template dispatch) + ML/TOSA VLEN=256 loop_tile_mac",
     "mode_val": "0x18"
   },
   "omni_config": {
@@ -319,12 +319,17 @@
   "cam_rules": [],
   "parsevm_program": [
     {
+      "label": "p_root_reject",
+      "op": "REJECT",
+      "aux_imm8": 1
+    },
+    {
       "label": "p_spv_hdr",
       "op": "PEEK_LE",
       "dst": 1,
       "offset": 0,
       "nbytes": 4,
-      "cond_mode": 1
+      "cond_mode": 5
     },
     {
       "op": "TEST_MASK",
@@ -339,14 +344,20 @@
     },
     {
       "op": "CONSUME",
-      "aux_imm8": 16
+      "aux_imm8": 12
+    },
+    {
+      "op": "CONSUME",
+      "aux_imm8": 4
     },
     {
       "op": "SET_LEN",
       "cond_mode": 1
     },
     {
-      "op": "ACCEPT"
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
     },
     {
       "label": "_spv_bad",
@@ -359,7 +370,7 @@
       "dst": 1,
       "offset": 0,
       "nbytes": 4,
-      "cond_mode": 1
+      "cond_mode": 5
     },
     {
       "op": "EXTRACT",
@@ -446,7 +457,9 @@
       "aux_imm8": 4
     },
     {
-      "op": "ACCEPT"
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
     },
     {
       "label": "_wc2",
@@ -458,7 +471,9 @@
       "cond_mode": 1
     },
     {
-      "op": "ACCEPT"
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
     },
     {
       "label": "_wc3",
@@ -470,7 +485,9 @@
       "cond_mode": 1
     },
     {
-      "op": "ACCEPT"
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
     },
     {
       "label": "_wc4",
@@ -482,19 +499,27 @@
       "cond_mode": 1
     },
     {
-      "op": "ACCEPT"
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
     },
     {
       "label": "_wc5",
       "op": "CONSUME",
-      "aux_imm8": 16
+      "aux_imm8": 12
+    },
+    {
+      "op": "CONSUME",
+      "aux_imm8": 4
     },
     {
       "op": "SET_LEN",
       "cond_mode": 1
     },
     {
-      "op": "ACCEPT"
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
     },
     {
       "label": "_wc7",
@@ -510,7 +535,9 @@
       "cond_mode": 1
     },
     {
-      "op": "ACCEPT"
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
     }
   ],
   "emitter_templates": {
@@ -522,8 +549,8 @@
       "reg_direct": true,
       "pop_arity": 0,
       "push_arity": 0,
-      "guest_len_min": 4,
-      "guest_len_max": 16,
+      "guest_len_min": 20,
+      "guest_len_max": 20,
       "linmem_guard": false,
       "req_ztso": false,
       "ops": [
@@ -545,7 +572,7 @@
       "pop_arity": 0,
       "push_arity": 0,
       "guest_len_min": 4,
-      "guest_len_max": 16,
+      "guest_len_max": 20,
       "linmem_guard": false,
       "req_ztso": false,
       "ops": [
@@ -567,7 +594,7 @@
       "pop_arity": 0,
       "push_arity": 0,
       "guest_len_min": 4,
-      "guest_len_max": 16,
+      "guest_len_max": 20,
       "linmem_guard": false,
       "req_ztso": false,
       "ops": [
@@ -611,7 +638,7 @@
       "pop_arity": 0,
       "push_arity": 0,
       "guest_len_min": 4,
-      "guest_len_max": 16,
+      "guest_len_max": 20,
       "linmem_guard": false,
       "req_ztso": false,
       "ops": [
@@ -633,7 +660,7 @@
       "pop_arity": 0,
       "push_arity": 0,
       "guest_len_min": 4,
-      "guest_len_max": 16,
+      "guest_len_max": 20,
       "linmem_guard": false,
       "req_ztso": false,
       "ops": [
@@ -655,7 +682,7 @@
       "pop_arity": 0,
       "push_arity": 0,
       "guest_len_min": 4,
-      "guest_len_max": 16,
+      "guest_len_max": 20,
       "linmem_guard": false,
       "req_ztso": false,
       "ops": [
@@ -677,7 +704,7 @@
       "pop_arity": 0,
       "push_arity": 0,
       "guest_len_min": 4,
-      "guest_len_max": 16,
+      "guest_len_max": 20,
       "linmem_guard": false,
       "req_ztso": false,
       "ops": [
@@ -721,7 +748,7 @@
       "pop_arity": 0,
       "push_arity": 0,
       "guest_len_min": 4,
-      "guest_len_max": 16,
+      "guest_len_max": 28,
       "linmem_guard": false,
       "req_ztso": false,
       "ops": [
@@ -771,17 +798,11 @@
       "ops": [
         {
           "kind": "loop_tile_mac",
-          "tile_iters": 16,
-          "uop_class": "UOP_VEC",
-          "rva23_op": "RVV_VADD_VV",
-          "width": "v128_i32"
-        },
-        {
-          "kind": "loop_tile_mac",
           "uop_class": "UOP_VEC",
           "rva23_op": "RVV_VMUL_VV",
           "width": "v128_i8",
-          "bounds_guard": false
+          "bounds_guard": false,
+          "tile_iters": 16
         }
       ]
     },
@@ -800,17 +821,11 @@
       "ops": [
         {
           "kind": "loop_tile_mac",
-          "tile_iters": 8,
-          "uop_class": "UOP_VEC",
-          "rva23_op": "RVV_VADD_VV",
-          "width": "v128_i32"
-        },
-        {
-          "kind": "loop_tile_mac",
           "uop_class": "UOP_VEC",
           "rva23_op": "RVV_VMUL_VV",
           "width": "v128_i8",
-          "bounds_guard": false
+          "bounds_guard": false,
+          "tile_iters": 8
         }
       ]
     },
@@ -829,17 +844,11 @@
       "ops": [
         {
           "kind": "loop_tile_mac",
-          "tile_iters": 16,
-          "uop_class": "UOP_VEC",
-          "rva23_op": "RVV_VFADD_VV",
-          "width": "v128_f32"
-        },
-        {
-          "kind": "loop_tile_mac",
           "uop_class": "UOP_VEC",
           "rva23_op": "RVV_VFMACC_VV",
           "width": "v128_f32",
-          "bounds_guard": false
+          "bounds_guard": false,
+          "tile_iters": 16
         }
       ]
     },
@@ -858,17 +867,11 @@
       "ops": [
         {
           "kind": "loop_tile_mac",
-          "tile_iters": 8,
-          "uop_class": "UOP_VEC",
-          "rva23_op": "RVV_VFADD_VV",
-          "width": "v128_f32"
-        },
-        {
-          "kind": "loop_tile_mac",
           "uop_class": "UOP_VEC",
           "rva23_op": "RVV_VFMACC_VV",
           "width": "v128_f32",
-          "bounds_guard": false
+          "bounds_guard": false,
+          "tile_iters": 8
         }
       ]
     },
@@ -942,8 +945,8 @@
   },
   "signature": {
     "algorithm": "sha256+crc32",
-    "pack_hash": "0x10dd8596",
-    "crc32": "0x58caf6b1",
-    "sha256": "9685dd10775049f2082886ab86033fb51bba404c70b0f18452fcba8280b4e1e6"
+    "pack_hash": "0xe72db905",
+    "crc32": "0x1411cf84",
+    "sha256": "05b92de79d2343c96883fce0e07578642ae4a11fa81352c8d374017d11183d2c"
   }
 }

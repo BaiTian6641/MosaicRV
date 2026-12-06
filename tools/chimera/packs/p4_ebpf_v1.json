@@ -2,13 +2,13 @@
   "schema_version": 2,
   "pack_name": "p4_ebpf_v1",
   "isa_family": "p4_16_rfc9669_ebpf_v1",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "manifest_magic": "0x43484d34",
   "target_core": "MosaicRV W4-Chimera-Omni",
   "r01_compliance": "zero_hardcoded_external_isa_generic_dynamic_pack_only",
   "pack_req_ztso": 0,
   "spec_provenance": {
-    "summary": "P4_16 wire-format packet header parser (ustate_mode=3, fold_csum RFC1071) + RFC 9669 eBPF XDP filter/redirect",
+    "summary": "P4_16 wire-format packet header parser (ustate_mode=3, IPv4 proto dispatch, fold_csum RFC1071) + RFC 9669 eBPF XDP",
     "mode_val": "0x19"
   },
   "omni_config": {
@@ -69,7 +69,7 @@
         "name": "p4_eth_00",
         "delegate_tier": "parsevm",
         "insn_len": 1,
-        "parse_entry": "p_p4_root",
+        "parse_entry": "p_p4_eth_entry",
         "template": "T_P4_ETH",
         "category": "p4_hdr"
       },
@@ -78,7 +78,7 @@
         "name": "p4_eth_01_mc",
         "delegate_tier": "parsevm",
         "insn_len": 1,
-        "parse_entry": "p_p4_root",
+        "parse_entry": "p_p4_eth_entry",
         "template": "T_P4_ETH",
         "category": "p4_hdr"
       },
@@ -87,7 +87,7 @@
         "name": "p4_eth_02_la",
         "delegate_tier": "parsevm",
         "insn_len": 1,
-        "parse_entry": "p_p4_root",
+        "parse_entry": "p_p4_eth_entry",
         "template": "T_P4_ETH",
         "category": "p4_hdr"
       },
@@ -258,6 +258,22 @@
   "cam_rules": [],
   "parsevm_program": [
     {
+      "label": "p_root_miss",
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x00"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 2,
+      "target": "p_p4_active"
+    },
+    {
+      "op": "REJECT",
+      "aux_imm8": 1
+    },
+    {
       "label": "p_ebpf_gate",
       "op": "USTATE_CMP",
       "dst": 3,
@@ -267,7 +283,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "p_p4_root"
+      "target": "p_p4_active"
     },
     {
       "op": "SET_LEN",
@@ -275,10 +291,12 @@
       "aux_imm8": 8
     },
     {
-      "op": "ACCEPT"
+      "op": "ACCEPT",
+      "cond_mode": 1,
+      "src": 0
     },
     {
-      "label": "p_p4_root",
+      "label": "p_p4_eth_entry",
       "op": "USTATE_CMP",
       "dst": 3,
       "mask": "0xFF",
@@ -290,6 +308,7 @@
       "target": "_s_eth"
     },
     {
+      "label": "p_p4_active",
       "op": "USTATE_CMP",
       "dst": 3,
       "mask": "0xFF",
@@ -331,7 +350,18 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_s_ipv4_b"
+      "target": "_s_ipv4_b_udp"
+    },
+    {
+      "op": "USTATE_CMP",
+      "dst": 3,
+      "mask": "0xFF",
+      "expect": "0x1E"
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_s_ipv4_b_tcp"
     },
     {
       "op": "USTATE_CMP",
@@ -472,7 +502,7 @@
     {
       "label": "_s_eth",
       "op": "PEEK",
-      "dst": 0,
+      "dst": 1,
       "offset": 12,
       "width": 2,
       "cond_mode": 1
@@ -496,7 +526,7 @@
     {
       "label": "_s_vlan",
       "op": "PEEK",
-      "dst": 0,
+      "dst": 1,
       "offset": 2,
       "width": 2,
       "cond_mode": 1
@@ -515,7 +545,7 @@
     {
       "label": "_dispatch_etype",
       "op": "TEST_MASK",
-      "src": 0,
+      "src": 1,
       "cond_mode": 3,
       "imm32": 2048
     },
@@ -526,7 +556,7 @@
     },
     {
       "op": "TEST_MASK",
-      "src": 0,
+      "src": 1,
       "cond_mode": 3,
       "imm32": 33024
     },
@@ -537,7 +567,7 @@
     },
     {
       "op": "TEST_MASK",
-      "src": 0,
+      "src": 1,
       "cond_mode": 3,
       "imm32": 34525
     },
@@ -548,7 +578,7 @@
     },
     {
       "op": "TEST_MASK",
-      "src": 0,
+      "src": 1,
       "cond_mode": 3,
       "imm32": 34887
     },
@@ -604,7 +634,7 @@
     {
       "label": "_s_mpls",
       "op": "PEEK",
-      "dst": 0,
+      "dst": 1,
       "offset": 0,
       "width": 4,
       "cond_mode": 1
@@ -622,7 +652,7 @@
     },
     {
       "op": "TEST_MASK",
-      "src": 0,
+      "src": 1,
       "cond_mode": 0,
       "imm32": 256
     },
@@ -633,22 +663,22 @@
     },
     {
       "op": "PEEK",
-      "dst": 1,
+      "dst": 2,
       "offset": 4,
       "width": 1,
       "cond_mode": 1
     },
     {
       "op": "EXTRACT",
-      "dst": 1,
-      "src": 1,
+      "dst": 2,
+      "src": 2,
       "offset": 4,
       "width": 4,
       "cond_mode": 0
     },
     {
       "op": "TEST_MASK",
-      "src": 1,
+      "src": 2,
       "cond_mode": 3,
       "imm32": 6
     },
@@ -659,7 +689,7 @@
     },
     {
       "op": "TEST_MASK",
-      "src": 1,
+      "src": 2,
       "cond_mode": 3,
       "imm32": 4
     },
@@ -675,14 +705,14 @@
     {
       "label": "_s_ipv4_a",
       "op": "PEEK",
-      "dst": 0,
+      "dst": 1,
       "offset": 0,
       "width": 1,
       "cond_mode": 1
     },
     {
       "op": "TEST_MASK",
-      "src": 0,
+      "src": 1,
       "cond_mode": 3,
       "imm32": 69
     },
@@ -693,7 +723,7 @@
     },
     {
       "op": "PEEK",
-      "dst": 1,
+      "dst": 2,
       "offset": 9,
       "width": 1,
       "cond_mode": 1
@@ -705,18 +735,31 @@
       "imm32": 259
     },
     {
-      "op": "USTATE_SET",
-      "dst": 3,
-      "cond_mode": 1,
-      "ustate_val": 20
-    },
-    {
       "op": "SET_LEN",
       "cond_mode": 0,
       "aux_imm8": 10
     },
     {
-      "op": "ACCEPT"
+      "op": "TEST_MASK",
+      "src": 2,
+      "cond_mode": 3,
+      "imm32": 17
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_v4_udp"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 2,
+      "cond_mode": 3,
+      "imm32": 6
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_v4_tcp"
     },
     {
       "label": "_bad_v4",
@@ -724,9 +767,29 @@
       "aux_imm8": 1
     },
     {
-      "label": "_s_ipv4_b",
+      "label": "_v4_udp",
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 20
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "_v4_tcp",
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 30
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "_s_ipv4_b_udp",
       "op": "PEEK",
-      "dst": 0,
+      "dst": 1,
       "offset": 0,
       "width": 2,
       "cond_mode": 1
@@ -752,9 +815,37 @@
       "op": "ACCEPT"
     },
     {
-      "label": "_s_ipv6_a",
+      "label": "_s_ipv4_b_tcp",
       "op": "PEEK",
       "dst": 1,
+      "offset": 0,
+      "width": 2,
+      "cond_mode": 1
+    },
+    {
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 260
+    },
+    {
+      "op": "USTATE_SET",
+      "dst": 3,
+      "cond_mode": 1,
+      "ustate_val": 33
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 10
+    },
+    {
+      "op": "ACCEPT"
+    },
+    {
+      "label": "_s_ipv6_a",
+      "op": "PEEK",
+      "dst": 2,
       "offset": 6,
       "width": 1,
       "cond_mode": 1
@@ -772,7 +863,7 @@
     },
     {
       "op": "TEST_MASK",
-      "src": 1,
+      "src": 2,
       "cond_mode": 3,
       "imm32": 43
     },
@@ -950,16 +1041,9 @@
     {
       "label": "_s_udp",
       "op": "PEEK",
-      "dst": 0,
+      "dst": 1,
       "offset": 2,
       "width": 2,
-      "cond_mode": 1
-    },
-    {
-      "op": "PEEK",
-      "dst": 1,
-      "offset": 8,
-      "width": 1,
       "cond_mode": 1
     },
     {
@@ -975,7 +1059,7 @@
     },
     {
       "op": "TEST_MASK",
-      "src": 0,
+      "src": 1,
       "cond_mode": 3,
       "imm32": 443
     },
@@ -985,8 +1069,15 @@
       "target": "_hdr_accept"
     },
     {
+      "op": "PEEK",
+      "dst": 2,
+      "offset": 8,
+      "width": 1,
+      "cond_mode": 1
+    },
+    {
       "op": "TEST_MASK",
-      "src": 1,
+      "src": 2,
       "cond_mode": 1,
       "imm32": 4194496
     },
@@ -1169,17 +1260,11 @@
       "ops": [
         {
           "kind": "fold_csum",
-          "csum_mode": "rfc1071",
           "uop_class": "UOP_ALU",
           "rva23_op": "ALU_ADD",
-          "width": "16b"
-        },
-        {
-          "kind": "fold_csum",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_ADD",
-          "width": "64b",
-          "bounds_guard": false
+          "width": "16b",
+          "bounds_guard": false,
+          "csum_mode": "rfc1071"
         }
       ]
     },
@@ -1539,8 +1624,8 @@
   },
   "signature": {
     "algorithm": "sha256+crc32",
-    "pack_hash": "0xca67ca85",
-    "crc32": "0x62f49873",
-    "sha256": "85ca67caa80da050fa55a4e09d22ecc0448d50fdb1ce585409978873d5fa411c"
+    "pack_hash": "0x1499bf56",
+    "crc32": "0xda0edf04",
+    "sha256": "56bf9914142a2b708d98413f44dca613d54035a8fa391697f47b434e0c9f8f9c"
   }
 }

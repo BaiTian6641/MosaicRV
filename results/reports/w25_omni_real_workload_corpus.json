@@ -70,6 +70,21 @@
       "signature_verified": true
     }
   },
+  "validator_rtl_self_test": {
+    "frozen_packs_bit_exact": {
+      "wasm_core_v1": "0x000a7be1",
+      "cisc_varlen_reg_v2": "0x51251097",
+      "risc64_fixed32_v2": "0xabbf6d2e",
+      "x86_64_modern_v1": "0x9f1579c1",
+      "aarch64_v82a_v1": "0x20c282a6",
+      "ebpf_core_v1": "0x0feee733"
+    },
+    "leb128_strict_verified": true,
+    "cam_prefix_invariant_verified": true,
+    "i16_cycle_check_verified": true,
+    "multi_chunk_16b_streaming_verified": true,
+    "prefix_acc_rex_wrxb_verified": true
+  },
   "generated_cpp17_headers": [
     "build/w25_omni_workloads/omni_native_workloads.h",
     "build/w25_omni_workloads/omni_vm_workloads.h",
@@ -96,7 +111,7 @@
     },
     "T02_aarch64": {
       "compiler": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
-      "pack": "aarch64_v82a_v1 (existing frozen)",
+      "pack": "aarch64_omni_v2 (NEW, 0x1B) + aarch64_v82a_v1 (frozen audit)",
       "text_bytes": 1104,
       "insn_count": 276,
       "advsimd_insns": 27,
@@ -148,7 +163,148 @@
           "ushr": 2
         }
       },
-      "w25_1_alignment_note": "Clang -O2 uses adrp/movk/csel/cbz/ldp/stp/AdvSIMD (dup/cmeq/ext/addv) + idx31_is_zero (XZR vs SP); candidate for W25-1 pack table expansion."
+      "pack_decode": {
+        "pack_hash": "0x862ccb47",
+        "crc32": "0x468b3742",
+        "sha256": "47cb2c86a1975b986854889c3803d0e7fb805358b4dff57738881ac86b43e514",
+        "mode_val": "0x1b",
+        "omni_config": {
+          "endian_be": false,
+          "pkt_buf_mode": false,
+          "pkt_fast": false,
+          "be_extract": false,
+          "vreg_win": false,
+          "vreg_acc": false,
+          "vec_vlen256": false,
+          "ustate_mode": 0
+        },
+        "utilization": {
+          "sram_lut_used": 44,
+          "sram_lut_capacity": 256,
+          "sram_lut_breakdown": {
+            "direct_emit": 31,
+            "parsevm_imm": 13,
+            "tier2_cam_prefix": 0,
+            "explicit_trap": 0
+          },
+          "sram_lut_categories": {
+            "a64_alu": 6,
+            "a64_br": 7,
+            "a64_flags": 3,
+            "a64_fp": 2,
+            "a64_imm": 8,
+            "a64_mem": 5,
+            "a64_mul": 1,
+            "a64_shift": 2,
+            "a64_simd": 8,
+            "a64_zbb": 1,
+            "a64_zicond": 1
+          },
+          "cam_used": 0,
+          "cam_capacity": 32,
+          "parsevm_used": 177,
+          "parsevm_capacity": 256,
+          "parsevm_entry_points": 14,
+          "parsevm_leb128_ops": 0,
+          "parsevm_worst_steps": 23,
+          "parsevm_step_budget": 128,
+          "templates_used": 61,
+          "templates_capacity": 256,
+          "emitter_prog_used": 61,
+          "emitter_prog_capacity": 1024,
+          "emitter_worst_uops": 1,
+          "short_expansion_max": 8,
+          "total_mapped_opcodes": 44,
+          "binary_bytes": 5022
+        },
+        "signature_verified": true,
+        "total_stream_bytes": 1104,
+        "total_decoded_bytes": 1104,
+        "total_decoded_insns": 276,
+        "overall_coverage_pct": 100.0,
+        "streams": {
+          "aarch64_clang_o2_text": {
+            "stream_bytes": 1104,
+            "decoded_bytes": 1104,
+            "insn_count": 276,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 23,
+            "max_chunks": 1,
+            "tiers": {
+              "lut_emit": 156,
+              "parsevm": 120
+            },
+            "unique_templates": 60,
+            "template_hist": {
+              "T_A64_ADD_IMM_W": 11,
+              "T_A64_ADD_IMM_X": 4,
+              "T_A64_ADD_W": 8,
+              "T_A64_ADRP": 8,
+              "T_A64_AND_IMM_W": 3,
+              "T_A64_AND_W": 4,
+              "T_A64_B": 7,
+              "T_A64_BL": 4,
+              "T_A64_B_COND": 10,
+              "T_A64_CBNZ": 1,
+              "T_A64_CBZ": 5,
+              "T_A64_CINC_W": 1,
+              "T_A64_CMP_IMM_W": 14,
+              "T_A64_CSEL_W": 14,
+              "T_A64_EOR_W": 24,
+              "T_A64_FMOV_D": 1,
+              "T_A64_FMOV_S": 5,
+              "T_A64_LDP_Q": 1,
+              "T_A64_LDP_X": 2,
+              "T_A64_LDR_D": 2,
+              "T_A64_LDR_Q": 6,
+              "T_A64_LDR_X": 1,
+              "T_A64_LSL_W": 7,
+              "T_A64_LSR_W": 3,
+              "T_A64_LSR_X": 1,
+              "T_A64_MOVK_W": 14,
+              "T_A64_MOVZ_W": 27,
+              "T_A64_MUL_W": 2,
+              "T_A64_ORN_W": 3,
+              "T_A64_ORR_IMM_W": 5,
+              "T_A64_ORR_W": 17,
+              "T_A64_ORR_X": 2,
+              "T_A64_RET": 6,
+              "T_A64_ROR_W": 4,
+              "T_A64_SBFX_W": 1,
+              "T_A64_STP_Q": 1,
+              "T_A64_STP_X": 2,
+              "T_A64_STR_S": 1,
+              "T_A64_STR_X": 1,
+              "T_A64_SUBS_IMM_W": 1,
+              "T_A64_SUBS_IMM_X": 1,
+              "T_A64_SUBS_W": 3,
+              "T_A64_SUB_IMM_W": 1,
+              "T_A64_SUB_W": 1,
+              "T_A64_TST_IMM_W": 1,
+              "T_A64_VADD": 6,
+              "T_A64_VADDV": 2,
+              "T_A64_VAND": 5,
+              "T_A64_VBIC": 1,
+              "T_A64_VCMEQ": 1,
+              "T_A64_VCNT": 1,
+              "T_A64_VDUP": 3,
+              "T_A64_VEOR": 3,
+              "T_A64_VEXT": 1,
+              "T_A64_VMLA": 1,
+              "T_A64_VMOV": 4,
+              "T_A64_VMOVI": 3,
+              "T_A64_VMUL": 1,
+              "T_A64_VMVNI": 1,
+              "T_A64_VUSHR": 2
+            }
+          }
+        },
+        "negative_controls_verified": {
+          "udot_0x4e809400": "reject",
+          "udf_0x00000000": "reject"
+        }
+      },
+      "w25_1_alignment_note": "Frozen W24 aarch64_v82a_v1 remains untouched (48.91%, 135/276 insns); new Wave 25 aarch64_omni_v2 (0x1B) uses idx31_is_zero + sub-opcode ParseVM to reach 100.0% (276/276 insns, 1104/1104B)."
     },
     "T03_loongarch64": {
       "pack": "loongarch64_v1 (NEW, 0x10)",
@@ -183,9 +339,9 @@
       },
       "golden_matched": true,
       "pack_decode": {
-        "pack_hash": "0x230c970c",
-        "crc32": "0x1ad47b00",
-        "sha256": "0c970c23751a947e3e19a4e60c206ec9e477b855d0777327a963fca10936a002",
+        "pack_hash": "0xd6e0134e",
+        "crc32": "0xd2458e10",
+        "sha256": "4e13e0d61faee49332c3cce4ab2a675cfcf72beab304066dacb0b63c7277ee06",
         "mode_val": "0x10",
         "omni_config": {
           "endian_be": false,
@@ -198,37 +354,37 @@
           "ustate_mode": 0
         },
         "utilization": {
-          "sram_lut_used": 22,
+          "sram_lut_used": 41,
           "sram_lut_capacity": 256,
           "sram_lut_breakdown": {
-            "direct_emit": 19,
-            "parsevm_imm": 3,
+            "direct_emit": 36,
+            "parsevm_imm": 5,
             "tier2_cam_prefix": 0,
             "explicit_trap": 0
           },
           "sram_lut_categories": {
             "la_alu": 1,
-            "la_br": 8,
+            "la_br": 29,
             "la_imm": 5,
-            "la_lasx": 5,
+            "la_lasx": 3,
             "la_mem": 3
           },
           "cam_used": 0,
           "cam_capacity": 32,
-          "parsevm_used": 57,
+          "parsevm_used": 179,
           "parsevm_capacity": 256,
-          "parsevm_entry_points": 3,
+          "parsevm_entry_points": 6,
           "parsevm_leb128_ops": 0,
-          "parsevm_worst_steps": 27,
+          "parsevm_worst_steps": 43,
           "parsevm_step_budget": 128,
-          "templates_used": 40,
+          "templates_used": 49,
           "templates_capacity": 256,
-          "emitter_prog_used": 40,
+          "emitter_prog_used": 53,
           "emitter_prog_capacity": 1024,
-          "emitter_worst_uops": 1,
+          "emitter_worst_uops": 2,
           "short_expansion_max": 8,
-          "total_mapped_opcodes": 22,
-          "binary_bytes": 3681
+          "total_mapped_opcodes": 41,
+          "binary_bytes": 4851
         },
         "signature_verified": true,
         "total_stream_bytes": 472,
@@ -241,12 +397,48 @@
             "decoded_bytes": 472,
             "insn_count": 118,
             "coverage_pct": 100.0,
-            "max_parse_steps": 27,
+            "max_parse_steps": 43,
+            "max_chunks": 1,
             "tiers": {
-              "lut_emit": 28,
-              "parsevm": 90
+              "lut_emit": 22,
+              "parsevm": 96
             },
-            "unique_templates": 18
+            "unique_templates": 33,
+            "template_hist": {
+              "T_LA_ADDI_W": 9,
+              "T_LA_ADD_W": 2,
+              "T_LA_ALSL_D": 1,
+              "T_LA_AND": 14,
+              "T_LA_ANDI": 5,
+              "T_LA_B": 3,
+              "T_LA_BEQ": 2,
+              "T_LA_BGEU": 2,
+              "T_LA_BLTU": 2,
+              "T_LA_BSTRINS_D": 1,
+              "T_LA_BSTRPICK_D": 1,
+              "T_LA_CLZ_W": 1,
+              "T_LA_JIRL": 3,
+              "T_LA_LD_WU": 2,
+              "T_LA_LU12I_W": 7,
+              "T_LA_MASKEQZ": 3,
+              "T_LA_MASKNEZ": 3,
+              "T_LA_MUL_W": 2,
+              "T_LA_OR": 5,
+              "T_LA_ORI": 18,
+              "T_LA_REVB_2W": 2,
+              "T_LA_SLLI_W": 1,
+              "T_LA_SLL_W": 2,
+              "T_LA_SRLI_W": 3,
+              "T_LA_SRL_W": 2,
+              "T_LA_SUB_W": 3,
+              "T_LA_XOR": 12,
+              "T_LA_XVADD_W": 1,
+              "T_LA_XVLD": 2,
+              "T_LA_XVMADD_W": 1,
+              "T_LA_XVST": 1,
+              "T_LA_XVSUB_W": 1,
+              "T_LA_XVXOR_V": 1
+            }
           }
         }
       }
@@ -271,9 +463,9 @@
       },
       "golden_matched": true,
       "pack_decode": {
-        "pack_hash": "0x52b1ac65",
-        "crc32": "0x3a94550c",
-        "sha256": "65acb152a45901ce325bbb778374bac5fbc5a3d3246473d86e32adf66b672889",
+        "pack_hash": "0x89e65969",
+        "crc32": "0xcbdb9604",
+        "sha256": "6959e68941461c594e2ecd51a37cfe6a5311206d4174fd8cfef36d0d563fbb2c",
         "mode_val": "0x11",
         "omni_config": {
           "endian_be": true,
@@ -303,20 +495,20 @@
           },
           "cam_used": 0,
           "cam_capacity": 32,
-          "parsevm_used": 23,
+          "parsevm_used": 112,
           "parsevm_capacity": 256,
-          "parsevm_entry_points": 4,
+          "parsevm_entry_points": 5,
           "parsevm_leb128_ops": 0,
-          "parsevm_worst_steps": 9,
+          "parsevm_worst_steps": 38,
           "parsevm_step_budget": 128,
-          "templates_used": 26,
+          "templates_used": 28,
           "templates_capacity": 256,
-          "emitter_prog_used": 26,
+          "emitter_prog_used": 28,
           "emitter_prog_capacity": 1024,
           "emitter_worst_uops": 1,
           "short_expansion_max": 8,
           "total_mapped_opcodes": 12,
-          "binary_bytes": 3150
+          "binary_bytes": 3898
         },
         "signature_verified": true,
         "total_stream_bytes": 444,
@@ -329,13 +521,46 @@
             "decoded_bytes": 444,
             "insn_count": 111,
             "coverage_pct": 100.0,
-            "max_parse_steps": 9,
+            "max_parse_steps": 37,
+            "max_chunks": 1,
             "tiers": {
               "parsevm": 100,
               "ustate_set": 11
             },
-            "unique_templates": 2
+            "unique_templates": 27,
+            "template_hist": {
+              "T_MIPS_ADDIU": 11,
+              "T_MIPS_ADDU": 5,
+              "T_MIPS_AND": 8,
+              "T_MIPS_ANDI": 5,
+              "T_MIPS_BEQ_DEFER": 2,
+              "T_MIPS_BNE_DEFER": 6,
+              "T_MIPS_CLZ": 1,
+              "T_MIPS_DADDIU": 2,
+              "T_MIPS_DADDU": 4,
+              "T_MIPS_DMULT": 1,
+              "T_MIPS_JR_DEFER": 2,
+              "T_MIPS_J_DEFER": 1,
+              "T_MIPS_LUI": 5,
+              "T_MIPS_LW": 2,
+              "T_MIPS_MFLO": 1,
+              "T_MIPS_MUL": 5,
+              "T_MIPS_NOP": 4,
+              "T_MIPS_OR": 2,
+              "T_MIPS_ORI": 21,
+              "T_MIPS_SELEQZ": 1,
+              "T_MIPS_SELNEZ": 1,
+              "T_MIPS_SLL": 5,
+              "T_MIPS_SRA": 1,
+              "T_MIPS_SRL": 3,
+              "T_MIPS_SUBU": 1,
+              "T_MIPS_SW": 4,
+              "T_MIPS_XOR": 7
+            }
           }
+        },
+        "negative_controls_verified": {
+          "branch_in_delay_slot": "reject"
         }
       }
     },
@@ -351,9 +576,9 @@
       "oracle_steps_run_all": 13788,
       "oracle_verified": true,
       "pack_decode": {
-        "pack_hash": "0x87acd450",
-        "crc32": "0x36391e42",
-        "sha256": "50d4ac8792f518aaccb08b050dc99c47d3d537e15838fb9753e987aef5e743e0",
+        "pack_hash": "0x7b65b343",
+        "crc32": "0x2bb775ae",
+        "sha256": "43b3657b586d8ac7b86eb8635295a9217f780437dc0411da93efa959bedf239c",
         "mode_val": "0x12",
         "omni_config": {
           "endian_be": false,
@@ -366,21 +591,21 @@
           "ustate_mode": 1
         },
         "utilization": {
-          "sram_lut_used": 139,
+          "sram_lut_used": 141,
           "sram_lut_capacity": 256,
           "sram_lut_breakdown": {
-            "direct_emit": 138,
-            "parsevm_imm": 1,
+            "direct_emit": 127,
+            "parsevm_imm": 14,
             "tier2_cam_prefix": 0,
             "explicit_trap": 0
           },
           "sram_lut_categories": {
             "t2_alu16": 76,
-            "t2_alu32": 8,
-            "t2_bitmask": 2,
+            "t2_alu32": 9,
+            "t2_bitmask": 4,
             "t2_bitmask32": 2,
             "t2_br16": 27,
-            "t2_br32": 2,
+            "t2_br32": 1,
             "t2_it": 1,
             "t2_mem16": 16,
             "t2_mem32": 2,
@@ -390,20 +615,20 @@
           },
           "cam_used": 0,
           "cam_capacity": 32,
-          "parsevm_used": 11,
+          "parsevm_used": 63,
           "parsevm_capacity": 256,
-          "parsevm_entry_points": 2,
+          "parsevm_entry_points": 7,
           "parsevm_leb128_ops": 0,
           "parsevm_worst_steps": 8,
           "parsevm_step_budget": 128,
-          "templates_used": 26,
+          "templates_used": 31,
           "templates_capacity": 256,
-          "emitter_prog_used": 28,
+          "emitter_prog_used": 31,
           "emitter_prog_capacity": 1024,
-          "emitter_worst_uops": 2,
+          "emitter_worst_uops": 1,
           "short_expansion_max": 8,
-          "total_mapped_opcodes": 139,
-          "binary_bytes": 3069
+          "total_mapped_opcodes": 141,
+          "binary_bytes": 3559
         },
         "signature_verified": true,
         "total_stream_bytes": 1552,
@@ -417,12 +642,46 @@
             "insn_count": 565,
             "coverage_pct": 100.0,
             "max_parse_steps": 8,
+            "max_chunks": 1,
             "tiers": {
-              "lut_emit": 518,
-              "parsevm": 4,
+              "lut_emit": 368,
+              "parsevm": 154,
               "ustate_set": 43
             },
-            "unique_templates": 26
+            "unique_templates": 31,
+            "template_hist": {
+              "T_T2_ADD_SP": 5,
+              "T_T2_ALU16_IMM3": 54,
+              "T_T2_ALU32_IMM": 64,
+              "T_T2_ALU32_SH": 57,
+              "T_T2_B16": 19,
+              "T_T2_BR32_BL": 9,
+              "T_T2_BX16": 4,
+              "T_T2_B_CC16": 26,
+              "T_T2_CBZ": 4,
+              "T_T2_CMP_IMM8": 27,
+              "T_T2_DP16": 61,
+              "T_T2_IT_PRED": 43,
+              "T_T2_LDR32": 5,
+              "T_T2_LDRD_W": 2,
+              "T_T2_MLA32": 14,
+              "T_T2_MOVW_MOVT": 40,
+              "T_T2_MOV_IMM8": 37,
+              "T_T2_MUL32": 3,
+              "T_T2_NOP": 4,
+              "T_T2_POP16": 1,
+              "T_T2_POP_W": 4,
+              "T_T2_PUSH16": 3,
+              "T_T2_PUSH_W": 2,
+              "T_T2_ROR32": 1,
+              "T_T2_SHIFT16": 42,
+              "T_T2_SP_REL_LD": 8,
+              "T_T2_SP_REL_ST": 9,
+              "T_T2_STR32": 2,
+              "T_T2_STRD_W": 4,
+              "T_T2_UXTB": 7,
+              "T_T2_UXTB32": 4
+            }
           }
         }
       }
@@ -494,7 +753,7 @@
     },
     "T07_x86_64": {
       "compiler": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
-      "pack": "x86_64_modern_v1 (existing frozen)",
+      "pack": "x86_64_omni_v2 (NEW, 0x1A) + x86_64_modern_v1 (frozen audit)",
       "text_bytes": 1249,
       "insn_count": 324,
       "avx_sse_insns": 56,
@@ -552,7 +811,132 @@
           "xorl": 3
         }
       },
-      "w25_1_alignment_note": "Clang -O2 -msse4.2 -mavx2 emits VEX C4/C5 AVX2 (vpbroadcastd/vpand/vpblendd/vpsllvd), cmovcc, setcc, multi-byte nopw, and F7/D3 bitops; requires W25 prefix_scale + VLEN=256 pack upgrade."
+      "pack_decode": {
+        "pack_hash": "0xb39732de",
+        "crc32": "0x72588745",
+        "sha256": "de3297b35b492fac637581d6b94da336298c77ba1da68e740590532b29e18211",
+        "mode_val": "0x1a",
+        "omni_config": {
+          "endian_be": false,
+          "pkt_buf_mode": false,
+          "pkt_fast": false,
+          "be_extract": false,
+          "vreg_win": false,
+          "vreg_acc": false,
+          "vec_vlen256": true,
+          "ustate_mode": 3
+        },
+        "utilization": {
+          "sram_lut_used": 89,
+          "sram_lut_capacity": 256,
+          "sram_lut_breakdown": {
+            "direct_emit": 48,
+            "parsevm_imm": 40,
+            "tier2_cam_prefix": 0,
+            "explicit_trap": 1
+          },
+          "sram_lut_categories": {
+            "x64_alu": 13,
+            "x64_avx2": 2,
+            "x64_br": 20,
+            "x64_ctrl": 1,
+            "x64_esc": 1,
+            "x64_mov": 11,
+            "x64_mul": 1,
+            "x64_pfx": 20,
+            "x64_shift": 2,
+            "x64_stack": 16,
+            "x64_trap": 1,
+            "x64_zbb": 1
+          },
+          "cam_used": 0,
+          "cam_capacity": 32,
+          "parsevm_used": 230,
+          "parsevm_capacity": 256,
+          "parsevm_entry_points": 11,
+          "parsevm_leb128_ops": 0,
+          "parsevm_worst_steps": 71,
+          "parsevm_step_budget": 128,
+          "templates_used": 45,
+          "templates_capacity": 256,
+          "emitter_prog_used": 45,
+          "emitter_prog_capacity": 1024,
+          "emitter_worst_uops": 1,
+          "short_expansion_max": 8,
+          "total_mapped_opcodes": 89,
+          "binary_bytes": 5156
+        },
+        "signature_verified": true,
+        "total_stream_bytes": 1249,
+        "total_decoded_bytes": 1249,
+        "total_decoded_insns": 324,
+        "overall_coverage_pct": 100.0,
+        "streams": {
+          "x86_64_clang_avx2_text": {
+            "stream_bytes": 1249,
+            "decoded_bytes": 1249,
+            "insn_count": 324,
+            "coverage_pct": 100.0,
+            "max_parse_steps": 54,
+            "max_chunks": 1,
+            "tiers": {
+              "ustate_set": 243,
+              "parsevm": 19,
+              "lut_emit": 62
+            },
+            "unique_templates": 42,
+            "template_hist": {
+              "T_X64_ADD": 4,
+              "T_X64_ALU_GRP1": 33,
+              "T_X64_AND": 2,
+              "T_X64_CALL": 4,
+              "T_X64_CMOVCC": 12,
+              "T_X64_CMP": 3,
+              "T_X64_IMUL": 2,
+              "T_X64_INC_DEC": 4,
+              "T_X64_JCC32": 9,
+              "T_X64_JCC8": 7,
+              "T_X64_JMP32": 4,
+              "T_X64_JMP8": 4,
+              "T_X64_LEA": 14,
+              "T_X64_MOV": 32,
+              "T_X64_MOVZX": 1,
+              "T_X64_MOV_IMM": 18,
+              "T_X64_NOP": 9,
+              "T_X64_NOT_NEG": 4,
+              "T_X64_OR": 2,
+              "T_X64_POP": 11,
+              "T_X64_POPCNT": 1,
+              "T_X64_PUSH": 12,
+              "T_X64_RET": 6,
+              "T_X64_ROT": 2,
+              "T_X64_SETCC": 2,
+              "T_X64_SHIFT": 22,
+              "T_X64_TEST": 7,
+              "T_X64_VMOVD": 9,
+              "T_X64_VMOVDQ_LD": 7,
+              "T_X64_VMOVDQ_ST": 1,
+              "T_X64_VPADDD": 7,
+              "T_X64_VPAND": 3,
+              "T_X64_VPBROADCASTD": 9,
+              "T_X64_VPERM_BLEND": 7,
+              "T_X64_VPEXT_INS": 2,
+              "T_X64_VPMULLD": 1,
+              "T_X64_VPSHIFT_IMM": 2,
+              "T_X64_VPSHUFD": 4,
+              "T_X64_VPSLLVD": 1,
+              "T_X64_VPXOR": 4,
+              "T_X64_VZEROUPPER": 1,
+              "T_X64_XOR": 35
+            }
+          }
+        },
+        "negative_controls_verified": {
+          "evex_0x62_trap": "reject",
+          "illegal_0x06": "reject"
+        }
+      },
+      "w25_1_alignment_note": "Frozen W24 x86_64_modern_v1 remains untouched (55.72%, 197/324 insns); new Wave 25 x86_64_omni_v2 (0x1A) adds full ModR/M+SIB+RIP-rel, PREFIX_ACC REX.WRXB, SUB_LUT ALU/stack, and VEX2/VEX3 AVX2 (vec_vlen256=True) to reach 100.0% (324/324 insns, 1249/1249B) while trapping EVEX 0x62."
     },
     "T08_jvm_se21": {
       "pack": "jvm_se21_v1 (NEW, 0x13)",
@@ -581,9 +965,9 @@
         }
       },
       "pack_decode": {
-        "pack_hash": "0x765cf229",
-        "crc32": "0x98cb1d35",
-        "sha256": "29f25c7617379d22da379d714142f30df971fc8154654254685ba202995059c6",
+        "pack_hash": "0xc065f184",
+        "crc32": "0x718de403",
+        "sha256": "84f165c0dfa05affef13b5b49472997295d4baa6ff9190fda775d6087a89cd2a",
         "mode_val": "0x13",
         "omni_config": {
           "endian_be": true,
@@ -615,11 +999,11 @@
           },
           "cam_used": 0,
           "cam_capacity": 32,
-          "parsevm_used": 25,
+          "parsevm_used": 30,
           "parsevm_capacity": 256,
           "parsevm_entry_points": 4,
           "parsevm_leb128_ops": 0,
-          "parsevm_worst_steps": 7,
+          "parsevm_worst_steps": 8,
           "parsevm_step_budget": 128,
           "templates_used": 19,
           "templates_capacity": 256,
@@ -628,7 +1012,7 @@
           "emitter_worst_uops": 2,
           "short_expansion_max": 8,
           "total_mapped_opcodes": 53,
-          "binary_bytes": 3053
+          "binary_bytes": 3093
         },
         "signature_verified": true,
         "total_stream_bytes": 155,
@@ -641,37 +1025,82 @@
             "decoded_bytes": 68,
             "insn_count": 46,
             "coverage_pct": 100.0,
-            "max_parse_steps": 6,
+            "max_parse_steps": 7,
+            "max_chunks": 1,
             "tiers": {
               "lut_emit": 42,
               "parsevm": 4
             },
-            "unique_templates": 11
+            "unique_templates": 12,
+            "template_hist": {
+              "T_JVM_GOTO": 2,
+              "T_JVM_IADD": 1,
+              "T_JVM_IBIT": 7,
+              "T_JVM_ICONST": 12,
+              "T_JVM_IFEQ": 1,
+              "T_JVM_IF_ICMP": 2,
+              "T_JVM_IINC": 2,
+              "T_JVM_ILOAD": 10,
+              "T_JVM_IMUL": 1,
+              "T_JVM_IRETURN": 1,
+              "T_JVM_ISHIFT": 2,
+              "T_JVM_ISTORE": 5
+            }
           },
           "array_dot_wide_jvm": {
             "stream_bytes": 46,
             "decoded_bytes": 46,
             "insn_count": 30,
             "coverage_pct": 100.0,
-            "max_parse_steps": 7,
+            "max_parse_steps": 8,
+            "max_chunks": 1,
             "tiers": {
               "lut_emit": 19,
               "ustate_set": 10,
               "parsevm": 1
             },
-            "unique_templates": 10
+            "unique_templates": 12,
+            "template_hist": {
+              "T_JVM_GOTO": 1,
+              "T_JVM_IADD": 1,
+              "T_JVM_IALOAD": 2,
+              "T_JVM_IASTORE": 1,
+              "T_JVM_ICONST": 2,
+              "T_JVM_IF_ICMP": 1,
+              "T_JVM_IINC": 1,
+              "T_JVM_ILOAD": 11,
+              "T_JVM_IMUL": 1,
+              "T_JVM_IRETURN": 1,
+              "T_JVM_ISTORE": 3,
+              "T_JVM_WIDE_PFX": 5
+            }
           },
           "point_field_sum_jvm": {
             "stream_bytes": 41,
             "decoded_bytes": 41,
             "insn_count": 28,
             "coverage_pct": 100.0,
-            "max_parse_steps": 6,
+            "max_parse_steps": 7,
+            "max_chunks": 1,
             "tiers": {
               "lut_emit": 24,
               "parsevm": 4
             },
-            "unique_templates": 11
+            "unique_templates": 12,
+            "template_hist": {
+              "T_JVM_ARRAYLEN": 1,
+              "T_JVM_GETFIELD": 2,
+              "T_JVM_GOTO": 1,
+              "T_JVM_IADD": 2,
+              "T_JVM_IALOAD": 1,
+              "T_JVM_ICONST": 3,
+              "T_JVM_IF_ICMP": 1,
+              "T_JVM_IINC": 1,
+              "T_JVM_ILOAD": 9,
+              "T_JVM_IMUL": 1,
+              "T_JVM_IRETURN": 1,
+              "T_JVM_ISTORE": 5
+            }
           }
         }
       }
@@ -706,9 +1135,9 @@
         }
       },
       "pack_decode": {
-        "pack_hash": "0x53a3fdc3",
-        "crc32": "0xc8e0e8ba",
-        "sha256": "c3fda3539475ec301e441ce780b039dda322ce05c768ae33ea045f73214eb8dc",
+        "pack_hash": "0x20068401",
+        "crc32": "0x56083b81",
+        "sha256": "01840620c59bf5311bf458bc2a6df53ccbba4dd72b8ffc7e2dc6289ba582a4e7",
         "mode_val": "0x14",
         "omni_config": {
           "endian_be": false,
@@ -741,11 +1170,11 @@
           },
           "cam_used": 0,
           "cam_capacity": 32,
-          "parsevm_used": 2,
+          "parsevm_used": 1,
           "parsevm_capacity": 256,
           "parsevm_entry_points": 1,
           "parsevm_leb128_ops": 0,
-          "parsevm_worst_steps": 2,
+          "parsevm_worst_steps": 1,
           "parsevm_step_budget": 128,
           "templates_used": 17,
           "templates_capacity": 256,
@@ -754,7 +1183,7 @@
           "emitter_worst_uops": 2,
           "short_expansion_max": 8,
           "total_mapped_opcodes": 52,
-          "binary_bytes": 2831
+          "binary_bytes": 2823
         },
         "signature_verified": true,
         "total_stream_bytes": 174,
@@ -768,10 +1197,22 @@
             "insn_count": 26,
             "coverage_pct": 100.0,
             "max_parse_steps": 1,
+            "max_chunks": 1,
             "tiers": {
               "lut_emit": 26
             },
-            "unique_templates": 9
+            "unique_templates": 9,
+            "template_hist": {
+              "T_DEX_ALU_2ADDR": 6,
+              "T_DEX_ALU_LIT8": 6,
+              "T_DEX_CONST16": 2,
+              "T_DEX_CONST32": 1,
+              "T_DEX_CONST4": 4,
+              "T_DEX_GOTO16": 2,
+              "T_DEX_IF_CMP": 3,
+              "T_DEX_MUL_LIT8": 1,
+              "T_DEX_RETURN": 1
+            }
           },
           "array_dot_spill_dex": {
             "stream_bytes": 50,
@@ -779,10 +1220,22 @@
             "insn_count": 15,
             "coverage_pct": 100.0,
             "max_parse_steps": 1,
+            "max_chunks": 1,
             "tiers": {
               "lut_emit": 15
             },
-            "unique_templates": 9
+            "unique_templates": 9,
+            "template_hist": {
+              "T_DEX_AGET": 2,
+              "T_DEX_ALU_2ADDR": 2,
+              "T_DEX_ALU_LIT8": 1,
+              "T_DEX_APUT": 1,
+              "T_DEX_CONST4": 2,
+              "T_DEX_GOTO16": 1,
+              "T_DEX_IF_CMP": 1,
+              "T_DEX_MOVE16": 4,
+              "T_DEX_RETURN": 1
+            }
           },
           "point_iget_dex": {
             "stream_bytes": 40,
@@ -790,10 +1243,23 @@
             "insn_count": 13,
             "coverage_pct": 100.0,
             "max_parse_steps": 1,
+            "max_chunks": 1,
             "tiers": {
               "lut_emit": 13
             },
-            "unique_templates": 10
+            "unique_templates": 10,
+            "template_hist": {
+              "T_DEX_AGET": 1,
+              "T_DEX_ALU_2ADDR": 2,
+              "T_DEX_ALU_LIT8": 1,
+              "T_DEX_ARRLEN": 1,
+              "T_DEX_CONST4": 2,
+              "T_DEX_GOTO16": 1,
+              "T_DEX_IF_CMP": 1,
+              "T_DEX_IGET": 2,
+              "T_DEX_MUL_LIT8": 1,
+              "T_DEX_RETURN": 1
+            }
           }
         }
       }
@@ -879,9 +1345,9 @@
         "expected_deopt_id": 1
       },
       "pack_decode": {
-        "pack_hash": "0x7caa723a",
-        "crc32": "0x24eb21fe",
-        "sha256": "3a72aa7c7b4295c68afd46ec24feb6c1dbdecd62e038b995dc48ca9ce1510c1d",
+        "pack_hash": "0x1afeefb1",
+        "crc32": "0xe513fc04",
+        "sha256": "b1effe1ad0fd75530e441f86c78d5cdb4f6547bcfb1043a5f5edf7e497cb07c2",
         "mode_val": "0x15",
         "omni_config": {
           "endian_be": false,
@@ -897,8 +1363,8 @@
           "sram_lut_used": 23,
           "sram_lut_capacity": 256,
           "sram_lut_breakdown": {
-            "direct_emit": 23,
-            "parsevm_imm": 0,
+            "direct_emit": 22,
+            "parsevm_imm": 1,
             "tier2_cam_prefix": 0,
             "explicit_trap": 0
           },
@@ -915,11 +1381,11 @@
           },
           "cam_used": 0,
           "cam_capacity": 32,
-          "parsevm_used": 2,
+          "parsevm_used": 5,
           "parsevm_capacity": 256,
-          "parsevm_entry_points": 1,
+          "parsevm_entry_points": 2,
           "parsevm_leb128_ops": 0,
-          "parsevm_worst_steps": 2,
+          "parsevm_worst_steps": 4,
           "parsevm_step_budget": 128,
           "templates_used": 18,
           "templates_capacity": 256,
@@ -928,12 +1394,12 @@
           "emitter_worst_uops": 2,
           "short_expansion_max": 8,
           "total_mapped_opcodes": 23,
-          "binary_bytes": 2915
+          "binary_bytes": 2939
         },
         "signature_verified": true,
         "total_stream_bytes": 542,
         "total_decoded_bytes": 542,
-        "total_decoded_insns": 113,
+        "total_decoded_insns": 109,
         "overall_coverage_pct": 100.0,
         "streams": {
           "crc32_py": {
@@ -942,10 +1408,29 @@
             "insn_count": 57,
             "coverage_pct": 100.0,
             "max_parse_steps": 1,
+            "max_chunks": 1,
             "tiers": {
               "lut_emit": 57
             },
-            "unique_templates": 16
+            "unique_templates": 16,
+            "template_hist": {
+              "T_PY_BINOP_EXTEND": 3,
+              "T_PY_BINOP_INT": 9,
+              "T_PY_BINOP_MUL_INT": 1,
+              "T_PY_CALL_BI_CLASS": 2,
+              "T_PY_END_FOR": 4,
+              "T_PY_FOR_ITER_RANGE": 2,
+              "T_PY_GET_ITER": 2,
+              "T_PY_JUMP_BWD": 2,
+              "T_PY_LOAD_CONST": 11,
+              "T_PY_LOAD_FAST": 8,
+              "T_PY_LOAD_FAST_2X": 1,
+              "T_PY_LOAD_GLOBAL_BI": 2,
+              "T_PY_RESUME": 1,
+              "T_PY_RETURN": 1,
+              "T_PY_STORE_FAST": 7,
+              "T_PY_UNARY_NEG": 1
+            }
           },
           "dot_loop_py": {
             "stream_bytes": 118,
@@ -953,21 +1438,55 @@
             "insn_count": 25,
             "coverage_pct": 100.0,
             "max_parse_steps": 1,
+            "max_chunks": 1,
             "tiers": {
               "lut_emit": 25
             },
-            "unique_templates": 14
+            "unique_templates": 14,
+            "template_hist": {
+              "T_PY_BINOP_INT": 4,
+              "T_PY_BINOP_MUL_INT": 1,
+              "T_PY_CALL_BI_CLASS": 1,
+              "T_PY_END_FOR": 2,
+              "T_PY_FOR_ITER_RANGE": 1,
+              "T_PY_GET_ITER": 1,
+              "T_PY_JUMP_BWD": 1,
+              "T_PY_LOAD_CONST": 4,
+              "T_PY_LOAD_FAST": 3,
+              "T_PY_LOAD_FAST_2X": 1,
+              "T_PY_LOAD_GLOBAL_BI": 1,
+              "T_PY_RESUME": 1,
+              "T_PY_RETURN": 1,
+              "T_PY_STORE_FAST": 3
+            }
           },
           "point_attr_sum_py": {
             "stream_bytes": 126,
             "decoded_bytes": 126,
-            "insn_count": 27,
+            "insn_count": 23,
             "coverage_pct": 100.0,
-            "max_parse_steps": 1,
+            "max_parse_steps": 4,
+            "max_chunks": 2,
             "tiers": {
-              "lut_emit": 27
+              "lut_emit": 21,
+              "parsevm": 2
             },
-            "unique_templates": 14
+            "unique_templates": 13,
+            "template_hist": {
+              "T_PY_BINOP_INT": 3,
+              "T_PY_BINOP_MUL_INT": 1,
+              "T_PY_END_FOR": 2,
+              "T_PY_FOR_ITER_RANGE": 1,
+              "T_PY_GET_ITER": 1,
+              "T_PY_JUMP_BWD": 1,
+              "T_PY_LOAD_ATTR_INST": 2,
+              "T_PY_LOAD_CONST": 3,
+              "T_PY_LOAD_FAST": 3,
+              "T_PY_LOAD_FAST_2X": 1,
+              "T_PY_RESUME": 1,
+              "T_PY_RETURN": 1,
+              "T_PY_STORE_FAST": 3
+            }
           },
           "poly_add_py": {
             "stream_bytes": 18,
@@ -975,10 +1494,17 @@
             "insn_count": 4,
             "coverage_pct": 100.0,
             "max_parse_steps": 1,
+            "max_chunks": 1,
             "tiers": {
               "lut_emit": 4
             },
-            "unique_templates": 4
+            "unique_templates": 4,
+            "template_hist": {
+              "T_PY_BINOP_INT": 1,
+              "T_PY_LOAD_FAST_2X": 1,
+              "T_PY_RESUME": 1,
+              "T_PY_RETURN": 1
+            }
           }
         }
       }
@@ -988,7 +1514,7 @@
       "luac_crc_bytes": 210,
       "golden_outputs": {
         "crc32_hex": "0xdcf36eda",
-        "table_field_sum": 35,
+        "table_field_sum": 10464,
         "metatable_deopt": "DEOPT_SHAPE_MT"
       },
       "stats": {
@@ -998,20 +1524,20 @@
           "ic_guards": 0
         },
         "table_field": {
-          "steps": 6,
-          "tag_guards": 2,
-          "ic_guards": 2
+          "steps": 455,
+          "tag_guards": 192,
+          "ic_guards": 192
         },
         "deopt": {
-          "steps": 1,
-          "ic_guards": 1,
+          "steps": 8,
+          "ic_guards": 2,
           "scause": 22
         }
       },
       "pack_decode": {
-        "pack_hash": "0xbe47615b",
-        "crc32": "0xf069e375",
-        "sha256": "5b6147bee827702db0dda6e06f0fdb9daa1e94e4a195dbd14c6f71b2d6b78baa",
+        "pack_hash": "0x6425642a",
+        "crc32": "0x545ab74b",
+        "sha256": "2a6425640a36b690f29350a23f64c2c31c73c581f8c5d80e10319d8438a3a535",
         "mode_val": "0x16",
         "omni_config": {
           "endian_be": false,
@@ -1024,11 +1550,11 @@
           "ustate_mode": 3
         },
         "utilization": {
-          "sram_lut_used": 22,
+          "sram_lut_used": 23,
           "sram_lut_capacity": 256,
           "sram_lut_breakdown": {
             "direct_emit": 20,
-            "parsevm_imm": 2,
+            "parsevm_imm": 3,
             "tier2_cam_prefix": 0,
             "explicit_trap": 0
           },
@@ -1037,31 +1563,31 @@
             "lua_br": 5,
             "lua_const": 2,
             "lua_ctrl": 2,
-            "lua_ic": 1,
+            "lua_ic": 2,
             "lua_loop": 2,
             "lua_vreg": 1
           },
           "cam_used": 0,
           "cam_capacity": 32,
-          "parsevm_used": 6,
+          "parsevm_used": 10,
           "parsevm_capacity": 256,
           "parsevm_entry_points": 2,
           "parsevm_leb128_ops": 0,
-          "parsevm_worst_steps": 6,
+          "parsevm_worst_steps": 9,
           "parsevm_step_budget": 128,
-          "templates_used": 12,
+          "templates_used": 13,
           "templates_capacity": 256,
-          "emitter_prog_used": 18,
+          "emitter_prog_used": 20,
           "emitter_prog_capacity": 1024,
           "emitter_worst_uops": 2,
           "short_expansion_max": 8,
-          "total_mapped_opcodes": 22,
-          "binary_bytes": 2809
+          "total_mapped_opcodes": 23,
+          "binary_bytes": 2867
         },
         "signature_verified": true,
-        "total_stream_bytes": 148,
-        "total_decoded_bytes": 148,
-        "total_decoded_insns": 37,
+        "total_stream_bytes": 180,
+        "total_decoded_bytes": 180,
+        "total_decoded_insns": 45,
         "overall_coverage_pct": 100.0,
         "streams": {
           "crc32_lua": {
@@ -1069,24 +1595,49 @@
             "decoded_bytes": 124,
             "insn_count": 31,
             "coverage_pct": 100.0,
-            "max_parse_steps": 6,
+            "max_parse_steps": 9,
+            "max_chunks": 1,
             "tiers": {
               "lut_emit": 26,
               "parsevm": 5
             },
-            "unique_templates": 11
+            "unique_templates": 10,
+            "template_hist": {
+              "T_LUA_ALU_INT": 11,
+              "T_LUA_CMP_SKIP": 2,
+              "T_LUA_FORLOOP": 1,
+              "T_LUA_FORPREP": 1,
+              "T_LUA_JMP": 3,
+              "T_LUA_LOADI": 8,
+              "T_LUA_LOADK": 2,
+              "T_LUA_MMBIN": 1,
+              "T_LUA_MUL_INT": 1,
+              "T_LUA_RETURN1": 1
+            }
           },
           "table_field_sum_lua": {
-            "stream_bytes": 24,
-            "decoded_bytes": 24,
-            "insn_count": 6,
+            "stream_bytes": 56,
+            "decoded_bytes": 56,
+            "insn_count": 14,
             "coverage_pct": 100.0,
-            "max_parse_steps": 6,
+            "max_parse_steps": 9,
+            "max_chunks": 1,
             "tiers": {
-              "parsevm": 2,
-              "lut_emit": 4
+              "lut_emit": 11,
+              "parsevm": 3
             },
-            "unique_templates": 5
+            "unique_templates": 9,
+            "template_hist": {
+              "T_LUA_ALU_INT": 2,
+              "T_LUA_FORLOOP": 1,
+              "T_LUA_FORPREP": 1,
+              "T_LUA_GETFIELD": 2,
+              "T_LUA_GETTABLE": 1,
+              "T_LUA_LOADI": 4,
+              "T_LUA_MOVE": 1,
+              "T_LUA_MUL_INT": 1,
+              "T_LUA_RETURN1": 1
+            }
           }
         }
       }
@@ -1121,9 +1672,9 @@
         "reason": "Polymorphic Map* hidden-class shape change {x,y} -> {y,x,z}"
       },
       "pack_decode": {
-        "pack_hash": "0x8321f0c1",
-        "crc32": "0x980a8fa2",
-        "sha256": "c1f021836a75e997dedb5c3ff5964f140bc42d2debd885488e96c5462215a1ba",
+        "pack_hash": "0xef3f98a2",
+        "crc32": "0x076eb739",
+        "sha256": "a2983fefee634ed9b0a82d9c53005d0b280e19104bf4bf0a4d3acaf064fa86d8",
         "mode_val": "0x17",
         "omni_config": {
           "endian_be": false,
@@ -1139,8 +1690,8 @@
           "sram_lut_used": 40,
           "sram_lut_capacity": 256,
           "sram_lut_breakdown": {
-            "direct_emit": 29,
-            "parsevm_imm": 11,
+            "direct_emit": 18,
+            "parsevm_imm": 22,
             "tier2_cam_prefix": 0,
             "explicit_trap": 0
           },
@@ -1155,9 +1706,9 @@
           },
           "cam_used": 0,
           "cam_capacity": 32,
-          "parsevm_used": 21,
+          "parsevm_used": 52,
           "parsevm_capacity": 256,
-          "parsevm_entry_points": 4,
+          "parsevm_entry_points": 6,
           "parsevm_leb128_ops": 0,
           "parsevm_worst_steps": 8,
           "parsevm_step_budget": 128,
@@ -1168,7 +1719,7 @@
           "emitter_worst_uops": 2,
           "short_expansion_max": 8,
           "total_mapped_opcodes": 40,
-          "binary_bytes": 3025
+          "binary_bytes": 3273
         },
         "signature_verified": true,
         "total_stream_bytes": 219,
@@ -1182,12 +1733,30 @@
             "insn_count": 51,
             "coverage_pct": 100.0,
             "max_parse_steps": 7,
+            "max_chunks": 1,
             "tiers": {
-              "lut_emit": 36,
-              "parsevm": 13,
+              "parsevm": 35,
+              "lut_emit": 14,
               "ustate_set": 2
             },
-            "unique_templates": 12
+            "unique_templates": 15,
+            "template_hist": {
+              "T_JS_ADD_SUB": 1,
+              "T_JS_BIT_SMI": 12,
+              "T_JS_INC": 2,
+              "T_JS_JUMP": 1,
+              "T_JS_JUMP_IF": 3,
+              "T_JS_JUMP_LOOP": 2,
+              "T_JS_LDACONST": 3,
+              "T_JS_LDAR": 8,
+              "T_JS_LDASMI": 1,
+              "T_JS_LDAZERO": 3,
+              "T_JS_MUL": 1,
+              "T_JS_RETURN": 1,
+              "T_JS_STAR": 10,
+              "T_JS_TEST_LT": 2,
+              "T_JS_WIDE_PFX": 1
+            }
           },
           "dot_loop_js": {
             "stream_bytes": 51,
@@ -1195,11 +1764,26 @@
             "insn_count": 25,
             "coverage_pct": 100.0,
             "max_parse_steps": 7,
+            "max_chunks": 1,
             "tiers": {
-              "lut_emit": 19,
-              "parsevm": 6
+              "lut_emit": 9,
+              "parsevm": 16
             },
-            "unique_templates": 10
+            "unique_templates": 12,
+            "template_hist": {
+              "T_JS_ADD_SUB": 3,
+              "T_JS_BIT_SMI": 2,
+              "T_JS_INC": 1,
+              "T_JS_JUMP_IF": 1,
+              "T_JS_JUMP_LOOP": 1,
+              "T_JS_LDAR": 5,
+              "T_JS_LDASMI": 1,
+              "T_JS_LDAZERO": 2,
+              "T_JS_MUL": 1,
+              "T_JS_RETURN": 1,
+              "T_JS_STAR": 6,
+              "T_JS_TEST_LT": 1
+            }
           },
           "obj_prop_sum_js": {
             "stream_bytes": 57,
@@ -1207,11 +1791,27 @@
             "insn_count": 25,
             "coverage_pct": 100.0,
             "max_parse_steps": 7,
+            "max_chunks": 1,
             "tiers": {
-              "lut_emit": 20,
-              "parsevm": 5
+              "lut_emit": 9,
+              "parsevm": 16
             },
-            "unique_templates": 11
+            "unique_templates": 13,
+            "template_hist": {
+              "T_JS_ADD_SUB": 2,
+              "T_JS_BIT_SMI": 2,
+              "T_JS_GETKEYEDPROP": 1,
+              "T_JS_GETNAMEDPROP": 3,
+              "T_JS_INC": 1,
+              "T_JS_JUMP_IF": 1,
+              "T_JS_JUMP_LOOP": 1,
+              "T_JS_LDAR": 3,
+              "T_JS_LDAZERO": 2,
+              "T_JS_MUL": 1,
+              "T_JS_RETURN": 1,
+              "T_JS_STAR": 6,
+              "T_JS_TEST_LT": 1
+            }
           }
         }
       }
@@ -1261,9 +1861,9 @@
         "tosa_mac_ops": 1152
       },
       "pack_decode": {
-        "pack_hash": "0x10dd8596",
-        "crc32": "0x58caf6b1",
-        "sha256": "9685dd10775049f2082886ab86033fb51bba404c70b0f18452fcba8280b4e1e6",
+        "pack_hash": "0xe72db905",
+        "crc32": "0x1411cf84",
+        "sha256": "05b92de79d2343c96883fce0e07578642ae4a11fa81352c8d374017d11183d2c",
         "mode_val": "0x18",
         "omni_config": {
           "endian_be": false,
@@ -1296,7 +1896,7 @@
           },
           "cam_used": 0,
           "cam_capacity": 32,
-          "parsevm_used": 40,
+          "parsevm_used": 43,
           "parsevm_capacity": 256,
           "parsevm_entry_points": 3,
           "parsevm_leb128_ops": 0,
@@ -1304,12 +1904,12 @@
           "parsevm_step_budget": 128,
           "templates_used": 18,
           "templates_capacity": 256,
-          "emitter_prog_used": 22,
+          "emitter_prog_used": 18,
           "emitter_prog_capacity": 1024,
-          "emitter_worst_uops": 2,
+          "emitter_worst_uops": 1,
           "short_expansion_max": 8,
           "total_mapped_opcodes": 29,
-          "binary_bytes": 3180
+          "binary_bytes": 3172
         },
         "signature_verified": true,
         "total_stream_bytes": 476,
@@ -1323,11 +1923,25 @@
             "insn_count": 29,
             "coverage_pct": 100.0,
             "max_parse_steps": 18,
+            "max_chunks": 2,
             "tiers": {
               "parsevm": 20,
               "lut_emit": 9
             },
-            "unique_templates": 4
+            "unique_templates": 11,
+            "template_hist": {
+              "T_SPV_FADD": 2,
+              "T_SPV_FCMP": 1,
+              "T_SPV_FDOT": 1,
+              "T_SPV_FMUL": 1,
+              "T_SPV_FN": 3,
+              "T_SPV_HDR": 1,
+              "T_SPV_LABEL": 4,
+              "T_SPV_MERGE_BR": 4,
+              "T_SPV_META": 9,
+              "T_SPV_PHI": 1,
+              "T_SPV_RET": 2
+            }
           },
           "ml_tosa_vlen256": {
             "stream_bytes": 72,
@@ -1335,10 +1949,20 @@
             "insn_count": 9,
             "coverage_pct": 100.0,
             "max_parse_steps": 1,
+            "max_chunks": 1,
             "tiers": {
               "lut_emit": 9
             },
-            "unique_templates": 7
+            "unique_templates": 7,
+            "template_hist": {
+              "T_TOSA_CONV2D_BF16_16X": 1,
+              "T_TOSA_CONV2D_INT8_32X": 1,
+              "T_TOSA_GEMM_BF16_16X": 1,
+              "T_TOSA_GEMM_INT8_32X": 1,
+              "T_TOSA_TILE_LOAD": 2,
+              "T_TOSA_TILE_RET": 1,
+              "T_TOSA_TILE_STORE": 2
+            }
           }
         }
       }
@@ -1444,9 +2068,9 @@
         "coverage_pct": 100.0
       },
       "pack_decode": {
-        "pack_hash": "0xca67ca85",
-        "crc32": "0x62f49873",
-        "sha256": "85ca67caa80da050fa55a4e09d22ecc0448d50fdb1ce585409978873d5fa411c",
+        "pack_hash": "0x1499bf56",
+        "crc32": "0xda0edf04",
+        "sha256": "56bf9914142a2b708d98413f44dca613d54035a8fa391697f47b434e0c9f8f9c",
         "mode_val": "0x19",
         "omni_config": {
           "endian_be": true,
@@ -1476,7 +2100,7 @@
           },
           "cam_used": 0,
           "cam_capacity": 32,
-          "parsevm_used": 147,
+          "parsevm_used": 163,
           "parsevm_capacity": 256,
           "parsevm_entry_points": 3,
           "parsevm_leb128_ops": 0,
@@ -1484,12 +2108,12 @@
           "parsevm_step_budget": 128,
           "templates_used": 21,
           "templates_capacity": 256,
-          "emitter_prog_used": 22,
+          "emitter_prog_used": 21,
           "emitter_prog_capacity": 1024,
-          "emitter_worst_uops": 2,
+          "emitter_worst_uops": 1,
           "short_expansion_max": 8,
           "total_mapped_opcodes": 21,
-          "binary_bytes": 4064
+          "binary_bytes": 4184
         },
         "signature_verified": true,
         "total_stream_bytes": 467,
@@ -1503,10 +2127,17 @@
             "insn_count": 4,
             "coverage_pct": 100.0,
             "max_parse_steps": 40,
+            "max_chunks": 1,
             "tiers": {
               "ustate_set": 4
             },
-            "unique_templates": 4
+            "unique_templates": 4,
+            "template_hist": {
+              "T_P4_ETH": 1,
+              "T_P4_IPV4_A": 1,
+              "T_P4_IPV4_B_CSUM": 1,
+              "T_P4_UDP": 1
+            }
           },
           "pkt_eth_vlan_ipv6_udp_quic": {
             "stream_bytes": 90,
@@ -1514,21 +2145,43 @@
             "insn_count": 7,
             "coverage_pct": 100.0,
             "max_parse_steps": 40,
+            "max_chunks": 1,
             "tiers": {
               "ustate_set": 7
             },
-            "unique_templates": 7
+            "unique_templates": 7,
+            "template_hist": {
+              "T_P4_ETH": 1,
+              "T_P4_IPV6_A": 1,
+              "T_P4_IPV6_B": 1,
+              "T_P4_IPV6_C": 1,
+              "T_P4_QUIC_SHORT": 1,
+              "T_P4_UDP": 1,
+              "T_P4_VLAN": 1
+            }
           },
           "pkt_eth_mpls2_ipv6_srv6_tcp": {
             "stream_bytes": 130,
             "decoded_bytes": 122,
             "insn_count": 11,
             "coverage_pct": 100.0,
-            "max_parse_steps": 37,
+            "max_parse_steps": 39,
+            "max_chunks": 1,
             "tiers": {
               "ustate_set": 11
             },
-            "unique_templates": 9
+            "unique_templates": 9,
+            "template_hist": {
+              "T_P4_ETH": 1,
+              "T_P4_IPV6_A": 1,
+              "T_P4_IPV6_B": 1,
+              "T_P4_IPV6_C": 1,
+              "T_P4_MPLS": 2,
+              "T_P4_SRV6_HDR": 1,
+              "T_P4_SRV6_SID": 2,
+              "T_P4_TCP_A": 1,
+              "T_P4_TCP_B": 1
+            }
           },
           "xdp_core_filter": {
             "stream_bytes": 104,
@@ -1536,10 +2189,18 @@
             "insn_count": 13,
             "coverage_pct": 100.0,
             "max_parse_steps": 4,
+            "max_chunks": 1,
             "tiers": {
               "parsevm": 13
             },
-            "unique_templates": 1
+            "unique_templates": 5,
+            "template_hist": {
+              "T_BPF_ALU64": 3,
+              "T_BPF_EXIT": 3,
+              "T_BPF_JA": 1,
+              "T_BPF_JCC": 3,
+              "T_BPF_LDX": 3
+            }
           },
           "xdp_rfc9669_redirect": {
             "stream_bytes": 120,
@@ -1547,10 +2208,20 @@
             "insn_count": 15,
             "coverage_pct": 100.0,
             "max_parse_steps": 4,
+            "max_chunks": 1,
             "tiers": {
               "parsevm": 15
             },
-            "unique_templates": 1
+            "unique_templates": 7,
+            "template_hist": {
+              "T_BPF_ALU64": 5,
+              "T_BPF_EXIT": 3,
+              "T_BPF_JA": 1,
+              "T_BPF_JCC": 2,
+              "T_BPF_LDX": 2,
+              "T_BPF_MOVSX_RFC9669": 1,
+              "T_BPF_SDIV_RFC9669": 1
+            }
           }
         },
         "total_wire_plus_bpf_bytes": 508,
@@ -1558,7 +2229,8 @@
           "truncated_eth": "need_more",
           "bad_ethertype": "reject",
           "bad_ipv4_ihl": "reject",
-          "bad_ipv4_csum": "RFC1071_FOLD_MISMATCH"
+          "bad_ipv4_csum": "T_P4_IPV4_B_CSUM:rfc1071_verify=False",
+          "illegal_opcode_0xff": "reject"
         }
       }
     }

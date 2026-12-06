@@ -2,7 +2,7 @@
   "schema_version": 2,
   "pack_name": "dalvik_dex_v1",
   "isa_family": "dalvik_dex_v035",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "manifest_magic": "0x43484d34",
   "target_core": "MosaicRV W4-Chimera-Omni",
   "r01_compliance": "zero_hardcoded_external_isa_generic_dynamic_pack_only",
@@ -483,12 +483,9 @@
   "cam_rules": [],
   "parsevm_program": [
     {
-      "op": "SET_LEN",
-      "cond_mode": 0,
-      "aux_imm8": 2
-    },
-    {
-      "op": "ACCEPT"
+      "label": "p_root_reject",
+      "op": "REJECT",
+      "aux_imm8": 1
     }
   ],
   "emitter_templates": {
@@ -878,8 +875,8 @@
   },
   "signature": {
     "algorithm": "sha256+crc32",
-    "pack_hash": "0x53a3fdc3",
-    "crc32": "0xc8e0e8ba",
-    "sha256": "c3fda3539475ec301e441ce780b039dda322ce05c768ae33ea045f73214eb8dc"
+    "pack_hash": "0x20068401",
+    "crc32": "0x56083b81",
+    "sha256": "01840620c59bf5311bf458bc2a6df53ccbba4dd72b8ffc7e2dc6289ba582a4e7"
   }
 }

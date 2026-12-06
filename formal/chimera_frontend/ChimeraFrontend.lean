@@ -613,4 +613,603 @@ theorem wasm_br_table_16_and_17_accepted :
     scanBrTable ([0x0e, 0x0e] ++ List.replicate 15 0x00) = some 17 := by decide
 
 end Pack
+
+/-!
+## Wave 25 Chimera-Omni Mechanized Metatheory
+
+Formal bit-level and architectural soundness proofs for the six orthogonal Wave 25
+`Chimera-Omni` hardware primitives:
+1. Unified 8-bit checkpointed `parse_ustate_q[7:0]` 4-mode state machine (`PRED_SHIFT`,
+   `DEFER_BR_1`, `PREFIX_SCALE`, `HDR_STATE`) and O(1) checkpoint/rollback isomorphism;
+2. `(PC, sp, parse_ustate)` `Chimera-DµC` non-aliasing & post-fold semantic soundness;
+3. `VReg-Window` (`v0..15 -> x8..x23`, `Temp_Acc = x24`, `v16..255 -> Tile-L0`) bijection
+   and 8-byte aligned frame-slot isolation;
+4. `UOP_TAG_GUARD_EQ` and `UOP_SHAPE_IC_GUARD` non-bypassability & exact guest `PC_k` deopt;
+5. `USEQ_LOOP_BOUNDED` (`I16`, `≤ 16` steps) termination & `I08` packet-end truncation safety.
+-/
+namespace Omni
+
+-- =============================================================================
+-- 1. `parse_ustate_q[7:0]` 4-Mode Soundness & Checkpoint Isomorphism
+-- =============================================================================
+
+/-- Mode A (`PRED_SHIFT` / Thumb-2 `IT` block): one accepted instruction advances
+    `mask[3:0] <= {mask[2:0], 1'b0}` and propagates `mask[3]` into `cond[0]`,
+    clearing `parse_ustate_q` to `0` once `mask[3:0]` becomes `0`. -/
+def predShiftStep (u : BitVec 8) : BitVec 8 :=
+  let mask4 := u.toNat % 16
+  if mask4 = 0 then 0
+  else
+    let newMask := (mask4 * 2) % 16
+    if newMask = 0 then 0
+    else
+      let condHi := (u.toNat / 32) * 32
+      let cond0  := (mask4 / 8) % 2
+      BitVec.ofNat 8 (condHi + cond0 * 16 + newMask)
+
+def predShiftN : Nat → BitVec 8 → BitVec 8
+  | 0, u => u
+  | k + 1, u => predShiftN k (predShiftStep u)
+
+/-- Every 8-bit `PRED_SHIFT` state (all 256 bit patterns) unconditionally drains to `0`
+    in at most 4 accepted instructions (`IT` block bound). -/
+theorem ustate_pred_shift_terminates_le4 (u : BitVec 8) :
+    predShiftN 4 u = 0 := by
+  revert u
+  decide
+
+/-- Exact IT-block length characterization: 1-op (`mask=8`), 2-op (`mask=4/12`),
+    3-op (`mask=2/6/10/14`), and 4-op (`odd mask`) drain at their exact step count. -/
+theorem ustate_pred_shift_exact_block_lengths (cond : Fin 16) :
+    let u1 : BitVec 8 := BitVec.ofNat 8 (cond.val * 16 + 0b1000)
+    let u2 : BitVec 8 := BitVec.ofNat 8 (cond.val * 16 + 0b0100)
+    let u3 : BitVec 8 := BitVec.ofNat 8 (cond.val * 16 + 0b0010)
+    let u4 : BitVec 8 := BitVec.ofNat 8 (cond.val * 16 + 0b0001)
+    predShiftN 1 u1 = 0 ∧
+    predShiftN 1 u2 ≠ 0 ∧ predShiftN 2 u2 = 0 ∧
+    predShiftN 2 u3 ≠ 0 ∧ predShiftN 3 u3 = 0 ∧
+    predShiftN 3 u4 ≠ 0 ∧ predShiftN 4 u4 = 0 := by
+  revert cond
+  decide
+
+/-- 4-slot O(1) checkpoint bank for `parse_ustate_q[7:0]` (matching `CKPT_N = 4`). -/
+structure UStateCkptBank where
+  spec : BitVec 8
+  arch : BitVec 8
+  ckpt : Fin 4 → BitVec 8
+
+def saveUStateCkpt (s : UStateCkptBank) (id : Fin 4) : UStateCkptBank :=
+  { s with ckpt := fun j => if j = id then s.spec else s.ckpt j }
+
+def applySpecSteps (s : UStateCkptBank) (steps : List (BitVec 8 → BitVec 8)) : UStateCkptBank :=
+  { s with spec := steps.foldl (fun acc f => f acc) s.spec }
+
+def rollbackUStateToCkpt (s : UStateCkptBank) (id : Fin 4) : UStateCkptBank :=
+  { s with spec := s.ckpt id }
+
+def rollbackUStateToArch (s : UStateCkptBank) : UStateCkptBank :=
+  { s with spec := s.arch }
+
+/-- Checkpoint/rollback isomorphism: saving checkpoint `id`, advancing through ANY
+    arbitrary sequence of mid-`IT` / prefix / delay-slot speculative transitions,
+    and rolling back to `id` (or to `arch` on exception) restores the exact saved
+    `parse_ustate_q` value without loss. -/
+theorem ustate_ckpt_rollback_isomorphism
+    (s : UStateCkptBank) (id : Fin 4) (steps : List (BitVec 8 → BitVec 8)) :
+    (rollbackUStateToCkpt (applySpecSteps (saveUStateCkpt s id) steps) id).spec = s.spec ∧
+    (rollbackUStateToArch (applySpecSteps s steps)).spec = s.arch := by
+  simp [rollbackUStateToCkpt, rollbackUStateToArch, applySpecSteps, saveUStateCkpt]
+
+/-- Mode B (`DEFER_BR_1` / MIPS64 1-slot branch delay): atomic `{branch, delay_slot}`
+    macro execution vs precise `EPC = br_pc` recovery on delay-slot fault. -/
+structure DeferBrOutcome where
+  archRegs : Fin 32 → BitVec 64
+  nextPc : BitVec 64
+  ustate : BitVec 8
+  deferActive : Bool
+  trapCause : Option Nat
+  trapEpc : Option (BitVec 64)
+
+def execDeferBrMacro
+    (regs : Fin 32 → BitVec 64)
+    (brPc deferTgt : BitVec 64)
+    (brTaken : Bool)
+    (slotUpdate : (Fin 32 → BitVec 64) → (Fin 32 → BitVec 64))
+    (slotFault : Option Nat) : DeferBrOutcome :=
+  match slotFault with
+  | some cause =>
+    -- AtomicMacro rollback: zero partial commit of branch redirect or delay-slot write;
+    -- exact architectural EPC = brPc and deferred ustate cleared on trap entry.
+    { archRegs := regs, nextPc := brPc, ustate := 0, deferActive := false,
+      trapCause := some cause, trapEpc := some brPc }
+  | none =>
+    -- Atomic commit of delay-slot effect followed by deferred branch redirect.
+    { archRegs := slotUpdate regs,
+      nextPc := if brTaken then deferTgt else brPc + 8,
+      ustate := 0, deferActive := false,
+      trapCause := none, trapEpc := none }
+
+/-- Mode B soundness: fault-free `{branch, delay_slot}` matches exact architectural
+    delay-slot commit & target selection while clearing `ustate`; any delay-slot fault
+    leaves architectural registers invariant and reports exact `EPC = brPc`. -/
+theorem ustate_defer_br1_atomic_equiv_and_fault_epc
+    (regs : Fin 32 → BitVec 64) (brPc deferTgt : BitVec 64) (brTaken : Bool)
+    (slotUpdate : (Fin 32 → BitVec 64) → (Fin 32 → BitVec 64)) (cause : Nat) :
+    let okRes := execDeferBrMacro regs brPc deferTgt brTaken slotUpdate none
+    let fltRes := execDeferBrMacro regs brPc deferTgt brTaken slotUpdate (some cause)
+    (okRes.archRegs = slotUpdate regs ∧
+     okRes.nextPc = (if brTaken then deferTgt else brPc + 8) ∧
+     okRes.ustate = 0 ∧ okRes.deferActive = false ∧ okRes.trapCause = none) ∧
+    (fltRes.archRegs = regs ∧
+     fltRes.nextPc = brPc ∧
+     fltRes.ustate = 0 ∧ fltRes.deferActive = false ∧
+     fltRes.trapCause = some cause ∧ fltRes.trapEpc = some brPc) := by
+  simp [execDeferBrMacro]
+
+/-- Mode C (`PREFIX_SCALE` — x86/JVM `wide`/V8 `Wide`/`ExtraWide`) & Mode D (`HDR_STATE` — P4). -/
+def prefixScaleFactor (ustate : BitVec 8) : Nat :=
+  match ustate.toNat % 4 with
+  | 0 => 1
+  | 1 => 2
+  | 2 => 4
+  | _ => 8
+
+def consumePrefixScale (ustate : BitVec 8) (baseBytes : Nat) : Nat × BitVec 8 :=
+  (baseBytes * prefixScaleFactor ustate, 0)
+
+def p4HdrTransition (state : BitVec 8) (proto : BitVec 16) : BitVec 8 :=
+  if state == 0x3F || state == 0xFF then state
+  else if state == 0x00 then
+    if proto == 0x0800 then 0x10      -- IPv4
+    else if proto == 0x8100 then 0x11 -- 802.1Q VLAN
+    else if proto == 0x86DD then 0x12 -- IPv6
+    else if proto == 0x8847 then 0x13 -- MPLS
+    else 0xFF                         -- Reject
+  else if state == 0x11 then
+    if proto == 0x0800 then 0x10
+    else if proto == 0x86DD then 0x12
+    else 0xFF
+  else if state == 0x10 || state == 0x12 then
+    if proto == 17 then 0x20          -- UDP
+    else if proto == 6 then 0x21      -- TCP
+    else if proto == 43 then 0x18     -- SRv6
+    else 0xFF
+  else if state == 0x18 then
+    if proto == 6 then 0x21
+    else if proto == 17 then 0x20
+    else 0xFF
+  else if state == 0x20 || state == 0x21 then
+    0x3F                              -- HDR_ACCEPT
+  else
+    0xFF
+
+/-- Mode C (`PREFIX_SCALE`) strictly scales operands by `1x/2x/4x/8x` and resets `ustate`
+    to `0`; Mode D (`HDR_STATE`) has absorbing `HDR_ACCEPT (0x3F)` / `HDR_REJECT (0xFF)`
+    states and deterministically parses ETH->VLAN->IPv6->UDP->Accept & ETH->IPv6->SRv6->TCP->Accept. -/
+theorem ustate_mode_cd_deterministic_and_bounded (u : BitVec 8) (baseBytes : Nat)
+    (proto : BitVec 16) :
+    let (scaled, uNext) := consumePrefixScale u baseBytes
+    baseBytes ≤ scaled ∧ scaled ≤ 8 * baseBytes ∧ uNext = 0 ∧
+    p4HdrTransition 0x3F proto = 0x3F ∧
+    p4HdrTransition 0xFF proto = 0xFF ∧
+    p4HdrTransition (p4HdrTransition (p4HdrTransition (p4HdrTransition 0x00 0x8100) 0x86DD) 17) 0 = 0x3F ∧
+    p4HdrTransition (p4HdrTransition (p4HdrTransition (p4HdrTransition 0x00 0x86DD) 43) 6) 0 = 0x3F := by
+  have hsf : 1 ≤ prefixScaleFactor u ∧ prefixScaleFactor u ≤ 8 := by
+    revert u; decide
+  refine ⟨?_, ?_, rfl, by simp [p4HdrTransition], by simp [p4HdrTransition], by decide, by decide⟩
+  · simpa [consumePrefixScale] using Nat.le_mul_of_pos_right baseBytes (by omega : 0 < prefixScaleFactor u)
+  · calc baseBytes * prefixScaleFactor u ≤ baseBytes * 8 := Nat.mul_le_mul_left baseBytes hsf.2
+      _ = 8 * baseBytes := Nat.mul_comm baseBytes 8
+
+-- =============================================================================
+-- 2. `(PC, sp, parse_ustate)` `Chimera-DµC` Lookup Soundness Theorem
+-- =============================================================================
+
+/-- Full `Chimera-DµC` lookup tag key (includes `parse_ustate` alongside `pc`, `sp`,
+    `mode`, `vmid`, and `asid`). -/
+structure DucKey where
+  pc : BitVec 64
+  sp : Fin 17
+  ustate : BitVec 8
+  mode : BitVec 8
+  vmid : BitVec 8
+  asid : BitVec 16
+  deriving DecidableEq, Repr
+
+structure DucEntry (State : Type) where
+  valid : Bool
+  key : DucKey
+  exitSp : Fin 17
+  exitUstate : BitVec 8
+  sem : State → State
+
+def ducEntryMatches {State : Type} (q : DucKey) (e : DucEntry State) : Bool :=
+  e.valid && (e.key == q)
+
+def ducLookup {State : Type} (q : DucKey) : List (DucEntry State) → Option (DucEntry State)
+  | [] => none
+  | e :: rest => if ducEntryMatches q e then some e else ducLookup q rest
+
+/-- Two `Chimera-DµC` keys at the exact same guest `PC`, `sp`, `mode`, `vmid`, and `asid`
+    but different `parse_ustate` NEVER alias, so an entry cached under `u1` can never
+    satisfy a lookup under `u2 ≠ u1`. -/
+theorem duc_distinct_ustate_never_aliases {State : Type}
+    (pc : BitVec 64) (sp : Fin 17) (u1 u2 mode vmid : BitVec 8) (asid : BitVec 16)
+    (hne : u1 ≠ u2) (e : DucEntry State)
+    (he : e.key = { pc := pc, sp := sp, ustate := u1, mode := mode, vmid := vmid, asid := asid }) :
+    let q : DucKey := { pc := pc, sp := sp, ustate := u2, mode := mode, vmid := vmid, asid := asid }
+    ducEntryMatches q e = false := by
+  intro q
+  simp only [ducEntryMatches, he, Bool.and_eq_false_iff, beq_eq_false_iff_ne]
+  right
+  intro heq
+  exact hne (congrArg DucKey.ustate heq)
+
+/-- Well-formedness invariant: every valid `Chimera-DµC` entry carries the exact post-fold
+    superblock semantics `coldEval` for its own `(PC, sp, parse_ustate)` key. -/
+def ducCacheSound {State : Type}
+    (coldEval : DucKey → (State → State) × Fin 17 × BitVec 8)
+    (cache : List (DucEntry State)) : Prop :=
+  ∀ e ∈ cache, e.valid = true →
+    e.sem = (coldEval e.key).1 ∧
+    e.exitSp = (coldEval e.key).2.1 ∧
+    e.exitUstate = (coldEval e.key).2.2
+
+/-- `Chimera-DµC` lookup soundness: whenever a lookup on a sound cache hits for query `q`,
+    the returned entry matches `q` (exact `PC`, `sp`, `parse_ustate`, `mode`, `vmid`, `asid`)
+    and produces the exact post-fold semantics and exit `(sp, ustate)` of the cold path. -/
+theorem duc_lookup_soundness {State : Type}
+    (coldEval : DucKey → (State → State) × Fin 17 × BitVec 8)
+    (cache : List (DucEntry State)) (q : DucKey) (e : DucEntry State)
+    (hsound : ducCacheSound coldEval cache)
+    (hhit : ducLookup q cache = some e) :
+    e.valid = true ∧ e.key = q ∧
+    e.sem = (coldEval q).1 ∧
+    e.exitSp = (coldEval q).2.1 ∧
+    e.exitUstate = (coldEval q).2.2 := by
+  induction cache with
+  | nil => simp [ducLookup] at hhit
+  | cons hd tl ih =>
+    simp only [ducLookup] at hhit
+    cases hm : ducEntryMatches q hd with
+    | true =>
+      rw [hm] at hhit
+      simp only [ite_true, Option.some.injEq] at hhit
+      subst hhit
+      simp only [ducEntryMatches, Bool.and_eq_true, beq_iff_eq] at hm
+      rcases hm with ⟨hv, hkey⟩
+      have hspec := hsound hd (List.Mem.head tl) hv
+      rw [hkey] at hspec
+      exact ⟨hv, hkey, hspec⟩
+    | false =>
+      rw [hm] at hhit
+      simp only [Bool.false_eq_true, ite_false] at hhit
+      have htl : ducCacheSound coldEval tl :=
+        fun x hx hv => hsound x (List.Mem.tail hd hx) hv
+      exact ih htl hhit
+
+-- =============================================================================
+-- 3. `VReg-Window` Bijection & Frame Isolation Theorem
+-- =============================================================================
+
+/-- Target location mapped by Stage-2 `VReg-Window` for `v_idx ∈ 0..255`:
+    - `v_idx < 16`  -> physical GPR `x8..x23` (`0` cycle, disjoint from `x0..x7` and `Temp_Acc = x24`)
+    - `v_idx ≥ 16`  -> 8-byte aligned `Tile-L0` frame slot `[frameBase + 8 * v_idx]`. -/
+inductive VRegTarget where
+  | prf (reg : Fin 32)
+  | tileL0 (addr : BitVec 64)
+  deriving DecidableEq, Repr
+
+def tempAccReg : Fin 32 := ⟨24, by decide⟩
+
+def mapVRegWindow (frameBase : BitVec 64) (vIdx : Fin 256) : VRegTarget :=
+  if h : vIdx.val < 16 then
+    .prf ⟨8 + vIdx.val, by omega⟩
+  else
+    .tileL0 (frameBase + BitVec.ofNat 64 (8 * vIdx.val))
+
+/-- Hot window (`v_idx < 16`) maps injectively into `x8..x23`, strictly disjoint from
+    reserved `x0..x7` and `Temp_Acc = x24` (and `x25..x31`). -/
+theorem vreg_window_hot16_injective_and_disjoint (frameBase : BitVec 64) :
+    (∀ a : Fin 256, a.val < 16 →
+      ∃ r : Fin 32, mapVRegWindow frameBase a = .prf r ∧
+        8 ≤ r.val ∧ r.val ≤ 23 ∧ r ≠ tempAccReg) ∧
+    (∀ a b : Fin 256, a.val < 16 → b.val < 16 →
+      mapVRegWindow frameBase a = mapVRegWindow frameBase b → a = b) := by
+  constructor
+  · intro a ha
+    refine ⟨⟨8 + a.val, by omega⟩, ?_, by dsimp; omega, by dsimp; omega, ?_⟩
+    · simp [mapVRegWindow, ha]
+    · intro heq
+      have hv := congrArg Fin.val heq
+      simp [tempAccReg] at hv
+      omega
+  · intro a b ha hb heq
+    simp [mapVRegWindow, ha, hb] at heq
+    exact Fin.ext (by omega)
+
+/-- Spill tier (`v_idx ≥ 16`) maps injectively into distinct 8-byte aligned `Tile-L0`
+    addresses `[frameBase + 8 * v_idx]` with strictly non-overlapping 8-byte slots. -/
+theorem vreg_window_spill_aligned_and_non_overlapping
+    (frameBase : BitVec 64)
+    (hAlign : frameBase.toNat % 8 = 0)
+    (hNoWrap : frameBase.toNat + 2048 < 2 ^ 64) :
+    (∀ a : Fin 256, 16 ≤ a.val →
+      ∃ addr : BitVec 64, mapVRegWindow frameBase a = .tileL0 addr ∧
+        addr.toNat = frameBase.toNat + 8 * a.val ∧
+        addr.toNat % 8 = 0) ∧
+    (∀ a b : Fin 256, 16 ≤ a.val → 16 ≤ b.val → a ≠ b →
+      ∀ addrA addrB : BitVec 64,
+        mapVRegWindow frameBase a = .tileL0 addrA →
+        mapVRegWindow frameBase b = .tileL0 addrB →
+        addrA.toNat + 8 ≤ addrB.toNat ∨ addrB.toNat + 8 ≤ addrA.toNat) := by
+  have hAddrVal : ∀ x : Fin 256, (frameBase + BitVec.ofNat 64 (8 * x.val)).toNat = frameBase.toNat + 8 * x.val := by
+    intro x
+    have hx := x.isLt
+    rw [BitVec.toNat_add, BitVec.toNat_ofNat]
+    have h1 : 8 * x.val < 2 ^ 64 := by omega
+    rw [Nat.mod_eq_of_lt h1]
+    exact Nat.mod_eq_of_lt (by omega)
+  constructor
+  · intro a ha
+    have hnot : ¬ a.val < 16 := by omega
+    refine ⟨frameBase + BitVec.ofNat 64 (8 * a.val), ?_, hAddrVal a, ?_⟩
+    · simp [mapVRegWindow, hnot]
+    · rw [hAddrVal a]
+      omega
+  · intro a b ha hb hne addrA addrB hA hB
+    have hna : ¬ a.val < 16 := by omega
+    have hnb : ¬ b.val < 16 := by omega
+    simp [mapVRegWindow, hna] at hA
+    simp [mapVRegWindow, hnb] at hB
+    subst hA; subst hB
+    rw [hAddrVal a, hAddrVal b]
+    have hneVal : a.val ≠ b.val := fun h => hne (Fin.ext h)
+    omega
+
+/-- Global bijection/injectivity of `VReg-Window` across all 256 virtual registers
+    for ANY 64-bit frame base (even mod `2^64`): no hot register ever collides with
+    a `Tile-L0` spill slot and no two distinct virtual registers share a target. -/
+theorem vreg_window_global_injective
+    (frameBase : BitVec 64)
+    (a b : Fin 256)
+    (heq : mapVRegWindow frameBase a = mapVRegWindow frameBase b) :
+    a = b := by
+  by_cases ha : a.val < 16 <;> by_cases hb : b.val < 16
+  · simp [mapVRegWindow, ha, hb] at heq
+    exact Fin.ext (by omega)
+  · simp [mapVRegWindow, ha, hb] at heq
+  · simp [mapVRegWindow, ha, hb] at heq
+  · simp [mapVRegWindow, ha, hb] at heq
+    have haLt := a.isLt
+    have hbLt := b.isLt
+    have hNat := congrArg BitVec.toNat heq
+    simp only [BitVec.toNat_ofNat] at hNat
+    rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)] at hNat
+    exact Fin.ext (by omega)
+
+-- =============================================================================
+-- 4. `UOP_TAG_GUARD_EQ` & `UOP_SHAPE_IC_GUARD` Non-Bypassability Theorem
+-- =============================================================================
+
+structure GuardArchState where
+  pc : BitVec 64
+  gpr : Fin 32 → BitVec 64
+  mem : BitVec 64 → BitVec 64
+  sqReleased : Nat
+  deoptCause : Option Nat
+  deoptTval : Option Nat
+  deoptEpc : Option (BitVec 64)
+
+def evalTagGuardEq (rs1Val maskImm expectImm : BitVec 64) : Bool :=
+  (rs1Val &&& maskImm) == expectImm
+
+def evalShapeIcGuard (mem : BitVec 64 → BitVec 64) (objPtr shapeOff expectShape : BitVec 64) : Bool :=
+  mem (objPtr + shapeOff) == expectShape
+
+def execGuardedAtomicMacro
+    (s : GuardArchState)
+    (guestPcK : BitVec 64)
+    (guardPass : Bool)
+    (deoptId : Nat)
+    (bodyCommit : GuardArchState → GuardArchState) : GuardArchState :=
+  if guardPass then
+    let s' := bodyCommit s
+    { s' with deoptCause := none, deoptTval := none, deoptEpc := none }
+  else
+    -- Non-bypassable ROB-head deoptimization: zero GPR write, zero memory write,
+    -- zero store-queue release, exact guest PC_k in sepc, scause=22, stval=deopt_id.
+    { s with deoptCause := some 22, deoptTval := some deoptId, deoptEpc := some guestPcK }
+
+/-- `UOP_TAG_GUARD_EQ` non-bypassability: whenever `(rs1 & mask_imm) ≠ expect_imm`,
+    committed GPRs, architectural memory, and store-queue release counter remain
+    strictly invariant (zero speculative leak) and deopt reports `scause = 22`,
+    `stval = deoptId`, `sepc = guestPcK`. -/
+theorem tag_guard_eq_non_bypassable
+    (s : GuardArchState) (guestPcK rs1Val maskImm expectImm : BitVec 64)
+    (deoptId : Nat) (bodyCommit : GuardArchState → GuardArchState)
+    (hFail : (rs1Val &&& maskImm) ≠ expectImm) :
+    let out := execGuardedAtomicMacro s guestPcK (evalTagGuardEq rs1Val maskImm expectImm) deoptId bodyCommit
+    out.gpr = s.gpr ∧ out.mem = s.mem ∧ out.sqReleased = s.sqReleased ∧ out.pc = s.pc ∧
+    out.deoptCause = some 22 ∧ out.deoptTval = some deoptId ∧ out.deoptEpc = some guestPcK := by
+  have hFalse : evalTagGuardEq rs1Val maskImm expectImm = false := by
+    simp [evalTagGuardEq, hFail]
+  simp [execGuardedAtomicMacro, hFalse]
+
+/-- `UOP_SHAPE_IC_GUARD` non-bypassability & pass soundness: if `mem[obj + shape_off] ≠ expect_shape`,
+    all committed architectural state and store-queue release remain strictly invariant with
+    exact deopt `scause = 22, sepc = guestPcK`; if equal, the body commits cleanly with no trap. -/
+theorem shape_ic_guard_non_bypassable_and_pass_sound
+    (s : GuardArchState) (guestPcK objPtr shapeOff expectShape : BitVec 64)
+    (deoptId : Nat) (bodyCommit : GuardArchState → GuardArchState) :
+    (s.mem (objPtr + shapeOff) ≠ expectShape →
+      let out := execGuardedAtomicMacro s guestPcK (evalShapeIcGuard s.mem objPtr shapeOff expectShape) deoptId bodyCommit
+      out.gpr = s.gpr ∧ out.mem = s.mem ∧ out.sqReleased = s.sqReleased ∧ out.pc = s.pc ∧
+      out.deoptCause = some 22 ∧ out.deoptTval = some deoptId ∧ out.deoptEpc = some guestPcK) ∧
+    (s.mem (objPtr + shapeOff) = expectShape →
+      let out := execGuardedAtomicMacro s guestPcK (evalShapeIcGuard s.mem objPtr shapeOff expectShape) deoptId bodyCommit
+      out.gpr = (bodyCommit s).gpr ∧ out.mem = (bodyCommit s).mem ∧
+      out.sqReleased = (bodyCommit s).sqReleased ∧ out.deoptCause = none) := by
+  constructor
+  · intro hFail
+    have hFalse : evalShapeIcGuard s.mem objPtr shapeOff expectShape = false := by
+      simp [evalShapeIcGuard, hFail]
+    simp [execGuardedAtomicMacro, hFalse]
+  · intro hOk
+    have hTrue : evalShapeIcGuard s.mem objPtr shapeOff expectShape = true := by
+      simp [evalShapeIcGuard, hOk]
+    simp [execGuardedAtomicMacro, hTrue]
+
+-- =============================================================================
+-- 5. `USEQ_LOOP_BOUNDED` Termination (`I16`) & `I08` Packet-End Truncation Safety
+-- =============================================================================
+
+/-- One step of the 16-bit register-list `ctz` bit-scanner (`loop_bitmask`): clears the
+    lowest set bit `mask &&& (mask - 1)`. -/
+def clearLowestBit (m : Nat) : Nat :=
+  if m = 0 then 0 else m &&& (m - 1)
+
+def bitmaskScanN : Nat → Nat → Nat
+  | 0, m => m
+  | k + 1, m => bitmaskScanN k (clearLowestBit m)
+
+/-- Bitwise count of set bits in the low `w` bits of `m`. -/
+def popcountW : Nat → Nat → Nat
+  | 0, _ => 0
+  | w + 1, m => (m % 2) + popcountW w (m / 2)
+
+private theorem popcountW_zero_iff (w m : Nat) (hLt : m < 2 ^ w) :
+    popcountW w m = 0 ↔ m = 0 := by
+  induction w generalizing m with
+  | zero =>
+    simp [popcountW]
+    omega
+  | succ w ih =>
+    simp only [popcountW]
+    have hHalf : m / 2 < 2 ^ w := by
+      rw [Nat.pow_succ] at hLt
+      omega
+    have hih := ih (m / 2) hHalf
+    constructor
+    · intro h
+      have h0 : m % 2 = 0 := by omega
+      have h1 : popcountW w (m / 2) = 0 := by omega
+      have h2 : m / 2 = 0 := hih.mp h1
+      omega
+    · intro hm
+      subst hm
+      simp [hih.mpr rfl]
+
+private theorem clearLowestBit_popcount_lt (w m : Nat) (hPos : 0 < m) (hLt : m < 2 ^ w) :
+    popcountW w (m &&& (m - 1)) + 1 = popcountW w m ∧ (m &&& (m - 1)) < 2 ^ w := by
+  induction w generalizing m with
+  | zero =>
+    simp at hLt; omega
+  | succ w ih =>
+    have hHalfLt : m / 2 < 2 ^ w := by rw [Nat.pow_succ] at hLt; omega
+    by_cases hOdd : m % 2 = 1
+    · have hSub : (m - 1) / 2 = m / 2 := by omega
+      have hSubMod : (m - 1) % 2 = 0 := by omega
+      have hAndMod : (m &&& (m - 1)) % 2 = 0 := by
+        rw [Nat.and_mod_two_pow (n := 1)]
+        simp [hOdd, hSubMod]
+      have hAndDiv : (m &&& (m - 1)) / 2 = m / 2 := by
+        rw [Nat.and_div_two_pow (n := 1)]
+        simp [hSub, Nat.and_self]
+      constructor
+      · simp only [popcountW, hAndMod, hAndDiv, hOdd]
+        omega
+      · rw [Nat.pow_succ]; omega
+    · have hEven : m % 2 = 0 := by omega
+      have hHalfPos : 0 < m / 2 := by omega
+      have hSubDiv : (m - 1) / 2 = m / 2 - 1 := by omega
+      have hSubMod : (m - 1) % 2 = 1 := by omega
+      have hAndMod : (m &&& (m - 1)) % 2 = 0 := by
+        rw [Nat.and_mod_two_pow (n := 1)]
+        simp [hEven, hSubMod]
+      have hAndDiv : (m &&& (m - 1)) / 2 = (m / 2) &&& (m / 2 - 1) := by
+        rw [Nat.and_div_two_pow (n := 1)]
+        simp [hSubDiv]
+      have hRec := ih (m / 2) hHalfPos hHalfLt
+      constructor
+      · simp only [popcountW, hAndMod, hAndDiv, hEven]
+        omega
+      · rw [Nat.pow_succ]; omega
+
+private theorem popcountW_le_w (w m : Nat) : popcountW w m ≤ w := by
+  induction w generalizing m with
+  | zero => simp [popcountW]
+  | succ w ih =>
+    simp only [popcountW]
+    have := ih (m / 2)
+    omega
+
+private theorem bitmaskScanN_terminates_by_popcount (k w m : Nat) (hLt : m < 2 ^ w)
+    (hFuel : popcountW w m ≤ k) : bitmaskScanN k m = 0 := by
+  induction k generalizing m with
+  | zero =>
+    have hp0 : popcountW w m = 0 := by omega
+    exact (popcountW_zero_iff w m hLt).mp hp0
+  | succ k ih =>
+    by_cases hm : m = 0
+    · subst hm
+      simp [bitmaskScanN, clearLowestBit]
+      exact ih 0 hLt (by rw [(popcountW_zero_iff w 0 hLt).mpr rfl]; omega)
+    · have hPos : 0 < m := by omega
+      have hStep := clearLowestBit_popcount_lt w m hPos hLt
+      simp only [bitmaskScanN, clearLowestBit, hm, ite_false]
+      exact ih (m &&& (m - 1)) hStep.2 (by omega)
+
+/-- Bounded `loop_tile_mac` hardware micro-sequencer step count (clamped to `1..16`). -/
+def tileMacBoundedSteps (reqIters : Nat) : Nat :=
+  min reqIters 16
+
+/-- `I16` `USEQ_LOOP_BOUNDED` termination theorem:
+    1. Every 16-bit `loop_bitmask` register mask (`0..65535`, e.g., Thumb-2 `PUSH/POP/LDM/STM`)
+       unconditionally drains to `0` in `≤ 16` steps;
+    2. Every `loop_tile_mac` micro-sequence terminates in `≤ 16` steps. -/
+theorem useq_loop_bounded_terminates_le16 (mask : BitVec 16) (tileIters : Nat) :
+    bitmaskScanN 16 mask.toNat = 0 ∧ tileMacBoundedSteps tileIters ≤ 16 := by
+  constructor
+  · exact bitmaskScanN_terminates_by_popcount 16 16 mask.toNat mask.isLt (popcountW_le_w 16 mask.toNat)
+  · exact Nat.min_le_right tileIters 16
+
+/-- `I08` Packet-buffer mode (`pkt_buf_mode_en = 1`): visible window bytes are capped
+    simultaneously by the 16-byte fetch window AND remaining `pktLen - pktOffset`. -/
+def pktVisibleBytes (pktLen pktOffset : Nat) : Nat :=
+  min 16 (pktLen - pktOffset)
+
+def pktExtractChecked (pktLen pktOffset readOff readLen : Nat) : Option (Nat × Nat) :=
+  if 0 < readLen ∧ readOff + readLen ≤ pktVisibleBytes pktLen pktOffset then
+    some (pktOffset + readOff, readLen)
+  else
+    none
+
+/-- `I08` Packet-End Truncation Safety Theorem:
+    1. Every accepted packet-mode field extraction strictly satisfies `start + len ≤ pktLen`
+       and `readOff + len ≤ 16` (zero out-of-bounds read past packet end or fetch window);
+    2. Any extraction demanding bytes past `pktLen` fails closed (`none` -> `FAULT_PARSE_TRUNCATED`). -/
+theorem i08_packet_end_truncation_safety
+    (pktLen pktOffset readOff readLen : Nat) :
+    (∀ start len, pktExtractChecked pktLen pktOffset readOff readLen = some (start, len) →
+      start + len ≤ pktLen ∧ readOff + len ≤ 16 ∧ 0 < len) ∧
+    (pktLen < pktOffset + readOff + readLen →
+      pktExtractChecked pktLen pktOffset readOff readLen = none) := by
+  constructor
+  · intro start len hSome
+    simp only [pktExtractChecked, pktVisibleBytes] at hSome
+    split at hSome
+    · rename_i hCond
+      simp only [Option.some.injEq, Prod.mk.injEq] at hSome
+      rcases hSome with ⟨rfl, rfl⟩
+      omega
+    · contradiction
+  · intro hOob
+    simp only [pktExtractChecked, pktVisibleBytes]
+    split
+    · rename_i hCond
+      omega
+    · rfl
+
+end Omni
 end ChimeraFrontend
