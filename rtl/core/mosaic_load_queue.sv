@@ -221,6 +221,7 @@ module mosaic_load_queue #(
     logic [XLEN-1:0]   lane_data;
     fwd_src_t          lane_src;
     logic              older_unk;
+    logic              older_sq;
     logic              sq_q_blk;
   } l1_iss_t;
 
@@ -261,10 +262,11 @@ module mosaic_load_queue #(
   mosaic_uop_pkg::uop_id_t     prev_sq_id0_q, prev_sq_id0_d;
   logic [SQ_ENTRIES-1:0]       prev_sq_unk_q, prev_sq_unk_d;
   logic [SQ_CNT_W-1:0]         prev_sq_cnt_q, prev_sq_cnt_d;
-  logic                        prev_atomic_v_q, prev_spec_en_q;
+  logic                        prev_atomic_v_q, prev_spec_en_q, prev_va_guard_q;
   logic [11:0]                 prev_sq_ahash_q [0:SQ_ENTRIES-1];
 
   // L0 issue & STLF signals
+  logic               va_synonym_guard_c;
   logic               l0_iss0_v_c, l0_iss1_v_c;
   logic [IDX_W-1:0]   l0_iss0_pidx_c, l0_iss1_pidx_c;
   logic [XLEN-1:0]    l0_iss0_addr_c;
@@ -273,10 +275,22 @@ module mosaic_load_queue #(
   logic [XLEN-1:0]    l0_lane_data0_c, l0_lane_data1_c;
   fwd_src_t           l0_lane_src0_c, l0_lane_src1_c;
   logic               l0_older_unk0_c, l0_older_unk1_c;
+  logic               l0_older_sq0_c, l0_older_sq1_c;
+  logic               l0_va_blk0_c, l0_va_blk1_c;
   logic               l0_fast_en_c, l0_fast0_c, l0_fast1_c;
   logic               l0_blocked0_c, l0_blocked1_c;
   logic               l0_can_enter0_c, l0_can_enter1_c;
   l1_iss_t            l0_iss0_pack_c, l0_iss1_pack_c;
+
+  // P0-2 VA-synonym paging guard: when address translation/paging disables
+  // fast VA-based SQ forwarding (`fast_sq_fwd_ok_i == 0` under integrated core
+  // execution where `fast_lq_en_i`, `use_rob_age_i`, or `ooo_wb_en_i` is
+  // asserted), block load issue past ANY older uncommitted/undrained store in
+  // `u_sq` so VA1 != VA2 synonyms mapping to the same PA can never read stale
+  // pre-store memory! Bare-metal mode (`fast_sq_fwd_ok_i == 1`) and standalone
+  // VA-only LQ unit harnesses (`fast_lq_en_i == 0 && use_rob_age_i == 0 &&
+  // ooo_wb_en_i == 0`) see zero overhead.
+  assign va_synonym_guard_c = !fast_sq_fwd_ok_i && (fast_lq_en_i || use_rob_age_i || ooo_wb_en_i);
 
   // L1 issue / response / snoop signals
   logic               sq_head_moved_c, snoop_hold_c;
@@ -971,7 +985,8 @@ module mosaic_load_queue #(
     l1_global_stale_c = (|snoop_viol_q) || (|sq_addr_mut_m) ||
                         (!sq_head_moved_c && (sq_count_i < prev_sq_cnt_q)) ||
                         (atomic_valid_i != prev_atomic_v_q) ||
-                        (spec_en_i != prev_spec_en_q);
+                        (spec_en_i != prev_spec_en_q) ||
+                        (va_synonym_guard_c != prev_va_guard_q);
     l1_0_stale_c      = l1_iss0_v_q && (l1_global_stale_c ||
                                         (l1_iss0_q.older_unk && (|sq_newly_res_m_c)) ||
                                         ((|l1_iss0_q.lane_fwd) && sq_head_moved_c));
@@ -1076,6 +1091,7 @@ module mosaic_load_queue #(
   always_comb begin : p_issue_stlf
     logic [SQ_ENTRIES-1:0] q_match_m, q_blk_m;
     logic [SQ_ENTRIES-1:0] unk0_m, unk1_m;
+    logic [SQ_ENTRIES-1:0] older_sq0_m, older_sq1_m;
     logic [BYTES-1:0]      ov_lane0 [0:SQ_ENTRIES-1];
     logic [BYTES-1:0]      ov_lane1 [0:SQ_ENTRIES-1];
     logic [BYTES-1:0]      lane_fwd0_m, lane_miss0_m, lane_fwd1_m, lane_miss1_m;
@@ -1124,9 +1140,11 @@ module mosaic_load_queue #(
                                    lq_dist_c[l0_iss1_pidx_c], alloc_desc_q[l0_iss1_pidx_c].id.rob_gen,
                                    alloc_desc_q[l0_iss1_pidx_c].id.uop_index);
 `endif
-      q_blk_m[j] = sq_valid_c[j] && !sq_av_c[j];
-      unk0_m[j]  = q_blk_m[j] && is_older;
-      unk1_m[j]  = q_blk_m[j] && is_older2;
+      q_blk_m[j]     = sq_valid_c[j] && !sq_av_c[j];
+      unk0_m[j]      = q_blk_m[j] && is_older;
+      unk1_m[j]      = q_blk_m[j] && is_older2;
+      older_sq0_m[j] = sq_res_raw_c[j] && is_older;
+      older_sq1_m[j] = sq_res_raw_c[j] && is_older2;
 
       q_match_m[j] = sq_valid_c[j] && sq_av_c[j] && sq_dv_c[j] && !sq_size_c[j][2] &&
                      (sq_dw_c[j] == q_dw_v) &&
@@ -1154,6 +1172,8 @@ module mosaic_load_queue #(
     q_blocked_c     = |q_blk_m;
     l0_older_unk0_c = |unk0_m;
     l0_older_unk1_c = |unk1_m;
+    l0_older_sq0_c  = |older_sq0_m;
+    l0_older_sq1_c  = |older_sq1_m;
 
     sq_pick_last(q_match_m, q_win_v, q_win_idx);
     q_valid_c = q_win_v;
@@ -1210,19 +1230,23 @@ module mosaic_load_queue #(
 `endif
   end
 
+  assign l0_va_blk0_c = va_synonym_guard_c && l0_older_sq0_c;
+  assign l0_va_blk1_c = va_synonym_guard_c && l0_older_sq1_c;
+
 `ifdef MOSAIC_LQ_MUTANT_IGNORE_BLOCK
-  assign l0_blocked0_c = |l0_lane_miss0_c;
-  assign l0_blocked1_c = |l0_lane_miss1_c;
+  assign l0_blocked0_c = (|l0_lane_miss0_c) || l0_va_blk0_c;
+  assign l0_blocked1_c = (|l0_lane_miss1_c) || l0_va_blk1_c;
 `else
-  assign l0_blocked0_c = (spec_en_i && !ctrl_q[l0_iss0_pidx_c].replayed)
+  assign l0_blocked0_c = l0_va_blk0_c || ((spec_en_i && !ctrl_q[l0_iss0_pidx_c].replayed)
       ? (|l0_lane_miss0_c)
-      : ((spec_en_i ? l0_older_unk0_c : sq_query_blocked_i) || (|l0_lane_miss0_c));
-  assign l0_blocked1_c = (spec_en_i && !ctrl_q[l0_iss1_pidx_c].replayed)
+      : ((spec_en_i ? l0_older_unk0_c : sq_query_blocked_i) || (|l0_lane_miss0_c)));
+  assign l0_blocked1_c = l0_va_blk1_c || ((spec_en_i && !ctrl_q[l0_iss1_pidx_c].replayed)
       ? (|l0_lane_miss1_c)
-      : (l0_older_unk1_c || (|l0_lane_miss1_c));
+      : (l0_older_unk1_c || (|l0_lane_miss1_c)));
 `endif
-  assign l0_can_enter0_c = l0_iss0_v_c && (!l0_blocked0_c || l0_iss0_atomic_c || l0_iss0_device_c);
-  assign l0_can_enter1_c = dual_lq_en_i && l0_iss1_v_c && !l0_blocked1_c && l0_can_enter0_c;
+  assign l0_can_enter0_c = l0_iss0_v_c && !l0_va_blk0_c &&
+                           (!l0_blocked0_c || l0_iss0_atomic_c || l0_iss0_device_c);
+  assign l0_can_enter1_c = dual_lq_en_i && l0_iss1_v_c && !l0_va_blk1_c && !l0_blocked1_c && l0_can_enter0_c;
 
   assign l0_iss0_pack_c = '{
       pidx:      l0_iss0_pidx_c,
@@ -1231,6 +1255,7 @@ module mosaic_load_queue #(
       lane_data: l0_lane_data0_c,
       lane_src:  l0_lane_src0_c,
       older_unk: l0_older_unk0_c,
+      older_sq:  l0_older_sq0_c,
       sq_q_blk:  sq_query_blocked_i
   };
   assign l0_iss1_pack_c = '{
@@ -1240,6 +1265,7 @@ module mosaic_load_queue #(
       lane_data: l0_lane_data1_c,
       lane_src:  l0_lane_src1_c,
       older_unk: l0_older_unk1_c,
+      older_sq:  l0_older_sq1_c,
       sq_q_blk:  sq_query_blocked_i
   };
   assign q_mismatch_c = sq_query_valid_i != q_valid_c || sq_query_blocked_i != q_blocked_c ||
@@ -1398,7 +1424,7 @@ module mosaic_load_queue #(
     sq_any_haz_c  = 1'b0;
     for (int unsigned j = 0; j < SQ_ENTRIES; j++) begin
       if (sq_res_raw_c[j]) begin
-        if (!sq_av_c[j] || sq_is_dev_c[j] || sq_size_c[j][2] || (|sq_raw_mask_c[j][15:8])) begin
+        if (va_synonym_guard_c || !sq_av_c[j] || sq_is_dev_c[j] || sq_size_c[j][2] || (|sq_raw_mask_c[j][15:8])) begin
           sq_any_haz_c = 1'b1;
         end else begin
           sq_dw_bloom_c[sq_dw_c[j][5:0]] = 1'b1;
@@ -1413,7 +1439,7 @@ module mosaic_load_queue #(
       default:             sqi_aligned_v = 1'b0;
     endcase
     sqi_bloom_haz_c = sq_inflight_i &&
-                      (!sq_inflight_exact_en_i || sq_inflight_blk_all_i ||
+                      (va_synonym_guard_c || !sq_inflight_exact_en_i || sq_inflight_blk_all_i ||
                        sq_inflight_size_i[2] || !sqi_aligned_v);
     if (sq_inflight_i && !sqi_bloom_haz_c) begin
       sq_dw_bloom_c[sq_inflight_pa_i[8:3]] = 1'b1;
@@ -1489,15 +1515,17 @@ module mosaic_load_queue #(
   end
 
 `ifdef MOSAIC_LQ_MUTANT_IGNORE_BLOCK
-  assign blocked_c  = !l0_fast0_c && (|missing_c);
-  assign blocked2_c = !l0_fast1_c && (|missing2_c);
+  assign blocked_c  = !l0_fast0_c && ((|missing_c)  || (va_synonym_guard_c && l1_iss0_q.older_sq));
+  assign blocked2_c = !l0_fast1_c && ((|missing2_c) || (va_synonym_guard_c && l1_iss1_q.older_sq));
 `else
-  assign blocked_c = !l0_fast0_c && ((spec_en_i && !ctrl_q[l1_iss0_q.pidx].replayed)
+  assign blocked_c = !l0_fast0_c && ((va_synonym_guard_c && l1_iss0_q.older_sq) ||
+      ((spec_en_i && !ctrl_q[l1_iss0_q.pidx].replayed)
       ? (|missing_c)
-      : ((spec_en_i ? older_addr_unknown_c : (l1_iss0_q.sq_q_blk || sq_query_blocked_i)) || (|missing_c)));
-  assign blocked2_c = !l0_fast1_c && ((spec_en_i && !ctrl_q[l1_iss1_q.pidx].replayed)
+      : ((spec_en_i ? older_addr_unknown_c : (l1_iss0_q.sq_q_blk || sq_query_blocked_i)) || (|missing_c))));
+  assign blocked2_c = !l0_fast1_c && ((va_synonym_guard_c && l1_iss1_q.older_sq) ||
+      ((spec_en_i && !ctrl_q[l1_iss1_q.pidx].replayed)
       ? (|missing2_c)
-      : (older2_addr_unknown_c || (|missing2_c)));
+      : (older2_addr_unknown_c || (|missing2_c))));
 `endif
 
   // Unified fast-SQ-fwd for both head0 and OOO slots: writes `ctrl_d.done=1` on
@@ -1553,14 +1581,14 @@ module mosaic_load_queue #(
 
   logic sq_inflight_blk_c, sq_inflight_blk2_c;
   assign sq_inflight_blk_c = !l0_fast0_c && sq_inflight_i &&
-                             (sq_inflight_blk_all_i || issue_atomic_c || issue_device_c ||
+                             (va_synonym_guard_c || sq_inflight_blk_all_i || issue_atomic_c || issue_device_c ||
                               (sq_inflight_exact_en_i
                                ? sqi_exact_ov0_c
                                : ((issue_addr_c[XLEN-1:6] == sq_inflight_pa_i[XLEN-1:6]) ||
                                   ((issue_addr_c[5:3] == 3'b111) && (|issue_addr_c[2:0]) &&
                                    (issue_addr_c[XLEN-1:6] == sqi_line_m1_c)))));
   assign sq_inflight_blk2_c = !l0_fast1_c && sq_inflight_i &&
-                              (sq_inflight_blk_all_i || issue2_atomic_c || issue2_device_c ||
+                              (va_synonym_guard_c || sq_inflight_blk_all_i || issue2_atomic_c || issue2_device_c ||
                                (sq_inflight_exact_en_i
                                 ? sqi_exact_ov1_c
                                 : ((issue2_addr_c[XLEN-1:6] == sq_inflight_pa_i[XLEN-1:6]) ||
@@ -1570,7 +1598,7 @@ module mosaic_load_queue #(
   // ------------------------------------------------ downstream memory ports
   assign req_valid_o = issue_found_c && !flush_valid_i && !pflush_valid_i && !fast_sq_fwd0_c &&
       (!blocked_c || issue_atomic_c || issue_device_c) &&
-      (offer_q || (!sq_inflight_blk_c &&
+      (offer_q || (!(va_synonym_guard_c && !l0_fast0_c && l1_iss0_q.older_sq) && !sq_inflight_blk_c &&
        (!(issue_atomic_c || issue_device_c) || (issue_phys_idx_c == head0_phys_c && o_inflight_count == '0))));
   always_comb begin : p_req0_out
     req_o         = '0;
@@ -2205,6 +2233,7 @@ module mosaic_load_queue #(
       prev_sq_cnt_q      <= '0;
       prev_atomic_v_q    <= 1'b0;
       prev_spec_en_q     <= 1'b0;
+      prev_va_guard_q    <= 1'b0;
       lq_fault_v_q       <= 1'b0;
       lq_fault_idx_q     <= '0;
       lq_fault_cause_q   <= '0;
@@ -2240,6 +2269,7 @@ module mosaic_load_queue #(
       prev_sq_cnt_q    <= prev_sq_cnt_d;
       prev_atomic_v_q  <= atomic_valid_i;
       prev_spec_en_q   <= spec_en_i;
+      prev_va_guard_q  <= va_synonym_guard_c;
       snoop_viol_q     <= (flush_valid_i || pflush_valid_i) ? {ENTRIES{1'b0}} : phys_violation_c;
       lq_fault_v_q     <= lq_fault_v_d;
       lq_fault_idx_q   <= lq_fault_idx_d;

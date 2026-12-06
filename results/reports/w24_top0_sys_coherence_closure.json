@@ -1,0 +1,160 @@
+{
+  "schema_version": 1,
+  "track": "R10",
+  "title": "TOP-0 SILICON BLOCKER: Core Reservation, Pod/Lockstep, Dual-Core Xbar, AXI4 Bridge, AWS F2 & Legacy SoC Cache Coherence Closure",
+  "status": "CLOSED_PASS",
+  "base_commit": "fc0857d0",
+  "branch": "swarm-p0-sys-coherence-fix-88149957",
+  "disjoint_ownership_verified": true,
+  "defects_closed": {
+    "P0-1": {
+      "summary": "LR/SC same-cycle snoop/own-write/flush exclusivity race and 64B cache-line reservation granule invalidation across offsets +8..+63",
+      "files": [
+        "rtl/core/mosaic_reservation.sv",
+        "rtl/core/mosaic_fused_dualcore.sv",
+        "rtl/core/mosaic_smt_core.sv",
+        "rtl/soc/mosaic_system_top.sv"
+      ],
+      "fix": "Gated hit_o with && !ext_touch_c && !own_touch_c && !flush_valid_i; hardened ext_touch_c to OR byte-overlap touches() with 64B line match ext_write_line_i && ext_line_touch_c (catching unaligned 64B-boundary-crossing writes); wired .ext_write_line_i(1'b1) on all 64B cache-line snoop paths in mosaic_fused_dualcore.sv, mosaic_smt_core.sv, and mosaic_system_top.sv.",
+      "formal_proof": "formal/top0_coherence_invariants.sby (lrsc_prove k-induction PASS, lrsc_cover PASS, mutant_lrsc_race KILLED)",
+      "directed_sim": "sim/tb/tb_w24_top0_sys_coherence.cpp [PASS 1/7]"
+    },
+    "P0-2_P2-3": {
+      "summary": "VA-synonym paging guard in mosaic_load_queue.sv and P2-3 issue2_phys_idx_c verification",
+      "files": [
+        "rtl/core/mosaic_load_queue.sv"
+      ],
+      "fix": "Added va_synonym_guard_c = !fast_sq_fwd_ok_i && (fast_lq_en_i || use_rob_age_i || ooo_wb_en_i) blocking load issue past any older uncommitted/undrained SQ store (l1_iss{0,1}_q.older_sq) and draining store (sq_inflight_i) whenever paging/translation disables fast VA SQ forwarding; zero latency overhead in bare mode (fast_sq_fwd_ok_i == 1) and full compatibility with standalone VA-only LQ unit harnesses. Confirmed P2-3 issue2_phys_idx_c typo was already fixed on master @ fc0857d0.",
+      "directed_sim": "sim/tb/tb_w24_top0_sys_coherence.cpp [PASS 2/7] + unit CASE=lsu.byte_forwarding (p0) PASS"
+    },
+    "P0-13_P0-14_P0-9": {
+      "summary": "Lockstep entry dirty WB-L1D deadlock, lockstep exit dual-dirty SWMR corruption, TRUE_POD_EN l0a refill-vs-snoop race, and w4_pod_top per-core coherence port exports",
+      "files": [
+        "rtl/core/mosaic_fused_dualcore.sv",
+        "products/w4_chimera_mpu/rtl/w4_pod_top.sv"
+      ],
+      "fix": "Gated dcls_in_sync_c with !tf_busy_c so WB drain beats complete before lockstep sync; added DCLS_FS_LOCKSTEP_EXIT to tf_need_drain_c and skew-aligned loc_snoop_all_i to u_c1 via ew_pkt_v to flush u_c0 dirty WB-L1D and invalidate u_c1 before returning to SPLIT; added sticky l0a{0,1}_rdq_poison_q and in-flight burst tracking (l0a{0,1}_burst_act_q, l0a{0,1}_burst_rem_q) keeping l0a{0,1}_fbuf_dirty_q sticky until final beat retires; registered pod_l0_s{0,1}_wr_{valid,pa}_c in g_legacy_pod_engine to avoid UNOPTFLAT; exposed backward-compatible c{0,1}_snoop_inv_all_i (=1'b0) and c{0,1}_coh_wr_{valid,addr,bytes,all}_o, c{0,1}_coh_snoop_busy_o on w4_pod_top.sv.",
+      "directed_sim": "sim/tb/tb_w24_top0_sys_coherence.cpp [PASS 3/7 & PASS 4/7] + tb_w4_pod_elf (4/4 modes PASS) + tb_pod_fusion_w2_w4 (10/10 PASS)"
+    },
+    "P0-15_P1-2": {
+      "summary": "Direct-mapped OP_EVICT_WB foreign dirty peer clobber, fused-mode DMA X_SNOOP_WAIT drain, and mosaic_tile_l0_pod_coh SYNC_TAG_RD=0 snoop-vs-rsp symmetry",
+      "files": [
+        "rtl/core/mosaic_dualcore_coh_xbar.sv",
+        "rtl/core/mosaic_tile_l0_pod_coh.sv",
+        "formal/pod_tile_l0_coherency_harness.sv"
+      ],
+      "fix": "Removed (dop_v != OP_EVICT_WB) bypass in mosaic_dualcore_coh_xbar.sv so OP_EVICT_WB snoops and drains colliding foreign dirty peer tags; transitioned fused-mode external DMA writes to X_SNOOP_WAIT until both cores' coh_snoop_busy == 0 before writing RAM and gated u_dir.snoop_ack_i with && dir_snoop_inv_valid_w; gated s0_rsp_valid_o and s1_rsp_valid_o in mosaic_tile_l0_pod_coh.sv (SYNC_TAG_RD==0) with && !s0_rsp_inv_c / && !s1_rsp_inv_c symmetrically with SYNC_TAG_RD==1.",
+      "formal_proof": "formal/top0_coherence_invariants.sby (pod_l0_prove k-induction PASS, mutant_pod_l0_rsp_race KILLED, xbar_bmc depth 14 PASS, mutant_xbar_evict_wb KILLED @ step 10, mutant_xbar_fused_dma KILLED @ step 3) + formal/pod_tile_l0_coherency.sby (4/4 PASS) + formal/coherence_swmr.sby PASS",
+      "directed_sim": "sim/tb/tb_w24_top0_sys_coherence.cpp [PASS 5/7]"
+    },
+    "P0-19": {
+      "summary": "AXI4 bridge 64B prefetch line buffer (im_lbuf / dm_lbuf) snoop invalidation",
+      "files": [
+        "products/w4_chimera_mpu/bus/w4_chimera_mpu_axi4_bridge.sv",
+        "products/w4_chimera_mpu/bus/w4_chimera_mpu_axi4_top.sv"
+      ],
+      "fix": "Added default-0 snoop_inv_valid_i, snoop_inv_all_i, and snoop_inv_pa_i inputs to w4_chimera_mpu_axi4_bridge.sv invalidating im_lbuf_valid_q and dm_lbuf_valid_q on matching 64B line or snoop-all pulse; wired from w4_chimera_mpu_axi4_top.sv.",
+      "formal_proof": "products/w4_chimera_mpu/verify/axi4_bridge.sby (3/3 PASS: cover, prove k-induction, bmc)",
+      "directed_sim": "sim/tb/tb_w24_top0_sys_coherence.cpp [PASS 6/7] + W4_STD_PROD sim-axi4 (6/6 PASS) & sim-elf-axi4 (4/4 PASS)"
+    },
+    "P0-20": {
+      "summary": "AWS F2 Shell CL OCL soft-reset quiesce/flush FSM, clean bridge/demux reset, PCIS hardware coherence interlock, and USE_CLUSTER_TOP=1 core_inflight_busy",
+      "files": [
+        "products/w4_chimera_mpu/fpga/aws_f2/cl_mosaicrv.sv",
+        "products/w4_chimera_mpu/fpga/aws_f2/cl_mosaicrv_axi_bridge.sv",
+        "products/w4_chimera_mpu/fpga/aws_f2/tb_aws_f2_cl_cosim.cpp"
+      ],
+      "fix": "Added soft_quiesce_i to cl_mosaicrv_axi_bridge.sv; implemented OCL soft-reset quiesce FSM (SRST_HELD->SRST_RUN->SRST_FLUSH_PULSE->SRST_FLUSH_WAIT->SRST_QUIESCE->SRST_RESET, timeout 32767c) flushing dirty WB-L1D via snoop-all and waiting for core_inflight_busy==0 + downstream DDR write drain before resetting core, ff_mmio_demux, and u_axi_bridge cleanly; added PCIS coherence interlock FSM (PCOH_PRE_SNOOP->PCOH_PRE_WAIT->PCOH_GRANT_WR/RD->PCOH_WAIT_B->PCOH_POST_SNOOP1->PCOH_POST_WAIT->PCOH_POST_SNOOP2) with cl_status_o[14:13] observability and core_snoop_inv_valid_c gating; wired core_inflight_busy for USE_CLUSTER_TOP=1; added Test 6/6 mid-burst soft-reset, dirty retention, and live PCIS write coherence tests in tb_aws_f2_cl_cosim.cpp.",
+      "directed_sim": "make -C products/w4_chimera_mpu/fpga/aws_f2 BUILD_JOBS=2 verify 100% PASS (sim 6/6, sim-neg 4/4, sim-syncpred0, bench 4/4 Spike-golden ELFs, 0 AXI_VIOL, 0 ras_faults)"
+    },
+    "P0-21": {
+      "summary": "Legacy dual-core mosaic_system_top.sv WB-L1D snoop drain, 64B ext_write_line_i, SRC_HOST RAM coherence, and 4-beat amocas.q lock hold",
+      "files": [
+        "rtl/soc/mosaic_system_top.sv"
+      ],
+      "fix": "Wired .ext_write_line_i(1'b1), .o_coh_wr_*, and .o_coh_snoop_busy on both harts; added dcache_en_i-gated store-hit upgrade queue, shadow directory eviction snoop (DM_EVICT_WAIT), and in-place WB-L1D drain sub-FSM waiting on o_coh_snoop_busy==0 before coh_snoop_ack (while preserving zero-overhead 1-cycle combinational snoop delivery when dcache_en_i==0); routed SRC_HOST RAM accesses through u_coh_dir; extended amo_lock_q hold across all 4 beats of 128-bit amocas.q.",
+      "directed_sim": "sim/tb/tb_w24_top0_sys_coherence.cpp [PASS 7/7] + unit CASE=soc.system_coherence_smp (p1) PASS (unconv=0 & unconv=1 identical digest 0x50328bc210ac7988)"
+    }
+  },
+  "w4_pod_top_coherence_interface_for_r9": {
+    "file": "products/w4_chimera_mpu/rtl/w4_pod_top.sv",
+    "new_inputs_default_0": [
+      "input logic c0_snoop_inv_all_i = 1'b0",
+      "input logic c1_snoop_inv_all_i = 1'b0"
+    ],
+    "new_outputs": [
+      "output logic c0_coh_wr_valid_o",
+      "output logic [63:0] c0_coh_wr_addr_o",
+      "output logic [3:0] c0_coh_wr_bytes_o",
+      "output logic c0_coh_wr_all_o",
+      "output logic c0_coh_snoop_busy_o",
+      "output logic c1_coh_wr_valid_o",
+      "output logic [63:0] c1_coh_wr_addr_o",
+      "output logic [3:0] c1_coh_wr_bytes_o",
+      "output logic c1_coh_wr_all_o",
+      "output logic c1_coh_snoop_busy_o"
+    ]
+  },
+  "formal_verification": {
+    "formal/top0_coherence_invariants.sby": {
+      "status": "PASS",
+      "tasks_passed": 10,
+      "tasks_total": 10,
+      "proofs": [
+        "lrsc_prove (k-induction PASS)",
+        "lrsc_cover (PASS)",
+        "pod_l0_prove (k-induction PASS)",
+        "pod_l0_cover (PASS)",
+        "xbar_bmc (depth 14 PASS)",
+        "xbar_cover (PASS)"
+      ],
+      "mutants_killed": [
+        "mutant_lrsc_race (MOSAIC_LRSC_MUTANT_SAME_CYCLE_RACE) KILLED",
+        "mutant_pod_l0_rsp_race (MOSAIC_POD_L0_MUTANT_RSP_SNOOP_RACE) KILLED",
+        "mutant_xbar_evict_wb (MOSAIC_COH_MUTANT_EVICT_WB_BYPASS) KILLED @ step 10",
+        "mutant_xbar_fused_dma (MOSAIC_COH_MUTANT_FUSED_DMA_NO_WAIT) KILLED @ step 3"
+      ]
+    },
+    "formal/pod_tile_l0_coherency.sby": "PASS (4/4: bmc, prove k-induction, cover, mutant_no_snoop KILLED)",
+    "formal/coherence_swmr.sby": "PASS",
+    "products/w4_chimera_mpu/verify/axi4_bridge.sby": "PASS (3/3: cover, prove k-induction, bmc)"
+  },
+  "simulation_and_regressions": {
+    "tb_w24_top0_sys_coherence": "PASS (7/7: P0-1, P0-2, P0-13+P0-9 [entry=194c, exit=329c, 0 DCLS faults, 0 escaped stores], P0-14 [refills=2, fresh 0x9999888877776666], P0-15 [evict_ctr=1, fused DMA RAM=0xDDDD999988887777], P0-19 [dm_lbuf & im_lbuf AR=4], P0-21 [dcache_en=1, sc_rc=1, torn=0, coh_reqs=318, snoops=18])",
+    "aws_f2_verify": "PASS (fw, test-hdk, Verilator -Wall + slang-tidy, sim 6/6 incl. P0-20 Test 6/6, sim-neg 4/4, sim-syncpred0, bench 4/4 Spike-golden ELFs: CoreMark IPC=2.398, Dhrystone IPC=2.278, FP-Vec, Wasm, 0 AXI_VIOL, 0 ras_faults)",
+    "w4_std_prod_axi4": "PASS (lint, sim-axi4 6/6 proto_err=0, sim-elf-axi4 4/4 Spike-golden ELFs)",
+    "tb_w4_pod_elf": "PASS (4/4 modes: SPLIT 11.6130 CM/MHz, FUSED 7.8871 CM/MHz, LOCKSTEP Spike-exact + 5/5 DCLS fault injections 0 escaped stores, LIVE TRANSITION 24/24 dirty lines preserved)",
+    "tb_pod_fusion_w2_w4": "PASS (10/10 suites, W2 1.877x, W4 1.595x, 100% bit-exact vs RV64IM golden oracle)",
+    "unit_soc_system_coherence_smp_p1": "PASS (3/3 checks, digest=0x50328bc210ac7988 identical across base=13276c and unconv=13166c, h1_l0_hit=264, h1_l0_inv=6, ext_inv=1, sc=1/1, irq=1)",
+    "unit_lrsc_reservation_progress_p1": "PASS",
+    "unit_lsu_byte_forwarding_p0": "PASS",
+    "profile_p3_lint_and_slang_tidy": "PASS (Verilator -Wall clean; slang-tidy RegisterHasNoReset/OnlyAssignedOnReset/XilinxDoNotCareValues/NoLatchesOnDesign/AlwaysCombNonBlocking/EnforcePortPrefix ALL PASS)"
+  },
+  "hygiene_and_iron_laws": {
+    "yosys_read_slang_modified_rtl": {
+      "files_checked": 12,
+      "dlatch_count": 0,
+      "div_count": 0,
+      "mod_count": 0,
+      "modules": [
+        "mosaic_reservation",
+        "mosaic_load_queue",
+        "mosaic_tile_l0_pod_coh",
+        "mosaic_dualcore_coh_xbar",
+        "w4_chimera_mpu_axi4_bridge",
+        "cl_mosaicrv_axi_bridge",
+        "mosaic_smt_core",
+        "mosaic_fused_dualcore",
+        "w4_pod_top",
+        "w4_chimera_mpu_axi4_top",
+        "cl_mosaicrv",
+        "mosaic_system_top"
+      ]
+    },
+    "r01_chimera_check": "PASS (R01=0, 13 Chimera RTL files clean)",
+    "check_docs": "PASS (DOCS_DIFF=0)",
+    "check_records": "PASS (186 delivered packages, 271 cases)",
+    "check_isolation": "PASS (11/11 isolation checks)",
+    "stray_md_in_sim_or_build": 0
+  }
+}

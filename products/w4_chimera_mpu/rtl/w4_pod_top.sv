@@ -138,6 +138,7 @@ module w4_pod_top #(
     input  logic                          c0_ext_write_valid_i  = 1'b0,
     input  logic [63:0]                   c0_ext_write_addr_i   = 64'd0,
     input  logic [3:0]                    c0_ext_write_bytes_i  = 4'd0,
+    input  logic                          c0_snoop_inv_all_i    = 1'b0,
 
     // ---------------------------------------- Core 1 Native IMEM / DMEM
     output logic                          c1_imem_req_valid_o,
@@ -172,6 +173,7 @@ module w4_pod_top #(
     input  logic                          c1_ext_write_valid_i  = 1'b0,
     input  logic [63:0]                   c1_ext_write_addr_i   = 64'd0,
     input  logic [3:0]                    c1_ext_write_bytes_i  = 4'd0,
+    input  logic                          c1_snoop_inv_all_i    = 1'b0,
 
     // ------------------------------- Shared Coherent RAM & External DMA
     output logic                          sh_dmem_req_valid_o,
@@ -252,7 +254,19 @@ module w4_pod_top #(
     output logic                          c1_wfi_halt_o,
     output logic [31:0]                   c1_rob_occupied_o,
     output logic [RET_N-1:0]              c1_ev_valid_o,
-    output logic [RET_N*XLEN-1:0]         c1_ev_pc_o
+    output logic [RET_N*XLEN-1:0]         c1_ev_pc_o,
+
+    // ------------------------------- Wave 24 P0-9 Per-Core Coherence Exports
+    output logic                          c0_coh_wr_valid_o,
+    output logic [63:0]                   c0_coh_wr_addr_o,
+    output logic [3:0]                    c0_coh_wr_bytes_o,
+    output logic                          c0_coh_wr_all_o,
+    output logic                          c0_coh_snoop_busy_o,
+    output logic                          c1_coh_wr_valid_o,
+    output logic [63:0]                   c1_coh_wr_addr_o,
+    output logic [3:0]                    c1_coh_wr_bytes_o,
+    output logic                          c1_coh_wr_all_o,
+    output logic                          c1_coh_snoop_busy_o
 );
 
   // Canonical W4 Pod Product ID: ASCII "W4PD" (`0x5734_5044`)
@@ -286,6 +300,18 @@ module w4_pod_top #(
   // Synthesizable DCLS/Tile-L0 telemetry bus unpacked from i_pod (`dcls_obs_en_i = 1'b1`)
   logic [63:0] dcls_obs_word0_w;
   logic [63:0] dcls_obs_word1_w;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [15:0] coh_obs_flags_w;
+  /* verilator lint_on UNUSEDSIGNAL */
+
+  assign c0_coh_wr_valid_o   = coh_obs_flags_w[0];
+  assign c0_coh_wr_bytes_o   = coh_obs_flags_w[4:1];
+  assign c0_coh_wr_all_o     = coh_obs_flags_w[5];
+  assign c0_coh_snoop_busy_o = coh_obs_flags_w[6];
+  assign c1_coh_wr_valid_o   = coh_obs_flags_w[7];
+  assign c1_coh_wr_bytes_o   = coh_obs_flags_w[11:8];
+  assign c1_coh_wr_all_o     = coh_obs_flags_w[12];
+  assign c1_coh_snoop_busy_o = coh_obs_flags_w[13];
 
   assign dcls_active_mode_o      = dcls_obs_word0_w[1:0];
   assign dcls_fsm_state_code_o   = dcls_obs_word0_w[8:2];
@@ -429,10 +455,10 @@ module w4_pod_top #(
       .o_fusion_active_o                (fusion_active_o),
       .o_fusion_protocol_reject_o       (fusion_protocol_reject_o),
       .o_fusion_effective_width_o       (fusion_effective_width_o),
-      .o_fusion_h0_saved_pc_o           (),
-      .o_fusion_h1_saved_pc_o           (),
+      .o_fusion_h0_saved_pc_o           (c0_coh_wr_addr_o),
+      .o_fusion_h1_saved_pc_o           (c1_coh_wr_addr_o),
       .o_fusion_remaining_obligations_o (),
-      .o_fusion_reconfig_cost_cycles_o  (),
+      .o_fusion_reconfig_cost_cycles_o  (coh_obs_flags_w),
       .o_fusion_remote_op_cost_cycles_o (l0_dual_bank_hit_cnt_o),
       .o_fusion_rob_ineff_cycles_o      (l0_bank_conflict_cnt_o),
       .o_fusion_retired_ops_o           (),
@@ -556,7 +582,9 @@ module w4_pod_top #(
       .s1_inj_ret_val_flip_i            (s1_inj_ret_val_flip_i),
       .s1_inj_ret_pc_flip_i             (s1_inj_ret_pc_flip_i),
       .s1_inj_st_data_flip_i            (s1_inj_st_data_flip_i),
-      .s1_inj_st_addr_flip_i            (s1_inj_st_addr_flip_i)
+      .s1_inj_st_addr_flip_i            (s1_inj_st_addr_flip_i),
+      .c0_snoop_inv_all_i               (c0_snoop_inv_all_i),
+      .c1_snoop_inv_all_i               (c1_snoop_inv_all_i)
   );
   /* verilator lint_on PINCONNECTEMPTY */
 

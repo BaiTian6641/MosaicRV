@@ -239,11 +239,20 @@ module mosaic_system_top #(
 
   // Data-side coherence + backing SoC sequencer states
   localparam logic [2:0]  DM_IDLE        = 3'd0;
-  localparam logic [2:0]  DM_COH_REQ     = 3'd1;
-  localparam logic [2:0]  DM_COH_WAIT    = 3'd2;
-  localparam logic [2:0]  DM_SOC_REQ     = 3'd3;
-  localparam logic [2:0]  DM_SOC_WAIT    = 3'd4;
-  localparam logic [2:0]  DM_DELIVER     = 3'd5;
+  localparam logic [2:0]  DM_EVICT_WAIT  = 3'd1;
+  localparam logic [2:0]  DM_COH_REQ     = 3'd2;
+  localparam logic [2:0]  DM_COH_WAIT    = 3'd3;
+  localparam logic [2:0]  DM_SOC_REQ     = 3'd4;
+  localparam logic [2:0]  DM_SOC_WAIT    = 3'd5;
+  localparam logic [2:0]  DM_DELIVER     = 3'd6;
+
+  // In-place WB-L1D snoop-drain sub-FSM states
+  localparam logic [1:0]  DR_IDLE        = 2'd0;
+  localparam logic [1:0]  DR_SOC_REQ     = 2'd1;
+  localparam logic [1:0]  DR_SOC_WAIT    = 2'd2;
+  localparam logic [1:0]  DR_DELIVER     = 2'd3;
+
+  localparam int unsigned COH_IDX_W      = (COH_NUM_LINES <= 1) ? 1 : $clog2(COH_NUM_LINES);
 
   function automatic logic is_ram_addr(input logic [63:0] addr);
     begin
@@ -326,7 +335,14 @@ module mosaic_system_top #(
   logic                       h0_ext_write_valid, h1_ext_write_valid;
   logic [63:0]                h0_ext_write_addr,  h1_ext_write_addr;
   logic [3:0]                 h0_ext_write_bytes, h1_ext_write_bytes;
-  logic                       loc_snoop_all_eff;
+  logic                       h0_loc_snoop_all_eff, h1_loc_snoop_all_eff;
+  logic                       h0_coh_wr_valid, h1_coh_wr_valid;
+  logic [63:0]                h0_coh_wr_addr,  h1_coh_wr_addr;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [3:0]                 h0_coh_wr_bytes, h1_coh_wr_bytes;
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic                       h0_coh_wr_all,   h1_coh_wr_all;
+  logic                       h0_coh_snoop_busy, h1_coh_snoop_busy;
   logic                       uc_lt_en_eff_c, uc_mpp_en_eff_c, uc_shadow_en_eff_c;
   logic                       uc_vrep_en_eff_c, uc_bctrl_en_eff_c, uc_spec_off_eff_c;
 
@@ -357,7 +373,7 @@ module mosaic_system_top #(
     .loc_llb_en_i              (loc_llb_en_i),
     .loc_pf_en_i               (loc_pf_en_i),
     .loc_pf_conf_thresh_i      (loc_pf_conf_thresh_i),
-    .loc_snoop_all_i           (loc_snoop_all_eff),
+    .loc_snoop_all_i           (h0_loc_snoop_all_eff),
     .lane_quota_req_i          (1'b0),
     .lane_quota_val_i          (5'd0),
     .vec_coalesce_dis_i        (1'b0),
@@ -381,6 +397,7 @@ module mosaic_system_top #(
     .ext_write_valid           (h0_ext_write_valid),
     .ext_write_addr            (h0_ext_write_addr),
     .ext_write_bytes           (h0_ext_write_bytes),
+    .ext_write_line_i          (1'b1),
     .o_mem_res_valid           (o_h0_res_valid_o),
     .o_mem_res_granule         (o_h0_res_granule_o),
     .o_mem_lr_ctr              (),
@@ -718,11 +735,11 @@ module mosaic_system_top #(
     .o_inflight_busy           (),
     .o_arch_pc                 (),
     .o_arch_asid               (),
-    .o_coh_wr_valid            (),
-    .o_coh_wr_addr             (),
-    .o_coh_wr_bytes            (),
-    .o_coh_wr_all              (),
-    .o_coh_snoop_busy          (),
+    .o_coh_wr_valid            (h0_coh_wr_valid),
+    .o_coh_wr_addr             (h0_coh_wr_addr),
+    .o_coh_wr_bytes            (h0_coh_wr_bytes),
+    .o_coh_wr_all              (h0_coh_wr_all),
+    .o_coh_snoop_busy          (h0_coh_snoop_busy),
     .fe_policy_ovr_en_i        (1'b0),
     .fe_policy_i               (32'h0001_FFFF),
     .o_fe_policy_eff_o         (),
@@ -743,7 +760,7 @@ module mosaic_system_top #(
     .loc_llb_en_i              (loc_llb_en_i),
     .loc_pf_en_i               (loc_pf_en_i),
     .loc_pf_conf_thresh_i      (loc_pf_conf_thresh_i),
-    .loc_snoop_all_i           (loc_snoop_all_eff),
+    .loc_snoop_all_i           (h1_loc_snoop_all_eff),
     .lane_quota_req_i          (1'b0),
     .lane_quota_val_i          (5'd0),
     .vec_coalesce_dis_i        (1'b0),
@@ -767,6 +784,7 @@ module mosaic_system_top #(
     .ext_write_valid           (h1_ext_write_valid),
     .ext_write_addr            (h1_ext_write_addr),
     .ext_write_bytes           (h1_ext_write_bytes),
+    .ext_write_line_i          (1'b1),
     .o_mem_res_valid           (o_h1_res_valid_o),
     .o_mem_res_granule         (o_h1_res_granule_o),
     .o_mem_lr_ctr              (),
@@ -1104,11 +1122,11 @@ module mosaic_system_top #(
     .o_inflight_busy           (),
     .o_arch_pc                 (),
     .o_arch_asid               (),
-    .o_coh_wr_valid            (),
-    .o_coh_wr_addr             (),
-    .o_coh_wr_bytes            (),
-    .o_coh_wr_all              (),
-    .o_coh_snoop_busy          (),
+    .o_coh_wr_valid            (h1_coh_wr_valid),
+    .o_coh_wr_addr             (h1_coh_wr_addr),
+    .o_coh_wr_bytes            (h1_coh_wr_bytes),
+    .o_coh_wr_all              (h1_coh_wr_all),
+    .o_coh_snoop_busy          (h1_coh_snoop_busy),
     .fe_policy_ovr_en_i        (1'b0),
     .fe_policy_i               (32'h0001_FFFF),
     .o_fe_policy_eff_o         (),
@@ -1635,6 +1653,7 @@ module mosaic_system_top #(
   logic [15:0] coh_resp_version;
   logic [1:0]  coh_resp_state, coh_resp_sharers;
 
+  logic        drain_wb_seen_q;
   mosaic_coherence_dir #(
     .NUM_LINES  (COH_NUM_LINES),
     .LINE_WORDS (8)
@@ -1653,7 +1672,7 @@ module mosaic_system_top #(
     .snoop_need_wb_o     (coh_snoop_need_wb),
     .snoop_inv_addr_o    (coh_snoop_inv_addr),
     .snoop_ack_i         (coh_snoop_ack),
-    .snoop_wb_valid_i    (1'b0),
+    .snoop_wb_valid_i    (drain_wb_seen_q),
     .snoop_wb_word_idx_i (3'd0),
     .snoop_wb_data_i     (64'd0),
     .llb_inv_valid_o     (coh_llb_inv_valid),
@@ -1671,7 +1690,9 @@ module mosaic_system_top #(
     .transient_busy_o    (o_coh_transient_busy_o)
   );
 
-  // Unified data-side arbiter & sequencer state
+  // Unified data-side arbiter & sequencer state (Wave 24 P0-21: full WB-L1D
+  // snoop drain, store-hit upgrade queue, Host RAM directory coherence, and
+  // 4-beat amocas.q lock hold!)
   logic [2:0]  dm_state_q;
   logic [1:0]  dm_rr_q;
   logic [1:0]  dm_lat_src_q;
@@ -1683,14 +1704,54 @@ module mosaic_system_top #(
   logic        dm_lat_amo_q;
   logic [2:0]  dm_lat_coh_op_q;
   logic        dm_lat_coh_hart_q;
+  logic        dm_lat_is_upg_q;
+  logic        dm_lat_is_all_q;
   logic [63:0] dm_lat_rdata_q;
   logic        dm_lat_fault_q;
-  logic [1:0]  dm_snoop_sent_q;
 
-  // Atomic RMW Beat 1 -> Beat 2 lock across harts / DMA / host
+  // Snoop drain coordination & registered 1-cycle snoop pulse to cores
+  logic        dm_snoop_wait_q;
+  logic [1:0]  dm_snoop_sent_q;
+  logic [1:0]  dm_snoop_targets_q;
+  logic [1:0]  dm_snoop_settle_q;
+  logic [1:0]  snoop_pulse_v_q;
+  logic [63:0] snoop_pulse_addr_q;
+  logic [3:0]  snoop_pulse_bytes_q;
+  logic [1:0]  snoop_pulse_all_q;
+
+  // In-place WB-L1D dirty writeback drain sub-FSM during DM_COH_WAIT / DM_EVICT_WAIT
+  logic [1:0]  drain_st_q;
+  logic        drain_src_q;
+  logic        drain_rr_q;
+  logic        drain_we_q;
+  logic [63:0] drain_addr_q;
+  logic [2:0]  drain_size_q;
+  logic [7:0]  drain_wstrb_q;
+  logic [63:0] drain_wdata_q;
+  logic        drain_amo_q;
+  logic [63:0] drain_rdata_q;
+  logic        drain_fault_q;
+
+  // Per-hart WB-L1D store-hit upgrade queue & shadow directory tags
+  logic [57:0]              upg0_tag_q [0:3];
+  logic [57:0]              upg1_tag_q [0:3];
+  logic [1:0]               upg0_head_q, upg0_tail_q;
+  logic [1:0]               upg1_head_q, upg1_tail_q;
+  logic [2:0]               upg0_cnt_q,  upg1_cnt_q;
+  logic                     upg0_all_q,  upg1_all_q;
+  logic                     upg_rr_q;
+
+  logic [COH_NUM_LINES-1:0] dir_sh_valid_q;
+  logic [COH_NUM_LINES-1:0] dir_sh_h0_q;
+  logic [COH_NUM_LINES-1:0] dir_sh_h1_q;
+  logic [57:0]              dir_sh_tag_q [0:COH_NUM_LINES-1];
+
+  // Atomic RMW Beat 1 -> Beat 2/4 lock across harts / DMA / host (supports 128b amocas.q!)
   logic        amo_lock_q;
   logic        amo_lock_hart_q;
-  logic [4:0]  amo_lock_timer_q;
+  logic [63:0] amo_lock_addr_q;
+  logic        amo_lock_is_q_q;
+  logic [5:0]  amo_lock_timer_q;
 
   // Counters / coherence observability registers
   logic [31:0] coh_req_ctr_q, coh_snoop_inv_ctr_q, coh_llb_inv_ctr_q;
@@ -1704,7 +1765,57 @@ module mosaic_system_top #(
   assign o_coh_last_sharers_o  = coh_last_sharers_q;
   assign o_coh_last_version_o  = coh_last_version_q;
 
-  // Non-looping 4-source round-robin arbiter in DM_IDLE
+  wire h0_snoop_busy_eff_c = dcache_en_i && hart_en_i[0] && h0_coh_snoop_busy;
+  wire h1_snoop_busy_eff_c = dcache_en_i && hart_en_i[1] && h1_coh_snoop_busy;
+
+  // Store-hit upgrade queue is only needed when WB-L1D (`dcache_en_i == 1`)
+  // absorbs stores silently without issuing a bus write; when `dcache_en_i == 0`,
+  // every store already traverses `h{0,1}_dmem_req` -> `u_coh_dir` directly.
+  wire h0_upg_en_c = dcache_en_i && hart_en_i[0] && h0_coh_wr_valid &&
+                     (h0_coh_wr_all || is_ram_addr(h0_coh_wr_addr));
+  wire h1_upg_en_c = dcache_en_i && hart_en_i[1] && h1_coh_wr_valid &&
+                     (h1_coh_wr_all || is_ram_addr(h1_coh_wr_addr));
+  wire upg0_push_c = h0_upg_en_c && !h0_coh_wr_all && (upg0_cnt_q < 3'd4);
+  wire upg1_push_c = h1_upg_en_c && !h1_coh_wr_all && (upg1_cnt_q < 3'd4);
+
+  // Unreset clock-only bulk storage (Slang [RegisterHasNoReset] clean)
+  always_ff @(posedge clk_i) begin : ff_sys_coh_mem
+    if (upg0_push_c) upg0_tag_q[upg0_tail_q] <= h0_coh_wr_addr[63:6];
+    if (upg1_push_c) upg1_tag_q[upg1_tail_q] <= h1_coh_wr_addr[63:6];
+    if (coh_resp_valid) dir_sh_tag_q[coh_resp_addr[6 +: COH_IDX_W]] <= coh_resp_addr[63:6];
+  end
+
+  // In-place drain arbitration during DM_EVICT_WAIT / DM_COH_WAIT
+  wire in_drain_state_c = (dm_state_q == DM_EVICT_WAIT) || (dm_state_q == DM_COH_WAIT);
+  wire target_busy_c    = (dm_snoop_targets_q[0] && h0_snoop_busy_eff_c) ||
+                          (dm_snoop_targets_q[1] && h1_snoop_busy_eff_c);
+
+  logic drain_pick0_c, drain_pick1_c;
+  always_comb begin
+    logic d0_v, d1_v;
+    d0_v          = in_drain_state_c && dm_snoop_wait_q && (drain_st_q == DR_IDLE) &&
+                    dm_snoop_targets_q[0] && h0_snoop_busy_eff_c && h0_dmem_req_valid;
+    d1_v          = in_drain_state_c && dm_snoop_wait_q && (drain_st_q == DR_IDLE) &&
+                    dm_snoop_targets_q[1] && h1_snoop_busy_eff_c && h1_dmem_req_valid;
+    drain_pick0_c = 1'b0;
+    drain_pick1_c = 1'b0;
+    if (d0_v && d1_v) begin
+      drain_pick0_c = !drain_rr_q;
+      drain_pick1_c =  drain_rr_q;
+    end else if (d0_v) begin
+      drain_pick0_c = 1'b1;
+    end else if (d1_v) begin
+      drain_pick1_c = 1'b1;
+    end
+  end
+
+  wire snoop_drain_done_c = dm_snoop_wait_q && (dm_snoop_settle_q >= 2'd2) &&
+                            !target_busy_c && (drain_st_q == DR_IDLE) &&
+                            !drain_pick0_c && !drain_pick1_c;
+
+  // Non-looping DM_IDLE arbitration:
+  //   1. Upgrade queue (when !amo_lock_q && !h0_snoop_busy && !h1_snoop_busy)
+  //   2. 4-source RR arbiter (prioritizing any hart with deferred snoop drain busy)
   logic [3:0] dm_req_v_c;
   logic [3:0] dm_elig_c;
   logic [3:0] dm_cand_c;
@@ -1713,17 +1824,41 @@ module mosaic_system_top #(
   logic [3:0] dm_accept_c;
   logic       dm_any_accept_c;
   logic [1:0] dm_win_src_c;
+  logic       idle_pick_upg0_c, idle_pick_upg1_c;
+  logic       upg_blocks_bus_c;
 
   always_comb begin
+    logic u0_v, u1_v;
+    u0_v = !amo_lock_q && !h0_snoop_busy_eff_c && !h1_snoop_busy_eff_c &&
+           ((upg0_cnt_q != 3'd0) || upg0_all_q);
+    u1_v = !amo_lock_q && !h0_snoop_busy_eff_c && !h1_snoop_busy_eff_c &&
+           ((upg1_cnt_q != 3'd0) || upg1_all_q);
+
+    idle_pick_upg0_c = 1'b0;
+    idle_pick_upg1_c = 1'b0;
+    if (dm_state_q == DM_IDLE) begin
+      if (u0_v && u1_v) begin
+        idle_pick_upg0_c = !upg_rr_q;
+        idle_pick_upg1_c =  upg_rr_q;
+      end else if (u0_v) begin
+        idle_pick_upg0_c = 1'b1;
+      end else if (u1_v) begin
+        idle_pick_upg1_c = 1'b1;
+      end
+    end
+    upg_blocks_bus_c = idle_pick_upg0_c || idle_pick_upg1_c;
+
     dm_req_v_c[SRC_HOST] = host_req_valid_i;
     dm_req_v_c[SRC_DMA]  = accel_coh_req_valid;
     dm_req_v_c[SRC_H0]   = h0_dmem_req_valid && hart_en_i[0];
     dm_req_v_c[SRC_H1]   = h1_dmem_req_valid && hart_en_i[1];
 
-    dm_elig_c[SRC_HOST]  = !amo_lock_q;
-    dm_elig_c[SRC_DMA]   = !amo_lock_q;
-    dm_elig_c[SRC_H0]    = !amo_lock_q || !amo_lock_hart_q;
-    dm_elig_c[SRC_H1]    = !amo_lock_q ||  amo_lock_hart_q;
+    dm_elig_c[SRC_HOST]  = !amo_lock_q && !upg_blocks_bus_c && !h0_snoop_busy_eff_c && !h1_snoop_busy_eff_c;
+    dm_elig_c[SRC_DMA]   = !amo_lock_q && !upg_blocks_bus_c && !h0_snoop_busy_eff_c && !h1_snoop_busy_eff_c;
+    dm_elig_c[SRC_H0]    = !upg_blocks_bus_c &&
+                           (amo_lock_q ? !amo_lock_hart_q : !(h1_snoop_busy_eff_c && !h0_snoop_busy_eff_c));
+    dm_elig_c[SRC_H1]    = !upg_blocks_bus_c &&
+                           (amo_lock_q ?  amo_lock_hart_q : !(h0_snoop_busy_eff_c && !h1_snoop_busy_eff_c));
 
     dm_cand_c = dm_req_v_c & dm_elig_c;
 
@@ -1758,8 +1893,8 @@ module mosaic_system_top #(
 
   assign host_req_ready_o    = dm_ready_c[SRC_HOST];
   assign accel_coh_req_ready = dm_ready_c[SRC_DMA];
-  assign h0_dmem_req_ready   = dm_ready_c[SRC_H0];
-  assign h1_dmem_req_ready   = dm_ready_c[SRC_H1];
+  assign h0_dmem_req_ready   = dm_ready_c[SRC_H0] || drain_pick0_c;
+  assign h1_dmem_req_ready   = dm_ready_c[SRC_H1] || drain_pick1_c;
 
   // m0 -> mosaic_soc request/response wires
   logic        m0_req_valid, m0_req_ready;
@@ -1770,31 +1905,27 @@ module mosaic_system_top #(
   /* verilator lint_on UNUSEDSIGNAL */
   logic [63:0] m0_rsp_rdata;
 
-  // Core external write coherence snoop forwarding (gated by mutant define)
-  logic        h0_inval_fire_c, h1_inval_fire_c;
+  // Core external write coherence snoop forwarding (gated by mutant define).
+  // When dcache_en_i == 0 (write-through / Tile-L0 / LLB / LR-SC only), drive
+  // the 1-cycle snoop combinationally on DM_COH_WAIT Cycle 0 with zero extra
+  // settle delay; when dcache_en_i == 1 (WB-L1D), register snoop_pulse_v_q and
+  // wait for o_coh_snoop_busy == 0 + drain sub-FSM idle before coh_snoop_ack!
   logic [3:0]  inval_nbytes_c;
+  logic [1:0]  fast_snoop_v_c;
+  logic [63:0] fast_snoop_addr_c;
+  assign inval_nbytes_c = size_to_nbytes(dm_lat_size_q);
 
   always_comb begin
-    inval_nbytes_c  = size_to_nbytes(dm_lat_size_q);
-    h0_inval_fire_c = 1'b0;
-    h1_inval_fire_c = 1'b0;
-
-    if (dm_state_q == DM_COH_WAIT) begin
+    fast_snoop_v_c    = 2'b00;
+    fast_snoop_addr_c = dm_lat_addr_q;
+    if (!dcache_en_i && (dm_state_q == DM_COH_WAIT)) begin
       if (coh_snoop_inv_valid) begin
-        if (coh_snoop_inv_targets[0] && !dm_snoop_sent_q[0]) begin
-          h0_inval_fire_c = 1'b1;
-        end
-        if (coh_snoop_inv_targets[1] && !dm_snoop_sent_q[1]) begin
-          h1_inval_fire_c = 1'b1;
-        end
-      end
-      if (coh_resp_valid && coh_llb_inv_valid && (dm_lat_src_q == SRC_DMA)) begin
-        if (!dm_snoop_sent_q[0]) begin
-          h0_inval_fire_c = 1'b1;
-        end
-        if (!dm_snoop_sent_q[1]) begin
-          h1_inval_fire_c = 1'b1;
-        end
+        fast_snoop_v_c    = coh_snoop_inv_targets & ~dm_snoop_sent_q;
+        fast_snoop_addr_c = coh_snoop_inv_addr;
+      end else if (coh_resp_valid && coh_llb_inv_valid &&
+                   ((dm_lat_src_q == SRC_DMA) || ((dm_lat_src_q == SRC_HOST) && dm_lat_we_q))) begin
+        fast_snoop_v_c    = 2'b11 & ~dm_snoop_sent_q;
+        fast_snoop_addr_c = {dm_lat_addr_q[63:6], 6'd0};
       end
     end
   end
@@ -1804,27 +1935,34 @@ module mosaic_system_top #(
   /* verilator lint_off UNUSEDSIGNAL */
   logic mut_no_coh_sink_c;
   /* verilator lint_on UNUSEDSIGNAL */
-  assign mut_no_coh_sink_c  = loc_snoop_all_i | h0_inval_fire_c | h1_inval_fire_c | (|inval_nbytes_c);
-  assign h0_ext_write_valid = 1'b0;
-  assign h0_ext_write_addr  = 64'd0;
-  assign h0_ext_write_bytes = 4'd0;
-  assign h1_ext_write_valid = 1'b0;
-  assign h1_ext_write_addr  = 64'd0;
-  assign h1_ext_write_bytes = 4'd0;
-  assign loc_snoop_all_eff  = 1'b0;
+  assign mut_no_coh_sink_c    = loc_snoop_all_i | (|snoop_pulse_v_q) | (|snoop_pulse_all_q) |
+                                (|snoop_pulse_addr_q) | (|snoop_pulse_bytes_q) |
+                                (|fast_snoop_v_c) | (|fast_snoop_addr_c) | (|inval_nbytes_c);
+  assign h0_ext_write_valid   = 1'b0;
+  assign h0_ext_write_addr    = 64'd0;
+  assign h0_ext_write_bytes   = 4'd0;
+  assign h1_ext_write_valid   = 1'b0;
+  assign h1_ext_write_addr    = 64'd0;
+  assign h1_ext_write_bytes   = 4'd0;
+  assign h0_loc_snoop_all_eff = 1'b0;
+  assign h1_loc_snoop_all_eff = 1'b0;
 `else
-  assign h0_ext_write_valid = h0_inval_fire_c;
-  assign h0_ext_write_addr  = dm_lat_addr_q;
-  assign h0_ext_write_bytes = inval_nbytes_c;
-  assign h1_ext_write_valid = h1_inval_fire_c;
-  assign h1_ext_write_addr  = dm_lat_addr_q;
-  assign h1_ext_write_bytes = inval_nbytes_c;
-  assign loc_snoop_all_eff  = loc_snoop_all_i;
+  assign h0_ext_write_valid   = snoop_pulse_v_q[0] || fast_snoop_v_c[0];
+  assign h0_ext_write_addr    = (|fast_snoop_v_c) ? fast_snoop_addr_c : snoop_pulse_addr_q;
+  assign h0_ext_write_bytes   = (|fast_snoop_v_c) ? inval_nbytes_c    : snoop_pulse_bytes_q;
+  assign h1_ext_write_valid   = snoop_pulse_v_q[1] || fast_snoop_v_c[1];
+  assign h1_ext_write_addr    = (|fast_snoop_v_c) ? fast_snoop_addr_c : snoop_pulse_addr_q;
+  assign h1_ext_write_bytes   = (|fast_snoop_v_c) ? inval_nbytes_c    : snoop_pulse_bytes_q;
+  assign h0_loc_snoop_all_eff = loc_snoop_all_i || snoop_pulse_all_q[0];
+  assign h1_loc_snoop_all_eff = loc_snoop_all_i || snoop_pulse_all_q[1];
 `endif
 
-  // Ignore snoop_need_wb (write-through backing RAM guarantees up-to-date memory)
-  logic coh_unused_wb_c;
-  assign coh_unused_wb_c = coh_snoop_need_wb;
+  // P0-21: Acknowledge directory snoop ONLY after snooped cores finish draining
+  // dirty WB-L1D lines to RAM (`o_coh_snoop_busy == 0` and drain sub-FSM idle)!
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic coh_need_wb_sink_c;
+  assign coh_need_wb_sink_c = coh_snoop_need_wb;
+  /* verilator lint_on UNUSEDSIGNAL */
 
   always_comb begin
     coh_req_valid        = (dm_state_q == DM_COH_REQ);
@@ -1832,12 +1970,14 @@ module mosaic_system_top #(
     coh_req_op           = dm_lat_coh_op_q;
     coh_req_addr         = dm_lat_addr_q;
     coh_req_wdata        = dm_lat_wdata_q;
-    coh_req_wstrb        = dm_lat_wstrb_q;
+    coh_req_wstrb        = ((dm_lat_src_q == SRC_HOST) && !dm_lat_we_q) ? 8'h00 : dm_lat_wstrb_q;
     coh_snoop_ack        = (dm_state_q == DM_COH_WAIT) && coh_snoop_inv_valid &&
-                           (coh_unused_wb_c || !coh_unused_wb_c);
+                           (!dcache_en_i || snoop_drain_done_c);
 
-    m0_req_valid         = (dm_state_q == DM_SOC_REQ);
-    m0_rsp_ready         = (dm_state_q == DM_SOC_WAIT);
+    m0_req_valid         = (dm_state_q == DM_SOC_REQ) ||
+                           (in_drain_state_c && (drain_st_q == DR_SOC_REQ));
+    m0_rsp_ready         = (dm_state_q == DM_SOC_WAIT) ||
+                           (in_drain_state_c && (drain_st_q == DR_SOC_WAIT));
 
     host_rsp_valid_o     = (dm_state_q == DM_DELIVER) && (dm_lat_src_q == SRC_HOST);
     host_rsp_rdata_o     = dm_lat_rdata_q;
@@ -1845,13 +1985,19 @@ module mosaic_system_top #(
 
     accel_coh_resp_valid = (dm_state_q == DM_DELIVER) && (dm_lat_src_q == SRC_DMA);
 
-    h0_dmem_rsp_valid    = (dm_state_q == DM_DELIVER) && (dm_lat_src_q == SRC_H0);
-    h0_dmem_rsp.rdata    = dm_lat_rdata_q;
-    h0_dmem_rsp.fault    = dm_lat_fault_q;
+    h0_dmem_rsp_valid    = ((dm_state_q == DM_DELIVER) && (dm_lat_src_q == SRC_H0)) ||
+                           (in_drain_state_c && (drain_st_q == DR_DELIVER) && !drain_src_q);
+    h0_dmem_rsp.rdata    = (in_drain_state_c && (drain_st_q == DR_DELIVER) && !drain_src_q)
+                           ? drain_rdata_q : dm_lat_rdata_q;
+    h0_dmem_rsp.fault    = (in_drain_state_c && (drain_st_q == DR_DELIVER) && !drain_src_q)
+                           ? drain_fault_q : dm_lat_fault_q;
 
-    h1_dmem_rsp_valid    = (dm_state_q == DM_DELIVER) && (dm_lat_src_q == SRC_H1);
-    h1_dmem_rsp.rdata    = dm_lat_rdata_q;
-    h1_dmem_rsp.fault    = dm_lat_fault_q;
+    h1_dmem_rsp_valid    = ((dm_state_q == DM_DELIVER) && (dm_lat_src_q == SRC_H1)) ||
+                           (in_drain_state_c && (drain_st_q == DR_DELIVER) && drain_src_q);
+    h1_dmem_rsp.rdata    = (in_drain_state_c && (drain_st_q == DR_DELIVER) && drain_src_q)
+                           ? drain_rdata_q : dm_lat_rdata_q;
+    h1_dmem_rsp.fault    = (in_drain_state_c && (drain_st_q == DR_DELIVER) && drain_src_q)
+                           ? drain_fault_q : dm_lat_fault_q;
   end
 
   always_ff @(posedge clk_i) begin
@@ -1867,12 +2013,47 @@ module mosaic_system_top #(
       dm_lat_amo_q        <= 1'b0;
       dm_lat_coh_op_q     <= COH_OP_GETS;
       dm_lat_coh_hart_q   <= 1'b0;
+      dm_lat_is_upg_q     <= 1'b0;
+      dm_lat_is_all_q     <= 1'b0;
       dm_lat_rdata_q      <= 64'd0;
       dm_lat_fault_q      <= 1'b0;
+      dm_snoop_wait_q     <= 1'b0;
       dm_snoop_sent_q     <= 2'b00;
+      dm_snoop_targets_q  <= 2'b00;
+      dm_snoop_settle_q   <= 2'd0;
+      snoop_pulse_v_q     <= 2'b00;
+      snoop_pulse_addr_q  <= 64'd0;
+      snoop_pulse_bytes_q <= 4'd8;
+      snoop_pulse_all_q   <= 2'b00;
+      drain_st_q          <= DR_IDLE;
+      drain_src_q         <= 1'b0;
+      drain_rr_q          <= 1'b0;
+      drain_we_q          <= 1'b0;
+      drain_addr_q        <= 64'd0;
+      drain_size_q        <= 3'd3;
+      drain_wstrb_q       <= 8'hFF;
+      drain_wdata_q       <= 64'd0;
+      drain_amo_q         <= 1'b0;
+      drain_rdata_q       <= 64'd0;
+      drain_fault_q       <= 1'b0;
+      drain_wb_seen_q     <= 1'b0;
+      upg0_head_q         <= 2'd0;
+      upg0_tail_q         <= 2'd0;
+      upg0_cnt_q          <= 3'd0;
+      upg0_all_q          <= 1'b0;
+      upg1_head_q         <= 2'd0;
+      upg1_tail_q         <= 2'd0;
+      upg1_cnt_q          <= 3'd0;
+      upg1_all_q          <= 1'b0;
+      upg_rr_q            <= 1'b0;
+      dir_sh_valid_q      <= {COH_NUM_LINES{1'b0}};
+      dir_sh_h0_q         <= {COH_NUM_LINES{1'b0}};
+      dir_sh_h1_q         <= {COH_NUM_LINES{1'b0}};
       amo_lock_q          <= 1'b0;
       amo_lock_hart_q     <= 1'b0;
-      amo_lock_timer_q    <= 5'd0;
+      amo_lock_addr_q     <= 64'd0;
+      amo_lock_is_q_q     <= 1'b0;
+      amo_lock_timer_q    <= 6'd0;
       coh_req_ctr_q       <= 32'd0;
       coh_snoop_inv_ctr_q <= 32'd0;
       coh_llb_inv_ctr_q   <= 32'd0;
@@ -1880,26 +2061,93 @@ module mosaic_system_top #(
       coh_last_sharers_q  <= 2'd0;
       coh_last_version_q  <= 16'd0;
     end else begin
+      logic [2:0] u0_cnt_v, u1_cnt_v;
+      logic       u0_pop_v, u1_pop_v;
+
+      // Snoop pulses auto-clear after 1 cycle
+      snoop_pulse_v_q   <= 2'b00;
+      snoop_pulse_all_q <= 2'b00;
+
       if (coh_llb_inv_valid) begin
         coh_llb_inv_ctr_q <= coh_llb_inv_ctr_q + 32'd1;
       end
       if (coh_resp_valid) begin
-        coh_last_state_q   <= coh_resp_state;
-        coh_last_sharers_q <= coh_resp_sharers;
-        coh_last_version_q <= coh_resp_version;
+        logic [COH_IDX_W-1:0] ridx_v;
+        ridx_v                   = coh_resp_addr[6 +: COH_IDX_W];
+        coh_last_state_q        <= coh_resp_state;
+        coh_last_sharers_q      <= coh_resp_sharers;
+        coh_last_version_q      <= coh_resp_version;
+        dir_sh_valid_q[ridx_v]  <= 1'b1;
+        dir_sh_h0_q[ridx_v]     <= coh_resp_sharers[0];
+        dir_sh_h1_q[ridx_v]     <= coh_resp_sharers[1];
       end
+
+      // Per-hart WB-L1D store-hit upgrade queue push/pop accounting
+      u0_pop_v = idle_pick_upg0_c && !upg0_all_q;
+      u1_pop_v = idle_pick_upg1_c && !upg1_all_q;
+      u0_cnt_v = upg0_cnt_q;
+      u1_cnt_v = upg1_cnt_q;
+      if (idle_pick_upg0_c) begin
+        upg_rr_q <= 1'b1;
+        if (upg0_all_q) begin
+          upg0_all_q  <= 1'b0;
+          upg0_head_q <= 2'd0;
+          upg0_tail_q <= 2'd0;
+          u0_cnt_v     = 3'd0;
+        end else begin
+          upg0_head_q <= upg0_head_q + 2'd1;
+          u0_cnt_v     = u0_cnt_v - 3'd1;
+        end
+      end
+      if (idle_pick_upg1_c) begin
+        upg_rr_q <= 1'b0;
+        if (upg1_all_q) begin
+          upg1_all_q  <= 1'b0;
+          upg1_head_q <= 2'd0;
+          upg1_tail_q <= 2'd0;
+          u1_cnt_v     = 3'd0;
+        end else begin
+          upg1_head_q <= upg1_head_q + 2'd1;
+          u1_cnt_v     = u1_cnt_v - 3'd1;
+        end
+      end
+      if (h0_upg_en_c) begin
+        if (h0_coh_wr_all || (!u0_pop_v && (upg0_cnt_q == 3'd4))) begin
+          upg0_all_q <= 1'b1;
+        end else if (upg0_push_c) begin
+          upg0_tail_q <= upg0_tail_q + 2'd1;
+          u0_cnt_v     = u0_cnt_v + 3'd1;
+        end
+      end
+      if (h1_upg_en_c) begin
+        if (h1_coh_wr_all || (!u1_pop_v && (upg1_cnt_q == 3'd4))) begin
+          upg1_all_q <= 1'b1;
+        end else if (upg1_push_c) begin
+          upg1_tail_q <= upg1_tail_q + 2'd1;
+          u1_cnt_v     = u1_cnt_v + 3'd1;
+        end
+      end
+      upg0_cnt_q <= u0_cnt_v;
+      upg1_cnt_q <= u1_cnt_v;
 
       case (dm_state_q)
         DM_IDLE: begin
-          if (dm_any_accept_c) begin
-            logic        sel_we;
-            logic [63:0] sel_addr;
-            logic [2:0]  sel_size;
-            logic [7:0]  sel_wstrb;
-            logic [63:0] sel_wdata;
-            logic        sel_amo;
-            logic [2:0]  sel_coh_op;
-            logic        sel_coh_hart;
+          if (idle_pick_upg0_c || idle_pick_upg1_c || dm_any_accept_c) begin
+            logic                 sel_we;
+            logic [63:0]          sel_addr;
+            logic [2:0]           sel_size;
+            logic [7:0]           sel_wstrb;
+            logic [63:0]          sel_wdata;
+            logic                 sel_amo;
+            logic [2:0]           sel_coh_op;
+            logic                 sel_coh_hart;
+            logic [1:0]           sel_src;
+            logic                 sel_is_upg;
+            logic                 sel_is_all;
+            logic [COH_IDX_W-1:0] idx_v;
+            logic [57:0]          tag_v;
+            logic                 evict_need_v;
+            logic [1:0]           ev_t_v, ev_wait_v;
 
             sel_we       = 1'b0;
             sel_addr     = 64'd0;
@@ -1909,47 +2157,70 @@ module mosaic_system_top #(
             sel_amo      = 1'b0;
             sel_coh_op   = COH_OP_GETS;
             sel_coh_hart = 1'b0;
+            sel_src      = SRC_HOST;
+            sel_is_upg   = 1'b0;
+            sel_is_all   = 1'b0;
 
-            case (dm_win_src_c)
-              SRC_HOST: begin
-                sel_we    = host_req_we_i;
-                sel_addr  = host_req_addr_i;
-                sel_size  = host_req_size_i;
-                sel_wstrb = host_req_wstrb_i;
-                sel_wdata = host_req_wdata_i;
-              end
-              SRC_DMA: begin
-                sel_we       = 1'b1;
-                sel_addr     = accel_coh_req_addr;
-                sel_size     = mosaic_pkg::SZ_DBL;
-                sel_wstrb    = accel_coh_req_wstrb;
-                sel_wdata    = accel_coh_req_wdata;
-                sel_coh_op   = (accel_coh_req_op == COH_OP_DMA_WR) ? COH_OP_DMA_WR : accel_coh_req_op;
-                sel_coh_hart = accel_coh_req_hart;
-              end
-              SRC_H0: begin
-                sel_we       = h0_dmem_req.we;
-                sel_addr     = h0_dmem_req.addr;
-                sel_size     = h0_dmem_req.size;
-                sel_wstrb    = h0_dmem_req.wstrb;
-                sel_wdata    = h0_dmem_req.wdata;
-                sel_amo      = h0_dmem_req.amo;
-                sel_coh_op   = h0_dmem_req.we ? COH_OP_GETM : COH_OP_GETS;
-                sel_coh_hart = 1'b0;
-              end
-              default: begin
-                sel_we       = h1_dmem_req.we;
-                sel_addr     = h1_dmem_req.addr;
-                sel_size     = h1_dmem_req.size;
-                sel_wstrb    = h1_dmem_req.wstrb;
-                sel_wdata    = h1_dmem_req.wdata;
-                sel_amo      = h1_dmem_req.amo;
-                sel_coh_op   = h1_dmem_req.we ? COH_OP_GETM : COH_OP_GETS;
-                sel_coh_hart = 1'b1;
-              end
-            endcase
+            if (idle_pick_upg0_c) begin
+              sel_src      = SRC_H0;
+              sel_is_upg   = 1'b1;
+              sel_is_all   = upg0_all_q;
+              sel_addr     = {upg0_tag_q[upg0_head_q], 6'd0};
+              sel_coh_op   = COH_OP_GETM;
+              sel_coh_hart = 1'b0;
+            end else if (idle_pick_upg1_c) begin
+              sel_src      = SRC_H1;
+              sel_is_upg   = 1'b1;
+              sel_is_all   = upg1_all_q;
+              sel_addr     = {upg1_tag_q[upg1_head_q], 6'd0};
+              sel_coh_op   = COH_OP_GETM;
+              sel_coh_hart = 1'b1;
+            end else begin
+              sel_src = dm_win_src_c;
+              dm_rr_q <= dm_win_src_c + 2'd1;
+              case (dm_win_src_c)
+                SRC_HOST: begin
+                  sel_we       = host_req_we_i;
+                  sel_addr     = host_req_addr_i;
+                  sel_size     = host_req_size_i;
+                  sel_wstrb    = host_req_wstrb_i;
+                  sel_wdata    = host_req_wdata_i;
+                  sel_coh_op   = COH_OP_DMA_WR;
+                  sel_coh_hart = 1'b0;
+                end
+                SRC_DMA: begin
+                  sel_we       = 1'b1;
+                  sel_addr     = accel_coh_req_addr;
+                  sel_size     = mosaic_pkg::SZ_DBL;
+                  sel_wstrb    = accel_coh_req_wstrb;
+                  sel_wdata    = accel_coh_req_wdata;
+                  sel_coh_op   = (accel_coh_req_op == COH_OP_DMA_WR) ? COH_OP_DMA_WR : accel_coh_req_op;
+                  sel_coh_hart = accel_coh_req_hart;
+                end
+                SRC_H0: begin
+                  sel_we       = h0_dmem_req.we;
+                  sel_addr     = h0_dmem_req.addr;
+                  sel_size     = h0_dmem_req.size;
+                  sel_wstrb    = h0_dmem_req.wstrb;
+                  sel_wdata    = h0_dmem_req.wdata;
+                  sel_amo      = h0_dmem_req.amo;
+                  sel_coh_op   = h0_dmem_req.we ? COH_OP_GETM : COH_OP_GETS;
+                  sel_coh_hart = 1'b0;
+                end
+                default: begin
+                  sel_we       = h1_dmem_req.we;
+                  sel_addr     = h1_dmem_req.addr;
+                  sel_size     = h1_dmem_req.size;
+                  sel_wstrb    = h1_dmem_req.wstrb;
+                  sel_wdata    = h1_dmem_req.wdata;
+                  sel_amo      = h1_dmem_req.amo;
+                  sel_coh_op   = h1_dmem_req.we ? COH_OP_GETM : COH_OP_GETS;
+                  sel_coh_hart = 1'b1;
+                end
+              endcase
+            end
 
-            dm_lat_src_q      <= dm_win_src_c;
+            dm_lat_src_q      <= sel_src;
             dm_lat_we_q       <= sel_we;
             dm_lat_addr_q     <= sel_addr;
             dm_lat_size_q     <= sel_size;
@@ -1958,24 +2229,68 @@ module mosaic_system_top #(
             dm_lat_amo_q      <= sel_amo;
             dm_lat_coh_op_q   <= sel_coh_op;
             dm_lat_coh_hart_q <= sel_coh_hart;
+            dm_lat_is_upg_q   <= sel_is_upg;
+            dm_lat_is_all_q   <= sel_is_all;
+            dm_snoop_wait_q   <= 1'b0;
             dm_snoop_sent_q   <= 2'b00;
-            dm_rr_q           <= dm_win_src_c + 2'd1;
+            dm_snoop_targets_q <= 2'b00;
+            dm_snoop_settle_q <= 2'd0;
+            drain_wb_seen_q   <= 1'b0;
 
-            // Beat 2 acceptance clears the Beat 1 AMO lock
-            amo_lock_q        <= 1'b0;
-            amo_lock_timer_q  <= 5'd0;
+            idx_v = sel_addr[6 +: COH_IDX_W];
+            tag_v = sel_addr[63:6];
+            evict_need_v = !sel_is_all && is_ram_addr(sel_addr) &&
+                           dir_sh_valid_q[idx_v] && (dir_sh_tag_q[idx_v] != tag_v) &&
+                           (dir_sh_h0_q[idx_v] || dir_sh_h1_q[idx_v]);
 
-            if ((dm_win_src_c != SRC_HOST) && is_ram_addr(sel_addr)) begin
-              dm_state_q <= DM_COH_REQ;
-            end else begin
+            if (sel_is_all) begin
+              dm_snoop_targets_q <= sel_coh_hart ? 2'b01 : 2'b10;
+              dm_snoop_wait_q    <= 1'b1;
+              dm_snoop_settle_q  <= 2'd0;
+              if (!sel_coh_hart) begin
+                snoop_pulse_all_q <= 2'b10;
+                dir_sh_h1_q       <= {COH_NUM_LINES{1'b0}};
+              end else begin
+                snoop_pulse_all_q <= 2'b01;
+                dir_sh_h0_q       <= {COH_NUM_LINES{1'b0}};
+              end
+              coh_snoop_inv_ctr_q <= coh_snoop_inv_ctr_q + 32'd1;
+              dm_state_q          <= DM_EVICT_WAIT;
+            end else if (!is_ram_addr(sel_addr)) begin
               dm_state_q <= DM_SOC_REQ;
+            end else if (evict_need_v) begin
+              ev_t_v = {dir_sh_h1_q[idx_v], dir_sh_h0_q[idx_v]};
+              if (sel_is_upg || (sel_src == SRC_HOST) || (sel_src == SRC_DMA)) begin
+                ev_wait_v = ev_t_v;
+              end else if (sel_src == SRC_H0) begin
+                ev_wait_v = ev_t_v & 2'b10;
+              end else begin
+                ev_wait_v = ev_t_v & 2'b01;
+              end
+              snoop_pulse_v_q     <= ev_t_v;
+              snoop_pulse_addr_q  <= {dir_sh_tag_q[idx_v], 6'd0};
+              snoop_pulse_bytes_q <= 4'd8;
+              dir_sh_h0_q[idx_v]  <= 1'b0;
+              dir_sh_h1_q[idx_v]  <= 1'b0;
+              coh_snoop_inv_ctr_q <= coh_snoop_inv_ctr_q + 32'd1;
+              if (dcache_en_i && (ev_wait_v != 2'b00)) begin
+                dm_snoop_targets_q <= ev_wait_v;
+                dm_snoop_wait_q    <= 1'b1;
+                dm_snoop_settle_q  <= 2'd0;
+                dm_state_q         <= DM_EVICT_WAIT;
+              end else begin
+                dm_state_q <= DM_COH_REQ;
+              end
+            end else begin
+              dm_state_q <= DM_COH_REQ;
             end
           end else if (amo_lock_q) begin
-            if (amo_lock_timer_q == 5'd31) begin
+            if (amo_lock_timer_q == 6'd63) begin
               amo_lock_q       <= 1'b0;
-              amo_lock_timer_q <= 5'd0;
+              amo_lock_is_q_q  <= 1'b0;
+              amo_lock_timer_q <= 6'd0;
             end else begin
-              amo_lock_timer_q <= amo_lock_timer_q + 5'd1;
+              amo_lock_timer_q <= amo_lock_timer_q + 6'd1;
             end
           end
         end
@@ -1987,14 +2302,91 @@ module mosaic_system_top #(
           end
         end
 
-        DM_COH_WAIT: begin
-          if (coh_snoop_inv_valid && coh_snoop_ack) begin
+        DM_EVICT_WAIT, DM_COH_WAIT: begin
+          // Trigger 1-cycle snoop pulse upon entering directory snoop wait:
+          //   dcache_en_i == 0: combinational fast_snoop_v_c + immediate coh_snoop_ack
+          //   dcache_en_i == 1: registered snoop_pulse_v_q + wait on o_coh_snoop_busy drain
+          if ((dm_state_q == DM_COH_WAIT) && coh_snoop_inv_valid && !dcache_en_i) begin
+            dm_snoop_sent_q     <= dm_snoop_sent_q | coh_snoop_inv_targets;
             coh_snoop_inv_ctr_q <= coh_snoop_inv_ctr_q + 32'd1;
-            dm_snoop_sent_q[0]  <= dm_snoop_sent_q[0] | coh_snoop_inv_targets[0];
-            dm_snoop_sent_q[1]  <= dm_snoop_sent_q[1] | coh_snoop_inv_targets[1];
+          end else if ((dm_state_q == DM_COH_WAIT) && coh_snoop_inv_valid && !dm_snoop_wait_q) begin
+            snoop_pulse_v_q     <= coh_snoop_inv_targets;
+            snoop_pulse_addr_q  <= coh_snoop_inv_addr;
+            snoop_pulse_bytes_q <= inval_nbytes_c;
+            dm_snoop_targets_q  <= coh_snoop_inv_targets;
+            dm_snoop_wait_q     <= 1'b1;
+            dm_snoop_settle_q   <= 2'd0;
+            drain_wb_seen_q     <= 1'b0;
+            coh_snoop_inv_ctr_q <= coh_snoop_inv_ctr_q + 32'd1;
+          end else if (dm_snoop_wait_q && (dm_snoop_settle_q < 2'd3)) begin
+            dm_snoop_settle_q <= dm_snoop_settle_q + 2'd1;
           end
-          if (coh_resp_valid) begin
-            dm_state_q <= DM_SOC_REQ;
+
+          // In-place service of snooped cores' WB-L1D writeback / refill beats to u_soc
+          case (drain_st_q)
+            DR_IDLE: begin
+              if (drain_pick0_c) begin
+                drain_src_q   <= 1'b0;
+                drain_rr_q    <= 1'b1;
+                drain_we_q    <= h0_dmem_req.we;
+                drain_addr_q  <= h0_dmem_req.addr;
+                drain_size_q  <= h0_dmem_req.size;
+                drain_wstrb_q <= h0_dmem_req.wstrb;
+                drain_wdata_q <= h0_dmem_req.wdata;
+                drain_amo_q   <= h0_dmem_req.amo;
+                if (h0_dmem_req.we) drain_wb_seen_q <= 1'b1;
+                drain_st_q    <= DR_SOC_REQ;
+              end else if (drain_pick1_c) begin
+                drain_src_q   <= 1'b1;
+                drain_rr_q    <= 1'b0;
+                drain_we_q    <= h1_dmem_req.we;
+                drain_addr_q  <= h1_dmem_req.addr;
+                drain_size_q  <= h1_dmem_req.size;
+                drain_wstrb_q <= h1_dmem_req.wstrb;
+                drain_wdata_q <= h1_dmem_req.wdata;
+                drain_amo_q   <= h1_dmem_req.amo;
+                if (h1_dmem_req.we) drain_wb_seen_q <= 1'b1;
+                drain_st_q    <= DR_SOC_REQ;
+              end
+            end
+            DR_SOC_REQ: begin
+              if (m0_req_ready) begin
+                drain_st_q <= DR_SOC_WAIT;
+              end
+            end
+            DR_SOC_WAIT: begin
+              if (m0_rsp_valid) begin
+                drain_rdata_q <= m0_rsp_rdata;
+                drain_fault_q <= m0_rsp_fault;
+                drain_st_q    <= DR_DELIVER;
+              end
+            end
+            DR_DELIVER: begin
+              if ((!drain_src_q && h0_dmem_rsp_ready) ||
+                  ( drain_src_q && h1_dmem_rsp_ready)) begin
+                drain_st_q <= DR_IDLE;
+              end
+            end
+            default: drain_st_q <= DR_IDLE;
+          endcase
+
+          if (dm_state_q == DM_EVICT_WAIT) begin
+            if (snoop_drain_done_c) begin
+              dm_snoop_wait_q <= 1'b0;
+              dm_state_q      <= dm_lat_is_all_q ? DM_IDLE : DM_COH_REQ;
+            end
+          end else if (coh_resp_valid) begin
+            // On cold-line DMA / Host writes where u_coh_dir had no tracked sharers,
+            // still broadcast a 1-cycle snoop to clear any LLB/reservation cleanly
+            // (when dcache_en_i == 0, fast_snoop_v_c already fires combinationally).
+            if (dcache_en_i && !dm_snoop_wait_q && coh_llb_inv_valid &&
+                ((dm_lat_src_q == SRC_DMA) || ((dm_lat_src_q == SRC_HOST) && dm_lat_we_q))) begin
+              snoop_pulse_v_q     <= 2'b11;
+              snoop_pulse_addr_q  <= {dm_lat_addr_q[63:6], 6'd0};
+              snoop_pulse_bytes_q <= inval_nbytes_c;
+            end
+            dm_snoop_wait_q <= 1'b0;
+            dm_state_q      <= dm_lat_is_upg_q ? DM_IDLE : DM_SOC_REQ;
           end
         end
 
@@ -2008,11 +2400,43 @@ module mosaic_system_top #(
           if (m0_rsp_valid) begin
             dm_lat_rdata_q <= m0_rsp_rdata;
             dm_lat_fault_q <= m0_rsp_fault;
-            if (((dm_lat_src_q == SRC_H0) || (dm_lat_src_q == SRC_H1)) &&
-                dm_lat_amo_q && !dm_lat_we_q && !m0_rsp_fault) begin
-              amo_lock_q       <= 1'b1;
-              amo_lock_hart_q  <= (dm_lat_src_q == SRC_H1);
-              amo_lock_timer_q <= 5'd0;
+            if (m0_rsp_fault) begin
+              amo_lock_q       <= 1'b0;
+              amo_lock_is_q_q  <= 1'b0;
+              amo_lock_timer_q <= 6'd0;
+            end else if ((dm_lat_src_q == SRC_H0) || (dm_lat_src_q == SRC_H1)) begin
+              // P0-21: Hold amo_lock_q across all 4 beats of 128-bit amocas.q
+              // (Read-Lo -> Read-Hi -> Write-Lo -> Write-Hi) without dropping on WB beats!
+              if (dm_lat_amo_q && !dm_lat_we_q) begin
+                if (amo_lock_q && (amo_lock_hart_q == (dm_lat_src_q == SRC_H1)) &&
+                    (dm_lat_addr_q == (amo_lock_addr_q + 64'd8))) begin
+                  amo_lock_q       <= 1'b1;
+                  amo_lock_is_q_q  <= 1'b1;
+                  amo_lock_timer_q <= 6'd0;
+                end else begin
+                  amo_lock_q       <= 1'b1;
+                  amo_lock_hart_q  <= (dm_lat_src_q == SRC_H1);
+                  amo_lock_addr_q  <= dm_lat_addr_q;
+                  amo_lock_is_q_q  <= 1'b0;
+                  amo_lock_timer_q <= 6'd0;
+                end
+              end else if (dm_lat_amo_q && dm_lat_we_q) begin
+                if (amo_lock_q && amo_lock_is_q_q && (dm_lat_addr_q == amo_lock_addr_q)) begin
+                  amo_lock_q       <= 1'b1;
+                  amo_lock_is_q_q  <= 1'b0;
+                  amo_lock_timer_q <= 6'd0;
+                end else begin
+                  amo_lock_q       <= 1'b0;
+                  amo_lock_is_q_q  <= 1'b0;
+                  amo_lock_timer_q <= 6'd0;
+                end
+              end else if (!dm_lat_amo_q && !dm_lat_we_q) begin
+                amo_lock_q       <= 1'b0;
+                amo_lock_is_q_q  <= 1'b0;
+                amo_lock_timer_q <= 6'd0;
+              end else if (amo_lock_q) begin
+                amo_lock_timer_q <= 6'd0;
+              end
             end
             dm_state_q <= DM_DELIVER;
           end
@@ -2058,13 +2482,14 @@ module mosaic_system_top #(
     .rst                   (rst_i),
     .m0_req_valid_i        (m0_soc_req_valid),
     .m0_req_ready_o        (m0_soc_req_ready),
-    .m0_req_we_i           (dm_lat_we_q),
-    .m0_req_addr_i         (dm_lat_addr_q),
-    .m0_req_size_i         (dm_lat_size_q),
-    .m0_req_wstrb_i        (dm_lat_wstrb_q),
-    .m0_req_wdata_i        (dm_lat_wdata_q),
-    .m0_req_amo_i          (dm_lat_amo_q),
-    .m0_req_id_i           ({2'b00, dm_lat_src_q}),
+    .m0_req_we_i           (in_drain_state_c ? drain_we_q    : dm_lat_we_q),
+    .m0_req_addr_i         (in_drain_state_c ? drain_addr_q  : dm_lat_addr_q),
+    .m0_req_size_i         (in_drain_state_c ? drain_size_q  : dm_lat_size_q),
+    .m0_req_wstrb_i        (in_drain_state_c ? drain_wstrb_q : dm_lat_wstrb_q),
+    .m0_req_wdata_i        (in_drain_state_c ? drain_wdata_q : dm_lat_wdata_q),
+    .m0_req_amo_i          (in_drain_state_c ? drain_amo_q   : dm_lat_amo_q),
+    .m0_req_id_i           (in_drain_state_c ? {2'b00, (drain_src_q ? SRC_H1 : SRC_H0)}
+                                             : {2'b00, dm_lat_src_q}),
     .m0_rsp_valid_o        (m0_rsp_valid),
     .m0_rsp_ready_i        (m0_rsp_ready),
     .m0_rsp_rdata_o        (m0_rsp_rdata),

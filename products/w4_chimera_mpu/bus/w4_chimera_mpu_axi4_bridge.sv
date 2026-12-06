@@ -132,7 +132,15 @@ module w4_chimera_mpu_axi4_bridge #(
     input  logic [1:0]           m_axi_rresp_i,
     input  logic                 m_axi_rlast_i,
     input  logic                 m_axi_rvalid_i,
-    output logic                 m_axi_rready_o
+    output logic                 m_axi_rready_o,
+
+    // --------------------------------- Wave 24 P0-19: Coherent Snoop Sideband
+    // Invalidates the 64B IMEM/DMEM prefetch line buffers on external snoop.
+    input  logic                 snoop_inv_valid_i = 1'b0,
+    input  logic                 snoop_inv_all_i   = 1'b0,
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic [ADDR_W-1:0]    snoop_inv_pa_i    = {ADDR_W{1'b0}}
+    /* verilator lint_on UNUSEDSIGNAL */
 `ifdef FORMAL
     ,
     output logic [1:0]           f_im_state_o,
@@ -357,15 +365,29 @@ module w4_chimera_mpu_axi4_bridge #(
   assign wr_busy_c           = (wr_state_q != WR_IDLE);
   assign im_wr_line_hazard_c = wr_busy_c && (imem_req_addr_i[ADDR_W-1:6] == wr_addr_q[ADDR_W-1:6]);
 
+  // Wave 24 P0-19: Snoop invalidation matching for 64B prefetch buffers
+  logic snoop_im_hit_c;
+  logic snoop_dm_hit_c;
+  logic snoop_im_new_hit_c;
+  logic snoop_dm_new_hit_c;
+  assign snoop_im_hit_c     = snoop_inv_all_i ||
+                              (snoop_inv_valid_i && (snoop_inv_pa_i[ADDR_W-1:6] == im_lbuf_line_q));
+  assign snoop_dm_hit_c     = snoop_inv_all_i ||
+                              (snoop_inv_valid_i && (snoop_inv_pa_i[ADDR_W-1:6] == dm_lbuf_line_q));
+  assign snoop_im_new_hit_c = snoop_inv_all_i ||
+                              (snoop_inv_valid_i && (snoop_inv_pa_i[ADDR_W-1:6] == imem_req_addr_i[ADDR_W-1:6]));
+  assign snoop_dm_new_hit_c = snoop_inv_all_i ||
+                              (snoop_inv_valid_i && (snoop_inv_pa_i[ADDR_W-1:6] == dmem_req_addr_i[ADDR_W-1:6]));
+
   logic im_lbuf_hit_c;
-  assign im_lbuf_hit_c = im_lbuf_valid_q &&
+  assign im_lbuf_hit_c = im_lbuf_valid_q && !snoop_im_hit_c &&
                          (imem_req_addr_i[ADDR_W-1:6] == im_lbuf_line_q) &&
                          (imem_req_addr_i[5:3] == im_lbuf_next_beat_q) &&
                          (imem_req_addr_i[2:0] == 3'd0) &&
                          (imem_req_size_i == 3'd3);
 
   logic dm_lbuf_hit_c;
-  assign dm_lbuf_hit_c = dm_lbuf_valid_q &&
+  assign dm_lbuf_hit_c = dm_lbuf_valid_q && !snoop_dm_hit_c &&
                          (dmem_req_addr_i[ADDR_W-1:6] == dm_lbuf_line_q) &&
                          (dmem_req_addr_i[5:3] == dm_lbuf_next_beat_q) &&
                          (dmem_req_addr_i[2:0] == 3'd0) &&
@@ -1019,10 +1041,21 @@ module w4_chimera_mpu_axi4_bridge #(
       endcase
 
       // --------------------------------------- 6. DMEM Write Engine (1-beat & 8-beat Burst)
-      // Any accepted DMEM write invalidates both read burst buffers for strict coherence.
+      // Any accepted DMEM write OR external snoop invalidates matching 64B prefetch buffers.
       if (dm_accept_wr_c) begin
         im_lbuf_valid_q <= 1'b0;
         dm_lbuf_valid_q <= 1'b0;
+      end else begin
+        if (snoop_im_hit_c ||
+            ((im_state_q == IM_IDLE) && imem_req_valid_i && imem_req_ready_o &&
+             !im_lbuf_hit_c && im_req_burst_elig_c && snoop_im_new_hit_c)) begin
+          im_lbuf_valid_q <= 1'b0;
+        end
+        if (snoop_dm_hit_c ||
+            ((dm_rd_state_q == DM_RD_IDLE) && dmem_req_valid_i && dmem_req_ready_o &&
+             !dmem_req_we_i && !dm_lbuf_hit_c && dm_rd_burst_elig_c && snoop_dm_new_hit_c)) begin
+          dm_lbuf_valid_q <= 1'b0;
+        end
       end
 
       case (wr_state_q)

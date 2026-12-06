@@ -1,0 +1,93 @@
+[tasks]
+lrsc_prove
+lrsc_cover
+mutant_lrsc_race
+pod_l0_prove
+pod_l0_cover
+mutant_pod_l0_rsp_race
+xbar_bmc
+xbar_cover
+mutant_xbar_evict_wb
+mutant_xbar_fused_dma
+
+[options]
+lrsc_prove: mode prove
+lrsc_prove: depth 6
+lrsc_cover: mode cover
+lrsc_cover: depth 8
+mutant_lrsc_race: mode bmc
+mutant_lrsc_race: depth 6
+mutant_lrsc_race: expect fail
+
+pod_l0_prove: mode prove
+pod_l0_prove: depth 6
+pod_l0_cover: mode cover
+pod_l0_cover: depth 8
+mutant_pod_l0_rsp_race: mode bmc
+mutant_pod_l0_rsp_race: depth 8
+mutant_pod_l0_rsp_race: expect fail
+
+xbar_bmc: mode bmc
+xbar_bmc: depth 14
+xbar_cover: mode cover
+xbar_cover: depth 14
+mutant_xbar_evict_wb: mode bmc
+mutant_xbar_evict_wb: depth 14
+mutant_xbar_evict_wb: expect fail
+mutant_xbar_fused_dma: mode bmc
+mutant_xbar_fused_dma: depth 10
+mutant_xbar_fused_dma: expect fail
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+lrsc_prove: read -formal -sv -I. -DTOP0_FORMAL_LRSC mosaic_cfg_pkg.svh mosaic_reservation.sv top0_coherence_invariants.sv
+lrsc_prove: prep -flatten -top top0_lrsc_harness
+
+lrsc_cover: read -formal -sv -I. -DTOP0_FORMAL_LRSC -DFORMAL_COVER mosaic_cfg_pkg.svh mosaic_reservation.sv top0_coherence_invariants.sv
+lrsc_cover: prep -flatten -top top0_lrsc_harness
+
+mutant_lrsc_race: read -formal -sv -I. -DTOP0_FORMAL_LRSC -DMOSAIC_LRSC_MUTANT_SAME_CYCLE_RACE mosaic_cfg_pkg.svh mosaic_reservation.sv top0_coherence_invariants.sv
+mutant_lrsc_race: prep -flatten -top top0_lrsc_harness
+
+pod_l0_prove: read -formal -sv -I. -DTOP0_FORMAL_POD_L0 mosaic_tile_l0_pod_coh.sv top0_coherence_invariants.sv
+pod_l0_prove: prep -flatten -top top0_pod_l0_harness
+
+pod_l0_cover: read -formal -sv -I. -DTOP0_FORMAL_POD_L0 -DFORMAL_COVER mosaic_tile_l0_pod_coh.sv top0_coherence_invariants.sv
+pod_l0_cover: prep -flatten -top top0_pod_l0_harness
+
+mutant_pod_l0_rsp_race: read -formal -sv -I. -DTOP0_FORMAL_POD_L0 -DMOSAIC_POD_L0_MUTANT_RSP_SNOOP_RACE mosaic_tile_l0_pod_coh.sv top0_coherence_invariants.sv
+mutant_pod_l0_rsp_race: prep -flatten -top top0_pod_l0_harness
+
+xbar_bmc: read -formal -sv -I. -DTOP0_FORMAL_XBAR mosaic_cfg_pkg.svh mosaic_coherence_dir.sv mosaic_dualcore_coh_xbar.sv top0_coherence_invariants.sv
+xbar_bmc: prep -flatten -top top0_xbar_harness
+
+xbar_cover: read -formal -sv -I. -DTOP0_FORMAL_XBAR -DFORMAL_COVER mosaic_cfg_pkg.svh mosaic_coherence_dir.sv mosaic_dualcore_coh_xbar.sv top0_coherence_invariants.sv
+xbar_cover: prep -flatten -top top0_xbar_harness
+
+mutant_xbar_evict_wb: read -formal -sv -I. -DTOP0_FORMAL_XBAR -DMOSAIC_COH_MUTANT_EVICT_WB_BYPASS mosaic_cfg_pkg.svh mosaic_coherence_dir.sv mosaic_dualcore_coh_xbar.sv top0_coherence_invariants.sv
+mutant_xbar_evict_wb: prep -flatten -top top0_xbar_harness
+
+mutant_xbar_fused_dma: read -formal -sv -I. -DTOP0_FORMAL_XBAR -DMOSAIC_COH_MUTANT_FUSED_DMA_NO_WAIT mosaic_cfg_pkg.svh mosaic_coherence_dir.sv mosaic_dualcore_coh_xbar.sv top0_coherence_invariants.sv
+mutant_xbar_fused_dma: prep -flatten -top top0_xbar_harness
+
+memory_map
+opt -full
+
+[files]
+rtl/core/mosaic_reservation.sv
+rtl/core/mosaic_tile_l0_pod_coh.sv
+rtl/core/mosaic_coherence_dir.sv
+rtl/core/mosaic_dualcore_coh_xbar.sv
+formal/top0_coherence_invariants.sv
+
+[file mosaic_cfg_pkg.svh]
+`ifndef MOSAIC_CFG_PKG_SVH_
+`define MOSAIC_CFG_PKG_SVH_
+package mosaic_cfg_pkg;
+  function automatic logic mosaic_pa_cacheable(input logic [63:0] pa);
+    mosaic_pa_cacheable = (pa >= 64'h0000_0000_8000_0000);
+  endfunction
+endpackage : mosaic_cfg_pkg
+`endif

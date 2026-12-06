@@ -286,9 +286,13 @@ module pod_tile_l0_coherency_harness (
     logic        prev_flash_inv_q;
     logic        s0_exp_valid_q;
     logic        s0_exp_track_q;
+    logic        s0_exp_bank_q;
+    logic [1:0]  s0_exp_idx_q;
     logic [63:0] s0_exp_rdata_q;
     logic        s1_exp_valid_q;
     logic        s1_exp_track_q;
+    logic        s1_exp_bank_q;
+    logic [1:0]  s1_exp_idx_q;
     logic [63:0] s1_exp_rdata_q;
 
     // Cover trajectory tracker: Split hit -> SWMR Snoop -> Fuse dual-bank hit -> Split refill hit
@@ -301,9 +305,13 @@ module pod_tile_l0_coherency_harness (
         gold_byte_q      = 8'hA5;
         s0_exp_valid_q   = 1'b0;
         s0_exp_track_q   = 1'b0;
+        s0_exp_bank_q    = 1'b0;
+        s0_exp_idx_q     = 2'd0;
         s0_exp_rdata_q   = 64'd0;
         s1_exp_valid_q   = 1'b0;
         s1_exp_track_q   = 1'b0;
+        s1_exp_bank_q    = 1'b1;
+        s1_exp_idx_q     = 2'd0;
         s1_exp_rdata_q   = 64'd0;
         cov_phase_q      = 3'd0;
     end
@@ -315,9 +323,13 @@ module pod_tile_l0_coherency_harness (
             prev_flash_inv_q <= 1'b0;
             s0_exp_valid_q   <= 1'b0;
             s0_exp_track_q   <= 1'b0;
+            s0_exp_bank_q    <= 1'b0;
+            s0_exp_idx_q     <= 2'd0;
             s0_exp_rdata_q   <= 64'd0;
             s1_exp_valid_q   <= 1'b0;
             s1_exp_track_q   <= 1'b0;
+            s1_exp_bank_q    <= 1'b1;
+            s1_exp_idx_q     <= 2'd0;
             s1_exp_rdata_q   <= 64'd0;
             cov_phase_q      <= 3'd0;
         end else begin
@@ -336,9 +348,13 @@ module pod_tile_l0_coherency_harness (
             // Capture expected coherent word at the lookup linearization point
             s0_exp_valid_q <= s0_req_hit_o;
             s0_exp_track_q <= s0_req_hit_o && (s0_req_line_c == f_track_line);
+            s0_exp_bank_q  <= mode_fused_o ? s0_req_pa_i[6]   : 1'b0;
+            s0_exp_idx_q   <= mode_fused_o ? s0_req_pa_i[8:7] : s0_req_pa_i[7:6];
             s0_exp_rdata_q <= gold_word_c;
             s1_exp_valid_q <= s1_req_hit_o;
             s1_exp_track_q <= s1_req_hit_o && (s1_req_line_c == f_track_line);
+            s1_exp_bank_q  <= mode_fused_o ? s1_req_pa_i[6]   : 1'b1;
+            s1_exp_idx_q   <= mode_fused_o ? s1_req_pa_i[8:7] : s1_req_pa_i[7:6];
             s1_exp_rdata_q <= gold_word_c;
 
             // Cover milestone progression (Split -> SWMR Snoop -> Fuse -> Split)
@@ -395,6 +411,53 @@ module pod_tile_l0_coherency_harness (
         assign b1_dat_v[gj] = f_b1_data_flat_o[gj*64 +: 64];
     end
 
+    // P1-2: Expected same-cycle bank/index invalidation mask for registered sync responses
+    logic [F_BANK_LINES-1:0] exp_b0_inv_c, exp_b1_inv_c;
+    always_comb begin
+        exp_b0_inv_c = {F_BANK_LINES{1'b0}};
+        exp_b1_inv_c = {F_BANK_LINES{1'b0}};
+        if (!mode_fused_o) begin
+            if (s0_wr_valid_i) begin
+                exp_b0_inv_c[s0_wr_pa_i[7:6]] = 1'b1;
+                exp_b1_inv_c[s0_wr_pa_i[7:6]] = 1'b1;
+            end
+            if (s1_wr_valid_i) begin
+                exp_b1_inv_c[s1_wr_pa_i[7:6]] = 1'b1;
+                exp_b0_inv_c[s1_wr_pa_i[7:6]] = 1'b1;
+            end
+            if (dma_wr_valid_i) begin
+                if (dma_snoop_all_i) begin
+                    exp_b0_inv_c = {F_BANK_LINES{1'b1}};
+                    exp_b1_inv_c = {F_BANK_LINES{1'b1}};
+                end else begin
+                    exp_b0_inv_c[dma_wr_pa_i[7:6]] = 1'b1;
+                    exp_b1_inv_c[dma_wr_pa_i[7:6]] = 1'b1;
+                end
+            end
+        end else begin
+            if (s0_wr_valid_i) begin
+                if (!s0_wr_pa_i[6]) exp_b0_inv_c[s0_wr_pa_i[8:7]] = 1'b1;
+                else                exp_b1_inv_c[s0_wr_pa_i[8:7]] = 1'b1;
+            end
+            if (s1_wr_valid_i) begin
+                if (!s1_wr_pa_i[6]) exp_b0_inv_c[s1_wr_pa_i[8:7]] = 1'b1;
+                else                exp_b1_inv_c[s1_wr_pa_i[8:7]] = 1'b1;
+            end
+            if (dma_wr_valid_i) begin
+                if (dma_snoop_all_i) begin
+                    exp_b0_inv_c = {F_BANK_LINES{1'b1}};
+                    exp_b1_inv_c = {F_BANK_LINES{1'b1}};
+                end else if (!dma_wr_pa_i[6]) begin
+                    exp_b0_inv_c[dma_wr_pa_i[8:7]] = 1'b1;
+                end else begin
+                    exp_b1_inv_c[dma_wr_pa_i[8:7]] = 1'b1;
+                end
+            end
+        end
+    end
+    wire s0_exp_inv_c = s0_exp_bank_q ? exp_b1_inv_c[s0_exp_idx_q] : exp_b0_inv_c[s0_exp_idx_q];
+    wire s1_exp_inv_c = s1_exp_bank_q ? exp_b1_inv_c[s1_exp_idx_q] : exp_b0_inv_c[s1_exp_idx_q];
+
     // =========================================================================
     // Safety & Coherency Assertions (Proved by BMC & Unbounded k-Induction!)
     // =========================================================================
@@ -402,11 +465,12 @@ module pod_tile_l0_coherency_harness (
     always @(posedge clk_i) begin
         if (f_past_valid_q && !rst_i) begin
             // 1. Registered synchronous lookup response MUST be 100% coherent
-            //    and masked cleanly during flash invalidation (P0-POD-2)
-            assert(s0_rsp_valid_o == (s0_exp_valid_q && !f_do_flash_inv_o));
-            assert(s1_rsp_valid_o == (s1_exp_valid_q && !f_do_flash_inv_o));
-            if (s0_exp_track_q && !f_do_flash_inv_o) assert(s0_rsp_rdata_o == s0_exp_rdata_q);
-            if (s1_exp_track_q && !f_do_flash_inv_o) assert(s1_rsp_rdata_o == s1_exp_rdata_q);
+            //    and masked cleanly during flash invalidation (P0-POD-2) AND
+            //    same-cycle bank/index snoop invalidation (P1-2)
+            assert(s0_rsp_valid_o == (s0_exp_valid_q && !f_do_flash_inv_o && !s0_exp_inv_c));
+            assert(s1_rsp_valid_o == (s1_exp_valid_q && !f_do_flash_inv_o && !s1_exp_inv_c));
+            if (s0_exp_track_q && !f_do_flash_inv_o && !s0_exp_inv_c) assert(s0_rsp_rdata_o == s0_exp_rdata_q);
+            if (s1_exp_track_q && !f_do_flash_inv_o && !s1_exp_inv_c) assert(s1_rsp_rdata_o == s1_exp_rdata_q);
 
             // 2. Same-cycle hit on tracked line MUST match golden coherent data
             if (s0_req_hit_o && (s0_req_line_c == f_track_line)) begin

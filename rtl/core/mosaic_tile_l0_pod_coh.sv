@@ -595,10 +595,16 @@ module mosaic_tile_l0_pod_coh #(
     logic [WORD_W-1:0] s0_sel_word_c, s1_sel_word_c;
 
     if (SYNC_DATA_RD || SYNC_TAG_RD) begin : g_sync_rd
-        // P0-POD-2: Mask registered synchronous response during flash invalidation
-        // so invalidated responses never escape on a transition/flash-inv cycle.
+        // P0-POD-2 / P1-2: Mask registered synchronous response during flash invalidation
+        // AND same-cycle line snoop invalidation (`s{0,1}_rsp_inv_c`) symmetrically with
+        // SYNC_TAG_RD=1 so invalidated responses never escape when SYNC_TAG_RD=0.
+`ifdef MOSAIC_POD_L0_MUTANT_RSP_SNOOP_RACE
         assign s0_rsp_valid_o = SYNC_TAG_RD ? s0_sync_tag_hit_c : (s0_rsp_valid_q && !do_flash_inv_c);
         assign s1_rsp_valid_o = SYNC_TAG_RD ? s1_sync_tag_hit_c : (s1_rsp_valid_q && !do_flash_inv_c);
+`else
+        assign s0_rsp_valid_o = SYNC_TAG_RD ? s0_sync_tag_hit_c : (s0_rsp_valid_q && !do_flash_inv_c && !s0_rsp_inv_c);
+        assign s1_rsp_valid_o = SYNC_TAG_RD ? s1_sync_tag_hit_c : (s1_rsp_valid_q && !do_flash_inv_c && !s1_rsp_inv_c);
+`endif
         assign s0_sel_line_c  = s0_rsp_bank_q ? b1_rline_q : b0_rline_q;
         assign s1_sel_line_c  = s1_rsp_bank_q ? b1_rline_q : b0_rline_q;
         assign s0_sel_word_c  = s0_rsp_word_q;

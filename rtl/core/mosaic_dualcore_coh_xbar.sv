@@ -310,7 +310,7 @@ module mosaic_dualcore_coh_xbar #(
       .snoop_inv_targets_o (dir_snoop_inv_targets_w),
       .snoop_need_wb_o     (dir_snoop_need_wb_w),
       .snoop_inv_addr_o    (dir_snoop_inv_addr_w),
-      .snoop_ack_i         (dir_snoop_ack_c),
+      .snoop_ack_i         (dir_snoop_ack_c && dir_snoop_inv_valid_w),
       .snoop_wb_valid_i    (drain_wb_seen_q),
       .snoop_wb_word_idx_i (3'd0),
       .snoop_wb_data_i     (64'd0),
@@ -847,8 +847,15 @@ module mosaic_dualcore_coh_xbar #(
 `ifdef MOSAIC_COH_MUTANT_NO_EVICT_SNOOP
               // NEGATIVE CONTROL: skip capacity eviction snoop on directory tag conflict
               evict_need_v = 1'b0 && dir_sh_valid_q[idx_v] && (dir_sh_tag_q[idx_v] != tag_v);
-`else
+`elsif MOSAIC_COH_MUTANT_EVICT_WB_BYPASS
+              // NEGATIVE CONTROL (P0-15): pre-fix OP_EVICT_WB bypass skips eviction snoop
               evict_need_v = is_cache_v && !is_all_v && (dop_v != OP_EVICT_WB) &&
+                             dir_sh_valid_q[idx_v] && (dir_sh_tag_q[idx_v] != tag_v) &&
+                             (dir_sh_h0_q[idx_v] || dir_sh_h1_q[idx_v]);
+`else
+              // P0-15: Do NOT let OP_EVICT_WB overwrite a foreign dirty/shared tag in
+              // direct-mapped u_dir without first snooping & draining the colliding slot!
+              evict_need_v = is_cache_v && !is_all_v &&
                              dir_sh_valid_q[idx_v] && (dir_sh_tag_q[idx_v] != tag_v) &&
                              (dir_sh_h0_q[idx_v] || dir_sh_h1_q[idx_v]);
 `endif
@@ -876,13 +883,21 @@ module mosaic_dualcore_coh_xbar #(
                 // while still keeping external DMA writes (src_v == 2) coherent.
                 state_q <= is_upg_v ? X_IDLE : X_RAM_REQ;
               end else if (pod_fused_mode_i && (src_v == 2'd2)) begin
-                // External DMA write in Fused Mode: snoop BOTH banks of unified Tile-L0
+                // P0-15: External DMA write in Fused Mode: snoop BOTH cores/banks and
+                // wait in X_SNOOP_WAIT until both cores finish WB-L1D drain before RAM write!
+                snoop_targets_q <= 2'b11;
+                snoop_settle_q  <= 2'd0;
+                drain_wb_seen_q <= 1'b0;
                 c0_snoop_v_q    <= 1'b1;
                 c0_snoop_addr_q <= {addr_v[63:6], 6'd0};
                 c1_snoop_v_q    <= 1'b1;
                 c1_snoop_addr_q <= {addr_v[63:6], 6'd0};
                 coh_snoop_ctr_q <= coh_snoop_ctr_q + 32'd1;
+`ifdef MOSAIC_COH_MUTANT_FUSED_DMA_NO_WAIT
                 state_q         <= X_RAM_REQ;
+`else
+                state_q         <= X_SNOOP_WAIT;
+`endif
               end else if (evict_need_v) begin
                 // Directory capacity eviction: snoop & drain old sharers/owner before replacing slot.
                 // Never synchronously wait on the requesting core's own bus miss (it latches the

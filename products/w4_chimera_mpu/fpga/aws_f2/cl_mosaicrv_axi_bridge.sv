@@ -42,7 +42,8 @@ module cl_mosaicrv_axi_bridge #(
 ) (
     input  logic                 clk_i,
     input  logic                 rst_ni,
-    input  logic                 flr_quiesce_i = 1'b0,
+    input  logic                 flr_quiesce_i  = 1'b0,
+    input  logic                 soft_quiesce_i = 1'b0,
 
     // ----------------------------------------- Upstream 64-bit AXI4 Slave (Core/Cluster)
     input  logic [S_ID_W-1:0]    s_axi_awid_i,
@@ -194,7 +195,7 @@ module cl_mosaicrv_axi_bridge #(
   assign rd_lane_sel_c   = rd_is_line64_q ? rd_beat_q[2:0] : rd_addr_q[5:3];
   assign rd_step_bytes_c = (rd_burst_q == AXI_BURST_INCR) ? (ADDR_W'(1) << rd_size_q) : '0;
 
-  assign s_axi_arready_o = (rd_state_q == RD_IDLE) && !flr_quiesce_i;
+  assign s_axi_arready_o = (rd_state_q == RD_IDLE) && !flr_quiesce_i && !soft_quiesce_i;
 
   assign m_axi_arid_o    = {{(M_ID_W-S_ID_W){1'b0}}, rd_id_q};
   assign m_axi_araddr_o  = {rd_addr_q[ADDR_W-1:6], 6'd0};
@@ -256,7 +257,7 @@ module cl_mosaicrv_axi_bridge #(
   assign wr_step_bytes_c   = (wr_burst_q == AXI_BURST_INCR) ? (ADDR_W'(1) << wr_size_q) : '0;
   assign wr_beat_is_last_c = (wr_beat_q == wr_len_q) || s_axi_wlast_i;
 
-  assign s_axi_awready_o = (wr_state_q == WR_IDLE) && !flr_quiesce_i;
+  assign s_axi_awready_o = (wr_state_q == WR_IDLE) && !flr_quiesce_i && !soft_quiesce_i;
   assign s_axi_wready_o  = (wr_state_q == WR_COLLECT) && !flr_quiesce_i;
 
   assign m_axi_awid_o    = {{(M_ID_W-S_ID_W){1'b0}}, wr_id_q};
@@ -338,7 +339,7 @@ module cl_mosaicrv_axi_bridge #(
       // -------------------- Read FSM --------------------
       case (rd_state_q)
         RD_IDLE: begin
-          if (s_axi_arvalid_i && !flr_quiesce_i) begin
+          if (s_axi_arvalid_i && !flr_quiesce_i && !soft_quiesce_i) begin
             rd_id_q        <= s_axi_arid_i;
             rd_addr_q      <= s_axi_araddr_i;
             rd_len_q       <= s_axi_arlen_i;
@@ -397,7 +398,7 @@ module cl_mosaicrv_axi_bridge #(
       // -------------------- Write FSM --------------------
       case (wr_state_q)
         WR_IDLE: begin
-          if (s_axi_awvalid_i && !flr_quiesce_i) begin
+          if (s_axi_awvalid_i && !flr_quiesce_i && !soft_quiesce_i) begin
             wr_id_q        <= s_axi_awid_i;
             wr_addr_q      <= s_axi_awaddr_i;
             wr_len_q       <= s_axi_awlen_i;

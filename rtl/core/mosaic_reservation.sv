@@ -198,17 +198,24 @@ module mosaic_reservation (
 `else
   assign own_touch_c = own_write_valid_i && touches(own_write_addr_i, own_write_bytes_i);
   assign ext_touch_c = ext_write_valid_i &&
-                       (ext_write_line_i ? ext_line_touch_c
-                                         : touches(ext_write_addr_i, ext_write_bytes_i));
+                       (touches(ext_write_addr_i, ext_write_bytes_i) ||
+                        (ext_write_line_i && ext_line_touch_c));
 `endif
 
   logic clear_c;
   assign clear_c = flush_valid_i || consume_valid_i || own_touch_c || ext_touch_c;
 
-  // Combinational, and a function of the registered state alone: an SC checked in
-  // the same cycle a conflicting write is notified sees the reservation already
-  // gone, because the notification is what clears it.
+  // Combinational, and gated by same-cycle invalidations: an SC checked in the
+  // same cycle a conflicting external write, local write, or flush arrives MUST
+  // observe the reservation already invalidated (P0-1 same-cycle snoop race fix).
+`ifdef MOSAIC_LRSC_MUTANT_SAME_CYCLE_RACE
+  // NEGATIVE CONTROL: pre-fix same-cycle snoop-vs-SC race (ignores ext/own/flush
+  // invalidation arriving on the same cycle SC checks `hit_o`).
   assign hit_o = valid_q && (granule_of(check_addr_i) == granule_q);
+`else
+  assign hit_o = valid_q && (granule_of(check_addr_i) == granule_q) &&
+                 !ext_touch_c && !own_touch_c && !flush_valid_i;
+`endif
 
   assign valid_o   = valid_q;
   assign granule_o = {granule_q, {GRANULE_BITS{1'b0}}};

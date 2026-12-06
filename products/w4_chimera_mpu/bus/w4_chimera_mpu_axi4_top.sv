@@ -451,7 +451,10 @@ module w4_chimera_mpu_axi4_top #(
       .m_axi_rresp_i     (m_axi_rresp_i),
       .m_axi_rlast_i     (m_axi_rlast_i),
       .m_axi_rvalid_i    (m_axi_rvalid_i),
-      .m_axi_rready_o    (m_axi_rready_o)
+      .m_axi_rready_o    (m_axi_rready_o),
+      .snoop_inv_valid_i (snoop_inv_valid_i),
+      .snoop_inv_all_i   (snoop_inv_all_i),
+      .snoop_inv_pa_i    (snoop_inv_pa_i)
   );
 
 endmodule : w4_chimera_mpu_axi4_top

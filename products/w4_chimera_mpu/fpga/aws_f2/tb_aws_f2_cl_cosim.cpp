@@ -756,9 +756,9 @@ class F2CosimHarness {
     return false;
   }
 
-  uint64_t PcisReadU64(uint64_t addr) {
+  uint64_t PcisReadU64(uint64_t addr, uint64_t max_wait = 1000) {
     std::array<uint8_t, 64> line{};
-    if (!PcisReadLine(addr & ~63ULL, &line)) {
+    if (!PcisReadLine(addr & ~63ULL, &line, 0x2Au, max_wait)) {
       std::fprintf(stderr, "FATAL: PCIS read timeout at addr 0x%016llx\n",
                    static_cast<unsigned long long>(addr));
       std::exit(2);
@@ -1298,6 +1298,204 @@ bool TestProgrammableWatchdogRange(F2CosimHarness& sim) {
   return true;
 }
 
+bool TestSoftResetAndPcisCoherence(F2CosimHarness& sim) {
+  // Wave 24 P0-20: Verify (a) live PCIS read drains dirty WB-L1D line & sets
+  // cl_status_o[13], (b) live PCIS write snoops/invalidates core WB-L1D + AXI4
+  // bridge so spinning core observes new value immediately, and (c) mid-burst
+  // OCL soft-reset / stop flushes dirty WB-L1D cleanly and resets demux+bridge
+  // without wedging wr_route_active_q / WR_COLLECT!
+  sim.Reset();
+  sim.hbm().ClearMemory();
+
+  constexpr uint64_t kDirtyAddr   = 0x80020000ULL;
+  constexpr uint64_t kReadyAddr   = 0x80020040ULL;
+  constexpr uint64_t kMboxAddr    = 0x80020080ULL;
+  constexpr uint64_t kAckAddr     = 0x800200C0ULL;
+  constexpr uint64_t kConstBase   = 0x80020100ULL;
+  constexpr uint64_t kDirtyMagic  = 0xCAFEF20011223344ULL;
+  constexpr uint64_t kHostMsg     = 0xDEADBEEF55AA9988ULL;
+  constexpr uint64_t kAckMagic    = 0xA1B2C3D4E5F60718ULL;
+
+  // Preload constants at 0x8002_0100..0x8002_0117 via PCIS
+  {
+    std::array<uint8_t, 64> cline{};
+    auto put64 = [&](size_t off, uint64_t v) {
+      for (int i = 0; i < 8; ++i) cline[off + i] = static_cast<uint8_t>((v >> (i * 8)) & 0xFFULL);
+    };
+    put64(0,  kDirtyMagic);
+    put64(8,  kHostMsg);
+    put64(16, kAckMagic);
+    if (!sim.PcisWriteLine(kConstBase, cline, 0xFFFFFFFFFFFFFFFFULL, 0x10u)) {
+      std::fprintf(stderr, "FAIL [P0-20]: PCIS write const line failed\n");
+      return false;
+    }
+  }
+
+  // Self-contained RV64 program at 0x8000_0000:
+  //   x5 = 0x0000_0000_8002_0000 (unsigned via addi+slli+lui+add)
+  //   dirty write kDirtyMagic -> [0x8002_0000], 1 -> [0x8002_0040]
+  //   spin reading [0x8002_0080] until == kHostMsg
+  //   dirty write kAckMagic -> [0x8002_00C0]
+  //   continuous 64B-strided write burst loop across 0x8002_1000..0x8002_8FC0
+  const std::vector<uint32_t> prog = {
+      0x00100293u, // addi x5, x0, 1
+      0x01f29293u, // slli x5, x5, 31          (x5 = 0x8000_0000)
+      0x00020737u, // lui  x14, 0x20           (x14 = 0x2_0000)
+      0x00e282b3u, // add  x5, x5, x14         (x5 = 0x8002_0000)
+      0x1002b303u, // ld   x6, 0x100(x5)       (kDirtyMagic)
+      0x0062b023u, // sd   x6, 0x0(x5)         (dirty WB-L1D write)
+      0x00100393u, // addi x7, x0, 1
+      0x0472b023u, // sd   x7, 0x40(x5)        (ready_flag = 1, dirty WB-L1D)
+      0x1082b403u, // ld   x8, 0x108(x5)       (kHostMsg)
+      0x1102b483u, // ld   x9, 0x110(x5)       (kAckMagic)
+      0x0802b503u, // spin: ld x10, 0x80(x5)   (poll host_mbox from L1D)
+      0xfe851ee3u, // bne  x10, x8, spin (-4)
+      0x0c92b023u, // sd   x9, 0xC0(x5)        (ack_addr = kAckMagic, dirty WB-L1D)
+      0x000027b7u, // lui  x15, 0x2            (x15 = 0x2000 = 8 KiB way-stride -> set 0!)
+      0x00f285b3u, // add  x11, x5, x15        (0x8002_2000)
+      0x00022737u, // lui  x14, 0x22           (16 conflicting ways in set 0 -> instant DDR WB bursts!)
+      0x00e28633u, // add  x12, x5, x14        (0x8004_2000)
+      0x00058693u, // reset_ptr: addi x13, x11, 0
+      0x0096b023u, // burst: sd x9, 0(x13)
+      0x00f686b3u, // add  x13, x13, x15       (stride 0x2000)
+      0xfec6ece3u, // bltu x13, x12, burst (-8)
+      0xff1ff06fu, // jal  x0, reset_ptr (-16)
+  };
+  for (size_t base = 0; base < prog.size(); base += 16) {
+    std::array<uint8_t, 64> line{};
+    for (size_t j = 0; j < 16 && (base + j) < prog.size(); ++j) {
+      const uint32_t w = prog[base + j];
+      for (int b = 0; b < 4; ++b) line[j * 4 + b] = static_cast<uint8_t>((w >> (b * 8)) & 0xFFu);
+    }
+    if (!sim.PcisWriteLine(0x80000000ULL + base * 4ULL, line, 0xFFFFFFFFFFFFFFFFULL, 0x11u)) {
+      std::fprintf(stderr, "FAIL [P0-20]: PCIS write prog failed\n");
+      return false;
+    }
+  }
+
+  // Start core with cache_en=1
+  const uint32_t ctrl_run = (1u << 0) | (1u << 2) | (1u << 3) | (1u << 4);
+  sim.OclWrite(kRegCoreCtrl, ctrl_run);
+
+  // 6a) Poll kReadyAddr via live PCIS read while core_run=1 && cache_en=1!
+  bool saw_ready = false;
+  for (int poll = 0; poll < 80; ++poll) {
+    for (int t = 0; t < 32; ++t) sim.Tick();
+    if (sim.PcisReadU64(kReadyAddr) == 1ULL) {
+      saw_ready = true;
+      break;
+    }
+  }
+  const uint32_t cl_stat_live = sim.dut()->cl_status_o;
+  const uint64_t dirty_got    = sim.PcisReadU64(kDirtyAddr);
+  if (!saw_ready || dirty_got != kDirtyMagic || ((cl_stat_live >> 13) & 1u) != 1u) {
+    std::fprintf(stderr,
+                 "FAIL [P0-20 6a]: live PCIS dirty WB-L1D readback failed (ready=%d dirty=0x%016llx exp=0x%016llx cl_stat=0x%08x)\n",
+                 saw_ready ? 1 : 0, static_cast<unsigned long long>(dirty_got),
+                 static_cast<unsigned long long>(kDirtyMagic), cl_stat_live);
+    return false;
+  }
+
+  // 6b) Live PCIS write to kMboxAddr while core is spinning reading it from L1D!
+  {
+    std::array<uint8_t, 64> mline{};
+    for (int i = 0; i < 8; ++i) mline[i] = static_cast<uint8_t>((kHostMsg >> (i * 8)) & 0xFFULL);
+    if (!sim.PcisWriteLine(kMboxAddr, mline, 0xFFULL, 0x12u)) {
+      std::fprintf(stderr, "FAIL [P0-20 6b]: live PCIS write to kMboxAddr failed\n");
+      return false;
+    }
+  }
+
+  // Wait until core sees kHostMsg, writes kAckMagic (dirty), AND begins DDR write bursts!
+  const uint64_t wr_before_burst = sim.hbm().wr_512b_cnt();
+  sim.hbm().SetDelays(2, 2, 4, 4, 6);
+  bool saw_burst_active = false;
+  for (int cyc = 0; cyc < 80000; ++cyc) {
+    sim.Tick();
+    if ((sim.hbm().wr_512b_cnt() >= wr_before_burst + 4ULL) &&
+        (sim.dut()->cl_sh_ddr_awvalid || sim.dut()->cl_sh_ddr_wvalid ||
+         sim.hbm().outstanding_writes() > 0)) {
+      saw_burst_active = true;
+      break;
+    }
+  }
+  if (!saw_burst_active) {
+    const uint32_t pc_lo = sim.OclRead(kRegArchPcLo).data;
+    const uint32_t commits = sim.OclRead(kRegCommitCtr).data;
+    std::fprintf(stderr,
+                 "FAIL [P0-20 6b/6c]: core did not observe live PCIS write or enter write bursts "
+                 "(wr=%llu->%llu pc=0x%08x commits=%u mbox_hbm=0x%016llx ack_hbm=0x%016llx)\n",
+                 static_cast<unsigned long long>(wr_before_burst),
+                 static_cast<unsigned long long>(sim.hbm().wr_512b_cnt()),
+                 pc_lo, commits,
+                 static_cast<unsigned long long>(sim.hbm().ReadU64(kMboxAddr)),
+                 static_cast<unsigned long long>(sim.hbm().ReadU64(kAckAddr)));
+    return false;
+  }
+
+  // 6c) Assert OCL soft-reset + stop RIGHT MID-BURST!
+  //     (core_run=0, core_soft_rst=1, cache_en=1)
+  const uint32_t ctrl_soft_rst = (1u << 1) | (1u << 2) | (1u << 3) | (1u << 4);
+  sim.OclWrite(kRegCoreCtrl, ctrl_soft_rst);
+
+  // Immediately read kAckAddr via PCIS (tests PCIS holdoff during srst_busy_c + full 32KiB dirty L1D drain!)
+  const uint64_t ack_after_srst = sim.PcisReadU64(kAckAddr, 25000);
+  sim.hbm().SetDelays(0, 0, 0, 0, 0);
+
+  // Verify quiesce completed cleanly & zero AXI4 violations
+  bool quiesced = false;
+  for (int i = 0; i < 512; ++i) {
+    sim.Tick();
+    const uint32_t st = sim.dut()->cl_status_o;
+    if (((st >> 14) & 1u) == 0u && ((st >> 16) & 0xFFFFu) == 0u) {
+      quiesced = true;
+      break;
+    }
+  }
+  if (!quiesced || ack_after_srst != kAckMagic || sim.hbm().total_axi_proto_violations() != 0) {
+    std::fprintf(stderr,
+                 "FAIL [P0-20 6c]: mid-burst OCL soft-reset failed (quiesced=%d ack=0x%016llx exp=0x%016llx viol=%llu stat=0x%08x)\n",
+                 quiesced ? 1 : 0, static_cast<unsigned long long>(ack_after_srst),
+                 static_cast<unsigned long long>(kAckMagic),
+                 static_cast<unsigned long long>(sim.hbm().total_axi_proto_violations()),
+                 sim.dut()->cl_status_o);
+    return false;
+  }
+
+  // Verify clean restart after mid-burst soft-reset (proves wr_route_active_q & WR_COLLECT not wedged!)
+  {
+    std::array<uint8_t, 64> zline{};
+    if (!sim.PcisWriteLine(kDirtyAddr, zline, 0xFFFFFFFFFFFFFFFFULL, 0x13u) ||
+        !sim.PcisWriteLine(kReadyAddr, zline, 0xFFFFFFFFFFFFFFFFULL, 0x14u) ||
+        !sim.PcisWriteLine(kMboxAddr,  zline, 0xFFFFFFFFFFFFFFFFULL, 0x15u) ||
+        !sim.PcisWriteLine(kAckAddr,   zline, 0xFFFFFFFFFFFFFFFFULL, 0x16u)) {
+      std::fprintf(stderr, "FAIL [P0-20 6c]: post-srst PCIS zero failed\n");
+      return false;
+    }
+  }
+  sim.OclWrite(kRegCoreCtrl, ctrl_run);
+  bool restarted = false;
+  for (int poll = 0; poll < 80; ++poll) {
+    for (int t = 0; t < 32; ++t) sim.Tick();
+    if (sim.PcisReadU64(kReadyAddr) == 1ULL && sim.PcisReadU64(kDirtyAddr) == kDirtyMagic) {
+      restarted = true;
+      break;
+    }
+  }
+  if (!restarted || sim.hbm().total_axi_proto_violations() != 0) {
+    std::fprintf(stderr, "FAIL [P0-20 6c]: post-soft-reset restart wedged! restarted=%d viol=%llu\n",
+                 restarted ? 1 : 0,
+                 static_cast<unsigned long long>(sim.hbm().total_axi_proto_violations()));
+    return false;
+  }
+
+  std::printf("[PASS 6/6] OCL Mid-Burst Soft-Reset Quiesce & Live PCIS Coherence: "
+              "dirty_read=0x%016llX pcis_wr_snoop_ack=0x%016llX post_srst_restart=OK pcis_coh_warn=1 AXI_VIOL=0\n",
+              static_cast<unsigned long long>(dirty_got),
+              static_cast<unsigned long long>(ack_after_srst));
+  return true;
+}
+
 int RunBenchmarkMode(const std::string& name,
                      const std::string& elf_path,
                      const std::array<uint64_t, 4>& exp_sig,
@@ -1623,6 +1821,16 @@ int main(int argc, char** argv) {
               static_cast<unsigned long long>(sim.hbm().wr_full_line_cnt()),
               lock_stripped);
   std::printf("  UART OCL Transcript:\n%s", uart_log.c_str());
-  std::printf("PASS: ALL 5 AWS EC2 F2 Official CL co-simulation checks passed.\n");
+
+  // -------------------------------------------------------------------------
+  // 6. Wave 24 P0-20: Mid-Burst OCL Soft-Reset Quiesce & Live PCIS Coherence
+  // -------------------------------------------------------------------------
+  if (!custom_elf) {
+    if (!TestSoftResetAndPcisCoherence(sim)) {
+      return 1;
+    }
+  }
+
+  std::printf("PASS: ALL AWS EC2 F2 Official CL co-simulation checks passed.\n");
   return 0;
 }

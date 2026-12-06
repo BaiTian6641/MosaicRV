@@ -382,13 +382,25 @@ module cl_mosaicrv #(
 
   logic        wdg_timeout_pulse_w;
 
-  // Combined active-low reset for compute core, bridge, and arbiter
-  // NOTE: core_rst_n_c / bridge_rst_n_c stay HIGH during FLR_QUIESCE so active
-  // downstream DDR transactions finish cleanly before FLR_RESET asserts!
+  // Combined active-low reset for compute core, demux/bridge, and DDR arbiter
+  // Wave 24 P0-20:
+  //   - `core_rst_n_c` and `demux_br_rst_n_c` are driven by the OCL Soft-Reset /
+  //     Stop Quiesce FSM (`ff_srst_fsm`), which drains dirty WB-L1D lines via
+  //     `snoop_inv_all` and quiesces `ff_mmio_demux` + `u_axi_bridge` before
+  //     resetting them together (ZERO lost dirty lines, ZERO wedged WR_COLLECT!).
+  //   - `bridge_rst_n_c` keeps `u_ddr_arb` alive across OCL soft-reset so Host
+  //     PCIS remains uninterrupted; only FLR / main reset resets `u_ddr_arb`.
   logic        core_rst_n_c;
+  logic        demux_br_rst_n_c;
   logic        bridge_rst_n_c;
+  logic        soft_quiesce_c;
+  logic        srst_busy_c;
+  logic        core_snoop_inv_valid_c;
+  logic        core_snoop_inv_all_c;
+  logic [63:0] core_snoop_inv_pa_c;
+  logic        core_ztso_snoop_busy;
+  logic        pcis_coh_warn_q;
   logic [15:0] total_axi_inflight_c;
-  assign core_rst_n_c         = sync_rst_n && ocl_core_run && !ocl_core_soft_rst && !flr_reset_active_c;
   assign bridge_rst_n_c       = sync_rst_n && !flr_reset_active_c;
   assign total_axi_inflight_c = arb_inflight_cnt_w | br_inflight_cnt;
 
@@ -634,7 +646,9 @@ module cl_mosaicrv #(
       assign core_geom_lq_n        = 8'(mosaic_cfg_pkg::MOSAIC_LQ_ENTRIES);
       assign core_geom_sq_n        = 8'(mosaic_cfg_pkg::MOSAIC_SQ_ENTRIES);
       assign core_wfi_halt         = &cl_core_wfi;
-      assign core_inflight_busy    = 1'b0;
+      assign core_inflight_busy    = (!(&cl_core_wfi)) || core_awvalid || core_wvalid ||
+                                     core_arvalid || (br_inflight_cnt != 16'd0);
+      assign core_ztso_snoop_busy  = 1'b0;
       assign core_priv_mode        = 2'b11;
       assign core_ztso_en          = ocl_ztso_force_en;
       assign core_arch_pc          = 64'd0;
@@ -646,6 +660,9 @@ module cl_mosaicrv #(
       assign core_vec_retire_ctr   = 32'd0;
       assign core_ztso_replay_ctr  = 32'd0;
       assign core_ras_fault_cnt    = {14'd0, cl_bus_clamp, |cl_core_fenced};
+      /* verilator lint_off UNUSEDSIGNAL */
+      wire _unused_cl_snoop_c = core_snoop_inv_valid_c ^ core_snoop_inv_all_c ^ (^core_snoop_inv_pa_c);
+      /* verilator lint_on UNUSEDSIGNAL */
     end else
 `endif
     if (USE_PROD_AXI4_TOP) begin : gen_single_core_axi4
@@ -711,14 +728,14 @@ module cl_mosaicrv #(
           .m_axi_rlast_i       (core_rlast),
           .m_axi_rvalid_i      (core_rvalid),
           .m_axi_rready_o      (core_rready),
-          .snoop_inv_valid_i   (1'b0),
-          .snoop_inv_all_i     (1'b0),
-          .snoop_inv_pa_i      (64'd0),
+          .snoop_inv_valid_i   (core_snoop_inv_valid_c),
+          .snoop_inv_all_i     (core_snoop_inv_all_c),
+          .snoop_inv_pa_i      (core_snoop_inv_pa_c),
           .ztso_en_o           (core_ztso_en),
           .ztso_replay_valid_o (),
           .ztso_replay_rob_o   (),
           .ztso_replay_lq_idx_o(),
-          .ztso_snoop_busy_o   (),
+          .ztso_snoop_busy_o   (core_ztso_snoop_busy),
           .ztso_replay_ctr_o   (core_ztso_replay_ctr),
           .coh_wr_valid_o      (),
           .coh_wr_addr_o       (),
@@ -910,14 +927,14 @@ module cl_mosaicrv #(
           .dmem_rsp_ready_o    (p_dmem_rsp_ready),
           .dmem_rsp_rdata_i    (p_dmem_rsp_rdata),
           .dmem_rsp_fault_i    (p_dmem_rsp_fault),
-          .snoop_inv_valid_i   (1'b0),
-          .snoop_inv_all_i     (1'b0),
-          .snoop_inv_pa_i      (64'd0),
+          .snoop_inv_valid_i   (core_snoop_inv_valid_c),
+          .snoop_inv_all_i     (core_snoop_inv_all_c),
+          .snoop_inv_pa_i      (core_snoop_inv_pa_c),
           .ztso_en_o           (core_ztso_en),
           .ztso_replay_valid_o (),
           .ztso_replay_rob_o   (),
           .ztso_replay_lq_idx_o(),
-          .ztso_snoop_busy_o   (),
+          .ztso_snoop_busy_o   (core_ztso_snoop_busy),
           .ztso_replay_ctr_o   (core_ztso_replay_ctr),
           .coh_wr_valid_o      (),
           .coh_wr_addr_o       (),
@@ -1049,7 +1066,10 @@ module cl_mosaicrv #(
           .m_axi_rresp_i     (core_rresp),
           .m_axi_rlast_i     (core_rlast),
           .m_axi_rvalid_i    (core_rvalid),
-          .m_axi_rready_o    (core_rready)
+          .m_axi_rready_o    (core_rready),
+          .snoop_inv_valid_i (core_snoop_inv_valid_c),
+          .snoop_inv_all_i   (core_snoop_inv_all_c),
+          .snoop_inv_pa_i    (core_snoop_inv_pa_c)
       );
 
       assign core_product_cfg_hash = PARAM_ELAB_HASH;
@@ -1118,7 +1138,7 @@ module cl_mosaicrv #(
 
   // AW/W channel handshake multiplexing
   assign br_awvalid   = core_awvalid && !aw_is_uart_c && !wr_route_active_q;
-  assign core_awready = !wr_route_active_q && !flr_quiesce_c &&
+  assign core_awready = !wr_route_active_q && !flr_quiesce_c && !soft_quiesce_c &&
                         (aw_is_uart_c ? (uwr_state_q == UWR_IDLE) : br_awready);
 
   assign br_wvalid    = core_wvalid && wr_route_active_q && !wr_route_uart_q;
@@ -1135,7 +1155,7 @@ module cl_mosaicrv #(
 
   // AR channel demux
   assign br_arvalid   = core_arvalid && !ar_is_uart_c;
-  assign core_arready = !flr_quiesce_c &&
+  assign core_arready = !flr_quiesce_c && !soft_quiesce_c &&
                         (ar_is_uart_c ? !urd_valid_q : br_arready);
 
   // R-channel burst-locked arbitration
@@ -1161,8 +1181,8 @@ module cl_mosaicrv #(
     end
   endgenerate
 
-  always_ff @(posedge clk_main_a0 or negedge bridge_rst_n_c) begin : ff_mmio_demux
-    if (!bridge_rst_n_c) begin
+  always_ff @(posedge clk_main_a0 or negedge demux_br_rst_n_c) begin : ff_mmio_demux
+    if (!demux_br_rst_n_c) begin
       uwr_state_q       <= UWR_IDLE;
       uwr_id_q          <= '0;
       uwr_word_q        <= 9'd0;
@@ -1234,6 +1254,289 @@ module cl_mosaicrv #(
   end
 
   // =========================================================================
+  // 6b. Wave 24 P0-20: OCL Soft-Reset / Stop Quiesce FSM & PCIS Coherence
+  //     Interlock (ZERO lost dirty WB-L1D lines, ZERO wedged WR_COLLECT!)
+  // =========================================================================
+  typedef enum logic [2:0] {
+    SRST_HELD        = 3'd0,
+    SRST_RUN         = 3'd1,
+    SRST_FLUSH_PULSE = 3'd2,
+    SRST_FLUSH_WAIT  = 3'd3,
+    SRST_QUIESCE     = 3'd4,
+    SRST_RESET       = 3'd5
+  } srst_state_e;
+
+  srst_state_e srst_state_q;
+  logic [15:0] srst_cnt_q;
+  logic [3:0]  srst_settle_q;
+
+  wire ocl_want_run_c   = ocl_core_run && !ocl_core_soft_rst;
+  wire srst_snoop_all_c = (srst_state_q == SRST_FLUSH_PULSE);
+  wire demux_br_idle_c  = (br_inflight_cnt == 16'd0) && !wr_route_active_q &&
+                          (uwr_state_q == UWR_IDLE) && !urd_valid_q && !r_lock_valid_q;
+  wire wr_path_idle_c   = (br_inflight_cnt[1] == 1'b0) && !wr_route_active_q &&
+                          (uwr_state_q == UWR_IDLE);
+
+  assign soft_quiesce_c   = (srst_state_q == SRST_QUIESCE);
+  assign srst_busy_c      = (srst_state_q == SRST_FLUSH_PULSE) ||
+                            (srst_state_q == SRST_FLUSH_WAIT)  ||
+                            (srst_state_q == SRST_QUIESCE)     ||
+                            (srst_state_q == SRST_RESET);
+  assign core_rst_n_c     = sync_rst_n && !flr_reset_active_c &&
+                            (srst_state_q != SRST_HELD) &&
+                            (srst_state_q != SRST_RESET);
+  assign demux_br_rst_n_c = sync_rst_n && !flr_reset_active_c &&
+                            (srst_state_q != SRST_RESET);
+
+  always_ff @(posedge clk_main_a0 or negedge sync_rst_n) begin : ff_srst_fsm
+    if (!sync_rst_n) begin
+      srst_state_q  <= SRST_HELD;
+      srst_cnt_q    <= 16'd0;
+      srst_settle_q <= 4'd0;
+    end else if (flr_reset_active_c) begin
+      srst_state_q  <= SRST_HELD;
+      srst_cnt_q    <= 16'd0;
+      srst_settle_q <= 4'd0;
+    end else begin
+      case (srst_state_q)
+        SRST_HELD: begin
+          if (ocl_want_run_c && !flr_any_active_c) begin
+            srst_state_q <= SRST_RUN;
+          end
+        end
+
+        SRST_RUN: begin
+          if (!ocl_want_run_c && !flr_any_active_c) begin
+            srst_cnt_q    <= 16'd0;
+            srst_settle_q <= 4'd0;
+            if (ocl_cache_en && !USE_CLUSTER_TOP) begin
+              srst_state_q <= SRST_FLUSH_PULSE;
+            end else begin
+              srst_state_q <= SRST_QUIESCE;
+            end
+          end
+        end
+
+        SRST_FLUSH_PULSE: begin
+          srst_cnt_q    <= 16'd0;
+          srst_settle_q <= 4'd4;
+          srst_state_q  <= SRST_FLUSH_WAIT;
+        end
+
+        SRST_FLUSH_WAIT: begin
+          if (srst_settle_q != 4'd0) begin
+            srst_settle_q <= srst_settle_q - 4'd1;
+          end else if ((!core_ztso_snoop_busy && wr_path_idle_c) ||
+                       (srst_cnt_q >= 16'd32767)) begin
+            srst_cnt_q   <= 16'd0;
+            srst_state_q <= SRST_QUIESCE;
+          end else begin
+            srst_cnt_q <= srst_cnt_q + 16'd1;
+          end
+        end
+
+        SRST_QUIESCE: begin
+          if (demux_br_idle_c || (srst_cnt_q >= 16'd255)) begin
+            srst_cnt_q   <= 16'd0;
+            srst_state_q <= SRST_RESET;
+          end else begin
+            srst_cnt_q <= srst_cnt_q + 16'd1;
+          end
+        end
+
+        SRST_RESET: begin
+          if (srst_cnt_q >= 16'd3) begin
+            srst_cnt_q   <= 16'd0;
+            srst_state_q <= SRST_HELD;
+          end else begin
+            srst_cnt_q <= srst_cnt_q + 16'd1;
+          end
+        end
+
+        default: srst_state_q <= SRST_HELD;
+      endcase
+    end
+  end
+
+  // Host PCIS Coherence Interlock FSM:
+  // When Host touches PCIS while core_run=1 && cache_en=1, pre-snoop the core
+  // and wait for any dirty WB-L1D writeback to commit to DDR before granting
+  // PCIS into u_ddr_arb; on PCIS writes, also fire a post-write snoop to core
+  // + AXI4 prefetch bridge and latch status bit cl_status_o[13].
+  typedef enum logic [3:0] {
+    PCOH_IDLE        = 4'd0,
+    PCOH_PRE_SNOOP   = 4'd1,
+    PCOH_PRE_WAIT    = 4'd2,
+    PCOH_GRANT_WR    = 4'd3,
+    PCOH_WAIT_B      = 4'd4,
+    PCOH_POST_SNOOP1 = 4'd5,
+    PCOH_POST_WAIT   = 4'd6,
+    PCOH_POST_SNOOP2 = 4'd7,
+    PCOH_GRANT_RD    = 4'd8,
+    PCOH_WAIT_R      = 4'd9
+  } pcis_coh_state_e;
+
+  pcis_coh_state_e pcis_coh_state_q;
+  logic            pcis_coh_is_wr_q;
+  logic            pcis_coh_is_burst_q;
+  logic            pcis_post_rd_wait_q;
+  logic [57:0]     pcis_coh_line_q;
+  logic [3:0]      pcis_coh_settle_q;
+  logic [15:0]     pcis_coh_cnt_q;
+
+  logic arb_pcis_awready_w;
+  logic arb_pcis_arready_w;
+  logic br512_rvalid;
+  logic br512_rready;
+  logic br512_rlast;
+
+  wire pcis_coh_live_c = (srst_state_q == SRST_RUN) && ocl_cache_en &&
+                         !flr_any_active_c && !USE_CLUSTER_TOP;
+
+  wire pcis_aw_allow_c = flr_any_active_c ? 1'b1
+                       : (srst_busy_c     ? (pcis_coh_state_q == PCOH_GRANT_WR)
+                       : (pcis_coh_live_c ? (pcis_coh_state_q == PCOH_GRANT_WR) : 1'b1));
+  wire pcis_ar_allow_c = flr_any_active_c ? 1'b1
+                       : (srst_busy_c     ? (pcis_coh_state_q == PCOH_GRANT_RD)
+                       : (pcis_coh_live_c ? (pcis_coh_state_q == PCOH_GRANT_RD) : 1'b1));
+
+  wire pcis_aw_valid_to_arb_c = sh_cl_dma_pcis_awvalid && pcis_aw_allow_c;
+  wire pcis_ar_valid_to_arb_c = sh_cl_dma_pcis_arvalid && pcis_ar_allow_c;
+  assign cl_sh_dma_pcis_awready = arb_pcis_awready_w && pcis_aw_allow_c;
+  assign cl_sh_dma_pcis_arready = arb_pcis_arready_w && pcis_ar_allow_c;
+
+  wire pcis_snoop_pulse_c = (pcis_coh_state_q == PCOH_PRE_SNOOP) ||
+                            (pcis_coh_state_q == PCOH_POST_SNOOP1) ||
+                            (pcis_coh_state_q == PCOH_POST_SNOOP2);
+  // Note: w4_chimera_mpu_top gates loc_snoop_all_i with (snoop_inv_valid_i && snoop_inv_all_i),
+  // so snoop_inv_valid_i MUST assert for BOTH targeted-line AND snoop-all pulses!
+  assign core_snoop_inv_valid_c = srst_snoop_all_c || pcis_snoop_pulse_c;
+  assign core_snoop_inv_all_c   = srst_snoop_all_c ||
+                                  (pcis_snoop_pulse_c && pcis_coh_is_burst_q);
+  assign core_snoop_inv_pa_c    = {pcis_coh_line_q, 6'd0};
+
+  always_ff @(posedge clk_main_a0 or negedge sync_rst_n) begin : ff_pcis_coh_fsm
+    if (!sync_rst_n) begin
+      pcis_coh_state_q    <= PCOH_IDLE;
+      pcis_coh_is_wr_q    <= 1'b0;
+      pcis_coh_is_burst_q <= 1'b0;
+      pcis_post_rd_wait_q <= 1'b0;
+      pcis_coh_line_q     <= 58'd0;
+      pcis_coh_settle_q   <= 4'd0;
+      pcis_coh_cnt_q      <= 16'd0;
+      pcis_coh_warn_q     <= 1'b0;
+    end else if (flr_any_active_c) begin
+      pcis_coh_state_q    <= PCOH_IDLE;
+      pcis_post_rd_wait_q <= 1'b0;
+      pcis_coh_warn_q     <= 1'b0;
+    end else begin
+      if (srst_state_q == SRST_RESET) begin
+        pcis_coh_warn_q <= 1'b0;
+      end
+
+      case (pcis_coh_state_q)
+        PCOH_IDLE: begin
+          if (pcis_coh_live_c) begin
+            if (sh_cl_dma_pcis_awvalid) begin
+              pcis_coh_is_wr_q    <= 1'b1;
+              pcis_coh_is_burst_q <= (sh_cl_dma_pcis_awlen != 8'd0);
+              pcis_coh_line_q     <= sh_cl_dma_pcis_awaddr[63:6];
+              pcis_coh_warn_q     <= 1'b1;
+              pcis_coh_state_q    <= PCOH_PRE_SNOOP;
+            end else if (sh_cl_dma_pcis_arvalid) begin
+              pcis_coh_is_wr_q    <= 1'b0;
+              pcis_coh_is_burst_q <= (sh_cl_dma_pcis_arlen != 8'd0);
+              pcis_coh_line_q     <= sh_cl_dma_pcis_araddr[63:6];
+              pcis_coh_warn_q     <= 1'b1;
+              pcis_coh_state_q    <= PCOH_PRE_SNOOP;
+            end
+          end
+        end
+
+        PCOH_PRE_SNOOP: begin
+          if (!pcis_coh_live_c) begin
+            pcis_coh_state_q <= PCOH_IDLE;
+          end else begin
+            pcis_coh_settle_q <= 4'd2;
+            pcis_coh_cnt_q    <= 16'd0;
+            pcis_coh_state_q  <= PCOH_PRE_WAIT;
+          end
+        end
+
+        PCOH_PRE_WAIT: begin
+          if (!pcis_coh_live_c) begin
+            pcis_coh_state_q <= PCOH_IDLE;
+          end else if (pcis_coh_settle_q != 4'd0) begin
+            pcis_coh_settle_q <= pcis_coh_settle_q - 4'd1;
+          end else if ((!core_ztso_snoop_busy && (br_inflight_cnt[1] == 1'b0) &&
+                        !wr_route_active_q) || (pcis_coh_cnt_q >= 16'd2047)) begin
+            pcis_coh_state_q <= pcis_coh_is_wr_q ? PCOH_GRANT_WR : PCOH_GRANT_RD;
+          end else begin
+            pcis_coh_cnt_q <= pcis_coh_cnt_q + 16'd1;
+          end
+        end
+
+        PCOH_GRANT_WR: begin
+          if (sh_cl_dma_pcis_awvalid && cl_sh_dma_pcis_awready) begin
+            pcis_coh_state_q <= PCOH_WAIT_B;
+          end
+        end
+
+        PCOH_WAIT_B: begin
+          if (cl_sh_dma_pcis_bvalid && sh_cl_dma_pcis_bready) begin
+            pcis_post_rd_wait_q <= br_inflight_cnt[0];
+            pcis_coh_state_q    <= pcis_coh_live_c ? PCOH_POST_SNOOP1 : PCOH_IDLE;
+          end
+        end
+
+        PCOH_POST_SNOOP1: begin
+          // First post-write snoop invalidates dm_lbuf/L1D immediately; then
+          // drain any pre-BVALID in-flight read burst before firing a second
+          // snoop so a pre-write stale refill cannot install after BVALID.
+          pcis_coh_settle_q <= 4'd14;
+          pcis_coh_cnt_q    <= 16'd0;
+          pcis_coh_state_q  <= pcis_coh_live_c ? PCOH_POST_WAIT : PCOH_IDLE;
+        end
+
+        PCOH_POST_WAIT: begin
+          if (!pcis_coh_live_c) begin
+            pcis_coh_state_q <= PCOH_IDLE;
+          end else if (pcis_post_rd_wait_q) begin
+            if (!br_inflight_cnt[0] || (br512_rvalid && br512_rready && br512_rlast) ||
+                (pcis_coh_cnt_q >= 16'd511)) begin
+              pcis_post_rd_wait_q <= 1'b0;
+            end else begin
+              pcis_coh_cnt_q <= pcis_coh_cnt_q + 16'd1;
+            end
+          end else if (pcis_coh_settle_q != 4'd0) begin
+            pcis_coh_settle_q <= pcis_coh_settle_q - 4'd1;
+          end else begin
+            pcis_coh_state_q <= PCOH_POST_SNOOP2;
+          end
+        end
+
+        PCOH_POST_SNOOP2: begin
+          pcis_coh_state_q <= PCOH_IDLE;
+        end
+
+        PCOH_GRANT_RD: begin
+          if (sh_cl_dma_pcis_arvalid && cl_sh_dma_pcis_arready) begin
+            pcis_coh_state_q <= PCOH_WAIT_R;
+          end
+        end
+
+        PCOH_WAIT_R: begin
+          if (cl_sh_dma_pcis_rvalid && sh_cl_dma_pcis_rready && cl_sh_dma_pcis_rlast) begin
+            pcis_coh_state_q <= PCOH_IDLE;
+          end
+        end
+
+        default: pcis_coh_state_q <= PCOH_IDLE;
+      endcase
+    end
+  end
+
+  // =========================================================================
   // 7. 64-bit -> 512-bit Core Bridge + 2-to-1 Host PCIS / Core DDR Arbiter
   //    (Strict Zero AWLOCK/ARLOCK + FLR-Safe Quiesce)
   // =========================================================================
@@ -1277,9 +1580,6 @@ module cl_mosaicrv #(
   logic [M_AXI_ID_W-1:0] br512_rid;
   logic [M_DATA_W-1:0]   br512_rdata;
   logic [1:0]            br512_rresp;
-  logic                  br512_rlast;
-  logic                  br512_rvalid;
-  logic                  br512_rready;
 
   cl_mosaicrv_axi_bridge #(
       .ADDR_W   (ADDR_W),
@@ -1289,8 +1589,9 @@ module cl_mosaicrv #(
       .M_ID_W   (M_AXI_ID_W)
   ) u_axi_bridge (
       .clk_i               (clk_main_a0),
-      .rst_ni              (bridge_rst_n_c),
+      .rst_ni              (demux_br_rst_n_c),
       .flr_quiesce_i       (flr_quiesce_c),
+      .soft_quiesce_i      (soft_quiesce_c),
       .s_axi_awid_i        (core_awid),
       .s_axi_awaddr_i      (core_awaddr),
       .s_axi_awlen_i       (core_awlen),
@@ -1385,8 +1686,8 @@ module cl_mosaicrv #(
       .s0_awaddr_i    (sh_cl_dma_pcis_awaddr),
       .s0_awlen_i     (sh_cl_dma_pcis_awlen),
       .s0_awsize_i    (sh_cl_dma_pcis_awsize),
-      .s0_awvalid_i   (sh_cl_dma_pcis_awvalid),
-      .s0_awready_o   (cl_sh_dma_pcis_awready),
+      .s0_awvalid_i   (pcis_aw_valid_to_arb_c),
+      .s0_awready_o   (arb_pcis_awready_w),
       .s0_wdata_i     (sh_cl_dma_pcis_wdata),
       .s0_wstrb_i     (sh_cl_dma_pcis_wstrb),
       .s0_wlast_i     (sh_cl_dma_pcis_wlast),
@@ -1400,8 +1701,8 @@ module cl_mosaicrv #(
       .s0_araddr_i    (sh_cl_dma_pcis_araddr),
       .s0_arlen_i     (sh_cl_dma_pcis_arlen),
       .s0_arsize_i    (sh_cl_dma_pcis_arsize),
-      .s0_arvalid_i   (sh_cl_dma_pcis_arvalid),
-      .s0_arready_o   (cl_sh_dma_pcis_arready),
+      .s0_arvalid_i   (pcis_ar_valid_to_arb_c),
+      .s0_arready_o   (arb_pcis_arready_w),
       .s0_rid_o       (cl_sh_dma_pcis_rid),
       .s0_rdata_o     (cl_sh_dma_pcis_rdata),
       .s0_rresp_o     (cl_sh_dma_pcis_rresp),
@@ -1490,7 +1791,9 @@ module cl_mosaicrv #(
   // =========================================================================
   assign cl_status_o = {
       total_axi_inflight_c,
-      3'd0,
+      1'b0,
+      srst_busy_c,
+      pcis_coh_warn_q,
       arb_pcis_busy_w,
       core_cfg_hash_match,
       ocl_pg16k_en,
