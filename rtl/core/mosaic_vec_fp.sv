@@ -161,9 +161,11 @@ localparam int unsigned VFP_GEN_W = mosaic_id_pkg::MOSAIC_ID_W_ROB_GEN;
 localparam int unsigned VFP_UOP_W = mosaic_id_pkg::MOSAIC_ID_W_UOP_INDEX;
 
 module mosaic_vec_fp #(
-    parameter int unsigned VLEN = 128,
-    parameter int unsigned ELEN = 64,
-    parameter int unsigned NFAM = 15
+    parameter int unsigned VLEN  = 128,
+    parameter int unsigned ELEN  = 64,
+    parameter int unsigned NFAM  = 15,
+    parameter int unsigned VL_W  = $clog2(VLEN) + 1,
+    parameter int unsigned IDX_W = $clog2(VLEN)
 ) (
     input  logic                    clk_i,
     input  logic                    rst_i,
@@ -175,8 +177,8 @@ module mosaic_vec_fp #(
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic [63:0]             cfg_vtype_i,
     /* verilator lint_on UNUSEDSIGNAL */
-    input  logic [7:0]              cfg_vl_i,
-    input  logic [6:0]              cfg_vstart_i,
+    input  logic [VL_W-1:0]         cfg_vl_i,
+    input  logic [IDX_W-1:0]        cfg_vstart_i,
     input  logic [2:0]              cfg_frm_i,
 
     // ------------------------------------------------------------ execution
@@ -194,11 +196,11 @@ module mosaic_vec_fp #(
     // A pool wave executes exactly one logical element with an external
     // read-consumed barrier. Every slot owns its own mosaic_fpu below.
     input  logic                    wv_single_i,
-    input  logic [7:0]              wv_elem_i,
+    input  logic [VL_W-1:0]         wv_elem_i,
     input  logic                    wv_write_allowed_i,
     output logic                    wv_read_done_o,
     output logic                    wv_comp_valid_o,
-    output logic [6:0]              wv_comp_index_o,
+    output logic [IDX_W-1:0]        wv_comp_index_o,
     output logic [63:0]             wv_comp_data_o,
     input  logic                    wv_comp_ready_i,
     output logic                    numeric_req_o,
@@ -215,11 +217,11 @@ module mosaic_vec_fp #(
     output logic                    exec_done_o,
     output logic                    exec_illegal_o,
     output logic                    exec_trap_o,
-    output logic [6:0]              exec_trap_elem_o,
-    output logic [7:0]              exec_elems_o,
-    output logic [7:0]              exec_cur_o,
+    output logic [IDX_W-1:0]        exec_trap_elem_o,
+    output logic [VL_W-1:0]         exec_elems_o,
+    output logic [VL_W-1:0]         exec_cur_o,
     output logic [63:0]             exec_acc_o,
-    output logic [7:0]              exec_writes_o,
+    output logic [VL_W-1:0]         exec_writes_o,
 
     // ---------------------------------------------------------------- flags
     output logic [4:0]              o_fflags_pending_o,   // this macro, pre-retire
@@ -232,7 +234,7 @@ module mosaic_vec_fp #(
     output logic [15:0]             o_inactive_flag_ctr_o,
     output logic                    o_macro_pending_o,
     output logic                    o_flag_trace_valid_o,
-    output logic [7:0]              o_flag_trace_elem_o,
+    output logic [VL_W-1:0]         o_flag_trace_elem_o,
     output logic [4:0]              o_flag_trace_flags_o,
     output logic [31:0]             o_fpu_issues_o,
     output logic [7:0]              o_fpu_latency_o,
@@ -241,7 +243,7 @@ module mosaic_vec_fp #(
     // -------------------------------------------------------- VRF read slot
     output logic                    vrf_rd_valid_o,
     output logic [4:0]              vrf_rd_base_o,
-    output logic [6:0]              vrf_rd_elem_o,
+    output logic [IDX_W-1:0]        vrf_rd_elem_o,
     output logic [2:0]              vrf_rd_sew_o,
     output logic [3:0]              vrf_rd_lmul_o,
     output logic [15:0]             vrf_rd_tag_o,
@@ -253,12 +255,23 @@ module mosaic_vec_fp #(
     // ------------------------------------------------------- VRF write slot
     output logic                    vrf_wr_valid_o,
     output logic [4:0]              vrf_wr_base_o,
-    output logic [6:0]              vrf_wr_elem_o,
+    output logic [IDX_W-1:0]        vrf_wr_elem_o,
     output logic [2:0]              vrf_wr_sew_o,
     output logic [3:0]              vrf_wr_lmul_o,
     output logic [63:0]             vrf_wr_data_o,
     input  logic                    vrf_wr_gnt_i
 );
+
+  generate
+    if (!((VLEN == 128) || (VLEN == 256) || (VLEN == 512)) || (ELEN != 64)) begin : g_bad_vlen_elen
+`ifndef YOSYS
+      $error("mosaic_vec_fp: unsupported VLEN=%0d ELEN=%0d (require VLEN in {128,256,512}, ELEN=64)",
+             VLEN, ELEN);
+`else
+      mosaic_vec_fp_bad_vlen_or_elen u_bad_param();
+`endif
+    end
+  endgenerate
 
   // ---------------------------------------------------------------- mutants
 `ifdef MOSAIC_VEC_FP_MUTANT_INACTIVE_FLAG
@@ -776,16 +789,16 @@ module mosaic_vec_fp #(
   logic signed [3:0] lmul_q;
   logic              vta_q;
   logic              vma_q;
-  logic [7:0]        vl_q;
-  logic [6:0]        vstart_q;
+  logic [VL_W-1:0]   vl_q;
+  logic [IDX_W-1:0]  vstart_q;
   logic [2:0]        rm_eff_q;
   logic              wv_single_q;
-  logic [7:0]        wv_elem_q;
+  logic [VL_W-1:0]   wv_elem_q;
   logic              packet_q;
 
-  logic [7:0]        dst_n_q;
-  logic [7:0]        cur_q;
-  logic [7:0]        rcount_q;
+  logic [VL_W-1:0]   dst_n_q;
+  logic [VL_W-1:0]   cur_q;
+  logic [VL_W-1:0]   rcount_q;
   logic              mbit_q;
   logic              active_q;
   logic [1:0]        sub_q;
@@ -802,8 +815,8 @@ module mosaic_vec_fp #(
   logic [63:0]       fpu_data_q;
   logic [7:0]        dbyte_q;
 
-  logic [7:0]        elems_r;
-  logic [7:0]        writes_r;
+  logic [VL_W-1:0]   elems_r;
+  logic [VL_W-1:0]   writes_r;
   logic              done_r;
   logic              illegal_r;
 
@@ -811,7 +824,7 @@ module mosaic_vec_fp #(
   logic [4:0]        arch_q;
   logic              macro_pending_q;
   logic              ftrace_v_r;
-  logic [7:0]        ftrace_elem_r;
+  logic [VL_W-1:0]   ftrace_elem_r;
   logic [4:0]        ftrace_flags_r;
   logic              commit_pulse_r;
   logic [4:0]        commit_flags_r;
@@ -865,7 +878,7 @@ module mosaic_vec_fp #(
     misc_move_out_c = (op_f_q == F_MISC) && plan_c.acc_out;
     misc_slide_c = (op_f_q == F_MISC) && ((op_op_q == 4'd7) || (op_op_q == 4'd8));
     misc_slide_scalar_c = misc_slide_c &&
-        ((op_op_q == 4'd7) ? (cur_q == 8'd0) : (cur_q + 8'd1 == vl_q));
+        ((op_op_q == 4'd7) ? (cur_q == '0) : ((cur_q + VL_W'(1)) == vl_q));
 `ifdef MOSAIC_VEC_FP_MUTANT_SLIDE_SCALAR_AT_VSTART
     if (misc_slide_c && op_op_q == 4'd7)
       misc_slide_scalar_c = cur_q == {1'b0, vstart_q};
@@ -1211,7 +1224,7 @@ module mosaic_vec_fp #(
   always_comb begin
     vrf_rd_valid_o = 1'b0;
     vrf_rd_base_o  = 5'd0;
-    vrf_rd_elem_o  = 7'd0;
+    vrf_rd_elem_o  = '0;
     vrf_rd_sew_o   = 3'd0;
     vrf_rd_lmul_o  = 4'd0;
     vrf_rd_tag_o   = 16'd0;
@@ -1219,7 +1232,7 @@ module mosaic_vec_fp #(
       S_ACCRD: begin
         vrf_rd_valid_o = 1'b1;
         vrf_rd_base_o  = op_vs1_q;
-        vrf_rd_elem_o  = 7'd0;
+        vrf_rd_elem_o  = '0;
         vrf_rd_sew_o   = acc_sew_l;
         vrf_rd_lmul_o  = acc_lmul;
         vrf_rd_tag_o   = TAG_ACC;
@@ -1227,7 +1240,7 @@ module mosaic_vec_fp #(
       S_MASKR: begin
         vrf_rd_valid_o = 1'b1;
         vrf_rd_base_o  = 5'd0;
-        vrf_rd_elem_o  = {3'd0, cur_q[6:3]};
+        vrf_rd_elem_o  = {3'd0, cur_q[IDX_W-1:3]};
         vrf_rd_sew_o   = 3'd3;
         vrf_rd_lmul_o  = 4'sd0;
         vrf_rd_tag_o   = TAG_MASK;
@@ -1235,13 +1248,13 @@ module mosaic_vec_fp #(
       S_VS2R: begin
         vrf_rd_valid_o = 1'b1;
         vrf_rd_base_o  = op_vs2_q;
-        vrf_rd_elem_o  = cur_q[6:0];
+        vrf_rd_elem_o  = cur_q[IDX_W-1:0];
         if (misc_slide_c) begin
 `ifdef MOSAIC_VEC_FP_MUTANT_SLIDE_SOURCE_CURRENT
-          vrf_rd_elem_o = cur_q[6:0];
+          vrf_rd_elem_o = cur_q[IDX_W-1:0];
 `else
-          vrf_rd_elem_o = (op_op_q == 4'd7) ? cur_q[6:0] - 7'd1
-                                           : cur_q[6:0] + 7'd1;
+          vrf_rd_elem_o = (op_op_q == 4'd7) ? (cur_q[IDX_W-1:0] - IDX_W'(1))
+                                           : (cur_q[IDX_W-1:0] + IDX_W'(1));
 `endif
         end
         vrf_rd_sew_o   = vs2_sew_l;
@@ -1251,7 +1264,7 @@ module mosaic_vec_fp #(
       S_VS1R: begin
         vrf_rd_valid_o = 1'b1;
         vrf_rd_base_o  = op_vs1_q;
-        vrf_rd_elem_o  = cur_q[6:0];
+        vrf_rd_elem_o  = cur_q[IDX_W-1:0];
         vrf_rd_sew_o   = src_sew_l;
         vrf_rd_lmul_o  = src_lmul;
         vrf_rd_tag_o   = TAG_VS1;
@@ -1262,7 +1275,7 @@ module mosaic_vec_fp #(
         // write to this element can happen.
         vrf_rd_valid_o = 1'b1;
         vrf_rd_base_o  = op_vd_q;
-        vrf_rd_elem_o  = cur_q[6:0];
+        vrf_rd_elem_o  = cur_q[IDX_W-1:0];
         vrf_rd_sew_o   = vd_sew_l;
         vrf_rd_lmul_o  = vd_lmul_l;
         vrf_rd_tag_o   = TAG_VD;
@@ -1270,7 +1283,7 @@ module mosaic_vec_fp #(
       S_DSTR: begin
         vrf_rd_valid_o = 1'b1;
         vrf_rd_base_o  = op_vd_q;
-        vrf_rd_elem_o  = {3'd0, cur_q[6:3]};
+        vrf_rd_elem_o  = {3'd0, cur_q[IDX_W-1:3]};
         vrf_rd_sew_o   = 3'd3;
         vrf_rd_lmul_o  = 4'sd0;
         vrf_rd_tag_o   = TAG_DST;
@@ -1285,7 +1298,7 @@ module mosaic_vec_fp #(
   always_comb begin
     vrf_wr_valid_o = 1'b0;
     vrf_wr_base_o  = 5'd0;
-    vrf_wr_elem_o  = 7'd0;
+    vrf_wr_elem_o  = '0;
     vrf_wr_sew_o   = 3'd0;
     vrf_wr_lmul_o  = 4'd0;
     vrf_wr_data_o  = 64'd0;
@@ -1293,7 +1306,7 @@ module mosaic_vec_fp #(
       S_WR: begin
         vrf_wr_valid_o = wv_write_allowed_i;
         vrf_wr_base_o  = op_vd_q;
-        vrf_wr_elem_o  = cur_q[6:0];
+        vrf_wr_elem_o  = cur_q[IDX_W-1:0];
         vrf_wr_sew_o   = dst_sew_l;
         vrf_wr_lmul_o  = dst_lmul;
         vrf_wr_data_o  = result_q & wmask(1 << dst_sew_l);
@@ -1301,7 +1314,7 @@ module mosaic_vec_fp #(
       S_MWR: begin
         vrf_wr_valid_o = wv_write_allowed_i;
         vrf_wr_base_o  = op_vd_q;
-        vrf_wr_elem_o  = {3'd0, cur_q[6:3]};
+        vrf_wr_elem_o  = {3'd0, cur_q[IDX_W-1:3]};
         vrf_wr_sew_o   = 3'd3;
         vrf_wr_lmul_o  = 4'sd0;
         vrf_wr_data_o  = {56'd0, byte_new_q};
@@ -1309,7 +1322,7 @@ module mosaic_vec_fp #(
       S_RWR: begin
         vrf_wr_valid_o = wv_write_allowed_i;
         vrf_wr_base_o  = op_vd_q;
-        vrf_wr_elem_o  = 7'd0;
+        vrf_wr_elem_o  = '0;
         vrf_wr_sew_o   = dst_sew_l;
         vrf_wr_lmul_o  = dst_lmul;
         vrf_wr_data_o  = acc_q & wmask(1 << dst_sew_l);
@@ -1322,31 +1335,31 @@ module mosaic_vec_fp #(
   assign wv_read_done_o = (state_q == S_WR) || (state_q == S_MWR) ||
       (state_q == S_RWR) || (state_q == S_NEXT) || (state_q == S_DONE);
   assign wv_comp_valid_o = (state_q == S_NEXT) && packet_q;
-  assign wv_comp_index_o = cur_q[6:0];
+  assign wv_comp_index_o = cur_q[IDX_W-1:0];
   assign wv_comp_data_o = is_red_c ? acc_q :
       (dst_mask_c ? {56'd0, byte_new_q} : result_q);
   assign numeric_req_o = fpu_req_c && fpu_req_ready && !flush_i;
   assign numeric_rsp_o = fpu_rsp_v && fpu_rsp_ready && !flush_i;
 
   // ------------------------------------------------------------ the engine
-  logic        enter_done;
-  logic        fpu_final;      // this response is the element's last sub-op
-  logic        merge_ok;
-  logic        vlmax_ok;
-  logic [7:0]  dst_n_w;
-  logic [7:0]  emul1_n_w;
-  logic [31:0] vlmax_shift;
+  logic            enter_done;
+  logic            fpu_final;      // this response is the element's last sub-op
+  logic            merge_ok;
+  logic            vlmax_ok;
+  logic [VL_W-1:0] dst_n_w;
+  logic [VL_W-1:0] emul1_n_w;
+  logic [31:0]     vlmax_shift;
 
   assign enter_done = (state_q == S_DONE);
   assign fpu_final  = fpu_rsp_v && (sub_q == (nsub_c - 2'd1));
   assign merge_ok   = active_q || MutInactiveFlag;
   assign vlmax_ok   = (int'(VFP_VLEN_LOG2) + int'(lmul_q) - int'(sew_l_q)) >= 0;
   assign vlmax_shift = 32'(int'(VFP_VLEN_LOG2) + int'(lmul_q) - int'(sew_l_q));
-  assign dst_n_w    = vlmax_ok ? 8'(32'd1 << vlmax_shift) : 8'd0;
+  assign dst_n_w    = vlmax_ok ? VL_W'(32'd1 << vlmax_shift) : '0;
   // vfmv.s.f's destination group has EMUL = ceil(EEW/VLEN): LMUL is ignored,
   // so its one register's elements are the tail-managed range.
   assign emul1_n_w  = (int'(VFP_VLEN_LOG2) >= int'(sew_l_q))
-      ? 8'(32'd1 << (int'(VFP_VLEN_LOG2) - int'(sew_l_q))) : 8'd0;
+      ? VL_W'(32'd1 << (int'(VFP_VLEN_LOG2) - int'(sew_l_q))) : '0;
 
   always_ff @(posedge clk_i) begin
     if (rst_i) begin
@@ -1363,15 +1376,15 @@ module mosaic_vec_fp #(
       lmul_q         <= 4'sd0;
       vta_q          <= 1'b0;
       vma_q          <= 1'b0;
-      vl_q           <= 8'd0;
-      vstart_q       <= 7'd0;
+      vl_q           <= '0;
+      vstart_q       <= '0;
       rm_eff_q       <= 3'd0;
       wv_single_q    <= 1'b0;
-      wv_elem_q      <= 8'd0;
+      wv_elem_q      <= '0;
       packet_q       <= 1'b0;
-      dst_n_q        <= 8'd0;
-      cur_q          <= 8'd0;
-      rcount_q       <= 8'd0;
+      dst_n_q        <= '0;
+      cur_q          <= '0;
+      rcount_q       <= '0;
       mbit_q         <= 1'b0;
       active_q       <= 1'b0;
       sub_q          <= 2'd0;
@@ -1386,15 +1399,15 @@ module mosaic_vec_fp #(
       byte_new_q     <= 8'd0;
       fpu_data_q     <= 64'd0;
       dbyte_q        <= 8'd0;
-      elems_r        <= 8'd0;
-      writes_r       <= 8'd0;
+      elems_r        <= '0;
+      writes_r       <= '0;
       done_r         <= 1'b0;
       illegal_r      <= 1'b0;
       pending_q      <= 5'd0;
       arch_q         <= 5'd0;
       macro_pending_q <= 1'b0;
       ftrace_v_r     <= 1'b0;
-      ftrace_elem_r  <= 8'd0;
+      ftrace_elem_r  <= '0;
       ftrace_flags_r <= 5'd0;
       commit_pulse_r <= 1'b0;
       commit_flags_r <= 5'd0;
@@ -1461,8 +1474,8 @@ module mosaic_vec_fp #(
             vstart_q    <= cfg_vstart_i;
             rm_eff_q    <= (exec_rm_i == 3'b111) ? cfg_frm_i : exec_rm_i;
             illegal_r   <= 1'b0;
-            elems_r     <= 8'd0;
-            writes_r    <= 8'd0;
+            elems_r     <= '0;
+            writes_r    <= '0;
             sub_q       <= 2'd0;
             pending_q   <= 5'd0;
             macro_pending_q <= 1'b0;
@@ -1475,34 +1488,27 @@ module mosaic_vec_fp #(
             illegal_r <= 1'b1;
             state_q   <= S_DONE;
           end else if (!misc_move_out_c && ({1'b0, vstart_q} >= vl_q)) begin
-            // vstart>=vl changes no destination, including agnostic tails.
-            // Only vfmv.f.s ignores both fields and still extracts element0.
             state_q <= S_DONE;
           end else begin
             sub_q    <= 2'd0;
             acc_q    <= 64'd0;
             if (is_red_c) begin
               cur_q    <= wv_single_q ? wv_elem_q :
-                  ((MutReduceReassoc && is_red_c) ? (vl_q - 8'd1) : {1'b0, vstart_q});
-              rcount_q <= (vl_q > {1'b0, vstart_q}) ? (vl_q - {1'b0, vstart_q}) : 8'd0;
+                  ((MutReduceReassoc && is_red_c) ? (vl_q - VL_W'(1)) : {1'b0, vstart_q});
+              rcount_q <= (vl_q > {1'b0, vstart_q}) ? (vl_q - {1'b0, vstart_q}) : '0;
               state_q  <= S_ACCRD;
             end else if ((op_f_q == F_MISC) && (op_op_q == 4'd3)) begin
-              // vfmv.s.f: the body is element 0 alone; elements 1..VLEN/SEW-1
-              // of the single destination register are tail under the current
-              // vta policy. vstart < vl here, so the body element is index 0.
-              cur_q    <= 8'd0;
-              vl_q     <= 8'd1;
-              dst_n_q  <= vta_q ? emul1_n_w : 8'd1;
+              cur_q    <= '0;
+              vl_q     <= VL_W'(1);
+              dst_n_q  <= vta_q ? emul1_n_w : VL_W'(1);
               state_q  <= S_ELEM;
             end else if ((op_f_q == F_MISC) && (op_op_q == 4'd4)) begin
-              // vfmv.f.s copies element 0 regardless of vstart and vl -- it
-              // performs its operation even when vstart >= vl or vl = 0.
-              cur_q    <= 8'd0;
-              dst_n_q  <= 8'd1;
+              cur_q    <= '0;
+              dst_n_q  <= VL_W'(1);
               state_q  <= S_ELEM;
             end else begin
               cur_q    <= wv_single_q ? wv_elem_q :
-                  ((MutReduceReassoc && is_red_c) ? (vl_q - 8'd1) : {1'b0, vstart_q});
+                  ((MutReduceReassoc && is_red_c) ? (vl_q - VL_W'(1)) : {1'b0, vstart_q});
               dst_n_q <= (!vta_q && !wv_single_q && (vl_q < dst_n_w)) ? vl_q : dst_n_w;
               state_q <= S_ELEM;
             end
@@ -1524,7 +1530,7 @@ module mosaic_vec_fp #(
         S_ELEM: begin
           sub_flags_q <= 5'd0;
           if (is_red_c) begin
-            if (rcount_q == 8'd0) begin
+            if (rcount_q == '0) begin
               state_q <= S_FINAL;
             end else if (masken_q) begin
               state_q <= S_MASKR;
@@ -1536,22 +1542,14 @@ module mosaic_vec_fp #(
           end else if (cur_q >= dst_n_q) begin
             state_q <= S_FINAL;
           end else if (misc_move_out_c) begin
-            // vfmv.f.s ignores vstart, vl and the mask: it copies element 0
-            // whatever the configuration says (norm:vfmv-f-s_op).
             active_q <= 1'b1;
             sub_q    <= 2'd0;
             state_q  <= S_VS2R;
           end else if (cur_q < {1'b0, vstart_q}) begin
-            // Wave slots below vstart are architecturally untouched, without
-            // mask, source, old-destination or numeric access.
             active_q <= 1'b0;
             state_q <= S_NEXT;
           end else if (cur_q >= vl_q) begin
-            // tail element. A vl=0 packet changes no destination element at
-            // all, whatever vta says (the whole group is tail but the
-            // vl=0 rule is "no destination change", not agnostic fill), so
-            // the agnostic tail write below is reached only for vl > 0.
-            if (vta_q && (vl_q != 8'd0)) begin
+            if (vta_q && (vl_q != '0)) begin
               active_q <= 1'b0;
               result_q <= ones_c;
               state_q  <= dst_mask_c ? S_DSTR : S_WR;
@@ -1682,7 +1680,7 @@ module mosaic_vec_fp #(
             result_q <= op_scalar_q;          // vfmv.v.f / vfmv.s.f
           end
           if (active_q) begin
-            elems_r <= elems_r + 8'd1;
+            elems_r <= elems_r + VL_W'(1);
           end
           state_q <= misc_move_out_c ? S_NEXT : S_WR;
         end
@@ -1723,13 +1721,13 @@ module mosaic_vec_fp #(
               if (is_red_c) begin
                 acc_q <= res_value_c;
                 if (active_q) begin
-                  elems_r <= elems_r + 8'd1;
+                  elems_r <= elems_r + VL_W'(1);
                 end
                 state_q <= S_NEXT;
               end else begin
                 result_q <= res_value_c;
                 if (active_q) begin
-                  elems_r <= elems_r + 8'd1;
+                  elems_r <= elems_r + VL_W'(1);
                 end
                 state_q <= dst_mask_c ? S_DSTR : S_WR;
               end
@@ -1757,21 +1755,21 @@ module mosaic_vec_fp #(
 
         S_WR: begin
           if (vrf_wr_gnt_i) begin
-            writes_r <= writes_r + 8'd1;
+            writes_r <= writes_r + VL_W'(1);
             state_q  <= S_NEXT;
           end
         end
 
         S_MWR: begin
           if (vrf_wr_gnt_i) begin
-            writes_r <= writes_r + 8'd1;
+            writes_r <= writes_r + VL_W'(1);
             state_q  <= S_NEXT;
           end
         end
 
         S_RWR: begin
           if (vrf_wr_gnt_i) begin
-            writes_r <= writes_r + 8'd1;
+            writes_r <= writes_r + VL_W'(1);
             state_q  <= S_DONE;
           end
         end
@@ -1782,24 +1780,24 @@ module mosaic_vec_fp #(
           if (wv_single_q) begin
             state_q <= S_DONE;
           end else if (is_red_c) begin
-            if (rcount_q <= 8'd1) begin
-              rcount_q <= 8'd0;
+            if (rcount_q <= VL_W'(1)) begin
+              rcount_q <= '0;
               state_q  <= S_RWR;
             end else begin
-              rcount_q <= rcount_q - 8'd1;
+              rcount_q <= rcount_q - VL_W'(1);
 `ifdef MOSAIC_VEC_FP_MUTANT_REDUCE_REASSOC
               // MUTANT: fold in descending element order.
-              cur_q   <= cur_q - 8'd1;
+              cur_q   <= cur_q - VL_W'(1);
 `else
-              cur_q   <= cur_q + 8'd1;
+              cur_q   <= cur_q + VL_W'(1);
 `endif
               state_q <= S_ELEM;
             end
           end else begin
-            if ((cur_q + 8'd1) >= dst_n_q) begin
+            if ((cur_q + VL_W'(1)) >= dst_n_q) begin
               state_q <= S_DONE;
             end else begin
-              cur_q   <= cur_q + 8'd1;
+              cur_q   <= cur_q + VL_W'(1);
               state_q <= S_ELEM;
             end
           end
@@ -1859,7 +1857,7 @@ module mosaic_vec_fp #(
   assign exec_done_o            = done_r;
   assign exec_illegal_o         = illegal_r;
   assign exec_trap_o            = 1'b0;
-  assign exec_trap_elem_o       = 7'd0;
+  assign exec_trap_elem_o       = '0;
   assign exec_elems_o           = elems_r;
   assign exec_cur_o             = cur_q;
   assign exec_acc_o             = acc_q;

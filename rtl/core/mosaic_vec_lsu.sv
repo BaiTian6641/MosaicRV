@@ -296,9 +296,11 @@
 /* verilator lint_on UNUSEDPARAM */
 
 module mosaic_vec_lsu #(
-    parameter int unsigned VLEN = 128,
-    parameter int unsigned ELEN = 64,
-    parameter int unsigned NLSM = 8
+    parameter int unsigned VLEN  = 128,
+    parameter int unsigned ELEN  = 64,
+    parameter int unsigned NLSM  = 8,
+    parameter int unsigned VL_W  = $clog2(VLEN) + 1,
+    parameter int unsigned IDX_W = $clog2(VLEN)
 ) (
     input  logic                    clk_i,
     input  logic                    rst_i,
@@ -312,8 +314,8 @@ module mosaic_vec_lsu #(
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic [63:0]             cfg_vtype_i,
     /* verilator lint_on UNUSEDSIGNAL */
-    input  logic [7:0]              cfg_vl_i,
-    input  logic [6:0]              cfg_vstart_i,
+    input  logic [VL_W-1:0]         cfg_vl_i,
+    input  logic [IDX_W-1:0]        cfg_vstart_i,
 
     // ---------------------------------------------------- macro launch
     input  logic                    exec_valid_i,
@@ -358,7 +360,7 @@ module mosaic_vec_lsu #(
     output logic                    done_o,
     output logic                    illegal_o,
     output logic                    trap_o,
-    output logic [6:0]              trap_elem_o,
+    output logic [IDX_W-1:0]        trap_elem_o,
     output logic [3:0]              trap_code_o,
     // ------------------------------------------------- partial-trap stop
     // A precise interrupt is taken at an element boundary: asserting `stop_i`
@@ -368,8 +370,8 @@ module mosaic_vec_lsu #(
     // `trap_o`, never both.
     input  logic                    stop_i,
     output logic                    stopped_o,
-    output logic [6:0]              stop_elem_o,
-    output logic [7:0]              elems_o,
+    output logic [IDX_W-1:0]        stop_elem_o,
+    output logic [VL_W-1:0]         elems_o,
     output logic [31:0]             req_ctr_o,
     // --------------------------------------------------- coalescer counters
     // `req_ctr_o` counts requests offered on the memory port (a replay request
@@ -381,7 +383,7 @@ module mosaic_vec_lsu #(
     // -------------------------------------------------- VRF read slot
     output logic                    vrf_rd_valid_o,
     output logic [4:0]              vrf_rd_base_o,
-    output logic [6:0]              vrf_rd_elem_o,
+    output logic [IDX_W-1:0]        vrf_rd_elem_o,
     output logic [2:0]              vrf_rd_sew_o,
     output logic [3:0]              vrf_rd_lmul_o,
     output logic [15:0]             vrf_rd_tag_o,
@@ -393,7 +395,7 @@ module mosaic_vec_lsu #(
     // -------------------------------------------------- VRF write port
     output logic                    vrf_wr_valid_o,
     output logic [4:0]              vrf_wr_base_o,
-    output logic [6:0]              vrf_wr_elem_o,
+    output logic [IDX_W-1:0]        vrf_wr_elem_o,
     output logic [2:0]              vrf_wr_sew_o,
     output logic [3:0]              vrf_wr_lmul_o,
     output logic [63:0]             vrf_wr_data_o,
@@ -404,7 +406,7 @@ module mosaic_vec_lsu #(
     // byte enables relative to it; `wdata` is lane-positioned.
     output logic                    mem_req_valid_o,
     input  logic                    mem_req_ready_i,
-    output logic [6:0]              mem_req_elem_o,
+    output logic [IDX_W-1:0]        mem_req_elem_o,
     output logic [3:0]              mem_req_field_o,
     output logic [63:0]             mem_req_addr_o,
     output logic [7:0]              mem_req_wmask_o,
@@ -413,12 +415,26 @@ module mosaic_vec_lsu #(
     output logic [3:0]              mem_req_size_o,
     output logic                    mem_req_ordered_o,
     input  logic                    mem_rsp_valid_i,
-    input  logic [6:0]              mem_rsp_elem_i,
+    input  logic [IDX_W-1:0]        mem_rsp_elem_i,
     input  logic [3:0]              mem_rsp_field_i,
     input  logic                    mem_rsp_fault_i,
     input  logic [3:0]              mem_rsp_fault_code_i,
     input  logic [63:0]             mem_rsp_rdata_i
 );
+
+  localparam int unsigned VLEN_LOG2   = $clog2(VLEN);
+  localparam int unsigned MASK_BYTE_W = (IDX_W > 3) ? (IDX_W - 3) : 1;
+
+  generate
+    if (!((VLEN == 128) || (VLEN == 256) || (VLEN == 512)) || (ELEN != 64)) begin : g_bad_vlen_elen
+`ifndef YOSYS
+      $error("mosaic_vec_lsu: unsupported VLEN=%0d ELEN=%0d (require VLEN in {128,256,512}, ELEN=64)",
+             VLEN, ELEN);
+`else
+      mosaic_vec_lsu_bad_vlen_or_elen u_bad_param();
+`endif
+    end
+  endgenerate
 
   // ------------------------------------------------------------------ modes
   localparam logic [3:0] LM_UNIT        = 4'd0;
@@ -515,16 +531,17 @@ module mosaic_vec_lsu #(
   function automatic int nm_vlmax(input int eew_l, input int lmul_e);
     int e;
     begin
-      e = 7 + lmul_e - eew_l;
-      if (e < 0 || e > 7) nm_vlmax = 0;
-      else nm_vlmax = (1 << e);
+      e = int'(VLEN_LOG2) + lmul_e - eew_l;
+      if (e < 0 || e > int'(VLEN_LOG2)) nm_vlmax = 0;
+      else nm_vlmax = (32'd1 << e[3:0]);
     end
   endfunction
 
   function automatic logic [63:0] nm_width_mask(input int w);
     begin
-      if (w >= 64) nm_width_mask = {64{1'b1}};
-      else nm_width_mask = (64'd1 << w) - 64'd1;
+      if (w <= 0) nm_width_mask = 64'd0;
+      else if (w >= 64) nm_width_mask = {64{1'b1}};
+      else nm_width_mask = (64'd1 << w[5:0]) - 64'd1;
     end
   endfunction
 
@@ -678,33 +695,33 @@ module mosaic_vec_lsu #(
   logic [4:0]  index_q;
   logic [63:0] base_q;
   logic [63:0] stride_q;
-  logic [7:0]  vl_q;
-  logic [7:0]  vstart_q;
-  logic        vma_q;
-  logic        vta_q;
+  logic [VL_W-1:0]  vl_q;
+  logic [VL_W-1:0]  vstart_q;
+  logic             vma_q;
+  logic             vta_q;
 
-  logic [7:0]  elem_q;          // main scan element
-  logic [3:0]  field_q;         // main scan field
-  logic [7:0]  t_elem_q;        // post-pass element
-  logic [3:0]  t_field_q;       // post-pass field
-  logic [127:0] loaded_bm_q;
+  logic [VL_W-1:0]  elem_q;          // main scan element
+  logic [3:0]       field_q;         // main scan field
+  logic [VL_W-1:0]  t_elem_q;        // post-pass element
+  logic [3:0]       t_field_q;       // post-pass field
+  logic [VLEN-1:0]  loaded_bm_q;
 
-  logic [63:0] index_val_q;
-  logic [63:0] data_val_q;
-  logic [7:0]  mask_byte_q;
-  logic [4:0]  mask_byte_idx_q;
-  logic        mask_valid_q;
+  logic [63:0]            index_val_q;
+  logic [63:0]            data_val_q;
+  logic [7:0]             mask_byte_q;
+  logic [MASK_BYTE_W-1:0] mask_byte_idx_q;
+  logic                   mask_valid_q;
 
-  logic        busy_r;
-  logic        done_r;
-  logic        illegal_r;
-  logic        trap_r;
-  logic [6:0]  trap_elem_r;
-  logic [3:0]  trap_code_r;
-  logic        stopped_r;
-  logic [6:0]  stop_elem_r;
-  logic        stop_pending_q;
-  logic [7:0]  elems_r;
+  logic             busy_r;
+  logic             done_r;
+  logic             illegal_r;
+  logic             trap_r;
+  logic [IDX_W-1:0] trap_elem_r;
+  logic [3:0]       trap_code_r;
+  logic             stopped_r;
+  logic [IDX_W-1:0] stop_elem_r;
+  logic             stop_pending_q;
+  logic [VL_W-1:0]  elems_r;
   logic [31:0] reqctr_r;
   logic [31:0] vrdctr_r;
   logic        abort_q;
@@ -735,39 +752,39 @@ module mosaic_vec_lsu #(
   logic [63:0] acc_beat_q;
   logic [7:0]  acc_mask_q;
   logic [63:0] acc_wdata_q;
-  logic [6:0]  acc_lead_elem_q;
-  logic [3:0]  acc_lead_field_q;
-  logic [3:0]  acc_n_q;
-  logic [COAL_MAX*7-1:0] acc_me_q;
-  logic [COAL_MAX*4-1:0] acc_mf_q;
-  logic [COAL_MAX*3-1:0] acc_ml_q;
+  logic [IDX_W-1:0]          acc_lead_elem_q;
+  logic [3:0]                acc_lead_field_q;
+  logic [3:0]                acc_n_q;
+  logic [COAL_MAX*IDX_W-1:0] acc_me_q;
+  logic [COAL_MAX*4-1:0]     acc_mf_q;
+  logic [COAL_MAX*3-1:0]     acc_ml_q;
 
   // in-order group descriptors, one per outstanding request
-  logic        gf_coal_q  [0:GF_D-1];
-  logic [3:0]  gf_n_q     [0:GF_D-1];
-  logic [COAL_MAX*7-1:0] gf_me_q [0:GF_D-1];
-  logic [COAL_MAX*4-1:0] gf_mf_q [0:GF_D-1];
-  logic [COAL_MAX*3-1:0] gf_ml_q [0:GF_D-1];
-  logic [2:0]  gf_count_q;
+  logic                      gf_coal_q  [0:GF_D-1];
+  logic [3:0]                gf_n_q     [0:GF_D-1];
+  logic [COAL_MAX*IDX_W-1:0] gf_me_q    [0:GF_D-1];
+  logic [COAL_MAX*4-1:0]     gf_mf_q    [0:GF_D-1];
+  logic [COAL_MAX*3-1:0]     gf_ml_q    [0:GF_D-1];
+  logic [2:0]                gf_count_q;
 
   // return distributor: a coalesced load response is handed to its members one
   // per cycle through the existing write-back queue
-  logic        dist_valid_q;
-  logic [3:0]  dist_idx_q;
-  logic [3:0]  dist_n_q;
-  logic [63:0] dist_rdata_q;
-  logic [COAL_MAX*7-1:0] dist_me_q;
-  logic [COAL_MAX*3-1:0] dist_ml_q;
+  logic                      dist_valid_q;
+  logic [3:0]                dist_idx_q;
+  logic [3:0]                dist_n_q;
+  logic [63:0]               dist_rdata_q;
+  logic [COAL_MAX*IDX_W-1:0] dist_me_q;
+  logic [COAL_MAX*3-1:0]     dist_ml_q;
 
   // de-coalesce on fault: replay the group's items individually so the fault
   // names the element that caused it and only the elements before it take effect
-  logic        replay_q;
-  logic [6:0]  replay_first_q;
-  logic [6:0]  replay_last_q;
-  logic [3:0]  replay_code_q;
+  logic             replay_q;
+  logic [IDX_W-1:0] replay_first_q;
+  logic [IDX_W-1:0] replay_last_q;
+  logic [3:0]       replay_code_q;
 
   logic                  wf_valid_q [0:WFIFO_D-1];
-  logic [6:0]            wf_elem_q  [0:WFIFO_D-1];
+  logic [IDX_W-1:0]      wf_elem_q  [0:WFIFO_D-1];
   logic [3:0]            wf_field_q [0:WFIFO_D-1];
   logic [63:0]           wf_data_q  [0:WFIFO_D-1];
   logic [2:0]            wf_count_q;
@@ -802,11 +819,11 @@ module mosaic_vec_lsu #(
   logic        need_mask_c;
   logic [2:0]  limit_c;
   logic        limit_hit_c;
-  logic [4:0]  rdw_base_c;
-  logic [6:0]  rdw_elem_c;
-  logic [2:0]  rdw_sew_c;
-  logic [3:0]  rdw_lmul_c;
-  logic [4:0]  rdw_grp_base;
+  logic [4:0]       rdw_base_c;
+  logic [IDX_W-1:0] rdw_elem_c;
+  logic [2:0]       rdw_sew_c;
+  logic [3:0]       rdw_lmul_c;
+  logic [4:0]       rdw_grp_base;
 
   always_comb begin
     is_seg     = (mode_q == LM_SEG_UNIT) || (mode_q == LM_SEG_STRIDED) ||
@@ -817,14 +834,19 @@ module mosaic_vec_lsu #(
     nf_eff     = is_seg ? nf_q : 4'd1;
     emul_regs  = (!lmul_exp_q[3]) ? (4'd1 << lmul_exp_q[2:0]) : 4'd1;
 
+`ifdef MOSAIC_VLEN_MUTANT_VSM_TRUNC16
+    // NEGATIVE CONTROL: clamps vlm/vsm evl to 16 bytes (breaks VLEN=256/512).
+    evl      = (((int'(vl_q) + 7) >> 3) > 16) ? 16 : ((int'(vl_q) + 7) >> 3);
+`else
     evl      = (int'(vl_q) + 7) >> 3;
+`endif
     elem_end = is_whole ? (int'(nf_q) * int'(VLEN >> eew_log2_q))
              : is_mask  ? evl
              : int'(vl_q);
     tail_end = is_mask ? (VLEN / 8) : nm_vlmax(int'(eew_log2_q), nm_i4(lmul_exp_q));
 
     be64    = 64'd1 << (eew_log2_q - 3'd3);   // EEW in bytes
-    elem64  = {56'd0, elem_q};
+    elem64  = {{(64-VL_W){1'b0}}, elem_q};
     field64 = {60'd0, field_q};
     nf64    = {60'd0, nf_q};
 
@@ -859,7 +881,7 @@ module mosaic_vec_lsu #(
     active_c    = !mask_en_q || (!is_whole && !is_mask &&
                   ((mask_byte_q >> elem_q[2:0]) & 8'd1) != 8'd0);
     need_mask_c = mask_en_q && (!mask_valid_q ||
-                  (mask_byte_idx_q != 5'(elem_q[6:3])));
+                  (mask_byte_idx_q != elem_q[IDX_W-1:3]));
 
     limit_c = (we_q || ordered_q) ? 3'd1 : 3'(OUT_MAX);
     // A coalesced group is one request covering many items; its return is
@@ -879,22 +901,22 @@ module mosaic_vec_lsu #(
       rdw_grp_base = lmul_exp_q[3] ? data_q
                    : (data_q & ~(5'(emul_regs) - 5'd1));
       rdw_base_c = rdw_grp_base + 5'(field_q) * 5'(emul_regs);
-      rdw_elem_c = elem_q[6:0];
+      rdw_elem_c = elem_q[IDX_W-1:0];
       rdw_sew_c  = eew_log2_q;
       rdw_lmul_c = lmul_exp_q;
     end else if (is_whole) begin
       rdw_base_c = data_q;
-      rdw_elem_c = elem_q[6:0];
+      rdw_elem_c = elem_q[IDX_W-1:0];
       rdw_sew_c  = eew_log2_q;
       rdw_lmul_c = nm_nf_log2(nf_q);
     end else if (is_mask) begin
       rdw_base_c = data_q;
-      rdw_elem_c = elem_q[6:0];
+      rdw_elem_c = elem_q[IDX_W-1:0];
       rdw_sew_c  = 3'd3;
       rdw_lmul_c  = 4'd0;
     end else begin
       rdw_base_c = data_q;
-      rdw_elem_c = elem_q[6:0];
+      rdw_elem_c = elem_q[IDX_W-1:0];
       rdw_sew_c  = eew_log2_q;
       rdw_lmul_c = lmul_exp_q;
     end
@@ -916,8 +938,8 @@ module mosaic_vec_lsu #(
   logic        can_join_c;
   logic [7:0]  acc_mask_n_c;
   int          scan_end_c;
-  logic [6:0]  gf0_first_elem_c;
-  logic [6:0]  gf0_last_elem_c;
+  logic [IDX_W-1:0] gf0_first_elem_c;
+  logic [IDX_W-1:0] gf0_last_elem_c;
 
   always_comb begin
     coal_eff_c    = coalesce_q && !replay_q;
@@ -946,9 +968,9 @@ module mosaic_vec_lsu #(
 `endif
     scan_end_c = replay_q ? (int'(replay_last_q) + 1) : elem_end;
 
-    gf0_first_elem_c  = gf_me_q[0][0 +: 7];
+    gf0_first_elem_c  = gf_me_q[0][0 +: IDX_W];
     gf0_last_elem_c   = (gf_n_q[0] > 4'd1) ?
-        gf_me_q[0][(gf_n_q[0] - 4'd1) * 7 +: 7] : gf_me_q[0][0 +: 7];
+        gf_me_q[0][(int'(gf_n_q[0]) - 1) * int'(IDX_W) +: IDX_W] : gf_me_q[0][0 +: IDX_W];
   end
 
   // ============================================================== outputs
@@ -965,31 +987,31 @@ module mosaic_vec_lsu #(
   assign merge_ctr_o = merge_r;
 
   // ======================================================== VRF read drive
-  logic        rd_valid_c;
-  logic [4:0]  rd_base_c;
-  logic [6:0]  rd_elem_c;
-  logic [2:0]  rd_sew_c;
-  logic [3:0]  rd_lmul_c;
-  logic [15:0] rd_tag_c;
+  logic             rd_valid_c;
+  logic [4:0]       rd_base_c;
+  logic [IDX_W-1:0] rd_elem_c;
+  logic [2:0]       rd_sew_c;
+  logic [3:0]       rd_lmul_c;
+  logic [15:0]      rd_tag_c;
 
   always_comb begin
     rd_valid_c = 1'b0;
     rd_base_c  = 5'd0;
-    rd_elem_c  = 7'd0;
+    rd_elem_c  = '0;
     rd_sew_c   = 3'd3;
     rd_lmul_c  = 4'd0;
     rd_tag_c   = TAG_MASK;
 
     if (state_q == ST_MASK) begin
       rd_valid_c = 1'b1;
-      rd_elem_c  = {3'b000, elem_q[6:3]};
+      rd_elem_c  = {3'b000, elem_q[IDX_W-1:3]};
       rd_sew_c   = 3'd3;
       rd_lmul_c  = 4'd0;
       rd_tag_c   = TAG_MASK;
     end else if (state_q == ST_INDEX) begin
       rd_valid_c = 1'b1;
       rd_base_c  = index_q;
-      rd_elem_c  = elem_q[6:0];
+      rd_elem_c  = elem_q[IDX_W-1:0];
       rd_sew_c   = idx_log2_q;
       rd_lmul_c  = nm_e4(nm_i4(lmul_exp_q) + int'(idx_log2_q) - int'(eew_log2_q));
       rd_tag_c   = TAG_IDX;
@@ -1021,17 +1043,17 @@ module mosaic_vec_lsu #(
                 (wf_count_q == 3'd0);
   end
 
-  logic        wr_valid_c;
-  logic [4:0]  wr_base_c;
-  logic [6:0]  wr_elem_c;
-  logic [2:0]  wr_sew_c;
-  logic [3:0]  wr_lmul_c;
-  logic [63:0] wr_data_c;
+  logic             wr_valid_c;
+  logic [4:0]       wr_base_c;
+  logic [IDX_W-1:0] wr_elem_c;
+  logic [2:0]       wr_sew_c;
+  logic [3:0]       wr_lmul_c;
+  logic [63:0]      wr_data_c;
 
   always_comb begin
     wr_valid_c = 1'b0;
     wr_base_c  = 5'd0;
-    wr_elem_c  = 7'd0;
+    wr_elem_c  = '0;
     wr_sew_c   = 3'd3;
     wr_lmul_c  = 4'd0;
     wr_data_c  = 64'd0;
@@ -1067,7 +1089,7 @@ module mosaic_vec_lsu #(
       // write its own destination element
       wr_valid_c = 1'b1;
       wr_base_c  = vd_q;
-      wr_elem_c  = dist_me_q[dist_idx_q * 7 +: 7];
+      wr_elem_c  = dist_me_q[dist_idx_q * IDX_W +: IDX_W];
       wr_sew_c   = eew_log2_q;
       wr_lmul_c  = lmul_exp_q;
       wr_data_c  = (dist_rdata_q >> (8 * {61'b0, dist_ml_q[dist_idx_q * 3 +: 3]})) &
@@ -1076,7 +1098,7 @@ module mosaic_vec_lsu #(
       wr_valid_c = 1'b1;
       if (is_mask) begin
         wr_base_c = vd_q;
-        wr_elem_c = t_elem_q[6:0];
+        wr_elem_c = t_elem_q[IDX_W-1:0];
         wr_sew_c  = 3'd3;
         wr_lmul_c = 4'd0;
         wr_data_c = 64'h0000_0000_0000_00FF;
@@ -1085,12 +1107,12 @@ module mosaic_vec_lsu #(
         if (is_seg) begin
           wr_base_c = (lmul_exp_q[3] ? vd_q : (vd_q & ~(5'(emul_regs) - 5'd1))) +
                       5'(t_field_q) * 5'(emul_regs);
-          wr_elem_c = t_elem_q[6:0];
+          wr_elem_c = t_elem_q[IDX_W-1:0];
           wr_sew_c  = eew_log2_q;
           wr_lmul_c = lmul_exp_q;
         end else begin
           wr_base_c = vd_q;
-          wr_elem_c = t_elem_q[6:0];
+          wr_elem_c = t_elem_q[IDX_W-1:0];
           wr_sew_c  = eew_log2_q;
           wr_lmul_c = lmul_exp_q;
         end
@@ -1106,11 +1128,11 @@ module mosaic_vec_lsu #(
   assign vrf_wr_data_o  = wr_data_c;
 
   // ========================================================= memory port
-  logic [63:0] mreq_addr_c;
-  logic [7:0]  mreq_mask_c;
-  logic [63:0] mreq_wdata_c;
-  logic [6:0]  mreq_elem_c;
-  logic [3:0]  mreq_field_c;
+  logic [63:0]      mreq_addr_c;
+  logic [7:0]       mreq_mask_c;
+  logic [63:0]      mreq_wdata_c;
+  logic [IDX_W-1:0] mreq_elem_c;
+  logic [3:0]       mreq_field_c;
 
 `ifdef MOSAIC_VEC_LSU_MUTANT_MERGE_CROSS_REGION
   logic [63:0] merge_beat_q;
@@ -1122,7 +1144,7 @@ module mosaic_vec_lsu #(
     mreq_addr_c  = beat_c;
     mreq_mask_c  = wmask_c;
     mreq_wdata_c = wdata_c;
-    mreq_elem_c  = elem_q[6:0];
+    mreq_elem_c  = elem_q[IDX_W-1:0];
     mreq_field_c = field_q;
     if (is_mask) begin
       mreq_addr_c  = {addr_c[63:3], 3'b000};
@@ -1163,22 +1185,22 @@ module mosaic_vec_lsu #(
   // ---------------------------------------------------- item stepping
   // The next (element, field) of the main scan and of the post-pass, computed
   // combinationally so the FSM has no separate task process writing its state.
-  logic [7:0] main_nelem_c;
-  logic [3:0] main_nfield_c;
-  logic [7:0] tail_nelem_c;
-  logic [3:0] tail_nfield_c;
+  logic [VL_W-1:0] main_nelem_c;
+  logic [3:0]      main_nfield_c;
+  logic [VL_W-1:0] tail_nelem_c;
+  logic [3:0]      tail_nfield_c;
 
   always_comb begin
     if (field_q + 4'd1 >= nf_eff) begin
       main_nfield_c = 4'd0;
-      main_nelem_c  = elem_q + 8'd1;
+      main_nelem_c  = elem_q + VL_W'(1);
     end else begin
       main_nfield_c = field_q + 4'd1;
       main_nelem_c  = elem_q;
     end
     if (t_field_q + 4'd1 >= nf_eff) begin
       tail_nfield_c = 4'd0;
-      tail_nelem_c  = t_elem_q + 8'd1;
+      tail_nelem_c  = t_elem_q + VL_W'(1);
     end else begin
       tail_nfield_c = t_field_q + 4'd1;
       tail_nelem_c  = t_elem_q;
@@ -1195,17 +1217,17 @@ module mosaic_vec_lsu #(
   // the item the scan had reached. `MOSAIC_VEC_LSU_MUTANT_STOP_REISSUE` reports
   // the element before it, so the resume re-issues an element that already
   // completed -- a duplicate irreversible effect, caught by the stop-path case.
-  logic [6:0] stop_elem_c;
+  logic [IDX_W-1:0] stop_elem_c;
 `ifdef MOSAIC_VEC_LSU_MUTANT_STOP_REISSUE
-  assign stop_elem_c = (elem_q == 8'd0) ? 7'd0 : (elem_q[6:0] - 7'd1);
+  assign stop_elem_c = (elem_q == '0) ? '0 : (elem_q[IDX_W-1:0] - IDX_W'(1));
 `else
-  assign stop_elem_c = elem_q[6:0];
+  assign stop_elem_c = elem_q[IDX_W-1:0];
 `endif
 
   // the tail/mask policy for the current post-pass item
   function automatic logic tail_write_needed();
     begin
-      if (loaded_bm_q[t_elem_q[6:0]]) tail_write_needed = 1'b0;
+      if (loaded_bm_q[t_elem_q[IDX_W-1:0]]) tail_write_needed = 1'b0;
       else if (int'(t_elem_q) < int'(vl_q)) tail_write_needed = vma_q;
       else tail_write_needed = vta_q;
     end
@@ -1292,30 +1314,30 @@ module mosaic_vec_lsu #(
       index_q        <= 5'd0;
       base_q         <= 64'd0;
       stride_q       <= 64'd0;
-      vl_q           <= 8'd0;
-      vstart_q       <= 8'd0;
+      vl_q           <= '0;
+      vstart_q       <= '0;
       vma_q          <= 1'b0;
       vta_q          <= 1'b0;
-      elem_q         <= 8'd0;
+      elem_q         <= '0;
       field_q        <= 4'd0;
-      t_elem_q       <= 8'd0;
+      t_elem_q       <= '0;
       t_field_q      <= 4'd0;
-      loaded_bm_q    <= 128'd0;
+      loaded_bm_q    <= '0;
       index_val_q    <= 64'd0;
       data_val_q     <= 64'd0;
       mask_byte_q    <= 8'd0;
-      mask_byte_idx_q <= 5'd0;
+      mask_byte_idx_q <= '0;
       mask_valid_q   <= 1'b0;
       busy_r         <= 1'b0;
       done_r         <= 1'b0;
       illegal_r      <= 1'b0;
       trap_r         <= 1'b0;
-      trap_elem_r    <= 7'd0;
+      trap_elem_r    <= '0;
       trap_code_r    <= 4'd0;
       stopped_r      <= 1'b0;
-      stop_elem_r    <= 7'd0;
+      stop_elem_r    <= '0;
       stop_pending_q <= 1'b0;
-      elems_r        <= 8'd0;
+      elems_r        <= '0;
       reqctr_r       <= 32'd0;
       vrdctr_r       <= 32'd0;
       abort_q        <= 1'b0;
@@ -1331,10 +1353,10 @@ module mosaic_vec_lsu #(
       acc_beat_q     <= 64'd0;
       acc_mask_q     <= 8'd0;
       acc_wdata_q    <= 64'd0;
-      acc_lead_elem_q  <= 7'd0;
+      acc_lead_elem_q  <= '0;
       acc_lead_field_q <= 4'd0;
       acc_n_q        <= 4'd0;
-      acc_me_q       <= {COAL_MAX*7{1'b0}};
+      acc_me_q       <= '0;
       acc_mf_q       <= {COAL_MAX*4{1'b0}};
       acc_ml_q       <= {COAL_MAX*3{1'b0}};
       gf_count_q     <= 3'd0;
@@ -1342,16 +1364,16 @@ module mosaic_vec_lsu #(
       dist_idx_q     <= 4'd0;
       dist_n_q       <= 4'd0;
       dist_rdata_q   <= 64'd0;
-      dist_me_q      <= {COAL_MAX*7{1'b0}};
+      dist_me_q      <= '0;
       dist_ml_q      <= {COAL_MAX*3{1'b0}};
       replay_q       <= 1'b0;
-      replay_first_q <= 7'd0;
-      replay_last_q  <= 7'd0;
+      replay_first_q <= '0;
+      replay_last_q  <= '0;
       replay_code_q  <= 4'd0;
       for (int unsigned k = 0; k < GF_D; ++k) begin
         gf_coal_q[k] <= 1'b0;
         gf_n_q[k]    <= 4'd0;
-        gf_me_q[k]   <= {COAL_MAX*7{1'b0}};
+        gf_me_q[k]   <= '0;
         gf_mf_q[k]   <= {COAL_MAX*4{1'b0}};
         gf_ml_q[k]   <= {COAL_MAX*3{1'b0}};
       end
@@ -1359,7 +1381,7 @@ module mosaic_vec_lsu #(
       for (int unsigned k = 0; k < 3; ++k) lane_fifo_q[k] <= 3'd0;
       for (int unsigned k = 0; k < WFIFO_D; ++k) begin
         wf_valid_q[k] <= 1'b0;
-        wf_elem_q[k]  <= 7'd0;
+        wf_elem_q[k]  <= '0;
         wf_field_q[k] <= 4'd0;
         wf_data_q[k]  <= 64'd0;
       end
@@ -1381,7 +1403,7 @@ module mosaic_vec_lsu #(
         case (vrf_rd_rsp_tag_i)
           TAG_MASK: begin
             mask_byte_q     <= vrf_rd_rsp_data_i[7:0];
-            mask_byte_idx_q <= 5'(elem_q[6:3]);
+            mask_byte_idx_q <= elem_q[IDX_W-1:3];
             mask_valid_q    <= 1'b1;
           end
           TAG_IDX: index_val_q <= vrf_rd_rsp_data_i;
@@ -1423,11 +1445,11 @@ module mosaic_vec_lsu #(
             trap_code_r <= mem_rsp_fault_code_i;
 `ifdef MOSAIC_VEC_LSU_MUTANT_WHOLE_FAULT
             // NEGATIVE CONTROL: the fault is reported with vstart reset to zero.
-            trap_elem_r <= 7'd0;
+            trap_elem_r <= '0;
 `elsif MOSAIC_VEC_LSU_MUTANT_COALESCE_GROUP_FAULT
             // NEGATIVE CONTROL: a coalesced fault is reported for the group --
             // at its first element -- instead of the element that caused it.
-            trap_elem_r <= gf_coal_q[0] ? gf_me_q[0][0 +: 7] : mem_rsp_elem_i;
+            trap_elem_r <= gf_coal_q[0] ? gf_me_q[0][0 +: IDX_W] : mem_rsp_elem_i;
 `else
             trap_elem_r <= mem_rsp_elem_i;
 `endif
@@ -1493,7 +1515,7 @@ module mosaic_vec_lsu #(
       if (accept_c && (gf_count_q < 3'(GF_D))) begin
         gf_coal_q[gf_tail_c] <= coal_eff_c && (acc_n_q > 4'd1);
         gf_n_q[gf_tail_c]    <= coal_eff_c ? acc_n_q : 4'd1;
-        gf_me_q[gf_tail_c]   <= coal_eff_c ? acc_me_q : {COAL_MAX*7{1'b0}};
+        gf_me_q[gf_tail_c]   <= coal_eff_c ? acc_me_q : {COAL_MAX*IDX_W{1'b0}};
         gf_mf_q[gf_tail_c]   <= coal_eff_c ? acc_mf_q : {COAL_MAX*4{1'b0}};
         gf_ml_q[gf_tail_c]   <= coal_eff_c ? acc_ml_q : {COAL_MAX*3{1'b0}};
       end
@@ -1527,12 +1549,12 @@ module mosaic_vec_lsu #(
             busy_r      <= 1'b1;
             illegal_r   <= 1'b0;
             trap_r      <= 1'b0;
-            trap_elem_r <= 7'd0;
+            trap_elem_r <= '0;
             trap_code_r <= 4'd0;
             stopped_r   <= 1'b0;
-            stop_elem_r <= 7'd0;
+            stop_elem_r <= '0;
             stop_pending_q <= 1'b0;
-            elems_r     <= 8'd0;
+            elems_r     <= '0;
             reqctr_r    <= 32'd0;
             vrdctr_r    <= 32'd0;
             merge_r     <= 32'd0;
@@ -1540,7 +1562,7 @@ module mosaic_vec_lsu #(
             discard_q   <= 1'b0;
             outstanding_q <= 3'd0;
             wf_count_q  <= 3'd0;
-            loaded_bm_q <= 128'd0;
+            loaded_bm_q <= '0;
             mask_valid_q <= 1'b0;
             index_val_q <= 64'd0;
             data_val_q  <= 64'd0;
@@ -1574,7 +1596,7 @@ module mosaic_vec_lsu #(
                           (exec_mode_i != LM_MASK);
             elem_q     <= {1'b0, cfg_vstart_i};
             field_q    <= 4'd0;
-            t_elem_q   <= 8'd0;
+            t_elem_q   <= '0;
             t_field_q  <= 4'd0;
 
             if (exec_mode_i > LM_MASK) begin
@@ -1657,7 +1679,7 @@ module mosaic_vec_lsu #(
             if (can_join_c) begin
               acc_mask_q  <= acc_mask_n_c;
               acc_wdata_q <= acc_wdata_q | wdata_c;
-              acc_me_q[acc_n_q * 7 +: 7] <= elem_q[6:0];
+              acc_me_q[acc_n_q * IDX_W +: IDX_W] <= elem_q[IDX_W-1:0];
               acc_mf_q[acc_n_q * 4 +: 4] <= field_q;
               acc_ml_q[acc_n_q * 3 +: 3] <= lane_c;
               acc_n_q     <= acc_n_q + 4'd1;
@@ -1674,13 +1696,13 @@ module mosaic_vec_lsu #(
               ret_q   <= RET_NEXT;
               state_q <= ST_REQ;
             end else begin
-              acc_valid_q      <= 1'b1;
-              acc_beat_q       <= beat_c;
-              acc_mask_q       <= wmask_c;
-              acc_wdata_q      <= wdata_c;
-              acc_lead_elem_q  <= elem_q[6:0];
-              acc_lead_field_q <= field_q;
-              acc_me_q[0 +: 7] <= elem_q[6:0];
+              acc_valid_q          <= 1'b1;
+              acc_beat_q           <= beat_c;
+              acc_mask_q           <= wmask_c;
+              acc_wdata_q          <= wdata_c;
+              acc_lead_elem_q      <= elem_q[IDX_W-1:0];
+              acc_lead_field_q     <= field_q;
+              acc_me_q[0 +: IDX_W] <= elem_q[IDX_W-1:0];
               acc_mf_q[0 +: 4] <= field_q;
               acc_ml_q[0 +: 3] <= lane_c;
               acc_n_q          <= 4'd1;
@@ -1737,7 +1759,7 @@ module mosaic_vec_lsu #(
           end else if (can_join_c) begin
             acc_mask_q  <= acc_mask_n_c;
             acc_wdata_q <= acc_wdata_q | wdata_c;
-            acc_me_q[acc_n_q * 7 +: 7] <= elem_q[6:0];
+            acc_me_q[acc_n_q * IDX_W +: IDX_W] <= elem_q[IDX_W-1:0];
             acc_mf_q[acc_n_q * 4 +: 4] <= field_q;
             acc_ml_q[acc_n_q * 3 +: 3] <= lane_c;
             acc_n_q     <= acc_n_q + 4'd1;
@@ -1756,13 +1778,13 @@ module mosaic_vec_lsu #(
             ret_q   <= RET_CUR;
             state_q <= ST_REQ;
           end else begin
-            acc_valid_q      <= 1'b1;
-            acc_beat_q       <= beat_c;
-            acc_mask_q       <= wmask_c;
-            acc_wdata_q      <= wdata_c;
-            acc_lead_elem_q  <= elem_q[6:0];
-            acc_lead_field_q <= field_q;
-            acc_me_q[0 +: 7] <= elem_q[6:0];
+            acc_valid_q          <= 1'b1;
+            acc_beat_q           <= beat_c;
+            acc_mask_q           <= wmask_c;
+            acc_wdata_q          <= wdata_c;
+            acc_lead_elem_q      <= elem_q[IDX_W-1:0];
+            acc_lead_field_q     <= field_q;
+            acc_me_q[0 +: IDX_W] <= elem_q[IDX_W-1:0];
             acc_mf_q[0 +: 4] <= field_q;
             acc_ml_q[0 +: 3] <= lane_c;
             acc_n_q          <= 4'd1;
@@ -1792,14 +1814,14 @@ module mosaic_vec_lsu #(
           end else if (mem_req_ready_i) begin
             reqctr_r <= reqctr_r + 32'd1;
             if (coal_eff_c) begin
-              elems_r <= elems_r + {4'd0, acc_n_q};
+              elems_r <= elems_r + VL_W'(acc_n_q);
               for (int unsigned k = 0; k < COAL_MAX; ++k) begin
-                if (4'(k) < acc_n_q) loaded_bm_q[acc_me_q[k * 7 +: 7]] <= 1'b1;
+                if (4'(k) < acc_n_q) loaded_bm_q[acc_me_q[k * IDX_W +: IDX_W]] <= 1'b1;
               end
               acc_valid_q <= 1'b0;
             end else begin
-              elems_r <= elems_r + 8'd1;
-              if (elem_q <= 8'd127) loaded_bm_q[elem_q[6:0]] <= 1'b1;
+              elems_r <= elems_r + VL_W'(1);
+              if (elem_q < VL_W'(VLEN)) loaded_bm_q[elem_q[IDX_W-1:0]] <= 1'b1;
             end
             if (limit_hit_c) begin
               state_q <= ST_WAIT;
@@ -1891,13 +1913,13 @@ module mosaic_vec_lsu #(
         ST_DRAIN: begin
           if ((outstanding_q == 3'd0) && (wf_count_q == 3'd0)) begin
             if (abort_q || we_q || is_whole ||
-                (!is_mask && ((vl_q == 8'd0) || (vstart_q >= vl_q))) ||
+                (!is_mask && ((vl_q == '0) || (vstart_q >= vl_q))) ||
                 (!is_mask && !vta_q && !vma_q) ||
                 (!is_mask && (!mask_en_q || !vma_q) && (!vta_q || (int'(vl_q) >= tail_end))) ||
                 (is_mask && ((evl == 0) || (int'(vstart_q) >= evl) || (evl >= (VLEN / 8))))) begin
               state_q <= ST_DONE;
             end else begin
-              t_elem_q  <= is_mask ? 8'(evl)
+              t_elem_q  <= is_mask ? VL_W'(evl)
                          : ((!mask_en_q || !vma_q)
                             ? ((vl_q > vstart_q) ? vl_q : vstart_q)
                             : vstart_q);

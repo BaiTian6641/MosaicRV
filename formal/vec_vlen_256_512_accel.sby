@@ -1,0 +1,116 @@
+[tasks]
+prove_vlen128_cfg
+prove_vlen256_cfg
+prove_vlen512_cfg
+prove_alu_csa_comb
+prove_vlen128_cfg_lsu_pipe
+prove_vlen256_cfg_lsu_pipe
+prove_vlen512_cfg_lsu_pipe
+prove_alu_booth_csa_equiv
+mutant_vl_trunc8
+mutant_bad_vlenb
+mutant_vsm_trunc16
+mutant_pipe_elem_trunc7
+mutant_alu_csa_drop_carry
+
+[options]
+prove_vlen128_cfg: mode prove
+prove_vlen128_cfg: depth 4
+prove_vlen256_cfg: mode prove
+prove_vlen256_cfg: depth 4
+prove_vlen512_cfg: mode prove
+prove_vlen512_cfg: depth 4
+prove_alu_csa_comb: mode prove
+prove_alu_csa_comb: depth 2
+prove_vlen128_cfg_lsu_pipe: mode bmc
+prove_vlen128_cfg_lsu_pipe: depth 14
+prove_vlen128_cfg_lsu_pipe: aigsmt none
+prove_vlen256_cfg_lsu_pipe: mode bmc
+prove_vlen256_cfg_lsu_pipe: depth 14
+prove_vlen256_cfg_lsu_pipe: aigsmt none
+prove_vlen512_cfg_lsu_pipe: mode bmc
+prove_vlen512_cfg_lsu_pipe: depth 14
+prove_vlen512_cfg_lsu_pipe: aigsmt none
+prove_alu_booth_csa_equiv: mode bmc
+prove_alu_booth_csa_equiv: depth 14
+prove_alu_booth_csa_equiv: aigsmt none
+mutant_vl_trunc8: mode bmc
+mutant_vl_trunc8: depth 4
+mutant_vl_trunc8: expect fail
+mutant_bad_vlenb: mode bmc
+mutant_bad_vlenb: depth 2
+mutant_bad_vlenb: expect fail
+mutant_vsm_trunc16: mode bmc
+mutant_vsm_trunc16: depth 14
+mutant_vsm_trunc16: expect fail
+mutant_pipe_elem_trunc7: mode bmc
+mutant_pipe_elem_trunc7: depth 10
+mutant_pipe_elem_trunc7: expect fail
+mutant_pipe_elem_trunc7: aigsmt none
+mutant_alu_csa_drop_carry: mode bmc
+mutant_alu_csa_drop_carry: depth 14
+mutant_alu_csa_drop_carry: expect fail
+mutant_alu_csa_drop_carry: aigsmt none
+
+[engines]
+prove_vlen128_cfg: smtbmc --nopresat z3
+prove_vlen256_cfg: smtbmc --nopresat z3
+prove_vlen512_cfg: smtbmc --nopresat z3
+prove_alu_csa_comb: smtbmc --nopresat z3
+prove_vlen128_cfg_lsu_pipe: abc bmc3
+prove_vlen256_cfg_lsu_pipe: abc bmc3
+prove_vlen512_cfg_lsu_pipe: abc bmc3
+prove_alu_booth_csa_equiv: abc bmc3
+mutant_vl_trunc8: smtbmc --nopresat z3
+mutant_bad_vlenb: smtbmc --nopresat z3
+mutant_vsm_trunc16: smtbmc --nopresat z3
+mutant_pipe_elem_trunc7: abc bmc3
+mutant_alu_csa_drop_carry: abc bmc3
+
+[script]
+plugin -i /Users/flare/mosaic-ref/eda/yosys-slang/build/slang.so
+prove_vlen128_cfg: read_slang --single-unit -D FORMAL -I. -G VLEN=128 -G VPU_LANES=1 -G EN_CFG=1 -G EN_LSU=0 -G EN_PIPE=0 -G EN_ALU=0 -G EN_COMB=0 --top vec_vlen_256_512_accel mosaic_vec_cfg.sv vec_vlen_256_512_accel.sv
+prove_vlen256_cfg: read_slang --single-unit -D FORMAL -I. -G VLEN=256 -G VPU_LANES=2 -G EN_CFG=1 -G EN_LSU=0 -G EN_PIPE=0 -G EN_ALU=0 -G EN_COMB=0 --top vec_vlen_256_512_accel mosaic_vec_cfg.sv vec_vlen_256_512_accel.sv
+prove_vlen512_cfg: read_slang --single-unit -D FORMAL -I. -G VLEN=512 -G VPU_LANES=2 -G EN_CFG=1 -G EN_LSU=0 -G EN_PIPE=0 -G EN_ALU=0 -G EN_COMB=0 --top vec_vlen_256_512_accel mosaic_vec_cfg.sv vec_vlen_256_512_accel.sv
+prove_alu_csa_comb: read_slang --single-unit -D FORMAL -I. -G VLEN=256 -G VPU_LANES=2 -G EN_CFG=0 -G EN_LSU=0 -G EN_PIPE=0 -G EN_ALU=0 -G EN_COMB=1 --top vec_vlen_256_512_accel vec_vlen_256_512_accel.sv
+prove_vlen128_cfg_lsu_pipe: read_slang --single-unit -D FORMAL -I. -G VLEN=128 -G VPU_LANES=1 -G EN_CFG=1 -G EN_LSU=1 -G EN_PIPE=1 -G EN_ALU=0 -G EN_COMB=0 --top vec_vlen_256_512_accel mosaic_pkg.sv mosaic_vec_cfg.sv mosaic_vec_lsu.sv mosaic_vpu_pipe128.sv vec_vlen_256_512_accel.sv
+prove_vlen256_cfg_lsu_pipe: read_slang --single-unit -D FORMAL -I. -G VLEN=256 -G VPU_LANES=2 -G EN_CFG=1 -G EN_LSU=1 -G EN_PIPE=1 -G EN_ALU=0 -G EN_COMB=0 --top vec_vlen_256_512_accel mosaic_pkg.sv mosaic_vec_cfg.sv mosaic_vec_lsu.sv mosaic_vpu_pipe128.sv vec_vlen_256_512_accel.sv
+prove_vlen512_cfg_lsu_pipe: read_slang --single-unit -D FORMAL -I. -G VLEN=512 -G VPU_LANES=2 -G EN_CFG=1 -G EN_LSU=1 -G EN_PIPE=1 -G EN_ALU=0 -G EN_COMB=0 --top vec_vlen_256_512_accel mosaic_pkg.sv mosaic_vec_cfg.sv mosaic_vec_lsu.sv mosaic_vpu_pipe128.sv vec_vlen_256_512_accel.sv
+prove_alu_booth_csa_equiv: read_slang --single-unit -D FORMAL -I. -G VLEN=256 -G VPU_LANES=2 -G EN_CFG=0 -G EN_LSU=0 -G EN_PIPE=0 -G EN_ALU=1 -G EN_COMB=0 --top vec_vlen_256_512_accel mosaic_vec_alu.sv vec_vlen_256_512_accel.sv
+mutant_vl_trunc8: read_slang --single-unit -D FORMAL -D MOSAIC_VLEN_MUTANT_VL_TRUNC8 -I. -G VLEN=256 -G VPU_LANES=2 -G EN_CFG=1 -G EN_LSU=0 -G EN_PIPE=0 -G EN_ALU=0 -G EN_COMB=0 --top vec_vlen_256_512_accel mosaic_vec_cfg.sv vec_vlen_256_512_accel.sv
+mutant_bad_vlenb: read_slang --single-unit -D FORMAL -D MOSAIC_VLEN_MUTANT_BAD_VLENB -I. -G VLEN=256 -G VPU_LANES=2 -G EN_CFG=1 -G EN_LSU=0 -G EN_PIPE=0 -G EN_ALU=0 -G EN_COMB=0 --top vec_vlen_256_512_accel mosaic_vec_cfg.sv vec_vlen_256_512_accel.sv
+mutant_vsm_trunc16: read_slang --single-unit -D FORMAL -D MOSAIC_VLEN_MUTANT_VSM_TRUNC16 -I. -G VLEN=256 -G VPU_LANES=2 -G EN_CFG=0 -G EN_LSU=1 -G EN_PIPE=0 -G EN_ALU=0 -G EN_COMB=0 --top vec_vlen_256_512_accel mosaic_pkg.sv mosaic_vec_lsu.sv vec_vlen_256_512_accel.sv
+mutant_pipe_elem_trunc7: read_slang --single-unit -D FORMAL -D MOSAIC_VLEN_MUTANT_PIPE_ELEM_TRUNC7 -I. -G VLEN=256 -G VPU_LANES=2 -G EN_CFG=0 -G EN_LSU=0 -G EN_PIPE=1 -G EN_ALU=0 -G EN_COMB=0 --top vec_vlen_256_512_accel mosaic_pkg.sv mosaic_vpu_pipe128.sv vec_vlen_256_512_accel.sv
+mutant_alu_csa_drop_carry: read_slang --single-unit -D FORMAL -D MOSAIC_VLEN_MUTANT_ALU_CSA_DROP_CARRY -I. -G VLEN=256 -G VPU_LANES=2 -G EN_CFG=0 -G EN_LSU=0 -G EN_PIPE=0 -G EN_ALU=1 -G EN_COMB=0 --top vec_vlen_256_512_accel mosaic_vec_alu.sv vec_vlen_256_512_accel.sv
+prep -flatten -top vec_vlen_256_512_accel
+memory_map
+opt -full
+prove_vlen128_cfg_lsu_pipe: techmap
+prove_vlen128_cfg_lsu_pipe: opt -fast
+prove_vlen128_cfg_lsu_pipe: setundef -zero -init
+prove_vlen256_cfg_lsu_pipe: techmap
+prove_vlen256_cfg_lsu_pipe: opt -fast
+prove_vlen256_cfg_lsu_pipe: setundef -zero -init
+prove_vlen512_cfg_lsu_pipe: techmap
+prove_vlen512_cfg_lsu_pipe: opt -fast
+prove_vlen512_cfg_lsu_pipe: setundef -zero -init
+prove_alu_booth_csa_equiv: techmap
+prove_alu_booth_csa_equiv: opt -fast
+prove_alu_booth_csa_equiv: setundef -zero -init
+mutant_pipe_elem_trunc7: techmap
+mutant_pipe_elem_trunc7: opt -fast
+mutant_pipe_elem_trunc7: setundef -zero -init
+mutant_alu_csa_drop_carry: techmap
+mutant_alu_csa_drop_carry: opt -fast
+mutant_alu_csa_drop_carry: setundef -zero -init
+
+[files]
+build/p3/rtl/mosaic_cfg_pkg.svh
+build/p3/rtl/mosaic_csr_pkg.svh
+build/p3/rtl/mosaic_id_pkg.svh
+rtl/core/mosaic_pkg.sv
+rtl/core/mosaic_vec_cfg.sv
+rtl/core/mosaic_vec_lsu.sv
+rtl/core/mosaic_vpu_pipe128.sv
+rtl/core/mosaic_vec_alu.sv
+formal/vec_vlen_256_512_accel.sv

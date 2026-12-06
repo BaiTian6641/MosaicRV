@@ -1,0 +1,1319 @@
+{
+  "report_id": "w24_vlen_256_512_formal_accel",
+  "track": "R7",
+  "title": "Parameterized VLEN in {128, 256, 512} + Formal-Proved Vector Unit Acceleration",
+  "baseline_commit": "b4816cfb",
+  "generated_utc": "2026-12-06T03:41:13Z",
+  "overall_status": "PASS",
+  "sku_positioning": {
+    "vlen_128": {
+      "vlen": 128,
+      "elen": 64,
+      "vlenb": 16,
+      "vlmax_max": 128,
+      "vpu_lanes_default": 1,
+      "beats_per_vreg": 1,
+      "role": "100% bit-exact backward-compatible default for p0..p3 and current W4_STD_PROD"
+    },
+    "vlen_256": {
+      "vlen": 256,
+      "elen": 64,
+      "vlenb": 32,
+      "vlmax_max": 256,
+      "vpu_lanes_target": 2,
+      "beats_per_vreg": 1,
+      "throughput_bits_per_cyc": 256,
+      "icsprout55_tapeout_target": true,
+      "role": "Flagship ICsprout55 v2 (55 nm) full-width vector SKU: 1 single 256b beat/vreg @ II=1, 1:1 native LMUL=1 RVV register mapping for 256-bit SIMD translation"
+    },
+    "vlen_512": {
+      "vlen": 512,
+      "elen": 64,
+      "vlenb": 64,
+      "vlmax_max": 512,
+      "vpu_lanes_target": 2,
+      "beats_per_vreg": 2,
+      "throughput_bits_per_cyc": 256,
+      "icsprout55_tapeout_target": false,
+      "role": "Full parameterized RTL + SymbiYosys formal + Verilator verification for advanced-node 512-bit SIMD readiness; explicitly NOT taped out on 55 nm ICsprout55 MPW (VRF alone is 1.877 mm^2 at 55 nm)"
+    }
+  },
+  "rtl_changes": {
+    "width_parameterization": {
+      "formula": "VLEN in {128, 256, 512}, ELEN = 64, VLENB = VLEN/8 (16/32/64), VL_W = $clog2(VLEN)+1 (8/9/10), IDX_W = $clog2(VLEN) (7/8/9), VLMAX_max = VLEN (128/256/512)",
+      "elaboration_guards": "All 11 vector modules enforce VLEN in {128, 256, 512} and ELEN == 64 at elaboration",
+      "modules_modified": [
+        "rtl/core/mosaic_vrf.sv",
+        "rtl/core/mosaic_vec_cfg.sv",
+        "rtl/core/mosaic_vec_alu.sv",
+        "rtl/core/mosaic_vec_fp.sv",
+        "rtl/core/mosaic_vec_lsu.sv",
+        "rtl/core/mosaic_vec_exec_pool.sv",
+        "rtl/core/mosaic_vec_desc.sv",
+        "rtl/core/mosaic_vec_restart.sv",
+        "rtl/core/mosaic_vec_chain.sv",
+        "rtl/core/mosaic_vec_crypto.sv",
+        "rtl/core/mosaic_vpu_pipe128.sv",
+        "rtl/core/mosaic_core.sv (strictly baseline line 2785 and lines 14330..15980)"
+      ]
+    },
+    "vpu_pipe128_upgrade": {
+      "supported_vlen": [
+        128,
+        256,
+        512
+      ],
+      "supported_vpu_lanes": [
+        1,
+        2
+      ],
+      "micro_beats_per_vreg": {
+        "vlen128_lanes1": 1,
+        "vlen256_lanes2": 1,
+        "vlen256_lanes1": 2,
+        "vlen512_lanes2": 2,
+        "vlen512_lanes1": 4
+      },
+      "pipelined_ii": 1,
+      "exec_pool_compact_pipe128_support": true
+    },
+    "vec_alu_acceleration": {
+      "technique": "Replaced 7 separate 128x128 behavioral multipliers (21 $mul cells, 1805 LTP, 55.711 ns MixVT SS) with one shared zero-$mul 4-quadrant 33x33 signed Radix-4 Booth Wallace CSA128 tree -> 1-cycle DIEL-safe registered pipeline cut (E_MUL1) -> 4-block (32+32+32+32) carry-select 128b CPA (E_EXEC) + static 4:1 SEW bit-slice mux",
+      "diel_safe": true,
+      "yosys_mul_cells_before": 21,
+      "yosys_mul_cells_after": 0
+    }
+  },
+  "formal_verification": {
+    "suite": "formal/vec_vlen_256_512_accel.sby",
+    "harness": "formal/vec_vlen_256_512_accel.sv",
+    "command": "sby -f -j 2 formal/vec_vlen_256_512_accel.sby",
+    "total_tasks": 13,
+    "proofs_passed": 8,
+    "proofs_total": 8,
+    "mutants_killed": 5,
+    "mutants_total": 5,
+    "all_rc_zero": true,
+    "total_wall_clock_sec": 143,
+    "tasks": [
+      {
+        "name": "prove_vlen128_cfg",
+        "kind": "proof",
+        "vlen": 128,
+        "mode": "prove (k-induction)",
+        "depth": 4,
+        "engine": "smtbmc --nopresat z3",
+        "status": "PASS",
+        "rc": 0,
+        "scope": "mosaic_vec_cfg VLMAX=(VLEN/SEW)*LMUL across all legal SEW x LMUL, vlenb==16, vill handling, vstart/vl zero-truncation"
+      },
+      {
+        "name": "prove_vlen256_cfg",
+        "kind": "proof",
+        "vlen": 256,
+        "mode": "prove (k-induction)",
+        "depth": 4,
+        "engine": "smtbmc --nopresat z3",
+        "status": "PASS",
+        "rc": 0,
+        "scope": "mosaic_vec_cfg VLMAX up to 256, vlenb==32, vill handling, 9-bit vl / 8-bit vstart zero-truncation"
+      },
+      {
+        "name": "prove_vlen512_cfg",
+        "kind": "proof",
+        "vlen": 512,
+        "mode": "prove (k-induction)",
+        "depth": 4,
+        "engine": "smtbmc --nopresat z3",
+        "status": "PASS",
+        "rc": 0,
+        "scope": "mosaic_vec_cfg VLMAX up to 512, vlenb==64, vill handling, 10-bit vl / 9-bit vstart zero-truncation"
+      },
+      {
+        "name": "prove_alu_csa_comb",
+        "kind": "proof",
+        "vlen": 256,
+        "mode": "prove (unconstrained combinational)",
+        "depth": 2,
+        "engine": "smtbmc --nopresat z3",
+        "status": "PASS",
+        "rc": 0,
+        "scope": "Unconstrained 2^128 add128_4blk == a+b, 2^128 csa3_128(a,b,c) sum preservation, and 2^33 Radix-4 Booth partial-product exactness"
+      },
+      {
+        "name": "prove_vlen128_cfg_lsu_pipe",
+        "kind": "proof",
+        "vlen": 128,
+        "vpu_lanes": 1,
+        "mode": "bmc",
+        "depth": 14,
+        "engine": "abc bmc3",
+        "solver_sec": 6.64,
+        "status": "PASS",
+        "rc": 0,
+        "scope": "Joint cfg + mosaic_vec_lsu vlm/vsm exact evl=ceil(vl/8) (up to 16B) & tail-agnostic 0xFF + mosaic_vpu_pipe128 element-wise golden equivalence"
+      },
+      {
+        "name": "prove_vlen256_cfg_lsu_pipe",
+        "kind": "proof",
+        "vlen": 256,
+        "vpu_lanes": 2,
+        "mode": "bmc",
+        "depth": 14,
+        "engine": "abc bmc3",
+        "solver_sec": 42.49,
+        "status": "PASS",
+        "rc": 0,
+        "scope": "Joint cfg + mosaic_vec_lsu vlm/vsm exact evl=ceil(vl/8) (up to 32B) + 2-lane 256b/cyc mosaic_vpu_pipe128 golden equivalence across upper elem >=128"
+      },
+      {
+        "name": "prove_vlen512_cfg_lsu_pipe",
+        "kind": "proof",
+        "vlen": 512,
+        "vpu_lanes": 2,
+        "mode": "bmc",
+        "depth": 14,
+        "engine": "abc bmc3",
+        "solver_sec": 55.37,
+        "status": "PASS",
+        "rc": 0,
+        "scope": "Joint cfg + mosaic_vec_lsu vlm/vsm exact evl=ceil(vl/8) (up to 64B) + 2-beat 2-lane mosaic_vpu_pipe128 golden equivalence up to elem 511"
+      },
+      {
+        "name": "prove_alu_booth_csa_equiv",
+        "kind": "proof",
+        "vlen": 256,
+        "mode": "bmc",
+        "depth": 14,
+        "engine": "abc bmc3",
+        "solver_sec": 3.84,
+        "status": "PASS",
+        "rc": 0,
+        "scope": "End-to-end live mosaic_vec_alu RTL (E_VS2W -> E_MUL1 CSA128 FF cut -> E_EXEC add128_4blk -> E_WR) across SEW 8/16/32/64, F_MUL & F_MULW, all 4 33x33 Booth quadrants & carry boundaries"
+      },
+      {
+        "name": "mutant_vl_trunc8",
+        "kind": "compile_time_rtl_mutant",
+        "define": "-DMOSAIC_VLEN_MUTANT_VL_TRUNC8",
+        "rtl_file": "rtl/core/mosaic_vec_cfg.sv",
+        "engine": "smtbmc --nopresat z3",
+        "status": "KILLED",
+        "sby_result": "FAIL (expected)",
+        "rc": 0,
+        "assertion_triggered": "vec_vlen_256_512_accel.sv:264"
+      },
+      {
+        "name": "mutant_bad_vlenb",
+        "kind": "compile_time_rtl_mutant",
+        "define": "-DMOSAIC_VLEN_MUTANT_BAD_VLENB",
+        "rtl_file": "rtl/core/mosaic_vec_cfg.sv",
+        "engine": "smtbmc --nopresat z3",
+        "status": "KILLED",
+        "sby_result": "FAIL (expected)",
+        "rc": 0,
+        "assertion_triggered": "vec_vlen_256_512_accel.sv:251"
+      },
+      {
+        "name": "mutant_vsm_trunc16",
+        "kind": "compile_time_rtl_mutant",
+        "define": "-DMOSAIC_VLEN_MUTANT_VSM_TRUNC16",
+        "rtl_file": "rtl/core/mosaic_vec_lsu.sv",
+        "engine": "smtbmc --nopresat z3",
+        "status": "KILLED",
+        "sby_result": "FAIL (expected)",
+        "rc": 0,
+        "assertion_triggered": "vec_vlen_256_512_accel.sv:479-482"
+      },
+      {
+        "name": "mutant_pipe_elem_trunc7",
+        "kind": "compile_time_rtl_mutant",
+        "define": "-DMOSAIC_VLEN_MUTANT_PIPE_ELEM_TRUNC7",
+        "rtl_file": "rtl/core/mosaic_vpu_pipe128.sv",
+        "engine": "abc bmc3",
+        "solver_sec": 0.28,
+        "status": "KILLED",
+        "sby_result": "FAIL (expected)",
+        "rc": 0
+      },
+      {
+        "name": "mutant_alu_csa_drop_carry",
+        "kind": "compile_time_rtl_mutant",
+        "define": "-DMOSAIC_VLEN_MUTANT_ALU_CSA_DROP_CARRY",
+        "rtl_file": "rtl/core/mosaic_vec_alu.sv",
+        "engine": "abc bmc3",
+        "solver_sec": 0.06,
+        "status": "KILLED",
+        "sby_result": "FAIL (expected)",
+        "rc": 0
+      }
+    ]
+  },
+  "verilator_verification": {
+    "multi_vlen_conformance": {
+      "testbench": "sim/tb/tb_w24_vlen_256_512_accel.cpp",
+      "phases_per_config": 8,
+      "configs_passed": 7,
+      "configs_total": 7,
+      "total_phases_passed": 56,
+      "total_phases": 56,
+      "phase_descriptions": [
+        "T1: vlenb CSR (16/32/64) and vsetvli VLMAX across SEW x LMUL",
+        "T2: e8/m8 vl=128/256/512 upper-element compute (elem 128..255, 256..511) + 64-bit Booth-CSA vmul/vmulh/vmulhu/vmulhsu",
+        "T3: vlm.v/vsm.v exact 16B/32B/64B & partial/boundary evl=ceil(vl/8) with 0xA5 sentinel overrun guard",
+        "T4: Whole-register vl8re8.v/vs8r.v (128B/256B/512B) under vl=0",
+        "T5: vdiv/vdivu/vrem/vremu including div-by-0 and INT32_MIN/-1",
+        "T6: viota.m/vid.v full width + non-zero wide vstart resume (45/97/195)",
+        "T7: vrgather + widening vwmul/vwmulu/vwmulsu + FP vfadd/vfmacc",
+        "T8: mcycle throughput measurement (8x LMUL=1 vadd/vmul, 8x LMUL=4 vadd)"
+      ],
+      "configurations": [
+        {
+          "vlen": 128,
+          "compact_pipe128": 0,
+          "vpu_lanes": 2,
+          "status": "PASS",
+          "phases": "8/8",
+          "t8_8xm1_vadd_cyc": 253,
+          "t8_8xm1_vmul_cyc": 269,
+          "t8_8xm4_vadd_cyc": 877,
+          "t8_8xm4_bytes_per_cyc": 0.58
+        },
+        {
+          "vlen": 128,
+          "compact_pipe128": 1,
+          "vpu_lanes": 1,
+          "status": "PASS",
+          "phases": "8/8",
+          "t8_8xm1_vadd_cyc": 205,
+          "t8_8xm1_vmul_cyc": 205,
+          "t8_8xm4_vadd_cyc": 685,
+          "t8_8xm4_bytes_per_cyc": 0.75
+        },
+        {
+          "vlen": 256,
+          "compact_pipe128": 0,
+          "vpu_lanes": 2,
+          "status": "PASS",
+          "phases": "8/8",
+          "t8_8xm1_vadd_cyc": 461,
+          "t8_8xm1_vmul_cyc": 493,
+          "t8_8xm4_vadd_cyc": 1709,
+          "t8_8xm4_bytes_per_cyc": 0.6
+        },
+        {
+          "vlen": 256,
+          "compact_pipe128": 1,
+          "vpu_lanes": 2,
+          "status": "PASS",
+          "phases": "8/8",
+          "t8_8xm1_vadd_cyc": 317,
+          "t8_8xm1_vmul_cyc": 317,
+          "t8_8xm4_vadd_cyc": 1133,
+          "t8_8xm4_bytes_per_cyc": 0.9,
+          "note": "55 nm ICsprout55 v2 flagship: -14.5% cycles vs L=1, -33.7% cycles vs COMPACT=0"
+        },
+        {
+          "vlen": 256,
+          "compact_pipe128": 1,
+          "vpu_lanes": 1,
+          "status": "PASS",
+          "phases": "8/8",
+          "t8_8xm1_vadd_cyc": 365,
+          "t8_8xm1_vmul_cyc": 365,
+          "t8_8xm4_vadd_cyc": 1325,
+          "t8_8xm4_bytes_per_cyc": 0.77
+        },
+        {
+          "vlen": 512,
+          "compact_pipe128": 0,
+          "vpu_lanes": 2,
+          "status": "PASS",
+          "phases": "8/8",
+          "t8_8xm1_vadd_cyc": 877,
+          "t8_8xm1_vmul_cyc": 941,
+          "t8_8xm4_vadd_cyc": 3373,
+          "t8_8xm4_bytes_per_cyc": 0.61
+        },
+        {
+          "vlen": 512,
+          "compact_pipe128": 1,
+          "vpu_lanes": 2,
+          "status": "PASS",
+          "phases": "8/8",
+          "t8_8xm1_vadd_cyc": 589,
+          "t8_8xm1_vmul_cyc": 589,
+          "t8_8xm4_vadd_cyc": 2221,
+          "t8_8xm4_bytes_per_cyc": 0.92,
+          "note": "Advanced-node non-55nm verified: -34.2% cycles vs COMPACT=0"
+        }
+      ]
+    },
+    "default_vlen128_non_regressions": {
+      "p3_lint_and_lint_slang": {
+        "status": "PASS",
+        "units": "147/147",
+        "warnings": 0
+      },
+      "multi_vlen_core_slang_verilator_lint": {
+        "status": "PASS",
+        "matrix": "12/12 (VLEN in {128,256,512} x COMPACT in {0,1} x {slang,verilator -Wall})"
+      },
+      "tb_vpu_pipe128": {
+        "status": "PASS",
+        "configs": "4/4 (VPU_LANES in {1,2} x FP64_MODE in {0,1})",
+        "l2_mode1_checks": 393,
+        "l2_mode1_ii": 1.0,
+        "l2_mode1_bw_b_per_cyc": 32
+      },
+      "w4_std_prod_sim_axi4": {
+        "status": "PASS",
+        "subtests": "6/6"
+      },
+      "w4_std_prod_sim_elf_axi4": {
+        "status": "PASS",
+        "elfs_spike_matched": "4/4",
+        "coremark_cycles": 168234,
+        "coremark_ipc": 2.262,
+        "dhrystone_cycles": 63577,
+        "dhrystone_ipc": 1.88,
+        "fp_vec_bench_cycles": 53350,
+        "wasm_sw_interp_cycles": 225805
+      },
+      "tb_w24_rvv_lsu_mask_and_v10": {
+        "status": "PASS",
+        "mask_ls": "62/62",
+        "whole_reg": "26/26",
+        "fof": "20/20",
+        "strided_idx_seg": "12/12",
+        "traps": "119/119",
+        "unimpl_traps": "26/26"
+      },
+      "tb_w24_rvv_div_and_identity": {
+        "status": "PASS",
+        "rvv_div": "81/81",
+        "coremark_ipc": 2.262
+      },
+      "tb_w24_rvv_viota_vid": {
+        "status": "PASS",
+        "functional": "157/157",
+        "illegal_traps": "17/17"
+      }
+    }
+  },
+  "yosys_read_slang_gate": {
+    "total_checks": 33,
+    "passed": 33,
+    "matrix": "11 vector RTL modules x VLEN in {128, 256, 512}",
+    "dlatch_count": 0,
+    "div_count": 0,
+    "mod_count": 0,
+    "mul_cells_zero_modules": [
+      "mosaic_vec_cfg",
+      "mosaic_vec_alu",
+      "mosaic_vec_desc",
+      "mosaic_vec_restart",
+      "mosaic_vec_chain",
+      "mosaic_vec_crypto",
+      "mosaic_vpu_pipe128",
+      "mosaic_vec_exec_pool"
+    ]
+  },
+  "icsprout55_9tsvt_synthesis_and_sta": {
+    "flow": "Host-only Yosys read_slang + abc ICsprout55_9TSVT (1.08V 125C SS / 1.20V 25C TT) + NLDM Multi-VT STA (zero Docker/OpenROAD)",
+    "headline_vec_alu_acceleration": {
+      "baseline_vlen128_mixvt_ss_ns": 55.711,
+      "accel_vlen128_mixvt_ss_ns": 18.78,
+      "mixvt_ss_delay_delta_pct": -66.29,
+      "mixvt_ss_speedup_x": 2.97,
+      "baseline_vlen128_svt_ss_ns": 60.629,
+      "accel_vlen128_svt_ss_ns": 20.633,
+      "svt_ss_delay_delta_pct": -65.97,
+      "baseline_vlen128_area_um2": 423281.88,
+      "accel_vlen128_area_um2": 107628.48,
+      "area_delta_pct": -74.57,
+      "baseline_vlen128_cells": 120672,
+      "accel_vlen128_cells": 35390,
+      "cells_delta_pct": -70.67,
+      "baseline_vlen128_ltp": 1805,
+      "accel_vlen128_ltp": 1274,
+      "accel_vlen256_mixvt_ss_ns": 20.243,
+      "accel_vlen256_area_um2": 107790.84,
+      "accel_vlen512_mixvt_ss_ns": 20.672,
+      "accel_vlen512_area_um2": 108109.08
+    },
+    "headline_vpu_pipe128_scaling": {
+      "baseline_vlen128_l1_area_um2": 259614.72,
+      "upgraded_vlen128_l1_area_um2": 259631.28,
+      "vlen128_l1_area_overhead_pct": 0.01,
+      "vlen256_l2_flagship_55nm_area_um2": 451064.88,
+      "vlen256_l2_flagship_55nm_mixvt_ss_ns": 14.871,
+      "vlen512_l2_adv_node_area_um2": 451289.16,
+      "vlen512_l2_vs_vlen256_l2_area_delta_pct": 0.05,
+      "vlen512_l2_adv_node_mixvt_ss_ns": 14.873,
+      "note": "VLEN=512 reuses the exact 2-lane 256b datapath over 2 micro-beats with +0.05% VPU area overhead vs VLEN=256 L=2"
+    },
+    "vlen_512_55nm_exclusion_rationale": {
+      "vrf_vlen128_area_mm2": 0.578,
+      "vrf_vlen256_area_mm2": 1.021,
+      "vrf_vlen512_area_mm2": 1.877,
+      "conclusion": "VLEN=256 (VRF 1.021 mm^2, 9064 FFs) fits ICsprout55 v2 (55 nm) budget; VLEN=512 (VRF 1.877 mm^2, 17256 FFs) is verified in RTL/formal/Verilator for advanced-node scaling and explicitly excluded from 55 nm ICsprout55 MPW tapeout."
+    },
+    "netlists": {
+      "baseline_vec_alu_128": {
+        "total_cells": 120672,
+        "comb_cells": 120200,
+        "seq_cells_ff": 472,
+        "unknown_cells": 0,
+        "area_um2": 423281.88,
+        "area_delta_pct": 0.0,
+        "svt_only": {
+          "delay_ss_ns": 60.629,
+          "delay_tt_ns": 33.075,
+          "leakage_ss_uw": 134.101,
+          "leakage_tt_uw": 49.019
+        },
+        "lvt_only": {
+          "delay_ss_ns": 55.729,
+          "delay_tt_ns": 31.292,
+          "leakage_ss_uw": 331.147,
+          "leakage_tt_uw": 189.124
+        },
+        "hvt_only": {
+          "delay_ss_ns": 108.981,
+          "delay_tt_ns": 58.425,
+          "leakage_ss_uw": 12.469,
+          "leakage_tt_uw": 2.231
+        },
+        "mixed_vt": {
+          "vt_counts": {
+            "LVT": 64468,
+            "SVT": 7774,
+            "HVT": 48430
+          },
+          "vt_pct": {
+            "LVT": 53.4,
+            "SVT": 6.4,
+            "HVT": 40.1
+          },
+          "delay_ss_ns": 55.711,
+          "delay_tt_ns": 31.259,
+          "leakage_ss_uw": 202.346,
+          "leakage_tt_uw": 112.101,
+          "delay_delta_ss_pct": -8.11,
+          "delay_delta_tt_pct": -5.49,
+          "leakage_delta_ss_pct": 50.89,
+          "leakage_delta_tt_pct": 128.69
+        },
+        "ltp": 1805
+      },
+      "accel_vec_alu_128_dl0": {
+        "total_cells": 35390,
+        "comb_cells": 34668,
+        "seq_cells_ff": 722,
+        "unknown_cells": 0,
+        "area_um2": 107628.48,
+        "area_delta_pct": 0.0,
+        "svt_only": {
+          "delay_ss_ns": 20.633,
+          "delay_tt_ns": 11.051,
+          "leakage_ss_uw": 30.041,
+          "leakage_tt_uw": 11.067
+        },
+        "lvt_only": {
+          "delay_ss_ns": 18.806,
+          "delay_tt_ns": 10.417,
+          "leakage_ss_uw": 76.89,
+          "leakage_tt_uw": 45.484
+        },
+        "hvt_only": {
+          "delay_ss_ns": 35.674,
+          "delay_tt_ns": 18.922,
+          "leakage_ss_uw": 2.966,
+          "leakage_tt_uw": 0.543
+        },
+        "mixed_vt": {
+          "vt_counts": {
+            "LVT": 3200,
+            "SVT": 5270,
+            "HVT": 26920
+          },
+          "vt_pct": {
+            "LVT": 9.0,
+            "SVT": 14.9,
+            "HVT": 76.1
+          },
+          "delay_ss_ns": 18.78,
+          "delay_tt_ns": 10.389,
+          "leakage_ss_uw": 13.595,
+          "leakage_tt_uw": 6.476,
+          "delay_delta_ss_pct": -8.98,
+          "delay_delta_tt_pct": -5.99,
+          "leakage_delta_ss_pct": -54.75,
+          "leakage_delta_tt_pct": -41.48
+        },
+        "ltp": 1274
+      },
+      "accel_vec_alu_128_dl1": {
+        "total_cells": 35802,
+        "comb_cells": 35082,
+        "seq_cells_ff": 720,
+        "unknown_cells": 0,
+        "area_um2": 110649.6,
+        "area_delta_pct": 0.0,
+        "svt_only": {
+          "delay_ss_ns": 24.047,
+          "delay_tt_ns": 12.828,
+          "leakage_ss_uw": 31.184,
+          "leakage_tt_uw": 11.493
+        },
+        "lvt_only": {
+          "delay_ss_ns": 22.004,
+          "delay_tt_ns": 12.179,
+          "leakage_ss_uw": 79.849,
+          "leakage_tt_uw": 47.421
+        },
+        "hvt_only": {
+          "delay_ss_ns": 41.073,
+          "delay_tt_ns": 21.83,
+          "leakage_ss_uw": 3.063,
+          "leakage_tt_uw": 0.561
+        },
+        "mixed_vt": {
+          "vt_counts": {
+            "LVT": 3407,
+            "SVT": 16963,
+            "HVT": 15432
+          },
+          "vt_pct": {
+            "LVT": 9.5,
+            "SVT": 47.4,
+            "HVT": 43.1
+          },
+          "delay_ss_ns": 21.936,
+          "delay_tt_ns": 12.11,
+          "leakage_ss_uw": 27.417,
+          "leakage_tt_uw": 11.885,
+          "delay_delta_ss_pct": -8.78,
+          "delay_delta_tt_pct": -5.6,
+          "leakage_delta_ss_pct": -12.08,
+          "leakage_delta_tt_pct": 3.41
+        },
+        "ltp": 1413
+      },
+      "accel_vec_alu_256_dl0": {
+        "total_cells": 35478,
+        "comb_cells": 34749,
+        "seq_cells_ff": 729,
+        "unknown_cells": 0,
+        "area_um2": 107790.84,
+        "area_delta_pct": 0.0,
+        "svt_only": {
+          "delay_ss_ns": 22.248,
+          "delay_tt_ns": 11.896,
+          "leakage_ss_uw": 30.092,
+          "leakage_tt_uw": 11.086
+        },
+        "lvt_only": {
+          "delay_ss_ns": 20.273,
+          "delay_tt_ns": 11.177,
+          "leakage_ss_uw": 77.048,
+          "leakage_tt_uw": 45.599
+        },
+        "hvt_only": {
+          "delay_ss_ns": 37.544,
+          "delay_tt_ns": 20.213,
+          "leakage_ss_uw": 2.972,
+          "leakage_tt_uw": 0.545
+        },
+        "mixed_vt": {
+          "vt_counts": {
+            "LVT": 3047,
+            "SVT": 3357,
+            "HVT": 29074
+          },
+          "vt_pct": {
+            "LVT": 8.6,
+            "SVT": 9.5,
+            "HVT": 81.9
+          },
+          "delay_ss_ns": 20.243,
+          "delay_tt_ns": 11.148,
+          "leakage_ss_uw": 11.475,
+          "leakage_tt_uw": 5.46,
+          "delay_delta_ss_pct": -9.01,
+          "delay_delta_tt_pct": -6.29,
+          "leakage_delta_ss_pct": -61.87,
+          "leakage_delta_tt_pct": -50.75
+        },
+        "ltp": 1367
+      },
+      "accel_vec_alu_512_dl0": {
+        "total_cells": 35770,
+        "comb_cells": 35034,
+        "seq_cells_ff": 736,
+        "unknown_cells": 0,
+        "area_um2": 108109.08,
+        "area_delta_pct": 0.0,
+        "svt_only": {
+          "delay_ss_ns": 23.067,
+          "delay_tt_ns": 12.092,
+          "leakage_ss_uw": 30.073,
+          "leakage_tt_uw": 11.079
+        },
+        "lvt_only": {
+          "delay_ss_ns": 20.683,
+          "delay_tt_ns": 11.251,
+          "leakage_ss_uw": 76.98,
+          "leakage_tt_uw": 45.519
+        },
+        "hvt_only": {
+          "delay_ss_ns": 40.087,
+          "delay_tt_ns": 21.004,
+          "leakage_ss_uw": 2.972,
+          "leakage_tt_uw": 0.545
+        },
+        "mixed_vt": {
+          "vt_counts": {
+            "LVT": 3007,
+            "SVT": 2838,
+            "HVT": 29925
+          },
+          "vt_pct": {
+            "LVT": 8.4,
+            "SVT": 7.9,
+            "HVT": 83.7
+          },
+          "delay_ss_ns": 20.672,
+          "delay_tt_ns": 11.222,
+          "leakage_ss_uw": 10.636,
+          "leakage_tt_uw": 4.992,
+          "delay_delta_ss_pct": -10.38,
+          "delay_delta_tt_pct": -7.2,
+          "leakage_delta_ss_pct": -64.63,
+          "leakage_delta_tt_pct": -54.94
+        },
+        "ltp": 1275
+      },
+      "baseline_vpu_pipe_128_l1": {
+        "total_cells": 76241,
+        "comb_cells": 69312,
+        "seq_cells_ff": 6929,
+        "unknown_cells": 0,
+        "area_um2": 259614.72,
+        "area_delta_pct": 0.0,
+        "svt_only": {
+          "delay_ss_ns": 15.644,
+          "delay_tt_ns": 8.457,
+          "leakage_ss_uw": 66.284,
+          "leakage_tt_uw": 24.567
+        },
+        "lvt_only": {
+          "delay_ss_ns": 14.372,
+          "delay_tt_ns": 8.061,
+          "leakage_ss_uw": 175.857,
+          "leakage_tt_uw": 109.184
+        },
+        "hvt_only": {
+          "delay_ss_ns": 26.344,
+          "delay_tt_ns": 14.158,
+          "leakage_ss_uw": 6.743,
+          "leakage_tt_uw": 1.29
+        },
+        "mixed_vt": {
+          "vt_counts": {
+            "LVT": 166,
+            "SVT": 16543,
+            "HVT": 59532
+          },
+          "vt_pct": {
+            "LVT": 0.2,
+            "SVT": 21.7,
+            "HVT": 78.1
+          },
+          "delay_ss_ns": 14.178,
+          "delay_tt_ns": 7.918,
+          "leakage_ss_uw": 21.954,
+          "leakage_tt_uw": 7.39,
+          "delay_delta_ss_pct": -9.37,
+          "delay_delta_tt_pct": -6.38,
+          "leakage_delta_ss_pct": -66.88,
+          "leakage_delta_tt_pct": -69.92
+        },
+        "ltp": 3865
+      },
+      "vpu_pipe_128_l1": {
+        "total_cells": 76272,
+        "comb_cells": 69343,
+        "seq_cells_ff": 6929,
+        "unknown_cells": 0,
+        "area_um2": 259631.28,
+        "area_delta_pct": 0.0,
+        "svt_only": {
+          "delay_ss_ns": 15.644,
+          "delay_tt_ns": 8.458,
+          "leakage_ss_uw": 66.277,
+          "leakage_tt_uw": 24.563
+        },
+        "lvt_only": {
+          "delay_ss_ns": 14.374,
+          "delay_tt_ns": 8.063,
+          "leakage_ss_uw": 175.837,
+          "leakage_tt_uw": 109.168
+        },
+        "hvt_only": {
+          "delay_ss_ns": 26.344,
+          "delay_tt_ns": 14.158,
+          "leakage_ss_uw": 6.742,
+          "leakage_tt_uw": 1.289
+        },
+        "mixed_vt": {
+          "vt_counts": {
+            "LVT": 166,
+            "SVT": 16545,
+            "HVT": 59561
+          },
+          "vt_pct": {
+            "LVT": 0.2,
+            "SVT": 21.7,
+            "HVT": 78.1
+          },
+          "delay_ss_ns": 14.179,
+          "delay_tt_ns": 7.919,
+          "leakage_ss_uw": 21.947,
+          "leakage_tt_uw": 7.387,
+          "delay_delta_ss_pct": -9.36,
+          "delay_delta_tt_pct": -6.37,
+          "leakage_delta_ss_pct": -66.89,
+          "leakage_delta_tt_pct": -69.93
+        },
+        "ltp": 3865
+      },
+      "vpu_pipe_256_l2": {
+        "total_cells": 130974,
+        "comb_cells": 118785,
+        "seq_cells_ff": 12189,
+        "unknown_cells": 0,
+        "area_um2": 451064.88,
+        "area_delta_pct": 0.0,
+        "svt_only": {
+          "delay_ss_ns": 16.495,
+          "delay_tt_ns": 8.9,
+          "leakage_ss_uw": 116.347,
+          "leakage_tt_uw": 43.11
+        },
+        "lvt_only": {
+          "delay_ss_ns": 15.075,
+          "delay_tt_ns": 8.446,
+          "leakage_ss_uw": 308.148,
+          "leakage_tt_uw": 191.039
+        },
+        "hvt_only": {
+          "delay_ss_ns": 27.84,
+          "delay_tt_ns": 14.868,
+          "leakage_ss_uw": 11.8,
+          "leakage_tt_uw": 2.25
+        },
+        "mixed_vt": {
+          "vt_counts": {
+            "LVT": 288,
+            "SVT": 40590,
+            "HVT": 90096
+          },
+          "vt_pct": {
+            "LVT": 0.2,
+            "SVT": 31.0,
+            "HVT": 68.8
+          },
+          "delay_ss_ns": 14.871,
+          "delay_tt_ns": 8.302,
+          "leakage_ss_uw": 48.01,
+          "leakage_tt_uw": 16.665,
+          "delay_delta_ss_pct": -9.84,
+          "delay_delta_tt_pct": -6.72,
+          "leakage_delta_ss_pct": -58.74,
+          "leakage_delta_tt_pct": -61.34
+        },
+        "ltp": 4092
+      },
+      "vpu_pipe_512_l2": {
+        "total_cells": 131105,
+        "comb_cells": 118907,
+        "seq_cells_ff": 12198,
+        "unknown_cells": 0,
+        "area_um2": 451289.16,
+        "area_delta_pct": 0.0,
+        "svt_only": {
+          "delay_ss_ns": 16.494,
+          "delay_tt_ns": 8.9,
+          "leakage_ss_uw": 116.384,
+          "leakage_tt_uw": 43.12
+        },
+        "lvt_only": {
+          "delay_ss_ns": 15.074,
+          "delay_tt_ns": 8.445,
+          "leakage_ss_uw": 308.22,
+          "leakage_tt_uw": 191.062
+        },
+        "hvt_only": {
+          "delay_ss_ns": 27.839,
+          "delay_tt_ns": 14.868,
+          "leakage_ss_uw": 11.803,
+          "leakage_tt_uw": 2.25
+        },
+        "mixed_vt": {
+          "vt_counts": {
+            "LVT": 288,
+            "SVT": 31065,
+            "HVT": 99752
+          },
+          "vt_pct": {
+            "LVT": 0.2,
+            "SVT": 23.7,
+            "HVT": 76.1
+          },
+          "delay_ss_ns": 14.873,
+          "delay_tt_ns": 8.302,
+          "leakage_ss_uw": 40.679,
+          "leakage_tt_uw": 13.8,
+          "delay_delta_ss_pct": -9.83,
+          "delay_delta_tt_pct": -6.72,
+          "leakage_delta_ss_pct": -65.05,
+          "leakage_delta_tt_pct": -68.0
+        },
+        "ltp": 4078
+      },
+      "vec_cfg_128": {
+        "total_cells": 2438,
+        "comb_cells": 2018,
+        "seq_cells_ff": 420,
+        "unknown_cells": 0,
+        "area_um2": 7466.04,
+        "area_delta_pct": 0.0,
+        "svt_only": {
+          "delay_ss_ns": 9.725,
+          "delay_tt_ns": 5.289,
+          "leakage_ss_uw": 1.63,
+          "leakage_tt_uw": 0.586
+        },
+        "lvt_only": {
+          "delay_ss_ns": 9.018,
+          "delay_tt_ns": 5.04,
+          "leakage_ss_uw": 4.477,
+          "leakage_tt_uw": 2.764
+        },
+        "hvt_only": {
+          "delay_ss_ns": 16.603,
+          "delay_tt_ns": 9.064,
+          "leakage_ss_uw": 0.179,
+          "leakage_tt_uw": 0.036
+        },
+        "mixed_vt": {
+          "vt_counts": {
+            "LVT": 608,
+            "SVT": 254,
+            "HVT": 1576
+          },
+          "vt_pct": {
+            "LVT": 24.9,
+            "SVT": 10.4,
+            "HVT": 64.6
+          },
+          "delay_ss_ns": 9.017,
+          "delay_tt_ns": 5.034,
+          "leakage_ss_uw": 1.103,
+          "leakage_tt_uw": 0.62,
+          "delay_delta_ss_pct": -7.28,
+          "delay_delta_tt_pct": -4.81,
+          "leakage_delta_ss_pct": -32.31,
+          "leakage_delta_tt_pct": 5.85
+        },
+        "ltp": 101
+      },
+      "vec_cfg_256": {
+        "total_cells": 2463,
+        "comb_cells": 2043,
+        "seq_cells_ff": 420,
+        "unknown_cells": 0,
+        "area_um2": 7528.68,
+        "area_delta_pct": 0.0,
+        "svt_only": {
+          "delay_ss_ns": 9.592,
+          "delay_tt_ns": 5.246,
+          "leakage_ss_uw": 1.647,
+          "leakage_tt_uw": 0.592
+        },
+        "lvt_only": {
+          "delay_ss_ns": 8.94,
+          "delay_tt_ns": 5.013,
+          "leakage_ss_uw": 4.52,
+          "leakage_tt_uw": 2.788
+        },
+        "hvt_only": {
+          "delay_ss_ns": 16.147,
+          "delay_tt_ns": 8.915,
+          "leakage_ss_uw": 0.181,
+          "leakage_tt_uw": 0.036
+        },
+        "mixed_vt": {
+          "vt_counts": {
+            "LVT": 685,
+            "SVT": 198,
+            "HVT": 1580
+          },
+          "vt_pct": {
+            "LVT": 27.8,
+            "SVT": 8.0,
+            "HVT": 64.1
+          },
+          "delay_ss_ns": 8.939,
+          "delay_tt_ns": 5.007,
+          "leakage_ss_uw": 1.194,
+          "leakage_tt_uw": 0.683,
+          "delay_delta_ss_pct": -6.81,
+          "delay_delta_tt_pct": -4.56,
+          "leakage_delta_ss_pct": -27.49,
+          "leakage_delta_tt_pct": 15.42
+        },
+        "ltp": 101
+      },
+      "vec_cfg_512": {
+        "total_cells": 2497,
+        "comb_cells": 2077,
+        "seq_cells_ff": 420,
+        "unknown_cells": 0,
+        "area_um2": 7572.6,
+        "area_delta_pct": 0.0,
+        "svt_only": {
+          "delay_ss_ns": 9.046,
+          "delay_tt_ns": 4.897,
+          "leakage_ss_uw": 1.644,
+          "leakage_tt_uw": 0.591
+        },
+        "lvt_only": {
+          "delay_ss_ns": 8.326,
+          "delay_tt_ns": 4.619,
+          "leakage_ss_uw": 4.514,
+          "leakage_tt_uw": 2.783
+        },
+        "hvt_only": {
+          "delay_ss_ns": 15.624,
+          "delay_tt_ns": 8.462,
+          "leakage_ss_uw": 0.181,
+          "leakage_tt_uw": 0.036
+        },
+        "mixed_vt": {
+          "vt_counts": {
+            "LVT": 762,
+            "SVT": 157,
+            "HVT": 1578
+          },
+          "vt_pct": {
+            "LVT": 30.5,
+            "SVT": 6.3,
+            "HVT": 63.2
+          },
+          "delay_ss_ns": 8.326,
+          "delay_tt_ns": 4.618,
+          "leakage_ss_uw": 1.188,
+          "leakage_tt_uw": 0.684,
+          "delay_delta_ss_pct": -7.95,
+          "delay_delta_tt_pct": -5.7,
+          "leakage_delta_ss_pct": -27.77,
+          "leakage_delta_tt_pct": 15.76
+        },
+        "ltp": 101
+      },
+      "vec_lsu_128": {
+        "total_cells": 15862,
+        "comb_cells": 14203,
+        "seq_cells_ff": 1659,
+        "unknown_cells": 0,
+        "area_um2": 49915.44,
+        "area_delta_pct": 0.0,
+        "svt_only": {
+          "delay_ss_ns": 24.551,
+          "delay_tt_ns": 13.104,
+          "leakage_ss_uw": 11.632,
+          "leakage_tt_uw": 4.282
+        },
+        "lvt_only": {
+          "delay_ss_ns": 22.34,
+          "delay_tt_ns": 12.386,
+          "leakage_ss_uw": 30.958,
+          "leakage_tt_uw": 18.937
+        },
+        "hvt_only": {
+          "delay_ss_ns": 43.053,
+          "delay_tt_ns": 22.886,
+          "leakage_ss_uw": 1.219,
+          "leakage_tt_uw": 0.237
+        },
+        "mixed_vt": {
+          "vt_counts": {
+            "LVT": 3504,
+            "SVT": 707,
+            "HVT": 11651
+          },
+          "vt_pct": {
+            "LVT": 22.1,
+            "SVT": 4.5,
+            "HVT": 73.5
+          },
+          "delay_ss_ns": 22.337,
+          "delay_tt_ns": 12.375,
+          "leakage_ss_uw": 8.818,
+          "leakage_tt_uw": 4.709,
+          "delay_delta_ss_pct": -9.02,
+          "delay_delta_tt_pct": -5.56,
+          "leakage_delta_ss_pct": -24.2,
+          "leakage_delta_tt_pct": 9.98
+        },
+        "ltp": 569
+      },
+      "vec_lsu_256": {
+        "total_cells": 18367,
+        "comb_cells": 16517,
+        "seq_cells_ff": 1850,
+        "unknown_cells": 0,
+        "area_um2": 57155.76,
+        "area_delta_pct": 0.0,
+        "svt_only": {
+          "delay_ss_ns": 24.894,
+          "delay_tt_ns": 13.446,
+          "leakage_ss_uw": 13.067,
+          "leakage_tt_uw": 4.815
+        },
+        "lvt_only": {
+          "delay_ss_ns": 22.699,
+          "delay_tt_ns": 12.663,
+          "leakage_ss_uw": 34.891,
+          "leakage_tt_uw": 21.339
+        },
+        "hvt_only": {
+          "delay_ss_ns": 44.587,
+          "delay_tt_ns": 23.967,
+          "leakage_ss_uw": 1.38,
+          "leakage_tt_uw": 0.269
+        },
+        "mixed_vt": {
+          "vt_counts": {
+            "LVT": 3674,
+            "SVT": 892,
+            "HVT": 13801
+          },
+          "vt_pct": {
+            "LVT": 20.0,
+            "SVT": 4.9,
+            "HVT": 75.1
+          },
+          "delay_ss_ns": 22.695,
+          "delay_tt_ns": 12.659,
+          "leakage_ss_uw": 9.602,
+          "leakage_tt_uw": 5.079,
+          "delay_delta_ss_pct": -8.83,
+          "delay_delta_tt_pct": -5.86,
+          "leakage_delta_ss_pct": -26.52,
+          "leakage_delta_tt_pct": 5.48
+        },
+        "ltp": 461
+      },
+      "vec_lsu_512": {
+        "total_cells": 23246,
+        "comb_cells": 21077,
+        "seq_cells_ff": 2169,
+        "unknown_cells": 0,
+        "area_um2": 70917.12,
+        "area_delta_pct": 0.0,
+        "svt_only": {
+          "delay_ss_ns": 24.522,
+          "delay_tt_ns": 13.215,
+          "leakage_ss_uw": 15.677,
+          "leakage_tt_uw": 5.771
+        },
+        "lvt_only": {
+          "delay_ss_ns": 22.36,
+          "delay_tt_ns": 12.54,
+          "leakage_ss_uw": 42.02,
+          "leakage_tt_uw": 25.69
+        },
+        "hvt_only": {
+          "delay_ss_ns": 44.511,
+          "delay_tt_ns": 23.577,
+          "leakage_ss_uw": 1.672,
+          "leakage_tt_uw": 0.328
+        },
+        "mixed_vt": {
+          "vt_counts": {
+            "LVT": 4064,
+            "SVT": 682,
+            "HVT": 18500
+          },
+          "vt_pct": {
+            "LVT": 17.5,
+            "SVT": 2.9,
+            "HVT": 79.6
+          },
+          "delay_ss_ns": 22.359,
+          "delay_tt_ns": 12.537,
+          "leakage_ss_uw": 10.805,
+          "leakage_tt_uw": 5.725,
+          "delay_delta_ss_pct": -8.82,
+          "delay_delta_tt_pct": -5.13,
+          "leakage_delta_ss_pct": -31.08,
+          "leakage_delta_tt_pct": -0.8
+        },
+        "ltp": 526
+      },
+      "vrf_128": {
+        "total_cells": 95005,
+        "comb_cells": 90037,
+        "seq_cells_ff": 4968,
+        "unknown_cells": 0,
+        "area_um2": 577951.2,
+        "area_delta_pct": 0.0,
+        "svt_only": {
+          "delay_ss_ns": 90.863,
+          "delay_tt_ns": 47.795,
+          "leakage_ss_uw": 169.583,
+          "leakage_tt_uw": 66.414
+        },
+        "lvt_only": {
+          "delay_ss_ns": 80.485,
+          "delay_tt_ns": 43.966,
+          "leakage_ss_uw": 426.678,
+          "leakage_tt_uw": 264.388
+        },
+        "hvt_only": {
+          "delay_ss_ns": 168.116,
+          "delay_tt_ns": 87.629,
+          "leakage_ss_uw": 15.571,
+          "leakage_tt_uw": 2.816
+        },
+        "mixed_vt": {
+          "vt_counts": {
+            "LVT": 44869,
+            "SVT": 2654,
+            "HVT": 47482
+          },
+          "vt_pct": {
+            "LVT": 47.2,
+            "SVT": 2.8,
+            "HVT": 50.0
+          },
+          "delay_ss_ns": 80.442,
+          "delay_tt_ns": 43.922,
+          "leakage_ss_uw": 198.001,
+          "leakage_tt_uw": 120.176,
+          "delay_delta_ss_pct": -11.47,
+          "delay_delta_tt_pct": -8.1,
+          "leakage_delta_ss_pct": 16.76,
+          "leakage_delta_tt_pct": 80.95
+        },
+        "ltp": 352
+      },
+      "vrf_256": {
+        "total_cells": 166868,
+        "comb_cells": 157804,
+        "seq_cells_ff": 9064,
+        "unknown_cells": 0,
+        "area_um2": 1021287.6,
+        "area_delta_pct": 0.0,
+        "svt_only": {
+          "delay_ss_ns": 99.003,
+          "delay_tt_ns": 52.86,
+          "leakage_ss_uw": 299.132,
+          "leakage_tt_uw": 117.003
+        },
+        "lvt_only": {
+          "delay_ss_ns": 89.456,
+          "delay_tt_ns": 49.234,
+          "leakage_ss_uw": 754.909,
+          "leakage_tt_uw": 471.914
+        },
+        "hvt_only": {
+          "delay_ss_ns": 178.087,
+          "delay_tt_ns": 94.459,
+          "leakage_ss_uw": 27.282,
+          "leakage_tt_uw": 4.969
+        },
+        "mixed_vt": {
+          "vt_counts": {
+            "LVT": 79414,
+            "SVT": 1633,
+            "HVT": 85821
+          },
+          "vt_pct": {
+            "LVT": 47.6,
+            "SVT": 1.0,
+            "HVT": 51.4
+          },
+          "delay_ss_ns": 89.427,
+          "delay_tt_ns": 49.173,
+          "leakage_ss_uw": 351.358,
+          "leakage_tt_uw": 215.728,
+          "delay_delta_ss_pct": -9.67,
+          "delay_delta_tt_pct": -6.97,
+          "leakage_delta_ss_pct": 17.46,
+          "leakage_delta_tt_pct": 84.38
+        },
+        "ltp": 362
+      },
+      "vrf_512": {
+        "total_cells": 288864,
+        "comb_cells": 271608,
+        "seq_cells_ff": 17256,
+        "unknown_cells": 0,
+        "area_um2": 1876565.52,
+        "area_delta_pct": 0.0,
+        "svt_only": {
+          "delay_ss_ns": 108.171,
+          "delay_tt_ns": 58.14,
+          "leakage_ss_uw": 547.403,
+          "leakage_tt_uw": 215.384
+        },
+        "lvt_only": {
+          "delay_ss_ns": 98.356,
+          "delay_tt_ns": 54.706,
+          "leakage_ss_uw": 1371.373,
+          "leakage_tt_uw": 850.061
+        },
+        "hvt_only": {
+          "delay_ss_ns": 198.362,
+          "delay_tt_ns": 105.214,
+          "leakage_ss_uw": 49.822,
+          "leakage_tt_uw": 9.033
+        },
+        "mixed_vt": {
+          "vt_counts": {
+            "LVT": 154752,
+            "SVT": 4616,
+            "HVT": 129496
+          },
+          "vt_pct": {
+            "LVT": 53.6,
+            "SVT": 1.6,
+            "HVT": 44.8
+          },
+          "delay_ss_ns": 98.326,
+          "delay_tt_ns": 54.662,
+          "leakage_ss_uw": 624.924,
+          "leakage_tt_uw": 382.221,
+          "delay_delta_ss_pct": -9.1,
+          "delay_delta_tt_pct": -5.98,
+          "leakage_delta_ss_pct": 14.16,
+          "leakage_delta_tt_pct": 77.46
+        },
+        "ltp": 394
+      }
+    }
+  },
+  "hygiene_gates": {
+    "r01_chimera_rtl_check": "PASS (0 violations across 13 Chimera RTL files + 0 commercial ISA/vendor identifiers in all 12 modified RTL files)",
+    "docs_diff_lines": 0,
+    "sim_build_markdown_files": 0,
+    "check_docs": "PASS",
+    "check_records": "PASS (186 packages, 271 cases)",
+    "check_isolation": "PASS (11/11 checks)",
+    "mosaic_core_hunk_bounds": "PASS (strictly baseline line 2785 and lines 14330..15980)"
+  }
+}

@@ -2782,7 +2782,7 @@ module mosaic_core #(
   logic                       vec_unit_done;
   logic                       vec_unit_illegal;
   logic [63:0]                vec_trap_cause_q, vec_trap_tval_q;
-  logic [6:0]                 vec_vstart_q;
+  logic [$clog2(CORE_VEC_VLEN)-1:0] vec_vstart_q;
   logic                       vec_trap_take;
   logic                       vec_wb_want;
   logic                       vec_wb_valid;
@@ -14327,6 +14327,10 @@ module mosaic_core #(
   assign o_fp_merge_ctr = fp_merge_ctr;
 
   // ---------------------------------------------------- the vector evidence
+  localparam int unsigned CORE_VEC_VL_W  = $clog2(CORE_VEC_VLEN) + 1;
+  localparam int unsigned CORE_VEC_IDX_W = $clog2(CORE_VEC_VLEN);
+  logic [CORE_VEC_VL_W-1:0] vec_w_alu_elems;
+
   assign o_vec_vtype    = vec_vtype;
   assign o_vec_vl       = vec_vl;
   assign o_vec_vstart   = vec_vstart;
@@ -14352,7 +14356,7 @@ module mosaic_core #(
   assign o_vec_chain_refuse_ctr = {16'd0, vec_chain_pkt_refuse_ctr};
   assign o_vec_desc_alloc_ctr   = {16'd0, vec_desc_alloc_ctr};
   assign o_vec_desc_release_ctr = {16'd0, vec_desc_release_ctr};
-  assign o_vec_alu_elems        = {24'd0, vec_alu_elems};
+  assign o_vec_alu_elems        = 32'(vec_w_alu_elems);
   assign o_vec_alu_src_rd_ctr   = vec_alu_src_rd_ctr;
   assign o_vec_alu_acc          = vec_alu_acc;
   assign o_vec_vrf_rd_ctr       = vec_vrf_rd_gnt_ctr;
@@ -14599,6 +14603,76 @@ module mosaic_core #(
   generate
     if (VEC_ENABLE) begin : g_vec_engine
 
+  // Full-width parameterized vector internal buses (VLEN in {128, 256, 512})
+  logic [CORE_VEC_VL_W-1:0]                   vec_w_desc_elem_count;
+  logic [CORE_VEC_SLOTS*CORE_VEC_IDX_W-1:0]   vec_w_desc_elem_done_index;
+  logic [CORE_VEC_IDX_W-1:0]                  vec_w_desc_fault_elem;
+  logic [CORE_VEC_VL_W-1:0]                   vec_w_desc_vl;
+  logic [CORE_VEC_IDX_W-1:0]                  vec_w_desc_vstart;
+  logic [CORE_VEC_VLEN-1:0]                   vec_w_desc_bitmap;
+  logic [CORE_VEC_VL_W-1:0]                   vec_w_desc_prefix;
+  logic [CORE_VEC_VL_W-1:0]                   vec_w_desc_elems_done;
+  logic [CORE_VEC_IDX_W-1:0]                  vec_w_desc_fault_elem_out;
+  logic [CORE_VEC_VL_W-1:0]                   vec_w_alu_cur;
+  logic [CORE_VEC_IDX_W-1:0]                  vec_w_lsu_trap_elem;
+  logic [CORE_VEC_IDX_W-1:0]                  vec_w_lsu_stop_elem;
+  logic [CORE_VEC_VL_W-1:0]                   vec_w_lsu_elems;
+  logic [CORE_VEC_IDX_W-1:0]                  vec_w_rst_vstart;
+  logic [CORE_VEC_VL_W-1:0]                   vec_w_rst_vl_new;
+  logic [CORE_VEC_IDX_W-1:0]                  vec_w_rst_restart_vstart;
+  logic [CORE_VEC_VL_W-1:0]                   vec_w_rst_elems_committed;
+  logic [CORE_VEC_IDX_W-1:0]                  vec_w_rst_elem_done_index;
+  logic [CORE_VEC_IDX_W-1:0]                  vec_w_rst_fault_elem;
+  logic [CORE_VEC_VL_W-1:0]                   vec_w_chain_p_vl;
+  logic [CORE_VEC_SLOTS*CORE_VEC_IDX_W-1:0]   vec_w_chain_p_wr_index;
+  logic [CORE_VEC_IDX_W-1:0]                  vec_w_chain_p_fault_elem;
+  logic [CORE_VEC_SLOTS*CORE_VEC_IDX_W-1:0]   vec_w_chain_accept_index;
+  logic [CORE_VEC_IDX_W-1:0]                  vec_w_chain_fault_elem;
+  logic [CORE_VEC_SLOTS*CORE_VEC_IDX_W-1:0]   vec_w_vrf_rd_elem;
+  logic [CORE_VEC_SLOTS*CORE_VEC_IDX_W-1:0]   vec_w_vrf_wr_elem;
+  logic [CORE_VEC_SLOTS*CORE_VEC_IDX_W-1:0]   vec_w_pool_comp_index;
+  logic [CORE_VEC_SLOTS*CORE_VEC_IDX_W-1:0]   vec_w_pool_rd_elem;
+  logic [CORE_VEC_SLOTS*CORE_VEC_IDX_W-1:0]   vec_w_pool_wr_elem;
+  logic [CORE_VEC_IDX_W-1:0]                  vec_w_mem_req_elem;
+  logic [CORE_VEC_IDX_W-1:0]                  vec_w_mem_rsp_elem_q;
+  logic [CORE_VEC_IDX_W-1:0]                  vec_w_xl_req_elem_q;
+  logic [CORE_VEC_IDX_W-1:0]                  vec_w_xl_fault_elem_c;
+
+  if (CORE_VEC_IDX_W > 7) begin : g_vec_xl_elem_wide
+    assign vec_w_xl_fault_elem_c = {vec_w_xl_req_elem_q[CORE_VEC_IDX_W-1:7], vec_xl_fault_elem_q};
+  end else begin : g_vec_xl_elem_128
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic vec_w_xl_req_unused_c;
+    assign vec_w_xl_req_unused_c = |vec_w_xl_req_elem_q;
+    /* verilator lint_on UNUSEDSIGNAL */
+    assign vec_w_xl_fault_elem_c = vec_xl_fault_elem_q[CORE_VEC_IDX_W-1:0];
+  end
+
+  // Mirror LSBs to fixed-width debug/legacy observation wires
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic vec_w_dbg_hi_unused_c;
+  assign vec_w_dbg_hi_unused_c =
+      (^vec_w_desc_elem_count) ^ (^vec_w_desc_vl) ^ (^vec_w_desc_vstart) ^
+      (^vec_w_desc_elems_done) ^ (^vec_w_desc_fault_elem_out) ^ (^vec_w_alu_cur) ^
+      (^vec_w_rst_restart_vstart) ^ (^vec_w_rst_elems_committed) ^
+      (^vec_w_chain_fault_elem) ^ (^vec_w_xl_req_elem_q);
+  /* verilator lint_on UNUSEDSIGNAL */
+  assign vec_desc_elem_count     = vec_w_desc_elem_count[7:0];
+  assign vec_desc_vl             = vec_w_desc_vl[7:0];
+  assign vec_desc_vstart         = vec_w_desc_vstart[6:0];
+  assign vec_desc_elems_done     = vec_w_desc_elems_done[7:0];
+  assign vec_desc_fault_elem_out = vec_w_desc_fault_elem_out[6:0];
+  assign vec_alu_elems           = vec_w_alu_elems[7:0];
+  assign vec_alu_cur             = vec_w_alu_cur[7:0];
+  assign vec_rst_vl_new          = vec_w_rst_vl_new[7:0];
+  assign vec_rst_restart_vstart  = vec_w_rst_restart_vstart[6:0];
+  assign vec_rst_elems_committed = vec_w_rst_elems_committed[7:0];
+  assign vec_chain_fault_elem    = vec_w_chain_fault_elem[6:0];
+  assign vec_mem_req_elem        = vec_w_mem_req_elem[6:0];
+  for (genvar vs = 0; vs < CORE_VEC_SLOTS; vs++) begin : g_vec_vrf_wr_elem_compat
+    assign vec_vrf_wr_elem[vs*7 +: 7] = vec_w_vrf_wr_elem[vs*CORE_VEC_IDX_W +: 7];
+  end
+
   // ---------------------------------------------------------- the stage
   assign vec_at_head = vec_valid_q && rob_head_valid[0] &&
                        (rob_head_index[0] == vec_index_q) &&
@@ -14647,7 +14721,7 @@ module mosaic_core #(
       .vset_kind_i      (vec_fof_vl_upd_c ? 2'd2 : vec_vset_kind),
       .vset_rd_i        (vec_fof_vl_upd_c ? 5'd0 : vec_vset_rd),
       .vset_rs1_i       (vec_fof_vl_upd_c ? 5'd1 : vec_pay_q_vs1),
-      .vset_rs1_val_i   (vec_fof_vl_upd_c ? {56'd0, vec_rst_vl_new} : vec_src1_q),
+      .vset_rs1_val_i   (vec_fof_vl_upd_c ? {{(64-CORE_VEC_VL_W){1'b0}}, vec_w_rst_vl_new} : vec_src1_q),
       .vset_rs2_val_i   (vec_fof_vl_upd_c ? vec_vtype : vec_src2_q),
       .vset_uimm_i      (vec_vset_uimm),
       .vset_vtypei_i    (vec_vtypei),
@@ -14767,7 +14841,7 @@ module mosaic_core #(
       .o_lmul_exp_o          (vec_desc_lmul_exp),
       .o_emul_src_exp_o      (),
       .o_emul_dst_exp_o      (),
-      .o_elem_count_o        (vec_desc_elem_count),
+      .o_elem_count_o        (vec_w_desc_elem_count),
       .o_vlen_o              (),
       .o_vlenb_o             (),
       .o_lane_count_o        (),
@@ -14775,17 +14849,17 @@ module mosaic_core #(
       .alloc_valid_i         (vec_desc_alloc_valid),
       .alloc_ready_o         (vec_desc_alloc_ready),
       .alloc_vtype_i         (vec_vtype),
-      .alloc_vl_i            (vec_vl[7:0]),
-      .alloc_vstart_i        (vec_vstart[6:0]),
+      .alloc_vl_i            (vec_vl[CORE_VEC_VL_W-1:0]),
+      .alloc_vstart_i        (vec_vstart[CORE_VEC_IDX_W-1:0]),
       .alloc_vd_i            (vec_pay_q.vd),
       .alloc_mask_ver_i      (4'd0),
       .alloc_rob_index_i     (vec_index_q),
       .alloc_rob_gen_i       (vec_gen_q),
       .alloc_uop_index_i     (vec_uop_q),
       .elem_done_valid_i     (vec_desc_elem_done_valid),
-      .elem_done_index_i     (vec_desc_elem_done_index),
+      .elem_done_index_i     (vec_w_desc_elem_done_index),
       .fault_valid_i         (vec_desc_fault_valid),
-      .fault_elem_i          (vec_desc_fault_elem),
+      .fault_elem_i          (vec_w_desc_fault_elem),
       .fault_code_i          (vec_desc_fault_code),
       .fault_clear_i         (1'b0),
       .release_i             (vec_desc_release),
@@ -14794,15 +14868,15 @@ module mosaic_core #(
       .o_macro_rob_gen_o     (vec_desc_rob_gen),
       .o_macro_uop_index_o   (vec_desc_uop_index),
       .o_vtype_o             (),
-      .o_vl_o                (vec_desc_vl),
-      .o_vstart_o            (vec_desc_vstart),
+      .o_vl_o                (vec_w_desc_vl),
+      .o_vstart_o            (vec_w_desc_vstart),
       .o_vd_o                (vec_desc_vd_out),
       .o_mask_ver_o          (),
-      .o_elem_bitmap_o       (vec_desc_bitmap),
-      .o_prefix_o            (vec_desc_prefix),
-      .o_elems_done_ctr_o    (vec_desc_elems_done),
+      .o_elem_bitmap_o       (vec_w_desc_bitmap),
+      .o_prefix_o            (vec_w_desc_prefix),
+      .o_elems_done_ctr_o    (vec_w_desc_elems_done),
       .o_fault_valid_o       (vec_desc_fault_valid_out),
-      .o_fault_elem_o        (vec_desc_fault_elem_out),
+      .o_fault_elem_o        (vec_w_desc_fault_elem_out),
       .o_fault_code_o        (vec_desc_fault_code_out),
       .o_accepting_elems_o   (vec_desc_accepting),
       .o_rob_entries_used_o  (vec_desc_rob_entries_used),
@@ -14812,54 +14886,56 @@ module mosaic_core #(
 
   // One macro owns the shared VRF. The ordered memory walker occupies slot0;
   // the execution pool drives every configured physical slot.
-  logic        vec_lsu_rd_valid;
-  logic [4:0]  vec_lsu_rd_base;
-  logic [6:0]  vec_lsu_rd_elem;
-  logic [2:0]  vec_lsu_rd_sew;
-  logic [3:0]  vec_lsu_rd_lmul;
-  logic [15:0] vec_lsu_rd_tag;
-  logic        vec_lsu_rd_gnt;
-  logic        vec_lsu_rd_rsp_valid;
-  logic [15:0] vec_lsu_rd_rsp_tag;
-  logic [63:0] vec_lsu_rd_rsp_data;
-  logic        vec_lsu_wr_valid;
-  logic [4:0]  vec_lsu_wr_base;
-  logic [6:0]  vec_lsu_wr_elem;
-  logic [2:0]  vec_lsu_wr_sew;
-  logic [3:0]  vec_lsu_wr_lmul;
-  logic [63:0] vec_lsu_wr_data;
-  logic        vec_lsu_wr_gnt;
+  logic                       vec_lsu_rd_valid;
+  logic [4:0]                 vec_lsu_rd_base;
+  logic [CORE_VEC_IDX_W-1:0]  vec_w_lsu_rd_elem;
+  logic [2:0]                 vec_lsu_rd_sew;
+  logic [3:0]                 vec_lsu_rd_lmul;
+  logic [15:0]                vec_lsu_rd_tag;
+  logic                       vec_lsu_rd_gnt;
+  logic                       vec_lsu_rd_rsp_valid;
+  logic [15:0]                vec_lsu_rd_rsp_tag;
+  logic [63:0]                vec_lsu_rd_rsp_data;
+  logic                       vec_lsu_wr_valid;
+  logic [4:0]                 vec_lsu_wr_base;
+  logic [CORE_VEC_IDX_W-1:0]  vec_w_lsu_wr_elem;
+  logic [2:0]                 vec_lsu_wr_sew;
+  logic [3:0]                 vec_lsu_wr_lmul;
+  logic [63:0]                vec_lsu_wr_data;
+  logic                       vec_lsu_wr_gnt;
 
   always_comb begin
-    vec_vrf_rd_valid = vec_pool_rd_valid;
-    vec_vrf_rd_base = vec_pool_rd_base;
-    vec_vrf_rd_elem = vec_pool_rd_elem;
-    vec_vrf_rd_sew = vec_pool_rd_sew;
-    vec_vrf_rd_lmul = vec_pool_rd_lmul;
-    vec_vrf_rd_tag = vec_pool_rd_tag;
-    vec_vrf_wr_valid = vec_pool_wr_valid;
-    vec_vrf_wr_base = vec_pool_wr_base;
-    vec_vrf_wr_elem = vec_pool_wr_elem;
-    vec_vrf_wr_sew = vec_pool_wr_sew;
-    vec_vrf_wr_lmul = vec_pool_wr_lmul;
+    vec_vrf_rd_valid  = vec_pool_rd_valid;
+    vec_vrf_rd_base   = vec_pool_rd_base;
+    vec_w_vrf_rd_elem = vec_w_pool_rd_elem;
+    vec_vrf_rd_sew    = vec_pool_rd_sew;
+    vec_vrf_rd_lmul   = vec_pool_rd_lmul;
+    vec_vrf_rd_tag    = vec_pool_rd_tag;
+    vec_vrf_wr_valid  = vec_pool_wr_valid;
+    vec_vrf_wr_base   = vec_pool_wr_base;
+    vec_w_vrf_wr_elem = vec_w_pool_wr_elem;
+    vec_vrf_wr_sew    = vec_pool_wr_sew;
+    vec_vrf_wr_lmul   = vec_pool_wr_lmul;
     vec_vrf_wr_data_raw = vec_pool_wr_data;
     if (vec_lsu_owns_vrf) begin
-      vec_vrf_rd_valid = {{(CORE_VEC_SLOTS-1){1'b0}}, vec_lsu_rd_valid};
-      vec_vrf_rd_base = {{((CORE_VEC_SLOTS-1)*5){1'b0}}, vec_lsu_rd_base};
-      vec_vrf_rd_elem = {{((CORE_VEC_SLOTS-1)*7){1'b0}}, vec_lsu_rd_elem};
-      vec_vrf_rd_sew = {{((CORE_VEC_SLOTS-1)*3){1'b0}}, vec_lsu_rd_sew};
-      vec_vrf_rd_lmul = {{((CORE_VEC_SLOTS-1)*4){1'b0}}, vec_lsu_rd_lmul};
-      vec_vrf_rd_tag = {{((CORE_VEC_SLOTS-1)*16){1'b0}}, vec_lsu_rd_tag};
-      vec_vrf_wr_valid = {{(CORE_VEC_SLOTS-1){1'b0}}, vec_lsu_wr_valid};
-      vec_vrf_wr_base = {{((CORE_VEC_SLOTS-1)*5){1'b0}}, vec_lsu_wr_base};
-      vec_vrf_wr_elem = {{((CORE_VEC_SLOTS-1)*7){1'b0}}, vec_lsu_wr_elem};
-      vec_vrf_wr_sew = {{((CORE_VEC_SLOTS-1)*3){1'b0}}, vec_lsu_wr_sew};
-      vec_vrf_wr_lmul = {{((CORE_VEC_SLOTS-1)*4){1'b0}}, vec_lsu_wr_lmul};
+      vec_vrf_rd_valid  = {{(CORE_VEC_SLOTS-1){1'b0}}, vec_lsu_rd_valid};
+      vec_vrf_rd_base   = {{((CORE_VEC_SLOTS-1)*5){1'b0}}, vec_lsu_rd_base};
+      vec_w_vrf_rd_elem = {{((CORE_VEC_SLOTS-1)*CORE_VEC_IDX_W){1'b0}}, vec_w_lsu_rd_elem};
+      vec_vrf_rd_sew    = {{((CORE_VEC_SLOTS-1)*3){1'b0}}, vec_lsu_rd_sew};
+      vec_vrf_rd_lmul   = {{((CORE_VEC_SLOTS-1)*4){1'b0}}, vec_lsu_rd_lmul};
+      vec_vrf_rd_tag    = {{((CORE_VEC_SLOTS-1)*16){1'b0}}, vec_lsu_rd_tag};
+      vec_vrf_wr_valid  = {{(CORE_VEC_SLOTS-1){1'b0}}, vec_lsu_wr_valid};
+      vec_vrf_wr_base   = {{((CORE_VEC_SLOTS-1)*5){1'b0}}, vec_lsu_wr_base};
+      vec_w_vrf_wr_elem = {{((CORE_VEC_SLOTS-1)*CORE_VEC_IDX_W){1'b0}}, vec_w_lsu_wr_elem};
+      vec_vrf_wr_sew    = {{((CORE_VEC_SLOTS-1)*3){1'b0}}, vec_lsu_wr_sew};
+      vec_vrf_wr_lmul   = {{((CORE_VEC_SLOTS-1)*4){1'b0}}, vec_lsu_wr_lmul};
       vec_vrf_wr_data_raw = {{((CORE_VEC_SLOTS-1)*64){1'b0}}, vec_lsu_wr_data};
     end else if (uc_vrep_wr_active_c) begin
       vec_vrf_wr_valid    = uc_vrep_wr_valid_c;
       vec_vrf_wr_base     = uc_vrep_wr_base_c;
-      vec_vrf_wr_elem     = uc_vrep_wr_elem_c;
+      for (int unsigned us = 0; us < CORE_VEC_SLOTS; us++) begin
+        vec_w_vrf_wr_elem[us*CORE_VEC_IDX_W +: CORE_VEC_IDX_W] = CORE_VEC_IDX_W'(uc_vrep_wr_elem_c[us*7 +: 7]);
+      end
       vec_vrf_wr_sew      = uc_vrep_wr_sew_c;
       vec_vrf_wr_lmul     = uc_vrep_wr_lmul_c;
       vec_vrf_wr_data_raw = uc_vrep_wr_data_c;
@@ -14872,7 +14948,7 @@ module mosaic_core #(
     // launch plan. Grants remain intact, so architectural bytes expose the loss.
     assign vec_vrf_wr_data[s*64 +: 64] =
         (lane_req_quota < lane_plan_quota_q &&
-         ((vec_lsu_owns_vrf ? (int'(vec_lsu_wr_elem) % int'(lane_plan_quota_q)) : s)
+         ((vec_lsu_owns_vrf ? (int'(vec_w_lsu_wr_elem) % int'(lane_plan_quota_q)) : s)
           >= int'(lane_req_quota))) ? 64'd0 : vec_vrf_wr_data_raw[s*64 +: 64];
 `else
     assign vec_vrf_wr_data[s*64 +: 64] = vec_vrf_wr_data_raw[s*64 +: 64];
@@ -14908,7 +14984,7 @@ module mosaic_core #(
       .plat_i            (2'd0),
       .rd_valid_i        (vec_vrf_rd_valid),
       .rd_base_i         (vec_vrf_rd_base),
-      .rd_elem_i         (vec_vrf_rd_elem),
+      .rd_elem_i         (vec_w_vrf_rd_elem),
       .rd_sew_i          (vec_vrf_rd_sew),
       .rd_lmul_i         (vec_vrf_rd_lmul),
       .rd_tag_i          (vec_vrf_rd_tag),
@@ -14918,14 +14994,14 @@ module mosaic_core #(
       .rd_rsp_data_o     (vec_vrf_rd_rsp_data),
       .wr_valid_i        (vec_vrf_wr_valid),
       .wr_base_i         (vec_vrf_wr_base),
-      .wr_elem_i         (vec_vrf_wr_elem),
+      .wr_elem_i         (vec_w_vrf_wr_elem),
       .wr_sew_i          (vec_vrf_wr_sew),
       .wr_lmul_i         (vec_vrf_wr_lmul),
       .wr_data_i         (vec_vrf_wr_data),
       .wr_gnt_o          (vec_vrf_wr_gnt),
       .q_valid_i         (1'b0),
       .q_base_i          (5'd0),
-      .q_elem_i          (7'd0),
+      .q_elem_i          ('0),
       .q_sew_i           (3'd0),
       .q_lmul_i          (4'd0),
       .o_q_valid_o       (),
@@ -15003,7 +15079,7 @@ module mosaic_core #(
   ) u_vec_pool (
       .clk_i(vec_exec_clk), .rst_i(rst), .flush_i(redirect_valid), .quota_i(lane_quota),
       .caps_alu_i(VEC_ALU_CAPS), .caps_fp_i(VEC_FP_CAPS_EFF),
-      .cfg_vtype_i(vec_vtype), .cfg_vl_i(vec_vl[7:0]), .cfg_vstart_i(vec_vstart[6:0]),
+      .cfg_vtype_i(vec_vtype), .cfg_vl_i(vec_vl[CORE_VEC_VL_W-1:0]), .cfg_vstart_i(vec_vstart[CORE_VEC_IDX_W-1:0]),
       .cfg_vxrm_i(vec_vcsr[2:1]), .cfg_frm_i(o_csr_frm),
       .exec_valid_i((vec_alu_exec_valid && !uc_vrep_cand_c) || vec_fp_exec_valid || uc_vrep_fb_pulse_q),
       .exec_fp_i(vec_pay_q.kind == 3'd4),
@@ -15015,24 +15091,24 @@ module mosaic_core #(
       .commit_valid_i(vec_fp_commit_valid),
       .exec_busy_o(vec_pool_busy_w), .exec_done_o(vec_pool_done), .exec_illegal_o(vec_pool_illegal),
       .exec_trap_o(), .exec_trap_elem_o(), .exec_sat_o(vec_alu_sat),
-      .exec_elems_o(vec_alu_elems), .exec_cur_o(vec_alu_cur), .exec_acc_o(vec_alu_acc),
+      .exec_elems_o(vec_w_alu_elems), .exec_cur_o(vec_w_alu_cur), .exec_acc_o(vec_alu_acc),
       .fflags_pending_o(vec_fp_fflags_pending), .fflags_arch_o(vec_fp_fflags_arch),
       .o_commit_o(vec_fp_commit), .o_commit_fflags_o(vec_fp_commit_flags),
       .o_commit_ctr_o(vec_fp_commit_ctr), .o_macro_pending_o(vec_fp_macro_pending),
       .o_src_rd_ctr_o(vec_alu_src_rd_ctr), .o_fpu_issues_o(vec_fp_fpu_issues),
       .o_fpu_latency_o(vec_fp_fpu_latency), .o_last_latency_o(vec_fp_last_latency),
       .active_slots_o(), .wave_read_done_o(), .numeric_req_o(), .numeric_rsp_o(),
-      .comp_valid_o(vec_pool_comp_valid), .comp_index_o(vec_pool_comp_index),
+      .comp_valid_o(vec_pool_comp_valid), .comp_index_o(vec_w_pool_comp_index),
       .comp_data_o(vec_pool_comp_data), .comp_gen_o(vec_pool_comp_gen),
       .comp_rob_index_o(vec_pool_comp_rob), .comp_uop_index_o(vec_pool_comp_uop),
       .comp_ready_i(vec_pool_comp_ready),
       .vrf_rd_valid_o(vec_pool_rd_valid), .vrf_rd_base_o(vec_pool_rd_base),
-      .vrf_rd_elem_o(vec_pool_rd_elem), .vrf_rd_sew_o(vec_pool_rd_sew),
+      .vrf_rd_elem_o(vec_w_pool_rd_elem), .vrf_rd_sew_o(vec_pool_rd_sew),
       .vrf_rd_lmul_o(vec_pool_rd_lmul), .vrf_rd_tag_o(vec_pool_rd_tag),
       .vrf_rd_gnt_i(vec_pool_rd_gnt), .vrf_rd_rsp_valid_i(vec_pool_rd_rsp_valid),
       .vrf_rd_rsp_tag_i(vec_pool_rd_rsp_tag), .vrf_rd_rsp_data_i(vec_pool_rd_rsp_data),
       .vrf_wr_valid_o(vec_pool_wr_valid), .vrf_wr_base_o(vec_pool_wr_base),
-      .vrf_wr_elem_o(vec_pool_wr_elem), .vrf_wr_sew_o(vec_pool_wr_sew),
+      .vrf_wr_elem_o(vec_w_pool_wr_elem), .vrf_wr_sew_o(vec_pool_wr_sew),
       .vrf_wr_lmul_o(vec_pool_wr_lmul), .vrf_wr_data_o(vec_pool_wr_data),
       .vrf_wr_gnt_i(vec_pool_wr_gnt)
   );
@@ -15040,7 +15116,7 @@ module mosaic_core #(
   assign vec_fp_done = vec_pool_done && vec_pay_q.kind == 3'd4;
   assign vec_alu_illegal = vec_pool_illegal && vec_pay_q.kind == 3'd1;
   assign vec_fp_illegal = vec_pool_illegal && vec_pay_q.kind == 3'd4;
-  assign vec_alu_trace_elem = {1'b0, vec_pool_comp_index[6:0]};
+  assign vec_alu_trace_elem = {1'b0, vec_w_pool_comp_index[6:0]};
   assign vec_pool_comp_ready = {CORE_VEC_SLOTS{1'b1}};
   for (genvar s=0; s<CORE_VEC_SLOTS; s++) begin : vec_packet_identity
     assign vec_pool_identity_ok[s] =
@@ -15072,8 +15148,8 @@ module mosaic_core #(
       .rst_i              (rst),
       .caps_i             (VEC_LSU_CAPS),
       .cfg_vtype_i        (vec_vtype),
-      .cfg_vl_i           (vec_vl[7:0]),
-      .cfg_vstart_i       (vec_vstart[6:0]),
+      .cfg_vl_i           (vec_vl[CORE_VEC_VL_W-1:0]),
+      .cfg_vstart_i       (vec_vstart[CORE_VEC_IDX_W-1:0]),
       .exec_valid_i       (vec_lsu_exec_valid),
       .exec_mode_i        (vec_lsu_mode),
       .exec_we_i          (vec_lsu_we),
@@ -15107,17 +15183,17 @@ module mosaic_core #(
       .done_o             (vec_lsu_done),
       .illegal_o          (vec_lsu_illegal),
       .trap_o             (vec_lsu_trap),
-      .trap_elem_o        (vec_lsu_trap_elem),
+      .trap_elem_o        (vec_w_lsu_trap_elem),
       .trap_code_o        (vec_lsu_trap_code),
       .stop_i             (vec_rst_stop),
       .stopped_o          (vec_lsu_stopped),
-      .stop_elem_o        (vec_lsu_stop_elem),
-      .elems_o            (vec_lsu_elems),
+      .stop_elem_o        (vec_w_lsu_stop_elem),
+      .elems_o            (vec_w_lsu_elems),
       .req_ctr_o          (vec_lsu_req_ctr),
       .merge_ctr_o        (vec_lsu_merge_ctr),
       .vrf_rd_valid_o     (vec_lsu_rd_valid),
       .vrf_rd_base_o      (vec_lsu_rd_base),
-      .vrf_rd_elem_o      (vec_lsu_rd_elem),
+      .vrf_rd_elem_o      (vec_w_lsu_rd_elem),
       .vrf_rd_sew_o       (vec_lsu_rd_sew),
       .vrf_rd_lmul_o      (vec_lsu_rd_lmul),
       .vrf_rd_tag_o       (vec_lsu_rd_tag),
@@ -15127,14 +15203,14 @@ module mosaic_core #(
       .vrf_rd_rsp_data_i  (vec_lsu_rd_rsp_data),
       .vrf_wr_valid_o     (vec_lsu_wr_valid),
       .vrf_wr_base_o      (vec_lsu_wr_base),
-      .vrf_wr_elem_o      (vec_lsu_wr_elem),
+      .vrf_wr_elem_o      (vec_w_lsu_wr_elem),
       .vrf_wr_sew_o       (vec_lsu_wr_sew),
       .vrf_wr_lmul_o      (vec_lsu_wr_lmul),
       .vrf_wr_data_o      (vec_lsu_wr_data),
       .vrf_wr_gnt_i       (vec_lsu_wr_gnt),
       .mem_req_valid_o    (vec_lsu_mreq_valid),
       .mem_req_ready_i    (vec_lsu_mreq_ready),
-      .mem_req_elem_o     (vec_mem_req_elem),
+      .mem_req_elem_o     (vec_w_mem_req_elem),
       .mem_req_field_o    (vec_mem_req_field),
       .mem_req_addr_o     (vec_lsu_mreq_va),
       .mem_req_wmask_o    (vec_mem_req_wmask),
@@ -15143,7 +15219,7 @@ module mosaic_core #(
       .mem_req_size_o     (vec_mem_req_size),
       .mem_req_ordered_o  (),
       .mem_rsp_valid_i    (vec_mem_rsp_valid || vec_xl_fault_rsp_q),
-      .mem_rsp_elem_i     (vec_xl_fault_rsp_q ? vec_xl_fault_elem_q : vec_mem_rsp_elem_q),
+      .mem_rsp_elem_i     (vec_xl_fault_rsp_q ? vec_w_xl_fault_elem_c : vec_w_mem_rsp_elem_q),
       .mem_rsp_field_i    (vec_xl_fault_rsp_q ? vec_xl_fault_field_q : vec_mem_rsp_field_q),
       .mem_rsp_fault_i    (vec_xl_fault_rsp_q || vec_mem_rsp_fault),
       .mem_rsp_fault_code_i (vec_xl_fault_rsp_q ? vec_xl_fault_code_q : vec_mem_rsp_code),
@@ -15172,41 +15248,41 @@ module mosaic_core #(
       .exec_fof_i         (vec_rst_exec_fof),
       .exec_nf_i          (vec_rst_exec_nf),
       .cfg_vtype_i        (vec_rst_cfg_vtype_c),
-      .cfg_vl_i           (vec_vl[7:0]),
-      .cfg_vstart_i       (vec_vstart[6:0]),
+      .cfg_vl_i           (vec_vl[CORE_VEC_VL_W-1:0]),
+      .cfg_vstart_i       (vec_vstart[CORE_VEC_IDX_W-1:0]),
       .lsu_busy_i         (vec_lsu_busy),
       .lsu_done_i         (vec_lsu_done),
       .lsu_illegal_i      (vec_lsu_illegal),
       .lsu_trap_i         (vec_lsu_trap),
-      .lsu_trap_elem_i    (vec_lsu_trap_elem),
+      .lsu_trap_elem_i    (vec_w_lsu_trap_elem),
       .lsu_trap_code_i    (vec_lsu_trap_code),
       .lsu_stopped_i      (vec_lsu_stopped),
-      .lsu_stop_elem_i    (vec_lsu_stop_elem),
-      .lsu_elems_i        (vec_lsu_elems),
+      .lsu_stop_elem_i    (vec_w_lsu_stop_elem),
+      .lsu_elems_i        (vec_w_lsu_elems),
       .intr_i             (1'b0),
       .stop_o             (vec_rst_stop),
       .elem_done_valid_o  (vec_rst_elem_done_valid),
-      .elem_done_index_o  (vec_rst_elem_done_index),
+      .elem_done_index_o  (vec_w_rst_elem_done_index),
       .fault_valid_o      (vec_rst_fault_valid),
-      .fault_elem_o       (vec_rst_fault_elem),
+      .fault_elem_o       (vec_w_rst_fault_elem),
       .fault_code_o       (vec_rst_fault_code),
       .desc_valid_i       (vec_desc_valid),
-      .desc_bitmap_i      (vec_desc_bitmap),
-      .desc_prefix_i      (vec_desc_prefix),
+      .desc_bitmap_i      (vec_w_desc_bitmap),
+      .desc_prefix_i      (vec_w_desc_prefix),
       .o_busy_o           (vec_rst_busy),
       .o_resolved_o       (vec_rst_resolved),
       .o_illegal_o        (vec_rst_illegal),
       .o_trap_o           (vec_rst_trap),
-      .o_vstart_o         (vec_rst_vstart),
+      .o_vstart_o         (vec_w_rst_vstart),
       .o_trap_code_o      (vec_rst_trap_code),
       .o_vl_write_o       (vec_rst_vl_write),
-      .o_vl_new_o         (vec_rst_vl_new),
+      .o_vl_new_o         (vec_w_rst_vl_new),
       .o_fof_trim_o       (vec_rst_fof_trim),
       .o_complete_o       (vec_rst_complete),
       .o_retire_ok_o      (vec_rst_retire_ok),
       .o_restart_ready_o  (vec_rst_restart_ready),
-      .o_restart_vstart_o (vec_rst_restart_vstart),
-      .o_elems_committed_o(vec_rst_elems_committed),
+      .o_restart_vstart_o (vec_w_rst_restart_vstart),
+      .o_elems_committed_o(vec_w_rst_elems_committed),
       .o_prefix_agree_o   (vec_rst_prefix_agree)
   );
 
@@ -15219,7 +15295,7 @@ module mosaic_core #(
   assign vec_chain_p_alloc_valid = vec_launch_unit;
   assign vec_chain_p_gen         = vec_gen_q;
   assign vec_chain_p_vd          = vec_pay_q.vd;
-  assign vec_chain_p_vl          = vec_vl[7:0];
+  assign vec_w_chain_p_vl        = vec_vl[CORE_VEC_VL_W-1:0];
 `ifdef MOSAIC_CORE_MUTANT_VEC_STALE_PACKET
   // NEGATIVE CONTROL: the one-macro barrier makes a packet from a *genuinely*
   // cancelled macro unreachable here -- the restart controller's walker is
@@ -15239,39 +15315,42 @@ module mosaic_core #(
   end
 `endif
   always_comb begin
-    vec_chain_p_wr_valid = vec_pool_comp_valid & vec_pool_identity_ok;
-    vec_chain_p_wr_index = vec_pool_comp_index;
-    vec_chain_p_wr_data = vec_pool_comp_data;
-    vec_chain_p_wr_gen = vec_pool_comp_gen;
+    vec_chain_p_wr_valid   = vec_pool_comp_valid & vec_pool_identity_ok;
+    vec_w_chain_p_wr_index = vec_w_pool_comp_index;
+    vec_chain_p_wr_data    = vec_pool_comp_data;
+    vec_chain_p_wr_gen     = vec_pool_comp_gen;
     if ((vec_pay_q.kind != 3'd1) && (vec_pay_q.kind != 3'd4)) begin
-      vec_chain_p_wr_valid = '0;
-      vec_chain_p_wr_index = '0;
-      vec_chain_p_wr_data = '0;
-      vec_chain_p_wr_gen = '0;
+      vec_chain_p_wr_valid   = '0;
+      vec_w_chain_p_wr_index = '0;
+      vec_chain_p_wr_data    = '0;
+      vec_chain_p_wr_gen     = '0;
       vec_chain_p_wr_valid[0] = vec_rst_elem_done_valid;
-      vec_chain_p_wr_index[6:0] = vec_rst_elem_done_index;
+      vec_w_chain_p_wr_index[CORE_VEC_IDX_W-1:0] = vec_w_rst_elem_done_index;
       vec_chain_p_wr_gen[CORE_RGEN_W-1:0] = vec_gen_q;
 `ifdef MOSAIC_CORE_MUTANT_VEC_STALE_PACKET
       if (vec_stale_pkt_q) begin
         vec_chain_p_wr_valid[0] = 1'b1;
-        vec_chain_p_wr_index[6:0] = 7'd0;
+        vec_w_chain_p_wr_index[CORE_VEC_IDX_W-1:0] = '0;
       end
 `endif
     end else if (uc_vrep_wr_active_c) begin
       vec_chain_p_wr_valid = uc_vrep_wr_valid_c & vec_vrf_wr_gnt;
-      vec_chain_p_wr_index = uc_vrep_wr_elem_c;
+      vec_w_chain_p_wr_index = '0;
+      for (int unsigned cs = 0; cs < CORE_VEC_SLOTS; cs++) begin
+        vec_w_chain_p_wr_index[cs*CORE_VEC_IDX_W +: CORE_VEC_IDX_W] = CORE_VEC_IDX_W'(uc_vrep_wr_elem_c[cs*7 +: 7]);
+      end
       vec_chain_p_wr_data  = uc_vrep_wr_data_c;
       for (int unsigned s = 0; s < CORE_VEC_SLOTS; s++) begin
         vec_chain_p_wr_gen[s*CORE_RGEN_W +: CORE_RGEN_W] = vec_gen_q;
       end
     end
   end
-  assign vec_chain_p_fault_valid = vec_rst_fault_valid;
-  assign vec_chain_p_fault_elem  = vec_rst_fault_elem;
-  assign vec_chain_p_cancel      = vec_macro_leave;
-  assign vec_chain_p_done        = (vec_pay_q.kind == 3'd4) ? vec_fp_done
-                                 : (vec_pay_q.kind == 3'd1) ? vec_alu_done
-                                                           : vec_rst_resolved;
+  assign vec_chain_p_fault_valid  = vec_rst_fault_valid;
+  assign vec_w_chain_p_fault_elem = vec_w_rst_fault_elem;
+  assign vec_chain_p_cancel       = vec_macro_leave;
+  assign vec_chain_p_done         = (vec_pay_q.kind == 3'd4) ? vec_fp_done
+                                  : (vec_pay_q.kind == 3'd1) ? vec_alu_done
+                                                            : vec_rst_resolved;
 
   mosaic_vec_chain #(
       .VLEN             (CORE_VEC_VLEN),
@@ -15291,25 +15370,25 @@ module mosaic_core #(
       .p_alloc_ready_o    (vec_chain_p_alloc_ready),
       .p_gen_i            (vec_chain_p_gen),
       .p_vd_i             (vec_chain_p_vd),
-      .p_vl_i             (vec_chain_p_vl),
+      .p_vl_i             (vec_w_chain_p_vl),
       .p_wr_valid_i       (vec_chain_p_wr_valid),
-      .p_wr_index_i       (vec_chain_p_wr_index),
+      .p_wr_index_i       (vec_w_chain_p_wr_index),
       .p_wr_data_i        (vec_chain_p_wr_data),
       .p_wr_gen_i         (vec_chain_p_wr_gen),
       .p_wr_accept_o      (vec_chain_p_wr_accept),
       .p_fault_valid_i    (vec_chain_p_fault_valid),
-      .p_fault_elem_i     (vec_chain_p_fault_elem),
+      .p_fault_elem_i     (vec_w_chain_p_fault_elem),
       .p_cancel_i         (vec_chain_p_cancel),
       .p_done_i           (vec_chain_p_done),
       .o_accept_valid_o   (vec_chain_accept_valid),
-      .o_accept_index_o   (vec_chain_accept_index),
+      .o_accept_index_o   (vec_w_chain_accept_index),
       .c0_alloc_valid_i   (1'b0),
       .c0_alloc_ready_o   (),
       .c0_gen_i           ({CORE_RGEN_W{1'b0}}),
       .c0_vs_i            (5'd0),
-      .c0_vl_i            (8'd0),
+      .c0_vl_i            ('0),
       .c0_req_valid_i     (1'b0),
-      .c0_req_index_i     (7'd0),
+      .c0_req_index_i     ('0),
       .c0_req_accept_o    (),
       .c0_rdy_o           (),
       .c0_data_o          (),
@@ -15318,16 +15397,16 @@ module mosaic_core #(
       .c1_alloc_ready_o   (),
       .c1_gen_i           ({CORE_RGEN_W{1'b0}}),
       .c1_vs_i            (5'd0),
-      .c1_vl_i            (8'd0),
+      .c1_vl_i            ('0),
       .c1_req_valid_i     (1'b0),
-      .c1_req_index_i     (7'd0),
+      .c1_req_index_i     ('0),
       .c1_req_accept_o    (),
       .c1_rdy_o           (),
       .c1_data_o          (),
       .c1_finish_i        (1'b0),
       .war_valid_i        (1'b0),
       .war_vd_i           (5'd0),
-      .war_elem_i         (7'd0),
+      .war_elem_i         ('0),
       .war_data_i         (64'd0),
       .war_grant_o        (),
       .src_release_ok_o   (),
@@ -15336,7 +15415,7 @@ module mosaic_core #(
       .o_vd_o             (vec_chain_vd),
       .o_done_o           (vec_chain_done),
       .o_fault_o          (vec_chain_fault),
-      .o_fault_elem_o     (vec_chain_fault_elem),
+      .o_fault_elem_o     (vec_w_chain_fault_elem),
       .o_ready_o          (),
       .o_pkt_accept_ctr_o (vec_chain_pkt_accept_ctr),
       .o_pkt_refuse_ctr_o (vec_chain_pkt_refuse_ctr),
@@ -15345,13 +15424,13 @@ module mosaic_core #(
   );
 
   // The descriptor's element progress is exactly the packets the chain accepted.
-  assign vec_desc_elem_done_valid = vec_chain_accept_valid;
-  assign vec_desc_elem_done_index = vec_chain_accept_index;
+  assign vec_desc_elem_done_valid  = vec_chain_accept_valid;
+  assign vec_w_desc_elem_done_index = vec_w_chain_accept_index;
   // A fault is recorded by the restart controller and forwarded into the
   // descriptor and the chain (above); the chain freezes on it.
-  assign vec_desc_fault_valid = vec_rst_fault_valid;
-  assign vec_desc_fault_elem  = vec_rst_fault_elem;
-  assign vec_desc_fault_code  = vec_rst_fault_code;
+  assign vec_desc_fault_valid  = vec_rst_fault_valid;
+  assign vec_w_desc_fault_elem = vec_w_rst_fault_elem;
+  assign vec_desc_fault_code   = vec_rst_fault_code;
 
   // --------------------------------------------------------------------------
   // The engine sequencer
@@ -15504,7 +15583,7 @@ module mosaic_core #(
         : (vec_bus_fault_va_valid_q
             ? vec_bus_fault_va_q
             : mosaic_pkg::pmm_data_addr(
-                  vec_lsu_base + (64'(vec_rst_vstart) << (vec_pay_q.eew_sew - 3'd3)),
+                  vec_lsu_base + (64'(vec_w_rst_vstart) << (vec_pay_q.eew_sew - 3'd3)),
                   vec_pmm_i, vec_pmm_priv_c, xlate_active_c));
   end
 
@@ -15546,7 +15625,7 @@ module mosaic_core #(
                             (vec_trap_take && vec_is_mem &&
                              (vec_trap_cause_q != mosaic_pkg::EXC_ILLEGAL_INSN));
   assign vec_csr_internal_addr  = 12'h008;
-  assign vec_csr_internal_wdata = vec_trap_take ? {57'd0, vec_vstart_q}
+  assign vec_csr_internal_wdata = vec_trap_take ? {{(64-CORE_VEC_IDX_W){1'b0}}, vec_vstart_q}
                                                 : 64'd0;
 
   assign vec_csr_valid = vec_csr_internal ? 1'b1
@@ -15698,7 +15777,7 @@ module mosaic_core #(
       vec_wb_pending_q   <= 1'b0;
       vec_trap_cause_q   <= {CORE_XLEN{1'b0}};
       vec_trap_tval_q    <= {CORE_XLEN{1'b0}};
-      vec_vstart_q       <= 7'd0;
+      vec_vstart_q       <= '0;
       vec_lsu_seen_busy_q<= 1'b0;
       vec_trap_ctr       <= 32'd0;
       vec_fault_ctr      <= 32'd0;
@@ -15748,7 +15827,7 @@ module mosaic_core #(
               if (vec_rst_trap && vec_is_mem) begin
                 vec_trap_cause_q <= vec_trap_cause_mem;
                 vec_trap_tval_q  <= vec_trap_tval_mem;
-                vec_vstart_q     <= vec_rst_vstart;
+                vec_vstart_q     <= vec_w_rst_vstart;
                 vec_fault_ctr    <= vec_fault_ctr + 32'd1;
                 vec_state_q      <= VEC_TRAP;
               end else if (vec_unit_illegal) begin
@@ -15760,7 +15839,7 @@ module mosaic_core #(
                 // this routing defect is caught at that check.
                 vec_trap_cause_q <= mosaic_pkg::EXC_LOAD_ACCESS;
                 vec_trap_tval_q  <= {CORE_XLEN{1'b0}};
-                vec_vstart_q     <= vec_vstart[6:0];
+                vec_vstart_q     <= vec_vstart[CORE_VEC_IDX_W-1:0];
                 vec_state_q      <= VEC_TRAP;
 `else
                 vec_trap_cause_q <= mosaic_pkg::EXC_ILLEGAL_INSN;
@@ -15939,7 +16018,8 @@ module mosaic_core #(
 
   always_ff @(posedge clk) begin
     if (rst) begin
-      vec_mem_rsp_elem_q       <= 7'd0;
+      vec_w_mem_rsp_elem_q     <= '0;
+      vec_w_xl_req_elem_q      <= '0;
       vec_mem_rsp_field_q      <= 4'd0;
       vec_mem_rsp_va_q         <= 64'd0;
       vec_bus_fault_va_valid_q <= 1'b0;
@@ -15948,10 +16028,13 @@ module mosaic_core #(
       if (vec_launch_unit) begin
         vec_bus_fault_va_valid_q <= 1'b0;
       end
+      if (vec_lsu_mreq_valid && !vec_xl_fault_rsp_q) begin
+        vec_w_xl_req_elem_q <= vec_w_mem_req_elem;
+      end
       if (vec_mem_req_valid && vec_mem_req_ready) begin
-        vec_mem_rsp_elem_q  <= vec_mem_req_elem;
-        vec_mem_rsp_field_q <= vec_mem_req_field;
-        vec_mem_rsp_va_q    <= vec_req_elem_va_c;
+        vec_w_mem_rsp_elem_q <= vec_w_mem_req_elem;
+        vec_mem_rsp_field_q  <= vec_mem_req_field;
+        vec_mem_rsp_va_q     <= vec_req_elem_va_c;
       end
       if (vec_mem_rsp_fault && !vec_bus_fault_va_valid_q) begin
         vec_bus_fault_va_valid_q <= 1'b1;
@@ -15970,6 +16053,7 @@ module mosaic_core #(
       // Scalar-only build (VEC_ENABLE == 0): tie off all vector engine outputs,
       // counters, and memory/WB/trap/CSR hooks cleanly; RVV opcodes are refused
       // at decode and vector CSR accesses trap via vec_csr_illegal = 1'b1.
+      assign vec_w_alu_elems           = '0;
       assign vec_valid_q               = 1'b0;
       assign vec_lsu_mreq_valid        = 1'b0;
       assign vec_lsu_mreq_va           = 64'd0;

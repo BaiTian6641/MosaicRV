@@ -107,7 +107,9 @@
 module mosaic_vec_restart #(
     parameter int unsigned VLEN = 128,
     parameter int unsigned ELEN = 64,
-    parameter int unsigned FAULT_SLOTS = 1
+    parameter int unsigned FAULT_SLOTS = 1,
+    parameter int unsigned VL_W  = $clog2(VLEN) + 1,
+    parameter int unsigned IDX_W = $clog2(VLEN)
 ) (
     input  logic                  clk_i,
     input  logic                  rst_i,
@@ -123,20 +125,20 @@ module mosaic_vec_restart #(
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic [63:0]           cfg_vtype_i,
     /* verilator lint_on UNUSEDSIGNAL */
-    input  logic [7:0]            cfg_vl_i,
-    input  logic [6:0]            cfg_vstart_i,
+    input  logic [VL_W-1:0]       cfg_vl_i,
+    input  logic [IDX_W-1:0]      cfg_vstart_i,
 
     // ---- packetizer observations ------------------------------------------
-    input  logic                  lsu_busy_i,
-    input  logic                  lsu_done_i,
-    input  logic                  lsu_illegal_i,
-    input  logic [FAULT_SLOTS-1:0]   lsu_trap_i,
-    input  logic [FAULT_SLOTS*7-1:0] lsu_trap_elem_i,
-    input  logic [FAULT_SLOTS*4-1:0] lsu_trap_code_i,
-    input  logic                  lsu_stopped_i,
-    input  logic [6:0]            lsu_stop_elem_i,
+    input  logic                      lsu_busy_i,
+    input  logic                      lsu_done_i,
+    input  logic                      lsu_illegal_i,
+    input  logic [FAULT_SLOTS-1:0]    lsu_trap_i,
+    input  logic [FAULT_SLOTS*IDX_W-1:0] lsu_trap_elem_i,
+    input  logic [FAULT_SLOTS*4-1:0]  lsu_trap_code_i,
+    input  logic                      lsu_stopped_i,
+    input  logic [IDX_W-1:0]          lsu_stop_elem_i,
     /* verilator lint_off UNUSEDSIGNAL */
-    input  logic [7:0]            lsu_elems_i,    // items offered so far
+    input  logic [VL_W-1:0]           lsu_elems_i,    // items offered so far
     /* verilator lint_on UNUSEDSIGNAL */
 
     // ---- precise interrupt request, and the boundary stop handshake -------
@@ -145,33 +147,44 @@ module mosaic_vec_restart #(
 
     // ---- descriptor binding -----------------------------------------------
     output logic                  elem_done_valid_o,
-    output logic [6:0]            elem_done_index_o,
+    output logic [IDX_W-1:0]      elem_done_index_o,
     output logic                  fault_valid_o,
-    output logic [6:0]            fault_elem_o,
+    output logic [IDX_W-1:0]      fault_elem_o,
     output logic [3:0]            fault_code_o,
     input  logic                  desc_valid_i,
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic [VLEN-1:0]       desc_bitmap_i,
     /* verilator lint_on UNUSEDSIGNAL */
-    input  logic [7:0]            desc_prefix_i,
+    input  logic [VL_W-1:0]       desc_prefix_i,
 
     // ---- architectural results --------------------------------------------
     output logic                  o_busy_o,
     output logic                  o_resolved_o,
     output logic                  o_illegal_o,
     output logic                  o_trap_o,
-    output logic [6:0]            o_vstart_o,
+    output logic [IDX_W-1:0]      o_vstart_o,
     output logic [3:0]            o_trap_code_o,
     output logic                  o_vl_write_o,
-    output logic [7:0]            o_vl_new_o,
+    output logic [VL_W-1:0]       o_vl_new_o,
     output logic                  o_fof_trim_o,
     output logic                  o_complete_o,
     output logic                  o_retire_ok_o,
     output logic                  o_restart_ready_o,
-    output logic [6:0]            o_restart_vstart_o,
-    output logic [7:0]            o_elems_committed_o,
+    output logic [IDX_W-1:0]      o_restart_vstart_o,
+    output logic [VL_W-1:0]       o_elems_committed_o,
     output logic                  o_prefix_agree_o
 );
+
+  generate
+    if (!((VLEN == 128) || (VLEN == 256) || (VLEN == 512)) || (ELEN != 64)) begin : g_bad_vlen_elen
+`ifndef YOSYS
+      $error("mosaic_vec_restart: unsupported VLEN=%0d ELEN=%0d (require VLEN in {128,256,512}, ELEN=64)",
+             VLEN, ELEN);
+`else
+      mosaic_vec_restart_bad_vlen_or_elen u_bad_param();
+`endif
+    end
+  endgenerate
 
   // ------------------------------------------------------------------ modes
   /* verilator lint_off UNUSEDPARAM */
@@ -201,65 +214,60 @@ module mosaic_vec_restart #(
   logic [1:0]  state_q;
 
   // the command latched at launch
-  logic [6:0]  run_start_q;
-  logic [7:0]  run_vl_q;
-  logic [3:0]  run_mode_q;
-  logic [3:0]  run_nf_q;
-  logic        run_we_q;
-  logic        run_fof_q;
+  logic [IDX_W-1:0] run_start_q;
+  logic [VL_W-1:0]  run_vl_q;
+  logic [3:0]       run_mode_q;
+  logic [3:0]       run_nf_q;
+  logic             run_we_q;
+  logic             run_fof_q;
 
   // the fault latched while the packetizer drains
-  logic        pf_q;
-  logic [6:0]  pf_elem_q;
-  logic [3:0]  pf_code_q;
+  logic             pf_q;
+  logic [IDX_W-1:0] pf_elem_q;
+  logic [3:0]       pf_code_q;
 
   // the interrupt stop handshake
-  logic        stopping_q;
+  logic             stopping_q;
 
   // the post-pass walk over the committed elements
-  logic        fault_pulsed_q;
-  logic [7:0]  commit_end_q;
-  logic [7:0]  walk_q;
-  logic [7:0]  committed_q;
+  logic             fault_pulsed_q;
+  logic [VL_W-1:0]  commit_end_q;
+  logic [VL_W-1:0]  walk_q;
+  logic [VL_W-1:0]  committed_q;
 
   // the registered architectural results
-  logic        resolved_q;
-  logic        trap_q;
-  logic [6:0]  vstart_q;
-  logic [3:0]  tcode_q;
-  logic        vlw_q;
-  logic [7:0]  vl_new_q;
-  logic        fof_q;
-  logic        comp_q;
-  logic        ret_ok_q;
-  logic        rready_q;
-  logic        illegal_q;
+  logic             resolved_q;
+  logic             trap_q;
+  logic [IDX_W-1:0] vstart_q;
+  logic [3:0]       tcode_q;
+  logic             vlw_q;
+  logic [VL_W-1:0]  vl_new_q;
+  logic             fof_q;
+  logic             comp_q;
+  logic             ret_ok_q;
+  logic             rready_q;
+  logic             illegal_q;
   /* verilator lint_on UNUSEDSIGNAL */
 
   // ---------------------------------------------------- derived: element end
-  // the exclusive end of this run's elements, one rule per mode, mirroring the
-  // packetizer's own `elem_end` without synthesizable `$div` or `$mul` cells:
-  // SEW in bits is strictly power-of-two `1 << (vsew + 3)` (`{8, 16, 32, 64}`),
-  // so `VLEN / SEW_bits` is `VLEN >> sew_sh` and `run_nf_q * elems_per_reg` is
-  // a 4-term shift-add.
-  int unsigned sew_l;
-  logic [2:0]  sew_sh;
-  logic [7:0]  elems_per_reg_c;
-  logic [7:0]  whole_elems_c;
-  logic [7:0]  elem_end_c;
+  int unsigned      sew_l;
+  logic [2:0]       sew_sh;
+  logic [VL_W-1:0]  elems_per_reg_c;
+  logic [VL_W-1:0]  whole_elems_c;
+  logic [VL_W-1:0]  elem_end_c;
   always_comb begin
     // cfg_vtype_i[5:3] is the RVV 1.0 vsew field (0..7); log2(SEW_bits) = vsew + 3.
     sew_l  = int'(cfg_vtype_i[5:3]) + 3;
     sew_sh = ((sew_l >= 3) && (sew_l <= 6) && ((1 << sew_l) <= int'(ELEN)))
                  ? sew_l[2:0] : 3'd0;
-    elems_per_reg_c = 8'(VLEN >> sew_sh);
-    whole_elems_c   = (run_nf_q[0] ? elems_per_reg_c : 8'd0) +
-                      (run_nf_q[1] ? {elems_per_reg_c[6:0], 1'b0} : 8'd0) +
-                      (run_nf_q[2] ? {elems_per_reg_c[5:0], 2'b00} : 8'd0) +
-                      (run_nf_q[3] ? {elems_per_reg_c[4:0], 3'b000} : 8'd0);
+    elems_per_reg_c = VL_W'(VLEN >> sew_sh);
+    whole_elems_c   = (run_nf_q[0] ? elems_per_reg_c : '0) +
+                      (run_nf_q[1] ? {elems_per_reg_c[VL_W-2:0], 1'b0} : '0) +
+                      (run_nf_q[2] ? {elems_per_reg_c[VL_W-3:0], 2'b00} : '0) +
+                      (run_nf_q[3] ? {elems_per_reg_c[VL_W-4:0], 3'b000} : '0);
     case (run_mode_q)
       LM_WHOLE: elem_end_c = whole_elems_c;
-      LM_MASK:  elem_end_c = 8'((int'(run_vl_q) + 7) >> 3);
+      LM_MASK:  elem_end_c = VL_W'((int'(run_vl_q) + 7) >> 3);
       default:  elem_end_c = run_vl_q;
     endcase
   end
@@ -267,21 +275,21 @@ module mosaic_vec_restart #(
   // Select the earliest element, not the earliest arriving physical slot.
   // Equal-index reports retain the first slot's code. While responses drain,
   // an earlier report can replace the latched fault; no later one can.
-  logic       trap_valid_c;
-  logic [6:0] trap_elem_c;
-  logic [3:0] trap_code_c;
-  logic       pf_next_c;
-  logic [6:0] pf_elem_next_c;
-  logic [3:0] pf_code_next_c;
+  logic             trap_valid_c;
+  logic [IDX_W-1:0] trap_elem_c;
+  logic [3:0]       trap_code_c;
+  logic             pf_next_c;
+  logic [IDX_W-1:0] pf_elem_next_c;
+  logic [3:0]       pf_code_next_c;
   always_comb begin
     trap_valid_c = 1'b0;
-    trap_elem_c  = 7'd0;
+    trap_elem_c  = '0;
     trap_code_c  = RC_NONE;
     for (int unsigned s = 0; s < FAULT_SLOTS; s++) begin
       if (lsu_trap_i[s] &&
-          (!trap_valid_c || (lsu_trap_elem_i[s*7 +: 7] < trap_elem_c))) begin
+          (!trap_valid_c || (lsu_trap_elem_i[s*IDX_W +: IDX_W] < trap_elem_c))) begin
         trap_valid_c = 1'b1;
-        trap_elem_c  = lsu_trap_elem_i[s*7 +: 7];
+        trap_elem_c  = lsu_trap_elem_i[s*IDX_W +: IDX_W];
         trap_code_c  = lsu_trap_code_i[s*4 +: 4];
       end
     end
@@ -312,7 +320,7 @@ module mosaic_vec_restart #(
 `else
   assign fof_absorb_c = run_fof_q && !run_we_q && (run_mode_q == LM_UNIT) &&
                         ((pf_code_next_c == RC_PAGE) || (pf_code_next_c == RC_ACCESS)) &&
-                        (pf_elem_next_c != 7'd0);
+                        (pf_elem_next_c != '0);
 `endif
 
   // --------------------------------------------------- derived: bitmap view
@@ -320,11 +328,11 @@ module mosaic_vec_restart #(
   // bit of the descriptor's element bitmap.  Computing it from the bitmap (and
   // cross-checking the descriptor's contiguous prefix) is the binding between
   // this controller and I-051's progress machinery.
-  logic [7:0] first_clear_c;
+  logic [VL_W-1:0] first_clear_c;
   always_comb begin
-    first_clear_c = 8'(VLEN);
+    first_clear_c = VL_W'(VLEN);
     for (int unsigned i = 0; i < VLEN; i++) begin
-      if ((first_clear_c == 8'(VLEN)) && !desc_bitmap_i[i]) first_clear_c = 8'(i);
+      if ((first_clear_c == VL_W'(VLEN)) && !desc_bitmap_i[i]) first_clear_c = VL_W'(i);
     end
   end
 
@@ -332,26 +340,26 @@ module mosaic_vec_restart #(
   always_ff @(posedge clk_i) begin
     if (rst_i) begin
       state_q        <= S_IDLE;
-      run_start_q    <= 7'd0;
-      run_vl_q       <= 8'd0;
+      run_start_q    <= '0;
+      run_vl_q       <= '0;
       run_mode_q     <= 4'd0;
       run_nf_q       <= 4'd1;
       run_we_q       <= 1'b0;
       run_fof_q      <= 1'b0;
       pf_q           <= 1'b0;
-      pf_elem_q      <= 7'd0;
+      pf_elem_q      <= '0;
       pf_code_q      <= RC_NONE;
       stopping_q     <= 1'b0;
       fault_pulsed_q <= 1'b0;
-      commit_end_q   <= 8'd0;
-      walk_q         <= 8'd0;
-      committed_q    <= 8'd0;
+      commit_end_q   <= '0;
+      walk_q         <= '0;
+      committed_q    <= '0;
       resolved_q     <= 1'b0;
       trap_q         <= 1'b0;
-      vstart_q       <= 7'd0;
+      vstart_q       <= '0;
       tcode_q        <= RC_NONE;
       vlw_q          <= 1'b0;
-      vl_new_q       <= 8'd0;
+      vl_new_q       <= '0;
       fof_q          <= 1'b0;
       comp_q         <= 1'b0;
       ret_ok_q       <= 1'b0;
@@ -390,12 +398,12 @@ module mosaic_vec_restart #(
                 vstart_q     <= pf_elem_next_c;
                 tcode_q      <= pf_code_next_c;
                 vlw_q        <= 1'b0;
-                vl_new_q     <= 8'd0;
+                vl_new_q     <= '0;
                 fof_q        <= 1'b0;
                 comp_q       <= 1'b0;
                 ret_ok_q     <= 1'b0;
                 commit_end_q <= {1'b0, pf_elem_next_c};
-                committed_q  <= 8'({1'b0, pf_elem_next_c}) - 8'({1'b0, run_start_q});
+                committed_q  <= {1'b0, pf_elem_next_c} - {1'b0, run_start_q};
               end else if (pf_next_c) begin
                 // R3: the fault-only-first trim.  `vl` = the faulting index,
                 // no trap, element k and later untouched.
@@ -408,21 +416,21 @@ module mosaic_vec_restart #(
                 comp_q       <= 1'b1;
                 ret_ok_q     <= 1'b1;
                 commit_end_q <= {1'b0, pf_elem_next_c};
-                committed_q  <= 8'({1'b0, pf_elem_next_c}) - 8'({1'b0, run_start_q});
+                committed_q  <= {1'b0, pf_elem_next_c} - {1'b0, run_start_q};
               end else begin
                 // clean completion: every body element took effect
                 trap_q       <= 1'b0;
-                vstart_q     <= 7'd0;
+                vstart_q     <= '0;
                 tcode_q      <= RC_NONE;
                 vlw_q        <= 1'b0;
-                vl_new_q     <= 8'd0;
+                vl_new_q     <= '0;
                 fof_q        <= 1'b0;
                 comp_q       <= 1'b1;
                 ret_ok_q     <= 1'b1;
                 commit_end_q <= elem_end_c;
-                committed_q  <= elem_end_c - 8'({1'b0, run_start_q});
+                committed_q  <= elem_end_c - {1'b0, run_start_q};
               end
-              walk_q <= 8'({1'b0, run_start_q});
+              walk_q <= {1'b0, run_start_q};
               state_q <= S_POST;
             end
           end
@@ -430,7 +438,7 @@ module mosaic_vec_restart #(
           // ------------------------------------- walk the committed elements
           S_POST: begin
             if (walk_q < commit_end_q) begin
-              walk_q <= walk_q + 8'd1;
+              walk_q <= walk_q + VL_W'(1);
             end else if (trap_q && !fault_pulsed_q) begin
               fault_pulsed_q <= 1'b1;
             end else begin
@@ -447,12 +455,12 @@ module mosaic_vec_restart #(
 
   // ------------------------------------------------------------ walker drive
   assign elem_done_valid_o = (state_q == S_POST) && (walk_q < commit_end_q);
-  assign elem_done_index_o = walk_q[6:0];
+  assign elem_done_index_o = walk_q[IDX_W-1:0];
 
   // the fault record is written only after the walk, and only for a trap
   assign fault_valid_o = (state_q == S_POST) && trap_q && (walk_q >= commit_end_q) &&
                          !fault_pulsed_q;
-  assign fault_elem_o  = pf_elem_q[6:0];
+  assign fault_elem_o  = pf_elem_q;
   assign fault_code_o  = pf_code_q;
 
   // Broadcast a memory fault immediately and throughout drain. Interrupts
@@ -467,10 +475,10 @@ module mosaic_vec_restart #(
   assign o_trap_o         = trap_q;
 `ifdef MOSAIC_VEC_RESTART_MUTANT_WHOLE_TRAP
   // NEGATIVE CONTROL: a fault at element k is reported with `vstart` = 0.
-  assign o_vstart_o       = 7'd0;
+  assign o_vstart_o       = '0;
 `elsif MOSAIC_VEC_RESTART_MUTANT_VSTART_OFF_BY_ONE
   // NEGATIVE CONTROL: `vstart` is the element after the faulting one.
-  assign o_vstart_o       = vstart_q + 7'd1;
+  assign o_vstart_o       = vstart_q + IDX_W'(1);
 `else
   assign o_vstart_o       = vstart_q;
 `endif
@@ -483,9 +491,9 @@ module mosaic_vec_restart #(
 `ifdef MOSAIC_VEC_RESTART_MUTANT_REDO_COMMITTED
   // NEGATIVE CONTROL: the restart point is 0, so a re-execution re-performs the
   // elements that already took effect -- duplicating a store side effect.
-  assign o_restart_vstart_o = 7'd0;
+  assign o_restart_vstart_o = '0;
 `else
-  assign o_restart_vstart_o = first_clear_c[6:0];
+  assign o_restart_vstart_o = first_clear_c[IDX_W-1:0];
 `endif
   assign o_prefix_agree_o = (desc_prefix_i == first_clear_c);
 

@@ -22,7 +22,10 @@
 
 module mosaic_vec_crypto #(
     parameter int unsigned VLEN           = 128,
-    parameter int unsigned CRYPTO_LATENCY = 2
+    parameter int unsigned ELEN           = 64,
+    parameter int unsigned CRYPTO_LATENCY = 2,
+    parameter int unsigned VL_W           = $clog2(VLEN) + 1,
+    parameter int unsigned IDX_W          = $clog2(VLEN)
 ) (
     input  logic                clk,
     input  logic                rst_n,
@@ -30,8 +33,8 @@ module mosaic_vec_crypto #(
     input  logic                req_valid_i,
     input  logic [3:0]          op_sel_i,
     input  logic [2:0]          vsew_i,       // 010=SEW32, 011=SEW64
-    input  logic [6:0]          vl_i,
-    input  logic [6:0]          vstart_i,
+    input  logic [VL_W-1:0]     vl_i,
+    input  logic [IDX_W-1:0]    vstart_i,
     input  logic [VLEN-1:0]     vs1_data_i,
     input  logic [VLEN-1:0]     vs2_data_i,
     input  logic [VLEN-1:0]     vd_old_data_i,
@@ -43,12 +46,25 @@ module mosaic_vec_crypto #(
     output logic [VLEN-1:0]     resp_data_o,
     output logic [3:0]          resp_latency_cycles_o,
 
-    // Optional LMUL=2 upper 128-bit lanes for 256-bit SHA-512 (SEW=64) EGW
+    // Optional LMUL=2 upper VLEN-bit lanes for 256-bit SHA-512 (SEW=64) EGW when VLEN=128
     input  logic [VLEN-1:0]     vs1_hi_data_i    = {VLEN{1'b0}},
     input  logic [VLEN-1:0]     vs2_hi_data_i    = {VLEN{1'b0}},
     input  logic [VLEN-1:0]     vd_old_hi_data_i = {VLEN{1'b0}},
     output logic [VLEN-1:0]     resp_hi_data_o
 );
+
+    localparam int unsigned EGW128_CNT = VLEN / 128;
+
+    generate
+        if (!((VLEN == 128) || (VLEN == 256) || (VLEN == 512)) || (ELEN != 64)) begin : g_bad_vlen_elen
+`ifndef YOSYS
+            $error("mosaic_vec_crypto: unsupported VLEN=%0d ELEN=%0d (require VLEN in {128,256,512}, ELEN=64)",
+                   VLEN, ELEN);
+`else
+            mosaic_vec_crypto_bad_vlen_or_elen u_bad_param();
+`endif
+        end
+    endgenerate
 
     // Operation encodings (0..9 preserve legacy encodings; 10..15 complete Zvkng)
     localparam logic [3:0] OP_VCLMUL   = 4'd0;   // Zvbc carryless mul low
@@ -641,15 +657,87 @@ module mosaic_vec_crypto #(
     logic [VLEN-1:0] comb_result;
     logic [VLEN-1:0] comb_result_hi;
 
+    // Generate-specialized 256-bit SHA-512 EGW paths so bit-slice ranges are
+    // strictly in-bounds at VLEN=128, 256, and 512.
+    logic [VLEN-1:0] sha512_ch_lo_c, sha512_ch_hi_c;
+    logic [VLEN-1:0] sha512_cl_lo_c, sha512_cl_hi_c;
+    logic [VLEN-1:0] sha512_ms_lo_c, sha512_ms_hi_c;
+
+    generate
+        if (VLEN == 128) begin : g_sha512_vlen128
+            always_comb begin
+                logic [255:0] t_ch, t_cl, t_ms;
+                t_ch = sha512_compress2(
+                    {vd_old_hi_data_i, vd_old_data_i},
+                    {vs2_hi_data_i,    vs2_data_i},
+                    {vs1_hi_data_i,    vs1_data_i},
+                    1'b1);
+                t_cl = sha512_compress2(
+                    {vd_old_hi_data_i, vd_old_data_i},
+                    {vs2_hi_data_i,    vs2_data_i},
+                    {vs1_hi_data_i,    vs1_data_i},
+                    1'b0);
+                t_ms = sha512_msg_sched(
+                    {vd_old_hi_data_i, vd_old_data_i},
+                    {vs2_hi_data_i,    vs2_data_i},
+                    {vs1_hi_data_i,    vs1_data_i[63:0]});
+                sha512_ch_lo_c = t_ch[127:0];
+                sha512_ch_hi_c = t_ch[255:128];
+                sha512_cl_lo_c = t_cl[127:0];
+                sha512_cl_hi_c = t_cl[255:128];
+                sha512_ms_lo_c = t_ms[127:0];
+                sha512_ms_hi_c = t_ms[255:128];
+            end
+        end else begin : g_sha512_wide
+            localparam int unsigned EGW256_CNT = VLEN / 256;
+            always_comb begin
+                sha512_ch_lo_c = '0;
+                sha512_ch_hi_c = '0;
+                sha512_cl_lo_c = '0;
+                sha512_cl_hi_c = '0;
+                sha512_ms_lo_c = '0;
+                sha512_ms_hi_c = '0;
+                for (int unsigned g2 = 0; g2 < EGW256_CNT; g2 = g2 + 1) begin
+                    sha512_ch_lo_c[g2*256 +: 256] = sha512_compress2(
+                        vd_old_data_i[g2*256 +: 256],
+                        vs2_data_i[g2*256 +: 256],
+                        vs1_data_i[g2*256 +: 256],
+                        1'b1);
+                    sha512_ch_hi_c[g2*256 +: 256] = sha512_compress2(
+                        vd_old_hi_data_i[g2*256 +: 256],
+                        vs2_hi_data_i[g2*256 +: 256],
+                        vs1_hi_data_i[g2*256 +: 256],
+                        1'b1);
+                    sha512_cl_lo_c[g2*256 +: 256] = sha512_compress2(
+                        vd_old_data_i[g2*256 +: 256],
+                        vs2_data_i[g2*256 +: 256],
+                        vs1_data_i[g2*256 +: 256],
+                        1'b0);
+                    sha512_cl_hi_c[g2*256 +: 256] = sha512_compress2(
+                        vd_old_hi_data_i[g2*256 +: 256],
+                        vs2_hi_data_i[g2*256 +: 256],
+                        vs1_hi_data_i[g2*256 +: 256],
+                        1'b0);
+                    sha512_ms_lo_c[g2*256 +: 256] = sha512_msg_sched(
+                        vd_old_data_i[g2*256 +: 256],
+                        vs2_data_i[g2*256 +: 256],
+                        {vs1_data_i[g2*256+128 +: 128], vs1_data_i[g2*256 +: 64]});
+                    sha512_ms_hi_c[g2*256 +: 256] = sha512_msg_sched(
+                        vd_old_hi_data_i[g2*256 +: 256],
+                        vs2_hi_data_i[g2*256 +: 256],
+                        {vs1_hi_data_i[g2*256+128 +: 128], vs1_hi_data_i[g2*256 +: 64]});
+                end
+            end
+        end
+    endgenerate
+
     always_comb begin
-        logic [255:0] sha512_tmp;
-        sha512_tmp     = 256'd0;
         comb_illegal   = 1'b0;
         comb_result    = vd_old_data_i;
         comb_result_hi = vd_old_hi_data_i;
 
         // Validate SEW and vstart constraints per Zvkng/Zvksg/Zvbc specs
-        if ((vstart_i != 7'd0) || (vl_i == 7'd0)) begin
+        if ((vstart_i != '0) || (vl_i == '0)) begin
             comb_illegal = 1'b1;
         end else begin
             case (op_sel_i)
@@ -657,61 +745,88 @@ module mosaic_vec_crypto #(
                     if (vsew_i != 3'b011) begin
                         comb_illegal = 1'b1;
                     end else begin
+                        for (int unsigned g = 0; g < EGW128_CNT; g = g + 1) begin
 `ifdef MOSAIC_VCRYPTO_MUTANT_BAD_CLMUL
-                        comb_result = {vs2_data_i[127:64] * vs1_data_i[127:64],
-                                       vs2_data_i[63:0]   * vs1_data_i[63:0]};
+                            comb_result[g*128 +: 128] = {
+                                vs2_data_i[g*128+64 +: 64] * vs1_data_i[g*128+64 +: 64],
+                                vs2_data_i[g*128    +: 64] * vs1_data_i[g*128    +: 64]
+                            };
 `else
-                        comb_result = vclmul_vec(vs2_data_i, vs1_data_i, 1'b0);
+                            comb_result[g*128 +: 128] = vclmul_vec(
+                                vs2_data_i[g*128 +: 128], vs1_data_i[g*128 +: 128], 1'b0);
 `endif
+                        end
                     end
                 end
                 OP_VCLMULH: begin
                     if (vsew_i != 3'b011) begin
                         comb_illegal = 1'b1;
                     end else begin
-                        comb_result = vclmul_vec(vs2_data_i, vs1_data_i, 1'b1);
+                        for (int unsigned g = 0; g < EGW128_CNT; g = g + 1) begin
+                            comb_result[g*128 +: 128] = vclmul_vec(
+                                vs2_data_i[g*128 +: 128], vs1_data_i[g*128 +: 128], 1'b1);
+                        end
                     end
                 end
                 OP_VGHSH: begin
                     if (vsew_i != 3'b010) begin
                         comb_illegal = 1'b1;
                     end else begin
-                        comb_result = ghash128(vd_old_data_i, vs2_data_i, vs1_data_i);
+                        for (int unsigned g = 0; g < EGW128_CNT; g = g + 1) begin
+                            comb_result[g*128 +: 128] = ghash128(
+                                vd_old_data_i[g*128 +: 128], vs2_data_i[g*128 +: 128],
+                                vs1_data_i[g*128 +: 128]);
+                        end
                     end
                 end
                 OP_VGMUL: begin
                     if (vsew_i != 3'b010) begin
                         comb_illegal = 1'b1;
                     end else begin
-                        comb_result = ghash128(vd_old_data_i, vs2_data_i, 128'd0);
+                        for (int unsigned g = 0; g < EGW128_CNT; g = g + 1) begin
+                            comb_result[g*128 +: 128] = ghash128(
+                                vd_old_data_i[g*128 +: 128], vs2_data_i[g*128 +: 128], 128'd0);
+                        end
                     end
                 end
                 OP_VAESEF: begin
                     if (vsew_i != 3'b010) begin
                         comb_illegal = 1'b1;
                     end else begin
-                        comb_result = aes_enc_round128(vd_old_data_i, vs2_data_i, 1'b0);
+                        for (int unsigned g = 0; g < EGW128_CNT; g = g + 1) begin
+                            comb_result[g*128 +: 128] = aes_enc_round128(
+                                vd_old_data_i[g*128 +: 128], vs2_data_i[g*128 +: 128], 1'b0);
+                        end
                     end
                 end
                 OP_VAESEM: begin
                     if (vsew_i != 3'b010) begin
                         comb_illegal = 1'b1;
                     end else begin
-                        comb_result = aes_enc_round128(vd_old_data_i, vs2_data_i, 1'b1);
+                        for (int unsigned g = 0; g < EGW128_CNT; g = g + 1) begin
+                            comb_result[g*128 +: 128] = aes_enc_round128(
+                                vd_old_data_i[g*128 +: 128], vs2_data_i[g*128 +: 128], 1'b1);
+                        end
                     end
                 end
                 OP_VAESDF: begin
                     if (vsew_i != 3'b010) begin
                         comb_illegal = 1'b1;
                     end else begin
-                        comb_result = aes_dec_round128(vd_old_data_i, vs2_data_i, 1'b0);
+                        for (int unsigned g = 0; g < EGW128_CNT; g = g + 1) begin
+                            comb_result[g*128 +: 128] = aes_dec_round128(
+                                vd_old_data_i[g*128 +: 128], vs2_data_i[g*128 +: 128], 1'b0);
+                        end
                     end
                 end
                 OP_VAESDM: begin
                     if (vsew_i != 3'b010) begin
                         comb_illegal = 1'b1;
                     end else begin
-                        comb_result = aes_dec_round128(vd_old_data_i, vs2_data_i, 1'b1);
+                        for (int unsigned g = 0; g < EGW128_CNT; g = g + 1) begin
+                            comb_result[g*128 +: 128] = aes_dec_round128(
+                                vd_old_data_i[g*128 +: 128], vs2_data_i[g*128 +: 128], 1'b1);
+                        end
                     end
                 end
                 OP_VAESZ: begin
@@ -725,57 +840,61 @@ module mosaic_vec_crypto #(
                     if ((vsew_i != 3'b010) || (rcon_imm_i == 5'd0) || (rcon_imm_i > 5'd10)) begin
                         comb_illegal = 1'b1;
                     end else begin
-                        comb_result = aes_kf1_vec(vs2_data_i, rcon_imm_i);
+                        for (int unsigned g = 0; g < EGW128_CNT; g = g + 1) begin
+                            comb_result[g*128 +: 128] = aes_kf1_vec(
+                                vs2_data_i[g*128 +: 128], rcon_imm_i);
+                        end
                     end
                 end
                 OP_VAESKF2: begin
                     if ((vsew_i != 3'b010) || (rcon_imm_i < 5'd2) || (rcon_imm_i > 5'd14)) begin
                         comb_illegal = 1'b1;
                     end else begin
-                        comb_result = aes_kf2_vec(vd_old_data_i, vs2_data_i[127:96], rcon_imm_i);
+                        for (int unsigned g = 0; g < EGW128_CNT; g = g + 1) begin
+                            comb_result[g*128 +: 128] = aes_kf2_vec(
+                                vd_old_data_i[g*128 +: 128], vs2_data_i[g*128+96 +: 32],
+                                rcon_imm_i);
+                        end
                     end
                 end
                 OP_VSHA2CH: begin
                     if (vsew_i == 3'b010) begin
-                        comb_result = sha256_compress2(vd_old_data_i, vs2_data_i, vs1_data_i, 1'b1);
+                        for (int unsigned g = 0; g < EGW128_CNT; g = g + 1) begin
+                            comb_result[g*128 +: 128] = sha256_compress2(
+                                vd_old_data_i[g*128 +: 128], vs2_data_i[g*128 +: 128],
+                                vs1_data_i[g*128 +: 128], 1'b1);
+                        end
                     end else if (vsew_i == 3'b011) begin
-                        sha512_tmp = sha512_compress2(
-                            {vd_old_hi_data_i, vd_old_data_i},
-                            {vs2_hi_data_i,    vs2_data_i},
-                            {vs1_hi_data_i,    vs1_data_i},
-                            1'b1);
-                        comb_result    = sha512_tmp[127:0];
-                        comb_result_hi = sha512_tmp[255:128];
+                        comb_result    = sha512_ch_lo_c;
+                        comb_result_hi = sha512_ch_hi_c;
                     end else begin
                         comb_illegal = 1'b1;
                     end
                 end
                 OP_VSHA2CL: begin
                     if (vsew_i == 3'b010) begin
-                        comb_result = sha256_compress2(vd_old_data_i, vs2_data_i, vs1_data_i, 1'b0);
+                        for (int unsigned g = 0; g < EGW128_CNT; g = g + 1) begin
+                            comb_result[g*128 +: 128] = sha256_compress2(
+                                vd_old_data_i[g*128 +: 128], vs2_data_i[g*128 +: 128],
+                                vs1_data_i[g*128 +: 128], 1'b0);
+                        end
                     end else if (vsew_i == 3'b011) begin
-                        sha512_tmp = sha512_compress2(
-                            {vd_old_hi_data_i, vd_old_data_i},
-                            {vs2_hi_data_i,    vs2_data_i},
-                            {vs1_hi_data_i,    vs1_data_i},
-                            1'b0);
-                        comb_result    = sha512_tmp[127:0];
-                        comb_result_hi = sha512_tmp[255:128];
+                        comb_result    = sha512_cl_lo_c;
+                        comb_result_hi = sha512_cl_hi_c;
                     end else begin
                         comb_illegal = 1'b1;
                     end
                 end
                 OP_VSHA2MS: begin
                     if (vsew_i == 3'b010) begin
-                        comb_result = sha256_msg_sched(vd_old_data_i, vs2_data_i,
-                                                       {vs1_data_i[127:64], vs1_data_i[31:0]});
+                        for (int unsigned g = 0; g < EGW128_CNT; g = g + 1) begin
+                            comb_result[g*128 +: 128] = sha256_msg_sched(
+                                vd_old_data_i[g*128 +: 128], vs2_data_i[g*128 +: 128],
+                                {vs1_data_i[g*128+64 +: 64], vs1_data_i[g*128 +: 32]});
+                        end
                     end else if (vsew_i == 3'b011) begin
-                        sha512_tmp = sha512_msg_sched(
-                            {vd_old_hi_data_i, vd_old_data_i},
-                            {vs2_hi_data_i,    vs2_data_i},
-                            {vs1_hi_data_i,    vs1_data_i[63:0]});
-                        comb_result    = sha512_tmp[127:0];
-                        comb_result_hi = sha512_tmp[255:128];
+                        comb_result    = sha512_ms_lo_c;
+                        comb_result_hi = sha512_ms_hi_c;
                     end else begin
                         comb_illegal = 1'b1;
                     end
@@ -784,15 +903,21 @@ module mosaic_vec_crypto #(
                     if (vsew_i != 3'b010) begin
                         comb_illegal = 1'b1;
                     end else begin
-                        comb_result = sm4_round4(vd_old_data_i, vs2_data_i);
+                        for (int unsigned g = 0; g < EGW128_CNT; g = g + 1) begin
+                            comb_result[g*128 +: 128] = sm4_round4(
+                                vd_old_data_i[g*128 +: 128], vs2_data_i[g*128 +: 128]);
+                        end
                     end
                 end
                 OP_VSM3C: begin
                     if (vsew_i != 3'b010) begin
                         comb_illegal = 1'b1;
                     end else begin
-                        comb_result = sm3_compress_step(vd_old_data_i, vs2_data_i,
-                                                        vs1_data_i[63:0], rcon_imm_i);
+                        for (int unsigned g = 0; g < EGW128_CNT; g = g + 1) begin
+                            comb_result[g*128 +: 128] = sm3_compress_step(
+                                vd_old_data_i[g*128 +: 128], vs2_data_i[g*128 +: 128],
+                                vs1_data_i[g*128 +: 64], rcon_imm_i);
+                        end
                     end
                 end
                 default: begin

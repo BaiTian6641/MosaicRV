@@ -4,7 +4,7 @@
 // Shared 2-Phase Split FP64 or Optional Trap)
 //
 // Architecture:
-//   * Parameterized `VPU_LANES = 1 | 2` (128b/cyc or 256b/cyc), `VLEN = 128`,
+//   * Parameterized `VPU_LANES = 1 | 2` (128b/cyc or 256b/cyc), `VLEN = 128 | 256 | 512`,
 //     `ELEN = 64`, `VEC_FP64_MODE = 1` (default 2-phase split) | `0` (trap).
 //   * High-Fmax Slim Integer SIMD (`SEW = 8 / 16 / 32 / 64`, `II = 1.00`):
 //       - Split 2-stage carry-segmented 128b ALU (EX1 16x8b KS adder -> EX2
@@ -42,7 +42,7 @@
 
 module mosaic_vpu_pipe128 #(
     parameter int unsigned VPU_LANES     = 1,    // 1 (128b/cyc) or 2 (256b/cyc)
-    parameter int unsigned VLEN          = 128,  // Architectural VLEN (128b)
+    parameter int unsigned VLEN          = 128,  // Architectural VLEN (128, 256, or 512)
     parameter int unsigned ELEN          = 64,   // Maximum element width (64b)
     parameter bit          INTERNAL_VRF  = 1'b1, // 1: reset-free 2R1W $mem_v2 VRF SRAM
     /* verilator lint_off UNUSEDPARAM */
@@ -51,7 +51,9 @@ module mosaic_vpu_pipe128 #(
     /* verilator lint_on UNUSEDPARAM */
     parameter int unsigned VEC_FP64_MODE = 1,    // 0: TRAP (zero FP64 HW); 1: SPLIT_2PHASE (1 shared FP64)
     parameter int unsigned DATA_W        = VPU_LANES * 128,
-    parameter int unsigned MASK_W        = VPU_LANES * 16
+    parameter int unsigned MASK_W        = VPU_LANES * 16,
+    parameter int unsigned VL_W          = $clog2(VLEN) + 1,
+    parameter int unsigned IDX_W         = $clog2(VLEN)
 ) (
     input  logic                clk_i,
     input  logic                rst_i,
@@ -70,9 +72,9 @@ module mosaic_vpu_pipe128 #(
     input  logic                req_vma_i,         // mask agnostic (1 -> all-ones)
     input  logic [1:0]          req_vxrm_i,        // fixed-point rounding mode (0:rnu,1:rne,2:rdn,3:rod)
     input  logic [2:0]          req_frm_i,         // FP rounding mode (0:RNE..4:RMM)
-    input  logic [7:0]          req_vl_i,          // vector length (elements)
-    input  logic [6:0]          req_vstart_i,      // start element index
-    input  logic [6:0]          req_elem_base_i,   // starting logical element index of lane 0
+    input  logic [VL_W-1:0]     req_vl_i,          // vector length (elements, up to VLEN)
+    input  logic [IDX_W-1:0]    req_vstart_i,      // start element index (0..VLEN-1)
+    input  logic [IDX_W-1:0]    req_elem_base_i,   // starting logical element index of lane 0
     input  logic                req_mask_en_i,     // 1: masked execution using mask bits
     input  logic                req_use_vrf_i,     // 1: read/write internal 2R1W VRF SRAM (when INTERNAL_VRF=1)
     input  logic [4:0]          req_vd_i,
@@ -115,13 +117,27 @@ module mosaic_vpu_pipe128 #(
     output logic [7:0]          o_fpu_latency_o
 );
 
+  localparam int unsigned DIFF_W = VL_W + 1; // Signed difference width (9/10/11 for VLEN=128/256/512)
+
+  generate
+    if (!((VPU_LANES == 1) || (VPU_LANES == 2))) begin : g_bad_lanes
+      $error("mosaic_vpu_pipe128: VPU_LANES must be 1 or 2");
+    end
+    if (!((VLEN == 128) || (VLEN == 256) || (VLEN == 512)) || (ELEN != 64)) begin : g_bad_vlen
+      $error("mosaic_vpu_pipe128: VLEN must be 128, 256, or 512 and ELEN must be 64");
+    end
+    if (!((VEC_FP64_MODE == 0) || (VEC_FP64_MODE == 1))) begin : g_bad_fp64_mode
+      $error("mosaic_vpu_pipe128: VEC_FP64_MODE must be 0 or 1");
+    end
+  endgenerate
+
 `ifndef SYNTHESIS
-  // Parameter sanity guards (elaboration time)
+  // Parameter sanity guards (simulation time)
   initial begin
     assert ((VPU_LANES == 1) || (VPU_LANES == 2))
       else $fatal(1, "mosaic_vpu_pipe128: VPU_LANES must be 1 or 2");
-    assert ((VLEN == 128) && (ELEN == 64))
-      else $fatal(1, "mosaic_vpu_pipe128: VLEN=128, ELEN=64 required");
+    assert (((VLEN == 128) || (VLEN == 256) || (VLEN == 512)) && (ELEN == 64))
+      else $fatal(1, "mosaic_vpu_pipe128: VLEN in {128,256,512}, ELEN=64 required");
     assert ((VEC_FP64_MODE == 0) || (VEC_FP64_MODE == 1))
       else $fatal(1, "mosaic_vpu_pipe128: VEC_FP64_MODE must be 0 or 1");
   end
@@ -1999,9 +2015,9 @@ module mosaic_vpu_pipe128 #(
     logic              vma;
     logic [1:0]        vxrm;
     logic [2:0]        frm;
-    logic [7:0]        vl;
-    logic [6:0]        vstart;
-    logic [6:0]        elem_base;
+    logic [VL_W-1:0]   vl;
+    logic [IDX_W-1:0]  vstart;
+    logic [IDX_W-1:0]  elem_base;
     logic              mask_en;
     logic              use_vrf;
     logic [4:0]        vd;
@@ -2022,9 +2038,9 @@ module mosaic_vpu_pipe128 #(
     logic              vma;
     logic [1:0]        vxrm;
     logic [2:0]        frm;
-    logic [7:0]        vl;
-    logic [6:0]        vstart;
-    logic [6:0]        elem_base;
+    logic [VL_W-1:0]   vl;
+    logic [IDX_W-1:0]  vstart;
+    logic [IDX_W-1:0]  elem_base;
     logic              mask_en;
     logic              use_vrf;
     logic [4:0]        vd;
@@ -2168,7 +2184,7 @@ module mosaic_vpu_pipe128 #(
 
     assign rf_req_needs_vd_c = op_needs_vd_src(req_is_fp_i, req_op_i) ||
                                (!req_is_wasm_i && ((req_mask_en_i && !req_vma_i) ||
-                                                   !req_vta_i || (req_vstart_i != 7'd0)));
+                                                   !req_vta_i || (req_vstart_i != '0)));
     assign rf_req_3src_vv_c  = (req_form_i == FORM_VV) && rf_req_needs_vd_c;
     assign rf_3src_vv_req_c  = rf_req_3src_vv_c;
     assign rf_launch_vrf_c   = req_valid_i && req_ready_noflush_c && req_use_vrf_i;
@@ -2401,7 +2417,11 @@ module mosaic_vpu_pipe128 #(
       if (rf_launch_r0_c) begin
         rf_meta_q.vl         <= req_vl_i;
         rf_meta_q.vstart     <= req_vstart_i;
+`ifdef MOSAIC_VLEN_MUTANT_PIPE_ELEM_TRUNC7
+        rf_meta_q.elem_base  <= IDX_W'(req_elem_base_i[6:0]);
+`else
         rf_meta_q.elem_base  <= req_elem_base_i;
+`endif
         rf_meta_q.vd         <= req_vd_i;
         rf_meta_q.vs2        <= req_vs2_i;
         rf_meta_q.tag        <= req_tag_i;
@@ -2522,7 +2542,11 @@ module mosaic_vpu_pipe128 #(
       eff_meta_c.frm       = req_frm_i;
       eff_meta_c.vl        = req_vl_i;
       eff_meta_c.vstart    = req_vstart_i;
+`ifdef MOSAIC_VLEN_MUTANT_PIPE_ELEM_TRUNC7
+      eff_meta_c.elem_base = IDX_W'(req_elem_base_i[6:0]);
+`else
       eff_meta_c.elem_base = req_elem_base_i;
+`endif
       eff_meta_c.mask_en   = req_mask_en_i;
       eff_meta_c.use_vrf   = 1'b0;
     end
@@ -2625,12 +2649,12 @@ module mosaic_vpu_pipe128 #(
   //     to 1.87 ns N45 / 10.46 ns Sky130HD.
   //   - Fix: Pre-decode from `req_*_i`, register in `rf_fp32_need_vd_q`, and 2:1-mux with low-FO `rf_valid_q`!
   always_comb begin : req_fp32_need_vd_comb
-    logic       is_32b_dst, has_pre, has_tail_undist, has_mask_undist;
-    logic [7:0] end_idx;
+    logic            is_32b_dst, has_pre, has_tail_undist, has_mask_undist;
+    logic [VL_W-1:0] end_idx;
     is_32b_dst         = (req_op_i == VFOP_WFMACCBF16) || (req_op_i == VFOP_WCVT_FF) ||
                          (req_fp_fmt_i == FP_FMT_S);
-    end_idx            = {1'b0, req_elem_base_i} + (is_32b_dst ? 8'(VPU_LANES * 4) : 8'(VPU_LANES * 8));
-    has_pre            = (req_vstart_i != 7'd0);
+    end_idx            = {1'b0, req_elem_base_i} + (is_32b_dst ? VL_W'(VPU_LANES * 4) : VL_W'(VPU_LANES * 8));
+    has_pre            = (req_vstart_i != '0);
     has_tail_undist    = (!req_vta_i) && (req_vl_i < end_idx);
     has_mask_undist    = req_mask_en_i && (!req_vma_i);
     req_fp32_need_vd_c = !req_is_wasm_i &&
@@ -2653,8 +2677,9 @@ module mosaic_vpu_pipe128 #(
   logic [5:0]        ex0_op_q;
   logic [1:0]        ex0_sew_q;
   logic              ex0_vta_q, ex0_vma_q, ex0_mask_en_q;
-  logic [7:0]        ex0_vl_q, ex0_tag_q;
-  logic [6:0]        ex0_vstart_q, ex0_elem_base_q;
+  logic [VL_W-1:0]   ex0_vl_q;
+  logic [7:0]        ex0_tag_q;
+  logic [IDX_W-1:0]  ex0_vstart_q, ex0_elem_base_q;
   logic [4:0]        ex0_vd_q;
 
   logic              ex1_valid_q;
@@ -2663,8 +2688,9 @@ module mosaic_vpu_pipe128 #(
   logic              ex1_op_is_merge_q;
   logic [1:0]        ex1_sew_q;
   logic              ex1_vta_q, ex1_vma_q, ex1_mask_en_q;
-  logic [7:0]        ex1_vl_q, ex1_tag_q;
-  logic [6:0]        ex1_vstart_q, ex1_elem_base_q;
+  logic [VL_W-1:0]   ex1_vl_q;
+  logic [7:0]        ex1_tag_q;
+  logic [IDX_W-1:0]  ex1_vstart_q, ex1_elem_base_q;
   logic [4:0]        ex1_vd_q;
 
   logic              ex2_valid_q;
@@ -3104,22 +3130,22 @@ module mosaic_vpu_pipe128 #(
     logic [11:0] ln_fp_pred_iss_c;
     logic [11:0] ln_fp_pred_q [7];
     always_comb begin : fp32_iss_pred_comb
-      logic [7:0]        eb_off, eb_beat;
-      logic signed [8:0] pre_diff, vl_diff;
-      logic [2:0]        pre_cnt, vl_rem;
-      logic [15:0]       v0_m;
-      logic              is_nar_v, bh_p;
+      logic [VL_W-1:0]        eb_off, eb_beat;
+      logic signed [DIFF_W-1:0] pre_diff, vl_diff;
+      logic [2:0]             pre_cnt, vl_rem;
+      logic [15:0]            v0_m;
+      logic                   is_nar_v, bh_p;
       bh_p     = ln_fp32_hold_sel_q[0] ^ LN_INV;
       is_nar_v = (fp32_iss_meta_c.op == VFOP_NCVT_FF);
-      // Fold LANE_ELEM_OFF + (beat_hi ? 4 : 0) into ONE constant offset (deletes 1 serial 7b adder!)
+      // Fold LANE_ELEM_OFF + (beat_hi ? 4 : 0) into ONE constant offset (deletes 1 serial adder!)
       eb_off   = (is_nar_v || fp32_iss_fmeta_c.dst_sew32)
-                 ? (bh_p ? (8'(LANE_ELEM_OFF_32) + 8'd4) : 8'(LANE_ELEM_OFF_32))
-                 : (bh_p ? (8'(LANE_ELEM_OFF_16) + 8'd4) : 8'(LANE_ELEM_OFF_16));
+                 ? (bh_p ? (VL_W'(LANE_ELEM_OFF_32) + VL_W'(4)) : VL_W'(LANE_ELEM_OFF_32))
+                 : (bh_p ? (VL_W'(LANE_ELEM_OFF_16) + VL_W'(4)) : VL_W'(LANE_ELEM_OFF_16));
       eb_beat  = {1'b0, fp32_iss_meta_c.elem_base} + eb_off;
       pre_diff = $signed({2'b00, fp32_iss_meta_c.vstart}) - $signed({1'b0, eb_beat});
       vl_diff  = $signed({1'b0,  fp32_iss_meta_c.vl})     - $signed({1'b0, eb_beat});
-      pre_cnt  = pre_diff[8] ? 3'd0 : ((|pre_diff[7:2]) ? 3'd4 : {1'b0, pre_diff[1:0]});
-      vl_rem   = vl_diff[8]  ? 3'd0 : ((|vl_diff[7:2])  ? 3'd4 : {1'b0, vl_diff[1:0]});
+      pre_cnt  = pre_diff[DIFF_W-1] ? 3'd0 : ((|pre_diff[DIFF_W-2:2]) ? 3'd4 : {1'b0, pre_diff[1:0]});
+      vl_rem   = vl_diff[DIFF_W-1]  ? 3'd0 : ((|vl_diff[DIFF_W-2:2])  ? 3'd4 : {1'b0, vl_diff[1:0]});
       v0_m     = fp32_iss_mask_c[ln*16 +: 16];
       ln_fp_pred_iss_c = 12'd0;
       for (int fe = 0; fe < 4; fe++) begin
@@ -3834,10 +3860,10 @@ module mosaic_vpu_pipe128 #(
     );
 
     always_comb begin : ln_ex2_comb
-      logic [127:0]      mul_res_v, swsh_res_v, non_mul_v;
-      logic [6:0]        ebase_v;
-      logic signed [8:0] pre_diff_v, vl_diff_v;
-      logic [4:0]        pre_cnt_v, vl_rem_v;
+      logic [127:0]             mul_res_v, swsh_res_v, non_mul_v;
+      logic [VL_W-1:0]          ebase_v;
+      logic signed [DIFF_W-1:0] pre_diff_v, vl_diff_v;
+      logic [4:0]               pre_cnt_v, vl_rem_v;
       logic [1:0]        bt0, sew0;
       logic              is_dot0, is_mul_hi0;
 
@@ -4038,16 +4064,16 @@ module mosaic_vpu_pipe128 #(
       ln_ex2_mask_next_c     = ln_alu_p2_c.mask;
 
       unique case (ex1_sew_q)
-        2'd0: ebase_v = ex1_elem_base_q + 7'(LANE_ELEM_OFF_8);
-        2'd1: ebase_v = ex1_elem_base_q + 7'(LANE_ELEM_OFF_16);
-        2'd2: ebase_v = ex1_elem_base_q + 7'(LANE_ELEM_OFF_32);
-        2'd3: ebase_v = ex1_elem_base_q + 7'(LANE_ELEM_OFF_64);
+        2'd0: ebase_v = {1'b0, ex1_elem_base_q} + VL_W'(LANE_ELEM_OFF_8);
+        2'd1: ebase_v = {1'b0, ex1_elem_base_q} + VL_W'(LANE_ELEM_OFF_16);
+        2'd2: ebase_v = {1'b0, ex1_elem_base_q} + VL_W'(LANE_ELEM_OFF_32);
+        2'd3: ebase_v = {1'b0, ex1_elem_base_q} + VL_W'(LANE_ELEM_OFF_64);
       endcase
       // Pre-compute EX3 vstart/vl boundary predicates via 2 subtractors + 5b thermometer decode (-1.5 kGE/lane!)
-      pre_diff_v = $signed({2'b00, ex1_vstart_q}) - $signed({2'b00, ebase_v});
-      vl_diff_v  = $signed({1'b0,  ex1_vl_q})     - $signed({2'b00, ebase_v});
-      pre_cnt_v  = pre_diff_v[8] ? 5'd0 : ((|pre_diff_v[7:4]) ? 5'd16 : {1'b0, pre_diff_v[3:0]});
-      vl_rem_v   = vl_diff_v[8]  ? 5'd0 : ((|vl_diff_v[7:4])  ? 5'd16 : {1'b0, vl_diff_v[3:0]});
+      pre_diff_v = $signed({2'b00, ex1_vstart_q}) - $signed({1'b0, ebase_v});
+      vl_diff_v  = $signed({1'b0,  ex1_vl_q})     - $signed({1'b0, ebase_v});
+      pre_cnt_v  = pre_diff_v[DIFF_W-1] ? 5'd0 : ((|pre_diff_v[DIFF_W-2:4]) ? 5'd16 : {1'b0, pre_diff_v[3:0]});
+      vl_rem_v   = vl_diff_v[DIFF_W-1]  ? 5'd0 : ((|vl_diff_v[DIFF_W-2:4])  ? 5'd16 : {1'b0, vl_diff_v[3:0]});
       for (int e = 0; e < 16; e++) begin
         ln_ex2_pre_c[e] = (5'(e) < pre_cnt_v);
         ln_ex2_tl_c[e]  = (5'(e) >= vl_rem_v);
@@ -6161,7 +6187,7 @@ module mosaic_vpu_pipe128 #(
       logic              ln_sel, v0_b, old_mb, pre_vs, in_tl, m_off, is_act, cmp_bit, m_val;
       logic [2:0]        el_loc;
       logic [3:0]        elem_p;
-      logic [7:0]        g_idx;
+      logic [VL_W-1:0]   g_idx;
       logic [63:0]       old_e, el_d;
 
       // Pack elements in-place inside `sh_hold_vd_old_q` (deletes duplicate `aux_acc_data_q` -> -128/-256 FFs!)
@@ -6187,7 +6213,7 @@ module mosaic_vpu_pipe128 #(
 
       ln_old_m = (VPU_LANES == 2 && ln_sel) ? sh_hold_vd_old_q[DATA_W-128 +: 8] : sh_hold_vd_old_q[7:0];
       v0_m     = (VPU_LANES == 2 && ln_sel) ? sh_hold_mask_q[MASK_W-1 -: 16]    : sh_hold_mask_q[15:0];
-      g_idx    = {1'b0, sh_hold_meta_q.elem_base} + {4'd0, elem_p};
+      g_idx    = {1'b0, sh_hold_meta_q.elem_base} + VL_W'(elem_p);
 
       unique case (el_loc)
         3'd0: begin v0_b = v0_m[0]; old_mb = ln_old_m[0]; end
@@ -7324,7 +7350,7 @@ module mosaic_vpu_pipe128 #(
       /* verilator lint_on UNUSEDSIGNAL */
       logic              ln_sel, v0_b, old_mb, pre_vs, in_tl, m_off, is_act, cmp_bit, m_val;
       logic [2:0]        el_loc;
-      logic [7:0]        g_idx;
+      logic [VL_W-1:0]   g_idx;
       logic [31:0]       old_e, el_d;
 
       // Pack elements in-place inside `sh_hold_vd_old_q` (deletes duplicate `a32_acc_data_q` -> -128/-256 FFs!)
@@ -7345,7 +7371,7 @@ module mosaic_vpu_pipe128 #(
 
       ln_old = (VPU_LANES == 2 && ln_sel) ? sh_hold_vd_old_q[DATA_W-1 -: 128] : sh_hold_vd_old_q[127:0];
       v0_m   = (VPU_LANES == 2 && ln_sel) ? sh_hold_mask_q[MASK_W-1 -: 16]    : sh_hold_mask_q[15:0];
-      g_idx  = {1'b0, sh_hold_meta_q.elem_base} + {4'd0, a32_elem_q};
+      g_idx  = {1'b0, sh_hold_meta_q.elem_base} + VL_W'(a32_elem_q);
 
       unique case (el_loc)
         3'd0: begin v0_b = v0_m[0]; old_mb = ln_old[0]; end

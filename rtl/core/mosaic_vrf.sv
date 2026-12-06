@@ -151,7 +151,12 @@ module mosaic_vrf #(
     parameter int unsigned RD_PORTS   = 2,
     parameter int unsigned WR_PORTS   = 1,
     parameter int unsigned RD_LATENCY = 1,
-    parameter bit          ICG_EN     = 1'b1
+    parameter bit          ICG_EN     = 1'b1,
+    parameter int unsigned VL_W       = $clog2(VLEN) + 1,
+    parameter int unsigned IDX_W      = $clog2(VLEN),
+    parameter int unsigned ROW_W      = (((VREGS * VLEN) / (BANKS * BANK_W)) > 1)
+                                          ? $clog2((VREGS * VLEN) / (BANKS * BANK_W)) : 1,
+    parameter int unsigned BANK_IDX_W = (BANKS > 1) ? $clog2(BANKS) : 1
 ) (
     input  logic                        clk_i,
     input  logic                        rst_i,
@@ -167,7 +172,7 @@ module mosaic_vrf #(
     // ------------------------------------------------------------- read slots
     input  logic [LANES_MAX-1:0]        rd_valid_i,
     input  logic [LANES_MAX*5-1:0]      rd_base_i,
-    input  logic [LANES_MAX*7-1:0]      rd_elem_i,
+    input  logic [LANES_MAX*IDX_W-1:0]  rd_elem_i,
     input  logic [LANES_MAX*3-1:0]      rd_sew_i,
     input  logic [LANES_MAX*4-1:0]      rd_lmul_i,
     input  logic [LANES_MAX*16-1:0]     rd_tag_i,
@@ -180,7 +185,7 @@ module mosaic_vrf #(
     // ------------------------------------------------------------ write slots
     input  logic [LANES_MAX-1:0]        wr_valid_i,
     input  logic [LANES_MAX*5-1:0]      wr_base_i,
-    input  logic [LANES_MAX*7-1:0]      wr_elem_i,
+    input  logic [LANES_MAX*IDX_W-1:0]  wr_elem_i,
     input  logic [LANES_MAX*3-1:0]      wr_sew_i,
     input  logic [LANES_MAX*4-1:0]      wr_lmul_i,
     input  logic [LANES_MAX*ELEN-1:0]   wr_data_i,
@@ -189,17 +194,17 @@ module mosaic_vrf #(
     // ---------------------------------------------------------- mapping query
     input  logic                        q_valid_i,
     input  logic [4:0]                  q_base_i,
-    input  logic [6:0]                  q_elem_i,
+    input  logic [IDX_W-1:0]            q_elem_i,
     input  logic [2:0]                  q_sew_i,
     input  logic [3:0]                  q_lmul_i,
     output logic                        o_q_valid_o,
     output logic [4:0]                  o_q_phys_reg_o,
-    output logic [1:0]                  o_q_row_o,
-    output logic [6:0]                  o_q_lo_bit_o,
-    output logic [7:0]                  o_q_hi_bit_o,
+    output logic [ROW_W-1:0]            o_q_row_o,
+    output logic [IDX_W-1:0]            o_q_lo_bit_o,
+    output logic [VL_W-1:0]             o_q_hi_bit_o,
     output logic [1:0]                  o_q_nbanks_o,
-    output logic [4:0]                  o_q_bank0_o,
-    output logic [4:0]                  o_q_bank1_o,
+    output logic [BANK_IDX_W-1:0]       o_q_bank0_o,
+    output logic [BANK_IDX_W-1:0]       o_q_bank1_o,
 
     // ---------------------------------------------------------------- status
     output logic [31:0]                 o_rd_gnt_ctr,
@@ -227,17 +232,28 @@ module mosaic_vrf #(
 );
 
   // ------------------------------------------------------------- localparams
-  localparam int unsigned WORDS_PER_REG      = VLEN / BANK_W;              // 4
-  localparam int unsigned REGS_PER_ROW       = BANKS / WORDS_PER_REG;      // 8
-  localparam int unsigned ROWS               = VREGS / REGS_PER_ROW;       // 4
-  localparam int unsigned BANK_W_LOG2        = $clog2(BANK_W);             // 5
-  localparam int unsigned VLEN_LOG2          = $clog2(VLEN);               // 7
-  localparam int unsigned WORDS_PER_REG_LOG2 = $clog2(WORDS_PER_REG);      // 2
-  localparam int unsigned REGS_PER_ROW_LOG2  = $clog2(REGS_PER_ROW);       // 3
+  localparam int unsigned WORDS_PER_REG      = VLEN / BANK_W;
+  localparam int unsigned REGS_PER_ROW       = BANKS / WORDS_PER_REG;
+  localparam int unsigned ROWS               = VREGS / REGS_PER_ROW;
+  localparam int unsigned BANK_W_LOG2        = $clog2(BANK_W);
+  localparam int unsigned VLEN_LOG2          = $clog2(VLEN);
+  localparam int unsigned WORDS_PER_REG_LOG2 = $clog2(WORDS_PER_REG);
+  localparam int unsigned REGS_PER_ROW_LOG2  = $clog2(REGS_PER_ROW);
   localparam int unsigned LAT_MAX            = RD_LATENCY + 1;             // one spare stage for the control
   localparam int unsigned HZ_DEPTH           = LANES_MAX * LAT_MAX;
 
   localparam logic [ROWS-1:0] ROW_ONE = ROWS'(1);
+
+  generate
+    if (!((VLEN == 128) || (VLEN == 256) || (VLEN == 512)) || (ELEN != 64)) begin : g_bad_vlen_elen
+`ifndef YOSYS
+      $error("mosaic_vrf: unsupported VLEN=%0d ELEN=%0d (require VLEN in {128,256,512}, ELEN=64)",
+             VLEN, ELEN);
+`else
+      mosaic_vrf_bad_vlen_or_elen u_bad_param();
+`endif
+    end
+  endgenerate
 
   // ---------------------------------------------------------------- storage
   // Not reset: reset cost is control state, not ROWS x BANKS x BANK_W of
@@ -265,21 +281,21 @@ module mosaic_vrf #(
   int unsigned hz_hi   [HZ_DEPTH];
 
   // --------------------------------------------------------- pipeline stages
-  logic [LANES_MAX-1:0]      st_valid [LAT_MAX];
-  logic [LANES_MAX*16-1:0]   st_tag   [LAT_MAX];
-  logic [LANES_MAX*ELEN-1:0] st_data  [LAT_MAX];
-  logic [LANES_MAX*5-1:0]    st_phys  [LAT_MAX];
-  logic [LANES_MAX*7-1:0]    st_lo    [LAT_MAX];
-  logic [LANES_MAX*8-1:0]    st_hi    [LAT_MAX];
+  logic [LANES_MAX-1:0]       st_valid [LAT_MAX];
+  logic [LANES_MAX*16-1:0]    st_tag   [LAT_MAX];
+  logic [LANES_MAX*ELEN-1:0]  st_data  [LAT_MAX];
+  logic [LANES_MAX*5-1:0]     st_phys  [LAT_MAX];
+  logic [LANES_MAX*IDX_W-1:0] st_lo    [LAT_MAX];
+  logic [LANES_MAX*VL_W-1:0]  st_hi    [LAT_MAX];
 
   // Stage 0's next value, computed combinationally so the sequential process is
   // free of blocking assignments.
-  logic [LANES_MAX-1:0]      st0_valid;
-  logic [LANES_MAX*16-1:0]   st0_tag;
-  logic [LANES_MAX*ELEN-1:0] st0_data;
-  logic [LANES_MAX*5-1:0]    st0_phys;
-  logic [LANES_MAX*7-1:0]    st0_lo;
-  logic [LANES_MAX*8-1:0]    st0_hi;
+  logic [LANES_MAX-1:0]       st0_valid;
+  logic [LANES_MAX*16-1:0]    st0_tag;
+  logic [LANES_MAX*ELEN-1:0]  st0_data;
+  logic [LANES_MAX*5-1:0]     st0_phys;
+  logic [LANES_MAX*IDX_W-1:0] st0_lo;
+  logic [LANES_MAX*VL_W-1:0]  st0_hi;
 
   // ------------------------------------------------------------ counter deltas
   logic [31:0] rd_gnt_d, rd_conf_d, rd_bad_d, wr_gnt_d, wr_conf_d, wr_hz_d, wr_bad_d;
@@ -317,32 +333,33 @@ module mosaic_vrf #(
   // ------------------------------------------------------------- helpers
   // The physical bank a bit of a register lives in: a modulo/quotient decode,
   // not a field split (see the header).
-  function automatic logic [4:0] bank_of(input logic [4:0] regs, input logic [6:0] bit_idx);
+  function automatic logic [BANK_IDX_W-1:0] bank_of(input logic [4:0] regs,
+                                                    input logic [IDX_W-1:0] bit_idx);
     int unsigned r, b;
     begin
       r = int'(regs);
       b = int'(bit_idx);
-      bank_of = 5'(((r & (REGS_PER_ROW - 1)) << WORDS_PER_REG_LOG2) + (b >> BANK_W_LOG2));
+      bank_of = BANK_IDX_W'(((r & (REGS_PER_ROW - 1)) << WORDS_PER_REG_LOG2) + (b >> BANK_W_LOG2));
     end
   endfunction
 
-  function automatic logic [1:0] row_of(input logic [4:0] regs);
+  function automatic logic [ROW_W-1:0] row_of(input logic [4:0] regs);
     int unsigned r;
     begin
       r = int'(regs);
 `ifdef MOSAIC_VRF_MUTANT_LOSE_ELEMENT
-      // NEGATIVE CONTROL: the top row bit is dropped, so the four rows collapse
-      // to two and registers 16-31 alias 0-15.
-      row_of = 2'((r >> REGS_PER_ROW_LOG2) & ((ROWS >> 1) - 1));
+      // NEGATIVE CONTROL: the top row bit is dropped, so the rows collapse
+      // to half and upper registers alias lower ones.
+      row_of = ROW_W'((r >> REGS_PER_ROW_LOG2) & ((ROWS >> 1) - 1));
 `else
-      row_of = 2'(r >> REGS_PER_ROW_LOG2);
+      row_of = ROW_W'(r >> REGS_PER_ROW_LOG2);
 `endif
     end
   endfunction
 
   // Resolve one (register, element, SEW, LMUL) demand. Pure: the lane quota does
   // not appear, which is the property the case measures.
-  function automatic mosaic_vrf_addr_t resolve(input logic [4:0] base, input logic [6:0] elem,
+  function automatic mosaic_vrf_addr_t resolve(input logic [4:0] base, input logic [IDX_W-1:0] elem,
                                                input logic [2:0] sew_l,
                                                input logic signed [3:0] lmul);
     mosaic_vrf_addr_t a;
@@ -368,10 +385,10 @@ module mosaic_vrf #(
       a.row    = int'(row_of(5'(phys)));
       a.lo     = bit_in;
       a.hi     = bit_in + sew;
-      a.bank0  = int'(bank_of(5'(phys), 7'(bit_in)));
+      a.bank0  = int'(bank_of(5'(phys), IDX_W'(bit_in)));
       if (sew > int'(BANK_W)) begin
         a.nbanks = 2;
-        a.bank1  = int'(bank_of(5'(phys), 7'(bit_in + int'(BANK_W))));
+        a.bank1  = int'(bank_of(5'(phys), IDX_W'(bit_in + int'(BANK_W))));
       end else begin
         a.nbanks = 1;
         a.bank1  = a.bank0;
@@ -386,9 +403,12 @@ module mosaic_vrf #(
 
   // The element's SEW bits out of the bank word(s) it occupies, right-justified
   // with the bits above SEW cleared.
-  function automatic logic [ELEN-1:0] extract(input logic [1:0] row, input logic [6:0] lo,
-                                              input logic [6:0] sew, input logic [1:0] nbanks,
-                                              input logic [4:0] bank0, input logic [4:0] bank1);
+  function automatic logic [ELEN-1:0] extract(input logic [ROW_W-1:0] row,
+                                              input logic [IDX_W-1:0] lo,
+                                              input logic [6:0] sew,
+                                              input logic [1:0] nbanks,
+                                              input logic [BANK_IDX_W-1:0] bank0,
+                                              input logic [BANK_IDX_W-1:0] bank1);
     logic [ELEN-1:0]   data;
     logic [BANK_W-1:0] w0, w1;
     int off;
@@ -434,16 +454,16 @@ module mosaic_vrf #(
 
     // ---- resolve read demands ------------------------------------------
     for (int s = 0; s < LANES_MAX; s++) begin
-      rd_ad[s] = resolve(rd_base_i[s*5 +: 5], rd_elem_i[s*7 +: 7], rd_sew_i[s*3 +: 3],
+      rd_ad[s] = resolve(rd_base_i[s*5 +: 5], rd_elem_i[s*IDX_W +: IDX_W], rd_sew_i[s*3 +: 3],
                          rd_lmul_i[s*4 +: 4]);
 `ifdef MOSAIC_VRF_MUTANT_LANE_PERMUTE
       // NEGATIVE CONTROL: the physical register is offset by the runtime lane
       // quota, so a change of lane count permutes and aliases elements.
       rd_ad[s].phys  = (rd_ad[s].phys + int'(lane_eff)) & (int'(VREGS) - 1);
       rd_ad[s].row   = int'(row_of(5'(rd_ad[s].phys)));
-      rd_ad[s].bank0 = int'(bank_of(5'(rd_ad[s].phys), 7'(rd_ad[s].lo)));
+      rd_ad[s].bank0 = int'(bank_of(5'(rd_ad[s].phys), IDX_W'(rd_ad[s].lo)));
       if (rd_ad[s].nbanks == 2) begin
-        rd_ad[s].bank1 = int'(bank_of(5'(rd_ad[s].phys), 7'(rd_ad[s].lo + int'(BANK_W))));
+        rd_ad[s].bank1 = int'(bank_of(5'(rd_ad[s].phys), IDX_W'(rd_ad[s].lo + int'(BANK_W))));
       end
 `endif
     end
@@ -503,8 +523,8 @@ module mosaic_vrf #(
           if (st_valid[k][s]) begin
             hz_val[LANES_MAX + k*LANES_MAX + s]  = 1'b1;
             hz_phys[LANES_MAX + k*LANES_MAX + s] = int'(st_phys[k][s*5 +: 5]);
-            hz_lo[LANES_MAX + k*LANES_MAX + s]   = int'(st_lo[k][s*7 +: 7]);
-            hz_hi[LANES_MAX + k*LANES_MAX + s]   = int'(st_hi[k][s*8 +: 8]);
+            hz_lo[LANES_MAX + k*LANES_MAX + s]   = int'(st_lo[k][s*IDX_W +: IDX_W]);
+            hz_hi[LANES_MAX + k*LANES_MAX + s]   = int'(st_hi[k][s*VL_W +: VL_W]);
           end
         end
       end
@@ -512,14 +532,14 @@ module mosaic_vrf #(
 
     // ---- resolve write demands -----------------------------------------
     for (int s = 0; s < LANES_MAX; s++) begin
-      wr_ad[s] = resolve(wr_base_i[s*5 +: 5], wr_elem_i[s*7 +: 7], wr_sew_i[s*3 +: 3],
+      wr_ad[s] = resolve(wr_base_i[s*5 +: 5], wr_elem_i[s*IDX_W +: IDX_W], wr_sew_i[s*3 +: 3],
                          wr_lmul_i[s*4 +: 4]);
 `ifdef MOSAIC_VRF_MUTANT_LANE_PERMUTE
       wr_ad[s].phys  = (wr_ad[s].phys + int'(lane_eff)) & (int'(VREGS) - 1);
       wr_ad[s].row   = int'(row_of(5'(wr_ad[s].phys)));
-      wr_ad[s].bank0 = int'(bank_of(5'(wr_ad[s].phys), 7'(wr_ad[s].lo)));
+      wr_ad[s].bank0 = int'(bank_of(5'(wr_ad[s].phys), IDX_W'(wr_ad[s].lo)));
       if (wr_ad[s].nbanks == 2) begin
-        wr_ad[s].bank1 = int'(bank_of(5'(wr_ad[s].phys), 7'(wr_ad[s].lo + int'(BANK_W))));
+        wr_ad[s].bank1 = int'(bank_of(5'(wr_ad[s].phys), IDX_W'(wr_ad[s].lo + int'(BANK_W))));
       end
 `endif
     end
@@ -584,19 +604,19 @@ module mosaic_vrf #(
 `ifdef MOSAIC_VRF_MUTANT_LANE_PERMUTE
     q_ad.phys  = (q_ad.phys + int'(lane_eff)) & (int'(VREGS) - 1);
     q_ad.row   = int'(row_of(5'(q_ad.phys)));
-    q_ad.bank0 = int'(bank_of(5'(q_ad.phys), 7'(q_ad.lo)));
+    q_ad.bank0 = int'(bank_of(5'(q_ad.phys), IDX_W'(q_ad.lo)));
     if (q_ad.nbanks == 2) begin
-      q_ad.bank1 = int'(bank_of(5'(q_ad.phys), 7'(q_ad.lo + int'(BANK_W))));
+      q_ad.bank1 = int'(bank_of(5'(q_ad.phys), IDX_W'(q_ad.lo + int'(BANK_W))));
     end
 `endif
     o_q_valid_o    = q_valid_i && q_ad.ok;
     o_q_phys_reg_o = 5'(q_ad.phys);
-    o_q_row_o      = 2'(q_ad.row);
-    o_q_lo_bit_o   = 7'(q_ad.lo);
-    o_q_hi_bit_o   = 8'(q_ad.hi);
+    o_q_row_o      = ROW_W'(q_ad.row);
+    o_q_lo_bit_o   = IDX_W'(q_ad.lo);
+    o_q_hi_bit_o   = VL_W'(q_ad.hi);
     o_q_nbanks_o   = 2'(q_ad.nbanks);
-    o_q_bank0_o    = 5'(q_ad.bank0);
-    o_q_bank1_o    = 5'(q_ad.bank1);
+    o_q_bank0_o    = BANK_IDX_W'(q_ad.bank0);
+    o_q_bank1_o    = BANK_IDX_W'(q_ad.bank1);
   end
 
   // ------------------------------------------------- stage 0 of the pipeline
@@ -611,12 +631,12 @@ module mosaic_vrf #(
       if (rd_gnt_c[s]) begin
         st0_valid[s]             = 1'b1;
         st0_tag[s*16 +: 16]      = rd_tag_i[s*16 +: 16];
-        st0_data[s*ELEN +: ELEN] = extract(2'(rd_ad[s].row), 7'(rd_ad[s].lo),
+        st0_data[s*ELEN +: ELEN] = extract(ROW_W'(rd_ad[s].row), IDX_W'(rd_ad[s].lo),
                                            7'(rd_ad[s].hi - rd_ad[s].lo), 2'(rd_ad[s].nbanks),
-                                           5'(rd_ad[s].bank0), 5'(rd_ad[s].bank1));
-        st0_phys[s*5 +: 5]       = 5'(rd_ad[s].phys);
-        st0_lo[s*7 +: 7]         = 7'(rd_ad[s].lo);
-        st0_hi[s*8 +: 8]         = 8'(rd_ad[s].hi);
+                                           BANK_IDX_W'(rd_ad[s].bank0), BANK_IDX_W'(rd_ad[s].bank1));
+        st0_phys[s*5 +: 5]           = 5'(rd_ad[s].phys);
+        st0_lo[s*IDX_W +: IDX_W]     = IDX_W'(rd_ad[s].lo);
+        st0_hi[s*VL_W +: VL_W]       = VL_W'(rd_ad[s].hi);
       end
     end
   end

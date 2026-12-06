@@ -170,7 +170,9 @@ module mosaic_vec_desc #(
     parameter int unsigned ROB_INDEX_W = 6,
     parameter int unsigned ROB_GEN_W   = 7,
     parameter int unsigned UOP_INDEX_W = 3,
-    parameter int unsigned PACKETS = 1
+    parameter int unsigned PACKETS = 1,
+    parameter int unsigned VL_W  = $clog2(VLEN) + 1,
+    parameter int unsigned IDX_W = $clog2(VLEN)
 ) (
     input  logic                       clk_i,
     input  logic                       rst_i,
@@ -211,8 +213,8 @@ module mosaic_vec_desc #(
     output logic signed [3:0]          o_lmul_exp_o,
     output logic signed [3:0]          o_emul_src_exp_o,
     output logic signed [3:0]          o_emul_dst_exp_o,
-    output logic [7:0]                 o_elem_count_o,
-    output logic [7:0]                 o_vlen_o,
+    output logic [VL_W-1:0]            o_elem_count_o,
+    output logic [VL_W-1:0]            o_vlen_o,
     output logic [7:0]                 o_vlenb_o,
     output logic [3:0]                 o_lane_count_o,
     output logic [7:0]                 o_class_count_o,
@@ -221,8 +223,8 @@ module mosaic_vec_desc #(
     input  logic                       alloc_valid_i,
     output logic                       alloc_ready_o,
     input  logic [63:0]                alloc_vtype_i,
-    input  logic [7:0]                 alloc_vl_i,
-    input  logic [6:0]                 alloc_vstart_i,
+    input  logic [VL_W-1:0]            alloc_vl_i,
+    input  logic [IDX_W-1:0]           alloc_vstart_i,
     input  logic [4:0]                 alloc_vd_i,
     input  logic [3:0]                 alloc_mask_ver_i,
     input  logic [ROB_INDEX_W-1:0]     alloc_rob_index_i,
@@ -231,11 +233,11 @@ module mosaic_vec_desc #(
 
     // ---- element progress --------------------------------------------------
     input  logic [PACKETS-1:0]         elem_done_valid_i,
-    input  logic [PACKETS*7-1:0]       elem_done_index_i,
+    input  logic [PACKETS*IDX_W-1:0]   elem_done_index_i,
 
     // ---- fault progress ----------------------------------------------------
     input  logic                       fault_valid_i,
-    input  logic [6:0]                 fault_elem_i,
+    input  logic [IDX_W-1:0]           fault_elem_i,
     input  logic [3:0]                 fault_code_i,
     // A restart of the same macro (I-057) consumes the recorded fault and
     // re-executes from `vstart`, but keeps the element bitmap: this pulse
@@ -251,15 +253,15 @@ module mosaic_vec_desc #(
     output logic [ROB_GEN_W-1:0]       o_macro_rob_gen_o,
     output logic [UOP_INDEX_W-1:0]     o_macro_uop_index_o,
     output logic [63:0]                o_vtype_o,
-    output logic [7:0]                 o_vl_o,
-    output logic [6:0]                 o_vstart_o,
+    output logic [VL_W-1:0]            o_vl_o,
+    output logic [IDX_W-1:0]           o_vstart_o,
     output logic [4:0]                 o_vd_o,
     output logic [3:0]                 o_mask_ver_o,
     output logic [VLEN-1:0]            o_elem_bitmap_o,
-    output logic [7:0]                 o_prefix_o,
-    output logic [7:0]                 o_elems_done_ctr_o,
+    output logic [VL_W-1:0]            o_prefix_o,
+    output logic [VL_W-1:0]            o_elems_done_ctr_o,
     output logic                       o_fault_valid_o,
-    output logic [6:0]                 o_fault_elem_o,
+    output logic [IDX_W-1:0]           o_fault_elem_o,
     output logic [3:0]                 o_fault_code_o,
     output logic                       o_accepting_elems_o,
     output logic [7:0]                 o_rob_entries_used_o,
@@ -292,9 +294,21 @@ module mosaic_vec_desc #(
   localparam logic [4:0] VOP_VSPECIAL = 5'd17;  // vmv.x.s / vmv.s.x / scalar moves
   localparam logic [4:0] VOP_COUNT    = 5'd18;
 
-  // log2 of the widest element width. ELEN=64 gives 6, the exponent at which
+  // log2 of the widest element width and VLEN. ELEN=64 gives 6, the exponent at which
   // 'effective EMUL >= 1' and 'effective EEW <= ELEN' are expressed.
   localparam int unsigned ELEN_LOG2 = $clog2(ELEN);
+  localparam int unsigned VLEN_LOG2 = $clog2(VLEN);
+
+  generate
+    if (!((VLEN == 128) || (VLEN == 256) || (VLEN == 512)) || (ELEN != 64)) begin : g_bad_vlen_elen
+`ifndef YOSYS
+      $error("mosaic_vec_desc: unsupported VLEN=%0d ELEN=%0d (require VLEN in {128,256,512}, ELEN=64)",
+             VLEN, ELEN);
+`else
+      mosaic_vec_desc_bad_vlen_or_elen u_bad_param();
+`endif
+    end
+  endgenerate
 
   // Legality reason codes. 0 is OK; the rest name the *first* rule a
   // combination breaks, so an illegal combination has a definite cause.
@@ -356,7 +370,7 @@ module mosaic_vec_desc #(
   // ------------------------------------------------------------- results
   logic              cfg_legal_c;
   logic [3:0]        reason_c;
-  logic [7:0]        elem_count_c;
+  logic [VL_W-1:0]   elem_count_c;
 
   // --------------------------------------------------- descriptor state
   logic              valid_q;
@@ -364,15 +378,15 @@ module mosaic_vec_desc #(
   logic [ROB_GEN_W-1:0]   macro_rob_gen_q;
   logic [UOP_INDEX_W-1:0] macro_uop_index_q;
   logic [63:0]       vtype_q;
-  logic [7:0]        vl_q;
-  logic [6:0]        vstart_q;
+  logic [VL_W-1:0]   vl_q;
+  logic [IDX_W-1:0]  vstart_q;
   logic [4:0]        vd_q;
   logic [3:0]        mask_ver_q;
   logic [VLEN-1:0]   bitmap_q;
-  logic [7:0]        prefix_c;
-  logic [7:0]        done_ctr_q;
+  logic [VL_W-1:0]   prefix_c;
+  logic [VL_W-1:0]   done_ctr_q;
   logic              fault_valid_q;
-  logic [6:0]        fault_elem_q;
+  logic [IDX_W-1:0]  fault_elem_q;
   logic [3:0]        fault_code_q;
   logic [15:0]       alloc_ctr_q;
   logic [15:0]       release_ctr_q;
@@ -624,13 +638,15 @@ module mosaic_vec_desc #(
     src_emul_ok = (src_emul_e >= -5'sd3) && (src_emul_e <= 5'sd3);
 
     // Elements in the group: VLEN * 2^LMUL / 2^SEW = 2^(log2(VLEN)+lmul_e-sew_l).
-    // VLEN is a power of two by construction (128), so this is exact. The
-    // clamp keeps the value non-negative for an unsupported vtype; the driver
-    // only reads it on a legal configuration.
-    if ((5'sd7 + lmul_e5 - sew_l) >= 5'sd0) begin
-      elem_count_c = 8'd1 << (7 + lmul_e5 - sew_l);
-    end else begin
-      elem_count_c = 8'd0;
+    // VLEN is a power of two by construction ({128,256,512}), so this is exact.
+    begin : b_elem_count
+      logic signed [5:0] elem_sh_s;
+      elem_sh_s = $signed({2'b0, 4'(VLEN_LOG2)}) + $signed({lmul_e5[4], lmul_e5}) - $signed({sew_l[4], sew_l});
+      if ((elem_sh_s >= 6'sd0) && (elem_sh_s <= $signed({2'b0, 4'(VLEN_LOG2)}))) begin
+        elem_count_c = VL_W'(1) << elem_sh_s[3:0];
+      end else begin
+        elem_count_c = '0;
+      end
     end
   end
 
@@ -749,12 +765,12 @@ module mosaic_vec_desc #(
     o_emul_src_exp_o = src_emul_e[3:0];
     o_emul_dst_exp_o = dst_emul_e[3:0];
     o_elem_count_o  = elem_count_c;
-    o_vlen_o        = 8'(VLEN);
+    o_vlen_o        = VL_W'(VLEN);
 
 `ifdef MOSAIC_VEC_MUTANT_LANE_VLEN
     // NEGATIVE CONTROL: the runtime lane quota leaks into the architectural
     // VLEN. The lane count must only change throughput, never VLEN.
-    o_vlen_o = 8'(VLEN) + {4'b0, lane_count_i};
+    o_vlen_o = VL_W'(VLEN) + VL_W'(lane_count_i);
 `endif
 
     o_vlenb_o       = 8'(VLEN / 8);
@@ -768,10 +784,10 @@ module mosaic_vec_desc #(
   // population count: an element may complete out of order and still not be
   // restart-safe.
   always_comb begin
-    prefix_c = 8'd0;
+    prefix_c = '0;
     for (int unsigned i = 0; i < VLEN; i++) begin
-      if (bitmap_q[i] && (prefix_c == 8'(i))) begin
-        prefix_c = prefix_c + 8'd1;
+      if (bitmap_q[i] && (prefix_c == VL_W'(i))) begin
+        prefix_c = prefix_c + VL_W'(1);
       end
     end
   end
@@ -780,17 +796,17 @@ module mosaic_vec_desc #(
   // Accumulate the whole cycle before updating state so concurrent completions
   // cannot lose bitmap bits or counter increments. Repeated indices count once.
   logic [VLEN-1:0] done_bitmap_c;
-  logic [7:0]      done_count_c;
+  logic [VL_W-1:0] done_count_c;
   always_comb begin
     done_bitmap_c = '0;
-    done_count_c  = 8'd0;
+    done_count_c  = '0;
     for (int unsigned p = 0; p < PACKETS; p++) begin
       if (elem_done_valid_i[p] && valid_q && !fault_valid_q &&
-          (int'(elem_done_index_i[p*7 +: 7]) < VLEN)) begin
-        if (!bitmap_q[elem_done_index_i[p*7 +: 7]] &&
-            !done_bitmap_c[elem_done_index_i[p*7 +: 7]]) begin
-          done_bitmap_c[elem_done_index_i[p*7 +: 7]] = 1'b1;
-          done_count_c = done_count_c + 8'd1;
+          (int'(elem_done_index_i[p*IDX_W +: IDX_W]) < int'(VLEN))) begin
+        if (!bitmap_q[elem_done_index_i[p*IDX_W +: IDX_W]] &&
+            !done_bitmap_c[elem_done_index_i[p*IDX_W +: IDX_W]]) begin
+          done_bitmap_c[elem_done_index_i[p*IDX_W +: IDX_W]] = 1'b1;
+          done_count_c = done_count_c + VL_W'(1);
         end
       end
     end
@@ -808,14 +824,14 @@ module mosaic_vec_desc #(
       macro_rob_gen_q   <= '0;
       macro_uop_index_q <= '0;
       vtype_q          <= 64'd0;
-      vl_q             <= 8'd0;
-      vstart_q         <= 7'd0;
+      vl_q             <= '0;
+      vstart_q         <= '0;
       vd_q             <= 5'd0;
       mask_ver_q       <= 4'd0;
       bitmap_q         <= '0;
-      done_ctr_q       <= 8'd0;
+      done_ctr_q       <= '0;
       fault_valid_q    <= 1'b0;
-      fault_elem_q     <= 7'd0;
+      fault_elem_q     <= '0;
       fault_code_q     <= 4'd0;
       alloc_ctr_q      <= 16'd0;
       release_ctr_q    <= 16'd0;
@@ -823,7 +839,7 @@ module mosaic_vec_desc #(
       if (release_i) begin
         valid_q       <= 1'b0;
         bitmap_q      <= '0;
-        done_ctr_q    <= 8'd0;
+        done_ctr_q    <= '0;
         fault_valid_q <= 1'b0;
         release_ctr_q <= release_ctr_q + 16'd1;
       end
@@ -849,7 +865,7 @@ module mosaic_vec_desc #(
         // so the committed prefix survives into the re-execution.  A same-cycle
         // new fault takes precedence, which is why this is the `else`.
         fault_valid_q <= 1'b0;
-        fault_elem_q  <= 7'd0;
+        fault_elem_q  <= '0;
         fault_code_q  <= 4'd0;
       end
       if (alloc_valid_i && alloc_ready_o) begin
@@ -865,7 +881,7 @@ module mosaic_vec_desc #(
         vd_q              <= alloc_vd_i;
         mask_ver_q        <= alloc_mask_ver_i;
         bitmap_q          <= '0;
-        done_ctr_q        <= 8'd0;
+        done_ctr_q        <= '0;
         fault_valid_q     <= 1'b0;
         alloc_ctr_q       <= alloc_ctr_q + 16'd1;
       end

@@ -93,7 +93,9 @@ module mosaic_vec_chain #(
     parameter int unsigned GEN_W             = 7,
     parameter int unsigned GROUP_W           = 5,
     parameter int unsigned PACKETS           = 1,
-    parameter bit          CHAIN_DATA_BUF_EN = 1'b1
+    parameter bit          CHAIN_DATA_BUF_EN = 1'b1,
+    parameter int unsigned VL_W              = $clog2(VLEN) + 1,
+    parameter int unsigned IDX_W             = $clog2(VLEN)
 ) (
     input  logic                     clk_i,
     input  logic                     rst_i,
@@ -106,10 +108,10 @@ module mosaic_vec_chain #(
     output logic                     p_alloc_ready_o,
     input  logic [GEN_W-1:0]         p_gen_i,
     input  logic [GROUP_W-1:0]       p_vd_i,
-    input  logic [7:0]               p_vl_i,
+    input  logic [VL_W-1:0]          p_vl_i,
 
     input  logic [PACKETS-1:0]       p_wr_valid_i,
-    input  logic [PACKETS*7-1:0]     p_wr_index_i,
+    input  logic [PACKETS*IDX_W-1:0] p_wr_index_i,
     input  logic [PACKETS*ELEN-1:0]  p_wr_data_i,
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic [PACKETS*GEN_W-1:0] p_wr_gen_i,
@@ -117,22 +119,22 @@ module mosaic_vec_chain #(
     output logic [PACKETS-1:0]       p_wr_accept_o,
 
     input  logic                     p_fault_valid_i,
-    input  logic [6:0]               p_fault_elem_i,
+    input  logic [IDX_W-1:0]         p_fault_elem_i,
     input  logic                     p_cancel_i,
     input  logic                     p_done_i,
 
     // ---- validated element completion handed to the descriptor --------------
     output logic [PACKETS-1:0]       o_accept_valid_o,
-    output logic [PACKETS*7-1:0]     o_accept_index_o,
+    output logic [PACKETS*IDX_W-1:0] o_accept_index_o,
 
     // ---- consumer 0 (a younger macro reading the produced group) -----------
     input  logic                     c0_alloc_valid_i,
     output logic                     c0_alloc_ready_o,
     input  logic [GEN_W-1:0]         c0_gen_i,
     input  logic [GROUP_W-1:0]       c0_vs_i,
-    input  logic [7:0]               c0_vl_i,
+    input  logic [VL_W-1:0]          c0_vl_i,
     input  logic                     c0_req_valid_i,
-    input  logic [6:0]               c0_req_index_i,
+    input  logic [IDX_W-1:0]         c0_req_index_i,
     output logic                     c0_req_accept_o,
     output logic                     c0_rdy_o,
     output logic [ELEN-1:0]          c0_data_o,
@@ -143,9 +145,9 @@ module mosaic_vec_chain #(
     output logic                     c1_alloc_ready_o,
     input  logic [GEN_W-1:0]         c1_gen_i,
     input  logic [GROUP_W-1:0]       c1_vs_i,
-    input  logic [7:0]               c1_vl_i,
+    input  logic [VL_W-1:0]          c1_vl_i,
     input  logic                     c1_req_valid_i,
-    input  logic [6:0]               c1_req_index_i,
+    input  logic [IDX_W-1:0]         c1_req_index_i,
     output logic                     c1_req_accept_o,
     output logic                     c1_rdy_o,
     output logic [ELEN-1:0]          c1_data_o,
@@ -154,7 +156,7 @@ module mosaic_vec_chain #(
     // ---- WAR overwrite arbiter (a successor writer of the group) -----------
     input  logic                     war_valid_i,
     input  logic [GROUP_W-1:0]       war_vd_i,
-    input  logic [6:0]               war_elem_i,
+    input  logic [IDX_W-1:0]         war_elem_i,
     input  logic [ELEN-1:0]          war_data_i,
     output logic                     war_grant_o,
     output logic                     src_release_ok_o,
@@ -165,7 +167,7 @@ module mosaic_vec_chain #(
     output logic [GROUP_W-1:0]       o_vd_o,
     output logic                     o_done_o,
     output logic                     o_fault_o,
-    output logic [6:0]               o_fault_elem_o,
+    output logic [IDX_W-1:0]         o_fault_elem_o,
     output logic [VLEN-1:0]          o_ready_o,
 
     // ---- counters (the on/off comparison and coverage) ----------------------
@@ -175,14 +177,25 @@ module mosaic_vec_chain #(
     output logic [15:0]              o_stall_ctr_o
 );
 
+  generate
+    if (!((VLEN == 128) || (VLEN == 256) || (VLEN == 512)) || (ELEN != 64)) begin : g_bad_vlen_elen
+`ifndef YOSYS
+      $error("mosaic_vec_chain: unsupported VLEN=%0d ELEN=%0d (require VLEN in {128,256,512}, ELEN=64)",
+             VLEN, ELEN);
+`else
+      mosaic_vec_chain_bad_vlen_or_elen u_bad_param();
+`endif
+    end
+  endgenerate
+
   // ---------------------------------------------------------------- storage
   logic                valid_q;
   logic [GEN_W-1:0]    gen_q;
   logic [GROUP_W-1:0]  vd_q;
-  logic [7:0]          vl_q;
+  logic [VL_W-1:0]     vl_q;
   logic                done_q;
   logic                fault_q;
-  logic [6:0]          fault_elem_q;
+  logic [IDX_W-1:0]    fault_elem_q;
   logic [VLEN-1:0]     rdq_q;
 
   /* verilator lint_off UNUSEDSIGNAL */
@@ -209,11 +222,11 @@ module mosaic_vec_chain #(
 `ifndef MOSAIC_VEC_CHAIN_MUTANT_STALE_PACKET
           (p_wr_gen_i[p*GEN_W +: GEN_W] == gen_q) &&
 `endif
-          ({1'b0, p_wr_index_i[p*7 +: 7]} < vl_q) &&
-          (int'(p_wr_index_i[p*7 +: 7]) < VLEN)) begin
-        if (!packet_seen_c[p_wr_index_i[p*7 +: 7]]) begin
+          ({1'b0, p_wr_index_i[p*IDX_W +: IDX_W]} < vl_q) &&
+          (int'(p_wr_index_i[p*IDX_W +: IDX_W]) < int'(VLEN))) begin
+        if (!packet_seen_c[p_wr_index_i[p*IDX_W +: IDX_W]]) begin
           pkt_ok_c[p] = 1'b1;
-          packet_seen_c[p_wr_index_i[p*7 +: 7]] = 1'b1;
+          packet_seen_c[p_wr_index_i[p*IDX_W +: IDX_W]] = 1'b1;
         end
       end
       if (pkt_ok_c[p]) accept_count_c = accept_count_c + 16'd1;
@@ -235,7 +248,7 @@ module mosaic_vec_chain #(
       logic                c_valid_q [2];
       logic [GEN_W-1:0]    c_gen_q   [2];
       logic [GROUP_W-1:0]  c_vs_q    [2];
-      logic [7:0]          c_vl_q    [2];
+      logic [VL_W-1:0]     c_vl_q    [2];
       logic [VLEN-1:0]     c_read_q  [2];
       /* verilator lint_off UNUSEDSIGNAL */
       logic [15:0]         fwd_ctr_q;
@@ -292,8 +305,8 @@ module mosaic_vec_chain #(
 `ifdef MOSAIC_VEC_CHAIN_MUTANT_REORDER
       // NEGATIVE CONTROL: the forwarding path returns the neighbouring element, so
       // the element-order contract inside one macro is broken.
-      assign c0_data_o = buf_q[c0_req_index_i + 7'd1];
-      assign c1_data_o = buf_q[c1_req_index_i + 7'd1];
+      assign c0_data_o = buf_q[c0_req_index_i + IDX_W'(1)];
+      assign c1_data_o = buf_q[c1_req_index_i + IDX_W'(1)];
 `else
       assign c0_data_o = buf_q[c0_req_index_i];
       assign c1_data_o = buf_q[c1_req_index_i];
@@ -318,9 +331,9 @@ module mosaic_vec_chain #(
         c0_hold_any_c = 1'b0;
         c1_hold_any_c = 1'b0;
         for (int unsigned i = 0; i < VLEN; i++) begin
-          if (c_valid_q[0] && (c_vs_q[0] == vd_q) && (8'(i) < c_vl_q[0]) &&
+          if (c_valid_q[0] && (c_vs_q[0] == vd_q) && (VL_W'(i) < c_vl_q[0]) &&
               !c_read_q[0][i]) c0_hold_any_c = 1'b1;
-          if (c_valid_q[1] && (c_vs_q[1] == vd_q) && (8'(i) < c_vl_q[1]) &&
+          if (c_valid_q[1] && (c_vs_q[1] == vd_q) && (VL_W'(i) < c_vl_q[1]) &&
               !c_read_q[1][i]) c1_hold_any_c = 1'b1;
         end
       end
@@ -354,7 +367,7 @@ module mosaic_vec_chain #(
             c_valid_q[c] <= 1'b0;
             c_gen_q[c]   <= {GEN_W{1'b0}};
             c_vs_q[c]    <= {GROUP_W{1'b0}};
-            c_vl_q[c]    <= 8'd0;
+            c_vl_q[c]    <= '0;
             c_read_q[c]  <= {VLEN{1'b0}};
           end
           fwd_ctr_q   <= 16'd0;
@@ -362,7 +375,7 @@ module mosaic_vec_chain #(
         end else begin
           for (int unsigned p = 0; p < PACKETS; p++) begin
             if (pkt_ok_c[p]) begin
-              buf_q[p_wr_index_i[p*7 +: 7]] <= p_wr_data_i[p*ELEN +: ELEN];
+              buf_q[p_wr_index_i[p*IDX_W +: IDX_W]] <= p_wr_data_i[p*ELEN +: ELEN];
             end
           end
           if (war_go_c) begin
@@ -425,10 +438,10 @@ module mosaic_vec_chain #(
       valid_q      <= 1'b0;
       gen_q        <= {GEN_W{1'b0}};
       vd_q         <= {GROUP_W{1'b0}};
-      vl_q         <= 8'd0;
+      vl_q         <= '0;
       done_q       <= 1'b0;
       fault_q      <= 1'b0;
-      fault_elem_q <= 7'd0;
+      fault_elem_q <= '0;
       rdq_q        <= {VLEN{1'b0}};
       accept_ctr_q <= 16'd0;
       refuse_ctr_q <= 16'd0;
@@ -451,7 +464,7 @@ module mosaic_vec_chain #(
       // Distinct accepted packets update distinct readiness slots.
       for (int unsigned p = 0; p < PACKETS; p++) begin
         if (pkt_ok_c[p]) begin
-          rdq_q[p_wr_index_i[p*7 +: 7]] <= 1'b1;
+          rdq_q[p_wr_index_i[p*IDX_W +: IDX_W]] <= 1'b1;
         end
       end
 
@@ -469,7 +482,7 @@ module mosaic_vec_chain #(
         vl_q         <= p_vl_i;
         done_q       <= 1'b0;
         fault_q      <= 1'b0;
-        fault_elem_q <= 7'd0;
+        fault_elem_q <= '0;
         rdq_q        <= {VLEN{1'b0}};
       end
 

@@ -213,6 +213,27 @@ module mosaic_vec_cfg #(
   // vstart holds indices 0..VLEN-1, so it needs $clog2(VLEN) bits.
   localparam int unsigned VLEN_LOG2 = $clog2(VLEN);
   localparam int unsigned ELEN_LOG2 = $clog2(ELEN);
+  localparam int unsigned VL_W      = VLEN_LOG2 + 1;
+  localparam int unsigned IDX_W     = VLEN_LOG2;
+  localparam int unsigned VLENB     = VLEN / 8;
+
+`ifdef MOSAIC_VLEN_MUTANT_BAD_VLENB
+  // NEGATIVE CONTROL: hardcoded vlenb = 16 (breaks VLEN=256/512).
+  localparam logic [63:0] VLENB_VAL = 64'd16;
+`else
+  localparam logic [63:0] VLENB_VAL = 64'(VLENB);
+`endif
+
+  generate
+    if (!((VLEN == 128) || (VLEN == 256) || (VLEN == 512)) || (ELEN != 64)) begin : g_bad_vlen_elen
+`ifndef YOSYS
+      $error("mosaic_vec_cfg: unsupported VLEN=%0d ELEN=%0d (require VLEN in {128,256,512}, ELEN=64)",
+             VLEN, ELEN);
+`else
+      mosaic_vec_cfg_bad_vlen_or_elen u_bad_param();
+`endif
+    end
+  endgenerate
 
   // ------------------------------------------------------------- decode helpers
   function automatic int lmul_exp_of (input logic [2:0] vlmul);
@@ -271,15 +292,15 @@ module mosaic_vec_cfg #(
   // VLMAX = VLEN * LMUL / SEW = 2^(log2(VLEN) + lmul_exp - log2(SEW)), and
   // log2(SEW) = vsew + 3 for the spec-encoded field. Returns 0 for a vtype the
   // profile does not support, so callers get a defined value.
-  function automatic logic [7:0] vlmax_of (input logic [2:0] vsew,
-                                           input logic [2:0] vlmul);
+  function automatic logic [VL_W-1:0] vlmax_of (input logic [2:0] vsew,
+                                                input logic [2:0] vlmul);
     int exp;
     begin
       exp = int'(VLEN_LOG2) + lmul_exp_of(vlmul) - sew_log2_of(vsew);
-      if (!vsew_ok(vsew) || !vlmul_ok(vlmul) || (exp < 0) || (exp > 7)) begin
-        vlmax_of = 8'd0;
+      if (!vsew_ok(vsew) || !vlmul_ok(vlmul) || (exp < 0) || (exp > int'(VLEN_LOG2))) begin
+        vlmax_of = '0;
       end else begin
-        vlmax_of = 8'(1 << exp);
+        vlmax_of = VL_W'(1) << exp[3:0];
       end
     end
   endfunction
@@ -339,10 +360,10 @@ module mosaic_vec_cfg #(
   logic [2:0]  arg_vlmul;
   logic [7:0]  vtype_field;
   logic        supported;
-  logic [7:0]  new_vlmax;
-  logic [7:0]  cur_vlmax;
-  logic        old_valid;
-  logic [7:0]  old_vlmax;
+  logic [VL_W-1:0] new_vlmax;
+  logic [VL_W-1:0] cur_vlmax;
+  logic            old_valid;
+  logic [VL_W-1:0] old_vlmax;
   logic        special_x0x0;
   logic [63:0] avl;
   logic [63:0] vlmax64;
@@ -401,7 +422,7 @@ module mosaic_vec_cfg #(
     end else begin
       avl = vset_rs1_val_i;
     end
-    vlmax64 = {56'b0, new_vlmax};
+    vlmax64 = {{(64-VL_W){1'b0}}, new_vlmax};
 
     // ---- the previous configuration, for the x0/x0 reserved check -------
 `ifdef MOSAIC_VEC_MUTANT_VTYPE_LEGACY_75
@@ -455,6 +476,9 @@ module mosaic_vec_cfg #(
         // NEGATIVE CONTROL: the AVL is returned unclamped, so an AVL band above
         // VLMAX selects an illegal vl.
         vl_d = avl;
+`elsif MOSAIC_VLEN_MUTANT_VL_TRUNC8
+        // NEGATIVE CONTROL: 8-bit vl truncation breaks VL >= 256 at VLEN=256/512.
+        vl_d = {56'b0, ((avl < vlmax64) ? avl[7:0] : vlmax64[7:0])};
 `else
         vl_d = (avl < vlmax64) ? avl : vlmax64;
 `endif
@@ -486,13 +510,13 @@ module mosaic_vec_cfg #(
       CSR_VCSR:   csr_rdata_o = {61'b0, vxrm_q[1:0], vxsat_q[0]};
       CSR_VL:     csr_rdata_o = vl_q;
       CSR_VTYPE:  csr_rdata_o = vtype_q;
-      CSR_VLENB:  csr_rdata_o = 64'(VLEN / 8);
+      CSR_VLENB:  csr_rdata_o = VLENB_VAL;
       default:    csr_rdata_o = 64'd0;
     endcase
 
     if (csr_write_ok_c) begin
       case (csr_addr_i)
-        CSR_VSTART: vstart_d = {57'b0, csr_wdata_i[6:0]};
+        CSR_VSTART: vstart_d = {{(64-IDX_W){1'b0}}, csr_wdata_i[IDX_W-1:0]};
         CSR_VXSAT:  vxsat_d  = {63'b0, csr_wdata_i[0]};
         CSR_VXRM:   vxrm_d   = {62'b0, csr_wdata_i[1:0]};
         CSR_VCSR:   begin
@@ -542,10 +566,10 @@ module mosaic_vec_cfg #(
     o_vxrm_o   = vxrm_q;
     o_vxsat_o  = vxsat_q;
     o_vcsr_o   = {61'b0, vxrm_q[1:0], vxsat_q[0]};
-    o_vlenb_o  = 64'(VLEN / 8);
+    o_vlenb_o  = VLENB_VAL;
     o_vill_o   = vtype_q[63];
-    cur_vlmax  = old_valid ? old_vlmax : 8'd0;
-    o_vlmax_o  = {56'b0, cur_vlmax};
+    cur_vlmax  = old_valid ? old_vlmax : '0;
+    o_vlmax_o  = {{(64-VL_W){1'b0}}, cur_vlmax};
     o_cfg_gen_o = gen_q;
   end
 

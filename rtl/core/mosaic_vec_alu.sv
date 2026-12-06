@@ -153,9 +153,12 @@
 `resetall
 
 module mosaic_vec_alu #(
-    parameter int unsigned VLEN = 128,
-    parameter int unsigned ELEN = 64,
-    parameter int unsigned NFAM = 17
+    parameter int unsigned VLEN           = 128,
+    parameter int unsigned ELEN           = 64,
+    parameter int unsigned NFAM           = 17,
+    parameter bit          DIRECT_LANE_EN = 1'b1,
+    parameter int unsigned VL_W           = $clog2(VLEN) + 1,
+    parameter int unsigned IDX_W          = $clog2(VLEN)
 ) (
     input  logic                    clk_i,
     input  logic                    rst_i,
@@ -167,14 +170,15 @@ module mosaic_vec_alu #(
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic [63:0]             cfg_vtype_i,
     /* verilator lint_on UNUSEDSIGNAL */
-    input  logic [7:0]              cfg_vl_i,
-    input  logic [6:0]              cfg_vstart_i,
+    input  logic [VL_W-1:0]         cfg_vl_i,
+    input  logic [IDX_W-1:0]        cfg_vstart_i,
     input  logic [1:0]              cfg_vxrm_i,
 
     // ------------------------------------------------ direct element lane
     // One destination element, computed combinationally. The packet engine
     // below is built from exactly this lane; the ports exist so a case can
     // drive boundary operands without a register file in the way.
+    /* verilator lint_off UNUSEDSIGNAL */
     input  logic                    e_valid_i,
     input  logic [4:0]              e_family_i,
     input  logic [3:0]              e_op_i,
@@ -184,8 +188,9 @@ module mosaic_vec_alu #(
     input  logic [63:0]             e_acc_i,
     input  logic                    e_mask_i,
     input  logic [63:0]             e_scalar_i,
-    input  logic [7:0]              e_index_i,
+    input  logic [VL_W-1:0]         e_index_i,
     input  logic                    e_pfx_i,
+    /* verilator lint_on UNUSEDSIGNAL */
     output logic [63:0]             e_result_o,
     output logic                    e_mres_o,
     output logic                    e_sat_o,
@@ -193,7 +198,7 @@ module mosaic_vec_alu #(
     output logic                    e_trap_o,
     output logic                    e_access_o,
     output logic                    e_write_o,
-    output logic [7:0]              e_rd2_o,
+    output logic [VL_W-1:0]         e_rd2_o,
     output logic                    e_pfx_o,
 
     // --------------------------------------------------------- packet exec
@@ -208,30 +213,30 @@ module mosaic_vec_alu #(
     input  logic                    exec_mask_en_i,
     // Pool-owned element wave. Serial callers tie single=0 and ready/allow=1.
     input  logic                    wv_single_i,
-    input  logic [7:0]              wv_elem_i,
+    input  logic [VL_W-1:0]         wv_elem_i,
     input  logic                    wv_write_allowed_i,
     output logic                    wv_read_done_o,
     output logic                    wv_comp_valid_o,
-    output logic [6:0]              wv_comp_index_o,
+    output logic [IDX_W-1:0]        wv_comp_index_o,
     output logic [63:0]             wv_comp_data_o,
     input  logic                    wv_comp_ready_i,
     output logic                    exec_busy_o,
     output logic                    exec_done_o,
     output logic                    exec_illegal_o,
     output logic                    exec_trap_o,
-    output logic [6:0]              exec_trap_elem_o,
+    output logic [IDX_W-1:0]        exec_trap_elem_o,
     output logic                    exec_sat_o,
-    output logic [7:0]              exec_elems_o,
-    output logic [7:0]              exec_cur_o,
+    output logic [VL_W-1:0]         exec_elems_o,
+    output logic [VL_W-1:0]         exec_cur_o,
     output logic [63:0]             exec_acc_o,
     output logic                    exec_trace_valid_o,
-    output logic [7:0]              exec_trace_elem_o,
+    output logic [VL_W-1:0]         exec_trace_elem_o,
     output logic [31:0]             exec_src_rd_ctr_o,
 
     // -------------------------------------------------- VRF read / write
     output logic                    vrf_rd_valid_o,
     output logic [4:0]              vrf_rd_base_o,
-    output logic [6:0]              vrf_rd_elem_o,
+    output logic [IDX_W-1:0]        vrf_rd_elem_o,
     output logic [2:0]              vrf_rd_sew_o,
     output logic [3:0]              vrf_rd_lmul_o,
     output logic [15:0]             vrf_rd_tag_o,
@@ -242,12 +247,23 @@ module mosaic_vec_alu #(
 
     output logic                    vrf_wr_valid_o,
     output logic [4:0]              vrf_wr_base_o,
-    output logic [6:0]              vrf_wr_elem_o,
+    output logic [IDX_W-1:0]        vrf_wr_elem_o,
     output logic [2:0]              vrf_wr_sew_o,
     output logic [3:0]              vrf_wr_lmul_o,
     output logic [63:0]             vrf_wr_data_o,
     input  logic                    vrf_wr_gnt_i
 );
+
+  generate
+    if (!((VLEN == 128) || (VLEN == 256) || (VLEN == 512)) || (ELEN != 64)) begin : g_bad_vlen_elen
+`ifndef YOSYS
+      $error("mosaic_vec_alu: unsupported VLEN=%0d ELEN=%0d (require VLEN in {128,256,512}, ELEN=64)",
+             VLEN, ELEN);
+`else
+      mosaic_vec_alu_bad_vlen_or_elen u_bad_param();
+`endif
+    end
+  endgenerate
 
   // ------------------------------------------------------------------ family
   localparam logic [4:0] F_ADDSUB   = 5'd0;
@@ -312,6 +328,8 @@ module mosaic_vec_alu #(
 `ifdef MOSAIC_VEC_ALU_MUTANT_DIEL_OLD_DST_BUBBLE
   localparam logic [3:0] E_DIEL_OLD_DST_BUBBLE = 4'd14;
 `endif
+  // Registered CSA partial-product pipeline stage for F_MUL / F_MULW (DIEL-safe).
+  localparam logic [3:0] E_MUL1    = 4'd15;
 
   localparam logic [15:0] TAG_MASK = 16'h3000;
   localparam logic [15:0] TAG_SRC1 = 16'h1000;
@@ -319,84 +337,130 @@ module mosaic_vec_alu #(
   localparam logic [15:0] TAG_DST  = 16'h4000;
 
   // ------------------------------------------------------------------ helpers
-  function automatic logic [127:0] width_mask(input int w);
+  // Static 4:1 SEW={8,16,32,64} (vsew[1:0] = 0..3) masks and sign-extensions:
+  // eliminates all dynamic 128-bit barrel shifters from the critical path.
+  function automatic logic [63:0] mask64_of(input logic [1:0] vsew2);
     begin
-      if (w >= 128) begin
-        width_mask = {128{1'b1}};
+      case (vsew2)
+        2'd0:    mask64_of = 64'h0000_0000_0000_00FF;
+        2'd1:    mask64_of = 64'h0000_0000_0000_FFFF;
+        2'd2:    mask64_of = 64'h0000_0000_FFFF_FFFF;
+        default: mask64_of = 64'hFFFF_FFFF_FFFF_FFFF;
+      endcase
+    end
+  endfunction
+
+  function automatic logic [63:0] mask64_wide_of(input logic [1:0] vsew2);
+    begin
+      case (vsew2)
+        2'd0:    mask64_wide_of = 64'h0000_0000_0000_FFFF;
+        2'd1:    mask64_wide_of = 64'h0000_0000_FFFF_FFFF;
+        default: mask64_wide_of = 64'hFFFF_FFFF_FFFF_FFFF;
+      endcase
+    end
+  endfunction
+
+  function automatic logic [63:0] width_mask64_sew_l(input logic [2:0] sl);
+    begin
+      case (sl)
+        3'd3:    width_mask64_sew_l = 64'h0000_0000_0000_00FF;
+        3'd4:    width_mask64_sew_l = 64'h0000_0000_0000_FFFF;
+        3'd5:    width_mask64_sew_l = 64'h0000_0000_FFFF_FFFF;
+        default: width_mask64_sew_l = 64'hFFFF_FFFF_FFFF_FFFF;
+      endcase
+    end
+  endfunction
+
+  function automatic logic [64:0] uext65(input logic [63:0] v, input logic [1:0] vsew2);
+    begin
+      uext65 = {1'b0, v & mask64_of(vsew2)};
+    end
+  endfunction
+
+  function automatic logic signed [64:0] sext65(input logic [63:0] v, input logic [1:0] vsew2);
+    begin
+      case (vsew2)
+        2'd0:    sext65 = $signed({{57{v[7]}},  v[7:0]});
+        2'd1:    sext65 = $signed({{49{v[15]}}, v[15:0]});
+        2'd2:    sext65 = $signed({{33{v[31]}}, v[31:0]});
+        default: sext65 = $signed({v[63],       v[63:0]});
+      endcase
+    end
+  endfunction
+
+  function automatic logic [64:0] uext65_w(input logic [63:0] v, input logic [1:0] vsew2);
+    begin
+      uext65_w = {1'b0, v & mask64_wide_of(vsew2)};
+    end
+  endfunction
+
+  function automatic logic signed [64:0] sext65_w(input logic [63:0] v, input logic [1:0] vsew2);
+    begin
+      case (vsew2)
+        2'd0:    sext65_w = $signed({{49{v[15]}}, v[15:0]});
+        2'd1:    sext65_w = $signed({{33{v[31]}}, v[31:0]});
+        default: sext65_w = $signed({v[63],       v[63:0]});
+      endcase
+    end
+  endfunction
+
+  function automatic logic signed [64:0] hi65_of(input logic [1:0] vsew2);
+    begin
+      case (vsew2)
+        2'd0:    hi65_of = 65'sd127;
+        2'd1:    hi65_of = 65'sd32767;
+        2'd2:    hi65_of = 65'sd2147483647;
+        default: hi65_of = 65'h0_7FFF_FFFF_FFFF_FFFF;
+      endcase
+    end
+  endfunction
+
+  // Fast zero-barrel-shifter `(v >> 1) + r` for vaaddu/vaadd/vasubu/vasub.
+  function automatic logic [64:0] rnd65_by1(input logic [64:0] v, input logic sgn,
+                                            input logic [1:0] rm);
+    logic [64:0] base;
+    logic        rbit;
+    begin
+      base = sgn ? {v[64], v[64:1]} : {1'b0, v[64:1]};
+      case (rm)
+        2'd0:    rbit = v[0];
+        2'd1:    rbit = v[0] & v[1];
+        2'd2:    rbit = 1'b0;
+        default: rbit = (~v[1]) & v[0];
+      endcase
+      rnd65_by1 = base + {64'd0, rbit};
+    end
+  endfunction
+
+  // Compact 65-bit `(v >> d) + r` for narrowing clips (vnclipu/vnclip, d in 0..63).
+  function automatic logic [64:0] rnd65(input logic [64:0] v, input logic [5:0] d,
+                                        input logic sgn, input logic [1:0] rm);
+    logic [64:0] base;
+    logic [64:0] mask_d;
+    logic [64:0] mask_dm1;
+    logic        below_nz;
+    logic        below2_nz;
+    logic        vd;
+    logic        vdm1;
+    logic        rbit;
+    begin
+      if (d == 6'd0) begin
+        rnd65 = v;
       end else begin
-        width_mask = (128'd1 << w) - 128'd1;
-      end
-    end
-  endfunction
-
-  function automatic logic [63:0] width_mask64(input int w);
-    /* verilator lint_off UNUSEDSIGNAL */
-    logic [127:0] t;
-    /* verilator lint_on UNUSEDSIGNAL */
-    begin
-      t = width_mask(w);
-      width_mask64 = t[63:0];
-    end
-  endfunction
-
-  function automatic logic [127:0] uext(input logic [63:0] v, input int w);
-    begin
-      uext = ({64'd0, v}) & width_mask(w);
-    end
-  endfunction
-
-  function automatic logic signed [127:0] sext(input logic [63:0] v, input int w);
-    logic [127:0] t;
-    begin
-      t = {64'd0, v};
-      if (w < 128) begin
-        t = t << (128 - w);
-      end
-      sext = $signed(t) >>> (128 - w);
-    end
-  endfunction
-
-  // The spec's `(v >> d) + r`, with `r` from the vxrm table.
-  function automatic logic [127:0] rnd(input logic [127:0] v, input int d,
-                                       input logic sgn, input logic [1:0] rm);
-    logic [127:0] base;
-    logic [127:0] below;
-    logic [127:0] below2;
-    logic [127:0] r;
-    logic         vd;
-    logic         vdm1;
-    begin
-      if (d <= 0) begin
-        rnd = v;
-      end else begin
-        base   = sgn ? $unsigned($signed(v) >>> d) : (v >> d);
-        below  = v & width_mask(d);
-        below2 = (d >= 2) ? (v & width_mask(d - 1)) : 128'd0;
-        vd     = (d <= 127) ? v[d] : 1'b0;
-        vdm1   = (d >= 1) ? v[d-1] : 1'b0;
+        base      = sgn ? $unsigned($signed(v) >>> d) : (v >> d);
+        mask_d    = (65'd1 << d) - 65'd1;
+        mask_dm1  = (d >= 6'd2) ? ((65'd1 << (d - 6'd1)) - 65'd1) : 65'd0;
+        below_nz  = ((v & mask_d) != 65'd0);
+        below2_nz = ((v & mask_dm1) != 65'd0);
+        vd        = v[{1'b0, d}];
+        vdm1      = v[{1'b0, d} - 7'd1];
         case (rm)
-          2'd0:    r = {127'd0, vdm1};
-          2'd1:    r = {127'd0, vdm1} &
-                         ((below2 != 128'd0) ? 128'd1 : {127'd0, vd});
-          2'd2:    r = 128'd0;
-          default: r = {127'd0, ~vd} & ((below != 128'd0) ? 128'd1 : 128'd0);
+          2'd0:    rbit = vdm1;
+          2'd1:    rbit = vdm1 & (below2_nz | vd);
+          2'd2:    rbit = 1'b0;
+          default: rbit = (~vd) & below_nz;
         endcase
-        rnd = base + r;
-      end
-    end
-  endfunction
-
-  // Sign-extend the low `w` bits of `v` to 64 bits.
-  function automatic logic [63:0] sext64(input logic [63:0] v, input int w);
-    logic [63:0] msk;
-    begin
-      if (w <= 0) begin
-        sext64 = 64'd0;
-      end else if (w >= 64) begin
-        sext64 = v;
-      end else begin
-        msk    = (64'd1 << w) - 64'd1;
-        sext64 = (v & msk) | (((v >> (w - 1)) & 64'd1) != 64'd0 ? ~msk : 64'd0);
+        rnd65 = base + {64'd0, rbit};
       end
     end
   endfunction
@@ -409,27 +473,23 @@ module mosaic_vec_alu #(
 
   // ------------------------------------------------------- Zvbb transforms
   // (I-093) The bit-manipulation operations are computed over the SEW-wide
-  // element, not the 64-bit container, so each takes the element width; bits
-  // above SEW stay zero and are masked away by the caller.
-  // Wave 13A-1 (Defect #14): all Zvbb helpers use compile-time-constant loop
-  // bounds and static SEW={8,16,32,64} specialization so yosys-slang elaborates
-  // mosaic_vec_alu cleanly with zero dynamic-unroll errors.
-  function automatic logic [127:0] bit_reverse(input logic [63:0] v, input int w);
+  // element, not the 64-bit container; bits above SEW stay zero.
+  function automatic logic [63:0] bit_reverse(input logic [63:0] v, input logic [1:0] vsew2);
     logic [63:0] rev64;
     begin
       for (int i = 0; i < 64; i++) begin
         rev64[63 - i] = v[i];
       end
-      case (w)
-        8:       bit_reverse = {120'd0, rev64[63:56]};
-        16:      bit_reverse = {112'd0, rev64[63:48]};
-        32:      bit_reverse = {96'd0,  rev64[63:32]};
-        default: bit_reverse = {64'd0,  rev64[63:0]};
+      case (vsew2)
+        2'd0:    bit_reverse = {56'd0, rev64[63:56]};
+        2'd1:    bit_reverse = {48'd0, rev64[63:48]};
+        2'd2:    bit_reverse = {32'd0, rev64[63:32]};
+        default: bit_reverse = rev64[63:0];
       endcase
     end
   endfunction
 
-  function automatic logic [127:0] bit_reverse8(input logic [63:0] v, input int w);
+  function automatic logic [63:0] bit_reverse8(input logic [63:0] v, input logic [1:0] vsew2);
     logic [63:0] rev8;
     begin
       for (int b = 0; b < 8; b++) begin
@@ -437,28 +497,28 @@ module mosaic_vec_alu #(
           rev8[8 * b + 7 - j] = v[8 * b + j];
         end
       end
-      case (w)
-        8:       bit_reverse8 = {120'd0, rev8[7:0]};
-        16:      bit_reverse8 = {112'd0, rev8[15:0]};
-        32:      bit_reverse8 = {96'd0,  rev8[31:0]};
-        default: bit_reverse8 = {64'd0,  rev8[63:0]};
+      case (vsew2)
+        2'd0:    bit_reverse8 = {56'd0, rev8[7:0]};
+        2'd1:    bit_reverse8 = {48'd0, rev8[15:0]};
+        2'd2:    bit_reverse8 = {32'd0, rev8[31:0]};
+        default: bit_reverse8 = rev8[63:0];
       endcase
     end
   endfunction
 
-  function automatic logic [127:0] byte_reverse(input logic [63:0] v, input int w);
+  function automatic logic [63:0] byte_reverse(input logic [63:0] v, input logic [1:0] vsew2);
     begin
-      case (w)
-        8:       byte_reverse = {120'd0, v[7:0]};
-        16:      byte_reverse = {112'd0, v[7:0], v[15:8]};
-        32:      byte_reverse = {96'd0,  v[7:0], v[15:8], v[23:16], v[31:24]};
-        default: byte_reverse = {64'd0,  v[7:0], v[15:8], v[23:16], v[31:24],
-                                         v[39:32], v[47:40], v[55:48], v[63:56]};
+      case (vsew2)
+        2'd0:    byte_reverse = {56'd0, v[7:0]};
+        2'd1:    byte_reverse = {48'd0, v[7:0], v[15:8]};
+        2'd2:    byte_reverse = {32'd0, v[7:0], v[15:8], v[23:16], v[31:24]};
+        default: byte_reverse = {v[7:0],   v[15:8],  v[23:16], v[31:24],
+                                 v[39:32], v[47:40], v[55:48], v[63:56]};
       endcase
     end
   endfunction
 
-  function automatic logic [127:0] count_leading(input logic [63:0] v, input int w);
+  function automatic logic [63:0] count_leading(input logic [63:0] v, input logic [1:0] vsew2);
     logic [63:0] x;
     logic [31:0] x32;
     logic [15:0] x16;
@@ -467,14 +527,14 @@ module mosaic_vec_alu #(
     logic [6:0]  w_lim;
     logic [6:0]  c;
     begin
-      case (w)
-        8:       begin x = {v[7:0],  56'd0}; w_lim = 7'd8;  end
-        16:      begin x = {v[15:0], 48'd0}; w_lim = 7'd16; end
-        32:      begin x = {v[31:0], 32'd0}; w_lim = 7'd32; end
+      case (vsew2)
+        2'd0:    begin x = {v[7:0],  56'd0}; w_lim = 7'd8;  end
+        2'd1:    begin x = {v[15:0], 48'd0}; w_lim = 7'd16; end
+        2'd2:    begin x = {v[31:0], 32'd0}; w_lim = 7'd32; end
         default: begin x = v[63:0];          w_lim = 7'd64; end
       endcase
       if (x == 64'd0) begin
-        count_leading = {121'd0, w_lim};
+        count_leading = {57'd0, w_lim};
       end else begin
         c = 7'd0;
         if (x[63:32]   == 32'd0) begin c[5] = 1'b1; x32 = x[31:0];   end else x32 = x[63:32];
@@ -482,12 +542,12 @@ module mosaic_vec_alu #(
         if (x16[15:8]  ==  8'd0) begin c[3] = 1'b1; x8  = x16[7:0];  end else x8  = x16[15:8];
         if (x8[7:4]    ==  4'd0) begin c[2] = 1'b1; x4  = x8[3:0];   end else x4  = x8[7:4];
         if (x4[3:2]    ==  2'd0) begin c[1] = 1'b1; c[0] = ~x4[1] & x4[0]; end else c[0] = ~x4[3];
-        count_leading = {121'd0, c};
+        count_leading = {57'd0, c};
       end
     end
   endfunction
 
-  function automatic logic [127:0] count_trailing(input logic [63:0] v, input int w);
+  function automatic logic [63:0] count_trailing(input logic [63:0] v, input logic [1:0] vsew2);
     logic [63:0] x;
     logic [31:0] x32;
     logic [15:0] x16;
@@ -496,14 +556,14 @@ module mosaic_vec_alu #(
     logic [6:0]  w_lim;
     logic [6:0]  c;
     begin
-      case (w)
-        8:       begin x = {56'd0, v[7:0]};  w_lim = 7'd8;  end
-        16:      begin x = {48'd0, v[15:0]}; w_lim = 7'd16; end
-        32:      begin x = {32'd0, v[31:0]}; w_lim = 7'd32; end
+      case (vsew2)
+        2'd0:    begin x = {56'd0, v[7:0]};  w_lim = 7'd8;  end
+        2'd1:    begin x = {48'd0, v[15:0]}; w_lim = 7'd16; end
+        2'd2:    begin x = {32'd0, v[31:0]}; w_lim = 7'd32; end
         default: begin x = v[63:0];          w_lim = 7'd64; end
       endcase
       if (x == 64'd0) begin
-        count_trailing = {121'd0, w_lim};
+        count_trailing = {57'd0, w_lim};
       end else begin
         c = 7'd0;
         if (x[31:0]   == 32'd0) begin c[5] = 1'b1; x32 = x[63:32];  end else x32 = x[31:0];
@@ -511,12 +571,12 @@ module mosaic_vec_alu #(
         if (x16[7:0]  ==  8'd0) begin c[3] = 1'b1; x8  = x16[15:8];  end else x8  = x16[7:0];
         if (x8[3:0]   ==  4'd0) begin c[2] = 1'b1; x4  = x8[7:4];    end else x4  = x8[3:0];
         if (x4[1:0]   ==  2'd0) begin c[1] = 1'b1; c[0] = ~x4[2] & x4[3]; end else c[0] = ~x4[0];
-        count_trailing = {121'd0, c};
+        count_trailing = {57'd0, c};
       end
     end
   endfunction
 
-  function automatic logic [127:0] pop_count(input logic [63:0] v, input int w);
+  function automatic logic [63:0] pop_count(input logic [63:0] v, input logic [1:0] vsew2);
     logic [63:0] x;
     logic [2:0]  n4  [0:15];
     logic [3:0]  b8  [0:7];
@@ -524,10 +584,10 @@ module mosaic_vec_alu #(
     logic [5:0]  w32 [0:1];
     logic [6:0]  d64;
     begin
-      case (w)
-        8:       x = {56'd0, v[7:0]};
-        16:      x = {48'd0, v[15:0]};
-        32:      x = {32'd0, v[31:0]};
+      case (vsew2)
+        2'd0:    x = {56'd0, v[7:0]};
+        2'd1:    x = {48'd0, v[15:0]};
+        2'd2:    x = {32'd0, v[31:0]};
         default: x = v[63:0];
       endcase
       for (int i = 0; i < 16; i++) begin
@@ -543,12 +603,13 @@ module mosaic_vec_alu #(
         w32[i] = {1'b0, h16[2*i]} + {1'b0, h16[2*i + 1]};
       end
       d64 = {1'b0, w32[0]} + {1'b0, w32[1]};
-      pop_count = {121'd0, d64};
+      pop_count = {57'd0, d64};
     end
   endfunction
 
   // ------------------------------------------------------- configuration
   logic [2:0]        sew_l;
+  logic [1:0]        vsew_2b;
   logic signed [3:0] lmul;
   logic              vta;
   logic              vma;
@@ -561,7 +622,8 @@ module mosaic_vec_alu #(
   always_comb begin
     // cfg_vtype_i[5:3] is the RVV 1.0 vsew field (0..3); the width exponent is
     // log2(SEW) = vsew + 3, which is what this lane computes with.
-    sew_l = cfg_vtype_i[5:3] + 3'd3;
+    vsew_2b = cfg_vtype_i[4:3];
+    sew_l   = cfg_vtype_i[5:3] + 3'd3;
     case (cfg_vtype_i[2:0])
       3'd0:    lmul = 4'sd0;
       3'd1:    lmul = 4'sd1;
@@ -584,73 +646,77 @@ module mosaic_vec_alu #(
   end
 
   // ------------------------------------------------------------- engine state
-  logic [2:0]  state_q;
-  logic [3:0]  step_q;
-  logic [4:0]  op_f_q;
-  logic [3:0]  op_op_q;
-  logic [1:0]  op_form_q;
-  logic [4:0]  op_vd_q;
-  logic [4:0]  op_vs1_q;
-  logic [4:0]  op_vs2_q;
-  logic [63:0] op_scalar_q;
-  logic [1:0]  op_vxrm_q;
-  logic        masken_q;
-  logic        wv_single_q;
-  logic [7:0]  wv_elem_q;
-  logic        packet_q;
-  logic [6:0]  packet_index_q;
+  logic [2:0]       state_q;
+  logic [3:0]       step_q;
+  logic [4:0]       op_f_q;
+  logic [3:0]       op_op_q;
+  logic [1:0]       op_form_q;
+  logic [4:0]       op_vd_q;
+  logic [4:0]       op_vs1_q;
+  logic [4:0]       op_vs2_q;
+  logic [63:0]      op_scalar_q;
+  logic [1:0]       op_vxrm_q;
+  logic             masken_q;
+  logic             wv_single_q;
+  logic [VL_W-1:0]  wv_elem_q;
+  logic             packet_q;
+  logic [IDX_W-1:0] packet_index_q;
 
-  logic [63:0] a_q;
-  logic [63:0] b_q;
-  logic [7:0]  dbyte_q;
-  logic [63:0] dwdata_q;
-  logic        mbit_q;
-  logic        mres_q;    // the destination mask bit, latched at E_EXEC
-  logic [63:0] acc_q;
-  logic        pfx_q;
-  logic [7:0]  cur_q;
-  logic [7:0]  count_q;
-  logic [7:0]  dst_n_q;
-  logic [7:0]  rcount_q;
-  logic        redup_q;
-  logic        redinit_q;
-  logic        redfin_q;
-  logic        fill_q;
+  logic [63:0]      a_q;
+  logic [63:0]      b_q;
+  logic [7:0]       dbyte_q;
+  logic [63:0]      dwdata_q;
+  logic             mbit_q;
+  logic             mres_q;    // the destination mask bit, latched at E_EXEC
+  logic [63:0]      acc_q;
+  logic             pfx_q;
+  logic [VL_W-1:0]  cur_q;
+  logic [VL_W-1:0]  count_q;
+  logic [VL_W-1:0]  dst_n_q;
+  logic [VL_W-1:0]  rcount_q;
+  logic             redup_q;
+  logic             redinit_q;
+  logic             redfin_q;
+  logic             fill_q;
 
-  logic        busy_r;
-  logic        done_r;
-  logic        illegal_r;
-  logic        trap_r;
-  logic [6:0]  trap_elem_r;
-  logic        sat_r;
-  logic [7:0]  elems_r;
-  logic [31:0] srccnt_r;
+  // Stage-1 registered Radix-4 Booth CSA128 multiply pipeline latches (zero $mul!)
+  logic [127:0]     mul_csa_s_q;
+  logic [127:0]     mul_csa_c_q;
 
-  logic        eng_active;
+  logic             busy_r;
+  logic             done_r;
+  logic             illegal_r;
+  logic             trap_r;
+  logic [IDX_W-1:0] trap_elem_r;
+  logic             sat_r;
+  logic [VL_W-1:0]  elems_r;
+  logic [31:0]      srccnt_r;
+
+  logic             eng_active;
   assign eng_active = (state_q != S_IDLE);
 
-  logic        is_red;
-  logic        is_redwide;
-  logic        is_compress;
+  logic             is_red;
+  logic             is_redwide;
+  logic             is_compress;
   assign is_red      = (op_f_q == F_REDUCE) || (op_f_q == F_REDWIDE);
   assign is_redwide  = (op_f_q == F_REDWIDE);
   assign is_compress = (op_f_q == F_COMPRESS);
 
   // --------------------------------------------------- operand source select
-  logic [4:0]  ef_family;
-  logic [3:0]  ef_op;
-  logic [1:0]  ef_form;
-  logic [63:0] ef_vs2;
-  logic [63:0] ef_vs1;
-  logic [63:0] ef_acc;
-  logic [63:0] ef_scalar;
-  logic        ef_mask;
-  logic [7:0]  ef_index;
-  logic        ef_pfx;
-  logic [1:0]  ef_vxrm;
+  logic [4:0]       ef_family;
+  logic [3:0]       ef_op;
+  logic [1:0]       ef_form;
+  logic [63:0]      ef_vs2;
+  logic [63:0]      ef_vs1;
+  logic [63:0]      ef_acc;
+  logic [63:0]      ef_scalar;
+  logic             ef_mask;
+  logic [VL_W-1:0]  ef_index;
+  logic             ef_pfx;
+  logic [1:0]       ef_vxrm;
 
   always_comb begin
-    if (eng_active) begin
+    if (eng_active || !DIRECT_LANE_EN) begin
       ef_family = op_f_q;
       ef_op     = op_op_q;
       ef_form   = op_form_q;
@@ -678,17 +744,9 @@ module mosaic_vec_alu #(
   end
 
   // ------------------------------------------------- mask-prefix vstart rule
-  // `vmsbf`/`vmsif`/`vmsof` cannot be restarted from an element boundary: they
-  // are the three instructions the pinned specification makes an
-  // illegal-instruction exception when `vstart` is non-zero (v-spec.adoc,
-  // "Traps on `vmsbf.m`/`vmsif.m`/`vmsof.m` are always reported with a
-  // `vstart` of 0 ... will raise an illegal-instruction exception if `vstart`
-  // is non-zero"). The rule is a property of the whole instruction, so it is
-  // decided before any element is touched: the destination is left unchanged
-  // and no source element is read. `vstart == 0` executes normally.
   logic maskpfx_vstart_illegal;
   always_comb begin
-    maskpfx_vstart_illegal = (ef_family == F_MASKPFX) && (cfg_vstart_i != 7'd0);
+    maskpfx_vstart_illegal = (ef_family == F_MASKPFX) && (cfg_vstart_i != '0);
 `ifdef MOSAIC_VEC_ALU_MUTANT_MASKPFX_NO_TRAP
     // NEGATIVE CONTROL: the rule is not implemented at all.
     maskpfx_vstart_illegal = 1'b0;
@@ -700,65 +758,272 @@ module mosaic_vec_alu #(
 `ifdef MOSAIC_VEC_ALU_MUTANT_MASKPFX_WRONG_OP
     // NEGATIVE CONTROL: vmsof (op 2) is exempted, so only vmsbf/vmsif raise.
     maskpfx_vstart_illegal =
-        (ef_family == F_MASKPFX) && (ef_op != 4'd2) && (cfg_vstart_i != 7'd0);
+        (ef_family == F_MASKPFX) && (ef_op != 4'd2) && (cfg_vstart_i != '0);
 `endif
   end
 
-  // ------------------------------------------------------------ element lane
-  logic [63:0] sel_result;
-  logic        sel_mres;
-  logic        sel_sat;
-  logic        sel_illegal;
-  logic        sel_trap;
-  logic        sel_access;
-  logic        sel_write;
-  logic [7:0]  sel_rd2;
-  logic        sel_pfx;
-  logic        sel_active;
+  // ----------------------------------------- Shared 2-stage Radix-4 Booth CSA128 Multiplier
+  // Replaces 7 separate 128x128 behavioral multipliers (21 $mul / 1805 LTP / 60.6 ns SS)
+  // with ONE zero-$mul 4-quadrant 33x33 signed Radix-4 Booth Wallace CSA128 + registered
+  // pipeline cut + 4-block (32+32+32+32) carry-select CPA:
+  //   Stage 1 (E_MUL1): 4 x mul33s_r4_csa72 (6 CSA levels) -> 9-to-2 128b CSA -> FF
+  //   Stage 2 (E_EXEC): 4-block carry-select 128b CPA + static 4:1 SEW bit-slice mux
+  typedef struct packed { logic [71:0]  s; logic [71:0]  c; } alu_csa72_t;
+  typedef struct packed { logic [127:0] s; logic [127:0] c; } alu_csa128_t;
+
+  function automatic alu_csa72_t csa3_72(input logic [71:0] a,
+                                         input logic [71:0] b,
+                                         input logic [71:0] c);
+    alu_csa72_t r;
+    begin
+      r.s = a ^ b ^ c;
+      r.c = {((a[70:0] & b[70:0]) | (a[70:0] & c[70:0]) | (b[70:0] & c[70:0])), 1'b0};
+      return r;
+    end
+  endfunction
+
+  function automatic alu_csa128_t csa3_128(input logic [127:0] a,
+                                           input logic [127:0] b,
+                                           input logic [127:0] c);
+    alu_csa128_t r;
+    begin
+      r.s = a ^ b ^ c;
+      r.c = {((a[126:0] & b[126:0]) | (a[126:0] & c[126:0]) | (b[126:0] & c[126:0])), 1'b0};
+      return r;
+    end
+  endfunction
+
+  function automatic logic [34:0] booth33_row(input logic [32:0] a, input logic [2:0] b3);
+    logic        neg;
+    logic [33:0] mag, pp;
+    begin
+      neg = b3[2] && !(b3[1] && b3[0]);
+      unique case (b3)
+        3'b000, 3'b111: mag = 34'd0;
+        3'b001, 3'b010,
+        3'b101, 3'b110: mag = {a[32], a};
+        default:        mag = {a, 1'b0};
+      endcase
+      pp = neg ? (~mag) : mag;
+      return {neg, pp};
+    end
+  endfunction
+
+  // 33x33 signed Radix-4 Booth Wallace CSA (17 Booth rows + 1 neg row -> 2 x 72b vectors;
+  // sign-extension bias across all 4 quadrants is folded once into TOTAL_BIAS128).
+  // Max sum of 18 positive rows <= 18 * 2^66 < 2^71 < 2^72 so zero carry wraps out of bit 71.
+  function automatic alu_csa72_t mul33s_r4_csa72(input logic [32:0] a, input logic [32:0] b);
+    logic [33:0] b_ext;
+    logic [34:0] br [17];
+    logic [71:0] r  [18];
+    alu_csa72_t  l1_0, l1_1, l1_2, l1_3, l1_4, l1_5;
+    alu_csa72_t  l2_0, l2_1, l2_2, l2_3;
+    alu_csa72_t  l3_0, l3_1;
+    alu_csa72_t  l4_0, l4_1;
+    alu_csa72_t  l5_0, l6_0;
+    begin
+      b_ext = {b[32], b};
+      br[0] = booth33_row(a, {b_ext[1:0], 1'b0});
+      for (int g = 1; g < 17; g++) begin
+        br[g] = booth33_row(a, b_ext[2*g + 1 -: 3]);
+      end
+      for (int g = 0; g < 17; g++) begin
+        r[g] = {38'd0, ~br[g][33], br[g][32:0]} << (2 * g);
+      end
+      r[17] = {39'd0,
+               br[16][34], 1'b0, br[15][34], 1'b0, br[14][34], 1'b0, br[13][34], 1'b0,
+               br[12][34], 1'b0, br[11][34], 1'b0, br[10][34], 1'b0, br[9][34],  1'b0,
+               br[8][34],  1'b0, br[7][34],  1'b0, br[6][34],  1'b0, br[5][34],  1'b0,
+               br[4][34],  1'b0, br[3][34],  1'b0, br[2][34],  1'b0, br[1][34],  1'b0,
+               br[0][34]};
+      // 18 -> 12 -> 8 -> 6 -> 4 -> 3 -> 2 (exact 6-level Wallace CSA tree)
+      l1_0 = csa3_72(r[0],  r[1],  r[2]);
+      l1_1 = csa3_72(r[3],  r[4],  r[5]);
+      l1_2 = csa3_72(r[6],  r[7],  r[8]);
+      l1_3 = csa3_72(r[9],  r[10], r[11]);
+      l1_4 = csa3_72(r[12], r[13], r[14]);
+      l1_5 = csa3_72(r[15], r[16], r[17]);
+
+      l2_0 = csa3_72(l1_0.s, l1_0.c, l1_1.s);
+      l2_1 = csa3_72(l1_1.c, l1_2.s, l1_2.c);
+      l2_2 = csa3_72(l1_3.s, l1_3.c, l1_4.s);
+      l2_3 = csa3_72(l1_4.c, l1_5.s, l1_5.c);
+
+      l3_0 = csa3_72(l2_0.s, l2_0.c, l2_1.s);
+      l3_1 = csa3_72(l2_1.c, l2_2.s, l2_2.c);
+
+      l4_0 = csa3_72(l3_0.s, l3_0.c, l3_1.s);
+      l4_1 = csa3_72(l3_1.c, l2_3.s, l2_3.c);
+
+      l5_0 = csa3_72(l4_0.s, l4_0.c, l4_1.s);
+      l6_0 = csa3_72(l5_0.s, l5_0.c, l4_1.c);
+      return l6_0;
+    end
+  endfunction
+
+  // 4-block (32+32+32+32) Carry-Select 128-bit CPA (cuts 128b ripple depth by 4x!)
+  function automatic logic [127:0] add128_4blk(input logic [127:0] a, input logic [127:0] b);
+    logic [32:0] b0;
+    logic [32:0] b1_0, b1_1;
+    logic [32:0] b2_0, b2_1;
+    logic [31:0] b3_0, b3_1;
+    logic        c1, c2, c3;
+    logic [31:0] s1, s2, s3;
+    begin
+      b0   = {1'b0, a[31:0]}   + {1'b0, b[31:0]};
+      b1_0 = {1'b0, a[63:32]}  + {1'b0, b[63:32]};
+      b1_1 = b1_0 + 33'd1;
+      b2_0 = {1'b0, a[95:64]}  + {1'b0, b[95:64]};
+      b2_1 = b2_0 + 33'd1;
+      b3_0 = a[127:96] + b[127:96];
+      b3_1 = b3_0 + 32'd1;
+      c1   = b0[32];
+      s1   = c1 ? b1_1[31:0] : b1_0[31:0];
+      c2   = c1 ? b1_1[32]   : b1_0[32];
+      s2   = c2 ? b2_1[31:0] : b2_0[31:0];
+      c3   = c2 ? b2_1[32]   : b2_0[32];
+      s3   = c3 ? b3_1       : b3_0;
+      return {s3, s2, s1, b0[31:0]};
+    end
+  endfunction
+
+  localparam logic [127:0] MUL_TOTAL_BIAS128 = 128'h5555_5550_AAAA_AAA9_5555_5556_0000_0000;
+
+  logic [63:0]        mul_m64_c;
+  logic [63:0]        mul_aa_c;
+  logic [63:0]        mul_bb_c;
+  logic               mul_a_sgn_c;
+  logic               mul_b_sgn_c;
+  logic signed [64:0] mul_a65_c;
+  logic signed [64:0] mul_b65_c;
+  logic [32:0]        mul_alo33_c;
+  logic [32:0]        mul_blo33_c;
+  logic [32:0]        mul_ahi33_c;
+  logic [32:0]        mul_bhi33_c;
+  logic [127:0]       mul_csa_sum_c;
+  logic [127:0]       mul_csa_car_c;
+  logic [127:0]       mul_stg2_s_c;
+  logic [127:0]       mul_stg2_c_c;
+  logic [127:0]       mul_prod128_c;
 
   always_comb begin
-    logic [127:0] m;
-    logic [127:0] m2;
-    logic [127:0] v128;
-    // NARROW and widening .w forms read vs2 at 2*SEW. `bb` is the narrow
-    // view; `bbw` preserves the complete wide source.
-    logic [63:0]  bbw;
-    logic [127:0] hi128;
-    logic [127:0] lo128;
-    logic signed [127:0] s128;
-    logic [63:0]  aa;
-    logic [63:0]  bb;
-    logic [63:0]  zz;
-    logic [5:0]   bidx;
-    logic         mm;
-    logic         bbit;
-    logic         abit;
-    logic         wr;
-    logic         acc;
-    int           idx;
-    int           off;
-    int           sh;
-    logic [63:0]  rd2;      // unsigned: a SEW=64 gather index need not fit an int
+    alu_csa72_t  q_ll, q_lh, q_hl, q_hh;
+    logic [127:0] v0, v1, v2, v3, v4, v5, v6, v7, v8;
+    alu_csa128_t c0, c1, c2, c3, c4, c5, cf;
 
-    m     = width_mask(sew);
-    m2    = width_mask(2 * sew);
-    aa    = ef_vs1 & m[63:0];
-    bb    = ef_vs2 & m[63:0];
+    mul_m64_c   = mask64_of(vsew_2b);
+    mul_bb_c    = ef_vs2 & mul_m64_c;
+    mul_aa_c    = ((ef_form != FORM_VV) ? ef_scalar : ef_vs1) & mul_m64_c;
+    mul_a_sgn_c = ((ef_family == F_MUL)  && ((ef_op == 4'd1) || (ef_op >= 4'd3))) ||
+                  ((ef_family == F_MULW) && (ef_op >= 4'd1));
+    mul_b_sgn_c = ((ef_family == F_MUL)  && (ef_op == 4'd1)) ||
+                  ((ef_family == F_MULW) && (ef_op >= 4'd2));
+    mul_a65_c   = mul_a_sgn_c ? sext65(mul_bb_c, vsew_2b) : $signed(uext65(mul_bb_c, vsew_2b));
+    mul_b65_c   = mul_b_sgn_c ? sext65(mul_aa_c, vsew_2b) : $signed(uext65(mul_aa_c, vsew_2b));
+
+    mul_alo33_c = {1'b0, mul_a65_c[31:0]};
+    mul_blo33_c = {1'b0, mul_b65_c[31:0]};
+    mul_ahi33_c = mul_a65_c[64:32];
+    mul_bhi33_c = mul_b65_c[64:32];
+
+    q_ll = mul33s_r4_csa72(mul_alo33_c, mul_blo33_c);
+    q_lh = mul33s_r4_csa72(mul_alo33_c, mul_bhi33_c);
+    q_hl = mul33s_r4_csa72(mul_ahi33_c, mul_blo33_c);
+    q_hh = mul33s_r4_csa72(mul_ahi33_c, mul_bhi33_c);
+
+    // 9 -> 6 -> 4 -> 3 -> 2 128-bit Wallace CSA merge (4 CSA levels)
+    v0 = {56'd0, q_ll.s};
+    v1 = {56'd0, q_ll.c};
+    v2 = {24'd0, q_lh.s, 32'd0};
+    v3 = {24'd0, q_lh.c, 32'd0};
+    v4 = {24'd0, q_hl.s, 32'd0};
+    v5 = {24'd0, q_hl.c, 32'd0};
+    v6 = {q_hh.s[63:0], 64'd0};
+    v7 = {q_hh.c[63:0], 64'd0};
+    v8 = MUL_TOTAL_BIAS128;
+
+    c0 = csa3_128(v0, v1, v2);
+    c1 = csa3_128(v3, v4, v5);
+    c2 = csa3_128(v6, v7, v8);
+    c3 = csa3_128(c0.s, c0.c, c1.s);
+    c4 = csa3_128(c1.c, c2.s, c2.c);
+    c5 = csa3_128(c3.s, c3.c, c4.s);
+    cf = csa3_128(c5.s, c5.c, c4.c);
+
+    mul_csa_sum_c = cf.s;
+`ifdef MOSAIC_VLEN_MUTANT_ALU_CSA_DROP_CARRY
+    // NEGATIVE CONTROL: drop CSA carry vector (corrupts 65x65 multiply products).
+    mul_csa_car_c = 128'd0;
+`else
+    mul_csa_car_c = cf.c;
+`endif
+
+    if (eng_active || !DIRECT_LANE_EN) begin
+      mul_stg2_s_c  = mul_csa_s_q;
+      mul_stg2_c_c  = mul_csa_c_q;
+    end else begin
+      mul_stg2_s_c  = mul_csa_sum_c;
+      mul_stg2_c_c  = mul_csa_car_c;
+    end
+    mul_prod128_c = add128_4blk(mul_stg2_s_c, mul_stg2_c_c);
+  end
+
+  // ------------------------------------------------------------ element lane
+  logic [63:0]     sel_result;
+  logic            sel_mres;
+  logic            sel_sat;
+  logic            sel_illegal;
+  logic            sel_trap;
+  logic            sel_access;
+  logic            sel_write;
+  logic [VL_W-1:0] sel_rd2;
+  logic            sel_pfx;
+  logic            sel_active;
+
+  always_comb begin
+    logic [63:0]         m64;
+    logic [63:0]         m2_64;
+    logic [64:0]         m65;
+    logic [64:0]         v65;
+    logic [63:0]         bbw;
+    logic signed [64:0]  hi65;
+    logic signed [64:0]  lo65;
+    logic signed [64:0]  s65;
+    logic [63:0]         aa;
+    logic [63:0]         bb;
+    logic [63:0]         zz;
+    logic [5:0]          bidx;
+    logic                mm;
+    logic                bbit;
+    logic                abit;
+    logic                wr;
+    logic                acc;
+    int                  idx;
+    int                  off;
+    logic [5:0]          sh6;
+    logic [6:0]          sh7;
+    logic [6:0]          sew7;
+    logic [63:0]         rd2;      // unsigned: a SEW=64 gather index need not fit an int
+
+    m64   = mask64_of(vsew_2b);
+    m2_64 = mask64_wide_of(vsew_2b);
+    m65   = {1'b0, m64};
+    sew7  = (vsew_2b == 2'd0) ? 7'd8  :
+            (vsew_2b == 2'd1) ? 7'd16 :
+            (vsew_2b == 2'd2) ? 7'd32 : 7'd64;
+    aa    = ef_vs1 & m64;
+    bb    = ef_vs2 & m64;
     bbw   = ef_vs2;
 `ifdef MOSAIC_VEC_ALU_MUTANT_WIDE_SOURCE_TRUNCATE
     if ((ef_family == F_WIDE) && (ef_op >= 4'd5) && (ef_op <= 4'd8)) begin
       bbw = bb;
     end
 `endif
-    // vta/vma act on DESTINATION elements: widening results have EEW=2*SEW.
-    // V v1.0 sections 30.1.3.4.3 and 30.1.10.2 permit retaining a destination
-    // element or overwriting all its bits with ones, never a SEW-only partial
-    // overwrite. This engine chooses the full all-ones policy (header).
 `ifdef MOSAIC_VEC_ALU_MUTANT_AGNOSTIC_SOURCE_WIDTH
-    zz    = m[63:0];
+    zz    = m64;
 `else
     zz    = ((ef_family == F_WIDE) || (ef_family == F_MULW) ||
-             (ef_family == F_REDWIDE)) ? m2[63:0] : m[63:0];
+             (ef_family == F_REDWIDE)) ? m2_64 : m64;
 `endif
     mm    = ef_mask;
     bidx  = {3'b000, ef_index[2:0]};
@@ -766,11 +1031,12 @@ module mosaic_vec_alu #(
     abit  = aa[bidx];
     wr    = 1'b0;
     acc   = 1'b0;
-    v128  = 128'd0;
-    hi128 = 128'd0;
-    lo128 = 128'd0;
-    s128  = 128'sd0;
-    sh    = 0;
+    v65   = 65'd0;
+    hi65  = hi65_of(vsew_2b);
+    lo65  = ~hi65;
+    s65   = 65'sd0;
+    sh6   = 6'd0;
+    sh7   = 7'd0;
     idx   = int'(ef_index);
     off   = 0;
     rd2   = 64'(idx);
@@ -787,18 +1053,13 @@ module mosaic_vec_alu #(
     end else if (!caps_i[ef_family]) begin
       sel_illegal = 1'b1;
     end else if (maskpfx_vstart_illegal) begin
-      // vmsbf/vmsif/vmsof with a non-zero vstart: an illegal instruction, not
-      // an element fault and not a partial execution.
       sel_illegal = 1'b1;
     end
 
-    // `aa` is the second operand: a vector element for .vv, the scalar for
-    // .vx/.vi.
     if (ef_form != FORM_VV) begin
-      aa = ef_scalar & m[63:0];
+      aa = ef_scalar & m64;
     end
 
-    // Active/write policy (see the header).
     if (idx < int'(cfg_vstart_i)) begin
       wr  = 1'b0;
       acc = 1'b0;
@@ -813,9 +1074,9 @@ module mosaic_vec_alu #(
     case (ef_family)
       F_ADDSUB: begin
         case (ef_op)
-          4'd0:    v128 = (uext(bb, sew) + uext(aa, sew)) & m;   // vadd
-          4'd1:    v128 = (uext(bb, sew) - uext(aa, sew)) & m;   // vsub
-          default: v128 = (uext(aa, sew) - uext(bb, sew)) & m;   // vrsub
+          4'd0:    v65 = {1'b0, (bb + aa) & m64};   // vadd
+          4'd1:    v65 = {1'b0, (bb - aa) & m64};   // vsub
+          default: v65 = {1'b0, (aa - bb) & m64};   // vrsub
         endcase
       end
       F_WIDE: begin
@@ -825,134 +1086,125 @@ module mosaic_vec_alu #(
           sel_illegal = 1'b1;
         end else begin
           if (ef_op == 4'd0) begin          // vwaddu
-`ifdef MOSAIC_VEC_ALU_MUTANT_WIDE_WIDTH
-            v128 = (uext(bb, sew) + uext(aa, sew)) & m2;
-`else
-            v128 = (uext(bb, sew) + uext(aa, sew)) & m2;
-`endif
+            v65 = {1'b0, (bb + aa) & m2_64};
           end else if (ef_op == 4'd1) begin // vwadd
 `ifdef MOSAIC_VEC_ALU_MUTANT_WIDE_WIDTH
-            // NEGATIVE CONTROL: the signed form is zero-extended, so
-            // vwadd/vwsub lose the sign the specification requires.
-            v128 = (uext(bb, sew) + uext(aa, sew)) & m2;
+            v65 = {1'b0, (bb + aa) & m2_64};
 `else
-            v128 = $unsigned(sext(bb, sew) + sext(aa, sew)) & m2;
+            s65 = sext65(bb, vsew_2b) + sext65(aa, vsew_2b);
+            v65 = {1'b0, s65[63:0] & m2_64};
 `endif
           end else if (ef_op == 4'd2) begin // vwsubu
-            v128 = (uext(bb, sew) - uext(aa, sew)) & m2;
+            v65 = {1'b0, (bb - aa) & m2_64};
           end else if (ef_op == 4'd4) begin // vwsll (Zvbb, I-093)
-            // The widening shift's amount is the low log2(2*SEW) bits of the
-            // second operand; the source is zero-extended to 2*SEW first.
-            sh   = int'(aa[6:0]) & (2 * sew - 1);
-            v128 = (uext(bb, sew) << sh) & m2;
+            sh7 = aa[6:0] & ((vsew_2b == 2'd0) ? 7'd15 :
+                             (vsew_2b == 2'd1) ? 7'd31 :
+                             (vsew_2b == 2'd2) ? 7'd63 : 7'd127);
+            v65 = {1'b0, (sh7 >= 7'd64) ? 64'd0 : ((bb << sh7[5:0]) & m2_64)};
           end else if (ef_op == 4'd5) begin // vwaddu.wv/wx
-            v128 = (uext(bbw, 2 * sew) + uext(aa, sew)) & m2;
+            v65 = {1'b0, ((bbw & m2_64) + aa) & m2_64};
           end else if (ef_op == 4'd6) begin // vwadd.wv/wx
 `ifdef MOSAIC_VEC_ALU_MUTANT_WIDE_NARROW_SIGN
-            v128 = (uext(bbw, 2 * sew) + uext(aa, sew)) & m2;
+            v65 = {1'b0, ((bbw & m2_64) + aa) & m2_64};
 `else
-            v128 = $unsigned(sext(bbw, 2 * sew) + sext(aa, sew)) & m2;
+            s65 = sext65_w(bbw, vsew_2b) + sext65(aa, vsew_2b);
+            v65 = {1'b0, s65[63:0] & m2_64};
 `endif
           end else if (ef_op == 4'd7) begin // vwsubu.wv/wx
-            v128 = (uext(bbw, 2 * sew) - uext(aa, sew)) & m2;
+            v65 = {1'b0, ((bbw & m2_64) - aa) & m2_64};
           end else if (ef_op == 4'd8) begin // vwsub.wv/wx
 `ifdef MOSAIC_VEC_ALU_MUTANT_WIDE_NARROW_SIGN
-            v128 = (uext(bbw, 2 * sew) - uext(aa, sew)) & m2;
+            v65 = {1'b0, ((bbw & m2_64) - aa) & m2_64};
 `else
-            v128 = $unsigned(sext(bbw, 2 * sew) - sext(aa, sew)) & m2;
+            s65 = sext65_w(bbw, vsew_2b) - sext65(aa, vsew_2b);
+            v65 = {1'b0, s65[63:0] & m2_64};
 `endif
           end else begin                   // vwsub.vv/vx
 `ifdef MOSAIC_VEC_ALU_MUTANT_WIDE_WIDTH
-            v128 = (uext(bb, sew) - uext(aa, sew)) & m2;
+            v65 = {1'b0, (bb - aa) & m2_64};
 `else
-            v128 = $unsigned(sext(bb, sew) - sext(aa, sew)) & m2;
+            s65 = sext65(bb, vsew_2b) - sext65(aa, vsew_2b);
+            v65 = {1'b0, s65[63:0] & m2_64};
 `endif
           end
         end
       end
       F_MUL: begin
-        case (ef_op)
-          4'd0:    v128 = (uext(bb, sew) * uext(aa, sew)) & m;   // vmul
-          4'd1:    v128 = $unsigned((sext(bb, sew) * sext(aa, sew)) >>> sew) & m;
-          4'd2:    v128 = (uext(bb, sew) * uext(aa, sew)) >> sew;
-          default: v128 = $unsigned(($signed(sext(bb, sew)) *
-                                     $signed(uext(aa, sew))) >>> sew) & m;
-        endcase
+        if (ef_op == 4'd0) begin
+          v65 = {1'b0, mul_prod128_c[63:0] & m64};    // vmul
+        end else begin
+          // vmulh / vmulhu / vmulhsu: static 4:1 SEW bit-slice mux of shared product
+          case (vsew_2b)
+            2'd0:    v65 = {57'd0, mul_prod128_c[15:8]};
+            2'd1:    v65 = {49'd0, mul_prod128_c[31:16]};
+            2'd2:    v65 = {33'd0, mul_prod128_c[63:32]};
+            default: v65 = {1'b0,  mul_prod128_c[127:64]};
+          endcase
+        end
       end
       F_MULW: begin
         if (sew > int'(ELEN_HALF)) begin
           sel_illegal = 1'b1;
         end else begin
-          case (ef_op)
-            4'd0:    v128 = (uext(bb, sew) * uext(aa, sew)) & m2;   // vwmulu
-            4'd1:    v128 = $unsigned(sext(bb, sew) * $signed(uext(aa, sew))) & m2;
-            default: v128 = $unsigned(sext(bb, sew) * sext(aa, sew)) & m2;
-          endcase
+          // vwmulu / vwmulsu / vwmul: low 2*SEW bits of shared 65x65 product
+          v65 = {1'b0, mul_prod128_c[63:0] & m2_64};
         end
       end
       F_SHIFT: begin
-        sh = int'(aa[5:0]) & (sew - 1);
+        sh6 = aa[5:0] & ((vsew_2b == 2'd0) ? 6'd7  :
+                         (vsew_2b == 2'd1) ? 6'd15 :
+                         (vsew_2b == 2'd2) ? 6'd31 : 6'd63);
         case (ef_op)
-          4'd0:    v128 = (uext(bb, sew) << sh) & m;                     // vsll
-          4'd1:    v128 = uext(bb, sew) >> sh;                           // vsrl
-          4'd2:    v128 = $unsigned(sext(bb, sew) >>> sh) & m;           // vsra
-          // Zvbb (I-093): the rotates take their amount from the same second
-          // operand the shifts do (vs1 element, x[rs1], or the zimm); the six
-          // unary forms ignore it and transform vs2 alone.
-          4'd3:    v128 = ((uext(bb, sew) << sh) |
-                           (uext(bb, sew) >> (sew - sh))) & m;           // vrol
+          4'd0:    v65 = {1'b0, (bb << sh6) & m64};                       // vsll
+          4'd1:    v65 = {1'b0, bb >> sh6};                               // vsrl
+          4'd2:    v65 = $unsigned(sext65(bb, vsew_2b) >>> sh6) & m65;    // vsra
+          4'd3:    v65 = {1'b0, (sh6 == 6'd0) ? bb
+                              : (((bb << sh6) | (bb >> (sew7 - {1'b0, sh6}))) & m64)}; // vrol
           4'd4: begin
 `ifdef MOSAIC_VEC_ALU_MUTANT_ZVBB_ROR_AS_SHR
-            // NEGATIVE CONTROL: vror is implemented as a logical right shift, so
-            // the bits rotated off the bottom are lost. CASE=rvv.zvbb_core's
-            // rotate check names the failure.
-            v128 = uext(bb, sew) >> sh;
+            v65 = {1'b0, bb >> sh6};
 `else
-            v128 = ((uext(bb, sew) >> sh) |
-                    (uext(bb, sew) << (sew - sh))) & m;                 // vror
+            v65 = {1'b0, (sh6 == 6'd0) ? bb
+                       : (((bb >> sh6) | (bb << (sew7 - {1'b0, sh6}))) & m64)};        // vror
 `endif
           end
-          4'd5:    v128 = bit_reverse(bb, sew) & m;                      // vbrev
-          4'd6:    v128 = bit_reverse8(bb, sew) & m;                     // vbrev8
-          4'd7:    v128 = byte_reverse(bb, sew) & m;                     // vrev8
-          4'd8:    v128 = count_leading(bb, sew) & m;                    // vclz
-          4'd9:    v128 = count_trailing(bb, sew) & m;                   // vctz
-          default: v128 = pop_count(bb, sew) & m;                        // vcpop
+          4'd5:    v65 = {1'b0, bit_reverse(bb, vsew_2b) & m64};          // vbrev
+          4'd6:    v65 = {1'b0, bit_reverse8(bb, vsew_2b) & m64};         // vbrev8
+          4'd7:    v65 = {1'b0, byte_reverse(bb, vsew_2b) & m64};         // vrev8
+          4'd8:    v65 = {1'b0, count_leading(bb, vsew_2b) & m64};        // vclz
+          4'd9:    v65 = {1'b0, count_trailing(bb, vsew_2b) & m64};       // vctz
+          default: v65 = {1'b0, pop_count(bb, vsew_2b) & m64};            // vcpop
         endcase
       end
       F_NARROW: begin
         if (sew > int'(ELEN_HALF)) begin
           sel_illegal = 1'b1;
         end else begin
-          sh = int'(aa[5:0]) & (2 * sew - 1);
+          sh6 = aa[5:0] & ((vsew_2b == 2'd0) ? 6'd15 :
+                           (vsew_2b == 2'd1) ? 6'd31 : 6'd63);
 `ifdef MOSAIC_VEC_ALU_MUTANT_NARROW_TRUNCATE
-          // NEGATIVE CONTROL: the narrowing source is masked to SEW before the
-          // operation -- exactly the defect this case exists to catch. The
-          // 2*SEW source bits the form defines are never consumed.
           bbw = bb;
 `endif
           case (ef_op)
-            4'd0: v128 = uext(bbw, 2 * sew) >> sh;                       // vnsrl
-            4'd1: v128 = $unsigned(sext(bbw, 2 * sew) >>> sh) & m;       // vnsra
-            4'd2: begin                                                  // vnclipu
-              v128 = rnd(uext(bbw, 2 * sew), sh, 1'b0, ef_vxrm);
-              if (v128 > m) begin
+            4'd0: v65 = {1'b0, (bbw & m2_64) >> sh6};                                  // vnsrl
+            4'd1: v65 = $unsigned(sext65_w(bbw, vsew_2b) >>> sh6) & m65;               // vnsra
+            4'd2: begin                                                                // vnclipu
+              v65 = rnd65(uext65_w(bbw, vsew_2b), sh6, 1'b0, ef_vxrm);
+              if (v65 > m65) begin
                 sel_sat = 1'b1;
-                v128    = m;
+                v65     = m65;
               end
             end
-            default: begin                                               // vnclip
-              v128  = rnd($unsigned(sext(bbw, 2 * sew)), sh, 1'b1, ef_vxrm);
-              hi128 = (128'd1 << (sew - 1)) - 128'd1;
-              lo128 = ~hi128;
-              if ($signed(v128) > $signed(hi128)) begin
+            default: begin                                                             // vnclip
+              v65 = rnd65($unsigned(sext65_w(bbw, vsew_2b)), sh6, 1'b1, ef_vxrm);
+              if ($signed(v65) > hi65) begin
                 sel_sat = 1'b1;
-                v128    = hi128;
-              end else if ($signed(v128) < $signed(lo128)) begin
+                v65     = $unsigned(hi65);
+              end else if ($signed(v65) < lo65) begin
                 sel_sat = 1'b1;
-                v128    = lo128;
+                v65     = $unsigned(lo65);
               end else begin
-                v128 = v128 & m;
+                v65 = v65 & m65;
               end
             end
           endcase
@@ -960,99 +1212,93 @@ module mosaic_vec_alu #(
       end
       F_LOGIC: begin
         case (ef_op)
-          4'd0:    v128 = uext(bb, sew) & uext(aa, sew);   // vand
-          4'd1:    v128 = uext(bb, sew) | uext(aa, sew);   // vor
-          4'd2:    v128 = uext(bb, sew) ^ uext(aa, sew);   // vxor
-          4'd4:    v128 = uext(bb, sew) & (~uext(aa, sew)) & m;  // vandn (Zvbb)
-          default: v128 = (~uext(bb, sew)) & m;            // vnot
+          4'd0:    v65 = {1'b0, bb & aa};                 // vand
+          4'd1:    v65 = {1'b0, bb | aa};                 // vor
+          4'd2:    v65 = {1'b0, bb ^ aa};                 // vxor
+          4'd4:    v65 = {1'b0, bb & (~aa) & m64};        // vandn (Zvbb)
+          default: v65 = {1'b0, (~bb) & m64};             // vnot
         endcase
       end
       F_MINMAX: begin
         case (ef_op)
-          4'd0:    v128 = (uext(bb, sew) <= uext(aa, sew)) ? uext(bb, sew) : uext(aa, sew);
-          4'd1:    v128 = ($signed(sext(bb, sew)) <= $signed(sext(aa, sew))) ?
-                          uext(bb, sew) : uext(aa, sew);
-          4'd2:    v128 = (uext(bb, sew) >= uext(aa, sew)) ? uext(bb, sew) : uext(aa, sew);
-          default: v128 = ($signed(sext(bb, sew)) >= $signed(sext(aa, sew))) ?
-                          uext(bb, sew) : uext(aa, sew);
+          4'd0:    v65 = {1'b0, (bb <= aa) ? bb : aa};
+          4'd1:    v65 = {1'b0, (sext65(bb, vsew_2b) <= sext65(aa, vsew_2b)) ? bb : aa};
+          4'd2:    v65 = {1'b0, (bb >= aa) ? bb : aa};
+          default: v65 = {1'b0, (sext65(bb, vsew_2b) >= sext65(aa, vsew_2b)) ? bb : aa};
         endcase
       end
       F_CMP: begin
         case (ef_op)
-          4'd0:    sel_mres = (bb == aa);                                     // vmseq
-          4'd1:    sel_mres = (bb != aa);                                     // vmsne
-          4'd2:    sel_mres = (uext(bb, sew) <  uext(aa, sew));               // vmsltu
-          4'd3:    sel_mres = ($signed(sext(bb, sew)) <  $signed(sext(aa, sew)));
-          4'd4:    sel_mres = (uext(bb, sew) <= uext(aa, sew));               // vmsleu
-          4'd5:    sel_mres = ($signed(sext(bb, sew)) <= $signed(sext(aa, sew)));
-          4'd6:    sel_mres = (uext(bb, sew) >  uext(aa, sew));               // vmsgtu
-          default: sel_mres = ($signed(sext(bb, sew)) >  $signed(sext(aa, sew)));
+          4'd0:    sel_mres = (bb == aa);                                          // vmseq
+          4'd1:    sel_mres = (bb != aa);                                          // vmsne
+          4'd2:    sel_mres = (bb <  aa);                                          // vmsltu
+          4'd3:    sel_mres = (sext65(bb, vsew_2b) <  sext65(aa, vsew_2b));
+          4'd4:    sel_mres = (bb <= aa);                                          // vmsleu
+          4'd5:    sel_mres = (sext65(bb, vsew_2b) <= sext65(aa, vsew_2b));
+          4'd6:    sel_mres = (bb >  aa);                                          // vmsgtu
+          default: sel_mres = (sext65(bb, vsew_2b) >  sext65(aa, vsew_2b));
         endcase
       end
       F_SAT: begin
         if (ef_op == 4'd0) begin   // vsaddu
 `ifdef MOSAIC_VEC_ALU_MUTANT_SAT_WRAP
-          v128 = (uext(bb, sew) + uext(aa, sew)) & m;
+          v65 = {1'b0, (bb + aa) & m64};
 `else
-          v128 = uext(bb, sew) + uext(aa, sew);
-          if (v128 > m) begin
+          v65 = {1'b0, bb} + {1'b0, aa};
+          if (v65 > m65) begin
             sel_sat = 1'b1;
-            v128    = m;
+            v65     = m65;
           end
 `endif
         end else if (ef_op == 4'd1) begin   // vsadd
 `ifdef MOSAIC_VEC_ALU_MUTANT_SAT_WRAP
-          v128 = (uext(bb, sew) + uext(aa, sew)) & m;
+          v65 = {1'b0, (bb + aa) & m64};
 `else
-          s128  = sext(bb, sew) + sext(aa, sew);
-          hi128 = (128'd1 << (sew - 1)) - 128'd1;
-          lo128 = ~hi128;
-          if ($signed(s128) > $signed(hi128)) begin
+          s65 = sext65(bb, vsew_2b) + sext65(aa, vsew_2b);
+          if (s65 > hi65) begin
             sel_sat = 1'b1;
-            v128    = hi128;
-          end else if ($signed(s128) < $signed(lo128)) begin
+            v65     = $unsigned(hi65);
+          end else if (s65 < lo65) begin
             sel_sat = 1'b1;
-            v128    = lo128;
+            v65     = $unsigned(lo65);
           end else begin
-            v128 = $unsigned(s128) & m;
+            v65 = $unsigned(s65) & m65;
           end
 `endif
         end else if (ef_op == 4'd2) begin   // vssubu
 `ifdef MOSAIC_VEC_ALU_MUTANT_SAT_WRAP
-          v128 = (uext(bb, sew) - uext(aa, sew)) & m;
+          v65 = {1'b0, (bb - aa) & m64};
 `else
-          if (uext(bb, sew) < uext(aa, sew)) begin
+          if (bb < aa) begin
             sel_sat = 1'b1;
-            v128    = 128'd0;
+            v65     = 65'd0;
           end else begin
-            v128 = (uext(bb, sew) - uext(aa, sew)) & m;
+            v65 = {1'b0, (bb - aa) & m64};
           end
 `endif
         end else if (ef_op == 4'd3) begin   // vssub
 `ifdef MOSAIC_VEC_ALU_MUTANT_SAT_WRAP
-          v128 = (uext(bb, sew) - uext(aa, sew)) & m;
+          v65 = {1'b0, (bb - aa) & m64};
 `else
-          s128  = sext(bb, sew) - sext(aa, sew);
-          hi128 = (128'd1 << (sew - 1)) - 128'd1;
-          lo128 = ~hi128;
-          if ($signed(s128) > $signed(hi128)) begin
+          s65 = sext65(bb, vsew_2b) - sext65(aa, vsew_2b);
+          if (s65 > hi65) begin
             sel_sat = 1'b1;
-            v128    = hi128;
-          end else if ($signed(s128) < $signed(lo128)) begin
+            v65     = $unsigned(hi65);
+          end else if (s65 < lo65) begin
             sel_sat = 1'b1;
-            v128    = lo128;
+            v65     = $unsigned(lo65);
           end else begin
-            v128 = $unsigned(s128) & m;
+            v65 = $unsigned(s65) & m65;
           end
 `endif
         end else if (ef_op == 4'd4) begin   // vaaddu
-          v128 = rnd(uext(bb, sew) + uext(aa, sew), 1, 1'b0, ef_vxrm) & m;
+          v65 = rnd65_by1({1'b0, bb} + {1'b0, aa}, 1'b0, ef_vxrm) & m65;
         end else if (ef_op == 4'd5) begin   // vaadd
-          v128 = rnd($unsigned(sext(bb, sew) + sext(aa, sew)), 1, 1'b1, ef_vxrm) & m;
+          v65 = rnd65_by1($unsigned(sext65(bb, vsew_2b) + sext65(aa, vsew_2b)), 1'b1, ef_vxrm) & m65;
         end else if (ef_op == 4'd6) begin   // vasubu
-          v128 = rnd(uext(bb, sew) - uext(aa, sew), 1, 1'b0, ef_vxrm) & m;
+          v65 = rnd65_by1({1'b0, bb} - {1'b0, aa}, 1'b0, ef_vxrm) & m65;
         end else begin                      // vasub
-          v128 = rnd($unsigned(sext(bb, sew) - sext(aa, sew)), 1, 1'b1, ef_vxrm) & m;
+          v65 = rnd65_by1($unsigned(sext65(bb, vsew_2b) - sext65(aa, vsew_2b)), 1'b1, ef_vxrm) & m65;
         end
       end
       F_MASKLOG: begin
@@ -1066,61 +1312,35 @@ module mosaic_vec_alu #(
           4'd6:    sel_mres = bbit & (~abit);       // vmandn
           default: sel_mres = bbit | (~abit);       // vmorn
         endcase
-        rd2 = {59'd0, ef_index[7:3]};
+        rd2 = {{(64-(VL_W-3)){1'b0}}, ef_index[VL_W-1:3]};
       end
       F_MASKPFX: begin
-        // ---------------------------------------------------- the three rules
-        // For a source mask whose first set bit over the *active* elements is
-        // at position k (the running prefix `ef_pfx` is the OR of the source
-        // bits strictly before the current element):
-        //
-        //   vmsbf: bits 0..k-1 set.  With no set bit, every active bit set.
-        //   vmsif: bits 0..k   set.  With no set bit, every active bit set.
-        //   vmsof: only bit k  set.  With no set bit, no active bit set.
-        //
-        // The all-zero row is where the three are *not* symmetric: vmsbf and
-        // vmsif are all-ones, vmsof is all-zeros (v-spec.adoc: vmsbf "if there
-        // is no set bit in the active elements of the source vector, then all
-        // active elements in the destination are written with a 1"; vmsif is
-        // "similar ... except it also includes the element with a set bit", so
-        // with no such element it is the same all-ones; vmsof "only sets the
-        // first element with a bit set, if any").
         case (ef_op)
           4'd0:    sel_mres = ~(ef_pfx | bbit);     // vmsbf: before the first
           4'd1:    sel_mres = ~ef_pfx;              // vmsif: through the first
           default: sel_mres = bbit & (~ef_pfx);     // vmsof: only the first
         endcase
 `ifdef MOSAIC_VEC_ALU_MUTANT_MASKPFX_SAME_EXPR
-        // NEGATIVE CONTROL: vmsbf and vmsif share the set-including-first
-        // expression again -- exactly the defect this case exists to catch.
         if (ef_op == 4'd0) sel_mres = ~ef_pfx;
 `endif
 `ifdef MOSAIC_VEC_ALU_MUTANT_MASKPFX_ALLZERO
-        // NEGATIVE CONTROL: an all-zero active source is treated as "no first
-        // set bit, so nothing is set" instead of the specification's all-ones
-        // for vmsbf/vmsif. The whole active-slice OR is known only at the final
-        // active element, where the running prefix and this element's source
-        // bit together cover every active source bit.
-        if ((ef_op != 4'd2) && (cfg_vl_i != 8'd0) &&
+        if ((ef_op != 4'd2) && (cfg_vl_i != '0) &&
             (int'(ef_index) == (int'(cfg_vl_i) - 1)) && !(ef_pfx | bbit))
           sel_mres = 1'b0;
 `endif
 `ifdef MOSAIC_VEC_ALU_MUTANT_MASKPFX_POS0
-        // NEGATIVE CONTROL: vmsbf reports a set bit before the first element
-        // even when element 0 is itself the first set bit (k = 0).
-        if ((ef_op == 4'd0) && (ef_index == 8'd0)) sel_mres = 1'b1;
+        if ((ef_op == 4'd0) && (ef_index == '0)) sel_mres = 1'b1;
 `endif
         sel_pfx = ef_pfx | bbit;
-        rd2     = {59'd0, ef_index[7:3]};
+        rd2     = {{(64-(VL_W-3)){1'b0}}, ef_index[VL_W-1:3]};
       end
       F_SLIDE: begin
-        off = (ef_op == 4'd0 || ef_op == 4'd1) ? int'(ef_scalar[7:0]) : 1;
-        v128 = uext(bb, sew);
+        off = (ef_op == 4'd0 || ef_op == 4'd1)
+                ? ((ef_scalar >= 64'(VLEN)) ? int'(VLEN) : int'(ef_scalar[VL_W-1:0]))
+                : 1;
+        v65 = {1'b0, bb};
         if (ef_op == 4'd0) begin          // vslideup
           if (idx < off) begin
-            // destination elements below OFFSET are unchanged, not merely
-            // "not written by the mask": no source is read and no update is
-            // produced for them.
             wr  = 1'b0;
             acc = 1'b0;
             rd2 = 64'd0;
@@ -1130,7 +1350,7 @@ module mosaic_vec_alu #(
         end else if (ef_op == 4'd1) begin // vslidedown
           rd2 = 64'(idx + off);
           if (rd2 >= 64'(vlmax)) begin
-            v128 = 128'd0;
+            v65 = 65'd0;
           end
         end else if (ef_op == 4'd2) begin // vslide1up
           rd2 = (idx >= 1) ? 64'(idx - 1) : 64'd0;
@@ -1139,71 +1359,66 @@ module mosaic_vec_alu #(
 `else
           if (idx == 0) begin
 `endif
-            v128 = uext(ef_scalar, sew);
+            v65 = {1'b0, ef_scalar & m64};
           end
         end else begin                    // vslide1down
           rd2 = 64'(idx + 1);
           if (idx == (int'(cfg_vl_i) - 1)) begin
-            v128 = uext(ef_scalar, sew);
+            v65 = {1'b0, ef_scalar & m64};
           end
         end
       end
       F_GATHER: begin
         if (ef_form == FORM_VV) begin
-          rd2 = ef_vs1 & m[63:0];
+          rd2 = ef_vs1 & m64;
         end else if ((ef_form == FORM_VX) || (ef_form == FORM_VI)) begin
-          rd2 = ef_scalar & m[63:0];
+          rd2 = ef_scalar & m64;
         end
 `ifdef MOSAIC_VEC_ALU_MUTANT_PERMUTE_ORDER
-        // NEGATIVE CONTROL: the permute orders by LMUL instead of by index.
         if (int'(lmul) > 0) begin
           rd2 = rd2 << int'(lmul);
         end
 `endif
         if (rd2 >= 64'(vlmax)) begin
-          v128 = 128'd0;
+          v65 = 65'd0;
         end else begin
-          v128 = uext(bb, sew);
+          v65 = {1'b0, bb};
         end
       end
       F_COMPRESS: begin
-        rd2  = 64'(idx);
-        v128 = uext(bb, sew);
+        rd2 = 64'(idx);
+        v65 = {1'b0, bb};
       end
       F_REDUCE: begin
         case (ef_op)
-          4'd0:    v128 = (uext(ef_acc, sew) + uext(bb, sew)) & m;   // vredsum
-          4'd1:    v128 = (uext(ef_acc, sew) >= uext(bb, sew)) ? uext(ef_acc, sew) : uext(bb, sew);
-          4'd2:    v128 = ($signed(sext(ef_acc, sew)) >= $signed(sext(bb, sew))) ?
-                          uext(ef_acc, sew) : uext(bb, sew);
-          4'd3:    v128 = (uext(ef_acc, sew) <= uext(bb, sew)) ? uext(ef_acc, sew) : uext(bb, sew);
-          4'd4:    v128 = ($signed(sext(ef_acc, sew)) <= $signed(sext(bb, sew))) ?
-                          uext(ef_acc, sew) : uext(bb, sew);
-          4'd5:    v128 = uext(ef_acc, sew) & uext(bb, sew);         // vredand
-          4'd6:    v128 = uext(ef_acc, sew) | uext(bb, sew);         // vredor
-          default: v128 = uext(ef_acc, sew) ^ uext(bb, sew);         // vredxor
+          4'd0:    v65 = {1'b0, ((ef_acc & m64) + bb) & m64};                          // vredsum
+          4'd1:    v65 = {1'b0, ((ef_acc & m64) >= bb) ? (ef_acc & m64) : bb};
+          4'd2:    v65 = {1'b0, (sext65(ef_acc, vsew_2b) >= sext65(bb, vsew_2b)) ? (ef_acc & m64) : bb};
+          4'd3:    v65 = {1'b0, ((ef_acc & m64) <= bb) ? (ef_acc & m64) : bb};
+          4'd4:    v65 = {1'b0, (sext65(ef_acc, vsew_2b) <= sext65(bb, vsew_2b)) ? (ef_acc & m64) : bb};
+          4'd5:    v65 = {1'b0, (ef_acc & m64) & bb};                                  // vredand
+          4'd6:    v65 = {1'b0, (ef_acc & m64) | bb};                                  // vredor
+          default: v65 = {1'b0, (ef_acc & m64) ^ bb};                                  // vredxor
         endcase
       end
       default: begin
         // F_REDWIDE: fold SEW-wide elements into a 2*SEW accumulator
         if (ef_op == 4'd0) begin
-          v128 = (uext(ef_acc, 2 * sew) + uext(bb, sew)) & m2;
+          v65 = {1'b0, ((ef_acc & m2_64) + bb) & m2_64};
         end else begin
-          v128 = $unsigned(sext(ef_acc, 2 * sew) + sext(bb, sew)) & m2;
+          s65 = sext65_w(ef_acc, vsew_2b) + sext65(bb, vsew_2b);
+          v65 = {1'b0, s65[63:0] & m2_64};
         end
       end
     endcase
 
     // The computed element value; a policy write substitutes all-ones.
-    sel_result = v128[63:0];
+    sel_result = v65[63:0];
     if (!acc && wr) begin
       sel_result = zz;
       sel_mres   = 1'b1;
     end
 `ifdef MOSAIC_VEC_ALU_MUTANT_MASKPFX_VMA
-    // NEGATIVE CONTROL: a masked-off destination element of a mask-prefix
-    // instruction under vma=1 is written with 0 instead of the mask-agnostic
-    // all-ones.
     if ((ef_family == F_MASKPFX) && !mm && wr && (idx < int'(cfg_vl_i))) begin
       sel_result = 64'd0;
       sel_mres   = 1'b0;
@@ -1213,7 +1428,7 @@ module mosaic_vec_alu #(
     // Which source element (vs2) this element needs.
     sel_active = acc;
     sel_access = acc;
-    sel_rd2    = 8'(rd2[7:0]);
+    sel_rd2    = rd2[VL_W-1:0];
 
 `ifdef MOSAIC_VEC_ALU_MUTANT_MASKPFX_SEARCH_ALL
     // NEGATIVE CONTROL: the search is over all elements, not the active ones
@@ -1351,28 +1566,28 @@ module mosaic_vec_alu #(
   end
 
   // --------------------------------------------------- per-element decisions
-  logic        mask_read_needed;
-  logic        need_vs1_read;
-  logic [4:0]  mask_base;
-  logic [6:0]  src1_elem;
-  logic [63:0] ones_val;
+  logic             mask_read_needed;
+  logic             need_vs1_read;
+  logic [4:0]       mask_base;
+  logic [IDX_W-1:0] src1_elem;
+  logic [63:0]      ones_val;
 
   always_comb begin
     mask_read_needed = 1'b0;
     mask_base        = 5'd0;
     need_vs1_read    = 1'b0;
 `ifdef MOSAIC_VEC_ALU_MUTANT_AGNOSTIC_SOURCE_WIDTH
-    ones_val         = width_mask64(sew);
+    ones_val         = mask64_of(vsew_2b);
 `else
-    ones_val         = width_mask64(1 << int'(dst_sew));
+    ones_val         = width_mask64_sew_l(dst_sew);
 `endif
 
     if (is_compress) begin
       // the vcompress mask is the vs1 vector register
-      mask_read_needed = (cur_q < 8'(cfg_vl_i));
+      mask_read_needed = (cur_q < cfg_vl_i);
       mask_base        = op_vs1_q;
-    end else if (masken_q && (cur_q < 8'(cfg_vl_i)) &&
-                 (cur_q >= 8'(cfg_vstart_i))) begin
+    end else if (masken_q && (cur_q < cfg_vl_i) &&
+                 (cur_q >= {1'b0, cfg_vstart_i})) begin
       mask_read_needed = 1'b1;
       mask_base        = 5'd0;
     end
@@ -1387,52 +1602,48 @@ module mosaic_vec_alu #(
     if (op_f_q == F_MASKLOG) begin
       need_vs1_read = 1'b1;
     end
-    // Zvbb's unary transforms (vbrev/vbrev8/vrev8/vclz/vctz/vcpop, F_SHIFT ops
-    // 5..10) have no vs1 operand: the rs1 field of their OPMVV encoding is the
-    // operation selector, not a register. Reading vs1 would be a register access
-    // the instruction does not make.
     if ((op_f_q == F_SHIFT) && (op_op_q >= 4'd5)) begin
       need_vs1_read = 1'b0;
     end
 
     // a mask-register source is read at the SEW=8 element holding the bit
-    src1_elem = (op_f_q == F_MASKLOG) ? 7'(cur_q >> 3) : cur_q[6:0];
+    src1_elem = (op_f_q == F_MASKLOG) ? IDX_W'(cur_q >> 3) : cur_q[IDX_W-1:0];
   end
 
   // -------------------------------------------------- request / data outputs
-  logic        rd_valid_c;
-  logic [4:0]  rd_base_c;
-  logic [6:0]  rd_elem_c;
-  logic [2:0]  rd_sew_c;
-  logic [3:0]  rd_lmul_c;
-  logic [15:0] rd_tag_c;
-  logic        wr_valid_c;
-  logic [4:0]  wr_base_c;
-  logic [6:0]  wr_elem_c;
-  logic [2:0]  wr_sew_c;
-  logic [3:0]  wr_lmul_c;
-  logic [63:0] wr_data_c;
-  logic        trace_c;
-  logic [7:0]  trace_elem_c;
-  logic [7:0]  byte_new;
+  logic             rd_valid_c;
+  logic [4:0]       rd_base_c;
+  logic [IDX_W-1:0] rd_elem_c;
+  logic [2:0]       rd_sew_c;
+  logic [3:0]       rd_lmul_c;
+  logic [15:0]      rd_tag_c;
+  logic             wr_valid_c;
+  logic [4:0]       wr_base_c;
+  logic [IDX_W-1:0] wr_elem_c;
+  logic [2:0]       wr_sew_c;
+  logic [3:0]       wr_lmul_c;
+  logic [63:0]      wr_data_c;
+  logic             trace_c;
+  logic [VL_W-1:0]  trace_elem_c;
+  logic [7:0]       byte_new;
 
   always_comb begin
     logic in_flight;
 
     rd_valid_c = 1'b0;
     rd_base_c  = 5'd0;
-    rd_elem_c  = 7'd0;
+    rd_elem_c  = '0;
     rd_sew_c   = src2_sew;
     rd_lmul_c  = src2_lmul;
     rd_tag_c   = TAG_SRC2;
     wr_valid_c = 1'b0;
     wr_base_c  = op_vd_q;
-    wr_elem_c  = 7'd0;
+    wr_elem_c  = '0;
     wr_sew_c   = dst_sew;
     wr_lmul_c  = dst_lmul;
     wr_data_c  = dwdata_q;
     trace_c    = 1'b0;
-    trace_elem_c = 8'd0;
+    trace_elem_c = '0;
 
     in_flight = vrf_rd_rsp_valid_i;   // re-issue only while a response is absent
 
@@ -1441,7 +1652,7 @@ module mosaic_vec_alu #(
         if (mask_read_needed && ((step_q == E_MASK) || !in_flight)) begin
           rd_valid_c = 1'b1;
           rd_base_c  = mask_base;
-          rd_elem_c  = 7'(cur_q >> 3);
+          rd_elem_c  = IDX_W'(cur_q >> 3);
           rd_sew_c   = 3'd3;
           rd_lmul_c  = 4'd0;
           rd_tag_c   = TAG_MASK;
@@ -1450,7 +1661,7 @@ module mosaic_vec_alu #(
         if ((redinit_q || need_vs1_read) && ((step_q == E_VS1) || !in_flight)) begin
           rd_valid_c = 1'b1;
           rd_base_c  = op_vs1_q;
-          rd_elem_c  = redinit_q ? 7'd0 : src1_elem[6:0];
+          rd_elem_c  = redinit_q ? '0 : src1_elem;
           rd_sew_c   = src1_sew;
           rd_lmul_c  = src1_lmul;
           rd_tag_c   = TAG_SRC1;
@@ -1459,7 +1670,7 @@ module mosaic_vec_alu #(
         if (sel_access && ((step_q == E_VS2OUT) || !in_flight)) begin
           rd_valid_c = 1'b1;
           rd_base_c  = op_vs2_q;
-          rd_elem_c  = sel_rd2[6:0];
+          rd_elem_c  = sel_rd2[IDX_W-1:0];
           rd_sew_c   = src2_sew;
           rd_lmul_c  = src2_lmul;
           rd_tag_c   = TAG_SRC2;
@@ -1472,7 +1683,7 @@ module mosaic_vec_alu #(
         if ((step_q == E_DSTRD) || !in_flight) begin
           rd_valid_c = 1'b1;
           rd_base_c  = op_vd_q;
-          rd_elem_c  = 7'(cur_q >> 3);
+          rd_elem_c  = IDX_W'(cur_q >> 3);
           rd_sew_c   = 3'd3;
           rd_lmul_c  = 4'd0;
           rd_tag_c   = TAG_DST;
@@ -1482,23 +1693,16 @@ module mosaic_vec_alu #(
       if (step_q == E_WR) begin
         wr_valid_c = 1'b1;
         if (fill_q) begin
-          wr_elem_c = cur_q[6:0];
+          wr_elem_c = cur_q[IDX_W-1:0];
           wr_data_c = ones_val;
         end else if (redfin_q) begin
-          wr_elem_c = 7'd0;
+          wr_elem_c = '0;
           wr_data_c = acc_q;
         end else if (is_compress) begin
-          wr_elem_c = count_q[6:0];
+          wr_elem_c = count_q[IDX_W-1:0];
           wr_data_c = dwdata_q;
         end else begin
-          // a mask destination is addressed by its SEW=8 byte, so the write
-          // element is i/8, not i.  The read path (E_DSTRD) already uses
-          // `cur_q >> 3`; this expression previously multiplied that quotient
-          // back by 8, so every element from 8 up wrote byte 8 (or a multiple)
-          // and the bytes in between kept the stale destination byte.  Found by
-          // CASE=rvv.mask_prefix_semantics, which is the first case to drive a
-          // mask destination past element 8.
-          wr_elem_c = (dst_kind == DST_MASK) ? 7'(cur_q >> 3) : cur_q[6:0];
+          wr_elem_c = (dst_kind == DST_MASK) ? IDX_W'(cur_q >> 3) : cur_q[IDX_W-1:0];
           wr_data_c = dwdata_q;
         end
       end
@@ -1557,9 +1761,9 @@ module mosaic_vec_alu #(
       op_vxrm_q   <= 2'd0;
       masken_q    <= 1'b0;
       wv_single_q <= 1'b0;
-      wv_elem_q <= 8'd0;
+      wv_elem_q <= '0;
       packet_q <= 1'b0;
-      packet_index_q <= 7'd0;
+      packet_index_q <= '0;
       a_q         <= 64'd0;
       b_q         <= 64'd0;
       dbyte_q     <= 8'd0;
@@ -1568,29 +1772,31 @@ module mosaic_vec_alu #(
       mres_q      <= 1'b0;
       acc_q       <= 64'd0;
       pfx_q       <= 1'b0;
-      cur_q       <= 8'd0;
-      count_q     <= 8'd0;
-      dst_n_q     <= 8'd0;
-      rcount_q    <= 8'd0;
+      cur_q       <= '0;
+      count_q     <= '0;
+      dst_n_q     <= '0;
+      rcount_q    <= '0;
       redup_q     <= 1'b1;
       redinit_q   <= 1'b0;
       redfin_q    <= 1'b0;
       fill_q      <= 1'b0;
+      mul_csa_s_q <= 128'd0;
+      mul_csa_c_q <= 128'd0;
       busy_r      <= 1'b0;
       done_r      <= 1'b0;
       illegal_r   <= 1'b0;
       trap_r      <= 1'b0;
-      trap_elem_r <= 7'd0;
+      trap_elem_r <= '0;
       sat_r       <= 1'b0;
-      elems_r     <= 8'd0;
+      elems_r     <= '0;
       srccnt_r    <= 32'd0;
     end else begin
       done_r <= 1'b0;
       // Only a genuinely accepted source packet creates completion progress.
       // Masked/tail/prestart no-access elements never fabricate a bitmap bit.
-      if (trace_c && vrf_rd_gnt_i && ({1'b0, trace_elem_c[6:0]} < cfg_vl_i)) begin
+      if (trace_c && vrf_rd_gnt_i && (trace_elem_c < cfg_vl_i)) begin
         packet_q <= 1'b1;
-        packet_index_q <= trace_elem_c[6:0];
+        packet_index_q <= trace_elem_c[IDX_W-1:0];
       end
 
       // ---- response capture -------------------------------------------
@@ -1630,13 +1836,13 @@ module mosaic_vec_alu #(
             packet_q <= 1'b0;
             illegal_r   <= 1'b0;
             trap_r      <= 1'b0;
-            trap_elem_r <= 7'd0;
+            trap_elem_r <= '0;
             sat_r       <= 1'b0;
-            elems_r     <= 8'd0;
+            elems_r     <= '0;
             srccnt_r    <= 32'd0;
             acc_q       <= 64'd0;
             pfx_q       <= 1'b0;
-            count_q     <= 8'd0;
+            count_q     <= '0;
             redinit_q   <= 1'b0;
             redfin_q    <= 1'b0;
             fill_q      <= 1'b0;
@@ -1655,33 +1861,30 @@ module mosaic_vec_alu #(
             illegal_r <= 1'b1;
             state_q   <= S_DONE;
           end else if (maskpfx_vstart_illegal) begin
-            // vmsbf/vmsif/vmsof with a non-zero vstart: refuse before any
-            // element is touched (no VRF transaction, no write).
             illegal_r <= 1'b1;
             state_q   <= S_DONE;
           end else if (is_red) begin
             redup_q <= 1'b1;
 `ifdef MOSAIC_VEC_ALU_MUTANT_REDUCE_ORDER
-            // NEGATIVE CONTROL: fold the source elements in descending order.
             redup_q <= 1'b0;
 `endif
             redinit_q <= 1'b1;
             redfin_q  <= 1'b0;
             fill_q    <= 1'b0;
-            count_q   <= 8'd0;
-            cur_q     <= 8'd0;
+            count_q   <= '0;
+            cur_q     <= '0;
             state_q   <= S_ELEM;
             step_q    <= E_VS1;
           end else begin
             redinit_q <= 1'b0;
             redfin_q  <= 1'b0;
             fill_q    <= 1'b0;
-            cur_q     <= wv_single_q ? wv_elem_q : 8'd0;
-            count_q   <= 8'd0;
+            cur_q     <= wv_single_q ? wv_elem_q : '0;
+            count_q   <= '0;
             if (vlmax_log >= 0) begin
-              dst_n_q <= vlmax[7:0];
+              dst_n_q <= VL_W'(vlmax);
             end else begin
-              dst_n_q <= 8'd0;
+              dst_n_q <= '0;
             end
             state_q <= S_ELEM;
             step_q  <= E_MASK;
@@ -1692,7 +1895,7 @@ module mosaic_vec_alu #(
           case (step_q)
             E_MASK: begin
               if (is_red) begin
-                if (rcount_q == 8'd0) begin
+                if (rcount_q == '0) begin
                   state_q <= S_FINAL;
                 end else if (mask_read_needed) begin
                   if (vrf_rd_gnt_i) begin
@@ -1703,7 +1906,7 @@ module mosaic_vec_alu #(
                   step_q <= E_PLAN;
                 end
               end else if (is_compress) begin
-                if (cur_q >= 8'(cfg_vl_i)) begin
+                if (cur_q >= cfg_vl_i) begin
                   state_q <= S_FINAL;
                 end else if (vrf_rd_gnt_i) begin
                   step_q <= E_MASKW;
@@ -1711,13 +1914,13 @@ module mosaic_vec_alu #(
               end else begin
                 if (cur_q >= dst_n_q) begin
                   state_q <= S_FINAL;
-                end else if (cur_q >= 8'(cfg_vl_i)) begin
+                end else if (cur_q >= cfg_vl_i) begin
                   if (vta) begin
                     step_q <= E_EXEC;      // tail-agnostic: write ones
                   end else begin
                     state_q <= S_DONE;     // tail undisturbed: nothing left
                   end
-                end else if (cur_q < 8'(cfg_vstart_i)) begin
+                end else if (cur_q < {1'b0, cfg_vstart_i}) begin
                   step_q <= E_NEXT;        // below vstart: unchanged
                 end else if (masken_q) begin
                   if (vrf_rd_gnt_i) begin
@@ -1784,17 +1987,14 @@ module mosaic_vec_alu #(
             E_VS1W: begin
               if (vrf_rd_rsp_valid_i) begin
                 if (redinit_q) begin
-                  // the reduction's initial accumulator is vs1[0]; it comes
-                  // from the response directly, because a_q is captured on this
-                  // same edge and would still hold the previous value.
                   acc_q <= vrf_rd_rsp_data_i &
-                      width_mask64(is_redwide ? 2 * sew : sew);
+                      (is_redwide ? mask64_wide_of(vsew_2b) : mask64_of(vsew_2b));
                   redinit_q <= 1'b0;
-                  rcount_q  <= 8'(cfg_vl_i) - 8'(cfg_vstart_i);
+                  rcount_q  <= cfg_vl_i - {1'b0, cfg_vstart_i};
                   if (redup_q) begin
-                    cur_q <= 8'(cfg_vstart_i);
+                    cur_q <= {1'b0, cfg_vstart_i};
                   end else begin
-                    cur_q <= 8'(cfg_vl_i) - 8'd1;
+                    cur_q <= cfg_vl_i - VL_W'(1);
                   end
                   step_q <= E_MASK;
                 end else begin
@@ -1819,13 +2019,27 @@ module mosaic_vec_alu #(
                 if ((op_f_q == F_ADDSUB) && (op_op_q == 4'd0) &&
                     (vrf_rd_rsp_data_i == 64'd0)) begin
                   step_q <= E_DIEL_BUBBLE;
+                end else if ((op_f_q == F_MUL) || (op_f_q == F_MULW)) begin
+                  step_q <= E_MUL1;
                 end else begin
                   step_q <= E_EXEC;
                 end
 `else
-                step_q <= E_EXEC;
+                if ((op_f_q == F_MUL) || (op_f_q == F_MULW)) begin
+                  step_q <= E_MUL1;
+                end else begin
+                  step_q <= E_EXEC;
+                end
 `endif
               end
+            end
+
+            E_MUL1: begin
+              // Fixed 1-cycle registered Radix-4 Booth CSA128 pipeline cut
+              // (strictly data-independent / DIEL-safe).
+              mul_csa_s_q <= mul_csa_sum_c;
+              mul_csa_c_q <= mul_csa_car_c;
+              step_q      <= E_EXEC;
             end
 
 `ifdef MOSAIC_VEC_ALU_MUTANT_DIEL_ZERO_BUBBLE
@@ -1894,14 +2108,14 @@ module mosaic_vec_alu #(
 
             E_WR: begin
               if (vrf_wr_gnt_i && wv_write_allowed_i) begin
-                elems_r <= elems_r + 8'd1;
+                elems_r <= elems_r + VL_W'(1);
                 if (redfin_q) begin
                   state_q <= S_DONE;
                 end else if (fill_q) begin
-                  if ((cur_q + 8'd1) >= dst_n_q) begin
+                  if ((cur_q + VL_W'(1)) >= dst_n_q) begin
                     state_q <= S_DONE;
                   end else begin
-                    cur_q  <= cur_q + 8'd1;
+                    cur_q  <= cur_q + VL_W'(1);
                     step_q <= E_WR;
                   end
                 end else begin
@@ -1917,32 +2131,32 @@ module mosaic_vec_alu #(
                 state_q <= S_DONE;
               end else if (is_compress) begin
                 if (mbit_q) begin
-                  count_q <= count_q + 8'd1;
+                  count_q <= count_q + VL_W'(1);
                 end
-                if ((cur_q + 8'd1) >= 8'(cfg_vl_i)) begin
+                if ((cur_q + VL_W'(1)) >= cfg_vl_i) begin
                   state_q <= S_FINAL;
                 end else begin
-                  cur_q  <= cur_q + 8'd1;
+                  cur_q  <= cur_q + VL_W'(1);
                   step_q <= E_MASK;
                 end
               end else if (is_red) begin
-                if (rcount_q <= 8'd1) begin
-                  rcount_q <= 8'd0;
+                if (rcount_q <= VL_W'(1)) begin
+                  rcount_q <= '0;
                   state_q  <= S_FINAL;
                 end else begin
-                  rcount_q <= rcount_q - 8'd1;
+                  rcount_q <= rcount_q - VL_W'(1);
                   if (redup_q) begin
-                    cur_q <= cur_q + 8'd1;
+                    cur_q <= cur_q + VL_W'(1);
                   end else begin
-                    cur_q <= cur_q - 8'd1;
+                    cur_q <= cur_q - VL_W'(1);
                   end
                   step_q <= E_MASK;
                 end
               end else begin
-                if ((cur_q + 8'd1) >= dst_n_q) begin
+                if ((cur_q + VL_W'(1)) >= dst_n_q) begin
                   state_q <= S_FINAL;
                 end else begin
-                  cur_q  <= cur_q + 8'd1;
+                  cur_q  <= cur_q + VL_W'(1);
                   step_q <= E_MASK;
                 end
               end
