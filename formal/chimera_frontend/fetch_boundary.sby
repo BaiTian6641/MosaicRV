@@ -1,0 +1,45 @@
+[tasks]
+short
+fd_observed
+fd_witness
+fd_advance
+tail_tied
+tail_demand
+tail_witness
+
+[options]
+mode bmc
+fd_witness: mode cover
+tail_witness: mode cover
+fd_advance: expect fail
+depth 13
+
+[engines]
+smtbmc z3
+
+[script]
+--pycode-begin--
+import os
+output("plugin -i " + os.environ.get("YOSYS_SLANG_SO", "slang"))
+--pycode-end--
+short: read_slang --single-unit -I. --top fetch_boundary -DSHORT mosaic_chimera_vm_fetch.sv mosaic_chimera_parsevm.sv fetch_boundary.sv
+fd_observed: read_slang --single-unit -I. --top fetch_boundary mosaic_chimera_vm_fetch.sv mosaic_chimera_parsevm.sv fetch_boundary.sv
+fd_witness: read_slang --single-unit -I. --top fetch_boundary mosaic_chimera_vm_fetch.sv mosaic_chimera_parsevm.sv fetch_boundary.sv
+fd_advance: read_slang --single-unit -I. --top fetch_boundary -DREQUIRE_ADVANCE mosaic_chimera_vm_fetch.sv mosaic_chimera_parsevm.sv fetch_boundary.sv
+tail_tied: read_slang --single-unit -I. --top fetch_boundary -DTAIL mosaic_chimera_vm_fetch.sv mosaic_chimera_parsevm.sv fetch_boundary.sv
+tail_demand: read_slang --single-unit -I. --top fetch_boundary -DTAIL -DDEMAND mosaic_chimera_vm_fetch.sv mosaic_chimera_parsevm.sv fetch_boundary.sv
+tail_witness: read_slang --single-unit -I. --top fetch_boundary -DTAIL mosaic_chimera_vm_fetch.sv mosaic_chimera_parsevm.sv fetch_boundary.sv
+prep -flatten -top fetch_boundary
+
+[files]
+rtl/core/mosaic_chimera_vm_fetch.sv
+rtl/core/mosaic_chimera_parsevm.sv
+formal/chimera_frontend/fetch_boundary.sv
+
+[file wasm_image.svh]
+--pycode-begin--
+import runpy, sys
+sys.dont_write_bytecode = True
+for line in runpy.run_path("formal/chimera_frontend/pack_image.py")["generate"]():
+    output(line)
+--pycode-end--

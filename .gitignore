@@ -28,3 +28,4 @@ __pycache__/
 
 # Generated SymbiYosys (sby) work directories stay local; formal/*.sby specs remain tracked.
 /formal/*/
+!/formal/chimera_frontend/

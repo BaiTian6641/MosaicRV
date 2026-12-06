@@ -1,0 +1,46 @@
+[tasks]
+fast
+fast_witness
+mode_mutation
+const_values
+const_witness
+strict_conformance
+
+[options]
+mode bmc
+depth 23
+fast: depth 10
+fast_witness: mode cover
+fast_witness: depth 10
+mode_mutation: expect fail
+mode_mutation: depth 10
+const_witness: mode cover
+strict_conformance: expect fail
+
+[engines]
+smtbmc z3
+
+[script]
+--pycode-begin--
+import os
+output("plugin -i " + os.environ.get("YOSYS_SLANG_SO", "slang"))
+--pycode-end--
+fast: read_slang --single-unit -I. --top wasm_pack -DFAST mosaic_chimera_parsevm.sv wasm_pack.sv
+fast_witness: read_slang --single-unit -I. --top wasm_pack -DFAST mosaic_chimera_parsevm.sv wasm_pack.sv
+mode_mutation: read_slang --single-unit -I. --top wasm_pack -DFAST -DMOSAIC_CHIMERA_MUTANT_IGNORE_MODE mosaic_chimera_parsevm.sv wasm_pack.sv
+const_values: read_slang --single-unit -I. --top wasm_pack mosaic_chimera_parsevm.sv wasm_pack.sv
+const_witness: read_slang --single-unit -I. --top wasm_pack mosaic_chimera_parsevm.sv wasm_pack.sv
+strict_conformance: read_slang --single-unit -I. --top wasm_pack -DCONFORM mosaic_chimera_parsevm.sv wasm_pack.sv
+prep -flatten -top wasm_pack
+
+[files]
+rtl/core/mosaic_chimera_parsevm.sv
+formal/chimera_frontend/wasm_pack.sv
+
+[file wasm_image.svh]
+--pycode-begin--
+import runpy, sys
+sys.dont_write_bytecode = True
+for line in runpy.run_path("formal/chimera_frontend/pack_image.py")["generate"]():
+    output(line)
+--pycode-end--

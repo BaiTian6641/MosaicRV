@@ -1,0 +1,19 @@
+[tasks]
+check
+witness
+
+[options]
+check: mode bmc
+witness: mode cover
+depth 20
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal -sv mosaic_chimera_parsevm.sv leb_window.sv
+prep -flatten -top leb_window
+
+[files]
+rtl/core/mosaic_chimera_parsevm.sv
+formal/chimera_frontend/leb_window.sv

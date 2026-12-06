@@ -1,0 +1,26 @@
+[tasks]
+prove
+mutation
+
+[options]
+prove: mode prove
+mutation: mode bmc
+mutation: expect fail
+depth 2
+
+[engines]
+smtbmc z3
+
+[script]
+--pycode-begin--
+import os
+output("plugin -i " + os.environ.get("YOSYS_SLANG_SO", "slang"))
+--pycode-end--
+prove: read_slang --top native_decode mosaic_pkg.sv mosaic_decoder.sv native_decode.sv
+mutation: read_slang -DMOSAIC_DECODER_MUTANT_SRAI_FUNCT3 --top native_decode mosaic_pkg.sv mosaic_decoder.sv native_decode.sv
+prep -flatten -top native_decode
+
+[files]
+rtl/core/mosaic_pkg.sv
+rtl/core/mosaic_decoder.sv
+formal/chimera_frontend/native_decode.sv
