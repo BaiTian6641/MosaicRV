@@ -54,6 +54,13 @@ module ics55_csa42_vec #(
   localparam int unsigned STAGES = (LOG2_W > 1) ? (LOG2_W - 1) : 1;
 
   generate
+    if ((W < 4) || ((W & (W - 1)) != 0)) begin : g_err_w
+      $error("ics55_csa42_vec: W (%0d) must be a power of 2 >= 4", W);
+    end
+    if (VT_CLASS > 2) begin : g_err_vt
+      $error("ics55_csa42_vec: VT_CLASS (%0d) must be 0, 1, or 2", VT_CLASS);
+    end
+
     if (!USE_ICS55_CELLS) begin : g_behav
       logic [W-1:0] s1;
       logic [W:0]   t_carry;

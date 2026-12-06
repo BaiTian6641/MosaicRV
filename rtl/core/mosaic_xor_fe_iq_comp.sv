@@ -5,6 +5,9 @@
 // uOp Buffer (Zero-Nibble 4-bit Compaction + PC-Indexed Temporal XOR Anchors
 // + Shared Base-Page PC Factoring + Exact-Hit Zero-Toggle Gating).
 //
+// Standalone / Unwired Status: standalone RTL block (not yet integrated into
+// `mosaic_core.sv` or `W4_STD_PROD`).
+//
 // Academic Foundations (strictly R01-compliant):
 //   1. Z. Pan and J. San Miguel (University of Wisconsin-Madison),
 //      "The XOR Cache: A Catalyst for Compression", ISCA '25
@@ -21,19 +24,26 @@
 //   - Compresses 4-wide x 32-bit (128-bit) instruction/uOp bundles via five
 //     1-gate-level zero-adder XOR catalysts + 4-bit zero-nibble compaction
 //     (`<= 16` non-zero nibbles out of 32 -> 1 physical 64-bit slot = 2:1
-//     payload compression -> up to 32 compressed 4-wide bundles = 128 insns!):
+//     payload slot compression -> up to `NUM_SLOTS - 1` compressed 4-wide
+//     bundles while keeping `push_ready_o` strictly payload-independent!):
 //       * MODE_ZERO       (3'd0): direct zero-nibble compaction (RVC/short ops)
 //       * MODE_STAR_XOR   (3'd1): self-contained intra-bundle star-XOR vs W[0]
 //       * MODE_CHAIN_XOR  (3'd2): self-contained intra-bundle neighbor XOR
 //       * MODE_TXOR       (3'd3): PC-indexed ref-counted temporal XOR anchor
 //       * MODE_TXOR_EXACT (3'd4): exact temporal XOR match (residual == 0 ->
-//                                 payload & mask write ports clock-gated = 0 toggles!)
-//       * MODE_RAW        (3'd5): automatic lossless raw bypass (2 slots, 0 bubbles)
-//   - Shared Base-Page PC Factoring: `NUM_PAGES`-entry ref-counted 52-bit PC
-//     base-page table compresses sequential same-page 4x64b PCs (256b) into
-//     14 bits (`{page_idx[1:0], base_off[11:0]}` = 18.3:1 PC compression),
-//     with a lossless `RAW_PC_SLOTS` overflow buffer for arbitrary non-seq or
-//     page-crossing bundles.
+//                                 payload & mask write ports clock-gated!)
+//       * MODE_RAW        (3'd5): automatic lossless raw bypass (2 slots,
+//                                 mask write port clock-gated = 0 mask toggles)
+//   - Single-Packer Architecture: selects winning mode from parallel 4-level
+//     balanced popcounts FIRST, then executes a SINGLE `pack_nibs16` instance
+//     (zero 4x duplicate packer bloat!).
+//   - Payload-Independent Backpressure: `push_ready_o` depends ONLY on
+//     registered occupancy (`free_slots >= 2 && raw_pc_has_free`) and control
+//     (`!hold_i && !flush_i`), with ZERO combinational path from `push_insn_i`
+//     or `push_pc_i`.
+//   - Synthesis-Clean Telemetry: `parameter bit ENABLE_TELEMETRY = 1'b0`
+//     (default 0 in synthesis -> eliminates all telemetry FFs & popcnt64/128
+//     switching counters from synthesized silicon; set to 1 in simulation).
 //
 // Negative-Control Mutant (NEVER defined in production):
 //   - `MUTANT_XOR_IQ_DROP_BIT`: flips bit 0 of unpacked nibble 14 on dequeue.
@@ -45,16 +55,17 @@
 `default_nettype none
 
 module mosaic_xor_fe_iq_comp #(
-    parameter int unsigned NUM_SLOTS    = 32, // Power-of-2 >= 4 (up to 32 bundles = 128 insns)
-    parameter int unsigned NUM_ANCHORS  = 16, // Power-of-2 PC-indexed 128b temporal XOR anchors
-    parameter int unsigned NUM_PAGES    = 4,  // Power-of-2 ref-counted 52b PC base-page table
-    parameter int unsigned RAW_PC_SLOTS = 2,  // Lossless overflow slots for non-seq/page-cross PCs
-    parameter int unsigned XLEN         = 64,
-    localparam int unsigned SLOT_W      = $clog2(NUM_SLOTS),
-    localparam int unsigned OCC_W       = $clog2(NUM_SLOTS + 1),
-    localparam int unsigned ANC_W       = (NUM_ANCHORS <= 1) ? 1 : $clog2(NUM_ANCHORS),
-    localparam int unsigned PAGE_W      = (NUM_PAGES <= 1) ? 1 : $clog2(NUM_PAGES),
-    localparam int unsigned RPC_W       = (RAW_PC_SLOTS <= 1) ? 1 : $clog2(RAW_PC_SLOTS)
+    parameter int unsigned NUM_SLOTS        = 32,   // Power-of-2 >= 4
+    parameter int unsigned NUM_ANCHORS      = 16,   // Power-of-2 PC-indexed 128b temporal XOR anchors
+    parameter int unsigned NUM_PAGES        = 4,    // Power-of-2 ref-counted 52b PC base-page table
+    parameter int unsigned RAW_PC_SLOTS     = 2,    // Lossless overflow slots for non-seq/page-cross PCs
+    parameter int unsigned XLEN             = 64,
+    parameter bit          ENABLE_TELEMETRY = 1'b0, // 0 in synthesis; 1 in sim/cover benchmarks
+    localparam int unsigned SLOT_W          = $clog2(NUM_SLOTS),
+    localparam int unsigned OCC_W           = $clog2(NUM_SLOTS + 1),
+    localparam int unsigned ANC_W           = (NUM_ANCHORS <= 1) ? 1 : $clog2(NUM_ANCHORS),
+    localparam int unsigned PAGE_W          = (NUM_PAGES <= 1) ? 1 : $clog2(NUM_PAGES),
+    localparam int unsigned RPC_W           = (RAW_PC_SLOTS <= 1) ? 1 : $clog2(RAW_PC_SLOTS)
 ) (
     input  logic                    clk_i,
     input  logic                    rst_i,
@@ -93,6 +104,27 @@ module mosaic_xor_fe_iq_comp #(
 );
 
   // -------------------------------------------------------------------------
+  // Elaboration Guards
+  // -------------------------------------------------------------------------
+  generate
+    if ((NUM_SLOTS < 4) || ((NUM_SLOTS & (NUM_SLOTS - 1)) != 0)) begin : g_err_slots
+      $error("mosaic_xor_fe_iq_comp: NUM_SLOTS (%0d) must be a power of 2 >= 4", NUM_SLOTS);
+    end
+    if ((NUM_ANCHORS < 1) || ((NUM_ANCHORS & (NUM_ANCHORS - 1)) != 0)) begin : g_err_anc
+      $error("mosaic_xor_fe_iq_comp: NUM_ANCHORS (%0d) must be a power of 2 >= 1", NUM_ANCHORS);
+    end
+    if ((NUM_PAGES < 1) || ((NUM_PAGES & (NUM_PAGES - 1)) != 0)) begin : g_err_pages
+      $error("mosaic_xor_fe_iq_comp: NUM_PAGES (%0d) must be a power of 2 >= 1", NUM_PAGES);
+    end
+    if (RAW_PC_SLOTS < 1) begin : g_err_rpc
+      $error("mosaic_xor_fe_iq_comp: RAW_PC_SLOTS (%0d) must be >= 1", RAW_PC_SLOTS);
+    end
+    if (XLEN < 16) begin : g_err_xlen
+      $error("mosaic_xor_fe_iq_comp: XLEN (%0d) must be >= 16", XLEN);
+    end
+  endgenerate
+
+  // -------------------------------------------------------------------------
   // Encoding Modes
   // -------------------------------------------------------------------------
   localparam logic [2:0] MODE_ZERO       = 3'd0;
@@ -103,9 +135,8 @@ module mosaic_xor_fe_iq_comp #(
   localparam logic [2:0] MODE_RAW        = 3'd5;
 
   // -------------------------------------------------------------------------
-  // Pure Combinational Helper Functions: Parallel-Prefix 2x(16->8) Nibble
-  // Compaction (0 serial mux chains, 0 div/mod; shares Brent-Kung/Blelloch
-  // prefix-popcount architecture with `ics55_prefix_viota_popcnt`)
+  // Pure Combinational Helper Functions: Balanced 4-Level Parallel-Prefix
+  // 2x(16->8) Nibble Compaction (0 serial 16-step chains, 0 div/mod)
   // -------------------------------------------------------------------------
   function automatic logic [15:0] nonzero_nib_mask16(input logic [63:0] v);
     logic [15:0] m;
@@ -119,59 +150,58 @@ module mosaic_xor_fe_iq_comp #(
     end
   endfunction
 
+  // Balanced 4-level binary-tree popcount over 16 bits
   function automatic logic [4:0] popcnt16(input logic [15:0] m);
-    logic [4:0] s;
-    integer n;
+    logic [1:0] p1 [0:7];
+    logic [2:0] p2 [0:3];
+    logic [3:0] p3 [0:1];
+    integer j;
     begin
-      s = 5'd0;
-      for (n = 0; n < 16; n = n + 1) begin
-        s = s + {4'd0, m[n]};
+      for (j = 0; j < 8; j = j + 1) begin
+        p1[j] = {1'b0, m[2*j]} + {1'b0, m[2*j + 1]};
       end
-      popcnt16 = s;
-    end
-  endfunction
-
-  function automatic logic [5:0] popcnt32(input logic [31:0] m);
-    begin
-      popcnt32 = {1'b0, popcnt16(m[15:0])} + {1'b0, popcnt16(m[31:16])};
-    end
-  endfunction
-
-  function automatic logic [6:0] popcnt64(input logic [63:0] x);
-    logic [6:0] s;
-    integer i;
-    begin
-      s = 7'd0;
-      for (i = 0; i < 64; i = i + 1) begin
-        s = s + {6'd0, x[i]};
+      for (j = 0; j < 4; j = j + 1) begin
+        p2[j] = {1'b0, p1[2*j]} + {1'b0, p1[2*j + 1]};
       end
-      popcnt64 = s;
+      p3[0]    = {1'b0, p2[0]} + {1'b0, p2[1]};
+      p3[1]    = {1'b0, p2[2]} + {1'b0, p2[3]};
+      popcnt16 = {1'b0, p3[0]} + {1'b0, p3[1]};
     end
   endfunction
 
-  function automatic logic [7:0] popcnt128(input logic [127:0] x);
-    begin
-      popcnt128 = {1'b0, popcnt64(x[63:0])} + {1'b0, popcnt64(x[127:64])};
-    end
-  endfunction
-
-  // Parallel-prefix 16-nibble -> 8-nibble (64b -> 32b) packer:
-  // Computes exclusive prefix indices `pos[n] = popcount(m[n-1:0])` and maps
-  // each output slot `s = 0..7` in parallel (zero serial 64b mux chain!).
+  // Balanced Blelloch/Brent-Kung exclusive-prefix 16-nibble -> 8-nibble packer
+  // (4-level adder tree instead of 16-stage serial accumulator!)
   function automatic logic [31:0] pack_nibs8(
       input logic [63:0] v,
       input logic [15:0] m
   );
-    logic [31:0] out;
+    logic [1:0]  p1  [0:7];
+    logic [2:0]  p2  [0:3];
+    logic [3:0]  p3_0;
+    logic [3:0]  q   [0:3];
+    logic [3:0]  d   [0:7];
     logic [3:0]  pos [0:15];
-    logic [3:0]  acc;
-    integer n, s;
+    logic [31:0] out;
+    integer j, n, s;
     begin
-      acc = 4'd0;
-      for (n = 0; n < 16; n = n + 1) begin
-        pos[n] = acc;
-        acc    = acc + {3'd0, m[n]};
+      for (j = 0; j < 8; j = j + 1) p1[j] = {1'b0, m[2*j]} + {1'b0, m[2*j + 1]};
+      for (j = 0; j < 4; j = j + 1) p2[j] = {1'b0, p1[2*j]} + {1'b0, p1[2*j + 1]};
+      p3_0 = {1'b0, p2[0]} + {1'b0, p2[1]};
+
+      q[0] = 4'd0;
+      q[1] = {1'b0, p2[0]};
+      q[2] = p3_0;
+      q[3] = p3_0 + {1'b0, p2[2]};
+
+      for (j = 0; j < 4; j = j + 1) begin
+        d[2*j]     = q[j];
+        d[2*j + 1] = q[j] + {2'b00, p1[2*j]};
       end
+      for (j = 0; j < 8; j = j + 1) begin
+        pos[2*j]     = d[j];
+        pos[2*j + 1] = d[j] + {3'b000, m[2*j]};
+      end
+
       out = 32'd0;
       for (s = 0; s < 8; s = s + 1) begin
         for (n = 0; n < 16; n = n + 1) begin
@@ -184,22 +214,42 @@ module mosaic_xor_fe_iq_comp #(
     end
   endfunction
 
-  // Parallel-prefix 8-nibble -> 16-nibble (32b -> 64b) unpacker:
-  // Every output nibble selects directly from `packed_v[pos[n][2:0]]` in parallel!
+  // Balanced Blelloch/Brent-Kung exclusive-prefix 8-nibble -> 16-nibble unpacker
   function automatic logic [63:0] unpack_nibs8(
       input logic [31:0] packed_v,
       input logic [15:0] m
   );
+    logic [1:0]  p1  [0:7];
+    logic [2:0]  p2  [0:3];
+    logic [3:0]  p3_0;
+    logic [3:0]  q   [0:3];
+    logic [3:0]  d   [0:7];
+    logic [3:0]  pos [0:15];
     logic [63:0] out;
-    logic [3:0]  acc;
-    integer n;
+    integer j, n;
     begin
+      for (j = 0; j < 8; j = j + 1) p1[j] = {1'b0, m[2*j]} + {1'b0, m[2*j + 1]};
+      for (j = 0; j < 4; j = j + 1) p2[j] = {1'b0, p1[2*j]} + {1'b0, p1[2*j + 1]};
+      p3_0 = {1'b0, p2[0]} + {1'b0, p2[1]};
+
+      q[0] = 4'd0;
+      q[1] = {1'b0, p2[0]};
+      q[2] = p3_0;
+      q[3] = p3_0 + {1'b0, p2[2]};
+
+      for (j = 0; j < 4; j = j + 1) begin
+        d[2*j]     = q[j];
+        d[2*j + 1] = q[j] + {2'b00, p1[2*j]};
+      end
+      for (j = 0; j < 8; j = j + 1) begin
+        pos[2*j]     = d[j];
+        pos[2*j + 1] = d[j] + {3'b000, m[2*j]};
+      end
+
       out = 64'd0;
-      acc = 4'd0;
       for (n = 0; n < 16; n = n + 1) begin
         if (m[n]) begin
-          out[n*4 +: 4] = packed_v[acc[2:0]*4 +: 4];
-          acc = acc + 4'd1;
+          out[n*4 +: 4] = packed_v[pos[n][2:0]*4 +: 4];
         end else begin
           out[n*4 +: 4] = 4'h0;
         end
@@ -261,22 +311,8 @@ module mosaic_xor_fe_iq_comp #(
   logic [RAW_PC_SLOTS-1:0] raw_pc_used_q;
   logic [4*XLEN-1:0]       raw_pc_data_q  [0:RAW_PC_SLOTS-1];
 
-  // Telemetry & bus-toggle tracking registers (tracks actual gated storage ports!)
-  logic [2:0]   last_enc_mode_q;
-  logic [31:0]  stat_comp_q;
-  logic [31:0]  stat_raw_q;
-  logic [31:0]  stat_saved_bits_q;
-  logic [31:0]  stat_tog_red_q;
-  logic [31:0]  stat_raw_tog_q;
-  logic [31:0]  stat_comp_tog_q;
-  logic [127:0] prev_raw_bus_q;
-  logic [63:0]  prev_comp_lo_q;
-  logic [63:0]  prev_comp_hi_q;
-  logic [31:0]  prev_comp_mask_q;
-  logic         prev_bus_valid_q;
-
   // -------------------------------------------------------------------------
-  // Combinational Encoder: Parallel 4-Catalyst Zero-Nibble Selection + PC
+  // Combinational Encoder: Parallel 4-Catalyst Mode Select -> SINGLE Packer
   // -------------------------------------------------------------------------
   logic [2:0]         push_cnt_clamped;
   logic [127:0]       in_bundle;
@@ -292,6 +328,7 @@ module mosaic_xor_fe_iq_comp #(
 
   logic [2:0]         enc_mode_c;
   logic [ANC_W-1:0]   enc_anchor_c;
+  logic [127:0]       enc_win_res_c;
   logic [31:0]        enc_nmask_c;
   logic [63:0]        enc_packed_c;
   logic [5:0]         enc_nz_nibs_c;
@@ -325,10 +362,12 @@ module mosaic_xor_fe_iq_comp #(
     logic [XLEN-1:0]   exp_pc;
     logic [PAGE_W-1:0] cand_p;
     logic              txor_exact_hit;
+    logic [63:0]       single_packed;
 
     exp_pc         = '0;
     cand_p         = '0;
     txor_exact_hit = 1'b0;
+    single_packed  = 64'd0;
 
     push_cnt_clamped = (push_count_i > 3'd4) ? 3'd4 : push_count_i;
 
@@ -374,49 +413,50 @@ module mosaic_xor_fe_iq_comp #(
     cand_txor_c    = anchor_valid_q[pc_anc_idx_c] ? ({1'b0, cand_txor_lo} + {1'b0, cand_txor_hi}) : 6'd63;
     txor_exact_hit = anchor_valid_q[pc_anc_idx_c] && (cand_txor_m == 32'd0);
 
-    // Priority selection:
-    //   1) Exact temporal loop-anchor hit -> MODE_TXOR_EXACT (0 payload/mask toggles!)
-    //   2) Lowest non-zero nibble count with both 64b halves <= 8 nibbles
-    //   3) Automatic lossless MODE_RAW bypass (2 slots, 0 bubbles)
+    // Phase 1: Select winning mode & residual FIRST (zero redundant packing!)
     enc_mode_c    = MODE_RAW;
     enc_anchor_c  = pc_anc_idx_c;
-    enc_nmask_c   = 32'hFFFF_FFFF;
-    enc_packed_c  = in_bundle[63:0];
+    enc_win_res_c = in_bundle;
+    enc_nmask_c   = 32'd0;
     enc_nz_nibs_c = 6'd32;
 
     if (txor_exact_hit) begin
       enc_mode_c    = MODE_TXOR_EXACT;
+      enc_win_res_c = 128'd0;
       enc_nmask_c   = 32'd0;
-      enc_packed_c  = 64'd0;
       enc_nz_nibs_c = 6'd0;
     end else begin
       if (cand_zero_fit) begin
         enc_mode_c    = MODE_ZERO;
+        enc_win_res_c = cand_zero_r;
         enc_nmask_c   = cand_zero_m;
-        enc_packed_c  = pack_nibs16(cand_zero_r, cand_zero_m);
         enc_nz_nibs_c = cand_zero_c;
       end
       if (cand_star_fit && (cand_star_c < enc_nz_nibs_c)) begin
         enc_mode_c    = MODE_STAR_XOR;
+        enc_win_res_c = cand_star_r;
         enc_nmask_c   = cand_star_m;
-        enc_packed_c  = pack_nibs16(cand_star_r, cand_star_m);
         enc_nz_nibs_c = cand_star_c;
       end
       if (cand_chain_fit && (cand_chain_c < enc_nz_nibs_c)) begin
         enc_mode_c    = MODE_CHAIN_XOR;
+        enc_win_res_c = cand_chain_r;
         enc_nmask_c   = cand_chain_m;
-        enc_packed_c  = pack_nibs16(cand_chain_r, cand_chain_m);
         enc_nz_nibs_c = cand_chain_c;
       end
       if (cand_txor_fit && (cand_txor_c < enc_nz_nibs_c)) begin
         enc_mode_c    = MODE_TXOR;
+        enc_win_res_c = cand_txor_r;
         enc_nmask_c   = cand_txor_m;
-        enc_packed_c  = pack_nibs16(cand_txor_r, cand_txor_m);
         enc_nz_nibs_c = cand_txor_c;
       end
     end
 
+    // Phase 2: Run ONE shared prefix-sum packer on the single winning residual!
+    single_packed = pack_nibs16(enc_win_res_c, enc_nmask_c);
     enc_is_comp_c = (enc_mode_c != MODE_RAW);
+    enc_packed_c  = !enc_is_comp_c ? in_bundle[63:0] :
+                    ((enc_mode_c == MODE_TXOR_EXACT) ? 64'd0 : single_packed);
     req_slots_c   = enc_is_comp_c ? 2'd1 : 2'd2;
 
     // Anchor refresh: update direct-mapped slot ONLY when refcnt == 0 AND
@@ -486,10 +526,12 @@ module mosaic_xor_fe_iq_comp #(
       end
     end
 
+    // Strictly payload-independent backpressure: ZERO combinational path from
+    // push_insn_i / push_pc_i / push_len_i / push_count_i to push_ready_o!
     free_slots_c = OCC_W'(NUM_SLOTS) - used_slots_q;
     can_push_c   = !hold_i && !flush_i &&
-                   (free_slots_c >= {{(OCC_W-2){1'b0}}, req_slots_c}) &&
-                   (pc_will_comp_c || raw_pc_has_free_c);
+                   (free_slots_c >= OCC_W'(2)) &&
+                   raw_pc_has_free_c;
     do_push_c    = push_valid_i && (push_cnt_clamped != 3'd0) && can_push_c;
 
     head_rem_lanes_c = (bundle_cnt_q != '0) ?
@@ -575,31 +617,19 @@ module mosaic_xor_fe_iq_comp #(
   end
 
   // -------------------------------------------------------------------------
-  // Sequential State & Telemetry Updates
+  // Core Sequential State Updates (Zero Telemetry FFs!)
   // -------------------------------------------------------------------------
   always_ff @(posedge clk_i) begin : ff_state
     if (rst_i) begin
-      head_slot_q       <= '0;
-      tail_slot_q       <= '0;
-      used_slots_q      <= '0;
-      bundle_cnt_q      <= '0;
-      head_lane_off_q   <= 2'd0;
-      anchor_valid_q    <= '0;
-      page_valid_q      <= '0;
-      page_rr_q         <= '0;
-      raw_pc_used_q     <= '0;
-      last_enc_mode_q   <= MODE_RAW;
-      stat_comp_q       <= 32'd0;
-      stat_raw_q        <= 32'd0;
-      stat_saved_bits_q <= 32'd0;
-      stat_tog_red_q    <= 32'd0;
-      stat_raw_tog_q    <= 32'd0;
-      stat_comp_tog_q   <= 32'd0;
-      prev_raw_bus_q    <= 128'd0;
-      prev_comp_lo_q    <= 64'd0;
-      prev_comp_hi_q    <= 64'd0;
-      prev_comp_mask_q  <= 32'd0;
-      prev_bus_valid_q  <= 1'b0;
+      head_slot_q     <= '0;
+      tail_slot_q     <= '0;
+      used_slots_q    <= '0;
+      bundle_cnt_q    <= '0;
+      head_lane_off_q <= 2'd0;
+      anchor_valid_q  <= '0;
+      page_valid_q    <= '0;
+      page_rr_q       <= '0;
+      raw_pc_used_q   <= '0;
       for (int a = 0; a < int'(NUM_ANCHORS); a++) begin
         anchor_data_q[a]   <= 128'd0;
         anchor_refcnt_q[a] <= '0;
@@ -660,9 +690,14 @@ module mosaic_xor_fe_iq_comp #(
         t0 = tail_slot_q;
         t1 = tail_slot_q + SLOT_W'(1);
 
-        // Clock-gated write ports: exact temporal hits skip payload & mask writes!
+        // Strictly gated write ports:
+        //   - MODE_TXOR_EXACT: payload[t0] & nmask[t0] hold static (0 toggles)
+        //   - MODE_RAW: nmask[t0] holds static (0 mask toggles!); payload[t0,t1] written
+        //   - 1-slot compressed: payload[t0] & nmask[t0] written; payload[t1] untouched
         if (enc_mode_c != MODE_TXOR_EXACT) begin
           slot_payload_q[t0] <= enc_packed_c;
+        end
+        if (enc_is_comp_c && (enc_mode_c != MODE_TXOR_EXACT)) begin
           slot_nmask_q[t0]   <= enc_nmask_c;
         end
         if (!enc_is_comp_c) begin
@@ -670,21 +705,22 @@ module mosaic_xor_fe_iq_comp #(
         end
 
         slot_mode_q[t0]    <= enc_mode_c;
-        slot_anchor_q[t0]  <= enc_anchor_c;
+        if ((enc_mode_c == MODE_TXOR) || (enc_mode_c == MODE_TXOR_EXACT)) begin
+          slot_anchor_q[t0] <= enc_anchor_c;
+        end
         slot_cnt_q[t0]     <= push_cnt_clamped;
         slot_lens_q[t0]    <= push_len_i;
         slot_pc_comp_q[t0] <= pc_will_comp_c;
-        slot_pc_pidx_q[t0] <= pc_sel_pidx_c;
-        slot_pc_off_q[t0]  <= pc_base_off_c;
-        slot_rpc_idx_q[t0] <= raw_pc_free_idx_c;
-
-        if (!pc_will_comp_c) begin
+        if (pc_will_comp_c) begin
+          slot_pc_pidx_q[t0] <= pc_sel_pidx_c;
+          slot_pc_off_q[t0]  <= pc_base_off_c;
+        end else begin
+          slot_rpc_idx_q[t0] <= raw_pc_free_idx_c;
           raw_pc_used_q[raw_pc_free_idx_c] <= 1'b1;
           raw_pc_data_q[raw_pc_free_idx_c] <= push_pc_i;
         end
 
-        tail_slot_q     <= tail_slot_q + SLOT_W'(push_slots_v);
-        last_enc_mode_q <= enc_mode_c;
+        tail_slot_q <= tail_slot_q + SLOT_W'(push_slots_v);
 
         if (anc_upd_en_c) begin
           anchor_valid_q[pc_anc_idx_c] <= 1'b1;
@@ -696,58 +732,6 @@ module mosaic_xor_fe_iq_comp #(
           page_base_q[pc_sel_pidx_c]  <= pc_base_page_c;
           page_rr_q                   <= (int'(pc_sel_pidx_c) == int'(NUM_PAGES - 1)) ?
                                          '0 : (pc_sel_pidx_c + PAGE_W'(1));
-        end
-
-        if (enc_is_comp_c) begin
-          stat_comp_q <= stat_comp_q + 32'd1;
-        end else begin
-          stat_raw_q <= stat_raw_q + 32'd1;
-        end
-
-        begin
-          logic [31:0] saved_now;
-          saved_now = ((enc_mode_c == MODE_TXOR_EXACT) ? 32'd128 :
-                       (enc_is_comp_c ? 32'd32 : 32'd0)) +
-                      (pc_will_comp_c ? 32'd242 : 32'd0);
-          stat_saved_bits_q <= stat_saved_bits_q + saved_now;
-        end
-
-        // Real gated-port switching-activity tracking on storage write ports:
-        //   - Raw uncompressed write: toggles all 128 payload bits every push.
-        //   - MODE_TXOR_EXACT: payload + mask write ports are clock-gated -> 0 toggles!
-        //   - 1-slot compressed: lo-64b + 32b mask driven; hi-64b port clock-gated (0 toggles)!
-        //   - MODE_RAW: lo-64b + hi-64b driven; mask port clock-gated (0 toggles)!
-        begin
-          logic [7:0] raw_tog;
-          logic [7:0] comp_tog;
-          if (prev_bus_valid_q) begin
-            raw_tog = popcnt128(in_bundle ^ prev_raw_bus_q);
-            if (enc_mode_c == MODE_TXOR_EXACT) begin
-              comp_tog = 8'd0;
-            end else if (enc_is_comp_c) begin
-              comp_tog = {1'b0, popcnt64(enc_packed_c ^ prev_comp_lo_q)} +
-                         {2'b00, popcnt32(enc_nmask_c ^ prev_comp_mask_q)};
-            end else begin
-              comp_tog = {1'b0, popcnt64(in_bundle[63:0] ^ prev_comp_lo_q)} +
-                         {1'b0, popcnt64(in_bundle[127:64] ^ prev_comp_hi_q)};
-            end
-            stat_raw_tog_q  <= stat_raw_tog_q + {24'd0, raw_tog};
-            stat_comp_tog_q <= stat_comp_tog_q + {24'd0, comp_tog};
-            if (raw_tog > comp_tog) begin
-              stat_tog_red_q <= stat_tog_red_q + {24'd0, (raw_tog - comp_tog)};
-            end
-          end
-          prev_raw_bus_q   <= in_bundle;
-          prev_bus_valid_q <= 1'b1;
-          if (enc_mode_c != MODE_TXOR_EXACT) begin
-            if (enc_is_comp_c) begin
-              prev_comp_lo_q   <= enc_packed_c;
-              prev_comp_mask_q <= enc_nmask_c;
-            end else begin
-              prev_comp_lo_q   <= in_bundle[63:0];
-              prev_comp_hi_q   <= in_bundle[127:64];
-            end
-          end
         end
       end
 
@@ -779,17 +763,185 @@ module mosaic_xor_fe_iq_comp #(
     end
   end
 
-  assign used_slots_o               = used_slots_q;
-  assign bundle_count_o             = bundle_cnt_q;
-  assign empty_o                    = (bundle_cnt_q == '0);
-  assign full_o                     = (used_slots_q >= OCC_W'(NUM_SLOTS - 1));
-  assign last_enc_mode_o            = last_enc_mode_q;
-  assign stat_compressed_bundles_o  = stat_comp_q;
-  assign stat_raw_bypass_bundles_o  = stat_raw_q;
-  assign stat_saved_bits_o          = stat_saved_bits_q;
-  assign stat_toggle_reduced_bits_o = stat_tog_red_q;
-  assign stat_raw_bus_toggles_o     = stat_raw_tog_q;
-  assign stat_comp_bus_toggles_o    = stat_comp_tog_q;
+  // -------------------------------------------------------------------------
+  // Optional Simulation-Only Telemetry & Exact Write-Port Toggle Accounting
+  // Guarded behind `ENABLE_TELEMETRY` (default 0 -> 0 FFs / 0 gates in synth!)
+  // -------------------------------------------------------------------------
+  generate
+    if (ENABLE_TELEMETRY) begin : g_telemetry
+      function automatic logic [7:0] popcnt_vec64(input logic [63:0] x);
+        logic [7:0] s;
+        integer i;
+        begin
+          s = 8'd0;
+          for (i = 0; i < 64; i = i + 1) s = s + {7'd0, x[i]};
+          popcnt_vec64 = s;
+        end
+      endfunction
+
+      function automatic logic [7:0] popcnt_vec32(input logic [31:0] x);
+        logic [7:0] s;
+        integer i;
+        begin
+          s = 8'd0;
+          for (i = 0; i < 32; i = i + 1) s = s + {7'd0, x[i]};
+          popcnt_vec32 = s;
+        end
+      endfunction
+
+      function automatic logic [7:0] popcnt_vec16(input logic [15:0] x);
+        logic [7:0] s;
+        integer i;
+        begin
+          s = 8'd0;
+          for (i = 0; i < 16; i = i + 1) s = s + {7'd0, x[i]};
+          popcnt_vec16 = s;
+        end
+      endfunction
+
+      logic [2:0]       last_enc_mode_q;
+      logic [31:0]      stat_comp_q;
+      logic [31:0]      stat_raw_q;
+      logic [31:0]      stat_saved_bits_q;
+      logic [31:0]      stat_tog_red_q;
+      logic [31:0]      stat_raw_tog_q;
+      logic [31:0]      stat_comp_tog_q;
+
+      // Exact shadow of last written bus values across ALL payload + metadata ports
+      logic [127:0]     prev_raw_insn_q;
+      logic [14:0]      prev_common_meta_q; // {push_cnt_clamped[2:0], push_len_i[11:0]}
+      logic [63:0]      prev_comp_lo_q;
+      logic [63:0]      prev_comp_hi_q;
+      logic [31:0]      prev_comp_mask_q;
+      logic [2:0]       prev_comp_mode_q;
+      logic [ANC_W-1:0] prev_comp_anc_q;
+      logic             prev_bus_valid_q;
+
+      always_ff @(posedge clk_i) begin : ff_telemetry
+        if (rst_i) begin
+          last_enc_mode_q    <= MODE_RAW;
+          stat_comp_q        <= 32'd0;
+          stat_raw_q         <= 32'd0;
+          stat_saved_bits_q  <= 32'd0;
+          stat_tog_red_q     <= 32'd0;
+          stat_raw_tog_q     <= 32'd0;
+          stat_comp_tog_q    <= 32'd0;
+          prev_raw_insn_q    <= 128'd0;
+          prev_common_meta_q <= 15'd0;
+          prev_comp_lo_q     <= 64'd0;
+          prev_comp_hi_q     <= 64'd0;
+          prev_comp_mask_q   <= 32'd0;
+          prev_comp_mode_q   <= MODE_RAW;
+          prev_comp_anc_q    <= '0;
+          prev_bus_valid_q   <= 1'b0;
+        end else if (!flush_i && !hold_i && do_push_c) begin
+          logic [14:0] cur_common_meta;
+          logic [8:0]  raw_tog;
+          logic [8:0]  comp_tog;
+          logic [7:0]  common_tog;
+          logic [7:0]  mode_tog;
+          logic [7:0]  anc_tog;
+          logic [15:0] anc_xor_pad;
+          logic        uses_anc_now;
+
+          last_enc_mode_q <= enc_mode_c;
+          if (enc_is_comp_c) begin
+            stat_comp_q <= stat_comp_q + 32'd1;
+          end else begin
+            stat_raw_q <= stat_raw_q + 32'd1;
+          end
+
+          // Honest saved-bits accounting vs fair base-PC baseline (128b insn + 64b base PC)
+          begin
+            logic [31:0] saved_now;
+            saved_now = ((enc_mode_c == MODE_TXOR_EXACT) ? 32'd121 :
+                         (enc_is_comp_c ? 32'd25 : 32'd0)) +
+                        (pc_will_comp_c ? 32'd50 : 32'd0);
+            stat_saved_bits_q <= stat_saved_bits_q + saved_now;
+          end
+
+          // Exact write-port toggle accounting including ALL metadata registers:
+          //   - Uncompressed baseline writes: 128b insn + 3b cnt + 12b lens (143b)
+          //   - Compressed storage writes:
+          //       * Always: 3b mode + 3b cnt + 12b lens
+          //       * When TXOR / TXOR_EXACT: ANC_W anchor idx
+          //       * When != TXOR_EXACT: 64b payload_lo
+          //       * When compressed && != TXOR_EXACT: 32b nmask
+          //       * When MODE_RAW: 64b payload_hi (nmask strictly held static!)
+          cur_common_meta = {push_cnt_clamped, push_len_i};
+          uses_anc_now    = (enc_mode_c == MODE_TXOR) || (enc_mode_c == MODE_TXOR_EXACT);
+          anc_xor_pad     = 16'd0;
+          anc_xor_pad[ANC_W-1:0] = enc_anchor_c ^ prev_comp_anc_q;
+
+          if (prev_bus_valid_q) begin
+            common_tog = popcnt_vec16({1'b0, cur_common_meta ^ prev_common_meta_q});
+            mode_tog   = popcnt_vec16({13'd0, enc_mode_c ^ prev_comp_mode_q});
+            anc_tog    = uses_anc_now ? popcnt_vec16(anc_xor_pad) : 8'd0;
+
+            raw_tog = {1'b0, popcnt_vec64(in_bundle[63:0] ^ prev_raw_insn_q[63:0])} +
+                      {1'b0, popcnt_vec64(in_bundle[127:64] ^ prev_raw_insn_q[127:64])} +
+                      {1'b0, common_tog};
+
+            if (enc_mode_c == MODE_TXOR_EXACT) begin
+              comp_tog = {1'b0, common_tog} + {1'b0, mode_tog} + {1'b0, anc_tog};
+            end else if (enc_is_comp_c) begin
+              comp_tog = {1'b0, popcnt_vec64(enc_packed_c ^ prev_comp_lo_q)} +
+                         {1'b0, popcnt_vec32(enc_nmask_c ^ prev_comp_mask_q)} +
+                         {1'b0, common_tog} + {1'b0, mode_tog} + {1'b0, anc_tog};
+            end else begin
+              comp_tog = {1'b0, popcnt_vec64(in_bundle[63:0] ^ prev_comp_lo_q)} +
+                         {1'b0, popcnt_vec64(in_bundle[127:64] ^ prev_comp_hi_q)} +
+                         {1'b0, common_tog} + {1'b0, mode_tog};
+            end
+
+            stat_raw_tog_q  <= stat_raw_tog_q + {23'd0, raw_tog};
+            stat_comp_tog_q <= stat_comp_tog_q + {23'd0, comp_tog};
+            if (raw_tog > comp_tog) begin
+              stat_tog_red_q <= stat_tog_red_q + {23'd0, (raw_tog - comp_tog)};
+            end
+          end
+
+          prev_raw_insn_q    <= in_bundle;
+          prev_common_meta_q <= cur_common_meta;
+          prev_comp_mode_q   <= enc_mode_c;
+          if (uses_anc_now) begin
+            prev_comp_anc_q <= enc_anchor_c;
+          end
+          if (enc_mode_c != MODE_TXOR_EXACT) begin
+            prev_comp_lo_q <= enc_packed_c;
+          end
+          if (enc_is_comp_c && (enc_mode_c != MODE_TXOR_EXACT)) begin
+            prev_comp_mask_q <= enc_nmask_c;
+          end
+          if (!enc_is_comp_c) begin
+            prev_comp_hi_q <= in_bundle[127:64];
+          end
+          prev_bus_valid_q <= 1'b1;
+        end
+      end
+
+      assign last_enc_mode_o            = last_enc_mode_q;
+      assign stat_compressed_bundles_o  = stat_comp_q;
+      assign stat_raw_bypass_bundles_o  = stat_raw_q;
+      assign stat_saved_bits_o          = stat_saved_bits_q;
+      assign stat_toggle_reduced_bits_o = stat_tog_red_q;
+      assign stat_raw_bus_toggles_o     = stat_raw_tog_q;
+      assign stat_comp_bus_toggles_o    = stat_comp_tog_q;
+    end else begin : g_no_telemetry
+      assign last_enc_mode_o            = MODE_RAW;
+      assign stat_compressed_bundles_o  = 32'd0;
+      assign stat_raw_bypass_bundles_o  = 32'd0;
+      assign stat_saved_bits_o          = 32'd0;
+      assign stat_toggle_reduced_bits_o = 32'd0;
+      assign stat_raw_bus_toggles_o     = 32'd0;
+      assign stat_comp_bus_toggles_o    = 32'd0;
+    end
+  endgenerate
+
+  assign used_slots_o   = used_slots_q;
+  assign bundle_count_o = bundle_cnt_q;
+  assign empty_o        = (bundle_cnt_q == '0);
+  assign full_o         = (free_slots_c < OCC_W'(2)) || !raw_pc_has_free_c;
 
 endmodule : mosaic_xor_fe_iq_comp
 

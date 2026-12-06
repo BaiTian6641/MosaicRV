@@ -37,6 +37,13 @@ module ics55_xnor_tag_cmp #(
 );
 
   generate
+    if ((TAG_W < 1) || (TAG_W > 128)) begin : g_err_tag_w
+      $error("ics55_xnor_tag_cmp: TAG_W (%0d) must be in 1..128", TAG_W);
+    end
+    if (VT_CLASS > 2) begin : g_err_vt
+      $error("ics55_xnor_tag_cmp: VT_CLASS (%0d) must be 0, 1, or 2", VT_CLASS);
+    end
+
     if (!USE_ICS55_CELLS) begin : g_behav
       assign match_o = valid_i && (tag_a_i == tag_b_i);
     end else begin : g_ics55

@@ -170,9 +170,11 @@ module ics55_cell_xor_bench_top (
       (g1v0 == g1v1) && (g1oh0 == g1oh1) && (g1i0 == g1i1) &&
       (m64_0 == m64_1) && (m90_0 == m90_1);
 
-  // 6. XOR-Catalyst Compressed 4-Wide FE/IQ (32 half-slots = up to 32 bundles / 128 insns)
+  // 6. XOR-Catalyst Compressed 4-Wide FE/IQ (32 half-slots = up to 31 bundles / 124 insns)
+  //    ENABLE_TELEMETRY=1 in simulation bench for hardware toggle counters (0 in synthesis).
   mosaic_xor_fe_iq_comp #(
-      .NUM_SLOTS(32), .NUM_ANCHORS(16), .NUM_PAGES(4), .RAW_PC_SLOTS(2), .XLEN(64)
+      .NUM_SLOTS(32), .NUM_ANCHORS(16), .NUM_PAGES(4), .RAW_PC_SLOTS(2), .XLEN(64),
+      .ENABLE_TELEMETRY(1'b1)
   ) u_iq (
       .clk_i                     (clk_i),
       .rst_i                     (rst_i),

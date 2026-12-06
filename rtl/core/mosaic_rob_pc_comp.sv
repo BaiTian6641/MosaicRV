@@ -4,6 +4,13 @@
 // Page-Table-Factored + XOR-Delta Compressed 128-Entry ROB PC & Branch
 // Checkpoint Store.
 //
+// STATUS: DO NOT INTEGRATE INTO `W4_STD_PROD` (Standalone Research Prototype).
+// Production `rtl/core/mosaic_rob.sv` already implements banked `FTQ_SLOTS`
+// page-base compression (`8`/`16` x 52b CAM-deduplicated page bases with
+// `O(FTQ_SLOTS)` oldest/youngest watermarks and zero O(ROB_ENTRIES) rollback
+// popcount scans — `87.4k um^2 / ~15 ns` for the full 64-entry ROB), which
+// strictly outperforms this standalone PC-only prototype.
+//
 // Microarchitecture:
 //   - Factors `128 x 64-bit` ROB PCs (8,192 FFs uncompressed) into:
 //       1. `NUM_PAGES = 8` Active Page Base Table (`8 x 52b` base pages +
@@ -17,7 +24,9 @@
 //          0 deadlock!),
 //       4. `NUM_CKPTS = 8` XOR-delta compressed branch checkpoints storing
 //          `{ckpt_tail, ckpt_page_idx, ckpt_xor_delta[11:0]}` against a
-//          shared epoch anchor offset (-74% checkpoint PC FF area!).
+//          shared epoch anchor offset, plus an `8 x 8` wrap-free checkpoint
+//          age matrix `ckpt_older_q` so same-tail checkpoint rollbacks squash
+//          strictly younger checkpoints cleanly.
 //   - Operations:
 //       * 4-wide atomic allocate (handles multiple distinct new pages/cycle)
 //       * 4-wide in-order retire with exact reconstructed 64-bit PCs
@@ -94,6 +103,30 @@ module mosaic_rob_pc_comp #(
 );
 
   // -------------------------------------------------------------------------
+  // Elaboration Guards
+  // -------------------------------------------------------------------------
+  generate
+    if (NUM_PAGES < NUM_FB_PAGES) begin : g_err_pages_fb
+      $error("mosaic_rob_pc_comp: NUM_PAGES (%0d) must be >= NUM_FB_PAGES (%0d)", NUM_PAGES, NUM_FB_PAGES);
+    end
+    if ((ROB_ENTRIES < 4) || ((ROB_ENTRIES & (ROB_ENTRIES - 1)) != 0)) begin : g_err_rob
+      $error("mosaic_rob_pc_comp: ROB_ENTRIES (%0d) must be a power of 2 >= 4", ROB_ENTRIES);
+    end
+    if ((NUM_PAGES < 2) || ((NUM_PAGES & (NUM_PAGES - 1)) != 0)) begin : g_err_pages
+      $error("mosaic_rob_pc_comp: NUM_PAGES (%0d) must be a power of 2 >= 2", NUM_PAGES);
+    end
+    if (NUM_FB_PAGES < 1) begin : g_err_fb
+      $error("mosaic_rob_pc_comp: NUM_FB_PAGES (%0d) must be >= 1", NUM_FB_PAGES);
+    end
+    if ((NUM_CKPTS < 2) || ((NUM_CKPTS & (NUM_CKPTS - 1)) != 0)) begin : g_err_ckpts
+      $error("mosaic_rob_pc_comp: NUM_CKPTS (%0d) must be a power of 2 >= 2", NUM_CKPTS);
+    end
+    if (XLEN < 16) begin : g_err_xlen
+      $error("mosaic_rob_pc_comp: XLEN (%0d) must be >= 16", XLEN);
+    end
+  endgenerate
+
+  // -------------------------------------------------------------------------
   // Core Compressed ROB PC Storage
   // -------------------------------------------------------------------------
   // 1. Active Page Base Table (`NUM_PAGES x 52b` + exact ref-counts)
@@ -117,11 +150,14 @@ module mosaic_rob_pc_comp #(
   logic [PTR_W-1:0]         tail_ptr_q;
 
   // 4. XOR-Delta Compressed Branch Checkpoints (`NUM_CKPTS` entries)
+  //    Plus wrap-free age matrix `ckpt_older_q[a][b]` (1 iff live ckpt `a` was
+  //    allocated strictly earlier than live ckpt `b`, resolving same-tail ties!).
   logic [NUM_CKPTS-1:0]     ckpt_valid_q;
   logic [NUM_CKPTS-1:0]     ckpt_is_fb_q;
   logic [PTR_W-1:0]         ckpt_tail_q      [0:NUM_CKPTS-1];
   logic [PAGE_W-1:0]        ckpt_pidx_q      [0:NUM_CKPTS-1];
   logic [11:0]              ckpt_xor_delta_q [0:NUM_CKPTS-1];
+  logic [NUM_CKPTS-1:0]     ckpt_older_q     [0:NUM_CKPTS-1];
   logic [11:0]              ckpt_anchor_off_q;
 
   // Telemetry counters
@@ -326,11 +362,13 @@ module mosaic_rob_pc_comp #(
         end
       end
     end
-    // Free the rolled-back checkpoint and any checkpoints strictly younger than rb_tail_c
+    // Free the rolled-back checkpoint and any checkpoints younger than it
+    // (including strictly younger checkpoints sharing the exact same tail!)
     for (int c = 0; c < int'(NUM_CKPTS); c++) begin
       c_occ = circ_dist(ckpt_tail_q[c], head_ptr_q);
       rb_ckpt_keep_c[c] = ckpt_valid_q[c] &&
                           (CKPT_W'(c) != rollback_ckpt_id_i) &&
+                          ckpt_older_q[c][rollback_ckpt_id_i] &&
                           (c_occ <= rb_occ);
     end
 
@@ -551,12 +589,16 @@ module mosaic_rob_pc_comp #(
         ckpt_tail_q[c]      <= '0;
         ckpt_pidx_q[c]      <= '0;
         ckpt_xor_delta_q[c] <= 12'd0;
+        ckpt_older_q[c]     <= '0;
       end
     end else if (flush_i) begin
       head_ptr_q   <= '0;
       tail_ptr_q   <= '0;
       ent_valid_q  <= '0;
       ckpt_valid_q <= '0;
+      for (int c = 0; c < int'(NUM_CKPTS); c++) begin
+        ckpt_older_q[c] <= '0;
+      end
       for (int p = 0; p < int'(NUM_PAGES); p++) begin
         page_refcnt_q[p] <= '0;
       end
@@ -657,7 +699,7 @@ module mosaic_rob_pc_comp #(
         ckpt_valid_q[ckpt_free_id_i] <= 1'b0;
       end
 
-      // Checkpoint allocate (XOR-delta compressed recovery PC)
+      // Checkpoint allocate (XOR-delta compressed recovery PC + age matrix)
       if (ckpt_alloc_valid_i && ckpt_alloc_ok_c) begin
         if (ckpt_uses_new_anchor_c) begin
           ckpt_anchor_off_q <= ckpt_alloc_rec_pc_i[11:0];
@@ -667,6 +709,16 @@ module mosaic_rob_pc_comp #(
         ckpt_tail_q[ckpt_alloc_id_i]      <= next_tail;
         ckpt_pidx_q[ckpt_alloc_id_i]      <= ckpt_sel_pidx_c;
         ckpt_xor_delta_q[ckpt_alloc_id_i] <= ckpt_alloc_rec_pc_i[11:0] ^ ckpt_eff_anchor_c;
+        for (int c = 0; c < int'(NUM_CKPTS); c++) begin
+          if (CKPT_W'(c) == ckpt_alloc_id_i) begin
+            ckpt_older_q[c][ckpt_alloc_id_i] <= 1'b0;
+          end else begin
+            logic c_still_valid;
+            c_still_valid = ckpt_valid_q[c] && !(ckpt_free_valid_i && (CKPT_W'(c) == ckpt_free_id_i));
+            ckpt_older_q[c][ckpt_alloc_id_i] <= c_still_valid;
+            ckpt_older_q[ckpt_alloc_id_i][c] <= 1'b0;
+          end
+        end
         if (ckpt_sel_is_fb_c) begin
           fb_valid_q[ckpt_sel_pidx_c[FB_W-1:0]] <= 1'b1;
           fb_base_q[ckpt_sel_pidx_c[FB_W-1:0]]  <= ckpt_alloc_rec_pc_i[12 +: (XLEN-12)];

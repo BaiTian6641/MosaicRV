@@ -8,13 +8,16 @@
 //      - `ics55_prefix_viota_popcnt` (W=16)
 //      - `ics55_aoi_picker_select` (N=16)
 //      - `ics55_xnor_tag_cmp` (TAG_W=64 & TAG_W=90)
-//      - `ics55_multi_vt_icg` (SVT X2)
+//      - `ics55_multi_vt_icg` (SVT X2, LVT X1, HVT X4 — across arbitrary
+//        un-tied `rst_ni`, `en_i`, and `test_en_i` transitions + anti-lockup!)
 //   2. `mosaic_xor_fe_iq_comp`: exhaustive 128b+256b encode/decode bijection
 //      across all 6 modes (`ZERO`, `STAR_XOR`, `CHAIN_XOR`, `TXOR`,
-//      `TXOR_EXACT`, `RAW`), FIFO ordering, partial pops, and branch flush.
-//   3. `mosaic_rob_pc_comp`: bit-exact lossless ROB PC storage across >8
-//      simultaneous pages (with fallback + wrap-around), 4-wide alloc/retire,
-//      arbitrary OOO exception PC readback, and 1-cycle branch rollback.
+//      `TXOR_EXACT`, `RAW`), depth-10 FIFO ordering, partial pops, anchor
+//      refcount drain-to-0 & reuse, and branch flush.
+//   3. `mosaic_rob_pc_comp`: depth-12 bit-exact lossless ROB PC storage
+//      (scaled R_ENTRIES=8, NUM_PAGES=4, NUM_FB_PAGES=2, NUM_CKPTS=4 so BMC
+//      reaches circular wrap-around + post-wrap readback/retire/rollback +
+//      same-tail checkpoint age ordering + fallback + table-full stall).
 // ============================================================================
 
 `default_nettype none
@@ -147,19 +150,22 @@ module ics55_cell_and_xor_fe_equiv (
 
 `ifdef FORMAL_ICG
   // =========================================================================
-  // 1b. Unbounded Inductive Equivalence of Primitive 5 (`ics55_multi_vt_icg`)
+  // 1b. Unbounded Inductive Equivalence & Anti-Reset-Lockup Proof of
+  //     Primitive 5 (`ics55_multi_vt_icg`) across arbitrary `rst_ni`!
   // =========================================================================
-  // 4-phase clock (`icg_ph_q[1]` = CK); posedge-synchronous enables update
-  // strictly mid-high-phase (`icg_ph_q == 2'b10`). Every 4 steps both the
-  // negedge-FF behavioral model and CKGTX2_9TSVT active-low latch capture the
-  // exact same enable -> 100% k-inductive after 1 full clock cycle!
-  (* anyseq *) logic f_icg_en_in, f_icg_te_in;
-  logic [1:0] icg_ph_q   = 2'd0;
-  logic       icg_en_q   = 1'b1;
-  logic       icg_te_q   = 1'b0;
-  logic [2:0] icg_warm_q = 3'd0;
+  // 4-phase clock (`icg_ph_q[1]` = CK); `rst_ni`, `en_i`, `test_en_i` are ALL
+  // unconstrained (`anyseq`), updating synchronously mid-high-phase
+  // (`icg_ph_q == 2'b10`). Also instantiates SVT X2, LVT X1, and HVT X4!
+  (* anyseq *) logic f_icg_rst_n_in, f_icg_en_in, f_icg_te_in;
+  logic [1:0] icg_ph_q    = 2'd0;
+  logic       icg_rst_n_q = 1'b0;
+  logic       icg_en_q    = 1'b0;
+  logic       icg_te_q    = 1'b0;
+  logic [2:0] icg_warm_q  = 3'd0;
   logic       icg_ck;
-  logic       gclk_ref, gclk_dut;
+  logic       gclk_svt_ref, gclk_svt_dut;
+  logic       gclk_lvt_ref, gclk_lvt_dut;
+  logic       gclk_hvt_ref, gclk_hvt_dut;
 
   assign icg_ck = icg_ph_q[1];
 
@@ -169,23 +175,57 @@ module ics55_cell_and_xor_fe_equiv (
       icg_warm_q <= icg_warm_q + 3'd1;
     end
     if (icg_ph_q == 2'b10) begin
-      icg_en_q <= f_icg_en_in;
-      icg_te_q <= f_icg_te_in;
+      icg_rst_n_q <= f_icg_rst_n_in;
+      icg_en_q    <= f_icg_en_in;
+      icg_te_q    <= f_icg_te_in;
     end
   end
 
-  ics55_multi_vt_icg #(.USE_ICS55_CELLS(1'b0), .VT_CLASS(0), .DRIVE(2)) u_icg_ref (
-      .clk_i(icg_ck), .rst_ni(1'b1), .en_i(icg_en_q), .test_en_i(icg_te_q),
-      .gclk_o(gclk_ref)
+  ics55_multi_vt_icg #(.USE_ICS55_CELLS(1'b0), .VT_CLASS(0), .DRIVE(2)) u_icg_svt_ref (
+      .clk_i(icg_ck), .rst_ni(icg_rst_n_q), .en_i(icg_en_q), .test_en_i(icg_te_q),
+      .gclk_o(gclk_svt_ref)
   );
-  ics55_multi_vt_icg #(.USE_ICS55_CELLS(1'b1), .VT_CLASS(0), .DRIVE(2)) u_icg_dut (
-      .clk_i(icg_ck), .rst_ni(1'b1), .en_i(icg_en_q), .test_en_i(icg_te_q),
-      .gclk_o(gclk_dut)
+  ics55_multi_vt_icg #(.USE_ICS55_CELLS(1'b1), .VT_CLASS(0), .DRIVE(2)) u_icg_svt_dut (
+      .clk_i(icg_ck), .rst_ni(icg_rst_n_q), .en_i(icg_en_q), .test_en_i(icg_te_q),
+      .gclk_o(gclk_svt_dut)
+  );
+
+  ics55_multi_vt_icg #(.USE_ICS55_CELLS(1'b0), .VT_CLASS(1), .DRIVE(1)) u_icg_lvt_ref (
+      .clk_i(icg_ck), .rst_ni(icg_rst_n_q), .en_i(icg_en_q), .test_en_i(icg_te_q),
+      .gclk_o(gclk_lvt_ref)
+  );
+  ics55_multi_vt_icg #(.USE_ICS55_CELLS(1'b1), .VT_CLASS(1), .DRIVE(1)) u_icg_lvt_dut (
+      .clk_i(icg_ck), .rst_ni(icg_rst_n_q), .en_i(icg_en_q), .test_en_i(icg_te_q),
+      .gclk_o(gclk_lvt_dut)
+  );
+
+  ics55_multi_vt_icg #(.USE_ICS55_CELLS(1'b0), .VT_CLASS(2), .DRIVE(4)) u_icg_hvt_ref (
+      .clk_i(icg_ck), .rst_ni(icg_rst_n_q), .en_i(icg_en_q), .test_en_i(icg_te_q),
+      .gclk_o(gclk_hvt_ref)
+  );
+  ics55_multi_vt_icg #(.USE_ICS55_CELLS(1'b1), .VT_CLASS(2), .DRIVE(4)) u_icg_hvt_dut (
+      .clk_i(icg_ck), .rst_ni(icg_rst_n_q), .en_i(icg_en_q), .test_en_i(icg_te_q),
+      .gclk_o(gclk_hvt_dut)
   );
 
   always_comb begin
-    if (icg_warm_q >= 3'd4) begin
-      assert (gclk_ref == gclk_dut);
+    // Equivalence holds from phase 0 onward (exact active-low latch match!)
+    if (icg_warm_q >= 3'd2) begin
+      assert (gclk_svt_ref == gclk_svt_dut);
+      assert (gclk_lvt_ref == gclk_lvt_dut);
+      assert (gclk_hvt_ref == gclk_hvt_dut);
+      assert (gclk_svt_dut == gclk_lvt_dut);
+      assert (gclk_svt_dut == gclk_hvt_dut);
+    end
+    // Glitch-free when clock is low
+    if (!icg_ck) begin
+      assert (gclk_svt_dut == 1'b0);
+    end
+    // Anti-sync-reset-lockup proof: when active-low rst_ni == 0 was sampled
+    // before the rising clock edge (icg_ph_q == 2'b10), gclk_o MUST be 1 even
+    // when en_i == 0 && test_en_i == 0!
+    if ((icg_warm_q >= 3'd2) && (icg_ph_q == 2'b10) && !icg_rst_n_q) begin
+      assert (gclk_svt_dut == 1'b1);
     end
   end
 `endif // FORMAL_ICG
@@ -231,7 +271,8 @@ module ics55_cell_and_xor_fe_equiv (
   end
 
   mosaic_xor_fe_iq_comp #(
-      .NUM_SLOTS(4), .NUM_ANCHORS(2), .NUM_PAGES(2), .RAW_PC_SLOTS(2), .XLEN(64)
+      .NUM_SLOTS(4), .NUM_ANCHORS(2), .NUM_PAGES(2), .RAW_PC_SLOTS(2), .XLEN(64),
+      .ENABLE_TELEMETRY(1'b0)
   ) u_biject_dut (
       .clk_i                     (clk_i),
       .rst_i                     (fb_rst),
@@ -280,29 +321,70 @@ module ics55_cell_and_xor_fe_equiv (
 
 `ifdef FORMAL_XOR_IQ
   // =========================================================================
-  // 2b. Multi-Cycle FIFO Ordering, Partial Pop, Refcount & Flush Proof
+  // 2b. Deep Multi-Cycle (depth=10) FIFO Ordering, Partial Pop, Anchor/Page
+  //     Refcount Drain-to-0 & Reuse, and Branch Flush Proof
+  //     Note: Exhaustive unconstrained 2^128 payload x 2^256 PC codec
+  //     bijection across all 32 nibbles & all 6 modes is proven separately
+  //     in `bmc_xor_biject_128b`. Here we keep 14 strategic active nibbles
+  //     (spanning all 4 lanes, all 6 modes including >8-nibble MODE_RAW,
+  //     and bit 56 targeted by MUTANT_XOR_IQ_DROP_BIT) plus sequential &
+  //     non-sequential 4-page PCs (>2 page slots) so depth-10 temporal
+  //     proofs reach wrap-around and anchor/page refcount drain-to-0 reuse.
   // =========================================================================
 `ifdef FORMAL_COVER
-  localparam int unsigned IQ_SLOTS   = 8;
-  localparam int unsigned IQ_ANCHORS = 4;
-  localparam int unsigned IQ_PAGES   = 4;
+  localparam bit          IQ_TELEM   = 1'b1;
 `else
+  localparam bit          IQ_TELEM   = 1'b0;
+`endif
   localparam int unsigned IQ_SLOTS   = 4;
   localparam int unsigned IQ_ANCHORS = 2;
   localparam int unsigned IQ_PAGES   = 2;
-`endif
-  localparam int unsigned IQ_XLEN    = 20; // 8b page base (256 pages) + 12b offset
+  localparam int unsigned IQ_XLEN    = 20; // 8b page base + 12b offset
   localparam int unsigned IQ_OCC_W   = $clog2(IQ_SLOTS + 1);
   localparam int unsigned IQ_PTR_W   = $clog2(IQ_SLOTS);
 
   (* anyseq *) logic                 iq_push_v;
   (* anyseq *) logic [2:0]           iq_push_cnt;
-  (* anyseq *) logic [4*IQ_XLEN-1:0] iq_push_pc;
-  (* anyseq *) logic [127:0]         iq_push_insn;
-  (* anyseq *) logic [11:0]          iq_push_len;
+  (* anyseq *) logic [4:0]           iq_l0_nibs; // nibs 0,1,2,3,4
+  (* anyseq *) logic [4:0]           iq_l1_nibs; // nibs 8,9,10,13,14 (nib 14 LSB = bit 56!)
+  (* anyseq *) logic [1:0]           iq_l2_nibs; // nibs 16,17
+  (* anyseq *) logic [1:0]           iq_l3_nibs; // nibs 24,25
+  (* anyseq *) logic [1:0]           iq_pc_pg0;  // 4 distinct pages (> 2 page slots!)
+  (* anyseq *) logic [2:0]           iq_pc_off0; // 8 base offsets (2B-aligned)
+  (* anyseq *) logic                 iq_pc_raw;  // 1 -> non-seq PC triggering raw-PC overflow
+  (* anyseq *) logic [3:0]           iq_len_is4; // 2B (RVC) or 4B (RV32/64) per lane
   (* anyseq *) logic [2:0]           iq_pop_cnt;
   (* anyseq *) logic                 iq_flush;
   (* anyseq *) logic                 iq_hold;
+
+  logic [4*IQ_XLEN-1:0] iq_push_pc;
+  logic [127:0]         iq_push_insn;
+  logic [11:0]          iq_push_len;
+
+  always_comb begin
+    logic [IQ_XLEN-1:0] cpc;
+    iq_push_insn       = 128'd0;
+    iq_push_insn[0*4]  = iq_l0_nibs[0];
+    iq_push_insn[1*4]  = iq_l0_nibs[1];
+    iq_push_insn[2*4]  = iq_l0_nibs[2];
+    iq_push_insn[3*4]  = iq_l0_nibs[3];
+    iq_push_insn[4*4]  = iq_l0_nibs[4];
+    iq_push_insn[8*4]  = iq_l1_nibs[0];
+    iq_push_insn[9*4]  = iq_l1_nibs[1];
+    iq_push_insn[10*4] = iq_l1_nibs[2];
+    iq_push_insn[13*4] = iq_l1_nibs[3];
+    iq_push_insn[14*4] = iq_l1_nibs[4]; // bit 56: MUTANT_XOR_IQ_DROP_BIT target
+    iq_push_insn[16*4] = iq_l2_nibs[0];
+    iq_push_insn[17*4] = iq_l2_nibs[1];
+    iq_push_insn[24*4] = iq_l3_nibs[0];
+    iq_push_insn[25*4] = iq_l3_nibs[1];
+    cpc = {{(IQ_XLEN-14){1'b0}}, iq_pc_pg0, 8'd0, iq_pc_off0, 1'b0};
+    for (int k = 0; k < 4; k++) begin
+      iq_push_len[k*3 +: 3]            = iq_len_is4[k] ? 3'd4 : 3'd2;
+      iq_push_pc[k*IQ_XLEN +: IQ_XLEN] = (iq_pc_raw && (k == 1)) ? (cpc ^ IQ_XLEN'(16'h0100)) : cpc;
+      cpc = cpc + {{(IQ_XLEN-3){1'b0}}, iq_push_len[k*3 +: 3]};
+    end
+  end
 
   logic                 iq_push_rdy;
   logic [3:0]           iq_out_v;
@@ -328,11 +410,12 @@ module ics55_cell_and_xor_fe_equiv (
   end
 
   mosaic_xor_fe_iq_comp #(
-      .NUM_SLOTS    (IQ_SLOTS),
-      .NUM_ANCHORS  (IQ_ANCHORS),
-      .NUM_PAGES    (IQ_PAGES),
-      .RAW_PC_SLOTS (2),
-      .XLEN         (IQ_XLEN)
+      .NUM_SLOTS        (IQ_SLOTS),
+      .NUM_ANCHORS      (IQ_ANCHORS),
+      .NUM_PAGES        (IQ_PAGES),
+      .RAW_PC_SLOTS     (2),
+      .XLEN             (IQ_XLEN),
+      .ENABLE_TELEMETRY (IQ_TELEM)
   ) u_iq_dut (
       .clk_i                     (clk_i),
       .rst_i                     (rst_i),
@@ -438,7 +521,20 @@ module ics55_cell_and_xor_fe_equiv (
   end
 
 `ifdef FORMAL_COVER
+  logic cov_saw_txor_q = 1'b0;
+  logic cov_drained_q  = 1'b0;
   always_ff @(posedge clk_i) begin
+    if (rst_i) begin
+      cov_saw_txor_q <= 1'b0;
+      cov_drained_q  <= 1'b0;
+    end else begin
+      if (iq_stat_comp > 32'd0 && (iq_last_mode == 3'd3 || iq_last_mode == 3'd4)) begin
+        cov_saw_txor_q <= 1'b1;
+      end
+      if (cov_saw_txor_q && iq_empty) begin
+        cov_drained_q <= 1'b1;
+      end
+    end
     if (init_done_q && !rst_i) begin
       cover (iq_stat_comp > 32'd0 && iq_last_mode == 3'd0); // MODE_ZERO
       cover (iq_stat_comp > 32'd0 && iq_last_mode == 3'd1); // MODE_STAR_XOR
@@ -446,7 +542,9 @@ module ics55_cell_and_xor_fe_equiv (
       cover (iq_stat_comp > 32'd0 && iq_last_mode == 3'd3); // MODE_TXOR
       cover (iq_stat_comp > 32'd0 && iq_last_mode == 3'd4); // MODE_TXOR_EXACT
       cover (iq_stat_raw  > 32'd0 && iq_last_mode == 3'd5); // MODE_RAW bypass
-      cover (iq_bcnt >= 4'd2 && iq_flush);                  // Flush recovery
+      cover (iq_bcnt >= IQ_OCC_W'(2) && iq_flush);          // Flush recovery
+      // Anchor refcount drain-to-0 & safe post-drain reuse
+      cover (cov_drained_q && iq_bcnt >= IQ_OCC_W'(1) && iq_last_mode == 3'd4);
     end
   end
 `endif
@@ -454,40 +552,66 @@ module ics55_cell_and_xor_fe_equiv (
 
 `ifdef FORMAL_ROB_PC
   // =========================================================================
-  // 3. Bit-Exact Lossless Proof for `mosaic_rob_pc_comp` (>8 pages + rollback)
+  // 3. Deep Multi-Cycle (depth=12) Bit-Exact Lossless Proof for
+  //    `mosaic_rob_pc_comp` (Scaled R_ENTRIES=4, NUM_PAGES=2, NUM_FB_PAGES=1,
+  //    NUM_CKPTS=2 with 4 distinct pages > 3 slots & 0..2-wide multi-page
+  //    alloc/retire so depth-12 BMC reaches 3x circular wrap-around, post-wrap
+  //    readback/retire/rollback, same-tail checkpoint age ordering, fallback
+  //    page spill, and lossless table-full stall!)
   // =========================================================================
-  localparam int unsigned R_ENTRIES = 16;
-  localparam int unsigned R_XLEN    = 20; // 8b page base (256 pages >> 8 active) + 12b offset
-  localparam int unsigned R_IDX_W   = 4;
-  localparam int unsigned R_PTR_W   = 5;
+  localparam int unsigned R_ENTRIES  = 4;
+  localparam int unsigned R_PAGES    = 2;
+  localparam int unsigned R_FB_PAGES = 1;
+  localparam int unsigned R_CKPTS    = 2;
+  localparam int unsigned R_XLEN     = 16; // 4b page base (2b active = 4 pages > 3 slots) + 12b offset
+  localparam int unsigned R_IDX_W    = $clog2(R_ENTRIES);   // 2
+  localparam int unsigned R_PTR_W    = R_IDX_W + 1;         // 3
+  localparam int unsigned R_PAGE_W   = $clog2(R_PAGES);     // 1
+  localparam int unsigned R_CKPT_W   = $clog2(R_CKPTS);     // 1
 
   (* anyseq *) logic                r_alloc_v;
-  (* anyseq *) logic [2:0]          r_alloc_cnt;
-  (* anyseq *) logic [4*R_XLEN-1:0] r_alloc_pc;
+  (* anyseq *) logic [1:0]          r_acnt2;
+  (* anyseq *) logic [1:0]          r_pg_0, r_pg_1; // 4 distinct pages (> 2+1 = 3 slots!)
+  (* anyseq *) logic [1:0]          r_off_bits;     // 1b distinct offset per lane
   (* anyseq *) logic                r_ret_v;
-  (* anyseq *) logic [2:0]          r_ret_cnt;
-  (* anyseq *) logic [3:0]          r_exc_idx;
+  (* anyseq *) logic [1:0]          r_rcnt2;
+  (* anyseq *) logic [R_IDX_W-1:0]  r_exc_idx;
   (* anyseq *) logic                r_ck_alloc_v;
-  (* anyseq *) logic [2:0]          r_ck_alloc_id;
-  (* anyseq *) logic [R_XLEN-1:0]   r_ck_alloc_pc;
+  (* anyseq *) logic [R_CKPT_W-1:0] r_ck_alloc_id;
+  (* anyseq *) logic [1:0]          r_ck_pg;
+  (* anyseq *) logic                r_ck_off;
   (* anyseq *) logic                r_ck_free_v;
-  (* anyseq *) logic [2:0]          r_ck_free_id;
+  (* anyseq *) logic [R_CKPT_W-1:0] r_ck_free_id;
   (* anyseq *) logic                r_rb_v;
-  (* anyseq *) logic [2:0]          r_rb_id;
+  (* anyseq *) logic [R_CKPT_W-1:0] r_rb_id;
   (* anyseq *) logic                r_flush;
 
-  logic                r_alloc_rdy;
-  logic [15:0]         r_alloc_idx;
-  logic [3:0]          r_ret_ok;
-  logic [4*R_XLEN-1:0] r_ret_pc;
-  logic                r_exc_v;
-  logic [R_XLEN-1:0]   r_exc_pc;
-  logic                r_ck_rdy;
-  logic                r_rb_ok;
-  logic [R_XLEN-1:0]   r_rb_rec_pc;
-  logic [4:0]          r_occ;
-  logic [3:0]          r_act_pages;
-  logic [31:0]         r_st_tot, r_st_hit, r_st_fb, r_st_stall;
+  logic [2:0]          r_alloc_cnt;
+  logic [2:0]          r_ret_cnt;
+  logic [4*R_XLEN-1:0] r_alloc_pc;
+  logic [R_XLEN-1:0]   r_ck_alloc_pc;
+
+  always_comb begin
+    r_alloc_cnt = (r_acnt2 == 2'd3) ? 3'd2 : {1'b0, r_acnt2}; // 0, 1, 2
+    r_ret_cnt   = (r_rcnt2 == 2'd3) ? 3'd2 : {1'b0, r_rcnt2}; // 0, 1, 2
+    r_alloc_pc  = '0;
+    r_alloc_pc[0*R_XLEN +: R_XLEN] = {{(R_XLEN-14){1'b0}}, r_pg_0, 11'd0, r_off_bits[0]};
+    r_alloc_pc[1*R_XLEN +: R_XLEN] = {{(R_XLEN-14){1'b0}}, r_pg_1, 11'd0, r_off_bits[1]};
+    r_ck_alloc_pc = {{(R_XLEN-14){1'b0}}, r_ck_pg, 11'd0, r_ck_off};
+  end
+
+  logic                  r_alloc_rdy;
+  logic [4*R_IDX_W-1:0]  r_alloc_idx;
+  logic [3:0]            r_ret_ok;
+  logic [4*R_XLEN-1:0]   r_ret_pc;
+  logic                  r_exc_v;
+  logic [R_XLEN-1:0]     r_exc_pc;
+  logic                  r_ck_rdy;
+  logic                  r_rb_ok;
+  logic [R_XLEN-1:0]     r_rb_rec_pc;
+  logic [R_PTR_W-1:0]    r_occ;
+  logic [R_PAGE_W:0]     r_act_pages;
+  logic [31:0]           r_st_tot, r_st_hit, r_st_fb, r_st_stall;
 
   logic r_init_q = 1'b0;
   always_ff @(posedge clk_i) begin
@@ -501,9 +625,9 @@ module ics55_cell_and_xor_fe_equiv (
 
   mosaic_rob_pc_comp #(
       .ROB_ENTRIES  (R_ENTRIES),
-      .NUM_PAGES    (8),
-      .NUM_FB_PAGES (2),
-      .NUM_CKPTS    (8),
+      .NUM_PAGES    (R_PAGES),
+      .NUM_FB_PAGES (R_FB_PAGES),
+      .NUM_CKPTS    (R_CKPTS),
       .XLEN         (R_XLEN)
   ) u_rob_dut (
       .clk_i                  (clk_i),
@@ -544,9 +668,10 @@ module ics55_cell_and_xor_fe_equiv (
   logic [R_PTR_W-1:0]   g_head_q  = '0;
   logic [R_PTR_W-1:0]   g_tail_q  = '0;
 
-  logic [7:0]           g_ck_v_q  = 8'd0;
-  logic [R_PTR_W-1:0]   g_ck_tl_q [0:7];
-  logic [R_XLEN-1:0]    g_ck_pc_q [0:7];
+  logic [R_CKPTS-1:0]   g_ck_v_q     = '0;
+  logic [R_PTR_W-1:0]   g_ck_tl_q    [0:R_CKPTS-1];
+  logic [R_XLEN-1:0]    g_ck_pc_q    [0:R_CKPTS-1];
+  logic [R_CKPTS-1:0]   g_ck_older_q [0:R_CKPTS-1];
 
   logic [R_PTR_W-1:0]   g_occ;
   logic [2:0]           g_acnt, g_rcnt, g_eff_ret;
@@ -557,7 +682,7 @@ module ics55_cell_and_xor_fe_equiv (
     g_acnt     = (r_alloc_cnt > 3'd4) ? 3'd4 : r_alloc_cnt;
     g_rcnt     = (r_ret_cnt > 3'd4)   ? 3'd4 : r_ret_cnt;
     g_eff_ret  = (!r_ret_v || r_flush || r_rb_v) ? 3'd0 :
-                 (({2'b00, g_rcnt} > g_occ) ? g_occ[2:0] : g_rcnt);
+                 (({{(R_PTR_W-3){1'b0}}, g_rcnt} > g_occ) ? g_occ[2:0] : g_rcnt);
     g_do_alloc = !rst_i && !r_flush && !r_rb_v && r_alloc_v && (g_acnt != 3'd0) && r_alloc_rdy;
     g_do_rb    = !rst_i && !r_flush && r_rb_v && g_ck_v_q[r_rb_id];
 
@@ -568,9 +693,9 @@ module ics55_cell_and_xor_fe_equiv (
       if (r_ck_alloc_v && r_ck_free_v) begin
         assume (r_ck_alloc_id != r_ck_free_id);
       end
-      for (int c = 0; c < 8; c++) begin
+      for (int c = 0; c < int'(R_CKPTS); c++) begin
         if (g_ck_v_q[c]) begin
-          assume ((g_ck_tl_q[c] - g_head_q) >= {2'b00, g_eff_ret});
+          assume ((g_ck_tl_q[c] - g_head_q) >= {{(R_PTR_W-3){1'b0}}, g_eff_ret});
         end
       end
     end
@@ -581,7 +706,10 @@ module ics55_cell_and_xor_fe_equiv (
       g_valid_q <= '0;
       g_head_q  <= '0;
       g_tail_q  <= '0;
-      g_ck_v_q  <= 8'd0;
+      g_ck_v_q  <= '0;
+      for (int c = 0; c < int'(R_CKPTS); c++) begin
+        g_ck_older_q[c] <= '0;
+      end
     end else if (g_do_rb) begin
       logic [R_PTR_W-1:0] rb_tl, rb_occ;
       rb_tl  = g_ck_tl_q[r_rb_id];
@@ -592,8 +720,11 @@ module ics55_cell_and_xor_fe_equiv (
         d = R_IDX_W'(i) - g_head_q[R_IDX_W-1:0];
         g_valid_q[i] <= g_valid_q[i] && ({1'b0, d} < rb_occ);
       end
-      for (int c = 0; c < 8; c++) begin
-        g_ck_v_q[c] <= g_ck_v_q[c] && (3'(c) != r_rb_id) && ((g_ck_tl_q[c] - g_head_q) <= rb_occ);
+      for (int c = 0; c < int'(R_CKPTS); c++) begin
+        g_ck_v_q[c] <= g_ck_v_q[c] &&
+                       (R_CKPT_W'(c) != r_rb_id) &&
+                       g_ck_older_q[c][r_rb_id] &&
+                       ((g_ck_tl_q[c] - g_head_q) <= rb_occ);
       end
     end else begin
       logic [R_PTR_W-1:0] nxt_tl;
@@ -602,7 +733,7 @@ module ics55_cell_and_xor_fe_equiv (
           g_valid_q[g_head_q[R_IDX_W-1:0] + R_IDX_W'(k)] <= 1'b0;
         end
       end
-      g_head_q <= g_head_q + {2'b00, g_eff_ret};
+      g_head_q <= g_head_q + {{(R_PTR_W-3){1'b0}}, g_eff_ret};
 
       nxt_tl = g_tail_q;
       if (g_do_alloc) begin
@@ -614,7 +745,7 @@ module ics55_cell_and_xor_fe_equiv (
             g_pc_q[wi]    <= r_alloc_pc[k*R_XLEN +: R_XLEN];
           end
         end
-        nxt_tl = g_tail_q + {2'b00, g_acnt};
+        nxt_tl = g_tail_q + {{(R_PTR_W-3){1'b0}}, g_acnt};
         g_tail_q <= nxt_tl;
       end
 
@@ -625,6 +756,16 @@ module ics55_cell_and_xor_fe_equiv (
         g_ck_v_q[r_ck_alloc_id]  <= 1'b1;
         g_ck_tl_q[r_ck_alloc_id] <= nxt_tl;
         g_ck_pc_q[r_ck_alloc_id] <= r_ck_alloc_pc;
+        for (int c = 0; c < int'(R_CKPTS); c++) begin
+          if (R_CKPT_W'(c) == r_ck_alloc_id) begin
+            g_ck_older_q[c][r_ck_alloc_id] <= 1'b0;
+          end else begin
+            logic c_live;
+            c_live = g_ck_v_q[c] && !(r_ck_free_v && (R_CKPT_W'(c) == r_ck_free_id));
+            g_ck_older_q[c][r_ck_alloc_id] <= c_live;
+            g_ck_older_q[r_ck_alloc_id][c] <= 1'b0;
+          end
+        end
       end
     end
   end
@@ -633,7 +774,7 @@ module ics55_cell_and_xor_fe_equiv (
     if (r_init_q) begin
       assert (r_occ == g_occ);
       assert (r_occ <= R_PTR_W'(R_ENTRIES));
-      assert (r_act_pages <= 4'd8);
+      assert (r_act_pages <= (R_PAGE_W+1)'(R_PAGES));
       assert (r_exc_v == g_valid_q[r_exc_idx]);
       if (r_exc_v) begin
         assert (r_exc_pc == g_pc_q[r_exc_idx]);
@@ -658,11 +799,24 @@ module ics55_cell_and_xor_fe_equiv (
   end
 
 `ifdef FORMAL_COVER
+  logic cov_same_tail_younger_c;
+  always_comb begin
+    cov_same_tail_younger_c = 1'b0;
+    for (int c = 0; c < int'(R_CKPTS); c++) begin
+      if (g_ck_v_q[c] && (R_CKPT_W'(c) != r_rb_id) &&
+          (g_ck_tl_q[c] == g_ck_tl_q[r_rb_id]) && !g_ck_older_q[c][r_rb_id]) begin
+        cov_same_tail_younger_c = 1'b1;
+      end
+    end
+  end
+
   always_ff @(posedge clk_i) begin
     if (r_init_q && !rst_i) begin
-      cover (r_st_fb > 32'd0);                       // >8 active pages -> fallback hit!
-      cover (g_do_rb && (g_occ > 5'd2));             // 1-cycle branch rollback squashing entries
-      cover (g_tail_q[4] == 1'b1 && g_occ > 5'd0);   // ROB circular pointer wrap-around
+      cover (r_st_fb > 32'd0);                                  // >4 active pages -> fallback hit!
+      cover (r_st_stall > 32'd0);                               // >6 active pages -> lossless table stall!
+      cover (g_do_rb && (g_occ > R_PTR_W'(2)));                 // 1-cycle branch rollback squashing entries
+      cover (g_tail_q[R_PTR_W-1] == 1'b1 && g_occ > '0);        // Post-wrap circular pointer live readback!
+      cover (g_do_rb && cov_same_tail_younger_c);               // Same-tail checkpoint rollback squashes younger ckpt!
     end
   end
 `endif

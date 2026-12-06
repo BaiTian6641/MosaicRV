@@ -21,13 +21,13 @@ prove_icg_equiv: multiclock on
 bmc_xor_biject_128b: mode bmc
 bmc_xor_biject_128b: depth 4
 bmc_xor_fe_iq: mode bmc
-bmc_xor_fe_iq: depth 4
+bmc_xor_fe_iq: depth 10
 bmc_rob_pc: mode bmc
-bmc_rob_pc: depth 5
+bmc_rob_pc: depth 12
 cover_xor_fe_iq: mode cover
-cover_xor_fe_iq: depth 10
+cover_xor_fe_iq: depth 12
 cover_rob_pc: mode cover
-cover_rob_pc: depth 12
+cover_rob_pc: depth 14
 mutant_csa_drop_carry: mode bmc
 mutant_csa_drop_carry: depth 2
 mutant_csa_drop_carry: expect fail
@@ -48,8 +48,8 @@ mutant_rob_pc_bad_page_idx: expect fail
 prove_cells_comb: smtbmc --nopresat z3
 prove_icg_equiv: abc pdr
 bmc_xor_biject_128b: abc bmc3
-bmc_xor_fe_iq: abc bmc3
-bmc_rob_pc: abc bmc3
+bmc_xor_fe_iq: abc dc2; bmc3 -c
+bmc_rob_pc: abc dc2; bmc3 -c
 cover_xor_fe_iq: smtbmc --nopresat z3
 cover_rob_pc: smtbmc --nopresat z3
 mutant_csa_drop_carry: smtbmc --nopresat z3

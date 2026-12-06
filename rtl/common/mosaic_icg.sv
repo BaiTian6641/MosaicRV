@@ -39,6 +39,10 @@
   `define MOSAIC_ICG_MAP_FOUNDRY_5_3_
 `elsif USE_FOUNDRY_5_3_ICG_CELL
   `define MOSAIC_ICG_MAP_FOUNDRY_5_3_
+`elsif SYNTH_ICSPROUT55
+  `define MOSAIC_ICG_MAP_ICSPROUT55_
+`elsif USE_ICS55_ICG_CELL
+  `define MOSAIC_ICG_MAP_ICSPROUT55_
 `elsif __slang__
   `define MOSAIC_ICG_MAP_PASSTHROUGH_
 `elsif SYNTHESIS
@@ -91,6 +95,13 @@ module mosaic_icg (
       .TE   (test_en_i),
       .Q    (gclk_o)
   );
+`elsif MOSAIC_ICG_MAP_ICSPROUT55_
+  (* keep *) CKGTX2_9TSVT i_icg (
+      .CK   (clk_i),
+      .E    (en_i),
+      .TE   (test_en_i),
+      .Q    (gclk_o)
+  );
 `elsif MOSAIC_ICG_MAP_PASSTHROUGH_
   // AST tidy / generic unmapped synthesis check (no target PDK library bound):
   // zero inferred latches and zero half-cycle negedge FFs.
@@ -123,6 +134,7 @@ endmodule : mosaic_icg
 `undef MOSAIC_ICG_MAP_NANGATE45_
 `undef MOSAIC_ICG_MAP_FOUNDRY_28_12_
 `undef MOSAIC_ICG_MAP_FOUNDRY_5_3_
+`undef MOSAIC_ICG_MAP_ICSPROUT55_
 `undef MOSAIC_ICG_MAP_PASSTHROUGH_
 
 `default_nettype wire
