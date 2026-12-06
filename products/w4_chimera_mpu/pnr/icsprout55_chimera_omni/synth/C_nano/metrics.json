@@ -1,0 +1,748 @@
+{
+  "config_key": "C_nano",
+  "label": "Candidate C (Chimera-Nano W1/W2 Embedded)",
+  "params": [
+    "-GEMIT_W=2",
+    "-GCOLD_EMIT_W=1",
+    "-GSYNC_UOC_RD=1",
+    "-GDUC_EN=0",
+    "-GCOLD_MCP2_EN=1",
+    "-GCAM_SEQ_SRAM=1",
+    "-GCAM_ENTRIES=8",
+    "-GLUT_ENTRIES=128",
+    "-GUOC_ENTRIES=64",
+    "-GUOC_WAYS=2"
+  ],
+  "dlatch_div_mod_clean": true,
+  "elab_mem_v2_total_arrays": 27,
+  "elab_mem_v2_total_bits": 69808,
+  "spliced_hard_sram": [
+    {
+      "module": "mosaic_chimera_uop_cache$mosaic_chimera_v25_fe.i_uop_cache",
+      "macro": "ics55_ecos_sram_64x128_m4",
+      "count": 2,
+      "arrays": [
+        "hdr_mem_q",
+        "lane0_mem_q",
+        "lane1_mem_q"
+      ]
+    },
+    {
+      "module": "mosaic_chimera_uop_cache$mosaic_chimera_v25_fe.i_uop_cache",
+      "macro": "ics55_ecos_sram_64x64_m4_ww",
+      "count": 1,
+      "arrays": [
+        "hdr_mem_q",
+        "lane0_mem_q",
+        "lane1_mem_q"
+      ]
+    },
+    {
+      "module": "mosaic_chimera_parsevm$mosaic_chimera_v25_fe.i_base_fe.i_parsevm",
+      "macro": "ics55_ecos_sram_128x64_m4_vt2",
+      "count": 2,
+      "arrays": [
+        "lut_meta_mem_q+lut_imm_cmp_mem_q",
+        "lut_desc_mem_q"
+      ]
+    },
+    {
+      "module": "mosaic_chimera_parsevm$mosaic_chimera_v25_fe.i_base_fe.i_parsevm",
+      "macro": "ics55_ecos_sram_256x64_m4_ww",
+      "count": 1,
+      "arrays": [
+        "prog_mem_q"
+      ]
+    },
+    {
+      "module": "mosaic_chimera_emitter$mosaic_chimera_v25_fe.i_base_fe.i_emit",
+      "macro": "ics55_ecos_sram_256x64_m4_ww",
+      "count": 1,
+      "arrays": [
+        "g_tpl_bank[0].g_tpl_xor_cmp37.tpl_mem_cmp_q"
+      ]
+    }
+  ],
+  "remaining_ff_arrays": [
+    {
+      "module": "mosaic_chimera_parsevm",
+      "array": "cam_desc_mem_q",
+      "depth": 8,
+      "width": 64,
+      "bits": 512
+    },
+    {
+      "module": "mosaic_chimera_parsevm",
+      "array": "cam_imm_mem_q",
+      "depth": 8,
+      "width": 64,
+      "bits": 512
+    },
+    {
+      "module": "mosaic_chimera_parsevm",
+      "array": "cam_meta_mem_q",
+      "depth": 8,
+      "width": 17,
+      "bits": 136
+    },
+    {
+      "module": "mosaic_chimera_parsevm",
+      "array": "g_cam_seq_sram.g_cam_scan_bank[0].sb_ctl_mem_q",
+      "depth": 2,
+      "width": 21,
+      "bits": 42
+    },
+    {
+      "module": "mosaic_chimera_parsevm",
+      "array": "g_cam_seq_sram.g_cam_scan_bank[0].sb_mask_mem_q",
+      "depth": 2,
+      "width": 64,
+      "bits": 128
+    },
+    {
+      "module": "mosaic_chimera_parsevm",
+      "array": "g_cam_seq_sram.g_cam_scan_bank[0].sb_pat_mem_q",
+      "depth": 2,
+      "width": 64,
+      "bits": 128
+    },
+    {
+      "module": "mosaic_chimera_parsevm",
+      "array": "g_cam_seq_sram.g_cam_scan_bank[1].sb_ctl_mem_q",
+      "depth": 2,
+      "width": 21,
+      "bits": 42
+    },
+    {
+      "module": "mosaic_chimera_parsevm",
+      "array": "g_cam_seq_sram.g_cam_scan_bank[1].sb_mask_mem_q",
+      "depth": 2,
+      "width": 64,
+      "bits": 128
+    },
+    {
+      "module": "mosaic_chimera_parsevm",
+      "array": "g_cam_seq_sram.g_cam_scan_bank[1].sb_pat_mem_q",
+      "depth": 2,
+      "width": 64,
+      "bits": 128
+    },
+    {
+      "module": "mosaic_chimera_parsevm",
+      "array": "g_cam_seq_sram.g_cam_scan_bank[2].sb_ctl_mem_q",
+      "depth": 2,
+      "width": 21,
+      "bits": 42
+    },
+    {
+      "module": "mosaic_chimera_parsevm",
+      "array": "g_cam_seq_sram.g_cam_scan_bank[2].sb_mask_mem_q",
+      "depth": 2,
+      "width": 64,
+      "bits": 128
+    },
+    {
+      "module": "mosaic_chimera_parsevm",
+      "array": "g_cam_seq_sram.g_cam_scan_bank[2].sb_pat_mem_q",
+      "depth": 2,
+      "width": 64,
+      "bits": 128
+    },
+    {
+      "module": "mosaic_chimera_parsevm",
+      "array": "g_cam_seq_sram.g_cam_scan_bank[3].sb_ctl_mem_q",
+      "depth": 2,
+      "width": 21,
+      "bits": 42
+    },
+    {
+      "module": "mosaic_chimera_parsevm",
+      "array": "g_cam_seq_sram.g_cam_scan_bank[3].sb_mask_mem_q",
+      "depth": 2,
+      "width": 64,
+      "bits": 128
+    },
+    {
+      "module": "mosaic_chimera_parsevm",
+      "array": "g_cam_seq_sram.g_cam_scan_bank[3].sb_pat_mem_q",
+      "depth": 2,
+      "width": 64,
+      "bits": 128
+    },
+    {
+      "module": "mosaic_chimera_uop_cache",
+      "array": "cframe_mem_q",
+      "depth": 32,
+      "width": 69,
+      "bits": 2208
+    },
+    {
+      "module": "mosaic_chimera_uop_cache",
+      "array": "g_uoc_tag_way[0].way_tag_mem_q",
+      "depth": 32,
+      "width": 32,
+      "bits": 1024
+    },
+    {
+      "module": "mosaic_chimera_uop_cache",
+      "array": "g_uoc_tag_way[1].way_tag_mem_q",
+      "depth": 32,
+      "width": 32,
+      "bits": 1024
+    },
+    {
+      "module": "mosaic_chimera_v2_fe",
+      "array": "cstack_mem_q",
+      "depth": 32,
+      "width": 137,
+      "bits": 4384
+    }
+  ],
+  "remaining_ff_array_bits": 10992,
+  "submodules_cumulative_yosys": {
+    "mosaic_chimera_ctrl$mosaic_chimera_v25_fe.i_base_fe.i_ctrl": {
+      "total_area_um2": 6304.32,
+      "ffs_direct": 356,
+      "macros_direct": {},
+      "m_area_direct_um2": 0
+    },
+    "mosaic_chimera_emitter$mosaic_chimera_v25_fe.i_base_fe.i_emit": {
+      "total_area_um2": 71357.37,
+      "ffs_direct": 2627,
+      "macros_direct": {
+        "ics55_ecos_sram_256x64_m4_ww": 1
+      },
+      "m_area_direct_um2": 17492.01
+    },
+    "mosaic_chimera_parsevm$mosaic_chimera_v25_fe.i_base_fe.i_parsevm": {
+      "total_area_um2": 151760.92,
+      "ffs_direct": 4193,
+      "macros_direct": {
+        "ics55_ecos_sram_128x64_m4_vt2": 2,
+        "ics55_ecos_sram_256x64_m4_ww": 1
+      },
+      "m_area_direct_um2": 42913.48
+    },
+    "mosaic_chimera_uop_cache$mosaic_chimera_v25_fe.i_uop_cache": {
+      "total_area_um2": 125058.26,
+      "ffs_direct": 4680,
+      "macros_direct": {
+        "ics55_ecos_sram_64x128_m4": 2,
+        "ics55_ecos_sram_64x64_m4_ww": 1
+      },
+      "m_area_direct_um2": 49526.3
+    },
+    "mosaic_chimera_v25_fe": {
+      "total_area_um2": 464070.27,
+      "ffs_direct": 1158,
+      "macros_direct": {},
+      "m_area_direct_um2": 0
+    },
+    "mosaic_chimera_v2_fe$mosaic_chimera_v25_fe.i_base_fe": {
+      "total_area_um2": 313685.3,
+      "ffs_direct": 5885,
+      "macros_direct": {},
+      "m_area_direct_um2": 0
+    }
+  },
+  "opensta_svt_and_multivt": {
+    "period_ns": 7.0,
+    "target_freq_mhz": 142.86,
+    "svt": {
+      "opensta": {
+        "tt": {
+          "setup_wns_ns": -64.867,
+          "setup_tns_ns": -297048.312,
+          "hold_wns_ns": -0.242,
+          "hold_tns_ns": -51.453,
+          "reg2reg_setup_wns_ns": -28.052,
+          "fmax_mhz": 13.91,
+          "opensta_power": {
+            "internal_mw": 22.5,
+            "switching_mw": 0.86,
+            "leakage_vdd_mw": 0.0351,
+            "total_mw": 23.4,
+            "leakage_vnw_mw": 5e-05,
+            "leakage_vpw_mw": 0.0,
+            "leakage_all_rails_mw": 0.03715,
+            "total_vdd_only_mw": 23.4,
+            "total_all_rails_mw": 23.3971
+          },
+          "top_setup_paths": []
+        },
+        "ss": {
+          "setup_wns_ns": -95.767,
+          "setup_tns_ns": -664143.143,
+          "hold_wns_ns": -0.486,
+          "hold_tns_ns": -103.464,
+          "reg2reg_setup_wns_ns": -57.557,
+          "fmax_mhz": 9.73,
+          "opensta_power": {
+            "internal_mw": 16.5,
+            "switching_mw": 0.584,
+            "leakage_vdd_mw": 0.109,
+            "total_mw": 17.2,
+            "leakage_vnw_mw": 0.35604,
+            "leakage_vpw_mw": 0.0,
+            "leakage_all_rails_mw": 0.46936,
+            "total_vdd_only_mw": 17.2,
+            "total_all_rails_mw": 17.5534
+          },
+          "top_setup_paths": [
+            {
+              "startpoint": "i_uop_cache/_47239_",
+              "endpoint": "call_caller_sp_o[4] (output port clocked by core_clk)",
+              "path_group": "core_clk",
+              "path_type": "max",
+              "arrival_ns": 101.742,
+              "required_ns": 5.975,
+              "slack_ns": -95.767,
+              "cell_stage_count": 14,
+              "sram_macros_in_path": [],
+              "sample_cells": [
+                "DFFQX0P5_9TSVT",
+                "DFFQX0P5_9TSVT",
+                "NOR2X0P5_9TSVT",
+                "CLKINVX0P5_9TSVT",
+                "NOR2X0P5_9TSVT",
+                "CLKINVX0P5_9TSVT",
+                "NOR2X0P5_9TSVT",
+                "NOR2X0P5_9TSVT"
+              ]
+            },
+            {
+              "startpoint": "i_uop_cache/_47239_",
+              "endpoint": "call_ret_pc_o[47] (output port clocked by core_clk)",
+              "path_group": "core_clk",
+              "path_type": "max",
+              "arrival_ns": 101.471,
+              "required_ns": 5.975,
+              "slack_ns": -95.496,
+              "cell_stage_count": 14,
+              "sram_macros_in_path": [],
+              "sample_cells": [
+                "DFFQX0P5_9TSVT",
+                "DFFQX0P5_9TSVT",
+                "NOR2X0P5_9TSVT",
+                "CLKINVX0P5_9TSVT",
+                "NOR2X0P5_9TSVT",
+                "CLKINVX0P5_9TSVT",
+                "NOR2X0P5_9TSVT",
+                "NOR2X0P5_9TSVT"
+              ]
+            },
+            {
+              "startpoint": "i_uop_cache/_47239_",
+              "endpoint": "call_ret_pc_o[36] (output port clocked by core_clk)",
+              "path_group": "core_clk",
+              "path_type": "max",
+              "arrival_ns": 101.189,
+              "required_ns": 5.975,
+              "slack_ns": -95.214,
+              "cell_stage_count": 14,
+              "sram_macros_in_path": [],
+              "sample_cells": [
+                "DFFQX0P5_9TSVT",
+                "DFFQX0P5_9TSVT",
+                "NOR2X0P5_9TSVT",
+                "CLKINVX0P5_9TSVT",
+                "NOR2X0P5_9TSVT",
+                "CLKINVX0P5_9TSVT",
+                "NOR2X0P5_9TSVT",
+                "NOR2X0P5_9TSVT"
+              ]
+            },
+            {
+              "startpoint": "i_uop_cache/_47239_",
+              "endpoint": "call_ret_pc_o[4] (output port clocked by core_clk)",
+              "path_group": "core_clk",
+              "path_type": "max",
+              "arrival_ns": 101.189,
+              "required_ns": 5.975,
+              "slack_ns": -95.214,
+              "cell_stage_count": 14,
+              "sram_macros_in_path": [],
+              "sample_cells": [
+                "DFFQX0P5_9TSVT",
+                "DFFQX0P5_9TSVT",
+                "NOR2X0P5_9TSVT",
+                "CLKINVX0P5_9TSVT",
+                "NOR2X0P5_9TSVT",
+                "CLKINVX0P5_9TSVT",
+                "NOR2X0P5_9TSVT",
+                "NOR2X0P5_9TSVT"
+              ]
+            },
+            {
+              "startpoint": "i_uop_cache/_47239_",
+              "endpoint": "call_ret_pc_o[52] (output port clocked by core_clk)",
+              "path_group": "core_clk",
+              "path_type": "max",
+              "arrival_ns": 101.189,
+              "required_ns": 5.975,
+              "slack_ns": -95.214,
+              "cell_stage_count": 14,
+              "sram_macros_in_path": [],
+              "sample_cells": [
+                "DFFQX0P5_9TSVT",
+                "DFFQX0P5_9TSVT",
+                "NOR2X0P5_9TSVT",
+                "CLKINVX0P5_9TSVT",
+                "NOR2X0P5_9TSVT",
+                "CLKINVX0P5_9TSVT",
+                "NOR2X0P5_9TSVT",
+                "NOR2X0P5_9TSVT"
+              ]
+            }
+          ]
+        },
+        "ff": {
+          "setup_wns_ns": -46.04,
+          "setup_tns_ns": -161834.197,
+          "hold_wns_ns": -0.153,
+          "hold_tns_ns": -32.858,
+          "reg2reg_setup_wns_ns": -17.114,
+          "fmax_mhz": 18.85,
+          "opensta_power": {
+            "internal_mw": 30.9,
+            "switching_mw": 1.24,
+            "leakage_vdd_mw": 0.052,
+            "total_mw": 32.2,
+            "leakage_vnw_mw": 0.00011,
+            "leakage_vpw_mw": 0.0,
+            "leakage_all_rails_mw": 0.0556,
+            "total_vdd_only_mw": 32.2,
+            "total_all_rails_mw": 32.1956
+          },
+          "top_setup_paths": []
+        }
+      },
+      "physical": {
+        "stdcells": 130153,
+        "filler_cells": 0,
+        "tap_cells": 0,
+        "ffs": 18899,
+        "stdcell_area_um2": 354138.48,
+        "filler_area_um2": 0.0,
+        "tap_area_um2": 0.0,
+        "stdcell_kge": 245.93,
+        "stdcell_mm2": 0.35414,
+        "sram_macros": {
+          "ics55_ecos_sram_256x64_m4_ww": 2,
+          "ics55_ecos_sram_128x64_m4_vt2": 2,
+          "ics55_ecos_sram_64x128_m4": 2,
+          "ics55_ecos_sram_64x64_m4_ww": 1
+        },
+        "sram_macro_count": 7,
+        "sram_bare_area_um2": 109931.79,
+        "sram_bare_mm2": 0.10993,
+        "total_silicon_um2": 464070.27,
+        "total_silicon_mm2": 0.46407,
+        "vt_counts": {
+          "LVT": 0,
+          "SVT": 130153,
+          "HVT": 0
+        },
+        "vt_pct": {
+          "LVT": 0.0,
+          "SVT": 100.0,
+          "HVT": 0.0
+        },
+        "unknown_cells": {},
+        "leakage_by_corner": {
+          "tt": {
+            "stdcell_leak_vdd_uw": 23.651,
+            "stdcell_leak_vnw_uw": 0.051,
+            "stdcell_leak_vpw_uw": 0.0,
+            "stdcell_leak_total_uw": 23.702,
+            "sram_leak_vdd_uw": 13.446,
+            "total_leak_vdd_uw": 37.097,
+            "total_leak_all_rails_uw": 37.148,
+            "vnw_share_of_stdcell_pct": 0.2
+          },
+          "ss": {
+            "stdcell_leak_vdd_uw": 66.349,
+            "stdcell_leak_vnw_uw": 356.043,
+            "stdcell_leak_vpw_uw": 0.0,
+            "stdcell_leak_total_uw": 422.392,
+            "sram_leak_vdd_uw": 46.97,
+            "total_leak_vdd_uw": 113.319,
+            "total_leak_all_rails_uw": 469.363,
+            "vnw_share_of_stdcell_pct": 84.3
+          },
+          "ff": {
+            "stdcell_leak_vdd_uw": 39.802,
+            "stdcell_leak_vnw_uw": 0.112,
+            "stdcell_leak_vpw_uw": 0.0,
+            "stdcell_leak_total_uw": 39.915,
+            "sram_leak_vdd_uw": 15.688,
+            "total_leak_vdd_uw": 55.49,
+            "total_leak_all_rails_uw": 55.603,
+            "vnw_share_of_stdcell_pct": 0.3
+          },
+          "ff_hot": {
+            "stdcell_leak_vdd_uw": 10118.729,
+            "stdcell_leak_vnw_uw": 1777.15,
+            "stdcell_leak_vpw_uw": 0.0,
+            "stdcell_leak_total_uw": 11895.879,
+            "sram_leak_vdd_uw": 3100.498,
+            "total_leak_vdd_uw": 13219.226,
+            "total_leak_all_rails_uw": 14996.376,
+            "vnw_share_of_stdcell_pct": 14.9
+          }
+        }
+      }
+    },
+    "multivt": {
+      "opensta": {
+        "tt": {
+          "setup_wns_ns": -62.585,
+          "setup_tns_ns": -293955.419,
+          "hold_wns_ns": -0.242,
+          "hold_tns_ns": -49.338,
+          "reg2reg_setup_wns_ns": -28.445,
+          "fmax_mhz": 14.37,
+          "opensta_power": {
+            "internal_mw": 22.5,
+            "switching_mw": 0.87,
+            "leakage_vdd_mw": 0.0429,
+            "total_mw": 23.4,
+            "leakage_vnw_mw": 6e-05,
+            "leakage_vpw_mw": 0.0,
+            "leakage_all_rails_mw": 0.04592,
+            "total_vdd_only_mw": 23.4,
+            "total_all_rails_mw": 23.4159
+          },
+          "top_setup_paths": []
+        },
+        "ss": {
+          "setup_wns_ns": -90.344,
+          "setup_tns_ns": -651797.88,
+          "hold_wns_ns": -0.486,
+          "hold_tns_ns": -99.194,
+          "reg2reg_setup_wns_ns": -52.19,
+          "fmax_mhz": 10.27,
+          "opensta_power": {
+            "internal_mw": 16.6,
+            "switching_mw": 0.593,
+            "leakage_vdd_mw": 0.119,
+            "total_mw": 17.3,
+            "leakage_vnw_mw": 0.35606,
+            "leakage_vpw_mw": 0.0,
+            "leakage_all_rails_mw": 0.4798,
+            "total_vdd_only_mw": 17.3,
+            "total_all_rails_mw": 17.6728
+          },
+          "top_setup_paths": [
+            {
+              "startpoint": "i_uop_cache/_47239_",
+              "endpoint": "call_caller_sp_o[4] (output port clocked by core_clk)",
+              "path_group": "core_clk",
+              "path_type": "max",
+              "arrival_ns": 96.319,
+              "required_ns": 5.975,
+              "slack_ns": -90.344,
+              "cell_stage_count": 14,
+              "sram_macros_in_path": [],
+              "sample_cells": [
+                "DFFQX0P5_9TLVT",
+                "DFFQX0P5_9TLVT",
+                "NOR2X0P5_9TLVT",
+                "CLKINVX0P5_9TSVT",
+                "NOR2X0P5_9TLVT",
+                "CLKINVX0P5_9TSVT",
+                "NOR2X0P5_9TLVT",
+                "NOR2X0P5_9TLVT"
+              ]
+            },
+            {
+              "startpoint": "i_uop_cache/_47239_",
+              "endpoint": "call_ret_pc_o[47] (output port clocked by core_clk)",
+              "path_group": "core_clk",
+              "path_type": "max",
+              "arrival_ns": 96.18,
+              "required_ns": 5.975,
+              "slack_ns": -90.205,
+              "cell_stage_count": 14,
+              "sram_macros_in_path": [],
+              "sample_cells": [
+                "DFFQX0P5_9TLVT",
+                "DFFQX0P5_9TLVT",
+                "NOR2X0P5_9TLVT",
+                "CLKINVX0P5_9TSVT",
+                "NOR2X0P5_9TLVT",
+                "CLKINVX0P5_9TSVT",
+                "NOR2X0P5_9TLVT",
+                "NOR2X0P5_9TLVT"
+              ]
+            },
+            {
+              "startpoint": "i_uop_cache/_47239_",
+              "endpoint": "call_ret_pc_o[36] (output port clocked by core_clk)",
+              "path_group": "core_clk",
+              "path_type": "max",
+              "arrival_ns": 95.928,
+              "required_ns": 5.975,
+              "slack_ns": -89.953,
+              "cell_stage_count": 14,
+              "sram_macros_in_path": [],
+              "sample_cells": [
+                "DFFQX0P5_9TLVT",
+                "DFFQX0P5_9TLVT",
+                "NOR2X0P5_9TLVT",
+                "CLKINVX0P5_9TSVT",
+                "NOR2X0P5_9TLVT",
+                "CLKINVX0P5_9TSVT",
+                "NOR2X0P5_9TLVT",
+                "NOR2X0P5_9TLVT"
+              ]
+            },
+            {
+              "startpoint": "i_uop_cache/_47239_",
+              "endpoint": "call_ret_pc_o[4] (output port clocked by core_clk)",
+              "path_group": "core_clk",
+              "path_type": "max",
+              "arrival_ns": 95.928,
+              "required_ns": 5.975,
+              "slack_ns": -89.953,
+              "cell_stage_count": 14,
+              "sram_macros_in_path": [],
+              "sample_cells": [
+                "DFFQX0P5_9TLVT",
+                "DFFQX0P5_9TLVT",
+                "NOR2X0P5_9TLVT",
+                "CLKINVX0P5_9TSVT",
+                "NOR2X0P5_9TLVT",
+                "CLKINVX0P5_9TSVT",
+                "NOR2X0P5_9TLVT",
+                "NOR2X0P5_9TLVT"
+              ]
+            },
+            {
+              "startpoint": "i_uop_cache/_47239_",
+              "endpoint": "call_ret_pc_o[52] (output port clocked by core_clk)",
+              "path_group": "core_clk",
+              "path_type": "max",
+              "arrival_ns": 95.928,
+              "required_ns": 5.975,
+              "slack_ns": -89.953,
+              "cell_stage_count": 14,
+              "sram_macros_in_path": [],
+              "sample_cells": [
+                "DFFQX0P5_9TLVT",
+                "DFFQX0P5_9TLVT",
+                "NOR2X0P5_9TLVT",
+                "CLKINVX0P5_9TSVT",
+                "NOR2X0P5_9TLVT",
+                "CLKINVX0P5_9TSVT",
+                "NOR2X0P5_9TLVT",
+                "NOR2X0P5_9TLVT"
+              ]
+            }
+          ]
+        },
+        "ff": {
+          "setup_wns_ns": -43.892,
+          "setup_tns_ns": -158904.081,
+          "hold_wns_ns": -0.153,
+          "hold_tns_ns": -31.456,
+          "reg2reg_setup_wns_ns": -16.915,
+          "fmax_mhz": 19.65,
+          "opensta_power": {
+            "internal_mw": 30.9,
+            "switching_mw": 1.25,
+            "leakage_vdd_mw": 0.0718,
+            "total_mw": 32.2,
+            "leakage_vnw_mw": 0.00012,
+            "leakage_vpw_mw": 0.0,
+            "leakage_all_rails_mw": 0.0777,
+            "total_vdd_only_mw": 32.2,
+            "total_all_rails_mw": 32.2277
+          },
+          "top_setup_paths": []
+        }
+      },
+      "physical": {
+        "stdcells": 130153,
+        "filler_cells": 0,
+        "tap_cells": 0,
+        "ffs": 18899,
+        "stdcell_area_um2": 354138.48,
+        "filler_area_um2": 0.0,
+        "tap_area_um2": 0.0,
+        "stdcell_kge": 245.93,
+        "stdcell_mm2": 0.35414,
+        "sram_macros": {
+          "ics55_ecos_sram_256x64_m4_ww": 2,
+          "ics55_ecos_sram_128x64_m4_vt2": 2,
+          "ics55_ecos_sram_64x128_m4": 2,
+          "ics55_ecos_sram_64x64_m4_ww": 1
+        },
+        "sram_macro_count": 7,
+        "sram_bare_area_um2": 109931.79,
+        "sram_bare_mm2": 0.10993,
+        "total_silicon_um2": 464070.27,
+        "total_silicon_mm2": 0.46407,
+        "vt_counts": {
+          "LVT": 11232,
+          "SVT": 112312,
+          "HVT": 6609
+        },
+        "vt_pct": {
+          "LVT": 8.6,
+          "SVT": 86.3,
+          "HVT": 5.1
+        },
+        "unknown_cells": {},
+        "leakage_by_corner": {
+          "tt": {
+            "stdcell_leak_vdd_uw": 32.41,
+            "stdcell_leak_vnw_uw": 0.063,
+            "stdcell_leak_vpw_uw": 0.0,
+            "stdcell_leak_total_uw": 32.473,
+            "sram_leak_vdd_uw": 13.446,
+            "total_leak_vdd_uw": 45.856,
+            "total_leak_all_rails_uw": 45.919,
+            "vnw_share_of_stdcell_pct": 0.2
+          },
+          "ss": {
+            "stdcell_leak_vdd_uw": 76.773,
+            "stdcell_leak_vnw_uw": 356.056,
+            "stdcell_leak_vpw_uw": 0.0,
+            "stdcell_leak_total_uw": 432.829,
+            "sram_leak_vdd_uw": 46.97,
+            "total_leak_vdd_uw": 123.744,
+            "total_leak_all_rails_uw": 479.799,
+            "vnw_share_of_stdcell_pct": 82.3
+          },
+          "ff": {
+            "stdcell_leak_vdd_uw": 61.893,
+            "stdcell_leak_vnw_uw": 0.122,
+            "stdcell_leak_vpw_uw": 0.0,
+            "stdcell_leak_total_uw": 62.015,
+            "sram_leak_vdd_uw": 15.688,
+            "total_leak_vdd_uw": 77.58,
+            "total_leak_all_rails_uw": 77.703,
+            "vnw_share_of_stdcell_pct": 0.2
+          },
+          "ff_hot": {
+            "stdcell_leak_vdd_uw": 12102.417,
+            "stdcell_leak_vnw_uw": 1777.177,
+            "stdcell_leak_vpw_uw": 0.0,
+            "stdcell_leak_total_uw": 13879.594,
+            "sram_leak_vdd_uw": 3100.498,
+            "total_leak_vdd_uw": 15202.915,
+            "total_leak_all_rails_uw": 16980.092,
+            "vnw_share_of_stdcell_pct": 12.8
+          }
+        }
+      },
+      "thresholds_ss_ns": {
+        "lvt_le": -45.712,
+        "hvt_ge": 0.35
+      },
+      "implant_disclosure": "ICsprout55_9T{SVT,LVT,HVT} share identical SC9T_site (0.20x1.80 um) footprints, while N551P6M_ecos.lef declares NVT1/PVT1/NVT3/PVT3 as bare MASTERSLICE layers with zero spacing/enclosure DRC rules (1,450 OBS implant rects in LVT and HVT macro LEFs vs 0 in SVT). Reported Multi-VT area parity is iso-footprint pending foundry DRC/LVS signoff."
+    },
+    "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)"
+  }
+}

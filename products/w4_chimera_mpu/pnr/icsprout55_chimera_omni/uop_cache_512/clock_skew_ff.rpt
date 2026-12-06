@@ -1,0 +1,9 @@
+Clock core_clk
+   0.48 source latency _95911_/CK ^
+  -0.35 target latency g_bank[0].g_slice[1].u_sram_256x128/CLK ^
+   0.15 clock uncertainty
+   0.00 CRPR
+--------------
+   0.27 setup skew
+
+

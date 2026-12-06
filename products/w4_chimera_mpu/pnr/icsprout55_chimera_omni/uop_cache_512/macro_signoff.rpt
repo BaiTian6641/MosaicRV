@@ -1,0 +1,9 @@
+MACRO_INST g_bank[0].g_slice[0].u_sram_256x128 ics55_ecos_sram_256x128_m4 40.000 64.800 567.630 58.535 R0 FIRM 1 1
+MACRO_INST g_bank[0].g_slice[1].u_sram_256x128 ics55_ecos_sram_256x128_m4 40.000 136.800 567.630 58.535 MX FIRM 1 1
+MACRO_INST g_bank[0].g_slice[2].u_sram_256x128 ics55_ecos_sram_256x128_m4 40.000 702.000 567.630 58.535 R0 FIRM 1 1
+MACRO_INST g_bank[0].g_slice[3].u_sram_256x128 ics55_ecos_sram_256x128_m4 40.000 774.000 567.630 58.535 MX FIRM 1 1
+MACRO_INST g_bank[1].g_slice[0].u_sram_256x128 ics55_ecos_sram_256x128_m4 872.000 64.800 567.630 58.535 R0 FIRM 1 1
+MACRO_INST g_bank[1].g_slice[1].u_sram_256x128 ics55_ecos_sram_256x128_m4 872.000 136.800 567.630 58.535 MX FIRM 1 1
+MACRO_INST g_bank[1].g_slice[2].u_sram_256x128 ics55_ecos_sram_256x128_m4 872.000 702.000 567.630 58.535 R0 FIRM 1 1
+MACRO_INST g_bank[1].g_slice[3].u_sram_256x128 ics55_ecos_sram_256x128_m4 872.000 774.000 567.630 58.535 MX FIRM 1 1
+PDN_SPECIALNETS VDD_swires=1 VSS_swires=1

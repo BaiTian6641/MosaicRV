@@ -1,0 +1,533 @@
+Startpoint: mode_key_i[1] (input port clocked by core_clk)
+Endpoint: i_uop_cache/_183250_
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock core_clk (rise edge)
+                            0.000    0.000   clock network delay (propagated)
+                            0.875    0.875 ^ input external delay
+     5    0.003    0.018    0.006    0.881 ^ mode_key_i[1] (in)
+                   0.018    0.000    0.881 ^ i_base_fe/_22881_/D (NOR4X0P5_9TSVT)
+     1    0.001    0.044    0.046    0.927 v i_base_fe/_22881_/Y (NOR4X0P5_9TSVT)
+                   0.044    0.000    0.927 v i_base_fe/_22883_/B (CLKNAND2X0P5_9TSVT)
+   207    0.144    2.661    1.813    2.740 ^ i_base_fe/_22883_/Y (CLKNAND2X0P5_9TSVT)
+                   2.661    0.000    2.740 ^ i_base_fe/_23093_/A (CLKINVX0P5_9TSVT)
+    20    0.032    1.099    1.902    4.642 v i_base_fe/_23093_/Y (CLKINVX0P5_9TSVT)
+                   1.099    0.000    4.642 v _12211_/A (CLKINVX0P5_9TSVT)
+   394    0.266    4.540    4.656    9.297 ^ _12211_/Y (CLKINVX0P5_9TSVT)
+                   4.540    0.000    9.297 ^ _15408_/B (NOR2X0P5_9TSVT)
+    57    0.039    1.556    3.522   12.819 v _15408_/Y (NOR2X0P5_9TSVT)
+                   1.556    0.000   12.819 v _16766_/A (CLKINVX0P5_9TSVT)
+     6    0.004    0.452    0.531   13.351 ^ _16766_/Y (CLKINVX0P5_9TSVT)
+                   0.452    0.000   13.351 ^ _25705_/A1 (AOI21X0P5_9TSVT)
+     6    0.004    0.186    0.296   13.647 v _25705_/Y (AOI21X0P5_9TSVT)
+                   0.186    0.000   13.647 v i_uop_cache/_093359_/B0 (OA21X0P5_9TSVT)
+   644    0.420    5.598    4.020   17.667 v i_uop_cache/_093359_/Y (OA21X0P5_9TSVT)
+                   5.598    0.000   17.667 v i_uop_cache/_093410_/B0 (OAI31X0P5_9TSVT)
+   581    0.394   21.167   38.351   56.018 ^ i_uop_cache/_093410_/Y (OAI31X0P5_9TSVT)
+                  21.167    0.000   56.018 ^ i_uop_cache/_093411_/A (NOR2X0P5_9TSVT)
+  1339    0.866    0.000  240.390  296.408 v i_uop_cache/_093411_/Y (NOR2X0P5_9TSVT)
+                   0.000    0.000  296.408 v i_uop_cache/_098872_/A0 (OAI211X0P5_9TSVT)
+     1    0.001    5.292    0.057  296.466 ^ i_uop_cache/_098872_/Y (OAI211X0P5_9TSVT)
+                   5.292    0.000  296.466 ^ i_uop_cache/_098875_/B0 (OAI31X0P5_9TSVT)
+     1    0.001    4.807    1.219  297.684 v i_uop_cache/_098875_/Y (OAI31X0P5_9TSVT)
+                   4.807    0.000  297.684 v i_uop_cache/_098883_/A0 (OAI211X0P5_9TSVT)
+     1    0.001    2.354    0.796  298.480 ^ i_uop_cache/_098883_/Y (OAI211X0P5_9TSVT)
+                   2.354    0.000  298.480 ^ i_uop_cache/_098884_/A0 (AOI31X0P5_9TSVT)
+     2    0.001    0.614    0.475  298.956 v i_uop_cache/_098884_/Y (AOI31X0P5_9TSVT)
+                   0.614    0.000  298.956 v i_uop_cache/_099386_/B0 (AO221X0P5_9TSVT)
+     1    0.001    0.069    0.417  299.373 v i_uop_cache/_099386_/Y (AO221X0P5_9TSVT)
+                   0.069    0.000  299.373 v i_uop_cache/_099388_/A (NAND3X0P5_9TSVT)
+     3    0.002    0.940    0.077  299.450 ^ i_uop_cache/_099388_/Y (NAND3X0P5_9TSVT)
+                   0.940    0.000  299.450 ^ i_uop_cache/_099767_/B0 (OAI211X0P5_9TSVT)
+     1    0.001    0.323    0.327  299.777 v i_uop_cache/_099767_/Y (OAI211X0P5_9TSVT)
+                   0.323    0.000  299.777 v i_uop_cache/_100666_/C (NOR4X0P5_9TSVT)
+     2    0.001    0.213    0.289  300.066 ^ i_uop_cache/_100666_/Y (NOR4X0P5_9TSVT)
+                   0.213    0.000  300.066 ^ i_uop_cache/_102061_/B (NAND4X0P5_9TSVT)
+     3    0.002    0.183    0.234  300.300 v i_uop_cache/_102061_/Y (NAND4X0P5_9TSVT)
+                   0.183    0.000  300.300 v i_uop_cache/_110774_/B0 (OAI21X0P5_9TSVT)
+     7    0.005    0.235    0.175  300.475 ^ i_uop_cache/_110774_/Y (OAI21X0P5_9TSVT)
+                   0.235    0.000  300.475 ^ i_uop_cache/_126683_/A (NOR3X0P5_9TSVT)
+     1    0.001    0.086    0.119  300.593 v i_uop_cache/_126683_/Y (NOR3X0P5_9TSVT)
+                   0.086    0.000  300.593 v i_uop_cache/_126992_/C0 (AO211X0P5_9TSVT)
+     1    0.001    0.045    0.216  300.809 v i_uop_cache/_126992_/Y (AO211X0P5_9TSVT)
+                   0.045    0.000  300.809 v i_uop_cache/_126993_/B (NOR2X0P5_9TSVT)
+    11    0.007    1.786    0.254  301.062 ^ i_uop_cache/_126993_/Y (NOR2X0P5_9TSVT)
+                   1.786    0.000  301.062 ^ i_uop_cache/_127330_/B (CLKNAND2X0P5_9TSVT)
+   527    0.897   23.909   24.396  325.459 v i_uop_cache/_127330_/Y (CLKNAND2X0P5_9TSVT)
+                  23.909    0.000  325.459 v i_uop_cache/_139454_/A (NOR2X0P5_9TSVT)
+    12    0.008    6.237    9.060  334.519 ^ i_uop_cache/_139454_/Y (NOR2X0P5_9TSVT)
+                   6.237    0.000  334.519 ^ i_uop_cache/_139882_/A (CLKNAND2X0P5_9TSVT)
+   601    0.406   11.449   19.912  354.431 v i_uop_cache/_139882_/Y (CLKNAND2X0P5_9TSVT)
+                  11.449    0.000  354.431 v i_uop_cache/_140837_/A (CLKINVX0P5_9TSVT)
+     5    0.003    2.656    2.677  357.108 ^ i_uop_cache/_140837_/Y (CLKINVX0P5_9TSVT)
+                   2.656    0.000  357.108 ^ i_uop_cache/_144965_/A (CLKNAND2X0P5_9TSVT)
+    60    0.039    1.380    2.236  359.344 v i_uop_cache/_144965_/Y (CLKNAND2X0P5_9TSVT)
+                   1.380    0.000  359.344 v i_uop_cache/_144994_/A (CLKNAND2X0P5_9TSVT)
+     1    0.001    0.293    0.251  359.594 ^ i_uop_cache/_144994_/Y (CLKNAND2X0P5_9TSVT)
+                   0.293    0.000  359.594 ^ i_uop_cache/_144995_/B0 (OAI21X0P5_9TSVT)
+     1    0.001    1.009    0.166  359.761 v i_uop_cache/_144995_/Y (OAI21X0P5_9TSVT)
+                   1.009    0.000  359.761 v i_uop_cache/_183250_/D (DFFQX0P5_9TSVT)
+                                   359.761   data arrival time
+
+                            7.000    7.000   clock core_clk (rise edge)
+                            0.000    7.000   clock network delay (propagated)
+                           -0.150    6.850   clock uncertainty
+                            0.000    6.850   clock reconvergence pessimism
+                                     6.850 ^ i_uop_cache/_183250_/CK (DFFQX0P5_9TSVT)
+                           -0.366    6.484   library setup time
+                                     6.484   data required time
+---------------------------------------------------------------------------------
+                                     6.484   data required time
+                                  -359.761   data arrival time
+---------------------------------------------------------------------------------
+                                  -353.277   slack (VIOLATED)
+
+
+Startpoint: mode_key_i[1] (input port clocked by core_clk)
+Endpoint: i_uop_cache/_183970_
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock core_clk (rise edge)
+                            0.000    0.000   clock network delay (propagated)
+                            0.875    0.875 ^ input external delay
+     5    0.003    0.018    0.006    0.881 ^ mode_key_i[1] (in)
+                   0.018    0.000    0.881 ^ i_base_fe/_22881_/D (NOR4X0P5_9TSVT)
+     1    0.001    0.044    0.046    0.927 v i_base_fe/_22881_/Y (NOR4X0P5_9TSVT)
+                   0.044    0.000    0.927 v i_base_fe/_22883_/B (CLKNAND2X0P5_9TSVT)
+   207    0.144    2.661    1.813    2.740 ^ i_base_fe/_22883_/Y (CLKNAND2X0P5_9TSVT)
+                   2.661    0.000    2.740 ^ i_base_fe/_23093_/A (CLKINVX0P5_9TSVT)
+    20    0.032    1.099    1.902    4.642 v i_base_fe/_23093_/Y (CLKINVX0P5_9TSVT)
+                   1.099    0.000    4.642 v _12211_/A (CLKINVX0P5_9TSVT)
+   394    0.266    4.540    4.656    9.297 ^ _12211_/Y (CLKINVX0P5_9TSVT)
+                   4.540    0.000    9.297 ^ _15408_/B (NOR2X0P5_9TSVT)
+    57    0.039    1.556    3.522   12.819 v _15408_/Y (NOR2X0P5_9TSVT)
+                   1.556    0.000   12.819 v _16766_/A (CLKINVX0P5_9TSVT)
+     6    0.004    0.452    0.531   13.351 ^ _16766_/Y (CLKINVX0P5_9TSVT)
+                   0.452    0.000   13.351 ^ _25705_/A1 (AOI21X0P5_9TSVT)
+     6    0.004    0.186    0.296   13.647 v _25705_/Y (AOI21X0P5_9TSVT)
+                   0.186    0.000   13.647 v i_uop_cache/_093359_/B0 (OA21X0P5_9TSVT)
+   644    0.420    5.598    4.020   17.667 v i_uop_cache/_093359_/Y (OA21X0P5_9TSVT)
+                   5.598    0.000   17.667 v i_uop_cache/_093410_/B0 (OAI31X0P5_9TSVT)
+   581    0.394   21.167   38.351   56.018 ^ i_uop_cache/_093410_/Y (OAI31X0P5_9TSVT)
+                  21.167    0.000   56.018 ^ i_uop_cache/_093411_/A (NOR2X0P5_9TSVT)
+  1339    0.866    0.000  240.390  296.408 v i_uop_cache/_093411_/Y (NOR2X0P5_9TSVT)
+                   0.000    0.000  296.408 v i_uop_cache/_098872_/A0 (OAI211X0P5_9TSVT)
+     1    0.001    5.292    0.057  296.466 ^ i_uop_cache/_098872_/Y (OAI211X0P5_9TSVT)
+                   5.292    0.000  296.466 ^ i_uop_cache/_098875_/B0 (OAI31X0P5_9TSVT)
+     1    0.001    4.807    1.219  297.684 v i_uop_cache/_098875_/Y (OAI31X0P5_9TSVT)
+                   4.807    0.000  297.684 v i_uop_cache/_098883_/A0 (OAI211X0P5_9TSVT)
+     1    0.001    2.354    0.796  298.480 ^ i_uop_cache/_098883_/Y (OAI211X0P5_9TSVT)
+                   2.354    0.000  298.480 ^ i_uop_cache/_098884_/A0 (AOI31X0P5_9TSVT)
+     2    0.001    0.614    0.475  298.956 v i_uop_cache/_098884_/Y (AOI31X0P5_9TSVT)
+                   0.614    0.000  298.956 v i_uop_cache/_099386_/B0 (AO221X0P5_9TSVT)
+     1    0.001    0.069    0.417  299.373 v i_uop_cache/_099386_/Y (AO221X0P5_9TSVT)
+                   0.069    0.000  299.373 v i_uop_cache/_099388_/A (NAND3X0P5_9TSVT)
+     3    0.002    0.940    0.077  299.450 ^ i_uop_cache/_099388_/Y (NAND3X0P5_9TSVT)
+                   0.940    0.000  299.450 ^ i_uop_cache/_099767_/B0 (OAI211X0P5_9TSVT)
+     1    0.001    0.323    0.327  299.777 v i_uop_cache/_099767_/Y (OAI211X0P5_9TSVT)
+                   0.323    0.000  299.777 v i_uop_cache/_100666_/C (NOR4X0P5_9TSVT)
+     2    0.001    0.213    0.289  300.066 ^ i_uop_cache/_100666_/Y (NOR4X0P5_9TSVT)
+                   0.213    0.000  300.066 ^ i_uop_cache/_102061_/B (NAND4X0P5_9TSVT)
+     3    0.002    0.183    0.234  300.300 v i_uop_cache/_102061_/Y (NAND4X0P5_9TSVT)
+                   0.183    0.000  300.300 v i_uop_cache/_110774_/B0 (OAI21X0P5_9TSVT)
+     7    0.005    0.235    0.175  300.475 ^ i_uop_cache/_110774_/Y (OAI21X0P5_9TSVT)
+                   0.235    0.000  300.475 ^ i_uop_cache/_126683_/A (NOR3X0P5_9TSVT)
+     1    0.001    0.086    0.119  300.593 v i_uop_cache/_126683_/Y (NOR3X0P5_9TSVT)
+                   0.086    0.000  300.593 v i_uop_cache/_126992_/C0 (AO211X0P5_9TSVT)
+     1    0.001    0.045    0.216  300.809 v i_uop_cache/_126992_/Y (AO211X0P5_9TSVT)
+                   0.045    0.000  300.809 v i_uop_cache/_126993_/B (NOR2X0P5_9TSVT)
+    11    0.007    1.786    0.254  301.062 ^ i_uop_cache/_126993_/Y (NOR2X0P5_9TSVT)
+                   1.786    0.000  301.062 ^ i_uop_cache/_127330_/B (CLKNAND2X0P5_9TSVT)
+   527    0.897   23.909   24.396  325.459 v i_uop_cache/_127330_/Y (CLKNAND2X0P5_9TSVT)
+                  23.909    0.000  325.459 v i_uop_cache/_139454_/A (NOR2X0P5_9TSVT)
+    12    0.008    6.237    9.060  334.519 ^ i_uop_cache/_139454_/Y (NOR2X0P5_9TSVT)
+                   6.237    0.000  334.519 ^ i_uop_cache/_139882_/A (CLKNAND2X0P5_9TSVT)
+   601    0.406   11.449   19.912  354.431 v i_uop_cache/_139882_/Y (CLKNAND2X0P5_9TSVT)
+                  11.449    0.000  354.431 v i_uop_cache/_140837_/A (CLKINVX0P5_9TSVT)
+     5    0.003    2.656    2.677  357.108 ^ i_uop_cache/_140837_/Y (CLKINVX0P5_9TSVT)
+                   2.656    0.000  357.108 ^ i_uop_cache/_143568_/A (CLKNAND2X0P5_9TSVT)
+    60    0.039    1.380    2.236  359.344 v i_uop_cache/_143568_/Y (CLKNAND2X0P5_9TSVT)
+                   1.380    0.000  359.344 v i_uop_cache/_143597_/A (CLKNAND2X0P5_9TSVT)
+     1    0.001    0.293    0.251  359.594 ^ i_uop_cache/_143597_/Y (CLKNAND2X0P5_9TSVT)
+                   0.293    0.000  359.594 ^ i_uop_cache/_143598_/B0 (OAI21X0P5_9TSVT)
+     1    0.001    1.009    0.166  359.761 v i_uop_cache/_143598_/Y (OAI21X0P5_9TSVT)
+                   1.009    0.000  359.761 v i_uop_cache/_183970_/D (DFFQX0P5_9TSVT)
+                                   359.761   data arrival time
+
+                            7.000    7.000   clock core_clk (rise edge)
+                            0.000    7.000   clock network delay (propagated)
+                           -0.150    6.850   clock uncertainty
+                            0.000    6.850   clock reconvergence pessimism
+                                     6.850 ^ i_uop_cache/_183970_/CK (DFFQX0P5_9TSVT)
+                           -0.366    6.484   library setup time
+                                     6.484   data required time
+---------------------------------------------------------------------------------
+                                     6.484   data required time
+                                  -359.761   data arrival time
+---------------------------------------------------------------------------------
+                                  -353.277   slack (VIOLATED)
+
+
+Startpoint: mode_key_i[1] (input port clocked by core_clk)
+Endpoint: i_uop_cache/_184450_
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock core_clk (rise edge)
+                            0.000    0.000   clock network delay (propagated)
+                            0.875    0.875 ^ input external delay
+     5    0.003    0.018    0.006    0.881 ^ mode_key_i[1] (in)
+                   0.018    0.000    0.881 ^ i_base_fe/_22881_/D (NOR4X0P5_9TSVT)
+     1    0.001    0.044    0.046    0.927 v i_base_fe/_22881_/Y (NOR4X0P5_9TSVT)
+                   0.044    0.000    0.927 v i_base_fe/_22883_/B (CLKNAND2X0P5_9TSVT)
+   207    0.144    2.661    1.813    2.740 ^ i_base_fe/_22883_/Y (CLKNAND2X0P5_9TSVT)
+                   2.661    0.000    2.740 ^ i_base_fe/_23093_/A (CLKINVX0P5_9TSVT)
+    20    0.032    1.099    1.902    4.642 v i_base_fe/_23093_/Y (CLKINVX0P5_9TSVT)
+                   1.099    0.000    4.642 v _12211_/A (CLKINVX0P5_9TSVT)
+   394    0.266    4.540    4.656    9.297 ^ _12211_/Y (CLKINVX0P5_9TSVT)
+                   4.540    0.000    9.297 ^ _15408_/B (NOR2X0P5_9TSVT)
+    57    0.039    1.556    3.522   12.819 v _15408_/Y (NOR2X0P5_9TSVT)
+                   1.556    0.000   12.819 v _16766_/A (CLKINVX0P5_9TSVT)
+     6    0.004    0.452    0.531   13.351 ^ _16766_/Y (CLKINVX0P5_9TSVT)
+                   0.452    0.000   13.351 ^ _25705_/A1 (AOI21X0P5_9TSVT)
+     6    0.004    0.186    0.296   13.647 v _25705_/Y (AOI21X0P5_9TSVT)
+                   0.186    0.000   13.647 v i_uop_cache/_093359_/B0 (OA21X0P5_9TSVT)
+   644    0.420    5.598    4.020   17.667 v i_uop_cache/_093359_/Y (OA21X0P5_9TSVT)
+                   5.598    0.000   17.667 v i_uop_cache/_093410_/B0 (OAI31X0P5_9TSVT)
+   581    0.394   21.167   38.351   56.018 ^ i_uop_cache/_093410_/Y (OAI31X0P5_9TSVT)
+                  21.167    0.000   56.018 ^ i_uop_cache/_093411_/A (NOR2X0P5_9TSVT)
+  1339    0.866    0.000  240.390  296.408 v i_uop_cache/_093411_/Y (NOR2X0P5_9TSVT)
+                   0.000    0.000  296.408 v i_uop_cache/_098872_/A0 (OAI211X0P5_9TSVT)
+     1    0.001    5.292    0.057  296.466 ^ i_uop_cache/_098872_/Y (OAI211X0P5_9TSVT)
+                   5.292    0.000  296.466 ^ i_uop_cache/_098875_/B0 (OAI31X0P5_9TSVT)
+     1    0.001    4.807    1.219  297.684 v i_uop_cache/_098875_/Y (OAI31X0P5_9TSVT)
+                   4.807    0.000  297.684 v i_uop_cache/_098883_/A0 (OAI211X0P5_9TSVT)
+     1    0.001    2.354    0.796  298.480 ^ i_uop_cache/_098883_/Y (OAI211X0P5_9TSVT)
+                   2.354    0.000  298.480 ^ i_uop_cache/_098884_/A0 (AOI31X0P5_9TSVT)
+     2    0.001    0.614    0.475  298.956 v i_uop_cache/_098884_/Y (AOI31X0P5_9TSVT)
+                   0.614    0.000  298.956 v i_uop_cache/_099386_/B0 (AO221X0P5_9TSVT)
+     1    0.001    0.069    0.417  299.373 v i_uop_cache/_099386_/Y (AO221X0P5_9TSVT)
+                   0.069    0.000  299.373 v i_uop_cache/_099388_/A (NAND3X0P5_9TSVT)
+     3    0.002    0.940    0.077  299.450 ^ i_uop_cache/_099388_/Y (NAND3X0P5_9TSVT)
+                   0.940    0.000  299.450 ^ i_uop_cache/_099767_/B0 (OAI211X0P5_9TSVT)
+     1    0.001    0.323    0.327  299.777 v i_uop_cache/_099767_/Y (OAI211X0P5_9TSVT)
+                   0.323    0.000  299.777 v i_uop_cache/_100666_/C (NOR4X0P5_9TSVT)
+     2    0.001    0.213    0.289  300.066 ^ i_uop_cache/_100666_/Y (NOR4X0P5_9TSVT)
+                   0.213    0.000  300.066 ^ i_uop_cache/_102061_/B (NAND4X0P5_9TSVT)
+     3    0.002    0.183    0.234  300.300 v i_uop_cache/_102061_/Y (NAND4X0P5_9TSVT)
+                   0.183    0.000  300.300 v i_uop_cache/_110774_/B0 (OAI21X0P5_9TSVT)
+     7    0.005    0.235    0.175  300.475 ^ i_uop_cache/_110774_/Y (OAI21X0P5_9TSVT)
+                   0.235    0.000  300.475 ^ i_uop_cache/_126683_/A (NOR3X0P5_9TSVT)
+     1    0.001    0.086    0.119  300.593 v i_uop_cache/_126683_/Y (NOR3X0P5_9TSVT)
+                   0.086    0.000  300.593 v i_uop_cache/_126992_/C0 (AO211X0P5_9TSVT)
+     1    0.001    0.045    0.216  300.809 v i_uop_cache/_126992_/Y (AO211X0P5_9TSVT)
+                   0.045    0.000  300.809 v i_uop_cache/_126993_/B (NOR2X0P5_9TSVT)
+    11    0.007    1.786    0.254  301.062 ^ i_uop_cache/_126993_/Y (NOR2X0P5_9TSVT)
+                   1.786    0.000  301.062 ^ i_uop_cache/_127330_/B (CLKNAND2X0P5_9TSVT)
+   527    0.897   23.909   24.396  325.459 v i_uop_cache/_127330_/Y (CLKNAND2X0P5_9TSVT)
+                  23.909    0.000  325.459 v i_uop_cache/_139454_/A (NOR2X0P5_9TSVT)
+    12    0.008    6.237    9.060  334.519 ^ i_uop_cache/_139454_/Y (NOR2X0P5_9TSVT)
+                   6.237    0.000  334.519 ^ i_uop_cache/_139882_/A (CLKNAND2X0P5_9TSVT)
+   601    0.406   11.449   19.912  354.431 v i_uop_cache/_139882_/Y (CLKNAND2X0P5_9TSVT)
+                  11.449    0.000  354.431 v i_uop_cache/_140837_/A (CLKINVX0P5_9TSVT)
+     5    0.003    2.656    2.677  357.108 ^ i_uop_cache/_140837_/Y (CLKINVX0P5_9TSVT)
+                   2.656    0.000  357.108 ^ i_uop_cache/_142638_/A (CLKNAND2X0P5_9TSVT)
+    60    0.039    1.380    2.236  359.344 v i_uop_cache/_142638_/Y (CLKNAND2X0P5_9TSVT)
+                   1.380    0.000  359.344 v i_uop_cache/_142667_/A (CLKNAND2X0P5_9TSVT)
+     1    0.001    0.293    0.251  359.594 ^ i_uop_cache/_142667_/Y (CLKNAND2X0P5_9TSVT)
+                   0.293    0.000  359.594 ^ i_uop_cache/_142668_/B0 (OAI21X0P5_9TSVT)
+     1    0.001    1.009    0.166  359.761 v i_uop_cache/_142668_/Y (OAI21X0P5_9TSVT)
+                   1.009    0.000  359.761 v i_uop_cache/_184450_/D (DFFQX0P5_9TSVT)
+                                   359.761   data arrival time
+
+                            7.000    7.000   clock core_clk (rise edge)
+                            0.000    7.000   clock network delay (propagated)
+                           -0.150    6.850   clock uncertainty
+                            0.000    6.850   clock reconvergence pessimism
+                                     6.850 ^ i_uop_cache/_184450_/CK (DFFQX0P5_9TSVT)
+                           -0.366    6.484   library setup time
+                                     6.484   data required time
+---------------------------------------------------------------------------------
+                                     6.484   data required time
+                                  -359.761   data arrival time
+---------------------------------------------------------------------------------
+                                  -353.277   slack (VIOLATED)
+
+
+Startpoint: mode_key_i[1] (input port clocked by core_clk)
+Endpoint: i_uop_cache/_184930_
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock core_clk (rise edge)
+                            0.000    0.000   clock network delay (propagated)
+                            0.875    0.875 ^ input external delay
+     5    0.003    0.018    0.006    0.881 ^ mode_key_i[1] (in)
+                   0.018    0.000    0.881 ^ i_base_fe/_22881_/D (NOR4X0P5_9TSVT)
+     1    0.001    0.044    0.046    0.927 v i_base_fe/_22881_/Y (NOR4X0P5_9TSVT)
+                   0.044    0.000    0.927 v i_base_fe/_22883_/B (CLKNAND2X0P5_9TSVT)
+   207    0.144    2.661    1.813    2.740 ^ i_base_fe/_22883_/Y (CLKNAND2X0P5_9TSVT)
+                   2.661    0.000    2.740 ^ i_base_fe/_23093_/A (CLKINVX0P5_9TSVT)
+    20    0.032    1.099    1.902    4.642 v i_base_fe/_23093_/Y (CLKINVX0P5_9TSVT)
+                   1.099    0.000    4.642 v _12211_/A (CLKINVX0P5_9TSVT)
+   394    0.266    4.540    4.656    9.297 ^ _12211_/Y (CLKINVX0P5_9TSVT)
+                   4.540    0.000    9.297 ^ _15408_/B (NOR2X0P5_9TSVT)
+    57    0.039    1.556    3.522   12.819 v _15408_/Y (NOR2X0P5_9TSVT)
+                   1.556    0.000   12.819 v _16766_/A (CLKINVX0P5_9TSVT)
+     6    0.004    0.452    0.531   13.351 ^ _16766_/Y (CLKINVX0P5_9TSVT)
+                   0.452    0.000   13.351 ^ _25705_/A1 (AOI21X0P5_9TSVT)
+     6    0.004    0.186    0.296   13.647 v _25705_/Y (AOI21X0P5_9TSVT)
+                   0.186    0.000   13.647 v i_uop_cache/_093359_/B0 (OA21X0P5_9TSVT)
+   644    0.420    5.598    4.020   17.667 v i_uop_cache/_093359_/Y (OA21X0P5_9TSVT)
+                   5.598    0.000   17.667 v i_uop_cache/_093410_/B0 (OAI31X0P5_9TSVT)
+   581    0.394   21.167   38.351   56.018 ^ i_uop_cache/_093410_/Y (OAI31X0P5_9TSVT)
+                  21.167    0.000   56.018 ^ i_uop_cache/_093411_/A (NOR2X0P5_9TSVT)
+  1339    0.866    0.000  240.390  296.408 v i_uop_cache/_093411_/Y (NOR2X0P5_9TSVT)
+                   0.000    0.000  296.408 v i_uop_cache/_098872_/A0 (OAI211X0P5_9TSVT)
+     1    0.001    5.292    0.057  296.466 ^ i_uop_cache/_098872_/Y (OAI211X0P5_9TSVT)
+                   5.292    0.000  296.466 ^ i_uop_cache/_098875_/B0 (OAI31X0P5_9TSVT)
+     1    0.001    4.807    1.219  297.684 v i_uop_cache/_098875_/Y (OAI31X0P5_9TSVT)
+                   4.807    0.000  297.684 v i_uop_cache/_098883_/A0 (OAI211X0P5_9TSVT)
+     1    0.001    2.354    0.796  298.480 ^ i_uop_cache/_098883_/Y (OAI211X0P5_9TSVT)
+                   2.354    0.000  298.480 ^ i_uop_cache/_098884_/A0 (AOI31X0P5_9TSVT)
+     2    0.001    0.614    0.475  298.956 v i_uop_cache/_098884_/Y (AOI31X0P5_9TSVT)
+                   0.614    0.000  298.956 v i_uop_cache/_099386_/B0 (AO221X0P5_9TSVT)
+     1    0.001    0.069    0.417  299.373 v i_uop_cache/_099386_/Y (AO221X0P5_9TSVT)
+                   0.069    0.000  299.373 v i_uop_cache/_099388_/A (NAND3X0P5_9TSVT)
+     3    0.002    0.940    0.077  299.450 ^ i_uop_cache/_099388_/Y (NAND3X0P5_9TSVT)
+                   0.940    0.000  299.450 ^ i_uop_cache/_099767_/B0 (OAI211X0P5_9TSVT)
+     1    0.001    0.323    0.327  299.777 v i_uop_cache/_099767_/Y (OAI211X0P5_9TSVT)
+                   0.323    0.000  299.777 v i_uop_cache/_100666_/C (NOR4X0P5_9TSVT)
+     2    0.001    0.213    0.289  300.066 ^ i_uop_cache/_100666_/Y (NOR4X0P5_9TSVT)
+                   0.213    0.000  300.066 ^ i_uop_cache/_102061_/B (NAND4X0P5_9TSVT)
+     3    0.002    0.183    0.234  300.300 v i_uop_cache/_102061_/Y (NAND4X0P5_9TSVT)
+                   0.183    0.000  300.300 v i_uop_cache/_110774_/B0 (OAI21X0P5_9TSVT)
+     7    0.005    0.235    0.175  300.475 ^ i_uop_cache/_110774_/Y (OAI21X0P5_9TSVT)
+                   0.235    0.000  300.475 ^ i_uop_cache/_126683_/A (NOR3X0P5_9TSVT)
+     1    0.001    0.086    0.119  300.593 v i_uop_cache/_126683_/Y (NOR3X0P5_9TSVT)
+                   0.086    0.000  300.593 v i_uop_cache/_126992_/C0 (AO211X0P5_9TSVT)
+     1    0.001    0.045    0.216  300.809 v i_uop_cache/_126992_/Y (AO211X0P5_9TSVT)
+                   0.045    0.000  300.809 v i_uop_cache/_126993_/B (NOR2X0P5_9TSVT)
+    11    0.007    1.786    0.254  301.062 ^ i_uop_cache/_126993_/Y (NOR2X0P5_9TSVT)
+                   1.786    0.000  301.062 ^ i_uop_cache/_127330_/B (CLKNAND2X0P5_9TSVT)
+   527    0.897   23.909   24.396  325.459 v i_uop_cache/_127330_/Y (CLKNAND2X0P5_9TSVT)
+                  23.909    0.000  325.459 v i_uop_cache/_139454_/A (NOR2X0P5_9TSVT)
+    12    0.008    6.237    9.060  334.519 ^ i_uop_cache/_139454_/Y (NOR2X0P5_9TSVT)
+                   6.237    0.000  334.519 ^ i_uop_cache/_139882_/A (CLKNAND2X0P5_9TSVT)
+   601    0.406   11.449   19.912  354.431 v i_uop_cache/_139882_/Y (CLKNAND2X0P5_9TSVT)
+                  11.449    0.000  354.431 v i_uop_cache/_140837_/A (CLKINVX0P5_9TSVT)
+     5    0.003    2.656    2.677  357.108 ^ i_uop_cache/_140837_/Y (CLKINVX0P5_9TSVT)
+                   2.656    0.000  357.108 ^ i_uop_cache/_141320_/A (CLKNAND2X0P5_9TSVT)
+    60    0.039    1.380    2.236  359.344 v i_uop_cache/_141320_/Y (CLKNAND2X0P5_9TSVT)
+                   1.380    0.000  359.344 v i_uop_cache/_141349_/A (CLKNAND2X0P5_9TSVT)
+     1    0.001    0.293    0.251  359.594 ^ i_uop_cache/_141349_/Y (CLKNAND2X0P5_9TSVT)
+                   0.293    0.000  359.594 ^ i_uop_cache/_141350_/B0 (OAI21X0P5_9TSVT)
+     1    0.001    1.009    0.166  359.761 v i_uop_cache/_141350_/Y (OAI21X0P5_9TSVT)
+                   1.009    0.000  359.761 v i_uop_cache/_184930_/D (DFFQX0P5_9TSVT)
+                                   359.761   data arrival time
+
+                            7.000    7.000   clock core_clk (rise edge)
+                            0.000    7.000   clock network delay (propagated)
+                           -0.150    6.850   clock uncertainty
+                            0.000    6.850   clock reconvergence pessimism
+                                     6.850 ^ i_uop_cache/_184930_/CK (DFFQX0P5_9TSVT)
+                           -0.366    6.484   library setup time
+                                     6.484   data required time
+---------------------------------------------------------------------------------
+                                     6.484   data required time
+                                  -359.761   data arrival time
+---------------------------------------------------------------------------------
+                                  -353.277   slack (VIOLATED)
+
+
+Startpoint: mode_key_i[1] (input port clocked by core_clk)
+Endpoint: i_uop_cache/_185170_
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock core_clk (rise edge)
+                            0.000    0.000   clock network delay (propagated)
+                            0.875    0.875 ^ input external delay
+     5    0.003    0.018    0.006    0.881 ^ mode_key_i[1] (in)
+                   0.018    0.000    0.881 ^ i_base_fe/_22881_/D (NOR4X0P5_9TSVT)
+     1    0.001    0.044    0.046    0.927 v i_base_fe/_22881_/Y (NOR4X0P5_9TSVT)
+                   0.044    0.000    0.927 v i_base_fe/_22883_/B (CLKNAND2X0P5_9TSVT)
+   207    0.144    2.661    1.813    2.740 ^ i_base_fe/_22883_/Y (CLKNAND2X0P5_9TSVT)
+                   2.661    0.000    2.740 ^ i_base_fe/_23093_/A (CLKINVX0P5_9TSVT)
+    20    0.032    1.099    1.902    4.642 v i_base_fe/_23093_/Y (CLKINVX0P5_9TSVT)
+                   1.099    0.000    4.642 v _12211_/A (CLKINVX0P5_9TSVT)
+   394    0.266    4.540    4.656    9.297 ^ _12211_/Y (CLKINVX0P5_9TSVT)
+                   4.540    0.000    9.297 ^ _15408_/B (NOR2X0P5_9TSVT)
+    57    0.039    1.556    3.522   12.819 v _15408_/Y (NOR2X0P5_9TSVT)
+                   1.556    0.000   12.819 v _16766_/A (CLKINVX0P5_9TSVT)
+     6    0.004    0.452    0.531   13.351 ^ _16766_/Y (CLKINVX0P5_9TSVT)
+                   0.452    0.000   13.351 ^ _25705_/A1 (AOI21X0P5_9TSVT)
+     6    0.004    0.186    0.296   13.647 v _25705_/Y (AOI21X0P5_9TSVT)
+                   0.186    0.000   13.647 v i_uop_cache/_093359_/B0 (OA21X0P5_9TSVT)
+   644    0.420    5.598    4.020   17.667 v i_uop_cache/_093359_/Y (OA21X0P5_9TSVT)
+                   5.598    0.000   17.667 v i_uop_cache/_093410_/B0 (OAI31X0P5_9TSVT)
+   581    0.394   21.167   38.351   56.018 ^ i_uop_cache/_093410_/Y (OAI31X0P5_9TSVT)
+                  21.167    0.000   56.018 ^ i_uop_cache/_093411_/A (NOR2X0P5_9TSVT)
+  1339    0.866    0.000  240.390  296.408 v i_uop_cache/_093411_/Y (NOR2X0P5_9TSVT)
+                   0.000    0.000  296.408 v i_uop_cache/_098872_/A0 (OAI211X0P5_9TSVT)
+     1    0.001    5.292    0.057  296.466 ^ i_uop_cache/_098872_/Y (OAI211X0P5_9TSVT)
+                   5.292    0.000  296.466 ^ i_uop_cache/_098875_/B0 (OAI31X0P5_9TSVT)
+     1    0.001    4.807    1.219  297.684 v i_uop_cache/_098875_/Y (OAI31X0P5_9TSVT)
+                   4.807    0.000  297.684 v i_uop_cache/_098883_/A0 (OAI211X0P5_9TSVT)
+     1    0.001    2.354    0.796  298.480 ^ i_uop_cache/_098883_/Y (OAI211X0P5_9TSVT)
+                   2.354    0.000  298.480 ^ i_uop_cache/_098884_/A0 (AOI31X0P5_9TSVT)
+     2    0.001    0.614    0.475  298.956 v i_uop_cache/_098884_/Y (AOI31X0P5_9TSVT)
+                   0.614    0.000  298.956 v i_uop_cache/_099386_/B0 (AO221X0P5_9TSVT)
+     1    0.001    0.069    0.417  299.373 v i_uop_cache/_099386_/Y (AO221X0P5_9TSVT)
+                   0.069    0.000  299.373 v i_uop_cache/_099388_/A (NAND3X0P5_9TSVT)
+     3    0.002    0.940    0.077  299.450 ^ i_uop_cache/_099388_/Y (NAND3X0P5_9TSVT)
+                   0.940    0.000  299.450 ^ i_uop_cache/_099767_/B0 (OAI211X0P5_9TSVT)
+     1    0.001    0.323    0.327  299.777 v i_uop_cache/_099767_/Y (OAI211X0P5_9TSVT)
+                   0.323    0.000  299.777 v i_uop_cache/_100666_/C (NOR4X0P5_9TSVT)
+     2    0.001    0.213    0.289  300.066 ^ i_uop_cache/_100666_/Y (NOR4X0P5_9TSVT)
+                   0.213    0.000  300.066 ^ i_uop_cache/_102061_/B (NAND4X0P5_9TSVT)
+     3    0.002    0.183    0.234  300.300 v i_uop_cache/_102061_/Y (NAND4X0P5_9TSVT)
+                   0.183    0.000  300.300 v i_uop_cache/_110774_/B0 (OAI21X0P5_9TSVT)
+     7    0.005    0.235    0.175  300.475 ^ i_uop_cache/_110774_/Y (OAI21X0P5_9TSVT)
+                   0.235    0.000  300.475 ^ i_uop_cache/_126683_/A (NOR3X0P5_9TSVT)
+     1    0.001    0.086    0.119  300.593 v i_uop_cache/_126683_/Y (NOR3X0P5_9TSVT)
+                   0.086    0.000  300.593 v i_uop_cache/_126992_/C0 (AO211X0P5_9TSVT)
+     1    0.001    0.045    0.216  300.809 v i_uop_cache/_126992_/Y (AO211X0P5_9TSVT)
+                   0.045    0.000  300.809 v i_uop_cache/_126993_/B (NOR2X0P5_9TSVT)
+    11    0.007    1.786    0.254  301.062 ^ i_uop_cache/_126993_/Y (NOR2X0P5_9TSVT)
+                   1.786    0.000  301.062 ^ i_uop_cache/_127330_/B (CLKNAND2X0P5_9TSVT)
+   527    0.897   23.909   24.396  325.459 v i_uop_cache/_127330_/Y (CLKNAND2X0P5_9TSVT)
+                  23.909    0.000  325.459 v i_uop_cache/_139454_/A (NOR2X0P5_9TSVT)
+    12    0.008    6.237    9.060  334.519 ^ i_uop_cache/_139454_/Y (NOR2X0P5_9TSVT)
+                   6.237    0.000  334.519 ^ i_uop_cache/_139882_/A (CLKNAND2X0P5_9TSVT)
+   601    0.406   11.449   19.912  354.431 v i_uop_cache/_139882_/Y (CLKNAND2X0P5_9TSVT)
+                  11.449    0.000  354.431 v i_uop_cache/_140837_/A (CLKINVX0P5_9TSVT)
+     5    0.003    2.656    2.677  357.108 ^ i_uop_cache/_140837_/Y (CLKINVX0P5_9TSVT)
+                   2.656    0.000  357.108 ^ i_uop_cache/_140838_/A (CLKNAND2X0P5_9TSVT)
+    60    0.039    1.380    2.236  359.344 v i_uop_cache/_140838_/Y (CLKNAND2X0P5_9TSVT)
+                   1.380    0.000  359.344 v i_uop_cache/_140867_/A (CLKNAND2X0P5_9TSVT)
+     1    0.001    0.293    0.251  359.594 ^ i_uop_cache/_140867_/Y (CLKNAND2X0P5_9TSVT)
+                   0.293    0.000  359.594 ^ i_uop_cache/_140868_/B0 (OAI21X0P5_9TSVT)
+     1    0.001    1.009    0.166  359.761 v i_uop_cache/_140868_/Y (OAI21X0P5_9TSVT)
+                   1.009    0.000  359.761 v i_uop_cache/_185170_/D (DFFQX0P5_9TSVT)
+                                   359.761   data arrival time
+
+                            7.000    7.000   clock core_clk (rise edge)
+                            0.000    7.000   clock network delay (propagated)
+                           -0.150    6.850   clock uncertainty
+                            0.000    6.850   clock reconvergence pessimism
+                                     6.850 ^ i_uop_cache/_185170_/CK (DFFQX0P5_9TSVT)
+                           -0.366    6.484   library setup time
+                                     6.484   data required time
+---------------------------------------------------------------------------------
+                                     6.484   data required time
+                                  -359.761   data arrival time
+---------------------------------------------------------------------------------
+                                  -353.277   slack (VIOLATED)
+
+
+
+
+=== REG2REG MAX ===
+Startpoint: i_base_fe/i_ctrl/_3428_
+            (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: i_uop_cache/_183250_
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock core_clk (rise edge)
+                            0.000    0.000   clock network delay (propagated)
+                   0.000    0.000    0.000 ^ i_base_fe/i_ctrl/_3428_/CK (DFFQX0P5_9TSVT)
+     6    0.023    0.323    0.413    0.413 v i_base_fe/i_ctrl/_3428_/Q (DFFQX0P5_9TSVT)
+                   0.323    0.000    0.413 v _20487_/B (CLKNAND2X0P5_9TSVT)
+     6    0.004    1.053    0.215    0.628 ^ _20487_/Y (CLKNAND2X0P5_9TSVT)
+                   1.053    0.000    0.628 ^ _20488_/A (CLKINVX0P5_9TSVT)
+     3    0.002    0.284    0.314    0.941 v _20488_/Y (CLKINVX0P5_9TSVT)
+                   0.284    0.000    0.941 v _20489_/A (NAND4X0P5_9TSVT)
+     3    0.002    0.140    0.163    1.104 ^ _20489_/Y (NAND4X0P5_9TSVT)
+                   0.140    0.000    1.104 ^ _25705_/A0 (AOI21X0P5_9TSVT)
+     6    0.004    0.186    0.162    1.267 v _25705_/Y (AOI21X0P5_9TSVT)
+                   0.186    0.000    1.267 v i_uop_cache/_093359_/B0 (OA21X0P5_9TSVT)
+   644    0.420    5.598    4.020    5.286 v i_uop_cache/_093359_/Y (OA21X0P5_9TSVT)
+                   5.598    0.000    5.286 v i_uop_cache/_093410_/B0 (OAI31X0P5_9TSVT)
+   581    0.394   21.167   38.351   43.637 ^ i_uop_cache/_093410_/Y (OAI31X0P5_9TSVT)
+                  21.167    0.000   43.637 ^ i_uop_cache/_093411_/A (NOR2X0P5_9TSVT)
+  1339    0.866    0.000  240.390  284.028 v i_uop_cache/_093411_/Y (NOR2X0P5_9TSVT)
+                   0.000    0.000  284.028 v i_uop_cache/_098872_/A0 (OAI211X0P5_9TSVT)
+     1    0.001    5.292    0.057  284.085 ^ i_uop_cache/_098872_/Y (OAI211X0P5_9TSVT)
+                   5.292    0.000  284.085 ^ i_uop_cache/_098875_/B0 (OAI31X0P5_9TSVT)
+     1    0.001    4.807    1.219  285.304 v i_uop_cache/_098875_/Y (OAI31X0P5_9TSVT)
+                   4.807    0.000  285.304 v i_uop_cache/_098883_/A0 (OAI211X0P5_9TSVT)
+     1    0.001    2.354    0.796  286.100 ^ i_uop_cache/_098883_/Y (OAI211X0P5_9TSVT)
+                   2.354    0.000  286.100 ^ i_uop_cache/_098884_/A0 (AOI31X0P5_9TSVT)
+     2    0.001    0.614    0.475  286.575 v i_uop_cache/_098884_/Y (AOI31X0P5_9TSVT)
+                   0.614    0.000  286.575 v i_uop_cache/_099386_/B0 (AO221X0P5_9TSVT)
+     1    0.001    0.069    0.417  286.992 v i_uop_cache/_099386_/Y (AO221X0P5_9TSVT)
+                   0.069    0.000  286.992 v i_uop_cache/_099388_/A (NAND3X0P5_9TSVT)
+     3    0.002    0.940    0.077  287.069 ^ i_uop_cache/_099388_/Y (NAND3X0P5_9TSVT)
+                   0.940    0.000  287.069 ^ i_uop_cache/_099767_/B0 (OAI211X0P5_9TSVT)
+     1    0.001    0.323    0.327  287.396 v i_uop_cache/_099767_/Y (OAI211X0P5_9TSVT)
+                   0.323    0.000  287.396 v i_uop_cache/_100666_/C (NOR4X0P5_9TSVT)
+     2    0.001    0.213    0.289  287.685 ^ i_uop_cache/_100666_/Y (NOR4X0P5_9TSVT)
+                   0.213    0.000  287.685 ^ i_uop_cache/_102061_/B (NAND4X0P5_9TSVT)
+     3    0.002    0.183    0.234  287.919 v i_uop_cache/_102061_/Y (NAND4X0P5_9TSVT)
+                   0.183    0.000  287.919 v i_uop_cache/_110774_/B0 (OAI21X0P5_9TSVT)
+     7    0.005    0.235    0.175  288.094 ^ i_uop_cache/_110774_/Y (OAI21X0P5_9TSVT)
+                   0.235    0.000  288.094 ^ i_uop_cache/_126683_/A (NOR3X0P5_9TSVT)
+     1    0.001    0.086    0.119  288.213 v i_uop_cache/_126683_/Y (NOR3X0P5_9TSVT)
+                   0.086    0.000  288.213 v i_uop_cache/_126992_/C0 (AO211X0P5_9TSVT)
+     1    0.001    0.045    0.216  288.428 v i_uop_cache/_126992_/Y (AO211X0P5_9TSVT)
+                   0.045    0.000  288.428 v i_uop_cache/_126993_/B (NOR2X0P5_9TSVT)
+    11    0.007    1.786    0.254  288.682 ^ i_uop_cache/_126993_/Y (NOR2X0P5_9TSVT)
+                   1.786    0.000  288.682 ^ i_uop_cache/_127330_/B (CLKNAND2X0P5_9TSVT)
+   527    0.897   23.909   24.396  313.078 v i_uop_cache/_127330_/Y (CLKNAND2X0P5_9TSVT)
+                  23.909    0.000  313.078 v i_uop_cache/_139454_/A (NOR2X0P5_9TSVT)
+    12    0.008    6.237    9.060  322.138 ^ i_uop_cache/_139454_/Y (NOR2X0P5_9TSVT)
+                   6.237    0.000  322.138 ^ i_uop_cache/_139882_/A (CLKNAND2X0P5_9TSVT)
+   601    0.406   11.449   19.912  342.050 v i_uop_cache/_139882_/Y (CLKNAND2X0P5_9TSVT)
+                  11.449    0.000  342.050 v i_uop_cache/_140837_/A (CLKINVX0P5_9TSVT)
+     5    0.003    2.656    2.677  344.728 ^ i_uop_cache/_140837_/Y (CLKINVX0P5_9TSVT)
+                   2.656    0.000  344.728 ^ i_uop_cache/_144965_/A (CLKNAND2X0P5_9TSVT)
+    60    0.039    1.380    2.236  346.963 v i_uop_cache/_144965_/Y (CLKNAND2X0P5_9TSVT)
+                   1.380    0.000  346.963 v i_uop_cache/_144994_/A (CLKNAND2X0P5_9TSVT)
+     1    0.001    0.293    0.251  347.214 ^ i_uop_cache/_144994_/Y (CLKNAND2X0P5_9TSVT)
+                   0.293    0.000  347.214 ^ i_uop_cache/_144995_/B0 (OAI21X0P5_9TSVT)
+     1    0.001    1.009    0.166  347.380 v i_uop_cache/_144995_/Y (OAI21X0P5_9TSVT)
+                   1.009    0.000  347.380 v i_uop_cache/_183250_/D (DFFQX0P5_9TSVT)
+                                   347.380   data arrival time
+
+                            7.000    7.000   clock core_clk (rise edge)
+                            0.000    7.000   clock network delay (propagated)
+                           -0.150    6.850   clock uncertainty
+                            0.000    6.850   clock reconvergence pessimism
+                                     6.850 ^ i_uop_cache/_183250_/CK (DFFQX0P5_9TSVT)
+                           -0.366    6.484   library setup time
+                                     6.484   data required time
+---------------------------------------------------------------------------------
+                                     6.484   data required time
+                                  -347.380   data arrival time
+---------------------------------------------------------------------------------
+                                  -340.897   slack (VIOLATED)
+
+
+
