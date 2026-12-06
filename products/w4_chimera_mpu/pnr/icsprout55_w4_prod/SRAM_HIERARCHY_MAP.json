@@ -88,8 +88,8 @@
     {
       "id": "tile_l0_data",
       "subsystem": "Tile-L0 Data (16 KiB, 4-Bank Zero-Wait Context-Flash-Invalidate)",
-      "rtl_hierarchy": "u_core.u_tile_l0.g_banked.g_bank[0..3].u_bank.data_mem_q",
-      "wrapper_rtl": "products/w4_chimera_mpu/nodes/icsprout55/w4_tile_l0_data_ics55.sv (Track B2 @tile-l0-ics55-opt)",
+      "rtl_hierarchy": "u_core.g_no_unconv.g_tile_l0.u_uc_tile_l0.g_banked.g_b[0..3].u_bank.g_ics55_hard_sram.u_ics55_data",
+      "wrapper_rtl": "products/w4_chimera_mpu/nodes/icsprout55/w4_tile_l0_data_ics55.sv + rtl/core/mosaic_core.sv (USE_ICS55_HARD_SRAM=1)",
       "capacity_bytes": 16384,
       "depth": 64,
       "width_bits": 512,
@@ -102,7 +102,7 @@
       "macro_dims_um": [567.630, 34.535],
       "macro_count": 16,
       "bare_area_mm2": 0.3136,
-      "mapping_status": "HARD_SRAM_FLOORPLAN_BOUND_TRACK_B2_RTL"
+      "mapping_status": "HARD_SRAM_PROD_CORE_BOUND_LIVE_SIM_AND_16MACRO_PNR_PROVEN"
     },
     {
       "id": "standalone_icache_ref",
@@ -124,20 +124,20 @@
     },
     {
       "id": "bpu_tage_btb_ittage",
-      "subsystem": "Branch Predictor (TAGE + BTB + ITTAGE)",
-      "rtl_hierarchy": "u_core.u_fe_pred.{g_wide_tage,g_btb_w0_async,g_bpu_scrub}",
-      "capacity_bytes": 23680,
+      "subsystem": "Branch Predictor (44 Sync Arrays: TAGE + BTB + Bimodal + SC + Loop + ITTAGE)",
+      "rtl_hierarchy": "u_core.u_fe_pred.{g_bpu_pack8_sync_1rw,g_btb_w0_sync_1rw,g_wt_sync_1rw}",
+      "capacity_bytes": 53432,
       "depth": 256,
       "width_bits": 68,
-      "banks": 12,
-      "ports": "currently async-read (needs sync-BPU pipe cut for 1RW SRAM)",
-      "read_latency_cycles": 0,
+      "banks": 44,
+      "ports": "TRUE 1R1W SDP (simultaneous distinct-addr R+W) — CANNOT map directly to 1RW ics55_ecos_sram without write-deferral/2-cyc RMW or foundry 2PRF (see PRED_FE_SRAM_PORT_AUDIT.json)",
+      "read_latency_cycles": 1,
       "write_mask": "full-entry / sub-field",
-      "target_macro": "ics55_ecos_sram_256x64_m4_ww (8x) + ics55_ecos_sram_256x32_m4_lp (4x)",
+      "target_macro": "Phase-2 1RW arbitration (21-28 macros, 0.4296 mm^2 budget) OR foundry 2PRF compiler; 8x 256x64_m4_ww reserved in 148-macro shell",
       "macro_dims_um": [298.830, 58.535],
-      "macro_count": 12,
-      "bare_area_mm2": 0.1817,
-      "mapping_status": "FLOORPLAN_RESERVED_PHASE2_SYNC_RTL"
+      "macro_count": 28,
+      "bare_area_mm2": 0.4296,
+      "mapping_status": "PORT_AUDITED_TRUE_1R1W_SDP_REQUIRES_PHASE2_ARBITRATION_OR_2PRF"
     },
     {
       "id": "chimera_uop_lbuf",
@@ -225,7 +225,18 @@
     "multi_vt_lef_rule_check": {
       "shared_site": "SC9T_site (0.200 x 1.800 um across SVT/LVT/HVT)",
       "tech_lef_implant_layers": ["NVT1", "PVT1"],
-      "shuttle_signoff_gate": "Foundry Calibre GDS implant min-width/spacing DRC required for mixed-VT cell abutment"
+      "shuttle_signoff_gate": "Foundry GDS implant min-width/spacing DRC required for mixed-VT cell abutment"
+    },
+    "track_r3_full_core_188macro_sizing": {
+      "bound_core_116_macros_bare_mm2": 1.8406,
+      "full_188_macros_bare_mm2": 3.2327,
+      "full_188_macros_with_1p45x_halos_mm2": 4.6874,
+      "bound_stdcell_only_mm2": 20.2114,
+      "bound_stdcell_only_kge": 14035.68,
+      "recommended_honest_die_mm": "6.60 x 6.60 mm (43.56 mm^2, 59.01% stdcell util)",
+      "retired_legacy_die_mm": "3.40 x 3.40 mm (11.56 mm^2, impossible 412.5% util vs real bound netlist)",
+      "manifest_ref": "prod_core_macro_manifest.json",
+      "port_audit_ref": "PRED_FE_SRAM_PORT_AUDIT.json"
     }
   }
 }

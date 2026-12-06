@@ -689,21 +689,15 @@ module mosaic_cache_bank #(
   assign s1_comb_resp_rdata_c      = (s1_valid_q && s1_hit_c) ? s1_hit_word_c : drain_word_c;
   assign s1_comb_resp_id_c         = (s1_valid_q && s1_hit_c) ? s1_id_q : wid[drain_idx_c][drain_slot_c];
   assign s1_comb_resp_epoch_c      = (s1_valid_q && s1_hit_c) ? s1_epoch_q : wepoch[drain_idx_c][drain_slot_c];
-`ifdef W4_ENFORCE_SKU_GEOM
-  /* verilator lint_off UNUSEDSIGNAL */
-  logic unused_s1_full_line_c;
-  assign unused_s1_full_line_c     = s1_full_line_q;
-  /* verilator lint_on UNUSEDSIGNAL */
-  assign s1_comb_resp_line_valid_c = (s1_valid_q && s1_hit_c)
-                                   ? s1_ld_hit_c
-                                   : (drain_valid_c && !drain_fault_c && !wwe[drain_idx_c][drain_slot_c] &&
-                                      !e_snooped[drain_idx_c]);
-`else
+  // Only advertise a valid full 512-bit line on S1 load hits when all word
+  // subbanks were actually read (`s1_full_line_q == 1`); 1-word subbank
+  // power-gated hits leave the other 7 word subbank outputs stale/zero and
+  // must NEVER poison Tile-L0 line fills. Full-line MSHR refill drains always
+  // deliver all 512 bits cleanly from `e_data[drain_idx_c]`.
   assign s1_comb_resp_line_valid_c = (s1_valid_q && s1_hit_c)
                                    ? (s1_ld_hit_c && s1_full_line_q)
                                    : (drain_valid_c && !drain_fault_c && !wwe[drain_idx_c][drain_slot_c] &&
                                       !e_snooped[drain_idx_c]);
-`endif
   assign s1_comb_resp_line_c       = (s1_valid_q && s1_hit_c) ? s1_hit_line_c : e_data[drain_idx_c];
   assign s1_comb_resp_line_pa_c    = (s1_valid_q && s1_hit_c) ? s1_line_q : e_line[drain_idx_c];
 

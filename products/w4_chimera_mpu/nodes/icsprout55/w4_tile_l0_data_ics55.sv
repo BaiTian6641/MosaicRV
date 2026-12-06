@@ -157,11 +157,21 @@ module w4_tile_l0_data_ics55 #(
         assert(MAR_TIED  == 4'b1000);
     end
 `else
-    // Real ICsprout55 v2 hard-SRAM macro array: 4 x ics55_ecos_sram_64x128_m4
+    // Real ICsprout55 v2 hard-SRAM macro array: 4 x ics55_ecos_sram_64x128_m4.
+    // Under simulation (`!SYNTHESIS && !ICS55_SRAM_STUB`), set built-in
+    // `Q_NO_TOG=0` so `ics55_ecos_sram_64x128_m4.v` updates `Q` cleanly after
+    // `#Trcqx` via `-> EVQ` rather than executing a 0-delay blocking
+    // `Q_int = Q_tmp` shoot-through on back-to-back posedge reads.
     genvar gs;
     generate
         for (gs = 0; gs < 4; gs = gs + 1) begin : g_slice
-            ics55_ecos_sram_64x128_m4 u_sram_64x128 (
+            ics55_ecos_sram_64x128_m4
+`ifndef SYNTHESIS
+`ifndef ICS55_SRAM_STUB
+                #(.Q_NO_TOG(0))
+`endif
+`endif
+                u_sram_64x128 (
                 .CLK  (clk_i),
                 .A    (addr6_c),
                 .D    (wdata_i[gs * 128 +: 128]),

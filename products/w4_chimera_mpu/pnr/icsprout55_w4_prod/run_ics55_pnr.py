@@ -58,6 +58,7 @@ C_TECH_LEF = "/pdk/icsprout55-pdk/prtech/techLEF/N551P6M_ecos.lef"
 C_SC_LEF = "/pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/lef/ICsprout55_9TSVT_basic.lef"
 C_SC_LIB_TT = "/pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_tt_v1p2_25c_basic_nldm.lib"
 C_SC_LIB_SS = "/pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_ss_v1p08_125c_basic_nldm.lib"
+C_SC_LIB_FF = "/pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_ff_v1p32_-40c_basic_nldm.lib"
 
 HOST_SC_LIB_TT = ICS55_PDK / "IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_tt_v1p2_25c_basic_nldm.lib"
 
@@ -189,6 +190,7 @@ def sram_container_paths(macro_name: str) -> dict[str, str]:
         "lef": f"{base}/lef/{macro_name}.lef",
         "lib_tt": f"{base}/lib/{macro_name}_tt1p2v25cctyp.lib",
         "lib_ss": f"{base}/lib/{macro_name}_ss1p08v125ccmax.lib",
+        "lib_ff": f"{base}/lib/{macro_name}_ff1p32vm40ccmin.lib",
     }
 
 
@@ -228,7 +230,7 @@ def run_yosys_synth(
 
     ys = f"""read_liberty -lib {yosys_lib}
 {macro_lib_cmds}
-read_slang --std 1800-2017 --single-unit --unroll-limit=65536 {inc_str} {param_str} --top {top} {files_str}
+read_slang --std 1800-2017 --single-unit --unroll-limit=65536 -DSYNTHESIS {inc_str} {param_str} --top {top} {files_str}
 hierarchy -check -top {top}
 proc
 opt_expr
@@ -486,6 +488,7 @@ def run_openroad_container(
     tcl_text: str,
     design_name: str,
     ss_tcl_text: str | None = None,
+    ff_tcl_text: str | None = None,
     timeout_s: int = 2400,
 ) -> tuple[int, str]:
     """Run OpenROAD inside mosaic-rosetta Docker container and stream /tmp/out back via tar."""
@@ -493,8 +496,14 @@ def run_openroad_container(
     ss_run_cmd = ""
     if ss_tcl_text:
         (work_dir / "sta_ss.tcl").write_text(ss_tcl_text)
-        ss_run_cmd = """if [ $RC -eq 0 ] && [ -f /tmp/out/""" + design_name + """.odb ]; then
+        ss_run_cmd += """if [ $RC -eq 0 ] && [ -f /tmp/out/""" + design_name + """.odb ]; then
   /OpenROAD-flow-scripts/tools/install/OpenROAD/bin/openroad -exit /work/sta_ss.tcl >> /tmp/out/openroad.log 2>&1 || true
+fi
+"""
+    if ff_tcl_text:
+        (work_dir / "sta_ff.tcl").write_text(ff_tcl_text)
+        ss_run_cmd += """if [ $RC -eq 0 ] && [ -f /tmp/out/""" + design_name + """.odb ]; then
+  /OpenROAD-flow-scripts/tools/install/OpenROAD/bin/openroad -exit /work/sta_ff.tcl >> /tmp/out/openroad.log 2>&1 || true
 fi
 """
     container_cmd = f"""set -o pipefail
@@ -583,13 +592,23 @@ def parse_pnr_metrics(log_txt: str, out_dir: Path, period_ns: float) -> dict:
             if "=" in kv:
                 k, v = kv.split("=", 1)
                 summary[k] = v
+    m_ff = re.search(r"^ICS55_FF_SUMMARY (.+)$", log_txt, re.MULTILINE)
+    if m_ff:
+        for kv in m_ff.group(1).split("|"):
+            if "=" in kv:
+                k, v = kv.split("=", 1)
+                summary[k] = v
 
     setup_wns = float(summary["setup_wns"]) if "setup_wns" in summary else None
     setup_tns = float(summary["setup_tns"]) if "setup_tns" in summary else None
     hold_wns = float(summary["hold_wns"]) if "hold_wns" in summary else None
     hold_tns = float(summary["hold_tns"]) if "hold_tns" in summary else None
     ss_wns = float(summary["ss_setup_wns"]) if "ss_setup_wns" in summary else None
+    ss_tns = float(summary["ss_setup_tns"]) if "ss_setup_tns" in summary else None
     ss_hold = float(summary["ss_hold_wns"]) if "ss_hold_wns" in summary else None
+    ff_wns = float(summary["ff_setup_wns"]) if "ff_setup_wns" in summary else None
+    ff_hold = float(summary["ff_hold_wns"]) if "ff_hold_wns" in summary else None
+    ff_hold_tns = float(summary["ff_hold_tns"]) if "ff_hold_tns" in summary else None
     fmax_tt_mhz = round(1000.0 / (period_ns - setup_wns), 2) if setup_wns is not None and (period_ns - setup_wns) > 0 else None
     fmax_ss_mhz = round(1000.0 / (period_ns - ss_wns), 2) if ss_wns is not None and (period_ns - ss_wns) > 0 else None
 
@@ -605,10 +624,14 @@ def parse_pnr_metrics(log_txt: str, out_dir: Path, period_ns: float) -> dict:
         "hold_tns_tt_ns": hold_tns,
         "fmax_tt_mhz": fmax_tt_mhz,
         "setup_wns_ss_ns": ss_wns,
+        "setup_tns_ss_ns": ss_tns,
         "hold_wns_ss_ns": ss_hold,
         "fmax_ss_mhz": fmax_ss_mhz,
+        "setup_wns_ff_ns": ff_wns,
+        "hold_wns_ff_ns": ff_hold,
+        "hold_tns_ff_ns": ff_hold_tns,
         "raw_summary": summary,
-        "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
+        "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT foundry-calibrated signoff RCX)",
     }
 
 

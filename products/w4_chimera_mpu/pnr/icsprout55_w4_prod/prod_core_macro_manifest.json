@@ -1,0 +1,1661 @@
+{
+  "schema_version": 1,
+  "target_top": "w4_chimera_mpu_top",
+  "target_sku": "W4_STD_PROD",
+  "hw_cfg_hash64": "0x75b80555d788dd1f",
+  "parameters": {
+    "SKU": "SKU_STD_PROD (4)",
+    "ENABLE_TILE_L0": 1,
+    "USE_ICS55_HARD_SRAM": 1,
+    "SYNC_PRED_SRAM": 1,
+    "GENERATE_UNCONV": 0,
+    "ICG_EN": 0
+  },
+  "pdk": "ICsprout55 v2 (v2-2026.10.28-r1, 9T SVT tt_v1p2_25c, NAND2X1_9TSVT=1.44 um^2)",
+  "synth_wall_seconds": 1649.8,
+  "zero_dlatch_div_mod": true,
+  "verdict": "PASS",
+  "errors": [],
+  "hard_sram_proof": {
+    "expected_macro_counts": {
+      "ics55_ecos_sram_64x128_m4": 16,
+      "ics55_ecos_sram_256x128_m4": 16,
+      "ics55_ecos_sram_256x64_m4_ww": 4,
+      "ics55_ecos_sram_128x64_m4_vt2": 64,
+      "ics55_ecos_sram_128x32_m4_ww": 16
+    },
+    "elaborated_macro_counts": {
+      "ics55_ecos_sram_64x128_m4": 16,
+      "ics55_ecos_sram_128x32_m4_ww": 16,
+      "ics55_ecos_sram_128x64_m4_vt2": 64,
+      "ics55_ecos_sram_256x128_m4": 16,
+      "ics55_ecos_sram_256x64_m4_ww": 4
+    },
+    "post_synth_stat_macro_counts": {
+      "ics55_ecos_sram_128x32_m4_ww": 16,
+      "ics55_ecos_sram_128x64_m4_vt2": 64,
+      "ics55_ecos_sram_256x128_m4": 16,
+      "ics55_ecos_sram_256x64_m4_ww": 4,
+      "ics55_ecos_sram_64x128_m4": 16
+    },
+    "post_synth_verilog_leaf_types_present": {
+      "ics55_ecos_sram_64x128_m4": 16,
+      "ics55_ecos_sram_256x128_m4": 16,
+      "ics55_ecos_sram_256x64_m4_ww": 4,
+      "ics55_ecos_sram_128x64_m4_vt2": 64,
+      "ics55_ecos_sram_128x32_m4_ww": 16
+    },
+    "total_bound_hard_macros": 116,
+    "total_bound_hard_sram_bare_mm2": 1.8406,
+    "forbidden_memory_map_fallbacks": [],
+    "tile_l0_16macro_verified": true,
+    "l1i_20macro_verified": true,
+    "l1d_80macro_verified": true,
+    "instances": [
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.g_no_unconv.g_tile_l0.u_uc_tile_l0.g_banked.g_b[0].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[0].u_sram_64x128",
+        "macro_cell": "ics55_ecos_sram_64x128_m4",
+        "bare_area_um2": 19603.102
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.g_no_unconv.g_tile_l0.u_uc_tile_l0.g_banked.g_b[0].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[1].u_sram_64x128",
+        "macro_cell": "ics55_ecos_sram_64x128_m4",
+        "bare_area_um2": 19603.102
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.g_no_unconv.g_tile_l0.u_uc_tile_l0.g_banked.g_b[0].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[2].u_sram_64x128",
+        "macro_cell": "ics55_ecos_sram_64x128_m4",
+        "bare_area_um2": 19603.102
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.g_no_unconv.g_tile_l0.u_uc_tile_l0.g_banked.g_b[0].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram_64x128",
+        "macro_cell": "ics55_ecos_sram_64x128_m4",
+        "bare_area_um2": 19603.102
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.g_no_unconv.g_tile_l0.u_uc_tile_l0.g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[0].u_sram_64x128",
+        "macro_cell": "ics55_ecos_sram_64x128_m4",
+        "bare_area_um2": 19603.102
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.g_no_unconv.g_tile_l0.u_uc_tile_l0.g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[1].u_sram_64x128",
+        "macro_cell": "ics55_ecos_sram_64x128_m4",
+        "bare_area_um2": 19603.102
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.g_no_unconv.g_tile_l0.u_uc_tile_l0.g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[2].u_sram_64x128",
+        "macro_cell": "ics55_ecos_sram_64x128_m4",
+        "bare_area_um2": 19603.102
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.g_no_unconv.g_tile_l0.u_uc_tile_l0.g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram_64x128",
+        "macro_cell": "ics55_ecos_sram_64x128_m4",
+        "bare_area_um2": 19603.102
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.g_no_unconv.g_tile_l0.u_uc_tile_l0.g_banked.g_b[2].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[0].u_sram_64x128",
+        "macro_cell": "ics55_ecos_sram_64x128_m4",
+        "bare_area_um2": 19603.102
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.g_no_unconv.g_tile_l0.u_uc_tile_l0.g_banked.g_b[2].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[1].u_sram_64x128",
+        "macro_cell": "ics55_ecos_sram_64x128_m4",
+        "bare_area_um2": 19603.102
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.g_no_unconv.g_tile_l0.u_uc_tile_l0.g_banked.g_b[2].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[2].u_sram_64x128",
+        "macro_cell": "ics55_ecos_sram_64x128_m4",
+        "bare_area_um2": 19603.102
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.g_no_unconv.g_tile_l0.u_uc_tile_l0.g_banked.g_b[2].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram_64x128",
+        "macro_cell": "ics55_ecos_sram_64x128_m4",
+        "bare_area_um2": 19603.102
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.g_no_unconv.g_tile_l0.u_uc_tile_l0.g_banked.g_b[3].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[0].u_sram_64x128",
+        "macro_cell": "ics55_ecos_sram_64x128_m4",
+        "bare_area_um2": 19603.102
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.g_no_unconv.g_tile_l0.u_uc_tile_l0.g_banked.g_b[3].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[1].u_sram_64x128",
+        "macro_cell": "ics55_ecos_sram_64x128_m4",
+        "bare_area_um2": 19603.102
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.g_no_unconv.g_tile_l0.u_uc_tile_l0.g_banked.g_b[3].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[2].u_sram_64x128",
+        "macro_cell": "ics55_ecos_sram_64x128_m4",
+        "bare_area_um2": 19603.102
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.g_no_unconv.g_tile_l0.u_uc_tile_l0.g_banked.g_b[3].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram_64x128",
+        "macro_cell": "ics55_ecos_sram_64x128_m4",
+        "bare_area_um2": 19603.102
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[0].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x32_m4_ww",
+        "bare_area_um2": 6994.03
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[0].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x32_m4_ww",
+        "bare_area_um2": 6994.03
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[0].g_word[0].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[0].g_word[1].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[0].g_word[2].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[0].g_word[3].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[0].g_word[4].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[0].g_word[5].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[0].g_word[6].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[0].g_word[7].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[1].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x32_m4_ww",
+        "bare_area_um2": 6994.03
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[1].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x32_m4_ww",
+        "bare_area_um2": 6994.03
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[1].g_word[0].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[1].g_word[1].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[1].g_word[2].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[1].g_word[3].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[1].g_word[4].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[1].g_word[5].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[1].g_word[6].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[1].g_word[7].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[2].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x32_m4_ww",
+        "bare_area_um2": 6994.03
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[2].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x32_m4_ww",
+        "bare_area_um2": 6994.03
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[2].g_word[0].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[2].g_word[1].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[2].g_word[2].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[2].g_word[3].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[2].g_word[4].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[2].g_word[5].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[2].g_word[6].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[2].g_word[7].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[3].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x32_m4_ww",
+        "bare_area_um2": 6994.03
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[3].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x32_m4_ww",
+        "bare_area_um2": 6994.03
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[3].g_word[0].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[3].g_word[1].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[3].g_word[2].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[3].g_word[3].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[3].g_word[4].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[3].g_word[5].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[3].g_word[6].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[0].u_bank.g_way[3].g_word[7].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[0].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x32_m4_ww",
+        "bare_area_um2": 6994.03
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[0].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x32_m4_ww",
+        "bare_area_um2": 6994.03
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[0].g_word[0].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[0].g_word[1].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[0].g_word[2].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[0].g_word[3].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[0].g_word[4].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[0].g_word[5].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[0].g_word[6].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[0].g_word[7].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[1].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x32_m4_ww",
+        "bare_area_um2": 6994.03
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[1].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x32_m4_ww",
+        "bare_area_um2": 6994.03
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[1].g_word[0].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[1].g_word[1].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[1].g_word[2].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[1].g_word[3].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[1].g_word[4].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[1].g_word[5].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[1].g_word[6].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[1].g_word[7].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[2].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x32_m4_ww",
+        "bare_area_um2": 6994.03
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[2].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x32_m4_ww",
+        "bare_area_um2": 6994.03
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[2].g_word[0].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[2].g_word[1].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[2].g_word[2].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[2].g_word[3].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[2].g_word[4].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[2].g_word[5].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[2].g_word[6].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[2].g_word[7].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[3].g_ics55_tag.u_tag_sram_hi.g_hard_sram.g_128x32_ww.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x32_m4_ww",
+        "bare_area_um2": 6994.03
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[3].g_ics55_tag.u_tag_sram_lo.g_hard_sram.g_128x32_ww.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x32_m4_ww",
+        "bare_area_um2": 6994.03
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[3].g_word[0].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[3].g_word[1].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[3].g_word[2].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[3].g_word[3].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[3].g_word[4].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[3].g_word[5].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[3].g_word[6].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank[1].u_bank.g_way[3].g_word[7].g_ics55_word.u_word_sram.g_hard_sram.g_128x64_vt2.u_macro",
+        "macro_cell": "ics55_ecos_sram_128x64_m4_vt2",
+        "bare_area_um2": 12710.734
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_icache_path.g_icache.u_mshr.g_way[0].g_ics55_data.g_slice[0].u_data_256x128.g_hard_sram.g_256x128.u_macro",
+        "macro_cell": "ics55_ecos_sram_256x128_m4",
+        "bare_area_um2": 33226.222
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_icache_path.g_icache.u_mshr.g_way[0].g_ics55_data.g_slice[1].u_data_256x128.g_hard_sram.g_256x128.u_macro",
+        "macro_cell": "ics55_ecos_sram_256x128_m4",
+        "bare_area_um2": 33226.222
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_icache_path.g_icache.u_mshr.g_way[0].g_ics55_data.g_slice[2].u_data_256x128.g_hard_sram.g_256x128.u_macro",
+        "macro_cell": "ics55_ecos_sram_256x128_m4",
+        "bare_area_um2": 33226.222
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_icache_path.g_icache.u_mshr.g_way[0].g_ics55_data.g_slice[3].u_data_256x128.g_hard_sram.g_256x128.u_macro",
+        "macro_cell": "ics55_ecos_sram_256x128_m4",
+        "bare_area_um2": 33226.222
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_icache_path.g_icache.u_mshr.g_way[0].g_sync_tag_sram.g_ics55_tag.u_tag_256x64.g_hard_sram.g_256x64_ww.u_macro",
+        "macro_cell": "ics55_ecos_sram_256x64_m4_ww",
+        "bare_area_um2": 17492.014
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_icache_path.g_icache.u_mshr.g_way[1].g_ics55_data.g_slice[0].u_data_256x128.g_hard_sram.g_256x128.u_macro",
+        "macro_cell": "ics55_ecos_sram_256x128_m4",
+        "bare_area_um2": 33226.222
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_icache_path.g_icache.u_mshr.g_way[1].g_ics55_data.g_slice[1].u_data_256x128.g_hard_sram.g_256x128.u_macro",
+        "macro_cell": "ics55_ecos_sram_256x128_m4",
+        "bare_area_um2": 33226.222
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_icache_path.g_icache.u_mshr.g_way[1].g_ics55_data.g_slice[2].u_data_256x128.g_hard_sram.g_256x128.u_macro",
+        "macro_cell": "ics55_ecos_sram_256x128_m4",
+        "bare_area_um2": 33226.222
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_icache_path.g_icache.u_mshr.g_way[1].g_ics55_data.g_slice[3].u_data_256x128.g_hard_sram.g_256x128.u_macro",
+        "macro_cell": "ics55_ecos_sram_256x128_m4",
+        "bare_area_um2": 33226.222
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_icache_path.g_icache.u_mshr.g_way[1].g_sync_tag_sram.g_ics55_tag.u_tag_256x64.g_hard_sram.g_256x64_ww.u_macro",
+        "macro_cell": "ics55_ecos_sram_256x64_m4_ww",
+        "bare_area_um2": 17492.014
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_icache_path.g_icache.u_mshr.g_way[2].g_ics55_data.g_slice[0].u_data_256x128.g_hard_sram.g_256x128.u_macro",
+        "macro_cell": "ics55_ecos_sram_256x128_m4",
+        "bare_area_um2": 33226.222
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_icache_path.g_icache.u_mshr.g_way[2].g_ics55_data.g_slice[1].u_data_256x128.g_hard_sram.g_256x128.u_macro",
+        "macro_cell": "ics55_ecos_sram_256x128_m4",
+        "bare_area_um2": 33226.222
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_icache_path.g_icache.u_mshr.g_way[2].g_ics55_data.g_slice[2].u_data_256x128.g_hard_sram.g_256x128.u_macro",
+        "macro_cell": "ics55_ecos_sram_256x128_m4",
+        "bare_area_um2": 33226.222
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_icache_path.g_icache.u_mshr.g_way[2].g_ics55_data.g_slice[3].u_data_256x128.g_hard_sram.g_256x128.u_macro",
+        "macro_cell": "ics55_ecos_sram_256x128_m4",
+        "bare_area_um2": 33226.222
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_icache_path.g_icache.u_mshr.g_way[2].g_sync_tag_sram.g_ics55_tag.u_tag_256x64.g_hard_sram.g_256x64_ww.u_macro",
+        "macro_cell": "ics55_ecos_sram_256x64_m4_ww",
+        "bare_area_um2": 17492.014
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_icache_path.g_icache.u_mshr.g_way[3].g_ics55_data.g_slice[0].u_data_256x128.g_hard_sram.g_256x128.u_macro",
+        "macro_cell": "ics55_ecos_sram_256x128_m4",
+        "bare_area_um2": 33226.222
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_icache_path.g_icache.u_mshr.g_way[3].g_ics55_data.g_slice[1].u_data_256x128.g_hard_sram.g_256x128.u_macro",
+        "macro_cell": "ics55_ecos_sram_256x128_m4",
+        "bare_area_um2": 33226.222
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_icache_path.g_icache.u_mshr.g_way[3].g_ics55_data.g_slice[2].u_data_256x128.g_hard_sram.g_256x128.u_macro",
+        "macro_cell": "ics55_ecos_sram_256x128_m4",
+        "bare_area_um2": 33226.222
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_icache_path.g_icache.u_mshr.g_way[3].g_ics55_data.g_slice[3].u_data_256x128.g_hard_sram.g_256x128.u_macro",
+        "macro_cell": "ics55_ecos_sram_256x128_m4",
+        "bare_area_um2": 33226.222
+      },
+      {
+        "instance_path": "w4_chimera_mpu_top.u_core.u_icache_path.g_icache.u_mshr.g_way[3].g_sync_tag_sram.g_ics55_tag.u_tag_256x64.g_hard_sram.g_256x64_ww.u_macro",
+        "macro_cell": "ics55_ecos_sram_256x64_m4_ww",
+        "bare_area_um2": 17492.014
+      }
+    ]
+  },
+  "remaining_mem_v2_accounting": {
+    "sync_read_arrays_cut_count": 56,
+    "sync_read_arrays_cut_bits": 657600,
+    "sync_read_arrays_cut_kib": 80.2734,
+    "async_read_arrays_expanded_to_ffs_count": 135,
+    "async_read_arrays_expanded_to_ffs_bits": 398464,
+    "async_read_arrays_expanded_to_ffs_kib": 48.6406
+  },
+  "bound_stdcell_census_55nm": {
+    "total_chip_area_incl_116_macros_um2": 22052009.7,
+    "bound_116_sram_bare_area_um2": 1840628.7,
+    "bound_stdcell_only_area_um2": 20211381.0,
+    "bound_stdcell_only_mm2": 20.2114,
+    "bound_stdcell_only_kge": 14035.68,
+    "total_stdcells": 8570371,
+    "total_ffs": 533030,
+    "major_submodule_partition": [
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core (self glue/fe/ctrl)",
+        "base_module": "mosaic_core_self",
+        "count": 1,
+        "stdcell_mm2": 5.8965,
+        "stdcell_kge": 4094.8,
+        "ffs": 86463,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.g_chimera_vm_fetch.u_cvm_fe",
+        "base_module": "mosaic_chimera_v25_fe",
+        "count": 1,
+        "stdcell_mm2": 3.2716,
+        "stdcell_kge": 2271.97,
+        "ffs": 197603,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.g_vec_engine.u_vec_pool",
+        "base_module": "mosaic_vec_exec_pool",
+        "count": 1,
+        "stdcell_mm2": 1.0654,
+        "stdcell_kge": 739.87,
+        "ffs": 10383,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_lq",
+        "base_module": "mosaic_load_queue",
+        "count": 1,
+        "stdcell_mm2": 0.9838,
+        "stdcell_kge": 683.22,
+        "ffs": 13210,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_disp",
+        "base_module": "mosaic_dispatch",
+        "count": 1,
+        "stdcell_mm2": 0.9344,
+        "stdcell_kge": 648.89,
+        "ffs": 13057,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_dcache_path",
+        "base_module": "mosaic_l1_cache_path",
+        "count": 1,
+        "stdcell_mm2": 0.8377,
+        "stdcell_kge": 581.71,
+        "ffs": 28020,
+        "hard_sram_macros": 80,
+        "hard_sram_bare_mm2": 0.9254
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.g_no_unconv.g_tile_l0.u_uc_tile_l0",
+        "base_module": "mosaic_tile_l0",
+        "count": 1,
+        "stdcell_mm2": 0.7285,
+        "stdcell_kge": 505.93,
+        "ffs": 25550,
+        "hard_sram_macros": 16,
+        "hard_sram_bare_mm2": 0.3136
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.g_cluster[0].u_cluster",
+        "base_module": "mosaic_cluster",
+        "count": 1,
+        "stdcell_mm2": 0.6837,
+        "stdcell_kge": 474.79,
+        "ffs": 9790,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.g_cluster[1].u_cluster",
+        "base_module": "mosaic_cluster",
+        "count": 1,
+        "stdcell_mm2": 0.6834,
+        "stdcell_kge": 474.6,
+        "ffs": 9790,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_rename",
+        "base_module": "mosaic_rename",
+        "count": 1,
+        "stdcell_mm2": 0.6234,
+        "stdcell_kge": 432.9,
+        "ffs": 13788,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_tlb",
+        "base_module": "mosaic_tlb",
+        "count": 1,
+        "stdcell_mm2": 0.5523,
+        "stdcell_kge": 383.52,
+        "ffs": 14891,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_itlb",
+        "base_module": "mosaic_tlb",
+        "count": 1,
+        "stdcell_mm2": 0.5521,
+        "stdcell_kge": 383.39,
+        "ffs": 14891,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_rob",
+        "base_module": "mosaic_rob",
+        "count": 1,
+        "stdcell_mm2": 0.3505,
+        "stdcell_kge": 243.38,
+        "ffs": 7279,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_icache_path",
+        "base_module": "mosaic_l1_cache_path",
+        "count": 1,
+        "stdcell_mm2": 0.3367,
+        "stdcell_kge": 233.81,
+        "ffs": 14317,
+        "hard_sram_macros": 20,
+        "hard_sram_bare_mm2": 0.6016
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_sq",
+        "base_module": "mosaic_store_queue",
+        "count": 1,
+        "stdcell_mm2": 0.2721,
+        "stdcell_kge": 188.93,
+        "ffs": 4248,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_iqueue",
+        "base_module": "mosaic_idec_queue",
+        "count": 1,
+        "stdcell_mm2": 0.2555,
+        "stdcell_kge": 177.44,
+        "ffs": 15499,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.g_chimera_vm_fetch.u_cvm_bridge",
+        "base_module": "mosaic_chimera_uop_bridge",
+        "count": 1,
+        "stdcell_mm2": 0.2372,
+        "stdcell_kge": 164.75,
+        "ffs": 0,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_prf",
+        "base_module": "mosaic_prf",
+        "count": 1,
+        "stdcell_mm2": 0.2279,
+        "stdcell_kge": 158.27,
+        "ffs": 12000,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_fp",
+        "base_module": "mosaic_fp_unit",
+        "count": 1,
+        "stdcell_mm2": 0.1865,
+        "stdcell_kge": 129.52,
+        "ffs": 5188,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_desc",
+        "base_module": "mosaic_macro_desc",
+        "count": 1,
+        "stdcell_mm2": 0.1799,
+        "stdcell_kge": 124.92,
+        "ffs": 2816,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_fe_pred",
+        "base_module": "mosaic_predictor",
+        "count": 1,
+        "stdcell_mm2": 0.1702,
+        "stdcell_kge": 118.18,
+        "ffs": 4876,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_lsu",
+        "base_module": "mosaic_lsu_pool",
+        "count": 1,
+        "stdcell_mm2": 0.149,
+        "stdcell_kge": 103.5,
+        "ffs": 2715,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_wb",
+        "base_module": "mosaic_wb_arbiter",
+        "count": 1,
+        "stdcell_mm2": 0.1449,
+        "stdcell_kge": 100.6,
+        "ffs": 3469,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.g_vec_engine.u_vec_vrf",
+        "base_module": "mosaic_vrf",
+        "count": 1,
+        "stdcell_mm2": 0.1446,
+        "stdcell_kge": 100.42,
+        "ffs": 4401,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top (ztso_snoop + top glue)",
+        "base_module": "w4_chimera_mpu_top_excl_core",
+        "count": 1,
+        "stdcell_mm2": 0.1443,
+        "stdcell_kge": 100.21,
+        "ffs": 4272,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_csr",
+        "base_module": "mosaic_csr",
+        "count": 1,
+        "stdcell_mm2": 0.1034,
+        "stdcell_kge": 71.78,
+        "ffs": 3106,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.g_vec_engine.u_vec_lsu",
+        "base_module": "mosaic_vec_lsu",
+        "count": 1,
+        "stdcell_mm2": 0.0906,
+        "stdcell_kge": 62.91,
+        "ffs": 1654,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_pmp",
+        "base_module": "mosaic_pmp",
+        "count": 1,
+        "stdcell_mm2": 0.0715,
+        "stdcell_kge": 49.63,
+        "ffs": 2000,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_md_unit",
+        "base_module": "mosaic_md_unit",
+        "count": 1,
+        "stdcell_mm2": 0.071,
+        "stdcell_kge": 49.28,
+        "ffs": 1216,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_cfi",
+        "base_module": "mosaic_cfi_unit",
+        "count": 1,
+        "stdcell_mm2": 0.0422,
+        "stdcell_kge": 29.29,
+        "ffs": 1419,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_amo",
+        "base_module": "mosaic_amo_unit",
+        "count": 1,
+        "stdcell_mm2": 0.033,
+        "stdcell_kge": 22.91,
+        "ffs": 850,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.g_vec_engine.u_vec_desc",
+        "base_module": "mosaic_vec_desc",
+        "count": 1,
+        "stdcell_mm2": 0.0309,
+        "stdcell_kge": 21.48,
+        "ffs": 287,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.g_aux6_rename.u_aux6_rename",
+        "base_module": "mosaic_aux6_rename",
+        "count": 1,
+        "stdcell_mm2": 0.0273,
+        "stdcell_kge": 18.99,
+        "ffs": 398,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.g_chimera_vm_fetch.u_cvm_fetch",
+        "base_module": "mosaic_chimera_vm_fetch",
+        "count": 1,
+        "stdcell_mm2": 0.0266,
+        "stdcell_kge": 18.48,
+        "ffs": 800,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_fetch",
+        "base_module": "mosaic_fetch",
+        "count": 1,
+        "stdcell_mm2": 0.0153,
+        "stdcell_kge": 10.59,
+        "ffs": 822,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_retire",
+        "base_module": "mosaic_retire",
+        "count": 1,
+        "stdcell_mm2": 0.0124,
+        "stdcell_kge": 8.6,
+        "ffs": 256,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.g_vec_engine.u_lane_broker",
+        "base_module": "mosaic_lane_broker",
+        "count": 1,
+        "stdcell_mm2": 0.0103,
+        "stdcell_kge": 7.18,
+        "ffs": 476,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_reservation",
+        "base_module": "mosaic_reservation",
+        "count": 1,
+        "stdcell_mm2": 0.0084,
+        "stdcell_kge": 5.82,
+        "ffs": 222,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.g_vec_engine.u_vec_cfg",
+        "base_module": "mosaic_vec_cfg",
+        "count": 1,
+        "stdcell_mm2": 0.0083,
+        "stdcell_kge": 5.79,
+        "ffs": 422,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.g_vec_engine.u_vec_restart",
+        "base_module": "mosaic_vec_restart",
+        "count": 1,
+        "stdcell_mm2": 0.0074,
+        "stdcell_kge": 5.12,
+        "ffs": 90,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_redir",
+        "base_module": "mosaic_redirect_arb",
+        "count": 1,
+        "stdcell_mm2": 0.006,
+        "stdcell_kge": 4.2,
+        "ffs": 258,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.g_vec_engine.u_vec_chain",
+        "base_module": "mosaic_vec_chain",
+        "count": 1,
+        "stdcell_mm2": 0.0052,
+        "stdcell_kge": 3.59,
+        "ffs": 191,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.g_dec[0].u_dec",
+        "base_module": "mosaic_decoder",
+        "count": 1,
+        "stdcell_mm2": 0.0035,
+        "stdcell_kge": 2.45,
+        "ffs": 0,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.g_dec[1].u_dec",
+        "base_module": "mosaic_decoder",
+        "count": 1,
+        "stdcell_mm2": 0.0035,
+        "stdcell_kge": 2.45,
+        "ffs": 0,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.g_dec[2].u_dec",
+        "base_module": "mosaic_decoder",
+        "count": 1,
+        "stdcell_mm2": 0.0035,
+        "stdcell_kge": 2.45,
+        "ffs": 0,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.g_dec[3].u_dec",
+        "base_module": "mosaic_decoder",
+        "count": 1,
+        "stdcell_mm2": 0.0035,
+        "stdcell_kge": 2.45,
+        "ffs": 0,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.g_dec[4].u_dec",
+        "base_module": "mosaic_decoder",
+        "count": 1,
+        "stdcell_mm2": 0.0035,
+        "stdcell_kge": 2.45,
+        "ffs": 0,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.g_dec[5].u_dec",
+        "base_module": "mosaic_decoder",
+        "count": 1,
+        "stdcell_mm2": 0.0035,
+        "stdcell_kge": 2.45,
+        "ffs": 0,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.g_dec[6].u_dec",
+        "base_module": "mosaic_decoder",
+        "count": 1,
+        "stdcell_mm2": 0.0035,
+        "stdcell_kge": 2.45,
+        "ffs": 0,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.g_dec[7].u_dec",
+        "base_module": "mosaic_decoder",
+        "count": 1,
+        "stdcell_mm2": 0.0035,
+        "stdcell_kge": 2.45,
+        "ffs": 0,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_irq",
+        "base_module": "mosaic_interrupt",
+        "count": 1,
+        "stdcell_mm2": 0.0013,
+        "stdcell_kge": 0.9,
+        "ffs": 47,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      },
+      {
+        "inst_path": "w4_chimera_mpu_top.u_core.u_h_exec",
+        "base_module": "mosaic_h_exec",
+        "count": 1,
+        "stdcell_mm2": 0.0001,
+        "stdcell_kge": 0.08,
+        "ffs": 0,
+        "hard_sram_macros": 0,
+        "hard_sram_bare_mm2": 0.0
+      }
+    ],
+    "top25_hierarchical_modules": [
+      {
+        "module": "w4_chimera_mpu_top",
+        "base_module": "w4_chimera_mpu_top",
+        "inst_path": "w4_chimera_mpu_top",
+        "self_stdcells": 20751,
+        "self_ffs": 2115,
+        "self_stdcell_area_um2": 60237.72,
+        "total_stdcells": 8570369,
+        "total_ffs": 533030,
+        "total_macros": 116,
+        "total_macro_area_um2": 1840628.4,
+        "total_area_um2": 22052009.7,
+        "total_stdcell_area_um2": 20211381.3,
+        "total_stdcell_mm2": 20.2114,
+        "total_stdcell_kge": 14035.68
+      },
+      {
+        "module": "mosaic_core$w4_chimera_mpu_top.u_core",
+        "base_module": "mosaic_core",
+        "inst_path": "w4_chimera_mpu_top.u_core",
+        "self_stdcells": 2701945,
+        "self_ffs": 86463,
+        "self_stdcell_area_um2": 5896506.24,
+        "total_stdcells": 8513417,
+        "total_ffs": 528758,
+        "total_macros": 116,
+        "total_macro_area_um2": 1840628.4,
+        "total_area_um2": 21907753.74,
+        "total_stdcell_area_um2": 20067125.34,
+        "total_stdcell_mm2": 20.0671,
+        "total_stdcell_kge": 13935.5
+      },
+      {
+        "module": "mosaic_chimera_v25_fe$w4_chimera_mpu_top.u_core.g_chimera_vm_fetch.u_cvm_fe",
+        "base_module": "mosaic_chimera_v25_fe",
+        "inst_path": "w4_chimera_mpu_top.u_core.g_chimera_vm_fetch.u_cvm_fe",
+        "self_stdcells": 29693,
+        "self_ffs": 874,
+        "self_stdcell_area_um2": 66672.36,
+        "total_stdcells": 1184355,
+        "total_ffs": 197603,
+        "total_macros": 0,
+        "total_macro_area_um2": 0.0,
+        "total_area_um2": 3271634.64,
+        "total_stdcell_area_um2": 3271634.64,
+        "total_stdcell_mm2": 3.2716,
+        "total_stdcell_kge": 2271.97
+      },
+      {
+        "module": "mosaic_chimera_uop_cache$w4_chimera_mpu_top.u_core.g_chimera_vm_fetch.u_cvm_fe.i_uop_cache",
+        "base_module": "mosaic_chimera_uop_cache",
+        "inst_path": "w4_chimera_mpu_top.u_core.g_chimera_vm_fetch.u_cvm_fe.i_uop_cache",
+        "self_stdcells": 664036,
+        "self_ffs": 124712,
+        "self_stdcell_area_um2": 1866639.24,
+        "total_stdcells": 664036,
+        "total_ffs": 124712,
+        "total_macros": 0,
+        "total_macro_area_um2": 0.0,
+        "total_area_um2": 1866639.24,
+        "total_stdcell_area_um2": 1866639.24,
+        "total_stdcell_mm2": 1.8666,
+        "total_stdcell_kge": 1296.28
+      },
+      {
+        "module": "mosaic_chimera_v2_fe$w4_chimera_mpu_top.u_core.g_chimera_vm_fetch.u_cvm_fe.i_base_fe",
+        "base_module": "mosaic_chimera_v2_fe",
+        "inst_path": "w4_chimera_mpu_top.u_core.g_chimera_vm_fetch.u_cvm_fe.i_base_fe",
+        "self_stdcells": 52192,
+        "self_ffs": 6919,
+        "self_stdcell_area_um2": 149165.28,
+        "total_stdcells": 490626,
+        "total_ffs": 72017,
+        "total_macros": 0,
+        "total_macro_area_um2": 0.0,
+        "total_area_um2": 1338323.04,
+        "total_stdcell_area_um2": 1338323.04,
+        "total_stdcell_mm2": 1.3383,
+        "total_stdcell_kge": 929.39
+      },
+      {
+        "module": "mosaic_vec_exec_pool$w4_chimera_mpu_top.u_core.g_vec_engine.u_vec_pool",
+        "base_module": "mosaic_vec_exec_pool",
+        "inst_path": "w4_chimera_mpu_top.u_core.g_vec_engine.u_vec_pool",
+        "self_stdcells": 57575,
+        "self_ffs": 2963,
+        "self_stdcell_area_um2": 135009.0,
+        "total_stdcells": 450536,
+        "total_ffs": 10383,
+        "total_macros": 0,
+        "total_macro_area_um2": 0.0,
+        "total_area_um2": 1065414.24,
+        "total_stdcell_area_um2": 1065414.24,
+        "total_stdcell_mm2": 1.0654,
+        "total_stdcell_kge": 739.87
+      },
+      {
+        "module": "mosaic_load_queue$w4_chimera_mpu_top.u_core.u_lq",
+        "base_module": "mosaic_load_queue",
+        "inst_path": "w4_chimera_mpu_top.u_core.u_lq",
+        "self_stdcells": 446395,
+        "self_ffs": 13210,
+        "self_stdcell_area_um2": 983831.76,
+        "total_stdcells": 446395,
+        "total_ffs": 13210,
+        "total_macros": 0,
+        "total_macro_area_um2": 0.0,
+        "total_area_um2": 983831.76,
+        "total_stdcell_area_um2": 983831.76,
+        "total_stdcell_mm2": 0.9838,
+        "total_stdcell_kge": 683.22
+      },
+      {
+        "module": "mosaic_dispatch$w4_chimera_mpu_top.u_core.u_disp",
+        "base_module": "mosaic_dispatch",
+        "inst_path": "w4_chimera_mpu_top.u_core.u_disp",
+        "self_stdcells": 430173,
+        "self_ffs": 12408,
+        "self_stdcell_area_um2": 918085.68,
+        "total_stdcells": 436653,
+        "total_ffs": 13057,
+        "total_macros": 0,
+        "total_macro_area_um2": 0.0,
+        "total_area_um2": 934398.36,
+        "total_stdcell_area_um2": 934398.36,
+        "total_stdcell_mm2": 0.9344,
+        "total_stdcell_kge": 648.89
+      },
+      {
+        "module": "mosaic_l1_cache_path$w4_chimera_mpu_top.u_core.u_dcache_path",
+        "base_module": "mosaic_l1_cache_path",
+        "inst_path": "w4_chimera_mpu_top.u_core.u_dcache_path",
+        "self_stdcells": 114140,
+        "self_ffs": 8689,
+        "self_stdcell_area_um2": 273697.56,
+        "total_stdcells": 348785,
+        "total_ffs": 28020,
+        "total_macros": 80,
+        "total_macro_area_um2": 925391.2,
+        "total_area_um2": 1763049.9,
+        "total_stdcell_area_um2": 837658.7,
+        "total_stdcell_mm2": 0.8377,
+        "total_stdcell_kge": 581.71
+      },
+      {
+        "module": "mosaic_chimera_cbc$w4_chimera_mpu_top.u_core.g_chimera_vm_fetch.u_cvm_fe.i_base_fe.g_duc_on.i_duc",
+        "base_module": "mosaic_chimera_cbc",
+        "inst_path": "w4_chimera_mpu_top.u_core.g_chimera_vm_fetch.u_cvm_fe.i_base_fe.g_duc_on.i_duc",
+        "self_stdcells": 288850,
+        "self_ffs": 51706,
+        "self_stdcell_area_um2": 811807.2,
+        "total_stdcells": 288850,
+        "total_ffs": 51706,
+        "total_macros": 0,
+        "total_macro_area_um2": 0.0,
+        "total_area_um2": 811807.2,
+        "total_stdcell_area_um2": 811807.2,
+        "total_stdcell_mm2": 0.8118,
+        "total_stdcell_kge": 563.75
+      },
+      {
+        "module": "mosaic_tile_l0$w4_chimera_mpu_top.u_core.g_no_unconv.g_tile_l0.u_uc_tile_l0",
+        "base_module": "mosaic_tile_l0",
+        "inst_path": "w4_chimera_mpu_top.u_core.g_no_unconv.g_tile_l0.u_uc_tile_l0",
+        "self_stdcells": 33715,
+        "self_ffs": 278,
+        "self_stdcell_area_um2": 63678.23,
+        "total_stdcells": 318516,
+        "total_ffs": 25550,
+        "total_macros": 16,
+        "total_macro_area_um2": 313649.64,
+        "total_area_um2": 1042191.71,
+        "total_stdcell_area_um2": 728542.07,
+        "total_stdcell_mm2": 0.7285,
+        "total_stdcell_kge": 505.93
+      },
+      {
+        "module": "mosaic_cluster$w4_chimera_mpu_top.u_core.g_cluster[0].u_cluster",
+        "base_module": "mosaic_cluster",
+        "inst_path": "w4_chimera_mpu_top.u_core.g_cluster[0].u_cluster",
+        "self_stdcells": 15441,
+        "self_ffs": 699,
+        "self_stdcell_area_um2": 34635.24,
+        "total_stdcells": 301823,
+        "total_ffs": 9790,
+        "total_macros": 0,
+        "total_macro_area_um2": 0.0,
+        "total_area_um2": 683694.0,
+        "total_stdcell_area_um2": 683694.0,
+        "total_stdcell_mm2": 0.6837,
+        "total_stdcell_kge": 474.79
+      },
+      {
+        "module": "mosaic_cluster$w4_chimera_mpu_top.u_core.g_cluster[1].u_cluster",
+        "base_module": "mosaic_cluster",
+        "inst_path": "w4_chimera_mpu_top.u_core.g_cluster[1].u_cluster",
+        "self_stdcells": 15441,
+        "self_ffs": 699,
+        "self_stdcell_area_um2": 34635.24,
+        "total_stdcells": 301829,
+        "total_ffs": 9790,
+        "total_macros": 0,
+        "total_macro_area_um2": 0.0,
+        "total_area_um2": 683426.88,
+        "total_stdcell_area_um2": 683426.88,
+        "total_stdcell_mm2": 0.6834,
+        "total_stdcell_kge": 474.6
+      },
+      {
+        "module": "mosaic_vec_crypto$w4_chimera_mpu_top.u_core.g_vec_engine.u_vec_pool.g_vec_crypto.u_vec_crypto",
+        "base_module": "mosaic_vec_crypto",
+        "inst_path": "w4_chimera_mpu_top.u_core.g_vec_engine.u_vec_pool.g_vec_crypto.u_vec_crypto",
+        "self_stdcells": 275438,
+        "self_ffs": 516,
+        "self_stdcell_area_um2": 631520.28,
+        "total_stdcells": 275438,
+        "total_ffs": 516,
+        "total_macros": 0,
+        "total_macro_area_um2": 0.0,
+        "total_area_um2": 631520.28,
+        "total_stdcell_area_um2": 631520.28,
+        "total_stdcell_mm2": 0.6315,
+        "total_stdcell_kge": 438.56
+      },
+      {
+        "module": "mosaic_rename$w4_chimera_mpu_top.u_core.u_rename",
+        "base_module": "mosaic_rename",
+        "inst_path": "w4_chimera_mpu_top.u_core.u_rename",
+        "self_stdcells": 260150,
+        "self_ffs": 13788,
+        "self_stdcell_area_um2": 623377.08,
+        "total_stdcells": 260150,
+        "total_ffs": 13788,
+        "total_macros": 0,
+        "total_macro_area_um2": 0.0,
+        "total_area_um2": 623377.08,
+        "total_stdcell_area_um2": 623377.08,
+        "total_stdcell_mm2": 0.6234,
+        "total_stdcell_kge": 432.9
+      },
+      {
+        "module": "mosaic_iq$w4_chimera_mpu_top.u_core.g_cluster[0].u_cluster.u_iq",
+        "base_module": "mosaic_iq",
+        "inst_path": "w4_chimera_mpu_top.u_core.g_cluster[0].u_cluster.u_iq",
+        "self_stdcells": 257344,
+        "self_ffs": 8831,
+        "self_stdcell_area_um2": 585468.72,
+        "total_stdcells": 257344,
+        "total_ffs": 8831,
+        "total_macros": 0,
+        "total_macro_area_um2": 0.0,
+        "total_area_um2": 585468.72,
+        "total_stdcell_area_um2": 585468.72,
+        "total_stdcell_mm2": 0.5855,
+        "total_stdcell_kge": 406.58
+      },
+      {
+        "module": "mosaic_iq$w4_chimera_mpu_top.u_core.g_cluster[1].u_cluster.u_iq",
+        "base_module": "mosaic_iq",
+        "inst_path": "w4_chimera_mpu_top.u_core.g_cluster[1].u_cluster.u_iq",
+        "self_stdcells": 257350,
+        "self_ffs": 8831,
+        "self_stdcell_area_um2": 585201.6,
+        "total_stdcells": 257350,
+        "total_ffs": 8831,
+        "total_macros": 0,
+        "total_macro_area_um2": 0.0,
+        "total_area_um2": 585201.6,
+        "total_stdcell_area_um2": 585201.6,
+        "total_stdcell_mm2": 0.5852,
+        "total_stdcell_kge": 406.39
+      },
+      {
+        "module": "mosaic_tlb$w4_chimera_mpu_top.u_core.u_tlb",
+        "base_module": "mosaic_tlb",
+        "inst_path": "w4_chimera_mpu_top.u_core.u_tlb",
+        "self_stdcells": 192288,
+        "self_ffs": 12885,
+        "self_stdcell_area_um2": 469185.12,
+        "total_stdcells": 226330,
+        "total_ffs": 14891,
+        "total_macros": 0,
+        "total_macro_area_um2": 0.0,
+        "total_area_um2": 552275.28,
+        "total_stdcell_area_um2": 552275.28,
+        "total_stdcell_mm2": 0.5523,
+        "total_stdcell_kge": 383.52
+      },
+      {
+        "module": "mosaic_tlb$w4_chimera_mpu_top.u_core.u_itlb",
+        "base_module": "mosaic_tlb",
+        "inst_path": "w4_chimera_mpu_top.u_core.u_itlb",
+        "self_stdcells": 192364,
+        "self_ffs": 12885,
+        "self_stdcell_area_um2": 468986.76,
+        "total_stdcells": 226407,
+        "total_ffs": 14891,
+        "total_macros": 0,
+        "total_macro_area_um2": 0.0,
+        "total_area_um2": 552076.2,
+        "total_stdcell_area_um2": 552076.2,
+        "total_stdcell_mm2": 0.5521,
+        "total_stdcell_kge": 383.39
+      },
+      {
+        "module": "mosaic_rob$w4_chimera_mpu_top.u_core.u_rob",
+        "base_module": "mosaic_rob",
+        "inst_path": "w4_chimera_mpu_top.u_core.u_rob",
+        "self_stdcells": 161964,
+        "self_ffs": 7279,
+        "self_stdcell_area_um2": 350460.0,
+        "total_stdcells": 161964,
+        "total_ffs": 7279,
+        "total_macros": 0,
+        "total_macro_area_um2": 0.0,
+        "total_area_um2": 350460.0,
+        "total_stdcell_area_um2": 350460.0,
+        "total_stdcell_mm2": 0.3505,
+        "total_stdcell_kge": 243.38
+      },
+      {
+        "module": "mosaic_cache$w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache",
+        "base_module": "mosaic_cache",
+        "inst_path": "w4_chimera_mpu_top.u_core.u_dcache_path.g_dcache.u_cache",
+        "self_stdcells": 1472,
+        "self_ffs": 17,
+        "self_stdcell_area_um2": 4136.04,
+        "total_stdcells": 151326,
+        "total_ffs": 8465,
+        "total_macros": 80,
+        "total_macro_area_um2": 925391.2,
+        "total_area_um2": 1265262.42,
+        "total_stdcell_area_um2": 339871.22,
+        "total_stdcell_mm2": 0.3399,
+        "total_stdcell_kge": 236.02
+      },
+      {
+        "module": "mosaic_l1_cache_path$w4_chimera_mpu_top.u_core.u_icache_path",
+        "base_module": "mosaic_l1_cache_path",
+        "inst_path": "w4_chimera_mpu_top.u_core.u_icache_path",
+        "self_stdcells": 10588,
+        "self_ffs": 982,
+        "self_stdcell_area_um2": 25043.76,
+        "total_stdcells": 128921,
+        "total_ffs": 14317,
+        "total_macros": 20,
+        "total_macro_area_um2": 601587.56,
+        "total_area_um2": 938276.53,
+        "total_stdcell_area_um2": 336688.97,
+        "total_stdcell_mm2": 0.3367,
+        "total_stdcell_kge": 233.81
+      },
+      {
+        "module": "mosaic_vpu_pipe128$w4_chimera_mpu_top.u_core.g_vec_engine.u_vec_pool.g_compact_pipe128.u_vpu_pipe128",
+        "base_module": "mosaic_vpu_pipe128",
+        "inst_path": "w4_chimera_mpu_top.u_core.g_vec_engine.u_vec_pool.g_compact_pipe128.u_vpu_pipe128",
+        "self_stdcells": 117523,
+        "self_ffs": 6904,
+        "self_stdcell_area_um2": 298884.96,
+        "total_stdcells": 117523,
+        "total_ffs": 6904,
+        "total_macros": 0,
+        "total_macro_area_um2": 0.0,
+        "total_area_um2": 298884.96,
+        "total_stdcell_area_um2": 298884.96,
+        "total_stdcell_mm2": 0.2989,
+        "total_stdcell_kge": 207.56
+      },
+      {
+        "module": "mosaic_store_queue$w4_chimera_mpu_top.u_core.u_sq",
+        "base_module": "mosaic_store_queue",
+        "inst_path": "w4_chimera_mpu_top.u_core.u_sq",
+        "self_stdcells": 115421,
+        "self_ffs": 4248,
+        "self_stdcell_area_um2": 272055.96,
+        "total_stdcells": 115421,
+        "total_ffs": 4248,
+        "total_macros": 0,
+        "total_macro_area_um2": 0.0,
+        "total_area_um2": 272055.96,
+        "total_stdcell_area_um2": 272055.96,
+        "total_stdcell_mm2": 0.2721,
+        "total_stdcell_kge": 188.93
+      },
+      {
+        "module": "mosaic_idec_queue$w4_chimera_mpu_top.u_core.u_iqueue",
+        "base_module": "mosaic_idec_queue",
+        "inst_path": "w4_chimera_mpu_top.u_core.u_iqueue",
+        "self_stdcells": 75464,
+        "self_ffs": 15499,
+        "self_stdcell_area_um2": 255520.08,
+        "total_stdcells": 75464,
+        "total_ffs": 15499,
+        "total_macros": 0,
+        "total_macro_area_um2": 0.0,
+        "total_area_um2": 255520.08,
+        "total_stdcell_area_um2": 255520.08,
+        "total_stdcell_mm2": 0.2555,
+        "total_stdcell_kge": 177.44
+      }
+    ]
+  },
+  "honest_55nm_die_sizing": {
+    "retired_legacy_estimate": {
+      "legacy_die_mm": "3.40 x 3.40 mm (11.56 mm^2)",
+      "legacy_free_stdcell_core_mm2": 4.9,
+      "legacy_claimed_stdcell_mm2": 2.7006,
+      "legacy_claimed_util_pct": 55.1,
+      "retirement_reason": "Legacy 2.7006 mm^2 estimate only measured 9 small blocks (1.2506 mm^2) + an unmeasured 1.45 mm^2 placeholder. Real full-core bound 55nm netlist synthesis of w4_chimera_mpu_top (USE_ICS55_HARD_SRAM=1, ENABLE_TILE_L0=1, sync SRAMs cut without double-counting) measures 20.2114 mm^2 (14035.68 kGE) of real standard cells \u2014 4.12x larger than the legacy 4.90 mm^2 free stdcell core (412.5% impossible utilization!)."
+    },
+    "sram_inventory_mm2": {
+      "bound_core_116_macros_bare_mm2": 1.8406,
+      "fe_lbuf_20_1rw_macros_bare_mm2": 0.3549,
+      "predictor_28_1rw_macros_bare_mm2": 0.4296,
+      "chimera_parsevm_4_1rw_macros_bare_mm2": 0.1329,
+      "l2_stlb_4_macros_bare_mm2": 0.0418,
+      "moxor_l2_16_macros_bare_mm2": 0.4329,
+      "total_188_macros_bare_mm2": 3.2327,
+      "halo_and_routing_channel_multiplier": 1.45,
+      "total_sram_footprint_with_halos_mm2": 4.6874
+    },
+    "io_pad_ring": {
+      "library": "IC055L_GPIO3P3V_CDG_6M + IC055L_PAD_1P6M_5IM_T4M2",
+      "total_io_cells": 164,
+      "margin_per_side_um": 180.0
+    },
+    "recommended_baseline": "util_60pct",
+    "scenarios": {
+      "util_55pct": {
+        "target_stdcell_util_pct": 55,
+        "required_stdcell_core_mm2": 36.748,
+        "sram_footprint_with_halos_mm2": 4.6874,
+        "required_total_core_mm2": 41.4354,
+        "die_w_mm": 6.8,
+        "die_h_mm": 6.8,
+        "die_area_mm2": 46.24,
+        "core_w_mm": 6.44,
+        "core_h_mm": 6.44,
+        "core_area_mm2": 41.4736,
+        "free_stdcell_core_mm2": 36.7862,
+        "resulting_stdcell_util_pct": 54.94,
+        "io_pad_ring_area_mm2": 4.7664
+      },
+      "util_60pct": {
+        "target_stdcell_util_pct": 60,
+        "required_stdcell_core_mm2": 33.6856,
+        "sram_footprint_with_halos_mm2": 4.6874,
+        "required_total_core_mm2": 38.373,
+        "die_w_mm": 6.6,
+        "die_h_mm": 6.6,
+        "die_area_mm2": 43.56,
+        "core_w_mm": 6.24,
+        "core_h_mm": 6.24,
+        "core_area_mm2": 38.9376,
+        "free_stdcell_core_mm2": 34.2502,
+        "resulting_stdcell_util_pct": 59.01,
+        "io_pad_ring_area_mm2": 4.6224
+      },
+      "util_65pct": {
+        "target_stdcell_util_pct": 65,
+        "required_stdcell_core_mm2": 31.0944,
+        "sram_footprint_with_halos_mm2": 4.6874,
+        "required_total_core_mm2": 35.7818,
+        "die_w_mm": 6.35,
+        "die_h_mm": 6.35,
+        "die_area_mm2": 40.3225,
+        "core_w_mm": 5.99,
+        "core_h_mm": 5.99,
+        "core_area_mm2": 35.8801,
+        "free_stdcell_core_mm2": 31.1927,
+        "resulting_stdcell_util_pct": 64.8,
+        "io_pad_ring_area_mm2": 4.4424
+      }
+    },
+    "future_area_reduction_opportunities": [
+      "Chimera v2.5 `i_uop_cache` (~1.81 mm^2, 124.7k FFs) + `i_duc` (~0.80 mm^2, 51.7k FFs) SRAM cut (-2.2 mm^2)",
+      "2x 64-entry `mosaic_tlb` (~1.13 mm^2, 25.8k FFs) split to 16-entry L1-TLB + 4-macro SRAM L2-STLB (-0.85 mm^2)",
+      "Non-flattened `u_core` self glue/decode/LQ/IQ/dispatch optimization (-3 to -5 mm^2)"
+    ]
+  },
+  "artifacts": {
+    "synth_netlist_local": "build/ics55_pnr/prod_core_synth/w4_chimera_mpu_top_ics55_synth.v",
+    "synth_netlist_sha256": "16f200502ef95a6f2ab441553240baaa3c957dba04d29a05e78e490f198b8273",
+    "yosys_log_gz": "products/w4_chimera_mpu/pnr/icsprout55_w4_prod/prod_core_yosys_synth.log.xz"
+  }
+}

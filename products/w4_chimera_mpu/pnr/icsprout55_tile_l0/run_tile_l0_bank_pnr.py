@@ -50,18 +50,22 @@ EXPECTED_MACROS = 4
 
 HOST_SC_LIB_TT = ICS55_PDK / "IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_tt_v1p2_25c_basic_nldm.lib"
 HOST_SC_LIB_SS = ICS55_PDK / "IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_ss_v1p08_125c_basic_nldm.lib"
+HOST_SC_LIB_FF = ICS55_PDK / "IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_ff_v1p32_-40c_basic_nldm.lib"
 HOST_SRAM_BASE = ICS55_SRAM / MACRO_NAME / MACRO_NAME
 HOST_SRAM_LIB_TT = HOST_SRAM_BASE / "lib" / f"{MACRO_NAME}_tt1p2v25cctyp.lib"
 HOST_SRAM_LIB_SS = HOST_SRAM_BASE / "lib" / f"{MACRO_NAME}_ss1p08v125ccmax.lib"
+HOST_SRAM_LIB_FF = HOST_SRAM_BASE / "lib" / f"{MACRO_NAME}_ff1p32vm40ccmin.lib"
 HOST_SRAM_LEF = HOST_SRAM_BASE / "lef" / f"{MACRO_NAME}.lef"
 
 C_TECH_LEF = "/pdk/icsprout55-pdk/prtech/techLEF/N551P6M_ecos.lef"
 C_SC_LEF = "/pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/lef/ICsprout55_9TSVT_basic.lef"
 C_SC_LIB_TT = "/pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_tt_v1p2_25c_basic_nldm.lib"
 C_SC_LIB_SS = "/pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_ss_v1p08_125c_basic_nldm.lib"
+C_SC_LIB_FF = "/pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_ff_v1p32_-40c_basic_nldm.lib"
 C_SRAM_LEF = f"/pdk/ics55_ecos_sram/macros/{MACRO_NAME}/{MACRO_NAME}/lef/{MACRO_NAME}.lef"
 C_SRAM_LIB_TT = f"/pdk/ics55_ecos_sram/macros/{MACRO_NAME}/{MACRO_NAME}/lib/{MACRO_NAME}_tt1p2v25cctyp.lib"
 C_SRAM_LIB_SS = f"/pdk/ics55_ecos_sram/macros/{MACRO_NAME}/{MACRO_NAME}/lib/{MACRO_NAME}_ss1p08v125ccmax.lib"
+C_SRAM_LIB_FF = f"/pdk/ics55_ecos_sram/macros/{MACRO_NAME}/{MACRO_NAME}/lib/{MACRO_NAME}_ff1p32vm40ccmin.lib"
 
 ICS55_RC_ONLY_TCL = """
 # Estimated wire/layer RC directly from N551P6M_ecos.lef (nominal, NOT signoff RCX)
@@ -183,7 +187,7 @@ def run_yosys_bank_synth(work_dir: Path, abc_d_ps: int = 1200, reuse_synth: bool
 
     ys = f"""read_liberty -lib {yosys_lib}
 read_liberty -lib {HOST_SRAM_LIB_TT}
-read_slang --std 1800-2017 --single-unit --unroll-limit=65536 -Irtl/core \\
+read_slang --std 1800-2017 --single-unit --unroll-limit=65536 -DSYNTHESIS -Irtl/core \\
   -GBANK_W=2 -GBANK_ID=0 -GBANK_SETS=16 -GWAYS=4 -GLINES_PER_PAGE=4 \\
   -GSYNC_DATA_RD=1 -GUSE_ICS55_HARD_SRAM=1 \\
   --top mosaic_tile_l0_bank \\
@@ -381,8 +385,12 @@ def build_pnr_tcl(
 read_lef {C_TECH_LEF}
 read_lef {C_SC_LEF}
 read_lef {C_SRAM_LEF}
-read_liberty {C_SC_LIB_TT}
-read_liberty {C_SRAM_LIB_TT}
+read_liberty {C_SC_LIB_SS}
+read_liberty {C_SRAM_LIB_SS}
+read_liberty {C_SC_LIB_FF}
+read_liberty {C_SRAM_LIB_FF}
+define_scene ss -liberty [list {C_SC_LIB_SS} {C_SRAM_LIB_SS}]
+define_scene ff -liberty [list {C_SC_LIB_FF} {C_SRAM_LIB_FF}]
 read_verilog /work/mosaic_tile_l0_bank_synth.v
 link_design mosaic_tile_l0_bank
 read_sdc /work/mosaic_tile_l0_bank.sdc
@@ -437,10 +445,10 @@ set_propagated_clock [all_clocks]
 repair_clock_nets
 detailed_placement
 
-puts "=== STAGE: POST_CTS_REPAIR ==="
+puts "=== STAGE: MULTI_CORNER_POST_CTS_REPAIR ==="
 estimate_parasitics -placement
-repair_timing -setup -setup_margin 0.080
-repair_timing -hold  -hold_margin  0.080 -allow_setup_violations
+repair_timing -setup -setup_margin 0.100 -effort low -skip_gate_cloning -skip_last_gasp -repair_tns 25 -max_passes 2 -max_iterations 500 -max_buffer_percent 25
+repair_timing -hold  -hold_margin  0.080 -allow_setup_violations -max_passes 3 -max_iterations 800 -max_buffer_percent 30
 detailed_placement
 
 puts "=== STAGE: GLOBAL_ROUTE ==="
@@ -454,9 +462,8 @@ set_global_routing_layer_adjustment T4M2 0.05
 global_route -congestion_iterations 25 -allow_congestion -verbose
 estimate_parasitics -global_routing
 
-# Post-GRT convergence loop: repair post-route slew/cap detours BEFORE setup/hold
-# so weak X0P5 drivers on long around-macro routes cannot degrade WNS after re-GRT.
-for {{set grt_it 1}} {{$grt_it <= 3}} {{incr grt_it}} {{
+# Post-GRT multi-corner convergence loop (SS setup + SS/FF hold closure!)
+for {{set grt_it 1}} {{$grt_it <= 2}} {{incr grt_it}} {{
   set cur_wns  [sta::worst_slack -max]
   set cur_hwns [sta::worst_slack -min]
   puts [format "POST_GRT_CHECK iter=%d setup_wns=%.3f hold_wns=%.3f" $grt_it $cur_wns $cur_hwns]
@@ -464,11 +471,11 @@ for {{set grt_it 1}} {{$grt_it <= 3}} {{incr grt_it}} {{
     break
   }}
   repair_design -slew_margin 15 -cap_margin 15
-  if {{[sta::worst_slack -max] < 0.120}} {{
-    repair_timing -setup -setup_margin 0.150
+  if {{[sta::worst_slack -max] < 0.100}} {{
+    repair_timing -setup -setup_margin 0.100 -effort low -skip_gate_cloning -skip_last_gasp -repair_tns 25 -max_passes 2 -max_iterations 400 -max_buffer_percent 25
   }}
   if {{[sta::worst_slack -min] < 0.060}} {{
-    repair_timing -hold -hold_margin 0.080
+    repair_timing -hold -hold_margin 0.080 -allow_setup_violations -max_passes 3 -max_iterations 800 -max_buffer_percent 30
   }}
   detailed_placement
   global_route -congestion_iterations 25 -allow_congestion
@@ -524,27 +531,6 @@ write_verilog /tmp/out/mosaic_tile_l0_bank_post_route.v
 
 estimate_parasitics -global_routing
 
-set fp [open /tmp/out/timing_setup_tt.rpt w]
-with_output_to_variable rpt_max {{report_checks -path_delay max -group_path_count 5 -fields {{slew cap input_pins fanout}} -digits 3}}
-puts $fp $rpt_max
-puts $fp "\n=== REG2REG MAX (TT) ==="
-with_output_to_variable rpt_r2r_max {{report_checks -from [all_registers] -to [all_registers] -path_delay max -fields {{slew cap input_pins fanout}} -digits 3}}
-puts $fp $rpt_r2r_max
-close $fp
-
-set fp [open /tmp/out/timing_hold_tt.rpt w]
-with_output_to_variable rpt_min {{report_checks -path_delay min -group_path_count 5 -digits 3}}
-puts $fp $rpt_min
-puts $fp "\n=== REG2REG MIN (TT HOLD) ==="
-with_output_to_variable rpt_r2r_min {{report_checks -from [all_registers] -to [all_registers] -path_delay min -digits 3}}
-puts $fp $rpt_r2r_min
-close $fp
-
-set fp [open /tmp/out/clock_skew_tt.rpt w]
-with_output_to_variable rpt_skew {{report_clock_skew}}
-puts $fp $rpt_skew
-close $fp
-
 set fp [open /tmp/out/area.rpt w]
 with_output_to_variable rpt_area {{report_design_area}}
 puts $fp $rpt_area
@@ -554,25 +540,30 @@ set nnets [llength [$block getNets]]
 puts $fp [format "Die: %.2f x %.2f um (%.4f mm^2)  Instances: %d  FFs: %d  Nets: %d" {die_w} {die_h} [expr {{{die_w}*{die_h}/1e6}}] $ninst $nff $nnets]
 close $fp
 
-set fp [open /tmp/out/power_tt.rpt w]
-with_output_to_variable rpt_pwr {{report_power}}
-puts $fp $rpt_pwr
-close $fp
-
-set setup_wns [sta::worst_slack -max]
-set setup_tns [sta::total_negative_slack -max]
-set hold_wns  [sta::worst_slack -min]
-set hold_tns  [sta::total_negative_slack -min]
-
-puts [format "ICS55_SUMMARY design=mosaic_tile_l0_bank|ninst=%d|nff=%d|nnets=%d|die_um2=%.1f|setup_wns=%.3f|setup_tns=%.3f|hold_wns=%.3f|hold_tns=%.3f" \\
-  $ninst $nff $nnets [expr {{{die_w}*{die_h}}}] $setup_wns $setup_tns $hold_wns $hold_tns]
+puts [format "ICS55_SUMMARY design=mosaic_tile_l0_bank|ninst=%d|nff=%d|nnets=%d|die_um2=%.1f" \\
+  $ninst $nff $nnets [expr {{{die_w}*{die_h}}}]]
 """
 
 
-def build_ss_sta_tcl() -> str:
-    return f"""puts "=== STAGE: SS_1P08V_125C_STA ==="
-read_liberty {C_SC_LIB_SS}
-read_liberty {C_SRAM_LIB_SS}
+def build_single_corner_sta_tcl(corner: str, sc_lib: str, sram_lib: str) -> str:
+    tag = corner.lower()
+    upper = corner.upper()
+    extra_tt = ""
+    if tag == "tt":
+        extra_tt = """
+set fp [open /tmp/out/clock_skew_tt.rpt w]
+with_output_to_variable rpt_skew {report_clock_skew}
+puts $fp $rpt_skew
+close $fp
+
+set fp [open /tmp/out/power_tt.rpt w]
+with_output_to_variable rpt_pwr {report_power}
+puts $fp $rpt_pwr
+close $fp
+"""
+    return f"""puts "=== STAGE: {upper}_STA ==="
+read_liberty {sc_lib}
+read_liberty {sram_lib}
 read_db /tmp/out/mosaic_tile_l0_bank.odb
 read_sdc /work/mosaic_tile_l0_bank.sdc
 {ICS55_RC_ONLY_TCL}
@@ -583,27 +574,32 @@ if {{[file exists /tmp/out/mosaic_tile_l0_bank.guide]}} {{
 if {{[catch {{estimate_parasitics -global_routing}}]}} {{
   estimate_parasitics -placement
 }}
-set fp [open /tmp/out/timing_setup_ss.rpt w]
-with_output_to_variable rpt_ss_max {{report_checks -path_delay max -group_path_count 5 -fields {{slew cap input_pins fanout}} -digits 3}}
-puts $fp $rpt_ss_max
-puts $fp "\n=== REG2REG MAX (SS) ==="
-with_output_to_variable rpt_ss_r2r_max {{report_checks -from [all_registers] -to [all_registers] -path_delay max -fields {{slew cap input_pins fanout}} -digits 3}}
-puts $fp $rpt_ss_r2r_max
+set fp [open /tmp/out/timing_setup_{tag}.rpt w]
+with_output_to_variable r_max {{report_checks -path_delay max -group_path_count 5 -fields {{slew cap input_pins fanout}} -digits 3}}
+puts $fp $r_max
+puts $fp "\\n=== REG2REG MAX ({upper}) ==="
+with_output_to_variable r_r2r_max {{report_checks -from [all_registers] -to [all_registers] -path_delay max -fields {{slew cap input_pins fanout}} -digits 3}}
+puts $fp $r_r2r_max
 close $fp
 
-set fp [open /tmp/out/timing_hold_ss.rpt w]
-with_output_to_variable rpt_ss_min {{report_checks -path_delay min -group_path_count 5 -digits 3}}
-puts $fp $rpt_ss_min
-puts $fp "\n=== REG2REG MIN (SS HOLD) ==="
-with_output_to_variable rpt_ss_r2r_min {{report_checks -from [all_registers] -to [all_registers] -path_delay min -digits 3}}
-puts $fp $rpt_ss_r2r_min
+set fp [open /tmp/out/timing_hold_{tag}.rpt w]
+with_output_to_variable r_min {{report_checks -path_delay min -group_path_count 5 -digits 3}}
+puts $fp $r_min
+puts $fp "\\n=== REG2REG MIN ({upper} HOLD) ==="
+with_output_to_variable r_r2r_min {{report_checks -from [all_registers] -to [all_registers] -path_delay min -digits 3}}
+puts $fp $r_r2r_min
 close $fp
-
-set ss_setup_wns [sta::worst_slack -max]
-set ss_setup_tns [sta::total_negative_slack -max]
-set ss_hold_wns  [sta::worst_slack -min]
-puts [format "ICS55_SS_SUMMARY ss_setup_wns=%.3f|ss_setup_tns=%.3f|ss_hold_wns=%.3f" $ss_setup_wns $ss_setup_tns $ss_hold_wns]
+{extra_tt}
+set swns [sta::worst_slack -max]
+set stns [sta::total_negative_slack -max]
+set hwns [sta::worst_slack -min]
+set htns [sta::total_negative_slack -min]
+puts [format "ICS55_{upper}_SUMMARY {tag}_setup_wns=%.3f|{tag}_setup_tns=%.3f|{tag}_hold_wns=%.3f|{tag}_hold_tns=%.3f" $swns $stns $hwns $htns]
 """
+
+
+def build_ss_sta_tcl() -> str:
+    return build_single_corner_sta_tcl("ss", C_SC_LIB_SS, C_SRAM_LIB_SS)
 
 
 def run_openroad_container(
@@ -615,14 +611,18 @@ def run_openroad_container(
     timeout_s: int = 2400,
 ) -> tuple[int, str]:
     (work_dir / "pnr.tcl").write_text(tcl_text)
+    (work_dir / "sta_tt.tcl").write_text(build_single_corner_sta_tcl("tt", C_SC_LIB_TT, C_SRAM_LIB_TT))
     (work_dir / "sta_ss.tcl").write_text(ss_tcl_text)
+    (work_dir / "sta_ff.tcl").write_text(build_single_corner_sta_tcl("ff", C_SC_LIB_FF, C_SRAM_LIB_FF))
 
     container_cmd = """set -o pipefail
 mkdir -p /tmp/out
 /OpenROAD-flow-scripts/tools/install/OpenROAD/bin/openroad -exit /work/pnr.tcl > /tmp/out/openroad.log 2>&1
 RC=$?
 if [ $RC -eq 0 ] && [ -f /tmp/out/mosaic_tile_l0_bank.odb ]; then
+  /OpenROAD-flow-scripts/tools/install/OpenROAD/bin/openroad -exit /work/sta_tt.tcl >> /tmp/out/openroad.log 2>&1 || true
   /OpenROAD-flow-scripts/tools/install/OpenROAD/bin/openroad -exit /work/sta_ss.tcl >> /tmp/out/openroad.log 2>&1 || true
+  /OpenROAD-flow-scripts/tools/install/OpenROAD/bin/openroad -exit /work/sta_ff.tcl >> /tmp/out/openroad.log 2>&1 || true
 fi
 rm -f /tmp/out/mosaic_tile_l0_bank.guide
 if [ -f /tmp/out/mosaic_tile_l0_bank.def ]; then gzip -9 -f /tmp/out/mosaic_tile_l0_bank.def; fi
@@ -688,7 +688,7 @@ exit $RC
 
 def parse_openroad_metrics(log_txt: str, drc_path: Path, period_ns: float) -> dict:
     summary: dict[str, str] = {}
-    for prefix in ("ICS55_SUMMARY ", "ICS55_SS_SUMMARY "):
+    for prefix in ("ICS55_SUMMARY ", "ICS55_TT_SUMMARY ", "ICS55_SS_SUMMARY ", "ICS55_FF_SUMMARY "):
         for line in log_txt.splitlines():
             if line.startswith(prefix):
                 for tok in line[len(prefix):].split("|"):
@@ -700,16 +700,21 @@ def parse_openroad_metrics(log_txt: str, drc_path: Path, period_ns: float) -> di
     via_matches = re.findall(r"Total number of vias\s*=\s*(\d+)", log_txt)
     grt_ovf = re.findall(r"Total\s+\d+\s+\d+\s+([0-9.]+%)\s+\d+\s*/\s*\d+\s*/\s*(\d+)", log_txt)
 
-    setup_wns = float(summary["setup_wns"]) if "setup_wns" in summary else None
-    setup_tns = float(summary["setup_tns"]) if "setup_tns" in summary else None
-    hold_wns = float(summary["hold_wns"]) if "hold_wns" in summary else None
-    hold_tns = float(summary["hold_tns"]) if "hold_tns" in summary else None
+    setup_wns = float(summary["tt_setup_wns"]) if "tt_setup_wns" in summary else (float(summary["setup_wns"]) if "setup_wns" in summary else None)
+    setup_tns = float(summary["tt_setup_tns"]) if "tt_setup_tns" in summary else (float(summary["setup_tns"]) if "setup_tns" in summary else None)
+    hold_wns = float(summary["tt_hold_wns"]) if "tt_hold_wns" in summary else (float(summary["hold_wns"]) if "hold_wns" in summary else None)
+    hold_tns = float(summary["tt_hold_tns"]) if "tt_hold_tns" in summary else (float(summary["hold_tns"]) if "hold_tns" in summary else None)
     ss_wns = float(summary["ss_setup_wns"]) if "ss_setup_wns" in summary else None
     ss_tns = float(summary["ss_setup_tns"]) if "ss_setup_tns" in summary else None
     ss_hold = float(summary["ss_hold_wns"]) if "ss_hold_wns" in summary else None
+    ss_hold_tns = float(summary["ss_hold_tns"]) if "ss_hold_tns" in summary else None
+    ff_wns = float(summary["ff_setup_wns"]) if "ff_setup_wns" in summary else None
+    ff_hold = float(summary["ff_hold_wns"]) if "ff_hold_wns" in summary else None
+    ff_hold_tns = float(summary["ff_hold_tns"]) if "ff_hold_tns" in summary else None
 
     fmax_tt = round(1000.0 / (period_ns - setup_wns), 2) if setup_wns is not None and (period_ns - setup_wns) > 0 else None
     fmax_ss = round(1000.0 / (period_ns - ss_wns), 2) if ss_wns is not None and (period_ns - ss_wns) > 0 else None
+    fmax_ff = round(1000.0 / (period_ns - ff_wns), 2) if ff_wns is not None and (period_ns - ff_wns) > 0 else None
 
     return {
         "period_ns": period_ns,
@@ -730,8 +735,13 @@ def parse_openroad_metrics(log_txt: str, drc_path: Path, period_ns: float) -> di
         "setup_wns_ss_ns": ss_wns,
         "setup_tns_ss_ns": ss_tns,
         "hold_wns_ss_ns": ss_hold,
+        "hold_tns_ss_ns": ss_hold_tns,
         "fmax_ss_mhz": fmax_ss,
-        "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
+        "setup_wns_ff_ns": ff_wns,
+        "hold_wns_ff_ns": ff_hold,
+        "hold_tns_ff_ns": ff_hold_tns,
+        "fmax_ff_mhz": fmax_ff,
+        "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT foundry-calibrated signoff RCX)",
     }
 
 
@@ -1034,20 +1044,21 @@ def main() -> int:
     if len(macro_list) != EXPECTED_MACROS:
         raise RuntimeError(f"Expected {EXPECTED_MACROS} {MACRO_NAME} instances in netlist, got {len(macro_list)}")
 
-    # Symmetric SC9T_site-aligned (0.2 x 1.8 um) floorplan:
-    # Die: 720.0 x 576.0 um (0.4147 mm^2), Core: 20.0..700.0 x 21.6..554.4 um
-    # Bottom back-to-back pair: slice 0 (R0, pins down -> 36.0 um bottom channel),
-    #                           slice 1 (MX, pins up   -> 296.7 um central stdcell core)
-    # Top back-to-back pair:    slice 2 (R0, pins down -> 296.7 um central stdcell core),
-    #                           slice 3 (MX, pins up   -> 37.5 um top channel)
-    # Back-to-back gap = 12.265 um (> 2 x 5.4 um halo); wide side channels = 56.0 / 56.37 um (0 GRT overflow).
-    die_w, die_h = 720.0, 576.0
-    core_box = (20.0, 21.6, 700.0, 554.4)
+    # Symmetric SC9T_site-aligned (0.2 x 1.8 um) floorplan sized with clean
+    # routing headroom for multi-corner (SS setup + FF/SS hold) buffer insertion:
+    # Die: 840.0 x 720.0 um (0.6048 mm^2), Core: 20.0..820.0 x 21.6..698.4 um
+    # Bottom back-to-back pair: slice 0 (R0, pins down -> 43.2 um bottom channel),
+    #                           slice 1 (MX, pins up   -> 426.3 um central stdcell core)
+    # Top back-to-back pair:    slice 2 (R0, pins down -> 426.3 um central stdcell core),
+    #                           slice 3 (MX, pins up   -> 44.7 um top channel)
+    # Back-to-back gap = 12.265 um (> 2 x 5.4 um halo); wide side channels = 116.0 / 116.37 um.
+    die_w, die_h = 840.0, 720.0
+    core_box = (20.0, 21.6, 820.0, 698.4)
     placements = [
-        (76.0,  57.6, "R0"),
-        (76.0, 104.4, "MX"),
-        (76.0, 435.6, "R0"),
-        (76.0, 482.4, "MX"),
+        (136.0,  64.8, "R0"),
+        (136.0, 111.6, "MX"),
+        (136.0, 572.4, "R0"),
+        (136.0, 619.2, "MX"),
     ]
 
     sdc_txt = build_sdc_text(args.period)
@@ -1148,6 +1159,7 @@ def main() -> int:
     print(f"  DRC         : {metrics['drc_violations']}")
     print(f"  TT Timing   : Setup WNS={metrics['setup_wns_tt_ns']} ns, TNS={metrics['setup_tns_tt_ns']} ns, Hold WNS={metrics['hold_wns_tt_ns']} ns (Fmax TT={metrics['fmax_tt_mhz']} MHz)")
     print(f"  SS Timing   : Setup WNS={metrics['setup_wns_ss_ns']} ns, Hold WNS={metrics['hold_wns_ss_ns']} ns (Fmax SS={metrics['fmax_ss_mhz']} MHz)")
+    print(f"  FF Timing   : Setup WNS={metrics['setup_wns_ff_ns']} ns, Hold WNS={metrics['hold_wns_ff_ns']} ns (Fmax FF={metrics['fmax_ff_mhz']} MHz)")
     print(f"  Routing     : WL={metrics['wirelength_um']} um, Vias={metrics['vias']}, GRT={metrics['grt_final_usage_overflow']}")
     print(f"  Macros 3-way: net={signoff['evidence_1_netlist_counts']} yosys={signoff['evidence_2_yosys_log_counts']} db={signoff['evidence_3_openroad_db_counts']} def={signoff['evidence_3_def_counts']}")
     print(f"  PDN/Overlaps: pdn={signoff['all_macros_pdn_connected']} {signoff['pdn_specialnets']} overlaps={signoff['overlap_pairs']}")

@@ -305,7 +305,12 @@ module mosaic_core #(
     // Phase 2 FPGA/55nm SRAM Cut: optional 1-cycle synchronous 1RW predictor SRAM
     // path (default 0 preserves 100% bit-exact p0..p3 & W4_STD combinational BPU;
     // W4_STD_PROD sets 1 with zero-bubble F0 pre-query & RMW-safe update gating).
-    parameter bit          SYNC_PRED_SRAM          = 1'b0
+    parameter bit          SYNC_PRED_SRAM          = 1'b0,
+    // Track R3: standalone 16 KiB 4-bank Tile-L0 enable (default = GENERATE_UNCONV
+    // preserves 100% bit-exact p0..p3/W4_STD/W4_130NM; W4_STD_PROD sets 1) and
+    // optional ICsprout55 v2 (55nm) hard-SRAM macro binding across L1I/L1D/Tile-L0.
+    parameter bit          ENABLE_TILE_L0          = GENERATE_UNCONV,
+    parameter bit          USE_ICS55_HARD_SRAM     = 1'b0
 ) (
     input  logic                        clk,
     input  logic                        rst,
@@ -6978,9 +6983,10 @@ module mosaic_core #(
       .MSHR_ENTRIES  (CORE_MSHR_ENTRIES),
       .ADDR_WIDTH    (64),
       .CPU_DATA_WIDTH(64),
-      .ID_W          (CORE_REQ_ID_W),
-      .EPOCH_W       (CORE_EPOCH_W),
-      .L1_REG_DOUT_EN(L1_REG_DOUT_EN)
+      .ID_W               (CORE_REQ_ID_W),
+      .EPOCH_W            (CORE_EPOCH_W),
+      .L1_REG_DOUT_EN     (L1_REG_DOUT_EN),
+      .USE_ICS55_HARD_SRAM(USE_ICS55_HARD_SRAM)
   ) u_icache_path (
       .clk             (clk),
       .rst             (rst),
@@ -20421,9 +20427,10 @@ module mosaic_core #(
       .MAX_OUTSTANDING(CORE_DC_MAX_OUT),
       .EPOCH_W       (1),
       .NB_L1D_EN     (CORE_L1D_NB_EN),
-      .DUAL_BANK_EN  (CORE_L1D_DUAL_BANK),
-      .PIPE_BRIDGE_EN(CORE_L1D_NB_EN),
-      .L1_REG_DOUT_EN(L1_REG_DOUT_EN)
+      .DUAL_BANK_EN       (CORE_L1D_DUAL_BANK),
+      .PIPE_BRIDGE_EN     (CORE_L1D_NB_EN),
+      .L1_REG_DOUT_EN     (L1_REG_DOUT_EN),
+      .USE_ICS55_HARD_SRAM(USE_ICS55_HARD_SRAM)
   ) u_dcache_path (
       .clk             (clk),
       .rst             (rst),
@@ -28314,12 +28321,13 @@ module mosaic_core #(
   /* verilator lint_on UNUSEDSIGNAL */
 
   mosaic_tile_l0 #(
-      .SETS          (CORE_L0_SETS),
-      .WAYS          (CORE_L0_WAYS),
-      .LINES_PER_PAGE(CORE_L0_LPP),
-      .BANKED_EN     (CORE_L0_WAVE11B),
-      .SYNC_DATA_RD  (CORE_L0_WAVE11B),
-      .NUM_BANKS     (CORE_L0_BANKS)
+      .SETS               (CORE_L0_SETS),
+      .WAYS               (CORE_L0_WAYS),
+      .LINES_PER_PAGE     (CORE_L0_LPP),
+      .BANKED_EN          (CORE_L0_WAVE11B),
+      .SYNC_DATA_RD       (CORE_L0_WAVE11B),
+      .NUM_BANKS          (CORE_L0_BANKS),
+      .USE_ICS55_HARD_SRAM(USE_ICS55_HARD_SRAM)
   ) u_uc_tile_l0 (
       .clk_i               (clk),
       .rst_i               (rst),
@@ -29307,8 +29315,9 @@ module mosaic_core #(
   assign o_unconv_bctrl_mode = unconv_bctrl_en_i ? (uc_bctrl_mode_w | {2'd0, (uc_bctrl_vec_quota_w == 4'hF)}) : 3'd0;
 
     end else begin : g_no_unconv
-      // Wave 19B: Compile-time pruned unconventional subsystems (GENERATE_UNCONV == 0).
-      // Tie all unconventional outputs and cross-section hooks cleanly to 0.
+      // Wave 19B / Track R3: Compile-time pruned unconventional subsystems
+      // (`GENERATE_UNCONV == 0`), with optional standalone 16 KiB 4-bank Tile-L0
+      // (`ENABLE_TILE_L0 == 1`, default on W4_STD_PROD matching SKU spec).
       assign uc_b2_en_c                = 1'b0;
       assign uc_bctrl_stop_admit       = 1'b0;
       assign uc_fus_any_live_c         = 1'b0;
@@ -29324,19 +29333,7 @@ module mosaic_core #(
       assign uc_imc_bus_active_q       = 1'b0;
       assign uc_imc_bus_inflight_q     = 1'b0;
       assign uc_imc_bus_dirty_q        = 1'b0;
-      assign uc_l0_fast_fire_c         = 1'b0;
-      assign uc_l0_fast2_fire_c        = 1'b0;
-      assign uc_l0_tok_direct0_c       = 1'b0;
-      assign uc_l0_tok_direct1_c       = 1'b0;
-      assign uc_l0_req2_data_w         = 64'd0;
       assign uc_tok_val_data_w         = 64'd0;
-      assign uc_l0_src_data_c          = 64'd0;
-      assign uc_l0_rsp_valid_q         = 1'b0;
-      assign uc_l0_rsp2_valid_q        = 1'b0;
-      assign uc_l0_rsp_q               = '0;
-      assign uc_l0_rsp2_q              = '0;
-      assign uc_l0_rsp_eff_c           = '0;
-      assign uc_l0_rsp2_eff_c          = '0;
       assign uc_vrep_cand_c            = 1'b0;
       assign uc_vrep_fb_pulse_q        = 1'b0;
       assign uc_vrep_done_q            = 1'b0;
@@ -29361,11 +29358,748 @@ module mosaic_core #(
       assign o_unconv_mpp_drop_cnt     = 32'd0;
       assign o_unconv_tok_val_hit_cnt  = 32'd0;
       assign o_unconv_tok_fallback_cnt = 32'd0;
-      assign o_unconv_l0_hit_cnt       = 32'd0;
-      assign o_unconv_l0_inv_cnt       = 32'd0;
       assign o_unconv_shadow_pf_cnt    = 32'd0;
       assign o_unconv_vrep_comp_cnt    = 32'd0;
       assign o_unconv_bctrl_mode       = 3'd0;
+
+      if (ENABLE_TILE_L0) begin : g_tile_l0
+        localparam int unsigned L0_SETS  = CORE_L0_WAVE11B ? 64 : ((CORE_DECODE_W >= 2) ? 32 : 16);
+        localparam int unsigned L0_WAYS  = 4;
+        localparam int unsigned L0_LPP   = CORE_L0_WAVE11B ? 32 : 16;
+        localparam int unsigned L0_BANKS = CORE_L0_WAVE11B ? 4  : 2;
+
+        logic        l0_en_c, l0_en_q, l0_en_fall_c;
+        logic [15:0] l0_perm_gen_q, l0_ver_q, l0_inst_gen_q, l0_owner_gen_q;
+        logic        l0_wrap_flush_c, l0_spec_wrong_path_c;
+
+        assign l0_en_c              = cache_en_i;
+        assign l0_en_fall_c         = l0_en_q && !l0_en_c;
+        assign l0_wrap_flush_c      = (l0_ver_q >= 16'hFFFE) ||
+                                      (l0_inst_gen_q >= 16'hFFFE) ||
+                                      (l0_owner_gen_q >= 16'hFFFE) ||
+                                      (l0_perm_gen_q >= 16'hFFFE);
+        assign l0_spec_wrong_path_c = trap_decision || br_rec_fire_c ||
+                                      (redirect_valid && (fe_bpu_en_i || arb_sys_redirect));
+
+        always_ff @(posedge clk) begin : ff_l0_gens
+          if (rst) begin
+            l0_en_q        <= 1'b0;
+            l0_perm_gen_q  <= 16'd1;
+            l0_ver_q       <= 16'd1;
+            l0_inst_gen_q  <= 16'd1;
+            l0_owner_gen_q <= 16'd1;
+          end else begin
+            l0_en_q <= l0_en_c;
+            if (l0_wrap_flush_c) begin
+              l0_perm_gen_q  <= 16'd1;
+              l0_ver_q       <= 16'd1;
+              l0_inst_gen_q  <= 16'd1;
+              l0_owner_gen_q <= 16'd1;
+            end else begin
+              if (tlb_satp_write || tlb_sfence_valid || csr_we ||
+                  trap_decision || csr_mret_valid || csr_sret_commit) begin
+                l0_perm_gen_q <= l0_perm_gen_q + 16'd1;
+              end
+              if (loc_fence_valid_c || l0_en_fall_c) begin
+                l0_ver_q <= l0_ver_q + 16'd1;
+              end
+              if (tlb_satp_write || tlb_sfence_valid || trap_decision ||
+                  csr_mret_valid || csr_sret_commit) begin
+                l0_owner_gen_q <= l0_owner_gen_q + 16'd1;
+              end
+              if (loc_fence_valid_c || l0_en_fall_c || tlb_satp_write || tlb_sfence_valid ||
+                  csr_we || trap_decision || csr_mret_valid || csr_sret_commit) begin
+                l0_inst_gen_q <= l0_inst_gen_q + 16'd1;
+              end
+            end
+          end
+        end
+
+        // Exact Store Queue & post-translate Drain FIFO PA overlap checks
+        logic l0_sq_overlap_c, l0_sq_overlap2_c;
+        always_comb begin : comb_l0_sq_overlap
+          logic sq_av_v;
+          logic [CORE_XLEN-1:0] sq_a_v;
+          logic [2:0] sq_sz_v;
+          logic [CORE_IDX_W-1:0] sq_ridx_v;
+          logic sq_older0_v, sq_older1_v;
+          logic [ST_FIFO_PTR_W-1:0] sf_idx_v;
+          l0_sq_overlap_c  = 1'b0;
+          l0_sq_overlap2_c = 1'b0;
+          sq_av_v          = 1'b0;
+          sq_a_v           = {CORE_XLEN{1'b0}};
+          sq_sz_v          = 3'd3;
+          sq_ridx_v        = {CORE_IDX_W{1'b0}};
+          sq_older0_v      = 1'b0;
+          sq_older1_v      = 1'b0;
+          sf_idx_v         = {ST_FIFO_PTR_W{1'b0}};
+          if (sq_count != '0) begin
+            if (xlate_active_c || csr_v || csr_v_xl) begin
+              l0_sq_overlap_c  = 1'b1;
+              l0_sq_overlap2_c = 1'b1;
+            end else begin
+              for (int i = 0; i < CORE_SQ_N; i++) begin
+                if (CORE_SQ_CNT_W'(i) < sq_count) begin
+                  sq_av_v     = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_ADDR_VALID];
+                  sq_a_v      = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_BASE +: CORE_XLEN] +
+                                sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_IMM  +: CORE_XLEN];
+                  sq_sz_v     = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_SIZE +: 3];
+                  sq_ridx_v   = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_ID + CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W];
+                  sq_older0_v = !CORE_BR_EXEC_RECOVER ||
+                                (CoreRobDist(sq_ridx_v, rob_head_index[0]) <
+                                 CoreRobDist(lq_tx_req.id.rob_index, rob_head_index[0]));
+                  sq_older1_v = !CORE_BR_EXEC_RECOVER ||
+                                (CoreRobDist(sq_ridx_v, rob_head_index[0]) <
+                                 CoreRobDist(lq_req2.id.rob_index, rob_head_index[0]));
+                  if (sq_older0_v && (!sq_av_v ||
+                      (CORE_L0_EXACT_SQ
+                       ? pa_byte_overlap(sq_a_v, sq_sz_v, uc_l0_pa_c, lq_tx_req.size)
+                       : ((sq_a_v[63:6] == uc_l0_pa_c[63:6]) ||
+                          ((sq_a_v + 64'd8) >> 6 == {6'd0, uc_l0_pa_c[63:6]}))))) begin
+                    l0_sq_overlap_c = 1'b1;
+                  end
+                  if (sq_older1_v && (!sq_av_v ||
+                      (CORE_L0_EXACT_SQ
+                       ? pa_byte_overlap(sq_a_v, sq_sz_v, uc_l0_pa2_c, lq_req2.size)
+                       : ((sq_a_v[63:6] == uc_l0_pa2_c[63:6]) ||
+                          ((sq_a_v + 64'd8) >> 6 == {6'd0, uc_l0_pa2_c[63:6]}))))) begin
+                    l0_sq_overlap2_c = 1'b1;
+                  end
+                end
+              end
+            end
+          end
+          for (int unsigned k = 0; k < CORE_SQ_N; k++) begin
+            if (CORE_SQ_CNT_W'(k) < st_fifo_cnt_q) begin
+              sf_idx_v = st_fifo_ptr_add(st_fifo_head_q, ST_FIFO_PTR_W'(k));
+              if (CORE_L0_EXACT_SQ
+                  ? pa_byte_overlap(st_fifo_pa[sf_idx_v], st_fifo_size[sf_idx_v],
+                                    uc_l0_pa_c, lq_tx_req.size)
+                  : ((st_fifo_pa[sf_idx_v][63:6] == uc_l0_pa_c[63:6]) ||
+                     ((st_fifo_pa[sf_idx_v] + 64'd8) >> 6 == {6'd0, uc_l0_pa_c[63:6]}))) begin
+                l0_sq_overlap_c = 1'b1;
+              end
+              if (CORE_L0_EXACT_SQ
+                  ? pa_byte_overlap(st_fifo_pa[sf_idx_v], st_fifo_size[sf_idx_v],
+                                    uc_l0_pa2_c, lq_req2.size)
+                  : ((st_fifo_pa[sf_idx_v][63:6] == uc_l0_pa2_c[63:6]) ||
+                     ((st_fifo_pa[sf_idx_v] + 64'd8) >> 6 == {6'd0, uc_l0_pa2_c[63:6]}))) begin
+                l0_sq_overlap2_c = 1'b1;
+              end
+            end
+          end
+        end
+
+        logic l0_fast_cand_c, l0_fast2_cand_c;
+        assign l0_fast2_cand_c = CORE_DUAL_MEM && l0_en_c && !ztso_en_c && !lq2_st_aq_block_c &&
+                                 (!uc_l0_rsp2_valid_q || uc_l0_rsp2_consumed_c) &&
+                                 lq_req2_valid && !dcache_flush &&
+                                 !xlate_active_c && !csr_v && !csr_v_xl &&
+                                 !fe_lbuf_pmp_any_en_c &&
+                                 (!CORE_HAS_PMP || (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_M)) &&
+                                 !h_guest_mem[lq_req2.id.rob_index] &&
+                                 !(sq_inflight &&
+                                   (sq_inflight_cmo_q || sq_inflight_cross_q ||
+                                    (CORE_L0_EXACT_SQ
+                                     ? pa_byte_overlap(sq_inflight_pa_q, sq_inflight_size_q, uc_l0_pa2_c, lq_req2.size)
+                                     : (sq_inflight_pa_q[63:6] == uc_l0_pa2_c[63:6])))) &&
+                                 !l0_sq_overlap2_c &&
+                                 !(sq_drain_valid &&
+                                   (CORE_L0_EXACT_SQ
+                                    ? pa_byte_overlap(sq_drain_pa_c, sq_drain_req.size, uc_l0_pa2_c, lq_req2.size)
+                                    : ((sq_drain_pa_c[63:6] == uc_l0_pa2_c[63:6]) ||
+                                       (((sq_drain_pa_c + 64'd8) >> 6) == {6'd0, uc_l0_pa2_c[63:6]}) ||
+                                       sq_drain_req.size[2]))) &&
+                                 !ser_hold_valid_q && !ser_dev_out_q &&
+                                 !lq_req2.we && !amo_active_c &&
+                                 !(amo_atomic_valid && mosaic_uop_pkg::uop_id_eq(lq_req2.id, amo_atomic_id)) &&
+                                 !lq_req2.is_amo && !lq_req2.is_lr && !lq_req2.is_sc &&
+                                 !lq_req2.aq && !lq_req2.rl && !lq_req2.size[2] &&
+                                 !fp_state_dep_mem[lq_req2.id.rob_index] &&
+                                 uc_l0_nat_aligned2_c &&
+                                 ((uc_l0_pa2_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                                 (((uc_l0_pa2_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) + uc_l0_size2_bytes_c) <= mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                                 mosaic_cfg_pkg::mosaic_pa_cacheable(uc_l0_pa2_c) &&
+                                 mosaic_cfg_pkg::mosaic_pa_normal(uc_l0_pa2_c) &&
+                                 !mosaic_uop_pkg::is_device_addr(uc_l0_pa2_c);
+
+        assign l0_fast_cand_c = l0_en_c && !ztso_en_c && !lq_st_aq_block_c &&
+                                (!uc_l0_rsp_valid_q || uc_l0_rsp_consumed_c) &&
+                                lq_tx_valid && !dcache_flush &&
+                                !(sq_inflight &&
+                                  (xlate_active_c || csr_v || csr_v_xl ||
+                                   sq_inflight_cmo_q || sq_inflight_cross_q ||
+                                   (CORE_L0_EXACT_SQ
+                                    ? pa_byte_overlap(sq_inflight_pa_q, sq_inflight_size_q, uc_l0_pa_c, lq_tx_req.size)
+                                    : (sq_inflight_pa_q[63:6] == uc_l0_pa_c[63:6])))) &&
+                                !l0_sq_overlap_c &&
+                                !(sq_drain_valid &&
+                                  (CORE_L0_EXACT_SQ
+                                   ? pa_byte_overlap(sq_drain_pa_c, sq_drain_req.size, uc_l0_pa_c, lq_tx_req.size)
+                                   : ((sq_drain_pa_c[63:6] == uc_l0_pa_c[63:6]) ||
+                                      (((sq_drain_pa_c + 64'd8) >> 6) == {6'd0, uc_l0_pa_c[63:6]}) ||
+                                      sq_drain_req.size[2]))) &&
+                                !ser_hold_valid_q && !ser_dev_out_q &&
+                                !lq_tx_req.we && !amo_active_c &&
+                                !(amo_atomic_valid && mosaic_uop_pkg::uop_id_eq(lq_tx_req.id, amo_atomic_id)) &&
+                                !lq_tx_req.is_amo && !lq_tx_req.is_lr && !lq_tx_req.is_sc &&
+                                !lq_tx_req.aq && !lq_tx_req.rl && !lq_tx_req.size[2] &&
+                                !(h_load_c || csr_v || csr_v_xl) && (lq_tx_pbmt_c == 2'd0) &&
+                                !fp_state_dep_mem[lq_tx_req.id.rob_index] &&
+                                uc_l0_nat_aligned_c &&
+                                ((uc_l0_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                                (((uc_l0_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) + uc_l0_size_bytes_c) <= mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                                mosaic_cfg_pkg::mosaic_pa_cacheable(uc_l0_pa_c) &&
+                                mosaic_cfg_pkg::mosaic_pa_normal(uc_l0_pa_c) &&
+                                !mosaic_uop_pkg::is_device_addr(uc_l0_pa_c);
+
+        // Registered acceptance + external snoop / store-update invalidations
+        logic        l0_inv_store_q, l0_upd_store_q, l0_inv_amo_q, l0_inv_cmo_q, l0_inv_cross_q;
+        logic        l0_snoop_q, l0_snoop_all_q;
+        logic [63:0] l0_inv_store_pa_q, l0_upd_pa_q, l0_upd_wdata_q, l0_inv_amo_pa_q, l0_inv_cmo_pa_q, l0_snoop_pa_q;
+        logic [7:0]  l0_upd_wstrb_q;
+        logic        l0_sq_unaligned_c, l0_sq_word_cross_c;
+        logic        l0_upd_sq_ram_ok_c, l0_upd_sq_qual_c, l0_upd_sq_ok_c, l0_st_sq_inv_c;
+        logic [7:0]  l0_upd_sq_wstrb_c;
+        logic [63:0] l0_upd_sq_wdata_c;
+
+        assign l0_sq_unaligned_c  = (sq_drain_pa_c[2:0] & ((3'd1 << sq_drain_req.size[1:0]) - 3'd1)) != 3'd0;
+        assign l0_sq_word_cross_c = ({1'b0, sq_drain_pa_c[2:0]} + (4'd1 << sq_drain_req.size[1:0])) > 4'd8;
+        assign l0_upd_sq_ram_ok_c = ((sq_drain_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                                    mosaic_cfg_pkg::mosaic_pa_cacheable(sq_drain_pa_c) &&
+                                    mosaic_cfg_pkg::mosaic_pa_normal(sq_drain_pa_c) &&
+                                    !mosaic_uop_pkg::is_device_addr(sq_drain_pa_c) &&
+                                    (st_fifo_pbmt[st_fifo_head_q] == 2'd0);
+        assign l0_upd_sq_qual_c   = sq_drain_valid && !sq_drain_req.size[2] &&
+                                    !sq_drain_req.is_amo && !sq_drain_req.is_sc &&
+                                    !l0_sq_unaligned_c && !l0_sq_word_cross_c &&
+                                    (!CORE_L0_WAVE11B || l0_upd_sq_ram_ok_c);
+        assign l0_upd_sq_ok_c     = CORE_L0_WAVE11B ? 1'b0 : l0_upd_sq_qual_c;
+        assign l0_upd_sq_wstrb_c  = mosaic_uop_pkg::expected_wstrb(sq_drain_req.size, sq_drain_pa_c[2:0]);
+        assign l0_upd_sq_wdata_c  = sq_drain_req.store_data << {sq_drain_pa_c[2:0], 3'b000};
+        assign l0_st_sq_inv_c     = sq_drain_valid && !sq_drain_req.size[2] && !l0_upd_sq_qual_c;
+
+        always_ff @(posedge clk) begin : ff_l0_invs
+          if (rst) begin
+            l0_inv_store_q    <= 1'b0;
+            l0_upd_store_q    <= 1'b0;
+            l0_inv_amo_q      <= 1'b0;
+            l0_inv_cmo_q      <= 1'b0;
+            l0_inv_cross_q    <= 1'b0;
+            l0_snoop_q        <= 1'b0;
+            l0_snoop_all_q    <= 1'b0;
+            l0_inv_store_pa_q <= 64'd0;
+            l0_upd_pa_q       <= 64'd0;
+            l0_upd_wdata_q    <= 64'd0;
+            l0_upd_wstrb_q    <= 8'd0;
+            l0_inv_amo_pa_q   <= 64'd0;
+            l0_inv_cmo_pa_q   <= 64'd0;
+            l0_snoop_pa_q     <= 64'd0;
+          end else begin
+            logic sc_acc_v, vc_acc_v, sc_upd_v, sc_upd_delay_v;
+            sc_acc_v = ep_mem_req_valid && ep_mem_req_ready && ep_mem_req.we;
+            vc_acc_v = vec_mem_req_valid && vec_mem_req_ready && vec_mem_req_we;
+            sc_upd_v = sc_acc_v && !ep_mem_req.amo && !ep_mem_req.size[2] &&
+                       ((ep_mem_req.addr[2:0] & ((3'd1 << ep_mem_req.size[1:0]) - 3'd1)) == 3'd0) &&
+                       (({1'b0, ep_mem_req.addr[5:0]} + (7'd1 << ep_mem_req.size[1:0])) <= 7'd64);
+            sc_upd_delay_v = sc_upd_v &&
+                             !(st_pop_c && l0_upd_sq_ok_c && (ep_mem_req.addr[63:6] == sq_drain_pa_c[63:6]));
+            if (CORE_L0_WAVE11B) begin
+              l0_upd_store_q <= st_pop_c && l0_upd_sq_qual_c;
+              l0_upd_pa_q    <= sq_drain_pa_c;
+              l0_upd_wdata_q <= l0_upd_sq_wdata_c;
+              l0_upd_wstrb_q <= l0_upd_sq_wstrb_c;
+            end else begin
+              l0_upd_store_q <= sc_upd_delay_v;
+              l0_upd_pa_q    <= ep_mem_req.addr;
+              l0_upd_wdata_q <= ep_mem_req.wdata;
+              l0_upd_wstrb_q <= ep_mem_req.wstrb;
+            end
+            l0_inv_store_q    <= (sc_acc_v && !sc_upd_v) || vc_acc_v;
+            l0_inv_store_pa_q <= vc_acc_v ? vec_mem_req_addr : ep_mem_req.addr;
+            l0_inv_amo_q      <= (ser_take_c && ser_is_amo_c) || dcache_inv_valid ||
+                                 (ep_mem_req_valid && ep_mem_req_ready && ep_mem_req.amo);
+            l0_inv_amo_pa_q   <= dcache_inv_valid ? dcache_inv_addr
+                               : ((ser_take_c && ser_is_amo_c) ? ser_addr_c : ep_mem_req.addr);
+            l0_inv_cmo_q      <= ep_mem_req_valid && ep_mem_req_ready && ep_mem_req.size[2];
+            l0_inv_cmo_pa_q   <= ep_mem_req.addr;
+            l0_inv_cross_q    <= (sc_acc_v &&
+                                  (({1'b0, ep_mem_req.addr[5:0]} + (7'd1 << ep_mem_req.size[1:0])) > 7'd64)) ||
+                                 (vc_acc_v && (vec_mem_req_addr[5:0] > 6'd56)) ||
+                                 (sc_acc_v && vc_acc_v && (ep_mem_req.addr[63:6] != vec_mem_req_addr[63:6]));
+            l0_snoop_q        <= ext_write_valid || w22_dmem_wr_inv_c;
+            l0_snoop_pa_q     <= ext_write_valid ? ext_write_addr : w22_dmem_wr_pa_c;
+            l0_snoop_all_q    <= loc_snoop_all_i || (ext_write_valid && w22_dmem_wr_inv_c) ||
+                                 (ext_write_valid &&
+                                  (({1'b0, ext_write_addr[5:0]} + {3'd0, ext_write_bytes}) > 7'd64));
+          end
+        end
+
+        logic        l0_snoop_eff_c, l0_snoop_all_eff_c;
+        logic [63:0] l0_snoop_pa_eff_c;
+        logic        l0_ext_wr_v_c;
+        logic [63:0] l0_ext_wr_pa_c;
+        assign l0_ext_wr_v_c      = ext_write_valid || w22_dmem_wr_inv_c;
+        assign l0_ext_wr_pa_c     = ext_write_valid ? ext_write_addr : w22_dmem_wr_pa_c;
+        assign l0_snoop_eff_c     = l0_ext_wr_v_c || l0_snoop_q;
+        assign l0_snoop_pa_eff_c  = l0_ext_wr_v_c ? l0_ext_wr_pa_c : l0_snoop_pa_q;
+        assign l0_snoop_all_eff_c = loc_snoop_all_i || l0_snoop_all_q ||
+                                    (ext_write_valid && w22_dmem_wr_inv_c) ||
+                                    (ext_write_valid &&
+                                     (({1'b0, ext_write_addr[5:0]} + {3'd0, ext_write_bytes}) > 7'd64)) ||
+                                    (l0_ext_wr_v_c && l0_snoop_q &&
+                                     (l0_ext_wr_pa_c[63:6] != l0_snoop_pa_q[63:6]));
+
+        logic        l0_st_vc_c, l0_upd_store_c, l0_upd_spill_inv_c, l0_inv_store_c;
+        logic        l0_inv_ctx_c, l0_inv_all_c, l0_inv_page_c, l0_ser_amo_q_c;
+        logic        l0_inv_amo_c, l0_inv_cmo_c, l0_req_pin_c;
+        logic [63:0] l0_upd_store_pa_c, l0_upd_store_wdata_c, l0_inv_store_pa_c, l0_inv_amo_pa_c, l0_inv_cmo_pa_c;
+        logic [7:0]  l0_upd_store_wstrb_c;
+
+        assign l0_st_vc_c           = vec_mem_req_valid && vec_mem_req_we;
+        assign l0_upd_store_c       = l0_upd_sq_ok_c || l0_upd_store_q;
+        assign l0_upd_store_pa_c    = l0_upd_sq_ok_c ? sq_drain_pa_c        : l0_upd_pa_q;
+        assign l0_upd_store_wdata_c = l0_upd_sq_ok_c ? l0_upd_sq_wdata_c    : l0_upd_wdata_q;
+        assign l0_upd_store_wstrb_c = l0_upd_sq_ok_c ? l0_upd_sq_wstrb_c    : l0_upd_wstrb_q;
+        assign l0_upd_spill_inv_c   = l0_upd_sq_ok_c && l0_upd_store_q &&
+                                      (sq_drain_pa_c[63:6] != l0_upd_pa_q[63:6]);
+        assign l0_inv_store_c       = l0_inv_store_q || l0_st_sq_inv_c ||
+                                      l0_st_vc_c || l0_upd_spill_inv_c;
+        assign l0_inv_store_pa_c    = l0_inv_store_q ? l0_inv_store_pa_q
+                                    : (l0_st_vc_c ? vec_mem_req_addr
+                                    : (l0_st_sq_inv_c ? sq_drain_pa_c : l0_upd_pa_q));
+
+        assign l0_ser_amo_q_c  = ser_hold_valid_q && (ser_hold_q.is_amo || ser_hold_q.is_lr || ser_hold_q.is_sc);
+        assign l0_inv_amo_c    = l0_inv_amo_q || l0_ser_amo_q_c;
+        assign l0_inv_amo_pa_c = l0_inv_amo_q ? l0_inv_amo_pa_q : (ser_hold_q.base + ser_hold_q.imm);
+        assign l0_inv_cmo_c    = l0_inv_cmo_q || (sq_drain_valid && sq_drain_req.size[2]);
+        assign l0_inv_cmo_pa_c = l0_inv_cmo_q ? l0_inv_cmo_pa_q : sq_drain_pa_c;
+        assign l0_inv_page_c   = tlb_sfence_valid && sys_sfence_has_va_q && !xlate_active_c;
+        assign l0_inv_ctx_c    = tlb_satp_write || tlb_sfence_valid ||
+                                 tlb_hfence_vvma_valid || tlb_hfence_gvma_valid || csr_we ||
+                                 trap_decision || csr_mret_valid || csr_sret_commit ||
+                                 (sys_wb_valid && !sys_exc && (sys_mret_q || sys_sret_q));
+        assign l0_inv_all_c    = loc_fence_valid_c || l0_en_fall_c || l0_wrap_flush_c ||
+                                 l0_snoop_all_eff_c || l0_inv_cross_q || dcache_flush ||
+                                 (l0_st_sq_inv_c && l0_st_vc_c && (sq_drain_pa_c[63:6] != vec_mem_req_addr[63:6])) ||
+                                 (l0_inv_store_q && l0_st_sq_inv_c && (l0_inv_store_pa_q[63:6] != sq_drain_pa_c[63:6])) ||
+                                 (l0_inv_store_q && l0_st_vc_c && (l0_inv_store_pa_q[63:6] != vec_mem_req_addr[63:6])) ||
+                                 (l0_upd_spill_inv_c && (l0_inv_store_q || l0_st_vc_c || l0_st_sq_inv_c)) ||
+                                 (l0_upd_sq_ok_c && l0_upd_store_q && (sq_drain_pa_c[63:6] == l0_upd_pa_q[63:6])) ||
+                                 (l0_st_vc_c && (vec_mem_req_addr[5:0] > 6'd56)) ||
+                                 (l0_st_sq_inv_c && (({1'b0, sq_drain_pa_c[5:0]} + (7'd1 << sq_drain_req.size[1:0])) > 7'd64));
+        assign l0_req_pin_c    = rob_head_valid[0] && mosaic_uop_pkg::uop_id_eq(lq_tx_req.id, rob_head_id);
+
+        // Dual parallel L1D fill ports with store-conflict guards
+        logic        l0_dc_p0_ok_c, l0_dc_p1_ok_c;
+        logic        l0_dc_fill_st_conf_c, l0_dc_fill1_st_conf_c;
+        logic [63:0] l0_dc_sel_pa_c;
+        logic [CORE_CACHE_LINE_BYTES*8-1:0] l0_dc_sel_line_c;
+        assign l0_dc_p0_ok_c = dc_cpu_rsp_valid && dc_cpu_rsp_line_valid && !dc_cpu_rsp.fault &&
+                               (!CORE_L1D_NB_EN || (!dc_cpu_rsp_is_imc_c && !dc_cpu_rsp_is_vec_c &&
+                                                    !dc_cpu_rsp_is_pf_c && !dc_cpu_rsp_nb_killed_c));
+        assign l0_dc_p1_ok_c = CORE_L1D_NB_EN && dc_cpu_rsp2_valid && dc_cpu_rsp2_line_valid &&
+                               !dc_cpu_rsp2.fault && !dc_cpu_rsp2_is_imc_c && !dc_cpu_rsp2_is_vec_c &&
+                               !dc_cpu_rsp2_is_pf_c && !dc_cpu_rsp2_nb_killed_c;
+        assign l0_dc_sel_pa_c   = (CORE_L0_WAVE11B || l0_dc_p0_ok_c) ? dc_cpu_rsp_line_pa : dc_cpu_rsp2_line_pa;
+        assign l0_dc_sel_line_c = (CORE_L0_WAVE11B || l0_dc_p0_ok_c) ? dc_cpu_rsp_line    : dc_cpu_rsp2_line;
+
+        always_comb begin : comb_l0_fill_conf
+          logic [ST_FIFO_PTR_W-1:0] sf_idx_v;
+          l0_dc_fill_st_conf_c  = 1'b0;
+          l0_dc_fill1_st_conf_c = 1'b0;
+          sf_idx_v              = {ST_FIFO_PTR_W{1'b0}};
+          if (CORE_L1D_NB_EN) begin
+            if ((xlate_active_c || csr_v || csr_v_xl) &&
+                (sq_inflight || sq_drain_valid || (st_fifo_cnt_q != {CORE_SQ_CNT_W{1'b0}}))) begin
+              l0_dc_fill_st_conf_c  = 1'b1;
+              l0_dc_fill1_st_conf_c = 1'b1;
+            end else begin
+              if (sq_inflight &&
+                  (sq_inflight_cmo_q || sq_inflight_cross_q ||
+                   (sq_inflight_pa_q[63:6] == l0_dc_sel_pa_c[63:6]))) begin
+                l0_dc_fill_st_conf_c = 1'b1;
+              end
+              if (sq_inflight &&
+                  (sq_inflight_cmo_q || sq_inflight_cross_q ||
+                   (sq_inflight_pa_q[63:6] == dc_cpu_rsp2_line_pa[63:6]))) begin
+                l0_dc_fill1_st_conf_c = 1'b1;
+              end
+              if (sq_drain_valid &&
+                  (sq_drain_req.size[2] || (sq_drain_pa_c[63:6] == l0_dc_sel_pa_c[63:6]))) begin
+                l0_dc_fill_st_conf_c = 1'b1;
+              end
+              if (sq_drain_valid &&
+                  (sq_drain_req.size[2] || (sq_drain_pa_c[63:6] == dc_cpu_rsp2_line_pa[63:6]))) begin
+                l0_dc_fill1_st_conf_c = 1'b1;
+              end
+              for (int unsigned k = 0; k < CORE_SQ_N; k++) begin
+                if (CORE_SQ_CNT_W'(k) < st_fifo_cnt_q) begin
+                  sf_idx_v = st_fifo_ptr_add(st_fifo_head_q, ST_FIFO_PTR_W'(k));
+                  if (st_fifo_size[sf_idx_v][2] ||
+                      (st_fifo_pa[sf_idx_v][63:6] == l0_dc_sel_pa_c[63:6])) begin
+                    l0_dc_fill_st_conf_c = 1'b1;
+                  end
+                  if (st_fifo_size[sf_idx_v][2] ||
+                      (st_fifo_pa[sf_idx_v][63:6] == dc_cpu_rsp2_line_pa[63:6])) begin
+                    l0_dc_fill1_st_conf_c = 1'b1;
+                  end
+                end
+              end
+            end
+          end
+        end
+
+        logic         l0_fill_v_c, l0_fill2_v_c;
+        logic [63:0]  l0_fill_pa_c, l0_fill2_pa_c;
+        logic [3:0]   l0_fill_smask_c, l0_fill2_smask_c;
+        logic [511:0] l0_fill_data_c, l0_fill2_data_c;
+
+        assign l0_fill_v_c  = l0_en_c &&
+                              (CORE_L0_WAVE11B ? l0_dc_p0_ok_c : (l0_dc_p0_ok_c || l0_dc_p1_ok_c)) &&
+                              !l0_dc_fill_st_conf_c && !l0_inv_all_c && !l0_inv_ctx_c &&
+                              ((l0_dc_sel_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                              mosaic_cfg_pkg::mosaic_pa_cacheable(l0_dc_sel_pa_c) &&
+                              mosaic_cfg_pkg::mosaic_pa_normal(l0_dc_sel_pa_c) &&
+                              !mosaic_uop_pkg::is_device_addr(l0_dc_sel_pa_c);
+        assign l0_fill2_v_c = CORE_L0_WAVE11B && l0_en_c && l0_dc_p1_ok_c &&
+                              !l0_dc_fill1_st_conf_c && !l0_inv_all_c && !l0_inv_ctx_c &&
+                              ((dc_cpu_rsp2_line_pa - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                              mosaic_cfg_pkg::mosaic_pa_cacheable(dc_cpu_rsp2_line_pa) &&
+                              mosaic_cfg_pkg::mosaic_pa_normal(dc_cpu_rsp2_line_pa) &&
+                              !mosaic_uop_pkg::is_device_addr(dc_cpu_rsp2_line_pa);
+
+        if (CORE_CACHE_LINE_BYTES == 32) begin : g_prod_l0_dc32
+          assign l0_fill_pa_c     = {l0_dc_sel_pa_c[63:6], 6'd0};
+          assign l0_fill_smask_c  = l0_dc_sel_pa_c[5] ? 4'b1100 : 4'b0011;
+          assign l0_fill_data_c   = l0_dc_sel_pa_c[5]
+                                  ? {l0_dc_sel_line_c[255:0], 256'd0}
+                                  : {256'd0, l0_dc_sel_line_c[255:0]};
+          assign l0_fill2_pa_c    = {dc_cpu_rsp2_line_pa[63:6], 6'd0};
+          assign l0_fill2_smask_c = dc_cpu_rsp2_line_pa[5] ? 4'b1100 : 4'b0011;
+          assign l0_fill2_data_c  = dc_cpu_rsp2_line_pa[5]
+                                  ? {dc_cpu_rsp2_line[255:0], 256'd0}
+                                  : {256'd0, dc_cpu_rsp2_line[255:0]};
+        end else begin : g_prod_l0_dc64
+          assign l0_fill_pa_c     = {l0_dc_sel_pa_c[63:6], 6'd0};
+          assign l0_fill_smask_c  = 4'b1111;
+          assign l0_fill_data_c   = 512'(l0_dc_sel_line_c);
+          assign l0_fill2_pa_c    = {dc_cpu_rsp2_line_pa[63:6], 6'd0};
+          assign l0_fill2_smask_c = 4'b1111;
+          assign l0_fill2_data_c  = 512'(dc_cpu_rsp2_line);
+        end
+
+        logic        l0_req_hit_w, l0_req2_hit_w;
+        logic [63:0] l0_req_data_w, l0_req2_data_w;
+        /* verilator lint_off UNUSEDSIGNAL */
+        logic [63:0] l0_req_rdata_q_w, l0_req2_rdata_q_w;
+        /* verilator lint_on UNUSEDSIGNAL */
+        logic [31:0] l0_hit_cnt_w, l0_inv_cnt_w;
+
+        mosaic_tile_l0 #(
+            .SETS               (L0_SETS),
+            .WAYS               (L0_WAYS),
+            .LINES_PER_PAGE     (L0_LPP),
+            .BANKED_EN          (CORE_L0_WAVE11B),
+            .SYNC_DATA_RD       (CORE_L0_WAVE11B),
+            .NUM_BANKS          (L0_BANKS),
+            .USE_ICS55_HARD_SRAM(USE_ICS55_HARD_SRAM)
+        ) u_uc_tile_l0 (
+            .clk_i               (clk),
+            .rst_i               (rst),
+            .page_mode_i         (1'b1),
+            .st_upd_en_i         (1'b1),
+            .req_valid_i         (l0_fast_cand_c),
+            .req_pa_i            (uc_l0_pa_c),
+            .req_size_i          (lq_tx_req.size[1:0]),
+            .req_line_inst_gen_i (l0_inst_gen_q),
+            .req_line_ver_i      (l0_ver_q),
+            .req_perm_gen_i      (l0_perm_gen_q),
+            .req_asid_i          (csr_satp[59:44]),
+            .req_owner_gen_i     (l0_owner_gen_q),
+            .req_hart_id_i       (2'(HART_ID)),
+            .req_priv_i          (eff_priv_c),
+            .req_virt_i          (csr_v),
+            .req_vmid_i          (csr_hgatp[57:44]),
+            .req_pin_i           (l0_req_pin_c),
+            .req_hit_o           (l0_req_hit_w),
+            .req_fallback_o      (),
+            .req_data_o          (l0_req_data_w),
+            .req_rdata_q_o       (l0_req_rdata_q_w),
+            .req_hit_way_o       (),
+            .req2_valid_i        (l0_fast2_cand_c),
+            .req2_pa_i           (uc_l0_pa2_c),
+            .req2_size_i         (lq_req2.size[1:0]),
+            .req2_line_inst_gen_i(l0_inst_gen_q),
+            .req2_line_ver_i     (l0_ver_q),
+            .req2_perm_gen_i     (l0_perm_gen_q),
+            .req2_asid_i         (csr_satp[59:44]),
+            .req2_owner_gen_i    (l0_owner_gen_q),
+            .req2_hart_id_i      (2'(HART_ID)),
+            .req2_priv_i         (eff_priv_c),
+            .req2_virt_i         (csr_v),
+            .req2_vmid_i         (csr_hgatp[57:44]),
+            .req2_hit_o          (l0_req2_hit_w),
+            .req2_fallback_o     (),
+            .req2_data_o         (l0_req2_data_w),
+            .req2_rdata_q_o      (l0_req2_rdata_q_w),
+            .req2_hit_way_o      (),
+            .fill_valid_i        (l0_fill_v_c),
+            .fill_clean_ok_i     (!l0_inv_all_c && !l0_inv_ctx_c),
+            .fill_conf_i         (2'd3),
+            .fill_pa_i           (l0_fill_pa_c),
+            .fill_sector_mask_i  (l0_fill_smask_c),
+            .fill_data_i         (l0_fill_data_c),
+            .fill_line_inst_gen_i(l0_inst_gen_q),
+            .fill_line_ver_i     (l0_ver_q),
+            .fill_perm_gen_i     (l0_perm_gen_q),
+            .fill_asid_i         (csr_satp[59:44]),
+            .fill_owner_gen_i    (l0_owner_gen_q),
+            .fill_hart_id_i      (2'(HART_ID)),
+            .fill_priv_i         (eff_priv_c),
+            .fill_virt_i         (csr_v),
+            .fill_vmid_i         (csr_hgatp[57:44]),
+            .fill_spec_i         (l0_spec_wrong_path_c),
+            .fill_installed_o    (),
+            .fill_rejected_o     (),
+            .evict_valid_o       (),
+            .evict_pa_line_o     (),
+            .evict_inst_gen_o    (),
+            .evict_ppn_o         (),
+            .evict_refused_o     (),
+            .fill2_valid_i       (l0_fill2_v_c),
+            .fill2_clean_ok_i    (!l0_inv_all_c && !l0_inv_ctx_c),
+            .fill2_conf_i        (2'd3),
+            .fill2_pa_i          (l0_fill2_pa_c),
+            .fill2_sector_mask_i (l0_fill2_smask_c),
+            .fill2_data_i        (l0_fill2_data_c),
+            .fill2_line_inst_gen_i(l0_inst_gen_q),
+            .fill2_line_ver_i    (l0_ver_q),
+            .fill2_perm_gen_i    (l0_perm_gen_q),
+            .fill2_asid_i        (csr_satp[59:44]),
+            .fill2_owner_gen_i   (l0_owner_gen_q),
+            .fill2_hart_id_i     (2'(HART_ID)),
+            .fill2_priv_i        (eff_priv_c),
+            .fill2_virt_i        (csr_v),
+            .fill2_vmid_i        (csr_hgatp[57:44]),
+            .fill2_spec_i        (l0_spec_wrong_path_c),
+            .fill2_installed_o   (),
+            .fill2_rejected_o    (),
+            .inv_store_i         (l0_inv_store_c),
+            .inv_store_pa_i      (l0_inv_store_pa_c),
+            .upd_store_i         (l0_upd_store_c),
+            .upd_store_pa_i      (l0_upd_store_pa_c),
+            .upd_store_wdata_i   (l0_upd_store_wdata_c),
+            .upd_store_wstrb_i   (l0_upd_store_wstrb_c),
+            .inv_amo_i           (l0_inv_amo_c),
+            .inv_amo_pa_i        (l0_inv_amo_pa_c),
+            .inv_snoop_i         (l0_snoop_eff_c),
+            .inv_snoop_pa_i      (l0_snoop_pa_eff_c),
+            .inv_cmo_i           (l0_inv_cmo_c),
+            .inv_cmo_pa_i        (l0_inv_cmo_pa_c),
+            .inv_l1_evict_i      (dc_evict_valid),
+            .inv_l1_evict_pa_i   (dc_evict_pa),
+            .inv_page_i          (l0_inv_page_c),
+            .inv_page_ppn_i      (tlb_sfence_va[63:12]),
+            .inv_context_i       (l0_inv_ctx_c),
+            .inv_context_by_asid_i(1'b0),
+            .inv_context_asid_i  (16'd0),
+            .inv_all_i           (l0_inv_all_c),
+            .spec_squash_i       (l0_spec_wrong_path_c),
+            .dbg_set_i           (4'd0),
+            .dbg_way_i           (1'b0),
+            .dbg_set_hi_i        (2'd0),
+            .dbg_way_hi_i        (1'b0),
+            .dbg_valid_o         (),
+            .dbg_pa_line_o       (),
+            .dbg_sector_valid_o  (),
+            .dbg_line_inst_gen_o (),
+            .dbg_line_ver_o      (),
+            .dbg_data_w0_o       (),
+            .dbg_spec_o          (),
+            .dbg_scrub_pend_o    (),
+            .hit_ctr_o           (l0_hit_cnt_w),
+            .miss_ctr_o          (),
+            .fill_ctr_o          (),
+            .fill_refused_ctr_o  (),
+            .inv_ctr_o           (l0_inv_cnt_w),
+            .race_refuse_ctr_o   (),
+            .scrub_ctr_o         (),
+            .evict_refused_ctr_o ()
+        );
+
+        assign o_unconv_l0_hit_cnt = l0_hit_cnt_w;
+        assign o_unconv_l0_inv_cnt = l0_inv_cnt_w;
+
+        logic l0_evict_blk0_c, l0_evict_blk1_c;
+        assign l0_evict_blk0_c = CORE_L0_WAVE11B
+                               ? (dc_evict_valid && (dc_evict_pa[63:6] == uc_l0_pa_c[63:6]))
+                               : dc_evict_valid;
+        assign l0_evict_blk1_c = CORE_L0_WAVE11B
+                               ? (dc_evict_valid && (dc_evict_pa[63:6] == uc_l0_pa2_c[63:6]))
+                               : dc_evict_valid;
+
+        assign uc_l0_fast_fire_c = l0_fast_cand_c && uc_l0_pmp_allow && l0_req_hit_w &&
+                                   !(l0_inv_store_c && (l0_inv_store_pa_c[63:6] == uc_l0_pa_c[63:6])) &&
+                                   !(l0_upd_store_c && (l0_upd_store_pa_c[63:6] == uc_l0_pa_c[63:6])) &&
+                                   !l0_inv_amo_c && !l0_inv_cmo_c && !l0_evict_blk0_c &&
+                                   !l0_inv_all_c && !l0_inv_ctx_c &&
+                                   !l0_snoop_eff_c && !lq_flush && !lq_hold_pflush_c;
+        assign uc_l0_tok_direct0_c = CORE_L1D_NB_EN && uc_l0_fast_fire_c && lq_bypass_c && !CORE_L0_WAVE11B;
+        assign uc_l0_src_data_c    = l0_req_data_w;
+        assign uc_l0_req2_data_w   = l0_req2_data_w;
+
+        assign uc_l0_fast2_fire_c = l0_fast2_cand_c && l0_req2_hit_w &&
+                                    !(l0_inv_store_c && (l0_inv_store_pa_c[63:6] == uc_l0_pa2_c[63:6])) &&
+                                    !(l0_upd_store_c && (l0_upd_store_pa_c[63:6] == uc_l0_pa2_c[63:6])) &&
+                                    !l0_inv_amo_c && !l0_inv_cmo_c && !l0_evict_blk1_c &&
+                                    !l0_inv_all_c && !l0_inv_ctx_c &&
+                                    !l0_snoop_eff_c && !lq_flush;
+        assign uc_l0_tok_direct1_c = CORE_DUAL_MEM && CORE_L1D_NB_EN && uc_l0_fast2_fire_c && !CORE_L0_WAVE11B;
+
+        logic [63:0] l0_ext_data_c, l0_ext2_data_c, l0_ext_sram_c, l0_ext2_sram_c;
+        logic        l0_rsp_signed_q, l0_rsp_held_q, l0_rsp2_signed_q, l0_rsp2_held_q;
+        logic [1:0]  l0_rsp_size_q, l0_rsp2_size_q;
+
+        always_comb begin : comb_l0_ext
+          case (lq_tx_req.size[1:0])
+            2'd0:    l0_ext_data_c = lq_tx_req.signed_
+                                   ? {{56{l0_req_data_w[7]}},  l0_req_data_w[7:0]}
+                                   : {56'd0, l0_req_data_w[7:0]};
+            2'd1:    l0_ext_data_c = lq_tx_req.signed_
+                                   ? {{48{l0_req_data_w[15]}}, l0_req_data_w[15:0]}
+                                   : {48'd0, l0_req_data_w[15:0]};
+            2'd2:    l0_ext_data_c = lq_tx_req.signed_
+                                   ? {{32{l0_req_data_w[31]}}, l0_req_data_w[31:0]}
+                                   : {32'd0, l0_req_data_w[31:0]};
+            default: l0_ext_data_c = l0_req_data_w;
+          endcase
+          case (lq_req2.size[1:0])
+            2'd0:    l0_ext2_data_c = lq_req2.signed_
+                                    ? {{56{l0_req2_data_w[7]}},  l0_req2_data_w[7:0]}
+                                    : {56'd0, l0_req2_data_w[7:0]};
+            2'd1:    l0_ext2_data_c = lq_req2.signed_
+                                    ? {{48{l0_req2_data_w[15]}}, l0_req2_data_w[15:0]}
+                                    : {48'd0, l0_req2_data_w[15:0]};
+            2'd2:    l0_ext2_data_c = lq_req2.signed_
+                                    ? {{32{l0_req2_data_w[31]}}, l0_req2_data_w[31:0]}
+                                    : {32'd0, l0_req2_data_w[31:0]};
+            default: l0_ext2_data_c = l0_req2_data_w;
+          endcase
+          case (l0_rsp_size_q)
+            2'd0:    l0_ext_sram_c = l0_rsp_signed_q
+                                   ? {{56{l0_req_rdata_q_w[7]}},  l0_req_rdata_q_w[7:0]}
+                                   : {56'd0, l0_req_rdata_q_w[7:0]};
+            2'd1:    l0_ext_sram_c = l0_rsp_signed_q
+                                   ? {{48{l0_req_rdata_q_w[15]}}, l0_req_rdata_q_w[15:0]}
+                                   : {48'd0, l0_req_rdata_q_w[15:0]};
+            2'd2:    l0_ext_sram_c = l0_rsp_signed_q
+                                   ? {{32{l0_req_rdata_q_w[31]}}, l0_req_rdata_q_w[31:0]}
+                                   : {32'd0, l0_req_rdata_q_w[31:0]};
+            default: l0_ext_sram_c = l0_req_rdata_q_w;
+          endcase
+          case (l0_rsp2_size_q)
+            2'd0:    l0_ext2_sram_c = l0_rsp2_signed_q
+                                    ? {{56{l0_req2_rdata_q_w[7]}},  l0_req2_rdata_q_w[7:0]}
+                                    : {56'd0, l0_req2_rdata_q_w[7:0]};
+            2'd1:    l0_ext2_sram_c = l0_rsp2_signed_q
+                                    ? {{48{l0_req2_rdata_q_w[15]}}, l0_req2_rdata_q_w[15:0]}
+                                    : {48'd0, l0_req2_rdata_q_w[15:0]};
+            2'd2:    l0_ext2_sram_c = l0_rsp2_signed_q
+                                    ? {{32{l0_req2_rdata_q_w[31]}}, l0_req2_rdata_q_w[31:0]}
+                                    : {32'd0, l0_req2_rdata_q_w[31:0]};
+            default: l0_ext2_sram_c = l0_req2_rdata_q_w;
+          endcase
+
+          uc_l0_rsp_eff_c  = uc_l0_rsp_q;
+          uc_l0_rsp2_eff_c = uc_l0_rsp2_q;
+          if (CORE_L0_WAVE11B) begin
+            if (!l0_rsp_held_q)  uc_l0_rsp_eff_c.data  = l0_ext_sram_c;
+            if (!l0_rsp2_held_q) uc_l0_rsp2_eff_c.data = l0_ext2_sram_c;
+          end
+        end
+
+        always_ff @(posedge clk) begin : ff_l0_rsp0
+          if (rst || lq_flush) begin
+            uc_l0_rsp_valid_q <= 1'b0;
+            uc_l0_rsp_q       <= '0;
+            l0_rsp_signed_q   <= 1'b0;
+            l0_rsp_size_q     <= 2'd0;
+            l0_rsp_held_q     <= 1'b0;
+          end else begin
+            logic rsp0_kill_v;
+            rsp0_kill_v = uc_l0_rsp_valid_q &&
+                          (uc_l0_rsp_consumed_c ||
+                           (br_rec_fire_c && CoreRobIsYounger(uc_l0_rsp_q.id.rob_index, rob_head_index[0], br_rec_keep_cnt_c)));
+            if (rsp0_kill_v) begin
+              uc_l0_rsp_valid_q <= 1'b0;
+              l0_rsp_held_q     <= 1'b0;
+            end else if (CORE_L0_WAVE11B && uc_l0_rsp_valid_q && !l0_rsp_held_q) begin
+              uc_l0_rsp_q.data <= l0_ext_sram_c;
+              l0_rsp_held_q    <= 1'b1;
+            end
+            if (uc_l0_fast_fire_c && !uc_l0_tok_direct0_c) begin
+              uc_l0_rsp_valid_q <= 1'b1;
+              uc_l0_rsp_q.id    <= lq_tx_req.id;
+              uc_l0_rsp_q.fault <= 1'b0;
+              uc_l0_rsp_q.cause <= 64'd0;
+              uc_l0_rsp_q.tval  <= 64'd0;
+              uc_l0_rsp_q.data  <= l0_ext_data_c;
+              l0_rsp_signed_q   <= lq_tx_req.signed_;
+              l0_rsp_size_q     <= lq_tx_req.size[1:0];
+              l0_rsp_held_q     <= 1'b0;
+            end
+          end
+        end
+
+        always_ff @(posedge clk) begin : ff_l0_rsp1
+          if (rst || lq_flush) begin
+            uc_l0_rsp2_valid_q <= 1'b0;
+            uc_l0_rsp2_q       <= '0;
+            l0_rsp2_signed_q   <= 1'b0;
+            l0_rsp2_size_q     <= 2'd0;
+            l0_rsp2_held_q     <= 1'b0;
+          end else begin
+            logic rsp1_kill_v;
+            rsp1_kill_v = uc_l0_rsp2_valid_q &&
+                          (uc_l0_rsp2_consumed_c ||
+                           (br_rec_fire_c && CoreRobIsYounger(uc_l0_rsp2_q.id.rob_index, rob_head_index[0], br_rec_keep_cnt_c)));
+            if (rsp1_kill_v) begin
+              uc_l0_rsp2_valid_q <= 1'b0;
+              l0_rsp2_held_q     <= 1'b0;
+            end else if (CORE_L0_WAVE11B && uc_l0_rsp2_valid_q && !l0_rsp2_held_q) begin
+              uc_l0_rsp2_q.data <= l0_ext2_sram_c;
+              l0_rsp2_held_q    <= 1'b1;
+            end
+            if (uc_l0_fast2_fire_c && !uc_l0_tok_direct1_c) begin
+              uc_l0_rsp2_valid_q <= 1'b1;
+              uc_l0_rsp2_q.id    <= lq_req2.id;
+              uc_l0_rsp2_q.fault <= 1'b0;
+              uc_l0_rsp2_q.cause <= 64'd0;
+              uc_l0_rsp2_q.tval  <= 64'd0;
+              uc_l0_rsp2_q.data  <= l0_ext2_data_c;
+              l0_rsp2_signed_q   <= lq_req2.signed_;
+              l0_rsp2_size_q     <= lq_req2.size[1:0];
+              l0_rsp2_held_q     <= 1'b0;
+            end
+          end
+        end
+      end else begin : g_no_tile_l0
+        assign uc_l0_fast_fire_c   = 1'b0;
+        assign uc_l0_fast2_fire_c  = 1'b0;
+        assign uc_l0_tok_direct0_c = 1'b0;
+        assign uc_l0_tok_direct1_c = 1'b0;
+        assign uc_l0_req2_data_w   = 64'd0;
+        assign uc_l0_src_data_c    = 64'd0;
+        assign uc_l0_rsp_valid_q   = 1'b0;
+        assign uc_l0_rsp2_valid_q  = 1'b0;
+        assign uc_l0_rsp_q         = '0;
+        assign uc_l0_rsp2_q        = '0;
+        assign uc_l0_rsp_eff_c     = '0;
+        assign uc_l0_rsp2_eff_c    = '0;
+        assign o_unconv_l0_hit_cnt = 32'd0;
+        assign o_unconv_l0_inv_cnt = 32'd0;
+      end
 
       // Consume pruned unconventional inputs/hooks cleanly for -Wall UNUSEDSIGNAL.
       /* verilator lint_off UNUSEDSIGNAL */

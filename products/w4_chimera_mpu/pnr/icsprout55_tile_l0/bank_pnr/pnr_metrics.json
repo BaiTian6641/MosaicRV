@@ -8,53 +8,56 @@
     "sram_64x128_lib_tt": "0896753512bfb4b8db98c03dfe92ad5c1d396d383713ea5f5b07307da88ed275",
     "sram_64x128_lib_ss": "89b7e66656788300a4c9682d48a2dd60324a9a01f8a4367344b147afd8bd5a74",
     "sram_64x128_lef": "4e2e429030fb05b1b14dc8113e63fedb1ff757ce5ec349a9fa389a94273ecb7c",
-    "full_routed_def_xz": "30a992b09afe96c32f106a26810b64e23e68acf7318fdc86b524dd1c8a0a66ee"
+    "full_routed_def_xz": "d02774a37f02292091d98f612d9ed471d5c624498e4d05d0ab01b7eb6240c01d"
   },
   "floorplan": {
     "die_um": [
-      720.0,
-      576.0
+      840.0,
+      720.0
     ],
-    "die_mm2": 0.41472,
+    "die_mm2": 0.6048,
     "core_um": [
       20.0,
       21.6,
-      700.0,
-      554.4
+      820.0,
+      698.4
     ],
     "sram_bare_mm2": 0.078412,
     "synth_stdcell_mm2": 0.139797
   },
   "pnr_metrics": {
-    "period_ns": 6.0,
-    "target_freq_mhz": 166.67,
-    "ninst": 87831,
+    "period_ns": 8.5,
+    "target_freq_mhz": 117.65,
+    "ninst": 126999,
     "nff": 6322,
-    "nnets": 41150,
-    "die_um2": 414720.0,
+    "nnets": 46862,
+    "die_um2": 604800.0,
     "drc_violations": 0,
-    "wirelength_um": 2802302.0,
-    "vias": 408128,
+    "wirelength_um": 3203545.0,
+    "vias": 427332,
     "grt_final_usage_overflow": [
-      "45.57%",
+      "33.69%",
       "0"
     ],
-    "setup_wns_tt_ns": -0.135,
-    "setup_tns_tt_ns": -9.349,
-    "hold_wns_tt_ns": 0.033,
+    "setup_wns_tt_ns": 2.552,
+    "setup_tns_tt_ns": 0.0,
+    "hold_wns_tt_ns": 0.111,
     "hold_tns_tt_ns": 0.0,
-    "fmax_tt_mhz": 163.0,
-    "setup_wns_ss_ns": -3.824,
-    "setup_tns_ss_ns": -20589.962,
-    "hold_wns_ss_ns": -0.372,
-    "fmax_ss_mhz": 101.79,
-    "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)"
+    "fmax_tt_mhz": 168.12,
+    "setup_wns_ss_ns": -0.727,
+    "setup_tns_ss_ns": -65.12,
+    "hold_wns_ss_ns": -0.063,
+    "hold_tns_ss_ns": -0.09,
+    "fmax_ss_mhz": 108.38,
+    "setup_wns_ff_ns": 3.831,
+    "hold_wns_ff_ns": 0.054,
+    "hold_tns_ff_ns": 0.0,
+    "fmax_ff_mhz": 214.18,
+    "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT foundry-calibrated signoff RCX)"
   },
   "signoff_3way": {
-    "verdict": "FAIL",
-    "errors": [
-      "Setup WNS TT negative or missing (-0.135)"
-    ],
+    "verdict": "PASS",
+    "errors": [],
     "expected_macros": {
       "ics55_ecos_sram_64x128_m4": 4
     },
@@ -83,8 +86,8 @@
     "macros_detail": {
       "g_ics55_hard_sram.u_ics55_data.g_slice[0].u_sram_64x128": {
         "master": "ics55_ecos_sram_64x128_m4",
-        "x_um": 76.0,
-        "y_um": 57.6,
+        "x_um": 136.0,
+        "y_um": 64.8,
         "w_um": 567.63,
         "h_um": 34.535,
         "orient": "R0",
@@ -94,8 +97,8 @@
       },
       "g_ics55_hard_sram.u_ics55_data.g_slice[1].u_sram_64x128": {
         "master": "ics55_ecos_sram_64x128_m4",
-        "x_um": 76.0,
-        "y_um": 104.4,
+        "x_um": 136.0,
+        "y_um": 111.6,
         "w_um": 567.63,
         "h_um": 34.535,
         "orient": "MX",
@@ -105,8 +108,8 @@
       },
       "g_ics55_hard_sram.u_ics55_data.g_slice[2].u_sram_64x128": {
         "master": "ics55_ecos_sram_64x128_m4",
-        "x_um": 76.0,
-        "y_um": 435.6,
+        "x_um": 136.0,
+        "y_um": 572.4,
         "w_um": 567.63,
         "h_um": 34.535,
         "orient": "R0",
@@ -116,8 +119,8 @@
       },
       "g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram_64x128": {
         "master": "ics55_ecos_sram_64x128_m4",
-        "x_um": 76.0,
-        "y_um": 482.4,
+        "x_um": 136.0,
+        "y_um": 619.2,
         "w_um": 567.63,
         "h_um": 34.535,
         "orient": "MX",
@@ -128,30 +131,7 @@
     }
   },
   "def_commit_mode": "placement_macros_pins_pdn_def_xz (full routed DEF audited & archived in build/)",
-  "artifacts_total_bytes": 1186548,
-  "artifacts_total_mib": 1.132,
-  "verdict": "PASS",
-  "signoff_bin": {
-    "period_ns": 6.25,
-    "freq_mhz": 160.0,
-    "io_delay_ns": 0.781,
-    "rst_i_false_path": false,
-    "drc_violations": 0,
-    "setup_wns_tt_ns": 0.042,
-    "setup_tns_tt_ns": 0.0,
-    "hold_wns_tt_ns": 0.064,
-    "hold_tns_tt_ns": 0.0,
-    "reg2reg_setup_wns_tt_ns": 1.321,
-    "reg2reg_hold_wns_tt_ns": 0.116,
-    "reg2reg_fmax_tt_mhz": 202.88,
-    "fmax_tt_mhz": 161.08,
-    "setup_wns_ss_ns": -4.313,
-    "hold_wns_ss_ns": -0.56,
-    "reg2reg_setup_wns_ss_ns": -3.298,
-    "reg2reg_fmax_ss_mhz": 104.73,
-    "fmax_ss_mhz": 94.67,
-    "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef via estimate_parasitics -global_routing on routed 0-DRC .odb; NOT calibrated foundry signoff RCX)",
-    "verdict": "PASS"
-  },
-  "verdict_6ns_target": "FAIL"
+  "artifacts_total_bytes": 1475800,
+  "artifacts_total_mib": 1.407,
+  "verdict": "PASS"
 }

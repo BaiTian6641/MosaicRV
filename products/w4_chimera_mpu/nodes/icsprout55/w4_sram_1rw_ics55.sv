@@ -77,9 +77,23 @@ module w4_sram_1rw_ics55 #(
   end
 `endif
 
+  // Note on official vendor bit-write behavioral models (`*.v` under simulation):
+  // Default `Q_NO_TOG=1` in bit-write models (`128x64_m4_vt2`, `256x128_m4`,
+  // `512x64_m4`, `256x32_m4_lp`) executes a zero-delay blocking `Q_int = Q_tmp`
+  // inside `always @(posedge CLK)` before `-> EVQ`, causing an active-region
+  // shoot-through race with downstream FFs on back-to-back reads (whereas `_ww`
+  // models omit it). Setting `#(.Q_NO_TOG(0))` strictly under simulation
+  // (`!SYNTHESIS && !ICS55_SRAM_STUB`) makes `Q` update cleanly via `#Trcqx`
+  // without modifying any official PDK file and with zero synthesis impact.
   if (HARD_EN) begin : g_hard_sram
       if ((DEPTH == 128) && (DATA_W == 64)) begin : g_128x64_vt2
-        ics55_ecos_sram_128x64_m4_vt2 u_macro (
+        ics55_ecos_sram_128x64_m4_vt2
+`ifndef SYNTHESIS
+`ifndef ICS55_SRAM_STUB
+          #(.Q_NO_TOG(0))
+`endif
+`endif
+          u_macro (
             .CLK  (clk_i),
             .CEB  (ceb_c),
             .GWEB (gweb_c),
@@ -91,7 +105,13 @@ module w4_sram_1rw_ics55 #(
             .MAR  (4'b1000)
         );
       end else if ((DEPTH == 256) && (DATA_W == 128)) begin : g_256x128
-        ics55_ecos_sram_256x128_m4 u_macro (
+        ics55_ecos_sram_256x128_m4
+`ifndef SYNTHESIS
+`ifndef ICS55_SRAM_STUB
+          #(.Q_NO_TOG(0))
+`endif
+`endif
+          u_macro (
             .CLK  (clk_i),
             .CEB  (ceb_c),
             .GWEB (gweb_c),
@@ -103,7 +123,13 @@ module w4_sram_1rw_ics55 #(
             .MAR  (4'b1000)
         );
       end else if ((DEPTH == 512) && (DATA_W == 64)) begin : g_512x64
-        ics55_ecos_sram_512x64_m4 u_macro (
+        ics55_ecos_sram_512x64_m4
+`ifndef SYNTHESIS
+`ifndef ICS55_SRAM_STUB
+          #(.Q_NO_TOG(0))
+`endif
+`endif
+          u_macro (
             .CLK  (clk_i),
             .CEB  (ceb_c),
             .GWEB (gweb_c),
@@ -148,7 +174,13 @@ module w4_sram_1rw_ics55 #(
         /* verilator lint_off UNUSEDSIGNAL */
         logic unused_prdyb;
         /* verilator lint_on UNUSEDSIGNAL */
-        ics55_ecos_sram_256x32_m4_lp u_macro (
+        ics55_ecos_sram_256x32_m4_lp
+`ifndef SYNTHESIS
+`ifndef ICS55_SRAM_STUB
+          #(.Q_NO_TOG(0))
+`endif
+`endif
+          u_macro (
             .CLK   (clk_i),
             .CEB   (ceb_c),
             .GWEB  (gweb_c),

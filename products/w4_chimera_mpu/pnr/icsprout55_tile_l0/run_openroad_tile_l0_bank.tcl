@@ -2,15 +2,19 @@ set_thread_count 4
 read_lef /pdk/icsprout55-pdk/prtech/techLEF/N551P6M_ecos.lef
 read_lef /pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/lef/ICsprout55_9TSVT_basic.lef
 read_lef /pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x128_m4/ics55_ecos_sram_64x128_m4/lef/ics55_ecos_sram_64x128_m4.lef
-read_liberty /pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_tt_v1p2_25c_basic_nldm.lib
-read_liberty /pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x128_m4/ics55_ecos_sram_64x128_m4/lib/ics55_ecos_sram_64x128_m4_tt1p2v25cctyp.lib
+read_liberty /pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_ss_v1p08_125c_basic_nldm.lib
+read_liberty /pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x128_m4/ics55_ecos_sram_64x128_m4/lib/ics55_ecos_sram_64x128_m4_ss1p08v125ccmax.lib
+read_liberty /pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_ff_v1p32_-40c_basic_nldm.lib
+read_liberty /pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x128_m4/ics55_ecos_sram_64x128_m4/lib/ics55_ecos_sram_64x128_m4_ff1p32vm40ccmin.lib
+define_scene ss -liberty [list /pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_ss_v1p08_125c_basic_nldm.lib /pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x128_m4/ics55_ecos_sram_64x128_m4/lib/ics55_ecos_sram_64x128_m4_ss1p08v125ccmax.lib]
+define_scene ff -liberty [list /pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_ff_v1p32_-40c_basic_nldm.lib /pdk/ics55_ecos_sram/macros/ics55_ecos_sram_64x128_m4/ics55_ecos_sram_64x128_m4/lib/ics55_ecos_sram_64x128_m4_ff1p32vm40ccmin.lib]
 read_verilog /work/mosaic_tile_l0_bank_synth.v
 link_design mosaic_tile_l0_bank
 read_sdc /work/mosaic_tile_l0_bank.sdc
 
 set_dont_use {BENC* G* SDFF* SEDFF* LAT* GLAT* TBUF* CMPR42* BHD* DFFN* DFFK* DFFX* EDFF* CKGT*}
 
-initialize_floorplan -die_area {0 0 720.00 576.00} -core_area {20.00 21.60 700.00 554.40} -site SC9T_site
+initialize_floorplan -die_area {0 0 840.00 720.00} -core_area {20.00 21.60 820.00 698.40} -site SC9T_site
 
 make_tracks MET1 -x_offset 0.1 -x_pitch 0.2 -y_offset 0.1 -y_pitch 0.2
 make_tracks MET2 -x_offset 0.1 -x_pitch 0.2 -y_offset 0.1 -y_pitch 0.2
@@ -51,10 +55,10 @@ proc place_sram_by_norm {norm_name x_um y_um orient} {
   }
   error "Macro instance not found in OpenDB: $norm_name"
 }
-place_sram_by_norm {g_ics55_hard_sram.u_ics55_data.g_slice[0].u_sram_64x128} 76.000 57.600 R0
-place_sram_by_norm {g_ics55_hard_sram.u_ics55_data.g_slice[1].u_sram_64x128} 76.000 104.400 MX
-place_sram_by_norm {g_ics55_hard_sram.u_ics55_data.g_slice[2].u_sram_64x128} 76.000 435.600 R0
-place_sram_by_norm {g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram_64x128} 76.000 482.400 MX
+place_sram_by_norm {g_ics55_hard_sram.u_ics55_data.g_slice[0].u_sram_64x128} 136.000 64.800 R0
+place_sram_by_norm {g_ics55_hard_sram.u_ics55_data.g_slice[1].u_sram_64x128} 136.000 111.600 MX
+place_sram_by_norm {g_ics55_hard_sram.u_ics55_data.g_slice[2].u_sram_64x128} 136.000 572.400 R0
+place_sram_by_norm {g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram_64x128} 136.000 619.200 MX
 cut_rows -halo_width_x 4.0 -halo_width_y 5.4
 tapcell -distance 25 -tapcell_master TAPX1_9TSVT -halo_width_x 4.0 -halo_width_y 5.4
 
@@ -98,10 +102,10 @@ set_propagated_clock [all_clocks]
 repair_clock_nets
 detailed_placement
 
-puts "=== STAGE: POST_CTS_REPAIR ==="
+puts "=== STAGE: MULTI_CORNER_POST_CTS_REPAIR ==="
 estimate_parasitics -placement
-repair_timing -setup -setup_margin 0.080
-repair_timing -hold  -hold_margin  0.080 -allow_setup_violations
+repair_timing -setup -setup_margin 0.100 -effort low -skip_gate_cloning -skip_last_gasp -repair_tns 25 -max_passes 2 -max_iterations 500 -max_buffer_percent 25
+repair_timing -hold  -hold_margin  0.080 -allow_setup_violations -max_passes 3 -max_iterations 800 -max_buffer_percent 30
 detailed_placement
 
 puts "=== STAGE: GLOBAL_ROUTE ==="
@@ -115,9 +119,8 @@ set_global_routing_layer_adjustment T4M2 0.05
 global_route -congestion_iterations 25 -allow_congestion -verbose
 estimate_parasitics -global_routing
 
-# Post-GRT convergence loop: repair post-route slew/cap detours BEFORE setup/hold
-# so weak X0P5 drivers on long around-macro routes cannot degrade WNS after re-GRT.
-for {set grt_it 1} {$grt_it <= 3} {incr grt_it} {
+# Post-GRT multi-corner convergence loop (SS setup + SS/FF hold closure!)
+for {set grt_it 1} {$grt_it <= 2} {incr grt_it} {
   set cur_wns  [sta::worst_slack -max]
   set cur_hwns [sta::worst_slack -min]
   puts [format "POST_GRT_CHECK iter=%d setup_wns=%.3f hold_wns=%.3f" $grt_it $cur_wns $cur_hwns]
@@ -125,11 +128,11 @@ for {set grt_it 1} {$grt_it <= 3} {incr grt_it} {
     break
   }
   repair_design -slew_margin 15 -cap_margin 15
-  if {[sta::worst_slack -max] < 0.120} {
-    repair_timing -setup -setup_margin 0.150
+  if {[sta::worst_slack -max] < 0.100} {
+    repair_timing -setup -setup_margin 0.100 -effort low -skip_gate_cloning -skip_last_gasp -repair_tns 25 -max_passes 2 -max_iterations 400 -max_buffer_percent 25
   }
   if {[sta::worst_slack -min] < 0.060} {
-    repair_timing -hold -hold_margin 0.080
+    repair_timing -hold -hold_margin 0.080 -allow_setup_violations -max_passes 3 -max_iterations 800 -max_buffer_percent 30
   }
   detailed_placement
   global_route -congestion_iterations 25 -allow_congestion
@@ -185,47 +188,14 @@ write_verilog /tmp/out/mosaic_tile_l0_bank_post_route.v
 
 estimate_parasitics -global_routing
 
-set fp [open /tmp/out/timing_setup_tt.rpt w]
-with_output_to_variable rpt_max {report_checks -path_delay max -group_path_count 5 -fields {slew cap input_pins fanout} -digits 3}
-puts $fp $rpt_max
-puts $fp "
-=== REG2REG MAX (TT) ==="
-with_output_to_variable rpt_r2r_max {report_checks -from [all_registers] -to [all_registers] -path_delay max -fields {slew cap input_pins fanout} -digits 3}
-puts $fp $rpt_r2r_max
-close $fp
-
-set fp [open /tmp/out/timing_hold_tt.rpt w]
-with_output_to_variable rpt_min {report_checks -path_delay min -group_path_count 5 -digits 3}
-puts $fp $rpt_min
-puts $fp "
-=== REG2REG MIN (TT HOLD) ==="
-with_output_to_variable rpt_r2r_min {report_checks -from [all_registers] -to [all_registers] -path_delay min -digits 3}
-puts $fp $rpt_r2r_min
-close $fp
-
-set fp [open /tmp/out/clock_skew_tt.rpt w]
-with_output_to_variable rpt_skew {report_clock_skew}
-puts $fp $rpt_skew
-close $fp
-
 set fp [open /tmp/out/area.rpt w]
 with_output_to_variable rpt_area {report_design_area}
 puts $fp $rpt_area
 set ninst [llength [$block getInsts]]
 set nff [llength [all_registers]]
 set nnets [llength [$block getNets]]
-puts $fp [format "Die: %.2f x %.2f um (%.4f mm^2)  Instances: %d  FFs: %d  Nets: %d" 720.0 576.0 [expr {720.0*576.0/1e6}] $ninst $nff $nnets]
+puts $fp [format "Die: %.2f x %.2f um (%.4f mm^2)  Instances: %d  FFs: %d  Nets: %d" 840.0 720.0 [expr {840.0*720.0/1e6}] $ninst $nff $nnets]
 close $fp
 
-set fp [open /tmp/out/power_tt.rpt w]
-with_output_to_variable rpt_pwr {report_power}
-puts $fp $rpt_pwr
-close $fp
-
-set setup_wns [sta::worst_slack -max]
-set setup_tns [sta::total_negative_slack -max]
-set hold_wns  [sta::worst_slack -min]
-set hold_tns  [sta::total_negative_slack -min]
-
-puts [format "ICS55_SUMMARY design=mosaic_tile_l0_bank|ninst=%d|nff=%d|nnets=%d|die_um2=%.1f|setup_wns=%.3f|setup_tns=%.3f|hold_wns=%.3f|hold_tns=%.3f" \
-  $ninst $nff $nnets [expr {720.0*576.0}] $setup_wns $setup_tns $hold_wns $hold_tns]
+puts [format "ICS55_SUMMARY design=mosaic_tile_l0_bank|ninst=%d|nff=%d|nnets=%d|die_um2=%.1f" \
+  $ninst $nff $nnets [expr {840.0*720.0}]]

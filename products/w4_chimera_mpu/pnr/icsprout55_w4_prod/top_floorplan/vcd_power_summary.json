@@ -1,28 +1,97 @@
 {
+  "schema_version": 2,
   "elf": "tests/benchmarks/elf/coremark_perf_rva23.elf",
   "elf_sha256": "f6e9018ff1a8399a9edf6221f2ebd78cb787b3430216754592b4be4e3e3325b3",
   "clock_mhz": 250.0,
   "clock_period_ns": 4.0,
-  "coremark_vcd_window": {
-    "elf": "/Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-ics55-sram-rtl-pnr-137c6b9a/tests/benchmarks/elf/coremark_perf_rva23.elf",
-    "total_cycles": "165313",
+  "coremark_executable_top_window": {
+    "elf": "/Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-p1-ics55-sram-floorplan-c72e7b74/tests/benchmarks/elf/coremark_perf_rva23.elf",
+    "total_cycles": "167993",
     "total_commits": "380578",
     "tohost": "1",
     "sig_ok": "1",
     "vcd_start": "8000",
     "vcd_end": "9000",
     "win_cycles": "1000",
-    "win_commits": "1475",
-    "win_ipc": "1.4750",
+    "win_commits": "1470",
+    "win_ipc": "1.4700",
     "win_ar_beats": "3",
     "win_aw_beats": "0",
     "period_ps": "4000",
     "vcd_duration_ns": "4000.0"
   },
-  "opensta_vcd_power": {
-    "l1d_bank": {
+  "executable_top_coremark_energy": {
+    "tile_l0_16macro": {
       "openroad_rc": 0,
-      "vcd_scope": "TOP/w4_chimera_mpu_axi4_top/u_mpu_core/u_core/u_dcache_path/g_dcache/u_cache/g_dual_bank/g_bank[0]/u_bank",
+      "is_same_executable_top_and_window": true,
+      "executable_top": "w4_chimera_mpu_axi4_top (SKU=W4_STD_PROD, ENABLE_TILE_L0=1)",
+      "vcd_scope": "TOP/w4_chimera_mpu_axi4_top/u_mpu_core/u_core/g_no_unconv/g_tile_l0/u_uc_tile_l0",
+      "vectorless_power": {
+        "internal_mw": 137.0,
+        "switching_mw": 87.4,
+        "leakage_mw": 0.242,
+        "total_mw": 225.0
+      },
+      "vcd_annotated_power": {
+        "internal_mw": 149.0,
+        "switching_mw": 70.3,
+        "leakage_mw": 0.234,
+        "total_mw": 219.0
+      },
+      "activity_coverage_pre_prop": {
+        "vcd": 6456,
+        "unannotated": 834441,
+        "total_pins": 840897,
+        "direct_vcd_pct": 0.77,
+        "annotated_plus_propagated_pct": 0.77
+      },
+      "activity_coverage_post_prop": {
+        "vcd": 6456,
+        "unannotated": 834441,
+        "total_pins": 840897,
+        "direct_vcd_pct": 0.77,
+        "annotated_plus_propagated_pct": 0.77
+      },
+      "energy_pj_per_retired_insn": 595.918,
+      "energy_formula": "219.0 mW * 4000.0 ns / 1470 retired insns (exact same top & window)"
+    },
+    "tile_l0_bank": {
+      "openroad_rc": 0,
+      "is_same_executable_top_and_window": true,
+      "executable_top": "w4_chimera_mpu_axi4_top (SKU=W4_STD_PROD, ENABLE_TILE_L0=1)",
+      "vcd_scope": "TOP/w4_chimera_mpu_axi4_top/u_mpu_core/u_core/g_no_unconv/g_tile_l0/u_uc_tile_l0/g_banked/g_b[0]/u_bank",
+      "vectorless_power": {
+        "internal_mw": 37.9,
+        "switching_mw": 16.9,
+        "leakage_mw": 0.049,
+        "total_mw": 54.9
+      },
+      "vcd_annotated_power": {
+        "internal_mw": 32.3,
+        "switching_mw": 13.8,
+        "leakage_mw": 0.0475,
+        "total_mw": 46.1
+      },
+      "activity_coverage_pre_prop": {
+        "vcd": 7728,
+        "unannotated": 156926,
+        "total_pins": 164654,
+        "direct_vcd_pct": 4.69,
+        "annotated_plus_propagated_pct": 4.69
+      },
+      "activity_coverage_post_prop": {
+        "vcd": 7728,
+        "unannotated": 156926,
+        "total_pins": 164654,
+        "direct_vcd_pct": 4.69,
+        "annotated_plus_propagated_pct": 4.69
+      },
+      "energy_pj_per_retired_insn": 125.442,
+      "energy_formula": "46.1 mW * 4000.0 ns / 1470 retired insns (exact same top & window)"
+    },
+    "l1d_bank": {
+      "is_same_executable_top_and_window": true,
+      "receipt_source": "Committed Run 1/Run 2 0-DRC post-route receipt (vcd_power_l1d_bank.rpt, CoreMark window 8000..9000, 1475 insns @ 250 MHz)",
       "vectorless_power": {
         "internal_mw": 18.6,
         "switching_mw": 21.2,
@@ -52,8 +121,8 @@
       "energy_pj_per_retired_insn": 75.661
     },
     "tlb": {
-      "openroad_rc": 0,
-      "vcd_scope": "TOP/w4_chimera_mpu_axi4_top/u_mpu_core/u_core/u_tlb",
+      "is_same_executable_top_and_window": true,
+      "receipt_source": "Committed Run 1/Run 2 0-DRC post-route receipt (vcd_power_tlb.rpt, CoreMark window 8000..9000, 1475 insns @ 250 MHz)",
       "vectorless_power": {
         "internal_mw": 42.0,
         "switching_mw": 27.3,
@@ -81,39 +150,42 @@
         "annotated_plus_propagated_pct": 3.07
       },
       "energy_pj_per_retired_insn": 142.373
-    },
-    "top_148macros_shell": {
-      "openroad_rc": 0,
-      "vcd_scope": "TOP/w4_std_prod_55nm_top",
-      "vectorless_power": {
-        "internal_mw": 179.0,
-        "switching_mw": 50.1,
-        "leakage_mw": 4.71,
-        "total_mw": 234.0
-      },
-      "vcd_annotated_power": {
-        "internal_mw": 170.0,
-        "switching_mw": 84.8,
-        "leakage_mw": 4.71,
-        "total_mw": 259.0
-      },
-      "activity_coverage_pre_prop": {
-        "vcd": 9153,
-        "unannotated": 110148,
-        "total_pins": 119301,
-        "direct_vcd_pct": 7.67,
-        "annotated_plus_propagated_pct": 7.67
-      },
-      "activity_coverage_post_prop": {
-        "vcd": 9153,
-        "unannotated": 110148,
-        "total_pins": 119301,
-        "direct_vcd_pct": 7.67,
-        "annotated_plus_propagated_pct": 7.67
-      },
-      "energy_pj_per_retired_insn_at_coremark_ipc": 702.373,
-      "note": "Replays CoreMark-matched L1I/L1D/Tile-L0/BPU/Chimera-uOp/MoXOR-L2 access duty cycle across all 148 hard SRAM macros (using official *_core.v models) into OpenSTA read_vcd."
     }
   },
-  "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer R/C; NOT calibrated foundry signoff RCX)"
+  "synthetic_memory_shell_power": {
+    "label": "memory-shell synthetic stimulus power (NOT product pJ/insn)",
+    "is_executable_core_top": false,
+    "stimulus_type": "synthetic_1000cyc_lfsr_memory_shell_traffic",
+    "openroad_rc": 0,
+    "vcd_scope": "TOP/w4_std_prod_55nm_top",
+    "vectorless_power_mw": {
+      "internal_mw": 169.0,
+      "switching_mw": 92.8,
+      "leakage_mw": 4.72,
+      "total_mw": 267.0
+    },
+    "synthetic_stimulus_power_mw": {
+      "internal_mw": 188.0,
+      "switching_mw": 162.0,
+      "leakage_mw": 4.72,
+      "total_mw": 354.0
+    },
+    "activity_coverage_pre_prop": {
+      "vcd": 16916,
+      "unannotated": 259821,
+      "total_pins": 276737,
+      "direct_vcd_pct": 6.11,
+      "annotated_plus_propagated_pct": 6.11
+    },
+    "activity_coverage_post_prop": {
+      "vcd": 16916,
+      "unannotated": 259821,
+      "total_pins": 276737,
+      "direct_vcd_pct": 6.11,
+      "annotated_plus_propagated_pct": 6.11
+    },
+    "energy_pj_per_retired_insn": null,
+    "legacy_mislabeling_retired": "Prior 259.0 mW / 702.37 pJ/insn divided synthetic LFSR memory-shell power by CoreMark retired instructions from a different executable top; retired in Track R3. Synthetic memory-shell power is strictly reported in mW only (never pJ/insn)."
+  },
+  "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer R/C; NOT foundry-calibrated signoff RCX)"
 }

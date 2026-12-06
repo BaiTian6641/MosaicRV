@@ -1,44 +1,57 @@
 {
-  "period_ns": 4.0,
-  "target_freq_mhz": 250.0,
+  "period_ns": 6.0,
+  "target_freq_mhz": 166.67,
   "drc_violations": null,
   "wirelength_um": null,
   "vias": null,
-  "setup_wns_tt_ns": -51.988,
-  "setup_tns_tt_ns": -178786.946,
-  "hold_wns_tt_ns": -0.327,
-  "hold_tns_tt_ns": -42.71,
-  "fmax_tt_mhz": 17.86,
-  "setup_wns_ss_ns": -107.89,
-  "hold_wns_ss_ns": -0.392,
-  "fmax_ss_mhz": 8.94,
+  "setup_wns_tt_ns": -111.268,
+  "setup_tns_tt_ns": -199402.834,
+  "hold_wns_tt_ns": -0.446,
+  "hold_tns_tt_ns": -18.217,
+  "fmax_tt_mhz": 8.53,
+  "setup_wns_ss_ns": -327.101,
+  "setup_tns_ss_ns": -593709.078,
+  "hold_wns_ss_ns": -1.751,
+  "fmax_ss_mhz": 3.0,
+  "setup_wns_ff_ns": -42.698,
+  "hold_wns_ff_ns": -0.298,
+  "hold_tns_ff_ns": -12.952,
   "raw_summary": {
     "design": "top_floorplan",
-    "ninst": "100112",
-    "nff": "448",
-    "nnets": "41195",
-    "die_um2": "11560000.0",
-    "setup_wns": "-51.988",
-    "setup_tns": "-178786.946",
-    "hold_wns": "-0.327",
-    "hold_tns": "-42.710",
-    "ss_setup_wns": "-107.890",
-    "ss_setup_tns": "-401190.639",
-    "ss_hold_wns": "-0.392"
+    "setup_wns": "-111.268",
+    "setup_tns": "-199402.834",
+    "hold_wns": "-0.446",
+    "hold_tns": "-18.217",
+    "ff_setup_wns": "-42.698",
+    "ff_hold_wns": "-0.298",
+    "ff_hold_tns": "-12.952",
+    "ss_setup_wns": "-327.101",
+    "ss_setup_tns": "-593709.078",
+    "ss_hold_wns": "-1.751"
   },
-  "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
+  "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT foundry-calibrated signoff RCX)",
   "openroad_rc": 0,
-  "die_mm2": 11.56,
-  "core_mm2": 9.2416,
-  "io_pad_ring": {
+  "die_w_um": 6600.0,
+  "die_h_um": 6600.6,
+  "die_mm2": 43.564,
+  "core_w_um": 6240.0,
+  "core_h_um": 6240.6,
+  "core_mm2": 38.9413,
+  "rst_ni_false_path": false,
+  "full_def_sha256": "a91166655908e42e0e76d1a594ef4e8031ddcb7659b1c37e4e2ed6fb9e14580f",
+  "def_commit_mode": "compact_macros_pads_pdn_def_xz (full DEF audited & archived in build/)",
+  "pad_to_core_connectivity_audit": {
     "library": "IC055L_GPIO3P3V_CDG_6M + IC055L_PAD_1P6M_5IM_T4M2",
-    "corners": 4,
+    "total_io_cells_placed": 164,
+    "corners_pcorner": 4,
     "signal_pads_pdbsdu": 128,
     "core_power_pads_pvdd1_pvss1": 16,
     "io_power_pads_pvdd2_pvss2": 16,
-    "total_io_cells": 164
+    "top_shell_rtl_bterms": 319,
+    "io_cells_signal_net_connected": 0,
+    "honest_disclosure": "All 164 IC055L IO pad cells are physically placed (FIRM) around the honest die perimeter with legal pitch and zero overlap; top-level shell signal pins (`bterms`) are placed on the perimeter for floorplan/GRT/STA closure. End-to-end RTL instantiation of PDBSDU I/OEN/C/PAD wrappers and ESD/bondpad ring netlisting remain an explicit Phase-2 shuttle integration gate."
   },
-  "grt_total_overflow": 145,
+  "grt_total_overflow": 0,
   "macro_signoff_3way": {
     "verdict": "PASS",
     "errors": [],
@@ -99,71 +112,92 @@
     "all_macros_zero_overlap": true,
     "overlap_pairs": 0,
     "drc_count": null,
-    "setup_wns_ns": -51.988,
-    "hold_wns_ns": -0.327
+    "setup_wns_ns": null,
+    "hold_wns_ns": null
   },
-  "core_stdcell_area_estimate_55nm": {
-    "measured_55nm_blocks": {
-      "mosaic_alu": {
-        "count_in_w4_std_prod": 4,
-        "unit_area_um2": 9356.4,
-        "total_area_um2": 37425.6,
-        "unit_cells": 0
+  "honest_55nm_die_sizing": {
+    "retired_legacy_estimate": {
+      "legacy_die_mm": "3.40 x 3.40 mm (11.56 mm^2)",
+      "legacy_free_stdcell_core_mm2": 4.9,
+      "legacy_claimed_stdcell_mm2": 2.7006,
+      "legacy_claimed_util_pct": 55.1,
+      "retirement_reason": "Legacy 2.7006 mm^2 estimate only measured 9 small blocks (1.2506 mm^2) + an unmeasured 1.45 mm^2 placeholder. Real full-core bound 55nm netlist synthesis of w4_chimera_mpu_top (USE_ICS55_HARD_SRAM=1, ENABLE_TILE_L0=1, sync SRAMs cut without double-counting) measures 20.2114 mm^2 (14035.68 kGE) of real standard cells \u2014 4.12x larger than the legacy 4.90 mm^2 free stdcell core (412.5% impossible utilization!)."
+    },
+    "sram_inventory_mm2": {
+      "bound_core_116_macros_bare_mm2": 1.8406,
+      "fe_lbuf_20_1rw_macros_bare_mm2": 0.3549,
+      "predictor_28_1rw_macros_bare_mm2": 0.4296,
+      "chimera_parsevm_4_1rw_macros_bare_mm2": 0.1329,
+      "l2_stlb_4_macros_bare_mm2": 0.0418,
+      "moxor_l2_16_macros_bare_mm2": 0.4329,
+      "total_188_macros_bare_mm2": 3.2327,
+      "halo_and_routing_channel_multiplier": 1.45,
+      "total_sram_footprint_with_halos_mm2": 4.6874
+    },
+    "io_pad_ring": {
+      "library": "IC055L_GPIO3P3V_CDG_6M + IC055L_PAD_1P6M_5IM_T4M2",
+      "total_io_cells": 164,
+      "margin_per_side_um": 180.0
+    },
+    "recommended_baseline": "util_60pct",
+    "scenarios": {
+      "util_55pct": {
+        "target_stdcell_util_pct": 55,
+        "required_stdcell_core_mm2": 36.748,
+        "sram_footprint_with_halos_mm2": 4.6874,
+        "required_total_core_mm2": 41.4354,
+        "die_w_mm": 6.8,
+        "die_h_mm": 6.8,
+        "die_area_mm2": 46.24,
+        "core_w_mm": 6.44,
+        "core_h_mm": 6.44,
+        "core_area_mm2": 41.4736,
+        "free_stdcell_core_mm2": 36.7862,
+        "resulting_stdcell_util_pct": 54.94,
+        "io_pad_ring_area_mm2": 4.7664
       },
-      "mosaic_muldiv": {
-        "count_in_w4_std_prod": 2,
-        "unit_area_um2": 22969.8,
-        "total_area_um2": 45939.6,
-        "unit_cells": 0
+      "util_60pct": {
+        "target_stdcell_util_pct": 60,
+        "required_stdcell_core_mm2": 33.6856,
+        "sram_footprint_with_halos_mm2": 4.6874,
+        "required_total_core_mm2": 38.373,
+        "die_w_mm": 6.6,
+        "die_h_mm": 6.6,
+        "die_area_mm2": 43.56,
+        "core_w_mm": 6.24,
+        "core_h_mm": 6.24,
+        "core_area_mm2": 38.9376,
+        "free_stdcell_core_mm2": 34.2502,
+        "resulting_stdcell_util_pct": 59.01,
+        "io_pad_ring_area_mm2": 4.6224
       },
-      "mosaic_decoder": {
-        "count_in_w4_std_prod": 4,
-        "unit_area_um2": 1185.8,
-        "total_area_um2": 4743.4,
-        "unit_cells": 0
-      },
-      "mosaic_fpu": {
-        "count_in_w4_std_prod": 1,
-        "unit_area_um2": 77700.6,
-        "total_area_um2": 77700.6,
-        "unit_cells": 0
-      },
-      "mosaic_chimera_vm_fetch": {
-        "count_in_w4_std_prod": 1,
-        "unit_area_um2": 19787.8,
-        "total_area_um2": 19787.8,
-        "unit_cells": 0
-      },
-      "mosaic_aux6_rename": {
-        "count_in_w4_std_prod": 1,
-        "unit_area_um2": 10999.4,
-        "total_area_um2": 10999.4,
-        "unit_cells": 0
-      },
-      "mosaic_cfi_unit": {
-        "count_in_w4_std_prod": 1,
-        "unit_area_um2": 23716.1,
-        "total_area_um2": 23716.1,
-        "unit_cells": 0
-      },
-      "mosaic_cache_bank_logic": {
-        "count_in_w4_std_prod": 2,
-        "unit_area_um2": 117577.8,
-        "total_area_um2": 235155.6,
-        "source": "Run 1 direct 55nm Yosys measurement (stdcell excl. 40 SRAM macros)"
-      },
-      "mosaic_tlb_64ent": {
-        "count_in_w4_std_prod": 2,
-        "unit_area_um2": 397553.0,
-        "total_area_um2": 795106.1,
-        "source": "Run 2 direct 55nm Yosys/OpenROAD measurement"
+      "util_65pct": {
+        "target_stdcell_util_pct": 65,
+        "required_stdcell_core_mm2": 31.0944,
+        "sram_footprint_with_halos_mm2": 4.6874,
+        "required_total_core_mm2": 35.7818,
+        "die_w_mm": 6.35,
+        "die_h_mm": 6.35,
+        "die_area_mm2": 40.3225,
+        "core_w_mm": 5.99,
+        "core_h_mm": 5.99,
+        "core_area_mm2": 35.8801,
+        "free_stdcell_core_mm2": 31.1927,
+        "resulting_stdcell_util_pct": 64.8,
+        "io_pad_ring_area_mm2": 4.4424
       }
     },
-    "measured_blocks_total_mm2": 1.2506,
-    "remaining_ooo_vpu_fe_budget_mm2": 1.45,
-    "total_estimated_stdcell_area_mm2": 2.7006,
-    "free_core_stdcell_area_in_floorplan_mm2": 4.9,
-    "projected_stdcell_utilization_pct": 55.1,
-    "disclosure": "measured_blocks_total_mm2 comes directly from host Yosys ICsprout55_9TSVT synthesis; remaining_ooo_vpu_fe_budget_mm2 is an explicit engineering budget for ROB/PRF/IQ/LSU/VPU/Chimera-FE stdcells (after hard-SRAM removal of L1I/L1D/Tile-L0/BPU/Chimera-uOp/MoXOR-L2)."
+    "future_area_reduction_opportunities": [
+      "Chimera v2.5 `i_uop_cache` (~1.81 mm^2, 124.7k FFs) + `i_duc` (~0.80 mm^2, 51.7k FFs) SRAM cut (-2.2 mm^2)",
+      "2x 64-entry `mosaic_tlb` (~1.13 mm^2, 25.8k FFs) split to 16-entry L1-TLB + 4-macro SRAM L2-STLB (-0.85 mm^2)",
+      "Non-flattened `u_core` self glue/decode/LQ/IQ/dispatch optimization (-3 to -5 mm^2)"
+    ]
+  },
+  "bound_stdcell_census_55nm_summary": {
+    "bound_stdcell_only_mm2": 20.2114,
+    "bound_stdcell_only_kge": 14035.68,
+    "total_stdcells": 8570371,
+    "total_ffs": 533030,
+    "bound_116_sram_bare_area_um2": 1840628.7
   }
 }

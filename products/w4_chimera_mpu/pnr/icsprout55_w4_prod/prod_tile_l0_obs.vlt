@@ -1,0 +1,6 @@
+`verilator_config
+// SPDX-License-Identifier: Apache-2.0
+// Minimal read-only visibility into Tile-L0 hit/invalidation telemetry counters
+// inside w4_chimera_mpu_top.u_core for tb_w24_prod_tile_l0_16macro.cpp.
+public_flat_rd -module "mosaic_core" -var "o_unconv_l0_hit_cnt"
+public_flat_rd -module "mosaic_core" -var "o_unconv_l0_inv_cnt"

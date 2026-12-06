@@ -28,8 +28,9 @@ module mosaic_mshr #(
   parameter int ADDR_WIDTH     = 32,    // physical address width
   parameter int MSHR_ENTRIES   = 4,     // outstanding-miss entries
   parameter int ID_WIDTH       = 3,     // request id bits (1 << ID_WIDTH ids)
-  parameter bit SYNC_TAG_EN    = 1'b0,  // 1 = S0->S1 sync 1RW tag + data SRAM
-  parameter bit L1_REG_DOUT_EN = 1'b0,  // 1 = register S1 hit DOUT (2-cycle hit)
+  parameter bit SYNC_TAG_EN         = 1'b0,  // 1 = S0->S1 sync 1RW tag + data SRAM
+  parameter bit L1_REG_DOUT_EN      = 1'b0,  // 1 = register S1 hit DOUT (2-cycle hit)
+  parameter bit USE_ICS55_HARD_SRAM = 1'b0,  // 1 = bind official ICsprout55 55nm macros
   // Derived, and therefore not overridable.
   localparam int CPU_BYTES      = CPU_DATA_WIDTH / 8,
   localparam int LINE_BITS      = LINE_BYTES * 8,
@@ -559,34 +560,82 @@ module mosaic_mshr #(
   assign sram_set_c            = install_now ? install_set : req_index;
 
   // ------------------------------------------------ 1D per-way synchronous 1RW SRAMs
+  // Default `USE_ICS55_HARD_SRAM=0` keeps bit-exact behavioral 1RW `$mem_v2` arrays;
+  // `USE_ICS55_HARD_SRAM=1` (SETS=256, LINE_BITS=512, SYNC_TAG_EN=1) binds directly
+  // to official ICsprout55 v2 macros: 16x `256x128_m4` data + 4x `256x64_m4_ww` tag.
   for (genvar w = 0; w < WAYS; w++) begin : g_way
-    (* ram_style = "block" *) logic [LINE_BITS-1:0] way_data_q [SETS];
-    logic [LINE_BITS-1:0] rdata_q;
-    logic                 way_we_c;
-
+    logic way_we_c;
     assign way_we_c = install_now && (install_way == WAY_BITS'(w));
 
-    always_ff @(posedge clk) begin : g_data_sram
-      if (way_we_c) begin
-        way_data_q[sram_set_c] <= install_data_c;
-      end else if (sram_re_c) begin
-        rdata_q <= way_data_q[sram_set_c];
+    if (USE_ICS55_HARD_SRAM && (SETS == 256) && (LINE_BITS == 512)) begin : g_ics55_data
+      for (genvar sl = 0; sl < 4; sl++) begin : g_slice
+        w4_sram_1rw_ics55 #(
+          .DEPTH         (256),
+          .DATA_W        (128),
+          .USE_HARD_SRAM (1'b1)
+        ) u_data_256x128 (
+          .clk_i   (clk),
+          .ce_i    (way_we_c || sram_re_c),
+          .we_i    (way_we_c),
+          .wmask_i (16'hFFFF),
+          .addr_i  (sram_set_c),
+          .wdata_i (install_data_c[sl * 128 +: 128]),
+          .rdata_o (sram_rdata_w[w][sl * 128 +: 128])
+        );
       end
-    end
-    assign sram_rdata_w[w] = rdata_q;
+    end else begin : g_behav_data
+      (* ram_style = "block" *) logic [LINE_BITS-1:0] way_data_q [SETS];
+      logic [LINE_BITS-1:0] rdata_q;
 
-    if (SYNC_TAG_EN) begin : g_sync_tag_sram
-      (* ram_style = "block" *) logic [TAG_WIDTH-1:0] way_tag_q [SETS];
-      logic [TAG_WIDTH-1:0] rtag_q;
-
-      always_ff @(posedge clk) begin : g_tag_sram
+      always_ff @(posedge clk) begin : g_data_sram
         if (way_we_c) begin
-          way_tag_q[sram_set_c] <= install_tag_c;
+          way_data_q[sram_set_c] <= install_data_c;
         end else if (sram_re_c) begin
-          rtag_q <= way_tag_q[sram_set_c];
+          rdata_q <= way_data_q[sram_set_c];
         end
       end
-      assign sram_rtag_w[w] = rtag_q;
+      assign sram_rdata_w[w] = rdata_q;
+    end
+
+    if (SYNC_TAG_EN) begin : g_sync_tag_sram
+      if (USE_ICS55_HARD_SRAM && (SETS == 256) && (TAG_WIDTH <= 64)) begin : g_ics55_tag
+        logic [63:0] tag_wdata_pad_c;
+        /* verilator lint_off UNUSEDSIGNAL */
+        logic [63:0] tag_rdata_pad_w;
+        /* verilator lint_on UNUSEDSIGNAL */
+
+        always_comb begin
+          tag_wdata_pad_c                = 64'd0;
+          tag_wdata_pad_c[TAG_WIDTH-1:0] = install_tag_c;
+        end
+
+        w4_sram_1rw_ics55 #(
+          .DEPTH         (256),
+          .DATA_W        (64),
+          .USE_HARD_SRAM (1'b1)
+        ) u_tag_256x64 (
+          .clk_i   (clk),
+          .ce_i    (way_we_c || sram_re_c),
+          .we_i    (way_we_c),
+          .wmask_i (8'hFF),
+          .addr_i  (sram_set_c),
+          .wdata_i (tag_wdata_pad_c),
+          .rdata_o (tag_rdata_pad_w)
+        );
+        assign sram_rtag_w[w] = tag_rdata_pad_w[TAG_WIDTH-1:0];
+      end else begin : g_behav_tag
+        (* ram_style = "block" *) logic [TAG_WIDTH-1:0] way_tag_q [SETS];
+        logic [TAG_WIDTH-1:0] rtag_q;
+
+        always_ff @(posedge clk) begin : g_tag_sram
+          if (way_we_c) begin
+            way_tag_q[sram_set_c] <= install_tag_c;
+          end else if (sram_re_c) begin
+            rtag_q <= way_tag_q[sram_set_c];
+          end
+        end
+        assign sram_rtag_w[w] = rtag_q;
+      end
     end else begin : g_ff_tag_mem
       logic [TAG_WIDTH-1:0] way_tag_ff [SETS];
       always_ff @(posedge clk) begin : g_tag_ff_wr

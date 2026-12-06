@@ -1,0 +1,17 @@
+MACRO_INST g_banked.g_b[0].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[0].u_sram_64x128 ics55_ecos_sram_64x128_m4 80.000 64.800 567.630 34.535 R0 FIRM 1 1
+MACRO_INST g_banked.g_b[0].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[1].u_sram_64x128 ics55_ecos_sram_64x128_m4 80.000 111.600 567.630 34.535 MX FIRM 1 1
+MACRO_INST g_banked.g_b[0].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[2].u_sram_64x128 ics55_ecos_sram_64x128_m4 80.000 252.000 567.630 34.535 R0 FIRM 1 1
+MACRO_INST g_banked.g_b[0].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram_64x128 ics55_ecos_sram_64x128_m4 80.000 298.800 567.630 34.535 MX FIRM 1 1
+MACRO_INST g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[0].u_sram_64x128 ics55_ecos_sram_64x128_m4 1032.000 64.800 567.630 34.535 R0 FIRM 1 1
+MACRO_INST g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[1].u_sram_64x128 ics55_ecos_sram_64x128_m4 1032.000 111.600 567.630 34.535 MX FIRM 1 1
+MACRO_INST g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[2].u_sram_64x128 ics55_ecos_sram_64x128_m4 1032.000 252.000 567.630 34.535 R0 FIRM 1 1
+MACRO_INST g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram_64x128 ics55_ecos_sram_64x128_m4 1032.000 298.800 567.630 34.535 MX FIRM 1 1
+MACRO_INST g_banked.g_b[2].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[0].u_sram_64x128 ics55_ecos_sram_64x128_m4 80.000 1346.400 567.630 34.535 R0 FIRM 1 1
+MACRO_INST g_banked.g_b[2].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[1].u_sram_64x128 ics55_ecos_sram_64x128_m4 80.000 1393.200 567.630 34.535 MX FIRM 1 1
+MACRO_INST g_banked.g_b[2].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[2].u_sram_64x128 ics55_ecos_sram_64x128_m4 80.000 1533.600 567.630 34.535 R0 FIRM 1 1
+MACRO_INST g_banked.g_b[2].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram_64x128 ics55_ecos_sram_64x128_m4 80.000 1580.400 567.630 34.535 MX FIRM 1 1
+MACRO_INST g_banked.g_b[3].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[0].u_sram_64x128 ics55_ecos_sram_64x128_m4 1032.000 1346.400 567.630 34.535 R0 FIRM 1 1
+MACRO_INST g_banked.g_b[3].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[1].u_sram_64x128 ics55_ecos_sram_64x128_m4 1032.000 1393.200 567.630 34.535 MX FIRM 1 1
+MACRO_INST g_banked.g_b[3].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[2].u_sram_64x128 ics55_ecos_sram_64x128_m4 1032.000 1533.600 567.630 34.535 R0 FIRM 1 1
+MACRO_INST g_banked.g_b[3].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram_64x128 ics55_ecos_sram_64x128_m4 1032.000 1580.400 567.630 34.535 MX FIRM 1 1
+PDN_SPECIALNETS VDD_swires=1 VSS_swires=1

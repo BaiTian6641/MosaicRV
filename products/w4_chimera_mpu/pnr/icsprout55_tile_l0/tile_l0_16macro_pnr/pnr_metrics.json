@@ -1,0 +1,284 @@
+{
+  "design": "mosaic_tile_l0",
+  "config": "SETS=64 WAYS=4 LINES_PER_PAGE=32 BANKED_EN=1 SYNC_DATA_RD=1 NUM_BANKS=4 USE_ICS55_HARD_SRAM=1",
+  "matches_product_w4_std_prod_core_l0": true,
+  "pdk": "ICsprout55 v2 (v2-2026.10.28-r1, 9T SVT)",
+  "provenance_sha256": {
+    "sc_lib_tt": "3b1f37c3a9f2a51bb88e9d89414605d3a52a7b0aec69971b57715cc404a4c08a",
+    "sc_lib_ss": "5514129f090ec6e6b20ec38e89e4b971db98184a796c0b2324dcffd8121d961c",
+    "sc_lib_ff": "73d3cb93272bc835bd63971a335b2468020686a6e781612bf9eff5cc5c04ea58",
+    "sram_64x128_lib_tt": "0896753512bfb4b8db98c03dfe92ad5c1d396d383713ea5f5b07307da88ed275",
+    "sram_64x128_lib_ss": "89b7e66656788300a4c9682d48a2dd60324a9a01f8a4367344b147afd8bd5a74",
+    "sram_64x128_lib_ff": "cc21f667f659058c3d1ee98e2b1995b0ac946646765b7b95f92ca7511f19c716",
+    "full_routed_def_xz": "5f8c5ab803885201ebdd87866ce517df2638e43bbec6aac76d15bbd966fc365e"
+  },
+  "floorplan": {
+    "die_um": [
+      1680.0,
+      1680.0
+    ],
+    "die_mm2": 2.8224,
+    "core_um": [
+      20.0,
+      21.6,
+      1660.0,
+      1658.4
+    ],
+    "sram_bare_mm2": 0.3136,
+    "synth_stdcell_mm2": 0.595
+  },
+  "pnr_metrics": {
+    "period_ns": 10.0,
+    "target_freq_mhz": 100.0,
+    "rst_i_false_path": false,
+    "routing_scope": "global_route_and_pin_access_no_drt (0-DRC DRT proved at 4-macro hardened bank level in bank_pnr/)",
+    "ninst": 268573,
+    "nff": 25566,
+    "nnets": 245690,
+    "die_um2": 2822400.0,
+    "drc_violations": null,
+    "wirelength_um": null,
+    "vias": null,
+    "grt_final_usage_overflow": [
+      "38.20%",
+      "0"
+    ],
+    "tt_1p2v_25c": {
+      "setup_wns_ns": 2.284,
+      "setup_tns_ns": 0.0,
+      "hold_wns_ns": 0.144,
+      "hold_tns_ns": 0.0,
+      "reg2reg_setup_wns_ns": 5.193,
+      "reg2reg_hold_wns_ns": 0.144,
+      "fmax_mhz": 129.6
+    },
+    "ss_1p08v_125c": {
+      "setup_wns_ns": -2.284,
+      "setup_tns_ns": -632.788,
+      "hold_wns_ns": -0.107,
+      "hold_tns_ns": -1.251,
+      "reg2reg_setup_wns_ns": 0.77,
+      "reg2reg_hold_wns_ns": 0.317,
+      "fmax_mhz": 81.41
+    },
+    "ff_1p32v_m40c": {
+      "setup_wns_ns": 4.042,
+      "setup_tns_ns": 0.0,
+      "hold_wns_ns": 0.078,
+      "hold_tns_ns": 0.0,
+      "reg2reg_setup_wns_ns": 6.909,
+      "reg2reg_hold_wns_ns": 0.078,
+      "fmax_mhz": 167.84
+    },
+    "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer R/C; NOT foundry-calibrated signoff RCX)"
+  },
+  "signoff_3way": {
+    "verdict": "PASS",
+    "errors": [],
+    "expected_macros": {
+      "ics55_ecos_sram_64x128_m4": 16
+    },
+    "evidence_1_netlist_counts": {
+      "ics55_ecos_sram_64x128_m4": 16
+    },
+    "evidence_2_yosys_log_counts": {
+      "ics55_ecos_sram_64x128_m4": 16
+    },
+    "evidence_2_forbidden_memory_map_hits": [],
+    "evidence_3_openroad_db_counts": {
+      "ics55_ecos_sram_64x128_m4": 16
+    },
+    "evidence_3_def_counts": {
+      "ics55_ecos_sram_64x128_m4": 16
+    },
+    "pdn_specialnets": {
+      "vdd_swires": 1,
+      "vss_swires": 1
+    },
+    "all_macros_pdn_connected": true,
+    "all_macros_zero_overlap": true,
+    "overlap_pairs": 0,
+    "macros_detail": {
+      "g_banked.g_b[0].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[0].u_sram_64x128": {
+        "master": "ics55_ecos_sram_64x128_m4",
+        "x_um": 80.0,
+        "y_um": 64.8,
+        "w_um": 567.63,
+        "h_um": 34.535,
+        "orient": "R0",
+        "status": "FIRM",
+        "vdd_connected": true,
+        "vss_connected": true
+      },
+      "g_banked.g_b[0].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[1].u_sram_64x128": {
+        "master": "ics55_ecos_sram_64x128_m4",
+        "x_um": 80.0,
+        "y_um": 111.6,
+        "w_um": 567.63,
+        "h_um": 34.535,
+        "orient": "MX",
+        "status": "FIRM",
+        "vdd_connected": true,
+        "vss_connected": true
+      },
+      "g_banked.g_b[0].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[2].u_sram_64x128": {
+        "master": "ics55_ecos_sram_64x128_m4",
+        "x_um": 80.0,
+        "y_um": 252.0,
+        "w_um": 567.63,
+        "h_um": 34.535,
+        "orient": "R0",
+        "status": "FIRM",
+        "vdd_connected": true,
+        "vss_connected": true
+      },
+      "g_banked.g_b[0].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram_64x128": {
+        "master": "ics55_ecos_sram_64x128_m4",
+        "x_um": 80.0,
+        "y_um": 298.8,
+        "w_um": 567.63,
+        "h_um": 34.535,
+        "orient": "MX",
+        "status": "FIRM",
+        "vdd_connected": true,
+        "vss_connected": true
+      },
+      "g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[0].u_sram_64x128": {
+        "master": "ics55_ecos_sram_64x128_m4",
+        "x_um": 1032.0,
+        "y_um": 64.8,
+        "w_um": 567.63,
+        "h_um": 34.535,
+        "orient": "R0",
+        "status": "FIRM",
+        "vdd_connected": true,
+        "vss_connected": true
+      },
+      "g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[1].u_sram_64x128": {
+        "master": "ics55_ecos_sram_64x128_m4",
+        "x_um": 1032.0,
+        "y_um": 111.6,
+        "w_um": 567.63,
+        "h_um": 34.535,
+        "orient": "MX",
+        "status": "FIRM",
+        "vdd_connected": true,
+        "vss_connected": true
+      },
+      "g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[2].u_sram_64x128": {
+        "master": "ics55_ecos_sram_64x128_m4",
+        "x_um": 1032.0,
+        "y_um": 252.0,
+        "w_um": 567.63,
+        "h_um": 34.535,
+        "orient": "R0",
+        "status": "FIRM",
+        "vdd_connected": true,
+        "vss_connected": true
+      },
+      "g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram_64x128": {
+        "master": "ics55_ecos_sram_64x128_m4",
+        "x_um": 1032.0,
+        "y_um": 298.8,
+        "w_um": 567.63,
+        "h_um": 34.535,
+        "orient": "MX",
+        "status": "FIRM",
+        "vdd_connected": true,
+        "vss_connected": true
+      },
+      "g_banked.g_b[2].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[0].u_sram_64x128": {
+        "master": "ics55_ecos_sram_64x128_m4",
+        "x_um": 80.0,
+        "y_um": 1346.4,
+        "w_um": 567.63,
+        "h_um": 34.535,
+        "orient": "R0",
+        "status": "FIRM",
+        "vdd_connected": true,
+        "vss_connected": true
+      },
+      "g_banked.g_b[2].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[1].u_sram_64x128": {
+        "master": "ics55_ecos_sram_64x128_m4",
+        "x_um": 80.0,
+        "y_um": 1393.2,
+        "w_um": 567.63,
+        "h_um": 34.535,
+        "orient": "MX",
+        "status": "FIRM",
+        "vdd_connected": true,
+        "vss_connected": true
+      },
+      "g_banked.g_b[2].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[2].u_sram_64x128": {
+        "master": "ics55_ecos_sram_64x128_m4",
+        "x_um": 80.0,
+        "y_um": 1533.6,
+        "w_um": 567.63,
+        "h_um": 34.535,
+        "orient": "R0",
+        "status": "FIRM",
+        "vdd_connected": true,
+        "vss_connected": true
+      },
+      "g_banked.g_b[2].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram_64x128": {
+        "master": "ics55_ecos_sram_64x128_m4",
+        "x_um": 80.0,
+        "y_um": 1580.4,
+        "w_um": 567.63,
+        "h_um": 34.535,
+        "orient": "MX",
+        "status": "FIRM",
+        "vdd_connected": true,
+        "vss_connected": true
+      },
+      "g_banked.g_b[3].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[0].u_sram_64x128": {
+        "master": "ics55_ecos_sram_64x128_m4",
+        "x_um": 1032.0,
+        "y_um": 1346.4,
+        "w_um": 567.63,
+        "h_um": 34.535,
+        "orient": "R0",
+        "status": "FIRM",
+        "vdd_connected": true,
+        "vss_connected": true
+      },
+      "g_banked.g_b[3].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[1].u_sram_64x128": {
+        "master": "ics55_ecos_sram_64x128_m4",
+        "x_um": 1032.0,
+        "y_um": 1393.2,
+        "w_um": 567.63,
+        "h_um": 34.535,
+        "orient": "MX",
+        "status": "FIRM",
+        "vdd_connected": true,
+        "vss_connected": true
+      },
+      "g_banked.g_b[3].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[2].u_sram_64x128": {
+        "master": "ics55_ecos_sram_64x128_m4",
+        "x_um": 1032.0,
+        "y_um": 1533.6,
+        "w_um": 567.63,
+        "h_um": 34.535,
+        "orient": "R0",
+        "status": "FIRM",
+        "vdd_connected": true,
+        "vss_connected": true
+      },
+      "g_banked.g_b[3].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram_64x128": {
+        "master": "ics55_ecos_sram_64x128_m4",
+        "x_um": 1032.0,
+        "y_um": 1580.4,
+        "w_um": 567.63,
+        "h_um": 34.535,
+        "orient": "MX",
+        "status": "FIRM",
+        "vdd_connected": true,
+        "vss_connected": true
+      }
+    }
+  },
+  "artifacts_total_bytes": 767331,
+  "artifacts_total_mib": 0.732,
+  "verdict": "PASS",
+  "def_commit_mode": "macros_pins_pdn_def_xz (full placed+GRT DEF audited & archived in build/)"
+}

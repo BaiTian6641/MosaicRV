@@ -91,6 +91,9 @@ module mosaic_l1_cache_path #(
 `else
   parameter bit  L1_REG_DOUT_EN = 1'b0,
 `endif
+  // Wave 24 / Track R3: optional ICsprout55 v2 (55nm) hard-SRAM binding
+  // (default 0 preserves 100% bit-exact behavioral SRAM arrays on all legacy builds).
+  parameter bit  USE_ICS55_HARD_SRAM = 1'b0,
   localparam int OWNER_W        = (MAX_OUTSTANDING > 1) ? $clog2(MAX_OUTSTANDING) : 1,
   localparam int INDEX_BITS   = $clog2(SETS),
   localparam int WAY_BITS     = (WAYS > 1) ? $clog2(WAYS) : 1
@@ -525,15 +528,16 @@ module mosaic_l1_cache_path #(
       assign dbg_dirty_o          = 1'b0;
 
       mosaic_mshr #(
-        .CPU_DATA_WIDTH (CPU_DATA_WIDTH),
-        .LINE_BYTES     (LINE_BYTES),
-        .SETS           (SETS),
-        .WAYS           (WAYS),
-        .ADDR_WIDTH     (ADDR_WIDTH),
-        .MSHR_ENTRIES   (MSHR_ENTRIES),
-        .ID_WIDTH       (ID_W),
-        .SYNC_TAG_EN    (1'b1),
-        .L1_REG_DOUT_EN (L1_REG_DOUT_EN)
+        .CPU_DATA_WIDTH      (CPU_DATA_WIDTH),
+        .LINE_BYTES          (LINE_BYTES),
+        .SETS                (SETS),
+        .WAYS                (WAYS),
+        .ADDR_WIDTH          (ADDR_WIDTH),
+        .MSHR_ENTRIES        (MSHR_ENTRIES),
+        .ID_WIDTH            (ID_W),
+        .SYNC_TAG_EN         (1'b1),
+        .L1_REG_DOUT_EN      (L1_REG_DOUT_EN),
+        .USE_ICS55_HARD_SRAM (USE_ICS55_HARD_SRAM)
       ) u_mshr (
         .clk            (clk),
         .rst            (rst),
@@ -577,17 +581,18 @@ module mosaic_l1_cache_path #(
       );
     end else begin : g_dcache
       mosaic_cache #(
-        .CPU_DATA_WIDTH (CPU_DATA_WIDTH),
-        .LINE_BYTES     (LINE_BYTES),
-        .SETS           (SETS),
-        .WAYS           (WAYS),
-        .ADDR_WIDTH     (ADDR_WIDTH),
-        .READ_ONLY      (1'b0),
-        .MSHR_ENTRIES   (MSHR_ENTRIES),
-        .ID_WIDTH       (ID_W),
-        .EPOCH_WIDTH    (EPOCH_W),
-        .NB_MSHR_EN     (NB_L1D_EN),
-        .DUAL_BANK_EN   (DUAL_BANK_EN)
+        .CPU_DATA_WIDTH      (CPU_DATA_WIDTH),
+        .LINE_BYTES          (LINE_BYTES),
+        .SETS                (SETS),
+        .WAYS                (WAYS),
+        .ADDR_WIDTH          (ADDR_WIDTH),
+        .READ_ONLY           (1'b0),
+        .MSHR_ENTRIES        (MSHR_ENTRIES),
+        .ID_WIDTH            (ID_W),
+        .EPOCH_WIDTH         (EPOCH_W),
+        .NB_MSHR_EN          (NB_L1D_EN),
+        .DUAL_BANK_EN        (DUAL_BANK_EN),
+        .USE_ICS55_HARD_SRAM (USE_ICS55_HARD_SRAM)
       ) u_cache (
         .clk            (clk),
         .rst            (rst),

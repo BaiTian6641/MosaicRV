@@ -844,12 +844,12 @@
       {
         "gate": "signoff_parasitic_rcx_deck",
         "status": "OPEN_NOT_CLAIMED",
-        "detail": "No calibrated foundry QRC/StarRC/OpenRCX signoff RCX extraction rules ship in public icsprout55-pdk; STA uses N551P6M_ecos.lef nominal layer R/C estimates (explicitly labeled estimated_lef_rc, not foundry extracted SPEF)."
+        "detail": "No calibrated foundry signoff RCX extraction tech deck ships in public icsprout55-pdk; STA uses N551P6M_ecos.lef nominal layer R/C estimates (explicitly labeled estimated_lef_rc, not foundry extracted SPEF)."
       },
       {
-        "gate": "calibre_drc_lvs_antenna_signoff",
+        "gate": "foundry_gds_drc_lvs_antenna_signoff",
         "status": "OPEN_NOT_CLAIMED",
-        "detail": "Public pv/DRC and pv/LVS preview rules exist, but licensed Calibre full-chip DRC/LVS/ANT signoff on merged GDSII is not run here."
+        "detail": "Public pv/DRC and pv/LVS preview rules exist, but licensed foundry full-chip GDS DRC/LVS/ANT signoff on merged GDSII is not run here."
       },
       {
         "gate": "sram_gds_cdl_merge_owner",

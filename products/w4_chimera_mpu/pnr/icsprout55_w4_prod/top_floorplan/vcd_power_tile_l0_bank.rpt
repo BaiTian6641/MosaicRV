@@ -1,0 +1,420 @@
+OpenROAD unknown 
+Features included (+) or not (-): -GPU +GUI
+This program is licensed under the BSD-3 license. See the LICENSE file for details.
+Components of this program may be licensed under more restrictive licenses which must be honored.
+[WARNING ORD-2001] LEF macro BENCX0P5_9TSVT pin MET1 missing from liberty cell.
+[WARNING ORD-2001] LEF macro BENCX0P5_9TSVT pin MET2 missing from liberty cell.
+[WARNING ORD-2001] LEF macro BENCX1_9TSVT pin MET1 missing from liberty cell.
+[WARNING ORD-2001] LEF macro BENCX1_9TSVT pin MET2 missing from liberty cell.
+[WARNING ORD-2001] LEF macro BENCX2_9TSVT pin MET1 missing from liberty cell.
+[WARNING ORD-2001] LEF macro BENCX2_9TSVT pin MET2 missing from liberty cell.
+[WARNING ORD-2001] LEF macro BENCX4_9TSVT pin MET1 missing from liberty cell.
+[WARNING ORD-2001] LEF macro BENCX4_9TSVT pin MET2 missing from liberty cell.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/CEB in net g_ics55_hard_sram.u_ics55_data.ceb_c\[1\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/GWEB in net g_ics55_hard_sram.u_ics55_data.gweb_c\[1\].
+[WARNING EST-0026] Missing route to pin _26543_/Y in net _08584_.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[68] in net g_ics55_hard_sram.u_ics55_data.wdata_i\[196\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[78] in net g_ics55_hard_sram.u_ics55_data.wdata_i\[206\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[96] in net g_ics55_hard_sram.u_ics55_data.wdata_i\[224\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[97] in net g_ics55_hard_sram.u_ics55_data.wdata_i\[225\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[98] in net g_ics55_hard_sram.u_ics55_data.wdata_i\[226\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[99] in net g_ics55_hard_sram.u_ics55_data.wdata_i\[227\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[45] in net g_ics55_hard_sram.u_ics55_data.wdata_i\[429\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[52] in net g_ics55_hard_sram.u_ics55_data.wdata_i\[436\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[54] in net g_ics55_hard_sram.u_ics55_data.wdata_i\[438\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[55] in net g_ics55_hard_sram.u_ics55_data.wdata_i\[439\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[56] in net g_ics55_hard_sram.u_ics55_data.wdata_i\[440\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[57] in net g_ics55_hard_sram.u_ics55_data.wdata_i\[441\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[58] in net g_ics55_hard_sram.u_ics55_data.wdata_i\[442\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[59] in net g_ics55_hard_sram.u_ics55_data.wdata_i\[443\].
+[WARNING EST-0026] Missing route to pin place25106/Y in net net25102.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[97] in net g_ics55_hard_sram.u_ics55_data.wdata_i\[481\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[100] in net g_ics55_hard_sram.u_ics55_data.wdata_i\[484\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[101] in net g_ics55_hard_sram.u_ics55_data.wdata_i\[485\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[103] in net g_ics55_hard_sram.u_ics55_data.wdata_i\[487\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[7] in net g_ics55_hard_sram.u_ics55_data.web_c\[0\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[6] in net g_ics55_hard_sram.u_ics55_data.web_c\[0\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[5] in net g_ics55_hard_sram.u_ics55_data.web_c\[0\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[4] in net g_ics55_hard_sram.u_ics55_data.web_c\[0\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[3] in net g_ics55_hard_sram.u_ics55_data.web_c\[0\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[2] in net g_ics55_hard_sram.u_ics55_data.web_c\[0\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[1] in net g_ics55_hard_sram.u_ics55_data.web_c\[0\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[0] in net g_ics55_hard_sram.u_ics55_data.web_c\[0\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[15] in net g_ics55_hard_sram.u_ics55_data.web_c\[10\].
+[WARNING EST-0026] Missing route to pin _50693_/Q in net g_tag_arr.way_tag_q\[11\]\[350\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[0] in net net18856.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[1] in net net18857.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[2] in net net18858.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[3] in net net18859.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[13] in net net18869.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[14] in net net18870.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[17] in net net18873.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[18] in net net18874.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[19] in net net18875.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[20] in net net18876.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[21] in net net18877.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[22] in net net18878.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[23] in net net18879.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[95] in net net28206.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/Q[11] in net lk_rline_q_o\[139\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/Q[24] in net lk_rline_q_o\[152\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/Q[28] in net lk_rline_q_o\[156\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/Q[29] in net lk_rline_q_o\[157\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/Q[33] in net lk_rline_q_o\[161\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/Q[36] in net lk_rline_q_o\[164\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/Q[42] in net lk_rline_q_o\[170\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/Q[66] in net lk_rline_q_o\[194\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/Q[76] in net lk_rline_q_o\[204\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/Q[78] in net lk_rline_q_o\[206\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/Q[80] in net lk_rline_q_o\[208\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/Q[84] in net lk_rline_q_o\[212\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/Q[86] in net lk_rline_q_o\[214\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/Q[87] in net lk_rline_q_o\[215\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/Q[88] in net lk_rline_q_o\[216\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/Q[92] in net lk_rline_q_o\[220\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/Q[95] in net lk_rline_q_o\[223\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/Q[104] in net lk_rline_q_o\[232\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/Q[105] in net lk_rline_q_o\[233\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/Q[108] in net lk_rline_q_o\[236\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/Q[112] in net lk_rline_q_o\[240\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/Q[123] in net lk_rline_q_o\[251\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[127] in net net17890.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/A[2] in net net17886.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/A[5] in net net17887.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[80] in net net29408.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[4] in net net18636.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[5] in net net18637.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[6] in net net18638.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[30] in net net18662.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[31] in net net18663.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[32] in net net18664.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[31] in net net18511.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[30] in net net18511.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[29] in net net18511.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[28] in net net18511.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[27] in net net18511.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[26] in net net18511.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[25] in net net18511.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[24] in net net18511.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[96] in net net18521.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[0] in net lk_rline_q_o\[384\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[1] in net lk_rline_q_o\[385\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[2] in net lk_rline_q_o\[386\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[3] in net lk_rline_q_o\[387\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[4] in net lk_rline_q_o\[388\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[5] in net lk_rline_q_o\[389\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[6] in net lk_rline_q_o\[390\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[7] in net lk_rline_q_o\[391\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[8] in net lk_rline_q_o\[392\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[9] in net lk_rline_q_o\[393\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[10] in net lk_rline_q_o\[394\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[11] in net lk_rline_q_o\[395\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[12] in net lk_rline_q_o\[396\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[13] in net lk_rline_q_o\[397\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[14] in net lk_rline_q_o\[398\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[15] in net lk_rline_q_o\[399\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[16] in net lk_rline_q_o\[400\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[17] in net lk_rline_q_o\[401\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[18] in net lk_rline_q_o\[402\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[19] in net lk_rline_q_o\[403\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[20] in net lk_rline_q_o\[404\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[21] in net lk_rline_q_o\[405\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[22] in net lk_rline_q_o\[406\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[23] in net lk_rline_q_o\[407\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[24] in net lk_rline_q_o\[408\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[25] in net lk_rline_q_o\[409\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[26] in net lk_rline_q_o\[410\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[27] in net lk_rline_q_o\[411\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[28] in net lk_rline_q_o\[412\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[29] in net lk_rline_q_o\[413\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[30] in net lk_rline_q_o\[414\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[31] in net lk_rline_q_o\[415\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[32] in net lk_rline_q_o\[416\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[33] in net lk_rline_q_o\[417\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[34] in net lk_rline_q_o\[418\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[35] in net lk_rline_q_o\[419\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[36] in net lk_rline_q_o\[420\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[37] in net lk_rline_q_o\[421\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[38] in net lk_rline_q_o\[422\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[39] in net lk_rline_q_o\[423\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[40] in net lk_rline_q_o\[424\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[41] in net lk_rline_q_o\[425\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[42] in net lk_rline_q_o\[426\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[43] in net lk_rline_q_o\[427\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[44] in net lk_rline_q_o\[428\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[45] in net lk_rline_q_o\[429\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[46] in net lk_rline_q_o\[430\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[47] in net lk_rline_q_o\[431\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[48] in net lk_rline_q_o\[432\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[49] in net lk_rline_q_o\[433\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[50] in net lk_rline_q_o\[434\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[51] in net lk_rline_q_o\[435\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[52] in net lk_rline_q_o\[436\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[53] in net lk_rline_q_o\[437\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[54] in net lk_rline_q_o\[438\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[55] in net lk_rline_q_o\[439\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[56] in net lk_rline_q_o\[440\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[57] in net lk_rline_q_o\[441\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[58] in net lk_rline_q_o\[442\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[59] in net lk_rline_q_o\[443\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[60] in net lk_rline_q_o\[444\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[61] in net lk_rline_q_o\[445\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[62] in net lk_rline_q_o\[446\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[63] in net lk_rline_q_o\[447\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[64] in net lk_rline_q_o\[448\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[65] in net lk_rline_q_o\[449\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[66] in net lk_rline_q_o\[450\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[67] in net lk_rline_q_o\[451\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[68] in net lk_rline_q_o\[452\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[69] in net lk_rline_q_o\[453\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[70] in net lk_rline_q_o\[454\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[71] in net lk_rline_q_o\[455\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[72] in net lk_rline_q_o\[456\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[73] in net lk_rline_q_o\[457\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[74] in net lk_rline_q_o\[458\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[75] in net lk_rline_q_o\[459\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[0] in net net18632.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[76] in net lk_rline_q_o\[460\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[77] in net lk_rline_q_o\[461\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[78] in net lk_rline_q_o\[462\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[79] in net lk_rline_q_o\[463\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[80] in net lk_rline_q_o\[464\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[1] in net net18633.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[81] in net lk_rline_q_o\[465\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[82] in net lk_rline_q_o\[466\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[83] in net lk_rline_q_o\[467\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[84] in net lk_rline_q_o\[468\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[85] in net lk_rline_q_o\[469\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[3] in net net18635.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[86] in net lk_rline_q_o\[470\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[87] in net lk_rline_q_o\[471\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[88] in net lk_rline_q_o\[472\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[89] in net lk_rline_q_o\[473\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[90] in net lk_rline_q_o\[474\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[91] in net lk_rline_q_o\[475\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[92] in net lk_rline_q_o\[476\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[93] in net lk_rline_q_o\[477\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[94] in net lk_rline_q_o\[478\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[95] in net lk_rline_q_o\[479\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[96] in net lk_rline_q_o\[480\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[97] in net lk_rline_q_o\[481\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[98] in net lk_rline_q_o\[482\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[99] in net lk_rline_q_o\[483\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[100] in net lk_rline_q_o\[484\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[101] in net lk_rline_q_o\[485\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[102] in net lk_rline_q_o\[486\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[103] in net lk_rline_q_o\[487\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[104] in net lk_rline_q_o\[488\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[105] in net lk_rline_q_o\[489\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[106] in net lk_rline_q_o\[490\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[107] in net lk_rline_q_o\[491\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[108] in net lk_rline_q_o\[492\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[109] in net lk_rline_q_o\[493\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[110] in net lk_rline_q_o\[494\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[111] in net lk_rline_q_o\[495\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[112] in net lk_rline_q_o\[496\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[113] in net lk_rline_q_o\[497\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[114] in net lk_rline_q_o\[498\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[115] in net lk_rline_q_o\[499\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[116] in net lk_rline_q_o\[500\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[117] in net lk_rline_q_o\[501\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[118] in net lk_rline_q_o\[502\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[119] in net lk_rline_q_o\[503\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[120] in net lk_rline_q_o\[504\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[121] in net lk_rline_q_o\[505\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[122] in net lk_rline_q_o\[506\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[123] in net lk_rline_q_o\[507\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[124] in net lk_rline_q_o\[508\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[125] in net lk_rline_q_o\[509\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[126] in net lk_rline_q_o\[510\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/Q[127] in net lk_rline_q_o\[511\].
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/A[3] in net net18468.
+[WARNING EST-0026] Missing route to pin place26904/Y in net net26900.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[77] in net net18925.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[78] in net net18926.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[79] in net net18927.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[80] in net net18928.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[81] in net net18929.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[82] in net net18930.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[83] in net net18931.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[84] in net net18932.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[85] in net net18933.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[86] in net net18934.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[102] in net net18938.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[104] in net net18939.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[105] in net net18940.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[106] in net net18941.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[107] in net net18942.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[108] in net net18943.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[109] in net net18944.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[110] in net net18945.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[111] in net net18946.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[112] in net net18947.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[113] in net net18948.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[114] in net net18949.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[115] in net net18950.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[116] in net net18951.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[117] in net net18952.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[118] in net net18953.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[119] in net net18954.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[120] in net net18955.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[121] in net net18956.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[122] in net net18957.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[124] in net net18959.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[125] in net net18960.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[126] in net net18961.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/MAR[2] in net net27674.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/MAR[1] in net net27673.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/MAR[0] in net net27672.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/MARE in net net27671.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/MAR[0] in net net27664.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/MARE in net net27663.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/MAR[1] in net net27665.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/MAR[2] in net net27666.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/A[1] in net net18465.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[4] in net net18860.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[5] in net net18861.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[6] in net net18862.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[7] in net net18863.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[8] in net net18864.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[9] in net net18865.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[10] in net net18866.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[11] in net net18867.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[12] in net net18868.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[24] in net net18880.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[25] in net net18881.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[26] in net net18882.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[28] in net net18884.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[29] in net net18885.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[30] in net net18886.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[31] in net net18887.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[32] in net net18888.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[33] in net net18889.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[34] in net net18890.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[35] in net net18891.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[36] in net net18892.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[37] in net net18893.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[38] in net net18894.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[39] in net net18895.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[40] in net net18896.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[41] in net net18897.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[42] in net net18898.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[43] in net net18899.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[44] in net net18900.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[51] in net net18906.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[46] in net net18901.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[47] in net net18902.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[48] in net net18903.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[49] in net net18904.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[50] in net net18905.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[53] in net net18907.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[66] in net net18914.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[67] in net net18915.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[68] in net net18916.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[69] in net net18917.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[70] in net net18918.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[71] in net net18919.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[72] in net net18920.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[73] in net net18921.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[74] in net net18922.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[75] in net net18923.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[76] in net net18924.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[7] in net net18639.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[8] in net net18640.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[9] in net net18641.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[20] in net net18652.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[33] in net net18665.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[36] in net net18666.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[37] in net net18667.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[65] in net net18913.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[64] in net net18912.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[63] in net net18911.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[62] in net net18910.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[61] in net net18909.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[60] in net net18908.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[44] in net net18674.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[83] in net net18701.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[86] in net net18704.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[87] in net net18705.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[92] in net net18710.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[94] in net net18712.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[102] in net net18715.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[95] in net net18520.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[94] in net net18520.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[93] in net net18520.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[92] in net net18520.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[91] in net net18520.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[90] in net net18520.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[89] in net net18520.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[88] in net net18520.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/A[0] in net net17884.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[67] in net net28024.
+[WARNING EST-0026] Missing route to pin place27236/Y in net net27232.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[35] in net net27991.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[73] in net net27989.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[34] in net net27969.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[72] in net net27954.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[77] in net net27904.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[74] in net net27899.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[76] in net net27894.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[75] in net net27890.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[70] in net net27875.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/D[69] in net net27859.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[99] in net net27855.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[98] in net net27844.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[96] in net net27830.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[94] in net net27816.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[93] in net net27803.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[95] in net net27800.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[90] in net net27786.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[92] in net net27773.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/D[91] in net net27770.
+[WARNING EST-0026] Missing route to pin place26390/Y in net net26386.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/MAR[3] in net net27742.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/MAR[3] in net net27740.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[1\].u_sram_64x128/WEB[80] in net net18492.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[47] in net net18513.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[46] in net net18513.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[45] in net net18513.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[44] in net net18513.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[42] in net net18513.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[41] in net net18513.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[40] in net net18513.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[43] in net net18513.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[48] in net net18514.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[64] in net net18516.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[82] in net net18518.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[81] in net net18518.
+[WARNING EST-0026] Missing route to pin g_ics55_hard_sram.u_ics55_data.g_slice\[3\].u_sram_64x128/WEB[104] in net net18522.
+=== VECTORLESS_POWER ===
+[WARNING STA-2402] power activity propagation through registers did not converge after 50 passes.
+Group                  Internal  Switching    Leakage      Total
+                          Power      Power      Power      Power (Watts)
+----------------------------------------------------------------
+Sequential             1.24e-02   7.29e-06   3.24e-06   1.25e-02  22.7%
+Combinational          4.19e-03   7.99e-03   3.67e-05   1.22e-02  22.2%
+Clock                  9.69e-03   8.42e-03   3.56e-06   1.81e-02  33.0%
+Macro                  1.16e-02   5.24e-04   5.47e-06   1.22e-02  22.1%
+Pad                    0.00e+00   0.00e+00   0.00e+00   0.00e+00   0.0%
+----------------------------------------------------------------
+Total                  3.79e-02   1.69e-02   4.90e-05   5.49e-02 100.0%
+                          69.1%      30.8%       0.1%
+=== READ_VCD_ACTIVITY ===
+Annotated 7728 pin activities.
+vcd          7728
+unannotated 156926
+=== VCD_ACTIVITY_POWER ===
+Group                  Internal  Switching    Leakage      Total
+                          Power      Power      Power      Power (Watts)
+----------------------------------------------------------------
+Sequential             1.24e-02   1.81e-06   3.24e-06   1.24e-02  27.0%
+Combinational          2.87e-03   5.37e-03   3.53e-05   8.27e-03  17.9%
+Clock                  9.69e-03   8.42e-03   3.56e-06   1.81e-02  39.2%
+Macro                  7.31e-03   0.00e+00   5.46e-06   7.32e-03  15.9%
+Pad                    0.00e+00   0.00e+00   0.00e+00   0.00e+00   0.0%
+----------------------------------------------------------------
+Total                  3.23e-02   1.38e-02   4.75e-05   4.61e-02 100.0%
+                          70.0%      29.9%       0.1%
+=== POST_PROP_ANNOTATION ===
+vcd          7728
+unannotated 156926

@@ -1,0 +1,521 @@
+Startpoint: rst_ni (input port clocked by core_clk)
+Endpoint: _47467_ (recovery check against rising-edge clock core_clk)
+Path Group: asynchronous
+Path Type: max
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (propagated)
+   0.900    0.900 ^ input external delay
+   0.000    0.900 ^ rst_ni (in)
+   0.148    1.048 ^ hold67845/Y (DEL4X0P5_9TSVT)
+   0.154    1.202 ^ hold67844/Y (DEL4X0P5_9TSVT)
+   0.161    1.363 ^ hold67846/Y (DEL4X0P5_9TSVT)
+   0.000    1.363 ^ _47467_/SN (DFFSNQX0P5_9TSVT)
+            1.363   data arrival time
+
+   6.000    6.000   clock core_clk (rise edge)
+   0.818    6.818   clock network delay (propagated)
+  -0.150    6.668   clock uncertainty
+   0.000    6.668   clock reconvergence pessimism
+            6.668 ^ _47467_/CK (DFFSNQX0P5_9TSVT)
+   0.010    6.679   library recovery time
+            6.679   data required time
+-----------------------------------------------------------
+            6.679   data required time
+           -1.363   data arrival time
+-----------------------------------------------------------
+            5.315   slack (MET)
+
+
+Startpoint: rst_ni (input port clocked by core_clk)
+Endpoint: _47468_ (recovery check against rising-edge clock core_clk)
+Path Group: asynchronous
+Path Type: max
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (propagated)
+   0.900    0.900 ^ input external delay
+   0.000    0.900 ^ rst_ni (in)
+   0.148    1.048 ^ hold67845/Y (DEL4X0P5_9TSVT)
+   0.154    1.202 ^ hold67844/Y (DEL4X0P5_9TSVT)
+   0.161    1.363 ^ hold67846/Y (DEL4X0P5_9TSVT)
+   0.000    1.363 ^ _47468_/SN (DFFSNQX0P5_9TSVT)
+            1.363   data arrival time
+
+   6.000    6.000   clock core_clk (rise edge)
+   0.818    6.818   clock network delay (propagated)
+  -0.150    6.668   clock uncertainty
+   0.000    6.668   clock reconvergence pessimism
+            6.668 ^ _47468_/CK (DFFSNQX0P5_9TSVT)
+   0.010    6.679   library recovery time
+            6.679   data required time
+-----------------------------------------------------------
+            6.679   data required time
+           -1.363   data arrival time
+-----------------------------------------------------------
+            5.316   slack (MET)
+
+
+Startpoint: _47003_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _47115_ (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.895    0.895   clock network delay (propagated)
+   0.000    0.895 ^ _47003_/CK (DFFQX0P5_9TSVT)
+   0.113    1.008 ^ _47003_/Q (DFFQX0P5_9TSVT)
+   0.049    1.057 ^ wire67414/Y (BUFX2_9TSVT)
+   0.094    1.151 ^ wire67413/Y (BUFX0P5_9TSVT)
+   0.100    1.250 ^ wire67412/Y (BUFX0P5_9TSVT)
+   0.118    1.369 ^ wire67411/Y (BUFX0P5_9TSVT)
+   0.111    1.480 ^ wire67410/Y (BUFX0P5_9TSVT)
+   0.100    1.580 ^ wire67409/Y (BUFX0P5_9TSVT)
+   0.100    1.679 ^ wire67408/Y (BUFX0P5_9TSVT)
+   0.100    1.779 ^ wire67407/Y (BUFX0P5_9TSVT)
+   0.100    1.878 ^ wire67406/Y (BUFX0P5_9TSVT)
+   0.104    1.983 ^ wire67405/Y (BUFX0P5_9TSVT)
+   0.126    2.109 ^ wire67404/Y (BUFX0P5_9TSVT)
+   0.127    2.236 ^ wire67403/Y (BUFX0P5_9TSVT)
+   0.127    2.364 ^ wire67402/Y (BUFX0P5_9TSVT)
+   0.115    2.479 ^ wire67401/Y (BUFX0P5_9TSVT)
+   0.100    2.579 ^ wire67400/Y (BUFX0P5_9TSVT)
+   0.100    2.679 ^ wire67399/Y (BUFX0P5_9TSVT)
+   0.100    2.778 ^ wire67398/Y (BUFX0P5_9TSVT)
+   0.100    2.878 ^ wire67397/Y (BUFX0P5_9TSVT)
+   0.100    2.978 ^ wire67396/Y (BUFX0P5_9TSVT)
+   0.099    3.077 ^ wire67395/Y (BUFX0P5_9TSVT)
+   0.099    3.176 ^ wire67394/Y (BUFX0P5_9TSVT)
+   0.100    3.276 ^ wire67393/Y (BUFX0P5_9TSVT)
+   0.093    3.369 ^ wire67392/Y (BUFX0P5_9TSVT)
+   0.098    3.467 ^ wire67391/Y (BUFX0P5_9TSVT)
+   0.100    3.567 ^ wire67390/Y (BUFX0P5_9TSVT)
+   0.093    3.660 ^ wire67389/Y (BUFX0P5_9TSVT)
+   0.098    3.758 ^ wire67388/Y (BUFX0P5_9TSVT)
+   0.100    3.857 ^ wire67387/Y (BUFX0P5_9TSVT)
+   0.100    3.957 ^ wire67386/Y (BUFX0P5_9TSVT)
+   0.100    4.056 ^ wire67385/Y (BUFX0P5_9TSVT)
+   0.100    4.156 ^ wire67384/Y (BUFX0P5_9TSVT)
+   0.100    4.255 ^ wire67383/Y (BUFX0P5_9TSVT)
+   0.100    4.355 ^ wire67382/Y (BUFX0P5_9TSVT)
+   0.100    4.454 ^ wire67381/Y (BUFX0P5_9TSVT)
+   0.100    4.554 ^ wire67380/Y (BUFX0P5_9TSVT)
+   0.100    4.653 ^ wire67379/Y (BUFX0P5_9TSVT)
+   0.100    4.753 ^ wire67378/Y (BUFX0P5_9TSVT)
+   0.100    4.852 ^ wire67377/Y (BUFX0P5_9TSVT)
+   0.100    4.952 ^ wire67376/Y (BUFX0P5_9TSVT)
+   0.100    5.051 ^ wire67375/Y (BUFX0P5_9TSVT)
+   0.075    5.127 ^ wire67374/Y (BUFX1_9TSVT)
+   0.051    5.178 ^ wire67373/Y (BUFX2_9TSVT)
+   0.103    5.281 ^ wire67372/Y (BUFX0P5_9TSVT)
+   0.127    5.408 ^ wire67371/Y (BUFX0P5_9TSVT)
+   0.127    5.536 ^ wire67370/Y (BUFX0P5_9TSVT)
+   0.036    5.572 ^ wire67369/Y (BUFX0P5_9TSVT)
+   0.027    5.599 ^ wire67368/Y (BUFX0P5_9TSVT)
+   0.117    5.716 ^ wire67367/Y (BUFX0P5_9TSVT)
+   0.126    5.842 ^ wire67366/Y (BUFX0P5_9TSVT)
+   0.129    5.971 ^ wire67365/Y (BUFX0P5_9TSVT)
+   0.127    6.098 ^ wire67364/Y (BUFX0P5_9TSVT)
+   0.126    6.224 ^ wire67363/Y (BUFX0P5_9TSVT)
+   0.129    6.352 ^ wire67362/Y (BUFX0P5_9TSVT)
+   0.127    6.480 ^ wire67361/Y (BUFX0P5_9TSVT)
+   0.036    6.516 ^ wire67360/Y (BUFX0P5_9TSVT)
+   0.027    6.543 ^ wire67359/Y (BUFX0P5_9TSVT)
+   0.117    6.659 ^ wire67358/Y (BUFX0P5_9TSVT)
+   0.126    6.786 ^ wire67357/Y (BUFX0P5_9TSVT)
+   0.129    6.915 ^ wire67356/Y (BUFX0P5_9TSVT)
+   0.127    7.042 ^ wire67355/Y (BUFX0P5_9TSVT)
+   0.128    7.170 ^ wire67354/Y (BUFX0P5_9TSVT)
+   0.125    7.295 ^ wire67353/Y (BUFX0P5_9TSVT)
+   0.128    7.423 ^ wire67352/Y (BUFX0P5_9TSVT)
+   0.129    7.553 ^ wire67351/Y (BUFX0P5_9TSVT)
+   0.037    7.589 ^ wire67350/Y (BUFX0P5_9TSVT)
+   0.027    7.616 ^ wire67349/Y (BUFX0P5_9TSVT)
+   0.078    7.694 ^ wire67348/Y (BUFX1_9TSVT)
+   0.059    7.753 ^ wire67347/Y (BUFX2_9TSVT)
+   0.038    7.791 ^ wire67346/Y (BUFX4_9TSVT)
+   0.105    7.896 ^ fanout66633/Y (BUFX0P5_9TSVT)
+   0.057    7.953 ^ wire66643/Y (BUFX2_9TSVT)
+   0.057    8.010 ^ wire66639/Y (BUFX2_9TSVT)
+   0.040    8.050 ^ wire66638/Y (BUFX4_9TSVT)
+   0.086    8.136 ^ fanout66593/Y (BUFX0P5_9TSVT)
+   0.045    8.181 ^ load_slew66596/Y (BUFX2_9TSVT)
+   0.044    8.224 ^ load_slew66595/Y (BUFX2_9TSVT)
+   0.037    8.262 ^ load_slew66594/Y (BUFX2_9TSVT)
+   0.089    8.351 ^ fanout66591/Y (BUFX0P5_9TSVT)
+   0.039    8.390 ^ load_slew66592/Y (BUFX4_9TSVT)
+   0.014    8.404 v _39832_/Y (NOR2BX0P5_9TSVT)
+   0.040    8.444 ^ _39833_/Y (AOI21X0P5_9TSVT)
+   0.265    8.709 v _39836_/Y (AOI211X0P5_9TSVT)
+   6.561   15.271 ^ _39837_/Y (AOI211X0P5_9TSVT)
+  28.044   43.314 v _39844_/Y (OAI31X0P5_9TSVT)
+   5.966   49.280 ^ _39866_/Y (AOI222X1_9TSVT)
+  -0.008   49.272 v _39895_/Y (AOI31X0P5_9TSVT)
+   0.000   49.272 v _47115_/D (DFFQX0P5_9TSVT)
+           49.272   data arrival time
+
+   6.000    6.000   clock core_clk (rise edge)
+   0.878    6.878   clock network delay (propagated)
+  -0.150    6.728   clock uncertainty
+   0.000    6.728   clock reconvergence pessimism
+            6.728 ^ _47115_/CK (DFFQX0P5_9TSVT)
+  -0.154    6.574   library setup time
+            6.574   data required time
+-----------------------------------------------------------
+            6.574   data required time
+          -49.272   data arrival time
+-----------------------------------------------------------
+          -42.698   slack (VIOLATED)
+
+
+Startpoint: _47151_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _47136_ (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.822    0.822   clock network delay (propagated)
+   0.000    0.822 ^ _47151_/CK (DFFQX0P5_9TSVT)
+   0.097    0.919 v _47151_/Q (DFFQX0P5_9TSVT)
+   1.385    2.305 ^ _38688_/Y (NOR2X2_9TSVT)
+   3.448    5.752 ^ _38690_/Y (AND3X0P5_9TSVT)
+  14.786   20.539 v _39013_/Y (CLKNAND2X0P5_9TSVT)
+  24.213   44.752 ^ _39161_/Y (OAI211X0P5_9TSVT)
+   1.578   46.330 v _39172_/Y (NOR2X0P5_9TSVT)
+   0.373   46.703 ^ _39174_/Y (AOI211X0P5_9TSVT)
+   0.088   46.791 v _39188_/Y (AOI211X0P5_9TSVT)
+   0.105   46.896 v _39217_/Y (AND4X0P5_9TSVT)
+   0.064   46.960 ^ _39234_/Y (AOI31X0P5_9TSVT)
+   0.000   46.960 ^ _47136_/D (DFFQX0P5_9TSVT)
+           46.960   data arrival time
+
+   6.000    6.000   clock core_clk (rise edge)
+   0.932    6.932   clock network delay (propagated)
+  -0.150    6.782   clock uncertainty
+   0.000    6.782   clock reconvergence pessimism
+            6.782 ^ _47136_/CK (DFFQX0P5_9TSVT)
+  -0.035    6.747   library setup time
+            6.747   data required time
+-----------------------------------------------------------
+            6.747   data required time
+          -46.960   data arrival time
+-----------------------------------------------------------
+          -40.213   slack (VIOLATED)
+
+
+Startpoint: _47003_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _47120_ (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.895    0.895   clock network delay (propagated)
+   0.000    0.895 ^ _47003_/CK (DFFQX0P5_9TSVT)
+   0.113    1.008 ^ _47003_/Q (DFFQX0P5_9TSVT)
+   0.049    1.057 ^ wire67414/Y (BUFX2_9TSVT)
+   0.094    1.151 ^ wire67413/Y (BUFX0P5_9TSVT)
+   0.100    1.250 ^ wire67412/Y (BUFX0P5_9TSVT)
+   0.118    1.369 ^ wire67411/Y (BUFX0P5_9TSVT)
+   0.111    1.480 ^ wire67410/Y (BUFX0P5_9TSVT)
+   0.100    1.580 ^ wire67409/Y (BUFX0P5_9TSVT)
+   0.100    1.679 ^ wire67408/Y (BUFX0P5_9TSVT)
+   0.100    1.779 ^ wire67407/Y (BUFX0P5_9TSVT)
+   0.100    1.878 ^ wire67406/Y (BUFX0P5_9TSVT)
+   0.104    1.983 ^ wire67405/Y (BUFX0P5_9TSVT)
+   0.126    2.109 ^ wire67404/Y (BUFX0P5_9TSVT)
+   0.127    2.236 ^ wire67403/Y (BUFX0P5_9TSVT)
+   0.127    2.364 ^ wire67402/Y (BUFX0P5_9TSVT)
+   0.115    2.479 ^ wire67401/Y (BUFX0P5_9TSVT)
+   0.100    2.579 ^ wire67400/Y (BUFX0P5_9TSVT)
+   0.100    2.679 ^ wire67399/Y (BUFX0P5_9TSVT)
+   0.100    2.778 ^ wire67398/Y (BUFX0P5_9TSVT)
+   0.100    2.878 ^ wire67397/Y (BUFX0P5_9TSVT)
+   0.100    2.978 ^ wire67396/Y (BUFX0P5_9TSVT)
+   0.099    3.077 ^ wire67395/Y (BUFX0P5_9TSVT)
+   0.099    3.176 ^ wire67394/Y (BUFX0P5_9TSVT)
+   0.100    3.276 ^ wire67393/Y (BUFX0P5_9TSVT)
+   0.093    3.369 ^ wire67392/Y (BUFX0P5_9TSVT)
+   0.098    3.467 ^ wire67391/Y (BUFX0P5_9TSVT)
+   0.100    3.567 ^ wire67390/Y (BUFX0P5_9TSVT)
+   0.093    3.660 ^ wire67389/Y (BUFX0P5_9TSVT)
+   0.098    3.758 ^ wire67388/Y (BUFX0P5_9TSVT)
+   0.100    3.857 ^ wire67387/Y (BUFX0P5_9TSVT)
+   0.100    3.957 ^ wire67386/Y (BUFX0P5_9TSVT)
+   0.100    4.056 ^ wire67385/Y (BUFX0P5_9TSVT)
+   0.100    4.156 ^ wire67384/Y (BUFX0P5_9TSVT)
+   0.100    4.255 ^ wire67383/Y (BUFX0P5_9TSVT)
+   0.100    4.355 ^ wire67382/Y (BUFX0P5_9TSVT)
+   0.100    4.454 ^ wire67381/Y (BUFX0P5_9TSVT)
+   0.100    4.554 ^ wire67380/Y (BUFX0P5_9TSVT)
+   0.100    4.653 ^ wire67379/Y (BUFX0P5_9TSVT)
+   0.100    4.753 ^ wire67378/Y (BUFX0P5_9TSVT)
+   0.100    4.852 ^ wire67377/Y (BUFX0P5_9TSVT)
+   0.100    4.952 ^ wire67376/Y (BUFX0P5_9TSVT)
+   0.100    5.051 ^ wire67375/Y (BUFX0P5_9TSVT)
+   0.075    5.127 ^ wire67374/Y (BUFX1_9TSVT)
+   0.051    5.178 ^ wire67373/Y (BUFX2_9TSVT)
+   0.103    5.281 ^ wire67372/Y (BUFX0P5_9TSVT)
+   0.127    5.408 ^ wire67371/Y (BUFX0P5_9TSVT)
+   0.127    5.536 ^ wire67370/Y (BUFX0P5_9TSVT)
+   0.036    5.572 ^ wire67369/Y (BUFX0P5_9TSVT)
+   0.027    5.599 ^ wire67368/Y (BUFX0P5_9TSVT)
+   0.117    5.716 ^ wire67367/Y (BUFX0P5_9TSVT)
+   0.126    5.842 ^ wire67366/Y (BUFX0P5_9TSVT)
+   0.129    5.971 ^ wire67365/Y (BUFX0P5_9TSVT)
+   0.127    6.098 ^ wire67364/Y (BUFX0P5_9TSVT)
+   0.126    6.224 ^ wire67363/Y (BUFX0P5_9TSVT)
+   0.129    6.352 ^ wire67362/Y (BUFX0P5_9TSVT)
+   0.127    6.480 ^ wire67361/Y (BUFX0P5_9TSVT)
+   0.036    6.516 ^ wire67360/Y (BUFX0P5_9TSVT)
+   0.027    6.543 ^ wire67359/Y (BUFX0P5_9TSVT)
+   0.117    6.659 ^ wire67358/Y (BUFX0P5_9TSVT)
+   0.126    6.786 ^ wire67357/Y (BUFX0P5_9TSVT)
+   0.129    6.915 ^ wire67356/Y (BUFX0P5_9TSVT)
+   0.127    7.042 ^ wire67355/Y (BUFX0P5_9TSVT)
+   0.128    7.170 ^ wire67354/Y (BUFX0P5_9TSVT)
+   0.125    7.295 ^ wire67353/Y (BUFX0P5_9TSVT)
+   0.128    7.423 ^ wire67352/Y (BUFX0P5_9TSVT)
+   0.129    7.553 ^ wire67351/Y (BUFX0P5_9TSVT)
+   0.037    7.589 ^ wire67350/Y (BUFX0P5_9TSVT)
+   0.027    7.616 ^ wire67349/Y (BUFX0P5_9TSVT)
+   0.078    7.694 ^ wire67348/Y (BUFX1_9TSVT)
+   0.059    7.753 ^ wire67347/Y (BUFX2_9TSVT)
+   0.085    7.837 ^ fanout66564/Y (BUFX0P5_9TSVT)
+   0.054    7.892 ^ wire66567/Y (BUFX2_9TSVT)
+   0.056    7.948 ^ wire66566/Y (BUFX2_9TSVT)
+   0.069    8.017 ^ load_slew66565/Y (BUFX1_9TSVT)
+   0.079    8.096 ^ fanout66560/Y (BUFX0P5_9TSVT)
+   0.103    8.199 ^ fanout66557/Y (BUFX0P5_9TSVT)
+   0.017    8.216 v _39312_/Y (NOR2BX0P5_9TSVT)
+   0.086    8.302 ^ _39313_/Y (AOI211X0P5_9TSVT)
+   0.023    8.325 v _39314_/Y (AOI211X0P5_9TSVT)
+   5.415   13.740 ^ _39315_/Y (AOI211X0P5_9TSVT)
+  24.753   38.492 v _39322_/Y (OAI31X0P5_9TSVT)
+   5.703   44.196 ^ _39342_/Y (AOI222X1_9TSVT)
+   0.070   44.266 v _39374_/Y (AOI31X0P5_9TSVT)
+   0.000   44.266 v _47120_/D (DFFQX0P5_9TSVT)
+           44.266   data arrival time
+
+   6.000    6.000   clock core_clk (rise edge)
+   0.878    6.878   clock network delay (propagated)
+  -0.150    6.728   clock uncertainty
+   0.000    6.728   clock reconvergence pessimism
+            6.728 ^ _47120_/CK (DFFQX0P5_9TSVT)
+  -0.245    6.484   library setup time
+            6.484   data required time
+-----------------------------------------------------------
+            6.484   data required time
+          -44.266   data arrival time
+-----------------------------------------------------------
+          -37.782   slack (VIOLATED)
+
+
+Startpoint: _47312_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _47273_ (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.804    0.804   clock network delay (propagated)
+   0.000    0.804 ^ _47312_/CK (DFFQX0P5_9TSVT)
+   0.078    0.882 ^ _47312_/Q (DFFQX0P5_9TSVT)
+   0.069    0.951 ^ wire56704/Y (BUFX1_9TSVT)
+   0.077    1.028 ^ load_slew56703/Y (BUFX0P5_9TSVT)
+   0.128    1.156 ^ wire56672/Y (BUFX0P5_9TSVT)
+   0.105    1.261 ^ wire56671/Y (BUFX0P5_9TSVT)
+   0.099    1.360 ^ wire56670/Y (BUFX0P5_9TSVT)
+   0.102    1.462 ^ wire56669/Y (BUFX0P5_9TSVT)
+   0.104    1.566 ^ wire56668/Y (BUFX0P5_9TSVT)
+   0.036    1.602 ^ wire56667/Y (BUFX0P5_9TSVT)
+   0.026    1.628 ^ wire56666/Y (BUFX0P5_9TSVT)
+   0.093    1.722 ^ wire56665/Y (BUFX0P5_9TSVT)
+   0.107    1.828 ^ wire56664/Y (BUFX0P5_9TSVT)
+   0.105    1.933 ^ wire56663/Y (BUFX0P5_9TSVT)
+   0.106    2.039 ^ wire56662/Y (BUFX0P5_9TSVT)
+   0.107    2.146 ^ wire56661/Y (BUFX0P5_9TSVT)
+   0.104    2.249 ^ wire56660/Y (BUFX0P5_9TSVT)
+   0.104    2.354 ^ wire56659/Y (BUFX0P5_9TSVT)
+   0.036    2.389 ^ wire56658/Y (BUFX0P5_9TSVT)
+   0.026    2.416 ^ wire56657/Y (BUFX0P5_9TSVT)
+   0.093    2.509 ^ wire56656/Y (BUFX0P5_9TSVT)
+   0.106    2.616 ^ wire56655/Y (BUFX0P5_9TSVT)
+   0.105    2.721 ^ wire56654/Y (BUFX0P5_9TSVT)
+   0.104    2.824 ^ wire56653/Y (BUFX0P5_9TSVT)
+   0.104    2.928 ^ wire56652/Y (BUFX0P5_9TSVT)
+   0.106    3.034 ^ wire56651/Y (BUFX0P5_9TSVT)
+   0.106    3.140 ^ wire56650/Y (BUFX0P5_9TSVT)
+   0.036    3.176 ^ wire56649/Y (BUFX0P5_9TSVT)
+   0.083    3.259 ^ fanout56385/Y (BUFX0P5_9TSVT)
+   0.051    3.309 ^ wire56447/Y (BUFX2_9TSVT)
+   0.104    3.414 ^ wire56446/Y (BUFX0P5_9TSVT)
+   0.036    3.450 ^ wire56445/Y (BUFX0P5_9TSVT)
+   0.102    3.552 ^ wire56444/Y (BUFX0P5_9TSVT)
+   0.111    3.662 ^ wire56443/Y (BUFX0P5_9TSVT)
+   0.111    3.774 ^ wire56442/Y (BUFX0P5_9TSVT)
+   0.112    3.886 ^ wire56441/Y (BUFX0P5_9TSVT)
+   0.036    3.922 ^ wire56440/Y (BUFX0P5_9TSVT)
+   0.071    3.993 ^ wire56439/Y (BUFX1_9TSVT)
+   0.054    4.047 ^ wire56438/Y (BUFX2_9TSVT)
+   0.052    4.099 ^ wire56386/Y (BUFX2_9TSVT)
+   0.046    4.146 ^ fanout56278/Y (BUFX0P5_9TSVT)
+   0.084    4.229 ^ load_slew56323/Y (BUFX0P5_9TSVT)
+   0.037    4.266 ^ wire56322/Y (BUFX1_9TSVT)
+   0.051    4.317 ^ wire56321/Y (BUFX2_9TSVT)
+   0.038    4.356 ^ wire56320/Y (BUFX4_9TSVT)
+   0.083    4.438 ^ _23841_/Y (XNOR2X8_9TSVT)
+   3.044    7.482 ^ fanout55557/Y (BUFX2_9TSVT)
+   4.323   11.805 ^ fanout55550/Y (BUFX0P5_9TSVT)
+   3.519   15.324 ^ fanout55549/Y (BUFX0P5_9TSVT)
+  -0.048   15.276 v _23842_/Y (XNOR2X8_9TSVT)
+   0.602   15.878 v fanout54506/Y (BUFX2_9TSVT)
+   6.456   22.334 v fanout54505/Y (BUFX0P5_9TSVT)
+   2.521   24.855 v fanout54504/Y (BUFX0P5_9TSVT)
+   2.170   27.025 v fanout54503/Y (BUFX0P5_9TSVT)
+   0.715   27.739 ^ _25773_/Y (NOR4BX0P5_9TSVT)
+   0.089   27.828 v _25835_/Y (OAI221X0P5_9TSVT)
+   4.142   31.971 ^ _25836_/Y (NOR4X0P5_9TSVT)
+   9.682   41.653 v _25837_/Y (NOR3X0P5_9TSVT)
+   0.318   41.971 v _47273_/D (DFFQX0P5_9TSVT)
+           41.971   data arrival time
+
+   6.000    6.000   clock core_clk (rise edge)
+   0.748    6.748   clock network delay (propagated)
+  -0.150    6.598   clock uncertainty
+   0.000    6.598   clock reconvergence pessimism
+            6.598 ^ _47273_/CK (DFFQX0P5_9TSVT)
+  -1.390    5.208   library setup time
+            5.208   data required time
+-----------------------------------------------------------
+            5.208   data required time
+          -41.971   data arrival time
+-----------------------------------------------------------
+          -36.763   slack (VIOLATED)
+
+
+Startpoint: _47003_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _47114_ (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.895    0.895   clock network delay (propagated)
+   0.000    0.895 ^ _47003_/CK (DFFQX0P5_9TSVT)
+   0.113    1.008 ^ _47003_/Q (DFFQX0P5_9TSVT)
+   0.049    1.057 ^ wire67414/Y (BUFX2_9TSVT)
+   0.094    1.151 ^ wire67413/Y (BUFX0P5_9TSVT)
+   0.100    1.250 ^ wire67412/Y (BUFX0P5_9TSVT)
+   0.118    1.369 ^ wire67411/Y (BUFX0P5_9TSVT)
+   0.111    1.480 ^ wire67410/Y (BUFX0P5_9TSVT)
+   0.100    1.580 ^ wire67409/Y (BUFX0P5_9TSVT)
+   0.100    1.679 ^ wire67408/Y (BUFX0P5_9TSVT)
+   0.100    1.779 ^ wire67407/Y (BUFX0P5_9TSVT)
+   0.100    1.878 ^ wire67406/Y (BUFX0P5_9TSVT)
+   0.104    1.983 ^ wire67405/Y (BUFX0P5_9TSVT)
+   0.126    2.109 ^ wire67404/Y (BUFX0P5_9TSVT)
+   0.127    2.236 ^ wire67403/Y (BUFX0P5_9TSVT)
+   0.127    2.364 ^ wire67402/Y (BUFX0P5_9TSVT)
+   0.115    2.479 ^ wire67401/Y (BUFX0P5_9TSVT)
+   0.100    2.579 ^ wire67400/Y (BUFX0P5_9TSVT)
+   0.100    2.679 ^ wire67399/Y (BUFX0P5_9TSVT)
+   0.100    2.778 ^ wire67398/Y (BUFX0P5_9TSVT)
+   0.100    2.878 ^ wire67397/Y (BUFX0P5_9TSVT)
+   0.100    2.978 ^ wire67396/Y (BUFX0P5_9TSVT)
+   0.099    3.077 ^ wire67395/Y (BUFX0P5_9TSVT)
+   0.099    3.176 ^ wire67394/Y (BUFX0P5_9TSVT)
+   0.100    3.276 ^ wire67393/Y (BUFX0P5_9TSVT)
+   0.093    3.369 ^ wire67392/Y (BUFX0P5_9TSVT)
+   0.098    3.467 ^ wire67391/Y (BUFX0P5_9TSVT)
+   0.100    3.567 ^ wire67390/Y (BUFX0P5_9TSVT)
+   0.093    3.660 ^ wire67389/Y (BUFX0P5_9TSVT)
+   0.098    3.758 ^ wire67388/Y (BUFX0P5_9TSVT)
+   0.100    3.857 ^ wire67387/Y (BUFX0P5_9TSVT)
+   0.100    3.957 ^ wire67386/Y (BUFX0P5_9TSVT)
+   0.100    4.056 ^ wire67385/Y (BUFX0P5_9TSVT)
+   0.100    4.156 ^ wire67384/Y (BUFX0P5_9TSVT)
+   0.100    4.255 ^ wire67383/Y (BUFX0P5_9TSVT)
+   0.100    4.355 ^ wire67382/Y (BUFX0P5_9TSVT)
+   0.100    4.454 ^ wire67381/Y (BUFX0P5_9TSVT)
+   0.100    4.554 ^ wire67380/Y (BUFX0P5_9TSVT)
+   0.100    4.653 ^ wire67379/Y (BUFX0P5_9TSVT)
+   0.100    4.753 ^ wire67378/Y (BUFX0P5_9TSVT)
+   0.100    4.852 ^ wire67377/Y (BUFX0P5_9TSVT)
+   0.100    4.952 ^ wire67376/Y (BUFX0P5_9TSVT)
+   0.100    5.051 ^ wire67375/Y (BUFX0P5_9TSVT)
+   0.075    5.127 ^ wire67374/Y (BUFX1_9TSVT)
+   0.051    5.178 ^ wire67373/Y (BUFX2_9TSVT)
+   0.103    5.281 ^ wire67372/Y (BUFX0P5_9TSVT)
+   0.127    5.408 ^ wire67371/Y (BUFX0P5_9TSVT)
+   0.127    5.536 ^ wire67370/Y (BUFX0P5_9TSVT)
+   0.036    5.572 ^ wire67369/Y (BUFX0P5_9TSVT)
+   0.027    5.599 ^ wire67368/Y (BUFX0P5_9TSVT)
+   0.117    5.716 ^ wire67367/Y (BUFX0P5_9TSVT)
+   0.126    5.842 ^ wire67366/Y (BUFX0P5_9TSVT)
+   0.129    5.971 ^ wire67365/Y (BUFX0P5_9TSVT)
+   0.127    6.098 ^ wire67364/Y (BUFX0P5_9TSVT)
+   0.126    6.224 ^ wire67363/Y (BUFX0P5_9TSVT)
+   0.129    6.352 ^ wire67362/Y (BUFX0P5_9TSVT)
+   0.127    6.480 ^ wire67361/Y (BUFX0P5_9TSVT)
+   0.036    6.516 ^ wire67360/Y (BUFX0P5_9TSVT)
+   0.027    6.543 ^ wire67359/Y (BUFX0P5_9TSVT)
+   0.117    6.659 ^ wire67358/Y (BUFX0P5_9TSVT)
+   0.126    6.786 ^ wire67357/Y (BUFX0P5_9TSVT)
+   0.129    6.915 ^ wire67356/Y (BUFX0P5_9TSVT)
+   0.127    7.042 ^ wire67355/Y (BUFX0P5_9TSVT)
+   0.128    7.170 ^ wire67354/Y (BUFX0P5_9TSVT)
+   0.125    7.295 ^ wire67353/Y (BUFX0P5_9TSVT)
+   0.128    7.423 ^ wire67352/Y (BUFX0P5_9TSVT)
+   0.129    7.553 ^ wire67351/Y (BUFX0P5_9TSVT)
+   0.037    7.589 ^ wire67350/Y (BUFX0P5_9TSVT)
+   0.027    7.616 ^ wire67349/Y (BUFX0P5_9TSVT)
+   0.078    7.694 ^ wire67348/Y (BUFX1_9TSVT)
+   0.059    7.753 ^ wire67347/Y (BUFX2_9TSVT)
+   0.038    7.791 ^ wire67346/Y (BUFX4_9TSVT)
+   0.105    7.896 ^ fanout66633/Y (BUFX0P5_9TSVT)
+   0.057    7.953 ^ wire66643/Y (BUFX2_9TSVT)
+   0.057    8.010 ^ wire66639/Y (BUFX2_9TSVT)
+   0.040    8.050 ^ wire66638/Y (BUFX4_9TSVT)
+   0.086    8.136 ^ fanout66593/Y (BUFX0P5_9TSVT)
+   0.045    8.181 ^ load_slew66596/Y (BUFX2_9TSVT)
+   0.044    8.224 ^ load_slew66595/Y (BUFX2_9TSVT)
+   0.037    8.262 ^ load_slew66594/Y (BUFX2_9TSVT)
+   0.089    8.351 ^ fanout66591/Y (BUFX0P5_9TSVT)
+   0.039    8.390 ^ load_slew66592/Y (BUFX4_9TSVT)
+   0.014    8.404 v _39933_/Y (NOR2BX0P5_9TSVT)
+   0.044    8.448 ^ _39934_/Y (AOI21X0P5_9TSVT)
+   0.376    8.823 v _39937_/Y (AOI211X0P5_9TSVT)
+   7.114   15.938 ^ _39938_/Y (AOI211X0P5_9TSVT)
+  17.487   33.425 v _39945_/Y (OAI31X0P5_9TSVT)
+   6.616   40.041 ^ _39967_/Y (AOI222X1_9TSVT)
+  -0.023   40.018 v _39996_/Y (AOI31X0P5_9TSVT)
+   0.000   40.018 v _47114_/D (DFFQX0P5_9TSVT)
+           40.018   data arrival time
+
+   6.000    6.000   clock core_clk (rise edge)
+   0.878    6.878   clock network delay (propagated)
+  -0.150    6.728   clock uncertainty
+   0.000    6.728   clock reconvergence pessimism
+            6.728 ^ _47114_/CK (DFFQX0P5_9TSVT)
+  -0.155    6.574   library setup time
+            6.574   data required time
+-----------------------------------------------------------
+            6.574   data required time
+          -40.018   data arrival time
+-----------------------------------------------------------
+          -33.444   slack (VIOLATED)
+
+
+
