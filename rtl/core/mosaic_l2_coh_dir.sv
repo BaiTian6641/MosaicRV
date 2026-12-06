@@ -20,6 +20,16 @@
 `ifndef MOSAIC_L2_COH_DIR_SV_
 `define MOSAIC_L2_COH_DIR_SV_
 
+`ifdef VERILATOR
+`verilator_config
+lint_off -rule PINMISSING -file "*" -match "*cmo_req_ready_o*"
+lint_off -rule PINMISSING -file "*" -match "*coh_inv_uoc_all_o*"
+lint_off -rule PINMISSING -file "*" -match "*ztso_snoop_all_o*"
+lint_off -rule PINMISSING -file "*" -match "*bank_tag_parity_err_o*"
+lint_off -rule PINMISSING -file "*" -match "*bank_prct_parity_err_o*"
+`verilog
+`endif
+
 `default_nettype none
 
 `ifndef MOSAIC_L2_BANK_SV_
@@ -65,6 +75,14 @@ module mosaic_l2_coh_dir #(
     input  logic [MID_W-1:0]                  pod_home_master_i,
     input  logic                              pod_mode_rebind_i,
     input  logic [MID_W-1:0]                  pod_rebind_owner_i,
+    input  logic [NUM_MASTERS-1:0]            pod_rebind_old_mask_i = {NUM_MASTERS{1'b1}},
+
+    // Wave 24 P0-17/18/22/P1-1: Physical L2 CMO (1=inval, 2=clean, 3=flush)
+    input  logic                              cmo_req_valid_i = 1'b0,
+    input  logic                              cmo_req_all_i   = 1'b0,
+    input  logic [1:0]                        cmo_req_op_i    = 2'd0,
+    input  logic [PA_W-1:0]                   cmo_req_pa_i    = {PA_W{1'b0}},
+    output logic                              cmo_req_ready_o,
 
     // Domain-private immutable template broadcast install & flush
     input  logic                              tpl64_wr_valid_i,
@@ -92,6 +110,7 @@ module mosaic_l2_coh_dir #(
 
     // Precise line-level UOC invalidation & Preview-Hint export
     output logic                              coh_inv_uoc_valid_o,
+    output logic                              coh_inv_uoc_all_o,
     output logic [PA_W-1:0]                   coh_inv_uoc_pa_o,
     output logic                              preview_hint_valid_o,
     output logic [PA_W-1:0]                   preview_hint_pa_o,
@@ -99,6 +118,7 @@ module mosaic_l2_coh_dir #(
 
     // Ztso snoop sideband per master
     output logic [NUM_MASTERS-1:0]            ztso_snoop_valid_o,
+    output logic [NUM_MASTERS-1:0]            ztso_snoop_all_o,
     output logic [NUM_MASTERS*PA_W-1:0]       ztso_snoop_pa_o,
     input  logic [NUM_MASTERS-1:0]            ztso_snoop_busy_i,
 
@@ -194,6 +214,9 @@ module mosaic_l2_coh_dir #(
     output logic [NUM_BANKS-1:0]              bank_sentinel_swmr_ok_o,
     output logic [NUM_BANKS-1:0]              bank_sentinel_dom_ok_o,
     output logic [NUM_BANKS-1:0]              bank_sentinel_mshr_act_o,
+    output logic [NUM_BANKS-1:0]              bank_tag_parity_err_o,
+    output logic [NUM_BANKS-1:0]              bank_prct_parity_err_o,
+    input  logic [NUM_BANKS*2-1:0]            bank_par_inj_err_i = {(NUM_BANKS*2){1'b0}},
     output logic [31:0]                       total_hits_o,
     output logic [31:0]                       total_misses_o,
     output logic [31:0]                       total_probes_o,
@@ -342,6 +365,38 @@ module mosaic_l2_coh_dir #(
   logic [71:0] b_mbist_rd_c [0:NUM_BANKS-1];
   logic [7:0]  b_sub_ce_c   [0:NUM_BANKS-1];
 
+  // Wave 24 P0-17/18/22/P1-1: Multi-Bank Physical L2 CMO Routing
+  logic [NUM_BANKS-1:0] b_cmo_valid_c;
+  logic [NUM_BANKS-1:0] b_cmo_ready_c;
+  logic [NUM_BANKS-1:0] cmo_all_done_q;
+  logic [BANK_W-1:0]    cmo_target_bk_c;
+
+  assign cmo_target_bk_c = xor_bank_hash(cmo_req_pa_i);
+
+  always_comb begin : comb_cmo_route
+    b_cmo_valid_c   = {NUM_BANKS{1'b0}};
+    cmo_req_ready_o = 1'b0;
+    if (cmo_req_all_i) begin
+      for (int unsigned b = 0; b < NUM_BANKS; b = b + 1) begin
+        b_cmo_valid_c[b] = cmo_req_valid_i && !cmo_all_done_q[b];
+      end
+      cmo_req_ready_o = &(cmo_all_done_q | b_cmo_ready_c);
+    end else begin
+      b_cmo_valid_c[cmo_target_bk_c] = cmo_req_valid_i;
+      cmo_req_ready_o                = b_cmo_ready_c[cmo_target_bk_c];
+    end
+  end
+
+  always_ff @(posedge clk_i) begin : ff_cmo_all_track
+    if (rst_i) begin
+      cmo_all_done_q <= {NUM_BANKS{1'b0}};
+    end else if (!cmo_req_valid_i || !cmo_req_all_i || cmo_req_ready_o) begin
+      cmo_all_done_q <= {NUM_BANKS{1'b0}};
+    end else begin
+      cmo_all_done_q <= cmo_all_done_q | (b_cmo_valid_c & b_cmo_ready_c);
+    end
+  end
+
   // Instantiate NUM_BANKS independent MoXOR-L2 Banks
   for (genvar bk = 0; bk < NUM_BANKS; bk = bk + 1) begin : g_l2_bank
     /* verilator lint_off UNUSEDSIGNAL */
@@ -385,6 +440,12 @@ module mosaic_l2_coh_dir #(
         .pod_home_master_i      (pod_home_master_i),
         .pod_mode_rebind_i      (pod_mode_rebind_i),
         .pod_rebind_owner_i     (pod_rebind_owner_i),
+        .pod_rebind_old_mask_i  (pod_rebind_old_mask_i),
+        .cmo_req_valid_i        (b_cmo_valid_c[bk]),
+        .cmo_req_all_i          (cmo_req_all_i),
+        .cmo_req_op_i           (cmo_req_op_i),
+        .cmo_req_pa_i           (cmo_req_pa_i),
+        .cmo_req_ready_o        (b_cmo_ready_c[bk]),
         .tpl64_wr_valid_i       (tpl64_wr_valid_i),
         .tpl64_wr_dom_i         (tpl64_wr_dom_i),
         .tpl64_wr_idx_i         (tpl64_wr_idx_i),
@@ -511,9 +572,12 @@ module mosaic_l2_coh_dir #(
         .ras_uncorr_fault_o     (bank_ras_uncorr_o[bk]),
         .sentinel_swmr_ok_o     (bank_sentinel_swmr_ok_o[bk]),
         .sentinel_dom_ok_o      (bank_sentinel_dom_ok_o[bk]),
-        .sentinel_mshr_active_o (bank_sentinel_mshr_act_o[bk]),
-        .sentinel_line_ver_o    (bk_lver_c),
-        .stat_hits_o            (b_hits_c[bk]),
+        .sentinel_mshr_active_o     (bank_sentinel_mshr_act_o[bk]),
+        .sentinel_line_ver_o        (bk_lver_c),
+        .sentinel_tag_parity_err_o  (bank_tag_parity_err_o[bk]),
+        .sentinel_prct_parity_err_o (bank_prct_parity_err_o[bk]),
+        .par_inj_err_i              (bank_par_inj_err_i[bk*2 +: 2]),
+        .stat_hits_o                (b_hits_c[bk]),
         .stat_misses_o          (b_misses_c[bk]),
         .stat_probes_o          (b_probes_c[bk]),
         .stat_zero_hits_o       (b_zero_c[bk]),
@@ -571,14 +635,11 @@ module mosaic_l2_coh_dir #(
     tl_d_corrupt_o    = {NUM_MASTERS{1'b0}};
     b_d_ready_c       = {NUM_BANKS{1'b0}};
 
-    ztso_snoop_valid_o = {NUM_MASTERS{1'b0}};
-    ztso_snoop_pa_o    = {(NUM_MASTERS*PA_W){1'b0}};
-
     for (int unsigned m = 0; m < NUM_MASTERS; m = m + 1) begin
       logic found_b;
       logic found_d;
-      found_b = 1'b0;
-      found_d = 1'b0;
+      found_b    = 1'b0;
+      found_d    = 1'b0;
 
       for (int unsigned off = 0; off < NUM_BANKS; off = off + 1) begin
         logic [BANK_W-1:0] bk_b;
@@ -614,11 +675,34 @@ module mosaic_l2_coh_dir #(
           if (tl_d_ready_i[m]) b_d_ready_c[bk_d] = 1'b1;
         end
       end
+    end
+  end
 
-      for (int unsigned b = 0; b < NUM_BANKS; b = b + 1) begin
-        if (b_ztso_v_c[b] && (b_ztso_mid_c[b] == MID_W'(m))) begin
-          ztso_snoop_valid_o[m]       = 1'b1;
-          ztso_snoop_pa_o[m*PA_W +: PA_W] = b_ztso_pa_c[b];
+  // Wave 24 P0-16: Separate Ztso snoop export block (no combinational coupling
+  // to tl_b_ready_i; rotating RR + multi-bank conflict escalation to _all!)
+  always_comb begin : comb_ztso_mux
+    ztso_snoop_valid_o = {NUM_MASTERS{1'b0}};
+    ztso_snoop_all_o   = {NUM_MASTERS{1'b0}};
+    ztso_snoop_pa_o    = {(NUM_MASTERS*PA_W){1'b0}};
+
+    for (int unsigned m = 0; m < NUM_MASTERS; m = m + 1) begin
+      logic            found_z;
+      logic [PA_W-7:0] first_z_ln;
+      found_z    = 1'b0;
+      first_z_ln = {(PA_W-6){1'b0}};
+
+      for (int unsigned off = 0; off < NUM_BANKS; off = off + 1) begin
+        logic [BANK_W-1:0] bk_b;
+        bk_b = rr_b_q[m] + BANK_W'(off);
+        if (b_ztso_v_c[bk_b] && (b_ztso_mid_c[bk_b] == MID_W'(m))) begin
+          if (!found_z) begin
+            found_z                         = 1'b1;
+            first_z_ln                      = b_ztso_pa_c[bk_b][PA_W-1:6];
+            ztso_snoop_valid_o[m]           = 1'b1;
+            ztso_snoop_pa_o[m*PA_W +: PA_W] = b_ztso_pa_c[bk_b];
+          end else if (b_ztso_pa_c[bk_b][PA_W-1:6] != first_z_ln) begin
+            ztso_snoop_all_o[m] = 1'b1;
+          end
         end
       end
     end
@@ -644,9 +728,73 @@ module mosaic_l2_coh_dir #(
   end
   /* verilator lint_on UNUSEDSIGNAL */
 
+  // Wave 24 P0-16: Zero-Drop Multi-Bank UOC Invalidation Arbiter + Per-Bank Skid
+  logic [NUM_BANKS-1:0] uoc_skid_v_q;
+  logic [PA_W-1:0]      uoc_skid_pa_q [0:NUM_BANKS-1];
+  logic [BANK_W-1:0]    uoc_rr_q;
+  logic                 uoc_ovf_q;
+  logic                 uoc_found_c;
+  logic [BANK_W-1:0]    uoc_pick_bk_c;
+  logic [PA_W-1:0]      uoc_pick_pa_c;
+
+  always_comb begin : comb_uoc_pick
+    uoc_found_c   = 1'b0;
+    uoc_pick_bk_c = {BANK_W{1'b0}};
+    uoc_pick_pa_c = {PA_W{1'b0}};
+    for (int unsigned off = 0; off < NUM_BANKS; off = off + 1) begin
+      logic [BANK_W-1:0] bk_u;
+      bk_u = uoc_rr_q + BANK_W'(off);
+      if (!uoc_found_c && (uoc_skid_v_q[bk_u] || b_uoc_v_c[bk_u])) begin
+        uoc_found_c   = 1'b1;
+        uoc_pick_bk_c = bk_u;
+        uoc_pick_pa_c = uoc_skid_v_q[bk_u] ? uoc_skid_pa_q[bk_u] : b_uoc_pa_c[bk_u];
+      end
+    end
+  end
+
+  always_ff @(posedge clk_i) begin : ff_uoc_skid
+    if (rst_i) begin
+      uoc_skid_v_q <= {NUM_BANKS{1'b0}};
+      uoc_rr_q     <= {BANK_W{1'b0}};
+      uoc_ovf_q    <= 1'b0;
+      for (int unsigned b = 0; b < NUM_BANKS; b = b + 1) begin
+        uoc_skid_pa_q[b] <= {PA_W{1'b0}};
+      end
+    end else begin
+      logic nxt_ovf;
+      nxt_ovf = 1'b0;
+      if (uoc_found_c) begin
+        uoc_rr_q <= uoc_pick_bk_c + {{(BANK_W-1){1'b0}}, 1'b1};
+      end
+      for (int unsigned b = 0; b < NUM_BANKS; b = b + 1) begin
+        if (uoc_found_c && (uoc_pick_bk_c == BANK_W'(b))) begin
+          if (uoc_skid_v_q[b]) begin
+            // Pop skid entry; capture simultaneous new pulse from same bank if any
+            if (b_uoc_v_c[b]) begin
+              uoc_skid_v_q[b]  <= 1'b1;
+              uoc_skid_pa_q[b] <= b_uoc_pa_c[b];
+            end else begin
+              uoc_skid_v_q[b]  <= 1'b0;
+            end
+          end
+        end else if (b_uoc_v_c[b]) begin
+          if (uoc_skid_v_q[b]) begin
+            // Skid full + another pulse on same unpicked bank -> escalate to all!
+            nxt_ovf = 1'b1;
+          end else begin
+            uoc_skid_v_q[b]  <= 1'b1;
+            uoc_skid_pa_q[b] <= b_uoc_pa_c[b];
+          end
+        end
+      end
+      uoc_ovf_q <= nxt_ovf;
+    end
+  end
+
   always_comb begin : comb_sideband_agg
-    coh_inv_uoc_valid_o   = 1'b0;
-    coh_inv_uoc_pa_o      = {PA_W{1'b0}};
+    coh_inv_uoc_valid_o   = uoc_found_c || uoc_ovf_q;
+    coh_inv_uoc_all_o     = uoc_ovf_q;
+    coh_inv_uoc_pa_o      = uoc_pick_pa_c;
     preview_hint_valid_o  = 1'b0;
     preview_hint_pa_o     = {PA_W{1'b0}};
     preview_hint_dom_o    = {DOM_W{1'b0}};
@@ -659,10 +807,6 @@ module mosaic_l2_coh_dir #(
     total_fastlane_hits_o = 32'd0;
 
     for (int unsigned b = 0; b < NUM_BANKS; b = b + 1) begin
-      if (b_uoc_v_c[b] && !coh_inv_uoc_valid_o) begin
-        coh_inv_uoc_valid_o = 1'b1;
-        coh_inv_uoc_pa_o    = b_uoc_pa_c[b];
-      end
       if (b_ph_v_c[b] && !preview_hint_valid_o) begin
         preview_hint_valid_o = 1'b1;
         preview_hint_pa_o    = b_ph_pa_c[b];

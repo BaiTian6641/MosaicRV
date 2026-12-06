@@ -376,6 +376,7 @@ def build_cluster_fdt_tree(
     virtio.add_prop("reg", prop_reg64((ADDR_VIRTIO_BASE, ADDR_VIRTIO_SIZE)))
     virtio.add_prop("interrupt-parent", prop_u32(ph_plic))
     virtio.add_prop("interrupts", prop_u32(IRQ_VIRTIO))
+    virtio.add_prop("dma-coherent", prop_empty())
 
     # /soc/aplic@10010000 (AIA APLIC wired-to-MSI forwarder)
     aplic = soc.add_child(FdtNode("aplic@10010000"))
@@ -694,6 +695,7 @@ def validate_cluster_dtb(blob: bytes, expected_cores: int, expected_ram_size: in
     assert decode_str_list(virtio.prop_map()["compatible"]) == ["virtio,mmio"]
     assert decode_u32_list(virtio.prop_map()["interrupt-parent"]) == [plic_ph]
     assert decode_u32_list(virtio.prop_map()["interrupts"]) == [IRQ_VIRTIO]
+    assert "dma-coherent" in virtio.prop_map()
 
     imsic_m = soc.find_child("imsics@24000000")
     aplic = soc.find_child("aplic@10010000")

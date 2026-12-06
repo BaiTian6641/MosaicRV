@@ -605,16 +605,6 @@ static uint32_t crc32_ieee(const uint8_t *buf, size_t len) {
   return crc ^ 0xFFFFFFFFU;
 }
 
-static void l2_evict_line(uint64_t target_pa) {
-  uint64_t base = L2_EVICT_SCRATCH | (target_pa & 0x1FC0ULL);
-  volatile uint64_t sink = 0;
-  for (uint64_t k = 0; k < 8ULL; ++k) {
-    sink ^= *(volatile uint64_t *)(base + (k << 13));
-  }
-  (void)sink;
-  fence_rw();
-}
-
 typedef struct __attribute__((packed)) {
   uint64_t addr;
   uint32_t len;
@@ -690,9 +680,8 @@ static void virtio_submit_chain_c(uint16_t head, uint32_t req_type, uint64_t sec
   vio[0x064 / 4] = 1U;  // InterruptACK
   fence_rw();
 
-  l2_evict_line(VIRTIO_USED_PA);
-  l2_evict_line((uint64_t)stat);
-
+  // Hardware-coherent VirtIO DMA + Svpbmt NC L2 bypass (Wave 24 P0-18):
+  // no manual L2 line eviction hack required!
   if (used->idx != (uint16_t)(slot + 1U)) pf_fail(0x502);
   if (used->ring[slot].id != (uint32_t)head) pf_fail(0x503);
   uint32_t exp_len = (req_type == 0U) ? (data_len + 1U) : 1U;

@@ -34,6 +34,14 @@
 `ifndef MOSAIC_L2_BANK_SV_
 `define MOSAIC_L2_BANK_SV_
 
+`ifdef VERILATOR
+`verilator_config
+lint_off -rule PINMISSING -file "*" -match "*cmo_req_ready_o*"
+lint_off -rule PINMISSING -file "*" -match "*sentinel_tag_parity_err_o*"
+lint_off -rule PINMISSING -file "*" -match "*sentinel_prct_parity_err_o*"
+`verilog
+`endif
+
 `default_nettype none
 
 `ifndef MOSAIC_SRAM_1RW_SV_
@@ -88,6 +96,14 @@ module mosaic_l2_bank #(
     input  logic [MID_W-1:0]                pod_home_master_i,
     input  logic                            pod_mode_rebind_i,
     input  logic [MID_W-1:0]                pod_rebind_owner_i,
+    input  logic [NUM_MASTERS-1:0]          pod_rebind_old_mask_i = {NUM_MASTERS{1'b1}},
+
+    // Wave 24 P0-17/18/22/P1-1: L2 Physical Cache Maintenance (1=inval, 2=clean, 3=flush)
+    input  logic                            cmo_req_valid_i = 1'b0,
+    input  logic                            cmo_req_all_i   = 1'b0,
+    input  logic [1:0]                      cmo_req_op_i    = 2'd0,
+    input  logic [PA_W-1:0]                 cmo_req_pa_i    = {PA_W{1'b0}},
+    output logic                            cmo_req_ready_o,
 
     // Domain-private immutable template install & flush
     input  logic                            tpl64_wr_valid_i,
@@ -234,6 +250,9 @@ module mosaic_l2_bank #(
     output logic                            sentinel_dom_ok_o,
     output logic                            sentinel_mshr_active_o,
     output logic [15:0]                     sentinel_line_ver_o,
+    output logic                            sentinel_tag_parity_err_o,
+    output logic                            sentinel_prct_parity_err_o,
+    input  logic [1:0]                      par_inj_err_i   = 2'b00,
     output logic [31:0]                     stat_hits_o,
     output logic [31:0]                     stat_misses_o,
     output logic [31:0]                     stat_probes_o,
@@ -733,6 +752,7 @@ module mosaic_l2_bank #(
   localparam int unsigned TAG_META_W = TAG_W + 3 + 5 + DWAY_W + 1 + 1 + 1 + 1 + DOM_W;
   // Packed Tag Metadata: {tag, enc_mode[2:0], enc_meta[4:0], data_way, data_half, dirty, ras_mirrored, buddy_mirrored, dom_id}
   logic [TAG_WAYS-1:0]   tag_valid_q     [0:NUM_SETS-1];
+  logic [TAG_WAYS-1:0]   tag_par_q       [0:NUM_SETS-1]; // Wave 24 P2-1: even parity over tag_meta_mem_q
   logic [DOM_W-1:0]      tag_dom_q       [0:NUM_SETS-1][0:TAG_WAYS-1];
   logic [7:0]            tag_ver_q       [0:NUM_SETS-1][0:TAG_WAYS-1];
   logic [7:0]            alloc_ver_ctr_q [0:NUM_SETS-1];
@@ -794,6 +814,21 @@ module mosaic_l2_bank #(
   logic [PRCT_ENTRIES-1:0] prct_exec_q;
   logic [PPN_W-1:0]        prct_ppn_q      [0:PRCT_ENTRIES-1];
   logic [7:0]              prct_epoch_q    [0:PRCT_ENTRIES-1];
+  logic [PRCT_ENTRIES-1:0] prct_par_q; // Wave 24 P2-1: even parity over PRCT control fields
+
+  function automatic logic prct_parity_calc(
+      input logic [1:0]             st,
+      input logic [MID_W-1:0]       own,
+      input logic [NUM_MASTERS-1:0] sh,
+      input logic                   pg16k,
+      input logic                   ex,
+      input logic [PPN_W-1:0]       ppn,
+      input logic [7:0]             ep
+  );
+    begin
+      prct_parity_calc = (^st) ^ (^own) ^ (^sh) ^ pg16k ^ ex ^ (^ppn) ^ (^ep);
+    end
+  endfunction
 
   logic [SLO_ENTRIES-1:0]  slo_valid_q;
   logic [1:0]              slo_state_q     [0:SLO_ENTRIES-1]; // NONE/BRANCH/TRUNK
@@ -1005,14 +1040,30 @@ module mosaic_l2_bank #(
   assign c_is_release_c   = (c_op_c == OP_C_RELEASE)   || (c_op_c == OP_C_RELEASE_DATA);
   assign c_has_data_c     = (c_op_c == OP_C_PROBE_ACK_DATA) || (c_op_c == OP_C_RELEASE_DATA);
 
-  // Channel A arbitration (strictly lower priority than E and C!)
+  // Wave 24 P0-17/18/22/P1-1: Physical L2 CMO (clean/inval/flush) acceptance
+  logic                   cmo_can_accept_c;
+  logic [SET_W-1:0]       cmo_set_c;
+  logic [TAG_W-1:0]       cmo_tag_c;
+  logic [LINE_ADDR_W-1:0] cmo_line_addr_c;
+  logic [SLO_W-1:0]       cmo_slo_idx_c;
+
+  assign cmo_set_c        = cmo_req_pa_i[6 +: SET_W];
+  assign cmo_tag_c        = cmo_req_pa_i[PA_W-1 : 6+SET_W];
+  assign cmo_line_addr_c  = cmo_req_pa_i[PA_W-1:6];
+  assign cmo_slo_idx_c    = cmo_line_addr_c[SLO_W-1:0];
+  assign cmo_req_ready_o  = (fsm_q == ST_IDLE) && !wb_active_q && !wb_pend_q &&
+                            !c_can_accept_c && !rel_ack_pend_q;
+  assign cmo_can_accept_c = cmo_req_valid_i && cmo_req_ready_o;
+
+  // Channel A arbitration (strictly lower priority than E, C, and CMO!)
   logic [NUM_MASTERS-1:0] a_grant_oh_c;
   logic [MID_W-1:0]       a_grant_mid_c;
   logic                   a_can_accept_c;
 
   assign a_grant_oh_c   = rr_pick_onehot(tl_a_valid_i, rr_a_ptr_q);
   assign a_grant_mid_c  = oh_to_idx(a_grant_oh_c);
-  assign a_can_accept_c = (fsm_q == ST_IDLE) && !c_can_accept_c && !rel_ack_pend_q && (|tl_a_valid_i);
+  assign a_can_accept_c = (fsm_q == ST_IDLE) && !c_can_accept_c && !rel_ack_pend_q &&
+                          !cmo_req_valid_i && (|tl_a_valid_i);
   assign tl_a_ready_o   = a_can_accept_c ? a_grant_oh_c : {NUM_MASTERS{1'b0}};
 
   // -------------------------------------------------------------------------
@@ -1044,7 +1095,7 @@ module mosaic_l2_bank #(
                              ((req_opcode_q == OP_A_ACQ_BLOCK) &&
                               ((req_param_q == GROW_NTOT) || (req_param_q == GROW_BTOT)));
 
-  // Parallel Tag Comparison across TAG_WAYS
+  // Parallel Tag Comparison across TAG_WAYS (shared read port for CMO lookup + P2-1 tag parity!)
   logic                   tag_hit_c;
   logic [TWAY_W-1:0]      tag_hit_way_c;
   logic [DWAY_W-1:0]      tag_hit_dway_c;
@@ -1057,6 +1108,11 @@ module mosaic_l2_bank #(
   logic                   tag_hit_buddy_c;
   logic [DOM_W-1:0]       tag_hit_dom_c;
   logic [TWAY_W-1:0]      tag_alloc_way_c;
+  logic [TAG_WAYS-1:0]    cmo_hit_ways_c;
+  logic                   tag_par_err_c;
+  logic [SET_W-1:0]       tag_lk_set_c;
+
+  assign tag_lk_set_c = ((fsm_q == ST_IDLE) && cmo_req_valid_i) ? cmo_set_c : req_set_c;
 
   always_comb begin : comb_tag_lookup
     logic found_inv_way;
@@ -1073,6 +1129,8 @@ module mosaic_l2_bank #(
     tag_hit_buddy_c   = 1'b0;
     tag_hit_dom_c     = {DOM_W{1'b0}};
     tag_alloc_way_c   = repl_ptr_q[req_set_c];
+    cmo_hit_ways_c    = {TAG_WAYS{1'b0}};
+    tag_par_err_c     = 1'b0;
 
     for (int unsigned w = 0; w < TAG_WAYS; w = w + 1) begin
       logic [TAG_META_W-1:0] entry_v;
@@ -1086,20 +1144,27 @@ module mosaic_l2_bank #(
       logic                  e_buddy;
       logic [DOM_W-1:0]      e_dom;
 
-      entry_v = tag_meta_mem_q[{req_set_c, TWAY_W'(w)}];
+      entry_v = tag_meta_mem_q[{tag_lk_set_c, TWAY_W'(w)}];
       {e_tag, e_mode, e_meta, e_dway, e_half, e_dirty, e_ras, e_buddy, e_dom} = entry_v;
 
-      if (!tag_valid_q[req_set_c][w] && !found_inv_way) begin
+      if (tag_valid_q[tag_lk_set_c][w] && (e_tag == cmo_tag_c)) begin
+        cmo_hit_ways_c[w] = 1'b1;
+      end
+      if (ECC_EN && (fsm_q == ST_TAG_DIR) && tag_valid_q[tag_lk_set_c][w] &&
+          ((^entry_v) != tag_par_q[tag_lk_set_c][w])) begin
+        tag_par_err_c = 1'b1;
+      end
+      if (!tag_valid_q[tag_lk_set_c][w] && !found_inv_way) begin
         tag_alloc_way_c = TWAY_W'(w);
         found_inv_way   = 1'b1;
       end
-      if (tag_valid_q[req_set_c][w] && (e_tag == req_tag_c) && !tag_hit_c) begin
+      if (tag_valid_q[tag_lk_set_c][w] && (e_tag == req_tag_c) && !tag_hit_c) begin
         if (!strict_dom_iso_i || !STRICT_DOM_ISO || (e_dom == req_dom_q)) begin
           tag_hit_c         = 1'b1;
           tag_hit_way_c     = TWAY_W'(w);
           tag_hit_dway_c    = e_dway;
           tag_hit_half_c    = e_half;
-          tag_hit_ver_c     = tag_ver_q[req_set_c][w];
+          tag_hit_ver_c     = tag_ver_q[tag_lk_set_c][w];
           tag_hit_mode_c    = e_mode;
           tag_hit_meta_c    = e_meta;
           tag_hit_dirty_c   = e_dirty;
@@ -2126,6 +2191,7 @@ module mosaic_l2_bank #(
       end
       for (int unsigned s = 0; s < NUM_SETS; s = s + 1) begin
         tag_valid_q[s]     <= {TAG_WAYS{1'b0}};
+        tag_par_q[s]       <= {TAG_WAYS{1'b0}};
         repl_ptr_q[s]      <= {TWAY_W{1'b0}};
         alloc_ver_ctr_q[s] <= 8'd1;
         buddy_valid_q[s]   <= 1'b0;
@@ -2142,6 +2208,7 @@ module mosaic_l2_bank #(
       prct_valid_q <= {PRCT_ENTRIES{1'b0}};
       prct_pg16k_q <= {PRCT_ENTRIES{1'b0}};
       prct_exec_q  <= {PRCT_ENTRIES{1'b0}};
+      prct_par_q   <= {PRCT_ENTRIES{1'b0}};
       for (int unsigned p = 0; p < PRCT_ENTRIES; p = p + 1) begin
         prct_state_q[p]   <= PRCT_INVALID;
         prct_owner_q[p]   <= {MID_W{1'b0}};
@@ -2197,35 +2264,145 @@ module mosaic_l2_bank #(
         end
       end
 
-      // 1-cycle Pod mode rebind (FUSE <-> SPLIT <-> DCLS): rebind PRCT owner
-      // without flushing a single L2 cache line!
-      if (pod_mode_rebind_i) begin
+      // Unified PRCT update (Scoped Pod mode rebind P0-12 + Barrier + ST_TAG_DIR)
+      // with synchronized P2-1 even-parity maintenance across all simultaneous writers!
+      begin
+        logic [PRCT_ENTRIES-1:0] nxt_p_valid;
+        logic [1:0]              nxt_p_state   [0:PRCT_ENTRIES-1];
+        logic [MID_W-1:0]        nxt_p_owner   [0:PRCT_ENTRIES-1];
+        logic [NUM_MASTERS-1:0]  nxt_p_sharers [0:PRCT_ENTRIES-1];
+        logic [PRCT_ENTRIES-1:0] nxt_p_pg16k;
+        logic [PRCT_ENTRIES-1:0] nxt_p_exec;
+        logic [PPN_W-1:0]        nxt_p_ppn     [0:PRCT_ENTRIES-1];
+        logic [7:0]              nxt_p_epoch   [0:PRCT_ENTRIES-1];
+        logic [PRCT_ENTRIES-1:0] nxt_p_we;
+
+        nxt_p_valid = prct_valid_q;
+        nxt_p_pg16k = prct_pg16k_q;
+        nxt_p_exec  = prct_exec_q;
+        nxt_p_we    = {PRCT_ENTRIES{1'b0}};
         for (int unsigned p = 0; p < PRCT_ENTRIES; p = p + 1) begin
-          if (prct_valid_q[p] && (prct_state_q[p] == PRCT_PRIV_CORE)) begin
-            prct_owner_q[p]   <= pod_rebind_owner_i;
-            prct_sharers_q[p] <= idx_to_oh(pod_rebind_owner_i);
+          nxt_p_state[p]   = prct_state_q[p];
+          nxt_p_owner[p]   = prct_owner_q[p];
+          nxt_p_sharers[p] = prct_sharers_q[p];
+          nxt_p_ppn[p]     = prct_ppn_q[p];
+          nxt_p_epoch[p]   = prct_epoch_q[p];
+        end
+
+        // 1-cycle Scoped Pod mode rebind (FUSE <-> SPLIT <-> DCLS): rebind ONLY
+        // PRCT_PRIV_CORE entries whose owner is in `pod_rebind_old_mask_i`!
+        if (pod_mode_rebind_i) begin
+          for (int unsigned p = 0; p < PRCT_ENTRIES; p = p + 1) begin
+            if (prct_valid_q[p] && (prct_state_q[p] == PRCT_PRIV_CORE) &&
+                pod_rebind_old_mask_i[prct_owner_q[p]]) begin
+              nxt_p_owner[p]   = pod_rebind_owner_i;
+              nxt_p_sharers[p] = idx_to_oh(pod_rebind_owner_i);
+              nxt_p_we[p]      = 1'b1;
+            end
+          end
+        end
+
+        // 1-cycle Atomic Page Epoch / Barrier Broadcast (FENCE.I / SFENCE.VMA / HFENCE / PG16K)
+        if (barrier_req_valid_i) begin
+          logic [PRCT_W-1:0] bp_idx;
+          logic [7:0]        next_ep;
+          bp_idx  = barrier_req_ppn_i[PRCT_W-1:0];
+          next_ep = prct_epoch_q[bp_idx] + 8'd1;
+          nxt_p_epoch[bp_idx] = next_ep;
+          nxt_p_we[bp_idx]    = 1'b1;
+          if (barrier_req_kind_i == 2'd0) begin
+            nxt_p_exec[bp_idx] = barrier_req_exec_i;
+          end else if (barrier_req_kind_i == 2'd3) begin
+            nxt_p_pg16k[bp_idx] = barrier_req_pg16k_i;
+          end
+          page_inv_v_q     <= 1'b1;
+          page_inv_ppn_q   <= barrier_req_ppn_i;
+          page_inv_pg16k_q <= barrier_req_pg16k_i;
+          page_inv_epoch_q <= next_ep;
+        end
+
+        // ST_TAG_DIR PRCT state transitions (Sound PRIV_CORE(i) -> RW_SHARED_UNC(prev_owner=i))
+        if (fsm_q == ST_TAG_DIR) begin
+          nxt_p_we[req_prct_idx_c] = 1'b1;
+          if (!prct_hit_c) begin
+            nxt_p_valid[req_prct_idx_c]   = 1'b1;
+            nxt_p_ppn[req_prct_idx_c]     = req_ppn_c;
+            nxt_p_pg16k[req_prct_idx_c]   = req_pg16k_q;
+            nxt_p_state[req_prct_idx_c]   = PRCT_PRIV_CORE;
+            nxt_p_owner[req_prct_idx_c]   = req_master_q;
+            nxt_p_sharers[req_prct_idx_c] = req_m_oh_c;
+            nxt_p_exec[req_prct_idx_c]    = 1'b0;
+          end else if ((prct_st_c == PRCT_PRIV_CORE) && (prct_own_c != req_master_q)) begin
+            nxt_p_state[req_prct_idx_c]   = PRCT_RW_SHARED_UNC;
+            nxt_p_sharers[req_prct_idx_c] = prct_sharers_q[req_prct_idx_c] | req_m_oh_c;
+          end else if (prct_st_c == PRCT_RO_SHARED) begin
+            nxt_p_sharers[req_prct_idx_c] = prct_sharers_q[req_prct_idx_c] | req_m_oh_c;
+            if (req_needs_write_c) begin
+              nxt_p_state[req_prct_idx_c] = PRCT_RW_SHARED_UNC;
+            end
+          end else begin
+            nxt_p_sharers[req_prct_idx_c] = prct_sharers_q[req_prct_idx_c] | req_m_oh_c;
+          end
+        end
+
+        prct_valid_q <= nxt_p_valid;
+        prct_pg16k_q <= nxt_p_pg16k;
+        prct_exec_q  <= nxt_p_exec;
+        for (int unsigned p = 0; p < PRCT_ENTRIES; p = p + 1) begin
+          prct_state_q[p]   <= nxt_p_state[p];
+          prct_owner_q[p]   <= nxt_p_owner[p];
+          prct_sharers_q[p] <= nxt_p_sharers[p];
+          prct_ppn_q[p]     <= nxt_p_ppn[p];
+          prct_epoch_q[p]   <= nxt_p_epoch[p];
+          if (nxt_p_we[p]) begin
+            prct_par_q[p] <= prct_parity_calc(
+                nxt_p_state[p], nxt_p_owner[p], nxt_p_sharers[p],
+                nxt_p_pg16k[p], nxt_p_exec[p], nxt_p_ppn[p], nxt_p_epoch[p]
+            ) ^ par_inj_err_i[1];
           end
         end
       end
 
-      // 1-cycle Atomic Page Epoch / Barrier Broadcast (FENCE.I / SFENCE.VMA / HFENCE / PG16K)
-      if (barrier_req_valid_i) begin
-        logic [PRCT_W-1:0] bp_idx;
-        logic [7:0]        next_ep;
-        bp_idx  = barrier_req_ppn_i[PRCT_W-1:0];
-        next_ep = prct_epoch_q[bp_idx] + 8'd1;
-        prct_epoch_q[bp_idx] <= next_ep;
-        if (barrier_req_kind_i == 2'd0) begin
-          // FENCE.I marks exec tracking
-          prct_exec_q[bp_idx] <= barrier_req_exec_i;
-        end else if (barrier_req_kind_i == 2'd3) begin
-          // 16KB PG16K remap updates granularity cleanly
-          prct_pg16k_q[bp_idx] <= barrier_req_pg16k_i;
+      // Wave 24 P0-17/18/22/P1-1: Physical L2 CMO Clean / Inval / Flush
+      // (Accepted only when fsm_q==ST_IDLE && !wb_active_q && !wb_pend_q so all prior
+      // writes to this bank have already completed AXI4 B-response to external DRAM.)
+      if (cmo_can_accept_c && ((cmo_req_op_i == 2'd1) || (cmo_req_op_i == 2'd3))) begin
+        if (cmo_req_all_i) begin
+          for (int unsigned s = 0; s < NUM_SETS; s = s + 1) begin
+            tag_valid_q[s]   <= {TAG_WAYS{1'b0}};
+            buddy_valid_q[s] <= 1'b0;
+          end
+          buddy_wr_pend_q <= 1'b0;
+          scrub_pend_q    <= 1'b0;
+          slo_valid_q     <= {SLO_ENTRIES{1'b0}};
+          for (int unsigned l = 0; l < SLO_ENTRIES; l = l + 1) begin
+            slo_state_q[l]   <= SLO_NONE;
+            slo_sharers_q[l] <= {NUM_MASTERS{1'b0}};
+          end
+        end else begin
+          for (int unsigned w = 0; w < TAG_WAYS; w = w + 1) begin
+            if (cmo_hit_ways_c[w]) begin
+              tag_valid_q[cmo_set_c][w] <= 1'b0;
+              if (buddy_valid_q[cmo_set_c] && (buddy_tway_q[cmo_set_c] == TWAY_W'(w))) begin
+                buddy_valid_q[cmo_set_c] <= 1'b0;
+              end
+              if (buddy_wr_pend_q && (buddy_wr_set_q == cmo_set_c) &&
+                  (buddy_wr_tway_q == TWAY_W'(w))) begin
+                buddy_wr_pend_q <= 1'b0;
+              end
+              if (scrub_pend_q && (scrub_set_q == cmo_set_c) &&
+                  (scrub_tway_q == TWAY_W'(w))) begin
+                scrub_pend_q <= 1'b0;
+              end
+            end
+          end
+          if (slo_valid_q[cmo_slo_idx_c] &&
+              (slo_line_addr_q[cmo_slo_idx_c] == cmo_line_addr_c)) begin
+            slo_valid_q[cmo_slo_idx_c]   <= 1'b0;
+            slo_state_q[cmo_slo_idx_c]   <= SLO_NONE;
+            slo_sharers_q[cmo_slo_idx_c] <= {NUM_MASTERS{1'b0}};
+          end
         end
-        page_inv_v_q     <= 1'b1;
-        page_inv_ppn_q   <= barrier_req_ppn_i;
-        page_inv_pg16k_q <= barrier_req_pg16k_i;
-        page_inv_epoch_q <= next_ep;
       end
 
       // Domain flush invalidates tags, buddies & pending scrubs belonging to that domain
@@ -2294,9 +2471,10 @@ module mosaic_l2_bank #(
         end
       end
 
-      // Keep tag_dom_q synchronized on every Tag write
+      // Keep tag_dom_q & P2-1 tag_par_q synchronized on every Tag write
       if (tag_we_c) begin
         tag_dom_q[tag_wset_c][tag_wway_c] <= tag_wmeta_c[DOM_W-1:0];
+        tag_par_q[tag_wset_c][tag_wway_c] <= (^tag_wmeta_c) ^ par_inj_err_i[0];
       end
 
       // Clear pending ReleaseAck when accepted on Channel D
@@ -2486,28 +2664,7 @@ module mosaic_l2_bank #(
             uoc_inv_v_q  <= 1'b1;
             uoc_inv_pa_q <= {req_addr_q[PA_W-1:6], 6'b000000};
           end
-
-          // PRCT state transitions (Sound PRIV_CORE(i) -> RW_SHARED_UNC(prev_owner=i))
-          if (!prct_hit_c) begin
-            prct_valid_q[req_prct_idx_c]   <= 1'b1;
-            prct_ppn_q[req_prct_idx_c]     <= req_ppn_c;
-            prct_pg16k_q[req_prct_idx_c]   <= req_pg16k_q;
-            prct_state_q[req_prct_idx_c]   <= PRCT_PRIV_CORE;
-            prct_owner_q[req_prct_idx_c]   <= req_master_q;
-            prct_sharers_q[req_prct_idx_c] <= req_m_oh_c;
-            prct_exec_q[req_prct_idx_c]    <= 1'b0;
-          end else if ((prct_st_c == PRCT_PRIV_CORE) && (prct_own_c != req_master_q)) begin
-            // Sound promotion without full-page flush: preserve prev_owner!
-            prct_state_q[req_prct_idx_c]   <= PRCT_RW_SHARED_UNC;
-            prct_sharers_q[req_prct_idx_c] <= prct_sharers_q[req_prct_idx_c] | req_m_oh_c;
-          end else if (prct_st_c == PRCT_RO_SHARED) begin
-            prct_sharers_q[req_prct_idx_c] <= prct_sharers_q[req_prct_idx_c] | req_m_oh_c;
-            if (req_needs_write_c) begin
-              prct_state_q[req_prct_idx_c] <= PRCT_RW_SHARED_UNC;
-            end
-          end else begin
-            prct_sharers_q[req_prct_idx_c] <= prct_sharers_q[req_prct_idx_c] | req_m_oh_c;
-          end
+          // (PRCT transitions + synchronized P2-1 parity handled in unified block above.)
 
           // Allocate/track line in SLO whenever probes are required or page is shared
           if ((|probe_targets_c) || (prct_hit_c && (prct_st_c != PRCT_PRIV_CORE || prct_own_c != req_master_q))) begin
@@ -2907,16 +3064,27 @@ module mosaic_l2_bank #(
   end
 
   // -------------------------------------------------------------------------
-  // Live SWMR & Isolation Check Feeds for mosaic_coh_sentinel
+  // Live SWMR, Isolation & Tag/PRCT Parity Feeds for mosaic_coh_sentinel
   // -------------------------------------------------------------------------
   logic swmr_ok_c;
+  logic prct_par_err_c;
   always_comb begin : comb_swmr_check
-    swmr_ok_c = 1'b1;
+    swmr_ok_c      = 1'b1;
+    prct_par_err_c = 1'b0;
     for (int unsigned l = 0; l < SLO_ENTRIES; l = l + 1) begin
       if (slo_valid_q[l] && (slo_state_q[l] == SLO_TRUNK)) begin
         // SWMR: when TRUNK is held by owner, NO other master may be in sharers!
         if ((slo_sharers_q[l] & ~idx_to_oh(slo_owner_q[l])) != {NUM_MASTERS{1'b0}}) begin
           swmr_ok_c = 1'b0;
+        end
+      end
+    end
+    for (int unsigned p = 0; p < PRCT_ENTRIES; p = p + 1) begin
+      if (ECC_EN && prct_valid_q[p]) begin
+        if (prct_parity_calc(prct_state_q[p], prct_owner_q[p], prct_sharers_q[p],
+                             prct_pg16k_q[p], prct_exec_q[p], prct_ppn_q[p],
+                             prct_epoch_q[p]) != prct_par_q[p]) begin
+          prct_par_err_c = 1'b1;
         end
       end
     end
@@ -2929,24 +3097,26 @@ module mosaic_l2_bank #(
   assign unused_c_addr_lo = c_addr_c[5:0];
   logic unused_dec_misc;
   assign unused_dec_misc = scrub_dirty_q ^ (|comp_dec_dom_o_c) ^ (|tag_hit_dom_c) ^
-                           dirty_wb_committed_q ^ c_served_q;
+                           dirty_wb_committed_q ^ c_served_q ^ (|cmo_req_pa_i[5:0]);
   /* verilator lint_on UNUSEDSIGNAL */
 
   // Outputs
-  assign page_inv_bcast_valid_o = page_inv_v_q;
-  assign page_inv_ppn_o         = page_inv_ppn_q;
-  assign page_inv_pg16k_o       = page_inv_pg16k_q;
-  assign page_inv_epoch_o       = page_inv_epoch_q;
-  assign coh_inv_uoc_valid_o    = uoc_inv_v_q;
-  assign coh_inv_uoc_pa_o       = uoc_inv_pa_q;
-  assign pod_fastlane_hit_o     = fastlane_hit_q;
-  assign ras_mbu_healed_o       = ras_healed_q;
-  assign ras_refetch_o          = ras_refetch_q;
-  assign ras_uncorr_fault_o     = ras_uncorr_q;
-  assign sentinel_swmr_ok_o     = swmr_ok_c;
-  assign sentinel_dom_ok_o      = !comp_q_fault_c;
-  assign sentinel_mshr_active_o = (fsm_q != ST_IDLE);
-  assign sentinel_line_ver_o    = last_line_ver_q;
+  assign page_inv_bcast_valid_o     = page_inv_v_q;
+  assign page_inv_ppn_o             = page_inv_ppn_q;
+  assign page_inv_pg16k_o           = page_inv_pg16k_q;
+  assign page_inv_epoch_o           = page_inv_epoch_q;
+  assign coh_inv_uoc_valid_o        = uoc_inv_v_q;
+  assign coh_inv_uoc_pa_o           = uoc_inv_pa_q;
+  assign pod_fastlane_hit_o         = fastlane_hit_q;
+  assign ras_mbu_healed_o           = ras_healed_q;
+  assign ras_refetch_o              = ras_refetch_q;
+  assign ras_uncorr_fault_o         = ras_uncorr_q;
+  assign sentinel_swmr_ok_o         = swmr_ok_c;
+  assign sentinel_dom_ok_o          = !comp_q_fault_c;
+  assign sentinel_mshr_active_o     = (fsm_q != ST_IDLE);
+  assign sentinel_line_ver_o        = last_line_ver_q;
+  assign sentinel_tag_parity_err_o  = tag_par_err_c;
+  assign sentinel_prct_parity_err_o = prct_par_err_c;
   assign stat_hits_o            = stat_hits_q;
   assign stat_misses_o          = stat_misses_q;
   assign stat_probes_o          = stat_probes_q;

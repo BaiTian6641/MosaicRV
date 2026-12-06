@@ -276,12 +276,15 @@ module w4_chimera_mpu_tilelink_bridge #(
   // ------------------------------------------------ Arbitration & A Encoding
   logic pick_dmem_c;
   logic pick_imem_c;
+  logic pb_wb_cap_c;
+  logic pb_wb_rsp_q;
 
   always_comb begin : comb_tl_arb
     pick_dmem_c = 1'b0;
     pick_imem_c = 1'b0;
     if (tl_state_q == TL_IDLE) begin
-      if (dmem_req_valid_i && (!imem_req_valid_i || rr_dmem_q)) begin
+      if (dmem_req_valid_i && !pb_wb_cap_c && !pb_wb_rsp_q &&
+          (!imem_req_valid_i || rr_dmem_q)) begin
         pick_dmem_c = 1'b1;
       end else if (imem_req_valid_i) begin
         pick_imem_c = 1'b1;
@@ -289,7 +292,7 @@ module w4_chimera_mpu_tilelink_bridge #(
     end
   end
 
-  assign dmem_req_ready_o = pick_dmem_c;
+  assign dmem_req_ready_o = pick_dmem_c || pb_wb_cap_c;
   assign imem_req_ready_o = pick_imem_c;
 
   // Decode next Channel A packet cleanly from dmem/imem inputs
@@ -410,9 +413,9 @@ module w4_chimera_mpu_tilelink_bridge #(
                           ? 3'd4
                           : ((rsp_rdata_q[1:0] == 2'b11) ? 3'd4 : 3'd2);
 
-  assign dmem_rsp_valid_o = (tl_state_q == TL_RSP) && !req_is_imem_q;
-  assign dmem_rsp_rdata_o = rsp_rdata_q;
-  assign dmem_rsp_fault_o = rsp_fault_q;
+  assign dmem_rsp_valid_o = ((tl_state_q == TL_RSP) && !req_is_imem_q) || pb_wb_rsp_q;
+  assign dmem_rsp_rdata_o = pb_wb_rsp_q ? {DATA_W{1'b0}} : rsp_rdata_q;
+  assign dmem_rsp_fault_o = pb_wb_rsp_q ? 1'b0 : rsp_fault_q;
 
   logic              imem_crosses_8b_c;
   logic [DATA_W-1:0] imem_shifted_d_c;
@@ -596,6 +599,7 @@ module w4_chimera_mpu_tilelink_bridge #(
   logic [SIZE_W-1:0] pb_size_q;
   logic [SRC_W-1:0]  pb_source_q;
   logic [ADDR_W-1:0] pb_address_q;
+  logic [1:0]        pb_b_param_q;
   logic [2:0]        pb_param_q;
   logic              pb_dirty_q;
   logic              pb_is_rel_q;
@@ -610,6 +614,18 @@ module w4_chimera_mpu_tilelink_bridge #(
                              (tl_b_opcode_i == OP_B_PROBE_PERM);
   assign pb_wait_rel_ack_c = TL_C_COHERENT && TL_C_BURST64_EN && (pb_state_q == PB_REL_WAIT_ACK);
   assign pb_has_burst64_c  = TL_C_BURST64_EN && pb_dirty_q && (pb_size_q == 3'd6);
+
+  // Wave 24 P0-8: During PB_SNOOP_WAIT, intercept WB-L1D dirty writeback beats
+  // targeting the probed 64B line directly into `pb_line_q` -> Channel C
+  // `ProbeAckData` (eliminating B->A channel priority-inversion deadlock while
+  // delivering exact dirty WB-L1D data to L2!).
+  assign pb_wb_cap_c = TL_C_COHERENT && TL_C_BURST64_EN &&
+                       (pb_state_q == PB_SNOOP_WAIT) &&
+                       !pb_wb_rsp_q &&
+                       ((tl_state_q == TL_IDLE) || req_is_imem_q) &&
+                       dmem_req_valid_i && dmem_req_we_i && !dmem_req_amo_i &&
+                       (&dmem_req_wstrb_i) &&
+                       (dmem_req_addr_i[ADDR_W-1:6] == pb_address_q[ADDR_W-1:6]);
 
   always_comb begin : comb_pb_beat_mux
     pb_beat_data_c = {DATA_W{1'b0}};
@@ -659,9 +675,11 @@ module w4_chimera_mpu_tilelink_bridge #(
     if (rst_i) begin
       pb_state_q       <= PB_IDLE;
       pb_snoop_pulse_q <= 1'b0;
+      pb_wb_rsp_q      <= 1'b0;
       pb_size_q        <= {SIZE_W{1'b0}};
       pb_source_q      <= {SRC_W{1'b0}};
       pb_address_q     <= {ADDR_W{1'b0}};
+      pb_b_param_q     <= 2'd0;
       pb_param_q       <= PARAM_C_NTON;
       pb_dirty_q       <= 1'b0;
       pb_is_rel_q      <= 1'b0;
@@ -669,15 +687,26 @@ module w4_chimera_mpu_tilelink_bridge #(
       pb_line_q        <= 512'd0;
     end else begin
       pb_snoop_pulse_q <= 1'b0;
+      if (pb_wb_rsp_q && dmem_rsp_ready_i) begin
+        pb_wb_rsp_q <= 1'b0;
+      end
       if (!TL_C_COHERENT) begin
-        pb_state_q <= PB_IDLE;
+        pb_state_q  <= PB_IDLE;
+        pb_wb_rsp_q <= 1'b0;
       end else begin
+        if (pb_wb_cap_c) begin
+          pb_line_q[dmem_req_addr_i[5:3]*64 +: DATA_W] <= dmem_req_wdata_i;
+          pb_dirty_q  <= 1'b1;
+          pb_param_q  <= (pb_b_param_q == 2'd1) ? PARAM_C_TTOB : PARAM_C_TTON;
+          pb_wb_rsp_q <= 1'b1;
+        end
         case (pb_state_q)
           PB_IDLE: begin
             if (tl_b_valid_i && tl_b_ready_o && b_is_probe_c) begin
               pb_size_q        <= tl_b_size_i;
               pb_source_q      <= tl_b_source_i;
               pb_address_q     <= tl_b_address_i;
+              pb_b_param_q     <= tl_b_param_i;
               pb_dirty_q       <= TL_C_BURST64_EN && probe_dirty_i;
               pb_is_rel_q      <= 1'b0;
               pb_param_q       <= (TL_C_BURST64_EN && probe_dirty_i)
@@ -703,8 +732,9 @@ module w4_chimera_mpu_tilelink_bridge #(
           end
 
           PB_SNOOP_WAIT: begin
-            // Wait 1 cycle so mosaic_ztso_snoop registers the snoop pulse cleanly
-            if (!ztso_snoop_busy_i) begin
+            // Wave 24 P0-8: Hold ProbeAck while snoop_inv_valid_o is pulsed AND
+            // until the probed core's Ztso & WB-L1D finish draining dirty lines!
+            if (!pb_snoop_pulse_q && !ztso_snoop_busy_i && !pb_wb_rsp_q && !pb_wb_cap_c) begin
               pb_state_q <= PB_C_ACK;
             end
           end

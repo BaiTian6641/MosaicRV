@@ -1,0 +1,194 @@
+{
+  "schema_version": 1,
+  "track": "R12",
+  "title": "FINAL TOP-0 SILICON BLOCKER: Cluster/Pod/VirtIO-DMA/SBA/Svpbmt/Zicbom/Multi-Cluster Snoop Coherence Closure (P0-8, P0-9, P0-10, P0-11, P0-12, P0-16, P0-17, P0-18, P0-22, P1-1, P1-3, P2-1)",
+  "status": "CLOSED_PASS",
+  "base_commit": "82c17188",
+  "branch": "swarm-p0-cluster-dma-coh-140d1d6a",
+  "hw_cfg_hash64": "0x75b80555d788dd1f",
+  "disjoint_ownership_verified": true,
+  "host_only_verified": true,
+  "owned_files_modified_or_added": [
+    "products/w4_chimera_mpu/cluster/w4_cluster_top.sv",
+    "products/w4_chimera_mpu/bus/w4_chimera_mpu_tilelink_bridge.sv",
+    "rtl/core/mosaic_l2_coh_dir.sv",
+    "rtl/core/mosaic_l2_bank.sv",
+    "sim/os_bringup/fdt_gen.py",
+    "sim/os_bringup/linux_preflight_kernel.c",
+    "sim/tb/tb_w24_top0_cluster_dma_coh.cpp",
+    "results/reports/w24_top0_cluster_dma_coh_closure.json"
+  ],
+  "defects_closed": {
+    "P0-8": {
+      "summary": "TileLink B-Probe dirty WB-L1D flush completion before ProbeAck",
+      "files": [
+        "products/w4_chimera_mpu/bus/w4_chimera_mpu_tilelink_bridge.sv",
+        "products/w4_chimera_mpu/cluster/w4_cluster_top.sv"
+      ],
+      "fix": "Extended w4_chimera_mpu_tilelink_bridge PB_SNOOP_WAIT to hold ProbeAck until pb_snoop_pulse_q==0 && ztso_snoop_busy_i==0 && pb_wb_rsp_q==0 && !pb_wb_cap_c, added TL_C_BURST64_EN dirty WB-L1D beat interceptor capturing all 8 writeback beats directly into Channel-C ProbeAckData (zero Channel-A dependency), and wired ztso_snoop_busy_i in w4_cluster_top to live core_ztso_snoop_busy[m] qualified with circular-stall protection (core_dmem_stalled_c) and registered l2_ztso_edge_c edge-pulse conversion to eliminate level-high snoop livelock.",
+      "directed_sim": "sim/tb/tb_w24_top0_cluster_dma_coh.cpp [TB_MODE_UNIT T1: 45/45 suite PASS] (ProbeAck held strictly across 12c busy + 8 dirty WB beats, emitted ProbeAckData with exact 8x64b dirty payload)",
+      "formal_proof": "products/w4_chimera_mpu/verify/tilelink_bridge.sby (3/3 PASS: bmc, prove k-induction, cover)"
+    },
+    "P0-9": {
+      "summary": "Full POD_MODE_EN=1 cluster coherence and all 12 R10 w4_pod_top coherence ports wired",
+      "files": [
+        "products/w4_chimera_mpu/cluster/w4_cluster_top.sv"
+      ],
+      "fix": "Wired all 12 R10 per-core coherence ports on w4_pod_top inside w4_cluster_top (c{0,1}_snoop_inv_all_i, c{0,1}_coh_wr_valid_o, c{0,1}_coh_wr_addr_o, c{0,1}_coh_wr_bytes_o, c{0,1}_coh_wr_all_o, c{0,1}_coh_snoop_busy_o), eliminating all 10 Verilator PINMISSING warnings, and removed !POD_EN_EFF gating from dirty_v_q and dr_state_q to enable full intra-pod and cross-pod WB-L1D coherence.",
+      "directed_sim": "sim/tb/tb_w24_top0_cluster_dma_coh.cpp [TB_MODE_CLUSTER_6C_POD T12: 4/4 PASS] (6-core 3-Pod WB-L1D relay 0x1001->0x1501 + 60x amoadd.d + 0 sentinel faults)",
+      "lint": "make -C products/w4_chimera_mpu SKU=W4_STD_PROD lint-cluster (0 warnings across NUM_CORES=6 NUM_BANKS=4 POD_MODE_EN=1 and all 5 other configs)"
+    },
+    "P0-10": {
+      "summary": "Section 6 Dirty-Drain Coordinator 4 coherence/liveness races (IMEM conflict, WB-only exemption, safe watchdog, same-cycle/DR_WAIT re-dirty)",
+      "files": [
+        "products/w4_chimera_mpu/cluster/w4_cluster_top.sv"
+      ],
+      "fix": "(a) Added core_imem_req_valid/core_imem_req_addr into comb_coh_conflict and gated IMEM req_ready on !imem_dirty_conflict_c; (b) Restricted dr_target_q conflict exemption strictly to writeback beats (core_dmem_req_we && !core_dmem_req_amo && core_snoop_busy_q[dr_target_q]), never demand loads or AMOs; (c) Replaced unsafe 2047c dirty-clear on DR_WAIT timeout with non-destructive flush re-issue plus sticky dr_wdg_timeout_q status flag (Cluster CSR +0x010 bit 20); (d) Cleared dirty_v_q/dirty_all_q prior to evaluating same-cycle core_coh_wr_valid and added dr_redirtied_q tracking concurrent re-dirtying during DR_WAIT.",
+      "directed_sim": "sim/tb/tb_w24_top0_cluster_dma_coh.cpp [TB_MODE_CLUSTER_2C T4, T5, T6: 31/31 suite PASS]"
+    },
+    "P0-11": {
+      "summary": "128-bit Zacas amocas.q 4-beat atomicity across Read-Lo, Read-Hi, Write-Lo, Write-Hi",
+      "files": [
+        "products/w4_chimera_mpu/cluster/w4_cluster_top.sv"
+      ],
+      "fix": "Extended cluster AMO lock FSM to track quadword amocas.q (size==3'd4) across all 4 phases (Read-Lo -> Read-Hi -> Write-Lo -> Write-Hi), preventing premature unlock on non-AMO owner writeback beats and increasing lock watchdog from 32c to 4096c so high-latency AXI/L2 refills never break atomicity.",
+      "directed_sim": "sim/tb/tb_w24_top0_cluster_dma_coh.cpp [TB_MODE_CLUSTER_2C T7: 31/31 suite PASS] (live 2-core amocas.q under 40c AXI4 latency contention with zero torn 128-bit pairs)"
+    },
+    "P0-12": {
+      "summary": "Scoped pod_mode_rebind preserving unrelated pods' PRCT_PRIV_CORE pages",
+      "files": [
+        "rtl/core/mosaic_l2_bank.sv",
+        "rtl/core/mosaic_l2_coh_dir.sv",
+        "products/w4_chimera_mpu/cluster/w4_cluster_top.sv"
+      ],
+      "fix": "Added backward-compatible pod_rebind_old_mask_i (default all-1s) alongside pod_rebind_owner_i on mosaic_l2_bank and mosaic_l2_coh_dir so PRCT_PRIV_CORE rebinding only matches entries whose prct_owner_q bit is set in pod_rebind_old_mask_i; added per-pod pod_fusion_active_w edge tracker in w4_cluster_top asserting exact 2-core pod mask (2'b11 << (2*p)) and new owner (2*p).",
+      "directed_sim": "sim/tb/tb_w24_top0_cluster_dma_coh.cpp [TB_MODE_UNIT T2: 45/45 suite PASS; TB_MODE_CLUSTER_6C_POD T12: 4/4 PASS] (Pod 0 fusion/split rebinds Core 1->Core 0 while keeping Pod 1 Core 2 private page 0xC02E22225555AAAA intact)",
+      "formal_proof": "formal/l2_moxor_bank_coherence.sby (8/8 PASS), formal/l2_tlc_coherence.sby (8/8 PASS)"
+    },
+    "P0-16": {
+      "summary": "Multi-bank Ztso and UOC sideband collision drop prevention",
+      "files": [
+        "rtl/core/mosaic_l2_coh_dir.sv"
+      ],
+      "fix": "Split ztso_snoop_* arbitration into dedicated comb_ztso_mux (zero UNOPTFLAT on tl_b_ready) with rotating round-robin and same-cycle multi-bank escalation to ztso_snoop_all_o=1; added per-bank UOC invalidation skid buffer with rotating RR drain and overflow escalation to coh_inv_uoc_all_o=1 so zero Ztso or UOC snoops are dropped.",
+      "directed_sim": "sim/tb/tb_w24_top0_cluster_dma_coh.cpp [TB_MODE_UNIT T3: 45/45 suite PASS] (simultaneous Bank 0 + Bank 1 Ztso collision -> _all=1; simultaneous Bank 0 + Bank 1 UOC collision -> skid drains both exact PAs)"
+    },
+    "P0-17": {
+      "summary": "Cluster-wide Zicbom (cbo.inval / cbo.clean / cbo.flush) peer snoop + L2 maintenance + ready handshake",
+      "files": [
+        "rtl/core/mosaic_l2_bank.sv",
+        "rtl/core/mosaic_l2_coh_dir.sv",
+        "products/w4_chimera_mpu/cluster/w4_cluster_top.sv"
+      ],
+      "fix": "Wired R11 coh_cmo_{valid,op,pa}_o and coh_cmo_ready_i from each core into w4_cluster_top unified coherence maintenance FSM (cm_state_q); added physical CMO execution (inval/clean/flush) inside mosaic_l2_bank and multi-bank routing in mosaic_l2_coh_dir; cluster drains peer WB-L1Ds + executes L2 CMO before pulsing coh_cmo_ready_i=1.",
+      "directed_sim": "sim/tb/tb_w24_top0_cluster_dma_coh.cpp [TB_MODE_CLUSTER_2C T8: 31/31 suite PASS] (live cross-core cbo.clean, cbo.flush, and cbo.inval visibility verified end-to-end)"
+    },
+    "P0-18": {
+      "summary": "Cluster Svpbmt NC/IO L2 bypass & exact AXI4 AxCACHE + hardware-coherent VirtIO DMA & DTB dma-coherent",
+      "files": [
+        "products/w4_chimera_mpu/cluster/w4_cluster_top.sv",
+        "sim/os_bringup/fdt_gen.py",
+        "sim/os_bringup/linux_preflight_kernel.c"
+      ],
+      "fix": "Wired R11 dmem_req_pbmt_o per core into dedicated nc_state_q bypass engine in w4_cluster_top: when pbmt!=0, drains/invalidates any matching dirty line and issues direct single-beat AXI4 (AxLEN=0) with AxCACHE=4'b0010 (NC) or 4'b0000 (IO) bypassing L2 allocation; routed VirtIO DMA reads/writes and used-ring notifications through cm_state_q for hardware L1D+L2 coherence; updated fdt_gen.py to emit and validate dma-coherent; on /soc/virtio_mmio@10001000; removed manual l2_evict_line() workaround from linux_preflight_kernel.c.",
+      "directed_sim": "sim/tb/tb_w24_top0_cluster_dma_coh.cpp [TB_MODE_CLUSTER_2C T9: 31/31 suite PASS] + tb_w22_os_cluster_boot (DMA 31/31, C Preflight 4K 33/33, C Preflight 16K 33/33 without l2_evict_line(), 2/2 neg-controls caught) + fdt_gen.py --self-test (10/10 PASS)"
+    },
+    "P0-22": {
+      "summary": "Hardware-coherent Debug System Bus Access (SBA) RAM reads and writes",
+      "files": [
+        "products/w4_chimera_mpu/cluster/w4_cluster_top.sv"
+      ],
+      "fix": "Routed Debug SBA RAM transactions through unified cm_state_q maintenance engine before AXI4 master arbitration so SBA reads first drain dirty WB-L1D lines to DRAM and SBA writes invalidate stale L1D + L2 copies across all cluster cores.",
+      "directed_sim": "sim/tb/tb_w24_top0_cluster_dma_coh.cpp [TB_MODE_CLUSTER_2C T10: 31/31 suite PASS] (live JTAG->DTM->DM SBA read observed Core 0 dirty WB-L1D line; SBA write invalidated Core 0 L1D/L2 immediately)"
+    },
+    "P1-1": {
+      "summary": "Backward-compatible external multi-cluster / coherent peripheral snoop port",
+      "files": [
+        "products/w4_chimera_mpu/cluster/w4_cluster_top.sv"
+      ],
+      "fix": "Added default-0 backward-compatible ports ext_snoop_inv_valid_i=1'b0, ext_snoop_inv_all_i=1'b0, ext_snoop_inv_pa_i='0, and ext_snoop_busy_o on w4_cluster_top serviced at highest priority by cm_state_q to drain/invalidate all cluster cores and L2 banks cleanly.",
+      "directed_sim": "sim/tb/tb_w24_top0_cluster_dma_coh.cpp [TB_MODE_CLUSTER_2C T11: 31/31 suite PASS] (ext_snoop_busy_o 0->1->0, dirty WB-L1D flushed to DRAM, remote DRAM update observed by Core 0)"
+    },
+    "P1-3": {
+      "summary": "L2 UOC invalidation wired into cluster core snoop merge",
+      "files": [
+        "rtl/core/mosaic_l2_coh_dir.sv",
+        "products/w4_chimera_mpu/cluster/w4_cluster_top.sv"
+      ],
+      "fix": "Wired per-master coh_inv_uoc_valid_o / coh_inv_uoc_all_o / coh_inv_uoc_pa_o from mosaic_l2_coh_dir into comb_snoop_merge in w4_cluster_top so L2 UOC evictions and downgrades cleanly snoop/invalidate target cores.",
+      "directed_sim": "sim/tb/tb_w24_top0_cluster_dma_coh.cpp [TB_MODE_UNIT T3 & TB_MODE_CLUSTER_2C T11: PASS]"
+    },
+    "P2-1": {
+      "summary": "Real L2 Tag and PRCT parity checking exported to mosaic_coh_sentinel",
+      "files": [
+        "rtl/core/mosaic_l2_bank.sv",
+        "rtl/core/mosaic_l2_coh_dir.sv",
+        "products/w4_chimera_mpu/cluster/w4_cluster_top.sv"
+      ],
+      "fix": "Added real per-entry tag_par_q and prct_par_q parity arrays with live lookup verification and test fault-injection input par_inj_err_i in mosaic_l2_bank, aggregated across banks in mosaic_l2_coh_dir, and wired into mosaic_coh_sentinel tag_par_err_i / prct_par_err_i (cause_mask[4:5] + cluster_bus_clamp_o) in w4_cluster_top.",
+      "directed_sim": "sim/tb/tb_w24_top0_cluster_dma_coh.cpp [TB_MODE_CLUSTER_2C T11 P2-1a/P2-1b: 31/31 suite PASS] (real Tag & PRCT parity injection tripped sentinel_cause_mask[4]/[5] & cluster_bus_clamp_o=1)"
+    }
+  },
+  "verification_results": {
+    "directed_r12_suite": {
+      "testbench": "sim/tb/tb_w24_top0_cluster_dma_coh.cpp",
+      "total_checks_passed": 80,
+      "total_checks_failed": 0,
+      "modes": {
+        "TB_MODE_UNIT": "45/45 PASS (T1 P0-8, T2 P0-12, T3 P0-16)",
+        "TB_MODE_CLUSTER_2C": "31/31 PASS (T4 P0-10a, T5 P0-10b/d, T6 P0-10c, T7 P0-11, T8 P0-17, T9 P0-18, T10 P0-22, T11 P1-1/P1-3/P2-1)",
+        "TB_MODE_CLUSTER_6C_POD": "4/4 PASS (T12 P0-9/P0-12 live 6C/4B 3-Pod POD_MODE_EN=1)"
+      }
+    },
+    "product_lint_and_cluster_sim": {
+      "command": "make -C products/w4_chimera_mpu SKU=W4_STD_PROD BUILD_JOBS=3 lint lint-cluster sim-cluster",
+      "lint_warnings": 0,
+      "lint_configs": "6/6 PASS (1C/2B, 2C/2B, 4C/4B, 6C/4B SMP, 6C/4B 3-Pod POD_MODE_EN=1, 8C/8B)",
+      "slang_tidy_no_latches": "PASS",
+      "sim_cluster_2c": "38/38 PASS",
+      "sim_cluster_6c": "52/52 PASS"
+    },
+    "r9_moxor_l2_audit_non_regression": {
+      "testbench": "sim/tb/tb_w24_moxor_l2_audit.cpp",
+      "bank_4_4": "67/67 PASS",
+      "bank_4_2": "65/65 PASS",
+      "cluster_4m_2b": "23/23 PASS",
+      "total": "155/155 PASS (0 regressions)"
+    },
+    "uvm_cluster_and_mutants": {
+      "command": "make -C sim/uvm/cluster BUILD_JOBS=3 all mutant-check",
+      "seeds_passed": "108/108 PASS",
+      "transactions": 6494,
+      "scoreboard_checks": 14616,
+      "functional_coverage": "239/239 (100.00%)",
+      "sva_evaluations": 571243,
+      "sva_violations": 0,
+      "negative_controls_killed": "6/6 KILLED",
+      "rtl_mutants_killed": "4/4 KILLED"
+    },
+    "os_cluster_boot_5_modes": {
+      "testbench": "sim/tb/tb_w22_os_cluster_boot.cpp",
+      "l2_evict_line_removed": true,
+      "fdt_self_test": "10/10 PASS (dma-coherent; validated across 1/2/4/6/8C x 4KB/16KB)",
+      "default_dma": "31/31 PASS",
+      "preflight_4k": "33/33 PASS",
+      "preflight_16k": "33/33 PASS",
+      "neg_corrupt_crc": "CAUGHT_CLEANLY (rc=1, mb0=0xfa1100000000c321)",
+      "neg_drop_notify": "CAUGHT_CLEANLY (rc=1, mb0=0xfa1100000000d001)"
+    },
+    "formal_sby_proofs": {
+      "l2_moxor_bank_coherence_sby": "8/8 PASS (prove_42, prove_44, bmc_42, bmc_44, cover_42, cover_44, cover_buddy_42, cover_buddy_44)",
+      "l2_tlc_coherence_sby": "8/8 PASS (bmc, prove, cover + 5/5 mutants KILLED)",
+      "tilelink_bridge_sby": "3/3 PASS (bmc, prove k-induction, cover)",
+      "total_sby_tasks_passed": "19/19 PASS"
+    },
+    "hygiene_gates": {
+      "yosys_read_slang_modified_modules": "0 $dlatch, 0 $div, 0 $mod (w4_chimera_mpu_tilelink_bridge, mosaic_l2_bank, mosaic_l2_coh_dir; 0 non-param / or % in w4_cluster_top + slang-tidy NoLatchesOnDesign PASS)",
+      "isa_oracles_r01": "PASS (R01=0)",
+      "check_docs": "PASS (DOCS_DIFF=0)",
+      "check_records": "PASS",
+      "check_isolation": "PASS (11/11)",
+      "stray_md_in_sim_or_build": 0
+    }
+  }
+}

@@ -283,7 +283,13 @@ module w4_cluster_top #(
     output logic [NUM_CORES*32-1:0]           core_commit_ctr_flat_o,
     output logic [NUM_CORES*XLEN-1:0]         core_arch_pc_flat_o,
     output logic [63:0]                       mailbox0_o,
-    output logic [63:0]                       mailbox1_o
+    output logic [63:0]                       mailbox1_o,
+
+    // --------------- Wave 24 P1-1: External Multi-Cluster Snoop Port
+    input  logic                              ext_snoop_inv_valid_i    = 1'b0,
+    input  logic                              ext_snoop_inv_all_i      = 1'b0,
+    input  logic [XLEN-1:0]                   ext_snoop_inv_pa_i       = '0,
+    output logic                              ext_snoop_busy_o
 `ifdef MOSAIC_L2_CLUSTER_AUDIT_PORTS
     ,
     input  logic                              l2_mbist_en_i            = 1'b0,
@@ -316,7 +322,11 @@ module w4_cluster_top #(
     output logic [NUM_CORES-1:0]              tlc_rel_ack_fire_obs_o,
     input  logic                              l2_tpl64_wr_valid_i      = 1'b0,
     input  logic [1:0]                        l2_tpl64_wr_idx_i        = 2'd0,
-    input  logic [63:0]                       l2_tpl64_wr_data_i       = 64'd0
+    input  logic [63:0]                       l2_tpl64_wr_data_i       = 64'd0,
+    input  logic [NUM_BANKS*2-1:0]            l2_bank_par_inj_err_i    = '0,
+    output logic [NUM_BANKS-1:0]              l2_bank_tag_par_err_obs_o,
+    output logic [NUM_BANKS-1:0]              l2_bank_prct_par_err_obs_o,
+    output logic                              dr_wdg_timeout_obs_o
 `endif
 );
 
@@ -478,7 +488,7 @@ module w4_cluster_top #(
   logic [XLEN-1:0]      core_dmem_rsp_rdata  [0:NUM_CORES-1];
   logic [NUM_CORES-1:0] core_dmem_rsp_fault;
 
-  // Per-core coherence snoop & Ztso sideband
+  // Per-core coherence snoop, Ztso, Svpbmt & Zicbom sideband
   logic [NUM_CORES-1:0] core_snoop_inv_valid;
   logic [NUM_CORES-1:0] core_snoop_inv_all;
   logic [XLEN-1:0]      core_snoop_inv_pa    [0:NUM_CORES-1];
@@ -486,6 +496,88 @@ module w4_cluster_top #(
   logic [NUM_CORES-1:0] core_coh_wr_valid;
   logic [XLEN-1:0]      core_coh_wr_addr     [0:NUM_CORES-1];
   logic [NUM_CORES-1:0] core_coh_wr_all;
+  logic [1:0]           core_dmem_req_pbmt   [0:NUM_CORES-1];
+  logic [NUM_CORES-1:0] core_coh_cmo_valid;
+  logic [1:0]           core_coh_cmo_op      [0:NUM_CORES-1];
+  logic [XLEN-1:0]      core_coh_cmo_pa      [0:NUM_CORES-1];
+  logic [NUM_CORES-1:0] core_coh_cmo_ready;
+  logic [NUM_PODS_EFF-1:0] pod_fusion_active_w;
+
+  // Forward declarations for Unified Coherence Maintenance, Svpbmt Bypass, VirtIO DMA & SBA
+  logic        l2_cmo_req_valid_c;
+  logic        l2_cmo_req_all_c;
+  logic [1:0]  l2_cmo_req_op_c;
+  logic [PA_W-1:0] l2_cmo_req_pa_c;
+  logic        l2_cmo_req_ready_w;
+
+  // Internal VirtIO-MMIO <-> Coherent DMA wrapper wires
+  logic        vdev_dma_req_valid_w;
+  logic        vdev_dma_req_ready_c;
+  logic        vdev_dma_req_we_w;
+  logic [63:0] vdev_dma_req_addr_w;
+  logic [7:0]  vdev_dma_req_wstrb_w;
+  logic [63:0] vdev_dma_req_wdata_w;
+  logic        vdev_dma_rsp_valid_c;
+  logic        vdev_dma_rsp_ready_w;
+  logic [63:0] vdev_dma_rsp_rdata_c;
+  logic        vdev_dma_rsp_err_c;
+  logic        vdev_desc_valid_w;
+  logic        vdev_desc_ready_c;
+  logic        vdev_desc_queue_w;
+  logic [15:0] vdev_desc_id_w;
+  logic [63:0] vdev_desc_addr_w;
+  logic [31:0] vdev_desc_len_w;
+  logic [15:0] vdev_desc_flags_w;
+  logic [15:0] vdev_desc_next_w;
+  logic        vdev_used_valid_c;
+  logic        vdev_used_ready_w;
+  logic        vdev_used_queue_c;
+  logic [15:0] vdev_used_id_c;
+  logic [31:0] vdev_used_len_c;
+
+  // Forward declarations for Debug SBA RAM coherent requests (driven in Section 10)
+  logic        sba_req_valid_w;
+  logic        sba_req_ready_c;
+  logic        sba_req_we_w;
+  logic [63:0] sba_req_addr_w;
+  logic [2:0]  sba_req_size_w;
+  logic [7:0]  sba_req_wstrb_w;
+  logic [63:0] sba_req_wdata_w;
+  logic        sba_rsp_valid_c;
+  logic        sba_rsp_ready_w;
+  logic [63:0] sba_rsp_rdata_c;
+  logic        sba_rsp_err_c;
+  logic        mm_sba_ret_c;
+
+  // Forward declarations for L2 UOC invalidation sideband (Section 8 -> Section 7)
+  logic        l2_uoc_v_w;
+  logic        l2_uoc_all_w;
+  logic [PA_W-1:0] l2_uoc_pa_w;
+
+  // Coherent SBA <-> Section 12 AXI4 handshake wires
+  logic        cm_sba_axi_rd_req_c;
+  logic        cm_sba_axi_wr_req_c;
+  logic        cm_sba_axi_ack_c;
+  logic [63:0] cm_sba_axi_addr_c;
+  logic [7:0]  cm_sba_axi_wstrb_c;
+  logic [63:0] cm_sba_axi_wdata_c;
+  logic        cm_sba_axi_rsp_v_c;
+  logic [63:0] cm_sba_axi_rsp_rdata_c;
+  logic        cm_sba_axi_rsp_err_c;
+  logic        cm_sba_axi_rsp_clr_c;
+
+  // Svpbmt NC/IO Bypass <-> Section 12 AXI4 handshake wires
+  logic        nc_axi_rd_req_c;
+  logic        nc_axi_wr_req_c;
+  logic        nc_axi_ack_c;
+  logic [63:0] nc_axi_addr_c;
+  logic [7:0]  nc_axi_wstrb_c;
+  logic [63:0] nc_axi_wdata_c;
+  logic [3:0]  nc_axi_cache_c;
+  logic        nc_axi_rsp_v_c;
+  logic [63:0] nc_axi_rsp_rdata_c;
+  logic        nc_axi_rsp_err_c;
+  logic        nc_axi_rsp_clr_c;
 
   // Per-core status & retire taps for XVer/TMR/RAS
   logic [NUM_CORES-1:0] core_wfi_halt_w;
@@ -599,6 +691,7 @@ module w4_cluster_top #(
   // =========================================================================
   if (!POD_EN_EFF) begin : g_smp_cores
     assign pod_any_bus_clamp_c = 1'b0;
+    assign pod_fusion_active_w = {NUM_PODS_EFF{1'b0}};
 
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_pod_reqs;
@@ -760,7 +853,12 @@ module w4_cluster_top #(
           .rvfi_csr_addr_o     (c_rvfi_csr_addr_w),
           .rvfi_csr_wdata_o    (c_rvfi_csr_wdata_w),
           .pg16k_en_i          (pg16k_en_i),
-          .chimera_inj_ready_o (c_chimera_rdy_w)
+          .chimera_inj_ready_o (c_chimera_rdy_w),
+          .dmem_req_pbmt_o     (core_dmem_req_pbmt[c]),
+          .coh_cmo_valid_o     (core_coh_cmo_valid[c]),
+          .coh_cmo_op_o        (core_coh_cmo_op[c]),
+          .coh_cmo_pa_o        (core_coh_cmo_pa[c]),
+          .coh_cmo_ready_i     (core_coh_cmo_ready[c])
       );
       /* verilator lint_on PINCONNECTEMPTY */
 
@@ -809,6 +907,7 @@ module w4_cluster_top #(
       logic [31:0] p_coh_d_w, p_coh_s_w, p_coh_w_w, p_coh_e_w, p_coh_u_w;
       logic        p_c0_busy_w, p_c0_trap_w, p_c1_busy_w, p_c1_trap_w;
       logic [31:0] p_c0_rob_w, p_c1_rob_w;
+      logic [3:0]  p_c0_coh_wr_bytes_w, p_c1_coh_wr_bytes_w;
       /* verilator lint_on UNUSEDSIGNAL */
 
       assign pod_rst_ni_w  = dft_rst_bypass_i ? rst_ni
@@ -881,6 +980,7 @@ module w4_cluster_top #(
           .c0_ext_write_valid_i   (core_snoop_inv_valid[C0]),
           .c0_ext_write_addr_i    (core_snoop_inv_pa[C0]),
           .c0_ext_write_bytes_i   (4'd8),
+          .c0_snoop_inv_all_i     (core_snoop_inv_all[C0]),
 
           .c1_imem_req_valid_o    (core_imem_req_valid[C1]),
           .c1_imem_req_ready_i    (core_imem_req_ready[C1]),
@@ -914,6 +1014,7 @@ module w4_cluster_top #(
           .c1_ext_write_valid_i   (core_snoop_inv_valid[C1]),
           .c1_ext_write_addr_i    (core_snoop_inv_pa[C1]),
           .c1_ext_write_bytes_i   (4'd8),
+          .c1_snoop_inv_all_i     (core_snoop_inv_all[C1]),
 
           .sh_dmem_req_valid_o    (),
           .sh_dmem_req_we_o       (),
@@ -980,20 +1081,31 @@ module w4_cluster_top #(
           .c1_wfi_halt_o          (core_wfi_halt_w[C1]),
           .c1_rob_occupied_o      (p_c1_rob_w),
           .c1_ev_valid_o          (p_c1_ev_v_w),
-          .c1_ev_pc_o             (p_c1_ev_pc_w)
+          .c1_ev_pc_o             (p_c1_ev_pc_w),
+
+          // Wave 24 P0-9: Wire real per-core coherence exports (closes all 10 PINMISSING warnings!)
+          .c0_coh_wr_valid_o      (core_coh_wr_valid[C0]),
+          .c0_coh_wr_addr_o       (core_coh_wr_addr[C0]),
+          .c0_coh_wr_bytes_o      (p_c0_coh_wr_bytes_w),
+          .c0_coh_wr_all_o        (core_coh_wr_all[C0]),
+          .c0_coh_snoop_busy_o    (core_ztso_snoop_busy[C0]),
+          .c1_coh_wr_valid_o      (core_coh_wr_valid[C1]),
+          .c1_coh_wr_addr_o       (core_coh_wr_addr[C1]),
+          .c1_coh_wr_bytes_o      (p_c1_coh_wr_bytes_w),
+          .c1_coh_wr_all_o        (core_coh_wr_all[C1]),
+          .c1_coh_snoop_busy_o    (core_ztso_snoop_busy[C1])
       );
       /* verilator lint_on PINCONNECTEMPTY */
 
-      assign core_ztso_snoop_busy[C0] = 1'b0;
-      assign core_ztso_snoop_busy[C1] = 1'b0;
-      assign core_coh_wr_valid[C0]    = core_dmem_req_valid[C0] && core_dmem_req_ready[C0] &&
-                                        (core_dmem_req_we[C0] || core_dmem_req_amo[C0]);
-      assign core_coh_wr_addr[C0]     = core_dmem_req_addr[C0];
-      assign core_coh_wr_all[C0]      = 1'b0;
-      assign core_coh_wr_valid[C1]    = core_dmem_req_valid[C1] && core_dmem_req_ready[C1] &&
-                                        (core_dmem_req_we[C1] || core_dmem_req_amo[C1]);
-      assign core_coh_wr_addr[C1]     = core_dmem_req_addr[C1];
-      assign core_coh_wr_all[C1]      = 1'b0;
+      assign pod_fusion_active_w[p]   = p_fus_act_w;
+      assign core_dmem_req_pbmt[C0]   = 2'd0;
+      assign core_dmem_req_pbmt[C1]   = 2'd0;
+      assign core_coh_cmo_valid[C0]   = 1'b0;
+      assign core_coh_cmo_valid[C1]   = 1'b0;
+      assign core_coh_cmo_op[C0]      = 2'd0;
+      assign core_coh_cmo_op[C1]      = 2'd0;
+      assign core_coh_cmo_pa[C0]      = {XLEN{1'b0}};
+      assign core_coh_cmo_pa[C1]      = {XLEN{1'b0}};
 
       assign core_ret_valid_w[C0]     = p_c0_ev_v_w[0];
       assign core_ret_we_w[C0]        = core_dmem_req_valid[C0] && core_dmem_req_we[C0];
@@ -1016,7 +1128,7 @@ module w4_cluster_top #(
 
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_pod_ctl;
-    assign unused_pod_ctl = (|fab_sched_mode_i) ^ ztso_force_en_i ^ (|core_snoop_inv_all);
+    assign unused_pod_ctl = (|fab_sched_mode_i) ^ ztso_force_en_i ^ (|core_coh_cmo_ready);
     /* verilator lint_on UNUSEDSIGNAL */
   end
 
@@ -1046,7 +1158,7 @@ module w4_cluster_top #(
   //     any conflicting dirty owner core cleanly into `mosaic_l2_coh_dir`
   //     (while L2 is completely free -> ZERO TL-C channel deadlock!).
   // =========================================================================
-  localparam int unsigned DIRTY_CAM_N = 8;
+  localparam int unsigned DIRTY_CAM_N = 16;
   localparam int unsigned LINE_W      = PA_W - 6;
 
   logic [DIRTY_CAM_N-1:0] dirty_v_q     [0:NUM_CORES-1];
@@ -1072,34 +1184,121 @@ module w4_cluster_top #(
   logic                   dr_all_q;
   logic [NUM_CORES-1:0]   dr_rr_ptr_q;
   logic [10:0]            dr_wdg_q;
+  logic                   dr_redirtied_q;   // Wave 24 P0-10(d): track re-dirty during DR_WAIT
+  logic                   dr_wdg_timeout_q; // Wave 24 P0-10(c): sticky safety status (NEVER drops dirty!)
+  logic [NUM_CORES-1:0]   core_snoop_busy_q; // Registered snoop-busy copy (breaks ztso_snoop comb loop)
 
-  // Cluster 2-beat AMO serialization lock + 1-hot fair admission arbiter
+  // Wave 24 P0-11: Cluster 2-Beat / 4-Beat (128b Zacas amocas.q) AMO Atomicity Lock
   logic                   amo_lock_q;
   logic [CORE_W-1:0]      amo_owner_q;
   logic [LINE_W-1:0]      amo_line_q;
-  logic                   amo_rd_done_q;
-  logic                   amo_wr_sent_q;
-  logic [5:0]             amo_idle_cnt_q;
+  logic [XLEN-1:0]        amo_addr_lo_q;
+  logic [3:0]             amo_op_q;
+  logic                   amo_is_quad_q;
+  logic                   amo_rd_inflight_q;
+  logic                   amo_wr_inflight_q;
+  logic                   amo_wr_lo_done_q;
+  logic [12:0]            amo_idle_cnt_q;
   logic [NUM_CORES-1:0]   amo_rr_ptr_q;
   logic [NUM_CORES-1:0]   amo_req_vec_c;
   logic [NUM_CORES-1:0]   amo_pick_oh_c;
 
+  // Wave 24 P0-17/18/22 & P1-1: Unified Cluster Coherence Maintenance FSM
+  // Handles Zicbom CMO, External Multi-Cluster Snoop, Coherent VirtIO DMA, & Coherent SBA
+  typedef enum logic [3:0] {
+    CM_IDLE        = 4'd0,
+    CM_SNOOP_PULSE = 4'd1,
+    CM_SNOOP_SET   = 4'd2,
+    CM_SNOOP_WAIT  = 4'd3,
+    CM_L2_CMO      = 4'd4,
+    CM_VDMA_REQ    = 4'd5,
+    CM_VDMA_WAIT   = 4'd6,
+    CM_VDESC_FWD   = 4'd7,
+    CM_VUSED_FWD   = 4'd8,
+    CM_SBA_AXI_REQ = 4'd9,
+    CM_SBA_AXI_WT  = 4'd10,
+    CM_POST_L2     = 4'd11
+  } coh_maint_state_e;
+
+  typedef enum logic [2:0] {
+    CM_SRC_NONE  = 3'd0,
+    CM_SRC_EXT   = 3'd1,
+    CM_SRC_CMO   = 3'd2,
+    CM_SRC_VDMA  = 3'd3,
+    CM_SRC_VDESC = 3'd4,
+    CM_SRC_VUSED = 3'd5,
+    CM_SRC_SBA   = 3'd6
+  } coh_maint_src_e;
+
+  coh_maint_state_e       cm_state_q;
+  coh_maint_src_e         cm_src_q;
+  logic [CORE_W-1:0]      cm_core_q;
+  logic [NUM_CORES-1:0]   cm_snoop_mask_q;
+  logic [NUM_CORES-1:0]   cm_redirtied_q;
+  logic                   cm_all_q;
+  logic                   cm_we_q;
+  logic [1:0]             cm_l2_op_q;
+  logic [XLEN-1:0]        cm_pa_q;
+  logic [7:0]             cm_wstrb_q;
+  logic [63:0]            cm_wdata_q;
+  logic [NUM_CORES-1:0]   cm_cmo_rr_ptr_q;
+  logic [NUM_CORES-1:0]   core_coh_cmo_ready_q;
+  logic                   ext_snoop_pend_q;
+  logic                   ext_snoop_all_q;
+  logic [XLEN-1:0]        ext_snoop_pa_q;
+  logic                   vdev_dma_rsp_v_q;
+  logic [63:0]            vdev_dma_rsp_rdata_q;
+  logic                   vdev_dma_rsp_err_q;
+  logic                   sba_ram_rsp_v_q;
+  logic [63:0]            sba_ram_rsp_rdata_q;
+  logic                   sba_ram_rsp_err_q;
+  logic                   sba_ram_req_ready_c;
+
+  // Wave 24 P0-18: Independent Svpbmt NC/IO Direct AXI4 Bypass FSM (zero L2 allocation!)
+  typedef enum logic [2:0] {
+    NC_IDLE     = 3'd0,
+    NC_L2_CMO   = 3'd1,
+    NC_AXI_REQ  = 3'd2,
+    NC_AXI_WAIT = 3'd3,
+    NC_RET      = 3'd4
+  } nc_state_e;
+
+  nc_state_e              nc_state_q;
+  logic [CORE_W-1:0]      nc_core_q;
+  logic                   nc_we_q;
+  logic [1:0]             nc_pbmt_q;
+  logic [XLEN-1:0]        nc_addr_q;
+  logic [7:0]             nc_wstrb_q;
+  logic [63:0]            nc_wdata_q;
+  logic [63:0]            nc_rdata_q;
+  logic                   nc_err_q;
+  logic [NUM_CORES-1:0]   nc_rr_ptr_q;
+
   // Per-core DMEM route & RAM write-completion tracking
-  logic [NUM_CORES-1:0]   core_dmem_route_mmio_q;
+  localparam logic [1:0] ROUTE_L2   = 2'd0;
+  localparam logic [1:0] ROUTE_MMIO = 2'd1;
+  localparam logic [1:0] ROUTE_NC   = 2'd2;
+
+  logic [1:0]             core_dmem_route_q [0:NUM_CORES-1];
   logic [NUM_CORES-1:0]   core_dmem_inflight_q;
   logic [NUM_CORES-1:0]   core_dmem_clamp_rsp_q;
   logic [NUM_CORES-1:0]   core_dmem_wr_inflight_q;
   logic [XLEN-1:0]        core_dmem_wr_addr_q [0:NUM_CORES-1];
 
-  // Per-core split between coherent RAM (TileLink bridge -> MoXOR-L2) & MMIO
+  // Per-core split between coherent RAM (TileLink -> L2), MMIO, & Svpbmt NC/IO Bypass
   logic [NUM_CORES-1:0]   dmem_is_mmio_c;
+  logic [NUM_CORES-1:0]   dmem_is_nc_c;
   logic [NUM_CORES-1:0]   dmem_bus_blocked_c;
   logic [NUM_CORES-1:0]   dmem_dirty_conflict_c;
   logic [CORE_W-1:0]      dmem_dirty_owner_c  [0:NUM_CORES-1];
   logic [NUM_CORES-1:0]   dmem_dirty_is_all_c;
+  logic [NUM_CORES-1:0]   imem_dirty_conflict_c;
+  logic [CORE_W-1:0]      imem_dirty_owner_c  [0:NUM_CORES-1];
+  logic [NUM_CORES-1:0]   imem_dirty_is_all_c;
+  logic [NUM_CORES-1:0]   any_dirty_conflict_c;
   logic [NUM_CORES-1:0]   dmem_amo_blocked_c;
 
-  // Bridge & MMIO per-core handshake signals
+  // Bridge, MMIO, and Svpbmt NC/IO Bypass per-core handshake signals
   logic [NUM_CORES-1:0]   br_dmem_req_valid_c;
   logic [NUM_CORES-1:0]   br_dmem_req_ready_w;
   logic [NUM_CORES-1:0]   br_dmem_rsp_valid_w;
@@ -1114,22 +1313,54 @@ module w4_cluster_top #(
   logic [XLEN-1:0]        mmio_core_rsp_rdata_w [0:NUM_CORES-1];
   logic [NUM_CORES-1:0]   mmio_core_rsp_fault_w;
 
-  // Detect dirty conflicts & AMO serialization blocks per core
+  logic [NUM_CORES-1:0]   nc_core_req_valid_c;
+  logic [NUM_CORES-1:0]   nc_core_req_ready_w;
+  logic [NUM_CORES-1:0]   nc_core_rsp_valid_w;
+  logic [NUM_CORES-1:0]   nc_core_rsp_ready_c;
+  logic [XLEN-1:0]        nc_core_rsp_rdata_w [0:NUM_CORES-1];
+  logic [NUM_CORES-1:0]   nc_core_rsp_fault_w;
+
+  logic [NUM_CORES-1:0]   ram_dmem_req_fire_c;
+  logic [NUM_CORES-1:0]   ram_dmem_rsp_fire_c;
+  assign ram_dmem_req_fire_c = (br_dmem_req_valid_c & br_dmem_req_ready_w) |
+                               (nc_core_req_valid_c & nc_core_req_ready_w);
+  assign ram_dmem_rsp_fire_c = (br_dmem_rsp_valid_w & br_dmem_rsp_ready_c) |
+                               (nc_core_rsp_valid_w & nc_core_rsp_ready_c);
+
+  // Detect DMEM + IMEM dirty conflicts & AMO serialization blocks per core
+  // Wave 24 P0-9: Enabled for BOTH SMP AND POD_MODE_EN=1!
+  // Wave 24 P0-10(a): Includes IMEM dirty conflicts for cross-core fence.i/execve!
+  // Wave 24 P0-10(b): Exempts dr_target_q / cm_snoop_mask_q ONLY on WB beats!
   always_comb begin : comb_coh_conflict
     for (int unsigned c = 0; c < NUM_CORES; c = c + 1) begin
       logic [LINE_W-1:0] req_line;
+      logic [LINE_W-1:0] ireq_line;
       logic              hit_owner;
       logic [CORE_W-1:0] owner_id;
       logic              owner_all;
+      logic              ihit_owner;
+      logic [CORE_W-1:0] iowner_id;
+      logic              iowner_all;
+      logic              wb_drain_exempt;
 
       dmem_is_mmio_c[c] = !pa_is_ram(core_dmem_req_addr[c]);
+      dmem_is_nc_c[c]   = !dmem_is_mmio_c[c] && (core_dmem_req_pbmt[c] != 2'd0);
       req_line          = core_dmem_req_addr[c][PA_W-1:6];
+      ireq_line         = core_imem_req_addr[c][PA_W-1:6];
       hit_owner         = 1'b0;
       owner_id          = {CORE_W{1'b0}};
       owner_all         = 1'b0;
+      ihit_owner        = 1'b0;
+      iowner_id         = {CORE_W{1'b0}};
+      iowner_all        = 1'b0;
 
-      if (cache_en_i && !POD_EN_EFF && core_dmem_req_valid[c] && !dmem_is_mmio_c[c] &&
-          !(dr_state_q != DR_IDLE && (dr_target_q == CORE_W'(c)))) begin
+      // P0-10(b): Exempt draining core ONLY on non-AMO WB beats while snoop-busy!
+      wb_drain_exempt = core_dmem_req_we[c] && !core_dmem_req_amo[c] &&
+                        core_snoop_busy_q[c] &&
+                        (((dr_state_q != DR_IDLE) && (dr_target_q == CORE_W'(c))) ||
+                         ((cm_state_q != CM_IDLE) && cm_snoop_mask_q[c]));
+
+      if (cache_en_i && core_dmem_req_valid[c] && !dmem_is_mmio_c[c] && !wb_drain_exempt) begin
         for (int unsigned o = 0; o < NUM_CORES; o = o + 1) begin
           if ((o != c) && !hit_owner) begin
             if (dirty_all_q[o]) begin
@@ -1149,9 +1380,35 @@ module w4_cluster_top #(
         end
       end
 
+      // P0-10(a): IMEM dirty conflict check (fixes cross-core fence.i / execve stale fetch)
+      if (cache_en_i && core_imem_req_valid[c] && !dbg_halted_q[c] &&
+          pa_is_ram(core_imem_req_addr[c])) begin
+        for (int unsigned o = 0; o < NUM_CORES; o = o + 1) begin
+          if ((o != c) && !ihit_owner) begin
+            if (dirty_all_q[o]) begin
+              ihit_owner = 1'b1;
+              iowner_id  = CORE_W'(o);
+              iowner_all = 1'b1;
+            end else begin
+              for (int unsigned k = 0; k < DIRTY_CAM_N; k = k + 1) begin
+                if (dirty_v_q[o][k] && (dirty_line_q[o][k] == ireq_line) && !ihit_owner) begin
+                  ihit_owner = 1'b1;
+                  iowner_id  = CORE_W'(o);
+                  iowner_all = 1'b0;
+                end
+              end
+            end
+          end
+        end
+      end
+
       dmem_dirty_conflict_c[c] = hit_owner;
       dmem_dirty_owner_c[c]    = owner_id;
       dmem_dirty_is_all_c[c]   = owner_all;
+      imem_dirty_conflict_c[c] = ihit_owner;
+      imem_dirty_owner_c[c]    = iowner_id;
+      imem_dirty_is_all_c[c]   = iowner_all;
+      any_dirty_conflict_c[c]  = hit_owner || ihit_owner;
 
       // Safety clamp / dynamic core fence blocks writes & external requests
       dmem_bus_blocked_c[c] = (!xver_core_bus_en_w[c] && core_dmem_req_we[c]) ||
@@ -1169,20 +1426,167 @@ module w4_cluster_top #(
 
     for (int unsigned c = 0; c < NUM_CORES; c = c + 1) begin
       logic [LINE_W-1:0] req_line_a;
-      req_line_a = core_dmem_req_addr[c][PA_W-1:6];
+      logic              wb_drain_exempt_a;
+      req_line_a        = core_dmem_req_addr[c][PA_W-1:6];
+      wb_drain_exempt_a = core_dmem_req_we[c] && !core_dmem_req_amo[c] &&
+                          core_snoop_busy_q[c] &&
+                          (((dr_state_q != DR_IDLE) && (dr_target_q == CORE_W'(c))) ||
+                           ((cm_state_q != CM_IDLE) && cm_snoop_mask_q[c]));
       dmem_amo_blocked_c[c] =
           (amo_lock_q && (amo_owner_q != CORE_W'(c)) &&
            core_dmem_req_valid[c] && !dmem_is_mmio_c[c] &&
            (core_dmem_req_amo[c] || (req_line_a == amo_line_q)) &&
-           !(dr_state_q != DR_IDLE && (dr_target_q == CORE_W'(c)))) ||
+           !wb_drain_exempt_a) ||
           (!amo_lock_q && amo_req_vec_c[c] && !amo_pick_oh_c[c]);
     end
   end
 
   logic [NUM_CORES-1:0] dr_pick_oh_c;
   logic [CORE_W-1:0]    dr_pick_cid_c;
-  assign dr_pick_oh_c  = rr_pick_core_oh(dmem_dirty_conflict_c, dr_rr_ptr_q);
+  assign dr_pick_oh_c  = rr_pick_core_oh(any_dirty_conflict_c, dr_rr_ptr_q);
   assign dr_pick_cid_c = core_oh_to_idx(dr_pick_oh_c);
+
+  // Proactive high-watermark dirty drain vector (prevents dirty_all_q false-positive saturation)
+  logic [NUM_CORES-1:0] dirty_hwm_vec_c;
+  logic [NUM_CORES-1:0] dirty_hwm_pick_oh_c;
+  logic [CORE_W-1:0]    dirty_hwm_pick_cid_c;
+  always_comb begin : comb_dirty_hwm
+    for (int unsigned c = 0; c < NUM_CORES; c = c + 1) begin
+      logic [4:0] cnt_v;
+      cnt_v = 5'd0;
+      for (int unsigned k = 0; k < DIRTY_CAM_N; k = k + 1) begin
+        cnt_v = cnt_v + {4'd0, dirty_v_q[c][k]};
+      end
+      dirty_hwm_vec_c[c] = cache_en_i && !dbg_halted_q[c] &&
+                           (dirty_all_q[c] || (cnt_v >= 5'd12));
+    end
+  end
+  assign dirty_hwm_pick_oh_c  = rr_pick_core_oh(dirty_hwm_vec_c, dr_rr_ptr_q);
+  assign dirty_hwm_pick_cid_c = core_oh_to_idx(dirty_hwm_pick_oh_c);
+
+  logic [NUM_CORES-1:0] cm_cmo_pick_oh_c;
+  logic [CORE_W-1:0]    cm_cmo_pick_cid_c;
+  assign cm_cmo_pick_oh_c  = rr_pick_core_oh(core_coh_cmo_valid & ~core_coh_cmo_ready_q, cm_cmo_rr_ptr_q);
+  assign cm_cmo_pick_cid_c = core_oh_to_idx(cm_cmo_pick_oh_c);
+
+  logic [NUM_CORES-1:0] nc_pick_oh_c;
+  logic [CORE_W-1:0]    nc_pick_cid_c;
+  assign nc_pick_oh_c  = rr_pick_core_oh(nc_core_req_valid_c, nc_rr_ptr_q);
+  assign nc_pick_cid_c = core_oh_to_idx(nc_pick_oh_c);
+
+  // Maintenance FSM helper signals
+  logic [NUM_CORES-1:0] cm_snoop_retire_c;
+  logic cm_snoop_done_c;
+  logic cm_can_start_c;
+  logic cm_want_ext_c;
+  logic cm_want_cmo_c;
+  logic cm_want_vdma_c;
+  logic cm_want_vdesc_c;
+  logic cm_want_vused_c;
+  logic cm_want_sba_c;
+
+  assign cm_can_start_c  = (cm_state_q == CM_IDLE) && (dr_state_q == DR_IDLE);
+  assign cm_want_ext_c   = ext_snoop_pend_q;
+  assign cm_want_cmo_c   = |(core_coh_cmo_valid & ~core_coh_cmo_ready_q);
+  assign cm_want_vdma_c  = vdev_dma_req_valid_w && !vdev_dma_rsp_v_q;
+  assign cm_want_vdesc_c = vdev_desc_valid_w;
+  assign cm_want_vused_c = virtio_used_valid_i && vdev_used_ready_w;
+  assign cm_want_sba_c   = sba_req_valid_w && pa_is_ram(sba_req_addr_w) &&
+                           !sba_ram_rsp_v_q && (!sba_req_we_w || !cluster_bus_clamp_c);
+
+  always_comb begin : comb_cm_snoop_done
+    cm_snoop_retire_c = {NUM_CORES{1'b0}};
+    for (int unsigned c = 0; c < NUM_CORES; c = c + 1) begin
+      if (cm_snoop_mask_q[c] && !core_ztso_snoop_busy[c] && !core_dmem_inflight_q[c]) begin
+        cm_snoop_retire_c[c] = 1'b1;
+      end
+    end
+    cm_snoop_done_c = ((cm_snoop_mask_q & ~cm_snoop_retire_c) == {NUM_CORES{1'b0}});
+  end
+
+  assign core_coh_cmo_ready = core_coh_cmo_ready_q;
+  assign ext_snoop_busy_o   = ext_snoop_pend_q ||
+                              ((cm_state_q != CM_IDLE) && (cm_src_q == CM_SRC_EXT));
+
+  // L2 CMO port arbitration between Svpbmt NC/IO bypass (higher priority -> zero deadlock!)
+  // and Unified Coherence Maintenance FSM
+  logic nc_l2_cmo_v_c;
+  logic cm_l2_cmo_v_c;
+  assign nc_l2_cmo_v_c = (nc_state_q == NC_L2_CMO);
+  assign cm_l2_cmo_v_c = (cm_state_q == CM_L2_CMO) || (cm_state_q == CM_POST_L2);
+
+  assign l2_cmo_req_valid_c = nc_l2_cmo_v_c || cm_l2_cmo_v_c;
+  assign l2_cmo_req_all_c   = nc_l2_cmo_v_c ? 1'b0 :
+                              ((cm_state_q == CM_POST_L2) ? 1'b0 : cm_all_q);
+  assign l2_cmo_req_op_c    = nc_l2_cmo_v_c ? 2'd3 :
+                              ((cm_state_q == CM_POST_L2) ? 2'd1 : cm_l2_op_q);
+  assign l2_cmo_req_pa_c    = nc_l2_cmo_v_c ? nc_addr_q[PA_W-1:0] : cm_pa_q[PA_W-1:0];
+
+  // VirtIO Coherent DMA wrapper external + device handshakes
+  assign vdev_dma_req_ready_c   = cm_can_start_c && !cm_want_ext_c && !cm_want_cmo_c &&
+                                  cm_want_vdma_c;
+  assign vdev_dma_rsp_valid_c   = vdev_dma_rsp_v_q;
+  assign vdev_dma_rsp_rdata_c   = vdev_dma_rsp_rdata_q;
+  assign vdev_dma_rsp_err_c     = vdev_dma_rsp_err_q;
+
+  assign virtio_dma_req_valid_o = (cm_state_q == CM_VDMA_REQ);
+  assign virtio_dma_req_we_o    = cm_we_q;
+  assign virtio_dma_req_addr_o  = cm_pa_q;
+  assign virtio_dma_req_wstrb_o = cm_wstrb_q;
+  assign virtio_dma_req_wdata_o = cm_wdata_q;
+  assign virtio_dma_rsp_ready_o = (cm_state_q == CM_VDMA_WAIT);
+
+  assign virtio_desc_valid_o    = (cm_state_q == CM_VDESC_FWD) && vdev_desc_valid_w;
+  assign vdev_desc_ready_c      = (cm_state_q == CM_VDESC_FWD) && virtio_desc_ready_i;
+  assign virtio_desc_queue_o    = vdev_desc_queue_w;
+  assign virtio_desc_id_o       = vdev_desc_id_w;
+  assign virtio_desc_addr_o     = vdev_desc_addr_w;
+  assign virtio_desc_len_o      = vdev_desc_len_w;
+  assign virtio_desc_flags_o    = vdev_desc_flags_w;
+  assign virtio_desc_next_o     = vdev_desc_next_w;
+
+  assign vdev_used_valid_c      = (cm_state_q == CM_VUSED_FWD) && virtio_used_valid_i;
+  assign virtio_used_ready_o    = (cm_state_q == CM_VUSED_FWD) && vdev_used_ready_w;
+  assign vdev_used_queue_c      = virtio_used_queue_i;
+  assign vdev_used_id_c         = virtio_used_id_i;
+  assign vdev_used_len_c        = virtio_used_len_i;
+
+  // Coherent SBA RAM request ready & AXI4 handshakes
+  assign sba_ram_req_ready_c = cm_can_start_c && !cm_want_ext_c && !cm_want_cmo_c &&
+                               !cm_want_vdma_c && !cm_want_vdesc_c && !cm_want_vused_c &&
+                               cm_want_sba_c;
+  assign cm_sba_axi_rd_req_c = (cm_state_q == CM_SBA_AXI_REQ) && !cm_we_q;
+  assign cm_sba_axi_wr_req_c = (cm_state_q == CM_SBA_AXI_REQ) &&  cm_we_q && !cluster_bus_clamp_c;
+  assign cm_sba_axi_addr_c   = {cm_pa_q[XLEN-1:3], 3'b000};
+  assign cm_sba_axi_wstrb_c  = cm_wstrb_q;
+  assign cm_sba_axi_wdata_c  = cm_wdata_q;
+  assign cm_sba_axi_rsp_clr_c = (cm_state_q == CM_SBA_AXI_WT) && cm_sba_axi_rsp_v_c;
+
+  // Svpbmt NC/IO bypass per-core ready/response & AXI4 handshakes
+  always_comb begin : comb_nc_core_io
+    nc_core_req_ready_w = {NUM_CORES{1'b0}};
+    nc_core_rsp_valid_w = {NUM_CORES{1'b0}};
+    nc_core_rsp_fault_w = {NUM_CORES{1'b0}};
+    for (int unsigned c = 0; c < NUM_CORES; c = c + 1) begin
+      nc_core_rsp_rdata_w[c] = 64'd0;
+    end
+    if ((nc_state_q == NC_IDLE) && (|nc_core_req_valid_c)) begin
+      nc_core_req_ready_w = nc_pick_oh_c;
+    end
+    if (nc_state_q == NC_RET) begin
+      nc_core_rsp_valid_w[nc_core_q] = 1'b1;
+      nc_core_rsp_rdata_w[nc_core_q] = nc_rdata_q;
+      nc_core_rsp_fault_w[nc_core_q] = nc_err_q;
+    end
+  end
+
+  assign nc_axi_rd_req_c  = (nc_state_q == NC_AXI_REQ) && !nc_we_q;
+  assign nc_axi_wr_req_c  = (nc_state_q == NC_AXI_REQ) &&  nc_we_q && !cluster_bus_clamp_c;
+  assign nc_axi_addr_c    = {nc_addr_q[XLEN-1:3], 3'b000};
+  assign nc_axi_wstrb_c   = nc_wstrb_q;
+  assign nc_axi_wdata_c   = nc_wdata_q;
+  assign nc_axi_cache_c   = (nc_pbmt_q == 2'd1) ? 4'b0010 : 4'b0000;
+  assign nc_axi_rsp_clr_c = (nc_state_q == NC_AXI_WAIT) && nc_axi_rsp_v_c;
 
   always_ff @(posedge clk_i) begin : ff_coh_coord
     if (sys_rst_sync_c) begin
@@ -1193,22 +1597,61 @@ module w4_cluster_top #(
           dirty_line_q[c][k] <= {LINE_W{1'b0}};
         end
       end
-      dirty_all_q      <= {NUM_CORES{1'b0}};
-      peer_snoop_v_q   <= {NUM_CORES{1'b0}};
-      peer_snoop_all_q <= {NUM_CORES{1'b0}};
-      dr_state_q       <= DR_IDLE;
-      dr_target_q      <= {CORE_W{1'b0}};
-      dr_line_q        <= {LINE_W{1'b0}};
-      dr_all_q         <= 1'b0;
-      dr_rr_ptr_q      <= {{(NUM_CORES-1){1'b0}}, 1'b1};
-      dr_wdg_q         <= 11'd0;
-      amo_lock_q       <= 1'b0;
-      amo_owner_q      <= {CORE_W{1'b0}};
-      amo_line_q       <= {LINE_W{1'b0}};
-      amo_rd_done_q    <= 1'b0;
-      amo_wr_sent_q    <= 1'b0;
-      amo_idle_cnt_q   <= 6'd0;
-      amo_rr_ptr_q     <= {{(NUM_CORES-1){1'b0}}, 1'b1};
+      dirty_all_q          <= {NUM_CORES{1'b0}};
+      peer_snoop_v_q       <= {NUM_CORES{1'b0}};
+      peer_snoop_all_q     <= {NUM_CORES{1'b0}};
+      dr_state_q           <= DR_IDLE;
+      dr_target_q          <= {CORE_W{1'b0}};
+      dr_line_q            <= {LINE_W{1'b0}};
+      dr_all_q             <= 1'b0;
+      dr_rr_ptr_q          <= {{(NUM_CORES-1){1'b0}}, 1'b1};
+      dr_wdg_q             <= 11'd0;
+      dr_redirtied_q       <= 1'b0;
+      dr_wdg_timeout_q     <= 1'b0;
+      core_snoop_busy_q    <= {NUM_CORES{1'b0}};
+      amo_lock_q           <= 1'b0;
+      amo_owner_q          <= {CORE_W{1'b0}};
+      amo_line_q           <= {LINE_W{1'b0}};
+      amo_addr_lo_q        <= {XLEN{1'b0}};
+      amo_op_q             <= 4'd0;
+      amo_is_quad_q        <= 1'b0;
+      amo_rd_inflight_q    <= 1'b0;
+      amo_wr_inflight_q    <= 1'b0;
+      amo_wr_lo_done_q     <= 1'b0;
+      amo_idle_cnt_q       <= 13'd0;
+      amo_rr_ptr_q         <= {{(NUM_CORES-1){1'b0}}, 1'b1};
+      cm_state_q           <= CM_IDLE;
+      cm_src_q             <= CM_SRC_NONE;
+      cm_core_q            <= {CORE_W{1'b0}};
+      cm_snoop_mask_q      <= {NUM_CORES{1'b0}};
+      cm_redirtied_q       <= {NUM_CORES{1'b0}};
+      cm_all_q             <= 1'b0;
+      cm_we_q              <= 1'b0;
+      cm_l2_op_q           <= 2'd0;
+      cm_pa_q              <= {XLEN{1'b0}};
+      cm_wstrb_q           <= 8'd0;
+      cm_wdata_q           <= 64'd0;
+      cm_cmo_rr_ptr_q      <= {{(NUM_CORES-1){1'b0}}, 1'b1};
+      core_coh_cmo_ready_q <= {NUM_CORES{1'b0}};
+      ext_snoop_pend_q     <= 1'b0;
+      ext_snoop_all_q      <= 1'b0;
+      ext_snoop_pa_q       <= {XLEN{1'b0}};
+      vdev_dma_rsp_v_q     <= 1'b0;
+      vdev_dma_rsp_rdata_q <= 64'd0;
+      vdev_dma_rsp_err_q   <= 1'b0;
+      sba_ram_rsp_v_q      <= 1'b0;
+      sba_ram_rsp_rdata_q  <= 64'd0;
+      sba_ram_rsp_err_q    <= 1'b0;
+      nc_state_q           <= NC_IDLE;
+      nc_core_q            <= {CORE_W{1'b0}};
+      nc_we_q              <= 1'b0;
+      nc_pbmt_q            <= 2'd0;
+      nc_addr_q            <= {XLEN{1'b0}};
+      nc_wstrb_q           <= 8'd0;
+      nc_wdata_q           <= 64'd0;
+      nc_rdata_q           <= 64'd0;
+      nc_err_q             <= 1'b0;
+      nc_rr_ptr_q          <= {{(NUM_CORES-1){1'b0}}, 1'b1};
     end else begin
       logic [NUM_CORES-1:0] nxt_ps_v;
       logic [NUM_CORES-1:0] nxt_ps_all;
@@ -1219,11 +1662,467 @@ module w4_cluster_top #(
         nxt_ps_pa[p] = {XLEN{1'b0}};
       end
 
-      // 1a) Record per-core WB-L1D dirty writes & broadcast peer invalidations
+      core_snoop_busy_q    <= core_ztso_snoop_busy;
+      core_coh_cmo_ready_q <= {NUM_CORES{1'b0}};
+      if (vdev_dma_rsp_v_q && vdev_dma_rsp_ready_w) begin
+        vdev_dma_rsp_v_q <= 1'b0;
+      end
+      if (sba_ram_rsp_v_q && sba_rsp_ready_w && !mm_sba_ret_c) begin
+        sba_ram_rsp_v_q <= 1'b0;
+      end
+
+      // Capture external multi-cluster snoop pulse (escalate to all on collision)
+      if (ext_snoop_inv_valid_i || ext_snoop_inv_all_i) begin
+        if (ext_snoop_pend_q &&
+            (ext_snoop_pa_q[PA_W-1:6] != ext_snoop_inv_pa_i[PA_W-1:6])) begin
+          ext_snoop_all_q <= 1'b1;
+        end else begin
+          ext_snoop_pend_q <= 1'b1;
+          ext_snoop_all_q  <= ext_snoop_all_q || ext_snoop_inv_all_i;
+          ext_snoop_pa_q   <= {ext_snoop_inv_pa_i[XLEN-1:6], 6'b000000};
+        end
+      end
+
+      // -----------------------------------------------------------------------
+      // 1) Dirty-Line Drain FSM (evaluated BEFORE Section 2 core_coh_wr_valid so
+      //    same-cycle re-dirtying is NEVER overwritten! P0-10(c) & P0-10(d))
+      // -----------------------------------------------------------------------
+      if (dr_state_q != DR_IDLE) begin
+        if (core_coh_wr_valid[dr_target_q] && pa_is_ram(core_coh_wr_addr[dr_target_q]) &&
+            (dr_all_q || core_coh_wr_all[dr_target_q] ||
+             (core_coh_wr_addr[dr_target_q][PA_W-1:6] == dr_line_q))) begin
+          dr_redirtied_q <= 1'b1;
+        end
+      end
+
+      case (dr_state_q)
+        DR_IDLE: begin
+          if ((|any_dirty_conflict_c) && (cm_state_q == CM_IDLE)) begin
+            dr_rr_ptr_q    <= rr_rot_core_oh(dr_pick_oh_c);
+            if (dmem_dirty_conflict_c[dr_pick_cid_c]) begin
+              dr_target_q  <= dmem_dirty_owner_c[dr_pick_cid_c];
+              dr_line_q    <= core_dmem_req_addr[dr_pick_cid_c][PA_W-1:6];
+              dr_all_q     <= dmem_dirty_is_all_c[dr_pick_cid_c];
+            end else begin
+              dr_target_q  <= imem_dirty_owner_c[dr_pick_cid_c];
+              dr_line_q    <= core_imem_req_addr[dr_pick_cid_c][PA_W-1:6];
+              dr_all_q     <= imem_dirty_is_all_c[dr_pick_cid_c];
+            end
+            dr_wdg_q       <= 11'd0;
+            dr_redirtied_q <= 1'b0;
+            dr_state_q     <= DR_PULSE;
+          end else if ((|dirty_hwm_vec_c) && (cm_state_q == CM_IDLE) &&
+                       !(cm_want_ext_c || cm_want_cmo_c || cm_want_vdma_c ||
+                         cm_want_vdesc_c || cm_want_vused_c || cm_want_sba_c)) begin
+            // Proactive high-watermark drain prevents dirty_all_q saturation across cores
+            dr_rr_ptr_q    <= rr_rot_core_oh(dirty_hwm_pick_oh_c);
+            dr_target_q    <= dirty_hwm_pick_cid_c;
+            dr_line_q      <= {LINE_W{1'b0}};
+            dr_all_q       <= 1'b1;
+            dr_wdg_q       <= 11'd0;
+            dr_redirtied_q <= 1'b0;
+            dr_state_q     <= DR_PULSE;
+          end
+        end
+
+        DR_PULSE: begin
+          // Snoop pulse is asserted combinationally in DR_PULSE -> settle next cycle
+          dr_state_q <= DR_SETTLE;
+        end
+
+        DR_SETTLE: begin
+          dr_state_q <= DR_WAIT;
+        end
+
+        DR_WAIT: begin
+          logic dr_redir_now;
+          logic dr_dep_acyclic;
+          dr_redir_now = core_coh_wr_valid[dr_target_q] &&
+                         pa_is_ram(core_coh_wr_addr[dr_target_q]) &&
+                         (dr_all_q || core_coh_wr_all[dr_target_q] ||
+                          (core_coh_wr_addr[dr_target_q][PA_W-1:6] == dr_line_q));
+          dr_dep_acyclic = dmem_dirty_conflict_c[dr_target_q] &&
+                           !dmem_dirty_conflict_c[dmem_dirty_owner_c[dr_target_q]];
+          dr_wdg_q <= dr_wdg_q + 11'd1;
+          if (!core_ztso_snoop_busy[dr_target_q] && !core_dmem_inflight_q[dr_target_q]) begin
+            // P0-10(d): Clear drained line(s) ONLY if NOT re-dirtied during DR_WAIT or same cycle!
+            if (!(dr_redirtied_q || dr_redir_now)) begin
+              if (dr_all_q) begin
+                dirty_all_q[dr_target_q] <= 1'b0;
+                dirty_v_q[dr_target_q]   <= {DIRTY_CAM_N{1'b0}};
+              end else begin
+                for (int unsigned k = 0; k < DIRTY_CAM_N; k = k + 1) begin
+                  if (dirty_v_q[dr_target_q][k] && (dirty_line_q[dr_target_q][k] == dr_line_q)) begin
+                    dirty_v_q[dr_target_q][k] <= 1'b0;
+                  end
+                end
+              end
+            end
+            // Post-drain peer invalidation guarantees every peer observes fresh L2 state
+            for (int unsigned p = 0; p < NUM_CORES; p = p + 1) begin
+              if (CORE_W'(p) != dr_target_q) begin
+                if (nxt_ps_v[p] && (nxt_ps_pa[p][PA_W-1:6] != dr_line_q)) begin
+                  nxt_ps_all[p] = 1'b1;
+                end else begin
+                  nxt_ps_v[p]   = 1'b1;
+                  nxt_ps_all[p] = nxt_ps_all[p] || dr_all_q;
+                  nxt_ps_pa[p]  = {{(XLEN-PA_W){1'b0}}, dr_line_q, 6'b000000};
+                end
+              end
+            end
+            dr_redirtied_q <= 1'b0;
+            dr_state_q     <= DR_IDLE;
+          end else if (((dr_wdg_q >= 11'd8) && dr_dep_acyclic) ||
+                       ((dr_wdg_q == 11'd128) && dmem_dirty_conflict_c[dr_target_q])) begin
+            // Dependency chain relief: pivot to the owner blocking dr_target_q
+            // WITHOUT clearing dr_target_q's dirty tracking!
+            dr_target_q    <= dmem_dirty_owner_c[dr_target_q];
+            dr_line_q      <= core_dmem_req_addr[dr_target_q][PA_W-1:6];
+            dr_all_q       <= dmem_dirty_is_all_c[dr_target_q];
+            dr_wdg_q       <= 11'd0;
+            dr_redirtied_q <= 1'b0;
+            dr_state_q     <= DR_PULSE;
+          end else if (dr_wdg_q == 11'h7FF) begin
+            // P0-10(c): NEVER clear dirty_v_q / dirty_all_q on timeout!
+            // Raise sticky safety status flag and cleanly re-issue flush pulse.
+            dr_wdg_timeout_q <= 1'b1;
+            dr_wdg_q         <= 11'd0;
+            dr_state_q       <= DR_PULSE;
+          end
+        end
+
+        default: dr_state_q <= DR_IDLE;
+      endcase
+
+      // -----------------------------------------------------------------------
+      // 1b) Unified Cluster Coherence Maintenance FSM (Zicbom / Ext Snoop /
+      //     Coherent VirtIO DMA / Coherent Debug SBA)
+      // -----------------------------------------------------------------------
+      if ((cm_state_q == CM_SNOOP_PULSE) || (cm_state_q == CM_SNOOP_SET) ||
+          (cm_state_q == CM_SNOOP_WAIT)) begin
+        for (int unsigned c = 0; c < NUM_CORES; c = c + 1) begin
+          if (cm_snoop_mask_q[c] && core_coh_wr_valid[c] && pa_is_ram(core_coh_wr_addr[c]) &&
+              (cm_all_q || core_coh_wr_all[c] ||
+               (core_coh_wr_addr[c][PA_W-1:6] == cm_pa_q[PA_W-1:6]))) begin
+            cm_redirtied_q[c] <= 1'b1;
+          end
+        end
+      end
+
+      case (cm_state_q)
+        CM_IDLE: begin
+          if (cm_can_start_c) begin
+            if (cm_want_ext_c) begin
+              cm_src_q         <= CM_SRC_EXT;
+              cm_pa_q          <= ext_snoop_pa_q;
+              cm_all_q         <= ext_snoop_all_q;
+              cm_l2_op_q       <= 2'd3; // flush + inval
+              cm_snoop_mask_q  <= {NUM_CORES{1'b1}};
+              cm_redirtied_q   <= {NUM_CORES{1'b0}};
+              ext_snoop_pend_q <= 1'b0;
+              ext_snoop_all_q  <= 1'b0;
+              cm_state_q       <= CM_SNOOP_PULSE;
+            end else if (cm_want_cmo_c) begin
+              logic [NUM_CORES-1:0] peer_m;
+              peer_m = ~cm_cmo_pick_oh_c;
+              cm_cmo_rr_ptr_q <= rr_rot_core_oh(cm_cmo_pick_oh_c);
+              cm_src_q        <= CM_SRC_CMO;
+              cm_core_q       <= cm_cmo_pick_cid_c;
+              cm_pa_q         <= {core_coh_cmo_pa[cm_cmo_pick_cid_c][XLEN-1:6], 6'b000000};
+              cm_all_q        <= 1'b0;
+              cm_l2_op_q      <= core_coh_cmo_op[cm_cmo_pick_cid_c];
+              cm_snoop_mask_q <= peer_m;
+              cm_redirtied_q  <= {NUM_CORES{1'b0}};
+              // Requesting core already completed its local WB-L1D CMO before asserting valid
+              for (int unsigned k = 0; k < DIRTY_CAM_N; k = k + 1) begin
+                if (dirty_v_q[cm_cmo_pick_cid_c][k] &&
+                    (dirty_line_q[cm_cmo_pick_cid_c][k] == core_coh_cmo_pa[cm_cmo_pick_cid_c][PA_W-1:6])) begin
+                  dirty_v_q[cm_cmo_pick_cid_c][k] <= 1'b0;
+                end
+              end
+              if (!pa_is_ram(core_coh_cmo_pa[cm_cmo_pick_cid_c])) begin
+                core_coh_cmo_ready_q[cm_cmo_pick_cid_c] <= 1'b1;
+              end else if (|peer_m) begin
+                cm_state_q <= CM_SNOOP_PULSE;
+              end else begin
+                cm_state_q <= CM_L2_CMO;
+              end
+            end else if (cm_want_vdma_c) begin
+              logic [NUM_CORES-1:0] vd_dirty_m;
+              logic [LINE_W-1:0]    vd_ln;
+              vd_ln      = vdev_dma_req_addr_w[PA_W-1:6];
+              vd_dirty_m = {NUM_CORES{1'b0}};
+              for (int unsigned c = 0; c < NUM_CORES; c = c + 1) begin
+                if (dirty_all_q[c]) vd_dirty_m[c] = 1'b1;
+                for (int unsigned k = 0; k < DIRTY_CAM_N; k = k + 1) begin
+                  if (dirty_v_q[c][k] && (dirty_line_q[c][k] == vd_ln)) vd_dirty_m[c] = 1'b1;
+                end
+              end
+              cm_src_q        <= CM_SRC_VDMA;
+              cm_we_q         <= vdev_dma_req_we_w;
+              cm_pa_q         <= vdev_dma_req_addr_w;
+              cm_wstrb_q      <= vdev_dma_req_wstrb_w;
+              cm_wdata_q      <= vdev_dma_req_wdata_w;
+              cm_all_q        <= 1'b0;
+              cm_l2_op_q      <= vdev_dma_req_we_w ? 2'd3 : 2'd2;
+              cm_snoop_mask_q <= vdev_dma_req_we_w ? {NUM_CORES{1'b1}} : vd_dirty_m;
+              cm_redirtied_q  <= {NUM_CORES{1'b0}};
+              if (!pa_is_ram(vdev_dma_req_addr_w)) begin
+                cm_state_q <= CM_VDMA_REQ;
+              end else if (vdev_dma_req_we_w || (|vd_dirty_m)) begin
+                cm_state_q <= CM_SNOOP_PULSE;
+              end else begin
+                cm_state_q <= CM_L2_CMO;
+              end
+            end else if (cm_want_vdesc_c) begin
+              logic [NUM_CORES-1:0] any_d_m;
+              any_d_m = {NUM_CORES{1'b0}};
+              for (int unsigned c = 0; c < NUM_CORES; c = c + 1) begin
+                if (dirty_all_q[c] || (|dirty_v_q[c])) any_d_m[c] = 1'b1;
+              end
+              cm_src_q        <= CM_SRC_VDESC;
+              cm_all_q        <= 1'b1;
+              cm_l2_op_q      <= 2'd2; // CLEAN all L2 banks
+              cm_pa_q         <= {XLEN{1'b0}};
+              cm_snoop_mask_q <= any_d_m;
+              cm_redirtied_q  <= {NUM_CORES{1'b0}};
+              if (|any_d_m) cm_state_q <= CM_SNOOP_PULSE;
+              else          cm_state_q <= CM_L2_CMO;
+            end else if (cm_want_vused_c) begin
+              cm_src_q        <= CM_SRC_VUSED;
+              cm_all_q        <= 1'b1;
+              cm_l2_op_q      <= 2'd3; // FLUSH + INVAL all L2 banks
+              cm_pa_q         <= {XLEN{1'b0}};
+              cm_snoop_mask_q <= {NUM_CORES{1'b1}};
+              cm_redirtied_q  <= {NUM_CORES{1'b0}};
+              cm_state_q      <= CM_SNOOP_PULSE;
+            end else if (cm_want_sba_c) begin
+              cm_src_q        <= CM_SRC_SBA;
+              cm_we_q         <= sba_req_we_w;
+              cm_pa_q         <= sba_req_addr_w;
+              cm_wstrb_q      <= sba_req_wstrb_w;
+              cm_wdata_q      <= sba_req_wdata_w;
+              cm_all_q        <= 1'b0;
+              cm_l2_op_q      <= sba_req_we_w ? 2'd3 : 2'd2;
+              cm_snoop_mask_q <= {NUM_CORES{1'b1}};
+              cm_redirtied_q  <= {NUM_CORES{1'b0}};
+              cm_state_q      <= CM_SNOOP_PULSE;
+            end
+          end
+        end
+
+        CM_SNOOP_PULSE: begin
+          cm_state_q <= CM_SNOOP_SET;
+        end
+
+        CM_SNOOP_SET: begin
+          cm_state_q <= CM_SNOOP_WAIT;
+        end
+
+        CM_SNOOP_WAIT: begin
+          // Retire each snooped core individually as it drains so peers blocked on it unblock!
+          for (int unsigned c = 0; c < NUM_CORES; c = c + 1) begin
+            if (cm_snoop_retire_c[c]) begin
+              logic cm_redir_now_c;
+              cm_redir_now_c = core_coh_wr_valid[c] && pa_is_ram(core_coh_wr_addr[c]) &&
+                               (cm_all_q || core_coh_wr_all[c] ||
+                                (core_coh_wr_addr[c][PA_W-1:6] == cm_pa_q[PA_W-1:6]));
+              if (!(cm_redirtied_q[c] || cm_redir_now_c)) begin
+                if (cm_all_q) begin
+                  dirty_all_q[c] <= 1'b0;
+                  dirty_v_q[c]   <= {DIRTY_CAM_N{1'b0}};
+                end else begin
+                  for (int unsigned k = 0; k < DIRTY_CAM_N; k = k + 1) begin
+                    if (dirty_v_q[c][k] && (dirty_line_q[c][k] == cm_pa_q[PA_W-1:6])) begin
+                      dirty_v_q[c][k] <= 1'b0;
+                    end
+                  end
+                end
+              end
+              cm_snoop_mask_q[c] <= 1'b0;
+              cm_redirtied_q[c]  <= 1'b0;
+            end
+          end
+          if (cm_snoop_done_c) begin
+            cm_snoop_mask_q <= {NUM_CORES{1'b0}};
+            cm_redirtied_q  <= {NUM_CORES{1'b0}};
+            cm_state_q      <= CM_L2_CMO;
+          end
+        end
+
+        CM_L2_CMO: begin
+          if (!nc_l2_cmo_v_c && l2_cmo_req_ready_w) begin
+            case (cm_src_q)
+              CM_SRC_EXT: begin
+                cm_src_q   <= CM_SRC_NONE;
+                cm_state_q <= CM_IDLE;
+              end
+              CM_SRC_CMO: begin
+                core_coh_cmo_ready_q[cm_core_q] <= 1'b1;
+                cm_src_q                        <= CM_SRC_NONE;
+                cm_state_q                      <= CM_IDLE;
+              end
+              CM_SRC_VDMA:  cm_state_q <= CM_VDMA_REQ;
+              CM_SRC_VDESC: cm_state_q <= CM_VDESC_FWD;
+              CM_SRC_VUSED: cm_state_q <= CM_VUSED_FWD;
+              CM_SRC_SBA:   cm_state_q <= CM_SBA_AXI_REQ;
+              default:      cm_state_q <= CM_IDLE;
+            endcase
+          end
+        end
+
+        CM_VDMA_REQ: begin
+          if (virtio_dma_req_valid_o && virtio_dma_req_ready_i) begin
+            cm_state_q <= CM_VDMA_WAIT;
+          end
+        end
+
+        CM_VDMA_WAIT: begin
+          if (virtio_dma_rsp_valid_i && virtio_dma_rsp_ready_o) begin
+            vdev_dma_rsp_rdata_q <= virtio_dma_rsp_rdata_i;
+            vdev_dma_rsp_err_q   <= virtio_dma_rsp_err_i;
+            if (cm_we_q && pa_is_ram(cm_pa_q)) begin
+              // Post-write snoop invalidation across all cores + L2 invalidate
+              for (int unsigned p = 0; p < NUM_CORES; p = p + 1) begin
+                if (nxt_ps_v[p] && (nxt_ps_pa[p][PA_W-1:6] != cm_pa_q[PA_W-1:6])) begin
+                  nxt_ps_all[p] = 1'b1;
+                end else begin
+                  nxt_ps_v[p]  = 1'b1;
+                  nxt_ps_pa[p] = {cm_pa_q[XLEN-1:6], 6'b000000};
+                end
+              end
+              cm_state_q <= CM_POST_L2;
+            end else begin
+              vdev_dma_rsp_v_q <= 1'b1;
+              cm_src_q         <= CM_SRC_NONE;
+              cm_state_q       <= CM_IDLE;
+            end
+          end
+        end
+
+        CM_VDESC_FWD: begin
+          if (virtio_desc_valid_o && virtio_desc_ready_i) begin
+            cm_src_q   <= CM_SRC_NONE;
+            cm_state_q <= CM_IDLE;
+          end
+        end
+
+        CM_VUSED_FWD: begin
+          if (virtio_used_valid_i && virtio_used_ready_o) begin
+            cm_src_q   <= CM_SRC_NONE;
+            cm_state_q <= CM_IDLE;
+          end
+        end
+
+        CM_SBA_AXI_REQ: begin
+          if (cm_sba_axi_ack_c) begin
+            cm_state_q <= CM_SBA_AXI_WT;
+          end
+        end
+
+        CM_SBA_AXI_WT: begin
+          if (cm_sba_axi_rsp_v_c) begin
+            sba_ram_rsp_rdata_q <= cm_sba_axi_rsp_rdata_c;
+            sba_ram_rsp_err_q   <= cm_sba_axi_rsp_err_c;
+            if (cm_we_q) begin
+              for (int unsigned p = 0; p < NUM_CORES; p = p + 1) begin
+                if (nxt_ps_v[p] && (nxt_ps_pa[p][PA_W-1:6] != cm_pa_q[PA_W-1:6])) begin
+                  nxt_ps_all[p] = 1'b1;
+                end else begin
+                  nxt_ps_v[p]  = 1'b1;
+                  nxt_ps_pa[p] = {cm_pa_q[XLEN-1:6], 6'b000000};
+                end
+              end
+              cm_state_q <= CM_POST_L2;
+            end else begin
+              sba_ram_rsp_v_q <= 1'b1;
+              cm_src_q        <= CM_SRC_NONE;
+              cm_state_q      <= CM_IDLE;
+            end
+          end
+        end
+
+        CM_POST_L2: begin
+          if (!nc_l2_cmo_v_c && l2_cmo_req_ready_w) begin
+            if (cm_src_q == CM_SRC_VDMA) begin
+              vdev_dma_rsp_v_q <= 1'b1;
+            end else if (cm_src_q == CM_SRC_SBA) begin
+              sba_ram_rsp_v_q  <= 1'b1;
+            end
+            cm_src_q   <= CM_SRC_NONE;
+            cm_state_q <= CM_IDLE;
+          end
+        end
+
+        default: cm_state_q <= CM_IDLE;
+      endcase
+
+      // -----------------------------------------------------------------------
+      // 1c) Svpbmt NC/IO Direct AXI4 Bypass FSM (zero L2 allocation!)
+      // -----------------------------------------------------------------------
+      case (nc_state_q)
+        NC_IDLE: begin
+          if (|nc_core_req_valid_c) begin
+            nc_rr_ptr_q <= rr_rot_core_oh(nc_pick_oh_c);
+            nc_core_q   <= nc_pick_cid_c;
+            nc_we_q     <= core_dmem_req_we[nc_pick_cid_c];
+            nc_pbmt_q   <= core_dmem_req_pbmt[nc_pick_cid_c];
+            nc_addr_q   <= core_dmem_req_addr[nc_pick_cid_c];
+            nc_wstrb_q  <= core_dmem_req_wstrb[nc_pick_cid_c];
+            nc_wdata_q  <= core_dmem_req_wdata[nc_pick_cid_c];
+            nc_state_q  <= NC_L2_CMO;
+          end
+        end
+
+        NC_L2_CMO: begin
+          if (l2_cmo_req_ready_w) begin
+            nc_state_q <= NC_AXI_REQ;
+          end
+        end
+
+        NC_AXI_REQ: begin
+          if (nc_axi_ack_c) begin
+            nc_state_q <= NC_AXI_WAIT;
+          end
+        end
+
+        NC_AXI_WAIT: begin
+          if (nc_axi_rsp_v_c) begin
+            nc_rdata_q <= nc_axi_rsp_rdata_c;
+            nc_err_q   <= nc_axi_rsp_err_c;
+            nc_state_q <= NC_RET;
+          end
+        end
+
+        NC_RET: begin
+          if (nc_core_rsp_ready_c[nc_core_q]) begin
+            if (nc_we_q) begin
+              for (int unsigned p = 0; p < NUM_CORES; p = p + 1) begin
+                if (CORE_W'(p) != nc_core_q) begin
+                  if (nxt_ps_v[p] && (nxt_ps_pa[p][PA_W-1:6] != nc_addr_q[PA_W-1:6])) begin
+                    nxt_ps_all[p] = 1'b1;
+                  end else begin
+                    nxt_ps_v[p]  = 1'b1;
+                    nxt_ps_pa[p] = {nc_addr_q[XLEN-1:6], 6'b000000};
+                  end
+                end
+              end
+            end
+            nc_state_q <= NC_IDLE;
+          end
+        end
+
+        default: nc_state_q <= NC_IDLE;
+      endcase
+
+      // -----------------------------------------------------------------------
+      // 2a) Record per-core WB-L1D dirty writes & broadcast peer invalidations
+      //     (Evaluated AFTER DR_WAIT/CM_SNOOP_WAIT clears -> P0-10(d) safe!
+      //      Active for BOTH SMP and POD_MODE_EN=1 -> P0-9!)
+      // -----------------------------------------------------------------------
       for (int unsigned c = 0; c < NUM_CORES; c = c + 1) begin
         if (core_coh_wr_valid[c] && pa_is_ram(core_coh_wr_addr[c])) begin
-          // Track dirty line when L1D write-back cache is enabled
-          if (cache_en_i && !POD_EN_EFF) begin
+          if (cache_en_i) begin
             if (core_coh_wr_all[c]) begin
               dirty_all_q[c] <= 1'b1;
             end else begin
@@ -1264,7 +2163,7 @@ module w4_cluster_top #(
           end
         end
 
-        // 1b) Post-L2-commit RAM write snoop broadcast (invalidates any peer that
+        // 2b) Post-L2-commit RAM write snoop broadcast (invalidates any peer that
         //     read stale L2 data prior to a WB-L1D eviction or AMO Beat-2 commit!)
         if (core_dmem_wr_inflight_q[c] && br_dmem_rsp_valid_w[c] && br_dmem_rsp_ready_c[c]) begin
           for (int unsigned p = 0; p < NUM_CORES; p = p + 1) begin
@@ -1281,62 +2180,6 @@ module w4_cluster_top #(
         end
       end
 
-      // 2) Dirty-Line Drain FSM
-      case (dr_state_q)
-        DR_IDLE: begin
-          if (|dmem_dirty_conflict_c) begin
-            dr_rr_ptr_q <= rr_rot_core_oh(dr_pick_oh_c);
-            dr_target_q <= dmem_dirty_owner_c[dr_pick_cid_c];
-            dr_line_q   <= core_dmem_req_addr[dr_pick_cid_c][PA_W-1:6];
-            dr_all_q    <= dmem_dirty_is_all_c[dr_pick_cid_c];
-            dr_wdg_q    <= 11'd0;
-            dr_state_q  <= DR_PULSE;
-          end
-        end
-
-        DR_PULSE: begin
-          // Snoop pulse is asserted combinationally in DR_PULSE -> settle next cycle
-          dr_state_q <= DR_SETTLE;
-        end
-
-        DR_SETTLE: begin
-          dr_state_q <= DR_WAIT;
-        end
-
-        DR_WAIT: begin
-          dr_wdg_q <= dr_wdg_q + 11'd1;
-          if ((!core_ztso_snoop_busy[dr_target_q] && !core_dmem_inflight_q[dr_target_q]) ||
-              (dr_wdg_q == 11'h7FF)) begin
-            // Clear drained line(s) from target core's dirty CAM
-            if (dr_all_q) begin
-              dirty_all_q[dr_target_q] <= 1'b0;
-              dirty_v_q[dr_target_q]   <= {DIRTY_CAM_N{1'b0}};
-            end else begin
-              for (int unsigned k = 0; k < DIRTY_CAM_N; k = k + 1) begin
-                if (dirty_v_q[dr_target_q][k] && (dirty_line_q[dr_target_q][k] == dr_line_q)) begin
-                  dirty_v_q[dr_target_q][k] <= 1'b0;
-                end
-              end
-            end
-            // Post-drain peer invalidation guarantees every peer observes fresh L2 state
-            for (int unsigned p = 0; p < NUM_CORES; p = p + 1) begin
-              if (CORE_W'(p) != dr_target_q) begin
-                if (nxt_ps_v[p] && (nxt_ps_pa[p][PA_W-1:6] != dr_line_q)) begin
-                  nxt_ps_all[p] = 1'b1;
-                end else begin
-                  nxt_ps_v[p]   = 1'b1;
-                  nxt_ps_all[p] = nxt_ps_all[p] || dr_all_q;
-                  nxt_ps_pa[p]  = {{(XLEN-PA_W){1'b0}}, dr_line_q, 6'b000000};
-                end
-              end
-            end
-            dr_state_q <= DR_IDLE;
-          end
-        end
-
-        default: dr_state_q <= DR_IDLE;
-      endcase
-
       // Commit merged 1-cycle peer snoop registers
       peer_snoop_v_q   <= nxt_ps_v;
       peer_snoop_all_q <= nxt_ps_all;
@@ -1344,66 +2187,116 @@ module w4_cluster_top #(
         peer_snoop_pa_q[p] <= nxt_ps_pa[p];
       end
 
-      // 3) Cross-Core 2-Beat AMO Atomicity Lock (1-hot admission + Beat-2 L2 commit)
+      // -----------------------------------------------------------------------
+      // 3) Cross-Core 2-Beat & 4-Beat (128b Zacas amocas.q) AMO Atomicity Lock
+      //    Wave 24 P0-11:
+      //      - Holds across Read-Lo, Read-Hi, Write-Lo, AND Write-Hi completion
+      //      - NEVER drops on non-AMO writeback beats (`we && !amo`)
+      //      - Safe 4096-cycle watchdog (no premature 32c drop!)
+      // -----------------------------------------------------------------------
       if (!amo_lock_q) begin
         for (int unsigned c = 0; c < NUM_CORES; c = c + 1) begin
-          if (br_dmem_req_valid_c[c] && br_dmem_req_ready_w[c] &&
-              core_dmem_req_amo[c] && !core_dmem_req_we[c]) begin
-            amo_lock_q     <= 1'b1;
-            amo_owner_q    <= CORE_W'(c);
-            amo_line_q     <= core_dmem_req_addr[c][PA_W-1:6];
-            amo_rd_done_q  <= 1'b0;
-            amo_wr_sent_q  <= 1'b0;
-            amo_idle_cnt_q <= 6'd0;
-            amo_rr_ptr_q   <= rr_rot_core_oh(amo_pick_oh_c);
+          if (ram_dmem_req_fire_c[c] && core_dmem_req_amo[c] && !core_dmem_req_we[c]) begin
+            amo_lock_q        <= 1'b1;
+            amo_owner_q       <= CORE_W'(c);
+            amo_line_q        <= core_dmem_req_addr[c][PA_W-1:6];
+            amo_addr_lo_q     <= core_dmem_req_addr[c];
+            amo_op_q          <= core_dmem_req_amo_op[c];
+            amo_is_quad_q     <= (core_dmem_req_size[c] == 3'd4);
+            amo_rd_inflight_q <= 1'b1;
+            amo_wr_inflight_q <= 1'b0;
+            amo_wr_lo_done_q  <= 1'b0;
+            amo_idle_cnt_q    <= 13'd0;
+            amo_rr_ptr_q      <= rr_rot_core_oh(amo_pick_oh_c);
           end
         end
       end else begin
-        // Hold lock through Beat 2 L2 write completion so no peer can read stale L2 data
-        if (amo_wr_sent_q) begin
-          if (br_dmem_rsp_valid_w[amo_owner_q] && br_dmem_rsp_ready_c[amo_owner_q]) begin
-            amo_lock_q     <= 1'b0;
-            amo_rd_done_q  <= 1'b0;
-            amo_wr_sent_q  <= 1'b0;
-            amo_idle_cnt_q <= 6'd0;
+        logic own_ram_req;
+        logic own_ram_rsp;
+        logic own_mmio_req;
+        own_ram_req  = ram_dmem_req_fire_c[amo_owner_q];
+        own_ram_rsp  = ram_dmem_rsp_fire_c[amo_owner_q];
+        own_mmio_req = mmio_core_req_valid_c[amo_owner_q] && mmio_core_req_ready_w[amo_owner_q];
+
+        if (amo_wr_inflight_q && own_ram_rsp) begin
+          amo_wr_inflight_q <= 1'b0;
+          amo_idle_cnt_q    <= 13'd0;
+          if (amo_is_quad_q && !amo_wr_lo_done_q) begin
+            // Write-Lo complete: stay locked until Write-Hi completes!
+            amo_wr_lo_done_q <= 1'b1;
+          end else begin
+            // 2-beat AMO Write OR 4-beat amocas.q Write-Hi complete -> release lock!
+            amo_lock_q       <= 1'b0;
+            amo_is_quad_q    <= 1'b0;
+            amo_wr_lo_done_q <= 1'b0;
           end
-        end else if (br_dmem_req_valid_c[amo_owner_q] && br_dmem_req_ready_w[amo_owner_q] &&
-                     core_dmem_req_amo[amo_owner_q] && core_dmem_req_we[amo_owner_q]) begin
-          amo_wr_sent_q  <= 1'b1;
-          amo_idle_cnt_q <= 6'd0;
-        end else if (br_dmem_req_valid_c[amo_owner_q] && br_dmem_req_ready_w[amo_owner_q] &&
-                     !core_dmem_req_amo[amo_owner_q]) begin
-          amo_lock_q     <= 1'b0;
-          amo_rd_done_q  <= 1'b0;
-          amo_wr_sent_q  <= 1'b0;
-          amo_idle_cnt_q <= 6'd0;
-        end else begin
-          if (br_dmem_rsp_valid_w[amo_owner_q] && br_dmem_rsp_ready_c[amo_owner_q]) begin
-            amo_rd_done_q  <= 1'b1;
-            amo_idle_cnt_q <= 6'd0;
-          end else if (amo_rd_done_q) begin
-            if (amo_idle_cnt_q == 6'd32) begin
-              amo_lock_q     <= 1'b0;
-              amo_rd_done_q  <= 1'b0;
-              amo_wr_sent_q  <= 1'b0;
-              amo_idle_cnt_q <= 6'd0;
-            end else begin
-              amo_idle_cnt_q <= amo_idle_cnt_q + 6'd1;
-            end
+        end else if (amo_rd_inflight_q && own_ram_rsp) begin
+          amo_rd_inflight_q <= 1'b0;
+          amo_idle_cnt_q    <= 13'd0;
+        end else if (own_ram_req && core_dmem_req_amo[amo_owner_q] &&
+                     core_dmem_req_we[amo_owner_q]) begin
+          amo_wr_inflight_q <= 1'b1;
+          amo_idle_cnt_q    <= 13'd0;
+          // Distinguish 4-beat amocas.q Write-Lo (addr==lo) vs back-to-back amocas.d (addr==lo+8)
+          if (amo_is_quad_q && !amo_wr_lo_done_q &&
+              (core_dmem_req_addr[amo_owner_q] == (amo_addr_lo_q + 64'd8))) begin
+            amo_is_quad_q <= 1'b0;
+          end
+        end else if (own_ram_req && core_dmem_req_amo[amo_owner_q] &&
+                     !core_dmem_req_we[amo_owner_q]) begin
+          amo_rd_inflight_q <= 1'b1;
+          amo_idle_cnt_q    <= 13'd0;
+          if ((amo_op_q == 4'd9) && (core_dmem_req_amo_op[amo_owner_q] == 4'd9) &&
+              !amo_addr_lo_q[3] &&
+              (core_dmem_req_addr[amo_owner_q] == (amo_addr_lo_q + 64'd8))) begin
+            // Real 128b Zacas amocas.q Beat 2 (Read-Hi at lo+8)!
+            amo_is_quad_q <= 1'b1;
+          end else begin
+            // Previous CAS mismatched and owner started a fresh AMO
+            amo_line_q       <= core_dmem_req_addr[amo_owner_q][PA_W-1:6];
+            amo_addr_lo_q    <= core_dmem_req_addr[amo_owner_q];
+            amo_op_q         <= core_dmem_req_amo_op[amo_owner_q];
+            amo_is_quad_q    <= (core_dmem_req_size[amo_owner_q] == 3'd4);
+            amo_wr_lo_done_q <= 1'b0;
+          end
+        end else if (own_ram_req && !core_dmem_req_amo[amo_owner_q]) begin
+          if (core_dmem_req_we[amo_owner_q]) begin
+            // P0-11: NEVER drop amo_lock_q on non-AMO writeback beats!
+            amo_idle_cnt_q <= 13'd0;
+          end else if (!amo_rd_inflight_q && !amo_wr_inflight_q) begin
+            // Non-AMO demand load after compare-miss CAS -> release lock cleanly
+            amo_lock_q       <= 1'b0;
+            amo_is_quad_q    <= 1'b0;
+            amo_wr_lo_done_q <= 1'b0;
+            amo_idle_cnt_q   <= 13'd0;
+          end
+        end else if (own_mmio_req && !amo_rd_inflight_q && !amo_wr_inflight_q) begin
+          amo_lock_q       <= 1'b0;
+          amo_is_quad_q    <= 1'b0;
+          amo_wr_lo_done_q <= 1'b0;
+          amo_idle_cnt_q   <= 13'd0;
+        end else if (!amo_rd_inflight_q && !amo_wr_inflight_q) begin
+          if (amo_idle_cnt_q == 13'd4095) begin
+            amo_lock_q       <= 1'b0;
+            amo_is_quad_q    <= 1'b0;
+            amo_wr_lo_done_q <= 1'b0;
+            amo_idle_cnt_q   <= 13'd0;
+          end else begin
+            amo_idle_cnt_q <= amo_idle_cnt_q + 13'd1;
           end
         end
       end
     end
   end
 
-  // Per-core DMEM routing between TileLink-L2 (RAM) and SoC MMIO Fabric
+  // Per-core DMEM routing between TileLink-L2 (RAM), SoC MMIO, & Svpbmt NC/IO Bypass
   always_ff @(posedge clk_i) begin : ff_dmem_route
     if (sys_rst_sync_c) begin
-      core_dmem_route_mmio_q  <= {NUM_CORES{1'b0}};
       core_dmem_inflight_q    <= {NUM_CORES{1'b0}};
       core_dmem_clamp_rsp_q   <= {NUM_CORES{1'b0}};
       core_dmem_wr_inflight_q <= {NUM_CORES{1'b0}};
       for (int unsigned c = 0; c < NUM_CORES; c = c + 1) begin
+        core_dmem_route_q[c]   <= ROUTE_L2;
         core_dmem_wr_addr_q[c] <= {XLEN{1'b0}};
       end
     end else begin
@@ -1420,8 +2313,9 @@ module w4_cluster_top #(
             core_dmem_clamp_rsp_q[c] <= 1'b1;
           end else begin
             core_dmem_inflight_q[c]    <= 1'b1;
-            core_dmem_route_mmio_q[c]  <= dmem_is_mmio_c[c];
-            core_dmem_wr_inflight_q[c] <= !dmem_is_mmio_c[c] && core_dmem_req_we[c];
+            core_dmem_route_q[c]       <= dmem_is_mmio_c[c] ? ROUTE_MMIO
+                                        : (dmem_is_nc_c[c]  ? ROUTE_NC : ROUTE_L2);
+            core_dmem_wr_inflight_q[c] <= !dmem_is_mmio_c[c] && !dmem_is_nc_c[c] && core_dmem_req_we[c];
             core_dmem_wr_addr_q[c]     <= {core_dmem_req_addr[c][XLEN-1:6], 6'b000000};
           end
         end
@@ -1435,9 +2329,11 @@ module w4_cluster_top #(
       can_issue = !core_dmem_inflight_q[c] && !core_dmem_clamp_rsp_q[c] &&
                   !dmem_dirty_conflict_c[c] && !dmem_amo_blocked_c[c];
       br_dmem_req_valid_c[c]   = core_dmem_req_valid[c] && can_issue &&
-                                 !dmem_is_mmio_c[c] && !dmem_bus_blocked_c[c];
+                                 !dmem_is_mmio_c[c] && !dmem_is_nc_c[c] && !dmem_bus_blocked_c[c];
       mmio_core_req_valid_c[c] = core_dmem_req_valid[c] && can_issue &&
                                  dmem_is_mmio_c[c] && !dmem_bus_blocked_c[c];
+      nc_core_req_valid_c[c]   = core_dmem_req_valid[c] && can_issue &&
+                                 dmem_is_nc_c[c] && !dmem_bus_blocked_c[c];
     end
   end
 
@@ -1450,6 +2346,8 @@ module w4_cluster_top #(
         core_dmem_req_ready[c] = !core_dmem_inflight_q[c] && !core_dmem_clamp_rsp_q[c];
       end else if (dmem_is_mmio_c[c]) begin
         core_dmem_req_ready[c] = can_issue && mmio_core_req_ready_w[c];
+      end else if (dmem_is_nc_c[c]) begin
+        core_dmem_req_ready[c] = can_issue && nc_core_req_ready_w[c];
       end else begin
         core_dmem_req_ready[c] = can_issue && br_dmem_req_ready_w[c];
       end
@@ -1458,24 +2356,28 @@ module w4_cluster_top #(
 
   always_comb begin : comb_dmem_rsp_mux
     for (int unsigned c = 0; c < NUM_CORES; c = c + 1) begin
+      br_dmem_rsp_ready_c[c]   = 1'b0;
+      mmio_core_rsp_ready_c[c] = 1'b0;
+      nc_core_rsp_ready_c[c]   = 1'b0;
       if (core_dmem_clamp_rsp_q[c]) begin
         core_dmem_rsp_valid[c]   = 1'b1;
         core_dmem_rsp_rdata[c]   = 64'd0;
         core_dmem_rsp_fault[c]   = 1'b1;
-        br_dmem_rsp_ready_c[c]   = 1'b0;
-        mmio_core_rsp_ready_c[c] = 1'b0;
-      end else if (core_dmem_route_mmio_q[c]) begin
+      end else if (core_dmem_route_q[c] == ROUTE_MMIO) begin
         core_dmem_rsp_valid[c]   = mmio_core_rsp_valid_w[c];
         core_dmem_rsp_rdata[c]   = mmio_core_rsp_rdata_w[c];
         core_dmem_rsp_fault[c]   = mmio_core_rsp_fault_w[c];
-        br_dmem_rsp_ready_c[c]   = 1'b0;
         mmio_core_rsp_ready_c[c] = core_dmem_rsp_ready[c];
+      end else if (core_dmem_route_q[c] == ROUTE_NC) begin
+        core_dmem_rsp_valid[c]   = nc_core_rsp_valid_w[c];
+        core_dmem_rsp_rdata[c]   = nc_core_rsp_rdata_w[c];
+        core_dmem_rsp_fault[c]   = nc_core_rsp_fault_w[c];
+        nc_core_rsp_ready_c[c]   = core_dmem_rsp_ready[c];
       end else begin
         core_dmem_rsp_valid[c]   = br_dmem_rsp_valid_w[c];
         core_dmem_rsp_rdata[c]   = br_dmem_rsp_rdata_w[c];
         core_dmem_rsp_fault[c]   = br_dmem_rsp_fault_w[c];
         br_dmem_rsp_ready_c[c]   = core_dmem_rsp_ready[c];
-        mmio_core_rsp_ready_c[c] = 1'b0;
       end
     end
   end
@@ -1530,6 +2432,7 @@ module w4_cluster_top #(
   logic [NUM_CORES*TL_SINK_W-1:0] l2_tl_e_sink;
 
   logic [NUM_CORES-1:0]           l2_ztso_snoop_valid;
+  logic [NUM_CORES-1:0]           l2_ztso_snoop_all;
   logic [NUM_CORES*PA_W-1:0]      l2_ztso_snoop_pa;
   logic [NUM_CORES-1:0]           l2_ztso_snoop_busy_c;
 
@@ -1552,6 +2455,9 @@ module w4_cluster_top #(
     logic [XLEN-1:0]      br_snoop_pa_w;
     logic                 br_imem_req_v_c;
     logic                 br_imem_req_r_w;
+    logic                 core_dmem_stalled_c;
+    logic [6:0]           pb_clean_stall_cnt_q;
+    logic                 core_has_dirty_c;
 
     /* verilator lint_off UNUSEDSIGNAL */
     logic br_a_corrupt_w, br_c_corrupt_w;
@@ -1561,16 +2467,45 @@ module w4_cluster_top #(
                           (|L2_SET_W'(0)) ^ (|L2_DWAY_W'(0));
     /* verilator lint_on UNUSEDSIGNAL */
 
-    // Gate new instruction fetch admission cleanly when hart is debug-halted
-    assign br_imem_req_v_c        = core_imem_req_valid[m] && !dbg_halted_q[m];
-    assign core_imem_req_ready[m] = br_imem_req_r_w && !dbg_halted_q[m];
+    // Gate new instruction fetch admission cleanly on debug halt OR peer dirty conflict (P0-10a)
+    assign br_imem_req_v_c        = core_imem_req_valid[m] && !dbg_halted_q[m] &&
+                                    !imem_dirty_conflict_c[m];
+    assign core_imem_req_ready[m] = br_imem_req_r_w && !dbg_halted_q[m] &&
+                                    !imem_dirty_conflict_c[m];
 
-    // Deadlock-free TileLink TL-C Channel B/C progress:
-    // Never backpressure TL-C Probe/ProbeAck behind L1D WB drain (Channel A),
-    // which would create a B/C -> A priority-inversion deadlock under multi-core
-    // contention. Dirty L1D drains are serialized ahead of L2 admission by
-    // Section 6 (`DR_WAIT` uses `core_ztso_snoop_busy[m]` while L2 is idle).
-    assign l2_ztso_snoop_busy_c[m] = 1'b0;
+    assign core_has_dirty_c = dirty_all_q[m] || (|dirty_v_q[m]);
+
+    always_ff @(posedge clk_i) begin : ff_pb_clean_stall
+      if (sys_rst_sync_c) begin
+        pb_clean_stall_cnt_q <= 7'd0;
+      end else if (!core_ztso_snoop_busy[m] || core_has_dirty_c ||
+                   (br_dmem_req_valid_c[m] && br_dmem_req_ready_w[m] && core_dmem_req_we[m])) begin
+        pb_clean_stall_cnt_q <= 7'd0;
+      end else if (pb_clean_stall_cnt_q != 7'h7F) begin
+        pb_clean_stall_cnt_q <= pb_clean_stall_cnt_q + 7'd1;
+      end
+    end
+
+    // Detect if Core m's blocking L1D (`owners_live_c=1`) is circularly stalled waiting
+    // on an in-flight L2/bridge txn, an active Zicbom CMO (`S_CBO`), an active multi-beat
+    // AMO/Zacas owner lock, or a Section-6 dirty/AMO/clamp/bridge-busy block (so L1D
+    // cannot enter S_INV until the probing bank completes!). Matching WB-L1D drain beats
+    // get immediate `br_dmem_req_ready_w[m]=1` via bridge `pb_wb_cap_c`, so dirty WB-L1D
+    // drains ALWAYS hold ProbeAck until every dirty beat completes!
+    assign core_dmem_stalled_c = core_dmem_inflight_q[m] ||
+                                 core_coh_cmo_valid[m] ||
+                                 (amo_lock_q && (amo_owner_q == CORE_W'(m))) ||
+                                 (pb_clean_stall_cnt_q == 7'h7F) ||
+                                 (core_dmem_req_valid[m] && !dmem_is_mmio_c[m] &&
+                                  (dmem_dirty_conflict_c[m] || dmem_amo_blocked_c[m] ||
+                                   dmem_bus_blocked_c[m] || !br_dmem_req_ready_w[m]));
+
+    // Wave 24 P0-8: Wire REAL core_ztso_snoop_busy[m] into TileLink bridge & L2 dir!
+    // Holds ProbeAck until Core m's WB-L1D finishes draining dirty lines (captured via
+    // bridge ProbeAckData). If Core m is circularly stalled waiting on L2/AMO/CMO/Sec-6,
+    // releases after the bridge's snoop_inv_valid_o pulse (which already latched
+    // snoop_inv_pending_q=1 inside Core m's L1D & ran Ztso!) to prevent B->A deadlock.
+    assign l2_ztso_snoop_busy_c[m] = core_ztso_snoop_busy[m] && !core_dmem_stalled_c;
 
     w4_chimera_mpu_tilelink_bridge #(
         .ADDR_W           (XLEN),
@@ -1738,32 +2673,66 @@ module w4_cluster_top #(
                                        (l2_tl_d_opcode[m*3 +: 3] == 3'd6);
 `endif
 
-    // Merge dirty-drain snoop, peer-store snoop, and L2 TL-B/Ztso snoop
-    logic dr_snoop_this_c;
+    // Merge dirty-drain snoop, maintenance snoop (CMO/DMA/SBA/Ext), peer-store snoop,
+    // L2 TL-B/Ztso snoop (edge-qualified so a stalled tl_b_valid_o never re-arms
+    // core snoop_inv_pending_q forever!), and L2 UOC invalidation snoop (P1-3)
+    logic              dr_snoop_this_c;
+    logic              cm_snoop_this_c;
+    logic              l2_ztso_prev_q;
+    logic              l2_ztso_all_prev_q;
+    logic [LINE_W-1:0] l2_ztso_prev_ln_q;
+    logic              l2_ztso_edge_c;
+
+    always_ff @(posedge clk_i) begin : ff_l2_ztso_edge
+      if (sys_rst_sync_c) begin
+        l2_ztso_prev_q     <= 1'b0;
+        l2_ztso_all_prev_q <= 1'b0;
+        l2_ztso_prev_ln_q  <= {LINE_W{1'b0}};
+      end else begin
+        l2_ztso_prev_q     <= l2_ztso_snoop_valid[m];
+        l2_ztso_all_prev_q <= l2_ztso_snoop_valid[m] && l2_ztso_snoop_all[m];
+        l2_ztso_prev_ln_q  <= l2_ztso_snoop_pa[m*PA_W + 6 +: LINE_W];
+      end
+    end
+
     assign dr_snoop_this_c = (dr_state_q == DR_PULSE) && (dr_target_q == CORE_W'(m));
+    assign cm_snoop_this_c = (cm_state_q == CM_SNOOP_PULSE) && cm_snoop_mask_q[m];
+    assign l2_ztso_edge_c  = l2_ztso_snoop_valid[m] &&
+                             (!l2_ztso_prev_q ||
+                              (l2_ztso_snoop_pa[m*PA_W + 6 +: LINE_W] != l2_ztso_prev_ln_q) ||
+                              (l2_ztso_snoop_all[m] && !l2_ztso_all_prev_q));
 
     always_comb begin : comb_snoop_merge
       logic [XLEN-1:0] sel_pa;
       logic            multi_diff;
-      core_snoop_inv_valid[m] = dr_snoop_this_c || peer_snoop_v_q[m] ||
-                                br_snoop_v_w || l2_ztso_snoop_valid[m];
+      core_snoop_inv_valid[m] = dr_snoop_this_c || cm_snoop_this_c || peer_snoop_v_q[m] ||
+                                br_snoop_v_w || l2_ztso_edge_c || l2_uoc_v_w;
       if (dr_snoop_this_c) begin
         sel_pa = {{(XLEN-PA_W){1'b0}}, dr_line_q, 6'b000000};
+      end else if (cm_snoop_this_c) begin
+        sel_pa = cm_pa_q;
       end else if (peer_snoop_v_q[m]) begin
         sel_pa = peer_snoop_pa_q[m];
       end else if (br_snoop_v_w) begin
         sel_pa = br_snoop_pa_w;
-      end else begin
+      end else if (l2_ztso_edge_c) begin
         sel_pa = {{(XLEN-PA_W){1'b0}}, l2_ztso_snoop_pa[m*PA_W +: PA_W]};
+      end else begin
+        sel_pa = {{(XLEN-PA_W){1'b0}}, l2_uoc_pa_w};
       end
       // Escalate to inv_all if two simultaneous snoop sources target different lines
-      multi_diff = (peer_snoop_v_q[m] && (peer_snoop_pa_q[m][PA_W-1:6] != sel_pa[PA_W-1:6])) ||
+      multi_diff = (cm_snoop_this_c && (cm_pa_q[PA_W-1:6] != sel_pa[PA_W-1:6])) ||
+                   (peer_snoop_v_q[m] && (peer_snoop_pa_q[m][PA_W-1:6] != sel_pa[PA_W-1:6])) ||
                    (br_snoop_v_w && (br_snoop_pa_w[PA_W-1:6] != sel_pa[PA_W-1:6])) ||
-                   (l2_ztso_snoop_valid[m] && (l2_ztso_snoop_pa[m*PA_W + 6 +: LINE_W] != sel_pa[PA_W-1:6]));
+                   (l2_ztso_edge_c && (l2_ztso_snoop_pa[m*PA_W + 6 +: LINE_W] != sel_pa[PA_W-1:6])) ||
+                   (l2_uoc_v_w && (l2_uoc_pa_w[PA_W-1:6] != sel_pa[PA_W-1:6]));
       core_snoop_inv_pa[m]  = sel_pa;
       core_snoop_inv_all[m] = (dr_snoop_this_c && dr_all_q) ||
+                              (cm_snoop_this_c && cm_all_q) ||
                               (peer_snoop_v_q[m] && peer_snoop_all_q[m]) ||
                               (br_snoop_v_w && br_snoop_all_w) ||
+                              (l2_ztso_edge_c && l2_ztso_snoop_all[m]) ||
+                              (l2_uoc_v_w && l2_uoc_all_w) ||
                               multi_diff;
     end
   end
@@ -1802,22 +2771,84 @@ module w4_cluster_top #(
   logic [NUM_BANKS-1:0]       l2_bank_dom_ok_w;
   logic [NUM_BANKS-1:0]       l2_bank_ras_uncorr_w;
   logic [NUM_BANKS-1:0]       l2_bank_mshr_act_w;
+  logic [NUM_BANKS-1:0]       l2_bank_tag_par_err_w;
+  logic [NUM_BANKS-1:0]       l2_bank_prct_par_err_w;
+  logic [NUM_BANKS*2-1:0]     l2_bank_par_inj_c;
+
+`ifdef MOSAIC_L2_CLUSTER_AUDIT_PORTS
+  assign l2_bank_par_inj_c = l2_bank_par_inj_err_i;
+`else
+  assign l2_bank_par_inj_c = {(NUM_BANKS*2){1'b0}};
+`endif
+
+  // Wave 24 P0-12: Per-pod fusion transition tracker -> scoped L2 PRCT pod_mode_rebind
+  logic [NUM_PODS_EFF-1:0]    pod_fusion_prev_q;
+  logic [NUM_PODS_EFF-1:0]    pod_rebind_pend_q;
+  logic                       l2_pod_rebind_c;
+  logic [CORE_W-1:0]          l2_pod_rebind_owner_c;
+  logic [NUM_CORES-1:0]       l2_pod_rebind_old_mask_c;
+  logic [NUM_PODS_EFF-1:0]    l2_pod_rebind_clr_c;
+  logic [CORE_W-1:0]          l2_pod_home_master_c;
+
+  always_ff @(posedge clk_i) begin : ff_pod_rebind
+    if (sys_rst_sync_c) begin
+      pod_fusion_prev_q <= {NUM_PODS_EFF{1'b0}};
+      pod_rebind_pend_q <= {NUM_PODS_EFF{1'b0}};
+    end else begin
+      pod_fusion_prev_q <= pod_fusion_active_w;
+      for (int unsigned p = 0; p < NUM_PODS_EFF; p = p + 1) begin
+        if (POD_EN_EFF && (pod_fusion_active_w[p] != pod_fusion_prev_q[p])) begin
+          pod_rebind_pend_q[p] <= 1'b1;
+        end else if (l2_pod_rebind_clr_c[p]) begin
+          pod_rebind_pend_q[p] <= 1'b0;
+        end
+      end
+    end
+  end
+
+  always_comb begin : comb_pod_rebind
+    logic found_rb;
+    logic found_hm;
+    found_rb                 = 1'b0;
+    found_hm                 = 1'b0;
+    l2_pod_rebind_c          = 1'b0;
+    l2_pod_rebind_owner_c    = {CORE_W{1'b0}};
+    l2_pod_rebind_old_mask_c = {NUM_CORES{1'b0}};
+    l2_pod_rebind_clr_c      = {NUM_PODS_EFF{1'b0}};
+    l2_pod_home_master_c     = {CORE_W{1'b0}};
+    if (POD_EN_EFF) begin
+      for (int unsigned p = 0; p < NUM_PODS_EFF; p = p + 1) begin
+        if (!found_hm && pod_fusion_active_w[p]) begin
+          found_hm             = 1'b1;
+          l2_pod_home_master_c = CORE_W'(p * 2);
+        end
+        if (!found_rb && pod_rebind_pend_q[p]) begin
+          found_rb                 = 1'b1;
+          l2_pod_rebind_c          = 1'b1;
+          l2_pod_rebind_clr_c[p]   = 1'b1;
+          l2_pod_rebind_owner_c    = CORE_W'(p * 2);
+          if ((p * 2) < NUM_CORES)     l2_pod_rebind_old_mask_c[p * 2]     = 1'b1;
+          if ((p * 2 + 1) < NUM_CORES) l2_pod_rebind_old_mask_c[p * 2 + 1] = 1'b1;
+        end
+      end
+    end
+  end
 
   /* verilator lint_off UNUSEDSIGNAL */
   logic                       l2_tpl_rej_w;
   logic                       l2_pinv_v_w, l2_pinv_pg16k_w;
   logic [PPN_W-1:0]           l2_pinv_ppn_w;
   logic [7:0]                 l2_pinv_ep_w;
-  logic                       l2_uoc_v_w, l2_ph_v_w;
-  logic [PA_W-1:0]            l2_uoc_pa_w, l2_ph_pa_w;
+  logic                       l2_ph_v_w;
+  logic [PA_W-1:0]            l2_ph_pa_w;
   logic [DOM_W-1:0]           l2_ph_dom_w;
   logic [NUM_BANKS-1:0]       l2_bank_fl_w, l2_bank_healed_w, l2_bank_refetch_w;
   logic [31:0]                l2_zero_hits_w, l2_fl_hits_w;
   logic                       unused_l2_d_side;
   assign unused_l2_d_side = (|l2_tl_d_line) ^ (|l2_tl_d_beats) ^ (|l2_tl_d_enc_mode) ^
                             l2_tpl_rej_w ^ l2_pinv_v_w ^ l2_pinv_pg16k_w ^
-                            (|l2_pinv_ppn_w) ^ (|l2_pinv_ep_w) ^ l2_uoc_v_w ^
-                            (|l2_uoc_pa_w) ^ l2_ph_v_w ^ (|l2_ph_pa_w) ^ (|l2_ph_dom_w) ^
+                            (|l2_pinv_ppn_w) ^ (|l2_pinv_ep_w) ^
+                            l2_ph_v_w ^ (|l2_ph_pa_w) ^ (|l2_ph_dom_w) ^
                             (|l2_bank_fl_w) ^ (|l2_bank_healed_w) ^ (|l2_bank_refetch_w) ^
                             (|l2_zero_hits_w) ^ (|l2_fl_hits_w);
   /* verilator lint_on UNUSEDSIGNAL */
@@ -1848,10 +2879,11 @@ module w4_cluster_top #(
       .strict_dom_iso_i         (1'b1),
       .const_lat_en_i           (1'b1),
       .opt_local_tpl_en_i       (L2_OPT_TPL_EN),
-      .pod_fused_en_i           (POD_EN_EFF && (|pod_fuse_req_i)),
-      .pod_home_master_i        ({CORE_W{1'b0}}),
-      .pod_mode_rebind_i        (1'b0),
-      .pod_rebind_owner_i       ({CORE_W{1'b0}}),
+      .pod_fused_en_i           (POD_EN_EFF && (|pod_fusion_active_w)),
+      .pod_home_master_i        (l2_pod_home_master_c),
+      .pod_mode_rebind_i        (l2_pod_rebind_c),
+      .pod_rebind_owner_i       (l2_pod_rebind_owner_c),
+      .pod_rebind_old_mask_i    (l2_pod_rebind_old_mask_c),
 `ifdef MOSAIC_L2_CLUSTER_AUDIT_PORTS
       .tpl64_wr_valid_i         (l2_tpl64_wr_valid_i),
       .tpl64_wr_dom_i           ({DOM_W{1'b0}}),
@@ -1869,6 +2901,11 @@ module w4_cluster_top #(
       .tpl512_wr_data_i         (512'd0),
       .dom_flush_valid_i        (1'b0),
       .dom_flush_id_i           ({DOM_W{1'b0}}),
+      .cmo_req_valid_i          (l2_cmo_req_valid_c),
+      .cmo_req_all_i            (l2_cmo_req_all_c),
+      .cmo_req_op_i             (l2_cmo_req_op_c),
+      .cmo_req_pa_i             (l2_cmo_req_pa_c),
+      .cmo_req_ready_o          (l2_cmo_req_ready_w),
       .tpl_wr_reject_o          (l2_tpl_rej_w),
       .barrier_req_valid_i      (1'b0),
       .barrier_req_kind_i       (2'd0),
@@ -1880,11 +2917,13 @@ module w4_cluster_top #(
       .page_inv_pg16k_o         (l2_pinv_pg16k_w),
       .page_inv_epoch_o         (l2_pinv_ep_w),
       .coh_inv_uoc_valid_o      (l2_uoc_v_w),
+      .coh_inv_uoc_all_o        (l2_uoc_all_w),
       .coh_inv_uoc_pa_o         (l2_uoc_pa_w),
       .preview_hint_valid_o     (l2_ph_v_w),
       .preview_hint_pa_o        (l2_ph_pa_w),
       .preview_hint_dom_o       (l2_ph_dom_w),
       .ztso_snoop_valid_o       (l2_ztso_snoop_valid),
+      .ztso_snoop_all_o         (l2_ztso_snoop_all),
       .ztso_snoop_pa_o          (l2_ztso_snoop_pa),
       .ztso_snoop_busy_i        (l2_ztso_snoop_busy_c),
       .tl_a_valid_i             (l2_tl_a_valid),
@@ -1964,6 +3003,9 @@ module w4_cluster_top #(
       .bank_sentinel_swmr_ok_o  (l2_bank_swmr_ok_w),
       .bank_sentinel_dom_ok_o   (l2_bank_dom_ok_w),
       .bank_sentinel_mshr_act_o (l2_bank_mshr_act_w),
+      .bank_tag_parity_err_o    (l2_bank_tag_par_err_w),
+      .bank_prct_parity_err_o   (l2_bank_prct_par_err_w),
+      .bank_par_inj_err_i       (l2_bank_par_inj_c),
       .total_hits_o             (l2_total_hits_o),
       .total_misses_o           (l2_total_misses_o),
       .total_probes_o           (l2_total_probes_o),
@@ -1990,6 +3032,9 @@ module w4_cluster_top #(
   assign l2_bank_ras_healed_obs_o  = l2_bank_healed_w;
   assign l2_bank_ras_refetch_obs_o = l2_bank_refetch_w;
   assign l2_bank_ras_uncorr_obs_o  = l2_bank_ras_uncorr_w;
+  assign l2_bank_tag_par_err_obs_o = l2_bank_tag_par_err_w;
+  assign l2_bank_prct_par_err_obs_o = l2_bank_prct_par_err_w;
+  assign dr_wdg_timeout_obs_o      = dr_wdg_timeout_q;
   assign l2_zero_hits_obs_o        = l2_zero_hits_w;
   assign l2_tl_d_fire_obs_o        = l2_tl_d_valid & l2_tl_d_ready;
   assign l2_tl_d_link_beats_obs_o  = l2_tl_d_beats;
@@ -2067,8 +3112,8 @@ module w4_cluster_top #(
         .bank_dom_ok_i          (l2_bank_dom_ok_w),
         .bank_ras_uncorr_i      (l2_bank_ras_uncorr_w),
         .bank_mshr_active_i     (l2_bank_mshr_act_w),
-        .bank_tag_parity_err_i  ({NUM_BANKS{1'b0}}),
-        .bank_prct_parity_err_i ({NUM_BANKS{1'b0}}),
+        .bank_tag_parity_err_i  (l2_bank_tag_par_err_w),
+        .bank_prct_parity_err_i (l2_bank_prct_par_err_w),
         .inj_fault_en_i         (sentinel_inj_en_i),
         .inj_fault_sel_i        (sentinel_inj_sel_i),
         .inj_dualrail_seu_i     (sentinel_inj_dr_seu_i),
@@ -2175,6 +3220,7 @@ module w4_cluster_top #(
     logic unused_xver_off;
     assign unused_xver_off = (|l2_bank_swmr_ok_w) ^ (|l2_bank_dom_ok_w) ^
                              (|l2_bank_ras_uncorr_w) ^ (|l2_bank_mshr_act_w) ^
+                             (|l2_bank_tag_par_err_w) ^ (|l2_bank_prct_par_err_w) ^
                              xver_audit_check_i ^ xver_audit_reset_i ^
                              (|xver_audit_group_b_i) ^ xver_scrub_ack_i ^
                              (|xver_inj_core_mask_i) ^ (|xver_inj_data_xor_i) ^
@@ -2230,16 +3276,6 @@ module w4_cluster_top #(
   logic        dm_abs_rsp_valid_q;
   logic [63:0] dm_abs_rsp_rdata_q;
   logic        dm_abs_rsp_err_q;
-
-  logic        sba_req_valid_w, sba_req_ready_c;
-  logic        sba_req_we_w;
-  logic [63:0] sba_req_addr_w;
-  logic [2:0]  sba_req_size_w;
-  logic [7:0]  sba_req_wstrb_w;
-  logic [63:0] sba_req_wdata_w;
-  logic        sba_rsp_valid_c, sba_rsp_ready_w;
-  logic [63:0] sba_rsp_rdata_c;
-  logic        sba_rsp_err_c;
 
   /* verilator lint_off UNUSEDSIGNAL */
   logic        dtm_busy_tck_w, dtm_sys_busy_w;
@@ -2620,29 +3656,29 @@ module w4_cluster_top #(
       .mmio_rsp_ready_i   ((mm_state_q == MM_RSP) && (mm_slv_q == SLV_VIRTIO)),
       .mmio_rsp_rdata_o   (virtio_rsp_rdata_w),
       .mmio_rsp_err_o     (virtio_rsp_err_w),
-      .dma_req_valid_o    (virtio_dma_req_valid_o),
-      .dma_req_ready_i    (virtio_dma_req_ready_i),
-      .dma_req_we_o       (virtio_dma_req_we_o),
-      .dma_req_addr_o     (virtio_dma_req_addr_o),
-      .dma_req_wstrb_o    (virtio_dma_req_wstrb_o),
-      .dma_req_wdata_o    (virtio_dma_req_wdata_o),
-      .dma_rsp_valid_i    (virtio_dma_rsp_valid_i),
-      .dma_rsp_ready_o    (virtio_dma_rsp_ready_o),
-      .dma_rsp_rdata_i    (virtio_dma_rsp_rdata_i),
-      .dma_rsp_err_i      (virtio_dma_rsp_err_i),
-      .desc_valid_o       (virtio_desc_valid_o),
-      .desc_ready_i       (virtio_desc_ready_i),
-      .desc_queue_o       (virtio_desc_queue_o),
-      .desc_id_o          (virtio_desc_id_o),
-      .desc_addr_o        (virtio_desc_addr_o),
-      .desc_len_o         (virtio_desc_len_o),
-      .desc_flags_o       (virtio_desc_flags_o),
-      .desc_next_o        (virtio_desc_next_o),
-      .used_valid_i       (virtio_used_valid_i),
-      .used_ready_o       (virtio_used_ready_o),
-      .used_queue_i       (virtio_used_queue_i),
-      .used_id_i          (virtio_used_id_i),
-      .used_len_i         (virtio_used_len_i),
+      .dma_req_valid_o    (vdev_dma_req_valid_w),
+      .dma_req_ready_i    (vdev_dma_req_ready_c),
+      .dma_req_we_o       (vdev_dma_req_we_w),
+      .dma_req_addr_o     (vdev_dma_req_addr_w),
+      .dma_req_wstrb_o    (vdev_dma_req_wstrb_w),
+      .dma_req_wdata_o    (vdev_dma_req_wdata_w),
+      .dma_rsp_valid_i    (vdev_dma_rsp_valid_c),
+      .dma_rsp_ready_o    (vdev_dma_rsp_ready_w),
+      .dma_rsp_rdata_i    (vdev_dma_rsp_rdata_c),
+      .dma_rsp_err_i      (vdev_dma_rsp_err_c),
+      .desc_valid_o       (vdev_desc_valid_w),
+      .desc_ready_i       (vdev_desc_ready_c),
+      .desc_queue_o       (vdev_desc_queue_w),
+      .desc_id_o          (vdev_desc_id_w),
+      .desc_addr_o        (vdev_desc_addr_w),
+      .desc_len_o         (vdev_desc_len_w),
+      .desc_flags_o       (vdev_desc_flags_w),
+      .desc_next_o        (vdev_desc_next_w),
+      .used_valid_i       (vdev_used_valid_c),
+      .used_ready_o       (vdev_used_ready_w),
+      .used_queue_i       (vdev_used_queue_c),
+      .used_id_i          (vdev_used_id_c),
+      .used_len_i         (vdev_used_len_c),
       .irq_o              (virtio_irq_w),
       .device_status_o    (virtio_dev_status_w),
       .driver_features_o  (virtio_drv_feat_w),
@@ -2929,7 +3965,7 @@ module w4_cluster_top #(
             9'h002: csr_rsp_rdata_q <= {xver_ras_log_total_w,
                                         {{(8-NUM_CORES){1'b0}}, xver_core_fenced_w},
                                         sentinel_cause_mask_w,
-                                        4'd0, xver_tmr_fault_slice_w,
+                                        3'd0, dr_wdg_timeout_q, xver_tmr_fault_slice_w,
                                         xver_audit_mismatch_w, xver_dcls_mismatch_w,
                                         xver_tmr_uncorr_fault_w, xver_tmr_scrub_req_w,
                                         xver_tmr_single_masked_w, sentinel_err_dr_w,
@@ -3107,9 +4143,14 @@ module w4_cluster_top #(
 
   // =========================================================================
   // 12. Downstream 64-Bit 8-Beat AXI4 Master Arbiter
-  //     Merges NUM_BANKS L2 Bank AXI4 ports (+ Debug SBA RAM path) -> `m_axi_*`
+  //     Merges NUM_BANKS L2 Bank AXI4 ports + Svpbmt NC/IO Direct Bypass
+  //     (AxCACHE=0010/0000) + Coherent Debug SBA RAM path -> `m_axi_*`
   //     Enforces same-cycle `cluster_bus_clamp_c` on all external writes!
   // =========================================================================
+  localparam logic [1:0] AX_SRC_L2  = 2'd0;
+  localparam logic [1:0] AX_SRC_NC  = 2'd1;
+  localparam logic [1:0] AX_SRC_SBA = 2'd2;
+
   typedef enum logic [1:0] {
     AXR_IDLE = 2'd0,
     AXR_ADDR = 2'd1,
@@ -3123,19 +4164,23 @@ module w4_cluster_top #(
   } axi_wr_state_e;
 
   axi_rd_state_e      axr_state_q;
-  logic               axr_is_sba_q;
+  logic [1:0]         axr_src_q;
   logic [BANK_W-1:0]  axr_bank_q;
   logic [BANK_W-1:0]  axr_rr_q;
   logic [XLEN-1:0]    axr_addr_q;
   logic [7:0]         axr_len_q;
   logic [2:0]         axr_size_q;
   logic [1:0]         axr_burst_q;
+  logic [3:0]         axr_cache_q;
   logic               sba_axi_r_v_q;
   logic [63:0]        sba_axi_rdata_q;
   logic               sba_axi_rerr_q;
+  logic               nc_axi_r_v_q;
+  logic [63:0]        nc_axi_rdata_q;
+  logic               nc_axi_rerr_q;
 
   axi_wr_state_e      axw_state_q;
-  logic               axw_is_sba_q;
+  logic [1:0]         axw_src_q;
   logic [BANK_W-1:0]  axw_bank_q;
   logic [BANK_W-1:0]  axw_rr_q;
   logic               axw_aw_done_q;
@@ -3144,16 +4189,22 @@ module w4_cluster_top #(
   logic [7:0]         axw_len_q;
   logic [2:0]         axw_size_q;
   logic [1:0]         axw_burst_q;
-  logic [63:0]        axw_sba_wdata_q;
-  logic [7:0]         axw_sba_wstrb_q;
+  logic [3:0]         axw_cache_q;
+  logic [63:0]        axw_aux_wdata_q;
+  logic [7:0]         axw_aux_wstrb_q;
   logic               sba_axi_b_v_q;
   logic               sba_axi_berr_q;
+  logic               nc_axi_b_v_q;
+  logic               nc_axi_berr_q;
 
-  logic sba_ram_rd_c;
-  logic sba_ram_wr_c;
-  assign sba_ram_rd_c = sba_req_valid_w && pa_is_ram(sba_req_addr_w) && !sba_req_we_w && !sba_axi_r_v_q;
-  assign sba_ram_wr_c = sba_req_valid_w && pa_is_ram(sba_req_addr_w) &&  sba_req_we_w &&
-                        !sba_axi_b_v_q && !cluster_bus_clamp_c;
+  logic nc_rd_elig_c;
+  logic nc_wr_elig_c;
+  logic sba_rd_elig_c;
+  logic sba_wr_elig_c;
+  assign nc_rd_elig_c  = nc_axi_rd_req_c && !nc_axi_r_v_q;
+  assign nc_wr_elig_c  = nc_axi_wr_req_c && !nc_axi_b_v_q && !cluster_bus_clamp_c;
+  assign sba_rd_elig_c = cm_sba_axi_rd_req_c && !sba_axi_r_v_q;
+  assign sba_wr_elig_c = cm_sba_axi_wr_req_c && !sba_axi_b_v_q && !cluster_bus_clamp_c;
 
   // Read bank pick (power-of-2 NUM_BANKS rotating scan)
   logic              axr_found_c;
@@ -3190,55 +4241,79 @@ module w4_cluster_top #(
     end
   end
 
-  // Connect SBA ready & response mux (MMIO vs RAM AXI4)
-  assign sba_req_ready_c = sba_is_mmio_c
-                           ? mm_take_sba_c
-                           : ((sba_ram_rd_c && (axr_state_q == AXR_IDLE) && !axr_found_c) ||
-                              (sba_ram_wr_c && (axw_state_q == AXW_IDLE) && !axw_found_c));
-  assign sba_rsp_valid_c = ((mm_state_q == MM_RET) && mm_src_is_sba_q) ||
-                           sba_axi_r_v_q || sba_axi_b_v_q;
-  assign sba_rsp_rdata_c = ((mm_state_q == MM_RET) && mm_src_is_sba_q)
-                           ? mm_rdata_q
-                           : (sba_axi_r_v_q ? sba_axi_rdata_q : 64'd0);
-  assign sba_rsp_err_c   = ((mm_state_q == MM_RET) && mm_src_is_sba_q)
-                           ? mm_err_q
-                           : (sba_axi_r_v_q ? sba_axi_rerr_q : sba_axi_berr_q);
+  // Connect Section 6 <-> Section 12 handshakes for Svpbmt NC/IO & Coherent SBA
+  assign mm_sba_ret_c = (mm_state_q == MM_RET) && mm_src_is_sba_q;
+
+  assign nc_axi_ack_c = ((axr_state_q == AXR_IDLE) && !axr_found_c && nc_rd_elig_c) ||
+                        ((axw_state_q == AXW_IDLE) && !axw_found_c && nc_wr_elig_c);
+  assign nc_axi_rsp_v_c     = nc_axi_r_v_q || nc_axi_b_v_q;
+  assign nc_axi_rsp_rdata_c = nc_axi_r_v_q ? nc_axi_rdata_q : 64'd0;
+  assign nc_axi_rsp_err_c   = nc_axi_r_v_q ? nc_axi_rerr_q  : nc_axi_berr_q;
+
+  assign cm_sba_axi_ack_c = ((axr_state_q == AXR_IDLE) && !axr_found_c && !nc_rd_elig_c && sba_rd_elig_c) ||
+                            ((axw_state_q == AXW_IDLE) && !axw_found_c && !nc_wr_elig_c && sba_wr_elig_c);
+  assign cm_sba_axi_rsp_v_c     = sba_axi_r_v_q || sba_axi_b_v_q;
+  assign cm_sba_axi_rsp_rdata_c = sba_axi_r_v_q ? sba_axi_rdata_q : 64'd0;
+  assign cm_sba_axi_rsp_err_c   = sba_axi_r_v_q ? sba_axi_rerr_q  : sba_axi_berr_q;
+
+  // Connect SBA ready & response mux (MMIO vs Coherent RAM via Maintenance FSM — P0-22)
+  assign sba_req_ready_c = sba_is_mmio_c ? mm_take_sba_c : sba_ram_req_ready_c;
+  assign sba_rsp_valid_c = mm_sba_ret_c || sba_ram_rsp_v_q;
+  assign sba_rsp_rdata_c = mm_sba_ret_c ? mm_rdata_q : sba_ram_rsp_rdata_q;
+  assign sba_rsp_err_c   = mm_sba_ret_c ? mm_err_q   : sba_ram_rsp_err_q;
 
   // AXI4 Read Channel FSM
   always_ff @(posedge clk_i) begin : ff_axi_rd
     if (sys_rst_sync_c) begin
       axr_state_q     <= AXR_IDLE;
-      axr_is_sba_q    <= 1'b0;
+      axr_src_q       <= AX_SRC_L2;
       axr_bank_q      <= {BANK_W{1'b0}};
       axr_rr_q        <= {BANK_W{1'b0}};
       axr_addr_q      <= {XLEN{1'b0}};
       axr_len_q       <= 8'd0;
       axr_size_q      <= 3'd3;
       axr_burst_q     <= 2'b01;
+      axr_cache_q     <= 4'b1111;
       sba_axi_r_v_q   <= 1'b0;
       sba_axi_rdata_q <= 64'd0;
       sba_axi_rerr_q  <= 1'b0;
+      nc_axi_r_v_q    <= 1'b0;
+      nc_axi_rdata_q  <= 64'd0;
+      nc_axi_rerr_q   <= 1'b0;
     end else begin
-      if (sba_axi_r_v_q && sba_rsp_ready_w && !((mm_state_q == MM_RET) && mm_src_is_sba_q)) begin
+      if (sba_axi_r_v_q && cm_sba_axi_rsp_clr_c) begin
         sba_axi_r_v_q <= 1'b0;
+      end
+      if (nc_axi_r_v_q && nc_axi_rsp_clr_c) begin
+        nc_axi_r_v_q <= 1'b0;
       end
       case (axr_state_q)
         AXR_IDLE: begin
           if (axr_found_c) begin
-            axr_is_sba_q <= 1'b0;
+            axr_src_q    <= AX_SRC_L2;
             axr_bank_q   <= axr_pick_c;
             axr_rr_q     <= axr_pick_c + {{(BANK_W-1){1'b0}}, 1'b1};
             axr_addr_q   <= {{(XLEN-PA_W){1'b0}}, l2_axi_araddr[axr_pick_c*PA_W +: PA_W]};
             axr_len_q    <= l2_axi_arlen[axr_pick_c*8 +: 8];
             axr_size_q   <= l2_axi_arsize[axr_pick_c*3 +: 3];
             axr_burst_q  <= l2_axi_arburst[axr_pick_c*2 +: 2];
+            axr_cache_q  <= 4'b1111;
             axr_state_q  <= AXR_ADDR;
-          end else if (sba_ram_rd_c) begin
-            axr_is_sba_q <= 1'b1;
-            axr_addr_q   <= {sba_req_addr_w[XLEN-1:3], 3'b000};
+          end else if (nc_rd_elig_c) begin
+            axr_src_q    <= AX_SRC_NC;
+            axr_addr_q   <= nc_axi_addr_c;
             axr_len_q    <= 8'd0;
             axr_size_q   <= 3'd3;
             axr_burst_q  <= 2'b01;
+            axr_cache_q  <= nc_axi_cache_c;
+            axr_state_q  <= AXR_ADDR;
+          end else if (sba_rd_elig_c) begin
+            axr_src_q    <= AX_SRC_SBA;
+            axr_addr_q   <= cm_sba_axi_addr_c;
+            axr_len_q    <= 8'd0;
+            axr_size_q   <= 3'd3;
+            axr_burst_q  <= 2'b01;
+            axr_cache_q  <= 4'b0010;
             axr_state_q  <= AXR_ADDR;
           end
         end
@@ -3251,10 +4326,15 @@ module w4_cluster_top #(
 
         AXR_DATA: begin
           if (m_axi_rvalid_i && m_axi_rready_o) begin
-            if (axr_is_sba_q) begin
+            if (axr_src_q == AX_SRC_SBA) begin
               sba_axi_r_v_q   <= 1'b1;
               sba_axi_rdata_q <= m_axi_rdata_i;
               sba_axi_rerr_q  <= (m_axi_rresp_i != 2'b00);
+              axr_state_q     <= AXR_IDLE;
+            end else if (axr_src_q == AX_SRC_NC) begin
+              nc_axi_r_v_q    <= 1'b1;
+              nc_axi_rdata_q  <= m_axi_rdata_i;
+              nc_axi_rerr_q   <= (m_axi_rresp_i != 2'b00);
               axr_state_q     <= AXR_IDLE;
             end else if (m_axi_rlast_i) begin
               axr_state_q <= AXR_IDLE;
@@ -3279,18 +4359,20 @@ module w4_cluster_top #(
     end
 
     m_axi_arvalid_o = (axr_state_q == AXR_ADDR);
-    m_axi_arid_o    = axr_is_sba_q ? 4'hF : {{(AXI_ID_W-BANK_W){1'b0}}, axr_bank_q};
+    m_axi_arid_o    = (axr_src_q == AX_SRC_SBA) ? 4'hF :
+                      (axr_src_q == AX_SRC_NC)  ? 4'hE :
+                                                  {{(AXI_ID_W-BANK_W){1'b0}}, axr_bank_q};
     m_axi_araddr_o  = axr_addr_q;
     m_axi_arlen_o   = axr_len_q;
     m_axi_arsize_o  = axr_size_q;
     m_axi_arburst_o = axr_burst_q;
     m_axi_arlock_o  = 1'b0;
-    m_axi_arcache_o = 4'b1111;
+    m_axi_arcache_o = axr_cache_q;
     m_axi_arprot_o  = 3'b000;
     m_axi_arqos_o   = 4'd0;
 
     if (axr_state_q == AXR_DATA) begin
-      if (axr_is_sba_q) begin
+      if (axr_src_q != AX_SRC_L2) begin
         m_axi_rready_o = 1'b1;
       end else begin
         l2_axi_rvalid[axr_bank_q]          = m_axi_rvalid_i;
@@ -3308,7 +4390,7 @@ module w4_cluster_top #(
   always_ff @(posedge clk_i) begin : ff_axi_wr
     if (sys_rst_sync_c) begin
       axw_state_q     <= AXW_IDLE;
-      axw_is_sba_q    <= 1'b0;
+      axw_src_q       <= AX_SRC_L2;
       axw_bank_q      <= {BANK_W{1'b0}};
       axw_rr_q        <= {BANK_W{1'b0}};
       axw_aw_done_q   <= 1'b0;
@@ -3317,36 +4399,55 @@ module w4_cluster_top #(
       axw_len_q       <= 8'd0;
       axw_size_q      <= 3'd3;
       axw_burst_q     <= 2'b01;
-      axw_sba_wdata_q <= 64'd0;
-      axw_sba_wstrb_q <= 8'd0;
+      axw_cache_q     <= 4'b1111;
+      axw_aux_wdata_q <= 64'd0;
+      axw_aux_wstrb_q <= 8'd0;
       sba_axi_b_v_q   <= 1'b0;
       sba_axi_berr_q  <= 1'b0;
+      nc_axi_b_v_q    <= 1'b0;
+      nc_axi_berr_q   <= 1'b0;
     end else begin
-      if (sba_axi_b_v_q && sba_rsp_ready_w &&
-          !((mm_state_q == MM_RET) && mm_src_is_sba_q) && !sba_axi_r_v_q) begin
+      if (sba_axi_b_v_q && cm_sba_axi_rsp_clr_c) begin
         sba_axi_b_v_q <= 1'b0;
+      end
+      if (nc_axi_b_v_q && nc_axi_rsp_clr_c) begin
+        nc_axi_b_v_q <= 1'b0;
       end
       case (axw_state_q)
         AXW_IDLE: begin
           if (axw_found_c) begin
-            axw_is_sba_q  <= 1'b0;
+            axw_src_q     <= AX_SRC_L2;
             axw_bank_q    <= axw_pick_c;
             axw_rr_q      <= axw_pick_c + {{(BANK_W-1){1'b0}}, 1'b1};
             axw_addr_q    <= {{(XLEN-PA_W){1'b0}}, l2_axi_awaddr[axw_pick_c*PA_W +: PA_W]};
             axw_len_q     <= l2_axi_awlen[axw_pick_c*8 +: 8];
             axw_size_q    <= l2_axi_awsize[axw_pick_c*3 +: 3];
             axw_burst_q   <= l2_axi_awburst[axw_pick_c*2 +: 2];
+            axw_cache_q   <= 4'b1111;
             axw_aw_done_q <= 1'b0;
             axw_w_done_q  <= 1'b0;
             axw_state_q   <= AXW_SEND;
-          end else if (sba_ram_wr_c) begin
-            axw_is_sba_q    <= 1'b1;
-            axw_addr_q      <= {sba_req_addr_w[XLEN-1:3], 3'b000};
+          end else if (nc_wr_elig_c) begin
+            axw_src_q       <= AX_SRC_NC;
+            axw_addr_q      <= nc_axi_addr_c;
             axw_len_q       <= 8'd0;
             axw_size_q      <= 3'd3;
             axw_burst_q     <= 2'b01;
-            axw_sba_wdata_q <= sba_req_wdata_w;
-            axw_sba_wstrb_q <= sba_req_wstrb_w;
+            axw_cache_q     <= nc_axi_cache_c;
+            axw_aux_wdata_q <= nc_axi_wdata_c;
+            axw_aux_wstrb_q <= nc_axi_wstrb_c;
+            axw_aw_done_q   <= 1'b0;
+            axw_w_done_q    <= 1'b0;
+            axw_state_q     <= AXW_SEND;
+          end else if (sba_wr_elig_c) begin
+            axw_src_q       <= AX_SRC_SBA;
+            axw_addr_q      <= cm_sba_axi_addr_c;
+            axw_len_q       <= 8'd0;
+            axw_size_q      <= 3'd3;
+            axw_burst_q     <= 2'b01;
+            axw_cache_q     <= 4'b0010;
+            axw_aux_wdata_q <= cm_sba_axi_wdata_c;
+            axw_aux_wstrb_q <= cm_sba_axi_wstrb_c;
             axw_aw_done_q   <= 1'b0;
             axw_w_done_q    <= 1'b0;
             axw_state_q     <= AXW_SEND;
@@ -3367,9 +4468,12 @@ module w4_cluster_top #(
 
         AXW_RESP: begin
           if (m_axi_bvalid_i && m_axi_bready_o) begin
-            if (axw_is_sba_q) begin
+            if (axw_src_q == AX_SRC_SBA) begin
               sba_axi_b_v_q  <= 1'b1;
               sba_axi_berr_q <= (m_axi_bresp_i != 2'b00);
+            end else if (axw_src_q == AX_SRC_NC) begin
+              nc_axi_b_v_q   <= 1'b1;
+              nc_axi_berr_q  <= (m_axi_bresp_i != 2'b00);
             end
             axw_state_q <= AXW_IDLE;
           end
@@ -3391,21 +4495,23 @@ module w4_cluster_top #(
     end
 
     m_axi_awvalid_o = (axw_state_q == AXW_SEND) && !axw_aw_done_q && !cluster_bus_clamp_c;
-    m_axi_awid_o    = axw_is_sba_q ? 4'hF : {{(AXI_ID_W-BANK_W){1'b0}}, axw_bank_q};
+    m_axi_awid_o    = (axw_src_q == AX_SRC_SBA) ? 4'hF :
+                      (axw_src_q == AX_SRC_NC)  ? 4'hE :
+                                                  {{(AXI_ID_W-BANK_W){1'b0}}, axw_bank_q};
     m_axi_awaddr_o  = axw_addr_q;
     m_axi_awlen_o   = axw_len_q;
     m_axi_awsize_o  = axw_size_q;
     m_axi_awburst_o = axw_burst_q;
     m_axi_awlock_o  = 1'b0;
-    m_axi_awcache_o = 4'b1111;
+    m_axi_awcache_o = axw_cache_q;
     m_axi_awprot_o  = 3'b000;
     m_axi_awqos_o   = 4'd0;
 
     if ((axw_state_q == AXW_SEND) && !axw_w_done_q) begin
-      if (axw_is_sba_q) begin
+      if (axw_src_q != AX_SRC_L2) begin
         m_axi_wvalid_o = !cluster_bus_clamp_c;
-        m_axi_wdata_o  = axw_sba_wdata_q;
-        m_axi_wstrb_o  = axw_sba_wstrb_q;
+        m_axi_wdata_o  = axw_aux_wdata_q;
+        m_axi_wstrb_o  = axw_aux_wstrb_q;
         m_axi_wlast_o  = 1'b1;
       end else begin
         m_axi_wvalid_o            = l2_axi_wvalid[axw_bank_q] && !cluster_bus_clamp_c;
@@ -3422,7 +4528,7 @@ module w4_cluster_top #(
     end
 
     if (axw_state_q == AXW_RESP) begin
-      if (axw_is_sba_q) begin
+      if (axw_src_q != AX_SRC_L2) begin
         m_axi_bready_o = 1'b1;
       end else begin
         l2_axi_bvalid[axw_bank_q]        = m_axi_bvalid_i;
@@ -3437,6 +4543,7 @@ module w4_cluster_top #(
   /* verilator lint_off UNUSEDSIGNAL */
   logic unused_axi_ids;
   assign unused_axi_ids = (^m_axi_rid_i) ^ (^m_axi_bid_i) ^
+                          (|ext_snoop_inv_pa_i[5:0]) ^
                           (|core_dmem_req_size[0]) ^ (|core_dmem_req_amo_op[0]) ^
                           (|core_dmem_req_aq) ^ (|core_dmem_req_rl);
   /* verilator lint_on UNUSEDSIGNAL */
