@@ -31395,6 +31395,7 @@ module mosaic_core #(
           .COLD_MCP2_EN        (1'b1),
           .CAM_SEQ_SRAM        (1'b1),
           .CAM_ENTRIES         (USE_ICS55_HARD_SRAM ? 16 : 32),
+          .TPL_XOR_COMPACT     (USE_ICS55_HARD_SRAM ? 1'b0 : 1'b1),
           .UOC_ENTRIES         (512),
           .UOC_WAYS            (4),
           .USTATE_TAG_EN       (1'b1),

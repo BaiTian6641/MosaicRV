@@ -1932,6 +1932,9 @@ module mosaic_chimera_v2_fe #(
     logic [EMIT_INT_W*64-1:0]        ei_f_s1_tpl_rdata_w;
     logic [EMIT_INT_W*64-1:0]        ei_f_s1_f0_w;
     logic [EMIT_INT_W*64-1:0]        ei_f_s1_f1_w;
+    logic [EMIT_INT_W*4-1:0]         ei_emit_guest_len_w;
+    logic                            ei_emit_step_valid_w;
+    logic [63:0]                     ei_emit_end_pc_w;
     /* verilator lint_on UNUSEDSIGNAL */
 
     if (!POD_HOOKS_EN) begin : g_ei_in_standalone
@@ -2122,7 +2125,10 @@ module mosaic_chimera_v2_fe #(
         .stack_rat_canonical_o (emit_stack_rat_canon_w),
         .emit_is_guard_o    (ei_emit_is_guard_unused_w),
         .emit_is_fold_csum_o(ei_emit_is_fold_csum_unused_w),
-        .loop_busy_o        (ei_loop_busy_unused_w)
+        .loop_busy_o        (ei_loop_busy_unused_w),
+        .emit_guest_len_o   (ei_emit_guest_len_w),
+        .emit_step_valid_o  (ei_emit_step_valid_w),
+        .emit_end_pc_o      (ei_emit_end_pc_w)
     );
     /* verilator lint_off UNUSEDSIGNAL */
     logic emit_stack_rat_canon_obs_w;
@@ -2248,7 +2254,9 @@ module mosaic_chimera_v2_fe #(
             assign pod_hi_emit_pc_o          = EXT_STREAM_STATUS_EN
                                                ? {{((EMIT_W-1)*64){1'b0}}, fe_in_prog_pc_c}
                                                : {(EMIT_W*64){1'b0}};
-            assign pod_hi_emit_op_o          = {(EMIT_W*6){1'b0}};
+            assign pod_hi_emit_op_o          = EXT_STREAM_STATUS_EN
+                                               ? {{(EMIT_W*2){1'b0}}, ei_emit_guest_len_w[0 +: EMIT_W*4]}
+                                               : {(EMIT_W*6){1'b0}};
             assign pod_hi_emit_mem_size_o    = {(EMIT_W*3){1'b0}};
             assign pod_hi_emit_use_imm_o     = {EMIT_W{1'b0}};
             assign pod_hi_emit_is_amo_o      = {EMIT_W{1'b0}};
@@ -2260,7 +2268,9 @@ module mosaic_chimera_v2_fe #(
             assign pod_hi_emit_is_mmio_o     = EXT_STREAM_STATUS_EN
                                                ? {{(EMIT_W-1){1'b0}}, fe_emit_drain_busy_c}
                                                : {EMIT_W{1'b0}};
-            assign pod_hi_emit_is_linmem_o   = {EMIT_W{1'b0}};
+            assign pod_hi_emit_is_linmem_o   = EXT_STREAM_STATUS_EN
+                                               ? EMIT_W'(ei_emit_step_valid_w)
+                                               : {EMIT_W{1'b0}};
             assign pod_hi_emit_bounds_ok_o   = {EMIT_W{1'b0}};
             assign pod_hi_emit_is_ext_alu_o  = {EMIT_W{1'b0}};
             assign pod_hi_emit_wr_aux6_o     = {EMIT_W{1'b0}};
@@ -2497,7 +2507,9 @@ module mosaic_chimera_v2_fe #(
                                                   eff_omni_cfg_c, s1_ustate_ext_q, s1_ustate_ent_q, parse_ustate_w}
                                                : {(EMIT_W*64){1'b0}};
                 assign pod_hi_emit_pc_o          = {(EMIT_W*64){1'b0}};
-                assign pod_hi_emit_op_o          = {(EMIT_W*6){1'b0}};
+                assign pod_hi_emit_op_o          = EXT_STREAM_STATUS_EN
+                                                   ? {{(EMIT_W*2){1'b0}}, ei_emit_guest_len_w[0 +: EMIT_W*4]}
+                                                   : {(EMIT_W*6){1'b0}};
                 assign pod_hi_emit_mem_size_o    = {(EMIT_W*3){1'b0}};
                 assign pod_hi_emit_use_imm_o     = {EMIT_W{1'b0}};
                 assign pod_hi_emit_is_amo_o      = {EMIT_W{1'b0}};
@@ -2621,7 +2633,14 @@ module mosaic_chimera_v2_fe #(
     assign pod_dec_pc_o             = fe_emit_pc_q;
     assign pod_dec_len_o            = fe_emit_len_q;
     assign pod_dec_f0_o             = fe_emit_f0_q;
-    assign pod_dec_f1_o             = fe_emit_f1_q;
+    always_comb begin : comb_pod_dec_f1
+        if (EXT_STREAM_STATUS_EN) begin
+            pod_dec_f1_o            = '0;
+            pod_dec_f1_o[0 +: 64]   = ei_emit_end_pc_w;
+        end else begin
+            pod_dec_f1_o            = fe_emit_f1_q;
+        end
+    end
     assign pod_pre_emit_busy_o      = (fe_state_q != FE_IDLE) || (bbuf_cnt_q != 3'd0) ||
                                       spill_valid_q || parse_busy_w;
     assign pod_emit_in_ready_o      = emit_in_ready_w && !emit_spill_busy_w && !eff_pod_quiesce_c;
