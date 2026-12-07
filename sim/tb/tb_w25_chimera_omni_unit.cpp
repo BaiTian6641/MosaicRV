@@ -1228,11 +1228,20 @@ uint32_t GoldenCrc32c64(uint64_t v) {
   return crc;
 }
 
+struct LivePerfHooks {
+  uint32_t snoop_at_uc_hits = 0;
+  uint64_t snoop_patch_pa   = 0;
+  uint32_t snoop_patch_w32  = 0;
+  uint64_t start_pc_off     = 0;
+  bool     cache_en         = true;
+};
+
 LiveRunResult ExecuteLiveGuest(SparseRam* ram, uint32_t omni_cfg,
                                const std::array<uint64_t, 32>& init_x,
                                bool preload_vec_dirty_hi,
                                uint64_t vreg_base_va = 0ULL,
-                               bool stack_rat_en = false) {
+                               bool stack_rat_en = false,
+                               const LivePerfHooks& hooks = {}) {
   // Build Sv48 identity map for `kSLaunchPa` + U-mode map for `kGuestCodeVa` & `kGuestDataVa`
   constexpr uint64_t kPtr = 0x01ULL;
   constexpr uint64_t kHostLeaf = 0xCFULL;   // V|R|W|X|A|D (S-mode, U=0!)
@@ -1303,7 +1312,7 @@ LiveRunResult ExecuteLiveGuest(SparseRam* ram, uint32_t omni_cfg,
     s.Csrrw(0, 0x5C3, 10);  // CSR_SLINMEM_LIMIT = 0x5C3
     s.Li32(10, (0x33u << 3) | 0x3u);  // mode_key = 0x33, aux6_en = 1, linmem_en = 1
     s.Csrrw(0, 0x5C0, 10);  // CSR_SCFG_CHIMERA = 0x5C0
-    s.Li64(10, kGuestCodeVa, 11);
+    s.Li64(10, kGuestCodeVa + hooks.start_pc_off, 11);
     s.Csrrw(0, 0x141, 10);  // sepc
     s.Li32(10, 1u << 8);
     s.Csrrc(0, 0x100, 10);  // sstatus.SPP = 0 (U-mode)
@@ -1349,7 +1358,7 @@ LiveRunResult ExecuteLiveGuest(SparseRam* ram, uint32_t omni_cfg,
   dut->clk_i = 0;
   dut->rst_ni = 0;
   dut->eval();  // Run _eval_initial BEFORE driving non-zero inputs!
-  dut->cache_en_i = 1;
+  dut->cache_en_i = hooks.cache_en ? 1 : 0;
   dut->fab_dyn_i = 0;
   dut->fab_sched_mode_i = 0;
   dut->fe_bpu_en_i = 1;
@@ -1499,6 +1508,12 @@ LiveRunResult ExecuteLiveGuest(SparseRam* ram, uint32_t omni_cfg,
     PulseCfg(4, 0x42, 0, PackLutSw0(4, 22));
     PulseCfg(4, 0x42, 1, PackLutDesc(PackBf16(8, 16, false, 0, 0), PackBf16(24, 8, false, 0, 1)));
     PulseCfg(4, 0x42, 2, 0);
+
+    // tpl 23 (`0x11`): Direct ANDI (`TPL_REG_DIRECT=14, push_en=1, use_imm=1, ALU_AND=9`)
+    PulseCfg(2, 23, 0, PackTplWord(14, 0, 0, true, false, true, false, false, false, false, false, 9));
+    PulseCfg(4, 0x11, 0, PackLutSw0(4, 23));
+    PulseCfg(4, 0x11, 1, PackLutDesc(PackBf16(8, 16, false, 0, 0), PackBf16(24, 8, true, 0, 1)));
+    PulseCfg(4, 0x11, 2, 0);
   }
 
   if (stack_rat_en) {
@@ -1552,10 +1567,20 @@ LiveRunResult ExecuteLiveGuest(SparseRam* ram, uint32_t omni_cfg,
   std::deque<DmBeat> dm_q;
   LiveRunResult res{};
   bool in_guest = false;
+  bool snoop_fired = false;
+  bool snoop_pulse_pend = false;
   int drain = 0;
 
   for (uint64_t cyc = 0; cyc < 40000ULL; ++cyc) {
     dut->clk_i = 0;
+    if (snoop_pulse_pend) {
+      dut->snoop_inv_valid_i = 1;
+      dut->snoop_inv_pa_i    = hooks.snoop_patch_pa;
+      snoop_pulse_pend       = false;
+    } else {
+      dut->snoop_inv_valid_i = 0;
+      dut->snoop_inv_pa_i    = 0;
+    }
     dut->imem_req_ready_i = (im_q.size() < 4u) ? 1 : 0;
     dut->dmem_req_ready_i = (dm_q.size() < 4u) ? 1 : 0;
     if (!im_q.empty() && im_q.front().rdy <= cyc) {
@@ -1598,6 +1623,11 @@ LiveRunResult ExecuteLiveGuest(SparseRam* ram, uint32_t omni_cfg,
 
     if (uc_hit_pulse) ++res.uc_hits;
     if (uc_fill_pulse) ++res.uc_fills;
+    if (hooks.snoop_at_uc_hits != 0u && !snoop_fired && res.uc_hits >= hooks.snoop_at_uc_hits) {
+      snoop_fired      = true;
+      snoop_pulse_pend = true;
+      ram->Write32(hooks.snoop_patch_pa, hooks.snoop_patch_w32);
+    }
     if (dut->priv_mode_o == 0u) in_guest = true;
     if (in_guest && dut->priv_mode_o == 0u) ++res.guest_cycles;
 
@@ -1956,6 +1986,244 @@ void RunLiveCoreOmniTests() {
               ram_stm.Read64(kGuestDataPa + 0x250ULL) == 0x9999AAAABBBBCCCCULL,
           "P5 multi-beat loop_bitmask STMIA retired all 3 stores with I04-I06 macro_last=1 (#667)");
     std::printf("  [PASS] Live P5 multi-beat loop_bitmask STMIA I04-I06 (#667) verified!\n");
+  }
+
+  // 8. W25-Perf Pillars 1+2+4: High-ILP II=1 Chimera-NBTB Multi-Superblock Loop +
+  //    0-Flush Guest BHT Back-Edge Prediction + Final-Iter Exit Mispredict Recovery!
+  {
+    auto BuildIlpLoop = [&](SparseRam* ram) {
+      ram->Clear();
+      // SB0 (+0x00..+0x0C, 4 independent ADDI uops):
+      ram->Write32(kGuestCodePa + 0x00, 0x010A0A10u);  // x10 += 1
+      ram->Write32(kGuestCodePa + 0x04, 0x020B0B10u);  // x11 += 2
+      ram->Write32(kGuestCodePa + 0x08, 0x030D0D10u);  // x13 += 3
+      ram->Write32(kGuestCodePa + 0x0C, 0x040E0E10u);  // x14 += 4
+      // SB1 (+0x10..+0x1C, 3 independent ADDI uops + BNE back-edge -> +0x00):
+      ram->Write32(kGuestCodePa + 0x10, 0x050F0F10u);  // x15 += 5
+      ram->Write32(kGuestCodePa + 0x14, 0x06101010u);  // x16 += 6
+      ram->Write32(kGuestCodePa + 0x18, 0xFF0C0C10u);  // x12 -= 1
+      ram->Write32(kGuestCodePa + 0x1C, 0x000CE420u);  // bne x12, x0, -28 (`0xE4` -> +0x00)
+      // Post-loop fallthrough (+0x20..+0x24) after final-iteration exit recovery:
+      ram->Write32(kGuestCodePa + 0x20, 0x63111110u);  // x17 += 99
+      ram->Write32(kGuestCodePa + 0x24, 0x000000FFu);  // ECALL (`cause=8`)
+    };
+    SparseRam ram1, ram256;
+    BuildIlpLoop(&ram1);
+    BuildIlpLoop(&ram256);
+    std::array<uint64_t, 32> ix1{}, ix256{};
+    ix1[12]   = 1ULL;
+    ix1[17]   = 100ULL;
+    ix256[12] = 256ULL;
+    ix256[17] = 100ULL;
+
+    const LiveRunResult r1   = ExecuteLiveGuest(&ram1, 0u, ix1, false);
+    const LiveRunResult r256 = ExecuteLiveGuest(&ram256, 0u, ix256, false);
+
+    Check(r256.halted && r256.trap_cause == 8ULL && r256.uc_hits >= 500u &&
+              r256.x[10] == 256ULL && r256.x[11] == 512ULL && r256.x[13] == 768ULL &&
+              r256.x[14] == 1024ULL && r256.x[15] == 1280ULL && r256.x[16] == 1536ULL &&
+              r256.x[12] == 0ULL && r256.x[17] == 199ULL,
+          "W25-Perf 256-iter 2-superblock II=1 NBTB loop retired exact sums + post-loop exit x17=199");
+    const double delta_cyc = (r256.guest_cycles > r1.guest_cycles)
+                           ? static_cast<double>(r256.guest_cycles - r1.guest_cycles)
+                           : 1.0;
+    const double warm_cpi = delta_cyc / 255.0;
+    const double warm_ipc = (255.0 * 8.0) / delta_cyc;
+    Check(warm_ipc >= 1.5,
+          "W25-Perf high-ILP 2-superblock II=1 NBTB loop sustained >=1.5 warm guest IPC");
+    std::printf("  [PASS] W25-Perf II=1 NBTB high-ILP loop: uc_hits=%u warm_cpi=%.2fc warm_ipc=%.2f\n",
+                r256.uc_hits, warm_cpi, warm_ipc);
+  }
+
+  // 9. W25-Perf Pillars 1+2: Data-Dependent Internal Branch Flipping Taken <-> Not-Taken
+  //    Mid-Stream (NBTB Hit Streaming + Stage-2 NBTB Mismatch Squash/Re-Probe Recovery)!
+  {
+    for (uint8_t mask_imm : {uint8_t{1}, uint8_t{4}}) {
+      SparseRam ram_br;
+      ram_br.Clear();
+      // +0x00: x13 = x12 & mask_imm (`0x11`: odd/phase test)
+      // +0x04: bne x13, x0, +8 (`0x20`: skips +0x08 on 32 of 64 iterations!)
+      // +0x08: x10 += 4 (executed 32 times -> +128)
+      // +0x0C: x10 += 3 (executed 64 times -> +192; total x10 == 320)
+      // +0x10: x11 += 5 (executed 64 times -> +320)
+      // +0x14: x12 -= 1
+      // +0x18: bne x12, x0, -24 (`0xE8` -> +0x00)
+      // +0x1C: x14 += 77
+      // +0x20: ECALL (`cause=8`)
+      ram_br.Write32(kGuestCodePa + 0x00, (static_cast<uint32_t>(mask_imm) << 24) | 0x000C0D11u);
+      ram_br.Write32(kGuestCodePa + 0x04, 0x000D0820u);
+      ram_br.Write32(kGuestCodePa + 0x08, 0x040A0A10u);
+      ram_br.Write32(kGuestCodePa + 0x0C, 0x030A0A10u);
+      ram_br.Write32(kGuestCodePa + 0x10, 0x050B0B10u);
+      ram_br.Write32(kGuestCodePa + 0x14, 0xFF0C0C10u);
+      ram_br.Write32(kGuestCodePa + 0x18, 0x000CE820u);
+      ram_br.Write32(kGuestCodePa + 0x1C, 0x4D0E0E10u);
+      ram_br.Write32(kGuestCodePa + 0x20, 0x000000FFu);
+
+      std::array<uint64_t, 32> ix{};
+      ix[12] = 64ULL;
+      const LiveRunResult rbr = ExecuteLiveGuest(&ram_br, 0u, ix, false);
+      Check(rbr.halted && rbr.trap_cause == 8ULL && rbr.uc_hits >= 60u &&
+                rbr.x[10] == 320ULL && rbr.x[11] == 320ULL && rbr.x[12] == 0ULL && rbr.x[14] == 77ULL,
+            "W25-Perf NBTB hit + NBTB/BHT mismatch recovery retired exact x10=320 x11=320 x14=77");
+    }
+    std::printf("  [PASS] W25-Perf NBTB hit + Stage-2 NBTB/Execute mismatch recovery (mask=1 & mask=4)!\n");
+  }
+
+  // 10. W25-Perf Pillar 3: Non-Zero `sp_entry` (`0 -> 4 -> 2 -> 0`) Canonical Stack-RAT
+  //     Warm Chimera-DuC Streaming + Mispredict Non-Zero Speculative `sp` Rollback!
+  {
+    SparseRam ram_sp;
+    ram_sp.Clear();
+    auto WriteBytes = [&](uint64_t pa, std::initializer_list<uint8_t> bytes) {
+      uint64_t off = 0;
+      for (uint8_t b : bytes) {
+        const uint64_t addr = pa + off;
+        const uint64_t sh = (addr & 7ULL) * 8ULL;
+        const uint64_t cur = ram_sp.Read64(addr & ~7ULL);
+        ram_sp.Write64(addr & ~7ULL, (cur & ~(0xFFULL << sh)) | (static_cast<uint64_t>(b) << sh));
+        ++off;
+      }
+    };
+    // SB0 (+0..+7, 4 uops, `sp_entry=0 -> sp_exit=4` canonical `[t0..t3]`):
+    //   const 3, const 5, const 7, const 11
+    // SB1 (+8..+15, 4 uops, `sp_entry=4 -> sp_exit=0` canonical!):
+    //   add (`18`), add (`23`), add (`26`), local.get 2, add, local.set 2 (`sum += 26`)
+    // SB2 (+16..+26, `sp_entry=0 -> sp_exit=0` + `br_if -25` @ +25 -> +0):
+    //   local.get 5, const -1, add, local.set 5, local.get 5, br_if 0xE7 (-25)
+    // Post-loop (+27..+38, verifies `cvm_spec_sp_q` rollback from wrong-path `sp=4` to `sp=0`!):
+    //   const 42, local.set 3 (`L3=x11=42`), ECALL
+    WriteBytes(kGuestCodePa + 0ULL, {
+        0x41, 0x03,  0x41, 0x05,  0x41, 0x07,  0x41, 0x0B,
+        0x6A,        0x6A,        0x6A,        0x20, 0x02,  0x6A,  0x21, 0x02,
+        0x20, 0x05,  0x41, 0xFF,  0x6A,        0x21, 0x05,  0x20, 0x05,  0x0D, 0xE7,
+        0x41, 0x2A,  0x21, 0x03,
+        0xFF, 0x00, 0x00, 0x00,  0xFF, 0x00, 0x00, 0x00
+    });
+
+    std::array<uint64_t, 32> ix{};
+    ix[10] = 0ULL;   // L2 = sum -> 32 * 26 = 832
+    ix[11] = 0ULL;   // L3 = post-loop sentinel -> 42
+    ix[13] = 32ULL;  // L5 = 32 iterations
+
+    const LiveRunResult rsp = ExecuteLiveGuest(&ram_sp, 0u, ix, false, 0ULL, true);
+    Check(rsp.halted && rsp.trap_cause == 8ULL && rsp.uc_hits >= 80u &&
+              rsp.x[10] == 832ULL && rsp.x[11] == 42ULL && rsp.x[13] == 0ULL,
+          "W25-Perf non-zero sp_entry (0->4->0) Stack-RAT warm DuC + mispredict sp rollback verified");
+    std::printf("  [PASS] W25-Perf non-zero sp_entry (0->4->0) Stack-RAT warm DuC: uc_hits=%u sum=%llu L3=%llu\n",
+                rsp.uc_hits,
+                static_cast<unsigned long long>(rsp.x[10]),
+                static_cast<unsigned long long>(rsp.x[11]));
+
+    // 10B. W25-Perf 64-bit `linmem_base + off` (`0x48100 > 16b`) II=1 AGU Queue Sideband Regression:
+    //      `L1` (`x9`) is updated late in the loop (`L1 += 4`), forcing next iteration's `i32.load 0x0100`
+    //      into `u_disp.agu_ent_q` while `L1` is still unready — verifying zero upper-48b imm truncation!
+    SparseRam ram_agu;
+    ram_agu.Clear();
+    uint64_t exp_agu_sum = 0ULL;
+    for (uint32_t i = 0; i < 32u; ++i) {
+      const uint32_t val = 100u + 3u * i;
+      ram_agu.Write32(kGuestDataPa + 0x100ULL + 4ULL * i, val);
+      exp_agu_sum += val;
+    }
+    auto WriteAguBytes = [&](uint64_t pa, std::initializer_list<uint8_t> bytes) {
+      uint64_t off = 0;
+      for (uint8_t b : bytes) {
+        const uint64_t addr = pa + off;
+        const uint64_t sh = (addr & 7ULL) * 8ULL;
+        const uint64_t cur = ram_agu.Read64(addr & ~7ULL);
+        ram_agu.Write64(addr & ~7ULL, (cur & ~(0xFFULL << sh)) | (static_cast<uint64_t>(b) << sh));
+        ++off;
+      }
+    };
+    // Even-pair 6-op + 4-op + 4-op + 6-op superblocks (`sp_exit = 0` canonical on every statement):
+    // +0  (7B): local.get 1, i32.load 0x0100, local.set 3
+    // +7  (7B): local.get 1, i32.load 0x0100, local.set 4
+    // +14 (7B): local.get 2, local.get 3, i32.add, local.set 2
+    // +21 (7B): local.get 1, i32.const 4, i32.add, local.set 1
+    // +28 (11B): local.get 5, i32.const -1, i32.add, local.set 5, local.get 5, br_if -37 (`0xDB` @ +37 -> +0)
+    // +39 (8B): ECALL
+    WriteAguBytes(kGuestCodePa + 0ULL, {
+        0x20, 0x01,  0x28, 0x00, 0x01,  0x21, 0x03,
+        0x20, 0x01,  0x28, 0x00, 0x01,  0x21, 0x04,
+        0x20, 0x02,  0x20, 0x03,        0x6A,        0x21, 0x02,
+        0x20, 0x01,  0x41, 0x04,        0x6A,        0x21, 0x01,
+        0x20, 0x05,  0x41, 0xFF,        0x6A,        0x21, 0x05,  0x20, 0x05,  0x0D, 0xDB,
+        0xFF, 0x00, 0x00, 0x00,  0xFF, 0x00, 0x00, 0x00
+    });
+    std::array<uint64_t, 32> ix_agu{};
+    ix_agu[9]  = 0ULL;   // L1 = offset 0 -> 128
+    ix_agu[10] = 0ULL;   // L2 = sum -> exp_agu_sum (4688)
+    ix_agu[13] = 32ULL;  // L5 = 32 iterations
+    const LiveRunResult ragu = ExecuteLiveGuest(&ram_agu, 0u, ix_agu, false, 0ULL, true);
+    Check(ragu.halted && ragu.trap_cause == 8ULL && ragu.uc_hits >= 50u &&
+              ragu.x[9] == 128ULL && ragu.x[10] == exp_agu_sum && ragu.x[13] == 0ULL,
+          "W25-Perf 64-bit linmem_base+off II=1 AGU queue sideband preserved upper 48b immediate");
+  }
+
+  // 11. W25-Perf Streaming Safety: P0-7 Mid-Stream Coherence Snoop Invalidation &
+  //     Cross-Page 4K Boundary Warm Streaming + Unmapped Page Precise Faults!
+  {
+    // 11A. P0-7 mid-stream peer snoop + code patch (`x10 += 3` -> `x10 += 10` at uc_hits == 8;
+    //      cache_en = false matching P0-7a so uncached fetch sees modified RAM without fence.i)
+    SparseRam ram_smc;
+    ram_smc.Clear();
+    ram_smc.Write32(kGuestCodePa + 0x00, 0x030A0A10u);  // x10 += 3 (patched to +10 mid-stream!)
+    ram_smc.Write32(kGuestCodePa + 0x04, 0x050B0B10u);  // x11 += 5
+    ram_smc.Write32(kGuestCodePa + 0x08, 0xFF0C0C10u);  // x12 -= 1
+    ram_smc.Write32(kGuestCodePa + 0x0C, 0x000CF420u);  // bne x12, x0, -12
+    ram_smc.Write32(kGuestCodePa + 0x10, 0x000000FFu);  // ECALL
+    std::array<uint64_t, 32> ix_smc{};
+    ix_smc[12] = 128ULL;
+    LivePerfHooks h_smc{};
+    h_smc.cache_en         = false;
+    h_smc.snoop_at_uc_hits = 8u;
+    h_smc.snoop_patch_pa   = kGuestCodePa + 0x00ULL;
+    h_smc.snoop_patch_w32  = 0x0A0A0A10u;  // x10 += 10
+    const LiveRunResult rsmc = ExecuteLiveGuest(&ram_smc, 0u, ix_smc, false, 0ULL, false, h_smc);
+    Check(rsmc.halted && rsmc.trap_cause == 8ULL && rsmc.uc_fills >= 2u &&
+              rsmc.x[11] == 640ULL && rsmc.x[12] == 0ULL &&
+              rsmc.x[10] > 384ULL && rsmc.x[10] < 1280ULL &&
+              ((rsmc.x[10] - 384ULL) % 7ULL == 0ULL),
+          "W25-Perf P0-7 mid-stream snoop invalidated streaming DuC/NBTB and re-translated patched +10 code");
+
+    // 11B. Warm loop at `0x40FF0..0x40FFC` abutting unmapped page `0x41000`, falling through to `0x41000`
+    SparseRam ram_xp1;
+    ram_xp1.Clear();
+    ram_xp1.Write32(kGuestCodePa + 0xFF0, 0x030A0A10u);  // x10 += 3
+    ram_xp1.Write32(kGuestCodePa + 0xFF4, 0x050B0B10u);  // x11 += 5
+    ram_xp1.Write32(kGuestCodePa + 0xFF8, 0xFF0C0C10u);  // x12 -= 1
+    ram_xp1.Write32(kGuestCodePa + 0xFFC, 0x000CF420u);  // bne x12, x0, -12 -> 0x40FF0
+    std::array<uint64_t, 32> ix_xp1{};
+    ix_xp1[12] = 32ULL;
+    LivePerfHooks h_xp1{};
+    h_xp1.start_pc_off = 0xFF0ULL;
+    const LiveRunResult rxp1 = ExecuteLiveGuest(&ram_xp1, 0u, ix_xp1, false, 0ULL, false, h_xp1);
+    Check(rxp1.halted && rxp1.uc_hits >= 25u &&
+              rxp1.x[10] == 96ULL && rxp1.x[11] == 160ULL && rxp1.x[12] == 0ULL &&
+              rxp1.trap_cause == 12ULL &&
+              rxp1.trap_epc == (kGuestCodeVa + 0x1000ULL) &&
+              rxp1.trap_tval == (kGuestCodeVa + 0x1000ULL),
+          "W25-Perf 4K boundary loop streamed 32 warm iters then raised precise mcause=12 @ 0x41000");
+
+    // 11C. 4B guest instruction straddling `0x40FFE..0x41001` into unmapped page `0x41000`
+    SparseRam ram_xp2;
+    ram_xp2.Clear();
+    // Write 4B ADDI `x10 += 9` (`0x090A0A10`) at unaligned `0x40FFA..0x40FFD`, followed by 2B prefix `0x0A10` at `0x40FFE..0x40FFF`:
+    ram_xp2.Write64(kGuestCodePa + 0xFF8,
+                    (static_cast<uint64_t>(0x090A0A10u) << 16) |
+                    (static_cast<uint64_t>(0x0A10u) << 48));
+    std::array<uint64_t, 32> ix_xp2{};
+    LivePerfHooks h_xp2{};
+    h_xp2.start_pc_off = 0xFFAULL;
+    const LiveRunResult rxp2 = ExecuteLiveGuest(&ram_xp2, 0u, ix_xp2, false, 0ULL, false, h_xp2);
+    Check(rxp2.halted && rxp2.x[10] == 9ULL &&
+              rxp2.trap_cause == 12ULL &&
+              rxp2.trap_epc == (kGuestCodeVa + 0xFFEULL) &&
+              rxp2.trap_tval == (kGuestCodeVa + 0xFFEULL),
+          "W25-Perf straddling 4B guest insn @ 0x40FFE raised precise mcause=12 mepc=0x40FFE");
+    std::printf("  [PASS] W25-Perf P0-7 mid-stream snoop (x10=%llu, fills=%u) + 4K cross-page faults verified!\n",
+                static_cast<unsigned long long>(rsmc.x[10]), rsmc.uc_fills);
   }
 }
 #endif

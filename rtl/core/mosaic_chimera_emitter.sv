@@ -114,6 +114,8 @@ module mosaic_chimera_emitter #(
     input  logic                            vec_vlen256_en_i     = 1'b0,
     input  logic [EMIT_W-1:0]               in_defer_slot_i      = '0,
     input  logic [EMIT_W*64-1:0]            in_defer_br_pc_i     = '0,
+    input  logic                            sp_ext_we_i          = 1'b0,
+    input  logic [SP_W-1:0]                 sp_ext_wdata_i       = '0,
 
     // Emitted native RVA23 micro-op bundle (EMIT_W lanes/cycle)
     output logic [EMIT_W-1:0]               emit_valid_o,
@@ -2297,7 +2299,8 @@ module mosaic_chimera_emitter #(
                                 l_aux_c[i*3 +: 3]   = p_addr_mem_scale_c[i];
                                 l_use_imm_c[i]      = 1'b0;
                                 l_is_amo_c[i]       = 1'b0;
-                                l_amo_aq_c[i]       = (kind_v == TPL_LINMEM_LOAD) && p_op_flag0_c[i];
+                                l_amo_aq_c[i]       = (kind_v == TPL_LINMEM_LOAD) &&
+                                                      (stack_rat_en_i ? p_op_flag0_c[i] : p_op_flag1_c[i]);
                                 l_amo_rl_c[i]       = (kind_v == TPL_LINMEM_STORE) && p_op_flag1_c[i];
                                 l_ztso_c[i]         = p_is_linmem_w[i] && (ztso_en_i || p_ztso_force_c[i]);
                                 l_is_mmio_c[i]      = 1'b0;
@@ -2346,7 +2349,9 @@ module mosaic_chimera_emitter #(
                                                       : (p_aux_ext_en_c[i] ? p_aux_ext_c[i] : aux_ctrl_v);
                                 l_use_imm_c[i]      = use_imm_v || p_is_linmem_w[i];
                                 l_is_amo_c[i]       = (kind_v == TPL_LINMEM_AMO);
-                                l_amo_aq_c[i]       = (kind_v == TPL_LINMEM_AMO || kind_v == TPL_LINMEM_LOAD) && p_op_flag0_c[i];
+                                l_amo_aq_c[i]       = ((kind_v == TPL_LINMEM_AMO) && p_op_flag0_c[i]) ||
+                                                      ((kind_v == TPL_LINMEM_LOAD) &&
+                                                       (stack_rat_en_i ? p_op_flag0_c[i] : p_op_flag1_c[i]));
                                 l_amo_rl_c[i]       = (kind_v == TPL_LINMEM_AMO || kind_v == TPL_LINMEM_STORE) && p_op_flag1_c[i];
                                 l_ztso_c[i]         = p_is_linmem_w[i] && (ztso_en_i || p_ztso_force_c[i]);
                                 l_is_mmio_c[i]      = p_is_mmio_c[i];
@@ -3003,9 +3008,11 @@ module mosaic_chimera_emitter #(
         assign emit_rs1_o[k*6 +: 6]     = slot_valid_c[k] ? rs1_c  : 6'd0;
         assign emit_rs2_o[k*6 +: 6]     = slot_valid_c[k] ? rs2_c  : 6'd0;
         assign emit_rs3_o[k*6 +: 6]     = slot_valid_c[k] ? rs3_c  : 6'd0;
-        // Bulk 64b imm/pc are qualified by emit_valid_o[k] (removes 512 loads from trap_any_c!)
+        // Bulk 64b imm/pc are qualified by emit_valid_o[k] (removes 512 loads from trap_any_c!);
+        // on 0-uop folded steps (e.g. leading TPL_PUSH_LOCAL), lane 0 exposes s1_pc_w[0] for UOC start-PC tracking.
         assign emit_imm_o[k*64 +: 64]   = imm_c;
-        assign emit_pc_o[k*64 +: 64]    = pc_c;
+        assign emit_pc_o[k*64 +: 64]    = ((k == 0) && !slot_valid_c[0] && !eff_loop_active_c && p_lane_en_c[0])
+                                          ? s1_pc_w[0 +: 64] : pc_c;
         assign emit_op_o[k*6 +: 6]      = slot_valid_c[k] ? op_c   : 6'd0;
         assign emit_mem_size_o[k*3 +: 3]= slot_valid_c[k] ? msz_c  : MSZ_4B;
         assign emit_aux_ctrl_o[k*3 +: 3]= slot_valid_c[k] ? aux_c  : 3'd0;
@@ -3053,13 +3060,15 @@ module mosaic_chimera_emitter #(
         end
     end
 
-    // Wave 18B O1: Live Stack-RAT canonical status (1 iff every active slot s < sp_depth_q maps to 32+s)
+    // Wave 18B O1 + Wave 25 Perf: Live Stack-RAT canonical status (1 iff every active slot s < sp_depth_q maps to INT 32+s)
     always_comb begin : comb_canon_rat_check
         logic ok_v;
         ok_v = 1'b1;
         if (stack_rat_en_i) begin
             for (int unsigned s = 0; s < STACK_DEPTH; s = s + 1) begin
-                if ((SP_W'(s) < sp_depth_q) && (stack_rat_q[s*6 +: 6] != temp_reg_id(4'(s)))) begin
+                if ((SP_W'(s) < sp_depth_q) &&
+                    ((stack_rat_q[s*6 +: 6] != temp_reg_id(4'(s))) ||
+                     (stack_dom_q[s*2 +: 2] != DOM_INT))) begin
                     ok_v = 1'b0;
                 end
             end
@@ -3085,6 +3094,11 @@ module mosaic_chimera_emitter #(
     // -------------------------------------------------------------------------
     // Sequential control, packed Stack-RAT, O(1) checkpoint/rollback & bounds
     // -------------------------------------------------------------------------
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [SP_W+3:0] sp_ext_pad_c;
+    /* verilator lint_on UNUSEDSIGNAL */
+    assign sp_ext_pad_c = {4'd0, sp_ext_wdata_i};
+
     always_ff @(posedge clk_i) begin : ff_ctrl_state
         if (!rst_n_i) begin
             tpl_valid_q      <= {TPL_DEPTH{1'b0}};
@@ -3219,6 +3233,22 @@ module mosaic_chimera_emitter #(
                 stack_dom_q      <= rb_ckpt_dom_c;
             end else if (flush_i || cfg_clear_all_i) begin
                 macro_open_q <= 1'b0;
+                if (sp_ext_we_i && !cfg_clear_all_i) begin
+                    sp_depth_q       <= sp_ext_wdata_i;
+                    temp_alloc_ptr_q <= sp_ext_pad_c[3:0];
+                    for (int unsigned cs = 0; cs < STACK_DEPTH; cs = cs + 1) begin
+                        stack_rat_q[cs*6 +: 6] <= temp_reg_id(4'(cs));
+                        stack_dom_q[cs*2 +: 2] <= DOM_INT;
+                    end
+                end
+            end else if (sp_ext_we_i) begin
+                macro_open_q     <= 1'b0;
+                sp_depth_q       <= sp_ext_wdata_i;
+                temp_alloc_ptr_q <= sp_ext_pad_c[3:0];
+                for (int unsigned cs = 0; cs < STACK_DEPTH; cs = cs + 1) begin
+                    stack_rat_q[cs*6 +: 6] <= temp_reg_id(4'(cs));
+                    stack_dom_q[cs*2 +: 2] <= DOM_INT;
+                end
             end else if (s1_out_advance_c && !trap_any_c) begin
                 if (zic3_split_req_c) begin
                     macro_open_q   <= 1'b1;
