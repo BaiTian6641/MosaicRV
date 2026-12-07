@@ -30,9 +30,10 @@
 `default_nettype none
 
 module mosaic_chimera_vm_fetch #(
-    parameter int unsigned BEAT_BYTES  = 8, // 8 (64b beat), 16, 32, or 64 (64B line)
-    parameter int unsigned QUEUE_BYTES = 32,
-    localparam int unsigned BEAT_W     = BEAT_BYTES * 8
+    parameter int unsigned BEAT_BYTES     = 8, // 8 (64b beat), 16, 32, or 64 (64B line)
+    parameter int unsigned QUEUE_BYTES    = 32,
+    parameter bit          PIPE_ALIGN_OUT = 1'b0,
+    localparam int unsigned BEAT_W        = BEAT_BYTES * 8
 ) (
     input  logic              clk_i,
     input  logic              rst_n_i,
@@ -41,6 +42,10 @@ module mosaic_chimera_vm_fetch #(
     input  logic [7:0]        mode_key_i,
     input  logic              fetch_en_i        = 1'b1,
     input  logic              pg16k_en_i        = 1'b0, // 0 = 4 KiB page, 1 = 16 KiB page
+    // Wave 25 P1 generic byte-order & bounded packet-buffer window controls (R01-clean)
+    input  logic              endian_be_en_i    = 1'b0,
+    input  logic              pkt_buf_mode_en_i = 1'b0,
+    input  logic [15:0]       pkt_len_i         = 16'd0,
 
     // Flush, redirect, BPU prediction & coherence/SMC invalidation
     input  logic              flush_i           = 1'b0,
@@ -146,6 +151,33 @@ module mosaic_chimera_vm_fetch #(
     localparam bit MUT_BAD_XPAGE_VADDR = 1'b0;
 `endif
 
+`ifdef MOSAIC_VM_FETCH_MUTANT_PKT_NO_CLAMP
+    localparam bit MUT_PKT_NO_CLAMP = 1'b1;
+`else
+    localparam bit MUT_PKT_NO_CLAMP = 1'b0;
+`endif
+
+    // Zero-gate 32-bit word byte-swap helper for big-endian instruction streams (P1)
+    function automatic logic [127:0] swizzle_be32_128(
+        input logic [127:0] raw_in,
+        input logic         be_en
+    );
+        logic [127:0] out_v;
+        begin
+            if (!be_en) begin
+                out_v = raw_in;
+            end else begin
+                for (int unsigned w = 0; w < 4; w = w + 1) begin
+                    out_v[w*32 +  0 +: 8] = raw_in[w*32 + 24 +: 8];
+                    out_v[w*32 +  8 +: 8] = raw_in[w*32 + 16 +: 8];
+                    out_v[w*32 + 16 +: 8] = raw_in[w*32 +  8 +: 8];
+                    out_v[w*32 + 24 +: 8] = raw_in[w*32 +  0 +: 8];
+                end
+            end
+            swizzle_be32_128 = out_v;
+        end
+    endfunction
+
     // Elaboration parameter guards
     if ((BEAT_BYTES != 8) && (BEAT_BYTES != 16) && (BEAT_BYTES != 32) && (BEAT_BYTES != 64)) begin : g_bad_beat
         mosaic_chimera_vm_fetch_bad_beat_bytes u_bad_beat ();
@@ -185,6 +217,21 @@ module mosaic_chimera_vm_fetch #(
     logic [31:0]       flush_ctr_q;
     logic [31:0]       fault_ctr_q;
 
+    // Optional registered alignment stage & decoupled consume latch (`PIPE_ALIGN_OUT=1`)
+    logic              cons_pend_v_q;
+    logic [4:0]        cons_pend_len_q;
+    logic              pipe_valid_q;
+    logic [127:0]      pipe_bytes_q;
+    logic [4:0]        pipe_vbytes_q;
+    logic [63:0]       pipe_pc_q;
+    logic              pipe_ppn0_v_q;
+    logic [43:0]       pipe_ppn0_q;
+    logic              pipe_ppn1_v_q;
+    logic [43:0]       pipe_ppn1_q;
+    logic              pipe_fault_v_q;
+    logic [4:0]        pipe_fault_cause_q;
+    logic [63:0]       pipe_fault_vaddr_q;
+
     // -------------------------------------------------------------------------
     // Combinational Mode, Flush, Request Issue & Beat-Slice Helpers
     // -------------------------------------------------------------------------
@@ -203,9 +250,13 @@ module mosaic_chimera_vm_fetch #(
     assign do_refetch_flush_c = !native_bypass_c && (flush_i || fence_i_i || smc_inv_valid_i || mode_switch_c);
     assign flush_any_c        = do_redirect_c || do_bpu_redir_c || do_refetch_flush_c;
 
+    logic [63:0] refetch_pc_c;
+    assign refetch_pc_c    = (PIPE_ALIGN_OUT && cons_pend_v_q && !flush_i)
+                           ? (win_pc_q + {59'd0, cons_pend_len_q})
+                           : win_pc_q;
     assign flush_next_pc_c = do_redirect_c  ? redirect_pc_i
                            : do_bpu_redir_c ? bpu_pred_target_i
-                                            : win_pc_q;
+                                            : refetch_pc_c;
 
     // Current beat size (1..CHUNK_BYTES) keeping aligned beats strictly within 1 page
     logic [CHUNK_OFF_W-1:0] cur_chunk_off_c;
@@ -289,9 +340,21 @@ module mosaic_chimera_vm_fetch #(
     assign rsp_install_data_c = rsp_is_live_c && !rsp_is_fault_c;
     assign rsp_record_fault_c = rsp_is_live_c && rsp_is_fault_c;
 
-    assign do_consume_c = !native_bypass_c && !flush_any_c && consume_valid_i &&
-                          (consume_len_i != 5'd0) && (consume_len_i <= 5'd16) &&
-                          ({1'b0, consume_len_i} <= q_count_q);
+    logic              do_pipe_consume_c;
+    logic [4:0]        eff_cons_len_c;
+
+    assign do_pipe_consume_c = PIPE_ALIGN_OUT && !native_bypass_c && !flush_any_c &&
+                               pipe_valid_q && !cons_pend_v_q && consume_valid_i &&
+                               (consume_len_i != 5'd0) && (consume_len_i <= 5'd16) &&
+                               (consume_len_i <= pipe_vbytes_q);
+
+    assign eff_cons_len_c = PIPE_ALIGN_OUT ? cons_pend_len_q : consume_len_i;
+    assign do_consume_c   = PIPE_ALIGN_OUT
+                          ? (!native_bypass_c && !flush_any_c && cons_pend_v_q &&
+                             ({1'b0, cons_pend_len_q} <= q_count_q))
+                          : (!native_bypass_c && !flush_any_c && consume_valid_i &&
+                             (consume_len_i != 5'd0) && (consume_len_i <= 5'd16) &&
+                             ({1'b0, consume_len_i} <= q_count_q));
 
     // Slice aligned CHUNK_BYTES (8B or 16B) from BEAT_W response beat without $mod/$div
     if (BEAT_BYTES == 8) begin : g_slice_8b
@@ -329,10 +392,10 @@ module mosaic_chimera_vm_fetch #(
         end
         rsp_chunk_masked_c = rsp_chunk_shifted_c & mask_v;
 
-        cons_sh_v        = {consume_len_i, 3'b000};
+        cons_sh_v        = {eff_cons_len_c, 3'b000};
         post_cons_data_c = do_consume_c ? (q_data_q >> cons_sh_v) : q_data_q;
-        post_cons_cnt_c  = do_consume_c ? (q_count_q - {1'b0, consume_len_i}) : q_count_q;
-        post_cons_pc_c   = do_consume_c ? (win_pc_q + {59'd0, consume_len_i}) : win_pc_q;
+        post_cons_cnt_c  = do_consume_c ? (q_count_q - {1'b0, eff_cons_len_c}) : q_count_q;
+        post_cons_pc_c   = do_consume_c ? (win_pc_q + {59'd0, eff_cons_len_c}) : win_pc_q;
 
         add_sh_v         = {post_cons_cnt_c[4:0], 3'b000};
         add_wide_v       = {{(Q_BITS-128){1'b0}}, rsp_chunk_masked_c} << add_sh_v;
@@ -379,6 +442,19 @@ module mosaic_chimera_vm_fetch #(
             beat_accept_ctr_q <= 32'd0;
             flush_ctr_q       <= 32'd0;
             fault_ctr_q       <= 32'd0;
+            cons_pend_v_q     <= 1'b0;
+            cons_pend_len_q   <= 5'd0;
+            pipe_valid_q      <= 1'b0;
+            pipe_bytes_q      <= 128'd0;
+            pipe_vbytes_q     <= 5'd0;
+            pipe_pc_q         <= 64'd0;
+            pipe_ppn0_v_q     <= 1'b0;
+            pipe_ppn0_q       <= 44'd0;
+            pipe_ppn1_v_q     <= 1'b0;
+            pipe_ppn1_q       <= 44'd0;
+            pipe_fault_v_q    <= 1'b0;
+            pipe_fault_cause_q<= 5'd0;
+            pipe_fault_vaddr_q<= 64'd0;
         end else begin
             mode_key_q <= mode_key_i;
 
@@ -396,9 +472,14 @@ module mosaic_chimera_vm_fetch #(
                 slot_head_q     <= 1'b0;
                 slot_tail_q     <= 1'b0;
                 slot_cnt_q      <= 2'd0;
+                cons_pend_v_q   <= 1'b0;
+                pipe_valid_q    <= 1'b0;
+                pipe_vbytes_q   <= 5'd0;
+                pipe_fault_v_q  <= 1'b0;
                 if (redirect_valid_i) begin
                     win_pc_q   <= redirect_pc_i;
                     fetch_va_q <= redirect_pc_i;
+                    pipe_pc_q  <= redirect_pc_i;
                 end
             end else begin
                 // Outstanding slot FIFO bookkeeping (handles simultaneous pop + push cleanly)
@@ -442,6 +523,13 @@ module mosaic_chimera_vm_fetch #(
                     q_ppn0_v_q      <= 1'b0;
                     q_ppn1_v_q      <= 1'b0;
                     slot_live_q     <= 2'b00;
+                    cons_pend_v_q   <= 1'b0;
+                    pipe_valid_q    <= 1'b0;
+                    pipe_vbytes_q   <= 5'd0;
+                    pipe_pc_q       <= flush_next_pc_c;
+                    pipe_ppn0_v_q   <= 1'b0;
+                    pipe_ppn1_v_q   <= 1'b0;
+                    pipe_fault_v_q  <= 1'b0;
                     flush_ctr_q     <= flush_ctr_q + 32'd1;
                 end else begin
                     if (chimera_req_fire_c) begin
@@ -453,30 +541,71 @@ module mosaic_chimera_vm_fetch #(
                     win_pc_q  <= post_cons_pc_c;
 
                     // Page-PPN promotion across page boundary on consume + beat install
-                    if (cons_crossed_page_c) begin
-                        q_ppn0_v_q <= q_ppn1_v_q;
-                        q_ppn0_q   <= q_ppn1_q;
-                        q_ppn1_v_q <= 1'b0;
-                    end
+                    begin : blk_ppn_pipe_upd
+                        logic        next_ppn0_v_v, next_ppn1_v_v;
+                        logic [43:0] next_ppn0_v,   next_ppn1_v;
+                        logic        next_flt_v_v;
+                        logic [4:0]  next_flt_cause_v;
+                        logic [63:0] next_flt_vaddr_v;
 
-                    if (rsp_install_data_c) begin
-                        beat_accept_ctr_q <= beat_accept_ctr_q + 32'd1;
-                        if (rsp_same_page_as_pc_c) begin
-                            q_ppn0_v_q <= 1'b1;
-                            q_ppn0_q   <= rsp_phys_page_i;
-                        end else begin
-                            q_ppn1_v_q <= 1'b1;
-                            q_ppn1_q   <= rsp_phys_page_i;
+                        next_ppn0_v_v    = cons_crossed_page_c ? q_ppn1_v_q : q_ppn0_v_q;
+                        next_ppn0_v      = cons_crossed_page_c ? q_ppn1_q   : q_ppn0_q;
+                        next_ppn1_v_v    = cons_crossed_page_c ? 1'b0       : q_ppn1_v_q;
+                        next_ppn1_v      = q_ppn1_q;
+                        next_flt_v_v     = q_fault_valid_q;
+                        next_flt_cause_v = q_fault_cause_q;
+                        next_flt_vaddr_v = q_fault_vaddr_q;
+
+                        if (rsp_install_data_c) begin
+                            beat_accept_ctr_q <= beat_accept_ctr_q + 32'd1;
+                            if (rsp_same_page_as_pc_c) begin
+                                next_ppn0_v_v = 1'b1;
+                                next_ppn0_v   = rsp_phys_page_i;
+                            end else begin
+                                next_ppn1_v_v = 1'b1;
+                                next_ppn1_v   = rsp_phys_page_i;
+                            end
                         end
-                    end
 
-                    if (rsp_record_fault_c) begin
-                        q_fault_valid_q <= 1'b1;
-                        q_fault_cause_q <= rsp_eff_cause_c;
-                        q_fault_vaddr_q <= MUT_BAD_XPAGE_VADDR ? post_cons_pc_c : rsp_eff_vaddr_c;
-                        // Squash any younger speculative beat past the faulting page
-                        slot_live_q     <= 2'b00;
-                        fault_ctr_q     <= fault_ctr_q + 32'd1;
+                        if (rsp_record_fault_c) begin
+                            next_flt_v_v     = 1'b1;
+                            next_flt_cause_v = rsp_eff_cause_c;
+                            next_flt_vaddr_v = MUT_BAD_XPAGE_VADDR ? post_cons_pc_c : rsp_eff_vaddr_c;
+                            // Squash any younger speculative beat past the faulting page
+                            slot_live_q      <= 2'b00;
+                            fault_ctr_q      <= fault_ctr_q + 32'd1;
+                        end
+
+                        q_ppn0_v_q      <= next_ppn0_v_v;
+                        q_ppn0_q        <= next_ppn0_v;
+                        q_ppn1_v_q      <= next_ppn1_v_v;
+                        q_ppn1_q        <= next_ppn1_v;
+                        q_fault_valid_q <= next_flt_v_v;
+                        q_fault_cause_q <= next_flt_cause_v;
+                        q_fault_vaddr_q <= next_flt_vaddr_v;
+
+                        if (PIPE_ALIGN_OUT) begin
+                            if (do_pipe_consume_c) begin
+                                // Register consume request; `q_data_q` shifts next cycle (severs comb loop!)
+                                cons_pend_v_q   <= 1'b1;
+                                cons_pend_len_q <= consume_len_i;
+                                pipe_valid_q    <= 1'b0;
+                                pipe_vbytes_q   <= 5'd0;
+                            end else begin
+                                cons_pend_v_q      <= 1'b0;
+                                pipe_valid_q       <= (next_q_count_c != 6'd0);
+                                pipe_bytes_q       <= next_q_data_c[127:0];
+                                pipe_vbytes_q      <= (next_q_count_c > 6'd16) ? 5'd16 : next_q_count_c[4:0];
+                                pipe_pc_q          <= post_cons_pc_c;
+                                pipe_ppn0_v_q      <= next_ppn0_v_v;
+                                pipe_ppn0_q        <= next_ppn0_v;
+                                pipe_ppn1_v_q      <= next_ppn1_v_v;
+                                pipe_ppn1_q        <= next_ppn1_v;
+                                pipe_fault_v_q     <= next_flt_v_v;
+                                pipe_fault_cause_q <= next_flt_cause_v;
+                                pipe_fault_vaddr_q <= next_flt_vaddr_v;
+                            end
+                        end
                     end
                 end
             end
@@ -484,33 +613,87 @@ module mosaic_chimera_vm_fetch #(
     end
 
     // -------------------------------------------------------------------------
-    // Unaligned 16B Sliding Byte-Window Outputs & Exact Cross-Page Detection
+    // Unaligned 16B Sliding Byte-Window Outputs, P1 BE/Packet Guard & Cross-Page
     // -------------------------------------------------------------------------
-    logic [4:0]  win_vbytes_c;
+    logic [127:0] raw_win_bytes_c;
+    logic [4:0]   raw_win_vbytes_c;
+    logic [63:0]  raw_win_pc_c;
+    logic         raw_ppn0_v_c, raw_ppn1_v_c, raw_flt_v_c;
+    logic [43:0]  raw_ppn0_c, raw_ppn1_c;
+    logic [4:0]   raw_flt_cause_c;
+    logic [63:0]  raw_flt_vaddr_c;
+    logic         raw_win_nonempty_c;
+
+    assign raw_win_bytes_c    = PIPE_ALIGN_OUT ? pipe_bytes_q       : q_data_q[127:0];
+    assign raw_win_vbytes_c   = PIPE_ALIGN_OUT ? pipe_vbytes_q      : ((q_count_q > 6'd16) ? 5'd16 : q_count_q[4:0]);
+    assign raw_win_pc_c       = PIPE_ALIGN_OUT ? pipe_pc_q          : win_pc_q;
+    assign raw_ppn0_v_c       = PIPE_ALIGN_OUT ? pipe_ppn0_v_q      : q_ppn0_v_q;
+    assign raw_ppn0_c         = PIPE_ALIGN_OUT ? pipe_ppn0_q        : q_ppn0_q;
+    assign raw_ppn1_v_c       = PIPE_ALIGN_OUT ? pipe_ppn1_v_q      : q_ppn1_v_q;
+    assign raw_ppn1_c         = PIPE_ALIGN_OUT ? pipe_ppn1_q        : q_ppn1_q;
+    assign raw_flt_v_c        = PIPE_ALIGN_OUT ? (pipe_fault_v_q && !cons_pend_v_q) : q_fault_valid_q;
+    assign raw_flt_cause_c    = PIPE_ALIGN_OUT ? pipe_fault_cause_q : q_fault_cause_q;
+    assign raw_flt_vaddr_c    = PIPE_ALIGN_OUT ? pipe_fault_vaddr_q : q_fault_vaddr_q;
+    assign raw_win_nonempty_c = PIPE_ALIGN_OUT ? pipe_valid_q       : (q_count_q != 6'd0);
+
+    // P1 packet-end truncation guard (`I08`): clamp visible bytes to `pkt_len_i - pc[15:0]`
+    logic [15:0]  pkt_rem16_c;
+    logic [4:0]   pkt_clamp5_c;
+    logic [4:0]   win_vbytes_c;
+    logic [127:0] win_swiz_bytes_c;
+    logic [127:0] win_masked_bytes_c;
+    logic         pkt_eof_fault_c;
+
+    assign pkt_rem16_c      = (raw_win_pc_c[15:0] < pkt_len_i) ? (pkt_len_i - raw_win_pc_c[15:0]) : 16'd0;
+    assign pkt_clamp5_c     = (pkt_rem16_c > 16'd16) ? 5'd16 : pkt_rem16_c[4:0];
+    assign win_vbytes_c     = (pkt_buf_mode_en_i && !MUT_PKT_NO_CLAMP && (pkt_clamp5_c < raw_win_vbytes_c))
+                            ? pkt_clamp5_c
+                            : raw_win_vbytes_c;
+    assign win_swiz_bytes_c = swizzle_be32_128(raw_win_bytes_c, endian_be_en_i);
+
+    always_comb begin : comb_pkt_byte_mask
+        win_masked_bytes_c = win_swiz_bytes_c;
+        if (pkt_buf_mode_en_i && !MUT_PKT_NO_CLAMP) begin
+            for (int unsigned bi = 0; bi < 16; bi = bi + 1) begin
+                if (5'(bi) >= win_vbytes_c) begin
+                    win_masked_bytes_c[bi*8 +: 8] = 8'd0;
+                end
+            end
+        end
+    end
+
+    assign pkt_eof_fault_c = pkt_buf_mode_en_i && !MUT_PKT_NO_CLAMP && !native_bypass_c &&
+                             (pkt_len_i != 16'd0) && raw_win_nonempty_c &&
+                             need_more_bytes_i && ({11'd0, win_vbytes_c} >= pkt_rem16_c);
+
     logic [14:0] page_rem_bytes_c;
     logic        win_xpage_c;
+    logic        eff_tail_flt_c;
 
-    assign win_vbytes_c     = (q_count_q > 6'd16) ? 5'd16 : q_count_q[4:0];
     assign page_rem_bytes_c = pg16k_en_i
-                            ? (15'd16384 - {1'b0, win_pc_q[13:0]})
-                            : ({2'b00, (13'd4096 - {1'b0, win_pc_q[11:0]})});
+                            ? (15'd16384 - {1'b0, raw_win_pc_c[13:0]})
+                            : ({2'b00, (13'd4096 - {1'b0, raw_win_pc_c[11:0]})});
     assign win_xpage_c      = !native_bypass_c && (win_vbytes_c != 5'd0) &&
                               ({10'd0, win_vbytes_c} > page_rem_bytes_c);
+    assign eff_tail_flt_c   = raw_flt_v_c || pkt_eof_fault_c;
 
-    assign win_valid_o              = !native_bypass_c && (q_count_q != 6'd0);
-    assign win_bytes_o              = native_bypass_c ? 128'd0 : q_data_q[127:0];
+    assign win_valid_o              = !native_bypass_c && raw_win_nonempty_c && (win_vbytes_c != 5'd0);
+    assign win_bytes_o              = native_bypass_c ? 128'd0 : win_masked_bytes_c;
     assign win_valid_bytes_o        = native_bypass_c ? 5'd0   : win_vbytes_c;
-    assign win_pc_o                 = native_bypass_c ? 64'd0  : win_pc_q;
+    assign win_pc_o                 = native_bypass_c ? 64'd0  : raw_win_pc_c;
     assign win_cross_page_o         = win_xpage_c;
-    assign win_phys_page_o          = (!native_bypass_c && q_ppn0_v_q) ? q_ppn0_q : 44'd0;
-    assign win_phys_page_hi_o       = (!native_bypass_c && q_ppn1_v_q) ? q_ppn1_q : 44'd0;
-    assign win_phys_page_hi_valid_o = !native_bypass_c && q_ppn1_v_q;
-    assign win_tail_fault_o         = !native_bypass_c && q_fault_valid_q;
-    assign win_fault_o              = !native_bypass_c && q_fault_valid_q &&
-                                      ((q_count_q == 6'd0) || need_more_bytes_i);
-    assign win_exec_perm_ok_o       = !native_bypass_c && (q_count_q != 6'd0) && !win_fault_o;
-    assign win_fault_cause_o        = (!native_bypass_c && q_fault_valid_q) ? q_fault_cause_q : 5'd0;
-    assign win_fault_vaddr_o        = (!native_bypass_c && q_fault_valid_q) ? q_fault_vaddr_q : 64'd0;
+    assign win_phys_page_o          = (!native_bypass_c && raw_ppn0_v_c) ? raw_ppn0_c : 44'd0;
+    assign win_phys_page_hi_o       = (!native_bypass_c && raw_ppn1_v_c) ? raw_ppn1_c : 44'd0;
+    assign win_phys_page_hi_valid_o = !native_bypass_c && raw_ppn1_v_c;
+    assign win_tail_fault_o         = !native_bypass_c && eff_tail_flt_c;
+    assign win_fault_o              = !native_bypass_c &&
+                                      ((raw_flt_v_c && ((!raw_win_nonempty_c) || need_more_bytes_i)) ||
+                                       pkt_eof_fault_c);
+    assign win_exec_perm_ok_o       = !native_bypass_c && (win_vbytes_c != 5'd0) && !win_fault_o;
+    assign win_fault_cause_o        = (!native_bypass_c && raw_flt_v_c)     ? raw_flt_cause_c :
+                                      (!native_bypass_c && pkt_eof_fault_c) ? CAUSE_INSN_PAGE_DEF : 5'd0;
+    assign win_fault_vaddr_o        = (!native_bypass_c && raw_flt_v_c)     ? raw_flt_vaddr_c :
+                                      (!native_bypass_c && pkt_eof_fault_c) ? (raw_win_pc_c + {48'd0, pkt_rem16_c}) : 64'd0;
 
     assign q_count_o                = q_count_q;
     assign inflight_cnt_o           = slot_cnt_q;

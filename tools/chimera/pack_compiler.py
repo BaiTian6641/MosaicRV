@@ -146,6 +146,23 @@ V2_EXTRA_PARSEVM_OPCODES: Dict[str, int] = {
     "BITFIELD_ASM": 15,
 }
 
+OMNI_EXTRA_PARSEVM_OPCODES: Dict[str, int] = {
+    "USTATE_SET": 13,
+    "USTATE_CMP": 13,
+    "USTATE_SHIFT": 13,
+    "SUB_LUT": 13,
+}
+
+OMNI_CONFIG_BOOL_KEYS: Tuple[str, ...] = (
+    "endian_be",
+    "pkt_buf_mode",
+    "pkt_fast",
+    "be_extract",
+    "vreg_win",
+    "vreg_acc",
+    "vec_vlen256",
+)
+
 V2_LUT_DELEGATE_CODES: Dict[str, int] = {
     "emit": 0,
     "cam": 1,
@@ -166,6 +183,14 @@ V2_EMIT_OP_KINDS: Dict[str, int] = {
     "linmem_store": 9,
     "linmem_atomic": 10,
     "native_uop": 11,
+}
+
+OMNI_EXTRA_EMIT_OP_KINDS: Dict[str, int] = {
+    "tag_guard_eq": 12,
+    "shape_ic_guard": 13,
+    "loop_bitmask": 14,
+    "loop_tile_mac": 15,
+    "fold_csum": 16,
 }
 
 V2_UOP_CLASSES: Dict[str, int] = {
@@ -1635,6 +1660,30 @@ def pack_v2_emit_op(
     )
 
 
+def _pack_omni_emit_op(
+    op_kind: int,
+    uop_class: int,
+    rva23_op: int,
+    width_fmt: int,
+    stack_pop: int,
+    stack_push: int,
+    flags5: int,
+    aux3: int,
+    imm32: int,
+) -> int:
+    return (
+        (op_kind & 0x1F)
+        | ((uop_class & 0x7) << 5)
+        | ((rva23_op & 0xFF) << 8)
+        | ((width_fmt & 0xF) << 16)
+        | ((stack_pop & 0x7) << 20)
+        | ((stack_push & 0x3) << 23)
+        | ((flags5 & 0x1F) << 25)
+        | ((aux3 & 0x3) << 30)
+        | ((imm32 & MASK32) << 32)
+    )
+
+
 def pack_v2_tpl_desc(
     valid: bool,
     start_pc: int,
@@ -1645,6 +1694,7 @@ def pack_v2_tpl_desc(
     linmem_guard: bool,
     req_ztso: bool,
     req_caps_mask: int,
+    idx31_is_zero: bool = False,
 ) -> int:
     return (
         (1 if valid else 0)
@@ -1655,6 +1705,7 @@ def pack_v2_tpl_desc(
         | ((1 if foldable else 0) << 21)
         | ((1 if linmem_guard else 0) << 22)
         | ((1 if req_ztso else 0) << 23)
+        | ((1 if idx31_is_zero else 0) << 24)
         | ((req_caps_mask & MASK32) << 32)
     )
 
@@ -1728,6 +1779,7 @@ class CompiledPackV2:
     macro_boundary_cfg: Dict[str, Any] = dataclasses.field(default_factory=dict)
     bitfield_profiles_cfg: Dict[str, Any] = dataclasses.field(default_factory=dict)
     leb_entries: List[Dict[str, Any]] = dataclasses.field(default_factory=list)
+    omni_cfg: Dict[str, Any] = dataclasses.field(default_factory=dict)
 
 
 def _verify_parsevm_cfg_v2(
@@ -1895,7 +1947,35 @@ def compile_pack_v2(
         "page_bytes": parse_int(linmem_cfg.get("page_bytes", 65536)),
     }
 
-    # 1b. Optional Chimera v2.5 prefix_spec, macro_boundary, and bitfield_profiles metadata
+    # 1b. Optional Chimera-Omni omni_config + v2.5 prefix_spec, macro_boundary, and bitfield_profiles metadata
+    has_omni_cfg = "omni_config" in pack_data
+    omni_cfg: Dict[str, Any] = {}
+    if has_omni_cfg:
+        raw_oc = pack_data["omni_config"]
+        if not isinstance(raw_oc, dict):
+            raise PackCompileError(f"Pack '{pack_name}': omni_config must be an object")
+        allowed_oc_keys = set(OMNI_CONFIG_BOOL_KEYS) | {"ustate_mode"}
+        unknown_oc_keys = sorted(set(raw_oc.keys()) - allowed_oc_keys)
+        if unknown_oc_keys:
+            raise PackCompileError(
+                f"Pack '{pack_name}': unknown omni_config key(s): {', '.join(unknown_oc_keys)}"
+            )
+        for bk in OMNI_CONFIG_BOOL_KEYS:
+            bv = raw_oc.get(bk, False)
+            if not isinstance(bv, bool):
+                raise PackCompileError(
+                    f"Pack '{pack_name}': omni_config.{bk} must be bool (got {bv!r})"
+                )
+            omni_cfg[bk] = bv
+        ustate_mode = parse_int(raw_oc.get("ustate_mode", 0))
+        if not (0 <= ustate_mode <= 3):
+            raise PackCompileError(
+                f"Pack '{pack_name}': omni_config.ustate_mode={ustate_mode} must be in 0..3"
+            )
+        omni_cfg["ustate_mode"] = ustate_mode
+
+    max_macro_guest_bytes = 16 if has_omni_cfg else 15
+
     has_v25_meta = any(k in pack_data for k in ("prefix_spec", "macro_boundary", "bitfield_profiles"))
     prefix_spec_cfg: Dict[str, Any] = {}
     if "prefix_spec" in pack_data:
@@ -1921,9 +2001,9 @@ def compile_pack_v2(
             raise PackCompileError(f"Pack '{pack_name}': macro_boundary must be an object")
         min_b = parse_int(raw_mb.get("min_bytes", 1))
         max_b = parse_int(raw_mb.get("max_bytes", 15))
-        if not (1 <= min_b <= max_b <= 15):
+        if not (1 <= min_b <= max_b <= max_macro_guest_bytes):
             raise PackCompileError(
-                f"Pack '{pack_name}': macro_boundary min_bytes={min_b}/max_bytes={max_b} out of 1..15"
+                f"Pack '{pack_name}': macro_boundary min_bytes={min_b}/max_bytes={max_b} out of 1..{max_macro_guest_bytes}"
             )
         sys_cause = parse_int(raw_mb.get("sys_intercept_cause", 22))
         if sys_cause != 22:
@@ -2060,11 +2140,12 @@ def compile_pack_v2(
             tpl_req_caps_mask |= 1 << cap_name_to_bit["CAP_PMLEN16"]
         if "guest_len_min" in tdef or "guest_len_max" in tdef:
             gl_min = parse_int(tdef.get("guest_len_min", 1))
-            gl_max = parse_int(tdef.get("guest_len_max", 15))
-            if not (1 <= gl_min <= gl_max <= 15):
+            gl_max = parse_int(tdef.get("guest_len_max", max_macro_guest_bytes))
+            if not (1 <= gl_min <= gl_max <= max_macro_guest_bytes):
                 raise PackCompileError(
-                    f"Emitter template '{tname}' guest_len_min={gl_min}/guest_len_max={gl_max} out of 1..15"
+                    f"Emitter template '{tname}' guest_len_min={gl_min}/guest_len_max={gl_max} out of 1..{max_macro_guest_bytes}"
                 )
+        tpl_idx31_is_zero = bool(tdef.get("idx31_is_zero", False))
 
         pop_arity = parse_int(tdef.get("pop_arity", 0))
         push_arity = parse_int(tdef.get("push_arity", 0))
@@ -2079,9 +2160,13 @@ def compile_pack_v2(
 
         for idx_op, op_spec in enumerate(ops):
             kind = str(op_spec.get("kind", ""))
-            if kind not in V2_EMIT_OP_KINDS:
+            is_omni_emit_kind = kind in OMNI_EXTRA_EMIT_OP_KINDS
+            if kind in V2_EMIT_OP_KINDS:
+                kind_code = V2_EMIT_OP_KINDS[kind]
+            elif is_omni_emit_kind:
+                kind_code = OMNI_EXTRA_EMIT_OP_KINDS[kind]
+            else:
                 raise PackCompileError(f"Template '{tname}' op[{idx_op}]: unknown emitter kind '{kind}'")
-            kind_code = V2_EMIT_OP_KINDS[kind]
 
             uclass_name = str(op_spec.get("uop_class", "UOP_ALU"))
             if uclass_name not in V2_UOP_CLASSES:
@@ -2166,9 +2251,62 @@ def compile_pack_v2(
             aux3 = parse_int(op_spec.get("aux", 0)) & 0x7
             imm32 = parse_int(op_spec.get("imm32", 0)) & MASK32
 
-            word = pack_v2_emit_op(
-                kind_code, uclass_code, rva23_code, wfmt_code, spop, spush, flags5, aux3, imm32
-            )
+            if is_omni_emit_kind:
+                if kind == "tag_guard_eq":
+                    for req_k in ("mask_imm", "expect_imm", "deopt_id"):
+                        if req_k not in op_spec:
+                            raise PackCompileError(
+                                f"Template '{tname}' op[{idx_op}] (tag_guard_eq): missing required '{req_k}'"
+                            )
+                    g_mask = parse_int(op_spec["mask_imm"])
+                    g_exp = parse_int(op_spec["expect_imm"])
+                    g_deopt = parse_int(op_spec["deopt_id"])
+                    if not (0 <= g_mask <= MASK64) or not (0 <= g_exp <= MASK64) or not (0 <= g_deopt <= 0xFFFF):
+                        raise PackCompileError(
+                            f"Template '{tname}' op[{idx_op}] (tag_guard_eq): invalid mask/expect/deopt_id"
+                        )
+                    imm32 = (g_deopt & 0xFFFF) | ((g_exp & 0xFFFF) << 16)
+                elif kind == "shape_ic_guard":
+                    for req_k in ("shape_off", "expect_shape", "deopt_id"):
+                        if req_k not in op_spec:
+                            raise PackCompileError(
+                                f"Template '{tname}' op[{idx_op}] (shape_ic_guard): missing required '{req_k}'"
+                            )
+                    s_off = parse_int(op_spec["shape_off"])
+                    s_exp = parse_int(op_spec["expect_shape"])
+                    s_deopt = parse_int(op_spec["deopt_id"])
+                    if not (0 <= s_off <= 0xFFFF) or not (0 <= s_exp <= MASK64) or not (0 <= s_deopt <= 0xFFFF):
+                        raise PackCompileError(
+                            f"Template '{tname}' op[{idx_op}] (shape_ic_guard): invalid shape_off/expect_shape/deopt_id"
+                        )
+                    imm32 = (s_deopt & 0xFFFF) | ((s_off & 0xFFFF) << 16)
+                elif kind == "loop_bitmask":
+                    max_iters = parse_int(op_spec.get("max_iters", 16))
+                    if not (1 <= max_iters <= 16):
+                        raise PackCompileError(
+                            f"Template '{tname}' op[{idx_op}] (loop_bitmask): max_iters={max_iters} must be in 1..16 (I16)"
+                        )
+                elif kind == "loop_tile_mac":
+                    tile_iters = parse_int(op_spec.get("tile_iters", 16))
+                    if not (1 <= tile_iters <= 16):
+                        raise PackCompileError(
+                            f"Template '{tname}' op[{idx_op}] (loop_tile_mac): tile_iters={tile_iters} must be in 1..16 (I16)"
+                        )
+                elif kind == "fold_csum":
+                    csum_mode = str(op_spec.get("csum_mode", "rfc1071"))
+                    if csum_mode not in ("rfc1071", "crc32c"):
+                        raise PackCompileError(
+                            f"Template '{tname}' op[{idx_op}] (fold_csum): unknown csum_mode '{csum_mode}'"
+                        )
+                    if "imm32" not in op_spec:
+                        imm32 = 1 if csum_mode == "crc32c" else 0
+                word = _pack_omni_emit_op(
+                    kind_code, uclass_code, rva23_code, wfmt_code, spop, spush, flags5, aux3, imm32
+                )
+            else:
+                word = pack_v2_emit_op(
+                    kind_code, uclass_code, rva23_code, wfmt_code, spop, spush, flags5, aux3, imm32
+                )
             pc_here = len(emitter_prog)
             emitter_prog.append(word)
             lbl_prefix = f"{tname}: " if idx_op == 0 else "  "
@@ -2187,6 +2325,7 @@ def compile_pack_v2(
             tpl_linmem_guard,
             tpl_req_ztso,
             tpl_req_caps_mask,
+            tpl_idx31_is_zero,
         )
         emitter_worst_uops = max(emitter_worst_uops, len(ops))
         ct = CompiledEmitterTemplateV2(
@@ -2211,6 +2350,7 @@ def compile_pack_v2(
     # 4. Tier 3 ParseVM v2 (256-entry SRAM, bounded LEB128 varint ops)
     pvm_opcodes: Dict[str, int] = dict(pvm_spec["opcodes"])
     pvm_opcodes.update(V2_EXTRA_PARSEVM_OPCODES)
+    pvm_opcodes.update(OMNI_EXTRA_PARSEVM_OPCODES)
 
     raw_parse = pack_data.get("parsevm_program", [])
     if len(raw_parse) > V2_PARSEVM_PROG_ENTRIES:
@@ -2324,6 +2464,39 @@ def compile_pack_v2(
             cmode = 0xC | (cmode & 0x3)
             if "hint" in insn:
                 aux8 = parse_int(insn["hint"]) & 0xFF
+            step_cost = 1
+        elif op_name == "USTATE_SET":
+            raw_cm = cmode
+            cmode = 0x8
+            imm_sel = 1 if ("ustate_val" in insn or ((raw_cm & 1) != 0)) else 0
+            to_fld = 1 if bool(insn.get("to_field", False)) else 0
+            offset = (imm_sel << 1) | to_fld
+            aux8 = parse_int(insn.get("ustate_val", aux8)) & 0xFF
+            imm32 = 0
+            step_cost = 1
+        elif op_name == "USTATE_CMP":
+            raw_cm = cmode
+            cmode = 0x9
+            inv = 1 if (bool(insn.get("invert", False)) or ((raw_cm & 4) != 0)) else 0
+            offset = inv
+            aux8 = 0
+            um = parse_int(insn.get("mask", 0xFF)) & 0xFF
+            ue = parse_int(insn.get("expect", 0)) & 0xFF
+            imm32 = um | (ue << 8)
+            step_cost = 1
+        elif op_name == "USTATE_SHIFT":
+            cmode = 0xA
+            offset = 0
+            aux8 = 0
+            imm32 = 0
+            step_cost = 1
+        elif op_name == "SUB_LUT":
+            cmode = 0xB
+            offset = 0
+            aux8 = 0
+            sm = parse_int(insn.get("mask", 0xFF)) & 0xFF
+            sb = parse_int(insn.get("base", 0)) & 0xFF
+            imm32 = sm | (sb << 8)
             step_cost = 1
         elif op_name == "SEC_DISPATCH":
             if "mask" in insn or "pattern" in insn:
@@ -2727,6 +2900,10 @@ def compile_pack_v2(
         ).encode("utf-8")
         payload.extend(struct.pack("<I", len(v25_meta_bytes)))
         payload.extend(v25_meta_bytes)
+    if has_omni_cfg:
+        omni_bytes = json.dumps(omni_cfg, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        payload.extend(struct.pack("<I", len(omni_bytes)))
+        payload.extend(omni_bytes)
 
     digest = hashlib.sha256(payload).digest()
     sha256_hex = digest.hex()
@@ -2834,6 +3011,7 @@ def compile_pack_v2(
         macro_boundary_cfg=macro_boundary_cfg,
         bitfield_profiles_cfg=bitfield_profiles_cfg,
         leb_entries=leb_entries,
+        omni_cfg=omni_cfg,
     )
 
 
@@ -2909,6 +3087,10 @@ def serialize_pack_v2_binary(cp: CompiledPackV2) -> bytes:
         ).encode("utf-8")
         body.extend(struct.pack("<I", len(v25_meta_bytes)))
         body.extend(v25_meta_bytes)
+    if cp.omni_cfg:
+        omni_bytes = json.dumps(cp.omni_cfg, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        body.extend(struct.pack("<I", len(omni_bytes)))
+        body.extend(omni_bytes)
 
     header = (
         struct.pack("<III", cp.pack_hash, cp.crc32, len(body))
@@ -2944,6 +3126,7 @@ def serialize_pack_v2_json(cp: CompiledPackV2) -> dict:
             **({"prefix_spec": cp.prefix_spec_cfg} if cp.prefix_spec_cfg else {}),
             **({"macro_boundary": cp.macro_boundary_cfg} if cp.macro_boundary_cfg else {}),
             **({"bitfield_profiles": cp.bitfield_profiles_cfg} if cp.bitfield_profiles_cfg else {}),
+            **({"omni_config": cp.omni_cfg} if cp.omni_cfg else {}),
         },
         "utilization": cp.utilization,
         "tables": {
@@ -3043,6 +3226,13 @@ def format_utilization_report_v2(cp: CompiledPackV2) -> str:
         ps = cp.prefix_spec_cfg
         lines.append(
             f"  PrefixSpec : max_prefixes={ps['max_prefixes']} escapes={[f'0x{b:02x}' for b in ps['escape_bytes']]}"
+        )
+    if cp.omni_cfg:
+        oc = cp.omni_cfg
+        lines.append(
+            f"  OmniConfig : ustate_mode={oc['ustate_mode']} be={oc['endian_be']} pkt_buf={oc['pkt_buf_mode']} "
+            f"pkt_fast={oc['pkt_fast']} be_ext={oc['be_extract']} vreg_win={oc['vreg_win']} "
+            f"vreg_acc={oc['vreg_acc']} vlen256={oc['vec_vlen256']}"
         )
     return "\n".join(lines)
 
@@ -3636,6 +3826,60 @@ def run_self_test(spec: dict, pack_a_raw: dict, pack_b_raw: dict) -> int:
     c14 = copy.deepcopy(v2_base)
     c14["emitter_templates"]["T_ADD"]["is_sys_intercept"] = True
     v2_neg_cases.append(("is_sys_intercept without CAP_SYS_INTERCEPT", c14))
+    # (v2-15) omni_config invalid ustate_mode > 3
+    c15 = copy.deepcopy(v2_base)
+    c15["omni_config"] = {"ustate_mode": 4}
+    v2_neg_cases.append(("omni_config ustate_mode > 3", c15))
+    # (v2-16) loop_bitmask max_iters > 16 (I16 violation)
+    c16 = copy.deepcopy(v2_base)
+    c16["emitter_templates"]["T_ADD"]["ops"][0] = {
+        "kind": "loop_bitmask", "max_iters": 17, "uop_class": "UOP_LOAD", "rva23_op": "MEM_LW", "width": "32b"
+    }
+    v2_neg_cases.append(("loop_bitmask max_iters > 16", c16))
+    # (v2-17) tag_guard_eq missing deopt_id
+    c17 = copy.deepcopy(v2_base)
+    c17["emitter_templates"]["T_ADD"]["ops"][0] = {
+        "kind": "tag_guard_eq", "mask_imm": "0x7", "expect_imm": "0x1", "uop_class": "UOP_ALU", "rva23_op": "ALU_SNE"
+    }
+    v2_neg_cases.append(("tag_guard_eq missing deopt_id", c17))
+    # (v2-18) fold_csum invalid csum_mode
+    c18 = copy.deepcopy(v2_base)
+    c18["emitter_templates"]["T_ADD"]["ops"][0] = {
+        "kind": "fold_csum", "csum_mode": "adler32", "uop_class": "UOP_ALU", "rva23_op": "ALU_ADD"
+    }
+    v2_neg_cases.append(("fold_csum invalid csum_mode", c18))
+
+    # Positive Chimera-Omni v2 self-test covering all 6 primitives
+    v2_omni = copy.deepcopy(v2_base)
+    v2_omni["omni_config"] = {
+        "endian_be": True, "pkt_buf_mode": True, "pkt_fast": True, "be_extract": True,
+        "ustate_mode": 3, "vreg_win": True, "vreg_acc": True, "vec_vlen256": True,
+    }
+    v2_omni["macro_boundary"] = {"min_bytes": 1, "max_bytes": 16, "sys_intercept_cause": 22}
+    v2_omni["parsevm_program"].extend([
+        {"label": "p_omni", "op": "USTATE_SET", "dst": 3, "ustate_val": 5, "to_field": True},
+        {"op": "USTATE_CMP", "dst": 3, "mask": "0xFF", "expect": "0x05"},
+        {"op": "USTATE_SHIFT", "dst": 3},
+        {"op": "SUB_LUT", "dst": 0, "mask": "0x0F", "base": "0x20"},
+        {"op": "ACCEPT", "template": "T_GUARD"},
+    ])
+    v2_omni["emitter_templates"]["T_GUARD"] = {
+        "id": 10,
+        "idx31_is_zero": True,
+        "guest_len_min": 1,
+        "guest_len_max": 16,
+        "ops": [
+            {"kind": "tag_guard_eq", "mask_imm": "0x7", "expect_imm": "0x1", "deopt_id": 9, "uop_class": "UOP_ALU", "rva23_op": "ALU_SNE"},
+            {"kind": "shape_ic_guard", "shape_off": 8, "expect_shape": "0x42", "deopt_id": 11, "uop_class": "UOP_LOAD", "rva23_op": "MEM_LD"},
+            {"kind": "loop_bitmask", "max_iters": 16, "uop_class": "UOP_LOAD", "rva23_op": "MEM_LW", "width": "32b"},
+            {"kind": "loop_tile_mac", "tile_iters": 8, "uop_class": "UOP_VEC", "rva23_op": "RVV_VADD_VV", "width": "v128_i32"},
+            {"kind": "fold_csum", "csum_mode": "rfc1071", "uop_class": "UOP_ALU", "rva23_op": "ALU_ADD", "width": "16b"},
+        ],
+    }
+    cp_omni = compile_pack(v2_omni, spec)
+    assert isinstance(cp_omni, CompiledPackV2)
+    assert cp_omni.omni_cfg["ustate_mode"] == 3 and cp_omni.omni_cfg["vec_vlen256"] is True
+    assert ((cp_omni.templates[-1].desc_word >> 24) & 1) == 1
 
     for desc, bad_v2 in v2_neg_cases:
         try:
@@ -3690,6 +3934,7 @@ def serialize_pack_v2_hw_cpp_header(
     TPL_LINMEM_STORE = 11
     TPL_LINMEM_AMO = 12
     TPL_BRANCH = 13
+    TPL_REG_DIRECT = 14
 
     DOM_INT = 0
     DOM_VEC = 2
@@ -3728,16 +3973,18 @@ def serialize_pack_v2_hw_cpp_header(
     no_f0_ea = not bool(raw.get("linmem_guard", {}).get("enabled", True))
 
     def pack_tpl(
-        kind: int, *, dom: int = DOM_INT, no_f0_off: bool = False, push_en: bool = False, use_imm: bool = False,
+        kind: int, *, dom: int = DOM_INT, no_f0_off: bool = False, idx31_zero: bool = False,
+        push_en: bool = False, use_imm: bool = False,
         wr_aux6: bool = False, rd_aux6: bool = False, is_ext_alu: bool = False,
         flag0: bool = False, flag1: bool = False, native_op: int = 0,
-        aux_ctrl: int = 0, is_sys: bool = False, aux_ext: int = 0, aux_ext_en: bool = False,
-        imm32: int = 0,
+        aux_ctrl: int = 0, is_sys: bool = False,
+        aux_ext: int = 0, aux_ext_en: bool = False, imm32: int = 0,
     ) -> int:
         return (
             (kind & 0xF)
             | ((dom & 0x3) << 4)
             | ((1 if no_f0_off else 0) << 6)
+            | ((1 if idx31_zero else 0) << 7)
             | ((1 if push_en else 0) << 8)
             | ((1 if use_imm else 0) << 10)
             | ((1 if wr_aux6 else 0) << 11)
@@ -3763,6 +4010,7 @@ def serialize_pack_v2_hw_cpp_header(
     for tname, tdef in raw["emitter_templates"].items():
         tid = parse_int(tdef["id"])
         op0 = tdef["ops"][0]
+        kind0 = str(op0.get("kind", "native_uop"))
         ucls = str(op0.get("uop_class", "UOP_ALU"))
         rop = str(op0.get("rva23_op", "ALU_ADD"))
         wstr = str(op0.get("width", "64b"))
@@ -3770,24 +4018,75 @@ def serialize_pack_v2_hw_cpp_header(
         push_en = parse_int(tdef.get("push_arity", 0)) > 0
         wr_aux6 = bool(tdef.get("wr_aux6", False))
         rd_aux6 = bool(tdef.get("rd_aux6", False))
+        idx31_z = bool(tdef.get("idx31_is_zero", False))
         brk = False
         solo = False
 
-        if ucls == "UOP_VEC":
+        if kind0 == "tag_guard_eq":
+            g_mask = parse_int(op0.get("mask_imm", 0xFFFF)) & 0xFFFF
+            g_exp = parse_int(op0.get("expect_imm", 0)) & 0xFFFF
+            g_deopt = parse_int(op0.get("deopt_id", 0)) & 0xFFFF
+            w64 = pack_tpl(
+                TPL_ALU, dom=DOM_INT, push_en=False, use_imm=True,
+                is_ext_alu=True, flag0=False, native_op=59, aux_ctrl=(g_mask & 0x7),
+                aux_ext=((g_mask >> 3) & 0x7), aux_ext_en=True, idx31_zero=idx31_z,
+                imm32=(g_deopt | (g_exp << 16)),
+            )
+            brk = True
+        elif kind0 == "shape_ic_guard":
+            s_off = parse_int(op0.get("shape_off", 0)) & 0x3F
+            s_exp = parse_int(op0.get("expect_shape", 0)) & 0xFFFF
+            s_deopt = parse_int(op0.get("deopt_id", 0)) & 0xFFFF
+            w64 = pack_tpl(
+                TPL_ALU, dom=DOM_INT, push_en=push_en, use_imm=True,
+                is_ext_alu=True, flag0=True, native_op=59,
+                aux_ctrl=(s_off & 0x7), aux_ext=((s_off >> 3) & 0x7), aux_ext_en=True,
+                idx31_zero=idx31_z, imm32=(s_deopt | (s_exp << 16)),
+            )
+            brk = True
+            solo = True
+        elif kind0 == "loop_bitmask":
+            max_it = parse_int(op0.get("max_iters", 16)) & 0x1F
+            msz = width_msz.get(wstr, 2)
+            is_st = (ucls == "UOP_STORE")
+            w64 = pack_tpl(
+                TPL_ALU, dom=DOM_INT, push_en=False, is_ext_alu=True, flag0=False, flag1=is_st,
+                native_op=62, aux_ctrl=msz, aux_ext=(max_it & 0x7), aux_ext_en=(max_it >= 16),
+                idx31_zero=idx31_z, imm32=max_it,
+            )
+            brk = True
+            solo = True
+        elif kind0 == "loop_tile_mac":
+            t_it = parse_int(op0.get("tile_iters", 8)) & 0x1F
+            vop = hw_vec.get(rop, 1) & 0x7
+            w64 = pack_tpl(
+                TPL_ALU, dom=DOM_VEC, push_en=True, is_ext_alu=True, flag0=True,
+                native_op=63, aux_ctrl=vop, idx31_zero=idx31_z, imm32=t_it,
+            )
+            brk = True
+            solo = True
+        elif kind0 == "fold_csum":
+            cmode_hw = 1 if str(op0.get("csum_mode", "rfc1071")) == "crc32c" else 0
+            w64 = pack_tpl(
+                TPL_ALU, dom=DOM_INT, push_en=push_en, use_imm=True,
+                is_ext_alu=True, native_op=60, idx31_zero=idx31_z, imm32=cmode_hw,
+            )
+        elif ucls == "UOP_VEC":
             vop = hw_vec.get(rop, 1)
             msz = width_msz.get(wstr, 2)
             w64 = pack_tpl(
                 TPL_VEC, dom=DOM_VEC, push_en=True, use_imm=(rop == "RVV_VSETIVLI"),
-                native_op=vop, aux_ctrl=msz,
+                native_op=vop, aux_ctrl=msz, idx31_zero=idx31_z,
             )
             brk = rop in ("RVV_VSETIVLI", "RVV_VLE32", "RVV_VSE32")
             solo = rop in ("RVV_VSETIVLI", "RVV_VLE32", "RVV_VSE32")
         elif ucls == "UOP_LOAD":
             msz = width_msz.get(wstr, 3)
-            if str(op0.get("kind", "")) == "linmem_atomic":
+            if kind0 == "linmem_atomic":
                 w64 = pack_tpl(
                     TPL_LINMEM_AMO, dom=DOM_INT, no_f0_off=no_f0_ea, push_en=True,
                     flag0=True, flag1=True, native_op=hw_amo.get(rop, 0), aux_ctrl=msz,
+                    idx31_zero=idx31_z,
                 )
                 brk = True
                 solo = True
@@ -3797,8 +4096,8 @@ def serialize_pack_v2_hw_cpp_header(
                 w64 = pack_tpl(
                     TPL_LINMEM_LOAD, dom=DOM_INT, no_f0_off=no_f0_ea, push_en=True,
                     is_ext_alu=fused_idx, flag0=unsigned_ld,
-                    native_op=0, aux_ctrl=msz, aux_ext=(4 if fused_idx else 0),
-                    aux_ext_en=fused_idx,
+                    native_op=0, aux_ctrl=msz, idx31_zero=idx31_z,
+                    aux_ext=(4 if fused_idx else 0), aux_ext_en=fused_idx,
                 )
                 brk = not fused_idx
         elif ucls == "UOP_STORE":
@@ -3807,8 +4106,8 @@ def serialize_pack_v2_hw_cpp_header(
             w64 = pack_tpl(
                 TPL_LINMEM_STORE, dom=DOM_INT, no_f0_off=no_f0_ea, push_en=False,
                 is_ext_alu=fused_idx, flag1=(rop == "MEM_SD_RL"),
-                native_op=0, aux_ctrl=msz, aux_ext=(4 if fused_idx else 0),
-                aux_ext_en=fused_idx,
+                native_op=0, aux_ctrl=msz, idx31_zero=idx31_z,
+                aux_ext=(4 if fused_idx else 0), aux_ext_en=fused_idx,
             )
             brk = True
             solo = fused_idx
@@ -3818,7 +4117,7 @@ def serialize_pack_v2_hw_cpp_header(
                 TPL_MULDIV, dom=DOM_INT, push_en=push_en,
                 is_ext_alu=zext32,
                 flag0=(zext32 or (rop in ("MD_DIVU", "MD_DIVUW", "MD_REMU"))),
-                native_op=hw_md.get(rop, 0),
+                native_op=hw_md.get(rop, 0), idx31_zero=idx31_z,
             )
             if zext32:
                 brk = True
@@ -3829,7 +4128,7 @@ def serialize_pack_v2_hw_cpp_header(
             w64 = pack_tpl(
                 TPL_BRANCH, dom=DOM_INT, push_en=False, use_imm=True,
                 rd_aux6=rd_aux6, is_ext_alu=pc_rel_end, flag0=(pc_rel_start or pc_rel_end),
-                native_op=0, aux_ctrl=aux,
+                native_op=0, aux_ctrl=aux, idx31_zero=idx31_z,
             )
             brk = True
             solo = True
@@ -3837,7 +4136,7 @@ def serialize_pack_v2_hw_cpp_header(
             is_int = bool(tdef.get("is_sys_intercept", False))
             w64 = pack_tpl(
                 TPL_ALU, dom=DOM_INT, push_en=False,
-                native_op=(aux if is_int else 2), is_sys=True,
+                native_op=(aux if is_int else 2), idx31_zero=idx31_z, is_sys=True,
             )
             brk = True
             solo = True
@@ -3857,7 +4156,7 @@ def serialize_pack_v2_hw_cpp_header(
                 TPL_ALU, dom=DOM_INT, push_en=push_en, use_imm=use_imm,
                 wr_aux6=wr_aux6, rd_aux6=rd_aux6,
                 is_ext_alu=(post2 or cmov2), flag0=post2,
-                native_op=aop, aux_ctrl=eff_aux,
+                native_op=aop, aux_ctrl=eff_aux, idx31_zero=idx31_z,
             )
             if post2 or cmov2:
                 brk = True
@@ -3886,24 +4185,33 @@ def serialize_pack_v2_hw_cpp_header(
             continue
         opc = parse_int(entry["opcode"])
         ilen = parse_int(entry["insn_len"])
-        tname = str(entry["template"])
-        tid, brk, solo = tpl_flags[tname]
+        has_tpl = "template" in entry
+        if has_tpl:
+            tname = str(entry["template"])
+            tid, brk, solo = tpl_flags[tname]
+        else:
+            tid, brk, solo = (0, True, False)
         if ilen >= 4:
             # Keep >=4B DuC bundles at 1 op so warm hits stay aligned with fetch beats.
             brk = True
         to_vm = 1 if tier == "parsevm" else 0
         vm_pc = parse_labels[str(entry["parse_entry"])] if to_vm else 0
+        imm_v = 1 if has_tpl else 0
         sw0 = (
             1
             | ((ilen & 0x1F) << 1)
             | ((tid & 0x3F) << 6)
             | ((to_vm & 1) << 12)
             | ((vm_pc & 0xFF) << 13)
-            | (1 << 21)  # imm_valid
-            | (3 << 22)  # imm_slot = 3 -> field3 carries full 8-bit tid + break/solo flags
+            | (imm_v << 21)  # imm_valid
+            | (3 << 22)      # imm_slot = 3 -> field3 carries full 8-bit tid + break/solo flags
         )
         sw1 = 0
-        sw2 = (tid & 0xFF) | (1 << 8) | ((1 if brk else 0) << 16) | ((1 if solo else 0) << 18)
+        sw2 = (
+            ((tid & 0xFF) | (1 << 8) | ((1 if brk else 0) << 16) | ((1 if solo else 0) << 18))
+            if has_tpl
+            else 0
+        )
         lut_hw.append((opc, sw0, sw1, sw2))
     lut_hw.sort(key=lambda x: x[0])
 
@@ -3952,6 +4260,20 @@ def serialize_pack_v2_hw_cpp_header(
         | (1 << 3)
     )
 
+    oc = cp.omni_cfg
+    omni_word = 0
+    if oc:
+        omni_word = (
+            (1 if oc.get("endian_be", False) else 0)
+            | ((1 if oc.get("pkt_buf_mode", False) else 0) << 1)
+            | ((1 if oc.get("pkt_fast", False) else 0) << 2)
+            | ((1 if oc.get("be_extract", False) else 0) << 3)
+            | ((int(oc.get("ustate_mode", 0)) & 0x3) << 4)
+            | ((1 if oc.get("vreg_win", False) else 0) << 6)
+            | ((1 if oc.get("vreg_acc", False) else 0) << 7)
+            | ((1 if oc.get("vec_vlen256", False) else 0) << 8)
+        )
+
     lines: List[str] = [
         "// Auto-generated by tools/chimera/pack_compiler.py --emit-v2-hw-header",
         f"#ifndef {guard}",
@@ -3963,6 +4285,7 @@ def serialize_pack_v2_hw_cpp_header(
         f"constexpr uint32_t kPackHash    = 0x{pack_hash:08X}u;",
         f"constexpr uint32_t kPackCrc32   = 0x{cp.crc32:08X}u;",
         f"constexpr uint32_t kNumOpcodes  = {len(lut_hw)}u;",
+        f"constexpr uint32_t kOmniCfgWord = 0x{omni_word:08X}u;",
         f"constexpr uint64_t kManifestSw0 = 0x{sw0_m:016X}ULL;",
         f"constexpr uint64_t kManifestSw1 = 0x{sw1_m:016X}ULL;",
         f"constexpr uint64_t kManifestSw2 = 0x{sw2_m:016X}ULL;",

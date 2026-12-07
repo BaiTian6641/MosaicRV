@@ -63,6 +63,9 @@ module w4_chimera_mpu_top #(
     // hw_cfg_hash64=0x75b80555d788dd1f unchanged) + optional ICsprout55 hard SRAMs.
     parameter bit                         ENABLE_TILE_L0          = (SKU == w4_chimera_mpu_pkg::SKU_STD_PROD) || GENERATE_UNCONV,
     parameter bit                         USE_ICS55_HARD_SRAM     = 1'b0,
+    parameter bit                         OMNI_EN                 = (SKU == w4_chimera_mpu_pkg::SKU_STD_PROD) || ENABLE_CHIMERA_VM_FETCH,
+    parameter bit                         CHIMERA_NANO_EN         = 1'b0,
+    parameter bit                         WARM_ONLY_EN            = 1'b0,
     // Optional 64-bit hardware config-hash lock (0 = unlocked; non-zero = strict match)
     parameter logic [63:0]                EXPECTED_CFG_HASH       = 64'd0,
     // Derived widths from canonical mosaic_cfg_pkg / mosaic_id_pkg
@@ -436,7 +439,10 @@ module w4_chimera_mpu_top #(
       .CORE_NUM_THREADS        (CORE_NUM_THREADS),
       .SYNC_PRED_SRAM          (SYNC_PRED_SRAM),
       .ENABLE_TILE_L0          (ENABLE_TILE_L0),
-      .USE_ICS55_HARD_SRAM     (USE_ICS55_HARD_SRAM)
+      .USE_ICS55_HARD_SRAM     (USE_ICS55_HARD_SRAM),
+      .OMNI_EN                 (OMNI_EN),
+      .CHIMERA_NANO_EN         (CHIMERA_NANO_EN),
+      .WARM_ONLY_EN            (WARM_ONLY_EN)
   ) u_core (
       .clk                  (clk_i),
       .rst                  (rst_sync_c),

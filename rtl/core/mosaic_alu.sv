@@ -86,6 +86,9 @@ module mosaic_alu #(
   localparam logic [4:0] EXT_ALU_FLAGS_AND = 5'd20;  // UOP_ALU_FLAGS (AND/TEST)
   localparam logic [4:0] EXT_ALU_FLAGS_OR  = 5'd21;  // UOP_ALU_FLAGS (OR)
   localparam logic [4:0] EXT_ALU_FLAGS_XOR = 5'd22;  // UOP_ALU_FLAGS (XOR)
+  // Wave 25 P4/P6 Chimera-Omni extension ops (strictly gated on ext_valid_i=1 -> 0 native impact)
+  localparam logic [4:0] EXT_TAG_GUARD_EQ  = 5'd23;  // (sel16 & mask16) == expect16 else {0xDEAD, 0, deopt_id}
+  localparam logic [4:0] EXT_FOLD_CSUM     = 5'd24;  // b[0]=0: RFC 1071 16b fold; b[0]=1: CRC32C 32b step
 
   // ------------------------------------------------------------- helpers
   function automatic logic [XLEN-1:0] extend_word(input logic [WLEN-1:0] value);
@@ -783,6 +786,10 @@ module mosaic_alu #(
       chimera_aux6_c = chimera_aux6_pack(f_c, f_v, f_z, f_n, f_p, f_a);
     end
   end else begin : g_no_flags
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic unused_no_flags_c;
+    assign unused_no_flags_c = ^{cin_i, flag_sz_i};
+    /* verilator lint_on UNUSEDSIGNAL */
     assign chimera_aux6_c = 6'd0;
   end
 
@@ -824,6 +831,53 @@ module mosaic_alu #(
     ab0_res = (ab0_sel == 2'd1) ? a : ((ab0_sel == 2'd2) ? b : LOGIC_ZERO);
   end
 
+  // Wave 25 P6 helpers: 1-cycle RFC 1071 ones'-complement 16b fold & parallel 32b CRC32C step
+  function automatic logic [15:0] fold_rfc1071_64(
+      input logic [63:0] data64,
+      input logic [15:0] seed16
+  );
+    logic [16:0] s0_v, s1_v, f1_v;
+    logic [18:0] s2_v;
+    logic [15:0] f2_v;
+    begin
+      s0_v = {1'b0, data64[15:0]}  + {1'b0, data64[31:16]};
+      s1_v = {1'b0, data64[47:32]} + {1'b0, data64[63:48]};
+      s2_v = {2'b00, s0_v} + {2'b00, s1_v} + {3'b000, seed16};
+      f1_v = {1'b0, s2_v[15:0]} + {14'd0, s2_v[18:16]};
+      f2_v = f1_v[15:0] + {15'd0, f1_v[16]};
+      fold_rfc1071_64 = ~f2_v;
+    end
+  endfunction
+
+  function automatic logic [31:0] crc32c_step32(
+      input logic [31:0] crc_in,
+      input logic [31:0] data32
+  );
+    logic [31:0] c_v;
+    begin
+      c_v = crc_in ^ data32;
+      for (int i = 0; i < 32; i++) begin
+        c_v = c_v[0] ? ((c_v >> 1) ^ 32'h82F63B78) : (c_v >> 1);
+      end
+      crc32c_step32 = c_v;
+    end
+  endfunction
+
+  function automatic logic [63:0] eval_tag_guard_eq(
+      /* verilator lint_off UNUSEDSIGNAL */
+      input logic [63:0] val_a,
+      input logic [63:0] val_b
+      /* verilator lint_on UNUSEDSIGNAL */
+  );
+    logic [15:0] g_sel16_v;
+    logic        g_fail_v;
+    begin
+      g_sel16_v = val_b[48] ? val_a[63:48] : val_a[15:0];
+      g_fail_v  = ((g_sel16_v & val_b[31:16]) != val_b[15:0]);
+      eval_tag_guard_eq = g_fail_v ? {16'hDEAD, 32'd0, val_b[47:32]} : 64'd0;
+    end
+  endfunction
+
   // Compact misc/byte/ext bus
   logic [XLEN-1:0] misc_res;
   always_comb begin : misc_select
@@ -849,6 +903,12 @@ module mosaic_alu #(
         EXT_ALU_FLAGS_AND,
         EXT_ALU_FLAGS_OR,
         EXT_ALU_FLAGS_XOR: misc_res = ENABLE_FLAG_TAPS ? {{(XLEN - 7){1'b0}}, small_res} : LOGIC_ZERO;
+        EXT_TAG_GUARD_EQ:  misc_res = eval_tag_guard_eq(a, b);
+        EXT_FOLD_CSUM: begin
+          misc_res = b[0]
+                   ? {32'd0, crc32c_step32(b[63:32], a[31:0] ^ a[63:32])}
+                   : {48'd0, fold_rfc1071_64(a, b[31:16])};
+        end
         default:           misc_res = LOGIC_ZERO;
       endcase
     end else begin
