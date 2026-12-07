@@ -1,5 +1,7 @@
 # Wave 25 Track W25-3A Forensic Audit, Real-Workload Pack Hardening & Lean 4.19 Proof Report
 
+> **Verification Scope Classification (`2026-12-07`, Track A `P0-4` `L1–L4` Attribution):** All **`100.0%`** decode/coverage numbers reported in this audit (`324/324` `x86_64_omni_v2`, `276/276` `aarch64_omni_v2`, and all 10 Wave 25 Omni packs) represent **`L1` (Pack-Decode & Host-Oracle Reference Execution)** validation using the RTL-exact `omni_pack_validator.py` + host compilers/interpreters (`clang`, `Spike`, `CPython`, `Node v26 V8`, `Lua 5.4`, `JVM`, `DEX`). They do **NOT** claim full compiled-binary `L3`/`L4` live-RTL execution across all 12 packs; live full-core Verilator `L2`/`L3` execution results and exact per-target tiers are reported separately in [`w25_omni_real_rtl_benchmarks.md`](w25_omni_real_rtl_benchmarks.md). Additionally, `formal/chimera_frontend/ChimeraFrontend.lean` has since been extended from **`52 -> 56`** mechanized theorems (`0 sorry`, `{propext, Classical.choice, Quot.sound}`) with 4 Unified `R16` transactional-switch theorems (`r16_data_preservation`, `r16_atomic_flip`, `r16_no_stale_duc`, `r16_nano_fail_closed`).
+
 - **Auditor:** `w25-audit-formal-neon` (Gemini 4 Neon XHigh)
 - **Audited Baseline:** `master @ f2241992` (Track W25-3A real-workload corpus + 10 initial Chimera-Omni packs)
 - **Contract Alignment:** Synchronized bit-for-bit with Wave 25 RTL / `pack_compiler.py` (`@w25-omni-rtl-carbon`, board `#634`–`#636`)

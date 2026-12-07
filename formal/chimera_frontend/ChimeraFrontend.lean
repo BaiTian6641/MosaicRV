@@ -1211,5 +1211,553 @@ theorem i08_packet_end_truncation_safety
       omega
     · rfl
 
+-- =============================================================================
+-- 6. Unified R16 Transactional Switch Formal Model (`COLD_SHADOW_BANK_EN`)
+--    Mainline (A/B Cold Shadow + Dual-Slot Warm `Chimera-DµC` + CRC-32C/Count +
+--    `m2_wbq_busy` + `mchimera_cfg_lock`) & Nano (Phase-1 Prevalidate +
+--    Fail-Closed `LOADING`/`PACK_INVALID`)
+-- =============================================================================
+
+/-- Cold-table storage domains subject to transactional hot-load programming
+    (`LUT`, `PVM`, `TPL`, `CAM`, `LUT_CTRL`). -/
+inductive ColdDomain where
+  | lut
+  | pvm
+  | tpl
+  | cam
+  | lutCtrl
+  deriving DecidableEq, Repr
+
+/-- Unified cold-table address `(domain, entry index)`. -/
+structure ColdAddr where
+  dom : ColdDomain
+  idx : Nat
+  deriving DecidableEq, Repr
+
+/-- Banked cold-decode table state mapping addresses to 64-bit configuration words. -/
+abbrev ColdTable := ColdAddr → BitVec 64
+
+/-- Update a single cold-table entry at `addr` with `val`. -/
+def coldTableWrite (tbl : ColdTable) (addr : ColdAddr) (val : BitVec 64) : ColdTable :=
+  fun a => if a = addr then val else tbl a
+
+/-- Dual-slot warm `Chimera-DµC` entry tagged with physical slot (`bank : Bool`)
+    and `packHash` so A↔B bank switches preserve idle-slot warmth while preventing
+    stale entries from ever matching a new or replaced pack. -/
+structure R16DucEntry (State : Type) where
+  valid : Bool
+  slot : Bool
+  packHash : BitVec 32
+  key : DucKey
+  sem : State → State
+  exitSp : Fin 17
+  exitUstate : BitVec 8
+
+/-- Full R16 transactional hot-load controller state parameterized by
+    `coldShadowEn` (`true` = Mainline A/B Cold-Shadow, `false` = Nano single-bank). -/
+structure R16State (State : Type) where
+  coldShadowEn : Bool
+  activeBank : Bool
+  bankTables : Bool → ColdTable
+  activePackHash : BitVec 32
+  activeValid : Bool
+  loading : Bool
+  cfgLock : Bool
+  wbqBusy : Bool
+  stagedPackHash : BitVec 32
+  stagedWords : List (BitVec 64)
+  expectedCount : Nat
+  expectedCrc : BitVec 32
+  ducCache : List (R16DucEntry State)
+
+/-- Transactional R16 configuration operations issued via MMIO/XCMD. -/
+inductive R16Op where
+  | prevalidate (hdrOk : Bool)
+  | beginLoad (newHash : BitVec 32) (expCnt : Nat) (expCrc : BitVec 32)
+  | writeCold (addr : ColdAddr) (val : BitVec 64)
+  | abortLoad
+  | commitLoad
+  | setWbqBusy (busy : Bool)
+  | lockCfg
+  deriving DecidableEq, Repr
+
+/-- Active decode always reads from `st.bankTables st.activeBank`. -/
+def r16ActiveTable {State : Type} (st : R16State State) : ColdTable :=
+  st.bankTables st.activeBank
+
+/-- Shadow bank is strictly the complement of `st.activeBank`. -/
+def r16ShadowBank {State : Type} (st : R16State State) : Bool :=
+  !st.activeBank
+
+/-- Exact hardware commit precondition gate (`R16`):
+    active load in progress, config unlocked, `m2_wbq` drained (`!wbqBusy`),
+    exact staged word count match, and exact rolling CRC-32C digest match. -/
+def r16CommitAllowed {State : Type} (crc32c : List (BitVec 64) → BitVec 32)
+    (st : R16State State) : Bool :=
+  st.loading && !st.cfgLock && !st.wbqBusy &&
+  (st.stagedWords.length == st.expectedCount) &&
+  (crc32c st.stagedWords == st.expectedCrc)
+
+/-- Selective dual-slot `Chimera-DµC` invalidation on slot activation:
+    invalidates entries in `targetSlot` whose `packHash ≠ newHash`, while
+    preserving entries in `targetSlot` matching `newHash` AND all entries in
+    the alternate slot `!targetSlot` (zero-flush A↔B warm retention). -/
+def r16InvalidateSlotMismatch {State : Type} (targetSlot : Bool) (newHash : BitVec 32)
+    (cache : List (R16DucEntry State)) : List (R16DucEntry State) :=
+  cache.map fun e =>
+    if e.slot == targetSlot && e.packHash != newHash then
+      { e with valid := false }
+    else
+      e
+
+/-- Full `Chimera-DµC` invalidation (used on Nano single-bank load entry). -/
+def r16InvalidateAllDuc {State : Type} (cache : List (R16DucEntry State)) :
+    List (R16DucEntry State) :=
+  cache.map fun e => { e with valid := false }
+
+/-- Single-step R16 state transition parameterized by any deterministic `crc32c`
+    digest function. -/
+def r16Step {State : Type} (crc32c : List (BitVec 64) → BitVec 32)
+    (st : R16State State) (op : R16Op) : R16State State :=
+  match op with
+  | .prevalidate _ =>
+      -- Phase-1 manifest/header check never mutates active tables, bank, or activeValid.
+      st
+  | .beginLoad newHash expCnt expCrc =>
+      if st.cfgLock then
+        st
+      else if st.coldShadowEn then
+        { st with
+          loading := true
+          stagedPackHash := newHash
+          stagedWords := []
+          expectedCount := expCnt
+          expectedCrc := expCrc }
+      else
+        -- Nano (`COLD_SHADOW_BANK_EN = 0`): fail closed immediately before single-bank overwrite.
+        { st with
+          activeValid := false
+          loading := true
+          stagedPackHash := newHash
+          stagedWords := []
+          expectedCount := expCnt
+          expectedCrc := expCrc
+          ducCache := r16InvalidateAllDuc st.ducCache }
+  | .writeCold addr val =>
+      if st.loading && !st.cfgLock then
+        let dstBank := if st.coldShadowEn then !st.activeBank else st.activeBank
+        { st with
+          bankTables := fun b =>
+            if b = dstBank then coldTableWrite (st.bankTables b) addr val else st.bankTables b
+          stagedWords := st.stagedWords ++ [val] }
+      else
+        st
+  | .abortLoad =>
+      if st.coldShadowEn then
+        { st with loading := false, stagedWords := [] }
+      else
+        -- Nano single-bank abort stays fail-closed (`PACK_INVALID`) if load was entered.
+        { st with
+          activeValid := if st.loading then false else st.activeValid
+          loading := false
+          stagedWords := [] }
+  | .commitLoad =>
+      if r16CommitAllowed crc32c st then
+        if st.coldShadowEn then
+          let nextBank := !st.activeBank
+          { st with
+            activeBank := nextBank
+            activePackHash := st.stagedPackHash
+            activeValid := true
+            loading := false
+            stagedWords := []
+            ducCache := r16InvalidateSlotMismatch nextBank st.stagedPackHash st.ducCache }
+        else
+          { st with
+            activePackHash := st.stagedPackHash
+            activeValid := true
+            loading := false
+            stagedWords := []
+            ducCache := r16InvalidateSlotMismatch st.activeBank st.stagedPackHash st.ducCache }
+      else
+        -- Rejected commit (`CRC`/count mismatch, `wbqBusy`, `cfgLock`, or not loading):
+        -- Mainline preserves Pack A untouched; Nano stays fail-closed (`PACK_INVALID`).
+        if st.coldShadowEn then
+          st
+        else
+          { st with activeValid := if st.loading then false else st.activeValid }
+  | .setWbqBusy busy =>
+      { st with wbqBusy := busy }
+  | .lockCfg =>
+      { st with cfgLock := true }
+
+/-- Multi-step execution of a sequence of R16 operations. -/
+def r16Run {State : Type} (crc32c : List (BitVec 64) → BitVec 32)
+    (st : R16State State) : List R16Op → R16State State
+  | [] => st
+  | op :: rest => r16Run crc32c (r16Step crc32c st op) rest
+
+/-- Predicate characterizing operations that do NOT execute a valid commit
+    (arbitrary prevalidations, load starts, conflicting cold writes across
+    LUT/PVM/TPL/CAM/LUT_CTRL, aborts, WBQ toggles, config locks, or rejected commits). -/
+def r16NonCommittingTrace {State : Type} (crc32c : List (BitVec 64) → BitVec 32) :
+    R16State State → List R16Op → Prop
+  | _, [] => True
+  | st, op :: rest =>
+      (op = .commitLoad → r16CommitAllowed crc32c st = false) ∧
+      r16NonCommittingTrace crc32c (r16Step crc32c st op) rest
+
+private theorem r16Step_preserves_coldShadowEn {State : Type}
+    (crc32c : List (BitVec 64) → BitVec 32) (st : R16State State) (op : R16Op) :
+    (r16Step crc32c st op).coldShadowEn = st.coldShadowEn := by
+  cases op with
+  | prevalidate _ => rfl
+  | beginLoad _ _ _ =>
+      simp only [r16Step]
+      split
+      · rfl
+      · split <;> rfl
+  | writeCold _ _ =>
+      simp only [r16Step]
+      split <;> rfl
+  | abortLoad =>
+      simp only [r16Step]
+      split <;> rfl
+  | commitLoad =>
+      simp only [r16Step]
+      split
+      · split <;> rfl
+      · split <;> rfl
+  | setWbqBusy _ => rfl
+  | lockCfg => rfl
+
+private theorem r16Step_mainline_noncommit_preserves {State : Type}
+    (crc32c : List (BitVec 64) → BitVec 32) (st : R16State State) (op : R16Op)
+    (hMain : st.coldShadowEn = true)
+    (hNoCommit : op = .commitLoad → r16CommitAllowed crc32c st = false) :
+    let st' := r16Step crc32c st op
+    st'.activeBank = st.activeBank ∧
+    st'.activePackHash = st.activePackHash ∧
+    st'.activeValid = st.activeValid ∧
+    r16ActiveTable st' = r16ActiveTable st := by
+  cases op with
+  | prevalidate _ =>
+      simp [r16Step, r16ActiveTable]
+  | beginLoad _ _ _ =>
+      simp only [r16Step, hMain, ite_true]
+      split <;> simp [r16ActiveTable]
+  | writeCold addr val =>
+      simp only [r16Step, hMain, ite_true]
+      split
+      · refine ⟨rfl, rfl, rfl, ?_⟩
+        funext a
+        have hNe : st.activeBank ≠ !st.activeBank := by cases st.activeBank <;> decide
+        simp [r16ActiveTable, hNe]
+      · simp [r16ActiveTable]
+  | abortLoad =>
+      simp [r16Step, hMain, r16ActiveTable]
+  | commitLoad =>
+      have hFail := hNoCommit rfl
+      simp [r16Step, hFail, hMain, r16ActiveTable]
+  | setWbqBusy _ =>
+      simp [r16Step, r16ActiveTable]
+  | lockCfg =>
+      simp [r16Step, r16ActiveTable]
+
+/-- **R16 Theorem 1 (`r16_data_preservation`):**
+    On `Chimera-Mainline` (`COLD_SHADOW_BANK_EN = true`), across ANY arbitrary
+    multi-step sequence of staging operations (`prevalidate`, `beginLoad`,
+    conflicting `writeCold` to `LUT`/`PVM`/`TPL`/`CAM`/`LUT_CTRL`, `abortLoad`,
+    `setWbqBusy`, `lockCfg`, and rejected/tampered `commitLoad`), the active bank
+    selector, active pack hash, active validity, and every single entry of the
+    active cold table remain 100% bit-for-bit identical (zero corruption of
+    running Pack A). -/
+theorem r16_data_preservation {State : Type}
+    (crc32c : List (BitVec 64) → BitVec 32)
+    (st : R16State State) (ops : List R16Op)
+    (hMain : st.coldShadowEn = true)
+    (hTrace : r16NonCommittingTrace crc32c st ops) :
+    let st' := r16Run crc32c st ops
+    st'.activeBank = st.activeBank ∧
+    st'.activePackHash = st.activePackHash ∧
+    st'.activeValid = st.activeValid ∧
+    r16ActiveTable st' = r16ActiveTable st := by
+  induction ops generalizing st with
+  | nil =>
+      simp [r16Run]
+  | cons op rest ih =>
+      rcases hTrace with ⟨hNoCommit, hRest⟩
+      have hStep := r16Step_mainline_noncommit_preserves crc32c st op hMain hNoCommit
+      have hMain' : (r16Step crc32c st op).coldShadowEn = true := by
+        rw [r16Step_preserves_coldShadowEn]; exact hMain
+      have hTail := ih (r16Step crc32c st op) hMain' hRest
+      rcases hStep with ⟨hB1, hH1, hV1, hT1⟩
+      rcases hTail with ⟨hB2, hH2, hV2, hT2⟩
+      exact ⟨hB2.trans hB1, hH2.trans hH1, hV2.trans hV1, hT2.trans hT1⟩
+
+/-- **R16 Theorem 2 (`r16_atomic_flip`):**
+    On `Chimera-Mainline` (`COLD_SHADOW_BANK_EN = true`), `commitLoad` executes
+    an atomic bank flip (`activeBank' = !activeBank`, `activePackHash' = stagedPackHash`,
+    `activeValid' = true`, `loading' = false`, active table switched to staged shadow)
+    if and only if ALL five hardware preconditions hold simultaneously
+    (`loading = true`, `cfgLock = false`, `wbqBusy = false`,
+    `stagedWords.length = expectedCount`, and `crc32c stagedWords = expectedCrc`).
+    Violating ANY precondition leaves active execution state completely unchanged. -/
+theorem r16_atomic_flip {State : Type}
+    (crc32c : List (BitVec 64) → BitVec 32)
+    (st : R16State State)
+    (hMain : st.coldShadowEn = true) :
+    let st' := r16Step crc32c st .commitLoad
+    ((st.loading = true ∧ st.cfgLock = false ∧ st.wbqBusy = false ∧
+      st.stagedWords.length = st.expectedCount ∧ crc32c st.stagedWords = st.expectedCrc) →
+      st'.activeBank = !st.activeBank ∧
+      st'.activePackHash = st.stagedPackHash ∧
+      st'.activeValid = true ∧
+      st'.loading = false ∧
+      r16ActiveTable st' = st.bankTables (r16ShadowBank st)) ∧
+    ((st'.activeBank ≠ st.activeBank) →
+      st.loading = true ∧ st.cfgLock = false ∧ st.wbqBusy = false ∧
+      st.stagedWords.length = st.expectedCount ∧ crc32c st.stagedWords = st.expectedCrc) ∧
+    (¬(st.loading = true ∧ st.cfgLock = false ∧ st.wbqBusy = false ∧
+      st.stagedWords.length = st.expectedCount ∧ crc32c st.stagedWords = st.expectedCrc) →
+      st' = st) := by
+  have hCondIff :
+      r16CommitAllowed crc32c st = true ↔
+      (st.loading = true ∧ st.cfgLock = false ∧ st.wbqBusy = false ∧
+       st.stagedWords.length = st.expectedCount ∧ crc32c st.stagedWords = st.expectedCrc) := by
+    simp [r16CommitAllowed, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, and_assoc]
+  refine ⟨?_, ?_, ?_⟩
+  · intro hPre
+    have hOk : r16CommitAllowed crc32c st = true := hCondIff.mpr hPre
+    simp [r16Step, hOk, hMain, r16ActiveTable, r16ShadowBank]
+  · intro hFlip
+    cases hAllow : r16CommitAllowed crc32c st with
+    | true => exact hCondIff.mp hAllow
+    | false =>
+        simp [r16Step, hAllow, hMain] at hFlip
+  · intro hNotPre
+    have hFail : r16CommitAllowed crc32c st = false := by
+      cases hAllow : r16CommitAllowed crc32c st with
+      | false => rfl
+      | true => exact False.elim (hNotPre (hCondIff.mp hAllow))
+    simp [r16Step, hFail, hMain]
+
+/-- Dual-slot `Chimera-DµC` entry match condition gated by active bank slot AND
+    active pack hash AND `activeValid = true`. -/
+def r16DucEntryMatches {State : Type} (st : R16State State) (q : DucKey)
+    (e : R16DucEntry State) : Bool :=
+  st.activeValid && e.valid && (e.slot == st.activeBank) &&
+  (e.packHash == st.activePackHash) && (e.key == q)
+
+/-- Dual-slot `Chimera-DµC` lookup under current R16 controller state. -/
+def r16DucLookup {State : Type} (st : R16State State) (q : DucKey) :
+    List (R16DucEntry State) → Option (R16DucEntry State)
+  | [] => none
+  | e :: rest => if r16DucEntryMatches st q e then some e else r16DucLookup st q rest
+
+/-- Soundness invariant for dual-slot `Chimera-DµC`: every valid entry matches
+    the cold-path semantics indexed by `(e.packHash, e.key)`. -/
+def r16DucCacheSound {State : Type}
+    (packColdEval : BitVec 32 → DucKey → (State → State) × Fin 17 × BitVec 8)
+    (cache : List (R16DucEntry State)) : Prop :=
+  ∀ e ∈ cache, e.valid = true →
+    e.sem = (packColdEval e.packHash e.key).1 ∧
+    e.exitSp = (packColdEval e.packHash e.key).2.1 ∧
+    e.exitUstate = (packColdEval e.packHash e.key).2.2
+
+private theorem r16DucLookup_mem_and_match {State : Type}
+    (st : R16State State) (q : DucKey) (cache : List (R16DucEntry State))
+    (e : R16DucEntry State) (hHit : r16DucLookup st q cache = some e) :
+    e ∈ cache ∧ r16DucEntryMatches st q e = true := by
+  induction cache with
+  | nil => simp [r16DucLookup] at hHit
+  | cons hd tl ih =>
+      simp only [r16DucLookup] at hHit
+      cases hm : r16DucEntryMatches st q hd with
+      | true =>
+          rw [hm] at hHit
+          simp only [ite_true, Option.some.injEq] at hHit
+          subst hHit
+          exact ⟨List.Mem.head tl, hm⟩
+      | false =>
+          rw [hm] at hHit
+          simp only [Bool.false_eq_true, ite_false] at hHit
+          rcases ih hHit with ⟨hMem, hMatch⟩
+          exact ⟨List.Mem.tail hd hMem, hMatch⟩
+
+private theorem r16InvalidateSlotMismatch_preserves_sound {State : Type}
+    (packColdEval : BitVec 32 → DucKey → (State → State) × Fin 17 × BitVec 8)
+    (slot : Bool) (hHash : BitVec 32) (cache : List (R16DucEntry State))
+    (hSound : r16DucCacheSound packColdEval cache) :
+    r16DucCacheSound packColdEval (r16InvalidateSlotMismatch slot hHash cache) := by
+  intro e hMem hVal
+  simp only [r16InvalidateSlotMismatch, List.mem_map] at hMem
+  rcases hMem with ⟨orig, hOrigMem, hEq⟩
+  subst hEq
+  by_cases hCond : (orig.slot == slot && orig.packHash != hHash) = true
+  · simp [hCond] at hVal
+  · simp [hCond] at hVal ⊢
+    exact hSound orig hOrigMem hVal
+
+/-- **R16 Theorem 3 (`r16_no_stale_duc`):**
+    Under the dual-slot `Chimera-DµC` lookup contract:
+    1. No entry belonging to the inactive slot (`e.slot ≠ st.activeBank`), carrying
+       a mismatched pack hash (`e.packHash ≠ st.activePackHash`), or looked up while
+       `st.activeValid = false` can ever hit;
+    2. Across ANY `commitLoad` transition (whether Mainline bank-flip or Nano
+       single-bank commit), cache soundness is strictly preserved and any subsequent
+       warm hit returns exact post-fold semantics for the newly active
+       `(st'.activeBank, st'.activePackHash)` — while entries belonging to the
+       alternate bank slot remain intact for zero-flush A↔B switch-back. -/
+theorem r16_no_stale_duc {State : Type}
+    (crc32c : List (BitVec 64) → BitVec 32)
+    (packColdEval : BitVec 32 → DucKey → (State → State) × Fin 17 × BitVec 8)
+    (st : R16State State) (q : DucKey)
+    (hSound : r16DucCacheSound packColdEval st.ducCache) :
+    (∀ e : R16DucEntry State,
+      (st.activeValid = false ∨ e.slot ≠ st.activeBank ∨ e.packHash ≠ st.activePackHash) →
+      r16DucEntryMatches st q e = false) ∧
+    (let st' := r16Step crc32c st .commitLoad
+     r16DucCacheSound packColdEval st'.ducCache ∧
+     (∀ e, r16DucLookup st' q st'.ducCache = some e →
+       st'.activeValid = true ∧
+       e.valid = true ∧
+       e.slot = st'.activeBank ∧
+       e.packHash = st'.activePackHash ∧
+       e.key = q ∧
+       e.sem = (packColdEval st'.activePackHash q).1 ∧
+       e.exitSp = (packColdEval st'.activePackHash q).2.1 ∧
+       e.exitUstate = (packColdEval st'.activePackHash q).2.2)) ∧
+    (∀ e ∈ st.ducCache, e.slot = st.activeBank → st.coldShadowEn = true →
+      r16CommitAllowed crc32c st = true →
+      e ∈ (r16Step crc32c st .commitLoad).ducCache) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro e hDisj
+    rcases hDisj with hInv | hSlot | hHash
+    · simp [r16DucEntryMatches, hInv]
+    · simp only [r16DucEntryMatches, Bool.and_eq_false_iff, beq_eq_false_iff_ne]
+      left; left; right; exact hSlot
+    · simp only [r16DucEntryMatches, Bool.and_eq_false_iff, beq_eq_false_iff_ne]
+      left; right; exact hHash
+  · dsimp only
+    have hSound' : r16DucCacheSound packColdEval (r16Step crc32c st .commitLoad).ducCache := by
+      simp only [r16Step]
+      split
+      · split
+        · exact r16InvalidateSlotMismatch_preserves_sound packColdEval (!st.activeBank)
+            st.stagedPackHash st.ducCache hSound
+        · exact r16InvalidateSlotMismatch_preserves_sound packColdEval st.activeBank
+            st.stagedPackHash st.ducCache hSound
+      · split
+        · exact hSound
+        · exact hSound
+    refine ⟨hSound', ?_⟩
+    intro e hHit
+    rcases r16DucLookup_mem_and_match (r16Step crc32c st .commitLoad) q
+      (r16Step crc32c st .commitLoad).ducCache e hHit with ⟨hMem, hMatch⟩
+    simp only [r16DucEntryMatches, Bool.and_eq_true, beq_iff_eq] at hMatch
+    rcases hMatch with ⟨⟨⟨⟨hActV, hEV⟩, hSlot⟩, hHash⟩, hKey⟩
+    have hSem := hSound' e hMem hEV
+    rw [hHash, hKey] at hSem
+    exact ⟨hActV, hEV, hSlot, hHash, hKey, hSem⟩
+  · intro e hMem hSlot hMain hOk
+    simp only [r16Step, hOk, hMain, ite_true, r16InvalidateSlotMismatch, List.mem_map]
+    refine ⟨e, hMem, ?_⟩
+    have hNe : (e.slot == !st.activeBank) = false := by
+      rw [hSlot]; cases st.activeBank <;> decide
+    simp [hNe]
+
+private theorem r16Run_nano_stays_invalid {State : Type}
+    (crc32c : List (BitVec 64) → BitVec 32)
+    (st : R16State State) (ops : List R16Op)
+    (hNano : st.coldShadowEn = false)
+    (hInv : st.activeValid = false)
+    (hTrace : r16NonCommittingTrace crc32c st ops) :
+    (r16Run crc32c st ops).activeValid = false := by
+  induction ops generalizing st with
+  | nil => exact hInv
+  | cons op rest ih =>
+      rcases hTrace with ⟨hNoCommit, hRest⟩
+      have hNano' : (r16Step crc32c st op).coldShadowEn = false := by
+        rw [r16Step_preserves_coldShadowEn]; exact hNano
+      have hInv' : (r16Step crc32c st op).activeValid = false := by
+        cases op with
+        | prevalidate _ => exact hInv
+        | beginLoad _ _ _ =>
+            simp only [r16Step, hNano, Bool.false_eq_true, ite_false]
+            split
+            · exact hInv
+            · rfl
+        | writeCold _ _ =>
+            simp only [r16Step]
+            split <;> exact hInv
+        | abortLoad =>
+            simp only [r16Step, hNano, Bool.false_eq_true, ite_false]
+            split
+            · rfl
+            · exact hInv
+        | commitLoad =>
+            have hFail := hNoCommit rfl
+            simp only [r16Step, hFail, hNano, Bool.false_eq_true, ite_false]
+            split
+            · rfl
+            · exact hInv
+        | setWbqBusy _ => exact hInv
+        | lockCfg => exact hInv
+      exact ih (r16Step crc32c st op) hNano' hInv' hRest
+
+/-- **R16 Theorem 4 (`r16_nano_fail_closed`):**
+    On `Chimera-Nano` (`COLD_SHADOW_BANK_EN = false`, single cold SRAM bank):
+    1. Phase-1 `prevalidate` NEVER modifies `activeBank`, `activeValid`, or
+       `r16ActiveTable` (Pack A is 100% preserved if manifest pre-check rejects
+       before entering `LOADING`);
+    2. Once `beginLoad` enters `LOADING` (with `cfgLock = false`), `activeValid`
+       immediately drops to `false` (`PACK_INVALID`) and all `Chimera-DµC` entries
+       are invalidated, and `activeValid` stays strictly `false` across ANY
+       sequence of in-place `writeCold`, `abortLoad`, or failed/tampered
+       `commitLoad` operations (never falsely executing a partially overwritten
+       or corrupted bank);
+    3. `activeValid` can only transition back to `true` via a `commitLoad` that
+       passes ALL R16 CRC-32C, write-count, `wbqBusy`, and `cfgLock` gates. -/
+theorem r16_nano_fail_closed {State : Type}
+    (crc32c : List (BitVec 64) → BitVec 32)
+    (st : R16State State)
+    (hNano : st.coldShadowEn = false) :
+    (∀ hdrOk, r16Step crc32c st (.prevalidate hdrOk) = st) ∧
+    (∀ newHash expCnt expCrc ops,
+      st.cfgLock = false →
+      let stLoad := r16Step crc32c st (.beginLoad newHash expCnt expCrc)
+      r16NonCommittingTrace crc32c stLoad ops →
+      stLoad.activeValid = false ∧
+      (∀ q, r16DucLookup stLoad q stLoad.ducCache = none) ∧
+      (r16Run crc32c stLoad ops).activeValid = false) ∧
+    (∀ stMid : R16State State,
+      stMid.coldShadowEn = false →
+      stMid.activeValid = false →
+      (r16Step crc32c stMid .commitLoad).activeValid = true →
+      r16CommitAllowed crc32c stMid = true) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro hdrOk; rfl
+  · intro newHash expCnt expCrc ops hUnlocked stLoad hTrace
+    have hLoadInv : stLoad.activeValid = false := by
+      simp [stLoad, r16Step, hUnlocked, hNano]
+    have hLoadNano : stLoad.coldShadowEn = false := by
+      simp [stLoad, r16Step, hUnlocked, hNano]
+    refine ⟨hLoadInv, ?_, r16Run_nano_stays_invalid crc32c stLoad ops hLoadNano hLoadInv hTrace⟩
+    intro q
+    cases hLook : r16DucLookup stLoad q stLoad.ducCache with
+    | none => rfl
+    | some e =>
+        have hM := (r16DucLookup_mem_and_match stLoad q stLoad.ducCache e hLook).2
+        simp [r16DucEntryMatches, hLoadInv] at hM
+  · intro stMid hMidNano hMidInv hCommitTrue
+    cases hAllow : r16CommitAllowed crc32c stMid with
+    | true => rfl
+    | false =>
+        simp only [r16Step, hAllow, hMidNano, Bool.false_eq_true, ite_false] at hCommitTrue
+        split at hCommitTrue
+        · exact absurd hCommitTrue (by decide)
+        · exact absurd (hMidInv.symm.trans hCommitTrue) (by decide)
+
 end Omni
 end ChimeraFrontend

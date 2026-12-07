@@ -1312,14 +1312,14 @@ struct TargetBenchRecord {
   std::string domain;
   std::string pack_name;
   std::string config;
-  std::string execution_tier;  // "canonical_hw_pack" or "operand_complete_live_pack" or "native_rva23"
+  std::string eval_level;      // "L3/L4", "L3", "L2/L3-128b", "L2", or "L1/L2"
+  std::string execution_tier;  // "canonical_hw_pack", "l2_stack_rat_synthetic", "l2_p4_presummed_synthetic", "operand_complete_live_pack", or "native_rva23"
   uint32_t omni_cfg = 0;
   int warm_iters = 0;
   uint64_t cold_cycles = 0;
   uint64_t warm_cycles = 0;
   double cold_cycles_per_iter = 0.0;
   double warm_cycles_per_iter = 0.0;
-  double warm_speedup_vs_cold = 0.0;
   uint64_t warm_retired_uops = 0;
   uint64_t warm_guest_ops = 0;
   double uops_per_guest_op = 0.0;
@@ -1726,13 +1726,13 @@ int main(int argc, char** argv) {
     rec.domain = "Native RVA23 (Baseline)";
     rec.pack_name = "native_rva23_bypass";
     rec.config = kModeLabel;
+    rec.eval_level = "L3/L4";
     rec.execution_tier = "native_rva23";
     rec.warm_iters = kDotN;
     rec.cold_cycles = r1.guest_cycles;
     rec.warm_cycles = r128.guest_cycles;
     rec.cold_cycles_per_iter = static_cast<double>(r1.guest_cycles);
     rec.warm_cycles_per_iter = static_cast<double>(r128.guest_cycles) / kDotN;
-    rec.warm_speedup_vs_cold = rec.cold_cycles_per_iter / std::max(0.001, rec.warm_cycles_per_iter);
     rec.warm_retired_uops = r128.retired_uops;
     rec.warm_guest_ops = static_cast<uint64_t>(kDotN) * 8ULL + 1ULL;
     rec.uops_per_guest_op = static_cast<double>(rec.warm_retired_uops) / static_cast<double>(rec.warm_guest_ops);
@@ -1805,6 +1805,17 @@ int main(int argc, char** argv) {
     r.domain = dom;
     r.pack_name = pname;
     r.config = kModeLabel;
+    if (tier == "native_rva23") {
+      r.eval_level = (tid == "T01") ? "L3/L4" : "L3";
+    } else if (tier == "canonical_hw_pack") {
+      r.eval_level = "L3";
+    } else if (tier == "canonical_hw_pack_128b_only") {
+      r.eval_level = "L2/L3-128b";
+    } else if (tier == "l2_stack_rat_synthetic" || tier == "l2_p4_presummed_synthetic") {
+      r.eval_level = "L2";
+    } else {
+      r.eval_level = "L1/L2";
+    }
     r.execution_tier = tier;
     r.omni_cfg = ocfg;
     r.warm_iters = iters;
@@ -1812,7 +1823,6 @@ int main(int argc, char** argv) {
     r.warm_cycles = rw.guest_cycles;
     r.cold_cycles_per_iter = static_cast<double>(rc.guest_cycles);
     r.warm_cycles_per_iter = static_cast<double>(rw.guest_cycles) / std::max(1, iters);
-    r.warm_speedup_vs_cold = r.cold_cycles_per_iter / std::max(0.001, r.warm_cycles_per_iter);
     r.warm_retired_uops = rw.retired_uops;
     r.warm_guest_ops = static_cast<uint64_t>(iters) * ops_per_iter;
     r.uops_per_guest_op = static_cast<double>(r.warm_retired_uops) / std::max(1.0, static_cast<double>(r.warm_guest_ops));
@@ -2144,9 +2154,9 @@ int main(int argc, char** argv) {
     Check(r1.halted && static_cast<uint32_t>(r1.x[8]) == kDotGolden1, "T06 Wasm N=1 golden match");
     Check(r128.halted && static_cast<uint32_t>(r128.x[8]) == kDotGolden128, "T06 Wasm N=128 golden match");
     auto rec = MakeBenchRec("T06", "WebAssembly 2.0", "wasm_core_v1",
-                            "canonical_hw_pack", 0u, kDotN, 18ULL, r1, r128,
+                            "l2_stack_rat_synthetic", 0u, kDotN, 18ULL, r1, r128,
                             (static_cast<uint32_t>(r128.x[8]) == kDotGolden128),
-                            "Stack-RAT + (producer,local.set) copy-folding + 66b LinMem Guard + DuC (" + kModeLabel + "; cstack_cmd_valid_i=0 in core, loop uses relative br_if)");
+                            "L2 synthetic Stack-RAT warm loop using synthetic 0x81 branch (cstack_cmd_valid_i=0 in core); real 14B canonical wasm_core_v1 snippet verified separately at L3 (" + kModeLabel + ")");
     benches.push_back(rec);
 #if defined(TB_MAINLINE_MODE)
     vcds.push_back({"wasm_hot", vcd_wasm, kVcdTopScope, r128.vcd_captured_cycles, 7.0,
@@ -2263,10 +2273,10 @@ int main(int argc, char** argv) {
     const LiveStats rv1  = RunX86Avx2(1, "", &avx_sum1);
     const LiveStats rv32 = RunX86Avx2(32, vcd_x86, &avx_sum32);
     Check(rv32.halted && avx_sum32 == kDotGolden128, "T07 x86-64 VEX AVX2 32x4 dot golden match");
-    auto rec_v = MakeBenchRec("T07_AVX2", "x86-64 + VEX AVX2 (SIMD 4x32b)", "x86_64_modern_v1",
-                              "canonical_hw_pack", pack.omni_cfg, 32, 8ULL, rv1, rv32,
+    auto rec_v = MakeBenchRec("T07_AVX2", "x86-64 + VEX SIMD (128b-only pre-Track-A VEX.L)", "x86_64_modern_v1",
+                              "canonical_hw_pack_128b_only", pack.omni_cfg, 32, 8ULL, rv1, rv32,
                               (avx_sum32 == kDotGolden128),
-                              "Canonical VEX VMOVDQU+VPMULLD+VPADDD processing 128 int32 elements in 32 iterations under live Ztso=1");
+                              "Canonical VEX VMOVDQU+VPMULLD+VPADDD (128b 4x32b only on b7cc07b8; upgraded to 256b 8x32b vl=8 with VEX.L fix in Track A Stage 2) under live Ztso=1");
     benches.push_back(rec_v);
     vcds.push_back({"x86_avx2_hot", vcd_x86, kVcdTopScope, rv32.vcd_captured_cycles, 7.0,
                     static_cast<double>(rv32.vcd_captured_cycles) * 7.0, rv32.vcd_written});
@@ -2997,12 +3007,12 @@ int main(int argc, char** argv) {
       const LiveStats rp1  = RunP4Burst(chimera_omni::workloads::kP4_pkt_eth_ipv4_udp, 1, "", false);
       const LiveStats rp64 = RunP4Burst(chimera_omni::workloads::kP4_pkt_eth_ipv4_udp, 64, vcd_p4, false);
       Check(rp64.halted && rp64.x[10] == 64ULL, "T14 P4 64-packet warm burst retired 64/64 valid packets");
-      auto rec_p4 = MakeBenchRec("T14_P4", "P4 Wire-Format Parser + RFC 1071 CSUM", "p4_ebpf_v1",
-                                 "canonical_hw_pack", p4_canon.omni_cfg, 64, 7ULL, rp1, rp64,
+      auto rec_p4 = MakeBenchRec("T14_P4", "P4 RFC 1071 Warm Burst (L2 pre-summed; L3 wire=359c)", "p4_ebpf_v1",
+                                 "l2_p4_presummed_synthetic", p4_canon.omni_cfg, 64, 7ULL, rp1, rp64,
                                  (rp64.x[10] == 64ULL && bad_ok),
-                                 "All 6 wire-format packets + 4 neg controls verified; cold full-header Eth/IPv4/UDP=" +
-                                 std::to_string(p4_cold_eth_ipv4_cyc) + "c; warm 64-pkt burst=" +
-                                 std::to_string(rp64.guest_cycles) + "c");
+                                 "L2 64-pkt RFC 1071 checksum burst over host-C++ pre-summed 16b header words (" +
+                                 std::to_string(rp64.guest_cycles) + "c); headline L3 real wire-format Eth/IPv4/UDP parse=" +
+                                 std::to_string(p4_cold_eth_ipv4_cyc) + "c (all 6 wire pkts + 4 neg controls PASS)");
       benches.push_back(rec_p4);
       vcds.push_back({"p4_pkt", vcd_p4, kVcdTopScope, rp64.vcd_captured_cycles, 7.0,
                       static_cast<double>(rp64.vcd_captured_cycles) * 7.0, rp64.vcd_written});
@@ -3620,6 +3630,7 @@ int main(int argc, char** argv) {
         jf << "      \"domain\": \"" << JsonEscape(b.domain) << "\",\n";
         jf << "      \"pack_name\": \"" << JsonEscape(b.pack_name) << "\",\n";
         jf << "      \"config\": \"" << JsonEscape(b.config) << "\",\n";
+        jf << "      \"eval_level\": \"" << JsonEscape(b.eval_level) << "\",\n";
         jf << "      \"execution_tier\": \"" << JsonEscape(b.execution_tier) << "\",\n";
         jf << "      \"omni_cfg_hex\": \"0x" << std::hex << b.omni_cfg << std::dec << "\",\n";
         jf << "      \"warm_iters\": " << b.warm_iters << ",\n";
@@ -3627,7 +3638,6 @@ int main(int argc, char** argv) {
         jf << "      \"warm_cycles\": " << b.warm_cycles << ",\n";
         jf << "      \"cold_cycles_per_iter\": " << b.cold_cycles_per_iter << ",\n";
         jf << "      \"warm_cycles_per_iter\": " << b.warm_cycles_per_iter << ",\n";
-        jf << "      \"warm_speedup_vs_cold\": " << b.warm_speedup_vs_cold << ",\n";
         jf << "      \"warm_retired_uops\": " << b.warm_retired_uops << ",\n";
         jf << "      \"warm_guest_ops\": " << b.warm_guest_ops << ",\n";
         jf << "      \"uops_per_guest_op\": " << b.uops_per_guest_op << ",\n";

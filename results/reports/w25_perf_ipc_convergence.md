@@ -1,5 +1,7 @@
 # Wave 25 `W25-Perf`: `Chimera-Omni` High-IPC Frontend Convergence & 55 nm `COLD_MCP2_EN=1` Timing Seal Report
 
+> **Supersede & Reconciliation Notice (`2026-12-07`, Track A `P0-4`):** Section 2 below records the intermediate **`W25-Perf` (`0f768204`)** benchmark snapshot taken *before* final `61519a83` (`b7cc07b8`) closure (`W25-RTL-BUG-09` post-beat `sp_depth_o` + `lane1_defer_c`, `#688` Cones 1–3, and the additive 12-target `ILP4` suite). **For canonical `b7cc07b8` (`61519a83`) benchmark numbers, see [`w25_omni_real_rtl_benchmarks.md`](w25_omni_real_rtl_benchmarks.md)** — exact deltas from `0f768204 -> 61519a83`: `T06` `9.54 -> 9.28 c/iter` (**L2** `l2-stack-rat-synth` with synthetic `0x81` branch; 14B snippet `L3`), `T07` `25.23 -> 24.28 c/iter` (`L3`), `T07_AVX2` `153.66 c/iter` (**128b-only on `b7cc07b8`**, `VEX.L` fixed in Track A), `T08` `9.63 -> 9.38 c/iter` (`L2`), `T10` `10.10 -> 10.71 c/iter` (`L2` quickened SMI), `T14_P4` `46.91 -> 6.33 c/pkt` (**L2** host-pre-summed checksum burst; **headline `L3` wire-format P4 parse = `359 c/pkt` / `0.398 Mpps` @ 142.86 MHz**), `T14_EBPF` `50.47 -> 35.91 c/pkt` (`L2`), and `VLEN256` `T01_VEC` `4,937c -> 5,801c` (after `#688` pipeline cuts). Final 0-DRC 55 nm post-route PnR (`estimated_lef_rc`, pre-signoff, `#701`) for 13-macro `mosaic_chimera_v25_fe @ 61519a83` measures `923.21 kGE` (`341,386` cells, `44,167` FFs) + `0.3533 mm²` SRAM = `1.6827 mm²` active bare (`4.8312 mm²` placed box), `62.67 MHz` all-IO / `65.18 MHz` R2R SS and `94.06 MHz` all-IO / `124.66 MHz` R2R TT (`TNS=0.000`).
+
 - **Track / Author:** `W25-Perf` (`w25-omni-rtl-carbon`)
 - **Merge Base / Phase-2 Reference Commits:** `55418555` (post-`#662` Omni baseline) / `4bf56982` (Phase-2 benchmark baseline)
 - **Workload Harness (Unmodified):** `sim/tb/tb_w25_chimera_omni_real_workloads.cpp` (`MAINLINE` **68/68 PASS**, `VLEN256` **3/3 PASS**, `NANO` **4/4 PASS**, `0` errors)
@@ -57,18 +59,18 @@ On Phase-2 (`4bf56982` / `55418555`), `Chimera-Omni` functionally executed all 1
 | `T03` | LoongArch64 + LASX | live-omni | `31.96` | `31.96` | **`10.16`** | **`3.15x`** (`3.15x`) | `0.791` | `0.788` | `265 / 2 / 2` | **`99.3%`** | `+17.9%` |
 | `T04` | MIPS64 R2+R6 (`BE` + `DEFER_BR_1`) | live-omni | `30.80` | `30.80` | **`8.93`** | **`3.45x`** (`3.45x`) | **`0.897`** | **`0.896`** | `266 / 2 / 2` | **`99.3%`** | **`+3.6%`** |
 | `T05` | ARMv7 / Thumb-2 (`IT` + `LDMIA`) | live-omni | `30.91` | `30.91` | **`9.01`** | **`3.43x`** (`3.43x`) | **`0.889`** | **`0.888`** | `265 / 2 / 2` | **`99.3%`** | **`+4.5%`** |
-| `T06` | WebAssembly 2.0 (Stack-RAT + LinMem) | canonical | `117.73` | `58.20` | **`9.54`** | **`12.34x`** (`6.10x`) | **`1.364`** | **`2.516`** | `521 / 2 / 4` | **`99.6%`** | **`+10.7%`** |
-| `T07` | x86-64 Scalar (`Ztso = 1`) | canonical | `42.43` | `42.43` | **`25.23`** | **`1.68x`** (`1.68x`) | `0.318` | `0.317` | `263 / 2 / 2` | **`99.2%`** | `+192.8%`² |
-| `T07_AVX2` | x86-64 + VEX AVX2 (`Ztso=1`, 4x32b) | canonical | `137.69` | `137.69` | **`153.66`** | `0.90x` (`0.90x`) | `0.053` | `0.052` | `68 / 3 / 5` | **`95.8%`** | `+345.8%`² |
-| `T08` | JVM SE 21 (Stack-RAT + `be_extract`) | live-omni | `117.83` | `58.30` | **`9.63`** | **`12.24x`** (`6.05x`) | **`1.350`** | **`2.491`** | `521 / 2 / 4` | **`99.6%`** | **`+11.8%`** |
-| `T09` | Dalvik DEX (`VReg-Window`) | live-omni | `31.07` | `31.07` | **`9.25`** | **`3.36x`** (`3.36x`) | **`0.869`** | **`0.865`** | `265 / 2 / 3` | **`99.3%`** | **`+7.3%`** |
-| `T10` | CPython 3.14 PEP 659 (SMI + 2x Guard) | live-omni | `145.85` | `145.85` | **`10.10`** | **`14.44x`** (`14.44x`) | **`1.882`** | **`3.168`** | `650 / 2 / 5` | **`99.7%`** | **`+17.2%`**³ |
-| `T11` | Lua 5.4 (`VReg-Win` + `SHAPE_IC`) | live-omni | `47.61` | `47.61` | **`13.38`** | **`3.56x`** (`3.56x`) | `0.748` | `0.673` | `394 / 3 / 4` | **`99.2%`** | `+55.2%`¹ |
-| `T12` | Node v26 JS V8 (`x24` + `SHAPE_IC`) | live-omni | `35.89` | `35.89` | **`13.05`** | **`2.75x`** (`2.75x`) | `0.767` | `0.689` | `396 / 2 / 3` | **`99.5%`** | `+51.5%`¹ |
-| `T01_VEC` | Native RVV 8-Lane Shader (`16` tiles) | native | `326.56` | `326.56` | **`326.56`** | `1.00x` (`1.00x`) | `0.034` | `0.034` | bypass | — | `+0.0%`* |
-| `T13` | SPIR-V v1.5 + 64b ML Tile IR | live-omni | `324.88` | `324.88` | **`326.44`** | `1.00x` (`1.00x`) | `0.035` | `0.034` | `54 / 2 / 3` | **`96.4%`** | **`-0.04%`*** |
-| `T14_P4` | P4 Wire Parser + RFC 1071 (`64` pkts) | canonical | `43.83` | `43.83` | **`46.91`** | `0.93x` (`0.93x`) | `0.150` | `0.149` | `63 / 64 / 1` | `49.6%` | `3.045 Mpps`⁴ |
-| `T14_EBPF` | RFC 9669 eBPF XDP (`MOVSX8`+`SDIV64`) | live-omni | `80.58` | `80.58` | **`50.47`** | **`1.60x`** (`1.60x`) | `0.218` | `0.218` | `189 / 65 / 4` | `74.4%` | `2.831 Mpps`⁴ |
+| `T06` | WebAssembly 2.0 (Stack-RAT + LinMem) | `L2` (`l2-stack-rat-synth`) | `117.73` | `58.20` | **`9.54`** (`9.28` @ `61519a83`) | **`12.34x`** (`6.10x`) | **`1.364`** | **`2.516`** | `521 / 2 / 4` | **`99.6%`** | **`+10.7%`** |
+| `T07` | x86-64 Scalar (`Ztso = 1`) | `L3` canonical | `42.43` | `42.43` | **`25.23`** (`24.28` @ `61519a83`) | **`1.68x`** (`1.68x`) | `0.318` | `0.317` | `263 / 2 / 2` | **`99.2%`** | `+192.8%`² |
+| `T07_AVX2` | x86-64 + VEX SIMD (`Ztso=1`, **128b-only**) | `L2/L3-128b` | `137.69` | `137.69` | **`153.66`** | `0.90x` (`0.90x`) | `0.053` | `0.052` | `68 / 3 / 5` | **`95.8%`** | `+345.8%`² |
+| `T08` | JVM SE 21 (Stack-RAT + `be_extract`) | `L2` live-omni | `117.83` | `58.30` | **`9.63`** (`9.38` @ `61519a83`) | **`12.24x`** (`6.05x`) | **`1.350`** | **`2.491`** | `521 / 2 / 4` | **`99.6%`** | **`+11.8%`** |
+| `T09` | Dalvik DEX (`VReg-Window`) | `L2` live-omni | `31.07` | `31.07` | **`9.25`** | **`3.36x`** (`3.36x`) | **`0.869`** | **`0.865`** | `265 / 2 / 3` | **`99.3%`** | **`+7.3%`** |
+| `T10` | CPython 3.14 PEP 659 (SMI + 2x Guard) | `L2` live-omni | `145.85` | `145.85` | **`10.10`** (`10.71` @ `61519a83`) | **`14.44x`** (`14.44x`) | **`1.882`** | **`3.168`** | `650 / 2 / 5` | **`99.7%`** | **`+17.2%`**³ |
+| `T11` | Lua 5.4 (`VReg-Win` + `SHAPE_IC`) | `L2` live-omni | `47.61` | `47.61` | **`13.38`** | **`3.56x`** (`3.56x`) | `0.748` | `0.673` | `394 / 3 / 4` | **`99.2%`** | `+55.2%`¹ |
+| `T12` | Node v26 JS V8 (`x24` + `SHAPE_IC`) | `L2` live-omni | `35.89` | `35.89` | **`13.05`** | **`2.75x`** (`2.75x`) | `0.767` | `0.689` | `396 / 2 / 3` | **`99.5%`** | `+51.5%`¹ |
+| `T01_VEC` | Native RVV 8-Lane Shader (`16` tiles) | `L3` native | `326.56` | `326.56` | **`326.56`** | `1.00x` (`1.00x`) | `0.034` | `0.034` | bypass | — | `+0.0%`* |
+| `T13` | SPIR-V v1.5 + 64b ML Tile IR | `L2` live-omni | `324.88` | `324.88` | **`326.44`** | `1.00x` (`1.00x`) | `0.035` | `0.034` | `54 / 2 / 3` | **`96.4%`** | **`-0.04%`*** |
+| `T14_P4` | P4 Pre-Summed Burst *(L3 wire = `359c`!)* | `L2` (`l2-p4-presummed`) | `43.83` | `43.83` | **`46.91`** (`6.33` @ `61519a83`) | `0.93x` (`0.93x`) | `0.150` | `0.149` | `63 / 64 / 1` | `49.6%` | `3.045 Mpps`⁴ |
+| `T14_EBPF` | RFC 9669 eBPF XDP (`MOVSX8`+`SDIV64`) | `L2` live-omni | `80.58` | `80.58` | **`50.47`** (`35.91` @ `61519a83`) | **`1.60x`** (`1.60x`) | `0.218` | `0.218` | `189 / 65 / 4` | `74.4%` | `2.831 Mpps`⁴ |
 
 *\* `T13` overhead is relative to `T01_VEC` Native RVV (`5,223c` vs `5,225c` = `-0.04%`, matching Native RVV within 2 cycles across 16 tiles!).*
 *¹ `T02` (`10` uops/iter from 2-uop `SUBS` NZCV flag materialization) and `T11`/`T12` (`9`–`10` uops/iter including 2-uop `Tile-L0` hidden-class/metatable load + `UOP_TAG_GUARD_EQ`) achieve `99.2%–99.5%` `Chimera-DuC` hit rate; extra cycles vs 8-uop `T01` come strictly from executing the additional architectural flag/IC-guard uops.*
