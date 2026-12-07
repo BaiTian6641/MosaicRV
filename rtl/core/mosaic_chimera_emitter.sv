@@ -1122,7 +1122,8 @@ module mosaic_chimera_emitter #(
         if (EMIT_W == 2) begin
             lane1_defer_c = s1_active_c && s1_valid_q[0] && s1_valid_q[1] &&
                             s1_tpl_ok_q[0] && s1_tpl_ok_q[1] &&
-                            (raw_multi_v[0] || raw_multi_v[1]);
+                            (raw_multi_v[0] || raw_multi_v[1] ||
+                             (stack_rat_en_i && (p_kind_c[0] == TPL_BRANCH)));
         end
 
         // 1b. Per-lane SP delta & RAT action decode with COLD_EMIT_W=2 lane-1 defer gating
@@ -3011,8 +3012,9 @@ module mosaic_chimera_emitter #(
         // Bulk 64b imm/pc are qualified by emit_valid_o[k] (removes 512 loads from trap_any_c!);
         // on 0-uop folded steps (e.g. leading TPL_PUSH_LOCAL), lane 0 exposes s1_pc_w[0] for UOC start-PC tracking.
         assign emit_imm_o[k*64 +: 64]   = imm_c;
-        assign emit_pc_o[k*64 +: 64]    = ((k == 0) && !slot_valid_c[0] && !eff_loop_active_c && p_lane_en_c[0])
-                                          ? s1_pc_w[0 +: 64] : pc_c;
+        assign emit_pc_o[k*64 +: 64]    = ((k == 0) && !slot_valid_c[0] && !eff_loop_active_c && (|p_lane_en_c))
+                                          ? (p_lane_en_c[0] ? s1_pc_w[0 +: 64] : s1_pc_w[((EMIT_W > 1) ? 64 : 0) +: 64])
+                                          : pc_c;
         assign emit_op_o[k*6 +: 6]      = slot_valid_c[k] ? op_c   : 6'd0;
         assign emit_mem_size_o[k*3 +: 3]= slot_valid_c[k] ? msz_c  : MSZ_4B;
         assign emit_aux_ctrl_o[k*3 +: 3]= slot_valid_c[k] ? aux_c  : 3'd0;

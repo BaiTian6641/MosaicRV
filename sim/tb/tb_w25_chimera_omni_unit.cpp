@@ -2115,6 +2115,47 @@ void RunLiveCoreOmniTests() {
                 static_cast<unsigned long long>(rsp.x[10]),
                 static_cast<unsigned long long>(rsp.x[11]));
 
+    // 10C. W25-RTL-BUG-09 Regression: Cross-Beat Stack-RAT Popping Conditional Branch (`sp: 1 -> 0`)
+    //      Prepending 3-op `local.get 1; i32.load 0x0000; local.set 4` (7B, odd op count, net sp delta = 0)
+    //      shifts `local.get 5` into cold lane 1 (`sp: 0 -> 1`) and `br_if -32` (`0x0D, 0xE0`) into cold
+    //      lane 0 of the NEXT COLD_MCP2_EN=1 beat (`sp_entry=1 -> sp_exit=0`). Over 64 iterations
+    //      (> STACK_DEPTH=16), stale pre-beat `sp_depth_o` leaks +1 SP on redirect and traps cause=2!
+    SparseRam ram_bug09;
+    ram_bug09.Clear();
+    ram_bug09.Write32(kGuestDataPa + 0x00ULL, 99u);
+    auto WriteBug09Bytes = [&](uint64_t pa, std::initializer_list<uint8_t> bytes) {
+      uint64_t off = 0;
+      for (uint8_t b : bytes) {
+        const uint64_t addr = pa + off;
+        const uint64_t sh = (addr & 7ULL) * 8ULL;
+        const uint64_t cur = ram_bug09.Read64(addr & ~7ULL);
+        ram_bug09.Write64(addr & ~7ULL, (cur & ~(0xFFULL << sh)) | (static_cast<uint64_t>(b) << sh));
+        ++off;
+      }
+    };
+    WriteBug09Bytes(kGuestCodePa + 0ULL, {
+        0x20, 0x01,  0x28, 0x00, 0x00,  0x21, 0x04,
+        0x41, 0x03,  0x41, 0x05,  0x41, 0x07,  0x41, 0x0B,
+        0x6A,        0x6A,        0x6A,        0x20, 0x02,  0x6A,  0x21, 0x02,
+        0x20, 0x05,  0x41, 0xFF,  0x6A,        0x21, 0x05,  0x20, 0x05,  0x0D, 0xE0,
+        0x41, 0x2A,  0x21, 0x03,
+        0xFF, 0x00, 0x00, 0x00,  0xFF, 0x00, 0x00, 0x00
+    });
+    std::array<uint64_t, 32> ix_b09{};
+    ix_b09[9]  = 0ULL;   // L1 = offset 0
+    ix_b09[10] = 0ULL;   // L2 = sum -> 64 * 26 = 1664
+    ix_b09[11] = 0ULL;   // L3 = post-loop sentinel -> 42
+    ix_b09[13] = 64ULL;  // L5 = 64 iterations (> 16 STACK_DEPTH!)
+    const LiveRunResult rb09 = ExecuteLiveGuest(&ram_bug09, 0u, ix_b09, false, 0ULL, true);
+    Check(rb09.halted && rb09.trap_cause == 8ULL && rb09.uc_hits >= 150u &&
+              rb09.x[10] == 1664ULL && rb09.x[11] == 42ULL && rb09.x[12] == 99ULL && rb09.x[13] == 0ULL,
+          "W25-RTL-BUG-09 cross-beat Stack-RAT popping br_if (sp 1->0) conserved SP across 64 iters");
+    std::printf("  [PASS] W25-RTL-BUG-09 cross-beat Stack-RAT popping br_if: uc_hits=%u sum=%llu L3=%llu L4=%llu\n",
+                rb09.uc_hits,
+                static_cast<unsigned long long>(rb09.x[10]),
+                static_cast<unsigned long long>(rb09.x[11]),
+                static_cast<unsigned long long>(rb09.x[12]));
+
     // 10B. W25-Perf 64-bit `linmem_base + off` (`0x48100 > 16b`) II=1 AGU Queue Sideband Regression:
     //      `L1` (`x9`) is updated late in the loop (`L1 += 4`), forcing next iteration's `i32.load 0x0100`
     //      into `u_disp.agu_ent_q` while `L1` is still unready — verifying zero upper-48b imm truncation!

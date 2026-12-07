@@ -128,6 +128,7 @@ module mosaic_chimera_uop_cache #(
     output logic [7:0]                      lk_ustate_exit_o,
     output logic [EMIT_W-1:0]               lk_uop_is_guard_o,
     output logic [EMIT_W-1:0]               lk_uop_is_fold_csum_o,
+    output logic                            lk_raw_tag_hit_o,
 
     // Refill Port (Populated on cold miss after Emitter folds up to 8-15 guest ops -> <=4 uops)
     input  logic                            rf_valid_i,
@@ -717,20 +718,23 @@ module mosaic_chimera_uop_cache #(
     assign raw_uop_v_c               = eff_hit_c ? hit_hdr_w[51 +: EMIT_W] : {EMIT_W{1'b0}};
     assign clean_hit_c               = eff_hit_c && !lk_any_oob_o;
     assign lk_hit_o                  = clean_hit_c;
-    assign lk_tail_kind_o            = clean_hit_c ? hit_hdr_w[32 +: 3] : 3'd0;
-    assign lk_sp_exit_o              = clean_hit_c ? hit_hdr_w[35 +: 5] : eff_lk_sp_c;
-    assign lk_guest_ops_o            = clean_hit_c ? hit_hdr_w[40 +: 4] : 4'd0;
-    assign lk_guest_bytes_o          = clean_hit_c ? raw_gbytes_c : 7'd0;
-    assign lk_fallthrough_pc_o       = clean_hit_c ? ft_pc_raw_c : eff_lk_pc_c;
-    assign lk_branch_tgt_pc_o        = clean_hit_c ? {eff_lk_pc_c[63:32], hit_br_lo_c} : 64'd0;
-    assign lk_trace_br0_alt_pc_o     = clean_hit_c ? {eff_lk_pc_c[63:32], hit_hdr_w[HDR_BASE_W +: 32]} : 64'd0;
-    assign lk_trace_br0_alt_sp_o     = clean_hit_c ? hit_hdr_w[(HDR_BASE_W + 32) +: 5] : eff_lk_sp_c;
-    assign lk_trace_br0_pred_taken_o = clean_hit_c && hit_hdr_w[HDR_BASE_W + 37];
-    assign lk_trace_br0_slot_o       = clean_hit_c ? hit_hdr_w[(HDR_BASE_W + 38) +: 2] : 2'd0;
-    assign lk_trace_has_br0_o        = clean_hit_c && hit_hdr_w[HDR_BASE_W + 40];
-    assign lk_canon_rat_o            = clean_hit_c && hit_hdr_w[HDR_BASE_W + 41];
+    assign lk_raw_tag_hit_o          = eff_hit_c;
+    // W25-Perf #688 Cone 3: Drive superblock header metadata from registered `eff_hit_c` (~1.8 ns SS)
+    // rather than 4-lane post-SRAM `!lk_any_oob_o` (~10.75 ns SS); architectural consumers qualify with `lk_hit_o`.
+    assign lk_tail_kind_o            = eff_hit_c ? hit_hdr_w[32 +: 3] : 3'd0;
+    assign lk_sp_exit_o              = eff_hit_c ? hit_hdr_w[35 +: 5] : eff_lk_sp_c;
+    assign lk_guest_ops_o            = eff_hit_c ? hit_hdr_w[40 +: 4] : 4'd0;
+    assign lk_guest_bytes_o          = eff_hit_c ? raw_gbytes_c : 7'd0;
+    assign lk_fallthrough_pc_o       = eff_hit_c ? ft_pc_raw_c : eff_lk_pc_c;
+    assign lk_branch_tgt_pc_o        = eff_hit_c ? {eff_lk_pc_c[63:32], hit_br_lo_c} : 64'd0;
+    assign lk_trace_br0_alt_pc_o     = eff_hit_c ? {eff_lk_pc_c[63:32], hit_hdr_w[HDR_BASE_W +: 32]} : 64'd0;
+    assign lk_trace_br0_alt_sp_o     = eff_hit_c ? hit_hdr_w[(HDR_BASE_W + 32) +: 5] : eff_lk_sp_c;
+    assign lk_trace_br0_pred_taken_o = eff_hit_c && hit_hdr_w[HDR_BASE_W + 37];
+    assign lk_trace_br0_slot_o       = eff_hit_c ? hit_hdr_w[(HDR_BASE_W + 38) +: 2] : 2'd0;
+    assign lk_trace_has_br0_o        = eff_hit_c && hit_hdr_w[HDR_BASE_W + 40];
+    assign lk_canon_rat_o            = eff_hit_c && hit_hdr_w[HDR_BASE_W + 41];
     if (USTATE_TAG_EN) begin : g_ustate_exit_out
-        assign lk_ustate_exit_o      = clean_hit_c ? hit_hdr_w[HDR_W +: 8] : eff_lk_ustate_c;
+        assign lk_ustate_exit_o      = eff_hit_c ? hit_hdr_w[HDR_W +: 8] : eff_lk_ustate_c;
     end else begin : g_no_ustate_exit_out
         assign lk_ustate_exit_o      = 8'd0;
     end

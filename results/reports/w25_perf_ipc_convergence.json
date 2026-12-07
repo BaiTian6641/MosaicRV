@@ -1094,17 +1094,36 @@
         "icg_ckgtx2_9tsvt": 1
       },
       "w25_perf_head": {
-        "stdcells": 483587,
-        "ffs": 44167,
-        "stdcell_kge": 854.772,
+        "stdcells": 213674,
+        "ffs": 44130,
+        "stdcell_kge": 514.308,
+        "total_area_mm2": 1.09387,
         "hard_srams": 13,
         "icg_ckgtx2_9tsvt": 1
       },
       "delta": {
-        "ffs_delta": 102,
-        "ffs_delta_pct": 0.23,
-        "stdcell_kge_delta_unoptimized_map": 36.71,
+        "ffs_delta": 65,
+        "ffs_delta_pct": 0.15,
+        "stdcell_kge_delta_unoptimized_map": -303.754,
         "new_sram_macros": 0
+      },
+      "post_688_warm_cone_proof": {
+        "leak1_violations": 0,
+        "leak2_violations": 0,
+        "uoc_sram_q_comb_cells_traversed": 13418,
+        "uoc_sram_q_warm_seq_endpoints": 2326,
+        "cone1_post_oob_64b_adders": 0,
+        "cone2_af_nxt_nets_checked": 54,
+        "cone2_sram_contam": 0,
+        "cone3_s1_cam_targets_checked": 22,
+        "cone3_data_slice_to_s1_cam_contam": 0
+      },
+      "bug09_cross_beat_stack_rat_br_fix": {
+        "unit_test": "Test 10C in sim/tb/tb_w25_chimera_omni_unit.cpp",
+        "uc_hits": 262,
+        "sum": 1664,
+        "l3_post_loop": 42,
+        "l4_load": 99
       }
     },
     "whole_core_w4_chimera_mpu_top": {
@@ -1142,7 +1161,7 @@
     },
     "tb_w25_chimera_omni_unit": {
       "mode1_vendor_sram_timing": "5718/5718 PASS (3000 random vectors)",
-      "mode2_live_core": "26/26 PASS (warm_ipc=3.58)",
+      "mode2_live_core": "27/27 PASS (warm_ipc=3.58, BUG-09 Test 10C uc_hits=262 sum=1664)",
       "rtl_mutants_killed": "6/6 KILLED"
     },
     "w24_regressions": {
