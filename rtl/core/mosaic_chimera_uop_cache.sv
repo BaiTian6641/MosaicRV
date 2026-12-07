@@ -358,12 +358,17 @@ module mosaic_chimera_uop_cache #(
         assign rf_tag_c = {rf_pc_i[31:TAG_PC_LO], (stack_rat_en_i ? rf_sp_entry_i : 5'd0)};
     end
 
+    logic [7:0] eff_ctx_epoch_c;
+    assign eff_ctx_epoch_c = (COLD_SHADOW_BANK_EN && switch_bank_v_i && (sw_b_c == act_b_c))
+                             ? switch_new_epoch_i
+                             : ctx_decode_epoch_q[act_b_c];
+
     assign ctx_match_lk_c = ctx_valid_q[act_b_c] &&
                             (MUT_SKIP_MODE_KEY || (mode_key_i == ctx_mode_key_q[act_b_c])) &&
                             (vmid_i         == ctx_vmid_q[act_b_c]) &&
                             (asid_i         == ctx_asid_q[act_b_c]) &&
                             (pack_hash_i    == ctx_pack_hash_q[act_b_c]) &&
-                            (decode_epoch_i == ctx_decode_epoch_q[act_b_c]) &&
+                            (decode_epoch_i == eff_ctx_epoch_c) &&
                             (code_gen_i     == ctx_code_gen_q[act_b_c]) &&
                             (lk_pc_i[63:32] == ctx_va_hi_q[act_b_c]);
 
@@ -372,7 +377,7 @@ module mosaic_chimera_uop_cache #(
                             (vmid_i         == ctx_vmid_q[act_b_c]) &&
                             (asid_i         == ctx_asid_q[act_b_c]) &&
                             (pack_hash_i    == ctx_pack_hash_q[act_b_c]) &&
-                            (decode_epoch_i == ctx_decode_epoch_q[act_b_c]) &&
+                            (decode_epoch_i == eff_ctx_epoch_c) &&
                             (code_gen_i     == ctx_code_gen_q[act_b_c]) &&
                             (rf_pc_i[63:32] == ctx_va_hi_q[act_b_c]);
 

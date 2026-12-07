@@ -1370,11 +1370,20 @@ module mosaic_chimera_v2_fe #(
                                 (dec_ustate_solo_c && !dec_is_defer_br_c);
     assign dec_is_linmem_c    = parse_f3_w[17];
     assign dec_no_duc_c       = ext_chunk_active_q || (parse_total_len_w > 7'd16) ||
-                                (parse_vec_hint_w != 8'd0) ||
                                 ((omni_ustate_mode_c != 2'd0) &&
                                  ((parse_acc_ustate_ent_w != 8'd0) ||
                                   (parse_acc_ustate_ext_w != 8'd0) ||
                                   parse_defer_slot_w));
+
+    logic bbuf_has_vhint_c;
+    always_comb begin : comb_bbuf_has_vhint
+        bbuf_has_vhint_c = 1'b0;
+        for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
+            if ((3'(k) < bbuf_cnt_q) && (bbuf_vhint_q[k] != 8'd0)) begin
+                bbuf_has_vhint_c = 1'b1;
+            end
+        end
+    end
     assign dec_eff_len5_c     = (parse_total_len_w > 7'd31) ? 5'd31 : parse_total_len_w[4:0];
     assign dec_eff_f0_c       = dec_is_linmem_c ? pend_linmem_addr_q : parse_f0_w;
     assign dec_eff_f1_c       = parse_f1_w;
@@ -1603,7 +1612,7 @@ module mosaic_chimera_v2_fe #(
             end
         end
 
-        cbc_refill_valid_c     = bbuf_fire_c && (bbuf_cnt_q != 3'd0) && !bbuf_no_duc_q;
+        cbc_refill_valid_c     = bbuf_fire_c && (bbuf_cnt_q != 3'd0) && !bbuf_no_duc_q && !bbuf_has_vhint_c;
         cbc_refill_va_pc_c     = bbuf_base_pc_q;
         cbc_refill_asid_c      = bbuf_asid_q;
         cbc_refill_phys_page_c = bbuf_phys_page_q;
