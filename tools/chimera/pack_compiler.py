@@ -2139,11 +2139,12 @@ def compile_pack_v2(
                 )
             tpl_req_caps_mask |= 1 << cap_name_to_bit["CAP_PMLEN16"]
         if "guest_len_min" in tdef or "guest_len_max" in tdef:
+            max_tpl_guest_bytes = 64 if has_omni_cfg else max_macro_guest_bytes
             gl_min = parse_int(tdef.get("guest_len_min", 1))
-            gl_max = parse_int(tdef.get("guest_len_max", max_macro_guest_bytes))
-            if not (1 <= gl_min <= gl_max <= max_macro_guest_bytes):
+            gl_max = parse_int(tdef.get("guest_len_max", max_tpl_guest_bytes))
+            if not (1 <= gl_min <= gl_max <= max_tpl_guest_bytes):
                 raise PackCompileError(
-                    f"Emitter template '{tname}' guest_len_min={gl_min}/guest_len_max={gl_max} out of 1..{max_macro_guest_bytes}"
+                    f"Emitter template '{tname}' guest_len_min={gl_min}/guest_len_max={gl_max} out of 1..{max_tpl_guest_bytes}"
                 )
         tpl_idx31_is_zero = bool(tdef.get("idx31_is_zero", False))
 
