@@ -39,10 +39,18 @@ module mosaic_chimera_uop_cache #(
     parameter bit          SYNC_UOC_RD         = 1'b0,
     parameter int unsigned VMID_W              = 8,
     parameter bit          USTATE_TAG_EN       = 1'b0,
-    parameter bit          USE_ICS55_HARD_SRAM = 1'b0
+    parameter bit          USE_ICS55_HARD_SRAM = 1'b0,
+    parameter bit          COLD_SHADOW_BANK_EN = 1'b1
 ) (
     input  logic                            clk_i,
     input  logic                            rst_n_i,
+    // R16 Dual-Slot Cold-Bank Tagging & Selective Invalidation (all defaulted -> 0 PINMISSING)
+    input  logic                            active_bank_i        = 1'b0,
+    input  logic                            bank_scrub_v_i       = 1'b0,
+    input  logic                            bank_scrub_id_i      = 1'b0,
+    input  logic                            switch_bank_v_i      = 1'b0,
+    input  logic                            switch_bank_id_i     = 1'b0,
+    input  logic [7:0]                      switch_new_epoch_i   = 8'd0,
 
     // Context & Security Isolation (H-ext VMID + OS ASID + ModeKey + Chimera Pack/Epoch + I10 ExecPerm)
     input  logic                            en_i,
@@ -261,18 +269,31 @@ module mosaic_chimera_uop_cache #(
 `endif
 
     // -------------------------------------------------------------------------
-    // Shared Context Bank (1-Cycle Flash-Invalidate on VMID/ASID/ModeKey/Pack/Epoch change)
+    // Dual-Slot Context Bank (0-Refill A<->B Switch + 1-Cycle Selective Scrub)
     // -------------------------------------------------------------------------
-    logic        ctx_valid_q;
-    logic [7:0]  ctx_mode_key_q;
-    logic [VMID_W-1:0] ctx_vmid_q;
-    logic [15:0] ctx_asid_q;
-    logic [31:0] ctx_pack_hash_q;
-    logic [7:0]  ctx_decode_epoch_q;
-    logic [15:0] ctx_code_gen_q;
-    logic [31:0] ctx_va_hi_q;
+    localparam int unsigned NBANKS     = COLD_SHADOW_BANK_EN ? 2 : 1;
+    localparam int unsigned BANK_IDX_W = (NBANKS <= 1) ? 1 : $clog2(NBANKS);
+
+    logic [BANK_IDX_W-1:0] act_b_c;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [BANK_IDX_W-1:0] scrub_b_c;
+    logic [BANK_IDX_W-1:0] sw_b_c;
+    /* verilator lint_on UNUSEDSIGNAL */
+    assign act_b_c   = COLD_SHADOW_BANK_EN ? BANK_IDX_W'(active_bank_i)   : {BANK_IDX_W{1'b0}};
+    assign scrub_b_c = COLD_SHADOW_BANK_EN ? BANK_IDX_W'(bank_scrub_id_i) : {BANK_IDX_W{1'b0}};
+    assign sw_b_c    = COLD_SHADOW_BANK_EN ? BANK_IDX_W'(switch_bank_id_i): {BANK_IDX_W{1'b0}};
+
+    logic              ctx_valid_q        [0:NBANKS-1];
+    logic [7:0]        ctx_mode_key_q     [0:NBANKS-1];
+    logic [VMID_W-1:0] ctx_vmid_q         [0:NBANKS-1];
+    logic [15:0]       ctx_asid_q         [0:NBANKS-1];
+    logic [31:0]       ctx_pack_hash_q    [0:NBANKS-1];
+    logic [7:0]        ctx_decode_epoch_q [0:NBANKS-1];
+    logic [15:0]       ctx_code_gen_q     [0:NBANKS-1];
+    logic [31:0]       ctx_va_hi_q        [0:NBANKS-1];
 
     logic [EFF_WAYS*SETS-1:0] valid_q;
+    logic [EFF_WAYS*SETS-1:0] line_bank_q;
     logic [SETS*WAY_W-1:0]    rr_way_q;
 
     // -------------------------------------------------------------------------
@@ -337,23 +358,23 @@ module mosaic_chimera_uop_cache #(
         assign rf_tag_c = {rf_pc_i[31:TAG_PC_LO], (stack_rat_en_i ? rf_sp_entry_i : 5'd0)};
     end
 
-    assign ctx_match_lk_c = ctx_valid_q &&
-                            (MUT_SKIP_MODE_KEY || (mode_key_i == ctx_mode_key_q)) &&
-                            (vmid_i         == ctx_vmid_q) &&
-                            (asid_i         == ctx_asid_q) &&
-                            (pack_hash_i    == ctx_pack_hash_q) &&
-                            (decode_epoch_i == ctx_decode_epoch_q) &&
-                            (code_gen_i     == ctx_code_gen_q) &&
-                            (lk_pc_i[63:32] == ctx_va_hi_q);
+    assign ctx_match_lk_c = ctx_valid_q[act_b_c] &&
+                            (MUT_SKIP_MODE_KEY || (mode_key_i == ctx_mode_key_q[act_b_c])) &&
+                            (vmid_i         == ctx_vmid_q[act_b_c]) &&
+                            (asid_i         == ctx_asid_q[act_b_c]) &&
+                            (pack_hash_i    == ctx_pack_hash_q[act_b_c]) &&
+                            (decode_epoch_i == ctx_decode_epoch_q[act_b_c]) &&
+                            (code_gen_i     == ctx_code_gen_q[act_b_c]) &&
+                            (lk_pc_i[63:32] == ctx_va_hi_q[act_b_c]);
 
-    assign ctx_match_rf_c = ctx_valid_q &&
-                            (MUT_SKIP_MODE_KEY || (mode_key_i == ctx_mode_key_q)) &&
-                            (vmid_i         == ctx_vmid_q) &&
-                            (asid_i         == ctx_asid_q) &&
-                            (pack_hash_i    == ctx_pack_hash_q) &&
-                            (decode_epoch_i == ctx_decode_epoch_q) &&
-                            (code_gen_i     == ctx_code_gen_q) &&
-                            (rf_pc_i[63:32] == ctx_va_hi_q);
+    assign ctx_match_rf_c = ctx_valid_q[act_b_c] &&
+                            (MUT_SKIP_MODE_KEY || (mode_key_i == ctx_mode_key_q[act_b_c])) &&
+                            (vmid_i         == ctx_vmid_q[act_b_c]) &&
+                            (asid_i         == ctx_asid_q[act_b_c]) &&
+                            (pack_hash_i    == ctx_pack_hash_q[act_b_c]) &&
+                            (decode_epoch_i == ctx_decode_epoch_q[act_b_c]) &&
+                            (code_gen_i     == ctx_code_gen_q[act_b_c]) &&
+                            (rf_pc_i[63:32] == ctx_va_hi_q[act_b_c]);
 
     // Ensure every active refill lane immediate fits signed 32-bit compact storage
     // (or 49-bit unsigned guard descriptor when cls==ALU && ext_alu && op==59 && rd/rs2/rs3==0;
@@ -481,7 +502,10 @@ module mosaic_chimera_uop_cache #(
             s_idx_v = SLOT_W'(w * SETS) + SLOT_W'(lk_way_set_c[w]);
             if (en_i && exec_perm_ok_i && lk_valid_i && ctx_match_lk_c && canon_lk_ok_c &&
                 !inv_all_i && !coh_inv_valid_i && !tag_rd_conflict_c &&
-                valid_q[s_idx_v] && (way_tag_rd_w[w] == lk_tag_c)) begin
+                !(COLD_SHADOW_BANK_EN && bank_scrub_v_i && (bank_scrub_id_i == active_bank_i)) &&
+                valid_q[s_idx_v] &&
+                (!COLD_SHADOW_BANK_EN || (line_bank_q[s_idx_v] == active_bank_i)) &&
+                (way_tag_rd_w[w] == lk_tag_c)) begin
                 way_hit_c[w] = 1'b1;
                 hit_slot_c   = s_idx_v;
             end
@@ -489,8 +513,9 @@ module mosaic_chimera_uop_cache #(
         any_hit_c  = |way_hit_c;
     end
 
-    // Replace existing matching UNLOCKED way (inhibit if matching way is locked!),
-    // else fill first empty UNLOCKED way, else round-robin victim strictly among UNLOCKED ways!
+    // Replace existing matching UNLOCKED way of the active bank (inhibit if matching way is locked!),
+    // else fill first empty UNLOCKED way (preserving the opposite resident bank's warm lines!),
+    // else round-robin victim strictly among UNLOCKED ways!
     always_comb begin : comb_rf_way
         logic [SLOT_W-1:0] s_idx_v;
         logic              found_v;
@@ -505,7 +530,9 @@ module mosaic_chimera_uop_cache #(
 
         for (int unsigned w = 0; w < EFF_WAYS; w = w + 1) begin
             s_idx_v = SLOT_W'(w * SETS) + SLOT_W'(rf_way_set_c[w]);
-            if (!found_v && ctx_match_rf_c && valid_q[s_idx_v] && (way_tag_rd_w[w] == rf_tag_c)) begin
+            if (!found_v && ctx_match_rf_c && valid_q[s_idx_v] &&
+                (!COLD_SHADOW_BANK_EN || (line_bank_q[s_idx_v] == active_bank_i)) &&
+                (way_tag_rd_w[w] == rf_tag_c)) begin
                 if (eff_way_lock_c[w]) begin
                     rf_locked_tag_hit_c = 1'b1;
                     found_v             = 1'b1;
@@ -517,7 +544,9 @@ module mosaic_chimera_uop_cache #(
         end
         for (int unsigned w = 0; w < EFF_WAYS; w = w + 1) begin
             s_idx_v = SLOT_W'(w * SETS) + SLOT_W'(rf_way_set_c[w]);
-            if (!found_v && !eff_way_lock_c[w] && (!ctx_match_rf_c || !valid_q[s_idx_v])) begin
+            if (!found_v && !eff_way_lock_c[w] &&
+                (!valid_q[s_idx_v] ||
+                 (!ctx_match_rf_c && (!COLD_SHADOW_BANK_EN || (line_bank_q[s_idx_v] == active_bank_i))))) begin
                 rf_way_c = WAY_W'(w);
                 found_v  = 1'b1;
             end
@@ -1007,15 +1036,18 @@ module mosaic_chimera_uop_cache #(
 
     always_ff @(posedge clk_i) begin : ff_ctrl
         if (!rst_n_i) begin
-            ctx_valid_q        <= 1'b0;
-            ctx_mode_key_q     <= 8'd0;
-            ctx_vmid_q         <= {VMID_W{1'b0}};
-            ctx_asid_q         <= 16'd0;
-            ctx_pack_hash_q    <= 32'd0;
-            ctx_decode_epoch_q <= 8'd0;
-            ctx_code_gen_q     <= 16'd0;
-            ctx_va_hi_q        <= 32'd0;
+            for (int unsigned bi = 0; bi < NBANKS; bi = bi + 1) begin
+                ctx_valid_q[bi]        <= 1'b0;
+                ctx_mode_key_q[bi]     <= 8'd0;
+                ctx_vmid_q[bi]         <= {VMID_W{1'b0}};
+                ctx_asid_q[bi]         <= 16'd0;
+                ctx_pack_hash_q[bi]    <= 32'd0;
+                ctx_decode_epoch_q[bi] <= 8'd0;
+                ctx_code_gen_q[bi]     <= 16'd0;
+                ctx_va_hi_q[bi]        <= 32'd0;
+            end
             valid_q            <= {(EFF_WAYS*SETS){1'b0}};
+            line_bank_q        <= {(EFF_WAYS*SETS){1'b0}};
             rr_way_q           <= {(SETS*WAY_W){1'b0}};
             call_depth_q       <= 6'd0;
             call_win_q         <= 3'd0;
@@ -1026,28 +1058,47 @@ module mosaic_chimera_uop_cache #(
             uc_hit_inc_q       <= 1'b0;
             uc_miss_inc_q      <= 1'b0;
         end else begin
+            if (COLD_SHADOW_BANK_EN && switch_bank_v_i && ctx_valid_q[sw_b_c]) begin
+                ctx_decode_epoch_q[sw_b_c] <= switch_new_epoch_i;
+            end
+
             if (inv_all_i || coh_inv_valid_i) begin
-                // Strict I13/I15: 1-cycle flash-invalidate covers intra-superblock & 4KB-page SMC!
+                // Strict I13/I15: 1-cycle flash-invalidate covers intra-superblock & 4KB-page SMC + epoch wrap!
                 valid_q   <= {(EFF_WAYS*SETS){1'b0}};
                 inv_ctr_q <= inv_ctr_q + 32'd1;
-            end else if (do_rf_we_c) begin
-                if (!ctx_match_rf_c) begin
-                    valid_q            <= {(EFF_WAYS*SETS){1'b0}};
-                    ctx_valid_q        <= 1'b1;
-                    ctx_mode_key_q     <= mode_key_i;
-                    ctx_vmid_q         <= vmid_i;
-                    ctx_asid_q         <= asid_i;
-                    ctx_pack_hash_q    <= pack_hash_i;
-                    ctx_decode_epoch_q <= decode_epoch_i;
-                    ctx_code_gen_q     <= code_gen_i;
-                    ctx_va_hi_q        <= rf_pc_i[63:32];
+            end else begin
+                logic [EFF_WAYS*SETS-1:0] next_valid_v;
+                next_valid_v = valid_q;
+                if (COLD_SHADOW_BANK_EN && bank_scrub_v_i) begin
+                    // 1-cycle selective invalidation of overwritten shadow bank ONLY!
+                    next_valid_v           = next_valid_v & ({(EFF_WAYS*SETS){bank_scrub_id_i}} ^ line_bank_q);
+                    ctx_valid_q[scrub_b_c] <= 1'b0;
                 end
-                valid_q[rf_slot_c] <= 1'b1;
-                if (EFF_WAYS > 1) begin
-                    rr_way_q[rf_set_c*WAY_W +: WAY_W] <= (rf_way_c == WAY_W'(EFF_WAYS - 1))
-                                                         ? {WAY_W{1'b0}} : (rf_way_c + WAY_W'(1));
+                if (do_rf_we_c) begin
+                    if (!ctx_match_rf_c) begin
+                        if (COLD_SHADOW_BANK_EN) begin
+                            next_valid_v = next_valid_v & ({(EFF_WAYS*SETS){active_bank_i}} ^ line_bank_q);
+                        end else begin
+                            next_valid_v = {(EFF_WAYS*SETS){1'b0}};
+                        end
+                        ctx_valid_q[act_b_c]        <= 1'b1;
+                        ctx_mode_key_q[act_b_c]     <= mode_key_i;
+                        ctx_vmid_q[act_b_c]         <= vmid_i;
+                        ctx_asid_q[act_b_c]         <= asid_i;
+                        ctx_pack_hash_q[act_b_c]    <= pack_hash_i;
+                        ctx_decode_epoch_q[act_b_c] <= decode_epoch_i;
+                        ctx_code_gen_q[act_b_c]     <= code_gen_i;
+                        ctx_va_hi_q[act_b_c]        <= rf_pc_i[63:32];
+                    end
+                    next_valid_v[rf_slot_c] = 1'b1;
+                    line_bank_q[rf_slot_c]  <= COLD_SHADOW_BANK_EN ? active_bank_i : 1'b0;
+                    if (EFF_WAYS > 1) begin
+                        rr_way_q[rf_set_c*WAY_W +: WAY_W] <= (rf_way_c == WAY_W'(EFF_WAYS - 1))
+                                                             ? {WAY_W{1'b0}} : (rf_way_c + WAY_W'(1));
+                    end
+                    fill_ctr_q <= fill_ctr_p1_c;
                 end
-                fill_ctr_q         <= fill_ctr_p1_c;
+                valid_q <= next_valid_v;
             end
 
             if (SYNC_UOC_RD) begin
@@ -1081,14 +1132,14 @@ module mosaic_chimera_uop_cache #(
 `ifdef FORMAL
     assign f_do_rf_we_o         = do_rf_we_c;
     assign f_ctx_match_rf_o     = ctx_match_rf_c;
-    assign f_ctx_valid_o        = ctx_valid_q;
-    assign f_ctx_mode_key_o     = ctx_mode_key_q;
-    assign f_ctx_vmid_o         = ctx_vmid_q;
-    assign f_ctx_asid_o         = ctx_asid_q;
-    assign f_ctx_pack_hash_o    = ctx_pack_hash_q;
-    assign f_ctx_decode_epoch_o = ctx_decode_epoch_q;
-    assign f_ctx_code_gen_o     = ctx_code_gen_q;
-    assign f_ctx_va_hi_o        = ctx_va_hi_q;
+    assign f_ctx_valid_o        = ctx_valid_q[act_b_c];
+    assign f_ctx_mode_key_o     = ctx_mode_key_q[act_b_c];
+    assign f_ctx_vmid_o         = ctx_vmid_q[act_b_c];
+    assign f_ctx_asid_o         = ctx_asid_q[act_b_c];
+    assign f_ctx_pack_hash_o    = ctx_pack_hash_q[act_b_c];
+    assign f_ctx_decode_epoch_o = ctx_decode_epoch_q[act_b_c];
+    assign f_ctx_code_gen_o     = ctx_code_gen_q[act_b_c];
+    assign f_ctx_va_hi_o        = ctx_va_hi_q[act_b_c];
     assign f_valid_any_o        = |valid_q;
     assign f_raw_uop_v_o        = raw_uop_v_c;
     assign f_hit_imm32_o        = {hit_lane3_w[31:0], hit_lane2_w[31:0],

@@ -144,6 +144,11 @@
 
 `default_nettype none
 `resetall
+`ifdef VERILATOR
+`verilator_config
+lint_off -rule PINMISSING -file "*" -match "*o_mchimera_cfg_lock_o*"
+`verilog
+`endif
 
 /* verilator lint_off UNUSEDPARAM */
 // mosaic_pkg carries the csr_op_e encoding the write port uses. It is included
@@ -468,7 +473,8 @@ module mosaic_csr #(
     output logic [63:0]            o_scfg_chimera_o,
     output logic [63:0]            o_slinmem_base_o,
     output logic [63:0]            o_slinmem_limit_o,
-    output logic [63:0]            o_ssys_intercept_o
+    output logic [63:0]            o_ssys_intercept_o,
+    output logic [1:0]             o_mchimera_cfg_lock_o
 );
 
 /* verilator lint_on UNUSEDSIGNAL */
@@ -568,6 +574,7 @@ module mosaic_csr #(
   // (0x015), Zicfiss `ssp` (0x011), and S-mode Chimera context CSRs (0x5C0..0x5C4).
   /* verilator lint_off UNUSEDPARAM */
   localparam logic [11:0] CSR_MCFG_MMU       = 12'h7C2;
+  localparam logic [11:0] CSR_MCFG_CHIMERA   = 12'h7C3;
   localparam logic [11:0] CSR_HCFG_MMU       = 12'h6C0;
   localparam logic [11:0] CSR_MSECCFG        = 12'h747;
   localparam logic [11:0] CSR_SEED           = 12'h015;
@@ -645,8 +652,9 @@ module mosaic_csr #(
   logic [63:0] mseccfg_q, mseccfg_d;
   // Zkr `seed` (0x015) internal 16-bit Galois LFSR conditioned with entropy_seed_i
   logic [15:0] seed_lfsr_q, seed_lfsr_d;
-  // S-mode Chimera context-switch CSRs (0x5C0..0x5C4)
-  logic [10:0] scfg_chimera_q, scfg_chimera_d;
+  // S-mode Chimera context-switch CSRs (0x5C0..0x5C4) + M-mode monotonic Chimera lock (0x7C3)
+  logic [11:0] scfg_chimera_q, scfg_chimera_d;
+  logic [1:0]  mchimera_cfg_lock_q, mchimera_cfg_lock_d;
   logic [63:0] slinmem_base_q, slinmem_base_d;
   logic [63:0] slinmem_limit_q, slinmem_limit_d;
   logic [63:0] ssys_intercept_q, ssys_intercept_d;
@@ -1186,6 +1194,11 @@ module mosaic_csr #(
 
     // Wave 13B-5: per-hart Ztso control CSR (`mcfg_ztso`, 0x7C1, M-mode RW).
     if (csr_addr_i == CSR_MCFG_ZTSO) begin
+      addr_impl = 1'b1;
+      wr_legal  = 1'b1;
+    end
+    // Wave 25 R16: M-mode reset-sticky monotonic Chimera config lock (`mcfg_chimera`, 0x7C3).
+    if (ENABLE_W22_CSRS && (csr_addr_i == CSR_MCFG_CHIMERA)) begin
       addr_impl = 1'b1;
       wr_legal  = 1'b1;
     end
@@ -1816,7 +1829,7 @@ module mosaic_csr #(
     // 0x500..0x5FF: S-mode custom Chimera context-switch CSRs
 `ifdef MOSAIC_CSR_HAS_S
     case (csr_addr_i[7:0])
-      CSR_SCFG_CHIMERA[7:0]:   rdata_scfg_c = ENABLE_W22_CSRS ? {53'd0, scfg_chimera_q} : 64'd0;
+      CSR_SCFG_CHIMERA[7:0]:   rdata_scfg_c = ENABLE_W22_CSRS ? {52'd0, scfg_chimera_q} : 64'd0;
       CSR_SAUX6[7:0]:          rdata_scfg_c = ENABLE_W22_CSRS ? {58'd0, aux6_rdata_i}   : 64'd0;
       CSR_SLINMEM_BASE[7:0]:   rdata_scfg_c = ENABLE_W22_CSRS ? slinmem_base_q          : 64'd0;
       CSR_SLINMEM_LIMIT[7:0]:  rdata_scfg_c = ENABLE_W22_CSRS ? slinmem_limit_q         : 64'd0;
@@ -1855,8 +1868,9 @@ module mosaic_csr #(
 
     // 0x700..0x7FF: Machine security (`mseccfg` 0x747) & custom config CSRs
     case (csr_addr_i[7:0])
-      CSR_MSECCFG[7:0]:   rdata_mcfg_c = ENABLE_W22_CSRS ? mseccfg_q : 64'd0;
-      CSR_MCFG_ZTSO[7:0]: rdata_mcfg_c = {63'b0, ztso_en_q};
+      CSR_MSECCFG[7:0]:      rdata_mcfg_c = ENABLE_W22_CSRS ? mseccfg_q : 64'd0;
+      CSR_MCFG_ZTSO[7:0]:    rdata_mcfg_c = {63'b0, ztso_en_q};
+      CSR_MCFG_CHIMERA[7:0]: rdata_mcfg_c = ENABLE_W22_CSRS ? {62'd0, mchimera_cfg_lock_q} : 64'd0;
 `ifdef MOSAIC_CSR_HAS_S
       CSR_MCFG_MMU[7:0]:  rdata_mcfg_c = ENABLE_PG16K
                                        ? (ENABLE_W22_CSRS
@@ -2501,9 +2515,10 @@ module mosaic_csr #(
     g_pg16k_en_d     = g_pg16k_en_q;
     pg16k_split_en_d = pg16k_split_en_q;
     hcfg_mmu_deleg_d = hcfg_mmu_deleg_q;
-    mseccfg_d        = mseccfg_q;
-    seed_lfsr_d      = seed_lfsr_q;
-    scfg_chimera_d   = scfg_chimera_q;
+    mseccfg_d           = mseccfg_q;
+    seed_lfsr_d         = seed_lfsr_q;
+    scfg_chimera_d      = scfg_chimera_q;
+    mchimera_cfg_lock_d = mchimera_cfg_lock_q;
     slinmem_base_d   = slinmem_base_q;
     slinmem_limit_d  = slinmem_limit_q;
     ssys_intercept_d = ssys_intercept_q;
@@ -3260,6 +3275,13 @@ module mosaic_csr #(
         `endif
         // Wave 13B-5: per-hart dynamic Ztso enable (`mcfg_ztso` bit 0, WARL).
         CSR_MCFG_ZTSO: ztso_en_d  = csr_op_result[0];
+        // Wave 25 R16: reset-sticky monotonic Chimera config lock (`mcfg_chimera`, 0x7C3:
+        //   00 = unlocked, 01 = switch-only A/B, 11 = full-lock; 10 canonicalizes to 11).
+        CSR_MCFG_CHIMERA: if (ENABLE_W22_CSRS) begin
+          mchimera_cfg_lock_d = (mchimera_cfg_lock_q[1] || csr_op_result[1])
+                                ? 2'b11
+                                : (mchimera_cfg_lock_q | csr_op_result[1:0]);
+        end
         `ifdef MOSAIC_CSR_HAS_S
         // Wave 20A / Wave 22: per-hart hybrid 4KB/16KB MMU granule control (`mcfg_mmu` 0x7C2).
         CSR_MCFG_MMU: if (ENABLE_PG16K) begin
@@ -3271,8 +3293,8 @@ module mosaic_csr #(
             hcfg_mmu_deleg_d = csr_op_result[4];
           end
         end
-        // Wave 22: S-mode Chimera context-switch CSRs (`0x5C0..0x5C4`).
-        CSR_SCFG_CHIMERA:   if (ENABLE_W22_CSRS) scfg_chimera_d   = csr_op_result[10:0];
+        // Wave 22 + Wave 25: S-mode Chimera context-switch CSRs (`0x5C0..0x5C4`, bit [11] = uoc_dis).
+        CSR_SCFG_CHIMERA:   if (ENABLE_W22_CSRS) scfg_chimera_d   = csr_op_result[11:0];
         CSR_SLINMEM_BASE:   if (ENABLE_W22_CSRS) slinmem_base_d   = csr_op_result;
         CSR_SLINMEM_LIMIT:  if (ENABLE_W22_CSRS) slinmem_limit_d  = csr_op_result;
         CSR_SSYS_INTERCEPT: if (ENABLE_W22_CSRS) ssys_intercept_d = csr_op_result;
@@ -3532,9 +3554,10 @@ module mosaic_csr #(
       g_pg16k_en_q     <= 1'b0;
       pg16k_split_en_q <= 1'b0;
       hcfg_mmu_deleg_q <= 1'b0;
-      mseccfg_q        <= 64'd0;
-      seed_lfsr_q      <= 16'hACE1;
-      scfg_chimera_q   <= 11'd0;
+      mseccfg_q           <= 64'd0;
+      seed_lfsr_q         <= 16'hACE1;
+      scfg_chimera_q      <= 12'd0;
+      mchimera_cfg_lock_q <= 2'b00;
       slinmem_base_q   <= 64'd0;
       slinmem_limit_q  <= 64'd0;
       ssys_intercept_q <= 64'd0;
@@ -3654,9 +3677,10 @@ module mosaic_csr #(
       g_pg16k_en_q     <= g_pg16k_en_d;
       pg16k_split_en_q <= pg16k_split_en_d;
       hcfg_mmu_deleg_q <= hcfg_mmu_deleg_d;
-      mseccfg_q        <= mseccfg_d;
-      seed_lfsr_q      <= seed_lfsr_d;
-      scfg_chimera_q   <= scfg_chimera_d;
+      mseccfg_q           <= mseccfg_d;
+      seed_lfsr_q         <= seed_lfsr_d;
+      scfg_chimera_q      <= scfg_chimera_d;
+      mchimera_cfg_lock_q <= mchimera_cfg_lock_d;
       slinmem_base_q   <= slinmem_base_d;
       slinmem_limit_q  <= slinmem_limit_d;
       ssys_intercept_q <= ssys_intercept_d;
@@ -3935,12 +3959,13 @@ module mosaic_csr #(
   assign o_mseccfg_we_o     = ENABLE_W22_CSRS && wr_accept && (csr_addr_i == CSR_MSECCFG);
   assign cfi_ssp_we_o       = ENABLE_W22_CSRS && wr_accept && (csr_addr_i == CSR_SSP);
   assign cfi_ssp_wdata_o    = {csr_op_result[63:3], 3'b000};
-  assign aux6_we_o          = ENABLE_W22_CSRS && wr_accept && (csr_addr_i == CSR_SAUX6);
-  assign aux6_wdata_o       = csr_op_result[5:0];
-  assign o_scfg_chimera_o   = ENABLE_W22_CSRS ? {53'd0, scfg_chimera_q} : 64'd0;
-  assign o_slinmem_base_o   = ENABLE_W22_CSRS ? slinmem_base_q          : 64'd0;
-  assign o_slinmem_limit_o  = ENABLE_W22_CSRS ? slinmem_limit_q         : 64'd0;
-  assign o_ssys_intercept_o = ENABLE_W22_CSRS ? ssys_intercept_q        : 64'd0;
+  assign aux6_we_o             = ENABLE_W22_CSRS && wr_accept && (csr_addr_i == CSR_SAUX6);
+  assign aux6_wdata_o          = csr_op_result[5:0];
+  assign o_scfg_chimera_o      = ENABLE_W22_CSRS ? {52'd0, scfg_chimera_q} : 64'd0;
+  assign o_slinmem_base_o      = ENABLE_W22_CSRS ? slinmem_base_q          : 64'd0;
+  assign o_slinmem_limit_o     = ENABLE_W22_CSRS ? slinmem_limit_q         : 64'd0;
+  assign o_ssys_intercept_o    = ENABLE_W22_CSRS ? ssys_intercept_q        : 64'd0;
+  assign o_mchimera_cfg_lock_o = ENABLE_W22_CSRS ? mchimera_cfg_lock_q     : 2'b00;
 
 endmodule : mosaic_csr
 

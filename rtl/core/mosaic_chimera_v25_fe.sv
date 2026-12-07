@@ -19,6 +19,18 @@
 
 `resetall
 `default_nettype none
+`ifdef VERILATOR
+`verilator_config
+lint_off -rule PINMISSING -file "*" -match "*cfg_ready_o*"
+lint_off -rule PINMISSING -file "*" -match "*cfg_reject_o*"
+lint_off -rule PINMISSING -file "*" -match "*xcmd_ready_o*"
+lint_off -rule PINMISSING -file "*" -match "*xcmd_reject_o*"
+lint_off -rule PINMISSING -file "*" -match "*xcmd_fault_code_o*"
+lint_off -rule PINMISSING -file "*" -match "*active_bank_o*"
+lint_off -rule PINMISSING -file "*" -match "*staged_state_o*"
+lint_off -rule PINMISSING -file "*" -match "*uoc_switch_bank_v_o*"
+`verilog
+`endif
 `ifndef VERILATOR
 `ifndef MOSAIC_ICG_SV_
 `include "mosaic_icg.sv"
@@ -54,6 +66,8 @@ module mosaic_chimera_v25_fe #(
     parameter bit          USE_ICS55_HARD_SRAM = 1'b0,
     parameter bit          CHIMERA_NANO_EN     = 1'b0,
     parameter bit          WARM_ONLY_EN        = 1'b0,
+    parameter bit          COLD_SHADOW_BANK_EN = !CHIMERA_NANO_EN,
+    localparam int unsigned NBANKS             = COLD_SHADOW_BANK_EN ? 2 : 1,
     localparam int unsigned EFF_UOC_ENTRIES    = CHIMERA_NANO_EN ? 64   : UOC_ENTRIES,
     localparam int unsigned EFF_UOC_WAYS       = CHIMERA_NANO_EN ? 2    : UOC_WAYS,
     localparam int unsigned EFF_COLD_EMIT_W    = CHIMERA_NANO_EN
@@ -87,13 +101,18 @@ module mosaic_chimera_v25_fe #(
 
     // Pack Configuration & Lifecycle Port
     input  logic                            cfg_valid_i,
+    output logic                            cfg_ready_o,
     input  logic [2:0]                      cfg_op_i,
     input  logic [9:0]                      cfg_idx_i,
     input  logic [2:0]                      cfg_subword_i,
     input  logic [63:0]                     cfg_data_i,
+    output logic                            cfg_reject_o,
     input  logic                            xcmd_valid_i,
+    output logic                            xcmd_ready_o,
     input  logic [2:0]                      xcmd_op_i,
     input  logic [63:0]                     xcmd_arg_i,
+    output logic                            xcmd_reject_o,
+    output logic [7:0]                      xcmd_fault_code_o,
 
     // Live Linear-Memory Sandbox Bounds (re-checked on every hit!)
     input  logic                            linmem_cfg_we_i,
@@ -226,6 +245,7 @@ module mosaic_chimera_v25_fe #(
     input  logic                            uoc_s2_squash_i             = 1'b0,
     input  logic [7:0]                      uoc_rf_ustate_i             = 8'd0,
     input  logic [7:0]                      uoc_rf_ustate_exit_i        = 8'd0,
+    input  logic [1:0]                      cfg_lock_i                  = 2'b00,
     /* verilator lint_on UNUSEDSIGNAL */
 
     // Hardware 4-Window Call-Frame Stack Port
@@ -336,7 +356,10 @@ module mosaic_chimera_v25_fe #(
     output logic                            need_more_bytes_o,
     output logic                            in_prog_valid_o,
     output logic [63:0]                     in_prog_pc_o,
-    output logic                            emit_drain_busy_o
+    output logic                            emit_drain_busy_o,
+    output logic                            active_bank_o,
+    output logic [2:0]                      staged_state_o,
+    output logic                            uoc_switch_bank_v_o
 `ifdef MOSAIC_CHIMERA_V25_EXT_PORTS
     ,
     output logic [EMIT_W*4-1:0]             emit_guest_len_o
@@ -347,70 +370,91 @@ module mosaic_chimera_v25_fe #(
     localparam logic [2:0] PACK_STAGED      = 3'd1;
     localparam logic [2:0] PACK_ACTIVE      = 3'd3;
     localparam logic [2:0] PACK_QUIESCING   = 3'd4;
+    localparam logic [2:0] PACK_RETIRED     = 3'd5;
     localparam logic [2:0] CFG_MANIFEST     = 3'd3;
     localparam logic [2:0] XCMD_STAGE       = 3'd1;
 
-    // R16-compliant mirror of active pack stack_rat_en: commits ONLY when mosaic_chimera_ctrl
-    // actually advances decode_epoch_o (never on rejected ACTIVATE or during QUIESCING!).
-    logic        staged_sr_cap_q;
-    logic        staged_sr_req_q;
-    logic        active_sr_q;
-    logic [7:0]  prev_epoch_q;
-    logic [2:0]  fe_staged_state_w;
-    logic        fe_active_valid_w;
-    logic        fe_linmem_en_w;
-    logic [63:0] fe_linmem_base_w;
-    logic [63:0] fe_linmem_limit_w;
-    logic        fe_linmem_guard_en_w;
-    logic        use_uc_c;
-    logic        uc_raw_hit_w;
-    logic        uc_fast_tag_hit_w;
-    logic        uc_sys_int_gt0_c;
-    logic        uc_any_oob_w;
+    // R16-compliant per-bank mirror of active pack stack_rat_en: commits ONLY when mosaic_chimera_ctrl
+    // advances decode_epoch_o on ACTIVATE (and restores resident bank value on XCMD_SWITCH_BANK!).
+    logic              staged_sr_cap_q;
+    logic              staged_sr_req_q;
+    logic [NBANKS-1:0] b_active_sr_q;
+    logic              act_sr_b_c;
+    logic [7:0]        prev_epoch_q;
+    logic [2:0]        fe_staged_state_w;
+    logic              fe_active_valid_w;
+    logic              fe_linmem_en_w;
+    logic [63:0]       fe_linmem_base_w;
+    logic [63:0]       fe_linmem_limit_w;
+    logic              fe_linmem_guard_en_w;
+    logic              use_uc_c;
+    logic              uc_raw_hit_w;
+    logic              uc_fast_tag_hit_w;
+    logic              uc_sys_int_gt0_c;
+    logic              uc_any_oob_w;
     /* verilator lint_off UNUSEDSIGNAL */
-    logic [31:0] uc_oob_off_w;
+    logic [31:0]       uc_oob_off_w;
     /* verilator lint_on UNUSEDSIGNAL */
-    logic        fe_pack_req_ztso_w;
-    logic        native_uoc_mode_c;
-    logic        filt_sys_hit_c;
-    logic        base_pre_emit_busy_w;
-    logic        eff_uoc_lk_valid_c;
-    logic [63:0] eff_uoc_lk_pc_c;
-    logic [63:0] uoc_hit_pc_c;
-    logic        nat_s2_hold_c;
+    logic              fe_pack_req_ztso_w;
+    logic              native_uoc_mode_c;
+    logic              filt_sys_hit_c;
+    logic              base_pre_emit_busy_w;
+    logic              base_active_bank_w;
+    logic              base_m2_wbq_busy_w;
+    logic              base_uoc_inv_all_w;
+    logic              base_uoc_bank_scrub_v_w;
+    logic              base_uoc_bank_scrub_id_w;
+    logic              base_uoc_switch_bank_v_w;
+    logic              eff_uoc_lk_valid_c;
+    logic [63:0]       eff_uoc_lk_pc_c;
+    logic [63:0]       uoc_hit_pc_c;
+    logic              nat_s2_hold_c;
+    logic              af_active_q;
+    logic              af_commit_q;
+    logic [1:0]        warm_guest_tail_q;
+    logic              warm_act_tail_q;
+    logic              warm_clk_en_c;
+    logic              warm_clk_w;
+    logic              cold_guest_active_c;
 
     assign native_uoc_mode_c  = native_uoc_en_i && native_bypass_o;
     assign chimera_ztso_req_o = ztso_en_o && fe_pack_req_ztso_w;
+    assign act_sr_b_c         = COLD_SHADOW_BANK_EN ? base_active_bank_w : 1'b0;
+    assign active_bank_o      = base_active_bank_w;
+    assign staged_state_o     = fe_staged_state_w;
+    assign uoc_switch_bank_v_o= base_uoc_switch_bank_v_w;
 
-    always_ff @(posedge clk_i) begin : ff_sr_mirror
+    always_ff @(posedge warm_clk_w) begin : ff_sr_mirror
         if (!rst_n_i) begin
             staged_sr_cap_q <= 1'b0;
             staged_sr_req_q <= 1'b0;
-            active_sr_q     <= 1'b0;
+            b_active_sr_q   <= '0;
             prev_epoch_q    <= 8'd0;
         end else begin
             prev_epoch_q <= decode_epoch_o;
-            if (xcmd_valid_i && (xcmd_op_i == XCMD_STAGE) && (pack_state_o != PACK_QUIESCING)) begin
+            if (xcmd_valid_i && (xcmd_op_i == XCMD_STAGE) && (pack_state_o != PACK_QUIESCING) &&
+                (cfg_lock_i == 2'b00)) begin
                 staged_sr_cap_q <= 1'b0;
                 staged_sr_req_q <= 1'b0;
-            end else if (cfg_valid_i && (cfg_op_i == CFG_MANIFEST) &&
+            end else if (cfg_valid_i && (cfg_lock_i == 2'b00) && (cfg_op_i == CFG_MANIFEST) &&
                          (fe_staged_state_w == PACK_STAGED) && (pack_state_o != PACK_QUIESCING)) begin
-                if (cfg_subword_i[1:0] == 2'd1) begin
+                if (cfg_subword_i == 3'd1) begin
                     staged_sr_cap_q <= cfg_data_i[46]; // CAP_STACK_RAT_BIT = 14 (+32)
-                end else if (cfg_subword_i[1:0] == 2'd3) begin
+                end else if (cfg_subword_i == 3'd3) begin
                     staged_sr_req_q <= cfg_data_i[1];
                 end
             end
 
-            if (!fe_active_valid_w) begin
-                active_sr_q <= 1'b0;
-            end else if (decode_epoch_o != prev_epoch_q) begin
-                active_sr_q <= staged_sr_cap_q || staged_sr_req_q;
+            if ((!COLD_SHADOW_BANK_EN && !fe_active_valid_w) || (pack_state_o == PACK_RETIRED)) begin
+                b_active_sr_q <= '0;
+            end else if ((decode_epoch_o != prev_epoch_q) && fe_active_valid_w &&
+                         !base_uoc_switch_bank_v_w) begin
+                b_active_sr_q[act_sr_b_c] <= staged_sr_cap_q || staged_sr_req_q;
             end
         end
     end
 
-    assign stack_rat_en_o = fe_active_valid_w && active_sr_q;
+    assign stack_rat_en_o = fe_active_valid_w && b_active_sr_q[act_sr_b_c];
 
     // Base Chimera v2 Frontend (Cold ParseVM + Pre-Fold CBC + 4W Emitter w/ Imm-Fold + CmpBr-Fuse)
     logic [EMIT_W-1:0]     fe_emit_valid_w;
@@ -506,26 +550,28 @@ module mosaic_chimera_v25_fe #(
     logic [7:0] base_s1_ustate_ent_w;
     logic [7:0] base_s1_ustate_ext_w;
 
-    assign eff_base_flush_c       = flush_i          || pend_flush_q;
-    assign eff_base_rb_v_c        = rollback_valid_i || pend_rb_q;
-    assign eff_base_rb_arch_c     = rollback_valid_i ? rollback_to_arch_i : pend_rb_arch_q;
-    assign eff_base_rb_id_c       = rollback_valid_i ? rollback_ckpt_id_i : pend_rb_id_q;
+    assign cold_guest_active_c    = !native_bypass_o || (|warm_guest_tail_q);
+    assign eff_base_flush_c       = (cold_guest_active_c && flush_i)          || pend_flush_q;
+    assign eff_base_rb_v_c        = (cold_guest_active_c && rollback_valid_i) || pend_rb_q;
+    assign eff_base_rb_arch_c     = (cold_guest_active_c && rollback_valid_i) ? rollback_to_arch_i : pend_rb_arch_q;
+    assign eff_base_rb_id_c       = (cold_guest_active_c && rollback_valid_i) ? rollback_ckpt_id_i : pend_rb_id_q;
     assign eff_base_fence_i_c     = fence_i_i        || pend_fence_i_q;
     assign eff_base_coh_v_c       = coh_inv_valid_i  || pend_coh_inv_q;
     assign eff_base_coh_addr_c    = coh_inv_valid_i  ? coh_inv_addr_i     : pend_coh_addr_q;
     assign eff_base_linmem_we_c   = linmem_cfg_we_i  || pend_linmem_we_q;
-    assign eff_base_arch_commit_c = arch_commit_i    || pend_arch_commit_q;
-    assign eff_base_ckpt_save_c   = ckpt_save_i      || pend_ckpt_save_q;
-    assign eff_base_ckpt_id_c     = ckpt_save_i      ? ckpt_save_id_i     : pend_ckpt_id_q;
+    assign eff_base_arch_commit_c = (cold_guest_active_c && arch_commit_i)    || pend_arch_commit_q;
+    assign eff_base_ckpt_save_c   = (cold_guest_active_c && ckpt_save_i)      || pend_ckpt_save_q;
+    assign eff_base_ckpt_id_c     = (cold_guest_active_c && ckpt_save_i)      ? ckpt_save_id_i     : pend_ckpt_id_q;
 
     assign guest_uc_ustate_we_c = guest_uc_ustate_pend_q;
     assign guest_uc_sp_we_c     = guest_uc_sp_pend_q;
-    assign cold_cfg_or_xcmd_c   = cfg_valid_i || (|cold_cfg_tail_q) || xcmd_valid_i ||
-                                  (pack_state_o == PACK_QUIESCING);
+    assign cold_cfg_or_xcmd_c   = cfg_valid_i || (|cold_cfg_tail_q) || base_m2_wbq_busy_w ||
+                                  xcmd_valid_i || (pack_state_o == PACK_QUIESCING);
     assign cold_ctrl_evt_c  = cold_cfg_or_xcmd_c || eff_base_flush_c ||
                               eff_base_linmem_we_c || eff_base_fence_i_c || eff_base_coh_v_c ||
                               eff_base_ckpt_save_c || eff_base_arch_commit_c || eff_base_rb_v_c ||
-                              cstack_cmd_valid_i || guest_uc_ustate_we_c || guest_uc_sp_we_c;
+                              (cold_guest_active_c && cstack_cmd_valid_i) ||
+                              guest_uc_ustate_we_c || guest_uc_sp_we_c;
     assign cold_pipe_busy_c = macro_inflight_o || base_pre_emit_busy_w ||
                               (EFF_COLD_MCP2_EN ? (ciso_has_valid_w || ciso_status_trap_w)
                                                 : ((|fe_emit_valid_w) || fe_trap_valid_w));
@@ -539,7 +585,42 @@ module mosaic_chimera_v25_fe #(
     assign cold_fetch_en_c  = !WARM_ONLY_EN && fetch_valid_i && !native_bypass_o && !cold_uoc_block_c &&
                               !guest_uc_ustate_pend_q && !guest_uc_sp_pend_q && cold_tick_c;
 
-    always_ff @(posedge clk_i) begin : ff_cold_mcp2
+    // Root Warm-Domain Hardware Clock Gate (`CKGTX2_9TSVT` under `SYNTH_ICSPROUT55`):
+    // Eliminates ~99% of `u_cvm_fe` idle clock toggles when running native RVA23 (`mode_key_i == 0`
+    // && `!native_uoc_en_i`) while waking instantaneously on any cfg/xcmd/coherence/mode-entry event.
+    always_ff @(posedge clk_i) begin : ff_warm_gate_tail
+        if (!rst_n_i) begin
+            warm_guest_tail_q <= 2'b11;
+            warm_act_tail_q   <= 1'b1;
+        end else begin
+            warm_guest_tail_q <= {warm_guest_tail_q[0], ((mode_key_i != 8'd0) || native_uoc_en_i)};
+            warm_act_tail_q   <= cfg_valid_i || xcmd_valid_i || (|cold_cfg_tail_q) ||
+                                 base_m2_wbq_busy_w || (pack_state_o == PACK_QUIESCING) ||
+                                 fence_i_i || uoc_inv_all_i || coh_inv_valid_i ||
+                                 linmem_cfg_we_i || uoc_rf_valid_i ||
+                                 ext_state_sync_we_i || call_push_i || call_pop_i;
+        end
+    end
+
+    assign warm_clk_en_c = !rst_n_i || (mode_key_i != 8'd0) || native_uoc_en_i ||
+                           (|warm_guest_tail_q) || warm_act_tail_q ||
+                           cold_want_c || fence_i_i || uoc_inv_all_i || coh_inv_valid_i ||
+                           linmem_cfg_we_i || uoc_rf_valid_i ||
+                           ext_state_sync_we_i || call_push_i || call_pop_i ||
+                           af_active_q || af_commit_q || uoc_s2_busy_q;
+
+    if (!WARM_ONLY_EN) begin : g_warm_icg
+        mosaic_icg u_icg_warm_root (
+            .clk_i     (clk_i),
+            .en_i      (warm_clk_en_c),
+            .test_en_i (1'b0),
+            .gclk_o    (warm_clk_w)
+        );
+    end else begin : g_no_warm_icg
+        assign warm_clk_w = clk_i;
+    end
+
+    always_ff @(posedge warm_clk_w) begin : ff_cold_mcp2
         if (!rst_n_i) begin
             cold_phase_q       <= 1'b0;
             cold_cfg_tail_q    <= 2'b00;
@@ -555,7 +636,8 @@ module mosaic_chimera_v25_fe #(
             pend_ckpt_save_q   <= 1'b0;
             pend_ckpt_id_q     <= '0;
         end else begin
-            cold_cfg_tail_q <= {cold_cfg_tail_q[0], cfg_valid_i};
+            cold_cfg_tail_q <= {cold_cfg_tail_q[0],
+                                (cfg_valid_i || xcmd_valid_i || (pack_state_o == PACK_QUIESCING))};
             if (EFF_COLD_MCP2_EN) begin
                 if (cold_cfg_or_xcmd_c || ciso_hold_c || (uoc_s2_busy_q && cold_pipe_busy_c) || !cold_want_c) begin
                     cold_phase_q <= 1'b0;
@@ -575,8 +657,8 @@ module mosaic_chimera_v25_fe #(
                 pend_arch_commit_q <= 1'b0;
                 pend_ckpt_save_q   <= 1'b0;
             end else begin
-                if (flush_i)          pend_flush_q       <= 1'b1;
-                if (rollback_valid_i) begin
+                if (cold_guest_active_c && flush_i) pend_flush_q <= 1'b1;
+                if (cold_guest_active_c && rollback_valid_i) begin
                     pend_rb_q      <= 1'b1;
                     pend_rb_arch_q <= rollback_to_arch_i;
                     pend_rb_id_q   <= rollback_ckpt_id_i;
@@ -587,8 +669,8 @@ module mosaic_chimera_v25_fe #(
                     pend_coh_addr_q <= coh_inv_addr_i;
                 end
                 if (linmem_cfg_we_i)  pend_linmem_we_q   <= 1'b1;
-                if (arch_commit_i)    pend_arch_commit_q <= 1'b1;
-                if (ckpt_save_i) begin
+                if (cold_guest_active_c && arch_commit_i) pend_arch_commit_q <= 1'b1;
+                if (cold_guest_active_c && ckpt_save_i) begin
                     pend_ckpt_save_q <= 1'b1;
                     pend_ckpt_id_q   <= ckpt_save_id_i;
                 end
@@ -638,7 +720,7 @@ module mosaic_chimera_v25_fe #(
                                     (native_uoc_mode_c ? ((|nat_s2_valid_q) || uc_fast_tag_hit_w)
                                                        : (uc_fast_tag_hit_w && !uoc_s2_squash_i)));
 
-            always_ff @(posedge clk_i) begin : ff_nat_s2_align
+            always_ff @(posedge warm_clk_w) begin : ff_nat_s2_align
                 if (!rst_n_i) begin
                     nat_s2_mode_q  <= 1'b0;
                     nat_s2_valid_q <= '0;
@@ -806,7 +888,8 @@ module mosaic_chimera_v25_fe #(
         .EXT_STREAM_STATUS_EN (1'b1),
         .OMNI_EN              (OMNI_EN),
         .USE_ICS55_HARD_SRAM  (USE_ICS55_HARD_SRAM),
-        .WARM_ONLY_EN         (WARM_ONLY_EN)
+        .WARM_ONLY_EN         (WARM_ONLY_EN),
+        .COLD_SHADOW_BANK_EN  (COLD_SHADOW_BANK_EN)
     ) i_base_fe (
             .clk_i                    (cold_clk_w),
             .rst_n_i                  (rst_n_i),
@@ -824,6 +907,7 @@ module mosaic_chimera_v25_fe #(
             .ustate_ext_wdata_i       (guest_uc_ustate_wdata_q),
             .sp_ext_we_i              (guest_uc_sp_we_c),
             .sp_ext_wdata_i           (guest_uc_sp_wdata_q[SP_W-1:0]),
+            .cfg_lock_i               (cfg_lock_i),
             .native_valid_i           (native_valid_i[0 +: EFF_COLD_EMIT_W]),
             .native_ready_o           (),
             .native_pc_i              (native_pc_i[0 +: EFF_COLD_EMIT_W*64]),
@@ -832,19 +916,19 @@ module mosaic_chimera_v25_fe #(
             .native_out_pc_o          (),
             .native_out_insn_o        (),
             .cfg_valid_i              (cfg_valid_i),
-            .cfg_ready_o              (),
+            .cfg_ready_o              (cfg_ready_o),
             .cfg_op_i                 (cfg_op_i),
             .cfg_idx_i                (cfg_idx_i),
             .cfg_subword_i            (cfg_subword_i),
             .cfg_data_i               (cfg_data_i),
-            .cfg_reject_o             (),
+            .cfg_reject_o             (cfg_reject_o),
             .xcmd_valid_i             (xcmd_valid_i),
-            .xcmd_ready_o             (),
+            .xcmd_ready_o             (xcmd_ready_o),
             .xcmd_op_i                (xcmd_op_i),
             .xcmd_arg_i               (xcmd_arg_i),
             .xcmd_ok_o                (xcmd_ok_o),
-            .xcmd_reject_o            (),
-            .xcmd_fault_code_o        (),
+            .xcmd_reject_o            (xcmd_reject_o),
+            .xcmd_fault_code_o        (xcmd_fault_code_o),
             .linmem_cfg_we_i          (eff_base_linmem_we_c),
             .linmem_cfg_en_i          (linmem_cfg_en_i),
             .linmem_base_i            (linmem_base_i),
@@ -1019,7 +1103,13 @@ module mosaic_chimera_v25_fe #(
             .pod_hi_emit_aux_ctrl_o   (),
             .pod_hi_emit_macro_first_o(),
             .pod_hi_emit_macro_last_o (),
-            .pod_hi_emit_store_auth_o ()
+            .pod_hi_emit_store_auth_o (),
+            .active_bank_o            (base_active_bank_w),
+            .m2_wbq_busy_o            (base_m2_wbq_busy_w),
+            .uoc_inv_all_o            (base_uoc_inv_all_w),
+            .uoc_bank_scrub_v_o       (base_uoc_bank_scrub_v_w),
+            .uoc_bank_scrub_id_o      (base_uoc_bank_scrub_id_w),
+            .uoc_switch_bank_v_o      (base_uoc_switch_bank_v_w)
     );
     /* verilator lint_on PINCONNECTEMPTY */
 
@@ -1078,8 +1168,6 @@ module mosaic_chimera_v25_fe #(
     // Wave 18B P0-UOC-2: Internal Autonomous Hardware UOC Refill Accumulator (`u_uoc_fill_buf`)
     // When `uoc_auto_rf_en_i=1` and external `uoc_rf_valid_i=0`, captures cold emitted uops from
     // `i_base_fe` across a miss superblock and commits directly into `i_uop_cache.rf_*` on flush/full!
-    logic                  af_active_q;
-    logic                  af_commit_q;
     logic                  af_open_macro_q;
     logic                  af_skip_macro_q;
     logic [63:0]           af_pc_q;
@@ -1214,7 +1302,7 @@ module mosaic_chimera_v25_fe #(
         logic                  ciso_step_v_q;
         logic [63:0]           ciso_end_pc_q;
 
-        always_ff @(posedge clk_i) begin : ff_cold_iso
+        always_ff @(posedge warm_clk_w) begin : ff_cold_iso
             if (!rst_n_i) begin
                 ciso_valid_q     <= '0;
                 ciso_class_q     <= '0;
@@ -1954,7 +2042,7 @@ module mosaic_chimera_v25_fe #(
         end
     end
 
-    always_ff @(posedge clk_i) begin : ff_uoc_auto_fill
+    always_ff @(posedge warm_clk_w) begin : ff_uoc_auto_fill
         if (!rst_n_i) begin
             af_active_q          <= 1'b0;
             af_commit_q          <= 1'b0;
@@ -2202,7 +2290,7 @@ module mosaic_chimera_v25_fe #(
                                                             ? uoc_ustate_exit_w
                                                             : eff_cur_parse_ustate_c));
 
-    always_ff @(posedge clk_i) begin : ff_guest_uc_ustate_pend
+    always_ff @(posedge warm_clk_w) begin : ff_guest_uc_ustate_pend
         if (!rst_n_i || flush_i || rollback_valid_i || uoc_inv_all_c) begin
             guest_uc_ustate_pend_q  <= 1'b0;
             guest_uc_ustate_wdata_q <= 8'd0;
@@ -2259,20 +2347,22 @@ module mosaic_chimera_v25_fe #(
         assign af_rf_imm64_c[gi*64 +: 64] = {15'd0, af_uop_imm_hi17_q[gi*17 +: 17], af_uop_imm32_q[gi*32 +: 32]};
     end
 
-    // Wave 19B D1: Native RVA23 UOC Reuse under mode_key==0 (zero extra SRAM;
-    // full vmid / asid / code_gen / exec_perm / coh_inv / fence_i isolation via i_uop_cache).
+    // Wave 19B D1 + Wave 25 R16 Dual-Slot Warm DuC Preservation:
+    // Under COLD_SHADOW_BANK_EN == 1, LEAVE / QUIESCING disables lookup/refill via `uoc_active_en_c`
+    // WITHOUT flash-wiping resident warm lines (`base_uoc_bank_scrub_v_w` selectively scrubs only an
+    // overwritten shadow bank, while `base_uoc_inv_all_w` flash-clears on XCMD_INVALIDATE / epoch wrap).
     assign uoc_active_en_c     = uoc_en_i && !flush_i && !rollback_valid_i &&
                                  (native_uoc_mode_c ||
                                   (chimera_entered_o && !native_bypass_o && (pack_state_o == PACK_ACTIVE)));
-    assign uoc_inv_all_c       = fence_i_i || uoc_inv_all_i ||
-                                 (native_uoc_mode_c ? 1'b0
-                                                    : (!chimera_entered_o || (pack_state_o == PACK_QUIESCING)));
+    assign uoc_inv_all_c       = fence_i_i || uoc_inv_all_i || base_uoc_inv_all_w ||
+                                 (!COLD_SHADOW_BANK_EN && !native_uoc_mode_c &&
+                                  (!chimera_entered_o || (pack_state_o == PACK_QUIESCING)));
     assign eff_uoc_lk_valid_c  = uoc_lk_valid_i ||
                                  (native_uoc_mode_c && native_valid_i[0] && !uoc_rf_valid_i && !use_af_rf_c);
     assign eff_uoc_lk_pc_c     = uoc_lk_valid_i ? uoc_lk_pc_i : native_pc_i[0 +: 64];
 
     if (SYNC_UOC_RD && EFF_COLD_MCP2_EN) begin : g_cold_uoc_s2_iso
-        always_ff @(posedge clk_i) begin : ff_uoc_s2_busy
+        always_ff @(posedge warm_clk_w) begin : ff_uoc_s2_busy
             if (!rst_n_i || flush_i || rollback_valid_i || uoc_inv_all_c || coh_inv_valid_i) begin
                 uoc_s2_busy_q <= 1'b0;
             end else if (!nat_s2_hold_c) begin
@@ -2295,11 +2385,18 @@ module mosaic_chimera_v25_fe #(
         .SYNC_UOC_RD         (SYNC_UOC_RD),
         .VMID_W              (VMID_W),
         .USTATE_TAG_EN       (USTATE_TAG_EN),
-        .USE_ICS55_HARD_SRAM (USE_ICS55_HARD_SRAM)
+        .USE_ICS55_HARD_SRAM (USE_ICS55_HARD_SRAM),
+        .COLD_SHADOW_BANK_EN (COLD_SHADOW_BANK_EN)
     ) i_uop_cache (
-        .clk_i               (clk_i),
+        .clk_i               (warm_clk_w),
         .rst_n_i             (rst_n_i),
         .en_i                (uoc_active_en_c),
+        .active_bank_i       (native_uoc_mode_c ? 1'b0 : base_active_bank_w),
+        .bank_scrub_v_i      (base_uoc_bank_scrub_v_w),
+        .bank_scrub_id_i     (base_uoc_bank_scrub_id_w),
+        .switch_bank_v_i     (base_uoc_switch_bank_v_w),
+        .switch_bank_id_i    (base_active_bank_w),
+        .switch_new_epoch_i  (decode_epoch_o),
         .stack_rat_en_i      (native_uoc_mode_c ? 1'b0 : stack_rat_en_o),
         .exec_perm_ok_i      (fetch_exec_perm_ok_i),
         .linmem_guard_en_i   (native_uoc_mode_c ? 1'b0 : (fe_linmem_guard_en_w || fe_linmem_en_w)),
@@ -2560,10 +2657,10 @@ module mosaic_chimera_v25_fe #(
     assign emit_op_flag0_o      = use_uc_c ? uc_uop_f0_w    : iso_emit_f0_w;
     assign emit_op_flag1_o      = use_uc_c ? uc_uop_f1_w    : iso_emit_f1_w;
     // Wave 22B: Warm UOC per-lane exact 1..15B guest_len sideband table (16x16b resettable)
-    always_ff @(posedge clk_i) begin : ff_uoc_glen_tab
+    always_ff @(posedge warm_clk_w) begin : ff_uoc_glen_tab
         if (!rst_n_i) begin
             uoc_glen_tab_q <= '0;
-        end else if (uoc_inv_all_c || coh_inv_valid_i) begin
+        end else if (uoc_inv_all_c || coh_inv_valid_i || base_uoc_bank_scrub_v_w) begin
             uoc_glen_tab_q <= '0;
         end else if (uoc_rf_valid_i || use_af_rf_c) begin
             if (use_af_data_c) begin

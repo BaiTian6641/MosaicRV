@@ -180,11 +180,12 @@ module chimera_v2_wasm_sandbox_harness #(
     wire [CKPT_N*DOM_VEC_W-1:0] f_ckpt_dom_o;
 
     mosaic_chimera_emitter #(
-        .EMIT_W      (EMIT_W),
-        .TPL_DEPTH   (TPL_DEPTH),
-        .STACK_DEPTH (STACK_DEPTH),
-        .LOCAL_DEPTH (LOCAL_DEPTH),
-        .CKPT_N      (CKPT_N)
+        .EMIT_W              (EMIT_W),
+        .TPL_DEPTH           (TPL_DEPTH),
+        .STACK_DEPTH         (STACK_DEPTH),
+        .LOCAL_DEPTH         (LOCAL_DEPTH),
+        .CKPT_N              (CKPT_N),
+        .COLD_SHADOW_BANK_EN (1'b0)
     ) u_emit (
         .clk_i              (clk_i),
         .rst_n_i            (rst_n_i),

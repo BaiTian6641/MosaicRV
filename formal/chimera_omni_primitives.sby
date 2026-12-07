@@ -14,6 +14,9 @@ cover_guard_nonbypass
 bmc_pkt_trunc
 prove_pkt_trunc
 cover_pkt_trunc
+bmc_r16_shadow
+prove_r16_shadow
+cover_r16_shadow
 mutant_parsevm_ignore_mode
 mutant_parsevm_no_step_cap
 mutant_uoc_skip_bounds
@@ -22,6 +25,7 @@ mutant_loop_unbounded
 mutant_emit_skip_bounds
 mutant_bridge_skip_sys_int
 mutant_pkt_no_clamp
+mutant_r16_bad_activate
 
 [options]
 bmc_parsevm_ustate: mode bmc
@@ -91,6 +95,16 @@ mutant_pkt_no_clamp: mode bmc
 mutant_pkt_no_clamp: depth 8
 mutant_pkt_no_clamp: expect fail
 
+bmc_r16_shadow: mode bmc
+bmc_r16_shadow: depth 12
+prove_r16_shadow: mode prove
+prove_r16_shadow: depth 3
+cover_r16_shadow: mode cover
+cover_r16_shadow: depth 18
+mutant_r16_bad_activate: mode bmc
+mutant_r16_bad_activate: depth 10
+mutant_r16_bad_activate: expect fail
+
 [engines]
 smtbmc --nopresat z3
 
@@ -130,6 +144,11 @@ prove_pkt_trunc: read_slang --single-unit -I. --top chimera_omni_primitives -DFO
 cover_pkt_trunc: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_PKT_TRUNC -DFORMAL_COVER mosaic_chimera_vm_fetch.sv chimera_omni_primitives.sv
 mutant_pkt_no_clamp: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_PKT_TRUNC -DMOSAIC_VM_FETCH_MUTANT_PKT_NO_CLAMP mosaic_chimera_vm_fetch.sv chimera_omni_primitives.sv
 
+bmc_r16_shadow: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_R16_SHADOW mosaic_pkg.sv mosaic_chimera_ctrl.sv mosaic_chimera_emitter.sv mosaic_chimera_uop_cache.sv chimera_omni_primitives.sv
+prove_r16_shadow: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_R16_SHADOW mosaic_pkg.sv mosaic_chimera_ctrl.sv mosaic_chimera_emitter.sv mosaic_chimera_uop_cache.sv chimera_omni_primitives.sv
+cover_r16_shadow: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_R16_SHADOW -DFORMAL_COVER mosaic_pkg.sv mosaic_chimera_ctrl.sv mosaic_chimera_emitter.sv mosaic_chimera_uop_cache.sv chimera_omni_primitives.sv
+mutant_r16_bad_activate: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_R16_SHADOW -DMOSAIC_CHIMERA_MUTANT_BAD_ACTIVATE mosaic_pkg.sv mosaic_chimera_ctrl.sv mosaic_chimera_emitter.sv mosaic_chimera_uop_cache.sv chimera_omni_primitives.sv
+
 prep -flatten -top chimera_omni_primitives
 memory_map
 opt -full
@@ -137,6 +156,7 @@ opt -full
 [files]
 rtl/core/mosaic_pkg.sv
 rtl/core/mosaic_alu.sv
+rtl/core/mosaic_chimera_ctrl.sv
 rtl/core/mosaic_chimera_parsevm.sv
 rtl/core/mosaic_chimera_uop_cache.sv
 rtl/core/mosaic_chimera_emitter.sv
