@@ -1,6 +1,6 @@
 Clock core_clk
-   0.20 source latency _11625_/CK ^
-  -0.19 target latency _11635_/CK ^
+   0.21 source latency _15464_/CK ^
+  -0.20 target latency _15143_/CK ^
    0.15 clock uncertainty
    0.00 CRPR
 --------------

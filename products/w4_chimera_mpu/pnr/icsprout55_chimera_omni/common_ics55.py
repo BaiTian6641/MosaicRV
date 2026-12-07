@@ -167,11 +167,12 @@ ICS55_DONT_USE_PATTERNS = [
     r"^SDFF", r"^SEDFF", r"^G", r"^LAT", r"^DEL", r"^BHD",
     r"^TBUF", r"^CMPR42", r"^BENC", r"^ANTENNA", r"^FILL",
     r"^TAP", r"^CKGT", r"^DFFN", r"^DFFK", r"^DFFX", r"^EDFF",
+    r"^XNOR4", r"^XOR4",
 ]
 
 OPENROAD_DONT_USE = (
     "BENC* G* SDFF* SEDFF* LAT* GLAT* TBUF* CMPR42* BHD* "
-    "DFFN* DFFK* DFFX* EDFF* CKGT*"
+    "DFFN* DFFK* DFFX* EDFF* CKGT* XNOR4* XOR4*"
 )
 
 CTS_BUF_CELLS = (
@@ -1213,10 +1214,12 @@ def build_corner_sta_tcl(
     period_ns: float,
     vcd_path_container: str | None = None,
     vcd_scope: str | None = None,
+    multi_vt: bool = False,
 ) -> str:
     tag = corner_key.lower()
     upper = corner_key.upper()
-    sc_lib = std_container_lib("SVT", corner_key)
+    vts = VTS if multi_vt else ("SVT",)
+    sc_libs = "\n".join(f"read_liberty {std_container_lib(vt, corner_key)}" for vt in vts)
     macro_libs = "\n".join(f"read_liberty {sram_container_paths(m)[f'lib_{corner_key}']}" for m in macros)
     vcd_cmd = ""
     if vcd_path_container and vcd_scope:
@@ -1227,7 +1230,7 @@ report_activity_annotation
 """
     extra_pwr_skew = f"""
 set fp [open /tmp/out/clock_skew_{tag}.rpt w]
-with_output_to_variable r_skew {{report_clock_skew}}
+with_output_to_variable r_skew {{report_clock_latency}}
 puts $fp $r_skew
 close $fp
 
@@ -1238,7 +1241,7 @@ close $fp
 """
     return f"""puts "=== STAGE: {upper}_STA ==="
 set_thread_count 4
-read_liberty {sc_lib}
+{sc_libs}
 {macro_libs}
 read_db /tmp/out/{design_name}.odb
 read_sdc /work/{design_name}.sdc
@@ -1290,12 +1293,13 @@ def run_openroad_pnr_container(
     period_ns: float,
     extra_mounts: list[str] | None = None,
     timeout_s: int = 2400,
+    multi_vt: bool = False,
 ) -> tuple[int, str]:
     """Run ONE sequential OpenROAD PnR + 3-corner TT/SS/FF STA container and extract compact outputs."""
     (work_dir / "pnr.tcl").write_text(pnr_tcl)
     for ck in ("tt", "ss", "ff"):
         (work_dir / f"sta_{ck}.tcl").write_text(
-            build_corner_sta_tcl(design_name=design_name, corner_key=ck, macros=macros, period_ns=period_ns)
+            build_corner_sta_tcl(design_name=design_name, corner_key=ck, macros=macros, period_ns=period_ns, multi_vt=multi_vt)
         )
 
     container_cmd = f"""set -o pipefail
@@ -1546,3 +1550,86 @@ def compact_large_def_if_needed(out_dir: Path, work_dir: Path, design_name: str,
         lzma.compress(compact_def.encode("utf-8"), format=lzma.FORMAT_XZ, preset=9 | lzma.PRESET_EXTREME)
     )
     return "macros_pins_pdn_extract_def_xz (full routed DEF audited & archived in build/)"
+
+
+def compact_post_route_verilog_if_needed(
+    out_dir: Path, work_dir: Path, design_name: str, raw_v: str, cap_kib: int = 200
+) -> str:
+    """Keep post-route Verilog compact (<6 MiB repo cap): archive full netlist in build/ and strip fillers or extract macros+ICGs."""
+    pr_xz = out_dir / f"{design_name}_post_route.v.xz"
+    full_arc = work_dir / f"{design_name}_post_route_full.v.xz"
+    if pr_xz.is_file() and pr_xz.stat().st_size <= cap_kib * 1024:
+        return "full_post_route_v_xz"
+    if pr_xz.is_file() and not full_arc.is_file():
+        shutil.copy2(pr_xz, full_arc)
+
+    # First pass: strip multi-line FILL* / TAP* / decap* physical-only cells
+    phys_re = re.compile(r"^\s*(FILL|TAP|sg13g2_fill_|sg13g2_decap_)\S*\s+\S+\s*\(")
+    kept_active: list[str] = []
+    skip_stmt = False
+    for ln in raw_v.splitlines(keepends=True):
+        if not skip_stmt and phys_re.match(ln):
+            skip_stmt = True
+            if ";" in ln:
+                skip_stmt = False
+            continue
+        if skip_stmt:
+            if ";" in ln:
+                skip_stmt = False
+            continue
+        kept_active.append(ln)
+    active_bytes = lzma.compress(
+        "".join(kept_active).encode("utf-8"), format=lzma.FORMAT_XZ, preset=9 | lzma.PRESET_EXTREME
+    )
+    if len(active_bytes) <= cap_kib * 1024:
+        pr_xz.write_bytes(active_bytes)
+        return "active_cells_post_route_v_xz (FILL/TAP stripped; full archived in build/)"
+
+    # Second pass for large (>100k gate) blocks: retain module header/IO + all SRAM macros + ICG cells
+    keep_inst_re = re.compile(r"^\s*(ics55_ecos_sram_\w+|CKGT\w+|sg13g2_lgcp_\w+)\s+\S+\s*\(")
+    any_inst_re = re.compile(r"^\s*[A-Za-z_][A-Za-z0-9_$]*\s+\S+\s*\(")
+    structural: list[str] = [
+        f"// Compact structural extract (ports + SRAM macros + ICGs); full gate netlist archived in build/icsprout55_chimera_omni/{work_dir.name}/{design_name}_post_route_full.v.xz\n"
+    ]
+    in_hdr = True
+    cur_stmt: list[str] = []
+    in_inst = False
+    keep_cur = False
+    for ln in kept_active:
+        s = ln.lstrip()
+        if in_hdr:
+            if s.startswith(("wire ", "input ", "output ", "inout ", "module ", "//")) or not any_inst_re.match(ln):
+                if s.startswith("wire "):
+                    continue
+                if s.startswith("endmodule"):
+                    structural.append(ln)
+                    break
+                structural.append(ln)
+                continue
+            in_hdr = False
+        if s.startswith("endmodule"):
+            structural.append(ln)
+            break
+        if not in_inst:
+            if any_inst_re.match(ln):
+                in_inst = True
+                keep_cur = bool(keep_inst_re.match(ln))
+                cur_stmt = [ln] if keep_cur else []
+                if ";" in ln:
+                    if keep_cur:
+                        structural.extend(cur_stmt)
+                    in_inst = False
+                    cur_stmt = []
+        else:
+            if keep_cur:
+                cur_stmt.append(ln)
+            if ";" in ln:
+                if keep_cur:
+                    structural.extend(cur_stmt)
+                in_inst = False
+                cur_stmt = []
+
+    pr_xz.write_bytes(
+        lzma.compress("".join(structural).encode("utf-8"), format=lzma.FORMAT_XZ, preset=9 | lzma.PRESET_EXTREME)
+    )
+    return "macros_icg_io_extract_v_xz (full active cell counts in metrics.json & full netlist archived in build/)"

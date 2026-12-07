@@ -59,12 +59,13 @@ def run_yosys_submacro(
     )
     abc_script = work_dir / "abc.script"
     abc_script.write_text(
-        "&get -n; &st; &dch; &nf; &st; &syn2; &if -g -K 6; &synch2; &nf; &put; "
-        "topo; stime -c; upsize -c; dnsize -c;\n"
+        "&get -n; &st; &syn2; &if -g -K 6; &nf; &put;\n"
     )
-    ys = f"""read_liberty -lib {ylib}
+    sku_rtl = c.ensure_sku_manifest("W4_STD_PROD")
+    ys = f"""read_liberty -lib {c.HOST_SC_LIB_TT}
+read_liberty -lib {ylib}
 {macro_reads}
-read_slang --std 1800-2017 --single-unit --unroll-limit=65536 -DSYNTHESIS -Irtl/core {" ".join(params)} --top {top} {" ".join(sv_files)}
+read_slang --std 1800-2017 --single-unit --unroll-limit=65536 -DSYNTHESIS -DSYNTH_ICSPROUT55 -I{sku_rtl} -Irtl/common -Irtl/core -Iproducts/w4_chimera_mpu/nodes/icsprout55 {" ".join(params)} --top {top} {" ".join(sv_files)}
 hierarchy -check -top {top}
 proc
 opt_expr
@@ -89,7 +90,7 @@ hilomap -singleton -hicell TIEHIX1_9TSVT Y -locell TIELOX1_9TSVT Y
 splitnets -ports
 opt_clean -purge
 check -assert
-stat -liberty {ylib} {macro_stats}
+stat -liberty {c.HOST_SC_LIB_TT} {macro_stats}
 write_verilog -noattr -noexpr -nohex -nodec {synth_v}
 """
     ys_path = work_dir / "synth.ys"
@@ -124,13 +125,18 @@ def build_stdcell_pnr_tcl(
     threads: int,
 ) -> str:
     c0, c1, c2, c3 = core_box
+    std_lefs = "\n".join(f"read_lef {c.std_container_lef(vt)}" for vt in c.VTS)
+    std_ss_reads = "\n".join(f"read_liberty {c.std_container_lib(vt, 'ss')}" for vt in c.VTS)
+    std_ff_reads = "\n".join(f"read_liberty {c.std_container_lib(vt, 'ff')}" for vt in c.VTS)
+    std_ss_list = " ".join(c.std_container_lib(vt, "ss") for vt in c.VTS)
+    std_ff_list = " ".join(c.std_container_lib(vt, "ff") for vt in c.VTS)
     return f"""set_thread_count {threads}
 read_lef {c.C_TECH_LEF}
-read_lef {c.C_SC_LEF}
-read_liberty {c.C_SC_LIB_SS}
-read_liberty {c.C_SC_LIB_FF}
-define_scene ss -liberty [list {c.C_SC_LIB_SS}]
-define_scene ff -liberty [list {c.C_SC_LIB_FF}]
+{std_lefs}
+{std_ss_reads}
+{std_ff_reads}
+define_scene ss -liberty [list {std_ss_list}]
+define_scene ff -liberty [list {std_ff_list}]
 read_verilog /work/{synth_v_name}
 link_design {design_name}
 read_sdc /work/{design_name}.sdc
@@ -258,9 +264,10 @@ def build_macro3_uoc_pnr_tcl(
     core_box: tuple[float, float, float, float],
     placements: list[tuple[float, float, str]],
     threads: int,
+    macro_name: str = "ics55_ecos_sram_256x128_m4",
+    gp_density: float = 0.36,
 ) -> str:
     c0, c1, c2, c3 = core_box
-    macro_name = "ics55_ecos_sram_256x128_m4"
     sram_paths = c.sram_container_paths(macro_name)
     place_lines = [
         r"""proc place_sram_by_norm {norm_name x_um y_um orient} {
@@ -281,16 +288,22 @@ def build_macro3_uoc_pnr_tcl(
     for inst, (px, py, pori) in zip(macro_insts, placements):
         place_lines.append(f"place_sram_by_norm {{{inst}}} {px:.3f} {py:.3f} {pori}")
 
+    std_lefs = "\n".join(f"read_lef {c.std_container_lef(vt)}" for vt in c.VTS)
+    std_ss_reads = "\n".join(f"read_liberty {c.std_container_lib(vt, 'ss')}" for vt in c.VTS)
+    std_ff_reads = "\n".join(f"read_liberty {c.std_container_lib(vt, 'ff')}" for vt in c.VTS)
+    std_ss_list = " ".join(c.std_container_lib(vt, "ss") for vt in c.VTS)
+    std_ff_list = " ".join(c.std_container_lib(vt, "ff") for vt in c.VTS)
+
     return f"""set_thread_count {threads}
 read_lef {c.C_TECH_LEF}
-read_lef {c.C_SC_LEF}
+{std_lefs}
 read_lef {sram_paths['lef']}
-read_liberty {c.C_SC_LIB_SS}
+{std_ss_reads}
 read_liberty {sram_paths['lib_ss']}
-read_liberty {c.C_SC_LIB_FF}
+{std_ff_reads}
 read_liberty {sram_paths['lib_ff']}
-define_scene ss -liberty [list {c.C_SC_LIB_SS} {sram_paths['lib_ss']}]
-define_scene ff -liberty [list {c.C_SC_LIB_FF} {sram_paths['lib_ff']}]
+define_scene ss -liberty [list {std_ss_list} {sram_paths['lib_ss']}]
+define_scene ff -liberty [list {std_ff_list} {sram_paths['lib_ff']}]
 read_verilog /work/{synth_v_name}
 link_design {design_name}
 read_sdc /work/{design_name}.sdc
@@ -330,7 +343,7 @@ puts "=== STAGE: IO_PINS ==="
 place_pins -hor_layers {{MET3 MET5}} -ver_layers {{MET2 MET4}}
 
 puts "=== STAGE: PLACEMENT ==="
-global_placement -density 0.36 -routability_driven -timing_driven -pad_left 2 -pad_right 2
+global_placement -density {gp_density:.2f} -routability_driven -timing_driven -pad_left 2 -pad_right 2
 catch {{repair_tie_fanout -separation 10 TIELOX1_9TSVT/Y}}
 catch {{repair_tie_fanout -separation 10 TIEHIX1_9TSVT/Y}}
 repair_design -slew_margin 10 -cap_margin 10
@@ -347,7 +360,7 @@ detailed_placement
 
 puts "=== STAGE: MULTI_CORNER_POST_CTS_REPAIR ==="
 estimate_parasitics -placement
-repair_timing -setup -setup_margin 0.080 -effort low -skip_gate_cloning -skip_last_gasp -repair_tns 25 -max_passes 2 -max_iterations 500 -max_buffer_percent 25
+repair_timing -setup -setup_margin 0.080 -effort medium -repair_tns 50 -max_passes 3 -max_iterations 800 -max_buffer_percent 30
 repair_timing -hold  -hold_margin  0.140 -allow_setup_violations -max_passes 4 -max_iterations 1000 -max_buffer_percent 30
 detailed_placement
 
@@ -369,7 +382,7 @@ for {{set grt_it 1}} {{$grt_it <= 2}} {{incr grt_it}} {{
   if {{$grt_it > 1 && $cur_wns >= 0.050 && $cur_hwns >= 0.060}} {{ break }}
   repair_design -slew_margin 15 -cap_margin 15
   if {{[sta::worst_slack -max] < 0.080}} {{
-    repair_timing -setup -setup_margin 0.080 -effort low -skip_gate_cloning -skip_last_gasp -repair_tns 25 -max_passes 2 -max_iterations 400 -max_buffer_percent 25
+    repair_timing -setup -setup_margin 0.080 -effort medium -repair_tns 50 -max_passes 3 -max_iterations 800 -max_buffer_percent 30
   }}
   if {{[sta::worst_slack -min] < 0.120}} {{
     repair_timing -hold -hold_margin 0.160 -allow_setup_violations -max_passes 4 -max_iterations 1000 -max_buffer_percent 30
@@ -452,8 +465,9 @@ def run_tt_fast_bin_check(
     odb = work_dir / f"{design_name}.odb"
     sdc_txt = c.build_standard_sdc(design_name=design_name, clk_port="clk_i", period_ns=fast_period_ns)
     (work_dir / f"{design_name}_tt4p5.sdc").write_text(sdc_txt)
+    sc_tt_libs = "\n".join(f"read_liberty {c.std_container_lib(vt, 'tt')}" for vt in c.VTS)
     macro_libs = "\n".join(f"read_liberty {c.sram_container_paths(m)['lib_tt']}" for m in macros)
-    tcl = f"""read_liberty {c.C_SC_LIB_TT}
+    tcl = f"""{sc_tt_libs}
 {macro_libs}
 read_db /work/{design_name}.odb
 read_sdc /work/{design_name}_tt4p5.sdc
@@ -519,6 +533,9 @@ def run_macro_target(
 ) -> dict:
     work_dir = c.BUILD_ROOT / f"pnr_{key}"
     out_dir = MODULE_DIR / key
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
     synth_v, yosys_log = run_yosys_submacro(
         name=key,
         top=design_name,
@@ -562,20 +579,17 @@ def run_macro_target(
         macro_list = sorted(k for k, v in net_insts.items() if v == "ics55_ecos_sram_256x128_m4")
         if len(macro_list) != 8:
             raise RuntimeError(f"Expected 8 256x128_m4 macros in {design_name}, got {len(macro_list)}")
-        # Symmetric 2-column x 4-row floorplan aligned to SC9T_site (0.2 x 1.8 um):
-        # Die: 1480.0 x 900.0 um (1.332 mm^2), Core: 20.0..1460.0 x 21.6..878.4 um
-        # Col 0 (x=40.0..607.63), Center Spine (607.63..872.0 = 264.4 um), Col 1 (x=872.0..1439.63)
-        # Rows: bottom pair y=64.8(R0), 136.8(MX); center core y=200.7..696.6; top pair y=702.0(R0), 774.0(MX)
-        die_w, die_h = 1480.0, 900.0
-        core_box = (20.0, 21.6, 1460.0, 878.4)
-        col_x = [40.0, 872.0]
+        # Canyon-free 1800.0 x 1296.0 um floorplan (43.4% util, 0/0/0 GRT overflow):
+        # adjacent rows spaced 66.6 um (8.065 um < 2x5.4 um halo -> 0 trapped stdcell slivers!)
+        die_w, die_h = 1800.0, 1296.0
+        core_box = (20.0, 21.6, 1780.0, 1274.4)
+        col_x = [40.0, 1192.0]
         row_specs = [
             (64.8, "R0"),
-            (136.8, "MX"),
-            (702.0, "R0"),
-            (774.0, "MX"),
+            (131.4, "MX"),
+            (1098.0, "R0"),
+            (1164.6, "MX"),
         ]
-        # Deterministic bank/slice order: g_bank[0] slices 0..3 in Col 0, g_bank[1] slices 0..3 in Col 1
         placements = []
         for idx in range(8):
             bank = idx // 4
@@ -590,6 +604,33 @@ def run_macro_target(
             core_box=core_box,
             placements=placements,
             threads=threads,
+            macro_name="ics55_ecos_sram_256x128_m4",
+            gp_density=0.40,
+        )
+    elif key == "parsevm_p4":
+        net_insts = c.parse_netlist_macros(synth_v)
+        macro_list = sorted(k for k, v in net_insts.items() if v == "ics55_ecos_sram_256x64_m4_ww")
+        if len(macro_list) != 3:
+            raise RuntimeError(f"Expected 3 256x64_m4_ww macros in {design_name}, got {len(macro_list)}")
+        # 3x ics55_ecos_sram_256x64_m4_ww (298.830 x 58.535 um) on 1020.0 x 900.0 um die (~36% active util):
+        die_w, die_h = 1020.0, 900.0
+        core_box = (20.0, 21.6, 1000.0, 878.4)
+        placements = [
+            (40.0, 64.8, "R0"),
+            (40.0, 774.0, "MX"),
+            (660.0, 64.8, "R0"),
+        ]
+        pnr_tcl = build_macro3_uoc_pnr_tcl(
+            design_name=design_name,
+            synth_v_name=synth_v.name,
+            macro_insts=macro_list,
+            die_w=die_w,
+            die_h=die_h,
+            core_box=core_box,
+            placements=placements,
+            threads=threads,
+            macro_name="ics55_ecos_sram_256x64_m4_ww",
+            gp_density=0.38,
         )
     else:
         raise ValueError(key)
@@ -601,7 +642,8 @@ def run_macro_target(
         pnr_tcl=pnr_tcl,
         macros=macros,
         period_ns=period_ns,
-        timeout_s=3000,
+        timeout_s=9000,
+        multi_vt=True,
     )
     shutil.copy2(work_dir / f"{design_name}.sdc", out_dir / f"{design_name}.sdc")
     (out_dir / "yosys_synth.log.gz").write_bytes(gzip.compress(yosys_log.read_bytes(), compresslevel=9))
@@ -616,7 +658,7 @@ def run_macro_target(
     )
     metrics["tt_222mhz_bin_check"] = tt_fast
 
-    def_mode = c.compact_large_def_if_needed(out_dir, work_dir, design_name, cap_mib=0.90)
+    def_mode = c.compact_large_def_if_needed(out_dir, work_dir, design_name, cap_mib=0.20)
     def_path = out_dir / f"{design_name}.def.xz"
     if not def_path.is_file():
         def_path = out_dir / f"{design_name}_macros_pdn.def.xz"
@@ -635,6 +677,7 @@ def run_macro_target(
         pr_counts = c.count_verilog_leaf_cells(tmp_v, design_name)
         tmp_v.unlink()
         leak_info = c.evaluate_multi_rail_leakage_and_area(pr_counts, db)
+        c.compact_post_route_verilog_if_needed(out_dir, work_dir, design_name, raw_v, cap_kib=180)
     else:
         leak_info = c.evaluate_multi_rail_leakage_and_area(leaf_counts, db)
 
@@ -896,12 +939,12 @@ tar -cf - -C /tmp/out .
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--target", choices=["vm_fetch", "aux6_rename", "uop_cache_512", "all"], default="all")
+    ap.add_argument("--target", choices=["vm_fetch", "aux6_rename", "uop_cache_512", "parsevm_p4", "all"], default="all")
     ap.add_argument("--period", type=float, default=7.000, help="Target SS signoff clock period in ns (default 7.000 = 142.86 MHz)")
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--reuse-synth", action="store_true")
     ap.add_argument("--refresh-sta-from-odb", action="store_true", help="Re-run clean 3-corner OpenSTA & active util audit on routed .odb without re-routing")
-    ap.add_argument("--allow-unclosed-setup-diagnostic", action="store_true", help="Allow negative SS setup WNS solely for Phase 1 pre-RTL-fix diagnostic (DRC==0 & Hold>=0 still strictly enforced)")
+    ap.add_argument("--allow-unclosed-setup-diagnostic", action="store_true", help="Allow negative SS setup WNS solely for diagnostic Fmax characterization (DRC==0 & Hold>=0 still strictly enforced)")
     ap.add_argument("--test-neg-controls", action="store_true", help="Run isolated fail-closed negative-control self-tests (DRC>0, sWNS<0, hWNS<0, overlap, macro mismatch)")
     args = ap.parse_args()
 
@@ -917,7 +960,7 @@ def main() -> int:
             key="vm_fetch",
             design_name="mosaic_chimera_vm_fetch",
             sv_files=["rtl/core/mosaic_chimera_vm_fetch.sv"],
-            params=["-GBEAT_BYTES=8", "-GQUEUE_BYTES=32"],
+            params=["-GBEAT_BYTES=8", "-GQUEUE_BYTES=32", "-GPIPE_ALIGN_OUT=1"],
             macros=[],
             expected_counts={},
             forbidden_arrays=[],
@@ -927,21 +970,53 @@ def main() -> int:
             key="aux6_rename",
             design_name="mosaic_aux6_rename",
             sv_files=["rtl/core/mosaic_aux6_rename.sv"],
-            params=["-GPHYS_AUX_N=16", "-GBR_CKPTS=8", "-GNUM_THREADS=1", "-GALLOC_W=4", "-GRET_W=4", "-GWB_PORTS=1"],
+            params=["-GPHYS_AUX_N=16", "-GBR_CKPTS=8", "-GNUM_THREADS=1", "-GALLOC_W=4", "-GRET_W=4", "-GWB_PORTS=1", "-GPIPE_FREE_HEAD=1"],
             macros=[],
             expected_counts={},
             forbidden_arrays=[],
-            abc_d_ps=4800,
+            abc_d_ps=2400,
         ),
         "uop_cache_512": dict(
             key="uop_cache_512",
-            design_name="w4_chimera_uoc_ics55",
-            sv_files=["products/w4_chimera_mpu/pnr/icsprout55_chimera_omni/rtl/w4_chimera_uoc_ics55.sv"],
-            params=["-GENTRIES=512", "-GWAYS=4", "-GSYNC_UOC_RD=1"],
+            design_name="mosaic_chimera_uop_cache",
+            sv_files=[
+                "products/w4_chimera_mpu/nodes/icsprout55/w4_chimera_sram_ics55.sv",
+                "rtl/core/mosaic_chimera_uop_cache.sv",
+            ],
+            params=[
+                "-GENTRIES=512",
+                "-GWAYS=4",
+                "-GSYNC_UOC_RD=1",
+                "-GUSTATE_TAG_EN=1",
+                "-GUSE_ICS55_HARD_SRAM=1",
+                "-GVMID_W=14",
+            ],
             macros=["ics55_ecos_sram_256x128_m4"],
             expected_counts={"ics55_ecos_sram_256x128_m4": 8},
             forbidden_arrays=["hdr_mem_q", "lane0_mem_q", "lane1_mem_q", "lane2_mem_q", "lane3_mem_q"],
-            abc_d_ps=3500,
+            abc_d_ps=2200,
+        ),
+        "parsevm_p4": dict(
+            key="parsevm_p4",
+            design_name="mosaic_chimera_parsevm",
+            sv_files=[
+                "rtl/core/mosaic_pkg.sv",
+                "rtl/core/mosaic_uop_pkg.sv",
+                "products/w4_chimera_mpu/nodes/icsprout55/w4_chimera_sram_ics55.sv",
+                "rtl/core/mosaic_chimera_parsevm.sv",
+            ],
+            params=[
+                "-GLUT_ENTRIES=256",
+                "-GCAM_ENTRIES=16",
+                "-GPROG_ENTRIES=256",
+                "-GCAM_SEQ_SRAM=1",
+                "-GLUT_XOR_COMPACT=1",
+                "-GUSE_ICS55_HARD_SRAM=1",
+            ],
+            macros=["ics55_ecos_sram_256x64_m4_ww"],
+            expected_counts={"ics55_ecos_sram_256x64_m4_ww": 3},
+            forbidden_arrays=["lut_meta_mem_q", "lut_desc_mem_q", "prog_mem_q"],
+            abc_d_ps=2600,
         ),
     }
 

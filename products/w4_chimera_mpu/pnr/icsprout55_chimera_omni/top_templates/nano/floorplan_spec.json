@@ -33,7 +33,7 @@
       "inst": "u_ics55_sram_ics55_ecos_sram_64x128_m4_1",
       "master": "ics55_ecos_sram_64x128_m4",
       "x_um": 40.0,
-      "y_um": 111.6,
+      "y_um": 108.0,
       "orient": "MX"
     },
     {
@@ -54,7 +54,7 @@
       "inst": "u_ics55_sram_ics55_ecos_sram_128x64_m4_vt2_1",
       "master": "ics55_ecos_sram_128x64_m4_vt2",
       "x_um": 40.0,
-      "y_um": 504.0,
+      "y_um": 500.4,
       "orient": "MX"
     },
     {
@@ -68,7 +68,7 @@
       "inst": "u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_1",
       "master": "ics55_ecos_sram_256x64_m4_ww",
       "x_um": 640.0,
-      "y_um": 518.4,
+      "y_um": 516.6,
       "orient": "MX"
     }
   ],

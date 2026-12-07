@@ -1,16 +1,16 @@
 {
   "profile": "mainline",
   "top": "mosaic_chimera_v25_fe",
-  "period_ns": 7.0,
+  "period_ns": 16.0,
   "die_um": [
-    1580.0,
-    1026.0
+    2440.0,
+    1980.0
   ],
   "core_box": [
     20.0,
     21.6,
-    1560.0,
-    1004.4
+    2420.0,
+    1958.4
   ],
   "expected_macros": {
     "ics55_ecos_sram_256x128_m4": 8,
@@ -24,91 +24,91 @@
       "inst": "u_ics55_sram_ics55_ecos_sram_256x128_m4_0",
       "master": "ics55_ecos_sram_256x128_m4",
       "x_um": 40.0,
-      "y_um": 64.8,
+      "y_um": 93.6,
       "orient": "R0"
     },
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x128_m4_1",
       "master": "ics55_ecos_sram_256x128_m4",
       "x_um": 40.0,
-      "y_um": 136.8,
+      "y_um": 160.2,
       "orient": "MX"
     },
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x128_m4_2",
       "master": "ics55_ecos_sram_256x128_m4",
       "x_um": 40.0,
-      "y_um": 828.0,
+      "y_um": 1758.6,
       "orient": "R0"
     },
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x128_m4_3",
       "master": "ics55_ecos_sram_256x128_m4",
       "x_um": 40.0,
-      "y_um": 900.0,
+      "y_um": 1825.2,
       "orient": "MX"
     },
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x128_m4_4",
       "master": "ics55_ecos_sram_256x128_m4",
-      "x_um": 972.0,
-      "y_um": 64.8,
+      "x_um": 1832.0,
+      "y_um": 93.6,
       "orient": "R0"
     },
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x128_m4_5",
       "master": "ics55_ecos_sram_256x128_m4",
-      "x_um": 972.0,
-      "y_um": 136.8,
+      "x_um": 1832.0,
+      "y_um": 160.2,
       "orient": "MX"
     },
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x128_m4_6",
       "master": "ics55_ecos_sram_256x128_m4",
-      "x_um": 972.0,
-      "y_um": 828.0,
+      "x_um": 1832.0,
+      "y_um": 1758.6,
       "orient": "R0"
     },
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x128_m4_7",
       "master": "ics55_ecos_sram_256x128_m4",
-      "x_um": 972.0,
-      "y_um": 900.0,
+      "x_um": 1832.0,
+      "y_um": 1825.2,
       "orient": "MX"
     },
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_0",
       "master": "ics55_ecos_sram_256x64_m4_ww",
-      "x_um": 640.0,
-      "y_um": 64.8,
+      "x_um": 760.0,
+      "y_um": 93.6,
       "orient": "R0"
     },
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_1",
       "master": "ics55_ecos_sram_256x64_m4_ww",
-      "x_um": 640.0,
-      "y_um": 136.8,
+      "x_um": 760.0,
+      "y_um": 160.2,
       "orient": "MX"
     },
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_2",
       "master": "ics55_ecos_sram_256x64_m4_ww",
-      "x_um": 640.0,
-      "y_um": 468.0,
-      "orient": "R0"
+      "x_um": 1380.0,
+      "y_um": 160.2,
+      "orient": "MX"
     },
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_3",
       "master": "ics55_ecos_sram_256x64_m4_ww",
-      "x_um": 640.0,
-      "y_um": 828.0,
+      "x_um": 1060.0,
+      "y_um": 1758.6,
       "orient": "R0"
     },
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_4",
       "master": "ics55_ecos_sram_256x64_m4_ww",
-      "x_um": 640.0,
-      "y_um": 900.0,
+      "x_um": 1060.0,
+      "y_um": 1825.2,
       "orient": "MX"
     }
   ],

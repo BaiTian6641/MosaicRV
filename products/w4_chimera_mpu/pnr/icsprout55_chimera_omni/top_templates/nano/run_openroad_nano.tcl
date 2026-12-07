@@ -65,12 +65,12 @@ proc place_sram_by_norm {norm_name x_um y_um orient} {
   error "Macro instance not found in OpenDB: $norm_name"
 }
 place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_64x128_m4_0} 40.000 64.800 R0
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_64x128_m4_1} 40.000 111.600 MX
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_64x128_m4_1} 40.000 108.000 MX
 place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_64x64_m4_ww_0} 640.000 64.800 R0
 place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_128x64_m4_vt2_0} 40.000 450.000 R0
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_128x64_m4_vt2_1} 40.000 504.000 MX
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_128x64_m4_vt2_1} 40.000 500.400 MX
 place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_0} 640.000 450.000 R0
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_1} 640.000 518.400 MX
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_1} 640.000 516.600 MX
 cut_rows -halo_width_x 4.0 -halo_width_y 5.4
 tapcell -distance 25 -tapcell_master TAPX1_9TSVT -halo_width_x 4.0 -halo_width_y 5.4
 
@@ -102,6 +102,7 @@ puts "=== STAGE: PLACEMENT ==="
 global_placement -density 0.42 -routability_driven -timing_driven -pad_left 2 -pad_right 2
 catch {repair_tie_fanout -separation 10 TIELOX1_9TSVT/Y}
 catch {repair_tie_fanout -separation 10 TIEHIX1_9TSVT/Y}
+estimate_parasitics -placement
 repair_design -slew_margin 10 -cap_margin 10
 detailed_placement
 check_placement -verbose
@@ -116,15 +117,18 @@ detailed_placement
 
 puts "=== STAGE: MULTI_CORNER_POST_CTS_REPAIR ==="
 estimate_parasitics -placement
-repair_timing -setup -setup_margin 0.080 -effort low -skip_gate_cloning -skip_last_gasp -repair_tns 25 -max_passes 2 -max_iterations 500 -max_buffer_percent 25
-repair_timing -hold  -hold_margin  0.080 -allow_setup_violations -max_passes 3 -max_iterations 800 -max_buffer_percent 30
+repair_timing -setup -setup_margin 0.200 -effort medium -repair_tns 60 -max_passes 2 -max_iterations 350 -max_buffer_percent 30
+repair_timing -hold  -hold_margin  0.150 -allow_setup_violations -max_passes 5 -max_iterations 2000 -max_buffer_percent 35
+if {[sta::worst_slack -max] < 0.080} {
+  repair_timing -setup -setup_margin 0.100 -effort medium -repair_tns 60 -max_passes 2 -max_iterations 300 -max_buffer_percent 35
+}
 detailed_placement
 
 puts "=== STAGE: GLOBAL_ROUTE ==="
 set_routing_layers -signal MET1-T4M2 -clock MET3-T4M2
 set_global_routing_layer_adjustment MET1 0.55
-set_global_routing_layer_adjustment MET2 0.35
-set_global_routing_layer_adjustment MET3 0.25
+set_global_routing_layer_adjustment MET2 0.25
+set_global_routing_layer_adjustment MET3 0.20
 set_global_routing_layer_adjustment MET4 0.15
 set_global_routing_layer_adjustment MET5 0.10
 set_global_routing_layer_adjustment T4M2 0.05
@@ -134,13 +138,18 @@ estimate_parasitics -global_routing
 for {set grt_it 1} {$grt_it <= 2} {incr grt_it} {
   set cur_wns  [sta::worst_slack -max]
   set cur_hwns [sta::worst_slack -min]
-  if {$grt_it > 1 && $cur_wns >= 0.050 && $cur_hwns >= 0.050} { break }
+  puts [format "POST_GRT_CHECK iter=%d setup_wns=%.3f hold_wns=%.3f" $grt_it $cur_wns $cur_hwns]
+  if {$cur_wns >= 0.080 && $cur_hwns >= 0.100} { break }
+  if {$grt_it > 1 && $cur_wns >= 0.050 && $cur_hwns >= 0.060} { break }
   repair_design -slew_margin 15 -cap_margin 15
   if {[sta::worst_slack -max] < 0.080} {
-    repair_timing -setup -setup_margin 0.080 -effort low -skip_gate_cloning -skip_last_gasp -repair_tns 25 -max_passes 2 -max_iterations 400 -max_buffer_percent 25
+    repair_timing -setup -setup_margin 0.080 -effort medium -repair_tns 60 -max_passes 2 -max_iterations 350 -max_buffer_percent 30
   }
-  if {[sta::worst_slack -min] < 0.080} {
-    repair_timing -hold -hold_margin 0.100 -allow_setup_violations -max_passes 3 -max_iterations 800 -max_buffer_percent 30
+  if {[sta::worst_slack -min] < 0.120} {
+    repair_timing -hold -hold_margin 0.170 -allow_setup_violations -max_passes 5 -max_iterations 2000 -max_buffer_percent 35
+    if {[sta::worst_slack -max] < 0.050} {
+      repair_timing -setup -setup_margin 0.060 -effort medium -repair_tns 60 -max_passes 2 -max_iterations 250 -max_buffer_percent 35
+    }
   }
   detailed_placement
   global_route -congestion_iterations 30 -allow_congestion

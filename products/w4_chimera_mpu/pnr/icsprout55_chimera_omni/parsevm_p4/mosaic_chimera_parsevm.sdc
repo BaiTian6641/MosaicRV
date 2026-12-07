@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# ICsprout55 v2 (55nm 9T) SDC for `w4_chimera_uoc_ics55`
+# ICsprout55 v2 (55nm 9T) SDC for `mosaic_chimera_parsevm`
 # Synchronous reset is explicitly constrained (NO set_false_path!).
 
 create_clock -name core_clk -period 7.000 [get_ports clk_i]

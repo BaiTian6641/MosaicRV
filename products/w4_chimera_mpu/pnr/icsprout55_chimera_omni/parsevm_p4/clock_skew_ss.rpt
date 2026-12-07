@@ -1,0 +1,9 @@
+Clock core_clk
+   1.07 source latency _098999_/CK ^
+  -0.84 target latency g_ics55_pvm_sram.u_pvm_sram_ics55.u_lut_meta_imm_sram/CLK ^
+   0.15 clock uncertainty
+   0.00 CRPR
+--------------
+   0.37 setup skew
+
+
