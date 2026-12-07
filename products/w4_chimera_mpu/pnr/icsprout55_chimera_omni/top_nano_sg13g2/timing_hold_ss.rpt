@@ -1,0 +1,151 @@
+Startpoint: _450242_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _450048_ (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   2.698    2.698   clock network delay (propagated)
+   0.000    2.698 ^ _450242_/CLK (sg13g2_dfrbpq_1)
+   0.283    2.980 v _450242_/Q (sg13g2_dfrbpq_1)
+   0.065    3.046 ^ _245757_/Y (sg13g2_nand3_1)
+   0.086    3.131 v _245758_/Y (sg13g2_a21oi_1)
+   0.000    3.131 v _450048_/D (sg13g2_dfrbpq_1)
+            3.131   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   2.832    2.832   clock network delay (propagated)
+   0.060    2.892   clock uncertainty
+  -0.038    2.854   clock reconvergence pessimism
+            2.854 ^ _450048_/CLK (sg13g2_dfrbpq_1)
+  -0.059    2.796   library hold time
+            2.796   data required time
+-----------------------------------------------------------
+            2.796   data required time
+           -3.131   data arrival time
+-----------------------------------------------------------
+            0.336   slack (MET)
+
+
+Startpoint: _450219_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _450025_ (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   2.685    2.685   clock network delay (propagated)
+   0.000    2.685 ^ _450219_/CLK (sg13g2_dfrbpq_1)
+   0.270    2.955 v _450219_/Q (sg13g2_dfrbpq_1)
+   0.084    3.039 ^ _245826_/Y (sg13g2_nand3_1)
+   0.102    3.140 v _245827_/Y (sg13g2_a21oi_1)
+   0.000    3.140 v _450025_/D (sg13g2_dfrbpq_1)
+            3.140   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   2.839    2.839   clock network delay (propagated)
+   0.060    2.899   clock uncertainty
+  -0.038    2.862   clock reconvergence pessimism
+            2.862 ^ _450025_/CLK (sg13g2_dfrbpq_1)
+  -0.060    2.802   library hold time
+            2.802   data required time
+-----------------------------------------------------------
+            2.802   data required time
+           -3.140   data arrival time
+-----------------------------------------------------------
+            0.338   slack (MET)
+
+
+Startpoint: _450031_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _450144_ (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   2.695    2.695   clock network delay (propagated)
+   0.000    2.695 ^ _450031_/CLK (sg13g2_dfrbpq_1)
+   0.283    2.978 v _450031_/Q (sg13g2_dfrbpq_1)
+   0.098    3.076 ^ _245434_/Y (sg13g2_a22oi_1)
+   0.062    3.137 v _245435_/Y (sg13g2_nor2_1)
+   0.000    3.138 v _450144_/D (sg13g2_dfrbpq_1)
+            3.138   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   2.813    2.813   clock network delay (propagated)
+   0.060    2.873   clock uncertainty
+  -0.038    2.836   clock reconvergence pessimism
+            2.836 ^ _450144_/CLK (sg13g2_dfrbpq_1)
+  -0.053    2.783   library hold time
+            2.783   data required time
+-----------------------------------------------------------
+            2.783   data required time
+           -3.138   data arrival time
+-----------------------------------------------------------
+            0.355   slack (MET)
+
+
+Startpoint: _450215_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _450021_ (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   2.697    2.697   clock network delay (propagated)
+   0.000    2.697 ^ _450215_/CLK (sg13g2_dfrbpq_1)
+   0.270    2.968 v _450215_/Q (sg13g2_dfrbpq_1)
+   0.083    3.050 ^ _245838_/Y (sg13g2_nand3_1)
+   0.107    3.157 v _245839_/Y (sg13g2_a21oi_1)
+   0.000    3.157 v _450021_/D (sg13g2_dfrbpq_1)
+            3.157   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   2.839    2.839   clock network delay (propagated)
+   0.060    2.899   clock uncertainty
+  -0.038    2.862   clock reconvergence pessimism
+            2.862 ^ _450021_/CLK (sg13g2_dfrbpq_1)
+  -0.062    2.800   library hold time
+            2.800   data required time
+-----------------------------------------------------------
+            2.800   data required time
+           -3.157   data arrival time
+-----------------------------------------------------------
+            0.357   slack (MET)
+
+
+Startpoint: _450023_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _450136_ (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   2.696    2.696   clock network delay (propagated)
+   0.000    2.696 ^ _450023_/CLK (sg13g2_dfrbpq_1)
+   0.305    3.001 v _450023_/Q (sg13g2_dfrbpq_1)
+   0.109    3.110 ^ _245450_/Y (sg13g2_a22oi_1)
+   0.059    3.169 v _245451_/Y (sg13g2_nor2_1)
+   0.000    3.169 v _450136_/D (sg13g2_dfrbpq_1)
+            3.169   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   2.840    2.840   clock network delay (propagated)
+   0.060    2.900   clock uncertainty
+  -0.038    2.862   clock reconvergence pessimism
+            2.862 ^ _450136_/CLK (sg13g2_dfrbpq_1)
+  -0.050    2.812   library hold time
+            2.812   data required time
+-----------------------------------------------------------
+            2.812   data required time
+           -3.169   data arrival time
+-----------------------------------------------------------
+            0.358   slack (MET)
+
+
+

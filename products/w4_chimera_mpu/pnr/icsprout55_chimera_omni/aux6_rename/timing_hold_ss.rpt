@@ -1,236 +1,241 @@
-Startpoint: _8846_ (rising edge-triggered flip-flop clocked by core_clk)
-Endpoint: _8846_ (rising edge-triggered flip-flop clocked by core_clk)
+Startpoint: _7637_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _7637_ (rising edge-triggered flip-flop clocked by core_clk)
 Path Group: core_clk
 Path Type: min
 
    Delay     Time   Description
 -----------------------------------------------------------
    0.000    0.000   clock core_clk (rise edge)
-   0.392    0.392   clock network delay (propagated)
-   0.000    0.392 ^ _8846_/CK (DFFQX0P5_9TSVT)
-   0.243    0.635 v _8846_/Q (DFFQX0P5_9TSVT)
-   0.097    0.732 v _8319_/Y (OA211X0P5_9TSVT)
-   0.000    0.732 v _8846_/D (DFFQX0P5_9TSVT)
-            0.732   data arrival time
+   0.416    0.416   clock network delay (propagated)
+   0.000    0.416 ^ _7637_/CK (DFFQX0P5_9TSVT)
+   0.239    0.655 v _7637_/Q (DFFQX0P5_9TSVT)
+   0.051    0.706 ^ _6863_/Y (CLKNAND2X0P5_9TSVT)
+   0.048    0.754 v _6864_/Y (AOI21X0P5_9TSVT)
+   0.000    0.754 v _7637_/D (DFFQX0P5_9TSVT)
+            0.754   data arrival time
 
    0.000    0.000   clock core_clk (rise edge)
-   0.392    0.392   clock network delay (propagated)
-   0.050    0.442   clock uncertainty
-   0.000    0.442   clock reconvergence pessimism
-            0.442 ^ _8846_/CK (DFFQX0P5_9TSVT)
-   0.028    0.470   library hold time
-            0.470   data required time
+   0.416    0.416   clock network delay (propagated)
+   0.050    0.466   clock uncertainty
+   0.000    0.466   clock reconvergence pessimism
+            0.466 ^ _7637_/CK (DFFQX0P5_9TSVT)
+   0.026    0.492   library hold time
+            0.492   data required time
 -----------------------------------------------------------
-            0.470   data required time
-           -0.732   data arrival time
+            0.492   data required time
+           -0.754   data arrival time
 -----------------------------------------------------------
             0.262   slack (MET)
 
 
-Startpoint: _8873_ (rising edge-triggered flip-flop clocked by core_clk)
-Endpoint: _8873_ (rising edge-triggered flip-flop clocked by core_clk)
+Startpoint: _7644_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _7644_ (rising edge-triggered flip-flop clocked by core_clk)
 Path Group: core_clk
 Path Type: min
 
    Delay     Time   Description
 -----------------------------------------------------------
    0.000    0.000   clock core_clk (rise edge)
-   0.392    0.392   clock network delay (propagated)
-   0.000    0.392 ^ _8873_/CK (DFFQX0P5_9TSVT)
-   0.252    0.644 v _8873_/Q (DFFQX0P5_9TSVT)
-   0.091    0.735 v _8273_/Y (AND2X0P5_9TSVT)
-   0.000    0.735 v _8873_/D (DFFQX0P5_9TSVT)
-            0.735   data arrival time
+   0.414    0.414   clock network delay (propagated)
+   0.000    0.414 ^ _7644_/CK (DFFQX0P5_9TSVT)
+   0.232    0.646 v _7644_/Q (DFFQX0P5_9TSVT)
+   0.052    0.698 ^ _6846_/Y (CLKINVX0P5_9TSVT)
+   0.052    0.750 v _6847_/Y (AOI21X0P5_9TSVT)
+   0.000    0.750 v _7644_/D (DFFQX0P5_9TSVT)
+            0.750   data arrival time
 
    0.000    0.000   clock core_clk (rise edge)
-   0.392    0.392   clock network delay (propagated)
-   0.050    0.442   clock uncertainty
-   0.000    0.442   clock reconvergence pessimism
-            0.442 ^ _8873_/CK (DFFQX0P5_9TSVT)
-   0.027    0.469   library hold time
-            0.469   data required time
+   0.414    0.414   clock network delay (propagated)
+   0.050    0.464   clock uncertainty
+   0.000    0.464   clock reconvergence pessimism
+            0.464 ^ _7644_/CK (DFFQX0P5_9TSVT)
+   0.024    0.488   library hold time
+            0.488   data required time
 -----------------------------------------------------------
-            0.469   data required time
-           -0.735   data arrival time
+            0.488   data required time
+           -0.750   data arrival time
 -----------------------------------------------------------
-            0.266   slack (MET)
+            0.263   slack (MET)
 
 
-Startpoint: _8879_ (rising edge-triggered flip-flop clocked by core_clk)
-Endpoint: _8879_ (rising edge-triggered flip-flop clocked by core_clk)
+Startpoint: _7627_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _7627_ (rising edge-triggered flip-flop clocked by core_clk)
 Path Group: core_clk
 Path Type: min
 
    Delay     Time   Description
 -----------------------------------------------------------
    0.000    0.000   clock core_clk (rise edge)
-   0.391    0.391   clock network delay (propagated)
-   0.000    0.391 ^ _8879_/CK (DFFQX0P5_9TSVT)
-   0.237    0.628 v _8879_/Q (DFFQX0P5_9TSVT)
-   0.104    0.732 v _8262_/Y (MOAI22X0P5_9TSVT)
-   0.000    0.732 v _8879_/D (DFFQX0P5_9TSVT)
-            0.732   data arrival time
+   0.416    0.416   clock network delay (propagated)
+   0.000    0.416 ^ _7627_/CK (DFFQX0P5_9TSVT)
+   0.235    0.651 v _7627_/Q (DFFQX0P5_9TSVT)
+   0.103    0.754 v _6883_/Y (MOAI22X0P5_9TSVT)
+   0.000    0.754 v _7627_/D (DFFQX0P5_9TSVT)
+            0.754   data arrival time
 
    0.000    0.000   clock core_clk (rise edge)
-   0.391    0.391   clock network delay (propagated)
-   0.050    0.441   clock uncertainty
-   0.000    0.441   clock reconvergence pessimism
-            0.441 ^ _8879_/CK (DFFQX0P5_9TSVT)
-   0.024    0.465   library hold time
-            0.465   data required time
+   0.416    0.416   clock network delay (propagated)
+   0.050    0.466   clock uncertainty
+   0.000    0.466   clock reconvergence pessimism
+            0.466 ^ _7627_/CK (DFFQX0P5_9TSVT)
+   0.025    0.491   library hold time
+            0.491   data required time
 -----------------------------------------------------------
-            0.465   data required time
-           -0.732   data arrival time
+            0.491   data required time
+           -0.754   data arrival time
 -----------------------------------------------------------
-            0.267   slack (MET)
+            0.263   slack (MET)
 
 
-Startpoint: _8844_ (rising edge-triggered flip-flop clocked by core_clk)
-Endpoint: _8844_ (rising edge-triggered flip-flop clocked by core_clk)
+Startpoint: _7646_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _7646_ (rising edge-triggered flip-flop clocked by core_clk)
 Path Group: core_clk
 Path Type: min
 
    Delay     Time   Description
 -----------------------------------------------------------
    0.000    0.000   clock core_clk (rise edge)
-   0.389    0.389   clock network delay (propagated)
-   0.000    0.389 ^ _8844_/CK (DFFQX0P5_9TSVT)
-   0.238    0.627 v _8844_/Q (DFFQX0P5_9TSVT)
-   0.104    0.731 v _8323_/Y (MOAI22X0P5_9TSVT)
-   0.000    0.731 v _8844_/D (DFFQX0P5_9TSVT)
-            0.731   data arrival time
+   0.416    0.416   clock network delay (propagated)
+   0.000    0.416 ^ _7646_/CK (DFFQX0P5_9TSVT)
+   0.235    0.651 v _7646_/Q (DFFQX0P5_9TSVT)
+   0.104    0.754 v _6842_/Y (MOAI22X0P5_9TSVT)
+   0.000    0.754 v _7646_/D (DFFQX0P5_9TSVT)
+            0.754   data arrival time
 
    0.000    0.000   clock core_clk (rise edge)
-   0.389    0.389   clock network delay (propagated)
-   0.050    0.439   clock uncertainty
-   0.000    0.439   clock reconvergence pessimism
-            0.439 ^ _8844_/CK (DFFQX0P5_9TSVT)
-   0.024    0.463   library hold time
-            0.463   data required time
+   0.416    0.416   clock network delay (propagated)
+   0.050    0.466   clock uncertainty
+   0.000    0.466   clock reconvergence pessimism
+            0.466 ^ _7646_/CK (DFFQX0P5_9TSVT)
+   0.024    0.490   library hold time
+            0.490   data required time
 -----------------------------------------------------------
-            0.463   data required time
-           -0.731   data arrival time
+            0.490   data required time
+           -0.754   data arrival time
 -----------------------------------------------------------
-            0.268   slack (MET)
+            0.264   slack (MET)
 
 
-Startpoint: _8859_ (rising edge-triggered flip-flop clocked by core_clk)
-Endpoint: _8859_ (rising edge-triggered flip-flop clocked by core_clk)
+Startpoint: _7664_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _7664_ (rising edge-triggered flip-flop clocked by core_clk)
 Path Group: core_clk
 Path Type: min
 
    Delay     Time   Description
 -----------------------------------------------------------
    0.000    0.000   clock core_clk (rise edge)
-   0.392    0.392   clock network delay (propagated)
-   0.000    0.392 ^ _8859_/CK (DFFQX0P5_9TSVT)
-   0.240    0.632 v _8859_/Q (DFFQX0P5_9TSVT)
-   0.104    0.736 v _8298_/Y (MOAI22X0P5_9TSVT)
-   0.000    0.736 v _8859_/D (DFFQX0P5_9TSVT)
-            0.736   data arrival time
+   0.415    0.415   clock network delay (propagated)
+   0.000    0.415 ^ _7664_/CK (DFFQX0P5_9TSVT)
+   0.240    0.655 v _7664_/Q (DFFQX0P5_9TSVT)
+   0.049    0.704 ^ _6806_/Y (CLKINVX0P5_9TSVT)
+   0.051    0.754 v _6807_/Y (AOI21X0P5_9TSVT)
+   0.000    0.754 v _7664_/D (DFFQX0P5_9TSVT)
+            0.754   data arrival time
 
    0.000    0.000   clock core_clk (rise edge)
-   0.392    0.392   clock network delay (propagated)
-   0.050    0.442   clock uncertainty
-   0.000    0.442   clock reconvergence pessimism
-            0.442 ^ _8859_/CK (DFFQX0P5_9TSVT)
-   0.025    0.467   library hold time
-            0.467   data required time
+   0.415    0.415   clock network delay (propagated)
+   0.050    0.465   clock uncertainty
+   0.000    0.465   clock reconvergence pessimism
+            0.465 ^ _7664_/CK (DFFQX0P5_9TSVT)
+   0.024    0.490   library hold time
+            0.490   data required time
 -----------------------------------------------------------
-            0.467   data required time
-           -0.736   data arrival time
+            0.490   data required time
+           -0.754   data arrival time
 -----------------------------------------------------------
-            0.269   slack (MET)
+            0.265   slack (MET)
 
 
 
 
 === REG2REG MIN (SS HOLD) ===
-Startpoint: _8846_ (rising edge-triggered flip-flop clocked by core_clk)
-Endpoint: _8846_ (rising edge-triggered flip-flop clocked by core_clk)
+Startpoint: _7637_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _7637_ (rising edge-triggered flip-flop clocked by core_clk)
 Path Group: core_clk
 Path Type: min
 
    Delay     Time   Description
 -----------------------------------------------------------
    0.000    0.000   clock core_clk (rise edge)
-   0.392    0.392   clock network delay (propagated)
-   0.000    0.392 ^ _8846_/CK (DFFQX0P5_9TSVT)
-   0.243    0.635 v _8846_/Q (DFFQX0P5_9TSVT)
-   0.097    0.732 v _8319_/Y (OA211X0P5_9TSVT)
-   0.000    0.732 v _8846_/D (DFFQX0P5_9TSVT)
-            0.732   data arrival time
+   0.416    0.416   clock network delay (propagated)
+   0.000    0.416 ^ _7637_/CK (DFFQX0P5_9TSVT)
+   0.239    0.655 v _7637_/Q (DFFQX0P5_9TSVT)
+   0.051    0.706 ^ _6863_/Y (CLKNAND2X0P5_9TSVT)
+   0.048    0.754 v _6864_/Y (AOI21X0P5_9TSVT)
+   0.000    0.754 v _7637_/D (DFFQX0P5_9TSVT)
+            0.754   data arrival time
 
    0.000    0.000   clock core_clk (rise edge)
-   0.392    0.392   clock network delay (propagated)
-   0.050    0.442   clock uncertainty
-   0.000    0.442   clock reconvergence pessimism
-            0.442 ^ _8846_/CK (DFFQX0P5_9TSVT)
-   0.028    0.470   library hold time
-            0.470   data required time
+   0.416    0.416   clock network delay (propagated)
+   0.050    0.466   clock uncertainty
+   0.000    0.466   clock reconvergence pessimism
+            0.466 ^ _7637_/CK (DFFQX0P5_9TSVT)
+   0.026    0.492   library hold time
+            0.492   data required time
 -----------------------------------------------------------
-            0.470   data required time
-           -0.732   data arrival time
+            0.492   data required time
+           -0.754   data arrival time
 -----------------------------------------------------------
             0.262   slack (MET)
 
 
-Startpoint: _8873_ (rising edge-triggered flip-flop clocked by core_clk)
-Endpoint: _8873_ (rising edge-triggered flip-flop clocked by core_clk)
+Startpoint: _7644_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _7644_ (rising edge-triggered flip-flop clocked by core_clk)
 Path Group: core_clk
 Path Type: min
 
    Delay     Time   Description
 -----------------------------------------------------------
    0.000    0.000   clock core_clk (rise edge)
-   0.392    0.392   clock network delay (propagated)
-   0.000    0.392 ^ _8873_/CK (DFFQX0P5_9TSVT)
-   0.252    0.644 v _8873_/Q (DFFQX0P5_9TSVT)
-   0.091    0.735 v _8273_/Y (AND2X0P5_9TSVT)
-   0.000    0.735 v _8873_/D (DFFQX0P5_9TSVT)
-            0.735   data arrival time
+   0.414    0.414   clock network delay (propagated)
+   0.000    0.414 ^ _7644_/CK (DFFQX0P5_9TSVT)
+   0.232    0.646 v _7644_/Q (DFFQX0P5_9TSVT)
+   0.052    0.698 ^ _6846_/Y (CLKINVX0P5_9TSVT)
+   0.052    0.750 v _6847_/Y (AOI21X0P5_9TSVT)
+   0.000    0.750 v _7644_/D (DFFQX0P5_9TSVT)
+            0.750   data arrival time
 
    0.000    0.000   clock core_clk (rise edge)
-   0.392    0.392   clock network delay (propagated)
-   0.050    0.442   clock uncertainty
-   0.000    0.442   clock reconvergence pessimism
-            0.442 ^ _8873_/CK (DFFQX0P5_9TSVT)
-   0.027    0.469   library hold time
-            0.469   data required time
+   0.414    0.414   clock network delay (propagated)
+   0.050    0.464   clock uncertainty
+   0.000    0.464   clock reconvergence pessimism
+            0.464 ^ _7644_/CK (DFFQX0P5_9TSVT)
+   0.024    0.488   library hold time
+            0.488   data required time
 -----------------------------------------------------------
-            0.469   data required time
-           -0.735   data arrival time
+            0.488   data required time
+           -0.750   data arrival time
 -----------------------------------------------------------
-            0.266   slack (MET)
+            0.263   slack (MET)
 
 
-Startpoint: _8879_ (rising edge-triggered flip-flop clocked by core_clk)
-Endpoint: _8879_ (rising edge-triggered flip-flop clocked by core_clk)
+Startpoint: _7627_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _7627_ (rising edge-triggered flip-flop clocked by core_clk)
 Path Group: core_clk
 Path Type: min
 
    Delay     Time   Description
 -----------------------------------------------------------
    0.000    0.000   clock core_clk (rise edge)
-   0.391    0.391   clock network delay (propagated)
-   0.000    0.391 ^ _8879_/CK (DFFQX0P5_9TSVT)
-   0.237    0.628 v _8879_/Q (DFFQX0P5_9TSVT)
-   0.104    0.732 v _8262_/Y (MOAI22X0P5_9TSVT)
-   0.000    0.732 v _8879_/D (DFFQX0P5_9TSVT)
-            0.732   data arrival time
+   0.416    0.416   clock network delay (propagated)
+   0.000    0.416 ^ _7627_/CK (DFFQX0P5_9TSVT)
+   0.235    0.651 v _7627_/Q (DFFQX0P5_9TSVT)
+   0.103    0.754 v _6883_/Y (MOAI22X0P5_9TSVT)
+   0.000    0.754 v _7627_/D (DFFQX0P5_9TSVT)
+            0.754   data arrival time
 
    0.000    0.000   clock core_clk (rise edge)
-   0.391    0.391   clock network delay (propagated)
-   0.050    0.441   clock uncertainty
-   0.000    0.441   clock reconvergence pessimism
-            0.441 ^ _8879_/CK (DFFQX0P5_9TSVT)
-   0.024    0.465   library hold time
-            0.465   data required time
+   0.416    0.416   clock network delay (propagated)
+   0.050    0.466   clock uncertainty
+   0.000    0.466   clock reconvergence pessimism
+            0.466 ^ _7627_/CK (DFFQX0P5_9TSVT)
+   0.025    0.491   library hold time
+            0.491   data required time
 -----------------------------------------------------------
-            0.465   data required time
-           -0.732   data arrival time
+            0.491   data required time
+           -0.754   data arrival time
 -----------------------------------------------------------
-            0.267   slack (MET)
+            0.263   slack (MET)
 
 
 

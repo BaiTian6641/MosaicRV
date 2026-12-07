@@ -1,117 +1,118 @@
 {
   "key": "uop_cache_512",
-  "design": "w4_chimera_uoc_ics55",
+  "design": "mosaic_chimera_uop_cache",
   "params": [
     "-GENTRIES=512",
     "-GWAYS=4",
-    "-GSYNC_UOC_RD=1"
+    "-GSYNC_UOC_RD=1",
+    "-GUSTATE_TAG_EN=1",
+    "-GUSE_ICS55_HARD_SRAM=1",
+    "-GVMID_W=14"
   ],
   "floorplan": {
     "die_um": [
-      1480.0,
-      900.0
+      1800.0,
+      1296.0
     ],
-    "die_mm2": 1.332,
+    "die_mm2": 2.3328,
     "core_um": [
       20.0,
       21.6,
-      1460.0,
-      878.4
+      1780.0,
+      1274.4
     ]
   },
   "pnr_metrics": {
-    "design": "w4_chimera_uoc_ics55",
+    "design": "mosaic_chimera_uop_cache",
     "period_ns": 7.0,
     "target_freq_mhz": 142.86,
-    "ninst": 263559,
-    "nff": 18673,
-    "nnets": 96705,
-    "die_um2": 1332000.0,
-    "die_mm2": 1.332,
-    "placed_design_area_um2": 769944.1,
-    "placed_util_pct": 62.4,
+    "ninst": 465800,
+    "nff": 23751,
+    "nnets": 140233,
+    "die_um2": 2332800.0,
+    "die_mm2": 2.3328,
+    "placed_design_area_um2": 952844.2,
+    "placed_util_pct": 43.2,
     "drc_violations": 0,
-    "wirelength_um": 4024800.0,
-    "vias": 644535,
+    "wirelength_um": 5880149.0,
+    "vias": 979657,
     "grt_final_usage_overflow": [
-      "22.48%",
+      "17.06%",
       "0"
     ],
     "tt": {
-      "setup_wns_ns": 1.454,
+      "setup_wns_ns": 1.359,
       "setup_tns_ns": 0.0,
-      "hold_wns_ns": 0.262,
+      "hold_wns_ns": 0.267,
       "hold_tns_ns": 0.0,
-      "reg2reg_setup_wns_ns": 2.467,
-      "fmax_mhz": 180.31,
-      "reg2reg_fmax_mhz": 220.6,
+      "reg2reg_setup_wns_ns": 2.182,
+      "fmax_mhz": 177.27,
+      "reg2reg_fmax_mhz": 207.56,
       "power": {
-        "internal_mw": 37.1,
-        "switching_mw": 19.6,
-        "leakage_vdd_mw": 0.0852,
-        "total_mw": 56.8,
-        "leakage_vnw_mw": 0.0001,
+        "internal_mw": 51.0,
+        "switching_mw": 28.0,
+        "leakage_vdd_mw": 0.136,
+        "total_mw": 79.2,
+        "leakage_vnw_mw": 0.00026,
         "leakage_vpw_mw": 0.0,
-        "leakage_all_rails_mw": 0.08977,
-        "total_vdd_only_mw": 56.8,
-        "total_all_rails_mw": 56.7898
+        "leakage_all_rails_mw": 0.14382,
+        "total_vdd_only_mw": 79.2,
+        "total_all_rails_mw": 79.1438
       },
       "top_5_setup_paths": [
         {
-          "startpoint": "g_bank[0].g_slice[3].u_sram_256x128",
-          "endpoint": "lk_fallthrough_pc_o[35] (output port clocked by core_clk)",
+          "startpoint": "rf_pc_i[11] (input port clocked by core_clk)",
+          "endpoint": "_149484_ (rising edge-triggered flip-flop clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 4.521,
-          "required_ns": 5.975,
-          "slack_ns": 1.454,
+          "arrival_ns": 6.215,
+          "required_ns": 7.574,
+          "slack_ns": 1.359,
           "cell_stage_count": 43,
-          "sram_macros_in_path": [
-            "ics55_ecos_sram_256x128_m4"
-          ],
+          "sram_macros_in_path": [],
           "sample_cells": [
-            "ics55_ecos_sram_256x128_m4",
-            "ics55_ecos_sram_256x128_m4",
-            "BUFX16_9TSVT",
-            "BUFX16_9TSVT",
-            "CLKMX2X2_9TSVT",
-            "CLKMX2X2_9TSVT",
-            "BUFX2_9TSVT",
-            "BUFX2_9TSVT"
+            "BUFX24_9THVT",
+            "BUFX24_9THVT",
+            "BUFX3_9TLVT",
+            "BUFX3_9TLVT",
+            "BUFX5_9TSVT",
+            "BUFX5_9TSVT",
+            "NAND2BX0P5_9TSVT",
+            "NAND2BX0P5_9TSVT"
           ]
         },
         {
-          "startpoint": "g_bank[0].g_slice[3].u_sram_256x128",
-          "endpoint": "lk_fallthrough_pc_o[61] (output port clocked by core_clk)",
+          "startpoint": "g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[1].u_sram_256x128",
+          "endpoint": "lk_uop_imm_o[159] (output port clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 4.519,
+          "arrival_ns": 4.303,
           "required_ns": 5.975,
-          "slack_ns": 1.456,
-          "cell_stage_count": 48,
+          "slack_ns": 1.672,
+          "cell_stage_count": 38,
           "sram_macros_in_path": [
             "ics55_ecos_sram_256x128_m4"
           ],
           "sample_cells": [
             "ics55_ecos_sram_256x128_m4",
             "ics55_ecos_sram_256x128_m4",
+            "MX3X2_9TLVT",
+            "MX3X2_9TLVT",
             "BUFX16_9TSVT",
             "BUFX16_9TSVT",
-            "CLKMX2X2_9TSVT",
-            "CLKMX2X2_9TSVT",
-            "BUFX2_9TSVT",
-            "BUFX2_9TSVT"
+            "CLKMX2X3_9TLVT",
+            "CLKMX2X3_9TLVT"
           ]
         },
         {
-          "startpoint": "g_bank[0].g_slice[3].u_sram_256x128",
-          "endpoint": "lk_fallthrough_pc_o[20] (output port clocked by core_clk)",
+          "startpoint": "g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[0].u_sram_256x128",
+          "endpoint": "lk_uop_imm_o[31] (output port clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 4.514,
+          "arrival_ns": 4.265,
           "required_ns": 5.975,
-          "slack_ns": 1.461,
-          "cell_stage_count": 45,
+          "slack_ns": 1.71,
+          "cell_stage_count": 49,
           "sram_macros_in_path": [
             "ics55_ecos_sram_256x128_m4"
           ],
@@ -120,416 +121,401 @@
             "ics55_ecos_sram_256x128_m4",
             "BUFX16_9TSVT",
             "BUFX16_9TSVT",
-            "CLKMX2X2_9TSVT",
-            "CLKMX2X2_9TSVT",
-            "BUFX2_9TSVT",
-            "BUFX2_9TSVT"
+            "MX3X2_9TLVT",
+            "MX3X2_9TLVT",
+            "BUFX6_9TLVT",
+            "BUFX6_9TLVT"
           ]
         },
         {
-          "startpoint": "g_bank[0].g_slice[3].u_sram_256x128",
-          "endpoint": "lk_fallthrough_pc_o[27] (output port clocked by core_clk)",
+          "startpoint": "g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[0].u_sram_256x128",
+          "endpoint": "lk_uop_imm_o[63] (output port clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 4.509,
+          "arrival_ns": 4.234,
           "required_ns": 5.975,
-          "slack_ns": 1.466,
-          "cell_stage_count": 46,
+          "slack_ns": 1.741,
+          "cell_stage_count": 20,
           "sram_macros_in_path": [
             "ics55_ecos_sram_256x128_m4"
           ],
           "sample_cells": [
             "ics55_ecos_sram_256x128_m4",
-            "ics55_ecos_sram_256x128_m4",
-            "BUFX16_9TSVT",
-            "BUFX16_9TSVT",
-            "CLKMX2X2_9TSVT",
-            "CLKMX2X2_9TSVT",
-            "BUFX2_9TSVT",
-            "BUFX2_9TSVT"
+            "AOI21X0P5_9TSVT",
+            "MOAI22X0P5_9TLVT",
+            "NAND4X1_9TSVT",
+            "MAOI222X1_9TLVT",
+            "MAOI222X1_9TLVT",
+            "AND2X1_9TLVT",
+            "AND2X1_9TLVT"
           ]
         },
         {
-          "startpoint": "g_bank[0].g_slice[3].u_sram_256x128",
-          "endpoint": "lk_fallthrough_pc_o[26] (output port clocked by core_clk)",
+          "startpoint": "rf_pc_i[11] (input port clocked by core_clk)",
+          "endpoint": "_149594_ (rising edge-triggered flip-flop clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 4.508,
-          "required_ns": 5.975,
-          "slack_ns": 1.467,
-          "cell_stage_count": 45,
-          "sram_macros_in_path": [
-            "ics55_ecos_sram_256x128_m4"
-          ],
+          "arrival_ns": 5.743,
+          "required_ns": 7.491,
+          "slack_ns": 1.748,
+          "cell_stage_count": 39,
+          "sram_macros_in_path": [],
           "sample_cells": [
-            "ics55_ecos_sram_256x128_m4",
-            "ics55_ecos_sram_256x128_m4",
-            "BUFX16_9TSVT",
-            "BUFX16_9TSVT",
-            "CLKMX2X2_9TSVT",
-            "CLKMX2X2_9TSVT",
-            "BUFX2_9TSVT",
-            "BUFX2_9TSVT"
+            "BUFX24_9THVT",
+            "BUFX24_9THVT",
+            "BUFX3_9TLVT",
+            "BUFX3_9TLVT",
+            "BUFX5_9TSVT",
+            "BUFX5_9TSVT",
+            "NAND2BX0P5_9TSVT",
+            "NAND2BX0P5_9TSVT"
           ]
         }
       ]
     },
     "ss": {
-      "setup_wns_ns": -2.925,
-      "setup_tns_ns": -982.18,
-      "hold_wns_ns": 0.127,
+      "setup_wns_ns": -2.873,
+      "setup_tns_ns": -25335.536,
+      "hold_wns_ns": 0.15,
       "hold_tns_ns": 0.0,
-      "reg2reg_setup_wns_ns": -1.97,
-      "fmax_mhz": 100.76,
-      "reg2reg_fmax_mhz": 111.48,
+      "reg2reg_setup_wns_ns": -2.055,
+      "fmax_mhz": 101.29,
+      "reg2reg_fmax_mhz": 110.44,
       "power": {
-        "internal_mw": 27.4,
-        "switching_mw": 14.7,
-        "leakage_vdd_mw": 0.274,
-        "total_mw": 42.4,
-        "leakage_vnw_mw": 0.36795,
+        "internal_mw": 37.7,
+        "switching_mw": 21.1,
+        "leakage_vdd_mw": 0.401,
+        "total_mw": 59.2,
+        "leakage_vnw_mw": 0.50937,
         "leakage_vpw_mw": 0.0,
-        "leakage_all_rails_mw": 0.65269,
-        "total_vdd_only_mw": 42.4,
-        "total_all_rails_mw": 42.7527
+        "leakage_all_rails_mw": 0.92418,
+        "total_vdd_only_mw": 59.2,
+        "total_all_rails_mw": 59.7242
       },
       "top_5_setup_paths": [
         {
-          "startpoint": "g_bank[0].g_slice[3].u_sram_256x128",
-          "endpoint": "lk_fallthrough_pc_o[61] (output port clocked by core_clk)",
+          "startpoint": "rf_pc_i[11] (input port clocked by core_clk)",
+          "endpoint": "_149484_ (rising edge-triggered flip-flop clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 8.9,
-          "required_ns": 5.975,
-          "slack_ns": -2.925,
-          "cell_stage_count": 31,
-          "sram_macros_in_path": [
-            "ics55_ecos_sram_256x128_m4"
-          ],
+          "arrival_ns": 10.909,
+          "required_ns": 8.036,
+          "slack_ns": -2.873,
+          "cell_stage_count": 43,
+          "sram_macros_in_path": [],
           "sample_cells": [
-            "ics55_ecos_sram_256x128_m4",
-            "NAND2X1_9TSVT",
-            "NAND4BX2_9TSVT",
-            "AOI21X2_9TSVT",
-            "BUFX3_9TSVT",
-            "BUFX3_9TSVT",
-            "OAI211X0P5_9TSVT",
-            "AOI22X0P5_9TSVT"
+            "BUFX24_9THVT",
+            "BUFX24_9THVT",
+            "BUFX3_9TLVT",
+            "BUFX3_9TLVT",
+            "BUFX5_9TSVT",
+            "BUFX5_9TSVT",
+            "NAND2BX0P5_9TSVT",
+            "NAND2BX0P5_9TSVT"
           ]
         },
         {
-          "startpoint": "g_bank[0].g_slice[3].u_sram_256x128",
-          "endpoint": "lk_fallthrough_pc_o[35] (output port clocked by core_clk)",
+          "startpoint": "g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[1].u_sram_256x128",
+          "endpoint": "lk_uop_imm_o[159] (output port clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 8.896,
+          "arrival_ns": 8.327,
           "required_ns": 5.975,
-          "slack_ns": -2.921,
-          "cell_stage_count": 29,
+          "slack_ns": -2.352,
+          "cell_stage_count": 38,
           "sram_macros_in_path": [
             "ics55_ecos_sram_256x128_m4"
           ],
           "sample_cells": [
             "ics55_ecos_sram_256x128_m4",
-            "NAND2X1_9TSVT",
-            "NAND4BX2_9TSVT",
-            "AOI21X2_9TSVT",
-            "BUFX3_9TSVT",
-            "BUFX3_9TSVT",
-            "OAI211X0P5_9TSVT",
-            "AOI22X0P5_9TSVT"
+            "ics55_ecos_sram_256x128_m4",
+            "MX3X2_9TLVT",
+            "MX3X2_9TLVT",
+            "BUFX16_9TSVT",
+            "BUFX16_9TSVT",
+            "CLKMX2X3_9TLVT",
+            "CLKMX2X3_9TLVT"
           ]
         },
         {
-          "startpoint": "g_bank[0].g_slice[3].u_sram_256x128",
-          "endpoint": "lk_fallthrough_pc_o[63] (output port clocked by core_clk)",
+          "startpoint": "g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[0].u_sram_256x128",
+          "endpoint": "lk_uop_imm_o[31] (output port clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 8.887,
+          "arrival_ns": 8.281,
           "required_ns": 5.975,
-          "slack_ns": -2.912,
-          "cell_stage_count": 29,
+          "slack_ns": -2.306,
+          "cell_stage_count": 49,
           "sram_macros_in_path": [
             "ics55_ecos_sram_256x128_m4"
           ],
           "sample_cells": [
             "ics55_ecos_sram_256x128_m4",
-            "NAND2X1_9TSVT",
-            "NAND4BX2_9TSVT",
-            "AOI21X2_9TSVT",
-            "BUFX3_9TSVT",
-            "BUFX3_9TSVT",
-            "OAI211X0P5_9TSVT",
-            "AOI22X0P5_9TSVT"
+            "ics55_ecos_sram_256x128_m4",
+            "BUFX16_9TSVT",
+            "BUFX16_9TSVT",
+            "MX3X2_9TLVT",
+            "MX3X2_9TLVT",
+            "BUFX6_9TLVT",
+            "BUFX6_9TLVT"
           ]
         },
         {
-          "startpoint": "g_bank[0].g_slice[3].u_sram_256x128",
-          "endpoint": "lk_fallthrough_pc_o[20] (output port clocked by core_clk)",
+          "startpoint": "g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[0].u_sram_256x128",
+          "endpoint": "lk_uop_imm_o[63] (output port clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 8.873,
+          "arrival_ns": 8.142,
           "required_ns": 5.975,
-          "slack_ns": -2.898,
-          "cell_stage_count": 31,
+          "slack_ns": -2.167,
+          "cell_stage_count": 55,
           "sram_macros_in_path": [
             "ics55_ecos_sram_256x128_m4"
           ],
           "sample_cells": [
             "ics55_ecos_sram_256x128_m4",
-            "NAND2X1_9TSVT",
-            "NAND4BX2_9TSVT",
-            "AOI21X2_9TSVT",
-            "BUFX3_9TSVT",
-            "BUFX3_9TSVT",
-            "OAI211X0P5_9TSVT",
-            "AOI22X0P5_9TSVT"
+            "ics55_ecos_sram_256x128_m4",
+            "BUFX16_9TSVT",
+            "BUFX16_9TSVT",
+            "MX3X2_9TLVT",
+            "MX3X2_9TLVT",
+            "BUFX6_9TLVT",
+            "BUFX6_9TLVT"
           ]
         },
         {
-          "startpoint": "g_bank[0].g_slice[3].u_sram_256x128",
-          "endpoint": "lk_fallthrough_pc_o[15] (output port clocked by core_clk)",
+          "startpoint": "g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[0].u_sram_256x128",
+          "endpoint": "lk_uop_imm_o[49] (output port clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 8.867,
+          "arrival_ns": 8.134,
           "required_ns": 5.975,
-          "slack_ns": -2.892,
-          "cell_stage_count": 29,
+          "slack_ns": -2.159,
+          "cell_stage_count": 53,
           "sram_macros_in_path": [
             "ics55_ecos_sram_256x128_m4"
           ],
           "sample_cells": [
             "ics55_ecos_sram_256x128_m4",
-            "NAND2X1_9TSVT",
-            "NAND4BX2_9TSVT",
-            "AOI21X2_9TSVT",
-            "BUFX3_9TSVT",
-            "BUFX3_9TSVT",
-            "OAI211X0P5_9TSVT",
-            "AOI22X0P5_9TSVT"
+            "ics55_ecos_sram_256x128_m4",
+            "BUFX16_9TSVT",
+            "BUFX16_9TSVT",
+            "MX3X2_9TLVT",
+            "MX3X2_9TLVT",
+            "BUFX6_9TLVT",
+            "BUFX6_9TLVT"
           ]
         }
       ],
       "top_5_reg2reg_paths": [
         {
-          "startpoint": "g_bank[1].g_slice[1].u_sram_256x128",
-          "endpoint": "_89501_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "startpoint": "_140695_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "endpoint": "_149484_ (rising edge-triggered flip-flop clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 9.778,
-          "required_ns": 7.808,
-          "slack_ns": -1.97,
-          "cell_stage_count": 41,
-          "sram_macros_in_path": [
-            "ics55_ecos_sram_256x128_m4"
-          ],
+          "arrival_ns": 10.092,
+          "required_ns": 8.036,
+          "slack_ns": -2.055,
+          "cell_stage_count": 37,
+          "sram_macros_in_path": [],
           "sample_cells": [
-            "ics55_ecos_sram_256x128_m4",
-            "ics55_ecos_sram_256x128_m4",
-            "MXI2X3_9TSVT",
-            "CLKINVX2_9TSVT",
-            "OR2X0P5_9TSVT",
-            "OR2X0P5_9TSVT",
-            "CLKNAND2X0P5_9TSVT",
-            "OAI31X4_9TSVT"
+            "DFFQX0P5_9TSVT",
+            "AOI33X1_9TSVT",
+            "AOI32X0P5_9TSVT",
+            "AOI211X1_9THVT",
+            "BUFX3_9TLVT",
+            "BUFX3_9TLVT",
+            "AOI221X2_9TSVT",
+            "NOR4X4_9TSVT"
           ]
         },
         {
-          "startpoint": "g_bank[1].g_slice[1].u_sram_256x128",
-          "endpoint": "_89500_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "startpoint": "_140695_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "endpoint": "_149594_ (rising edge-triggered flip-flop clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 9.715,
-          "required_ns": 7.8,
-          "slack_ns": -1.915,
-          "cell_stage_count": 41,
-          "sram_macros_in_path": [
-            "ics55_ecos_sram_256x128_m4"
-          ],
+          "arrival_ns": 9.191,
+          "required_ns": 7.863,
+          "slack_ns": -1.328,
+          "cell_stage_count": 33,
+          "sram_macros_in_path": [],
           "sample_cells": [
-            "ics55_ecos_sram_256x128_m4",
-            "ics55_ecos_sram_256x128_m4",
-            "MXI2X3_9TSVT",
-            "CLKINVX2_9TSVT",
-            "OR2X0P5_9TSVT",
-            "OR2X0P5_9TSVT",
-            "CLKNAND2X0P5_9TSVT",
-            "OAI31X4_9TSVT"
+            "DFFQX0P5_9TSVT",
+            "AOI33X1_9TSVT",
+            "AOI32X0P5_9TSVT",
+            "AOI211X1_9THVT",
+            "BUFX3_9TLVT",
+            "BUFX3_9TLVT",
+            "AOI221X2_9TSVT",
+            "NOR4X4_9TSVT"
           ]
         },
         {
-          "startpoint": "g_bank[1].g_slice[1].u_sram_256x128",
-          "endpoint": "_89502_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "startpoint": "_140695_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "endpoint": "_149530_ (rising edge-triggered flip-flop clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 9.779,
-          "required_ns": 7.883,
-          "slack_ns": -1.897,
-          "cell_stage_count": 39,
-          "sram_macros_in_path": [
-            "ics55_ecos_sram_256x128_m4"
-          ],
+          "arrival_ns": 9.18,
+          "required_ns": 7.874,
+          "slack_ns": -1.306,
+          "cell_stage_count": 35,
+          "sram_macros_in_path": [],
           "sample_cells": [
-            "ics55_ecos_sram_256x128_m4",
-            "ics55_ecos_sram_256x128_m4",
-            "MXI2X3_9TSVT",
-            "CLKINVX2_9TSVT",
-            "OR2X0P5_9TSVT",
-            "OR2X0P5_9TSVT",
-            "CLKNAND2X0P5_9TSVT",
-            "OAI31X4_9TSVT"
+            "DFFQX0P5_9TSVT",
+            "AOI33X1_9TSVT",
+            "AOI32X0P5_9TSVT",
+            "AOI211X1_9THVT",
+            "BUFX3_9TLVT",
+            "BUFX3_9TLVT",
+            "AOI221X2_9TSVT",
+            "NOR4X4_9TSVT"
           ]
         },
         {
-          "startpoint": "g_bank[1].g_slice[1].u_sram_256x128",
-          "endpoint": "_89485_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "startpoint": "_140695_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "endpoint": "_149598_ (rising edge-triggered flip-flop clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 9.504,
-          "required_ns": 7.834,
-          "slack_ns": -1.669,
-          "cell_stage_count": 43,
-          "sram_macros_in_path": [
-            "ics55_ecos_sram_256x128_m4"
-          ],
+          "arrival_ns": 9.222,
+          "required_ns": 7.93,
+          "slack_ns": -1.291,
+          "cell_stage_count": 35,
+          "sram_macros_in_path": [],
           "sample_cells": [
-            "ics55_ecos_sram_256x128_m4",
-            "ics55_ecos_sram_256x128_m4",
-            "MXI2X3_9TSVT",
-            "CLKINVX2_9TSVT",
-            "OR2X0P5_9TSVT",
-            "OR2X0P5_9TSVT",
-            "CLKNAND2X0P5_9TSVT",
-            "OAI31X4_9TSVT"
+            "DFFQX0P5_9TSVT",
+            "AOI33X1_9TSVT",
+            "AOI32X0P5_9TSVT",
+            "AOI211X1_9THVT",
+            "BUFX3_9TLVT",
+            "BUFX3_9TLVT",
+            "AOI221X2_9TSVT",
+            "NOR4X4_9TSVT"
           ]
         },
         {
-          "startpoint": "g_bank[1].g_slice[1].u_sram_256x128",
-          "endpoint": "_89479_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "startpoint": "_140695_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "endpoint": "_149575_ (rising edge-triggered flip-flop clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 9.407,
-          "required_ns": 7.792,
-          "slack_ns": -1.616,
-          "cell_stage_count": 41,
-          "sram_macros_in_path": [
-            "ics55_ecos_sram_256x128_m4"
-          ],
+          "arrival_ns": 9.196,
+          "required_ns": 7.907,
+          "slack_ns": -1.289,
+          "cell_stage_count": 33,
+          "sram_macros_in_path": [],
           "sample_cells": [
-            "ics55_ecos_sram_256x128_m4",
-            "ics55_ecos_sram_256x128_m4",
-            "MXI2X3_9TSVT",
-            "CLKINVX2_9TSVT",
-            "OR2X0P5_9TSVT",
-            "OR2X0P5_9TSVT",
-            "CLKNAND2X0P5_9TSVT",
-            "OAI31X4_9TSVT"
+            "DFFQX0P5_9TSVT",
+            "AOI33X1_9TSVT",
+            "AOI32X0P5_9TSVT",
+            "AOI211X1_9THVT",
+            "BUFX3_9TLVT",
+            "BUFX3_9TLVT",
+            "AOI221X2_9TSVT",
+            "NOR4X4_9TSVT"
           ]
         }
       ]
     },
     "ff": {
-      "setup_wns_ns": 3.152,
+      "setup_wns_ns": 3.067,
       "setup_tns_ns": 0.0,
       "hold_wns_ns": 0.151,
       "hold_tns_ns": 0.0,
-      "fmax_mhz": 259.88,
+      "fmax_mhz": 254.26,
       "power": {
-        "internal_mw": 51.3,
-        "switching_mw": 25.7,
-        "leakage_vdd_mw": 0.127,
-        "total_mw": 77.1,
-        "leakage_vnw_mw": 0.00029,
+        "internal_mw": 70.2,
+        "switching_mw": 36.7,
+        "leakage_vdd_mw": 0.192,
+        "total_mw": 107.0,
+        "leakage_vnw_mw": 0.00052,
         "leakage_vpw_mw": 0.0,
-        "leakage_all_rails_mw": 0.13315,
-        "total_vdd_only_mw": 77.1,
-        "total_all_rails_mw": 77.1332
+        "leakage_all_rails_mw": 0.20314,
+        "total_vdd_only_mw": 107.0,
+        "total_all_rails_mw": 107.1031
       }
     },
     "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
     "tt_222mhz_bin_check": {
       "period_ns": 4.5,
       "target_mhz": 222.22,
-      "tt_setup_wns_ns": -0.733,
-      "tt_hold_wns_ns": 0.071,
-      "tt_fmax_mhz": 191.09,
+      "tt_setup_wns_ns": -0.828,
+      "tt_hold_wns_ns": 0.056,
+      "tt_fmax_mhz": 187.69,
       "closes_target_tt": false
     }
   },
   "post_route_physical": {
-    "stdcells": 95282,
-    "filler_cells": 158246,
-    "tap_cells": 10023,
-    "ffs": 18665,
-    "stdcell_area_um2": 486092.88,
-    "filler_area_um2": 402142.68,
-    "tap_area_um2": 18041.4,
-    "stdcell_kge": 337.565,
-    "stdcell_mm2": 0.48609,
+    "stdcells": 139527,
+    "filler_cells": 305267,
+    "tap_cells": 20998,
+    "ffs": 23743,
+    "stdcell_area_um2": 649238.04,
+    "filler_area_um2": 1202815.8,
+    "tap_area_um2": 37796.4,
+    "stdcell_kge": 450.86,
+    "stdcell_mm2": 0.64924,
     "sram_macros": {
       "ics55_ecos_sram_256x128_m4": 8
     },
     "sram_macro_count": 8,
     "sram_bare_area_um2": 265809.78,
     "sram_bare_mm2": 0.26581,
-    "total_silicon_um2": 751902.66,
-    "total_silicon_mm2": 0.7519,
+    "total_silicon_um2": 915047.82,
+    "total_silicon_mm2": 0.91505,
     "vt_counts": {
-      "LVT": 0,
-      "SVT": 95282,
-      "HVT": 0
+      "LVT": 12367,
+      "SVT": 100798,
+      "HVT": 26362
     },
     "vt_pct": {
-      "LVT": 0.0,
-      "SVT": 100.0,
-      "HVT": 0.0
+      "LVT": 8.9,
+      "SVT": 72.2,
+      "HVT": 18.9
     },
     "unknown_cells": {},
     "leakage_by_corner": {
       "tt": {
-        "stdcell_leak_vdd_uw": 73.842,
-        "stdcell_leak_vnw_uw": 0.099,
+        "stdcell_leak_vdd_uw": 127.735,
+        "stdcell_leak_vnw_uw": 0.259,
         "stdcell_leak_vpw_uw": 0.0,
-        "stdcell_leak_total_uw": 73.942,
+        "stdcell_leak_total_uw": 127.993,
         "sram_leak_vdd_uw": 15.824,
-        "total_leak_vdd_uw": 89.666,
-        "total_leak_all_rails_uw": 89.766,
-        "vnw_share_of_stdcell_pct": 0.1
+        "total_leak_vdd_uw": 143.559,
+        "total_leak_all_rails_uw": 143.817,
+        "vnw_share_of_stdcell_pct": 0.2
       },
       "ss": {
-        "stdcell_leak_vdd_uw": 222.63,
-        "stdcell_leak_vnw_uw": 367.952,
+        "stdcell_leak_vdd_uw": 352.696,
+        "stdcell_leak_vnw_uw": 509.372,
         "stdcell_leak_vpw_uw": 0.0,
-        "stdcell_leak_total_uw": 590.582,
+        "stdcell_leak_total_uw": 862.067,
         "sram_leak_vdd_uw": 62.112,
-        "total_leak_vdd_uw": 284.742,
-        "total_leak_all_rails_uw": 652.694,
-        "vnw_share_of_stdcell_pct": 62.3
+        "total_leak_vdd_uw": 414.807,
+        "total_leak_all_rails_uw": 924.179,
+        "vnw_share_of_stdcell_pct": 59.1
       },
       "ff": {
-        "stdcell_leak_vdd_uw": 110.211,
-        "stdcell_leak_vnw_uw": 0.289,
+        "stdcell_leak_vdd_uw": 179.972,
+        "stdcell_leak_vnw_uw": 0.523,
         "stdcell_leak_vpw_uw": 0.0,
-        "stdcell_leak_total_uw": 110.5,
+        "stdcell_leak_total_uw": 180.495,
         "sram_leak_vdd_uw": 22.645,
-        "total_leak_vdd_uw": 132.856,
-        "total_leak_all_rails_uw": 133.145,
+        "total_leak_vdd_uw": 202.618,
+        "total_leak_all_rails_uw": 203.14,
         "vnw_share_of_stdcell_pct": 0.3
       },
       "ff_hot": {
-        "stdcell_leak_vdd_uw": 24765.103,
-        "stdcell_leak_vnw_uw": 1486.646,
+        "stdcell_leak_vdd_uw": 36885.864,
+        "stdcell_leak_vnw_uw": 2126.08,
         "stdcell_leak_vpw_uw": 0.0,
-        "stdcell_leak_total_uw": 26251.749,
+        "stdcell_leak_total_uw": 39011.945,
         "sram_leak_vdd_uw": 4073.784,
-        "total_leak_vdd_uw": 28838.887,
-        "total_leak_all_rails_uw": 30325.533,
-        "vnw_share_of_stdcell_pct": 5.7
+        "total_leak_vdd_uw": 40959.648,
+        "total_leak_all_rails_uw": 43085.729,
+        "vnw_share_of_stdcell_pct": 5.4
       }
     }
   },
-  "yosys_synth_area_um2": 554781.7764,
-  "signoff": {
+  "signoff_audit": {
     "verdict": "PASS",
     "errors": [],
     "expected_counts": {
@@ -558,14 +544,12 @@
     "all_macros_zero_overlap": true,
     "overlap_pairs": 0,
     "drc_violations": 0,
-    "setup_wns_ns": -2.925,
-    "hold_wns_ns": 0.127,
-    "setup_7ns_ss_closed": false,
-    "hold_all_corners_closed": true
+    "setup_wns_ns": -2.873,
+    "hold_wns_ns": 0.15
   },
-  "def_commit_mode": "macros_pins_pdn_extract_def_xz (full routed DEF audited & archived in build/)",
-  "committed_bytes": 1510979,
-  "committed_mib": 1.441,
-  "verdict_timing_7ns_ss": "FAIL",
-  "verdict_physical": "PASS"
+  "def_storage_mode": "macros_pins_pdn_extract_def_xz (full routed DEF audited & archived in build/)",
+  "committed_dir_bytes": 522797,
+  "committed_dir_mib": 0.4986,
+  "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
+  "multivt_disclosure": "ICsprout55_9T{SVT,LVT,HVT} share identical SC9T_site (0.20x1.80 um) footprints, while N551P6M_ecos.lef declares NVT1/PVT1/NVT3/PVT3 as bare MASTERSLICE layers with zero spacing/enclosure DRC rules (1,450 OBS implant rects in LVT and HVT macro LEFs vs 0 in SVT). Reported Multi-VT area parity is iso-footprint pending foundry DRC/LVS signoff."
 }

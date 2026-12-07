@@ -8,14 +8,14 @@
     "remove_macro_memory_map_fallback": {
       "caught": true,
       "forbidden_hits": [
-        "lane3_mem_q",
-        "lane2_mem_q",
-        "lane1_mem_q",
-        "lane0_mem_q",
-        "hdr_mem_q"
+        "g_behav_uoc_mem.lane3_mem_q",
+        "g_behav_uoc_mem.lane2_mem_q",
+        "g_behav_uoc_mem.lane1_mem_q",
+        "g_behav_uoc_mem.lane0_mem_q",
+        "g_behav_uoc_mem.hdr_mem_q"
       ],
       "errors": [
-        "Forbidden memory_map fallback: ['lane3_mem_q', 'lane2_mem_q', 'lane1_mem_q', 'lane0_mem_q', 'hdr_mem_q']",
+        "Forbidden memory_map fallback: ['g_behav_uoc_mem.lane3_mem_q', 'g_behav_uoc_mem.lane2_mem_q', 'g_behav_uoc_mem.lane1_mem_q', 'g_behav_uoc_mem.lane0_mem_q', 'g_behav_uoc_mem.hdr_mem_q']",
         "Forbidden post-map cells present: ['unmapped $dff']",
         "netlist macro count mismatch (ics55_ecos_sram_256x128_m4): got 0, expected 8",
         "yosys_stat macro count mismatch (ics55_ecos_sram_256x128_m4): got 0, expected 8",
@@ -27,7 +27,7 @@
       "caught": true,
       "errors": [
         "openroad_db macro count mismatch (ics55_ecos_sram_256x128_m4): got 7, expected 8",
-        "Instance set mismatch netlist vs OpenROAD DB: missing=[('g_bank[1].g_slice[3].u_sram_256x128', 'ics55_ecos_sram_256x128_m4')], extra=[]"
+        "Instance set mismatch netlist vs OpenROAD DB: missing=[('g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[3].u_sram_256x128', 'ics55_ecos_sram_256x128_m4')], extra=[]"
       ]
     },
     "macro_bbox_overlap": {

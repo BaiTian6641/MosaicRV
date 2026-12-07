@@ -1,0 +1,137 @@
+{
+  "w4_std_prod_aws_f2_vu47p": {
+    "vu47p_budget": {
+      "device": "XCVU47P (AWS EC2 F2 UltraScale+ xcup)",
+      "part": "xcvu47p-fsvh2892-2-e",
+      "lut6": 1303680,
+      "ff": 2607360,
+      "bram36": 2016,
+      "uram288": 960,
+      "dsp48e2": 9024,
+      "cl_shell_lut6_measured": 4773,
+      "cl_shell_ff_measured": 3744,
+      "cl_shell_bram36_measured": 0
+    },
+    "before_w24_0aa384cc": {
+      "core_lut6_total": 1688784,
+      "core_lut_logic": 1664632,
+      "core_lutram_luts": 24152,
+      "core_ff": 330555,
+      "core_bram36_equiv": 1468,
+      "core_uram288": 0,
+      "core_dsp48e2": 38,
+      "core_lut_pct_vu47p": 129.54,
+      "core_plus_cl_shell_lut6": 1693557,
+      "core_plus_cl_shell_lut_pct_vu47p": 129.91
+    },
+    "after_git_sha": "61519a83",
+    "after_w25_omni": {
+      "lut6_total": 1718694,
+      "lut_logic": 1708686,
+      "lutram_luts": 10008,
+      "srl_luts": 0,
+      "ff": 333664,
+      "latch": 0,
+      "carry8": 36151,
+      "dsp48e2": 39,
+      "ramb36e2": 874,
+      "ramb18e2": 1282,
+      "bram36_equiv": 1515,
+      "uram288": 0,
+      "u_cvm_fe_cumulative": {
+        "lut6_total": 62188,
+        "lut_logic": 52180,
+        "lutram_luts": 10008,
+        "srl_luts": 0,
+        "ff": 11904,
+        "latch": 0,
+        "carry8": 2130,
+        "dsp48e2": 0,
+        "ramb36e2": 73,
+        "ramb18e2": 36,
+        "bram36_equiv": 91,
+        "uram288": 0
+      },
+      "synth_time_s": 1027.81,
+      "core_lut_pct_vu47p": 131.83,
+      "core_plus_cl_shell_lut6": 1723467,
+      "core_plus_cl_shell_lut_pct_vu47p": 132.2,
+      "core_ff_pct_vu47p": 12.8,
+      "core_bram36_pct_vu47p": 75.15,
+      "core_uram288_pct_vu47p": 0.0
+    },
+    "deltas": {
+      "lut6_delta": 29910,
+      "lut6_pct_delta": 1.77,
+      "vu47p_lut_util_pct_points_delta": 2.29,
+      "lutram_luts_delta": -14144,
+      "ff_delta": 3109,
+      "ff_pct_delta": 0.94,
+      "bram36_equiv_delta": 47,
+      "uram288_delta": 0
+    }
+  },
+  "w4_std_prod_55nm_icsprout55": {
+    "synth_wall_s": 1867.65,
+    "zero_dlatch_div_mod": true,
+    "ckgtx2_9tsvt_icg_count": 1,
+    "before_w24_0aa384cc": {
+      "bound_hard_macros": 116,
+      "bound_sram_bare_mm2": 1.8406,
+      "total_stdcells": 8570369,
+      "total_ffs": 533030,
+      "stdcell_mm2": 20.2114,
+      "stdcell_kge": 14035.68,
+      "u_cvm_fe": {
+        "stdcells": 1184355,
+        "ffs": 197603,
+        "macros": 0,
+        "stdcell_mm2": 3.2716,
+        "stdcell_kge": 2271.97
+      },
+      "die_60pct_mm": "6.60 x 6.60",
+      "die_60pct_mm2": 43.56
+    },
+    "after_git_sha": "61519a83",
+    "after_w25_omni": {
+      "bound_hard_macros": 129,
+      "bound_macro_counts": {
+        "ics55_ecos_sram_64x128_m4": 16,
+        "ics55_ecos_sram_256x128_m4": 24,
+        "ics55_ecos_sram_256x64_m4_ww": 9,
+        "ics55_ecos_sram_128x64_m4_vt2": 64,
+        "ics55_ecos_sram_128x32_m4_ww": 16
+      },
+      "bound_sram_bare_mm2": 2.1939,
+      "total_stdcells": 8139863,
+      "total_ffs": 385986,
+      "stdcell_mm2": 18.8111,
+      "stdcell_kge": 13063.24,
+      "u_cvm_fe": {
+        "stdcells": 474973,
+        "ffs": 42770,
+        "macros": 13,
+        "macro_area_um2": 353269.85,
+        "stdcell_area_um2": 1202576.4,
+        "stdcell_mm2": 1.2026,
+        "stdcell_kge": 835.12
+      },
+      "die_60pct_resized_mm": "6.40 x 6.40",
+      "die_60pct_resized_mm2": 40.96,
+      "stdcell_util_on_43p56mm2_die_pct": 55.44,
+      "u_cvm_fe_total_bare_pct_of_43p56mm2_die": 3.572
+    },
+    "deltas": {
+      "bound_hard_macros_delta": 13,
+      "total_stdcells_delta": -430506,
+      "total_stdcells_pct": -5.02,
+      "total_ffs_delta": -147044,
+      "total_ffs_pct": -27.59,
+      "stdcell_mm2_delta": -1.4003,
+      "stdcell_kge_delta": -972.44,
+      "stdcell_area_pct": -6.93,
+      "die_60pct_mm2_delta": -2.6,
+      "die_60pct_mm2_pct": -5.97
+    }
+  }
+}

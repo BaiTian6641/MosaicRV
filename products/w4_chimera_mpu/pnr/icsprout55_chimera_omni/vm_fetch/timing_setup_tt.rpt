@@ -1,5 +1,5 @@
-Startpoint: mode_key_i[3] (input port clocked by core_clk)
-Endpoint: win_bytes_o[82] (output port clocked by core_clk)
+Startpoint: pkt_len_i[4] (input port clocked by core_clk)
+Endpoint: win_fault_vaddr_o[60] (output port clocked by core_clk)
 Path Group: core_clk
 Path Type: max
 
@@ -8,31 +8,51 @@ Fanout      Cap     Slew    Delay     Time   Description
                             0.000    0.000   clock core_clk (rise edge)
                             0.000    0.000   clock network delay (propagated)
                             0.875    0.875 ^ input external delay
-     3    0.017    0.029    0.019    0.894 ^ mode_key_i[3] (in)
-                   0.029    0.000    0.894 ^ _05265_/D (NOR4X6_9TSVT)
-     1    0.011    0.032    0.037    0.931 v _05265_/Y (NOR4X6_9TSVT)
-                   0.032    0.000    0.931 v _05266_/B (NAND2X8_9TSVT)
-     9    0.110    0.087    0.075    1.006 ^ _05266_/Y (NAND2X8_9TSVT)
-                   0.088    0.008    1.014 ^ place2586/A (BUFX5_9TSVT)
-    16    0.071    0.086    0.104    1.118 ^ place2586/Y (BUFX5_9TSVT)
-                   0.086    0.003    1.121 ^ place2585/A (BUFX3_9TSVT)
-     5    0.039    0.081    0.107    1.228 ^ place2585/Y (BUFX3_9TSVT)
-                   0.081    0.001    1.229 ^ place2584/A (BUFX3_9TSVT)
-    11    0.059    0.120    0.130    1.359 ^ place2584/Y (BUFX3_9TSVT)
-                   0.120    0.003    1.363 ^ place2576/A (BUFX3_9TSVT)
-    13    0.048    0.097    0.125    1.488 ^ place2576/Y (BUFX3_9TSVT)
-                   0.097    0.003    1.491 ^ place2575/A (BUFX2_9TSVT)
-    16    0.034    0.103    0.118    1.608 ^ place2575/Y (BUFX2_9TSVT)
-                   0.103    0.001    1.610 ^ place2574/A (BUFX2_9TSVT)
-    16    0.030    0.092    0.112    1.721 ^ place2574/Y (BUFX2_9TSVT)
-                   0.092    0.002    1.723 ^ place2573/A (BUFX0P5_9TSVT)
-    15    0.020    0.216    0.193    1.916 ^ place2573/Y (BUFX0P5_9TSVT)
-                   0.216    0.000    1.916 ^ _05558_/B (CLKAND2X1_9TSVT)
-     1    0.002    0.030    0.100    2.016 ^ _05558_/Y (CLKAND2X1_9TSVT)
-                   0.030    0.000    2.016 ^ place1143/A (BUFX1_9TSVT)
-     1    0.030    0.184    0.159    2.175 ^ place1143/Y (BUFX1_9TSVT)
-                   0.184    0.001    2.176 ^ win_bytes_o[82] (out)
-                                     2.176   data arrival time
+     5    0.022    0.036    0.024    0.899 ^ pkt_len_i[4] (in)
+                   0.036    0.000    0.899 ^ _06877_/AN (NAND2BX1_9TSVT)
+     5    0.007    0.054    0.067    0.966 ^ _06877_/Y (NAND2BX1_9TSVT)
+                   0.054    0.000    0.966 ^ _06879_/A (CLKNAND2X0P5_9TSVT)
+     3    0.007    0.103    0.100    1.067 v _06879_/Y (CLKNAND2X0P5_9TSVT)
+                   0.103    0.000    1.067 v _06896_/C (NOR3X0P5_9TSVT)
+     1    0.002    0.084    0.099    1.166 ^ _06896_/Y (NOR3X0P5_9TSVT)
+                   0.084    0.000    1.166 ^ place3239/A (BUFX0P5_9TSVT)
+     3    0.005    0.059    0.084    1.250 ^ place3239/Y (BUFX0P5_9TSVT)
+                   0.059    0.000    1.250 ^ _06946_/B (NAND3X0P5_9TSVT)
+     3    0.007    0.138    0.128    1.377 v _06946_/Y (NAND3X0P5_9TSVT)
+                   0.138    0.000    1.377 v _06957_/A0 (AOI21X0P5_9TSVT)
+     5    0.007    0.160    0.164    1.541 ^ _06957_/Y (AOI21X0P5_9TSVT)
+                   0.160    0.000    1.541 ^ _06976_/B (OR3X0P5_9TSVT)
+     3    0.004    0.053    0.094    1.636 ^ _06976_/Y (OR3X0P5_9TSVT)
+                   0.053    0.000    1.636 ^ _06977_/B (AND2X0P5_9TSVT)
+     2    0.003    0.038    0.071    1.707 ^ _06977_/Y (AND2X0P5_9TSVT)
+                   0.038    0.000    1.707 ^ _06989_/C (AND4X0P5_9TSVT)
+     6    0.012    0.136    0.174    1.881 ^ _06989_/Y (AND4X0P5_9TSVT)
+                   0.136    0.000    1.881 ^ _07055_/A (CLKNAND2X0P5_9TSVT)
+     3    0.006    0.104    0.117    1.998 v _07055_/Y (CLKNAND2X0P5_9TSVT)
+                   0.104    0.000    1.999 v _07056_/B0 (AOI22X1_9TSVT)
+     4    0.005    0.093    0.114    2.113 ^ _07056_/Y (AOI22X1_9TSVT)
+                   0.093    0.000    2.113 ^ _07057_/C0 (OAI211X1_9TSVT)
+     7    0.013    0.150    0.148    2.261 v _07057_/Y (OAI211X1_9TSVT)
+                   0.150    0.000    2.261 v _07060_/A0 (AOI21X1_9TSVT)
+     1    0.002    0.066    0.077    2.338 ^ _07060_/Y (AOI21X1_9TSVT)
+                   0.066    0.000    2.338 ^ place2479/A (BUFX1_9TSVT)
+     5    0.015    0.094    0.109    2.447 ^ place2479/Y (BUFX1_9TSVT)
+                   0.094    0.000    2.447 ^ _07064_/A (OR2X0P5_9TSVT)
+     4    0.016    0.163    0.156    2.603 ^ _07064_/Y (OR2X0P5_9TSVT)
+                   0.163    0.000    2.603 ^ _07065_/B1 (OAI22X0P5_9TSVT)
+     1    0.001    0.068    0.083    2.686 v _07065_/Y (OAI22X0P5_9TSVT)
+                   0.068    0.000    2.686 v _07100_/A1 (AO221X2_9TSVT)
+    12    0.054    0.114    0.201    2.888 v _07100_/Y (AO221X2_9TSVT)
+                   0.115    0.005    2.893 v place2304/A (BUFX3_9TSVT)
+    14    0.050    0.066    0.125    3.018 v place2304/Y (BUFX3_9TSVT)
+                   0.066    0.001    3.018 v place2303/A (BUFX3_9TSVT)
+    12    0.036    0.050    0.096    3.114 v place2303/Y (BUFX3_9TSVT)
+                   0.050    0.001    3.115 v _07105_/B1 (OAI22BBX2_9TSVT)
+     1    0.004    0.060    0.060    3.175 ^ _07105_/Y (OAI22BBX2_9TSVT)
+                   0.060    0.000    3.175 ^ place786/A (BUFX2_9TSVT)
+     1    0.025    0.077    0.093    3.268 ^ place786/Y (BUFX2_9TSVT)
+                   0.077    0.001    3.268 ^ win_fault_vaddr_o[60] (out)
+                                     3.268   data arrival time
 
                             7.000    7.000   clock core_clk (rise edge)
                             0.000    7.000   clock network delay (propagated)
@@ -42,68 +62,13 @@ Fanout      Cap     Slew    Delay     Time   Description
                                      5.975   data required time
 ---------------------------------------------------------------------------------
                                      5.975   data required time
-                                    -2.176   data arrival time
+                                    -3.268   data arrival time
 ---------------------------------------------------------------------------------
-                                     3.799   slack (MET)
+                                     2.707   slack (MET)
 
 
-Startpoint: _11332_ (rising edge-triggered flip-flop clocked by core_clk)
-Endpoint: l1i_req_valid_o (output port clocked by core_clk)
-Path Group: core_clk
-Path Type: max
-
-Fanout      Cap     Slew    Delay     Time   Description
----------------------------------------------------------------------------------
-                            0.000    0.000   clock core_clk (rise edge)
-                            0.288    0.288   clock network delay (propagated)
-                   0.022    0.000    0.288 ^ _11332_/CK (DFFQX0P5_9TSVT)
-     1    0.002    0.027    0.107    0.395 ^ _11332_/Q (DFFQX0P5_9TSVT)
-                   0.027    0.000    0.395 ^ place2817/A (BUFX0P5_9TSVT)
-    10    0.020    0.211    0.174    0.569 ^ place2817/Y (BUFX0P5_9TSVT)
-                   0.211    0.000    0.569 ^ _09346_/A (NAND4X1_9TSVT)
-     1    0.002    0.087    0.086    0.655 v _09346_/Y (NAND4X1_9TSVT)
-                   0.087    0.000    0.655 v place2517/A (BUFX0P5_9TSVT)
-     7    0.012    0.085    0.114    0.770 v place2517/Y (BUFX0P5_9TSVT)
-                   0.085    0.000    0.770 v _09366_/C0 (AO211X0P5_9TSVT)
-     3    0.005    0.049    0.145    0.915 v _09366_/Y (AO211X0P5_9TSVT)
-                   0.049    0.000    0.915 v _09396_/B1 (AOI22X0P5_9TSVT)
-     3    0.005    0.130    0.124    1.039 ^ _09396_/Y (AOI22X0P5_9TSVT)
-                   0.130    0.000    1.039 ^ _09397_/B0 (OAI21X0P5_9TSVT)
-     1    0.003    0.065    0.088    1.127 v _09397_/Y (OAI21X0P5_9TSVT)
-                   0.065    0.000    1.127 v _09398_/C (MAOI222X1_9TSVT)
-     3    0.011    0.171    0.157    1.284 ^ _09398_/Y (MAOI222X1_9TSVT)
-                   0.171    0.000    1.285 ^ _09439_/B (XOR2X0P5_9TSVT)
-     2    0.003    0.038    0.126    1.411 v _09439_/Y (XOR2X0P5_9TSVT)
-                   0.038    0.000    1.411 v _09440_/C (NOR3X1_9TSVT)
-     4    0.007    0.142    0.128    1.539 ^ _09440_/Y (NOR3X1_9TSVT)
-                   0.142    0.000    1.539 ^ _09444_/B (OR3X0P5_9TSVT)
-     3    0.007    0.073    0.107    1.646 ^ _09444_/Y (OR3X0P5_9TSVT)
-                   0.073    0.000    1.646 ^ _09487_/A0 (OAI222X1_9TSVT)
-     1    0.004    0.068    0.079    1.725 v _09487_/Y (OAI222X1_9TSVT)
-                   0.068    0.000    1.725 v place1818/A (BUFX0P5_9TSVT)
-     4    0.015    0.109    0.127    1.852 v place1818/Y (BUFX0P5_9TSVT)
-                   0.109    0.000    1.852 v _11086_/B (NOR2X2_9TSVT)
-     1    0.027    0.165    0.168    2.020 ^ _11086_/Y (NOR2X2_9TSVT)
-                   0.165    0.002    2.022 ^ _11087_/B1 (OAI22BBX2_9TSVT)
-     1    0.033    0.129    0.151    2.173 v _11087_/Y (OAI22BBX2_9TSVT)
-                   0.129    0.002    2.175 v l1i_req_valid_o (out)
-                                     2.175   data arrival time
-
-                            7.000    7.000   clock core_clk (rise edge)
-                            0.000    7.000   clock network delay (propagated)
-                           -0.150    6.850   clock uncertainty
-                            0.000    6.850   clock reconvergence pessimism
-                           -0.875    5.975   output external delay
-                                     5.975   data required time
----------------------------------------------------------------------------------
-                                     5.975   data required time
-                                    -2.175   data arrival time
----------------------------------------------------------------------------------
-                                     3.800   slack (MET)
-
-
-Startpoint: mode_key_i[3] (input port clocked by core_clk)
-Endpoint: win_bytes_o[90] (output port clocked by core_clk)
+Startpoint: pkt_len_i[4] (input port clocked by core_clk)
+Endpoint: win_fault_vaddr_o[58] (output port clocked by core_clk)
 Path Group: core_clk
 Path Type: max
 
@@ -112,31 +77,51 @@ Fanout      Cap     Slew    Delay     Time   Description
                             0.000    0.000   clock core_clk (rise edge)
                             0.000    0.000   clock network delay (propagated)
                             0.875    0.875 ^ input external delay
-     3    0.017    0.029    0.019    0.894 ^ mode_key_i[3] (in)
-                   0.029    0.000    0.894 ^ _05265_/D (NOR4X6_9TSVT)
-     1    0.011    0.032    0.037    0.931 v _05265_/Y (NOR4X6_9TSVT)
-                   0.032    0.000    0.931 v _05266_/B (NAND2X8_9TSVT)
-     9    0.110    0.087    0.075    1.006 ^ _05266_/Y (NAND2X8_9TSVT)
-                   0.088    0.008    1.014 ^ place2586/A (BUFX5_9TSVT)
-    16    0.071    0.086    0.104    1.118 ^ place2586/Y (BUFX5_9TSVT)
-                   0.086    0.003    1.121 ^ place2585/A (BUFX3_9TSVT)
-     5    0.039    0.081    0.107    1.228 ^ place2585/Y (BUFX3_9TSVT)
-                   0.081    0.001    1.229 ^ place2584/A (BUFX3_9TSVT)
-    11    0.059    0.120    0.130    1.359 ^ place2584/Y (BUFX3_9TSVT)
-                   0.120    0.003    1.363 ^ place2576/A (BUFX3_9TSVT)
-    13    0.048    0.097    0.125    1.488 ^ place2576/Y (BUFX3_9TSVT)
-                   0.097    0.003    1.491 ^ place2575/A (BUFX2_9TSVT)
-    16    0.034    0.103    0.118    1.608 ^ place2575/Y (BUFX2_9TSVT)
-                   0.103    0.001    1.610 ^ place2574/A (BUFX2_9TSVT)
-    16    0.030    0.092    0.112    1.721 ^ place2574/Y (BUFX2_9TSVT)
-                   0.092    0.002    1.723 ^ place2573/A (BUFX0P5_9TSVT)
-    15    0.020    0.216    0.193    1.916 ^ place2573/Y (BUFX0P5_9TSVT)
-                   0.216    0.000    1.916 ^ _05550_/B (CLKAND2X1_9TSVT)
-     1    0.001    0.025    0.094    2.010 ^ _05550_/Y (CLKAND2X1_9TSVT)
-                   0.025    0.000    2.010 ^ place1145/A (BUFX1_9TSVT)
-     1    0.031    0.191    0.162    2.172 ^ place1145/Y (BUFX1_9TSVT)
-                   0.191    0.002    2.174 ^ win_bytes_o[90] (out)
-                                     2.174   data arrival time
+     5    0.022    0.036    0.024    0.899 ^ pkt_len_i[4] (in)
+                   0.036    0.000    0.899 ^ _06877_/AN (NAND2BX1_9TSVT)
+     5    0.007    0.054    0.067    0.966 ^ _06877_/Y (NAND2BX1_9TSVT)
+                   0.054    0.000    0.966 ^ _06879_/A (CLKNAND2X0P5_9TSVT)
+     3    0.007    0.103    0.100    1.067 v _06879_/Y (CLKNAND2X0P5_9TSVT)
+                   0.103    0.000    1.067 v _06896_/C (NOR3X0P5_9TSVT)
+     1    0.002    0.084    0.099    1.166 ^ _06896_/Y (NOR3X0P5_9TSVT)
+                   0.084    0.000    1.166 ^ place3239/A (BUFX0P5_9TSVT)
+     3    0.005    0.059    0.084    1.250 ^ place3239/Y (BUFX0P5_9TSVT)
+                   0.059    0.000    1.250 ^ _06946_/B (NAND3X0P5_9TSVT)
+     3    0.007    0.138    0.128    1.377 v _06946_/Y (NAND3X0P5_9TSVT)
+                   0.138    0.000    1.377 v _06957_/A0 (AOI21X0P5_9TSVT)
+     5    0.007    0.160    0.164    1.541 ^ _06957_/Y (AOI21X0P5_9TSVT)
+                   0.160    0.000    1.541 ^ _06976_/B (OR3X0P5_9TSVT)
+     3    0.004    0.053    0.094    1.636 ^ _06976_/Y (OR3X0P5_9TSVT)
+                   0.053    0.000    1.636 ^ _06977_/B (AND2X0P5_9TSVT)
+     2    0.003    0.038    0.071    1.707 ^ _06977_/Y (AND2X0P5_9TSVT)
+                   0.038    0.000    1.707 ^ _06989_/C (AND4X0P5_9TSVT)
+     6    0.012    0.136    0.174    1.881 ^ _06989_/Y (AND4X0P5_9TSVT)
+                   0.136    0.000    1.881 ^ _07055_/A (CLKNAND2X0P5_9TSVT)
+     3    0.006    0.104    0.117    1.998 v _07055_/Y (CLKNAND2X0P5_9TSVT)
+                   0.104    0.000    1.999 v _07056_/B0 (AOI22X1_9TSVT)
+     4    0.005    0.093    0.114    2.113 ^ _07056_/Y (AOI22X1_9TSVT)
+                   0.093    0.000    2.113 ^ _07057_/C0 (OAI211X1_9TSVT)
+     7    0.013    0.150    0.148    2.261 v _07057_/Y (OAI211X1_9TSVT)
+                   0.150    0.000    2.261 v _07060_/A0 (AOI21X1_9TSVT)
+     1    0.002    0.066    0.077    2.338 ^ _07060_/Y (AOI21X1_9TSVT)
+                   0.066    0.000    2.338 ^ place2479/A (BUFX1_9TSVT)
+     5    0.015    0.094    0.109    2.447 ^ place2479/Y (BUFX1_9TSVT)
+                   0.094    0.000    2.447 ^ _07064_/A (OR2X0P5_9TSVT)
+     4    0.016    0.163    0.156    2.603 ^ _07064_/Y (OR2X0P5_9TSVT)
+                   0.163    0.000    2.603 ^ _07065_/B1 (OAI22X0P5_9TSVT)
+     1    0.001    0.068    0.083    2.686 v _07065_/Y (OAI22X0P5_9TSVT)
+                   0.068    0.000    2.686 v _07100_/A1 (AO221X2_9TSVT)
+    12    0.054    0.114    0.201    2.888 v _07100_/Y (AO221X2_9TSVT)
+                   0.115    0.005    2.893 v place2304/A (BUFX3_9TSVT)
+    14    0.050    0.066    0.125    3.018 v place2304/Y (BUFX3_9TSVT)
+                   0.066    0.001    3.018 v place2303/A (BUFX3_9TSVT)
+    12    0.036    0.050    0.096    3.114 v place2303/Y (BUFX3_9TSVT)
+                   0.050    0.001    3.115 v _07109_/B1 (OAI22BBX2_9TSVT)
+     1    0.003    0.062    0.059    3.174 ^ _07109_/Y (OAI22BBX2_9TSVT)
+                   0.062    0.000    3.174 ^ place784/A (BUFX2_9TSVT)
+     1    0.024    0.073    0.091    3.264 ^ place784/Y (BUFX2_9TSVT)
+                   0.073    0.000    3.265 ^ win_fault_vaddr_o[58] (out)
+                                     3.265   data arrival time
 
                             7.000    7.000   clock core_clk (rise edge)
                             0.000    7.000   clock network delay (propagated)
@@ -146,13 +131,13 @@ Fanout      Cap     Slew    Delay     Time   Description
                                      5.975   data required time
 ---------------------------------------------------------------------------------
                                      5.975   data required time
-                                    -2.174   data arrival time
+                                    -3.265   data arrival time
 ---------------------------------------------------------------------------------
-                                     3.801   slack (MET)
+                                     2.710   slack (MET)
 
 
-Startpoint: mode_key_i[3] (input port clocked by core_clk)
-Endpoint: win_bytes_o[74] (output port clocked by core_clk)
+Startpoint: pkt_len_i[4] (input port clocked by core_clk)
+Endpoint: win_fault_vaddr_o[51] (output port clocked by core_clk)
 Path Group: core_clk
 Path Type: max
 
@@ -161,31 +146,51 @@ Fanout      Cap     Slew    Delay     Time   Description
                             0.000    0.000   clock core_clk (rise edge)
                             0.000    0.000   clock network delay (propagated)
                             0.875    0.875 ^ input external delay
-     3    0.017    0.029    0.019    0.894 ^ mode_key_i[3] (in)
-                   0.029    0.000    0.894 ^ _05265_/D (NOR4X6_9TSVT)
-     1    0.011    0.032    0.037    0.931 v _05265_/Y (NOR4X6_9TSVT)
-                   0.032    0.000    0.931 v _05266_/B (NAND2X8_9TSVT)
-     9    0.110    0.087    0.075    1.006 ^ _05266_/Y (NAND2X8_9TSVT)
-                   0.088    0.008    1.014 ^ place2586/A (BUFX5_9TSVT)
-    16    0.071    0.086    0.104    1.118 ^ place2586/Y (BUFX5_9TSVT)
-                   0.086    0.003    1.121 ^ place2585/A (BUFX3_9TSVT)
-     5    0.039    0.081    0.107    1.228 ^ place2585/Y (BUFX3_9TSVT)
-                   0.081    0.001    1.229 ^ place2584/A (BUFX3_9TSVT)
-    11    0.059    0.120    0.130    1.359 ^ place2584/Y (BUFX3_9TSVT)
-                   0.120    0.003    1.363 ^ place2576/A (BUFX3_9TSVT)
-    13    0.048    0.097    0.125    1.488 ^ place2576/Y (BUFX3_9TSVT)
-                   0.097    0.003    1.491 ^ place2575/A (BUFX2_9TSVT)
-    16    0.034    0.103    0.118    1.608 ^ place2575/Y (BUFX2_9TSVT)
-                   0.103    0.001    1.610 ^ place2574/A (BUFX2_9TSVT)
-    16    0.030    0.092    0.112    1.721 ^ place2574/Y (BUFX2_9TSVT)
-                   0.092    0.002    1.723 ^ place2573/A (BUFX0P5_9TSVT)
-    15    0.020    0.216    0.193    1.916 ^ place2573/Y (BUFX0P5_9TSVT)
-                   0.216    0.000    1.916 ^ _05566_/B (CLKAND2X1_9TSVT)
-     1    0.002    0.027    0.095    2.011 ^ _05566_/Y (CLKAND2X1_9TSVT)
-                   0.027    0.000    2.011 ^ place1141/A (BUFX1_9TSVT)
-     1    0.030    0.183    0.157    2.168 ^ place1141/Y (BUFX1_9TSVT)
-                   0.183    0.001    2.170 ^ win_bytes_o[74] (out)
-                                     2.170   data arrival time
+     5    0.022    0.036    0.024    0.899 ^ pkt_len_i[4] (in)
+                   0.036    0.000    0.899 ^ _06877_/AN (NAND2BX1_9TSVT)
+     5    0.007    0.054    0.067    0.966 ^ _06877_/Y (NAND2BX1_9TSVT)
+                   0.054    0.000    0.966 ^ _06879_/A (CLKNAND2X0P5_9TSVT)
+     3    0.007    0.103    0.100    1.067 v _06879_/Y (CLKNAND2X0P5_9TSVT)
+                   0.103    0.000    1.067 v _06896_/C (NOR3X0P5_9TSVT)
+     1    0.002    0.084    0.099    1.166 ^ _06896_/Y (NOR3X0P5_9TSVT)
+                   0.084    0.000    1.166 ^ place3239/A (BUFX0P5_9TSVT)
+     3    0.005    0.059    0.084    1.250 ^ place3239/Y (BUFX0P5_9TSVT)
+                   0.059    0.000    1.250 ^ _06946_/B (NAND3X0P5_9TSVT)
+     3    0.007    0.138    0.128    1.377 v _06946_/Y (NAND3X0P5_9TSVT)
+                   0.138    0.000    1.377 v _06957_/A0 (AOI21X0P5_9TSVT)
+     5    0.007    0.160    0.164    1.541 ^ _06957_/Y (AOI21X0P5_9TSVT)
+                   0.160    0.000    1.541 ^ _06976_/B (OR3X0P5_9TSVT)
+     3    0.004    0.053    0.094    1.636 ^ _06976_/Y (OR3X0P5_9TSVT)
+                   0.053    0.000    1.636 ^ _06977_/B (AND2X0P5_9TSVT)
+     2    0.003    0.038    0.071    1.707 ^ _06977_/Y (AND2X0P5_9TSVT)
+                   0.038    0.000    1.707 ^ _06989_/C (AND4X0P5_9TSVT)
+     6    0.012    0.136    0.174    1.881 ^ _06989_/Y (AND4X0P5_9TSVT)
+                   0.136    0.000    1.881 ^ _07055_/A (CLKNAND2X0P5_9TSVT)
+     3    0.006    0.104    0.117    1.998 v _07055_/Y (CLKNAND2X0P5_9TSVT)
+                   0.104    0.000    1.999 v _07056_/B0 (AOI22X1_9TSVT)
+     4    0.005    0.093    0.114    2.113 ^ _07056_/Y (AOI22X1_9TSVT)
+                   0.093    0.000    2.113 ^ _07057_/C0 (OAI211X1_9TSVT)
+     7    0.013    0.150    0.148    2.261 v _07057_/Y (OAI211X1_9TSVT)
+                   0.150    0.000    2.261 v _07060_/A0 (AOI21X1_9TSVT)
+     1    0.002    0.066    0.077    2.338 ^ _07060_/Y (AOI21X1_9TSVT)
+                   0.066    0.000    2.338 ^ place2479/A (BUFX1_9TSVT)
+     5    0.015    0.094    0.109    2.447 ^ place2479/Y (BUFX1_9TSVT)
+                   0.094    0.000    2.447 ^ _07064_/A (OR2X0P5_9TSVT)
+     4    0.016    0.163    0.156    2.603 ^ _07064_/Y (OR2X0P5_9TSVT)
+                   0.163    0.000    2.603 ^ _07065_/B1 (OAI22X0P5_9TSVT)
+     1    0.001    0.068    0.083    2.686 v _07065_/Y (OAI22X0P5_9TSVT)
+                   0.068    0.000    2.686 v _07100_/A1 (AO221X2_9TSVT)
+    12    0.054    0.114    0.201    2.888 v _07100_/Y (AO221X2_9TSVT)
+                   0.115    0.005    2.893 v place2304/A (BUFX3_9TSVT)
+    14    0.050    0.066    0.125    3.018 v place2304/Y (BUFX3_9TSVT)
+                   0.066    0.001    3.018 v place2303/A (BUFX3_9TSVT)
+    12    0.036    0.050    0.096    3.114 v place2303/Y (BUFX3_9TSVT)
+                   0.050    0.001    3.115 v _07123_/B1 (OAI22BBX2_9TSVT)
+     1    0.003    0.058    0.057    3.172 ^ _07123_/Y (OAI22BBX2_9TSVT)
+                   0.058    0.000    3.172 ^ place777/A (BUFX2_9TSVT)
+     1    0.023    0.073    0.089    3.262 ^ place777/Y (BUFX2_9TSVT)
+                   0.073    0.000    3.262 ^ win_fault_vaddr_o[51] (out)
+                                     3.262   data arrival time
 
                             7.000    7.000   clock core_clk (rise edge)
                             0.000    7.000   clock network delay (propagated)
@@ -195,13 +200,13 @@ Fanout      Cap     Slew    Delay     Time   Description
                                      5.975   data required time
 ---------------------------------------------------------------------------------
                                      5.975   data required time
-                                    -2.170   data arrival time
+                                    -3.262   data arrival time
 ---------------------------------------------------------------------------------
-                                     3.805   slack (MET)
+                                     2.713   slack (MET)
 
 
-Startpoint: consume_len_i[1] (input port clocked by core_clk)
-Endpoint: _11415_ (rising edge-triggered flip-flop clocked by core_clk)
+Startpoint: pkt_len_i[4] (input port clocked by core_clk)
+Endpoint: win_fault_vaddr_o[52] (output port clocked by core_clk)
 Path Group: core_clk
 Path Type: max
 
@@ -209,396 +214,506 @@ Fanout      Cap     Slew    Delay     Time   Description
 ---------------------------------------------------------------------------------
                             0.000    0.000   clock core_clk (rise edge)
                             0.000    0.000   clock network delay (propagated)
-                            0.875    0.875 v input external delay
-     2    0.034    0.035    0.027    0.902 v consume_len_i[1] (in)
-                   0.035    0.000    0.902 v fanout636/A (BUFX1_9TSVT)
-     8    0.021    0.085    0.103    1.005 v fanout636/Y (BUFX1_9TSVT)
-                   0.085    0.000    1.005 v fanout635/A (BUFX2_9TSVT)
-    16    0.044    0.084    0.119    1.123 v fanout635/Y (BUFX2_9TSVT)
-                   0.084    0.001    1.124 v fanout634/A (BUFX1_9TSVT)
-     8    0.019    0.078    0.114    1.238 v fanout634/Y (BUFX1_9TSVT)
-                   0.078    0.000    1.238 v _05989_/D (NOR4X2_9TSVT)
-     3    0.006    0.103    0.125    1.364 ^ _05989_/Y (NOR4X2_9TSVT)
-                   0.103    0.000    1.364 ^ _05991_/B (CLKAND2X2_9TSVT)
-     6    0.051    0.153    0.169    1.533 ^ _05991_/Y (CLKAND2X2_9TSVT)
-                   0.153    0.000    1.533 ^ _05992_/A1 (OAI21X1_9TSVT)
-     3    0.008    0.089    0.101    1.634 v _05992_/Y (OAI21X1_9TSVT)
-                   0.089    0.000    1.634 v _05996_/B0 (AOI211X4_9TSVT)
-    15    0.040    0.062    0.189    1.824 ^ _05996_/Y (AOI211X4_9TSVT)
-                   0.062    0.002    1.825 ^ place2182/A (BUFX1_9TSVT)
-     9    0.027    0.166    0.157    1.982 ^ place2182/Y (BUFX1_9TSVT)
-                   0.166    0.000    1.982 ^ _08912_/A (NAND4X0P5_9TSVT)
-     1    0.004    0.137    0.145    2.128 v _08912_/Y (NAND4X0P5_9TSVT)
-                   0.137    0.000    2.128 v place2039/A (BUFX0P5_9TSVT)
-     3    0.004    0.039    0.090    2.218 v place2039/Y (BUFX0P5_9TSVT)
-                   0.039    0.000    2.218 v _10064_/B1 (AOI22X0P5_9TSVT)
-     1    0.005    0.139    0.128    2.346 ^ _10064_/Y (AOI22X0P5_9TSVT)
-                   0.139    0.000    2.346 ^ _10065_/D (NAND4BX0P5_9TSVT)
-     1    0.003    0.105    0.121    2.467 v _10065_/Y (NAND4BX0P5_9TSVT)
-                   0.105    0.000    2.467 v _10079_/C (NOR4X2_9TSVT)
-     1    0.007    0.117    0.139    2.606 ^ _10079_/Y (NOR4X2_9TSVT)
-                   0.117    0.000    2.606 ^ _10080_/D (NAND4X6_9TSVT)
-     4    0.022    0.022    0.133    2.739 v _10080_/Y (NAND4X6_9TSVT)
-                   0.022    0.001    2.740 v _10152_/A (NOR2X4_9TSVT)
-     7    0.017    0.064    0.056    2.796 ^ _10152_/Y (NOR2X4_9TSVT)
-                   0.064    0.000    2.796 ^ _10155_/AN (NOR2BX4_9TSVT)
-    13    0.029    0.096    0.102    2.898 ^ _10155_/Y (NOR2BX4_9TSVT)
-                   0.096    0.001    2.899 ^ place1737/A (BUFX2_9TSVT)
-    15    0.038    0.115    0.125    3.024 ^ place1737/Y (BUFX2_9TSVT)
-                   0.115    0.002    3.026 ^ place1736/A (BUFX1_9TSVT)
-     9    0.019    0.117    0.135    3.161 ^ place1736/Y (BUFX1_9TSVT)
-                   0.117    0.000    3.161 ^ _10171_/B0 (AOI22X0P5_9TSVT)
-     1    0.002    0.064    0.072    3.232 v _10171_/Y (AOI22X0P5_9TSVT)
-                   0.064    0.000    3.233 v _10172_/B0 (OAI21BBX0P5_9TSVT)
-     1    0.002    0.035    0.043    3.276 ^ _10172_/Y (OAI21BBX0P5_9TSVT)
-                   0.035    0.000    3.276 ^ _11415_/D (DFFQX0P5_9TSVT)
-                                     3.276   data arrival time
+                            0.875    0.875 ^ input external delay
+     5    0.022    0.036    0.024    0.899 ^ pkt_len_i[4] (in)
+                   0.036    0.000    0.899 ^ _06877_/AN (NAND2BX1_9TSVT)
+     5    0.007    0.054    0.067    0.966 ^ _06877_/Y (NAND2BX1_9TSVT)
+                   0.054    0.000    0.966 ^ _06879_/A (CLKNAND2X0P5_9TSVT)
+     3    0.007    0.103    0.100    1.067 v _06879_/Y (CLKNAND2X0P5_9TSVT)
+                   0.103    0.000    1.067 v _06896_/C (NOR3X0P5_9TSVT)
+     1    0.002    0.084    0.099    1.166 ^ _06896_/Y (NOR3X0P5_9TSVT)
+                   0.084    0.000    1.166 ^ place3239/A (BUFX0P5_9TSVT)
+     3    0.005    0.059    0.084    1.250 ^ place3239/Y (BUFX0P5_9TSVT)
+                   0.059    0.000    1.250 ^ _06946_/B (NAND3X0P5_9TSVT)
+     3    0.007    0.138    0.128    1.377 v _06946_/Y (NAND3X0P5_9TSVT)
+                   0.138    0.000    1.377 v _06957_/A0 (AOI21X0P5_9TSVT)
+     5    0.007    0.160    0.164    1.541 ^ _06957_/Y (AOI21X0P5_9TSVT)
+                   0.160    0.000    1.541 ^ _06976_/B (OR3X0P5_9TSVT)
+     3    0.004    0.053    0.094    1.636 ^ _06976_/Y (OR3X0P5_9TSVT)
+                   0.053    0.000    1.636 ^ _06977_/B (AND2X0P5_9TSVT)
+     2    0.003    0.038    0.071    1.707 ^ _06977_/Y (AND2X0P5_9TSVT)
+                   0.038    0.000    1.707 ^ _06989_/C (AND4X0P5_9TSVT)
+     6    0.012    0.136    0.174    1.881 ^ _06989_/Y (AND4X0P5_9TSVT)
+                   0.136    0.000    1.881 ^ _07055_/A (CLKNAND2X0P5_9TSVT)
+     3    0.006    0.104    0.117    1.998 v _07055_/Y (CLKNAND2X0P5_9TSVT)
+                   0.104    0.000    1.999 v _07056_/B0 (AOI22X1_9TSVT)
+     4    0.005    0.093    0.114    2.113 ^ _07056_/Y (AOI22X1_9TSVT)
+                   0.093    0.000    2.113 ^ _07057_/C0 (OAI211X1_9TSVT)
+     7    0.013    0.150    0.148    2.261 v _07057_/Y (OAI211X1_9TSVT)
+                   0.150    0.000    2.261 v _07060_/A0 (AOI21X1_9TSVT)
+     1    0.002    0.066    0.077    2.338 ^ _07060_/Y (AOI21X1_9TSVT)
+                   0.066    0.000    2.338 ^ place2479/A (BUFX1_9TSVT)
+     5    0.015    0.094    0.109    2.447 ^ place2479/Y (BUFX1_9TSVT)
+                   0.094    0.000    2.447 ^ _07064_/A (OR2X0P5_9TSVT)
+     4    0.016    0.163    0.156    2.603 ^ _07064_/Y (OR2X0P5_9TSVT)
+                   0.163    0.000    2.603 ^ _07065_/B1 (OAI22X0P5_9TSVT)
+     1    0.001    0.068    0.083    2.686 v _07065_/Y (OAI22X0P5_9TSVT)
+                   0.068    0.000    2.686 v _07100_/A1 (AO221X2_9TSVT)
+    12    0.054    0.114    0.201    2.888 v _07100_/Y (AO221X2_9TSVT)
+                   0.115    0.005    2.893 v place2304/A (BUFX3_9TSVT)
+    14    0.050    0.066    0.125    3.018 v place2304/Y (BUFX3_9TSVT)
+                   0.066    0.001    3.018 v place2303/A (BUFX3_9TSVT)
+    12    0.036    0.050    0.096    3.114 v place2303/Y (BUFX3_9TSVT)
+                   0.050    0.000    3.114 v _07121_/B1 (OAI22BBX2_9TSVT)
+     1    0.003    0.058    0.056    3.170 ^ _07121_/Y (OAI22BBX2_9TSVT)
+                   0.058    0.000    3.171 ^ place778/A (BUFX2_9TSVT)
+     1    0.023    0.073    0.090    3.260 ^ place778/Y (BUFX2_9TSVT)
+                   0.073    0.000    3.261 ^ win_fault_vaddr_o[52] (out)
+                                     3.261   data arrival time
 
                             7.000    7.000   clock core_clk (rise edge)
-                            0.272    7.272   clock network delay (propagated)
-                           -0.150    7.122   clock uncertainty
-                            0.000    7.122   clock reconvergence pessimism
-                                     7.122 ^ _11415_/CK (DFFQX0P5_9TSVT)
-                           -0.038    7.085   library setup time
-                                     7.085   data required time
+                            0.000    7.000   clock network delay (propagated)
+                           -0.150    6.850   clock uncertainty
+                            0.000    6.850   clock reconvergence pessimism
+                           -0.875    5.975   output external delay
+                                     5.975   data required time
 ---------------------------------------------------------------------------------
-                                     7.085   data required time
-                                    -3.276   data arrival time
+                                     5.975   data required time
+                                    -3.261   data arrival time
 ---------------------------------------------------------------------------------
-                                     3.809   slack (MET)
+                                     2.714   slack (MET)
+
+
+Startpoint: pkt_len_i[4] (input port clocked by core_clk)
+Endpoint: win_fault_vaddr_o[53] (output port clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock core_clk (rise edge)
+                            0.000    0.000   clock network delay (propagated)
+                            0.875    0.875 ^ input external delay
+     5    0.022    0.036    0.024    0.899 ^ pkt_len_i[4] (in)
+                   0.036    0.000    0.899 ^ _06877_/AN (NAND2BX1_9TSVT)
+     5    0.007    0.054    0.067    0.966 ^ _06877_/Y (NAND2BX1_9TSVT)
+                   0.054    0.000    0.966 ^ _06879_/A (CLKNAND2X0P5_9TSVT)
+     3    0.007    0.103    0.100    1.067 v _06879_/Y (CLKNAND2X0P5_9TSVT)
+                   0.103    0.000    1.067 v _06896_/C (NOR3X0P5_9TSVT)
+     1    0.002    0.084    0.099    1.166 ^ _06896_/Y (NOR3X0P5_9TSVT)
+                   0.084    0.000    1.166 ^ place3239/A (BUFX0P5_9TSVT)
+     3    0.005    0.059    0.084    1.250 ^ place3239/Y (BUFX0P5_9TSVT)
+                   0.059    0.000    1.250 ^ _06946_/B (NAND3X0P5_9TSVT)
+     3    0.007    0.138    0.128    1.377 v _06946_/Y (NAND3X0P5_9TSVT)
+                   0.138    0.000    1.377 v _06957_/A0 (AOI21X0P5_9TSVT)
+     5    0.007    0.160    0.164    1.541 ^ _06957_/Y (AOI21X0P5_9TSVT)
+                   0.160    0.000    1.541 ^ _06976_/B (OR3X0P5_9TSVT)
+     3    0.004    0.053    0.094    1.636 ^ _06976_/Y (OR3X0P5_9TSVT)
+                   0.053    0.000    1.636 ^ _06977_/B (AND2X0P5_9TSVT)
+     2    0.003    0.038    0.071    1.707 ^ _06977_/Y (AND2X0P5_9TSVT)
+                   0.038    0.000    1.707 ^ _06989_/C (AND4X0P5_9TSVT)
+     6    0.012    0.136    0.174    1.881 ^ _06989_/Y (AND4X0P5_9TSVT)
+                   0.136    0.000    1.881 ^ _07055_/A (CLKNAND2X0P5_9TSVT)
+     3    0.006    0.104    0.117    1.998 v _07055_/Y (CLKNAND2X0P5_9TSVT)
+                   0.104    0.000    1.999 v _07056_/B0 (AOI22X1_9TSVT)
+     4    0.005    0.093    0.114    2.113 ^ _07056_/Y (AOI22X1_9TSVT)
+                   0.093    0.000    2.113 ^ _07057_/C0 (OAI211X1_9TSVT)
+     7    0.013    0.150    0.148    2.261 v _07057_/Y (OAI211X1_9TSVT)
+                   0.150    0.000    2.261 v _07060_/A0 (AOI21X1_9TSVT)
+     1    0.002    0.066    0.077    2.338 ^ _07060_/Y (AOI21X1_9TSVT)
+                   0.066    0.000    2.338 ^ place2479/A (BUFX1_9TSVT)
+     5    0.015    0.094    0.109    2.447 ^ place2479/Y (BUFX1_9TSVT)
+                   0.094    0.000    2.447 ^ _07064_/A (OR2X0P5_9TSVT)
+     4    0.016    0.163    0.156    2.603 ^ _07064_/Y (OR2X0P5_9TSVT)
+                   0.163    0.000    2.603 ^ _07065_/B1 (OAI22X0P5_9TSVT)
+     1    0.001    0.068    0.083    2.686 v _07065_/Y (OAI22X0P5_9TSVT)
+                   0.068    0.000    2.686 v _07100_/A1 (AO221X2_9TSVT)
+    12    0.054    0.114    0.201    2.888 v _07100_/Y (AO221X2_9TSVT)
+                   0.115    0.005    2.893 v place2304/A (BUFX3_9TSVT)
+    14    0.050    0.066    0.125    3.018 v place2304/Y (BUFX3_9TSVT)
+                   0.066    0.001    3.018 v place2303/A (BUFX3_9TSVT)
+    12    0.036    0.050    0.096    3.114 v place2303/Y (BUFX3_9TSVT)
+                   0.050    0.001    3.115 v _07119_/B1 (OAI22BBX2_9TSVT)
+     1    0.002    0.057    0.055    3.170 ^ _07119_/Y (OAI22BBX2_9TSVT)
+                   0.057    0.000    3.170 ^ place779/A (BUFX2_9TSVT)
+     1    0.024    0.074    0.090    3.260 ^ place779/Y (BUFX2_9TSVT)
+                   0.074    0.001    3.260 ^ win_fault_vaddr_o[53] (out)
+                                     3.260   data arrival time
+
+                            7.000    7.000   clock core_clk (rise edge)
+                            0.000    7.000   clock network delay (propagated)
+                           -0.150    6.850   clock uncertainty
+                            0.000    6.850   clock reconvergence pessimism
+                           -0.875    5.975   output external delay
+                                     5.975   data required time
+---------------------------------------------------------------------------------
+                                     5.975   data required time
+                                    -3.260   data arrival time
+---------------------------------------------------------------------------------
+                                     2.715   slack (MET)
 
 
 
 
 === REG2REG MAX (TT, period=7.000ns) ===
-Startpoint: _11332_ (rising edge-triggered flip-flop clocked by core_clk)
-Endpoint: _11506_ (rising edge-triggered flip-flop clocked by core_clk)
+Startpoint: _15131_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _14930_ (rising edge-triggered flip-flop clocked by core_clk)
 Path Group: core_clk
 Path Type: max
 
 Fanout      Cap     Slew    Delay     Time   Description
 ---------------------------------------------------------------------------------
                             0.000    0.000   clock core_clk (rise edge)
-                            0.288    0.288   clock network delay (propagated)
-                   0.022    0.000    0.288 ^ _11332_/CK (DFFQX0P5_9TSVT)
-     1    0.002    0.027    0.107    0.395 ^ _11332_/Q (DFFQX0P5_9TSVT)
-                   0.027    0.000    0.395 ^ place2817/A (BUFX0P5_9TSVT)
-    10    0.020    0.211    0.174    0.569 ^ place2817/Y (BUFX0P5_9TSVT)
-                   0.211    0.000    0.569 ^ _09346_/A (NAND4X1_9TSVT)
-     1    0.002    0.087    0.086    0.655 v _09346_/Y (NAND4X1_9TSVT)
-                   0.087    0.000    0.655 v place2517/A (BUFX0P5_9TSVT)
-     7    0.012    0.085    0.114    0.770 v place2517/Y (BUFX0P5_9TSVT)
-                   0.085    0.000    0.770 v _09366_/C0 (AO211X0P5_9TSVT)
-     3    0.005    0.049    0.145    0.915 v _09366_/Y (AO211X0P5_9TSVT)
-                   0.049    0.000    0.915 v _09396_/B1 (AOI22X0P5_9TSVT)
-     3    0.005    0.130    0.124    1.039 ^ _09396_/Y (AOI22X0P5_9TSVT)
-                   0.130    0.000    1.039 ^ _09397_/B0 (OAI21X0P5_9TSVT)
-     1    0.003    0.065    0.088    1.127 v _09397_/Y (OAI21X0P5_9TSVT)
-                   0.065    0.000    1.127 v _09398_/C (MAOI222X1_9TSVT)
-     3    0.011    0.171    0.157    1.284 ^ _09398_/Y (MAOI222X1_9TSVT)
-                   0.171    0.000    1.285 ^ _09439_/B (XOR2X0P5_9TSVT)
-     2    0.003    0.038    0.126    1.411 v _09439_/Y (XOR2X0P5_9TSVT)
-                   0.038    0.000    1.411 v _09440_/C (NOR3X1_9TSVT)
-     4    0.007    0.142    0.128    1.539 ^ _09440_/Y (NOR3X1_9TSVT)
-                   0.142    0.000    1.539 ^ _09444_/B (OR3X0P5_9TSVT)
-     3    0.007    0.073    0.107    1.646 ^ _09444_/Y (OR3X0P5_9TSVT)
-                   0.073    0.000    1.646 ^ _09487_/A0 (OAI222X1_9TSVT)
-     1    0.004    0.068    0.079    1.725 v _09487_/Y (OAI222X1_9TSVT)
-                   0.068    0.000    1.725 v place1818/A (BUFX0P5_9TSVT)
-     4    0.015    0.109    0.127    1.852 v place1818/Y (BUFX0P5_9TSVT)
-                   0.109    0.000    1.852 v _09554_/A1 (OAI211X2_9TSVT)
-     1    0.002    0.053    0.068    1.920 ^ _09554_/Y (OAI211X2_9TSVT)
-                   0.053    0.000    1.920 ^ place1775/A (BUFX2_9TSVT)
-    13    0.051    0.154    0.142    2.062 ^ place1775/Y (BUFX2_9TSVT)
-                   0.154    0.003    2.065 ^ place1774/A (BUFX1_9TSVT)
-    13    0.028    0.172    0.178    2.243 ^ place1774/Y (BUFX1_9TSVT)
-                   0.172    0.001    2.244 ^ place1773/A (BUFX1_9TSVT)
-    11    0.021    0.131    0.152    2.396 ^ place1773/Y (BUFX1_9TSVT)
-                   0.131    0.000    2.397 ^ place1772/A (BUFX1_9TSVT)
-    16    0.033    0.204    0.196    2.593 ^ place1772/Y (BUFX1_9TSVT)
-                   0.204    0.001    2.594 ^ _09721_/B (NOR3X0P5_9TSVT)
-     1    0.002    0.075    0.077    2.671 v _09721_/Y (NOR3X0P5_9TSVT)
-                   0.075    0.000    2.671 v _09722_/B0 (AO211X0P5_9TSVT)
-     1    0.002    0.034    0.125    2.796 v _09722_/Y (AO211X0P5_9TSVT)
-                   0.034    0.000    2.796 v _11506_/D (DFFQX0P5_9TSVT)
-                                     2.796   data arrival time
+                            0.304    0.304   clock network delay (propagated)
+                   0.023    0.000    0.304 ^ _15131_/CK (DFFQX0P5_9TSVT)
+     1    0.002    0.032    0.111    0.415 ^ _15131_/Q (DFFQX0P5_9TSVT)
+                   0.032    0.000    0.415 ^ place3609/A (BUFX1_9TSVT)
+     5    0.016    0.104    0.105    0.521 ^ place3609/Y (BUFX1_9TSVT)
+                   0.104    0.000    0.521 ^ _11058_/B0 (OAI211X1_9TSVT)
+     3    0.003    0.067    0.083    0.603 v _11058_/Y (OAI211X1_9TSVT)
+                   0.067    0.000    0.603 v _11060_/A2 (AOI31X0P5_9TSVT)
+     1    0.001    0.063    0.072    0.676 ^ _11060_/Y (AOI31X0P5_9TSVT)
+                   0.063    0.000    0.676 ^ place3270/A (BUFX0P5_9TSVT)
+     2    0.011    0.115    0.118    0.794 ^ place3270/Y (BUFX0P5_9TSVT)
+                   0.115    0.000    0.794 ^ _11061_/C (MAOI222X1_9TSVT)
+     2    0.004    0.080    0.086    0.880 v _11061_/Y (MAOI222X1_9TSVT)
+                   0.080    0.000    0.880 v _11064_/A0 (OAI21X1_9TSVT)
+     1    0.001    0.046    0.054    0.934 ^ _11064_/Y (OAI21X1_9TSVT)
+                   0.046    0.000    0.934 ^ place2965/A (BUFX1_9TSVT)
+     6    0.019    0.120    0.121    1.055 ^ place2965/Y (BUFX1_9TSVT)
+                   0.120    0.001    1.056 ^ _11069_/B (NAND4X2_9TSVT)
+     5    0.019    0.148    0.158    1.214 v _11069_/Y (NAND4X2_9TSVT)
+                   0.148    0.001    1.215 v place2857/A (BUFX1_9TSVT)
+    11    0.026    0.105    0.148    1.363 v place2857/Y (BUFX1_9TSVT)
+                   0.105    0.001    1.364 v place2856/A (BUFX1_9TSVT)
+    15    0.028    0.112    0.144    1.508 v place2856/Y (BUFX1_9TSVT)
+                   0.112    0.001    1.508 v _11544_/B (NOR4X0P5_9TSVT)
+     1    0.003    0.150    0.151    1.659 ^ _11544_/Y (NOR4X0P5_9TSVT)
+                   0.150    0.000    1.659 ^ _11545_/B (XNOR2X0P5_9TSVT)
+     4    0.014    0.101    0.178    1.837 v _11545_/Y (XNOR2X0P5_9TSVT)
+                   0.101    0.000    1.838 v _12575_/B1 (MOAI22X0P5_9TSVT)
+     1    0.002    0.067    0.094    1.931 v _12575_/Y (MOAI22X0P5_9TSVT)
+                   0.067    0.000    1.931 v _12576_/D (NOR4X1_9TSVT)
+     1    0.005    0.144    0.150    2.082 ^ _12576_/Y (NOR4X1_9TSVT)
+                   0.144    0.000    2.082 ^ _12583_/C (NAND4BX1_9TSVT)
+     1    0.006    0.104    0.123    2.205 v _12583_/Y (NAND4BX1_9TSVT)
+                   0.104    0.000    2.205 v _12635_/A (NOR4X3_9TSVT)
+     1    0.001    0.057    0.060    2.265 ^ _12635_/Y (NOR4X3_9TSVT)
+                   0.057    0.000    2.265 ^ place2491/A (BUFX1_9TSVT)
+     2    0.022    0.137    0.136    2.401 ^ place2491/Y (BUFX1_9TSVT)
+                   0.137    0.001    2.402 ^ _12656_/A (NAND2X3_9TSVT)
+     4    0.022    0.077    0.084    2.486 v _12656_/Y (NAND2X3_9TSVT)
+                   0.077    0.000    2.486 v _12659_/B (NOR2X8_9TSVT)
+    12    0.043    0.077    0.088    2.574 ^ _12659_/Y (NOR2X8_9TSVT)
+                   0.077    0.001    2.574 ^ _12788_/B (NOR2X4_9TSVT)
+     2    0.012    0.041    0.036    2.610 v _12788_/Y (NOR2X4_9TSVT)
+                   0.041    0.000    2.610 v _12790_/A1 (OAI21X4_9TSVT)
+    13    0.044    0.136    0.121    2.731 ^ _12790_/Y (OAI21X4_9TSVT)
+                   0.136    0.004    2.735 ^ place2286/A (BUFX1_9TSVT)
+    12    0.030    0.184    0.183    2.918 ^ place2286/Y (BUFX1_9TSVT)
+                   0.184    0.001    2.919 ^ _12829_/B0 (MOAI22X0P5_9TSVT)
+     1    0.002    0.064    0.091    3.010 ^ _12829_/Y (MOAI22X0P5_9TSVT)
+                   0.064    0.000    3.010 ^ _14930_/D (DFFQX0P5_9TSVT)
+                                     3.010   data arrival time
 
                             7.000    7.000   clock core_clk (rise edge)
-                            0.286    7.286   clock network delay (propagated)
-                           -0.150    7.136   clock uncertainty
-                            0.000    7.136   clock reconvergence pessimism
-                                     7.136 ^ _11506_/CK (DFFQX0P5_9TSVT)
-                           -0.026    7.110   library setup time
-                                     7.110   data required time
+                            0.309    7.309   clock network delay (propagated)
+                           -0.150    7.159   clock uncertainty
+                            0.000    7.159   clock reconvergence pessimism
+                                     7.159 ^ _14930_/CK (DFFQX0P5_9TSVT)
+                           -0.046    7.114   library setup time
+                                     7.114   data required time
 ---------------------------------------------------------------------------------
-                                     7.110   data required time
-                                    -2.796   data arrival time
+                                     7.114   data required time
+                                    -3.010   data arrival time
 ---------------------------------------------------------------------------------
-                                     4.313   slack (MET)
+                                     4.104   slack (MET)
 
 
-Startpoint: _11332_ (rising edge-triggered flip-flop clocked by core_clk)
-Endpoint: _11517_ (rising edge-triggered flip-flop clocked by core_clk)
+Startpoint: _15131_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _14976_ (rising edge-triggered flip-flop clocked by core_clk)
 Path Group: core_clk
 Path Type: max
 
 Fanout      Cap     Slew    Delay     Time   Description
 ---------------------------------------------------------------------------------
                             0.000    0.000   clock core_clk (rise edge)
-                            0.288    0.288   clock network delay (propagated)
-                   0.022    0.000    0.288 ^ _11332_/CK (DFFQX0P5_9TSVT)
-     1    0.002    0.027    0.107    0.395 ^ _11332_/Q (DFFQX0P5_9TSVT)
-                   0.027    0.000    0.395 ^ place2817/A (BUFX0P5_9TSVT)
-    10    0.020    0.211    0.174    0.569 ^ place2817/Y (BUFX0P5_9TSVT)
-                   0.211    0.000    0.569 ^ _09346_/A (NAND4X1_9TSVT)
-     1    0.002    0.087    0.086    0.655 v _09346_/Y (NAND4X1_9TSVT)
-                   0.087    0.000    0.655 v place2517/A (BUFX0P5_9TSVT)
-     7    0.012    0.085    0.114    0.770 v place2517/Y (BUFX0P5_9TSVT)
-                   0.085    0.000    0.770 v _09366_/C0 (AO211X0P5_9TSVT)
-     3    0.005    0.049    0.145    0.915 v _09366_/Y (AO211X0P5_9TSVT)
-                   0.049    0.000    0.915 v _09396_/B1 (AOI22X0P5_9TSVT)
-     3    0.005    0.130    0.124    1.039 ^ _09396_/Y (AOI22X0P5_9TSVT)
-                   0.130    0.000    1.039 ^ _09397_/B0 (OAI21X0P5_9TSVT)
-     1    0.003    0.065    0.088    1.127 v _09397_/Y (OAI21X0P5_9TSVT)
-                   0.065    0.000    1.127 v _09398_/C (MAOI222X1_9TSVT)
-     3    0.011    0.171    0.157    1.284 ^ _09398_/Y (MAOI222X1_9TSVT)
-                   0.171    0.000    1.285 ^ _09439_/B (XOR2X0P5_9TSVT)
-     2    0.003    0.038    0.126    1.411 v _09439_/Y (XOR2X0P5_9TSVT)
-                   0.038    0.000    1.411 v _09440_/C (NOR3X1_9TSVT)
-     4    0.007    0.142    0.128    1.539 ^ _09440_/Y (NOR3X1_9TSVT)
-                   0.142    0.000    1.539 ^ _09444_/B (OR3X0P5_9TSVT)
-     3    0.007    0.073    0.107    1.646 ^ _09444_/Y (OR3X0P5_9TSVT)
-                   0.073    0.000    1.646 ^ _09487_/A0 (OAI222X1_9TSVT)
-     1    0.004    0.068    0.079    1.725 v _09487_/Y (OAI222X1_9TSVT)
-                   0.068    0.000    1.725 v place1818/A (BUFX0P5_9TSVT)
-     4    0.015    0.109    0.127    1.852 v place1818/Y (BUFX0P5_9TSVT)
-                   0.109    0.000    1.852 v _09554_/A1 (OAI211X2_9TSVT)
-     1    0.002    0.053    0.068    1.920 ^ _09554_/Y (OAI211X2_9TSVT)
-                   0.053    0.000    1.920 ^ place1775/A (BUFX2_9TSVT)
-    13    0.051    0.154    0.142    2.062 ^ place1775/Y (BUFX2_9TSVT)
-                   0.154    0.003    2.065 ^ place1774/A (BUFX1_9TSVT)
-    13    0.028    0.172    0.178    2.243 ^ place1774/Y (BUFX1_9TSVT)
-                   0.172    0.001    2.244 ^ place1773/A (BUFX1_9TSVT)
-    11    0.021    0.131    0.152    2.396 ^ place1773/Y (BUFX1_9TSVT)
-                   0.131    0.000    2.397 ^ place1772/A (BUFX1_9TSVT)
-    16    0.033    0.204    0.196    2.593 ^ place1772/Y (BUFX1_9TSVT)
-                   0.204    0.001    2.594 ^ _09671_/B (NOR3X0P5_9TSVT)
-     1    0.002    0.072    0.074    2.668 v _09671_/Y (NOR3X0P5_9TSVT)
-                   0.072    0.000    2.668 v _09672_/B0 (AO211X0P5_9TSVT)
-     1    0.002    0.033    0.124    2.792 v _09672_/Y (AO211X0P5_9TSVT)
-                   0.033    0.000    2.792 v _11517_/D (DFFQX0P5_9TSVT)
-                                     2.792   data arrival time
+                            0.304    0.304   clock network delay (propagated)
+                   0.023    0.000    0.304 ^ _15131_/CK (DFFQX0P5_9TSVT)
+     1    0.002    0.032    0.111    0.415 ^ _15131_/Q (DFFQX0P5_9TSVT)
+                   0.032    0.000    0.415 ^ place3609/A (BUFX1_9TSVT)
+     5    0.016    0.104    0.105    0.521 ^ place3609/Y (BUFX1_9TSVT)
+                   0.104    0.000    0.521 ^ _11058_/B0 (OAI211X1_9TSVT)
+     3    0.003    0.067    0.083    0.603 v _11058_/Y (OAI211X1_9TSVT)
+                   0.067    0.000    0.603 v _11060_/A2 (AOI31X0P5_9TSVT)
+     1    0.001    0.063    0.072    0.676 ^ _11060_/Y (AOI31X0P5_9TSVT)
+                   0.063    0.000    0.676 ^ place3270/A (BUFX0P5_9TSVT)
+     2    0.011    0.115    0.118    0.794 ^ place3270/Y (BUFX0P5_9TSVT)
+                   0.115    0.000    0.794 ^ _11061_/C (MAOI222X1_9TSVT)
+     2    0.004    0.080    0.086    0.880 v _11061_/Y (MAOI222X1_9TSVT)
+                   0.080    0.000    0.880 v _11064_/A0 (OAI21X1_9TSVT)
+     1    0.001    0.046    0.054    0.934 ^ _11064_/Y (OAI21X1_9TSVT)
+                   0.046    0.000    0.934 ^ place2965/A (BUFX1_9TSVT)
+     6    0.019    0.120    0.121    1.055 ^ place2965/Y (BUFX1_9TSVT)
+                   0.120    0.001    1.056 ^ _11069_/B (NAND4X2_9TSVT)
+     5    0.019    0.148    0.158    1.214 v _11069_/Y (NAND4X2_9TSVT)
+                   0.148    0.001    1.215 v place2857/A (BUFX1_9TSVT)
+    11    0.026    0.105    0.148    1.363 v place2857/Y (BUFX1_9TSVT)
+                   0.105    0.001    1.364 v place2856/A (BUFX1_9TSVT)
+    15    0.028    0.112    0.144    1.508 v place2856/Y (BUFX1_9TSVT)
+                   0.112    0.001    1.508 v _11544_/B (NOR4X0P5_9TSVT)
+     1    0.003    0.150    0.151    1.659 ^ _11544_/Y (NOR4X0P5_9TSVT)
+                   0.150    0.000    1.659 ^ _11545_/B (XNOR2X0P5_9TSVT)
+     4    0.014    0.101    0.178    1.837 v _11545_/Y (XNOR2X0P5_9TSVT)
+                   0.101    0.000    1.838 v _12575_/B1 (MOAI22X0P5_9TSVT)
+     1    0.002    0.067    0.094    1.931 v _12575_/Y (MOAI22X0P5_9TSVT)
+                   0.067    0.000    1.931 v _12576_/D (NOR4X1_9TSVT)
+     1    0.005    0.144    0.150    2.082 ^ _12576_/Y (NOR4X1_9TSVT)
+                   0.144    0.000    2.082 ^ _12583_/C (NAND4BX1_9TSVT)
+     1    0.006    0.104    0.123    2.205 v _12583_/Y (NAND4BX1_9TSVT)
+                   0.104    0.000    2.205 v _12635_/A (NOR4X3_9TSVT)
+     1    0.001    0.057    0.060    2.265 ^ _12635_/Y (NOR4X3_9TSVT)
+                   0.057    0.000    2.265 ^ place2491/A (BUFX1_9TSVT)
+     2    0.022    0.137    0.136    2.401 ^ place2491/Y (BUFX1_9TSVT)
+                   0.137    0.001    2.402 ^ _12656_/A (NAND2X3_9TSVT)
+     4    0.022    0.077    0.084    2.486 v _12656_/Y (NAND2X3_9TSVT)
+                   0.077    0.000    2.486 v _12657_/B (NAND2BX4_9TSVT)
+    16    0.054    0.093    0.097    2.584 ^ _12657_/Y (NAND2BX4_9TSVT)
+                   0.093    0.000    2.584 ^ _12658_/A1 (AOI21X4_9TSVT)
+    15    0.035    0.036    0.106    2.690 v _12658_/Y (AOI21X4_9TSVT)
+                   0.036    0.001    2.692 v place2314/A (BUFX2_9TSVT)
+    16    0.040    0.076    0.096    2.788 v place2314/Y (BUFX2_9TSVT)
+                   0.076    0.001    2.789 v place2313/A (BUFX1_9TSVT)
+    14    0.034    0.133    0.150    2.939 v place2313/Y (BUFX1_9TSVT)
+                   0.133    0.000    2.939 v _12715_/AN0 (OAI21BBX0P5_9TSVT)
+     1    0.002    0.042    0.086    3.025 v _12715_/Y (OAI21BBX0P5_9TSVT)
+                   0.042    0.000    3.026 v _14976_/D (DFFQX0P5_9TSVT)
+                                     3.026   data arrival time
 
                             7.000    7.000   clock core_clk (rise edge)
-                            0.286    7.286   clock network delay (propagated)
-                           -0.150    7.136   clock uncertainty
-                            0.000    7.136   clock reconvergence pessimism
-                                     7.136 ^ _11517_/CK (DFFQX0P5_9TSVT)
-                           -0.026    7.110   library setup time
-                                     7.110   data required time
+                            0.308    7.308   clock network delay (propagated)
+                           -0.150    7.158   clock uncertainty
+                            0.000    7.158   clock reconvergence pessimism
+                                     7.158 ^ _14976_/CK (DFFQX0P5_9TSVT)
+                           -0.028    7.130   library setup time
+                                     7.130   data required time
 ---------------------------------------------------------------------------------
-                                     7.110   data required time
-                                    -2.792   data arrival time
+                                     7.130   data required time
+                                    -3.026   data arrival time
 ---------------------------------------------------------------------------------
-                                     4.318   slack (MET)
+                                     4.105   slack (MET)
 
 
-Startpoint: _11332_ (rising edge-triggered flip-flop clocked by core_clk)
-Endpoint: _11516_ (rising edge-triggered flip-flop clocked by core_clk)
+Startpoint: _15131_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _14994_ (rising edge-triggered flip-flop clocked by core_clk)
 Path Group: core_clk
 Path Type: max
 
 Fanout      Cap     Slew    Delay     Time   Description
 ---------------------------------------------------------------------------------
                             0.000    0.000   clock core_clk (rise edge)
-                            0.288    0.288   clock network delay (propagated)
-                   0.022    0.000    0.288 ^ _11332_/CK (DFFQX0P5_9TSVT)
-     1    0.002    0.027    0.107    0.395 ^ _11332_/Q (DFFQX0P5_9TSVT)
-                   0.027    0.000    0.395 ^ place2817/A (BUFX0P5_9TSVT)
-    10    0.020    0.211    0.174    0.569 ^ place2817/Y (BUFX0P5_9TSVT)
-                   0.211    0.000    0.569 ^ _09346_/A (NAND4X1_9TSVT)
-     1    0.002    0.087    0.086    0.655 v _09346_/Y (NAND4X1_9TSVT)
-                   0.087    0.000    0.655 v place2517/A (BUFX0P5_9TSVT)
-     7    0.012    0.085    0.114    0.770 v place2517/Y (BUFX0P5_9TSVT)
-                   0.085    0.000    0.770 v _09366_/C0 (AO211X0P5_9TSVT)
-     3    0.005    0.049    0.145    0.915 v _09366_/Y (AO211X0P5_9TSVT)
-                   0.049    0.000    0.915 v _09396_/B1 (AOI22X0P5_9TSVT)
-     3    0.005    0.130    0.124    1.039 ^ _09396_/Y (AOI22X0P5_9TSVT)
-                   0.130    0.000    1.039 ^ _09397_/B0 (OAI21X0P5_9TSVT)
-     1    0.003    0.065    0.088    1.127 v _09397_/Y (OAI21X0P5_9TSVT)
-                   0.065    0.000    1.127 v _09398_/C (MAOI222X1_9TSVT)
-     3    0.011    0.171    0.157    1.284 ^ _09398_/Y (MAOI222X1_9TSVT)
-                   0.171    0.000    1.285 ^ _09439_/B (XOR2X0P5_9TSVT)
-     2    0.003    0.038    0.126    1.411 v _09439_/Y (XOR2X0P5_9TSVT)
-                   0.038    0.000    1.411 v _09440_/C (NOR3X1_9TSVT)
-     4    0.007    0.142    0.128    1.539 ^ _09440_/Y (NOR3X1_9TSVT)
-                   0.142    0.000    1.539 ^ _09444_/B (OR3X0P5_9TSVT)
-     3    0.007    0.073    0.107    1.646 ^ _09444_/Y (OR3X0P5_9TSVT)
-                   0.073    0.000    1.646 ^ _09487_/A0 (OAI222X1_9TSVT)
-     1    0.004    0.068    0.079    1.725 v _09487_/Y (OAI222X1_9TSVT)
-                   0.068    0.000    1.725 v place1818/A (BUFX0P5_9TSVT)
-     4    0.015    0.109    0.127    1.852 v place1818/Y (BUFX0P5_9TSVT)
-                   0.109    0.000    1.852 v _09554_/A1 (OAI211X2_9TSVT)
-     1    0.002    0.053    0.068    1.920 ^ _09554_/Y (OAI211X2_9TSVT)
-                   0.053    0.000    1.920 ^ place1775/A (BUFX2_9TSVT)
-    13    0.051    0.154    0.142    2.062 ^ place1775/Y (BUFX2_9TSVT)
-                   0.154    0.003    2.065 ^ place1774/A (BUFX1_9TSVT)
-    13    0.028    0.172    0.178    2.243 ^ place1774/Y (BUFX1_9TSVT)
-                   0.172    0.001    2.244 ^ place1773/A (BUFX1_9TSVT)
-    11    0.021    0.131    0.152    2.396 ^ place1773/Y (BUFX1_9TSVT)
-                   0.131    0.000    2.397 ^ place1772/A (BUFX1_9TSVT)
-    16    0.033    0.204    0.196    2.593 ^ place1772/Y (BUFX1_9TSVT)
-                   0.204    0.001    2.594 ^ _09674_/C (NOR3BX0P5_9TSVT)
-     1    0.002    0.072    0.075    2.669 v _09674_/Y (NOR3BX0P5_9TSVT)
-                   0.072    0.000    2.669 v _09675_/B0 (AO211X0P5_9TSVT)
-     1    0.001    0.028    0.117    2.786 v _09675_/Y (AO211X0P5_9TSVT)
-                   0.028    0.000    2.786 v _11516_/D (DFFQX1_9TSVT)
-                                     2.786   data arrival time
+                            0.304    0.304   clock network delay (propagated)
+                   0.023    0.000    0.304 ^ _15131_/CK (DFFQX0P5_9TSVT)
+     1    0.002    0.032    0.111    0.415 ^ _15131_/Q (DFFQX0P5_9TSVT)
+                   0.032    0.000    0.415 ^ place3609/A (BUFX1_9TSVT)
+     5    0.016    0.104    0.105    0.521 ^ place3609/Y (BUFX1_9TSVT)
+                   0.104    0.000    0.521 ^ _11058_/B0 (OAI211X1_9TSVT)
+     3    0.003    0.067    0.083    0.603 v _11058_/Y (OAI211X1_9TSVT)
+                   0.067    0.000    0.603 v _11060_/A2 (AOI31X0P5_9TSVT)
+     1    0.001    0.063    0.072    0.676 ^ _11060_/Y (AOI31X0P5_9TSVT)
+                   0.063    0.000    0.676 ^ place3270/A (BUFX0P5_9TSVT)
+     2    0.011    0.115    0.118    0.794 ^ place3270/Y (BUFX0P5_9TSVT)
+                   0.115    0.000    0.794 ^ _11061_/C (MAOI222X1_9TSVT)
+     2    0.004    0.080    0.086    0.880 v _11061_/Y (MAOI222X1_9TSVT)
+                   0.080    0.000    0.880 v _11064_/A0 (OAI21X1_9TSVT)
+     1    0.001    0.046    0.054    0.934 ^ _11064_/Y (OAI21X1_9TSVT)
+                   0.046    0.000    0.934 ^ place2965/A (BUFX1_9TSVT)
+     6    0.019    0.120    0.121    1.055 ^ place2965/Y (BUFX1_9TSVT)
+                   0.120    0.001    1.056 ^ _11069_/B (NAND4X2_9TSVT)
+     5    0.019    0.148    0.158    1.214 v _11069_/Y (NAND4X2_9TSVT)
+                   0.148    0.001    1.215 v place2857/A (BUFX1_9TSVT)
+    11    0.026    0.105    0.148    1.363 v place2857/Y (BUFX1_9TSVT)
+                   0.105    0.001    1.364 v place2856/A (BUFX1_9TSVT)
+    15    0.028    0.112    0.144    1.508 v place2856/Y (BUFX1_9TSVT)
+                   0.112    0.001    1.508 v _11544_/B (NOR4X0P5_9TSVT)
+     1    0.003    0.150    0.151    1.659 ^ _11544_/Y (NOR4X0P5_9TSVT)
+                   0.150    0.000    1.659 ^ _11545_/B (XNOR2X0P5_9TSVT)
+     4    0.014    0.101    0.178    1.837 v _11545_/Y (XNOR2X0P5_9TSVT)
+                   0.101    0.000    1.838 v _12575_/B1 (MOAI22X0P5_9TSVT)
+     1    0.002    0.067    0.094    1.931 v _12575_/Y (MOAI22X0P5_9TSVT)
+                   0.067    0.000    1.931 v _12576_/D (NOR4X1_9TSVT)
+     1    0.005    0.144    0.150    2.082 ^ _12576_/Y (NOR4X1_9TSVT)
+                   0.144    0.000    2.082 ^ _12583_/C (NAND4BX1_9TSVT)
+     1    0.006    0.104    0.123    2.205 v _12583_/Y (NAND4BX1_9TSVT)
+                   0.104    0.000    2.205 v _12635_/A (NOR4X3_9TSVT)
+     1    0.001    0.057    0.060    2.265 ^ _12635_/Y (NOR4X3_9TSVT)
+                   0.057    0.000    2.265 ^ place2491/A (BUFX1_9TSVT)
+     2    0.022    0.137    0.136    2.401 ^ place2491/Y (BUFX1_9TSVT)
+                   0.137    0.001    2.402 ^ _12656_/A (NAND2X3_9TSVT)
+     4    0.022    0.077    0.084    2.486 v _12656_/Y (NAND2X3_9TSVT)
+                   0.077    0.000    2.486 v _12657_/B (NAND2BX4_9TSVT)
+    16    0.054    0.093    0.097    2.584 ^ _12657_/Y (NAND2BX4_9TSVT)
+                   0.093    0.000    2.584 ^ _12658_/A1 (AOI21X4_9TSVT)
+    15    0.035    0.036    0.106    2.690 v _12658_/Y (AOI21X4_9TSVT)
+                   0.036    0.001    2.692 v place2314/A (BUFX2_9TSVT)
+    16    0.040    0.076    0.096    2.788 v place2314/Y (BUFX2_9TSVT)
+                   0.076    0.001    2.789 v place2313/A (BUFX1_9TSVT)
+    14    0.034    0.133    0.150    2.939 v place2313/Y (BUFX1_9TSVT)
+                   0.133    0.001    2.940 v _12661_/AN1 (OAI21BBX0P5_9TSVT)
+     1    0.001    0.035    0.086    3.026 v _12661_/Y (OAI21BBX0P5_9TSVT)
+                   0.035    0.000    3.026 v _14994_/D (DFFQX0P5_9TSVT)
+                                     3.026   data arrival time
 
                             7.000    7.000   clock core_clk (rise edge)
-                            0.286    7.286   clock network delay (propagated)
-                           -0.150    7.136   clock uncertainty
-                            0.000    7.136   clock reconvergence pessimism
-                                     7.136 ^ _11516_/CK (DFFQX1_9TSVT)
-                           -0.027    7.109   library setup time
-                                     7.109   data required time
+                            0.309    7.309   clock network delay (propagated)
+                           -0.150    7.159   clock uncertainty
+                            0.000    7.159   clock reconvergence pessimism
+                                     7.159 ^ _14994_/CK (DFFQX0P5_9TSVT)
+                           -0.026    7.134   library setup time
+                                     7.134   data required time
 ---------------------------------------------------------------------------------
-                                     7.109   data required time
-                                    -2.786   data arrival time
+                                     7.134   data required time
+                                    -3.026   data arrival time
 ---------------------------------------------------------------------------------
-                                     4.323   slack (MET)
+                                     4.107   slack (MET)
 
 
-Startpoint: _11332_ (rising edge-triggered flip-flop clocked by core_clk)
-Endpoint: _11513_ (rising edge-triggered flip-flop clocked by core_clk)
+Startpoint: _15131_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _14992_ (rising edge-triggered flip-flop clocked by core_clk)
 Path Group: core_clk
 Path Type: max
 
 Fanout      Cap     Slew    Delay     Time   Description
 ---------------------------------------------------------------------------------
                             0.000    0.000   clock core_clk (rise edge)
-                            0.288    0.288   clock network delay (propagated)
-                   0.022    0.000    0.288 ^ _11332_/CK (DFFQX0P5_9TSVT)
-     1    0.002    0.027    0.107    0.395 ^ _11332_/Q (DFFQX0P5_9TSVT)
-                   0.027    0.000    0.395 ^ place2817/A (BUFX0P5_9TSVT)
-    10    0.020    0.211    0.174    0.569 ^ place2817/Y (BUFX0P5_9TSVT)
-                   0.211    0.000    0.569 ^ _09346_/A (NAND4X1_9TSVT)
-     1    0.002    0.087    0.086    0.655 v _09346_/Y (NAND4X1_9TSVT)
-                   0.087    0.000    0.655 v place2517/A (BUFX0P5_9TSVT)
-     7    0.012    0.085    0.114    0.770 v place2517/Y (BUFX0P5_9TSVT)
-                   0.085    0.000    0.770 v _09366_/C0 (AO211X0P5_9TSVT)
-     3    0.005    0.049    0.145    0.915 v _09366_/Y (AO211X0P5_9TSVT)
-                   0.049    0.000    0.915 v _09396_/B1 (AOI22X0P5_9TSVT)
-     3    0.005    0.130    0.124    1.039 ^ _09396_/Y (AOI22X0P5_9TSVT)
-                   0.130    0.000    1.039 ^ _09397_/B0 (OAI21X0P5_9TSVT)
-     1    0.003    0.065    0.088    1.127 v _09397_/Y (OAI21X0P5_9TSVT)
-                   0.065    0.000    1.127 v _09398_/C (MAOI222X1_9TSVT)
-     3    0.011    0.171    0.157    1.284 ^ _09398_/Y (MAOI222X1_9TSVT)
-                   0.171    0.000    1.285 ^ _09439_/B (XOR2X0P5_9TSVT)
-     2    0.003    0.038    0.126    1.411 v _09439_/Y (XOR2X0P5_9TSVT)
-                   0.038    0.000    1.411 v _09440_/C (NOR3X1_9TSVT)
-     4    0.007    0.142    0.128    1.539 ^ _09440_/Y (NOR3X1_9TSVT)
-                   0.142    0.000    1.539 ^ _09444_/B (OR3X0P5_9TSVT)
-     3    0.007    0.073    0.107    1.646 ^ _09444_/Y (OR3X0P5_9TSVT)
-                   0.073    0.000    1.646 ^ _09487_/A0 (OAI222X1_9TSVT)
-     1    0.004    0.068    0.079    1.725 v _09487_/Y (OAI222X1_9TSVT)
-                   0.068    0.000    1.725 v place1818/A (BUFX0P5_9TSVT)
-     4    0.015    0.109    0.127    1.852 v place1818/Y (BUFX0P5_9TSVT)
-                   0.109    0.000    1.852 v _09554_/A1 (OAI211X2_9TSVT)
-     1    0.002    0.053    0.068    1.920 ^ _09554_/Y (OAI211X2_9TSVT)
-                   0.053    0.000    1.920 ^ place1775/A (BUFX2_9TSVT)
-    13    0.051    0.154    0.142    2.062 ^ place1775/Y (BUFX2_9TSVT)
-                   0.154    0.003    2.065 ^ place1774/A (BUFX1_9TSVT)
-    13    0.028    0.172    0.178    2.243 ^ place1774/Y (BUFX1_9TSVT)
-                   0.172    0.001    2.244 ^ place1773/A (BUFX1_9TSVT)
-    11    0.021    0.131    0.152    2.396 ^ place1773/Y (BUFX1_9TSVT)
-                   0.131    0.000    2.397 ^ place1772/A (BUFX1_9TSVT)
-    16    0.033    0.204    0.196    2.593 ^ place1772/Y (BUFX1_9TSVT)
-                   0.204    0.001    2.594 ^ _09687_/A1 (OAI21X0P5_9TSVT)
-     1    0.001    0.072    0.071    2.665 v _09687_/Y (OAI21X0P5_9TSVT)
-                   0.072    0.000    2.665 v _09688_/B0 (AO221X1_9TSVT)
-     1    0.002    0.026    0.120    2.785 v _09688_/Y (AO221X1_9TSVT)
-                   0.026    0.000    2.785 v _11513_/D (DFFQX0P5_9TSVT)
-                                     2.785   data arrival time
+                            0.304    0.304   clock network delay (propagated)
+                   0.023    0.000    0.304 ^ _15131_/CK (DFFQX0P5_9TSVT)
+     1    0.002    0.032    0.111    0.415 ^ _15131_/Q (DFFQX0P5_9TSVT)
+                   0.032    0.000    0.415 ^ place3609/A (BUFX1_9TSVT)
+     5    0.016    0.104    0.105    0.521 ^ place3609/Y (BUFX1_9TSVT)
+                   0.104    0.000    0.521 ^ _11058_/B0 (OAI211X1_9TSVT)
+     3    0.003    0.067    0.083    0.603 v _11058_/Y (OAI211X1_9TSVT)
+                   0.067    0.000    0.603 v _11060_/A2 (AOI31X0P5_9TSVT)
+     1    0.001    0.063    0.072    0.676 ^ _11060_/Y (AOI31X0P5_9TSVT)
+                   0.063    0.000    0.676 ^ place3270/A (BUFX0P5_9TSVT)
+     2    0.011    0.115    0.118    0.794 ^ place3270/Y (BUFX0P5_9TSVT)
+                   0.115    0.000    0.794 ^ _11061_/C (MAOI222X1_9TSVT)
+     2    0.004    0.080    0.086    0.880 v _11061_/Y (MAOI222X1_9TSVT)
+                   0.080    0.000    0.880 v _11064_/A0 (OAI21X1_9TSVT)
+     1    0.001    0.046    0.054    0.934 ^ _11064_/Y (OAI21X1_9TSVT)
+                   0.046    0.000    0.934 ^ place2965/A (BUFX1_9TSVT)
+     6    0.019    0.120    0.121    1.055 ^ place2965/Y (BUFX1_9TSVT)
+                   0.120    0.001    1.056 ^ _11069_/B (NAND4X2_9TSVT)
+     5    0.019    0.148    0.158    1.214 v _11069_/Y (NAND4X2_9TSVT)
+                   0.148    0.001    1.215 v place2857/A (BUFX1_9TSVT)
+    11    0.026    0.105    0.148    1.363 v place2857/Y (BUFX1_9TSVT)
+                   0.105    0.001    1.364 v place2856/A (BUFX1_9TSVT)
+    15    0.028    0.112    0.144    1.508 v place2856/Y (BUFX1_9TSVT)
+                   0.112    0.001    1.508 v _11544_/B (NOR4X0P5_9TSVT)
+     1    0.003    0.150    0.151    1.659 ^ _11544_/Y (NOR4X0P5_9TSVT)
+                   0.150    0.000    1.659 ^ _11545_/B (XNOR2X0P5_9TSVT)
+     4    0.014    0.101    0.178    1.837 v _11545_/Y (XNOR2X0P5_9TSVT)
+                   0.101    0.000    1.838 v _12575_/B1 (MOAI22X0P5_9TSVT)
+     1    0.002    0.067    0.094    1.931 v _12575_/Y (MOAI22X0P5_9TSVT)
+                   0.067    0.000    1.931 v _12576_/D (NOR4X1_9TSVT)
+     1    0.005    0.144    0.150    2.082 ^ _12576_/Y (NOR4X1_9TSVT)
+                   0.144    0.000    2.082 ^ _12583_/C (NAND4BX1_9TSVT)
+     1    0.006    0.104    0.123    2.205 v _12583_/Y (NAND4BX1_9TSVT)
+                   0.104    0.000    2.205 v _12635_/A (NOR4X3_9TSVT)
+     1    0.001    0.057    0.060    2.265 ^ _12635_/Y (NOR4X3_9TSVT)
+                   0.057    0.000    2.265 ^ place2491/A (BUFX1_9TSVT)
+     2    0.022    0.137    0.136    2.401 ^ place2491/Y (BUFX1_9TSVT)
+                   0.137    0.001    2.402 ^ _12656_/A (NAND2X3_9TSVT)
+     4    0.022    0.077    0.084    2.486 v _12656_/Y (NAND2X3_9TSVT)
+                   0.077    0.000    2.486 v _12657_/B (NAND2BX4_9TSVT)
+    16    0.054    0.093    0.097    2.584 ^ _12657_/Y (NAND2BX4_9TSVT)
+                   0.093    0.000    2.584 ^ _12658_/A1 (AOI21X4_9TSVT)
+    15    0.035    0.036    0.106    2.690 v _12658_/Y (AOI21X4_9TSVT)
+                   0.036    0.001    2.692 v place2314/A (BUFX2_9TSVT)
+    16    0.040    0.076    0.096    2.788 v place2314/Y (BUFX2_9TSVT)
+                   0.076    0.001    2.789 v place2313/A (BUFX1_9TSVT)
+    14    0.034    0.133    0.150    2.939 v place2313/Y (BUFX1_9TSVT)
+                   0.133    0.000    2.939 v _12667_/AN0 (OAI21BBX0P5_9TSVT)
+     1    0.001    0.039    0.084    3.024 v _12667_/Y (OAI21BBX0P5_9TSVT)
+                   0.039    0.000    3.024 v _14992_/D (DFFQX0P5_9TSVT)
+                                     3.024   data arrival time
 
                             7.000    7.000   clock core_clk (rise edge)
-                            0.286    7.286   clock network delay (propagated)
-                           -0.150    7.136   clock uncertainty
-                            0.000    7.136   clock reconvergence pessimism
-                                     7.136 ^ _11513_/CK (DFFQX0P5_9TSVT)
-                           -0.023    7.112   library setup time
-                                     7.112   data required time
+                            0.308    7.308   clock network delay (propagated)
+                           -0.150    7.158   clock uncertainty
+                            0.000    7.158   clock reconvergence pessimism
+                                     7.158 ^ _14992_/CK (DFFQX0P5_9TSVT)
+                           -0.027    7.131   library setup time
+                                     7.131   data required time
 ---------------------------------------------------------------------------------
-                                     7.112   data required time
-                                    -2.785   data arrival time
+                                     7.131   data required time
+                                    -3.024   data arrival time
 ---------------------------------------------------------------------------------
-                                     4.327   slack (MET)
+                                     4.108   slack (MET)
 
 
-Startpoint: _11332_ (rising edge-triggered flip-flop clocked by core_clk)
-Endpoint: _11508_ (rising edge-triggered flip-flop clocked by core_clk)
+Startpoint: _15131_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: _14944_ (rising edge-triggered flip-flop clocked by core_clk)
 Path Group: core_clk
 Path Type: max
 
 Fanout      Cap     Slew    Delay     Time   Description
 ---------------------------------------------------------------------------------
                             0.000    0.000   clock core_clk (rise edge)
-                            0.288    0.288   clock network delay (propagated)
-                   0.022    0.000    0.288 ^ _11332_/CK (DFFQX0P5_9TSVT)
-     1    0.002    0.027    0.107    0.395 ^ _11332_/Q (DFFQX0P5_9TSVT)
-                   0.027    0.000    0.395 ^ place2817/A (BUFX0P5_9TSVT)
-    10    0.020    0.211    0.174    0.569 ^ place2817/Y (BUFX0P5_9TSVT)
-                   0.211    0.000    0.569 ^ _09346_/A (NAND4X1_9TSVT)
-     1    0.002    0.087    0.086    0.655 v _09346_/Y (NAND4X1_9TSVT)
-                   0.087    0.000    0.655 v place2517/A (BUFX0P5_9TSVT)
-     7    0.012    0.085    0.114    0.770 v place2517/Y (BUFX0P5_9TSVT)
-                   0.085    0.000    0.770 v _09366_/C0 (AO211X0P5_9TSVT)
-     3    0.005    0.049    0.145    0.915 v _09366_/Y (AO211X0P5_9TSVT)
-                   0.049    0.000    0.915 v _09396_/B1 (AOI22X0P5_9TSVT)
-     3    0.005    0.130    0.124    1.039 ^ _09396_/Y (AOI22X0P5_9TSVT)
-                   0.130    0.000    1.039 ^ _09397_/B0 (OAI21X0P5_9TSVT)
-     1    0.003    0.065    0.088    1.127 v _09397_/Y (OAI21X0P5_9TSVT)
-                   0.065    0.000    1.127 v _09398_/C (MAOI222X1_9TSVT)
-     3    0.011    0.171    0.157    1.284 ^ _09398_/Y (MAOI222X1_9TSVT)
-                   0.171    0.000    1.285 ^ _09439_/B (XOR2X0P5_9TSVT)
-     2    0.003    0.038    0.126    1.411 v _09439_/Y (XOR2X0P5_9TSVT)
-                   0.038    0.000    1.411 v _09440_/C (NOR3X1_9TSVT)
-     4    0.007    0.142    0.128    1.539 ^ _09440_/Y (NOR3X1_9TSVT)
-                   0.142    0.000    1.539 ^ _09444_/B (OR3X0P5_9TSVT)
-     3    0.007    0.073    0.107    1.646 ^ _09444_/Y (OR3X0P5_9TSVT)
-                   0.073    0.000    1.646 ^ _09487_/A0 (OAI222X1_9TSVT)
-     1    0.004    0.068    0.079    1.725 v _09487_/Y (OAI222X1_9TSVT)
-                   0.068    0.000    1.725 v place1818/A (BUFX0P5_9TSVT)
-     4    0.015    0.109    0.127    1.852 v place1818/Y (BUFX0P5_9TSVT)
-                   0.109    0.000    1.852 v _09554_/A1 (OAI211X2_9TSVT)
-     1    0.002    0.053    0.068    1.920 ^ _09554_/Y (OAI211X2_9TSVT)
-                   0.053    0.000    1.920 ^ place1775/A (BUFX2_9TSVT)
-    13    0.051    0.154    0.142    2.062 ^ place1775/Y (BUFX2_9TSVT)
-                   0.154    0.003    2.065 ^ place1774/A (BUFX1_9TSVT)
-    13    0.028    0.172    0.178    2.243 ^ place1774/Y (BUFX1_9TSVT)
-                   0.172    0.001    2.244 ^ place1773/A (BUFX1_9TSVT)
-    11    0.021    0.131    0.152    2.396 ^ place1773/Y (BUFX1_9TSVT)
-                   0.131    0.000    2.397 ^ place1772/A (BUFX1_9TSVT)
-    16    0.033    0.204    0.196    2.593 ^ place1772/Y (BUFX1_9TSVT)
-                   0.204    0.001    2.594 ^ _09713_/C (NOR3BX0P5_9TSVT)
-     1    0.001    0.066    0.066    2.660 v _09713_/Y (NOR3BX0P5_9TSVT)
-                   0.066    0.000    2.660 v _09715_/B0 (AO211X0P5_9TSVT)
-     1    0.002    0.032    0.121    2.781 v _09715_/Y (AO211X0P5_9TSVT)
-                   0.032    0.000    2.781 v _11508_/D (DFFQX0P5_9TSVT)
-                                     2.781   data arrival time
+                            0.304    0.304   clock network delay (propagated)
+                   0.023    0.000    0.304 ^ _15131_/CK (DFFQX0P5_9TSVT)
+     1    0.002    0.032    0.111    0.415 ^ _15131_/Q (DFFQX0P5_9TSVT)
+                   0.032    0.000    0.415 ^ place3609/A (BUFX1_9TSVT)
+     5    0.016    0.104    0.105    0.521 ^ place3609/Y (BUFX1_9TSVT)
+                   0.104    0.000    0.521 ^ _11058_/B0 (OAI211X1_9TSVT)
+     3    0.003    0.067    0.083    0.603 v _11058_/Y (OAI211X1_9TSVT)
+                   0.067    0.000    0.603 v _11060_/A2 (AOI31X0P5_9TSVT)
+     1    0.001    0.063    0.072    0.676 ^ _11060_/Y (AOI31X0P5_9TSVT)
+                   0.063    0.000    0.676 ^ place3270/A (BUFX0P5_9TSVT)
+     2    0.011    0.115    0.118    0.794 ^ place3270/Y (BUFX0P5_9TSVT)
+                   0.115    0.000    0.794 ^ _11061_/C (MAOI222X1_9TSVT)
+     2    0.004    0.080    0.086    0.880 v _11061_/Y (MAOI222X1_9TSVT)
+                   0.080    0.000    0.880 v _11064_/A0 (OAI21X1_9TSVT)
+     1    0.001    0.046    0.054    0.934 ^ _11064_/Y (OAI21X1_9TSVT)
+                   0.046    0.000    0.934 ^ place2965/A (BUFX1_9TSVT)
+     6    0.019    0.120    0.121    1.055 ^ place2965/Y (BUFX1_9TSVT)
+                   0.120    0.001    1.056 ^ _11069_/B (NAND4X2_9TSVT)
+     5    0.019    0.148    0.158    1.214 v _11069_/Y (NAND4X2_9TSVT)
+                   0.148    0.001    1.215 v place2857/A (BUFX1_9TSVT)
+    11    0.026    0.105    0.148    1.363 v place2857/Y (BUFX1_9TSVT)
+                   0.105    0.001    1.364 v place2856/A (BUFX1_9TSVT)
+    15    0.028    0.112    0.144    1.508 v place2856/Y (BUFX1_9TSVT)
+                   0.112    0.001    1.508 v _11544_/B (NOR4X0P5_9TSVT)
+     1    0.003    0.150    0.151    1.659 ^ _11544_/Y (NOR4X0P5_9TSVT)
+                   0.150    0.000    1.659 ^ _11545_/B (XNOR2X0P5_9TSVT)
+     4    0.014    0.101    0.178    1.837 v _11545_/Y (XNOR2X0P5_9TSVT)
+                   0.101    0.000    1.838 v _12575_/B1 (MOAI22X0P5_9TSVT)
+     1    0.002    0.067    0.094    1.931 v _12575_/Y (MOAI22X0P5_9TSVT)
+                   0.067    0.000    1.931 v _12576_/D (NOR4X1_9TSVT)
+     1    0.005    0.144    0.150    2.082 ^ _12576_/Y (NOR4X1_9TSVT)
+                   0.144    0.000    2.082 ^ _12583_/C (NAND4BX1_9TSVT)
+     1    0.006    0.104    0.123    2.205 v _12583_/Y (NAND4BX1_9TSVT)
+                   0.104    0.000    2.205 v _12635_/A (NOR4X3_9TSVT)
+     1    0.001    0.057    0.060    2.265 ^ _12635_/Y (NOR4X3_9TSVT)
+                   0.057    0.000    2.265 ^ place2491/A (BUFX1_9TSVT)
+     2    0.022    0.137    0.136    2.401 ^ place2491/Y (BUFX1_9TSVT)
+                   0.137    0.001    2.402 ^ _12656_/A (NAND2X3_9TSVT)
+     4    0.022    0.077    0.084    2.486 v _12656_/Y (NAND2X3_9TSVT)
+                   0.077    0.000    2.486 v _12659_/B (NOR2X8_9TSVT)
+    12    0.043    0.077    0.088    2.574 ^ _12659_/Y (NOR2X8_9TSVT)
+                   0.077    0.001    2.574 ^ _12788_/B (NOR2X4_9TSVT)
+     2    0.012    0.041    0.036    2.610 v _12788_/Y (NOR2X4_9TSVT)
+                   0.041    0.000    2.610 v _12790_/A1 (OAI21X4_9TSVT)
+    13    0.044    0.136    0.121    2.731 ^ _12790_/Y (OAI21X4_9TSVT)
+                   0.136    0.004    2.735 ^ place2286/A (BUFX1_9TSVT)
+    12    0.030    0.184    0.183    2.918 ^ place2286/Y (BUFX1_9TSVT)
+                   0.184    0.000    2.918 ^ _12801_/B0 (MOAI22X0P5_9TSVT)
+     1    0.001    0.058    0.088    3.006 ^ _12801_/Y (MOAI22X0P5_9TSVT)
+                   0.058    0.000    3.006 ^ _14944_/D (DFFQX0P5_9TSVT)
+                                     3.006   data arrival time
 
                             7.000    7.000   clock core_clk (rise edge)
-                            0.286    7.286   clock network delay (propagated)
-                           -0.150    7.136   clock uncertainty
-                            0.000    7.136   clock reconvergence pessimism
-                                     7.136 ^ _11508_/CK (DFFQX0P5_9TSVT)
-                           -0.025    7.110   library setup time
-                                     7.110   data required time
+                            0.308    7.308   clock network delay (propagated)
+                           -0.150    7.158   clock uncertainty
+                            0.000    7.158   clock reconvergence pessimism
+                                     7.158 ^ _14944_/CK (DFFQX0P5_9TSVT)
+                           -0.044    7.114   library setup time
+                                     7.114   data required time
 ---------------------------------------------------------------------------------
-                                     7.110   data required time
-                                    -2.781   data arrival time
+                                     7.114   data required time
+                                    -3.006   data arrival time
 ---------------------------------------------------------------------------------
-                                     4.329   slack (MET)
+                                     4.108   slack (MET)
 
 
 

@@ -1,23 +1,29 @@
 set_thread_count 4
 read_lef /pdk/icsprout55-pdk/prtech/techLEF/N551P6M_ecos.lef
 read_lef /pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/lef/ICsprout55_9TSVT_basic.lef
+read_lef /pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_LVT/lef/ICsprout55_9TLVT_basic.lef
+read_lef /pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_HVT/lef/ICsprout55_9THVT_basic.lef
 read_lef /pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x128_m4/ics55_ecos_sram_256x128_m4/lef/ics55_ecos_sram_256x128_m4.lef
 read_lef /pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x64_m4_ww/ics55_ecos_sram_256x64_m4_ww/lef/ics55_ecos_sram_256x64_m4_ww.lef
 read_liberty /pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_ss_v1p08_125c_basic_nldm.lib
+read_liberty /pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_LVT/liberty/ICsprout55_9TLVT_ss_v1p08_125c_basic_nldm.lib
+read_liberty /pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_HVT/liberty/ICsprout55_9THVT_ss_v1p08_125c_basic_nldm.lib
 read_liberty /pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x128_m4/ics55_ecos_sram_256x128_m4/lib/ics55_ecos_sram_256x128_m4_ss1p08v125ccmax.lib
 read_liberty /pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x64_m4_ww/ics55_ecos_sram_256x64_m4_ww/lib/ics55_ecos_sram_256x64_m4_ww_ss1p08v125ccmax.lib
 read_liberty /pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_ff_v1p32_-40c_basic_nldm.lib
+read_liberty /pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_LVT/liberty/ICsprout55_9TLVT_ff_v1p32_-40c_basic_nldm.lib
+read_liberty /pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_HVT/liberty/ICsprout55_9THVT_ff_v1p32_-40c_basic_nldm.lib
 read_liberty /pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x128_m4/ics55_ecos_sram_256x128_m4/lib/ics55_ecos_sram_256x128_m4_ff1p32vm40ccmin.lib
 read_liberty /pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x64_m4_ww/ics55_ecos_sram_256x64_m4_ww/lib/ics55_ecos_sram_256x64_m4_ww_ff1p32vm40ccmin.lib
-define_scene ss -liberty [list /pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_ss_v1p08_125c_basic_nldm.lib /pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x128_m4/ics55_ecos_sram_256x128_m4/lib/ics55_ecos_sram_256x128_m4_ss1p08v125ccmax.lib /pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x64_m4_ww/ics55_ecos_sram_256x64_m4_ww/lib/ics55_ecos_sram_256x64_m4_ww_ss1p08v125ccmax.lib]
-define_scene ff -liberty [list /pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_ff_v1p32_-40c_basic_nldm.lib /pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x128_m4/ics55_ecos_sram_256x128_m4/lib/ics55_ecos_sram_256x128_m4_ff1p32vm40ccmin.lib /pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x64_m4_ww/ics55_ecos_sram_256x64_m4_ww/lib/ics55_ecos_sram_256x64_m4_ww_ff1p32vm40ccmin.lib]
+define_scene ss -liberty [list /pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_ss_v1p08_125c_basic_nldm.lib /pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_LVT/liberty/ICsprout55_9TLVT_ss_v1p08_125c_basic_nldm.lib /pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_HVT/liberty/ICsprout55_9THVT_ss_v1p08_125c_basic_nldm.lib /pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x128_m4/ics55_ecos_sram_256x128_m4/lib/ics55_ecos_sram_256x128_m4_ss1p08v125ccmax.lib /pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x64_m4_ww/ics55_ecos_sram_256x64_m4_ww/lib/ics55_ecos_sram_256x64_m4_ww_ss1p08v125ccmax.lib]
+define_scene ff -liberty [list /pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/liberty/ICsprout55_9TSVT_ff_v1p32_-40c_basic_nldm.lib /pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_LVT/liberty/ICsprout55_9TLVT_ff_v1p32_-40c_basic_nldm.lib /pdk/icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_HVT/liberty/ICsprout55_9THVT_ff_v1p32_-40c_basic_nldm.lib /pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x128_m4/ics55_ecos_sram_256x128_m4/lib/ics55_ecos_sram_256x128_m4_ff1p32vm40ccmin.lib /pdk/ics55_ecos_sram/macros/ics55_ecos_sram_256x64_m4_ww/ics55_ecos_sram_256x64_m4_ww/lib/ics55_ecos_sram_256x64_m4_ww_ff1p32vm40ccmin.lib]
 read_verilog /work/mosaic_chimera_v25_fe_synth.v
 link_design mosaic_chimera_v25_fe
 read_sdc /work/mosaic_chimera_v25_fe.sdc
 
 set_dont_use {BENC* G* SDFF* SEDFF* LAT* GLAT* TBUF* CMPR42* BHD* DFFN* DFFK* DFFX* EDFF* CKGT*}
 
-initialize_floorplan -die_area {0 0 1580.00 1026.00} -core_area {20.00 21.60 1560.00 1004.40} -site SC9T_site
+initialize_floorplan -die_area {0 0 2440.00 1980.00} -core_area {20.00 21.60 2420.00 1958.40} -site SC9T_site
 
 make_tracks MET1 -x_offset 0.1 -x_pitch 0.2 -y_offset 0.1 -y_pitch 0.2
 make_tracks MET2 -x_offset 0.1 -x_pitch 0.2 -y_offset 0.1 -y_pitch 0.2
@@ -58,19 +64,19 @@ proc place_sram_by_norm {norm_name x_um y_um orient} {
   }
   error "Macro instance not found in OpenDB: $norm_name"
 }
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_0} 40.000 64.800 R0
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_1} 40.000 136.800 MX
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_2} 40.000 828.000 R0
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_3} 40.000 900.000 MX
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_4} 972.000 64.800 R0
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_5} 972.000 136.800 MX
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_6} 972.000 828.000 R0
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_7} 972.000 900.000 MX
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_0} 640.000 64.800 R0
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_1} 640.000 136.800 MX
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_2} 640.000 468.000 R0
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_3} 640.000 828.000 R0
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_4} 640.000 900.000 MX
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_0} 40.000 93.600 R0
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_1} 40.000 160.200 MX
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_2} 40.000 1758.600 R0
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_3} 40.000 1825.200 MX
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_4} 1832.000 93.600 R0
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_5} 1832.000 160.200 MX
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_6} 1832.000 1758.600 R0
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_7} 1832.000 1825.200 MX
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_0} 760.000 93.600 R0
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_1} 760.000 160.200 MX
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_2} 1380.000 160.200 MX
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_3} 1060.000 1758.600 R0
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_4} 1060.000 1825.200 MX
 cut_rows -halo_width_x 4.0 -halo_width_y 5.4
 tapcell -distance 25 -tapcell_master TAPX1_9TSVT -halo_width_x 4.0 -halo_width_y 5.4
 
@@ -99,9 +105,10 @@ puts "=== STAGE: IO_PINS ==="
 place_pins -hor_layers {MET3 MET5} -ver_layers {MET2 MET4}
 
 puts "=== STAGE: PLACEMENT ==="
-global_placement -density 0.42 -routability_driven -timing_driven -pad_left 2 -pad_right 2
+global_placement -density 0.38 -routability_driven -timing_driven -pad_left 2 -pad_right 2
 catch {repair_tie_fanout -separation 10 TIELOX1_9TSVT/Y}
 catch {repair_tie_fanout -separation 10 TIEHIX1_9TSVT/Y}
+estimate_parasitics -placement
 repair_design -slew_margin 10 -cap_margin 10
 detailed_placement
 check_placement -verbose
@@ -116,15 +123,18 @@ detailed_placement
 
 puts "=== STAGE: MULTI_CORNER_POST_CTS_REPAIR ==="
 estimate_parasitics -placement
-repair_timing -setup -setup_margin 0.080 -effort low -skip_gate_cloning -skip_last_gasp -repair_tns 25 -max_passes 2 -max_iterations 500 -max_buffer_percent 25
-repair_timing -hold  -hold_margin  0.080 -allow_setup_violations -max_passes 3 -max_iterations 800 -max_buffer_percent 30
+repair_timing -setup -setup_margin 0.200 -effort medium -repair_tns 60 -max_passes 2 -max_iterations 350 -max_buffer_percent 30
+repair_timing -hold  -hold_margin  0.150 -allow_setup_violations -max_passes 5 -max_iterations 2000 -max_buffer_percent 35
+if {[sta::worst_slack -max] < 0.080} {
+  repair_timing -setup -setup_margin 0.100 -effort medium -repair_tns 60 -max_passes 2 -max_iterations 300 -max_buffer_percent 35
+}
 detailed_placement
 
 puts "=== STAGE: GLOBAL_ROUTE ==="
 set_routing_layers -signal MET1-T4M2 -clock MET3-T4M2
 set_global_routing_layer_adjustment MET1 0.55
-set_global_routing_layer_adjustment MET2 0.35
-set_global_routing_layer_adjustment MET3 0.25
+set_global_routing_layer_adjustment MET2 0.25
+set_global_routing_layer_adjustment MET3 0.20
 set_global_routing_layer_adjustment MET4 0.15
 set_global_routing_layer_adjustment MET5 0.10
 set_global_routing_layer_adjustment T4M2 0.05
@@ -134,18 +144,58 @@ estimate_parasitics -global_routing
 for {set grt_it 1} {$grt_it <= 2} {incr grt_it} {
   set cur_wns  [sta::worst_slack -max]
   set cur_hwns [sta::worst_slack -min]
-  if {$grt_it > 1 && $cur_wns >= 0.050 && $cur_hwns >= 0.050} { break }
+  puts [format "POST_GRT_CHECK iter=%d setup_wns=%.3f hold_wns=%.3f" $grt_it $cur_wns $cur_hwns]
+  if {$cur_wns >= 0.080 && $cur_hwns >= 0.100} { break }
+  if {$grt_it > 1 && $cur_wns >= 0.050 && $cur_hwns >= 0.060} { break }
   repair_design -slew_margin 15 -cap_margin 15
   if {[sta::worst_slack -max] < 0.080} {
-    repair_timing -setup -setup_margin 0.080 -effort low -skip_gate_cloning -skip_last_gasp -repair_tns 25 -max_passes 2 -max_iterations 400 -max_buffer_percent 25
+    repair_timing -setup -setup_margin 0.080 -effort medium -repair_tns 60 -max_passes 2 -max_iterations 350 -max_buffer_percent 30
   }
-  if {[sta::worst_slack -min] < 0.080} {
-    repair_timing -hold -hold_margin 0.100 -allow_setup_violations -max_passes 3 -max_iterations 800 -max_buffer_percent 30
+  if {[sta::worst_slack -min] < 0.120} {
+    repair_timing -hold -hold_margin 0.170 -allow_setup_violations -max_passes 5 -max_iterations 2000 -max_buffer_percent 35
+    if {[sta::worst_slack -max] < 0.050} {
+      repair_timing -setup -setup_margin 0.060 -effort medium -repair_tns 60 -max_passes 2 -max_iterations 250 -max_buffer_percent 35
+    }
   }
   detailed_placement
   global_route -congestion_iterations 30 -allow_congestion
   estimate_parasitics -global_routing
 }
+
+puts "=== STAGE: MULTIVT_HVT_LEAKAGE_RECOVERY ==="
+set db [ord::get_db]
+set block [ord::get_db_block]
+array unset _mvt_min
+foreach _p [get_pins -hierarchical *] {
+  set _pn [get_property $_p name]
+  if {$_pn eq "CK" || $_pn eq "CKN" || $_pn eq "CLK"} { continue }
+  set _pfn [string map {"\\" ""} [get_property $_p full_name]]
+  set _sl [string last "/" $_pfn]
+  if {$_sl <= 0} { continue }
+  set _in [string range $_pfn 0 [expr {$_sl - 1}]]
+  set _s [get_property $_p slack_max]
+  if {[string is double -strict $_s]} {
+    if {![info exists _mvt_min($_in)] || $_s < $_mvt_min($_in)} {
+      set _mvt_min($_in) $_s
+    }
+  }
+}
+set hvt_swapped 0
+foreach inst [$block getInsts] {
+  set mname [[$inst getMaster] getName]
+  if {![string match "*_9TSVT" $mname]} { continue }
+  if {[string match "CLK*" $mname] || [string match "CKGT*" $mname] || [string match "TIE*" $mname] || [string match "TAP*" $mname] || [string match "FILL*" $mname]} { continue }
+  set hvt_name "[string range $mname 0 end-5]9THVT"
+  set hvt_master [$db findMaster $hvt_name]
+  if {$hvt_master eq "NULL"} { continue }
+  regsub -all {\\} [$inst getName] "" clean_iname
+  if {[info exists _mvt_min($clean_iname)] && $_mvt_min($clean_iname) >= 8.200 && $_mvt_min($clean_iname) < 1e8} {
+    $inst swapMaster $hvt_master
+    incr hvt_swapped
+  }
+}
+array unset _mvt_min
+puts "MULTIVT_HVT_SWAPPED count=$hvt_swapped"
 
 puts "=== STAGE: DETAILED_ROUTE ==="
 detailed_route -output_drc /tmp/out/drt.drc -droute_end_iter 40 -verbose 1
@@ -157,7 +207,7 @@ puts $fp $rpt_area
 set ninst_active [llength [$block getInsts]]
 set nff [llength [all_registers]]
 set nnets [llength [$block getNets]]
-puts $fp [format "Die: %.2f x %.2f um (%.4f mm^2)  ActiveInstances: %d  FFs: %d  Nets: %d" 1580.0 1026.0 [expr {1580.0*1026.0/1e6}] $ninst_active $nff $nnets]
+puts $fp [format "Die: %.2f x %.2f um (%.4f mm^2)  ActiveInstances: %d  FFs: %d  Nets: %d" 2440.0 1980.0 [expr {2440.0*1980.0/1e6}] $ninst_active $nff $nnets]
 close $fp
 
 filler_placement {FILL32_9TSVT FILL16_9TSVT FILL8_9TSVT FILL4_9TSVT FILL2_9TSVT FILL1_9TSVT}
@@ -203,4 +253,4 @@ write_verilog /tmp/out/mosaic_chimera_v25_fe_post_route.v
 
 estimate_parasitics -global_routing -spef_file /tmp/out/mosaic_chimera_v25_fe.spef
 set ninst [llength [$block getInsts]]
-puts [format "ICS55_SUMMARY design=mosaic_chimera_v25_fe|ninst=%d|nff=%d|nnets=%d|die_um2=%.1f" $ninst $nff $nnets [expr {1580.0*1026.0}]]
+puts [format "ICS55_SUMMARY design=mosaic_chimera_v25_fe|ninst=%d|nff=%d|nnets=%d|die_um2=%.1f" $ninst $nff $nnets [expr {2440.0*1980.0}]]

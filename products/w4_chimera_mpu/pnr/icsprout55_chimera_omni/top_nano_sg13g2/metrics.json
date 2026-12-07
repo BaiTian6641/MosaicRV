@@ -1,0 +1,260 @@
+{
+  "profile": "nano_sg13g2",
+  "pdk": "IHP SG13G2 130nm BiCMOS (7M M1-M5+TM1-TM2)",
+  "nand2_um2": 7.2576,
+  "stdcell_area_um2": 8476261.0,
+  "stdcell_mm2": 8.47626,
+  "stdcell_kge": 1167.915,
+  "sg13g2_lgcp_1_icg_count": 1,
+  "def_commit_mode": "macros_pins_pdn_extract_def_xz (full routed DEF audited & archived in build/)",
+  "pnr_metrics": {
+    "design": "mosaic_chimera_v25_fe",
+    "period_ns": 28.0,
+    "target_freq_mhz": 35.71,
+    "ninst": 453526,
+    "nff": 62352,
+    "nnets": 449877,
+    "die_um2": 22200493.8,
+    "die_mm2": 22.20049,
+    "placed_design_area_um2": 8476261.0,
+    "placed_util_pct": 39.0,
+    "drc_violations": 0,
+    "wirelength_um": 34528768.0,
+    "vias": 2991637,
+    "grt_final_usage_overflow": [
+      "19.54%",
+      "0"
+    ],
+    "tt": {
+      "setup_wns_ns": 7.927,
+      "setup_tns_ns": 0.0,
+      "hold_wns_ns": 0.172,
+      "hold_tns_ns": 0.0,
+      "reg2reg_setup_wns_ns": 14.824,
+      "fmax_mhz": 49.82,
+      "reg2reg_fmax_mhz": 75.9,
+      "power": {
+        "internal_mw": 220.0,
+        "switching_mw": 48.4,
+        "leakage_vdd_mw": 0.914,
+        "total_mw": 269.0
+      },
+      "top_5_setup_paths": [
+        {
+          "startpoint": "mode_key_i[3] (input port clocked by core_clk)",
+          "endpoint": "sys_intercept_pc_o[2] (output port clocked by core_clk)",
+          "path_group": "core_clk",
+          "path_type": "max",
+          "arrival_ns": 14.273,
+          "required_ns": 22.2,
+          "slack_ns": 7.927,
+          "cell_stage_count": 0,
+          "sram_macros_in_path": [],
+          "sample_cells": []
+        },
+        {
+          "startpoint": "mode_key_i[3] (input port clocked by core_clk)",
+          "endpoint": "sys_intercept_pc_o[30] (output port clocked by core_clk)",
+          "path_group": "core_clk",
+          "path_type": "max",
+          "arrival_ns": 14.271,
+          "required_ns": 22.2,
+          "slack_ns": 7.929,
+          "cell_stage_count": 0,
+          "sram_macros_in_path": [],
+          "sample_cells": []
+        },
+        {
+          "startpoint": "mode_key_i[3] (input port clocked by core_clk)",
+          "endpoint": "sys_intercept_pc_o[26] (output port clocked by core_clk)",
+          "path_group": "core_clk",
+          "path_type": "max",
+          "arrival_ns": 14.271,
+          "required_ns": 22.2,
+          "slack_ns": 7.929,
+          "cell_stage_count": 0,
+          "sram_macros_in_path": [],
+          "sample_cells": []
+        },
+        {
+          "startpoint": "mode_key_i[3] (input port clocked by core_clk)",
+          "endpoint": "sys_intercept_pc_o[31] (output port clocked by core_clk)",
+          "path_group": "core_clk",
+          "path_type": "max",
+          "arrival_ns": 14.271,
+          "required_ns": 22.2,
+          "slack_ns": 7.929,
+          "cell_stage_count": 0,
+          "sram_macros_in_path": [],
+          "sample_cells": []
+        },
+        {
+          "startpoint": "mode_key_i[3] (input port clocked by core_clk)",
+          "endpoint": "sys_intercept_pc_o[27] (output port clocked by core_clk)",
+          "path_group": "core_clk",
+          "path_type": "max",
+          "arrival_ns": 14.269,
+          "required_ns": 22.2,
+          "slack_ns": 7.931,
+          "cell_stage_count": 0,
+          "sram_macros_in_path": [],
+          "sample_cells": []
+        }
+      ]
+    },
+    "ss": {
+      "setup_wns_ns": 3.038,
+      "setup_tns_ns": 0.0,
+      "hold_wns_ns": 0.336,
+      "hold_tns_ns": 0.0,
+      "reg2reg_setup_wns_ns": 7.193,
+      "fmax_mhz": 40.06,
+      "reg2reg_fmax_mhz": 48.06,
+      "power": {
+        "internal_mw": 175.0,
+        "switching_mw": 37.5,
+        "leakage_vdd_mw": 0.726,
+        "total_mw": 213.0
+      },
+      "top_5_setup_paths": [
+        {
+          "startpoint": "_449514_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "endpoint": "fetch_ready_o (output port clocked by core_clk)",
+          "path_group": "core_clk",
+          "path_type": "max",
+          "arrival_ns": 19.162,
+          "required_ns": 22.2,
+          "slack_ns": 3.038,
+          "cell_stage_count": 0,
+          "sram_macros_in_path": [],
+          "sample_cells": []
+        },
+        {
+          "startpoint": "mode_key_i[3] (input port clocked by core_clk)",
+          "endpoint": "sys_intercept_pc_o[2] (output port clocked by core_clk)",
+          "path_group": "core_clk",
+          "path_type": "max",
+          "arrival_ns": 19.16,
+          "required_ns": 22.2,
+          "slack_ns": 3.04,
+          "cell_stage_count": 0,
+          "sram_macros_in_path": [],
+          "sample_cells": []
+        },
+        {
+          "startpoint": "mode_key_i[3] (input port clocked by core_clk)",
+          "endpoint": "sys_intercept_pc_o[26] (output port clocked by core_clk)",
+          "path_group": "core_clk",
+          "path_type": "max",
+          "arrival_ns": 19.157,
+          "required_ns": 22.2,
+          "slack_ns": 3.043,
+          "cell_stage_count": 0,
+          "sram_macros_in_path": [],
+          "sample_cells": []
+        },
+        {
+          "startpoint": "mode_key_i[3] (input port clocked by core_clk)",
+          "endpoint": "sys_intercept_pc_o[30] (output port clocked by core_clk)",
+          "path_group": "core_clk",
+          "path_type": "max",
+          "arrival_ns": 19.154,
+          "required_ns": 22.2,
+          "slack_ns": 3.046,
+          "cell_stage_count": 0,
+          "sram_macros_in_path": [],
+          "sample_cells": []
+        },
+        {
+          "startpoint": "mode_key_i[3] (input port clocked by core_clk)",
+          "endpoint": "sys_intercept_pc_o[31] (output port clocked by core_clk)",
+          "path_group": "core_clk",
+          "path_type": "max",
+          "arrival_ns": 19.153,
+          "required_ns": 22.2,
+          "slack_ns": 3.047,
+          "cell_stage_count": 0,
+          "sram_macros_in_path": [],
+          "sample_cells": []
+        }
+      ],
+      "top_5_reg2reg_paths": [
+        {
+          "startpoint": "_444206_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "endpoint": "_446095_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "path_group": "core_clk",
+          "path_type": "max",
+          "arrival_ns": 22.783,
+          "required_ns": 29.976,
+          "slack_ns": 7.193,
+          "cell_stage_count": 0,
+          "sram_macros_in_path": [],
+          "sample_cells": []
+        },
+        {
+          "startpoint": "_444206_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "endpoint": "_445781_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "path_group": "core_clk",
+          "path_type": "max",
+          "arrival_ns": 22.632,
+          "required_ns": 29.937,
+          "slack_ns": 7.305,
+          "cell_stage_count": 0,
+          "sram_macros_in_path": [],
+          "sample_cells": []
+        },
+        {
+          "startpoint": "_444206_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "endpoint": "_446093_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "path_group": "core_clk",
+          "path_type": "max",
+          "arrival_ns": 22.538,
+          "required_ns": 29.934,
+          "slack_ns": 7.396,
+          "cell_stage_count": 0,
+          "sram_macros_in_path": [],
+          "sample_cells": []
+        },
+        {
+          "startpoint": "_444206_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "endpoint": "_446094_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "path_group": "core_clk",
+          "path_type": "max",
+          "arrival_ns": 22.5,
+          "required_ns": 29.933,
+          "slack_ns": 7.433,
+          "cell_stage_count": 0,
+          "sram_macros_in_path": [],
+          "sample_cells": []
+        },
+        {
+          "startpoint": "_444206_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "endpoint": "_445776_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "path_group": "core_clk",
+          "path_type": "max",
+          "arrival_ns": 22.358,
+          "required_ns": 29.922,
+          "slack_ns": 7.564,
+          "cell_stage_count": 0,
+          "sram_macros_in_path": [],
+          "sample_cells": []
+        }
+      ]
+    },
+    "ff": {
+      "setup_wns_ns": 10.752,
+      "setup_tns_ns": 0.0,
+      "hold_wns_ns": 0.079,
+      "hold_tns_ns": 0.0,
+      "fmax_mhz": 57.98,
+      "power": {
+        "internal_mw": 273.0,
+        "switching_mw": 61.7,
+        "leakage_vdd_mw": 3.19,
+        "total_mw": 338.0
+      }
+    },
+    "parasitic_source": "OpenRCX SPEF (ihp-sg13g2 IHP_rcx_patterns.rules)"
+  },
+  "verdict": "PASS"
+}

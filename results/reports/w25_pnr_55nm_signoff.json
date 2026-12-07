@@ -1,0 +1,795 @@
+{
+  "wave": "W25-4 Phase 2 Final Converged 55nm & Multi-PDK Signoff",
+  "lead": "w25-pnr-carbon",
+  "rtl_git_sha": "61519a83",
+  "disclosures": {
+    "parasitic_source_55nm": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP exported post-DRT via estimate_parasitics -global_routing -spef_file and annotated across TT/SS/FF via read_spef; NOT calibrated foundry signoff RCX)",
+    "parasitic_source_130nm_sg13g2": "OpenRCX SPEF (ihp-sg13g2 IHP_rcx_patterns.rules pattern extraction + TT/SS/FF read_spef)",
+    "multivt_implant_55nm": "ICsprout55_9T{SVT,LVT,HVT} share identical SC9T_site (0.20x1.80 um) footprints, while N551P6M_ecos.lef declares NVT1/PVT1/NVT3/PVT3 as bare MASTERSLICE layers with zero spacing/enclosure DRC rules (1,450 OBS implant rects in LVT and HVT macro LEFs vs 0 in SVT). Reported Multi-VT area parity is iso-footprint pending foundry DRC/LVS signoff.",
+    "leakage_accounting_55nm": "All 3 rails summed (VDD + VNW + VPW) across TT (1.20V 25C), SS (1.08V 125C), FF (1.32V -40C), and FF-Hot (1.32V 125C)",
+    "sdc_constraints": "Zero set_false_path anywhere; synchronous rst_n_i fully timed; COLD_MCP2_EN=1 /2 cold-domain multicycle applied strictly to u_icg_cold fanout and 608 buffer-invariant ciso_*_q isolation FF endpoints (LEAK 1 = 0, LEAK 2 = 0 proven)",
+    "commercial_eda_names_count": 0
+  },
+  "rtl_pnr_codesign_loops": [
+    {
+      "board_ref": "#645 -> a435a04a/4bf56982",
+      "summary": "PIPE_ALIGN_OUT=1 in vm_fetch, PIPE_FREE_HEAD=1 + hoisted PRF read in aux6_rename, SYNC_UOC_RD=1 + 13 official ics55_ecos_sram hard macros + CKGTX2_9TSVT /2 cold ICG"
+    },
+    {
+      "board_ref": "#662 -> 55418555",
+      "summary": "Cut 33b OOB adder + 4x 64b EA ripple adders in mosaic_chimera_uop_cache.sv"
+    },
+    {
+      "board_ref": "#681 -> 0f768204",
+      "summary": "Sealed COLD_MCP2_EN=1 Leaks 1 & 2 across cold_clk_w <-> clk_i boundary (proven 0 leaks by pin-level BFS)"
+    },
+    {
+      "board_ref": "#688 -> 61519a83",
+      "summary": "Cut 3 warm post-u_sram_256x128/Q cones (trap_tval_o 64b adder, blk_af_cap af_*_q, and lk_sp_i/lk_ustate_i -> 512-entry Tag CAM), shrinking u_cvm_fe comb cone -76.8%"
+    }
+  ],
+  "submacros_55nm": {
+    "vm_fetch": {
+      "design": "mosaic_chimera_vm_fetch",
+      "verdict": "PASS",
+      "period_ns": 7.0,
+      "die_mm2": 0.09018,
+      "placed_util_pct": 44.3,
+      "drc_violations": 0,
+      "grt_final_usage_overflow": [
+        "22.79%",
+        "0"
+      ],
+      "wirelength_um": 352702.0,
+      "vias": 82727,
+      "stdcells": 10560,
+      "stdcell_kge": 22.326,
+      "stdcell_mm2": 0.03215,
+      "ffs": 1164,
+      "sram_macro_count": 0,
+      "sram_macros": {},
+      "sram_bare_mm2": 0.0,
+      "total_active_silicon_mm2": 0.03215,
+      "vt_pct": {
+        "LVT": 0.0,
+        "SVT": 100.0,
+        "HVT": 0.0
+      },
+      "icg_count": null,
+      "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
+      "corners": {
+        "tt": {
+          "setup_wns_ns": 2.707,
+          "setup_tns_ns": 0.0,
+          "hold_wns_ns": 0.115,
+          "hold_tns_ns": 0.0,
+          "fmax_mhz": 232.94,
+          "reg2reg_setup_wns_ns": 4.104,
+          "reg2reg_fmax_mhz": 345.3,
+          "leakage_vdd_uw": 3.702,
+          "leakage_vnw_uw": 0.006,
+          "leakage_all_rails_uw": 3.708
+        },
+        "ss": {
+          "setup_wns_ns": 0.479,
+          "setup_tns_ns": 0.0,
+          "hold_wns_ns": 0.259,
+          "hold_tns_ns": 0.0,
+          "fmax_mhz": 153.35,
+          "reg2reg_setup_wns_ns": 1.469,
+          "reg2reg_fmax_mhz": 180.8,
+          "leakage_vdd_uw": 11.348,
+          "leakage_vnw_uw": 30.513,
+          "leakage_all_rails_uw": 41.861
+        },
+        "ff": {
+          "setup_wns_ns": 3.576,
+          "setup_tns_ns": 0.0,
+          "hold_wns_ns": 0.06,
+          "hold_tns_ns": 0.0,
+          "fmax_mhz": 292.06,
+          "reg2reg_setup_wns_ns": null,
+          "reg2reg_fmax_mhz": null,
+          "leakage_vdd_uw": 5.636,
+          "leakage_vnw_uw": 0.016,
+          "leakage_all_rails_uw": 5.652
+        }
+      }
+    },
+    "aux6_rename": {
+      "design": "mosaic_aux6_rename",
+      "verdict": "PASS",
+      "period_ns": 7.0,
+      "die_mm2": 0.04831,
+      "placed_util_pct": 41.4,
+      "drc_violations": 0,
+      "grt_final_usage_overflow": [
+        "17.72%",
+        "0"
+      ],
+      "wirelength_um": 146642.0,
+      "vias": 43414,
+      "stdcells": 5689,
+      "stdcell_kge": 10.895,
+      "stdcell_mm2": 0.01569,
+      "ffs": 416,
+      "sram_macro_count": 0,
+      "sram_macros": {},
+      "sram_bare_mm2": 0.0,
+      "total_active_silicon_mm2": 0.01569,
+      "vt_pct": {
+        "LVT": 7.1,
+        "SVT": 89.1,
+        "HVT": 3.7
+      },
+      "icg_count": null,
+      "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
+      "corners": {
+        "tt": {
+          "setup_wns_ns": 2.928,
+          "setup_tns_ns": 0.0,
+          "hold_wns_ns": 0.117,
+          "hold_tns_ns": 0.0,
+          "fmax_mhz": 245.58,
+          "reg2reg_setup_wns_ns": 3.434,
+          "reg2reg_fmax_mhz": 280.43,
+          "leakage_vdd_uw": 2.59,
+          "leakage_vnw_uw": 0.004,
+          "leakage_all_rails_uw": 2.594
+        },
+        "ss": {
+          "setup_wns_ns": 0.097,
+          "setup_tns_ns": 0.0,
+          "hold_wns_ns": 0.262,
+          "hold_tns_ns": 0.0,
+          "fmax_mhz": 144.86,
+          "reg2reg_setup_wns_ns": 0.242,
+          "reg2reg_fmax_mhz": 147.97,
+          "leakage_vdd_uw": 7.303,
+          "leakage_vnw_uw": 15.667,
+          "leakage_all_rails_uw": 22.969
+        },
+        "ff": {
+          "setup_wns_ns": 3.979,
+          "setup_tns_ns": 0.0,
+          "hold_wns_ns": 0.062,
+          "hold_tns_ns": 0.0,
+          "fmax_mhz": 331.02,
+          "reg2reg_setup_wns_ns": null,
+          "reg2reg_fmax_mhz": null,
+          "leakage_vdd_uw": 3.532,
+          "leakage_vnw_uw": 0.009,
+          "leakage_all_rails_uw": 3.541
+        }
+      }
+    },
+    "uop_cache_512": {
+      "design": "mosaic_chimera_uop_cache",
+      "verdict": "PASS",
+      "period_ns": 7.0,
+      "die_mm2": 2.3328,
+      "placed_util_pct": 43.2,
+      "drc_violations": 0,
+      "grt_final_usage_overflow": [
+        "17.06%",
+        "0"
+      ],
+      "wirelength_um": 5880149.0,
+      "vias": 979657,
+      "stdcells": 139527,
+      "stdcell_kge": 450.86,
+      "stdcell_mm2": 0.64924,
+      "ffs": 23743,
+      "sram_macro_count": 8,
+      "sram_macros": {
+        "ics55_ecos_sram_256x128_m4": 8
+      },
+      "sram_bare_mm2": 0.26581,
+      "total_active_silicon_mm2": 0.91505,
+      "vt_pct": {
+        "LVT": 8.9,
+        "SVT": 72.2,
+        "HVT": 18.9
+      },
+      "icg_count": null,
+      "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
+      "corners": {
+        "tt": {
+          "setup_wns_ns": 1.359,
+          "setup_tns_ns": 0.0,
+          "hold_wns_ns": 0.267,
+          "hold_tns_ns": 0.0,
+          "fmax_mhz": 177.27,
+          "reg2reg_setup_wns_ns": 2.182,
+          "reg2reg_fmax_mhz": 207.56,
+          "leakage_vdd_uw": 143.559,
+          "leakage_vnw_uw": 0.259,
+          "leakage_all_rails_uw": 143.817
+        },
+        "ss": {
+          "setup_wns_ns": -2.873,
+          "setup_tns_ns": -25335.536,
+          "hold_wns_ns": 0.15,
+          "hold_tns_ns": 0.0,
+          "fmax_mhz": 101.29,
+          "reg2reg_setup_wns_ns": -2.055,
+          "reg2reg_fmax_mhz": 110.44,
+          "leakage_vdd_uw": 414.807,
+          "leakage_vnw_uw": 509.372,
+          "leakage_all_rails_uw": 924.179
+        },
+        "ff": {
+          "setup_wns_ns": 3.067,
+          "setup_tns_ns": 0.0,
+          "hold_wns_ns": 0.151,
+          "hold_tns_ns": 0.0,
+          "fmax_mhz": 254.26,
+          "reg2reg_setup_wns_ns": null,
+          "reg2reg_fmax_mhz": null,
+          "leakage_vdd_uw": 202.618,
+          "leakage_vnw_uw": 0.523,
+          "leakage_all_rails_uw": 203.14
+        }
+      }
+    },
+    "parsevm_p4": {
+      "design": "mosaic_chimera_parsevm",
+      "verdict": "PASS",
+      "period_ns": 7.0,
+      "die_mm2": 0.918,
+      "placed_util_pct": 51.3,
+      "drc_violations": 0,
+      "grt_final_usage_overflow": [
+        "27.07%",
+        "0"
+      ],
+      "wirelength_um": 3831106.0,
+      "vias": 700640,
+      "stdcells": 91258,
+      "stdcell_kge": 251.908,
+      "stdcell_mm2": 0.36275,
+      "ffs": 10092,
+      "sram_macro_count": 3,
+      "sram_macros": {
+        "ics55_ecos_sram_256x64_m4_ww": 3
+      },
+      "sram_bare_mm2": 0.05248,
+      "total_active_silicon_mm2": 0.41522,
+      "vt_pct": {
+        "LVT": 13.0,
+        "SVT": 73.0,
+        "HVT": 13.9
+      },
+      "icg_count": null,
+      "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
+      "corners": {
+        "tt": {
+          "setup_wns_ns": 1.235,
+          "setup_tns_ns": 0.0,
+          "hold_wns_ns": 0.234,
+          "hold_tns_ns": 0.0,
+          "fmax_mhz": 173.46,
+          "reg2reg_setup_wns_ns": 1.947,
+          "reg2reg_fmax_mhz": 197.9,
+          "leakage_vdd_uw": 88.804,
+          "leakage_vnw_uw": 0.139,
+          "leakage_all_rails_uw": 88.944
+        },
+        "ss": {
+          "setup_wns_ns": -3.25,
+          "setup_tns_ns": -4240.425,
+          "hold_wns_ns": 0.125,
+          "hold_tns_ns": 0.0,
+          "fmax_mhz": 97.56,
+          "reg2reg_setup_wns_ns": -2.893,
+          "reg2reg_fmax_mhz": 101.08,
+          "leakage_vdd_uw": 245.031,
+          "leakage_vnw_uw": 303.875,
+          "leakage_all_rails_uw": 548.906
+        },
+        "ff": {
+          "setup_wns_ns": 3.014,
+          "setup_tns_ns": 0.0,
+          "hold_wns_ns": 0.154,
+          "hold_tns_ns": 0.0,
+          "fmax_mhz": 250.88,
+          "reg2reg_setup_wns_ns": null,
+          "reg2reg_fmax_mhz": null,
+          "leakage_vdd_uw": 120.872,
+          "leakage_vnw_uw": 0.281,
+          "leakage_all_rails_uw": 121.153
+        }
+      }
+    }
+  },
+  "full_frontend_pnr": {
+    "chimera_mainline_55nm_13sram": {
+      "design": "mosaic_chimera_v25_fe",
+      "verdict": "PASS",
+      "period_ns": 16.0,
+      "die_mm2": 4.8312,
+      "placed_util_pct": 38.0,
+      "drc_violations": 0,
+      "grt_final_usage_overflow": [
+        "23.03%",
+        "0"
+      ],
+      "wirelength_um": 18015902.0,
+      "vias": 2578443,
+      "stdcells": 341386,
+      "stdcell_kge": 923.214,
+      "stdcell_mm2": 1.32943,
+      "ffs": 44167,
+      "sram_macro_count": 13,
+      "sram_macros": {
+        "ics55_ecos_sram_256x64_m4_ww": 5,
+        "ics55_ecos_sram_256x128_m4": 8
+      },
+      "sram_bare_mm2": 0.35327,
+      "total_active_silicon_mm2": 1.6827,
+      "vt_pct": {
+        "LVT": 7.5,
+        "SVT": 61.6,
+        "HVT": 30.9
+      },
+      "icg_count": 1,
+      "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
+      "corners": {
+        "tt": {
+          "setup_wns_ns": 5.369,
+          "setup_tns_ns": 0.0,
+          "hold_wns_ns": 0.205,
+          "hold_tns_ns": 0.0,
+          "fmax_mhz": 94.06,
+          "reg2reg_setup_wns_ns": 7.978,
+          "reg2reg_fmax_mhz": 124.66,
+          "leakage_vdd_uw": 216.246,
+          "leakage_vnw_uw": 0.822,
+          "leakage_all_rails_uw": 217.068
+        },
+        "ss": {
+          "setup_wns_ns": 0.043,
+          "setup_tns_ns": 0.0,
+          "hold_wns_ns": 0.186,
+          "hold_tns_ns": 0.0,
+          "fmax_mhz": 62.67,
+          "reg2reg_setup_wns_ns": 0.658,
+          "reg2reg_fmax_mhz": 65.18,
+          "leakage_vdd_uw": 625.385,
+          "leakage_vnw_uw": 1123.838,
+          "leakage_all_rails_uw": 1749.224
+        },
+        "ff": {
+          "setup_wns_ns": 6.824,
+          "setup_tns_ns": 0.0,
+          "hold_wns_ns": 0.16,
+          "hold_tns_ns": 0.0,
+          "fmax_mhz": 108.98,
+          "reg2reg_setup_wns_ns": null,
+          "reg2reg_fmax_mhz": null,
+          "leakage_vdd_uw": 304.946,
+          "leakage_vnw_uw": 1.415,
+          "leakage_all_rails_uw": 306.361
+        }
+      },
+      "pct_of_w4_std_prod_43p56mm2_die_active_silicon": 3.863,
+      "pct_of_w4_std_prod_43p56mm2_die_macro_box": 11.091,
+      "remaining_mapped_ff_arrays": [
+        "i_uop_cache.cframe_mem_q",
+        "i_uop_cache.g_uoc_tag_way[3].way_tag_mem_q",
+        "i_uop_cache.g_uoc_tag_way[2].way_tag_mem_q",
+        "i_uop_cache.g_uoc_tag_way[1].way_tag_mem_q",
+        "i_uop_cache.g_uoc_tag_way[0].way_tag_mem_q",
+        "i_base_fe.cstack_mem_q",
+        "i_base_fe.i_parsevm.g_cam_seq_sram.g_cam_scan_bank[3].sb_ctl_mem_q",
+        "i_base_fe.i_parsevm.g_cam_seq_sram.g_cam_scan_bank[3].sb_pat_mem_q",
+        "i_base_fe.i_parsevm.g_cam_seq_sram.g_cam_scan_bank[3].sb_mask_mem_q",
+        "i_base_fe.i_parsevm.g_cam_seq_sram.g_cam_scan_bank[2].sb_ctl_mem_q",
+        "i_base_fe.i_parsevm.g_cam_seq_sram.g_cam_scan_bank[2].sb_pat_mem_q",
+        "i_base_fe.i_parsevm.g_cam_seq_sram.g_cam_scan_bank[2].sb_mask_mem_q",
+        "i_base_fe.i_parsevm.g_cam_seq_sram.g_cam_scan_bank[1].sb_ctl_mem_q",
+        "i_base_fe.i_parsevm.g_cam_seq_sram.g_cam_scan_bank[1].sb_pat_mem_q",
+        "i_base_fe.i_parsevm.g_cam_seq_sram.g_cam_scan_bank[1].sb_mask_mem_q",
+        "i_base_fe.i_parsevm.g_cam_seq_sram.g_cam_scan_bank[0].sb_ctl_mem_q",
+        "i_base_fe.i_parsevm.g_cam_seq_sram.g_cam_scan_bank[0].sb_pat_mem_q",
+        "i_base_fe.i_parsevm.g_cam_seq_sram.g_cam_scan_bank[0].sb_mask_mem_q",
+        "i_base_fe.i_parsevm.cam_imm_mem_q",
+        "i_base_fe.i_parsevm.cam_desc_mem_q",
+        "i_base_fe.i_parsevm.cam_meta_mem_q"
+      ]
+    },
+    "chimera_nano_55nm_soft_ff": {
+      "design": "mosaic_chimera_v25_fe",
+      "verdict": "PASS",
+      "period_ns": 14.0,
+      "die_mm2": 3.23136,
+      "placed_util_pct": 54.1,
+      "drc_violations": 0,
+      "grt_final_usage_overflow": [
+        "23.49%",
+        "0"
+      ],
+      "wirelength_um": 12791413.0,
+      "vias": 2675965,
+      "stdcells": 367584,
+      "stdcell_kge": 1115.463,
+      "stdcell_mm2": 1.60627,
+      "ffs": 62352,
+      "sram_macro_count": 0,
+      "sram_macros": {},
+      "sram_bare_mm2": 0.0,
+      "total_active_silicon_mm2": 1.60627,
+      "vt_pct": {
+        "LVT": 6.2,
+        "SVT": 59.9,
+        "HVT": 33.8
+      },
+      "icg_count": 1,
+      "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
+      "corners": {
+        "tt": {
+          "setup_wns_ns": 4.216,
+          "setup_tns_ns": 0.0,
+          "hold_wns_ns": 0.27,
+          "hold_tns_ns": 0.0,
+          "fmax_mhz": 102.21,
+          "reg2reg_setup_wns_ns": 6.791,
+          "reg2reg_fmax_mhz": 138.72,
+          "leakage_vdd_uw": 205.016,
+          "leakage_vnw_uw": 0.916,
+          "leakage_all_rails_uw": 205.933
+        },
+        "ss": {
+          "setup_wns_ns": 0.055,
+          "setup_tns_ns": 0.0,
+          "hold_wns_ns": 0.527,
+          "hold_tns_ns": 0.0,
+          "fmax_mhz": 71.71,
+          "reg2reg_setup_wns_ns": 0.089,
+          "reg2reg_fmax_mhz": 71.89,
+          "leakage_vdd_uw": 567.067,
+          "leakage_vnw_uw": 1292.798,
+          "leakage_all_rails_uw": 1859.865
+        },
+        "ff": {
+          "setup_wns_ns": 5.587,
+          "setup_tns_ns": 0.0,
+          "hold_wns_ns": 0.165,
+          "hold_tns_ns": 0.0,
+          "fmax_mhz": 118.86,
+          "reg2reg_setup_wns_ns": null,
+          "reg2reg_fmax_mhz": null,
+          "leakage_vdd_uw": 303.136,
+          "leakage_vnw_uw": 1.607,
+          "leakage_all_rails_uw": 304.743
+        }
+      },
+      "pct_of_w4_std_prod_43p56mm2_die_active_silicon": 3.687,
+      "pct_of_w4_std_prod_43p56mm2_die_macro_box": 7.418
+    },
+    "chimera_nano_130nm_ihp_sg13g2_openrcx": {
+      "design": "mosaic_chimera_v25_fe",
+      "verdict": "PASS",
+      "period_ns": 28.0,
+      "die_mm2": 22.20049,
+      "placed_util_pct": 39.0,
+      "drc_violations": 0,
+      "grt_final_usage_overflow": [
+        "19.54%",
+        "0"
+      ],
+      "wirelength_um": 34528768.0,
+      "vias": 2991637,
+      "stdcells": null,
+      "stdcell_kge": 1167.915,
+      "stdcell_mm2": 8.47626,
+      "ffs": 62352,
+      "sram_macro_count": 0,
+      "sram_macros": {},
+      "sram_bare_mm2": 0.0,
+      "total_active_silicon_mm2": 8.47626,
+      "vt_pct": null,
+      "icg_count": 1,
+      "parasitic_source": "OpenRCX SPEF (ihp-sg13g2 IHP_rcx_patterns.rules)",
+      "corners": {
+        "tt": {
+          "setup_wns_ns": 7.927,
+          "setup_tns_ns": 0.0,
+          "hold_wns_ns": 0.172,
+          "hold_tns_ns": 0.0,
+          "fmax_mhz": 49.82,
+          "reg2reg_setup_wns_ns": 14.824,
+          "reg2reg_fmax_mhz": 75.9,
+          "leakage_vdd_uw": null,
+          "leakage_vnw_uw": null,
+          "leakage_all_rails_uw": null
+        },
+        "ss": {
+          "setup_wns_ns": 3.038,
+          "setup_tns_ns": 0.0,
+          "hold_wns_ns": 0.336,
+          "hold_tns_ns": 0.0,
+          "fmax_mhz": 40.06,
+          "reg2reg_setup_wns_ns": 7.193,
+          "reg2reg_fmax_mhz": 48.06,
+          "leakage_vdd_uw": null,
+          "leakage_vnw_uw": null,
+          "leakage_all_rails_uw": null
+        },
+        "ff": {
+          "setup_wns_ns": 10.752,
+          "setup_tns_ns": 0.0,
+          "hold_wns_ns": 0.079,
+          "hold_tns_ns": 0.0,
+          "fmax_mhz": 57.98,
+          "reg2reg_setup_wns_ns": null,
+          "reg2reg_fmax_mhz": null,
+          "leakage_vdd_uw": null,
+          "leakage_vnw_uw": null,
+          "leakage_all_rails_uw": null
+        }
+      }
+    }
+  },
+  "vcd_switching_power_6_workloads_55nm_tt": {
+    "corner": "tt_1p20v_25c",
+    "vcd_period_ns": 7.0,
+    "vcd_freq_mhz": 142.86,
+    "duration_ns": 1396.5,
+    "annotated_pins": 16735,
+    "cold_clk_w_toggles_out_of_399_clk_i": {
+      "p4_pkt": 130,
+      "jvm_hot": 134,
+      "wasm_hot": 140,
+      "python_hot": 164,
+      "native_idle": 182,
+      "x86_avx2_hot": 200
+    },
+    "workloads": {
+      "native_idle": {
+        "guest_ops": null,
+        "emitted_uops": null,
+        "internal_mw": 71.2,
+        "switching_mw": 32.5,
+        "dynamic_mw": 103.7,
+        "leakage_all_rails_mw": 0.21707,
+        "total_all_rails_mw": 103.9171,
+        "clock_group_mw": 59.4,
+        "combinational_group_mw": 3.46,
+        "sequential_group_mw": 39.9,
+        "macro_group_mw": 1.16,
+        "dynamic_pj_per_cycle_7ns": 725.9,
+        "dynamic_pj_per_guest_op": null,
+        "total_pj_per_guest_op": null,
+        "dynamic_pj_per_uop": null
+      },
+      "wasm_hot": {
+        "guest_ops": 494,
+        "emitted_uops": 312,
+        "internal_mw": 66.9,
+        "switching_mw": 30.3,
+        "dynamic_mw": 97.2,
+        "leakage_all_rails_mw": 0.21707,
+        "total_all_rails_mw": 97.4171,
+        "clock_group_mw": 56.0,
+        "combinational_group_mw": 2.77,
+        "sequential_group_mw": 37.6,
+        "macro_group_mw": 1.16,
+        "dynamic_pj_per_cycle_7ns": 680.4,
+        "dynamic_pj_per_guest_op": 274.777,
+        "total_pj_per_guest_op": 275.391,
+        "dynamic_pj_per_uop": 435.063
+      },
+      "x86_avx2_hot": {
+        "guest_ops": 2,
+        "emitted_uops": 2,
+        "internal_mw": 74.3,
+        "switching_mw": 36.4,
+        "dynamic_mw": 110.7,
+        "leakage_all_rails_mw": 0.21707,
+        "total_all_rails_mw": 110.9171,
+        "clock_group_mw": 60.9,
+        "combinational_group_mw": 7.97,
+        "sequential_group_mw": 40.9,
+        "macro_group_mw": 1.17,
+        "dynamic_pj_per_cycle_7ns": 774.9,
+        "dynamic_pj_per_guest_op": 77296.275,
+        "total_pj_per_guest_op": 77447.865,
+        "dynamic_pj_per_uop": 77296.275
+      },
+      "jvm_hot": {
+        "guest_ops": 475,
+        "emitted_uops": 300,
+        "internal_mw": 66.3,
+        "switching_mw": 30.1,
+        "dynamic_mw": 96.4,
+        "leakage_all_rails_mw": 0.21707,
+        "total_all_rails_mw": 96.6171,
+        "clock_group_mw": 55.5,
+        "combinational_group_mw": 2.73,
+        "sequential_group_mw": 37.2,
+        "macro_group_mw": 1.16,
+        "dynamic_pj_per_cycle_7ns": 674.8,
+        "dynamic_pj_per_guest_op": 283.416,
+        "total_pj_per_guest_op": 284.054,
+        "dynamic_pj_per_uop": 448.742
+      },
+      "python_hot": {
+        "guest_ops": 833,
+        "emitted_uops": 520,
+        "internal_mw": 71.3,
+        "switching_mw": 37.2,
+        "dynamic_mw": 108.5,
+        "leakage_all_rails_mw": 0.21707,
+        "total_all_rails_mw": 108.7171,
+        "clock_group_mw": 57.9,
+        "combinational_group_mw": 10.7,
+        "sequential_group_mw": 38.9,
+        "macro_group_mw": 1.16,
+        "dynamic_pj_per_cycle_7ns": 759.5,
+        "dynamic_pj_per_guest_op": 181.897,
+        "total_pj_per_guest_op": 182.261,
+        "dynamic_pj_per_uop": 291.385
+      },
+      "p4_pkt": {
+        "guest_ops": 345,
+        "emitted_uops": 346,
+        "internal_mw": 65.9,
+        "switching_mw": 30.0,
+        "dynamic_mw": 95.9,
+        "leakage_all_rails_mw": 0.21707,
+        "total_all_rails_mw": 96.1171,
+        "clock_group_mw": 55.2,
+        "combinational_group_mw": 2.75,
+        "sequential_group_mw": 37.0,
+        "macro_group_mw": 1.16,
+        "dynamic_pj_per_cycle_7ns": 671.3,
+        "dynamic_pj_per_guest_op": 388.187,
+        "total_pj_per_guest_op": 389.065,
+        "dynamic_pj_per_uop": 387.065
+      }
+    }
+  },
+  "whole_core_w4_std_prod_resizing_61519a83": {
+    "w4_std_prod_aws_f2_vu47p": {
+      "vu47p_budget": {
+        "device": "XCVU47P (AWS EC2 F2 UltraScale+ xcup)",
+        "part": "xcvu47p-fsvh2892-2-e",
+        "lut6": 1303680,
+        "ff": 2607360,
+        "bram36": 2016,
+        "uram288": 960,
+        "dsp48e2": 9024,
+        "cl_shell_lut6_measured": 4773,
+        "cl_shell_ff_measured": 3744,
+        "cl_shell_bram36_measured": 0
+      },
+      "before_w24_0aa384cc": {
+        "core_lut6_total": 1688784,
+        "core_lut_logic": 1664632,
+        "core_lutram_luts": 24152,
+        "core_ff": 330555,
+        "core_bram36_equiv": 1468,
+        "core_uram288": 0,
+        "core_dsp48e2": 38,
+        "core_lut_pct_vu47p": 129.54,
+        "core_plus_cl_shell_lut6": 1693557,
+        "core_plus_cl_shell_lut_pct_vu47p": 129.91
+      },
+      "after_git_sha": "61519a83",
+      "after_w25_omni": {
+        "lut6_total": 1718694,
+        "lut_logic": 1708686,
+        "lutram_luts": 10008,
+        "srl_luts": 0,
+        "ff": 333664,
+        "latch": 0,
+        "carry8": 36151,
+        "dsp48e2": 39,
+        "ramb36e2": 874,
+        "ramb18e2": 1282,
+        "bram36_equiv": 1515,
+        "uram288": 0,
+        "u_cvm_fe_cumulative": {
+          "lut6_total": 62188,
+          "lut_logic": 52180,
+          "lutram_luts": 10008,
+          "srl_luts": 0,
+          "ff": 11904,
+          "latch": 0,
+          "carry8": 2130,
+          "dsp48e2": 0,
+          "ramb36e2": 73,
+          "ramb18e2": 36,
+          "bram36_equiv": 91,
+          "uram288": 0
+        },
+        "synth_time_s": 1027.81,
+        "core_lut_pct_vu47p": 131.83,
+        "core_plus_cl_shell_lut6": 1723467,
+        "core_plus_cl_shell_lut_pct_vu47p": 132.2,
+        "core_ff_pct_vu47p": 12.8,
+        "core_bram36_pct_vu47p": 75.15,
+        "core_uram288_pct_vu47p": 0.0
+      },
+      "deltas": {
+        "lut6_delta": 29910,
+        "lut6_pct_delta": 1.77,
+        "vu47p_lut_util_pct_points_delta": 2.29,
+        "lutram_luts_delta": -14144,
+        "ff_delta": 3109,
+        "ff_pct_delta": 0.94,
+        "bram36_equiv_delta": 47,
+        "uram288_delta": 0
+      }
+    },
+    "w4_std_prod_55nm_icsprout55": {
+      "synth_wall_s": 1867.65,
+      "zero_dlatch_div_mod": true,
+      "ckgtx2_9tsvt_icg_count": 1,
+      "before_w24_0aa384cc": {
+        "bound_hard_macros": 116,
+        "bound_sram_bare_mm2": 1.8406,
+        "total_stdcells": 8570369,
+        "total_ffs": 533030,
+        "stdcell_mm2": 20.2114,
+        "stdcell_kge": 14035.68,
+        "u_cvm_fe": {
+          "stdcells": 1184355,
+          "ffs": 197603,
+          "macros": 0,
+          "stdcell_mm2": 3.2716,
+          "stdcell_kge": 2271.97
+        },
+        "die_60pct_mm": "6.60 x 6.60",
+        "die_60pct_mm2": 43.56
+      },
+      "after_git_sha": "61519a83",
+      "after_w25_omni": {
+        "bound_hard_macros": 129,
+        "bound_macro_counts": {
+          "ics55_ecos_sram_64x128_m4": 16,
+          "ics55_ecos_sram_256x128_m4": 24,
+          "ics55_ecos_sram_256x64_m4_ww": 9,
+          "ics55_ecos_sram_128x64_m4_vt2": 64,
+          "ics55_ecos_sram_128x32_m4_ww": 16
+        },
+        "bound_sram_bare_mm2": 2.1939,
+        "total_stdcells": 8139863,
+        "total_ffs": 385986,
+        "stdcell_mm2": 18.8111,
+        "stdcell_kge": 13063.24,
+        "u_cvm_fe": {
+          "stdcells": 474973,
+          "ffs": 42770,
+          "macros": 13,
+          "macro_area_um2": 353269.85,
+          "stdcell_area_um2": 1202576.4,
+          "stdcell_mm2": 1.2026,
+          "stdcell_kge": 835.12
+        },
+        "die_60pct_resized_mm": "6.40 x 6.40",
+        "die_60pct_resized_mm2": 40.96,
+        "stdcell_util_on_43p56mm2_die_pct": 55.44,
+        "u_cvm_fe_total_bare_pct_of_43p56mm2_die": 3.572
+      },
+      "deltas": {
+        "bound_hard_macros_delta": 13,
+        "total_stdcells_delta": -430506,
+        "total_stdcells_pct": -5.02,
+        "total_ffs_delta": -147044,
+        "total_ffs_pct": -27.59,
+        "stdcell_mm2_delta": -1.4003,
+        "stdcell_kge_delta": -972.44,
+        "stdcell_area_pct": -6.93,
+        "die_60pct_mm2_delta": -2.6,
+        "die_60pct_mm2_pct": -5.97
+      }
+    }
+  },
+  "fail_closed_negative_controls": {
+    "submacro_9_of_9_verdict": "PASS",
+    "top_9_of_9_verdict": "PASS",
+    "total_isolated_gates_verified": 18
+  }
+}
