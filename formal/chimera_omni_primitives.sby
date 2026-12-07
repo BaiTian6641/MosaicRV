@@ -1,0 +1,145 @@
+[tasks]
+bmc_parsevm_ustate
+prove_parsevm_ustate
+cover_parsevm_ustate
+bmc_uoc_omni
+prove_uoc_omni
+cover_uoc_omni
+bmc_vreg_loop
+prove_vreg_loop
+cover_vreg_loop
+bmc_guard_nonbypass
+prove_guard_nonbypass
+cover_guard_nonbypass
+bmc_pkt_trunc
+prove_pkt_trunc
+cover_pkt_trunc
+mutant_parsevm_ignore_mode
+mutant_parsevm_no_step_cap
+mutant_uoc_skip_bounds
+mutant_uoc_skip_mode_key
+mutant_loop_unbounded
+mutant_emit_skip_bounds
+mutant_bridge_skip_sys_int
+mutant_pkt_no_clamp
+
+[options]
+bmc_parsevm_ustate: mode bmc
+bmc_parsevm_ustate: depth 12
+prove_parsevm_ustate: mode prove
+prove_parsevm_ustate: depth 4
+cover_parsevm_ustate: mode cover
+cover_parsevm_ustate: depth 12
+
+bmc_uoc_omni: mode bmc
+bmc_uoc_omni: depth 10
+prove_uoc_omni: mode prove
+prove_uoc_omni: depth 4
+cover_uoc_omni: mode cover
+cover_uoc_omni: depth 12
+
+bmc_vreg_loop: mode bmc
+bmc_vreg_loop: depth 12
+prove_vreg_loop: mode prove
+prove_vreg_loop: depth 4
+cover_vreg_loop: mode cover
+cover_vreg_loop: depth 10
+
+bmc_guard_nonbypass: mode bmc
+bmc_guard_nonbypass: depth 6
+prove_guard_nonbypass: mode prove
+prove_guard_nonbypass: depth 2
+cover_guard_nonbypass: mode cover
+cover_guard_nonbypass: depth 6
+
+bmc_pkt_trunc: mode bmc
+bmc_pkt_trunc: depth 6
+prove_pkt_trunc: mode prove
+prove_pkt_trunc: depth 3
+cover_pkt_trunc: mode cover
+cover_pkt_trunc: depth 8
+
+mutant_parsevm_ignore_mode: mode bmc
+mutant_parsevm_ignore_mode: depth 6
+mutant_parsevm_ignore_mode: expect fail
+
+mutant_parsevm_no_step_cap: mode bmc
+mutant_parsevm_no_step_cap: depth 14
+mutant_parsevm_no_step_cap: expect fail
+
+mutant_uoc_skip_bounds: mode bmc
+mutant_uoc_skip_bounds: depth 6
+mutant_uoc_skip_bounds: expect fail
+
+mutant_uoc_skip_mode_key: mode bmc
+mutant_uoc_skip_mode_key: depth 6
+mutant_uoc_skip_mode_key: expect fail
+
+mutant_loop_unbounded: mode bmc
+mutant_loop_unbounded: depth 6
+mutant_loop_unbounded: expect fail
+
+mutant_emit_skip_bounds: mode bmc
+mutant_emit_skip_bounds: depth 6
+mutant_emit_skip_bounds: expect fail
+
+mutant_bridge_skip_sys_int: mode bmc
+mutant_bridge_skip_sys_int: depth 5
+mutant_bridge_skip_sys_int: expect fail
+
+mutant_pkt_no_clamp: mode bmc
+mutant_pkt_no_clamp: depth 8
+mutant_pkt_no_clamp: expect fail
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+slang_so = os.environ.get("YOSYS_SLANG_SO", str(Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"))
+output("plugin -i " + slang_so)
+--pycode-end--
+
+bmc_parsevm_ustate: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_PARSEVM_USTATE -DMOSAIC_CHIMERA_PARSEVM_EXT_PORTS mosaic_chimera_parsevm.sv chimera_omni_primitives.sv
+prove_parsevm_ustate: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_PARSEVM_USTATE -DMOSAIC_CHIMERA_PARSEVM_EXT_PORTS mosaic_chimera_parsevm.sv chimera_omni_primitives.sv
+cover_parsevm_ustate: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_PARSEVM_USTATE -DFORMAL_COVER -DMOSAIC_CHIMERA_PARSEVM_EXT_PORTS mosaic_chimera_parsevm.sv chimera_omni_primitives.sv
+mutant_parsevm_ignore_mode: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_PARSEVM_USTATE -DMOSAIC_CHIMERA_PARSEVM_EXT_PORTS -DMOSAIC_CHIMERA_MUTANT_IGNORE_MODE mosaic_chimera_parsevm.sv chimera_omni_primitives.sv
+mutant_parsevm_no_step_cap: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_PARSEVM_USTATE -DMOSAIC_CHIMERA_PARSEVM_EXT_PORTS -DMOSAIC_CHIMERA_MUTANT_NO_STEP_CAP mosaic_chimera_parsevm.sv chimera_omni_primitives.sv
+
+bmc_uoc_omni: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_UOC_OMNI mosaic_chimera_uop_cache.sv chimera_omni_primitives.sv
+prove_uoc_omni: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_UOC_OMNI mosaic_chimera_uop_cache.sv chimera_omni_primitives.sv
+cover_uoc_omni: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_UOC_OMNI -DFORMAL_COVER mosaic_chimera_uop_cache.sv chimera_omni_primitives.sv
+mutant_uoc_skip_bounds: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_UOC_OMNI -DMOSAIC_UOC_MUTANT_SKIP_BOUNDS mosaic_chimera_uop_cache.sv chimera_omni_primitives.sv
+mutant_uoc_skip_mode_key: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_UOC_OMNI -DMOSAIC_UOC_MUTANT_SKIP_MODE_KEY mosaic_chimera_uop_cache.sv chimera_omni_primitives.sv
+
+bmc_vreg_loop: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_VREG_LOOP -DMOSAIC_CHIMERA_EMITTER_EXT_PORTS mosaic_pkg.sv mosaic_chimera_emitter.sv chimera_omni_primitives.sv
+prove_vreg_loop: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_VREG_LOOP -DMOSAIC_CHIMERA_EMITTER_EXT_PORTS mosaic_pkg.sv mosaic_chimera_emitter.sv chimera_omni_primitives.sv
+cover_vreg_loop: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_VREG_LOOP -DFORMAL_COVER -DMOSAIC_CHIMERA_EMITTER_EXT_PORTS mosaic_pkg.sv mosaic_chimera_emitter.sv chimera_omni_primitives.sv
+mutant_loop_unbounded: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_VREG_LOOP -DMOSAIC_CHIMERA_EMITTER_EXT_PORTS -DMOSAIC_CHIMERA_MUTANT_LOOP_UNBOUNDED mosaic_pkg.sv mosaic_chimera_emitter.sv chimera_omni_primitives.sv
+mutant_emit_skip_bounds: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_VREG_LOOP -DMOSAIC_CHIMERA_EMITTER_EXT_PORTS -DMOSAIC_CHIMERA_MUTANT_SKIP_BOUNDS_CHECK mosaic_pkg.sv mosaic_chimera_emitter.sv chimera_omni_primitives.sv
+
+bmc_guard_nonbypass: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_GUARD_NONBYPASS -DMOSAIC_CHIMERA_EMITTER_EXT_PORTS -DMOSAIC_CHIMERA_V25_EXT_PORTS mosaic_pkg.sv mosaic_alu.sv mosaic_chimera_emitter.sv mosaic_chimera_uop_bridge.sv chimera_omni_primitives.sv
+prove_guard_nonbypass: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_GUARD_NONBYPASS -DMOSAIC_CHIMERA_EMITTER_EXT_PORTS -DMOSAIC_CHIMERA_V25_EXT_PORTS mosaic_pkg.sv mosaic_alu.sv mosaic_chimera_emitter.sv mosaic_chimera_uop_bridge.sv chimera_omni_primitives.sv
+cover_guard_nonbypass: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_GUARD_NONBYPASS -DFORMAL_COVER -DMOSAIC_CHIMERA_EMITTER_EXT_PORTS -DMOSAIC_CHIMERA_V25_EXT_PORTS mosaic_pkg.sv mosaic_alu.sv mosaic_chimera_emitter.sv mosaic_chimera_uop_bridge.sv chimera_omni_primitives.sv
+mutant_bridge_skip_sys_int: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_GUARD_NONBYPASS -DMOSAIC_CHIMERA_EMITTER_EXT_PORTS -DMOSAIC_CHIMERA_V25_EXT_PORTS -DMOSAIC_DUALFE_MUTANT_SKIP_SYS_INTERCEPT mosaic_pkg.sv mosaic_alu.sv mosaic_chimera_emitter.sv mosaic_chimera_uop_bridge.sv chimera_omni_primitives.sv
+
+bmc_pkt_trunc: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_PKT_TRUNC mosaic_chimera_vm_fetch.sv chimera_omni_primitives.sv
+prove_pkt_trunc: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_PKT_TRUNC mosaic_chimera_vm_fetch.sv chimera_omni_primitives.sv
+cover_pkt_trunc: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_PKT_TRUNC -DFORMAL_COVER mosaic_chimera_vm_fetch.sv chimera_omni_primitives.sv
+mutant_pkt_no_clamp: read_slang --single-unit -I. --top chimera_omni_primitives -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_PKT_TRUNC -DMOSAIC_VM_FETCH_MUTANT_PKT_NO_CLAMP mosaic_chimera_vm_fetch.sv chimera_omni_primitives.sv
+
+prep -flatten -top chimera_omni_primitives
+memory_map
+opt -full
+
+[files]
+rtl/core/mosaic_pkg.sv
+rtl/core/mosaic_alu.sv
+rtl/core/mosaic_chimera_parsevm.sv
+rtl/core/mosaic_chimera_uop_cache.sv
+rtl/core/mosaic_chimera_emitter.sv
+rtl/core/mosaic_chimera_uop_bridge.sv
+rtl/core/mosaic_chimera_vm_fetch.sv
+formal/chimera_omni_primitives.sv
