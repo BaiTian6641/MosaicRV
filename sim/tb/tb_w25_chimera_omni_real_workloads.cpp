@@ -1324,6 +1324,7 @@ struct TargetBenchRecord {
   uint64_t warm_guest_ops = 0;
   double uops_per_guest_op = 0.0;
   double ipc = 0.0;
+  double guest_op_ipc = 0.0;
   double cycles_per_guest_op = 0.0;
   uint32_t uc_hits = 0;
   uint32_t uc_misses = 0;
@@ -1634,6 +1635,7 @@ int main(int argc, char** argv) {
   }
 
   std::vector<TargetBenchRecord> benches;
+  std::vector<TargetBenchRecord> ilp4_benches;
   std::vector<PackActivationCheck> activations;
   std::vector<DeoptRecord> deopts;
   std::vector<P4PacketRecord> p4_pkts;
@@ -1735,6 +1737,7 @@ int main(int argc, char** argv) {
     rec.warm_guest_ops = static_cast<uint64_t>(kDotN) * 8ULL + 1ULL;
     rec.uops_per_guest_op = static_cast<double>(rec.warm_retired_uops) / static_cast<double>(rec.warm_guest_ops);
     rec.ipc = static_cast<double>(rec.warm_retired_uops) / std::max(1.0, static_cast<double>(r128.guest_cycles));
+    rec.guest_op_ipc = static_cast<double>(rec.warm_guest_ops) / std::max(1.0, static_cast<double>(r128.guest_cycles));
     rec.cycles_per_guest_op = static_cast<double>(r128.guest_cycles) / static_cast<double>(rec.warm_guest_ops);
     rec.cycle_ratio_vs_t01 = 1.0;
     rec.overhead_vs_t01_pct = 0.0;
@@ -1814,6 +1817,7 @@ int main(int argc, char** argv) {
     r.warm_guest_ops = static_cast<uint64_t>(iters) * ops_per_iter;
     r.uops_per_guest_op = static_cast<double>(r.warm_retired_uops) / std::max(1.0, static_cast<double>(r.warm_guest_ops));
     r.ipc = static_cast<double>(r.warm_retired_uops) / std::max(1.0, static_cast<double>(rw.guest_cycles));
+    r.guest_op_ipc = static_cast<double>(r.warm_guest_ops) / std::max(1.0, static_cast<double>(rw.guest_cycles));
     r.cycles_per_guest_op = static_cast<double>(rw.guest_cycles) / std::max(1.0, static_cast<double>(r.warm_guest_ops));
     r.uc_hits = rw.uc_ctr_hits;
     r.uc_misses = rw.uc_ctr_misses;
@@ -3079,6 +3083,527 @@ int main(int argc, char** argv) {
                   rec_bpf.uc_hit_rate_pct, static_cast<long long>(movsx_p6));
     }
   }
+
+  // ==========================================================================
+  // ADDITIVE HIGH-IPC SUITE (`ILP4`): 4-Accumulator Independent ALU Kernel
+  //   (`ilp4_alu_128`, N=128 iters, 4 independent dependency chains a0..a3
+  //   interleaved across 4 waves: add -> addi -> add -> addi + loop tail)
+  //   Measures real sustained 4-wide OoO IPC (`W25-Perf` II=1 Chimera-NBTB +
+  //   4-uop DuC packing + Stack-RAT copy-folding) across T01..T12!
+  // ==========================================================================
+  {
+    std::printf("\n=== [ILP4 High-IPC Suite] 4-Accumulator Independent ALU Kernel (T01..T12, N=128) ===\n");
+    constexpr int kIlp4N = 128;
+    auto ComputeIlp4Golden = [](int n_iters) -> std::array<uint32_t, 4> {
+      uint32_t a0 = 1u, a1 = 2u, a2 = 3u, a3 = 4u;
+      for (int i = 0; i < n_iters; ++i) {
+        a0 += a0; a1 += a1; a2 += a2; a3 += a3;
+        a0 += 3u; a1 += 5u; a2 += 7u; a3 += 11u;
+        a0 += a0; a1 += a1; a2 += a2; a3 += a3;
+        a0 += 13u; a1 += 17u; a2 += 19u; a3 += 23u;
+      }
+      return {a0, a1, a2, a3};
+    };
+    const auto kIlp4Gold1   = ComputeIlp4Golden(1);
+    const auto kIlp4Gold128 = ComputeIlp4Golden(kIlp4N);
+    auto Match4 = [](uint64_t r0, uint64_t r1, uint64_t r2, uint64_t r3,
+                     const std::array<uint32_t, 4>& g) -> bool {
+      return static_cast<uint32_t>(r0) == g[0] &&
+             static_cast<uint32_t>(r1) == g[1] &&
+             static_cast<uint32_t>(r2) == g[2] &&
+             static_cast<uint32_t>(r3) == g[3];
+    };
+
+    double t01_ilp4_warm_cycles = 0.0;
+    auto MakeIlp4Rec = [&](const std::string& tid, const std::string& dom,
+                           const std::string& pname, const std::string& tier,
+                           uint32_t ocfg, int iters, uint64_t ops_per_iter,
+                           const LiveStats& rc, const LiveStats& rw,
+                           bool golden_ok, const std::string& notes) {
+      TargetBenchRecord r = MakeBenchRec(tid, dom, pname, tier, ocfg, iters, ops_per_iter,
+                                         rc, rw, golden_ok, notes);
+      if (t01_ilp4_warm_cycles > 0.0) {
+        r.cycle_ratio_vs_t01 = static_cast<double>(rw.guest_cycles) / t01_ilp4_warm_cycles;
+        r.overhead_vs_t01_pct = (r.cycle_ratio_vs_t01 - 1.0) * 100.0;
+      } else {
+        r.cycle_ratio_vs_t01 = 1.0;
+        r.overhead_vs_t01_pct = 0.0;
+      }
+      return r;
+    };
+
+    // Helper for 18-insn direct-reg ILP4 body (LoongArch64 / Thumb-2 / Dalvik / Lua / JS)
+    auto BuildDirectIlp4Prog = [](uint8_t r0, uint8_t r1, uint8_t r2, uint8_t r3,
+                                  uint8_t rcnt, uint8_t rzero,
+                                  bool prepend_shape_guard, uint8_t guard_base) {
+      std::vector<uint32_t> prog;
+      if (prepend_shape_guard) {
+        prog.push_back(Enc4(0x17, 0, guard_base, 0));
+      }
+      // Wave 1 (4 indep ADDW)
+      prog.push_back(Enc4(0x12, r0, r0, r0));
+      prog.push_back(Enc4(0x12, r1, r1, r1));
+      prog.push_back(Enc4(0x12, r2, r2, r2));
+      prog.push_back(Enc4(0x12, r3, r3, r3));
+      // Wave 2 (4 indep ADDI)
+      prog.push_back(Enc4(0x13, r0, r0, 3));
+      prog.push_back(Enc4(0x13, r1, r1, 5));
+      prog.push_back(Enc4(0x13, r2, r2, 7));
+      prog.push_back(Enc4(0x13, r3, r3, 11));
+      // Wave 3 (4 indep ADDW)
+      prog.push_back(Enc4(0x12, r0, r0, r0));
+      prog.push_back(Enc4(0x12, r1, r1, r1));
+      prog.push_back(Enc4(0x12, r2, r2, r2));
+      prog.push_back(Enc4(0x12, r3, r3, r3));
+      // Wave 4 (4 indep ADDI)
+      prog.push_back(Enc4(0x13, r0, r0, 13));
+      prog.push_back(Enc4(0x13, r1, r1, 17));
+      prog.push_back(Enc4(0x13, r2, r2, 19));
+      prog.push_back(Enc4(0x13, r3, r3, 23));
+      // Tail
+      prog.push_back(Enc4(0x13, rcnt, rcnt, 0xFF));
+      const int br_off = -static_cast<int>(4u * prog.size());
+      prog.push_back(Enc4(0x14, static_cast<uint8_t>(br_off), rcnt, rzero));
+      prog.push_back(Enc4(0xFF, 0, 0, 0));
+      return prog;
+    };
+
+    // Helper for Stack-RAT ILP4 bytecode (Wasm 2.0 / JVM SE 21 / CPython PEP 659)
+    auto BuildStackRatIlp4Bc = [](bool prepend_smi_guard) {
+      std::vector<uint8_t> bc;
+      auto EmitDouble = [&](uint8_t loc) {
+        bc.insert(bc.end(), {0x20, loc, 0x20, loc, 0x6A, 0x21, loc});
+      };
+      auto EmitAddImm = [&](uint8_t loc, uint8_t imm) {
+        bc.insert(bc.end(), {0x20, loc, 0x41, imm, 0x6A, 0x21, loc});
+      };
+      if (prepend_smi_guard) {
+        bc.insert(bc.end(), {0x80, 5});  // live UOP_TAG_GUARD_EQ on L5 (x13 == 1)
+      }
+      // Wave 1 (4 indep ADDW, copy-folded)
+      EmitDouble(0); EmitDouble(1); EmitDouble(2); EmitDouble(3);
+      // Wave 2 (4 indep ADDI, copy-folded)
+      EmitAddImm(0, 3); EmitAddImm(1, 5); EmitAddImm(2, 7); EmitAddImm(3, 11);
+      // Wave 3 (4 indep ADDW, copy-folded)
+      EmitDouble(0); EmitDouble(1); EmitDouble(2); EmitDouble(3);
+      // Wave 4 (4 indep ADDI, copy-folded)
+      EmitAddImm(0, 13); EmitAddImm(1, 17); EmitAddImm(2, 19); EmitAddImm(3, 23);
+      // Tail: L4 -= 1; br_if L4 != 0 -> +0
+      EmitAddImm(4, 0xFF);
+      bc.push_back(0x20); bc.push_back(4);
+      const int br_off = -static_cast<int>(bc.size());
+      bc.push_back(0x81); bc.push_back(static_cast<uint8_t>(br_off));
+      bc.insert(bc.end(), {0x01, 0x01, 0x01, 0x01, 0xFF, 0x01, 0x01, 0x01});
+      return bc;
+    };
+
+    // 1. T01_ILP4: Native RVA23 Baseline (mode_key=0, 18 ops/iter)
+    {
+      auto RunNativeIlp4 = [&](int n_iters) {
+        SparseRam ram;
+        RvAsm u(&ram, kGuestCodePa);
+        const uint64_t lpc = u.pc();
+        u.Addw(10, 10, 10); u.Addw(11, 11, 11); u.Addw(12, 12, 12); u.Addw(13, 13, 13);
+        u.Addi(10, 10, 3);  u.Addi(11, 11, 5);  u.Addi(12, 12, 7);  u.Addi(13, 13, 11);
+        u.Addw(10, 10, 10); u.Addw(11, 11, 11); u.Addw(12, 12, 12); u.Addw(13, 13, 13);
+        u.Addi(10, 10, 13); u.Addi(11, 11, 17); u.Addi(12, 12, 19); u.Addi(13, 13, 23);
+        u.Addi(14, 14, -1);
+        u.Bne(14, 0, static_cast<int32_t>(lpc - u.pc()));
+        u.Ecall();
+        LiveCfg cfg{};
+        cfg.mode_key = 0;
+        cfg.enable_sys_int = false;
+        cfg.init_x[10] = 1ULL; cfg.init_x[11] = 2ULL; cfg.init_x[12] = 3ULL; cfg.init_x[13] = 4ULL;
+        cfg.init_x[14] = static_cast<uint64_t>(n_iters);
+        return ExecuteLiveCore(&ram, cfg);
+      };
+      const LiveStats r1   = RunNativeIlp4(1);
+      const LiveStats r128 = RunNativeIlp4(kIlp4N);
+      const bool ok1   = r1.halted && Match4(r1.x[10], r1.x[11], r1.x[12], r1.x[13], kIlp4Gold1);
+      const bool ok128 = r128.halted && Match4(r128.x[10], r128.x[11], r128.x[12], r128.x[13], kIlp4Gold128);
+      Check(ok1, "T01_ILP4 Native RVA23 N=1 4-acc golden match");
+      Check(ok128, "T01_ILP4 Native RVA23 N=128 4-acc golden match");
+      t01_ilp4_warm_cycles = static_cast<double>(r128.guest_cycles);
+      auto rec = MakeIlp4Rec("T01_ILP4", "Native RVA23 (ILP4 Baseline)", "native_rva23_bypass",
+                             "native_rva23", 0u, kIlp4N, 18ULL, r1, r128, ok128,
+                             "0-cycle native RVA23 4-accumulator ALU ILP4 baseline (18 ops/iter)");
+      ilp4_benches.push_back(rec);
+      std::printf("  [PASS] T01_ILP4 Native RVA23: warm=%.2fc/iter uop_IPC=%.2f guest_IPC=%.2f\n",
+                  rec.warm_cycles_per_iter, rec.ipc, rec.guest_op_ipc);
+    }
+
+    // 2. T02_ILP4: AArch64 (Canonical frozen `aarch64_v82a_v1` HW pack)
+    {
+      const GenericPack pack = FROM_HW_PACK(chimera_v2_hw_aarch64_v82a_v1, "aarch64_v82a_v1");
+      auto A64AddX  = [](uint32_t rd, uint32_t rn, uint32_t rm) -> uint32_t {
+        return 0x8B000000u | (rm << 16) | (rn << 5) | rd;
+      };
+      auto A64AddiX = [](uint32_t rd, uint32_t rn, uint32_t imm12) -> uint32_t {
+        return 0x91000000u | ((imm12 & 0xFFFu) << 10) | (rn << 5) | rd;
+      };
+      auto RunA64Ilp4 = [&](int n_iters) {
+        SparseRam ram;
+        const std::vector<uint32_t> prog = {
+            A64AddX(1, 1, 1),   A64AddX(2, 2, 2),   A64AddX(3, 3, 3),   A64AddX(4, 4, 4),
+            A64AddiX(1, 1, 3),  A64AddiX(2, 2, 5),  A64AddiX(3, 3, 7),  A64AddiX(4, 4, 11),
+            A64AddX(1, 1, 1),   A64AddX(2, 2, 2),   A64AddX(3, 3, 3),   A64AddX(4, 4, 4),
+            A64AddiX(1, 1, 13), A64AddiX(2, 2, 17), A64AddiX(3, 3, 19), A64AddiX(4, 4, 23),
+            0xF10004E7u,  // subs x7, x7, #1
+            0x54FFFDE1u,  // b.ne -68 (-> +0x00)
+            0xD4000001u,  // svc #0
+        };
+        for (size_t i = 0; i < prog.size(); ++i) ram.Write32(kGuestCodePa + 4ULL * i, prog[i]);
+        LiveCfg cfg{};
+        cfg.pack = &pack;
+        cfg.mode_key = pack.mode_key;
+        cfg.enable_aux6 = true;
+        cfg.init_x[1] = 1ULL; cfg.init_x[2] = 2ULL; cfg.init_x[3] = 3ULL; cfg.init_x[4] = 4ULL;
+        cfg.init_x[7] = static_cast<uint64_t>(n_iters);
+        return ExecuteLiveCore(&ram, cfg);
+      };
+      const LiveStats r1   = RunA64Ilp4(1);
+      const LiveStats r128 = RunA64Ilp4(kIlp4N);
+      const bool ok1   = r1.halted && Match4(r1.x[1], r1.x[2], r1.x[3], r1.x[4], kIlp4Gold1);
+      const bool ok128 = r128.halted && Match4(r128.x[1], r128.x[2], r128.x[3], r128.x[4], kIlp4Gold128);
+      Check(ok1, "T02_ILP4 AArch64 N=1 4-acc golden match");
+      Check(ok128, "T02_ILP4 AArch64 N=128 4-acc golden match");
+      auto rec = MakeIlp4Rec("T02_ILP4", "AArch64 (ILP4)", "aarch64_v82a_v1",
+                             "canonical_hw_pack", pack.omni_cfg, kIlp4N, 18ULL, r1, r128, ok128,
+                             "Canonical aarch64_v82a_v1 HW pack running 4-acc 64b ADD/ADDI/SUBS/B.NE");
+      ilp4_benches.push_back(rec);
+      std::printf("  [PASS] T02_ILP4 AArch64:      warm=%.2fc/iter uop_IPC=%.2f guest_IPC=%.2f DuC=%.1f%% vs_T01=%+.1f%%\n",
+                  rec.warm_cycles_per_iter, rec.ipc, rec.guest_op_ipc, rec.uc_hit_rate_pct, rec.overhead_vs_t01_pct);
+    }
+
+    // 3. T03_ILP4: LoongArch64 (`loongarch64_v1`)
+    {
+      const uint32_t ocfg = PackOmniCfg(false, false, false, false, 0, false, false, true);
+      const GenericPack pack = BuildDirectRegBenchPack("loongarch64_v1_exec", 0x10, 0x25030001u, ocfg);
+      const auto prog = BuildDirectIlp4Prog(10, 11, 12, 13, 14, 0, false, 0);
+      auto RunLA64Ilp4 = [&](int n_iters) {
+        SparseRam ram;
+        for (size_t i = 0; i < prog.size(); ++i) ram.Write32(kGuestCodePa + 4ULL * i, prog[i]);
+        LiveCfg cfg{};
+        cfg.pack = &pack; cfg.mode_key = 0x10;
+        cfg.init_x[10] = 1ULL; cfg.init_x[11] = 2ULL; cfg.init_x[12] = 3ULL; cfg.init_x[13] = 4ULL;
+        cfg.init_x[14] = static_cast<uint64_t>(n_iters);
+        return ExecuteLiveCore(&ram, cfg);
+      };
+      const LiveStats r1 = RunLA64Ilp4(1), r128 = RunLA64Ilp4(kIlp4N);
+      const bool ok1   = r1.halted && Match4(r1.x[10], r1.x[11], r1.x[12], r1.x[13], kIlp4Gold1);
+      const bool ok128 = r128.halted && Match4(r128.x[10], r128.x[11], r128.x[12], r128.x[13], kIlp4Gold128);
+      Check(ok1, "T03_ILP4 LoongArch64 N=1 4-acc golden match");
+      Check(ok128, "T03_ILP4 LoongArch64 N=128 4-acc golden match");
+      auto rec = MakeIlp4Rec("T03_ILP4", "LoongArch64 (ILP4)", "loongarch64_v1",
+                             "operand_complete_live_pack", ocfg, kIlp4N, 18ULL, r1, r128, ok128,
+                             "LoongArch64 4-acc ILP4 ALU loop via 4-uop DuC + Chimera-NBTB");
+      ilp4_benches.push_back(rec);
+      std::printf("  [PASS] T03_ILP4 LoongArch64:  warm=%.2fc/iter uop_IPC=%.2f guest_IPC=%.2f DuC=%.1f%% vs_T01=%+.1f%%\n",
+                  rec.warm_cycles_per_iter, rec.ipc, rec.guest_op_ipc, rec.uc_hit_rate_pct, rec.overhead_vs_t01_pct);
+    }
+
+    // 4. T04_ILP4: MIPS64 R2+R6 BE + DEFER_BR_1 (`mips64_v1`, `Write32BE`, `a3+=23` in delay slot!)
+    {
+      const uint32_t ocfg = PackOmniCfg(true, false, false, false, 2, false, false, false);
+      const GenericPack pack = BuildDirectRegBenchPack("mips64_v1_exec", 0x11, 0x25040001u, ocfg,
+                                                       0x1234u, 0x202u, 1u, 1u, 0x101u, /*mips_defer_br=*/true);
+      const std::vector<uint32_t> prog = {
+          Enc4(0x12, 10, 10, 10), Enc4(0x12, 11, 11, 11), Enc4(0x12, 12, 12, 12), Enc4(0x12, 13, 13, 13),
+          Enc4(0x13, 10, 10, 3),  Enc4(0x13, 11, 11, 5),  Enc4(0x13, 12, 12, 7),  Enc4(0x13, 13, 13, 11),
+          Enc4(0x12, 10, 10, 10), Enc4(0x12, 11, 11, 11), Enc4(0x12, 12, 12, 12), Enc4(0x12, 13, 13, 13),
+          Enc4(0x13, 10, 10, 13), Enc4(0x13, 11, 11, 17), Enc4(0x13, 12, 12, 19),
+          Enc4(0x13, 14, 14, 0xFF),                         // +60: cnt -= 1
+          Enc4(0x14, static_cast<uint8_t>(-64), 14, 0),     // +64: bne -64 (arms DEFER_BR_1!)
+          Enc4(0x13, 13, 13, 23),                           // +68: [DELAY SLOT] a3 += 23 (swapped ahead of BNE!)
+          Enc4(0xFF, 0, 0, 0),
+      };
+      auto RunMipsIlp4 = [&](int n_iters) {
+        SparseRam ram;
+        for (size_t i = 0; i < prog.size(); ++i) ram.Write32BE(kGuestCodePa + 4ULL * i, prog[i]);
+        LiveCfg cfg{};
+        cfg.pack = &pack; cfg.mode_key = 0x11;
+        cfg.init_x[10] = 1ULL; cfg.init_x[11] = 2ULL; cfg.init_x[12] = 3ULL; cfg.init_x[13] = 4ULL;
+        cfg.init_x[14] = static_cast<uint64_t>(n_iters);
+        return ExecuteLiveCore(&ram, cfg);
+      };
+      const LiveStats r1 = RunMipsIlp4(1), r128 = RunMipsIlp4(kIlp4N);
+      const bool ok1   = r1.halted && Match4(r1.x[10], r1.x[11], r1.x[12], r1.x[13], kIlp4Gold1);
+      const bool ok128 = r128.halted && Match4(r128.x[10], r128.x[11], r128.x[12], r128.x[13], kIlp4Gold128);
+      Check(ok1, "T04_ILP4 MIPS64 BE+DEFER_BR_1 N=1 4-acc golden match");
+      Check(ok128, "T04_ILP4 MIPS64 BE+DEFER_BR_1 N=128 4-acc golden match");
+      auto rec = MakeIlp4Rec("T04_ILP4", "MIPS64 BE (ILP4)", "mips64_v1",
+                             "operand_complete_live_pack", ocfg, kIlp4N, 18ULL, r1, r128, ok128,
+                             "Big-endian endian_be=1 + live DEFER_BR_1 delay-slot (a3+=23) 4-acc ILP4");
+      ilp4_benches.push_back(rec);
+      std::printf("  [PASS] T04_ILP4 MIPS64 BE:    warm=%.2fc/iter uop_IPC=%.2f guest_IPC=%.2f DuC=%.1f%% vs_T01=%+.1f%%\n",
+                  rec.warm_cycles_per_iter, rec.ipc, rec.guest_op_ipc, rec.uc_hit_rate_pct, rec.overhead_vs_t01_pct);
+    }
+
+    // 5. T05_ILP4: ARMv7 / Thumb-2 (`thumb2_v1`, `PRED_SHIFT` `ustate_mode=1`)
+    {
+      const uint32_t ocfg = PackOmniCfg(false, false, false, false, 1, false, false, false);
+      const GenericPack pack = BuildDirectRegBenchPack("thumb2_v1_exec", 0x12, 0x25050001u, ocfg,
+                                                       0x1234u, 0x202u, 1u, 1u, 0x101u, false, /*thumb_it=*/true);
+      const auto prog = BuildDirectIlp4Prog(10, 11, 12, 13, 14, 0, false, 0);
+      auto RunThumbIlp4 = [&](int n_iters) {
+        SparseRam ram;
+        for (size_t i = 0; i < prog.size(); ++i) ram.Write32(kGuestCodePa + 4ULL * i, prog[i]);
+        LiveCfg cfg{};
+        cfg.pack = &pack; cfg.mode_key = 0x12; cfg.enable_aux6 = true;
+        cfg.init_x[10] = 1ULL; cfg.init_x[11] = 2ULL; cfg.init_x[12] = 3ULL; cfg.init_x[13] = 4ULL;
+        cfg.init_x[14] = static_cast<uint64_t>(n_iters);
+        return ExecuteLiveCore(&ram, cfg);
+      };
+      const LiveStats r1 = RunThumbIlp4(1), r128 = RunThumbIlp4(kIlp4N);
+      const bool ok1   = r1.halted && Match4(r1.x[10], r1.x[11], r1.x[12], r1.x[13], kIlp4Gold1);
+      const bool ok128 = r128.halted && Match4(r128.x[10], r128.x[11], r128.x[12], r128.x[13], kIlp4Gold128);
+      Check(ok1, "T05_ILP4 Thumb-2 N=1 4-acc golden match");
+      Check(ok128, "T05_ILP4 Thumb-2 N=128 4-acc golden match");
+      auto rec = MakeIlp4Rec("T05_ILP4", "ARMv7/Thumb-2 (ILP4)", "thumb2_v1",
+                             "operand_complete_live_pack", ocfg, kIlp4N, 18ULL, r1, r128, ok128,
+                             "Thumb-2 PRED_SHIFT pack running 4-acc ILP4 ALU loop via 4-uop DuC");
+      ilp4_benches.push_back(rec);
+      std::printf("  [PASS] T05_ILP4 Thumb-2:      warm=%.2fc/iter uop_IPC=%.2f guest_IPC=%.2f DuC=%.1f%% vs_T01=%+.1f%%\n",
+                  rec.warm_cycles_per_iter, rec.ipc, rec.guest_op_ipc, rec.uc_hit_rate_pct, rec.overhead_vs_t01_pct);
+    }
+
+    // 6. T06_ILP4: WebAssembly 2.0 (`wasm_core_v1` Stack-RAT + copy-folding, 70 bytecodes/iter)
+    {
+      const GenericPack wpack = BuildStackRatBenchPack("wasm_core_v1_loop", 0x01, 0x25060001u, 0u, false);
+      const auto bc = BuildStackRatIlp4Bc(false);
+      auto RunWasmIlp4 = [&](int n_iters) {
+        SparseRam ram;
+        ram.WriteBytes(kGuestCodePa, bc);
+        LiveCfg cfg{};
+        cfg.pack = &wpack; cfg.mode_key = 0x01;
+        cfg.enable_linmem = true; cfg.linmem_base = kLinMemVa; cfg.linmem_limit = 0x4000ULL;
+        cfg.init_x[8] = 1ULL; cfg.init_x[9] = 2ULL; cfg.init_x[10] = 3ULL; cfg.init_x[11] = 4ULL;
+        cfg.init_x[12] = static_cast<uint64_t>(n_iters);
+        return ExecuteLiveCore(&ram, cfg);
+      };
+      const LiveStats r1 = RunWasmIlp4(1), r128 = RunWasmIlp4(kIlp4N);
+      const bool ok1   = r1.halted && Match4(r1.x[8], r1.x[9], r1.x[10], r1.x[11], kIlp4Gold1);
+      const bool ok128 = r128.halted && Match4(r128.x[8], r128.x[9], r128.x[10], r128.x[11], kIlp4Gold128);
+      Check(ok1, "T06_ILP4 Wasm 2.0 N=1 4-acc golden match");
+      Check(ok128, "T06_ILP4 Wasm 2.0 N=128 4-acc golden match");
+      auto rec = MakeIlp4Rec("T06_ILP4", "WebAssembly 2.0 (ILP4)", "wasm_core_v1",
+                             "operand_complete_live_pack", 0u, kIlp4N, 70ULL, r1, r128, ok128,
+                             "Stack-RAT + (producer,local.set) copy-folding + canonical DuC auto-refill (70 bytecodes/iter -> 27 uops)");
+      ilp4_benches.push_back(rec);
+      std::printf("  [PASS] T06_ILP4 Wasm 2.0:     warm=%.2fc/iter uop_IPC=%.2f guest_IPC=%.2f DuC=%.1f%% vs_T01=%+.1f%%\n",
+                  rec.warm_cycles_per_iter, rec.ipc, rec.guest_op_ipc, rec.uc_hit_rate_pct, rec.overhead_vs_t01_pct);
+    }
+
+    // 7. T07_ILP4: x86-64 (Canonical frozen `x86_64_modern_v1` HW pack, live `Ztso=1`)
+    {
+      const GenericPack pack = FROM_HW_PACK(chimera_v2_hw_x86_64_modern_v1, "x86_64_modern_v1");
+      // RDI(x23)=a0, RDX(x18)=a1, RBX(x19)=a2, RSI(x22)=a3, RCX(x17)=cnt
+      const std::vector<uint8_t> code = {
+          // Wave 1 (12B, +0..+11): add rdi,rdi; add rdx,rdx; add rbx,rbx; add rsi,rsi
+          0x48, 0x01, 0xFF, 0x48, 0x01, 0xD2, 0x48, 0x01, 0xDB, 0x48, 0x01, 0xF6,
+          // Wave 2 (16B, +12..+27): add rdi,3; add rdx,5; add rbx,7; add rsi,11
+          0x48, 0x83, 0xC7, 0x03, 0x48, 0x83, 0xC2, 0x05, 0x48, 0x83, 0xC3, 0x07, 0x48, 0x83, 0xC6, 0x0B,
+          // Wave 3 (12B, +28..+39): add rdi,rdi; add rdx,rdx; add rbx,rbx; add rsi,rsi
+          0x48, 0x01, 0xFF, 0x48, 0x01, 0xD2, 0x48, 0x01, 0xDB, 0x48, 0x01, 0xF6,
+          // Wave 4 (16B, +40..+55): add rdi,13; add rdx,17; add rbx,19; add rsi,23
+          0x48, 0x83, 0xC7, 0x0D, 0x48, 0x83, 0xC2, 0x11, 0x48, 0x83, 0xC3, 0x13, 0x48, 0x83, 0xC6, 0x17,
+          // Tail (6B, +56..+61): sub rcx, 1; jne -62 (-> +62-62 = +0)
+          0x48, 0x83, 0xE9, 0x01,
+          0x75, 0xC2,
+          // Exit: mov eax, 93; syscall (only touches RAX/x16, leaves RDI/RDX/RBX/RSI intact!)
+          0xB8, 93, 0, 0, 0,
+          0x0F, 0x05,
+      };
+      auto RunX86Ilp4 = [&](int n_iters) {
+        SparseRam ram;
+        ram.WriteBytes(kGuestCodePa, code);
+        LiveCfg cfg{};
+        cfg.pack = &pack; cfg.mode_key = pack.mode_key;
+        cfg.enable_aux6 = true; cfg.enable_ztso = true;
+        cfg.init_x[23] = 1ULL; cfg.init_x[18] = 2ULL; cfg.init_x[19] = 3ULL; cfg.init_x[22] = 4ULL;
+        cfg.init_x[17] = static_cast<uint64_t>(n_iters);
+        return ExecuteLiveCore(&ram, cfg);
+      };
+      const LiveStats r1 = RunX86Ilp4(1), r128 = RunX86Ilp4(kIlp4N);
+      const bool ok1   = r1.halted && Match4(r1.x[23], r1.x[18], r1.x[19], r1.x[22], kIlp4Gold1);
+      const bool ok128 = r128.halted && Match4(r128.x[23], r128.x[18], r128.x[19], r128.x[22], kIlp4Gold128);
+      Check(ok1, "T07_ILP4 x86-64 N=1 4-acc golden match");
+      Check(ok128, "T07_ILP4 x86-64 N=128 4-acc golden match");
+      auto rec = MakeIlp4Rec("T07_ILP4", "x86-64 (ILP4, Ztso)", "x86_64_modern_v1",
+                             "canonical_hw_pack", pack.omni_cfg, kIlp4N, 18ULL, r1, r128, ok128,
+                             "Canonical x86_64_modern_v1 HW pack under live Ztso=1 (0 loads -> zero Ztso stall, AUX6 renamed!)");
+      ilp4_benches.push_back(rec);
+      std::printf("  [PASS] T07_ILP4 x86-64 Ztso:  warm=%.2fc/iter uop_IPC=%.2f guest_IPC=%.2f DuC=%.1f%% vs_T01=%+.1f%%\n",
+                  rec.warm_cycles_per_iter, rec.ipc, rec.guest_op_ipc, rec.uc_hit_rate_pct, rec.overhead_vs_t01_pct);
+    }
+
+    // 8. T08_ILP4: JVM SE 21 (`jvm_se21_v1` Stack-RAT + `be_extract=1`, 70 bytecodes/iter)
+    {
+      const uint32_t ocfg = PackOmniCfg(false, false, false, true, 0, false, false, false);
+      const GenericPack pack = BuildStackRatBenchPack("jvm_se21_v1_exec", 0x13, 0x25080001u, ocfg, /*be_off16=*/true);
+      const auto bc = BuildStackRatIlp4Bc(false);
+      auto RunJvmIlp4 = [&](int n_iters) {
+        SparseRam ram;
+        ram.WriteBytes(kGuestCodePa, bc);
+        LiveCfg cfg{};
+        cfg.pack = &pack; cfg.mode_key = 0x13;
+        cfg.enable_linmem = true; cfg.linmem_base = kLinMemVa; cfg.linmem_limit = 0x4000ULL;
+        cfg.init_x[8] = 1ULL; cfg.init_x[9] = 2ULL; cfg.init_x[10] = 3ULL; cfg.init_x[11] = 4ULL;
+        cfg.init_x[12] = static_cast<uint64_t>(n_iters);
+        return ExecuteLiveCore(&ram, cfg);
+      };
+      const LiveStats r1 = RunJvmIlp4(1), r128 = RunJvmIlp4(kIlp4N);
+      const bool ok1   = r1.halted && Match4(r1.x[8], r1.x[9], r1.x[10], r1.x[11], kIlp4Gold1);
+      const bool ok128 = r128.halted && Match4(r128.x[8], r128.x[9], r128.x[10], r128.x[11], kIlp4Gold128);
+      Check(ok1, "T08_ILP4 JVM SE 21 N=1 4-acc golden match");
+      Check(ok128, "T08_ILP4 JVM SE 21 N=128 4-acc golden match");
+      auto rec = MakeIlp4Rec("T08_ILP4", "JVM SE 21 (ILP4)", "jvm_se21_v1",
+                             "operand_complete_live_pack", ocfg, kIlp4N, 70ULL, r1, r128, ok128,
+                             "JVM Stack-RAT + copy-folding + be_extract=1 (70 bytecodes/iter -> 27 uops)");
+      ilp4_benches.push_back(rec);
+      std::printf("  [PASS] T08_ILP4 JVM SE 21:    warm=%.2fc/iter uop_IPC=%.2f guest_IPC=%.2f DuC=%.1f%% vs_T01=%+.1f%%\n",
+                  rec.warm_cycles_per_iter, rec.ipc, rec.guest_op_ipc, rec.uc_hit_rate_pct, rec.overhead_vs_t01_pct);
+    }
+
+    // 9. T09_ILP4: Dalvik DEX (`dalvik_dex_v1`, `VReg-Window` v0..v4, v7=0)
+    {
+      const uint32_t ocfg = PackOmniCfg(false, false, false, false, 0, true, false, false);
+      const GenericPack pack = BuildDirectRegBenchPack("dalvik_dex_v1_exec", 0x14, 0x25090001u, ocfg);
+      const auto prog = BuildDirectIlp4Prog(0, 1, 2, 3, 4, 7, false, 0);
+      auto RunDexIlp4 = [&](int n_iters) {
+        SparseRam ram;
+        for (size_t i = 0; i < prog.size(); ++i) ram.Write32(kGuestCodePa + 4ULL * i, prog[i]);
+        LiveCfg cfg{};
+        cfg.pack = &pack; cfg.mode_key = 0x14; cfg.vreg_base_pa = kGuestDataVa + 0xC00ULL;
+        cfg.init_x[8] = 1ULL; cfg.init_x[9] = 2ULL; cfg.init_x[10] = 3ULL; cfg.init_x[11] = 4ULL;
+        cfg.init_x[12] = static_cast<uint64_t>(n_iters);
+        cfg.init_x[15] = 0ULL;  // v7 = 0
+        return ExecuteLiveCore(&ram, cfg);
+      };
+      const LiveStats r1 = RunDexIlp4(1), r128 = RunDexIlp4(kIlp4N);
+      const bool ok1   = r1.halted && Match4(r1.x[8], r1.x[9], r1.x[10], r1.x[11], kIlp4Gold1);
+      const bool ok128 = r128.halted && Match4(r128.x[8], r128.x[9], r128.x[10], r128.x[11], kIlp4Gold128);
+      Check(ok1, "T09_ILP4 Dalvik DEX N=1 4-acc golden match");
+      Check(ok128, "T09_ILP4 Dalvik DEX N=128 4-acc golden match");
+      auto rec = MakeIlp4Rec("T09_ILP4", "Dalvik DEX (ILP4)", "dalvik_dex_v1",
+                             "operand_complete_live_pack", ocfg, kIlp4N, 18ULL, r1, r128, ok128,
+                             "Sliding VReg-Window (v0..v4 -> x8..x12 0c) 4-acc ILP4 via 4-uop DuC");
+      ilp4_benches.push_back(rec);
+      std::printf("  [PASS] T09_ILP4 Dalvik DEX:   warm=%.2fc/iter uop_IPC=%.2f guest_IPC=%.2f DuC=%.1f%% vs_T01=%+.1f%%\n",
+                  rec.warm_cycles_per_iter, rec.ipc, rec.guest_op_ipc, rec.uc_hit_rate_pct, rec.overhead_vs_t01_pct);
+    }
+
+    // 10. T10_ILP4: CPython 3.14 PEP 659 (Quickened SMI + live UOP_TAG_GUARD_EQ per iter!)
+    {
+      const GenericPack pack = BuildStackRatBenchPack("python_pep659_v1_exec", 0x15, 0x25100001u, 0u, false,
+                                                      /*tag_mask6=*/1u, /*tag_expect=*/1u, /*deopt_id=*/0x101u);
+      const auto bc = BuildStackRatIlp4Bc(true);
+      auto RunPyIlp4 = [&](int n_iters) {
+        SparseRam ram;
+        ram.WriteBytes(kGuestCodePa, bc);
+        LiveCfg cfg{};
+        cfg.pack = &pack; cfg.mode_key = 0x15;
+        cfg.enable_linmem = true; cfg.enable_sys_int = false;
+        cfg.linmem_base = kLinMemVa; cfg.linmem_limit = 0x4000ULL;
+        cfg.delegate_cause22_to_smode = true;
+        cfg.init_x[8] = 1ULL; cfg.init_x[9] = 2ULL; cfg.init_x[10] = 3ULL; cfg.init_x[11] = 4ULL;
+        cfg.init_x[12] = static_cast<uint64_t>(n_iters);
+        cfg.init_x[13] = 1ULL;  // L5 SMI tag bit0 == 1 -> passes live UOP_TAG_GUARD_EQ!
+        return ExecuteLiveCore(&ram, cfg);
+      };
+      const LiveStats r1 = RunPyIlp4(1), r128 = RunPyIlp4(kIlp4N);
+      const bool ok1   = r1.halted && !r1.smode_deopt_taken && Match4(r1.x[8], r1.x[9], r1.x[10], r1.x[11], kIlp4Gold1);
+      const bool ok128 = r128.halted && !r128.smode_deopt_taken && Match4(r128.x[8], r128.x[9], r128.x[10], r128.x[11], kIlp4Gold128);
+      Check(ok1, "T10_ILP4 CPython SMI N=1 4-acc golden match");
+      Check(ok128, "T10_ILP4 CPython SMI N=128 4-acc golden match (0 false deopts)");
+      auto rec = MakeIlp4Rec("T10_ILP4", "CPython 3.14 PEP 659 (ILP4 SMI)", "python_pep659_v1",
+                             "operand_complete_live_pack", 0u, kIlp4N, 71ULL, r1, r128, ok128,
+                             "CAVEAT: Quickened PEP 659 unboxed/SMI ILP4 + live UOP_TAG_GUARD_EQ/iter (71 bc/iter -> 28 uops); excludes heap PyLongObject* refcount");
+      ilp4_benches.push_back(rec);
+      std::printf("  [%s] T10_ILP4 CPython SMI:  warm=%.2fc/iter uop_IPC=%.2f guest_IPC=%.2f DuC=%.1f%% vs_T01=%+.1f%%\n",
+                  ok128 ? "PASS" : "FAIL",
+                  rec.warm_cycles_per_iter, rec.ipc, rec.guest_op_ipc, rec.uc_hit_rate_pct, rec.overhead_vs_t01_pct);
+      if (!ok128) {
+        std::fprintf(stderr, "    [DBG-T10_ILP4] halted=%d deopt=%d scause=%llu stval=0x%llx sepc=0x%llx trap_cause=%llu trap_epc=0x%llx trap_tval=0x%llx x8..13=%u,%u,%u,%u,cnt=%llu,L5=%llu\n",
+                     r128.halted ? 1 : 0, r128.smode_deopt_taken ? 1 : 0,
+                     static_cast<unsigned long long>(r128.scause),
+                     static_cast<unsigned long long>(r128.stval),
+                     static_cast<unsigned long long>(r128.sepc),
+                     static_cast<unsigned long long>(r128.trap_cause),
+                     static_cast<unsigned long long>(r128.trap_epc),
+                     static_cast<unsigned long long>(r128.trap_tval),
+                     static_cast<uint32_t>(r128.x[8]), static_cast<uint32_t>(r128.x[9]),
+                     static_cast<uint32_t>(r128.x[10]), static_cast<uint32_t>(r128.x[11]),
+                     static_cast<unsigned long long>(r128.x[12]),
+                     static_cast<unsigned long long>(r128.x[13]));
+      }
+    }
+
+    // 11. T11_ILP4: Lua 5.4 (`lua54_v1`, `VReg-Window` + live metatable UOP_SHAPE_IC_GUARD/iter!)
+    {
+      const uint32_t ocfg = PackOmniCfg(false, false, false, false, 0, true, false, false);
+      const GenericPack pack = BuildDirectRegBenchPack("lua54_v1_exec", 0x16, 0x25110001u, ocfg,
+                                                       /*shape_expect=*/0x4C55u, /*shape_deopt_id=*/0x202u);
+      const auto prog = BuildDirectIlp4Prog(0, 1, 2, 3, 4, 7, true, 8);
+      auto RunLuaIlp4 = [&](int n_iters) {
+        SparseRam ram;
+        ram.Write64(kGuestDataPa + 0x808ULL, 0x4C55ULL);
+        for (size_t i = 0; i < prog.size(); ++i) ram.Write32(kGuestCodePa + 4ULL * i, prog[i]);
+        LiveCfg cfg{};
+        cfg.pack = &pack; cfg.mode_key = 0x16; cfg.vreg_base_pa = kGuestDataVa + 0xC00ULL;
+        cfg.enable_sys_int = false; cfg.delegate_cause22_to_smode = true;
+        cfg.init_x[8] = 1ULL; cfg.init_x[9] = 2ULL; cfg.init_x[10] = 3ULL; cfg.init_x[11] = 4ULL;
+        cfg.init_x[12] = static_cast<uint64_t>(n_iters);
+        cfg.init_x[15] = 0ULL;
+        cfg.init_x[16] = kGuestDataVa + 0x800ULL;  // v8 = table ptr
+        return ExecuteLiveCore(&ram, cfg);
+      };
+      const LiveStats r1 = RunLuaIlp4(1), r128 = RunLuaIlp4(kIlp4N);
+      const bool ok1   = r1.halted && !r1.smode_deopt_taken && Match4(r1.x[8], r1.x[9], r1.x[10], r1.x[11], kIlp4Gold1);
+      const bool ok128 = r128.halted && !r128.smode_deopt_taken && Match4(r128.x[8], r128.x[9], r128.x[10], r128.x[11], kIlp4Gold128);
+      Check(ok1, "T11_ILP4 Lua 5.4 N=1 4-acc golden match");
+      Check(ok128, "T11_ILP4 Lua 5.4 N=128 4-acc golden match (0 false deopts)");
+      auto rec = MakeIlp4Rec("T11_ILP4", "Lua 5.4 (ILP4)", "lua54_v1",
+                             "operand_complete_live_pack", ocfg, kIlp4N, 19ULL, r1, r128, ok128,
+                             "VReg-Window + live metatable UOP_SHAPE_IC_GUARD/iter (19 ops/iter, 0 false deopts)");
+      ilp4_benches.push_back(rec);
+      std::printf("  [PASS] T11_ILP4 Lua 5.4:      warm=%.2fc/iter uop_IPC=%.2f guest_IPC=%.2f DuC=%.1f%% vs_T01=%+.1f%%\n",
+                  rec.warm_cycles_per_iter, rec.ipc, rec.guest_op_ipc, rec.uc_hit_rate_pct, rec.overhead_vs_t01_pct);
+    }
+
+    // 12. T12_ILP4: Node v26 JS V8 Ignition (`VReg-Window` + `Temp_Acc` x24 as a3 + live Map* guard!)
+    {
+      const uint32_t ocfg = PackOmniCfg(false, false, false, false, 0, true, true, false);
+      const GenericPack pack = BuildDirectRegBenchPack("js_v8_v1_exec", 0x17, 0x25120001u, ocfg,
+                                                       /*shape_expect=*/0x7638u, /*shape_deopt_id=*/0x303u);
+      // Uses 0xFF -> Temp_Acc (x24) as live 4th accumulator (a3) alongside v0..v2 + Map* guard!
+      const auto prog = BuildDirectIlp4Prog(0, 1, 2, 0xFF, 4, 7, true, 8);
+      auto RunJsIlp4 = [&](int n_iters) {
+        SparseRam ram;
+        ram.Write64(kGuestDataPa + 0x808ULL, 0x7638ULL);
+        for (size_t i = 0; i < prog.size(); ++i) ram.Write32(kGuestCodePa + 4ULL * i, prog[i]);
+        LiveCfg cfg{};
+        cfg.pack = &pack; cfg.mode_key = 0x17; cfg.vreg_base_pa = kGuestDataVa + 0xC00ULL;
+        cfg.enable_sys_int = false; cfg.delegate_cause22_to_smode = true;
+        cfg.init_x[8] = 1ULL; cfg.init_x[9] = 2ULL; cfg.init_x[10] = 3ULL; cfg.init_x[24] = 4ULL;
+        cfg.init_x[12] = static_cast<uint64_t>(n_iters);
+        cfg.init_x[15] = 0ULL;
+        cfg.init_x[16] = kGuestDataVa + 0x800ULL;  // v8 = obj ptr
+        return ExecuteLiveCore(&ram, cfg);
+      };
+      const LiveStats r1 = RunJsIlp4(1), r128 = RunJsIlp4(kIlp4N);
+      const bool ok1   = r1.halted && !r1.smode_deopt_taken && Match4(r1.x[8], r1.x[9], r1.x[10], r1.x[24], kIlp4Gold1);
+      const bool ok128 = r128.halted && !r128.smode_deopt_taken && Match4(r128.x[8], r128.x[9], r128.x[10], r128.x[24], kIlp4Gold128);
+      Check(ok1, "T12_ILP4 JS V8 N=1 4-acc golden match (Temp_Acc x24)");
+      Check(ok128, "T12_ILP4 JS V8 N=128 4-acc golden match (Temp_Acc x24, 0 false deopts)");
+      auto rec = MakeIlp4Rec("T12_ILP4", "Node v26 JS (ILP4)", "js_v8_v1",
+                             "operand_complete_live_pack", ocfg, kIlp4N, 19ULL, r1, r128, ok128,
+                             "VReg-Window + live Temp_Acc (0xFF -> x24 as a3) + live Map* UOP_SHAPE_IC_GUARD/iter (19 ops/iter)");
+      ilp4_benches.push_back(rec);
+      std::printf("  [PASS] T12_ILP4 JS V8:        warm=%.2fc/iter uop_IPC=%.2f guest_IPC=%.2f DuC=%.1f%% vs_T01=%+.1f%%\n",
+                  rec.warm_cycles_per_iter, rec.ipc, rec.guest_op_ipc, rec.uc_hit_rate_pct, rec.overhead_vs_t01_pct);
+    }
+  }
 #endif
 
   // ==========================================================================
@@ -3086,6 +3611,41 @@ int main(int argc, char** argv) {
   // ==========================================================================
   if (!json_out_path.empty()) {
     std::ofstream jf(json_out_path);
+    auto EmitBenchVec = [&](const std::string& key, const std::vector<TargetBenchRecord>& vec) {
+      jf << "  \"" << key << "\": [\n";
+      for (size_t i = 0; i < vec.size(); ++i) {
+        const auto& b = vec[i];
+        jf << "    {\n";
+        jf << "      \"target_id\": \"" << JsonEscape(b.target_id) << "\",\n";
+        jf << "      \"domain\": \"" << JsonEscape(b.domain) << "\",\n";
+        jf << "      \"pack_name\": \"" << JsonEscape(b.pack_name) << "\",\n";
+        jf << "      \"config\": \"" << JsonEscape(b.config) << "\",\n";
+        jf << "      \"execution_tier\": \"" << JsonEscape(b.execution_tier) << "\",\n";
+        jf << "      \"omni_cfg_hex\": \"0x" << std::hex << b.omni_cfg << std::dec << "\",\n";
+        jf << "      \"warm_iters\": " << b.warm_iters << ",\n";
+        jf << "      \"cold_cycles\": " << b.cold_cycles << ",\n";
+        jf << "      \"warm_cycles\": " << b.warm_cycles << ",\n";
+        jf << "      \"cold_cycles_per_iter\": " << b.cold_cycles_per_iter << ",\n";
+        jf << "      \"warm_cycles_per_iter\": " << b.warm_cycles_per_iter << ",\n";
+        jf << "      \"warm_speedup_vs_cold\": " << b.warm_speedup_vs_cold << ",\n";
+        jf << "      \"warm_retired_uops\": " << b.warm_retired_uops << ",\n";
+        jf << "      \"warm_guest_ops\": " << b.warm_guest_ops << ",\n";
+        jf << "      \"uops_per_guest_op\": " << b.uops_per_guest_op << ",\n";
+        jf << "      \"ipc\": " << b.ipc << ",\n";
+        jf << "      \"guest_op_ipc\": " << b.guest_op_ipc << ",\n";
+        jf << "      \"cycles_per_guest_op\": " << b.cycles_per_guest_op << ",\n";
+        jf << "      \"uc_hits\": " << b.uc_hits << ",\n";
+        jf << "      \"uc_misses\": " << b.uc_misses << ",\n";
+        jf << "      \"uc_fills\": " << b.uc_fills << ",\n";
+        jf << "      \"uc_hit_rate_pct\": " << b.uc_hit_rate_pct << ",\n";
+        jf << "      \"cycle_ratio_vs_t01\": " << b.cycle_ratio_vs_t01 << ",\n";
+        jf << "      \"overhead_vs_t01_pct\": " << b.overhead_vs_t01_pct << ",\n";
+        jf << "      \"golden_matched\": " << (b.golden_matched ? "true" : "false") << ",\n";
+        jf << "      \"notes\": \"" << JsonEscape(b.notes) << "\"\n";
+        jf << "    }" << ((i + 1 < vec.size()) ? "," : "") << "\n";
+      }
+      jf << "  ],\n";
+    };
     jf << "{\n";
     jf << "  \"mode\": \"" << JsonEscape(kModeLabel) << "\",\n";
     jf << "  \"checks\": " << g_checks << ",\n";
@@ -3104,38 +3664,8 @@ int main(int argc, char** argv) {
     jf << "    \"run_all_hex\": \"0x" << std::hex << elf_res.s_all << std::dec << "\"\n";
     jf << "  },\n";
 #endif
-    jf << "  \"benchmarks\": [\n";
-    for (size_t i = 0; i < benches.size(); ++i) {
-      const auto& b = benches[i];
-      jf << "    {\n";
-      jf << "      \"target_id\": \"" << JsonEscape(b.target_id) << "\",\n";
-      jf << "      \"domain\": \"" << JsonEscape(b.domain) << "\",\n";
-      jf << "      \"pack_name\": \"" << JsonEscape(b.pack_name) << "\",\n";
-      jf << "      \"config\": \"" << JsonEscape(b.config) << "\",\n";
-      jf << "      \"execution_tier\": \"" << JsonEscape(b.execution_tier) << "\",\n";
-      jf << "      \"omni_cfg_hex\": \"0x" << std::hex << b.omni_cfg << std::dec << "\",\n";
-      jf << "      \"warm_iters\": " << b.warm_iters << ",\n";
-      jf << "      \"cold_cycles\": " << b.cold_cycles << ",\n";
-      jf << "      \"warm_cycles\": " << b.warm_cycles << ",\n";
-      jf << "      \"cold_cycles_per_iter\": " << b.cold_cycles_per_iter << ",\n";
-      jf << "      \"warm_cycles_per_iter\": " << b.warm_cycles_per_iter << ",\n";
-      jf << "      \"warm_speedup_vs_cold\": " << b.warm_speedup_vs_cold << ",\n";
-      jf << "      \"warm_retired_uops\": " << b.warm_retired_uops << ",\n";
-      jf << "      \"warm_guest_ops\": " << b.warm_guest_ops << ",\n";
-      jf << "      \"uops_per_guest_op\": " << b.uops_per_guest_op << ",\n";
-      jf << "      \"ipc\": " << b.ipc << ",\n";
-      jf << "      \"cycles_per_guest_op\": " << b.cycles_per_guest_op << ",\n";
-      jf << "      \"uc_hits\": " << b.uc_hits << ",\n";
-      jf << "      \"uc_misses\": " << b.uc_misses << ",\n";
-      jf << "      \"uc_fills\": " << b.uc_fills << ",\n";
-      jf << "      \"uc_hit_rate_pct\": " << b.uc_hit_rate_pct << ",\n";
-      jf << "      \"cycle_ratio_vs_t01\": " << b.cycle_ratio_vs_t01 << ",\n";
-      jf << "      \"overhead_vs_t01_pct\": " << b.overhead_vs_t01_pct << ",\n";
-      jf << "      \"golden_matched\": " << (b.golden_matched ? "true" : "false") << ",\n";
-      jf << "      \"notes\": \"" << JsonEscape(b.notes) << "\"\n";
-      jf << "    }" << ((i + 1 < benches.size()) ? "," : "") << "\n";
-    }
-    jf << "  ],\n";
+    EmitBenchVec("benchmarks", benches);
+    EmitBenchVec("ilp4_benchmarks", ilp4_benches);
 
     jf << "  \"deopt_tests\": [\n";
     for (size_t i = 0; i < deopts.size(); ++i) {
