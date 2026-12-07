@@ -44,6 +44,10 @@
 #elif defined(TB_W25_LIVE_CORE_MODE)
 #include "Vw4_chimera_mpu_top.h"
 #include "Vw4_chimera_mpu_top___024root.h"
+#if __has_include("x86_64_modern_v1_hw.h")
+#include "x86_64_modern_v1_hw.h"
+#define TB_W25_HAS_X86_MODERN_HDR 1
+#endif
 #else
 #error "Define TB_W25_UNIT_SRAM_MODE or TB_W25_LIVE_CORE_MODE"
 #endif
@@ -232,6 +236,12 @@ class UnitSramHarness {
     dut->pvm_lut_imm_we_i = 0;
     dut->pvm_lut_imm_wdata_i = 0;
 
+    dut->cam_re_i = 0;
+    dut->cam_raddr_i = 0;
+    dut->cam_we_i = 0;
+    dut->cam_waddr_i = 0;
+    dut->cam_wdata_i = 0;
+
     dut->emit_re_i = 0;
     dut->emit_raddr_i = 0;
     dut->emit_we_i = 0;
@@ -305,6 +315,7 @@ class UnitSramHarness {
     dut->fe_uoc_lk_pc_i = 0;
     dut->fe_uoc_auto_rf_en_i = 1;
     dut->fe_vreg_base_pa_i = 0x80010000ULL;
+    dut->fe_cfg_lock_i = 0;
   }
 
   void FeCfg(uint8_t op, uint16_t idx, uint8_t sw, uint64_t data) {
@@ -407,16 +418,20 @@ void RunDirectSramVendorEquivalence(UnitSramHarness* h, bool fast_smoke) {
   h->dut->pvm_lut_imm_we_i = 1;
   h->dut->pvm_lut_imm_wdata_i = 0xABCDE1234ULL & 0xFFFFFFFFFULL;
   h->Tick();
-  // Step 2: Partial overwrite ONLY `meta` at addr 7 (must preserve `imm == 0xABCDE1234`!)
+  // Step 2: Partial overwrite ONLY `meta` at addr 7 (must preserve `imm == 0xABCDE1234` and assert `m2_wbq_busy_o`!)
   h->dut->pvm_lut_meta_we_i = 1;
   h->dut->pvm_lut_meta_wdata_i = 0x123456u & 0x7FFFFFu;
   h->dut->pvm_lut_imm_we_i = 0;
   h->Tick();
+  Check(h->dut->pvm_m2_wbq_busy_o == 1,
+        "w4_chimera_pvm_sram_ics55 Macro-2 m2_wbq_busy_o==1 while RMW merge pending");
   // Step 3: Read back addr 7 immediately (tests `pend_merged_c` bypass + commit!)
   h->dut->pvm_lut_meta_we_i = 0;
   h->dut->pvm_lut_re_i = 1;
   h->dut->pvm_lut_addr_i = 7;
   h->Tick();
+  Check(h->dut->pvm_m2_wbq_busy_o == 0,
+        "w4_chimera_pvm_sram_ics55 Macro-2 m2_wbq_busy_o==0 after RMW commit drained");
   Check(h->dut->pvm_lut_meta_rdata_o == (0x123456u & 0x7FFFFFu) &&
             h->dut->pvm_lut_imm_rdata_o == (0xABCDE1234ULL & 0xFFFFFFFFFULL),
         "w4_chimera_pvm_sram_ics55 Macro-2 partial meta RMW preserved 36b imm");
@@ -548,8 +563,42 @@ void RunDirectSramVendorEquivalence(UnitSramHarness* h, bool fast_smoke) {
   }
   h->dut->emit_we_i = 0;
   h->dut->emit_re_i = 0;
-  std::printf("  [PASS] 13-macro vendor `.v` SRAM lockstep: %d random vectors bit-exact!\n",
-              n_uoc + n_pvm + n_emit);
+
+  // 1D. `w4_chimera_cam_sram_ics55` (`1x ics55_ecos_sram_256x64_m4_ww` per bank, 160 rows `{sw[2:0], idx[4:0]}`): 600 vectors
+  std::array<uint64_t, 256> cam_sh{};
+  std::array<bool, 256> cam_init{};
+  uint64_t exp_cam = 0;
+  bool has_cam = false;
+  const int n_cam = fast_smoke ? 64 : 600;
+
+  for (int v = 0; v < n_cam; ++v) {
+    const uint64_t r = rng.Next();
+    const uint8_t wa = (v < 32) ? static_cast<uint8_t>((v % 5) * 32 + (v % 32))
+                                : static_cast<uint8_t>(r % 160ULL);
+    const uint8_t ra = static_cast<uint8_t>((r >> 8) % 160ULL);
+    const bool we = (v < 32) ? true : (((r >> 16) & 3u) == 0u);
+    const bool re = !we && cam_init[ra] && (((r >> 18) & 1u) != 0u);
+    const uint64_t wd = rng.Next();
+
+    h->dut->cam_we_i = we ? 1 : 0;
+    h->dut->cam_waddr_i = wa;
+    h->dut->cam_wdata_i = wd;
+    h->dut->cam_re_i = re ? 1 : 0;
+    h->dut->cam_raddr_i = ra;
+
+    if (we) { cam_sh[wa] = wd; cam_init[wa] = true; }
+    if (re) { exp_cam = cam_sh[ra]; has_cam = true; }
+
+    h->Tick();
+    if (has_cam) {
+      Check(h->dut->cam_rdata_o == exp_cam,
+            "w4_chimera_cam_sram_ics55 160-row 256x64_m4_ww bit-exact vs golden");
+    }
+  }
+  h->dut->cam_we_i = 0;
+  h->dut->cam_re_i = 0;
+  std::printf("  [PASS] 20-macro vendor `.v` SRAM lockstep: %d random vectors bit-exact!\n",
+              n_uoc + n_pvm + n_emit + n_cam);
 }
 
 void RunP1VmFetchTests(UnitSramHarness* h) {
@@ -847,6 +896,8 @@ void RunFePrimitivesLockstepAndNano(UnitSramHarness* h, bool mutant_loop_only) {
 
     h->FeXcmd(2, 0);  // VALIDATE
     h->FeXcmd(3, 0);  // ACTIVATE
+    Check((nano_sel ? h->dut->fe_nano_pack_state_o : h->dut->fe_hard_pack_state_o) == 4u,
+          "R16 XCMD_ACTIVATE MUST enter PACK_QUIESCING (4) drain barrier before PACK_ACTIVE");
     for (int i = 0; i < 6; ++i) h->Tick();
     h->FeXcmd(4, 0);  // ENTER
     for (int i = 0; i < 4; ++i) h->Tick();
@@ -1063,7 +1114,274 @@ void RunFePrimitivesLockstepAndNano(UnitSramHarness* h, bool mutant_loop_only) {
           "Chimera-Nano SYNC_UOC_RD=1 warm hit streamed exact post-fold uop");
     h->dut->fe_nano_sel_i = 0;
   }
-  std::printf("  [PASS] Full 13-macro frontend lockstep + P2/P3/P5 + Chimera-Nano verified!\n");
+
+  // =========================================================================
+  // --- R16 Transactional A/B Shadow-Bank (`20` Hard SRAMs) + 32-Entry CAM +
+  //     Streaming CRC-32C + `cfg_lock_i` + Nano Pre-Validate / Fail-Closed ---
+  // =========================================================================
+  {
+    auto StepStreamCrc32c80 = [](uint32_t crc, uint8_t op, uint8_t sw, uint16_t idx, uint64_t data) {
+      // 80-bit tuple `{op[2:0], sw[2:0], idx[9:0], data[63:0]}` LSB-first
+      const uint16_t hi16 = static_cast<uint16_t>((idx & 0x3FFu) |
+                                                  (static_cast<uint16_t>(sw & 0x7u) << 10) |
+                                                  (static_cast<uint16_t>(op & 0x7u) << 13));
+      uint32_t c = crc;
+      for (int bi = 0; bi < 64; ++bi) {
+        const uint32_t bit = static_cast<uint32_t>((data >> bi) & 1ULL);
+        c = ((c ^ bit) & 1u) ? ((c >> 1) ^ 0x82F63B78u) : (c >> 1);
+      }
+      for (int bi = 0; bi < 16; ++bi) {
+        const uint32_t bit = static_cast<uint32_t>((hi16 >> bi) & 1u);
+        c = ((c ^ bit) & 1u) ? ((c >> 1) ^ 0x82F63B78u) : (c >> 1);
+      }
+      return c;
+    };
+
+    constexpr uint8_t  kModeA = 0x44;
+    constexpr uint8_t  kModeB = 0x55;
+    constexpr uint32_t kHashA = 0x25AA0001u;
+    constexpr uint32_t kHashB = 0x25BB0002u;
+
+    // 1) Activate Pack A into Bank A with a CAM rule at `idx = 29` (`> 16`, proving full 32-entry CAM SRAM!)
+    //    plus LUT opcode `0x20` (`tpl=2` ADDI) and PVM entry `0` (`ACCEPT tpl=2`).
+    h->dut->fe_nano_sel_i = 0;
+    h->dut->fe_cfg_lock_i = 0;
+    h->dut->fe_mode_key_i = 0;
+    h->dut->fe_flush_i = 1; h->Tick(); h->dut->fe_flush_i = 0;
+    h->FeXcmd(5, 0);  // LEAVE
+    h->FeXcmd(6, 0);  // INVALIDATE
+    for (int i = 0; i < 6; ++i) h->Tick();
+
+    h->FeXcmd(1, 0);  // STAGE (Bank A)
+    h->FeCfg(3, 0, 0, (static_cast<uint64_t>(kHashA) << 32) | kHashA);
+    h->FeCfg(3, 0, 1, (0x01FF0000ULL << 32) | 0x43484D34ULL);
+    h->FeCfg(3, 0, 2, (32ULL << 48) | (16ULL << 32) | (16ULL << 16) | 30ULL);  // cam_used = 30 (>16!)
+    h->FeCfg(3, 0, 3, 0x8ULL);
+    h->FeCfg(6, 0, 0, 0ULL);
+    h->FeCfg(5, 0, 0, PackLutCtrl(0, 0xFF, kModeA, 0xFF, true));
+    // tpl 2: Direct ADDI (`TPL_REG_DIRECT=14, push_en=1, use_imm=1, ALU_ADD=0`)
+    h->FeCfg(2, 2, 0, PackTplWord(14, 0, 0, true, false, true, false, false, false, false, false, 0));
+    h->FeCfg(4, 0x20, 0, PackLutSw0(4, 2));
+    h->FeCfg(4, 0x20, 1, PackLutDesc(PackBf16(8, 16, false, 0, 0), PackBf16(24, 8, false, 0, 1)));
+    h->FeCfg(4, 0x20, 2, 0);
+    // CAM rule `idx = 29` (`cfg_idx = 29 << 5`): matches byte0 == `0xC7` (`len=4, tpl_id=2, imm_valid=1 -> imm=0x11, rd=x5, rs1=x0`)
+    // CAM subword2 layout: `[0]=valid(1), [8:1]=mode_val, [16:9]=mode_mask(0xFF), [21:17]=len(4), [27:22]=tpl(2), [28]=imm_v(1), [30:29]=imm_slot(1), [31]=to_vm(0), [39:32]=vm_pc(0)`
+    const uint64_t cam29_ctrl_a = 1ULL |
+                                  (static_cast<uint64_t>(kModeA) << 1) |
+                                  (0xFFULL << 9) |
+                                  (4ULL << 17) |
+                                  (2ULL << 22) |
+                                  (1ULL << 28) |
+                                  (1ULL << 29);
+    h->FeCfg(0, static_cast<uint16_t>(29u << 5), 0, 0x000000FFULL);  // mask
+    h->FeCfg(0, static_cast<uint16_t>(29u << 5), 1, 0x000000C7ULL);  // pattern (`0xC7`)
+    h->FeCfg(0, static_cast<uint16_t>(29u << 5), 2, cam29_ctrl_a);
+    h->FeCfg(0, static_cast<uint16_t>(29u << 5), 3, PackLutDesc(PackBf16(8, 16, false, 0, 0)));
+    h->FeCfg(0, static_cast<uint16_t>(29u << 5), 4, 0x11ULL);  // imm = 0x11
+    h->FeXcmd(2, 0);  // VALIDATE
+    Check(h->dut->fe_hard_xcmd_ok_o == 1 && h->dut->fe_hard_xcmd_reject_o == 0,
+          "R16 Bank A VALIDATE accepted cam_used=30 (>16) on 55nm CAM hard SRAM");
+    h->FeXcmd(3, 0);  // ACTIVATE
+    for (int i = 0; i < 6; ++i) h->Tick();
+    h->FeXcmd(4, 0);  // ENTER
+    for (int i = 0; i < 4; ++i) h->Tick();
+    h->dut->fe_mode_key_i = kModeA;
+
+    // Cold-decode CAM rule 29 (`0xC7, rd=5, rs1=0, 0x00`) at `0x40800` -> populates Bank A warm DuC!
+    std::vector<uint8_t> rds_a;
+    std::vector<uint64_t> imms_a;
+    FeedBytesAndCollect(0x40800ULL, {0xC7, 0x05, 0x00, 0x00}, 64, &rds_a, nullptr, &imms_a);
+    for (int i = 0; i < 8; ++i) h->Tick();
+    Check(rds_a.size() == 1u && rds_a[0] == 5u && imms_a[0] == 0x11ULL,
+          "R16 Bank A 32-entry CAM rule idx=29 decoded rd=x5 imm=0x11 in u_fe_hard/u_fe_soft lockstep");
+
+    // 2) Stage conflicting poison into shadow Bank B across ALL 5 structures (`LUT`, `PVM`, `TPL`, `CAM`, `LUT_CTRL=0`)
+    //    AND fail `XCMD_VALIDATE` with bad hash -> Bank A cold decode + warm DuC hit MUST stay 100% untouched!
+    h->FeXcmd(1, 0);  // STAGE into shadow Bank B while Bank A remains ACTIVE!
+    h->FeCfg(3, 0, 0, (static_cast<uint64_t>(0xBAD0DEADu) << 32) | kHashB);  // mismatched verify_hash!
+    h->FeCfg(3, 0, 1, (0x01FF0000ULL << 32) | 0x43484D34ULL);
+    h->FeCfg(3, 0, 2, (32ULL << 48) | (16ULL << 32) | (16ULL << 16) | 30ULL);
+    h->FeCfg(3, 0, 3, 0x8ULL);
+    h->FeCfg(5, 0, 0, 0ULL);  // poison LUT_CTRL = 0!
+    h->FeCfg(2, 2, 0, PackTplWord(15, 0, 0, false, false, false, false, false, false, false, false, 0));  // poison tpl 2 -> TRAP!
+    h->FeCfg(4, 0x20, 0, PackLutSw0(4, 7));  // poison LUT 0x20!
+    h->FeCfg(4, 0x20, 1, 0ULL);
+    h->FeCfg(4, 0x20, 2, 0xDEADULL);
+    h->FeCfg(1, 0, 0, 0ULL);  // poison PVM 0!
+    h->FeCfg(0, static_cast<uint16_t>(29u << 5), 2, 0ULL);  // poison CAM 29 valid=0!
+    h->FeCfg(0, static_cast<uint16_t>(29u << 5), 4, 0xDEADULL);
+    h->FeXcmd(2, 0);  // VALIDATE -> MUST REJECT (`FAULT_CTRL_BAD_HASH = 13`)!
+    Check(h->dut->fe_hard_xcmd_reject_o == 1 && h->dut->fe_hard_xcmd_fault_code_o == 13u &&
+              h->dut->fe_hard_pack_state_o == 3u && h->dut->fe_hard_pack_hash_o == kHashA,
+          "R16 shadow Bank B bad-hash VALIDATE rejected while Bank A stayed PACK_ACTIVE");
+
+    // Verify Bank A warm DuC hit at `0x40800` AND cold decode at `0x40810` (`0x20` + CAM `0xC7`) are 100% intact!
+    h->dut->fe_uoc_lk_valid_i = 1;
+    h->dut->fe_uoc_lk_pc_i = 0x40800ULL;
+    h->Tick();
+    h->dut->fe_uoc_lk_valid_i = 0;
+    Check(h->dut->fe_hard_uoc_hit_o == 1 &&
+              static_cast<uint64_t>(h->dut->fe_hard_emit_imm_o[0]) == 0x11ULL,
+          "R16 Bank A warm DuC hit at 0x40800 survived shadow Bank B poison + failed VALIDATE");
+    rds_a.clear(); imms_a.clear();
+    FeedBytesAndCollect(0x40810ULL, {0x20, 0x06, 0x00, 0x29, 0xC7, 0x07, 0x00, 0x00}, 72, &rds_a, nullptr, &imms_a);
+    for (int i = 0; i < 8; ++i) h->Tick();
+    Check(rds_a.size() == 2u && rds_a[0] == 6u && imms_a[0] == 0x29ULL &&
+              rds_a[1] == 7u && imms_a[1] == 0x11ULL,
+          "R16 Bank A cold LUT+TPL+CAM29 decode 100% intact after shadow Bank B 5-structure poison");
+
+    // 3) Streaming Castagnoli `CRC-32C + cfg_wr_cnt` (`CFG_MANIFEST` subword 4) + Macro-2 `wbq` drain-before-flip!
+    auto StagePackBWithCrc = [&](bool corrupt_crc) {
+      uint32_t crc = 0xFFFFFFFFu;
+      uint16_t cnt = 0;
+      auto EmitTrackedCfg = [&](uint8_t op, uint16_t idx, uint8_t sw, uint64_t data) {
+        h->FeCfg(op, idx, sw, data);
+        crc = StepStreamCrc32c80(crc, op, sw, idx, data);
+        ++cnt;
+      };
+      h->FeXcmd(1, 0);  // STAGE (scribbles/scrubs shadow Bank B cleanly!)
+      h->FeCfg(3, 0, 0, (static_cast<uint64_t>(kHashB) << 32) | kHashB);
+      h->FeCfg(3, 0, 1, (0x01FF0000ULL << 32) | 0x43484D34ULL);
+      h->FeCfg(3, 0, 2, (32ULL << 48) | (16ULL << 32) | (16ULL << 16) | 30ULL);
+      h->FeCfg(3, 0, 3, 0x8ULL);
+      EmitTrackedCfg(6, 0, 0, 0ULL);
+      EmitTrackedCfg(5, 0, 0, PackLutCtrl(0, 0xFF, kModeB, 0xFF, true));
+      EmitTrackedCfg(2, 2, 0, PackTplWord(14, 0, 0, true, false, true, false, false, false, false, false, 0));
+      // Write CAM rule 29 for Bank B (`0xC7` -> `imm = 0x77` instead of Bank A's `0x11`!)
+      const uint64_t cam29_ctrl_b = 1ULL |
+                                    (static_cast<uint64_t>(kModeB) << 1) |
+                                    (0xFFULL << 9) |
+                                    (4ULL << 17) |
+                                    (2ULL << 22) |
+                                    (1ULL << 28) |
+                                    (1ULL << 29);
+      EmitTrackedCfg(0, static_cast<uint16_t>(29u << 5), 0, 0x000000FFULL);
+      EmitTrackedCfg(0, static_cast<uint16_t>(29u << 5), 1, 0x000000C7ULL);
+      EmitTrackedCfg(0, static_cast<uint16_t>(29u << 5), 2, cam29_ctrl_b);
+      EmitTrackedCfg(0, static_cast<uint16_t>(29u << 5), 3, PackLutDesc(PackBf16(8, 16, false, 0, 0)));
+      EmitTrackedCfg(0, static_cast<uint16_t>(29u << 5), 4, 0x77ULL);
+      // Write LUT `0x20` subwords 0, 1, 2, THEN overwrite subword 2 right at the end so Macro-2 RMW is active!
+      EmitTrackedCfg(4, 0x20, 0, PackLutSw0(4, 2));
+      EmitTrackedCfg(4, 0x20, 1, PackLutDesc(PackBf16(8, 16, false, 0, 0), PackBf16(24, 8, false, 0, 1)));
+      EmitTrackedCfg(4, 0x20, 2, 0x12ULL);
+      EmitTrackedCfg(4, 0x20, 2, 0x00ULL);  // partial imm RMW triggers Macro-2 pre-read/merge!
+      const uint32_t final_crc = (crc ^ 0xFFFFFFFFu) ^ (corrupt_crc ? 1u : 0u);
+      h->FeCfg(3, 0, 4, (static_cast<uint64_t>(cnt) << 32) | static_cast<uint64_t>(final_crc));
+      // Wait if `fe_hard_xcmd_ready_o == 0` while Macro-2 `m2_wbq_busy` drains!
+      int drain_g = 0;
+      while (!h->dut->fe_hard_xcmd_ready_o && drain_g++ < 8) h->Tick();
+      h->FeXcmd(2, 0);  // VALIDATE
+    };
+
+    // 3a) Corrupted 1-bit CRC MUST fail with `FAULT_CTRL_INTEGRITY = 17` while keeping Bank A live!
+    StagePackBWithCrc(true);
+    Check(h->dut->fe_hard_xcmd_reject_o == 1 && h->dut->fe_hard_xcmd_fault_code_o == 17u &&
+              h->dut->fe_hard_pack_hash_o == kHashA,
+          "R16 streaming Castagnoli CRC-32C caught 1-bit payload corruption with FAULT_CTRL_INTEGRITY=17");
+
+    // 3b) Exact CRC + count MUST pass `VALIDATE` and `ACTIVATE` into Bank B!
+    StagePackBWithCrc(false);
+    Check(h->dut->fe_hard_xcmd_ok_o == 1 && h->dut->fe_hard_xcmd_reject_o == 0,
+          "R16 streaming Castagnoli CRC-32C + 16b write count verified exact shadow Bank B payload");
+    h->dut->fe_mode_key_i = 0;
+    h->FeXcmd(3, 0);  // ACTIVATE Bank B
+    for (int i = 0; i < 6; ++i) h->Tick();
+    h->FeXcmd(4, 0);  // ENTER Bank B
+    for (int i = 0; i < 4; ++i) h->Tick();
+    Check(h->dut->fe_hard_pack_state_o == 3u && h->dut->fe_hard_pack_hash_o == kHashB,
+          "R16 shadow Bank B activated cleanly with active_pack_hash == kHashB");
+
+    // Decode CAM 29 at SAME PC `0x40800` under `kModeB` -> populates Bank B warm DuC (`imm = 0x77`) without evicting Bank A's way!
+    h->dut->fe_mode_key_i = kModeB;
+    std::vector<uint8_t> rds_b;
+    std::vector<uint64_t> imms_b;
+    FeedBytesAndCollect(0x40800ULL, {0xC7, 0x05, 0x00, 0x00}, 64, &rds_b, nullptr, &imms_b);
+    for (int i = 0; i < 8; ++i) h->Tick();
+    Check(rds_b.size() == 1u && rds_b[0] == 5u && imms_b[0] == 0x77ULL,
+          "R16 Bank B CAM rule idx=29 decoded rd=x5 imm=0x77 at 0x40800");
+
+    // 4) Dual-slot 0-refill `XCMD_SWITCH_BANK` (`op = 7, arg = 2`) `B -> A -> B` + `fe_cfg_lock_i` monotonic enforcement!
+    const uint32_t fills_before_sw = h->dut->fe_hard_uc_fill_ctr_o;
+    h->dut->fe_cfg_lock_i = 1;  // `01 = switch-only`!
+    // Under `01`, `XCMD_STAGE` MUST reject with `FAULT_CTRL_LOCKED = 18`!
+    h->FeXcmd(1, 0);
+    Check(h->dut->fe_hard_xcmd_reject_o == 1 && h->dut->fe_hard_xcmd_fault_code_o == 18u,
+          "R16 cfg_lock_i=01 rejected XCMD_STAGE with FAULT_CTRL_LOCKED=18");
+    // Under `01`, `XCMD_SWITCH_BANK` (`op=7, arg=2`) MUST succeed (`B -> A`) with ZERO DuC refills!
+    h->dut->fe_mode_key_i = 0;
+    h->FeXcmd(7, 2);  // SWITCH_BANK -> Bank A!
+    for (int i = 0; i < 6; ++i) h->Tick();
+    h->dut->fe_mode_key_i = kModeA;
+    Check(h->dut->fe_hard_pack_hash_o == kHashA, "R16 XCMD_SWITCH_BANK flipped B -> A under cfg_lock_i=01");
+    h->dut->fe_uoc_lk_valid_i = 1;
+    h->dut->fe_uoc_lk_pc_i = 0x40800ULL;
+    h->Tick();
+    h->dut->fe_uoc_lk_valid_i = 0;
+    Check(h->dut->fe_hard_uoc_hit_o == 1 &&
+              static_cast<uint64_t>(h->dut->fe_hard_emit_imm_o[0]) == 0x11ULL &&
+              h->dut->fe_hard_uc_fill_ctr_o == fills_before_sw,
+          "R16 0-refill warm Chimera-DuC hit preserved Bank A superblock (imm=0x11) across A->B->A");
+
+    // Flip `A -> B` and verify Bank B's warm DuC entry (`imm = 0x77`) also hits with 0 refills!
+    h->dut->fe_mode_key_i = 0;
+    h->FeXcmd(7, 2);  // SWITCH_BANK -> Bank B!
+    for (int i = 0; i < 6; ++i) h->Tick();
+    h->dut->fe_mode_key_i = kModeB;
+    h->dut->fe_uoc_lk_valid_i = 1;
+    h->dut->fe_uoc_lk_pc_i = 0x40800ULL;
+    h->Tick();
+    h->dut->fe_uoc_lk_valid_i = 0;
+    Check(h->dut->fe_hard_uoc_hit_o == 1 &&
+              static_cast<uint64_t>(h->dut->fe_hard_emit_imm_o[0]) == 0x77ULL &&
+              h->dut->fe_hard_uc_fill_ctr_o == fills_before_sw,
+          "R16 0-refill warm Chimera-DuC hit preserved Bank B superblock (imm=0x77) across B->A->B");
+
+    // Under `cfg_lock_i = 3` (`11 = full-lock`), even `XCMD_SWITCH_BANK` MUST reject with `FAULT_CTRL_LOCKED = 18`!
+    h->dut->fe_cfg_lock_i = 3;
+    h->FeXcmd(7, 2);
+    Check(h->dut->fe_hard_xcmd_reject_o == 1 && h->dut->fe_hard_xcmd_fault_code_o == 18u &&
+              h->dut->fe_hard_pack_hash_o == kHashB,
+          "R16 cfg_lock_i=11 rejected XCMD_SWITCH_BANK with FAULT_CTRL_LOCKED=18");
+    h->dut->fe_cfg_lock_i = 0;
+    h->dut->fe_mode_key_i = 0;
+
+    // 5) `Chimera-Nano` (`COLD_SHADOW_BANK_EN = 0`): Phase-1 `XCMD_PREVALIDATE` preserves Pack A on bad header,
+    //    while Phase-2 `XCMD_BEGIN_LOAD` + failed `VALIDATE` fails closed (`pack_state_o == 0`, `0` uops)!
+    StageAndActivate(PackOmniCfg(false, false, false, false, 0, true, true, false), true);
+    // Stage bad manifest header on Nano and run `XCMD_PREVALIDATE` (`op = 7, arg = 0`) BEFORE any SRAM write:
+    h->FeXcmd(1, 0);  // STAGE
+    h->FeCfg(3, 0, 0, (static_cast<uint64_t>(0xBAD00001u) << 32) | 0x25DEAD01u);
+    h->FeCfg(3, 0, 1, (0x01FF0000ULL << 32) | 0x43484D34ULL);
+    h->FeCfg(3, 0, 2, (32ULL << 48) | (16ULL << 32) | (8ULL << 16) | 0ULL);
+    h->FeCfg(3, 0, 3, 0x8ULL);
+    h->FeXcmd(7, 0);  // XCMD_PREVALIDATE -> MUST reject with `FAULT_CTRL_BAD_HASH = 13` AND keep Pack A ACTIVE!
+    Check(h->dut->fe_nano_xcmd_reject_o == 1 && h->dut->fe_nano_xcmd_fault_code_o == 13u &&
+              h->dut->fe_nano_pack_state_o == 3u && h->dut->fe_nano_pack_hash_o == kHash,
+          "Chimera-Nano Phase-1 XCMD_PREVALIDATE rejected bad manifest while keeping Pack A PACK_ACTIVE");
+    std::vector<uint8_t> nano_rds;
+    std::vector<uint64_t> nano_imms;
+    FeedBytesAndCollect(0x40710ULL, {0x20, 4, 1, 0x33}, 36, &nano_rds, nullptr, &nano_imms);
+    Check(nano_rds.size() == 1u && nano_rds[0] == 12u && nano_imms[0] == 0x33ULL,
+          "Chimera-Nano Pack A remained 100% intact after Phase-1 XCMD_PREVALIDATE rejection");
+
+    // Now test Phase-2 `XCMD_BEGIN_LOAD` (`op = 7, arg = 1`) + mid-load `VALIDATE` failure -> MUST fail closed!
+    h->FeXcmd(1, 0);  // STAGE
+    h->FeCfg(3, 0, 0, (static_cast<uint64_t>(0xBAD00002u) << 32) | 0x25DEAD02u);
+    h->FeCfg(3, 0, 1, (0x01FF0000ULL << 32) | 0x43484D34ULL);
+    h->FeCfg(3, 0, 2, (32ULL << 48) | (16ULL << 32) | (8ULL << 16) | 0ULL);
+    h->FeCfg(3, 0, 3, 0x8ULL);
+    h->FeXcmd(7, 1);  // XCMD_BEGIN_LOAD -> drops `active_valid_o == 0`!
+    h->FeCfg(2, 2, 0, 0ULL);  // partial SRAM overwrite
+    h->FeXcmd(2, 0);  // VALIDATE -> fails closed to `PACK_EMPTY (0)`!
+    Check(h->dut->fe_nano_xcmd_reject_o == 1 && h->dut->fe_nano_pack_state_o == 0u,
+          "Chimera-Nano mid-load VALIDATE failure failed closed to PACK_EMPTY (state=0)");
+    nano_rds.clear();
+    FeedBytesAndCollect(0x40720ULL, {0x20, 4, 1, 0x33}, 20, &nano_rds, nullptr, nullptr);
+    Check(nano_rds.empty(), "Chimera-Nano fail-closed state emitted 0 guest uops");
+    h->dut->fe_nano_sel_i = 0;
+    h->dut->fe_mode_key_i = 0;
+  }
+  std::printf("  [PASS] Full 20-macro frontend lockstep + R16 transactional A/B + P2/P3/P5 + Chimera-Nano verified!\n");
 }
 
 #elif defined(TB_W25_LIVE_CORE_MODE)
@@ -1208,6 +1526,9 @@ struct LiveRunResult {
   uint32_t uc_fills = 0;
   std::array<uint64_t, 32> x{};
   std::array<uint32_t, 8> v8{};
+  std::array<uint32_t, 8> v0{};
+  std::array<uint64_t, 4> mcfg_lock_obs{};
+  bool pack_cfg_rejected = false;
 };
 
 uint16_t GoldenRfc1071Fold(uint64_t v) {
@@ -1229,11 +1550,16 @@ uint32_t GoldenCrc32c64(uint64_t v) {
 }
 
 struct LivePerfHooks {
-  uint32_t snoop_at_uc_hits = 0;
-  uint64_t snoop_patch_pa   = 0;
-  uint32_t snoop_patch_w32  = 0;
-  uint64_t start_pc_off     = 0;
-  bool     cache_en         = true;
+  uint32_t snoop_at_uc_hits     = 0;
+  uint64_t snoop_patch_pa       = 0;
+  uint32_t snoop_patch_w32      = 0;
+  uint64_t start_pc_off         = 0;
+  bool     cache_en             = true;
+  bool     uoc_dis              = false;
+  bool     test_mcfg_lock       = false;
+  bool     poison_unstaged_cfg6 = false;
+  bool     load_x86_modern_pack = false;
+  bool     preload_v0_dirty_hi  = false;
 };
 
 LiveRunResult ExecuteLiveGuest(SparseRam* ram, uint32_t omni_cfg,
@@ -1277,13 +1603,17 @@ LiveRunResult ExecuteLiveGuest(SparseRam* ram, uint32_t omni_cfg,
     t.Csrrw(8, 0x341, 0);  // mepc
     t.Sd(8, 28, 0x110);
     t.Csrrw(0, 0x5C0, 0);  // clear scfg_chimera -> native mode
-    t.Vsetivli(0, 8, 0x011);  // vl=8, e32, m2 -> dump full 256b ({v8, v9})!
+    t.Vsetivli(0, 8, 0x011);  // vl=8, e32, m2 -> dump full 256b ({v8, v9} and {v0, v1})!
     t.Addi(12, 28, 0x120);
     t.Emit((1u << 25) | (12u << 15) | (6u << 12) | (8u << 7) | 0x27u);  // vse32.v v8, (x12)
+    t.Addi(12, 28, 0x140);
+    t.Emit((1u << 25) | (12u << 15) | (6u << 12) | (0u << 7) | 0x27u);  // vse32.v v0, (x12)
     t.Li32(13, static_cast<uint32_t>(kRegDumpPa));
     for (int cl = 0; cl < 8; ++cl) { t.CboFlush(13); t.Addi(13, 13, 64); }
     t.Li32(13, static_cast<uint32_t>(kGuestDataPa));
     for (int cl = 0; cl < 12; ++cl) { t.CboFlush(13); t.Addi(13, 13, 64); }
+    t.Li32(13, static_cast<uint32_t>(kGuestDataPa + 0x800ULL));
+    for (int cl = 0; cl < 4; ++cl) { t.CboFlush(13); t.Addi(13, 13, 64); }
     t.Li32(13, static_cast<uint32_t>(kGuestDataPa + 0xC00ULL));
     for (int cl = 0; cl < 4; ++cl) { t.CboFlush(13); t.Addi(13, 13, 64); }
     t.Fence();
@@ -1304,13 +1634,28 @@ LiveRunResult ExecuteLiveGuest(SparseRam* ram, uint32_t omni_cfg,
       s.Li64(10, kGuestDataPa + 0x200ULL, 11);
       s.Emit((1u << 25) | (10u << 15) | (6u << 12) | (8u << 7) | 0x07u);  // vle32.v v8, (x10)
     }
-    const uint8_t guest_vl = (((omni_cfg & 256u) != 0u) && !preload_vec_dirty_hi) ? 8u : 4u;
-    s.Vsetivli(0, guest_vl, 0x011);  // e32, m2: vl=4 (128b active + 128b tail) or vl=8 (full 256b!)
+    if (hooks.preload_v0_dirty_hi) {
+      // Load 256b sentinel `{0, 0, 0, 0, 0xCAFE0000..0xCAFE0003}` into {v0, v1} / v0[255:0]
+      s.Vsetivli(0, 8, 0x011);  // vl=8, e32, m2 (256b)
+      s.Li64(10, kGuestDataPa + 0x200ULL, 11);
+      s.Emit((1u << 25) | (10u << 15) | (6u << 12) | (0u << 7) | 0x07u);  // vle32.v v0, (x10)
+    }
+    if (hooks.load_x86_modern_pack) {
+      // Deliberately set CSR vl=4, e32, m1 (0x010) to prove VEX.L=1 overrides to 256b (vl=8, LMUL=2/1)
+      // while VEX.L=0 executes strictly 128b (vl=4) + zeroes upper 128b!
+      s.Vsetivli(0, 4, 0x010);
+    } else {
+      const uint8_t guest_vl = (((omni_cfg & 256u) != 0u) && !preload_vec_dirty_hi) ? 8u : 4u;
+      s.Vsetivli(0, guest_vl, 0x011);  // e32, m2: vl=4 (128b active + 128b tail) or vl=8 (full 256b!)
+    }
     s.Li64(10, kGuestDataVa, 11);
     s.Csrrw(0, 0x5C2, 10);  // CSR_SLINMEM_BASE = 0x5C2
     s.Li32(10, 0x1000u);
     s.Csrrw(0, 0x5C3, 10);  // CSR_SLINMEM_LIMIT = 0x5C3
-    s.Li32(10, (0x33u << 3) | 0x3u);  // mode_key = 0x33, aux6_en = 1, linmem_en = 1
+    const uint32_t scfg_val =
+        (hooks.load_x86_modern_pack ? ((0x0Au << 3) | 0x2u) : ((0x33u << 3) | 0x3u)) |
+        (hooks.uoc_dis ? (1u << 11) : 0u);
+    s.Li32(10, scfg_val);
     s.Csrrw(0, 0x5C0, 10);  // CSR_SCFG_CHIMERA = 0x5C0
     s.Li64(10, kGuestCodeVa + hooks.start_pc_off, 11);
     s.Csrrw(0, 0x141, 10);  // sepc
@@ -1344,6 +1689,26 @@ LiveRunResult ExecuteLiveGuest(SparseRam* ram, uint32_t omni_cfg,
     m.Li64(10, (9ULL << 60) | (1ULL << 44) | (kPtL3 >> 12), 11);
     m.Csrrw(0, 0x180, 10);  // satp (Sv48, ASID=1)
     m.SfenceVma();
+    if (hooks.test_mcfg_lock) {
+      // Test reset-sticky monotonic M-mode `CSR_MCFG_CHIMERA` (`0x7C3`):
+      //   write 1 -> read (expect 1); write 0 -> read (expect 1!);
+      //   write 2 -> read (expect 3! because bit1 sticky-escalates to 11); write 0 -> read (expect 3!).
+      m.Li32(12, static_cast<uint32_t>(kRegDumpPa));
+      m.Addi(10, 0, 1);
+      m.Csrrw(0, 0x7C3, 10);
+      m.Csrrc(11, 0x7C3, 0);
+      m.Sd(11, 12, 0x160);
+      m.Csrrw(0, 0x7C3, 0);
+      m.Csrrc(11, 0x7C3, 0);
+      m.Sd(11, 12, 0x168);
+      m.Addi(10, 0, 2);
+      m.Csrrw(0, 0x7C3, 10);
+      m.Csrrc(11, 0x7C3, 0);
+      m.Sd(11, 12, 0x170);
+      m.Csrrw(0, 0x7C3, 0);
+      m.Csrrc(11, 0x7C3, 0);
+      m.Sd(11, 12, 0x178);
+    }
     m.Li32(10, static_cast<uint32_t>(kSLaunchPa));
     m.Csrrw(0, 0x341, 10);  // mepc
     m.Mret();
@@ -1403,6 +1768,38 @@ LiveRunResult ExecuteLiveGuest(SparseRam* ram, uint32_t omni_cfg,
     dut->chimera_xcmd_valid_i = 0;
   };
 
+  if (hooks.load_x86_modern_pack) {
+#if defined(TB_W25_HAS_X86_MODERN_HDR)
+    namespace x86hw = chimera_v2_hw_x86_64_modern_v1;
+    PulseXcmd(1, 0);  // STAGE
+    PulseCfg(3, 0, 0, x86hw::kManifestSw0);
+    PulseCfg(3, 0, 1, x86hw::kManifestSw1);
+    PulseCfg(3, 0, 2, x86hw::kManifestSw2);
+    PulseCfg(3, 0, 3, x86hw::kManifestSw3);
+    PulseCfg(6, 0, 0, x86hw::kOmniCfgWord);
+    PulseCfg(5, 0, 0, x86hw::kLutCtrlWord);
+    for (const auto& e : x86hw::GetLutEntries()) {
+      PulseCfg(4, e.idx, 0, e.sw0);
+      PulseCfg(4, e.idx, 1, e.sw1);
+      PulseCfg(4, e.idx, 2, e.sw2);
+    }
+    for (const auto& c : x86hw::GetCamEntries()) {
+      const uint16_t cam_idx = static_cast<uint16_t>(c.idx << 5);
+      PulseCfg(0, cam_idx, 0, c.mask);
+      PulseCfg(0, cam_idx, 1, c.pat);
+      PulseCfg(0, cam_idx, 2, c.ctrl);
+      PulseCfg(0, cam_idx, 3, c.desc);
+      PulseCfg(0, cam_idx, 4, c.imm);
+    }
+    const auto& pvm = x86hw::GetParseVmProg();
+    for (size_t i = 0; i < pvm.size(); ++i) {
+      PulseCfg(1, static_cast<uint16_t>(i), 0, pvm[i]);
+    }
+    for (const auto& t : x86hw::GetTplEntries()) {
+      PulseCfg(2, t.idx, 0, t.word);
+    }
+#endif
+  } else {
   // Load Omni test pack (`mode_key = 0x33`)
   constexpr uint32_t kHash = 0x25C0DE01u;
   PulseXcmd(1, 0);  // STAGE
@@ -1554,12 +1951,24 @@ LiveRunResult ExecuteLiveGuest(SparseRam* ram, uint32_t omni_cfg,
     PulseCfg(4, 0x0D, 1, PackLutDesc(PackBf16(8, 8, true, 0, 1)));
     PulseCfg(4, 0x0D, 2, 0);
   }
+  }  // end `!hooks.load_x86_modern_pack`
 
   PulseXcmd(2, 0);  // VALIDATE
   PulseXcmd(3, 0);  // ACTIVATE
   for (int i = 0; i < 6; ++i) RawTick();
   PulseXcmd(4, 0);  // ENTER
   for (int i = 0; i < 4; ++i) RawTick();
+
+  if (hooks.poison_unstaged_cfg6) {
+    // 1) Unstaged `cfg_op == 6` poison (`staged_state != PACK_STAGED`) MUST be ignored!
+    PulseCfg(6, 0, 0, 0xFFFFFFFFULL);
+    PulseCfg(6, 0, 1, 0xDEAD0000ULL);
+    // 2) Background shadow-bank `XCMD_STAGE + cfg_op == 6` without `XCMD_ACTIVATE` MUST NOT clobber active Bank A!
+    PulseXcmd(1, 0);  // STAGE into Bank B
+    PulseCfg(6, 0, 0, 0x00010002ULL);  // pkt_buf + pkt_len = 1!
+    PulseCfg(6, 0, 1, 0xBEEF0000ULL);  // bogus vreg_base_pa!
+    for (int i = 0; i < 4; ++i) RawTick();
+  }
 
   struct ImBeat { uint64_t rdata; uint8_t id; uint8_t ep; uint8_t len; uint64_t rdy; };
   struct DmBeat { uint64_t rdata; uint64_t rdy; };
@@ -1655,8 +2064,20 @@ LiveRunResult ExecuteLiveGuest(SparseRam* ram, uint32_t omni_cfg,
     }
   }
 
+  if (hooks.test_mcfg_lock) {
+    // Attempt `XCMD_STAGE` after M-mode locked `CSR_MCFG_CHIMERA` (`0x7C3 == 2'b11`):
+    // MUST reject `XCMD_STAGE` so `staged_state_q` remains `0` (`PACK_EMPTY`)!
+    PulseXcmd(1, 0);
+    for (int i = 0; i < 4; ++i) RawTick();
+    const uint8_t stg =
+        dut->rootp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__staged_state_q;
+    res.pack_cfg_rejected = (stg == 0u);
+  }
+
   for (int r = 1; r < 32; ++r) res.x[r] = ram->Read64(kRegDumpPa + 8ULL * r);
   for (int i = 0; i < 8; ++i) res.v8[i] = ram->Read32(kRegDumpPa + 0x120ULL + 4ULL * i);
+  for (int i = 0; i < 8; ++i) res.v0[i] = ram->Read32(kRegDumpPa + 0x140ULL + 4ULL * i);
+  for (int i = 0; i < 4; ++i) res.mcfg_lock_obs[i] = ram->Read64(kRegDumpPa + 0x160ULL + 8ULL * i);
   res.trap_cause = ram->Read64(kRegDumpPa + 0x100ULL);
   res.trap_tval = ram->Read64(kRegDumpPa + 0x108ULL);
   res.trap_epc = ram->Read64(kRegDumpPa + 0x110ULL);
@@ -2266,6 +2687,150 @@ void RunLiveCoreOmniTests() {
     std::printf("  [PASS] W25-Perf P0-7 mid-stream snoop (x10=%llu, fills=%u) + 4K cross-page faults verified!\n",
                 static_cast<unsigned long long>(rsmc.x[10]), rsmc.uc_fills);
   }
+
+  // 12. Track A P0-1/P0-3 Live Core Security & Control Hooks:
+  //     - `CSR_MCFG_CHIMERA` (`0x7C3`) reset-sticky monotonic lock (`00 -> 01 -> 01 -> 11 -> 11`) + `FAULT_CTRL_LOCKED=18`
+  //     - `CSR_SCFG_CHIMERA[11]` (`uoc_dis = 1`) cold-only execution (`uc_hits == 0, uc_fills == 0`)
+  //     - Unstaged & background-staged `cfg_op == 6` isolation (active `vreg_base_pa` & `pkt_len` untouched!)
+  {
+    // 12A. `CSR_MCFG_CHIMERA` (`0x7C3`) + `CSR_SCFG_CHIMERA[11]` (`uoc_dis = 1`):
+    SparseRam ram_uoc_dis;
+    ram_uoc_dis.Clear();
+    ram_uoc_dis.Write32(kGuestCodePa + 0x00, 0x030A0A10u);  // x10 += 3
+    ram_uoc_dis.Write32(kGuestCodePa + 0x04, 0x050B0B10u);  // x11 += 5
+    ram_uoc_dis.Write32(kGuestCodePa + 0x08, 0xFF0C0C10u);  // x12 -= 1
+    ram_uoc_dis.Write32(kGuestCodePa + 0x0C, 0x000CF420u);  // bne x12, x0, -12
+    ram_uoc_dis.Write32(kGuestCodePa + 0x10, 0x000000FFu);  // ECALL
+    std::array<uint64_t, 32> ix_dis{};
+    ix_dis[12] = 32ULL;
+    LivePerfHooks h_dis{};
+    h_dis.uoc_dis        = true;
+    h_dis.test_mcfg_lock = true;
+    const LiveRunResult rdis = ExecuteLiveGuest(&ram_uoc_dis, 0u, ix_dis, false, 0ULL, false, h_dis);
+    Check(rdis.halted && rdis.trap_cause == 8ULL &&
+              rdis.uc_hits == 0u && rdis.uc_fills == 0u &&
+              rdis.x[10] == 96ULL && rdis.x[11] == 160ULL && rdis.x[12] == 0ULL,
+          "P0-3 CSR_SCFG_CHIMERA[11] uoc_dis=1 bypassed Chimera-DuC (0 hits, 0 fills) with exact cold retirement");
+    Check(rdis.mcfg_lock_obs[0] == 1ULL && rdis.mcfg_lock_obs[1] == 1ULL &&
+              rdis.mcfg_lock_obs[2] == 3ULL && rdis.mcfg_lock_obs[3] == 3ULL &&
+              rdis.pack_cfg_rejected,
+          "P0-1 CSR_MCFG_CHIMERA (0x7C3) enforced reset-sticky monotonic 01->11 lock & FAULT_CTRL_LOCKED=18");
+
+    // 12B. Unstaged & shadow-bank-staged `cfg_op == 6` poison MUST NOT clobber active Bank A's `vreg_base_pa`/`pkt_len`!
+    const uint32_t omni_vreg = PackOmniCfg(false, false, false, false, 0, true, true, false);
+    const uint64_t vreg_base_va = kGuestDataVa + 0xC00ULL;
+    SparseRam ram_cfg6;
+    ram_cfg6.Clear();
+    ram_cfg6.Write32(kGuestCodePa + 0x00, 0x07030270u);  // v2 (x10) <- v3 (x11) + 7 (`50 + 7 = 57`)
+    ram_cfg6.Write32(kGuestCodePa + 0x04, 0x00021471u);  // v20 <- v2 spill (`[0x48C00 + 0xA0] = 57`)
+    ram_cfg6.Write32(kGuestCodePa + 0x08, 0x00140471u);  // v4 (x12) <- v20 fill (`57`)
+    ram_cfg6.Write32(kGuestCodePa + 0x0C, 0x000000FFu);  // ECALL
+    std::array<uint64_t, 32> ix_c6{};
+    ix_c6[11] = 50ULL;
+    LivePerfHooks h_c6{};
+    h_c6.poison_unstaged_cfg6 = true;
+    const LiveRunResult rc6 = ExecuteLiveGuest(&ram_cfg6, omni_vreg, ix_c6, false, vreg_base_va, false, h_c6);
+    Check(rc6.halted && rc6.trap_cause == 8ULL && rc6.x[10] == 57ULL && rc6.x[12] == 57ULL &&
+              ram_cfg6.Read64(kGuestDataPa + 0xCA0ULL) == 57ULL,
+          "P0-1 unstaged & background-staged cfg_op==6 left active pack vreg_base_pa & pkt_len 100% intact");
+    std::printf("  [PASS] P0-1/P0-3 CSR 0x7C3 monotonic lock + scfg_chimera[11] uoc_dis + staged cfg_op==6 isolation!\n");
+  }
+
+#if defined(TB_W25_HAS_X86_MODERN_HDR)
+  // 13. Track A P0-2 Live `x86_64_modern_v1` `T07_AVX2` `VEX.L` Width & Upper-Zeroing Contract:
+  //     - `VEX.L = 1` (`256b ymm`, `0xC5 0xFE` / `0xC4 0xE2 0x75` / `0xC5 0xFD`) processes ALL 8x32b lanes (`32B` store)
+  //       even when CSR `vl=4, e32, m1` was preloaded!
+  //     - `VEX.L = 0` (`128b xmm`, `0xC5 0xFA` / `0xC4 0xE2 0x71` / `0xC5 0xF9`) processes strictly 4x32b lanes (`16B` store),
+  //       leaving `out_buf[4..7] == 0xDEADBEEF` untouched AND zeroing upper 128b of `{v0, v1}` / `v0[255:128]`!
+  {
+    auto WriteCodeBytes = [](SparseRam* ram, uint64_t pa, const std::vector<uint8_t>& code) {
+      for (size_t off = 0; off < code.size(); ++off) {
+        const uint64_t addr = pa + off;
+        const uint64_t sh = (addr & 7ULL) * 8ULL;
+        const uint64_t cur = ram->Read64(addr & ~7ULL);
+        ram->Write64(addr & ~7ULL, (cur & ~(0xFFULL << sh)) | (static_cast<uint64_t>(code[off]) << sh));
+      }
+    };
+    const uint32_t arrA[8] = {2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u};
+    const uint32_t arrB[8] = {10u, 20u, 30u, 40u, 50u, 60u, 70u, 80u};
+    const uint32_t acc0[8] = {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u};
+
+    // 13A. `VEX.L = 1` (`256b ymm` 8x32b `vmovdqu` + `vpmulld` + `vpaddd` + `vmovdqu` store):
+    SparseRam ram_ymm;
+    ram_ymm.Clear();
+    for (int i = 0; i < 8; ++i) {
+      ram_ymm.Write32(kGuestDataPa + 0x000ULL + 4ULL * i, arrA[i]);
+      ram_ymm.Write32(kGuestDataPa + 0x400ULL + 4ULL * i, arrB[i]);
+      ram_ymm.Write32(kGuestDataPa + 0x800ULL + 4ULL * i, acc0[i]);
+    }
+    const std::vector<uint8_t> code_ymm = {
+        0xC5, 0xFE, 0x6F, 0x02,        // vmovdqu ymm0, [rdx]
+        0xC5, 0xFE, 0x6F, 0x0E,        // vmovdqu ymm1, [rsi]
+        0xC5, 0xFE, 0x6F, 0x17,        // vmovdqu ymm2, [rdi]
+        0xC4, 0xE2, 0x75, 0x40, 0xDA,  // vpmulld ymm3, ymm1, ymm2
+        0xC5, 0xFD, 0xFE, 0xC3,        // vpaddd  ymm0, ymm0, ymm3
+        0xC5, 0xFE, 0x7F, 0x02,        // vmovdqu [rdx], ymm0
+        0x0F, 0x05,                    // syscall (ECALL)
+    };
+    WriteCodeBytes(&ram_ymm, kGuestCodePa, code_ymm);
+    std::array<uint64_t, 32> ix_x86{};
+    ix_x86[18] = kGuestDataVa + 0x800ULL;  // rdx
+    ix_x86[22] = kGuestDataVa + 0x000ULL;  // rsi
+    ix_x86[23] = kGuestDataVa + 0x400ULL;  // rdi
+    LivePerfHooks h_ymm{};
+    h_ymm.load_x86_modern_pack = true;
+    const LiveRunResult rymm = ExecuteLiveGuest(&ram_ymm, 0u, ix_x86, false, 0ULL, false, h_ymm);
+    bool ymm_ok = rymm.halted && (rymm.trap_cause == 8ULL);
+    for (int i = 0; i < 8; ++i) {
+      const uint32_t exp = acc0[i] + arrA[i] * arrB[i];
+      if (ram_ymm.Read32(kGuestDataPa + 0x800ULL + 4ULL * i) != exp || rymm.v0[i] != exp) {
+        ymm_ok = false;
+      }
+    }
+    Check(ymm_ok,
+          "P0-2 x86_64_modern_v1 VEX.L=1 (256b ymm) executed & stored all 8x32b lanes (32B) bit-exact");
+
+    // 13B. `VEX.L = 0` (`128b xmm` 4x32b `vmovdqu` + `vpmulld` + `vpaddd` + `vmovdqu` store):
+    SparseRam ram_xmm;
+    ram_xmm.Clear();
+    const uint32_t dirty_v0[8] = {99u, 99u, 99u, 99u, 0xCAFE0000u, 0xCAFE0001u, 0xCAFE0002u, 0xCAFE0003u};
+    for (int i = 0; i < 8; ++i) {
+      ram_xmm.Write32(kGuestDataPa + 0x000ULL + 4ULL * i, arrA[i]);
+      ram_xmm.Write32(kGuestDataPa + 0x400ULL + 4ULL * i, arrB[i]);
+      ram_xmm.Write32(kGuestDataPa + 0x200ULL + 4ULL * i, dirty_v0[i]);
+      ram_xmm.Write32(kGuestDataPa + 0x800ULL + 4ULL * i, (i < 4) ? acc0[i] : 0xDEADBEEFu);
+    }
+    const std::vector<uint8_t> code_xmm = {
+        0xC5, 0xFA, 0x6F, 0x02,        // vmovdqu xmm0, [rdx]   (VEX.L = 0!)
+        0xC5, 0xFA, 0x6F, 0x0E,        // vmovdqu xmm1, [rsi]   (VEX.L = 0!)
+        0xC5, 0xFA, 0x6F, 0x17,        // vmovdqu xmm2, [rdi]   (VEX.L = 0!)
+        0xC4, 0xE2, 0x71, 0x40, 0xDA,  // vpmulld xmm3, xmm1, xmm2 (VEX.L = 0!)
+        0xC5, 0xF9, 0xFE, 0xC3,        // vpaddd  xmm0, xmm0, xmm3 (VEX.L = 0!)
+        0xC5, 0xFA, 0x7F, 0x02,        // vmovdqu [rdx], xmm0   (VEX.L = 0, 16B store!)
+        0x0F, 0x05,                    // syscall (ECALL)
+    };
+    WriteCodeBytes(&ram_xmm, kGuestCodePa, code_xmm);
+    LivePerfHooks h_xmm{};
+    h_xmm.load_x86_modern_pack = true;
+    h_xmm.preload_v0_dirty_hi  = true;
+    const LiveRunResult rxmm = ExecuteLiveGuest(&ram_xmm, 0u, ix_x86, false, 0ULL, false, h_xmm);
+    bool xmm_ok = rxmm.halted && (rxmm.trap_cause == 8ULL);
+    for (int i = 0; i < 4; ++i) {
+      const uint32_t exp = acc0[i] + arrA[i] * arrB[i];
+      if (ram_xmm.Read32(kGuestDataPa + 0x800ULL + 4ULL * i) != exp || rxmm.v0[i] != exp) {
+        xmm_ok = false;
+      }
+    }
+    for (int i = 4; i < 8; ++i) {
+      if (ram_xmm.Read32(kGuestDataPa + 0x800ULL + 4ULL * i) != 0xDEADBEEFu || rxmm.v0[i] != 0u) {
+        xmm_ok = false;
+      }
+    }
+    Check(xmm_ok,
+          "P0-2 x86_64_modern_v1 VEX.L=0 (128b xmm) stored 16B (out[4..7]==0xDEADBEEF) & zeroed upper 128b");
+    std::printf("  [PASS] P0-2 x86_64_modern_v1 VEX.L=1 (256b 8-lane) & VEX.L=0 (128b 4-lane + upper-zero) verified!\n");
+  }
+#endif
 }
 #endif
 

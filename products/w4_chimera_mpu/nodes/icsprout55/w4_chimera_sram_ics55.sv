@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // ============================================================================
-// w4_chimera_sram_ics55.sv -- Official 13-Macro ICsprout55 55nm Hard-SRAM
-// Wrapper Suite for Chimera-Omni Frontend (`39.5 KiB` Total)
+// w4_chimera_sram_ics55.sv -- Official 20-Macro ICsprout55 55nm Hard-SRAM
+// Wrapper Suite for Chimera-Omni R16 Dual-Bank Frontend (`56.0 KiB` Raw)
 //
-// Macro inventory (`USE_ICS55_HARD_SRAM = 1'b1`):
+// Macro inventory (`USE_ICS55_HARD_SRAM = 1'b1`, `COLD_SHADOW_BANK_EN = 1'b1`):
 //   1. `w4_chimera_uoc_sram_ics55`  : 8x `ics55_ecos_sram_256x128_m4`     (32.0 KiB)
 //      - 512-entry x up to 512b synchronous 1RW superblock cache data array
-//        organized as 2 banks (`addr[8]`) x 4 bit-write 128b slices.
-//   2. `w4_chimera_pvm_sram_ics55`  : 3x `ics55_ecos_sram_256x64_m4_ww`   ( 6.0 KiB)
+//        organized as 2 banks (`addr[8]`) x 4 bit-write 128b slices (shared A/B).
+//   2. `w4_chimera_pvm_sram_ics55`  : 3x `ics55_ecos_sram_256x64_m4_ww`/b (12.0 KiB, A+B=6)
 //      - Macro 0: 256x64b ParseVM microprogram store (`prog_mem`)
 //      - Macro 1: 256x64b Tier-1 primary-opcode descriptor store (`lut_desc`)
 //      - Macro 2: 256x64b packed `{5'd0, lut_meta[22:0], lut_imm[35:0]}` with
 //        init-bitmap fast-write + 1-cycle pre-read RMW + writeback queue +
-//        combinational read-bypass overlay for 100% cycle-exact subword access.
-//   3. `w4_chimera_emit_sram_ics55` : 2x `ics55_ecos_sram_256x64_m4_ww`   ( 4.0 KiB)
-//      - Note: 8x(4 KiB) + 3x(2 KiB) + 2x(2 KiB) = 13 macros (42.0 KiB raw
-//        physical capacity; ~39.5 KiB active logical payload).
+//        `m2_wbq_busy_o` drain-before-flip guard + combinational read-bypass.
+//   3. `w4_chimera_cam_sram_ics55`  : 1x `ics55_ecos_sram_256x64_m4_ww`/b ( 4.0 KiB, A+B=2)
+//      - 32-entry x 5-subword (`160 <= 256` rows, `{subword[2:0], idx[4:0]}`)
+//        Tier-2 sequential 1RW CAM rule store (0 CAM key FFs, full 32 rules!).
+//   4. `w4_chimera_emit_sram_ics55` : 2x `ics55_ecos_sram_256x64_m4_ww`/b ( 8.0 KiB, A+B=4)
+//      - Total: 8x(4 KiB) + (6+2+4)x(2 KiB) = 20 macros (56.0 KiB raw).
 //
 // Strictly R01-clean (zero external ISA identifiers) and zero `$dlatch/$div/$mod`.
 // Negative-control compile-time mutants (NEVER defined in shipping builds):
@@ -188,7 +190,8 @@ module w4_chimera_pvm_sram_ics55 #(
     output logic [63:0] lut_desc_rdata_o,
     input  logic        lut_imm_we_i,
     input  logic [35:0] lut_imm_wdata_i,
-    output logic [35:0] lut_imm_rdata_o
+    output logic [35:0] lut_imm_rdata_o,
+    output logic        m2_wbq_busy_o
 );
     // ---- Macro 0: ParseVM Program (256x64b) ----
     logic        m0_ce_c, m0_we_c, m0_ceb_c, m0_gweb_c;
@@ -633,11 +636,71 @@ module w4_chimera_pvm_sram_ics55 #(
     assign m2_out59_c       = m2_rd_v_d1_q ? m2_live59_c : m2_hold_q;
     assign lut_meta_rdata_o = m2_out59_c[58:36];
     assign lut_imm_rdata_o  = m2_out59_c[35:0];
+    assign m2_wbq_busy_o    = pend_valid_q || (|wbq_valid_q);
 
 endmodule
 
 // ----------------------------------------------------------------------------
-// 3. Emitter Template Store (`COLD_EMIT_W=2`): 2x `ics55_ecos_sram_256x64_m4_ww`
+// 3. Tier-2 32-Entry CAM Store (5x64b/rule = 160 rows): 1x `ics55_ecos_sram_256x64_m4_ww`
+// ----------------------------------------------------------------------------
+module w4_chimera_cam_sram_ics55 (
+    input  logic        clk_i,
+    input  logic        rst_ni,
+    input  logic        re_i,
+    input  logic [7:0]  raddr_i,
+    output logic [63:0] rdata_o,
+    input  logic        we_i,
+    input  logic [7:0]  waddr_i,
+    input  logic [63:0] wdata_i
+);
+    logic        c_ce_c, c_we_c, c_ceb_c, c_gweb_c;
+    logic [7:0]  c_addr_c;
+    logic [63:0] c_q_w;
+    logic        c_rd_v_d1_q;
+    logic [63:0] c_hold_q;
+
+    assign c_we_c   = we_i;
+    assign c_ce_c   = we_i || re_i;
+    assign c_addr_c = we_i ? waddr_i : raddr_i;
+    assign c_ceb_c  = ~c_ce_c;
+`ifdef MOSAIC_CHIMERA_SRAM_MUTANT_BAD_WEB
+    assign c_gweb_c = c_we_c;
+`else
+    assign c_gweb_c = ~c_we_c;
+`endif
+
+    ics55_ecos_sram_256x64_m4_ww
+`ifndef SYNTHESIS
+`ifndef ICS55_SRAM_STUB
+        #(.Q_NO_TOG(0))
+`endif
+`endif
+    u_cam_rule_sram (
+        .CLK  (clk_i),
+        .CEB  (c_ceb_c),
+        .GWEB (c_gweb_c),
+        .A    (c_addr_c),
+        .D    (wdata_i),
+        .Q    (c_q_w),
+        .MARE (1'b0),
+        .MAR  (4'b1000)
+    );
+
+    always_ff @(posedge clk_i) begin : ff_cam_hold
+        if (!rst_ni) begin
+            c_rd_v_d1_q <= 1'b0;
+            c_hold_q    <= 64'd0;
+        end else begin
+            if (c_rd_v_d1_q) c_hold_q <= c_q_w;
+            c_rd_v_d1_q <= re_i && !we_i;
+        end
+    end
+
+    assign rdata_o = c_rd_v_d1_q ? c_q_w : c_hold_q;
+endmodule
+
+// ----------------------------------------------------------------------------
+// 4. Emitter Template Store (`COLD_EMIT_W=2`): 2x `ics55_ecos_sram_256x64_m4_ww`
 // ----------------------------------------------------------------------------
 module w4_chimera_emit_sram_ics55 #(
     parameter int unsigned LANES = 2
@@ -732,6 +795,14 @@ module tb_w25_chimera_omni_unit_top (
     input  logic         pvm_lut_imm_we_i,
     input  logic [35:0]  pvm_lut_imm_wdata_i,
     output logic [35:0]  pvm_lut_imm_rdata_o,
+    output logic         pvm_m2_wbq_busy_o,
+
+    input  logic         cam_re_i,
+    input  logic [7:0]   cam_raddr_i,
+    output logic [63:0]  cam_rdata_o,
+    input  logic         cam_we_i,
+    input  logic [7:0]   cam_waddr_i,
+    input  logic [63:0]  cam_wdata_i,
 
     input  logic [1:0]   emit_re_i,
     input  logic [15:0]  emit_raddr_i,
@@ -827,6 +898,7 @@ module tb_w25_chimera_omni_unit_top (
     input  logic [63:0]  fe_uoc_lk_pc_i,
     input  logic         fe_uoc_auto_rf_en_i,
     input  logic [63:0]  fe_vreg_base_pa_i,
+    input  logic [1:0]   fe_cfg_lock_i,
 
     output logic         fe_hard_uoc_hit_o,
     output logic [6:0]   fe_hard_uoc_bytes_o,
@@ -847,6 +919,12 @@ module tb_w25_chimera_omni_unit_top (
     output logic [63:0]  fe_hard_trap_pc_o,
     output logic [31:0]  fe_hard_uc_hit_ctr_o,
     output logic [31:0]  fe_hard_uc_fill_ctr_o,
+    output logic         fe_hard_xcmd_ready_o,
+    output logic         fe_hard_xcmd_ok_o,
+    output logic         fe_hard_xcmd_reject_o,
+    output logic [7:0]   fe_hard_xcmd_fault_code_o,
+    output logic [2:0]   fe_hard_pack_state_o,
+    output logic [31:0]  fe_hard_pack_hash_o,
     output logic         fe_lockstep_mismatch_o,
 
     output logic         fe_nano_uoc_hit_o,
@@ -858,7 +936,13 @@ module tb_w25_chimera_omni_unit_top (
     output logic [23:0]  fe_nano_emit_rd_o,
     output logic [255:0] fe_nano_emit_imm_o,
     output logic [31:0]  fe_nano_uc_hit_ctr_o,
-    output logic [31:0]  fe_nano_uc_fill_ctr_o
+    output logic [31:0]  fe_nano_uc_fill_ctr_o,
+    output logic         fe_nano_xcmd_ready_o,
+    output logic         fe_nano_xcmd_ok_o,
+    output logic         fe_nano_xcmd_reject_o,
+    output logic [7:0]   fe_nano_xcmd_fault_code_o,
+    output logic [2:0]   fe_nano_pack_state_o,
+    output logic [31:0]  fe_nano_pack_hash_o
 );
 
     w4_chimera_uoc_sram_ics55 #(
@@ -894,7 +978,19 @@ module tb_w25_chimera_omni_unit_top (
         .lut_desc_rdata_o (pvm_lut_desc_rdata_o),
         .lut_imm_we_i     (pvm_lut_imm_we_i),
         .lut_imm_wdata_i  (pvm_lut_imm_wdata_i),
-        .lut_imm_rdata_o  (pvm_lut_imm_rdata_o)
+        .lut_imm_rdata_o  (pvm_lut_imm_rdata_o),
+        .m2_wbq_busy_o    (pvm_m2_wbq_busy_o)
+    );
+
+    w4_chimera_cam_sram_ics55 u_dut_cam_sram (
+        .clk_i   (clk_i),
+        .rst_ni  (rst_ni),
+        .re_i    (cam_re_i),
+        .raddr_i (cam_raddr_i),
+        .rdata_o (cam_rdata_o),
+        .we_i    (cam_we_i),
+        .waddr_i (cam_waddr_i),
+        .wdata_i (cam_wdata_i)
     );
 
     w4_chimera_emit_sram_ics55 #(
@@ -1070,6 +1166,11 @@ module tb_w25_chimera_omni_unit_top (
     logic         soft_trap_valid_w;
     logic [7:0]   soft_trap_code_w;
     logic [63:0]  soft_trap_pc_w;
+    logic         soft_xcmd_ok_w;
+    logic         soft_xcmd_reject_w;
+    logic [7:0]   soft_xcmd_fault_code_w;
+    logic [2:0]   soft_pack_state_w;
+    logic [31:0]  soft_pack_hash_w;
 
     mosaic_chimera_v25_fe #(
         .EMIT_W              (4),
@@ -1079,7 +1180,7 @@ module tb_w25_chimera_omni_unit_top (
         .COLD_EMIT_W         (2),
         .COLD_MCP2_EN        (1'b1),
         .CAM_SEQ_SRAM        (1'b1),
-        .CAM_ENTRIES         (16),
+        .CAM_ENTRIES         (32),
         .TPL_XOR_COMPACT     (1'b0),
         .UOC_ENTRIES         (512),
         .UOC_WAYS            (4),
@@ -1095,6 +1196,7 @@ module tb_w25_chimera_omni_unit_top (
         .flush_i                 (fe_flush_i),
         .out_ready_i             (fe_out_ready_i),
         .vreg_base_pa_i          (fe_vreg_base_pa_i),
+        .cfg_lock_i              (fe_cfg_lock_i),
         .uoc_auto_rf_sp0_only_i  (1'b1),
         .native_valid_i          (4'd0),
         .native_pc_i             (256'd0),
@@ -1105,8 +1207,11 @@ module tb_w25_chimera_omni_unit_top (
         .cfg_subword_i           (fe_cfg_subword_i),
         .cfg_data_i              (fe_cfg_data_i),
         .xcmd_valid_i            (fe_std_en_c && fe_xcmd_valid_i),
+        .xcmd_ready_o            (fe_hard_xcmd_ready_o),
         .xcmd_op_i               (fe_xcmd_op_i),
         .xcmd_arg_i              (fe_xcmd_arg_i),
+        .xcmd_reject_o           (fe_hard_xcmd_reject_o),
+        .xcmd_fault_code_o       (fe_hard_xcmd_fault_code_o),
         .linmem_cfg_we_i         (1'b0),
         .linmem_cfg_en_i         (1'b0),
         .linmem_base_i           (64'd0),
@@ -1237,10 +1342,10 @@ module tb_w25_chimera_omni_unit_top (
         .cstack_br_valid_o       (),
         .cstack_br_target_o      (),
         .cstack_sp_o             (),
-        .xcmd_ok_o               (),
-        .pack_state_o            (),
+        .xcmd_ok_o               (fe_hard_xcmd_ok_o),
+        .pack_state_o            (fe_hard_pack_state_o),
         .chimera_entered_o       (),
-        .pack_hash_o             (),
+        .pack_hash_o             (fe_hard_pack_hash_o),
         .decode_epoch_o          (),
         .ztso_en_o               (),
         .chimera_ztso_req_o      (),
@@ -1279,7 +1384,7 @@ module tb_w25_chimera_omni_unit_top (
         .COLD_EMIT_W         (2),
         .COLD_MCP2_EN        (1'b1),
         .CAM_SEQ_SRAM        (1'b1),
-        .CAM_ENTRIES         (16),
+        .CAM_ENTRIES         (32),
         .TPL_XOR_COMPACT     (1'b0),
         .UOC_ENTRIES         (512),
         .UOC_WAYS            (4),
@@ -1295,6 +1400,7 @@ module tb_w25_chimera_omni_unit_top (
         .flush_i                 (fe_flush_i),
         .out_ready_i             (fe_out_ready_i),
         .vreg_base_pa_i          (fe_vreg_base_pa_i),
+        .cfg_lock_i              (fe_cfg_lock_i),
         .uoc_auto_rf_sp0_only_i  (1'b1),
         .native_valid_i          (4'd0),
         .native_pc_i             (256'd0),
@@ -1305,8 +1411,11 @@ module tb_w25_chimera_omni_unit_top (
         .cfg_subword_i           (fe_cfg_subword_i),
         .cfg_data_i              (fe_cfg_data_i),
         .xcmd_valid_i            (fe_std_en_c && fe_xcmd_valid_i),
+        .xcmd_ready_o            (),
         .xcmd_op_i               (fe_xcmd_op_i),
         .xcmd_arg_i              (fe_xcmd_arg_i),
+        .xcmd_reject_o           (soft_xcmd_reject_w),
+        .xcmd_fault_code_o       (soft_xcmd_fault_code_w),
         .linmem_cfg_we_i         (1'b0),
         .linmem_cfg_en_i         (1'b0),
         .linmem_base_i           (64'd0),
@@ -1437,10 +1546,10 @@ module tb_w25_chimera_omni_unit_top (
         .cstack_br_valid_o       (),
         .cstack_br_target_o      (),
         .cstack_sp_o             (),
-        .xcmd_ok_o               (),
-        .pack_state_o            (),
+        .xcmd_ok_o               (soft_xcmd_ok_w),
+        .pack_state_o            (soft_pack_state_w),
         .chimera_entered_o       (),
-        .pack_hash_o             (),
+        .pack_hash_o             (soft_pack_hash_w),
         .decode_epoch_o          (),
         .ztso_en_o               (),
         .chimera_ztso_req_o      (),
@@ -1479,6 +1588,12 @@ module tb_w25_chimera_omni_unit_top (
                 (fe_hard_consumed_valid_o != soft_consumed_valid_w) ||
                 (fe_hard_consumed_valid_o && (fe_hard_consumed_bytes_o != soft_consumed_bytes_w)) ||
                 (fe_hard_emit_valid_o != soft_emit_valid_w) ||
+                (fe_hard_pack_state_o != soft_pack_state_w) ||
+                (fe_hard_pack_hash_o  != soft_pack_hash_w)  ||
+                (fe_hard_xcmd_ready_o &&
+                 ((fe_hard_xcmd_ok_o != soft_xcmd_ok_w) ||
+                  (fe_hard_xcmd_reject_o != soft_xcmd_reject_w) ||
+                  (fe_hard_xcmd_reject_o && (fe_hard_xcmd_fault_code_o != soft_xcmd_fault_code_w)))) ||
                 (fe_hard_trap_valid_o != soft_trap_valid_w) ||
                 (fe_hard_trap_valid_o && ((fe_hard_trap_code_o != soft_trap_code_w) ||
                                           (fe_hard_trap_pc_o   != soft_trap_pc_w)))) begin
@@ -1517,6 +1632,7 @@ module tb_w25_chimera_omni_unit_top (
         .flush_i                 (fe_flush_i),
         .out_ready_i             (fe_out_ready_i),
         .vreg_base_pa_i          (fe_vreg_base_pa_i),
+        .cfg_lock_i              (fe_cfg_lock_i),
         .uoc_auto_rf_sp0_only_i  (1'b1),
         .native_valid_i          (4'd0),
         .native_pc_i             (256'd0),
@@ -1527,8 +1643,11 @@ module tb_w25_chimera_omni_unit_top (
         .cfg_subword_i           (fe_cfg_subword_i),
         .cfg_data_i              (fe_cfg_data_i),
         .xcmd_valid_i            (fe_nano_sel_i && fe_xcmd_valid_i),
+        .xcmd_ready_o            (fe_nano_xcmd_ready_o),
         .xcmd_op_i               (fe_xcmd_op_i),
         .xcmd_arg_i              (fe_xcmd_arg_i),
+        .xcmd_reject_o           (fe_nano_xcmd_reject_o),
+        .xcmd_fault_code_o       (fe_nano_xcmd_fault_code_o),
         .linmem_cfg_we_i         (1'b0),
         .linmem_cfg_en_i         (1'b0),
         .linmem_base_i           (64'd0),
@@ -1659,10 +1778,10 @@ module tb_w25_chimera_omni_unit_top (
         .cstack_br_valid_o       (),
         .cstack_br_target_o      (),
         .cstack_sp_o             (),
-        .xcmd_ok_o               (),
-        .pack_state_o            (),
+        .xcmd_ok_o               (fe_nano_xcmd_ok_o),
+        .pack_state_o            (fe_nano_pack_state_o),
         .chimera_entered_o       (),
-        .pack_hash_o             (),
+        .pack_hash_o             (fe_nano_pack_hash_o),
         .decode_epoch_o          (),
         .ztso_en_o               (),
         .chimera_ztso_req_o      (),

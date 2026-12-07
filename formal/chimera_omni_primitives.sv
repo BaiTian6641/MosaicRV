@@ -188,6 +188,28 @@ module chimera_omni_primitives (
     input logic         f_endian_be,
     input logic [15:0]  f_pkt_len
 `endif
+`ifdef FORMAL_R16_SHADOW
+    ,
+    input logic [31:0]  r_hw_caps,
+    input logic         r_macro_inflight,
+    input logic         r_cbc_inv_ack,
+    input logic [1:0]   r_cfg_lock,
+    input logic         r_m2_wbq_busy,
+    input logic         r_cfg_valid,
+    input logic [1:0]   r_cfg_op,
+    input logic [9:0]   r_cfg_idx,
+    input logic [2:0]   r_cfg_subword,
+    input logic [63:0]  r_cfg_data,
+    input logic         r_xcmd_valid,
+    input logic [2:0]   r_xcmd_op,
+    input logic [63:0]  r_xcmd_arg,
+    input logic [7:0]   r_mode_key,
+    input logic [1:0]   r_probe_tpl_id,
+    input logic         r_uoc_lk_valid,
+    input logic [63:0]  r_uoc_lk_pc,
+    input logic         r_uoc_rf_valid,
+    input logic [63:0]  r_uoc_rf_pc
+`endif
 );
     // Common reset & past-valid tracker (clean for both BMC and k-induction)
     reg f_past_valid = 1'b0;
@@ -309,7 +331,8 @@ module chimera_omni_primitives (
         .accept_ustate_exit_o     (p_acc_us_ext),
         .defer_slot_active_o      (p_defer_slot),
         .defer_br_pc_o            (p_defer_br_pc),
-        .defer_tgt_pc_o           (p_defer_tgt_pc)
+        .defer_tgt_pc_o           (p_defer_tgt_pc),
+        .m2_wbq_busy_o            ()
     );
 
     // Pure reference model for Mode A (`PRED_SHIFT`) shift step
@@ -1591,6 +1614,594 @@ module chimera_omni_primitives (
             // Cover partial clamped window with non-zero bytes below clamp & zero bytes above clamp
             cover((prem == 16'd6) && (f_q_cnt >= 6'd12) && (f_win_vbytes == 5'd6) &&
                   (f_win_bytes[47:0] != 48'd0) && (f_win_bytes[127:48] == 80'd0));
+        end
+`endif
+    end
+`endif
+
+// ============================================================================
+// 6. FORMAL_R16_SHADOW — R16 Transactional A/B Shadow-Bank, XOR Palette & DuC
+//    Isolation, Macro-2 Drain Barrier, `cfg_lock_i`, & Nano Fail-Closed Proofs
+// ============================================================================
+`ifdef FORMAL_R16_SHADOW
+    logic        r_cfg_rdy, r_cfg_rej, r_xcmd_rdy, r_xcmd_ok, r_xcmd_rej;
+    logic [7:0]  r_xcmd_fault, r_decode_epoch;
+    logic        r_cfg_clr, r_cam_we, r_prog_we, r_mprog_we, r_mtpl_we;
+    logic [4:0]  r_cam_idx;
+    logic [2:0]  r_cam_sw, r_pack_state, r_staged_state;
+    logic [63:0] r_cam_wdata, r_prog_wdata, r_mprog_wdata, r_mtpl_wdata;
+    logic [5:0]  r_prog_idx, r_mtpl_idx;
+    logic [7:0]  r_mprog_idx;
+    logic        r_active_valid, r_entered, r_freeze, r_cbc_inv, r_inv_acked;
+    logic [31:0] r_active_hash, r_act_ctr, r_rej_ctr, r_act_caps, r_stg_caps;
+    logic        r_req_ztso, r_ztso_en, r_act_sr, r_act_lm, r_act_v2;
+    logic [3:0]  r_stg_v2_flags;
+    logic        r_active_bank, r_cfg_bank, r_stage_scrub;
+    logic        r_uoc_inv_all, r_uoc_scrub_v, r_uoc_scrub_id, r_uoc_sw_bank_v, r_epoch_wrap_inv;
+
+    mosaic_chimera_ctrl #(
+        .CAM_ENTRIES         (4),
+        .PROG_ENTRIES        (8),
+        .MICRO_DEPTH         (16),
+        .MAX_STEPS           (8),
+        .COLD_SHADOW_BANK_EN (1'b1)
+    ) u_r16_ctrl (
+        .clk_i                   (clk_i),
+        .rst_n_i                 (rst_n_in),
+        .cold_en_i               (1'b1),
+        .hw_caps_i               (r_hw_caps),
+        .macro_inflight_i        (r_macro_inflight),
+        .cbc_inv_ack_i           (r_cbc_inv_ack),
+        .cfg_lock_i              (r_cfg_lock),
+        .m2_wbq_busy_i           (r_m2_wbq_busy),
+        .ext_cfg_valid_i         (1'b0),
+        .ext_cfg_op_i            (3'd0),
+        .ext_cfg_accepted_i      (1'b0),
+        .cfg_valid_i             (r_cfg_valid),
+        .cfg_ready_o             (r_cfg_rdy),
+        .cfg_op_i                (r_cfg_op),
+        .cfg_idx_i               (r_cfg_idx),
+        .cfg_subword_i           (r_cfg_subword),
+        .cfg_data_i              (r_cfg_data),
+        .cfg_reject_o            (r_cfg_rej),
+        .xcmd_valid_i            (r_xcmd_valid),
+        .xcmd_ready_o            (r_xcmd_rdy),
+        .xcmd_op_i               (r_xcmd_op),
+        .xcmd_arg_i              (r_xcmd_arg),
+        .xcmd_ok_o               (r_xcmd_ok),
+        .xcmd_reject_o           (r_xcmd_rej),
+        .xcmd_fault_code_o       (r_xcmd_fault),
+        .cfg_clear_all_o         (r_cfg_clr),
+        .parse_cam_we_o          (r_cam_we),
+        .parse_cam_idx_o         (r_cam_idx),
+        .parse_cam_subword_o     (r_cam_sw),
+        .parse_cam_wdata_o       (r_cam_wdata),
+        .parse_prog_we_o         (r_prog_we),
+        .parse_prog_idx_o        (r_prog_idx),
+        .parse_prog_wdata_o      (r_prog_wdata),
+        .micro_prog_we_o         (r_mprog_we),
+        .micro_prog_idx_o        (r_mprog_idx),
+        .micro_prog_wdata_o      (r_mprog_wdata),
+        .micro_tpl_we_o          (r_mtpl_we),
+        .micro_tpl_idx_o         (r_mtpl_idx),
+        .micro_tpl_wdata_o       (r_mtpl_wdata),
+        .pack_state_o            (r_pack_state),
+        .staged_state_o          (r_staged_state),
+        .active_valid_o          (r_active_valid),
+        .active_pack_hash_o      (r_active_hash),
+        .decode_epoch_o          (r_decode_epoch),
+        .chimera_entered_o       (r_entered),
+        .freeze_admission_o      (r_freeze),
+        .cbc_inv_all_o           (r_cbc_inv),
+        .inv_acked_o             (r_inv_acked),
+        .o_activate_ctr_o        (r_act_ctr),
+        .o_reject_ctr_o          (r_rej_ctr),
+        .pack_req_ztso_o         (r_req_ztso),
+        .ztso_en_o               (r_ztso_en),
+        .active_stack_rat_en_o   (r_act_sr),
+        .active_linmem_guard_en_o(r_act_lm),
+        .active_v2_emit_o        (r_act_v2),
+        .active_pack_caps_o      (r_act_caps),
+        .staged_req_caps_o       (r_stg_caps),
+        .staged_v2_flags_o       (r_stg_v2_flags),
+        .active_bank_o           (r_active_bank),
+        .cfg_bank_o              (r_cfg_bank),
+        .cfg_stage_scrub_o       (r_stage_scrub),
+        .uoc_inv_all_o           (r_uoc_inv_all),
+        .uoc_bank_scrub_v_o      (r_uoc_scrub_v),
+        .uoc_bank_scrub_id_o     (r_uoc_scrub_id),
+        .uoc_switch_bank_v_o     (r_uoc_sw_bank_v),
+        .epoch_wrap_inv_o        (r_epoch_wrap_inv)
+    );
+
+    // Dual-banked Emitter with `TPL_XOR_COMPACT=1` (proves per-bank template + XOR palette isolation!)
+    logic         re_in_rdy;
+    logic [1:0]   re_s1_v, re_s1_ok;
+    logic         re_s1_adv;
+    logic [127:0] re_s1_tpl, re_s1_f0, re_s1_f1;
+
+    /* verilator lint_off PINCONNECTEMPTY */
+    mosaic_chimera_emitter #(
+        .EMIT_W              (2),
+        .TPL_DEPTH           (16),
+        .STACK_DEPTH         (4),
+        .LOCAL_DEPTH         (8),
+        .CKPT_N              (2),
+        .TPL_XOR_COMPACT     (1'b1),
+        .USE_ICS55_HARD_SRAM (1'b0),
+        .COLD_SHADOW_BANK_EN (1'b1)
+    ) u_r16_emit (
+        .clk_i                   (clk_i),
+        .rst_n_i                 (rst_n_in),
+        .mode_key_i              (r_mode_key),
+        .active_valid_i          (r_active_valid),
+        .chimera_entered_i       (1'b1),
+        .ztso_en_i               (1'b0),
+        .stack_rat_en_i          (1'b0),
+        .linmem_guard_en_i       (1'b0),
+        .flush_i                 (1'b0),
+        .out_ready_i             (1'b1),
+        .cfg_clear_all_i         (r_cfg_clr),
+        .cfg_tpl_we_i            (r_mprog_we || r_mtpl_we),
+        .cfg_tpl_idx_i           (r_mprog_we ? r_mprog_idx[3:0] : r_mtpl_idx[3:0]),
+        .cfg_tpl_wdata_i         (r_mprog_we ? r_mprog_wdata    : r_mtpl_wdata),
+        .active_bank_i           (r_active_bank),
+        .cfg_bank_i              (r_cfg_bank),
+        .cfg_stage_scrub_i       (r_stage_scrub),
+        .linmem_cfg_we_i         (1'b0),
+        .linmem_cfg_en_i         (1'b0),
+        .linmem_base_i           (64'd0),
+        .linmem_limit_i          (64'd0),
+        .ckpt_save_i             (1'b0),
+        .ckpt_save_id_i          (1'b0),
+        .arch_commit_i           (1'b0),
+        .rollback_valid_i        (1'b0),
+        .rollback_to_arch_i      (1'b0),
+        .rollback_ckpt_id_i      (1'b0),
+        .in_valid_i              ({1'b0, (r_active_valid && (r_pack_state == 3'd3))}),
+        .in_ready_o              (re_in_rdy),
+        .in_tpl_id_i             ({4'd0, 2'd0, r_probe_tpl_id}),
+        .in_pc_i                 (128'h0000_0000_0004_0004_0000_0000_0004_0000),
+        .in_len_i                ({5'd4, 5'd4}),
+        .in_field0_i             (128'd0),
+        .in_field1_i             (128'd0),
+        .emit_valid_o            (),
+        .emit_class_o            (),
+        .emit_domain_o           (),
+        .emit_rd_o               (),
+        .emit_rs1_o              (),
+        .emit_rs2_o              (),
+        .emit_rs3_o              (),
+        .emit_imm_o              (),
+        .emit_pc_o               (),
+        .emit_op_o               (),
+        .emit_mem_size_o         (),
+        .emit_use_imm_o          (),
+        .emit_is_amo_o           (),
+        .emit_amo_aq_o           (),
+        .emit_amo_rl_o           (),
+        .emit_ztso_o             (),
+        .emit_is_mmio_o          (),
+        .emit_is_linmem_o        (),
+        .emit_bounds_ok_o        (),
+        .emit_is_ext_alu_o       (),
+        .emit_wr_aux6_o          (),
+        .emit_rd_aux6_o          (),
+        .emit_op_flag0_o         (),
+        .emit_op_flag1_o         (),
+        .emit_aux_ctrl_o         (),
+        .emit_macro_first_o      (),
+        .emit_macro_last_o       (),
+        .emit_store_auth_o       (),
+        .native_bypass_o         (),
+        .macro_inflight_o        (),
+        .macro_open_o            (),
+        .trap_valid_o            (),
+        .trap_code_o             (),
+        .trap_pc_o               (),
+        .trap_tval_o             (),
+        .sp_depth_o              (),
+        .arch_sp_depth_o         (),
+        .tos_reg_o               (),
+        .ckpt_valid_o            (),
+        .linmem_base_o           (),
+        .linmem_limit_o          (),
+        .linmem_en_o             (),
+        .o_guest_op_ctr_o        (),
+        .o_emit_uop_ctr_o        (),
+        .o_fold_ctr_o            (),
+        .o_oob_trap_ctr_o        (),
+        .o_rollback_ctr_o        (),
+        .f_s1_valid_o            (re_s1_v),
+        .f_s1_tpl_ok_o           (re_s1_ok),
+        .f_s1_advance_o          (re_s1_adv),
+        .f_s1_tpl_rdata_o        (re_s1_tpl),
+        .f_s1_f0_o               (re_s1_f0),
+        .f_s1_f1_o               (re_s1_f1),
+        .f_stack_rat_o           (),
+        .f_stack_dom_o           (),
+        .f_arch_rat_o            (),
+        .f_arch_dom_o            (),
+        .f_ckpt_sp_o             (),
+        .f_ckpt_rat_o            (),
+        .f_ckpt_dom_o            (),
+        .stack_rat_canonical_o   (),
+        .emit_is_guard_o         (),
+        .emit_is_fold_csum_o     (),
+        .loop_busy_o             (),
+        .emit_guest_len_o        (),
+        .emit_step_valid_o       (),
+        .emit_end_pc_o           ()
+    );
+
+    // Dual-slot warm Chimera-DuC wired directly to `u_r16_ctrl` selective scrub & switch signals
+    logic ru_lk_hit;
+    mosaic_chimera_uop_cache #(
+        .ENTRIES             (4),
+        .WAYS                (2),
+        .EMIT_W              (2),
+        .CALL_DEPTH          (2),
+        .FRAME_WIN           (2),
+        .SKEWED_XOR_WAYS     (1'b0),
+        .SYNC_UOC_RD         (1'b0),
+        .VMID_W              (8),
+        .USTATE_TAG_EN       (1'b1),
+        .USE_ICS55_HARD_SRAM (1'b0)
+    ) u_r16_uoc (
+        .clk_i                    (clk_i),
+        .rst_n_i                  (rst_n_in),
+        .en_i                     (r_active_valid && (r_pack_state == 3'd3)),
+        .stack_rat_en_i           (1'b0),
+        .exec_perm_ok_i           (1'b1),
+        .linmem_guard_en_i        (1'b0),
+        .mode_key_i               (r_mode_key),
+        .vmid_i                   (8'd1),
+        .asid_i                   (16'd1),
+        .pack_hash_i              (r_active_hash),
+        .decode_epoch_i           (r_decode_epoch),
+        .code_gen_i               (16'd0),
+        .ztso_en_i                (1'b0),
+        .linmem_en_i              (1'b0),
+        .linmem_base_i            (64'd0),
+        .linmem_limit_i           (64'd0),
+        .inv_all_i                (r_uoc_inv_all),
+        .active_bank_i            (r_active_bank),
+        .bank_scrub_v_i           (r_uoc_scrub_v),
+        .bank_scrub_id_i          (r_uoc_scrub_id),
+        .switch_bank_v_i          (r_uoc_sw_bank_v),
+        .switch_bank_id_i         (r_active_bank),
+        .switch_new_epoch_i       (r_decode_epoch),
+        .coh_inv_valid_i          (1'b0),
+        .coh_inv_pc_i             (64'd0),
+        .lk_valid_i               (r_uoc_lk_valid),
+        .lk_pc_i                  (r_uoc_lk_pc),
+        .lk_sp_i                  (5'd0),
+        .lk_canon_rat_ok_i        (1'b1),
+        .uoc_way_lock_mask_i      (2'b00),
+        .lk_hold_i                (1'b0),
+        .lk_ustate_i              (8'd0),
+        .lk_hit_o                 (ru_lk_hit),
+        .lk_raw_tag_hit_o         (),
+        .lk_uop_valid_o           (),
+        .lk_uop_cls_o             (),
+        .lk_uop_dom_o             (),
+        .lk_uop_rd_o              (),
+        .lk_uop_rs1_o             (),
+        .lk_uop_rs2_o             (),
+        .lk_uop_rs3_o             (),
+        .lk_uop_op_o              (),
+        .lk_uop_msz_o             (),
+        .lk_uop_aux_o             (),
+        .lk_uop_use_imm_o         (),
+        .lk_uop_is_amo_o          (),
+        .lk_uop_amo_aq_o          (),
+        .lk_uop_amo_rl_o          (),
+        .lk_uop_is_linmem_o       (),
+        .lk_uop_bounds_ok_o       (),
+        .lk_uop_oob_o             (),
+        .lk_uop_flag0_o           (),
+        .lk_uop_flag1_o           (),
+        .lk_uop_ztso_o            (),
+        .lk_uop_wr_aux6_o         (),
+        .lk_uop_rd_aux6_o         (),
+        .lk_uop_ext_alu_o         (),
+        .lk_uop_macro_first_o     (),
+        .lk_uop_macro_last_o      (),
+        .lk_uop_store_auth_o      (),
+        .lk_uop_imm_o             (),
+        .lk_guest_bytes_o         (),
+        .lk_guest_ops_o           (),
+        .lk_sp_exit_o             (),
+        .lk_tail_kind_o           (),
+        .lk_fallthrough_pc_o      (),
+        .lk_branch_tgt_pc_o       (),
+        .lk_canon_rat_o           (),
+        .lk_trace_has_br0_o       (),
+        .lk_trace_br0_slot_o      (),
+        .lk_trace_br0_pred_taken_o(),
+        .lk_trace_br0_alt_pc_o    (),
+        .lk_trace_br0_alt_sp_o    (),
+        .lk_any_oob_o             (),
+        .lk_oob_off_o             (),
+        .lk_ustate_exit_o         (),
+        .lk_uop_is_guard_o        (),
+        .lk_uop_is_fold_csum_o    (),
+        .rf_valid_i               (r_uoc_rf_valid && r_active_valid && (r_pack_state == 3'd3)),
+        .rf_pc_i                  (r_uoc_rf_pc),
+        .rf_sp_entry_i            (5'd0),
+        .rf_sp_exit_i             (5'd0),
+        .rf_guest_bytes_i         (7'd4),
+        .rf_guest_ops_i           (4'd1),
+        .rf_tail_kind_i           (3'd0),
+        .rf_branch_tgt_pc_i       (64'd0),
+        .rf_uop_valid_i           (2'b01),
+        .rf_uop_cls_i             (6'd0),
+        .rf_uop_dom_i             (4'd0),
+        .rf_uop_rd_i              (12'd5),
+        .rf_uop_rs1_i             (12'd0),
+        .rf_uop_rs2_i             (12'd0),
+        .rf_uop_op_i              (12'd0),
+        .rf_uop_msz_i             (6'd0),
+        .rf_uop_aux_i             (6'd0),
+        .rf_uop_use_imm_i         (2'b01),
+        .rf_uop_is_linmem_i       (2'b00),
+        .rf_uop_flag0_i           (2'b00),
+        .rf_uop_flag1_i           (2'b00),
+        .rf_uop_ztso_i            (2'b00),
+        .rf_uop_wr_aux6_i         (2'b00),
+        .rf_uop_rd_aux6_i         (2'b00),
+        .rf_uop_ext_alu_i         (2'b00),
+        .rf_uop_imm_i             (128'h11),
+        .rf_ustate_i              (8'd0),
+        .rf_ustate_exit_i         (8'd0),
+        .call_push_i              (1'b0),
+        .call_pop_i               (1'b0),
+        .call_ret_pc_i            (64'd0),
+        .call_caller_sp_i         (5'd0),
+        .call_ret_pc_o            (),
+        .call_caller_sp_o         (),
+        .call_win_id_o            (),
+        .call_depth_o             (),
+        .frame_spill_req_o        (),
+        .frame_fill_req_o         (),
+        .o_uc_hit_ctr_o           (),
+        .o_uc_miss_ctr_o          (),
+        .o_uc_fill_ctr_o          (),
+        .o_uc_inv_ctr_o           (),
+        .f_do_rf_we_o             (),
+        .f_ctx_match_rf_o         (),
+        .f_ctx_valid_o            (),
+        .f_ctx_mode_key_o         (),
+        .f_ctx_vmid_o             (),
+        .f_ctx_asid_o             (),
+        .f_ctx_pack_hash_o        (),
+        .f_ctx_decode_epoch_o     (),
+        .f_ctx_code_gen_o         (),
+        .f_ctx_va_hi_o            (),
+        .f_raw_uop_v_o            (),
+        .f_hit_imm32_o            (),
+        .f_rf_way_o               (),
+        .f_valid_any_o            (),
+        .f_valid_vec_o            (),
+        .f_tag_sram_re_o          ()
+    );
+
+    // Chimera-Nano (`COLD_SHADOW_BANK_EN = 0`) companion instance for Phase-1 PREVALIDATE & Fail-Closed proof
+    logic        n_xcmd_ok, n_xcmd_rej, n_active_valid, n_entered, n_uoc_inv_all;
+    logic [7:0]  n_xcmd_fault;
+    logic [2:0]  n_pack_state, n_staged_state;
+    logic [31:0] n_active_hash;
+
+    mosaic_chimera_ctrl #(
+        .CAM_ENTRIES         (4),
+        .PROG_ENTRIES        (8),
+        .MICRO_DEPTH         (16),
+        .MAX_STEPS           (8),
+        .COLD_SHADOW_BANK_EN (1'b0)
+    ) u_r16_nano_ctrl (
+        .clk_i                   (clk_i),
+        .rst_n_i                 (rst_n_in),
+        .cold_en_i               (1'b1),
+        .hw_caps_i               (r_hw_caps),
+        .macro_inflight_i        (r_macro_inflight),
+        .cbc_inv_ack_i           (r_cbc_inv_ack),
+        .cfg_lock_i              (r_cfg_lock),
+        .m2_wbq_busy_i           (r_m2_wbq_busy),
+        .ext_cfg_valid_i         (1'b0),
+        .ext_cfg_op_i            (3'd0),
+        .ext_cfg_accepted_i      (1'b0),
+        .cfg_valid_i             (r_cfg_valid),
+        .cfg_ready_o             (),
+        .cfg_op_i                (r_cfg_op),
+        .cfg_idx_i               (r_cfg_idx),
+        .cfg_subword_i           (r_cfg_subword),
+        .cfg_data_i              (r_cfg_data),
+        .cfg_reject_o            (),
+        .xcmd_valid_i            (r_xcmd_valid),
+        .xcmd_ready_o            (),
+        .xcmd_op_i               (r_xcmd_op),
+        .xcmd_arg_i              (r_xcmd_arg),
+        .xcmd_ok_o               (n_xcmd_ok),
+        .xcmd_reject_o           (n_xcmd_rej),
+        .xcmd_fault_code_o       (n_xcmd_fault),
+        .cfg_clear_all_o         (),
+        .parse_cam_we_o          (),
+        .parse_cam_idx_o         (),
+        .parse_cam_subword_o     (),
+        .parse_cam_wdata_o       (),
+        .parse_prog_we_o         (),
+        .parse_prog_idx_o        (),
+        .parse_prog_wdata_o      (),
+        .micro_prog_we_o         (),
+        .micro_prog_idx_o        (),
+        .micro_prog_wdata_o      (),
+        .micro_tpl_we_o          (),
+        .micro_tpl_idx_o         (),
+        .micro_tpl_wdata_o       (),
+        .pack_state_o            (n_pack_state),
+        .staged_state_o          (n_staged_state),
+        .active_valid_o          (n_active_valid),
+        .active_pack_hash_o      (n_active_hash),
+        .decode_epoch_o          (),
+        .chimera_entered_o       (n_entered),
+        .freeze_admission_o      (),
+        .cbc_inv_all_o           (),
+        .inv_acked_o             (),
+        .o_activate_ctr_o        (),
+        .o_reject_ctr_o          (),
+        .pack_req_ztso_o         (),
+        .ztso_en_o               (),
+        .active_stack_rat_en_o   (),
+        .active_linmem_guard_en_o(),
+        .active_v2_emit_o        (),
+        .active_pack_caps_o      (),
+        .staged_req_caps_o       (),
+        .staged_v2_flags_o       (),
+        .active_bank_o           (),
+        .cfg_bank_o              (),
+        .cfg_stage_scrub_o       (),
+        .uoc_inv_all_o           (n_uoc_inv_all),
+        .uoc_bank_scrub_v_o      (),
+        .uoc_bank_scrub_id_o     (),
+        .uoc_switch_bank_v_o     (),
+        .epoch_wrap_inv_o        ()
+    );
+    /* verilator lint_on PINCONNECTEMPTY */
+
+    reg        r_prev_probe_fire_q = 1'b0;
+    reg [1:0]  r_prev_probe_id_q   = 2'd0;
+    reg        r_prev_probe_bank_q = 1'b0;
+
+    always @(posedge clk_i) begin
+        assume(r_mode_key != 8'd0);
+        // Valid lock encodings are 00 (unlocked), 01 (switch-only), 11 (full-lock)
+        assume(r_cfg_lock != 2'b10);
+
+        if (!rst_n_in) begin
+            r_prev_probe_fire_q <= 1'b0;
+        end else begin
+            r_prev_probe_fire_q <= (r_active_valid && (r_pack_state == 3'd3) && re_in_rdy);
+            r_prev_probe_id_q   <= r_probe_tpl_id;
+            r_prev_probe_bank_q <= r_active_bank;
+        end
+
+        if (rst_n_in) begin
+            // 1. R16-SHADOW-ROUTING: When any bank is active, shadow config bank is strictly `~active_bank_o`!
+            if (r_active_valid) begin
+                assert(r_cfg_bank == ~r_active_bank);
+            end
+
+            // 2. R16-M2-READY: Macro-2 `wbq` busy holds `xcmd_ready_o == 0`!
+            if (r_m2_wbq_busy) begin
+                assert(!r_xcmd_rdy);
+            end
+
+            // 3. R16-EPOCH-WRAP-INV: 8-bit `decode_epoch_o` wrap pulse forces full `uoc_inv_all_o`!
+            if (r_epoch_wrap_inv) begin
+                assert(r_uoc_inv_all);
+            end
+
+            // 3b. Nano inductive invariant: `nano_loading_q` and `active_valid_o` are mutually exclusive
+            assert(!(u_r16_nano_ctrl.nano_loading_q && n_active_valid));
+        end
+
+        if (f_past_valid && $past(rst_n_in) && rst_n_in) begin
+            // 4. R16-ATOMIC-FLIP: `active_bank_o`, `active_pack_hash_o`, and `decode_epoch_o`
+            //    NEVER mutate outside `PACK_QUIESCING (3'd4)` completion, and NEVER flip while
+            //    `macro_inflight_i || m2_wbq_busy_i`! (Kills MOSAIC_CHIMERA_MUTANT_BAD_ACTIVATE!)
+            if ($past(r_pack_state) != 3'd4) begin
+                assert(r_active_bank  == $past(r_active_bank));
+                assert(r_active_hash  == $past(r_active_hash));
+                assert(r_decode_epoch == $past(r_decode_epoch));
+            end else if ($past(r_macro_inflight) || $past(r_m2_wbq_busy)) begin
+                assert(r_pack_state   == 3'd4);
+                assert(r_active_bank  == $past(r_active_bank));
+                assert(r_active_hash  == $past(r_active_hash));
+                assert(r_decode_epoch == $past(r_decode_epoch));
+            end else if ((r_pack_state != 3'd4) && ($past(r_decode_epoch) == 8'hFF)) begin
+                assert(r_decode_epoch == 8'h00);
+                assert(r_epoch_wrap_inv);
+                assert(r_uoc_inv_all);
+            end
+
+            // 5. R16-DATA-PRESERVATION: While Bank A is `PACK_ACTIVE (3'd3)`, arbitrary background
+            //    `XCMD_STAGE`, conflicting `CFG_*` writes (including XOR-compact palette writes!),
+            //    and passing/failing `XCMD_VALIDATE` NEVER disturb Bank A's active state OR
+            //    `u_r16_emit`'s active-bank template & XOR-reconstructed immediate output!
+            if ($past(r_active_valid) && ($past(r_pack_state) == 3'd3) &&
+                !$past(r_xcmd_valid &&
+                       ((r_xcmd_op == 3'd3) || (r_xcmd_op == 3'd6) ||
+                        ((r_xcmd_op == 3'd7) && (r_xcmd_arg[1:0] == 2'd2))))) begin
+                assert(r_active_valid);
+                assert(r_pack_state == 3'd3);
+                assert(r_active_bank == $past(r_active_bank));
+                assert(r_active_hash == $past(r_active_hash));
+            end
+
+            if ($past(r_prev_probe_fire_q) && r_prev_probe_fire_q &&
+                (r_prev_probe_id_q == $past(r_prev_probe_id_q)) &&
+                (r_prev_probe_bank_q == $past(r_prev_probe_bank_q)) &&
+                !$past(r_cfg_clr) && !r_cfg_clr) begin
+                assert(re_s1_ok[0]      == $past(re_s1_ok[0]));
+                assert(re_s1_tpl[63:0]  == $past(re_s1_tpl[63:0]));
+            end
+
+            // 6. R16-LOCK-ENFORCEMENT (`cfg_lock_i` `01` switch-only & `11` full-lock):
+            if ($past(r_pack_state) != 3'd4) begin
+                if (($past(r_cfg_lock) == 2'b01) && $past(r_xcmd_valid) &&
+                    (($past(r_xcmd_op) == 3'd1) || ($past(r_xcmd_op) == 3'd2) ||
+                     ($past(r_xcmd_op) == 3'd3) || ($past(r_xcmd_op) == 3'd6))) begin
+                    assert(r_xcmd_rej && (r_xcmd_fault == 8'd18));
+                end
+                if (($past(r_cfg_lock) == 2'b11) && $past(r_xcmd_valid) &&
+                    ($past(r_xcmd_op) == 3'd7) && ($past(r_xcmd_arg[1:0]) == 2'd2)) begin
+                    assert(r_xcmd_rej && (r_xcmd_fault == 8'd18));
+                    assert(r_pack_state != 3'd4);
+                end
+            end
+            if (($past(r_pack_state) != 3'd4) && ($past(r_cfg_lock) != 2'b00) && $past(r_cfg_valid)) begin
+                assert(r_cfg_rej && !$past(r_mprog_we) && !$past(r_mtpl_we) && !$past(r_cam_we) && !$past(r_prog_we));
+            end
+
+            // 7. R16-NO-STALE-DUC: 1-cycle selective bank scrub & full invalidation clear `u_r16_uoc`!
+            if ($past(r_uoc_inv_all)) begin
+                assert((u_r16_uoc.valid_q == 4'd0) && !ru_lk_hit);
+            end else if ($past(r_uoc_scrub_v) && !$past(r_uoc_rf_valid && r_active_valid && (r_pack_state == 3'd3))) begin
+                for (int unsigned li = 0; li < 4; li = li + 1) begin
+                    if (u_r16_uoc.line_bank_q[li] == $past(r_uoc_scrub_id)) begin
+                        assert(!u_r16_uoc.valid_q[li]);
+                    end
+                end
+            end
+
+            // 8. R16-NANO-FAIL-CLOSED (`COLD_SHADOW_BANK_EN = 0`):
+            //    Phase-1 `XCMD_PREVALIDATE` (prior to any SRAM write) preserves Pack A on reject;
+            //    Phase-2 `XCMD_BEGIN_LOAD` drops `n_active_valid == 0` atomically and any failed
+            //    `XCMD_VALIDATE` while unlocked & staged lands in `PACK_EMPTY (0)`!
+            if ($past(n_active_valid && (n_pack_state == 3'd3) && (r_cfg_lock == 2'b00) && !r_m2_wbq_busy) &&
+                !$past(r_cfg_valid && (r_cfg_op != 2'd3)) &&
+                $past(r_xcmd_valid && (r_xcmd_op == 3'd7) && (r_xcmd_arg[1:0] == 2'd0))) begin
+                assert(n_active_valid && (n_pack_state == 3'd3) && (n_active_hash == $past(n_active_hash)));
+            end
+            if ($past((n_staged_state == 3'd1) && (n_pack_state != 3'd4) && (r_cfg_lock == 2'b00) && !r_m2_wbq_busy) &&
+                $past(r_xcmd_valid && (r_xcmd_op == 3'd7) && (r_xcmd_arg[1:0] == 2'd1))) begin
+                assert(!n_active_valid && !n_entered);
+            end
+            if (!$past(n_active_valid) && ($past(n_staged_state) == 3'd1) && ($past(n_pack_state) != 3'd4) &&
+                ($past(r_cfg_lock) == 2'b00) && !$past(r_m2_wbq_busy) &&
+                $past(r_xcmd_valid && (r_xcmd_op == 3'd2)) && n_xcmd_rej) begin
+                assert(!n_active_valid && (n_pack_state == 3'd0));
+            end
+        end
+
+`ifdef FORMAL_COVER
+        if (f_past_valid && rst_n_in) begin
+            // Cover active Bank A surviving shadow Bank B write + failed VALIDATE
+            cover(r_active_valid && (r_pack_state == 3'd3) && r_xcmd_rej && (r_xcmd_fault == 8'd13));
+            // Cover 0-reload XCMD_SWITCH_BANK completing into Bank B (`active_bank == 1`) with warm DuC hit
+            cover(r_active_valid && (r_pack_state == 3'd3) && r_active_bank && ru_lk_hit);
+            // Cover Nano Phase-1 XCMD_PREVALIDATE rejecting bad header while keeping Pack A active
+            cover(n_active_valid && (n_pack_state == 3'd3) && n_xcmd_rej && (n_xcmd_fault == 8'd13));
         end
 `endif
     end

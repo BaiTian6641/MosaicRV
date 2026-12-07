@@ -1759,8 +1759,10 @@
     {
       "op": "VEC_HINT",
       "dst": 1,
-      "cond_mode": 2,
-      "hint": 1
+      "src": 3,
+      "offset": 2,
+      "cond_mode": 3,
+      "hint": "0xE1"
     },
     {
       "op": "BITFIELD_ASM",
@@ -1827,8 +1829,10 @@
     {
       "op": "VEC_HINT",
       "dst": 1,
-      "cond_mode": 2,
-      "hint": 1
+      "src": 3,
+      "offset": 2,
+      "cond_mode": 3,
+      "hint": "0xE1"
     },
     {
       "label": "p_vex_c",
@@ -1837,7 +1841,7 @@
       "src": 2,
       "hi": 13,
       "lo": 11,
-      "shift": 0
+      "shift": 1
     },
     {
       "op": "TEST_MASK",
@@ -1856,13 +1860,13 @@
       "src": 1,
       "hi": 0,
       "lo": 0,
-      "shift": 3,
+      "shift": 4,
       "or_acc": true
     },
     {
       "label": "_vx_nr",
       "op": "BITFIELD_ASM",
-      "dst": 0,
+      "dst": 1,
       "src": 2,
       "hi": 10,
       "lo": 8,
@@ -1882,7 +1886,7 @@
     },
     {
       "op": "BITFIELD_ASM",
-      "dst": 0,
+      "dst": 1,
       "src": 1,
       "hi": 0,
       "lo": 0,
@@ -1902,6 +1906,15 @@
       "target": "_vx_ls"
     },
     {
+      "op": "BITFIELD_ASM",
+      "dst": 0,
+      "src": 1,
+      "hi": 11,
+      "lo": 8,
+      "shift": 9,
+      "or_acc": true
+    },
+    {
       "op": "TEST_MASK",
       "src": 3,
       "cond_mode": 0,
@@ -1918,7 +1931,7 @@
       "src": 1,
       "hi": 0,
       "lo": 0,
-      "shift": 16,
+      "shift": 17,
       "or_acc": true
     },
     {
@@ -1939,7 +1952,7 @@
       "src": 1,
       "hi": 0,
       "lo": 0,
-      "shift": 17,
+      "shift": 18,
       "or_acc": true
     },
     {
@@ -1960,7 +1973,7 @@
       "src": 1,
       "hi": 0,
       "lo": 0,
-      "shift": 18,
+      "shift": 19,
       "or_acc": true
     },
     {
@@ -1981,7 +1994,7 @@
       "src": 1,
       "hi": 0,
       "lo": 0,
-      "shift": 19,
+      "shift": 20,
       "or_acc": true
     },
     {
@@ -1992,16 +2005,8 @@
       "cond_mode": 0
     },
     {
-      "op": "BITFIELD_ASM",
-      "dst": 1,
-      "src": 2,
-      "hi": 7,
-      "lo": 0,
-      "shift": 0
-    },
-    {
       "op": "TEST_MASK",
-      "src": 1,
+      "src": 2,
       "cond_mode": 1,
       "imm32": "0x00FA00FB"
     },
@@ -2012,7 +2017,7 @@
     },
     {
       "op": "TEST_MASK",
-      "src": 1,
+      "src": 2,
       "cond_mode": 1,
       "imm32": "0x00DB00EF"
     },
@@ -2023,7 +2028,7 @@
     },
     {
       "op": "TEST_MASK",
-      "src": 1,
+      "src": 2,
       "cond_mode": 1,
       "imm32": "0x005800FE"
     },
@@ -2034,9 +2039,9 @@
     },
     {
       "op": "TEST_MASK",
-      "src": 1,
-      "cond_mode": 3,
-      "imm32": "0x40"
+      "src": 2,
+      "cond_mode": 1,
+      "imm32": "0x004000FF"
     },
     {
       "op": "BRANCH_FWD",
@@ -2045,9 +2050,9 @@
     },
     {
       "op": "TEST_MASK",
-      "src": 1,
-      "cond_mode": 3,
-      "imm32": "0xEF"
+      "src": 2,
+      "cond_mode": 1,
+      "imm32": "0x00EF00FF"
     },
     {
       "op": "BRANCH_FWD",
@@ -2056,23 +2061,32 @@
     },
     {
       "op": "TEST_MASK",
-      "src": 1,
-      "cond_mode": 3,
-      "imm32": "0xB8"
+      "src": 2,
+      "cond_mode": 1,
+      "imm32": "0x00B800FF"
     },
     {
       "op": "BRANCH_FWD",
-      "cond_mode": 1,
-      "target": "_vfmadd"
+      "cond_mode": 2,
+      "target": "p_reject"
     },
     {
-      "op": "REJECT"
+      "label": "_vfmadd",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": "0x00050158"
+    },
+    {
+      "op": "ACCEPT",
+      "cond_mode": 0,
+      "template": "T_X86_NOP"
     },
     {
       "label": "_vx_addsub",
       "op": "BITFIELD_ASM",
       "dst": 1,
-      "src": 1,
+      "src": 2,
       "hi": 2,
       "lo": 2,
       "shift": 0
@@ -2093,7 +2107,7 @@
       "label": "_vx_andor",
       "op": "BITFIELD_ASM",
       "dst": 1,
-      "src": 1,
+      "src": 2,
       "hi": 4,
       "lo": 4,
       "shift": 0
@@ -2114,7 +2128,7 @@
       "label": "_vx_fp",
       "op": "BITFIELD_ASM",
       "dst": 1,
-      "src": 1,
+      "src": 2,
       "hi": 0,
       "lo": 0,
       "shift": 0
@@ -2133,6 +2147,15 @@
     },
     {
       "label": "_vx_ls",
+      "op": "BITFIELD_ASM",
+      "dst": 0,
+      "src": 1,
+      "hi": 11,
+      "lo": 8,
+      "shift": 8,
+      "or_acc": true
+    },
+    {
       "op": "BITFIELD_ASM",
       "dst": 0,
       "src": 1,
@@ -2180,18 +2203,6 @@
       "cond_mode": 1,
       "imm32": "0x00050154",
       "label": "_vpxor"
-    },
-    {
-      "op": "ACCEPT",
-      "cond_mode": 0,
-      "template": "T_X86_NOP"
-    },
-    {
-      "op": "SET_FIELD",
-      "dst": 3,
-      "cond_mode": 1,
-      "imm32": "0x00050158",
-      "label": "_vfmadd"
     },
     {
       "op": "ACCEPT",
@@ -4203,8 +4214,8 @@
   },
   "signature": {
     "algorithm": "sha256+crc32",
-    "pack_hash": "0x9f1579c1",
-    "crc32": "0xd5cea56c",
-    "sha256": "c179159f5eea20a076b79ef37eccfb3815a35e9a13ad843d0aae3c5d09bcf913"
+    "pack_hash": "0x523a07ec",
+    "crc32": "0xf5ce9fac",
+    "sha256": "ec073a52dcb66bb6c92812c86f38385a6f5d70c37d3d8a650ade0c12e717a56c"
   }
 }
