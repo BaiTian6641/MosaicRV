@@ -30,14 +30,16 @@
 // ============================================================================
 
 module mosaic_chimera_uop_cache #(
-    parameter int unsigned ENTRIES         = 256,
-    parameter int unsigned WAYS            = 2,
-    parameter int unsigned EMIT_W          = 4,
-    parameter int unsigned CALL_DEPTH      = 32,
-    parameter int unsigned FRAME_WIN       = 4,
-    parameter bit          SKEWED_XOR_WAYS = 1'b1,
-    parameter bit          SYNC_UOC_RD     = 1'b0,
-    parameter int unsigned VMID_W          = 8
+    parameter int unsigned ENTRIES             = 256,
+    parameter int unsigned WAYS                = 2,
+    parameter int unsigned EMIT_W              = 4,
+    parameter int unsigned CALL_DEPTH          = 32,
+    parameter int unsigned FRAME_WIN           = 4,
+    parameter bit          SKEWED_XOR_WAYS     = 1'b1,
+    parameter bit          SYNC_UOC_RD         = 1'b0,
+    parameter int unsigned VMID_W              = 8,
+    parameter bit          USTATE_TAG_EN       = 1'b0,
+    parameter bit          USE_ICS55_HARD_SRAM = 1'b0
 ) (
     input  logic                            clk_i,
     input  logic                            rst_n_i,
@@ -76,6 +78,7 @@ module mosaic_chimera_uop_cache #(
     input  logic [WAYS-1:0]                 uoc_way_lock_mask_i  = '0,
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic                            lk_hold_i            = 1'b0,
+    input  logic [7:0]                      lk_ustate_i          = 8'd0,
     /* verilator lint_on UNUSEDSIGNAL */
 
     output logic                            lk_hit_o,
@@ -122,6 +125,9 @@ module mosaic_chimera_uop_cache #(
     output logic [4:0]                      lk_trace_br0_alt_sp_o,
     output logic                            lk_any_oob_o,
     output logic [31:0]                     lk_oob_off_o,
+    output logic [7:0]                      lk_ustate_exit_o,
+    output logic [EMIT_W-1:0]               lk_uop_is_guard_o,
+    output logic [EMIT_W-1:0]               lk_uop_is_fold_csum_o,
 
     // Refill Port (Populated on cold miss after Emitter folds up to 8-15 guest ops -> <=4 uops)
     input  logic                            rf_valid_i,
@@ -168,6 +174,10 @@ module mosaic_chimera_uop_cache #(
     input  logic                            rf_imm_prechecked_i      = 1'b0,
     input  logic                            rf_imm_pre_ok_i          = 1'b0,
     input  logic [EMIT_W*32-1:0]            rf_imm_pre_packed_i      = '0,
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic [7:0]                      rf_ustate_i              = 8'd0,
+    input  logic [7:0]                      rf_ustate_exit_i         = 8'd0,
+    /* verilator lint_on UNUSEDSIGNAL */
 
     // Hardware 4-Window Call-Frame Stack & SRAS Acceleration Port
     input  logic                            call_push_i,
@@ -212,22 +222,25 @@ module mosaic_chimera_uop_cache #(
     localparam int unsigned SETS      = (ENTRIES / EFF_WAYS < 1) ? 1 : (ENTRIES / EFF_WAYS);
     localparam int unsigned SET_W     = (SETS <= 1) ? 1 : $clog2(SETS);
     localparam int unsigned WAY_W     = (EFF_WAYS <= 1) ? 1 : $clog2(EFF_WAYS);
-    localparam int unsigned TAG_PC_LO = SET_W;
-    localparam int unsigned TAG_PC_W  = 32 - TAG_PC_LO;
-    // Tag: {va_pc[31:SET_W], sp_entry[4:0]}
-    localparam int unsigned TAG_W     = TAG_PC_W + 5;
-    // Header: {canon_rat[1], trace_has_br0[1], br0_slot[2], br0_pred_taken[1], br0_alt_sp[5],
-    //          br0_alt_pc_lo[32], uop_valid[EMIT_W-1:0], guest_bytes[6:0], guest_ops[3:0],
-    //          sp_exit[4:0], tail_kind[2:0], branch_tgt[31:0]}
+    localparam int unsigned TAG_PC_LO  = SET_W;
+    localparam int unsigned TAG_PC_W   = 32 - TAG_PC_LO;
+    // Tag: {[ustate_entry[7:0]], va_pc[31:SET_W], sp_entry[4:0]}
+    localparam int unsigned TAG_W      = TAG_PC_W + 5 + (USTATE_TAG_EN ? 8 : 0);
+    // Header: {[ustate_exit[7:0]], canon_rat[1], trace_has_br0[1], br0_slot[2],
+    //          br0_pred_taken[1], br0_alt_sp[5], br0_alt_pc_lo[32], uop_valid[EMIT_W-1:0],
+    //          guest_bytes[6:0], guest_ops[3:0], sp_exit[4:0], tail_kind[2:0], branch_tgt[31:0]}
     localparam int unsigned HDR_BASE_W = EMIT_W + 7 + 4 + 5 + 3 + 32;
     localparam int unsigned HDR_W      = HDR_BASE_W + 42;
+    localparam int unsigned HDR_EXT_W  = HDR_W + (USTATE_TAG_EN ? 8 : 0);
     // Compact symbolic native uop per lane (87 bits; signed 32-bit immediate; strictly I09-clean)
     // {mcont_next, mcont_prev, store_auth, amo_rl, amo_aq, is_amo, rs3[5:0],
     //  cls[2:0], dom[1:0], rd[5:0], rs1[5:0], rs2[5:0], op[5:0], msz[2:0], aux[2:0],
     //  use_imm, is_linmem, flag0, flag1, ztso, wr_aux6, rd_aux6, ext_alu, imm[31:0]}
-    localparam int unsigned UOP_W     = 6 + 6 + 3 + 2 + 6 + 6 + 6 + 6 + 3 + 3 + 8 + 32;
-    localparam int unsigned SLOT_W    = (ENTRIES <= 1) ? 1 : $clog2(ENTRIES);
-    localparam int unsigned CALL_W    = (CALL_DEPTH <= 1) ? 1 : $clog2(CALL_DEPTH);
+    localparam int unsigned UOP_W      = 6 + 6 + 3 + 2 + 6 + 6 + 6 + 6 + 3 + 3 + 8 + 32;
+    localparam int unsigned SLOT_W     = (ENTRIES <= 1) ? 1 : $clog2(ENTRIES);
+    localparam int unsigned CALL_W     = (CALL_DEPTH <= 1) ? 1 : $clog2(CALL_DEPTH);
+    localparam bit          HARD_SRAM_ACTIVE = USE_ICS55_HARD_SRAM && SYNC_UOC_RD &&
+                                               (EFF_WAYS * SETS == 512) && (EMIT_W == 4);
 
 `ifdef MOSAIC_UOC_MUTANT_SKIP_MODE_KEY
     localparam bit MUT_SKIP_MODE_KEY = 1'b1;
@@ -259,13 +272,6 @@ module mosaic_chimera_uop_cache #(
 
     logic [EFF_WAYS*SETS-1:0] valid_q;
     logic [SETS*WAY_W-1:0]    rr_way_q;
-
-    // Reset-free 1D `$mem_v2` SRAM arrays (physically realizable 1R1W banks, clean ASIC cut!)
-    (* ram_style = "block" *) logic [HDR_W-1:0] hdr_mem_q   [0:EFF_WAYS*SETS-1];
-    (* ram_style = "block" *) logic [UOP_W-1:0] lane0_mem_q [0:EFF_WAYS*SETS-1];
-    (* ram_style = "block" *) logic [UOP_W-1:0] lane1_mem_q [0:EFF_WAYS*SETS-1];
-    (* ram_style = "block" *) logic [UOP_W-1:0] lane2_mem_q [0:EFF_WAYS*SETS-1];
-    (* ram_style = "block" *) logic [UOP_W-1:0] lane3_mem_q [0:EFF_WAYS*SETS-1];
 
     // -------------------------------------------------------------------------
     // Context & Tag Match Logic (1R1W Per-Way Skewed-XOR Tag Banks)
@@ -321,8 +327,13 @@ module mosaic_chimera_uop_cache #(
     end
     assign tag_rd_conflict_c = rf_valid_i && ((rf_set_c != lk_set_c) ||
                                (SKEWED_XOR_WAYS && (rf_pc_i[31:TAG_PC_LO] != lk_pc_i[31:TAG_PC_LO])));
-    assign lk_tag_c          = {lk_pc_i[31:TAG_PC_LO], (stack_rat_en_i ? lk_sp_i : 5'd0)};
-    assign rf_tag_c          = {rf_pc_i[31:TAG_PC_LO], (stack_rat_en_i ? rf_sp_entry_i : 5'd0)};
+    if (USTATE_TAG_EN) begin : g_ustate_tag
+        assign lk_tag_c = {lk_ustate_i, lk_pc_i[31:TAG_PC_LO], (stack_rat_en_i ? lk_sp_i : 5'd0)};
+        assign rf_tag_c = {rf_ustate_i, rf_pc_i[31:TAG_PC_LO], (stack_rat_en_i ? rf_sp_entry_i : 5'd0)};
+    end else begin : g_no_ustate_tag
+        assign lk_tag_c = {lk_pc_i[31:TAG_PC_LO], (stack_rat_en_i ? lk_sp_i : 5'd0)};
+        assign rf_tag_c = {rf_pc_i[31:TAG_PC_LO], (stack_rat_en_i ? rf_sp_entry_i : 5'd0)};
+    end
 
     assign ctx_match_lk_c = ctx_valid_q &&
                             (MUT_SKIP_MODE_KEY || (mode_key_i == ctx_mode_key_q)) &&
@@ -343,12 +354,24 @@ module mosaic_chimera_uop_cache #(
                             (rf_pc_i[63:32] == ctx_va_hi_q);
 
     // Ensure every active refill lane immediate fits signed 32-bit compact storage
-    // (for linmem loads/stores, store offset relative to linmem_base_i so full 64b base stays live!)
+    // (or 49-bit unsigned guard descriptor when cls==ALU && ext_alu && op==59 && rd/rs2/rs3==0;
+    //  for linmem loads/stores, store offset relative to linmem_base_i so full 64b base stays live!)
     // Wave 19A Warm-1c Closure: split 64-bit subtraction into parallel 32-bit low sub + 32-bit high eq
     // (mathematically 100% identical for all 64-bit inputs, halving carry-chain depth!).
+    logic [EMIT_W-1:0]    rf_is_guard49_c;
     logic [EMIT_W*32-1:0] rf_imm_packed_c;
     logic                 rf_has_br_tgt_c;
     logic [31:0]          linmem_base_hi_p1_c;
+    for (genvar gg = 0; gg < EMIT_W; gg = gg + 1) begin : g_rf_guard49
+        assign rf_is_guard49_c[gg] = (rf_uop_cls_i[gg*3 +: 3] == 3'd0) &&
+                                     rf_uop_ext_alu_i[gg] &&
+                                     rf_uop_use_imm_i[gg] &&
+                                     (rf_uop_op_i[gg*6 +: 6] == 6'd59) &&
+                                     (rf_uop_rd_i[gg*6 +: 6] == 6'd0) &&
+                                     (rf_uop_rs2_i[gg*6 +: 6] == 6'd0) &&
+                                     (rf_uop_rs3_i[gg*6 +: 6] == 6'd0) &&
+                                     !rf_uop_is_linmem_i[gg];
+    end
     assign rf_has_br_tgt_c     = (rf_tail_kind_i == 3'd1) || (rf_tail_kind_i == 3'd2) || (rf_tail_kind_i == 3'd3);
     assign linmem_base_hi_p1_c = linmem_base_i[63:32] + 32'd1;
 
@@ -377,6 +400,8 @@ module mosaic_chimera_uop_cache #(
                 if (rf_uop_valid_i[k]) begin
                     if (rf_uop_is_linmem_i[k]) begin
                         if (!(lo_diff_v[32] ? hi_eq1_v : hi_eq0_v)) ok_v = 1'b0;
+                    end else if (rf_is_guard49_c[k]) begin
+                        if (raw_imm_v[63:49] != 15'd0) ok_v = 1'b0;
                     end else if (raw_imm_v[63:31] != {33{raw_imm_v[31]}}) begin
                         ok_v = 1'b0;
                     end
@@ -410,10 +435,12 @@ module mosaic_chimera_uop_cache #(
 
     // Strict I10/I13/I15 + Chimera-RT way-lock gating:
     //   - Never refill on NX, inv_all, or same-cycle SMC coh_inv
+    //   - Never refill while SYNC_UOC_RD Stage-2 output pipeline is held (`lk_hold_i`)
     //   - Never refill when ALL ways are locked (!rf_has_unlocked_way_c)
     //   - Never overwrite a valid locked tag (rf_locked_tag_hit_c)
     //   - Never flash-clear valid locked entries on a foreign-context refill
     assign do_rf_we_c = en_i && exec_perm_ok_i && rf_valid_i && rf_imm_s32_ok_c &&
+                        !(SYNC_UOC_RD && lk_hold_i) &&
                         !inv_all_i && !coh_inv_valid_i &&
                         rf_has_unlocked_way_c && !rf_locked_tag_hit_c &&
                         !(!ctx_match_rf_c && locked_valid_any_c);
@@ -504,73 +531,185 @@ module mosaic_chimera_uop_cache #(
         rf_slot_c = SLOT_W'(rf_way_c) * SLOT_W'(SETS) + SLOT_W'(rf_way_set_c[rf_way_c]);
     end
 
-    // Unpack Hit Superblock + Optional SYNC_UOC_RD 2-Stage Sync-SRAM Pipeline + Live 66-bit I08 Guard
-    logic              eff_hit_c;
-    logic [63:0]       eff_lk_pc_c;
-    logic [4:0]        eff_lk_sp_c;
-    logic [HDR_W-1:0]  hit_hdr_w;
-    logic [UOP_W-1:0]  hit_lane0_w;
-    logic [UOP_W-1:0]  hit_lane1_w;
-    logic [UOP_W-1:0]  hit_lane2_w;
-    logic [UOP_W-1:0]  hit_lane3_w;
-    logic [EMIT_W-1:0] raw_uop_v_c;
-    logic [31:0]       hit_br_lo_c;
-    logic              clean_hit_c;
+    // Pack refill header & lane words before data SRAM instantiation
+    logic [UOP_W-1:0]     rf_lane_w_c [0:3];
+    logic [HDR_EXT_W-1:0] rf_hdr_c;
 
-    if (!SYNC_UOC_RD) begin : g_uoc_comb_rd
-        logic              data_sram_re_c;
-        logic [SLOT_W-1:0] data_sram_raddr_c;
-        assign data_sram_re_c    = any_hit_c;
-        assign data_sram_raddr_c = data_sram_re_c ? hit_slot_c : {SLOT_W{1'b0}};
-        assign eff_hit_c         = any_hit_c;
-        assign eff_lk_pc_c       = lk_pc_i;
-        assign eff_lk_sp_c       = lk_sp_i;
-        assign hit_hdr_w         = data_sram_re_c ? hdr_mem_q[data_sram_raddr_c]   : {HDR_W{1'b0}};
-        assign hit_lane0_w       = data_sram_re_c ? lane0_mem_q[data_sram_raddr_c] : {UOP_W{1'b0}};
-        assign hit_lane1_w       = data_sram_re_c ? lane1_mem_q[data_sram_raddr_c] : {UOP_W{1'b0}};
-        assign hit_lane2_w       = data_sram_re_c ? lane2_mem_q[data_sram_raddr_c] : {UOP_W{1'b0}};
-        assign hit_lane3_w       = data_sram_re_c ? lane3_mem_q[data_sram_raddr_c] : {UOP_W{1'b0}};
-    end else begin : g_uoc_sync_rd
-        logic             s2_hit_q;
-        logic [63:0]      s2_pc_q;
-        logic [4:0]       s2_sp_q;
-        logic [HDR_W-1:0] s2_hdr_q;
-        logic [UOP_W-1:0] s2_l0_q, s2_l1_q, s2_l2_q, s2_l3_q;
-        logic             data_sram_re_c;
+    // Unpack Hit Superblock + Optional SYNC_UOC_RD 2-Stage Sync-SRAM Pipeline + Live I08 Guard
+    logic                 eff_hit_c;
+    logic [63:0]          eff_lk_pc_c;
+    logic [56:0]          eff_lk_pc_hi_p1_c;
+    logic [4:0]           eff_lk_sp_c;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [7:0]           eff_lk_ustate_c;
+    /* verilator lint_on UNUSEDSIGNAL */
+    logic [HDR_EXT_W-1:0] hit_hdr_w;
+    logic [UOP_W-1:0]     hit_lane0_w;
+    logic [UOP_W-1:0]     hit_lane1_w;
+    logic [UOP_W-1:0]     hit_lane2_w;
+    logic [UOP_W-1:0]     hit_lane3_w;
+    logic [EMIT_W-1:0]    raw_uop_v_c;
+    logic [31:0]          hit_br_lo_c;
+    logic                 clean_hit_c;
+    logic                 s2_lk_valid_c;
 
-        assign data_sram_re_c = any_hit_c && !lk_hold_i;
+    if (!HARD_SRAM_ACTIVE) begin : g_behav_uoc_mem
+        // Reset-free 1D `$mem_v2` SRAM arrays (physically realizable 1R1W banks)
+        (* ram_style = "block" *) logic [HDR_EXT_W-1:0] hdr_mem_q   [0:EFF_WAYS*SETS-1];
+        (* ram_style = "block" *) logic [UOP_W-1:0]     lane0_mem_q [0:EFF_WAYS*SETS-1];
+        (* ram_style = "block" *) logic [UOP_W-1:0]     lane1_mem_q [0:EFF_WAYS*SETS-1];
+        (* ram_style = "block" *) logic [UOP_W-1:0]     lane2_mem_q [0:EFF_WAYS*SETS-1];
+        (* ram_style = "block" *) logic [UOP_W-1:0]     lane3_mem_q [0:EFF_WAYS*SETS-1];
 
-        always_ff @(posedge clk_i) begin : ff_sync_uoc_u2
+        always_ff @(posedge clk_i) begin : ff_behav_uoc_sram_wr
+            if (do_rf_we_c) begin
+                hdr_mem_q[rf_slot_c]   <= rf_hdr_c;
+                lane0_mem_q[rf_slot_c] <= rf_lane_w_c[0];
+                lane1_mem_q[rf_slot_c] <= rf_lane_w_c[1];
+                lane2_mem_q[rf_slot_c] <= rf_lane_w_c[2];
+                lane3_mem_q[rf_slot_c] <= rf_lane_w_c[3];
+            end
+        end
+
+        if (!SYNC_UOC_RD) begin : g_uoc_comb_rd
+            logic              data_sram_re_c;
+            logic [SLOT_W-1:0] data_sram_raddr_c;
+            assign data_sram_re_c    = any_hit_c;
+            assign data_sram_raddr_c = data_sram_re_c ? hit_slot_c : {SLOT_W{1'b0}};
+            assign eff_hit_c         = any_hit_c;
+            assign eff_lk_pc_c       = lk_pc_i;
+            assign eff_lk_pc_hi_p1_c = lk_pc_i[63:7] + 57'd1;
+            assign eff_lk_sp_c       = lk_sp_i;
+            assign eff_lk_ustate_c   = lk_ustate_i;
+            assign s2_lk_valid_c     = 1'b0;
+            assign hit_hdr_w         = data_sram_re_c ? hdr_mem_q[data_sram_raddr_c]   : {HDR_EXT_W{1'b0}};
+            assign hit_lane0_w       = data_sram_re_c ? lane0_mem_q[data_sram_raddr_c] : {UOP_W{1'b0}};
+            assign hit_lane1_w       = data_sram_re_c ? lane1_mem_q[data_sram_raddr_c] : {UOP_W{1'b0}};
+            assign hit_lane2_w       = data_sram_re_c ? lane2_mem_q[data_sram_raddr_c] : {UOP_W{1'b0}};
+            assign hit_lane3_w       = data_sram_re_c ? lane3_mem_q[data_sram_raddr_c] : {UOP_W{1'b0}};
+        end else begin : g_uoc_sync_rd
+            logic                 s2_hit_q;
+            logic                 s2_lk_v_q;
+            logic [63:0]          s2_pc_q;
+            logic [56:0]          s2_pc_hi_p1_q;
+            logic [4:0]           s2_sp_q;
+            logic [7:0]           s2_ustate_q;
+            logic [HDR_EXT_W-1:0] s2_hdr_q;
+            logic [UOP_W-1:0]     s2_l0_q, s2_l1_q, s2_l2_q, s2_l3_q;
+            logic                 data_sram_re_c;
+
+            assign data_sram_re_c = any_hit_c && !lk_hold_i;
+
+            always_ff @(posedge clk_i) begin : ff_sync_uoc_u2
+                if (!rst_n_i) begin
+                    s2_hit_q      <= 1'b0;
+                    s2_lk_v_q     <= 1'b0;
+                    s2_pc_q       <= 64'd0;
+                    s2_pc_hi_p1_q <= 57'd0;
+                    s2_sp_q       <= 5'd0;
+                    s2_ustate_q   <= 8'd0;
+                end else if (inv_all_i || coh_inv_valid_i || !en_i || !exec_perm_ok_i) begin
+                    s2_hit_q      <= 1'b0;
+                    s2_lk_v_q     <= 1'b0;
+                end else if (!lk_hold_i) begin
+                    s2_hit_q      <= any_hit_c;
+                    s2_lk_v_q     <= en_i && lk_valid_i;
+                    s2_pc_q       <= lk_pc_i;
+                    s2_pc_hi_p1_q <= lk_pc_i[63:7] + 57'd1;
+                    s2_sp_q       <= lk_sp_i;
+                    s2_ustate_q   <= lk_ustate_i;
+                end
+            end
+            always_ff @(posedge clk_i) begin : ff_sync_uoc_data
+                if (data_sram_re_c) begin
+                    s2_hdr_q <= hdr_mem_q[hit_slot_c];
+                    s2_l0_q  <= lane0_mem_q[hit_slot_c];
+                    s2_l1_q  <= lane1_mem_q[hit_slot_c];
+                    s2_l2_q  <= lane2_mem_q[hit_slot_c];
+                    s2_l3_q  <= lane3_mem_q[hit_slot_c];
+                end
+            end
+            assign eff_hit_c         = s2_hit_q && en_i && exec_perm_ok_i && !inv_all_i && !coh_inv_valid_i;
+            assign eff_lk_pc_c       = s2_pc_q;
+            assign eff_lk_pc_hi_p1_c = s2_pc_hi_p1_q;
+            assign eff_lk_sp_c       = s2_sp_q;
+            assign eff_lk_ustate_c   = s2_ustate_q;
+            assign s2_lk_valid_c     = s2_lk_v_q;
+            assign hit_hdr_w         = s2_hdr_q;
+            assign hit_lane0_w       = s2_l0_q;
+            assign hit_lane1_w       = s2_l1_q;
+            assign hit_lane2_w       = s2_l2_q;
+            assign hit_lane3_w       = s2_l3_q;
+        end
+    end else begin : g_ics55_uoc_sram
+        // Official 8x `ics55_ecos_sram_256x128_m4` (2-bank x 4-slice 512-entry) hard SRAM binding
+        localparam int unsigned HARD_DATA_W = HDR_EXT_W + 4 * UOP_W;
+        logic                   s2_hit_q;
+        logic                   s2_lk_v_q;
+        logic [63:0]            s2_pc_q;
+        logic [56:0]            s2_pc_hi_p1_q;
+        logic [4:0]             s2_sp_q;
+        logic [7:0]             s2_ustate_q;
+        logic                   same_bank_diff_slot_c;
+        logic                   s1_hit_eff_c;
+        logic [HARD_DATA_W-1:0] sram_rdata_w;
+
+        assign same_bank_diff_slot_c = do_rf_we_c && (rf_slot_c[8] == hit_slot_c[8]) &&
+                                       (rf_slot_c != hit_slot_c);
+        assign s1_hit_eff_c          = any_hit_c && !same_bank_diff_slot_c;
+
+        w4_chimera_uoc_sram_ics55 #(
+            .ENTRIES (512),
+            .DATA_W  (HARD_DATA_W)
+        ) u_uoc_sram (
+            .clk_i   (clk_i),
+            .rst_ni  (rst_n_i),
+            .re_i    (s1_hit_eff_c && !lk_hold_i),
+            .raddr_i (hit_slot_c[8:0]),
+            .rdata_o (sram_rdata_w),
+            .we_i    (do_rf_we_c),
+            .waddr_i (rf_slot_c[8:0]),
+            .wdata_i ({rf_hdr_c, rf_lane_w_c[3], rf_lane_w_c[2], rf_lane_w_c[1], rf_lane_w_c[0]})
+        );
+
+        always_ff @(posedge clk_i) begin : ff_ics55_uoc_u2
             if (!rst_n_i) begin
-                s2_hit_q <= 1'b0;
-                s2_pc_q  <= 64'd0;
-                s2_sp_q  <= 5'd0;
+                s2_hit_q      <= 1'b0;
+                s2_lk_v_q     <= 1'b0;
+                s2_pc_q       <= 64'd0;
+                s2_pc_hi_p1_q <= 57'd0;
+                s2_sp_q       <= 5'd0;
+                s2_ustate_q   <= 8'd0;
             end else if (inv_all_i || coh_inv_valid_i || !en_i || !exec_perm_ok_i) begin
-                s2_hit_q <= 1'b0;
+                s2_hit_q      <= 1'b0;
+                s2_lk_v_q     <= 1'b0;
             end else if (!lk_hold_i) begin
-                s2_hit_q <= any_hit_c;
-                s2_pc_q  <= lk_pc_i;
-                s2_sp_q  <= lk_sp_i;
+                s2_hit_q      <= s1_hit_eff_c;
+                s2_lk_v_q     <= en_i && lk_valid_i;
+                s2_pc_q       <= lk_pc_i;
+                s2_pc_hi_p1_q <= lk_pc_i[63:7] + 57'd1;
+                s2_sp_q       <= lk_sp_i;
+                s2_ustate_q   <= lk_ustate_i;
             end
         end
-        always_ff @(posedge clk_i) begin : ff_sync_uoc_data
-            if (data_sram_re_c) begin
-                s2_hdr_q <= hdr_mem_q[hit_slot_c];
-                s2_l0_q  <= lane0_mem_q[hit_slot_c];
-                s2_l1_q  <= lane1_mem_q[hit_slot_c];
-                s2_l2_q  <= lane2_mem_q[hit_slot_c];
-                s2_l3_q  <= lane3_mem_q[hit_slot_c];
-            end
-        end
-        assign eff_hit_c   = s2_hit_q && en_i && exec_perm_ok_i && !inv_all_i && !coh_inv_valid_i;
-        assign eff_lk_pc_c = s2_pc_q;
-        assign eff_lk_sp_c = s2_sp_q;
-        assign hit_hdr_w   = s2_hdr_q;
-        assign hit_lane0_w = s2_l0_q;
-        assign hit_lane1_w = s2_l1_q;
-        assign hit_lane2_w = s2_l2_q;
-        assign hit_lane3_w = s2_l3_q;
+
+        assign eff_hit_c         = s2_hit_q && en_i && exec_perm_ok_i && !inv_all_i && !coh_inv_valid_i;
+        assign eff_lk_pc_c       = s2_pc_q;
+        assign eff_lk_pc_hi_p1_c = s2_pc_hi_p1_q;
+        assign eff_lk_sp_c       = s2_sp_q;
+        assign eff_lk_ustate_c   = s2_ustate_q;
+        assign s2_lk_valid_c     = s2_lk_v_q;
+        assign {hit_hdr_w, hit_lane3_w, hit_lane2_w, hit_lane1_w, hit_lane0_w} = sram_rdata_w;
     end
+
+    // Parallel 8-bit carry-select fallthrough PC pre-compute (decoupled from late SRAM Q -> OOB path!)
+    logic [6:0]  raw_gbytes_c;
+    logic [7:0]  ft_lo8_c;
+    logic [63:0] ft_pc_raw_c;
+
+    assign raw_gbytes_c              = hit_hdr_w[44 +: 7];
+    assign ft_lo8_c                  = {1'b0, eff_lk_pc_c[6:0]} + {1'b0, raw_gbytes_c};
+    assign ft_pc_raw_c               = {ft_lo8_c[7] ? eff_lk_pc_hi_p1_c : eff_lk_pc_c[63:7], ft_lo8_c[6:0]};
 
     assign hit_br_lo_c               = hit_hdr_w[0 +: 32];
     assign raw_uop_v_c               = eff_hit_c ? hit_hdr_w[51 +: EMIT_W] : {EMIT_W{1'b0}};
@@ -579,8 +718,8 @@ module mosaic_chimera_uop_cache #(
     assign lk_tail_kind_o            = clean_hit_c ? hit_hdr_w[32 +: 3] : 3'd0;
     assign lk_sp_exit_o              = clean_hit_c ? hit_hdr_w[35 +: 5] : eff_lk_sp_c;
     assign lk_guest_ops_o            = clean_hit_c ? hit_hdr_w[40 +: 4] : 4'd0;
-    assign lk_guest_bytes_o          = clean_hit_c ? hit_hdr_w[44 +: 7] : 7'd0;
-    assign lk_fallthrough_pc_o       = eff_lk_pc_c + {57'd0, lk_guest_bytes_o};
+    assign lk_guest_bytes_o          = clean_hit_c ? raw_gbytes_c : 7'd0;
+    assign lk_fallthrough_pc_o       = clean_hit_c ? ft_pc_raw_c : eff_lk_pc_c;
     assign lk_branch_tgt_pc_o        = clean_hit_c ? {eff_lk_pc_c[63:32], hit_br_lo_c} : 64'd0;
     assign lk_trace_br0_alt_pc_o     = clean_hit_c ? {eff_lk_pc_c[63:32], hit_hdr_w[HDR_BASE_W +: 32]} : 64'd0;
     assign lk_trace_br0_alt_sp_o     = clean_hit_c ? hit_hdr_w[(HDR_BASE_W + 32) +: 5] : eff_lk_sp_c;
@@ -588,46 +727,60 @@ module mosaic_chimera_uop_cache #(
     assign lk_trace_br0_slot_o       = clean_hit_c ? hit_hdr_w[(HDR_BASE_W + 38) +: 2] : 2'd0;
     assign lk_trace_has_br0_o        = clean_hit_c && hit_hdr_w[HDR_BASE_W + 40];
     assign lk_canon_rat_o            = clean_hit_c && hit_hdr_w[HDR_BASE_W + 41];
+    if (USTATE_TAG_EN) begin : g_ustate_exit_out
+        assign lk_ustate_exit_o      = clean_hit_c ? hit_hdr_w[HDR_W +: 8] : eff_lk_ustate_c;
+    end else begin : g_no_ustate_exit_out
+        assign lk_ustate_exit_o      = 8'd0;
+    end
+
+    // Precompute upper-limit non-zero flag in parallel with SRAM Q (evaluates >2.5 ns earlier!)
+    logic linmem_lim_fits33_c;
+    assign linmem_lim_fits33_c = !(|linmem_limit_i[63:33]);
 
     always_comb begin : comb_unpack_and_guard
         logic [UOP_W-1:0] u_v;
         logic [31:0]      imm32_v;
         logic [63:0]      imm64_v;
         logic             is_lm_v;
+        logic             is_guard_v;
+        logic             is_guard49_v;
+        logic             is_fold_csum_v;
         logic [2:0]       msz_v;
         logic [5:0]       acc_bytes_v;
-        logic [65:0]      end_off_v;
+        logic [32:0]      end_off33_v;
         logic             oob_v;
 
-        lk_uop_valid_o       = {EMIT_W{1'b0}};
-        lk_uop_cls_o         = '0;
-        lk_uop_dom_o         = '0;
-        lk_uop_rd_o          = '0;
-        lk_uop_rs1_o         = '0;
-        lk_uop_rs2_o         = '0;
-        lk_uop_rs3_o         = '0;
-        lk_uop_op_o          = '0;
-        lk_uop_msz_o         = '0;
-        lk_uop_aux_o         = '0;
-        lk_uop_use_imm_o     = '0;
-        lk_uop_is_amo_o      = '0;
-        lk_uop_amo_aq_o      = '0;
-        lk_uop_amo_rl_o      = '0;
-        lk_uop_is_linmem_o   = '0;
-        lk_uop_bounds_ok_o   = '0;
-        lk_uop_oob_o         = '0;
-        lk_uop_flag0_o       = '0;
-        lk_uop_flag1_o       = '0;
-        lk_uop_ztso_o        = '0;
-        lk_uop_wr_aux6_o     = '0;
-        lk_uop_rd_aux6_o     = '0;
-        lk_uop_ext_alu_o     = '0;
-        lk_uop_macro_first_o = '0;
-        lk_uop_macro_last_o  = '0;
-        lk_uop_store_auth_o  = '0;
-        lk_uop_imm_o         = '0;
-        lk_any_oob_o         = 1'b0;
-        lk_oob_off_o         = 32'd0;
+        lk_uop_valid_o        = {EMIT_W{1'b0}};
+        lk_uop_cls_o          = '0;
+        lk_uop_dom_o          = '0;
+        lk_uop_rd_o           = '0;
+        lk_uop_rs1_o          = '0;
+        lk_uop_rs2_o          = '0;
+        lk_uop_rs3_o          = '0;
+        lk_uop_op_o           = '0;
+        lk_uop_msz_o          = '0;
+        lk_uop_aux_o          = '0;
+        lk_uop_use_imm_o      = '0;
+        lk_uop_is_amo_o       = '0;
+        lk_uop_amo_aq_o       = '0;
+        lk_uop_amo_rl_o       = '0;
+        lk_uop_is_linmem_o    = '0;
+        lk_uop_bounds_ok_o    = '0;
+        lk_uop_oob_o          = '0;
+        lk_uop_flag0_o        = '0;
+        lk_uop_flag1_o        = '0;
+        lk_uop_ztso_o         = '0;
+        lk_uop_wr_aux6_o      = '0;
+        lk_uop_rd_aux6_o      = '0;
+        lk_uop_ext_alu_o      = '0;
+        lk_uop_macro_first_o  = '0;
+        lk_uop_macro_last_o   = '0;
+        lk_uop_store_auth_o   = '0;
+        lk_uop_imm_o          = '0;
+        lk_uop_is_guard_o     = '0;
+        lk_uop_is_fold_csum_o = '0;
+        lk_any_oob_o          = 1'b0;
+        lk_oob_off_o          = 32'd0;
 
         for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
             case (k)
@@ -637,9 +790,14 @@ module mosaic_chimera_uop_cache #(
                 3:       u_v = hit_lane3_w;
                 default: u_v = '0;
             endcase
-            imm32_v = u_v[0 +: 32];
-            is_lm_v = u_v[38];
-            msz_v   = u_v[43 +: 3];
+            imm32_v        = u_v[0 +: 32];
+            is_lm_v        = u_v[38];
+            msz_v          = u_v[43 +: 3];
+            is_guard_v     = (u_v[72 +: 3] == 3'd0) && u_v[32] && u_v[39] && (u_v[46 +: 6] == 6'd59) &&
+                             (u_v[80] || ((u_v[64 +: 6] == 6'd0) && (u_v[52 +: 6] == 6'd0))) && !is_lm_v;
+            is_guard49_v   = is_guard_v && u_v[80];
+            is_fold_csum_v = (u_v[72 +: 3] == 3'd0) && u_v[32] && u_v[39] && (u_v[46 +: 6] == 6'd60) &&
+                             (u_v[52 +: 6] == 6'd0) && !is_lm_v;
             case (msz_v)
                 3'd0:    acc_bytes_v = 6'd1;
                 3'd1:    acc_bytes_v = 6'd2;
@@ -649,12 +807,17 @@ module mosaic_chimera_uop_cache #(
                 3'd5:    acc_bytes_v = 6'd32;
                 default: acc_bytes_v = 6'd32;
             endcase
-            // Fail-closed 66-bit wrap-safe static-offset bounds check against live linmem_limit_i (I08)
-            end_off_v = {34'd0, imm32_v} + {60'd0, acc_bytes_v};
-            oob_v     = !MUT_SKIP_BOUNDS && raw_uop_v_c[k] && is_lm_v && linmem_guard_en_i &&
-                        (!linmem_en_i || (msz_v >= 3'd6) || (end_off_v > {2'b00, linmem_limit_i}));
-            imm64_v   = is_lm_v ? (linmem_base_i + {32'd0, imm32_v})
-                                : {{32{imm32_v[31]}}, imm32_v};
+            // Mathematically 100%-equivalent 33-bit I08 bounds check (`end_off33 <= 0x1_0000_001F`)
+            end_off33_v = {1'b0, imm32_v} + {27'd0, acc_bytes_v};
+            oob_v       = !MUT_SKIP_BOUNDS && raw_uop_v_c[k] && is_lm_v && linmem_guard_en_i &&
+                          (!linmem_en_i || (msz_v >= 3'd6) ||
+                           (linmem_lim_fits33_c && (end_off33_v > linmem_limit_i[32:0])));
+            if (is_guard49_v) begin
+                imm64_v = {15'd0, u_v[75 +: 5], u_v[64 +: 6], u_v[52 +: 6], imm32_v};
+            end else begin
+                imm64_v = is_lm_v ? (linmem_base_i + {32'd0, imm32_v})
+                                  : {{32{imm32_v[31]}}, imm32_v};
+            end
 
             lk_uop_oob_o[k]            = oob_v;
             lk_uop_bounds_ok_o[k]      = raw_uop_v_c[k] && is_lm_v && !oob_v;
@@ -671,12 +834,12 @@ module mosaic_chimera_uop_cache #(
             lk_uop_aux_o[k*3 +: 3]     = u_v[40 +: 3];
             lk_uop_msz_o[k*3 +: 3]     = msz_v;
             lk_uop_op_o[k*6 +: 6]      = u_v[46 +: 6];
-            lk_uop_rs2_o[k*6 +: 6]     = u_v[52 +: 6];
+            lk_uop_rs2_o[k*6 +: 6]     = is_guard49_v ? 6'd0 : u_v[52 +: 6];
             lk_uop_rs1_o[k*6 +: 6]     = u_v[58 +: 6];
-            lk_uop_rd_o[k*6 +: 6]      = u_v[64 +: 6];
+            lk_uop_rd_o[k*6 +: 6]      = is_guard49_v ? 6'd0 : u_v[64 +: 6];
             lk_uop_dom_o[k*2 +: 2]     = u_v[70 +: 2];
             lk_uop_cls_o[k*3 +: 3]     = u_v[72 +: 3];
-            lk_uop_rs3_o[k*6 +: 6]     = u_v[75 +: 6];
+            lk_uop_rs3_o[k*6 +: 6]     = is_guard49_v ? 6'd0 : u_v[75 +: 6];
             lk_uop_is_amo_o[k]         = u_v[81];
             lk_uop_amo_aq_o[k]         = u_v[82];
             lk_uop_amo_rl_o[k]         = u_v[83];
@@ -685,6 +848,8 @@ module mosaic_chimera_uop_cache #(
             // Strict I05 fail-closed read-side gate: mid-macro (!macro_last) NEVER authorizes store!
             lk_uop_store_auth_o[k]     = lk_uop_valid_o[k] && !u_v[86] &&
                                          (u_v[84] || (u_v[72 +: 3] == 3'd4));
+            lk_uop_is_guard_o[k]       = lk_uop_valid_o[k] && is_guard_v;
+            lk_uop_is_fold_csum_o[k]   = lk_uop_valid_o[k] && is_fold_csum_v;
             if (oob_v) begin
                 if (!lk_any_oob_o) lk_oob_off_o = imm32_v;
                 lk_any_oob_o = 1'b1;
@@ -692,11 +857,22 @@ module mosaic_chimera_uop_cache #(
         end
     end
 
-    // Pack refill lane words
-    logic [UOP_W-1:0] rf_lane_w_c [0:3];
+    // Pack refill lane words (packing 49-bit `tag_guard_eq` descriptor into unused rd/rs2/rs3 bits)
     always_comb begin : comb_pack_rf
+        logic [5:0] pk_rs3_v;
+        logic [5:0] pk_rd_v;
+        logic [5:0] pk_rs2_v;
         for (int unsigned k = 0; k < 4; k = k + 1) begin
             if (k < EMIT_W) begin
+                if (rf_is_guard49_c[k]) begin
+                    pk_rs3_v = {1'b1, rf_uop_imm_i[k*64 + 44 +: 5]};
+                    pk_rd_v  = rf_uop_imm_i[k*64 + 38 +: 6];
+                    pk_rs2_v = rf_uop_imm_i[k*64 + 32 +: 6];
+                end else begin
+                    pk_rs3_v = rf_uop_rs3_i[k*6 +: 6];
+                    pk_rd_v  = rf_uop_rd_i[k*6 +: 6];
+                    pk_rs2_v = rf_uop_rs2_i[k*6 +: 6];
+                end
                 rf_lane_w_c[k] = {
                     rf_uop_macro_cont_next_i[k],
                     rf_uop_macro_cont_prev_i[k],
@@ -704,12 +880,12 @@ module mosaic_chimera_uop_cache #(
                     rf_uop_amo_rl_i[k],
                     rf_uop_amo_aq_i[k],
                     rf_uop_is_amo_i[k],
-                    rf_uop_rs3_i[k*6 +: 6],
+                    pk_rs3_v,
                     rf_uop_cls_i[k*3 +: 3],
                     rf_uop_dom_i[k*2 +: 2],
-                    rf_uop_rd_i[k*6 +: 6],
+                    pk_rd_v,
                     rf_uop_rs1_i[k*6 +: 6],
-                    rf_uop_rs2_i[k*6 +: 6],
+                    pk_rs2_v,
                     rf_uop_op_i[k*6 +: 6],
                     rf_uop_msz_i[k*3 +: 3],
                     rf_uop_aux_i[k*3 +: 3],
@@ -729,8 +905,8 @@ module mosaic_chimera_uop_cache #(
         end
     end
 
-    logic [HDR_W-1:0] rf_hdr_c;
-    assign rf_hdr_c = {
+    logic [HDR_W-1:0] rf_hdr_base_c;
+    assign rf_hdr_base_c = {
         rf_canon_rat_i,
         rf_trace_has_br0_i,
         rf_trace_br0_slot_i,
@@ -744,6 +920,11 @@ module mosaic_chimera_uop_cache #(
         rf_tail_kind_i,
         rf_branch_tgt_pc_i[31:0]
     };
+    if (USTATE_TAG_EN) begin : g_rf_hdr_ustate
+        assign rf_hdr_c = {rf_ustate_exit_i, rf_hdr_base_c};
+    end else begin : g_rf_hdr_no_ustate
+        assign rf_hdr_c = rf_hdr_base_c;
+    end
 
     // -------------------------------------------------------------------------
     // Hardware 4-Window Call-Frame Stack (1-Cycle Zero-Trampoline Call/Return)
@@ -769,16 +950,9 @@ module mosaic_chimera_uop_cache #(
     assign frame_fill_req_o  = do_call_pop_c  && (call_depth_q >  6'(FRAME_WIN));
 
     // -------------------------------------------------------------------------
-    // Reset-Free `$mem_v2` SRAM Writes
+    // Reset-Free `$mem_v2` Call-Frame SRAM Write
     // -------------------------------------------------------------------------
-    always_ff @(posedge clk_i) begin : ff_uop_cache_srams
-        if (do_rf_we_c) begin
-            hdr_mem_q[rf_slot_c]   <= rf_hdr_c;
-            lane0_mem_q[rf_slot_c] <= rf_lane_w_c[0];
-            lane1_mem_q[rf_slot_c] <= rf_lane_w_c[1];
-            lane2_mem_q[rf_slot_c] <= rf_lane_w_c[2];
-            lane3_mem_q[rf_slot_c] <= rf_lane_w_c[3];
-        end
+    always_ff @(posedge clk_i) begin : ff_uop_cframe_sram
         if (do_call_push_c && (call_depth_q < 6'(CALL_DEPTH))) begin
             cframe_mem_q[CALL_W'(call_depth_q)] <= {call_caller_sp_i, call_ret_pc_i};
         end
@@ -788,6 +962,7 @@ module mosaic_chimera_uop_cache #(
     // Control, Context, Valid Bitvector & Telemetry Counters
     // -------------------------------------------------------------------------
     logic [31:0] hit_ctr_q, miss_ctr_q, fill_ctr_q, inv_ctr_q;
+    logic        uc_hit_inc_q, uc_miss_inc_q;
     // Keep pre-incremented fill counter independent of do_rf_we_c so do_rf_we_c only
     // drives a single 2:1 mux stage (0-cycle telemetry latency, 0 carry-chain coupling!)
     (* keep = "true" *) logic [31:0] fill_ctr_p1_c;
@@ -815,6 +990,8 @@ module mosaic_chimera_uop_cache #(
             miss_ctr_q         <= 32'd0;
             fill_ctr_q         <= 32'd0;
             inv_ctr_q          <= 32'd0;
+            uc_hit_inc_q       <= 1'b0;
+            uc_miss_inc_q      <= 1'b0;
         end else begin
             if (inv_all_i || coh_inv_valid_i) begin
                 // Strict I13/I15: 1-cycle flash-invalidate covers intra-superblock & 4KB-page SMC!
@@ -840,9 +1017,19 @@ module mosaic_chimera_uop_cache #(
                 fill_ctr_q         <= fill_ctr_p1_c;
             end
 
-            if (en_i && lk_valid_i && !lk_hold_i) begin
-                if (clean_hit_c) hit_ctr_q  <= hit_ctr_q + 32'd1;
-                else             miss_ctr_q <= miss_ctr_q + 32'd1;
+            if (SYNC_UOC_RD) begin
+                // Decouple late SRAM Q -> clean_hit_c from 32-bit telemetry adders by 1 cycle
+                uc_hit_inc_q  <= s2_lk_valid_c && !lk_hold_i && clean_hit_c;
+                uc_miss_inc_q <= s2_lk_valid_c && !lk_hold_i && !clean_hit_c;
+                if (uc_hit_inc_q)  hit_ctr_q  <= hit_ctr_q + 32'd1;
+                if (uc_miss_inc_q) miss_ctr_q <= miss_ctr_q + 32'd1;
+            end else begin
+                uc_hit_inc_q  <= 1'b0;
+                uc_miss_inc_q <= 1'b0;
+                if (en_i && lk_valid_i && !lk_hold_i) begin
+                    if (clean_hit_c) hit_ctr_q  <= hit_ctr_q + 32'd1;
+                    else             miss_ctr_q <= miss_ctr_q + 32'd1;
+                end
             end
 
             if (inv_all_i || (do_rf_we_c && !ctx_match_rf_c)) begin

@@ -32,12 +32,13 @@
 `default_nettype none
 
 module mosaic_aux6_rename #(
-    parameter int unsigned PHYS_AUX_N  = 16,
-    parameter int unsigned BR_CKPTS    = 8,
-    parameter int unsigned NUM_THREADS = 1,
-    parameter int unsigned ALLOC_W     = 4,
-    parameter int unsigned RET_W       = 4,
-    parameter int unsigned WB_PORTS    = 1,
+    parameter int unsigned PHYS_AUX_N     = 16,
+    parameter int unsigned BR_CKPTS       = 8,
+    parameter int unsigned NUM_THREADS    = 1,
+    parameter int unsigned ALLOC_W        = 4,
+    parameter int unsigned RET_W          = 4,
+    parameter int unsigned WB_PORTS       = 1,
+    parameter bit          PIPE_FREE_HEAD = 1'b0,
     localparam int unsigned TAG_W      = (PHYS_AUX_N <= 1)  ? 1 : $clog2(PHYS_AUX_N),
     localparam int unsigned CKPT_W     = (BR_CKPTS <= 1)    ? 1 : $clog2(BR_CKPTS),
     localparam int unsigned TID_W      = (NUM_THREADS <= 1) ? 1 : $clog2(NUM_THREADS),
@@ -140,6 +141,12 @@ module mosaic_aux6_rename #(
     localparam bit MUT_LEAK_FREE_TAG = 1'b0;
 `endif
 
+`ifdef MOSAIC_AUX6_MUTANT_DUP_HEAD_TAG
+    localparam bit MUT_DUP_HEAD_TAG = 1'b1;
+`else
+    localparam bit MUT_DUP_HEAD_TAG = 1'b0;
+`endif
+
     // Elaboration parameter guards
     if ((NUM_THREADS != 1) && (NUM_THREADS != 2)) begin : g_bad_threads
         mosaic_aux6_rename_bad_num_threads u_bad_threads ();
@@ -166,6 +173,10 @@ module mosaic_aux6_rename #(
     logic [BR_CKPTS-1:0][PHYS_AUX_N-1:0] ckpt_younger_mask_q;
     logic [BR_CKPTS-1:0][BR_CKPTS-1:0]   ckpt_younger_ckpts_q;
 
+    // Registered pre-computed 4-slot free-tag skid head (`PIPE_FREE_HEAD=1`)
+    logic [3:0]              head_valid_q;
+    logic [3:0][TAG_W-1:0]   head_tag_q;
+
     // Normalize thread index safely when NUM_THREADS == 1
     function automatic logic [TID_W-1:0] norm_tid(input logic [TID_W-1:0] raw_t);
         if (NUM_THREADS == 1) begin
@@ -189,6 +200,23 @@ module mosaic_aux6_rename #(
                 end
             end
             ffs_free = {found_v, idx_v};
+        end
+    endfunction
+
+    // Find-last-set over PHYS_AUX_N free bitmask (dual-ended 2-level head precompute)
+    function automatic logic [TAG_W:0] fls_free(input logic [PHYS_AUX_N-1:0] mask_in);
+        logic             found_v;
+        logic [TAG_W-1:0] idx_v;
+        begin
+            found_v = 1'b0;
+            idx_v   = '0;
+            for (int p = int'(PHYS_AUX_N) - 1; p >= 0; p = p - 1) begin
+                if (!found_v && mask_in[p]) begin
+                    found_v = 1'b1;
+                    idx_v   = TAG_W'(unsigned'(p));
+                end
+            end
+            fls_free = {found_v, idx_v};
         end
     endfunction
 
@@ -295,13 +323,19 @@ module mosaic_aux6_rename #(
         logic                  fit_v;
         logic [PHYS_AUX_N-1:0] take_v;
         logic [ALLOC_W*PHYS_AUX_N-1:0] per_lane_take_v;
+        logic [2:0]            head_ord_v;
+
+        logic [6:0]            base_rd_res_v;
+        logic                  seen_older_wr_v;
 
         avail_v           = free_mask_q;
         cur_spec_v        = spec_tag_q[eff_alloc_tid_c];
         cur_fresh_v       = 1'b0;
+        seen_older_wr_v   = 1'b0;
         fit_v             = 1'b1;
         take_v            = '0;
         per_lane_take_v   = '0;
+        head_ord_v        = 3'd0;
         comb_wr_valid_c   = '0;
         comb_wr_tag_c     = '0;
         comb_wr_old_tag_c = '0;
@@ -312,18 +346,20 @@ module mosaic_aux6_rename #(
         lane_after_mask_c = '0;
         ffs_v             = '0;
         rd_res_v          = 7'd0;
+        // Pre-compute 16:1 PRF+WB mux ONCE directly from registered spec_tag_q (zero ffs_free dependency!)
+        base_rd_res_v     = read_prf_with_wb(spec_tag_q[eff_alloc_tid_c], prf_val_q, prf_ready_q,
+                                             wb_valid_i, wb_tag_i, wb_aux6_i);
 
         for (int unsigned i = 0; i < ALLOC_W; i = i + 1) begin
             // Source read sees youngest older producer (intra-bundle or spec_tag_q)
             if (alloc_rd_aux6_i[i]) begin
                 comb_rd_tag_c[i*TAG_W +: TAG_W] = cur_spec_v;
-                if (cur_fresh_v) begin
+                if (seen_older_wr_v || cur_fresh_v) begin
                     // Newly allocated in an older lane of this same cycle -> not ready yet
                     comb_rd_ready_c[i]      = 1'b0;
                     comb_rd_val_c[i*6 +: 6] = 6'd0;
                 end else begin
-                    rd_res_v                = read_prf_with_wb(cur_spec_v, prf_val_q, prf_ready_q,
-                                                               wb_valid_i, wb_tag_i, wb_aux6_i);
+                    rd_res_v                = base_rd_res_v;
                     comb_rd_ready_c[i]      = rd_res_v[6];
                     comb_rd_val_c[i*6 +: 6] = rd_res_v[5:0];
                 end
@@ -332,15 +368,29 @@ module mosaic_aux6_rename #(
                 comb_rd_ready_c[i]              = 1'b1;
                 comb_rd_val_c[i*6 +: 6]         = 6'd0;
             end
+            if (alloc_valid_i[i] && alloc_wr_aux6_i[i]) begin
+                seen_older_wr_v = 1'b1;
+            end
 
             // Destination allocation for flag-writing uop
             if (alloc_valid_i[i] && alloc_wr_aux6_i[i]) begin
-                ffs_v = ffs_free(avail_v);
+                if (PIPE_FREE_HEAD && (ALLOC_W <= 4)) begin
+                    if ((head_ord_v < 3'd4) && head_valid_q[head_ord_v[1:0]]) begin
+                        ffs_v = {1'b1, head_tag_q[head_ord_v[1:0]]};
+                    end else begin
+                        ffs_v = '0;
+                    end
+                    head_ord_v = head_ord_v + 3'd1;
+                end else begin
+                    ffs_v = ffs_free(avail_v);
+                end
                 if (ffs_v[TAG_W]) begin
                     comb_wr_valid_c[i]                  = 1'b1;
                     comb_wr_tag_c[i*TAG_W +: TAG_W]     = ffs_v[TAG_W-1:0];
                     comb_wr_old_tag_c[i*TAG_W +: TAG_W] = cur_spec_v;
-                    avail_v[ffs_v[TAG_W-1:0]]           = 1'b0;
+                    if (!PIPE_FREE_HEAD || (ALLOC_W > 4)) begin
+                        avail_v[ffs_v[TAG_W-1:0]]       = 1'b0;
+                    end
                     take_v[ffs_v[TAG_W-1:0]]            = 1'b1;
                     per_lane_take_v[i*PHYS_AUX_N +: PHYS_AUX_N] = (PHYS_AUX_N'(1) << ffs_v[TAG_W-1:0]);
                     cur_spec_v                          = ffs_v[TAG_W-1:0];
@@ -482,6 +532,14 @@ module mosaic_aux6_rename #(
                 prf_ready_q[TAG_W'(t)]<= 1'b1;
                 free_mask_q[TAG_W'(t)]<= 1'b0;
             end
+            head_valid_q <= '0;
+            head_tag_q   <= '0;
+            for (int unsigned k = 0; k < 4; k = k + 1) begin
+                if ((NUM_THREADS + k) < PHYS_AUX_N) begin
+                    head_valid_q[k] <= 1'b1;
+                    head_tag_q[k]   <= TAG_W'(NUM_THREADS + k);
+                end
+            end
         end else begin
             // 1. Writeback completion updates physical file (before/under reclaim masks)
             for (int unsigned w = 0; w < WB_PORTS; w = w + 1) begin
@@ -559,6 +617,32 @@ module mosaic_aux6_rename #(
 
                 free_mask_q <= next_free_v;
                 prf_ready_q <= next_rdy_v;
+
+                // Pre-compute 4 disjoint free tags for next cycle (`PIPE_FREE_HEAD=1`: 2-level dual-end pick)
+                if (PIPE_FREE_HEAD) begin
+                    logic [TAG_W:0]        p0_v, p1_v, p2_v, p3_v;
+                    logic [PHYS_AUX_N-1:0] rem2_v;
+                    logic                  p1_uniq_v, p3_uniq_v;
+
+                    p0_v      = ffs_free(next_free_v);
+                    p1_v      = fls_free(next_free_v);
+                    p1_uniq_v = p1_v[TAG_W] && (p1_v[TAG_W-1:0] != p0_v[TAG_W-1:0]);
+                    rem2_v    = next_free_v &
+                                ~(p0_v[TAG_W] ? (PHYS_AUX_N'(1) << p0_v[TAG_W-1:0]) : '0) &
+                                ~(p1_uniq_v   ? (PHYS_AUX_N'(1) << p1_v[TAG_W-1:0]) : '0);
+                    p2_v      = ffs_free(rem2_v);
+                    p3_v      = fls_free(rem2_v);
+                    p3_uniq_v = p3_v[TAG_W] && (p3_v[TAG_W-1:0] != p2_v[TAG_W-1:0]);
+
+                    head_valid_q[0] <= p0_v[TAG_W];
+                    head_tag_q[0]   <= p0_v[TAG_W-1:0];
+                    head_valid_q[1] <= p1_uniq_v;
+                    head_tag_q[1]   <= MUT_DUP_HEAD_TAG ? p0_v[TAG_W-1:0] : p1_v[TAG_W-1:0];
+                    head_valid_q[2] <= p2_v[TAG_W];
+                    head_tag_q[2]   <= p2_v[TAG_W-1:0];
+                    head_valid_q[3] <= p3_uniq_v;
+                    head_tag_q[3]   <= p3_v[TAG_W-1:0];
+                end
 
                 // 3. Branch checkpoint table maintenance
                 do_save_v    = ckpt_save_i && !flush_t_mask_c[eff_save_tid_c] &&

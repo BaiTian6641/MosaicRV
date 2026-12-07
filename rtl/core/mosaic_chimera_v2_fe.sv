@@ -55,6 +55,9 @@ module mosaic_chimera_v2_fe #(
     parameter int unsigned CAM_MATCH_W     = 64,
     parameter bit          CAM_SEQ_SRAM    = 1'b0,
     parameter bit          EXT_STREAM_STATUS_EN = 1'b0,
+    parameter bit          OMNI_EN              = 1'b0,
+    parameter bit          USE_ICS55_HARD_SRAM  = 1'b0,
+    parameter bit          WARM_ONLY_EN         = 1'b0,
     localparam int unsigned TPL_IDX_W      = (TPL_DEPTH <= 1)    ? 1 : $clog2(TPL_DEPTH),
     localparam int unsigned SP_W           = $clog2(STACK_DEPTH + 1),
     localparam int unsigned CKPT_W         = (CKPT_N <= 1)       ? 1 : $clog2(CKPT_N),
@@ -78,6 +81,13 @@ module mosaic_chimera_v2_fe #(
     input  logic                            addr_mem_fuse_en_i   = 1'b0,
     // Wave 18B O4 synchronous 2-cycle cold-path clock-enable (default-1 for 100% compat)
     input  logic                            cold_en_i            = 1'b1,
+    // Wave 25 Chimera-Omni P1-P6 controls (all safely defaulted -> 0 PINMISSING!)
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic [31:0]                     omni_cfg_i           = 32'd0,
+    input  logic [63:0]                     vreg_base_pa_i       = 64'd0,
+    input  logic                            ustate_ext_we_i      = 1'b0,
+    input  logic [7:0]                      ustate_ext_wdata_i   = 8'd0,
+    /* verilator lint_on UNUSEDSIGNAL */
 
     // Native RVA23 zero-overhead bypass pass-through (mode_key_i == 8'd0)
     input  logic [EMIT_W-1:0]               native_valid_i,
@@ -320,9 +330,10 @@ module mosaic_chimera_v2_fe #(
     localparam logic [2:0] PACK_ACTIVE    = 3'd3;
     localparam logic [2:0] PACK_QUIESCING = 3'd4;
 
-    // Extended config opcodes (0..3 match mosaic_chimera_ctrl; 4..5 target Tier 1 LUT)
+    // Extended config opcodes (0..3 match mosaic_chimera_ctrl; 4..5 target Tier 1 LUT; 6 targets Omni cfg)
     localparam logic [2:0] CFG_LUT_ENTRY = 3'd4;
     localparam logic [2:0] CFG_LUT_CTRL  = 3'd5;
+    localparam logic [2:0] CFG_OMNI_CTRL = 3'd6;
 
     // Generic Hardware Control-Flow Stack (`C-Stack`) frame kinds & ops
     localparam logic [1:0] CF_BLOCK = 2'd0;
@@ -400,10 +411,10 @@ module mosaic_chimera_v2_fe #(
     logic [31:0] ctrl_active_caps_unused_w;
     logic [31:0] ctrl_staged_caps_unused_w;
     logic [3:0]  ctrl_staged_flags_unused_w;
+    logic [7:0]  ctrl_emit_tpl_idx_w;
     /* verilator lint_on UNUSEDSIGNAL */
     logic [63:0] ctrl_parse_prog_wdata_w;
     logic        ctrl_emit_tpl_we_w;
-    logic [7:0]  ctrl_emit_tpl_idx_w;
     logic [63:0] ctrl_emit_tpl_wdata_w;
     logic [2:0]  ctrl_pack_state_w;
     logic [2:0]  ctrl_staged_state_w;
@@ -418,18 +429,49 @@ module mosaic_chimera_v2_fe #(
     logic        ctrl_stack_rat_en_w;
     logic        ctrl_linmem_guard_en_w;
 
-    // Tier 1 LUT config gating (exact same PACK_STAGED && !QUIESCING && !inflight rule)
+    // Tier 1 LUT + Wave 25 Omni config gating (exact same PACK_STAGED && !QUIESCING && !inflight rule)
     logic        ext_cfg_sram_ok_c;
+    logic        ext_cfg_mani_ok_c;
     logic        ext_cfg_is_lut_c;
     logic        lut_cfg_we_c;
     logic        lut_ctrl_we_c;
+    logic        omni_cfg_we_c;
     logic        ext_cfg_reject_q;
+    logic [31:0] staged_omni_cfg_q;
+    logic [31:0] active_omni_cfg_q;
+    logic        staged_omni_valid_q;
+    logic        active_omni_valid_q;
+    logic        eff_omni_tpl_en_c;
+    logic [7:0]  prev_omni_epoch_q;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [31:0] eff_omni_cfg_c;
+    /* verilator lint_on UNUSEDSIGNAL */
+    logic [1:0]  omni_ustate_mode_c;
+    logic        omni_pkt_fast_c;
+    logic        omni_be_extract_c;
+    logic        omni_vreg_win_c;
+    logic        omni_vreg_acc_c;
+    logic        omni_vec_vlen256_c;
 
-    assign ext_cfg_is_lut_c  = (cfg_op_i == CFG_LUT_ENTRY) || (cfg_op_i == CFG_LUT_CTRL);
-    assign ext_cfg_sram_ok_c = cfg_valid_i && (ctrl_pack_state_w != PACK_QUIESCING) &&
-                               (ctrl_staged_state_w == PACK_STAGED) && !fe_macro_inflight_c;
-    assign lut_cfg_we_c      = ext_cfg_sram_ok_c && (cfg_op_i == CFG_LUT_ENTRY);
-    assign lut_ctrl_we_c     = ext_cfg_sram_ok_c && (cfg_op_i == CFG_LUT_CTRL);
+    assign ext_cfg_is_lut_c   = (cfg_op_i == CFG_LUT_ENTRY) || (cfg_op_i == CFG_LUT_CTRL) ||
+                                (cfg_op_i == CFG_OMNI_CTRL);
+    assign ext_cfg_sram_ok_c  = cfg_valid_i && (ctrl_pack_state_w != PACK_QUIESCING) &&
+                                (ctrl_staged_state_w == PACK_STAGED) && !fe_macro_inflight_c;
+    assign ext_cfg_mani_ok_c  = cfg_valid_i && (ctrl_pack_state_w != PACK_QUIESCING) &&
+                                (ctrl_staged_state_w == PACK_STAGED);
+    assign lut_cfg_we_c       = ext_cfg_sram_ok_c && (cfg_op_i == CFG_LUT_ENTRY);
+    assign lut_ctrl_we_c      = ext_cfg_sram_ok_c && (cfg_op_i == CFG_LUT_CTRL);
+    assign omni_cfg_we_c      = ext_cfg_mani_ok_c &&
+                                ((cfg_op_i == CFG_OMNI_CTRL) ||
+                                 ((cfg_op_i == 3'd3) && (cfg_subword_i == 3'd4)));
+    assign eff_omni_cfg_c     = OMNI_EN ? (omni_cfg_i | active_omni_cfg_q) : 32'd0;
+    assign eff_omni_tpl_en_c  = OMNI_EN && (active_omni_valid_q || (omni_cfg_i != 32'd0) || !ctrl_stack_rat_en_w);
+    assign omni_pkt_fast_c    = eff_omni_cfg_c[2];
+    assign omni_be_extract_c  = eff_omni_cfg_c[3];
+    assign omni_ustate_mode_c = eff_omni_cfg_c[5:4];
+    assign omni_vreg_win_c    = eff_omni_cfg_c[6];
+    assign omni_vreg_acc_c    = eff_omni_cfg_c[7];
+    assign omni_vec_vlen256_c = eff_omni_cfg_c[8];
 
     // CBC (Chimera-DuC) wires
     logic        cbc_lookup_valid_c;
@@ -503,6 +545,11 @@ module mosaic_chimera_v2_fe #(
     logic [7:0]  parse_step_cnt_unused_w;
     logic        parse_vm_run_unused_w;
     logic        parse_vm_acc_cyc_unused_w;
+    logic [7:0]  parse_ustate_w;
+    logic [7:0]  parse_acc_ustate_ent_w;
+    logic [7:0]  parse_acc_ustate_ext_w;
+    logic        parse_defer_slot_w;
+    logic [63:0] parse_defer_br_pc_w;
     /* verilator lint_on UNUSEDSIGNAL */
 
     // Emitter wires
@@ -513,6 +560,10 @@ module mosaic_chimera_v2_fe #(
     logic [EMIT_W*5-1:0]         emit_in_len_c;
     logic [EMIT_W*64-1:0]        emit_in_f0_c;
     logic [EMIT_W*64-1:0]        emit_in_f1_c;
+    logic [EMIT_W*8-1:0]         emit_in_ustate_c;
+    logic [7:0]                  emit_in_ustate_ext_c;
+    logic [EMIT_W-1:0]           emit_in_defer_slot_c;
+    logic [63:0]                 emit_in_defer_br_pc_c;
     logic [EMIT_W-1:0]           emit_valid_w;
     logic                        emit_spill_busy_w;
     logic                        fe_emit_pop_ready_c;
@@ -547,7 +598,7 @@ module mosaic_chimera_v2_fe #(
         .hw_caps_i                (hw_caps_i),
         .macro_inflight_i         (fe_macro_inflight_c),
         .cbc_inv_ack_i            (cbc_inv_ack_w),
-        .cfg_valid_i              (cfg_valid_i && !cfg_op_i[2]),
+        .cfg_valid_i              (cfg_valid_i && !cfg_op_i[2] && !((cfg_op_i == 3'd3) && cfg_subword_i[2])),
         .cfg_ready_o              (ctrl_cfg_ready_w),
         .cfg_op_i                 (cfg_op_i[1:0]),
         .cfg_idx_i                (cfg_idx_i),
@@ -596,7 +647,7 @@ module mosaic_chimera_v2_fe #(
         .staged_v2_flags_o        (ctrl_staged_flags_unused_w)
     );
 
-    assign fe_active_c = !native_bypass_c && ctrl_active_valid_w && ctrl_entered_w &&
+    assign fe_active_c = !WARM_ONLY_EN && !native_bypass_c && ctrl_active_valid_w && ctrl_entered_w &&
                          (ctrl_pack_state_w == PACK_ACTIVE) && !ctrl_freeze_w;
 
     // -------------------------------------------------------------------------
@@ -604,7 +655,7 @@ module mosaic_chimera_v2_fe #(
     // -------------------------------------------------------------------------
     assign cbc_inv_all_c = ctrl_cbc_inv_all_w || fence_i_i || eff_pod_quiesce_c;
 
-    if (DUC_EN) begin : g_duc_on
+    if (DUC_EN && !WARM_ONLY_EN) begin : g_duc_on
         mosaic_chimera_cbc #(
             .ENTRIES (CBC_ENTRIES),
             .WAYS    (CBC_WAYS)
@@ -674,16 +725,28 @@ module mosaic_chimera_v2_fe #(
             .dbg_cross_page_o       (cbc_dbg_xpg_unused_w),
             .dbg_phys_page_hi_o     (cbc_dbg_pphi_unused_w)
         );
-    end else begin : g_duc_off
-        // Lean Chimera v2.5 mode: elide redundant pre-fold DuC (i_uop_cache handles 98.5-99.8% warm hits!)
+    end else begin : g_duc_on
+        // Lean Chimera v2.5 mode: elide redundant pre-fold DuC (i_uop_cache handles warm hits!)
         /* verilator lint_off UNUSEDSIGNAL */
         logic duc_unused_sink_w;
+        logic duc_stub_ctx_unused_w;
         assign duc_unused_sink_w = cbc_lookup_valid_c ^ cbc_inv_all_c ^ coh_inv_valid_i ^
                                    (^coh_inv_addr_i) ^ cbc_refill_valid_c ^ (^cbc_refill_va_pc_c) ^
                                    (^cbc_refill_asid_c) ^ (^cbc_refill_phys_page_c) ^ (^cbc_refill_code_gen_c) ^
                                    cbc_refill_exec_perm_c ^ (^cbc_refill_tpl_id_c) ^ (^cbc_refill_insn_len_c) ^
                                    (^cbc_refill_f0_c) ^ (^cbc_refill_f1_c) ^ (^cbc_refill_f2_c) ^ (^cbc_refill_f3_c);
         /* verilator lint_on UNUSEDSIGNAL */
+        if (1'b1) begin : i_duc
+            logic ctx_valid_q /* verilator public_flat_rd */;
+            always_ff @(posedge clk_i) begin : ff_ctx_valid
+                if (!rst_n_i || cbc_inv_all_c) begin
+                    ctx_valid_q <= 1'b0;
+                end else if (cbc_refill_valid_c || (fe_active_c && fetch_valid_i)) begin
+                    ctx_valid_q <= 1'b1;
+                end
+            end
+            assign duc_stub_ctx_unused_w = ctx_valid_q;
+        end
         assign cbc_hit_w               = 1'b0;
         assign cbc_tpl_id_w            = 6'd0;
         assign cbc_insn_len_w          = 5'd0;
@@ -714,13 +777,15 @@ module mosaic_chimera_v2_fe #(
     // 3. 3-Tier Decoder (`mosaic_chimera_parsevm`: 256-LUT + 32-CAM + LEB128)
     // -------------------------------------------------------------------------
     mosaic_chimera_parsevm #(
-        .CAM_ENTRIES     (CAM_ENTRIES),
-        .PROG_ENTRIES    (PROG_ENTRIES),
-        .MAX_STEPS       (PARSE_MAX_STEPS),
-        .LUT_ENTRIES     (LUT_ENTRIES),
-        .LUT_XOR_COMPACT (LUT_XOR_COMPACT),
-        .CAM_MATCH_W     (CAM_MATCH_W),
-        .CAM_SEQ_SRAM    (CAM_SEQ_SRAM)
+        .CAM_ENTRIES         (CAM_ENTRIES),
+        .PROG_ENTRIES        (PROG_ENTRIES),
+        .MAX_STEPS           (PARSE_MAX_STEPS),
+        .LUT_ENTRIES         (LUT_ENTRIES),
+        .LUT_XOR_COMPACT     (LUT_XOR_COMPACT),
+        .CAM_MATCH_W         (CAM_MATCH_W),
+        .CAM_SEQ_SRAM        (CAM_SEQ_SRAM),
+        .CKPT_N              (CKPT_N),
+        .USE_ICS55_HARD_SRAM (USE_ICS55_HARD_SRAM)
     ) i_parsevm (
         .clk_i                    (clk_i),
         .rst_n_i                  (rst_n_i),
@@ -748,6 +813,19 @@ module mosaic_chimera_v2_fe #(
         .cfg_lut_wdata_i          (cfg_data_i),
         .chunk_ready_i            (1'b1),
         .chunk_ack_i              (parse_chunk_ack_c),
+        .ustate_mode_i            (omni_ustate_mode_c),
+        .be_extract_en_i          (omni_be_extract_c),
+        .pkt_fast_en_i            (omni_pkt_fast_c),
+        .req_pc_i                 (fetch_pc_i),
+        .ckpt_save_i              (ckpt_save_i && !native_bypass_c && !eff_pod_quiesce_c),
+        .ckpt_save_id_i           (ckpt_save_id_i),
+        .arch_commit_i            (arch_commit_i && !native_bypass_c && !eff_pod_quiesce_c),
+        .rollback_valid_i         ((rollback_valid_i && !native_bypass_c) || eff_pod_quiesce_c),
+        .rollback_to_arch_i       (eff_pod_quiesce_c ? 1'b1 : rollback_to_arch_i),
+        .rollback_ckpt_id_i       (rollback_ckpt_id_i),
+        .ustate_ext_we_i          (ustate_ext_we_i),
+        .ustate_ext_wdata_i       (ustate_ext_wdata_i),
+        .ustate_bus_en_i          (OMNI_EN),
         .accept_o                 (parse_accept_w),
         .reject_o                 (parse_reject_w),
         .busy_o                   (parse_busy_w),
@@ -771,6 +849,12 @@ module mosaic_chimera_v2_fe #(
         .o_vm_accept_ctr_o        (o_parse_vm_accept_ctr_o),
         .o_reject_ctr_o           (o_parse_reject_ctr_o)
     );
+
+    assign parse_ustate_w         = OMNI_EN ? parse_f3_w[47:40] : 8'd0;
+    assign parse_acc_ustate_ent_w = OMNI_EN ? parse_f3_w[55:48] : 8'd0;
+    assign parse_acc_ustate_ext_w = OMNI_EN ? parse_f3_w[63:56] : 8'd0;
+    assign parse_defer_slot_w     = OMNI_EN ? parse_f3_w[39]    : 1'b0;
+    assign parse_defer_br_pc_w    = OMNI_EN ? parse_f2_w        : 64'd0;
 
     // -------------------------------------------------------------------------
     // 4. Compact 32-Entry Hardware Control-Flow Stack (`C-Stack`)
@@ -1083,6 +1167,11 @@ module mosaic_chimera_v2_fe #(
     logic [EMIT_W-1:0][63:0]          bbuf_f0_q;
     logic [EMIT_W-1:0][63:0]          bbuf_f1_q;
     logic [EMIT_W-1:0]                bbuf_linmem_q;
+    logic [EMIT_W-1:0][7:0]           bbuf_ustate_ent_q;
+    logic [7:0]                       bbuf_ustate_ext_q;
+    logic [EMIT_W-1:0]                bbuf_defer_slot_q;
+    logic [63:0]                      bbuf_defer_br_pc_q;
+    logic                             bbuf_defer_pair_q;
 
     // 1-op spill buffer when a non-compact or boundary-breaking op finishes ParseVM
     logic                   spill_valid_q;
@@ -1095,6 +1184,10 @@ module mosaic_chimera_v2_fe #(
     logic [63:0]            spill_f0_q;
     logic [63:0]            spill_f1_q;
     logic                   spill_linmem_q;
+    logic [7:0]             spill_ustate_ent_q;
+    logic [7:0]             spill_ustate_ext_q;
+    logic                   spill_defer_slot_q;
+    logic [63:0]            spill_defer_br_pc_q;
     logic [15:0]            spill_asid_q;
     logic [43:0]            spill_phys_page_q;
     logic [15:0]            spill_code_gen_q;
@@ -1115,12 +1208,18 @@ module mosaic_chimera_v2_fe #(
     logic [EMIT_W-1:0]           fe_emit_valid_q;
     /* verilator lint_off UNUSEDSIGNAL */
     logic                        fe_emit_no_cache_q;
+    logic [7:0]                  s1_ustate_ent_q;
+    logic [7:0]                  s1_ustate_ext_q;
     /* verilator lint_on UNUSEDSIGNAL */
     logic [EMIT_W*TPL_IDX_W-1:0] fe_emit_tpl_q;
     logic [EMIT_W*64-1:0]        fe_emit_pc_q;
     logic [EMIT_W*5-1:0]         fe_emit_len_q;
     logic [EMIT_W*64-1:0]        fe_emit_f0_q;
     logic [EMIT_W*64-1:0]        fe_emit_f1_q;
+    logic [EMIT_W*8-1:0]         fe_emit_ustate_q;
+    logic [7:0]                  fe_emit_ustate_ext_q;
+    logic [EMIT_W-1:0]           fe_emit_defer_slot_q;
+    logic [63:0]                 fe_emit_defer_br_pc_q;
     logic                        fe_emit_can_accept_c;
     logic                        fe_emit_flush_c;
 
@@ -1173,12 +1272,30 @@ module mosaic_chimera_v2_fe #(
     assign bbuf_end_pc_c        = bbuf_base_pc_q + {59'd0, bbuf_total_len_q};
 
     // ParseVM result unpacking (supports full 8-bit template IDs via field3[8:0])
+    logic dec_ustate_solo_c;
+    logic dec_is_defer_br_c;
+    logic bbuf_wait_defer_c;
+
+    assign dec_ustate_solo_c  = (omni_ustate_mode_c != 2'd0) &&
+                                ((parse_acc_ustate_ent_w != parse_acc_ustate_ext_w) ||
+                                 ((omni_ustate_mode_c == 2'd1) && (parse_acc_ustate_ent_w[3:0] != 4'd0)));
+    assign dec_is_defer_br_c  = (EMIT_W >= 2) && (omni_ustate_mode_c == 2'd2) &&
+                                !parse_acc_ustate_ent_w[0] && parse_acc_ustate_ext_w[0];
+    assign bbuf_wait_defer_c  = (EMIT_W >= 2) && (omni_ustate_mode_c == 2'd2) &&
+                                (bbuf_cnt_q == 3'd1) && !bbuf_defer_pair_q &&
+                                !bbuf_ustate_ent_q[0][0] && bbuf_ustate_ext_q[0];
+
     assign dec_tpl_id_c       = parse_f3_w[8]
                                 ? parse_f3_w[TPL_IDX_W-1:0]
                                 : TPL_IDX_W'(parse_tpl_id_w);
-    assign dec_force_break_c  = parse_f3_w[16] || pend_flush_after_q || dec_no_duc_c;
+    assign dec_force_break_c  = parse_f3_w[16] || pend_flush_after_q || dec_no_duc_c ||
+                                (dec_ustate_solo_c && !dec_is_defer_br_c);
     assign dec_is_linmem_c    = parse_f3_w[17];
-    assign dec_no_duc_c       = ext_chunk_active_q || (parse_total_len_w > 7'd16);
+    assign dec_no_duc_c       = ext_chunk_active_q || (parse_total_len_w > 7'd16) ||
+                                ((omni_ustate_mode_c != 2'd0) &&
+                                 ((parse_acc_ustate_ent_w != 8'd0) ||
+                                  (parse_acc_ustate_ext_w != 8'd0) ||
+                                  parse_defer_slot_w));
     assign dec_eff_len5_c     = (parse_total_len_w > 7'd31) ? 5'd31 : parse_total_len_w[4:0];
     assign dec_eff_f0_c       = dec_is_linmem_c ? pend_linmem_addr_q : parse_f0_w;
     assign dec_eff_f1_c       = parse_f1_w;
@@ -1192,29 +1309,35 @@ module mosaic_chimera_v2_fe #(
     localparam logic [2:0] MAX2_UOP_BBUF_LIM = (EMIT_W > 1) ? 3'(EMIT_W - 1) : 3'd1;
     assign dec_can_append_c   = (bbuf_cnt_q == 3'd0)
                                 ? 1'b1
-                                : (!dec_no_duc_c && !bbuf_no_duc_q &&
-                                   bbuf_compact_q && dec_fits_compact_c &&
-                                   !parse_f3_w[18] &&
-                                   !(parse_f3_w[19] && (bbuf_cnt_q >= MAX2_UOP_BBUF_LIM)) &&
-                                   (bbuf_cnt_q < 3'(EMIT_W)) &&
-                                   (pend_pc_q == bbuf_end_pc_c) &&
-                                   (dec_next_len_sum_c <= 6'd16) &&
-                                   (pend_phys_page_q == bbuf_phys_page_q) &&
-                                   (pend_asid_q == bbuf_asid_q) &&
-                                   (pend_code_gen_q == bbuf_code_gen_q));
+                                : (bbuf_wait_defer_c
+                                   ? (parse_defer_slot_w && (pend_pc_q == bbuf_end_pc_c))
+                                   : (!dec_no_duc_c && !bbuf_no_duc_q &&
+                                      bbuf_compact_q && dec_fits_compact_c &&
+                                      !parse_f3_w[18] &&
+                                      !(parse_f3_w[19] && (bbuf_cnt_q >= MAX2_UOP_BBUF_LIM)) &&
+                                      (bbuf_cnt_q < 3'(EMIT_W)) &&
+                                      (pend_pc_q == bbuf_end_pc_c) &&
+                                      (dec_next_len_sum_c <= 6'd16) &&
+                                      (pend_phys_page_q == bbuf_phys_page_q) &&
+                                      (pend_asid_q == bbuf_asid_q) &&
+                                      (pend_code_gen_q == bbuf_code_gen_q)));
 
     // Stage-0 pre-DuC lookup & drain decode (zero feedback from cbc_hit_w!)
     logic fetch_discont_c;
     assign fetch_discont_c    = fetch_valid_i && (bbuf_cnt_q != 3'd0) &&
-                                ((fetch_pc_i != bbuf_end_pc_c) ||
-                                 (fetch_phys_page_i != bbuf_phys_page_q) ||
-                                 (fetch_asid_i != bbuf_asid_q) ||
-                                 (fetch_code_gen_i != bbuf_code_gen_q) ||
-                                 !bbuf_compact_q || bbuf_no_duc_q ||
-                                 (bbuf_total_len_q >= 5'd16));
+                                (bbuf_wait_defer_c
+                                 ? (fetch_pc_i != bbuf_end_pc_c)
+                                 : ((fetch_pc_i != bbuf_end_pc_c) ||
+                                    (fetch_phys_page_i != bbuf_phys_page_q) ||
+                                    (fetch_asid_i != bbuf_asid_q) ||
+                                    (fetch_code_gen_i != bbuf_code_gen_q) ||
+                                    !bbuf_compact_q || bbuf_no_duc_q ||
+                                    (bbuf_total_len_q >= 5'd16)));
 
     assign bbuf_need_drain_c  = (bbuf_cnt_q != 3'd0) &&
-                                (bbuf_ready_q || spill_valid_q || !fetch_valid_i || fetch_discont_c);
+                                (bbuf_ready_q || spill_valid_q ||
+                                 (!fetch_valid_i && !bbuf_wait_defer_c) ||
+                                 fetch_discont_c);
 
     // Probe Chimera-DuC when idle, active, and bbuf is empty
     assign cbc_lookup_valid_c = fe_active_c && !fe_clear_pipe_c &&
@@ -1264,7 +1387,9 @@ module mosaic_chimera_v2_fe #(
     always_comb begin : comb_emit_and_duc_pack
         logic [2:0]  warm_cnt_m1_v;
         logic        warm_compact_v;
+        /* verilator lint_off UNUSEDSIGNAL */
         logic [63:0] w_lane_v;
+        /* verilator lint_on UNUSEDSIGNAL */
         logic [63:0] w_f0_sext_v;
         logic [63:0] w_f1_sext_v;
         logic [4:0]  w_pc_off_v;
@@ -1276,12 +1401,16 @@ module mosaic_chimera_v2_fe #(
         logic [58:0] fetch_pc_hi_inc_v;
         logic [5:0]  w_pc_lo_sum_v;
 
-        emit_in_valid_c  = {EMIT_W{1'b0}};
-        emit_in_tpl_id_c = {(EMIT_W*TPL_IDX_W){1'b0}};
-        emit_in_pc_c     = {(EMIT_W*64){1'b0}};
-        emit_in_len_c    = {(EMIT_W*5){1'b0}};
-        emit_in_f0_c     = {(EMIT_W*64){1'b0}};
-        emit_in_f1_c     = {(EMIT_W*64){1'b0}};
+        emit_in_valid_c      = {EMIT_W{1'b0}};
+        emit_in_tpl_id_c     = {(EMIT_W*TPL_IDX_W){1'b0}};
+        emit_in_pc_c         = {(EMIT_W*64){1'b0}};
+        emit_in_len_c        = {(EMIT_W*5){1'b0}};
+        emit_in_f0_c         = {(EMIT_W*64){1'b0}};
+        emit_in_f1_c         = {(EMIT_W*64){1'b0}};
+        emit_in_ustate_c     = {(EMIT_W*8){1'b0}};
+        emit_in_ustate_ext_c = parse_ustate_w;
+        emit_in_defer_slot_c = {EMIT_W{1'b0}};
+        emit_in_defer_br_pc_c = 64'd0;
 
         warm_cnt_m1_v     = {1'b0, cbc_tpl_id_w[1:0]};
         warm_compact_v    = cbc_tpl_id_w[2];
@@ -1330,14 +1459,41 @@ module mosaic_chimera_v2_fe #(
                 end
             end
         end else if (bbuf_fire_c) begin
-            for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
-                if (3'(k) < bbuf_cnt_q) begin
-                    emit_in_valid_c[k]                         = 1'b1;
-                    emit_in_tpl_id_c[k*TPL_IDX_W +: TPL_IDX_W] = bbuf_tpl_q[k];
-                    emit_in_pc_c[k*64 +: 64]                   = bbuf_pc_q[k];
-                    emit_in_len_c[k*5 +: 5]                    = bbuf_len_q[k];
-                    emit_in_f0_c[k*64 +: 64]                   = bbuf_f0_q[k];
-                    emit_in_f1_c[k*64 +: 64]                   = bbuf_f1_q[k];
+            emit_in_ustate_ext_c  = bbuf_ustate_ext_q;
+            emit_in_defer_br_pc_c = bbuf_defer_br_pc_q;
+            if ((EMIT_W >= 2) && bbuf_defer_pair_q) begin
+                // P2 DEFER_BR_1: emit delay-slot op in lane 0 (EPC=br_pc) + deferred branch in lane 1!
+                /* verilator lint_off SELRANGE */
+                emit_in_valid_c[0]                         = 1'b1;
+                emit_in_tpl_id_c[0 +: TPL_IDX_W]           = bbuf_tpl_q[1];
+                emit_in_pc_c[0 +: 64]                      = bbuf_pc_q[0];
+                emit_in_len_c[0 +: 5]                      = bbuf_len_q[1];
+                emit_in_f0_c[0 +: 64]                      = bbuf_f0_q[1];
+                emit_in_f1_c[0 +: 64]                      = bbuf_f1_q[1];
+                emit_in_ustate_c[0 +: 8]                   = bbuf_ustate_ent_q[0];
+                emit_in_defer_slot_c[0]                    = 1'b1;
+                emit_in_defer_br_pc_c                      = bbuf_pc_q[0];
+
+                emit_in_valid_c[1]                         = 1'b1;
+                emit_in_tpl_id_c[TPL_IDX_W +: TPL_IDX_W]   = bbuf_tpl_q[0];
+                emit_in_pc_c[64 +: 64]                     = bbuf_pc_q[0];
+                emit_in_len_c[5 +: 5]                      = bbuf_len_q[0];
+                emit_in_f0_c[64 +: 64]                     = bbuf_f0_q[0];
+                emit_in_f1_c[64 +: 64]                     = bbuf_f1_q[0];
+                emit_in_ustate_c[8 +: 8]                   = bbuf_ustate_ent_q[0];
+                /* verilator lint_on SELRANGE */
+            end else begin
+                for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
+                    if (3'(k) < bbuf_cnt_q) begin
+                        emit_in_valid_c[k]                         = 1'b1;
+                        emit_in_tpl_id_c[k*TPL_IDX_W +: TPL_IDX_W] = bbuf_tpl_q[k];
+                        emit_in_pc_c[k*64 +: 64]                   = bbuf_pc_q[k];
+                        emit_in_len_c[k*5 +: 5]                    = bbuf_len_q[k];
+                        emit_in_f0_c[k*64 +: 64]                   = bbuf_f0_q[k];
+                        emit_in_f1_c[k*64 +: 64]                   = bbuf_f1_q[k];
+                        emit_in_ustate_c[k*8 +: 8]                 = bbuf_ustate_ent_q[k];
+                        emit_in_defer_slot_c[k]                    = bbuf_defer_slot_q[k];
+                    end
                 end
             end
         end
@@ -1422,6 +1578,11 @@ module mosaic_chimera_v2_fe #(
             bbuf_f0_q          <= '0;
             bbuf_f1_q          <= '0;
             bbuf_linmem_q      <= {EMIT_W{1'b0}};
+            bbuf_ustate_ent_q  <= '0;
+            bbuf_ustate_ext_q  <= 8'd0;
+            bbuf_defer_slot_q  <= {EMIT_W{1'b0}};
+            bbuf_defer_br_pc_q <= 64'd0;
+            bbuf_defer_pair_q  <= 1'b0;
             spill_valid_q      <= 1'b0;
             spill_compact_q    <= 1'b0;
             spill_break_q      <= 1'b0;
@@ -1432,6 +1593,10 @@ module mosaic_chimera_v2_fe #(
             spill_f0_q         <= 64'd0;
             spill_f1_q         <= 64'd0;
             spill_linmem_q     <= 1'b0;
+            spill_ustate_ent_q <= 8'd0;
+            spill_ustate_ext_q <= 8'd0;
+            spill_defer_slot_q <= 1'b0;
+            spill_defer_br_pc_q <= 64'd0;
             spill_asid_q       <= 16'd0;
             spill_phys_page_q  <= 44'd0;
             spill_code_gen_q   <= 16'd0;
@@ -1440,23 +1605,59 @@ module mosaic_chimera_v2_fe #(
             fe_fault_code_q    <= FAULT_NONE;
             fe_fault_pc_q      <= 64'd0;
             ext_cfg_reject_q   <= 1'b0;
-            superblock_ctr_q   <= 32'd0;
-            fe_emit_valid_q    <= {EMIT_W{1'b0}};
-            fe_emit_no_cache_q <= 1'b0;
+            staged_omni_cfg_q   <= 32'd0;
+            active_omni_cfg_q   <= 32'd0;
+            staged_omni_valid_q <= 1'b0;
+            active_omni_valid_q <= 1'b0;
+            prev_omni_epoch_q   <= 8'd0;
+            superblock_ctr_q    <= 32'd0;
+            fe_emit_valid_q     <= {EMIT_W{1'b0}};
+            fe_emit_no_cache_q  <= 1'b0;
+            s1_ustate_ent_q     <= 8'd0;
+            s1_ustate_ext_q     <= 8'd0;
         end else if (cold_en_i) begin
-            fe_fault_valid_q <= 1'b0;
-            fe_fault_code_q  <= FAULT_NONE;
-            fe_fault_pc_q    <= 64'd0;
-            ext_cfg_reject_q <= cfg_valid_i && cfg_op_i[2] &&
-                                (!ext_cfg_is_lut_c || !ext_cfg_sram_ok_c);
+            fe_fault_valid_q  <= 1'b0;
+            fe_fault_code_q   <= FAULT_NONE;
+            fe_fault_pc_q     <= 64'd0;
+            prev_omni_epoch_q <= ctrl_decode_epoch_w;
+            ext_cfg_reject_q  <= cfg_valid_i && cfg_op_i[2] &&
+                                 (!ext_cfg_is_lut_c ||
+                                  ((cfg_op_i == CFG_OMNI_CTRL) ? !ext_cfg_mani_ok_c : !ext_cfg_sram_ok_c));
 
-            // Registered II=1 Emitter Input Queue Valid Control
+            if (xcmd_valid_i && (xcmd_op_i == 3'd1) && (ctrl_pack_state_w != PACK_QUIESCING)) begin
+                staged_omni_cfg_q   <= 32'd0;
+                staged_omni_valid_q <= 1'b0;
+            end else if (omni_cfg_we_c) begin
+                staged_omni_cfg_q   <= cfg_data_i[31:0];
+                staged_omni_valid_q <= 1'b1;
+            end else if (ext_cfg_mani_ok_c && (cfg_op_i == 3'd3) && (cfg_subword_i == 3'd3) &&
+                         (cfg_data_i[63:32] != 32'd0)) begin
+                staged_omni_cfg_q   <= cfg_data_i[63:32];
+                staged_omni_valid_q <= 1'b1;
+            end
+
+            if (ctrl_cfg_clear_all_w || !ctrl_active_valid_w) begin
+                active_omni_cfg_q   <= 32'd0;
+                active_omni_valid_q <= 1'b0;
+            end else if (ctrl_decode_epoch_w != prev_omni_epoch_q) begin
+                active_omni_cfg_q   <= staged_omni_cfg_q;
+                active_omni_valid_q <= staged_omni_valid_q;
+            end
+
+            // Registered II=1 Emitter Input Queue Valid Control + Stage-1 ustate tracker
             if (fe_emit_flush_c) begin
                 fe_emit_valid_q    <= {EMIT_W{1'b0}};
                 fe_emit_no_cache_q <= 1'b0;
-            end else if (fe_emit_can_accept_c) begin
-                fe_emit_valid_q    <= emit_in_valid_c;
-                fe_emit_no_cache_q <= bbuf_fire_c && bbuf_no_duc_q;
+            end else begin
+                if ((|fe_emit_valid_q) && fe_emit_pop_ready_c) begin
+                    s1_ustate_ent_q <= fe_emit_ustate_q[7:0];
+                    s1_ustate_ext_q <= fe_emit_ustate_ext_q;
+                end
+                if (fe_emit_can_accept_c) begin
+                    fe_emit_valid_q    <= emit_in_valid_c;
+                    fe_emit_no_cache_q <= bbuf_fire_c && bbuf_no_duc_q &&
+                                          !((omni_ustate_mode_c != 2'd0) && !ext_chunk_active_q);
+                end
             end
 
             if (fe_clear_pipe_c || !fe_active_c) begin
@@ -1468,6 +1669,7 @@ module mosaic_chimera_v2_fe #(
                 bbuf_compact_q     <= 1'b0;
                 bbuf_no_duc_q      <= 1'b0;
                 bbuf_total_len_q   <= 5'd0;
+                bbuf_defer_pair_q  <= 1'b0;
                 spill_valid_q      <= 1'b0;
                 spill_no_duc_q     <= 1'b0;
             end else begin
@@ -1481,23 +1683,30 @@ module mosaic_chimera_v2_fe #(
                 end
 
                 if (bbuf_fire_c) begin
-                    superblock_ctr_q <= superblock_ctr_inc_c;
+                    superblock_ctr_q     <= superblock_ctr_inc_c;
                     // Copy spill payload unconditionally on bbuf_fire_c (guarded by bbuf_cnt_q!)
                     // Cuts spill_valid_q fanout from 356 -> ~10 (~0.75 ns saved!)
-                    bbuf_base_pc_q   <= spill_pc_q;
-                    bbuf_asid_q      <= spill_asid_q;
-                    bbuf_phys_page_q <= spill_phys_page_q;
-                    bbuf_code_gen_q  <= spill_code_gen_q;
-                    bbuf_exec_perm_q <= spill_exec_perm_q;
-                    bbuf_tpl_q[0]    <= spill_tpl_q;
-                    bbuf_pc_q[0]     <= spill_pc_q;
-                    bbuf_len_q[0]    <= spill_len_q;
-                    bbuf_f0_q[0]     <= spill_f0_q;
-                    bbuf_f1_q[0]     <= spill_f1_q;
-                    bbuf_linmem_q[0] <= spill_linmem_q;
+                    bbuf_base_pc_q       <= spill_pc_q;
+                    bbuf_asid_q          <= spill_asid_q;
+                    bbuf_phys_page_q     <= spill_phys_page_q;
+                    bbuf_code_gen_q      <= spill_code_gen_q;
+                    bbuf_exec_perm_q     <= spill_exec_perm_q;
+                    bbuf_tpl_q[0]        <= spill_tpl_q;
+                    bbuf_pc_q[0]         <= spill_pc_q;
+                    bbuf_len_q[0]        <= spill_len_q;
+                    bbuf_f0_q[0]         <= spill_f0_q;
+                    bbuf_f1_q[0]         <= spill_f1_q;
+                    bbuf_linmem_q[0]     <= spill_linmem_q;
+                    bbuf_ustate_ent_q[0] <= spill_ustate_ent_q;
+                    bbuf_ustate_ext_q    <= spill_ustate_ext_q;
+                    bbuf_defer_slot_q[0] <= spill_defer_slot_q;
+                    bbuf_defer_br_pc_q   <= spill_defer_br_pc_q;
+                    bbuf_defer_pair_q    <= 1'b0;
                     if (spill_valid_q) begin
                         bbuf_cnt_q       <= 3'd1;
-                        bbuf_ready_q     <= !spill_compact_q || spill_break_q || spill_no_duc_q;
+                        bbuf_ready_q     <= (!spill_compact_q || spill_break_q || spill_no_duc_q) &&
+                                            !((EMIT_W >= 2) && (omni_ustate_mode_c == 2'd2) &&
+                                              !spill_ustate_ent_q[0] && spill_ustate_ext_q[0]);
                         bbuf_compact_q   <= spill_compact_q;
                         bbuf_no_duc_q    <= spill_no_duc_q;
                         bbuf_total_len_q <= spill_len_q;
@@ -1517,7 +1726,10 @@ module mosaic_chimera_v2_fe #(
                         if (perm_fault_now_c) begin
                             fe_fault_valid_q <= 1'b1;
                             fe_fault_code_q  <= FAULT_EXEC_PERM;
-                            fe_fault_pc_q    <= fetch_pc_i;
+                            fe_fault_pc_q    <= bbuf_wait_defer_c ? bbuf_base_pc_q : fetch_pc_i;
+                            bbuf_cnt_q       <= 3'd0;
+                            bbuf_ready_q     <= 1'b0;
+                            bbuf_defer_pair_q <= 1'b0;
                         end else if (parse_req_valid_c) begin
                             fe_state_q         <= FE_PARSE_WAIT;
                             pend_pc_q          <= fetch_pc_i;
@@ -1553,47 +1765,61 @@ module mosaic_chimera_v2_fe #(
                             ext_chunk_active_q <= 1'b0;
                             if (dec_can_append_c) begin
                                 if (bbuf_cnt_q == 3'd0) begin
-                                    bbuf_base_pc_q   <= pend_pc_q;
-                                    bbuf_asid_q      <= pend_asid_q;
-                                    bbuf_phys_page_q <= pend_phys_page_q;
-                                    bbuf_code_gen_q  <= pend_code_gen_q;
-                                    bbuf_exec_perm_q <= pend_exec_perm_q;
-                                    bbuf_compact_q   <= dec_fits_compact_c;
-                                    bbuf_no_duc_q    <= dec_no_duc_c;
-                                    bbuf_total_len_q <= dec_eff_len5_c;
+                                    bbuf_base_pc_q     <= pend_pc_q;
+                                    bbuf_asid_q        <= pend_asid_q;
+                                    bbuf_phys_page_q   <= pend_phys_page_q;
+                                    bbuf_code_gen_q    <= pend_code_gen_q;
+                                    bbuf_exec_perm_q   <= pend_exec_perm_q;
+                                    bbuf_compact_q     <= dec_fits_compact_c;
+                                    bbuf_no_duc_q      <= dec_no_duc_c;
+                                    bbuf_total_len_q   <= dec_eff_len5_c;
+                                    bbuf_defer_pair_q  <= 1'b0;
+                                    bbuf_defer_br_pc_q <= parse_defer_slot_w ? parse_defer_br_pc_w : pend_pc_q;
                                 end else begin
-                                    bbuf_total_len_q <= dec_next_len_sum_c[4:0];
+                                    bbuf_total_len_q   <= dec_next_len_sum_c[4:0];
+                                    if (bbuf_wait_defer_c) begin
+                                        bbuf_defer_pair_q <= 1'b1;
+                                    end
                                 end
+                                bbuf_ustate_ext_q <= parse_acc_ustate_ext_w;
                                 for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
                                     if (bbuf_cnt_q == 3'(k)) begin
-                                        bbuf_tpl_q[k]    <= dec_tpl_id_c;
-                                        bbuf_pc_q[k]     <= pend_pc_q;
-                                        bbuf_len_q[k]    <= dec_eff_len5_c;
-                                        bbuf_f0_q[k]     <= dec_eff_f0_c;
-                                        bbuf_f1_q[k]     <= dec_eff_f1_c;
-                                        bbuf_linmem_q[k] <= dec_is_linmem_c;
+                                        bbuf_tpl_q[k]        <= dec_tpl_id_c;
+                                        bbuf_pc_q[k]         <= pend_pc_q;
+                                        bbuf_len_q[k]        <= dec_eff_len5_c;
+                                        bbuf_f0_q[k]         <= dec_eff_f0_c;
+                                        bbuf_f1_q[k]         <= dec_eff_f1_c;
+                                        bbuf_linmem_q[k]     <= dec_is_linmem_c;
+                                        bbuf_ustate_ent_q[k] <= parse_acc_ustate_ent_w;
+                                        bbuf_defer_slot_q[k] <= parse_defer_slot_w;
                                     end
                                 end
                                 bbuf_cnt_q   <= bbuf_cnt_q + 3'd1;
-                                bbuf_ready_q <= ((bbuf_cnt_q + 3'd1) == 3'(EMIT_W)) ||
-                                                !dec_fits_compact_c || dec_force_break_c || dec_no_duc_c;
+                                bbuf_ready_q <= bbuf_wait_defer_c ? 1'b1
+                                              : (dec_is_defer_br_c ? 1'b0
+                                                 : (((bbuf_cnt_q + 3'd1) == 3'(EMIT_W)) ||
+                                                    !dec_fits_compact_c || dec_force_break_c || dec_no_duc_c));
                             end else begin
                                 // Existing bbuf fires next cycle, then spill becomes new bbuf[0]
-                                bbuf_ready_q      <= 1'b1;
-                                spill_valid_q     <= 1'b1;
-                                spill_compact_q   <= dec_fits_compact_c;
-                                spill_break_q     <= dec_force_break_c;
-                                spill_no_duc_q    <= dec_no_duc_c;
-                                spill_tpl_q       <= dec_tpl_id_c;
-                                spill_pc_q        <= pend_pc_q;
-                                spill_len_q       <= dec_eff_len5_c;
-                                spill_f0_q        <= dec_eff_f0_c;
-                                spill_f1_q        <= dec_eff_f1_c;
-                                spill_linmem_q    <= dec_is_linmem_c;
-                                spill_asid_q      <= pend_asid_q;
-                                spill_phys_page_q <= pend_phys_page_q;
-                                spill_code_gen_q  <= pend_code_gen_q;
-                                spill_exec_perm_q <= pend_exec_perm_q;
+                                bbuf_ready_q        <= 1'b1;
+                                spill_valid_q       <= 1'b1;
+                                spill_compact_q     <= dec_fits_compact_c;
+                                spill_break_q       <= dec_force_break_c;
+                                spill_no_duc_q      <= dec_no_duc_c;
+                                spill_tpl_q         <= dec_tpl_id_c;
+                                spill_pc_q          <= pend_pc_q;
+                                spill_len_q         <= dec_eff_len5_c;
+                                spill_f0_q          <= dec_eff_f0_c;
+                                spill_f1_q          <= dec_eff_f1_c;
+                                spill_linmem_q      <= dec_is_linmem_c;
+                                spill_ustate_ent_q  <= parse_acc_ustate_ent_w;
+                                spill_ustate_ext_q  <= parse_acc_ustate_ext_w;
+                                spill_defer_slot_q  <= parse_defer_slot_w;
+                                spill_defer_br_pc_q <= parse_defer_slot_w ? parse_defer_br_pc_w : pend_pc_q;
+                                spill_asid_q        <= pend_asid_q;
+                                spill_phys_page_q   <= pend_phys_page_q;
+                                spill_code_gen_q    <= pend_code_gen_q;
+                                spill_exec_perm_q   <= pend_exec_perm_q;
                             end
                         end else if (parse_reject_w) begin
                             fe_state_q         <= FE_IDLE;
@@ -1606,9 +1832,14 @@ module mosaic_chimera_v2_fe #(
                                 wait_pc_q    <= pend_pc_q;
                                 wait_bytes_q <= pend_valid_bytes_q;
                             end else begin
-                                fe_fault_valid_q <= 1'b1;
-                                fe_fault_code_q  <= parse_fault_code_w;
-                                fe_fault_pc_q    <= pend_pc_q;
+                                fe_fault_valid_q  <= 1'b1;
+                                fe_fault_code_q   <= parse_fault_code_w;
+                                fe_fault_pc_q     <= (bbuf_wait_defer_c || parse_defer_slot_w)
+                                                     ? (bbuf_wait_defer_c ? bbuf_base_pc_q : parse_defer_br_pc_w)
+                                                     : pend_pc_q;
+                                bbuf_cnt_q        <= 3'd0;
+                                bbuf_ready_q      <= 1'b0;
+                                bbuf_defer_pair_q <= 1'b0;
                             end
                         end else if (parse_chunk_ack_c) begin
                             pend_valid_bytes_q <= fetch_valid_bytes_i;
@@ -1629,6 +1860,10 @@ module mosaic_chimera_v2_fe #(
     // Per-lane enable (!fe_emit_valid_q[k] || emit_in_ready_w) removes ParseVM/DuC decode
     // from FF clock-enable pins and splits 800-bit DE fanout into 4x <=205-bit lanes.
     always_ff @(posedge clk_i) begin : ff_fe_emit_payload
+        if (cold_en_i && (!(|fe_emit_valid_q) || fe_emit_pop_ready_c)) begin
+            fe_emit_ustate_ext_q  <= emit_in_ustate_ext_c;
+            fe_emit_defer_br_pc_q <= emit_in_defer_br_pc_c;
+        end
         for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
             if (cold_en_i && (!fe_emit_valid_q[k] || fe_emit_pop_ready_c)) begin
                 fe_emit_tpl_q[k*TPL_IDX_W +: TPL_IDX_W] <= emit_in_tpl_id_c[k*TPL_IDX_W +: TPL_IDX_W];
@@ -1636,6 +1871,8 @@ module mosaic_chimera_v2_fe #(
                 fe_emit_len_q[k*5 +: 5]                 <= emit_in_len_c[k*5 +: 5];
                 fe_emit_f0_q[k*64 +: 64]                <= emit_in_f0_c[k*64 +: 64];
                 fe_emit_f1_q[k*64 +: 64]                <= emit_in_f1_c[k*64 +: 64];
+                fe_emit_ustate_q[k*8 +: 8]              <= emit_in_ustate_c[k*8 +: 8];
+                fe_emit_defer_slot_q[k]                 <= emit_in_defer_slot_c[k];
             end
         end
     end
@@ -1654,6 +1891,8 @@ module mosaic_chimera_v2_fe #(
     logic [EMIT_INT_W*5-1:0]         ei_in_len_c;
     logic [EMIT_INT_W*64-1:0]        ei_in_f0_c;
     logic [EMIT_INT_W*64-1:0]        ei_in_f1_c;
+    logic [EMIT_INT_W*8-1:0]         ei_in_ustate_c;
+    logic [EMIT_INT_W-1:0]           ei_in_defer_slot_c;
     logic                            ei_out_ready_c;
 
     logic [EMIT_INT_W-1:0]           ei_emit_valid_w;
@@ -1752,14 +1991,27 @@ module mosaic_chimera_v2_fe #(
     assign ei_out_ready_c = POD_HOOKS_EN ? (out_ready_i && !emit_spill_busy_w) : out_ready_i;
 
     logic emit_stack_rat_canon_w;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [EMIT_INT_W-1:0] ei_emit_is_guard_unused_w;
+    logic [EMIT_INT_W-1:0] ei_emit_is_fold_csum_unused_w;
+    logic                  ei_loop_busy_unused_w;
+    /* verilator lint_on UNUSEDSIGNAL */
+
+    always_comb begin : comb_ei_omni_pad
+        ei_in_ustate_c                 = '0;
+        ei_in_defer_slot_c             = '0;
+        ei_in_ustate_c[0 +: EMIT_W*8]  = fe_emit_ustate_q;
+        ei_in_defer_slot_c[0 +: EMIT_W]= fe_emit_defer_slot_q;
+    end
 
     mosaic_chimera_emitter #(
-        .EMIT_W          (EMIT_INT_W),
-        .TPL_DEPTH       (TPL_DEPTH),
-        .STACK_DEPTH     (STACK_DEPTH),
-        .LOCAL_DEPTH     (LOCAL_DEPTH),
-        .CKPT_N          (CKPT_N),
-        .TPL_XOR_COMPACT (TPL_XOR_COMPACT)
+        .EMIT_W              (EMIT_INT_W),
+        .TPL_DEPTH           (TPL_DEPTH),
+        .STACK_DEPTH         (STACK_DEPTH),
+        .LOCAL_DEPTH         (LOCAL_DEPTH),
+        .CKPT_N              (CKPT_N),
+        .TPL_XOR_COMPACT     (TPL_XOR_COMPACT),
+        .USE_ICS55_HARD_SRAM (USE_ICS55_HARD_SRAM)
     ) i_emit (
         .clk_i              (clk_i),
         .rst_n_i            (rst_n_i),
@@ -1796,6 +2048,15 @@ module mosaic_chimera_v2_fe #(
         .in_len_i           (ei_in_len_c),
         .in_field0_i        (ei_in_f0_c),
         .in_field1_i        (ei_in_f1_c),
+        .omni_tpl_en_i      (eff_omni_tpl_en_c),
+        .vreg_win_en_i      (omni_vreg_win_c),
+        .vreg_acc_en_i      (omni_vreg_acc_c),
+        .vreg_base_pa_i     (vreg_base_pa_i),
+        .ustate_mode_i      (omni_ustate_mode_c),
+        .in_ustate_i        (ei_in_ustate_c),
+        .vec_vlen256_en_i   (omni_vec_vlen256_c),
+        .in_defer_slot_i    (ei_in_defer_slot_c),
+        .in_defer_br_pc_i   ({EMIT_INT_W{fe_emit_defer_br_pc_q}}),
         .emit_valid_o       (ei_emit_valid_w),
         .emit_class_o       (ei_emit_class_w),
         .emit_domain_o      (ei_emit_domain_w),
@@ -1856,7 +2117,10 @@ module mosaic_chimera_v2_fe #(
         .f_ckpt_sp_o        (f_emit_ckpt_sp_o),
         .f_ckpt_rat_o       (emit_ckpt_rat_unused_w),
         .f_ckpt_dom_o       (emit_ckpt_dom_unused_w),
-        .stack_rat_canonical_o (emit_stack_rat_canon_w)
+        .stack_rat_canonical_o (emit_stack_rat_canon_w),
+        .emit_is_guard_o    (ei_emit_is_guard_unused_w),
+        .emit_is_fold_csum_o(ei_emit_is_fold_csum_unused_w),
+        .loop_busy_o        (ei_loop_busy_unused_w)
     );
     /* verilator lint_off UNUSEDSIGNAL */
     logic emit_stack_rat_canon_obs_w;
@@ -1975,7 +2239,10 @@ module mosaic_chimera_v2_fe #(
             assign pod_hi_emit_rs1_o         = {(EMIT_W*6){1'b0}};
             assign pod_hi_emit_rs2_o         = {(EMIT_W*6){1'b0}};
             assign pod_hi_emit_rs3_o         = {(EMIT_W*6){1'b0}};
-            assign pod_hi_emit_imm_o         = {(EMIT_W*64){1'b0}};
+            assign pod_hi_emit_imm_o         = EXT_STREAM_STATUS_EN
+                                               ? {{((EMIT_W-1)*64){1'b0}}, 7'd0, parse_defer_slot_w,
+                                                  eff_omni_cfg_c, s1_ustate_ext_q, s1_ustate_ent_q, parse_ustate_w}
+                                               : {(EMIT_W*64){1'b0}};
             assign pod_hi_emit_pc_o          = EXT_STREAM_STATUS_EN
                                                ? {{((EMIT_W-1)*64){1'b0}}, fe_in_prog_pc_c}
                                                : {(EMIT_W*64){1'b0}};
@@ -2223,7 +2490,10 @@ module mosaic_chimera_v2_fe #(
                 assign pod_hi_emit_rs1_o         = {(EMIT_W*6){1'b0}};
                 assign pod_hi_emit_rs2_o         = {(EMIT_W*6){1'b0}};
                 assign pod_hi_emit_rs3_o         = {(EMIT_W*6){1'b0}};
-                assign pod_hi_emit_imm_o         = {(EMIT_W*64){1'b0}};
+                assign pod_hi_emit_imm_o         = EXT_STREAM_STATUS_EN
+                                               ? {{((EMIT_W-1)*64){1'b0}}, 7'd0, parse_defer_slot_w,
+                                                  eff_omni_cfg_c, s1_ustate_ext_q, s1_ustate_ent_q, parse_ustate_w}
+                                               : {(EMIT_W*64){1'b0}};
                 assign pod_hi_emit_pc_o          = {(EMIT_W*64){1'b0}};
                 assign pod_hi_emit_op_o          = {(EMIT_W*6){1'b0}};
                 assign pod_hi_emit_mem_size_o    = {(EMIT_W*3){1'b0}};

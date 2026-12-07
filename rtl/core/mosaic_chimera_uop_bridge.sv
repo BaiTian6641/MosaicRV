@@ -71,6 +71,7 @@ module mosaic_chimera_uop_bridge #(
     input  logic [EMIT_W-1:0]           emit_wr_aux6_i       = '0,
     input  logic [EMIT_W-1:0]           emit_rd_aux6_i       = '0,
     input  logic                        guest_meta_pack_en_i = 1'b0,
+    input  logic                        vec_vlen256_en_i     = 1'b0,
 
     // Wave 20A: Optional 1-Cycle Output Slice Register Handshake (REG_OUT_EN=1 breaks 130nm UOC->Bridge->IQ path)
     /* verilator lint_off UNUSEDSIGNAL */
@@ -393,12 +394,30 @@ module mosaic_chimera_uop_bridge #(
 
                             case (cls_v)
                                 UOP_ALU: begin
-                                    ctl_v.uses_alu  = 1'b1;
-                                    ctl_v.alu_op    = mosaic_pkg::alu_op_e'(op_v);
-                                    ctl_v.uses_rs1  = 1'b1;
-                                    ctl_v.uses_rs2  = !uimm_v;
-                                    ctl_v.uses_imm  = uimm_v;
-                                    ctl_v.reg_write = (rd_v != 5'd0);
+                                    if (ext_v && uimm_v && (emit_rs2_i[k*6 +: 6] == 6'd0) &&
+                                        (((op_v == 6'd59) && (emit_rd_i[k*6 +: 6] == 6'd0)) || (op_v == 6'd60))) begin
+                                        // Wave 25 P4/P6: Route `tag_guard_eq` (59) & `fold_csum` (60)
+                                        // via cluster shared operand port (`MD_MULH` avoids MAC pair fusion)
+                                        // into `mosaic_core`'s 1-cycle `mosaic_alu` extension hook!
+                                        ctl_v.is_muldiv = 1'b1;
+                                        ctl_v.md_op     = mosaic_pkg::MD_MULH;
+                                        ctl_v.uses_rs1  = 1'b1;
+                                        ctl_v.uses_rs2  = !uimm_v;
+                                        ctl_v.uses_imm  = uimm_v;
+                                        if (op_v == 6'd59) begin
+                                            ctl_v.rd        = 5'd0;
+                                            ctl_v.reg_write = 1'b0;
+                                        end else begin
+                                            ctl_v.reg_write = (rd_v != 5'd0);
+                                        end
+                                    end else begin
+                                        ctl_v.uses_alu  = 1'b1;
+                                        ctl_v.alu_op    = mosaic_pkg::alu_op_e'(op_v);
+                                        ctl_v.uses_rs1  = 1'b1;
+                                        ctl_v.uses_rs2  = !uimm_v;
+                                        ctl_v.uses_imm  = uimm_v;
+                                        ctl_v.reg_write = (rd_v != 5'd0);
+                                    end
                                 end
                                 UOP_MULDIV: begin
                                     ctl_v.is_muldiv = 1'b1;
@@ -629,7 +648,7 @@ module mosaic_chimera_uop_bridge #(
                                     ctl_v.vec_vd      = rd_v;
                                     ctl_v.vec_vs1     = rs1_v;
                                     ctl_v.vec_vs2     = rs2_v;
-                                    ctl_v.vec_mask_en = f1_v;
+                                    ctl_v.vec_mask_en = vec_vlen256_en_i ? 1'b0 : f1_v;
                                     ctl_v.vec_nf      = 4'd1;
                                     ctl_v.mem_kind    = mosaic_pkg::MEM_NONE;
                                     ctl_v.alu_op      = mosaic_pkg::ALU_PASSB;
@@ -663,6 +682,10 @@ module mosaic_chimera_uop_bridge #(
                                         6'd6: begin // vxor.vv
                                             ctl_v.vec_kind = 3'd1; ctl_v.vec_class = VOPC_IVV;
                                             ctl_v.vec_family = 5'd6; ctl_v.vec_op = 4'd2; ctl_v.vec_form = 2'd0;
+                                        end
+                                        6'd7, 6'd11: begin // vmacc.vv
+                                            ctl_v.vec_kind = 3'd1; ctl_v.vec_class = VOPC_IMUL;
+                                            ctl_v.vec_family = 5'd2; ctl_v.vec_op = 4'd4; ctl_v.vec_form = 2'd0;
                                         end
                                         6'd8: begin // vfmv.v.f (splat FP scalar rs1 -> vd)
                                             ctl_v.vec_kind = 3'd4; ctl_v.vec_class = VOPC_VFP;
@@ -821,7 +844,19 @@ module mosaic_chimera_uop_bridge #(
                                 cnt_v                                      = cnt_v + CNT_W'(1);
                                 squash_younger_v                           = 1'b1;
                             end else begin
-                                meta_bits_v                                = {16'h4348, 3'd0, 1'b0, raux_v, waux_v, mlast_v, mfirst_v, 4'd0, glen_v};
+                                meta_bits_v = {
+                                    16'h4348,
+                                    ((cls_v == UOP_VEC) && vec_vlen256_en_i && f1_v),
+                                    ((cls_v == UOP_ALU) && ext_v && uimm_v && (op_v == 6'd60) && (emit_rs2_i[k*6 +: 6] == 6'd0)),
+                                    ((cls_v == UOP_ALU) && ext_v && uimm_v && (op_v == 6'd59) && (emit_rd_i[k*6 +: 6] == 6'd0) && (emit_rs2_i[k*6 +: 6] == 6'd0)),
+                                    1'b0,
+                                    raux_v,
+                                    waux_v,
+                                    mlast_v,
+                                    mfirst_v,
+                                    4'd0,
+                                    glen_v
+                                };
                                 comb_inj_pc_c[int'(cnt_v)*XLEN +: XLEN]    = pc_v[XLEN-1:0];
                                 comb_inj_ctl_c[int'(cnt_v)*CTL_W +: CTL_W] = ctl_v;
                                 comb_inj_len_c[int'(cnt_v)*3 +: 3]         = 3'd4;
