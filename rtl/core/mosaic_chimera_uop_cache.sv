@@ -733,22 +733,40 @@ module mosaic_chimera_uop_cache #(
         assign lk_ustate_exit_o      = 8'd0;
     end
 
-    // Precompute upper-limit non-zero flag in parallel with SRAM Q (evaluates >2.5 ns earlier!)
-    logic linmem_lim_fits33_c;
+    // Precompute upper-limit non-zero flag & per-msz max-offset bounds from CSR-stable
+    // `linmem_limit_i` in parallel with SRAM Q (#662: eliminates post-SRAM 33b adder + 32b upper EA ripple!)
+    logic             linmem_lim_fits33_c;
+    logic [5:0]       lim_lt_sz_c;
+    logic [5:0][32:0] lim_max_off_c;
     assign linmem_lim_fits33_c = !(|linmem_limit_i[63:33]);
+    assign lim_lt_sz_c[0]   = (linmem_limit_i[32:0] < 33'd1);
+    assign lim_lt_sz_c[1]   = (linmem_limit_i[32:0] < 33'd2);
+    assign lim_lt_sz_c[2]   = (linmem_limit_i[32:0] < 33'd4);
+    assign lim_lt_sz_c[3]   = (linmem_limit_i[32:0] < 33'd8);
+    assign lim_lt_sz_c[4]   = (linmem_limit_i[32:0] < 33'd16);
+    assign lim_lt_sz_c[5]   = (linmem_limit_i[32:0] < 33'd32);
+    assign lim_max_off_c[0] = linmem_limit_i[32:0] - 33'd1;
+    assign lim_max_off_c[1] = linmem_limit_i[32:0] - 33'd2;
+    assign lim_max_off_c[2] = linmem_limit_i[32:0] - 33'd4;
+    assign lim_max_off_c[3] = linmem_limit_i[32:0] - 33'd8;
+    assign lim_max_off_c[4] = linmem_limit_i[32:0] - 33'd16;
+    assign lim_max_off_c[5] = linmem_limit_i[32:0] - 33'd32;
 
     always_comb begin : comb_unpack_and_guard
-        logic [UOP_W-1:0] u_v;
-        logic [31:0]      imm32_v;
-        logic [63:0]      imm64_v;
-        logic             is_lm_v;
-        logic             is_guard_v;
-        logic             is_guard49_v;
-        logic             is_fold_csum_v;
-        logic [2:0]       msz_v;
-        logic [5:0]       acc_bytes_v;
-        logic [32:0]      end_off33_v;
-        logic             oob_v;
+        logic [UOP_W-1:0]         u_v;
+        logic [31:0]              imm32_v;
+        logic [EMIT_W-1:0][31:0]  lane_imm32_v;
+        logic [32:0]              lo_sum33_v;
+        logic [63:0]              imm64_v;
+        logic                     is_lm_v;
+        logic                     is_guard_v;
+        logic                     is_guard49_v;
+        logic                     is_fold_csum_v;
+        logic [2:0]               msz_v;
+        logic                     lt_sz_v;
+        logic [32:0]              max_off_v;
+        logic                     oob_cmp_v;
+        logic                     oob_v;
 
         lk_uop_valid_o        = {EMIT_W{1'b0}};
         lk_uop_cls_o          = '0;
@@ -781,6 +799,11 @@ module mosaic_chimera_uop_cache #(
         lk_uop_is_fold_csum_o = '0;
         lk_any_oob_o          = 1'b0;
         lk_oob_off_o          = 32'd0;
+        lane_imm32_v          = '0;
+        lo_sum33_v            = 33'd0;
+        lt_sz_v               = 1'b0;
+        max_off_v             = 33'd0;
+        oob_cmp_v             = 1'b0;
 
         for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
             case (k)
@@ -790,32 +813,33 @@ module mosaic_chimera_uop_cache #(
                 3:       u_v = hit_lane3_w;
                 default: u_v = '0;
             endcase
-            imm32_v        = u_v[0 +: 32];
-            is_lm_v        = u_v[38];
-            msz_v          = u_v[43 +: 3];
-            is_guard_v     = (u_v[72 +: 3] == 3'd0) && u_v[32] && u_v[39] && (u_v[46 +: 6] == 6'd59) &&
-                             (u_v[80] || ((u_v[64 +: 6] == 6'd0) && (u_v[52 +: 6] == 6'd0))) && !is_lm_v;
-            is_guard49_v   = is_guard_v && u_v[80];
-            is_fold_csum_v = (u_v[72 +: 3] == 3'd0) && u_v[32] && u_v[39] && (u_v[46 +: 6] == 6'd60) &&
-                             (u_v[52 +: 6] == 6'd0) && !is_lm_v;
+            imm32_v         = u_v[0 +: 32];
+            lane_imm32_v[k] = imm32_v;
+            is_lm_v         = u_v[38];
+            msz_v           = u_v[43 +: 3];
+            is_guard_v      = (u_v[72 +: 3] == 3'd0) && u_v[32] && u_v[39] && (u_v[46 +: 6] == 6'd59) &&
+                              (u_v[80] || ((u_v[64 +: 6] == 6'd0) && (u_v[52 +: 6] == 6'd0))) && !is_lm_v;
+            is_guard49_v    = is_guard_v && u_v[80];
+            is_fold_csum_v  = (u_v[72 +: 3] == 3'd0) && u_v[32] && u_v[39] && (u_v[46 +: 6] == 6'd60) &&
+                              (u_v[52 +: 6] == 6'd0) && !is_lm_v;
             case (msz_v)
-                3'd0:    acc_bytes_v = 6'd1;
-                3'd1:    acc_bytes_v = 6'd2;
-                3'd2:    acc_bytes_v = 6'd4;
-                3'd3:    acc_bytes_v = 6'd8;
-                3'd4:    acc_bytes_v = 6'd16;
-                3'd5:    acc_bytes_v = 6'd32;
-                default: acc_bytes_v = 6'd32;
+                3'd0:    begin lt_sz_v = lim_lt_sz_c[0]; max_off_v = lim_max_off_c[0]; end
+                3'd1:    begin lt_sz_v = lim_lt_sz_c[1]; max_off_v = lim_max_off_c[1]; end
+                3'd2:    begin lt_sz_v = lim_lt_sz_c[2]; max_off_v = lim_max_off_c[2]; end
+                3'd3:    begin lt_sz_v = lim_lt_sz_c[3]; max_off_v = lim_max_off_c[3]; end
+                3'd4:    begin lt_sz_v = lim_lt_sz_c[4]; max_off_v = lim_max_off_c[4]; end
+                default: begin lt_sz_v = lim_lt_sz_c[5]; max_off_v = lim_max_off_c[5]; end
             endcase
-            // Mathematically 100%-equivalent 33-bit I08 bounds check (`end_off33 <= 0x1_0000_001F`)
-            end_off33_v = {1'b0, imm32_v} + {27'd0, acc_bytes_v};
-            oob_v       = !MUT_SKIP_BOUNDS && raw_uop_v_c[k] && is_lm_v && linmem_guard_en_i &&
-                          (!linmem_en_i || (msz_v >= 3'd6) ||
-                           (linmem_lim_fits33_c && (end_off33_v > linmem_limit_i[32:0])));
+            // Mathematically 100%-equivalent 0-adder post-SRAM I08 bounds check (#662)
+            oob_cmp_v  = lt_sz_v || (!max_off_v[32] && (imm32_v > max_off_v[31:0]));
+            oob_v      = !MUT_SKIP_BOUNDS && raw_uop_v_c[k] && is_lm_v && linmem_guard_en_i &&
+                         (!linmem_en_i || (msz_v >= 3'd6) ||
+                          (linmem_lim_fits33_c && oob_cmp_v));
+            lo_sum33_v = {1'b0, linmem_base_i[31:0]} + {1'b0, imm32_v};
             if (is_guard49_v) begin
                 imm64_v = {15'd0, u_v[75 +: 5], u_v[64 +: 6], u_v[52 +: 6], imm32_v};
             end else begin
-                imm64_v = is_lm_v ? (linmem_base_i + {32'd0, imm32_v})
+                imm64_v = is_lm_v ? {(lo_sum33_v[32] ? linmem_base_hi_p1_c : linmem_base_i[63:32]), lo_sum33_v[31:0]}
                                   : {{32{imm32_v[31]}}, imm32_v};
             end
 
@@ -850,9 +874,12 @@ module mosaic_chimera_uop_cache #(
                                          (u_v[84] || (u_v[72 +: 3] == 3'd4));
             lk_uop_is_guard_o[k]       = lk_uop_valid_o[k] && is_guard_v;
             lk_uop_is_fold_csum_o[k]   = lk_uop_valid_o[k] && is_fold_csum_v;
-            if (oob_v) begin
-                if (!lk_any_oob_o) lk_oob_off_o = imm32_v;
-                lk_any_oob_o = 1'b1;
+        end
+
+        lk_any_oob_o = |lk_uop_oob_o;
+        for (int unsigned kp = EMIT_W; kp > 0; kp = kp - 1) begin
+            if (lk_uop_oob_o[kp - 1]) begin
+                lk_oob_off_o = lane_imm32_v[kp - 1];
             end
         end
     end

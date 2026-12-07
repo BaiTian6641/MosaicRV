@@ -750,6 +750,7 @@ void RunFePrimitivesLockstepAndNano(UnitSramHarness* h, bool mutant_loop_only) {
     h->FeCfg(3, 0, 2, (32ULL << 48) | (16ULL << 32) | (16ULL << 16) | 0ULL);
     h->FeCfg(3, 0, 3, 0x8ULL);  // v2_emit=1, stack_rat=0
     h->FeCfg(6, 0, 0, omni_cfg);
+    h->FeCfg(6, 0, 1, 0x80048C00ULL);  // subword=1 (`vreg_base_pa` w/ bits[7:6]==0) MUST NOT clobber `omni_cfg`!
     h->FeCfg(5, 0, 0, PackLutCtrl(0, 0xFF, kMode, 0xFF, true));
 
     // Templates:
@@ -837,6 +838,12 @@ void RunFePrimitivesLockstepAndNano(UnitSramHarness* h, bool mutant_loop_only) {
     h->FeCfg(4, 0x90, 0, PackLutSw0(1, 2, true, 4));
     h->FeCfg(4, 0x90, 1, PackLutDesc(PackBf16(8, 8, false, 0, 0)));
     h->FeCfg(4, 0x90, 2, 0);
+
+    // 0x32: 4B VReg ALU_XOR (`tpl=10`, `TPL_ALU=6, push_en=1, use_imm=0, ALU_XOR=4`) for #664 Z3 regression!
+    h->FeCfg(2, 10, 0, PackTplWord(6, 0, 0, true, false, false, false, false, false, false, false, 4));
+    h->FeCfg(4, 0x32, 0, PackLutSw0(4, 10));
+    h->FeCfg(4, 0x32, 1, PackLutDesc(PackBf16(8, 24, false, 0, 0)));
+    h->FeCfg(4, 0x32, 2, 0);
 
     h->FeXcmd(2, 0);  // VALIDATE
     h->FeXcmd(3, 0);  // ACTIVATE
@@ -954,6 +961,23 @@ void RunFePrimitivesLockstepAndNano(UnitSramHarness* h, bool mutant_loop_only) {
     Check(rds.size() == 4u && rds[0] == 10u && rds[1] == 24u && rds[2] == 0u && rds[3] == 12u &&
               imms[2] == 0x800100A0ULL && imms[3] == 0x800100A0ULL,
           "P3 Sliding VReg-Window mapped v0..15->x8..23, 0xFF->x24, v20<->Tile-L0 [0x800100A0]");
+
+    // 5) #664 Z3 regression: `v2 <- v20 ^ v21` (`0x32, vd=2, vs1=20, vs2=21`) MUST NOT trigger `xor_zero_elim`!
+    std::vector<uint8_t> xrds, xops;
+    std::vector<uint64_t> ximms;
+    FeedBytesAndCollect(0x40340ULL, {0x32, 2, 20, 21}, 32, &xrds, &xops, &ximms);
+    Check(xrds.size() == 2u && xrds[0] == 24u && xrds[1] == 10u && xops[1] == 4u &&
+              ximms[0] == 0x800100A0ULL,
+          "P3 Sliding VReg-Window ALU_XOR v20^v21 bypassed xor_zero_elim and emitted Tile-L0 fill + XOR (#664)");
+
+    // 6) #665 Z3 regression: upper-half `vreg_base_pa[63] == 1` (`0xFEFF_FFFF_FFFF_F800`) MUST NOT alias `loop_tile_mac`!
+    h->dut->fe_vreg_base_pa_i = 0xFEFFFFFFFFFFF800ULL;
+    xrds.clear(); xops.clear(); ximms.clear();
+    FeedBytesAndCollect(0x40360ULL, {0x32, 2, 20, 3}, 32, &xrds, &xops, &ximms);
+    h->dut->fe_vreg_base_pa_i = 0x80010000ULL;
+    Check(xrds.size() == 2u && xrds[0] == 24u && xrds[1] == 10u && xops[1] == 4u &&
+              ximms[0] == 0xFEFFFFFFFFFFF8A0ULL,
+          "P3 Sliding VReg-Window upper-half vreg_base_pa[63]==1 emitted 64b Tile-L0 fill + XOR (#665)");
   }
 
   // --- P2: `PRED_SHIFT` (`ustate_mode=1` IT `Zicond` + `USTATE_TAG_EN=1` UOC isolation) ---
@@ -1206,7 +1230,9 @@ uint32_t GoldenCrc32c64(uint64_t v) {
 
 LiveRunResult ExecuteLiveGuest(SparseRam* ram, uint32_t omni_cfg,
                                const std::array<uint64_t, 32>& init_x,
-                               bool preload_vec_dirty_hi) {
+                               bool preload_vec_dirty_hi,
+                               uint64_t vreg_base_va = 0ULL,
+                               bool stack_rat_en = false) {
   // Build Sv48 identity map for `kSLaunchPa` + U-mode map for `kGuestCodeVa` & `kGuestDataVa`
   constexpr uint64_t kPtr = 0x01ULL;
   constexpr uint64_t kHostLeaf = 0xCFULL;   // V|R|W|X|A|D (S-mode, U=0!)
@@ -1249,6 +1275,8 @@ LiveRunResult ExecuteLiveGuest(SparseRam* ram, uint32_t omni_cfg,
     for (int cl = 0; cl < 8; ++cl) { t.CboFlush(13); t.Addi(13, 13, 64); }
     t.Li32(13, static_cast<uint32_t>(kGuestDataPa));
     for (int cl = 0; cl < 12; ++cl) { t.CboFlush(13); t.Addi(13, 13, 64); }
+    t.Li32(13, static_cast<uint32_t>(kGuestDataPa + 0xC00ULL));
+    for (int cl = 0; cl < 4; ++cl) { t.CboFlush(13); t.Addi(13, 13, 64); }
     t.Fence();
     t.Addi(10, 0, 1);
     t.Li32(11, static_cast<uint32_t>(kTohostPa));
@@ -1267,7 +1295,7 @@ LiveRunResult ExecuteLiveGuest(SparseRam* ram, uint32_t omni_cfg,
       s.Li64(10, kGuestDataPa + 0x200ULL, 11);
       s.Emit((1u << 25) | (10u << 15) | (6u << 12) | (8u << 7) | 0x07u);  // vle32.v v8, (x10)
     }
-    const uint8_t guest_vl = (omni_cfg != 0u && !preload_vec_dirty_hi) ? 8u : 4u;
+    const uint8_t guest_vl = (((omni_cfg & 256u) != 0u) && !preload_vec_dirty_hi) ? 8u : 4u;
     s.Vsetivli(0, guest_vl, 0x011);  // e32, m2: vl=4 (128b active + 128b tail) or vl=8 (full 256b!)
     s.Li64(10, kGuestDataVa, 11);
     s.Csrrw(0, 0x5C2, 10);  // CSR_SLINMEM_BASE = 0x5C2
@@ -1372,8 +1400,11 @@ LiveRunResult ExecuteLiveGuest(SparseRam* ram, uint32_t omni_cfg,
   PulseCfg(3, 0, 0, (static_cast<uint64_t>(kHash) << 32) | kHash);
   PulseCfg(3, 0, 1, (0x01FF0000ULL << 32) | 0x43484D34ULL);
   PulseCfg(3, 0, 2, (32ULL << 48) | (16ULL << 32) | (4ULL << 16) | 0ULL);
-  PulseCfg(3, 0, 3, 0x8ULL);
+  PulseCfg(3, 0, 3, stack_rat_en ? 0xEULL : 0x8ULL);
   PulseCfg(6, 0, 0, omni_cfg);
+  if (vreg_base_va != 0ULL) {
+    PulseCfg(6, 0, 1, vreg_base_va);  // subword=0 THEN subword=1 (`vreg_base_pa`)!
+  }
   PulseCfg(5, 0, 0, PackLutCtrl(0, 0xFF, 0x33, 0xFF, true));
   PulseCfg(1, 0, 0, PackPvmInsn(8, 0, 0, 0, 0, 0, 0, 0));
 
@@ -1442,6 +1473,72 @@ LiveRunResult ExecuteLiveGuest(SparseRam* ram, uint32_t omni_cfg,
   PulseCfg(4, 0xFF, 0, PackLutSw0(4, 12));
   PulseCfg(4, 0xFF, 1, 0);
   PulseCfg(4, 0xFF, 2, 0);
+
+  // tpl 13 (`0x70`): P3 Sliding-VReg ADDI (`TPL_ALU=6, push_en=1, use_imm=1, native_op=ALU_ADD(0)`)
+  PulseCfg(2, 13, 0, PackTplWord(6, 0, 0, true, false, true, false, false, false, false, false, 0));
+  PulseCfg(4, 0x70, 0, PackLutSw0(4, 13));
+  PulseCfg(4, 0x70, 1, PackLutDesc(PackBf16(8, 16, false, 0, 0), PackBf16(24, 8, false, 0, 1)));
+  PulseCfg(4, 0x70, 2, 0);
+
+  // tpl 14 (`0x71`): P3 Sliding-VReg Move/Spill/Fill (`TPL_ALU=6, push_en=1, use_imm=0, native_op=ALU_ADD(0)`)
+  PulseCfg(2, 14, 0, PackTplWord(6, 0, 0, true, false, false, false, false, false, false, false, 0));
+  PulseCfg(4, 0x71, 0, PackLutSw0(4, 14));
+  PulseCfg(4, 0x71, 1, PackLutDesc(PackBf16(8, 24, false, 0, 0)));
+  PulseCfg(4, 0x71, 2, 0);
+
+  // tpl 15 (`0x80`): 3-Byte 2-Uop `zext32` ADDIW (`TPL_REG_DIRECT=14, push_en=1, use_imm=1, ext_alu=1, flag0=1(zext32), flag1=1(4b nibble reg), ALU_ADDW=10`)
+  PulseCfg(2, 15, 0, PackTplWord(14, 0, 0, true, false, true, false, false, true, true, true, 10));
+  PulseCfg(4, 0x80, 0, PackLutSw0(3, 15));
+  PulseCfg(4, 0x80, 1, PackLutDesc(PackBf16(8, 8, false, 0, 0), PackBf16(16, 8, true, 0, 1)));
+  PulseCfg(4, 0x80, 2, 0);
+
+  if (!stack_rat_en) {
+    // tpl 22 (`0x42`): P5 `loop_bitmask` multi-beat store `STMIA` (`TPL_ALU=6, ext_alu=1, flag1=1(is_store), native_op=62, aux_ctrl=MSZ_8B(3), imm32=3`)
+    // `field0[13:8]=base_reg` (`bytes[21:16]`), `field1[15:0]=mask` (`bytes[31:24]`), `count=3` (`imm32`)
+    PulseCfg(2, 22, 0, PackTplWord(6, 0, 0, false, false, false, false, false, true, false, true, 62, 3, false, 0, false, 3));
+    PulseCfg(4, 0x42, 0, PackLutSw0(4, 22));
+    PulseCfg(4, 0x42, 1, PackLutDesc(PackBf16(8, 16, false, 0, 0), PackBf16(24, 8, false, 0, 1)));
+    PulseCfg(4, 0x42, 2, 0);
+  }
+
+  if (stack_rat_en) {
+    // Wasm Stack-RAT templates for #659 copy-fold + 0-uop superblock span regression:
+    // 0x20 (2B): local.get idx (`TPL_PUSH_LOCAL=1, push_en=1`)
+    PulseCfg(2, 16, 0, PackTplWord(1, 0, 0, true, false, false, false, false, false, false, false, 0));
+    PulseCfg(4, 0x20, 0, PackLutSw0(2, 16));
+    PulseCfg(4, 0x20, 1, PackLutDesc(PackBf16(8, 8, false, 0, 0)));
+    PulseCfg(4, 0x20, 2, 0);
+
+    // 0x21 (2B): local.set idx (`TPL_POP_LOCAL=2, pop_cnt=1`)
+    PulseCfg(2, 17, 0, PackTplWord(2, 0, 1, false, false, false, false, false, false, false, false, 0));
+    PulseCfg(4, 0x21, 0, PackLutSw0(2, 17));
+    PulseCfg(4, 0x21, 1, PackLutDesc(PackBf16(8, 8, false, 0, 0)));
+    PulseCfg(4, 0x21, 2, 0);
+
+    // 0x28 (3B): i32.load off16 (`TPL_LINMEM_LOAD=10, pop_cnt=1, push_en=1, flag0=1(zext), aux_ctrl=2(MSZ_4B)`)
+    PulseCfg(2, 18, 0, PackTplWord(10, 0, 1, true, false, false, false, false, false, true, false, 0, 2));
+    PulseCfg(4, 0x28, 0, PackLutSw0(3, 18));
+    PulseCfg(4, 0x28, 1, PackLutDesc(PackBf16(8, 16, false, 0, 0)));
+    PulseCfg(4, 0x28, 2, 0);
+
+    // 0x41 (2B): i32.const sext8 (`TPL_PUSH_IMM=4, push_en=1, use_imm=1`)
+    PulseCfg(2, 19, 0, PackTplWord(4, 0, 0, true, false, true, false, false, false, false, false, 0));
+    PulseCfg(4, 0x41, 0, PackLutSw0(2, 19));
+    PulseCfg(4, 0x41, 1, PackLutDesc(PackBf16(8, 8, true, 0, 0)));
+    PulseCfg(4, 0x41, 2, 0);
+
+    // 0x6A (1B): i32.add (`TPL_ALU=6, pop_cnt=2, push_en=1, ALU_ADD=0`)
+    PulseCfg(2, 20, 0, PackTplWord(6, 0, 2, true, false, false, false, false, false, false, false, 0));
+    PulseCfg(4, 0x6A, 0, PackLutSw0(1, 20));
+    PulseCfg(4, 0x6A, 1, 0);
+    PulseCfg(4, 0x6A, 2, 0);
+
+    // 0x0D (2B): br_if rel8 (`TPL_BRANCH=13, pop_cnt=1, use_imm=1, flag0=1, aux_ctrl=1(BR_NE)`)
+    PulseCfg(2, 21, 0, PackTplWord(13, 0, 1, false, false, true, false, false, false, true, false, 0, 1));
+    PulseCfg(4, 0x0D, 0, PackLutSw0(2, 21));
+    PulseCfg(4, 0x0D, 1, PackLutDesc(PackBf16(8, 8, true, 0, 1)));
+    PulseCfg(4, 0x0D, 2, 0);
+  }
 
   PulseXcmd(2, 0);  // VALIDATE
   PulseXcmd(3, 0);  // ACTIVATE
@@ -1696,6 +1793,169 @@ void RunLiveCoreOmniTests() {
     }
     Check(all8_ok, "P6 vec_vlen256_en=1 1:1 LMUL=1 256b vector load+add+store bit-exact across all 8 lanes");
     std::printf("  [PASS] P6 fold_csum (RFC 1071 + CRC32C) & vec_vlen256 (vta=0/1 + 256b) verified!\n");
+  }
+
+  // 4. Live End-to-End P3 Regression (#653): `CFG_OMNI_CTRL` `subword=0` THEN `subword=1` (`0x48C00`)!
+  {
+    const uint32_t omni_vreg = PackOmniCfg(false, false, false, false, 0, true, true, false);  // 0xC0 (`vreg_win=1, vreg_acc=1`)
+    const uint64_t vreg_base_va = kGuestDataVa + 0xC00ULL;  // `0x00048C00` (bits[7:6]==0 -> tests #653 clobber guard!)
+    SparseRam ram_vr;
+    ram_vr.Clear();
+    ram_vr.Write32(kGuestCodePa + 0x00, 0x07030270u);  // v2 (x10) <- v3 (x11) + 7 (`50 + 7 = 57`)
+    ram_vr.Write32(kGuestCodePa + 0x04, 0x0502FF70u);  // Temp_Acc (x24) <- v2 (x10) + 5 (`57 + 5 = 62`)
+    ram_vr.Write32(kGuestCodePa + 0x08, 0x00021471u);  // v20 <- v2 spill (`[0x48C00 + 0xA0] = 57`)
+    ram_vr.Write32(kGuestCodePa + 0x0C, 0x00140471u);  // v4 (x12) <- v20 fill (`57`)
+    ram_vr.Write32(kGuestCodePa + 0x10, 0x000000FFu);  // ECALL
+    std::array<uint64_t, 32> ix{};
+    ix[11] = 50ULL;  // v3 == x11 (`8 + 3`)
+    const LiveRunResult rvr = ExecuteLiveGuest(&ram_vr, omni_vreg, ix, false, vreg_base_va);
+    Check(rvr.halted && rvr.x[10] == 57ULL && rvr.x[24] == 62ULL && rvr.x[12] == 57ULL &&
+              ram_vr.Read64(kGuestDataPa + 0xCA0ULL) == 57ULL,
+          "P3 CFG_OMNI_CTRL subword=0 then subword=1 (0x48C00) preserved vreg_win/vreg_acc & Tile-L0 spill/fill");
+
+    // 4B. #666 Z3 `prove_guard_nonbypass` Live-Core Regression:
+    //     High-VReg (`v20`) `tag_guard_eq` & `fold_csum` under `vreg_win_en=1`:
+    //     (1) Passing `v20` (`0xABCD0003`) + `fold_csum(v20) -> v4(x12)` retires cleanly.
+    //     (2) Mismatching `v20` (`0xABCD0005`, even when `x24` is pre-seeded with matching `3`!)
+    //         MUST load `[vreg_base_va + (20<<3)]` into `x24` and trap `mcause=22, mtval=0x2A, mepc=0x40000`
+    //         with 0 younger store leak!
+    SparseRam ram_vr_gok;
+    ram_vr_gok.Clear();
+    const uint64_t vr20_good = 0x4500003C1C460003ULL;  // `(3 & 7) == 3` -> MATCH!
+    ram_vr_gok.Write64(kGuestDataPa + 0xCA0ULL, vr20_good);
+    ram_vr_gok.Write32(kGuestCodePa + 0x00, 0x00140030u);  // tag_guard_eq vs1=20 (v20)
+    ram_vr_gok.Write32(kGuestCodePa + 0x04, 0x00140450u);  // v4 (x12) <- fold_csum_rfc1071(vs1=20)
+    ram_vr_gok.Write32(kGuestCodePa + 0x08, 0x000000FFu);  // ECALL (`cause=8`)
+    ram_vr_gok.Write32(kGuestCodePa + 0x0C, 0x000000FFu);
+    ix[24] = 0ULL;
+    const LiveRunResult rvr_gok = ExecuteLiveGuest(&ram_vr_gok, omni_vreg, ix, false, vreg_base_va);
+    Check(rvr_gok.halted && rvr_gok.trap_cause == 8ULL &&
+              rvr_gok.x[12] == GoldenRfc1071Fold(vr20_good),
+          "P3+P4+P6 high-VReg v20 tag_guard_eq match + fold_csum Tile-L0 fill retired bit-exact (#666)");
+
+    SparseRam ram_vr_gbad;
+    ram_vr_gbad.Clear();
+    ram_vr_gbad.Write64(kGuestDataPa + 0x000ULL, 0ULL);              // younger store canary
+    ram_vr_gbad.Write64(kGuestDataPa + 0xCA0ULL, 0xABCD0005ULL);     // v20 = 5 (`(5 & 7) != 3` -> DEOPT!)
+    ram_vr_gbad.Write32(kGuestCodePa + 0x00, 0x00140030u);           // tag_guard_eq vs1=20 @ `0x40000`
+    ram_vr_gbad.Write32(kGuestCodePa + 0x04, 0x07000040u);           // younger store SD v7(x15) -> `[kGuestDataVa+0]`
+    ram_vr_gbad.Write32(kGuestCodePa + 0x08, 0x000000FFu);
+    ix[15] = 0xDEADBEEFCAFEBABEULL;
+    ix[24] = 0xABCD0003ULL;  // pre-seed `x24` (`Temp_Acc`) with matching `3` so skipping Tile-L0 fill would fail!
+    const LiveRunResult rvr_gbad = ExecuteLiveGuest(&ram_vr_gbad, omni_vreg, ix, false, vreg_base_va);
+    Check(rvr_gbad.halted && rvr_gbad.trap_cause == 22ULL && rvr_gbad.trap_tval == 0x2AULL &&
+              rvr_gbad.trap_epc == kGuestCodeVa &&
+              ram_vr_gbad.Read64(kGuestDataPa + 0x000ULL) == 0ULL,
+          "P3+P4 high-VReg v20 mismatch tag_guard_eq raised precise mcause=22 mtval=0x2A mepc=0x40000 w/ 0 store leak (#666)");
+    std::printf("  [PASS] P3 CFG_OMNI_CTRL subword=0->subword=1 (0x48C00) + #666 high-VReg v20 guard/csum verified!\n");
+  }
+
+  // 5. Live Warm `Chimera-DuC` Regression (#657): 3-Byte (`insn_len=3`) 2-Uop `zext32` Superblock Span!
+  {
+    SparseRam ram_z32;
+    ram_z32.Clear();
+    auto WriteBytes = [&](uint64_t pa, std::initializer_list<uint8_t> bytes) {
+      uint64_t off = 0;
+      for (uint8_t b : bytes) {
+        const uint64_t addr = pa + off;
+        const uint64_t sh = (addr & 7ULL) * 8ULL;
+        const uint64_t cur = ram_z32.Read64(addr & ~7ULL);
+        ram_z32.Write64(addr & ~7ULL, (cur & ~(0xFFULL << sh)) | (static_cast<uint64_t>(b) << sh));
+        ++off;
+      }
+    };
+    // +0x00 (3B, 2 uops): x10 = zext32((int32_t)x10 + 3)
+    // +0x03 (3B, 2 uops): x11 = zext32((int32_t)x11 + 5) -> closes 4-uop Superblock 0 on slot l=1 (`end_pc = +0x06`)!
+    // +0x06 (4B, 1 uop) : x12 = x12 - 1
+    // +0x0A (4B, 1 uop) : bne x12, x0, -10 (`0xF6` -> `+0x00`) -> Superblock 1 (`end_pc = +0x0E`)!
+    // +0x0E (4B, 1 uop) : ECALL (`cause=8`)
+    WriteBytes(kGuestCodePa + 0x00ULL, {0x80, 0x02, 0x03});
+    WriteBytes(kGuestCodePa + 0x03ULL, {0x80, 0x03, 0x05});
+    WriteBytes(kGuestCodePa + 0x06ULL, {0x10, 0x0C, 0x0C, 0xFF});
+    WriteBytes(kGuestCodePa + 0x0AULL, {0x20, 0xF6, 0x0C, 0x00});
+    WriteBytes(kGuestCodePa + 0x0EULL, {0xFF, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00});
+
+    std::array<uint64_t, 32> ix{};
+    ix[10] = 0xDEAD000080000000ULL;  // bit31=1 + dirty upper32 -> 32 * (+3) => 0x0000000080000060
+    ix[11] = 0xBEEF0000FFFFFFF0ULL;  // -16 + 32 * (+5) = +144 (0x90) w/ 32b carry wrap => 0x0000000000000090
+    ix[12] = 32ULL;
+
+    const LiveRunResult rz = ExecuteLiveGuest(&ram_z32, 0u, ix, false);
+    Check(rz.halted && rz.trap_cause == 8ULL && rz.uc_hits >= 40u &&
+              rz.x[10] == 0x0000000080000060ULL && rz.x[11] == 0x0000000000000090ULL && rz.x[12] == 0ULL,
+          "Live Core 3B 2-uop zext32 loop retired exact values across warm Chimera-DuC hits (#657)");
+    std::printf("  [PASS] Live 3B 2-uop zext32 warm Chimera-DuC (#657): uc_fills=%u uc_hits=%u x10=0x%llx x11=0x%llx\n",
+                rz.uc_fills, rz.uc_hits,
+                static_cast<unsigned long long>(rz.x[10]),
+                static_cast<unsigned long long>(rz.x[11]));
+  }
+
+  // 6. Live Warm `Chimera-DuC` Regression (#659): Exact Stack-RAT Copy-Fold `(+9: i32.load, +12: local.set 4)` Loop!
+  {
+    SparseRam ram_cf;
+    ram_cf.Clear();
+    ram_cf.Write32(kGuestDataPa + 0x000ULL, 11u);
+    ram_cf.Write32(kGuestDataPa + 0x400ULL, 29u);
+    auto WriteBytes = [&](uint64_t pa, std::initializer_list<uint8_t> bytes) {
+      uint64_t off = 0;
+      for (uint8_t b : bytes) {
+        const uint64_t addr = pa + off;
+        const uint64_t sh = (addr & 7ULL) * 8ULL;
+        const uint64_t cur = ram_cf.Read64(addr & ~7ULL);
+        ram_cf.Write64(addr & ~7ULL, (cur & ~(0xFFULL << sh)) | (static_cast<uint64_t>(b) << sh));
+        ++off;
+      }
+    };
+    // Exact byte-for-byte #659 reproducer at +0..+13 (`UOC[+0]` = 14B, 3 uops, `sp_exit=0`):
+    // +0  (2B): local.get 1        | +2  (3B): i32.load 0x0000 | +5  (2B): local.set 3
+    // +7  (2B): local.get 1        | +9  (3B): i32.load 0x0400 | +12 (2B): local.set 4 (`p_stk_fold_c[1]=1`!)
+    // Followed at +14 (`0x4000E`) by pure 0-uop start `(local.get 2, local.get 3)` + accumulate + loop:
+    // +14 (2B): local.get 2 (sum)  | +16 (2B): local.get 3     | +18 (1B): i32.add
+    // +19 (2B): local.get 4        | +21 (1B): i32.add         | +22 (2B): local.set 2 (`p_stk_fold_c[1]=1`!)
+    // +24 (2B): local.get 5 (cnt)  | +26 (2B): i32.const -1    | +28 (1B): i32.add
+    // +29 (2B): local.set 5        | +31 (2B): local.get 5     | +33 (2B): br_if -33 (`0xDF` -> `+0`)
+    // +35 (8B): ECALL (`cause=8`)
+    WriteBytes(kGuestCodePa + 0ULL, {
+        0x20, 0x01,  0x28, 0x00, 0x00,  0x21, 0x03,
+        0x20, 0x01,  0x28, 0x00, 0x04,  0x21, 0x04,
+        0x20, 0x02,  0x20, 0x03,  0x6A,  0x20, 0x04,  0x6A,  0x21, 0x02,
+        0x20, 0x05,  0x41, 0xFF,  0x6A,  0x21, 0x05,  0x20, 0x05,  0x0D, 0xDF,
+        0xFF, 0x00, 0x00, 0x00,  0xFF, 0x00, 0x00, 0x00
+    });
+
+    std::array<uint64_t, 32> ix{};
+    ix[9]  = 0ULL;   // L1 = offset 0
+    ix[10] = 0ULL;   // L2 = sum -> 16 * (11 + 29) = 640
+    ix[13] = 16ULL;  // L5 = 16 iterations
+
+    const LiveRunResult rcf = ExecuteLiveGuest(&ram_cf, 0u, ix, false, 0ULL, true);
+    Check(rcf.halted && rcf.trap_cause == 8ULL && rcf.uc_hits >= 30u &&
+              rcf.x[10] == 640ULL && rcf.x[11] == 11ULL && rcf.x[12] == 29ULL && rcf.x[13] == 0ULL,
+          "Live Core Stack-RAT copy-fold (+9: i32.load, +12: local.set 4) retired 16 warm DuC iters (#659)");
+    std::printf("  [PASS] Live Stack-RAT copy-fold warm Chimera-DuC (#659): uc_fills=%u uc_hits=%u sum=%llu\n",
+                rcf.uc_fills, rcf.uc_hits, static_cast<unsigned long long>(rcf.x[10]));
+  }
+
+  // 7. Live End-to-End P5 I04-I06 Store-Loop Regression (#667): Multi-Beat `loop_bitmask` `STMIA`!
+  {
+    SparseRam ram_stm;
+    ram_stm.Clear();
+    // `0x42`, `base_reg=11` (`bytes[21:16]=0x0B`), `mask=0x15` (`bytes[31:24]=0x15` -> `x8, x10, x12`), `count=3` (`imm32`)
+    ram_stm.Write32(kGuestCodePa + 0x00, 0x150B0042u);  // STMIA x11, {x8, x10, x12} -> `[+0], [+8], [+16]`
+    ram_stm.Write32(kGuestCodePa + 0x04, 0x000000FFu);  // ECALL (`cause=8`)
+    ram_stm.Write32(kGuestCodePa + 0x08, 0x000000FFu);
+    std::array<uint64_t, 32> ix{};
+    ix[8]  = 0x1111222233334444ULL;
+    ix[10] = 0x5555666677778888ULL;
+    ix[11] = kGuestDataVa + 0x240ULL;
+    ix[12] = 0x9999AAAABBBBCCCCULL;
+    const LiveRunResult rstm = ExecuteLiveGuest(&ram_stm, 0u, ix, false);
+    Check(rstm.halted && rstm.trap_cause == 8ULL &&
+              ram_stm.Read64(kGuestDataPa + 0x240ULL) == 0x1111222233334444ULL &&
+              ram_stm.Read64(kGuestDataPa + 0x248ULL) == 0x5555666677778888ULL &&
+              ram_stm.Read64(kGuestDataPa + 0x250ULL) == 0x9999AAAABBBBCCCCULL,
+          "P5 multi-beat loop_bitmask STMIA retired all 3 stores with I04-I06 macro_last=1 (#667)");
+    std::printf("  [PASS] Live P5 multi-beat loop_bitmask STMIA I04-I06 (#667) verified!\n");
   }
 }
 #endif
