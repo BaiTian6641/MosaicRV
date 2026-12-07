@@ -750,6 +750,7 @@ void RunFePrimitivesLockstepAndNano(UnitSramHarness* h, bool mutant_loop_only) {
     h->FeCfg(3, 0, 2, (32ULL << 48) | (16ULL << 32) | (16ULL << 16) | 0ULL);
     h->FeCfg(3, 0, 3, 0x8ULL);  // v2_emit=1, stack_rat=0
     h->FeCfg(6, 0, 0, omni_cfg);
+    h->FeCfg(6, 0, 1, 0x80048C00ULL);  // subword=1 (`vreg_base_pa` w/ bits[7:6]==0) MUST NOT clobber `omni_cfg`!
     h->FeCfg(5, 0, 0, PackLutCtrl(0, 0xFF, kMode, 0xFF, true));
 
     // Templates:
@@ -1206,7 +1207,8 @@ uint32_t GoldenCrc32c64(uint64_t v) {
 
 LiveRunResult ExecuteLiveGuest(SparseRam* ram, uint32_t omni_cfg,
                                const std::array<uint64_t, 32>& init_x,
-                               bool preload_vec_dirty_hi) {
+                               bool preload_vec_dirty_hi,
+                               uint64_t vreg_base_va = 0ULL) {
   // Build Sv48 identity map for `kSLaunchPa` + U-mode map for `kGuestCodeVa` & `kGuestDataVa`
   constexpr uint64_t kPtr = 0x01ULL;
   constexpr uint64_t kHostLeaf = 0xCFULL;   // V|R|W|X|A|D (S-mode, U=0!)
@@ -1249,6 +1251,8 @@ LiveRunResult ExecuteLiveGuest(SparseRam* ram, uint32_t omni_cfg,
     for (int cl = 0; cl < 8; ++cl) { t.CboFlush(13); t.Addi(13, 13, 64); }
     t.Li32(13, static_cast<uint32_t>(kGuestDataPa));
     for (int cl = 0; cl < 12; ++cl) { t.CboFlush(13); t.Addi(13, 13, 64); }
+    t.Li32(13, static_cast<uint32_t>(kGuestDataPa + 0xC00ULL));
+    for (int cl = 0; cl < 4; ++cl) { t.CboFlush(13); t.Addi(13, 13, 64); }
     t.Fence();
     t.Addi(10, 0, 1);
     t.Li32(11, static_cast<uint32_t>(kTohostPa));
@@ -1267,7 +1271,7 @@ LiveRunResult ExecuteLiveGuest(SparseRam* ram, uint32_t omni_cfg,
       s.Li64(10, kGuestDataPa + 0x200ULL, 11);
       s.Emit((1u << 25) | (10u << 15) | (6u << 12) | (8u << 7) | 0x07u);  // vle32.v v8, (x10)
     }
-    const uint8_t guest_vl = (omni_cfg != 0u && !preload_vec_dirty_hi) ? 8u : 4u;
+    const uint8_t guest_vl = (((omni_cfg & 256u) != 0u) && !preload_vec_dirty_hi) ? 8u : 4u;
     s.Vsetivli(0, guest_vl, 0x011);  // e32, m2: vl=4 (128b active + 128b tail) or vl=8 (full 256b!)
     s.Li64(10, kGuestDataVa, 11);
     s.Csrrw(0, 0x5C2, 10);  // CSR_SLINMEM_BASE = 0x5C2
@@ -1374,6 +1378,9 @@ LiveRunResult ExecuteLiveGuest(SparseRam* ram, uint32_t omni_cfg,
   PulseCfg(3, 0, 2, (32ULL << 48) | (16ULL << 32) | (4ULL << 16) | 0ULL);
   PulseCfg(3, 0, 3, 0x8ULL);
   PulseCfg(6, 0, 0, omni_cfg);
+  if (vreg_base_va != 0ULL) {
+    PulseCfg(6, 0, 1, vreg_base_va);  // subword=0 THEN subword=1 (`vreg_base_pa`)!
+  }
   PulseCfg(5, 0, 0, PackLutCtrl(0, 0xFF, 0x33, 0xFF, true));
   PulseCfg(1, 0, 0, PackPvmInsn(8, 0, 0, 0, 0, 0, 0, 0));
 
@@ -1442,6 +1449,18 @@ LiveRunResult ExecuteLiveGuest(SparseRam* ram, uint32_t omni_cfg,
   PulseCfg(4, 0xFF, 0, PackLutSw0(4, 12));
   PulseCfg(4, 0xFF, 1, 0);
   PulseCfg(4, 0xFF, 2, 0);
+
+  // tpl 13 (`0x70`): P3 Sliding-VReg ADDI (`TPL_ALU=6, push_en=1, use_imm=1, native_op=ALU_ADD(0)`)
+  PulseCfg(2, 13, 0, PackTplWord(6, 0, 0, true, false, true, false, false, false, false, false, 0));
+  PulseCfg(4, 0x70, 0, PackLutSw0(4, 13));
+  PulseCfg(4, 0x70, 1, PackLutDesc(PackBf16(8, 16, false, 0, 0), PackBf16(24, 8, false, 0, 1)));
+  PulseCfg(4, 0x70, 2, 0);
+
+  // tpl 14 (`0x71`): P3 Sliding-VReg Move/Spill/Fill (`TPL_ALU=6, push_en=1, use_imm=0, native_op=ALU_ADD(0)`)
+  PulseCfg(2, 14, 0, PackTplWord(6, 0, 0, true, false, false, false, false, false, false, false, 0));
+  PulseCfg(4, 0x71, 0, PackLutSw0(4, 14));
+  PulseCfg(4, 0x71, 1, PackLutDesc(PackBf16(8, 24, false, 0, 0)));
+  PulseCfg(4, 0x71, 2, 0);
 
   PulseXcmd(2, 0);  // VALIDATE
   PulseXcmd(3, 0);  // ACTIVATE
@@ -1696,6 +1715,26 @@ void RunLiveCoreOmniTests() {
     }
     Check(all8_ok, "P6 vec_vlen256_en=1 1:1 LMUL=1 256b vector load+add+store bit-exact across all 8 lanes");
     std::printf("  [PASS] P6 fold_csum (RFC 1071 + CRC32C) & vec_vlen256 (vta=0/1 + 256b) verified!\n");
+  }
+
+  // 4. Live End-to-End P3 Regression (#653): `CFG_OMNI_CTRL` `subword=0` THEN `subword=1` (`0x48C00`)!
+  {
+    const uint32_t omni_vreg = PackOmniCfg(false, false, false, false, 0, true, true, false);  // 0xC0 (`vreg_win=1, vreg_acc=1`)
+    const uint64_t vreg_base_va = kGuestDataVa + 0xC00ULL;  // `0x00048C00` (bits[7:6]==0 -> tests #653 clobber guard!)
+    SparseRam ram_vr;
+    ram_vr.Clear();
+    ram_vr.Write32(kGuestCodePa + 0x00, 0x07030270u);  // v2 (x10) <- v3 (x11) + 7 (`50 + 7 = 57`)
+    ram_vr.Write32(kGuestCodePa + 0x04, 0x0502FF70u);  // Temp_Acc (x24) <- v2 (x10) + 5 (`57 + 5 = 62`)
+    ram_vr.Write32(kGuestCodePa + 0x08, 0x00021471u);  // v20 <- v2 spill (`[0x48C00 + 0xA0] = 57`)
+    ram_vr.Write32(kGuestCodePa + 0x0C, 0x00140471u);  // v4 (x12) <- v20 fill (`57`)
+    ram_vr.Write32(kGuestCodePa + 0x10, 0x000000FFu);  // ECALL
+    std::array<uint64_t, 32> ix{};
+    ix[11] = 50ULL;  // v3 == x11 (`8 + 3`)
+    const LiveRunResult rvr = ExecuteLiveGuest(&ram_vr, omni_vreg, ix, false, vreg_base_va);
+    Check(rvr.halted && rvr.x[10] == 57ULL && rvr.x[24] == 62ULL && rvr.x[12] == 57ULL &&
+              ram_vr.Read64(kGuestDataPa + 0xCA0ULL) == 57ULL,
+          "P3 CFG_OMNI_CTRL subword=0 then subword=1 (0x48C00) preserved vreg_win/vreg_acc & Tile-L0 spill/fill");
+    std::printf("  [PASS] P3 CFG_OMNI_CTRL subword=0->subword=1 (0x48C00) preserved vreg_win/vreg_acc!\n");
   }
 }
 #endif

@@ -31410,6 +31410,7 @@ module mosaic_core #(
           .hw_caps_i                (OMNI_EN ? 32'h03FF_FFFF : 32'h000F_FFFF),
           .flush_i                  (cvm_redir_valid_c || rob_flush_pulse),
           .out_ready_i              (cvm_br_emit_ready_w && !cvm_uoc_wait_bytes_c && (!cvm_win_fault_w || cvm_fe_drain_busy_w)),
+          .omni_cfg_i               (cvm_active_omni_cfg_q),
           .vreg_base_pa_i           (cvm_vreg_base_pa_eff_c),
           .uoc_lk_hold_i            (cvm_uoc_lk_hold_c),
           .uoc_auto_rf_sp0_only_i   (1'b1),

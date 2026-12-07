@@ -462,7 +462,7 @@ module mosaic_chimera_v2_fe #(
     assign lut_cfg_we_c       = ext_cfg_sram_ok_c && (cfg_op_i == CFG_LUT_ENTRY);
     assign lut_ctrl_we_c      = ext_cfg_sram_ok_c && (cfg_op_i == CFG_LUT_CTRL);
     assign omni_cfg_we_c      = ext_cfg_mani_ok_c &&
-                                ((cfg_op_i == CFG_OMNI_CTRL) ||
+                                (((cfg_op_i == CFG_OMNI_CTRL) && (cfg_subword_i == 3'd0)) ||
                                  ((cfg_op_i == 3'd3) && (cfg_subword_i == 3'd4)));
     assign eff_omni_cfg_c     = OMNI_EN ? (omni_cfg_i | active_omni_cfg_q) : 32'd0;
     assign eff_omni_tpl_en_c  = OMNI_EN && (active_omni_valid_q || (omni_cfg_i != 32'd0) || !ctrl_stack_rat_en_w);
@@ -1622,7 +1622,9 @@ module mosaic_chimera_v2_fe #(
             prev_omni_epoch_q <= ctrl_decode_epoch_w;
             ext_cfg_reject_q  <= cfg_valid_i && cfg_op_i[2] &&
                                  (!ext_cfg_is_lut_c ||
-                                  ((cfg_op_i == CFG_OMNI_CTRL) ? !ext_cfg_mani_ok_c : !ext_cfg_sram_ok_c));
+                                  ((cfg_op_i == CFG_OMNI_CTRL)
+                                   ? (!ext_cfg_mani_ok_c || (cfg_subword_i > 3'd1))
+                                   : !ext_cfg_sram_ok_c));
 
             if (xcmd_valid_i && (xcmd_op_i == 3'd1) && (ctrl_pack_state_w != PACK_QUIESCING)) begin
                 staged_omni_cfg_q   <= 32'd0;
