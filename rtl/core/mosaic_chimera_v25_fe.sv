@@ -19,7 +19,11 @@
 
 `resetall
 `default_nettype none
+`ifndef VERILATOR
+`ifndef MOSAIC_ICG_SV_
 `include "mosaic_icg.sv"
+`endif
+`endif
 
 module mosaic_chimera_v25_fe #(
     parameter int unsigned EMIT_W              = 4,
@@ -214,6 +218,12 @@ module mosaic_chimera_v25_fe #(
     input  logic                            uoc_auto_rf_sp0_only_i      = 1'b0,
     input  logic [7:0]                      uoc_lk_ustate_i             = 8'd0,
     input  logic                            uoc_lk_ustate_ovr_i         = 1'b0,
+    input  logic                            uoc_lk_sp_ovr_i             = 1'b0,
+    input  logic                            ext_state_sync_we_i         = 1'b0,
+    input  logic [4:0]                      ext_sp_sync_wdata_i         = 5'd0,
+    input  logic [7:0]                      ext_ustate_sync_wdata_i     = 8'd0,
+    input  logic                            af_hold_open_i              = 1'b0,
+    input  logic                            uoc_s2_squash_i             = 1'b0,
     input  logic [7:0]                      uoc_rf_ustate_i             = 8'd0,
     input  logic [7:0]                      uoc_rf_ustate_exit_i        = 8'd0,
     /* verilator lint_on UNUSEDSIGNAL */
@@ -453,6 +463,9 @@ module mosaic_chimera_v25_fe #(
     logic       cold_clk_w;
     logic       ciso_hold_c;
     logic       ciso_has_valid_w;
+    logic       ciso_status_trap_w;
+    logic       uoc_s2_busy_q;
+    logic       cold_uoc_block_c;
     logic       pend_flush_q;
     logic       pend_rb_q;
     logic       pend_rb_arch_q;
@@ -478,8 +491,13 @@ module mosaic_chimera_v25_fe #(
     logic       guest_uc_ustate_we_c;
     logic       guest_uc_ustate_pend_q;
     logic [7:0] guest_uc_ustate_wdata_q;
-    logic       guest_uc_hit_fire_c;
+    logic       guest_uc_sp_we_c;
+    logic       guest_uc_sp_pend_q;
+    logic [4:0] guest_uc_sp_wdata_q;
+    logic       guest_uc_hit_fire_c /* verilator public_flat_rd */;
+    logic       guest_uc_sp_hit_fire_c;
     logic [7:0] eff_cur_parse_ustate_c;
+    logic [4:0] eff_cur_sp_c;
     logic [7:0] uoc_ustate_exit_w;
     logic [7:0] base_parse_ustate_w;
     logic [7:0] base_s1_ustate_ent_w;
@@ -498,21 +516,25 @@ module mosaic_chimera_v25_fe #(
     assign eff_base_ckpt_id_c     = ckpt_save_i      ? ckpt_save_id_i     : pend_ckpt_id_q;
 
     assign guest_uc_ustate_we_c = guest_uc_ustate_pend_q;
+    assign guest_uc_sp_we_c     = guest_uc_sp_pend_q;
     assign cold_cfg_or_xcmd_c   = cfg_valid_i || (|cold_cfg_tail_q) || xcmd_valid_i ||
                                   (pack_state_o == PACK_QUIESCING);
     assign cold_ctrl_evt_c  = cold_cfg_or_xcmd_c || eff_base_flush_c ||
                               eff_base_linmem_we_c || eff_base_fence_i_c || eff_base_coh_v_c ||
                               eff_base_ckpt_save_c || eff_base_arch_commit_c || eff_base_rb_v_c ||
-                              cstack_cmd_valid_i || guest_uc_ustate_we_c;
-    assign cold_pipe_busy_c = macro_inflight_o || (|fe_emit_valid_w) || fe_trap_valid_w ||
-                              base_pre_emit_busy_w;
-    assign cold_data_need_c = !WARM_ONLY_EN && !native_bypass_o && (!use_uc_c || cold_pipe_busy_c);
+                              cstack_cmd_valid_i || guest_uc_ustate_we_c || guest_uc_sp_we_c;
+    assign cold_pipe_busy_c = macro_inflight_o || base_pre_emit_busy_w ||
+                              (EFF_COLD_MCP2_EN ? (ciso_has_valid_w || ciso_status_trap_w)
+                                                : ((|fe_emit_valid_w) || fe_trap_valid_w));
+    assign cold_data_need_c = !WARM_ONLY_EN && !native_bypass_o && (!cold_uoc_block_c || cold_pipe_busy_c);
     assign cold_want_c      = cold_data_need_c || cold_ctrl_evt_c;
-    assign cold_tick_c      = EFF_COLD_MCP2_EN ? (cold_phase_q && cold_want_c && !cold_cfg_or_xcmd_c)
-                                               : cold_want_c;
+    assign cold_tick_c      = EFF_COLD_MCP2_EN
+                              ? (cold_phase_q && cold_want_c && !cold_cfg_or_xcmd_c &&
+                                 !(uoc_s2_busy_q && cold_pipe_busy_c))
+                              : cold_want_c;
     assign cold_step_c      = cold_tick_c || cold_cfg_or_xcmd_c;
-    assign cold_fetch_en_c  = !WARM_ONLY_EN && fetch_valid_i && !native_bypass_o && !use_uc_c &&
-                              !guest_uc_ustate_pend_q && cold_tick_c;
+    assign cold_fetch_en_c  = !WARM_ONLY_EN && fetch_valid_i && !native_bypass_o && !cold_uoc_block_c &&
+                              !guest_uc_ustate_pend_q && !guest_uc_sp_pend_q && cold_tick_c;
 
     always_ff @(posedge clk_i) begin : ff_cold_mcp2
         if (!rst_n_i) begin
@@ -532,7 +554,7 @@ module mosaic_chimera_v25_fe #(
         end else begin
             cold_cfg_tail_q <= {cold_cfg_tail_q[0], cfg_valid_i};
             if (EFF_COLD_MCP2_EN) begin
-                if (cold_cfg_or_xcmd_c || ciso_hold_c || !cold_want_c) begin
+                if (cold_cfg_or_xcmd_c || ciso_hold_c || (uoc_s2_busy_q && cold_pipe_busy_c) || !cold_want_c) begin
                     cold_phase_q <= 1'b0;
                 end else begin
                     cold_phase_q <= ~cold_phase_q;
@@ -738,14 +760,11 @@ module mosaic_chimera_v25_fe #(
     logic                      base_fetch_ready_w;
     logic [SP_W-1:0]           base_sp_depth_w;
     logic [31:0]               base_duc_miss_ctr_w;
-    logic [EFF_COLD_EMIT_W-1:0]     base_dec_valid_w;
-    logic                           base_emit_in_ready_w;
     /* verilator lint_off UNUSEDSIGNAL */
     logic [EFF_COLD_EMIT_W*64-1:0]  base_ext_pc_vec_w;
     logic [EFF_COLD_EMIT_W*64-1:0]  base_omni_ext_vec_w;
     logic [EFF_COLD_EMIT_W*64-1:0]  base_ext_end_pc_vec_w;
     logic [EFF_COLD_EMIT_W-1:0]     base_step_valid_vec_w;
-    logic [EFF_COLD_EMIT_W-1:0]     base_s0_no_cache_vec_w;
     logic [EFF_COLD_EMIT_W-1:0]     base_drain_busy_vec_w;
     logic [EFF_COLD_EMIT_W-1:0]     base_need_more_vec_w;
     logic [EFF_COLD_EMIT_W-1:0]     base_in_prog_vec_w;
@@ -757,7 +776,8 @@ module mosaic_chimera_v25_fe #(
     logic                     cold_no_cache_s1_q;
     logic                     iso_no_cache_w;
     logic [EMIT_W*4-1:0]      iso_emit_glen_w;
-    assign fetch_ready_o = base_fetch_ready_w && !guest_uc_ustate_pend_q && cold_tick_c;
+    assign fetch_ready_o = base_fetch_ready_w && !cold_uoc_block_c &&
+                           !guest_uc_ustate_pend_q && !guest_uc_sp_pend_q && cold_tick_c;
 
     /* verilator lint_off PINCONNECTEMPTY */
     mosaic_chimera_v2_fe #(
@@ -787,7 +807,8 @@ module mosaic_chimera_v25_fe #(
             .mode_key_i               (mode_key_i),
             .hw_caps_i                (hw_caps_i),
             .flush_i                  (eff_base_flush_c),
-            .out_ready_i              (out_ready_i && !use_uc_c && !uc_any_oob_w),
+            .out_ready_i              (EFF_COLD_MCP2_EN ? !ciso_has_valid_w
+                                                        : (out_ready_i && !use_uc_c && !uc_any_oob_w)),
             .canon_rat_en_i           (uoc_canon_rat_en_i),
             .addr_mem_fuse_en_i       (addr_mem_fuse_en_i),
             .cold_en_i                (cold_step_c),
@@ -795,6 +816,8 @@ module mosaic_chimera_v25_fe #(
             .vreg_base_pa_i           (vreg_base_pa_i),
             .ustate_ext_we_i          (guest_uc_ustate_we_c),
             .ustate_ext_wdata_i       (guest_uc_ustate_wdata_q),
+            .sp_ext_we_i              (guest_uc_sp_we_c),
+            .sp_ext_wdata_i           (guest_uc_sp_wdata_q[SP_W-1:0]),
             .native_valid_i           (native_valid_i[0 +: EFF_COLD_EMIT_W]),
             .native_ready_o           (),
             .native_pc_i              (native_pc_i[0 +: EFF_COLD_EMIT_W*64]),
@@ -955,14 +978,14 @@ module mosaic_chimera_v25_fe #(
             .pod_peer_in_f0_i         ('0),
             .pod_peer_in_f1_i         ('0),
             .sp_delta_o               (),
-            .pod_dec_valid_o          (base_dec_valid_w),
+            .pod_dec_valid_o          (),
             .pod_dec_tpl_id_o         (),
             .pod_dec_pc_o             (),
             .pod_dec_len_o            (),
             .pod_dec_f0_o             (),
             .pod_dec_f1_o             (base_ext_end_pc_vec_w),
             .pod_pre_emit_busy_o      (base_pre_emit_busy_w),
-            .pod_emit_in_ready_o      (base_emit_in_ready_w),
+            .pod_emit_in_ready_o      (),
             .pod_hi_emit_valid_o      (),
             .pod_hi_emit_class_o      (),
             .pod_hi_emit_domain_o     (),
@@ -978,7 +1001,7 @@ module mosaic_chimera_v25_fe #(
             .pod_hi_emit_is_amo_o     (),
             .pod_hi_emit_amo_aq_o     (),
             .pod_hi_emit_amo_rl_o     (),
-            .pod_hi_emit_ztso_o       (base_s0_no_cache_vec_w),
+            .pod_hi_emit_ztso_o       (),
             .pod_hi_emit_is_mmio_o    (base_drain_busy_vec_w),
             .pod_hi_emit_is_linmem_o  (base_step_valid_vec_w),
             .pod_hi_emit_bounds_ok_o  (),
@@ -1002,35 +1025,13 @@ module mosaic_chimera_v25_fe #(
 
     logic            base_stack_rat_canon_w;
     logic            iso_stack_rat_canon_w;
-    always_comb begin : comb_fe_canon_rat
-        base_stack_rat_canon_w = 1'b1;
-        /* verilator lint_off UNSIGNED */
-        for (int unsigned cs = 0; cs < STACK_DEPTH; cs = cs + 1) begin
-            if (!WARM_ONLY_EN && (SP_W'(cs) < base_sp_depth_w)) begin
-                if (f_emit_stack_rat_o[cs*6 +: 6] != (6'd32 + 6'(cs))) begin
-                    base_stack_rat_canon_w = 1'b0;
-                end
-            end
-        end
-        /* verilator lint_on UNSIGNED */
-    end
+    assign base_stack_rat_canon_w = WARM_ONLY_EN ? 1'b1 : base_omni_ext_vec_w[57];
+    assign cold_no_cache_s1_q     = WARM_ONLY_EN ? 1'b0 : base_omni_ext_vec_w[58];
     // Wave 22B + Wave 25 (#657): Post-expansion per-slot 1..15B guest length (`fe_emit_glen_w` from `i_emit`)
     // plus compact 16-entry warm UOC per-lane guest_len sideband table
     logic [15:0][EMIT_W*4-1:0] uoc_glen_tab_q;
     logic [EMIT_W*4-1:0]       af_uop_glen_q;
     logic [EMIT_W*4-1:0]       uc_uop_glen_c;
-
-    always_ff @(posedge clk_i) begin : ff_cold_glen_track
-        if (!rst_n_i) begin
-            cold_no_cache_s1_q <= 1'b0;
-        end else if (cold_tick_c) begin
-            if (native_bypass_o || flush_i || rollback_valid_i) begin
-                cold_no_cache_s1_q <= 1'b0;
-            end else if ((|base_dec_valid_w) && base_emit_in_ready_w) begin
-                cold_no_cache_s1_q <= base_s0_no_cache_vec_w[0];
-            end
-        end
-    end
 
     // Chimera v2.5 Post-Fold Native Superblock Cache + 4-Window Call-Frame Stack
     logic [EMIT_W-1:0]     uc_uop_valid_w;
@@ -1253,7 +1254,7 @@ module mosaic_chimera_v25_fe #(
                 ciso_ustate_ext_q <= 8'd0;
                 ciso_step_v_q     <= 1'b0;
                 ciso_end_pc_q     <= 64'd0;
-            end else if (flush_i || rollback_valid_i || use_uc_c || uc_any_oob_w) begin
+            end else if (eff_base_flush_c || eff_base_rb_v_c || use_uc_c || uc_any_oob_w) begin
                 ciso_valid_q     <= '0;
                 ciso_glen_q      <= '0;
                 ciso_no_cache_q  <= 1'b0;
@@ -1323,12 +1324,13 @@ module mosaic_chimera_v25_fe #(
             end
         end
 
-        assign ciso_has_valid_w  = |ciso_valid_q;
-        assign ciso_hold_c       = ciso_has_valid_w && !out_ready_i &&
-                                   !flush_i && !rollback_valid_i && !use_uc_c && !uc_any_oob_w;
+        assign ciso_has_valid_w   = |ciso_valid_q;
+        assign ciso_status_trap_w = ciso_trap_v_q;
+        assign ciso_hold_c        = ciso_has_valid_w && !out_ready_i &&
+                                    !flush_i && !rollback_valid_i;
 
         // Emit isolated cold bundle for strictly 1 cycle on !cold_tick_c (zero duplicate fire!)
-        assign iso_emit_valid_w  = (!cold_tick_c && !flush_i && !rollback_valid_i) ? ciso_valid_q : '0;
+        assign iso_emit_valid_w  = (!cold_tick_c && !eff_base_flush_c && !eff_base_rb_v_c) ? ciso_valid_q : '0;
         assign iso_emit_class_w  = ciso_class_q;
         assign iso_emit_domain_w = ciso_domain_q;
         assign iso_emit_rd_w     = ciso_rd_q;
@@ -1358,23 +1360,24 @@ module mosaic_chimera_v25_fe #(
         assign iso_emit_sa_w     = ciso_sa_q;
         assign iso_emit_glen_w   = ciso_glen_q;
         assign iso_no_cache_w    = ciso_no_cache_q;
-        assign iso_trap_valid_w  = !cold_tick_c && ciso_trap_v_q;
-        assign iso_oob_trap_w    = !cold_tick_c && ciso_oob_q;
+        assign iso_trap_valid_w  = !cold_tick_c && !eff_base_flush_c && !eff_base_rb_v_c && ciso_trap_v_q;
+        assign iso_oob_trap_w    = !cold_tick_c && !eff_base_flush_c && !eff_base_rb_v_c && ciso_oob_q;
         assign iso_trap_code_w   = ciso_trap_code_q;
         assign iso_trap_pc_w     = ciso_trap_pc_q;
         assign iso_trap_tval_w   = ciso_trap_tval_q;
-        assign iso_fcons_v_w     = !cold_tick_c && ciso_fcons_v_q;
+        assign iso_fcons_v_w     = !cold_tick_c && !eff_base_flush_c && !eff_base_rb_v_c && ciso_fcons_v_q;
         assign iso_fcons_b_w     = ciso_fcons_b_q;
         assign iso_fcons_ops_w   = ciso_fcons_ops_q;
         assign iso_sp_depth_w    = ciso_sp_depth_q;
         assign iso_stack_rat_canon_w = ciso_stack_rat_canon_q;
         assign iso_ustate_ent_w  = ciso_ustate_ent_q;
         assign iso_ustate_ext_w  = ciso_ustate_ext_q;
-        assign iso_step_valid_w  = (!cold_tick_c && !flush_i && !rollback_valid_i) && ciso_step_v_q;
+        assign iso_step_valid_w  = (!cold_tick_c && !eff_base_flush_c && !eff_base_rb_v_c) && ciso_step_v_q;
         assign iso_end_pc_w      = ciso_end_pc_q;
     end else begin : g_cold_mcp2_bypass
-        assign ciso_has_valid_w  = |fe_emit_valid_w;
-        assign ciso_hold_c       = 1'b0;
+        assign ciso_has_valid_w   = |fe_emit_valid_w;
+        assign ciso_status_trap_w = 1'b0;
+        assign ciso_hold_c        = 1'b0;
         assign iso_emit_valid_w  = fe_emit_valid_w;
         assign iso_emit_class_w  = fe_emit_class_w;
         assign iso_emit_domain_w = fe_emit_domain_w;
@@ -1420,7 +1423,9 @@ module mosaic_chimera_v25_fe #(
         assign iso_step_valid_w  = fe_step_valid_w;
         assign iso_end_pc_w      = fe_end_pc_w;
     end
-    assign sp_depth_o = (EFF_COLD_MCP2_EN && ciso_has_valid_w) ? iso_sp_depth_w : base_sp_depth_w;
+    assign sp_depth_o = guest_uc_sp_pend_q
+                      ? guest_uc_sp_wdata_q[SP_W-1:0]
+                      : ((EFF_COLD_MCP2_EN && ciso_has_valid_w) ? iso_sp_depth_w : base_sp_depth_w);
 
     /* verilator lint_off UNUSEDSIGNAL */
     logic dummy_iso_fcons_sink_c;
@@ -1428,6 +1433,16 @@ module mosaic_chimera_v25_fe #(
     /* verilator lint_on UNUSEDSIGNAL */
 
     logic af_cold_fire_c;
+    logic        af_next_seq_v_q;
+    logic [63:0] af_next_seq_pc_q;
+    logic        af_exec_ok_q;
+    logic        af_ckpt_valid_q;
+    logic [2:0]  af_ckpt_cnt_q;
+    logic [6:0]  af_ckpt_gbytes_q;
+    logic [3:0]  af_ckpt_gops_q;
+    logic [4:0]  af_ckpt_sp_exit_q;
+    logic [7:0]  af_ckpt_ustate_ext_q;
+    logic        af_ckpt_imm_ok_q;
     assign af_cold_fire_c = uoc_auto_rf_en_i && uoc_en_i && chimera_entered_o &&
                             !native_bypass_o && (pack_state_o == PACK_ACTIVE) &&
                             !flush_i && !rollback_valid_i && !use_uc_c && !uc_any_oob_w &&
@@ -1436,11 +1451,21 @@ module mosaic_chimera_v25_fe #(
 
     always_ff @(posedge clk_i) begin : ff_uoc_auto_fill
         if (!rst_n_i) begin
-            af_active_q       <= 1'b0;
-            af_commit_q       <= 1'b0;
-            af_open_macro_q   <= 1'b0;
-            af_skip_macro_q   <= 1'b0;
-            af_pc_q           <= 64'd0;
+            af_active_q          <= 1'b0;
+            af_commit_q          <= 1'b0;
+            af_open_macro_q      <= 1'b0;
+            af_skip_macro_q      <= 1'b0;
+            af_next_seq_v_q      <= 1'b0;
+            af_next_seq_pc_q     <= 64'd0;
+            af_exec_ok_q         <= 1'b0;
+            af_ckpt_valid_q      <= 1'b0;
+            af_ckpt_cnt_q        <= 3'd0;
+            af_ckpt_gbytes_q     <= 7'd0;
+            af_ckpt_gops_q       <= 4'd0;
+            af_ckpt_sp_exit_q    <= 5'd0;
+            af_ckpt_ustate_ext_q <= 8'd0;
+            af_ckpt_imm_ok_q     <= 1'b1;
+            af_pc_q              <= 64'd0;
             af_sp_entry_q     <= 5'd0;
             af_sp_exit_q      <= 5'd0;
             af_ustate_ent_q   <= 8'd0;
@@ -1487,6 +1512,9 @@ module mosaic_chimera_v25_fe #(
                 af_active_q     <= 1'b0;
                 af_open_macro_q <= 1'b0;
                 af_skip_macro_q <= 1'b0;
+                af_next_seq_v_q <= 1'b0;
+                af_exec_ok_q    <= 1'b0;
+                af_ckpt_valid_q <= 1'b0;
                 af_uop_cnt_q    <= 3'd0;
                 af_uop_valid_q  <= '0;
                 af_imm_ok_q     <= 1'b1;
@@ -1496,6 +1524,8 @@ module mosaic_chimera_v25_fe #(
                 af_active_q     <= 1'b0;
                 af_open_macro_q <= 1'b0;
                 af_skip_macro_q <= 1'b0;
+                af_next_seq_v_q <= 1'b0;
+                af_ckpt_valid_q <= 1'b0;
                 af_uop_cnt_q    <= 3'd0;
                 af_has_sys_q    <= 1'b0;
                 if (uoc_en_i && nat_af_valid_i && !uoc_rf_valid_i && (|nat_af_uop_valid_i)) begin : blk_nat_af
@@ -1548,13 +1578,28 @@ module mosaic_chimera_v25_fe #(
                             if (nat_af_uop_cls_i[nl*3 +: 3] == 3'd5) nat_sys_v = 1'b1;
                         end
                     end
-                    af_imm_ok_q <= nat_ok_v;
-                    af_commit_q <= nat_ok_v && !nat_sys_v;
+                    af_exec_ok_q <= fetch_exec_perm_ok_i;
+                    af_imm_ok_q  <= nat_ok_v;
+                    af_commit_q  <= nat_ok_v && !nat_sys_v && fetch_exec_perm_ok_i;
                 end
             end else if (!chimera_entered_o || native_bypass_o) begin
                 af_active_q     <= 1'b0;
                 af_open_macro_q <= 1'b0;
                 af_skip_macro_q <= 1'b0;
+                af_next_seq_v_q <= 1'b0;
+                af_exec_ok_q    <= 1'b0;
+                af_ckpt_valid_q <= 1'b0;
+                af_uop_cnt_q    <= 3'd0;
+                af_uop_valid_q  <= '0;
+                af_imm_ok_q     <= 1'b1;
+                af_has_sys_q    <= 1'b0;
+            end else if (use_uc_c && !uoc_s2_squash_i) begin
+                // Stage-2 warm hit: clear any Stage-1 pre-armed cold auto-fill state
+                af_active_q     <= 1'b0;
+                af_open_macro_q <= 1'b0;
+                af_next_seq_v_q <= 1'b0;
+                af_exec_ok_q    <= 1'b0;
+                af_ckpt_valid_q <= 1'b0;
                 af_uop_cnt_q    <= 3'd0;
                 af_uop_valid_q  <= '0;
                 af_imm_ok_q     <= 1'b1;
@@ -1563,6 +1608,9 @@ module mosaic_chimera_v25_fe #(
                 if (uoc_lk_valid_i && !uoc_hit_o && !af_active_q && !af_skip_macro_q) begin
                     af_active_q      <= 1'b1;
                     af_open_macro_q  <= 1'b0;
+                    af_next_seq_v_q  <= 1'b0;
+                    af_exec_ok_q     <= fetch_exec_perm_ok_i;
+                    af_ckpt_valid_q  <= 1'b0;
                     af_pc_q          <= uoc_lk_pc_i;
                     af_sp_entry_q    <= uoc_lk_sp_i;
                     af_sp_exit_q     <= uoc_lk_sp_i;
@@ -1575,7 +1623,8 @@ module mosaic_chimera_v25_fe #(
                     af_uop_cnt_q     <= 3'd0;
                     af_uop_valid_q   <= '0;
                     af_imm_ok_q      <= 1'b1;
-                    af_has_sys_q     <= 1'b0;
+                    af_has_sys_q     <= uoc_canon_rat_en_i && stack_rat_en_o &&
+                                        !(uoc_lk_sp_ovr_i ? uoc_lk_canon_rat_ok_i : base_stack_rat_canon_w);
                     af_linmem_base_q <= fe_linmem_base_w;
                 end
                 if (af_active_q && iso_fcons_v_w) begin
@@ -1583,6 +1632,7 @@ module mosaic_chimera_v25_fe #(
                 end
 
                 if (af_skip_macro_q) begin
+                    af_next_seq_v_q <= 1'b0;
                     if ((|iso_emit_valid_w) && out_ready_i) begin
                         for (int unsigned sl = 0; sl < EMIT_W; sl = sl + 1) begin
                             if (iso_emit_valid_w[sl]) begin
@@ -1595,6 +1645,9 @@ module mosaic_chimera_v25_fe #(
                     logic        has_br_v;
                     logic        has_sys_v;
                     logic        ovf_v;
+                    logic        cut4_v;
+                    logic        br_cut_v;
+                    logic [63:0] cut4_end_pc_v;
                     logic        open_macro_v;
                     logic        is_guard49_v;
                     logic [63:0] br_t_v;
@@ -1603,6 +1656,8 @@ module mosaic_chimera_v25_fe #(
                     logic [32:0] lo_diff_v;
                     logic        hi_eq0_v;
                     logic        hi_eq1_v;
+                    logic        use_seq_pc_v;
+                    logic [63:0] start_pc_v;
                     logic [63:0] eff_base_pc_v;
                     logic [63:0] last_pc_v;
                     logic [3:0]  last_glen_v;
@@ -1616,6 +1671,9 @@ module mosaic_chimera_v25_fe #(
                     has_br_v      = 1'b0;
                     has_sys_v     = af_active_q ? af_has_sys_q : 1'b0;
                     ovf_v         = 1'b0;
+                    cut4_v        = 1'b0;
+                    br_cut_v      = 1'b0;
+                    cut4_end_pc_v = 64'd0;
                     open_macro_v  = af_active_q ? af_open_macro_q : 1'b0;
                     is_guard49_v  = 1'b0;
                     br_t_v        = 64'd0;
@@ -1624,25 +1682,39 @@ module mosaic_chimera_v25_fe #(
                     lo_diff_v     = 33'd0;
                     hi_eq0_v      = 1'b0;
                     hi_eq1_v      = 1'b0;
-                    eff_base_pc_v = (af_active_q && (af_pc_q != 64'd0)) ? af_pc_q : iso_emit_pc_w[0 +: 64];
+                    use_seq_pc_v  = af_next_seq_v_q &&
+                                    (!(|iso_emit_valid_w) ||
+                                     ((iso_emit_pc_w[0 +: 64] >= af_next_seq_pc_q) &&
+                                      ((iso_emit_pc_w[0 +: 64] - af_next_seq_pc_q) <= 64'd16)));
+                    start_pc_v    = use_seq_pc_v ? af_next_seq_pc_q : iso_emit_pc_w[0 +: 64];
+                    eff_base_pc_v = (af_active_q && (af_pc_q != 64'd0)) ? af_pc_q : start_pc_v;
                     last_pc_v     = eff_base_pc_v;
                     last_glen_v   = 4'd4;
                     eff_sp_ent_v  = af_active_q ? af_sp_entry_q : {{(5-SP_W){1'b0}}, iso_sp_depth_w};
                     eff_sp_ext_v  = {{(5-SP_W){1'b0}}, base_sp_depth_w};
 
                     if (!af_active_q) begin
-                        af_pc_q          <= iso_emit_pc_w[0 +: 64];
+                        af_pc_q          <= start_pc_v;
                         af_sp_entry_q    <= {{(5-SP_W){1'b0}}, iso_sp_depth_w};
                         af_ustate_ent_q  <= iso_ustate_ent_w;
                         af_gops_q        <= iso_fcons_v_w ? {1'b0, iso_fcons_ops_w} : 4'd1;
+                        af_tail_kind_q   <= 3'd0;
+                        af_br_tgt_q      <= 64'd0;
                         af_uop_valid_q   <= '0;
+                        af_exec_ok_q     <= 1'b1;
+                        af_ckpt_valid_q  <= 1'b0;
                         af_linmem_base_q <= fe_linmem_base_w;
-                        if (iso_emit_valid_w[0] && !iso_emit_mf_w[0]) begin
+                        if ((iso_emit_valid_w[0] && !iso_emit_mf_w[0]) ||
+                            (uoc_canon_rat_en_i && stack_rat_en_o && !iso_stack_rat_canon_w)) begin
                             has_sys_v = 1'b1;
                         end
                     end else if (af_uop_cnt_q == 3'd0) begin
+                        af_exec_ok_q <= 1'b1;
                         if (af_gbytes_q == 7'd0) begin
                             af_ustate_ent_q <= iso_ustate_ent_w;
+                            if (uoc_canon_rat_en_i && stack_rat_en_o && !iso_stack_rat_canon_w) begin
+                                has_sys_v = 1'b1;
+                            end
                         end
                         if (iso_emit_valid_w[0] && !iso_emit_mf_w[0]) begin
                             has_sys_v = 1'b1;
@@ -1651,7 +1723,13 @@ module mosaic_chimera_v25_fe #(
 
                     for (int unsigned l = 0; l < EMIT_W; l = l + 1) begin
                         if (iso_emit_valid_w[l]) begin
-                            if (cnt_v < 3'(EMIT_W)) begin
+                            if (has_br_v) begin
+                                // Stop superblock strictly at the branch lane; never pack younger fallthrough lanes!
+                                br_cut_v = 1'b1;
+                                if (stack_rat_en_o) begin
+                                    has_sys_v = 1'b1;
+                                end
+                            end else if (cnt_v < 3'(EMIT_W)) begin
                                 raw_imm_v    = iso_emit_imm_w[l*64 +: 64];
                                 lo_diff_v    = {1'b0, raw_imm_v[31:0]} - {1'b0, fe_linmem_base_w[31:0]};
                                 hi_eq0_v     = (raw_imm_v[63:32] == fe_linmem_base_w[63:32]);
@@ -1712,6 +1790,10 @@ module mosaic_chimera_v25_fe #(
                                     br_t_v   = raw_imm_v;
                                 end
                                 cnt_v = cnt_v + 3'd1;
+                            end else if (!cut4_v && !ovf_v && !open_macro_v && iso_emit_mf_w[l] &&
+                                         !stack_rat_en_o && (iso_ustate_ent_w == iso_ustate_ext_w)) begin
+                                cut4_v        = 1'b1;
+                                cut4_end_pc_v = iso_emit_pc_w[l*64 +: 64];
                             end else begin
                                 ovf_v        = 1'b1;
                                 open_macro_v = !iso_emit_ml_w[l];
@@ -1720,14 +1802,16 @@ module mosaic_chimera_v25_fe #(
                     end
 
                     // Exact pipeline-aligned guest byte span (`end_pc - af_pc`), covering folded & 0-uop lanes (#659)!
-                    if ((EMIT_W >= 2) && (base_omni_ext_vec_w[29:28] == 2'd2) &&
+                    if (cut4_v) begin
+                        end_pc_v = cut4_end_pc_v;
+                    end else if ((EMIT_W >= 2) && (base_omni_ext_vec_w[29:28] == 2'd2) &&
                         iso_emit_valid_w[0] && iso_emit_valid_w[1] &&
                         (iso_emit_pc_w[0 +: 64] == iso_emit_pc_w[64 +: 64]) &&
                         (iso_emit_class_w[3 +: 3] == 3'd1)) begin
                         end_pc_v = iso_emit_pc_w[0 +: 64] +
                                    {60'd0, (iso_emit_glen_w[0 +: 4] != 4'd0) ? iso_emit_glen_w[0 +: 4] : 4'd4} +
                                    {60'd0, (iso_emit_glen_w[4 +: 4] != 4'd0) ? iso_emit_glen_w[4 +: 4] : 4'd4};
-                    end else if (iso_step_valid_w) begin
+                    end else if (iso_step_valid_w && !br_cut_v) begin
                         end_pc_v = iso_end_pc_w;
                     end else begin
                         end_pc_v = last_pc_v + {60'd0, last_glen_v};
@@ -1746,39 +1830,110 @@ module mosaic_chimera_v25_fe #(
                     if (uoc_auto_rf_sp0_only_i && stack_rat_en_o && (eff_sp_ent_v != 5'd0)) begin
                         has_sys_v = 1'b1;
                     end
-                    sp0_wait_v = uoc_auto_rf_sp0_only_i && stack_rat_en_o && (eff_sp_ext_v != 5'd0);
+                    sp0_wait_v = (uoc_auto_rf_sp0_only_i && stack_rat_en_o && (eff_sp_ext_v != 5'd0)) ||
+                                 (uoc_canon_rat_en_i && stack_rat_en_o &&
+                                  !(EFF_COLD_MCP2_EN ? base_stack_rat_canon_w
+                                                     : ((eff_sp_ext_v == 5'd0) || base_stack_rat_canon_w)));
 
-                    af_imm_ok_q     <= ok_all_v;
-                    af_has_sys_q    <= has_sys_v;
-                    af_uop_cnt_q    <= cnt_v;
-                    af_sp_exit_q    <= eff_sp_ext_v;
-                    af_ustate_ext_q <= iso_ustate_ext_w;
-                    af_open_macro_q <= open_macro_v;
+                    af_imm_ok_q      <= ok_all_v;
+                    af_has_sys_q     <= has_sys_v;
+                    af_uop_cnt_q     <= cnt_v;
+                    af_sp_exit_q     <= eff_sp_ext_v;
+                    af_ustate_ext_q  <= iso_ustate_ext_w;
+                    af_open_macro_q  <= open_macro_v;
+                    af_next_seq_v_q  <= stack_rat_en_o && !has_br_v && !has_sys_v && !ovf_v && !fetch_bundle_flush_i;
+                    af_next_seq_pc_q <= end_pc_v;
                     if (has_br_v) begin
                         af_tail_kind_q <= 3'd1;
                         af_br_tgt_q    <= br_t_v;
                     end
                     if (ovf_v || (open_macro_v && (cnt_v >= 3'(EMIT_W)))) begin
-                        // Multi-beat macro exceeded 4 native uops: never cache partial macro!
-                        af_commit_q     <= 1'b0;
+                        // Multi-beat macro or superblock exceeded 4 native uops: salvage last canonical prefix if valid!
+                        if (af_active_q && af_ckpt_valid_q) begin
+                            af_uop_valid_q  <= (EMIT_W'(1) << af_ckpt_cnt_q) - EMIT_W'(1);
+                            af_uop_cnt_q    <= af_ckpt_cnt_q;
+                            af_gbytes_q     <= af_ckpt_gbytes_q;
+                            af_gops_q       <= af_ckpt_gops_q;
+                            af_sp_exit_q    <= af_ckpt_sp_exit_q;
+                            af_ustate_ext_q <= af_ckpt_ustate_ext_q;
+                            af_imm_ok_q     <= af_ckpt_imm_ok_q;
+                            af_has_sys_q    <= 1'b0;
+                            af_tail_kind_q  <= 3'd0;
+                            af_br_tgt_q     <= 64'd0;
+                            af_next_seq_v_q <= 1'b0;
+                            af_commit_q     <= 1'b1;
+                        end else begin
+                            af_commit_q     <= 1'b0;
+                        end
                         af_active_q     <= 1'b0;
+                        af_ckpt_valid_q <= 1'b0;
                         af_open_macro_q <= 1'b0;
                         af_skip_macro_q <= open_macro_v;
                     end else if (open_macro_v) begin
                         // Wait for beat 1 of multi-beat <=4-uop AtomicMacro (e.g. COLD_EMIT_W=2 ZIC3/IT4)
                         af_active_q <= 1'b1;
                     end else if ((cnt_v >= 3'(EMIT_W)) || has_br_v || has_sys_v || fetch_bundle_flush_i) begin
-                        af_commit_q <= (cnt_v != 3'd0) && !has_sys_v && !sp0_wait_v;
-                        af_active_q <= 1'b0;
+                        if ((cnt_v != 3'd0) && !has_sys_v && !sp0_wait_v) begin
+                            af_commit_q <= 1'b1;
+                        end else if (af_active_q && af_ckpt_valid_q) begin
+                            af_uop_valid_q  <= (EMIT_W'(1) << af_ckpt_cnt_q) - EMIT_W'(1);
+                            af_uop_cnt_q    <= af_ckpt_cnt_q;
+                            af_gbytes_q     <= af_ckpt_gbytes_q;
+                            af_gops_q       <= af_ckpt_gops_q;
+                            af_sp_exit_q    <= af_ckpt_sp_exit_q;
+                            af_ustate_ext_q <= af_ckpt_ustate_ext_q;
+                            af_imm_ok_q     <= af_ckpt_imm_ok_q;
+                            af_has_sys_q    <= 1'b0;
+                            af_tail_kind_q  <= 3'd0;
+                            af_br_tgt_q     <= 64'd0;
+                            af_next_seq_v_q <= 1'b0;
+                            af_commit_q     <= 1'b1;
+                        end else begin
+                            af_commit_q <= 1'b0;
+                        end
+                        af_active_q     <= 1'b0;
+                        af_ckpt_valid_q <= 1'b0;
                     end else begin
                         af_active_q <= 1'b1;
+                        if ((cnt_v != 3'd0) && !sp0_wait_v) begin
+                            af_ckpt_valid_q      <= 1'b1;
+                            af_ckpt_cnt_q        <= cnt_v;
+                            af_ckpt_gbytes_q     <= span64_v[6:0];
+                            af_ckpt_gops_q       <= !af_active_q
+                                                  ? ((cnt_v > 3'd1) ? {1'b0, cnt_v}
+                                                                    : (iso_fcons_v_w ? {1'b0, iso_fcons_ops_w} : 4'd1))
+                                                  : (af_gops_q + (iso_fcons_v_w ? {1'b0, iso_fcons_ops_w} : 4'd0));
+                            af_ckpt_sp_exit_q    <= eff_sp_ext_v;
+                            af_ckpt_ustate_ext_q <= iso_ustate_ext_w;
+                            af_ckpt_imm_ok_q     <= ok_all_v;
+                        end
                     end
                 end else if (af_active_q && (af_uop_cnt_q != 3'd0) && !af_open_macro_q &&
-                             !(uoc_auto_rf_sp0_only_i && stack_rat_en_o && (af_sp_exit_q != 5'd0)) &&
+                             !af_hold_open_i && !fetch_valid_i && !cold_pipe_busy_c &&
                              (!EFF_COLD_MCP2_EN || !cold_tick_c)) begin
-                    // Short 1..3-uop cold bundle finished streaming: auto-commit on idle cycle (skip if UOP_SYSTEM)
-                    af_commit_q <= !af_has_sys_q;
-                    af_active_q <= 1'b0;
+                    // Short 1..3-uop cold bundle finished streaming: auto-commit on idle cycle (or salvage canonical prefix)
+                    if (!(uoc_auto_rf_sp0_only_i && stack_rat_en_o && ({{(5-SP_W){1'b0}}, base_sp_depth_w} != 5'd0)) &&
+                        !(uoc_canon_rat_en_i && stack_rat_en_o && !base_stack_rat_canon_w)) begin
+                        af_sp_exit_q    <= {{(5-SP_W){1'b0}}, base_sp_depth_w};
+                        af_commit_q     <= !af_has_sys_q;
+                        af_active_q     <= 1'b0;
+                        af_ckpt_valid_q <= 1'b0;
+                    end else if (af_ckpt_valid_q) begin
+                        af_uop_valid_q  <= (EMIT_W'(1) << af_ckpt_cnt_q) - EMIT_W'(1);
+                        af_uop_cnt_q    <= af_ckpt_cnt_q;
+                        af_gbytes_q     <= af_ckpt_gbytes_q;
+                        af_gops_q       <= af_ckpt_gops_q;
+                        af_sp_exit_q    <= af_ckpt_sp_exit_q;
+                        af_ustate_ext_q <= af_ckpt_ustate_ext_q;
+                        af_imm_ok_q     <= af_ckpt_imm_ok_q;
+                        af_has_sys_q    <= 1'b0;
+                        af_tail_kind_q  <= 3'd0;
+                        af_br_tgt_q     <= 64'd0;
+                        af_next_seq_v_q <= 1'b0;
+                        af_commit_q     <= 1'b1;
+                        af_active_q     <= 1'b0;
+                        af_ckpt_valid_q <= 1'b0;
+                    end
                 end
             end
         end
@@ -1789,6 +1944,7 @@ module mosaic_chimera_v25_fe #(
     logic                 uoc_active_en_c;
     logic                 uoc_inv_all_c;
     logic [7:0]           eff_uoc_lk_ustate_c;
+    logic [63:0]          uc_trace_br0_alt_pc_w;
     logic [EMIT_W*64-1:0] af_rf_imm64_c;
 
     assign use_af_rf_c            = !uoc_rf_valid_i && af_commit_q;
@@ -1796,6 +1952,7 @@ module mosaic_chimera_v25_fe #(
     assign use_af_data_c          = !uoc_rf_valid_i && uoc_auto_rf_en_i;
     assign uoc_auto_rf_fired_o    = use_af_rf_c;
     assign eff_cur_parse_ustate_c = guest_uc_ustate_pend_q ? guest_uc_ustate_wdata_q : base_parse_ustate_w;
+    assign eff_cur_sp_c           = guest_uc_sp_pend_q ? guest_uc_sp_wdata_q : {{(5-SP_W){1'b0}}, base_sp_depth_w};
     assign eff_uoc_lk_ustate_c    = native_uoc_mode_c ? 8'd0
                                   : (uoc_lk_ustate_ovr_i ? uoc_lk_ustate_i
                                                          : ((SYNC_UOC_RD && guest_uc_hit_fire_c)
@@ -1806,16 +1963,50 @@ module mosaic_chimera_v25_fe #(
         if (!rst_n_i || flush_i || rollback_valid_i || uoc_inv_all_c) begin
             guest_uc_ustate_pend_q  <= 1'b0;
             guest_uc_ustate_wdata_q <= 8'd0;
-        end else if (guest_uc_hit_fire_c) begin
-            if (!WARM_ONLY_EN && (uoc_ustate_exit_w != eff_cur_parse_ustate_c)) begin
-                guest_uc_ustate_pend_q  <= 1'b1;
-                guest_uc_ustate_wdata_q <= uoc_ustate_exit_w;
-            end else if (!WARM_ONLY_EN && guest_uc_ustate_pend_q && (uoc_ustate_exit_w == base_parse_ustate_w)) begin
-                guest_uc_ustate_pend_q  <= 1'b0;
+            guest_uc_sp_pend_q      <= 1'b0;
+            guest_uc_sp_wdata_q     <= 5'd0;
+        end else begin
+            if (ext_state_sync_we_i) begin
+                if (!WARM_ONLY_EN && (ext_ustate_sync_wdata_i != base_parse_ustate_w)) begin
+                    guest_uc_ustate_pend_q  <= 1'b1;
+                    guest_uc_ustate_wdata_q <= ext_ustate_sync_wdata_i;
+                end else begin
+                    guest_uc_ustate_pend_q  <= 1'b0;
+                end
+                if (!WARM_ONLY_EN && stack_rat_en_o &&
+                    ((ext_sp_sync_wdata_i != {{(5-SP_W){1'b0}}, base_sp_depth_w}) ||
+                     ((ext_sp_sync_wdata_i != 5'd0) && !base_stack_rat_canon_w))) begin
+                    guest_uc_sp_pend_q  <= 1'b1;
+                    guest_uc_sp_wdata_q <= ext_sp_sync_wdata_i;
+                end else begin
+                    guest_uc_sp_pend_q  <= 1'b0;
+                end
+            end else begin
+                if (guest_uc_hit_fire_c && !uoc_lk_ustate_ovr_i) begin
+                    if (!WARM_ONLY_EN && (uoc_ustate_exit_w != eff_cur_parse_ustate_c)) begin
+                        guest_uc_ustate_pend_q  <= 1'b1;
+                        guest_uc_ustate_wdata_q <= uoc_ustate_exit_w;
+                    end else if (!WARM_ONLY_EN && guest_uc_ustate_pend_q && (uoc_ustate_exit_w == base_parse_ustate_w)) begin
+                        guest_uc_ustate_pend_q  <= 1'b0;
+                    end
+                end else if (guest_uc_ustate_pend_q && cold_step_c) begin
+                    guest_uc_ustate_pend_q <= 1'b0;
+                end
+
+                if (guest_uc_sp_hit_fire_c) begin
+                    if (!WARM_ONLY_EN &&
+                        ((uoc_sp_exit_o != eff_cur_sp_c) ||
+                         ((uoc_sp_exit_o != 5'd0) && !base_stack_rat_canon_w))) begin
+                        guest_uc_sp_pend_q  <= 1'b1;
+                        guest_uc_sp_wdata_q <= uoc_sp_exit_o;
+                    end else if (!WARM_ONLY_EN && guest_uc_sp_pend_q &&
+                                 (uoc_sp_exit_o == {{(5-SP_W){1'b0}}, base_sp_depth_w}) && base_stack_rat_canon_w) begin
+                        guest_uc_sp_pend_q  <= 1'b0;
+                    end
+                end else if (guest_uc_sp_pend_q && cold_step_c) begin
+                    guest_uc_sp_pend_q <= 1'b0;
+                end
             end
-        end else if (guest_uc_ustate_pend_q && cold_step_c) begin
-            // `guest_uc_ustate_pend_q` asserted `cold_ctrl_evt_c`, clocking `i_base_fe` on `cold_step_c`!
-            guest_uc_ustate_pend_q <= 1'b0;
         end
     end
 
@@ -1834,6 +2025,20 @@ module mosaic_chimera_v25_fe #(
     assign eff_uoc_lk_valid_c  = uoc_lk_valid_i ||
                                  (native_uoc_mode_c && native_valid_i[0] && !uoc_rf_valid_i && !use_af_rf_c);
     assign eff_uoc_lk_pc_c     = uoc_lk_valid_i ? uoc_lk_pc_i : native_pc_i[0 +: 64];
+
+    if (SYNC_UOC_RD && EFF_COLD_MCP2_EN) begin : g_cold_uoc_s2_iso
+        always_ff @(posedge clk_i) begin : ff_uoc_s2_busy
+            if (!rst_n_i || flush_i || rollback_valid_i || uoc_inv_all_c || coh_inv_valid_i) begin
+                uoc_s2_busy_q <= 1'b0;
+            end else if (!nat_s2_hold_c) begin
+                uoc_s2_busy_q <= uoc_active_en_c && eff_uoc_lk_valid_c;
+            end
+        end
+        assign cold_uoc_block_c = uoc_s2_busy_q || (uoc_active_en_c && eff_uoc_lk_valid_c);
+    end else begin : g_no_cold_uoc_s2_iso
+        assign uoc_s2_busy_q    = 1'b0;
+        assign cold_uoc_block_c = use_uc_c;
+    end
 
     mosaic_chimera_uop_cache #(
         .ENTRIES             (EFF_UOC_ENTRIES),
@@ -1868,9 +2073,14 @@ module mosaic_chimera_v25_fe #(
         .coh_inv_pc_i        (coh_inv_addr_i),
         .lk_valid_i          (eff_uoc_lk_valid_c),
         .lk_pc_i             (eff_uoc_lk_pc_c),
-        .lk_sp_i             (native_uoc_mode_c ? 5'd0 : uoc_lk_sp_i),
+        .lk_sp_i             (native_uoc_mode_c ? 5'd0
+                              : (uoc_lk_sp_ovr_i ? uoc_lk_sp_i
+                                                 : ((SYNC_UOC_RD && guest_uc_sp_hit_fire_c) ? uoc_sp_exit_o : uoc_lk_sp_i))),
         .lk_canon_rat_ok_i   (native_uoc_mode_c ? 1'b1
-                              : (uoc_canon_rat_en_i ? (uoc_lk_canon_rat_ok_i && iso_stack_rat_canon_w) : 1'b1)),
+                              : (uoc_canon_rat_en_i
+                                 ? (uoc_lk_sp_ovr_i ? uoc_lk_canon_rat_ok_i
+                                                    : (uoc_lk_canon_rat_ok_i && iso_stack_rat_canon_w))
+                                 : 1'b1)),
         .uoc_way_lock_mask_i (uoc_way_lock_mask_i[EFF_UOC_WAYS-1:0]),
         .lk_hold_i           (nat_s2_hold_c),
         .lk_ustate_i         (eff_uoc_lk_ustate_c),
@@ -1912,7 +2122,7 @@ module mosaic_chimera_v25_fe #(
         .lk_trace_has_br0_o  (uoc_trace_has_br0_o),
         .lk_trace_br0_slot_o (uoc_trace_br0_slot_o),
         .lk_trace_br0_pred_taken_o (uoc_trace_br0_pred_taken_o),
-        .lk_trace_br0_alt_pc_o (uoc_trace_br0_alt_pc_o),
+        .lk_trace_br0_alt_pc_o (uc_trace_br0_alt_pc_w),
         .lk_trace_br0_alt_sp_o (uoc_trace_br0_alt_sp_o),
         .lk_any_oob_o        (uc_any_oob_w),
         .lk_oob_off_o        (uc_oob_off_w),
@@ -1961,6 +2171,7 @@ module mosaic_chimera_v25_fe #(
         .rf_imm_prechecked_i (use_af_data_c),
         .rf_imm_pre_ok_i     (af_imm_ok_q && (native_uoc_mode_c || (fe_linmem_base_w == af_linmem_base_q))),
         .rf_imm_pre_packed_i (af_uop_imm32_q),
+        .rf_exec_perm_ok_i   (af_exec_ok_q),
         .rf_ustate_i         (use_af_data_c ? af_ustate_ent_q : uoc_rf_ustate_i),
         .rf_ustate_exit_i    (use_af_data_c ? af_ustate_ext_q : uoc_rf_ustate_exit_i),
         .call_push_i         (call_push_i),
@@ -2065,9 +2276,17 @@ module mosaic_chimera_v25_fe #(
         end
     end
 
-    assign guest_uc_hit_fire_c  = USTATE_TAG_EN && use_uc_c && !native_bypass_o &&
-                                  out_ready_i && !nat_s2_hold_c && !filt_sys_hit_c &&
-                                  !uoc_lk_ustate_ovr_i;
+    assign guest_uc_hit_fire_c    = USTATE_TAG_EN && use_uc_c && !uoc_s2_squash_i && !native_bypass_o &&
+                                    out_ready_i && !nat_s2_hold_c && !filt_sys_hit_c;
+    assign guest_uc_sp_hit_fire_c = !uoc_lk_sp_ovr_i && !uoc_auto_rf_sp0_only_i &&
+                                    stack_rat_en_o && use_uc_c && !uoc_s2_squash_i && !native_bypass_o &&
+                                    out_ready_i && !nat_s2_hold_c && !filt_sys_hit_c;
+    assign uoc_trace_br0_alt_pc_o = (uoc_lk_sp_ovr_i && !uoc_trace_has_br0_o)
+                                  ? {26'd0, base_stack_rat_canon_w, eff_cur_parse_ustate_c,
+                                     af_ustate_ext_q, af_sp_exit_q,
+                                     (af_tail_kind_q == 3'd1), (af_br_tgt_q <= af_pc_q),
+                                     (af_pc_q[5:0] ^ af_pc_q[11:6]), uoc_ustate_exit_w}
+                                  : uc_trace_br0_alt_pc_w;
 
     assign emit_valid_o         = filt_emit_valid_c;
     assign emit_class_o         = pre_emit_class_c;

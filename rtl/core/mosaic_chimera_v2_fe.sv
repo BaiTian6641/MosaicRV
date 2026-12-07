@@ -87,6 +87,8 @@ module mosaic_chimera_v2_fe #(
     input  logic [63:0]                     vreg_base_pa_i       = 64'd0,
     input  logic                            ustate_ext_we_i      = 1'b0,
     input  logic [7:0]                      ustate_ext_wdata_i   = 8'd0,
+    input  logic                            sp_ext_we_i          = 1'b0,
+    input  logic [SP_W-1:0]                 sp_ext_wdata_i       = '0,
     /* verilator lint_on UNUSEDSIGNAL */
 
     // Native RVA23 zero-overhead bypass pass-through (mode_key_i == 8'd0)
@@ -522,7 +524,9 @@ module mosaic_chimera_v2_fe #(
     logic        parse_abort_c;
     logic        parse_accept_w;
     logic        parse_reject_w;
+    /* verilator lint_off UNUSEDSIGNAL */
     logic        parse_busy_w;
+    /* verilator lint_on UNUSEDSIGNAL */
     logic [4:0]  parse_insn_len_w;
     logic        parse_chunk_ack_c;
     logic        parse_chunk_req_w;
@@ -1208,6 +1212,7 @@ module mosaic_chimera_v2_fe #(
     logic [EMIT_W-1:0]           fe_emit_valid_q;
     /* verilator lint_off UNUSEDSIGNAL */
     logic                        fe_emit_no_cache_q;
+    logic                        s1_no_cache_q;
     logic [7:0]                  s1_ustate_ent_q;
     logic [7:0]                  s1_ustate_ext_q;
     /* verilator lint_on UNUSEDSIGNAL */
@@ -1259,7 +1264,7 @@ module mosaic_chimera_v2_fe #(
                                   ctrl_cfg_clear_all_w || ctrl_freeze_w || cstack_trap_c ||
                                   eff_pod_quiesce_c;
     assign fe_emit_flush_c      = native_bypass_c || flush_i || rollback_valid_i ||
-                                  ctrl_cfg_clear_all_w || cstack_trap_c || fe_fault_valid_q ||
+                                  ctrl_cfg_clear_all_w || cstack_trap_c ||
                                   eff_pod_quiesce_c;
     assign fe_emit_pop_ready_c  = !POD_HOOKS_EN
                                   ? emit_in_ready_w
@@ -1340,7 +1345,7 @@ module mosaic_chimera_v2_fe #(
                                  fetch_discont_c);
 
     // Probe Chimera-DuC when idle, active, and bbuf is empty
-    assign cbc_lookup_valid_c = fe_active_c && !fe_clear_pipe_c &&
+    assign cbc_lookup_valid_c = fe_active_c && !fe_clear_pipe_c && !fe_fault_valid_q &&
                                 (fe_state_q == FE_IDLE) && (bbuf_cnt_q == 3'd0) &&
                                 !spill_valid_q && fetch_valid_i;
 
@@ -1351,11 +1356,11 @@ module mosaic_chimera_v2_fe #(
                                   (bbuf_ready_q || !fetch_valid_i))) &&
                                 fe_emit_can_accept_c;
 
-    assign perm_fault_now_c   = fe_active_c && !fe_clear_pipe_c &&
+    assign perm_fault_now_c   = fe_active_c && !fe_clear_pipe_c && !fe_fault_valid_q &&
                                 (fe_state_q == FE_IDLE) && !bbuf_need_drain_c &&
                                 !spill_valid_q && fetch_valid_i && !fetch_exec_perm_ok_i;
 
-    assign chunk_perm_fault_c = fe_active_c && !fe_clear_pipe_c &&
+    assign chunk_perm_fault_c = fe_active_c && !fe_clear_pipe_c && !fe_fault_valid_q &&
                                 (fe_state_q == FE_PARSE_WAIT) && ext_chunk_active_q &&
                                 !parse_chunk_req_w && (bbuf_cnt_q == 3'd0) &&
                                 fetch_valid_i && (fetch_pc_i == ext_next_pc_q) &&
@@ -1369,7 +1374,7 @@ module mosaic_chimera_v2_fe #(
                                 (fetch_pc_i == wait_pc_q) && (fetch_valid_bytes_i <= wait_bytes_q);
     assign warm_duc_hit_c     = cbc_lookup_valid_c && cbc_hit_w && duc_len_ready_c;
     assign warm_fire_c        = warm_duc_hit_c && fe_emit_can_accept_c;
-    assign parse_req_valid_c  = fe_active_c && !fe_clear_pipe_c &&
+    assign parse_req_valid_c  = fe_active_c && !fe_clear_pipe_c && !fe_fault_valid_q &&
                                 (fe_state_q == FE_IDLE) && !bbuf_need_drain_c &&
                                 !spill_valid_q && fetch_valid_i && fetch_exec_perm_ok_i &&
                                 !warm_duc_hit_c && !need_more_hold_c &&
@@ -1613,12 +1618,15 @@ module mosaic_chimera_v2_fe #(
             superblock_ctr_q    <= 32'd0;
             fe_emit_valid_q     <= {EMIT_W{1'b0}};
             fe_emit_no_cache_q  <= 1'b0;
+            s1_no_cache_q       <= 1'b0;
             s1_ustate_ent_q     <= 8'd0;
             s1_ustate_ext_q     <= 8'd0;
         end else if (cold_en_i) begin
-            fe_fault_valid_q  <= 1'b0;
-            fe_fault_code_q   <= FAULT_NONE;
-            fe_fault_pc_q     <= 64'd0;
+            if (fe_clear_pipe_c || !fe_active_c || !fe_emit_drain_busy_c) begin
+                fe_fault_valid_q <= 1'b0;
+                fe_fault_code_q  <= FAULT_NONE;
+                fe_fault_pc_q    <= 64'd0;
+            end
             prev_omni_epoch_q <= ctrl_decode_epoch_w;
             ext_cfg_reject_q  <= cfg_valid_i && cfg_op_i[2] &&
                                  (!ext_cfg_is_lut_c ||
@@ -1646,12 +1654,14 @@ module mosaic_chimera_v2_fe #(
                 active_omni_valid_q <= staged_omni_valid_q;
             end
 
-            // Registered II=1 Emitter Input Queue Valid Control + Stage-1 ustate tracker
+            // Registered II=1 Emitter Input Queue Valid Control + Stage-1 ustate/no_cache tracker
             if (fe_emit_flush_c) begin
                 fe_emit_valid_q    <= {EMIT_W{1'b0}};
                 fe_emit_no_cache_q <= 1'b0;
+                s1_no_cache_q      <= 1'b0;
             end else begin
                 if ((|fe_emit_valid_q) && fe_emit_pop_ready_c) begin
+                    s1_no_cache_q   <= fe_emit_no_cache_q;
                     s1_ustate_ent_q <= fe_emit_ustate_q[7:0];
                     s1_ustate_ext_q <= fe_emit_ustate_ext_q;
                 end
@@ -1729,9 +1739,13 @@ module mosaic_chimera_v2_fe #(
                             fe_fault_valid_q <= 1'b1;
                             fe_fault_code_q  <= FAULT_EXEC_PERM;
                             fe_fault_pc_q    <= bbuf_wait_defer_c ? bbuf_base_pc_q : fetch_pc_i;
-                            bbuf_cnt_q       <= 3'd0;
-                            bbuf_ready_q     <= 1'b0;
-                            bbuf_defer_pair_q <= 1'b0;
+                            if (bbuf_wait_defer_c) begin
+                                bbuf_cnt_q        <= 3'd0;
+                                bbuf_ready_q      <= 1'b0;
+                                bbuf_defer_pair_q <= 1'b0;
+                            end else if ((bbuf_cnt_q != 3'd0) && !bbuf_fire_c) begin
+                                bbuf_ready_q      <= 1'b1;
+                            end
                         end else if (parse_req_valid_c) begin
                             fe_state_q         <= FE_PARSE_WAIT;
                             pend_pc_q          <= fetch_pc_i;
@@ -1839,9 +1853,13 @@ module mosaic_chimera_v2_fe #(
                                 fe_fault_pc_q     <= (bbuf_wait_defer_c || parse_defer_slot_w)
                                                      ? (bbuf_wait_defer_c ? bbuf_base_pc_q : parse_defer_br_pc_w)
                                                      : pend_pc_q;
-                                bbuf_cnt_q        <= 3'd0;
-                                bbuf_ready_q      <= 1'b0;
-                                bbuf_defer_pair_q <= 1'b0;
+                                if (bbuf_wait_defer_c) begin
+                                    bbuf_cnt_q        <= 3'd0;
+                                    bbuf_ready_q      <= 1'b0;
+                                    bbuf_defer_pair_q <= 1'b0;
+                                end else if ((bbuf_cnt_q != 3'd0) && !bbuf_fire_c) begin
+                                    bbuf_ready_q      <= 1'b1;
+                                end
                             end
                         end else if (parse_chunk_ack_c) begin
                             pend_valid_bytes_q <= fetch_valid_bytes_i;
@@ -1883,7 +1901,7 @@ module mosaic_chimera_v2_fe #(
     // 6. Native RVA23 Micro-Op Emitter (`mosaic_chimera_emitter`) + Optional
     //    Wave 15B-2 Split/Merge Pod Fused Host/Peer & Narrow Spill Adapter
     // -------------------------------------------------------------------------
-    assign emit_flush_c = flush_i || cstack_trap_c || fe_fault_valid_q;
+    assign emit_flush_c = flush_i || cstack_trap_c;
 
     // Internal emitter bundle & output wires (width = EMIT_INT_W; equals EMIT_W
     // when POD_HOOKS_EN == 1'b0 for 100% zero-overhead standalone pass-through).
@@ -2062,6 +2080,8 @@ module mosaic_chimera_v2_fe #(
         .vec_vlen256_en_i   (omni_vec_vlen256_c),
         .in_defer_slot_i    (ei_in_defer_slot_c),
         .in_defer_br_pc_i   ({EMIT_INT_W{fe_emit_defer_br_pc_q}}),
+        .sp_ext_we_i        (sp_ext_we_i),
+        .sp_ext_wdata_i     (sp_ext_wdata_i),
         .emit_valid_o       (ei_emit_valid_w),
         .emit_class_o       (ei_emit_class_w),
         .emit_domain_o      (ei_emit_domain_w),
@@ -2248,7 +2268,7 @@ module mosaic_chimera_v2_fe #(
             assign pod_hi_emit_rs2_o         = {(EMIT_W*6){1'b0}};
             assign pod_hi_emit_rs3_o         = {(EMIT_W*6){1'b0}};
             assign pod_hi_emit_imm_o         = EXT_STREAM_STATUS_EN
-                                               ? {{((EMIT_W-1)*64){1'b0}}, 7'd0, parse_defer_slot_w,
+                                               ? {{((EMIT_W-1)*64){1'b0}}, 5'd0, s1_no_cache_q, emit_stack_rat_canon_w, parse_defer_slot_w,
                                                   eff_omni_cfg_c, s1_ustate_ext_q, s1_ustate_ent_q, parse_ustate_w}
                                                : {(EMIT_W*64){1'b0}};
             assign pod_hi_emit_pc_o          = EXT_STREAM_STATUS_EN
@@ -2503,7 +2523,7 @@ module mosaic_chimera_v2_fe #(
                 assign pod_hi_emit_rs2_o         = {(EMIT_W*6){1'b0}};
                 assign pod_hi_emit_rs3_o         = {(EMIT_W*6){1'b0}};
                 assign pod_hi_emit_imm_o         = EXT_STREAM_STATUS_EN
-                                               ? {{((EMIT_W-1)*64){1'b0}}, 7'd0, parse_defer_slot_w,
+                                               ? {{((EMIT_W-1)*64){1'b0}}, 5'd0, s1_no_cache_q, emit_stack_rat_canon_w, parse_defer_slot_w,
                                                   eff_omni_cfg_c, s1_ustate_ext_q, s1_ustate_ent_q, parse_ustate_w}
                                                : {(EMIT_W*64){1'b0}};
                 assign pod_hi_emit_pc_o          = {(EMIT_W*64){1'b0}};
@@ -2538,7 +2558,8 @@ module mosaic_chimera_v2_fe #(
                                  (emit_macro_inflight_w || emit_spill_busy_w ||
                                   (|fe_emit_valid_q) || (fe_state_q != FE_IDLE) ||
                                   ext_chunk_active_q || need_more_q ||
-                                  (bbuf_cnt_q != 3'd0) || spill_valid_q || parse_busy_w);
+                                  (bbuf_cnt_q != 3'd0) || spill_valid_q ||
+                                  parse_vm_run_unused_w || parse_chunk_active_w || fe_fault_valid_q);
 
     assign fe_need_more_bytes_c = fe_active_c && !fe_clear_pipe_c &&
                                   (need_more_q || parse_need_more_w);
@@ -2551,7 +2572,7 @@ module mosaic_chimera_v2_fe #(
     assign fe_emit_drain_busy_c = !native_bypass_c &&
                                   ((bbuf_cnt_q != 3'd0) || spill_valid_q ||
                                    (|fe_emit_valid_q) || emit_macro_inflight_w ||
-                                   emit_spill_busy_w || (|emit_valid_w));
+                                   emit_spill_busy_w);
 
     assign cfg_ready_o            = ctrl_cfg_ready_w;
     assign cfg_reject_o           = ctrl_cfg_reject_w || ext_cfg_reject_q;
@@ -2574,7 +2595,8 @@ module mosaic_chimera_v2_fe #(
                                        ? 3'd1 : 3'd0);
     assign fetch_duc_hit_o        = warm_fire_c;
 
-    assign emit_valid_o           = (native_bypass_c || eff_pod_quiesce_c) ? {EMIT_W{1'b0}} : emit_valid_w;
+    assign emit_valid_o           = (native_bypass_c || eff_pod_quiesce_c || flush_i || rollback_valid_i)
+                                    ? {EMIT_W{1'b0}} : emit_valid_w;
 
     assign cstack_br_valid_o      = cstack_br_valid_c;
     assign cstack_br_target_o     = cstack_br_target_c;
@@ -2599,7 +2621,8 @@ module mosaic_chimera_v2_fe #(
     assign macro_inflight_o       = fe_macro_inflight_c;
     assign macro_open_o           = !native_bypass_c && !eff_pod_quiesce_c && emit_macro_open_w;
 
-    assign oob_trap_o             = !native_bypass_c && !eff_pod_quiesce_c && emit_trap_valid_w &&
+    assign oob_trap_o             = !native_bypass_c && !eff_pod_quiesce_c &&
+                                    !flush_i && !rollback_valid_i && emit_trap_valid_w &&
                                     (emit_trap_code_w == FAULT_LINMEM_OOB);
 
     always_comb begin : comb_trap_arb
@@ -2608,7 +2631,7 @@ module mosaic_chimera_v2_fe #(
         trap_pc_o    = 64'd0;
         trap_tval_o  = 64'd0;
 
-        if (!native_bypass_c && !eff_pod_quiesce_c) begin
+        if (!native_bypass_c && !eff_pod_quiesce_c && !flush_i && !rollback_valid_i) begin
             if (emit_trap_valid_w) begin
                 trap_valid_o = 1'b1;
                 trap_code_o  = emit_trap_code_w;
@@ -2619,7 +2642,7 @@ module mosaic_chimera_v2_fe #(
                 trap_code_o  = cstack_trap_code_c;
                 trap_pc_o    = fetch_pc_i;
                 trap_tval_o  = {{(64-CSTACK_SP_W){1'b0}}, cstack_sp_q};
-            end else if (fe_fault_valid_q) begin
+            end else if (fe_fault_valid_q && !fe_emit_drain_busy_c) begin
                 trap_valid_o = 1'b1;
                 trap_code_o  = fe_fault_code_q;
                 trap_pc_o    = fe_fault_pc_q;
@@ -2642,7 +2665,8 @@ module mosaic_chimera_v2_fe #(
         end
     end
     assign pod_pre_emit_busy_o      = (fe_state_q != FE_IDLE) || (bbuf_cnt_q != 3'd0) ||
-                                      spill_valid_q || parse_busy_w;
+                                      spill_valid_q || parse_vm_run_unused_w ||
+                                      parse_chunk_active_w || fe_fault_valid_q;
     assign pod_emit_in_ready_o      = emit_in_ready_w && !emit_spill_busy_w && !eff_pod_quiesce_c;
 
     assign o_cstack_push_ctr_o      = cstack_push_ctr_q;

@@ -174,6 +174,7 @@ module mosaic_chimera_uop_cache #(
     input  logic                            rf_imm_prechecked_i      = 1'b0,
     input  logic                            rf_imm_pre_ok_i          = 1'b0,
     input  logic [EMIT_W*32-1:0]            rf_imm_pre_packed_i      = '0,
+    input  logic                            rf_exec_perm_ok_i        = 1'b0,
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic [7:0]                      rf_ustate_i              = 8'd0,
     input  logic [7:0]                      rf_ustate_exit_i         = 8'd0,
@@ -439,7 +440,8 @@ module mosaic_chimera_uop_cache #(
     //   - Never refill when ALL ways are locked (!rf_has_unlocked_way_c)
     //   - Never overwrite a valid locked tag (rf_locked_tag_hit_c)
     //   - Never flash-clear valid locked entries on a foreign-context refill
-    assign do_rf_we_c = en_i && exec_perm_ok_i && rf_valid_i && rf_imm_s32_ok_c &&
+    assign do_rf_we_c = en_i && (rf_imm_prechecked_i ? rf_exec_perm_ok_i : exec_perm_ok_i) &&
+                        rf_valid_i && rf_imm_s32_ok_c &&
                         !(SYNC_UOC_RD && lk_hold_i) &&
                         !inv_all_i && !coh_inv_valid_i &&
                         rf_has_unlocked_way_c && !rf_locked_tag_hit_c &&
@@ -755,7 +757,7 @@ module mosaic_chimera_uop_cache #(
     always_comb begin : comb_unpack_and_guard
         logic [UOP_W-1:0]         u_v;
         logic [31:0]              imm32_v;
-        logic [EMIT_W-1:0][31:0]  lane_imm32_v;
+        logic [EMIT_W*32-1:0]     lane_imm32_v;
         logic [32:0]              lo_sum33_v;
         logic [63:0]              imm64_v;
         logic                     is_lm_v;
@@ -813,8 +815,8 @@ module mosaic_chimera_uop_cache #(
                 3:       u_v = hit_lane3_w;
                 default: u_v = '0;
             endcase
-            imm32_v         = u_v[0 +: 32];
-            lane_imm32_v[k] = imm32_v;
+            imm32_v                = u_v[0 +: 32];
+            lane_imm32_v[k*32 +: 32] = imm32_v;
             is_lm_v         = u_v[38];
             msz_v           = u_v[43 +: 3];
             is_guard_v      = (u_v[72 +: 3] == 3'd0) && u_v[32] && u_v[39] && (u_v[46 +: 6] == 6'd59) &&
@@ -879,7 +881,7 @@ module mosaic_chimera_uop_cache #(
         lk_any_oob_o = |lk_uop_oob_o;
         for (int unsigned kp = EMIT_W; kp > 0; kp = kp - 1) begin
             if (lk_uop_oob_o[kp - 1]) begin
-                lk_oob_off_o = lane_imm32_v[kp - 1];
+                lk_oob_off_o = lane_imm32_v[(kp - 1)*32 +: 32];
             end
         end
     end
