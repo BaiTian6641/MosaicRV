@@ -696,6 +696,9 @@ module chimera_omni_primitives (
                 assert(!u_lk_v[k]);
                 assert(!u_lk_bok[k]);
                 assert(u_lk_any_oob);
+            end else if (u_lk_hit && u_lk_v[k] && u_lk_lm[k]) begin
+                // Verify #662 32b+carry-select EA optimization bit-exact vs 64-bit addition
+                assert(u_lk_imm[k*64 +: 64] == (u_linmem_base + {32'd0, uf_hit_imm32[k*32 +: 32]}));
             end
         end
 
@@ -808,7 +811,7 @@ module chimera_omni_primitives (
         .linmem_guard_en_i       (e_linmem_guard_en),
         .flush_i                 (e_flush),
         .out_ready_i             (e_out_ready),
-        .xor_zero_elim_en_i      (1'b0),
+        .xor_zero_elim_en_i      (1'b1),
         .cold_en_i               (1'b1),
         .cfg_clear_all_i         (e_cfg_clear_all),
         .cfg_tpl_we_i            (e_cfg_tpl_we),
@@ -923,12 +926,7 @@ module chimera_omni_primitives (
         endcase
     endfunction
 
-    // User-space Sv48 lower-half spill base (avoids emitter.sv:2701 `aux_imm_c[63]` bug #665 on upper-half addresses)
-    always_comb begin
-        assume(!e_vreg_base_pa[63] && (e_vreg_base_pa[62:12] != 51'h7FFFF_FFFF_FFFF));
-        assume(!e_linmem_base[63] && (e_linmem_base[62:12] != 51'h7FFFF_FFFF_FFFF));
-        assume(!e_lm_base_o[63] && (e_lm_base_o[62:12] != 51'h7FFFF_FFFF_FFFF));
-    end
+    // Full unrestricted 64-bit `vreg_base_pa` & `linmem_base` (including Sv48 upper-half `bit 63 == 1`, #665 closed!)
 
     // Step counter tracking consecutive active `USEQ_LOOP_BOUNDED` steps
     logic [5:0] f_loop_steps_q;
@@ -1369,18 +1367,25 @@ module chimera_omni_primitives (
                 end
             end
 
-            // Canonical `UOP_TAG_GUARD_EQ` (`push_en=0, ext_alu=1, flag0=0, op=59`) NEVER writes Temp_Acc (`x24`)!
-            // Note: scoped to hot-16 (`vs1 < 16`) or `Temp_Acc` (`vs1 == 8'hFF`) on `4bf56982`
-            // (disclosed RTL Bug #6: `emitter.sv:1062-1066,2153-2164` falls into CoW2 `else` on `vs1 in 16..254`).
+            // Canonical `UOP_TAG_GUARD_EQ` (`push_en=0, ext_alu=1, flag0=0, op=59`) across ALL `v0..255` (#666 closed!):
+            //   - Hot-16 (`vs1 < 16`) or `Temp_Acc` (`vs1 == 8'hFF`): single-uop `g_is_guard[0]`, `rd=0, rs2=0, sa=0`!
+            //   - Spilled high VReg (`vs1 in 16..254`): 2-uop atomic macro `[LD x24, TAG_GUARD_EQ x24]`!
             if (gf_s1_v[0] && gf_s1_ok[0] && !gf_s1_v[1] && !u_gemit.zic3_beat1_q &&
                 (gf_s1_tpl[3:0] == 4'd6) && !gf_s1_tpl[8] && gf_s1_tpl[10] &&
                 gf_s1_tpl[13] && !gf_s1_tpl[14] && (gf_s1_tpl[21:16] == 6'd59) &&
-                !gf_s1_tpl[27] && !gf_s1_tpl[26] &&
-                ((gf_s1_f0[15:12] == 4'd0) || (gf_s1_f0[15:8] == 8'hFF))) begin
-                assert(g_is_guard[0]);
-                assert(g_rd[5:0] == 6'd0);
-                assert(g_rs2[5:0] == 6'd0);
-                assert(!g_sa[0]);
+                !gf_s1_tpl[27] && !gf_s1_tpl[26]) begin
+                if ((gf_s1_f0[15:12] == 4'd0) || (gf_s1_f0[15:8] == 8'hFF)) begin
+                    assert(g_is_guard[0]);
+                    assert(g_rd[5:0] == 6'd0);
+                    assert(g_rs2[5:0] == 6'd0);
+                    assert(!g_sa[0]);
+                end else begin
+                    assert(g_ev == 2'b11);
+                    assert((g_cls[2:0] == 3'd3) && (g_rd[5:0] == 6'd24) && !g_ml[0] && !g_sa[0]);
+                    assert(g_imm[63:0] == (64'h0000_0000_0008_0000 + {53'd0, gf_s1_f0[15:8], 3'b000}));
+                    assert(g_is_guard[1] && (g_rs1[11:6] == 6'd24) && (g_rd[11:6] == 6'd0) &&
+                           (g_rs2[11:6] == 6'd0) && !g_mf[1] && !g_sa[1]);
+                end
             end
 
             // `UOP_SHAPE_IC_GUARD` 2-uop atomic macro: beat 0 is LD x25 (`SHAPE_IC_REG`, `mf=1, ml=0, sa=0`),
@@ -1417,7 +1422,10 @@ module chimera_omni_primitives (
             cover(rob_head_guard_fail_c && (rob_stval_c == 16'h0101) && (gb_inj_cnt == 2'd2) &&
                   (ctl1.mem_kind == mosaic_pkg::MEM_STORE));
             // Cover live UOP_SHAPE_IC_GUARD 2-uop macro with mismatch
-            cover(g_is_guard[1] && !g_is_guard[0] && (g_cls[2:0] == 3'd3) &&
+            cover(g_is_guard[1] && !g_is_guard[0] && (g_cls[2:0] == 3'd3) && (g_rd[5:0] == 6'd25) &&
+                  (g_alu_res[63:48] == 16'hDEAD));
+            // Cover live spilled high-VReg (`v16..254`) UOP_TAG_GUARD_EQ 2-uop fill+guard with mismatch (#666!)
+            cover(g_is_guard[1] && !g_is_guard[0] && (g_cls[2:0] == 3'd3) && (g_rd[5:0] == 6'd24) &&
                   (g_alu_res[63:48] == 16'hDEAD));
             // Cover clean guard pass (0 false deopt)
             cover(g_is_guard[0] && (g_alu_res == 64'd0));

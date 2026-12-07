@@ -748,10 +748,11 @@ void LoadPackIntoDut(Vw4_chimera_mpu_top* dut, const GenericPack& pack,
   PulseCfg(3, 0, 1, pack.sw1);
   PulseCfg(3, 0, 2, pack.sw2);
   PulseCfg(3, 0, 3, pack.sw3);
+  // Natural subword=0 -> subword=1 write order (#653 closed: subword=1 never clobbers omni_cfg_q!)
+  PulseCfg(6, 0, 0, (static_cast<uint64_t>(pkt_len) << 32) | static_cast<uint64_t>(omni_cfg));
   if (vreg_base_pa != 0ULL) {
     PulseCfg(6, 0, 1, vreg_base_pa);
   }
-  PulseCfg(6, 0, 0, (static_cast<uint64_t>(pkt_len) << 32) | static_cast<uint64_t>(omni_cfg));
   PulseCfg(5, 0, 0, pack.lut_ctrl);
   for (const auto& e : pack.luts) {
     PulseCfg(4, e.idx, 0, e.sw0);
@@ -2093,29 +2094,24 @@ int main(int argc, char** argv) {
     auto RunWasmLoop = [&](int n_iters, const std::string& vcd_path) {
       SparseRam ram;
       SeedDotArrays(&ram, kLinMemPa, kDotN, false);
-      // Locals (mapped by Stack-RAT to x8..x12):
-      //   L0(x8)=sum, L1(x9)=byte_off, L2(x10)=cnt, L3(x11)=tmp_a, L4(x12)=tmp_b
-      // Clean 4-superblock loop (SB1:+0 14B/4u, SB2:+14 14B/4u, SB3:+28 14B/4u, SB4:+42 4B/1u br_if)
-      // keeps every superblock <=4 uops, <=16B, sp: 0->0, with hardware imm-folding & 100% Chimera-DµC caching!
+      // Locals (mapped by Stack-RAT to x8..x10): L0(x8)=sum, L1(x9)=byte_off, L2(x10)=cnt
+      // Idiomatic compact 3-superblock Stack-RAT loop exercising direct `(producer, local.set)`
+      // copy-folding (#659 closed: 18 guest ops -> 9 native uops = 0.50 uops/op, 100% DuC cached!)
       std::vector<uint8_t> bc = {
-          // SB1 (+0..+13, 14B, 4 uops, sp: 0->0): L3 = A[off]; L4 = B[off] (66b LinMem Guard!)
-          0x20, 1, 0x28, 0x00, 0x00,                 // +0:  push A[off]
+          // SB1 (+0..+15, 16B, 4 uops, sp: 0->0): sum += A[off] * B[off] (copy-folded `add, local.set 0`!)
+          0x20, 1, 0x28, 0x00, 0x00,                 // +0:  push A[off] (66b LinMem Guard!)
           0x20, 1, 0x28, 0x00, 0x04,                 // +5:  push B[off]
-          0x21, 4, 0x21, 3,                          // +10: L4=B[off], L3=A[off]
-          // SB2 (+14..+27, 14B, 4 uops, sp: 0->0): L3 = L3 * L4; L1 += 4 (imm-folded!)
-          0x20, 3, 0x20, 4,                          // +14: push L3, L4
-          0x6C, 0x20, 1,                             // +18: prod = L3*L4; push off
-          0x41, 4, 0x6A,                             // +21: off + 4 (hardware imm-fold!)
-          0x21, 1, 0x21, 3,                          // +24: L1=off+4, L3=prod
-          // SB3 (+28..+41, 14B, 4 uops, sp: 0->0): L0 += L3; L2 -= 1 (imm-folded!)
-          0x20, 0, 0x20, 3,                          // +28: push sum, prod
-          0x6A, 0x20, 2,                             // +32: sum+prod; push cnt
-          0x41, 0xFF, 0x6A,                          // +35: cnt - 1 (hardware imm-fold!)
-          0x21, 2, 0x21, 0,                          // +38: L2=cnt-1, L0=sum+prod
-          // SB4 (+42..+45, 4B, 1 uop, sp: 0->0): br_if -44 (-> +0)
-          0x20, 2, 0x81, static_cast<uint8_t>(-44),  // +42: br_if -44 (-> +44-44 = +0)
-          0x01, 0x01, 0x01, 0x01,                    // +46..+49: NOP buffer
-          0xFF, 0x01, 0x01, 0x01,                    // +50: exit
+          0x6C, 0x20, 0,                             // +10: prod = A*B; push sum
+          0x6A, 0x21, 0,                             // +13: L0 = sum + prod (copy-folded!)
+          // SB2 (+16..+29, 14B, 4 uops, sp: 0->0): off += 4; cnt -= 1 (both copy-folded!)
+          0x20, 1, 0x41, 4,                          // +16: push off, 4
+          0x6A, 0x21, 1,                             // +20: L1 = off + 4 (copy-folded!)
+          0x20, 2, 0x41, 0xFF,                       // +23: push cnt, -1
+          0x6A, 0x21, 2,                             // +27: L2 = cnt - 1 (copy-folded!)
+          // SB3 (+30..+33, 4B, 1 uop, sp: 0->0): br_if -32 (-> +0)
+          0x20, 2, 0x81, static_cast<uint8_t>(-32),  // +30: br_if -32 (-> +32-32 = +0)
+          0x01, 0x01, 0x01, 0x01,                    // +34..+37: NOP buffer
+          0xFF, 0x01, 0x01, 0x01,                    // +38: exit
       };
       ram.WriteBytes(kGuestCodePa, bc);
       LiveCfg cfg{};
@@ -2144,9 +2140,9 @@ int main(int argc, char** argv) {
     Check(r1.halted && static_cast<uint32_t>(r1.x[8]) == kDotGolden1, "T06 Wasm N=1 golden match");
     Check(r128.halted && static_cast<uint32_t>(r128.x[8]) == kDotGolden128, "T06 Wasm N=128 golden match");
     auto rec = MakeBenchRec("T06", "WebAssembly 2.0", "wasm_core_v1",
-                            "canonical_hw_pack", 0u, kDotN, 24ULL, r1, r128,
+                            "canonical_hw_pack", 0u, kDotN, 18ULL, r1, r128,
                             (static_cast<uint32_t>(r128.x[8]) == kDotGolden128),
-                            "Stack-RAT + stack-folding + 66b LinMem Guard + DuC (" + kModeLabel + "; cstack_cmd_valid_i=0 in core, loop uses relative br_if)");
+                            "Stack-RAT + (producer,local.set) copy-folding + 66b LinMem Guard + DuC (" + kModeLabel + "; cstack_cmd_valid_i=0 in core, loop uses relative br_if)");
     benches.push_back(rec);
 #if defined(TB_MAINLINE_MODE)
     vcds.push_back({"wasm_hot", vcd_wasm, kVcdTopScope, r128.vcd_captured_cycles, 7.0,
@@ -2178,19 +2174,18 @@ int main(int argc, char** argv) {
       SparseRam ram;
       SeedDotArrays(&ram, kGuestDataPa, kDotN, false);
       // RAX(x16), RCX(x17)=cnt, RDX(x18), RBX(x19)=sum, RSI(x22)=ptrA, RDI(x23)=ptrB
-      // Uses canonical 64-bit 1-uop `imul rax, rdx` (`48 0F AF C2`) & `add rbx, rax` (`48 01 C3`)
-      // (32-bit `zext32` 2-uop 3-byte `0F AF C2` exposed RTL bug #655 in `v25_fe.sv` `cold_glen_s1_q`)
+      // Exercises real 3-byte 2-uop zext32 `imul eax, edx` (`0F AF C2`, #657 closed!) live under Ztso=1!
       std::vector<uint8_t> code = {
           0x8B, 0x06,                    // +0x00: mov eax, [rsi]
           0x8B, 0x17,                    // +0x02: mov edx, [rdi]
-          0x48, 0x0F, 0xAF, 0xC2,        // +0x04: imul rax, rdx
-          0x48, 0x01, 0xC3,              // +0x08: add rbx, rax
-          0x48, 0x83, 0xC6, 0x04,        // +0x0B: add rsi, 4
-          0x48, 0x83, 0xC7, 0x04,        // +0x0F: add rdi, 4
-          0x48, 0x83, 0xE9, 0x01,        // +0x13: sub rcx, 1
-          0x75, 0xE7,                    // +0x17: jne -25 (-> +0x00)
-          0xB8, 93, 0, 0, 0,             // +0x19: mov eax, 93
-          0x0F, 0x05,                    // +0x1E: syscall (exit!)
+          0x0F, 0xAF, 0xC2,              // +0x04: imul eax, edx (3B 2-uop zext32 macro!)
+          0x48, 0x01, 0xC3,              // +0x07: add rbx, rax
+          0x48, 0x83, 0xC6, 0x04,        // +0x0A: add rsi, 4
+          0x48, 0x83, 0xC7, 0x04,        // +0x0E: add rdi, 4
+          0x48, 0x83, 0xE9, 0x01,        // +0x12: sub rcx, 1
+          0x75, 0xE8,                    // +0x16: jne -24 (-> +0x18 - 24 = +0x00)
+          0xB8, 93, 0, 0, 0,             // +0x18: mov eax, 93
+          0x0F, 0x05,                    // +0x1D: syscall (exit!)
       };
       ram.WriteBytes(kGuestCodePa, code);
       LiveCfg cfg{};
@@ -2288,24 +2283,20 @@ int main(int argc, char** argv) {
       SparseRam ram;
       SeedDotArrays(&ram, kLinMemPa, kDotN, false);
       // Big-endian 16b offsets (`0x00,0x00` and `0x04,0x00` for A and B via hardware `be_extract=1`!)
-      // Clean 4-superblock loop keeps every superblock <=4 uops, <=16B, sp: 0->0 -> 100% Chimera-DµC cached!
+      // Idiomatic compact 3-superblock Stack-RAT loop with direct `(producer, local.set)` copy-folding (#659 closed!)
       std::vector<uint8_t> bc = {
-          // SB1 (+0..+13, 14B, 4 uops, sp: 0->0): L3 = A[off] (BE 0x0000); L4 = B[off] (BE 0x0400 -> be_extract=1!)
+          // SB1 (+0..+15, 16B, 4 uops, sp: 0->0): sum += A[off] * B[off] (BE 16b offset + copy-folded!)
           0x20, 1, 0x28, 0x00, 0x00,                 // +0:  push A[off]
           0x20, 1, 0x28, 0x04, 0x00,                 // +5:  push B[off] (BE 16b offset reversed in HW!)
-          0x21, 4, 0x21, 3,                          // +10: L4=B[off], L3=A[off]
-          // SB2 (+14..+27, 14B, 4 uops, sp: 0->0): L3 = L3 * L4; L1 += 4
-          0x20, 3, 0x20, 4,
-          0x6C, 0x20, 1,
-          0x41, 4, 0x6A,
-          0x21, 1, 0x21, 3,
-          // SB3 (+28..+41, 14B, 4 uops, sp: 0->0): L0 += L3; L2 -= 1
-          0x20, 0, 0x20, 3,
-          0x6A, 0x20, 2,
-          0x41, 0xFF, 0x6A,
-          0x21, 2, 0x21, 0,
-          // SB4 (+42..+45, 4B, 1 uop, sp: 0->0): ifne -44 (-> +0)
-          0x20, 2, 0x81, static_cast<uint8_t>(-44),
+          0x6C, 0x20, 0,                             // +10: prod = A*B; push sum
+          0x6A, 0x21, 0,                             // +13: L0 = sum + prod (copy-folded!)
+          // SB2 (+16..+29, 14B, 4 uops, sp: 0->0): off += 4; cnt -= 1 (both copy-folded!)
+          0x20, 1, 0x41, 4,                          // +16: push off, 4
+          0x6A, 0x21, 1,                             // +20: L1 = off + 4 (copy-folded!)
+          0x20, 2, 0x41, 0xFF,                       // +23: push cnt, -1
+          0x6A, 0x21, 2,                             // +27: L2 = cnt - 1 (copy-folded!)
+          // SB3 (+30..+33, 4B, 1 uop, sp: 0->0): ifne -32 (-> +0)
+          0x20, 2, 0x81, static_cast<uint8_t>(-32),
           0x01, 0x01, 0x01, 0x01,
           0xFF, 0x01, 0x01, 0x01,
       };
@@ -2330,9 +2321,9 @@ int main(int argc, char** argv) {
     Check(r1.halted && static_cast<uint32_t>(r1.x[8]) == kDotGolden1, "T08 JVM N=1 golden match");
     Check(r128.halted && static_cast<uint32_t>(r128.x[8]) == kDotGolden128, "T08 JVM N=128 golden match");
     auto rec = MakeBenchRec("T08", "JVM SE 21", "jvm_se21_v1",
-                            "operand_complete_live_pack", ocfg, kDotN, 24ULL, r1, r128,
+                            "operand_complete_live_pack", ocfg, kDotN, 18ULL, r1, r128,
                             (static_cast<uint32_t>(r128.x[8]) == kDotGolden128),
-                            "Hardware Stack-RAT + stack-folding + be_extract=1 + Chimera-DuC; canonical jvm_se21_v1 verified active");
+                            "Hardware Stack-RAT + (producer,local.set) copy-folding + be_extract=1 + Chimera-DuC; canonical jvm_se21_v1 verified active");
     benches.push_back(rec);
     vcds.push_back({"jvm_hot", vcd_jvm, kVcdTopScope, r128.vcd_captured_cycles, 7.0,
                     static_cast<double>(r128.vcd_captured_cycles) * 7.0, r128.vcd_written});
@@ -2408,35 +2399,34 @@ int main(int argc, char** argv) {
       // Seed SMI-tagged int arrays (`(val << 1) | 1`): EVERY iteration runs live hardware `tag_guard_eq`!
       SeedDotArrays(&ram, kLinMemPa, kDotN, /*smi_tag=*/true);
       // L0(x8)=sum, L1(x9)=off, L2(x10)=cnt, L3(x11)=tmp_a, L4(x12)=tmp_b
-      // Clean 5-superblock loop (every SB <=4 uops, <=14B, sp: 0->0 -> 100% Chimera-DµC cached!):
+      // Compact 5-superblock loop exercising direct `(producer, local.set)` copy-folding (#659 closed!)
+      // + 2x live hardware `UOP_TAG_GUARD_EQ` per iteration (zero workaround NOPs!):
       //   SB1 (+0..+13):  L3 = A_smi[off]; L4 = B_smi[off]
-      //   SB2 (+14..+24): UOP_TAG_GUARD_EQ L3; L1 += 4; UOP_TAG_GUARD_EQ L4
+      //   SB2 (+14..+24): UOP_TAG_GUARD_EQ L3; UOP_TAG_GUARD_EQ L4; L1 += 4 (copy-folded!)
       //   SB3 (+25..+36): L3 >>= 1; L4 >>= 1 (unbox SMI!)
-      //   SB4 (+37..+50): L3 = L3 * L4; L2 -= 1
-      //   SB5 (+51..+61): L0 += L3; if (L2 != 0) goto +0
+      //   SB4 (+37..+46): L0 += L3 * L4 (copy-folded!)
+      //   SB5 (+47..+57): L2 -= 1 (copy-folded!); if (L2 != 0) goto +0
       std::vector<uint8_t> bc = {
           // SB1 (+0..+13, 14B, 4 uops, sp: 0->0)
           0x20, 1, 0x28, 0x00, 0x00,                 // +0:  push A_smi[off]
           0x20, 1, 0x28, 0x00, 0x04,                 // +5:  push B_smi[off]
           0x21, 4, 0x21, 3,                          // +10: L4=B_smi, L3=A_smi
           // SB2 (+14..+24, 11B, 4 uops, sp: 0->0)
-          0x80, 3, 0x20, 1,                          // +14: UOP_TAG_GUARD_EQ L3; push off
-          0x41, 4, 0x6A,                             // +18: off + 4 (imm-fold!)
-          0x21, 1, 0x80, 4,                          // +21: L1=off+4; UOP_TAG_GUARD_EQ L4
+          0x80, 3, 0x80, 4,                          // +14: UOP_TAG_GUARD_EQ L3; UOP_TAG_GUARD_EQ L4
+          0x20, 1, 0x41, 4,                          // +18: push off, 4
+          0x6A, 0x21, 1,                             // +22: L1 = off + 4 (copy-folded!)
           // SB3 (+25..+36, 12B, 4 uops, sp: 0->0)
           0x20, 3, 0x76, 1,                          // +25: push L3 >> 1
           0x20, 4, 0x76, 1,                          // +29: push L4 >> 1
           0x21, 4, 0x21, 3,                          // +33: L4=unboxed_b, L3=unboxed_a
-          // SB4 (+37..+50, 14B, 4 uops, sp: 0->0)
+          // SB4 (+37..+46, 10B, 2 uops, sp: 0->0)
           0x20, 3, 0x20, 4,                          // +37: push a, b
-          0x6C, 0x20, 2,                             // +41: prod=a*b; push cnt
-          0x41, 0xFF, 0x6A,                          // +44: cnt - 1 (imm-fold!)
-          0x21, 2, 0x21, 3,                          // +47: L2=cnt-1, L3=prod
-          // SB5 (+51..+63, 13B, 3 uops, sp: 0->0, br_if at beat entry sp==0!)
-          0x20, 0, 0x20, 3,                          // +51: push sum, prod
-          0x6A, 0x01,                                // +55: sum+prod; NOP (avoid lane-1 fold)
-          0x21, 0, 0x01,                             // +57: L0=sum+prod (sp->0); NOP
-          0x20, 2, 0x81, static_cast<uint8_t>(-62),  // +60: push cnt; br_if -62 (-> +62-62 = +0, beat entry sp==0!)
+          0x6C, 0x20, 0,                             // +41: prod = a*b; push sum
+          0x6A, 0x21, 0,                             // +44: L0 = sum + prod (copy-folded!)
+          // SB5 (+47..+57, 11B, 3 uops, sp: 0->0, br_if at beat entry sp==0!)
+          0x20, 2, 0x41, 0xFF,                       // +47: push cnt, -1
+          0x6A, 0x21, 2,                             // +51: L2 = cnt - 1 (copy-folded!)
+          0x20, 2, 0x81, static_cast<uint8_t>(-56),  // +54: push cnt; br_if -56 (-> +56-56 = +0)
           0x01, 0x01, 0x01, 0x01,
           0xFF, 0x01, 0x01, 0x01,
       };
@@ -2466,9 +2456,9 @@ int main(int argc, char** argv) {
     Check(r128.halted && !r128.smode_deopt_taken && static_cast<uint32_t>(r128.x[8]) == kDotGolden128,
           "T10 CPython SMI N=128 golden match with 0 false deopts");
     auto rec = MakeBenchRec("T10", "CPython 3.14 PEP 659 (Quickened SMI)", "python_pep659_v1",
-                            "operand_complete_live_pack", 0u, kDotN, 32ULL, r1, r128,
+                            "operand_complete_live_pack", 0u, kDotN, 27ULL, r1, r128,
                             (static_cast<uint32_t>(r128.x[8]) == kDotGolden128),
-                            "CAVEAT: Measures quickened PEP 659 unboxed/SMI hot loop with live hardware UOP_TAG_GUARD_EQ (2 guards/iter) + Stack-RAT + DuC; excludes heap PyLongObject* malloc & Py_INCREF/Py_DECREF refcount overhead");
+                            "CAVEAT: Measures quickened PEP 659 unboxed/SMI hot loop with live hardware UOP_TAG_GUARD_EQ (2 guards/iter) + Stack-RAT (producer,local.set) copy-folding + DuC; excludes heap PyLongObject* malloc & Py_INCREF/Py_DECREF refcount overhead");
     benches.push_back(rec);
     vcds.push_back({"python_hot", vcd_py, kVcdTopScope, r128.vcd_captured_cycles, 7.0,
                     static_cast<double>(r128.vcd_captured_cycles) * 7.0, r128.vcd_written});
