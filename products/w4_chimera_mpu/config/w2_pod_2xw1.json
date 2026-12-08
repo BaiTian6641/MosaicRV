@@ -6,7 +6,8 @@
   "sku": "SKU_W2_POD_2XW1_MCU",
   "product_id_hex": "0x57325044",
   "version": "1.0",
-  "description": "MosaicRV MCU-Trimmed Lean W2 Pod (2xW1 <-> W2, explicitly distinct from full standard W2): Embedded MCU tier recursive pairwise morphic pod pairing two lean 1-wide W1 tiles with symmetric 1+1 Chimera v2 hardware WebAssembly and tightly-coupled 1RW Tile-L0. Strips non-MCU server bloat (no Sv39/Sv39x4 MMU, no Hypervisor H, no vector FP64, no server 128-bit amocas.q atomics) while supporting swappable Slice 0 <-> Slice 1 native RISC-V / Wasm concurrency in split mode, fused 2-wide OoO RV/Wasm burst execution (FS_FUSED_RUN), and D=2 DCLS lockstep.",
+  "description": "MosaicRV MCU-Trimmed Lean W2 Pod (2xW1 <-> 1xW2 <-> D=2 DCLS, explicitly distinct from full standard W2): Embedded MCU tier recursive pairwise morphic pod pairing two lean 1-wide W1 MCU slices with ultra-lean Chimera-Nano frontends (<=95 kGE 55nm target), 4K+4K <-> 8K coherent 1RW Tile-L0 (mosaic_tile_l0_pod_coh), Hamming(7,4) Tri-Mode D=2 DCLS safety controller (mosaic_trimode_dcls_ctrl), and ONE shared 1x128b VLEN=128 VPU (mosaic_pod_shared_vpu) saving ~50% VPU area vs 2x dedicated VPUs with formally proved non-interference.",
+  "rtl_top": "products/w4_chimera_mpu/rtl/w2_pod_top.sv",
   "isa": {
     "xlen": 64,
     "profile_class": "MCU-Trimmed Lean RV64IMCB + Zicsr + Optional Compact F/Zfh + Chimera v2 Wasm",
@@ -53,11 +54,12 @@
       "safety_lockstep": "D=2 DCLS cycle-delayed dual-core lockstep (mode_key=0 locked, pre-effect comparator)"
     },
     "fusion_rtl_modules": [
-      "mosaic_core_fusion",
-      "mosaic_fused_dualcore",
-      "mosaic_dualcore_coh_xbar",
+      "w1_chimera_mcu_top",
+      "mosaic_trimode_dcls_ctrl",
       "mosaic_tile_l0_pod_coh",
-      "mosaic_chimera_pod_fe"
+      "mosaic_chimera_nano_mcu_fe",
+      "mosaic_pod_shared_vpu",
+      "mosaic_vpu_pipe128"
     ]
   },
   "microarchitecture": {
@@ -78,16 +80,21 @@
     "fused_sq_entries": 16,
     "lsu_units_per_slice": 1,
     "fused_lsu_units": 2,
-    "vec_enable_default": false,
-    "vec_optional_lean_dsp": true,
+    "vec_enable_default": true,
+    "vec_shared_pod_vpu": true,
+    "vec_shared_vpu_module": "mosaic_pod_shared_vpu",
+    "vec_shared_vpu_area_savings_target_pct": 50.0,
     "vlen_bits": 128,
-    "elen_bits": 32,
+    "elen_bits": 64,
     "vpu_lanes_per_pod": 1,
     "vec_fp64_mode": 0,
     "vec_fp64_mode_name": "TRAP_DEFAULT_ZERO_VEC_FP64",
-    "chimera_pod_fe": true,
+    "chimera_nano_fe": true,
+    "chimera_nano_module": "mosaic_chimera_nano_mcu_fe",
     "chimera_slice_emit_w": 1,
-    "chimera_duc_entries_per_slice": 64,
+    "chimera_uoc_entries_per_slice": 0,
+    "chimera_cstack_depth": 16,
+    "chimera_cstack_entry_bits": 48,
     "chimera_r01_zero_hardcoded_opcodes": true,
     "chimera_bounds_guard_bits": 66,
     "enable_pred_in_fetch": false,
@@ -161,6 +168,7 @@
     "sky130hd_validation_mhz": 100,
     "fused_vs_single_slice_speedup_target": ">= 1.45x",
     "formal_suites": [
+      "formal/pod_shared_vpu_isolation.sby",
       "formal/pod_tile_l0_coherency.sby",
       "formal/chimera_pod_isolation.sby"
     ],

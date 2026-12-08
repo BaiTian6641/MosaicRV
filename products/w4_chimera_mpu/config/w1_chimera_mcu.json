@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "product_name": "W1-Chimera-MCU",
+  "product_family": "MosaicRV MR-MCU-1",
+  "product_tier": "ultra_compact_embedded_mcu",
+  "sku": "SKU_W1_CHIMERA_MCU",
+  "product_id_hex": "0x57314D43",
+  "version": "1.0",
+  "description": "MosaicRV W1-Chimera-MCU: Ultra-compact 5-stage in-order RV64IMCB+Zicsr microcontroller assembling canonical MosaicRV execution units with tightly-coupled 1RW TCM/L1, always-included ultra-lean area-bounded Chimera-Nano programmable frontend (<=95 kGE 55nm target; 19.09 kGE UOC=0 measured), and optional parameterized lean VLEN=128 VPU (VPU_EN in {0, 1}, VEC_FP64_MODE=0 TRAP default).",
+  "rtl_top": "products/w4_chimera_mpu/rtl/w1_chimera_mcu_top.sv",
+  "isa": {
+    "xlen": 64,
+    "profile_class": "RV64IMCB + Zicsr + Always-Included Chimera-Nano + Optional VLEN=128 Lean VPU",
+    "privilege_modes": ["M"],
+    "virtual_memory": ["Bare"],
+    "mmu_excluded": true,
+    "mandatory_extensions": [
+      "I", "M", "C", "B",
+      "Zicsr", "Zifencei", "Zicntr",
+      "Zba", "Zbb", "Zbs"
+    ],
+    "optional_extensions": [
+      "Lean 1x128b VPU (VPU_EN=1, VLEN=128, ELEN=64, VEC_FP64_MODE=0 TRAP zero FP64 HW; RVV 1.0 + Wasm v128)"
+    ]
+  },
+  "microarchitecture": {
+    "pipeline_stages": 5,
+    "issue_width": 1,
+    "in_order": true,
+    "ialign_bits": 16,
+    "vpu_en_options": [0, 1],
+    "vpu_en_default": 0,
+    "vlen_bits": 128,
+    "elen_bits": 64,
+    "vec_fp64_mode_default": 0,
+    "chimera_nano": {
+      "rtl_module": "mosaic_chimera_nano_mcu_fe",
+      "always_included": true,
+      "emit_w": 1,
+      "uoc_entries": 0,
+      "cstack_depth": 16,
+      "cstack_entry_bits": 48,
+      "sram_macros": "2x 256x64 1RW (LUT + TPL)",
+      "bounds_guard_bits": 66,
+      "r16_crc32c_fail_closed": true,
+      "root_warm_icg": true,
+      "r01_zero_hardcoded_opcodes": true,
+      "area_target_55nm_stdcell_kge_max": 95.0
+    },
+    "local_tcm": {
+      "itcm_bytes": 4096,
+      "dtcm_bytes": 4096,
+      "sram_port_type": "1RW"
+    }
+  },
+  "target_nodes": ["icsprout55", "ihp_sg13g2", "ihp_sg13cmos5l", "nangate45"],
+  "verification": {
+    "verilator_tb": "sim/tb/tb_w25_5_mcu_family.cpp",
+    "r01_clean": true
+  }
+}

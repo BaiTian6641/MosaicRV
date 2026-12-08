@@ -1,0 +1,338 @@
+{
+  "schema_version": 1,
+  "report_id": "w25_5_mcu_nano_vpu_ppa",
+  "wave": "25.5",
+  "track": "Track 2: Full MCU Processor Family (W1-Chimera-MCU, W2-MCU Mandatory VLEN=128, W2 Pod Shared VPU) + Ultra-Lean Area-Bounded Chimera-Nano",
+  "owner_agent": "w25-bench-sby-neon",
+  "model_pin": "gemini-4-neon-xhigh",
+  "base_commit_merged": "5e36ae93",
+  "governance": {
+    "r01_zero_hardcoded_opcodes": true,
+    "r01_files_scanned": 14,
+    "dlatch_div_mod_clean_all_synthesized_blocks": true,
+    "synthetic_or_mocked_numbers": 0,
+    "commercial_eda_names": 0,
+    "docs_diff_lines": 0,
+    "shared_rtl_untouched": [
+      "rtl/core/mosaic_core.sv",
+      "rtl/core/mosaic_fused_dualcore.sv",
+      "rtl/core/mosaic_chimera_v2_fe.sv",
+      "rtl/core/mosaic_chimera_v25_fe.sv",
+      "rtl/core/mosaic_chimera_emitter.sv"
+    ]
+  },
+  "methodology_disclosures": {
+    "synthesis_tool": "Yosys + yosys-slang (SV 1800-2017), -DSYNTHESIS, select -assert-none t:$dlatch t:$adlatch t:$dlatchsr t:$div t:$mod t:$divfloor t:$modfloor",
+    "node_55nm": "ICsprout55 v2 9TSVT stdcells (NAND2 = 1.44 um^2) + official ics55_ecos_sram_256x64_m4_ww (0.01749 mm^2) & ics55_ecos_sram_512x64_m4 (0.02705 mm^2); 3-corner OpenSTA (TT 1.20V 25C, SS 1.08V 125C, FF 1.32V 0C); 3-rail leakage (VDD + VNW + VPW)",
+    "node_130nm": "IHP SG13G2 130nm stdcells (NAND2 = 7.2576 um^2) + RM_IHPSG13_1P_256x64_c2_bm_bist (0.09318 mm^2) & RM_IHPSG13_1P_512x64_c2_bm_bist (0.15010 mm^2); OpenSTA TT 1.20V 25C only",
+    "timing_caveat": "All OpenSTA Fmax figures are pre-placement unbuffered synthesized-netlist STA (no OpenROAD repair_design high-fanout buffering, no CTS, no placement/routing, no extracted wire RC). On flat netlists with large soft-FF arrays (vpu_1x_pipe128, pod_shared_vpu, w1_mcu_vpu128, w2_pod_top), unbuffered high-fanout control/reset/mux-select nets dominate raw WNS; post-PnR buffer trees and hard-SRAM VRF/L0 mapping are required for signoff Fmax closure.",
+    "w2_pod_l0_caveat": "w2_pod_top was synthesized with POD_L0_BANK_LINES=8 (1 KiB soft-FF Tile-L0 + 4x hard 256x64 Chimera-Nano SRAMs) so unmapped $mem_v2 Tile-L0 data arrays do not add ~65k artificial soft FFs; silicon 4K+4K <-> 8K Tile-L0 replaces the soft L0 banks with 2x 4 KiB 1RW hard SRAMs (+0.05411 mm^2 on 55nm / +0.30021 mm^2 on 130nm). Live Verilator verification of w2_pod_top executes full POD_L0_BANK_LINES=64 (4K+4K <-> 8K).",
+    "w2_mcu_synth_scope": "w2_chimera_mcu_top wraps canonical mosaic_core (p2 W2 geometry, untouched) + live-synthesized Chimera-Nano (EMIT_W=2, UOC=32: 50.83 kGE 55nm / 56.98 kGE 130nm). Full flat mosaic_core p2 Yosys synthesis was not re-run in Track 2 and is not fabricated; W2-MCU is verified live via Verilator (10/10 PASS + 2/2 negative $error elaboration guards)."
+  },
+  "chimera_nano_shrink_vs_w25_p2": {
+    "baseline_w25_p2_55nm_stdcell_kge": 445.28,
+    "target_max_55nm_stdcell_kge": 95.0,
+    "nano_w1_uoc0_55nm_kge": 19.094,
+    "nano_w1_uoc0_reduction_pct": -95.71,
+    "nano_w1_uoc0_headroom_below_95kge_pct": 79.9,
+    "nano_w2_uoc32_55nm_kge": 50.827,
+    "nano_w2_uoc32_reduction_pct": -88.58,
+    "nano_w2_uoc32_headroom_below_95kge_pct": 46.5,
+    "nano_w1_uoc0_130nm_kge": 20.25,
+    "nano_w2_uoc32_130nm_kge": 56.98
+  },
+  "shared_pod_vpu_savings": {
+    "icsprout55": {
+      "single_vpu_datapath_kge": 126.325,
+      "dual_vpu_datapath_kge": 252.65,
+      "datapath_savings_pct": -50.0,
+      "single_dedicated_vpu_with_soft_vrf_kge": 181.96,
+      "dual_dedicated_vpu_with_soft_vrf_kge": 363.92,
+      "pod_shared_vpu_with_2x_isolated_soft_vrfs_kge": 270.115,
+      "full_block_savings_kge": -93.805,
+      "full_block_savings_pct": -25.78,
+      "ff_savings": -6065
+    },
+    "ihp_sg13g2": {
+      "single_vpu_datapath_kge": 129.98,
+      "dual_vpu_datapath_kge": 259.96,
+      "datapath_savings_pct": -50.0,
+      "single_dedicated_vpu_with_soft_vrf_kge": 190.26,
+      "dual_dedicated_vpu_with_soft_vrf_kge": 380.52,
+      "pod_shared_vpu_with_2x_isolated_soft_vrfs_kge": 282.09,
+      "full_block_savings_kge": -98.43,
+      "full_block_savings_pct": -25.87,
+      "ff_savings": -6065
+    }
+  },
+  "chimera_nano_area_share_of_mcus": {
+    "w1_mcu_novpu_55nm_pct": 23.52,
+    "w1_mcu_novpu_130nm_pct": 23.27,
+    "w1_mcu_vpu128_55nm_pct": 7.53,
+    "w1_mcu_vpu128_130nm_pct": 7.6,
+    "w2_pod_2x_nano_55nm_pct": 7.14,
+    "w2_pod_2x_nano_130nm_pct": 7.07
+  },
+  "icsprout55_live_ppa": {
+    "nano_w1_uoc0": {
+      "top": "mosaic_chimera_nano_mcu_fe",
+      "params": "EMIT_W=1, UOC_ENTRIES=0, USE_ICS55_HARD_SRAM=1",
+      "stdcell_kge": 19.094,
+      "stdcell_area_um2": 27495.36,
+      "stdcells": 7708,
+      "ffs": 1380,
+      "icg_cells": 1,
+      "sram_macros": {"ics55_ecos_sram_256x64_m4_ww": 2},
+      "sram_bare_mm2": 0.03498,
+      "total_silicon_bare_mm2": 0.06248,
+      "leak_all_rails_uw": {"tt": 4.881, "ss": 41.354, "ff": 7.453, "ff_hot": 1742.664},
+      "pre_place_r2r_fmax_mhz": {"tt": 139.16, "ss": 72.03, "ff": 198.77}
+    },
+    "nano_w2_uoc32": {
+      "top": "mosaic_chimera_nano_mcu_fe",
+      "params": "EMIT_W=2, UOC_ENTRIES=32, USE_ICS55_HARD_SRAM=1",
+      "stdcell_kge": 50.827,
+      "stdcell_area_um2": 73190.16,
+      "stdcells": 17207,
+      "ffs": 4691,
+      "icg_cells": 1,
+      "sram_macros": {"ics55_ecos_sram_256x64_m4_ww": 2},
+      "sram_bare_mm2": 0.03498,
+      "total_silicon_bare_mm2": 0.10817,
+      "leak_all_rails_uw": {"tt": 8.864, "ss": 87.729, "ff": 14.248, "ff_hot": 3541.337},
+      "pre_place_r2r_fmax_mhz": {"tt": 129.25, "ss": 61.85, "ff": 189.9}
+    },
+    "vpu_1x_datapath": {
+      "top": "mosaic_vpu_pipe128",
+      "params": "VPU_LANES=1, VLEN=128, INTERNAL_VRF=0, VEC_FP64_MODE=0",
+      "stdcell_kge": 126.325,
+      "stdcell_area_um2": 181907.64,
+      "stdcells": 61515,
+      "ffs": 6220,
+      "icg_cells": 0,
+      "sram_macros": {},
+      "sram_bare_mm2": 0.0,
+      "total_silicon_bare_mm2": 0.18191,
+      "leak_all_rails_uw": {"tt": 15.117, "ss": 216.773, "ff": 26.063, "ff_hot": 7071.402},
+      "pre_place_r2r_fmax_mhz": {"tt": 125.36, "ss": 63.11, "ff": 199.84}
+    },
+    "vpu_1x_pipe128": {
+      "top": "mosaic_vpu_pipe128",
+      "params": "VPU_LANES=1, VLEN=128, INTERNAL_VRF=1, VEC_FP64_MODE=0",
+      "stdcell_kge": 181.96,
+      "stdcell_area_um2": 262022.04,
+      "stdcells": 88350,
+      "ffs": 10889,
+      "icg_cells": 0,
+      "sram_macros": {},
+      "sram_bare_mm2": 0.0,
+      "total_silicon_bare_mm2": 0.26202,
+      "leak_all_rails_uw": {"tt": 20.767, "ss": 309.159, "ff": 35.636, "ff_hot": 9820.919},
+      "pre_place_r2r_fmax_mhz": {"tt": 44.9, "ss": 22.89, "ff": 64.24}
+    },
+    "pod_shared_vpu": {
+      "top": "mosaic_pod_shared_vpu",
+      "params": "VLEN=128, VEC_FP64_MODE=0, FORMAL_ABSTRACT_PIPE=0",
+      "stdcell_kge": 270.115,
+      "stdcell_area_um2": 388965.6,
+      "stdcells": 110481,
+      "ffs": 15713,
+      "icg_cells": 0,
+      "sram_macros": {},
+      "sram_bare_mm2": 0.0,
+      "total_silicon_bare_mm2": 0.38897,
+      "leak_all_rails_uw": {"tt": 33.211, "ss": 435.358, "ff": 57.282, "ff_hot": 15184.409},
+      "pre_place_r2r_fmax_mhz": {"tt": 31.92, "ss": 15.68, "ff": 48.34}
+    },
+    "w1_mcu_novpu": {
+      "top": "w1_chimera_mcu_top",
+      "params": "VPU_EN=0, NANO_UOC_ENTRIES=0, TCM_EN=1, USE_ICS55_HARD_SRAM=1",
+      "stdcell_kge": 81.165,
+      "stdcell_area_um2": 116878.32,
+      "stdcells": 36836,
+      "ffs": 4927,
+      "icg_cells": 1,
+      "sram_macros": {"ics55_ecos_sram_256x64_m4_ww": 2, "ics55_ecos_sram_512x64_m4": 1},
+      "sram_bare_mm2": 0.06204,
+      "total_silicon_bare_mm2": 0.17892,
+      "leak_all_rails_uw": {"tt": 13.751, "ss": 153.11, "ff": 22.202, "ff_hot": 5493.455},
+      "pre_place_r2r_fmax_mhz": {"tt": 34.94, "ss": 17.44, "ff": 57.05}
+    },
+    "w1_mcu_vpu128": {
+      "top": "w1_chimera_mcu_top",
+      "params": "VPU_EN=1, VEC_FP64_MODE=0, NANO_UOC_ENTRIES=0, TCM_EN=1, USE_ICS55_HARD_SRAM=1",
+      "stdcell_kge": 253.592,
+      "stdcell_area_um2": 365172.48,
+      "stdcells": 121249,
+      "ffs": 15491,
+      "icg_cells": 1,
+      "sram_macros": {"ics55_ecos_sram_256x64_m4_ww": 2, "ics55_ecos_sram_512x64_m4": 1},
+      "sram_bare_mm2": 0.06204,
+      "total_silicon_bare_mm2": 0.42721,
+      "leak_all_rails_uw": {"tt": 33.153, "ss": 446.473, "ff": 55.368, "ff_hot": 14692.733},
+      "pre_place_r2r_fmax_mhz": {"tt": 26.98, "ss": 12.8, "ff": 43.07}
+    },
+    "w2_pod_top": {
+      "top": "w2_pod_top",
+      "params": "VEC_FP64_MODE=0, POD_L0_BANK_LINES=8, USE_ICS55_HARD_SRAM=1",
+      "stdcell_kge": 534.941,
+      "stdcell_area_um2": 770315.04,
+      "stdcells": 226579,
+      "ffs": 36750,
+      "icg_cells": 2,
+      "sram_macros": {"ics55_ecos_sram_256x64_m4_ww": 4},
+      "sram_bare_mm2": 0.06997,
+      "total_silicon_bare_mm2": 0.84029,
+      "leak_all_rails_uw": {"tt": 67.629, "ss": 887.424, "ff": 113.867, "ff_hot": 30397.0},
+      "pre_place_r2r_fmax_mhz": {"tt": 7.35, "ss": 3.35, "ff": 11.5}
+    }
+  },
+  "ihp_sg13g2_live_ppa": {
+    "nano_w1_uoc0": {
+      "top": "mosaic_chimera_nano_mcu_fe",
+      "stdcell_kge": 20.25,
+      "stdcell_area_um2": 146937.97,
+      "stdcells": 8944,
+      "ffs": 1380,
+      "icg_cells": 1,
+      "sram_macros": {"RM_IHPSG13_1P_256x64_c2_bm_bist": 2},
+      "sram_bare_mm2": 0.18636,
+      "leak_tt_uw": 1.71,
+      "pre_place_r2r_fmax_tt_mhz": 69.33
+    },
+    "nano_w2_uoc32": {
+      "top": "mosaic_chimera_nano_mcu_fe",
+      "stdcell_kge": 56.98,
+      "stdcell_area_um2": 413530.11,
+      "stdcells": 22001,
+      "ffs": 4691,
+      "icg_cells": 1,
+      "sram_macros": {"RM_IHPSG13_1P_256x64_c2_bm_bist": 2},
+      "sram_bare_mm2": 0.18636,
+      "leak_tt_uw": 4.713,
+      "pre_place_r2r_fmax_tt_mhz": 68.97
+    },
+    "vpu_1x_datapath": {
+      "top": "mosaic_vpu_pipe128",
+      "stdcell_kge": 129.98,
+      "stdcell_area_um2": 943360.16,
+      "stdcells": 70293,
+      "ffs": 6220,
+      "icg_cells": 0,
+      "sram_macros": {},
+      "sram_bare_mm2": 0.0,
+      "leak_tt_uw": 11.262,
+      "pre_place_r2r_fmax_tt_mhz": 75.21
+    },
+    "vpu_1x_pipe128": {
+      "top": "mosaic_vpu_pipe128",
+      "stdcell_kge": 190.26,
+      "stdcell_area_um2": 1380804.78,
+      "stdcells": 93431,
+      "ffs": 10889,
+      "icg_cells": 0,
+      "sram_macros": {},
+      "sram_bare_mm2": 0.0,
+      "leak_tt_uw": 16.278,
+      "pre_place_r2r_fmax_tt_mhz": 29.77
+    },
+    "pod_shared_vpu": {
+      "top": "mosaic_pod_shared_vpu",
+      "stdcell_kge": 282.09,
+      "stdcell_area_um2": 2047314.79,
+      "stdcells": 126936,
+      "ffs": 15713,
+      "icg_cells": 0,
+      "sram_macros": {},
+      "sram_bare_mm2": 0.0,
+      "leak_tt_uw": 24.142,
+      "pre_place_r2r_fmax_tt_mhz": 22.77
+    },
+    "w1_mcu_novpu": {
+      "top": "w1_chimera_mcu_top",
+      "stdcell_kge": 87.02,
+      "stdcell_area_um2": 631548.68,
+      "stdcells": 44819,
+      "ffs": 4927,
+      "icg_cells": 1,
+      "sram_macros": {"RM_IHPSG13_1P_256x64_c2_bm_bist": 2, "RM_IHPSG13_1P_512x64_c2_bm_bist": 1},
+      "sram_bare_mm2": 0.33646,
+      "leak_tt_uw": 7.439,
+      "pre_place_r2r_fmax_tt_mhz": 16.52
+    },
+    "w1_mcu_vpu128": {
+      "top": "w1_chimera_mcu_top",
+      "stdcell_kge": 266.59,
+      "stdcell_area_um2": 1934831.25,
+      "stdcells": 132466,
+      "ffs": 15491,
+      "icg_cells": 1,
+      "sram_macros": {"RM_IHPSG13_1P_256x64_c2_bm_bist": 2, "RM_IHPSG13_1P_512x64_c2_bm_bist": 1},
+      "sram_bare_mm2": 0.33646,
+      "leak_tt_uw": 22.707,
+      "pre_place_r2r_fmax_tt_mhz": 26.54
+    },
+    "w2_pod_top": {
+      "top": "w2_pod_top",
+      "stdcell_kge": 572.48,
+      "stdcell_area_um2": 4154865.7,
+      "stdcells": 255167,
+      "ffs": 36750,
+      "icg_cells": 2,
+      "sram_macros": {"RM_IHPSG13_1P_256x64_c2_bm_bist": 4},
+      "sram_bare_mm2": 0.37272,
+      "leak_tt_uw": 48.496,
+      "pre_place_r2r_fmax_tt_mhz": 5.51
+    }
+  },
+  "formal_sby_verification": {
+    "suite": "formal/pod_shared_vpu_isolation.sby",
+    "harness": "formal/pod_shared_vpu_isolation_harness.sv",
+    "dut": "rtl/core/mosaic_pod_shared_vpu.sv",
+    "post_merge_commit": "5e36ae93",
+    "tasks_total": 6,
+    "tasks_passed": 6,
+    "mutants_total": 3,
+    "mutants_killed": 3,
+    "results": {
+      "bmc_isolation": "PASS (depth=12, z3)",
+      "prove_isolation": "PASS (unbounded k-induction, z3)",
+      "cover_isolation": "PASS (5/5 witnesses reached)",
+      "mutant_cross_write": "KILLED (p_split_s0_vrf_noninterference & p_split_s0_fflags_iso)",
+      "mutant_starve_s1": "KILLED (p_split_rr_handoff_to_s1)",
+      "mutant_skip_dcls": "KILLED (p_lockstep_inj_detected)"
+    }
+  },
+  "verilator_live_verification": {
+    "testbench": "sim/tb/tb_w25_5_mcu_family.cpp",
+    "post_merge_commit": "5e36ae93",
+    "total_checks_passed": 50,
+    "total_checks_failed": 0,
+    "negative_elaboration_guards_passed": 2,
+    "targets": {
+      "Vw1_novpu": {"passed": 22, "failed": 0, "verilator_wall_clean": true},
+      "Vw1_vpu": {"passed": 7, "failed": 0, "verilator_wall_clean": true},
+      "Vw2_pod": {"passed": 11, "failed": 0, "verilator_wall_clean": true, "dcls_faults_caught": "5/5", "dcls_escaped_stores": 0},
+      "Vw2_mcu": {"passed": 10, "failed": 0, "cycles": 582, "commits": 67, "vec_retires": 6, "ipc": 0.115}
+    },
+    "negative_guards": [
+      "w2_chimera_mcu_top -GVEC_ENABLE=0 -> compile-time $error rejected",
+      "w2_chimera_mcu_top -GVLEN=64 -> compile-time $error rejected"
+    ]
+  },
+  "post_fallback_audit_ledger": {
+    "directive_ref": "#723",
+    "auditor_model": "gemini-4-neon-xhigh",
+    "repo_files_edited_during_claude_window": 0,
+    "scratch_files_edited_during_claude_window": [
+      "scratch/run_w25_5_mcu_ppa.py"
+    ],
+    "audit_findings_fixed": [
+      "Fixed ics55_ecos_sram_512x64_m4 pin .BWEB -> .WEB in products/w4_chimera_mpu/rtl/w1_chimera_mcu_top.sv:1084",
+      "Updated stale pre-abc kGE comments (53.61 -> 50.83 kGE in w2_chimera_mcu_top.sv; 19.69 -> 19.09 kGE in w1_chimera_mcu.json)",
+      "Verified scratch PPA script uses canonical common_ics55 OpenSTA flow, TIEHIX1_9TSVT/TIELOX1_9TSVT, exact IHP SG13G2 SRAM LEF geometry, and 3-rail leakage",
+      "Re-ran R01, SBY 6/6, Verilator 50/50 + 2/2 negative guards, slang-tidy, and all remaining 55nm + 130nm PPA runs post-merge on 5e36ae93"
+    ],
+    "audit_verdict": "PASS"
+  }
+}

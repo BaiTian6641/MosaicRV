@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "product_name": "W2-MCU",
+  "product_family": "MosaicRV MR-MCU-2",
+  "product_tier": "high_performance_vector_mcu",
+  "sku": "SKU_W2_CHIMERA_MCU",
+  "product_id_hex": "0x57324D43",
+  "version": "1.0",
+  "description": "MosaicRV W2-MCU: 2-wide OoO W2 core wrapping canonical mosaic_core (p2 W2 geometry) with elaboration-enforced MANDATORY VLEN=128 lean VPU (VEC_ENABLE=1, VLEN>=128, VEC_COMPACT_PIPE128=1; compile-time $error if disabled) and side-by-side ultra-lean Chimera-Nano programmable frontend (EMIT_W=2, UOC_ENTRIES=32, <=95 kGE 55nm target).",
+  "rtl_top": "products/w4_chimera_mpu/rtl/w2_chimera_mcu_top.sv",
+  "isa": {
+    "xlen": 64,
+    "profile_class": "RV64IMACBV + Zicsr + Mandatory RVV 1.0 (VLEN=128) + Always-Included Chimera-Nano",
+    "privilege_modes": ["M", "S", "U"],
+    "mandatory_extensions": [
+      "I", "M", "A", "C", "B", "V",
+      "Zicsr", "Zifencei", "Zicntr",
+      "Zba", "Zbb", "Zbs", "Zicond"
+    ],
+    "mandatory_vector_enforcement": {
+      "vec_enable": true,
+      "min_vlen_bits": 128,
+      "elen_bits": 64,
+      "elaboration_guard": "Compile-time $error on !VEC_ENABLE or VLEN < 128"
+    }
+  },
+  "microarchitecture": {
+    "core_module": "mosaic_core",
+    "geometry_profile": "p2",
+    "decode_width": 2,
+    "rename_width": 2,
+    "dispatch_width": 2,
+    "retire_width": 2,
+    "rob_entries": 64,
+    "prf_entries": 96,
+    "iq_clusters": 2,
+    "iq_entries_per_cluster": 8,
+    "lq_entries": 8,
+    "sq_entries": 8,
+    "vec_enable": true,
+    "vec_compact_pipe128": true,
+    "vlen_bits": 128,
+    "elen_bits": 64,
+    "vpu_lanes": 1,
+    "generate_unconv": false,
+    "enable_chimera_vm_fetch": false,
+    "chimera_nano": {
+      "rtl_module": "mosaic_chimera_nano_mcu_fe",
+      "always_included": true,
+      "emit_w": 2,
+      "uoc_entries": 32,
+      "cstack_depth": 16,
+      "cstack_entry_bits": 48,
+      "sram_macros": "2x 256x64 1RW (LUT + TPL)",
+      "bounds_guard_bits": 66,
+      "r16_crc32c_fail_closed": true,
+      "root_warm_icg": true,
+      "r01_zero_hardcoded_opcodes": true,
+      "area_target_55nm_stdcell_kge_max": 95.0
+    }
+  },
+  "target_nodes": ["icsprout55", "ihp_sg13g2", "nangate45"],
+  "verification": {
+    "verilator_tb": "sim/tb/tb_w25_5_mcu_family.cpp",
+    "negative_elaboration_guard_tested": true,
+    "r01_clean": true
+  }
+}

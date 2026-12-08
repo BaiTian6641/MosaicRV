@@ -1,0 +1,55 @@
+[tasks]
+bmc_isolation
+prove_isolation
+cover_isolation
+mutant_cross_write
+mutant_starve_s1
+mutant_skip_dcls
+
+[options]
+bmc_isolation: mode bmc
+bmc_isolation: depth 12
+
+prove_isolation: mode prove
+prove_isolation: depth 4
+
+cover_isolation: mode cover
+cover_isolation: depth 12
+
+mutant_cross_write: mode bmc
+mutant_cross_write: depth 8
+mutant_cross_write: expect fail
+
+mutant_starve_s1: mode bmc
+mutant_starve_s1: depth 8
+mutant_starve_s1: expect fail
+
+mutant_skip_dcls: mode bmc
+mutant_skip_dcls: depth 8
+mutant_skip_dcls: expect fail
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+slang_so = os.environ.get("YOSYS_SLANG_SO", str(Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"))
+output("plugin -i " + slang_so)
+--pycode-end--
+
+bmc_isolation: read_slang --single-unit -I. --top pod_shared_vpu_isolation_harness -DFORMAL -DFORMAL_INIT_RESET mosaic_pod_shared_vpu.sv pod_shared_vpu_isolation_harness.sv
+prove_isolation: read_slang --single-unit -I. --top pod_shared_vpu_isolation_harness -DFORMAL mosaic_pod_shared_vpu.sv pod_shared_vpu_isolation_harness.sv
+cover_isolation: read_slang --single-unit -I. --top pod_shared_vpu_isolation_harness -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_COVER mosaic_pod_shared_vpu.sv pod_shared_vpu_isolation_harness.sv
+mutant_cross_write: read_slang --single-unit -I. --top pod_shared_vpu_isolation_harness -DFORMAL -DFORMAL_INIT_RESET -DMOSAIC_SHARED_VPU_MUTANT_CROSS_WRITE mosaic_pod_shared_vpu.sv pod_shared_vpu_isolation_harness.sv
+mutant_starve_s1: read_slang --single-unit -I. --top pod_shared_vpu_isolation_harness -DFORMAL -DFORMAL_INIT_RESET -DMOSAIC_SHARED_VPU_MUTANT_STARVE_S1 mosaic_pod_shared_vpu.sv pod_shared_vpu_isolation_harness.sv
+mutant_skip_dcls: read_slang --single-unit -I. --top pod_shared_vpu_isolation_harness -DFORMAL -DFORMAL_INIT_RESET -DMOSAIC_SHARED_VPU_MUTANT_SKIP_DCLS mosaic_pod_shared_vpu.sv pod_shared_vpu_isolation_harness.sv
+
+prep -flatten -top pod_shared_vpu_isolation_harness
+memory_map
+opt -full
+
+[files]
+rtl/core/mosaic_pod_shared_vpu.sv
+formal/pod_shared_vpu_isolation_harness.sv
