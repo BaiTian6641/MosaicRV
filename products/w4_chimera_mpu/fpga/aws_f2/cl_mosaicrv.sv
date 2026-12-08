@@ -69,7 +69,11 @@ module cl_mosaicrv #(
     parameter bit                         ENABLE_PG16K             = w4_chimera_mpu_pkg::w4_sku_enable_pg16k(SKU),
     parameter bit                         ENABLE_CHIMERA_VM_FETCH  = w4_chimera_mpu_pkg::w4_sku_chimera_vm_fetch(SKU),
     parameter bit                         SYNC_PRED_SRAM           = (SKU == w4_chimera_mpu_pkg::SKU_STD_PROD),
-    parameter int unsigned                CL_PROFILE_ID            = 0,             // 0 = W4_STD_PROD, 1 = W4_F2_BRINGUP
+    parameter int unsigned                CL_PROFILE_ID            = 0,             // 0=W4_STD_PROD, 1=W4_F2_BRINGUP, 2=W4PD, 3=W8PD
+    parameter bit                         POD_VEC_ENABLE           = (CL_PROFILE_ID < 2),
+    parameter int unsigned                POD_BR_CKPTS             = ((CL_PROFILE_ID >= 2) ? 4 : 8),
+    parameter int unsigned                POD_TLB_SETS             = ((CL_PROFILE_ID == 2) ? 2 : ((CL_PROFILE_ID == 3) ? 4 : 16)),
+    parameter int unsigned                POD_TLB_WAYS             = ((CL_PROFILE_ID >= 2) ? 2 : 4),
     parameter int unsigned                CLOCK_RECIPE_A_ID        = 1,             // 1 = Official F2 Recipe A1 (250 MHz)
     parameter int unsigned                OCL_WDG_CYCLES           = 256,           // 1.024 us @ 250 MHz (<8 us)
     parameter int unsigned                OCL_WDG_MAX_CYCLES       = 1984,          // Strictly <2000 cyc (8.0 us @ 250 MHz)
@@ -213,14 +217,16 @@ module cl_mosaicrv #(
                                                    (SYNC_PRED_SRAM == DEFAULT_SYNC_PRED_SRAM) &&
                                                    (ENABLE_CHIMERA_VM_FETCH == w4_chimera_mpu_pkg::w4_sku_chimera_vm_fetch(SKU));
 
+  localparam bit          IS_POD_PROFILE         = (CL_PROFILE_ID == 2) || (CL_PROFILE_ID == 3);
+  localparam int unsigned EFF_NUM_CORES          = IS_POD_PROFILE ? 2 : NUM_CORES;
   localparam logic [10:0] ELAB_FEATURE_BITS = {
-      USE_CLUSTER_TOP,
+      USE_CLUSTER_TOP || IS_POD_PROFILE,
       1'b0, // ICG_EN = 0 on FPGA
       w4_chimera_mpu_pkg::w4_sku_generate_unconv(SKU),
-      w4_chimera_mpu_pkg::w4_sku_vec_compact_pipe128(SKU),
-      1'b1, // ENABLE_AUX6_RENAME
-      1'b1, // ENABLE_W22_CSRS
-      1'b1, // ZTSO_SNOOP_EN
+      IS_POD_PROFILE ? POD_VEC_ENABLE : w4_chimera_mpu_pkg::w4_sku_vec_compact_pipe128(SKU),
+      IS_POD_PROFILE ? ENABLE_CHIMERA_VM_FETCH : 1'b1, // ENABLE_AUX6_RENAME
+      IS_POD_PROFILE ? ENABLE_CHIMERA_VM_FETCH : 1'b1, // ENABLE_W22_CSRS
+      1'b1, // ZTSO_SNOOP_EN / SWMR Coherence
       ENABLE_CHIMERA_VM_FETCH,
       PMM_PMLEN16_EN,
       ENABLE_PG16K,
@@ -382,6 +388,34 @@ module cl_mosaicrv #(
 
   logic        wdg_timeout_pulse_w;
 
+  // Tri-Mode Pod OCL control & telemetry wires (live on CL_PROFILE_ID == 2/3, 0 on 0/1)
+  logic        ocl_pod_fuse_req;
+  logic        ocl_pod_split_req;
+  logic        ocl_pod_lockstep_req;
+  logic        ocl_pod_lockstep_exit_req;
+  logic        ocl_pod_sw_coop_ack;
+  logic        ocl_pod_donor_exec_en;
+  logic        ocl_pod_l0_en;
+  logic        ocl_pod_lockstep_hard_lock;
+  logic        ocl_pod_dcls_inj_err;
+  logic [2:0]  ocl_pod_dcls_inj_field_sel;
+  logic        ocl_pod_s1_inj_ret_val_flip;
+  logic        ocl_pod_s1_inj_st_data_flip;
+  logic [1:0]  ocl_pod_core_en;
+  logic [7:0]  ocl_pod_pending_obligations;
+
+  logic [31:0] pod_status_w;
+  logic [31:0] pod_dcls_fault_cnt_w;
+  logic [31:0] pod_dcls_escaped_stores_w;
+  logic [31:0] pod_c0_local_exec_cnt_w;
+  logic [31:0] pod_c1_donor_exec_cnt_w;
+  logic [31:0] pod_c0_local_issue_cnt_w;
+  logic [31:0] pod_c1_donor_issue_cnt_w;
+  logic [31:0] pod_l0_bank0_hits_w;
+  logic [31:0] pod_l0_bank1_hits_w;
+  logic [31:0] pod_mode_transition_cyc_w;
+  logic [31:0] pod_c1_commit_ctr_w;
+
   // Combined active-low reset for compute core, demux/bridge, and DDR arbiter
   // Wave 24 P0-20:
   //   - `core_rst_n_c` and `demux_br_rst_n_c` are driven by the OCL Soft-Reset /
@@ -413,7 +447,7 @@ module cl_mosaicrv #(
       .CL_GIT_SHA        (CL_GIT_SHA),
       .CL_PROFILE_ID     (CL_PROFILE_ID),
       .CLOCK_RECIPE_A_ID (CLOCK_RECIPE_A_ID),
-      .NUM_CORES         (NUM_CORES),
+      .NUM_CORES         (EFF_NUM_CORES),
       .CORE_AUTO_START   (CORE_AUTO_START)
   ) u_ocl_regs (
       .clk_i                      (clk_main_a0),
@@ -492,7 +526,32 @@ module cl_mosaicrv #(
       .uart_rx_data_o             (uart_rx_data_w),
       .uart_rx_valid_o            (uart_rx_valid_w),
       .wdg_timeout_cnt_o          (cl_wdg_timeout_cnt_o),
-      .wdg_timeout_pulse_o        (wdg_timeout_pulse_w)
+      .wdg_timeout_pulse_o        (wdg_timeout_pulse_w),
+      .pod_fuse_req_o             (ocl_pod_fuse_req),
+      .pod_split_req_o            (ocl_pod_split_req),
+      .pod_lockstep_req_o         (ocl_pod_lockstep_req),
+      .pod_lockstep_exit_req_o    (ocl_pod_lockstep_exit_req),
+      .pod_sw_coop_ack_o          (ocl_pod_sw_coop_ack),
+      .pod_donor_exec_en_o        (ocl_pod_donor_exec_en),
+      .pod_l0_en_o                (ocl_pod_l0_en),
+      .pod_lockstep_hard_lock_o   (ocl_pod_lockstep_hard_lock),
+      .pod_dcls_inj_err_o         (ocl_pod_dcls_inj_err),
+      .pod_dcls_inj_field_sel_o   (ocl_pod_dcls_inj_field_sel),
+      .pod_s1_inj_ret_val_flip_o  (ocl_pod_s1_inj_ret_val_flip),
+      .pod_s1_inj_st_data_flip_o  (ocl_pod_s1_inj_st_data_flip),
+      .pod_core_en_o              (ocl_pod_core_en),
+      .pod_pending_obligations_o  (ocl_pod_pending_obligations),
+      .pod_status_i               (pod_status_w),
+      .pod_dcls_fault_cnt_i       (pod_dcls_fault_cnt_w),
+      .pod_dcls_escaped_stores_i  (pod_dcls_escaped_stores_w),
+      .pod_c0_local_exec_cnt_i    (pod_c0_local_exec_cnt_w),
+      .pod_c1_donor_exec_cnt_i    (pod_c1_donor_exec_cnt_w),
+      .pod_c0_local_issue_cnt_i   (pod_c0_local_issue_cnt_w),
+      .pod_c1_donor_issue_cnt_i   (pod_c1_donor_issue_cnt_w),
+      .pod_l0_bank0_hits_i        (pod_l0_bank0_hits_w),
+      .pod_l0_bank1_hits_i        (pod_l0_bank1_hits_w),
+      .pod_mode_transition_cyc_i  (pod_mode_transition_cyc_w),
+      .pod_c1_commit_ctr_i        (pod_c1_commit_ctr_w)
   );
 
   // =========================================================================
@@ -563,25 +622,38 @@ module cl_mosaicrv #(
       logic        cl_bus_clamp;
 
       w4_cluster_top #(
-          .NUM_CORES       (NUM_CORES),
-          .NUM_BANKS       (2),
-          .L2_WAYS         (4),
-          .L2_SETS         (32),
-          .ENABLE_XOR_COMP (1),
-          .ENABLE_XVER_RAS (1'b1),
-          .POD_MODE_EN     (1'b0),
-          .SKU             (SKU),
-          .NODE            (NODE),
-          .RESET_PC        (RESET_PC)
+          .NUM_CORES               (EFF_NUM_CORES),
+          .NUM_BANKS               (2),
+          .L2_WAYS                 (4),
+          .L2_SETS                 (32),
+          .ENABLE_XOR_COMP         (1),
+          .ENABLE_XVER_RAS         (1'b1),
+          .POD_MODE_EN             (IS_POD_PROFILE),
+          .POD_BASE_WIDTH          ((CL_PROFILE_ID == 3) ? 4 : 2),
+          .TRUE_DONOR_POD_EN       (1'b1),
+          .POD_VEC_ENABLE          (POD_VEC_ENABLE),
+          .POD_BR_CKPTS            (POD_BR_CKPTS),
+          .ENABLE_CHIMERA_VM_FETCH (ENABLE_CHIMERA_VM_FETCH),
+          .OMNI_EN                 (ENABLE_CHIMERA_VM_FETCH),
+          .COLD_SHADOW_BANK_EN     (ENABLE_CHIMERA_VM_FETCH),
+          .CORE_TLB_SETS           (POD_TLB_SETS),
+          .CORE_TLB_WAYS           (POD_TLB_WAYS),
+          .ICG_EN                  (1'b0),
+          .SKU                     (SKU),
+          .NODE                    (NODE),
+          .RESET_PC                (RESET_PC)
       ) u_cluster (
           .clk_i              (clk_main_a0),
           .rst_ni             (core_rst_n_c),
-          .safety_rst_n_i     (sync_rst_n),
+          .safety_rst_n_i     (bridge_rst_n_c),
           .cache_en_i         (ocl_cache_en),
           .fe_bpu_en_i        (ocl_fe_bpu_en),
           .fe_fast_fetch_en_i (ocl_fe_fast_fetch_en),
           .ztso_force_en_i    (ocl_ztso_force_en),
           .pg16k_en_i         (ocl_pg16k_en),
+          .ras_mode_i         (ocl_pod_lockstep_req ? 2'b01 : 2'b00),
+          .pod_fuse_req_i     ({((EFF_NUM_CORES >= 2) ? (EFF_NUM_CORES >> 1) : 1){ocl_pod_fuse_req}}),
+          .pod_split_req_i    ({((EFF_NUM_CORES >= 2) ? (EFF_NUM_CORES >> 1) : 1){ocl_pod_split_req}}),
           .uart_tx_valid_o    (cl_uart_tx_valid),
           .uart_tx_ready_i    (!uart_tx_full_w),
           .uart_tx_data_o     (cl_uart_tx_data),
@@ -625,8 +697,8 @@ module cl_mosaicrv #(
           .m_axi_rlast_i      (core_rlast),
           .m_axi_rvalid_i     (core_rvalid),
           .m_axi_rready_o     (core_rready),
-          .core_wfi_o         (cl_core_wfi),
-          .core_fenced_o      (cl_core_fenced),
+          .core_wfi_halt_o    (cl_core_wfi),
+          .xver_core_fenced_o (cl_core_fenced),
           .cluster_bus_clamp_o(cl_bus_clamp)
       );
 
@@ -796,6 +868,456 @@ module cl_mosaicrv #(
       /* verilator lint_on PINCONNECTEMPTY */
 
       assign core_ras_fault_cnt = 16'd0;
+    end else if (IS_POD_PROFILE) begin : gen_pod_axi4
+      // =====================================================================
+      // CL_PROFILE_ID = 2 ("W4PD", W4 Pod: 2xW2 <-> 1xW4 <-> D=2 Lockstep)
+      // CL_PROFILE_ID = 3 ("W8PD", W8 Pod: 2xW4 <-> 1xW8 <-> D=2 Lockstep)
+      // =====================================================================
+      localparam int unsigned P_XLEN       = mosaic_cfg_pkg::MOSAIC_XLEN;
+      localparam int unsigned P_FETCH_N    = mosaic_cfg_pkg::MOSAIC_FETCH_OUTSTANDING;
+      localparam int unsigned P_REQ_W      = (P_FETCH_N <= 1) ? 1 : $clog2(P_FETCH_N);
+      localparam int unsigned P_ROB_N      = mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES;
+      localparam int unsigned P_EPOCH_W    = (P_ROB_N <= 1) ? 2 : ($clog2(P_ROB_N) + 1);
+      localparam int unsigned POD_BASE_W   = (CL_PROFILE_ID == 3) ? 4 : 2;
+      localparam int unsigned POD_L0_LINES = (CL_PROFILE_ID == 3) ? 128 : 64;
+      localparam logic [31:0] POD_PROD_ID  = (CL_PROFILE_ID == 3) ? 32'h5738_5044 : 32'h5734_5044;
+
+      localparam logic [63:0] POD_BASE_HASH = w4_chimera_mpu_pkg::w4_compute_cfg_hash64(
+          SKU,
+          8'(mosaic_cfg_pkg::MOSAIC_DECODE_WIDTH),
+          8'(mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH),
+          16'(mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES),
+          16'(mosaic_cfg_pkg::MOSAIC_INT_PRF_ENTRIES),
+          8'(mosaic_cfg_pkg::MOSAIC_LQ_ENTRIES),
+          8'(mosaic_cfg_pkg::MOSAIC_SQ_ENTRIES),
+          8'(mosaic_cfg_pkg::MOSAIC_LSU_UNITS),
+          8'(mosaic_cfg_pkg::MOSAIC_FP_UNITS),
+          8'(POD_VEC_ENABLE ? mosaic_cfg_pkg::MOSAIC_VEC_LANES : 0),
+          8'(mosaic_cfg_pkg::MOSAIC_IDEC_QUEUE_ENTRIES),
+          8'(mosaic_cfg_pkg::MOSAIC_IQ_ENTRIES),
+          16'(mosaic_cfg_pkg::MOSAIC_L1I_SETS),
+          16'(mosaic_cfg_pkg::MOSAIC_L1D_SETS),
+          8'(POD_BR_CKPTS),
+          16'd4,
+          (CL_PROFILE_ID == 2) ? 8'd4 : 8'd16,
+          (CL_PROFILE_ID == 2) ? 8'd4 : 8'd16,
+          (CL_PROFILE_ID == 2) ? 8'd4 : 8'd16,
+          8'd2,
+          ENABLE_CHIMERA_VM_FETCH,
+          PMM_PMLEN16_EN,
+          ENABLE_PG16K,
+          1'b1,
+          ENABLE_CHIMERA_VM_FETCH,
+          ENABLE_CHIMERA_VM_FETCH,
+          POD_VEC_ENABLE,
+          w4_chimera_mpu_pkg::w4_sku_generate_unconv(SKU)
+      );
+
+      localparam logic [63:0] POD_ELAB_HASH = w4_chimera_mpu_pkg::w4_mix64(
+          POD_BASE_HASH,
+          {32'h504F_4446, 8'(POD_BASE_W), 8'(CL_PROFILE_ID),
+           7'(POD_TLB_SETS), 4'(POD_TLB_WAYS), POD_VEC_ENABLE, 3'd0, SYNC_PRED_SRAM}
+      );
+      localparam bit POD_HASH_MATCH =
+          (EXPECTED_CFG_HASH == 64'd0) || (POD_ELAB_HASH == EXPECTED_CFG_HASH);
+
+      logic                 pod_rst_sync;
+      logic                 c0_im_req_v, c0_im_req_rdy, c1_im_req_v, c1_im_req_rdy;
+      logic [P_XLEN-1:0]    c0_im_req_addr, c1_im_req_addr;
+      logic [2:0]           c0_im_req_size, c1_im_req_size;
+      logic [P_REQ_W-1:0]   c0_im_req_id,   c1_im_req_id;
+      logic [P_EPOCH_W-1:0] c0_im_req_ep,   c1_im_req_ep;
+      logic                 c0_im_rsp_v, c0_im_rsp_rdy, c1_im_rsp_v, c1_im_rsp_rdy;
+
+      logic                 im_arb_rr_q;
+      logic                 im_arb_sel_c1_c;
+      logic                 im_br_req_v, im_br_req_rdy;
+      logic [P_XLEN-1:0]    im_br_req_addr;
+      logic [2:0]           im_br_req_size;
+      logic [P_REQ_W:0]     im_br_req_id;
+      logic [P_EPOCH_W-1:0] im_br_req_ep;
+      logic                 im_br_rsp_v, im_br_rsp_rdy;
+      logic [P_XLEN-1:0]    im_br_rsp_rdata;
+      logic                 im_br_rsp_fault;
+      logic [P_REQ_W:0]     im_br_rsp_id;
+      logic [P_EPOCH_W-1:0] im_br_rsp_ep;
+      logic [2:0]           im_br_rsp_len;
+
+      logic                 sh_dm_req_v, sh_dm_req_rdy, sh_dm_req_we;
+      logic [P_XLEN-1:0]    sh_dm_req_addr, sh_dm_req_wdata, sh_dm_rsp_rdata;
+      logic [2:0]           sh_dm_req_size;
+      logic [7:0]           sh_dm_req_wstrb;
+      logic                 sh_dm_req_amo, sh_dm_req_aq, sh_dm_req_rl;
+      logic [3:0]           sh_dm_req_amo_op;
+      logic                 sh_dm_rsp_v, sh_dm_rsp_rdy, sh_dm_rsp_fault;
+
+      logic [2:0]           pod_fus_state;
+      logic                 pod_fus_active, pod_fus_reject;
+      logic [4:0]           pod_fus_eff_w;
+      logic [1:0]           pod_dcls_mode, pod_dcls_err_dr;
+      logic [6:0]           pod_dcls_fsm;
+      logic                 pod_dcls_clamp, pod_dcls_fault, pod_dcls_locked;
+      logic                 pod_l0_fused, pod_l0_clean, pod_wb_done;
+      logic [3:0]           pod_wb_cnt;
+      logic                 c0_busy_w, c1_busy_w, c0_wfi_w, c1_wfi_w;
+      logic                 c0_trap_w, c1_trap_w, c0_snoop_busy_w, c1_snoop_busy_w;
+
+      assign im_arb_sel_c1_c = c1_im_req_v && (!c0_im_req_v || im_arb_rr_q);
+      assign im_br_req_v     = c0_im_req_v || c1_im_req_v;
+      assign im_br_req_addr  = im_arb_sel_c1_c ? c1_im_req_addr : c0_im_req_addr;
+      assign im_br_req_size  = im_arb_sel_c1_c ? c1_im_req_size : c0_im_req_size;
+      assign im_br_req_id    = {im_arb_sel_c1_c, (im_arb_sel_c1_c ? c1_im_req_id : c0_im_req_id)};
+      assign im_br_req_ep    = im_arb_sel_c1_c ? c1_im_req_ep   : c0_im_req_ep;
+      assign c0_im_req_rdy   = !im_arb_sel_c1_c && im_br_req_rdy;
+      assign c1_im_req_rdy   =  im_arb_sel_c1_c && im_br_req_rdy;
+
+      assign c0_im_rsp_v     = im_br_rsp_v && !im_br_rsp_id[P_REQ_W];
+      assign c1_im_rsp_v     = im_br_rsp_v &&  im_br_rsp_id[P_REQ_W];
+      assign im_br_rsp_rdy   = im_br_rsp_id[P_REQ_W] ? c1_im_rsp_rdy : c0_im_rsp_rdy;
+
+      always_ff @(posedge clk_main_a0) begin : ff_pod_im_rr
+        if (pod_rst_sync) begin
+          im_arb_rr_q <= 1'b0;
+        end else if (c0_im_req_v && c1_im_req_v && im_br_req_rdy) begin
+          im_arb_rr_q <= ~im_arb_rr_q;
+        end
+      end
+
+      /* verilator lint_off PINCONNECTEMPTY */
+      w4_pod_top #(
+          .CORE0_RESET_PC          (RESET_PC),
+          .CORE1_RESET_PC          (RESET_PC),
+          .BASE_WIDTH              (POD_BASE_W),
+          .TRUE_DONOR_POD_EN       (1'b1),
+          .RST_SYNC_STAGES         (2),
+          .SPLIT_W2_PACE_EN        (1'b0),
+          .POD_L0_BANK_LINES       (POD_L0_LINES),
+          .COH_DIR_LINES           ((CL_PROFILE_ID == 2) ? 4 : 32),
+          .DCLS_TIME_SKEW          (2),
+          .PRODUCT_ID              (POD_PROD_ID),
+          .VEC_ENABLE              (POD_VEC_ENABLE),
+          .BR_CKPTS                (POD_BR_CKPTS),
+          .VEC_COMPACT_PIPE128     (1'b1),
+          .GENERATE_UNCONV         (w4_chimera_mpu_pkg::w4_sku_generate_unconv(SKU)),
+          .PMM_PMLEN16_EN          (PMM_PMLEN16_EN),
+          .ENABLE_PG16K            (ENABLE_PG16K),
+          .CORE_FE_LBUF_LINES      (4),
+          .CORE_LB_DEPTH           ((CL_PROFILE_ID == 2) ? 4 : 16),
+          .CORE_BPU_UPD_N          ((CL_PROFILE_ID == 2) ? 4 : 16),
+          .CORE_FE_PF_N            ((CL_PROFILE_ID == 2) ? 4 : 16),
+          .L1_REG_DOUT_EN          (1'b0),
+          .ICG_EN                  (1'b0),
+          .ENABLE_LLB              (1'b0),
+          .ENABLE_W22_CSRS         (ENABLE_CHIMERA_VM_FETCH),
+          .ENABLE_AUX6_RENAME      (ENABLE_CHIMERA_VM_FETCH),
+          .ENABLE_CHIMERA_VM_FETCH (ENABLE_CHIMERA_VM_FETCH),
+          .SYNC_PRED_SRAM          (SYNC_PRED_SRAM),
+          .ENABLE_CORE_TILE_L0     (1'b0),
+          .USE_ICS55_HARD_SRAM     (1'b0),
+          .OMNI_EN                 (ENABLE_CHIMERA_VM_FETCH),
+          .CHIMERA_NANO_EN         (1'b0),
+          .CORE_TLB_SETS           (POD_TLB_SETS),
+          .CORE_TLB_WAYS           (POD_TLB_WAYS)
+      ) u_pod_complex (
+          .clk_i                    (clk_main_a0),
+          .rst_ni                   (core_rst_n_c),
+          .safety_rst_ni            (bridge_rst_n_c),
+          .rst_sync_o               (pod_rst_sync),
+          .core_en_i                (ocl_pod_core_en),
+          .cache_en_i               (ocl_cache_en),
+          .fab_dyn_i                (1'b1),
+          .fe_bpu_en_i              (ocl_fe_bpu_en),
+          .fe_fast_fetch_en_i       (ocl_fe_fast_fetch_en),
+          .coh_xbar_en_i            (1'b1),
+          .peer_l1_snoop_en_i       (1'b1),
+          .split_w2_pace_en_i       (1'b0),
+          .fused_donor_exec_en_i    (ocl_pod_donor_exec_en),
+          .pod_l0_en_i              (ocl_pod_l0_en),
+          .fuse_req_i               (ocl_pod_fuse_req),
+          .split_req_i              (ocl_pod_split_req),
+          .sw_coop_ack_i            (ocl_pod_sw_coop_ack),
+          .pending_obligations_i    (ocl_pod_pending_obligations),
+          .lockstep_req_i           (ocl_pod_lockstep_req),
+          .lockstep_exit_req_i      (ocl_pod_lockstep_exit_req),
+          .lockstep_hard_lock_i     (ocl_pod_lockstep_hard_lock),
+          .dcls_inj_err_i           (ocl_pod_dcls_inj_err),
+          .dcls_inj_field_sel_i     (ocl_pod_dcls_inj_field_sel),
+          .s1_inj_ret_val_flip_i    (ocl_pod_s1_inj_ret_val_flip),
+          .s1_inj_st_data_flip_i    (ocl_pod_s1_inj_st_data_flip),
+          .pod_mtime_i              (mtime_q),
+          .c0_imem_req_valid_o      (c0_im_req_v),
+          .c0_imem_req_ready_i      (c0_im_req_rdy),
+          .c0_imem_req_addr_o       (c0_im_req_addr),
+          .c0_imem_req_size_o       (c0_im_req_size),
+          .c0_imem_req_id_o         (c0_im_req_id),
+          .c0_imem_req_epoch_o      (c0_im_req_ep),
+          .c0_imem_rsp_valid_i      (c0_im_rsp_v),
+          .c0_imem_rsp_ready_o      (c0_im_rsp_rdy),
+          .c0_imem_rsp_rdata_i      (im_br_rsp_rdata),
+          .c0_imem_rsp_fault_i      (im_br_rsp_fault),
+          .c0_imem_rsp_id_i         (im_br_rsp_id[P_REQ_W-1:0]),
+          .c0_imem_rsp_epoch_i      (im_br_rsp_ep),
+          .c0_imem_rsp_len_i        (im_br_rsp_len),
+          .c0_dmem_req_valid_o      (),
+          .c0_dmem_req_ready_i      (1'b0),
+          .c0_dmem_req_we_o         (),
+          .c0_dmem_req_addr_o       (),
+          .c0_dmem_req_size_o       (),
+          .c0_dmem_req_wstrb_o      (),
+          .c0_dmem_req_wdata_o      (),
+          .c0_dmem_req_amo_o        (),
+          .c0_dmem_req_amo_op_o     (),
+          .c0_dmem_req_aq_o         (),
+          .c0_dmem_req_rl_o         (),
+          .c0_dmem_rsp_valid_i      (1'b0),
+          .c0_dmem_rsp_ready_o      (),
+          .c0_dmem_rsp_rdata_i      (64'd0),
+          .c0_dmem_rsp_fault_i      (1'b0),
+          .c0_snoop_inv_all_i       (core_snoop_inv_valid_c),
+          .c1_imem_req_valid_o      (c1_im_req_v),
+          .c1_imem_req_ready_i      (c1_im_req_rdy),
+          .c1_imem_req_addr_o       (c1_im_req_addr),
+          .c1_imem_req_size_o       (c1_im_req_size),
+          .c1_imem_req_id_o         (c1_im_req_id),
+          .c1_imem_req_epoch_o      (c1_im_req_ep),
+          .c1_imem_rsp_valid_i      (c1_im_rsp_v),
+          .c1_imem_rsp_ready_o      (c1_im_rsp_rdy),
+          .c1_imem_rsp_rdata_i      (im_br_rsp_rdata),
+          .c1_imem_rsp_fault_i      (im_br_rsp_fault),
+          .c1_imem_rsp_id_i         (im_br_rsp_id[P_REQ_W-1:0]),
+          .c1_imem_rsp_epoch_i      (im_br_rsp_ep),
+          .c1_imem_rsp_len_i        (im_br_rsp_len),
+          .c1_dmem_req_valid_o      (),
+          .c1_dmem_req_ready_i      (1'b0),
+          .c1_dmem_req_we_o         (),
+          .c1_dmem_req_addr_o       (),
+          .c1_dmem_req_size_o       (),
+          .c1_dmem_req_wstrb_o      (),
+          .c1_dmem_req_wdata_o      (),
+          .c1_dmem_req_amo_o        (),
+          .c1_dmem_req_amo_op_o     (),
+          .c1_dmem_req_aq_o         (),
+          .c1_dmem_req_rl_o         (),
+          .c1_dmem_rsp_valid_i      (1'b0),
+          .c1_dmem_rsp_ready_o      (),
+          .c1_dmem_rsp_rdata_i      (64'd0),
+          .c1_dmem_rsp_fault_i      (1'b0),
+          .c1_snoop_inv_all_i       (core_snoop_inv_valid_c),
+          .sh_dmem_req_valid_o      (sh_dm_req_v),
+          .sh_dmem_req_ready_i      (sh_dm_req_rdy),
+          .sh_dmem_req_we_o         (sh_dm_req_we),
+          .sh_dmem_req_addr_o       (sh_dm_req_addr),
+          .sh_dmem_req_size_o       (sh_dm_req_size),
+          .sh_dmem_req_wstrb_o      (sh_dm_req_wstrb),
+          .sh_dmem_req_wdata_o      (sh_dm_req_wdata),
+          .sh_dmem_req_amo_o        (sh_dm_req_amo),
+          .sh_dmem_req_amo_op_o     (sh_dm_req_amo_op),
+          .sh_dmem_req_aq_o         (sh_dm_req_aq),
+          .sh_dmem_req_rl_o         (sh_dm_req_rl),
+          .sh_dmem_rsp_valid_i      (sh_dm_rsp_v),
+          .sh_dmem_rsp_ready_o      (sh_dm_rsp_rdy),
+          .sh_dmem_rsp_rdata_i      (sh_dm_rsp_rdata),
+          .sh_dmem_rsp_fault_i      (sh_dm_rsp_fault),
+          .ext_dma_req_ready_o      (),
+          .ext_dma_rsp_valid_o      (),
+          .ext_dma_rsp_fault_o      (),
+          .product_id_o             (core_product_id),
+          .fusion_state_o           (pod_fus_state),
+          .fusion_active_o          (pod_fus_active),
+          .fusion_protocol_reject_o (pod_fus_reject),
+          .fusion_effective_width_o (pod_fus_eff_w),
+          .dcls_active_mode_o       (pod_dcls_mode),
+          .dcls_fsm_state_code_o    (pod_dcls_fsm),
+          .dcls_bus_clamp_o         (pod_dcls_clamp),
+          .dcls_safe_fault_o        (pod_dcls_fault),
+          .dcls_lockstep_locked_o   (pod_dcls_locked),
+          .dcls_err_dr_o            (pod_dcls_err_dr),
+          .dcls_fault_cause_mask_o  (),
+          .dcls_lockstep_cyc_o      (),
+          .dcls_fault_cnt_o         (pod_dcls_fault_cnt_w),
+          .dcls_escaped_stores_o    (pod_dcls_escaped_stores_w),
+          .dcls_irq_mask_o          (),
+          .wb_drain_done_o          (pod_wb_done),
+          .wb_drain_cnt_o           (pod_wb_cnt),
+          .l0_mode_fused_o          (pod_l0_fused),
+          .l0_barrier_clean_o       (pod_l0_clean),
+          .l0_lockstep_mode_o       (),
+          .l0_snoop_en_o            (),
+          .l0_s0_hit_cnt_o          (),
+          .l0_s1_hit_cnt_o          (),
+          .l0_dual_bank_hit_cnt_o   (),
+          .l0_bank_conflict_cnt_o   (),
+          .l0_snoop_inv_cnt_o       (),
+          .l0_flash_inv_cnt_o       (),
+          .coh_dir_req_ctr_o        (),
+          .coh_snoop_ctr_o          (),
+          .coh_wb_drain_ctr_o       (),
+          .coh_evict_snoop_ctr_o    (),
+          .coh_upg_ctr_o            (),
+          .c0_commit_ctr_o          (core_commit_ctr),
+          .c0_arch_pc_o             (core_arch_pc),
+          .c0_inflight_busy_o       (c0_busy_w),
+          .c0_trap_valid_o          (c0_trap_w),
+          .c0_wfi_halt_o            (c0_wfi_w),
+          .c0_rob_occupied_o        (),
+          .c0_ev_valid_o            (),
+          .c0_ev_pc_o               (),
+          .c1_commit_ctr_o          (pod_c1_commit_ctr_w),
+          .c1_arch_pc_o             (),
+          .c1_inflight_busy_o       (c1_busy_w),
+          .c1_trap_valid_o          (c1_trap_w),
+          .c1_wfi_halt_o            (c1_wfi_w),
+          .c1_rob_occupied_o        (),
+          .c1_ev_valid_o            (),
+          .c1_ev_pc_o               (),
+          .c0_coh_wr_valid_o        (),
+          .c0_coh_wr_addr_o         (),
+          .c0_coh_wr_bytes_o        (),
+          .c0_coh_wr_all_o          (),
+          .c0_coh_snoop_busy_o      (c0_snoop_busy_w),
+          .c1_coh_wr_valid_o        (),
+          .c1_coh_wr_addr_o         (),
+          .c1_coh_wr_bytes_o        (),
+          .c1_coh_wr_all_o          (),
+          .c1_coh_snoop_busy_o      (c1_snoop_busy_w),
+          .c0_local_issue_cnt_o     (pod_c0_local_issue_cnt_w),
+          .c0_local_exec_cnt_o      (pod_c0_local_exec_cnt_w),
+          .c0_local_wb_cnt_o        (),
+          .c1_donor_issue_cnt_o     (pod_c1_donor_issue_cnt_w),
+          .c1_donor_exec_cnt_o      (pod_c1_donor_exec_cnt_w),
+          .c1_donor_wb_cnt_o        (),
+          .l0_bank0_hits_o          (pod_l0_bank0_hits_w),
+          .l0_bank1_hits_o          (pod_l0_bank1_hits_w),
+          .mode_transition_cyc_o    (pod_mode_transition_cyc_w),
+          .last_transition_cyc_o    ()
+      );
+      /* verilator lint_on PINCONNECTEMPTY */
+
+      w4_chimera_mpu_axi4_bridge #(
+          .ADDR_W   (P_XLEN),
+          .DATA_W   (P_XLEN),
+          .ID_W     (S_AXI_ID_W),
+          .REQ_ID_W (P_REQ_W + 1),
+          .EPOCH_W  (P_EPOCH_W)
+      ) u_pod_axi4_bridge (
+          .clk_i             (clk_main_a0),
+          .rst_i             (pod_rst_sync),
+          .imem_req_valid_i  (im_br_req_v),
+          .imem_req_ready_o  (im_br_req_rdy),
+          .imem_req_addr_i   (im_br_req_addr),
+          .imem_req_size_i   (im_br_req_size),
+          .imem_req_id_i     (im_br_req_id),
+          .imem_req_epoch_i  (im_br_req_ep),
+          .imem_rsp_valid_o  (im_br_rsp_v),
+          .imem_rsp_ready_i  (im_br_rsp_rdy),
+          .imem_rsp_rdata_o  (im_br_rsp_rdata),
+          .imem_rsp_fault_o  (im_br_rsp_fault),
+          .imem_rsp_id_o     (im_br_rsp_id),
+          .imem_rsp_epoch_o  (im_br_rsp_ep),
+          .imem_rsp_len_o    (im_br_rsp_len),
+          .dmem_req_valid_i  (sh_dm_req_v),
+          .dmem_req_ready_o  (sh_dm_req_rdy),
+          .dmem_req_we_i     (sh_dm_req_we),
+          .dmem_req_addr_i   (sh_dm_req_addr),
+          .dmem_req_size_i   (sh_dm_req_size),
+          .dmem_req_wstrb_i  (sh_dm_req_wstrb),
+          .dmem_req_wdata_i  (sh_dm_req_wdata),
+          .dmem_req_amo_i    (sh_dm_req_amo),
+          .dmem_req_amo_op_i (sh_dm_req_amo_op),
+          .dmem_req_aq_i     (sh_dm_req_aq),
+          .dmem_req_rl_i     (sh_dm_req_rl),
+          .dmem_rsp_valid_o  (sh_dm_rsp_v),
+          .dmem_rsp_ready_i  (sh_dm_rsp_rdy),
+          .dmem_rsp_rdata_o  (sh_dm_rsp_rdata),
+          .dmem_rsp_fault_o  (sh_dm_rsp_fault),
+          .m_axi_awid_o      (core_awid),
+          .m_axi_awaddr_o    (core_awaddr),
+          .m_axi_awlen_o     (core_awlen),
+          .m_axi_awsize_o    (core_awsize),
+          .m_axi_awburst_o   (core_awburst),
+          .m_axi_awlock_o    (core_awlock),
+          .m_axi_awcache_o   (core_awcache),
+          .m_axi_awprot_o    (core_awprot),
+          .m_axi_awqos_o     (core_awqos),
+          .m_axi_awvalid_o   (core_awvalid),
+          .m_axi_awready_i   (core_awready),
+          .m_axi_wdata_o     (core_wdata),
+          .m_axi_wstrb_o     (core_wstrb),
+          .m_axi_wlast_o     (core_wlast),
+          .m_axi_wvalid_o    (core_wvalid),
+          .m_axi_wready_i    (core_wready),
+          .m_axi_bid_i       (core_bid),
+          .m_axi_bresp_i     (core_bresp),
+          .m_axi_bvalid_i    (core_bvalid),
+          .m_axi_bready_o    (core_bready),
+          .m_axi_arid_o      (core_arid),
+          .m_axi_araddr_o    (core_araddr),
+          .m_axi_arlen_o     (core_arlen),
+          .m_axi_arsize_o    (core_arsize),
+          .m_axi_arburst_o   (core_arburst),
+          .m_axi_arlock_o    (core_arlock),
+          .m_axi_arcache_o   (core_arcache),
+          .m_axi_arprot_o    (core_arprot),
+          .m_axi_arqos_o     (core_arqos),
+          .m_axi_arvalid_o   (core_arvalid),
+          .m_axi_arready_i   (core_arready),
+          .m_axi_rid_i       (core_rid),
+          .m_axi_rdata_i     (core_rdata),
+          .m_axi_rresp_i     (core_rresp),
+          .m_axi_rlast_i     (core_rlast),
+          .m_axi_rvalid_i    (core_rvalid),
+          .m_axi_rready_o    (core_rready),
+          .snoop_inv_valid_i (core_snoop_inv_valid_c),
+          .snoop_inv_all_i   (core_snoop_inv_all_c),
+          .snoop_inv_pa_i    (core_snoop_inv_pa_c)
+      );
+
+      assign pod_status_w = {
+          1'b1,
+          pod_wb_cnt,
+          pod_wb_done,
+          pod_l0_clean,
+          pod_l0_fused,
+          pod_dcls_err_dr,
+          pod_dcls_locked,
+          pod_dcls_fault,
+          pod_dcls_clamp,
+          pod_dcls_fsm,
+          pod_dcls_mode,
+          pod_fus_eff_w,
+          pod_fus_reject,
+          pod_fus_active,
+          pod_fus_state
+      };
+
+      assign core_product_sku      = SKU;
+      assign core_product_node     = NODE;
+      assign core_product_cfg_hash = POD_ELAB_HASH;
+      assign core_cfg_hash_match   = POD_HASH_MATCH;
+      assign core_geom_sku_match   = POD_HASH_MATCH;
+      assign core_geom_rob_n       = 16'(mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES);
+      assign core_geom_prf_n       = 16'(mosaic_cfg_pkg::MOSAIC_INT_PRF_ENTRIES);
+      assign core_geom_decode_w    = 8'(mosaic_cfg_pkg::MOSAIC_DECODE_WIDTH);
+      assign core_geom_retire_w    = 8'(mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH);
+      assign core_geom_lq_n        = 8'(mosaic_cfg_pkg::MOSAIC_LQ_ENTRIES);
+      assign core_geom_sq_n        = 8'(mosaic_cfg_pkg::MOSAIC_SQ_ENTRIES);
+      assign core_wfi_halt         = (pod_fus_active || (ocl_pod_core_en == 2'b01))
+                                     ? c0_wfi_w
+                                     : ((ocl_pod_core_en == 2'b10) ? c1_wfi_w : (c0_wfi_w && c1_wfi_w));
+      assign core_inflight_busy    = c0_busy_w || c1_busy_w;
+      assign core_ztso_snoop_busy  = c0_snoop_busy_w || c1_snoop_busy_w;
+      assign core_priv_mode        = 2'b11;
+      assign core_ztso_en          = 1'b1;
+      assign core_cycle_ctr        = mtime_q[31:0];
+      assign core_trap_valid       = c0_trap_w || c1_trap_w;
+      assign core_trap_cause       = 64'd0;
+      assign core_trap_epc         = core_arch_pc;
+      assign core_vec_retire_ctr   = 32'd0;
+      assign core_ztso_replay_ctr  = 32'd0;
+      assign core_ras_fault_cnt    = pod_dcls_fault_cnt_w[15:0];
+      /* verilator lint_off UNUSEDSIGNAL */
+      wire _unused_pod_ocl_c = ocl_ztso_force_en ^ ocl_pg16k_en;
+      /* verilator lint_on UNUSEDSIGNAL */
     end else begin : gen_param_core_axi4
       // Parameterized SYNC_PRED_SRAM override OR distinct W4_F2_BRINGUP profile:
       // directly elaborates w4_chimera_mpu_top with exact SYNC_PRED_SRAM +
@@ -1077,6 +1599,31 @@ module cl_mosaicrv #(
       assign core_geom_sku_match   = (CL_PROFILE_ID == 0) ? (p_core_geom_match && PARAM_HASH_MATCH)
                                                           : PARAM_HASH_MATCH;
       assign core_ras_fault_cnt    = 16'd0;
+    end
+
+    if (!IS_POD_PROFILE) begin : gen_no_pod_tieoff
+      assign pod_status_w              = 32'd0;
+      assign pod_dcls_fault_cnt_w      = 32'd0;
+      assign pod_dcls_escaped_stores_w = 32'd0;
+      assign pod_c0_local_exec_cnt_w   = 32'd0;
+      assign pod_c1_donor_exec_cnt_w   = 32'd0;
+      assign pod_c0_local_issue_cnt_w  = 32'd0;
+      assign pod_c1_donor_issue_cnt_w  = 32'd0;
+      assign pod_l0_bank0_hits_w       = 32'd0;
+      assign pod_l0_bank1_hits_w       = 32'd0;
+      assign pod_mode_transition_cyc_w = 32'd0;
+      assign pod_c1_commit_ctr_w       = 32'd0;
+      /* verilator lint_off UNUSEDSIGNAL */
+      wire _unused_nonpod_ocl_c = &{1'b0, ocl_pod_fuse_req, ocl_pod_split_req,
+                                    ocl_pod_lockstep_req, ocl_pod_lockstep_exit_req,
+                                    ocl_pod_sw_coop_ack, ocl_pod_donor_exec_en,
+                                    ocl_pod_l0_en, ocl_pod_lockstep_hard_lock,
+                                    ocl_pod_dcls_inj_err, ocl_pod_dcls_inj_field_sel,
+                                    ocl_pod_s1_inj_ret_val_flip, ocl_pod_s1_inj_st_data_flip,
+                                    ocl_pod_core_en, ocl_pod_pending_obligations,
+                                    POD_VEC_ENABLE, (POD_BR_CKPTS != 0),
+                                    (POD_TLB_SETS != 0), (POD_TLB_WAYS != 0)};
+      /* verilator lint_on UNUSEDSIGNAL */
     end
   endgenerate
 

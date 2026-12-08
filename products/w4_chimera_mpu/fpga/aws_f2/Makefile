@@ -45,6 +45,20 @@ ifeq ($(CL_PROFILE),W4_F2_BRINGUP)
   SKU_DEFS       := -DW4_DEFAULT_SKU_130NM
   CL_EXTRA_G     := -GPMM_PMLEN16_EN=1 -GENABLE_PG16K=1 -GENABLE_CHIMERA_VM_FETCH=1
   SIM_SUBDIR     := sim_bringup
+else ifeq ($(CL_PROFILE),W4_POD_F2)
+  CL_PROFILE_ID  := 2
+  CL_PROFILE_TAG := 0x57345044
+  SKU_OUT_DIR    := $(CURDIR)/$(BUILD_DIR)/profile_W4_POD_F2
+  SKU_DEFS       := -DW4_DEFAULT_SKU_130NM
+  CL_EXTRA_G     := -GPMM_PMLEN16_EN=0 -GENABLE_PG16K=0 -GENABLE_CHIMERA_VM_FETCH=0 -GPOD_VEC_ENABLE=0 -GPOD_BR_CKPTS=4 -GPOD_TLB_SETS=2 -GPOD_TLB_WAYS=2
+  SIM_SUBDIR     := sim_w4pd
+else ifeq ($(CL_PROFILE),W8_POD_F2)
+  CL_PROFILE_ID  := 3
+  CL_PROFILE_TAG := 0x57385044
+  SKU_OUT_DIR    := $(CURDIR)/$(BUILD_DIR)/profile_W8_POD_F2
+  SKU_DEFS       := -DW4_DEFAULT_SKU_130NM
+  CL_EXTRA_G     := -GPMM_PMLEN16_EN=0 -GENABLE_PG16K=0 -GENABLE_CHIMERA_VM_FETCH=0 -GPOD_VEC_ENABLE=0 -GPOD_BR_CKPTS=4 -GPOD_TLB_SETS=4 -GPOD_TLB_WAYS=2
+  SIM_SUBDIR     := sim_w8pd
 else
   CL_PROFILE_ID  := 0
   CL_PROFILE_TAG := 0x50524F44
@@ -66,6 +80,7 @@ VLIB_FLAGS   := -y $(CORE_RTL_DIR) -y $(COMM_RTL_DIR)
 CORE_PKGS    := $(CORE_RTL_DIR)/mosaic_pkg.sv $(CORE_RTL_DIR)/mosaic_uop_pkg.sv
 PROD_PKG     := $(PROD_ROOT)/rtl/w4_chimera_mpu_pkg.sv
 PROD_TOP     := $(PROD_ROOT)/rtl/w4_chimera_mpu_top.sv
+POD_TOP      := $(PROD_ROOT)/rtl/w4_pod_top.sv
 AXI4_BRIDGE  := $(PROD_ROOT)/bus/w4_chimera_mpu_axi4_bridge.sv
 AXI4_TOP     := $(PROD_ROOT)/bus/w4_chimera_mpu_axi4_top.sv
 CORE_VLT     := $(PROD_ROOT)/verify/mosaic_core_lint.vlt
@@ -164,7 +179,13 @@ CORE_SLANG   := $(CORE_RTL_DIR)/mosaic_ztso_snoop.sv \
                 $(CORE_RTL_DIR)/mosaic_vpu_pipe128.sv \
                 $(CORE_RTL_DIR)/mosaic_vrf.sv \
                 $(CORE_RTL_DIR)/mosaic_wb_arbiter.sv \
-                $(CORE_RTL_DIR)/mosaic_core.sv
+                $(CORE_RTL_DIR)/mosaic_core.sv \
+                $(CORE_RTL_DIR)/mosaic_core_fusion.sv \
+                $(CORE_RTL_DIR)/mosaic_distributed_rob.sv \
+                $(CORE_RTL_DIR)/mosaic_dualcore_coh_xbar.sv \
+                $(CORE_RTL_DIR)/mosaic_tile_l0_pod_coh.sv \
+                $(CORE_RTL_DIR)/mosaic_trimode_dcls_ctrl.sv \
+                $(CORE_RTL_DIR)/mosaic_fused_dualcore.sv
 
 VLINT_FLAGS  := --lint-only -Wall -Wno-DECLFILENAME
 BENCH_DIR    := $(REPO_ROOT)/tests/benchmarks/elf
@@ -187,6 +208,10 @@ help:
 ensure-manifest:
 ifeq ($(CL_PROFILE),W4_F2_BRINGUP)
 	@$(PYTHON) scripts/gen_f2_bringup_manifest.py --out $(SKU_OUT_DIR) --sync-pred-sram $(SYNC_PRED_SRAM)
+else ifeq ($(CL_PROFILE),W4_POD_F2)
+	@$(PYTHON) scripts/gen_f2_pod_manifest.py --profile W4_POD_F2 --out $(SKU_OUT_DIR) --sync-pred-sram $(SYNC_PRED_SRAM)
+else ifeq ($(CL_PROFILE),W8_POD_F2)
+	@$(PYTHON) scripts/gen_f2_pod_manifest.py --profile W8_POD_F2 --out $(SKU_OUT_DIR) --sync-pred-sram $(SYNC_PRED_SRAM)
 else
 	@$(PYTHON) $(PROD_ROOT)/scripts/gen_product_manifest.py --sku $(SKU) --out $(SKU_OUT_DIR)
 endif
@@ -216,11 +241,11 @@ lint: ensure-manifest
 	  -GSYNC_PRED_SRAM=$(SYNC_PRED_SRAM) \
 	  $(CL_EXTRA_G) \
 	  --top-module cl_mosaicrv \
-	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) $(AXI4_BRIDGE) $(AXI4_TOP) \
+	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) $(POD_TOP) $(AXI4_BRIDGE) $(AXI4_TOP) \
 	  $(F2_CL_RTL)
 	@echo "=== slang-tidy AST & RTL hygiene check ==="
 	$(SLANG_TIDY) --std 1800-2017 --single-unit $(INC_FLAGS) \
-	  $(CORE_PKGS) $(PROD_PKG) $(CORE_SLANG) $(PROD_TOP) $(AXI4_BRIDGE) $(AXI4_TOP) \
+	  $(CORE_PKGS) $(PROD_PKG) $(CORE_SLANG) $(PROD_TOP) $(POD_TOP) $(AXI4_BRIDGE) $(AXI4_TOP) \
 	  $(F2_CL_RTL)
 	@echo "PASS: cl_mosaicrv Verilator -Wall + slang-tidy clean (0 warnings, 0 errors)."
 
@@ -240,7 +265,7 @@ $(SIM_BIN): ensure-manifest $(F2_CL_RTL) tb_aws_f2_cl_cosim.cpp
 	  $(CL_EXTRA_G) \
 	  $(INC_FLAGS) $(VLIB_FLAGS) $(CORE_VLT) \
 	  -CFLAGS "$(SIM_OPT) -std=c++17 -I$(GEN_SIM_DIR) -DEXPECTED_CL_GIT_SHA=0x$(CL_GIT_SHA)u -DEXPECTED_SYNC_PRED_SRAM=$(SYNC_PRED_SRAM)u -DEXPECTED_CL_PROFILE_ID=$(CL_PROFILE_ID)u -DEXPECTED_CL_PROFILE_TAG=$(CL_PROFILE_TAG)u" \
-	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) $(AXI4_BRIDGE) $(AXI4_TOP) \
+	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) $(POD_TOP) $(AXI4_BRIDGE) $(AXI4_TOP) \
 	  $(F2_CL_RTL) \
 	  tb_aws_f2_cl_cosim.cpp
 

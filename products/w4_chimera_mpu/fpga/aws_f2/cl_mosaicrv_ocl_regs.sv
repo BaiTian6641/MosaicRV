@@ -33,7 +33,7 @@ module cl_mosaicrv_ocl_regs #(
     parameter int unsigned WDG_MIN_CYCLES    = 8,
     parameter int unsigned WDG_MAX_CYCLES    = 1984,          // 7.936 us @ 250 MHz (strictly <2000 cyc / 8 us)
     parameter logic [31:0] CL_GIT_SHA        = 32'h0000_0000, // Build-time git rev-parse --short=8 HEAD (0 = unset)
-    parameter int unsigned CL_PROFILE_ID     = 0,             // 0 = W4_STD_PROD ("PROD"), 1 = W4_F2_BRINGUP ("F2BU")
+    parameter int unsigned CL_PROFILE_ID     = 0,             // 0="PROD", 1="F2BU", 2="W4PD", 3="W8PD"
     parameter int unsigned CLOCK_RECIPE_A_ID = 1,             // 1 = Official F2 Recipe A1 (clk_main_a0 = 250 MHz)
     parameter int unsigned NUM_CORES         = 1,
     parameter bit          CORE_AUTO_START   = 1'b0,
@@ -137,13 +137,43 @@ module cl_mosaicrv_ocl_regs #(
 
     // ----------------------------------------- Watchdog Diagnostics
     output logic [31:0]          wdg_timeout_cnt_o,
-    output logic                 wdg_timeout_pulse_o
+    output logic                 wdg_timeout_pulse_o,
+
+    // ----------------------------------------- Tri-Mode Pod Control & Telemetry (W4PD / W8PD)
+    output logic                 pod_fuse_req_o,
+    output logic                 pod_split_req_o,
+    output logic                 pod_lockstep_req_o,
+    output logic                 pod_lockstep_exit_req_o,
+    output logic                 pod_sw_coop_ack_o,
+    output logic                 pod_donor_exec_en_o,
+    output logic                 pod_l0_en_o,
+    output logic                 pod_lockstep_hard_lock_o,
+    output logic                 pod_dcls_inj_err_o,
+    output logic [2:0]           pod_dcls_inj_field_sel_o,
+    output logic                 pod_s1_inj_ret_val_flip_o,
+    output logic                 pod_s1_inj_st_data_flip_o,
+    output logic [1:0]           pod_core_en_o,
+    output logic [7:0]           pod_pending_obligations_o,
+    input  logic [31:0]          pod_status_i              = 32'd0,
+    input  logic [31:0]          pod_dcls_fault_cnt_i      = 32'd0,
+    input  logic [31:0]          pod_dcls_escaped_stores_i = 32'd0,
+    input  logic [31:0]          pod_c0_local_exec_cnt_i   = 32'd0,
+    input  logic [31:0]          pod_c1_donor_exec_cnt_i   = 32'd0,
+    input  logic [31:0]          pod_c0_local_issue_cnt_i  = 32'd0,
+    input  logic [31:0]          pod_c1_donor_issue_cnt_i  = 32'd0,
+    input  logic [31:0]          pod_l0_bank0_hits_i       = 32'd0,
+    input  logic [31:0]          pod_l0_bank1_hits_i       = 32'd0,
+    input  logic [31:0]          pod_mode_transition_cyc_i = 32'd0,
+    input  logic [31:0]          pod_c1_commit_ctr_i       = 32'd0
 );
 
   localparam logic [31:0] MAGIC_VALUE      = 32'h4D52_5646; // "MRVF"
   localparam logic [31:0] WDG_ERR_RDATA    = 32'hDEAD_FA17;
   localparam logic [31:0] PROFILE_TAG_PROD = 32'h5052_4F44; // "PROD" (W4_STD_PROD)
   localparam logic [31:0] PROFILE_TAG_F2BU = 32'h4632_4255; // "F2BU" (W4_F2_BRINGUP)
+  localparam logic [31:0] PROFILE_TAG_W4PD = 32'h5734_5044; // "W4PD" (W4_POD_F2)
+  localparam logic [31:0] PROFILE_TAG_W8PD = 32'h5738_5044; // "W8PD" (W8_POD_F2)
+  localparam logic [31:0] POD_CTRL_RST_VAL = 32'h0000_C070; // core_en=2'b11, l0_en=1, donor_en=1, coop_ack=1
   localparam logic [7:0]  OCL_ABI_VERSION  = 8'h02;
   localparam logic [1:0]  AXI_RESP_OKAY    = 2'b00;
   localparam logic [1:0]  AXI_RESP_SLVERR  = 2'b10;
@@ -184,6 +214,18 @@ module cl_mosaicrv_ocl_regs #(
   localparam logic [11:0] REG_GEOM_SUMMARY_1   = 12'h070;
   localparam logic [11:0] REG_FLR_COUNT        = 12'h074;
   localparam logic [11:0] REG_WDG_CLAMP_CNT    = 12'h078;
+  localparam logic [11:0] REG_POD_CTRL         = 12'h07C;
+  localparam logic [11:0] REG_POD_STATUS       = 12'h080;
+  localparam logic [11:0] REG_POD_DCLS_FAULTS  = 12'h084;
+  localparam logic [11:0] REG_POD_ESCAPED_ST   = 12'h088;
+  localparam logic [11:0] REG_POD_C0_EXEC_CNT  = 12'h08C;
+  localparam logic [11:0] REG_POD_C1_DONOR_CNT = 12'h090;
+  localparam logic [11:0] REG_POD_C0_ISS_CNT   = 12'h094;
+  localparam logic [11:0] REG_POD_C1_ISS_CNT   = 12'h098;
+  localparam logic [11:0] REG_POD_L0_B0_HITS   = 12'h09C;
+  localparam logic [11:0] REG_POD_L0_B1_HITS   = 12'h0A0;
+  localparam logic [11:0] REG_POD_TRANS_CYC    = 12'h0A4;
+  localparam logic [11:0] REG_POD_C1_COMMIT    = 12'h0A8;
 
   // Unused upper OCL address bits (4 KiB BAR0 OCL aperture)
   /* verilator lint_off UNUSEDSIGNAL */
@@ -208,6 +250,7 @@ module cl_mosaicrv_ocl_regs #(
   logic [15:0] wdg_limit_q;
   logic [31:0] wdg_clamp_cnt_q;
   logic [31:0] scratch_q;
+  logic [31:0] pod_ctrl_q;
 
   logic        trap_latched_q;
   logic [31:0] trap_cause_lo_q;
@@ -297,7 +340,10 @@ module cl_mosaicrv_ocl_regs #(
       eff_wr_strb_c[0] ? eff_wr_data_c[7:0]  : wdg_limit_q[7:0]
   };
 
-  assign cl_profile_tag_c = (CL_PROFILE_ID == 0) ? PROFILE_TAG_PROD : PROFILE_TAG_F2BU;
+  assign cl_profile_tag_c = (CL_PROFILE_ID == 0) ? PROFILE_TAG_PROD :
+                            (CL_PROFILE_ID == 2) ? PROFILE_TAG_W4PD :
+                            (CL_PROFILE_ID == 3) ? PROFILE_TAG_W8PD :
+                                                   PROFILE_TAG_F2BU;
 
   // Accept AW/W independently while IDLE (or capture while waiting for partner)
   assign s_ocl_awready_o = (state_q == ST_IDLE) && !aw_cap_q;
@@ -358,9 +404,21 @@ module cl_mosaicrv_ocl_regs #(
       REG_CL_PROFILE_ID:   local_rdata_c = cl_profile_tag_c;
       REG_GEOM_SUMMARY_0:  local_rdata_c = {geom_rob_n_i, geom_prf_n_i};
       REG_GEOM_SUMMARY_1:  local_rdata_c = {geom_decode_w_i, geom_retire_w_i, geom_lq_n_i, geom_sq_n_i};
-      REG_FLR_COUNT:       local_rdata_c = {flr_abort_cnt_q, flr_count_q};
-      REG_WDG_CLAMP_CNT:   local_rdata_c = wdg_clamp_cnt_q;
-      default:             local_rdata_c = 32'd0;
+      REG_FLR_COUNT:        local_rdata_c = {flr_abort_cnt_q, flr_count_q};
+      REG_WDG_CLAMP_CNT:    local_rdata_c = wdg_clamp_cnt_q;
+      REG_POD_CTRL:         local_rdata_c = pod_ctrl_q;
+      REG_POD_STATUS:       local_rdata_c = pod_status_i;
+      REG_POD_DCLS_FAULTS:  local_rdata_c = pod_dcls_fault_cnt_i;
+      REG_POD_ESCAPED_ST:   local_rdata_c = pod_dcls_escaped_stores_i;
+      REG_POD_C0_EXEC_CNT:  local_rdata_c = pod_c0_local_exec_cnt_i;
+      REG_POD_C1_DONOR_CNT: local_rdata_c = pod_c1_donor_exec_cnt_i;
+      REG_POD_C0_ISS_CNT:   local_rdata_c = pod_c0_local_issue_cnt_i;
+      REG_POD_C1_ISS_CNT:   local_rdata_c = pod_c1_donor_issue_cnt_i;
+      REG_POD_L0_B0_HITS:   local_rdata_c = pod_l0_bank0_hits_i;
+      REG_POD_L0_B1_HITS:   local_rdata_c = pod_l0_bank1_hits_i;
+      REG_POD_TRANS_CYC:    local_rdata_c = pod_mode_transition_cyc_i;
+      REG_POD_C1_COMMIT:    local_rdata_c = pod_c1_commit_ctr_i;
+      default:              local_rdata_c = 32'd0;
     endcase
   end
 
@@ -396,6 +454,21 @@ module cl_mosaicrv_ocl_regs #(
   assign pg16k_en_o          = pg16k_en_q;
   assign wdg_timeout_cnt_o   = wdg_timeout_cnt_q;
   assign wdg_timeout_pulse_o = wdg_timeout_pulse_q;
+
+  assign pod_fuse_req_o            = pod_ctrl_q[0];
+  assign pod_split_req_o           = pod_ctrl_q[1];
+  assign pod_lockstep_req_o        = pod_ctrl_q[2];
+  assign pod_lockstep_exit_req_o   = pod_ctrl_q[3];
+  assign pod_sw_coop_ack_o         = pod_ctrl_q[4];
+  assign pod_donor_exec_en_o       = pod_ctrl_q[5];
+  assign pod_l0_en_o               = pod_ctrl_q[6];
+  assign pod_lockstep_hard_lock_o  = pod_ctrl_q[7];
+  assign pod_dcls_inj_err_o        = pod_ctrl_q[8];
+  assign pod_dcls_inj_field_sel_o  = pod_ctrl_q[11:9];
+  assign pod_s1_inj_ret_val_flip_o = pod_ctrl_q[12];
+  assign pod_s1_inj_st_data_flip_o = pod_ctrl_q[13];
+  assign pod_core_en_o             = pod_ctrl_q[15:14];
+  assign pod_pending_obligations_o = pod_ctrl_q[23:16];
 
   // -------------------------------------------------------------------------
   // Main Sequential Logic (Reset-Free FIFO Storage + Sync-Reset Control)
@@ -436,6 +509,7 @@ module cl_mosaicrv_ocl_regs #(
       wdg_limit_q         <= 16'(WDG_INIT_CLAMPED);
       wdg_clamp_cnt_q     <= 32'd0;
       scratch_q           <= 32'd0;
+      pod_ctrl_q          <= POD_CTRL_RST_VAL;
 
       trap_latched_q      <= 1'b0;
       trap_cause_lo_q     <= 32'd0;
@@ -466,6 +540,7 @@ module cl_mosaicrv_ocl_regs #(
       if (flr_reset_i) begin
         core_run_q      <= CORE_AUTO_START;
         core_soft_rst_q <= 1'b0;
+        pod_ctrl_q      <= POD_CTRL_RST_VAL;
         trap_latched_q  <= 1'b0;
         trap_cause_lo_q <= 32'd0;
         trap_epc_q      <= 64'd0;
@@ -554,6 +629,14 @@ module cl_mosaicrv_ocl_regs #(
                   if (eff_wr_strb_c[1]) scratch_q[15:8]  <= eff_wr_data_c[15:8];
                   if (eff_wr_strb_c[2]) scratch_q[23:16] <= eff_wr_data_c[23:16];
                   if (eff_wr_strb_c[3]) scratch_q[31:24] <= eff_wr_data_c[31:24];
+                end
+                REG_POD_CTRL: begin
+                  if (!flr_reset_i) begin
+                    if (eff_wr_strb_c[0]) pod_ctrl_q[7:0]   <= eff_wr_data_c[7:0];
+                    if (eff_wr_strb_c[1]) pod_ctrl_q[15:8]  <= eff_wr_data_c[15:8];
+                    if (eff_wr_strb_c[2]) pod_ctrl_q[23:16] <= eff_wr_data_c[23:16];
+                    if (eff_wr_strb_c[3]) pod_ctrl_q[31:24] <= eff_wr_data_c[31:24];
+                  end
                 end
                 default: ;
               endcase
