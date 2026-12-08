@@ -1,7 +1,7 @@
 {
-  "schema_version": "w25-omni-sby-formal-summary-v4",
+  "schema_version": "w25-omni-sby-formal-summary-v5",
   "generated_date": "2026-12-07",
-  "base_commit": "61519a83",
+  "base_commit": "625abf23",
   "zero_formal_workarounds": true,
   "tools": {
     "sby": "SBY v0.69",
@@ -13,15 +13,15 @@
     "slang_plugin_sha256": "ca0f06c27f7f0f49ea54f40372b6eed699f027cf5041956a38876db6045503c1"
   },
   "aggregate_totals": {
-    "total_sby_tasks": 76,
-    "verified_ok_tasks": 76,
+    "total_sby_tasks": 80,
+    "verified_ok_tasks": 80,
     "pass_rate_pct": 100.0,
     "logical_formal_failures": 0,
     "yosys_builtin_sv_parser_errors": 0,
-    "total_rtl_mutants": 17,
-    "mutants_killed": 17,
+    "total_rtl_mutants": 18,
+    "mutants_killed": 18,
     "mutant_kill_rate_pct": 100.0,
-    "lean4_theorems_proved": 52,
+    "lean4_theorems_proved": 56,
     "lean4_foundations": [
       "Classical.choice",
       "Quot.sound",
@@ -30,7 +30,7 @@
     "new_omni_suite_pass_rate_pct": 100.0,
     "aux6_suite_pass_rate_pct": 100.0,
     "wasm_sandbox_and_fe_wasm_pass_rate_pct": 100.0,
-    "w25_perf_and_677_closure_note": "ALL 76/76 (100.0%) SBY tasks across all 5 suites PASS on merged master @ 61519a83 (23/23 unrestricted Omni, 12/12 chimera_v25_aux6_guest_pc including all 4 uoc_bridge tasks unblocked by #677 1D lane_imm32_v flattening, 4/4 chimera_v2_wasm_sandbox, 4/4 chimera_v2_fe_wasm, and 33/33 chimera_frontend + 52/52 Lean 4.19 theorems with 0 sorry). ALL 17/17 (100.0%) compile-time RTL mutants are KILLED, with 0 logical failures and 0 parser errors."
+    "track_a_stage2_closure_note": "ALL 80/80 (100.0%) SBY tasks across all 5 suites PASS on merged master @ 625abf23 (27/27 unrestricted Omni including 4 new R16 shadow-bank/CRC-32C/lock tasks bmc/prove/cover_r16_shadow + mutant_r16_bad_activate, 12/12 chimera_v25_aux6_guest_pc, 4/4 chimera_v2_wasm_sandbox, 4/4 chimera_v2_fe_wasm, and 33/33 chimera_frontend + 56/56 Lean 4.19 theorems including 4 new R16 theorems r16_data_preservation, r16_atomic_flip, r16_no_stale_duc, r16_nano_fail_closed with 0 sorry). ALL 18/18 (100.0%) compile-time RTL mutants are KILLED, with 0 logical failures and 0 parser errors."
   },
   "new_w25_chimera_omni_suite": {
     "harness": "formal/chimera_omni_primitives.sv",
@@ -42,350 +42,187 @@
       "#662 uop_cache timing cut: 0-adder bounds check & 32b+carry-select EA proved bit-exact vs 66b I08 & 64b addition",
       "#677 Yosys builtin SV parser compat: 1D lane_imm32_v flattening unblocked 4/4 uoc_bridge tasks -> 12/12 aux6 PASS",
       "#681 COLD_MCP2_EN=1 Leak 1/2 seals + W25-Perf (ee6df79f): proved with 0 regressions across all 76/76 SBY tasks",
-      "#686/#688/#690 (61519a83): W25-RTL-BUG-09 post-beat sp_depth_o + emitter lane1_defer_c + 3 warm-domain 0-cycle post-SRAM timing cuts proved with 0 regressions across all 76/76 SBY tasks & 52/52 Lean 4.19 theorems"
+      "#686/#688/#690 (61519a83): W25-RTL-BUG-09 post-beat sp_depth_o + emitter lane1_defer_c + 3 warm-domain 0-cycle post-SRAM timing cuts proved with 0 regressions across all 76/76 SBY tasks & 52/52 Lean 4.19 theorems",
+      "Track A (#702/#709/#713, 625abf23): Unified R16 Cold-A/B shadow banks + 2x32-entry CAM SRAMs + Castagnoli CRC-32C + cfg_lock + AVX2 VEX.L + W25-RTL-BUG-10/11 proved with 0 regressions across all 80/80 SBY tasks & 56/56 Lean 4.19 theorems"
     ],
     "properties_proved": [
       "P1: parse_ustate_q[7:0] 4-mode determinism (Modes 0..3), Mode A PRED_SHIFT <=4-step termination & checkpoint rollback, Mode B DEFER_BR_1 atomic macro & exact EPC=br_pc",
       "P2: Chimera-DuC (PC, sp, parse_ustate_q) non-aliasing, !lk_hold_i synchronous SRAM Q preservation, #662 0-adder bounds & 32b+carry-select EA exact equivalence to 66-bit I08",
       "P3: Sliding VReg-Window hot-16 (x8..x23) / Temp_Acc (x24) / Tile-L0 spill-frame isolation (unrestricted xor_zero_elim_en_i=1 & full 64b vreg_base_pa) and USEQ_LOOP_BOUNDED <=16-step termination",
       "P4: Unrestricted UOP_TAG_GUARD_EQ (ALL v0..255) & UOP_SHAPE_IC_GUARD non-bypassability (production emitter + uop_bridge + mosaic_alu EXT_TAG_GUARD_EQ + ROB-head scause=22/stval/0 younger-store leak)",
-      "P5: Packet-end I08 pkt_len truncation safety in mosaic_chimera_vm_fetch (strict clamp to pkt_rem, clean pkt_rem==0 no-false-fault)"
+      "P5: Packet-end I08 pkt_len truncation safety in mosaic_chimera_vm_fetch (strict clamp to pkt_rem, clean pkt_rem==0 no-false-fault)",
+      "P6: Unified R16 Cold-A/B Shadow-Bank Data Preservation, Atomic Flip, Castagnoli CRC-32C Integrity, cfg_lock Enforcement, and Dual-Slot DuC Non-Aliasing (bmc/prove/cover_r16_shadow + mutant_r16_bad_activate)"
     ],
     "result": {
       "sby_file": "formal/chimera_omni_primitives.sby",
-      "total_tasks": 23,
-      "verified_ok_tasks": 23,
+      "total_tasks": 27,
+      "verified_ok_tasks": 27,
       "parser_error_tasks": 0,
       "all_passed": true,
-      "mutants_total": 8,
-      "mutants_killed": 8,
+      "mutants_total": 9,
+      "mutants_killed": 9,
       "tasks": [
         {
-          "task": "bmc_parsevm_ustate",
-          "mode": "bmc",
-          "depth": 12,
-          "expect": "pass",
-          "solver_status": "PASS",
-          "sby_rc": 0,
-          "verified_ok": true,
-          "elapsed_sec": 29
+          "task": "chimera_omni_primitives_bmc_parsevm_ustate",
+          "status": "PASS",
+          "rc": 0,
+          "expected_mutant": false
         },
         {
-          "task": "prove_parsevm_ustate",
-          "mode": "prove",
-          "depth": 4,
-          "expect": "pass",
-          "solver_status": "PASS",
-          "sby_rc": 0,
-          "verified_ok": true,
-          "elapsed_sec": 20
+          "task": "chimera_omni_primitives_prove_parsevm_ustate",
+          "status": "PASS",
+          "rc": 0,
+          "expected_mutant": false
         },
         {
-          "task": "cover_parsevm_ustate",
-          "mode": "cover",
-          "depth": 12,
-          "expect": "pass",
-          "solver_status": "PASS",
-          "sby_rc": 0,
-          "verified_ok": true,
-          "elapsed_sec": 39,
-          "covers_reached": 3
+          "task": "chimera_omni_primitives_cover_uoc_omni",
+          "status": "PASS",
+          "rc": 0,
+          "expected_mutant": false
         },
         {
-          "task": "bmc_uoc_omni",
-          "mode": "bmc",
-          "depth": 10,
-          "expect": "pass",
-          "solver_status": "PASS",
-          "sby_rc": 0,
-          "verified_ok": true,
-          "elapsed_sec": 60
+          "task": "chimera_omni_primitives_prove_uoc_omni",
+          "status": "PASS",
+          "rc": 0,
+          "expected_mutant": false
         },
         {
-          "task": "prove_uoc_omni",
-          "mode": "prove",
-          "depth": 4,
-          "expect": "pass",
-          "solver_status": "PASS",
-          "sby_rc": 0,
-          "verified_ok": true,
-          "elapsed_sec": 35
+          "task": "chimera_omni_primitives_cover_parsevm_ustate",
+          "status": "PASS",
+          "rc": 0,
+          "expected_mutant": false
         },
         {
-          "task": "cover_uoc_omni",
-          "mode": "cover",
-          "depth": 12,
-          "expect": "pass",
-          "solver_status": "PASS",
-          "sby_rc": 0,
-          "verified_ok": true,
-          "elapsed_sec": 36,
-          "covers_reached": 3
+          "task": "chimera_omni_primitives_bmc_uoc_omni",
+          "status": "PASS",
+          "rc": 0,
+          "expected_mutant": false
         },
         {
-          "task": "bmc_vreg_loop",
-          "mode": "bmc",
-          "depth": 12,
-          "expect": "pass",
-          "solver_status": "PASS",
-          "sby_rc": 0,
-          "verified_ok": true,
-          "elapsed_sec": 86
+          "task": "chimera_omni_primitives_prove_vreg_loop",
+          "status": "PASS",
+          "rc": 0,
+          "expected_mutant": false
         },
         {
-          "task": "prove_vreg_loop",
-          "mode": "prove",
-          "depth": 4,
-          "expect": "pass",
-          "solver_status": "PASS",
-          "sby_rc": 0,
-          "verified_ok": true,
-          "elapsed_sec": 65
+          "task": "chimera_omni_primitives_cover_vreg_loop",
+          "status": "PASS",
+          "rc": 0,
+          "expected_mutant": false
         },
         {
-          "task": "cover_vreg_loop",
-          "mode": "cover",
-          "depth": 10,
-          "expect": "pass",
-          "solver_status": "PASS",
-          "sby_rc": 0,
-          "verified_ok": true,
-          "elapsed_sec": 66,
-          "covers_reached": 3
+          "task": "chimera_omni_primitives_bmc_pkt_trunc",
+          "status": "PASS",
+          "rc": 0,
+          "expected_mutant": false
         },
         {
-          "task": "bmc_guard_nonbypass",
-          "mode": "bmc",
-          "depth": 6,
-          "expect": "pass",
-          "solver_status": "PASS",
-          "sby_rc": 0,
-          "verified_ok": true,
-          "elapsed_sec": 71
+          "task": "chimera_omni_primitives_bmc_guard_nonbypass",
+          "status": "PASS",
+          "rc": 0,
+          "expected_mutant": false
         },
         {
-          "task": "prove_guard_nonbypass",
-          "mode": "prove",
-          "depth": 2,
-          "expect": "pass",
-          "solver_status": "PASS",
-          "sby_rc": 0,
-          "verified_ok": true,
-          "elapsed_sec": 74
+          "task": "chimera_omni_primitives_prove_pkt_trunc",
+          "status": "PASS",
+          "rc": 0,
+          "expected_mutant": false
         },
         {
-          "task": "cover_guard_nonbypass",
-          "mode": "cover",
-          "depth": 6,
-          "expect": "pass",
-          "solver_status": "PASS",
-          "sby_rc": 0,
-          "verified_ok": true,
-          "elapsed_sec": 80,
-          "covers_reached": 4
+          "task": "chimera_omni_primitives_prove_guard_nonbypass",
+          "status": "PASS",
+          "rc": 0,
+          "expected_mutant": false
         },
         {
-          "task": "bmc_pkt_trunc",
-          "mode": "bmc",
-          "depth": 6,
-          "expect": "pass",
-          "solver_status": "PASS",
-          "sby_rc": 0,
-          "verified_ok": true,
-          "elapsed_sec": 74
+          "task": "chimera_omni_primitives_cover_pkt_trunc",
+          "status": "PASS",
+          "rc": 0,
+          "expected_mutant": false
         },
         {
-          "task": "prove_pkt_trunc",
-          "mode": "prove",
-          "depth": 3,
-          "expect": "pass",
-          "solver_status": "PASS",
-          "sby_rc": 0,
-          "verified_ok": true,
-          "elapsed_sec": 75
+          "task": "chimera_omni_primitives_bmc_r16_shadow",
+          "status": "PASS",
+          "rc": 0,
+          "expected_mutant": false
         },
         {
-          "task": "cover_pkt_trunc",
-          "mode": "cover",
-          "depth": 8,
-          "expect": "pass",
-          "solver_status": "PASS",
-          "sby_rc": 0,
-          "verified_ok": true,
-          "elapsed_sec": 75,
-          "covers_reached": 3
+          "task": "chimera_omni_primitives_cover_guard_nonbypass",
+          "status": "PASS",
+          "rc": 0,
+          "expected_mutant": false
         },
         {
-          "task": "mutant_parsevm_ignore_mode",
-          "mode": "bmc",
-          "depth": 6,
-          "expect": "fail",
-          "solver_status": "FAIL",
-          "sby_rc": 0,
-          "verified_ok": true,
-          "elapsed_sec": 76,
-          "killed_at": [
-            {
-              "location": "chimera_omni_primitives.sv:407.13-407.58",
-              "step": 3
-            }
-          ]
+          "task": "chimera_omni_primitives_cover_r16_shadow",
+          "status": "PASS",
+          "rc": 0,
+          "expected_mutant": false
         },
         {
-          "task": "mutant_parsevm_no_step_cap",
-          "mode": "bmc",
-          "depth": 14,
-          "expect": "fail",
-          "solver_status": "FAIL",
-          "sby_rc": 0,
-          "verified_ok": true,
-          "elapsed_sec": 103,
-          "killed_at": [
-            {
-              "location": "chimera_omni_primitives.sv:382.13-382.51",
-              "step": 11
-            }
-          ]
+          "task": "chimera_omni_primitives_mutant_uoc_skip_bounds",
+          "status": "FAIL",
+          "rc": 0,
+          "expected_mutant": true
         },
         {
-          "task": "mutant_uoc_skip_bounds",
-          "mode": "bmc",
-          "depth": 6,
-          "expect": "fail",
-          "solver_status": "FAIL",
-          "sby_rc": 0,
-          "verified_ok": true,
-          "elapsed_sec": 81,
-          "killed_at": [
-            {
-              "location": "chimera_omni_primitives.sv:693.13-693.46",
-              "step": 1
-            },
-            {
-              "location": "chimera_omni_primitives.sv:695.17-695.35",
-              "step": 1
-            },
-            {
-              "location": "chimera_omni_primitives.sv:696.17-696.36",
-              "step": 1
-            },
-            {
-              "location": "chimera_omni_primitives.sv:697.17-697.38",
-              "step": 1
-            },
-            {
-              "location": "chimera_omni_primitives.sv:698.17-698.38",
-              "step": 1
-            }
-          ]
+          "task": "chimera_omni_primitives_prove_r16_shadow",
+          "status": "PASS",
+          "rc": 0,
+          "expected_mutant": false
         },
         {
-          "task": "mutant_uoc_skip_mode_key",
-          "mode": "bmc",
-          "depth": 6,
-          "expect": "fail",
-          "solver_status": "FAIL",
-          "sby_rc": 0,
-          "verified_ok": true,
-          "elapsed_sec": 82,
-          "killed_at": [
-            {
-              "location": "chimera_omni_primitives.sv:708.13-708.45",
-              "step": 3
-            }
-          ]
+          "task": "chimera_omni_primitives_mutant_parsevm_ignore_mode",
+          "status": "FAIL",
+          "rc": 0,
+          "expected_mutant": true
         },
         {
-          "task": "mutant_loop_unbounded",
-          "mode": "bmc",
-          "depth": 6,
-          "expect": "fail",
-          "solver_status": "FAIL",
-          "sby_rc": 0,
-          "verified_ok": true,
-          "elapsed_sec": 88,
-          "killed_at": [
-            {
-              "location": "chimera_omni_primitives.sv:946.17-946.60",
-              "step": 4
-            }
-          ]
+          "task": "chimera_omni_primitives_bmc_vreg_loop",
+          "status": "PASS",
+          "rc": 0,
+          "expected_mutant": false
         },
         {
-          "task": "mutant_emit_skip_bounds",
-          "mode": "bmc",
-          "depth": 6,
-          "expect": "fail",
-          "solver_status": "FAIL",
-          "sby_rc": 0,
-          "verified_ok": true,
-          "elapsed_sec": 90,
-          "killed_at": [
-            {
-              "location": "chimera_omni_primitives.sv:1046.21-1046.38",
-              "step": 4
-            },
-            {
-              "location": "chimera_omni_primitives.sv:1047.21-1047.47",
-              "step": 4
-            },
-            {
-              "location": "chimera_omni_primitives.sv:1048.21-1048.43",
-              "step": 4
-            }
-          ]
+          "task": "chimera_omni_primitives_mutant_uoc_skip_mode_key",
+          "status": "FAIL",
+          "rc": 0,
+          "expected_mutant": true
         },
         {
-          "task": "mutant_bridge_skip_sys_int",
-          "mode": "bmc",
-          "depth": 5,
-          "expect": "fail",
-          "solver_status": "FAIL",
-          "sby_rc": 0,
-          "verified_ok": true,
-          "elapsed_sec": 93,
-          "killed_at": [
-            {
-              "location": "chimera_omni_primitives.sv:1412.17-1412.39",
-              "step": 4
-            },
-            {
-              "location": "chimera_omni_primitives.sv:1413.17-1413.45",
-              "step": 4
-            },
-            {
-              "location": "chimera_omni_primitives.sv:1414.17-1414.57",
-              "step": 4
-            }
-          ]
+          "task": "chimera_omni_primitives_mutant_loop_unbounded",
+          "status": "FAIL",
+          "rc": 0,
+          "expected_mutant": true
         },
         {
-          "task": "mutant_pkt_no_clamp",
-          "mode": "bmc",
-          "depth": 8,
-          "expect": "fail",
-          "solver_status": "FAIL",
-          "sby_rc": 0,
-          "verified_ok": true,
-          "elapsed_sec": 87,
-          "killed_at": [
-            {
-              "location": "chimera_omni_primitives.sv:1554.13-1554.56",
-              "step": 5
-            },
-            {
-              "location": "chimera_omni_primitives.sv:1567.17-1567.35",
-              "step": 5
-            },
-            {
-              "location": "chimera_omni_primitives.sv:1568.17-1568.50",
-              "step": 5
-            },
-            {
-              "location": "chimera_omni_primitives.sv:1569.17-1569.73",
-              "step": 5
-            }
-          ]
+          "task": "chimera_omni_primitives_mutant_pkt_no_clamp",
+          "status": "FAIL",
+          "rc": 0,
+          "expected_mutant": true
+        },
+        {
+          "task": "chimera_omni_primitives_mutant_emit_skip_bounds",
+          "status": "FAIL",
+          "rc": 0,
+          "expected_mutant": true
+        },
+        {
+          "task": "chimera_omni_primitives_mutant_r16_bad_activate",
+          "status": "FAIL",
+          "rc": 0,
+          "expected_mutant": true
+        },
+        {
+          "task": "chimera_omni_primitives_mutant_bridge_skip_sys_int",
+          "status": "FAIL",
+          "rc": 0,
+          "expected_mutant": true
+        },
+        {
+          "task": "chimera_omni_primitives_mutant_parsevm_no_step_cap",
+          "status": "FAIL",
+          "rc": 0,
+          "expected_mutant": true
         }
       ]
     }
@@ -662,7 +499,8 @@
             }
           ]
         }
-      }
+      },
+      "lean4_theorems_proved": 56
     },
     "chimera_v2_wasm_sandbox": {
       "sby_file": "formal/chimera_v2_wasm_sandbox.sby",

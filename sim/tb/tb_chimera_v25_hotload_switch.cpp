@@ -44,6 +44,7 @@ constexpr uint32_t EMIT_W       = 4;
 constexpr uint32_t kHwCapsFull  = 0x000FFFFFu;
 constexpr uint64_t kSandboxBase = 0x0000000080000000ULL;
 
+constexpr uint8_t CFG_CAM        = 0;
 constexpr uint8_t CFG_PARSE_PROG = 1;
 constexpr uint8_t CFG_EMIT_TPL   = 2;
 constexpr uint8_t CFG_MANIFEST   = 3;
@@ -56,9 +57,30 @@ constexpr uint8_t XCMD_ACTIVATE   = 3;
 constexpr uint8_t XCMD_ENTER      = 4;
 constexpr uint8_t XCMD_LEAVE      = 5;
 constexpr uint8_t XCMD_INVALIDATE = 6;
+constexpr uint8_t XCMD_STAGE_CTL  = 7;  // arg: 0=PREVALIDATE, 1=BEGIN_LOAD, 2=SWITCH_BANK
 
-constexpr uint8_t PACK_ACTIVE      = 3;
-constexpr uint8_t FAULT_LINMEM_OOB = 24;
+constexpr uint8_t PACK_EMPTY            = 0;
+constexpr uint8_t PACK_ACTIVE           = 3;
+constexpr uint8_t FAULT_CTRL_BAD_STATE  = 16;
+constexpr uint8_t FAULT_CTRL_INTEGRITY  = 17;
+constexpr uint8_t FAULT_CTRL_LOCKED     = 18;
+constexpr uint8_t FAULT_LINMEM_OOB      = 24;
+
+// Exact reflected Castagnoli CRC-32C (`0x82F63B78`) matching `mosaic_chimera_ctrl.sv` `crc32c_step80`:
+// 80-bit tuple = 8B LE `cfg_data` followed by 2B LE `hdr = ((op&7)<<13)|((sw&7)<<10)|(idx&0x3FF)`.
+uint32_t Crc32cStep80(uint32_t crc_in, uint8_t op, uint8_t sw, uint16_t idx, uint64_t data) {
+  const uint16_t hdr = static_cast<uint16_t>(((op & 7u) << 13) | ((sw & 7u) << 10) | (idx & 0x3FFu));
+  uint32_t c = crc_in;
+  for (int bi = 0; bi < 64; ++bi) {
+    const uint32_t fb = (c ^ static_cast<uint32_t>((data >> bi) & 1ULL)) & 1u;
+    c = (c >> 1) ^ (fb ? 0x82F63B78u : 0u);
+  }
+  for (int bi = 0; bi < 16; ++bi) {
+    const uint32_t fb = (c ^ static_cast<uint32_t>((hdr >> bi) & 1u)) & 1u;
+    c = (c >> 1) ^ (fb ? 0x82F63B78u : 0u);
+  }
+  return c;
+}
 
 constexpr uint8_t UOP_ALU    = 0;
 constexpr uint8_t UOP_BRANCH = 1;
@@ -145,6 +167,7 @@ struct V25Harness {
     for (int i = 0; i < 8; ++i) dut.native_pc_i[i] = 0;
     for (int i = 0; i < 4; ++i) dut.native_insn_i[i] = 0;
     dut.cfg_valid_i = 0; dut.cfg_op_i = 0; dut.cfg_idx_i = 0; dut.cfg_subword_i = 0; dut.cfg_data_i = 0;
+    dut.cfg_lock_i = 0;
     dut.xcmd_valid_i = 0; dut.xcmd_op_i = 0; dut.xcmd_arg_i = 0;
     dut.linmem_cfg_we_i = 0; dut.linmem_cfg_en_i = 0; dut.linmem_base_i = 0; dut.linmem_limit_i = 0;
     dut.fence_i_i = 0; dut.coh_inv_valid_i = 0; dut.coh_inv_addr_i = 0;
@@ -177,6 +200,7 @@ struct V25Harness {
   }
 
   void SendXcmd(uint8_t op, uint64_t arg = 0) {
+    for (int w = 0; w < 16 && !dut.xcmd_ready_o; ++w) Tick();
     dut.xcmd_valid_i = 1; dut.xcmd_op_i = op; dut.xcmd_arg_i = arg;
     Tick();
     dut.xcmd_valid_i = 0;
@@ -184,11 +208,56 @@ struct V25Harness {
   }
 
   void SendCfg(uint8_t op, uint16_t idx, uint8_t sw, uint64_t data) {
+    for (int w = 0; w < 16 && !dut.cfg_ready_o; ++w) Tick();
     dut.cfg_valid_i = 1; dut.cfg_op_i = op; dut.cfg_idx_i = idx;
     dut.cfg_subword_i = sw; dut.cfg_data_i = data;
     Tick();
     dut.cfg_valid_i = 0;
     dut.eval();
+  }
+
+  // Stage & write pack payload with optional Castagnoli CRC-32C + write-count manifest subword 4.
+  void StagePackWithIntegrity(const chimera_v25_packs::PackImage& p,
+                              bool send_subword4, uint32_t crc_xor_mask = 0u,
+                              int cnt_delta = 0, bool flip_tail_bit = false,
+                              bool issue_begin_load = false) {
+    SendXcmd(XCMD_STAGE);
+    Check(dut.xcmd_ok_o == 1, std::string(p.name) + ": R16 STAGE ok");
+    SendCfg(CFG_MANIFEST, 0, 0, p.sw0);
+    SendCfg(CFG_MANIFEST, 0, 1, p.sw1);
+    SendCfg(CFG_MANIFEST, 0, 2, p.sw2);
+    SendCfg(CFG_MANIFEST, 0, 3, p.sw3);
+    if (issue_begin_load) {
+      SendXcmd(XCMD_STAGE_CTL, 1);  // XCMD_BEGIN_LOAD
+      Check(dut.xcmd_ok_o == 1, std::string(p.name) + ": XCMD_BEGIN_LOAD ok");
+    }
+    uint32_t crc = 0xFFFFFFFFu;
+    uint32_t cnt = 0u;
+    auto WriteTracked = [&](uint8_t op, uint16_t idx, uint8_t sw, uint64_t data, bool corrupt = false) {
+      crc = Crc32cStep80(crc, op, sw, idx, data);
+      ++cnt;
+      SendCfg(op, idx, sw, corrupt ? (data ^ 1ULL) : data);
+    };
+    WriteTracked(CFG_LUT_CTRL, 0, 0, p.lut_ctrl);
+    for (const auto& e : p.luts) {
+      WriteTracked(CFG_LUT_ENTRY, e.idx, 0, e.sw0);
+      WriteTracked(CFG_LUT_ENTRY, e.idx, 1, e.sw1);
+      WriteTracked(CFG_LUT_ENTRY, e.idx, 2, e.sw2);
+    }
+    for (size_t i = 0; i < p.pvm.size(); ++i) {
+      WriteTracked(CFG_PARSE_PROG, static_cast<uint16_t>(i), 0, p.pvm[i]);
+    }
+    for (size_t i = 0; i < p.tpls.size(); ++i) {
+      const bool do_flip = flip_tail_bit && (i + 1 == p.tpls.size());
+      WriteTracked(CFG_EMIT_TPL, p.tpls[i].idx, 0, p.tpls[i].word, do_flip);
+    }
+    if (send_subword4) {
+      const uint32_t final_crc = (~crc) ^ crc_xor_mask;
+      const uint32_t exp_cnt   = static_cast<uint32_t>(static_cast<int>(cnt) + cnt_delta);
+      const uint64_t sw4       = (static_cast<uint64_t>(exp_cnt & 0xFFFFu) << 32) |
+                                 static_cast<uint64_t>(final_crc);
+      SendCfg(CFG_MANIFEST, 0, 4, sw4);
+    }
   }
 
   void SetLinmem(bool en, uint64_t base, uint64_t limit) {
@@ -523,6 +592,120 @@ int main(int argc, char** argv) {
   const auto pack_ebpf   = chimera_v25_packs::MakeEbpfPack();
   const auto pack_dbt    = chimera_v25_packs::MakeDbtPack();
   const auto pack_vecdsp = chimera_v25_packs::MakeVecDspPack();
+
+#if defined(TB_R16_NANO_MODE)
+  // =========================================================================
+  // S6: Track A Unified R16 Nano (`COLD_SHADOW_BANK_EN = 0`) Fail-Closed Suite
+  //   1. Phase-1 `XCMD_PREVALIDATE` rejects bad manifests with Pack A 100% intact
+  //   2. `XCMD_BEGIN_LOAD` + conflicting in-place LUT/PVM/TPL/CAM/LUT_CTRL=0
+  //      writes drop `active_valid` immediately & fail closed to `PACK_EMPTY`
+  //      on tampered CRC-32C/cnt (`FAULT_CTRL_INTEGRITY=17`)
+  //   3. Clean Castagnoli `CRC-32C + cnt` recovery activates `pack_ebpf`
+  //   4. `XCMD_SWITCH_BANK` rejected cleanly (`FAULT_CTRL_BAD_STATE=16`) on Nano
+  // =========================================================================
+  {
+    (void)h.HotLoadPack(pack_dbt);
+    h.SetLinmem(true, kSandboxBase, 4096ULL);
+    h.RefillUocLine(0x00202000ULL, 0, 4, UOP_LOAD, 3, true, kSandboxBase + 0x40ULL);
+    h.Check(h.ProbeUoc(0x00202000ULL) && h.dut.emit_ztso_o == 1,
+            "S6.0 Nano: Pre-test warm DBT UOC hit");
+    h.dut.uoc_lk_valid_i = 0;
+
+    auto VerifyDbtColdExec = [&](const std::string& tag) {
+      std::vector<uint8_t> ram(4096, 0);
+      uint64_t x8 = 0, x9 = 0;
+      auto st = RunDbt(h, chimera_v25_packs::kDbtProg, ram, 0x20000ULL, 0, false, x8, x9);
+      uint64_t ram16 = 0;
+      std::memcpy(&ram16, &ram[16], 8);
+      h.Check(!st.trapped_oob && x8 == chimera_v25_packs::kGoldenDbtX8 &&
+              x9 == chimera_v25_packs::kGoldenDbtX9 &&
+              ram16 == chimera_v25_packs::kGoldenDbtRam16 && st.ztso_uops == 6,
+              tag + ": Nano live cold-decode Pack A (DBT) 100% bit-exact");
+    };
+    VerifyDbtColdExec("S6.0 Baseline");
+
+    // 6.1 Phase-1 `XCMD_PREVALIDATE` rejects all 5 bad manifests BEFORE SRAM writes -> Pack A 100% intact!
+    const uint32_t nano_pre_hash = h.dut.pack_hash_o;
+    const uint8_t  nano_pre_ep   = h.dut.decode_epoch_o;
+    struct BadMan { const char* name; uint64_t sw0, sw1, sw2, sw3; };
+    const BadMan bads[5] = {
+        {"S6.1a Corrupt-MAC",    0xDEAD0001CAFE0002ULL, pack_dbt.sw1, pack_dbt.sw2, pack_dbt.sw3},
+        {"S6.1b Bad-Magic",      pack_dbt.sw0, (0x00069B00ULL << 32) | 0xBAD00000ULL, pack_dbt.sw2, pack_dbt.sw3},
+        {"S6.1c Zero-Hash",      0ULL, pack_dbt.sw1, pack_dbt.sw2, pack_dbt.sw3},
+        {"S6.1d Unsupp-Caps",    pack_dbt.sw0, (0x80000000ULL << 32) | 0x43484D34ULL, pack_dbt.sw2, pack_dbt.sw3},
+        {"S6.1e Budget-Over",    pack_dbt.sw0, pack_dbt.sw1, (16ULL << 48) | (32ULL << 32) | (1ULL << 16) | 999ULL, pack_dbt.sw3},
+    };
+    for (const auto& bm : bads) {
+      h.SendXcmd(XCMD_STAGE);
+      h.SendCfg(CFG_MANIFEST, 0, 0, bm.sw0);
+      h.SendCfg(CFG_MANIFEST, 0, 1, bm.sw1);
+      h.SendCfg(CFG_MANIFEST, 0, 2, bm.sw2);
+      h.SendCfg(CFG_MANIFEST, 0, 3, bm.sw3);
+      h.SendXcmd(XCMD_STAGE_CTL, 0);  // XCMD_PREVALIDATE
+      h.Check(h.dut.xcmd_ok_o == 0 && h.dut.xcmd_reject_o == 1,
+              std::string(bm.name) + ": Nano XCMD_PREVALIDATE rejected");
+      h.Check(h.dut.pack_state_o == PACK_ACTIVE && h.dut.pack_hash_o == nano_pre_hash &&
+              h.dut.decode_epoch_o == nano_pre_ep && h.dut.chimera_entered_o == 1,
+              std::string(bm.name) + ": Nano Pack A state 100% preserved by Phase-1 PREVALIDATE");
+    }
+    h.Check(h.ProbeUoc(0x00202000ULL) && h.dut.emit_ztso_o == 1,
+            "S6.1: Nano warm DBT UOC survives all 5 Phase-1 PREVALIDATE rejections");
+    h.dut.uoc_lk_valid_i = 0;
+    VerifyDbtColdExec("S6.1 Post-Prevalidate");
+
+    // 6.2 `XCMD_BEGIN_LOAD` + conflicting in-place poison across ALL 5 domains + bad CRC -> strict fail-closed!
+    h.SendXcmd(XCMD_STAGE);
+    h.SendCfg(CFG_MANIFEST, 0, 0, pack_ebpf.sw0);
+    h.SendCfg(CFG_MANIFEST, 0, 1, pack_ebpf.sw1);
+    h.SendCfg(CFG_MANIFEST, 0, 2, pack_ebpf.sw2);
+    h.SendCfg(CFG_MANIFEST, 0, 3, pack_ebpf.sw3);
+    h.SendXcmd(XCMD_STAGE_CTL, 1);  // XCMD_BEGIN_LOAD
+    h.Check(h.dut.xcmd_ok_o == 1 && h.dut.pack_state_o != PACK_ACTIVE && h.dut.chimera_entered_o == 0,
+            "S6.2: Nano XCMD_BEGIN_LOAD atomically dropped ACTIVE & entered fail-closed LOADING");
+    h.Check(!h.ProbeUoc(0x00202000ULL), "S6.2: Nano XCMD_BEGIN_LOAD flushed warm UOC immediately");
+    h.dut.uoc_lk_valid_i = 0;
+    // Conflicting in-place writes to LUT, PVM, TPL, CAM, LUT_CTRL=0 + bad CRC-32C in subword 4:
+    h.SendCfg(CFG_LUT_CTRL, 0, 0, 0ULL);
+    h.SendCfg(CFG_LUT_ENTRY, 0x20, 0, 0xDEADBEEFULL);
+    h.SendCfg(CFG_PARSE_PROG, 0, 0, 0xBAD0F00DULL);
+    h.SendCfg(CFG_EMIT_TPL, 0, 0, 0x12345678ULL);
+    h.SendCfg(CFG_CAM, 0, 0, 0xFFFFFFFFULL);
+    h.SendCfg(CFG_MANIFEST, 0, 4, (5ULL << 32) | 0xDEADBEEFULL);  // bogus CRC
+    h.SendXcmd(XCMD_VALIDATE);
+    h.Check(h.dut.xcmd_ok_o == 0 && h.dut.xcmd_fault_code_o == FAULT_CTRL_INTEGRITY,
+            "S6.2: Nano bad CRC-32C after in-place poison rejected with FAULT_CTRL_INTEGRITY=17");
+    h.SendXcmd(XCMD_ACTIVATE);
+    h.Check(h.dut.xcmd_ok_o == 0, "S6.2: Nano ACTIVATE rejected fail-closed");
+    h.SendXcmd(XCMD_ENTER);
+    h.Check(h.dut.xcmd_ok_o == 0 && h.dut.pack_state_o == PACK_EMPTY && h.dut.chimera_entered_o == 0,
+            "S6.2: Nano stays fail-closed PACK_EMPTY (NEVER falsely resumes corrupted Pack A!)");
+
+    // 6.3 Clean recovery with verified Castagnoli CRC-32C + cnt (`pack_ebpf`)
+    h.dut.mode_key_i = pack_ebpf.mode_val;
+    h.StagePackWithIntegrity(pack_ebpf, /*send_subword4=*/true, 0u, 0, false, /*begin_load=*/true);
+    h.SendXcmd(XCMD_VALIDATE);
+    h.Check(h.dut.xcmd_ok_o == 1 && h.dut.xcmd_fault_code_o == 0,
+            "S6.3: Nano clean recovery validated exact Castagnoli CRC-32C + cnt");
+    h.SendXcmd(XCMD_ACTIVATE);
+    for (int i = 0; i < 16 && h.dut.pack_state_o != PACK_ACTIVE; ++i) h.Tick();
+    h.SendXcmd(XCMD_ENTER);
+    h.Check(h.dut.pack_state_o == PACK_ACTIVE && h.dut.pack_hash_o == pack_ebpf.pack_hash &&
+            h.dut.chimera_entered_o == 1,
+            "S6.3: Nano cleanly recovered & activated pack_ebpf");
+    auto st_https = RunEbpf(h, chimera_v25_packs::kXdpProg, chimera_v25_packs::kPktHttps, 0x10000ULL);
+    h.Check(!st_https.trapped_oob && st_https.ret_val == 2 && st_https.guarded_loads == 3,
+            "S6.3: Nano post-recovery eBPF XDP cold-decode PASS bit-exact");
+
+    // 6.4 `XCMD_SWITCH_BANK` MUST reject on Nano (`COLD_SHADOW_BANK_EN = 0`)
+    h.SendXcmd(XCMD_STAGE_CTL, 2);
+    h.Check(h.dut.xcmd_ok_o == 0 && h.dut.xcmd_fault_code_o == FAULT_CTRL_BAD_STATE,
+            "S6.4: Nano rejects XCMD_SWITCH_BANK with FAULT_CTRL_BAD_STATE=16");
+
+    std::fprintf(stderr, "[tb_chimera_v25_hotload_switch NANO_R16] checks=%d errors=%d %s\n",
+                 h.checks, h.errors, (h.errors == 0) ? "PASS" : "FAIL");
+    return (h.errors == 0) ? 0 : 1;
+  }
+#endif
 
   // =========================================================================
   // S1: Runtime Hot-Load of 4 Distinct Signed Personality Packs (ZERO Reset!)
@@ -901,11 +1084,239 @@ int main(int argc, char** argv) {
   const uint32_t s4c_hits    = h.dut.o_uc_hit_ctr_o - s4c_h0;
   const uint32_t s4c_misses  = h.dut.o_uc_miss_ctr_o - s4c_m0;
 
+  // =========================================================================
+  // S5: Track A Unified R16 Mainline (`COLD_SHADOW_BANK_EN = 1`) Full Closure
+  //   - Astra 12+5 Conflicting-Write Cold-Decode Poison across ALL 5 domains
+  //     (`LUT`, `PVM`, `TPL`, `CAM`, `LUT_CTRL=0`) proving live cold-decode of
+  //     active Bank A (`pack_dbt`) stays 100% bit-exact!
+  //   - Hardware Streaming Castagnoli `CRC-32C + cnt` (`FAULT_CTRL_INTEGRITY=17`)
+  //   - `cfg_lock_i` (`01` switch-only / `11` full-lock -> `FAULT_CTRL_LOCKED=18`)
+  //   - 0-Refill Dual-Slot `XCMD_SWITCH_BANK` (`op=7, arg=2`) warm-UOC ping-pong
+  // =========================================================================
+  int s5_poison_tests = 0;
+  {
+    // Load Pack A (`pack_dbt`) into Bank A cleanly & warm UOC line
+    h.dut.vmid_i = 1; h.dut.fetch_asid_i = 1; h.dut.fetch_code_gen_i = 1;
+    (void)h.HotLoadPack(pack_dbt);
+    h.SetLinmem(true, kSandboxBase, 4096ULL);
+    h.RefillUocLine(0x00202000ULL, 0, 4, UOP_LOAD, 3, true, kSandboxBase + 0x40ULL);
+    h.Check(h.ProbeUoc(0x00202000ULL) && h.dut.emit_ztso_o == 1,
+            "S5.0: Pre-poison Pack A (DBT) warm UOC hit");
+    h.dut.uoc_lk_valid_i = 0;
+
+    const uint32_t s5_pre_hash  = h.dut.pack_hash_o;
+    const uint8_t  s5_pre_bank  = h.dut.active_bank_o;
+    const uint8_t  s5_pre_epoch = h.dut.decode_epoch_o;
+
+    auto AssertPackAColdAndWarmIntact = [&](const std::string& tag) {
+      h.Check(h.dut.pack_state_o == PACK_ACTIVE && h.dut.pack_hash_o == s5_pre_hash &&
+              h.dut.active_bank_o == s5_pre_bank && h.dut.decode_epoch_o == s5_pre_epoch &&
+              h.dut.ztso_en_o == 1 && h.dut.chimera_entered_o == 1,
+              tag + ": Active bank/hash/epoch/Ztso unchanged");
+      // Force live COLD-DECODE of Pack A (`pack_dbt`) through active Bank A LUT/PVM/TPL/CAM/LUT_CTRL!
+      std::vector<uint8_t> ram(4096, 0);
+      uint64_t x8 = 0, x9 = 0;
+      auto st = RunDbt(h, chimera_v25_packs::kDbtProg, ram, 0x20000ULL, 0, false, x8, x9);
+      uint64_t ram16 = 0;
+      std::memcpy(&ram16, &ram[16], 8);
+      h.Check(!st.trapped_oob && x8 == chimera_v25_packs::kGoldenDbtX8 &&
+              x9 == chimera_v25_packs::kGoldenDbtX9 &&
+              ram16 == chimera_v25_packs::kGoldenDbtRam16 && st.ztso_uops == 6,
+              tag + ": LIVE COLD-DECODE of active Pack A 100% bit-exact (0 shadow poison!)");
+      // Confirm warm UOC line STILL HITS!
+      h.Check(h.ProbeUoc(0x00202000ULL) && h.dut.emit_ztso_o == 1,
+              tag + ": Active Bank A warm UOC preserved");
+      h.dut.uoc_lk_valid_i = 0;
+      ++s5_poison_tests;
+    };
+
+    // 5.1 Five domain-specific conflicting-write poison attacks (LUT, PVM, TPL, CAM, LUT_CTRL=0)
+    //     + 5 combined all-domain + manifest-tamper attacks + 2 unvalidated/prevalidate poison attacks = 12 poison vectors!
+    auto PoisonAllShadowDomains = [&](uint64_t sw0, uint64_t sw1, uint64_t sw2, uint64_t sw3,
+                                      uint8_t domain_mask) {
+      h.SendXcmd(XCMD_STAGE);
+      h.Check(h.dut.xcmd_ok_o == 1, "S5 Poison: STAGE ok");
+      h.SendCfg(CFG_MANIFEST, 0, 0, sw0);
+      h.SendCfg(CFG_MANIFEST, 0, 1, sw1);
+      h.SendCfg(CFG_MANIFEST, 0, 2, sw2);
+      h.SendCfg(CFG_MANIFEST, 0, 3, sw3);
+      if (domain_mask & 0x01) {  // Conflicting LUT_CTRL=0 (disables LUT on shadow bank!)
+        h.SendCfg(CFG_LUT_CTRL, 0, 0, 0ULL);
+      }
+      if (domain_mask & 0x02) {  // Conflicting LUT entries overwriting Pack A's active opcode indices!
+        for (const auto& e : pack_dbt.luts) {
+          h.SendCfg(CFG_LUT_ENTRY, e.idx, 0, 0x00000000DEAD0001ULL);
+          h.SendCfg(CFG_LUT_ENTRY, e.idx, 1, 0xBAD0C0DE12345678ULL);
+          h.SendCfg(CFG_LUT_ENTRY, e.idx, 2, 0xCAFEBABE0000FFFFULL);
+        }
+      }
+      if (domain_mask & 0x04) {  // Conflicting ParseVM instructions overwriting Pack A's active PCs!
+        for (size_t i = 0; i < pack_dbt.pvm.size(); ++i) {
+          h.SendCfg(CFG_PARSE_PROG, static_cast<uint16_t>(i), 0, 0xFFFFFFFFDEADBEEFULL);
+        }
+      }
+      if (domain_mask & 0x08) {  // Conflicting Emitter templates overwriting Pack A's active TPL IDs!
+        for (const auto& te : pack_dbt.tpls) {
+          h.SendCfg(CFG_EMIT_TPL, te.idx, 0, 0x0ULL);
+        }
+      }
+      if (domain_mask & 0x10) {  // Conflicting CAM rules on shadow bank (all 5 subwords across indices 0..3)
+        for (uint16_t ci = 0; ci < 4; ++ci) {
+          const uint16_t cidx = static_cast<uint16_t>(ci << 5);
+          h.SendCfg(CFG_CAM, cidx, 0, 0xFFFFFFFFFFFFFFFFULL);
+          h.SendCfg(CFG_CAM, cidx, 1, 0xAAAAAAAAAAAAAAAAULL);
+          h.SendCfg(CFG_CAM, cidx, 2, 0x123456789ABCDEF0ULL);
+          h.SendCfg(CFG_CAM, cidx, 3, 0ULL);
+          h.SendCfg(CFG_CAM, cidx, 4, 0xDEADBEEFULL);
+        }
+      }
+    };
+
+    // 5 individual-domain poison tests (each aborted via bad MAC / rejected VALIDATE)
+    const struct { const char* lbl; uint8_t mask; } dom_cases[5] = {
+        {"S5.1a Poison-LUT_CTRL=0", 0x01},
+        {"S5.1b Poison-LUT",        0x02},
+        {"S5.1c Poison-PVM",        0x04},
+        {"S5.1d Poison-TPL",        0x08},
+        {"S5.1e Poison-CAM",        0x10},
+    };
+    for (const auto& dc : dom_cases) {
+      PoisonAllShadowDomains(0xBAD10001CAFE0002ULL, pack_dbt.sw1, pack_dbt.sw2, pack_dbt.sw3, dc.mask);
+      h.SendXcmd(XCMD_VALIDATE);
+      h.Check(h.dut.xcmd_ok_o == 0, std::string(dc.lbl) + ": VALIDATE rejected");
+      h.SendXcmd(XCMD_ACTIVATE);
+      h.Check(h.dut.xcmd_ok_o == 0, std::string(dc.lbl) + ": ACTIVATE rejected");
+      AssertPackAColdAndWarmIntact(dc.lbl);
+    }
+
+    // 5 combined ALL-domain poison tests paired with all 5 manifest tamper classes
+    const struct { const char* lbl; uint64_t sw0, sw1, sw2, sw3; } man_cases[5] = {
+        {"S5.2a AllDom+CorruptMAC", 0xDEAD0001CAFE0002ULL, pack_dbt.sw1, pack_dbt.sw2, pack_dbt.sw3},
+        {"S5.2b AllDom+BadMagic",   pack_dbt.sw0, (0x00069B00ULL << 32) | 0xBAD00000ULL, pack_dbt.sw2, pack_dbt.sw3},
+        {"S5.2c AllDom+ZeroHash",   0ULL, pack_dbt.sw1, pack_dbt.sw2, pack_dbt.sw3},
+        {"S5.2d AllDom+UnsuppCaps", pack_dbt.sw0, (0x80000000ULL << 32) | 0x43484D34ULL, pack_dbt.sw2, pack_dbt.sw3},
+        {"S5.2e AllDom+BudgetOver", pack_dbt.sw0, pack_dbt.sw1, (16ULL << 48) | (32ULL << 32) | (1ULL << 16) | 999ULL, pack_dbt.sw3},
+    };
+    for (const auto& mc : man_cases) {
+      PoisonAllShadowDomains(mc.sw0, mc.sw1, mc.sw2, mc.sw3, 0x1F);
+      h.SendXcmd(XCMD_VALIDATE);
+      h.Check(h.dut.xcmd_ok_o == 0, std::string(mc.lbl) + ": VALIDATE rejected");
+      h.SendXcmd(XCMD_ACTIVATE);
+      h.Check(h.dut.xcmd_ok_o == 0, std::string(mc.lbl) + ": ACTIVATE rejected");
+      AssertPackAColdAndWarmIntact(mc.lbl);
+    }
+
+    // 2 additional poison tests: (a) ALL-domain poison abandoned mid-stage (never validated) +
+    // (b) `XCMD_PREVALIDATE` bad manifest reject while shadow poisoned!
+    PoisonAllShadowDomains(pack_ebpf.sw0, pack_ebpf.sw1, pack_ebpf.sw2, pack_ebpf.sw3, 0x1F);
+    h.SendXcmd(XCMD_ACTIVATE);  // unvalidated activate MUST fail
+    h.Check(h.dut.xcmd_ok_o == 0, "S5.2f AllDom+Unvalidated ACTIVATE rejected");
+    AssertPackAColdAndWarmIntact("S5.2f AllDom+Unvalidated");
+
+    PoisonAllShadowDomains(0xBAD00001DEAD0002ULL, pack_ebpf.sw1, pack_ebpf.sw2, pack_ebpf.sw3, 0x1F);
+    h.SendXcmd(XCMD_STAGE_CTL, 0);  // XCMD_PREVALIDATE
+    h.Check(h.dut.xcmd_ok_o == 0 && h.dut.xcmd_reject_o == 1, "S5.2g XCMD_PREVALIDATE rejected bad manifest");
+    AssertPackAColdAndWarmIntact("S5.2g AllDom+PrevalidateReject");
+
+    // 5.3 Hardware Streaming Castagnoli `CRC-32C + cnt` Tamper Tests (`FAULT_CTRL_INTEGRITY = 17`)
+    //   5.3a Bad CRC (`crc ^ 1`)
+    h.StagePackWithIntegrity(pack_ebpf, /*send_sw4=*/true, /*crc_xor=*/1u, /*cnt_delta=*/0);
+    h.SendXcmd(XCMD_VALIDATE);
+    h.Check(h.dut.xcmd_ok_o == 0 && h.dut.xcmd_fault_code_o == FAULT_CTRL_INTEGRITY,
+            "S5.3a: Tampered Castagnoli CRC-32C rejected with FAULT_CTRL_INTEGRITY=17");
+    AssertPackAColdAndWarmIntact("S5.3a BadCRC");
+
+    //   5.3b Bad write count (`cnt + 1`)
+    h.StagePackWithIntegrity(pack_ebpf, /*send_sw4=*/true, /*crc_xor=*/0u, /*cnt_delta=*/1);
+    h.SendXcmd(XCMD_VALIDATE);
+    h.Check(h.dut.xcmd_ok_o == 0 && h.dut.xcmd_fault_code_o == FAULT_CTRL_INTEGRITY,
+            "S5.3b: Tampered cfg_wr_cnt rejected with FAULT_CTRL_INTEGRITY=17");
+    AssertPackAColdAndWarmIntact("S5.3b BadCnt");
+
+    //   5.3c 1-bit payload corruption (`flip_tail_bit = true`)
+    h.StagePackWithIntegrity(pack_ebpf, /*send_sw4=*/true, /*crc_xor=*/0u, /*cnt_delta=*/0, /*flip=*/true);
+    h.SendXcmd(XCMD_VALIDATE);
+    h.Check(h.dut.xcmd_ok_o == 0 && h.dut.xcmd_fault_code_o == FAULT_CTRL_INTEGRITY,
+            "S5.3c: 1-bit payload corruption caught by Castagnoli CRC-32C (FAULT_CTRL_INTEGRITY=17)");
+    AssertPackAColdAndWarmIntact("S5.3c PayloadBitFlip");
+
+    // 5.4 Valid Castagnoli CRC-32C + cnt hot-load of Pack B (`pack_ebpf`) into Shadow Bank B
+    //     + 0-Refill Dual-Slot `XCMD_SWITCH_BANK` (`op=7, arg=2`) A<->B Warm-UOC Ping-Pong!
+    h.SendXcmd(XCMD_LEAVE);
+    h.dut.mode_key_i = pack_ebpf.mode_val;
+    h.StagePackWithIntegrity(pack_ebpf, /*send_sw4=*/true);
+    h.SendXcmd(XCMD_VALIDATE);
+    h.Check(h.dut.xcmd_ok_o == 1 && h.dut.xcmd_fault_code_o == 0,
+            "S5.4: Valid Castagnoli CRC-32C + cnt accepted (FAULT=0)");
+    h.SendXcmd(XCMD_ACTIVATE);
+    for (int i = 0; i < 16 && h.dut.pack_state_o != PACK_ACTIVE; ++i) h.Tick();
+    h.SendXcmd(XCMD_ENTER);
+    h.Check(h.dut.pack_hash_o == pack_ebpf.pack_hash && h.dut.active_bank_o != s5_pre_bank,
+            "S5.4: Pack B (eBPF) activated cleanly on alternate bank");
+    // Verify Pack A's warm UOC does NOT alias while Bank B is active!
+    h.Check(!h.ProbeUoc(0x00202000ULL), "S5.4: Bank A warm UOC strictly isolated while Bank B active");
+    h.dut.uoc_lk_valid_i = 0;
+    // Refill Bank B warm UOC line at 0x00108000
+    h.RefillUocLine(0x00108000ULL, 0, 4, UOP_ALU, 2, false, 0x5555ULL);
+    h.Check(h.ProbeUoc(0x00108000ULL) && h.dut.emit_ztso_o == 0, "S5.4: Bank B warm UOC hits");
+    h.dut.uoc_lk_valid_i = 0;
+
+    // 0-Refill `XCMD_SWITCH_BANK` back to Bank A (`pack_dbt`)!
+    h.SendXcmd(XCMD_STAGE_CTL, 2);  // XCMD_SWITCH_BANK
+    h.Check(h.dut.xcmd_ok_o == 1, "S5.4: XCMD_SWITCH_BANK (B->A) ok");
+    for (int i = 0; i < 16 && h.dut.pack_state_o != PACK_ACTIVE; ++i) h.Tick();
+    h.dut.mode_key_i = pack_dbt.mode_val;
+    h.Check(h.dut.active_bank_o == s5_pre_bank && h.dut.pack_hash_o == pack_dbt.pack_hash &&
+            h.dut.ztso_en_o == 1,
+            "S5.4: XCMD_SWITCH_BANK flipped atomically to Bank A (DBT) with 0 CFG writes");
+    h.Check(h.ProbeUoc(0x00202000ULL) && h.dut.emit_ztso_o == 1,
+            "S5.4: Bank A warm UOC IMMEDIATELY HITS after 0-refill XCMD_SWITCH_BANK!");
+    h.Check(!h.ProbeUoc(0x00108000ULL),
+            "S5.4: Bank B warm UOC strictly isolated while Bank A active");
+    h.dut.uoc_lk_valid_i = 0;
+
+    // 5.5 `cfg_lock_i` Security Tests (`01` switch-only & `11` full-lock -> `FAULT_CTRL_LOCKED = 18`)
+    //   5.5a `cfg_lock_i = 01` (switch-only): STAGE & INVALIDATE rejected (18), SWITCH_BANK ALLOWED!
+    h.dut.cfg_lock_i = 1;
+    h.SendXcmd(XCMD_STAGE);
+    h.Check(h.dut.xcmd_ok_o == 0 && h.dut.xcmd_fault_code_o == FAULT_CTRL_LOCKED,
+            "S5.5a: cfg_lock=01 blocks XCMD_STAGE with FAULT_CTRL_LOCKED=18");
+    h.SendXcmd(XCMD_INVALIDATE);
+    h.Check(h.dut.xcmd_ok_o == 0 && h.dut.xcmd_fault_code_o == FAULT_CTRL_LOCKED,
+            "S5.5a: cfg_lock=01 blocks XCMD_INVALIDATE with FAULT_CTRL_LOCKED=18");
+    h.SendXcmd(XCMD_STAGE_CTL, 2);  // XCMD_SWITCH_BANK allowed under 01!
+    h.Check(h.dut.xcmd_ok_o == 1, "S5.5a: cfg_lock=01 permits XCMD_SWITCH_BANK (A->B)");
+    for (int i = 0; i < 16 && h.dut.pack_state_o != PACK_ACTIVE; ++i) h.Tick();
+    h.dut.mode_key_i = pack_ebpf.mode_val;
+    h.Check(h.dut.pack_hash_o == pack_ebpf.pack_hash && h.ProbeUoc(0x00108000ULL),
+            "S5.5a: Bank B warm UOC IMMEDIATELY HITS after locked-01 XCMD_SWITCH_BANK!");
+    h.dut.uoc_lk_valid_i = 0;
+
+    //   5.5b `cfg_lock_i = 11` (full-lock): SWITCH_BANK, STAGE, INVALIDATE ALL blocked (18); LEAVE/ENTER allowed!
+    h.dut.cfg_lock_i = 3;
+    h.SendXcmd(XCMD_STAGE_CTL, 2);
+    h.Check(h.dut.xcmd_ok_o == 0 && h.dut.xcmd_fault_code_o == FAULT_CTRL_LOCKED,
+            "S5.5b: cfg_lock=11 blocks XCMD_SWITCH_BANK with FAULT_CTRL_LOCKED=18");
+    h.SendXcmd(XCMD_STAGE);
+    h.Check(h.dut.xcmd_ok_o == 0 && h.dut.xcmd_fault_code_o == FAULT_CTRL_LOCKED,
+            "S5.5b: cfg_lock=11 blocks XCMD_STAGE with FAULT_CTRL_LOCKED=18");
+    h.SendXcmd(XCMD_INVALIDATE);
+    h.Check(h.dut.xcmd_ok_o == 0 && h.dut.xcmd_fault_code_o == FAULT_CTRL_LOCKED,
+            "S5.5b: cfg_lock=11 blocks XCMD_INVALIDATE with FAULT_CTRL_LOCKED=18");
+    h.SendXcmd(XCMD_LEAVE);
+    h.Check(h.dut.xcmd_ok_o == 1 && h.dut.chimera_entered_o == 0,
+            "S5.5b: cfg_lock=11 permits XCMD_LEAVE");
+    h.SendXcmd(XCMD_ENTER);
+    h.Check(h.dut.xcmd_ok_o == 1 && h.dut.chimera_entered_o == 1,
+            "S5.5b: cfg_lock=11 permits XCMD_ENTER");
+    h.dut.cfg_lock_i = 0;
+  }
+
   // Emit structured JSON + summary telemetry
   std::printf("{\n");
   std::printf("  \"suite\": \"tb_chimera_v25_hotload_switch\",\n");
-  std::printf("  \"checks\": %d, \"errors\": %d, \"total_cycles\": %llu,\n",
-              h.checks, h.errors, (unsigned long long)h.cycles);
+  std::printf("  \"checks\": %d, \"errors\": %d, \"total_cycles\": %llu, \"r16_poison_cold_decode_tests\": %d,\n",
+              h.checks, h.errors, (unsigned long long)h.cycles, s5_poison_tests);
   std::printf("  \"hotload_latency\": [\n");
   const LoadTiming lts[4] = {lt_wasm, lt_ebpf, lt_dbt, lt_vecdsp};
   for (int i = 0; i < 4; ++i) {

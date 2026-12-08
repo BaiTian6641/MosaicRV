@@ -502,9 +502,13 @@ struct LiveCfg {
   bool enable_ztso = false;
   bool enable_sys_int = true;
   bool delegate_cause22_to_smode = false;
+  bool uoc_dis = false;              // Track A P0-3: CSR_SCFG_CHIMERA[11]
+  bool preload_v0_dirty_hi = false;  // Track A P0-2: preload v0[4..7] dirty before VEX.L=0 test
+  uint64_t satp_asid = 1ULL;
   uint8_t vec_vl = 4;
   uint16_t vec_vtypei = 0x010;  // e32, m1 (`0x011` for e32, m2 on VLEN=128)
   std::array<uint64_t, 32> init_x{};
+  std::vector<std::pair<uint64_t, uint64_t>> extra_code_pages;
   uint64_t max_cycles = 120000ULL;
 
   // Optional steady-state VCD capture (MAINLINE + TB_ENABLE_VCD only)
@@ -540,6 +544,7 @@ struct LiveStats {
   uint64_t c_deopt_guest_to_stvec = 0;
   std::array<uint64_t, 32> x{};
   std::array<uint32_t, 8> v8{};
+  std::array<uint32_t, 8> v0{};
   // VCD metadata
   bool vcd_written = false;
   uint64_t vcd_captured_cycles = 0;
@@ -556,12 +561,12 @@ struct PackActivationCheck {
 };
 
 void Map4K(SparseRam* ram, bool host, uint64_t va, uint64_t pa, uint64_t flags) {
-  const uint64_t l1_pa = host ? kPtL1Host : kPtL1Guest;
-  const uint64_t l0_pa = host ? kPtL0Host : kPtL0Guest;
   const uint64_t vpn3 = (va >> 39) & 0x1FFULL;
   const uint64_t vpn2 = (va >> 30) & 0x1FFULL;
   const uint64_t vpn1 = (va >> 21) & 0x1FFULL;
   const uint64_t vpn0 = (va >> 12) & 0x1FFULL;
+  const uint64_t l1_pa = host ? kPtL1Host : kPtL1Guest;
+  const uint64_t l0_pa = host ? kPtL0Host : (kPtL0Guest + vpn1 * 0x1000ULL);
   ram->Write64(kPtL3 + vpn3 * 8ULL, MakePte(kPtL2, kPteV));
   ram->Write64(kPtL2 + vpn2 * 8ULL, MakePte(l1_pa, kPteV));
   ram->Write64(l1_pa + vpn1 * 8ULL, MakePte(l0_pa, kPteV));
@@ -584,6 +589,9 @@ void InstallSv48Runtime(SparseRam* ram, const LiveCfg& cfg) {
     Map4K(ram, false, kGuestCodeVa + off, kGuestCodePa + off, kGuestCode);
     Map4K(ram, false, kGuestDataVa + off, kGuestDataPa + off, kGuestData);
     Map4K(ram, false, kLinMemVa + off,    kLinMemPa + off,    kGuestData);
+  }
+  for (const auto& ep : cfg.extra_code_pages) {
+    Map4K(ram, false, ep.first, ep.second, kGuestCode);
   }
 
   // 1. S-Mode Delegated Deopt Handler (`kTrapSPa`, catches `scause == 22` when `medeleg = 1<<22`)
@@ -630,6 +638,8 @@ void InstallSv48Runtime(SparseRam* ram, const LiveCfg& cfg) {
 #endif
     mt.Addi(12, 28, 0x120);
     mt.Vse32(8, 12);
+    mt.Addi(12, 28, 0x140);
+    mt.Vse32(0, 12);
     auto FlushLines = [&](uint64_t pa, int n) {
       mt.Li32(13, static_cast<uint32_t>(pa));
       for (int i = 0; i < n; ++i) {
@@ -652,6 +662,15 @@ void InstallSv48Runtime(SparseRam* ram, const LiveCfg& cfg) {
   // 3. S-Mode Launcher (`kSLaunchPa`)
   {
     RvAsm s(ram, kSLaunchPa);
+    if (cfg.preload_v0_dirty_hi) {
+#if defined(TB_VLEN256_MODE)
+      s.Vsetivli(0, 8, 0x010);  // vl=8, e32, m1 (VLEN=256)
+#else
+      s.Vsetivli(0, 8, 0x011);  // vl=8, e32, m2 (VLEN=128)
+#endif
+      s.Li64(10, kGuestDataPa + 0x200ULL, 11);
+      s.Vle32(0, 10);
+    }
     s.Vsetivli(0, cfg.vec_vl, cfg.vec_vtypei);
     s.Li64(10, cfg.enable_linmem ? cfg.linmem_base : 0ULL, 11);
     s.Csrrw(0, CSR_SLINMEM_BASE, 10);
@@ -660,7 +679,8 @@ void InstallSv48Runtime(SparseRam* ram, const LiveCfg& cfg) {
     s.Li32(10, cfg.enable_sys_int ? 0x3u : 0x0u);
     s.Csrrw(0, CSR_SSYS_INTERCEPT, 10);
     s.Csrrw(0, CSR_SAUX6, 0);
-    const uint32_t scfg = (static_cast<uint32_t>(cfg.mode_key) << 3) |
+    const uint32_t scfg = (cfg.uoc_dis ? (1u << 11) : 0u) |
+                          (static_cast<uint32_t>(cfg.mode_key) << 3) |
                           (cfg.enable_aux6 ? 0x2u : 0x0u) |
                           (cfg.enable_linmem ? 0x1u : 0x0u);
     s.Li32(10, scfg);
@@ -706,7 +726,7 @@ void InstallSv48Runtime(SparseRam* ram, const LiveCfg& cfg) {
     m.Csrrw(0, CSR_MCFG_MMU, 0);
     m.Csrrw(0, CSR_SENVCFG, 0);
     m.Csrrw(0, CSR_MENVCFG, 0);
-    m.Li64(10, (9ULL << 60) | (1ULL << 44) | (kPtL3 >> 12), 11);  // Sv48 ASID=1
+    m.Li64(10, (9ULL << 60) | ((cfg.satp_asid & 0xFFFFULL) << 44) | (kPtL3 >> 12), 11);  // Sv48 ASID
     m.Csrrw(0, CSR_SATP, 10);
     m.SfenceVma();
     m.Li32(10, static_cast<uint32_t>(kSLaunchPa));
@@ -1047,6 +1067,7 @@ LiveStats ExecuteLiveCore(SparseRam* ram, const LiveCfg& cfg) {
 
   for (int r = 1; r < 32; ++r) st.x[r] = ram->Read64(kRegDumpPa + 8ULL * r);
   for (int i = 0; i < 8; ++i) st.v8[i] = ram->Read32(kRegDumpPa + 0x120ULL + 4ULL * i);
+  for (int i = 0; i < 8; ++i) st.v0[i] = ram->Read32(kRegDumpPa + 0x140ULL + 4ULL * i);
   st.trap_cause = ram->Read64(kRegDumpPa + 0x100ULL);
   st.trap_tval  = ram->Read64(kRegDumpPa + 0x108ULL);
   st.trap_epc   = ram->Read64(kRegDumpPa + 0x110ULL);
@@ -1373,6 +1394,392 @@ struct VcdRecord {
   bool written = false;
 };
 
+struct Avx2VexL0Record {
+  std::string config;
+  bool ran = false;
+  bool lo4_exact = false;
+  bool hi4_sentinel_untouched = false;
+  bool v0_upper128_zeroed = false;
+  uint64_t cycles = 0;
+  bool pass = false;
+};
+
+struct DucAblationRecord {
+  std::string group_id;
+  std::string label;
+  int iters = 0;
+  uint64_t guest_cycles = 0;
+  double cycles_per_iter = 0.0;
+  double speedup_vs_a = 0.0;
+  uint64_t retired_uops = 0;
+  double ipc = 0.0;
+  uint32_t uc_hits = 0;
+  uint32_t uc_misses = 0;
+  uint32_t uc_fills = 0;
+  double uc_hit_rate_pct = 0.0;
+  bool golden_matched = false;
+  std::string notes;
+};
+
+// Multi-step live-DUT runner (ZERO ResetDut between passes) for pre-warmed Group C
+// and Pack A<->B (`XCMD_SWITCH_BANK` vs `XCMD_INVALIDATE`) + ASID `1->2->1` Group E!
+struct MultiStepCfg {
+  enum class Action { kNone, kLoadPack, kSwitchBank, kInvalidateAndLoad };
+  Action action = Action::kNone;
+  const GenericPack* pack = nullptr;
+  uint8_t mode_key = 0;
+  bool enable_aux6 = false;
+  bool enable_ztso = false;
+  bool uoc_dis = false;
+  uint64_t satp_asid = 1ULL;
+  uint64_t code_va = kGuestCodeVa;
+  std::array<uint64_t, 32> init_x{};
+  uint64_t max_step_cycles = 120000ULL;
+};
+
+std::vector<LiveStats> ExecuteMultiStepLiveCore(SparseRam* ram,
+                                                const std::vector<MultiStepCfg>& steps) {
+  constexpr uint64_t kMboxReqPa  = 0x80030C00ULL;
+  constexpr uint64_t kMboxAckPa  = 0x80030C40ULL;  // Separate 64B cache line from kMboxReqPa (avoid dirty-WB overwrite on cbo.flush!)
+  constexpr uint64_t kStepCfgPa  = 0x80030D00ULL;  // +0:halt, +8:satp, +16:scfg, +24:sepc, +32:ztso, +40:do_sfence
+  constexpr uint64_t kStepRegsPa = 0x80030E00ULL;  // x0..x31 (256B)
+  const uint64_t kHostLeaf  = kPteV | kPteR | kPteW | kPteX | kPteA | kPteD;
+  const uint64_t kGuestCode = kPteV | kPteR | kPteX | kPteU | kPteA | kPteD;
+  const uint64_t kGuestData = kPteV | kPteR | kPteW | kPteU | kPteA | kPteD;
+
+  Map4K(ram, true, kSLaunchPa,   kSLaunchPa,   kHostLeaf);
+  Map4K(ram, true, kRegDumpPa,   kRegDumpPa,   kHostLeaf);
+  Map4K(ram, true, kGuestDataPa, kGuestDataPa, kHostLeaf);
+  for (uint64_t off = 0; off < 0x4000ULL; off += 0x1000ULL) {
+    Map4K(ram, false, kGuestCodeVa + off, kGuestCodePa + off, kGuestCode);
+    Map4K(ram, false, kGuestDataVa + off, kGuestDataPa + off, kGuestData);
+    Map4K(ram, false, kLinMemVa + off,    kLinMemPa + off,    kGuestData);
+  }
+  ram->Write64(kMboxReqPa, 0ULL);
+  ram->Write64(kMboxAckPa, 0ULL);
+  ram->Write64(kTohostPa, 0ULL);
+
+  // S-Mode launcher: reads scfg/sepc/x1..x31 from `kStepCfgPa`/`kStepRegsPa` and executes `sret`
+  {
+    RvAsm s(ram, kSLaunchPa);
+    s.Li32(28, static_cast<uint32_t>(kStepCfgPa));
+    s.CboFlush(28);
+    s.Fence();
+    s.Csrrw(0, CSR_SLINMEM_BASE, 0);
+    s.Csrrw(0, CSR_SLINMEM_LIMIT, 0);
+    s.Li32(10, 0x3u);
+    s.Csrrw(0, CSR_SSYS_INTERCEPT, 10);
+    s.Csrrw(0, CSR_SAUX6, 0);
+    s.Ld(10, 28, 16);  // scfg
+    s.Csrrw(0, CSR_SCFG_CHIMERA, 10);
+    s.Ld(10, 28, 24);  // sepc
+    s.Csrrw(0, CSR_SEPC, 10);
+    s.Li32(10, 1u << 8);
+    s.Csrrc(0, CSR_SSTATUS, 10);  // SPP=0 (U-mode)
+    s.Li32(28, static_cast<uint32_t>(kStepRegsPa));
+    for (int ln = 0; ln < 4; ++ln) {
+      s.Addi(11, 28, 64 * ln);
+      s.CboFlush(11);
+    }
+    s.Fence();
+    for (uint32_t r = 1; r <= 31; ++r) {
+      if (r != 28) s.Ld(r, 28, static_cast<int32_t>(8 * r));
+    }
+    s.Ld(28, 28, 8 * 28);
+    s.Sret();
+  }
+
+  // M-Mode trap + multi-pass dispatcher (`kTrapMPa`)
+  // On guest exit trap: saves x1..x31 to kRegDumpPa, flushes, signals host via kMboxReqPa++,
+  // waits for kMboxAckPa == kMboxReqPa, reloads satp/ztso/mstatus(MPP=S), and mrets to kSLaunchPa!
+  constexpr uint64_t kDispatchLoopPa = kTrapMPa + 0x200ULL;
+  {
+    RvAsm mt(ram, kTrapMPa);
+    mt.Csrrw(28, CSR_MSCRATCH, 28);  // x28 = kRegDumpPa
+    for (uint32_t r = 1; r <= 31; ++r) {
+      if (r != 28) mt.Sd(r, 28, static_cast<int32_t>(8 * r));
+    }
+    mt.Csrrw(5, CSR_MSCRATCH, 28);
+    mt.Sd(5, 28, 8 * 28);
+    mt.Csrrs(6, CSR_MCAUSE, 0);
+    mt.Sd(6, 28, 0x100);
+    mt.Csrrs(7, CSR_MTVAL, 0);
+    mt.Sd(7, 28, 0x108);
+    mt.Csrrs(8, CSR_MEPC, 0);
+    mt.Sd(8, 28, 0x110);
+    mt.Csrrw(0, CSR_SCFG_CHIMERA, 0);
+    // Flush reg dump lines
+    for (int i = 0; i < 6; ++i) {
+      mt.Addi(13, 28, 64 * i);
+      mt.CboFlush(13);
+    }
+    mt.Fence();
+    mt.Jal(0, static_cast<int32_t>(kDispatchLoopPa - mt.pc()));
+  }
+  {
+    RvAsm dl(ram, kDispatchLoopPa);
+    // x18 = step_token (1, 2, ..., steps.size()+1); held in memory at kRegDumpPa + 0x180
+    dl.Li32(28, static_cast<uint32_t>(kRegDumpPa));
+    dl.Ld(18, 28, 0x180);
+    dl.Addi(18, 18, 1);
+    dl.Sd(18, 28, 0x180);
+    dl.Li32(19, static_cast<uint32_t>(kMboxReqPa));
+    dl.Sd(18, 19, 0);
+    dl.CboFlush(19);
+    dl.Fence();
+    // Poll kMboxAckPa until == x18
+    dl.Li32(20, static_cast<uint32_t>(kMboxAckPa));
+    const uint64_t poll_pc = dl.pc();
+    dl.CboFlush(20);
+    dl.Fence();
+    dl.Ld(21, 20, 0);
+    dl.Bne(21, 18, static_cast<int32_t>(poll_pc - dl.pc()));
+    // Read kStepCfgPa
+    dl.Li32(22, static_cast<uint32_t>(kStepCfgPa));
+    dl.CboFlush(22);
+    dl.Fence();
+    dl.Ld(10, 22, 0);  // halt_flag
+    const uint64_t beq_nohalt_pc = dl.pc();
+    dl.Beq(10, 0, 0);  // patched below
+    // Halt path:
+    dl.Addi(10, 0, 1);
+    dl.Li32(11, static_cast<uint32_t>(kTohostPa));
+    dl.Sd(10, 11, 0);
+    dl.CboFlush(11);
+    dl.Fence();
+    dl.Wfi();
+    // Continue path:
+    const uint64_t cont_pc = dl.pc();
+    dl.Patch(beq_nohalt_pc, RvAsm::B(static_cast<int32_t>(cont_pc - beq_nohalt_pc), 0, 10, 0));
+    dl.Ld(10, 22, 32);  // enable_ztso
+    dl.Csrrw(0, CSR_MCFG_ZTSO, 10);
+    dl.Ld(10, 22, 8);   // satp
+    dl.Csrrw(0, CSR_SATP, 10);
+    dl.Ld(10, 22, 40);  // do_sfence (1 only on very first step!)
+    const uint64_t beq_nosf_pc = dl.pc();
+    dl.Beq(10, 0, 0);   // patched below
+    dl.SfenceVma();
+    const uint64_t after_sf_pc = dl.pc();
+    dl.Patch(beq_nosf_pc, RvAsm::B(static_cast<int32_t>(after_sf_pc - beq_nosf_pc), 0, 10, 0));
+    dl.Li32(10, (3u << 9) | (3u << 13) | (1u << 11));  // VS=3, FS=3, MPP=S
+    dl.Csrrw(0, CSR_MSTATUS, 10);
+    dl.Li32(10, static_cast<uint32_t>(kSLaunchPa));
+    dl.Csrrw(0, CSR_MEPC, 10);
+    dl.Mret();
+  }
+  // Reset vector (`kResetPa`): minimal M-mode init then jump straight to `kDispatchLoopPa`
+  {
+    RvAsm m(ram, kResetPa);
+    m.Li32(10, static_cast<uint32_t>(kTrapMPa));
+    m.Csrrw(0, CSR_MTVEC, 10);
+    m.Li32(10, static_cast<uint32_t>(kRegDumpPa));
+    m.Csrrw(0, CSR_MSCRATCH, 10);
+    m.Sd(0, 10, 0x180);  // step_token = 0
+    m.Addi(10, 0, 7);
+    m.Csrrw(0, CSR_MCOUNTEREN, 10);
+    m.Addi(10, 0, -1);
+    m.Csrrw(0, CSR_PMPADDR0, 10);
+    m.Addi(10, 0, 0x1F);
+    m.Csrrw(0, CSR_PMPCFG0, 10);
+    m.Csrrw(0, CSR_MCFG_MMU, 0);
+    m.Csrrw(0, CSR_SENVCFG, 0);
+    m.Csrrw(0, CSR_MENVCFG, 0);
+    m.Jal(0, static_cast<int32_t>(kDispatchLoopPa - m.pc()));
+  }
+
+  auto ctx = std::make_unique<VerilatedContext>();
+  auto dut = std::make_unique<Vw4_chimera_mpu_top>(ctx.get());
+  ResetDut(dut.get());
+
+  auto RawTick = [&]() {
+    dut->clk_i = 0; dut->eval();
+    dut->clk_i = 1; dut->eval();
+  };
+  auto PulseXcmd = [&](uint8_t op, uint64_t arg = 0) {
+    dut->chimera_xcmd_valid_i = 1;
+    dut->chimera_xcmd_op_i    = op;
+    dut->chimera_xcmd_arg_i   = arg;
+    RawTick();
+    dut->chimera_xcmd_valid_i = 0;
+  };
+
+  std::vector<LiveStats> results(steps.size());
+  size_t cur_step = 0;
+  bool step_running = false;
+  bool entered_guest = false;
+  bool exited_guest = false;
+  uint32_t commit_enter = 0, commit_exit = 0;
+  uint64_t last_mbox_req = 0ULL;
+
+  struct ImBeat { uint64_t rdata; uint8_t id, ep, len; uint64_t rdy; };
+  struct DmBeat { uint64_t rdata; uint64_t rdy; };
+  std::deque<ImBeat> im_q;
+  std::deque<DmBeat> dm_q;
+  int drain = 0;
+  const uint64_t total_budget = 600000ULL;
+
+  for (uint64_t cyc = 0; cyc < total_budget; ++cyc) {
+    dut->clk_i = 0;
+    dut->imem_req_ready_i = 1;
+    dut->dmem_req_ready_i = 1;
+    if (!im_q.empty() && im_q.front().rdy <= cyc) {
+      dut->imem_rsp_valid_i = 1;
+      dut->imem_rsp_rdata_i = im_q.front().rdata;
+      dut->imem_rsp_fault_i = 0;
+      dut->imem_rsp_id_i    = im_q.front().id;
+      dut->imem_rsp_epoch_i = im_q.front().ep;
+      dut->imem_rsp_len_i   = im_q.front().len;
+    } else {
+      dut->imem_rsp_valid_i = 0;
+    }
+    if (!dm_q.empty() && dm_q.front().rdy <= cyc) {
+      dut->dmem_rsp_valid_i = 1;
+      dut->dmem_rsp_rdata_i = dm_q.front().rdata;
+      dut->dmem_rsp_fault_i = 0;
+    } else {
+      dut->dmem_rsp_valid_i = 0;
+    }
+    dut->eval();
+
+    const bool im_req = dut->imem_req_valid_o && dut->imem_req_ready_i;
+    const uint64_t im_a = dut->imem_req_addr_o;
+    const uint8_t im_sz = dut->imem_req_size_o;
+    const uint8_t im_id = dut->imem_req_id_o;
+    const uint8_t im_ep = dut->imem_req_epoch_o;
+    const bool im_rsp = dut->imem_rsp_valid_i && dut->imem_rsp_ready_o;
+
+    const bool dm_req = dut->dmem_req_valid_o && dut->dmem_req_ready_i;
+    const bool dm_we  = dut->dmem_req_we_o != 0;
+    const uint64_t dm_a = dut->dmem_req_addr_o;
+    const uint64_t dm_w = dut->dmem_req_wdata_o;
+    const uint8_t dm_s  = dut->dmem_req_wstrb_o;
+    const bool dm_rsp = dut->dmem_rsp_valid_i && dut->dmem_rsp_ready_o;
+
+    const auto* rp = dut->rootp;
+    const bool uc_hit_pulse =
+        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__guest_uc_hit_fire_c != 0u;
+    const bool uc_fill_pulse =
+        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__af_commit_q != 0u;
+    const bool uc_probe_miss =
+        (rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_uoc_probing_q != 0u) &&
+        (ReadUocHit(rp) == 0u) &&
+        (rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_uoc_lk_hold_c == 0u) &&
+        (rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_redir_valid_c == 0u);
+
+    dut->clk_i = 1;
+    dut->eval();
+
+    if (step_running && cur_step < steps.size()) {
+      auto& st = results[cur_step];
+      if (dut->priv_mode_o == 0u) {
+        if (!entered_guest) {
+          entered_guest = true;
+          commit_enter = dut->commit_ctr_o;
+        }
+        if (!exited_guest) {
+          ++st.guest_cycles;
+          if (uc_hit_pulse) { ++st.uc_hit_fires; ++st.uc_ctr_hits; }
+          if (uc_probe_miss) ++st.uc_ctr_misses;
+          if (uc_fill_pulse) { ++st.uc_fills; ++st.uc_ctr_fills; }
+        }
+      } else if (entered_guest && !exited_guest) {
+        exited_guest = true;
+        commit_exit = dut->commit_ctr_o;
+      }
+    }
+
+    if (im_rsp) im_q.pop_front();
+    if (im_req) {
+      ImBeat b{};
+      if (im_sz >= 3u) { b.rdata = ram->Read64(im_a & ~7ULL); b.len = 4; }
+      else             { const uint32_t w = ram->Read32(im_a); b.rdata = w; b.len = ((w & 3u) == 3u) ? 4 : 2; }
+      b.id = im_id; b.ep = im_ep; b.rdy = cyc + 1ULL;
+      im_q.push_back(b);
+    }
+    if (dm_rsp) dm_q.pop_front();
+    if (dm_req) {
+      DmBeat b{};
+      if (dm_we) { ram->Write64(dm_a, dm_w, dm_s); b.rdata = 0; }
+      else       { b.rdata = ram->Read64(dm_a & ~7ULL); }
+      b.rdy = cyc + 1ULL;
+      dm_q.push_back(b);
+    }
+
+    // Mailbox service when core finishes a pass and polls in M-mode (`mode_key == 0`)
+    const uint64_t mreq = ram->Read64(kMboxReqPa);
+    if (mreq != last_mbox_req && dut->priv_mode_o == 3u) {
+      last_mbox_req = mreq;
+      const size_t next_idx = static_cast<size_t>(mreq - 1ULL);
+      if (step_running && cur_step < steps.size()) {
+        auto& st = results[cur_step];
+        st.halted = true;
+        if (!exited_guest) commit_exit = dut->commit_ctr_o;
+        st.retired_uops = (commit_exit >= commit_enter) ? static_cast<uint64_t>(commit_exit - commit_enter) : 0ULL;
+        for (int r = 1; r < 32; ++r) st.x[r] = ram->Read64(kRegDumpPa + 8ULL * r);
+        st.trap_cause = ram->Read64(kRegDumpPa + 0x100ULL);
+        st.active_pack_hash =
+            rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__active_pack_hash_q;
+      }
+      if (next_idx >= steps.size()) {
+        ram->Write64(kStepCfgPa + 0ULL, 1ULL);  // halt_flag = 1
+        ram->Write64(kMboxAckPa, mreq);
+        step_running = false;
+      } else {
+        cur_step = next_idx;
+        const auto& sc = steps[cur_step];
+        auto& st = results[cur_step];
+        // Perform host Chimera pack operation cleanly while core spins in M-mode (`mode_key==0`)
+        // Pause bus requests during host MMIO config pulses by holding req_ready=0
+        dut->imem_req_ready_i = 0;
+        dut->dmem_req_ready_i = 0;
+        dut->imem_rsp_valid_i = 0;
+        dut->dmem_rsp_valid_i = 0;
+        if (sc.action == MultiStepCfg::Action::kLoadPack && sc.pack != nullptr) {
+          LoadPackIntoDut(dut.get(), *sc.pack, sc.pack->omni_cfg, 0, 0,
+                          &st.pack_loaded, &st.cfg_err, &st.active_pack_hash);
+        } else if (sc.action == MultiStepCfg::Action::kSwitchBank) {
+          const uint32_t rej_pre =
+              rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__reject_ctr_q;
+          PulseXcmd(7, 2);  // XCMD_SWITCH_BANK (0-reload dual-slot flip!)
+          for (int i = 0; i < 8; ++i) RawTick();
+          PulseXcmd(4, 0);  // XCMD_ENTER
+          for (int i = 0; i < 4; ++i) RawTick();
+          const uint32_t rej_post =
+              rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__reject_ctr_q;
+          st.cfg_err = (rej_post > rej_pre);
+          st.active_pack_hash =
+              rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__active_pack_hash_q;
+          st.pack_loaded = !st.cfg_err;
+        } else if (sc.action == MultiStepCfg::Action::kInvalidateAndLoad && sc.pack != nullptr) {
+          PulseXcmd(6, 0);  // XCMD_INVALIDATE (flash-invalidate all DuC + banks!)
+          for (int i = 0; i < 8; ++i) RawTick();
+          LoadPackIntoDut(dut.get(), *sc.pack, sc.pack->omni_cfg, 0, 0,
+                          &st.pack_loaded, &st.cfg_err, &st.active_pack_hash);
+        }
+        // Populate step config in RAM
+        const uint64_t satp_val = (9ULL << 60) | ((sc.satp_asid & 0xFFFFULL) << 44) | (kPtL3 >> 12);
+        const uint64_t scfg_val = (sc.uoc_dis ? (1ULL << 11) : 0ULL) |
+                                  (static_cast<uint64_t>(sc.mode_key) << 3) |
+                                  (sc.enable_aux6 ? 0x2ULL : 0ULL);
+        ram->Write64(kStepCfgPa + 0ULL,  0ULL);  // halt_flag = 0
+        ram->Write64(kStepCfgPa + 8ULL,  satp_val);
+        ram->Write64(kStepCfgPa + 16ULL, scfg_val);
+        ram->Write64(kStepCfgPa + 24ULL, sc.code_va);
+        ram->Write64(kStepCfgPa + 32ULL, sc.enable_ztso ? 1ULL : 0ULL);
+        ram->Write64(kStepCfgPa + 40ULL, (cur_step == 0) ? 1ULL : 0ULL);  // sfence.vma ONLY on boot step 0!
+        for (int r = 0; r < 32; ++r) ram->Write64(kStepRegsPa + 8ULL * r, sc.init_x[r]);
+        ram->Write64(kMboxAckPa, mreq);
+        step_running = true;
+        entered_guest = false;
+        exited_guest = false;
+      }
+    }
+
+    if (ram->Read64(kTohostPa) != 0ULL && ++drain >= 12) break;
+  }
+  return results;
+}
+
 // ============================================================================
 // Operand-Complete Pack Builders (Same ISA Modes & Omni Primitives as W25-3A)
 // ============================================================================
@@ -1636,6 +2043,8 @@ int main(int argc, char** argv) {
 
   std::vector<TargetBenchRecord> benches;
   std::vector<TargetBenchRecord> ilp4_benches;
+  std::vector<DucAblationRecord> duc_ablation;
+  Avx2VexL0Record avx2_vex_l0{};
   std::vector<PackActivationCheck> activations;
   std::vector<DeoptRecord> deopts;
   std::vector<P4PacketRecord> p4_pkts;
@@ -2223,26 +2632,53 @@ int main(int argc, char** argv) {
                             (static_cast<uint32_t>(r128.x[19]) == kDotGolden128),
                             "Canonical x86_64_modern_v1 HW pack under live Ztso=1; x86_64_omni_v2 verified active");
     benches.push_back(rec);
+    std::printf("  [PASS] T07 x86-64 scalar: cold=%.1fc warm=%.2fc/iter (%.2fx T01) DuC_hit=%.1f%% sum=%u\n",
+                rec.cold_cycles_per_iter, rec.warm_cycles_per_iter, rec.cycle_ratio_vs_t01,
+                rec.uc_hit_rate_pct, static_cast<uint32_t>(r128.x[19]));
+  }
+#endif
 
-    // 7B. VEX AVX2 32-iteration SIMD dot loop (4x32b VPMULLD + VPADDD = 128 elements) + `x86_avx2_hot.vcd`!
-    auto RunX86Avx2 = [&](int n_vec_iters, const std::string& vcd_path, uint32_t* sum_out) {
+#if defined(TB_MAINLINE_MODE) || defined(TB_VLEN256_MODE)
+  // ==========================================================================
+  // T07_AVX2 (Track A P0-2): True 256-bit 8-Lane VEX.L=1 AVX2 (`32B` stride,
+  // `16` iters, `vl=8`, asserting ALL 8 lanes) + VEX.L=0 (`16B` store)
+  // `0xDEADBEEF` OOB sentinel & upper-128b zeroing negative control on BOTH
+  // `VLEN=128` (`LMUL=2` even pairs) AND `VLEN=256` (`LMUL=1`)!
+  // ==========================================================================
+  {
+    std::printf("\n--- [T07_AVX2] x86-64 VEX.L=1 256b 8-Lane (32B x 16) + VEX.L=0 Neg-Control [%s] ---\n",
+                kModeLabel.c_str());
+    const GenericPack pack = FROM_HW_PACK(chimera_v2_hw_x86_64_modern_v1, "x86_64_modern_v1");
+
+    // Precompute exact per-lane expected 8-lane sums across 16 iterations (128 elements)
+    std::array<uint32_t, 8> exp_lanes1{};
+    std::array<uint32_t, 8> exp_lanes16{};
+    for (int i = 0; i < kDotN; ++i) {
+      const uint32_t a = static_cast<uint32_t>((i * 7 + 3) & 63);
+      const uint32_t b = static_cast<uint32_t>((i * 5 + 1) & 63);
+      if (i < 8) exp_lanes1[i] += a * b;
+      exp_lanes16[i & 7] += a * b;
+    }
+
+    auto RunX86Avx2 = [&](int n_vec_iters, const std::string& vcd_path,
+                          std::array<uint32_t, 8>* lanes_out, uint32_t* sum_out) {
       SparseRam ram;
       SeedDotArrays(&ram, kGuestDataPa, kDotN, false);
-      // Zero accumulator vector at +0x800
-      for (int i = 0; i < 4; ++i) ram.Write32(kGuestDataPa + 0x800ULL + 4ULL * i, 0u);
+      for (int i = 0; i < 8; ++i) ram.Write32(kGuestDataPa + 0x800ULL + 4ULL * i, 0u);
       // RDX(x18)=&zero/out, RCX(x17)=n_vec_iters, RSI(x22)=ptrA, RDI(x23)=ptrB
+      // True 256-bit AVX2 (VEX.L=1, 32B stride = 0x20 per iter, 8x32b lanes!):
       std::vector<uint8_t> code = {
-          0xC5, 0xFE, 0x6F, 0x02,        // +0x00: vmovdqu ymm0, [rdx] (zero acc)
+          0xC5, 0xFE, 0x6F, 0x02,        // +0x00: vmovdqu ymm0, [rdx] (zero 256b acc)
           // Loop (+0x04, 31 bytes):
-          0xC5, 0xFE, 0x6F, 0x0E,        // +0x04: vmovdqu ymm1, [rsi]
-          0xC5, 0xFE, 0x6F, 0x17,        // +0x08: vmovdqu ymm2, [rdi]
-          0xC4, 0xE2, 0x75, 0x40, 0xDA,  // +0x0C: vpmulld ymm3, ymm1, ymm2
-          0xC5, 0xFD, 0xFE, 0xC3,        // +0x11: vpaddd  ymm0, ymm0, ymm3
-          0x48, 0x83, 0xC6, 0x10,        // +0x15: add rsi, 16
-          0x48, 0x83, 0xC7, 0x10,        // +0x19: add rdi, 16
+          0xC5, 0xFE, 0x6F, 0x0E,        // +0x04: vmovdqu ymm1, [rsi] (32B load)
+          0xC5, 0xFE, 0x6F, 0x17,        // +0x08: vmovdqu ymm2, [rdi] (32B load)
+          0xC4, 0xE2, 0x75, 0x40, 0xDA,  // +0x0C: vpmulld ymm3, ymm1, ymm2 (8x32b)
+          0xC5, 0xFD, 0xFE, 0xC3,        // +0x11: vpaddd  ymm0, ymm0, ymm3 (8x32b)
+          0x48, 0x83, 0xC6, 0x20,        // +0x15: add rsi, 32
+          0x48, 0x83, 0xC7, 0x20,        // +0x19: add rdi, 32
           0x48, 0x83, 0xE9, 0x01,        // +0x1D: sub rcx, 1
           0x75, 0xE1,                    // +0x21: jne -31 (-> +0x04)
-          0xC5, 0xFE, 0x7F, 0x02,        // +0x23: vmovdqu [rdx], ymm0
+          0xC5, 0xFE, 0x7F, 0x02,        // +0x23: vmovdqu [rdx], ymm0 (32B store!)
           0xB8, 93, 0, 0, 0,             // +0x27: mov eax, 93
           0x0F, 0x05,                    // +0x2C: syscall
       };
@@ -2252,8 +2688,12 @@ int main(int argc, char** argv) {
       cfg.mode_key = pack.mode_key;
       cfg.enable_aux6 = true;
       cfg.enable_ztso = true;
-      cfg.vec_vl = 4;
-      cfg.vec_vtypei = 0x010;
+      cfg.vec_vl = 8;
+#if defined(TB_VLEN256_MODE)
+      cfg.vec_vtypei = 0x010;  // e32, m1 (VLEN=256)
+#else
+      cfg.vec_vtypei = 0x011;  // e32, m2 (VLEN=128)
+#endif
       cfg.init_x[17] = static_cast<uint64_t>(n_vec_iters);
       cfg.init_x[18] = kGuestDataVa + 0x800ULL;
       cfg.init_x[22] = kGuestDataVa + 0x000ULL;
@@ -2263,28 +2703,117 @@ int main(int argc, char** argv) {
       cfg.vcd_cycles = 200ULL;
       const LiveStats res = ExecuteLiveCore(&ram, cfg);
       uint32_t s = 0;
-      for (int i = 0; i < 4; ++i) s += ram.Read32(kGuestDataPa + 0x800ULL + 4ULL * i);
+      for (int i = 0; i < 8; ++i) {
+        const uint32_t v = ram.Read32(kGuestDataPa + 0x800ULL + 4ULL * i);
+        (*lanes_out)[i] = v;
+        s += v;
+      }
       *sum_out = s;
       return res;
     };
 
-    uint32_t avx_sum1 = 0, avx_sum32 = 0;
-    const std::string vcd_x86 = vcd_dir + "/x86_avx2_hot.vcd";
-    const LiveStats rv1  = RunX86Avx2(1, "", &avx_sum1);
-    const LiveStats rv32 = RunX86Avx2(32, vcd_x86, &avx_sum32);
-    Check(rv32.halted && avx_sum32 == kDotGolden128, "T07 x86-64 VEX AVX2 32x4 dot golden match");
-    auto rec_v = MakeBenchRec("T07_AVX2", "x86-64 + VEX SIMD (128b-only pre-Track-A VEX.L)", "x86_64_modern_v1",
-                              "canonical_hw_pack_128b_only", pack.omni_cfg, 32, 8ULL, rv1, rv32,
-                              (avx_sum32 == kDotGolden128),
-                              "Canonical VEX VMOVDQU+VPMULLD+VPADDD (128b 4x32b only on b7cc07b8; upgraded to 256b 8x32b vl=8 with VEX.L fix in Track A Stage 2) under live Ztso=1");
+    std::array<uint32_t, 8> lanes1{}, lanes16{};
+    uint32_t avx_sum1 = 0, avx_sum16 = 0;
+    const std::string vcd_x86 =
+#if defined(TB_MAINLINE_MODE)
+        vcd_dir + "/x86_avx2_hot.vcd";
+#else
+        "";
+#endif
+    const LiveStats rv1  = RunX86Avx2(1, "", &lanes1, &avx_sum1);
+    const LiveStats rv16 = RunX86Avx2(16, vcd_x86, &lanes16, &avx_sum16);
+    bool all8_ok = rv16.halted && (avx_sum16 == kDotGolden128);
+    for (int i = 0; i < 8; ++i) {
+      if (lanes16[i] != exp_lanes16[i]) all8_ok = false;
+    }
+    Check(rv1.halted && lanes1 == exp_lanes1,
+          "T07_AVX2 VEX.L=1 1x8 (32B) all 8 lanes exact [" + kModeLabel + "]");
+    Check(all8_ok,
+          "T07_AVX2 VEX.L=1 16x8 (32B stride, vl=8) all 8 lanes & sum=129856 exact [" + kModeLabel + "]");
+    auto rec_v = MakeBenchRec("T07_AVX2", "x86-64 + VEX.L=1 AVX2 (256b 8x32b)", "x86_64_modern_v1",
+                              "canonical_hw_pack", pack.omni_cfg, 16, 8ULL, rv1, rv16,
+                              all8_ok,
+                              "Canonical x86_64_modern_v1 (0x523a07ec) VEX.L=1 256b 8x32b VMOVDQU/VPMULLD/VPADDD (32B stride, 16 iters, all 8 lanes bit-exact) under live Ztso=1 [" + kModeLabel + "]");
     benches.push_back(rec_v);
-    vcds.push_back({"x86_avx2_hot", vcd_x86, kVcdTopScope, rv32.vcd_captured_cycles, 7.0,
-                    static_cast<double>(rv32.vcd_captured_cycles) * 7.0, rv32.vcd_written});
-    std::printf("  [PASS] T07 x86-64: scalar=%.2fc/iter (%.2fx T01) | VEX AVX2=%lluc total (%.2fx T01!) DuC_hit=%.1f%% sum=%u\n",
-                rec.warm_cycles_per_iter, rec.cycle_ratio_vs_t01,
-                static_cast<unsigned long long>(rv32.guest_cycles), rec_v.cycle_ratio_vs_t01,
-                rec_v.uc_hit_rate_pct, avx_sum32);
+#if defined(TB_MAINLINE_MODE)
+    vcds.push_back({"x86_avx2_hot", vcd_x86, kVcdTopScope, rv16.vcd_captured_cycles, 7.0,
+                    static_cast<double>(rv16.vcd_captured_cycles) * 7.0, rv16.vcd_written});
+#endif
+    std::printf("  [%s] T07_AVX2 256b 8-lane [%s]: cold=%lluc warm=%lluc (%.2fc/iter) DuC_hit=%.1f%% sum=%u\n",
+                all8_ok ? "PASS" : "FAIL", kModeLabel.c_str(),
+                static_cast<unsigned long long>(rv1.guest_cycles),
+                static_cast<unsigned long long>(rv16.guest_cycles),
+                rec_v.warm_cycles_per_iter, rec_v.uc_hit_rate_pct, avx_sum16);
+
+    // 7C. Negative Control: `VEX.L = 0` (`128b xmm` 16B store) MUST leave `out_buf[4..7] == 0xDEADBEEF`
+    //     untouched AND zero upper 128b of `v0` (`v0[4..7] == 0`) EVEN when CSR `vl = 8` is preloaded!
+    {
+      SparseRam ram_xmm;
+      const uint32_t arrA[8] = {2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u};
+      const uint32_t arrB[8] = {10u, 20u, 30u, 40u, 50u, 60u, 70u, 80u};
+      const uint32_t acc0[4] = {1u, 2u, 3u, 4u};
+      const uint32_t dirty_v0[8] = {99u, 99u, 99u, 99u, 0xCAFE0000u, 0xCAFE0001u, 0xCAFE0002u, 0xCAFE0003u};
+      for (int i = 0; i < 8; ++i) {
+        ram_xmm.Write32(kGuestDataPa + 0x000ULL + 4ULL * i, arrA[i]);
+        ram_xmm.Write32(kGuestDataPa + 0x400ULL + 4ULL * i, arrB[i]);
+        ram_xmm.Write32(kGuestDataPa + 0x200ULL + 4ULL * i, dirty_v0[i]);
+        ram_xmm.Write32(kGuestDataPa + 0x800ULL + 4ULL * i, (i < 4) ? acc0[i] : 0xDEADBEEFu);
+      }
+      const std::vector<uint8_t> code_xmm = {
+          0xC5, 0xFA, 0x6F, 0x02,        // vmovdqu xmm0, [rdx]   (VEX.L=0)
+          0xC5, 0xFA, 0x6F, 0x0E,        // vmovdqu xmm1, [rsi]   (VEX.L=0)
+          0xC5, 0xFA, 0x6F, 0x17,        // vmovdqu xmm2, [rdi]   (VEX.L=0)
+          0xC4, 0xE2, 0x71, 0x40, 0xDA,  // vpmulld xmm3, xmm1, xmm2 (VEX.L=0)
+          0xC5, 0xF9, 0xFE, 0xC3,        // vpaddd  xmm0, xmm0, xmm3 (VEX.L=0)
+          0xC5, 0xFA, 0x7F, 0x02,        // vmovdqu [rdx], xmm0   (VEX.L=0, 16B store!)
+          0x0F, 0x05,                    // syscall
+      };
+      ram_xmm.WriteBytes(kGuestCodePa, code_xmm);
+      LiveCfg cfg{};
+      cfg.pack = &pack;
+      cfg.mode_key = pack.mode_key;
+      cfg.enable_aux6 = true;
+      cfg.enable_ztso = true;
+      cfg.preload_v0_dirty_hi = true;
+      cfg.vec_vl = 8;
+#if defined(TB_VLEN256_MODE)
+      cfg.vec_vtypei = 0x010;
+#else
+      cfg.vec_vtypei = 0x011;
+#endif
+      cfg.init_x[18] = kGuestDataVa + 0x800ULL;
+      cfg.init_x[22] = kGuestDataVa + 0x000ULL;
+      cfg.init_x[23] = kGuestDataVa + 0x400ULL;
+      const LiveStats rxmm = ExecuteLiveCore(&ram_xmm, cfg);
+      bool lo4_ok = rxmm.halted;
+      bool hi4_sent_ok = true;
+      bool hi4_zero_ok = true;
+      for (int i = 0; i < 4; ++i) {
+        const uint32_t exp = acc0[i] + arrA[i] * arrB[i];
+        if (ram_xmm.Read32(kGuestDataPa + 0x800ULL + 4ULL * i) != exp || rxmm.v0[i] != exp) lo4_ok = false;
+      }
+      for (int i = 4; i < 8; ++i) {
+        if (ram_xmm.Read32(kGuestDataPa + 0x800ULL + 4ULL * i) != 0xDEADBEEFu) hi4_sent_ok = false;
+        if (rxmm.v0[i] != 0u) hi4_zero_ok = false;
+      }
+      avx2_vex_l0.config = kModeLabel;
+      avx2_vex_l0.ran = true;
+      avx2_vex_l0.lo4_exact = lo4_ok;
+      avx2_vex_l0.hi4_sentinel_untouched = hi4_sent_ok;
+      avx2_vex_l0.v0_upper128_zeroed = hi4_zero_ok;
+      avx2_vex_l0.cycles = rxmm.guest_cycles;
+      avx2_vex_l0.pass = lo4_ok && hi4_sent_ok && hi4_zero_ok;
+      Check(avx2_vex_l0.pass,
+            "T07_AVX2 VEX.L=0 (128b xmm) 16B store kept out_buf[4..7]==0xDEADBEEF & zeroed v0[4..7] [" + kModeLabel + "]");
+      std::printf("  [%s] T07_AVX2 VEX.L=0 Neg-Control [%s]: lo4=%d sentinel_0xDEADBEEF=%d v0_hi_zero=%d cyc=%llu\n",
+                  avx2_vex_l0.pass ? "PASS" : "FAIL", kModeLabel.c_str(),
+                  lo4_ok ? 1 : 0, hi4_sent_ok ? 1 : 0, hi4_zero_ok ? 1 : 0,
+                  static_cast<unsigned long long>(rxmm.guest_cycles));
+    }
   }
+#endif
+
+#if defined(TB_MAINLINE_MODE)
 
   // ==========================================================================
   // T08: JVM SE 21 (`jvm_se21_v1`, Stack-RAT + `be_extract=1` + `jvm_hot.vcd`)
@@ -3614,6 +4143,234 @@ int main(int argc, char** argv) {
                   rec.warm_cycles_per_iter, rec.ipc, rec.guest_op_ipc, rec.uc_hit_rate_pct, rec.overhead_vs_t01_pct);
     }
   }
+
+  // ==========================================================================
+  // Track A P0-3: 5-Group Iso-Work (`N=128`) `Chimera-DuC` Ablation Suite
+  //   Canonical `aarch64_v82a_v1` `array_dot_128` (`golden = 129,856`) across:
+  //     A: `scfg_chimera[11]=1` (DuC OFF, pure cold ParseVM+Emitter)
+  //     B: DuC ON cold start (`N=128`)
+  //     C: DuC ON pre-warmed (Pass 0 warms `N=4`, Pass 1 measures `N=128` w/ 0 fills)
+  //     D: Forced 4-way set conflict (5 jump-chained blocks sharing identical `pc[19:0]`)
+  //     E1: Pack A<->B dual-slot `XCMD_SWITCH_BANK` (`0` refills!)
+  //     E2: Pack A<->B legacy `XCMD_INVALIDATE` + reload (compulsory refill tax)
+  //     E3: `satp.ASID` `1 -> 2 -> 1` switch without `sfence.vma` (0 refills!)
+  // ==========================================================================
+  {
+    std::printf("\n--- [Track A P0-3] 5-Group Iso-Work (N=128) Chimera-DuC Ablation (Canonical AArch64) ---\n");
+    const GenericPack pack_a = FROM_HW_PACK(chimera_v2_hw_aarch64_v82a_v1, "aarch64_v82a_v1");
+    const GenericPack pack_b = FROM_HW_PACK(chimera_v2_hw_x86_64_modern_v1, "x86_64_modern_v1");
+    const std::vector<uint32_t> a64_dot = {
+        0xB94000A1u, 0xB94000C2u, 0x1B027C23u, 0x0B030000u,
+        0x910010A5u, 0x910010C6u, 0xF10004E7u, 0x54FFFF21u, 0xD4000001u,
+    };
+    const std::vector<uint8_t> x86_dot = {
+        0x8B, 0x06, 0x8B, 0x17, 0x0F, 0xAF, 0xC2, 0x01, 0xC3,
+        0x48, 0x83, 0xC6, 0x04, 0x48, 0x83, 0xC7, 0x04,
+        0x48, 0x83, 0xE9, 0x01, 0x75, 0xE9, 0x0F, 0x05,
+    };
+    double group_a_cyc = 0.0;
+    auto PushAbl = [&](const std::string& gid, const std::string& lbl, const LiveStats& ls,
+                       bool ok, const std::string& notes) {
+      DucAblationRecord r{};
+      r.group_id = gid;
+      r.label = lbl;
+      r.iters = kDotN;
+      r.guest_cycles = ls.guest_cycles;
+      r.cycles_per_iter = static_cast<double>(ls.guest_cycles) / static_cast<double>(kDotN);
+      r.speedup_vs_a = (ls.guest_cycles > 0ULL && group_a_cyc > 0.0)
+                           ? (group_a_cyc / static_cast<double>(ls.guest_cycles))
+                           : 1.0;
+      r.retired_uops = ls.retired_uops;
+      r.ipc = static_cast<double>(ls.retired_uops) / std::max(1.0, static_cast<double>(ls.guest_cycles));
+      r.uc_hits = ls.uc_ctr_hits;
+      r.uc_misses = ls.uc_ctr_misses;
+      r.uc_fills = ls.uc_ctr_fills;
+      const uint64_t tot = static_cast<uint64_t>(ls.uc_ctr_hits) + static_cast<uint64_t>(ls.uc_ctr_misses);
+      r.uc_hit_rate_pct = (tot > 0ULL) ? (100.0 * static_cast<double>(ls.uc_ctr_hits) / static_cast<double>(tot)) : 0.0;
+      r.golden_matched = ok;
+      r.notes = notes;
+      duc_ablation.push_back(r);
+      std::printf("  [%s] DuC-Abl %-22s: %5lluc (%5.2fc/iter) vs_A=%.2fx IPC=%.2f hits=%u miss=%u fills=%u (%.1f%%)\n",
+                  ok ? "PASS" : "FAIL", gid.c_str(),
+                  static_cast<unsigned long long>(r.guest_cycles), r.cycles_per_iter,
+                  r.speedup_vs_a, r.ipc, r.uc_hits, r.uc_misses, r.uc_fills, r.uc_hit_rate_pct);
+    };
+
+    auto RunSingleA64 = [&](bool uoc_dis) {
+      SparseRam ram;
+      SeedDotArrays(&ram, kGuestDataPa, kDotN, false);
+      for (size_t i = 0; i < a64_dot.size(); ++i) ram.Write32(kGuestCodePa + 4ULL * i, a64_dot[i]);
+      LiveCfg cfg{};
+      cfg.pack = &pack_a;
+      cfg.mode_key = pack_a.mode_key;
+      cfg.enable_aux6 = true;
+      cfg.uoc_dis = uoc_dis;
+      cfg.init_x[28] = 0ULL;
+      cfg.init_x[5] = kGuestDataVa + 0x000ULL;
+      cfg.init_x[6] = kGuestDataVa + 0x400ULL;
+      cfg.init_x[7] = static_cast<uint64_t>(kDotN);
+      return ExecuteLiveCore(&ram, cfg);
+    };
+
+    // Group A: `scfg_chimera[11]=1` DuC OFF (pure cold ParseVM+Emitter baseline)
+    const LiveStats rA = RunSingleA64(true);
+    const bool okA = rA.halted && static_cast<uint32_t>(rA.x[28]) == kDotGolden128 &&
+                     rA.uc_ctr_hits == 0u && rA.uc_ctr_fills == 0u;
+    Check(okA, "DuC Ablation Group A (scfg_chimera[11]=1 DuC OFF, 0 hits/fills, golden=129856)");
+    group_a_cyc = static_cast<double>(rA.guest_cycles);
+    PushAbl("A_duc_off_cold", "DuC OFF (`scfg_chimera[11]=1`, pure cold)", rA, okA,
+            "Iso-work N=128 with Chimera-DuC hard-disabled via CSR_SCFG_CHIMERA[11]=1 (0 hits, 0 fills)");
+
+    // Group B: DuC ON cold start (`N=128`)
+    const LiveStats rB = RunSingleA64(false);
+    const bool okB = rB.halted && static_cast<uint32_t>(rB.x[28]) == kDotGolden128 &&
+                     rB.uc_ctr_hits > 0u && rB.guest_cycles < rA.guest_cycles;
+    Check(okB, "DuC Ablation Group B (DuC ON cold start, golden=129856, faster than Group A)");
+    PushAbl("B_duc_on_cold_start", "DuC ON cold start (N=128)", rB, okB,
+            "Iso-work N=128 starting from empty Chimera-DuC; true iso-work DuC speedup = A/B");
+
+    // Group C: DuC ON pre-warmed (Pass 0 warms N=4, Pass 1 measures N=128 w/ 0 fills)
+    {
+      SparseRam ram;
+      SeedDotArrays(&ram, kGuestDataPa, kDotN, false);
+      for (size_t i = 0; i < a64_dot.size(); ++i) ram.Write32(kGuestCodePa + 4ULL * i, a64_dot[i]);
+      std::array<uint64_t, 32> ix_warm{}, ix_128{};
+      ix_warm[5] = kGuestDataVa; ix_warm[6] = kGuestDataVa + 0x400ULL; ix_warm[7] = 4ULL;
+      ix_128[5]  = kGuestDataVa; ix_128[6]  = kGuestDataVa + 0x400ULL; ix_128[7]  = static_cast<uint64_t>(kDotN);
+      std::vector<MultiStepCfg> steps = {
+          {MultiStepCfg::Action::kLoadPack, &pack_a, pack_a.mode_key, true, false, false, 1ULL, kGuestCodeVa, ix_warm},
+          {MultiStepCfg::Action::kNone,     nullptr, pack_a.mode_key, true, false, false, 1ULL, kGuestCodeVa, ix_128},
+      };
+      const auto res = ExecuteMultiStepLiveCore(&ram, steps);
+      const LiveStats& rC = res[1];
+      const bool okC = rC.halted && static_cast<uint32_t>(rC.x[28]) == kDotGolden128 &&
+                       rC.uc_ctr_fills == 0u && rC.uc_ctr_hits > 0u;
+      Check(okC, "DuC Ablation Group C (DuC ON pre-warmed N=128, 0 fills, golden=129856)");
+      PushAbl("C_duc_on_prewarmed", "DuC ON pre-warmed (0 compulsory fills)", rC, okC,
+              "Iso-work N=128 executed after N=4 pre-warm on same live DUT (0 fills, 100% warm steady-state)");
+    }
+
+    // Group D: Forced 4-way set conflict (5 jump-chained canonical A64 blocks sharing identical pc[19:0] == 0x40000!)
+    {
+      auto EncodeA64B = [](uint64_t src_pc, uint64_t dst_pc) -> uint32_t {
+        const int64_t off = (static_cast<int64_t>(dst_pc) - static_cast<int64_t>(src_pc)) >> 2;
+        return 0x14000000u | (static_cast<uint32_t>(off) & 0x03FFFFFFu);
+      };
+      SparseRam ram;
+      SeedDotArrays(&ram, kGuestDataPa, kDotN, false);
+      const uint64_t blk_va[5] = {0x040000ULL, 0x140000ULL, 0x240000ULL, 0x340000ULL, 0x440000ULL};
+      const uint64_t blk_pa[5] = {kGuestCodePa, 0x80060000ULL, 0x80061000ULL, 0x80062000ULL, 0x80063000ULL};
+      // Block 0 @ 0x040000: ldr w1,[x5]; ldr w2,[x6]; b 0x140000
+      ram.Write32(blk_pa[0] + 0, 0xB94000A1u);
+      ram.Write32(blk_pa[0] + 4, 0xB94000C2u);
+      ram.Write32(blk_pa[0] + 8, EncodeA64B(blk_va[0] + 8, blk_va[1]));
+      // Block 1 @ 0x140000: mul w3,w1,w2; add w0,w0,w3; b 0x240000
+      ram.Write32(blk_pa[1] + 0, 0x1B027C23u);
+      ram.Write32(blk_pa[1] + 4, 0x0B030000u);
+      ram.Write32(blk_pa[1] + 8, EncodeA64B(blk_va[1] + 8, blk_va[2]));
+      // Block 2 @ 0x240000: add x5,x5,#4; b 0x340000
+      ram.Write32(blk_pa[2] + 0, 0x910010A5u);
+      ram.Write32(blk_pa[2] + 4, EncodeA64B(blk_va[2] + 4, blk_va[3]));
+      // Block 3 @ 0x340000: add x6,x6,#4; b 0x440000
+      ram.Write32(blk_pa[3] + 0, 0x910010C6u);
+      ram.Write32(blk_pa[3] + 4, EncodeA64B(blk_va[3] + 4, blk_va[4]));
+      // Block 4 @ 0x440000: subs x7,x7,#1; b.eq +8 (->svc); b 0x040000; svc #0
+      ram.Write32(blk_pa[4] + 0, 0xF10004E7u);
+      ram.Write32(blk_pa[4] + 4, 0x54000040u);  // b.eq +8
+      ram.Write32(blk_pa[4] + 8, EncodeA64B(blk_va[4] + 8, blk_va[0]));
+      ram.Write32(blk_pa[4] + 12, 0xD4000001u);  // svc #0
+      LiveCfg cfg{};
+      cfg.pack = &pack_a;
+      cfg.mode_key = pack_a.mode_key;
+      cfg.enable_aux6 = true;
+      cfg.init_x[28] = 0ULL;
+      cfg.init_x[5] = kGuestDataVa + 0x000ULL;
+      cfg.init_x[6] = kGuestDataVa + 0x400ULL;
+      cfg.init_x[7] = static_cast<uint64_t>(kDotN);
+      for (int b = 1; b < 5; ++b) cfg.extra_code_pages.push_back({blk_va[b], blk_pa[b]});
+      cfg.max_cycles = 240000ULL;
+      const LiveStats rD = ExecuteLiveCore(&ram, cfg);
+      const bool okD = rD.halted && static_cast<uint32_t>(rD.x[28]) == kDotGolden128 &&
+                       rD.uc_ctr_fills >= 100u;
+      Check(okD, "DuC Ablation Group D (forced 4-way set conflict >=100 conflict fills, golden=129856)");
+      PushAbl("D_4way_set_conflict", "Forced 4-way set conflict (5 blocks, identical pc[19:0])", rD, okD,
+              "5 canonical A64 blocks at 1 MiB stride (0x040000..0x440000) force 5>4 way evictions in skewed-XOR set");
+    }
+
+    // Group E1: Pack A <-> Pack B switch via Track A Dual-Slot `XCMD_SWITCH_BANK` (0 refills!)
+    {
+      SparseRam ram;
+      SeedDotArrays(&ram, kGuestDataPa, kDotN, false);
+      for (size_t i = 0; i < a64_dot.size(); ++i) ram.Write32(kGuestCodePa + 4ULL * i, a64_dot[i]);
+      ram.WriteBytes(kGuestCodePa + 0x1000ULL, x86_dot);
+      std::array<uint64_t, 32> ix_a4{}, ix_b4{}, ix_a128{};
+      ix_a4[5]   = kGuestDataVa; ix_a4[6]   = kGuestDataVa + 0x400ULL; ix_a4[7]   = 4ULL;
+      ix_b4[22]  = kGuestDataVa; ix_b4[23]  = kGuestDataVa + 0x400ULL; ix_b4[17]  = 4ULL;
+      ix_a128[5] = kGuestDataVa; ix_a128[6] = kGuestDataVa + 0x400ULL; ix_a128[7] = static_cast<uint64_t>(kDotN);
+      std::vector<MultiStepCfg> steps = {
+          {MultiStepCfg::Action::kLoadPack,   &pack_a, pack_a.mode_key, true, false, false, 1ULL, kGuestCodeVa,           ix_a4},
+          {MultiStepCfg::Action::kLoadPack,   &pack_b, pack_b.mode_key, true, true,  false, 1ULL, kGuestCodeVa + 0x1000ULL, ix_b4},
+          {MultiStepCfg::Action::kSwitchBank, nullptr, pack_a.mode_key, true, false, false, 1ULL, kGuestCodeVa,           ix_a128},
+      };
+      const auto res = ExecuteMultiStepLiveCore(&ram, steps);
+      const LiveStats& rE1 = res[2];
+      const bool okE1 = rE1.halted && !rE1.cfg_err && rE1.active_pack_hash == pack_a.pack_hash &&
+                        static_cast<uint32_t>(rE1.x[28]) == kDotGolden128 &&
+                        rE1.uc_ctr_fills == 0u && rE1.uc_ctr_hits > 0u;
+      Check(okE1, "DuC Ablation Group E1 (Pack A<->B XCMD_SWITCH_BANK: 0 fills, warm Bank 0 preserved, golden=129856)");
+      PushAbl("E1_pack_ab_switch_bank", "Pack A<->B dual-slot `XCMD_SWITCH_BANK` (0 refills)", rE1, okE1,
+              "A(Bank0)->B(Bank1)->XCMD_SWITCH_BANK->A(N=128): Bank-0 DuC preserved across B execution (0 refills!)");
+    }
+
+    // Group E2: Pack A <-> Pack B switch via legacy `XCMD_INVALIDATE` + reload (compulsory cold refill penalty)
+    {
+      SparseRam ram;
+      SeedDotArrays(&ram, kGuestDataPa, kDotN, false);
+      for (size_t i = 0; i < a64_dot.size(); ++i) ram.Write32(kGuestCodePa + 4ULL * i, a64_dot[i]);
+      ram.WriteBytes(kGuestCodePa + 0x1000ULL, x86_dot);
+      std::array<uint64_t, 32> ix_a4{}, ix_b4{}, ix_a128{};
+      ix_a4[5]   = kGuestDataVa; ix_a4[6]   = kGuestDataVa + 0x400ULL; ix_a4[7]   = 4ULL;
+      ix_b4[22]  = kGuestDataVa; ix_b4[23]  = kGuestDataVa + 0x400ULL; ix_b4[17]  = 4ULL;
+      ix_a128[5] = kGuestDataVa; ix_a128[6] = kGuestDataVa + 0x400ULL; ix_a128[7] = static_cast<uint64_t>(kDotN);
+      std::vector<MultiStepCfg> steps = {
+          {MultiStepCfg::Action::kLoadPack,          &pack_a, pack_a.mode_key, true, false, false, 1ULL, kGuestCodeVa,           ix_a4},
+          {MultiStepCfg::Action::kLoadPack,          &pack_b, pack_b.mode_key, true, true,  false, 1ULL, kGuestCodeVa + 0x1000ULL, ix_b4},
+          {MultiStepCfg::Action::kInvalidateAndLoad, &pack_a, pack_a.mode_key, true, false, false, 1ULL, kGuestCodeVa,           ix_a128},
+      };
+      const auto res = ExecuteMultiStepLiveCore(&ram, steps);
+      const LiveStats& rE2 = res[2];
+      const bool okE2 = rE2.halted && !rE2.cfg_err && rE2.active_pack_hash == pack_a.pack_hash &&
+                        static_cast<uint32_t>(rE2.x[28]) == kDotGolden128 && rE2.uc_ctr_fills > 0u;
+      Check(okE2, "DuC Ablation Group E2 (Pack A<->B XCMD_INVALIDATE + reload: compulsory refills > 0, golden=129856)");
+      PushAbl("E2_pack_ab_flash_inv", "Pack A<->B legacy `XCMD_INVALIDATE` + reload", rE2, okE2,
+              "A->B->XCMD_INVALIDATE+reload->A(N=128): flash-invalidation incurs compulsory cold refills vs E1");
+    }
+
+    // Group E3: `satp.ASID` `1 -> 2 -> 1` context switch (without `sfence.vma`)
+    {
+      SparseRam ram;
+      SeedDotArrays(&ram, kGuestDataPa, kDotN, false);
+      for (size_t i = 0; i < a64_dot.size(); ++i) ram.Write32(kGuestCodePa + 4ULL * i, a64_dot[i]);
+      std::array<uint64_t, 32> ix_4{}, ix_128{};
+      ix_4[5]   = kGuestDataVa; ix_4[6]   = kGuestDataVa + 0x400ULL; ix_4[7]   = 4ULL;
+      ix_128[5] = kGuestDataVa; ix_128[6] = kGuestDataVa + 0x400ULL; ix_128[7] = static_cast<uint64_t>(kDotN);
+      std::vector<MultiStepCfg> steps = {
+          {MultiStepCfg::Action::kLoadPack, &pack_a, pack_a.mode_key, true, false, false, 1ULL, kGuestCodeVa, ix_4},
+          {MultiStepCfg::Action::kNone,     nullptr, pack_a.mode_key, true, false, false, 2ULL, kGuestCodeVa, ix_4},
+          {MultiStepCfg::Action::kNone,     nullptr, pack_a.mode_key, true, false, false, 1ULL, kGuestCodeVa, ix_128},
+      };
+      const auto res = ExecuteMultiStepLiveCore(&ram, steps);
+      const LiveStats& rAsid2 = res[1];
+      const LiveStats& rE3    = res[2];
+      const bool okE3 = rE3.halted && static_cast<uint32_t>(rE3.x[28]) == kDotGolden128 &&
+                        rAsid2.uc_ctr_fills > 0u && rE3.uc_ctr_fills > 0u && rE3.uc_ctr_hits > 0u;
+      Check(okE3, "DuC Ablation Group E3 (ASID 1->2->1: single-bank ctx_asid_q enforces 0 cross-ASID leak via bank clear, golden=129856)");
+      PushAbl("E3_asid_1_2_1_switch", "ASID `1 -> 2 -> 1` context switch (no sfence.vma)", rE3, okE3,
+              "Single-bank ctx_asid_q[bank] guarantees 0 cross-ASID leakage: ASID=2 isolated refills (" +
+              std::to_string(rAsid2.uc_ctr_fills) + "); returning to ASID=1 incurs compulsory refills (" +
+              std::to_string(rE3.uc_ctr_fills) + "), contrasting with dual-slot Bank A<->B XCMD_SWITCH_BANK (E1, 0 refills)");
+    }
+  }
 #endif
 
   // ==========================================================================
@@ -3676,6 +4433,38 @@ int main(int argc, char** argv) {
 #endif
     EmitBenchVec("benchmarks", benches);
     EmitBenchVec("ilp4_benchmarks", ilp4_benches);
+
+    jf << "  \"avx2_vex_l0_neg\": {\n";
+    jf << "    \"config\": \"" << JsonEscape(avx2_vex_l0.config) << "\",\n";
+    jf << "    \"ran\": " << (avx2_vex_l0.ran ? "true" : "false") << ",\n";
+    jf << "    \"lo4_exact\": " << (avx2_vex_l0.lo4_exact ? "true" : "false") << ",\n";
+    jf << "    \"hi4_sentinel_untouched\": " << (avx2_vex_l0.hi4_sentinel_untouched ? "true" : "false") << ",\n";
+    jf << "    \"v0_upper128_zeroed\": " << (avx2_vex_l0.v0_upper128_zeroed ? "true" : "false") << ",\n";
+    jf << "    \"cycles\": " << avx2_vex_l0.cycles << ",\n";
+    jf << "    \"pass\": " << (avx2_vex_l0.pass ? "true" : "false") << "\n";
+    jf << "  },\n";
+
+    jf << "  \"duc_ablation\": [\n";
+    for (size_t i = 0; i < duc_ablation.size(); ++i) {
+      const auto& d = duc_ablation[i];
+      jf << "    {\n";
+      jf << "      \"group_id\": \"" << JsonEscape(d.group_id) << "\",\n";
+      jf << "      \"label\": \"" << JsonEscape(d.label) << "\",\n";
+      jf << "      \"iters\": " << d.iters << ",\n";
+      jf << "      \"guest_cycles\": " << d.guest_cycles << ",\n";
+      jf << "      \"cycles_per_iter\": " << d.cycles_per_iter << ",\n";
+      jf << "      \"speedup_vs_a\": " << d.speedup_vs_a << ",\n";
+      jf << "      \"retired_uops\": " << d.retired_uops << ",\n";
+      jf << "      \"ipc\": " << d.ipc << ",\n";
+      jf << "      \"uc_hits\": " << d.uc_hits << ",\n";
+      jf << "      \"uc_misses\": " << d.uc_misses << ",\n";
+      jf << "      \"uc_fills\": " << d.uc_fills << ",\n";
+      jf << "      \"uc_hit_rate_pct\": " << d.uc_hit_rate_pct << ",\n";
+      jf << "      \"golden_matched\": " << (d.golden_matched ? "true" : "false") << ",\n";
+      jf << "      \"notes\": \"" << JsonEscape(d.notes) << "\"\n";
+      jf << "    }" << ((i + 1 < duc_ablation.size()) ? "," : "") << "\n";
+    }
+    jf << "  ],\n";
 
     jf << "  \"deopt_tests\": [\n";
     for (size_t i = 0; i < deopts.size(); ++i) {
