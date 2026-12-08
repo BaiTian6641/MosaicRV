@@ -1,114 +1,163 @@
 {
   "profile": "mainline",
   "top": "mosaic_chimera_v25_fe",
-  "period_ns": 16.0,
+  "period_ns": 16.6,
   "die_um": [
-    2440.0,
-    1980.0
+    3000.0,
+    2250.0
   ],
   "core_box": [
     20.0,
     21.6,
-    2420.0,
-    1958.4
+    2980.0,
+    2228.4
   ],
   "expected_macros": {
     "ics55_ecos_sram_256x128_m4": 8,
-    "ics55_ecos_sram_256x64_m4_ww": 5
+    "ics55_ecos_sram_256x64_m4_ww": 12
   },
-  "total_macros": 13,
-  "sram_bare_mm2": 0.35327,
+  "total_macros": 20,
+  "sram_bare_mm2": 0.47571,
   "macro_placements_verified_zero_overlap": true,
   "placements": [
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x128_m4_0",
       "master": "ics55_ecos_sram_256x128_m4",
       "x_um": 40.0,
-      "y_um": 93.6,
+      "y_um": 111.6,
       "orient": "R0"
     },
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x128_m4_1",
       "master": "ics55_ecos_sram_256x128_m4",
       "x_um": 40.0,
-      "y_um": 160.2,
+      "y_um": 178.2,
       "orient": "MX"
     },
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x128_m4_2",
       "master": "ics55_ecos_sram_256x128_m4",
       "x_um": 40.0,
-      "y_um": 1758.6,
+      "y_um": 2010.6,
       "orient": "R0"
     },
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x128_m4_3",
       "master": "ics55_ecos_sram_256x128_m4",
       "x_um": 40.0,
-      "y_um": 1825.2,
+      "y_um": 2077.2,
       "orient": "MX"
     },
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x128_m4_4",
       "master": "ics55_ecos_sram_256x128_m4",
-      "x_um": 1832.0,
-      "y_um": 93.6,
+      "x_um": 2392.0,
+      "y_um": 111.6,
       "orient": "R0"
     },
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x128_m4_5",
       "master": "ics55_ecos_sram_256x128_m4",
-      "x_um": 1832.0,
-      "y_um": 160.2,
+      "x_um": 2392.0,
+      "y_um": 178.2,
       "orient": "MX"
     },
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x128_m4_6",
       "master": "ics55_ecos_sram_256x128_m4",
-      "x_um": 1832.0,
-      "y_um": 1758.6,
+      "x_um": 2392.0,
+      "y_um": 2010.6,
       "orient": "R0"
     },
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x128_m4_7",
       "master": "ics55_ecos_sram_256x128_m4",
-      "x_um": 1832.0,
-      "y_um": 1825.2,
+      "x_um": 2392.0,
+      "y_um": 2077.2,
       "orient": "MX"
     },
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_0",
       "master": "ics55_ecos_sram_256x64_m4_ww",
-      "x_um": 760.0,
-      "y_um": 93.6,
+      "x_um": 830.0,
+      "y_um": 111.6,
       "orient": "R0"
     },
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_1",
       "master": "ics55_ecos_sram_256x64_m4_ww",
-      "x_um": 760.0,
-      "y_um": 160.2,
+      "x_um": 830.0,
+      "y_um": 178.2,
+      "orient": "MX"
+    },
+    {
+      "inst": "u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_10",
+      "master": "ics55_ecos_sram_256x64_m4_ww",
+      "x_um": 1350.0,
+      "y_um": 111.6,
+      "orient": "R0"
+    },
+    {
+      "inst": "u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_11",
+      "master": "ics55_ecos_sram_256x64_m4_ww",
+      "x_um": 1350.0,
+      "y_um": 178.2,
       "orient": "MX"
     },
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_2",
       "master": "ics55_ecos_sram_256x64_m4_ww",
-      "x_um": 1380.0,
-      "y_um": 160.2,
-      "orient": "MX"
+      "x_um": 1870.0,
+      "y_um": 111.6,
+      "orient": "R0"
     },
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_3",
       "master": "ics55_ecos_sram_256x64_m4_ww",
-      "x_um": 1060.0,
-      "y_um": 1758.6,
-      "orient": "R0"
+      "x_um": 1870.0,
+      "y_um": 178.2,
+      "orient": "MX"
     },
     {
       "inst": "u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_4",
       "master": "ics55_ecos_sram_256x64_m4_ww",
-      "x_um": 1060.0,
-      "y_um": 1825.2,
+      "x_um": 830.0,
+      "y_um": 2010.6,
+      "orient": "R0"
+    },
+    {
+      "inst": "u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_5",
+      "master": "ics55_ecos_sram_256x64_m4_ww",
+      "x_um": 830.0,
+      "y_um": 2077.2,
+      "orient": "MX"
+    },
+    {
+      "inst": "u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_6",
+      "master": "ics55_ecos_sram_256x64_m4_ww",
+      "x_um": 1350.0,
+      "y_um": 2010.6,
+      "orient": "R0"
+    },
+    {
+      "inst": "u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_7",
+      "master": "ics55_ecos_sram_256x64_m4_ww",
+      "x_um": 1350.0,
+      "y_um": 2077.2,
+      "orient": "MX"
+    },
+    {
+      "inst": "u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_8",
+      "master": "ics55_ecos_sram_256x64_m4_ww",
+      "x_um": 1870.0,
+      "y_um": 2010.6,
+      "orient": "R0"
+    },
+    {
+      "inst": "u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_9",
+      "master": "ics55_ecos_sram_256x64_m4_ww",
+      "x_um": 1870.0,
+      "y_um": 2077.2,
       "orient": "MX"
     }
   ],

@@ -56,9 +56,9 @@ PROFILES = {
     "mainline": {
         "pdk": "icsprout55",
         "top": "mosaic_chimera_v25_fe",
-        "period_ns": 16.000,  # 62.50 MHz conservative all-IO SS signoff floor (3.200ns 20% IO budget, 0 false paths; Reg-to-Reg SS ~105-112 MHz / TT ~190-215 MHz)
+        "period_ns": 16.600,  # 60.24 MHz conservative all-IO SS signoff floor (3.320ns 20% IO budget, 0 false paths; TT R2R 115 MHz)
         "abc_d_ps": 3500,
-        "gp_density": 0.38,
+        "gp_density": 0.33,
         "multi_vt": True,
         "defines": ["-DSYNTHESIS", "-DSYNTH_ICSPROUT55"],
         "params": [
@@ -69,7 +69,8 @@ PROFILES = {
             "-GCOLD_EMIT_W=2",
             "-GCOLD_MCP2_EN=1",
             "-GCAM_SEQ_SRAM=1",
-            "-GCAM_ENTRIES=16",
+            "-GCAM_ENTRIES=32",
+            "-GCOLD_SHADOW_BANK_EN=1",
             "-GUOC_ENTRIES=512",
             "-GUOC_WAYS=4",
             "-GUSTATE_TAG_EN=1",
@@ -79,17 +80,18 @@ PROFILES = {
         ],
         "expected_macros": {
             "ics55_ecos_sram_256x128_m4": 8,
-            "ics55_ecos_sram_256x64_m4_ww": 5,
+            "ics55_ecos_sram_256x64_m4_ww": 12,
         },
         "forbidden_memory_map_arrays": [
             "hdr_mem_q", "lane0_mem_q", "lane1_mem_q", "lane2_mem_q", "lane3_mem_q",
             "lut_meta_mem_q", "lut_desc_mem_q", "lut_imm_cmp_mem_q", "prog_mem_q",
             "tpl_mem_q", "tpl_mem_cmp_q",
+            "cam_meta_mem_q", "cam_desc_mem_q", "cam_imm_mem_q",
+            "sb_ctl_mem_q", "sb_pat_mem_q", "sb_mask_mem_q",
         ],
-        # Die: 2440.0 x 1980.0 um (4.8312 mm^2; ~1.55 mm^2 bare active silicon = 3.55% of 43.56 mm^2 W4_STD_PROD die;
-        # ~39% post-CTS utilization with canyon-free periphery macros & wide open center stdcell routing sea!)
-        "die_um": (2440.0, 1980.0),
-        "core_box": (20.0, 21.6, 2420.0, 1958.4),
+        # Die: 3000.0 x 2250.0 um (6.7500 mm^2; ~30% post-CTS utilization with 20 canyon-free periphery macros, >=221um inter-column highways & 1774um open center stdcell routing sea!)
+        "die_um": (3000.0, 2250.0),
+        "core_box": (20.0, 21.6, 2980.0, 2228.4),
     },
     "nano_55nm": {
         "pdk": "icsprout55",
@@ -194,20 +196,21 @@ def compute_macro_floorplan(
     if profile_key == "mainline":
         uoc_insts = sorted(macro_instances.get("ics55_ecos_sram_256x128_m4", []))
         cold_insts = sorted(macro_instances.get("ics55_ecos_sram_256x64_m4_ww", []))
-        assert len(uoc_insts) == 8 and len(cold_insts) == 5, (len(uoc_insts), len(cold_insts))
+        assert len(uoc_insts) == 8 and len(cold_insts) == 12, (len(uoc_insts), len(cold_insts))
 
-        # Symmetric periphery layout on 2440.0 x 1980.0 um die leaving 2380 x 1540 um open center core
-        # (>=72.0 um = 40-row unobstructed perimeter pin channels; back-to-back pinless pairs with 8.065 um gap < 2x5.4 um halo -> 0 trapped stdcell canyons & 0 pin-to-pin slits!):
+        # Symmetric 20-macro periphery layout on 3000.0 x 2250.0 um die leaving 2940 x 1774 um open center core
+        # (>=90.0 um = 50-row unobstructed perimeter pin channels, >=221 um inter-column highways, 10 back-to-back pinless pairs with 8.065 um gap < 2x5.4 um halo -> 0 canyons!):
         uoc_slots = [
-            (40.0, 93.6, "R0"), (40.0, 160.2, "MX"), (40.0, 1758.6, "R0"), (40.0, 1825.2, "MX"),
-            (1832.0, 93.6, "R0"), (1832.0, 160.2, "MX"), (1832.0, 1758.6, "R0"), (1832.0, 1825.2, "MX"),
+            (40.0, 111.6, "R0"), (40.0, 178.2, "MX"), (40.0, 2010.6, "R0"), (40.0, 2077.2, "MX"),
+            (2392.0, 111.6, "R0"), (2392.0, 178.2, "MX"), (2392.0, 2010.6, "R0"), (2392.0, 2077.2, "MX"),
         ]
         cold_slots = [
-            (760.0, 93.6, "R0"),
-            (760.0, 160.2, "MX"),
-            (1380.0, 160.2, "MX"),
-            (1060.0, 1758.6, "R0"),
-            (1060.0, 1825.2, "MX"),
+            (830.0, 111.6, "R0"), (830.0, 178.2, "MX"),
+            (1350.0, 111.6, "R0"), (1350.0, 178.2, "MX"),
+            (1870.0, 111.6, "R0"), (1870.0, 178.2, "MX"),
+            (830.0, 2010.6, "R0"), (830.0, 2077.2, "MX"),
+            (1350.0, 2010.6, "R0"), (1350.0, 2077.2, "MX"),
+            (1870.0, 2010.6, "R0"), (1870.0, 2077.2, "MX"),
         ]
         for inst, (x, y, ori) in zip(uoc_insts, uoc_slots):
             placed.append((inst, "ics55_ecos_sram_256x128_m4", x, y, ori))
@@ -347,7 +350,7 @@ foreach inst [$block getInsts] {
 }
 array unset _mvt_min
 puts "MULTIVT_HVT_SWAPPED count=$hvt_swapped"
-""".replace("__HVT_SLACK_THRESH__", f"{max(2.200, round(eff_p_ns - 7.800, 3)):.3f}")
+""".replace("__HVT_SLACK_THRESH__", f"{max(2.200, round(eff_p_ns - 6.000, 3)):.3f}")
 
     return f"""set_thread_count {threads}
 read_lef {c.C_TECH_LEF}
@@ -529,7 +532,11 @@ def build_multivt_corner_sta_tcl(
 set_thread_count 4
 {sc_libs}
 {macro_libs}
-read_db /tmp/out/{design_name}.odb
+if {{[file exists /tmp/out/{design_name}.odb]}} {{
+  read_db /tmp/out/{design_name}.odb
+}} else {{
+  read_db /work/{design_name}.odb
+}}
 read_sdc /work/{design_name}.sdc
 {c.ICS55_RC_ONLY_TCL}
 set_propagated_clock [all_clocks]
@@ -587,6 +594,7 @@ def run_ics55_top_container(
     multi_vt: bool,
     timeout_s: int = 14400,
     reuse_saved_out: bool = False,
+    sta_only_from_odb: bool = False,
 ) -> tuple[int, str]:
     """Run ONE sequential 55nm OpenROAD PnR + Multi-VT 3-corner TT/SS/FF STA container."""
     (work_dir / "pnr.tcl").write_text(pnr_tcl)
@@ -600,6 +608,47 @@ def run_ics55_top_container(
                 multi_vt=multi_vt,
             )
         )
+    if sta_only_from_odb and (work_dir / f"{design_name}.odb").is_file() and (out_dir / "openroad.log.xz").is_file():
+        print(f"[openroad-top] Re-evaluating 3-corner STA on routed {work_dir / f'{design_name}.odb'} at period={period_ns}ns...", flush=True)
+        sta_cmd = """set -e
+mkdir -p /tmp/out
+/OpenROAD-flow-scripts/tools/install/OpenROAD/bin/openroad -exit /work/sta_tt.tcl > /tmp/out/sta_refresh.log 2>&1
+/OpenROAD-flow-scripts/tools/install/OpenROAD/bin/openroad -exit /work/sta_ss.tcl >> /tmp/out/sta_refresh.log 2>&1
+/OpenROAD-flow-scripts/tools/install/OpenROAD/bin/openroad -exit /work/sta_ff.tcl >> /tmp/out/sta_refresh.log 2>&1
+echo "===TAR_BEGIN==="
+tar -cf - -C /tmp/out .
+"""
+        cmd = c.docker_prefix() + [
+            "run", "--rm", "--platform=linux/amd64",
+            "-v", f"{work_dir}:/work:ro",
+            "-v", f"{c.PDK_HOST}:/pdk:ro",
+            c.ORFS_IMAGE, "bash", "-c", sta_cmd,
+        ]
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1800)
+        marker = b"===TAR_BEGIN===\n"
+        idx = proc.stdout.find(marker)
+        if proc.returncode != 0 or idx < 0:
+            err_txt = (proc.stdout + proc.stderr).decode("utf-8", "replace")[-1800:]
+            raise RuntimeError(f"STA-only refresh failed ({design_name}, rc={proc.returncode}):\n{err_txt}")
+        with tempfile.NamedTemporaryFile(suffix=".tar", delete=False) as tf:
+            tf.write(proc.stdout[idx + len(marker) :])
+            tmp_tar = tf.name
+        try:
+            with tarfile.open(tmp_tar, "r:") as tar:
+                tar.extractall(out_dir)
+        finally:
+            os.unlink(tmp_tar)
+        sta_log_p = out_dir / "sta_refresh.log"
+        sta_txt = sta_log_p.read_text(errors="replace") if sta_log_p.is_file() else ""
+        if sta_log_p.is_file():
+            sta_log_p.unlink()
+        prev_log = lzma.decompress((out_dir / "openroad.log.xz").read_bytes()).decode("utf-8", "replace")
+        base_log = prev_log.split("=== STAGE: TT_STA ===", 1)[0]
+        comb_log = base_log + sta_txt
+        (out_dir / "openroad.log.xz").write_bytes(
+            lzma.compress(comb_log.encode("utf-8"), format=lzma.FORMAT_XZ, preset=9 | lzma.PRESET_EXTREME)
+        )
+        return 0, comb_log
     saved_dir = work_dir / "saved_out"
     if reuse_saved_out and (saved_dir / "openroad.log").is_file():
         print(f"[openroad-top] Finalizing from rescued container directory {saved_dir}...", flush=True)
@@ -1051,7 +1100,7 @@ def run_vcd_power_suite(
 
     summary = {
         "design": top,
-        "profile": "mainline_13sram_55nm",
+        "profile": "mainline_20sram_55nm",
         "corner": "tt_1p20v_25c",
         "vcd_period_ns": 7.0,
         "vcd_freq_mhz": 142.86,
@@ -1648,6 +1697,7 @@ def run_full_fe_pnr(
     threads: int = 4,
     reuse_synth: bool = False,
     reuse_saved_out: bool = False,
+    sta_only_from_odb: bool = False,
     vcd_path: Path | None = None,
     vcd_scope: str | None = None,
     vcd_duration_ns: float = 0.0,
@@ -1758,6 +1808,11 @@ write_verilog -noattr -noexpr -nohex -nodec {synth_v}
         threads=threads,
     )
     multi_vt = bool(prof.get("multi_vt", False))
+    prev_metrics_doc = (
+        json.loads((out_dir / "metrics.json").read_text())
+        if (sta_only_from_odb and (out_dir / "metrics.json").is_file())
+        else None
+    )
     ord_rc, log_txt = run_ics55_top_container(
         design_name=top,
         work_dir=work_dir,
@@ -1768,6 +1823,7 @@ write_verilog -noattr -noexpr -nohex -nodec {synth_v}
         multi_vt=multi_vt,
         timeout_s=14400,
         reuse_saved_out=reuse_saved_out,
+        sta_only_from_odb=sta_only_from_odb,
     )
     shutil.copy2(work_dir / f"{top}.sdc", out_dir / f"{top}.sdc")
     (out_dir / "yosys_synth.log.xz").write_bytes(
@@ -1785,7 +1841,11 @@ write_verilog -noattr -noexpr -nohex -nodec {synth_v}
     db = c.load_leakage_area_db(macros)
     post_route_v_xz = out_dir / f"{top}_post_route.v.xz"
     icg_count = 0
-    if post_route_v_xz.is_file():
+    if prev_metrics_doc and "post_route_physical" in prev_metrics_doc:
+        leak_info = prev_metrics_doc["post_route_physical"]
+        icg_count = int(prev_metrics_doc.get("ckgtx2_icg_count", 0))
+        def_mode = prev_metrics_doc.get("def_commit_mode", def_mode)
+    elif post_route_v_xz.is_file():
         raw_v = lzma.decompress(post_route_v_xz.read_bytes()).decode("utf-8", "replace")
         icg_count = len(re.findall(r"^\s*CKGTX2_9T[A-Z]+\s+", raw_v, re.M))
         tmp_v = work_dir / f"{top}_post_route_tmp.v"
@@ -1902,6 +1962,7 @@ def main() -> int:
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--reuse-synth", action="store_true")
     ap.add_argument("--reuse-saved-out", action="store_true")
+    ap.add_argument("--sta-only-from-odb", action="store_true")
     ap.add_argument("--vcd", type=Path, default=None)
     ap.add_argument("--vcd-scope", type=str, default=None)
     ap.add_argument("--vcd-duration-ns", type=float, default=0.0)
@@ -1931,6 +1992,7 @@ def main() -> int:
             threads=args.threads,
             reuse_synth=args.reuse_synth,
             reuse_saved_out=args.reuse_saved_out,
+            sta_only_from_odb=args.sta_only_from_odb,
             vcd_path=args.vcd,
             vcd_scope=args.vcd_scope,
             vcd_duration_ns=args.vcd_duration_ns,

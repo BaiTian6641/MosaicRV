@@ -21,7 +21,7 @@ read_verilog /work/mosaic_chimera_v25_fe_synth.v
 link_design mosaic_chimera_v25_fe
 read_sdc /work/mosaic_chimera_v25_fe.sdc
 
-set_dont_use {BENC* G* SDFF* SEDFF* LAT* GLAT* TBUF* CMPR42* BHD* DFFN* DFFK* DFFX* EDFF* CKGT*}
+set_dont_use {BENC* G* SDFF* SEDFF* LAT* GLAT* TBUF* CMPR42* BHD* DFFN* DFFK* DFFX* EDFF* CKGT* XNOR4* XOR4*}
 
 initialize_floorplan -die_area {0 0 980.00 612.00} -core_area {20.00 21.60 960.00 590.40} -site SC9T_site
 
