@@ -9,7 +9,8 @@
     "-GCOLD_EMIT_W=2",
     "-GCOLD_MCP2_EN=1",
     "-GCAM_SEQ_SRAM=1",
-    "-GCAM_ENTRIES=16",
+    "-GCAM_ENTRIES=32",
+    "-GCOLD_SHADOW_BANK_EN=1",
     "-GUOC_ENTRIES=512",
     "-GUOC_WAYS=4",
     "-GUSTATE_TAG_EN=1",
@@ -19,218 +20,228 @@
   ],
   "floorplan": {
     "die_um": [
-      2440.0,
-      1980.0
+      3000.0,
+      2250.0
     ],
-    "die_mm2": 4.8312,
+    "die_mm2": 6.75,
     "core_um": [
       20.0,
       21.6,
-      2420.0,
-      1958.4
+      2980.0,
+      2228.4
     ],
-    "pct_of_w4_std_prod_43p56mm2_die_macro_box": 11.091,
-    "pct_of_w4_std_prod_43p56mm2_die_active_silicon": 3.863
+    "pct_of_w4_std_prod_43p56mm2_die_macro_box": 15.496,
+    "pct_of_w4_std_prod_43p56mm2_die_active_silicon": 4.38
   },
-  "ckgtx2_icg_count": 1,
+  "ckgtx2_icg_count": 2,
   "remaining_mapped_ff_arrays": [
     "i_uop_cache.cframe_mem_q",
     "i_uop_cache.g_uoc_tag_way[3].way_tag_mem_q",
     "i_uop_cache.g_uoc_tag_way[2].way_tag_mem_q",
     "i_uop_cache.g_uoc_tag_way[1].way_tag_mem_q",
     "i_uop_cache.g_uoc_tag_way[0].way_tag_mem_q",
+    "i_uop_cache.ctx_va_hi_q",
+    "i_uop_cache.ctx_code_gen_q",
+    "i_uop_cache.ctx_pack_hash_q",
+    "i_uop_cache.ctx_asid_q",
+    "i_uop_cache.ctx_vmid_q",
+    "i_uop_cache.ctx_mode_key_q",
+    "i_uop_cache.ctx_valid_q",
+    "i_uop_cache.ctx_decode_epoch_q",
+    "i_base_fe.i_emit.b_tpl_valid_q",
     "i_base_fe.cstack_mem_q",
-    "i_base_fe.i_parsevm.g_cam_seq_sram.g_cam_scan_bank[3].sb_ctl_mem_q",
-    "i_base_fe.i_parsevm.g_cam_seq_sram.g_cam_scan_bank[3].sb_pat_mem_q",
-    "i_base_fe.i_parsevm.g_cam_seq_sram.g_cam_scan_bank[3].sb_mask_mem_q",
-    "i_base_fe.i_parsevm.g_cam_seq_sram.g_cam_scan_bank[2].sb_ctl_mem_q",
-    "i_base_fe.i_parsevm.g_cam_seq_sram.g_cam_scan_bank[2].sb_pat_mem_q",
-    "i_base_fe.i_parsevm.g_cam_seq_sram.g_cam_scan_bank[2].sb_mask_mem_q",
-    "i_base_fe.i_parsevm.g_cam_seq_sram.g_cam_scan_bank[1].sb_ctl_mem_q",
-    "i_base_fe.i_parsevm.g_cam_seq_sram.g_cam_scan_bank[1].sb_pat_mem_q",
-    "i_base_fe.i_parsevm.g_cam_seq_sram.g_cam_scan_bank[1].sb_mask_mem_q",
-    "i_base_fe.i_parsevm.g_cam_seq_sram.g_cam_scan_bank[0].sb_ctl_mem_q",
-    "i_base_fe.i_parsevm.g_cam_seq_sram.g_cam_scan_bank[0].sb_pat_mem_q",
-    "i_base_fe.i_parsevm.g_cam_seq_sram.g_cam_scan_bank[0].sb_mask_mem_q",
-    "i_base_fe.i_parsevm.cam_imm_mem_q",
-    "i_base_fe.i_parsevm.cam_desc_mem_q",
-    "i_base_fe.i_parsevm.cam_meta_mem_q"
+    "i_base_fe.i_parsevm.g_lut_imm_pal_on.lut_hi_pal_cnt_q",
+    "i_base_fe.i_parsevm.g_lut_imm_pal_on.lut_hi_pal_q",
+    "i_base_fe.i_parsevm.b_prog_valid_q",
+    "i_base_fe.i_parsevm.b_cam_to_vm_vec_q",
+    "i_base_fe.i_parsevm.b_cam_valid_q",
+    "i_base_fe.i_parsevm.b_lut_mode_mask_q",
+    "i_base_fe.i_parsevm.b_lut_mode_val_q",
+    "i_base_fe.i_parsevm.b_lut_op_mask_q",
+    "i_base_fe.i_parsevm.b_lut_op_shift_q",
+    "i_base_fe.i_parsevm.b_lut_en_q",
+    "i_base_fe.i_parsevm.b_lut_valid_q",
+    "i_base_fe.i_ctrl.bank_lm_q",
+    "i_base_fe.i_ctrl.bank_sr_q",
+    "i_base_fe.i_ctrl.bank_ztso_q",
+    "i_base_fe.i_ctrl.bank_hash_q",
+    "i_base_fe.b_active_omni_cfg_q"
   ],
   "multivt_implant_disclosure": "ICsprout55_9T{SVT,LVT,HVT} share identical SC9T_site (0.20x1.80 um) footprints, while N551P6M_ecos.lef declares NVT1/PVT1/NVT3/PVT3 as bare MASTERSLICE layers with zero spacing/enclosure DRC rules (1,450 OBS implant rects in LVT and HVT macro LEFs vs 0 in SVT). Reported Multi-VT area parity is iso-footprint pending foundry DRC/LVS signoff.",
   "pnr_metrics": {
     "design": "mosaic_chimera_v25_fe",
-    "period_ns": 16.0,
-    "target_freq_mhz": 62.5,
-    "ninst": 1154980,
-    "nff": 44180,
-    "nnets": 342052,
-    "die_um2": 4831200.0,
-    "die_mm2": 4.8312,
-    "placed_design_area_um2": 1766573.0,
-    "placed_util_pct": 38.0,
+    "period_ns": 16.6,
+    "target_freq_mhz": 60.24,
+    "ninst": 1428167,
+    "nff": 44911,
+    "nnets": 372227,
+    "die_um2": 6750000.0,
+    "die_mm2": 6.75,
+    "placed_design_area_um2": 2026826.2,
+    "placed_util_pct": 31.0,
     "drc_violations": 0,
-    "wirelength_um": 18015902.0,
-    "vias": 2578443,
+    "wirelength_um": 20476422.0,
+    "vias": 2781137,
     "grt_final_usage_overflow": [
-      "23.03%",
+      "18.51%",
       "0"
     ],
     "tt": {
-      "setup_wns_ns": 5.369,
+      "setup_wns_ns": 5.93,
       "setup_tns_ns": 0.0,
-      "hold_wns_ns": 0.205,
+      "hold_wns_ns": 0.248,
       "hold_tns_ns": 0.0,
-      "reg2reg_setup_wns_ns": 7.978,
-      "fmax_mhz": 94.06,
-      "reg2reg_fmax_mhz": 124.66,
+      "reg2reg_setup_wns_ns": 7.914,
+      "fmax_mhz": 93.72,
+      "reg2reg_fmax_mhz": 115.13,
       "power": {
-        "internal_mw": 40.5,
-        "switching_mw": 21.6,
-        "leakage_vdd_mw": 0.206,
-        "total_mw": 62.2,
-        "leakage_vnw_mw": 0.00082,
+        "internal_mw": 40.6,
+        "switching_mw": 23.9,
+        "leakage_vdd_mw": 0.259,
+        "total_mw": 64.8,
+        "leakage_vnw_mw": 0.00077,
         "leakage_vpw_mw": 0.0,
-        "leakage_all_rails_mw": 0.21707,
-        "total_vdd_only_mw": 62.2,
-        "total_all_rails_mw": 62.3171
+        "leakage_all_rails_mw": 0.27457,
+        "total_vdd_only_mw": 64.8,
+        "total_all_rails_mw": 64.7746
       },
       "top_5_setup_paths": [
         {
-          "startpoint": "mode_key_i[4] (input port clocked by core_clk)",
-          "endpoint": "sys_intercept_pc_o[36] (output port clocked by core_clk)",
+          "startpoint": "mode_key_i[7] (input port clocked by core_clk)",
+          "endpoint": "emit_store_auth_o[3] (output port clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 7.281,
-          "required_ns": 12.65,
-          "slack_ns": 5.369,
-          "cell_stage_count": 38,
+          "arrival_ns": 7.2,
+          "required_ns": 13.13,
+          "slack_ns": 5.93,
+          "cell_stage_count": 39,
           "sram_macros_in_path": [],
           "sample_cells": [
-            "NOR4X1_9TSVT",
-            "BUFX1_9TSVT",
-            "BUFX1_9TSVT",
-            "CLKNAND2X2_9TSVT",
-            "CLKINVX6_9TSVT",
-            "BUFX6_9TLVT",
-            "BUFX6_9TLVT",
-            "BUFX6_9TLVT"
+            "NOR4X3_9TSVT",
+            "AND3X6_9TSVT",
+            "AND3X6_9TSVT",
+            "BUFX16_9TSVT",
+            "BUFX16_9TSVT",
+            "OA211X2_9TSVT",
+            "OA211X2_9TSVT",
+            "BUFX5_9TSVT"
           ]
         },
         {
-          "startpoint": "mode_key_i[4] (input port clocked by core_clk)",
-          "endpoint": "sys_intercept_pc_o[60] (output port clocked by core_clk)",
+          "startpoint": "mode_key_i[7] (input port clocked by core_clk)",
+          "endpoint": "o_duc_miss_ctr_o[13] (output port clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 7.277,
-          "required_ns": 12.65,
-          "slack_ns": 5.373,
+          "arrival_ns": 7.139,
+          "required_ns": 13.13,
+          "slack_ns": 5.991,
           "cell_stage_count": 38,
           "sram_macros_in_path": [],
           "sample_cells": [
-            "NOR4X1_9TSVT",
-            "BUFX1_9TSVT",
-            "BUFX1_9TSVT",
-            "CLKNAND2X2_9TSVT",
-            "CLKINVX6_9TSVT",
-            "BUFX6_9TLVT",
-            "BUFX6_9TLVT",
-            "BUFX6_9TLVT"
+            "NOR4X3_9TSVT",
+            "AND3X6_9TSVT",
+            "AND3X6_9TSVT",
+            "BUFX16_9TSVT",
+            "BUFX16_9TSVT",
+            "OA211X2_9TSVT",
+            "OA211X2_9TSVT",
+            "BUFX5_9TSVT"
           ]
         },
         {
-          "startpoint": "mode_key_i[4] (input port clocked by core_clk)",
-          "endpoint": "sys_intercept_pc_o[56] (output port clocked by core_clk)",
+          "startpoint": "mode_key_i[7] (input port clocked by core_clk)",
+          "endpoint": "o_duc_miss_ctr_o[15] (output port clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 7.273,
-          "required_ns": 12.65,
-          "slack_ns": 5.377,
+          "arrival_ns": 7.127,
+          "required_ns": 13.13,
+          "slack_ns": 6.003,
           "cell_stage_count": 38,
           "sram_macros_in_path": [],
           "sample_cells": [
-            "NOR4X1_9TSVT",
-            "BUFX1_9TSVT",
-            "BUFX1_9TSVT",
-            "CLKNAND2X2_9TSVT",
-            "CLKINVX6_9TSVT",
-            "BUFX6_9TLVT",
-            "BUFX6_9TLVT",
-            "BUFX6_9TLVT"
+            "NOR4X3_9TSVT",
+            "AND3X6_9TSVT",
+            "AND3X6_9TSVT",
+            "BUFX16_9TSVT",
+            "BUFX16_9TSVT",
+            "OA211X2_9TSVT",
+            "OA211X2_9TSVT",
+            "BUFX5_9TSVT"
           ]
         },
         {
-          "startpoint": "mode_key_i[4] (input port clocked by core_clk)",
-          "endpoint": "sys_intercept_pc_o[53] (output port clocked by core_clk)",
+          "startpoint": "mode_key_i[7] (input port clocked by core_clk)",
+          "endpoint": "sys_intercept_pc_o[52] (output port clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 7.272,
-          "required_ns": 12.65,
-          "slack_ns": 5.378,
-          "cell_stage_count": 49,
+          "arrival_ns": 7.1,
+          "required_ns": 13.13,
+          "slack_ns": 6.03,
+          "cell_stage_count": 34,
           "sram_macros_in_path": [],
           "sample_cells": [
-            "NOR4X1_9TSVT",
-            "BUFX1_9TSVT",
-            "BUFX1_9TSVT",
-            "CLKNAND2X2_9TSVT",
-            "CLKINVX6_9TSVT",
-            "BUFX6_9TLVT",
-            "BUFX6_9TLVT",
-            "BUFX6_9TLVT"
+            "NOR4X3_9TSVT",
+            "AND3X6_9TSVT",
+            "AND3X6_9TSVT",
+            "BUFX16_9TSVT",
+            "BUFX16_9TSVT",
+            "OA211X2_9TSVT",
+            "OA211X2_9TSVT",
+            "BUFX5_9TSVT"
           ]
         },
         {
-          "startpoint": "mode_key_i[4] (input port clocked by core_clk)",
-          "endpoint": "sys_intercept_pc_o[57] (output port clocked by core_clk)",
+          "startpoint": "mode_key_i[7] (input port clocked by core_clk)",
+          "endpoint": "o_duc_miss_ctr_o[12] (output port clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 7.271,
-          "required_ns": 12.65,
-          "slack_ns": 5.379,
+          "arrival_ns": 7.097,
+          "required_ns": 13.13,
+          "slack_ns": 6.033,
           "cell_stage_count": 38,
           "sram_macros_in_path": [],
           "sample_cells": [
-            "NOR4X1_9TSVT",
-            "BUFX1_9TSVT",
-            "BUFX1_9TSVT",
-            "CLKNAND2X2_9TSVT",
-            "CLKINVX6_9TSVT",
-            "BUFX6_9TLVT",
-            "BUFX6_9TLVT",
-            "BUFX6_9TLVT"
+            "NOR4X3_9TSVT",
+            "AND3X6_9TSVT",
+            "AND3X6_9TSVT",
+            "BUFX16_9TSVT",
+            "BUFX16_9TSVT",
+            "OA211X2_9TSVT",
+            "OA211X2_9TSVT",
+            "BUFX5_9TSVT"
           ]
         }
       ]
     },
     "ss": {
-      "setup_wns_ns": 0.043,
+      "setup_wns_ns": 0.056,
       "setup_tns_ns": 0.0,
-      "hold_wns_ns": 0.186,
+      "hold_wns_ns": 0.415,
       "hold_tns_ns": 0.0,
-      "reg2reg_setup_wns_ns": 0.658,
-      "fmax_mhz": 62.67,
-      "reg2reg_fmax_mhz": 65.18,
+      "reg2reg_setup_wns_ns": 0.206,
+      "fmax_mhz": 60.44,
+      "reg2reg_fmax_mhz": 61.0,
       "power": {
-        "internal_mw": 29.9,
-        "switching_mw": 16.4,
-        "leakage_vdd_mw": 0.6,
-        "total_mw": 46.8,
-        "leakage_vnw_mw": 1.12384,
+        "internal_mw": 29.8,
+        "switching_mw": 18.2,
+        "leakage_vdd_mw": 0.757,
+        "total_mw": 48.7,
+        "leakage_vnw_mw": 1.21571,
         "leakage_vpw_mw": 0.0,
-        "leakage_all_rails_mw": 1.74922,
-        "total_vdd_only_mw": 46.8,
-        "total_all_rails_mw": 48.0492
+        "leakage_all_rails_mw": 2.00646,
+        "total_vdd_only_mw": 48.7,
+        "total_all_rails_mw": 50.0065
       },
       "top_5_setup_paths": [
         {
           "startpoint": "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[0].u_sram_256x128",
-          "endpoint": "sys_intercept_pc_o[36] (output port clocked by core_clk)",
+          "endpoint": "emit_store_auth_o[3] (output port clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 12.607,
-          "required_ns": 12.65,
-          "slack_ns": 0.043,
-          "cell_stage_count": 43,
+          "arrival_ns": 13.074,
+          "required_ns": 13.13,
+          "slack_ns": 0.056,
+          "cell_stage_count": 47,
           "sram_macros_in_path": [
             "ics55_ecos_sram_256x128_m4"
           ],
@@ -239,44 +250,21 @@
             "ics55_ecos_sram_256x128_m4",
             "BUFX16_9TSVT",
             "BUFX16_9TSVT",
-            "MX3X6_9TSVT",
-            "MX3X6_9TSVT",
-            "BUFX16_9TSVT",
-            "BUFX16_9TSVT"
-          ]
-        },
-        {
-          "startpoint": "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[2].u_sram_256x128",
-          "endpoint": "sys_intercept_pc_o[56] (output port clocked by core_clk)",
-          "path_group": "core_clk",
-          "path_type": "max",
-          "arrival_ns": 12.596,
-          "required_ns": 12.65,
-          "slack_ns": 0.054,
-          "cell_stage_count": 44,
-          "sram_macros_in_path": [
-            "ics55_ecos_sram_256x128_m4"
-          ],
-          "sample_cells": [
-            "ics55_ecos_sram_256x128_m4",
-            "ics55_ecos_sram_256x128_m4",
-            "BUFX16_9TSVT",
-            "BUFX16_9TSVT",
-            "MX3X3_9TSVT",
-            "MX3X3_9TSVT",
-            "BUFX10_9TSVT",
-            "BUFX10_9TSVT"
+            "MX3X2_9THVT",
+            "MX3X2_9THVT",
+            "BUFX3_9TLVT",
+            "BUFX3_9TLVT"
           ]
         },
         {
           "startpoint": "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[0].u_sram_256x128",
-          "endpoint": "trap_tval_o[32] (output port clocked by core_clk)",
+          "endpoint": "o_duc_miss_ctr_o[13] (output port clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 12.595,
-          "required_ns": 12.65,
-          "slack_ns": 0.055,
-          "cell_stage_count": 43,
+          "arrival_ns": 13.037,
+          "required_ns": 13.13,
+          "slack_ns": 0.093,
+          "cell_stage_count": 47,
           "sram_macros_in_path": [
             "ics55_ecos_sram_256x128_m4"
           ],
@@ -285,21 +273,21 @@
             "ics55_ecos_sram_256x128_m4",
             "BUFX16_9TSVT",
             "BUFX16_9TSVT",
-            "MX3X6_9TSVT",
-            "MX3X6_9TSVT",
-            "BUFX16_9TSVT",
-            "BUFX16_9TSVT"
+            "MX3X2_9THVT",
+            "MX3X2_9THVT",
+            "BUFX3_9TLVT",
+            "BUFX3_9TLVT"
           ]
         },
         {
           "startpoint": "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[0].u_sram_256x128",
-          "endpoint": "sys_intercept_pc_o[60] (output port clocked by core_clk)",
+          "endpoint": "o_duc_miss_ctr_o[15] (output port clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 12.592,
-          "required_ns": 12.65,
-          "slack_ns": 0.058,
-          "cell_stage_count": 43,
+          "arrival_ns": 13.024,
+          "required_ns": 13.13,
+          "slack_ns": 0.106,
+          "cell_stage_count": 47,
           "sram_macros_in_path": [
             "ics55_ecos_sram_256x128_m4"
           ],
@@ -308,21 +296,21 @@
             "ics55_ecos_sram_256x128_m4",
             "BUFX16_9TSVT",
             "BUFX16_9TSVT",
-            "MX3X6_9TSVT",
-            "MX3X6_9TSVT",
-            "BUFX16_9TSVT",
-            "BUFX16_9TSVT"
+            "MX3X2_9THVT",
+            "MX3X2_9THVT",
+            "BUFX3_9TLVT",
+            "BUFX3_9TLVT"
           ]
         },
         {
           "startpoint": "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[0].u_sram_256x128",
-          "endpoint": "sys_intercept_pc_o[57] (output port clocked by core_clk)",
+          "endpoint": "o_duc_miss_ctr_o[12] (output port clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 12.584,
-          "required_ns": 12.65,
-          "slack_ns": 0.066,
-          "cell_stage_count": 43,
+          "arrival_ns": 13.02,
+          "required_ns": 13.13,
+          "slack_ns": 0.11,
+          "cell_stage_count": 47,
           "sram_macros_in_path": [
             "ics55_ecos_sram_256x128_m4"
           ],
@@ -331,211 +319,234 @@
             "ics55_ecos_sram_256x128_m4",
             "BUFX16_9TSVT",
             "BUFX16_9TSVT",
-            "MX3X6_9TSVT",
-            "MX3X6_9TSVT",
+            "MX3X2_9THVT",
+            "MX3X2_9THVT",
+            "BUFX3_9TLVT",
+            "BUFX3_9TLVT"
+          ]
+        },
+        {
+          "startpoint": "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[0].u_sram_256x128",
+          "endpoint": "sys_intercept_pc_o[52] (output port clocked by core_clk)",
+          "path_group": "core_clk",
+          "path_type": "max",
+          "arrival_ns": 13.017,
+          "required_ns": 13.13,
+          "slack_ns": 0.113,
+          "cell_stage_count": 56,
+          "sram_macros_in_path": [
+            "ics55_ecos_sram_256x128_m4"
+          ],
+          "sample_cells": [
+            "ics55_ecos_sram_256x128_m4",
+            "ics55_ecos_sram_256x128_m4",
             "BUFX16_9TSVT",
-            "BUFX16_9TSVT"
+            "BUFX16_9TSVT",
+            "MX3X2_9THVT",
+            "MX3X2_9THVT",
+            "BUFX3_9TLVT",
+            "BUFX3_9TLVT"
           ]
         }
       ],
       "top_5_reg2reg_paths": [
         {
-          "startpoint": "_421216_ (rising edge-triggered flip-flop clocked by core_clk)",
-          "endpoint": "_419487_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "startpoint": "_462399_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "endpoint": "_450720_ (rising edge-triggered flip-flop clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 17.465,
-          "required_ns": 18.123,
-          "slack_ns": 0.658,
-          "cell_stage_count": 53,
+          "arrival_ns": 18.063,
+          "required_ns": 18.268,
+          "slack_ns": 0.206,
+          "cell_stage_count": 75,
           "sram_macros_in_path": [],
           "sample_cells": [
-            "DFFQX1_9TSVT",
-            "NOR4X3_9TLVT",
+            "DFFQX0P5_9TSVT",
+            "NOR3X2_9TSVT",
             "BUFX1_9TSVT",
             "BUFX1_9TSVT",
-            "BUFX3_9TLVT",
-            "BUFX3_9TLVT",
-            "BUFX5_9TSVT",
-            "BUFX5_9TSVT"
+            "NAND4X6_9THVT",
+            "CLKINVX0P5_9TSVT",
+            "AND4X1_9TSVT",
+            "AND4X1_9TSVT"
           ]
         },
         {
-          "startpoint": "_421216_ (rising edge-triggered flip-flop clocked by core_clk)",
-          "endpoint": "_418842_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "startpoint": "_462399_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "endpoint": "_450726_ (rising edge-triggered flip-flop clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 17.439,
-          "required_ns": 18.121,
-          "slack_ns": 0.682,
-          "cell_stage_count": 59,
+          "arrival_ns": 18.051,
+          "required_ns": 18.3,
+          "slack_ns": 0.25,
+          "cell_stage_count": 75,
           "sram_macros_in_path": [],
           "sample_cells": [
-            "DFFQX1_9TSVT",
-            "NOR4X3_9TLVT",
+            "DFFQX0P5_9TSVT",
+            "NOR3X2_9TSVT",
             "BUFX1_9TSVT",
             "BUFX1_9TSVT",
-            "BUFX3_9TLVT",
-            "BUFX3_9TLVT",
-            "BUFX5_9TSVT",
-            "BUFX5_9TSVT"
+            "NAND4X6_9THVT",
+            "CLKINVX0P5_9TSVT",
+            "AND4X1_9TSVT",
+            "AND4X1_9TSVT"
           ]
         },
         {
-          "startpoint": "_421216_ (rising edge-triggered flip-flop clocked by core_clk)",
-          "endpoint": "_419475_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "startpoint": "_462399_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "endpoint": "_450719_ (rising edge-triggered flip-flop clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 17.313,
-          "required_ns": 17.997,
-          "slack_ns": 0.683,
-          "cell_stage_count": 61,
+          "arrival_ns": 18.056,
+          "required_ns": 18.307,
+          "slack_ns": 0.251,
+          "cell_stage_count": 75,
           "sram_macros_in_path": [],
           "sample_cells": [
-            "DFFQX1_9TSVT",
-            "NOR4X3_9TLVT",
+            "DFFQX0P5_9TSVT",
+            "NOR3X2_9TSVT",
             "BUFX1_9TSVT",
             "BUFX1_9TSVT",
-            "BUFX3_9TLVT",
-            "BUFX3_9TLVT",
-            "BUFX5_9TSVT",
-            "BUFX5_9TSVT"
+            "NAND4X6_9THVT",
+            "CLKINVX0P5_9TSVT",
+            "AND4X1_9TSVT",
+            "AND4X1_9TSVT"
           ]
         },
         {
-          "startpoint": "_421216_ (rising edge-triggered flip-flop clocked by core_clk)",
-          "endpoint": "_419476_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "startpoint": "_462399_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "endpoint": "_451334_ (rising edge-triggered flip-flop clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 17.274,
-          "required_ns": 18.001,
-          "slack_ns": 0.726,
-          "cell_stage_count": 61,
+          "arrival_ns": 17.388,
+          "required_ns": 18.282,
+          "slack_ns": 0.894,
+          "cell_stage_count": 73,
           "sram_macros_in_path": [],
           "sample_cells": [
-            "DFFQX1_9TSVT",
-            "NOR4X3_9TLVT",
+            "DFFQX0P5_9TSVT",
+            "NOR3X2_9TSVT",
             "BUFX1_9TSVT",
             "BUFX1_9TSVT",
-            "BUFX3_9TLVT",
-            "BUFX3_9TLVT",
-            "BUFX5_9TSVT",
-            "BUFX5_9TSVT"
+            "NAND4X6_9THVT",
+            "CLKINVX0P5_9TSVT",
+            "AND4X1_9TSVT",
+            "AND4X1_9TSVT"
           ]
         },
         {
-          "startpoint": "_421216_ (rising edge-triggered flip-flop clocked by core_clk)",
-          "endpoint": "_418841_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "startpoint": "_462399_ (rising edge-triggered flip-flop clocked by core_clk)",
+          "endpoint": "_451398_ (rising edge-triggered flip-flop clocked by core_clk)",
           "path_group": "core_clk",
           "path_type": "max",
-          "arrival_ns": 17.392,
-          "required_ns": 18.124,
-          "slack_ns": 0.732,
-          "cell_stage_count": 59,
+          "arrival_ns": 17.466,
+          "required_ns": 18.392,
+          "slack_ns": 0.926,
+          "cell_stage_count": 71,
           "sram_macros_in_path": [],
           "sample_cells": [
-            "DFFQX1_9TSVT",
-            "NOR4X3_9TLVT",
+            "DFFQX0P5_9TSVT",
+            "NOR3X2_9TSVT",
             "BUFX1_9TSVT",
             "BUFX1_9TSVT",
-            "BUFX3_9TLVT",
-            "BUFX3_9TLVT",
-            "BUFX5_9TSVT",
-            "BUFX5_9TSVT"
+            "NAND4X6_9THVT",
+            "CLKINVX0P5_9TSVT",
+            "AND4X1_9TSVT",
+            "AND4X1_9TSVT"
           ]
         }
       ]
     },
     "ff": {
-      "setup_wns_ns": 6.824,
+      "setup_wns_ns": 7.224,
       "setup_tns_ns": 0.0,
-      "hold_wns_ns": 0.16,
+      "hold_wns_ns": 0.142,
       "hold_tns_ns": 0.0,
-      "fmax_mhz": 108.98,
+      "fmax_mhz": 106.66,
       "power": {
-        "internal_mw": 56.0,
-        "switching_mw": 28.1,
-        "leakage_vdd_mw": 0.292,
-        "total_mw": 84.4,
-        "leakage_vnw_mw": 0.00142,
+        "internal_mw": 57.5,
+        "switching_mw": 30.9,
+        "leakage_vdd_mw": 0.363,
+        "total_mw": 88.8,
+        "leakage_vnw_mw": 0.00137,
         "leakage_vpw_mw": 0.0,
-        "leakage_all_rails_mw": 0.30636,
-        "total_vdd_only_mw": 84.4,
-        "total_all_rails_mw": 84.4064
+        "leakage_all_rails_mw": 0.38402,
+        "total_vdd_only_mw": 88.8,
+        "total_all_rails_mw": 88.784
       }
     },
     "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)"
   },
   "post_route_physical": {
-    "stdcells": 341386,
-    "filler_cells": 766984,
-    "tap_cells": 46597,
-    "ffs": 44167,
-    "stdcell_area_um2": 1329428.52,
-    "filler_area_um2": 2814392.52,
-    "tap_area_um2": 83874.6,
-    "stdcell_kge": 923.214,
-    "stdcell_mm2": 1.32943,
+    "stdcells": 371278,
+    "filler_cells": 990717,
+    "tap_cells": 66152,
+    "ffs": 44891,
+    "stdcell_area_um2": 1432038.6,
+    "filler_area_um2": 4413952.44,
+    "tap_area_um2": 119073.6,
+    "stdcell_kge": 994.471,
+    "stdcell_mm2": 1.43204,
     "sram_macros": {
-      "ics55_ecos_sram_256x64_m4_ww": 5,
+      "ics55_ecos_sram_256x64_m4_ww": 12,
       "ics55_ecos_sram_256x128_m4": 8
     },
-    "sram_macro_count": 13,
-    "sram_bare_area_um2": 353269.85,
-    "sram_bare_mm2": 0.35327,
-    "total_silicon_um2": 1682698.37,
-    "total_silicon_mm2": 1.6827,
+    "sram_macro_count": 20,
+    "sram_bare_area_um2": 475713.95,
+    "sram_bare_mm2": 0.47571,
+    "total_silicon_um2": 1907752.55,
+    "total_silicon_mm2": 1.90775,
     "vt_counts": {
-      "LVT": 25529,
-      "SVT": 210317,
-      "HVT": 105540
+      "LVT": 31849,
+      "SVT": 252793,
+      "HVT": 86636
     },
     "vt_pct": {
-      "LVT": 7.5,
-      "SVT": 61.6,
-      "HVT": 30.9
+      "LVT": 8.6,
+      "SVT": 68.1,
+      "HVT": 23.3
     },
     "unknown_cells": {},
     "leakage_by_corner": {
       "tt": {
-        "stdcell_leak_vdd_uw": 194.432,
-        "stdcell_leak_vnw_uw": 0.822,
+        "stdcell_leak_vdd_uw": 243.608,
+        "stdcell_leak_vnw_uw": 0.768,
         "stdcell_leak_vpw_uw": 0.0,
-        "stdcell_leak_total_uw": 195.254,
-        "sram_leak_vdd_uw": 21.813,
-        "total_leak_vdd_uw": 216.246,
-        "total_leak_all_rails_uw": 217.068,
-        "vnw_share_of_stdcell_pct": 0.4
+        "stdcell_leak_total_uw": 244.376,
+        "sram_leak_vdd_uw": 30.198,
+        "total_leak_vdd_uw": 273.806,
+        "total_leak_all_rails_uw": 274.574,
+        "vnw_share_of_stdcell_pct": 0.3
       },
       "ss": {
-        "stdcell_leak_vdd_uw": 537.32,
-        "stdcell_leak_vnw_uw": 1123.838,
+        "stdcell_leak_vdd_uw": 666.35,
+        "stdcell_leak_vnw_uw": 1215.707,
         "stdcell_leak_vpw_uw": 0.0,
-        "stdcell_leak_total_uw": 1661.158,
-        "sram_leak_vdd_uw": 88.066,
-        "total_leak_vdd_uw": 625.385,
-        "total_leak_all_rails_uw": 1749.224,
-        "vnw_share_of_stdcell_pct": 67.7
+        "stdcell_leak_total_uw": 1882.057,
+        "sram_leak_vdd_uw": 124.401,
+        "total_leak_vdd_uw": 790.751,
+        "total_leak_all_rails_uw": 2006.459,
+        "vnw_share_of_stdcell_pct": 64.6
       },
       "ff": {
-        "stdcell_leak_vdd_uw": 274.284,
-        "stdcell_leak_vnw_uw": 1.415,
+        "stdcell_leak_vdd_uw": 340.758,
+        "stdcell_leak_vnw_uw": 1.374,
         "stdcell_leak_vpw_uw": 0.0,
-        "stdcell_leak_total_uw": 275.699,
-        "sram_leak_vdd_uw": 30.662,
-        "total_leak_vdd_uw": 304.946,
-        "total_leak_all_rails_uw": 306.361,
-        "vnw_share_of_stdcell_pct": 0.5
+        "stdcell_leak_total_uw": 342.132,
+        "sram_leak_vdd_uw": 41.886,
+        "total_leak_vdd_uw": 382.644,
+        "total_leak_all_rails_uw": 384.018,
+        "vnw_share_of_stdcell_pct": 0.4
       },
       "ff_hot": {
-        "stdcell_leak_vdd_uw": 56074.496,
-        "stdcell_leak_vnw_uw": 4990.51,
+        "stdcell_leak_vdd_uw": 69458.9,
+        "stdcell_leak_vnw_uw": 5415.945,
         "stdcell_leak_vpw_uw": 0.0,
-        "stdcell_leak_total_uw": 61065.006,
-        "sram_leak_vdd_uw": 5613.63,
-        "total_leak_vdd_uw": 61688.126,
-        "total_leak_all_rails_uw": 66678.636,
-        "vnw_share_of_stdcell_pct": 8.2
+        "stdcell_leak_total_uw": 74874.846,
+        "sram_leak_vdd_uw": 7769.414,
+        "total_leak_vdd_uw": 77228.315,
+        "total_leak_all_rails_uw": 82644.26,
+        "vnw_share_of_stdcell_pct": 7.2
       }
     }
   },
@@ -545,23 +556,23 @@
     "errors": [],
     "expected_counts": {
       "ics55_ecos_sram_256x128_m4": 8,
-      "ics55_ecos_sram_256x64_m4_ww": 5
+      "ics55_ecos_sram_256x64_m4_ww": 12
     },
     "evidence_1_netlist_counts": {
-      "ics55_ecos_sram_256x64_m4_ww": 5,
+      "ics55_ecos_sram_256x64_m4_ww": 12,
       "ics55_ecos_sram_256x128_m4": 8
     },
     "evidence_2_yosys_log_counts": {
       "ics55_ecos_sram_256x128_m4": 8,
-      "ics55_ecos_sram_256x64_m4_ww": 5
+      "ics55_ecos_sram_256x64_m4_ww": 12
     },
     "evidence_2_forbidden_memory_map_hits": [],
     "evidence_3_openroad_db_counts": {
-      "ics55_ecos_sram_256x64_m4_ww": 5,
+      "ics55_ecos_sram_256x64_m4_ww": 12,
       "ics55_ecos_sram_256x128_m4": 8
     },
     "evidence_3_def_counts": {
-      "ics55_ecos_sram_256x64_m4_ww": 5,
+      "ics55_ecos_sram_256x64_m4_ww": 12,
       "ics55_ecos_sram_256x128_m4": 8
     },
     "pdn_specialnets": {
@@ -574,21 +585,21 @@
     "all_macros_zero_overlap": true,
     "overlap_pairs": 0,
     "drc_violations": 0,
-    "setup_wns_ns": 0.043,
-    "hold_wns_ns": 0.16
+    "setup_wns_ns": 0.056,
+    "hold_wns_ns": 0.142
   },
   "vcd_power": null,
   "vcd_power_suite": {
     "design": "mosaic_chimera_v25_fe",
-    "profile": "mainline_13sram_55nm",
+    "profile": "mainline_20sram_55nm",
     "corner": "tt_1p20v_25c",
     "vcd_period_ns": 7.0,
     "vcd_freq_mhz": 142.86,
-    "pnr_signoff_period_ns": 16.0,
+    "pnr_signoff_period_ns": 16.6,
     "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
-    "native_idle_dynamic_mw": 103.7,
-    "mean_active_guest_dynamic_mw": 101.74,
-    "native_idle_dynamic_reduction_vs_active_pct": -1.93,
+    "native_idle_dynamic_mw": 2.893,
+    "mean_active_guest_dynamic_mw": 107.22,
+    "native_idle_dynamic_reduction_vs_active_pct": 97.3,
     "workloads": {
       "native_idle": {
         "openroad_rc": 0,
@@ -598,43 +609,43 @@
         "duration_ns": 1396.5,
         "guest_ops": null,
         "emitted_uops": null,
-        "internal_mw": 71.2,
-        "switching_mw": 32.5,
-        "dynamic_mw": 103.7,
-        "leakage_vdd_mw": 0.203,
-        "leakage_all_rails_mw": 0.21707,
-        "total_vdd_only_mw": 104.0,
-        "total_all_rails_mw": 103.9171,
-        "dynamic_pj_per_cycle_7ns": 725.9,
-        "total_pj_per_cycle_7ns": 727.42,
+        "internal_mw": 0.393,
+        "switching_mw": 2.5,
+        "dynamic_mw": 2.893,
+        "leakage_vdd_mw": 0.25,
+        "leakage_all_rails_mw": 0.27457,
+        "total_vdd_only_mw": 3.15,
+        "total_all_rails_mw": 3.1676,
+        "dynamic_pj_per_cycle_7ns": 20.251,
+        "total_pj_per_cycle_7ns": 22.173,
         "dynamic_pj_per_guest_op": null,
         "total_pj_per_guest_op": null,
         "dynamic_pj_per_uop": null,
         "total_pj_per_uop": null,
         "power_groups_mw": {
           "sequential": {
-            "internal_mw": 39.9,
-            "switching_mw": 0.0224,
-            "leakage_vdd_mw": 0.0208,
-            "total_vdd_mw": 39.9
+            "internal_mw": 0.0041,
+            "switching_mw": 0.0,
+            "leakage_vdd_mw": 0.0254,
+            "total_vdd_mw": 0.0294
           },
           "combinational": {
-            "internal_mw": 0.676,
-            "switching_mw": 2.64,
-            "leakage_vdd_mw": 0.136,
-            "total_vdd_mw": 3.46
+            "internal_mw": 0.335,
+            "switching_mw": 1.22,
+            "leakage_vdd_mw": 0.174,
+            "total_vdd_mw": 1.73
           },
           "clock": {
-            "internal_mw": 30.7,
-            "switching_mw": 28.7,
-            "leakage_vdd_mw": 0.0249,
-            "total_vdd_mw": 59.4
+            "internal_mw": 0.0548,
+            "switching_mw": 0.0578,
+            "leakage_vdd_mw": 0.02,
+            "total_vdd_mw": 0.133
           },
           "macro": {
             "internal_mw": 0.0,
-            "switching_mw": 1.13,
-            "leakage_vdd_mw": 0.0218,
-            "total_vdd_mw": 1.16
+            "switching_mw": 1.22,
+            "leakage_vdd_mw": 0.0301,
+            "total_vdd_mw": 1.25
           },
           "pad": {
             "internal_mw": 0.0,
@@ -643,16 +654,16 @@
             "total_vdd_mw": 0.0
           },
           "total": {
-            "internal_mw": 71.2,
-            "switching_mw": 32.5,
-            "leakage_vdd_mw": 0.203,
-            "total_vdd_mw": 104.0
+            "internal_mw": 0.393,
+            "switching_mw": 2.5,
+            "leakage_vdd_mw": 0.25,
+            "total_vdd_mw": 3.15
           }
         },
         "activity_annotation_summary": [
-          "Annotated 16735 pin activities.",
-          "vcd         16735",
-          "unannotated 1117728"
+          "Annotated 16836 pin activities.",
+          "vcd         16836",
+          "unannotated 1209254"
         ],
         "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
         "description": "Native RVA23 Idle Bypass (mode_key=0, Cold FE ICG gated)"
@@ -665,43 +676,43 @@
         "duration_ns": 1396.5,
         "guest_ops": 494,
         "emitted_uops": 312,
-        "internal_mw": 66.9,
-        "switching_mw": 30.3,
-        "dynamic_mw": 97.2,
-        "leakage_vdd_mw": 0.206,
-        "leakage_all_rails_mw": 0.21707,
-        "total_vdd_only_mw": 97.5,
-        "total_all_rails_mw": 97.4171,
-        "dynamic_pj_per_cycle_7ns": 680.4,
-        "total_pj_per_cycle_7ns": 681.92,
-        "dynamic_pj_per_guest_op": 274.777,
-        "total_pj_per_guest_op": 275.391,
-        "dynamic_pj_per_uop": 435.063,
-        "total_pj_per_uop": 436.035,
+        "internal_mw": 69.7,
+        "switching_mw": 34.8,
+        "dynamic_mw": 104.5,
+        "leakage_vdd_mw": 0.254,
+        "leakage_all_rails_mw": 0.27457,
+        "total_vdd_only_mw": 105.0,
+        "total_all_rails_mw": 104.7746,
+        "dynamic_pj_per_cycle_7ns": 731.5,
+        "total_pj_per_cycle_7ns": 733.422,
+        "dynamic_pj_per_guest_op": 295.413,
+        "total_pj_per_guest_op": 296.19,
+        "dynamic_pj_per_uop": 467.738,
+        "total_pj_per_uop": 468.967,
         "power_groups_mw": {
           "sequential": {
-            "internal_mw": 37.5,
-            "switching_mw": 0.0051,
-            "leakage_vdd_mw": 0.0209,
-            "total_vdd_mw": 37.6
+            "internal_mw": 37.4,
+            "switching_mw": 0.131,
+            "leakage_vdd_mw": 0.0244,
+            "total_vdd_mw": 37.5
           },
           "combinational": {
-            "internal_mw": 0.485,
-            "switching_mw": 2.14,
-            "leakage_vdd_mw": 0.139,
-            "total_vdd_mw": 2.77
+            "internal_mw": 1.62,
+            "switching_mw": 4.57,
+            "leakage_vdd_mw": 0.174,
+            "total_vdd_mw": 6.37
           },
           "clock": {
-            "internal_mw": 28.9,
-            "switching_mw": 27.0,
-            "leakage_vdd_mw": 0.0246,
-            "total_vdd_mw": 56.0
+            "internal_mw": 30.7,
+            "switching_mw": 28.8,
+            "leakage_vdd_mw": 0.0254,
+            "total_vdd_mw": 59.6
           },
           "macro": {
             "internal_mw": 0.0,
-            "switching_mw": 1.13,
-            "leakage_vdd_mw": 0.0218,
-            "total_vdd_mw": 1.16
+            "switching_mw": 1.22,
+            "leakage_vdd_mw": 0.0301,
+            "total_vdd_mw": 1.25
           },
           "pad": {
             "internal_mw": 0.0,
@@ -710,16 +721,16 @@
             "total_vdd_mw": 0.0
           },
           "total": {
-            "internal_mw": 66.9,
-            "switching_mw": 30.3,
-            "leakage_vdd_mw": 0.206,
-            "total_vdd_mw": 97.5
+            "internal_mw": 69.7,
+            "switching_mw": 34.8,
+            "leakage_vdd_mw": 0.254,
+            "total_vdd_mw": 105.0
           }
         },
         "activity_annotation_summary": [
-          "Annotated 16735 pin activities.",
-          "vcd         16735",
-          "unannotated 1117728"
+          "Annotated 16836 pin activities.",
+          "vcd         16836",
+          "unannotated 1209254"
         ],
         "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
         "description": "Wasm 2.0 Hot Superblock Loop (T06)"
@@ -732,43 +743,43 @@
         "duration_ns": 1396.5,
         "guest_ops": 2,
         "emitted_uops": 2,
-        "internal_mw": 74.3,
-        "switching_mw": 36.4,
-        "dynamic_mw": 110.7,
-        "leakage_vdd_mw": 0.205,
-        "leakage_all_rails_mw": 0.21707,
-        "total_vdd_only_mw": 111.0,
-        "total_all_rails_mw": 110.9171,
-        "dynamic_pj_per_cycle_7ns": 774.9,
-        "total_pj_per_cycle_7ns": 776.42,
-        "dynamic_pj_per_guest_op": 77296.275,
-        "total_pj_per_guest_op": 77447.865,
-        "dynamic_pj_per_uop": 77296.275,
-        "total_pj_per_uop": 77447.865,
+        "internal_mw": 76.5,
+        "switching_mw": 39.4,
+        "dynamic_mw": 115.9,
+        "leakage_vdd_mw": 0.255,
+        "leakage_all_rails_mw": 0.27457,
+        "total_vdd_only_mw": 116.0,
+        "total_all_rails_mw": 116.1746,
+        "dynamic_pj_per_cycle_7ns": 811.3,
+        "total_pj_per_cycle_7ns": 813.222,
+        "dynamic_pj_per_guest_op": 80927.175,
+        "total_pj_per_guest_op": 81118.914,
+        "dynamic_pj_per_uop": 80927.175,
+        "total_pj_per_uop": 81118.914,
         "power_groups_mw": {
           "sequential": {
-            "internal_mw": 40.8,
-            "switching_mw": 0.0283,
-            "leakage_vdd_mw": 0.0209,
-            "total_vdd_mw": 40.9
+            "internal_mw": 40.6,
+            "switching_mw": 0.182,
+            "leakage_vdd_mw": 0.0243,
+            "total_vdd_mw": 40.8
           },
           "combinational": {
-            "internal_mw": 2.01,
-            "switching_mw": 5.83,
-            "leakage_vdd_mw": 0.137,
-            "total_vdd_mw": 7.97
+            "internal_mw": 2.43,
+            "switching_mw": 6.53,
+            "leakage_vdd_mw": 0.174,
+            "total_vdd_mw": 9.13
           },
           "clock": {
-            "internal_mw": 31.5,
-            "switching_mw": 29.4,
-            "leakage_vdd_mw": 0.025,
-            "total_vdd_mw": 60.9
+            "internal_mw": 33.5,
+            "switching_mw": 31.5,
+            "leakage_vdd_mw": 0.0259,
+            "total_vdd_mw": 65.0
           },
           "macro": {
-            "internal_mw": 0.0098,
-            "switching_mw": 1.13,
-            "leakage_vdd_mw": 0.0218,
-            "total_vdd_mw": 1.17
+            "internal_mw": 0.0004,
+            "switching_mw": 1.22,
+            "leakage_vdd_mw": 0.0301,
+            "total_vdd_mw": 1.25
           },
           "pad": {
             "internal_mw": 0.0,
@@ -777,16 +788,16 @@
             "total_vdd_mw": 0.0
           },
           "total": {
-            "internal_mw": 74.3,
-            "switching_mw": 36.4,
-            "leakage_vdd_mw": 0.205,
-            "total_vdd_mw": 111.0
+            "internal_mw": 76.5,
+            "switching_mw": 39.4,
+            "leakage_vdd_mw": 0.255,
+            "total_vdd_mw": 116.0
           }
         },
         "activity_annotation_summary": [
-          "Annotated 16735 pin activities.",
-          "vcd         16735",
-          "unannotated 1117728"
+          "Annotated 16836 pin activities.",
+          "vcd         16836",
+          "unannotated 1209254"
         ],
         "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
         "description": "x86-64 + AVX2 Hot Vector/Scalar Loop (T07)"
@@ -799,43 +810,43 @@
         "duration_ns": 1396.5,
         "guest_ops": 475,
         "emitted_uops": 300,
-        "internal_mw": 66.3,
-        "switching_mw": 30.1,
-        "dynamic_mw": 96.4,
-        "leakage_vdd_mw": 0.206,
-        "leakage_all_rails_mw": 0.21707,
-        "total_vdd_only_mw": 96.6,
-        "total_all_rails_mw": 96.6171,
-        "dynamic_pj_per_cycle_7ns": 674.8,
-        "total_pj_per_cycle_7ns": 676.32,
-        "dynamic_pj_per_guest_op": 283.416,
-        "total_pj_per_guest_op": 284.054,
-        "dynamic_pj_per_uop": 448.742,
-        "total_pj_per_uop": 449.753,
+        "internal_mw": 69.1,
+        "switching_mw": 34.3,
+        "dynamic_mw": 103.4,
+        "leakage_vdd_mw": 0.254,
+        "leakage_all_rails_mw": 0.27457,
+        "total_vdd_only_mw": 104.0,
+        "total_all_rails_mw": 103.6746,
+        "dynamic_pj_per_cycle_7ns": 723.8,
+        "total_pj_per_cycle_7ns": 725.722,
+        "dynamic_pj_per_guest_op": 303.996,
+        "total_pj_per_guest_op": 304.803,
+        "dynamic_pj_per_uop": 481.327,
+        "total_pj_per_uop": 482.605,
         "power_groups_mw": {
           "sequential": {
-            "internal_mw": 37.2,
-            "switching_mw": 0.0047,
-            "leakage_vdd_mw": 0.0209,
+            "internal_mw": 37.1,
+            "switching_mw": 0.123,
+            "leakage_vdd_mw": 0.0244,
             "total_vdd_mw": 37.2
           },
           "combinational": {
-            "internal_mw": 0.481,
-            "switching_mw": 2.11,
-            "leakage_vdd_mw": 0.139,
-            "total_vdd_mw": 2.73
+            "internal_mw": 1.58,
+            "switching_mw": 4.41,
+            "leakage_vdd_mw": 0.174,
+            "total_vdd_mw": 6.16
           },
           "clock": {
-            "internal_mw": 28.6,
-            "switching_mw": 26.8,
-            "leakage_vdd_mw": 0.0245,
-            "total_vdd_mw": 55.5
+            "internal_mw": 30.4,
+            "switching_mw": 28.6,
+            "leakage_vdd_mw": 0.0253,
+            "total_vdd_mw": 59.0
           },
           "macro": {
             "internal_mw": 0.0,
-            "switching_mw": 1.13,
-            "leakage_vdd_mw": 0.0218,
-            "total_vdd_mw": 1.16
+            "switching_mw": 1.22,
+            "leakage_vdd_mw": 0.0301,
+            "total_vdd_mw": 1.25
           },
           "pad": {
             "internal_mw": 0.0,
@@ -844,16 +855,16 @@
             "total_vdd_mw": 0.0
           },
           "total": {
-            "internal_mw": 66.3,
-            "switching_mw": 30.1,
-            "leakage_vdd_mw": 0.206,
-            "total_vdd_mw": 96.6
+            "internal_mw": 69.1,
+            "switching_mw": 34.3,
+            "leakage_vdd_mw": 0.254,
+            "total_vdd_mw": 104.0
           }
         },
         "activity_annotation_summary": [
-          "Annotated 16735 pin activities.",
-          "vcd         16735",
-          "unannotated 1117728"
+          "Annotated 16836 pin activities.",
+          "vcd         16836",
+          "unannotated 1209254"
         ],
         "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
         "description": "JVM SE 21 Bytecode Hot Loop (T08)"
@@ -866,43 +877,43 @@
         "duration_ns": 1396.5,
         "guest_ops": 833,
         "emitted_uops": 520,
-        "internal_mw": 71.3,
-        "switching_mw": 37.2,
-        "dynamic_mw": 108.5,
-        "leakage_vdd_mw": 0.205,
-        "leakage_all_rails_mw": 0.21707,
-        "total_vdd_only_mw": 109.0,
-        "total_all_rails_mw": 108.7171,
-        "dynamic_pj_per_cycle_7ns": 759.5,
-        "total_pj_per_cycle_7ns": 761.02,
-        "dynamic_pj_per_guest_op": 181.897,
-        "total_pj_per_guest_op": 182.261,
-        "dynamic_pj_per_uop": 291.385,
-        "total_pj_per_uop": 291.968,
+        "internal_mw": 72.5,
+        "switching_mw": 37.1,
+        "dynamic_mw": 109.6,
+        "leakage_vdd_mw": 0.254,
+        "leakage_all_rails_mw": 0.27457,
+        "total_vdd_only_mw": 110.0,
+        "total_all_rails_mw": 109.8746,
+        "dynamic_pj_per_cycle_7ns": 767.2,
+        "total_pj_per_cycle_7ns": 769.122,
+        "dynamic_pj_per_guest_op": 183.741,
+        "total_pj_per_guest_op": 184.202,
+        "dynamic_pj_per_uop": 294.339,
+        "total_pj_per_uop": 295.077,
         "power_groups_mw": {
           "sequential": {
-            "internal_mw": 38.9,
-            "switching_mw": 0.0396,
-            "leakage_vdd_mw": 0.0209,
+            "internal_mw": 38.7,
+            "switching_mw": 0.168,
+            "leakage_vdd_mw": 0.0244,
             "total_vdd_mw": 38.9
           },
           "combinational": {
-            "internal_mw": 2.48,
-            "switching_mw": 8.07,
-            "leakage_vdd_mw": 0.137,
-            "total_vdd_mw": 10.7
+            "internal_mw": 1.98,
+            "switching_mw": 5.83,
+            "leakage_vdd_mw": 0.174,
+            "total_vdd_mw": 7.98
           },
           "clock": {
-            "internal_mw": 29.9,
-            "switching_mw": 28.0,
-            "leakage_vdd_mw": 0.0247,
-            "total_vdd_mw": 57.9
+            "internal_mw": 31.8,
+            "switching_mw": 29.9,
+            "leakage_vdd_mw": 0.0256,
+            "total_vdd_mw": 61.7
           },
           "macro": {
-            "internal_mw": 0.0008,
-            "switching_mw": 1.13,
-            "leakage_vdd_mw": 0.0218,
-            "total_vdd_mw": 1.16
+            "internal_mw": 0.0,
+            "switching_mw": 1.22,
+            "leakage_vdd_mw": 0.0301,
+            "total_vdd_mw": 1.25
           },
           "pad": {
             "internal_mw": 0.0,
@@ -911,16 +922,16 @@
             "total_vdd_mw": 0.0
           },
           "total": {
-            "internal_mw": 71.3,
-            "switching_mw": 37.2,
-            "leakage_vdd_mw": 0.205,
-            "total_vdd_mw": 109.0
+            "internal_mw": 72.5,
+            "switching_mw": 37.1,
+            "leakage_vdd_mw": 0.254,
+            "total_vdd_mw": 110.0
           }
         },
         "activity_annotation_summary": [
-          "Annotated 16735 pin activities.",
-          "vcd         16735",
-          "unannotated 1117728"
+          "Annotated 16836 pin activities.",
+          "vcd         16836",
+          "unannotated 1209254"
         ],
         "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
         "description": "CPython 3.14 PEP 659 Quickened Hot Loop (T10)"
@@ -933,43 +944,43 @@
         "duration_ns": 1396.5,
         "guest_ops": 345,
         "emitted_uops": 346,
-        "internal_mw": 65.9,
-        "switching_mw": 30.0,
-        "dynamic_mw": 95.9,
-        "leakage_vdd_mw": 0.206,
-        "leakage_all_rails_mw": 0.21707,
-        "total_vdd_only_mw": 96.1,
-        "total_all_rails_mw": 96.1171,
-        "dynamic_pj_per_cycle_7ns": 671.3,
-        "total_pj_per_cycle_7ns": 672.82,
-        "dynamic_pj_per_guest_op": 388.187,
-        "total_pj_per_guest_op": 389.065,
-        "dynamic_pj_per_uop": 387.065,
-        "total_pj_per_uop": 387.941,
+        "internal_mw": 68.6,
+        "switching_mw": 34.1,
+        "dynamic_mw": 102.7,
+        "leakage_vdd_mw": 0.254,
+        "leakage_all_rails_mw": 0.27457,
+        "total_vdd_only_mw": 103.0,
+        "total_all_rails_mw": 102.9746,
+        "dynamic_pj_per_cycle_7ns": 718.9,
+        "total_pj_per_cycle_7ns": 720.822,
+        "dynamic_pj_per_guest_op": 415.712,
+        "total_pj_per_guest_op": 416.823,
+        "dynamic_pj_per_uop": 414.51,
+        "total_pj_per_uop": 415.619,
         "power_groups_mw": {
           "sequential": {
-            "internal_mw": 37.0,
-            "switching_mw": 0.0038,
-            "leakage_vdd_mw": 0.021,
+            "internal_mw": 36.9,
+            "switching_mw": 0.123,
+            "leakage_vdd_mw": 0.0244,
             "total_vdd_mw": 37.0
           },
           "combinational": {
-            "internal_mw": 0.417,
-            "switching_mw": 2.19,
-            "leakage_vdd_mw": 0.139,
-            "total_vdd_mw": 2.75
+            "internal_mw": 1.52,
+            "switching_mw": 4.36,
+            "leakage_vdd_mw": 0.174,
+            "total_vdd_mw": 6.05
           },
           "clock": {
-            "internal_mw": 28.5,
-            "switching_mw": 26.7,
-            "leakage_vdd_mw": 0.0245,
-            "total_vdd_mw": 55.2
+            "internal_mw": 30.2,
+            "switching_mw": 28.4,
+            "leakage_vdd_mw": 0.0253,
+            "total_vdd_mw": 58.7
           },
           "macro": {
             "internal_mw": 0.0,
-            "switching_mw": 1.13,
-            "leakage_vdd_mw": 0.0218,
-            "total_vdd_mw": 1.16
+            "switching_mw": 1.22,
+            "leakage_vdd_mw": 0.0301,
+            "total_vdd_mw": 1.25
           },
           "pad": {
             "internal_mw": 0.0,
@@ -978,16 +989,16 @@
             "total_vdd_mw": 0.0
           },
           "total": {
-            "internal_mw": 65.9,
-            "switching_mw": 30.0,
-            "leakage_vdd_mw": 0.206,
-            "total_vdd_mw": 96.1
+            "internal_mw": 68.6,
+            "switching_mw": 34.1,
+            "leakage_vdd_mw": 0.254,
+            "total_vdd_mw": 103.0
           }
         },
         "activity_annotation_summary": [
-          "Annotated 16735 pin activities.",
-          "vcd         16735",
-          "unannotated 1117728"
+          "Annotated 16836 pin activities.",
+          "vcd         16836",
+          "unannotated 1209254"
         ],
         "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
         "description": "P4 Wire-Format Packet Parser + Checksum/Guard (T14)"

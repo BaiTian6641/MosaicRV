@@ -1,13 +1,14 @@
 {
-  "wave": "W25-4 Phase 2 Final Converged 55nm & Multi-PDK Signoff",
+  "wave": "W25-4 / Track E2 Final Post-R16 20-Macro 55nm & Multi-PDK Signoff",
   "lead": "w25-pnr-carbon",
-  "rtl_git_sha": "61519a83",
+  "rtl_git_sha": "625abf23",
+  "pre_r16_baseline_rtl_git_sha": "61519a83",
   "disclosures": {
     "parasitic_source_55nm": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP exported post-DRT via estimate_parasitics -global_routing -spef_file and annotated across TT/SS/FF via read_spef; NOT calibrated foundry signoff RCX)",
     "parasitic_source_130nm_sg13g2": "OpenRCX SPEF (ihp-sg13g2 IHP_rcx_patterns.rules pattern extraction + TT/SS/FF read_spef)",
     "multivt_implant_55nm": "ICsprout55_9T{SVT,LVT,HVT} share identical SC9T_site (0.20x1.80 um) footprints, while N551P6M_ecos.lef declares NVT1/PVT1/NVT3/PVT3 as bare MASTERSLICE layers with zero spacing/enclosure DRC rules (1,450 OBS implant rects in LVT and HVT macro LEFs vs 0 in SVT). Reported Multi-VT area parity is iso-footprint pending foundry DRC/LVS signoff.",
     "leakage_accounting_55nm": "All 3 rails summed (VDD + VNW + VPW) across TT (1.20V 25C), SS (1.08V 125C), FF (1.32V -40C), and FF-Hot (1.32V 125C)",
-    "sdc_constraints": "Zero set_false_path anywhere; synchronous rst_n_i fully timed; COLD_MCP2_EN=1 /2 cold-domain multicycle applied strictly to u_icg_cold fanout and 608 buffer-invariant ciso_*_q isolation FF endpoints (LEAK 1 = 0, LEAK 2 = 0 proven)",
+    "sdc_constraints": "Zero set_false_path anywhere; synchronous rst_n_i fully timed; COLD_MCP2_EN=1 /2 cold-domain multicycle applied strictly to u_icg_cold fanout and buffer-invariant ciso_*_q isolation FF endpoints (LEAK 1 = 0, LEAK 2 = 0 proven); root warm ICG u_icg_warm_root (CKGTX2_9TSVT) timed synchronously on 1x core_clk",
     "commercial_eda_names_count": 0
   },
   "rtl_pnr_codesign_loops": [
@@ -26,6 +27,10 @@
     {
       "board_ref": "#688 -> 61519a83",
       "summary": "Cut 3 warm post-u_sram_256x128/Q cones (trap_tval_o 64b adder, blk_af_cap af_*_q, and lk_sp_i/lk_ustate_i -> 512-entry Tag CAM), shrinking u_cvm_fe comb cone -76.8%"
+    },
+    {
+      "board_ref": "#708/#710 -> 625abf23",
+      "summary": "Added u_icg_warm_root CKGTX2_9TSVT root warm ICG (cutting native_idle dynamic power 103.700 -> 2.893 mW = -97.21%), dual-bank A/B R16 shadow config + 32-entry hard-SRAM Tier-2 CAM (13 -> 20 Chimera hard SRAMs, 129 -> 136 whole-core hard SRAMs), CRC-32C pre-validate, dual-slot 256b DuC, and W25-RTL-BUG-10/11 fixes"
     }
   ],
   "submacros_55nm": {
@@ -303,7 +308,132 @@
     }
   },
   "full_frontend_pnr": {
-    "chimera_mainline_55nm_13sram": {
+    "chimera_mainline_55nm_20sram_post_r16": {
+      "rtl_git_sha": "625abf23",
+      "design": "mosaic_chimera_v25_fe",
+      "verdict": "PASS",
+      "period_ns": 16.6,
+      "die_um": [
+        3000.0,
+        2250.0
+      ],
+      "die_mm2": 6.75,
+      "placed_util_pct": 31.0,
+      "drc_violations": 0,
+      "grt_final_usage_overflow": [
+        "18.51%",
+        "0"
+      ],
+      "wirelength_um": 20476422.0,
+      "vias": 2781137,
+      "stdcells": 371278,
+      "stdcell_kge": 994.471,
+      "stdcell_mm2": 1.43204,
+      "ffs": 44891,
+      "sequential_cells_incl_icg_sram": 44911,
+      "sram_macro_count": 20,
+      "sram_macros": {
+        "ics55_ecos_sram_256x64_m4_ww": 12,
+        "ics55_ecos_sram_256x128_m4": 8
+      },
+      "sram_bare_mm2": 0.47571,
+      "total_active_silicon_mm2": 1.90775,
+      "vt_counts": {
+        "LVT": 31849,
+        "SVT": 252793,
+        "HVT": 86636
+      },
+      "vt_pct": {
+        "LVT": 8.6,
+        "SVT": 68.1,
+        "HVT": 23.3
+      },
+      "icg_count": 2,
+      "icg_instances": [
+        "u_icg_warm_root (CKGTX2_9TSVT)",
+        "u_icg_cold (CKGTX2_9TSVT)"
+      ],
+      "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
+      "corners": {
+        "tt": {
+          "setup_wns_ns": 5.93,
+          "setup_tns_ns": 0.0,
+          "hold_wns_ns": 0.248,
+          "hold_tns_ns": 0.0,
+          "fmax_mhz": 93.72,
+          "reg2reg_setup_wns_ns": 7.914,
+          "reg2reg_fmax_mhz": 115.13,
+          "leakage_vdd_uw": 273.806,
+          "leakage_vnw_uw": 0.768,
+          "leakage_all_rails_uw": 274.574
+        },
+        "ss": {
+          "setup_wns_ns": 0.056,
+          "setup_tns_ns": 0.0,
+          "hold_wns_ns": 0.415,
+          "hold_tns_ns": 0.0,
+          "fmax_mhz": 60.44,
+          "reg2reg_setup_wns_ns": 0.206,
+          "reg2reg_fmax_mhz": 61.0,
+          "leakage_vdd_uw": 790.751,
+          "leakage_vnw_uw": 1215.707,
+          "leakage_all_rails_uw": 2006.459
+        },
+        "ff": {
+          "setup_wns_ns": 7.224,
+          "setup_tns_ns": 0.0,
+          "hold_wns_ns": 0.142,
+          "hold_tns_ns": 0.0,
+          "fmax_mhz": 106.66,
+          "leakage_vdd_uw": 382.644,
+          "leakage_vnw_uw": 1.374,
+          "leakage_all_rails_uw": 384.018
+        },
+        "ff_hot": {
+          "leakage_vdd_uw": 77228.315,
+          "leakage_vnw_uw": 5415.945,
+          "leakage_all_rails_uw": 82644.26
+        }
+      },
+      "pct_of_w4_std_prod_43p56mm2_die_active_silicon": 4.38,
+      "pct_of_w4_std_prod_43p56mm2_die_macro_box": 15.496,
+      "remaining_mapped_ff_arrays": [
+        "i_uop_cache.cframe_mem_q",
+        "i_uop_cache.g_uoc_tag_way[3].way_tag_mem_q",
+        "i_uop_cache.g_uoc_tag_way[2].way_tag_mem_q",
+        "i_uop_cache.g_uoc_tag_way[1].way_tag_mem_q",
+        "i_uop_cache.g_uoc_tag_way[0].way_tag_mem_q",
+        "i_uop_cache.ctx_va_hi_q",
+        "i_uop_cache.ctx_code_gen_q",
+        "i_uop_cache.ctx_pack_hash_q",
+        "i_uop_cache.ctx_asid_q",
+        "i_uop_cache.ctx_vmid_q",
+        "i_uop_cache.ctx_mode_key_q",
+        "i_uop_cache.ctx_valid_q",
+        "i_uop_cache.ctx_decode_epoch_q",
+        "i_base_fe.i_emit.b_tpl_valid_q",
+        "i_base_fe.cstack_mem_q",
+        "i_base_fe.i_parsevm.g_lut_imm_pal_on.lut_hi_pal_cnt_q",
+        "i_base_fe.i_parsevm.g_lut_imm_pal_on.lut_hi_pal_q",
+        "i_base_fe.i_parsevm.b_prog_valid_q",
+        "i_base_fe.i_parsevm.b_cam_to_vm_vec_q",
+        "i_base_fe.i_parsevm.b_cam_valid_q",
+        "i_base_fe.i_parsevm.b_lut_mode_mask_q",
+        "i_base_fe.i_parsevm.b_lut_mode_val_q",
+        "i_base_fe.i_parsevm.b_lut_op_mask_q",
+        "i_base_fe.i_parsevm.b_lut_op_shift_q",
+        "i_base_fe.i_parsevm.b_lut_en_q",
+        "i_base_fe.i_parsevm.b_lut_valid_q",
+        "i_base_fe.i_ctrl.bank_lm_q",
+        "i_base_fe.i_ctrl.bank_sr_q",
+        "i_base_fe.i_ctrl.bank_ztso_q",
+        "i_base_fe.i_ctrl.bank_hash_q",
+        "i_base_fe.b_active_omni_cfg_q"
+      ],
+      "tier2_cam_ff_arrays_eliminated": true
+    },
+    "chimera_mainline_55nm_13sram_pre_r16_61519a83": {
+      "rtl_git_sha": "61519a83",
       "design": "mosaic_chimera_v25_fe",
       "verdict": "PASS",
       "period_ns": 16.0,
@@ -399,6 +529,7 @@
       ]
     },
     "chimera_nano_55nm_soft_ff": {
+      "rtl_git_sha": "61519a83",
       "design": "mosaic_chimera_v25_fe",
       "verdict": "PASS",
       "period_ns": 14.0,
@@ -468,6 +599,7 @@
       "pct_of_w4_std_prod_43p56mm2_die_macro_box": 7.418
     },
     "chimera_nano_130nm_ihp_sg13g2_openrcx": {
+      "rtl_git_sha": "61519a83",
       "design": "mosaic_chimera_v25_fe",
       "verdict": "PASS",
       "period_ns": 28.0,
@@ -532,125 +664,723 @@
     }
   },
   "vcd_switching_power_6_workloads_55nm_tt": {
+    "rtl_git_sha": "625abf23",
     "corner": "tt_1p20v_25c",
     "vcd_period_ns": 7.0,
     "vcd_freq_mhz": 142.86,
+    "pnr_signoff_period_ns": 16.6,
     "duration_ns": 1396.5,
-    "annotated_pins": 16735,
+    "annotated_pins": 16836,
+    "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
+    "warm_clk_w_toggles_out_of_399_clk_i": {
+      "native_idle": 0,
+      "p4_pkt": 399,
+      "jvm_hot": 399,
+      "wasm_hot": 399,
+      "python_hot": 399,
+      "x86_avx2_hot": 399
+    },
     "cold_clk_w_toggles_out_of_399_clk_i": {
+      "native_idle": 0,
       "p4_pkt": 130,
       "jvm_hot": 134,
       "wasm_hot": 140,
       "python_hot": 164,
-      "native_idle": 182,
       "x86_avx2_hot": 200
     },
+    "native_idle_before_61519a83_dynamic_mw": 103.7,
+    "native_idle_after_625abf23_dynamic_mw": 2.893,
+    "native_idle_reduction_vs_61519a83_pct": 97.21,
+    "native_idle_reduction_vs_61519a83_factor_x": 35.85,
+    "mean_active_guest_dynamic_mw": 107.22,
+    "native_idle_reduction_vs_active_guest_mean_pct": 97.3,
     "workloads": {
       "native_idle": {
         "guest_ops": null,
         "emitted_uops": null,
-        "internal_mw": 71.2,
-        "switching_mw": 32.5,
-        "dynamic_mw": 103.7,
-        "leakage_all_rails_mw": 0.21707,
-        "total_all_rails_mw": 103.9171,
-        "clock_group_mw": 59.4,
-        "combinational_group_mw": 3.46,
-        "sequential_group_mw": 39.9,
-        "macro_group_mw": 1.16,
-        "dynamic_pj_per_cycle_7ns": 725.9,
+        "internal_mw": 0.393,
+        "switching_mw": 2.5,
+        "dynamic_mw": 2.893,
+        "leakage_all_rails_mw": 0.27457,
+        "total_all_rails_mw": 3.1676,
+        "clock_group_mw": 0.133,
+        "combinational_group_mw": 1.73,
+        "sequential_group_mw": 0.0294,
+        "macro_group_mw": 1.25,
+        "dynamic_pj_per_cycle_7ns": 20.251,
         "dynamic_pj_per_guest_op": null,
         "total_pj_per_guest_op": null,
-        "dynamic_pj_per_uop": null
+        "dynamic_pj_per_uop": null,
+        "pre_track_a_61519a83_dynamic_mw": 103.7,
+        "dynamic_delta_vs_61519a83_mw": -100.807,
+        "dynamic_delta_vs_61519a83_pct": -97.21
       },
       "wasm_hot": {
         "guest_ops": 494,
         "emitted_uops": 312,
-        "internal_mw": 66.9,
-        "switching_mw": 30.3,
-        "dynamic_mw": 97.2,
-        "leakage_all_rails_mw": 0.21707,
-        "total_all_rails_mw": 97.4171,
-        "clock_group_mw": 56.0,
-        "combinational_group_mw": 2.77,
-        "sequential_group_mw": 37.6,
-        "macro_group_mw": 1.16,
-        "dynamic_pj_per_cycle_7ns": 680.4,
-        "dynamic_pj_per_guest_op": 274.777,
-        "total_pj_per_guest_op": 275.391,
-        "dynamic_pj_per_uop": 435.063
+        "internal_mw": 69.7,
+        "switching_mw": 34.8,
+        "dynamic_mw": 104.5,
+        "leakage_all_rails_mw": 0.27457,
+        "total_all_rails_mw": 104.7746,
+        "clock_group_mw": 59.6,
+        "combinational_group_mw": 6.37,
+        "sequential_group_mw": 37.5,
+        "macro_group_mw": 1.25,
+        "dynamic_pj_per_cycle_7ns": 731.5,
+        "dynamic_pj_per_guest_op": 295.413,
+        "total_pj_per_guest_op": 296.19,
+        "dynamic_pj_per_uop": 467.738,
+        "pre_track_a_61519a83_dynamic_mw": 97.2,
+        "dynamic_delta_vs_61519a83_mw": 7.3,
+        "dynamic_delta_vs_61519a83_pct": 7.51
       },
       "x86_avx2_hot": {
         "guest_ops": 2,
         "emitted_uops": 2,
-        "internal_mw": 74.3,
-        "switching_mw": 36.4,
-        "dynamic_mw": 110.7,
-        "leakage_all_rails_mw": 0.21707,
-        "total_all_rails_mw": 110.9171,
-        "clock_group_mw": 60.9,
-        "combinational_group_mw": 7.97,
-        "sequential_group_mw": 40.9,
-        "macro_group_mw": 1.17,
-        "dynamic_pj_per_cycle_7ns": 774.9,
-        "dynamic_pj_per_guest_op": 77296.275,
-        "total_pj_per_guest_op": 77447.865,
-        "dynamic_pj_per_uop": 77296.275
+        "internal_mw": 76.5,
+        "switching_mw": 39.4,
+        "dynamic_mw": 115.9,
+        "leakage_all_rails_mw": 0.27457,
+        "total_all_rails_mw": 116.1746,
+        "clock_group_mw": 65.0,
+        "combinational_group_mw": 9.13,
+        "sequential_group_mw": 40.8,
+        "macro_group_mw": 1.25,
+        "dynamic_pj_per_cycle_7ns": 811.3,
+        "dynamic_pj_per_guest_op": 80927.175,
+        "total_pj_per_guest_op": 81118.914,
+        "dynamic_pj_per_uop": 80927.175,
+        "pre_track_a_61519a83_dynamic_mw": 110.7,
+        "dynamic_delta_vs_61519a83_mw": 5.2,
+        "dynamic_delta_vs_61519a83_pct": 4.7
       },
       "jvm_hot": {
         "guest_ops": 475,
         "emitted_uops": 300,
-        "internal_mw": 66.3,
-        "switching_mw": 30.1,
-        "dynamic_mw": 96.4,
-        "leakage_all_rails_mw": 0.21707,
-        "total_all_rails_mw": 96.6171,
-        "clock_group_mw": 55.5,
-        "combinational_group_mw": 2.73,
+        "internal_mw": 69.1,
+        "switching_mw": 34.3,
+        "dynamic_mw": 103.4,
+        "leakage_all_rails_mw": 0.27457,
+        "total_all_rails_mw": 103.6746,
+        "clock_group_mw": 59.0,
+        "combinational_group_mw": 6.16,
         "sequential_group_mw": 37.2,
-        "macro_group_mw": 1.16,
-        "dynamic_pj_per_cycle_7ns": 674.8,
-        "dynamic_pj_per_guest_op": 283.416,
-        "total_pj_per_guest_op": 284.054,
-        "dynamic_pj_per_uop": 448.742
+        "macro_group_mw": 1.25,
+        "dynamic_pj_per_cycle_7ns": 723.8,
+        "dynamic_pj_per_guest_op": 303.996,
+        "total_pj_per_guest_op": 304.803,
+        "dynamic_pj_per_uop": 481.327,
+        "pre_track_a_61519a83_dynamic_mw": 96.4,
+        "dynamic_delta_vs_61519a83_mw": 7.0,
+        "dynamic_delta_vs_61519a83_pct": 7.26
       },
       "python_hot": {
         "guest_ops": 833,
         "emitted_uops": 520,
-        "internal_mw": 71.3,
-        "switching_mw": 37.2,
-        "dynamic_mw": 108.5,
-        "leakage_all_rails_mw": 0.21707,
-        "total_all_rails_mw": 108.7171,
-        "clock_group_mw": 57.9,
-        "combinational_group_mw": 10.7,
+        "internal_mw": 72.5,
+        "switching_mw": 37.1,
+        "dynamic_mw": 109.6,
+        "leakage_all_rails_mw": 0.27457,
+        "total_all_rails_mw": 109.8746,
+        "clock_group_mw": 61.7,
+        "combinational_group_mw": 7.98,
         "sequential_group_mw": 38.9,
-        "macro_group_mw": 1.16,
-        "dynamic_pj_per_cycle_7ns": 759.5,
-        "dynamic_pj_per_guest_op": 181.897,
-        "total_pj_per_guest_op": 182.261,
-        "dynamic_pj_per_uop": 291.385
+        "macro_group_mw": 1.25,
+        "dynamic_pj_per_cycle_7ns": 767.2,
+        "dynamic_pj_per_guest_op": 183.741,
+        "total_pj_per_guest_op": 184.202,
+        "dynamic_pj_per_uop": 294.339,
+        "pre_track_a_61519a83_dynamic_mw": 108.5,
+        "dynamic_delta_vs_61519a83_mw": 1.1,
+        "dynamic_delta_vs_61519a83_pct": 1.01
       },
       "p4_pkt": {
         "guest_ops": 345,
         "emitted_uops": 346,
-        "internal_mw": 65.9,
-        "switching_mw": 30.0,
-        "dynamic_mw": 95.9,
-        "leakage_all_rails_mw": 0.21707,
-        "total_all_rails_mw": 96.1171,
-        "clock_group_mw": 55.2,
-        "combinational_group_mw": 2.75,
+        "internal_mw": 68.6,
+        "switching_mw": 34.1,
+        "dynamic_mw": 102.7,
+        "leakage_all_rails_mw": 0.27457,
+        "total_all_rails_mw": 102.9746,
+        "clock_group_mw": 58.7,
+        "combinational_group_mw": 6.05,
         "sequential_group_mw": 37.0,
-        "macro_group_mw": 1.16,
-        "dynamic_pj_per_cycle_7ns": 671.3,
-        "dynamic_pj_per_guest_op": 388.187,
-        "total_pj_per_guest_op": 389.065,
-        "dynamic_pj_per_uop": 387.065
+        "macro_group_mw": 1.25,
+        "dynamic_pj_per_cycle_7ns": 718.9,
+        "dynamic_pj_per_guest_op": 415.712,
+        "total_pj_per_guest_op": 416.823,
+        "dynamic_pj_per_uop": 414.51,
+        "pre_track_a_61519a83_dynamic_mw": 95.9,
+        "dynamic_delta_vs_61519a83_mw": 6.8,
+        "dynamic_delta_vs_61519a83_pct": 7.09
+      }
+    },
+    "pre_track_a_61519a83_13sram_reference": {
+      "corner": "tt_1p20v_25c",
+      "vcd_period_ns": 7.0,
+      "vcd_freq_mhz": 142.86,
+      "duration_ns": 1396.5,
+      "annotated_pins": 16735,
+      "cold_clk_w_toggles_out_of_399_clk_i": {
+        "p4_pkt": 130,
+        "jvm_hot": 134,
+        "wasm_hot": 140,
+        "python_hot": 164,
+        "native_idle": 182,
+        "x86_avx2_hot": 200
+      },
+      "workloads": {
+        "native_idle": {
+          "guest_ops": null,
+          "emitted_uops": null,
+          "internal_mw": 71.2,
+          "switching_mw": 32.5,
+          "dynamic_mw": 103.7,
+          "leakage_all_rails_mw": 0.21707,
+          "total_all_rails_mw": 103.9171,
+          "clock_group_mw": 59.4,
+          "combinational_group_mw": 3.46,
+          "sequential_group_mw": 39.9,
+          "macro_group_mw": 1.16,
+          "dynamic_pj_per_cycle_7ns": 725.9,
+          "dynamic_pj_per_guest_op": null,
+          "total_pj_per_guest_op": null,
+          "dynamic_pj_per_uop": null
+        },
+        "wasm_hot": {
+          "guest_ops": 494,
+          "emitted_uops": 312,
+          "internal_mw": 66.9,
+          "switching_mw": 30.3,
+          "dynamic_mw": 97.2,
+          "leakage_all_rails_mw": 0.21707,
+          "total_all_rails_mw": 97.4171,
+          "clock_group_mw": 56.0,
+          "combinational_group_mw": 2.77,
+          "sequential_group_mw": 37.6,
+          "macro_group_mw": 1.16,
+          "dynamic_pj_per_cycle_7ns": 680.4,
+          "dynamic_pj_per_guest_op": 274.777,
+          "total_pj_per_guest_op": 275.391,
+          "dynamic_pj_per_uop": 435.063
+        },
+        "x86_avx2_hot": {
+          "guest_ops": 2,
+          "emitted_uops": 2,
+          "internal_mw": 74.3,
+          "switching_mw": 36.4,
+          "dynamic_mw": 110.7,
+          "leakage_all_rails_mw": 0.21707,
+          "total_all_rails_mw": 110.9171,
+          "clock_group_mw": 60.9,
+          "combinational_group_mw": 7.97,
+          "sequential_group_mw": 40.9,
+          "macro_group_mw": 1.17,
+          "dynamic_pj_per_cycle_7ns": 774.9,
+          "dynamic_pj_per_guest_op": 77296.275,
+          "total_pj_per_guest_op": 77447.865,
+          "dynamic_pj_per_uop": 77296.275
+        },
+        "jvm_hot": {
+          "guest_ops": 475,
+          "emitted_uops": 300,
+          "internal_mw": 66.3,
+          "switching_mw": 30.1,
+          "dynamic_mw": 96.4,
+          "leakage_all_rails_mw": 0.21707,
+          "total_all_rails_mw": 96.6171,
+          "clock_group_mw": 55.5,
+          "combinational_group_mw": 2.73,
+          "sequential_group_mw": 37.2,
+          "macro_group_mw": 1.16,
+          "dynamic_pj_per_cycle_7ns": 674.8,
+          "dynamic_pj_per_guest_op": 283.416,
+          "total_pj_per_guest_op": 284.054,
+          "dynamic_pj_per_uop": 448.742
+        },
+        "python_hot": {
+          "guest_ops": 833,
+          "emitted_uops": 520,
+          "internal_mw": 71.3,
+          "switching_mw": 37.2,
+          "dynamic_mw": 108.5,
+          "leakage_all_rails_mw": 0.21707,
+          "total_all_rails_mw": 108.7171,
+          "clock_group_mw": 57.9,
+          "combinational_group_mw": 10.7,
+          "sequential_group_mw": 38.9,
+          "macro_group_mw": 1.16,
+          "dynamic_pj_per_cycle_7ns": 759.5,
+          "dynamic_pj_per_guest_op": 181.897,
+          "total_pj_per_guest_op": 182.261,
+          "dynamic_pj_per_uop": 291.385
+        },
+        "p4_pkt": {
+          "guest_ops": 345,
+          "emitted_uops": 346,
+          "internal_mw": 65.9,
+          "switching_mw": 30.0,
+          "dynamic_mw": 95.9,
+          "leakage_all_rails_mw": 0.21707,
+          "total_all_rails_mw": 96.1171,
+          "clock_group_mw": 55.2,
+          "combinational_group_mw": 2.75,
+          "sequential_group_mw": 37.0,
+          "macro_group_mw": 1.16,
+          "dynamic_pj_per_cycle_7ns": 671.3,
+          "dynamic_pj_per_guest_op": 388.187,
+          "total_pj_per_guest_op": 389.065,
+          "dynamic_pj_per_uop": 387.065
+        }
       }
     }
   },
-  "whole_core_w4_std_prod_resizing_61519a83": {
+  "whole_core_w4_std_prod_resizing_625abf23": {
+    "w4_std_prod_55nm_iso_p0_p1_p2_p3": {
+      "git_sha": "625abf23",
+      "pdk": "ICsprout55 v2 (55nm 9TSVT + ics55_ecos_sram)",
+      "parasitic_disclosure": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
+      "iso_profiles": {
+        "P0": {
+          "profile": "P0",
+          "label": "P0: No-Chimera Native RVA23 Baseline (ENABLE_CHIMERA_VM_FETCH=0, OMNI_EN=0, ENABLE_AUX6_RENAME=0)",
+          "params": [
+            "-GENABLE_CHIMERA_VM_FETCH=0",
+            "-GOMNI_EN=0",
+            "-GENABLE_AUX6_RENAME=0",
+            "-GCHIMERA_NANO_EN=0"
+          ],
+          "synth_wall_s": 1658.11,
+          "zero_dlatch_div_mod": true,
+          "bound_hard_macros": 116,
+          "chimera_hard_macros": 0,
+          "bound_macro_counts": {
+            "ics55_ecos_sram_128x32_m4_ww": 16,
+            "ics55_ecos_sram_128x64_m4_vt2": 64,
+            "ics55_ecos_sram_256x128_m4": 16,
+            "ics55_ecos_sram_256x64_m4_ww": 4,
+            "ics55_ecos_sram_64x128_m4": 16
+          },
+          "bound_sram_bare_mm2": 1.8406,
+          "chimera_sram_bare_mm2": 0.0,
+          "ckgtx2_9tsvt_icg_count": 12,
+          "total_stdcells": 7197168,
+          "total_ffs": 332958,
+          "stdcell_mm2": 16.5726,
+          "stdcell_kge": 11508.74,
+          "total_bound_bare_silicon_mm2": 18.4132,
+          "ltp_max_comb_levels": 489,
+          "leakage_3rail_mw": {
+            "tt": {
+              "vdd_mw": 1.3994,
+              "vnw_mw": 0.0025,
+              "all_rails_mw": 1.4019
+            },
+            "ss": {
+              "vdd_mw": 4.0165,
+              "vnw_mw": 18.2676,
+              "all_rails_mw": 22.2841
+            },
+            "ff": {
+              "vdd_mw": 2.2182,
+              "vnw_mw": 0.0053,
+              "all_rails_mw": 2.2235
+            },
+            "ff_hot": {
+              "vdd_mw": 522.3661,
+              "vnw_mw": 95.8111,
+              "all_rails_mw": 618.1772
+            }
+          },
+          "u_cvm_fe": {
+            "stdcells": 0,
+            "ffs": 0,
+            "icgs": 0,
+            "macros": 0,
+            "macro_area_um2": 0.0,
+            "stdcell_area_um2": 0.0,
+            "stdcell_mm2": 0.0,
+            "stdcell_kge": 0.0
+          },
+          "die_60pct_resized_mm": "6.05 x 6.05",
+          "die_60pct_resized_mm2": 36.6025,
+          "stdcell_util_on_43p56mm2_die_pct": 48.12,
+          "u_cvm_fe_total_bare_pct_of_43p56mm2_die": 0.0
+        },
+        "P1": {
+          "profile": "P1",
+          "label": "P1: Chimera-v2.5 Base Programmable Core (20-Macro Post-R16 A/B, OMNI_EN=0)",
+          "params": [
+            "-GENABLE_CHIMERA_VM_FETCH=1",
+            "-GOMNI_EN=0",
+            "-GENABLE_AUX6_RENAME=1",
+            "-GCHIMERA_NANO_EN=0"
+          ],
+          "synth_wall_s": 1963.7,
+          "zero_dlatch_div_mod": true,
+          "bound_hard_macros": 136,
+          "chimera_hard_macros": 20,
+          "bound_macro_counts": {
+            "ics55_ecos_sram_128x32_m4_ww": 16,
+            "ics55_ecos_sram_128x64_m4_vt2": 64,
+            "ics55_ecos_sram_256x128_m4": 24,
+            "ics55_ecos_sram_256x64_m4_ww": 16,
+            "ics55_ecos_sram_64x128_m4": 16
+          },
+          "bound_sram_bare_mm2": 2.3163,
+          "chimera_sram_bare_mm2": 0.4757,
+          "ckgtx2_9tsvt_icg_count": 14,
+          "total_stdcells": 8262684,
+          "total_ffs": 389539,
+          "stdcell_mm2": 19.0678,
+          "stdcell_kge": 13241.54,
+          "total_bound_bare_silicon_mm2": 21.3841,
+          "ltp_max_comb_levels": 489,
+          "leakage_3rail_mw": {
+            "tt": {
+              "vdd_mw": 1.5672,
+              "vnw_mw": 0.0028,
+              "all_rails_mw": 1.5701
+            },
+            "ss": {
+              "vdd_mw": 4.5216,
+              "vnw_mw": 20.9923,
+              "all_rails_mw": 25.5139
+            },
+            "ff": {
+              "vdd_mw": 2.5002,
+              "vnw_mw": 0.006,
+              "all_rails_mw": 2.5062
+            },
+            "ff_hot": {
+              "vdd_mw": 588.3638,
+              "vnw_mw": 110.0297,
+              "all_rails_mw": 698.3935
+            }
+          },
+          "u_cvm_fe": {
+            "stdcells": 573506,
+            "ffs": 45869,
+            "icgs": 2,
+            "macros": 20,
+            "macro_area_um2": 475713.94,
+            "stdcell_area_um2": 1425810.25,
+            "stdcell_mm2": 1.4258,
+            "stdcell_kge": 990.15
+          },
+          "die_60pct_resized_mm": "6.45 x 6.45",
+          "die_60pct_resized_mm2": 41.6025,
+          "stdcell_util_on_43p56mm2_die_pct": 56.49,
+          "u_cvm_fe_total_bare_pct_of_43p56mm2_die": 4.365
+        },
+        "P2": {
+          "profile": "P2",
+          "label": "P2: Chimera-Nano Embedded Core (CHIMERA_NANO_EN=1, COLD_SHADOW_BANK_EN=0)",
+          "params": [
+            "-GENABLE_CHIMERA_VM_FETCH=1",
+            "-GOMNI_EN=1",
+            "-GENABLE_AUX6_RENAME=1",
+            "-GCHIMERA_NANO_EN=1"
+          ],
+          "synth_wall_s": 1964.95,
+          "zero_dlatch_div_mod": true,
+          "bound_hard_macros": 117,
+          "chimera_hard_macros": 1,
+          "bound_macro_counts": {
+            "ics55_ecos_sram_128x32_m4_ww": 16,
+            "ics55_ecos_sram_128x64_m4_vt2": 64,
+            "ics55_ecos_sram_256x128_m4": 16,
+            "ics55_ecos_sram_256x64_m4_ww": 5,
+            "ics55_ecos_sram_64x128_m4": 16
+          },
+          "bound_sram_bare_mm2": 1.8581,
+          "chimera_sram_bare_mm2": 0.0175,
+          "ckgtx2_9tsvt_icg_count": 14,
+          "total_stdcells": 7944791,
+          "total_ffs": 361531,
+          "stdcell_mm2": 18.2768,
+          "stdcell_kge": 12692.26,
+          "total_bound_bare_silicon_mm2": 20.1349,
+          "ltp_max_comb_levels": 489,
+          "leakage_3rail_mw": {
+            "tt": {
+              "vdd_mw": 1.4901,
+              "vnw_mw": 0.0027,
+              "all_rails_mw": 1.4928
+            },
+            "ss": {
+              "vdd_mw": 4.2691,
+              "vnw_mw": 20.1575,
+              "all_rails_mw": 24.4265
+            },
+            "ff": {
+              "vdd_mw": 2.3772,
+              "vnw_mw": 0.0057,
+              "all_rails_mw": 2.3829
+            },
+            "ff_hot": {
+              "vdd_mw": 560.5018,
+              "vnw_mw": 105.7496,
+              "all_rails_mw": 666.2514
+            }
+          },
+          "u_cvm_fe": {
+            "stdcells": 256934,
+            "ffs": 17973,
+            "icgs": 2,
+            "macros": 1,
+            "macro_area_um2": 17492.01,
+            "stdcell_area_um2": 641205.72,
+            "stdcell_mm2": 0.6412,
+            "stdcell_kge": 445.28
+          },
+          "die_60pct_resized_mm": "6.30 x 6.30",
+          "die_60pct_resized_mm2": 39.69,
+          "stdcell_util_on_43p56mm2_die_pct": 53.1,
+          "u_cvm_fe_total_bare_pct_of_43p56mm2_die": 1.512
+        },
+        "P3": {
+          "profile": "P3",
+          "label": "P3: Chimera-Omni Full Production Core (20-Macro Post-R16 A/B, OMNI_EN=1, 136 Hard Macros)",
+          "params": [
+            "-GENABLE_CHIMERA_VM_FETCH=1",
+            "-GOMNI_EN=1",
+            "-GENABLE_AUX6_RENAME=1",
+            "-GCHIMERA_NANO_EN=0"
+          ],
+          "synth_wall_s": 1926.67,
+          "zero_dlatch_div_mod": true,
+          "bound_hard_macros": 136,
+          "chimera_hard_macros": 20,
+          "bound_macro_counts": {
+            "ics55_ecos_sram_128x32_m4_ww": 16,
+            "ics55_ecos_sram_128x64_m4_vt2": 64,
+            "ics55_ecos_sram_256x128_m4": 24,
+            "ics55_ecos_sram_256x64_m4_ww": 16,
+            "ics55_ecos_sram_64x128_m4": 16
+          },
+          "bound_sram_bare_mm2": 2.3163,
+          "chimera_sram_bare_mm2": 0.4757,
+          "ckgtx2_9tsvt_icg_count": 14,
+          "total_stdcells": 8266275,
+          "total_ffs": 389750,
+          "stdcell_mm2": 19.0761,
+          "stdcell_kge": 13247.28,
+          "total_bound_bare_silicon_mm2": 21.3924,
+          "ltp_max_comb_levels": 489,
+          "leakage_3rail_mw": {
+            "tt": {
+              "vdd_mw": 1.5676,
+              "vnw_mw": 0.0028,
+              "all_rails_mw": 1.5705
+            },
+            "ss": {
+              "vdd_mw": 4.5226,
+              "vnw_mw": 21.0014,
+              "all_rails_mw": 25.524
+            },
+            "ff": {
+              "vdd_mw": 2.5009,
+              "vnw_mw": 0.006,
+              "all_rails_mw": 2.5069
+            },
+            "ff_hot": {
+              "vdd_mw": 588.5243,
+              "vnw_mw": 110.0775,
+              "all_rails_mw": 698.6018
+            }
+          },
+          "u_cvm_fe": {
+            "stdcells": 577097,
+            "ffs": 46080,
+            "icgs": 2,
+            "macros": 20,
+            "macro_area_um2": 475713.94,
+            "stdcell_area_um2": 1434079.81,
+            "stdcell_mm2": 1.4341,
+            "stdcell_kge": 995.89
+          },
+          "die_60pct_resized_mm": "6.45 x 6.45",
+          "die_60pct_resized_mm2": 41.6025,
+          "stdcell_util_on_43p56mm2_die_pct": 56.52,
+          "u_cvm_fe_total_bare_pct_of_43p56mm2_die": 4.384
+        }
+      },
+      "deltas_vs_p0_no_chimera": {
+        "P1": {
+          "bound_hard_macros_delta": 20,
+          "stdcells_delta": 1065516,
+          "stdcells_pct": 14.8,
+          "ffs_delta": 56581,
+          "ffs_pct": 16.99,
+          "stdcell_mm2_delta": 2.4952,
+          "stdcell_kge_delta": 1732.8,
+          "stdcell_area_pct": 15.06,
+          "total_bound_bare_silicon_mm2_delta": 2.9709,
+          "total_bound_bare_silicon_pct": 16.13,
+          "die_60pct_mm2_delta": 5.0,
+          "die_60pct_mm2_pct": 13.66,
+          "tt_leak_3rail_mw_delta": 0.1682,
+          "tt_leak_3rail_pct": 12.0,
+          "ss_leak_3rail_mw_delta": 3.2298,
+          "ss_leak_3rail_pct": 14.49,
+          "ltp_levels_delta": 0
+        },
+        "P2": {
+          "bound_hard_macros_delta": 1,
+          "stdcells_delta": 747623,
+          "stdcells_pct": 10.39,
+          "ffs_delta": 28573,
+          "ffs_pct": 8.58,
+          "stdcell_mm2_delta": 1.7042,
+          "stdcell_kge_delta": 1183.52,
+          "stdcell_area_pct": 10.28,
+          "total_bound_bare_silicon_mm2_delta": 1.7217,
+          "total_bound_bare_silicon_pct": 9.35,
+          "die_60pct_mm2_delta": 3.0875,
+          "die_60pct_mm2_pct": 8.44,
+          "tt_leak_3rail_mw_delta": 0.0909,
+          "tt_leak_3rail_pct": 6.48,
+          "ss_leak_3rail_mw_delta": 2.1424,
+          "ss_leak_3rail_pct": 9.61,
+          "ltp_levels_delta": 0
+        },
+        "P3": {
+          "bound_hard_macros_delta": 20,
+          "stdcells_delta": 1069107,
+          "stdcells_pct": 14.85,
+          "ffs_delta": 56792,
+          "ffs_pct": 17.06,
+          "stdcell_mm2_delta": 2.5035,
+          "stdcell_kge_delta": 1738.54,
+          "stdcell_area_pct": 15.11,
+          "total_bound_bare_silicon_mm2_delta": 2.9792,
+          "total_bound_bare_silicon_pct": 16.18,
+          "die_60pct_mm2_delta": 5.0,
+          "die_60pct_mm2_pct": 13.66,
+          "tt_leak_3rail_mw_delta": 0.1686,
+          "tt_leak_3rail_pct": 12.03,
+          "ss_leak_3rail_mw_delta": 3.2399,
+          "ss_leak_3rail_pct": 14.54,
+          "ltp_levels_delta": 0
+        }
+      },
+      "before_w24_0aa384cc": {
+        "bound_hard_macros": 116,
+        "bound_sram_bare_mm2": 1.8406,
+        "total_stdcells": 8570369,
+        "total_ffs": 533030,
+        "stdcell_mm2": 20.2114,
+        "stdcell_kge": 14035.68,
+        "u_cvm_fe": {
+          "stdcells": 1184355,
+          "ffs": 197603,
+          "macros": 0,
+          "stdcell_mm2": 3.2716,
+          "stdcell_kge": 2271.97
+        },
+        "die_60pct_mm": "6.60 x 6.60",
+        "die_60pct_mm2": 43.56
+      },
+      "p3_deltas_vs_w24_0aa384cc": {
+        "bound_hard_macros_delta": 20,
+        "total_stdcells_delta": -304094,
+        "total_stdcells_pct": -3.55,
+        "total_ffs_delta": -143280,
+        "total_ffs_pct": -26.88,
+        "stdcell_mm2_delta": -1.1353,
+        "stdcell_kge_delta": -788.4,
+        "stdcell_area_pct": -5.62,
+        "die_60pct_mm2_delta": -1.9575,
+        "die_60pct_mm2_pct": -4.49
+      }
+    },
+    "marginal_omni_primitives_cost_p3_vs_p1": {
+      "bound_hard_macros_delta": 0,
+      "stdcells_delta": 3591,
+      "stdcells_pct_of_p1": 0.0435,
+      "ffs_delta": 211,
+      "stdcell_kge_delta": 5.74,
+      "stdcell_mm2_delta": 0.0083,
+      "tt_leakage_3rail_mw_delta": 0.0004,
+      "ss_leakage_3rail_mw_delta": 0.0101,
+      "ltp_levels_delta": 0
+    },
+    "w4_std_prod_55nm_timing_and_power_deltas": {
+      "methodology_disclosure": "Whole-core ~8.27M-stdcell hierarchical PnR/CTS is outside W25 scope; raw pre-CTS OpenSTA on unbuffered Yosys netlists is dominated by unbuffered X0P5 high-fanout nets (>300k FF loads before repair_design). Whole-core critical-path invariance is verified via exact Yosys ltp longest combinational depth (489 levels across P0/P1/P2/P3, delta = 0), paired with post-route 0-DRC .spef.gz Fmax & read_vcd dynamic power on all Chimera blocks (estimated_lef_rc) and exact cell-by-cell 3-rail whole-core leakage.",
+      "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP; NOT calibrated foundry signoff RCX)",
+      "profiles": {
+        "P0": {
+          "ltp_max_comb_levels": 489,
+          "ltp_levels_delta_vs_p0": 0,
+          "tt_leakage_3rail_mw": 1.4019,
+          "tt_leakage_delta_vs_p0_mw": 0.0,
+          "ss_leakage_3rail_mw": 22.2841,
+          "ss_leakage_delta_vs_p0_mw": 0.0,
+          "chimera_routed_macro_fmax_mhz": null,
+          "chimera_native_idle_dynamic_delta_mw": 0.0,
+          "chimera_active_guest_mean_dynamic_142p86mhz_mw": 0.0,
+          "native_mode_total_power_delta_vs_p0_tt_mw": 0.0
+        },
+        "P1": {
+          "ltp_max_comb_levels": 489,
+          "ltp_levels_delta_vs_p0": 0,
+          "tt_leakage_3rail_mw": 1.5701,
+          "tt_leakage_delta_vs_p0_mw": 0.1682,
+          "ss_leakage_3rail_mw": 25.5139,
+          "ss_leakage_delta_vs_p0_mw": 3.2298,
+          "chimera_routed_macro_fmax_mhz": {
+            "u_cvm_fe_20sram_tt_all_io": 93.72,
+            "u_cvm_fe_20sram_tt_reg2reg": 115.13,
+            "u_cvm_fe_20sram_ss_all_io": 60.44,
+            "u_cvm_fe_20sram_ss_reg2reg": 61.0,
+            "vm_fetch_tt_reg2reg": 345.3,
+            "vm_fetch_ss_reg2reg": 180.8,
+            "aux6_rename_tt_reg2reg": 280.43,
+            "aux6_rename_ss_reg2reg": 147.97
+          },
+          "chimera_native_idle_dynamic_delta_mw": 2.893,
+          "chimera_active_guest_mean_dynamic_142p86mhz_mw": 107.22,
+          "native_mode_total_power_delta_vs_p0_tt_mw": 3.0612
+        },
+        "P2": {
+          "ltp_max_comb_levels": 489,
+          "ltp_levels_delta_vs_p0": 0,
+          "tt_leakage_3rail_mw": 1.4928,
+          "tt_leakage_delta_vs_p0_mw": 0.0909,
+          "ss_leakage_3rail_mw": 24.4265,
+          "ss_leakage_delta_vs_p0_mw": 2.1424,
+          "chimera_routed_macro_fmax_mhz": {
+            "tt_all_io": 102.21,
+            "tt_reg2reg": 138.72,
+            "ss_all_io": 71.71,
+            "ss_reg2reg": 71.89
+          }
+        },
+        "P3": {
+          "ltp_max_comb_levels": 489,
+          "ltp_levels_delta_vs_p0": 0,
+          "tt_leakage_3rail_mw": 1.5705,
+          "tt_leakage_delta_vs_p0_mw": 0.1686,
+          "ss_leakage_3rail_mw": 25.524,
+          "ss_leakage_delta_vs_p0_mw": 3.2399,
+          "chimera_routed_macro_fmax_mhz": {
+            "u_cvm_fe_20sram_tt_all_io": 93.72,
+            "u_cvm_fe_20sram_tt_reg2reg": 115.13,
+            "u_cvm_fe_20sram_ss_all_io": 60.44,
+            "u_cvm_fe_20sram_ss_reg2reg": 61.0,
+            "vm_fetch_tt_reg2reg": 345.3,
+            "vm_fetch_ss_reg2reg": 180.8,
+            "aux6_rename_tt_reg2reg": 280.43,
+            "aux6_rename_ss_reg2reg": 147.97
+          },
+          "chimera_native_idle_dynamic_delta_mw": 2.893,
+          "chimera_active_guest_mean_dynamic_142p86mhz_mw": 107.22,
+          "native_mode_total_power_delta_vs_p0_tt_mw": 3.0616
+        }
+      }
+    },
     "w4_std_prod_aws_f2_vu47p": {
       "vu47p_budget": {
         "device": "XCVU47P (AWS EC2 F2 UltraScale+ xcup)",
@@ -676,114 +1406,51 @@
         "core_plus_cl_shell_lut6": 1693557,
         "core_plus_cl_shell_lut_pct_vu47p": 129.91
       },
-      "after_git_sha": "61519a83",
+      "after_git_sha": "625abf23",
       "after_w25_omni": {
-        "lut6_total": 1718694,
-        "lut_logic": 1708686,
-        "lutram_luts": 10008,
+        "lut6_total": 1727522,
+        "lut_logic": 1723442,
+        "lutram_luts": 4080,
         "srl_luts": 0,
-        "ff": 333664,
+        "ff": 337418,
         "latch": 0,
-        "carry8": 36151,
+        "carry8": 36272,
         "dsp48e2": 39,
-        "ramb36e2": 874,
-        "ramb18e2": 1282,
-        "bram36_equiv": 1515,
+        "ramb36e2": 919,
+        "ramb18e2": 1291,
+        "bram36_equiv": 1565,
         "uram288": 0,
         "u_cvm_fe_cumulative": {
-          "lut6_total": 62188,
-          "lut_logic": 52180,
-          "lutram_luts": 10008,
+          "lut6_total": 67767,
+          "lut_logic": 63687,
+          "lutram_luts": 4080,
           "srl_luts": 0,
-          "ff": 11904,
+          "ff": 15207,
           "latch": 0,
-          "carry8": 2130,
+          "carry8": 2192,
           "dsp48e2": 0,
-          "ramb36e2": 73,
-          "ramb18e2": 36,
-          "bram36_equiv": 91,
+          "ramb36e2": 118,
+          "ramb18e2": 45,
+          "bram36_equiv": 141,
           "uram288": 0
         },
-        "synth_time_s": 1027.81,
-        "core_lut_pct_vu47p": 131.83,
-        "core_plus_cl_shell_lut6": 1723467,
-        "core_plus_cl_shell_lut_pct_vu47p": 132.2,
-        "core_ff_pct_vu47p": 12.8,
-        "core_bram36_pct_vu47p": 75.15,
+        "synth_time_s": 1065.43,
+        "core_lut_pct_vu47p": 132.51,
+        "core_plus_cl_shell_lut6": 1732295,
+        "core_plus_cl_shell_lut_pct_vu47p": 132.88,
+        "core_ff_pct_vu47p": 12.94,
+        "core_bram36_pct_vu47p": 77.63,
         "core_uram288_pct_vu47p": 0.0
       },
       "deltas": {
-        "lut6_delta": 29910,
-        "lut6_pct_delta": 1.77,
-        "vu47p_lut_util_pct_points_delta": 2.29,
-        "lutram_luts_delta": -14144,
-        "ff_delta": 3109,
-        "ff_pct_delta": 0.94,
-        "bram36_equiv_delta": 47,
+        "lut6_delta": 38738,
+        "lut6_pct_delta": 2.29,
+        "vu47p_lut_util_pct_points_delta": 2.97,
+        "lutram_luts_delta": -20072,
+        "ff_delta": 6863,
+        "ff_pct_delta": 2.08,
+        "bram36_equiv_delta": 97,
         "uram288_delta": 0
-      }
-    },
-    "w4_std_prod_55nm_icsprout55": {
-      "synth_wall_s": 1867.65,
-      "zero_dlatch_div_mod": true,
-      "ckgtx2_9tsvt_icg_count": 1,
-      "before_w24_0aa384cc": {
-        "bound_hard_macros": 116,
-        "bound_sram_bare_mm2": 1.8406,
-        "total_stdcells": 8570369,
-        "total_ffs": 533030,
-        "stdcell_mm2": 20.2114,
-        "stdcell_kge": 14035.68,
-        "u_cvm_fe": {
-          "stdcells": 1184355,
-          "ffs": 197603,
-          "macros": 0,
-          "stdcell_mm2": 3.2716,
-          "stdcell_kge": 2271.97
-        },
-        "die_60pct_mm": "6.60 x 6.60",
-        "die_60pct_mm2": 43.56
-      },
-      "after_git_sha": "61519a83",
-      "after_w25_omni": {
-        "bound_hard_macros": 129,
-        "bound_macro_counts": {
-          "ics55_ecos_sram_64x128_m4": 16,
-          "ics55_ecos_sram_256x128_m4": 24,
-          "ics55_ecos_sram_256x64_m4_ww": 9,
-          "ics55_ecos_sram_128x64_m4_vt2": 64,
-          "ics55_ecos_sram_128x32_m4_ww": 16
-        },
-        "bound_sram_bare_mm2": 2.1939,
-        "total_stdcells": 8139863,
-        "total_ffs": 385986,
-        "stdcell_mm2": 18.8111,
-        "stdcell_kge": 13063.24,
-        "u_cvm_fe": {
-          "stdcells": 474973,
-          "ffs": 42770,
-          "macros": 13,
-          "macro_area_um2": 353269.85,
-          "stdcell_area_um2": 1202576.4,
-          "stdcell_mm2": 1.2026,
-          "stdcell_kge": 835.12
-        },
-        "die_60pct_resized_mm": "6.40 x 6.40",
-        "die_60pct_resized_mm2": 40.96,
-        "stdcell_util_on_43p56mm2_die_pct": 55.44,
-        "u_cvm_fe_total_bare_pct_of_43p56mm2_die": 3.572
-      },
-      "deltas": {
-        "bound_hard_macros_delta": 13,
-        "total_stdcells_delta": -430506,
-        "total_stdcells_pct": -5.02,
-        "total_ffs_delta": -147044,
-        "total_ffs_pct": -27.59,
-        "stdcell_mm2_delta": -1.4003,
-        "stdcell_kge_delta": -972.44,
-        "stdcell_area_pct": -6.93,
-        "die_60pct_mm2_delta": -2.6,
-        "die_60pct_mm2_pct": -5.97
       }
     }
   },

@@ -21,9 +21,9 @@ read_verilog /work/mosaic_chimera_v25_fe_synth.v
 link_design mosaic_chimera_v25_fe
 read_sdc /work/mosaic_chimera_v25_fe.sdc
 
-set_dont_use {BENC* G* SDFF* SEDFF* LAT* GLAT* TBUF* CMPR42* BHD* DFFN* DFFK* DFFX* EDFF* CKGT*}
+set_dont_use {BENC* G* SDFF* SEDFF* LAT* GLAT* TBUF* CMPR42* BHD* DFFN* DFFK* DFFX* EDFF* CKGT* XNOR4* XOR4*}
 
-initialize_floorplan -die_area {0 0 2440.00 1980.00} -core_area {20.00 21.60 2420.00 1958.40} -site SC9T_site
+initialize_floorplan -die_area {0 0 3000.00 2250.00} -core_area {20.00 21.60 2980.00 2228.40} -site SC9T_site
 
 make_tracks MET1 -x_offset 0.1 -x_pitch 0.2 -y_offset 0.1 -y_pitch 0.2
 make_tracks MET2 -x_offset 0.1 -x_pitch 0.2 -y_offset 0.1 -y_pitch 0.2
@@ -64,19 +64,26 @@ proc place_sram_by_norm {norm_name x_um y_um orient} {
   }
   error "Macro instance not found in OpenDB: $norm_name"
 }
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_0} 40.000 93.600 R0
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_1} 40.000 160.200 MX
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_2} 40.000 1758.600 R0
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_3} 40.000 1825.200 MX
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_4} 1832.000 93.600 R0
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_5} 1832.000 160.200 MX
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_6} 1832.000 1758.600 R0
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_7} 1832.000 1825.200 MX
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_0} 760.000 93.600 R0
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_1} 760.000 160.200 MX
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_2} 1380.000 160.200 MX
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_3} 1060.000 1758.600 R0
-place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_4} 1060.000 1825.200 MX
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_0} 40.000 111.600 R0
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_1} 40.000 178.200 MX
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_2} 40.000 2010.600 R0
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_3} 40.000 2077.200 MX
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_4} 2392.000 111.600 R0
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_5} 2392.000 178.200 MX
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_6} 2392.000 2010.600 R0
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x128_m4_7} 2392.000 2077.200 MX
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_0} 830.000 111.600 R0
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_1} 830.000 178.200 MX
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_10} 1350.000 111.600 R0
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_11} 1350.000 178.200 MX
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_2} 1870.000 111.600 R0
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_3} 1870.000 178.200 MX
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_4} 830.000 2010.600 R0
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_5} 830.000 2077.200 MX
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_6} 1350.000 2010.600 R0
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_7} 1350.000 2077.200 MX
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_8} 1870.000 2010.600 R0
+place_sram_by_norm {u_ics55_sram_ics55_ecos_sram_256x64_m4_ww_9} 1870.000 2077.200 MX
 cut_rows -halo_width_x 4.0 -halo_width_y 5.4
 tapcell -distance 25 -tapcell_master TAPX1_9TSVT -halo_width_x 4.0 -halo_width_y 5.4
 
@@ -105,7 +112,7 @@ puts "=== STAGE: IO_PINS ==="
 place_pins -hor_layers {MET3 MET5} -ver_layers {MET2 MET4}
 
 puts "=== STAGE: PLACEMENT ==="
-global_placement -density 0.38 -routability_driven -timing_driven -pad_left 2 -pad_right 2
+global_placement -density 0.33 -routability_driven -timing_driven -pad_left 2 -pad_right 2
 catch {repair_tie_fanout -separation 10 TIELOX1_9TSVT/Y}
 catch {repair_tie_fanout -separation 10 TIEHIX1_9TSVT/Y}
 estimate_parasitics -placement
@@ -189,7 +196,7 @@ foreach inst [$block getInsts] {
   set hvt_master [$db findMaster $hvt_name]
   if {$hvt_master eq "NULL"} { continue }
   regsub -all {\\} [$inst getName] "" clean_iname
-  if {[info exists _mvt_min($clean_iname)] && $_mvt_min($clean_iname) >= 8.200 && $_mvt_min($clean_iname) < 1e8} {
+  if {[info exists _mvt_min($clean_iname)] && $_mvt_min($clean_iname) >= 10.600 && $_mvt_min($clean_iname) < 1e8} {
     $inst swapMaster $hvt_master
     incr hvt_swapped
   }
@@ -207,7 +214,7 @@ puts $fp $rpt_area
 set ninst_active [llength [$block getInsts]]
 set nff [llength [all_registers]]
 set nnets [llength [$block getNets]]
-puts $fp [format "Die: %.2f x %.2f um (%.4f mm^2)  ActiveInstances: %d  FFs: %d  Nets: %d" 2440.0 1980.0 [expr {2440.0*1980.0/1e6}] $ninst_active $nff $nnets]
+puts $fp [format "Die: %.2f x %.2f um (%.4f mm^2)  ActiveInstances: %d  FFs: %d  Nets: %d" 3000.0 2250.0 [expr {3000.0*2250.0/1e6}] $ninst_active $nff $nnets]
 close $fp
 
 filler_placement {FILL32_9TSVT FILL16_9TSVT FILL8_9TSVT FILL4_9TSVT FILL2_9TSVT FILL1_9TSVT}
@@ -253,4 +260,4 @@ write_verilog /tmp/out/mosaic_chimera_v25_fe_post_route.v
 
 estimate_parasitics -global_routing -spef_file /tmp/out/mosaic_chimera_v25_fe.spef
 set ninst [llength [$block getInsts]]
-puts [format "ICS55_SUMMARY design=mosaic_chimera_v25_fe|ninst=%d|nff=%d|nnets=%d|die_um2=%.1f" $ninst $nff $nnets [expr {2440.0*1980.0}]]
+puts [format "ICS55_SUMMARY design=mosaic_chimera_v25_fe|ninst=%d|nff=%d|nnets=%d|die_um2=%.1f" $ninst $nff $nnets [expr {3000.0*2250.0}]]

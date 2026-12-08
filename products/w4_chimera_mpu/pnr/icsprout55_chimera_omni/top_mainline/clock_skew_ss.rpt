@@ -2,20 +2,20 @@ Clock core_clk
 rise -> rise
     min     max
    0.00    0.00 source latency
-   2.24         network latency _407549_/CK
-           2.59 network latency _429106_/CK
+   1.82         network latency i_base_fe.i_emit.g_hard_emit_sram.g_hard_emit_bank[1].u_emit_sram_ics55.g_emit_lane[1].u_emit_tpl_sram/CLK
+           2.17 network latency _434514_/CK
 ---------------
-   2.24    2.59 latency
-           0.35 skew
+   1.82    2.17 latency
+           0.36 skew
 
 fall -> fall
     min     max
    0.00    0.00 source latency
-   2.21         network latency _407549_/CK
-           2.53 network latency _429106_/CK
+   1.79         network latency i_base_fe.i_emit.g_hard_emit_sram.g_hard_emit_bank[1].u_emit_sram_ics55.g_emit_lane[1].u_emit_tpl_sram/CLK
+           2.14 network latency _434514_/CK
 ---------------
-   2.21    2.53 latency
-           0.32 skew
+   1.79    2.14 latency
+           0.35 skew
 
 
 
