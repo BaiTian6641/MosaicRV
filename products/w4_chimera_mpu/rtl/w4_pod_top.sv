@@ -19,6 +19,19 @@
 `ifndef W4_POD_TOP_SV_
 `define W4_POD_TOP_SV_
 
+`ifdef VERILATOR
+`verilator_config
+lint_off -rule PINMISSING -file "*" -match "*c0_local_*_cnt_o*"
+lint_off -rule PINMISSING -file "*" -match "*c1_donor_*_cnt_o*"
+lint_off -rule PINMISSING -file "*" -match "*l0_bank*_hits_o*"
+lint_off -rule PINMISSING -file "*" -match "*mode_transition_cyc_o*"
+lint_off -rule PINMISSING -file "*" -match "*last_transition_cyc_o*"
+lint_off -rule UNDRIVEN -file "*/rtl/core/mosaic_core.sv" -match "*vec_*_busy*"
+lint_off -rule UNUSEDSIGNAL -file "*/rtl/core/mosaic_core.sv" -match "*vec_*"
+lint_off -rule SYNCASYNCNET -file "*/rtl/core/mosaic_cfi_unit.sv" -match "*rst_n*"
+`verilog
+`endif
+
 `default_nettype none
 
 /* verilator lint_off UNUSEDPARAM */
@@ -31,24 +44,42 @@
 `include "mosaic_uop_pkg.sv"
 
 module w4_pod_top #(
-    parameter logic [63:0] CORE0_RESET_PC       = mosaic_cfg_pkg::MOSAIC_RESET_VECTOR,
-    parameter logic [63:0] CORE1_RESET_PC       = mosaic_cfg_pkg::MOSAIC_RESET_VECTOR,
-    parameter int unsigned RST_SYNC_STAGES      = 2,
-    parameter bit          SPLIT_W2_PACE_EN     = 1'b1,
-    parameter int unsigned DCLS_TIME_SKEW       = 2,
+    parameter logic [63:0] CORE0_RESET_PC          = mosaic_cfg_pkg::MOSAIC_RESET_VECTOR,
+    parameter logic [63:0] CORE1_RESET_PC          = mosaic_cfg_pkg::MOSAIC_RESET_VECTOR,
+    parameter int unsigned BASE_WIDTH              = 2,
+    parameter bit          TRUE_DONOR_POD_EN       = 1'b1,
+    parameter int unsigned RST_SYNC_STAGES         = 2,
+    parameter bit          SPLIT_W2_PACE_EN        = 1'b0,
+    parameter int unsigned POD_L0_BANK_LINES       = (BASE_WIDTH >= 4) ? 128 : 64,
+    parameter int unsigned COH_DIR_LINES           = 64,
+    parameter int unsigned DCLS_TIME_SKEW          = 2,
+    parameter logic [31:0] PRODUCT_ID              = (BASE_WIDTH == 4) ? 32'h5738_5044 : 32'h5734_5044,
     // Canonical W4_STD_PROD SKU parameters forwarded to both mosaic_core slices
-    parameter bit          VEC_ENABLE           = 1'b1,
-    parameter int unsigned BR_CKPTS             = 8,
-    parameter bit          VEC_COMPACT_PIPE128  = 1'b1,
-    parameter bit          GENERATE_UNCONV      = 1'b0,
-    parameter bit          PMM_PMLEN16_EN       = 1'b0,
-    parameter bit          ENABLE_PG16K         = 1'b1,
-    parameter int unsigned CORE_FE_LBUF_LINES   = 4,
-    parameter int unsigned CORE_LB_DEPTH        = 16,
-    parameter int unsigned CORE_BPU_UPD_N       = 16,
-    parameter int unsigned CORE_FE_PF_N         = 16,
-    parameter bit          L1_REG_DOUT_EN       = 1'b0,
-    parameter bit          ICG_EN               = 1'b1,
+    parameter bit          VEC_ENABLE              = 1'b1,
+    parameter int unsigned BR_CKPTS                = 8,
+    parameter bit          VEC_COMPACT_PIPE128     = 1'b1,
+    parameter bit          GENERATE_UNCONV         = 1'b0,
+    parameter bit          PMM_PMLEN16_EN          = 1'b0,
+    parameter bit          ENABLE_PG16K            = 1'b1,
+    parameter int unsigned CORE_FE_LBUF_LINES      = 4,
+    parameter int unsigned CORE_LB_DEPTH           = 16,
+    parameter int unsigned CORE_BPU_UPD_N          = 16,
+    parameter int unsigned CORE_FE_PF_N            = 16,
+    parameter bit          L1_REG_DOUT_EN          = 1'b0,
+    parameter bit          ICG_EN                  = 1'b1,
+    // Wave 25 full-stack & lean F2 parameter synchronization
+    parameter bit          ENABLE_LLB              = GENERATE_UNCONV,
+    parameter bit          ENABLE_W22_CSRS         = 1'b1,
+    parameter bit          ENABLE_AUX6_RENAME      = 1'b1,
+    parameter bit          ENABLE_CHIMERA_VM_FETCH = 1'b0,
+    parameter bit          SYNC_PRED_SRAM          = 1'b1,
+    parameter bit          ENABLE_CORE_TILE_L0     = GENERATE_UNCONV,
+    parameter bit          USE_ICS55_HARD_SRAM     = 1'b0,
+    parameter bit          OMNI_EN                 = ENABLE_CHIMERA_VM_FETCH,
+    parameter bit          COLD_SHADOW_BANK_EN     = OMNI_EN,
+    parameter bit          CHIMERA_NANO_EN         = 1'b0,
+    parameter int unsigned CORE_TLB_SETS           = 16,
+    parameter int unsigned CORE_TLB_WAYS           = 4,
     // Derived geometry widths
     localparam int unsigned XLEN                = mosaic_cfg_pkg::MOSAIC_XLEN,
     localparam int unsigned FETCH_N             = mosaic_cfg_pkg::MOSAIC_FETCH_OUTSTANDING,
@@ -75,6 +106,8 @@ module w4_pod_top #(
     input  logic                          peer_l1_snoop_en_i    = 1'b1,
     input  logic                          split_w2_pace_en_i    = SPLIT_W2_PACE_EN,
     input  logic [1:0]                    split_w2_pace_mode_i  = 2'd0,
+    input  logic                          fused_donor_exec_en_i = 1'b1,
+    input  logic                          pod_l0_en_i           = 1'b1,
 
     // ------------------------------------- Tri-Mode Pod & DCLS Requests
     input  logic                          fuse_req_i,
@@ -266,12 +299,23 @@ module w4_pod_top #(
     output logic [63:0]                   c1_coh_wr_addr_o,
     output logic [3:0]                    c1_coh_wr_bytes_o,
     output logic                          c1_coh_wr_all_o,
-    output logic                          c1_coh_snoop_busy_o
+    output logic                          c1_coh_snoop_busy_o,
+
+    // ------------------------------- Wave 25 True Dual-Backend Pod PMU Exports
+    output logic [31:0]                   c0_local_issue_cnt_o,
+    output logic [31:0]                   c0_local_exec_cnt_o,
+    output logic [31:0]                   c0_local_wb_cnt_o,
+    output logic [31:0]                   c1_donor_issue_cnt_o,
+    output logic [31:0]                   c1_donor_exec_cnt_o,
+    output logic [31:0]                   c1_donor_wb_cnt_o,
+    output logic [31:0]                   l0_bank0_hits_o,
+    output logic [31:0]                   l0_bank1_hits_o,
+    output logic [31:0]                   mode_transition_cyc_o,
+    output logic [31:0]                   last_transition_cyc_o
 );
 
-  // Canonical W4 Pod Product ID: ASCII "W4PD" (`0x5734_5044`)
-  localparam logic [31:0] W4_POD_PRODUCT_ID = 32'h5734_5044;
-  assign product_id_o = W4_POD_PRODUCT_ID;
+  // Canonical Pod Product ID: ASCII "W4PD" (`0x5734_5044`) or "W8PD" (`0x5738_5044`)
+  assign product_id_o = PRODUCT_ID;
 
   // ------------------------------------------------ Reset Synchronizer (2-FF)
   // Asynchronous assert on rst_ni == 0, synchronous deassert after RST_SYNC_STAGES
@@ -334,27 +378,42 @@ module w4_pod_top #(
 
   /* verilator lint_off PINCONNECTEMPTY */
   mosaic_fused_dualcore #(
-      .CORE0_RESET_PC       (CORE0_RESET_PC),
-      .CORE1_RESET_PC       (CORE1_RESET_PC),
-      .BASE_WIDTH           (2),
-      .ENABLE_TRIMODE_DCLS  (1'b1),
-      .TRUE_POD_EN          (1'b1),
-      .SPLIT_W2_PACE_EN     (SPLIT_W2_PACE_EN),
-      .L0_XOR_BANK_HASH     (1'b1),
-      .L0_SYNC_TAG_RD       (1'b1),
-      .DCLS_TIME_SKEW       (DCLS_TIME_SKEW),
-      .VEC_ENABLE           (VEC_ENABLE),
-      .BR_CKPTS             (BR_CKPTS),
-      .VEC_COMPACT_PIPE128  (VEC_COMPACT_PIPE128),
-      .GENERATE_UNCONV      (GENERATE_UNCONV),
-      .PMM_PMLEN16_EN       (PMM_PMLEN16_EN),
-      .ENABLE_PG16K         (ENABLE_PG16K),
-      .CORE_FE_LBUF_LINES   (CORE_FE_LBUF_LINES),
-      .CORE_LB_DEPTH        (CORE_LB_DEPTH),
-      .CORE_BPU_UPD_N       (CORE_BPU_UPD_N),
-      .CORE_FE_PF_N         (CORE_FE_PF_N),
-      .L1_REG_DOUT_EN       (L1_REG_DOUT_EN),
-      .ICG_EN               (ICG_EN)
+      .CORE0_RESET_PC          (CORE0_RESET_PC),
+      .CORE1_RESET_PC          (CORE1_RESET_PC),
+      .BASE_WIDTH              (BASE_WIDTH),
+      .ENABLE_TRIMODE_DCLS     (1'b1),
+      .TRUE_POD_EN             (1'b1),
+      .TRUE_DONOR_POD_EN       (TRUE_DONOR_POD_EN),
+      .SPLIT_W2_PACE_EN        (SPLIT_W2_PACE_EN),
+      .L0_XOR_BANK_HASH        (1'b1),
+      .L0_SYNC_TAG_RD          (1'b1),
+      .POD_L0_BANK_LINES       (POD_L0_BANK_LINES),
+      .COH_DIR_LINES           (COH_DIR_LINES),
+      .DCLS_TIME_SKEW          (DCLS_TIME_SKEW),
+      .VEC_ENABLE              (VEC_ENABLE),
+      .BR_CKPTS                (BR_CKPTS),
+      .VEC_COMPACT_PIPE128     (VEC_COMPACT_PIPE128),
+      .GENERATE_UNCONV         (GENERATE_UNCONV),
+      .PMM_PMLEN16_EN          (PMM_PMLEN16_EN),
+      .ENABLE_PG16K            (ENABLE_PG16K),
+      .CORE_FE_LBUF_LINES      (CORE_FE_LBUF_LINES),
+      .CORE_LB_DEPTH           (CORE_LB_DEPTH),
+      .CORE_BPU_UPD_N          (CORE_BPU_UPD_N),
+      .CORE_FE_PF_N            (CORE_FE_PF_N),
+      .L1_REG_DOUT_EN          (L1_REG_DOUT_EN),
+      .ICG_EN                  (ICG_EN),
+      .ENABLE_LLB              (ENABLE_LLB),
+      .ENABLE_W22_CSRS         (ENABLE_W22_CSRS),
+      .ENABLE_AUX6_RENAME      (ENABLE_AUX6_RENAME),
+      .ENABLE_CHIMERA_VM_FETCH (ENABLE_CHIMERA_VM_FETCH),
+      .SYNC_PRED_SRAM          (SYNC_PRED_SRAM),
+      .ENABLE_CORE_TILE_L0     (ENABLE_CORE_TILE_L0),
+      .USE_ICS55_HARD_SRAM     (USE_ICS55_HARD_SRAM),
+      .OMNI_EN                 (OMNI_EN),
+      .COLD_SHADOW_BANK_EN     (COLD_SHADOW_BANK_EN),
+      .CHIMERA_NANO_EN         (CHIMERA_NANO_EN),
+      .CORE_TLB_SETS           (CORE_TLB_SETS),
+      .CORE_TLB_WAYS           (CORE_TLB_WAYS)
   ) i_pod (
       .clk                              (clk_i),
       .rst                              (rst_sync_o),
@@ -367,7 +426,7 @@ module w4_pod_top #(
       .split_req_i                      (split_req_i),
       .sw_coop_ack_i                    (sw_coop_ack_i),
       .pending_obligations_i            (pending_obligations_i),
-      .fused_donor_exec_en_i            (1'b0),
+      .fused_donor_exec_en_i            (fused_donor_exec_en_i),
       .asid_override_en_i               (asid_override_en_i),
       .c0_asid_override_i               (c0_asid_override_i),
       .c1_asid_override_i               (c1_asid_override_i),
@@ -584,7 +643,18 @@ module w4_pod_top #(
       .s1_inj_st_data_flip_i            (s1_inj_st_data_flip_i),
       .s1_inj_st_addr_flip_i            (s1_inj_st_addr_flip_i),
       .c0_snoop_inv_all_i               (c0_snoop_inv_all_i),
-      .c1_snoop_inv_all_i               (c1_snoop_inv_all_i)
+      .c1_snoop_inv_all_i               (c1_snoop_inv_all_i),
+      .pod_l0_en_i                      (pod_l0_en_i),
+      .o_c0_local_issue_cnt_o           (c0_local_issue_cnt_o),
+      .o_c0_local_exec_cnt_o            (c0_local_exec_cnt_o),
+      .o_c0_local_wb_cnt_o              (c0_local_wb_cnt_o),
+      .o_c1_donor_issue_cnt_o           (c1_donor_issue_cnt_o),
+      .o_c1_donor_exec_cnt_o            (c1_donor_exec_cnt_o),
+      .o_c1_donor_wb_cnt_o              (c1_donor_wb_cnt_o),
+      .o_l0_bank0_hits_o                (l0_bank0_hits_o),
+      .o_l0_bank1_hits_o                (l0_bank1_hits_o),
+      .o_mode_transition_cyc_o          (mode_transition_cyc_o),
+      .o_last_transition_cyc_o          (last_transition_cyc_o)
   );
   /* verilator lint_on PINCONNECTEMPTY */
 

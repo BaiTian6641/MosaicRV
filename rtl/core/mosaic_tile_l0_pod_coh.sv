@@ -61,6 +61,13 @@
 //     cross-pod snoops in Fused mode (killed by `formal/pod_true_fusion_safety.sby`).
 // ============================================================================
 
+`ifdef VERILATOR
+`verilator_config
+lint_off -rule PINMISSING -file "*" -match "*o_b0_hit_cnt_o*"
+lint_off -rule PINMISSING -file "*" -match "*o_b1_hit_cnt_o*"
+`verilog
+`endif
+
 `default_nettype none
 
 module mosaic_tile_l0_pod_coh #(
@@ -154,7 +161,9 @@ module mosaic_tile_l0_pod_coh #(
     output logic [31:0]                 o_dual_bank_hit_cnt_o,
     output logic [31:0]                 o_snoop_inv_cnt_o,
     output logic [31:0]                 o_flash_inv_cnt_o,
-    output logic [31:0]                 o_bank_conflict_cnt_o
+    output logic [31:0]                 o_bank_conflict_cnt_o,
+    output logic [31:0]                 o_b0_hit_cnt_o,
+    output logic [31:0]                 o_b1_hit_cnt_o
 `ifdef FORMAL
     ,
     // Formal-only zero-overhead state observability (absent in synthesis/STA!)
@@ -188,10 +197,10 @@ module mosaic_tile_l0_pod_coh #(
     // -------------------------------------------------------------------------
     // Reset-free 1D `$mem_v2` SRAM storage (strictly single-port 1RW per bank)
     // -------------------------------------------------------------------------
-    logic [TAG_W-1:0]  b0_tag_mem_q  [0:BANK_LINES-1];
-    logic [TAG_W-1:0]  b1_tag_mem_q  [0:BANK_LINES-1];
-    logic [LINE_W-1:0] b0_data_mem_q [0:BANK_LINES-1];
-    logic [LINE_W-1:0] b1_data_mem_q [0:BANK_LINES-1];
+    (* ram_style = "distributed" *) logic [TAG_W-1:0]  b0_tag_mem_q  [0:BANK_LINES-1];
+    (* ram_style = "distributed" *) logic [TAG_W-1:0]  b1_tag_mem_q  [0:BANK_LINES-1];
+    (* ram_style = "block" *)       logic [LINE_W-1:0] b0_data_mem_q [0:BANK_LINES-1];
+    (* ram_style = "block" *)       logic [LINE_W-1:0] b1_data_mem_q [0:BANK_LINES-1];
     logic [TAG_W-1:0]  b0_rtag_q;
     logic [TAG_W-1:0]  b1_rtag_q;
     logic [LINE_W-1:0] b0_rline_q;
@@ -222,6 +231,8 @@ module mosaic_tile_l0_pod_coh #(
     // Telemetry counters
     logic [31:0]           s0_hit_cnt_q;
     logic [31:0]           s1_hit_cnt_q;
+    logic [31:0]           b0_hit_cnt_q;
+    logic [31:0]           b1_hit_cnt_q;
     logic [31:0]           dual_bank_hit_cnt_q;
     logic [31:0]           snoop_inv_cnt_q;
     logic [31:0]           flash_inv_cnt_q;
@@ -701,11 +712,18 @@ module mosaic_tile_l0_pod_coh #(
             s1_rsp_word_q       <= {WORD_W{1'b0}};
             s0_hit_cnt_q        <= 32'd0;
             s1_hit_cnt_q        <= 32'd0;
+            b0_hit_cnt_q        <= 32'd0;
+            b1_hit_cnt_q        <= 32'd0;
             dual_bank_hit_cnt_q <= 32'd0;
             snoop_inv_cnt_q     <= 32'd0;
             flash_inv_cnt_q     <= 32'd0;
             bank_conflict_cnt_q <= 32'd0;
         end else begin
+            logic s0_eff_bank_v;
+            logic s1_eff_bank_v;
+            s0_eff_bank_v = SYNC_TAG_RD ? s0_rsp_bank_q : s0_tgt_bank_c;
+            s1_eff_bank_v = SYNC_TAG_RD ? s1_rsp_bank_q : s1_tgt_bank_c;
+
             // 1-cycle synchronous lookup response metadata
             s0_rsp_valid_q <= s0_hit_c;
             s0_rsp_bank_q  <= s0_tgt_bank_c;
@@ -727,6 +745,12 @@ module mosaic_tile_l0_pod_coh #(
 
             if (s0_hit_eff_c)    s0_hit_cnt_q        <= s0_hit_cnt_q + 32'd1;
             if (s1_hit_eff_c)    s1_hit_cnt_q        <= s1_hit_cnt_q + 32'd1;
+            b0_hit_cnt_q <= b0_hit_cnt_q +
+                            {31'd0, (s0_hit_eff_c && !s0_eff_bank_v)} +
+                            {31'd0, (s1_hit_eff_c && !s1_eff_bank_v)};
+            b1_hit_cnt_q <= b1_hit_cnt_q +
+                            {31'd0, (s0_hit_eff_c && s0_eff_bank_v)} +
+                            {31'd0, (s1_hit_eff_c && s1_eff_bank_v)};
             if (dual_bank_hit_o) dual_bank_hit_cnt_q <= dual_bank_hit_cnt_q + 32'd1;
 
             if (do_flash_inv_c) begin
@@ -768,6 +792,8 @@ module mosaic_tile_l0_pod_coh #(
     assign o_snoop_inv_cnt_o     = snoop_inv_cnt_q;
     assign o_flash_inv_cnt_o     = flash_inv_cnt_q;
     assign o_bank_conflict_cnt_o = bank_conflict_cnt_q;
+    assign o_b0_hit_cnt_o        = b0_hit_cnt_q;
+    assign o_b1_hit_cnt_o        = b1_hit_cnt_q;
 
 `ifdef FORMAL
     assign f_do_flash_inv_o = do_flash_inv_c;

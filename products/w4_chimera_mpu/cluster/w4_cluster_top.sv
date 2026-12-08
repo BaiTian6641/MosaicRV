@@ -80,6 +80,17 @@ module w4_cluster_top #(
     parameter int unsigned                RST_SYNC_STAGES   = 2,
     parameter bit                         ECC_EN            = 1'b1,
     parameter bit                         ICG_EN            = 1'b1,
+    // Wave 25 True Dual-Backend Pod (`W4 Pod` / `W8 Pod`) & Chimera-Omni / F2 Sync
+    parameter int unsigned                POD_BASE_WIDTH          = (mosaic_cfg_pkg::MOSAIC_DECODE_WIDTH >= 8) ? 4 : 2,
+    parameter bit                         TRUE_DONOR_POD_EN       = 1'b1,
+    parameter bit                         POD_VEC_ENABLE          = 1'b1,
+    parameter int unsigned                POD_BR_CKPTS            = w4_chimera_mpu_pkg::w4_sku_br_ckpts(SKU),
+    parameter bit                         ENABLE_CHIMERA_VM_FETCH = w4_chimera_mpu_pkg::w4_sku_chimera_vm_fetch(SKU),
+    parameter bit                         OMNI_EN                 = (SKU == w4_chimera_mpu_pkg::SKU_STD_PROD) || ENABLE_CHIMERA_VM_FETCH,
+    parameter bit                         COLD_SHADOW_BANK_EN     = OMNI_EN,
+    parameter bit                         USE_ICS55_HARD_SRAM     = 1'b0,
+    parameter int unsigned                CORE_TLB_SETS           = 16,
+    parameter int unsigned                CORE_TLB_WAYS           = 4,
     // Derived widths (strictly zero $mod/$div)
     localparam int unsigned               XLEN              = mosaic_cfg_pkg::MOSAIC_XLEN,
     localparam int unsigned               CORE_W            = (NUM_CORES <= 1) ? 1 : $clog2(NUM_CORES),
@@ -693,10 +704,16 @@ module w4_cluster_top #(
     assign pod_any_bus_clamp_c = 1'b0;
     assign pod_fusion_active_w = {NUM_PODS_EFF{1'b0}};
 
+    /* verilator lint_off UNUSEDPARAM */
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_pod_reqs;
-    assign unused_pod_reqs = (|pod_fuse_req_i) ^ (|pod_split_req_i);
+    assign unused_pod_reqs = (|pod_fuse_req_i) ^ (|pod_split_req_i) ^
+                             (POD_BASE_WIDTH != 0) ^ TRUE_DONOR_POD_EN ^
+                             POD_VEC_ENABLE ^ (POD_BR_CKPTS != 0) ^
+                             COLD_SHADOW_BANK_EN ^ (CORE_TLB_SETS != 0) ^
+                             (CORE_TLB_WAYS != 0);
     /* verilator lint_on UNUSEDSIGNAL */
+    /* verilator lint_on UNUSEDPARAM */
 
     for (genvar c = 0; c < NUM_CORES; c = c + 1) begin : g_core
       logic core_rst_ni_w;
@@ -746,13 +763,16 @@ module w4_cluster_top #(
 
       /* verilator lint_off PINCONNECTEMPTY */
       w4_chimera_mpu_top #(
-          .HART_ID         (c),
-          .RESET_PC        (RESET_PC),
-          .SKU             (SKU),
-          .NODE            (NODE),
-          .ZTSO_SNOOP_EN   (1'b1),
-          .RST_SYNC_STAGES (RST_SYNC_STAGES),
-          .ICG_EN          (ICG_EN)
+          .HART_ID                 (c),
+          .RESET_PC                (RESET_PC),
+          .SKU                     (SKU),
+          .NODE                    (NODE),
+          .ZTSO_SNOOP_EN           (1'b1),
+          .RST_SYNC_STAGES         (RST_SYNC_STAGES),
+          .ICG_EN                  (ICG_EN),
+          .ENABLE_CHIMERA_VM_FETCH (ENABLE_CHIMERA_VM_FETCH),
+          .USE_ICS55_HARD_SRAM     (USE_ICS55_HARD_SRAM),
+          .OMNI_EN                 (OMNI_EN)
       ) i_core (
           .clk_i               (clk_i),
           .rst_ni              (core_rst_ni_w),
@@ -920,10 +940,20 @@ module w4_cluster_top #(
 
       /* verilator lint_off PINCONNECTEMPTY */
       w4_pod_top #(
-          .CORE0_RESET_PC  (RESET_PC),
-          .CORE1_RESET_PC  (RESET_PC),
-          .RST_SYNC_STAGES (RST_SYNC_STAGES),
-          .ICG_EN          (ICG_EN)
+          .CORE0_RESET_PC          (RESET_PC),
+          .CORE1_RESET_PC          (RESET_PC),
+          .BASE_WIDTH              (POD_BASE_WIDTH),
+          .TRUE_DONOR_POD_EN       (TRUE_DONOR_POD_EN),
+          .RST_SYNC_STAGES         (RST_SYNC_STAGES),
+          .VEC_ENABLE              (POD_VEC_ENABLE),
+          .BR_CKPTS                (POD_BR_CKPTS),
+          .ICG_EN                  (ICG_EN),
+          .ENABLE_CHIMERA_VM_FETCH (ENABLE_CHIMERA_VM_FETCH),
+          .USE_ICS55_HARD_SRAM     (USE_ICS55_HARD_SRAM),
+          .OMNI_EN                 (OMNI_EN),
+          .COLD_SHADOW_BANK_EN     (COLD_SHADOW_BANK_EN),
+          .CORE_TLB_SETS           (CORE_TLB_SETS),
+          .CORE_TLB_WAYS           (CORE_TLB_WAYS)
       ) i_pod (
           .clk_i                  (clk_i),
           .rst_ni                 (pod_rst_ni_w),
@@ -1093,7 +1123,17 @@ module w4_cluster_top #(
           .c1_coh_wr_addr_o       (core_coh_wr_addr[C1]),
           .c1_coh_wr_bytes_o      (p_c1_coh_wr_bytes_w),
           .c1_coh_wr_all_o        (core_coh_wr_all[C1]),
-          .c1_coh_snoop_busy_o    (core_ztso_snoop_busy[C1])
+          .c1_coh_snoop_busy_o    (core_ztso_snoop_busy[C1]),
+          .c0_local_issue_cnt_o   (),
+          .c0_local_exec_cnt_o    (),
+          .c0_local_wb_cnt_o      (),
+          .c1_donor_issue_cnt_o   (),
+          .c1_donor_exec_cnt_o    (),
+          .c1_donor_wb_cnt_o      (),
+          .l0_bank0_hits_o        (),
+          .l0_bank1_hits_o        (),
+          .mode_transition_cyc_o  (),
+          .last_transition_cyc_o  ()
       );
       /* verilator lint_on PINCONNECTEMPTY */
 

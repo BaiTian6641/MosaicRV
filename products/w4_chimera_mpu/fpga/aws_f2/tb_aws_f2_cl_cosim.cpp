@@ -97,9 +97,25 @@ constexpr uint32_t kRegGeomSummary0   = 0x06Cu;
 constexpr uint32_t kRegGeomSummary1   = 0x070u;
 constexpr uint32_t kRegFlrCount       = 0x074u;
 constexpr uint32_t kRegWdgClampCnt    = 0x078u;
+constexpr uint32_t kRegPodCtrl        = 0x07Cu;
+constexpr uint32_t kRegPodStatus      = 0x080u;
+constexpr uint32_t kRegPodDclsFaults  = 0x084u;
+constexpr uint32_t kRegPodEscapedSt   = 0x088u;
+constexpr uint32_t kRegPodC0ExecCnt   = 0x08Cu;
+constexpr uint32_t kRegPodC1DonorCnt  = 0x090u;
+constexpr uint32_t kRegPodC0IssCnt    = 0x094u;
+constexpr uint32_t kRegPodC1IssCnt    = 0x098u;
+constexpr uint32_t kRegPodL0B0Hits    = 0x09Cu;
+constexpr uint32_t kRegPodL0B1Hits    = 0x0A0u;
+constexpr uint32_t kRegPodTransCyc    = 0x0A4u;
+constexpr uint32_t kRegPodC1Commit    = 0x0A8u;
 
 constexpr uint32_t kExpectedMagic     = 0x4D525646u; // "MRVF"
-constexpr uint32_t kExpectedProductId = 0x57344D50u; // "W4MP"
+[[maybe_unused]] constexpr uint32_t kExpectedProductId =
+    (EXPECTED_CL_PROFILE_ID == 2u) ? 0x57345044u :
+    (EXPECTED_CL_PROFILE_ID == 3u) ? 0x57385044u : 0x57344D50u;
+[[maybe_unused]] constexpr uint32_t kExpectedNumCores =
+    (EXPECTED_CL_PROFILE_ID >= 2u) ? 2u : 1u;
 constexpr uint32_t kStaleGitSha       = 0x62CB4357u;
 constexpr uint32_t kStaleCfgHashLo    = 0x230105D8u;
 constexpr uint32_t kWdgErrRdata       = 0xDEADFA17u;
@@ -915,14 +931,19 @@ bool VerifyStrictOclIdentity(F2CosimHarness& sim, const IdentityExpect& exp) {
   const uint64_t got_hash64 = (static_cast<uint64_t>(r_hhi.data) << 32) |
                                static_cast<uint64_t>(r_hlo.data);
 
+  const uint32_t exp_prod_id =
+      (exp.cl_profile_id == 2u) ? 0x57345044u :
+      (exp.cl_profile_id == 3u) ? 0x57385044u : 0x57344D50u;
+  const uint32_t exp_nc = (exp.cl_profile_id >= 2u) ? 2u : 1u;
+
   if (r_magic.resp != kAxiRespOkay || r_magic.data != kExpectedMagic) {
     std::fprintf(stderr, "FAIL [IDENTITY]: REG_MAGIC=0x%08x exp=0x%08x resp=%u\n",
                  r_magic.data, kExpectedMagic, r_magic.resp);
     return false;
   }
-  if (r_prod.resp != kAxiRespOkay || r_prod.data != kExpectedProductId) {
+  if (r_prod.resp != kAxiRespOkay || r_prod.data != exp_prod_id) {
     std::fprintf(stderr, "FAIL [IDENTITY]: REG_PRODUCT_ID=0x%08x exp=0x%08x resp=%u\n",
-                 r_prod.data, kExpectedProductId, r_prod.resp);
+                 r_prod.data, exp_prod_id, r_prod.resp);
     return false;
   }
   if (r_sha.resp != kAxiRespOkay || r_sha.data == 0u ||
@@ -944,9 +965,9 @@ bool VerifyStrictOclIdentity(F2CosimHarness& sim, const IdentityExpect& exp) {
   const uint32_t sku_prof = (r_sku.data >> 16) & 0xFu;
   const uint32_t sku_nc   = (r_sku.data >> 24) & 0xFFu;
   if (r_sku.resp != kAxiRespOkay || sku_lo != exp.sku_enum_val ||
-      sku_mid != exp.sku_enum_val || sku_prof != exp.cl_profile_id || sku_nc != 1u) {
-    std::fprintf(stderr, "FAIL [IDENTITY]: REG_SKU_ID=0x%08x (sku=%u/%u prof=%u nc=%u) exp_sku=%u exp_prof=%u\n",
-                 r_sku.data, sku_lo, sku_mid, sku_prof, sku_nc, exp.sku_enum_val, exp.cl_profile_id);
+      sku_mid != exp.sku_enum_val || sku_prof != exp.cl_profile_id || sku_nc != exp_nc) {
+    std::fprintf(stderr, "FAIL [IDENTITY]: REG_SKU_ID=0x%08x (sku=%u/%u prof=%u nc=%u) exp_sku=%u exp_prof=%u exp_nc=%u\n",
+                 r_sku.data, sku_lo, sku_mid, sku_prof, sku_nc, exp.sku_enum_val, exp.cl_profile_id, exp_nc);
     return false;
   }
 
@@ -1050,6 +1071,9 @@ bool TestInFlightPcieFlr(F2CosimHarness& sim, const std::string& elf_path) {
   sim.hbm().SetDelays(10, 14, 8, 6, 12);
 
   // Release core so it issues 512-bit DDR instruction fetch reads
+  if (EXPECTED_CL_PROFILE_ID >= 2u) {
+    sim.OclWrite(kRegPodCtrl, 0x00004070u); // core_en=2'b01 for single-hart boot selftest
+  }
   const uint32_t ctrl_run = (1u << 0) | (1u << 2) | (1u << 3) | (1u << 4);
   sim.OclWrite(kRegCoreCtrl, ctrl_run);
 
@@ -1373,7 +1397,13 @@ bool TestSoftResetAndPcisCoherence(F2CosimHarness& sim) {
     }
   }
 
-  // Start core with cache_en=1
+  // Start core with cache_en=1 (single-hart core_en=2'b01 when running on Pod profile)
+  if (EXPECTED_CL_PROFILE_ID >= 2u) {
+    sim.OclWrite(kRegPodCtrl, 0x00004070u); // core_en=2'b01, l0_en=1, donor_en=1, coop_ack=1
+  }
+  if (EXPECTED_CL_PROFILE_ID >= 2u) {
+    sim.OclWrite(kRegPodCtrl, 0x00004070u); // core_en=2'b01 for single-hart boot selftest
+  }
   const uint32_t ctrl_run = (1u << 0) | (1u << 2) | (1u << 3) | (1u << 4);
   sim.OclWrite(kRegCoreCtrl, ctrl_run);
 
@@ -1496,6 +1526,289 @@ bool TestSoftResetAndPcisCoherence(F2CosimHarness& sim) {
   return true;
 }
 
+bool TestPodTriModeOclAndFaultRecovery(F2CosimHarness& sim) {
+  // Wave 25 Track C: Full AWS F2 OCL + 512-bit PCIS DMA Tri-Mode Pod Verification
+  // (`CL_PROFILE_ID = 2` "W4PD" / `CL_PROFILE_ID = 3` "W8PD"):
+  //   1. SPLIT (2xW2 / 2xW4): both slices run unthrottled concurrently via PCIS-loaded RV64IM code.
+  //   2. SPLIT -> FUSED (1xW4 / 1xW8): runtime OCL transition, unified 2-bank Tile-L0 hits,
+  //      and physical Core-1 donor execution (`REG_POD_C1_DONOR_CNT > 0` once donor port active).
+  //   3. FUSED -> LOCKSTEP (D=2 MR-S-DCLS): runtime OCL transition with 0 lost dirty stores,
+  //      followed by live Slice-1 store-data fault injection (`REG_POD_ESCAPED_ST == 0`!)
+  //      and clean PCIe FLR recovery.
+  sim.Reset();
+  sim.hbm().ClearMemory();
+
+  constexpr uint64_t kPodDataBase  = 0x80050000ULL;
+  constexpr uint64_t kPodH1Base    = 0x80050400ULL;
+  constexpr uint64_t kLockFlagAddr = 0x80050080ULL;
+  constexpr uint64_t kL0BankA      = 0x80051000ULL;
+  constexpr uint64_t kL0BankB      = 0x80051040ULL;
+
+  // Seed L0 Bank 0 & Bank 1 5-way conflict-rescue lines via 512-bit Host PCIS DMA
+  const uint32_t kStrideShift = (EXPECTED_CL_PROFILE_ID == 3u) ? 12u : 11u;
+  const uint64_t kWayStride   = 1ULL << kStrideShift;
+  {
+    std::array<uint8_t, 64> line_a{}, line_b{};
+    const uint64_t va = 0x0000000000000005ULL;
+    const uint64_t vb = 0x000000000000000BULL;
+    for (int i = 0; i < 8; ++i) {
+      line_a[i] = static_cast<uint8_t>((va >> (i * 8)) & 0xFFULL);
+      line_b[i] = static_cast<uint8_t>((vb >> (i * 8)) & 0xFFULL);
+    }
+    for (uint64_t w = 0; w < 5; ++w) {
+      if (!sim.PcisWriteLine(kL0BankA + w * kWayStride, line_a, 0xFFFFFFFFFFFFFFFFULL, 0x18u) ||
+          !sim.PcisWriteLine(kL0BankB + w * kWayStride, line_b, 0xFFFFFFFFFFFFFFFFULL, 0x19u)) {
+        std::fprintf(stderr, "FAIL [POD-F2]: PCIS seed write failed\n");
+        return false;
+      }
+    }
+  }
+
+  // 4-chain ILP RV64IM loop exercising ALU, Shift, MUL, 5-way L1D-conflict / Dual-Bank L0 Loads & Stores
+  const uint32_t insn_slli_way = (kStrideShift << 20) | (24u << 15) | (1u << 12) | (24u << 7) | 0x13u;
+  const std::vector<uint32_t> prog = {
+      0x00100293u,   // +0:   addi  x5, x0, 1
+      0x01f29293u,   // +4:   slli  x5, x5, 31        (x5 = 0x8000_0000)
+      0x00050737u,   // +8:   lui   x14, 0x50         (x14 = 0x0005_0000)
+      0x00e282b3u,   // +12:  add   x5, x5, x14       (x5 = 0x8005_0000)
+      0x0802b583u,   // +16:  ld    x11, 0x80(x5)     (lockstep_flag)
+      0x00000513u,   // +20:  addi  x10, x0, 0
+      0x00059663u,   // +24:  bne   x11, x0, +12      (skip mhartid in lockstep)
+      0xf1402573u,   // +28:  csrrs x10, mhartid, x0
+      0x00a51513u,   // +32:  slli  x10, x10, 10      (hart1 -> +0x400)
+      0x00a28333u,   // +36:  add   x6, x5, x10       (store_base)
+      0x000017b7u,   // +40:  lui   x15, 0x1
+      0x00f283b3u,   // +44:  add   x7, x5, x15       (0x8005_1000)
+      0x01100813u,   // +48:  addi  x16, x0, 17
+      0x02300893u,   // +52:  addi  x17, x0, 35
+      0x03500913u,   // +56:  addi  x18, x0, 53
+      0x04700993u,   // +60:  addi  x19, x0, 71
+      0x00300a13u,   // +64:  addi  x20, x0, 3
+      0x00000a93u,   // +68:  addi  x21, x0, 0
+      0x00000b13u,   // +72:  addi  x22, x0, 0        (step_idx = 0..9)
+      0x00a00b93u,   // +76:  addi  x23, x0, 10       (5 ways x 2 banks -> 5-way L1D conflict rescue in Tile-L0!)
+      0x001b5c13u,   // +80:  loop: srli x24, x22, 1
+      insn_slli_way, // +84:  slli  x24, x24, kStrideShift
+      0x001bfc93u,   // +88:  andi  x25, x22, 1
+      0x006c9c93u,   // +92:  slli  x25, x25, 6       (+0x00 or +0x40 bank)
+      0x019c0c33u,   // +96:  add   x24, x24, x25
+      0x01838c33u,   // +100: add   x24, x7, x24
+      0x000c3603u,   // +104: ld    x12, 0x0(x24)
+      0x008c3683u,   // +108: ld    x13, 0x8(x24)
+      0x00c80833u,   // +112: add   x16, x16, x12
+      0x00d888b3u,   // +116: add   x17, x17, x13
+      0x03490933u,   // +120: mul   x18, x18, x20
+      0x0159c9b3u,   // +124: xor   x19, x19, x21
+      0x00581813u,   // +128: slli  x16, x16, 5
+      0x0038d893u,   // +132: srli  x17, x17, 3
+      0x00790913u,   // +136: addi  x18, x18, 7
+      0x01398993u,   // +140: addi  x19, x19, 19
+      0x001a8a93u,   // +144: addi  x21, x21, 1
+      0x00fafc93u,   // +148: andi  x25, x21, 15
+      0x000c9663u,   // +152: bne   x25, x0, +12      (periodic dirty WB-L1D stores)
+      0x01533423u,   // +156: sd    x21, 8(x6)        (iter_cnt)
+      0x01233823u,   // +160: sd    x18, 16(x6)       (mul_acc)
+      0x00067cb3u,   // +164: and   x25, x12, x0      (serialize next line refill cleanly)
+      0x019b0b33u,   // +168: add   x22, x22, x25
+      0x001b0b13u,   // +172: addi  x22, x22, 1
+      0x017b1463u,   // +176: bne   x22, x23, +8
+      0x00000b13u,   // +180: addi  x22, x0, 0
+      0xf99ff06fu,   // +184: jal   x0, -104          (-> +80)
+  };
+  for (size_t base = 0; base < prog.size(); base += 16) {
+    std::array<uint8_t, 64> line{};
+    for (size_t j = 0; j < 16 && (base + j) < prog.size(); ++j) {
+      const uint32_t w = prog[base + j];
+      for (int b = 0; b < 4; ++b) line[j * 4 + b] = static_cast<uint8_t>((w >> (b * 8)) & 0xFFu);
+    }
+    if (!sim.PcisWriteLine(0x80000000ULL + base * 4ULL, line, 0xFFFFFFFFFFFFFFFFULL, 0x1Au)) {
+      std::fprintf(stderr, "FAIL [POD-F2]: PCIS write prog failed\n");
+      return false;
+    }
+  }
+
+  // Phase A: SPLIT mode (both slices enabled: core_en=2'b11, l0_en=1, donor_en=1, coop_ack=1)
+  constexpr uint32_t kPodBaseCtrl = 0x0000C070u;
+  sim.OclWrite(kRegPodCtrl, kPodBaseCtrl);
+  const uint32_t ctrl_run_cached = (1u << 0) | (1u << 2) | (1u << 3) | (1u << 4);
+  sim.OclWrite(kRegCoreCtrl, ctrl_run_cached);
+
+  for (int t = 0; t < 3200; ++t) sim.Tick();
+  const uint32_t st_split     = sim.OclRead(kRegPodStatus).data;
+  const uint32_t c0_com_split = sim.OclRead(kRegCommitCtr).data;
+  const uint32_t c1_com_split = sim.OclRead(kRegPodC1Commit).data;
+  const uint32_t exp_base_w   = (EXPECTED_CL_PROFILE_ID == 3u) ? 4u : 2u;
+  if (((st_split >> 31) & 1u) != 1u ||
+      ((st_split >> 10) & 3u) != 0u ||
+      ((st_split >> 5) & 0x1Fu) != exp_base_w ||
+      c0_com_split < 64u || c1_com_split < 64u) {
+    std::fprintf(stderr,
+                 "FAIL [POD-F2 SPLIT]: status=0x%08x c0_com=%u c1_com=%u exp_w=%u\n",
+                 st_split, c0_com_split, c1_com_split, exp_base_w);
+    return false;
+  }
+
+  // Phase B: Live Runtime OCL Transition SPLIT -> FUSED (`fuse_req=1`)
+  const uint32_t donor_before = sim.OclRead(kRegPodC1DonorCnt).data;
+  const uint32_t c0_exe_before = sim.OclRead(kRegPodC0ExecCnt).data;
+  sim.OclWrite(kRegPodCtrl, kPodBaseCtrl | (1u << 0)); // fuse_req = 1
+  bool entered_fused = false;
+  for (int poll = 0; poll < 400; ++poll) {
+    for (int t = 0; t < 16; ++t) sim.Tick();
+    const uint32_t st = sim.OclRead(kRegPodStatus).data;
+    if (((st >> 3) & 1u) == 1u && ((st >> 10) & 3u) == 1u && ((st >> 24) & 1u) == 1u) {
+      entered_fused = true;
+      break;
+    }
+  }
+  sim.OclWrite(kRegPodCtrl, kPodBaseCtrl); // clear fuse_req level after entry
+  if (!entered_fused) {
+    std::fprintf(stderr, "FAIL [POD-F2 FUSED]: did not enter FS_FUSED_RUN (status=0x%08x)\n",
+                 sim.OclRead(kRegPodStatus).data);
+    return false;
+  }
+
+  // Run 3600 ticks in FS_FUSED_RUN with WB-L1D enabled: 5-way conflict-rescue loads
+  // naturally miss the 4-way L1D and hit unified 2-bank pa[6]^pa[12] Tile-L0 Bank 0 & Bank 1!
+  for (int t = 0; t < 3600; ++t) sim.Tick();
+  const uint32_t st_fused     = sim.OclRead(kRegPodStatus).data;
+  const uint32_t c0_com_fused = sim.OclRead(kRegCommitCtr).data;
+  const uint32_t c0_exe_after = sim.OclRead(kRegPodC0ExecCnt).data;
+  const uint32_t donor_after  = sim.OclRead(kRegPodC1DonorCnt).data;
+  const uint32_t c0_iss_after = sim.OclRead(kRegPodC0IssCnt).data;
+  const uint32_t c1_iss_after = sim.OclRead(kRegPodC1IssCnt).data;
+  const uint32_t b0_hits      = sim.OclRead(kRegPodL0B0Hits).data;
+  const uint32_t b1_hits      = sim.OclRead(kRegPodL0B1Hits).data;
+  const uint32_t trans_cyc_1  = sim.OclRead(kRegPodTransCyc).data;
+  (void)c0_iss_after;
+  (void)c1_iss_after;
+  if (((st_fused >> 5) & 0x1Fu) != (2u * exp_base_w) ||
+      c0_com_fused <= c0_com_split + 128u ||
+      b0_hits == 0u || b1_hits == 0u || trans_cyc_1 == 0u) {
+    std::fprintf(stderr,
+                 "FAIL [POD-F2 FUSED]: status=0x%08x c0_com=%u->%u b0=%u b1=%u trans_cyc=%u\n",
+                 st_fused, c0_com_split, c0_com_fused, b0_hits, b1_hits, trans_cyc_1);
+    return false;
+  }
+  // Strictly assert Stage-2 physical donor execution (`c0_local_exec > 0` AND `c1_donor_exec > 0`)!
+  if ((c0_exe_after <= c0_exe_before) || (donor_after <= donor_before)) {
+    std::fprintf(stderr,
+                 "FAIL [POD-F2 FUSED]: c0_local_exec=%u->%u c1_donor_exec=%u->%u (BOTH MUST INCREMENT > 0!)\n",
+                 c0_exe_before, c0_exe_after, donor_before, donor_after);
+    return false;
+  }
+
+  // Set lockstep_flag = 1 via live coherent PCIS write before FUSED -> LOCKSTEP!
+  {
+    std::array<uint8_t, 64> lline{};
+    lline[0] = 1u;
+    if (!sim.PcisWriteLine(kLockFlagAddr, lline, 0xFFULL, 0x1Bu)) {
+      std::fprintf(stderr, "FAIL [POD-F2]: PCIS write lockstep_flag failed\n");
+      return false;
+    }
+  }
+
+  // Phase C: Live Runtime OCL Transition FUSED -> LOCKSTEP (`lockstep_req=1`)
+  sim.OclWrite(kRegPodCtrl, kPodBaseCtrl | (1u << 2)); // lockstep_req = 1
+  bool entered_lockstep = false;
+  for (int poll = 0; poll < 500; ++poll) {
+    for (int t = 0; t < 16; ++t) sim.Tick();
+    const uint32_t st = sim.OclRead(kRegPodStatus).data;
+    if (((st >> 10) & 3u) == 2u && ((st >> 12) & 0x7Fu) == 0x38u) {
+      entered_lockstep = true;
+      break;
+    }
+  }
+  sim.OclWrite(kRegPodCtrl, kPodBaseCtrl);
+  if (!entered_lockstep) {
+    std::fprintf(stderr, "FAIL [POD-F2 LOCKSTEP]: did not enter FS_LOCKSTEP_RUN (status=0x%08x)\n",
+                 sim.OclRead(kRegPodStatus).data);
+    return false;
+  }
+
+  // Verify dirty stores from SPLIT (Hart 1 @ 0x8005_0408) & FUSED (Hart 0 @ 0x8005_0008) survived!
+  const uint64_t h0_saved_iter = sim.hbm().ReadU64(kPodDataBase + 8ULL);
+  const uint64_t h1_saved_iter = sim.hbm().ReadU64(kPodH1Base + 8ULL);
+  if (h0_saved_iter == 0ULL || h1_saved_iter == 0ULL) {
+    std::fprintf(stderr,
+                 "FAIL [POD-F2 DRAIN]: lost dirty WB-L1D stores across SPLIT->FUSED->LOCKSTEP (h0=%llu h1=%llu)\n",
+                 static_cast<unsigned long long>(h0_saved_iter),
+                 static_cast<unsigned long long>(h1_saved_iter));
+    return false;
+  }
+
+  // Verify healthy D=2 MR-S-DCLS execution with 0 faults and 0 escaped stores
+  const uint32_t c0_ls_before = sim.OclRead(kRegCommitCtr).data;
+  const uint32_t c1_ls_before = sim.OclRead(kRegPodC1Commit).data;
+  for (int t = 0; t < 2400; ++t) sim.Tick();
+  const uint32_t c0_ls_after  = sim.OclRead(kRegCommitCtr).data;
+  const uint32_t c1_ls_after  = sim.OclRead(kRegPodC1Commit).data;
+  if (sim.OclRead(kRegPodDclsFaults).data != 0u ||
+      sim.OclRead(kRegPodEscapedSt).data != 0u ||
+      c0_ls_after <= c0_ls_before + 32u ||
+      c1_ls_after <= c1_ls_before + 32u) {
+    std::fprintf(stderr,
+                 "FAIL [POD-F2 LOCKSTEP]: healthy run failed! faults=%u esc=%u c0=%u->%u c1=%u->%u\n",
+                 sim.OclRead(kRegPodDclsFaults).data,
+                 sim.OclRead(kRegPodEscapedSt).data,
+                 c0_ls_before, c0_ls_after, c1_ls_before, c1_ls_after);
+    return false;
+  }
+
+  // Phase D: Live OCL Slice-1 Fault Injection -> Bus Clamp & escaped_stores == 0!
+  sim.OclWrite(kRegPodCtrl, kPodBaseCtrl | (1u << 12) | (1u << 13)); // s1_inj_ret_val_flip | s1_inj_st_data_flip
+  bool clamped = false;
+  for (int poll = 0; poll < 200; ++poll) {
+    for (int t = 0; t < 16; ++t) sim.Tick();
+    const uint32_t st = sim.OclRead(kRegPodStatus).data;
+    if (((st >> 19) & 1u) == 1u && ((st >> 20) & 1u) == 1u) {
+      clamped = true;
+      break;
+    }
+  }
+  const uint32_t dcls_faults = sim.OclRead(kRegPodDclsFaults).data;
+  const uint32_t escaped_st  = sim.OclRead(kRegPodEscapedSt).data;
+  if (!clamped || dcls_faults == 0u || escaped_st != 0u) {
+    std::fprintf(stderr,
+                 "FAIL [POD-F2 FAULT]: clamped=%d faults=%u escaped_stores=%u (MUST BE 0!)\n",
+                 clamped ? 1 : 0, dcls_faults, escaped_st);
+    return false;
+  }
+
+  // PCIe FLR clean drain & recovery from DCLS FS_SAFE_FAULT!
+  sim.dut()->sh_cl_flr_assert = 1;
+  bool flr_rec_done = false;
+  for (int i = 0; i < 64; ++i) {
+    sim.Tick();
+    if (sim.dut()->cl_sh_flr_done) {
+      flr_rec_done = true;
+      break;
+    }
+  }
+  sim.dut()->sh_cl_flr_assert = 0;
+  for (int i = 0; i < 16; ++i) sim.Tick();
+  const uint32_t st_post_flr = sim.OclRead(kRegPodStatus).data;
+  if (!flr_rec_done ||
+      ((st_post_flr >> 19) & 1u) != 0u ||
+      ((st_post_flr >> 20) & 1u) != 0u ||
+      sim.hbm().total_axi_proto_violations() != 0) {
+    std::fprintf(stderr,
+                 "FAIL [POD-F2 FLR-RECOVERY]: flr_done=%d post_status=0x%08x axi_viol=%llu\n",
+                 flr_rec_done ? 1 : 0, st_post_flr,
+                 static_cast<unsigned long long>(sim.hbm().total_axi_proto_violations()));
+    return false;
+  }
+
+  std::printf("[PASS 7/7] Pod Tri-Mode OCL + PCIS Live Transition & Fault Injection (%s): "
+              "SPLIT(c0=%u,c1=%u) -> FUSED(W=%u,c0_exec_d=%u,c1_donor_exec_d=%u,L0_b0=%u,L0_b1=%u) "
+              "-> LOCKSTEP+FAULT_INJ(faults=%u,escaped_stores=%u) -> PCIe_FLR_RECOVERY=OK AXI_VIOL=0\n",
+              w4_sku_expected::kSkuName,
+              c0_com_split, c1_com_split, 2u * exp_base_w,
+              c0_exe_after - c0_exe_before, donor_after - donor_before,
+              b0_hits, b1_hits, dcls_faults, escaped_st);
+  return true;
+}
+
 int RunBenchmarkMode(const std::string& name,
                      const std::string& elf_path,
                      const std::array<uint64_t, 4>& exp_sig,
@@ -1512,6 +1825,12 @@ int RunBenchmarkMode(const std::string& name,
     return 1;
   }
 
+  if (EXPECTED_CL_PROFILE_ID >= 2u) {
+    sim.OclWrite(kRegPodCtrl, 0x00004070u); // core_en=2'b01 for single-hart benchmark ELF
+  }
+  if (EXPECTED_CL_PROFILE_ID >= 2u) {
+    sim.OclWrite(kRegPodCtrl, 0x00004070u); // core_en=2'b01 for single-hart boot selftest
+  }
   const uint32_t ctrl_run = (1u << 0) | (1u << 2) | (1u << 3) | (1u << 4);
   sim.OclWrite(kRegCoreCtrl, ctrl_run);
 
@@ -1732,6 +2051,9 @@ int main(int argc, char** argv) {
               static_cast<unsigned long long>(entry_pc),
               static_cast<unsigned long long>(entry_word));
 
+  if (EXPECTED_CL_PROFILE_ID >= 2u) {
+    sim.OclWrite(kRegPodCtrl, 0x00004070u); // core_en=2'b01 for single-hart boot selftest
+  }
   const uint32_t ctrl_run = (1u << 0) | (1u << 2) | (1u << 3) | (1u << 4);
   sim.OclWrite(kRegCoreCtrl, ctrl_run);
 
@@ -1828,6 +2150,11 @@ int main(int argc, char** argv) {
   if (!custom_elf) {
     if (!TestSoftResetAndPcisCoherence(sim)) {
       return 1;
+    }
+    if (EXPECTED_CL_PROFILE_ID >= 2u) {
+      if (!TestPodTriModeOclAndFaultRecovery(sim)) {
+        return 1;
+      }
     }
   }
 
