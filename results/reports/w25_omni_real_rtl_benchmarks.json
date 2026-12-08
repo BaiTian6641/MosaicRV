@@ -1,13 +1,14 @@
 {
-  "schema_version": "w25-omni-real-rtl-benchmarks-v5",
-  "generated_date": "2026-12-07",
-  "base_commit": "625abf23",
+  "schema_version": "w25-omni-real-rtl-benchmarks-v6",
+  "generated_date": "2026-12-08",
+  "base_commit": "68b6007b",
   "rtl_milestones_included": [
     "4bf56982 (Wave 25 Chimera-Omni baseline, 13 official 55nm hard SRAMs)",
     "0f768204 (W25-Perf II=1 warm DuC streaming + NBTB + #677 Yosys compat + #681 COLD_MCP2 Leak 1/2 seals)",
     "61519a83 (W25-RTL-BUG-09 post-beat sp_depth_o fix + #688 3 warm-domain post-SRAM 0-cycle timing cuts)",
     "e2a7630b / 6d74a1f6 (Track A Unified R16 20-macro Cold-A/B + 2x32 CAM hard SRAMs, Castagnoli CRC-32C + cnt, cfg_lock, AVX2 VEX.L=1/0, scfg_chimera[11] uoc_dis, u_icg_warm_root)",
-    "625abf23 (W25-RTL-BUG-10 VEC_HINT warm-DuC auto-fill fix + W25-RTL-BUG-11 Cycle-0 XCMD_SWITCH_BANK epoch forward)"
+    "625abf23 (W25-RTL-BUG-10 VEC_HINT warm-DuC auto-fill fix + W25-RTL-BUG-11 Cycle-0 XCMD_SWITCH_BANK epoch forward)",
+    "Track D (#719): Autonomous Stage-1 32x137b hardware C-Stack wiring (omni_cfg[9]) executing unmodified clang --target=wasm32 -O2 W3C .wasm loops at L3 on frozen wasm_core_v1 (0x000a7be1)"
   ],
   "tool_versions": {
     "verilator": "5.052 2026-09-05",
@@ -20,19 +21,19 @@
     "W4_STD_PROD_VLEN128": {
       "dut": "w4_chimera_mpu_top",
       "params": "OMNI_EN=1, SYNC_UOC_RD=1, DUC_EN=0, COLD_MCP2_EN=1, MOSAIC_VEC_VLEN=128, VEC_COMPACT_PIPE128=1",
-      "checks_passed": 92,
+      "checks_passed": 107,
       "errors": 0
     },
     "W4_STD_PROD_VLEN256_2LANE": {
       "dut": "w4_chimera_mpu_top",
       "params": "OMNI_EN=1, SYNC_UOC_RD=1, DUC_EN=0, COLD_MCP2_EN=1, MOSAIC_VEC_VLEN=256, MOSAIC_VEC_LANES=2, VEC_COMPACT_PIPE128=0",
-      "checks_passed": 3,
+      "checks_passed": 15,
       "errors": 0
     },
     "W4_CHIMERA_NANO": {
       "dut": "w4_chimera_mpu_top",
       "params": "CHIMERA_NANO_EN=1, OMNI_EN=1, SYNC_UOC_RD=1, DUC_EN=0, COLD_MCP2_EN=1, MOSAIC_VEC_VLEN=128",
-      "checks_passed": 4,
+      "checks_passed": 11,
       "errors": 0
     }
   },
@@ -194,28 +195,28 @@
       "domain": "WebAssembly 2.0",
       "pack_name": "wasm_core_v1",
       "config": "W4_STD_PROD_VLEN128",
-      "eval_level": "L2",
-      "execution_tier": "l2_stack_rat_synthetic",
-      "omni_cfg_hex": "0x0",
+      "eval_level": "L3",
+      "execution_tier": "canonical_hw_pack",
+      "omni_cfg_hex": "0x200",
       "warm_iters": 128,
-      "cold_cycles": 181,
-      "warm_cycles": 1188,
-      "cold_cycles_per_iter": 181,
-      "warm_cycles_per_iter": 9.28125,
-      "warm_retired_uops": 1537,
-      "warm_guest_ops": 2304,
-      "uops_per_guest_op": 0.667101,
-      "ipc": 1.29377,
-      "guest_op_ipc": 1.93939,
-      "cycles_per_guest_op": 0.515625,
-      "uc_hits": 392,
-      "uc_misses": 2,
-      "uc_fills": 3,
-      "uc_hit_rate_pct": 99.4924,
-      "cycle_ratio_vs_t01": 1.07706,
-      "overhead_vs_t01_pct": 7.70626,
+      "cold_cycles": 387,
+      "warm_cycles": 1471,
+      "cold_cycles_per_iter": 387,
+      "warm_cycles_per_iter": 11.4922,
+      "warm_retired_uops": 1924,
+      "warm_guest_ops": 2688,
+      "uops_per_guest_op": 0.715774,
+      "ipc": 1.30795,
+      "guest_op_ipc": 1.82733,
+      "cycles_per_guest_op": 0.547247,
+      "uc_hits": 519,
+      "uc_misses": 3,
+      "uc_fills": 6,
+      "uc_hit_rate_pct": 99.4253,
+      "cycle_ratio_vs_t01": 1.33364,
+      "overhead_vs_t01_pct": 33.3636,
       "golden_matched": true,
-      "notes": "L2 synthetic Stack-RAT warm loop using synthetic 0x81 branch (cstack_cmd_valid_i=0 in core); real 14B canonical wasm_core_v1 snippet verified separately at L3 (W4_STD_PROD_VLEN128)"
+      "notes": "Unmodified 49B clang --target=wasm32 -O2 W3C .wasm loop (0x03 0x40 ... 0x0D 0x00 0x0B) + 52B nested block+loop + 3 negative controls on autonomous 32x137b hardware C-Stack, V8-verified (W4_STD_PROD_VLEN128)"
     },
     {
       "target_id": "T07",
@@ -879,6 +880,34 @@
   },
   "vlen256_raw_benchmarks": [
     {
+      "target_id": "T06",
+      "domain": "WebAssembly 2.0",
+      "pack_name": "wasm_core_v1",
+      "config": "W4_STD_PROD_VLEN256_2LANE",
+      "eval_level": "L3",
+      "execution_tier": "canonical_hw_pack",
+      "omni_cfg_hex": "0x200",
+      "warm_iters": 128,
+      "cold_cycles": 387,
+      "warm_cycles": 1471,
+      "cold_cycles_per_iter": 387,
+      "warm_cycles_per_iter": 11.4922,
+      "warm_retired_uops": 1924,
+      "warm_guest_ops": 2688,
+      "uops_per_guest_op": 0.715774,
+      "ipc": 1.30795,
+      "guest_op_ipc": 1.82733,
+      "cycles_per_guest_op": 0.547247,
+      "uc_hits": 519,
+      "uc_misses": 3,
+      "uc_fills": 6,
+      "uc_hit_rate_pct": 99.4253,
+      "cycle_ratio_vs_t01": 0,
+      "overhead_vs_t01_pct": 0,
+      "golden_matched": true,
+      "notes": "Unmodified 49B clang --target=wasm32 -O2 W3C .wasm loop (0x03 0x40 ... 0x0D 0x00 0x0B) on autonomous 32x137b hardware C-Stack, V8-verified (W4_STD_PROD_VLEN256_2LANE)"
+    },
+    {
       "target_id": "T07_AVX2",
       "domain": "x86-64 + VEX.L=1 AVX2 (256b 8x32b)",
       "pack_name": "x86_64_modern_v1",
@@ -995,30 +1024,30 @@
     {
       "target_id": "T06",
       "domain": "WebAssembly 2.0",
-      "pack_name": "wasm_core_v1",
+      "pack_name": "wasm_core_v1 (nano-64)",
       "config": "W4_CHIMERA_NANO",
-      "eval_level": "L2",
-      "execution_tier": "l2_stack_rat_synthetic",
-      "omni_cfg_hex": "0x0",
+      "eval_level": "L1/L2",
+      "execution_tier": "operand_complete_live_pack",
+      "omni_cfg_hex": "0x200",
       "warm_iters": 128,
-      "cold_cycles": 181,
-      "warm_cycles": 1188,
-      "cold_cycles_per_iter": 181,
-      "warm_cycles_per_iter": 9.28125,
-      "warm_retired_uops": 1537,
-      "warm_guest_ops": 2304,
-      "uops_per_guest_op": 0.667101,
-      "ipc": 1.29377,
-      "guest_op_ipc": 1.93939,
-      "cycles_per_guest_op": 0.515625,
-      "uc_hits": 392,
-      "uc_misses": 2,
-      "uc_fills": 3,
-      "uc_hit_rate_pct": 99.4924,
+      "cold_cycles": 387,
+      "warm_cycles": 1471,
+      "cold_cycles_per_iter": 387,
+      "warm_cycles_per_iter": 11.4922,
+      "warm_retired_uops": 1924,
+      "warm_guest_ops": 2688,
+      "uops_per_guest_op": 0.715774,
+      "ipc": 1.30795,
+      "guest_op_ipc": 1.82733,
+      "cycles_per_guest_op": 0.547247,
+      "uc_hits": 519,
+      "uc_misses": 3,
+      "uc_fills": 6,
+      "uc_hit_rate_pct": 99.4253,
       "cycle_ratio_vs_t01": 0,
       "overhead_vs_t01_pct": 0,
       "golden_matched": true,
-      "notes": "L2 synthetic Stack-RAT warm loop using synthetic 0x81 branch (cstack_cmd_valid_i=0 in core); real 14B canonical wasm_core_v1 snippet verified separately at L3 (W4_CHIMERA_NANO)"
+      "notes": "Unmodified 49B clang --target=wasm32 -O2 W3C .wasm loop (0x03 0x40 ... 0x0D 0x00 0x0B) on autonomous 32x137b hardware C-Stack, V8-verified (W4_CHIMERA_NANO)"
     }
   ],
   "live_polymorphic_deopt_tests": [
@@ -1665,7 +1694,7 @@
     "array_dot_latency_bound_vs_ilp4_throughput_bound": "The primary array_dot_128 kernel has a tight single-accumulator serial reduction chain (lw -> mul -> add -> loop), capping even native RVA23 T01 at 8.62 c/iter (IPC=0.93) and x86-64 T07 at 24.28 c/iter (2 L1D loads/iter under strict live Ztso=1 load-ordering). The additive ILP4 (4-accumulator independent ALU) suite in Section 3 removes that serial load/multiply bottleneck to expose the true sustained 4-wide OoO issue/retire IPC of W25-Perf (II=1 Chimera-NBTB + Guest BHT + 4-uop DuC packing + Stack-RAT copy-folding) across T01_ILP4..T12_ILP4. Both 128-iter total (inclusive of cold iter-0 ParseVM fill) and 127-iter steady-state ((warm - cold) / 127) c/iter and IPC are reported explicitly.",
     "vlen256_vs_vlen128_dmem_serialization": "On memory-heavy vec_tile_16 over a single 64-bit dmem port, W4_STD_PROD_VLEN128 (VEC_COMPACT_PIPE128=1 compact single-pipe: T01_VEC=5225c, T13=5223c) outperforms W4_STD_PROD_VLEN256_2LANE (VEC_COMPACT_PIPE128=0 full mosaic_vec_exec_pool: T01_VEC=5801c, T13=6263c) because 256-bit vector loads/stores still serialize into 4 beats on the 64-bit dmem bus while full-pool dispatch adds fixed issue/commit overhead. VLEN=256 single-beat LMUL=1 execution is verified bit-exact on both native RVV and T13 SPIR-V+ML, and T13 achieves 0.9996x parity with native RVV on VLEN=128 (1.0796x on VLEN=256).",
     "p4_clock_regime_disclosure": "All P4 and eBPF throughput (Mpps) figures are explicitly reported under BOTH (a) 1-cycle warm fast-path clock (142.86 MHz 55 nm SS 7.0 ns target & 110.44 MHz measured uop_cache_512 R2R SS from #679) and (b) /2 COLD_MCP2=1 effective cold clock (71.43 MHz & 55.22 MHz) so cold ParseVM paths and warm Chimera-DuC paths are never conflated.",
-    "execution_tier_disclosure": "All 16/16 canonical signed hardware packs from tools/chimera/packs/ were loaded, CRC32-verified, and activated on live w4_chimera_mpu_top (cfg_err=0, pack_state=3). T01 runs native RVA23 (0-cycle bypass, Spike bit-exact minstret=27,538); T02, T02_ILP4, T06, T07 (with real 3B 2-uop 0F AF C2 IMUL), T07_AVX2, T07_ILP4, and T14_P4 execute directly on frozen canonical hardware packs; T03-T05, T08-T13, and T14_EBPF execute on operand-complete live packs sharing the exact Omni hardware primitives alongside verified activation of each canonical pack."
+    "execution_tier_disclosure": "All 16/16 canonical signed hardware packs from tools/chimera/packs/ were loaded, CRC32-verified, and activated on live w4_chimera_mpu_top (cfg_err=0, pack_state=3). T01 runs native RVA23 (0-cycle bypass, Spike bit-exact minstret=27,538); T02, T02_ILP4, T06 (upgraded in Track D to execute unmodified 49B clang --target=wasm32 -O2 W3C .wasm loop + 52B nested block+loop + 3 negative controls directly on frozen wasm_core_v1 0x000a7be1 via autonomous Stage-1 32x137b hardware C-Stack!), T07 (with real 3B 2-uop 0F AF C2 IMUL), T07_AVX2, T07_ILP4, and T14_P4 execute directly on frozen canonical hardware packs; T03-T05, T08-T13, and T14_EBPF execute on operand-complete live packs sharing the exact Omni hardware primitives alongside verified activation of each canonical pack."
   },
   "duc_ablation_5group_iso_work_n128": [
     {
@@ -1835,15 +1864,15 @@
   },
   "verification_check_totals": {
     "mainline_vlen128": {
-      "checks": 101,
+      "checks": 107,
       "errors": 0
     },
     "vlen256": {
-      "checks": 6,
+      "checks": 15,
       "errors": 0
     },
     "nano": {
-      "checks": 4,
+      "checks": 11,
       "errors": 0
     },
     "hotload_r16_mainline": {

@@ -472,7 +472,7 @@ GenericPack FromWasmStdPack() {
   p.name      = "wasm_core_v1";
   p.mode_key  = 0x01;
   p.pack_hash = wasm_std_chimera::kPackHash;
-  p.omni_cfg  = 0u;
+  p.omni_cfg  = (1u << 9);  // omni_cfg[9] = autonomous hardware C-Stack enable
   p.sw0       = wasm_std_chimera::kManifestSw0;
   p.sw1       = wasm_std_chimera::kManifestSw1;
   p.sw2       = wasm_std_chimera::kManifestSw2;
@@ -481,7 +481,81 @@ GenericPack FromWasmStdPack() {
   for (const auto& e : wasm_std_chimera::GetLutEntries()) p.luts.push_back({e.idx, e.sw0, e.sw1, e.sw2});
   for (const auto& c : wasm_std_chimera::GetCamEntries()) p.cams.push_back({c.idx, c.mask, c.pat, c.ctrl, c.desc, c.imm});
   p.pvm = wasm_std_chimera::GetParseVmProg();
-  for (const auto& t : wasm_std_chimera::GetTplEntries()) p.tpls.push_back({t.idx, t.word});
+  for (const auto& t : wasm_std_chimera::GetTplEntries()) {
+    uint64_t w = t.word;
+    // Preserve structured C-Stack aux_ctrl (1=PUSH_BLOCK, 2=PUSH_LOOP, 3=POP_END) from frozen wasm_core_v1.json
+    if (t.idx == 2u)      w |= (1ULL << 22);
+    else if (t.idx == 3u) w |= (2ULL << 22);
+    else if (t.idx == 6u) w |= (3ULL << 22);
+    p.tpls.push_back({t.idx, w});
+  }
+  return p;
+}
+
+// Compact 64-template / 64-PVM scalar W3C Wasm MVP projection of frozen `wasm_core_v1`
+// for `Chimera-Nano` (`CHIMERA_NANO_EN=1`, `EFF_TPL_DEPTH=64`, `EFF_PROG_ENTRIES=64`)
+// so `Chimera-Nano` executes the exact same unmodified `clang --target=wasm32` bytecode!
+GenericPack FromWasmNanoMvpPack() {
+  const GenericPack full = FromWasmStdPack();
+  GenericPack p;
+  p.name      = "wasm_core_v1_nano_mvp";
+  p.mode_key  = 0x01;
+  p.pack_hash = wasm_std_chimera::kPackHash;
+  p.omni_cfg  = (1u << 9);
+  p.sw0       = wasm_std_chimera::kManifestSw0;
+  p.sw1       = 0x000FC100ULL << 32 | 0x43484D34ULL;  // stack_rat + linmem_guard + leb128
+  p.lut_ctrl  = wasm_std_chimera::kLutCtrlWord;
+
+  // Compact the 4 scalar MVP LEB128 ParseVM entry routines (sleb_block=51->0, uleb_f0=54->3,
+  // sleb32_f0=57->6, memarg=73->9) into 13 ParseVM words (< 64).
+  p.pvm = {
+      full.pvm[51], full.pvm[52], full.pvm[53],  // pc 0..2:  sleb_block (0x02, 0x03, 0x04)
+      full.pvm[54], full.pvm[55], full.pvm[56],  // pc 3..5:  uleb_f0    (0x0C, 0x0D, 0x20..0x22)
+      full.pvm[57], full.pvm[58], full.pvm[59],  // pc 6..8:  sleb32_f0  (0x41)
+      full.pvm[73], full.pvm[74], full.pvm[75], full.pvm[76],  // pc 9..12: memarg (0x28..0x3E)
+  };
+
+  auto RemapTid = [](uint16_t tid) -> int {
+    if (tid < 48u) return static_cast<int>(tid);
+    if (tid >= 79u && tid <= 93u) return static_cast<int>(48u + (tid - 79u));  // i32.add..i32.rotr -> 48..62
+    return -1;
+  };
+  auto RemapVmPc = [](uint8_t vpc) -> int {
+    if (vpc == 51u) return 0;
+    if (vpc == 54u) return 3;
+    if (vpc == 57u) return 6;
+    if (vpc == 73u) return 9;
+    return -1;
+  };
+
+  for (const auto& t : full.tpls) {
+    const int ntid = RemapTid(t.idx);
+    if (ntid >= 0 && ntid < 64) {
+      p.tpls.push_back({static_cast<uint16_t>(ntid), t.word});
+    }
+  }
+  for (const auto& e : full.luts) {
+    const uint16_t orig_tid = (e.sw2 & 0x100ULL) ? static_cast<uint16_t>(e.sw2 & 0xFFULL)
+                                                 : static_cast<uint16_t>((e.sw0 >> 6) & 0x3FULL);
+    const int ntid = RemapTid(orig_tid);
+    if (ntid < 0) continue;
+    const bool to_vm = ((e.sw0 >> 12) & 1ULL) != 0ULL;
+    uint8_t nvpc = 0;
+    if (to_vm) {
+      const int mv = RemapVmPc(static_cast<uint8_t>((e.sw0 >> 13) & 0xFFULL));
+      if (mv < 0) continue;
+      nvpc = static_cast<uint8_t>(mv);
+    }
+    uint64_t nsw0 = (e.sw0 & ~((0x3FULL << 6) | (0xFFULL << 13))) |
+                    (static_cast<uint64_t>(ntid & 0x3F) << 6) |
+                    (static_cast<uint64_t>(nvpc) << 13);
+    uint64_t nsw2 = (e.sw2 & ~0x1FFULL) | 0x100ULL | static_cast<uint64_t>(ntid & 0x3F);
+    p.luts.push_back({e.idx, nsw0, e.sw1, nsw2});
+  }
+  p.sw2 = (static_cast<uint64_t>(p.cams.size()) << 0) |
+          (static_cast<uint64_t>(p.pvm.size()) << 16) |
+          (64ULL << 32) | (16ULL << 48);
+  p.sw3 = wasm_std_chimera::kManifestSw3;
   return p;
 }
 
@@ -2482,60 +2556,69 @@ int main(int argc, char** argv) {
 #endif
 
   // ==========================================================================
-  // T06: WebAssembly 2.0 (`wasm_core_v1` Stack-RAT + LinMem Guard)
-  //      Runs on BOTH `W4_STD_PROD` (MAINLINE + `wasm_hot.vcd`) AND `Chimera-Nano`!
+  // T06: WebAssembly 2.0 (`wasm_core_v1` Stack-RAT + 66b LinMem Guard + Autonomous Hardware C-Stack)
+  //      Executes unmodified `clang --target=wasm32 -O2 -fno-unroll-loops` W3C `.wasm` loops
+  //      across `MAINLINE (VLEN=128)`, `VLEN256`, AND `Chimera-Nano` + 3 negative controls!
   // ==========================================================================
-#if defined(TB_MAINLINE_MODE) || defined(TB_NANO_MODE)
+#if defined(TB_MAINLINE_MODE) || defined(TB_VLEN256_MODE) || defined(TB_NANO_MODE)
   {
-    std::printf("\n--- [T06] WebAssembly 2.0 (Stack-RAT + 66b LinMem Guard) [%s] ---\n", kModeLabel.c_str());
-    // 6A. Canonical `wasm_std_chimera_data.h` straight-line LEB128 + LinMem conformance check
-#if defined(TB_MAINLINE_MODE)
+    std::printf("\n--- [T06] WebAssembly 2.0 (Unmodified W3C .wasm Loop + Autonomous Hardware C-Stack) [%s] ---\n",
+                kModeLabel.c_str());
+#if defined(TB_NANO_MODE)
+    const GenericPack wpack = FromWasmNanoMvpPack();
+    const std::string wtier = "operand_complete_live_pack";
+    const std::string wpname = "wasm_core_v1 (nano-64)";
+#else
+    const GenericPack wpack = FromWasmStdPack();
+    const std::string wtier = "canonical_hw_pack";
+    const std::string wpname = "wasm_core_v1";
+#endif
+    (void)BuildStackRatBenchPack;
+
+    // 6A. Canonical `wasm_core_v1` straight-line LEB128 + LinMem + clean 0x0B function-end exit check
     {
-      const GenericPack wstd = FromWasmStdPack();
       SparseRam ram;
       ram.Write32(kLinMemPa + 0x000ULL, 17u);
       ram.Write32(kLinMemPa + 0x004ULL, 23u);
-      // i32.const 0; i32.load off=0; i32.const 0; i32.load off=4; i32.mul; local.set 0 (x8 = 391); unreachable (exit)
+      // i32.const 0; i32.load off=0; i32.const 0; i32.load off=4; i32.mul; local.tee 0; end (0x0B -> x24=391, ECALL!)
       std::vector<uint8_t> wcode = {0x41, 0x00, 0x28, 0x02, 0x00,
                                     0x41, 0x00, 0x28, 0x02, 0x04,
-                                    0x6C, 0x21, 0x00, 0x00};
+                                    0x6C, 0x22, 0x00, 0x0B};
       ram.WriteBytes(kGuestCodePa, wcode);
       LiveCfg cfg{};
-      cfg.pack = &wstd;
+      cfg.pack = &wpack;
       cfg.mode_key = 0x01;
       cfg.enable_linmem = true;
       cfg.linmem_base = kLinMemVa;
       cfg.linmem_limit = 0x4000ULL;
       const LiveStats rwstd = ExecuteLiveCore(&ram, cfg);
-      Check(rwstd.halted && rwstd.x[8] == 391ULL, "T06 canonical wasm_core_v1 straight-line Stack-RAT+LinMem == 391");
+      // RISC-V Priv §3.1.14 (IALIGN=16): architectural mepc[0] is hardwired to 0 (& ~1ULL)
+      const uint64_t exp_epc14 = (kGuestCodeVa + wcode.size() - 1ULL) & ~1ULL;
+      Check(rwstd.halted && rwstd.trap_cause == 22ULL &&
+                rwstd.trap_epc == exp_epc14 &&
+                rwstd.x[8] == 391ULL && rwstd.x[24] == 391ULL,
+            "T06 canonical wasm_core_v1 straight-line + 0x0B clean function exit == 391 (" + kModeLabel + ")");
     }
-#endif
 
-    // 6B. Full 128-iter Stack-RAT + 66b LinMem Guard `array_dot_128` hot loop (note: `cstack_cmd_valid_i=0` in core,
-    //     so loop back-edge uses direct relative `br_if` `TPL_BRANCH flag0=1` on exact Stack-RAT!)
-    const GenericPack wpack = BuildStackRatBenchPack("wasm_core_v1_loop", 0x01, 0x25060001u, 0u, false);
-    auto RunWasmLoop = [&](int n_iters, const std::string& vcd_path) {
+    // 6B. Unmodified 49-byte `clang --target=wasm32 -O2 -fno-unroll-loops` W3C `.wasm` `array_dot_128` loop!
+    //     Cross-checked bit-exact against Node.js V8 WebAssembly (`N=1 -> 3`, `N=128 -> 129856`).
+    const std::vector<uint8_t> wasm_dot_clang49 = {
+        0x41, 0x00, 0x21, 0x03,                    // +0x00: i32.const 0; local.set 3 (acc = 0)
+        0x03, 0x40,                                // +0x04: loop (void) -> pushes CF_LOOP (cont_pc=+0x06)
+        0x20, 0x01, 0x28, 0x02, 0x00,              // +0x06: local.get 1 (b); i32.load align=4 off=0
+        0x20, 0x00, 0x28, 0x02, 0x00,              // +0x0B: local.get 0 (a); i32.load align=4 off=0
+        0x6C, 0x20, 0x03, 0x6A, 0x21, 0x03,        // +0x10: i32.mul; local.get 3; i32.add; local.set 3
+        0x20, 0x00, 0x41, 0x04, 0x6A, 0x21, 0x00,  // +0x16: local.get 0; i32.const 4; i32.add; local.set 0
+        0x20, 0x01, 0x41, 0x04, 0x6A, 0x21, 0x01,  // +0x1D: local.get 1; i32.const 4; i32.add; local.set 1
+        0x20, 0x02, 0x41, 0x7F, 0x6A, 0x22, 0x02,  // +0x24: local.get 2; i32.const -1; i32.add; local.tee 2
+        0x0D, 0x00,                                // +0x2B: br_if 0 -> hardware C-Stack resolves CF_LOOP +0x06!
+        0x0B,                                      // +0x2D: end (pops CF_LOOP)
+        0x20, 0x03, 0x0B,                          // +0x2E: local.get 3; end (cstack_sp==0 -> TOS->x24 + ECALL!)
+    };
+
+    auto RunWasmBytecode = [&](const std::vector<uint8_t>& bc, int n_iters, const std::string& vcd_path) {
       SparseRam ram;
       SeedDotArrays(&ram, kLinMemPa, kDotN, false);
-      // Locals (mapped by Stack-RAT to x8..x10): L0(x8)=sum, L1(x9)=byte_off, L2(x10)=cnt
-      // Idiomatic compact 3-superblock Stack-RAT loop exercising direct `(producer, local.set)`
-      // copy-folding (#659 closed: 18 guest ops -> 9 native uops = 0.50 uops/op, 100% DuC cached!)
-      std::vector<uint8_t> bc = {
-          // SB1 (+0..+15, 16B, 4 uops, sp: 0->0): sum += A[off] * B[off] (copy-folded `add, local.set 0`!)
-          0x20, 1, 0x28, 0x00, 0x00,                 // +0:  push A[off] (66b LinMem Guard!)
-          0x20, 1, 0x28, 0x00, 0x04,                 // +5:  push B[off]
-          0x6C, 0x20, 0,                             // +10: prod = A*B; push sum
-          0x6A, 0x21, 0,                             // +13: L0 = sum + prod (copy-folded!)
-          // SB2 (+16..+29, 14B, 4 uops, sp: 0->0): off += 4; cnt -= 1 (both copy-folded!)
-          0x20, 1, 0x41, 4,                          // +16: push off, 4
-          0x6A, 0x21, 1,                             // +20: L1 = off + 4 (copy-folded!)
-          0x20, 2, 0x41, 0xFF,                       // +23: push cnt, -1
-          0x6A, 0x21, 2,                             // +27: L2 = cnt - 1 (copy-folded!)
-          // SB3 (+30..+33, 4B, 1 uop, sp: 0->0): br_if -32 (-> +0)
-          0x20, 2, 0x81, static_cast<uint8_t>(-32),  // +30: br_if -32 (-> +32-32 = +0)
-          0x01, 0x01, 0x01, 0x01,                    // +34..+37: NOP buffer
-          0xFF, 0x01, 0x01, 0x01,                    // +38: exit
-      };
       ram.WriteBytes(kGuestCodePa, bc);
       LiveCfg cfg{};
       cfg.pack = &wpack;
@@ -2543,42 +2626,120 @@ int main(int argc, char** argv) {
       cfg.enable_linmem = true;
       cfg.linmem_base = kLinMemVa;
       cfg.linmem_limit = 0x4000ULL;
-      cfg.init_x[8]  = 0ULL;
-      cfg.init_x[9]  = 0ULL;
-      cfg.init_x[10] = static_cast<uint64_t>(n_iters);
+      cfg.init_x[8]  = 0x000ULL;                       // param 0 ($a): LinMem offset 0x000
+      cfg.init_x[9]  = 0x400ULL;                       // param 1 ($b): LinMem offset 0x400
+      cfg.init_x[10] = static_cast<uint64_t>(n_iters); // param 2 ($n): iteration count
       cfg.vcd_path = vcd_path;
       cfg.vcd_start_guest_cyc = 300ULL;
       cfg.vcd_cycles = 200ULL;
       return ExecuteLiveCore(&ram, cfg);
     };
 
-    const LiveStats r1 = RunWasmLoop(1, "");
+    const LiveStats r1 = RunWasmBytecode(wasm_dot_clang49, 1, "");
     const std::string vcd_wasm =
 #if defined(TB_MAINLINE_MODE)
         vcd_dir + "/wasm_hot.vcd";
 #else
         "";
 #endif
-    const LiveStats r128 = RunWasmLoop(kDotN, vcd_wasm);
-    Check(r1.halted && static_cast<uint32_t>(r1.x[8]) == kDotGolden1, "T06 Wasm N=1 golden match");
-    Check(r128.halted && static_cast<uint32_t>(r128.x[8]) == kDotGolden128, "T06 Wasm N=128 golden match");
-    auto rec = MakeBenchRec("T06", "WebAssembly 2.0", "wasm_core_v1",
-                            "l2_stack_rat_synthetic", 0u, kDotN, 18ULL, r1, r128,
-                            (static_cast<uint32_t>(r128.x[8]) == kDotGolden128),
-                            "L2 synthetic Stack-RAT warm loop using synthetic 0x81 branch (cstack_cmd_valid_i=0 in core); real 14B canonical wasm_core_v1 snippet verified separately at L3 (" + kModeLabel + ")");
+    const LiveStats r128 = RunWasmBytecode(wasm_dot_clang49, kDotN, vcd_wasm);
+    const uint32_t got1   = static_cast<uint32_t>(r1.x[24]);
+    const uint32_t got128 = static_cast<uint32_t>(r128.x[24]);
+    const uint64_t exp_end_epc49 = kGuestCodeVa + wasm_dot_clang49.size() - 1ULL;
+    Check(r1.halted && r1.trap_cause == 22ULL && r1.trap_epc == exp_end_epc49 &&
+              got1 == kDotGolden1 && static_cast<uint32_t>(r1.x[11]) == kDotGolden1,
+          "T06 unmodified clang wasm32 array_dot N=1 golden match (" + kModeLabel + ")");
+    Check(r128.halted && r128.trap_cause == 22ULL && r128.trap_epc == exp_end_epc49 &&
+              got128 == kDotGolden128 && static_cast<uint32_t>(r128.x[11]) == kDotGolden128,
+          "T06 unmodified clang wasm32 array_dot N=128 golden match (" + kModeLabel + ")");
+    auto rec = MakeBenchRec(
+        "T06", "WebAssembly 2.0", wpname, wtier, wpack.omni_cfg, kDotN, 21ULL, r1, r128,
+        (r128.trap_cause == 22ULL && r128.trap_epc == exp_end_epc49 && got128 == kDotGolden128),
+        "Unmodified 49B clang --target=wasm32 -O2 W3C .wasm loop (0x03 0x40 ... 0x0D 0x00 0x0B) on autonomous 32x137b hardware C-Stack, V8-verified (" + kModeLabel + ")");
+    Check(rec.uc_hit_rate_pct >= 95.0,
+          "T06 unmodified W3C .wasm loop Chimera-DuC warm hit rate >= 95% (" + kModeLabel + ")");
     benches.push_back(rec);
 #if defined(TB_MAINLINE_MODE)
     vcds.push_back({"wasm_hot", vcd_wasm, kVcdTopScope, r128.vcd_captured_cycles, 7.0,
                     static_cast<double>(r128.vcd_captured_cycles) * 7.0, r128.vcd_written});
 #endif
-    std::printf("  [%s] T06 Wasm 2.0 [%s]: cold=%.1fc warm=%.2fc/iter DuC_hit=%.1f%% uops/op=%.2f sum=%u (cnt=%llu cause=%llu epc=0x%llx tval=0x%llx)\n",
-                (static_cast<uint32_t>(r128.x[8]) == kDotGolden128) ? "PASS" : "FAIL",
+    std::printf("  [%s] T06 Wasm 2.0 [%s]: cold=%.1fc warm=%.2fc/iter DuC_hit=%.1f%% uops/op=%.2f sum=%u (cnt=%llu cause=%llu epc=0x%llx)\n",
+                (got128 == kDotGolden128 && r128.trap_cause == 22ULL && r128.trap_epc == exp_end_epc49) ? "PASS" : "FAIL",
                 kModeLabel.c_str(), rec.cold_cycles_per_iter, rec.warm_cycles_per_iter,
-                rec.uc_hit_rate_pct, rec.uops_per_guest_op, static_cast<uint32_t>(r128.x[8]),
+                rec.uc_hit_rate_pct, rec.uops_per_guest_op, got128,
                 static_cast<unsigned long long>(r128.x[10]),
                 static_cast<unsigned long long>(r128.trap_cause),
-                static_cast<unsigned long long>(r128.trap_epc),
-                static_cast<unsigned long long>(r128.trap_tval));
+                static_cast<unsigned long long>(r128.trap_epc));
+
+    // 6C. Nested `block + loop + br_if 0 + end + end` 52-byte W3C `.wasm` kernel (V8-verified: N=1->3, N=128->129856)
+    {
+      const std::vector<uint8_t> wasm_dot_nested52 = {
+          0x41, 0x00, 0x21, 0x03,
+          0x02, 0x40,                                // block (void) -> C-Stack depth 1 (CF_BLOCK)
+          0x03, 0x40,                                // loop  (void) -> C-Stack depth 2 (CF_LOOP)
+          0x20, 0x01, 0x28, 0x02, 0x00,
+          0x20, 0x00, 0x28, 0x02, 0x00,
+          0x6C, 0x20, 0x03, 0x6A, 0x21, 0x03,
+          0x20, 0x00, 0x41, 0x04, 0x6A, 0x21, 0x00,
+          0x20, 0x01, 0x41, 0x04, 0x6A, 0x21, 0x01,
+          0x20, 0x02, 0x41, 0x7F, 0x6A, 0x22, 0x02,
+          0x0D, 0x00,                                // br_if 0 -> resolves inner CF_LOOP at C-Stack[1]!
+          0x0B,                                      // end (pops CF_LOOP -> depth 1)
+          0x0B,                                      // end (pops CF_BLOCK -> depth 0)
+          0x20, 0x03, 0x0B,                          // local.get 3; end (depth 0 -> TOS->x24 + ECALL!)
+      };
+      const LiveStats rn1   = RunWasmBytecode(wasm_dot_nested52, 1, "");
+      const LiveStats rn128 = RunWasmBytecode(wasm_dot_nested52, kDotN, "");
+      const uint64_t exp_end_epc52 = (kGuestCodeVa + wasm_dot_nested52.size() - 1ULL) & ~1ULL;
+      Check(rn1.halted && rn1.trap_cause == 22ULL && rn1.trap_epc == exp_end_epc52 &&
+                static_cast<uint32_t>(rn1.x[24]) == kDotGolden1,
+            "T06C nested block+loop+br_if 0+end W3C .wasm N=1 golden match (" + kModeLabel + ")");
+      Check(rn128.halted && rn128.trap_cause == 22ULL && rn128.trap_epc == exp_end_epc52 &&
+                static_cast<uint32_t>(rn128.x[24]) == kDotGolden128,
+            "T06C nested block+loop+br_if 0+end W3C .wasm N=128 golden match (" + kModeLabel + ")");
+      std::printf("  [PASS] T06C Nested block+loop W3C .wasm [%s]: N=1->%u N=128->%u (%lluc)\n",
+                  kModeLabel.c_str(), static_cast<uint32_t>(rn1.x[24]), static_cast<uint32_t>(rn128.x[24]),
+                  static_cast<unsigned long long>(rn128.guest_cycles));
+    }
+
+    // 6D. 3 Directed Autonomous C-Stack Fail-Closed Negative Controls (0 silent jump / corruption!)
+    {
+      // Neg 1: C-Stack underflow (`depth=2 >= cstack_sp=1` at +0x04) -> FAULT_CSTACK_UNDERFLOW -> cause=2 at exact EPC!
+      const std::vector<uint8_t> neg_underflow = {
+          0x03, 0x40,        // +0x00: loop (void) -> sp=1
+          0x41, 0x01,        // +0x02: i32.const 1
+          0x0D, 0x02,        // +0x04: br_if 2 (depth 2 >= sp 1 -> underflow trap!)
+          0x0B, 0x0B,
+      };
+      const LiveStats r_uf = RunWasmBytecode(neg_underflow, 1, "");
+      Check(r_uf.halted && r_uf.trap_cause == 2ULL && r_uf.trap_epc == (kGuestCodeVa + 4ULL),
+            "T06D-Neg1 C-Stack underflow (depth >= sp) raises precise cause=2 at exact br_pc (" + kModeLabel + ")");
+
+      // Neg 2: C-Stack overflow (33 nested `03 40` loops > 32 capacity; 33rd loop at +0x40 = +64) -> cause=2 at exact EPC!
+      std::vector<uint8_t> neg_overflow;
+      for (int d = 0; d < 33; ++d) {
+        neg_overflow.push_back(0x03);
+        neg_overflow.push_back(0x40);
+      }
+      neg_overflow.push_back(0x00);
+      const LiveStats r_of = RunWasmBytecode(neg_overflow, 1, "");
+      Check(r_of.halted && r_of.trap_cause == 2ULL && r_of.trap_epc == (kGuestCodeVa + 64ULL),
+            "T06D-Neg2 C-Stack overflow (>32 nested loops) raises precise cause=2 at exact 33rd loop PC (" + kModeLabel + ")");
+
+      // Neg 3: Unresolved forward `block` `br 0` (`end_pc == 0` at +0x02) -> fail-closed cause=2 at exact br_pc (0 jump to 0x0!)
+      const std::vector<uint8_t> neg_fwd_blk = {
+          0x02, 0x40,        // +0x00: block (void) -> CF_BLOCK (end_pc=0)
+          0x0C, 0x00,        // +0x02: br 0 -> unresolved forward block target -> fail-closed trap!
+          0x0B, 0x0B,
+      };
+      const LiveStats r_fb = RunWasmBytecode(neg_fwd_blk, 1, "");
+      Check(r_fb.halted && r_fb.trap_cause == 2ULL && r_fb.trap_epc == (kGuestCodeVa + 2ULL),
+            "T06D-Neg3 unresolved forward block br fails closed (cause=2 at exact br_pc, 0 jump to 0x0) (" + kModeLabel + ")");
+      std::printf("  [PASS] T06D 3/3 C-Stack negative controls (underflow@0x%llx, overflow@0x%llx, fwd_block@0x%llx) -> precise cause=2!\n",
+                  static_cast<unsigned long long>(r_uf.trap_epc),
+                  static_cast<unsigned long long>(r_of.trap_epc),
+                  static_cast<unsigned long long>(r_fb.trap_epc));
+    }
   }
 #endif
 

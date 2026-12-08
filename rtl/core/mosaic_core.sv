@@ -32033,6 +32033,8 @@ module mosaic_core #(
       logic        cvm_cold_sb_done_q;
       logic [3:0]  cvm_cold_cons_cnt_q;
       logic        cvm_uoc_need_more_q;
+      logic        cvm_cold_br_pend_q;
+      logic        cvm_cold_br_set_c;
 
       logic        cvm_cold_idle_c;
       logic        cvm_anchor_can_probe_c;
@@ -32136,6 +32138,7 @@ module mosaic_core #(
       assign cvm_anchor_can_probe_c = cvm_pipe_live_c && !uoc_stream_en_q && !cvm_stream_exit_redir_q &&
                                       !uoc_s2_valid_q && (!cvm_uoc_miss_v_q || WARM_ONLY_EN) &&
                                       !cvm_cold_sync_pend_q && !cvm_skip_probe_once_q &&
+                                      !(cvm_active_omni_cfg_q[9] && cvm_cold_br_pend_q) &&
                                       (WARM_ONLY_EN || !cvm_fe_stack_rat_en_w || cvm_spec_canon_q) &&
                                       cvm_win_valid_w && !cvm_win_fault_w && cvm_cold_idle_c;
 
@@ -32220,11 +32223,23 @@ module mosaic_core #(
 
       assign cvm_eff_cons_valid_c = cvm_uoc_cons_valid_c || cvm_fe_cons_valid_w;
       assign cvm_eff_cons_bytes_c = cvm_uoc_cons_valid_c ? cvm_uoc_cons_bytes_c : cvm_fe_cons_bytes_w;
+      always_comb begin : comb_cvm_cold_br_set
+        cvm_cold_br_set_c = 1'b0;
+        if (cvm_active_omni_cfg_q[9] && !s2_hit_good_c) begin
+          for (int unsigned el = 0; el < CVM_EMIT_W; el++) begin
+            if (cvm_eff_emit_valid_c[el] && (cvm_emit_class_w[el*3 +: 3] == 3'd1)) begin
+              cvm_cold_br_set_c = 1'b1;
+            end
+          end
+        end
+      end
+
       assign cvm_fe_fetch_valid_c = !WARM_ONLY_EN && cvm_uoc_miss_v_q && !uoc_stream_en_q && !uoc_s2_valid_q &&
                                     cvm_win_valid_w && !cvm_win_fault_w &&
                                     !cvm_redir_valid_c && !rob_flush_pulse &&
                                     !cvm_fault_sent_q && !cvm_uoc_oob_sent_q &&
                                     !cvm_fe_trap_valid_w &&
+                                    !(cvm_active_omni_cfg_q[9] && cvm_cold_br_pend_q) &&
                                     !(cvm_cold_sb_done_q && cvm_cold_idle_c);
       assign cvm_af_hold_open_c   = cvm_uoc_miss_v_q && !cvm_cold_sb_done_q && !cvm_win_fault_w &&
                                     (cvm_win_valid_w || (cvm_st_q != CVM_IDLE) || cvm_l1i_req_valid_w);
@@ -32417,6 +32432,7 @@ module mosaic_core #(
           cvm_uoc_oob_sent_q        <= 1'b0;
           cvm_cold_sb_done_q        <= 1'b0;
           cvm_cold_cons_cnt_q       <= 4'd0;
+          cvm_cold_br_pend_q        <= 1'b0;
         end else begin
           cvm_stream_exit_redir_q <= 1'b0;
           cvm_prev_epoch_q        <= cvm_fe_decode_epoch_w;
@@ -32529,7 +32545,15 @@ module mosaic_core #(
             cvm_uoc_oob_sent_q    <= 1'b0;
             cvm_cold_sb_done_q    <= 1'b0;
             cvm_cold_cons_cnt_q   <= 4'd0;
+            cvm_cold_br_pend_q    <= 1'b0;
           end else begin
+            if (!cvm_active_omni_cfg_q[9]) begin
+              cvm_cold_br_pend_q <= 1'b0;
+            end else if (cvm_cold_br_set_c && cvm_fe_out_ready_c) begin
+              cvm_cold_br_pend_q <= 1'b1;
+            end else if (!cvm_cold_br_set_c && (fe_pf_cnt_q == '0) && !(|cvm_bot_is_cvm_q)) begin
+              cvm_cold_br_pend_q <= 1'b0;
+            end
             if ((cvm_eff_trap_valid_c || (|cvm_eff_sys_int_c)) && cvm_br_emit_ready_w) begin
               cvm_uoc_oob_sent_q <= 1'b1;
             end
@@ -32910,6 +32934,8 @@ module mosaic_core #(
           .cstack_cmd_arity_i       (2'd0),
           .cstack_cmd_cont_pc_i     (64'd0),
           .cstack_cmd_end_pc_i      (64'd0),
+          .cstack_br_fence_en_i     (cvm_active_omni_cfg_q[9]),
+          .cstack_br_pend_i         (cvm_cold_br_pend_q || cvm_cold_br_set_c),
           .uoc_en_i                 (!csr_scfg_chimera[11]),
           .uoc_lk_valid_i           (cvm_uoc_lk_valid_c),
           .uoc_lk_pc_i              (cvm_uoc_lk_pc_c),

@@ -1345,6 +1345,72 @@ void RunFePrimitivesLockstepAndNano(UnitSramHarness* h, bool mutant_loop_only) {
     h->dut->fe_cfg_lock_i = 0;
     h->dut->fe_mode_key_i = 0;
 
+    // 4B) Autonomous Hardware `C-Stack` (`omni_cfg[9] = 1`): `PUSH_BLOCK` + `PUSH_LOOP` + `BRANCH`
+    //     (`CF_LOOP -> cont_pc`) + inner `POP_END` + function-scope `POP_END` + underflow trap in
+    //     cycle-exact 20-macro vendor hard-SRAM vs soft-SRAM lockstep!
+    {
+      constexpr uint32_t kHashCs = 0x25C57AC0u;
+      h->dut->fe_nano_sel_i = 0;
+      h->dut->fe_flush_i = 1; h->Tick(); h->dut->fe_flush_i = 0;
+      h->FeXcmd(5, 0);
+      h->FeXcmd(6, 0);
+      for (int i = 0; i < 6; ++i) h->Tick();
+      h->FeXcmd(1, 0);  // STAGE
+      h->FeCfg(3, 0, 0, (static_cast<uint64_t>(kHashCs) << 32) | kHashCs);
+      h->FeCfg(3, 0, 1, (0x01FF0000ULL << 32) | 0x43484D34ULL);
+      h->FeCfg(3, 0, 2, (32ULL << 48) | (16ULL << 32) | (16ULL << 16) | 0ULL);
+      h->FeCfg(3, 0, 3, 0x9ULL);       // v2_emit=1, stack_rat=1
+      h->FeCfg(6, 0, 0, (1u << 9));    // omni_cfg[9] = autonomous hardware C-Stack
+      h->FeCfg(5, 0, 0, PackLutCtrl(0, 0xFF, kMode, 0xFF, true));
+      // tpl 2: PUSH_BLOCK (TPL_NOP=0, aux=1), tpl 3: PUSH_LOOP (TPL_NOP=0, aux=2), tpl 6: POP_END (TPL_NOP=0, aux=3)
+      h->FeCfg(2, 2, 0, PackTplWord(0, 0, 0, false, false, false, false, false, false, false, false, 0, 1));
+      h->FeCfg(2, 3, 0, PackTplWord(0, 0, 0, false, false, false, false, false, false, false, false, 0, 2));
+      h->FeCfg(2, 6, 0, PackTplWord(0, 0, 0, false, false, false, false, false, false, false, false, 0, 3));
+      // tpl 8: BR_IF (TPL_BRANCH=13, pop=1, flag0=0, native_op=2), tpl 9: PUSH_IMM (TPL_PUSH_IMM=4, push=1, use_imm=1, ALU_PASSB=15)
+      h->FeCfg(2, 8, 0, PackTplWord(13, 0, 1, false, false, false, false, false, false, false, false, 2, 0));
+      h->FeCfg(2, 9, 0, PackTplWord(4, 0, 0, true, false, true, false, false, false, false, false, 15, 0));
+      constexpr uint64_t kSoloBreak = (1ULL << 18) | (1ULL << 16);
+      h->FeCfg(4, 0x02, 0, PackLutSw0(2, 2)); h->FeCfg(4, 0x02, 1, 0); h->FeCfg(4, 0x02, 2, kSoloBreak | 0x102ULL);
+      h->FeCfg(4, 0x03, 0, PackLutSw0(2, 3)); h->FeCfg(4, 0x03, 1, 0); h->FeCfg(4, 0x03, 2, kSoloBreak | 0x103ULL);
+      h->FeCfg(4, 0x0B, 0, PackLutSw0(1, 6)); h->FeCfg(4, 0x0B, 1, 0); h->FeCfg(4, 0x0B, 2, kSoloBreak | 0x106ULL);
+      h->FeCfg(4, 0x0D, 0, PackLutSw0(2, 8)); h->FeCfg(4, 0x0D, 1, PackLutDesc(PackBf16(8, 8, false, 0, 0))); h->FeCfg(4, 0x0D, 2, kSoloBreak | 0x108ULL);
+      h->FeCfg(4, 0x41, 0, PackLutSw0(2, 9)); h->FeCfg(4, 0x41, 1, PackLutDesc(PackBf16(8, 8, true, 0, 0)));  h->FeCfg(4, 0x41, 2, 0x109ULL);
+      h->FeXcmd(2, 0);
+      h->FeXcmd(3, 0);
+      for (int i = 0; i < 6; ++i) h->Tick();
+      h->FeXcmd(4, 0);
+      for (int i = 0; i < 4; ++i) h->Tick();
+      h->dut->fe_mode_key_i = kMode;
+
+      // Sequence @ 0x40900:
+      //   +0x00: 02 40 (block -> sp=1)
+      //   +0x02: 03 40 (loop  -> sp=2, cont_pc=0x40904)
+      //   +0x04: 41 00 (push 0)
+      //   +0x06: 0D 00 (br_if 0 -> resolves imm == 0x40904!)
+      //   +0x08: 0B    (end -> pops loop -> sp=1)
+      //   +0x09: 0B    (end -> pops block -> sp=0)
+      //   +0x0A: 41 2A (push 42)
+      //   +0x0C: 0B    (end at sp==0 -> {ADD x24, TOS, 0; ECALL}!)
+      std::vector<uint8_t> cs_rds, cs_ops;
+      std::vector<uint64_t> cs_imms;
+      FeedBytesAndCollect(0x40900ULL, {0x02, 0x40, 0x03, 0x40, 0x41, 0x00, 0x0D, 0x00, 0x0B, 0x0B, 0x41, 0x2A, 0x0B},
+                          96, &cs_rds, &cs_ops, &cs_imms);
+      bool saw_loop_tgt = false;
+      for (uint64_t im : cs_imms) {
+        if (im == 0x40904ULL) saw_loop_tgt = true;
+      }
+      Check(saw_loop_tgt && cs_rds.size() >= 4u,
+            "Autonomous C-Stack resolved nested block+loop br_if 0 target (0x40904) & clean 0x0B exit in hard/soft lockstep");
+
+      // Negative control: C-Stack underflow (`depth=1 >= sp=0` at `0x40942`) -> precise trap_pc == 0x40942!
+      h->dut->fe_mode_key_i = 0; h->Tick(); h->Tick(); h->dut->fe_mode_key_i = kMode;
+      uint64_t cs_trap_pc = 0;
+      FeedBytesAndCollect(0x40940ULL, {0x41, 0x01, 0x0D, 0x01}, 48, nullptr, nullptr, nullptr, &cs_trap_pc);
+      Check(cs_trap_pc == 0x40942ULL,
+            "Autonomous C-Stack underflow (depth >= sp) trapped at exact br_if PC 0x40942 in hard/soft lockstep");
+      h->dut->fe_mode_key_i = 0;
+    }
+
     // 5) `Chimera-Nano` (`COLD_SHADOW_BANK_EN = 0`): Phase-1 `XCMD_PREVALIDATE` preserves Pack A on bad header,
     //    while Phase-2 `XCMD_BEGIN_LOAD` + failed `VALIDATE` fails closed (`pack_state_o == 0`, `0` uops)!
     StageAndActivate(PackOmniCfg(false, false, false, false, 0, true, true, false), true);

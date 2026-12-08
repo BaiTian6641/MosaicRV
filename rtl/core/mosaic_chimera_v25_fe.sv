@@ -155,6 +155,8 @@ module mosaic_chimera_v25_fe #(
     input  logic [1:0]                      cstack_cmd_arity_i,
     input  logic [63:0]                     cstack_cmd_cont_pc_i,
     input  logic [63:0]                     cstack_cmd_end_pc_i,
+    input  logic                            cstack_br_fence_en_i        = 1'b0,
+    input  logic                            cstack_br_pend_i            = 1'b0,
 
     // Chimera v2.5 Post-Fold Uop-Cache (Peek-8 -> Emit-4) Direct Fast-Path & Refill
     input  logic                            uoc_en_i,
@@ -965,6 +967,8 @@ module mosaic_chimera_v25_fe #(
             .cstack_cmd_arity_i       (cstack_cmd_arity_i),
             .cstack_cmd_cont_pc_i     (cstack_cmd_cont_pc_i),
             .cstack_cmd_end_pc_i      (cstack_cmd_end_pc_i),
+            .cstack_br_fence_en_i     (cstack_br_fence_en_i),
+            .cstack_br_pend_i         (cstack_br_pend_i),
             .emit_valid_o             (c_emit_valid_w),
             .emit_class_o             (c_emit_class_w),
             .emit_domain_o            (c_emit_domain_w),
@@ -1409,11 +1413,11 @@ module mosaic_chimera_v25_fe #(
                 ciso_fcons_v_q   <= 1'b0;
                 if (out_ready_i || !(|ciso_valid_q)) begin
                     ciso_step_v_q    <= 1'b0;
+                    ciso_no_cache_q  <= 1'b0;
                 end
                 if (out_ready_i) begin
                     ciso_valid_q     <= '0;
                     ciso_glen_q      <= '0;
-                    ciso_no_cache_q  <= 1'b0;
                 end
             end
         end
@@ -2013,6 +2017,29 @@ module mosaic_chimera_v25_fe #(
                     af_c_nxt_ckpt_imm_ok_w     = ok_all_v;
                 end
             end
+        end else if (iso_no_cache_w && iso_step_valid_w && !(|iso_emit_valid_w)) begin
+            // 0-uop non-cached structured control marker: salvage canonical prefix & anchor next superblock at iso_end_pc_w!
+            if (af_active_q && af_ckpt_valid_q) begin
+                af_c_nxt_uop_valid_w  = (EMIT_W'(1) << af_ckpt_cnt_q) - EMIT_W'(1);
+                af_c_nxt_uop_cnt_w    = af_ckpt_cnt_q;
+                af_c_nxt_gbytes_w     = af_ckpt_gbytes_q;
+                af_c_nxt_gops_w       = af_ckpt_gops_q;
+                af_c_nxt_sp_exit_w    = af_ckpt_sp_exit_q;
+                af_c_nxt_ustate_ext_w = af_ckpt_ustate_ext_q;
+                af_c_nxt_imm_ok_w     = af_ckpt_imm_ok_q;
+                af_c_nxt_has_sys_w    = 1'b0;
+                af_c_nxt_tail_kind_w  = 3'd0;
+                af_c_nxt_br_tgt_w     = 64'd0;
+                af_c_nxt_commit_w     = 1'b1;
+            end else begin
+                af_c_nxt_uop_cnt_w    = 3'd0;
+                af_c_nxt_uop_valid_w  = '0;
+            end
+            af_c_nxt_active_w      = 1'b0;
+            af_c_nxt_open_macro_w  = 1'b0;
+            af_c_nxt_ckpt_valid_w  = 1'b0;
+            af_c_nxt_next_seq_v_w  = stack_rat_en_o;
+            af_c_nxt_next_seq_pc_w = iso_end_pc_w;
         end else if (af_active_q && (af_uop_cnt_q != 3'd0) && !af_open_macro_q &&
                      !af_hold_open_i && !fetch_valid_i && !cold_pipe_busy_c &&
                      (!EFF_COLD_MCP2_EN || !cold_tick_c)) begin

@@ -179,6 +179,8 @@ module mosaic_chimera_v2_fe #(
     input  logic [1:0]                      cstack_cmd_arity_i,
     input  logic [63:0]                     cstack_cmd_cont_pc_i,
     input  logic [63:0]                     cstack_cmd_end_pc_i,
+    input  logic                            cstack_br_fence_en_i     = 1'b0,
+    input  logic                            cstack_br_pend_i         = 1'b0,
 
     // Emitted native RVA23 micro-op bundle (up to EMIT_W=4 lanes/cycle)
     output logic [EMIT_W-1:0]               emit_valid_o,
@@ -380,6 +382,7 @@ module mosaic_chimera_v2_fe #(
     localparam logic [7:0] FAULT_NONE             = 8'd0;
     localparam logic [7:0] FAULT_PARSE_TRUNCATED  = 8'd3;
     localparam logic [7:0] FAULT_EXEC_PERM        = 8'd5;
+    localparam logic [7:0] FAULT_GUEST_TRAP       = 8'd10;
     localparam logic [7:0] FAULT_LINMEM_OOB       = 8'd24;
     localparam logic [7:0] FAULT_CSTACK_OVERFLOW  = 8'd26;
     localparam logic [7:0] FAULT_CSTACK_UNDERFLOW = 8'd27;
@@ -412,6 +415,7 @@ module mosaic_chimera_v2_fe #(
     // -------------------------------------------------------------------------
     logic        fe_macro_inflight_c;
     logic        fe_active_c;
+    logic        fe_clear_pipe_c;
 
     // Ctrl wires
     logic        ctrl_cfg_ready_w;
@@ -491,6 +495,7 @@ module mosaic_chimera_v2_fe #(
     logic        omni_vreg_win_c;
     logic        omni_vreg_acc_c;
     logic        omni_vec_vlen256_c;
+    logic        omni_cstack_auto_c;
 
     assign act_omni_b_c       = COLD_SHADOW_BANK_EN ? ctrl_active_bank_w : 1'b0;
     assign cfg_omni_b_c       = COLD_SHADOW_BANK_EN ? ctrl_cfg_bank_w    : 1'b0;
@@ -522,6 +527,7 @@ module mosaic_chimera_v2_fe #(
     assign omni_vreg_win_c    = eff_omni_cfg_c[6];
     assign omni_vreg_acc_c    = eff_omni_cfg_c[7];
     assign omni_vec_vlen256_c = eff_omni_cfg_c[8];
+    assign omni_cstack_auto_c = eff_omni_cfg_c[9];
 
     // CBC (Chimera-DuC) wires
     logic        cbc_lookup_valid_c;
@@ -970,37 +976,73 @@ module mosaic_chimera_v2_fe #(
     logic [63:0]                     cs_rd_cont_pc_c;
     logic [63:0]                     cs_rd_end_pc_c;
 
+    // Autonomous Stage-1 C-Stack wires (active when omni_cstack_auto_c && !cstack_cmd_valid_i)
+    logic                            cstack_auto_mode_c;
+    logic [2:0]                      cstack_auto_op_w;
+    logic [4:0]                      cstack_auto_depth_w;
+    logic                            cstack_auto_depth_ovf_w;
+    logic                            cstack_auto_cond_w;
+    logic [63:0]                     cstack_auto_cont_pc_w;
+    logic                            cstack_auto_commit_w;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic                            cstack_auto_nocache_w;
+    /* verilator lint_on UNUSEDSIGNAL */
+    logic [63:0]                     cstack_auto_br_tgt_c;
+    logic                            cstack_auto_trap_c;
+    logic [7:0]                      cstack_auto_trap_code_c;
+    logic                            cstack_auto_we_c;
+    logic                            cstack_auto_push_addr_c;
+    logic [CSTACK_PAY_W-1:0]         cstack_auto_wdata_c;
+    logic [CSTACK_SP_W-1:0]          cstack_auto_next_sp_c;
+    logic                            cstack_auto_do_push_c;
+    logic                            cstack_auto_do_pop_c;
+    logic                            cstack_br_hold_q;
+    logic                            cstack_exit_hold_q;
+    logic                            cstack_hold_c;
+
+    assign cstack_hold_c           = cstack_br_hold_q || cstack_exit_hold_q;
+    assign cstack_auto_mode_c      = omni_cstack_auto_c && !cstack_cmd_valid_i;
+    assign cstack_auto_push_addr_c = cstack_auto_mode_c &&
+                                     ((cstack_auto_op_w == CFOP_PUSH_BLOCK) ||
+                                      (cstack_auto_op_w == CFOP_PUSH_LOOP));
+
     assign cstack_active_c = !native_bypass_c && !eff_pod_quiesce_c && !flush_i &&
                              !rollback_valid_i && !ctrl_cfg_clear_all_w &&
                              cstack_cmd_valid_i && (cstack_cmd_op_i != CFOP_NONE);
 
     // 1RW address mux: push writes at cstack_sp_q, read accesses target slot
     always_comb begin : comb_cstack_addr
+        logic [2:0]             eff_op_v;
+        logic [4:0]             eff_depth_v;
+        logic                   eff_ovf_v;
         logic [CSTACK_SP_W-1:0] rel_ext_v;
         /* verilator lint_off UNUSEDSIGNAL */
         logic [CSTACK_SP_W-1:0] tgt_sp_v;
         /* verilator lint_on UNUSEDSIGNAL */
 
-        rel_ext_v       = CSTACK_SP_W'(cstack_cmd_depth_i);
+        eff_op_v        = cstack_auto_mode_c ? cstack_auto_op_w        : cstack_cmd_op_i;
+        eff_depth_v     = cstack_auto_mode_c ? cstack_auto_depth_w     : cstack_cmd_depth_i;
+        eff_ovf_v       = cstack_auto_mode_c ? cstack_auto_depth_ovf_w : 1'b0;
+        rel_ext_v       = CSTACK_SP_W'(eff_depth_v);
         tgt_sp_v        = '0;
         cstack_wr_idx_c = cstack_sp_q[CSTACK_IDX_W-1:0];
         cstack_rd_idx_c = (cstack_sp_q != '0)
                           ? CSTACK_IDX_W'(cstack_sp_q - CSTACK_SP_W'(1))
                           : {CSTACK_IDX_W{1'b0}};
 
-        if ((cstack_cmd_op_i == CFOP_BRANCH) &&
-            ({2'b00, cstack_cmd_depth_i} < {1'b0, 6'(cstack_sp_q)})) begin
+        if ((eff_op_v == CFOP_BRANCH) && !eff_ovf_v &&
+            ({2'b00, eff_depth_v} < {1'b0, 6'(cstack_sp_q)})) begin
             tgt_sp_v        = cstack_sp_q - CSTACK_SP_W'(1) - rel_ext_v;
             cstack_rd_idx_c = tgt_sp_v[CSTACK_IDX_W-1:0];
         end
     end
 
     // Clock-only UNRESET 1RW `$mem_v2` C-Stack payload SRAM ([RegisterHasNoReset] clean)
-    assign cstack_sram_addr_c = cstack_we_c ? cstack_wr_idx_c : cstack_rd_idx_c;
+    assign cstack_sram_addr_c = (cstack_we_c || cstack_auto_push_addr_c) ? cstack_wr_idx_c : cstack_rd_idx_c;
 
     always_ff @(posedge clk_i) begin : ff_cstack_sram
-        if (cold_en_i && cstack_we_c) begin
-            cstack_mem_q[cstack_sram_addr_c] <= cstack_wdata_c;
+        if (cold_en_i && (cstack_we_c || cstack_auto_we_c)) begin
+            cstack_mem_q[cstack_sram_addr_c] <= cstack_auto_mode_c ? cstack_auto_wdata_c : cstack_wdata_c;
         end
     end
 
@@ -1137,6 +1179,93 @@ module mosaic_chimera_v2_fe #(
         end
     end
 
+    // Autonomous Stage-1 C-Stack resolution (zero external command dependency)
+    always_comb begin : comb_cstack_auto_eval
+        logic [1:0]             auto_push_kind_v;
+        logic [CSTACK_SP_W-1:0] auto_rel_v;
+        logic [CSTACK_SP_W-1:0] auto_tgt_sp_v;
+        logic [4:0]             auto_sp5_v;
+
+        cstack_auto_br_tgt_c    = 64'd0;
+        cstack_auto_trap_c      = 1'b0;
+        cstack_auto_trap_code_c = FAULT_NONE;
+        cstack_auto_we_c        = 1'b0;
+        cstack_auto_wdata_c     = {CSTACK_PAY_W{1'b0}};
+        cstack_auto_next_sp_c   = cstack_sp_q;
+        cstack_auto_do_push_c   = 1'b0;
+        cstack_auto_do_pop_c    = 1'b0;
+
+        auto_push_kind_v = CF_BLOCK;
+        auto_rel_v       = CSTACK_SP_W'(cstack_auto_depth_w);
+        auto_tgt_sp_v    = '0;
+        auto_sp5_v       = 5'(sp_depth_o);
+
+        if (cstack_auto_mode_c && !native_bypass_c && !eff_pod_quiesce_c &&
+            !flush_i && !rollback_valid_i && !ctrl_cfg_clear_all_w) begin
+            case (cstack_auto_op_w)
+                CFOP_PUSH_BLOCK,
+                CFOP_PUSH_LOOP: begin
+                    auto_push_kind_v = (cstack_auto_op_w == CFOP_PUSH_LOOP) ? CF_LOOP : CF_BLOCK;
+                    if (cstack_sp_q >= CSTACK_SP_W'(CSTACK_DEPTH)) begin
+                        cstack_auto_trap_c      = 1'b1;
+                        cstack_auto_trap_code_c = FAULT_CSTACK_OVERFLOW;
+                    end else begin
+                        cstack_auto_we_c      = cstack_auto_commit_w;
+                        cstack_auto_do_push_c = 1'b1;
+                        cstack_auto_wdata_c   = {auto_push_kind_v, 2'd0, auto_sp5_v,
+                                                 cstack_auto_cont_pc_w, 64'd0};
+                        cstack_auto_next_sp_c = cstack_sp_q + CSTACK_SP_W'(1);
+                    end
+                end
+
+                CFOP_POP_END: begin
+                    if (cstack_sp_q == '0) begin
+                        cstack_auto_trap_c      = 1'b1;
+                        cstack_auto_trap_code_c = FAULT_CSTACK_UNDERFLOW;
+                    end else begin
+                        cstack_auto_next_sp_c = cstack_sp_q - CSTACK_SP_W'(1);
+                        cstack_auto_do_pop_c  = 1'b1;
+                    end
+                end
+
+                CFOP_BRANCH: begin
+                    if (cstack_auto_depth_ovf_w ||
+                        ({2'b00, cstack_auto_depth_w} >= {1'b0, 6'(cstack_sp_q)})) begin
+                        cstack_auto_trap_c      = 1'b1;
+                        cstack_auto_trap_code_c = FAULT_CSTACK_UNDERFLOW;
+                    end else begin
+                        auto_tgt_sp_v = cstack_sp_q - CSTACK_SP_W'(1) - auto_rel_v;
+                        if (cs_rd_kind_c == CF_LOOP) begin
+                            if (cstack_auto_cond_w && (cstack_auto_depth_w != 5'd0)) begin
+                                cstack_auto_trap_c      = 1'b1;
+                                cstack_auto_trap_code_c = FAULT_GUEST_TRAP;
+                            end else begin
+                                cstack_auto_br_tgt_c  = cs_rd_cont_pc_c;
+                                cstack_auto_next_sp_c = auto_tgt_sp_v + CSTACK_SP_W'(1);
+                                cstack_auto_do_pop_c  = (cstack_auto_next_sp_c < cstack_sp_q);
+                            end
+                        end else if ((cs_rd_end_pc_c == 64'd0) ||
+                                     (cstack_auto_cond_w && (cstack_auto_depth_w != 5'd0))) begin
+                            cstack_auto_trap_c      = 1'b1;
+                            cstack_auto_trap_code_c = FAULT_GUEST_TRAP;
+                        end else begin
+                            cstack_auto_br_tgt_c  = cs_rd_end_pc_c;
+                            cstack_auto_next_sp_c = cstack_auto_cond_w ? cstack_sp_q : auto_tgt_sp_v;
+                            cstack_auto_do_pop_c  = (cstack_auto_next_sp_c < cstack_sp_q);
+                        end
+                    end
+                end
+
+                CFOP_CALL_RET: begin
+                    cstack_auto_next_sp_c = '0;
+                    cstack_auto_do_pop_c  = (cstack_sp_q != '0);
+                end
+
+                default: ;
+            endcase
+        end
+    end
+
     // O(1) C-Stack checkpoint read mux
     always_comb begin : comb_cstack_ckpt_rd
         cstack_rb_sp_c = cstack_arch_sp_q;
@@ -1166,8 +1295,27 @@ module mosaic_chimera_v2_fe #(
             cstack_push_ctr_q   <= 32'd0;
             cstack_pop_ctr_q    <= 32'd0;
             cstack_rb_ctr_q     <= 32'd0;
+            cstack_br_hold_q    <= 1'b0;
+            cstack_exit_hold_q  <= 1'b0;
         end else if (cold_en_i) begin
-            if (ctrl_cfg_clear_all_w) begin
+            if (!cstack_auto_mode_c || !cstack_br_fence_en_i || fe_clear_pipe_c || !fe_active_c ||
+                (omni_cstack_auto_c && emit_trap_valid_w)) begin
+                cstack_br_hold_q   <= 1'b0;
+                cstack_exit_hold_q <= 1'b0;
+            end else begin
+                if (cstack_auto_commit_w && (cstack_auto_op_w == CFOP_BRANCH)) begin
+                    cstack_br_hold_q <= 1'b1;
+                end else if (!cstack_br_pend_i) begin
+                    cstack_br_hold_q <= 1'b0;
+                end
+                if (cstack_auto_commit_w && (cstack_auto_op_w == CFOP_CALL_RET)) begin
+                    cstack_exit_hold_q <= 1'b1;
+                end
+            end
+
+            if (ctrl_cfg_clear_all_w ||
+                (cstack_auto_mode_c &&
+                 (ctrl_uoc_inv_all_w || ctrl_uoc_switch_bank_v_w || native_bypass_c || !ctrl_entered_w))) begin
                 cstack_sp_q         <= '0;
                 cstack_arch_sp_q    <= '0;
                 cstack_ckpt_valid_q <= {CKPT_N{1'b0}};
@@ -1198,6 +1346,15 @@ module mosaic_chimera_v2_fe #(
                         cstack_push_ctr_q <= cstack_push_ctr_inc_c;
                     end
                     if (cstack_do_pop_c) begin
+                        cstack_pop_ctr_q <= cstack_pop_ctr_inc_c;
+                    end
+                end else if (cstack_auto_mode_c && cstack_auto_commit_w) begin
+                    cstack_sp_q      <= cstack_auto_next_sp_c;
+                    cstack_arch_sp_q <= cstack_auto_next_sp_c;
+                    if (cstack_auto_do_push_c) begin
+                        cstack_push_ctr_q <= cstack_push_ctr_inc_c;
+                    end
+                    if (cstack_auto_do_pop_c) begin
                         cstack_pop_ctr_q <= cstack_pop_ctr_inc_c;
                     end
                 end
@@ -1310,7 +1467,6 @@ module mosaic_chimera_v2_fe #(
     logic                   warm_fire_c;
     logic                   perm_fault_now_c;
     logic                   chunk_perm_fault_c;
-    logic                   fe_clear_pipe_c;
     logic [63:0]            bbuf_end_pc_c;
     /* verilator lint_off UNUSEDSIGNAL */
     logic                   fe_need_more_bytes_c;
@@ -1432,7 +1588,7 @@ module mosaic_chimera_v2_fe #(
                                 (fe_state_q == FE_IDLE) && (bbuf_cnt_q == 3'd0) &&
                                 !spill_valid_q && fetch_valid_i;
 
-    assign bbuf_fire_c        = fe_active_c && !fe_clear_pipe_c &&
+    assign bbuf_fire_c        = fe_active_c && !fe_clear_pipe_c && !cstack_hold_c &&
                                 (((fe_state_q == FE_IDLE) && bbuf_need_drain_c) ||
                                  ((fe_state_q == FE_PARSE_WAIT) && ext_chunk_active_q &&
                                   !parse_accept_w && (bbuf_cnt_q != 3'd0) &&
@@ -1456,8 +1612,8 @@ module mosaic_chimera_v2_fe #(
     assign need_more_hold_c   = need_more_q && fetch_valid_i && fetch_exec_perm_ok_i &&
                                 (fetch_pc_i == wait_pc_q) && (fetch_valid_bytes_i <= wait_bytes_q);
     assign warm_duc_hit_c     = cbc_lookup_valid_c && cbc_hit_w && duc_len_ready_c;
-    assign warm_fire_c        = warm_duc_hit_c && fe_emit_can_accept_c;
-    assign parse_req_valid_c  = fe_active_c && !fe_clear_pipe_c && !fe_fault_valid_q &&
+    assign warm_fire_c        = warm_duc_hit_c && fe_emit_can_accept_c && !cstack_hold_c;
+    assign parse_req_valid_c  = fe_active_c && !fe_clear_pipe_c && !fe_fault_valid_q && !cstack_hold_c &&
                                 (fe_state_q == FE_IDLE) && !bbuf_need_drain_c &&
                                 !spill_valid_q && fetch_valid_i && fetch_exec_perm_ok_i &&
                                 !warm_duc_hit_c && !need_more_hold_c &&
@@ -1756,7 +1912,7 @@ module mosaic_chimera_v2_fe #(
             end
 
             // Registered II=1 Emitter Input Queue Valid Control + Stage-1 ustate/no_cache tracker
-            if (fe_emit_flush_c) begin
+            if (fe_emit_flush_c || (omni_cstack_auto_c && emit_trap_valid_w)) begin
                 fe_emit_valid_q    <= {EMIT_W{1'b0}};
                 fe_emit_no_cache_q <= 1'b0;
                 s1_no_cache_q      <= 1'b0;
@@ -1773,7 +1929,7 @@ module mosaic_chimera_v2_fe #(
                 end
             end
 
-            if (fe_clear_pipe_c || !fe_active_c) begin
+            if (fe_clear_pipe_c || !fe_active_c || (omni_cstack_auto_c && emit_trap_valid_w)) begin
                 fe_state_q         <= FE_IDLE;
                 ext_chunk_active_q <= 1'b0;
                 need_more_q        <= 1'b0;
@@ -2195,6 +2351,19 @@ module mosaic_chimera_v2_fe #(
         .in_defer_br_pc_i   ({EMIT_INT_W{fe_emit_defer_br_pc_q}}),
         .sp_ext_we_i        (sp_ext_we_i),
         .sp_ext_wdata_i     (sp_ext_wdata_i),
+        .cstack_auto_en_i         (cstack_auto_mode_c),
+        .cstack_auto_hold_i       (cstack_hold_c),
+        .cstack_auto_func_end_i   (cstack_sp_q == '0),
+        .cstack_auto_br_tgt_i     (cstack_auto_br_tgt_c),
+        .cstack_auto_trap_i       (cstack_auto_trap_c),
+        .cstack_auto_trap_code_i  (cstack_auto_trap_code_c),
+        .cstack_auto_op_o         (cstack_auto_op_w),
+        .cstack_auto_depth_o      (cstack_auto_depth_w),
+        .cstack_auto_depth_ovf_o  (cstack_auto_depth_ovf_w),
+        .cstack_auto_cond_o       (cstack_auto_cond_w),
+        .cstack_auto_cont_pc_o    (cstack_auto_cont_pc_w),
+        .cstack_auto_commit_o     (cstack_auto_commit_w),
+        .cstack_auto_nocache_o    (cstack_auto_nocache_w),
         .emit_valid_o       (ei_emit_valid_w),
         .emit_class_o       (ei_emit_class_w),
         .emit_domain_o      (ei_emit_domain_w),
@@ -2381,7 +2550,7 @@ module mosaic_chimera_v2_fe #(
             assign pod_hi_emit_rs2_o         = {(EMIT_W*6){1'b0}};
             assign pod_hi_emit_rs3_o         = {(EMIT_W*6){1'b0}};
             assign pod_hi_emit_imm_o         = EXT_STREAM_STATUS_EN
-                                               ? {{((EMIT_W-1)*64){1'b0}}, 5'd0, s1_no_cache_q, emit_stack_rat_canon_w, parse_defer_slot_w,
+                                               ? {{((EMIT_W-1)*64){1'b0}}, 5'd0, (s1_no_cache_q || cstack_auto_nocache_w), emit_stack_rat_canon_w, parse_defer_slot_w,
                                                   eff_omni_cfg_c, s1_ustate_ext_q, s1_ustate_ent_q, parse_ustate_w}
                                                : {(EMIT_W*64){1'b0}};
             assign pod_hi_emit_pc_o          = EXT_STREAM_STATUS_EN
@@ -2636,7 +2805,7 @@ module mosaic_chimera_v2_fe #(
                 assign pod_hi_emit_rs2_o         = {(EMIT_W*6){1'b0}};
                 assign pod_hi_emit_rs3_o         = {(EMIT_W*6){1'b0}};
                 assign pod_hi_emit_imm_o         = EXT_STREAM_STATUS_EN
-                                               ? {{((EMIT_W-1)*64){1'b0}}, 5'd0, s1_no_cache_q, emit_stack_rat_canon_w, parse_defer_slot_w,
+                                               ? {{((EMIT_W-1)*64){1'b0}}, 5'd0, (s1_no_cache_q || cstack_auto_nocache_w), emit_stack_rat_canon_w, parse_defer_slot_w,
                                                   eff_omni_cfg_c, s1_ustate_ext_q, s1_ustate_ent_q, parse_ustate_w}
                                                : {(EMIT_W*64){1'b0}};
                 assign pod_hi_emit_pc_o          = {(EMIT_W*64){1'b0}};
@@ -2779,7 +2948,7 @@ module mosaic_chimera_v2_fe #(
     end
     assign pod_pre_emit_busy_o      = (fe_state_q != FE_IDLE) || (bbuf_cnt_q != 3'd0) ||
                                       spill_valid_q || parse_vm_run_unused_w ||
-                                      parse_chunk_active_w || fe_fault_valid_q;
+                                      parse_chunk_active_w || fe_fault_valid_q || cstack_br_hold_q;
     assign pod_emit_in_ready_o      = emit_in_ready_w && !emit_spill_busy_w && !eff_pod_quiesce_c;
 
     assign o_cstack_push_ctr_o      = cstack_push_ctr_q;

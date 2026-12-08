@@ -1954,7 +1954,7 @@ def compile_pack_v2(
         raw_oc = pack_data["omni_config"]
         if not isinstance(raw_oc, dict):
             raise PackCompileError(f"Pack '{pack_name}': omni_config must be an object")
-        allowed_oc_keys = set(OMNI_CONFIG_BOOL_KEYS) | {"ustate_mode"}
+        allowed_oc_keys = set(OMNI_CONFIG_BOOL_KEYS) | {"ustate_mode", "cstack_auto"}
         unknown_oc_keys = sorted(set(raw_oc.keys()) - allowed_oc_keys)
         if unknown_oc_keys:
             raise PackCompileError(
@@ -1967,6 +1967,13 @@ def compile_pack_v2(
                     f"Pack '{pack_name}': omni_config.{bk} must be bool (got {bv!r})"
                 )
             omni_cfg[bk] = bv
+        if "cstack_auto" in raw_oc:
+            bv = raw_oc["cstack_auto"]
+            if not isinstance(bv, bool):
+                raise PackCompileError(
+                    f"Pack '{pack_name}': omni_config.cstack_auto must be bool (got {bv!r})"
+                )
+            omni_cfg["cstack_auto"] = bv
         ustate_mode = parse_int(raw_oc.get("ustate_mode", 0))
         if not (0 <= ustate_mode <= 3):
             raise PackCompileError(
@@ -3230,10 +3237,11 @@ def format_utilization_report_v2(cp: CompiledPackV2) -> str:
         )
     if cp.omni_cfg:
         oc = cp.omni_cfg
+        cs_str = f" cstack_auto={oc['cstack_auto']}" if "cstack_auto" in oc else ""
         lines.append(
             f"  OmniConfig : ustate_mode={oc['ustate_mode']} be={oc['endian_be']} pkt_buf={oc['pkt_buf_mode']} "
             f"pkt_fast={oc['pkt_fast']} be_ext={oc['be_extract']} vreg_win={oc['vreg_win']} "
-            f"vreg_acc={oc['vreg_acc']} vlen256={oc['vec_vlen256']}"
+            f"vreg_acc={oc['vreg_acc']} vlen256={oc['vec_vlen256']}{cs_str}"
         )
     return "\n".join(lines)
 
