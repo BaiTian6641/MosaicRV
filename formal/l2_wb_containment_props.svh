@@ -176,3 +176,32 @@ always @(posedge clk_i) begin
 end
 `endif
 `endif
+
+`ifdef FORMAL_SCRUB_REVOKE
+// A DIR lookup has not yet bound the current MSHR to a physical data way.
+// Check the external handshake, including an eligible different-set sender.
+for (genvar m = 0; m < NUM_MASTERS; m++) begin : g_lookup_collision_check
+  always @(posedge clk_i) begin
+    if (!rst_i && fsm_q == ST_TAG_DIR && tl_c_valid_i[m] &&
+        tl_c_opcode_i[3*m +: 3] == OP_C_PROBE_ACK_DATA) begin
+      if (tl_c_addr_i[PA_W*m+6 +: SET_W] == req_addr_q[6 +: SET_W])
+        assert (!tl_c_ready_o[m]);
+      else if (tl_c_valid_i == idx_to_oh(MID_W'(m)) && !ztso_snoop_busy_i[m] &&
+               (!wb_pend_q || wb_b_fire_c))
+        assert (tl_c_ready_o[m]);
+    end
+  end
+end
+always @(posedge clk_i) begin
+  if (!rst_i && axi_arvalid_o) begin
+    assert (axi_arburst_o == 2'b10);
+    if (AXI_DATA_W == 128) begin
+      assert (axi_arsize_o == 4 && axi_arlen_o == 3);
+      assert (axi_araddr_o == {req_addr_q[PA_W-1:4], 4'b0000});
+    end else begin
+      assert (axi_arsize_o == 3 && axi_arlen_o == 7);
+      assert (axi_araddr_o == {req_addr_q[PA_W-1:3], 3'b000});
+    end
+  end
+end
+`endif

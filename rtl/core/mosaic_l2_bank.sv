@@ -354,7 +354,8 @@ module mosaic_l2_bank #(
   localparam int unsigned AXI_BEATS   = (AXI_DATA_W == 128) ? 4 : 8;
   localparam int unsigned AXI_BEAT_W  = (AXI_DATA_W == 128) ? 2 : 3;
   localparam logic [7:0]  AXI_LEN_VAL = (AXI_DATA_W == 128) ? 8'd3 : 8'd7;
-  localparam logic [2:0]  AXI_SZ_VAL  = (AXI_DATA_W == 128) ? 3'd4 : 3'd3;
+  localparam int unsigned AXI_ADDR_LSB = $clog2(AXI_STRB_W);
+  localparam logic [2:0]  AXI_SZ_VAL  = 3'(AXI_ADDR_LSB);
 
   // -------------------------------------------------------------------------
   // Non-Pow2 Masked Doubled-Vector Rotating RR Arbiter Helper (0 $mod/$div!)
@@ -1009,15 +1010,19 @@ module mosaic_l2_bank #(
     for (int unsigned m = 0; m < NUM_MASTERS; m = m + 1) begin
       logic [2:0] m_op;
       logic       m_is_pa;
-      logic       m_req_line, m_probe_match, m_background_ok;
+      logic       m_req_line, m_lookup_set, m_probe_match, m_background_ok;
       m_op    = tl_c_opcode_i[m*3 +: 3];
       m_is_pa = (m_op == OP_C_PROBE_ACK) || (m_op == OP_C_PROBE_ACK_DATA);
       m_req_line = tl_c_addr_i[m*PA_W+6 +: LINE_ADDR_W] == req_addr_q[PA_W-1:6];
+      // The lookup edge has not yet latched the current hit's tag/data way.
+      // After that edge the allocator can reserve it for a concurrent A.
+      m_lookup_set = (fsm_q == ST_TAG_DIR) &&
+                     (tl_c_addr_i[m*PA_W+6 +: SET_W] == req_addr_q[6 +: SET_W]);
       m_probe_match = ((fsm_q == ST_PROBE_SEND) || (fsm_q == ST_PROBE_WAIT)) && m_req_line;
       // A matching ProbeAckData has a reserved MSHR destination. Other dirty
       // C traffic needs a writeback slot and cannot replace an active
       // same-line transaction while its response or refill is in flight.
-      m_background_ok = ((fsm_q == ST_IDLE) || !m_req_line) && (!wb_pend_q || wb_b_fire_c) &&
+      m_background_ok = ((fsm_q == ST_IDLE) || !m_req_line) && !m_lookup_set && (!wb_pend_q || wb_b_fire_c) &&
                         !axi_arvalid_o; // preserve an offered AR across downstream stalls
       if (tl_c_valid_i[m]) begin
         c_elig_vec_c[m] = m_is_pa ? (!ztso_snoop_busy_i[m] &&
@@ -1958,7 +1963,8 @@ module mosaic_l2_bank #(
   // -------------------------------------------------------------------------
   // Gate AR behind !wb_active_q && !wb_pend_q so demand refill reads never overtake an in-flight WB
   assign axi_arvalid_o = (fsm_q == ST_AXI_RD) && !axi_ar_sent_q && !wb_active_q && !wb_pend_q;
-  assign axi_araddr_o  = {req_addr_q[PA_W-1:3], 3'b000}; // Critical-Word-First aligned beat!
+  // A WRAP starts on a bus-beat boundary, including an odd CPU word on AXI128.
+  assign axi_araddr_o  = {req_addr_q[PA_W-1:AXI_ADDR_LSB], {AXI_ADDR_LSB{1'b0}}};
   assign axi_arlen_o   = AXI_LEN_VAL;
   assign axi_arsize_o  = AXI_SZ_VAL;
   assign axi_arburst_o = 2'b10; // WRAP CWF for demand refill

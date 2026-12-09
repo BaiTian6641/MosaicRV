@@ -2,14 +2,14 @@
 #pragma once
 
 static void DriveDirtyC(BankAxiHarness& h, uint8_t op, uint64_t addr,
-                        const Line64B& line) {
-  h.dut.tl_c_valid_i = 1;
-  SetField(h.dut.tl_c_opcode_i, 0, 3, op);
-  SetField(h.dut.tl_c_param_i, 0, 3, 1);
-  SetField(h.dut.tl_c_size_i, 0, 3, 6);
-  SetField(h.dut.tl_c_source_i, 0, 4, 2);
-  SetField(h.dut.tl_c_addr_i, 0, 48, addr);
-  SetW512(reinterpret_cast<uint32_t*>(&h.dut.tl_c_line_i), line);
+                        const Line64B& line, unsigned master = 0) {
+  h.dut.tl_c_valid_i = 1U << master;
+  SetField(h.dut.tl_c_opcode_i, master * 3, 3, op);
+  SetField(h.dut.tl_c_param_i, master * 3, 3, 1);
+  SetField(h.dut.tl_c_size_i, master * 3, 3, 6);
+  SetField(h.dut.tl_c_source_i, master * 4, 4, 2);
+  SetField(h.dut.tl_c_addr_i, master * 48, 48, addr);
+  SetW512(reinterpret_cast<uint32_t*>(&h.dut.tl_c_line_i) + 16 * master, line);
 }
 
 static void EvaluateBank(BankAxiHarness& h) {
@@ -307,7 +307,65 @@ static void CheckRefillAndDBackpressure() {
               "WB: denied zero-data D is stable through six downstream stalls");
 }
 
+// Leave the previous A's hit in way 1. The current A needs way 0, the
+// replacement pointer's next victim. Remaining 4:2 tags use ZERO payloads.
+static void CheckLookupCollision(bool same_set) {
+  BankAxiHarness h;
+  h.Reset();
+  h.dut.ras_mode_i = 0;
+  constexpr uint64_t base = 0x4000, stride = 0x400;
+  const auto wanted = MakeRaw64Line(0xAAAABBBB11112222ULL);
+  const auto incoming = MakeRaw64Line(0x23456789ABCDBBAAULL);
+  bool installed = true;
+  for (unsigned way = 0; way < 4; ++way) {
+    auto line = way == 0 ? wanted : MakeRaw64Line(0x3333BBAA22448822ULL + way);
+    if (way >= BANK_DATA_WAYS) line = MakeZeroLine();
+    installed &= h.SendReleaseData(0, base + way * stride, 0, line);
+    h.DrainWb(24);
+  }
+  auto prior = h.DoA(0, base + stride, 0);
+  const auto before = h.ar_cnt;
+  h.dut.tl_a_valid_i = 1;
+  SetField(h.dut.tl_a_addr_i, 0, 48, base);
+  EvaluateBank(h);
+  const bool a_fire = (h.dut.tl_a_ready_o & 1U) != 0;
+  h.Step();
+  h.dut.tl_a_valid_i = 0;
+  const uint64_t c_pa = base + 4 * stride + (same_set ? 0 : 64);
+  DriveDirtyC(h, 5, c_pa, incoming, 1);
+  bool c_fire = false, c_in_lookup = false, d_fire = false, denied = false, corrupt = false;
+  Line64B got = {};
+  for (unsigned cycle = 0; cycle < 64 && !(c_fire && d_fire); ++cycle) {
+    EvaluateBank(h);
+    const bool c_now = (h.dut.tl_c_valid_i & h.dut.tl_c_ready_o) != 0;
+    if (cycle == 0) c_in_lookup = c_now;
+    if (h.dut.tl_d_valid_o && h.dut.tl_d_ready_i && h.dut.tl_d_opcode_o == 1) {
+      d_fire = true;
+      denied = h.dut.tl_d_denied_o;
+      corrupt = h.dut.tl_d_corrupt_o;
+      got = GetW512(reinterpret_cast<const uint32_t*>(&h.dut.tl_d_line_o));
+    }
+    h.Step();
+    if (c_now) {
+      c_fire = true;
+      h.dut.tl_c_valid_i = 0;
+    }
+  }
+  h.dut.tl_c_valid_i = 0;
+  h.DrainWb(24);
+  printf("  B1d geometry=4:%d same_set=%d A=%d C_lookup=%d C=%d D=%d denied=%d corrupt=%d AR=%llu exact_A=%d exact_C=%d backing_C=%d\n",
+         BANK_DATA_WAYS, same_set, a_fire, c_in_lookup, c_fire, d_fire, denied, corrupt,
+         static_cast<unsigned long long>(h.ar_cnt - before), LinesEqual(got, wanted),
+         LinesEqual(got, incoming), LinesEqual(h.GetDramLine(c_pa), incoming));
+  AUDIT_CHECK(installed && prior.ok && !prior.denied && a_fire && c_fire && d_fire &&
+              c_in_lookup == !same_set && !denied && !corrupt && h.ar_cnt == before &&
+              LinesEqual(got, wanted) && LinesEqual(h.GetDramLine(c_pa), incoming),
+              "B1d: lookup with same_set=%u returns A without AR and commits independent C", same_set);
+}
+
 static void RunWritebackContainmentCases() {
+  CheckLookupCollision(true);
+  CheckLookupCollision(false);
   for (uint8_t response : {0, 2, 3}) {
     CheckWritebackResponse(response);
     CheckSolicitedDirtyResponse(response);

@@ -1,0 +1,98 @@
+# Public inputs only, for the six existing main-bank cover predicates at depth 24.
+# Each independent cover witness can choose a case. No internal state is set.
+# interleave: ReleaseData and Get on one line. pressure: three RAW releases, then reread.
+# badbuddy: dirty RAW put, inject MBIST DBE, drop buddy in idle PERF mode, then read.
+# refill: downstream read error, then clean read. scrub: mirrored line DBE and repeated Get.
+# cancel: matching C release during a queued scrub.
+write (declare-const w26_scenario (_ BitVec 3))
+write (define-fun w26_interleave () Bool (= w26_scenario #b000))
+write (define-fun w26_pressure () Bool (= w26_scenario #b001))
+write (define-fun w26_badbuddy () Bool (= w26_scenario #b010))
+write (define-fun w26_refill () Bool (= w26_scenario #b011))
+write (define-fun w26_scrub () Bool (= w26_scenario #b100))
+write (define-fun w26_cancel () Bool (= w26_scenario #b101))
+always
+assume (bvule w26_scenario #b101)
+
+state 0
+assume (= [rst_i] true)
+assume (= [sym_a_valid_i] #b00)
+
+state 1:23
+assume (= [rst_i] false)
+
+always
+assume (= [tl_b_ready_i] true)
+assume (= [tl_d_ready_i] true)
+assume (= [axi_arready_i] true)
+assume (= [axi_awready_i] true)
+assume (= [axi_wready_i] true)
+assume (= [axi_bvalid_en_i] true)
+assume (= [axi_rvalid_en_i] true)
+assume (= [sym_a_lid_i] #x0)
+assume (= [sym_a_word_i] #b000000)
+assume (= [sym_a_wseed_i] #x1234)
+assume (= [sym_c_mode_i] (ite (or w26_scrub w26_cancel) #x1 (ite w26_interleave #x0 #x3)))
+assume (= [sym_c_seed_i] #x060a)
+assume (= [sym_c_pa_dirty_i] #b00)
+assume (= [sym_mbist_set_i] false)
+assume (= [sym_mbist_sub_i] #b000)
+assume (= [sym_mbist_way_i] #b00)
+assume (= [dom_flush_valid_i] false)
+assume (= [dom_flush_id_i] false)
+assume (= [axi_bresp_inj_i] #b00)
+
+state 1
+assume (= [sym_a_valid_i] (ite (or w26_pressure w26_scrub w26_cancel) #b00 #b01))
+assume (= [sym_a_is_put_i] (ite w26_badbuddy #b01 #b00))
+assume (= [sym_c_rel_valid_i] (ite (or w26_badbuddy w26_refill) #b00 #b01))
+assume (= [sym_c_lid_i] (ite w26_pressure #x1 #x0))
+
+state 2:7
+assume (= [sym_a_valid_i] (ite (or w26_interleave w26_refill) #b01 #b00))
+
+state 8
+assume (= [sym_a_valid_i] (ite (or w26_pressure w26_badbuddy) #b00 #b01))
+assume (= [sym_c_rel_valid_i] (ite w26_pressure #b01 #b00))
+
+state 9:15
+assume (= [sym_a_valid_i] (ite (or w26_pressure w26_badbuddy w26_cancel) #b00 #b01))
+
+state 16
+assume (= [sym_a_valid_i] (ite (or w26_badbuddy w26_cancel) #b00 #b01))
+assume (= [sym_mbist_inj_i] (ite w26_badbuddy true false))
+
+state 17:23
+assume (= [sym_a_valid_i] (ite w26_cancel #b00 #b01))
+assume (= [ras_mode_i] (ite (or w26_scrub w26_cancel) #b01 #b00))
+
+state 0 2:23
+assume (= [sym_a_is_put_i] #b00)
+
+state 0 2:7 9:11 17:23
+assume (= [sym_c_rel_valid_i] #b00)
+
+state 12:14 16
+assume (= [sym_c_rel_valid_i] (ite w26_cancel #b01 #b00))
+
+state 15
+assume (= [sym_c_rel_valid_i] (ite (or w26_pressure w26_cancel) #b01 #b00))
+assume (= [sym_c_lid_i] (ite w26_pressure #x2 #x0))
+
+state 0 2:14 16:23
+assume (= [sym_c_lid_i] #x0)
+
+state 0:6 8:15 17:23
+assume (= [sym_mbist_inj_i] false)
+
+state 7
+assume (= [sym_mbist_inj_i] (ite (or w26_scrub w26_cancel) true false))
+
+state 0:10
+assume (= [axi_rresp_inj_i] (ite w26_refill #b11 #b00))
+
+state 11:23
+assume (= [axi_rresp_inj_i] #b00)
+
+state 0:16
+assume (= [ras_mode_i] (ite w26_badbuddy #b11 (ite (or w26_scrub w26_cancel) #b01 #b00)))
