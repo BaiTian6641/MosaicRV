@@ -110,12 +110,14 @@ module w4_cluster_top #(
     parameter bit                         ENABLE_TMA_PMU          = 1'b0,
     parameter int unsigned                POD_STEER_MODE          = 1,
     parameter int unsigned                POD_STEER_BIAS          = 2,
+    // Physical data ways per bank. The production default retains one data way per tag way.
+    parameter int unsigned                L2_DATA_WAYS            = L2_WAYS,
     // Derived widths (strictly zero $mod/$div)
     localparam int unsigned               XLEN              = mosaic_cfg_pkg::MOSAIC_XLEN,
     localparam int unsigned               CORE_W            = (NUM_CORES <= 1) ? 1 : $clog2(NUM_CORES),
     localparam int unsigned               BANK_W            = (NUM_BANKS <= 1) ? 1 : $clog2(NUM_BANKS),
     localparam int unsigned               L2_SET_W          = (L2_SETS <= 1) ? 1 : $clog2(L2_SETS),
-    localparam int unsigned               L2_DWAY_W         = (L2_WAYS <= 1) ? 1 : $clog2(L2_WAYS),
+    localparam int unsigned               L2_DWAY_W         = (L2_DATA_WAYS <= 1) ? 1 : $clog2(L2_DATA_WAYS),
     localparam int unsigned               DOM_W             = (NUM_DOMAINS <= 1) ? 1 : $clog2(NUM_DOMAINS),
     localparam int unsigned               PPN_W             = PA_W - 12,
     localparam int unsigned               NUM_PODS_EFF      = (NUM_CORES >= 2) ? (NUM_CORES >> 1) : 1,
@@ -367,6 +369,10 @@ module w4_cluster_top #(
     input  logic [NUM_CORES*512-1:0]          tlc_rel_req_line_i       = '0,
     input  logic [NUM_CORES-1:0]              tlc_c_stall_i            = '0,
     output logic [NUM_CORES-1:0]              tlc_c_beat_fire_obs_o,
+    output logic [NUM_CORES-1:0]              tlc_release_data_fire_obs_o,
+    output logic [NUM_CORES-1:0]              tlc_probe_data_fire_obs_o,
+    output logic [NUM_CORES-1:0]              retire_valid_obs_o,
+    output logic [NUM_CORES*XLEN-1:0]         retire_pc_obs_o,
     output logic [NUM_CORES-1:0]              tlc_rel_ack_fire_obs_o,
     input  logic                              l2_tpl64_wr_valid_i      = 1'b0,
     input  logic [1:0]                        l2_tpl64_wr_idx_i        = 2'd0,
@@ -406,7 +412,10 @@ module w4_cluster_top #(
 
   localparam bit L2_OPT_TPL_EN   = (ENABLE_XOR_COMP >= 1);
   localparam bit L2_PACK_WAY_EN  = (ENABLE_XOR_COMP >= 2);
-  localparam int unsigned L2_DATA_WAYS = L2_WAYS; // 1:1 non-aliasing data ways
+  if ((L2_DATA_WAYS != L2_WAYS) &&
+      !((L2_WAYS == 4) && (L2_DATA_WAYS == 2) && (ENABLE_XOR_COMP != 0))) begin : g_err_data_ways
+    $error("w4_cluster_top: expected equal tag/data ways or compressed 4:2 geometry");
+  end
 
   // =========================================================================
   // 2. Reset, DFT & Clock-Gate Control
@@ -3019,6 +3028,10 @@ module w4_cluster_top #(
     assign l2_tl_a_addr[m*PA_W +: PA_W] = br_a_addr_w[PA_W-1:0];
 `ifdef MOSAIC_L2_CLUSTER_AUDIT_PORTS
     assign tlc_c_beat_fire_obs_o[m]  = br_c_valid_w && br_c_ready_c;
+    assign tlc_release_data_fire_obs_o[m] = br_c_valid_w && br_c_ready_c && (br_c_opcode_w == 3'd7);
+    assign tlc_probe_data_fire_obs_o[m] = br_c_valid_w && br_c_ready_c && (br_c_opcode_w == 3'd5);
+    assign retire_valid_obs_o[m] = core_ret_valid_w[m];
+    assign retire_pc_obs_o[m*XLEN +: XLEN] = core_ret_pc_w[m];
     assign tlc_rel_ack_fire_obs_o[m] = l2_tl_d_valid[m] && l2_tl_d_ready[m] &&
                                        (l2_tl_d_opcode[m*3 +: 3] == 3'd6);
 `endif

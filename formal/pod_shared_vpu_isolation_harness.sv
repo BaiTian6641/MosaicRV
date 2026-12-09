@@ -4,7 +4,7 @@
 //                                        and D=2 DCLS Safety Proof Harness for
 //                                        `rtl/core/mosaic_pod_shared_vpu.sv`.
 //
-// Proves (bmc + unbounded k-induction prove + cover + 3 RTL mutants killed):
+// Proves (bmc + unbounded k-induction prove + cover + 4 RTL mutants killed):
 //   P1. SPLIT Slice 0 VRF non-interference (arbitrary Slice 1 traffic/commits).
 //   P2. SPLIT Slice 1 VRF non-interference (arbitrary Slice 0 traffic/commits).
 //   P3. SPLIT Per-slice VCSR (vtype/vl/vstart/vxsat/vxrm/fflags) non-interference.
@@ -12,6 +12,8 @@
 //   P5. FUSED Zero-stall Slice 0 direct ownership & Slice 1 isolation.
 //   P6. LOCKSTEP D=2 DCLS pre-publication zero-escape (`dcls_escaped_writes==0`)
 //       and same-cycle clamp + sticky fault latch on any divergence / fault inj.
+//   P7. Each accepted lockstep leader receives a single matching follower
+//       notification at D=2, held until accepted. Flush cancels notifications.
 // ============================================================================
 
 `default_nettype none
@@ -259,6 +261,60 @@ module pod_shared_vpu_isolation_harness (
     end
   end
 
+  // Independent response scoreboard. The encoded response includes every bit
+  // either slice can consume, including illegal/trap and the destination.
+  typedef struct packed {
+    logic [127:0] data;
+    logic [15:0] mask;
+    logic is_mask;
+    logic [4:0] fflags;
+    logic vxsat, illegal, fp64_trap;
+    logic [6:0] tag;
+    logic [4:0] vd;
+  } expected_pkt_t;
+  expected_pkt_t lead_pkt_w, follow_pkt_w, expected_pkt_q;
+  wire [127:0] expected_vrf = expected_pkt_q.is_mask ? {112'd0, expected_pkt_q.mask} : expected_pkt_q.data;
+  logic lead_fire_w, follow_fire_w;
+  logic lead_prev_q, due_q, waited_q;
+  assign lead_pkt_w = {s0_rsp_data_w, s0_rsp_mask_w, s0_rsp_ismk_w, s0_rsp_fflg_w,
+                       s0_rsp_vxsat_w, s0_rsp_ill_w, s0_fp64_trap_w, s0_rsp_tag_w, s0_rsp_vd_w};
+  assign follow_pkt_w = {s1_rsp_data_w, s1_rsp_mask_w, s1_rsp_ismk_w, s1_rsp_fflg_w,
+                         s1_rsp_vxsat_w, s1_rsp_ill_w, s1_fp64_trap_w, s1_rsp_tag_w, s1_rsp_vd_w};
+  assign lead_fire_w = s0_rsp_valid_w && s0_rsp_ready_i;
+  assign follow_fire_w = s1_rsp_valid_w && s1_rsp_ready_i;
+  always_ff @(posedge clk_i) begin
+    if (!rst_ni || flush_i || pod_mode_i != MODE_LOCKSTEP) begin
+      lead_prev_q <= 1'b0;
+      due_q       <= 1'b0;
+      waited_q    <= 1'b0;
+    end else begin
+      lead_prev_q <= lead_fire_w;
+      due_q       <= lead_prev_q || (due_q && !follow_fire_w);
+      if (lead_fire_w) begin
+        expected_pkt_q <= lead_pkt_w;
+        waited_q       <= 1'b0;
+      end else if (due_q && !follow_fire_w) begin
+        waited_q <= 1'b1;
+      end
+    end
+    if (f_past_valid_q && rst_ni && pod_mode_i == MODE_LOCKSTEP) begin
+      p_follower_due: assert (s1_rsp_valid_w == (due_q && !dcls_clamp_w && !flush_i));
+      if (lead_prev_q || due_q) begin
+        p_lead_only_once: assert (!s0_rsp_valid_w);
+      end
+      if (s1_rsp_valid_w) begin
+        p_follower_payload: assert (follow_pkt_w == expected_pkt_q);
+      end
+      if (flush_i) begin
+        p_flush_no_leader: assert (!s0_rsp_valid_w);
+      end
+`ifdef FORMAL_COVER
+      c_paired_after_stall: cover (follow_fire_w && waited_q);
+      c_flush_follow_due: cover (due_q && flush_i && !dcls_fault_w);
+`endif
+    end
+  end
+
   // =========================================================================
   // Assertions (Inductive Invariants across ALL Cycles)
   // =========================================================================
@@ -288,6 +344,13 @@ module pod_shared_vpu_isolation_harness (
     end
 
     if (f_past_valid_q && $past(rst_ni) && rst_ni) begin
+      // Even if a flush revokes the notification after S0 consumed a legal
+      // result, S1's architectural VRF must receive that same result.
+      if ($past(pod_mode_i == MODE_LOCKSTEP && !expected_pkt_q.illegal && expected_pkt_q.vd == f_watch_reg &&
+                !s1_vrf_ext_wr_en_i && (follow_fire_w ||
+                (flush_i && !dcls_clamp_w && (lead_prev_q || due_q))))) begin
+        p_follower_vrf_matches_leader: assert (s1_watch_vrf_w == $past(expected_vrf));
+      end
       // --------------------------------------------------------------------
       // P1: SPLIT Slice 0 VRF Non-Interference
       //     (Slice 1 external writes or Slice 1 commits NEVER alter s0_vrf!)

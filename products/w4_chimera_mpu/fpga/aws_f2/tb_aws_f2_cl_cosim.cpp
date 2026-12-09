@@ -1947,7 +1947,10 @@ int RunBenchmarkMode(const std::string& name,
 int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
 
-  std::string elf_path = "build/fw/f2_boot_selftest.elf";
+  const std::string sku_name = w4_sku_expected::kSkuName;
+  const std::string expected_banner = "MOSAICRV_F2_CL_BOOT_OK SKU=" + sku_name + "\n";
+  std::string elf_path = EXPECTED_CL_PROFILE_ID == 0 ? "build/fw/f2_boot_selftest.elf"
+                                                     : "build/fw/" + sku_name + "/f2_boot_selftest.elf";
   bool custom_elf = false;
   bool bench_mode = false;
   bool identity_only = false;
@@ -2075,7 +2078,7 @@ int main(int argc, char** argv) {
       }
 
       if (!custom_elf && !rx_ping_sent &&
-          uart_log.find("MOSAICRV_F2_CL_BOOT_OK SKU=W4_STD_PROD\n") != std::string::npos) {
+          uart_log.find(expected_banner) != std::string::npos) {
         sim.OclWrite(kRegUartRxData, static_cast<uint32_t>('P'));
         rx_ping_sent = true;
       }
@@ -2111,7 +2114,7 @@ int main(int argc, char** argv) {
   }
 
   if (!custom_elf) {
-    if (uart_log.find("MOSAICRV_F2_CL_BOOT_OK SKU=W4_STD_PROD\n") == std::string::npos ||
+    if (uart_log.find(expected_banner) == std::string::npos ||
         uart_log.find("PING_ACK\n") == std::string::npos) {
       std::fprintf(stderr, "FAIL [BOOT]: UART banner/echo mismatch! Got:\n%s\n", uart_log.c_str());
       return 1;

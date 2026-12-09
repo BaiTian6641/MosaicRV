@@ -233,12 +233,14 @@ module w2_pod_top #(
   logic        s0_uarch_rst_w, s1_uarch_rst_w;
   logic        irq_mask_w, l0_flash_inv_w, l0_snoop_en_w;
   logic        pred_clear_w, proto_reject_w;
+  logic [1:0]  state_mode_w;
 
   mosaic_trimode_dcls_ctrl #(
       .TIME_SKEW (DCLS_TIME_SKEW),
       .IRQ_W     (16),
       .XLEN      (XLEN),
-      .RET_W     (1)
+      .RET_W     (1),
+      .STATE_MODE_OUTPUT (1'b1)
   ) u_dcls_ctrl (
       .clk_i                 (clk_i),
       .safety_rst_n_i        (rst_ni),
@@ -300,7 +302,9 @@ module w2_pod_top #(
       .s1_trap_valid_i       (s1_trap_v_w),
       .s1_trap_cause_i       (s1_trap_c_w),
       .s1_chimera_oob_i      (s1_oob_w),
-      .ecc_dbe_i             (ecc_dbe_i),
+      // Cause bit 6 is the external monitor channel. The sticky VPU port
+      // distinguishes a vector mismatch from an external memory ECC alarm.
+      .ecc_dbe_i             (ecc_dbe_i || vpu_dcls_fault_o),
       .selftest_en_i         (dcls_selftest_en_i),
       .inj_err_i             (dcls_inj_err_i),
       .inj_field_sel_i       (dcls_inj_field_sel_i),
@@ -311,7 +315,7 @@ module w2_pod_top #(
       .ext_store_strb_o      (ext_store_strb_o),
       .fsm_state_code_o      (dcls_fsm_state_code_o),
       .legacy_fusion_state_o (fusion_state_o),
-      .active_mode_o         (active_mode_o),
+      .active_mode_o         (state_mode_w),
       .admit_hold_o          (admit_hold_w),
       .s0_admit_hold_o       (s0_admit_hold_w),
       .s1_admit_hold_o       (s1_admit_hold_w),
@@ -332,6 +336,7 @@ module w2_pod_top #(
       .o_fault_cnt_o         (dcls_fault_cnt_o)
   );
 
+  assign active_mode_o = dcls_safe_fault_o ? 2'd3 : state_mode_w;
   assign effective_width_o = (active_mode_o == 2'd1) ? 5'(BASE_WIDTH * 2) : 5'(BASE_WIDTH);
 
   // Synchronized active-low reset for synchronous core/VPU/Tile-L0 domains
@@ -382,10 +387,11 @@ module w2_pod_top #(
   logic [4:0]  s0_vpu_fflg_w, s1_vpu_fflg_w;
   logic        s0_vpu_vxsat_w, s1_vpu_vxsat_w;
 
-  // In LOCKSTEP mode (active_mode_o == 2'd2) OR during lockstep sync (l0_lockstep_mode_o),
-  // Slice 1 receives the D=2 cycle-staggered IMEM/DMEM responses from u_dcls_ctrl!
+  // LOCKSTEP_SYNC first holds new admissions and drains the old independent
+  // slices. Their last memory/VPU responses still belong to SPLIT. The
+  // controller begins staggered uarch resets only after both slices are idle.
   logic in_lockstep_c;
-  assign in_lockstep_c = l0_lockstep_mode_o || (active_mode_o == 2'd2);
+  assign in_lockstep_c = l0_lockstep_mode_o && !pred_clear_w;
 
   logic        s0_eff_imem_rsp_v_c, s1_eff_imem_rsp_v_c;
   logic [63:0] s0_eff_imem_rsp_d_c, s1_eff_imem_rsp_d_c;
@@ -634,7 +640,12 @@ module w2_pod_top #(
   // 3. SINGLE Shared 1x128-bit VLEN=128 Pod VPU (`mosaic_pod_shared_vpu`)
   // =========================================================================
   logic [1:0] vpu_pod_mode_c;
-  assign vpu_pod_mode_c = (active_mode_o == 2'd3) ? 2'd2 : active_mode_o;
+  logic vpu_flush_c;
+  // The comparator keeps seeing LOCKSTEP on its own fault cycle. It clamps
+  // the consumers immediately and retains the source for software diagnosis.
+  assign vpu_pod_mode_c = pred_clear_w ? 2'd0 : state_mode_w;
+  assign vpu_flush_c = (state_mode_w == 2'd3) || (dcls_safe_fault_o && !vpu_dcls_fault_o) ||
+                       (pred_clear_w ? s0_uarch_rst_w : l0_flash_inv_w);
 
   /* verilator lint_off PINCONNECTEMPTY */
   mosaic_pod_shared_vpu #(
@@ -646,7 +657,7 @@ module w2_pod_top #(
   ) u_shared_vpu (
       .clk_i                 (clk_i),
       .rst_ni                (rst_sync_n_c),
-      .flush_i               (l0_flash_inv_w),
+      .flush_i               (vpu_flush_c),
       .pod_mode_i            (vpu_pod_mode_c),
       .dcls_inj_err_i        (vpu_dcls_inj_err_i),
       .dcls_fault_o          (vpu_dcls_fault_o),

@@ -1,0 +1,40 @@
+[tasks]
+prove_44 w4
+prove_42 w2
+cover_44 w4 reach
+cover_42 w2 reach
+scrub_44 w4 scrub
+scrub_42 w2 scrub
+
+[options]
+prove_44: mode prove
+prove_42: mode prove
+reach: mode cover
+scrub: mode prove
+prove_44: depth 5
+prove_42: depth 5
+reach: depth 26
+
+[engines]
+prove_44: smtbmc --nopresat z3
+prove_42: smtbmc --nopresat z3
+reach: smtbmc --nopresat z3
+scrub: abc pdr
+
+[script]
+prove_44: read -formal -sv -I. -DFORMAL_WB_CONTAINMENT mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv
+prove_42: read -formal -sv -I. -DFORMAL_WB_CONTAINMENT mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv
+reach: read -formal -sv -I. -DFORMAL_WB_CONTAINMENT -DFORMAL_WB_COVER mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv
+scrub: read -formal -sv -I. -DFORMAL_WB_CONTAINMENT -DFORMAL_SCRUB_REVOKE mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv
+w4: chparam -set DATA_WAYS 4 -set TAG_WAYS 4 -set NUM_MASTERS 2 -set NUM_SETS 2 -set PA_W 16 -set AXI_DATA_W 128 -set PRCT_ENTRIES 4 -set SLO_ENTRIES 4 -set NUM_DOMAINS 2 -set MOXOR_COMP_EN 1 -set ECC_EN 1 mosaic_l2_bank
+w2: chparam -set DATA_WAYS 2 -set TAG_WAYS 4 -set NUM_MASTERS 2 -set NUM_SETS 2 -set PA_W 16 -set AXI_DATA_W 128 -set PRCT_ENTRIES 4 -set SLO_ENTRIES 4 -set NUM_DOMAINS 2 -set MOXOR_COMP_EN 1 -set ECC_EN 1 mosaic_l2_bank
+prep -flatten -top mosaic_l2_bank
+memory_map
+opt -full
+
+[files]
+rtl/common/mosaic_icg.sv
+rtl/common/mosaic_sram_1rw.sv
+rtl/core/mosaic_l2_xor_comp.sv
+rtl/core/mosaic_l2_bank.sv
+formal/l2_wb_containment_props.svh

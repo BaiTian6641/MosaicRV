@@ -8,7 +8,7 @@
 #
 # Usage on AWS FPGA Developer AMI (Vivado 2024.2 + aws-fpga f2 branch):
 #   source $AWS_FPGA_REPO_DIR/hdk_setup.sh
-#   ./hdk/aws_build_dcp_from_cl.sh [--cl-profile W4_STD_PROD|W4_F2_BRINGUP] \
+#   ./hdk/aws_build_dcp_from_cl.sh [--cl-profile <profile>] \
 #       [--clock_recipe_a A1] [--mode small_shell] [--aws_clk_gen] [--dry-run]
 # ============================================================================
 set -euo pipefail
@@ -37,7 +37,7 @@ usage() {
   cat <<'EOF'
 Usage: ./hdk/aws_build_dcp_from_cl.sh [options] [-- <extra aws_build_dcp_from_cl.py args>]
   --cl <name>                 Custom Logic name (default: cl_mosaicrv)
-  --cl-profile <profile>      W4_STD_PROD (primary full-width) or W4_F2_BRINGUP (VU47P fallback)
+  --cl-profile <profile>      W4_STD_PROD, W4_F2_BRINGUP, W4_POD_F2, or W8_POD_F2
   --clock_recipe_a <A0|A1|A2> AWS F2 Clock Group A recipe (default: A1, clk_main_a0=250 MHz)
   --clock_recipe_b <B0..B5>   AWS F2 Clock Group B recipe (default: B2)
   --clock_recipe_c <C0..C3>   AWS F2 Clock Group C recipe (default: C0)
@@ -111,8 +111,10 @@ done
 case "${CL_PROFILE}" in
   W4_STD_PROD)   CL_PROFILE_ID=0 ;;
   W4_F2_BRINGUP) CL_PROFILE_ID=1 ;;
+  W4_POD_F2)     CL_PROFILE_ID=2 ;;
+  W8_POD_F2)     CL_PROFILE_ID=3 ;;
   *)
-    echo "ERROR: invalid --cl-profile '${CL_PROFILE}' (expected W4_STD_PROD or W4_F2_BRINGUP)" >&2
+    echo "ERROR: invalid --cl-profile '${CL_PROFILE}'" >&2
     exit 2 ;;
 esac
 
@@ -146,12 +148,14 @@ echo "=== [1/3] Generating ${CL_PROFILE} RTL Manifest (GIT_SHA=0x${CL_GIT_SHA}, 
 if [[ "${CL_PROFILE}" == "W4_STD_PROD" ]]; then
   MANIFEST_OUT="${PROD_DIR}/build/sku_W4_STD_PROD"
   python3 "${PROD_DIR}/scripts/gen_product_manifest.py" --sku W4_STD_PROD --out "${MANIFEST_OUT}"
-  EXPECTED_CFG_HASH="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["hw_cfg_hash64_hex"].removeprefix("0x"))' "${MANIFEST_OUT}/sku_identity.json")"
-else
+elif [[ "${CL_PROFILE}" == "W4_F2_BRINGUP" ]]; then
   MANIFEST_OUT="${CL_DIR}/build/profile_W4_F2_BRINGUP"
   python3 "${CL_DIR}/scripts/gen_f2_bringup_manifest.py" --out "${MANIFEST_OUT}"
-  EXPECTED_CFG_HASH="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["cl_hw_cfg_hash64_hex"].removeprefix("0x"))' "${MANIFEST_OUT}/f2_bringup_identity.json")"
+else
+  MANIFEST_OUT="${CL_DIR}/build/profile_${CL_PROFILE}"
+  python3 "${CL_DIR}/scripts/gen_f2_pod_manifest.py" --profile "${CL_PROFILE}" --out "${MANIFEST_OUT}"
 fi
+EXPECTED_CFG_HASH="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["hw_cfg_hash64_hex"].removeprefix("0x"))' "${MANIFEST_OUT}/sku_identity.json")"
 export EXPECTED_CFG_HASH
 export CL_MANIFEST_DIR="${MANIFEST_OUT}"
 

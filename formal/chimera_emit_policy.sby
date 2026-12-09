@@ -1,0 +1,26 @@
+[tasks]
+w1
+w2
+w4
+w8
+
+[options]
+mode prove
+depth 1
+
+[engines]
+abc pdr
+
+[script]
+read_verilog -sv mosaic_chimera_emit_policy.svh chimera_emit_policy_reference.sv
+w1: chparam -set EMIT_W 1 mosaic_chimera_emit_policy chimera_emit_policy_reference
+w2: chparam -set EMIT_W 2 mosaic_chimera_emit_policy chimera_emit_policy_reference
+w4: chparam -set EMIT_W 4 mosaic_chimera_emit_policy chimera_emit_policy_reference
+w8: chparam -set EMIT_W 8 mosaic_chimera_emit_policy chimera_emit_policy_reference
+proc
+miter -equiv -flatten -make_assert chimera_emit_policy_reference mosaic_chimera_emit_policy equiv_top
+prep -top equiv_top
+
+[files]
+rtl/core/mosaic_chimera_emit_policy.svh
+formal/chimera_emit_policy_reference.sv

@@ -4,17 +4,17 @@
 //
 // Proves byte-exact refinement, unique-line invariant, zero stale forwarding,
 // and strict coherence/ordering properties for `rtl/core/mosaic_wcb.sv` under
-// BMC, unbounded k-induction (`prove`), reachability (`cover`), and 4 compile-
+// BMC, unbounded k-induction (`prove`), reachability (`cover`), and 5 compile-
 // time RTL negative-control mutants:
 //   - MOSAIC_WCB_MUTANT_DROP_OLD_BYTE
 //   - MOSAIC_WCB_MUTANT_STALE_FWD
 //   - MOSAIC_WCB_MUTANT_COALESCE_NC_IO
 //   - MOSAIC_WCB_MUTANT_IGNORE_EXT_SNOOP
-//
+//   - MOSAIC_WCB_MUTANT_DUAL_DRAIN
 // Uses universally-quantified constant symbolic byte coordinates
-// `(track_tag_q, track_word_q, track_byte_q)` to prove byte-exact refinement
+// `(track_tag_i, track_word_i, track_byte_i)` to prove byte-exact refinement
 // `{WCB overlay over backing mem} == ref_mem` for EVERY byte of EVERY word of
-// EVERY line with zero loss of generality and ultra-fast unbounded induction.
+// EVERY line in the geometry and address space selected by the SBY task.
 // ============================================================================
 
 `default_nettype none
@@ -64,6 +64,7 @@ module wcb_coherence_ordering_harness #(
     // Symbolic downstream drain handshakes (both 64B line & 8B beat ports)
     input  logic                 drain_line_ready_i,
     input  logic                 drain_beat_ready_i,
+    input  logic [1:0]           drain_beat_sel_i,
 
     // Universally-quantified symbolic tracked byte coordinates (held constant)
     input  logic [TAG_W-1:0]     track_tag_i,
@@ -111,7 +112,6 @@ module wcb_coherence_ordering_harness #(
   logic [WCB_ENTRIES*IDX_W-1:0]      f_order_flat_o;
   logic                              f_drain_active_o;
   logic [IDX_W-1:0]                  f_drain_idx_o;
-  logic                              f_beat_started_o;
   logic [IDLE_CNT_W-1:0]             f_idle_cnt_o;
 
   logic                        wcb_empty_o;
@@ -151,6 +151,7 @@ module wcb_coherence_ordering_harness #(
       .ext_snoop_pa_i            (ext_snoop_pa_i),
       .ext_snoop_hit_o           (ext_snoop_hit_o),
       .drain_all_i               (drain_all_i),
+      .drain_beat_sel_i          (drain_beat_sel_i),
       .drain_line_valid_o        (drain_line_valid_o),
       .drain_line_ready_i        (drain_line_ready_i),
       .drain_line_pa_o           (drain_line_pa_o),
@@ -180,7 +181,6 @@ module wcb_coherence_ordering_harness #(
       .f_order_flat_o            (f_order_flat_o),
       .f_drain_active_o          (f_drain_active_o),
       .f_drain_idx_o             (f_drain_idx_o),
-      .f_beat_started_o          (f_beat_started_o),
       .f_idle_cnt_o              (f_idle_cnt_o),
       .wcb_empty_o               (wcb_empty_o),
       .wcb_full_o                (wcb_full_o),
@@ -234,9 +234,21 @@ module wcb_coherence_ordering_harness #(
 
   logic line_hs_c, beat_hs_c, enq_hs_c, drain_done_c;
   assign line_hs_c    = drain_line_valid_o && drain_line_ready_i;
-  assign beat_hs_c    = drain_beat_valid_o && drain_beat_ready_i && !line_hs_c;
+  assign beat_hs_c    = drain_beat_valid_o && drain_beat_ready_i;
   assign enq_hs_c     = enq_valid_i && enq_ready_o;
   assign drain_done_c = line_hs_c || (beat_hs_c && drain_beat_last_o);
+
+  // Count MMIO at the public interfaces. Strict enqueues serialize this
+  // independent ledger to at most one accepted device write at a time.
+  wire io_accept_c = enq_hs_c && enq_is_nc_io_i && (|enq_be_i);
+  wire io_drain_c  = (line_hs_c && drain_line_nc_io_o) || (beat_hs_c && drain_beat_nc_io_o);
+  logic io_pending_q, beat_started_q;
+  always_ff @(posedge clk) begin
+    if (rst || io_drain_c) io_pending_q <= 1'b0;
+    else if (io_accept_c) io_pending_q <= 1'b1;
+    if (rst || drain_done_c) beat_started_q <= 1'b0;
+    else if (beat_hs_c) beat_started_q <= 1'b1;
+  end
 
   logic f_past_valid;
   initial f_past_valid = 1'b0;
@@ -317,12 +329,11 @@ module wcb_coherence_ordering_harness #(
       assume (track_byte_i == $past(track_byte_i));
     end
 
-    // Downstream drains via either 64B line port or 8B beat port, not both
-    // simultaneously on the exact same cycle (standard valid/ready contract).
-    assume (!(drain_line_valid_o && drain_line_ready_i &&
-              drain_beat_valid_o && drain_beat_ready_i));
-
     if (!rst) begin
+      p_drain_mutex: assert (!(line_hs_c && beat_hs_c));
+      assert (io_pending_q == (|(f_valid_o & f_nc_io_o)));
+      if (io_accept_c) assert (!io_pending_q);
+      if (io_drain_c)  assert (io_pending_q && drain_done_c);
       // ======================================================================
       // 1. Structural & Inductive Invariants (1-inductive closure for prove)
       // ======================================================================
@@ -361,7 +372,7 @@ module wcb_coherence_ordering_harness #(
           if (f_nc_io_o[e] || f_aq_rl_o[e]) begin
             assert (f_strict_o[e]);
           end
-          if (!f_beat_started_o || (f_drain_idx_o != IDX_W'(e))) begin
+          if (!beat_started_q || (f_drain_idx_o != IDX_W'(e))) begin
             assert (f_full_line_o[e] == (&dut_be[e]));
           end
         end
@@ -370,18 +381,17 @@ module wcb_coherence_ordering_harness #(
       if (f_drain_active_o) begin
         assert (f_valid_o[f_drain_idx_o]);
         assert (|dut_be[f_drain_idx_o]);
-        if (!f_beat_started_o) begin
-          assert (drain_line_valid_o);
+        assert (drain_line_valid_o ^ drain_beat_valid_o);
+        if (drain_line_valid_o) begin
+          assert (!beat_started_q);
           assert (drain_line_full_o == (&drain_line_be_o));
-        end else begin
-          assert (!drain_line_valid_o);
         end
-        if (BEAT_DRAIN_EN) begin
-          assert (drain_beat_valid_o);
+        if (drain_beat_valid_o) begin
+          assert (BEAT_DRAIN_EN);
           assert (|drain_beat_be_o);
         end
       end else begin
-        assert (!f_beat_started_o);
+        assert (!beat_started_q);
         assert (!drain_line_valid_o);
         assert (!drain_beat_valid_o);
       end
@@ -391,6 +401,9 @@ module wcb_coherence_ordering_harness #(
         assert (wcb_cnt_o == CNT_W'(1));
         assert (f_drain_active_o);
         assert (f_strict_o[f_drain_idx_o]);
+        // A strict enqueue always carries exactly one 8-byte word and cannot
+        // coalesce. Its first accepted beat must also retire the entry.
+        if (BEAT_DRAIN_EN) assert (drain_beat_last_o);
         assert (!enq_ready_o);
       end
 
@@ -472,6 +485,25 @@ module wcb_coherence_ordering_harness #(
 
       // Next-cycle temporal checks (guarded by f_past_valid && !$past(rst))
       if (f_past_valid && !$past(rst)) begin
+        if (f_drain_active_o && !$past(f_drain_active_o && !drain_done_c)) begin
+          assert (drain_beat_valid_o == (BEAT_DRAIN_EN &&
+                  (drain_line_full_o ? $past(drain_beat_sel_i[1]) : $past(drain_beat_sel_i[0]))));
+        end
+        if ($past(drain_line_valid_o && !drain_line_ready_i)) begin
+          assert (drain_line_valid_o);
+          assert ($stable({drain_line_pa_o, drain_line_full_o, drain_line_nc_io_o,
+                           drain_line_aq_rl_o, drain_line_be_o[{track_word_i,track_byte_i}],
+                           drain_line_data_o[{track_word_i,track_byte_i,3'b000} +: 8]}));
+        end
+        if ($past(drain_beat_valid_o && !drain_beat_ready_i)) begin
+          assert (drain_beat_valid_o);
+          assert ($stable({drain_beat_pa_o, drain_beat_be_o, drain_beat_data_o[{track_byte_i,3'b000} +: 8],
+                           drain_beat_full_line_o, drain_beat_nc_io_o, drain_beat_aq_rl_o, drain_beat_last_o}));
+        end
+        if ($past(beat_hs_c && !drain_beat_last_o)) begin
+          assert (drain_beat_valid_o && (drain_beat_pa_o > $past(drain_beat_pa_o)));
+          assert (beat_tag_c == $past(beat_tag_c));
+        end
         // Accepted strict store (NC/IO, aq_rl, Ztso) must enter alone, never
         // coalesce, preserve flags, and start draining immediately
         if ($past(enq_hs_c && (|enq_be_i) &&
@@ -518,7 +550,7 @@ module wcb_coherence_ordering_harness #(
       // C1: Byte-exact coalescing + full-line drain completion
       cover (o_coalesce_ctr >= 32'd2 && o_full_line_drain_ctr >= 32'd1 && wcb_empty_o);
       // C2: Serialized multi-beat 8B drain
-      cover (BEAT_DRAIN_EN && f_beat_started_o && drain_beat_valid_o && drain_beat_last_o && drain_beat_ready_i);
+      cover (BEAT_DRAIN_EN && beat_started_q && beat_hs_c && drain_beat_last_o);
       // C3: Full younger-load forwarding hit
       cover (ld_snoop_full_fwd_o && (ld_snoop_be_i == 8'hFF));
       // C4: Partial-overlap younger-load hazard triggering urgent drain
@@ -535,6 +567,8 @@ module wcb_coherence_ordering_harness #(
       cover (drain_all_i && wcb_full_o);
       // C10: Non-vacuity check: tracked byte actively buffered in WCB (differs from backing mem)
       cover (ref_byte_q != back_byte_q && overlay_byte_c == ref_byte_q && (ref_byte_q != 8'h00));
+      cover (io_pending_q && line_hs_c && drain_beat_ready_i);
+      cover (io_pending_q && beat_hs_c && drain_line_ready_i);
 `endif
     end
   end

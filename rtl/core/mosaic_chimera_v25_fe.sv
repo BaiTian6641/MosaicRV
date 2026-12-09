@@ -37,6 +37,8 @@ lint_off -rule PINMISSING -file "*" -match "*uoc_switch_bank_v_o*"
 `endif
 `endif
 
+`include "mosaic_chimera_emit_policy.svh"
+
 module mosaic_chimera_v25_fe #(
     parameter int unsigned EMIT_W              = 4,
     parameter int unsigned LUT_ENTRIES         = 256,
@@ -392,7 +394,6 @@ module mosaic_chimera_v25_fe #(
     logic              use_uc_c;
     logic              uc_raw_hit_w;
     logic              uc_fast_tag_hit_w;
-    logic              uc_sys_int_gt0_c;
     logic              uc_any_oob_w;
     /* verilator lint_off UNUSEDSIGNAL */
     logic [31:0]       uc_oob_off_w;
@@ -2566,81 +2567,47 @@ module mosaic_chimera_v25_fe #(
     logic [EMIT_W*3-1:0]  pre_emit_class_c;
     logic [EMIT_W*6-1:0]  pre_emit_op_c;
     logic [EMIT_W*64-1:0] pre_emit_pc_c;
-    logic [EMIT_W-1:0]    pre_emit_sa_c;
     logic [EMIT_W-1:0]    filt_emit_valid_c;
-    logic [EMIT_W-1:0]    filt_emit_sa_c;
     logic [EMIT_W-1:0]    filt_sys_int_c;
     logic [4:0]           filt_sys_op_c;
     logic [63:0]          filt_sys_pc_c;
 
-    // ARCH-P0-09: If a cached UOC bundle encounters a masked UOP_SYSTEM intercept on lane k > 0
-    // (oldest intercepted lane > 0), force a UOC miss fallback to the cold path so EVERY intercepted
-    // UOP_SYSTEM carries its exact lane-k PC in sepc/mepc (lane 0 PC is exact and stays warm!).
-    always_comb begin : comb_uc_sys_int_gt0
-        logic       seen_l0_int_v;
-        logic [2:0] u_cls_v;
-        logic [5:0] u_op6_v;
-        logic       u_hit_v;
-        seen_l0_int_v    = 1'b0;
-        uc_sys_int_gt0_c = 1'b0;
-        u_cls_v          = 3'd0;
-        u_op6_v          = 6'd0;
-        u_hit_v          = 1'b0;
-        for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
-            u_cls_v = uc_uop_cls_w[k*3 +: 3];
-            u_op6_v = uc_uop_op_w[k*6 +: 6];
-            u_hit_v = !native_bypass_o && uc_uop_valid_w[k] && (u_cls_v == 3'd5) &&
-                      !u_op6_v[5] && sys_intercept_mask_i[u_op6_v[4:0]];
-            if (k == 0) begin
-                seen_l0_int_v = u_hit_v;
-            end else if (!seen_l0_int_v && u_hit_v) begin
-                uc_sys_int_gt0_c = 1'b1;
-            end
-        end
-    end
-
-    assign uoc_hit_o         = uc_raw_hit_w && !uc_sys_int_gt0_c;
-    assign use_uc_c          = uoc_hit_o && !uc_any_oob_w;
+    logic [EMIT_W-1:0] lane_intercept_c;
+    mosaic_chimera_emit_policy #(.EMIT_W(EMIT_W)) i_emit_policy (
+        .native_i(native_bypass_o), .raw_hit_i(uc_raw_hit_w), .oob_i(uc_any_oob_w),
+        .mask_i(sys_intercept_mask_i),
+        .warm_valid_i(uc_uop_valid_w), .cold_valid_i(iso_emit_valid_w),
+        .warm_class_i(uc_uop_cls_w), .cold_class_i(iso_emit_class_w),
+        .warm_op_i(uc_uop_op_w), .cold_op_i(iso_emit_op_w),
+        .warm_auth_i(uc_uop_sa_w), .cold_auth_i(iso_emit_sa_w),
+        .warm_last_i(uc_uop_ml_w), .cold_last_i(iso_emit_ml_w),
+        .hit_o(uoc_hit_o), .use_warm_o(use_uc_c),
+        .intercept_o(lane_intercept_c), .store_auth_o(emit_store_auth_o)
+    );
     assign pre_emit_valid_c  = use_uc_c ? uc_uop_valid_w : (uc_any_oob_w ? '0 : iso_emit_valid_w);
     assign pre_emit_class_c  = use_uc_c ? uc_uop_cls_w   : iso_emit_class_w;
     assign pre_emit_op_c     = use_uc_c ? uc_uop_op_w    : iso_emit_op_w;
     assign pre_emit_pc_c     = use_uc_c ? {EMIT_W{uoc_hit_pc_c}} : iso_emit_pc_w;
-    assign pre_emit_sa_c     = use_uc_c ? uc_uop_sa_w    : iso_emit_sa_w;
 
     always_comb begin : comb_sys_intercept_filter
         logic       seen_hit_v;
-        logic [2:0] l_cls_v;
-        logic [5:0] l_op6_v;
-        logic       l_hit_v;
         seen_hit_v        = 1'b0;
         filt_emit_valid_c = pre_emit_valid_c;
-        filt_emit_sa_c    = pre_emit_sa_c;
         filt_sys_int_c    = '0;
         filt_sys_hit_c    = 1'b0;
         filt_sys_op_c     = 5'd0;
         filt_sys_pc_c     = 64'd0;
-        l_cls_v           = 3'd0;
-        l_op6_v           = 6'd0;
-        l_hit_v           = 1'b0;
 
         for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
-            l_cls_v = pre_emit_class_c[k*3 +: 3];
-            l_op6_v = pre_emit_op_c[k*6 +: 6];
-            // Active guest mode only (!native_bypass_o): intercept masked UOP_SYSTEM (class 3'd5)
-            // ARCH-P0-09: Guard with !l_op6_v[5] so ops 32..63 NEVER alias 0..31!
-            l_hit_v = !native_bypass_o && pre_emit_valid_c[k] && (l_cls_v == 3'd5) &&
-                      !l_op6_v[5] && sys_intercept_mask_i[l_op6_v[4:0]];
             if (seen_hit_v) begin
                 // Squash all younger lanes k+1..EMIT_W-1 and revoke store authorization
                 filt_emit_valid_c[k] = 1'b0;
-                filt_emit_sa_c[k]    = 1'b0;
-            end else if (l_hit_v) begin
+            end else if (lane_intercept_c[k]) begin
                 // Preserve lanes 0..k-1; flag lane k for precise EXC_VIRTUAL_INSN (cause=22)
                 filt_sys_int_c[k] = 1'b1;
                 filt_sys_hit_c    = 1'b1;
-                filt_sys_op_c     = l_op6_v[4:0];
+                filt_sys_op_c     = pre_emit_op_c[k*6 +: 5];
                 filt_sys_pc_c     = pre_emit_pc_c[k*64 +: 64];
-                filt_emit_sa_c[k] = 1'b0;
                 seen_hit_v        = 1'b1;
             end
         end
@@ -2739,8 +2706,6 @@ module mosaic_chimera_v25_fe #(
 
     assign emit_macro_first_o   = use_uc_c ? uc_uop_mf_w    : iso_emit_mf_w;
     assign emit_macro_last_o    = use_uc_c ? uc_uop_ml_w    : iso_emit_ml_w;
-    // I05 strict AtomicMacro store gate: NEVER authorize a store/AMO when macro_last == 0!
-    assign emit_store_auth_o    = filt_emit_sa_c & emit_macro_last_o;
     assign emit_sys_intercept_o = filt_sys_int_c;
     assign sys_intercept_hit_o  = filt_sys_hit_c;
     assign sys_intercept_op_o   = filt_sys_op_c;

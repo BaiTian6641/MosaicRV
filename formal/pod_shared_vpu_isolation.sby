@@ -5,6 +5,7 @@ cover_isolation
 mutant_cross_write
 mutant_starve_s1
 mutant_skip_dcls
+mutant_early_follower
 
 [options]
 bmc_isolation: mode bmc
@@ -28,6 +29,10 @@ mutant_skip_dcls: mode bmc
 mutant_skip_dcls: depth 8
 mutant_skip_dcls: expect fail
 
+mutant_early_follower: mode bmc
+mutant_early_follower: depth 9
+mutant_early_follower: expect fail
+
 [engines]
 smtbmc --nopresat z3
 
@@ -45,6 +50,7 @@ cover_isolation: read_slang --single-unit -I. --top pod_shared_vpu_isolation_har
 mutant_cross_write: read_slang --single-unit -I. --top pod_shared_vpu_isolation_harness -DFORMAL -DFORMAL_INIT_RESET -DMOSAIC_SHARED_VPU_MUTANT_CROSS_WRITE mosaic_pod_shared_vpu.sv pod_shared_vpu_isolation_harness.sv
 mutant_starve_s1: read_slang --single-unit -I. --top pod_shared_vpu_isolation_harness -DFORMAL -DFORMAL_INIT_RESET -DMOSAIC_SHARED_VPU_MUTANT_STARVE_S1 mosaic_pod_shared_vpu.sv pod_shared_vpu_isolation_harness.sv
 mutant_skip_dcls: read_slang --single-unit -I. --top pod_shared_vpu_isolation_harness -DFORMAL -DFORMAL_INIT_RESET -DMOSAIC_SHARED_VPU_MUTANT_SKIP_DCLS mosaic_pod_shared_vpu.sv pod_shared_vpu_isolation_harness.sv
+mutant_early_follower: read_slang --single-unit -I. --top pod_shared_vpu_isolation_harness -DFORMAL -DFORMAL_INIT_RESET -DMOSAIC_SHARED_VPU_MUTANT_EARLY_FOLLOWER mosaic_pod_shared_vpu.sv pod_shared_vpu_isolation_harness.sv
 
 prep -flatten -top pod_shared_vpu_isolation_harness
 memory_map

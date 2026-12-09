@@ -363,8 +363,14 @@ module l2_tlc_coherence (
   always_comb begin : comb_c_elig
     any_c_probeack_ready_elig_c = 1'b0;
     for (int unsigned m = 0; m < 3; m = m + 1) begin
+      // An expected dirty ProbeAckData has a reserved MSHR destination.
+      // Unsolicited dirty C needs a free WB slot. A plain ProbeAck has no
+      // payload and remains eligible regardless of background WB pressure.
       if (tl_c_valid_i[m] && !ztso_snoop_busy_i[m] &&
-          ((tl_c_opcode_i[m*3 +: 3] == 3'd4) || (tl_c_opcode_i[m*3 +: 3] == 3'd5))) begin
+          ((tl_c_opcode_i[m*3 +: 3] == 3'd4) ||
+           ((tl_c_opcode_i[m*3 +: 3] == 3'd5) &&
+            ((f_fsm_state_o == 3'd2) || (f_fsm_state_o == 3'd3)) &&
+            (tl_c_addr_i[m*16+6 +: 10] == tl_b_addr_o[15:6])))) begin
         any_c_probeack_ready_elig_c = 1'b1;
       end
     end

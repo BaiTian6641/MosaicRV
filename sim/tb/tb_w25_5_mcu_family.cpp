@@ -828,6 +828,8 @@ struct W2PodHarness {
   bool s1_ip = false, s1_dp = false, s1_dwe = false;
   uint64_t s1_ia = 0, s1_da = 0, s1_dwd = 0; uint8_t s1_ds = 0;
   uint64_t verified_ext_stores = 0;
+  uint64_t ext_store_addr = 0, ext_store_data = 0;
+  uint8_t ext_store_strb = 0;
 
   void step() {
     dut.s0_imem_req_ready_i = 1; dut.s0_dmem_req_ready_i = 1;
@@ -844,7 +846,12 @@ struct W2PodHarness {
     dut.s1_dmem_rsp_rdata_i = (s1_dp && !s1_dwe) ? ram1.read64(s1_da & ~7ULL) : 0;
 
     dut.eval();
-    if (dut.ext_store_valid_o && !dut.dcls_bus_clamp_o) ++verified_ext_stores;
+    if (dut.ext_store_valid_o && !dut.dcls_bus_clamp_o) {
+      ++verified_ext_stores;
+      ext_store_addr = dut.ext_store_addr_o;
+      ext_store_data = dut.ext_store_data_o;
+      ext_store_strb = dut.ext_store_strb_o;
+    }
 
     bool n0i = dut.s0_imem_req_valid_o && dut.s0_imem_req_ready_i; uint64_t n0ia = dut.s0_imem_req_addr_o;
     bool n0d = dut.s0_dmem_req_valid_o && dut.s0_dmem_req_ready_i; bool n0dw = dut.s0_dmem_req_we_o;
@@ -909,8 +916,118 @@ struct W2PodHarness {
   }
 };
 
+// Both W1s retire a shared vector result D=2 cycles apart. Reuse the same vd
+// and request tag for the second dependent instruction, then observe the
+// architectural store after both comparisons have passed.
+enum class LockstepVectorCase { Clean, OutstandingSplit, OperandBit, ComparatorInjection };
+
+static void check_lockstep_vector_retirement(LockstepVectorCase test) {
+  W2PodHarness h;
+  uint64_t pc = 0x80000000ULL;
+  auto emit = [&](uint32_t insn) {
+    h.ram0.write32(pc, insn);
+    h.ram1.write32(pc, insn);
+    pc += 4;
+  };
+  for (int i = 0; i < 16; ++i) emit(enc_i(i & 3, 0, 0, 8, 0x13));
+  emit(enc_vsetivli(1, 4, 0x10));         // vl=4, e32
+  emit(enc_opv(0, 1, 2, 1, 0, 3));       // v3 = v2 + v1
+  emit(enc_opv(0, 1, 3, 1, 0, 3));       // v3 += v1
+  emit(enc_u(0x40008, 6, 0x37));
+  emit(enc_i(1, 6, 1, 6, 0x13));         // x6 = 0x80010000
+  emit(enc_i(0x55, 0, 0, 5, 0x13));
+  emit(enc_s(0, 5, 6, 3, 0x23));
+  emit(enc_j(0, 0));
+
+  h.reset();
+  if (test == LockstepVectorCase::OutstandingSplit) {
+    for (int i = 0; i < 160 && !h.dut.vpu_s0_grants_o; ++i) h.step();
+    CHECK(h.dut.vpu_s0_grants_o == 1 && !h.dut.vpu_pipe_retires_o,
+          "Request DCLS entry with a real SPLIT vector instruction outstanding");
+  }
+  h.dut.lockstep_req_i = 1;
+  for (int i = 0; i < 40 && h.dut.active_mode_o != 2; ++i) h.step();
+  h.dut.lockstep_req_i = 0;
+  // The public mode also covers LOCKSTEP_SYNC; wait for RUN before sampling
+  // counters reset by the staggered microarchitectural reset.
+  for (int i = 0; i < 80 && !h.dut.dcls_lockstep_cyc_o; ++i) h.step();
+  unsigned before_pipe_retires = h.dut.vpu_pipe_retires_o;
+  for (unsigned r = 1; r <= 2; ++r) {
+    h.dut.s0_vrf_ext_wr_en_i = h.dut.s1_vrf_ext_wr_en_i = 1;
+    h.dut.s0_vrf_ext_wr_addr_i = h.dut.s1_vrf_ext_wr_addr_i = r;
+    for (unsigned lane = 0; lane < 4; ++lane) {
+      uint32_t value = (r == 1 ? 10U : 1U) + lane;
+      h.dut.s0_vrf_ext_wr_data_i[lane] = value;
+      bool flip = test == LockstepVectorCase::OperandBit && r == 1 && lane == 1;
+      h.dut.s1_vrf_ext_wr_data_i[lane] = flip ? value ^ 1U : value;
+    }
+    h.step();
+  }
+  h.dut.s0_vrf_ext_wr_en_i = h.dut.s1_vrf_ext_wr_en_i = 0;
+  h.dut.vpu_dcls_inj_err_i = test == LockstepVectorCase::ComparatorInjection;
+  int retire[2][2] = {{-1, -1}, {-1, -1}};
+  bool saw_local = false, first_alarm_clamped = false;
+  for (int cycle = 0; cycle < 300; ++cycle) {
+    unsigned before[2] = {h.dut.s0_vpu_retire_cnt_o, h.dut.s1_vpu_retire_cnt_o};
+    h.step();
+    if (!saw_local && h.dut.vpu_dcls_fault_o) {
+      saw_local = true;
+      first_alarm_clamped = h.dut.dcls_bus_clamp_o && h.dut.dcls_safe_fault_o &&
+                            h.dut.active_mode_o == 3 && !h.dut.ext_store_valid_o;
+    }
+    if (h.dut.dcls_fault_cause_mask_o & 0x40) h.dut.vpu_dcls_inj_err_i = 0;
+    unsigned after[2] = {h.dut.s0_vpu_retire_cnt_o, h.dut.s1_vpu_retire_cnt_o};
+    for (int s = 0; s < 2; ++s) {
+      if (before[s] < 2 && after[s] == before[s] + 1) retire[s][before[s]] = cycle;
+    }
+  }
+  uint32_t lead[4], follower[4];
+  h.vrf_rd(0, 3, lead);
+  h.vrf_rd(1, 3, follower);
+  if (test == LockstepVectorCase::OperandBit || test == LockstepVectorCase::ComparatorInjection) {
+    bool clean_dest = true;
+    for (unsigned lane = 0; lane < 4; ++lane) clean_dest &= !lead[lane] && !follower[lane];
+    std::printf("  VPU_FAULT source=%s local=%u safe=%u first_clamp=%u cause=0x%x mode=%u ext_stores=%llu\n",
+                test == LockstepVectorCase::OperandBit ? "operand_bit" : "comparator_hook",
+                unsigned(h.dut.vpu_dcls_fault_o), unsigned(h.dut.dcls_safe_fault_o),
+                unsigned(first_alarm_clamped),
+                unsigned(h.dut.dcls_fault_cause_mask_o), unsigned(h.dut.active_mode_o),
+                static_cast<unsigned long long>(h.verified_ext_stores));
+    CHECK(first_alarm_clamped && h.dut.vpu_dcls_fault_o && h.dut.dcls_fault_cause_mask_o == 0x40 &&
+          h.dut.dcls_safe_fault_o && h.dut.active_mode_o == 3 && h.dut.dcls_bus_clamp_o &&
+          h.dut.dcls_fault_cnt_o == 1 && h.dut.vpu_pipe_retires_o == before_pipe_retires &&
+          !h.dut.s0_vpu_retire_cnt_o && !h.dut.s1_vpu_retire_cnt_o && clean_dest &&
+          !h.verified_ext_stores && !h.dut.dcls_escaped_stores_o && !h.ram0.read64(0x80010000ULL),
+          "VPU mismatch immediately clamps the bus, latches SAFE_FAULT and holds the dependent store");
+    return;
+  }
+  bool exact = true;
+  for (unsigned lane = 0; lane < 4; ++lane) {
+    exact &= lead[lane] == 21U + 3U * lane && follower[lane] == lead[lane];
+  }
+  CHECK(h.dut.active_mode_o == 2 && !h.dut.dcls_safe_fault_o && !h.dut.vpu_dcls_fault_o &&
+        !h.dut.dcls_fault_cause_mask_o && exact &&
+        h.dut.vpu_pipe_retires_o - before_pipe_retires == 2 &&
+        h.dut.s0_vpu_retire_cnt_o == 2 && h.dut.s1_vpu_retire_cnt_o == 2,
+        "Lockstep two dependent same-tag vadd instructions retire once with all four lanes exact");
+  CHECK(retire[0][0] >= 0 && retire[0][1] > retire[0][0] &&
+        retire[1][0] == retire[0][0] + 2 && retire[1][1] == retire[0][1] + 2,
+        "Real W1 vector retirement preserves D=2 on both instructions");
+  std::printf("  VECTOR_RETIRE entry=%s lead=%d,%d follower=%d,%d ext_stores=%llu\n",
+              test == LockstepVectorCase::OutstandingSplit ? "split_pending" : "idle",
+              retire[0][0], retire[0][1], retire[1][0], retire[1][1],
+              static_cast<unsigned long long>(h.verified_ext_stores));
+  CHECK(h.verified_ext_stores == 1 && h.ext_store_addr == 0x80010000ULL && h.ext_store_data == 0x55 &&
+        h.ext_store_strb == 0xff && h.ram0.read64(0x80010000ULL) == 0x55,
+        "Lockstep scalar store after the vector dependency publishes exactly once");
+}
+
 int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
+  check_lockstep_vector_retirement(LockstepVectorCase::Clean);
+  check_lockstep_vector_retirement(LockstepVectorCase::OutstandingSplit);
+  check_lockstep_vector_retirement(LockstepVectorCase::OperandBit);
+  check_lockstep_vector_retirement(LockstepVectorCase::ComparatorInjection);
   W2PodHarness h;
 
   std::printf("=== TARGET_W2_POD: W2 Pod (2xW1 <-> 1xW2 <-> D=2 DCLS + 4K+4K<->8K L0 + Shared VPU) ===\n");

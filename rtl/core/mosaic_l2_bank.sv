@@ -927,6 +927,18 @@ module mosaic_l2_bank #(
   logic                   wb_pend_q;
   logic [LINE_ADDR_W-1:0] wb_pend_addr_q;
   logic [511:0]           wb_pend_line_q;
+  // A ReleaseAck or a dirty probe response transfers the last dirty copy
+  // to this bank. On a failed writeback the backing line is untrustworthy, even
+  // after tag replacement, a domain switch, CMO, or another write to the PA.
+  // Save the first failed physical line. A second distinct failure contains
+  // the entire bank without ever replacing the first failure record. Reset
+  // clears containment only as part of recovery with valid backing memory.
+  logic                   wb_poison_valid_q, wb_poison_all_q;
+  logic [LINE_ADDR_W-1:0] wb_poison_addr_q;
+  logic                   wb_b_fire_c, wb_custody_fail_c;
+  assign wb_b_fire_c       = axi_bvalid_i && axi_bready_o;
+  assign wb_custody_fail_c = wb_b_fire_c && (axi_bresp_i != 2'b00) &&
+                             (!wb_wait_q || probe_got_dirty_q);
 
   // Pending ReleaseAck (from voluntary Channel C Release/ReleaseData)
   logic                   rel_ack_pend_q;
@@ -997,10 +1009,19 @@ module mosaic_l2_bank #(
     for (int unsigned m = 0; m < NUM_MASTERS; m = m + 1) begin
       logic [2:0] m_op;
       logic       m_is_pa;
+      logic       m_req_line, m_probe_match, m_background_ok;
       m_op    = tl_c_opcode_i[m*3 +: 3];
       m_is_pa = (m_op == OP_C_PROBE_ACK) || (m_op == OP_C_PROBE_ACK_DATA);
+      m_req_line = tl_c_addr_i[m*PA_W+6 +: LINE_ADDR_W] == req_addr_q[PA_W-1:6];
+      m_probe_match = ((fsm_q == ST_PROBE_SEND) || (fsm_q == ST_PROBE_WAIT)) && m_req_line;
+      // A matching ProbeAckData has a reserved MSHR destination. Other dirty
+      // C traffic needs a writeback slot and cannot replace an active
+      // same-line transaction while its response or refill is in flight.
+      m_background_ok = ((fsm_q == ST_IDLE) || !m_req_line) && (!wb_pend_q || wb_b_fire_c) &&
+                        !axi_arvalid_o; // preserve an offered AR across downstream stalls
       if (tl_c_valid_i[m]) begin
-        c_elig_vec_c[m] = m_is_pa ? !ztso_snoop_busy_i[m]
+        c_elig_vec_c[m] = m_is_pa ? (!ztso_snoop_busy_i[m] &&
+                                      ((m_op == OP_C_PROBE_ACK) || m_probe_match || m_background_ok))
                                   : (!rel_ack_pend_q && (fsm_q == ST_IDLE) && !wb_active_q);
       end
     end
@@ -1059,11 +1080,22 @@ module mosaic_l2_bank #(
   logic [NUM_MASTERS-1:0] a_grant_oh_c;
   logic [MID_W-1:0]       a_grant_mid_c;
   logic                   a_can_accept_c;
+  logic [LINE_ADDR_W-1:0] a_line_addr_c;
+  logic                   a_wb_conflict_c, a_quarantined_c;
 
   assign a_grant_oh_c   = rr_pick_onehot(tl_a_valid_i, rr_a_ptr_q);
   assign a_grant_mid_c  = oh_to_idx(a_grant_oh_c);
+  assign a_line_addr_c  = tl_a_addr_i[a_grant_mid_c*PA_W+6 +: LINE_ADDR_W];
+  // Until B, even an L2 hit must not pass a same-line background write.
+  // Once the first fault is recorded a different B error can quarantine
+  // the whole bank, so wait for outstanding writes before admitting more A.
+  assign a_wb_conflict_c = !wb_poison_all_q &&
+      ((wb_active_q && (wb_poison_valid_q || (wb_addr_q == a_line_addr_c))) ||
+       (wb_pend_q && (wb_poison_valid_q || (wb_pend_addr_q == a_line_addr_c))));
+  assign a_quarantined_c = wb_poison_all_q ||
+                            (wb_poison_valid_q && (wb_poison_addr_q == a_line_addr_c));
   assign a_can_accept_c = (fsm_q == ST_IDLE) && !c_can_accept_c && !rel_ack_pend_q &&
-                          !cmo_req_valid_i && (|tl_a_valid_i);
+                          !cmo_req_valid_i && !a_wb_conflict_c && (|tl_a_valid_i);
   assign tl_a_ready_o   = a_can_accept_c ? a_grant_oh_c : {NUM_MASTERS{1'b0}};
 
   // -------------------------------------------------------------------------
@@ -1511,7 +1543,10 @@ module mosaic_l2_bank #(
                                ((fsm_q == ST_DECODE_RSP) && buddy_rd_req_q) ||
                                mshr_data_write_c || mbist_en_i;
   assign buddy_wr_exec_c     = !sram_port_busy_hi_c && buddy_wr_still_valid_c;
-  assign scrub_exec_c        = !sram_port_busy_hi_c && !buddy_wr_exec_c && scrub_still_valid_c;
+  assign scrub_exec_c        = !sram_port_busy_hi_c && !buddy_wr_exec_c && scrub_still_valid_c &&
+      !(dom_flush_valid_i && dom_flush_id_i == scrub_dom_q) &&
+      !(cmo_can_accept_c && cmo_req_op_i[0] &&
+        (cmo_req_all_i || (cmo_set_c == scrub_set_q && cmo_tag_c == scrub_tag_q)));
 
   always_comb begin : comb_enc_feed
     comp_enc_valid_c = 1'b0;
@@ -2138,6 +2173,9 @@ module mosaic_l2_bank #(
       wb_pend_q            <= 1'b0;
       wb_pend_addr_q       <= {LINE_ADDR_W{1'b0}};
       wb_pend_line_q       <= 512'd0;
+      wb_poison_valid_q    <= 1'b0;
+      wb_poison_all_q      <= 1'b0;
+      wb_poison_addr_q     <= '0;
       buddy_wr_pend_q      <= 1'b0;
       buddy_wr_set_q       <= {SET_W{1'b0}};
       buddy_wr_dway_q      <= {DWAY_W{1'b0}};
@@ -2442,7 +2480,7 @@ module mosaic_l2_bank #(
             wb_beat_cnt_q <= wb_beat_cnt_q + {{(AXI_BEAT_W-1){1'b0}}, 1'b1};
           end
         end
-        if (wb_aw_sent_q && wb_w_done_q && axi_bvalid_i && axi_bready_o) begin
+        if (wb_b_fire_c) begin
           if (axi_bresp_i != 2'b00) begin
             if (wb_wait_q) begin
               // Propagate synchronous write-through SLVERR/DECERR to waiting Channel D response
@@ -2451,9 +2489,6 @@ module mosaic_l2_bank #(
               if (buddy_valid_q[req_set_c] && (buddy_tway_q[req_set_c] == hit_tway_q)) begin
                 buddy_valid_q[req_set_c] <= 1'b0;
               end
-            end else begin
-              // Flag asynchronous writeback bus error
-              ras_uncorr_q <= 1'b1;
             end
           end
           wb_wait_q    <= 1'b0;
@@ -2588,14 +2623,16 @@ module mosaic_l2_bank #(
             hit_buddy_mir_q   <= wr_buddy_alloc_ok_c;
           end else begin
             // Voluntary ReleaseData or standalone ProbeAckData -> write through to AXI DRAM
-            if (!wb_active_q && !(wb_aw_sent_q && wb_w_done_q && axi_bvalid_i && axi_bready_o)) begin
+            // A completing write frees the head in this cycle. With a queued
+            // tail the old tail advances and the new line occupies the tail.
+            if (!wb_active_q || (wb_b_fire_c && !wb_pend_q)) begin
               wb_active_q   <= 1'b1;
               wb_aw_sent_q  <= 1'b0;
               wb_w_done_q   <= 1'b0;
               wb_beat_cnt_q <= {AXI_BEAT_W{1'b0}};
               wb_addr_q     <= c_addr_c[PA_W-1:6];
               wb_line_q     <= c_line_c;
-            end else if (!wb_pend_q) begin
+            end else begin
               wb_pend_q      <= 1'b1;
               wb_pend_addr_q <= c_addr_c[PA_W-1:6];
               wb_pend_line_q <= c_line_c;
@@ -2622,7 +2659,7 @@ module mosaic_l2_bank #(
             req_pg16k_q       <= tl_a_pg16k_i[a_grant_mid_c];
             req_cas_q         <= tl_a_cas_i[a_grant_mid_c];
             req_cas_cmp_q     <= tl_a_cas_cmp_i[a_grant_mid_c*64 +: 64];
-            mshr_line_valid_q <= 1'b0;
+            mshr_line_valid_q <= a_quarantined_c;
             sram_rd_pend_q    <= 1'b0;
             buddy_rd_req_q    <= 1'b0;
             buddy_rd_pend_q   <= 1'b0;
@@ -2632,8 +2669,14 @@ module mosaic_l2_bank #(
             need_data_wr_q    <= 1'b0;
             wb_wait_q         <= 1'b0;
             axi_r_err_q       <= 1'b0;
-            wb_err_rsp_q      <= 1'b0;
-            fsm_q             <= ST_TAG_DIR;
+            wb_err_rsp_q      <= a_quarantined_c;
+            fsm_q             <= a_quarantined_c ? ST_DECODE_RSP : ST_TAG_DIR;
+            if (a_quarantined_c) begin
+              // Reuse the registered D error path. No tag lookup, probe,
+              // SRAM change, AXI access, or grant of ownership is issued.
+              hit_enc_mode_q <= 3'd5;
+              grant_param_q  <= CAP_TON;
+            end
           end else begin
             sram_rd_pend_q   <= 1'b0;
             buddy_rd_req_q   <= 1'b0;
@@ -3060,6 +3103,16 @@ module mosaic_l2_bank #(
           fsm_q <= ST_IDLE;
         end
       endcase
+      // Highest priority over simultaneous RAS decode status pulses.
+      if (wb_custody_fail_c) begin
+        ras_uncorr_q <= 1'b1;
+        if (!wb_poison_valid_q) begin
+          wb_poison_valid_q <= 1'b1;
+          wb_poison_addr_q  <= wb_addr_q;
+        end else if (wb_poison_addr_q != wb_addr_q) begin
+          wb_poison_all_q <= 1'b1;
+        end
+      end
     end
   end
 
@@ -3283,6 +3336,9 @@ module mosaic_l2_bank #(
 `endif
 `endif
 
+`ifdef FORMAL_WB_CONTAINMENT
+`include "l2_wb_containment_props.svh"
+`endif
 endmodule : mosaic_l2_bank
 
 `default_nettype wire

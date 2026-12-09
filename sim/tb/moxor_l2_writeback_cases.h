@@ -1,0 +1,318 @@
+// Directed bank-level cases using the full-line AXI slave in tb_w24_moxor_l2_audit.cpp.
+#pragma once
+
+static void DriveDirtyC(BankAxiHarness& h, uint8_t op, uint64_t addr,
+                        const Line64B& line) {
+  h.dut.tl_c_valid_i = 1;
+  SetField(h.dut.tl_c_opcode_i, 0, 3, op);
+  SetField(h.dut.tl_c_param_i, 0, 3, 1);
+  SetField(h.dut.tl_c_size_i, 0, 3, 6);
+  SetField(h.dut.tl_c_source_i, 0, 4, 2);
+  SetField(h.dut.tl_c_addr_i, 0, 48, addr);
+  SetW512(reinterpret_cast<uint32_t*>(&h.dut.tl_c_line_i), line);
+}
+
+static void EvaluateBank(BankAxiHarness& h) {
+  h.DriveAxiComb();
+  h.dut.clk_i = 0;
+  h.dut.eval();
+}
+
+static bool AcceptDirtyC(BankAxiHarness& h, uint8_t op, uint64_t addr,
+                         const Line64B& line) {
+  DriveDirtyC(h, op, addr, line);
+  for (unsigned i = 0; i < 100; ++i) {
+    EvaluateBank(h);
+    bool fire = (h.dut.tl_c_ready_o & 1) != 0;
+    h.Step();
+    if (fire) {
+      h.dut.tl_c_valid_i = 0;
+      return true;
+    }
+  }
+  h.dut.tl_c_valid_i = 0;
+  return false;
+}
+
+static void CheckWritebackResponse(uint8_t response) {
+  BankAxiHarness h;
+  h.Reset();
+  constexpr uint64_t pa = 0x4000;
+  constexpr uint64_t peer = 0xc040;
+  const auto old_line = MakeRaw64Line(0x1111);
+  const auto new_line = MakeRaw64Line(0x2222);
+  const auto repaired_line = MakeRaw64Line(0x3333);
+  h.InitLine(pa, old_line);
+  h.InitLine(peer, MakeStar32Line(0x8888000000000000ULL, 0x31));
+  auto acquire = h.DoA(0, pa, 0, 6, 1);
+  AUDIT_CHECK(acquire.ok && !acquire.denied && LinesEqual(acquire.line, old_line),
+              "WB %u: original owner receives exact old 64B", response);
+  h.inj_b_err = response != 0;
+  h.inj_b_resp = response;
+  h.hold_b = true;
+  h.dut.tl_d_ready_i = 0;
+  h.dut.axi_awready_i = h.dut.axi_wready_i = 0;
+  const bool accepted = AcceptDirtyC(h, 7, pa, new_line);
+  bool held_ack = true;
+  for (int n = 0; n < 3; ++n) {
+    EvaluateBank(h);
+    held_ack &= h.dut.tl_d_valid_o && h.dut.tl_d_opcode_o == 6 &&
+                h.dut.tl_d_source_o == 2 && !h.dut.tl_d_denied_o;
+    h.Step();
+  }
+  h.dut.tl_d_ready_i = 1;
+  h.dut.axi_awready_i = 1;
+  h.Step();  // ReleaseAck and AW, with W still stalled.
+  h.dut.axi_wready_i = 1;
+  h.dut.tl_a_valid_i = 1;
+  SetField(h.dut.tl_a_opcode_i, 0, 3, 4);
+  SetField(h.dut.tl_a_addr_i, 0, 48, pa);
+  SetField(h.dut.tl_a_size_i, 0, 3, 3);
+  SetField(h.dut.tl_a_source_i, 0, 4, 1);
+  SetField(h.dut.tl_a_mask_i, 0, 8, 0xff);
+  bool blocked = true;
+  const auto ar_before = h.ar_cnt;
+  for (int n = 0; n < 15; ++n) {
+    EvaluateBank(h);
+    blocked &= !(h.dut.tl_a_ready_o & 1) && !h.dut.axi_arvalid_o;
+    h.Step();
+  }
+  h.hold_b = false;
+  EvaluateBank(h);
+  const bool b_fired = h.dut.axi_bvalid_i && h.dut.axi_bready_o;
+  blocked &= !(h.dut.tl_a_ready_o & 1);
+  h.Step();
+  h.inj_b_err = false;
+  AUDIT_CHECK(accepted && held_ack && b_fired && blocked && h.ar_cnt == ar_before,
+              "WB %u: held ReleaseAck is stable; same-line A waits through B", response);
+
+  // Keep the same A valid until DoA observes its handshake.
+  h.dut.pod_fused_en_i = 1;
+  auto immediate = h.DoA(0, pa, 0);
+  bool immediate_ok = response ? (immediate.denied && immediate.corrupt && immediate.word == 0)
+                               : (!immediate.denied && LinesEqual(immediate.line, new_line));
+  const auto expected_dram = response ? old_line : new_line;
+  AUDIT_CHECK(immediate.ok && immediate_ok && h.ar_cnt == ar_before &&
+              LinesEqual(h.GetDramLine(pa), expected_dram) &&
+              (h.sticky_ras_uncorr == (response != 0)),
+              "WB %u: resident fastlane candidate has the required outcome", response);
+
+  for (unsigned i = 1; i <= 8; ++i) {
+    const auto other = pa + i * 0x400;
+    const auto expected = MakeRaw64Line(0x100 + i);
+    h.InitLine(other, expected);
+    const auto read = h.DoA(0, other, 0);
+    AUDIT_CHECK(read.ok && !read.denied && LinesEqual(read.line, expected),
+                "WB %u: distinct same-set replacement %u served", response, i);
+  }
+  // Explicit invalidation also removes dependence on a particular replacement policy.
+  h.dut.cmo_req_valid_i = 1;
+  h.dut.cmo_req_all_i = 1;
+  h.dut.cmo_req_op_i = 3;
+  EvaluateBank(h);
+  AUDIT_CHECK(h.dut.cmo_req_ready_o, "WB %u: whole-bank CMO accepted", response);
+  h.Step();
+  h.dut.cmo_req_valid_i = 0;
+  h.dut.dom_flush_valid_i = 1;
+  h.dut.dom_flush_id_i = 0;
+  h.Step();
+  h.dut.dom_flush_valid_i = 0;
+  auto old_ar = h.ar_cnt;
+  auto after = h.DoA(1, pa, 1, 4, 0, 0, 0xff, true, true);
+  bool after_ok = response ? (after.denied && after.corrupt && after.word == 0 && h.ar_cnt == old_ar)
+                           : (!after.denied && LinesEqual(after.line, new_line) && h.ar_cnt == old_ar + 1);
+  AUDIT_CHECK(after.ok && after_ok,
+              "WB %u: peer reread after replacement + CMO/domain flush (D=%d denied=%d corrupt=%d ARs=%u OLD=%d NEW=%d)",
+              response, after.ok, after.denied, after.corrupt, unsigned(h.ar_cnt - old_ar),
+              LinesEqual(after.line, old_line), LinesEqual(after.line, new_line));
+  if (!response) return;
+
+  const auto old_aw = h.aw_cnt;
+  for (uint8_t op : {0, 1, 2, 3, 6, 7}) {
+    auto d = h.DoA(1, pa, 1, op, 0, 0x4444);
+    bool payload = (op == 2 || op == 3 || op == 6);
+    AUDIT_CHECK(d.ok && d.denied && d.corrupt == payload && d.word == 0 &&
+                h.aw_cnt == old_aw && h.ar_cnt == old_ar,
+                "WB %u: quarantined A opcode %u denied without AXI access", response, op);
+  }
+  h.inj_b_err = true;
+  bool repeat = h.SendReleaseData(0, pa, 0, new_line);
+  h.inj_b_err = false;
+  auto healthy = h.DoA(0, peer, 0);
+  AUDIT_CHECK(repeat && healthy.ok && !healthy.denied &&
+              LinesEqual(healthy.line, h.GetDramLine(peer)),
+              "WB %u: duplicate fault on same PA leaves other line serviceable", response);
+  bool repair = h.SendReleaseData(0, pa, 0, repaired_line);
+  auto after_repair = h.DoA(0, pa, 0);
+  AUDIT_CHECK(repair && LinesEqual(h.GetDramLine(pa), repaired_line) &&
+              after_repair.ok && after_repair.denied && after_repair.corrupt,
+              "WB %u: ordinary successful C write cannot clear quarantine", response);
+
+  h.inj_b_err = true;
+  h.inj_b_resp = (response == 2) ? 3 : 2;
+  bool second = h.SendReleaseData(0, peer, 0, new_line);
+  h.inj_b_err = false;
+  old_ar = h.ar_cnt;
+  for (auto address : {pa, peer, pa + 0x10000}) {
+    auto d = h.DoA(0, address, 0);
+    AUDIT_CHECK(second && d.ok && d.denied && d.corrupt && !d.word && old_ar == h.ar_cnt,
+                "WB %u: second distinct failure contains address %llx",
+                response, static_cast<unsigned long long>(address));
+  }
+  h.InitLine(peer, new_line);  // Model trusted restoration before system reset.
+  h.Reset();
+  auto restored = h.DoA(0, pa, 0);
+  AUDIT_CHECK(restored.ok && !restored.denied && LinesEqual(restored.line, repaired_line),
+              "WB %u: restored backing line readable after recovery reset", response);
+}
+
+static void CheckBackgroundQueue(bool fill_tail) {
+  BankAxiHarness h;
+  h.Reset();
+  const unsigned n = fill_tail ? 3 : 2;
+  constexpr uint64_t base = 0x10000;
+  auto pa = [&](unsigned i) { return base + i * 64; };
+  auto line = [](unsigned i) { return MakeRaw64Line(0x19191 + i); };
+  h.dut.axi_wready_i = 0;
+  bool queued = AcceptDirtyC(h, 5, pa(0), line(0));
+  if (fill_tail) queued &= AcceptDirtyC(h, 5, pa(1), line(1));
+  if (fill_tail) DriveDirtyC(h, 5, pa(2), line(2));
+  h.dut.axi_wready_i = 1;
+  bool held = true;
+  for (int i = 0; i < 16 && !h.b_pending; ++i) {
+    EvaluateBank(h);
+    held &= !fill_tail || !(h.dut.tl_c_ready_o & 1);
+    h.Step();
+  }
+  DriveDirtyC(h, 5, pa(n - 1), line(n - 1));
+  EvaluateBank(h);
+  bool same_edge = (h.dut.tl_c_ready_o & 1) && h.dut.axi_bvalid_i && h.dut.axi_bready_o;
+  h.Step();
+  h.dut.tl_c_valid_i = 0;
+  h.DrainWb(55);
+  bool exact = true;
+  for (unsigned i = 0; i < n; ++i) exact &= LinesEqual(h.GetDramLine(pa(i)), line(i));
+  AUDIT_CHECK(queued && held && same_edge && h.aw_cnt == n && exact,
+              "WB queue: B + new C with %s tail drains all %u exact lines (held=%d concurrent=%d AW=%u exact=%d)",
+              fill_tail ? "full" : "empty", n, held, same_edge, unsigned(h.aw_cnt), exact);
+}
+
+static void CheckSolicitedDirtyResponse(uint8_t response) {
+  BankAxiHarness h;
+  h.Reset();
+  constexpr uint64_t pa = 0x4800;
+  const auto old_line = MakeRaw64Line(0x5410);
+  const auto owner_line = MakeRaw64Line(0x9892);
+  h.InitLine(pa, old_line);
+  auto owner = h.DoA(0, pa, 0, 6, 1);
+  h.inj_b_err = response != 0;
+  h.inj_b_resp = response;
+  auto peer = h.DoA(1, pa, 0, 4, 0, 0, 0xff, true, true, &owner_line);
+  h.inj_b_err = false;
+  const bool first_ok = response ? (peer.denied && peer.corrupt && !peer.word)
+                                 : (!peer.denied && LinesEqual(peer.line, owner_line));
+  AUDIT_CHECK(owner.ok && !owner.denied && peer.ok && first_ok && h.aw_cnt == 1 &&
+              LinesEqual(h.GetDramLine(pa), response ? old_line : owner_line),
+              "WB %u: solicited dirty ProbeAckData has correct peer D and backing", response);
+  h.dut.cmo_req_valid_i = h.dut.cmo_req_all_i = 1;
+  h.dut.cmo_req_op_i = 3;
+  EvaluateBank(h);
+  const bool cmo_fire = h.dut.cmo_req_ready_o;
+  h.Step();
+  h.dut.cmo_req_valid_i = 0;
+  const auto ar_before = h.ar_cnt;
+  auto reread = h.DoA(0, pa, 0, 4, 0, 0, 0xff, true, true);
+  const bool reread_ok = response ? (reread.denied && reread.corrupt && !reread.word &&
+                                     h.ar_cnt == ar_before && h.sticky_ras_uncorr)
+                                  : (!reread.denied && LinesEqual(reread.line, owner_line) &&
+                                     h.ar_cnt == ar_before + 1);
+  AUDIT_CHECK(cmo_fire && reread.ok && reread_ok,
+              "WB %u: prior owner's dirty data survives eviction or remains contained (D=%d denied=%d corrupt=%d ARs=%u OLD=%d NEW=%d)",
+              response, reread.ok, reread.denied, reread.corrupt, unsigned(h.ar_cnt - ar_before),
+              LinesEqual(reread.line, old_line), LinesEqual(reread.line, owner_line));
+}
+
+static void CheckRefillAndDBackpressure() {
+  BankAxiHarness h;
+  h.Reset();
+  constexpr uint64_t pa = 0x2080;
+  const auto prior = MakeRaw64Line(0x92a7);
+  const auto returned = MakeRaw64Line(0x31fa);
+  h.InitLine(pa, prior);
+  auto offer_get = [&] {
+    h.dut.tl_a_valid_i = 1;
+    SetField(h.dut.tl_a_opcode_i, 0, 3, 4);
+    SetField(h.dut.tl_a_size_i, 0, 3, 3);
+    SetField(h.dut.tl_a_source_i, 0, 4, 3);
+    SetField(h.dut.tl_a_addr_i, 0, 48, pa);
+    SetField(h.dut.tl_a_mask_i, 0, 8, 0xff);
+  };
+  h.dut.axi_arready_i = h.dut.tl_d_ready_i = 0;
+  offer_get();
+  EvaluateBank(h);
+  const bool first_a = h.dut.tl_a_ready_o & 1;
+  h.Step();
+  h.dut.tl_a_valid_i = 0;
+  for (unsigned i = 0; i < 12 && !h.dut.axi_arvalid_o; ++i) h.Step();
+  DriveDirtyC(h, 5, pa, returned);
+  bool ordered = first_a;
+  for (unsigned i = 0; i < 4; ++i) {
+    EvaluateBank(h);
+    ordered &= h.dut.axi_arvalid_o && h.dut.axi_araddr_o == pa && !(h.dut.tl_c_ready_o & 1);
+    h.Step();
+  }
+  h.dut.axi_arready_i = 1;
+  for (unsigned i = 0; i < 24 && !h.dut.tl_d_valid_o; ++i) {
+    EvaluateBank(h);
+    ordered &= !(h.dut.tl_c_ready_o & 1);
+    h.Step();
+  }
+  for (unsigned i = 0; i < 4; ++i) {
+    EvaluateBank(h);
+    ordered &= h.dut.tl_d_valid_o && !h.dut.tl_d_denied_o && h.dut.tl_d_source_o == 3 &&
+               !(h.dut.tl_c_ready_o & 1) &&
+               LinesEqual(GetW512(reinterpret_cast<const uint32_t*>(&h.dut.tl_d_line_o)), prior);
+    h.Step();
+  }
+  h.dut.tl_d_ready_i = 1;
+  h.Step();  // Earlier A completes, only now may the same-line C transfer custody.
+  h.inj_b_err = true;
+  h.inj_b_resp = 3;
+  EvaluateBank(h);
+  const bool c_fire = h.dut.tl_c_ready_o & 1;
+  h.Step();
+  h.dut.tl_c_valid_i = 0;
+  h.DrainWb(24);
+  h.inj_b_err = false;
+  AUDIT_CHECK(ordered && c_fire && h.b_err_cnt == 1 && h.ar_cnt == 1 &&
+              LinesEqual(h.GetDramLine(pa), prior),
+              "WB: outstanding refill and stalled earlier D retain ownership until pending C fires");
+  h.dut.tl_d_ready_i = 0;
+  offer_get();
+  EvaluateBank(h);
+  bool held = h.dut.tl_a_ready_o & 1;
+  h.Step();
+  h.dut.tl_a_valid_i = 0;
+  for (unsigned i = 0; i < 6; ++i) {
+    EvaluateBank(h);
+    held &= h.dut.tl_d_valid_o && h.dut.tl_d_opcode_o == 1 && h.dut.tl_d_source_o == 3 &&
+            h.dut.tl_d_master_o == 0 && h.dut.tl_d_denied_o && h.dut.tl_d_corrupt_o &&
+            !h.dut.tl_d_data_o && !h.dut.tl_b_valid_o && !h.dut.axi_arvalid_o &&
+            LinesEqual(GetW512(reinterpret_cast<const uint32_t*>(&h.dut.tl_d_line_o)), MakeZeroLine());
+    h.Step();
+  }
+  h.dut.tl_d_ready_i = 1;
+  h.Step();
+  AUDIT_CHECK(held && !h.dut.tl_d_valid_o && h.ar_cnt == 1,
+              "WB: denied zero-data D is stable through six downstream stalls");
+}
+
+static void RunWritebackContainmentCases() {
+  for (uint8_t response : {0, 2, 3}) {
+    CheckWritebackResponse(response);
+    CheckSolicitedDirtyResponse(response);
+  }
+  CheckBackgroundQueue(false);
+  CheckBackgroundQueue(true);
+  CheckRefillAndDBackpressure();
+}

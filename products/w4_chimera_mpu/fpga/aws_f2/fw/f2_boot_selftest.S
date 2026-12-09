@@ -109,7 +109,12 @@ uart_puts:
 
     .section .rodata
 str_banner:
-    .asciz "MOSAICRV_F2_CL_BOOT_OK SKU=W4_STD_PROD\n"
+    .ascii "MOSAICRV_F2_CL_BOOT_OK SKU="
+#ifndef F2_PROFILE_NAME
+#define F2_PROFILE_NAME "W4_STD_PROD"
+#endif
+    .ascii F2_PROFILE_NAME
+    .asciz "\n"
 str_ping_ack:
     .asciz "PING_ACK\n"
 str_fail:

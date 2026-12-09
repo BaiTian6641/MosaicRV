@@ -59,15 +59,19 @@ else ifeq ($(CL_PROFILE),W8_POD_F2)
   SKU_DEFS       := -DW4_DEFAULT_SKU_130NM
   CL_EXTRA_G     := -GPMM_PMLEN16_EN=0 -GENABLE_PG16K=0 -GENABLE_CHIMERA_VM_FETCH=0 -GPOD_VEC_ENABLE=0 -GPOD_BR_CKPTS=4 -GPOD_TLB_SETS=4 -GPOD_TLB_WAYS=2
   SIM_SUBDIR     := sim_w8pd
-else
+else ifeq ($(CL_PROFILE),W4_STD_PROD)
   CL_PROFILE_ID  := 0
   CL_PROFILE_TAG := 0x50524F44
   SKU_OUT_DIR    := $(PROD_ROOT)/build/sku_$(SKU)
   SKU_DEFS       := -DW4_ENFORCE_SKU_GEOM -DW4_DEFAULT_SKU_STD_PROD
   CL_EXTRA_G     :=
   SIM_SUBDIR     := sim
+else
+  $(error Unsupported CL_PROFILE "$(CL_PROFILE)")
 endif
 
+FW_DIR       := $(BUILD_DIR)/fw$(if $(filter-out W4_STD_PROD,$(CL_PROFILE)),/$(CL_PROFILE))
+FW_ELF       := $(FW_DIR)/f2_boot_selftest.elf
 GEN_RTL_DIR  := $(SKU_OUT_DIR)/rtl
 GEN_SIM_DIR  := $(SKU_OUT_DIR)/sim
 CORE_RTL_DIR := $(REPO_ROOT)/rtl/core
@@ -216,12 +220,12 @@ else
 	@$(PYTHON) $(PROD_ROOT)/scripts/gen_product_manifest.py --sku $(SKU) --out $(SKU_OUT_DIR)
 endif
 
-fw: $(BUILD_DIR)/fw/f2_boot_selftest.elf
+fw: $(FW_ELF)
 
-$(BUILD_DIR)/fw/f2_boot_selftest.elf: fw/f2_boot_selftest.S fw/f2_boot.ld
-	@mkdir -p $(BUILD_DIR)/fw
+$(FW_ELF): fw/f2_boot_selftest.S fw/f2_boot.ld
+	@mkdir -p $(FW_DIR)
 	$(RV64_GCC) -march=rv64imac_zifencei -mabi=lp64 -nostdlib -nostartfiles -ffreestanding \
-	  -T fw/f2_boot.ld -o $@ fw/f2_boot_selftest.S
+	  -DF2_PROFILE_NAME='"$(CL_PROFILE)"' -T fw/f2_boot.ld -o $@ fw/f2_boot_selftest.S
 
 test-hdk: ensure-manifest
 	@echo "=== AWS F2 HDK Build Entrypoint, 250 MHz Recipe A1 XDC & Vivado TCL Unit Test ==="

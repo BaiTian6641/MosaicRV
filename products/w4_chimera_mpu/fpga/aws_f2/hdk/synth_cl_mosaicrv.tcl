@@ -52,6 +52,7 @@ if { [info exists ::env(RUN_IMPL)] && $::env(RUN_IMPL) ne "" } {
     set RUN_IMPL $::env(RUN_IMPL)
 }
 
+set profile_generics [list]
 if { $CL_PROFILE eq "W4_STD_PROD" } {
     set CL_PROFILE_ID 0
     set GEN_DIR "${PROD_DIR}/build/sku_W4_STD_PROD/rtl"
@@ -59,9 +60,15 @@ if { $CL_PROFILE eq "W4_STD_PROD" } {
 } elseif { $CL_PROFILE eq "W4_F2_BRINGUP" } {
     set CL_PROFILE_ID 1
     set GEN_DIR "${CL_DIR}/build/profile_W4_F2_BRINGUP/rtl"
-    set EXTRA_DEFINES [list "SYNTHESIS=1" "W4_DEFAULT_SKU_STD_PROD=1"]
+    set EXTRA_DEFINES [list "SYNTHESIS=1" "W4_DEFAULT_SKU_130NM=1"]
+    set profile_generics [list PMM_PMLEN16_EN=1 ENABLE_PG16K=1 ENABLE_CHIMERA_VM_FETCH=1]
+} elseif { $CL_PROFILE in {W4_POD_F2 W8_POD_F2} } {
+    set CL_PROFILE_ID [expr {$CL_PROFILE eq "W4_POD_F2" ? 2 : 3}]
+    set GEN_DIR "${CL_DIR}/build/profile_${CL_PROFILE}/rtl"
+    set EXTRA_DEFINES [list "SYNTHESIS=1" "W4_DEFAULT_SKU_130NM=1"]
+    set profile_generics [list PMM_PMLEN16_EN=0 ENABLE_PG16K=0 ENABLE_CHIMERA_VM_FETCH=0]
 } else {
-    puts "ERROR: unsupported CL_PROFILE '${CL_PROFILE}' (expected W4_STD_PROD or W4_F2_BRINGUP)"
+    puts "ERROR: unsupported CL_PROFILE '${CL_PROFILE}'"
     exit 1
 }
 
@@ -112,6 +119,7 @@ foreach f [lsort [glob -nocomplain "${REPO_DIR}/rtl/core/*.sv"]] {
     read_verilog -sv $f
 }
 read_verilog -sv "${PROD_DIR}/rtl/w4_chimera_mpu_top.sv"
+read_verilog -sv "${PROD_DIR}/rtl/w4_pod_top.sv"
 read_verilog -sv "${PROD_DIR}/bus/w4_chimera_mpu_axi4_bridge.sv"
 read_verilog -sv "${PROD_DIR}/bus/w4_chimera_mpu_axi4_top.sv"
 read_verilog -sv "${CL_DIR}/cl_mosaicrv_ocl_regs.sv"
@@ -133,6 +141,19 @@ set ths_ns "NA"
 set drc_errors -1
 set routed_dcp_path ""
 
+proc json_string_content {value} {
+    set result ""
+    foreach ch [split $value ""] {
+        scan $ch %c code
+        if {$code < 32 || $code == 34 || $code == 92} {
+            append result [format {\u%04x} $code]
+        } else {
+            append result $ch
+        }
+    }
+    return $result
+}
+
 proc write_stage_status_json {path profile profile_id sha exp_hash recipe completed failed msg wns whs tns ths drc dcp} {
     set fp [open $path "w"]
     puts $fp "{"
@@ -147,13 +168,13 @@ proc write_stage_status_json {path profile profile_id sha exp_hash recipe comple
     puts $fp "  \"vivado_version\": \"[version -short]\","
     puts $fp "  \"stages_completed\": \"[join $completed ,]\","
     puts $fp "  \"first_failed_stage\": \"${failed}\","
-    puts $fp "  \"failure_message\": \"[string map {\" \\\" \n { }} $msg]\","
+    puts $fp "  \"failure_message\": \"[json_string_content $msg]\","
     puts $fp "  \"wns_ns\": \"${wns}\","
     puts $fp "  \"whs_ns\": \"${whs}\","
     puts $fp "  \"tns_ns\": \"${tns}\","
     puts $fp "  \"ths_ns\": \"${ths}\","
     puts $fp "  \"drc_errors\": ${drc},"
-    puts $fp "  \"routed_dcp\": \"${dcp}\""
+    puts $fp "  \"routed_dcp\": \"[json_string_content $dcp]\""
     puts $fp "}"
     close $fp
 }
@@ -174,8 +195,11 @@ set synth_args [list \
 foreach d $EXTRA_DEFINES {
     lappend synth_args -verilog_define $d
 }
+foreach generic $profile_generics {
+    lappend synth_args -generic $generic
+}
 
-puts "=== [STAGE 1/5] synth_design (CL_PROFILE=${CL_PROFILE}, CLOCK_RECIPE_A=${CLOCK_RECIPE_A} @ 250 MHz) ==="
+puts "=== Stage 1/5 synth_design (CL_PROFILE=${CL_PROFILE}, CLOCK_RECIPE_A=${CLOCK_RECIPE_A} @ 250 MHz) ==="
 if { [catch { synth_design {*}$synth_args } err] } {
     set first_failed_stage "synth_design"
     set failure_message $err

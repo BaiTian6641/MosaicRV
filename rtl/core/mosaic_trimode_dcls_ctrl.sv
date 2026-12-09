@@ -37,7 +37,10 @@ module mosaic_trimode_dcls_ctrl #(
     parameter int unsigned TIME_SKEW = 2,   // Temporal diversity skew (cycles, 1..12)
     parameter int unsigned IRQ_W     = 16,
     parameter int unsigned XLEN      = 64,
-    parameter int unsigned RET_W     = 1    // Retire lanes compared per cycle (1 or 4 for W4)
+    parameter int unsigned RET_W     = 1,   // Retire lanes compared per cycle (1 or 4 for W4)
+    // A mode-dependent external checker uses the registered state's mode.
+    // Its wrapper masks the public mode with safe_fault_o on a live fault.
+    parameter bit STATE_MODE_OUTPUT = 1'b0
 ) (
     input  logic                 clk_i,
     input  logic                 safety_rst_n_i,     // Cold safety reset (only exit from FS_SAFE_FAULT)
@@ -110,7 +113,7 @@ module mosaic_trimode_dcls_ctrl #(
     input  logic [5:0]            s1_trap_cause_i,
     input  logic                  s1_chimera_oob_i,
 
-    // External ECC double-bit error (Hsiao SEC-DED DBE)
+    // External safety monitor alarm (ECC DBE, coherence sentinel or Pod VPU).
     input  logic                 ecc_dbe_i,
 
     // ----------------------------------------- Online BIST / Fault Injection
@@ -694,25 +697,24 @@ module mosaic_trimode_dcls_ctrl #(
     assign l0_snoop_en_o      = (state_q == FS_INDEPENDENT) || (state_q == FS_STOP_ADMIT) ||
                                 (state_q == FS_DRAIN_EXPORT);
 
+    logic [1:0] state_mode_c;
+    logic [2:0] state_legacy_c;
     always_comb begin : comb_mode_decode
-        if (any_safety_fault_c || (state_q == FS_SAFE_FAULT)) begin
-            active_mode_o         = 2'd3;
-            legacy_fusion_state_o = 3'd0;
-        end else begin
-            case (state_q)
-                FS_INDEPENDENT:   begin active_mode_o = 2'd0; legacy_fusion_state_o = 3'd0; end
-                FS_STOP_ADMIT:    begin active_mode_o = 2'd0; legacy_fusion_state_o = 3'd1; end
-                FS_DRAIN_EXPORT:  begin active_mode_o = 2'd1; legacy_fusion_state_o = 3'd2; end
-                FS_FUSED_RUN:     begin active_mode_o = 2'd1; legacy_fusion_state_o = 3'd3; end
-                FS_SPLIT_DRAIN:   begin active_mode_o = 2'd1; legacy_fusion_state_o = 3'd4; end
-                FS_RESTORE:       begin active_mode_o = 2'd0; legacy_fusion_state_o = 3'd5; end
-                FS_LOCKSTEP_SYNC,
-                FS_LOCKSTEP_RUN,
-                FS_LOCKSTEP_EXIT: begin active_mode_o = 2'd2; legacy_fusion_state_o = 3'd0; end
-                default:          begin active_mode_o = 2'd3; legacy_fusion_state_o = 3'd0; end
-            endcase
-        end
+        case (state_q)
+            FS_INDEPENDENT:   begin state_mode_c = 2'd0; state_legacy_c = 3'd0; end
+            FS_STOP_ADMIT:    begin state_mode_c = 2'd0; state_legacy_c = 3'd1; end
+            FS_DRAIN_EXPORT:  begin state_mode_c = 2'd1; state_legacy_c = 3'd2; end
+            FS_FUSED_RUN:     begin state_mode_c = 2'd1; state_legacy_c = 3'd3; end
+            FS_SPLIT_DRAIN:   begin state_mode_c = 2'd1; state_legacy_c = 3'd4; end
+            FS_RESTORE:       begin state_mode_c = 2'd0; state_legacy_c = 3'd5; end
+            FS_LOCKSTEP_SYNC,
+            FS_LOCKSTEP_RUN,
+            FS_LOCKSTEP_EXIT: begin state_mode_c = 2'd2; state_legacy_c = 3'd0; end
+            default:          begin state_mode_c = 2'd3; state_legacy_c = 3'd0; end
+        endcase
     end
+    assign active_mode_o = (!STATE_MODE_OUTPUT && any_safety_fault_c) ? 2'd3 : state_mode_c;
+    assign legacy_fusion_state_o = any_safety_fault_c ? 3'd0 : state_legacy_c;
 
 `ifdef FORMAL
     assign f_state_inv_o        = state_inv_q;

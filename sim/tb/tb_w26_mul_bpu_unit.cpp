@@ -521,29 +521,44 @@ struct WbFields {
   uint64_t value;
   bool     value_valid;
   bool     x0;
-  uint8_t  dst_gen;
+  uint16_t dst_gen;
   uint8_t  dst_tag;
   uint8_t  uop_idx;
   uint8_t  rob_gen;
   uint8_t  rob_idx;
 };
 
+// The historical standalone invocation builds p3. The SKU runner supplies the
+// actual generated identity widths and physical register count for other builds.
+#ifndef W26_MD_ROB_W
+#define W26_MD_ROB_W 6
+#define W26_MD_RGEN_W 7
+#define W26_MD_UOP_W 3
+#define W26_MD_TAG_W 7
+#define W26_MD_PGEN_W 8
+#define W26_MD_PRF_ENTRIES 96
+#endif
+constexpr unsigned kRobMask = (1U << W26_MD_ROB_W) - 1;
+constexpr unsigned kRobGenMask = (1U << W26_MD_RGEN_W) - 1;
+constexpr unsigned kInputGenMask = (1U << W26_MD_TAG_W) - 1;
+static_assert(W26_MD_ROB_W <= 8 && W26_MD_RGEN_W <= 8 && W26_MD_UOP_W <= 8 &&
+              W26_MD_TAG_W <= 8 && W26_MD_PGEN_W <= 16, "extend scoreboard ID storage");
+
 template <std::size_t N>
 WbFields DecodeWb(const VlWide<N>& w) {
-  // Exact p3 wb_event_t layout (229 bits):
-  //   [0] is_load, [1] is_store, [130:2] exc (129b),
-  //   [194:131] value (64b), [195] value_valid,
-  //   [196] x0, [204:197] dst.gen (8b), [211:205] dst.tag (7b),
-  //   [214:212] uop_index (3b), [221:215] rob_gen (7b), [227:222] rob_index (6b), [228] hart
+  // RV64 wb_event_t places the identity fields above its value and exception.
+  constexpr int dst_gen = 197, dst_tag = dst_gen + W26_MD_PGEN_W;
+  constexpr int uop = dst_tag + W26_MD_TAG_W, rob_gen = uop + W26_MD_UOP_W;
+  constexpr int rob = rob_gen + W26_MD_RGEN_W;
   WbFields f{};
   f.value       = ExtractBits(w, 131, 64);
   f.value_valid = ExtractBits(w, 195, 1) != 0;
   f.x0          = ExtractBits(w, 196, 1) != 0;
-  f.dst_gen     = static_cast<uint8_t>(ExtractBits(w, 197, 8));
-  f.dst_tag     = static_cast<uint8_t>(ExtractBits(w, 205, 7));
-  f.uop_idx     = static_cast<uint8_t>(ExtractBits(w, 212, 3));
-  f.rob_gen     = static_cast<uint8_t>(ExtractBits(w, 215, 7));
-  f.rob_idx     = static_cast<uint8_t>(ExtractBits(w, 222, 6));
+  f.dst_gen     = ExtractBits(w, dst_gen, W26_MD_PGEN_W);
+  f.dst_tag     = ExtractBits(w, dst_tag, W26_MD_TAG_W);
+  f.uop_idx     = ExtractBits(w, uop, W26_MD_UOP_W);
+  f.rob_gen     = ExtractBits(w, rob_gen, W26_MD_RGEN_W);
+  f.rob_idx     = ExtractBits(w, rob, W26_MD_ROB_W);
   return f;
 }
 
@@ -625,13 +640,13 @@ int RunMdUnitTests() {
       bool mac = (ow.first == MD_MUL) && ((rng.Next() & 1u) != 0);
       bool mac_addw = mac && ((rng.Next() & 1u) != 0);
       bool dst2 = mac && ((rng.Next() & 1u) != 0);
-      uint8_t rob = static_cast<uint8_t>(issued & 0x3Fu);
-      uint8_t rgen = static_cast<uint8_t>((issued >> 6) & 0x7Fu);
-      uint8_t uop = static_cast<uint8_t>(issued & 0x7u);
-      uint8_t tag1 = static_cast<uint8_t>(1 + (issued % 63));
-      uint8_t gen1 = static_cast<uint8_t>(1 + ((issued * 3) % 63));
-      uint8_t tag2 = static_cast<uint8_t>(1 + ((issued + 17) % 63));
-      uint8_t gen2 = static_cast<uint8_t>(1 + ((issued * 5) % 63));
+      uint8_t rob = issued & kRobMask;
+      uint8_t rgen = (issued * 71) & kRobGenMask;
+      uint8_t uop = issued & ((1U << W26_MD_UOP_W) - 1);
+      uint8_t tag1 = 1 + issued % (W26_MD_PRF_ENTRIES - 1);
+      uint8_t gen1 = (issued * 3) & kInputGenMask;
+      uint8_t tag2 = 1 + (issued + 17) % (W26_MD_PRF_ENTRIES - 1);
+      uint8_t gen2 = (issued * 5) & kInputGenMask;
 
       uint64_t prod = RefMulDiv(ow.first, ow.second, a, b);
       uint64_t mac_sum = mac_addw
@@ -697,12 +712,12 @@ int RunMdUnitTests() {
   // assert pflush with keep in {0, 1, 2, 3}, and prove ONLY kept entries WB!
   h.Reset();
   for (int t = 0; t < 2000; ++t) {
-    uint8_t head = static_cast<uint8_t>(rng.Next() & 0x3Fu);
+    uint8_t head = rng.Next() & kRobMask;
     uint8_t keep = static_cast<uint8_t>(t % 4);  // 0, 1, 2, 3
     uint64_t exp_val[3];
     uint8_t  robs[3];
     for (int k = 0; k < 3; ++k) {
-      robs[k] = static_cast<uint8_t>((head + k) & 0x3Fu);
+      robs[k] = (head + k) & kRobMask;
       uint64_t a = rng.NextInteresting(), b = rng.NextInteresting();
       exp_val[k] = RefMulDiv(MD_MUL, false, a, b);
       h.dut->req_valid       = 1;
@@ -900,6 +915,35 @@ struct PredHarness {
 int RunPredictorTests() {
   PredHarness h;
   Rng64 rng;
+
+  if (PredHarness::kSync && PredHarness::kBtbSets >= 512) {
+    constexpr unsigned count = 16;
+    constexpr uint64_t base = 0x80008000, target = 0x80033000;
+    for (unsigned gap : {0U, 2U}) {
+      h.Reset();
+      for (unsigned i = 0; i < count; ++i) {
+        h.IdleInputs();
+        h.dut->upd_valid = 1;
+        h.dut->upd_pc = base + 4 * i;
+        h.dut->upd_is_jump = h.dut->upd_taken = 1;
+        h.dut->upd_target = target + 8 * i;
+        h.Step();
+        h.IdleInputs();
+        for (unsigned idle = 0; idle < gap; ++idle) h.Step();
+      }
+      for (unsigned idle = 0; idle < count; ++idle) h.Step();
+      unsigned hits = 0;
+      for (unsigned i = 0; i < count; ++i) {
+        const auto prediction = h.Query(base + 4 * i, false, true);
+        Check(!prediction.btb_hit || prediction.target == target + 8 * i,
+              "BTB burst returned a different branch's target");
+        if (prediction.btb_hit) ++hits;
+      }
+      if (gap) Check(hits == count, "BTB missed an update with two idle cycles");
+      std::printf("BTB training entries=%u gap=%u correct=%u/%u\n",
+                  PredHarness::kBtbSets, gap, hits, count);
+    }
+  }
 
   // ---- Test 1: Full 512/1024-Set 2-Way Set-Associative BTB + PLRU + Kind ----
   h.Reset();

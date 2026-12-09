@@ -25,6 +25,7 @@
 //   - MOSAIC_SHARED_VPU_MUTANT_CROSS_WRITE
 //   - MOSAIC_SHARED_VPU_MUTANT_STARVE_S1
 //   - MOSAIC_SHARED_VPU_MUTANT_SKIP_DCLS
+//   - MOSAIC_SHARED_VPU_MUTANT_EARLY_FOLLOWER
 //
 // Zero `$dlatch`, zero `$div`/`$mod`, Verilator `-Wall` and `slang-tidy` clean.
 // ============================================================================
@@ -562,7 +563,6 @@ module mosaic_pod_shared_vpu #(
     end
   end
 
-  assign o_busy_o         = pipe_busy_w;
   assign o_pipe_issues_o  = pipe_issue_cnt_w;
   assign o_pipe_retires_o = pipe_retire_cnt_w;
 
@@ -572,15 +572,54 @@ module mosaic_pod_shared_vpu #(
   logic rsp_owner_c;
   assign rsp_owner_c = pipe_rsp_tag_w[7];
 
-  logic ls_rsp_block_c;
-  assign ls_rsp_block_c = (pod_mode_i == MODE_LOCKSTEP) && (dcls_fault_q || dcls_mismatch_c);
+  typedef struct packed {
+    logic [DATA_W-1:0] data;
+    logic [MASK_W-1:0] mask;
+    logic              is_mask;
+    logic [4:0]        fflags;
+    logic              vxsat;
+    logic              illegal;
+    logic              fp64_trap;
+    logic [6:0]        tag;
+    logic [4:0]        vd;
+  } vpu_rsp_pkt_t;
 
-  assign pipe_rsp_ready_c = (pod_mode_i == MODE_LOCKSTEP)
-                          ? (s0_rsp_ready_i && s1_rsp_ready_i)
-                          : ((rsp_owner_c == 1'b0) ? s0_rsp_ready_i : s1_rsp_ready_i);
+  localparam int unsigned LS_DELAY_W = $clog2(DCLS_SKEW + 1);
+  logic [LS_DELAY_W-1:0] ls_delay_q;
+  vpu_rsp_pkt_t          pipe_rsp_pkt_c, ls_follower_q, s1_rsp_pkt_c;
+  logic                  lockstep_c, rsp_enable_c, ls_pending_c, ls_lead_fire_c;
 
-  assign s0_rsp_valid_o   = pipe_rsp_valid_w && !ls_rsp_block_c &&
-                            ((pod_mode_i == MODE_LOCKSTEP) || (rsp_owner_c == 1'b0));
+  assign lockstep_c    = pod_mode_i == MODE_LOCKSTEP;
+  assign ls_pending_c  = ls_delay_q != '0;
+  assign rsp_enable_c  = rst_ni && !flush_i && !dcls_clamp_o && (pod_mode_i != 2'd3);
+  assign o_busy_o      = pipe_busy_w || (lockstep_c && ls_pending_c);
+  assign pipe_rsp_pkt_c = {pipe_rsp_data_w, pipe_rsp_mask_w, pipe_rsp_is_mask_w,
+                           pipe_rsp_fflags_w, pipe_rsp_vxsat_w, pipe_rsp_illegal_w,
+                           pipe_fp64_trap_w, pipe_rsp_tag_w[6:0], pipe_rsp_vd_w};
+
+  // Each W1 has one outstanding vector instruction. In lockstep the head leaves
+  // the execution FIFO once, when S0 accepts it. A private copy serves S1
+  // DCLS_SKEW clocks later and remains stable through independent backpressure.
+  assign pipe_rsp_ready_c = rsp_enable_c &&
+      (lockstep_c ? (!ls_pending_c && s0_rsp_ready_i) :
+       ((rsp_owner_c == 1'b0) ? s0_rsp_ready_i : s1_rsp_ready_i));
+  assign s0_rsp_valid_o = pipe_rsp_valid_w && rsp_enable_c &&
+                          (lockstep_c ? !ls_pending_c : !rsp_owner_c);
+  assign ls_lead_fire_c = lockstep_c && s0_rsp_valid_o && s0_rsp_ready_i;
+
+  always_ff @(posedge clk_i) begin
+    if (!rst_ni || flush_i || !lockstep_c) begin
+      ls_delay_q <= '0;
+    end else if (ls_lead_fire_c) begin
+      ls_delay_q <= LS_DELAY_W'(DCLS_SKEW);
+    end else if (ls_delay_q > LS_DELAY_W'(1)) begin
+      ls_delay_q <= ls_delay_q - LS_DELAY_W'(1);
+    end else if (s1_rsp_valid_o && s1_rsp_ready_i) begin
+      ls_delay_q <= '0;
+    end
+    if (ls_lead_fire_c) ls_follower_q <= pipe_rsp_pkt_c;
+  end
+
   assign s0_rsp_data_o    = pipe_rsp_data_w;
   assign s0_rsp_mask_o    = pipe_rsp_mask_w;
   assign s0_rsp_is_mask_o = pipe_rsp_is_mask_w;
@@ -591,28 +630,43 @@ module mosaic_pod_shared_vpu #(
   assign s0_rsp_tag_o     = pipe_rsp_tag_w[6:0];
   assign s0_rsp_vd_o      = pipe_rsp_vd_w;
 
-  assign s1_rsp_valid_o   = pipe_rsp_valid_w && !ls_rsp_block_c &&
-                            ((pod_mode_i == MODE_LOCKSTEP) ||
-                             ((pod_mode_i == MODE_SPLIT) && (rsp_owner_c == 1'b1)));
-  assign s1_rsp_data_o    = pipe_rsp_data_w;
-  assign s1_rsp_mask_o    = pipe_rsp_mask_w;
-  assign s1_rsp_is_mask_o = pipe_rsp_is_mask_w;
-  assign s1_rsp_fflags_o  = pipe_rsp_fflags_w;
-  assign s1_rsp_vxsat_o   = pipe_rsp_vxsat_w;
-  assign s1_rsp_illegal_o = pipe_rsp_illegal_w;
-  assign s1_fp64_trap_o   = pipe_fp64_trap_w;
-  assign s1_rsp_tag_o     = pipe_rsp_tag_w[6:0];
-  assign s1_rsp_vd_o      = pipe_rsp_vd_w;
+  logic ls_follower_due_c;
+`ifdef MOSAIC_SHARED_VPU_MUTANT_EARLY_FOLLOWER
+  assign ls_follower_due_c = pipe_rsp_valid_w;
+`else
+  assign ls_follower_due_c = ls_delay_q == LS_DELAY_W'(1);
+`endif
+  assign s1_rsp_valid_o   = rsp_enable_c &&
+      (lockstep_c ? ls_follower_due_c :
+       (pipe_rsp_valid_w && (pod_mode_i == MODE_SPLIT) && rsp_owner_c));
+  assign s1_rsp_pkt_c     = lockstep_c ? ls_follower_q : pipe_rsp_pkt_c;
+  assign s1_rsp_data_o    = s1_rsp_pkt_c.data;
+  assign s1_rsp_mask_o    = s1_rsp_pkt_c.mask;
+  assign s1_rsp_is_mask_o = s1_rsp_pkt_c.is_mask;
+  assign s1_rsp_fflags_o  = s1_rsp_pkt_c.fflags;
+  assign s1_rsp_vxsat_o   = s1_rsp_pkt_c.vxsat;
+  assign s1_rsp_illegal_o = s1_rsp_pkt_c.illegal;
+  assign s1_fp64_trap_o   = s1_rsp_pkt_c.fp64_trap && s1_rsp_valid_o;
+  assign s1_rsp_tag_o     = s1_rsp_pkt_c.tag;
+  assign s1_rsp_vd_o      = s1_rsp_pkt_c.vd;
 
-  logic s0_pipe_commit_c, s1_pipe_commit_c;
+  logic s0_pipe_commit_c, s1_pipe_commit_c, ls_flush_commit_c;
   assign s0_pipe_commit_c = s0_rsp_valid_o && s0_rsp_ready_i && !pipe_rsp_illegal_w;
-  assign s1_pipe_commit_c = s1_rsp_valid_o && s1_rsp_ready_i && !pipe_rsp_illegal_w;
+  // A flush cancels outstanding notifications. If the leader already retired a
+  // legal result, finish its mirrored architectural write before dropping the
+  // notification. W2 ordinarily changes mode only after both slices drain.
+  assign ls_flush_commit_c = lockstep_c && ls_pending_c && flush_i && !dcls_clamp_o;
+  assign s1_pipe_commit_c = ((s1_rsp_valid_o && s1_rsp_ready_i) || ls_flush_commit_c) &&
+                            !s1_rsp_pkt_c.illegal;
 
   // Compute formatted VRF write data (mask result lives in low MASK_W bits of vd)
-  logic [DATA_W-1:0] rsp_vrf_wdata_c;
+  logic [DATA_W-1:0] rsp_vrf_wdata_c, s1_vrf_wdata_c;
   assign rsp_vrf_wdata_c = pipe_rsp_is_mask_w
                          ? {{(DATA_W-MASK_W){1'b0}}, pipe_rsp_mask_w}
                          : pipe_rsp_data_w;
+  assign s1_vrf_wdata_c = s1_rsp_pkt_c.is_mask
+                        ? {{(DATA_W-MASK_W){1'b0}}, s1_rsp_pkt_c.mask}
+                        : s1_rsp_pkt_c.data;
 
   // =========================================================================
   // 7. Sequential State Updates (Isolated Per-Slice VRFs, VCSRs, RR, DCLS)
@@ -728,10 +782,10 @@ module mosaic_pod_shared_vpu #(
       if (s1_vrf_ext_wr_en_i) begin
         s1_vrf_q[s1_vrf_ext_wr_addr_i] <= s1_vrf_ext_wr_data_i;
       end else if (s1_pipe_commit_c) begin
-        s1_vrf_q[pipe_rsp_vd_w] <= rsp_vrf_wdata_c;
+        s1_vrf_q[s1_rsp_vd_o] <= s1_vrf_wdata_c;
         s1_vstart_q             <= {IDX_W{1'b0}};
-        s1_vxsat_q              <= s1_vxsat_q | pipe_rsp_vxsat_w;
-        s1_fflags_q             <= s1_fflags_q | pipe_rsp_fflags_w;
+        s1_vxsat_q              <= s1_vxsat_q | s1_rsp_vxsat_o;
+        s1_fflags_q             <= s1_fflags_q | s1_rsp_fflags_o;
       end
     end
   end

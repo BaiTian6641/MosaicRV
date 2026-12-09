@@ -1,13 +1,14 @@
 [tasks]
 bmc
-prove
-prove_2l_4w
-cover
-bmc_64b_4e
-mutant_drop_old_byte
-mutant_stale_fwd
-mutant_coalesce_nc_io
-mutant_ignore_ext_snoop
+prove induction
+prove_2l_4w induction
+cover smt
+bmc_64b_4e smt
+mutant_drop_old_byte smt
+mutant_stale_fwd smt
+mutant_coalesce_nc_io smt
+mutant_ignore_ext_snoop smt
+mutant_dual_drain smt
 
 [options]
 bmc: mode bmc
@@ -32,12 +33,22 @@ mutant_coalesce_nc_io: expect fail
 mutant_ignore_ext_snoop: mode bmc
 mutant_ignore_ext_snoop: depth 8
 mutant_ignore_ext_snoop: expect fail
+mutant_dual_drain: mode bmc
+mutant_dual_drain: depth 6
+mutant_dual_drain: expect fail
 
 [engines]
-smtbmc --nopresat z3
+bmc: abc bmc3
+induction: smtbmc --syn --stbv --unroll --nopresat z3
+smt: smtbmc --nopresat z3
 
 [script]
-plugin -i /Users/flare/mosaic-ref/eda/yosys-slang/build/slang.so
+--pycode-begin--
+import os
+from pathlib import Path
+local_slang = Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"
+output("plugin -i " + os.environ.get("YOSYS_SLANG_SO", str(local_slang) if local_slang.is_file() else "slang"))
+--pycode-end--
 
 bmc: read_slang --single-unit -D FORMAL -I. --top wcb_coherence_ordering_harness mosaic_wcb.sv wcb_coherence_ordering_harness.sv
 prove: read_slang --single-unit -D FORMAL -I. --top wcb_coherence_ordering_harness mosaic_wcb.sv wcb_coherence_ordering_harness.sv
@@ -48,10 +59,15 @@ mutant_drop_old_byte: read_slang --single-unit -D FORMAL -D MOSAIC_WCB_MUTANT_DR
 mutant_stale_fwd: read_slang --single-unit -D FORMAL -D MOSAIC_WCB_MUTANT_STALE_FWD -I. --top wcb_coherence_ordering_harness mosaic_wcb.sv wcb_coherence_ordering_harness.sv
 mutant_coalesce_nc_io: read_slang --single-unit -D FORMAL -D MOSAIC_WCB_MUTANT_COALESCE_NC_IO -I. --top wcb_coherence_ordering_harness mosaic_wcb.sv wcb_coherence_ordering_harness.sv
 mutant_ignore_ext_snoop: read_slang --single-unit -D FORMAL -D MOSAIC_WCB_MUTANT_IGNORE_EXT_SNOOP -I. --top wcb_coherence_ordering_harness mosaic_wcb.sv wcb_coherence_ordering_harness.sv
+mutant_dual_drain: read_slang --single-unit -D FORMAL -D MOSAIC_WCB_MUTANT_DUAL_DRAIN -I. --top wcb_coherence_ordering_harness mosaic_wcb.sv wcb_coherence_ordering_harness.sv
 
 prep -flatten -top wcb_coherence_ordering_harness
 memory_map
 opt -full
+# Lower indexed part-selects before AIG export, preserving don't-cares as arbitrary inputs.
+bmc: techmap
+bmc: opt -fast
+bmc: setundef -anyseq
 
 [files]
 rtl/core/mosaic_wcb.sv

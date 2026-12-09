@@ -22,6 +22,7 @@ Verifies locally (zero Vivado installation required):
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -41,10 +42,59 @@ def run_build_sh(args: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["bash", str(BUILD_SH), *args],
         cwd=str(AWS_F2_DIR),
+        env={k: v for k, v in os.environ.items() if k not in
+             {"CL_PROFILE", "CL_NAME", "CLOCK_RECIPE_A", "F2_SHELL_MODE"}},
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
     )
+
+
+def check_pod_plan(profile: str, profile_id: int, temp: pathlib.Path) -> None:
+    """Interpret the actual Tcl up to synth_design using local file/argument probes."""
+    shell = run_build_sh(["--dry-run", "--cl-profile", profile, "--simulate-hdk-py",
+                          str(temp / "aws_build_dcp_from_cl.py")])
+    assert shell.returncode == 0, shell.stderr
+    identity = json.loads((AWS_F2_DIR / "build" / ("profile_" + profile) / "sku_identity.json").read_text())
+    expected = identity["hw_cfg_hash64_hex"][2:]
+    assert identity["cl_profile_id"] == profile_id and expected != "75b80555d788dd1f"
+    env_line = next(s for s in shell.stdout.splitlines() if s.startswith("DRY_RUN_ENV:"))
+    assert f"CL_PROFILE_ID={profile_id} " in env_line and f"EXPECTED_CFG_HASH=0x{expected} " in env_line, env_line
+    probe = temp / "inspect_plan.tcl"
+    probe.write_text('''proc version {args} { return "2024.2" }
+proc read_verilog {args} {
+    set path [lindex $args end]
+    if {![file isfile $path]} { error "missing RTL $path" }
+    if {[file tail $path] eq "w4_pod_top.sv"} { puts POD_TOP_READ }
+}
+proc read_xdc {path} { if {![file isfile $path]} { error "missing XDC $path" } }
+proc synth_design {args} {
+    if {[info exists ::env(TEST_HDK_FAILURE)]} {
+        set ::OUT_DIR $::env(TEST_HDK_OUT_DIR)
+        error $::env(TEST_HDK_FAILURE)
+    }
+    puts [list SYNTH_PLAN {*}$args]
+    exit 0
+}
+source [lindex $argv 0]
+''')
+    env = dict(os.environ, CL_DIR=str(AWS_F2_DIR), CL_PROFILE=profile, EXPECTED_CFG_HASH=expected)
+    proc = subprocess.run(["tclsh", str(probe), str(SYNTH_TCL)], env=env, capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    assert "POD_TOP_READ" in proc.stdout, proc.stdout
+    plan = next(s for s in proc.stdout.splitlines() if s.startswith("SYNTH_PLAN "))
+    for token in (f"CL_PROFILE_ID={profile_id}", f"EXPECTED_CFG_HASH=64'h{expected}",
+                  "PMM_PMLEN16_EN=0", "ENABLE_PG16K=0", "ENABLE_CHIMERA_VM_FETCH=0",
+                  "W4_DEFAULT_SKU_130NM=1", str(AWS_F2_DIR / "build" / ("profile_" + profile) / "rtl")):
+        assert token in plan, (token, plan)
+    if profile_id == 2:
+        diagnostic = 'argument "DATA\\WAY"\nline two\tcolumn three'
+        failure_env = dict(env, TEST_HDK_FAILURE=diagnostic, TEST_HDK_OUT_DIR=str(temp))
+        rejected = subprocess.run(["tclsh", str(probe), str(SYNTH_TCL)], env=failure_env,
+                                  capture_output=True, text=True)
+        assert rejected.returncode == 1, rejected.stderr
+        report = json.loads((temp / f"cl_mosaicrv_{profile}_stage_status.json").read_text())
+        assert report["first_failed_stage"] == "synth_design" and report["failure_message"] == diagnostic
 
 
 def main() -> int:
@@ -99,6 +149,8 @@ def main() -> int:
         assert "EXPECTED_CFG_HASH=0x75b80555d788dd1f" not in env2, (
             f"W4_F2_BRINGUP must NOT reuse W4_STD_PROD hash: {env2}"
         )
+        for name, profile_id in (("W4_POD_F2", 2), ("W8_POD_F2", 3)):
+            check_pod_plan(name, profile_id, pathlib.Path(tmp))
 
     # 3. Standalone Vivado mode dry-run
     p3 = run_build_sh(["--dry-run"])

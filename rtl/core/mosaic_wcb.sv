@@ -27,6 +27,10 @@
 //      leaving `data_q`/`tag_q` reset-free for lean 55 nm area & high Fmax.
 //   5. Zero `$dlatch`, zero `$div`/`$mod`, zero combinational `ready_i->ready_o`
 //      path from downstream drain ports to upstream enqueue port.
+//   6. Each drain selects one output before offering VALID. The owner stays
+//      fixed until the line or last active beat handshakes. The receiving
+//      adapter owns outstanding bus responses, write errors and fence
+//      completion after this transfer. wcb_empty_o counts local entries.
 //
 // Compile-time Formal Negative-Control Mutant Hooks (all killed in
 // `formal/wcb_coherence_ordering.sby`):
@@ -34,6 +38,7 @@
 //   - `MOSAIC_WCB_MUTANT_STALE_FWD`       : asserts full_fwd on partial overlap
 //   - `MOSAIC_WCB_MUTANT_COALESCE_NC_IO`  : ignores enq_is_nc_io_i ordering
 //   - `MOSAIC_WCB_MUTANT_IGNORE_EXT_SNOOP`: ignores external coherence snoops
+//   - `MOSAIC_WCB_MUTANT_DUAL_DRAIN`      : exposes a line transfer to both sinks
 // ============================================================================
 
 `ifndef MOSAIC_WCB_SV_
@@ -133,7 +138,6 @@ module mosaic_wcb #(
     output logic [WCB_ENTRIES*IDX_W-1:0]      f_order_flat_o,
     output logic                              f_drain_active_o,
     output logic [IDX_W-1:0]                  f_drain_idx_o,
-    output logic                              f_beat_started_o,
     output logic [IDLE_CNT_W-1:0]             f_idle_cnt_o,
 `endif
 
@@ -142,7 +146,13 @@ module mosaic_wcb #(
     output logic                        wcb_full_o,
     output logic [CNT_W-1:0]            wcb_cnt_o,
     output logic [31:0]                 o_coalesce_ctr,
-    output logic [31:0]                 o_full_line_drain_ctr
+    output logic [31:0]                 o_full_line_drain_ctr,
+
+    // Route sampled at selection, independently of either sink's READY.
+    // Bit 0 routes a partial line to beats, bit 1 routes a full line to beats.
+    // Line-only: 00 (default). Beat-only: 11. Partial beats/full line: 01.
+    // BEAT_DRAIN_EN=0 always routes to the line port.
+    input  logic [1:0]                  drain_beat_sel_i = 2'b00
 );
 
   // ==========================================================================
@@ -176,7 +186,8 @@ module mosaic_wcb #(
 
   logic                                      drain_active_q;
   logic [IDX_W-1:0]                          drain_idx_q;
-  logic                                      beat_started_q;
+  logic [1:0]                                drain_policy_q;
+  logic                                      drain_to_beat_c;
   logic [IDLE_CNT_W-1:0]                     idle_cnt_q;
 
   logic [31:0]                               coalesce_ctr_q;
@@ -366,8 +377,10 @@ module mosaic_wcb #(
   assign drain_cur_nc_io_c = nc_io_q[drain_idx_q];
   assign drain_cur_aq_rl_c = aq_rl_q[drain_idx_q];
 
-  // 64B Full-Line Port (always present; suppressed once beat-drain has begun)
-  assign drain_line_valid_o = drain_active_q && !beat_started_q;
+  // The locked entry retains its original full-line flag through every beat.
+  // Both policy and classification are registered before either sink sees VALID.
+  assign drain_to_beat_c    = BEAT_DRAIN_EN && drain_policy_q[drain_cur_full_c];
+  assign drain_line_valid_o = drain_active_q && !drain_to_beat_c;
   assign drain_line_pa_o    = drain_cur_tag_c;
   assign drain_line_data_o  = drain_cur_data_c;
   assign drain_line_be_o    = drain_cur_be_c;
@@ -403,7 +416,12 @@ module mosaic_wcb #(
     end
 
     assign beat_last_c            = drain_active_q && (word_active_c == first_active_oh_c) && (|word_active_c);
+`ifdef MOSAIC_WCB_MUTANT_DUAL_DRAIN
+    // Negative control: the beat sink can consume a line-port transaction.
     assign drain_beat_valid_o     = drain_active_q;
+`else
+    assign drain_beat_valid_o     = drain_active_q && drain_to_beat_c;
+`endif
     assign drain_beat_pa_o        = {drain_cur_tag_c, beat_word_idx_c, 3'b000};
     assign drain_beat_data_o      = drain_cur_data_c[{beat_word_idx_c, 6'b000000} +: 64];
     assign drain_beat_be_o        = drain_cur_be_c[{beat_word_idx_c, 3'b000} +: 8];
@@ -411,7 +429,7 @@ module mosaic_wcb #(
     assign drain_beat_full_line_o = drain_cur_full_c;
     assign drain_beat_nc_io_o     = drain_cur_nc_io_c;
     assign drain_beat_aq_rl_o     = drain_cur_aq_rl_c;
-    assign beat_fire_c            = drain_beat_valid_o && drain_beat_ready_i && !line_fire_c;
+    assign beat_fire_c            = drain_beat_valid_o && drain_beat_ready_i;
   end else begin : gen_no_beat_drain
     assign beat_word_idx_c        = '0;
     assign beat_last_c            = 1'b0;
@@ -443,7 +461,6 @@ module mosaic_wcb #(
 
   logic                                   drain_active_next_c;
   logic [IDX_W-1:0]                       drain_idx_next_c;
-  logic                                   beat_started_next_c;
   logic [IDLE_CNT_W-1:0]                  idle_cnt_next_c;
   logic                                   idle_timeout_c;
 
@@ -593,11 +610,9 @@ module mosaic_wcb #(
       // Continue draining the currently locked entry
       drain_active_next_c = 1'b1;
       drain_idx_next_c    = drain_idx_q;
-      beat_started_next_c = BEAT_DRAIN_EN ? (beat_started_q || beat_fire_c) : 1'b0;
     end else begin
       drain_active_next_c = pick_valid_v;
       drain_idx_next_c    = pick_idx_v;
-      beat_started_next_c = 1'b0;
     end
 
     // 7. Proactive Idle Drain Counter (registered predicates for high Fmax)
@@ -626,7 +641,7 @@ module mosaic_wcb #(
       cnt_q                 <= '0;
       drain_active_q        <= 1'b0;
       drain_idx_q           <= '0;
-      beat_started_q        <= 1'b0;
+      drain_policy_q        <= 2'b00;
       idle_cnt_q            <= '0;
       coalesce_ctr_q        <= 32'd0;
       full_line_drain_ctr_q <= 32'd0;
@@ -642,7 +657,7 @@ module mosaic_wcb #(
       cnt_q          <= cnt_next_c;
       drain_active_q <= drain_active_next_c;
       drain_idx_q    <= drain_idx_next_c;
-      beat_started_q <= beat_started_next_c;
+      if (!drain_active_q || drain_done_c) drain_policy_q <= drain_beat_sel_i;
       idle_cnt_q     <= idle_cnt_next_c;
 
       if (enq_do_coalesce_c) begin
@@ -689,7 +704,6 @@ module mosaic_wcb #(
   assign f_aq_rl_o        = aq_rl_q;
   assign f_drain_active_o = drain_active_q;
   assign f_drain_idx_o    = drain_idx_q;
-  assign f_beat_started_o = beat_started_q;
   assign f_idle_cnt_o     = idle_cnt_q;
 
   always_comb begin : comb_formal_obs

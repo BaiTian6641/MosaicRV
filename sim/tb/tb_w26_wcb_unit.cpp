@@ -2,18 +2,18 @@
 // ============================================================================
 // sim/tb/tb_w26_wcb_unit.cpp -- Wave 26 Track B Standalone Verilator Unit TB
 //
-// Exhaustively verifies `rtl/core/mosaic_wcb.sv` (default WCB_ENTRIES=4,
-// PA_W=56, BEAT_DRAIN_EN=1, 64B cache lines):
-//   - 12 directed corner-case test suites covering coalescing, full-line 64B
+// Exercises `rtl/core/mosaic_wcb.sv` (WCB_ENTRIES=4, PA_W=56, 64B lines):
+//   - Directed corner-case tests covering coalescing, full-line 64B
 //     zero-read-allocate drain, 8B sparse-beat serialized drain, hybrid drain,
 //     unique-line draining-match stall, byte-exact younger-load forwarding,
 //     partial-overlap hazard urgent drain, NC/IO MMIO non-forwarding, strict
 //     NC/IO / aq_rl / Ztso ordering, external coherence snoop hit & urgent
 //     drain, global `drain_all_i` strict FIFO barrier, capacity-miss FIFO
 //     eviction, and idle/hint proactive draining.
-//   - 60,000+ randomized stress operations across pure 64B line-drain mode,
-//     pure 8B beat-drain mode, and hybrid dynamic full-line/beat drain mode
-//     with continuous byte-exact golden memory & load-snoop checking.
+//   - Independent backpressure, per-entry ownership, and exact-once device writes.
+//   - 80,000 randomized stores with BEAT_DRAIN_EN=1 across line, beat, hybrid,
+//     and changing route policies, or 20,000 in a line-only build. Both check
+//     byte-exact memory and load snoops against a reference.
 // ============================================================================
 
 #include <verilated.h>
@@ -34,6 +34,9 @@ constexpr uint64_t LINE_BYTES = 64;
 constexpr uint64_t LINE_WORDS = 8;
 constexpr uint64_t NUM_TEST_LINES = 16; // 1 KiB byte-exact reference space
 constexpr uint64_t BASE_LINE_TAG = 0x123456000ULL;
+constexpr uint8_t ROUTE_LINE = 0;
+constexpr uint8_t ROUTE_BEAT = 3;
+constexpr uint8_t ROUTE_SPARSE_BEATS = 1;
 
 struct XorShift64 {
   uint64_t state;
@@ -66,6 +69,10 @@ struct WcbHarness {
   uint64_t total_full_fwd_hits = 0;
   uint64_t total_partial_hazards = 0;
   uint64_t total_ext_snoop_hits = 0;
+  uint64_t io_accepted = 0, device_writes = 0;
+  bool io_owed = false;
+  uint64_t io_pa = 0, io_data = 0;
+  uint8_t io_be = 0;
 
   void check(bool cond, const std::string& msg) {
     ++checks;
@@ -113,6 +120,8 @@ struct WcbHarness {
 
   void reset() {
     clear_inputs();
+    dut.drain_beat_sel_i = ROUTE_LINE;
+    io_owed = false;
     dut.clk = 0;
     dut.rst = 1;
     for (int i = 0; i < 4; ++i) {
@@ -130,6 +139,30 @@ struct WcbHarness {
     for (auto& line : back_mem) line.fill(0);
   }
 
+  // Non-idempotent device. A second delivery of the same data counts twice.
+  void device_write(bool line_port) {
+    ++device_writes;
+    check(io_owed, "MMIO write has a matching unconsumed enqueue");
+    if (!io_owed) return;
+    unsigned word = (io_pa >> 3) & 7;
+    uint64_t data;
+    if (line_port) {
+      check(dut.drain_line_pa_o == (io_pa >> 6) &&
+            dut.drain_line_be_o == (uint64_t(io_be) << (word * 8)), "MMIO line address and strobes");
+      data = (uint64_t(dut.drain_line_data_o[word * 2 + 1]) << 32) |
+             dut.drain_line_data_o[word * 2];
+    } else {
+      check(dut.drain_beat_pa_o == (io_pa & ~7ULL) && dut.drain_beat_be_o == io_be &&
+            dut.drain_beat_last_o, "MMIO beat address, strobes and LAST");
+      data = dut.drain_beat_data_o;
+    }
+    for (unsigned b = 0; b < 8; ++b) {
+      if ((io_be >> b) & 1) check(uint8_t(data >> (b * 8)) == uint8_t(io_data >> (b * 8)),
+                                  "MMIO byte value");
+    }
+    io_owed = false;
+  }
+
   // Advance one clock cycle, capturing exact pre-edge handshakes to update
   // ref_mem and back_mem cleanly.
   void tick(bool update_models = true) {
@@ -143,7 +176,20 @@ struct WcbHarness {
     uint8_t enq_be = static_cast<uint8_t>(dut.enq_be_i);
 
     bool line_hs = (dut.drain_line_valid_o != 0) && (dut.drain_line_ready_i != 0);
-    bool beat_hs = (dut.drain_beat_valid_o != 0) && (dut.drain_beat_ready_i != 0) && !line_hs;
+    bool beat_hs = (dut.drain_beat_valid_o != 0) && (dut.drain_beat_ready_i != 0);
+    if (update_models && !dut.rst) {
+      check(!(line_hs && beat_hs), "Both drain sinks accepted the same entry");
+      if (line_hs && dut.drain_line_nc_io_o) device_write(true);
+      if (beat_hs && dut.drain_beat_nc_io_o) device_write(false);
+      if (enq_hs && enq_be && dut.enq_is_nc_io_i) {
+        check(!io_owed, "Only one outstanding WCB MMIO entry");
+        ++io_accepted;
+        io_owed = true;
+        io_pa = enq_pa;
+        io_data = enq_data;
+        io_be = enq_be;
+      }
+    }
 
     uint64_t line_pa_tag = dut.drain_line_pa_o;
     uint64_t line_be = dut.drain_line_be_o;
@@ -194,7 +240,8 @@ struct WcbHarness {
             }
           }
         }
-      } else if (beat_hs) {
+      }
+      if (beat_hs) {
         ++total_beat_drains;
         int lidx = decode_line_idx(beat_pa >> 6);
         uint64_t widx = (beat_pa >> 3) & 7ULL;
@@ -213,6 +260,9 @@ struct WcbHarness {
 
     dut.clk = 0;
     dut.eval();
+    if (update_models && !dut.rst && dut.wcb_empty_o && io_owed) {
+      check(false, "MMIO entry retired before a device write");
+    }
   }
 
   uint64_t read_word(const std::array<std::array<uint8_t, LINE_BYTES>, NUM_TEST_LINES>& mem,
@@ -291,11 +341,11 @@ struct WcbHarness {
     }
   }
 
-  void drain_all_and_check(bool use_beat_mode, const std::string& tag) {
+  void drain_all_and_check(const std::string& tag) {
     clear_inputs();
     dut.drain_all_i = 1;
-    dut.drain_line_ready_i = use_beat_mode ? 0 : 1;
-    dut.drain_beat_ready_i = use_beat_mode ? 1 : 0;
+    dut.drain_line_ready_i = dut.drain_beat_sel_i != ROUTE_BEAT;
+    dut.drain_beat_ready_i = dut.drain_beat_sel_i != ROUTE_LINE;
     int guard = 0;
     while (!dut.wcb_empty_o && guard < 200) {
       eval();
@@ -374,7 +424,7 @@ struct WcbHarness {
     eval();
     check(dut.ld_snoop_full_fwd_o == 1 && dut.ld_snoop_fwd_data_o == 0x11223344AABB55DDULL,
           "T2: byte-exact merged forwarding after overwrite");
-    drain_all_and_check(false, "T2");
+    drain_all_and_check("T2");
 
     // T3: Full 64B line completion -> immediate high-priority full-line drain
     //     + draining-line enqueue stall (Unique Line Invariant!)
@@ -413,10 +463,11 @@ struct WcbHarness {
     eval();
     check(dut.enq_ready_o == 1, "T3: post-drain store to line 3 accepted");
     tick();
-    drain_all_and_check(false, "T3");
+    drain_all_and_check("T3");
 
     // T4: Sparse 8B active-beat serialized drain skips zero-be words cleanly
     reset();
+    dut.drain_beat_sel_i = ROUTE_BEAT;
     const uint64_t sparse_words[3] = {1, 4, 7};
     for (int i = 0; i < 3; ++i) {
       clear_inputs();
@@ -563,7 +614,7 @@ struct WcbHarness {
     tick();
     eval();
     check(dut.ext_snoop_hit_o == 0, "T6: ext_snoop_hit_o clears immediately after urgent drain");
-    drain_all_and_check(false, "T6");
+    drain_all_and_check("T6");
 
     // T7: Global `drain_all_i` enforces strict FIFO age order even when younger entry is full-line!
     reset();
@@ -627,7 +678,7 @@ struct WcbHarness {
     eval();
     check(dut.enq_ready_o == 1, "T8: after evicting line 0, line 10 accepted");
     tick();
-    drain_all_and_check(true, "T8");
+    drain_all_and_check("T8");
 
     // T9: Proactive idle drain timer
     reset();
@@ -657,14 +708,63 @@ struct WcbHarness {
     verify_mem_equal("T9");
   }
 
+  void test_drain_owner(bool beat_supported) {
+    for (unsigned route = 0; route < 4; ++route) {
+      for (unsigned full = 0; full < 2; ++full) {
+        reset();
+        dut.drain_beat_sel_i = route;
+        const bool use_beats = beat_supported && ((route >> full) & 1U);
+        const unsigned words = full ? 8 : 1;
+        uint64_t before_line = total_line_drains, before_beat = total_beat_drains;
+        uint64_t before_device = device_writes;
+        for (unsigned w = 0; w < words; ++w) {
+          dut.enq_valid_i = 1;
+          dut.enq_pa_i = make_pa(0, full ? w : 3);
+          dut.enq_data_i = 0xABCD123400000001ULL + w;
+          dut.enq_be_i = full ? 0xFF : 0xA5;
+          dut.enq_is_nc_io_i = !full;
+          tick();
+        }
+        clear_inputs();
+        for (unsigned w = 0; w < (use_beats ? words : 1); ++w) {
+          // Backpressure the owner while the other sink is ready. Change the
+          // requested route between every beat, including a stalled LAST.
+          dut.drain_beat_sel_i = route ^ 3U;
+          dut.drain_line_ready_i = use_beats;
+          dut.drain_beat_ready_i = !use_beats;
+          for (unsigned stall = 0; stall < 3; ++stall) {
+            eval();
+            check(bool(dut.drain_line_valid_o) == !use_beats &&
+                  bool(dut.drain_beat_valid_o) == use_beats, "Single drain owner held while stalled");
+            if (use_beats) {
+              check(dut.drain_beat_pa_o == make_pa(0, full ? w : 3) &&
+                    bool(dut.drain_beat_last_o) == (w + 1 == words), "Stalled beat identity and LAST");
+            }
+            tick();
+          }
+          dut.drain_line_ready_i = dut.drain_beat_ready_i = 1;
+          tick();
+        }
+        tick();
+        check(dut.wcb_empty_o && total_line_drains - before_line == (use_beats ? 0U : 1U) &&
+              total_beat_drains - before_beat == (use_beats ? words : 0U), "Exact drain count under both READYs");
+        check(device_writes - before_device == (full ? 0U : 1U), "Exactly one MMIO side effect");
+        verify_mem_equal("owner");
+      }
+    }
+  }
+
   // --------------------------------------------------------------------------
   // Randomized Stress Engine
   //   mode 0: pure 64B full-line drain port
   //   mode 1: pure 8B active-beat drain port
   //   mode 2: hybrid dynamic (64B line port for full lines, 8B beat port for partial)
+  //   mode 3: arbitrary per-cycle route and independent backpressure
   // --------------------------------------------------------------------------
   void run_random_stress(int drain_mode, uint64_t target_ops, uint64_t seed, const std::string& label) {
     reset();
+    dut.drain_beat_sel_i = drain_mode == 0 ? ROUTE_LINE :
+                          (drain_mode == 1 ? ROUTE_BEAT : ROUTE_SPARSE_BEATS);
     XorShift64 rng(seed);
 
     uint64_t ops_done = 0;
@@ -739,8 +839,7 @@ struct WcbHarness {
       if (ld_be == 0) ld_be = 0xFF;
       verify_ld_snoop(ld_line, ld_word, ld_be, label);
 
-      // Re-evaluate drain outputs before choosing ready signals (respecting drain mode)
-      eval();
+      // Independently stalled sinks in mixed mode, including simultaneous READY.
       bool ready_roll = ((rng.next() & 3ULL) != 0); // 75% downstream ready, 25% backpressure
       if (drain_mode == 0) {
         dut.drain_line_ready_i = ready_roll ? 1 : 0;
@@ -749,14 +848,9 @@ struct WcbHarness {
         dut.drain_line_ready_i = 0;
         dut.drain_beat_ready_i = ready_roll ? 1 : 0;
       } else {
-        // Hybrid: full 64B lines drain via 64B zero-read-allocate port; partial via 8B beat port
-        if (dut.drain_line_valid_o && dut.drain_line_full_o) {
-          dut.drain_line_ready_i = ready_roll ? 1 : 0;
-          dut.drain_beat_ready_i = 0;
-        } else {
-          dut.drain_line_ready_i = 0;
-          dut.drain_beat_ready_i = ready_roll ? 1 : 0;
-        }
+        dut.drain_line_ready_i = ready_roll;
+        dut.drain_beat_ready_i = ((rng.next() & 3ULL) != 0);
+        if (drain_mode == 3) dut.drain_beat_sel_i = rng.next() & 3U;
       }
 
       eval();
@@ -783,7 +877,8 @@ struct WcbHarness {
 
     check((total_enq_ops - start_enq) == target_ops,
           label + ": completed all target randomized enqueue ops without deadlock");
-    drain_all_and_check(drain_mode == 1, label + "_final");
+    if (drain_mode == 3) dut.drain_beat_sel_i = ROUTE_SPARSE_BEATS;
+    drain_all_and_check(label + "_final");
   }
 };
 
@@ -792,11 +887,20 @@ struct WcbHarness {
 int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
   WcbHarness h;
+  const bool line_only_build = argc == 2 && std::string(argv[1]) == "--line-only-build";
 
-  h.test_directed_all();
+  h.test_drain_owner(!line_only_build);
+  if (!line_only_build) h.test_directed_all();
   h.run_random_stress(0, 20000, 0x2601ULL, "stress_line64b");
-  h.run_random_stress(1, 20000, 0x2602ULL, "stress_beat8b");
-  h.run_random_stress(2, 20000, 0x2603ULL, "stress_hybrid");
+  if (!line_only_build) {
+    h.run_random_stress(1, 20000, 0x2602ULL, "stress_beat8b");
+    h.run_random_stress(2, 20000, 0x2603ULL, "stress_hybrid");
+    h.run_random_stress(3, 20000, 0x2604ULL, "stress_changing_route");
+  }
+  h.check(h.io_accepted == h.device_writes && !h.io_owed, "MMIO enqueue and device side-effect totals match");
+  std::printf("[W26_WCB_IO] accepted=%llu device_writes=%llu\n",
+              static_cast<unsigned long long>(h.io_accepted),
+              static_cast<unsigned long long>(h.device_writes));
 
   std::printf(
       "[W26_WCB_UNIT] PASS=%d errors=%llu checks=%llu cycles=%llu "
