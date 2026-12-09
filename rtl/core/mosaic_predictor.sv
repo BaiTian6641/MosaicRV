@@ -268,11 +268,10 @@ module mosaic_predictor #(
   // non-TAGE unit tests (BPU_SCRUB_VALID=0) retain instantaneous valid clear.
   localparam bit BPU_SCRUB_VALID = (ENABLE_TAGE && (WIDE_PRED || MCU_PRED));
 
-  logic [XLEN-1:0]   ras_mem    [RAS_ENTRIES];
-
   // Control state: this is what reset is allowed to touch.
-  logic [BTB_ENTRIES-1:0] btb_valid;
-
+  // (Under SYNC_PRED_SRAM=1, BTB valid & PLRU bits are folded into the 1RW
+  // SRAM words with a cold-reset scrubber so scaling BTB to 512/1024 incurs
+  // zero FF bloat; under SYNC_PRED_SRAM=0, btb_valid stays in g_btb_w0_async.)
   logic [RAS_SP_W-1:0] ras_sp;      // speculative top, 0..RAS_ENTRIES
   logic [RAS_SP_W-1:0] ras_ckpt;    // recovery point, written by ckpt_valid
 
@@ -338,8 +337,11 @@ module mosaic_predictor #(
   logic                 btb_hit;
   logic [XLEN-1:0]      btb_w0_rd_target_c;
   /* verilator lint_off UNUSEDSIGNAL */
+  logic                 btb_w0_u_valid_c;
   logic                 btb_w0_u_tag_hit_c;
   logic [1:0]           btb_w0_u_kind_c;
+  logic                 btb_w1_sync_hit_w;
+  logic [XLEN-1:0]      btb_w1_sync_target_w;
   /* verilator lint_on UNUSEDSIGNAL */
 
   // Effective query stage signals: combinational F0 when SYNC_PRED_SRAM==0,
@@ -432,8 +434,6 @@ module mosaic_predictor #(
       logic                 f1_q2_valid_q;
       logic                 f1_last_q_pc_bit_q;
       logic                 f1_last_q2_pc_bit_q;
-      logic                 f1_ras_top_valid_q;
-      logic [XLEN-1:0]      f1_ras_rdata_q;
 
       always_ff @(posedge clk) begin : ff_f0_f1_ctrl
         if (rst) begin
@@ -451,8 +451,6 @@ module mosaic_predictor #(
           f1_q2_valid_q      <= 1'b0;
           f1_last_q_pc_bit_q <= 1'b0;
           f1_last_q2_pc_bit_q <= 1'b0;
-          f1_ras_top_valid_q <= 1'b0;
-          f1_ras_rdata_q     <= {XLEN{1'b0}};
         end else begin
           f1_q_valid_q       <= q_valid;
           f1_q_pc_q          <= q_pc;
@@ -472,8 +470,6 @@ module mosaic_predictor #(
           if (q2_valid_i) begin
             f1_last_q2_pc_bit_q <= q2_pc_i[2] ^ q2_pc_i[1];
           end
-          f1_ras_top_valid_q <= ras_top_valid;
-          f1_ras_rdata_q     <= ras_mem[ras_rd_idx];
         end
       end
 
@@ -491,8 +487,6 @@ module mosaic_predictor #(
       assign q2_valid_eff      = f1_q2_valid_q;
       assign q_pc_bit_eff      = f1_last_q_pc_bit_q;
       assign q2_pc_bit_eff     = f1_last_q2_pc_bit_q;
-      assign ras_top_valid_eff = f1_ras_top_valid_q;
-      assign ras_rdata_eff     = f1_ras_rdata_q;
     end else begin : g_f0_comb
       assign q_valid_eff       = q_valid;
       assign q_pc_eff          = q_pc;
@@ -508,8 +502,6 @@ module mosaic_predictor #(
       assign q2_valid_eff      = q2_valid_i;
       assign q_pc_bit_eff      = q_pc[2] ^ q_pc[1];
       assign q2_pc_bit_eff     = q2_pc_i[2] ^ q2_pc_i[1];
-      assign ras_top_valid_eff = ras_top_valid;
-      assign ras_rdata_eff     = ras_mem[ras_rd_idx];
     end
   endgenerate
 
@@ -1230,81 +1222,172 @@ module mosaic_predictor #(
 `endif
   end
 
-  logic btb_w0_we_c;
-  assign btb_w0_we_c = upd_writes_btb && !upd_lp_only_i && u_btb_idx_ok && !flush &&
-                       (!ENABLE_TAGE || tage_btb_w0_sel);
-
-  // 2-level row/col pre-decode for BTB valid updates (keeps fanout <= 16).
-  logic [BTB_ENTRIES-1:0] btb_w0_we_oh_c;
-  generate
-    if (BTB_ENTRIES >= 16) begin : g_btb_w0_dec2d
-      localparam int unsigned BTB_COL_W = BTB_IDX_W / 2;
-      localparam int unsigned BTB_ROW_W = BTB_IDX_W - BTB_COL_W;
-      localparam int unsigned BTB_COLS  = 1 << BTB_COL_W;
-      localparam int unsigned BTB_ROWS  = 1 << BTB_ROW_W;
-      logic [BTB_ROWS-1:0] w0_row_c;
-      logic [BTB_COLS-1:0] w0_col_c;
-      for (genvar r = 0; r < BTB_ROWS; r++) begin : g_r
-        assign w0_row_c[r] = btb_w0_we_c && (u_btb_idx[BTB_IDX_W-1:BTB_COL_W] == BTB_ROW_W'(r));
-      end
-      for (genvar c = 0; c < BTB_COLS; c++) begin : g_c
-        assign w0_col_c[c] = (u_btb_idx[BTB_COL_W-1:0] == BTB_COL_W'(c));
-      end
-      for (genvar i = 0; i < BTB_ENTRIES; i++) begin : g_oh
-        assign btb_w0_we_oh_c[i] = w0_row_c[i >> BTB_COL_W] && w0_col_c[i & (BTB_COLS - 1)];
-      end
-    end else begin : g_btb_w0_dec1d
-      for (genvar i = 0; i < BTB_ENTRIES; i++) begin : g_oh
-        assign btb_w0_we_oh_c[i] = btb_w0_we_c && (u_btb_idx == BTB_IDX_W'(i));
-      end
-    end
-  endgenerate
-
-  always_ff @(posedge clk) begin
+  // RAS pointer registers (always control FFs; RAS_ENTRIES=16/32)
+  always_ff @(posedge clk) begin : ff_ras_ptr
     if (rst) begin
-      // Control state only. Every data array above is deliberately untouched:
-      // clearing them would turn DEPTH*WIDTH storage into resettable
-      // flip-flops and is exactly what this project's RAM rule forbids.
-`ifdef MOSAIC_PREDICTOR_MUTANT_NO_RESET_VALID
-      // NEGATIVE CONTROL 4: reset clears the RAS pointers but forgets the valid
-      // bits, so pre-reset BTB entries and trained counters survive and the
-      // predictor is not in a defined state after reset.
       ras_sp   <= {RAS_SP_W{1'b0}};
       ras_ckpt <= {RAS_SP_W{1'b0}};
-`else
-      btb_valid <= {BTB_ENTRIES{1'b0}};
-      ras_sp    <= {RAS_SP_W{1'b0}};
-      ras_ckpt  <= {RAS_SP_W{1'b0}};
-`endif
     end else begin
-      // The checkpoint reads the pre-edge pointer, so a caller that wants a
-      // transfer's RAS effect to be undoable asserts ckpt_valid in the same
-      // cycle as that transfer's resolve.
       if (ckpt_valid) ras_ckpt <= ras_sp;
-
       ras_sp <= ras_sp_next;
-
-      for (int i = 0; i < BTB_ENTRIES; i++) begin
-        if (btb_w0_we_oh_c[i]) btb_valid[i] <= 1'b1;
-      end
-
-      // The RAS push needs the return address, which is the link value the
-      // instruction writes. It is produced here from the resolved PC rather
-      // than taken on a port, so the RAS cannot be pushed with an address that
-      // disagrees with mosaic_branch_target's `link`.
-      if (ras_push_stores) begin
-        ras_mem[ras_push_idx] <= upd_has_link ? upd_link_pc : (upd_pc + XLEN'(4));
-      end
     end
   end
 
-  // ------------------------------------------------ BTB Way 0 array (Async vs Sync 1RW SRAM)
+  // ------------------------------------------ RAS storage (Async vs True 1RW SRAM)
+  logic [XLEN-1:0] ras_push_data_c;
+  assign ras_push_data_c = upd_has_link ? upd_link_pc : (upd_pc + XLEN'(4));
+
+  generate
+    if (!SYNC_PRED_SRAM) begin : g_ras_async
+      logic [XLEN-1:0] ras_mem [RAS_ENTRIES];
+      assign ras_top_valid_eff = ras_top_valid;
+      assign ras_rdata_eff     = ras_mem[ras_rd_idx];
+
+      always_ff @(posedge clk) begin : ff_ras_async_wr
+        if (!rst && ras_push_stores) begin
+          ras_mem[ras_push_idx] <= ras_push_data_c;
+        end
+      end
+    end else begin : g_ras_sync_1rw
+      // True 1RW $mem_v2 RAS SRAM + 1-entry pending push buffer & bypass:
+      // zero array FF bloat for RAS_ENTRIES=16/32, zero dropped pushes.
+      (* ram_style = "block" *) logic [XLEN-1:0] ras_sram_q [0:RAS_ENTRIES-1];
+      logic [XLEN-1:0]      ras_sram_dout_q;
+      logic                 ras_pend_v_q;
+      logic [RAS_IDX_W-1:0] ras_pend_idx_q;
+      logic [XLEN-1:0]      ras_pend_data_q;
+      logic                 f1_ras_top_valid_q;
+      logic                 f1_ras_byp_v_q;
+      logic [XLEN-1:0]      f1_ras_byp_data_q;
+
+      logic                 ras_rd_want_c, ras_rd_hit_pend_c, ras_rd_need_sram_c;
+      logic                 ras_force_wr_c, ras_flush_pend_c;
+      logic                 ras_sram_we_c, ras_sram_re_c;
+      logic [RAS_IDX_W-1:0] ras_sram_addr_c;
+      logic [XLEN-1:0]      ras_sram_wdata_c;
+
+      assign ras_rd_want_c      = !rst && q_valid && q_is_jump && q_is_return && ras_top_valid;
+      assign ras_rd_hit_pend_c  = ras_rd_want_c && ras_pend_v_q && (ras_pend_idx_q == ras_rd_idx);
+      assign ras_rd_need_sram_c = ras_rd_want_c && !ras_rd_hit_pend_c;
+      assign ras_force_wr_c     = ras_pend_v_q && ras_push_stores;
+      assign ras_flush_pend_c   = ras_pend_v_q && (ras_force_wr_c || !ras_rd_need_sram_c);
+
+      always_comb begin : comb_ras_1rw_arb
+        ras_sram_we_c    = 1'b0;
+        ras_sram_re_c    = 1'b0;
+        ras_sram_addr_c  = ras_rd_idx;
+        ras_sram_wdata_c = ras_push_data_c;
+        if (!rst) begin
+          if (ras_flush_pend_c) begin
+            ras_sram_we_c    = 1'b1;
+            ras_sram_addr_c  = ras_pend_idx_q;
+            ras_sram_wdata_c = ras_pend_data_q;
+          end else if (ras_push_stores && !ras_rd_need_sram_c) begin
+            ras_sram_we_c    = 1'b1;
+            ras_sram_addr_c  = ras_push_idx;
+            ras_sram_wdata_c = ras_push_data_c;
+          end else if (ras_rd_need_sram_c) begin
+            ras_sram_re_c    = 1'b1;
+            ras_sram_addr_c  = ras_rd_idx;
+          end
+        end
+      end
+
+      always_ff @(posedge clk) begin : ff_ras_sram_1rw
+        if (ras_sram_we_c)      ras_sram_q[ras_sram_addr_c] <= ras_sram_wdata_c;
+        else if (ras_sram_re_c) ras_sram_dout_q             <= ras_sram_q[ras_sram_addr_c];
+      end
+
+      always_ff @(posedge clk) begin : ff_ras_sync_ctrl
+        if (rst) begin
+          ras_pend_v_q       <= 1'b0;
+          ras_pend_idx_q     <= {RAS_IDX_W{1'b0}};
+          ras_pend_data_q    <= {XLEN{1'b0}};
+          f1_ras_top_valid_q <= 1'b0;
+          f1_ras_byp_v_q     <= 1'b0;
+          f1_ras_byp_data_q  <= {XLEN{1'b0}};
+        end else begin
+          if (ras_flush_pend_c) begin
+            if (ras_push_stores) begin
+              ras_pend_v_q    <= 1'b1;
+              ras_pend_idx_q  <= ras_push_idx;
+              ras_pend_data_q <= ras_push_data_c;
+            end else begin
+              ras_pend_v_q <= 1'b0;
+            end
+          end else if (ras_push_stores && ras_rd_need_sram_c) begin
+            ras_pend_v_q    <= 1'b1;
+            ras_pend_idx_q  <= ras_push_idx;
+            ras_pend_data_q <= ras_push_data_c;
+          end
+
+          if (ras_rd_hit_pend_c) begin
+            f1_ras_top_valid_q <= 1'b1;
+            f1_ras_byp_v_q     <= 1'b1;
+            f1_ras_byp_data_q  <= ras_pend_data_q;
+          end else if (ras_rd_need_sram_c) begin
+            f1_ras_top_valid_q <= ras_sram_re_c;
+            f1_ras_byp_v_q     <= 1'b0;
+          end else begin
+            f1_ras_top_valid_q <= ras_top_valid;
+            f1_ras_byp_v_q     <= 1'b0;
+          end
+        end
+      end
+
+      assign ras_top_valid_eff = f1_ras_top_valid_q;
+      assign ras_rdata_eff     = f1_ras_byp_v_q ? f1_ras_byp_data_q : ras_sram_dout_q;
+    end
+  endgenerate
+
+  // ------------------------------------------------ BTB array (Async vs True 1RW 2-Way SRAM)
   generate
     if (!SYNC_PRED_SRAM) begin : g_btb_w0_async
-      logic [XLEN-1:0] btb_tag    [BTB_ENTRIES];
-      logic [XLEN-1:0] btb_target [BTB_ENTRIES];
-      logic [1:0]      btb_kind   [BTB_ENTRIES];
-      logic            btb_tag_ok, btb_kind_ok;
+      logic [BTB_ENTRIES-1:0] btb_valid;
+      logic [XLEN-1:0]        btb_tag    [BTB_ENTRIES];
+      logic [XLEN-1:0]        btb_target [BTB_ENTRIES];
+      logic [1:0]             btb_kind   [BTB_ENTRIES];
+      logic                   btb_tag_ok, btb_kind_ok;
+      logic                   btb_w0_we_c;
+      logic [BTB_ENTRIES-1:0] btb_w0_we_oh_c;
+
+      assign btb_w0_we_c = upd_writes_btb && !upd_lp_only_i && u_btb_idx_ok && !flush &&
+                           (!ENABLE_TAGE || tage_btb_w0_sel);
+
+      // 2-level row/col pre-decode for BTB valid updates (keeps fanout <= 32).
+      if (BTB_ENTRIES >= 16) begin : g_btb_w0_dec2d
+        localparam int unsigned BTB_COL_W = BTB_IDX_W / 2;
+        localparam int unsigned BTB_ROW_W = BTB_IDX_W - BTB_COL_W;
+        localparam int unsigned BTB_COLS  = 1 << BTB_COL_W;
+        localparam int unsigned BTB_ROWS  = 1 << BTB_ROW_W;
+        logic [BTB_ROWS-1:0] w0_row_c;
+        logic [BTB_COLS-1:0] w0_col_c;
+        for (genvar r = 0; r < BTB_ROWS; r++) begin : g_r
+          assign w0_row_c[r] = btb_w0_we_c && (u_btb_idx[BTB_IDX_W-1:BTB_COL_W] == BTB_ROW_W'(r));
+        end
+        for (genvar c = 0; c < BTB_COLS; c++) begin : g_c
+          assign w0_col_c[c] = (u_btb_idx[BTB_COL_W-1:0] == BTB_COL_W'(c));
+        end
+        for (genvar i = 0; i < BTB_ENTRIES; i++) begin : g_oh
+          assign btb_w0_we_oh_c[i] = w0_row_c[i >> BTB_COL_W] && w0_col_c[i & (BTB_COLS - 1)];
+        end
+      end else begin : g_btb_w0_dec1d
+        for (genvar i = 0; i < BTB_ENTRIES; i++) begin : g_oh
+          assign btb_w0_we_oh_c[i] = btb_w0_we_c && (u_btb_idx == BTB_IDX_W'(i));
+        end
+      end
+
+      always_ff @(posedge clk) begin : ff_btb_w0_valid
+        if (rst) begin
+`ifndef MOSAIC_PREDICTOR_MUTANT_NO_RESET_VALID
+          btb_valid <= {BTB_ENTRIES{1'b0}};
+`endif
+        end else begin
+          for (int i = 0; i < BTB_ENTRIES; i++) begin
+            if (btb_w0_we_oh_c[i]) btb_valid[i] <= 1'b1;
+          end
+        end
+      end
 
       always_comb begin
         btb_tag_ok  = (btb_tag[q_btb_idx]  == q_pc);
@@ -1319,8 +1402,11 @@ module mosaic_predictor #(
         btb_w0_rd_target_c = btb_target[q_btb_idx];
       end
 
-      assign btb_w0_u_tag_hit_c = btb_valid[u_btb_idx] && (btb_tag[u_btb_idx] == upd_pc);
-      assign btb_w0_u_kind_c    = btb_kind[u_btb_idx];
+      assign btb_w0_u_valid_c     = btb_valid[u_btb_idx];
+      assign btb_w0_u_tag_hit_c   = btb_valid[u_btb_idx] && (btb_tag[u_btb_idx] == upd_pc);
+      assign btb_w0_u_kind_c      = btb_kind[u_btb_idx];
+      assign btb_w1_sync_hit_w    = 1'b0;
+      assign btb_w1_sync_target_w = {XLEN{1'b0}};
 
       always_ff @(posedge clk) begin : ff_btb_w0_async
         if (!rst && btb_w0_we_c) begin
@@ -1330,55 +1416,290 @@ module mosaic_predictor #(
         end
       end
     end else begin : g_btb_w0_sync_1rw
-      localparam int unsigned BTB_W0_WORD_W = (2 * XLEN) + 2;
-      (* ram_style = "block" *) logic [BTB_W0_WORD_W-1:0] btb_w0_sram_q [BTB_ENTRIES];
-      logic [BTB_W0_WORD_W-1:0] btb_w0_dout_q, btb_w0_byp_data_q, btb_w0_entry_c;
-      logic                     btb_w0_byp_v_q, btb_w0_rd_ok_q;
-      logic                     btb_w0_sram_we_c, btb_w0_sram_re_c;
+      // ======================================================================
+      // Wave 26 W26-4: True Single-Port 1RW `$mem_v2` 1/2-Way SRAM BTB
+      //   * Scales cleanly to BTB_ENTRIES = 128 / 512 / 1024 with ZERO FF bloat
+      //     (valid and 2-way PLRU bits folded directly into SRAM words + cold
+      //     reset scrubber, ZERO btb_valid / btb_w1_valid / btb_lru FF arrays).
+      //   * Exact full-PC tag `{pc[XLEN-1:BTB_IDX_W+1], pc[0]}` + 2b kind +
+      //     64b target fits in <= 125 bits per way (<= 128b SRAM word!).
+      //   * Starvation-free 1-entry pending update buffer + 2-phase 1RW RMW
+      //     (when ENABLE_TAGE=1) guarantees true 2-way tag-hit update & PLRU
+      //     replacement with zero duplicate-entry thrashing and F0->F1 CAM bypass.
+      // ======================================================================
+      localparam bit          BTB_2WAY_EN   = ENABLE_TAGE;
+      localparam int unsigned BTB_TAG_W     = XLEN - BTB_IDX_W;
+      localparam int unsigned BTB_ENTRY_W   = 1 + 2 + BTB_TAG_W + XLEN;
+      localparam int unsigned BTB_W0_WORD_W = BTB_ENTRY_W + (BTB_2WAY_EN ? 1 : 0);
+      localparam logic [BTB_IDX_W-1:0] BTB_LAST_IDX = BTB_IDX_W'(BTB_ENTRIES - 1);
+
+      (* ram_style = "block" *) logic [BTB_W0_WORD_W-1:0] btb_w0_sram_q [0:BTB_ENTRIES-1];
+      logic [BTB_W0_WORD_W-1:0] btb_w0_dout_q;
+
+      logic [BTB_ENTRY_W-1:0]   btb_w1_dout_w;
+      logic                     btb_w0_sram_we_c, btb_w1_sram_we_c, btb_sram_re_c;
+      logic [BTB_IDX_W-1:0]     btb_sram_addr_c;
       logic [BTB_W0_WORD_W-1:0] btb_w0_sram_wdata_c;
-      logic                     btb_tag_ok, btb_kind_ok;
+      logic [BTB_ENTRY_W-1:0]   btb_w1_sram_wdata_c;
 
-      assign btb_w0_sram_we_c    = !rst && btb_w0_we_c;
-      assign btb_w0_sram_re_c    = !rst && q_valid && q_btb_idx_ok;
-      assign btb_w0_sram_wdata_c = {upd_pc, upd_target, (upd_is_branch ? KIND_BRANCH : KIND_JUMP)};
+      logic                     btb_rst_scrub_q;
+      logic [BTB_IDX_W-1:0]     btb_scrub_ptr_q;
+      logic [1:0]               btb_scrub_age_q;
 
-      // Conflict-free 1R1W SDP BRAM/SRAM: Port A = F0 read, Port B = update write
-      always_ff @(posedge clk) begin : ff_btb_w0_1rw
-        if (btb_w0_sram_we_c) begin
-          btb_w0_sram_q[u_btb_idx] <= btb_w0_sram_wdata_c;
-        end
-        if (btb_w0_sram_re_c) begin
-          btb_w0_dout_q <= btb_w0_sram_q[q_btb_idx];
-        end
-      end
+      logic                     btb_pend_v_q;
+      logic [BTB_IDX_W-1:0]     btb_pend_idx_q;
+      logic [BTB_TAG_W-1:0]     btb_pend_tag_q;
+      logic [XLEN-1:0]          btb_pend_tgt_q;
+      logic [1:0]               btb_pend_kind_q;
+      logic [1:0]               btb_pend_age_q;
 
-      always_ff @(posedge clk) begin : ff_btb_w0_sync_ctrl
-        if (rst) begin
-          btb_w0_byp_v_q    <= 1'b0;
-          btb_w0_byp_data_q <= {BTB_W0_WORD_W{1'b0}};
-          btb_w0_rd_ok_q    <= 1'b0;
-        end else if (btb_w0_we_c && q_valid && q_btb_idx_ok && (u_btb_idx == q_btb_idx)) begin
-          btb_w0_byp_v_q    <= 1'b1;
-          btb_w0_byp_data_q <= btb_w0_sram_wdata_c;
-          btb_w0_rd_ok_q    <= 1'b1;
-        end else begin
-          btb_w0_byp_v_q <= 1'b0;
-          btb_w0_rd_ok_q <= q_valid && q_btb_idx_ok && btb_valid[q_btb_idx];
-        end
-      end
+      logic                     btb_rmw_v_q;
+      logic [BTB_IDX_W-1:0]     btb_rmw_idx_q;
+      logic [BTB_TAG_W-1:0]     btb_rmw_tag_q;
+      logic [XLEN-1:0]          btb_rmw_tgt_q;
+      logic [1:0]               btb_rmw_kind_q;
 
-      always_comb begin
-        btb_w0_entry_c     = btb_w0_byp_v_q ? btb_w0_byp_data_q : btb_w0_dout_q;
-        btb_tag_ok         = (btb_w0_entry_c[BTB_W0_WORD_W-1:XLEN+2] == q_pc_eff);
-        btb_kind_ok        = (btb_w0_entry_c[1:0] == q_kind_eff);
-        btb_w0_rd_target_c = btb_w0_entry_c[XLEN+1:2];
+      logic                     btb_f1_rd_ok_q;
+      logic                     btb_f1_cam_v_q;
+      logic [XLEN-1:0]          btb_f1_cam_tgt_q;
+
+      logic [BTB_TAG_W-1:0]     q_btb_tag_c, f1_btb_tag_c, u_btb_tag_c;
+      logic [1:0]               u_btb_kind_c;
+      logic                     q_btb_row_rdy_c, u_btb_row_rdy_c, btb_upd_fire_c;
+      logic                     q_want_rd_c, q_cam_upd_c, q_cam_pend_c, q_cam_rmw_c;
+      logic                     q_cam_hit_c, q_need_sram_c;
+      logic [XLEN-1:0]          q_cam_tgt_c;
+
+      logic                     rmw_wr_fire_c, scrub_fire_c, pend_launch_c, direct_upd_c;
+      logic                     rmw_pick_w0_c;
+      logic [BTB_W0_WORD_W-1:0] rmw_w0_wdata_c;
+      logic [BTB_ENTRY_W-1:0]   rmw_w1_wdata_c;
+
+      assign q_btb_tag_c     = {q_pc[XLEN-1:BTB_IDX_W+1], q_pc[0]};
+      assign f1_btb_tag_c    = {q_pc_eff[XLEN-1:BTB_IDX_W+1], q_pc_eff[0]};
+      assign u_btb_tag_c     = {upd_pc[XLEN-1:BTB_IDX_W+1], upd_pc[0]};
+      assign u_btb_kind_c    = upd_is_branch ? KIND_BRANCH : KIND_JUMP;
+      assign q_btb_row_rdy_c = !(btb_rst_scrub_q && (q_btb_idx >= btb_scrub_ptr_q));
+      assign u_btb_row_rdy_c = !btb_rst_scrub_q || (u_btb_idx < btb_scrub_ptr_q);
+      assign btb_upd_fire_c  = !rst && upd_writes_btb && !upd_lp_only_i &&
+                               u_btb_idx_ok && !flush && u_btb_row_rdy_c;
+
+      assign q_want_rd_c  = !rst && q_valid && q_btb_idx_ok;
 `ifdef MOSAIC_PREDICTOR_MUTANT_NO_BTB_TAG
-        btb_hit = btb_w0_rd_ok_q && q_btb_idx_ok_eff;
+      assign q_cam_upd_c  = btb_upd_fire_c && (u_btb_idx == q_btb_idx);
+      assign q_cam_pend_c = btb_pend_v_q && (btb_pend_idx_q == q_btb_idx);
+      assign q_cam_rmw_c  = BTB_2WAY_EN && btb_rmw_v_q && (btb_rmw_idx_q == q_btb_idx);
 `else
-        btb_hit = btb_w0_rd_ok_q && q_btb_idx_ok_eff && btb_tag_ok && btb_kind_ok;
+      assign q_cam_upd_c  = btb_upd_fire_c && (u_btb_idx == q_btb_idx) &&
+                            (u_btb_tag_c == q_btb_tag_c) && (u_btb_kind_c == q_kind);
+      assign q_cam_pend_c = btb_pend_v_q && (btb_pend_idx_q == q_btb_idx) &&
+                            (btb_pend_tag_q == q_btb_tag_c) && (btb_pend_kind_q == q_kind);
+      assign q_cam_rmw_c  = BTB_2WAY_EN && btb_rmw_v_q && (btb_rmw_idx_q == q_btb_idx) &&
+                            (btb_rmw_tag_q == q_btb_tag_c) && (btb_rmw_kind_q == q_kind);
 `endif
+      assign q_cam_hit_c   = q_want_rd_c && (q_cam_upd_c || q_cam_pend_c || q_cam_rmw_c);
+      assign q_cam_tgt_c   = q_cam_upd_c  ? upd_target
+                           : (q_cam_pend_c ? btb_pend_tgt_q : btb_rmw_tgt_q);
+      assign q_need_sram_c = q_want_rd_c && q_btb_row_rdy_c && !q_cam_hit_c;
+
+      if (BTB_2WAY_EN) begin : g_btb_w1_1rw
+        (* ram_style = "block" *) logic [BTB_ENTRY_W-1:0] btb_w1_sram_q [0:BTB_ENTRIES-1];
+        logic [BTB_ENTRY_W-1:0] btb_w1_dout_q;
+
+        always_ff @(posedge clk) begin : ff_btb_w1_1rw
+          if (btb_w1_sram_we_c)   btb_w1_sram_q[btb_sram_addr_c] <= btb_w1_sram_wdata_c;
+          else if (btb_sram_re_c) btb_w1_dout_q                  <= btb_w1_sram_q[btb_sram_addr_c];
+        end
+        assign btb_w1_dout_w = btb_w1_dout_q;
+
+        // 2-way Phase-1 RMW tag-hit + PLRU replacement (zero duplicate allocation)
+        logic                   w0_v_c, w1_v_c, w0_plru_c, rmw_w0_hit_c, rmw_w1_hit_c;
+        logic [1:0]             w0_kind_c, w1_kind_c;
+        logic [BTB_TAG_W-1:0]   w0_tag_c, w1_tag_c;
+        assign w0_plru_c    = btb_w0_dout_q[BTB_W0_WORD_W-1];
+        assign w0_v_c       = btb_w0_dout_q[BTB_ENTRY_W-1];
+        assign w0_kind_c    = btb_w0_dout_q[XLEN + BTB_TAG_W +: 2];
+        assign w0_tag_c     = btb_w0_dout_q[XLEN +: BTB_TAG_W];
+        assign w1_v_c       = btb_w1_dout_q[BTB_ENTRY_W-1];
+        assign w1_kind_c    = btb_w1_dout_q[XLEN + BTB_TAG_W +: 2];
+        assign w1_tag_c     = btb_w1_dout_q[XLEN +: BTB_TAG_W];
+        assign rmw_w0_hit_c = w0_v_c && (w0_tag_c == btb_rmw_tag_q) && (w0_kind_c == btb_rmw_kind_q);
+        assign rmw_w1_hit_c = w1_v_c && (w1_tag_c == btb_rmw_tag_q) && (w1_kind_c == btb_rmw_kind_q);
+        assign rmw_pick_w0_c = rmw_w0_hit_c || (!rmw_w1_hit_c && (!w0_v_c || (w1_v_c && !w0_plru_c)));
+        assign rmw_w0_wdata_c = rmw_pick_w0_c
+                                ? {1'b1, 1'b1, btb_rmw_kind_q, btb_rmw_tag_q, btb_rmw_tgt_q}
+                                : {1'b0, btb_w0_dout_q[BTB_ENTRY_W-1:0]};
+        assign rmw_w1_wdata_c = {1'b1, btb_rmw_kind_q, btb_rmw_tag_q, btb_rmw_tgt_q};
+      end else begin : g_btb_1way_1rw
+        assign btb_w1_dout_w  = {BTB_ENTRY_W{1'b0}};
+        assign rmw_pick_w0_c  = 1'b1;
+        assign rmw_w0_wdata_c = {BTB_W0_WORD_W{1'b0}};
+        assign rmw_w1_wdata_c = {BTB_ENTRY_W{1'b0}};
+        /* verilator lint_off UNUSEDSIGNAL */
+        wire _unused_btb_1way = &{1'b0, btb_w1_sram_we_c, btb_w1_sram_wdata_c};
+        /* verilator lint_on UNUSEDSIGNAL */
       end
 
+      // 5-priority true 1RW port arbiter (single address, mutually exclusive WE/RE)
+      assign rmw_wr_fire_c = !rst && BTB_2WAY_EN && btb_rmw_v_q;
+      assign scrub_fire_c  = !rst && !rmw_wr_fire_c && btb_rst_scrub_q &&
+                             (!q_need_sram_c || (btb_scrub_age_q == 2'd3));
+      assign pend_launch_c = !rst && !rmw_wr_fire_c && !scrub_fire_c && btb_pend_v_q &&
+                             (!q_need_sram_c || btb_upd_fire_c || (btb_pend_age_q == 2'd3));
+      assign direct_upd_c  = !rst && !rmw_wr_fire_c && !scrub_fire_c && !btb_pend_v_q &&
+                             btb_upd_fire_c && !q_need_sram_c;
+
+      // Tie off tage_btb_w0_sel on sync 1RW path (2-way PLRU lives inside g_btb_w0_sync_1rw)
+      /* verilator lint_off UNUSEDSIGNAL */
+      wire _unused_btb_sync_sel = &{1'b0, tage_btb_w0_sel};
+      /* verilator lint_on UNUSEDSIGNAL */
+
+      always_comb begin : comb_btb_1rw_arb
+        btb_w0_sram_we_c    = 1'b0;
+        btb_w1_sram_we_c    = 1'b0;
+        btb_sram_re_c       = 1'b0;
+        btb_sram_addr_c     = q_btb_idx;
+        btb_w0_sram_wdata_c = {BTB_W0_WORD_W{1'b0}};
+        btb_w1_sram_wdata_c = {BTB_ENTRY_W{1'b0}};
+        if (rmw_wr_fire_c) begin
+          btb_w0_sram_we_c    = 1'b1;
+          btb_w1_sram_we_c    = !rmw_pick_w0_c;
+          btb_sram_addr_c     = btb_rmw_idx_q;
+          btb_w0_sram_wdata_c = rmw_w0_wdata_c;
+          btb_w1_sram_wdata_c = rmw_w1_wdata_c;
+        end else if (scrub_fire_c) begin
+          btb_w0_sram_we_c    = 1'b1;
+          btb_w1_sram_we_c    = BTB_2WAY_EN;
+          btb_sram_addr_c     = btb_scrub_ptr_q;
+          btb_w0_sram_wdata_c = {BTB_W0_WORD_W{1'b0}};
+          btb_w1_sram_wdata_c = {BTB_ENTRY_W{1'b0}};
+        end else if (pend_launch_c) begin
+          btb_sram_addr_c     = btb_pend_idx_q;
+          if (BTB_2WAY_EN) begin
+            btb_sram_re_c     = 1'b1;
+          end else begin
+            btb_w0_sram_we_c    = 1'b1;
+            btb_w0_sram_wdata_c = BTB_W0_WORD_W'({1'b1, btb_pend_kind_q, btb_pend_tag_q, btb_pend_tgt_q});
+          end
+        end else if (direct_upd_c) begin
+          btb_sram_addr_c     = u_btb_idx;
+          if (BTB_2WAY_EN) begin
+            btb_sram_re_c     = 1'b1;
+          end else begin
+            btb_w0_sram_we_c    = 1'b1;
+            btb_w0_sram_wdata_c = BTB_W0_WORD_W'({1'b1, u_btb_kind_c, u_btb_tag_c, upd_target});
+          end
+        end else if (q_need_sram_c) begin
+          btb_sram_re_c       = 1'b1;
+          btb_sram_addr_c     = q_btb_idx;
+        end
+      end
+
+      always_ff @(posedge clk) begin : ff_btb_w0_1rw
+        if (btb_w0_sram_we_c)   btb_w0_sram_q[btb_sram_addr_c] <= btb_w0_sram_wdata_c;
+        else if (btb_sram_re_c) btb_w0_dout_q                  <= btb_w0_sram_q[btb_sram_addr_c];
+      end
+
+      always_ff @(posedge clk) begin : ff_btb_sync_ctrl
+        if (rst) begin
+`ifdef MOSAIC_PREDICTOR_MUTANT_NO_RESET_VALID
+          btb_rst_scrub_q  <= 1'b0;
+`else
+          btb_rst_scrub_q  <= 1'b1;
+`endif
+          btb_scrub_ptr_q  <= {BTB_IDX_W{1'b0}};
+          btb_scrub_age_q  <= 2'd0;
+          btb_pend_v_q     <= 1'b0;
+          btb_pend_idx_q   <= {BTB_IDX_W{1'b0}};
+          btb_pend_tag_q   <= {BTB_TAG_W{1'b0}};
+          btb_pend_tgt_q   <= {XLEN{1'b0}};
+          btb_pend_kind_q  <= KIND_JUMP;
+          btb_pend_age_q   <= 2'd0;
+          btb_rmw_v_q      <= 1'b0;
+          btb_rmw_idx_q    <= {BTB_IDX_W{1'b0}};
+          btb_rmw_tag_q    <= {BTB_TAG_W{1'b0}};
+          btb_rmw_tgt_q    <= {XLEN{1'b0}};
+          btb_rmw_kind_q   <= KIND_JUMP;
+          btb_f1_rd_ok_q   <= 1'b0;
+          btb_f1_cam_v_q   <= 1'b0;
+          btb_f1_cam_tgt_q <= {XLEN{1'b0}};
+        end else begin
+          // Cold-reset scrubber progress (starvation-free)
+          if (scrub_fire_c) begin
+            btb_scrub_age_q <= 2'd0;
+            if (btb_scrub_ptr_q == BTB_LAST_IDX) btb_rst_scrub_q <= 1'b0;
+            else btb_scrub_ptr_q <= btb_scrub_ptr_q + BTB_IDX_W'(1);
+          end else if (btb_rst_scrub_q && !rmw_wr_fire_c && (btb_scrub_age_q != 2'd3)) begin
+            btb_scrub_age_q <= btb_scrub_age_q + 2'd1;
+          end
+
+          // 2-way Phase-0 -> Phase-1 RMW handoff
+          if (BTB_2WAY_EN && pend_launch_c) begin
+            btb_rmw_v_q    <= 1'b1;
+            btb_rmw_idx_q  <= btb_pend_idx_q;
+            btb_rmw_tag_q  <= btb_pend_tag_q;
+            btb_rmw_tgt_q  <= btb_pend_tgt_q;
+            btb_rmw_kind_q <= btb_pend_kind_q;
+          end else if (BTB_2WAY_EN && direct_upd_c) begin
+            btb_rmw_v_q    <= 1'b1;
+            btb_rmw_idx_q  <= u_btb_idx;
+            btb_rmw_tag_q  <= u_btb_tag_c;
+            btb_rmw_tgt_q  <= upd_target;
+            btb_rmw_kind_q <= u_btb_kind_c;
+          end else if (rmw_wr_fire_c) begin
+            btb_rmw_v_q <= 1'b0;
+          end
+
+          // 1-entry pending update buffer (starvation-free)
+          if (btb_upd_fire_c && !direct_upd_c) begin
+            btb_pend_v_q    <= 1'b1;
+            btb_pend_idx_q  <= u_btb_idx;
+            btb_pend_tag_q  <= u_btb_tag_c;
+            btb_pend_tgt_q  <= upd_target;
+            btb_pend_kind_q <= u_btb_kind_c;
+            btb_pend_age_q  <= 2'd0;
+          end else if (pend_launch_c) begin
+            btb_pend_v_q   <= 1'b0;
+            btb_pend_age_q <= 2'd0;
+          end else if (btb_pend_v_q && !rmw_wr_fire_c && !scrub_fire_c && (btb_pend_age_q != 2'd3)) begin
+            btb_pend_age_q <= btb_pend_age_q + 2'd1;
+          end
+
+          // F0 -> F1 read & CAM bypass capture
+          if (q_cam_hit_c) begin
+            btb_f1_cam_v_q   <= 1'b1;
+            btb_f1_cam_tgt_q <= q_cam_tgt_c;
+            btb_f1_rd_ok_q   <= 1'b0;
+          end else begin
+            btb_f1_cam_v_q <= 1'b0;
+            btb_f1_rd_ok_q <= q_need_sram_c && btb_sram_re_c && (btb_sram_addr_c == q_btb_idx);
+          end
+        end
+      end
+
+      always_comb begin : comb_btb_sync_f1_hit
+        logic                 f1_w0_v, f1_w0_tag_ok, f1_w0_kind_ok, f1_w0_hit;
+        logic                 f1_w1_v, f1_w1_tag_ok, f1_w1_kind_ok, f1_w1_hit;
+        f1_w0_v       = btb_w0_dout_q[BTB_ENTRY_W-1];
+        f1_w0_tag_ok  = (btb_w0_dout_q[XLEN +: BTB_TAG_W] == f1_btb_tag_c);
+        f1_w0_kind_ok = (btb_w0_dout_q[XLEN + BTB_TAG_W +: 2] == q_kind_eff);
+        f1_w1_v       = btb_w1_dout_w[BTB_ENTRY_W-1];
+        f1_w1_tag_ok  = (btb_w1_dout_w[XLEN +: BTB_TAG_W] == f1_btb_tag_c);
+        f1_w1_kind_ok = (btb_w1_dout_w[XLEN + BTB_TAG_W +: 2] == q_kind_eff);
+`ifdef MOSAIC_PREDICTOR_MUTANT_NO_BTB_TAG
+        f1_w0_hit = btb_f1_rd_ok_q && q_btb_idx_ok_eff && f1_w0_v;
+        f1_w1_hit = BTB_2WAY_EN && btb_f1_rd_ok_q && q_btb_idx_ok_eff && f1_w1_v;
+`else
+        f1_w0_hit = btb_f1_rd_ok_q && q_btb_idx_ok_eff && f1_w0_v && f1_w0_tag_ok && f1_w0_kind_ok;
+        f1_w1_hit = BTB_2WAY_EN && btb_f1_rd_ok_q && q_btb_idx_ok_eff && f1_w1_v && f1_w1_tag_ok && f1_w1_kind_ok;
+`endif
+        btb_hit              = (btb_f1_cam_v_q && q_btb_idx_ok_eff) || f1_w0_hit;
+        btb_w0_rd_target_c   = btb_f1_cam_v_q ? btb_f1_cam_tgt_q : btb_w0_dout_q[XLEN-1:0];
+        btb_w1_sync_hit_w    = !btb_f1_cam_v_q && f1_w1_hit;
+        btb_w1_sync_target_w = btb_w1_dout_w[XLEN-1:0];
+      end
+
+      assign btb_w0_u_valid_c   = 1'b0;
       assign btb_w0_u_tag_hit_c = 1'b0;
       assign btb_w0_u_kind_c    = 2'd0;
     end
@@ -1543,11 +1864,15 @@ module mosaic_predictor #(
 
       // Query BTB Way 1 + iBTB
       logic btb_w1_match;
+`ifdef MOSAIC_PREDICTOR_MUTANT_NO_BTB_TAG
+      assign btb_w1_match  = q_btb_idx_ok && btb_w1_valid[q_btb_idx];
+`else
       assign btb_w1_match  = q_btb_idx_ok && btb_w1_valid[q_btb_idx] &&
                              (btb_w1_tag[q_btb_idx] == q_pc) &&
                              (btb_w1_kind[q_btb_idx] == q_kind);
-      assign btb_w1_hit_w    = btb_w1_match;
-      assign btb_w1_target_w = btb_w1_target[q_btb_idx];
+`endif
+      assign btb_w1_hit_w    = SYNC_PRED_SRAM ? btb_w1_sync_hit_w    : btb_w1_match;
+      assign btb_w1_target_w = SYNC_PRED_SRAM ? btb_w1_sync_target_w : btb_w1_target[q_btb_idx];
 
       logic [7:0]  q_ibtb_idx;
       logic [15:0] q_ibtb_tag;
@@ -1576,7 +1901,7 @@ module mosaic_predictor #(
                           (btb_w1_tag[u_btb_idx] == upd_pc) &&
                           (btb_w1_kind[u_btb_idx] == u_kind);
       assign upd_btb_w0_sel = u_w0_match ||
-                              (!u_w1_match && (!btb_valid[u_btb_idx] ||
+                              (!u_w1_match && (!btb_w0_u_valid_c ||
                                                (btb_w1_valid[u_btb_idx] && !btb_lru_q[u_btb_idx])));
       assign upd_btb_w1_sel = !upd_btb_w0_sel;
       assign tage_btb_w0_sel = upd_btb_w0_sel;
@@ -2257,9 +2582,10 @@ module mosaic_predictor #(
       logic [127:0]           spec_ghr128_q;
       logic [15:0]            spec_phr16_q;
 
-      // Shared TAGE cold-reset & gradual u_hi aging scrubber (10 FFs total, 4-wide rows).
+      // Shared TAGE cold-reset & gradual alternating u_hi/u_lo aging scrubber
       logic                     wt_rst_scrub_q;
       logic                     wt_age_active_q;
+      logic                     wt_age_lsb_q;
       logic [WT_TAGE_ROW_W-1:0] wt_scrub_ptr_q;
 
       // Loop Predictor:
@@ -2321,9 +2647,13 @@ module mosaic_predictor #(
 
       // 2-way BTB lookup
       logic btb_w1_match;
+`ifdef MOSAIC_PREDICTOR_MUTANT_NO_BTB_TAG
+      assign btb_w1_match  = q_btb_idx_ok && btb_w1_valid[q_btb_idx];
+`else
       assign btb_w1_match  = q_btb_idx_ok && btb_w1_valid[q_btb_idx] &&
                              (btb_w1_tag[q_btb_idx] == q_pc) &&
                              (btb_w1_kind[q_btb_idx] == q_kind);
+`endif
       assign btb_w1_hit_w    = btb_w1_match;
       assign btb_w1_target_w = btb_w1_target[q_btb_idx];
 
@@ -2408,10 +2738,10 @@ module mosaic_predictor #(
       // 2-way BTB replacement/update select
       logic [1:0] u_kind;
       logic       u_w0_match, u_w1_match, upd_btb_w0_sel, upd_btb_w1_sel;
-      assign u_kind     = {upd_is_jump, upd_is_return};
+      assign u_kind     = upd_is_branch ? KIND_BRANCH : KIND_JUMP;
       assign u_w0_match = btb_w0_u_tag_hit_c && (btb_w0_u_kind_c == u_kind);
       assign u_w1_match = btb_w1_valid[u_btb_idx] && (btb_w1_tag[u_btb_idx] == upd_pc) && (btb_w1_kind[u_btb_idx] == u_kind);
-      assign upd_btb_w0_sel = u_w0_match || (!u_w1_match && (!btb_valid[u_btb_idx] || (btb_w1_valid[u_btb_idx] && !btb_lru_q[u_btb_idx])));
+      assign upd_btb_w0_sel = u_w0_match || (!u_w1_match && (!btb_w0_u_valid_c || (btb_w1_valid[u_btb_idx] && !btb_lru_q[u_btb_idx])));
       assign upd_btb_w1_sel = !upd_btb_w0_sel;
       assign tage_btb_w0_sel = upd_btb_w0_sel;
 
@@ -2902,10 +3232,10 @@ module mosaic_predictor #(
         if (u_lp_alloc_c) begin
           u_lp_meta_wdata_c = {u_lp_tag, 10'd0, 2'd0};
         end else begin
-          if ((u_lp_arch_rd >= 10'd2) && (u_lp_past_rd == u_lp_arch_rd)) begin
+          if ((u_lp_arch_rd >= 10'd2) && (u_lp_arch_rd < 10'd1023) && (u_lp_past_rd == u_lp_arch_rd)) begin
             next_past_v = u_lp_past_rd;
             next_conf_v = (u_lp_conf_rd == 2'd3) ? 2'd3 : (u_lp_conf_rd + 2'd1);
-          end else if (u_lp_arch_rd >= 10'd2) begin
+          end else if ((u_lp_arch_rd >= 10'd2) && (u_lp_arch_rd < 10'd1023)) begin
             next_past_v = u_lp_arch_rd;
             next_conf_v = 2'd1;
           end else begin
@@ -2996,7 +3326,7 @@ module mosaic_predictor #(
       for (genvar li = 0; li < WT_LP_N; li++) begin : g_lp_entry
         logic [9:0] arch_p1_c, spec_p1_c;
         logic       spec_can_inc_c, spec_zero_c, spec_inc_c, rec_en_c;
-        assign arch_p1_c      = lp_arch_iter[li] + 10'd1;
+        assign arch_p1_c      = (&lp_arch_iter[li]) ? 10'd1023 : (lp_arch_iter[li] + 10'd1);
         assign spec_p1_c      = lp_spec_iter[li] + 10'd1;
         assign spec_can_inc_c = !(&lp_spec_iter[li][9:2]);  // lp_spec_iter[li] < 1020
         assign spec_zero_c    = q_zero_oh_c[li] || q2_zero_oh_c[li];
@@ -3160,8 +3490,8 @@ module mosaic_predictor #(
         end
 
         itt0_tgt_we_c = itt_prov1_c || itt_alloc0_c;
-        itt1_tgt_we_c = itt_prov2_c || itt_alloc1_c;
-        itt2_tgt_we_c = itt_prov3_c || itt_alloc2_c;
+        itt1_tgt_we_c = itt_alloc1_c || (itt_prov2_c && (!upd_mispred_i || !u_itt_u1));
+        itt2_tgt_we_c = itt_alloc2_c || (itt_prov3_c && (!upd_mispred_i || !u_itt_u2));
       end
 
       always_ff @(posedge clk) begin : ff_itt_mems
@@ -3193,6 +3523,7 @@ module mosaic_predictor #(
           itt_rst_scrub_q <= 1'b1;
 `endif
           wt_age_active_q  <= 1'b0;
+          wt_age_lsb_q     <= 1'b0;
           wt_scrub_ptr_q   <= {WT_TAGE_ROW_W{1'b0}};
           sc_scrub_ptr_q   <= {WT_SC_ROW_W{1'b0}};
           itt_age_active_q <= 1'b0;
@@ -3287,6 +3618,7 @@ module mosaic_predictor #(
             if (!wt_upd_en_c) begin
               if (wt_scrub_ptr_q == {WT_TAGE_ROW_W{1'b1}}) begin
                 wt_age_active_q <= 1'b0;
+                wt_age_lsb_q    <= ~wt_age_lsb_q;
                 wt_scrub_ptr_q  <= {WT_TAGE_ROW_W{1'b0}};
               end else begin
                 wt_scrub_ptr_q  <= wt_scrub_ptr_q + WT_TAGE_ROW_W'(1);
@@ -3410,10 +3742,17 @@ module mosaic_predictor #(
           end else if (wt_age_row_c) begin
             bank_we_c    = 1'b1;
             bank_waddr_c = wt_scrub_ptr_q;
-            bank_wdata_c = {u_row_rd_c[67], 1'b0, u_row_rd_c[65:51],
-                            u_row_rd_c[50], 1'b0, u_row_rd_c[48:34],
-                            u_row_rd_c[33], 1'b0, u_row_rd_c[31:17],
-                            u_row_rd_c[16], 1'b0, u_row_rd_c[14:0]};
+            if (!wt_age_lsb_q) begin
+              bank_wdata_c = {u_row_rd_c[67], 1'b0, u_row_rd_c[65:51],
+                              u_row_rd_c[50], 1'b0, u_row_rd_c[48:34],
+                              u_row_rd_c[33], 1'b0, u_row_rd_c[31:17],
+                              u_row_rd_c[16], 1'b0, u_row_rd_c[14:0]};
+            end else begin
+              bank_wdata_c = {u_row_rd_c[67:66], 1'b0, u_row_rd_c[64:51],
+                              u_row_rd_c[50:49], 1'b0, u_row_rd_c[47:34],
+                              u_row_rd_c[33:32], 1'b0, u_row_rd_c[30:17],
+                              u_row_rd_c[16:15], 1'b0, u_row_rd_c[13:0]};
+            end
           end
         end
 
@@ -3432,8 +3771,6 @@ module mosaic_predictor #(
         //   and LP solely from registered SRAM dout (+ same-row bypass).
         //   Updates execute via 2-phase 1RW RMW (zero extra read ports!).
         // ====================================================================
-        localparam int unsigned BTB_W1_WORD_W = (2 * XLEN) + 2;
-
         // Global history & adaptive control state
         logic [3:0]               use_alt_on_na_q;
         logic [14:0]              tage_tick_q;
@@ -3484,39 +3821,12 @@ module mosaic_predictor #(
           end
         end
 
-        // ------------------------------------------ 2-Way BTB Way 1 (1RW SRAM)
-        (* ram_style = "block" *) logic [BTB_W1_WORD_W-1:0] btb_w1_sram_q [BTB_ENTRIES];
-        logic [BTB_W1_WORD_W-1:0] btb_w1_dout_q, btb_w1_byp_q, btb_w1_entry_c;
-        logic                     btb_w1_byp_v_q, btb_w1_rd_ok_q;
-        logic [BTB_ENTRIES-1:0]   btb_w1_valid;
-        logic [BTB_ENTRIES-1:0]   btb_lru_q;
-        logic                     upd_btb_w0_sel, upd_btb_w1_sel;
-        logic                     wt_btb_upd_c, wt_btb_w1_we_c, wt_btb_w0_lru_c;
-        logic                     btb_w1_sram_re_c;
-        logic [BTB_W1_WORD_W-1:0] btb_w1_sram_wdata_c;
-
-        // Pure valid + LRU replacement (zero extra tag-SRAM read port on update)
-        assign upd_btb_w0_sel     = !btb_valid[u_btb_idx] ||
-                                    (btb_w1_valid[u_btb_idx] && !btb_lru_q[u_btb_idx]);
-        assign upd_btb_w1_sel     = !upd_btb_w0_sel;
-        assign tage_btb_w0_sel    = upd_btb_w0_sel;
-        assign wt_btb_upd_c       = !rst && upd_writes_btb && !upd_lp_only_i && u_btb_idx_ok && !flush;
-        assign wt_btb_w1_we_c     = wt_btb_upd_c && upd_btb_w1_sel;
-        assign wt_btb_w0_lru_c    = wt_btb_upd_c && !upd_btb_w1_sel;
-        assign btb_w1_sram_re_c   = !rst && q_valid && q_btb_idx_ok;
-        assign btb_w1_sram_wdata_c = {upd_pc, upd_target, (upd_is_branch ? KIND_BRANCH : KIND_JUMP)};
-
-        // Conflict-free 1R1W SDP BRAM/SRAM: Port A = F0 read, Port B = update write
-        always_ff @(posedge clk) begin : ff_btb_w1_1rw
-          if (wt_btb_w1_we_c)   btb_w1_sram_q[u_btb_idx] <= btb_w1_sram_wdata_c;
-          if (btb_w1_sram_re_c) btb_w1_dout_q <= btb_w1_sram_q[q_btb_idx];
-        end
-
-        assign btb_w1_entry_c  = btb_w1_byp_v_q ? btb_w1_byp_q : btb_w1_dout_q;
-        assign btb_w1_hit_w    = btb_w1_rd_ok_q && q_btb_idx_ok_eff &&
-                                 (btb_w1_entry_c[BTB_W1_WORD_W-1:XLEN+2] == q_pc_eff) &&
-                                 (btb_w1_entry_c[1:0] == q_kind_eff);
-        assign btb_w1_target_w = btb_w1_entry_c[XLEN+1:2];
+        // ------------------------------------------ 2-Way BTB Way 1 handoff
+        // Unified true 1RW 2-way SRAM BTB (with folded valid/PLRU & 2-way RMW)
+        // lives in g_btb_w0_sync_1rw (ZERO btb_w1_valid / btb_lru_q FF bloat).
+        assign tage_btb_w0_sel = 1'b1;
+        assign btb_w1_hit_w    = btb_w1_sync_hit_w;
+        assign btb_w1_target_w = btb_w1_sync_target_w;
 
         // ------------------------------------------ Control enables & RMW FSMs
         logic wt_upd_en_c, u_itt_en_c, u_lp_en_c;
@@ -3524,8 +3834,8 @@ module mosaic_predictor #(
         assign u_itt_en_c  = !rst && upd_valid && !upd_lp_only_i && !flush && upd_is_indir_i;
         assign u_lp_en_c   = !rst && upd_valid && !flush && upd_is_branch;
 
-        // TAGE + SC lockstep 2-phase 1RW RMW + cold-reset & aging scrubbers
-        logic                     wt_rst_scrub_q, wt_age_active_q, wt_age_rd_q;
+        // TAGE + SC lockstep 2-phase 1RW RMW + cold-reset & alternating u aging scrubbers
+        logic                     wt_rst_scrub_q, wt_age_active_q, wt_age_rd_q, wt_age_lsb_q;
         logic [WT_TAGE_ROW_W-1:0] wt_scrub_ptr_q;
         logic                     sc_rst_scrub_q;
         logic [WT_SC_ROW_W-1:0]   sc_scrub_ptr_q;
@@ -3707,10 +4017,17 @@ module mosaic_predictor #(
               end else if (wt_age_wr_fire_c) begin
                 bank_we_c    = 1'b1;
                 bank_waddr_c = wt_scrub_ptr_q;
-                bank_wdata_c = {u_row_c[67], 1'b0, u_row_c[65:51],
-                                u_row_c[50], 1'b0, u_row_c[48:34],
-                                u_row_c[33], 1'b0, u_row_c[31:17],
-                                u_row_c[16], 1'b0, u_row_c[14:0]};
+                if (!wt_age_lsb_q) begin
+                  bank_wdata_c = {u_row_c[67], 1'b0, u_row_c[65:51],
+                                  u_row_c[50], 1'b0, u_row_c[48:34],
+                                  u_row_c[33], 1'b0, u_row_c[31:17],
+                                  u_row_c[16], 1'b0, u_row_c[14:0]};
+                end else begin
+                  bank_wdata_c = {u_row_c[67:66], 1'b0, u_row_c[64:51],
+                                  u_row_c[50:49], 1'b0, u_row_c[47:34],
+                                  u_row_c[33:32], 1'b0, u_row_c[30:17],
+                                  u_row_c[16:15], 1'b0, u_row_c[13:0]};
+                end
               end
             end
           end
@@ -4077,10 +4394,10 @@ module mosaic_predictor #(
             if (u_lp_alloc_c) begin
               lp_wdata_c = {lp_rmw_tag_q, 10'd0, 2'd0};
             end else begin
-              if ((u_lp_arch_rd >= 10'd2) && (u_lp_past_rd == u_lp_arch_rd)) begin
+              if ((u_lp_arch_rd >= 10'd2) && (u_lp_arch_rd < 10'd1023) && (u_lp_past_rd == u_lp_arch_rd)) begin
                 next_past_v = u_lp_past_rd;
                 next_conf_v = (u_lp_conf_rd == 2'd3) ? 2'd3 : (u_lp_conf_rd + 2'd1);
-              end else if (u_lp_arch_rd >= 10'd2) begin
+              end else if ((u_lp_arch_rd >= 10'd2) && (u_lp_arch_rd < 10'd1023)) begin
                 next_past_v = u_lp_arch_rd;
                 next_conf_v = 2'd1;
               end else begin
@@ -4385,11 +4702,11 @@ module mosaic_predictor #(
               itt0_tgt_we_c = 1'b1; itt0_tgt_addr_c = itt_rmw_idx0_q;
             end
 
-            if (itt_prov2_c || itt_alloc1_c) begin
+            if (itt_alloc1_c || (itt_prov2_c && (!itt_rmw_mispred_q || !u_itt_u1))) begin
               itt1_tgt_we_c = 1'b1; itt1_tgt_addr_c = itt_rmw_idx1_q;
             end
 
-            if (itt_prov3_c || itt_alloc2_c) begin
+            if (itt_alloc2_c || (itt_prov3_c && (!itt_rmw_mispred_q || !u_itt_u2))) begin
               itt2_tgt_we_c = 1'b1; itt2_tgt_addr_c = itt_rmw_idx2_q;
             end
           end
@@ -4456,11 +4773,6 @@ module mosaic_predictor #(
             tage_tick_q      <= 15'd0;
             itt_tick_q       <= 10'd0;
             sc_thresh_q      <= 7'd36;
-            btb_lru_q        <= {BTB_ENTRIES{1'b0}};
-            btb_w1_valid     <= {BTB_ENTRIES{1'b0}};
-            btb_w1_byp_v_q   <= 1'b0;
-            btb_w1_byp_q     <= {BTB_W1_WORD_W{1'b0}};
-            btb_w1_rd_ok_q   <= 1'b0;
 `ifdef MOSAIC_PREDICTOR_MUTANT_NO_RESET_VALID
             wt_rst_scrub_q   <= 1'b0;
             sc_rst_scrub_q   <= 1'b0;
@@ -4472,6 +4784,7 @@ module mosaic_predictor #(
 `endif
             wt_age_active_q  <= 1'b0;
             wt_age_rd_q      <= 1'b0;
+            wt_age_lsb_q     <= 1'b0;
             wt_scrub_ptr_q   <= {WT_TAGE_ROW_W{1'b0}};
             sc_scrub_ptr_q   <= {WT_SC_ROW_W{1'b0}};
             wt_rmw_q         <= 1'b0;
@@ -4543,25 +4856,6 @@ module mosaic_predictor #(
             spec_ghr128_q <= f0_spec_ghr128_c;
             spec_phr16_q  <= f0_spec_phr16_c;
 
-            // BTB Way 1 valid/LRU + F0->F1 bypass
-            if (wt_btb_w1_we_c) begin
-              btb_w1_valid[u_btb_idx] <= 1'b1;
-              btb_lru_q[u_btb_idx]    <= 1'b0;
-            end else if (wt_btb_w0_lru_c) begin
-              btb_lru_q[u_btb_idx]    <= 1'b1;
-            end
-            if (wt_btb_w1_we_c && q_valid && q_btb_idx_ok && (u_btb_idx == q_btb_idx)) begin
-              btb_w1_byp_v_q <= 1'b1;
-              btb_w1_byp_q   <= btb_w1_sram_wdata_c;
-              btb_w1_rd_ok_q <= 1'b1;
-            end else if (q_valid && q_btb_idx_ok) begin
-              btb_w1_byp_v_q <= 1'b0;
-              btb_w1_rd_ok_q <= btb_w1_valid[q_btb_idx];
-            end else begin
-              btb_w1_byp_v_q <= 1'b0;
-              btb_w1_rd_ok_q <= 1'b0;
-            end
-
             // TAGE + SC pipelined 1-update/cycle RMW + scrubbers
             wt_rmw_q <= wt_upd_en_c;
             if (wt_upd_en_c) begin
@@ -4610,6 +4904,7 @@ module mosaic_predictor #(
               wt_age_rd_q <= 1'b0;
               if (wt_scrub_ptr_q == {WT_TAGE_ROW_W{1'b1}}) begin
                 wt_age_active_q <= 1'b0;
+                wt_age_lsb_q    <= ~wt_age_lsb_q;
                 wt_scrub_ptr_q  <= {WT_TAGE_ROW_W{1'b0}};
               end else wt_scrub_ptr_q <= wt_scrub_ptr_q + WT_TAGE_ROW_W'(1);
             end else if (wt_age_rd_fire_c) begin
@@ -4673,10 +4968,14 @@ module mosaic_predictor #(
                 lp_spec_iter[lp_rmw_idx_q] <= 10'd1;
               end else begin
                 if (u_lp_hit_upd_c) begin
-                  lp_arch_iter[lp_rmw_idx_q] <= lp_rmw_taken_q ? (u_lp_arch_rd + 10'd1) : 10'd0;
+                  lp_arch_iter[lp_rmw_idx_q] <= lp_rmw_taken_q
+                      ? ((&u_lp_arch_rd) ? 10'd1023 : (u_lp_arch_rd + 10'd1))
+                      : 10'd0;
                 end
                 if (u_lp_skip_hit_c || (u_lp_hit_upd_c && lp_rmw_rec_q)) begin
-                  lp_spec_iter[lp_rmw_idx_q] <= lp_rmw_taken_q ? (u_lp_arch_rd + 10'd1) : 10'd0;
+                  lp_spec_iter[lp_rmw_idx_q] <= lp_rmw_taken_q
+                      ? ((&u_lp_arch_rd) ? 10'd1023 : (u_lp_arch_rd + 10'd1))
+                      : 10'd0;
                 end
               end
             end
@@ -4688,7 +4987,9 @@ module mosaic_predictor #(
                 end
               end
             end else begin
-              if (spec_br_valid_i && q_lp_hit) begin
+              if (spec_br_valid_i && q_lp_hit &&
+                  !(lp_rmw_q && (lp_rmw_idx_q == f1_q_lp_idx_q) &&
+                    (u_lp_alloc_c || u_lp_skip_hit_c || (u_lp_hit_upd_c && lp_rmw_rec_q)))) begin
                 if (spec_br2_valid_i && q2_lp_hit && (f1_q2_lp_idx_q == f1_q_lp_idx_q)) begin
                   lp_spec_iter[f1_q_lp_idx_q] <= (!spec_br_taken_i || !spec_br2_taken_i)
                       ? (spec_br2_taken_i ? 10'd1 : 10'd0)
@@ -4702,7 +5003,9 @@ module mosaic_predictor #(
                 end
               end
               if (spec_br_valid_i && spec_br2_valid_i && q2_lp_hit &&
-                  !(q_lp_hit && (f1_q2_lp_idx_q == f1_q_lp_idx_q))) begin
+                  !(q_lp_hit && (f1_q2_lp_idx_q == f1_q_lp_idx_q)) &&
+                  !(lp_rmw_q && (lp_rmw_idx_q == f1_q2_lp_idx_q) &&
+                    (u_lp_alloc_c || u_lp_skip_hit_c || (u_lp_hit_upd_c && lp_rmw_rec_q)))) begin
                 lp_spec_iter[f1_q2_lp_idx_q] <= spec_br2_taken_i
                     ? ((!(&lp_spec_iter[f1_q2_lp_idx_q][9:2])) ? (lp_spec_iter[f1_q2_lp_idx_q] + 10'd1)
                                                                : lp_spec_iter[f1_q2_lp_idx_q])

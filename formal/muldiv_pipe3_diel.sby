@@ -1,0 +1,101 @@
+[tasks]
+bmc_diel_ctrl
+prove_diel_ctrl
+prove_arith_algebra
+bmc_arith_slice0
+bmc_arith_slice1
+bmc_arith_slice2
+bmc_arith_slice3
+cover_pipe3
+mutant_earlyout
+mutant_flush
+mutant_ignore_w
+
+[options]
+bmc_diel_ctrl: mode bmc
+bmc_diel_ctrl: depth 12
+prove_diel_ctrl: mode prove
+prove_diel_ctrl: depth 8
+prove_arith_algebra: mode prove
+prove_arith_algebra: depth 2
+bmc_arith_slice0: mode bmc
+bmc_arith_slice0: depth 7
+bmc_arith_slice1: mode bmc
+bmc_arith_slice1: depth 7
+bmc_arith_slice2: mode bmc
+bmc_arith_slice2: depth 7
+bmc_arith_slice3: mode bmc
+bmc_arith_slice3: depth 7
+cover_pipe3: mode cover
+cover_pipe3: depth 12
+mutant_earlyout: mode bmc
+mutant_earlyout: depth 6
+mutant_earlyout: expect fail
+mutant_flush: mode bmc
+mutant_flush: depth 8
+mutant_flush: expect fail
+mutant_ignore_w: mode bmc
+mutant_ignore_w: depth 6
+mutant_ignore_w: expect fail
+
+[engines]
+bmc_diel_ctrl: abc bmc3
+prove_diel_ctrl: abc pdr
+prove_arith_algebra: smtbmc --nopresat z3
+bmc_arith_slice0: abc bmc3
+bmc_arith_slice1: abc bmc3
+bmc_arith_slice2: abc bmc3
+bmc_arith_slice3: abc bmc3
+cover_pipe3: smtbmc --nopresat z3
+mutant_earlyout: smtbmc --nopresat z3
+mutant_flush: smtbmc --nopresat z3
+mutant_ignore_w: smtbmc --nopresat z3
+
+[script]
+bmc_diel_ctrl: read -formal -sv -I. -DFORMAL_DIEL_CTRL mosaic_pkg.sv mosaic_muldiv.sv muldiv_pipe3_diel_tb.sv
+prove_diel_ctrl: read -formal -sv -I. -DFORMAL_DIEL_CTRL -DFORMAL_PDR_LITE mosaic_pkg.sv mosaic_muldiv.sv muldiv_pipe3_diel_tb.sv
+prove_arith_algebra: read -formal -sv -I. -DFORMAL_ARITH_ALG mosaic_pkg.sv mosaic_muldiv.sv muldiv_pipe3_diel_tb.sv
+bmc_arith_slice0: read -formal -sv -I. -DFORMAL_ARITH -DFORMAL_SHIFT_B=0 mosaic_pkg.sv mosaic_muldiv.sv muldiv_pipe3_diel_tb.sv
+bmc_arith_slice1: read -formal -sv -I. -DFORMAL_ARITH -DFORMAL_SHIFT_B=16 mosaic_pkg.sv mosaic_muldiv.sv muldiv_pipe3_diel_tb.sv
+bmc_arith_slice2: read -formal -sv -I. -DFORMAL_ARITH -DFORMAL_SHIFT_B=32 mosaic_pkg.sv mosaic_muldiv.sv muldiv_pipe3_diel_tb.sv
+bmc_arith_slice3: read -formal -sv -I. -DFORMAL_ARITH -DFORMAL_SHIFT_B=62 mosaic_pkg.sv mosaic_muldiv.sv muldiv_pipe3_diel_tb.sv
+cover_pipe3: read -formal -sv -I. -DFORMAL_DIEL_CTRL -DFORMAL_COVER mosaic_pkg.sv mosaic_muldiv.sv muldiv_pipe3_diel_tb.sv
+mutant_earlyout: read -formal -sv -I. -DFORMAL_DIEL_CTRL -DFORMAL_PDR_LITE -DMOSAIC_MULDIV_MUTANT_DATA_EARLYOUT mosaic_pkg.sv mosaic_muldiv.sv muldiv_pipe3_diel_tb.sv
+mutant_flush: read -formal -sv -I. -DFORMAL_DIEL_CTRL -DFORMAL_PDR_LITE -DMOSAIC_MULDIV_MUTANT_FLUSH_IGNORED mosaic_pkg.sv mosaic_muldiv.sv muldiv_pipe3_diel_tb.sv
+mutant_ignore_w: read -formal -sv -I. -DFORMAL_ARITH -DFORMAL_SHIFT_B=0 -DMOSAIC_MULDIV_MUTANT_IGNORE_W mosaic_pkg.sv mosaic_muldiv.sv muldiv_pipe3_diel_tb.sv
+prep -flatten -top muldiv_pipe3_diel_tb
+memory_map
+bmc_diel_ctrl: techmap
+bmc_diel_ctrl: setundef -zero -params
+bmc_diel_ctrl: setundef -init -zero
+prove_diel_ctrl: techmap
+prove_diel_ctrl: setundef -zero -params
+prove_diel_ctrl: setundef -init -zero
+bmc_arith_slice0: techmap
+bmc_arith_slice0: setundef -zero -params
+bmc_arith_slice0: setundef -init -zero
+bmc_arith_slice1: techmap
+bmc_arith_slice1: setundef -zero -params
+bmc_arith_slice1: setundef -init -zero
+bmc_arith_slice2: techmap
+bmc_arith_slice2: setundef -zero -params
+bmc_arith_slice2: setundef -init -zero
+bmc_arith_slice3: techmap
+bmc_arith_slice3: setundef -zero -params
+bmc_arith_slice3: setundef -init -zero
+opt -full
+
+[file mosaic_id_pkg.svh]
+`ifndef MOSAIC_ID_PKG_SV_
+`define MOSAIC_ID_PKG_SV_
+package mosaic_id_pkg;
+  localparam int unsigned MOSAIC_ID_W_ROB_INDEX = 4;
+  localparam int unsigned MOSAIC_ID_W_ROB_GEN   = 4;
+  localparam int unsigned MOSAIC_ID_W_UOP_INDEX = 2;
+endpackage
+`endif
+
+[files]
+rtl/core/mosaic_pkg.sv
+rtl/core/mosaic_muldiv.sv
+formal/muldiv_pipe3_diel_tb.sv

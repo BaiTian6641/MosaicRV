@@ -1,38 +1,31 @@
 // ============================================================================
-// mosaic_muldiv -- work package I-012 / Wave 13C-2 (Defect #14):
-// Compact 64x16 Radix-4 Booth-CSA Multiplier & Restoring Divider.
+// mosaic_muldiv -- work package I-012 / Wave 13C-2 / Wave 26 Track A (W26-2):
+// True II=1 3-Stage Pipelined 64x64 Radix-4 Booth-CSA Multiplier &
+// Compact Iterative Restoring Divider (0 `$mul`, 0 `$div`, 0 `$mod`, 0 `$dlatch`).
 //
 // Preserves 100% of the I-012 port interface, exact RV64M edge cases
 // (div-by-0, INT64_MIN/-1, INT32_MIN/-1, MULW/DIVW/REMW sign-extension),
 // operand-independent DIEL timing (Zkt), counter conservation, and every
 // `MOSAIC_MULDIV_MUTANT_*` / `MOSAIC_FAST_MUL_MUTANT_*` negative-control hook.
 //
-// Wave 13C-2 82-bit Carry-Save Microarchitecture (0 `$mul`, 0 `$div`, 0 `$mod`)
-// -----------------------------------------------------------------------------
-//   1. **64x16 Radix-4 Booth-CSA Multiplier (`fast_mul_en_i=1`: 4 cyc 64b /
-//      2 cyc 32b):**
-//      * Operands extend at acceptance into signed 65-bit `op_a_r` so `MUL`,
-//        `MULH`, `MULHSU`, `MULHU`, and `MULW` share one exact signed/unsigned/
-//        mixed datapath with ZERO post-multiply sign-correction subtractors.
-//      * Eight Radix-4 Booth digits (`r0..r7`) + unsigned MSB correction (`r8`)
-//        + running 66-bit Carry-Save accumulator (`csa_s_r`, `csa_c_r`) sum
-//        strictly inside `[0, 2^82)` (positive bias `+2^81` per step eliminates
-//        ALL sign extension above bit 81!), compressing in a compact 82-bit
-//        5-level 11->2 Wallace 3:2 CSA tree (ZERO wide CPA in the fast loop!).
-//      * A tiny 16-bit CPA finalizes the shifted-out low chunk into `prod_lo_r`
-//        and saves its 1-bit carry-out (`c_shift_r`) for bit-0 injection next
-//        cycle (or into the shared 64-bit output CPA at `ST_DONE`).
-//      * For 64-bit fast mode (`!w_r`), the cumulative `+2^81` bias shifts to
-//        `+(2^17 + 2^33 + 2^49)` in `P[127:64]`, cancelled cleanly by folding
-//        constant `64'hFFFD_FFFD_FFFE_0000` via a 1-level 3:2 CSA at `ST_DONE`
-//        (for 32-bit `w_r=1`, shifted biases are `0 mod 2^32`, zero fix needed).
-//   2. **Single Shared 67-bit Adder (`u_add1`) across all FSM states:**
-//      * `ST_IDLE`        : `|a|` (`acc_a_mag`)
-//      * `ST_MUL` (1-bit) : legacy 64/32-cycle DIEL shift-add (`fast_mul_r=0`)
-//      * `ST_DIV`         : clean iterative restoring divider (`0` `$div`/`$mod`)
-//      * `ST_DONE`        : `MULH*` CPA `(csa_s + csa_c + bias_fix + c_shift)`
-//                           AND `DIV`/`REM` two's-complement sign fixup;
-//                           `MUL`/`MULW` reads `prod_lo_r` directly (0 adder!).
+// Wave 26 W26-2 3-Stage II=1 Pipelined 64x64 Multiplier (`PIPE_MUL_EN=1 && fast_mul_en_i=1`):
+//   * Stage M1: 65-bit signed/unsigned extension + 33 Radix-4 Booth partial
+//     products partitioned into 4 parallel 64x16 sign-extension-eliminated
+//     slices (each reduced 9->2 via a 4-level 3:2 CSA tree) -> registered.
+//   * Stage M2: 9->2 128-bit CSA reduction (with constant Booth bias fix
+//     `64'hFFFD_FFFD_FFFE_0000 << 64`) + lower 64-bit CPA (`P[63:0]` +
+//     `carry_64`) -> registered.
+//   * Stage M3: upper 64-bit CPA (`P[127:64] = S_hi + C_hi + carry_64`) +
+//     `MULW` sign-extension + output select -> registered.
+//   * Strictly constant 3-cycle operand-independent latency (DIEL / Zkt) for
+//     ALL `MUL`, `MULH`, `MULHSU`, `MULHU`, `MULW`, with true `II=1` streaming,
+//     clean `res_ready_i` backpressure, full `flush_i` and per-stage
+//     `pipe_kill_i[2:0]` cancellation, and exact counter conservation.
+//   * When `fast_mul_en_i == 1'b0`, preserves the legacy 64/32-cycle DIEL
+//     shift-add path 100% bit-exact.
+//   * `DIV/DIVU/REM/REMU/DIVW/DIVUW/REMW/REMUW` remain on the compact
+//     iterative restoring divider (`u_add1`), draining cleanly with zero
+//     collision against the 3-stage multiply pipeline.
 // ============================================================================
 
 `default_nettype none
@@ -49,7 +42,9 @@ localparam int unsigned MD_ROB_INDEX_W = mosaic_id_pkg::MOSAIC_ID_W_ROB_INDEX;
 localparam int unsigned MD_ROB_GEN_W   = mosaic_id_pkg::MOSAIC_ID_W_ROB_GEN;
 localparam int unsigned MD_UOP_INDEX_W = mosaic_id_pkg::MOSAIC_ID_W_UOP_INDEX;
 
-module mosaic_muldiv (
+module mosaic_muldiv #(
+    parameter bit PIPE_MUL_EN = 1'b1
+) (
     input  logic                                clk_i,
     input  logic                                rst_i,
 
@@ -78,7 +73,8 @@ module mosaic_muldiv (
     output logic [31:0]                         o_completed_ctr,
     output logic [31:0]                         o_cancelled_ctr,
     output logic [31:0]                         o_killed_res_ctr,
-    input  logic                                fast_mul_en_i = 1'b0
+    input  logic                                fast_mul_en_i = 1'b0,
+    input  logic [2:0]                          pipe_kill_i   = 3'b000
 );
 
   // ---------------------------------------------------------------- mutants
@@ -88,7 +84,7 @@ module mosaic_muldiv (
   localparam bit MutFlushIgnore = 1'b0;
 `endif
 `ifdef MOSAIC_MULDIV_MUTANT_DROP_UNREADY
-  localparam bit MutDropUnready = 1'b1;   // a result leaves DONE without res_ready_i
+  localparam bit MutDropUnready = 1'b1;   // a result leaves DONE/M3 without res_ready_i
 `else
   localparam bit MutDropUnready = 1'b0;
 `endif
@@ -121,10 +117,10 @@ module mosaic_muldiv (
   logic               w_r;              // working width: 1 = 32-bit W form
   logic [5:0]         last_iter_r;      // terminal iter index (1, 3, 31, or 63)
   logic               last_step_r;      // 1-bit pre-registered terminal-cycle flag
-  logic               fast_mul_r;       // latched fast 64x16 Booth-CSA mode
-  logic               sig_b_r;          // multiplier b signedness (for Booth MSB)
-  logic               booth_prev_r;     // previous Booth-4 overlap bit
-  logic               c_shift_r;        // 1-bit carry out of shifted-off low chunk
+  logic               fast_mul_r;       // latched fast 64x16 mode (only when !PIPE_MUL_EN)
+  logic               sig_b_r;          // multiplier b signedness
+  logic               booth_prev_r;     // previous Booth-4 overlap bit (!PIPE_MUL_EN)
+  logic               c_shift_r;        // 1-bit carry out of shifted-off chunk (!PIPE_MUL_EN)
   logic               q_neg_r, r_neg_r, div_zero_r;
   logic [6:0]         iter_r;           // iterations completed
 
@@ -132,17 +128,26 @@ module mosaic_muldiv (
   logic [MD_ROB_GEN_W-1:0]   id_rob_gen_r;
   logic [MD_UOP_INDEX_W-1:0] id_uop_index_r;
 
-  // Compact shared reset-free datapath registers (initialized on every accept):
+  // Compact shared reset-free iterative datapath registers:
   //   op_a_r    : signed 65b multiplicand A (MUL) / {1'b0, divisor} (DIV)
-  //   csa_s_r   : 66b carry-save sum (fast MUL) / signed acc (1b MUL) / rem (DIV)
-  //   csa_c_r   : 66b carry-save carry (fast MUL; 0 in 1b MUL)
+  //   csa_s_r   : 66b carry-save sum / signed acc (1b MUL) / rem (DIV)
+  //   csa_c_r   : 66b carry-save carry (0 when PIPE_MUL_EN=1 or 1b MUL)
   //   prod_lo_r : 64b finalized lower product (MUL) / quotient (DIV)
   //   mplier_r  : 64b multiplier shifting right (MUL) / dividend shifting left (DIV)
   logic [64:0]        op_a_r;
   logic [65:0]        csa_s_r;
+  /* verilator lint_off UNUSEDSIGNAL */
   logic [65:0]        csa_c_r;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic [63:0]        prod_lo_r;
   logic [63:0]        mplier_r;
+
+  // 3-stage II=1 pipelined multiplier state (active only when PIPE_MUL_EN=1)
+  logic                       m1_v_r, m2_v_r, m3_v_r;
+  logic [63:0]                m3_res_r;
+  logic [MD_ROB_INDEX_W-1:0]  m3_rob_index_r;
+  logic [MD_ROB_GEN_W-1:0]    m3_rob_gen_r;
+  logic [MD_UOP_INDEX_W-1:0]  m3_uop_index_r;
 
   // ------------------------------------------------------------ helpers
   function automatic logic [63:0] mask_w(input logic [63:0] value,
@@ -169,24 +174,20 @@ module mosaic_muldiv (
     csa32_carry = {maj, 1'b0};
   endfunction
 
-  // ------------------------------------------------------- flush arbitration
-  logic flush_cancel;
-  assign flush_cancel = flush_i && !MutFlushIgnore;
+  // 128-bit 3:2 Carry-Save Adder (zero carry propagation)
+  function automatic logic [127:0] csa32_sum128(input logic [127:0] x,
+                                                input logic [127:0] y,
+                                                input logic [127:0] z);
+    csa32_sum128 = x ^ y ^ z;
+  endfunction
 
-  logic req_fire, res_fire, cancel_fire, kill_fire;
-  assign req_fire    = req_valid_i && req_ready_o;
-  assign res_fire    = res_valid_o && res_ready_i;
-  assign cancel_fire = flush_cancel && ((state_r == ST_MUL) || (state_r == ST_DIV));
-  assign kill_fire   = flush_cancel && (state_r == ST_DONE);
-
-  assign req_ready_o = (state_r == ST_IDLE) && !flush_cancel;
-  assign res_valid_o = (state_r == ST_DONE) && !flush_cancel;
-  assign o_busy      = (state_r != ST_IDLE);
-  assign o_iter      = {1'b0, iter_r};
-
-  assign res_rob_index_o = id_rob_index_r;
-  assign res_rob_gen_o   = id_rob_gen_r;
-  assign res_uop_index_o = id_uop_index_r;
+  function automatic logic [127:0] csa32_carry128(input logic [126:0] x,
+                                                  input logic [126:0] y,
+                                                  input logic [126:0] z);
+    logic [126:0] maj;
+    maj = (x & y) | (y & z) | (x & z);
+    csa32_carry128 = {maj, 1'b0};
+  endfunction
 
   // ------------------------------------------------- acceptance arithmetic
   logic        acc_w;
@@ -198,6 +199,7 @@ module mosaic_muldiv (
   logic [63:0] acc_a_inv, acc_a_mag, acc_b_inv, acc_b_mag;
   logic [63:0] acc_dsh;
   logic [64:0] acc_mul_a;
+  logic [63:0] acc_mul_b;
   logic        acc_q_neg, acc_r_neg, acc_div_zero;
   logic [5:0]  acc_last_iter;
 
@@ -219,8 +221,41 @@ module mosaic_muldiv (
                       (req_op_i == mosaic_pkg::MD_MULHSU) ||
                       (req_op_i == mosaic_pkg::MD_MULHU);
 
+  // ------------------------------------------------------- flush & pipe control
+  logic       flush_cancel;
+  logic [2:0] pipe_kill_eff;
+  logic       pipe_any_v;
+  logic       m3_leave_c, pipe_adv_c, pipe_mode_c;
+  logic       req_fire, res_fire, pipe_accept_c, iter_accept_c;
+
+  assign flush_cancel  = flush_i && !MutFlushIgnore;
+  assign pipe_kill_eff = (PIPE_MUL_EN && !MutFlushIgnore) ? pipe_kill_i : 3'b000;
+  assign pipe_any_v    = PIPE_MUL_EN ? (m1_v_r || m2_v_r || m3_v_r) : 1'b0;
+  assign m3_leave_c    = (res_ready_i || MutDropUnready) && !MutResStuck;
+  assign pipe_adv_c    = !m3_v_r || pipe_kill_eff[2] || m3_leave_c;
+  assign pipe_mode_c   = PIPE_MUL_EN && fast_mul_en_i && acc_is_mul;
+
+  assign req_ready_o   = !flush_cancel && (state_r == ST_IDLE) &&
+                         (pipe_mode_c ? pipe_adv_c : !pipe_any_v);
+  assign res_valid_o   = !flush_cancel &&
+                         ((state_r == ST_DONE) || (PIPE_MUL_EN && m3_v_r && !pipe_kill_eff[2]));
+
+  assign req_fire      = req_valid_i && req_ready_o;
+  assign res_fire      = res_valid_o && res_ready_i;
+  assign pipe_accept_c = req_fire && pipe_mode_c;
+  assign iter_accept_c = req_fire && !pipe_mode_c;
+
+  assign o_busy        = (state_r != ST_IDLE) || pipe_any_v;
+  assign o_iter        = pipe_any_v
+                         ? (m3_v_r ? 8'd3 : (m2_v_r ? 8'd2 : 8'd1))
+                         : {1'b0, iter_r};
+
+  assign res_rob_index_o = (PIPE_MUL_EN && m3_v_r) ? m3_rob_index_r : id_rob_index_r;
+  assign res_rob_gen_o   = (PIPE_MUL_EN && m3_v_r) ? m3_rob_gen_r   : id_rob_gen_r;
+  assign res_uop_index_o = (PIPE_MUL_EN && m3_v_r) ? m3_uop_index_r : id_uop_index_r;
+
   // Operand isolation (OI-5): gate req_a_i/req_b_i at acceptance so idle and
-  // busy cycles do not toggle the dual 64-bit negation adders or zero-detect.
+  // busy iterative cycles do not toggle negation adders or Booth trees.
   logic        acc_en_c;
   logic [63:0] acc_req_a_c, acc_req_b_c;
   assign acc_en_c     = req_valid_i && (state_r == ST_IDLE);
@@ -234,6 +269,7 @@ module mosaic_muldiv (
   assign acc_a_neg    = acc_sig_a && acc_a_sign;
   assign acc_b_neg    = acc_sig_b && acc_b_sign;
   assign acc_mul_a    = acc_w ? {{33{acc_a_neg}}, acc_req_a_c[31:0]} : {acc_a_neg, acc_req_a_c};
+  assign acc_mul_b    = acc_w ? {{32{acc_b_neg}}, acc_req_b_c[31:0]} : acc_req_b_c;
   assign acc_a_inv    = acc_w ? {32'd0, ~acc_req_a_c[31:0]} : ~acc_req_a_c;
   assign acc_b_inv    = acc_w ? {32'd0, ~acc_req_b_c[31:0]} : ~acc_req_b_c;
   assign acc_a_mag    = acc_a_neg ? mask_w(acc_a_inv + 64'd1, acc_w) : acc_a_eff;
@@ -243,17 +279,263 @@ module mosaic_muldiv (
   assign acc_r_neg    = acc_sig_a && acc_a_sign;
   assign acc_div_zero = (acc_b_eff == 64'd0);
 
-  assign acc_last_iter = (fast_mul_en_i && acc_is_mul)
+  assign acc_last_iter = (!PIPE_MUL_EN && fast_mul_en_i && acc_is_mul)
                          ? (acc_w ? 6'd1 : 6'd3)
                          : (acc_w ? 6'd31 : 6'd63);
 
   // =========================================================================
-  // SINGLE SHARED 67-BIT CARRY-IN ADDER (`u_add1`) OVER REGISTERED STATE ONLY
-  //   Expressed as `{a, cin} + {b, 1'b1}` so Yosys maps a clean single `$alu`
-  //   with ZERO combinational req_*_i -> res_data_o path (UNOPTFLAT-free):
-  //     ST_MUL (1-bit) -> signed 67b acc_hi +/- A (legacy DIEL mode)
-  //     ST_DIV         -> restoring subtract rem1 - D (0 $div/$mod)
-  //     ST_DONE        -> MULH* CPA (csa_s + csa_c + bias_fix + c_shift) or DIV/REM fixup
+  // WAVE 26 W26-2: TRUE II=1 3-STAGE PIPELINED 64x64 MULTIPLIER (0 $mul)
+  //   Stage M1: 4 parallel 64x16 Radix-4 Booth-CSA slices (33 partial prods)
+  //   Stage M2: 9->2 128-bit CSA reduction + lower 64b CPA (`P[63:0]`, `c64`)
+  //   Stage M3: upper 64b CPA (`P[127:64]`) + MULW sign-ext + output select
+  // =========================================================================
+  generate
+    if (PIPE_MUL_EN) begin : g_pipe_mul
+      logic        m1_en_c;
+      logic [64:0] m1_op_a_c;
+      logic [63:0] m1_op_b_c;
+      logic        m1_sig_b_c;
+
+      assign m1_en_c    = req_valid_i && (state_r == ST_IDLE) && pipe_mode_c;
+      assign m1_op_a_c  = m1_en_c ? acc_mul_a : 65'd0;
+      assign m1_op_b_c  = m1_en_c ? acc_mul_b : 64'd0;
+      assign m1_sig_b_c = m1_en_c ? acc_sig_b : 1'b0;
+
+      logic [81:0] m1_sl_s_c [4];
+      logic [81:0] m1_sl_c_c [4];
+
+      for (genvar sl = 0; sl < 4; sl++) begin : g_m1_slice
+        logic [15:0] b_slice_c;
+        logic        prev_bit_c;
+        logic        pp8_en_c;
+        logic [65:0] pp8_val_c;
+        logic [65:0] inv_pp_c [8];
+        logic [7:0]  cin_pp_c;
+        logic [7:0]  sgn_pp_c;
+
+        assign b_slice_c  = m1_op_b_c[16*sl +: 16];
+        assign prev_bit_c = (sl == 0) ? 1'b0 : m1_op_b_c[16*sl - 1];
+        assign pp8_en_c   = (sl == 3) && m1_en_c && !m1_sig_b_c && m1_op_b_c[63];
+        assign pp8_val_c  = pp8_en_c ? {m1_op_a_c[64], m1_op_a_c[64:0]} : 66'd0;
+
+        for (genvar k = 0; k < 8; k++) begin : g_booth
+          logic [2:0]  y_v;
+          logic        neg_v, one_v, two_v;
+          logic [65:0] mag_v;
+          assign y_v   = {b_slice_c[2*k + 1], b_slice_c[2*k],
+                          (k == 0) ? prev_bit_c : b_slice_c[2*k - 1]};
+          assign neg_v = y_v[2] & ~(y_v[1] & y_v[0]);
+          assign one_v = y_v[1] ^ y_v[0];
+          assign two_v = (~y_v[2] & y_v[1] & y_v[0]) | (y_v[2] & ~y_v[1] & ~y_v[0]);
+          assign mag_v = one_v ? {m1_op_a_c[64], m1_op_a_c[64:0]}
+                               : (two_v ? {m1_op_a_c[64:0], 1'b0} : 66'd0);
+          assign inv_pp_c[k] = neg_v ? ~mag_v : mag_v;
+          assign cin_pp_c[k] = neg_v;
+          assign sgn_pp_c[k] = inv_pp_c[k][65];
+        end
+
+        logic [81:0] r0, r1, r2, r3, r4, r5, r6, r7, r8;
+        logic [81:0] s1a, c1a, s1b, c1b, s1c, c1c;
+        logic [81:0] s2a, c2a, s2b, c2b;
+        logic [81:0] s3a, c3a;
+
+        assign r0  = {14'd0, ~sgn_pp_c[0], sgn_pp_c[0], sgn_pp_c[0], inv_pp_c[0][64:0]};
+        assign r1  = {13'd0, 1'b1, ~sgn_pp_c[1], inv_pp_c[1][64:0], 1'b0, cin_pp_c[0]};
+        assign r2  = {11'd0, 1'b1, ~sgn_pp_c[2], inv_pp_c[2][64:0], 1'b0, cin_pp_c[1], 2'd0};
+        assign r3  = { 9'd0, 1'b1, ~sgn_pp_c[3], inv_pp_c[3][64:0], 1'b0, cin_pp_c[2], 4'd0};
+        assign r4  = { 7'd0, 1'b1, ~sgn_pp_c[4], inv_pp_c[4][64:0], 1'b0, cin_pp_c[3], 6'd0};
+        assign r5  = { 5'd0, 1'b1, ~sgn_pp_c[5], inv_pp_c[5][64:0], 1'b0, cin_pp_c[4], 8'd0};
+        assign r6  = { 3'd0, 1'b1, ~sgn_pp_c[6], inv_pp_c[6][64:0], 1'b0, cin_pp_c[5], 10'd0};
+        assign r7  = { 1'b0, 1'b1, ~sgn_pp_c[7], inv_pp_c[7][64:0], 1'b0, cin_pp_c[6], 12'd0};
+        assign r8  = {pp8_val_c, 1'b0, cin_pp_c[7], 14'd0};
+
+        // 4-level 9->2 3:2 CSA reduction per 64x16 slice
+        assign s1a = csa32_sum  (r0, r1, r2);
+        assign c1a = csa32_carry(r0[80:0], r1[80:0], r2[80:0]);
+        assign s1b = csa32_sum  (r3, r4, r5);
+        assign c1b = csa32_carry(r3[80:0], r4[80:0], r5[80:0]);
+        assign s1c = csa32_sum  (r6, r7, r8);
+        assign c1c = csa32_carry(r6[80:0], r7[80:0], r8[80:0]);
+
+        assign s2a = csa32_sum  (s1a, c1a, s1b);
+        assign c2a = csa32_carry(s1a[80:0], c1a[80:0], s1b[80:0]);
+        assign s2b = csa32_sum  (c1b, s1c, c1c);
+        assign c2b = csa32_carry(c1b[80:0], s1c[80:0], c1c[80:0]);
+
+        assign s3a = csa32_sum  (s2a, c2a, s2b);
+        assign c3a = csa32_carry(s2a[80:0], c2a[80:0], s2b[80:0]);
+
+        assign m1_sl_s_c[sl] = csa32_sum  (s3a, c3a, c2b);
+        assign m1_sl_c_c[sl] = csa32_carry(s3a[80:0], c3a[80:0], c2b[80:0]);
+      end
+
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic [3:0] unused_m1_sl3_hi;
+      assign unused_m1_sl3_hi = {m1_sl_s_c[3][81:80], m1_sl_c_c[3][81:80]};
+      /* verilator lint_on UNUSEDSIGNAL */
+
+      // Stage M1 -> M2 reset-free pipeline registers
+      logic [81:0]               m1_g0_s_r, m1_g0_c_r;
+      logic [81:0]               m1_g1_s_r, m1_g1_c_r;
+      logic [81:0]               m1_g2_s_r, m1_g2_c_r;
+      logic [79:0]               m1_g3_s_r, m1_g3_c_r;
+      logic                      m1_is_lo_r, m1_w_r;
+      logic [MD_ROB_INDEX_W-1:0] m1_rob_index_r;
+      logic [MD_ROB_GEN_W-1:0]   m1_rob_gen_r;
+      logic [MD_UOP_INDEX_W-1:0] m1_uop_index_r;
+
+      // Stage M2 combinational: 9->2 128b CSA + lower 64b CPA
+      logic [127:0] m2_r0, m2_r1, m2_r2, m2_r3, m2_r4, m2_r5, m2_r6, m2_r7, m2_r8;
+      logic [127:0] m2_s1a, m2_c1a, m2_s1b, m2_c1b, m2_s1c, m2_c1c;
+      logic [127:0] m2_s2a, m2_c2a, m2_s2b, m2_c2b;
+      logic [127:0] m2_s3a, m2_c3a;
+      logic [127:0] m2_sum128_c, m2_car128_c;
+      logic [64:0]  m2_lo65_c;
+
+      assign m2_r0 = {46'd0, m1_g0_s_r};
+      assign m2_r1 = {46'd0, m1_g0_c_r};
+      assign m2_r2 = {30'd0, m1_g1_s_r, 16'd0};
+      assign m2_r3 = {30'd0, m1_g1_c_r, 16'd0};
+      assign m2_r4 = {14'd0, m1_g2_s_r, 32'd0};
+      assign m2_r5 = {14'd0, m1_g2_c_r, 32'd0};
+      assign m2_r6 = {m1_g3_s_r, 48'd0};
+      assign m2_r7 = {m1_g3_c_r, 48'd0};
+      // Constant cancellation for cumulative +(2^81 + 2^97 + 2^113) Booth slice bias
+      assign m2_r8 = {64'hFFFD_FFFD_FFFE_0000, 64'd0};
+
+      assign m2_s1a = csa32_sum128  (m2_r0, m2_r1, m2_r2);
+      assign m2_c1a = csa32_carry128(m2_r0[126:0], m2_r1[126:0], m2_r2[126:0]);
+      assign m2_s1b = csa32_sum128  (m2_r3, m2_r4, m2_r5);
+      assign m2_c1b = csa32_carry128(m2_r3[126:0], m2_r4[126:0], m2_r5[126:0]);
+      assign m2_s1c = csa32_sum128  (m2_r6, m2_r7, m2_r8);
+      assign m2_c1c = csa32_carry128(m2_r6[126:0], m2_r7[126:0], m2_r8[126:0]);
+
+      assign m2_s2a = csa32_sum128  (m2_s1a, m2_c1a, m2_s1b);
+      assign m2_c2a = csa32_carry128(m2_s1a[126:0], m2_c1a[126:0], m2_s1b[126:0]);
+      assign m2_s2b = csa32_sum128  (m2_c1b, m2_s1c, m2_c1c);
+      assign m2_c2b = csa32_carry128(m2_c1b[126:0], m2_s1c[126:0], m2_c1c[126:0]);
+
+      assign m2_s3a = csa32_sum128  (m2_s2a, m2_c2a, m2_s2b);
+      assign m2_c3a = csa32_carry128(m2_s2a[126:0], m2_c2a[126:0], m2_s2b[126:0]);
+
+      assign m2_sum128_c = csa32_sum128  (m2_s3a, m2_c3a, m2_c2b);
+      assign m2_car128_c = csa32_carry128(m2_s3a[126:0], m2_c3a[126:0], m2_c2b[126:0]);
+      assign m2_lo65_c   = {1'b0, m2_sum128_c[63:0]} + {1'b0, m2_car128_c[63:0]};
+
+      // Stage M2 -> M3 reset-free pipeline registers
+      logic [63:0]               m2_sum_hi_r, m2_car_hi_r, m2_prod_lo_r;
+      logic                      m2_carry64_r, m2_is_lo_r, m2_w_r;
+      logic [MD_ROB_INDEX_W-1:0] m2_rob_index_r;
+      logic [MD_ROB_GEN_W-1:0]   m2_rob_gen_r;
+      logic [MD_UOP_INDEX_W-1:0] m2_uop_index_r;
+
+      // Stage M3 combinational: upper 64b CPA + MULW sign-ext + output select
+      logic [63:0] m3_hi64_c, m3_res_c;
+      assign m3_hi64_c = m2_sum_hi_r + m2_car_hi_r + {63'd0, m2_carry64_r};
+
+      always_comb begin : pipe_m3_sel
+        logic [31:0] w_raw32;
+        w_raw32 = m2_is_lo_r ? m2_prod_lo_r[31:0] : m2_prod_lo_r[63:32];
+        if (m2_w_r)          m3_res_c = sext32(w_raw32);
+        else if (m2_is_lo_r) m3_res_c = m2_prod_lo_r;
+        else                 m3_res_c = m3_hi64_c;
+      end
+
+      // Negative-control hook: data-dependent zero-operand early-out bypasses M2/M3
+      logic pipe_earlyout_c;
+`ifdef MOSAIC_MULDIV_MUTANT_DATA_EARLYOUT
+      assign pipe_earlyout_c = pipe_accept_c && !m1_v_r && !m2_v_r &&
+                               ((acc_a_eff == 64'd0) || (acc_b_eff == 64'd0));
+`elsif MOSAIC_FAST_MUL_MUTANT_EARLYOUT
+      assign pipe_earlyout_c = pipe_accept_c && !m1_v_r && !m2_v_r &&
+                               ((acc_a_eff == 64'd0) || (acc_b_eff == 64'd0));
+`else
+      assign pipe_earlyout_c = 1'b0;
+`endif
+
+      always_ff @(posedge clk_i) begin : pipe_mul_valid_ff
+        if (rst_i || flush_cancel) begin
+          m1_v_r <= 1'b0;
+          m2_v_r <= 1'b0;
+          m3_v_r <= 1'b0;
+        end else if (pipe_adv_c) begin
+          if (pipe_earlyout_c) begin
+            m3_v_r <= 1'b1;
+            m2_v_r <= 1'b0;
+            m1_v_r <= 1'b0;
+          end else begin
+            m3_v_r <= m2_v_r && !pipe_kill_eff[1];
+            m2_v_r <= m1_v_r && !pipe_kill_eff[0];
+            m1_v_r <= pipe_accept_c;
+          end
+        end else begin
+          // Stalled at M3 (m3_v_r == 1 && !pipe_kill_eff[2] && !m3_leave_c)
+          m3_v_r <= 1'b1;
+          m2_v_r <= m2_v_r && !pipe_kill_eff[1];
+          m1_v_r <= m1_v_r && !pipe_kill_eff[0];
+        end
+      end
+
+      always_ff @(posedge clk_i) begin : pipe_mul_data_ff
+        if (!rst_i && !flush_cancel && pipe_adv_c) begin
+          if (pipe_accept_c && !pipe_earlyout_c) begin
+            m1_g0_s_r      <= m1_sl_s_c[0];
+            m1_g0_c_r      <= m1_sl_c_c[0];
+            m1_g1_s_r      <= m1_sl_s_c[1];
+            m1_g1_c_r      <= m1_sl_c_c[1];
+            m1_g2_s_r      <= m1_sl_s_c[2];
+            m1_g2_c_r      <= m1_sl_c_c[2];
+            m1_g3_s_r      <= m1_sl_s_c[3][79:0];
+            m1_g3_c_r      <= m1_sl_c_c[3][79:0];
+            m1_is_lo_r     <= (req_op_i == mosaic_pkg::MD_MUL);
+            m1_w_r         <= acc_w;
+            m1_rob_index_r <= req_rob_index_i;
+            m1_rob_gen_r   <= req_rob_gen_i;
+            m1_uop_index_r <= req_uop_index_i;
+          end
+          if (m1_v_r && !pipe_kill_eff[0]) begin
+            m2_sum_hi_r    <= m2_sum128_c[127:64];
+            m2_car_hi_r    <= m2_car128_c[127:64];
+            m2_prod_lo_r   <= m2_lo65_c[63:0];
+            m2_carry64_r   <= m2_lo65_c[64];
+            m2_is_lo_r     <= m1_is_lo_r;
+            m2_w_r         <= m1_w_r;
+            m2_rob_index_r <= m1_rob_index_r;
+            m2_rob_gen_r   <= m1_rob_gen_r;
+            m2_uop_index_r <= m1_uop_index_r;
+          end
+          if (pipe_earlyout_c) begin
+            m3_res_r       <= 64'd0;
+            m3_rob_index_r <= req_rob_index_i;
+            m3_rob_gen_r   <= req_rob_gen_i;
+            m3_uop_index_r <= req_uop_index_i;
+          end else if (m2_v_r && !pipe_kill_eff[1]) begin
+            m3_res_r       <= m3_res_c;
+            m3_rob_index_r <= m2_rob_index_r;
+            m3_rob_gen_r   <= m2_rob_gen_r;
+            m3_uop_index_r <= m2_uop_index_r;
+          end
+        end
+      end
+    end else begin : g_no_pipe_mul
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic [63:0] unused_acc_mul_b;
+      logic [3:0]  unused_pipe_kill;
+      assign unused_acc_mul_b = acc_mul_b;
+      assign unused_pipe_kill = {pipe_accept_c, pipe_kill_i};
+      /* verilator lint_on UNUSEDSIGNAL */
+      assign m1_v_r         = 1'b0;
+      assign m2_v_r         = 1'b0;
+      assign m3_v_r         = 1'b0;
+      assign m3_res_r       = 64'd0;
+      assign m3_rob_index_r = {MD_ROB_INDEX_W{1'b0}};
+      assign m3_rob_gen_r   = {MD_ROB_GEN_W{1'b0}};
+      assign m3_uop_index_r = {MD_UOP_INDEX_W{1'b0}};
+    end
+  endgenerate
+
+  // =========================================================================
+  // SINGLE SHARED 67-BIT CARRY-IN ADDER (`u_add1`) FOR LEGACY MUL & DIV/REM
   // =========================================================================
   logic        is_mul, is_rem, div_neg;
   logic [63:0] div_d, div_mag_raw, div_mag;
@@ -272,10 +554,8 @@ module mosaic_muldiv (
   assign div_mag     = w_r ? {32'd0, div_mag_raw[31:0]} : div_mag_raw;
   assign div_neg     = is_rem ? r_neg_r : q_neg_r;
 
-  // 1-gate-level 3:2 CSA folding the constant 64-bit Booth bias cancellation
-  // -(2^17 + 2^33 + 2^49) mod 2^64 = 64'hFFFD_FFFD_FFFE_0000 for 64b fast MULH*.
   logic [63:0] bias_fix_c, done_csa_s, done_csa_c;
-  assign bias_fix_c = (fast_mul_r && !w_r) ? 64'hFFFD_FFFD_FFFE_0000 : 64'd0;
+  assign bias_fix_c = (!PIPE_MUL_EN && fast_mul_r && !w_r) ? 64'hFFFD_FFFD_FFFE_0000 : 64'd0;
   assign done_csa_s = csa_s_r[63:0] ^ csa_c_r[63:0] ^ bias_fix_c;
   assign done_csa_c = {((csa_s_r[62:0] & csa_c_r[62:0]) |
                         (csa_c_r[62:0] & bias_fix_c[62:0]) |
@@ -301,19 +581,16 @@ module mosaic_muldiv (
   always_comb begin : shared_add1_mux
     case (state_r)
       ST_MUL: begin
-        // Legacy 1-bit DIEL signed/unsigned step: signed 67b acc_hi +/- A
         add1_a = {csa_s_r[65], csa_s_r[65:0]};
         add1_b = mul1_b;
         add1_c = mul1_sub;
       end
       ST_DIV: begin
-        // Restoring subtract: {0, rem1} - {0, D} (bit 65 = borrow)
         add1_a = {2'b00, div_rem1};
         add1_b = ~{3'b000, div_d};
         add1_c = 1'b1;
       end
       default: begin
-        // ST_DONE: MULH* CPA (csa_s + csa_c + bias_fix + c_shift) or DIV/REM sign fixup
         add1_a = {3'b000, is_mul ? done_csa_s : (div_neg ? ~div_mag : div_mag)};
         add1_b = {3'b000, is_mul ? done_csa_c : 64'd0};
         add1_c = is_mul ? c_shift_r : div_neg;
@@ -330,106 +607,112 @@ module mosaic_muldiv (
   assign div_r1    = div_q1 ? add1_s[63:0] : div_rem1[63:0];
 
   // =========================================================================
-  // COMPACT 82-BIT 64x16 RADIX-4 BOOTH-CSA MULTIPLIER (fast_mul_r=1, 0 $mul)
+  // LEGACY 4-CYCLE 64x16 BOOTH-CSA MULTIPLIER (elaborated ONLY if !PIPE_MUL_EN)
   // =========================================================================
+  /* verilator lint_off UNUSEDSIGNAL */
   logic [81:0] mul_ns, mul_nc;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic [16:0] mul_lo17;
 
-  always_comb begin : booth_csa_mul_step
-    logic        mul_fast_en;
-    logic [15:0] b_slice;
-    logic        booth_prev_eff;
-    logic [64:0] op_a_eff;
-    logic [65:0] csa_s_eff, csa_c_eff;
-    logic        c_shift_eff;
-    logic [65:0] inv_pp [8];
-    logic [7:0]  cin_pp;
-    logic [7:0]  sgn_pp;
-    logic        pp8_en;
-    logic [65:0] pp8_val;
-    logic [81:0] r0, r1, r2, r3, r4, r5, r6, r7, r8, cur_s, cur_c;
-    logic [81:0] s1a, c1a, s1b, c1b, s1c, c1c;
-    logic [81:0] s2a, c2a, s2b, c2b;
-    logic [81:0] s3a, c3a, s3b, c3b;
-    logic [81:0] s4a, c4a;
+  generate
+    if (!PIPE_MUL_EN) begin : g_iter_fast_mul
+      always_comb begin : booth_csa_mul_step
+        logic        mul_fast_en;
+        logic [15:0] b_slice;
+        logic        booth_prev_eff;
+        logic [64:0] op_a_eff;
+        logic [65:0] csa_s_eff, csa_c_eff;
+        logic        c_shift_eff;
+        logic [65:0] inv_pp [8];
+        logic [7:0]  cin_pp;
+        logic [7:0]  sgn_pp;
+        logic        pp8_en;
+        logic [65:0] pp8_val;
+        logic [81:0] r0, r1, r2, r3, r4, r5, r6, r7, r8, cur_s, cur_c;
+        logic [81:0] s1a, c1a, s1b, c1b, s1c, c1c;
+        logic [81:0] s2a, c2a, s2b, c2b;
+        logic [81:0] s3a, c3a, s3b, c3b;
+        logic [81:0] s4a, c4a;
 
-    // Operand isolation (OI-5): clamp Booth-CSA inputs to 0 outside fast ST_MUL
-    // so the 82-bit Radix-4 Booth + 5-stage Wallace CSA tree has 0% switching
-    // across all 64 ST_DIV cycles, legacy 1-bit ST_MUL, ST_IDLE, and ST_DONE.
-    mul_fast_en    = (state_r == ST_MUL) && fast_mul_r;
-    b_slice        = mul_fast_en ? mplier_r[15:0] : 16'd0;
-    booth_prev_eff = mul_fast_en ? booth_prev_r   : 1'b0;
-    op_a_eff       = mul_fast_en ? op_a_r         : 65'd0;
-    csa_s_eff      = mul_fast_en ? csa_s_r        : 66'd0;
-    csa_c_eff      = mul_fast_en ? csa_c_r        : 66'd0;
-    c_shift_eff    = mul_fast_en ? c_shift_r      : 1'b0;
+        mul_fast_en    = (state_r == ST_MUL) && fast_mul_r;
+        b_slice        = mul_fast_en ? mplier_r[15:0] : 16'd0;
+        booth_prev_eff = mul_fast_en ? booth_prev_r   : 1'b0;
+        op_a_eff       = mul_fast_en ? op_a_r         : 65'd0;
+        csa_s_eff      = mul_fast_en ? csa_s_r        : 66'd0;
+        csa_c_eff      = mul_fast_en ? csa_c_r        : 66'd0;
+        c_shift_eff    = mul_fast_en ? c_shift_r      : 1'b0;
 
-    for (int k = 0; k < 8; k++) begin
-      logic [2:0]  y_v;
-      logic        neg_v, one_v, two_v;
-      logic [65:0] mag_v;
-      y_v   = {b_slice[2*k + 1], b_slice[2*k], (k == 0) ? booth_prev_eff : b_slice[2*k - 1]};
-      neg_v = y_v[2] & ~(y_v[1] & y_v[0]);
-      one_v = y_v[1] ^ y_v[0];
-      two_v = (~y_v[2] & y_v[1] & y_v[0]) | (y_v[2] & ~y_v[1] & ~y_v[0]);
+        for (int k = 0; k < 8; k++) begin
+          logic [2:0]  y_v;
+          logic        neg_v, one_v, two_v;
+          logic [65:0] mag_v;
+          y_v   = {b_slice[2*k + 1], b_slice[2*k], (k == 0) ? booth_prev_eff : b_slice[2*k - 1]};
+          neg_v = y_v[2] & ~(y_v[1] & y_v[0]);
+          one_v = y_v[1] ^ y_v[0];
+          two_v = (~y_v[2] & y_v[1] & y_v[0]) | (y_v[2] & ~y_v[1] & ~y_v[0]);
 
-      if (one_v)      mag_v = {op_a_eff[64], op_a_eff[64:0]};
-      else if (two_v) mag_v = {op_a_eff[64:0], 1'b0};
-      else            mag_v = 66'd0;
+          if (one_v)      mag_v = {op_a_eff[64], op_a_eff[64:0]};
+          else if (two_v) mag_v = {op_a_eff[64:0], 1'b0};
+          else            mag_v = 66'd0;
 
-      inv_pp[k] = neg_v ? ~mag_v : mag_v;
-      cin_pp[k] = neg_v;
-      sgn_pp[k] = inv_pp[k][65];
+          inv_pp[k] = neg_v ? ~mag_v : mag_v;
+          cin_pp[k] = neg_v;
+          sgn_pp[k] = inv_pp[k][65];
+        end
+
+        pp8_en  = mul_fast_en && last_step_r && !sig_b_r && b_slice[15];
+        pp8_val = pp8_en ? {op_a_eff[64], op_a_eff[64:0]} : 66'd0;
+
+        r0    = {14'd0, ~sgn_pp[0], sgn_pp[0], sgn_pp[0], inv_pp[0][64:0]};
+        r1    = {13'd0, 1'b1, ~sgn_pp[1], inv_pp[1][64:0], 1'b0, cin_pp[0]};
+        r2    = {11'd0, 1'b1, ~sgn_pp[2], inv_pp[2][64:0], 1'b0, cin_pp[1], 2'd0};
+        r3    = { 9'd0, 1'b1, ~sgn_pp[3], inv_pp[3][64:0], 1'b0, cin_pp[2], 4'd0};
+        r4    = { 7'd0, 1'b1, ~sgn_pp[4], inv_pp[4][64:0], 1'b0, cin_pp[3], 6'd0};
+        r5    = { 5'd0, 1'b1, ~sgn_pp[5], inv_pp[5][64:0], 1'b0, cin_pp[4], 8'd0};
+        r6    = { 3'd0, 1'b1, ~sgn_pp[6], inv_pp[6][64:0], 1'b0, cin_pp[5], 10'd0};
+        r7    = { 1'b0, 1'b1, ~sgn_pp[7], inv_pp[7][64:0], 1'b0, cin_pp[6], 12'd0};
+        r8    = {pp8_val, 1'b0, cin_pp[7], 13'd0, c_shift_eff};
+        cur_s = {16'd0, csa_s_eff};
+        cur_c = {16'd0, csa_c_eff};
+
+        s1a    = csa32_sum  (cur_s, cur_c, r8);
+        c1a    = csa32_carry(cur_s[80:0], cur_c[80:0], r8[80:0]);
+        s1b    = csa32_sum  (r0, r1, r2);
+        c1b    = csa32_carry(r0[80:0], r1[80:0], r2[80:0]);
+        s1c    = csa32_sum  (r3, r4, r5);
+        c1c    = csa32_carry(r3[80:0], r4[80:0], r5[80:0]);
+
+        s2a    = csa32_sum  (s1a, c1a, s1b);
+        c2a    = csa32_carry(s1a[80:0], c1a[80:0], s1b[80:0]);
+        s2b    = csa32_sum  (c1b, s1c, r6);
+        c2b    = csa32_carry(c1b[80:0], s1c[80:0], r6[80:0]);
+
+        s3a    = csa32_sum  (s2a, c2a, s2b);
+        c3a    = csa32_carry(s2a[80:0], c2a[80:0], s2b[80:0]);
+        s3b    = csa32_sum  (c2b, c1c, r7);
+        c3b    = csa32_carry(c2b[80:0], c1c[80:0], r7[80:0]);
+
+        s4a    = csa32_sum  (s3a, c3a, s3b);
+        c4a    = csa32_carry(s3a[80:0], c3a[80:0], s3b[80:0]);
+
+        mul_ns = csa32_sum  (s4a, c4a, c3b);
+        mul_nc = csa32_carry(s4a[80:0], c4a[80:0], c3b[80:0]);
+
+        mul_lo17 = {1'b0, mul_ns[15:0]} + {1'b0, mul_nc[15:0]};
+      end
+    end else begin : g_no_iter_fast_mul
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic unused_booth_prev;
+      assign unused_booth_prev = booth_prev_r;
+      /* verilator lint_on UNUSEDSIGNAL */
+      assign mul_ns   = 82'd0;
+      assign mul_nc   = 82'd0;
+      assign mul_lo17 = 17'd0;
     end
-
-    // Unsigned multiplier MSB correction (+A << 16 on final fast cycle if !sig_b_r)
-    pp8_en  = mul_fast_en && last_step_r && !sig_b_r && b_slice[15];
-    pp8_val = pp8_en ? {op_a_eff[64], op_a_eff[64:0]} : 66'd0;
-
-    // 82-bit sign-extension-eliminated rows (positive +2^81 bias keeps sum in [0, 2^82)!):
-    //   r1..7 pack cin_pp[0..6]; r8 packs pp8, cin_pp[7] at [14], c_shift_eff at [0].
-    r0    = {14'd0, ~sgn_pp[0], sgn_pp[0], sgn_pp[0], inv_pp[0][64:0]};
-    r1    = {13'd0, 1'b1, ~sgn_pp[1], inv_pp[1][64:0], 1'b0, cin_pp[0]};
-    r2    = {11'd0, 1'b1, ~sgn_pp[2], inv_pp[2][64:0], 1'b0, cin_pp[1], 2'd0};
-    r3    = { 9'd0, 1'b1, ~sgn_pp[3], inv_pp[3][64:0], 1'b0, cin_pp[2], 4'd0};
-    r4    = { 7'd0, 1'b1, ~sgn_pp[4], inv_pp[4][64:0], 1'b0, cin_pp[3], 6'd0};
-    r5    = { 5'd0, 1'b1, ~sgn_pp[5], inv_pp[5][64:0], 1'b0, cin_pp[4], 8'd0};
-    r6    = { 3'd0, 1'b1, ~sgn_pp[6], inv_pp[6][64:0], 1'b0, cin_pp[5], 10'd0};
-    r7    = { 1'b0, 1'b1, ~sgn_pp[7], inv_pp[7][64:0], 1'b0, cin_pp[6], 12'd0};
-    r8    = {pp8_val, 1'b0, cin_pp[7], 13'd0, c_shift_eff};
-    cur_s = {16'd0, csa_s_eff};
-    cur_c = {16'd0, csa_c_eff};
-
-    // Arrival-balanced 5-level 11->2 Wallace 3:2 CSA reduction tree (82 bits only!)
-    s1a    = csa32_sum  (cur_s, cur_c, r8);
-    c1a    = csa32_carry(cur_s[80:0], cur_c[80:0], r8[80:0]);
-    s1b    = csa32_sum  (r0, r1, r2);
-    c1b    = csa32_carry(r0[80:0], r1[80:0], r2[80:0]);
-    s1c    = csa32_sum  (r3, r4, r5);
-    c1c    = csa32_carry(r3[80:0], r4[80:0], r5[80:0]);
-
-    s2a    = csa32_sum  (s1a, c1a, s1b);
-    c2a    = csa32_carry(s1a[80:0], c1a[80:0], s1b[80:0]);
-    s2b    = csa32_sum  (c1b, s1c, r6);
-    c2b    = csa32_carry(c1b[80:0], s1c[80:0], r6[80:0]);
-
-    s3a    = csa32_sum  (s2a, c2a, s2b);
-    c3a    = csa32_carry(s2a[80:0], c2a[80:0], s2b[80:0]);
-    s3b    = csa32_sum  (c2b, c1c, r7);
-    c3b    = csa32_carry(c2b[80:0], c1c[80:0], r7[80:0]);
-
-    s4a    = csa32_sum  (s3a, c3a, s3b);
-    c4a    = csa32_carry(s3a[80:0], c3a[80:0], s3b[80:0]);
-
-    mul_ns = csa32_sum  (s4a, c4a, c3b);
-    mul_nc = csa32_carry(s4a[80:0], c4a[80:0], c3b[80:0]);
-
-    // Tiny 16-bit CPA for fast mode shifted-off chunk
-    mul_lo17 = {1'b0, mul_ns[15:0]} + {1'b0, mul_nc[15:0]};
-  end
+  endgenerate
 
   // ------------------------------------------------------ result arithmetic
-  logic [63:0] out_sum, mul_w, div_w, res_calc;
+  logic [63:0] out_sum, mul_w, div_w, res_calc, iter_res_c, res_data_raw_c;
   assign out_sum = add1_s[63:0];
 
   assign mul_w = (op_r == mosaic_pkg::MD_MUL)
@@ -441,17 +724,38 @@ module mosaic_muldiv (
                                        : 64'hFFFF_FFFF_FFFF_FFFF))
                  : mask_w(out_sum, w_r);
 
-  assign res_calc = mask_w(is_mul ? mul_w : div_w, w_r);
+  assign res_calc       = mask_w(is_mul ? mul_w : div_w, w_r);
+  assign iter_res_c     = w_r ? sext32(res_calc[31:0]) : res_calc;
+  assign res_data_raw_c = (PIPE_MUL_EN && m3_v_r) ? m3_res_r : iter_res_c;
 
 `ifdef MOSAIC_MULDIV_MUTANT_UNSTABLE_RESULT
-  assign res_data_o = (w_r ? sext32(res_calc[31:0]) : res_calc) ^ req_a_i;
+  assign res_data_o = res_data_raw_c ^ req_a_i;
 `else
-  assign res_data_o = w_r ? sext32(res_calc[31:0]) : res_calc;
+  assign res_data_o = res_data_raw_c;
 `endif
 
-  // ----------------------------------------------------------- the machine
-  logic [6:0] iter_next_c;
+  // ----------------------------------------------------------- counters & FSM
+  logic [6:0]  iter_next_c;
+  logic [31:0] cancel_inc_c, kill_inc_c;
   assign iter_next_c = iter_r + 7'd1;
+
+  always_comb begin : ctr_delta_comb
+    logic pk0, pk1, pk2;
+    pk0 = PIPE_MUL_EN && m1_v_r && pipe_kill_eff[0];
+    pk1 = PIPE_MUL_EN && m2_v_r && pipe_kill_eff[1];
+    pk2 = PIPE_MUL_EN && m3_v_r && pipe_kill_eff[2];
+    if (flush_cancel) begin
+      cancel_inc_c = (state_r != ST_IDLE)
+                     ? 32'd1
+                     : ({30'd0, (PIPE_MUL_EN && m1_v_r)} +
+                        {30'd0, (PIPE_MUL_EN && m2_v_r)} +
+                        {30'd0, (PIPE_MUL_EN && m3_v_r)});
+      kill_inc_c   = ((state_r == ST_DONE) || (PIPE_MUL_EN && m3_v_r)) ? 32'd1 : 32'd0;
+    end else begin
+      cancel_inc_c = {30'd0, pk0} + {30'd0, pk1} + {30'd0, pk2};
+      kill_inc_c   = {31'd0, pk2};
+    end
+  end
 
   always_ff @(posedge clk_i) begin : md_state
     if (rst_i) begin
@@ -470,11 +774,11 @@ module mosaic_muldiv (
       if (res_fire) begin
         o_completed_ctr <= o_completed_ctr + 32'd1;
       end
-      if (cancel_fire || kill_fire) begin
-        o_cancelled_ctr <= o_cancelled_ctr + 32'd1;
+      if (cancel_inc_c != 32'd0) begin
+        o_cancelled_ctr <= o_cancelled_ctr + cancel_inc_c;
       end
-      if (kill_fire) begin
-        o_killed_res_ctr <= o_killed_res_ctr + 32'd1;
+      if (kill_inc_c != 32'd0) begin
+        o_killed_res_ctr <= o_killed_res_ctr + kill_inc_c;
       end
 
       if (flush_cancel) begin
@@ -485,12 +789,12 @@ module mosaic_muldiv (
         case (state_r)
           // ------------------------------------------------------- accept
           ST_IDLE: begin
-            if (req_valid_i) begin
+            if (iter_accept_c) begin
               op_r           <= req_op_i;
               w_r            <= acc_w;
               last_iter_r    <= acc_last_iter;
               last_step_r    <= 1'b0;
-              fast_mul_r     <= fast_mul_en_i;
+              fast_mul_r     <= (!PIPE_MUL_EN) && fast_mul_en_i;
               sig_b_r        <= acc_sig_b;
               booth_prev_r   <= 1'b0;
               c_shift_r      <= 1'b0;
@@ -508,7 +812,7 @@ module mosaic_muldiv (
               iter_r         <= 7'd0;
               state_r        <= acc_is_mul ? ST_MUL : ST_DIV;
 `ifdef MOSAIC_FAST_MUL_MUTANT_EARLYOUT
-              if (fast_mul_en_i && acc_is_mul && ((acc_a_eff == 64'd0) || (acc_b_eff == 64'd0))) begin
+              if (!PIPE_MUL_EN && fast_mul_en_i && acc_is_mul && ((acc_a_eff == 64'd0) || (acc_b_eff == 64'd0))) begin
                 iter_r  <= acc_w ? 7'd2 : 7'd4;
                 state_r <= ST_DONE;
               end
@@ -524,7 +828,7 @@ module mosaic_muldiv (
 
           // ---------------------------------------------------- multiply
           ST_MUL: begin
-            if (fast_mul_r) begin
+            if (!PIPE_MUL_EN && fast_mul_r) begin
               prod_lo_r    <= {mul_lo17[15:0], prod_lo_r[63:16]};
               c_shift_r    <= mul_lo17[16];
               csa_s_r      <= mul_ns[81:16];
@@ -532,7 +836,7 @@ module mosaic_muldiv (
               booth_prev_r <= mplier_r[15];
               mplier_r     <= {16'd0, mplier_r[63:16]};
             end else begin
-              // Legacy 1-bit mode reuses u_add1 with csa_c_r=0, c_shift_r=0
+              // Legacy 1-bit DIEL mode reuses u_add1 with csa_c_r=0, c_shift_r=0
               prod_lo_r    <= {add1_s[0], prod_lo_r[63:1]};
               csa_s_r      <= add1_s[66:1];
               mplier_r     <= {1'b0, mplier_r[63:1]};
