@@ -47,6 +47,17 @@
 `ifndef W4_CLUSTER_TOP_SV_
 `define W4_CLUSTER_TOP_SV_
 
+`ifdef VERILATOR
+`verilator_config
+lint_off -rule PINMISSING -file "*" -match "*pod0_*"
+lint_off -rule PINMISSING -file "*" -match "*pod_core_en_i*"
+lint_off -rule PINMISSING -file "*" -match "*pod_l0_en_i*"
+lint_off -rule PINMISSING -file "*" -match "*pod_donor_exec_en_i*"
+lint_off -rule PINMISSING -file "*" -match "*l2_total_bank_conflicts_o*"
+lint_off -rule PINMISSING -file "*" -match "*l2_total_tl_a_stalls_o*"
+`verilog
+`endif
+
 `default_nettype none
 
 /* verilator lint_off UNUSEDPARAM */
@@ -58,6 +69,10 @@
 `include "mosaic_pkg.sv"
 `include "mosaic_uop_pkg.sv"
 `include "w4_chimera_mpu_pkg.sv"
+`ifndef W8_POD_TOP_SV_
+`include "w8_pod_top.sv"
+`default_nettype none
+`endif
 
 module w4_cluster_top #(
     parameter int unsigned                NUM_CORES         = 4,   // 1, 2, 4, 6 (3-Pod), 8
@@ -85,12 +100,16 @@ module w4_cluster_top #(
     parameter bit                         TRUE_DONOR_POD_EN       = 1'b1,
     parameter bit                         POD_VEC_ENABLE          = 1'b1,
     parameter int unsigned                POD_BR_CKPTS            = w4_chimera_mpu_pkg::w4_sku_br_ckpts(SKU),
-    parameter bit                         ENABLE_CHIMERA_VM_FETCH = w4_chimera_mpu_pkg::w4_sku_chimera_vm_fetch(SKU),
-    parameter bit                         OMNI_EN                 = (SKU == w4_chimera_mpu_pkg::SKU_STD_PROD) || ENABLE_CHIMERA_VM_FETCH,
+    parameter bit                         ENABLE_CHIMERA_VM_FETCH = (!POD_MODE_EN) && (POD_BASE_WIDTH < 4) && w4_chimera_mpu_pkg::w4_sku_chimera_vm_fetch(SKU),
+    parameter bit                         OMNI_EN                 = (!POD_MODE_EN && (SKU == w4_chimera_mpu_pkg::SKU_STD_PROD)) || ENABLE_CHIMERA_VM_FETCH,
     parameter bit                         COLD_SHADOW_BANK_EN     = OMNI_EN,
     parameter bit                         USE_ICS55_HARD_SRAM     = 1'b0,
     parameter int unsigned                CORE_TLB_SETS           = 16,
     parameter int unsigned                CORE_TLB_WAYS           = 4,
+    // Wave 25.5: W4/W8 Pod (POD_BASE_WIDTH in {2,4}) + MoXOR-L2 boundary profiling
+    parameter bit                         ENABLE_TMA_PMU          = 1'b0,
+    parameter int unsigned                POD_STEER_MODE          = 1,
+    parameter int unsigned                POD_STEER_BIAS          = 2,
     // Derived widths (strictly zero $mod/$div)
     localparam int unsigned               XLEN              = mosaic_cfg_pkg::MOSAIC_XLEN,
     localparam int unsigned               CORE_W            = (NUM_CORES <= 1) ? 1 : $clog2(NUM_CORES),
@@ -146,6 +165,10 @@ module w4_cluster_top #(
     input  logic                              sentinel_inj_dr_seu_i = 1'b0,
     input  logic [NUM_PODS_EFF-1:0]           pod_fuse_req_i     = '0,
     input  logic [NUM_PODS_EFF-1:0]           pod_split_req_i    = '0,
+    // Wave 25.5: per-Pod runtime slice enables / donor / Tile-L0 controls
+    input  logic [2*NUM_PODS_EFF-1:0]         pod_core_en_i       = '1,
+    input  logic [NUM_PODS_EFF-1:0]           pod_l0_en_i         = '1,
+    input  logic [NUM_PODS_EFF-1:0]           pod_donor_exec_en_i = '1,
 
     // ------------------------------------------- RTC & External Wired IRQs
     input  logic                              rtc_tick_i         = 1'b1,
@@ -281,6 +304,20 @@ module w4_cluster_top #(
     output logic [31:0]                       l2_total_probes_o,
     output logic [31:0]                       l2_total_comp_16b_o,
     output logic [31:0]                       l2_total_comp_32b_o,
+    // Wave 25.5: L1D<->MoXOR-L2 boundary telemetry + Pod 0 Top-Down PMU export
+    output logic [31:0]                       l2_total_bank_conflicts_o,
+    output logic [31:0]                       l2_total_tl_a_stalls_o,
+    output logic                              pod0_fusion_active_o,
+    output logic [28*32-1:0]                  pod0_c0_tma_pmu_flat_o,
+    output logic [8*32-1:0]                   pod0_pod_tma_pmu_flat_o,
+    output logic [31:0]                       pod0_c0_local_issue_cnt_o,
+    output logic [31:0]                       pod0_c0_local_exec_cnt_o,
+    output logic [31:0]                       pod0_c0_local_wb_cnt_o,
+    output logic [31:0]                       pod0_c1_donor_issue_cnt_o,
+    output logic [31:0]                       pod0_c1_donor_exec_cnt_o,
+    output logic [31:0]                       pod0_c1_donor_wb_cnt_o,
+    output logic [31:0]                       pod0_l0_bank0_hits_o,
+    output logic [31:0]                       pod0_l0_bank1_hits_o,
     output logic [NUM_CORES-1:0]              irq_msip_o,
     output logic [NUM_CORES-1:0]              irq_mtip_o,
     output logic [NUM_CORES-1:0]              irq_meip_o,
@@ -513,6 +550,10 @@ module w4_cluster_top #(
   logic [XLEN-1:0]      core_coh_cmo_pa      [0:NUM_CORES-1];
   logic [NUM_CORES-1:0] core_coh_cmo_ready;
   logic [NUM_PODS_EFF-1:0] pod_fusion_active_w;
+  // Wave 25.5: per-Pod telemetry gathered without hierarchical references
+  logic [31:0]             pod_tel_w      [0:NUM_PODS_EFF-1][0:7];
+  logic [28*32-1:0]        pod_c0_tma_w   [0:NUM_PODS_EFF-1];
+  logic [8*32-1:0]         pod_pod_tma_w  [0:NUM_PODS_EFF-1];
 
   // Forward declarations for Unified Coherence Maintenance, Svpbmt Bypass, VirtIO DMA & SBA
   logic        l2_cmo_req_valid_c;
@@ -703,6 +744,17 @@ module w4_cluster_top #(
   if (!POD_EN_EFF) begin : g_smp_cores
     assign pod_any_bus_clamp_c = 1'b0;
     assign pod_fusion_active_w = {NUM_PODS_EFF{1'b0}};
+    for (genvar gp = 0; gp < NUM_PODS_EFF; gp++) begin : g_no_pod_tel
+      for (genvar gt = 0; gt < 8; gt++) begin : g_t
+        assign pod_tel_w[gp][gt] = 32'd0;
+      end
+      assign pod_c0_tma_w[gp]  = '0;
+      assign pod_pod_tma_w[gp] = '0;
+    end
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire unused_pod_ctl_w = (|pod_core_en_i) ^ (|pod_l0_en_i) ^ (|pod_donor_exec_en_i) ^
+                            ENABLE_TMA_PMU ^ (POD_STEER_MODE != 0) ^ (POD_STEER_BIAS != 0);
+    /* verilator lint_on UNUSEDSIGNAL */
 
     /* verilator lint_off UNUSEDPARAM */
     /* verilator lint_off UNUSEDSIGNAL */
@@ -938,204 +990,419 @@ module w4_cluster_top #(
                               (core_irq_mtip_c[C0] | core_irq_mtip_c[C1]),
                               (core_irq_msip_c[C0] | core_irq_msip_c[C1])};
 
-      /* verilator lint_off PINCONNECTEMPTY */
-      w4_pod_top #(
-          .CORE0_RESET_PC          (RESET_PC),
-          .CORE1_RESET_PC          (RESET_PC),
-          .BASE_WIDTH              (POD_BASE_WIDTH),
-          .TRUE_DONOR_POD_EN       (TRUE_DONOR_POD_EN),
-          .RST_SYNC_STAGES         (RST_SYNC_STAGES),
-          .VEC_ENABLE              (POD_VEC_ENABLE),
-          .BR_CKPTS                (POD_BR_CKPTS),
-          .ICG_EN                  (ICG_EN),
-          .ENABLE_CHIMERA_VM_FETCH (ENABLE_CHIMERA_VM_FETCH),
-          .USE_ICS55_HARD_SRAM     (USE_ICS55_HARD_SRAM),
-          .OMNI_EN                 (OMNI_EN),
-          .COLD_SHADOW_BANK_EN     (COLD_SHADOW_BANK_EN),
-          .CORE_TLB_SETS           (CORE_TLB_SETS),
-          .CORE_TLB_WAYS           (CORE_TLB_WAYS)
-      ) i_pod (
-          .clk_i                  (clk_i),
-          .rst_ni                 (pod_rst_ni_w),
-          .safety_rst_ni          (safety_rst_ni_c),
-          .rst_sync_o             (p_rst_sync_w),
-          .dft_rst_bypass_i       (dft_rst_bypass_i),
-          .dft_rst_ni             (rst_ni),
-          .core_en_i              (2'b11),
-          .cache_en_i             (cache_en_i),
-          .fab_dyn_i              (fab_dyn_i),
-          .fe_bpu_en_i            (fe_bpu_en_i),
-          .fe_fast_fetch_en_i     (fe_fast_fetch_en_i),
-          .coh_xbar_en_i          (1'b0),
-          .peer_l1_snoop_en_i     (1'b1),
-          .fuse_req_i             (pod_fuse_req_i[p]),
-          .split_req_i            (pod_split_req_i[p]),
-          .sw_coop_ack_i          (1'b1),
-          .pending_obligations_i  (8'd0),
-          .lockstep_req_i         (eff_ras_mode_c == 2'b01),
-          .lockstep_exit_req_i    (eff_ras_mode_c != 2'b01),
-          .dcls_ecc_dbe_i         (sentinel_fault_w),
-          .pod_irq_vec_i          (pod_irq_vec_w),
-          .pod_mtime_i            (aclint_mtime_w),
+      if (POD_BASE_WIDTH >= 4) begin : g_w8_pod
+        /* verilator lint_off PINCONNECTEMPTY */
+        w8_pod_top #(
+            .CORE0_RESET_PC          (RESET_PC),
+            .CORE1_RESET_PC          (RESET_PC),
+            .BASE_WIDTH              (POD_BASE_WIDTH),
+            .TRUE_DONOR_POD_EN       (TRUE_DONOR_POD_EN),
+            .RST_SYNC_STAGES         (RST_SYNC_STAGES),
+            .VEC_ENABLE              (POD_VEC_ENABLE),
+            .BR_CKPTS                (POD_BR_CKPTS),
+            .ICG_EN                  (ICG_EN),
+            .ENABLE_CHIMERA_VM_FETCH (ENABLE_CHIMERA_VM_FETCH),
+            .USE_ICS55_HARD_SRAM     (USE_ICS55_HARD_SRAM),
+            .OMNI_EN                 (OMNI_EN),
+            .COLD_SHADOW_BANK_EN     (COLD_SHADOW_BANK_EN),
+            .CORE_TLB_SETS           (CORE_TLB_SETS),
+            .CORE_TLB_WAYS           (CORE_TLB_WAYS),
+            .ENABLE_TMA_PMU          (ENABLE_TMA_PMU),
+            .POD_STEER_MODE          (POD_STEER_MODE),
+            .POD_STEER_BIAS          (POD_STEER_BIAS)
+        ) i_pod (
+            .clk_i                  (clk_i),
+            .rst_ni                 (pod_rst_ni_w),
+            .safety_rst_ni          (safety_rst_ni_c),
+            .rst_sync_o             (p_rst_sync_w),
+            .dft_rst_bypass_i       (dft_rst_bypass_i),
+            .dft_rst_ni             (rst_ni),
+            .core_en_i              (pod_core_en_i[2*p +: 2]),
+            .cache_en_i             (cache_en_i),
+            .fused_donor_exec_en_i  (pod_donor_exec_en_i[p]),
+            .pod_l0_en_i            (pod_l0_en_i[p]),
+            .fab_dyn_i              (fab_dyn_i),
+            .fe_bpu_en_i            (fe_bpu_en_i),
+            .fe_fast_fetch_en_i     (fe_fast_fetch_en_i),
+            .coh_xbar_en_i          (1'b0),
+            .peer_l1_snoop_en_i     (1'b1),
+            .fuse_req_i             (pod_fuse_req_i[p]),
+            .split_req_i            (pod_split_req_i[p]),
+            .sw_coop_ack_i          (1'b1),
+            .pending_obligations_i  (8'd0),
+            .lockstep_req_i         (eff_ras_mode_c == 2'b01),
+            .lockstep_exit_req_i    (eff_ras_mode_c != 2'b01),
+            .dcls_ecc_dbe_i         (sentinel_fault_w),
+            .pod_irq_vec_i          (pod_irq_vec_w),
+            .pod_mtime_i            (aclint_mtime_w),
 
-          .c0_imem_req_valid_o    (core_imem_req_valid[C0]),
-          .c0_imem_req_ready_i    (core_imem_req_ready[C0]),
-          .c0_imem_req_addr_o     (core_imem_req_addr[C0]),
-          .c0_imem_req_size_o     (core_imem_req_size[C0]),
-          .c0_imem_req_id_o       (core_imem_req_id[C0]),
-          .c0_imem_req_epoch_o    (core_imem_req_epoch[C0]),
-          .c0_imem_rsp_valid_i    (core_imem_rsp_valid[C0]),
-          .c0_imem_rsp_ready_o    (core_imem_rsp_ready[C0]),
-          .c0_imem_rsp_rdata_i    (core_imem_rsp_rdata[C0]),
-          .c0_imem_rsp_fault_i    (core_imem_rsp_fault[C0]),
-          .c0_imem_rsp_id_i       (core_imem_rsp_id[C0]),
-          .c0_imem_rsp_epoch_i    (core_imem_rsp_epoch[C0]),
-          .c0_imem_rsp_len_i      (core_imem_rsp_len[C0]),
+            .c0_imem_req_valid_o    (core_imem_req_valid[C0]),
+            .c0_imem_req_ready_i    (core_imem_req_ready[C0]),
+            .c0_imem_req_addr_o     (core_imem_req_addr[C0]),
+            .c0_imem_req_size_o     (core_imem_req_size[C0]),
+            .c0_imem_req_id_o       (core_imem_req_id[C0]),
+            .c0_imem_req_epoch_o    (core_imem_req_epoch[C0]),
+            .c0_imem_rsp_valid_i    (core_imem_rsp_valid[C0]),
+            .c0_imem_rsp_ready_o    (core_imem_rsp_ready[C0]),
+            .c0_imem_rsp_rdata_i    (core_imem_rsp_rdata[C0]),
+            .c0_imem_rsp_fault_i    (core_imem_rsp_fault[C0]),
+            .c0_imem_rsp_id_i       (core_imem_rsp_id[C0]),
+            .c0_imem_rsp_epoch_i    (core_imem_rsp_epoch[C0]),
+            .c0_imem_rsp_len_i      (core_imem_rsp_len[C0]),
 
-          .c0_dmem_req_valid_o    (core_dmem_req_valid[C0]),
-          .c0_dmem_req_ready_i    (core_dmem_req_ready[C0]),
-          .c0_dmem_req_we_o       (core_dmem_req_we[C0]),
-          .c0_dmem_req_addr_o     (core_dmem_req_addr[C0]),
-          .c0_dmem_req_size_o     (core_dmem_req_size[C0]),
-          .c0_dmem_req_wstrb_o    (core_dmem_req_wstrb[C0]),
-          .c0_dmem_req_wdata_o    (core_dmem_req_wdata[C0]),
-          .c0_dmem_req_amo_o      (core_dmem_req_amo[C0]),
-          .c0_dmem_req_amo_op_o   (core_dmem_req_amo_op[C0]),
-          .c0_dmem_req_aq_o       (core_dmem_req_aq[C0]),
-          .c0_dmem_req_rl_o       (core_dmem_req_rl[C0]),
-          .c0_dmem_rsp_valid_i    (core_dmem_rsp_valid[C0]),
-          .c0_dmem_rsp_ready_o    (core_dmem_rsp_ready[C0]),
-          .c0_dmem_rsp_rdata_i    (core_dmem_rsp_rdata[C0]),
-          .c0_dmem_rsp_fault_i    (core_dmem_rsp_fault[C0]),
-          .c0_ext_write_valid_i   (core_snoop_inv_valid[C0]),
-          .c0_ext_write_addr_i    (core_snoop_inv_pa[C0]),
-          .c0_ext_write_bytes_i   (4'd8),
-          .c0_snoop_inv_all_i     (core_snoop_inv_all[C0]),
+            .c0_dmem_req_valid_o    (core_dmem_req_valid[C0]),
+            .c0_dmem_req_ready_i    (core_dmem_req_ready[C0]),
+            .c0_dmem_req_we_o       (core_dmem_req_we[C0]),
+            .c0_dmem_req_addr_o     (core_dmem_req_addr[C0]),
+            .c0_dmem_req_size_o     (core_dmem_req_size[C0]),
+            .c0_dmem_req_wstrb_o    (core_dmem_req_wstrb[C0]),
+            .c0_dmem_req_wdata_o    (core_dmem_req_wdata[C0]),
+            .c0_dmem_req_amo_o      (core_dmem_req_amo[C0]),
+            .c0_dmem_req_amo_op_o   (core_dmem_req_amo_op[C0]),
+            .c0_dmem_req_aq_o       (core_dmem_req_aq[C0]),
+            .c0_dmem_req_rl_o       (core_dmem_req_rl[C0]),
+            .c0_dmem_rsp_valid_i    (core_dmem_rsp_valid[C0]),
+            .c0_dmem_rsp_ready_o    (core_dmem_rsp_ready[C0]),
+            .c0_dmem_rsp_rdata_i    (core_dmem_rsp_rdata[C0]),
+            .c0_dmem_rsp_fault_i    (core_dmem_rsp_fault[C0]),
+            .c0_ext_write_valid_i   (core_snoop_inv_valid[C0]),
+            .c0_ext_write_addr_i    (core_snoop_inv_pa[C0]),
+            .c0_ext_write_bytes_i   (4'd8),
+            .c0_snoop_inv_all_i     (core_snoop_inv_all[C0]),
 
-          .c1_imem_req_valid_o    (core_imem_req_valid[C1]),
-          .c1_imem_req_ready_i    (core_imem_req_ready[C1]),
-          .c1_imem_req_addr_o     (core_imem_req_addr[C1]),
-          .c1_imem_req_size_o     (core_imem_req_size[C1]),
-          .c1_imem_req_id_o       (core_imem_req_id[C1]),
-          .c1_imem_req_epoch_o    (core_imem_req_epoch[C1]),
-          .c1_imem_rsp_valid_i    (core_imem_rsp_valid[C1]),
-          .c1_imem_rsp_ready_o    (core_imem_rsp_ready[C1]),
-          .c1_imem_rsp_rdata_i    (core_imem_rsp_rdata[C1]),
-          .c1_imem_rsp_fault_i    (core_imem_rsp_fault[C1]),
-          .c1_imem_rsp_id_i       (core_imem_rsp_id[C1]),
-          .c1_imem_rsp_epoch_i    (core_imem_rsp_epoch[C1]),
-          .c1_imem_rsp_len_i      (core_imem_rsp_len[C1]),
+            .c1_imem_req_valid_o    (core_imem_req_valid[C1]),
+            .c1_imem_req_ready_i    (core_imem_req_ready[C1]),
+            .c1_imem_req_addr_o     (core_imem_req_addr[C1]),
+            .c1_imem_req_size_o     (core_imem_req_size[C1]),
+            .c1_imem_req_id_o       (core_imem_req_id[C1]),
+            .c1_imem_req_epoch_o    (core_imem_req_epoch[C1]),
+            .c1_imem_rsp_valid_i    (core_imem_rsp_valid[C1]),
+            .c1_imem_rsp_ready_o    (core_imem_rsp_ready[C1]),
+            .c1_imem_rsp_rdata_i    (core_imem_rsp_rdata[C1]),
+            .c1_imem_rsp_fault_i    (core_imem_rsp_fault[C1]),
+            .c1_imem_rsp_id_i       (core_imem_rsp_id[C1]),
+            .c1_imem_rsp_epoch_i    (core_imem_rsp_epoch[C1]),
+            .c1_imem_rsp_len_i      (core_imem_rsp_len[C1]),
 
-          .c1_dmem_req_valid_o    (core_dmem_req_valid[C1]),
-          .c1_dmem_req_ready_i    (core_dmem_req_ready[C1]),
-          .c1_dmem_req_we_o       (core_dmem_req_we[C1]),
-          .c1_dmem_req_addr_o     (core_dmem_req_addr[C1]),
-          .c1_dmem_req_size_o     (core_dmem_req_size[C1]),
-          .c1_dmem_req_wstrb_o    (core_dmem_req_wstrb[C1]),
-          .c1_dmem_req_wdata_o    (core_dmem_req_wdata[C1]),
-          .c1_dmem_req_amo_o      (core_dmem_req_amo[C1]),
-          .c1_dmem_req_amo_op_o   (core_dmem_req_amo_op[C1]),
-          .c1_dmem_req_aq_o       (core_dmem_req_aq[C1]),
-          .c1_dmem_req_rl_o       (core_dmem_req_rl[C1]),
-          .c1_dmem_rsp_valid_i    (core_dmem_rsp_valid[C1]),
-          .c1_dmem_rsp_ready_o    (core_dmem_rsp_ready[C1]),
-          .c1_dmem_rsp_rdata_i    (core_dmem_rsp_rdata[C1]),
-          .c1_dmem_rsp_fault_i    (core_dmem_rsp_fault[C1]),
-          .c1_ext_write_valid_i   (core_snoop_inv_valid[C1]),
-          .c1_ext_write_addr_i    (core_snoop_inv_pa[C1]),
-          .c1_ext_write_bytes_i   (4'd8),
-          .c1_snoop_inv_all_i     (core_snoop_inv_all[C1]),
+            .c1_dmem_req_valid_o    (core_dmem_req_valid[C1]),
+            .c1_dmem_req_ready_i    (core_dmem_req_ready[C1]),
+            .c1_dmem_req_we_o       (core_dmem_req_we[C1]),
+            .c1_dmem_req_addr_o     (core_dmem_req_addr[C1]),
+            .c1_dmem_req_size_o     (core_dmem_req_size[C1]),
+            .c1_dmem_req_wstrb_o    (core_dmem_req_wstrb[C1]),
+            .c1_dmem_req_wdata_o    (core_dmem_req_wdata[C1]),
+            .c1_dmem_req_amo_o      (core_dmem_req_amo[C1]),
+            .c1_dmem_req_amo_op_o   (core_dmem_req_amo_op[C1]),
+            .c1_dmem_req_aq_o       (core_dmem_req_aq[C1]),
+            .c1_dmem_req_rl_o       (core_dmem_req_rl[C1]),
+            .c1_dmem_rsp_valid_i    (core_dmem_rsp_valid[C1]),
+            .c1_dmem_rsp_ready_o    (core_dmem_rsp_ready[C1]),
+            .c1_dmem_rsp_rdata_i    (core_dmem_rsp_rdata[C1]),
+            .c1_dmem_rsp_fault_i    (core_dmem_rsp_fault[C1]),
+            .c1_ext_write_valid_i   (core_snoop_inv_valid[C1]),
+            .c1_ext_write_addr_i    (core_snoop_inv_pa[C1]),
+            .c1_ext_write_bytes_i   (4'd8),
+            .c1_snoop_inv_all_i     (core_snoop_inv_all[C1]),
 
-          .sh_dmem_req_valid_o    (),
-          .sh_dmem_req_we_o       (),
-          .sh_dmem_req_addr_o     (),
-          .sh_dmem_req_size_o     (),
-          .sh_dmem_req_wstrb_o    (),
-          .sh_dmem_req_wdata_o    (),
-          .sh_dmem_req_amo_o      (),
-          .sh_dmem_req_amo_op_o   (),
-          .sh_dmem_req_aq_o       (),
-          .sh_dmem_req_rl_o       (),
-          .sh_dmem_rsp_ready_o    (),
-          .ext_dma_req_ready_o    (),
-          .ext_dma_rsp_valid_o    (),
-          .ext_dma_rsp_fault_o    (),
+            .sh_dmem_req_valid_o    (),
+            .sh_dmem_req_we_o       (),
+            .sh_dmem_req_addr_o     (),
+            .sh_dmem_req_size_o     (),
+            .sh_dmem_req_wstrb_o    (),
+            .sh_dmem_req_wdata_o    (),
+            .sh_dmem_req_amo_o      (),
+            .sh_dmem_req_amo_op_o   (),
+            .sh_dmem_req_aq_o       (),
+            .sh_dmem_req_rl_o       (),
+            .sh_dmem_rsp_ready_o    (),
+            .ext_dma_req_ready_o    (),
+            .ext_dma_rsp_valid_o    (),
+            .ext_dma_rsp_fault_o    (),
 
-          .product_id_o           (p_prod_id_w),
-          .fusion_state_o         (p_fus_st_w),
-          .fusion_active_o        (p_fus_act_w),
-          .fusion_protocol_reject_o (p_fus_rej_w),
-          .fusion_effective_width_o (p_fus_eff_w),
-          .dcls_active_mode_o     (p_dcls_mode_w),
-          .dcls_fsm_state_code_o  (p_dcls_fsm_w),
-          .dcls_bus_clamp_o       (pod_clamp_v[p]),
-          .dcls_safe_fault_o      (p_dcls_fault_w),
-          .dcls_lockstep_locked_o (p_dcls_locked_w),
-          .dcls_err_dr_o          (p_dcls_err_dr_w),
-          .dcls_fault_cause_mask_o(p_dcls_cause_w),
-          .dcls_lockstep_cyc_o    (p_dcls_cyc_w),
-          .dcls_fault_cnt_o       (p_dcls_fcnt_w),
-          .dcls_escaped_stores_o  (p_dcls_esc_w),
-          .dcls_irq_mask_o        (p_dcls_irqm_w),
-          .wb_drain_done_o        (p_wb_done_w),
-          .wb_drain_cnt_o         (p_wb_cnt_w),
-          .l0_mode_fused_o        (p_l0_fus_w),
-          .l0_barrier_clean_o     (p_l0_bar_w),
-          .l0_lockstep_mode_o     (p_l0_ls_w),
-          .l0_snoop_en_o          (p_l0_sn_w),
-          .l0_s0_hit_cnt_o        (p_l0_s0h_w),
-          .l0_s1_hit_cnt_o        (p_l0_s1h_w),
-          .l0_dual_bank_hit_cnt_o (p_l0_dbh_w),
-          .l0_bank_conflict_cnt_o (p_l0_bconf_w),
-          .l0_snoop_inv_cnt_o     (p_l0_sinv_w),
-          .l0_flash_inv_cnt_o     (p_l0_finv_w),
-          .coh_dir_req_ctr_o      (p_coh_d_w),
-          .coh_snoop_ctr_o        (p_coh_s_w),
-          .coh_wb_drain_ctr_o     (p_coh_w_w),
-          .coh_evict_snoop_ctr_o  (p_coh_e_w),
-          .coh_upg_ctr_o          (p_coh_u_w),
+            .product_id_o           (p_prod_id_w),
+            .fusion_state_o         (p_fus_st_w),
+            .fusion_active_o        (p_fus_act_w),
+            .fusion_protocol_reject_o (p_fus_rej_w),
+            .fusion_effective_width_o (p_fus_eff_w),
+            .dcls_active_mode_o     (p_dcls_mode_w),
+            .dcls_fsm_state_code_o  (p_dcls_fsm_w),
+            .dcls_bus_clamp_o       (pod_clamp_v[p]),
+            .dcls_safe_fault_o      (p_dcls_fault_w),
+            .dcls_lockstep_locked_o (p_dcls_locked_w),
+            .dcls_err_dr_o          (p_dcls_err_dr_w),
+            .dcls_fault_cause_mask_o(p_dcls_cause_w),
+            .dcls_lockstep_cyc_o    (p_dcls_cyc_w),
+            .dcls_fault_cnt_o       (p_dcls_fcnt_w),
+            .dcls_escaped_stores_o  (p_dcls_esc_w),
+            .dcls_irq_mask_o        (p_dcls_irqm_w),
+            .wb_drain_done_o        (p_wb_done_w),
+            .wb_drain_cnt_o         (p_wb_cnt_w),
+            .l0_mode_fused_o        (p_l0_fus_w),
+            .l0_barrier_clean_o     (p_l0_bar_w),
+            .l0_lockstep_mode_o     (p_l0_ls_w),
+            .l0_snoop_en_o          (p_l0_sn_w),
+            .l0_s0_hit_cnt_o        (p_l0_s0h_w),
+            .l0_s1_hit_cnt_o        (p_l0_s1h_w),
+            .l0_dual_bank_hit_cnt_o (p_l0_dbh_w),
+            .l0_bank_conflict_cnt_o (p_l0_bconf_w),
+            .l0_snoop_inv_cnt_o     (p_l0_sinv_w),
+            .l0_flash_inv_cnt_o     (p_l0_finv_w),
+            .coh_dir_req_ctr_o      (p_coh_d_w),
+            .coh_snoop_ctr_o        (p_coh_s_w),
+            .coh_wb_drain_ctr_o     (p_coh_w_w),
+            .coh_evict_snoop_ctr_o  (p_coh_e_w),
+            .coh_upg_ctr_o          (p_coh_u_w),
 
-          .c0_commit_ctr_o        (core_commit_ctr_w[C0]),
-          .c0_arch_pc_o           (core_arch_pc_w[C0]),
-          .c0_inflight_busy_o     (p_c0_busy_w),
-          .c0_trap_valid_o        (p_c0_trap_w),
-          .c0_wfi_halt_o          (core_wfi_halt_w[C0]),
-          .c0_rob_occupied_o      (p_c0_rob_w),
-          .c0_ev_valid_o          (p_c0_ev_v_w),
-          .c0_ev_pc_o             (p_c0_ev_pc_w),
+            .c0_commit_ctr_o        (core_commit_ctr_w[C0]),
+            .c0_arch_pc_o           (core_arch_pc_w[C0]),
+            .c0_inflight_busy_o     (p_c0_busy_w),
+            .c0_trap_valid_o        (p_c0_trap_w),
+            .c0_wfi_halt_o          (core_wfi_halt_w[C0]),
+            .c0_rob_occupied_o      (p_c0_rob_w),
+            .c0_ev_valid_o          (p_c0_ev_v_w),
+            .c0_ev_pc_o             (p_c0_ev_pc_w),
 
-          .c1_commit_ctr_o        (core_commit_ctr_w[C1]),
-          .c1_arch_pc_o           (core_arch_pc_w[C1]),
-          .c1_inflight_busy_o     (p_c1_busy_w),
-          .c1_trap_valid_o        (p_c1_trap_w),
-          .c1_wfi_halt_o          (core_wfi_halt_w[C1]),
-          .c1_rob_occupied_o      (p_c1_rob_w),
-          .c1_ev_valid_o          (p_c1_ev_v_w),
-          .c1_ev_pc_o             (p_c1_ev_pc_w),
+            .c1_commit_ctr_o        (core_commit_ctr_w[C1]),
+            .c1_arch_pc_o           (core_arch_pc_w[C1]),
+            .c1_inflight_busy_o     (p_c1_busy_w),
+            .c1_trap_valid_o        (p_c1_trap_w),
+            .c1_wfi_halt_o          (core_wfi_halt_w[C1]),
+            .c1_rob_occupied_o      (p_c1_rob_w),
+            .c1_ev_valid_o          (p_c1_ev_v_w),
+            .c1_ev_pc_o             (p_c1_ev_pc_w),
 
-          // Wave 24 P0-9: Wire real per-core coherence exports (closes all 10 PINMISSING warnings!)
-          .c0_coh_wr_valid_o      (core_coh_wr_valid[C0]),
-          .c0_coh_wr_addr_o       (core_coh_wr_addr[C0]),
-          .c0_coh_wr_bytes_o      (p_c0_coh_wr_bytes_w),
-          .c0_coh_wr_all_o        (core_coh_wr_all[C0]),
-          .c0_coh_snoop_busy_o    (core_ztso_snoop_busy[C0]),
-          .c1_coh_wr_valid_o      (core_coh_wr_valid[C1]),
-          .c1_coh_wr_addr_o       (core_coh_wr_addr[C1]),
-          .c1_coh_wr_bytes_o      (p_c1_coh_wr_bytes_w),
-          .c1_coh_wr_all_o        (core_coh_wr_all[C1]),
-          .c1_coh_snoop_busy_o    (core_ztso_snoop_busy[C1]),
-          .c0_local_issue_cnt_o   (),
-          .c0_local_exec_cnt_o    (),
-          .c0_local_wb_cnt_o      (),
-          .c1_donor_issue_cnt_o   (),
-          .c1_donor_exec_cnt_o    (),
-          .c1_donor_wb_cnt_o      (),
-          .l0_bank0_hits_o        (),
-          .l0_bank1_hits_o        (),
-          .mode_transition_cyc_o  (),
-          .last_transition_cyc_o  ()
-      );
-      /* verilator lint_on PINCONNECTEMPTY */
+            // Wave 24 P0-9: Wire real per-core coherence exports (closes all 10 PINMISSING warnings!)
+            .c0_coh_wr_valid_o      (core_coh_wr_valid[C0]),
+            .c0_coh_wr_addr_o       (core_coh_wr_addr[C0]),
+            .c0_coh_wr_bytes_o      (p_c0_coh_wr_bytes_w),
+            .c0_coh_wr_all_o        (core_coh_wr_all[C0]),
+            .c0_coh_snoop_busy_o    (core_ztso_snoop_busy[C0]),
+            .c1_coh_wr_valid_o      (core_coh_wr_valid[C1]),
+            .c1_coh_wr_addr_o       (core_coh_wr_addr[C1]),
+            .c1_coh_wr_bytes_o      (p_c1_coh_wr_bytes_w),
+            .c1_coh_wr_all_o        (core_coh_wr_all[C1]),
+            .c1_coh_snoop_busy_o    (core_ztso_snoop_busy[C1]),
+            .c0_local_issue_cnt_o   (pod_tel_w[p][0]),
+            .c0_local_exec_cnt_o    (pod_tel_w[p][1]),
+            .c0_local_wb_cnt_o      (pod_tel_w[p][2]),
+            .c1_donor_issue_cnt_o   (pod_tel_w[p][3]),
+            .c1_donor_exec_cnt_o    (pod_tel_w[p][4]),
+            .c1_donor_wb_cnt_o      (pod_tel_w[p][5]),
+            .l0_bank0_hits_o        (pod_tel_w[p][6]),
+            .l0_bank1_hits_o        (pod_tel_w[p][7]),
+            .mode_transition_cyc_o  (),
+            .last_transition_cyc_o  (),
+            .c0_tma_pmu_flat_o      (pod_c0_tma_w[p]),
+            .pod_tma_pmu_flat_o     (pod_pod_tma_w[p])
+        );
+        /* verilator lint_on PINCONNECTEMPTY */
+      end else begin : g_w4_pod
+        /* verilator lint_off PINCONNECTEMPTY */
+        w4_pod_top #(
+            .CORE0_RESET_PC          (RESET_PC),
+            .CORE1_RESET_PC          (RESET_PC),
+            .BASE_WIDTH              (POD_BASE_WIDTH),
+            .TRUE_DONOR_POD_EN       (TRUE_DONOR_POD_EN),
+            .RST_SYNC_STAGES         (RST_SYNC_STAGES),
+            .VEC_ENABLE              (POD_VEC_ENABLE),
+            .BR_CKPTS                (POD_BR_CKPTS),
+            .ICG_EN                  (ICG_EN),
+            .ENABLE_CHIMERA_VM_FETCH (ENABLE_CHIMERA_VM_FETCH),
+            .USE_ICS55_HARD_SRAM     (USE_ICS55_HARD_SRAM),
+            .OMNI_EN                 (OMNI_EN),
+            .COLD_SHADOW_BANK_EN     (COLD_SHADOW_BANK_EN),
+            .CORE_TLB_SETS           (CORE_TLB_SETS),
+            .CORE_TLB_WAYS           (CORE_TLB_WAYS),
+            .ENABLE_TMA_PMU          (ENABLE_TMA_PMU),
+            .POD_STEER_MODE          (POD_STEER_MODE),
+            .POD_STEER_BIAS          (POD_STEER_BIAS)
+        ) i_pod (
+            .clk_i                  (clk_i),
+            .rst_ni                 (pod_rst_ni_w),
+            .safety_rst_ni          (safety_rst_ni_c),
+            .rst_sync_o             (p_rst_sync_w),
+            .dft_rst_bypass_i       (dft_rst_bypass_i),
+            .dft_rst_ni             (rst_ni),
+            .core_en_i              (pod_core_en_i[2*p +: 2]),
+            .cache_en_i             (cache_en_i),
+            .fused_donor_exec_en_i  (pod_donor_exec_en_i[p]),
+            .pod_l0_en_i            (pod_l0_en_i[p]),
+            .fab_dyn_i              (fab_dyn_i),
+            .fe_bpu_en_i            (fe_bpu_en_i),
+            .fe_fast_fetch_en_i     (fe_fast_fetch_en_i),
+            .coh_xbar_en_i          (1'b0),
+            .peer_l1_snoop_en_i     (1'b1),
+            .fuse_req_i             (pod_fuse_req_i[p]),
+            .split_req_i            (pod_split_req_i[p]),
+            .sw_coop_ack_i          (1'b1),
+            .pending_obligations_i  (8'd0),
+            .lockstep_req_i         (eff_ras_mode_c == 2'b01),
+            .lockstep_exit_req_i    (eff_ras_mode_c != 2'b01),
+            .dcls_ecc_dbe_i         (sentinel_fault_w),
+            .pod_irq_vec_i          (pod_irq_vec_w),
+            .pod_mtime_i            (aclint_mtime_w),
+
+            .c0_imem_req_valid_o    (core_imem_req_valid[C0]),
+            .c0_imem_req_ready_i    (core_imem_req_ready[C0]),
+            .c0_imem_req_addr_o     (core_imem_req_addr[C0]),
+            .c0_imem_req_size_o     (core_imem_req_size[C0]),
+            .c0_imem_req_id_o       (core_imem_req_id[C0]),
+            .c0_imem_req_epoch_o    (core_imem_req_epoch[C0]),
+            .c0_imem_rsp_valid_i    (core_imem_rsp_valid[C0]),
+            .c0_imem_rsp_ready_o    (core_imem_rsp_ready[C0]),
+            .c0_imem_rsp_rdata_i    (core_imem_rsp_rdata[C0]),
+            .c0_imem_rsp_fault_i    (core_imem_rsp_fault[C0]),
+            .c0_imem_rsp_id_i       (core_imem_rsp_id[C0]),
+            .c0_imem_rsp_epoch_i    (core_imem_rsp_epoch[C0]),
+            .c0_imem_rsp_len_i      (core_imem_rsp_len[C0]),
+
+            .c0_dmem_req_valid_o    (core_dmem_req_valid[C0]),
+            .c0_dmem_req_ready_i    (core_dmem_req_ready[C0]),
+            .c0_dmem_req_we_o       (core_dmem_req_we[C0]),
+            .c0_dmem_req_addr_o     (core_dmem_req_addr[C0]),
+            .c0_dmem_req_size_o     (core_dmem_req_size[C0]),
+            .c0_dmem_req_wstrb_o    (core_dmem_req_wstrb[C0]),
+            .c0_dmem_req_wdata_o    (core_dmem_req_wdata[C0]),
+            .c0_dmem_req_amo_o      (core_dmem_req_amo[C0]),
+            .c0_dmem_req_amo_op_o   (core_dmem_req_amo_op[C0]),
+            .c0_dmem_req_aq_o       (core_dmem_req_aq[C0]),
+            .c0_dmem_req_rl_o       (core_dmem_req_rl[C0]),
+            .c0_dmem_rsp_valid_i    (core_dmem_rsp_valid[C0]),
+            .c0_dmem_rsp_ready_o    (core_dmem_rsp_ready[C0]),
+            .c0_dmem_rsp_rdata_i    (core_dmem_rsp_rdata[C0]),
+            .c0_dmem_rsp_fault_i    (core_dmem_rsp_fault[C0]),
+            .c0_ext_write_valid_i   (core_snoop_inv_valid[C0]),
+            .c0_ext_write_addr_i    (core_snoop_inv_pa[C0]),
+            .c0_ext_write_bytes_i   (4'd8),
+            .c0_snoop_inv_all_i     (core_snoop_inv_all[C0]),
+
+            .c1_imem_req_valid_o    (core_imem_req_valid[C1]),
+            .c1_imem_req_ready_i    (core_imem_req_ready[C1]),
+            .c1_imem_req_addr_o     (core_imem_req_addr[C1]),
+            .c1_imem_req_size_o     (core_imem_req_size[C1]),
+            .c1_imem_req_id_o       (core_imem_req_id[C1]),
+            .c1_imem_req_epoch_o    (core_imem_req_epoch[C1]),
+            .c1_imem_rsp_valid_i    (core_imem_rsp_valid[C1]),
+            .c1_imem_rsp_ready_o    (core_imem_rsp_ready[C1]),
+            .c1_imem_rsp_rdata_i    (core_imem_rsp_rdata[C1]),
+            .c1_imem_rsp_fault_i    (core_imem_rsp_fault[C1]),
+            .c1_imem_rsp_id_i       (core_imem_rsp_id[C1]),
+            .c1_imem_rsp_epoch_i    (core_imem_rsp_epoch[C1]),
+            .c1_imem_rsp_len_i      (core_imem_rsp_len[C1]),
+
+            .c1_dmem_req_valid_o    (core_dmem_req_valid[C1]),
+            .c1_dmem_req_ready_i    (core_dmem_req_ready[C1]),
+            .c1_dmem_req_we_o       (core_dmem_req_we[C1]),
+            .c1_dmem_req_addr_o     (core_dmem_req_addr[C1]),
+            .c1_dmem_req_size_o     (core_dmem_req_size[C1]),
+            .c1_dmem_req_wstrb_o    (core_dmem_req_wstrb[C1]),
+            .c1_dmem_req_wdata_o    (core_dmem_req_wdata[C1]),
+            .c1_dmem_req_amo_o      (core_dmem_req_amo[C1]),
+            .c1_dmem_req_amo_op_o   (core_dmem_req_amo_op[C1]),
+            .c1_dmem_req_aq_o       (core_dmem_req_aq[C1]),
+            .c1_dmem_req_rl_o       (core_dmem_req_rl[C1]),
+            .c1_dmem_rsp_valid_i    (core_dmem_rsp_valid[C1]),
+            .c1_dmem_rsp_ready_o    (core_dmem_rsp_ready[C1]),
+            .c1_dmem_rsp_rdata_i    (core_dmem_rsp_rdata[C1]),
+            .c1_dmem_rsp_fault_i    (core_dmem_rsp_fault[C1]),
+            .c1_ext_write_valid_i   (core_snoop_inv_valid[C1]),
+            .c1_ext_write_addr_i    (core_snoop_inv_pa[C1]),
+            .c1_ext_write_bytes_i   (4'd8),
+            .c1_snoop_inv_all_i     (core_snoop_inv_all[C1]),
+
+            .sh_dmem_req_valid_o    (),
+            .sh_dmem_req_we_o       (),
+            .sh_dmem_req_addr_o     (),
+            .sh_dmem_req_size_o     (),
+            .sh_dmem_req_wstrb_o    (),
+            .sh_dmem_req_wdata_o    (),
+            .sh_dmem_req_amo_o      (),
+            .sh_dmem_req_amo_op_o   (),
+            .sh_dmem_req_aq_o       (),
+            .sh_dmem_req_rl_o       (),
+            .sh_dmem_rsp_ready_o    (),
+            .ext_dma_req_ready_o    (),
+            .ext_dma_rsp_valid_o    (),
+            .ext_dma_rsp_fault_o    (),
+
+            .product_id_o           (p_prod_id_w),
+            .fusion_state_o         (p_fus_st_w),
+            .fusion_active_o        (p_fus_act_w),
+            .fusion_protocol_reject_o (p_fus_rej_w),
+            .fusion_effective_width_o (p_fus_eff_w),
+            .dcls_active_mode_o     (p_dcls_mode_w),
+            .dcls_fsm_state_code_o  (p_dcls_fsm_w),
+            .dcls_bus_clamp_o       (pod_clamp_v[p]),
+            .dcls_safe_fault_o      (p_dcls_fault_w),
+            .dcls_lockstep_locked_o (p_dcls_locked_w),
+            .dcls_err_dr_o          (p_dcls_err_dr_w),
+            .dcls_fault_cause_mask_o(p_dcls_cause_w),
+            .dcls_lockstep_cyc_o    (p_dcls_cyc_w),
+            .dcls_fault_cnt_o       (p_dcls_fcnt_w),
+            .dcls_escaped_stores_o  (p_dcls_esc_w),
+            .dcls_irq_mask_o        (p_dcls_irqm_w),
+            .wb_drain_done_o        (p_wb_done_w),
+            .wb_drain_cnt_o         (p_wb_cnt_w),
+            .l0_mode_fused_o        (p_l0_fus_w),
+            .l0_barrier_clean_o     (p_l0_bar_w),
+            .l0_lockstep_mode_o     (p_l0_ls_w),
+            .l0_snoop_en_o          (p_l0_sn_w),
+            .l0_s0_hit_cnt_o        (p_l0_s0h_w),
+            .l0_s1_hit_cnt_o        (p_l0_s1h_w),
+            .l0_dual_bank_hit_cnt_o (p_l0_dbh_w),
+            .l0_bank_conflict_cnt_o (p_l0_bconf_w),
+            .l0_snoop_inv_cnt_o     (p_l0_sinv_w),
+            .l0_flash_inv_cnt_o     (p_l0_finv_w),
+            .coh_dir_req_ctr_o      (p_coh_d_w),
+            .coh_snoop_ctr_o        (p_coh_s_w),
+            .coh_wb_drain_ctr_o     (p_coh_w_w),
+            .coh_evict_snoop_ctr_o  (p_coh_e_w),
+            .coh_upg_ctr_o          (p_coh_u_w),
+
+            .c0_commit_ctr_o        (core_commit_ctr_w[C0]),
+            .c0_arch_pc_o           (core_arch_pc_w[C0]),
+            .c0_inflight_busy_o     (p_c0_busy_w),
+            .c0_trap_valid_o        (p_c0_trap_w),
+            .c0_wfi_halt_o          (core_wfi_halt_w[C0]),
+            .c0_rob_occupied_o      (p_c0_rob_w),
+            .c0_ev_valid_o          (p_c0_ev_v_w),
+            .c0_ev_pc_o             (p_c0_ev_pc_w),
+
+            .c1_commit_ctr_o        (core_commit_ctr_w[C1]),
+            .c1_arch_pc_o           (core_arch_pc_w[C1]),
+            .c1_inflight_busy_o     (p_c1_busy_w),
+            .c1_trap_valid_o        (p_c1_trap_w),
+            .c1_wfi_halt_o          (core_wfi_halt_w[C1]),
+            .c1_rob_occupied_o      (p_c1_rob_w),
+            .c1_ev_valid_o          (p_c1_ev_v_w),
+            .c1_ev_pc_o             (p_c1_ev_pc_w),
+
+            // Wave 24 P0-9: Wire real per-core coherence exports (closes all 10 PINMISSING warnings!)
+            .c0_coh_wr_valid_o      (core_coh_wr_valid[C0]),
+            .c0_coh_wr_addr_o       (core_coh_wr_addr[C0]),
+            .c0_coh_wr_bytes_o      (p_c0_coh_wr_bytes_w),
+            .c0_coh_wr_all_o        (core_coh_wr_all[C0]),
+            .c0_coh_snoop_busy_o    (core_ztso_snoop_busy[C0]),
+            .c1_coh_wr_valid_o      (core_coh_wr_valid[C1]),
+            .c1_coh_wr_addr_o       (core_coh_wr_addr[C1]),
+            .c1_coh_wr_bytes_o      (p_c1_coh_wr_bytes_w),
+            .c1_coh_wr_all_o        (core_coh_wr_all[C1]),
+            .c1_coh_snoop_busy_o    (core_ztso_snoop_busy[C1]),
+            .c0_local_issue_cnt_o   (pod_tel_w[p][0]),
+            .c0_local_exec_cnt_o    (pod_tel_w[p][1]),
+            .c0_local_wb_cnt_o      (pod_tel_w[p][2]),
+            .c1_donor_issue_cnt_o   (pod_tel_w[p][3]),
+            .c1_donor_exec_cnt_o    (pod_tel_w[p][4]),
+            .c1_donor_wb_cnt_o      (pod_tel_w[p][5]),
+            .l0_bank0_hits_o        (pod_tel_w[p][6]),
+            .l0_bank1_hits_o        (pod_tel_w[p][7]),
+            .mode_transition_cyc_o  (),
+            .last_transition_cyc_o  (),
+            .c0_tma_pmu_flat_o      (pod_c0_tma_w[p]),
+            .pod_tma_pmu_flat_o     (pod_pod_tma_w[p])
+        );
+        /* verilator lint_on PINCONNECTEMPTY */
+      end
 
       assign pod_fusion_active_w[p]   = p_fus_act_w;
       assign core_dmem_req_pbmt[C0]   = 2'd0;
@@ -1486,18 +1753,58 @@ module w4_cluster_top #(
   assign dr_pick_oh_c  = rr_pick_core_oh(any_dirty_conflict_c, dr_rr_ptr_q);
   assign dr_pick_cid_c = core_oh_to_idx(dr_pick_oh_c);
 
-  // Proactive high-watermark dirty drain vector (prevents dirty_all_q false-positive saturation)
+  // Proactive high-watermark dirty drain vector (prevents dirty_all_q false-positive saturation
+  // when >=2 coherent memory streams are active, using 4-cycle single-line drains before overflow!)
+  logic [NUM_CORES-1:0] coh_stream_active_c;
   logic [NUM_CORES-1:0] dirty_hwm_vec_c;
+  logic [LINE_W-1:0]    dirty_hwm_line_c [0:NUM_CORES-1];
   logic [NUM_CORES-1:0] dirty_hwm_pick_oh_c;
   logic [CORE_W-1:0]    dirty_hwm_pick_cid_c;
+  generate
+    if (POD_EN_EFF) begin : g_coh_stream_pod
+      for (genvar gs = 0; gs < NUM_CORES; gs = gs + 1) begin : g_s
+        if ((gs & 1) == 0) begin : g_even
+          assign coh_stream_active_c[gs] = !dbg_halted_q[gs] &&
+                                           (pod_fusion_active_w[gs >> 1] || pod_core_en_i[gs]);
+        end else begin : g_odd
+          assign coh_stream_active_c[gs] = !dbg_halted_q[gs] &&
+                                           !pod_fusion_active_w[gs >> 1] && pod_core_en_i[gs];
+        end
+      end
+    end else begin : g_coh_stream_smp
+      assign coh_stream_active_c = ~dbg_halted_q;
+    end
+  endgenerate
+
   always_comb begin : comb_dirty_hwm
     for (int unsigned c = 0; c < NUM_CORES; c = c + 1) begin
       logic [4:0] cnt_v;
-      cnt_v = 5'd0;
+      logic       has_peer_v;
+      logic       picked_ln_v;
+      cnt_v                  = 5'd0;
+      has_peer_v             = 1'b0;
+      picked_ln_v            = 1'b0;
+      dirty_hwm_line_c[c]    = {LINE_W{1'b0}};
+      for (int unsigned o = 0; o < NUM_CORES; o = o + 1) begin
+        if ((o != c) && coh_stream_active_c[o]) has_peer_v = 1'b1;
+      end
       for (int unsigned k = 0; k < DIRTY_CAM_N; k = k + 1) begin
         cnt_v = cnt_v + {4'd0, dirty_v_q[c][k]};
+        if (!picked_ln_v && dirty_v_q[c][k] &&
+            !(core_coh_wr_valid[c] && (core_coh_wr_addr[c][PA_W-1:6] == dirty_line_q[c][k]))) begin
+          dirty_hwm_line_c[c] = dirty_line_q[c][k];
+          picked_ln_v         = 1'b1;
+        end
       end
-      dirty_hwm_vec_c[c] = cache_en_i && !dbg_halted_q[c] &&
+      if (!picked_ln_v) begin
+        for (int unsigned k = 0; k < DIRTY_CAM_N; k = k + 1) begin
+          if (!picked_ln_v && dirty_v_q[c][k]) begin
+            dirty_hwm_line_c[c] = dirty_line_q[c][k];
+            picked_ln_v         = 1'b1;
+          end
+        end
+      end
+      dirty_hwm_vec_c[c] = cache_en_i && has_peer_v && !dbg_halted_q[c] &&
                            (dirty_all_q[c] || (cnt_v >= 5'd12));
     end
   end
@@ -1755,10 +2062,13 @@ module w4_cluster_top #(
                        !(cm_want_ext_c || cm_want_cmo_c || cm_want_vdma_c ||
                          cm_want_vdesc_c || cm_want_vused_c || cm_want_sba_c)) begin
             // Proactive high-watermark drain prevents dirty_all_q saturation across cores
+            // using a 4-cycle single-line drain unless dirty_all_q already overflowed!
             dr_rr_ptr_q    <= rr_rot_core_oh(dirty_hwm_pick_oh_c);
             dr_target_q    <= dirty_hwm_pick_cid_c;
-            dr_line_q      <= {LINE_W{1'b0}};
-            dr_all_q       <= 1'b1;
+            dr_line_q      <= dirty_all_q[dirty_hwm_pick_cid_c]
+                              ? {LINE_W{1'b0}}
+                              : dirty_hwm_line_c[dirty_hwm_pick_cid_c];
+            dr_all_q       <= dirty_all_q[dirty_hwm_pick_cid_c];
             dr_wdg_q       <= 11'd0;
             dr_redirtied_q <= 1'b0;
             dr_state_q     <= DR_PULSE;
@@ -3080,6 +3390,73 @@ module w4_cluster_top #(
   assign l2_tl_d_link_beats_obs_o  = l2_tl_d_beats;
   assign l2_tl_d_enc_mode_obs_o    = l2_tl_d_enc_mode;
 `endif
+
+  // =========================================================================
+  // Wave 25.5: L1D<->MoXOR-L2 Boundary Telemetry + Pod 0 PMU Export
+  //   - `l2_total_tl_a_stalls_o`: cycles any master's TL-A request is held off.
+  //   - `l2_total_bank_conflicts_o`: same-cycle TL-A requests from distinct
+  //     masters that map to the same MoXOR-L2 bank under the bijective XOR hash
+  //     `bank[k] = pa[6+k] ^ pa[12+k] ^ pa[18+k]` (pairwise count, zero $mod/$div).
+  // =========================================================================
+  logic [31:0] l2_bconf_q, l2_tla_stall_q;
+  always_ff @(posedge clk_i) begin : ff_l2_boundary_tel
+    if (sys_rst_sync_c) begin
+      l2_bconf_q     <= 32'd0;
+      l2_tla_stall_q <= 32'd0;
+    end else begin
+      logic [5:0]        conf_v;
+      logic              stall_v;
+      logic [BANK_W-1:0] bk_v [0:NUM_CORES-1];
+      conf_v  = 6'd0;
+      stall_v = 1'b0;
+      for (int unsigned m = 0; m < NUM_CORES; m++) begin
+        for (int unsigned k = 0; k < BANK_W; k++) begin
+          bk_v[m][k] = (NUM_BANKS <= 1) ? 1'b0
+                     : (l2_tl_a_addr[m*PA_W + 6 + k] ^ l2_tl_a_addr[m*PA_W + 12 + k] ^
+                        l2_tl_a_addr[m*PA_W + 18 + k]);
+        end
+        if (l2_tl_a_valid[m] && !l2_tl_a_ready[m]) stall_v = 1'b1;
+      end
+      for (int unsigned m = 0; m < NUM_CORES; m++) begin
+        for (int unsigned n = 0; n < NUM_CORES; n++) begin
+          if ((n > m) && l2_tl_a_valid[m] && l2_tl_a_valid[n] && (bk_v[m] == bk_v[n])) begin
+            conf_v = conf_v + 6'd1;
+          end
+        end
+      end
+      l2_bconf_q     <= l2_bconf_q + {26'd0, conf_v};
+      l2_tla_stall_q <= l2_tla_stall_q + {31'd0, stall_v};
+    end
+  end
+  assign l2_total_bank_conflicts_o = l2_bconf_q;
+  assign l2_total_tl_a_stalls_o    = l2_tla_stall_q;
+
+  assign pod0_fusion_active_o      = pod_fusion_active_w[0];
+  assign pod0_c0_tma_pmu_flat_o    = pod_c0_tma_w[0];
+  assign pod0_pod_tma_pmu_flat_o   = pod_pod_tma_w[0];
+  assign pod0_c0_local_issue_cnt_o = pod_tel_w[0][0];
+  assign pod0_c0_local_exec_cnt_o  = pod_tel_w[0][1];
+  assign pod0_c0_local_wb_cnt_o    = pod_tel_w[0][2];
+  assign pod0_c1_donor_issue_cnt_o = pod_tel_w[0][3];
+  assign pod0_c1_donor_exec_cnt_o  = pod_tel_w[0][4];
+  assign pod0_c1_donor_wb_cnt_o    = pod_tel_w[0][5];
+  assign pod0_l0_bank0_hits_o      = pod_tel_w[0][6];
+  assign pod0_l0_bank1_hits_o      = pod_tel_w[0][7];
+
+  if (NUM_PODS_EFF > 1) begin : g_unused_extra_pod_tel
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic unused_extra_pod_tel_c;
+    always_comb begin : comb_unused_extra_pod_tel
+      unused_extra_pod_tel_c = 1'b0;
+      for (int unsigned gp = 1; gp < NUM_PODS_EFF; gp++) begin
+        for (int unsigned gt = 0; gt < 8; gt++) begin
+          unused_extra_pod_tel_c = unused_extra_pod_tel_c ^ (|pod_tel_w[gp][gt]);
+        end
+        unused_extra_pod_tel_c = unused_extra_pod_tel_c ^ (|pod_c0_tma_w[gp]) ^ (|pod_pod_tma_w[gp]);
+      end
+    end
+    /* verilator lint_on UNUSEDSIGNAL */
+  end
 
   // =========================================================================
   // 9. Cluster XVer/TMR/RAS & Coh-Sentinel Safety Subsystem

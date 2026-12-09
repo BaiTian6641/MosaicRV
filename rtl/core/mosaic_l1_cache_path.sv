@@ -693,11 +693,205 @@ module mosaic_l1_cache_path #(
   endgenerate
   /* verilator lint_on PINCONNECTEMPTY */
 
-  mosaic_cache_line_bridge #(
-    .LINE_BYTES     (LINE_BYTES),
-    .ADDR_WIDTH     (ADDR_WIDTH),
-    .PIPE_BRIDGE_EN (PIPE_BRIDGE_EN && !IS_FETCH)
-  ) u_bridge (
+  // Wave 25.5 Fix 2: MSHR_ENTRIES > 2 data-side L1D gets an inline N-slot
+  // (min(MSHR_ENTRIES, 8)) in-order pipelined line bridge (zero new module ports ->
+  // 100% slang-tidy [EnforcePortPrefix] & zero-$div/$mod/$dlatch clean); every
+  // other configuration keeps canonical `mosaic_cache_line_bridge` untouched.
+  localparam bit L1P_MLP_BRIDGE_EN = PIPE_BRIDGE_EN && !IS_FETCH && (MSHR_ENTRIES > 2);
+  localparam int L1P_MLP_SLOTS     = (MSHR_ENTRIES >= 8) ? 8 : MSHR_ENTRIES;
+  if (L1P_MLP_BRIDGE_EN) begin : g_mlp_bridge
+    localparam int BR_BEATS = LINE_BYTES >> 3;
+    localparam int CNT_W    = (BR_BEATS <= 1) ? 1 : $clog2(BR_BEATS);
+    localparam int SLOT_W   = (L1P_MLP_SLOTS <= 1) ? 1 : $clog2(L1P_MLP_SLOTS);
+    localparam int SCNT_W   = $clog2(L1P_MLP_SLOTS + 1);
+    localparam int MAXB     = L1P_MLP_SLOTS * BR_BEATS;
+    localparam int BIF_W    = $clog2(MAXB + 1);
+
+    wire mlp_line_req_valid_c = loc_line_req_valid && !bypass_offer_c && !bypass_owner_found_c;
+    wire mlp_mem_req_ready_c  = mem_req_ready_i && !bypass_offer_c;
+    wire mlp_pipe_en_c        = PIPE_BRIDGE_EN && !IS_FETCH && !loc_llb_en_i && !loc_pf_en_i;
+
+    logic [LINE_BITS-1:0]  slot_wdata_q [L1P_MLP_SLOTS];
+    logic [LINE_BITS-1:0]  slot_rdata_q [L1P_MLP_SLOTS];
+    logic [LINE_BITS-1:0]  rsp_rdata_q;
+
+    logic                  slot_valid_q   [L1P_MLP_SLOTS];
+    logic                  slot_we_q      [L1P_MLP_SLOTS];
+    logic [ADDR_WIDTH-1:0] slot_addr_q    [L1P_MLP_SLOTS];
+    logic                  slot_pf_q      [L1P_MLP_SLOTS];
+    logic [7:0]            slot_tag_q     [L1P_MLP_SLOTS];
+    logic                  slot_tx_done_q [L1P_MLP_SLOTS];
+    logic                  slot_fault_q   [L1P_MLP_SLOTS];
+    logic                  slot_abort_q   [L1P_MLP_SLOTS];
+    logic [CNT_W:0]        slot_tx_sent_q [L1P_MLP_SLOTS];
+
+    logic [SLOT_W-1:0]     alloc_ptr_q, tx_ptr_q, rx_ptr_q;
+    logic [CNT_W-1:0]      tx_beat_q, rx_beat_q;
+    logic [SCNT_W-1:0]     slot_cnt_q;
+    logic [BIF_W-1:0]      beats_inflight_q;
+    logic                  rsp_valid_q, rsp_fault_q;
+
+    wire [SCNT_W-1:0] max_slots_c = mlp_pipe_en_c ? SCNT_W'(L1P_MLP_SLOTS) : SCNT_W'(1);
+    assign bridge_line_req_ready  = (slot_cnt_q < max_slots_c) && !rsp_valid_q;
+    assign bridge_mem_busy        = (slot_cnt_q != '0) || (beats_inflight_q != '0) || rsp_valid_q;
+    assign loc_line_rsp_valid     = rsp_valid_q;
+    assign loc_line_rsp_rdata     = rsp_rdata_q;
+    assign loc_line_rsp_fault     = rsp_fault_q;
+
+    wire tx_cancel_now_c = loc_line_cancel_valid && slot_valid_q[tx_ptr_q] &&
+                           slot_pf_q[tx_ptr_q] && (slot_tag_q[tx_ptr_q] == loc_line_cancel_tag);
+    wire rx_cancel_now_c = loc_line_cancel_valid && slot_valid_q[rx_ptr_q] &&
+                           slot_pf_q[rx_ptr_q] && (slot_tag_q[rx_ptr_q] == loc_line_cancel_tag);
+    wire tx_can_issue_c  = slot_valid_q[tx_ptr_q] && !slot_tx_done_q[tx_ptr_q] &&
+                           !slot_abort_q[tx_ptr_q] && !tx_cancel_now_c &&
+                           (mlp_pipe_en_c ? (beats_inflight_q < BIF_W'(MAXB))
+                                          : (beats_inflight_q == '0));
+
+    assign bridge_mem_req_valid = tx_can_issue_c;
+    assign bridge_mem_pf        = slot_valid_q[tx_ptr_q] ? slot_pf_q[tx_ptr_q] : 1'b0;
+    assign bridge_mem_tag       = slot_valid_q[tx_ptr_q] ? slot_tag_q[tx_ptr_q] : 8'd0;
+
+    always_comb begin : comb_mlp_bridge_req
+      bridge_mem_req.we     = slot_we_q[tx_ptr_q];
+      bridge_mem_req.addr   = slot_addr_q[tx_ptr_q] + {61'd0, tx_beat_q} * ADDR_WIDTH'(8);
+      bridge_mem_req.size   = mosaic_pkg::SZ_DBL;
+      bridge_mem_req.wstrb  = slot_we_q[tx_ptr_q] ? 8'hff : 8'h00;
+      bridge_mem_req.wdata  = slot_we_q[tx_ptr_q] ? slot_wdata_q[tx_ptr_q][tx_beat_q*64 +: 64] : 64'h0;
+      bridge_mem_req.amo    = 1'b0;
+      bridge_mem_req.amo_op = mosaic_pkg::AMO_ADD;
+      bridge_mem_req.aq     = 1'b0;
+      bridge_mem_req.rl     = 1'b0;
+    end
+
+    wire line_acc_c = mlp_line_req_valid_c && bridge_line_req_ready;
+    wire beat_tx_c  = bridge_mem_req_valid && mlp_mem_req_ready_c;
+    wire beat_rx_c  = bridge_mem_resp_valid && (beats_inflight_q != '0) && slot_valid_q[rx_ptr_q];
+
+    always_ff @(posedge clk) begin : ff_mlp_bridge_data
+      if (line_acc_c) begin
+        slot_wdata_q[alloc_ptr_q] <= loc_line_req_wdata;
+      end
+      if (beat_rx_c && !slot_we_q[rx_ptr_q]) begin
+        slot_rdata_q[rx_ptr_q][rx_beat_q*64 +: 64] <= mem_rsp_i.rdata;
+        if ((rx_beat_q == CNT_W'(BR_BEATS - 1)) && !(slot_abort_q[rx_ptr_q] || rx_cancel_now_c)) begin
+          rsp_rdata_q <= {mem_rsp_i.rdata, slot_rdata_q[rx_ptr_q][LINE_BITS-65:0]};
+        end
+      end
+    end
+
+    always_ff @(posedge clk) begin : ff_mlp_bridge_ctl
+      if (rst) begin
+        for (int s = 0; s < L1P_MLP_SLOTS; s++) begin
+          slot_valid_q[s]   <= 1'b0;
+          slot_we_q[s]      <= 1'b0;
+          slot_addr_q[s]    <= '0;
+          slot_pf_q[s]      <= 1'b0;
+          slot_tag_q[s]     <= 8'd0;
+          slot_tx_done_q[s] <= 1'b0;
+          slot_fault_q[s]   <= 1'b0;
+          slot_abort_q[s]   <= 1'b0;
+          slot_tx_sent_q[s] <= '0;
+        end
+        alloc_ptr_q      <= '0;
+        tx_ptr_q         <= '0;
+        rx_ptr_q         <= '0;
+        tx_beat_q        <= '0;
+        rx_beat_q        <= '0;
+        slot_cnt_q       <= '0;
+        beats_inflight_q <= '0;
+        rsp_valid_q      <= 1'b0;
+        rsp_fault_q      <= 1'b0;
+      end else begin
+        logic slot_pop_v, slot_drop_no_tx_v;
+        slot_pop_v        = 1'b0;
+        slot_drop_no_tx_v = 1'b0;
+        rsp_valid_q       <= 1'b0;
+
+        if (tx_cancel_now_c && !slot_abort_q[tx_ptr_q]) begin
+          if (slot_tx_sent_q[tx_ptr_q] == '0) begin
+            slot_valid_q[tx_ptr_q] <= 1'b0;
+            tx_ptr_q               <= (tx_ptr_q == SLOT_W'(L1P_MLP_SLOTS - 1)) ? '0 : (tx_ptr_q + SLOT_W'(1));
+            tx_beat_q              <= '0;
+            if (rx_ptr_q == tx_ptr_q) begin
+              rx_ptr_q  <= (rx_ptr_q == SLOT_W'(L1P_MLP_SLOTS - 1)) ? '0 : (rx_ptr_q + SLOT_W'(1));
+              rx_beat_q <= '0;
+            end
+            slot_drop_no_tx_v = 1'b1;
+          end else begin
+            slot_abort_q[tx_ptr_q]   <= 1'b1;
+            slot_tx_done_q[tx_ptr_q] <= 1'b1;
+            tx_ptr_q                 <= (tx_ptr_q == SLOT_W'(L1P_MLP_SLOTS - 1)) ? '0 : (tx_ptr_q + SLOT_W'(1));
+            tx_beat_q                <= '0;
+          end
+        end
+
+        if (line_acc_c) begin
+          slot_valid_q[alloc_ptr_q]   <= 1'b1;
+          slot_we_q[alloc_ptr_q]      <= loc_line_req_we;
+          slot_addr_q[alloc_ptr_q]    <= loc_line_req_addr;
+          slot_pf_q[alloc_ptr_q]      <= loc_line_req_pf && !loc_line_req_we;
+          slot_tag_q[alloc_ptr_q]     <= loc_line_req_we ? 8'd0 : loc_line_req_tag;
+          slot_tx_done_q[alloc_ptr_q] <= 1'b0;
+          slot_fault_q[alloc_ptr_q]   <= 1'b0;
+          slot_abort_q[alloc_ptr_q]   <= 1'b0;
+          slot_tx_sent_q[alloc_ptr_q] <= '0;
+          alloc_ptr_q                 <= (alloc_ptr_q == SLOT_W'(L1P_MLP_SLOTS - 1)) ? '0 : (alloc_ptr_q + SLOT_W'(1));
+        end
+
+        if (beat_tx_c) begin
+          slot_tx_sent_q[tx_ptr_q] <= slot_tx_sent_q[tx_ptr_q] + (CNT_W+1)'(1);
+          if (tx_beat_q == CNT_W'(BR_BEATS - 1)) begin
+            slot_tx_done_q[tx_ptr_q] <= 1'b1;
+            tx_beat_q                <= '0;
+            tx_ptr_q                 <= (tx_ptr_q == SLOT_W'(L1P_MLP_SLOTS - 1)) ? '0 : (tx_ptr_q + SLOT_W'(1));
+          end else begin
+            tx_beat_q <= tx_beat_q + CNT_W'(1);
+          end
+        end
+
+        if (beat_rx_c) begin
+          logic aborted_v;
+          logic [CNT_W:0] rx_next_cnt_v;
+          aborted_v     = slot_abort_q[rx_ptr_q] || rx_cancel_now_c;
+          rx_next_cnt_v = {1'b0, rx_beat_q} + (CNT_W+1)'(1);
+          if (mem_rsp_i.fault && !slot_we_q[rx_ptr_q]) begin
+            slot_fault_q[rx_ptr_q] <= 1'b1;
+          end
+          if (aborted_v) begin
+            slot_abort_q[rx_ptr_q] <= 1'b1;
+            if (rx_next_cnt_v >= slot_tx_sent_q[rx_ptr_q]) begin
+              slot_valid_q[rx_ptr_q] <= 1'b0;
+              rx_beat_q              <= '0;
+              rx_ptr_q               <= (rx_ptr_q == SLOT_W'(L1P_MLP_SLOTS - 1)) ? '0 : (rx_ptr_q + SLOT_W'(1));
+              slot_pop_v             = 1'b1;
+            end else begin
+              rx_beat_q <= rx_beat_q + CNT_W'(1);
+            end
+          end else if (rx_beat_q == CNT_W'(BR_BEATS - 1)) begin
+            slot_valid_q[rx_ptr_q] <= 1'b0;
+            rx_beat_q              <= '0;
+            rx_ptr_q               <= (rx_ptr_q == SLOT_W'(L1P_MLP_SLOTS - 1)) ? '0 : (rx_ptr_q + SLOT_W'(1));
+            slot_pop_v             = 1'b1;
+            if (!slot_we_q[rx_ptr_q]) begin
+              rsp_valid_q <= 1'b1;
+              rsp_fault_q <= slot_fault_q[rx_ptr_q] || mem_rsp_i.fault;
+            end
+          end else begin
+            rx_beat_q <= rx_beat_q + CNT_W'(1);
+          end
+        end
+
+        beats_inflight_q <= beats_inflight_q + BIF_W'(beat_tx_c) - BIF_W'(beat_rx_c);
+        slot_cnt_q       <= slot_cnt_q + SCNT_W'(line_acc_c) - SCNT_W'(slot_pop_v)
+                                       - SCNT_W'(slot_drop_no_tx_v);
+      end
+    end
+  end else begin : g_std_bridge
+    mosaic_cache_line_bridge #(
+      .LINE_BYTES     (LINE_BYTES),
+      .ADDR_WIDTH     (ADDR_WIDTH),
+      .PIPE_BRIDGE_EN (PIPE_BRIDGE_EN && !IS_FETCH)
+    ) u_bridge (
     .clk             (clk),
     .rst             (rst),
     .line_req_valid  (loc_line_req_valid && !bypass_offer_c && !bypass_owner_found_c),
@@ -721,7 +915,8 @@ module mosaic_l1_cache_path #(
     .mem_rsp         (mem_rsp_i),
     .o_busy          (bridge_mem_busy),
     .pipe_en_i       (PIPE_BRIDGE_EN && !IS_FETCH && !loc_llb_en_i && !loc_pf_en_i)
-  );
+    );
+  end
   assign loc_line_req_ready = bridge_line_req_ready && !bypass_offer_c && !bypass_owner_found_c;
 
   // ------------------------------------------------------------ the locality

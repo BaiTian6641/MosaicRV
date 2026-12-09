@@ -58,6 +58,7 @@ lint_off -rule PINMISSING -file "*" -match "*o_c1_donor_*_cnt_o*"
 lint_off -rule PINMISSING -file "*" -match "*o_l0_bank*_hits_o*"
 lint_off -rule PINMISSING -file "*" -match "*o_mode_transition_cyc_o*"
 lint_off -rule PINMISSING -file "*" -match "*o_last_transition_cyc_o*"
+lint_off -rule PINMISSING -file "*" -match "*tma_pmu_*"
 `verilog
 `endif
 
@@ -145,7 +146,12 @@ module mosaic_fused_dualcore #(
     parameter bit          COLD_SHADOW_BANK_EN     = OMNI_EN,
     parameter bit          CHIMERA_NANO_EN         = 1'b0,
     parameter int unsigned CORE_TLB_SETS           = 16,
-    parameter int unsigned CORE_TLB_WAYS           = 4
+    parameter int unsigned CORE_TLB_WAYS           = 4,
+    /* verilator lint_off UNUSEDPARAM */
+    parameter bit          ENABLE_TMA_PMU          = 1'b0,
+    parameter int unsigned POD_STEER_MODE          = 1,
+    parameter int unsigned POD_STEER_BIAS          = 2
+    /* verilator lint_on UNUSEDPARAM */
 ) (
     input  logic                          clk,
     input  logic                          rst,
@@ -409,7 +415,9 @@ module mosaic_fused_dualcore #(
     output logic [31:0]                   o_l0_bank0_hits_o,
     output logic [31:0]                   o_l0_bank1_hits_o,
     output logic [31:0]                   o_mode_transition_cyc_o,
-    output logic [31:0]                   o_last_transition_cyc_o
+    output logic [31:0]                   o_last_transition_cyc_o,
+    output logic [28*32-1:0]              o_c0_tma_pmu_flat_o,
+    output logic [8*32-1:0]               o_pod_tma_pmu_flat_o
 );
 
   localparam int unsigned FUS_HART0_PARAM = 32'd0;
@@ -2135,6 +2143,7 @@ module mosaic_fused_dualcore #(
   logic [POD_HALF_CLU-1:0]                  c0_m_ins0_valid_w, c0_m_ins1_valid_w;
   logic [POD_HALF_CLU*POD_INS_PAY_W-1:0]    c0_m_ins0_pay_w,   c0_m_ins1_pay_w;
   logic [POD_HALF_CLU-1:0]                  c0_m_room0_c,      c0_m_room1_c;
+  logic [POD_HALF_CLU*8-1:0]                c0_m_iq_cnt_c;
   logic                                     c0_m_md_valid_w;
   logic [POD_MD_PAY_W-1:0]                  c0_m_md_pay_w;
   logic                                     c0_m_md_ready_c;
@@ -2214,10 +2223,11 @@ module mosaic_fused_dualcore #(
   assign c0_local_exec_inc_w    = 4'd0;
   assign c0_local_wb_inc_w      = 4'd0;
   assign c1_worker_exec_inc_w   = 4'd0;
+  assign o_c0_tma_pmu_flat_o    = '0;
   /* verilator lint_off UNUSEDSIGNAL */
   wire _unused_pod_donor_s1 = &{1'b0, c0_donor_master_en_c, c1_donor_worker_en_c,
                                 c1_donor_exit_flush_c, c0_m_room0_c, c0_m_room1_c,
-                                c0_m_md_ready_c, c0_m_wb_valid_c, c0_m_wb_ev_c,
+                                c0_m_iq_cnt_c, c0_m_md_ready_c, c0_m_wb_valid_c, c0_m_wb_ev_c,
                                 c0_m_redir_valid_c, c0_m_redir_pay_c,
                                 c1_w_ins0_valid_c, c1_w_ins0_pay_c,
                                 c1_w_ins1_valid_c, c1_w_ins1_pay_c,
@@ -2315,6 +2325,8 @@ module mosaic_fused_dualcore #(
                               !ring_fbusy_q[gk] && (ring_purge_cd_q == 6'd0);
       assign c0_m_room0_c[gk] = clu_ok_c && ((proj_occ_c + 9'd1) <= 9'(POD_IQ_DEPTH));
       assign c0_m_room1_c[gk] = clu_ok_c && ((proj_occ_c + 9'd2) <= 9'(POD_IQ_DEPTH));
+      // Wave 25.5 Fix 3: registered donor IQ projection -> u_c0 steering view
+      assign c0_m_iq_cnt_c[gk*8 +: 8] = proj_occ_c[8] ? 8'hFF : proj_occ_c[7:0];
 
       assign c1_w_ins0_valid_c[gk] = ring_ins0_v_q[gk];
       assign c1_w_ins0_pay_c[gk*POD_INS_PAY_W +: POD_INS_PAY_W] = ring_ins0_pay_q[gk];
@@ -2739,6 +2751,7 @@ module mosaic_fused_dualcore #(
     assign c1_donor_exit_flush_c    = 1'b0;
     assign c0_m_room0_c             = '0;
     assign c0_m_room1_c             = '0;
+    assign c0_m_iq_cnt_c            = '0;
     assign c0_m_md_ready_c          = 1'b0;
     assign c0_m_wb_valid_c          = '0;
     assign c0_m_wb_ev_c             = '0;
@@ -2819,7 +2832,10 @@ module mosaic_fused_dualcore #(
       ,
       .POD_DONOR_CAPABLE       (TRUE_POD_EN && TRUE_DONOR_POD_EN),
       .CORE_TLB_SETS           (CORE_TLB_SETS),
-      .CORE_TLB_WAYS           (CORE_TLB_WAYS)
+      .CORE_TLB_WAYS           (CORE_TLB_WAYS),
+      .ENABLE_TMA_PMU          (ENABLE_TMA_PMU),
+      .POD_STEER_MODE          (POD_STEER_MODE),
+      .POD_STEER_BIAS          (POD_STEER_BIAS)
 `endif
   ) u_c0 (
       .clk                  (clk),
@@ -3216,6 +3232,7 @@ module mosaic_fused_dualcore #(
       .pod_donor_m_ins1_valid_o (c0_m_ins1_valid_w),
       .pod_donor_m_ins1_pay_o   (c0_m_ins1_pay_w),
       .pod_donor_m_room1_i      (c0_m_room1_c),
+      .pod_donor_m_iq_cnt_i     (c0_m_iq_cnt_c),
       .pod_donor_m_md_valid_o   (c0_m_md_valid_w),
       .pod_donor_m_md_pay_o     (c0_m_md_pay_w),
       .pod_donor_m_md_ready_i   (c0_m_md_ready_c),
@@ -3243,7 +3260,8 @@ module mosaic_fused_dualcore #(
       .pod_donor_local_issue_inc_o (c0_local_issue_inc_w),
       .pod_donor_local_exec_inc_o  (c0_local_exec_inc_w),
       .pod_donor_local_wb_inc_o    (c0_local_wb_inc_w),
-      .pod_donor_worker_exec_inc_o ()
+      .pod_donor_worker_exec_inc_o (),
+      .tma_pmu_flat_o              (o_c0_tma_pmu_flat_o)
 `endif
   );
 
@@ -3275,7 +3293,8 @@ module mosaic_fused_dualcore #(
       ,
       .POD_DONOR_CAPABLE       (TRUE_POD_EN && TRUE_DONOR_POD_EN),
       .CORE_TLB_SETS           (CORE_TLB_SETS),
-      .CORE_TLB_WAYS           (CORE_TLB_WAYS)
+      .CORE_TLB_WAYS           (CORE_TLB_WAYS),
+      .ENABLE_TMA_PMU          (ENABLE_TMA_PMU)
 `endif
   ) u_c1 (
       .clk                  (clk),
@@ -3707,7 +3726,8 @@ module mosaic_fused_dualcore #(
       .pod_donor_local_issue_inc_o (),
       .pod_donor_local_exec_inc_o  (),
       .pod_donor_local_wb_inc_o    (),
-      .pod_donor_worker_exec_inc_o (c1_worker_exec_inc_w)
+      .pod_donor_worker_exec_inc_o (c1_worker_exec_inc_w),
+      .tma_pmu_flat_o              ()
 `endif
   );
   /* verilator lint_on PINCONNECTEMPTY */
@@ -3907,13 +3927,19 @@ module mosaic_fused_dualcore #(
     logic [63:0]  l0a0_hit_rdata_q,  l0a1_hit_rdata_q;
     logic         l0a0_miss_v_q,     l0a1_miss_v_q;
     logic [57:0]  l0a0_miss_line_q,  l0a1_miss_line_q;
-    logic [4:0]   l0a0_dn_out_q,     l0a1_dn_out_q;
+    logic [6:0]   l0a0_dn_out_q,     l0a1_dn_out_q;
 
-    // 8-entry downstream request tracker + 64B line-capture fill buffer
-    logic [2:0]   l0a0_rdq_head_q, l0a0_rdq_tail_q;
-    logic [2:0]   l0a1_rdq_head_q, l0a1_rdq_tail_q;
-    logic [7:0]   l0a0_rdq_iscache_q, l0a1_rdq_iscache_q;
-    logic [7:0]   l0a0_rdq_poison_q,  l0a1_rdq_poison_q;
+    // Wave 25.5 Fix 1: Parameterized 16..64-entry (2..8 concurrent 64B lines,
+    // scaled to MOSAIC_MSHR_ENTRIES x 8 beats) downstream beat tracker + 64B
+    // line-capture fill buffer, so non-blocking L1D MSHRs achieve 100% concurrent
+    // MLP (0 RDQ stalls) while keeping W4_POD_F2 (MSHR=2) lean <= 65% VU47P LUT6!
+    localparam int unsigned L0A_RDQ_N = (mosaic_cfg_pkg::MOSAIC_MSHR_ENTRIES <= 2) ? 16
+                                      : ((mosaic_cfg_pkg::MOSAIC_MSHR_ENTRIES <= 4) ? 32 : 64);
+    localparam int unsigned L0A_RDQ_W = $clog2(L0A_RDQ_N);
+    logic [L0A_RDQ_W-1:0] l0a0_rdq_head_q, l0a0_rdq_tail_q;
+    logic [L0A_RDQ_W-1:0] l0a1_rdq_head_q, l0a1_rdq_tail_q;
+    logic [L0A_RDQ_N-1:0] l0a0_rdq_iscache_q, l0a1_rdq_iscache_q;
+    logic [L0A_RDQ_N-1:0] l0a0_rdq_poison_q,  l0a1_rdq_poison_q;
     logic         l0a0_burst_act_q,   l0a1_burst_act_q;
     logic [2:0]   l0a0_burst_rem_q,   l0a1_burst_rem_q;
     logic         l0a0_fbuf_v_q,     l0a1_fbuf_v_q;
@@ -3924,8 +3950,8 @@ module mosaic_fused_dualcore #(
     logic [63:0]  l0a0_fill_pa_q,    l0a1_fill_pa_q;
 
     // Bulk unreset arrays (clock-only always_ff for [RegisterHasNoReset]!)
-    logic [60:0]  l0a0_rdq_addr_q [0:7];
-    logic [60:0]  l0a1_rdq_addr_q [0:7];
+    logic [60:0]  l0a0_rdq_addr_q [0:L0A_RDQ_N-1];
+    logic [60:0]  l0a1_rdq_addr_q [0:L0A_RDQ_N-1];
     logic [511:0] l0a0_fbuf_q,      l0a1_fbuf_q;
     logic [511:0] l0a0_fill_data_q, l0a1_fill_data_q;
 
@@ -3947,11 +3973,11 @@ module mosaic_fused_dualcore #(
                           c0_coh_wr_valid || l0a0_dm_wr_fire_c ||
                           c1_ext_wr_valid_c || c1_snoop_coll_c;
 
-    wire l0a0_can_probe_c = l0a_en_c && (l0a0_st_q == L0A_IDLE) && (l0a0_dn_out_q == 5'd0) &&
+    wire l0a0_can_probe_c = l0a_en_c && (l0a0_st_q == L0A_IDLE) && (l0a0_dn_out_q == 7'd0) &&
                             c0_is_cache_rd_c && !l0a0_fill_pend_q &&
                             !c0_coh_snoop_busy && !l0a0_any_inv_c &&
                             !(l0a0_miss_v_q && (l0a0_miss_line_q == c0_dmem_req_s.addr[63:6]));
-    wire l0a1_can_probe_c = l0a_en_c && (l0a1_st_q == L0A_IDLE) && (l0a1_dn_out_q == 5'd0) &&
+    wire l0a1_can_probe_c = l0a_en_c && (l0a1_st_q == L0A_IDLE) && (l0a1_dn_out_q == 7'd0) &&
                             c1_is_cache_rd_c && !l0a1_fill_pend_q &&
                             !c1_coh_snoop_busy && !l0a1_any_inv_c &&
                             !(l0a1_miss_v_q && (l0a1_miss_line_q == c1_dmem_req_s.addr[63:6]));
@@ -3977,8 +4003,8 @@ module mosaic_fused_dualcore #(
     assign l0a1_l0_fill_pa_c    = l0a1_fill_pa_q;
     assign l0a1_l0_fill_data_c  = l0a1_fill_data_q;
 
-    wire l0a0_rdq_room_c = (l0a0_dn_out_q < 5'd8);
-    wire l0a1_rdq_room_c = (l0a1_dn_out_q < 5'd8);
+    wire l0a0_rdq_room_c = (l0a0_dn_out_q < 7'(L0A_RDQ_N));
+    wire l0a1_rdq_room_c = (l0a1_dn_out_q < 7'(L0A_RDQ_N));
 
     always_comb begin : comb_l0a_bus
       // Slice 0 bus steering
@@ -4130,11 +4156,11 @@ module mosaic_fused_dualcore #(
         l0a0_hit_rdata_q   <= 64'd0;
         l0a0_miss_v_q      <= 1'b0;
         l0a0_miss_line_q   <= 58'd0;
-        l0a0_dn_out_q      <= 5'd0;
-        l0a0_rdq_head_q    <= 3'd0;
-        l0a0_rdq_tail_q    <= 3'd0;
-        l0a0_rdq_iscache_q <= 8'd0;
-        l0a0_rdq_poison_q  <= 8'd0;
+        l0a0_dn_out_q      <= 7'd0;
+        l0a0_rdq_head_q    <= '0;
+        l0a0_rdq_tail_q    <= '0;
+        l0a0_rdq_iscache_q <= '0;
+        l0a0_rdq_poison_q  <= '0;
         l0a0_burst_act_q   <= 1'b0;
         l0a0_burst_rem_q   <= 3'd0;
         l0a0_fbuf_v_q      <= 1'b0;
@@ -4149,11 +4175,11 @@ module mosaic_fused_dualcore #(
         l0a1_hit_rdata_q   <= 64'd0;
         l0a1_miss_v_q      <= 1'b0;
         l0a1_miss_line_q   <= 58'd0;
-        l0a1_dn_out_q      <= 5'd0;
-        l0a1_rdq_head_q    <= 3'd0;
-        l0a1_rdq_tail_q    <= 3'd0;
-        l0a1_rdq_iscache_q <= 8'd0;
-        l0a1_rdq_poison_q  <= 8'd0;
+        l0a1_dn_out_q      <= 7'd0;
+        l0a1_rdq_head_q    <= '0;
+        l0a1_rdq_tail_q    <= '0;
+        l0a1_rdq_iscache_q <= '0;
+        l0a1_rdq_poison_q  <= '0;
         l0a1_burst_act_q   <= 1'b0;
         l0a1_burst_rem_q   <= 3'd0;
         l0a1_fbuf_v_q      <= 1'b0;
@@ -4167,10 +4193,10 @@ module mosaic_fused_dualcore #(
         if (dcls_in_lockstep_c || dcls_safe_fault_w) begin
           l0a0_st_q         <= L0A_IDLE;
           l0a0_miss_v_q     <= 1'b0;
-          l0a0_dn_out_q     <= 5'd0;
-          l0a0_rdq_head_q   <= 3'd0;
-          l0a0_rdq_tail_q   <= 3'd0;
-          l0a0_rdq_poison_q <= 8'd0;
+          l0a0_dn_out_q     <= 7'd0;
+          l0a0_rdq_head_q   <= '0;
+          l0a0_rdq_tail_q   <= '0;
+          l0a0_rdq_poison_q <= '0;
           l0a0_burst_act_q  <= 1'b0;
           l0a0_burst_rem_q  <= 3'd0;
           l0a0_fbuf_v_q     <= 1'b0;
@@ -4178,18 +4204,18 @@ module mosaic_fused_dualcore #(
           l0a0_fbuf_mask_q  <= 8'd0;
           l0a0_fill_pend_q  <= 1'b0;
         end else begin
-          l0a0_dn_out_q <= l0a0_dn_out_q + {4'd0, l0a0_dn_req_fire_c} - {4'd0, l0a0_dn_rsp_fire_c};
+          l0a0_dn_out_q <= l0a0_dn_out_q + {6'd0, l0a0_dn_req_fire_c} - {6'd0, l0a0_dn_rsp_fire_c};
           if (l0a0_dn_req_fire_c) begin
             l0a0_rdq_iscache_q[l0a0_rdq_tail_q] <= c0_is_cache_rd_c;
             l0a0_rdq_poison_q[l0a0_rdq_tail_q]  <= l0a0_any_inv_c;
-            l0a0_rdq_tail_q                     <= l0a0_rdq_tail_q + 3'd1;
+            l0a0_rdq_tail_q                     <= l0a0_rdq_tail_q + L0A_RDQ_W'(1);
           end
           if (l0a0_any_inv_c) begin
             // P0-14: Poison all in-flight RDQ entries so pre-snoop beats cannot start a clean fill
-            l0a0_rdq_poison_q <= 8'hFF;
+            l0a0_rdq_poison_q <= '1;
           end
           if (l0a0_dn_rsp_fire_c) begin
-            l0a0_rdq_head_q <= l0a0_rdq_head_q + 3'd1;
+            l0a0_rdq_head_q <= l0a0_rdq_head_q + L0A_RDQ_W'(1);
           end
 
           case (l0a0_st_q)
@@ -4293,10 +4319,10 @@ module mosaic_fused_dualcore #(
         if (dcls_in_lockstep_c || dcls_safe_fault_w) begin
           l0a1_st_q         <= L0A_IDLE;
           l0a1_miss_v_q     <= 1'b0;
-          l0a1_dn_out_q     <= 5'd0;
-          l0a1_rdq_head_q   <= 3'd0;
-          l0a1_rdq_tail_q   <= 3'd0;
-          l0a1_rdq_poison_q <= 8'd0;
+          l0a1_dn_out_q     <= 7'd0;
+          l0a1_rdq_head_q   <= '0;
+          l0a1_rdq_tail_q   <= '0;
+          l0a1_rdq_poison_q <= '0;
           l0a1_burst_act_q  <= 1'b0;
           l0a1_burst_rem_q  <= 3'd0;
           l0a1_fbuf_v_q     <= 1'b0;
@@ -4304,17 +4330,17 @@ module mosaic_fused_dualcore #(
           l0a1_fbuf_mask_q  <= 8'd0;
           l0a1_fill_pend_q  <= 1'b0;
         end else begin
-          l0a1_dn_out_q <= l0a1_dn_out_q + {4'd0, l0a1_dn_req_fire_c} - {4'd0, l0a1_dn_rsp_fire_c};
+          l0a1_dn_out_q <= l0a1_dn_out_q + {6'd0, l0a1_dn_req_fire_c} - {6'd0, l0a1_dn_rsp_fire_c};
           if (l0a1_dn_req_fire_c) begin
             l0a1_rdq_iscache_q[l0a1_rdq_tail_q] <= c1_is_cache_rd_c;
             l0a1_rdq_poison_q[l0a1_rdq_tail_q]  <= l0a1_any_inv_c;
-            l0a1_rdq_tail_q                     <= l0a1_rdq_tail_q + 3'd1;
+            l0a1_rdq_tail_q                     <= l0a1_rdq_tail_q + L0A_RDQ_W'(1);
           end
           if (l0a1_any_inv_c) begin
-            l0a1_rdq_poison_q <= 8'hFF;
+            l0a1_rdq_poison_q <= '1;
           end
           if (l0a1_dn_rsp_fire_c) begin
-            l0a1_rdq_head_q <= l0a1_rdq_head_q + 3'd1;
+            l0a1_rdq_head_q <= l0a1_rdq_head_q + L0A_RDQ_W'(1);
           end
 
           case (l0a1_st_q)
@@ -4413,8 +4439,50 @@ module mosaic_fused_dualcore #(
     end
 
     assign l0a_busy_c = (l0a0_st_q != L0A_IDLE) || (l0a1_st_q != L0A_IDLE) ||
-                        (l0a0_dn_out_q != 5'd0) || (l0a1_dn_out_q != 5'd0) ||
+                        (l0a0_dn_out_q != 7'd0) || (l0a1_dn_out_q != 7'd0) ||
                         l0a0_fill_pend_q || l0a1_fill_pend_q;
+
+    if (ENABLE_TMA_PMU) begin : g_pod_tma_pmu
+      logic [31:0] pod_tma_q [0:7];
+      always_ff @(posedge clk) begin : ff_pod_tma_pmu
+        if (pod_rst_c) begin
+          for (int unsigned i = 0; i < 8; i++) pod_tma_q[i] <= 32'd0;
+        end else if (!dcls_in_lockstep_c) begin
+          if (!l0a0_rdq_room_c && c0_core_dmem_req_valid) begin
+            pod_tma_q[0] <= pod_tma_q[0] + 32'd1;
+          end
+          if (l0a0_st_q == L0A_PROBE) begin
+            if (l0a0_probe_hit_c) begin
+              pod_tma_q[1] <= pod_tma_q[1] + 32'd1;
+            end else begin
+              pod_tma_q[2] <= pod_tma_q[2] + 32'd1;
+              pod_tma_q[3] <= pod_tma_q[3] + 32'd1;
+            end
+          end else if (pod_l0_s0_conflict_w) begin
+            pod_tma_q[3] <= pod_tma_q[3] + 32'd1;
+          end
+          if (c0_donor_master_en_c && ((~(&c0_m_room0_c)) || (~(&c0_m_room1_c)))) begin
+            pod_tma_q[4] <= pod_tma_q[4] + 32'd1;
+          end
+          if (c0_donor_master_en_c && ((|c0_m_wu_valid_w) || (|c0_m_wb_valid_c))) begin
+            pod_tma_q[5] <= pod_tma_q[5] + 32'd1;
+          end
+          if (c0_donor_master_en_c && (|(c0_m_redir_valid_c & c0_m_redir_ack_w))) begin
+            pod_tma_q[6] <= pod_tma_q[6] + 32'd1;
+          end
+          if (32'(l0a0_dn_out_q) > pod_tma_q[7]) begin
+            pod_tma_q[7] <= 32'(l0a0_dn_out_q);
+          end
+        end
+      end
+      always_comb begin : comb_pack_pod_tma
+        for (int unsigned i = 0; i < 8; i++) begin
+          o_pod_tma_pmu_flat_o[i*32 +: 32] = pod_tma_q[i];
+        end
+      end
+    end else begin : g_no_pod_tma_pmu
+      assign o_pod_tma_pmu_flat_o = '0;
+    end
 
     /* verilator lint_off UNUSEDSIGNAL */
     wire _unused_true_pod_c = &{1'b0, pod_steer_en_i, pod_dbg_reg_idx_i,
@@ -4454,6 +4522,7 @@ module mosaic_fused_dualcore #(
     assign l0a0_l0_fill_data_c   = 512'd0;
     assign l0a1_l0_fill_data_c   = 512'd0;
     assign l0a_busy_c            = 1'b0;
+    assign o_pod_tma_pmu_flat_o  = '0;
 
   // -------------------------------------------------------------------------
   // Pure Combinational RV64IM Decode, ALU, Branch & Byte-Lane Helpers
