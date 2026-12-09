@@ -1,0 +1,333 @@
+{
+  "schema_version": 1,
+  "report_id": "w26_wcb_ppa",
+  "wave": "26",
+  "track": "Track B (W26-3: Standalone 64B Write-Combining Buffer mosaic_wcb.sv)",
+  "owner_agent": "w26-wcb-formal-neon",
+  "base_commit": "a401b040",
+  "governance": {
+    "dlatch_div_mod_clean_all_variants": true,
+    "synthetic_or_mocked_numbers": 0,
+    "commercial_eda_names": 0,
+    "docs_diff_lines": 0
+  },
+  "pdk_provenance": {
+    "node": "ICsprout55 v2 (55nm 9T SVT, 1P6M, NAND2X1_9TSVT = 1.44 um^2)",
+    "tech_lef": "N551P6M_ecos.lef",
+    "tech_lef_sha256": "8fae4f13f733e77460cf79573df7ffbbd48ee73841d701792e4b7416c118b3ed",
+    "liberty_sha256": {
+      "tt": {
+        "file": "ICsprout55_9TSVT_tt_v1p2_25c_basic_nldm.lib",
+        "sha256": "3b1f37c3a9f2a51bb88e9d89414605d3a52a7b0aec69971b57715cc404a4c08a"
+      },
+      "ss": {
+        "file": "ICsprout55_9TSVT_ss_v1p08_125c_basic_nldm.lib",
+        "sha256": "5514129f090ec6e6b20ec38e89e4b971db98184a796c0b2324dcffd8121d961c"
+      },
+      "ff": {
+        "file": "ICsprout55_9TSVT_ff_v1p32_-40c_basic_nldm.lib",
+        "sha256": "73d3cb93272bc835bd63971a335b2468020686a6e781612bf9eff5cc5c04ea58"
+      },
+      "ff_hot": {
+        "file": "ICsprout55_9TSVT_ff_v1p32_125c_basic_nldm.lib",
+        "sha256": "9c99c768d1253581cc4c453b5e3acb0e09a8eb655596d7e63df61b2d8e58c574"
+      }
+    }
+  },
+  "methodology_disclosures": {
+    "synthesis": "Yosys + yosys-slang (-DSYNTHESIS, OMP_NUM_THREADS=1), select -assert-none t:$dlatch t:$adlatch t:$dlatchsr t:$div t:$mod t:$divfloor t:$modfloor, dfflibmap + abc -D 1500ps against ICsprout55_9TSVT_tt_v1p2_25c_basic_nldm.lib",
+    "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer RPERSQ/CPERSQDIST/EDGECAP exported post-global_route via OpenROAD estimate_parasitics -global_routing -spef_file and annotated across TT/SS/FF/FF-Hot via OpenSTA read_spef; NOT calibrated foundry signoff RCX)",
+    "sdc_constraints": "Zero set_false_path; core_clk period 2.500 ns, setup uncertainty 0.150 ns, hold uncertainty 0.050 ns, clock transition 0.100 ns, input/output delay 0.500 ns (20% period), max_transition 0.400 ns, max_fanout 16; OpenROAD global_placement + repair_design + repair_timing + detailed_placement + global_route",
+    "leakage_accounting": "Exact 3-rail static leakage (VDD + VNW + VPW) summed cell-by-cell from post-repair_design netlists against real TT (1.20V 25C), SS (1.08V 125C), FF (1.32V -40C), and FF-Hot (1.32V 125C) Liberty tables, cross-checked against OpenSTA report_power VDD leakage",
+    "timing_caveat": "Ideal-clock post-GRT OpenSTA with estimated_lef_rc (no CTS clock skew/insertion delay and no detailed-route DRC/signoff RCX); reg2reg_fmax_mhz reflects internal WCB frequency ceiling while full_io_fmax_mhz includes 20%/20% (1.00 ns combined) I/O delay budget on combinational snoop/enqueue ports."
+  },
+  "variants_55nm": {
+    "wcb_e2_beat1": {
+      "module": "mosaic_wcb",
+      "description": "WCB_ENTRIES=2, PA_W=56, BEAT_DRAIN_EN=1, LINE_WORDS=8 (64B)",
+      "parameters": {
+        "WCB_ENTRIES": 2,
+        "PA_W": 56,
+        "BEAT_DRAIN_EN": 1,
+        "LINE_WORDS": 8,
+        "IDLE_THRESH": 8
+      },
+      "dlatch_div_mod_clean": true,
+      "opensta_r2r_crit_path_stages": 22,
+      "pre_pnr": {
+        "stdcells": 6314,
+        "ffs": 1339,
+        "stdcell_area_um2": 26775.36,
+        "stdcell_kge": 18.594,
+        "stdcell_mm2": 0.026775,
+        "synth_s": 10.23
+      },
+      "post_grt_estimated_lef_rc": {
+        "stdcells": 7051,
+        "ffs": 1339,
+        "tie_cells": 3,
+        "buf_inv_cells": 743,
+        "stdcell_area_um2": 30255.12,
+        "stdcell_kge": 21.011,
+        "stdcell_mm2": 0.030255,
+        "openroad_design_area_um2": 30255.0,
+        "placed_util_pct": 51.0,
+        "pnr_s": 29.96,
+        "sta_s": 26.14,
+        "corners": {
+          "tt": {
+            "reg2reg_setup_wns_ns": -0.0681,
+            "reg2reg_fmax_mhz": 389.39,
+            "full_io_setup_wns_ns": -0.0877,
+            "full_io_fmax_mhz": 386.44,
+            "reg2reg_hold_wns_ns": 0.1459,
+            "leakage_vdd_uw": 3.5818,
+            "leakage_vnw_uw": 0.0054,
+            "leakage_vpw_uw": 0.0,
+            "leakage_all_rails_uw": 3.5872,
+            "opensta_leakage_vdd_crosscheck_uw": 3.1336
+          },
+          "ss": {
+            "reg2reg_setup_wns_ns": -2.4189,
+            "reg2reg_fmax_mhz": 203.3,
+            "full_io_setup_wns_ns": -2.4189,
+            "full_io_fmax_mhz": 203.3,
+            "reg2reg_hold_wns_ns": 0.3183,
+            "leakage_vdd_uw": 10.487,
+            "leakage_vnw_uw": 24.5162,
+            "leakage_vpw_uw": 0.0,
+            "leakage_all_rails_uw": 35.0032,
+            "opensta_leakage_vdd_crosscheck_uw": 9.1378
+          },
+          "ff": {
+            "reg2reg_setup_wns_ns": 0.8387,
+            "reg2reg_fmax_mhz": 601.94,
+            "full_io_setup_wns_ns": 0.4675,
+            "full_io_fmax_mhz": 492.0,
+            "reg2reg_hold_wns_ns": 0.0768,
+            "leakage_vdd_uw": 5.7091,
+            "leakage_vnw_uw": 0.0149,
+            "leakage_vpw_uw": 0.0,
+            "leakage_all_rails_uw": 5.724,
+            "opensta_leakage_vdd_crosscheck_uw": 5.0011
+          },
+          "ff_hot": {
+            "reg2reg_setup_wns_ns": 0.5679,
+            "reg2reg_fmax_mhz": 517.57,
+            "full_io_setup_wns_ns": 0.3395,
+            "full_io_fmax_mhz": 462.86,
+            "reg2reg_hold_wns_ns": 0.0953,
+            "leakage_vdd_uw": 1317.2963,
+            "leakage_vnw_uw": 105.3321,
+            "leakage_vpw_uw": 0.0,
+            "leakage_all_rails_uw": 1422.6284,
+            "opensta_leakage_vdd_crosscheck_uw": 1150.544
+          }
+        }
+      }
+    },
+    "wcb_e4_beat1": {
+      "module": "mosaic_wcb",
+      "description": "WCB_ENTRIES=4, PA_W=56, BEAT_DRAIN_EN=1, LINE_WORDS=8 (64B)",
+      "parameters": {
+        "WCB_ENTRIES": 4,
+        "PA_W": 56,
+        "BEAT_DRAIN_EN": 1,
+        "LINE_WORDS": 8,
+        "IDLE_THRESH": 8
+      },
+      "dlatch_div_mod_clean": true,
+      "opensta_r2r_crit_path_stages": 29,
+      "pre_pnr": {
+        "stdcells": 12294,
+        "ffs": 2611,
+        "stdcell_area_um2": 50646.24,
+        "stdcell_kge": 35.171,
+        "stdcell_mm2": 0.050646,
+        "synth_s": 21.59
+      },
+      "post_grt_estimated_lef_rc": {
+        "stdcells": 14251,
+        "ffs": 2611,
+        "tie_cells": 3,
+        "buf_inv_cells": 1965,
+        "stdcell_area_um2": 59545.8,
+        "stdcell_kge": 41.351,
+        "stdcell_mm2": 0.059546,
+        "openroad_design_area_um2": 59546.0,
+        "placed_util_pct": 53.0,
+        "pnr_s": 72.96,
+        "sta_s": 40.1,
+        "corners": {
+          "tt": {
+            "reg2reg_setup_wns_ns": -0.3398,
+            "reg2reg_fmax_mhz": 352.14,
+            "full_io_setup_wns_ns": -0.3918,
+            "full_io_fmax_mhz": 345.81,
+            "reg2reg_hold_wns_ns": 0.1544,
+            "leakage_vdd_uw": 7.4093,
+            "leakage_vnw_uw": 0.0108,
+            "leakage_vpw_uw": 0.0,
+            "leakage_all_rails_uw": 7.4201,
+            "opensta_leakage_vdd_crosscheck_uw": 6.5646
+          },
+          "ss": {
+            "reg2reg_setup_wns_ns": -2.9438,
+            "reg2reg_fmax_mhz": 183.7,
+            "full_io_setup_wns_ns": -2.9438,
+            "full_io_fmax_mhz": 183.7,
+            "reg2reg_hold_wns_ns": 0.3311,
+            "leakage_vdd_uw": 22.0432,
+            "leakage_vnw_uw": 48.7885,
+            "leakage_vpw_uw": 0.0,
+            "leakage_all_rails_uw": 70.8317,
+            "opensta_leakage_vdd_crosscheck_uw": 20.4936
+          },
+          "ff": {
+            "reg2reg_setup_wns_ns": 0.657,
+            "reg2reg_fmax_mhz": 542.59,
+            "full_io_setup_wns_ns": 0.2909,
+            "full_io_fmax_mhz": 452.67,
+            "reg2reg_hold_wns_ns": 0.0813,
+            "leakage_vdd_uw": 11.3846,
+            "leakage_vnw_uw": 0.0295,
+            "leakage_vpw_uw": 0.0,
+            "leakage_all_rails_uw": 11.4141,
+            "opensta_leakage_vdd_crosscheck_uw": 9.9246
+          },
+          "ff_hot": {
+            "reg2reg_setup_wns_ns": 0.3797,
+            "reg2reg_fmax_mhz": 471.63,
+            "full_io_setup_wns_ns": 0.132,
+            "full_io_fmax_mhz": 422.3,
+            "reg2reg_hold_wns_ns": 0.0991,
+            "leakage_vdd_uw": 2605.1827,
+            "leakage_vnw_uw": 211.5777,
+            "leakage_vpw_uw": 0.0,
+            "leakage_all_rails_uw": 2816.7604,
+            "opensta_leakage_vdd_crosscheck_uw": 2333.596
+          }
+        }
+      }
+    },
+    "wcb_e4_beat0": {
+      "module": "mosaic_wcb",
+      "description": "WCB_ENTRIES=4, PA_W=56, BEAT_DRAIN_EN=0, LINE_WORDS=8 (64B, line-only)",
+      "parameters": {
+        "WCB_ENTRIES": 4,
+        "PA_W": 56,
+        "BEAT_DRAIN_EN": 0,
+        "LINE_WORDS": 8,
+        "IDLE_THRESH": 8
+      },
+      "dlatch_div_mod_clean": true,
+      "opensta_r2r_crit_path_stages": 25,
+      "pre_pnr": {
+        "stdcells": 11566,
+        "ffs": 2610,
+        "stdcell_area_um2": 48494.88,
+        "stdcell_kge": 33.677,
+        "stdcell_mm2": 0.048495,
+        "synth_s": 17.67
+      },
+      "post_grt_estimated_lef_rc": {
+        "stdcells": 12861,
+        "ffs": 2610,
+        "tie_cells": 133,
+        "buf_inv_cells": 1301,
+        "stdcell_area_um2": 53453.16,
+        "stdcell_kge": 37.12,
+        "stdcell_mm2": 0.053453,
+        "openroad_design_area_um2": 53453.0,
+        "placed_util_pct": 50.0,
+        "pnr_s": 55.29,
+        "sta_s": 40.03,
+        "corners": {
+          "tt": {
+            "reg2reg_setup_wns_ns": -0.4005,
+            "reg2reg_fmax_mhz": 344.77,
+            "full_io_setup_wns_ns": -0.4192,
+            "full_io_fmax_mhz": 342.56,
+            "reg2reg_hold_wns_ns": 0.1313,
+            "leakage_vdd_uw": 5.71,
+            "leakage_vnw_uw": 0.009,
+            "leakage_vpw_uw": 0.0,
+            "leakage_all_rails_uw": 5.719,
+            "opensta_leakage_vdd_crosscheck_uw": 5.0709
+          },
+          "ss": {
+            "reg2reg_setup_wns_ns": -3.1857,
+            "reg2reg_fmax_mhz": 175.88,
+            "full_io_setup_wns_ns": -3.1857,
+            "full_io_fmax_mhz": 175.88,
+            "reg2reg_hold_wns_ns": 0.2872,
+            "leakage_vdd_uw": 16.4501,
+            "leakage_vnw_uw": 43.893,
+            "leakage_vpw_uw": 0.0,
+            "leakage_all_rails_uw": 60.3431,
+            "opensta_leakage_vdd_crosscheck_uw": 14.6983
+          },
+          "ff": {
+            "reg2reg_setup_wns_ns": 0.6099,
+            "reg2reg_fmax_mhz": 529.07,
+            "full_io_setup_wns_ns": 0.2829,
+            "full_io_fmax_mhz": 451.04,
+            "reg2reg_hold_wns_ns": 0.0687,
+            "leakage_vdd_uw": 9.223,
+            "leakage_vnw_uw": 0.0239,
+            "leakage_vpw_uw": 0.0,
+            "leakage_all_rails_uw": 9.247,
+            "opensta_leakage_vdd_crosscheck_uw": 8.1227
+          },
+          "ff_hot": {
+            "reg2reg_setup_wns_ns": 0.3532,
+            "reg2reg_fmax_mhz": 465.81,
+            "full_io_setup_wns_ns": 0.1174,
+            "full_io_fmax_mhz": 419.71,
+            "reg2reg_hold_wns_ns": 0.0843,
+            "leakage_vdd_uw": 2121.299,
+            "leakage_vnw_uw": 190.7049,
+            "leakage_vpw_uw": 0.0,
+            "leakage_all_rails_uw": 2312.0039,
+            "opensta_leakage_vdd_crosscheck_uw": 1879.491
+          }
+        }
+      }
+    }
+  },
+  "formal_verification": {
+    "sby_file": "formal/wcb_coherence_ordering.sby",
+    "harness": "formal/wcb_coherence_ordering_harness.sv",
+    "engine": "smtbmc --nopresat z3 (yosys-slang SV-2017)",
+    "tasks_total": 9,
+    "tasks_passed": 9,
+    "mutants_killed": 4,
+    "mutants_total": 4,
+    "tasks": {
+      "prove": {"mode": "prove", "depth": 4, "geometry": "WCB_ENTRIES=2, LINE_WORDS=2, TAG_W=2 (4 lines)", "result": "PASS", "elapsed_s": 93},
+      "prove_2l_4w": {"mode": "prove", "depth": 4, "geometry": "WCB_ENTRIES=2, LINE_WORDS=4, TAG_W=1 (2 lines x 4 words)", "result": "PASS", "elapsed_s": 381},
+      "bmc": {"mode": "bmc", "depth": 8, "geometry": "WCB_ENTRIES=2, LINE_WORDS=2, TAG_W=2", "result": "PASS", "elapsed_s": 345},
+      "bmc_64b_4e": {"mode": "bmc", "depth": 4, "geometry": "WCB_ENTRIES=4, LINE_WORDS=8 (64B), TAG_W=2", "result": "PASS", "elapsed_s": 21},
+      "cover": {"mode": "cover", "depth": 12, "coverpoints_reached": 10, "result": "PASS", "elapsed_s": 166},
+      "mutant_drop_old_byte": {"define": "MOSAIC_WCB_MUTANT_DROP_OLD_BYTE", "expect": "fail", "result": "KILLED", "fail_step": 4, "elapsed_s": 20},
+      "mutant_stale_fwd": {"define": "MOSAIC_WCB_MUTANT_STALE_FWD", "expect": "fail", "result": "KILLED", "fail_step": 3, "elapsed_s": 14},
+      "mutant_coalesce_nc_io": {"define": "MOSAIC_WCB_MUTANT_COALESCE_NC_IO", "expect": "fail", "result": "KILLED", "fail_step": 3, "elapsed_s": 8},
+      "mutant_ignore_ext_snoop": {"define": "MOSAIC_WCB_MUTANT_IGNORE_EXT_SNOOP", "expect": "fail", "result": "KILLED", "fail_step": 2, "elapsed_s": 3}
+    }
+  },
+  "verilator_unit_tb": {
+    "tb_file": "sim/tb/tb_w26_wcb_unit.cpp",
+    "verilator_wall_clean": true,
+    "slang_tidy_semantic_clean": true,
+    "pass": true,
+    "errors": 0,
+    "checks": 300869,
+    "cycles": 129329,
+    "enq_ops": 60036,
+    "line_drains": 13484,
+    "beat_drains": 37787,
+    "full_fwd_hits": 3511,
+    "partial_hazards": 2409,
+    "ext_snoop_hits": 753
+  }
+}

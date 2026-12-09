@@ -1,0 +1,58 @@
+[tasks]
+bmc
+prove
+prove_2l_4w
+cover
+bmc_64b_4e
+mutant_drop_old_byte
+mutant_stale_fwd
+mutant_coalesce_nc_io
+mutant_ignore_ext_snoop
+
+[options]
+bmc: mode bmc
+bmc: depth 8
+prove: mode prove
+prove: depth 4
+prove_2l_4w: mode prove
+prove_2l_4w: depth 4
+cover: mode cover
+cover: depth 12
+bmc_64b_4e: mode bmc
+bmc_64b_4e: depth 4
+mutant_drop_old_byte: mode bmc
+mutant_drop_old_byte: depth 8
+mutant_drop_old_byte: expect fail
+mutant_stale_fwd: mode bmc
+mutant_stale_fwd: depth 8
+mutant_stale_fwd: expect fail
+mutant_coalesce_nc_io: mode bmc
+mutant_coalesce_nc_io: depth 8
+mutant_coalesce_nc_io: expect fail
+mutant_ignore_ext_snoop: mode bmc
+mutant_ignore_ext_snoop: depth 8
+mutant_ignore_ext_snoop: expect fail
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+plugin -i /Users/flare/mosaic-ref/eda/yosys-slang/build/slang.so
+
+bmc: read_slang --single-unit -D FORMAL -I. --top wcb_coherence_ordering_harness mosaic_wcb.sv wcb_coherence_ordering_harness.sv
+prove: read_slang --single-unit -D FORMAL -I. --top wcb_coherence_ordering_harness mosaic_wcb.sv wcb_coherence_ordering_harness.sv
+prove_2l_4w: read_slang --single-unit -D FORMAL -GWCB_ENTRIES=2 -GLINE_WORDS=4 -GTAG_W=1 -I. --top wcb_coherence_ordering_harness mosaic_wcb.sv wcb_coherence_ordering_harness.sv
+cover: read_slang --single-unit -D FORMAL -D FORMAL_COVER -I. --top wcb_coherence_ordering_harness mosaic_wcb.sv wcb_coherence_ordering_harness.sv
+bmc_64b_4e: read_slang --single-unit -D FORMAL -GWCB_ENTRIES=4 -GLINE_WORDS=8 -GTAG_W=2 -I. --top wcb_coherence_ordering_harness mosaic_wcb.sv wcb_coherence_ordering_harness.sv
+mutant_drop_old_byte: read_slang --single-unit -D FORMAL -D MOSAIC_WCB_MUTANT_DROP_OLD_BYTE -I. --top wcb_coherence_ordering_harness mosaic_wcb.sv wcb_coherence_ordering_harness.sv
+mutant_stale_fwd: read_slang --single-unit -D FORMAL -D MOSAIC_WCB_MUTANT_STALE_FWD -I. --top wcb_coherence_ordering_harness mosaic_wcb.sv wcb_coherence_ordering_harness.sv
+mutant_coalesce_nc_io: read_slang --single-unit -D FORMAL -D MOSAIC_WCB_MUTANT_COALESCE_NC_IO -I. --top wcb_coherence_ordering_harness mosaic_wcb.sv wcb_coherence_ordering_harness.sv
+mutant_ignore_ext_snoop: read_slang --single-unit -D FORMAL -D MOSAIC_WCB_MUTANT_IGNORE_EXT_SNOOP -I. --top wcb_coherence_ordering_harness mosaic_wcb.sv wcb_coherence_ordering_harness.sv
+
+prep -flatten -top wcb_coherence_ordering_harness
+memory_map
+opt -full
+
+[files]
+rtl/core/mosaic_wcb.sv
+formal/wcb_coherence_ordering_harness.sv
