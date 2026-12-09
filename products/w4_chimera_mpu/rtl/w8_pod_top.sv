@@ -19,6 +19,7 @@ lint_off -rule PINMISSING -file "*" -match "*c1_donor_*_cnt_o*"
 lint_off -rule PINMISSING -file "*" -match "*l0_bank*_hits_o*"
 lint_off -rule PINMISSING -file "*" -match "*mode_transition_cyc_o*"
 lint_off -rule PINMISSING -file "*" -match "*last_transition_cyc_o*"
+lint_off -rule PINMISSING -file "*" -match "*tma_pmu_*"
 `verilog
 `endif
 
@@ -32,6 +33,10 @@ lint_off -rule PINMISSING -file "*" -match "*last_transition_cyc_o*"
 /* verilator lint_on UNUSEDSIGNAL */
 `include "mosaic_pkg.sv"
 `include "mosaic_uop_pkg.sv"
+`ifndef W4_POD_TOP_SV_
+`include "w4_pod_top.sv"
+`default_nettype none
+`endif
 
 module w8_pod_top #(
     parameter logic [63:0] CORE0_RESET_PC          = mosaic_cfg_pkg::MOSAIC_RESET_VECTOR,
@@ -68,6 +73,9 @@ module w8_pod_top #(
     parameter bit          CHIMERA_NANO_EN         = 1'b0,
     parameter int unsigned CORE_TLB_SETS           = 16,
     parameter int unsigned CORE_TLB_WAYS           = 4,
+    parameter bit          ENABLE_TMA_PMU          = 1'b0,
+    parameter int unsigned POD_STEER_MODE          = 1,
+    parameter int unsigned POD_STEER_BIAS          = 2,
     localparam int unsigned XLEN                   = mosaic_cfg_pkg::MOSAIC_XLEN,
     localparam int unsigned FETCH_N                = mosaic_cfg_pkg::MOSAIC_FETCH_OUTSTANDING,
     localparam int unsigned REQ_ID_W               = (FETCH_N <= 1) ? 1 : $clog2(FETCH_N),
@@ -285,7 +293,9 @@ module w8_pod_top #(
     output logic [31:0]                   l0_bank0_hits_o,
     output logic [31:0]                   l0_bank1_hits_o,
     output logic [31:0]                   mode_transition_cyc_o,
-    output logic [31:0]                   last_transition_cyc_o
+    output logic [31:0]                   last_transition_cyc_o,
+    output logic [28*32-1:0]              c0_tma_pmu_flat_o,
+    output logic [8*32-1:0]               pod_tma_pmu_flat_o
 );
 
   w4_pod_top #(
@@ -322,7 +332,10 @@ module w8_pod_top #(
       .COLD_SHADOW_BANK_EN     (COLD_SHADOW_BANK_EN),
       .CHIMERA_NANO_EN         (CHIMERA_NANO_EN),
       .CORE_TLB_SETS           (CORE_TLB_SETS),
-      .CORE_TLB_WAYS           (CORE_TLB_WAYS)
+      .CORE_TLB_WAYS           (CORE_TLB_WAYS),
+      .ENABLE_TMA_PMU          (ENABLE_TMA_PMU),
+      .POD_STEER_MODE          (POD_STEER_MODE),
+      .POD_STEER_BIAS          (POD_STEER_BIAS)
   ) u_pod_core (
       .clk_i                    (clk_i),
       .rst_ni                   (rst_ni),
@@ -518,7 +531,9 @@ module w8_pod_top #(
       .l0_bank0_hits_o          (l0_bank0_hits_o),
       .l0_bank1_hits_o          (l0_bank1_hits_o),
       .mode_transition_cyc_o    (mode_transition_cyc_o),
-      .last_transition_cyc_o    (last_transition_cyc_o)
+      .last_transition_cyc_o    (last_transition_cyc_o),
+      .c0_tma_pmu_flat_o        (c0_tma_pmu_flat_o),
+      .pod_tma_pmu_flat_o       (pod_tma_pmu_flat_o)
   );
 
 endmodule : w8_pod_top

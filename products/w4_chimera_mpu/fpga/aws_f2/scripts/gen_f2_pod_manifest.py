@@ -229,7 +229,7 @@ def build_pod_geometry(cfg: dict) -> dict:
             "l1i_ways": 4,
             "l1d_sets": cfg["l1_sets"],
             "l1d_ways": 4,
-            "mshrs": 2,
+            "mshrs": cfg.get("mshrs", 2),
         },
         "vector": {
             "vlen": 128,
@@ -259,6 +259,10 @@ def main() -> int:
     parser.add_argument("--lq", type=int, default=0)
     parser.add_argument("--sq", type=int, default=0)
     parser.add_argument("--l1-sets", type=int, default=0)
+    parser.add_argument("--mshrs", type=int, default=0)
+    parser.add_argument("--idec", type=int, default=0)
+    parser.add_argument("--lsu-units", type=int, default=0)
+    parser.add_argument("--muldiv-units", type=int, default=0)
     parser.add_argument("--tlb-sets", type=int, default=0)
     parser.add_argument("--tlb-ways", type=int, default=0)
     parser.add_argument("--br-ckpts", type=int, default=4)
@@ -285,6 +289,14 @@ def main() -> int:
         cfg["sq"] = args.sq
     if args.l1_sets > 0:
         cfg["l1_sets"] = args.l1_sets
+    if args.mshrs > 0:
+        cfg["mshrs"] = args.mshrs
+    if args.idec > 0:
+        cfg["idec"] = args.idec
+    if args.lsu_units > 0:
+        cfg["lsu_units"] = args.lsu_units
+    if args.muldiv_units > 0:
+        cfg["muldiv_units"] = args.muldiv_units
 
     out_dir = (
         pathlib.Path(args.out).resolve()

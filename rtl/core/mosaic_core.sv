@@ -26,6 +26,7 @@
 lint_off -rule PINMISSING -file "*" -match "*dmem_req_pbmt_o*"
 lint_off -rule PINMISSING -file "*" -match "*o_coh_cmo_*"
 lint_off -rule PINMISSING -file "*" -match "*pod_donor_*"
+lint_off -rule PINMISSING -file "*" -match "*tma_pmu_*"
 `verilog
 `endif
 
@@ -349,7 +350,13 @@ module mosaic_core #(
     // Wave 25 Track B/C: True Dual-Backend Pod physical cluster pruning & lean F2 TLB geometry
     parameter bit          POD_DONOR_CAPABLE       = 1'b0,
     parameter int unsigned CORE_TLB_SETS           = 16,
-    parameter int unsigned CORE_TLB_WAYS           = 4
+    parameter int unsigned CORE_TLB_WAYS           = 4,
+    // Wave 25.5 Track 1: Zero-critical-path Top-Down TMA hardware PMU (0 = 0 synthesis gates)
+    parameter bit          ENABLE_TMA_PMU          = 1'b0,
+    // Wave 25.5 Fix 3: FUSED donor steering (0 = Wave 25 legacy least-occupied,
+    // 1 = Branch-Local + Locality-First + Producer-Affinity + Saturation-Overflow)
+    parameter int unsigned POD_STEER_MODE          = 1,
+    parameter int unsigned POD_STEER_BIAS          = 2
 ) (
     input  logic                        clk,
     input  logic                        rst,
@@ -1051,6 +1058,7 @@ module mosaic_core #(
     output logic [MC_POD_HALF_CLU-1:0]                    pod_donor_m_ins1_valid_o,
     output logic [MC_POD_HALF_CLU*MC_POD_INS_PAY_W-1:0]   pod_donor_m_ins1_pay_o,
     input  logic [MC_POD_HALF_CLU-1:0]                    pod_donor_m_room1_i          = '0,
+    input  logic [MC_POD_HALF_CLU*8-1:0]                  pod_donor_m_iq_cnt_i         = '0,
     output logic                                          pod_donor_m_md_valid_o,
     output logic [MC_POD_MD_PAY_W-1:0]                    pod_donor_m_md_pay_o,
     input  logic                                          pod_donor_m_md_ready_i       = 1'b0,
@@ -1093,7 +1101,8 @@ module mosaic_core #(
     output logic [3:0]                                    pod_donor_local_issue_inc_o,
     output logic [3:0]                                    pod_donor_local_exec_inc_o,
     output logic [3:0]                                    pod_donor_local_wb_inc_o,
-    output logic [3:0]                                    pod_donor_worker_exec_inc_o
+    output logic [3:0]                                    pod_donor_worker_exec_inc_o,
+    output logic [28*32-1:0]                              tma_pmu_flat_o
 );
 
   /* verilator lint_off UNUSEDPARAM */
@@ -1731,6 +1740,8 @@ module mosaic_core #(
   logic [31:0]               c_bp_unauth [0:CORE_CLUSTERS-1];
   logic [31:0]               c_bp_flush [0:CORE_CLUSTERS-1];
   logic [31:0]               c_count [0:CORE_CLUSTERS-1];
+  // Steering-only occupancy view handed to u_disp (== c_count unless FUSED donor steering)
+  logic [31:0]               c_count_disp [0:CORE_CLUSTERS-1];
   // Issue-queue occupancy summed over cycles, so the case can report a mean
   // depth: the resource that becomes binding as allocation widens.
   logic [31:0]               iq_occ_sum;
@@ -2413,20 +2424,30 @@ module mosaic_core #(
                                                 (CORE_CACHE_LINE_BYTES == 64) &&
                                                 (CORE_L1D_SETS >= 4);
   localparam int unsigned CORE_NB_LD_N        = CORE_L1D_NB_EN
-                                              ? ((CORE_MSHR_ENTRIES > 4) ? 8 : 4) : 1;
+                                              ? ((CORE_MSHR_ENTRIES > 8) ? 16 : ((CORE_MSHR_ENTRIES > 4) ? 8 : 4)) : 1;
   localparam int unsigned CORE_NB_LD_W        = (CORE_NB_LD_N > 1) ? $clog2(CORE_NB_LD_N) : 1;
-  localparam int unsigned CORE_DC_ID_W        = CORE_L1D_NB_EN ? 4 : CORE_LSU_PIPE_W;
+  localparam int unsigned CORE_DC_ID_W        = CORE_L1D_NB_EN
+                                              ? ((CORE_MSHR_ENTRIES > 8) ? 5 : 4) : CORE_LSU_PIPE_W;
   localparam int unsigned CORE_DC_MAX_OUT_RAW = CORE_L1D_NB_EN
                                               ? (CORE_LSU_N + 3 + CORE_NB_LD_N)
                                               : ((CORE_LSU_N >= 2) ? CORE_LSU_N : 2);
-  localparam int unsigned CORE_DC_MAX_OUT     = (CORE_DC_MAX_OUT_RAW <= 16) ? CORE_DC_MAX_OUT_RAW : 16;
-  localparam logic [3:0]  CORE_DC_ID_IMC      = 4'd4;
-  localparam logic [3:0]  CORE_DC_ID_VEC      = 4'd5;
-  localparam logic [3:0]  CORE_DC_ID_PF       = 4'd6;
+  localparam int unsigned CORE_DC_MAX_OUT_CAP = (CORE_MSHR_ENTRIES > 8) ? 24 : 16;
+  localparam int unsigned CORE_DC_MAX_OUT     = (CORE_DC_MAX_OUT_RAW <= CORE_DC_MAX_OUT_CAP)
+                                              ? CORE_DC_MAX_OUT_RAW : CORE_DC_MAX_OUT_CAP;
+  localparam logic [CORE_DC_ID_W-1:0] CORE_DC_ID_IMC = CORE_DC_ID_W'(4);
+  localparam logic [CORE_DC_ID_W-1:0] CORE_DC_ID_VEC = CORE_DC_ID_W'(5);
+  localparam logic [CORE_DC_ID_W-1:0] CORE_DC_ID_PF  = CORE_DC_ID_W'(6);
   localparam bit          CORE_L1D_PF_EN      = CORE_L1D_NB_EN && CORE_L1D_DUAL_BANK;
   logic [CORE_LSU_PIPE_W-1:0] ep_mem_req_id, ep_mem_rsp_id;
   // Wave 10D-3 hoisted non-blocking L1D / 2-bank / pipelined-dmem signals
-  logic [4:0]                 dmem_ep_inflight_q;
+  // Wave 25.5 Fix 2: pipelined MEM_OWN_EP refill/writeback beat window scales with
+  // the L1D MSHR count (16 beats = 2 lines for MSHR<=2, bit-identical; up to 64
+  // beats = 8 concurrent 64B lines for MSHR>=8). The prefetcher keeps 4 beats of
+  // headroom below the window (12/16 at the legacy point).
+  localparam int unsigned CORE_DMEM_PIPE_MAX_BEATS =
+      (CORE_MSHR_ENTRIES <= 2) ? 16 : ((CORE_MSHR_ENTRIES >= 8) ? 64 : (8 * CORE_MSHR_ENTRIES));
+  localparam int unsigned CORE_DMEM_PF_MAX_BEATS   = CORE_DMEM_PIPE_MAX_BEATS - 4;
+  logic [6:0]                 dmem_ep_inflight_q;
   logic                       dmem_ep_cpu_q;
   logic                       nb_ld_any_valid_c;
   logic                       nb_ld0_elig_c;
@@ -14111,10 +14132,13 @@ module mosaic_core #(
     assign pod_donor_local_exec_inc_o  = 4'd0;
     assign pod_donor_local_wb_inc_o    = 4'd0;
     assign pod_donor_worker_exec_inc_o = 4'd0;
+    for (genvar gcd = 0; gcd < CORE_CLUSTERS; gcd++) begin : g_cnt_disp_passthru
+      assign c_count_disp[gcd] = c_count[gcd];
+    end
     /* verilator lint_off UNUSEDSIGNAL */
     wire _unused_pod_donor_off = &{1'b0, pod_donor_master_en_i, pod_donor_worker_en_i,
                                    pod_donor_exit_flush_i, pod_donor_m_room0_i,
-                                   pod_donor_m_room1_i, pod_donor_m_md_ready_i,
+                                   pod_donor_m_room1_i, pod_donor_m_iq_cnt_i, pod_donor_m_md_ready_i,
                                    pod_donor_m_wb_valid_i, pod_donor_m_wb_ev_i,
                                    pod_donor_m_redir_valid_i, pod_donor_m_redir_pay_i,
                                    pod_donor_w_ins0_valid_i, pod_donor_w_ins0_pay_i,
@@ -14214,6 +14238,240 @@ module mosaic_core #(
       end
     end
 
+    // =========================================================================
+    // Wave 25.5 Fix 3: Combinational-Loop-Free All-Lane Branch-Local +
+    // Locality-First + Producer-Affinity + Saturation-Overflow Crossbar
+    //   - Upstream slots u in 0..4*POD_HALF_CLU-1:
+    //       0..HALF-1      : c_ins[0..HALF-1]       (rdy = phys_ins0_rdy_w[k])
+    //       HALF..2*HALF-1 : c_ins1[0..HALF-1]      (rdy = CORE_CLU_DUAL_INS & phys_ins1_rdy_w[k])
+    //       2*HALF..3*HALF-1: c_ins[HALF..2*HALF-1] (rdy = pod_donor_m_room0_i[k] & !flush)
+    //       3*HALF..4*HALF-1: c_ins1[HALF..2*HALF-1](rdy = CORE_CLU_DUAL_INS & pod_donor_m_room1_i[k] & !flush)
+    //   - Because c_ins*_ready depends ONLY on registered IQ/ring room and
+    //     count(src_fire) <= count(sink_rdy), 100% of accepted uops receive a
+    //     unique ready sink with ZERO combinational loops and ZERO dropped uops.
+    //   - Priority order in FUSED Master mode (`pod_donor_master_en_i && POD_STEER_MODE!=0`):
+    //       (0) Shared MULDIV / FP uops stay pinned 1-to-1 on their exact local cluster.
+    //       (1) ALL Branch / JAL / JALR / Fused-Branch uops across ALL lanes pin to
+    //           Local Slice-0 ready sinks FIRST (eliminating +2..3c remote mispredicts!).
+    //       (2) Unready Donor-Produced consumer ALU uops (`pod_tag_on_donor_q[src_tag]`)
+    //           steer directly to Donor Slice-1 ready sinks for 0c intra-Worker bypass!
+    //       (3) Local-Affine ALU uops fill Local Slice-0 ready sinks up to the local
+    //           saturation threshold (`loc_alu_cap_v`), spilling excess ILP bursts to
+    //           Donor Slice-1 ready sinks (and falling back to any free ready sink).
+    // =========================================================================
+    /* verilator lint_off UNUSEDPARAM */
+    localparam int unsigned POD_XBAR_N       = 4 * POD_HALF_CLU;
+    localparam int unsigned POD_IQ_DEPTH     = mosaic_cfg_pkg::MOSAIC_IQ_ENTRIES;
+    localparam int unsigned POD_LOC_SOFT_CAP = (POD_IQ_DEPTH >= 12) ? (POD_IQ_DEPTH - 4)
+                                             : ((POD_IQ_DEPTH >= 7) ? (POD_IQ_DEPTH - 3)
+                                             : ((POD_IQ_DEPTH > 2)  ? (POD_IQ_DEPTH - 1) : 1));
+    /* verilator lint_on UNUSEDPARAM */
+
+    localparam int unsigned POD_W_WU_SRCS = 4 * POD_HALF_CLU + 1;
+    localparam bit          POD_IS_WORKER = (HART_ID != 0);
+    localparam int unsigned POD_W_REC_N   = !POD_IS_WORKER ? 0
+                                          : ((POD_HALF_CLU >= 2) ? 8
+                                          : ((POD_IQ_DEPTH <= 4) ? 0 : 4));
+    localparam int unsigned POD_W_REC_DIM = (POD_W_REC_N > 0) ? POD_W_REC_N : 1;
+    localparam int unsigned POD_W_REC_W   = (POD_W_REC_N <= 2) ? 1 : $clog2(POD_W_REC_N);
+
+    logic [7:0]                   pod_br_thrash_q;
+    wire pod_serial_br_phase_c = (POD_HALF_CLU >= 2) && !POD_IS_WORKER &&
+                                 pod_donor_master_en_i &&
+                                 (POD_STEER_MODE != 0) &&
+                                 (pod_br_thrash_q >= 8'd32);
+
+    // 0-cycle Intra-Worker Wakeup Broadcast + Recent-WB Insert-Snoop CAM (`u_c1` only):
+    // Closes 100% of the T+2..T+5 Worker->Master->Worker wakeup round-trip blind spot across
+    // wb0, wb1, fus_wb0, fus_wb1, and donated md_wb without ever dropping Master `w_wux`,
+    // while pruning 100% of Worker-only wakeup/CAM gates from Master `u_c0` (`HART_ID==0`)!
+    logic [POD_W_WU_SRCS-1:0]         w_loc_src_v_c;
+    logic [CORE_TAG_W-1:0]            w_loc_src_t_c [0:POD_W_WU_SRCS-1];
+    logic [CORE_IGEN_W-1:0]           w_loc_src_g_c [0:POD_W_WU_SRCS-1];
+    logic [CORE_XLEN-1:0]             w_loc_src_d_c [0:POD_W_WU_SRCS-1];
+    logic [CORE_EWU_N-1:0]            w_eff_wux_v_c;
+    logic [CORE_EWU_N*CORE_TAG_W-1:0]  w_eff_wux_t_c;
+    logic [CORE_EWU_N*CORE_IGEN_W-1:0] w_eff_wux_g_c;
+    logic [CORE_EWU_N*CORE_XLEN-1:0]   w_eff_wux_d_c;
+
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [POD_W_REC_DIM-1:0]         w_rec_v_q;
+    logic [POD_W_REC_W-1:0]           w_rec_wr_ptr_q;
+    logic [CORE_TAG_W-1:0]            w_rec_t_q [0:POD_W_REC_DIM-1];
+    logic [CORE_IGEN_W-1:0]           w_rec_g_q [0:POD_W_REC_DIM-1];
+    logic [CORE_XLEN-1:0]             w_rec_d_q [0:POD_W_REC_DIM-1];
+    /* verilator lint_on UNUSEDSIGNAL */
+
+    if (POD_IS_WORKER) begin : g_pod_worker_wu_ovl
+      always_comb begin : comb_worker_local_wu_overlay
+        logic [POD_W_WU_SRCS-1:0] inj_done_v;
+        w_eff_wux_v_c = w_wux_v;
+        w_eff_wux_t_c = w_wux_t;
+        w_eff_wux_g_c = w_wux_g;
+        w_eff_wux_d_c = w_wux_d;
+        inj_done_v    = '0;
+        if (pod_donor_worker_en_i && (CORE_EXTRA_WU > 0)) begin
+          for (int unsigned src = 0; src < POD_W_WU_SRCS; src++) begin
+            if (w_loc_src_v_c[src]) begin
+              for (int unsigned s = 0; s < CORE_EWU_N; s++) begin
+                if ((s < CORE_EXTRA_WU) && !inj_done_v[src] && !w_eff_wux_v_c[s]) begin
+                  w_eff_wux_v_c[s]                            = 1'b1;
+                  w_eff_wux_t_c[s*CORE_TAG_W +: CORE_TAG_W]   = w_loc_src_t_c[src];
+                  w_eff_wux_g_c[s*CORE_IGEN_W +: CORE_IGEN_W] = w_loc_src_g_c[src];
+                  w_eff_wux_d_c[s*CORE_XLEN +: CORE_XLEN]     = w_loc_src_d_c[src];
+                  inj_done_v[src]                             = 1'b1;
+                end
+              end
+            end
+          end
+        end
+      end
+    end else begin : g_pod_master_wu_passthru
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic _unused_m_wloc_c;
+      always_comb begin
+        _unused_m_wloc_c = |w_loc_src_v_c;
+        for (int unsigned s = 0; s < POD_W_WU_SRCS; s++) begin
+          _unused_m_wloc_c ^= (^w_loc_src_t_c[s]) ^ (^w_loc_src_g_c[s]) ^ (^w_loc_src_d_c[s]);
+        end
+      end
+      /* verilator lint_on UNUSEDSIGNAL */
+      assign w_eff_wux_v_c = w_wux_v;
+      assign w_eff_wux_t_c = w_wux_t;
+      assign w_eff_wux_g_c = w_wux_g;
+      assign w_eff_wux_d_c = w_wux_d;
+    end
+
+    if (POD_W_REC_N > 0) begin : g_pod_w_rec_cam
+      always_ff @(posedge clk) begin : ff_w_rec_ctrl
+        logic [3:0] push_cnt_v;
+        if (rst || !pod_donor_worker_en_i || pod_donor_w_flush_i ||
+            pod_donor_w_pflush_v_i || pod_donor_exit_flush_i) begin
+          w_rec_v_q      <= '0;
+          w_rec_wr_ptr_q <= '0;
+        end else begin
+          push_cnt_v = 4'd0;
+          for (int unsigned src = 0; src < POD_W_WU_SRCS; src++) begin
+            if (w_loc_src_v_c[src] && (push_cnt_v < 4'd4)) begin
+              w_rec_v_q[w_rec_wr_ptr_q + push_cnt_v[POD_W_REC_W-1:0]] <= 1'b1;
+              push_cnt_v = push_cnt_v + 4'd1;
+            end
+          end
+          w_rec_wr_ptr_q <= w_rec_wr_ptr_q + push_cnt_v[POD_W_REC_W-1:0];
+        end
+      end
+
+      always_ff @(posedge clk) begin : ff_w_rec_pay
+        logic [3:0] push_cnt_v;
+        push_cnt_v = 4'd0;
+        if (pod_donor_worker_en_i) begin
+          for (int unsigned src = 0; src < POD_W_WU_SRCS; src++) begin
+            if (w_loc_src_v_c[src] && (push_cnt_v < 4'd4)) begin
+              w_rec_t_q[w_rec_wr_ptr_q + push_cnt_v[POD_W_REC_W-1:0]] <= w_loc_src_t_c[src];
+              w_rec_g_q[w_rec_wr_ptr_q + push_cnt_v[POD_W_REC_W-1:0]] <= w_loc_src_g_c[src];
+              w_rec_d_q[w_rec_wr_ptr_q + push_cnt_v[POD_W_REC_W-1:0]] <= w_loc_src_d_c[src];
+              push_cnt_v = push_cnt_v + 4'd1;
+            end
+          end
+        end
+      end
+    end else begin : g_no_pod_w_rec_cam
+      assign w_rec_v_q      = '0;
+      assign w_rec_wr_ptr_q = '0;
+      for (genvar gr = 0; gr < POD_W_REC_DIM; gr++) begin : g_tie_w_rec
+        assign w_rec_t_q[gr] = '0;
+        assign w_rec_g_q[gr] = '0;
+        assign w_rec_d_q[gr] = '0;
+      end
+    end
+    logic [POD_XBAR_N-1:0]        xb_sink_rdy_c;
+    logic [POD_XBAR_N-1:0]        xb_dst_v_c;
+    logic [POD_INS_PAY_W-1:0]     xb_dst_pay_c  [0:POD_XBAR_N-1];
+    logic [POD_HALF_CLU-1:0]      xb_fold_loc_c;
+
+    for (genvar gx = 0; gx < POD_HALF_CLU; gx++) begin : g_xb_pack
+      localparam int unsigned HX = gx + POD_HALF_CLU;
+      // Gate Donor-ring spill ports (`dnr_r0_c`/`dnr_r1_c`) during high-mispredict serial branch
+      // phases until ALL Local Slice-0 clusters genuinely saturate (`c_count == POD_IQ_DEPTH`) and
+      // Donor IQ `gx` is empty, preventing `hx` from leaking serial branch-producer chains onto
+      // the +3c Donor Ring while Local Slice 0 still has open 4-ALU local capacity!
+      wire dnr_spill_en_c = !pod_serial_br_phase_c ||
+                            ((c_count[0] >= 32'(POD_IQ_DEPTH)) &&
+                             (c_count[POD_HALF_CLU-1] >= 32'(POD_IQ_DEPTH)) &&
+                             (pod_donor_m_iq_cnt_i[gx*8 +: 8] == 8'd0));
+      wire dnr_r0_c = dnr_spill_en_c && pod_donor_m_room0_i[gx] && !br_rec_fire_c && !redirect_valid;
+      wire dnr_r1_c = !pod_serial_br_phase_c && dnr_spill_en_c && CORE_CLU_DUAL_INS &&
+                      pod_donor_m_room1_i[gx] && !br_rec_fire_c && !redirect_valid;
+      wire loc_r1_c = CORE_CLU_DUAL_INS && phys_ins1_rdy_w[gx];
+
+      // Purely registered Locality-First Fold Permutation on W8 Pod (`POD_HALF_CLU >= 2`):
+      // While Local Cluster `gx` has headroom (`c_count[gx] < POD_LOC_SOFT_CAP`), fold `u_disp`'s
+      // primary walk port `c_ins[HX]` directly onto `Local[gx].ins1` (0c local execution, 0 ready
+      // starvation!) and map wide-bundle overflow `c_ins1[gx]` onto `Donor[gx].ins0`; once Local
+      // Cluster `gx` reaches `POD_LOC_SOFT_CAP`, unfold `c_ins[HX]` onto `Donor[gx].ins0`!
+      assign xb_fold_loc_c[gx] = (POD_HALF_CLU >= 2) && CORE_CLU_DUAL_INS &&
+                                 pod_donor_master_en_i && (POD_STEER_MODE != 0) &&
+                                 loc_r1_c &&
+                                 (c_count[gx] < 32'(pod_serial_br_phase_c ? (POD_IQ_DEPTH - 1) : POD_LOC_SOFT_CAP));
+
+      assign xb_sink_rdy_c[gx]                  = phys_ins0_rdy_w[gx];
+      assign xb_sink_rdy_c[POD_HALF_CLU + gx]   = loc_r1_c;
+      assign xb_sink_rdy_c[2*POD_HALF_CLU + gx] = dnr_r0_c;
+      assign xb_sink_rdy_c[3*POD_HALF_CLU + gx] = dnr_r1_c;
+
+      wire [POD_INS_PAY_W-1:0] pay_c0_c = {
+          c_ins_uop[gx], c_ins_meta[gx], c_ins_imm[gx],
+          c_s1_tag[gx], c_s1_gen[gx], c_s1_rdy[gx], c_s1_val[gx],
+          c_s2_tag[gx], c_s2_gen[gx], c_s2_rdy[gx], c_s2_val[gx],
+          c_s3_tag[gx], c_s3_gen[gx], c_s3_rdy[gx], c_s3_val[gx],
+          c_dst_tag[gx], c_dst_gen[gx]
+      };
+      wire [POD_INS_PAY_W-1:0] pay_c1_c = {
+          c_ins1_uop[gx], c_ins1_meta[gx], c_ins1_imm[gx],
+          c_ins1_s1_tag[gx], c_ins1_s1_gen[gx], c_ins1_s1_rdy[gx], c_ins1_s1_val[gx],
+          c_ins1_s2_tag[gx], c_ins1_s2_gen[gx], c_ins1_s2_rdy[gx], c_ins1_s2_val[gx],
+          c_ins1_s3_tag[gx], c_ins1_s3_gen[gx], c_ins1_s3_rdy[gx], c_ins1_s3_val[gx],
+          c_ins1_dst_tag[gx], c_ins1_dst_gen[gx]
+      };
+      wire [POD_INS_PAY_W-1:0] pay_h0_c = {
+          c_ins_uop[HX], c_ins_meta[HX], c_ins_imm[HX],
+          c_s1_tag[HX], c_s1_gen[HX], c_s1_rdy[HX], c_s1_val[HX],
+          c_s2_tag[HX], c_s2_gen[HX], c_s2_rdy[HX], c_s2_val[HX],
+          c_s3_tag[HX], c_s3_gen[HX], c_s3_rdy[HX], c_s3_val[HX],
+          c_dst_tag[HX], c_dst_gen[HX]
+      };
+      wire [POD_INS_PAY_W-1:0] pay_h1_c = {
+          c_ins1_uop[HX], c_ins1_meta[HX], c_ins1_imm[HX],
+          c_ins1_s1_tag[HX], c_ins1_s1_gen[HX], c_ins1_s1_rdy[HX], c_ins1_s1_val[HX],
+          c_ins1_s2_tag[HX], c_ins1_s2_gen[HX], c_ins1_s2_rdy[HX], c_ins1_s2_val[HX],
+          c_ins1_s3_tag[HX], c_ins1_s3_gen[HX], c_ins1_s3_rdy[HX], c_ins1_s3_val[HX],
+          c_ins1_dst_tag[HX], c_ins1_dst_gen[HX]
+      };
+
+      wire fire_c0_c   = c_ins_valid[gx] && !c_ins_is_elim_c[gx];
+      wire fire_c1_c   = CORE_CLU_DUAL_INS && c_ins1_valid[gx] && !c_ins1_is_elim_c[gx];
+      wire fire_h0_c   = c_ins_valid[HX] && !c_ins_is_elim_c[HX];
+      wire fire_h1_c   = CORE_CLU_DUAL_INS && c_ins1_valid[HX] && !c_ins1_is_elim_c[HX];
+      wire c1_is_pin_c = (c_ins1_meta[gx].class_ == mosaic_uop_pkg::UOP_MULDIV) ||
+                         (c_ins1_meta[gx].class_ == mosaic_uop_pkg::UOP_FP) ||
+                         ((c_ins1_meta[gx].class_ != mosaic_uop_pkg::UOP_ALU) &&
+                          (c_ins1_meta[gx].class_ != mosaic_uop_pkg::UOP_BRANCH));
+      // Only unfold for c1_is_pin_c when BOTH loc_r1_c and dnr_r0_c are 1, preserving
+      // exact 1-to-1 equivalence between c_ins*_ready and xb_dst_v_c (0 drops, 0 dups)!
+      wire can_unfold_pin_c = loc_r1_c && dnr_r0_c && fire_c1_c && c1_is_pin_c;
+      wire fold_eff_c       = xb_fold_loc_c[gx] && !can_unfold_pin_c;
+
+      assign xb_dst_v_c[gx]                  = fire_c0_c && xb_sink_rdy_c[gx];
+      assign xb_dst_v_c[POD_HALF_CLU + gx]   = (fold_eff_c ? fire_h0_c : fire_c1_c) && xb_sink_rdy_c[POD_HALF_CLU + gx];
+      assign xb_dst_v_c[2*POD_HALF_CLU + gx] = (fold_eff_c ? fire_c1_c : fire_h0_c) && xb_sink_rdy_c[2*POD_HALF_CLU + gx];
+      assign xb_dst_v_c[3*POD_HALF_CLU + gx] = fire_h1_c && xb_sink_rdy_c[3*POD_HALF_CLU + gx];
+
+      assign xb_dst_pay_c[gx]                  = pay_c0_c;
+      assign xb_dst_pay_c[POD_HALF_CLU + gx]   = fold_eff_c ? pay_h0_c : pay_c1_c;
+      assign xb_dst_pay_c[2*POD_HALF_CLU + gx] = fold_eff_c ? pay_c1_c : pay_h0_c;
+      assign xb_dst_pay_c[3*POD_HALF_CLU + gx] = pay_h1_c;
+    end
+
     for (genvar c = 0; c < POD_HALF_CLU; c++) begin : g_cluster
       localparam int unsigned H = c + POD_HALF_CLU;
 
@@ -14226,6 +14484,15 @@ module mosaic_core #(
       logic                      w0_s1_r,   w1_s1_r, w0_s2_r, w1_s2_r, w0_s3_r, w1_s3_r;
       logic [CORE_XLEN-1:0]      w0_s1_v,   w1_s1_v, w0_s2_v, w1_s2_v, w0_s3_v, w1_s3_v;
 
+      // Unpack crossbar-steered Local Master insert payloads
+      logic [CORE_UOP_ID_W-1:0]  m0_uop,    m1_uop;
+      mosaic_uop_pkg::uop_meta_t m0_meta,   m1_meta;
+      logic [CORE_XLEN-1:0]      m0_imm,    m1_imm;
+      logic [CORE_TAG_W-1:0]     m0_s1_t,   m1_s1_t, m0_s2_t, m1_s2_t, m0_s3_t, m1_s3_t, m0_dst_t, m1_dst_t;
+      logic [CORE_IGEN_W-1:0]    m0_s1_g,   m1_s1_g, m0_s2_g, m1_s2_g, m0_s3_g, m1_s3_g, m0_dst_g, m1_dst_g;
+      logic                      m0_s1_r,   m1_s1_r, m0_s2_r, m1_s2_r, m0_s3_r, m1_s3_r;
+      logic [CORE_XLEN-1:0]      m0_s1_v,   m1_s1_v, m0_s2_v, m1_s2_v, m0_s3_v, m1_s3_v;
+
       assign {w0_uop, w0_meta, w0_imm,
               w0_s1_t, w0_s1_g, w0_s1_r, w0_s1_v,
               w0_s2_t, w0_s2_g, w0_s2_r, w0_s2_v,
@@ -14237,47 +14504,89 @@ module mosaic_core #(
               w1_s3_t, w1_s3_g, w1_s3_r, w1_s3_v,
               w1_dst_t, w1_dst_g} = pod_donor_w_ins1_pay_i[c*POD_INS_PAY_W +: POD_INS_PAY_W];
 
-      // Pack outgoing Master insert payloads for cluster H
+      assign {m0_uop, m0_meta, m0_imm,
+              m0_s1_t, m0_s1_g, m0_s1_r, m0_s1_v,
+              m0_s2_t, m0_s2_g, m0_s2_r, m0_s2_v,
+              m0_s3_t, m0_s3_g, m0_s3_r, m0_s3_v,
+              m0_dst_t, m0_dst_g} = xb_dst_pay_c[c];
+      assign {m1_uop, m1_meta, m1_imm,
+              m1_s1_t, m1_s1_g, m1_s1_r, m1_s1_v,
+              m1_s2_t, m1_s2_g, m1_s2_r, m1_s2_v,
+              m1_s3_t, m1_s3_g, m1_s3_r, m1_s3_v,
+              m1_dst_t, m1_dst_g} = xb_dst_pay_c[POD_HALF_CLU + c];
+
+      logic                      w0_s1_r_eff, w0_s2_r_eff, w0_s3_r_eff;
+      logic [CORE_XLEN-1:0]      w0_s1_v_eff, w0_s2_v_eff, w0_s3_v_eff;
+      logic                      w1_s1_r_eff, w1_s2_r_eff, w1_s3_r_eff;
+      logic [CORE_XLEN-1:0]      w1_s1_v_eff, w1_s2_v_eff, w1_s3_v_eff;
+
+      always_comb begin : comb_w_ins_rec_snoop
+        w0_s1_r_eff = w0_s1_r; w0_s1_v_eff = w0_s1_v;
+        w0_s2_r_eff = w0_s2_r; w0_s2_v_eff = w0_s2_v;
+        w0_s3_r_eff = w0_s3_r; w0_s3_v_eff = w0_s3_v;
+        w1_s1_r_eff = w1_s1_r; w1_s1_v_eff = w1_s1_v;
+        w1_s2_r_eff = w1_s2_r; w1_s2_v_eff = w1_s2_v;
+        w1_s3_r_eff = w1_s3_r; w1_s3_v_eff = w1_s3_v;
+        if ((POD_W_REC_N > 0) && pod_donor_worker_en_i) begin
+          for (int unsigned ri = 0; ri < POD_W_REC_DIM; ri++) begin
+            if (w_rec_v_q[ri]) begin
+              if (!w0_s1_r_eff && (w0_s1_t == w_rec_t_q[ri]) && (w0_s1_g == w_rec_g_q[ri])) begin
+                w0_s1_r_eff = 1'b1; w0_s1_v_eff = w_rec_d_q[ri];
+              end
+              if (!w0_s2_r_eff && (w0_s2_t == w_rec_t_q[ri]) && (w0_s2_g == w_rec_g_q[ri])) begin
+                w0_s2_r_eff = 1'b1; w0_s2_v_eff = w_rec_d_q[ri];
+              end
+              if (!w0_s3_r_eff && (w0_s3_t == w_rec_t_q[ri]) && (w0_s3_g == w_rec_g_q[ri])) begin
+                w0_s3_r_eff = 1'b1; w0_s3_v_eff = w_rec_d_q[ri];
+              end
+              if (!w1_s1_r_eff && (w1_s1_t == w_rec_t_q[ri]) && (w1_s1_g == w_rec_g_q[ri])) begin
+                w1_s1_r_eff = 1'b1; w1_s1_v_eff = w_rec_d_q[ri];
+              end
+              if (!w1_s2_r_eff && (w1_s2_t == w_rec_t_q[ri]) && (w1_s2_g == w_rec_g_q[ri])) begin
+                w1_s2_r_eff = 1'b1; w1_s2_v_eff = w_rec_d_q[ri];
+              end
+              if (!w1_s3_r_eff && (w1_s3_t == w_rec_t_q[ri]) && (w1_s3_g == w_rec_g_q[ri])) begin
+                w1_s3_r_eff = 1'b1; w1_s3_v_eff = w_rec_d_q[ri];
+              end
+            end
+          end
+        end
+      end
+
+      // Pack outgoing Master insert payloads for Donor Slice-1 cluster c
       assign pod_donor_m_ins0_valid_o[c] = pod_donor_master_en_i &&
-                                           c_ins_valid[H] && !c_ins_is_elim_c[H] &&
+                                           xb_dst_v_c[2*POD_HALF_CLU + c] &&
                                            !br_rec_fire_c && !redirect_valid;
-      assign pod_donor_m_ins0_pay_o[c*POD_INS_PAY_W +: POD_INS_PAY_W] = {
-          c_ins_uop[H], c_ins_meta[H], c_ins_imm[H],
-          c_s1_tag[H], c_s1_gen[H], c_s1_rdy[H], c_s1_val[H],
-          c_s2_tag[H], c_s2_gen[H], c_s2_rdy[H], c_s2_val[H],
-          c_s3_tag[H], c_s3_gen[H], c_s3_rdy[H], c_s3_val[H],
-          c_dst_tag[H], c_dst_gen[H]
-      };
+      assign pod_donor_m_ins0_pay_o[c*POD_INS_PAY_W +: POD_INS_PAY_W] = xb_dst_pay_c[2*POD_HALF_CLU + c];
       assign pod_donor_m_ins1_valid_o[c] = pod_donor_master_en_i && CORE_CLU_DUAL_INS &&
-                                           c_ins1_valid[H] && !c_ins1_is_elim_c[H] &&
+                                           xb_dst_v_c[3*POD_HALF_CLU + c] &&
                                            !br_rec_fire_c && !redirect_valid;
-      assign pod_donor_m_ins1_pay_o[c*POD_INS_PAY_W +: POD_INS_PAY_W] = {
-          c_ins1_uop[H], c_ins1_meta[H], c_ins1_imm[H],
-          c_ins1_s1_tag[H], c_ins1_s1_gen[H], c_ins1_s1_rdy[H], c_ins1_s1_val[H],
-          c_ins1_s2_tag[H], c_ins1_s2_gen[H], c_ins1_s2_rdy[H], c_ins1_s2_val[H],
-          c_ins1_s3_tag[H], c_ins1_s3_gen[H], c_ins1_s3_rdy[H], c_ins1_s3_val[H],
-          c_ins1_dst_tag[H], c_ins1_dst_gen[H]
-      };
+      assign pod_donor_m_ins1_pay_o[c*POD_INS_PAY_W +: POD_INS_PAY_W] = xb_dst_pay_c[3*POD_HALF_CLU + c];
 
       // Physical cluster insert mux (Worker vs Fused-Master vs Split/Lockstep folded)
       assign phys_ins0_v_c[c] = pod_donor_worker_en_i
                               ? pod_donor_w_ins0_valid_i[c]
-                              : (c_ins_valid[c] && !c_ins_is_elim_c[c]);
+                              : (pod_donor_master_en_i
+                                 ? xb_dst_v_c[c]
+                                 : (c_ins_valid[c] && !c_ins_is_elim_c[c]));
       assign phys_ins1_v_c[c] = pod_donor_worker_en_i
                               ? (CORE_CLU_DUAL_INS && pod_donor_w_ins1_valid_i[c])
                               : (pod_donor_master_en_i
-                                 ? (CORE_CLU_DUAL_INS && c_ins1_valid[c] && !c_ins1_is_elim_c[c])
+                                 ? (CORE_CLU_DUAL_INS && xb_dst_v_c[POD_HALF_CLU + c])
                                  : (CORE_CLU_DUAL_INS && c_ins_valid[H] && !c_ins_is_elim_c[H]));
 
-      // Strictly combinational-loop-free ready signals back to u_disp
+      // Strictly combinational-loop-free ready signals back to u_disp (exact 1-to-1 match with xb_fold_loc_c!)
       assign c_ins_ready[c]  = pod_donor_worker_en_i ? 1'b0 : phys_ins0_rdy_w[c];
-      assign c_ins1_ready[c] = (pod_donor_worker_en_i || !pod_donor_master_en_i) ? 1'b0 : phys_ins1_rdy_w[c];
+      assign c_ins1_ready[c] = (pod_donor_worker_en_i || !pod_donor_master_en_i) ? 1'b0
+                             : (xb_fold_loc_c[c] ? xb_sink_rdy_c[2*POD_HALF_CLU + c]
+                                                 : xb_sink_rdy_c[POD_HALF_CLU + c]);
       assign c_ins_ready[H]  = pod_donor_worker_en_i ? 1'b0
                              : (pod_donor_master_en_i
-                                ? (pod_donor_m_room0_i[c] && !br_rec_fire_c && !redirect_valid)
+                                ? (xb_fold_loc_c[c] ? xb_sink_rdy_c[POD_HALF_CLU + c]
+                                                    : xb_sink_rdy_c[2*POD_HALF_CLU + c])
                                 : (CORE_CLU_DUAL_INS ? phys_ins1_rdy_w[c] : 1'b0));
       assign c_ins1_ready[H] = (pod_donor_worker_en_i || !pod_donor_master_en_i) ? 1'b0
-                             : (CORE_CLU_DUAL_INS && pod_donor_m_room1_i[c] && !br_rec_fire_c && !redirect_valid);
+                             : xb_sink_rdy_c[3*POD_HALF_CLU + c];
 
       mosaic_uop_pkg::wb_event_t raw_wb_ev, raw_wb1_ev, raw_fus_wb_ev, raw_fus_wb1_ev;
       logic                      raw_wb_v,  raw_wb1_v,  raw_fus_wb_v,  raw_fus_wb1_v;
@@ -14297,42 +14606,42 @@ module mosaic_core #(
           .rst             (rst),
           .ins_valid       (phys_ins0_v_c[c]),
           .ins_ready       (phys_ins0_rdy_w[c]),
-          .ins_uop         (pod_donor_worker_en_i ? w0_uop   : c_ins_uop[c]),
-          .ins_meta        (pod_donor_worker_en_i ? w0_meta  : c_ins_meta[c]),
-          .ins_imm         (pod_donor_worker_en_i ? w0_imm   : c_ins_imm[c]),
-          .ins_src1_tag    (pod_donor_worker_en_i ? w0_s1_t  : c_s1_tag[c]),
-          .ins_src1_gen    (pod_donor_worker_en_i ? w0_s1_g  : c_s1_gen[c]),
-          .ins_src1_ready  (pod_donor_worker_en_i ? w0_s1_r  : c_s1_rdy[c]),
-          .ins_src1_val    (pod_donor_worker_en_i ? w0_s1_v  : c_s1_val[c]),
-          .ins_src2_tag    (pod_donor_worker_en_i ? w0_s2_t  : c_s2_tag[c]),
-          .ins_src2_gen    (pod_donor_worker_en_i ? w0_s2_g  : c_s2_gen[c]),
-          .ins_src2_ready  (pod_donor_worker_en_i ? w0_s2_r  : c_s2_rdy[c]),
-          .ins_src2_val    (pod_donor_worker_en_i ? w0_s2_v  : c_s2_val[c]),
-          .ins_src3_tag    (pod_donor_worker_en_i ? w0_s3_t  : c_s3_tag[c]),
-          .ins_src3_gen    (pod_donor_worker_en_i ? w0_s3_g  : c_s3_gen[c]),
-          .ins_src3_ready  (pod_donor_worker_en_i ? w0_s3_r  : c_s3_rdy[c]),
-          .ins_src3_val    (pod_donor_worker_en_i ? w0_s3_v  : c_s3_val[c]),
-          .ins_dst_tag     (pod_donor_worker_en_i ? w0_dst_t : c_dst_tag[c]),
-          .ins_dst_gen     (pod_donor_worker_en_i ? w0_dst_g : c_dst_gen[c]),
+          .ins_uop         (pod_donor_worker_en_i ? w0_uop   : (pod_donor_master_en_i ? m0_uop   : c_ins_uop[c])),
+          .ins_meta        (pod_donor_worker_en_i ? w0_meta  : (pod_donor_master_en_i ? m0_meta  : c_ins_meta[c])),
+          .ins_imm         (pod_donor_worker_en_i ? w0_imm   : (pod_donor_master_en_i ? m0_imm   : c_ins_imm[c])),
+          .ins_src1_tag    (pod_donor_worker_en_i ? w0_s1_t  : (pod_donor_master_en_i ? m0_s1_t  : c_s1_tag[c])),
+          .ins_src1_gen    (pod_donor_worker_en_i ? w0_s1_g  : (pod_donor_master_en_i ? m0_s1_g  : c_s1_gen[c])),
+          .ins_src1_ready  (pod_donor_worker_en_i ? w0_s1_r_eff : (pod_donor_master_en_i ? m0_s1_r  : c_s1_rdy[c])),
+          .ins_src1_val    (pod_donor_worker_en_i ? w0_s1_v_eff : (pod_donor_master_en_i ? m0_s1_v  : c_s1_val[c])),
+          .ins_src2_tag    (pod_donor_worker_en_i ? w0_s2_t     : (pod_donor_master_en_i ? m0_s2_t  : c_s2_tag[c])),
+          .ins_src2_gen    (pod_donor_worker_en_i ? w0_s2_g     : (pod_donor_master_en_i ? m0_s2_g  : c_s2_gen[c])),
+          .ins_src2_ready  (pod_donor_worker_en_i ? w0_s2_r_eff : (pod_donor_master_en_i ? m0_s2_r  : c_s2_rdy[c])),
+          .ins_src2_val    (pod_donor_worker_en_i ? w0_s2_v_eff : (pod_donor_master_en_i ? m0_s2_v  : c_s2_val[c])),
+          .ins_src3_tag    (pod_donor_worker_en_i ? w0_s3_t     : (pod_donor_master_en_i ? m0_s3_t  : c_s3_tag[c])),
+          .ins_src3_gen    (pod_donor_worker_en_i ? w0_s3_g     : (pod_donor_master_en_i ? m0_s3_g  : c_s3_gen[c])),
+          .ins_src3_ready  (pod_donor_worker_en_i ? w0_s3_r_eff : (pod_donor_master_en_i ? m0_s3_r  : c_s3_rdy[c])),
+          .ins_src3_val    (pod_donor_worker_en_i ? w0_s3_v_eff : (pod_donor_master_en_i ? m0_s3_v  : c_s3_val[c])),
+          .ins_dst_tag     (pod_donor_worker_en_i ? w0_dst_t    : (pod_donor_master_en_i ? m0_dst_t : c_dst_tag[c])),
+          .ins_dst_gen     (pod_donor_worker_en_i ? w0_dst_g    : (pod_donor_master_en_i ? m0_dst_g : c_dst_gen[c])),
           .ins1_valid      (phys_ins1_v_c[c]),
           .ins1_ready      (phys_ins1_rdy_w[c]),
-          .ins1_uop        (pod_donor_worker_en_i ? w1_uop   : (pod_donor_master_en_i ? c_ins1_uop[c]     : c_ins_uop[H])),
-          .ins1_meta       (pod_donor_worker_en_i ? w1_meta  : (pod_donor_master_en_i ? c_ins1_meta[c]    : c_ins_meta[H])),
-          .ins1_imm        (pod_donor_worker_en_i ? w1_imm   : (pod_donor_master_en_i ? c_ins1_imm[c]     : c_ins_imm[H])),
-          .ins1_src1_tag   (pod_donor_worker_en_i ? w1_s1_t  : (pod_donor_master_en_i ? c_ins1_s1_tag[c]  : c_s1_tag[H])),
-          .ins1_src1_gen   (pod_donor_worker_en_i ? w1_s1_g  : (pod_donor_master_en_i ? c_ins1_s1_gen[c]  : c_s1_gen[H])),
-          .ins1_src1_ready (pod_donor_worker_en_i ? w1_s1_r  : (pod_donor_master_en_i ? c_ins1_s1_rdy[c]  : c_s1_rdy[H])),
-          .ins1_src1_val   (pod_donor_worker_en_i ? w1_s1_v  : (pod_donor_master_en_i ? c_ins1_s1_val[c]  : c_s1_val[H])),
-          .ins1_src2_tag   (pod_donor_worker_en_i ? w1_s2_t  : (pod_donor_master_en_i ? c_ins1_s2_tag[c]  : c_s2_tag[H])),
-          .ins1_src2_gen   (pod_donor_worker_en_i ? w1_s2_g  : (pod_donor_master_en_i ? c_ins1_s2_gen[c]  : c_s2_gen[H])),
-          .ins1_src2_ready (pod_donor_worker_en_i ? w1_s2_r  : (pod_donor_master_en_i ? c_ins1_s2_rdy[c]  : c_s2_rdy[H])),
-          .ins1_src2_val   (pod_donor_worker_en_i ? w1_s2_v  : (pod_donor_master_en_i ? c_ins1_s2_val[c]  : c_s2_val[H])),
-          .ins1_src3_tag   (pod_donor_worker_en_i ? w1_s3_t  : (pod_donor_master_en_i ? c_ins1_s3_tag[c]  : c_s3_tag[H])),
-          .ins1_src3_gen   (pod_donor_worker_en_i ? w1_s3_g  : (pod_donor_master_en_i ? c_ins1_s3_gen[c]  : c_s3_gen[H])),
-          .ins1_src3_ready (pod_donor_worker_en_i ? w1_s3_r  : (pod_donor_master_en_i ? c_ins1_s3_rdy[c]  : c_s3_rdy[H])),
-          .ins1_src3_val   (pod_donor_worker_en_i ? w1_s3_v  : (pod_donor_master_en_i ? c_ins1_s3_val[c]  : c_s3_val[H])),
-          .ins1_dst_tag    (pod_donor_worker_en_i ? w1_dst_t : (pod_donor_master_en_i ? c_ins1_dst_tag[c] : c_dst_tag[H])),
-          .ins1_dst_gen    (pod_donor_worker_en_i ? w1_dst_g : (pod_donor_master_en_i ? c_ins1_dst_gen[c] : c_dst_gen[H])),
+          .ins1_uop        (pod_donor_worker_en_i ? w1_uop      : (pod_donor_master_en_i ? m1_uop   : c_ins_uop[H])),
+          .ins1_meta       (pod_donor_worker_en_i ? w1_meta     : (pod_donor_master_en_i ? m1_meta  : c_ins_meta[H])),
+          .ins1_imm        (pod_donor_worker_en_i ? w1_imm      : (pod_donor_master_en_i ? m1_imm   : c_ins_imm[H])),
+          .ins1_src1_tag   (pod_donor_worker_en_i ? w1_s1_t     : (pod_donor_master_en_i ? m1_s1_t  : c_s1_tag[H])),
+          .ins1_src1_gen   (pod_donor_worker_en_i ? w1_s1_g     : (pod_donor_master_en_i ? m1_s1_g  : c_s1_gen[H])),
+          .ins1_src1_ready (pod_donor_worker_en_i ? w1_s1_r_eff : (pod_donor_master_en_i ? m1_s1_r  : c_s1_rdy[H])),
+          .ins1_src1_val   (pod_donor_worker_en_i ? w1_s1_v_eff : (pod_donor_master_en_i ? m1_s1_v  : c_s1_val[H])),
+          .ins1_src2_tag   (pod_donor_worker_en_i ? w1_s2_t     : (pod_donor_master_en_i ? m1_s2_t  : c_s2_tag[H])),
+          .ins1_src2_gen   (pod_donor_worker_en_i ? w1_s2_g     : (pod_donor_master_en_i ? m1_s2_g  : c_s2_gen[H])),
+          .ins1_src2_ready (pod_donor_worker_en_i ? w1_s2_r_eff : (pod_donor_master_en_i ? m1_s2_r  : c_s2_rdy[H])),
+          .ins1_src2_val   (pod_donor_worker_en_i ? w1_s2_v_eff : (pod_donor_master_en_i ? m1_s2_v  : c_s2_val[H])),
+          .ins1_src3_tag   (pod_donor_worker_en_i ? w1_s3_t     : (pod_donor_master_en_i ? m1_s3_t  : c_s3_tag[H])),
+          .ins1_src3_gen   (pod_donor_worker_en_i ? w1_s3_g     : (pod_donor_master_en_i ? m1_s3_g  : c_s3_gen[H])),
+          .ins1_src3_ready (pod_donor_worker_en_i ? w1_s3_r_eff : (pod_donor_master_en_i ? m1_s3_r  : c_s3_rdy[H])),
+          .ins1_src3_val   (pod_donor_worker_en_i ? w1_s3_v_eff : (pod_donor_master_en_i ? m1_s3_v  : c_s3_val[H])),
+          .ins1_dst_tag    (pod_donor_worker_en_i ? w1_dst_t : (pod_donor_master_en_i ? m1_dst_t : c_dst_tag[H])),
+          .ins1_dst_gen    (pod_donor_worker_en_i ? w1_dst_g : (pod_donor_master_en_i ? m1_dst_g : c_dst_gen[H])),
           .wu_valid        (pod_donor_worker_en_i ? w_wu0_v : wu_valid),
           .wu_tag          (pod_donor_worker_en_i ? w_wu0_t : wu_tag),
           .wu_gen          (pod_donor_worker_en_i ? w_wu0_g : wu_gen),
@@ -14353,10 +14662,10 @@ module mosaic_core #(
           .wu6_tag         (pod_donor_worker_en_i ? w_wu4_t : early_wu_lq_tag_c),
           .wu6_gen         (pod_donor_worker_en_i ? w_wu4_g : early_wu_lq_gen_c),
           .wu6_val         (pod_donor_worker_en_i ? w_wu4_d : early_wu_lq_val_c),
-          .wux_valid       (pod_donor_worker_en_i ? w_wux_v : core_wux_valid),
-          .wux_tag         (pod_donor_worker_en_i ? w_wux_t : core_wux_tag),
-          .wux_gen         (pod_donor_worker_en_i ? w_wux_g : core_wux_gen),
-          .wux_val         (pod_donor_worker_en_i ? w_wux_d : core_wux_val),
+          .wux_valid       (pod_donor_worker_en_i ? w_eff_wux_v_c : core_wux_valid),
+          .wux_tag         (pod_donor_worker_en_i ? w_eff_wux_t_c : core_wux_tag),
+          .wux_gen         (pod_donor_worker_en_i ? w_eff_wux_g_c : core_wux_gen),
+          .wux_val         (pod_donor_worker_en_i ? w_eff_wux_d_c : core_wux_val),
           .flush           (cluster_flush_pulse ||
                             (pod_donor_worker_en_i && (pod_donor_w_flush_i || pod_donor_exit_flush_i))),
           .flush_busy      (c_flush_busy[c]),
@@ -14450,6 +14759,37 @@ module mosaic_core #(
       );
 
       // Local physical cluster WB & redirect outputs (masked off locally when Worker)
+      assign w_loc_src_v_c[4*c + 0] = pod_donor_worker_en_i && !pod_donor_w_flush_i && !pod_donor_exit_flush_i &&
+                                      raw_wb_v && raw_wb_ev.value_valid && !raw_wb_ev.dst.x0 &&
+                                      !raw_wb_ev.exc.valid && (raw_wb_ev.dst.tag != {CORE_TAG_W{1'b0}});
+      assign w_loc_src_t_c[4*c + 0] = raw_wb_ev.dst.tag;
+      assign w_loc_src_g_c[4*c + 0] = raw_wb_ev.dst.gen[CORE_IGEN_W-1:0];
+      assign w_loc_src_d_c[4*c + 0] = raw_wb_ev.value;
+
+      assign w_loc_src_v_c[4*c + 1] = pod_donor_worker_en_i && CORE_CLU_DUAL_WB &&
+                                      !pod_donor_w_flush_i && !pod_donor_exit_flush_i &&
+                                      raw_wb1_v && raw_wb1_ev.value_valid && !raw_wb1_ev.dst.x0 &&
+                                      !raw_wb1_ev.exc.valid && (raw_wb1_ev.dst.tag != {CORE_TAG_W{1'b0}});
+      assign w_loc_src_t_c[4*c + 1] = raw_wb1_ev.dst.tag;
+      assign w_loc_src_g_c[4*c + 1] = raw_wb1_ev.dst.gen[CORE_IGEN_W-1:0];
+      assign w_loc_src_d_c[4*c + 1] = raw_wb1_ev.value;
+
+      assign w_loc_src_v_c[4*c + 2] = pod_donor_worker_en_i && CORE_DUAL_DST &&
+                                      !pod_donor_w_flush_i && !pod_donor_exit_flush_i &&
+                                      raw_fus_wb_v && raw_fus_wb_ev.value_valid && !raw_fus_wb_ev.dst.x0 &&
+                                      !raw_fus_wb_ev.exc.valid && (raw_fus_wb_ev.dst.tag != {CORE_TAG_W{1'b0}});
+      assign w_loc_src_t_c[4*c + 2] = raw_fus_wb_ev.dst.tag;
+      assign w_loc_src_g_c[4*c + 2] = raw_fus_wb_ev.dst.gen[CORE_IGEN_W-1:0];
+      assign w_loc_src_d_c[4*c + 2] = raw_fus_wb_ev.value;
+
+      assign w_loc_src_v_c[4*c + 3] = pod_donor_worker_en_i && CORE_DUAL_DST && CORE_CLU_DUAL_FUS &&
+                                      !pod_donor_w_flush_i && !pod_donor_exit_flush_i &&
+                                      raw_fus_wb1_v && raw_fus_wb1_ev.value_valid && !raw_fus_wb1_ev.dst.x0 &&
+                                      !raw_fus_wb1_ev.exc.valid && (raw_fus_wb1_ev.dst.tag != {CORE_TAG_W{1'b0}});
+      assign w_loc_src_t_c[4*c + 3] = raw_fus_wb1_ev.dst.tag;
+      assign w_loc_src_g_c[4*c + 3] = raw_fus_wb1_ev.dst.gen[CORE_IGEN_W-1:0];
+      assign w_loc_src_d_c[4*c + 3] = raw_fus_wb1_ev.value;
+
       assign c_wb_valid[c]      = pod_donor_worker_en_i ? 1'b0 : raw_wb_v;
       assign c_wb_ev[c]         = raw_wb_ev;
       assign c_wb1_valid[c]     = pod_donor_worker_en_i ? 1'b0 : raw_wb1_v;
@@ -14616,6 +14956,42 @@ module mosaic_core #(
         end else begin : g_quiescent_shared
           assign c_md_req_ready[c] = 1'b1;
           assign c_fp_req_ready[c] = 1'b1;
+        end
+      end
+    end
+
+    assign w_loc_src_v_c[4*POD_HALF_CLU] = pod_donor_worker_en_i && !pod_donor_w_flush_i &&
+                                           !pod_donor_exit_flush_i && md_wb_valid &&
+                                           md_wb_ev.value_valid && !md_wb_ev.dst.x0 &&
+                                           !md_wb_ev.exc.valid && (md_wb_ev.dst.tag != {CORE_TAG_W{1'b0}});
+    assign w_loc_src_t_c[4*POD_HALF_CLU] = md_wb_ev.dst.tag;
+    assign w_loc_src_g_c[4*POD_HALF_CLU] = md_wb_ev.dst.gen[CORE_IGEN_W-1:0];
+    assign w_loc_src_d_c[4*POD_HALF_CLU] = md_wb_ev.value;
+
+    if ((POD_HALF_CLU >= 2) && !POD_IS_WORKER) begin : g_pod_br_thrash
+      always_ff @(posedge clk) begin : ff_pod_br_thrash_phase
+        if (rst || !pod_donor_master_en_i || (POD_STEER_MODE == 0)) begin
+          pod_br_thrash_q <= 8'd0;
+        end else if (br_rec_fire_c || redirect_valid) begin
+          pod_br_thrash_q <= (pod_br_thrash_q >= 8'd127) ? 8'd255 : (pod_br_thrash_q + 8'd128);
+        end else if (dc_miss_p) begin
+          pod_br_thrash_q <= (pod_br_thrash_q >= 8'd16) ? (pod_br_thrash_q - 8'd16) : 8'd0;
+        end else if (pod_br_thrash_q != 8'd0) begin
+          pod_br_thrash_q <= pod_br_thrash_q - 8'd1;
+        end
+      end
+    end else begin : g_no_pod_br_thrash
+      assign pod_br_thrash_q = 8'd0;
+    end
+
+    always_comb begin : comb_pod_steer_view
+      for (int unsigned k = 0; k < POD_HALF_CLU; k++) begin
+        c_count_disp[k] = c_count[k];
+        if (!POD_IS_WORKER && pod_donor_master_en_i && (POD_STEER_MODE != 0)) begin
+          c_count_disp[k + POD_HALF_CLU] = {24'd0, pod_donor_m_iq_cnt_i[k*8 +: 8]} +
+                                           32'((POD_HALF_CLU >= 2) ? (POD_STEER_BIAS + 1) : POD_STEER_BIAS);
+        end else begin
+          c_count_disp[k + POD_HALF_CLU] = c_count[k + POD_HALF_CLU];
         end
       end
     end
@@ -17629,6 +18005,12 @@ module mosaic_core #(
   // ==========================================================================
   // 10. Dispatch
   // ==========================================================================
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [31:0] disp_exhausted_ctr, disp_squashed_ctr, disp_stall_ctr;
+  logic [31:0] disp_rob_full_ctr,  disp_queue_stall_ctr;
+  logic        disp_queue_full;
+  /* verilator lint_on UNUSEDSIGNAL */
+
   mosaic_dispatch #(
       .LANES           (CORE_ALLOC_N),
       .EXTRA_WU        (CORE_EXTRA_WU),
@@ -17853,7 +18235,7 @@ module mosaic_core #(
       .c_ins1_src3_val (c_ins1_s3_val),
       .c_ins1_dst_tag  (c_ins1_dst_tag),
       .c_ins1_dst_gen  (c_ins1_dst_gen),
-      .c_count_i       (c_count),
+      .c_count_i       (c_count_disp),
       .lt_steer_en_i     (unconv_lt_en_i && uc_lt_legal_w),
       .lt_steer_cluster_i(uc_lt_dst_cluster_w),
       .rc_rd_hit_i       (unconv_lt_en_i && (disp_rc_q_slot >= 2'd2) && uc_rc_rd_hit_w),
@@ -17924,16 +18306,16 @@ module mosaic_core #(
       .o_prefix_eligible_ctr(disp_prefix_eligible_ctr),
       .o_ins_ctr        (disp_ins_ctr),
       .o_illegal_ctr    (o_illegal_ctr),
-      .o_exhausted_ctr  (),
-      .o_squashed_ctr   (),
-      .o_stall_ctr      (),
+      .o_exhausted_ctr  (disp_exhausted_ctr),
+      .o_squashed_ctr   (disp_squashed_ctr),
+      .o_stall_ctr      (disp_stall_ctr),
       .o_src_read_ctr   (),
       .o_src_conflict_ctr(),
       .o_src_bad_ctr    (),
-      .o_rob_full_ctr   (),
-      .o_queue_stall_ctr(),
+      .o_rob_full_ctr   (disp_rob_full_ctr),
+      .o_queue_stall_ctr(disp_queue_stall_ctr),
       .o_queue_cnt      (),
-      .o_queue_full     (),
+      .o_queue_full     (disp_queue_full),
 
       // -------------------------------------------------- fabric observation
       .o_fab_unit_issues(o_fab_unit_issues),
@@ -18408,7 +18790,7 @@ module mosaic_core #(
                          (!CORE_L1D_NB_EN ||
                           (!nb_ld_any_valid_c && !uc_dc_imc_inflight_q &&
                            !vec_dc_inflight_q && !l1d_pf_inflight_c &&
-                           (dmem_ep_inflight_q == 5'd0)));
+                           (dmem_ep_inflight_q == 7'd0)));
 
 `ifdef MOSAIC_CORE_MUTANT_FENCE_EARLY
   // NEGATIVE CONTROL: the fence does not wait for the memory path. It is
@@ -18788,7 +19170,7 @@ module mosaic_core #(
             !cfi_dc_flushing_q && !cfi_ss_launched_q) begin
           cfi_dc_flushing_q <= 1'b1;
         end else if (cfi_dc_flushing_q && dcache_flush_done &&
-                     (!CORE_L1D_NB_EN || (dmem_ep_inflight_q == 5'd0))) begin
+                     (!CORE_L1D_NB_EN || (dmem_ep_inflight_q == 7'd0))) begin
           cfi_dc_flushing_q <= 1'b0;
           cfi_dc_cleaned_q  <= 1'b1;
         end
@@ -19134,9 +19516,9 @@ module mosaic_core #(
         // executing the line it already holds, which is exactly the
         // self-modifying-code hazard FENCE.I exists to close. The case's
         // "FENCE.I made the patched instruction visible" comparison names it.
-        CF_D:    if (dcache_flush_done && (!CORE_L1D_NB_EN || (dmem_ep_inflight_q == 5'd0))) cf_state <= CF_IDLE;
+        CF_D:    if (dcache_flush_done && (!CORE_L1D_NB_EN || (dmem_ep_inflight_q == 7'd0))) cf_state <= CF_IDLE;
 `else
-        CF_D:    if (dcache_flush_done && (!CORE_L1D_NB_EN || (dmem_ep_inflight_q == 5'd0))) cf_state <= CF_I;
+        CF_D:    if (dcache_flush_done && (!CORE_L1D_NB_EN || (dmem_ep_inflight_q == 7'd0))) cf_state <= CF_I;
 `endif
         CF_I:    if (icache_flush_done) cf_state <= CF_IDLE;
         default: cf_state <= CF_IDLE;
@@ -19146,7 +19528,7 @@ module mosaic_core #(
 
   assign dcache_flush            = (cf_state == CF_D) || cfi_dcache_flush_req_c || ptw_dc_flushing_q;
   assign dcache_flush_complete_c = dcache_flush && dcache_flush_done &&
-                                   (!CORE_L1D_NB_EN || (dmem_ep_inflight_q == 5'd0));
+                                   (!CORE_L1D_NB_EN || (dmem_ep_inflight_q == 7'd0));
 `ifdef MOSAIC_CACHE_MUTANT_FENCEI_NO_FLUSH
   // NEGATIVE CONTROL (continued): the instruction cache is never asked to
   // invalidate, so no flush acknowledgement is waited for either.
@@ -21170,7 +21552,7 @@ module mosaic_core #(
   // remain strictly single-outstanding.
   logic dmem_ep_pipe_ok_c;
   assign dmem_ep_pipe_ok_c  = CORE_L1D_NB_EN && (mem_owner_q == MEM_OWN_EP) &&
-                              (dmem_ep_inflight_q < 5'd16) &&
+                              (dmem_ep_inflight_q < 7'(CORE_DMEM_PIPE_MAX_BEATS)) &&
                               !dc_mem_req_cpu && !dmem_ep_cpu_q &&
                               !ptw_mem_req_valid && !iptw_mem_req_valid &&
                               !vec_mem_dmem_req_valid_c && !cfi_dmem_req_valid_c &&
@@ -21267,15 +21649,15 @@ module mosaic_core #(
     if (rst) begin
       mem_owner_q        <= MEM_OWN_NONE;
       uc_imc_starve_q    <= 1'b0;
-      dmem_ep_inflight_q <= 5'd0;
+      dmem_ep_inflight_q <= 7'd0;
       dmem_ep_cpu_q      <= 1'b0;
     end else begin
       if (CORE_L1D_NB_EN) begin
         logic ep_req_fire_v, ep_rsp_fire_v;
-        logic [4:0] next_ep_cnt_v;
+        logic [6:0] next_ep_cnt_v;
         ep_req_fire_v = dmem_req_valid && dmem_req_ready && (o_mem_req_owner == MEM_OWN_EP);
         ep_rsp_fire_v = dmem_rsp_valid && dmem_rsp_ready && (mem_owner_q == MEM_OWN_EP);
-        next_ep_cnt_v = dmem_ep_inflight_q + 5'(ep_req_fire_v) - 5'(ep_rsp_fire_v);
+        next_ep_cnt_v = dmem_ep_inflight_q + 7'(ep_req_fire_v) - 7'(ep_rsp_fire_v);
         dmem_ep_inflight_q <= next_ep_cnt_v;
         if (ep_req_fire_v) begin
           mem_owner_q   <= MEM_OWN_EP;
@@ -21284,7 +21666,7 @@ module mosaic_core #(
           mem_owner_q   <= o_mem_req_owner;
           dmem_ep_cpu_q <= 1'b0;
         end else if (dmem_rsp_valid && dmem_rsp_ready) begin
-          if ((mem_owner_q != MEM_OWN_EP) || (next_ep_cnt_v == 5'd0)) begin
+          if ((mem_owner_q != MEM_OWN_EP) || (next_ep_cnt_v == 7'd0)) begin
             mem_owner_q   <= MEM_OWN_NONE;
             dmem_ep_cpu_q <= 1'b0;
           end
@@ -21522,9 +21904,10 @@ module mosaic_core #(
       logic                     nb_ld0_want_p0_c, nb_ld0_want_p1_c;
       logic                     nb_ld1_slot_v_c, nb_ld1_want_p1_c;
       logic [CORE_NB_LD_W-1:0]  nb_ld1_slot_c;
+      localparam int unsigned   NB_ID_PAD_W = (CORE_DC_ID_W > 1) ? (CORE_DC_ID_W - 1) : 1;
       logic                     uc_imc_st_conflict_c;
       logic                     uc_imc_dc_p1_want_c;
-      logic [3:0]               rsp0_id4_c, rsp1_id4_c;
+      logic [CORE_DC_ID_W-1:0]  rsp0_id_c, rsp1_id_c;
       logic                     dc_cpu_rsp_is_ep_c, dc_cpu_rsp2_is_ep_c;
       logic                     dc_cpu_rsp_is_nb_c, dc_cpu_rsp2_is_nb_c;
       logic [CORE_NB_LD_W-1:0]  rsp0_nb_idx_c, rsp1_nb_idx_c;
@@ -21764,7 +22147,7 @@ module mosaic_core #(
                                      !dcache_inv_valid && !dcache_flush &&
                                      !xlate_active_c && !csr_v && !csr_v_xl &&
                                      !pf_st_conflict_c && pf_addr_ok_c &&
-                                     (dmem_ep_inflight_q < 5'd12);
+                                     (dmem_ep_inflight_q < 7'(CORE_DMEM_PF_MAX_BEATS));
         assign pf_accept_c = l1d_pf_dc_p1_want_c && dc_cpu_req2_ready;
 
         // Clock-only bulk line addresses (slang-tidy [RegisterHasNoReset] compliant)
@@ -21887,7 +22270,7 @@ module mosaic_core #(
           dc_cpu_req.size   = {1'b0, lq_tx_req.size[1:0]};
           dc_cpu_req.amo_op = mosaic_pkg::AMO_ADD;
           dc_cpu_req_pbmt_c = 2'd0;
-          dc_cpu_req_id_c   = {1'b1, 3'(nb_trk_free0_idx)};
+          dc_cpu_req_id_c   = {1'b1, NB_ID_PAD_W'(nb_trk_free0_idx)};
         end
       end
       assign ep_mem_req_ready  = dc_cpu_req_ready;
@@ -21901,11 +22284,11 @@ module mosaic_core #(
         if (nb_ld0_want_p1_c) begin
           dc_cpu_req2.addr = uc_l0_pa_c;
           dc_cpu_req2.size = {1'b0, lq_tx_req.size[1:0]};
-          dc_cpu_req2_id_c = {1'b1, 3'(nb_trk_free0_idx)};
+          dc_cpu_req2_id_c = {1'b1, NB_ID_PAD_W'(nb_trk_free0_idx)};
         end else if (nb_ld1_want_p1_c) begin
           dc_cpu_req2.addr = uc_l0_pa2_c;
           dc_cpu_req2.size = {1'b0, lq_req2.size[1:0]};
-          dc_cpu_req2_id_c = {1'b1, 3'(nb_ld1_slot_c)};
+          dc_cpu_req2_id_c = {1'b1, NB_ID_PAD_W'(nb_ld1_slot_c)};
         end else if (uc_imc_dc_p1_want_c) begin
           dc_cpu_req2      = uc_imc_bus_req;
           dc_cpu_req2_id_c = CORE_DC_ID_IMC;
@@ -21920,21 +22303,21 @@ module mosaic_core #(
                                (nb_ld0_want_p1_c && dc_cpu_req2_ready);
       assign nb_ld1_accept_c = nb_ld1_want_p1_c && dc_cpu_req2_ready;
 
-      // 2-Port L1D Response Demux (id < 4 -> u_lsu; 4 -> uc_imc; 5 -> vec; 6 -> l1d_pf; id[3] == 1 -> nb_ld_trk)
-      assign rsp0_id4_c             = 4'(dc_cpu_rsp_id);
-      assign rsp1_id4_c             = 4'(dc_cpu_rsp2_id);
-      assign dc_cpu_rsp_is_nb_c     = dc_cpu_rsp_valid  && rsp0_id4_c[3];
-      assign dc_cpu_rsp2_is_nb_c    = dc_cpu_rsp2_valid && rsp1_id4_c[3];
-      assign dc_cpu_rsp_is_imc_c    = dc_cpu_rsp_valid  && (rsp0_id4_c == CORE_DC_ID_IMC);
-      assign dc_cpu_rsp2_is_imc_c   = dc_cpu_rsp2_valid && (rsp1_id4_c == CORE_DC_ID_IMC);
-      assign dc_cpu_rsp_is_vec_c    = dc_cpu_rsp_valid  && (rsp0_id4_c == CORE_DC_ID_VEC);
-      assign dc_cpu_rsp2_is_vec_c   = dc_cpu_rsp2_valid && (rsp1_id4_c == CORE_DC_ID_VEC);
-      assign dc_cpu_rsp_is_pf_c     = dc_cpu_rsp_valid  && (rsp0_id4_c == CORE_DC_ID_PF);
-      assign dc_cpu_rsp2_is_pf_c    = dc_cpu_rsp2_valid && (rsp1_id4_c == CORE_DC_ID_PF);
-      assign dc_cpu_rsp_is_ep_c     = dc_cpu_rsp_valid  && !rsp0_id4_c[3] && (rsp0_id4_c < 4'd4);
-      assign dc_cpu_rsp2_is_ep_c    = dc_cpu_rsp2_valid && !rsp1_id4_c[3] && (rsp1_id4_c < 4'd4);
-      assign rsp0_nb_idx_c          = rsp0_id4_c[CORE_NB_LD_W-1:0];
-      assign rsp1_nb_idx_c          = rsp1_id4_c[CORE_NB_LD_W-1:0];
+      // 2-Port L1D Response Demux (id < 4 -> u_lsu; 4 -> uc_imc; 5 -> vec; 6 -> l1d_pf; MSB == 1 -> nb_ld_trk)
+      assign rsp0_id_c              = dc_cpu_rsp_id;
+      assign rsp1_id_c              = dc_cpu_rsp2_id;
+      assign dc_cpu_rsp_is_nb_c     = dc_cpu_rsp_valid  && rsp0_id_c[CORE_DC_ID_W-1];
+      assign dc_cpu_rsp2_is_nb_c    = dc_cpu_rsp2_valid && rsp1_id_c[CORE_DC_ID_W-1];
+      assign dc_cpu_rsp_is_imc_c    = dc_cpu_rsp_valid  && !rsp0_id_c[CORE_DC_ID_W-1] && (rsp0_id_c == CORE_DC_ID_IMC);
+      assign dc_cpu_rsp2_is_imc_c   = dc_cpu_rsp2_valid && !rsp1_id_c[CORE_DC_ID_W-1] && (rsp1_id_c == CORE_DC_ID_IMC);
+      assign dc_cpu_rsp_is_vec_c    = dc_cpu_rsp_valid  && !rsp0_id_c[CORE_DC_ID_W-1] && (rsp0_id_c == CORE_DC_ID_VEC);
+      assign dc_cpu_rsp2_is_vec_c   = dc_cpu_rsp2_valid && !rsp1_id_c[CORE_DC_ID_W-1] && (rsp1_id_c == CORE_DC_ID_VEC);
+      assign dc_cpu_rsp_is_pf_c     = dc_cpu_rsp_valid  && !rsp0_id_c[CORE_DC_ID_W-1] && (rsp0_id_c == CORE_DC_ID_PF);
+      assign dc_cpu_rsp2_is_pf_c    = dc_cpu_rsp2_valid && !rsp1_id_c[CORE_DC_ID_W-1] && (rsp1_id_c == CORE_DC_ID_PF);
+      assign dc_cpu_rsp_is_ep_c     = dc_cpu_rsp_valid  && !rsp0_id_c[CORE_DC_ID_W-1] && (rsp0_id_c < CORE_DC_ID_W'(4));
+      assign dc_cpu_rsp2_is_ep_c    = dc_cpu_rsp2_valid && !rsp1_id_c[CORE_DC_ID_W-1] && (rsp1_id_c < CORE_DC_ID_W'(4));
+      assign rsp0_nb_idx_c          = rsp0_id_c[CORE_NB_LD_W-1:0];
+      assign rsp1_nb_idx_c          = rsp1_id_c[CORE_NB_LD_W-1:0];
       assign dc_cpu_rsp_nb_killed_c = dc_cpu_rsp_is_nb_c  && nb_trk_killed_q[rsp0_nb_idx_c];
       assign dc_cpu_rsp2_nb_killed_c= dc_cpu_rsp2_is_nb_c && nb_trk_killed_q[rsp1_nb_idx_c];
 
@@ -25282,6 +25665,221 @@ module mosaic_core #(
       .o_last_fault_id      (sq_unused_last_fault_id),
       .o_entry_pay          (sq_entry_pay)
   );
+
+  // ==========================================================================
+  // Wave 25.5 Track 1: Cycle-Accurate Top-Down TMA L1 & L2 Performance Profiler
+  //   - Strictly gated by `ENABLE_TMA_PMU` (`0` default = `0` synthesis gates).
+  //   - Enforces exact per-cycle slot conservation (`WIDTH * active_cycles`):
+  //       ALLOC_SLOTS + L1_FLUSH_SLOTS + L1_FE_BOUND_SLOTS + L1_BE_BOUND_SLOTS
+  //       == TOTAL_SLOTS (`EFF_WIDTH * ACTIVE_CYC`).
+  // ==========================================================================
+  if (ENABLE_TMA_PMU) begin : g_tma_pmu
+    logic [31:0]            tma_ctr_q [0:27];
+    logic [CORE_BOT_N-1:0]  tma_bot_donor_q;
+    logic [4:0]             tma_imem_out_q;
+    logic                   tma_last_misp_donor_q;
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire _unused_disp_ctrs_c = &{1'b0, disp_exhausted_ctr, disp_squashed_ctr,
+                                 disp_stall_ctr, disp_rob_full_ctr,
+                                 disp_queue_stall_ctr, disp_queue_full};
+    /* verilator lint_on UNUSEDSIGNAL */
+
+    always_ff @(posedge clk) begin : ff_tma_pmu
+      if (rst) begin
+        for (int unsigned i = 0; i < 28; i++) begin
+          tma_ctr_q[i] <= 32'd0;
+        end
+        tma_bot_donor_q       <= '0;
+        tma_imem_out_q        <= 5'd0;
+        tma_last_misp_donor_q <= 1'b0;
+      end else begin
+        logic [4:0]  eff_w_v, alloc_n_v, ret_n_v, fe_sup_v;
+        logic [4:0]  flush_s_v, fe_s_v, be_s_v;
+        logic        act_v, is_flush_v, misp_donor_v;
+        logic [31:0] sq_uops_v;
+        logic        loc_iq_full_v, dnr_iq_full_v, mshr_full_v, rob_full_v, rob_mem_v;
+        logic [4:0]  xslice_wu_v;
+
+        // Track in-flight IMEM requests for L1I miss attribution
+        tma_imem_out_q <= tma_imem_out_q
+                        + {4'd0, (imem_req_valid && imem_req_ready)}
+                        - {4'd0, (imem_rsp_valid && imem_rsp_ready)};
+
+        // Tag each BOT resolution with whether it arrived from a Donor cluster (c >= POD_HALF_CLU)
+        if (fe_bpu_en_i && !rob_flush_pulse) begin
+          for (int unsigned c = 0; c < CORE_CLUSTERS; c++) begin
+            logic [CORE_BOT_W-1:0] b_v;
+            b_v = fe_rob_bot_idx_q[c_redir_idx[c]];
+            if (c_redir_valid[c] && !redirect_valid &&
+                fe_rob_is_ctrl_q[c_redir_idx[c]] &&
+                (rob_slot_gen_q[c_redir_idx[c]] == c_redir_gen[c]) &&
+                !bot_res_valid_q[b_v]) begin
+              tma_bot_donor_q[b_v] <= (POD_DONOR_CAPABLE && pod_donor_master_en_i && (c >= POD_HALF_CLU));
+            end
+          end
+        end
+
+        eff_w_v = (POD_DONOR_CAPABLE && !pod_donor_master_en_i)
+                ? 5'(POD_HALF_ALLOC) : 5'(CORE_ALLOC_N);
+        act_v   = !wfi_halt && !(POD_DONOR_CAPABLE && pod_donor_worker_en_i);
+
+        alloc_n_v = 5'd0;
+        fe_sup_v  = 5'd0;
+        for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
+          if (5'(a) < eff_w_v) begin
+            if (rob_alloc_valid[a] && rob_alloc_ok[a]) alloc_n_v = alloc_n_v + 5'd1;
+            if (dbuf_valid_disp[a])                    fe_sup_v  = fe_sup_v  + 5'd1;
+          end
+        end
+        if (fe_sup_v < alloc_n_v) fe_sup_v = alloc_n_v;
+
+        ret_n_v = 5'd0;
+        for (int unsigned l = 0; l < CORE_RET_N; l++) begin
+          if (rob_retire_ack[l]) ret_n_v = ret_n_v + 5'd1;
+        end
+
+        is_flush_v = recovering || redirect_valid || br_rec_fire_c || rob_flush_pulse;
+        if (is_flush_v) begin
+          flush_s_v = eff_w_v - alloc_n_v;
+          fe_s_v    = 5'd0;
+          be_s_v    = 5'd0;
+        end else begin
+          flush_s_v = 5'd0;
+          fe_s_v    = eff_w_v  - fe_sup_v;
+          be_s_v    = fe_sup_v - alloc_n_v;
+        end
+
+        // Exact local vs Donor-Ring misprediction & squashed-uop attribution
+        misp_donor_v = tma_last_misp_donor_q;
+        sq_uops_v    = 32'd0;
+        if (br_rec_fire_c) begin
+          misp_donor_v = fe_bpu_en_i && tma_bot_donor_q[fe_rob_bot_idx_q[br_ckpt_misp_idx_c]];
+          tma_last_misp_donor_q <= misp_donor_v;
+          if (rob_occupied >= br_rec_keep_cnt_c) begin
+            sq_uops_v = 32'(rob_occupied - br_rec_keep_cnt_c);
+          end
+          if (CORE_PIPE_RENAME) sq_uops_v = sq_uops_v + 32'(r1_cnt_q);
+        end else if (redirect_valid) begin
+          misp_donor_v = fe_bpu_en_i && rob_head_valid[0] && fe_rob_is_ctrl_q[rob_head_index[0]] &&
+                         tma_bot_donor_q[fe_rob_bot_idx_q[rob_head_index[0]]];
+          tma_last_misp_donor_q <= misp_donor_v;
+          if (32'(rob_occupied) >= {27'd0, ret_n_v}) begin
+            sq_uops_v = 32'(rob_occupied) - {27'd0, ret_n_v};
+          end
+          if (CORE_PIPE_RENAME) sq_uops_v = sq_uops_v + 32'(r1_cnt_q);
+        end else if (!recovering) begin
+          tma_last_misp_donor_q <= 1'b0;
+        end
+
+        loc_iq_full_v = 1'b0;
+        dnr_iq_full_v = 1'b0;
+        for (int unsigned c = 0; c < CORE_CLUSTERS; c++) begin
+          if (!POD_DONOR_CAPABLE || (c < POD_HALF_CLU)) begin
+            if (!c_ins_ready[c]) loc_iq_full_v = 1'b1;
+          end else if (pod_donor_master_en_i) begin
+            if (!c_ins_ready[c] || (CORE_CLU_DUAL_INS && !c_ins1_ready[c])) dnr_iq_full_v = 1'b1;
+          end
+        end
+
+        rob_full_v = (POD_DONOR_CAPABLE && !pod_donor_master_en_i)
+                   ? (rob_occupied >= CORE_OCC_W'(CORE_ROB_N / 2))
+                   : (rob_free_rob == {CORE_OCC_W{1'b0}});
+        rob_mem_v  = rob_head_valid[0] && !rob_head_ready[0] &&
+                     (desc_is_store[0] ||
+                      ((lq_count != '0) &&
+                       ((dmem_ep_inflight_q != '0) || nb_ld_any_valid_c || (lq_inflight_count != '0))));
+
+        mshr_full_v = (CORE_L1D_NB_EN && nb_ld0_elig_c && !dc_cpu_req_ready) ||
+                      (dc_mem_req_valid && !dc_mem_req_ready);
+
+        xslice_wu_v = 5'd0;
+        if (POD_DONOR_CAPABLE && pod_donor_master_en_i) begin
+          for (int unsigned ch = 0; ch < MC_POD_WB_CHS; ch++) begin
+            if (pod_donor_m_wb_valid_i[ch]) xslice_wu_v = xslice_wu_v + 5'd1;
+          end
+        end
+
+        tma_ctr_q[1] <= {27'd0, eff_w_v};
+        if (act_v) begin
+          tma_ctr_q[0] <= tma_ctr_q[0] + 32'd1;
+          tma_ctr_q[2] <= tma_ctr_q[2] + {27'd0, eff_w_v};
+          tma_ctr_q[3] <= tma_ctr_q[3] + {27'd0, alloc_n_v};
+          tma_ctr_q[4] <= tma_ctr_q[4] + {27'd0, ret_n_v};
+          tma_ctr_q[5] <= tma_ctr_q[5] + {27'd0, flush_s_v};
+          tma_ctr_q[6] <= tma_ctr_q[6] + {27'd0, fe_s_v};
+          tma_ctr_q[7] <= tma_ctr_q[7] + {27'd0, be_s_v};
+
+          if (is_flush_v) begin
+            if (misp_donor_v) tma_ctr_q[9] <= tma_ctr_q[9] + 32'd1;
+            else              tma_ctr_q[8] <= tma_ctr_q[8] + 32'd1;
+          end
+          if (sq_uops_v != 32'd0) begin
+            if (misp_donor_v) tma_ctr_q[11] <= tma_ctr_q[11] + sq_uops_v;
+            else              tma_ctr_q[10] <= tma_ctr_q[10] + sq_uops_v;
+          end
+
+          // L2 Frontend Bound sub-attribution
+          if (!is_flush_v && !iq_out_valid[0]) begin
+            tma_ctr_q[12] <= tma_ctr_q[12] + 32'd1;
+            if ((tma_imem_out_q != 5'd0) || ic_miss_p) begin
+              tma_ctr_q[13] <= tma_ctr_q[13] + 32'd1;
+            end else begin
+              tma_ctr_q[14] <= tma_ctr_q[14] + 32'd1;
+            end
+          end else if (ic_miss_p) begin
+            tma_ctr_q[13] <= tma_ctr_q[13] + 32'd1;
+          end
+
+          // L2 Core Bound sub-attribution
+          if (rob_full_v) begin
+            if (rob_mem_v) tma_ctr_q[16] <= tma_ctr_q[16] + 32'd1;
+            else           tma_ctr_q[15] <= tma_ctr_q[15] + 32'd1;
+          end
+          if (disp_queue_full) tma_ctr_q[17] <= tma_ctr_q[17] + 32'd1;
+          if (loc_iq_full_v)   tma_ctr_q[18] <= tma_ctr_q[18] + 32'd1;
+          if (dnr_iq_full_v)   tma_ctr_q[19] <= tma_ctr_q[19] + 32'd1;
+          if (!is_flush_v && iq_out_valid[0] && (alloc_n_v == 5'd0) && !rob_full_v && !disp_queue_full) begin
+            tma_ctr_q[20] <= tma_ctr_q[20] + 32'd1;
+          end
+          if (md0_unit_busy || !md_req_ready || !fp_req_ready) begin
+            tma_ctr_q[21] <= tma_ctr_q[21] + 32'd1;
+          end
+          tma_ctr_q[22] <= tma_ctr_q[22] + {27'd0, xslice_wu_v};
+
+          // L2 Memory Bound sub-attribution
+          if (!lq_alloc_ready || (lq_count == CORE_LQ_CNT_W'(CORE_LQ_N))) begin
+            tma_ctr_q[23] <= tma_ctr_q[23] + 32'd1;
+          end
+          if (!sq_alloc_ready || (sq_count == CORE_SQ_CNT_W'(CORE_SQ_N)) ||
+              (st_fifo_cnt_q == CORE_SQ_CNT_W'(CORE_SQ_N))) begin
+            tma_ctr_q[24] <= tma_ctr_q[24] + 32'd1;
+          end
+          if (dc_miss_p) begin
+            tma_ctr_q[25] <= tma_ctr_q[25] + 32'd1;
+          end
+          if ((dmem_ep_inflight_q != '0) || nb_ld_any_valid_c) begin
+            tma_ctr_q[26] <= tma_ctr_q[26] + 32'd1;
+          end
+          if (mshr_full_v) begin
+            tma_ctr_q[27] <= tma_ctr_q[27] + 32'd1;
+          end
+        end
+      end
+    end
+
+    always_comb begin : comb_pack_tma_pmu
+      for (int unsigned i = 0; i < 28; i++) begin
+        tma_pmu_flat_o[i*32 +: 32] = tma_ctr_q[i];
+      end
+    end
+  end else begin : g_no_tma_pmu
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire _unused_no_tma_disp_c = &{1'b0, disp_exhausted_ctr, disp_squashed_ctr,
+                                   disp_stall_ctr, disp_rob_full_ctr,
+                                   disp_queue_stall_ctr, disp_queue_full};
+    /* verilator lint_on UNUSEDSIGNAL */
+    assign tma_pmu_flat_o = '0;
+  end
 
   // ==========================================================================
   // 14a. The memory path's control: allocation, completion and authorisation
@@ -31156,7 +31754,7 @@ module mosaic_core #(
                            md1_unit_busy ||
                            (CORE_L1D_NB_EN &&
                             (nb_ld_any_valid_c || vec_dc_inflight_q || l1d_pf_inflight_c ||
-                             (dmem_ep_inflight_q != 5'd0) || uc_dc_imc_inflight_q)) ||
+                             (dmem_ep_inflight_q != 7'd0) || uc_dc_imc_inflight_q)) ||
                            ptw_busy_q ||
                            dtlb_busy ||
                            itlb_busy ||

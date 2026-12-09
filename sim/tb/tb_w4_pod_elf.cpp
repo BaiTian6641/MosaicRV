@@ -1918,14 +1918,12 @@ bool RunAblationSuite(PodSim& sim,
                    r_f_on.c1_donor_issue, r_f_on.c1_donor_exec, r_f_on.c1_donor_wb);
       return false;
     }
-    // On W4 Pod (`kBaseWidth == 2`), 1xW2 -> 1xW4 widens past the ~2.1-2.4 IPC
-    // scalar ILP knee and MUST beat unthrottled 1xW2 & Donor-OFF on ALL 3 RVA23
-    // ELFs (`CoreMark`, `Dhrystone`, `ILP4/MatVec`). On W8 Pod (`kBaseWidth == 4`),
-    // 1xW4 already exceeds serial pointer-chasing CoreMark's ~2.1 IPC ceiling
-    // (honestly measuring the +2-cycle inter-slice donor-ring latency crossover),
-    // while 1xW8 MUST beat unthrottled 1xW4 & Donor-OFF on high-ILP workloads
-    // (`ilp4_matvec_rva23`, and Dhrystone when ILP > ring overhead)!
-    const bool must_speedup = (kBaseWidth <= 2u) || (b.name.find("ilp4") != std::string::npos);
+    // Wave 25.5 Fix 3: With all-lane Branch-Local pinning + Locality-First +
+    // Producer-Affinity + Saturation-Overflow donor steering, BOTH W4 Pod
+    // (`1xW2 -> 1xW4`) AND W8 Pod (`1xW4 -> 1xW8`) MUST strictly beat
+    // unthrottled 1xW_base and FUSED Donor-OFF on ALL 3 RVA23 ELFs
+    // (`CoreMark`, `Dhrystone`, `ILP4/MatVec`) with ZERO regression!
+    const bool must_speedup = true;
     if (must_speedup && (r_f_on.h0_timed_cycles >= r_1xw.h0_timed_cycles)) {
       std::fprintf(stderr,
                    "FAIL [%s]: FUSED 1xW%u (%llu cyc) did not beat unthrottled 1xW%u (%llu cyc)!\n",
