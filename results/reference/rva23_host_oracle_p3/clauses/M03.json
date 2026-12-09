@@ -51,7 +51,7 @@
         "verdict": "PASS",
         "checks": 7,
         "failures": 0,
-        "dut_binary_sha256": "5c0e89f20da2304c2d1cd41084f938665a0c679d52f450edd20ea07a294feb0e"
+        "dut_binary_sha256": "f3fba910a4ad07a2275b029255d49f632a37f5f108173c65bcd7fbe9fcbbdefc"
       }
     ],
     "checkpoint_digest_sha256": "0796c0f3f21136541b2fa5d91527e30b2070b2c73b19082d9373f8db3ef253d6"
@@ -69,7 +69,7 @@
     "tool": "scripts/gen_rva23_clause_reference.py",
     "profile": "p3",
     "case": "rva23.v085_mandatory_isa_diel",
-    "design_build_id": "7f87320371d23cfcc830be10a1363eb4d86a3f3d103df3d697a361835c46b6ee",
+    "design_build_id": "b6c4e2fff6bbe893d0fc7438f2cc4010117bc6a94eab1af9e2ef088761b5f7f2",
     "source_sha256": {
       "rtl/core/mosaic_vec_crypto.sv": "8ee9346c70ea07f000dc2896632f00e004602e4f3b71a1526c527e18cf3e2315",
       "sim/unit/tb_stage10_vcrypto.cpp": "f29cfbcf828b102554c6057ca873fa3d17e4ff99cf6a0dee97f500fabce77183",
