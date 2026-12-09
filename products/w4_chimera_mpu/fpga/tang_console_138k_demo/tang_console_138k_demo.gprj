@@ -1,0 +1,42 @@
+<?xml version="1" encoding="UTF-8"?>
+<!DOCTYPE Gowin-FPGA-Project>
+<Project>
+    <Template>FPGA</Template>
+    <Version>5</Version>
+    <Device name="GW5AST-138B" pn="GW5AST-LV138PG484AC1/I0">gw5ast138b-002</Device>
+    <FileList>
+        <File path="../../../../rtl/core/mosaic_pkg.sv" type="file.verilog" enable="1"/>
+        <File path="../../../../rtl/common/mosaic_icg.sv" type="file.verilog" enable="1"/>
+        <File path="../../../../rtl/core/mosaic_decoder.sv" type="file.verilog" enable="1"/>
+        <File path="../../../../rtl/core/mosaic_alu.sv" type="file.verilog" enable="1"/>
+        <File path="../../../../rtl/core/mosaic_branch_cmp.sv" type="file.verilog" enable="1"/>
+        <File path="../../../../rtl/core/mosaic_branch_target.sv" type="file.verilog" enable="1"/>
+        <File path="../../../../rtl/core/mosaic_muldiv.sv" type="file.verilog" enable="1"/>
+        <File path="../../../../rtl/core/mosaic_amo_alu.sv" type="file.verilog" enable="1"/>
+        <File path="../../../../rtl/core/mosaic_chimera_nano_mcu_fe.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/tang_bram_bootrom.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/tang_ddr3_subsys.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/tang_st7735s_spi_dma.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/tang_ws2812_ctrl.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/tang_gpio_btn_led.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/tang_spi_flash.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/tang_usb_cdc_soft.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/tang_uart_console.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/rv64ima_chimera_nano_core.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/tang_console_138k_demo_top.sv" type="file.verilog" enable="1"/>
+        <File path="constraints/tang_console_138k_demo.cst" type="file.cst" enable="1"/>
+        <File path="constraints/tang_console_138k_demo.sdc" type="file.sdc" enable="1"/>
+    </FileList>
+    <OptionList>
+        <Option type="disable_insert_pad" value="0"/>
+        <Option type="include_path" value="config;../../../../rtl/common;../../../../rtl/core;rtl"/>
+        <Option type="looplimit" value="2000"/>
+        <Option type="output_file" value="tang_console_138k_demo"/>
+        <Option type="top_module" value="tang_console_138k_demo_top"/>
+        <Option type="use_mspi_as_gpio" value="1"/>
+        <Option type="use_sspi_as_gpio" value="1"/>
+        <Option type="verilog_language" value="sysv-2017"/>
+        <Option type="bit_compress" value="1"/>
+        <Option type="gen_bin" value="1"/>
+    </OptionList>
+</Project>
