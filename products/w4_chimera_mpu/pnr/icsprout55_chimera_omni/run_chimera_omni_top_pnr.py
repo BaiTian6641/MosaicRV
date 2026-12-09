@@ -8,9 +8,9 @@ Switching-Power Suite, and 9-Gate Fail-Closed Negative-Control Self-Test.
 Profiles:
   - `mainline`   : `mosaic_chimera_v25_fe` on 55nm `ICsprout55 v2` (`USE_ICS55_HARD_SRAM=1`,
                    `OMNI_EN=1`, `USTATE_TAG_EN=1`, `VMID_W=14`, `-DSYNTH_ICSPROUT55`) binding
-                   ALL 13 official `ics55_ecos_sram` macros (`8x 256x128_m4 + 5x 256x64_m4_ww`)
-                   + `1x CKGTX2_9TSVT` `/2` cold-path ICG, Multi-VT `SVT/LVT/HVT`, routed `.spef`
-                   TT/SS/FF STA + 3-rail (`VDD+VNW+VPW`) leakage.
+                   20 `ics55_ecos_sram` instances (`8x 256x128_m4 + 12x 256x64_m4_ww`) and two
+                   `CKGTX2_9TSVT` gates at the warm and cold clock roots. The physical flow uses
+                   Multi-VT `SVT/LVT/HVT`, estimated LEF RC for TT/SS/FF STA, and three-rail leakage.
   - `nano_55nm`  : `mosaic_chimera_v25_fe` (`CHIMERA_NANO_EN=1, EMIT_W=2, COLD_EMIT_W=1,
                    LUT_ENTRIES=128`, `W1/W2` embedded) on 55nm `ICsprout55 v2` (`CKGTX2_9TSVT`
                    ICG, Multi-VT `SVT/LVT/HVT`, routed `.spef` TT/SS/FF STA + 3-rail leakage).
@@ -1689,40 +1689,8 @@ if {{[llength $cold_icg_q] > 0}} {{
 """
 
 
-def run_full_fe_pnr(
-    *,
-    profile_key: str,
-    sram_wrapper_sv: Path,
-    period_ns: float | None = None,
-    threads: int = 4,
-    reuse_synth: bool = False,
-    reuse_saved_out: bool = False,
-    sta_only_from_odb: bool = False,
-    vcd_path: Path | None = None,
-    vcd_scope: str | None = None,
-    vcd_duration_ns: float = 0.0,
-    guest_ops: int | None = None,
-) -> dict:
-    """Execute full post-merge Phase 2 PnR for `mainline` (55nm 13-SRAM), `nano_55nm`, or `nano_sg13g2`."""
-    prof = PROFILES[profile_key]
-    if prof.get("pdk") == "ihp_sg13g2":
-        return run_sg13g2_nano_pnr(period_ns=period_ns, threads=threads)
-
-    if not sram_wrapper_sv.is_file():
-        raise FileNotFoundError(f"Hard SRAM wrapper missing: {sram_wrapper_sv}")
-
-    top = prof["top"]
-    p_ns = period_ns or prof["period_ns"]
-    sku_rtl = c.ensure_sku_manifest("W4_STD_PROD")
-    work_dir = c.BUILD_ROOT / f"top_pnr_{profile_key}"
-    out_dir = MODULE_DIR / f"top_{profile_key}"
-    work_dir.mkdir(parents=True, exist_ok=True)
-
-    ylib = c.ensure_yosys_filtered_lib()
-    macros = sorted(prof["expected_macros"].keys())
-    macro_reads = "\n".join(f"read_liberty -lib {c.sram_host_paths(m)['lib_tt']}" for m in macros)
-    macro_stats = " ".join(f"-liberty {c.sram_host_paths(m)['lib_tt']}" for m in macros)
-    sv_files = [
+def full_fe_sources(sram_wrapper_sv: Path) -> list[str]:
+    return [
         "rtl/common/mosaic_icg.sv",
         "rtl/core/mosaic_pkg.sv",
         "rtl/core/mosaic_uop_pkg.sv",
@@ -1735,6 +1703,19 @@ def run_full_fe_pnr(
         "rtl/core/mosaic_chimera_uop_cache.sv",
         "rtl/core/mosaic_chimera_v25_fe.sv",
     ]
+
+
+def synthesize_full_fe(*, profile_key: str, source_root: Path, sku_rtl: Path,
+                       sram_wrapper_sv: Path, work_dir: Path, ylib: Path,
+                       reuse_synth: bool = False) -> tuple[Path, Path]:
+    """Map the complete frontend under the same controls used by the routed build."""
+    prof = PROFILES[profile_key]
+    top = prof["top"]
+    macros = sorted(prof["expected_macros"])
+    work_dir.mkdir(parents=True, exist_ok=True)
+    macro_reads = "\n".join(f"read_liberty -lib {c.sram_host_paths(m)['lib_tt']}" for m in macros)
+    macro_stats = " ".join(f"-liberty {c.sram_host_paths(m)['lib_tt']}" for m in macros)
+    sv_files = full_fe_sources(sram_wrapper_sv)
     synth_v = work_dir / f"{top}_synth.v"
     yosys_log = work_dir / "yosys_synth.log"
     abc_scr = work_dir / "abc_top.script"
@@ -1765,11 +1746,51 @@ write_verilog -noattr -noexpr -nohex -nodec {synth_v}
         print(f"[yosys-top] Synthesizing {profile_key} ({top})...", flush=True)
         t0 = time.time()
         p_ys = subprocess.run(["yosys", "-m", c.SLANG_SO, "-s", str(work_dir / "synth.ys")],
-                              cwd=str(c.REPO_ROOT), env=env, capture_output=True, text=True)
+                              cwd=str(source_root), env=env, capture_output=True, text=True)
         yosys_log.write_text(p_ys.stdout + p_ys.stderr)
         if p_ys.returncode != 0:
             raise RuntimeError(f"Top Yosys synth failed ({profile_key}):\n{(p_ys.stdout + p_ys.stderr)[-1200:]}")
         print(f"[yosys-top] {profile_key} DONE in {time.time() - t0:.1f}s", flush=True)
+
+    return synth_v, yosys_log
+
+
+def run_full_fe_pnr(
+    *,
+    profile_key: str,
+    sram_wrapper_sv: Path,
+    period_ns: float | None = None,
+    threads: int = 4,
+    reuse_synth: bool = False,
+    reuse_saved_out: bool = False,
+    sta_only_from_odb: bool = False,
+    vcd_path: Path | None = None,
+    vcd_scope: str | None = None,
+    vcd_duration_ns: float = 0.0,
+    guest_ops: int | None = None,
+) -> dict:
+    """Run PnR for the 20-SRAM mainline frontend, nano_55nm, or nano_sg13g2."""
+    prof = PROFILES[profile_key]
+    if prof.get("pdk") == "ihp_sg13g2":
+        return run_sg13g2_nano_pnr(period_ns=period_ns, threads=threads)
+
+    if not sram_wrapper_sv.is_file():
+        raise FileNotFoundError(f"Hard SRAM wrapper missing: {sram_wrapper_sv}")
+
+    top = prof["top"]
+    p_ns = period_ns or prof["period_ns"]
+    sku_rtl = c.ensure_sku_manifest("W4_STD_PROD")
+    work_dir = c.BUILD_ROOT / f"top_pnr_{profile_key}"
+    out_dir = MODULE_DIR / f"top_{profile_key}"
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    ylib = c.ensure_yosys_filtered_lib()
+    macros = sorted(prof["expected_macros"].keys())
+    synth_v, yosys_log = synthesize_full_fe(
+        profile_key=profile_key, source_root=c.REPO_ROOT, sku_rtl=sku_rtl,
+        sram_wrapper_sv=sram_wrapper_sv, work_dir=work_dir, ylib=ylib,
+        reuse_synth=reuse_synth,
+    )
 
     yinfo = c.parse_yosys_log_signoff(yosys_log, prof["forbidden_memory_map_arrays"])
     die_w, die_h = prof["die_um"]

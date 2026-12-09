@@ -1,3 +1,7 @@
+## 2026-12-09 · Wave 26 双 hart 写回验证与 worker 交接
+
+在 `codex/w26-final-polish@e37d60be`，两个 W4 hart 以真实 store/load 验证了第一条写回失败后第二条脏行的读值。4:4、4:2 在同 bank 和跨 bank 都得到相同结论。旧路由的 8 个钳位场景全部读回整行 OLD，修复版全部在 Y 的 load 上触发精确异常，Y 的外部写和后续 AR 均为零。每种几何的定向断言从 44 过、4 败到 48 过、0 败。bank 的两项归纳证明和两项 cover、W2 产品仿真、独立 WCB 及 ICsprout55 的分阶段时序分别列在交接稿。[worker 交接与重放命令](reports/w26_second_dirty_worker_handoff.md) · [集群 A/B 收据](reports/w26_second_dirty_ab.json)
+
 ---
 
 ## 2026-09-30 — I-011 corrected, and why the correction is on record

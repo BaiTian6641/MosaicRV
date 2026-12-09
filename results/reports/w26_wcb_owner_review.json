@@ -1,0 +1,72 @@
+{
+  "scope": "Standalone mosaic_wcb. Fixed candidate on codex/w26-final-polish, with 65bdea06e56f984a75b541a35bc95cda253a20f3 as the before commit.",
+  "source_sha256": {
+    "before_rtl": "be56b8debc2564490ad3233c526366c2cc63e3496a0b107b7b7feca699393ec7",
+    "rtl/core/mosaic_wcb.sv": "6404b3a9a5a282e795168d646490c28a0dbc035c0e63fed18ba9a44e8a1c808a",
+    "formal/wcb_coherence_ordering.sby": "c9523d3ab6f1c47b0593d115a58b9e523ea7f36daa6912bc64560936929298ac",
+    "formal/wcb_coherence_ordering_harness.sv": "3484ece58f93fef0ead7bed0b22303d1419c768654ac1c4141a3e823bd830454",
+    "sim/tb/tb_w26_wcb_unit.cpp": "a08a1528d4012002f42067a8eddad953c669dd97473be53bf34acde98d413dae"
+  },
+  "interface": {
+    "selection": "drain_beat_sel_i[0] selects beats for partial lines, [1] selects beats for full lines. The registered policy and the selected entry's original registered full flag hold ownership until the line or final active beat transfers.",
+    "migration": "Tie 00 for a byte-enabled line-only receiver (the omitted-port default), 11 for beat-only, or 01 for partial-beat/full-line routing. BEAT_DRAIN_EN=0 always selects the line port. A line receiver must preserve every strobe and the NC/IO attribute. A receiving adapter must eventually accept its selected channel for progress.",
+    "mmio_duplicate_repro": {"store_strobes": "0x03", "old_both_ready_deliveries": 2, "fixed_line_only": 1, "fixed_beat_only": 1, "fixed_both_ready_line_owner": 1, "fixed_both_ready_beat_owner": 1}
+  },
+  "static_checks": {"verilator_wall": "Clean in both entry-drain configurations", "yosys_after_proc": "Both designs pass the latch, divide and modulo cell checks", "slang_tidy": "Four existing STYLE-2 port-suffix warnings in both designs (clk, rst and the two counters)"},
+  "verilator": {
+    "version": "5.052",
+    "geometry": "4 entries, PA_W=56, LINE_WORDS=8, 64 bytes/line",
+    "beat_enabled": {"checks": 578317, "errors": 0, "accepted_enqueues": 80072, "line_transfers": 20208, "beat_transfers": 47306, "nc_io_accepted": 1221, "device_writes": 1221},
+    "beat_disabled": {"checks": 121469, "errors": 0, "accepted_enqueues": 20036, "line_transfers": 13468, "beat_transfers": 0, "nc_io_accepted": 292, "device_writes": 292},
+    "dual_drain_mutant": {"expected_exit": 1, "errors_detected": 4382, "nc_io_accepted": 1248, "device_writes": 1354},
+    "run": "From the repository root: verilator --cc --exe --build -Wall --Mdir /tmp/w26_wcb_unit --top-module mosaic_wcb rtl/core/mosaic_wcb.sv \"$PWD/sim/tb/tb_w26_wcb_unit.cpp\" && /tmp/w26_wcb_unit/Vmosaic_wcb",
+    "other_builds": "For the line-only build use -GBEAT_DRAIN_EN=0, a different --Mdir, and the runtime argument --line-only-build. For the negative control use -DMOSAIC_WCB_MUTANT_DUAL_DRAIN and a separate --Mdir."
+  },
+  "formal": {
+    "run": "sby --prefix /tmp/w26_wcb_formal -j 8 formal/wcb_coherence_ordering.sby",
+    "tools": "SBY v0.69, Z3 5.1.0, Yosys 0.69+post 143eb14f, yosys-abc",
+    "unbounded_pass": ["2 entries x 2 words, TAG_W=2", "2 entries x 4 words, TAG_W=1"],
+    "bounded_pass": ["2 entries x 2 words, TAG_W=2, depth 8", "4 entries x 8 words, TAG_W=2, depth 4"],
+    "suite": {"tasks": 10, "positive_pass": 5, "expected_failing_mutants": 5, "exit_code": 0},
+    "cover": {"requested": 12, "reached": 12, "configured_depth": 12, "last_witness_step": 6},
+    "both_ready_mmio_cover_steps": {"line_owner": 3, "beat_owner": 3},
+    "mutants_killed_at_step": {"drop_old_byte": 4, "stale_fwd": 3, "coalesce_nc_io": 3, "ignore_ext_snoop": 2, "dual_drain": 3},
+    "properties": "The public ports cannot both transfer. On arbitrary backpressure the selected VALID, payload and qualifiers remain stable. Beat addresses increase within the locked line. Each accepted nonzero NC/IO write creates one local debt, settled by a single completed output transfer. Byte-refinement and forwarding checks use a universally selected byte.",
+    "assumptions": "Reset on the initial sample only. The tracked byte coordinates remain constant. The READY inputs and route request are independent and arbitrary. These are local safety properties under arbitrary stalls."
+  },
+  "physical": {
+    "run": "python3 -B scripts/run_w26_wcb_ab.py --image sha256:b7be8a1b7be792eface91b4df4a737bee93ec15136a77a03ed0bdf1416905510",
+    "reproduction": {"matched_runs": 2, "metrics_json_sha256": "12e998f5aa5680567e945bf3505b5f04adee430b60a13a9f59fd0d11e80a96fc", "runner_sha256": "a96ac890f6483ea1ffb09548693d15c3b281f3e97e6616f3a6b5642937fdb7ea", "compared": "both mapped-netlist hashes and areas, post-GRT areas, setup/hold slack and derived Fmax in all three corners"},
+    "process": "ICsprout55 9T SVT, PDK b021e8329b29a8407550563ed769f7f7a15a8683, N551P6M_ecos technology LEF",
+    "orfs_image": "sha256:b7be8a1b7be792eface91b4df4a737bee93ec15136a77a03ed0bdf1416905510",
+    "sdc_sha256": "1791c2484930ad9ec50827c774ac09a0248bbdf7d34b26f4426ec2566f8b0990",
+    "pdk_input_sha256": {"tech_lef": "8fae4f13f733e77460cf79573df7ffbbd48ee73841d701792e4b7416c118b3ed", "cell_lef": "f15864a159ef6518170bdfa56ff931e226741007f7d84ce19f9f98d3695c2fed", "liberty_tt": "3b1f37c3a9f2a51bb88e9d89414605d3a52a7b0aec69971b57715cc404a4c08a", "liberty_ss": "5514129f090ec6e6b20ec38e89e4b971db98184a796c0b2324dcffd8121d961c", "liberty_ff": "73d3cb93272bc835bd63971a335b2468020686a6e781612bf9eff5cc5c04ea58"},
+    "geometry": "4 entries, PA_W=56, 8 words/line, BEAT_DRAIN_EN=1, 2-bit dynamic policy input on the candidate",
+    "flow": "Yosys/slang, dfflibmap and ABC -D 1500 ps against TT. OpenROAD TT placement, repair_design, setup repair, detailed placement, global routing and LEF-estimated SPEF reannotation across the three Liberty corners. Two OpenROAD placement threads.",
+    "constraints": {"clock_ns": 2.5, "setup_uncertainty_ns": 0.15, "hold_uncertainty_ns": 0.05, "clock_transition_ns": 0.1, "io_delay_ns": 0.5, "input_transition_ns": 0.1, "output_load_pf": 0.015, "max_transition_ns": 0.4, "max_fanout": 16, "false_paths": 0},
+    "floorplan": {"die_box_um": [0, 0, 360, 360], "requested_core_box_um": [10, 10, 350, 350], "row_snapped_core_area_um2": 115056, "placement_density": 0.56, "signal_route_layers": "MET2-T4M2", "clock_route_layers": "MET3-T4M2", "pins": "MET3 horizontal / MET4 vertical"},
+    "corners_in_array_order": ["TT 1.20V 25C", "SS 1.08V 125C", "FF 1.32V -40C"],
+    "before": {
+      "mapped_netlist_sha256": "f7d6aa1f48997b019614a6de86349e287559eeaf102b31e69ad64f8b6c6bd78f",
+      "mapped_area_um2": 51333.84, "sequential_area_um2": 24464.16, "flops": 2611, "post_grt_cell_area_um2_rounded": 59539,
+      "r2r_setup_slack_ns": [-0.4198, -3.0428, 0.6124], "r2r_fmax_mhz": [342.49, 180.41, 529.77],
+      "all_setup_slack_ns": [-0.4668, -3.0428, 0.3092], "all_fmax_mhz": [337.06, 180.41, 456.45],
+      "r2r_hold_slack_ns": [0.1368, 0.3016, 0.0712], "all_hold_slack_ns": [0.1368, 0.3016, 0.0712]
+    },
+    "after": {
+      "mapped_netlist_sha256": "e1d3906e1f2eeee0f17213e94ae8274f1db8fcebb04859eae8d6fc8680ecc7b4",
+      "mapped_area_um2": 50604.48, "sequential_area_um2": 24471.36, "flops": 2612, "post_grt_cell_area_um2_rounded": 59437,
+      "r2r_setup_slack_ns": [-0.2994, -2.7880, 0.6835], "r2r_fmax_mhz": [357.22, 189.11, 550.51],
+      "all_setup_slack_ns": [-0.3376, -2.7880, 0.3426], "all_fmax_mhz": [352.41, 189.11, 463.52],
+      "r2r_hold_slack_ns": [0.1446, 0.3111, 0.0758], "all_hold_slack_ns": [0.1446, 0.3111, 0.0758]
+    },
+    "critical_paths_after": {"TT_r2r": "drain_idx_q[1] to drain_idx_q[0]", "SS_r2r": "tag_q[144] to drain_idx_q[0]", "FF_all": "ld_snoop_pa_i[5] to ld_snoop_fwd_data_o[27]"},
+    "interpretation": "Fmax = 1000 / (2.5 - setup slack), holding the absolute SDC delays fixed. Ideal clock, standalone block, nominal LEF RC and one floorplan. TT/SS miss the 2.5 ns setup constraint. Power, CTS, detailed-route DRC and foundry signoff RC are outside this measurement."
+  },
+  "open_product_gates": [
+    "The current product does not instantiate mosaic_wcb. Run the actual st_fifo to L1D/uncore adapter and cluster with simultaneous and independent READY, a delayed write response and injected write errors. Check NC/IO address, strobes and externally visible side effects.",
+    "wcb_empty_o counts transfers out of this block. In mem_path_idle preserve the existing SQ/LQ, endpoint and device-serializer checks and include the WCB and outstanding adapter writes. For FENCE/FENCE.I, verify completion at the specified visibility point with the response pending, then after success/error.",
+    "Warm reset with an accepted device write or bus response outstanding requires a system discard/retain/drain policy and a matching integration test. The block proof begins at cold reset.",
+    "Repeat physical timing on integrated W4 at its target corners including the omitted FF-hot library, CTS, routed parasitics and MCMM checks. The WCB block frequency is insufficient for a W4 product frequency or benchmark claim."
+  ]
+}

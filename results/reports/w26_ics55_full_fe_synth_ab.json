@@ -1,0 +1,145 @@
+{
+  "scope": "W4_STD_PROD mosaic_chimera_v25_fe at the module boundary with the mainline 20-SRAM parameters. The surrounding native fetch and core back end are outside the elaborated top.",
+  "baseline_commit": "625abf23862b54af10906d2c7ace991330e19617",
+  "candidate_at_capture": {
+    "branch": "codex/w26-final-polish",
+    "head": "65bdea06e56f984a75b541a35bc95cda253a20f3",
+    "input_files_differing_from_head": [
+      "rtl/core/mosaic_chimera_emit_policy.svh",
+      "rtl/core/mosaic_chimera_v25_fe.sv"
+    ],
+    "candidate_sha256_for_each_input_different_from_baseline": {
+      "rtl/core/mosaic_chimera_emit_policy.svh": "ef45697300e32e7b894cabc9ea9b9347665ea7ddc5c30bd336f878fea7fc3696",
+      "rtl/core/mosaic_chimera_emitter.sv": "708b6e0763a9672b54e3eeddaf7c4bc6930c0751de988435e6ff5dc3a77d902e",
+      "rtl/core/mosaic_chimera_v25_fe.sv": "55f829a301a2200be611f5aadaeb841f640ba72d66b84daeab88dffe83abc566",
+      "rtl/core/mosaic_chimera_v2_fe.sv": "487c3aaccfae845fafd7d7acfacf330b4560a8deedd5a0a773d8fe38f9c3a411"
+    }
+  },
+  "replay": "python3 -B products/w4_chimera_mpu/pnr/icsprout55_chimera_omni/run_full_fe_synth_ab.py",
+  "raw_metrics": "build/w26_full_fe_map/metrics.json",
+  "matched_controls": {
+    "sku": "W4_STD_PROD",
+    "sku_config_sha256": "1ba6065380eb144a4a07a7cb2f47dd441deb10be17e88df25495b910bec0f431",
+    "top": "mosaic_chimera_v25_fe",
+    "defines": [
+      "-DSYNTHESIS",
+      "-DSYNTH_ICSPROUT55"
+    ],
+    "parameters": [
+      "-GEMIT_W=4",
+      "-GVMID_W=14",
+      "-GSYNC_UOC_RD=1",
+      "-GDUC_EN=0",
+      "-GCOLD_EMIT_W=2",
+      "-GCOLD_MCP2_EN=1",
+      "-GCAM_SEQ_SRAM=1",
+      "-GCAM_ENTRIES=32",
+      "-GCOLD_SHADOW_BANK_EN=1",
+      "-GUOC_ENTRIES=512",
+      "-GUOC_WAYS=4",
+      "-GUSTATE_TAG_EN=1",
+      "-GOMNI_EN=1",
+      "-GUSE_ICS55_HARD_SRAM=1",
+      "-GTPL_XOR_COMPACT=0"
+    ],
+    "yosys": "Yosys 0.69+post (git sha1 143eb14f9cc55d6f8927e68523b0c9d2166ed02c, Release, AppleClang clang++ 21.0.0.21000101)",
+    "slang_plugin_sha256": "ca0f06c27f7f0f49ea54f40372b6eed699f027cf5041956a38876db6045503c1",
+    "pdk_commit": "b021e8329b29a8407550563ed769f7f7a15a8683",
+    "sram_view_repository_commit": "7e69553fea6f31b2b6e052022c16d18070ed3d3c",
+    "mapper_library": "ICsprout55 v2, 9T SVT, TT 1.20 V / 25 C. 480 usable masters after filtering 239 dont_use masters. Raw TT retains hard ICG definitions.",
+    "raw_std_tt_sha256": "3b1f37c3a9f2a51bb88e9d89414605d3a52a7b0aec69971b57715cc404a4c08a",
+    "filtered_std_tt_sha256": "827d187e421bd713563c82c96d6209575f4f509f14a2eb3a4d10568dc6417749",
+    "sram_view_sha256": {
+      "ics55_ecos_sram_256x128_m4": {
+        "lib_tt": "756d92d2313cc44672f975effa7a3e58c2dedd49309ee15ca9d84f319e8862a7",
+        "lef": "ac9af2541ec6306cfa168d630ab6b275ba4ae17797aec918e213ccce9895afa6"
+      },
+      "ics55_ecos_sram_256x64_m4_ww": {
+        "lib_tt": "cd5e7f72838eb2ee3a42bab54c4b16ed4971f23e86e881970aab5be3d1a3aa37",
+        "lef": "07794a55a2f31ac3724f9ba6db1ac2f3364fdf37ebb929a18136ae2cd9026c5d"
+      }
+    },
+    "abc_d_option_ps": 3500,
+    "actual_abc_script": "&get -n; &st; &syn2; &if -g -K 6; &nf; &put",
+    "synthesis_timing_scope": "Yosys invokes abc -D 3500 with an external script. The sourced &nf command does not pass a delay target. This run establishes neither a 3.5 ns target in ABC nor STA closure."
+  },
+  "measured": {
+    "before": {
+      "total_cells": 256084,
+      "stdcells": 256064,
+      "flip_flops": 44891,
+      "total_liberty_area_um2": 1367024.265,
+      "stdcell_area_um2": 891310.32,
+      "sram_liberty_area_um2": 475713.945,
+      "effective_source_set_sha256": "c226488d53c76d325a7d35c124f8767f5e006ab41bdd10f502735808aac5caac",
+      "netlist_sha256_at_capture": "17e7662674a92518df4ff7b0bd408bc100b8c3b7bfe0eaca34e4a3989027fee7",
+      "netlist_sha256_with_continuous_assignments_sorted": "14840539cf12e81e10fb266bd73db79423b54540a25f82bccc06f4f61821b7d1"
+    },
+    "after": {
+      "total_cells": 263608,
+      "stdcells": 263588,
+      "flip_flops": 44896,
+      "total_liberty_area_um2": 1371884.265,
+      "stdcell_area_um2": 896170.32,
+      "sram_liberty_area_um2": 475713.945,
+      "effective_source_set_sha256": "b3973ee3f806f8697b9e473e0fc4dcab1ea27744eef1b0087791da8246d73ae6",
+      "netlist_sha256_at_capture": "a1131ec5f2573d560e7e8c28a527d6fbd6723717f438f2178f55a1fbe8bffdde",
+      "netlist_sha256_with_continuous_assignments_sorted": "adbdc4fcc7eca23c122afd405e34caa26f7594894d18dc9499984f2e480ecf61"
+    }
+  },
+  "after_minus_before": {
+    "total_cells": 7524,
+    "flip_flops": 5,
+    "area_um2": 4860.0,
+    "total_area_percent": 0.35552,
+    "stdcell_area_percent": 0.54526,
+    "attribution": "Combined source delta since the baseline includes emitter, v2 frontend, v2.5 frontend and the added policy include."
+  },
+  "netlist_checks_both_revisions": {
+    "sram_master_counts": {
+      "ics55_ecos_sram_256x64_m4_ww": 12,
+      "ics55_ecos_sram_256x128_m4": 8
+    },
+    "sram_instances_with_identical_master_and_hierarchical_name": 20,
+    "sram_roles": {
+      "u_emit_tpl_sram": 4,
+      "u_cam_rule_sram": 2,
+      "u_lut_desc_sram": 2,
+      "u_lut_meta_imm_sram": 2,
+      "u_pvm_prog_sram": 2,
+      "u_sram_256x128": 8
+    },
+    "hard_icg_master": "CKGTX2_9TSVT",
+    "hard_icg_instances": [
+      "g_cold_icg.u_icg_cold.i_icg",
+      "g_warm_icg.u_icg_warm_root.i_icg"
+    ],
+    "ordinary_latches": 0,
+    "unknown_leaf_masters": 0,
+    "forbidden_dff_div_mod_latch_cells": 0,
+    "profile_targeted_memory_fallbacks": 0,
+    "other_arrays_lowered_by_memory_map": 31,
+    "other_array_examples": [
+      "i_uop_cache.cframe_mem_q",
+      "i_uop_cache.g_uoc_tag_way[3].way_tag_mem_q",
+      "i_base_fe.cstack_mem_q",
+      "i_base_fe.i_parsevm.b_cam_valid_q"
+    ]
+  },
+  "cross_checks": {
+    "independent_yosys_runs_per_revision_compared": 2,
+    "full_final_stat_tables_equal_between_runs": true,
+    "order_independent_netlists_equal_between_runs": true,
+    "normalized_netlist_hash_definition": "SHA-256 over original binary lines except single-line module-level continuous assigns, followed by those assign lines bytewise sorted. Raw netlists can differ in their order.",
+    "source_set_hash_definition": "SHA-256 of the file-name-to-SHA256 JSON map in build metrics using sorted keys and compact separators.",
+    "input_file_count_including_generated_headers_before_after": [
+      13,
+      14
+    ],
+    "archived_baseline_final_stat_table_byte_equal": true,
+    "archive_commit": "991cdad67f47f9c6e4c3d5da57a5a679e6ced118",
+    "archive_path": "products/w4_chimera_mpu/pnr/icsprout55_chimera_omni/top_mainline/yosys_synth.log.xz",
+    "profile_correction": "Use the same effective production parameters on both source revisions. The PnR script stored at 625abf23 still used CAM_ENTRIES=16 and expected 13 macros. Its product RTL uses CAM_ENTRIES=32 with shadow banks enabled."
+  },
+  "physical_boundary": "Only Yosys synthesis and mapped-netlist inspection ran on the new full frontend. Current floorplan, CTS, timing, power, DRC/LVS and detailed route are unmeasured. Historical 991cdad6 PnR and independently routed sub-blocks have narrower provenance."
+}

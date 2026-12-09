@@ -1,0 +1,153 @@
+{
+  "replay": "python3 -B scripts/run_w26_w2_lockstep.py",
+  "scope": "W2 Pod of two W1s, shared VLEN=128, D=2, VEC_FP64_MODE=0; Verilator RTL",
+  "fault_model": "Five scalar control injections, one flipped follower source VRF bit via its debug port, one VPU comparator hook. No physical silicon or FPGA fault injection.",
+  "formal_scope": "Shared VPU arbitration and both sides of the response handshake with a symbolic execution pipe and independent ready inputs. The controller suite checks the default standalone controller. Vector arithmetic, the W2 hierarchy and external response timing are exercised in simulation.",
+  "verilator": "Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905",
+  "sby": "SBY v0.69",
+  "simulations": {
+    "w2_pod_top": [
+      "[PASS] Lockstep two dependent same-tag vadd instructions retire once with all four lanes exact",
+      "  [PASS] Real W1 vector retirement preserves D=2 on both instructions",
+      "  VECTOR_RETIRE entry=idle lead=56,65 follower=58,67 ext_stores=1",
+      "  [PASS] Lockstep scalar store after the vector dependency publishes exactly once",
+      "  [PASS] Request DCLS entry with a real SPLIT vector instruction outstanding",
+      "  [PASS] Lockstep two dependent same-tag vadd instructions retire once with all four lanes exact",
+      "  [PASS] Real W1 vector retirement preserves D=2 on both instructions",
+      "  VECTOR_RETIRE entry=split_pending lead=56,65 follower=58,67 ext_stores=1",
+      "  [PASS] Lockstep scalar store after the vector dependency publishes exactly once",
+      "  VPU_FAULT source=operand_bit local=1 safe=1 first_clamp=1 cause=0x40 mode=3 ext_stores=0",
+      "  [PASS] VPU mismatch immediately clamps the bus, latches SAFE_FAULT and holds the dependent store",
+      "  VPU_FAULT source=comparator_hook local=1 safe=1 first_clamp=1 cause=0x40 mode=3 ext_stores=0",
+      "  [PASS] VPU mismatch immediately clamps the bus, latches SAFE_FAULT and holds the dependent store",
+      "=== TARGET_W2_POD: W2 Pod (2xW1 <-> 1xW2 <-> D=2 DCLS + 4K+4K<->8K L0 + Shared VPU) ===",
+      "  [PASS] W2 Pod product_id == 0x57325044 ('W2PD') booted cleanly in SPLIT mode",
+      "  [PASS] SINGLE Shared VPU concurrently served BOTH Slice 0 and Slice 1 in SPLIT mode",
+      "  [PASS] Slice 0 VRF bit-exact with ZERO interference from Slice 1 ([11..44], [110..1760])",
+      "  [PASS] Slice 1 VRF bit-exact with ZERO interference from Slice 0 ([95..380], XOR exact)",
+      "  [PASS] SPLIT dual-slice scalar registers strictly isolated (S0=0x50, S1=0x77)",
+      "  [PASS] SPLIT 4K+4K Tile-L0 cross-slice SWMR snoop invalidation fired on Slice 0 store",
+      "  [PASS] Runtime SPLIT->FUSED transition clean (active_mode=1, width=2, Tile-L0 8K unified + flash-inv)",
+      "  [PASS] FUSED 8K Tile-L0 parallel dual-bank pa[6]-interleaved hit verified",
+      "  [PASS] Runtime FUSED->SPLIT transition clean (active_mode=0, width=1, 4K+4K restored)",
+      "  [PASS] D=2 DCLS LOCKSTEP executes staggered dual-slices cleanly & publishes verified stores",
+      "  [DCLS-INJ 1/5] PC_mismatch          caught=1 clamp=1 escaped=0",
+      "  [DCLS-INJ 2/5] RetVal_mismatch      caught=1 clamp=1 escaped=0",
+      "  [DCLS-INJ 3/5] StoreAddr_mismatch   caught=1 clamp=1 escaped=0",
+      "  [DCLS-INJ 4/5] StoreData_mismatch   caught=1 clamp=1 escaped=0",
+      "  [DCLS-INJ 5/5] FSM_Hamming74_SEU    caught=1 clamp=1 escaped=0",
+      "  [PASS] W2 Pod D=2 DCLS 5/5 fault injections caught with 0 escaped stores (dcls_escaped_stores==0)",
+      "RESULT: 20 passed, 0 failed"
+    ],
+    "mosaic_pod_shared_vpu": [
+      "PASS real shared VPU D=2, same-tag dependencies, both flush phases, independent stalls in LOCKSTEP/SPLIT/FUSED"
+    ]
+  },
+  "formal": {
+    "pod_shared_vpu_isolation": {
+      "bmc_isolation": {
+        "expected": "PASS",
+        "observed": "PASS",
+        "evidence": []
+      },
+      "prove_isolation": {
+        "expected": "PASS",
+        "observed": "PASS",
+        "evidence": [
+          "0:00:04  Temporal induction successful."
+        ]
+      },
+      "cover_isolation": {
+        "expected": "PASS",
+        "observed": "PASS",
+        "evidence": [
+          "0:00:00  Reached cover statement in step 2 at pod_shared_vpu_isolation_harness: ff_formal_props.c_lockstep_fault_hit",
+          "0:00:00  Reached cover statement in step 3 at pod_shared_vpu_isolation_harness: ff_formal_props.c_fused_s0_commit",
+          "0:00:00  Reached cover statement in step 3 at pod_shared_vpu_isolation_harness: ff_formal_props.c_split_s1_commit",
+          "0:00:01  Reached cover statement in step 4 at pod_shared_vpu_isolation_harness: ff_formal_props.c_lockstep_clean_run",
+          "0:00:01  Reached cover statement in step 5 at pod_shared_vpu_isolation_harness: ff_formal_props.c_split_both_granted",
+          "0:00:01  Reached cover statement in step 5 at pod_shared_vpu_isolation_harness: c_flush_follow_due",
+          "0:00:02  Reached cover statement in step 6 at pod_shared_vpu_isolation_harness: c_paired_after_stall"
+        ]
+      },
+      "mutant_cross_write": {
+        "expected": "FAIL",
+        "observed": "FAIL",
+        "evidence": [
+          "0:00:00  Assert failed in pod_shared_vpu_isolation_harness: ff_formal_props.p_split_s0_fflags_iso"
+        ]
+      },
+      "mutant_starve_s1": {
+        "expected": "FAIL",
+        "observed": "FAIL",
+        "evidence": [
+          "0:00:00  Assert failed in pod_shared_vpu_isolation_harness: ff_formal_props.p_split_rr_handoff_to_s1"
+        ]
+      },
+      "mutant_skip_dcls": {
+        "expected": "FAIL",
+        "observed": "FAIL",
+        "evidence": [
+          "0:00:00  Assert failed in pod_shared_vpu_isolation_harness: ff_formal_props.p_lockstep_inj_detected"
+        ]
+      },
+      "mutant_early_follower": {
+        "expected": "FAIL",
+        "observed": "FAIL",
+        "evidence": [
+          "0:00:00  Assert failed in pod_shared_vpu_isolation_harness: p_follower_due",
+          "0:00:00  Assert failed in pod_shared_vpu_isolation_harness: p_follower_payload"
+        ]
+      }
+    },
+    "trimode_dcls_safety": {
+      "bmc": {
+        "expected": "PASS",
+        "observed": "PASS",
+        "evidence": []
+      },
+      "prove": {
+        "expected": "PASS",
+        "observed": "PASS",
+        "evidence": [
+          "0:00:00  Temporal induction successful."
+        ]
+      },
+      "cover": {
+        "expected": "PASS",
+        "observed": "PASS",
+        "evidence": [
+          "0:00:00  Reached cover statement in step 3 at trimode_dcls_safety_harness: trimode_dcls_safety_harness.sv:321.13-321.68 (_witness_.check_cover_trimode_dcls_safety_harness_sv_321_245)",
+          "0:00:00  Reached cover statement in step 5 at trimode_dcls_safety_harness: trimode_dcls_safety_harness.sv:310.13-310.45 (_witness_.check_cover_trimode_dcls_safety_harness_sv_310_202)",
+          "0:00:01  Reached cover statement in step 8 at trimode_dcls_safety_harness: trimode_dcls_safety_harness.sv:316.13-316.83 (_witness_.check_cover_trimode_dcls_safety_harness_sv_316_223)",
+          "0:00:03  Reached cover statement in step 9 at trimode_dcls_safety_harness: trimode_dcls_safety_harness.sv:320.13-320.74 (_witness_.check_cover_trimode_dcls_safety_harness_sv_320_241)",
+          "0:00:04  Reached cover statement in step 10 at trimode_dcls_safety_harness: trimode_dcls_safety_harness.sv:318.13-318.84 (_witness_.check_cover_trimode_dcls_safety_harness_sv_318_231)",
+          "0:00:05  Reached cover statement in step 10 at trimode_dcls_safety_harness: trimode_dcls_safety_harness.sv:312.13-315.43 (_witness_.check_cover_trimode_dcls_safety_harness_sv_312_207)",
+          "0:00:06  Reached cover statement in step 10 at trimode_dcls_safety_harness: trimode_dcls_safety_harness.sv:317.13-317.61 (_witness_.check_cover_trimode_dcls_safety_harness_sv_317_228)",
+          "0:00:07  Reached cover statement in step 10 at trimode_dcls_safety_harness: trimode_dcls_safety_harness.sv:311.13-311.60 (_witness_.check_cover_trimode_dcls_safety_harness_sv_311_204)",
+          "0:00:09  Reached cover statement in step 11 at trimode_dcls_safety_harness: trimode_dcls_safety_harness.sv:319.13-319.115 (_witness_.check_cover_trimode_dcls_safety_harness_sv_319_236)"
+        ]
+      },
+      "mutant_bypass_gate": {
+        "expected": "FAIL",
+        "observed": "FAIL",
+        "evidence": [
+          "0:00:00  Assert failed in trimode_dcls_safety_harness: trimode_dcls_safety_harness.sv:257.17-257.35 (_witness_.check_assert_trimode_dcls_safety_harness_sv_257_130)",
+          "0:00:00  Assert failed in trimode_dcls_safety_harness: trimode_dcls_safety_harness.sv:258.17-258.35 (_witness_.check_assert_trimode_dcls_safety_harness_sv_258_131)"
+        ]
+      }
+    }
+  },
+  "reviewed_source_sha256": {
+    "formal/pod_shared_vpu_isolation.sby": "757aef5f3039d12a29a63bc5f130c5aa73584173a882dba9fca5a65a4b8462cd",
+    "formal/pod_shared_vpu_isolation_harness.sv": "22d65749ca7d80a4652cc62fd8f99e942723d7bdd51877471d5b4e608b2065a8",
+    "formal/trimode_dcls_safety.sby": "4fafea4e04764df402f015aaa63cf8a51ba9bd40be2b0eb513015245a985315e",
+    "formal/trimode_dcls_safety_harness.sv": "2adf892ee01d0297926570da0e141f1d0867116b606ec6e7ef48b017f4ede34b",
+    "products/w4_chimera_mpu/rtl/w2_pod_top.sv": "d8fbf9c7d7003179446f5ab9d7179ccbe3d80cbb4ea622e390d7279d06017a8d",
+    "rtl/core/mosaic_pod_shared_vpu.sv": "0a3606f06b3a95c87a9cd76a17c2f9509949883e930e322c84b4e57442f482c3",
+    "rtl/core/mosaic_trimode_dcls_ctrl.sv": "377a4eba4cc42a5182ab5b35bdf05aa55dfc7bdf5be3eb2abd71289412beb459",
+    "scripts/run_w26_w2_lockstep.py": "1b24f1e32d7468ac8dbb5dba9b58337a9aefc974c8d00d4a99bfcb7fa5987c96",
+    "sim/tb/tb_w25_5_mcu_family.cpp": "62aeca40f58059e9c07285878c7ff73f7ce38f95973fc23056a829a4160fe306",
+    "sim/tb/tb_w26_pod_vpu_delivery.cpp": "dd4825be44eb7d53729be9594d3bc2f51fae706b8fa24b703244a94281987eca"
+  }
+}

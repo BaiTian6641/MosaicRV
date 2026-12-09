@@ -1,0 +1,54 @@
+{
+  "baseline": {
+    "source_sha256": "fdec36225a37f18740cdaafb701887202f0db85b628ff6ae9631f90d748107cc",
+    "mapped_cell_area_um2": 1005.84,
+    "corners": {
+      "tt": {
+        "max_all_outputs_ns": 2.8318,
+        "max_store_auth_ns": 2.8318
+      },
+      "ss": {
+        "max_all_outputs_ns": 5.7226,
+        "max_store_auth_ns": 5.7226
+      },
+      "ff": {
+        "max_all_outputs_ns": 1.7941,
+        "max_store_auth_ns": 1.7941
+      }
+    }
+  },
+  "candidate": {
+    "source_sha256": "ef45697300e32e7b894cabc9ea9b9347665ea7ddc5c30bd336f878fea7fc3696",
+    "mapped_cell_area_um2": 935.28,
+    "corners": {
+      "tt": {
+        "max_all_outputs_ns": 1.6906,
+        "max_store_auth_ns": 1.6906
+      },
+      "ss": {
+        "max_all_outputs_ns": 3.4827,
+        "max_store_auth_ns": 3.4827
+      },
+      "ff": {
+        "max_all_outputs_ns": 1.0149,
+        "max_store_auth_ns": 1.0149
+      }
+    }
+  },
+  "method": "W4 standalone IO-to-IO, 9T SVT, OpenROAD global route, estimated_lef_rc",
+  "constraints": {
+    "floorplan_um": [
+      100,
+      100
+    ],
+    "slew_ns": 0.1,
+    "output_load_pf": 0.01
+  },
+  "liberty_sha256": {
+    "tt": "3b1f37c3a9f2a51bb88e9d89414605d3a52a7b0aec69971b57715cc404a4c08a",
+    "ss": "5514129f090ec6e6b20ec38e89e4b971db98184a796c0b2324dcffd8121d961c",
+    "ff": "73d3cb93272bc835bd63971a335b2468020686a6e781612bf9eff5cc5c04ea58"
+  },
+  "yosys_version": "Yosys 0.69+post (git sha1 143eb14f9cc55d6f8927e68523b0c9d2166ed02c, Release, AppleClang clang++ 21.0.0.21000101)",
+  "image_id": "sha256:b7be8a1b7be792eface91b4df4a737bee93ec15136a77a03ed0bdf1416905510"
+}

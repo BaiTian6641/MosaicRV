@@ -1,0 +1,3037 @@
+{
+  "schema_version": 1,
+  "scope": "MoXOR L2 bank RTL and bank-level formal or simulation. The real cluster has its own receipt.",
+  "source": {
+    "branch": "codex/w26-final-polish",
+    "comparison_commit": "65bdea06e56f984a75b541a35bc95cda253a20f3",
+    "snapshot": "The final bank and properties are identified by SHA-256. Historical comparisons use 65bdea06 before dirty C writeback, 4a8caabb before lookup/WRAP, ca9d654e before the dirty A marker, and an exact intermediate d514b520 bank snapshot before clamp handling. Tying off only the clamp sideband in the final executable reproduces the intermediate snapshot's failures.",
+    "sha256": {
+      "rtl/core/mosaic_l2_bank.sv": "70db8b7ec9b4e94362c71228b22b326ed29b8b4c278b939007e3ccc1e26cc3a5",
+      "rtl/core/mosaic_l2_coh_dir.sv": "738481751709882064f319db0147f0e5630d1489528d62ebee43bad1a582c8f4",
+      "rtl/core/mosaic_l2_xor_comp.sv": "19ec5919c28a313a040f563fd23588068ee1945884b23bccfc62b20ce1980907",
+      "rtl/common/mosaic_sram_1rw.sv": "605cf9e84577a26c9c6a714a89837f9b6bba20f26803143978ebb89617869e35",
+      "rtl/common/mosaic_icg.sv": "6314f6343717ad46b0556acd73fbc9a1d0f3a7b6acd72fcac099ff8f0e2b2d67",
+      "sim/tb/moxor_l2_writeback_cases.h": "c83a7e100c5a68b03fa57a1bad6789f7caa58dd40b1261239b34918c3853db04",
+      "formal/l2_release_writeback.sby": "b919f7ac03228fa65609b2a0e79fd021df4666db86c396cebf18c369513229af",
+      "formal/l2_wb_containment_props.svh": "db9d2afee8521335f6dc903eca1175657397ac2e4a3553f775002ae27182a026",
+      "formal/l2_moxor_bank_coherence.sby": "ef82d47e19f325d97ee1f7e13a274e2ad8247fd8bd4e3747380363238f57f40f",
+      "formal/l2_moxor_bank_coherence.sv": "df013b7906f54d550e90c271c5037246ae50d3eb4cbf74248f8cdf7bc7e03f30",
+      "formal/l2_tlc_coherence.sby": "558adddc1b5dee0465f8bb9d647078305b63dc6f106f1a71ccd220b591f02363",
+      "formal/l2_tlc_coherence.sv": "19f5c0f705f783a84931eff8d9d81115c51d798cbceb1655cc6569d0bb2ce791",
+      "formal/l2_moxor_cover_inputs.smtc": "0846ec36ddf4af1349ccf06632386d6e78a37a87ffd27b9ac65b484417bf373a",
+      "scripts/run_w26_moxor_bank.py": "0ad940b10d765b3e18833fe0af8aaebe7a468105b0b2739567d5f3ddc167c05b",
+      "sim/tb/tb_w26_l2_axi_wrap.sv": "3356645089db3fcc9fbdb2421b9a53b97ab286170e6b1b8347267c6152e19870"
+    },
+    "pre_boundary_commit": "4a8caabb6adcf561d4984b105cf9c463281b8473",
+    "pre_dirty_l1_a_commit": "ca9d654ef07d29a8103ec9591d27e701f433c2db",
+    "pre_dirty_l1_a_bank_sha256": "def82df8843f7d4ca7c6ab8170422888b4710767c1380f8cd17c0991cd860bed",
+    "pre_writeback_bank_sha256": "a1574885be008fc6dbbc8528e88155aab0f66d5511ca5e30cc90d2b4642f2181",
+    "pre_boundary_bank_sha256": "10d50bfa48fe5d893383d3e6ef971a9d4966c4692140859b6a78d47a8dbbc15e",
+    "pre_clamp_marker_aware_bank_sha256": "d514b52069db665ed52eb535c668692a4d8790c52db2e6e108e3b849fe7e74a1",
+    "pre_clamp_marker_aware_commit": null,
+    "verified_design_and_assertions_commit": "e37d60bef5a966910cbcdd9f5eef3ab2337fa4cc",
+    "tb_bank_prefix_sha256": "f49c273823037ced32a5ac3a5e3dd496a22ce01146a16e0c0169c65909382bc1",
+    "tb_bank_prefix_definition": "sim/tb/tb_w24_moxor_l2_audit.cpp before the '#else // AUDIT_MODE_CLUSTER' line; the other test driver is edited independently.",
+    "tb_bank_main_sha256": "591dec421ce8fdd3c4a7fb43d99050320ed99423d305d6fdbf76fdd7c7f3ccbe",
+    "tb_bank_main_definition": "Bytes following 'int main(int argc, char** argv)', after removing '#ifdef AUDIT_MODE_CLUSTER' through the next '#else' line. This checks the bank dispatch, summary and exit code independently of cluster-only test additions."
+  },
+  "replay": {
+    "command": "python3 -B scripts/run_w26_moxor_bank.py --out /tmp/mosaic-w26-bank --jobs 2 --baseline 65bdea06e56f984a75b541a35bc95cda253a20f3 --boundary-baseline 4a8caabb6adcf561d4984b105cf9c463281b8473 --dirty-baseline ca9d654ef07d29a8103ec9591d27e701f433c2db --formal --fixed-cover-inputs --clamp-tie-off",
+    "selected_geometry": "Append --data-ways 4 or --data-ways 2 for a single geometry.",
+    "output": "Fresh run directory under --out. Each Verilator geometry writes build.log and bank.log. Each SBY task writes status, logfile.txt and cover witnesses under its own prefix.",
+    "negative_control": "Only the pre-fix mosaic_l2_bank.sv is substituted. The test harness, companion modules, compiler flags and assertions match the worktree run.",
+    "fixed_cover_command": "python3 -B scripts/run_w26_moxor_bank.py --out /tmp/mosaic-w26-bank --jobs 2 --baseline 65bdea06e56f984a75b541a35bc95cda253a20f3 --boundary-baseline 4a8caabb6adcf561d4984b105cf9c463281b8473 --dirty-baseline ca9d654ef07d29a8103ec9591d27e701f433c2db --formal --fixed-cover-inputs --clamp-tie-off",
+    "free_input_variant": "Omit --fixed-cover-inputs to run the depth-24 main cover without the optional public input schedules.",
+    "targeted_commands": [
+      "python3 -B scripts/run_w26_moxor_bank.py --out /tmp/mosaic-w26-bank --baseline 65bdea06e56f984a75b541a35bc95cda253a20f3",
+      "sby --prefix /tmp/w26-wb -j 2 formal/l2_release_writeback.sby",
+      "sby --prefix /tmp/w26-bank -j 2 formal/l2_moxor_bank_coherence.sby prove_44 prove_42 bmc_44 bmc_42",
+      "sby --prefix /tmp/w26-tlc -j 2 formal/l2_tlc_coherence.sby"
+    ]
+  },
+  "tools": {
+    "verilator": "5.052",
+    "sby": "v0.69",
+    "yosys": "0.69+post 143eb14f9cc55d6f8927e68523b0c9d2166ed02c",
+    "z3": "5.1.0"
+  },
+  "geometry_results": {
+    "4:4": {
+      "simulation": {
+        "status": "PASS",
+        "passed": 186,
+        "failed": 0,
+        "log_sha256": "434999a260c4e60ed0414ec06abaa1b43b5e8e3c0ddb70d5217e5038a824fba4",
+        "failed_checks_by_scope": {
+          "dirty_l1_a": 0,
+          "clamped_dirty_l1_a": 0,
+          "lookup": 0,
+          "other": 0
+        },
+        "clamped_opcode_checks": {
+          "count": 9,
+          "rows": [
+            "1 0 1 1 1 1 0 0 1 0",
+            "1 0 0 1 0 0 1 1 0 0",
+            "1 0 1 0 0 0 1 1 0 0",
+            "1 1 1 1 1 1 0 0 1 0",
+            "1 1 0 1 0 0 1 1 0 0",
+            "1 1 1 0 0 0 1 1 0 0",
+            "1 0 1 2 0 0 1 1 0 0",
+            "1 3 1 1 0 0 1 1 0 0",
+            "1 4 1 1 0 0 1 0 0 0"
+          ],
+          "columns": "deny_pin_connected Tl_A_opcode dirty_mask deny_mask original_D_denied RAS original_AR_count original_AW_count peer_D_denied peer_AR_count"
+        },
+        "dirty_l1_a_matrix": {
+          "count": 18,
+          "rows": [
+            "1 1 B 0 -1 0 1 0 0 1 0 1",
+            "1 0 B 0 -1 0 1 0 0 1 0 1",
+            "1 1 R 0 0 0 1 0 0 1 0 1",
+            "1 1 R 0 3 0 1 0 0 1 0 1",
+            "1 1 R 0 7 0 1 0 0 1 0 1",
+            "1 0 R 0 3 0 1 0 0 1 0 1",
+            "1 1 B 2 -1 1 1 1 1 0 0 0",
+            "1 0 B 2 -1 0 1 0 0 1 1 0",
+            "1 1 R 2 0 1 0 1 1 0 0 0",
+            "1 1 R 2 3 1 0 1 1 0 0 0",
+            "1 1 R 2 7 1 0 1 1 0 0 0",
+            "1 0 R 2 3 0 0 0 0 1 1 0",
+            "1 1 B 3 -1 1 1 1 1 0 0 0",
+            "1 0 B 3 -1 0 1 0 0 1 1 0",
+            "1 1 R 3 0 1 0 1 1 0 0 0",
+            "1 1 R 3 3 1 0 1 1 0 0 0",
+            "1 1 R 3 7 1 0 1 1 0 0 0",
+            "1 0 R 3 3 0 0 0 0 1 1 0"
+          ],
+          "columns": "pin_present submitted_marker error_channel response failing_R_beat RAS AW_count peer_denied peer_corrupt peer_AR_count peer_exact_OLD peer_exact_NEW"
+        },
+        "physical_lookup_cases": [
+          {
+            "same_set": 1,
+            "accepted_a": 1,
+            "accepted_c_during_lookup": 0,
+            "accepted_c": 1,
+            "responded_d": 1,
+            "denied": 0,
+            "corrupt": 0,
+            "new_ar_count": 0,
+            "returned_exact_requested_line": 1,
+            "returned_exact_other_line": 0,
+            "backing_has_exact_other_line": 1
+          },
+          {
+            "same_set": 0,
+            "accepted_a": 1,
+            "accepted_c_during_lookup": 1,
+            "accepted_c": 1,
+            "responded_d": 1,
+            "denied": 0,
+            "corrupt": 0,
+            "new_ar_count": 0,
+            "returned_exact_requested_line": 1,
+            "returned_exact_other_line": 0,
+            "backing_has_exact_other_line": 1
+          }
+        ]
+      },
+      "baseline_expected_failures": {
+        "status": "FAIL",
+        "passed": 123,
+        "failed": 63,
+        "log_sha256": "aa25946ebc7fb447e2a14b0ecd43aaab1a438349f27356106f1ae974885645ea",
+        "failed_checks_by_scope": {
+          "dirty_l1_a": 11,
+          "clamped_dirty_l1_a": 12,
+          "lookup": 1,
+          "other": 39
+        },
+        "clamped_opcode_checks": {
+          "count": 9,
+          "rows": [
+            "0 0 1 1 0 0 1 1 0 0",
+            "0 0 0 1 0 0 1 1 0 0",
+            "0 0 1 0 0 0 1 1 0 0",
+            "0 1 1 1 0 0 1 1 0 0",
+            "0 1 0 1 0 0 1 1 0 0",
+            "0 1 1 0 0 0 1 1 0 0",
+            "0 0 1 2 0 0 1 1 0 0",
+            "0 3 1 1 0 0 1 1 0 0",
+            "0 4 1 1 0 0 1 0 0 0"
+          ],
+          "columns": "deny_pin_connected Tl_A_opcode dirty_mask deny_mask original_D_denied RAS original_AR_count original_AW_count peer_D_denied peer_AR_count"
+        },
+        "dirty_l1_a_matrix": {
+          "count": 18,
+          "rows": [
+            "0 1 B 0 -1 0 1 0 0 1 0 1",
+            "0 0 B 0 -1 0 1 0 0 1 0 1",
+            "0 1 R 0 0 0 1 0 0 1 0 1",
+            "0 1 R 0 3 0 1 0 0 1 0 1",
+            "0 1 R 0 7 0 1 0 0 1 0 1",
+            "0 0 R 0 3 0 1 0 0 1 0 1",
+            "0 1 B 2 -1 0 1 0 0 1 1 0",
+            "0 0 B 2 -1 0 1 0 0 1 1 0",
+            "0 1 R 2 0 0 0 0 0 1 1 0",
+            "0 1 R 2 3 0 0 0 0 1 1 0",
+            "0 1 R 2 7 0 0 0 0 1 1 0",
+            "0 0 R 2 3 0 0 0 0 1 1 0",
+            "0 1 B 3 -1 0 1 0 0 1 1 0",
+            "0 0 B 3 -1 0 1 0 0 1 1 0",
+            "0 1 R 3 0 0 0 0 0 1 1 0",
+            "0 1 R 3 3 0 0 0 0 1 1 0",
+            "0 1 R 3 7 0 0 0 0 1 1 0",
+            "0 0 R 3 3 0 0 0 0 1 1 0"
+          ],
+          "columns": "pin_present submitted_marker error_channel response failing_R_beat RAS AW_count peer_denied peer_corrupt peer_AR_count peer_exact_OLD peer_exact_NEW"
+        },
+        "physical_lookup_cases": [
+          {
+            "same_set": 1,
+            "accepted_a": 1,
+            "accepted_c_during_lookup": 1,
+            "accepted_c": 1,
+            "responded_d": 1,
+            "denied": 0,
+            "corrupt": 0,
+            "new_ar_count": 0,
+            "returned_exact_requested_line": 0,
+            "returned_exact_other_line": 1,
+            "backing_has_exact_other_line": 1
+          },
+          {
+            "same_set": 0,
+            "accepted_a": 1,
+            "accepted_c_during_lookup": 1,
+            "accepted_c": 1,
+            "responded_d": 1,
+            "denied": 0,
+            "corrupt": 0,
+            "new_ar_count": 0,
+            "returned_exact_requested_line": 1,
+            "returned_exact_other_line": 0,
+            "backing_has_exact_other_line": 1
+          }
+        ],
+        "observed_stale_rereads": [
+          {
+            "bresp": "SLVERR",
+            "dirty_transfer": "ReleaseData",
+            "d_valid": true,
+            "denied": false,
+            "corrupt": false,
+            "new_ar": 1,
+            "exact_old_64B": true,
+            "exact_new_64B": false
+          },
+          {
+            "bresp": "SLVERR",
+            "dirty_transfer": "solicited ProbeAckData",
+            "d_valid": true,
+            "denied": false,
+            "corrupt": false,
+            "new_ar": 1,
+            "exact_old_64B": true,
+            "exact_new_64B": false
+          },
+          {
+            "bresp": "DECERR",
+            "dirty_transfer": "ReleaseData",
+            "d_valid": true,
+            "denied": false,
+            "corrupt": false,
+            "new_ar": 1,
+            "exact_old_64B": true,
+            "exact_new_64B": false
+          },
+          {
+            "bresp": "DECERR",
+            "dirty_transfer": "solicited ProbeAckData",
+            "d_valid": true,
+            "denied": false,
+            "corrupt": false,
+            "new_ar": 1,
+            "exact_old_64B": true,
+            "exact_new_64B": false
+          }
+        ]
+      },
+      "pre_boundary_lookup_expected_failure": {
+        "status": "FAIL",
+        "passed": 162,
+        "failed": 24,
+        "log_sha256": "9b93726ca4c90e1810ce4652820e61e0ccd9212255d873db4a5f2439bd6b779d",
+        "failed_checks_by_scope": {
+          "dirty_l1_a": 11,
+          "clamped_dirty_l1_a": 12,
+          "lookup": 1,
+          "other": 0
+        },
+        "clamped_opcode_checks": {
+          "count": 9,
+          "rows": [
+            "0 0 1 1 0 0 1 1 0 0",
+            "0 0 0 1 0 0 1 1 0 0",
+            "0 0 1 0 0 0 1 1 0 0",
+            "0 1 1 1 0 0 1 1 0 0",
+            "0 1 0 1 0 0 1 1 0 0",
+            "0 1 1 0 0 0 1 1 0 0",
+            "0 0 1 2 0 0 1 1 0 0",
+            "0 3 1 1 0 0 1 1 0 0",
+            "0 4 1 1 0 0 1 0 0 0"
+          ],
+          "columns": "deny_pin_connected Tl_A_opcode dirty_mask deny_mask original_D_denied RAS original_AR_count original_AW_count peer_D_denied peer_AR_count"
+        },
+        "dirty_l1_a_matrix": {
+          "count": 18,
+          "rows": [
+            "0 1 B 0 -1 0 1 0 0 1 0 1",
+            "0 0 B 0 -1 0 1 0 0 1 0 1",
+            "0 1 R 0 0 0 1 0 0 1 0 1",
+            "0 1 R 0 3 0 1 0 0 1 0 1",
+            "0 1 R 0 7 0 1 0 0 1 0 1",
+            "0 0 R 0 3 0 1 0 0 1 0 1",
+            "0 1 B 2 -1 0 1 0 0 1 1 0",
+            "0 0 B 2 -1 0 1 0 0 1 1 0",
+            "0 1 R 2 0 0 0 0 0 1 1 0",
+            "0 1 R 2 3 0 0 0 0 1 1 0",
+            "0 1 R 2 7 0 0 0 0 1 1 0",
+            "0 0 R 2 3 0 0 0 0 1 1 0",
+            "0 1 B 3 -1 0 1 0 0 1 1 0",
+            "0 0 B 3 -1 0 1 0 0 1 1 0",
+            "0 1 R 3 0 0 0 0 0 1 1 0",
+            "0 1 R 3 3 0 0 0 0 1 1 0",
+            "0 1 R 3 7 0 0 0 0 1 1 0",
+            "0 0 R 3 3 0 0 0 0 1 1 0"
+          ],
+          "columns": "pin_present submitted_marker error_channel response failing_R_beat RAS AW_count peer_denied peer_corrupt peer_AR_count peer_exact_OLD peer_exact_NEW"
+        },
+        "physical_lookup_cases": [
+          {
+            "same_set": 1,
+            "accepted_a": 1,
+            "accepted_c_during_lookup": 1,
+            "accepted_c": 1,
+            "responded_d": 1,
+            "denied": 0,
+            "corrupt": 0,
+            "new_ar_count": 0,
+            "returned_exact_requested_line": 0,
+            "returned_exact_other_line": 1,
+            "backing_has_exact_other_line": 1
+          },
+          {
+            "same_set": 0,
+            "accepted_a": 1,
+            "accepted_c_during_lookup": 1,
+            "accepted_c": 1,
+            "responded_d": 1,
+            "denied": 0,
+            "corrupt": 0,
+            "new_ar_count": 0,
+            "returned_exact_requested_line": 1,
+            "returned_exact_other_line": 0,
+            "backing_has_exact_other_line": 1
+          }
+        ]
+      },
+      "pre_dirty_l1_a_expected_failures": {
+        "status": "FAIL",
+        "passed": 163,
+        "failed": 23,
+        "log_sha256": "46b64b34c6ca04bc61a00adf61fe8e9cc107aa3ca32d128b178669f522040b7b",
+        "failed_checks_by_scope": {
+          "dirty_l1_a": 11,
+          "clamped_dirty_l1_a": 12,
+          "lookup": 0,
+          "other": 0
+        },
+        "clamped_opcode_checks": {
+          "count": 9,
+          "rows": [
+            "0 0 1 1 0 0 1 1 0 0",
+            "0 0 0 1 0 0 1 1 0 0",
+            "0 0 1 0 0 0 1 1 0 0",
+            "0 1 1 1 0 0 1 1 0 0",
+            "0 1 0 1 0 0 1 1 0 0",
+            "0 1 1 0 0 0 1 1 0 0",
+            "0 0 1 2 0 0 1 1 0 0",
+            "0 3 1 1 0 0 1 1 0 0",
+            "0 4 1 1 0 0 1 0 0 0"
+          ],
+          "columns": "deny_pin_connected Tl_A_opcode dirty_mask deny_mask original_D_denied RAS original_AR_count original_AW_count peer_D_denied peer_AR_count"
+        },
+        "dirty_l1_a_matrix": {
+          "count": 18,
+          "rows": [
+            "0 1 B 0 -1 0 1 0 0 1 0 1",
+            "0 0 B 0 -1 0 1 0 0 1 0 1",
+            "0 1 R 0 0 0 1 0 0 1 0 1",
+            "0 1 R 0 3 0 1 0 0 1 0 1",
+            "0 1 R 0 7 0 1 0 0 1 0 1",
+            "0 0 R 0 3 0 1 0 0 1 0 1",
+            "0 1 B 2 -1 0 1 0 0 1 1 0",
+            "0 0 B 2 -1 0 1 0 0 1 1 0",
+            "0 1 R 2 0 0 0 0 0 1 1 0",
+            "0 1 R 2 3 0 0 0 0 1 1 0",
+            "0 1 R 2 7 0 0 0 0 1 1 0",
+            "0 0 R 2 3 0 0 0 0 1 1 0",
+            "0 1 B 3 -1 0 1 0 0 1 1 0",
+            "0 0 B 3 -1 0 1 0 0 1 1 0",
+            "0 1 R 3 0 0 0 0 0 1 1 0",
+            "0 1 R 3 3 0 0 0 0 1 1 0",
+            "0 1 R 3 7 0 0 0 0 1 1 0",
+            "0 0 R 3 3 0 0 0 0 1 1 0"
+          ],
+          "columns": "pin_present submitted_marker error_channel response failing_R_beat RAS AW_count peer_denied peer_corrupt peer_AR_count peer_exact_OLD peer_exact_NEW"
+        },
+        "physical_lookup_cases": [
+          {
+            "same_set": 1,
+            "accepted_a": 1,
+            "accepted_c_during_lookup": 0,
+            "accepted_c": 1,
+            "responded_d": 1,
+            "denied": 0,
+            "corrupt": 0,
+            "new_ar_count": 0,
+            "returned_exact_requested_line": 1,
+            "returned_exact_other_line": 0,
+            "backing_has_exact_other_line": 1
+          },
+          {
+            "same_set": 0,
+            "accepted_a": 1,
+            "accepted_c_during_lookup": 1,
+            "accepted_c": 1,
+            "responded_d": 1,
+            "denied": 0,
+            "corrupt": 0,
+            "new_ar_count": 0,
+            "returned_exact_requested_line": 1,
+            "returned_exact_other_line": 0,
+            "backing_has_exact_other_line": 1
+          }
+        ]
+      },
+      "pre_clamp_marker_aware_snapshot": {
+        "status": "FAIL",
+        "passed": 174,
+        "failed": 12,
+        "log_sha256": "cf8d9337b7623ac4c08a1c26249349c4271c01816e3dd9bb97e4f14897cca185",
+        "failed_checks_by_scope": {
+          "dirty_l1_a": 0,
+          "clamped_dirty_l1_a": 12,
+          "lookup": 0,
+          "other": 0
+        },
+        "clamped_opcode_checks": {
+          "count": 9,
+          "rows": [
+            "0 0 1 1 0 0 1 1 0 0",
+            "0 0 0 1 0 0 1 1 0 0",
+            "0 0 1 0 0 0 1 1 0 0",
+            "0 1 1 1 0 0 1 1 0 0",
+            "0 1 0 1 0 0 1 1 0 0",
+            "0 1 1 0 0 0 1 1 0 0",
+            "0 0 1 2 0 0 1 1 0 0",
+            "0 3 1 1 0 0 1 1 0 0",
+            "0 4 1 1 0 0 1 0 0 0"
+          ],
+          "columns": "deny_pin_connected Tl_A_opcode dirty_mask deny_mask original_D_denied RAS original_AR_count original_AW_count peer_D_denied peer_AR_count"
+        },
+        "dirty_l1_a_matrix": {
+          "count": 18,
+          "rows": [
+            "1 1 B 0 -1 0 1 0 0 1 0 1",
+            "1 0 B 0 -1 0 1 0 0 1 0 1",
+            "1 1 R 0 0 0 1 0 0 1 0 1",
+            "1 1 R 0 3 0 1 0 0 1 0 1",
+            "1 1 R 0 7 0 1 0 0 1 0 1",
+            "1 0 R 0 3 0 1 0 0 1 0 1",
+            "1 1 B 2 -1 1 1 1 1 0 0 0",
+            "1 0 B 2 -1 0 1 0 0 1 1 0",
+            "1 1 R 2 0 1 0 1 1 0 0 0",
+            "1 1 R 2 3 1 0 1 1 0 0 0",
+            "1 1 R 2 7 1 0 1 1 0 0 0",
+            "1 0 R 2 3 0 0 0 0 1 1 0",
+            "1 1 B 3 -1 1 1 1 1 0 0 0",
+            "1 0 B 3 -1 0 1 0 0 1 1 0",
+            "1 1 R 3 0 1 0 1 1 0 0 0",
+            "1 1 R 3 3 1 0 1 1 0 0 0",
+            "1 1 R 3 7 1 0 1 1 0 0 0",
+            "1 0 R 3 3 0 0 0 0 1 1 0"
+          ],
+          "columns": "pin_present submitted_marker error_channel response failing_R_beat RAS AW_count peer_denied peer_corrupt peer_AR_count peer_exact_OLD peer_exact_NEW"
+        },
+        "physical_lookup_cases": [
+          {
+            "same_set": 1,
+            "accepted_a": 1,
+            "accepted_c_during_lookup": 0,
+            "accepted_c": 1,
+            "responded_d": 1,
+            "denied": 0,
+            "corrupt": 0,
+            "new_ar_count": 0,
+            "returned_exact_requested_line": 1,
+            "returned_exact_other_line": 0,
+            "backing_has_exact_other_line": 1
+          },
+          {
+            "same_set": 0,
+            "accepted_a": 1,
+            "accepted_c_during_lookup": 1,
+            "accepted_c": 1,
+            "responded_d": 1,
+            "denied": 0,
+            "corrupt": 0,
+            "new_ar_count": 0,
+            "returned_exact_requested_line": 1,
+            "returned_exact_other_line": 0,
+            "backing_has_exact_other_line": 1
+          }
+        ]
+      },
+      "final_bank_clamp_input_tied_off": {
+        "status": "FAIL",
+        "passed": 174,
+        "failed": 12,
+        "log_sha256": "cf8d9337b7623ac4c08a1c26249349c4271c01816e3dd9bb97e4f14897cca185",
+        "failed_checks_by_scope": {
+          "dirty_l1_a": 0,
+          "clamped_dirty_l1_a": 12,
+          "lookup": 0,
+          "other": 0
+        },
+        "clamped_opcode_checks": {
+          "count": 9,
+          "rows": [
+            "0 0 1 1 0 0 1 1 0 0",
+            "0 0 0 1 0 0 1 1 0 0",
+            "0 0 1 0 0 0 1 1 0 0",
+            "0 1 1 1 0 0 1 1 0 0",
+            "0 1 0 1 0 0 1 1 0 0",
+            "0 1 1 0 0 0 1 1 0 0",
+            "0 0 1 2 0 0 1 1 0 0",
+            "0 3 1 1 0 0 1 1 0 0",
+            "0 4 1 1 0 0 1 0 0 0"
+          ],
+          "columns": "deny_pin_connected Tl_A_opcode dirty_mask deny_mask original_D_denied RAS original_AR_count original_AW_count peer_D_denied peer_AR_count"
+        },
+        "dirty_l1_a_matrix": {
+          "count": 18,
+          "rows": [
+            "1 1 B 0 -1 0 1 0 0 1 0 1",
+            "1 0 B 0 -1 0 1 0 0 1 0 1",
+            "1 1 R 0 0 0 1 0 0 1 0 1",
+            "1 1 R 0 3 0 1 0 0 1 0 1",
+            "1 1 R 0 7 0 1 0 0 1 0 1",
+            "1 0 R 0 3 0 1 0 0 1 0 1",
+            "1 1 B 2 -1 1 1 1 1 0 0 0",
+            "1 0 B 2 -1 0 1 0 0 1 1 0",
+            "1 1 R 2 0 1 0 1 1 0 0 0",
+            "1 1 R 2 3 1 0 1 1 0 0 0",
+            "1 1 R 2 7 1 0 1 1 0 0 0",
+            "1 0 R 2 3 0 0 0 0 1 1 0",
+            "1 1 B 3 -1 1 1 1 1 0 0 0",
+            "1 0 B 3 -1 0 1 0 0 1 1 0",
+            "1 1 R 3 0 1 0 1 1 0 0 0",
+            "1 1 R 3 3 1 0 1 1 0 0 0",
+            "1 1 R 3 7 1 0 1 1 0 0 0",
+            "1 0 R 3 3 0 0 0 0 1 1 0"
+          ],
+          "columns": "pin_present submitted_marker error_channel response failing_R_beat RAS AW_count peer_denied peer_corrupt peer_AR_count peer_exact_OLD peer_exact_NEW"
+        },
+        "physical_lookup_cases": [
+          {
+            "same_set": 1,
+            "accepted_a": 1,
+            "accepted_c_during_lookup": 0,
+            "accepted_c": 1,
+            "responded_d": 1,
+            "denied": 0,
+            "corrupt": 0,
+            "new_ar_count": 0,
+            "returned_exact_requested_line": 1,
+            "returned_exact_other_line": 0,
+            "backing_has_exact_other_line": 1
+          },
+          {
+            "same_set": 0,
+            "accepted_a": 1,
+            "accepted_c_during_lookup": 1,
+            "accepted_c": 1,
+            "responded_d": 1,
+            "denied": 0,
+            "corrupt": 0,
+            "new_ar_count": 0,
+            "returned_exact_requested_line": 1,
+            "returned_exact_other_line": 0,
+            "backing_has_exact_other_line": 1
+          }
+        ]
+      },
+      "clamp_gate_bmc_expected_fail": {
+        "task": "prove_44",
+        "mode": "bmc",
+        "status": "FAIL",
+        "assertions_and_cover_source_sha256": "db9d2afee8521335f6dc903eca1175657397ac2e4a3553f775002ae27182a026",
+        "depth": 5,
+        "expected": "FAIL",
+        "assertion": "l2_wb_containment_props.svh:102.7-103.73",
+        "counterexample_step": 2
+      },
+      "strict_wrap_by_bus_width": {
+        "64": {
+          "worktree": {
+            "passed": 8,
+            "failed": 0,
+            "log_sha256": "2bc717b2cf614c6d9c7db247753e881e4065ce26a7a4236f16ab8cce5f99a16a",
+            "cpu_word_offsets": [
+              {
+                "index": 0,
+                "ar_addr": "80001000",
+                "expected_ar_addr": "80001000",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001000",
+                  "80001008",
+                  "80001010",
+                  "80001018",
+                  "80001020",
+                  "80001028",
+                  "80001030",
+                  "80001038"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 1,
+                "ar_addr": "80001048",
+                "expected_ar_addr": "80001048",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001048",
+                  "80001050",
+                  "80001058",
+                  "80001060",
+                  "80001068",
+                  "80001070",
+                  "80001078",
+                  "80001040"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 2,
+                "ar_addr": "80001090",
+                "expected_ar_addr": "80001090",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001090",
+                  "80001098",
+                  "800010a0",
+                  "800010a8",
+                  "800010b0",
+                  "800010b8",
+                  "80001080",
+                  "80001088"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 3,
+                "ar_addr": "800010d8",
+                "expected_ar_addr": "800010d8",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "800010d8",
+                  "800010e0",
+                  "800010e8",
+                  "800010f0",
+                  "800010f8",
+                  "800010c0",
+                  "800010c8",
+                  "800010d0"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 4,
+                "ar_addr": "80001120",
+                "expected_ar_addr": "80001120",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001120",
+                  "80001128",
+                  "80001130",
+                  "80001138",
+                  "80001100",
+                  "80001108",
+                  "80001110",
+                  "80001118"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 5,
+                "ar_addr": "80001168",
+                "expected_ar_addr": "80001168",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001168",
+                  "80001170",
+                  "80001178",
+                  "80001140",
+                  "80001148",
+                  "80001150",
+                  "80001158",
+                  "80001160"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 6,
+                "ar_addr": "800011b0",
+                "expected_ar_addr": "800011b0",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "800011b0",
+                  "800011b8",
+                  "80001180",
+                  "80001188",
+                  "80001190",
+                  "80001198",
+                  "800011a0",
+                  "800011a8"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 7,
+                "ar_addr": "800011f8",
+                "expected_ar_addr": "800011f8",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "800011f8",
+                  "800011c0",
+                  "800011c8",
+                  "800011d0",
+                  "800011d8",
+                  "800011e0",
+                  "800011e8",
+                  "800011f0"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              }
+            ]
+          },
+          "lookup_baseline": {
+            "passed": 8,
+            "failed": 0,
+            "log_sha256": "6ecc24bc9798de1ceb091b29ce1107c8a59c2ea3d3ed27fa053734b4efbcaeae",
+            "cpu_word_offsets": [
+              {
+                "index": 0,
+                "ar_addr": "80001000",
+                "expected_ar_addr": "80001000",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001000",
+                  "80001008",
+                  "80001010",
+                  "80001018",
+                  "80001020",
+                  "80001028",
+                  "80001030",
+                  "80001038"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 1,
+                "ar_addr": "80001048",
+                "expected_ar_addr": "80001048",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001048",
+                  "80001050",
+                  "80001058",
+                  "80001060",
+                  "80001068",
+                  "80001070",
+                  "80001078",
+                  "80001040"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 2,
+                "ar_addr": "80001090",
+                "expected_ar_addr": "80001090",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001090",
+                  "80001098",
+                  "800010a0",
+                  "800010a8",
+                  "800010b0",
+                  "800010b8",
+                  "80001080",
+                  "80001088"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 3,
+                "ar_addr": "800010d8",
+                "expected_ar_addr": "800010d8",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "800010d8",
+                  "800010e0",
+                  "800010e8",
+                  "800010f0",
+                  "800010f8",
+                  "800010c0",
+                  "800010c8",
+                  "800010d0"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 4,
+                "ar_addr": "80001120",
+                "expected_ar_addr": "80001120",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001120",
+                  "80001128",
+                  "80001130",
+                  "80001138",
+                  "80001100",
+                  "80001108",
+                  "80001110",
+                  "80001118"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 5,
+                "ar_addr": "80001168",
+                "expected_ar_addr": "80001168",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001168",
+                  "80001170",
+                  "80001178",
+                  "80001140",
+                  "80001148",
+                  "80001150",
+                  "80001158",
+                  "80001160"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 6,
+                "ar_addr": "800011b0",
+                "expected_ar_addr": "800011b0",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "800011b0",
+                  "800011b8",
+                  "80001180",
+                  "80001188",
+                  "80001190",
+                  "80001198",
+                  "800011a0",
+                  "800011a8"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 7,
+                "ar_addr": "800011f8",
+                "expected_ar_addr": "800011f8",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "800011f8",
+                  "800011c0",
+                  "800011c8",
+                  "800011d0",
+                  "800011d8",
+                  "800011e0",
+                  "800011e8",
+                  "800011f0"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              }
+            ]
+          }
+        },
+        "128": {
+          "worktree": {
+            "passed": 8,
+            "failed": 0,
+            "log_sha256": "1f7cafb832cbf6b1bb9652c73eea0f9e959c914eefea629bdb7a86d6f1aa935f",
+            "cpu_word_offsets": [
+              {
+                "index": 0,
+                "ar_addr": "80001000",
+                "expected_ar_addr": "80001000",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001000",
+                  "80001010",
+                  "80001020",
+                  "80001030"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 1,
+                "ar_addr": "80001040",
+                "expected_ar_addr": "80001040",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001040",
+                  "80001050",
+                  "80001060",
+                  "80001070"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 2,
+                "ar_addr": "80001090",
+                "expected_ar_addr": "80001090",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001090",
+                  "800010a0",
+                  "800010b0",
+                  "80001080"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 3,
+                "ar_addr": "800010d0",
+                "expected_ar_addr": "800010d0",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "800010d0",
+                  "800010e0",
+                  "800010f0",
+                  "800010c0"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 4,
+                "ar_addr": "80001120",
+                "expected_ar_addr": "80001120",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001120",
+                  "80001130",
+                  "80001100",
+                  "80001110"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 5,
+                "ar_addr": "80001160",
+                "expected_ar_addr": "80001160",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001160",
+                  "80001170",
+                  "80001140",
+                  "80001150"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 6,
+                "ar_addr": "800011b0",
+                "expected_ar_addr": "800011b0",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "800011b0",
+                  "80001180",
+                  "80001190",
+                  "800011a0"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 7,
+                "ar_addr": "800011f0",
+                "expected_ar_addr": "800011f0",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "800011f0",
+                  "800011c0",
+                  "800011d0",
+                  "800011e0"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              }
+            ]
+          },
+          "lookup_baseline": {
+            "passed": 4,
+            "failed": 4,
+            "log_sha256": "e4c990cce1381a149f9568d7a9d35fbb7c367b106090d8551c235e7d3c1cf61c",
+            "cpu_word_offsets": [
+              {
+                "index": 0,
+                "ar_addr": "80001000",
+                "expected_ar_addr": "80001000",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001000",
+                  "80001010",
+                  "80001020",
+                  "80001030"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 1,
+                "ar_addr": "80001048",
+                "expected_ar_addr": "80001040",
+                "ar_legal": false,
+                "slave_r_beat_addresses": [],
+                "d_denied": true,
+                "d_corrupt": true,
+                "visited_word_mask": "00",
+                "exact_64B": false,
+                "exact_cpu_word": false,
+                "passed": false
+              },
+              {
+                "index": 2,
+                "ar_addr": "80001090",
+                "expected_ar_addr": "80001090",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001090",
+                  "800010a0",
+                  "800010b0",
+                  "80001080"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 3,
+                "ar_addr": "800010d8",
+                "expected_ar_addr": "800010d0",
+                "ar_legal": false,
+                "slave_r_beat_addresses": [],
+                "d_denied": true,
+                "d_corrupt": true,
+                "visited_word_mask": "00",
+                "exact_64B": false,
+                "exact_cpu_word": false,
+                "passed": false
+              },
+              {
+                "index": 4,
+                "ar_addr": "80001120",
+                "expected_ar_addr": "80001120",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001120",
+                  "80001130",
+                  "80001100",
+                  "80001110"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 5,
+                "ar_addr": "80001168",
+                "expected_ar_addr": "80001160",
+                "ar_legal": false,
+                "slave_r_beat_addresses": [],
+                "d_denied": true,
+                "d_corrupt": true,
+                "visited_word_mask": "00",
+                "exact_64B": false,
+                "exact_cpu_word": false,
+                "passed": false
+              },
+              {
+                "index": 6,
+                "ar_addr": "800011b0",
+                "expected_ar_addr": "800011b0",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "800011b0",
+                  "80001180",
+                  "80001190",
+                  "800011a0"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 7,
+                "ar_addr": "800011f8",
+                "expected_ar_addr": "800011f0",
+                "ar_legal": false,
+                "slave_r_beat_addresses": [],
+                "d_denied": true,
+                "d_corrupt": true,
+                "visited_word_mask": "00",
+                "exact_64B": false,
+                "exact_cpu_word": false,
+                "passed": false
+              }
+            ]
+          }
+        }
+      },
+      "release_writeback_sby": [
+        {
+          "task": "prove_44",
+          "mode": "prove",
+          "status": "PASS",
+          "assertions_and_cover_source_sha256": "db9d2afee8521335f6dc903eca1175657397ac2e4a3553f775002ae27182a026",
+          "depth": 5,
+          "base_case_passed": true,
+          "temporal_induction_passed": true
+        },
+        {
+          "task": "cover_44",
+          "mode": "cover",
+          "status": "PASS",
+          "assertions_and_cover_source_sha256": "db9d2afee8521335f6dc903eca1175657397ac2e4a3553f775002ae27182a026",
+          "depth": 26,
+          "witnesses": [
+            {
+              "property": "release_ack_slverr_then_denied",
+              "step": 10
+            },
+            {
+              "property": "release_ack_decerr_then_denied",
+              "step": 10
+            },
+            {
+              "property": "release_ack_okay_then_clean",
+              "step": 11
+            },
+            {
+              "property": "second_distinct_failure_denies_third_address",
+              "step": 23
+            }
+          ]
+        },
+        {
+          "task": "tagged_cover_44",
+          "mode": "cover",
+          "status": "PASS",
+          "assertions_and_cover_source_sha256": "db9d2afee8521335f6dc903eca1175657397ac2e4a3553f775002ae27182a026",
+          "depth": 32,
+          "witnesses": [
+            {
+              "property": "tagged_put_slverr_b_then_denied_get",
+              "step": 25
+            },
+            {
+              "property": "tagged_put_decerr_b_then_denied_get",
+              "step": 25
+            },
+            {
+              "property": "tagged_put_slverr_r_then_denied_get",
+              "step": 25
+            },
+            {
+              "property": "tagged_put_decerr_r_then_denied_get",
+              "step": 25
+            },
+            {
+              "property": "tagged_put_okay_then_exact_critical_word",
+              "step": 28
+            }
+          ]
+        },
+        {
+          "task": "clamp_cover_44",
+          "mode": "cover",
+          "status": "PASS",
+          "assertions_and_cover_source_sha256": "db9d2afee8521335f6dc903eca1175657397ac2e4a3553f775002ae27182a026",
+          "depth": 18,
+          "witnesses": [
+            {
+              "property": "repeat_clamped_byte_address_in_X_then_distinct_Y_then_denied_Z",
+              "step": 15
+            },
+            {
+              "property": "background_X_B_DECERR_and_clamped_Y_on_same_edge_then_denied_Z",
+              "step": 15
+            }
+          ]
+        },
+        {
+          "task": "scrub_44",
+          "mode": "pdr",
+          "status": "PASS",
+          "assertions_and_cover_source_sha256": "db9d2afee8521335f6dc903eca1175657397ac2e4a3553f775002ae27182a026",
+          "engine": "abc pdr",
+          "unbounded_property_proved": true
+        }
+      ],
+      "axi64_scrub_lookup_wrap_pdr": {
+        "task": "scrub_44",
+        "mode": "pdr",
+        "status": "PASS",
+        "assertions_and_cover_source_sha256": "db9d2afee8521335f6dc903eca1175657397ac2e4a3553f775002ae27182a026",
+        "engine": "abc pdr",
+        "unbounded_property_proved": true
+      },
+      "pre_boundary_properties_bmc_expected_fail": {
+        "task": "scrub_44",
+        "mode": "bmc",
+        "status": "FAIL",
+        "assertions_and_cover_source_sha256": "db9d2afee8521335f6dc903eca1175657397ac2e4a3553f775002ae27182a026",
+        "depth": 8,
+        "expected": "FAIL",
+        "assertion": "l2_wb_containment_props.svh:285.9-285.34",
+        "counterexample_step": 3
+      },
+      "legacy_bank_coherence_sby": [
+        {
+          "task": "prove_44",
+          "mode": "prove",
+          "status": "PASS",
+          "depth": 3,
+          "base_case_passed": true,
+          "temporal_induction_passed": true
+        },
+        {
+          "task": "bmc_44",
+          "mode": "bmc",
+          "status": "PASS",
+          "depth": 15
+        },
+        {
+          "task": "cover_buddy_44",
+          "mode": "cover",
+          "status": "PASS",
+          "depth": 36,
+          "witnesses": [
+            {
+              "property": "dirty_buddy_heal_after_unrelated_refill",
+              "step": 34
+            }
+          ]
+        }
+      ],
+      "legacy_main_cover_with_fixed_public_inputs": {
+        "task": "cover_44",
+        "mode": "cover",
+        "status": "PASS",
+        "depth": 24,
+        "witnesses": [
+          {
+            "property": "interleaved_release_read",
+            "step": 11
+          },
+          {
+            "property": "scrub_cancellation_observed",
+            "step": 16
+          },
+          {
+            "property": "last_read_error_then_successful_read_same_line",
+            "step": 18
+          },
+          {
+            "property": "scrub_exec_seen_then_clean_read",
+            "step": 18
+          },
+          {
+            "property": "three_raw_lines_then_read",
+            "step": 22
+          },
+          {
+            "property": "dirty_raw_installed_then_uncorrectable",
+            "step": 23
+          }
+        ]
+      },
+      "legacy_individual_depth_24_witnesses": [
+        {
+          "property": "interleaved_release_read",
+          "step": 11,
+          "status": "PASS"
+        },
+        {
+          "property": "three_raw_lines_then_read",
+          "step": 22,
+          "status": "PASS"
+        },
+        {
+          "property": "dirty_raw_installed_then_uncorrectable",
+          "step": 23,
+          "status": "PASS"
+        },
+        {
+          "property": "last_read_error_then_successful_read_same_line",
+          "step": 18,
+          "status": "PASS"
+        },
+        {
+          "property": "scrub_exec_seen_then_clean_read",
+          "step": 18,
+          "status": "PASS"
+        },
+        {
+          "property": "scrub_cancellation_observed",
+          "step": 16,
+          "status": "PASS"
+        }
+      ],
+      "tagged_individual_depth_32_witnesses": [
+        {
+          "property": "tagged_put_slverr_b_then_denied_get",
+          "step": 25,
+          "status": "PASS"
+        },
+        {
+          "property": "tagged_put_decerr_b_then_denied_get",
+          "step": 25,
+          "status": "PASS"
+        },
+        {
+          "property": "tagged_put_slverr_r_then_denied_get",
+          "step": 25,
+          "status": "PASS"
+        },
+        {
+          "property": "tagged_put_decerr_r_then_denied_get",
+          "step": 25,
+          "status": "PASS"
+        },
+        {
+          "property": "tagged_put_okay_then_exact_critical_word",
+          "step": 28,
+          "status": "PASS"
+        }
+      ],
+      "clamp_individual_depth_18_witnesses": [
+        {
+          "property": "repeat_clamped_byte_address_in_X_then_distinct_Y_then_denied_Z",
+          "step": 15,
+          "status": "PASS"
+        },
+        {
+          "property": "background_X_B_DECERR_and_clamped_Y_on_same_edge_then_denied_Z",
+          "step": 15,
+          "status": "PASS"
+        }
+      ]
+    },
+    "4:2": {
+      "simulation": {
+        "status": "PASS",
+        "passed": 184,
+        "failed": 0,
+        "log_sha256": "dec474e7b8fcccc39e55cef5f5e1b95ebd5b9a069f6d86940dc281b9d64e7968",
+        "failed_checks_by_scope": {
+          "dirty_l1_a": 0,
+          "clamped_dirty_l1_a": 0,
+          "lookup": 0,
+          "other": 0
+        },
+        "clamped_opcode_checks": {
+          "count": 9,
+          "rows": [
+            "1 0 1 1 1 1 0 0 1 0",
+            "1 0 0 1 0 0 1 1 0 0",
+            "1 0 1 0 0 0 1 1 0 0",
+            "1 1 1 1 1 1 0 0 1 0",
+            "1 1 0 1 0 0 1 1 0 0",
+            "1 1 1 0 0 0 1 1 0 0",
+            "1 0 1 2 0 0 1 1 0 0",
+            "1 3 1 1 0 0 1 1 0 0",
+            "1 4 1 1 0 0 1 0 0 0"
+          ],
+          "columns": "deny_pin_connected Tl_A_opcode dirty_mask deny_mask original_D_denied RAS original_AR_count original_AW_count peer_D_denied peer_AR_count"
+        },
+        "dirty_l1_a_matrix": {
+          "count": 18,
+          "rows": [
+            "1 1 B 0 -1 0 1 0 0 1 0 1",
+            "1 0 B 0 -1 0 1 0 0 1 0 1",
+            "1 1 R 0 0 0 1 0 0 1 0 1",
+            "1 1 R 0 3 0 1 0 0 1 0 1",
+            "1 1 R 0 7 0 1 0 0 1 0 1",
+            "1 0 R 0 3 0 1 0 0 1 0 1",
+            "1 1 B 2 -1 1 1 1 1 0 0 0",
+            "1 0 B 2 -1 0 1 0 0 1 1 0",
+            "1 1 R 2 0 1 0 1 1 0 0 0",
+            "1 1 R 2 3 1 0 1 1 0 0 0",
+            "1 1 R 2 7 1 0 1 1 0 0 0",
+            "1 0 R 2 3 0 0 0 0 1 1 0",
+            "1 1 B 3 -1 1 1 1 1 0 0 0",
+            "1 0 B 3 -1 0 1 0 0 1 1 0",
+            "1 1 R 3 0 1 0 1 1 0 0 0",
+            "1 1 R 3 3 1 0 1 1 0 0 0",
+            "1 1 R 3 7 1 0 1 1 0 0 0",
+            "1 0 R 3 3 0 0 0 0 1 1 0"
+          ],
+          "columns": "pin_present submitted_marker error_channel response failing_R_beat RAS AW_count peer_denied peer_corrupt peer_AR_count peer_exact_OLD peer_exact_NEW"
+        },
+        "physical_lookup_cases": [
+          {
+            "same_set": 1,
+            "accepted_a": 1,
+            "accepted_c_during_lookup": 0,
+            "accepted_c": 1,
+            "responded_d": 1,
+            "denied": 0,
+            "corrupt": 0,
+            "new_ar_count": 0,
+            "returned_exact_requested_line": 1,
+            "returned_exact_other_line": 0,
+            "backing_has_exact_other_line": 1
+          },
+          {
+            "same_set": 0,
+            "accepted_a": 1,
+            "accepted_c_during_lookup": 1,
+            "accepted_c": 1,
+            "responded_d": 1,
+            "denied": 0,
+            "corrupt": 0,
+            "new_ar_count": 0,
+            "returned_exact_requested_line": 1,
+            "returned_exact_other_line": 0,
+            "backing_has_exact_other_line": 1
+          }
+        ]
+      },
+      "baseline_expected_failures": {
+        "status": "FAIL",
+        "passed": 120,
+        "failed": 64,
+        "log_sha256": "59fc55f9a0852e1b3f4c28652e2563a97b015ce37bcc016c27b2bfdf603008fa",
+        "failed_checks_by_scope": {
+          "dirty_l1_a": 11,
+          "clamped_dirty_l1_a": 12,
+          "lookup": 1,
+          "other": 40
+        },
+        "clamped_opcode_checks": {
+          "count": 9,
+          "rows": [
+            "0 0 1 1 0 0 1 1 0 0",
+            "0 0 0 1 0 0 1 1 0 0",
+            "0 0 1 0 0 0 1 1 0 0",
+            "0 1 1 1 0 0 1 1 0 0",
+            "0 1 0 1 0 0 1 1 0 0",
+            "0 1 1 0 0 0 1 1 0 0",
+            "0 0 1 2 0 0 1 1 0 0",
+            "0 3 1 1 0 0 1 1 0 0",
+            "0 4 1 1 0 0 1 0 0 0"
+          ],
+          "columns": "deny_pin_connected Tl_A_opcode dirty_mask deny_mask original_D_denied RAS original_AR_count original_AW_count peer_D_denied peer_AR_count"
+        },
+        "dirty_l1_a_matrix": {
+          "count": 18,
+          "rows": [
+            "0 1 B 0 -1 0 1 0 0 1 0 1",
+            "0 0 B 0 -1 0 1 0 0 1 0 1",
+            "0 1 R 0 0 0 1 0 0 1 0 1",
+            "0 1 R 0 3 0 1 0 0 1 0 1",
+            "0 1 R 0 7 0 1 0 0 1 0 1",
+            "0 0 R 0 3 0 1 0 0 1 0 1",
+            "0 1 B 2 -1 0 1 0 0 1 1 0",
+            "0 0 B 2 -1 0 1 0 0 1 1 0",
+            "0 1 R 2 0 0 0 0 0 1 1 0",
+            "0 1 R 2 3 0 0 0 0 1 1 0",
+            "0 1 R 2 7 0 0 0 0 1 1 0",
+            "0 0 R 2 3 0 0 0 0 1 1 0",
+            "0 1 B 3 -1 0 1 0 0 1 1 0",
+            "0 0 B 3 -1 0 1 0 0 1 1 0",
+            "0 1 R 3 0 0 0 0 0 1 1 0",
+            "0 1 R 3 3 0 0 0 0 1 1 0",
+            "0 1 R 3 7 0 0 0 0 1 1 0",
+            "0 0 R 3 3 0 0 0 0 1 1 0"
+          ],
+          "columns": "pin_present submitted_marker error_channel response failing_R_beat RAS AW_count peer_denied peer_corrupt peer_AR_count peer_exact_OLD peer_exact_NEW"
+        },
+        "physical_lookup_cases": [
+          {
+            "same_set": 1,
+            "accepted_a": 1,
+            "accepted_c_during_lookup": 1,
+            "accepted_c": 1,
+            "responded_d": 1,
+            "denied": 0,
+            "corrupt": 0,
+            "new_ar_count": 0,
+            "returned_exact_requested_line": 0,
+            "returned_exact_other_line": 1,
+            "backing_has_exact_other_line": 1
+          },
+          {
+            "same_set": 0,
+            "accepted_a": 1,
+            "accepted_c_during_lookup": 1,
+            "accepted_c": 1,
+            "responded_d": 1,
+            "denied": 0,
+            "corrupt": 0,
+            "new_ar_count": 0,
+            "returned_exact_requested_line": 1,
+            "returned_exact_other_line": 0,
+            "backing_has_exact_other_line": 1
+          }
+        ],
+        "observed_stale_rereads": [
+          {
+            "bresp": "SLVERR",
+            "dirty_transfer": "ReleaseData",
+            "d_valid": true,
+            "denied": false,
+            "corrupt": false,
+            "new_ar": 1,
+            "exact_old_64B": true,
+            "exact_new_64B": false
+          },
+          {
+            "bresp": "SLVERR",
+            "dirty_transfer": "solicited ProbeAckData",
+            "d_valid": true,
+            "denied": false,
+            "corrupt": false,
+            "new_ar": 1,
+            "exact_old_64B": true,
+            "exact_new_64B": false
+          },
+          {
+            "bresp": "DECERR",
+            "dirty_transfer": "ReleaseData",
+            "d_valid": true,
+            "denied": false,
+            "corrupt": false,
+            "new_ar": 1,
+            "exact_old_64B": true,
+            "exact_new_64B": false
+          },
+          {
+            "bresp": "DECERR",
+            "dirty_transfer": "solicited ProbeAckData",
+            "d_valid": true,
+            "denied": false,
+            "corrupt": false,
+            "new_ar": 1,
+            "exact_old_64B": true,
+            "exact_new_64B": false
+          }
+        ]
+      },
+      "pre_boundary_lookup_expected_failure": {
+        "status": "FAIL",
+        "passed": 160,
+        "failed": 24,
+        "log_sha256": "63393ce8e83e579b6ab2c24f441d9854c4667edeb1ab1d0b93f7750b72453319",
+        "failed_checks_by_scope": {
+          "dirty_l1_a": 11,
+          "clamped_dirty_l1_a": 12,
+          "lookup": 1,
+          "other": 0
+        },
+        "clamped_opcode_checks": {
+          "count": 9,
+          "rows": [
+            "0 0 1 1 0 0 1 1 0 0",
+            "0 0 0 1 0 0 1 1 0 0",
+            "0 0 1 0 0 0 1 1 0 0",
+            "0 1 1 1 0 0 1 1 0 0",
+            "0 1 0 1 0 0 1 1 0 0",
+            "0 1 1 0 0 0 1 1 0 0",
+            "0 0 1 2 0 0 1 1 0 0",
+            "0 3 1 1 0 0 1 1 0 0",
+            "0 4 1 1 0 0 1 0 0 0"
+          ],
+          "columns": "deny_pin_connected Tl_A_opcode dirty_mask deny_mask original_D_denied RAS original_AR_count original_AW_count peer_D_denied peer_AR_count"
+        },
+        "dirty_l1_a_matrix": {
+          "count": 18,
+          "rows": [
+            "0 1 B 0 -1 0 1 0 0 1 0 1",
+            "0 0 B 0 -1 0 1 0 0 1 0 1",
+            "0 1 R 0 0 0 1 0 0 1 0 1",
+            "0 1 R 0 3 0 1 0 0 1 0 1",
+            "0 1 R 0 7 0 1 0 0 1 0 1",
+            "0 0 R 0 3 0 1 0 0 1 0 1",
+            "0 1 B 2 -1 0 1 0 0 1 1 0",
+            "0 0 B 2 -1 0 1 0 0 1 1 0",
+            "0 1 R 2 0 0 0 0 0 1 1 0",
+            "0 1 R 2 3 0 0 0 0 1 1 0",
+            "0 1 R 2 7 0 0 0 0 1 1 0",
+            "0 0 R 2 3 0 0 0 0 1 1 0",
+            "0 1 B 3 -1 0 1 0 0 1 1 0",
+            "0 0 B 3 -1 0 1 0 0 1 1 0",
+            "0 1 R 3 0 0 0 0 0 1 1 0",
+            "0 1 R 3 3 0 0 0 0 1 1 0",
+            "0 1 R 3 7 0 0 0 0 1 1 0",
+            "0 0 R 3 3 0 0 0 0 1 1 0"
+          ],
+          "columns": "pin_present submitted_marker error_channel response failing_R_beat RAS AW_count peer_denied peer_corrupt peer_AR_count peer_exact_OLD peer_exact_NEW"
+        },
+        "physical_lookup_cases": [
+          {
+            "same_set": 1,
+            "accepted_a": 1,
+            "accepted_c_during_lookup": 1,
+            "accepted_c": 1,
+            "responded_d": 1,
+            "denied": 0,
+            "corrupt": 0,
+            "new_ar_count": 0,
+            "returned_exact_requested_line": 0,
+            "returned_exact_other_line": 1,
+            "backing_has_exact_other_line": 1
+          },
+          {
+            "same_set": 0,
+            "accepted_a": 1,
+            "accepted_c_during_lookup": 1,
+            "accepted_c": 1,
+            "responded_d": 1,
+            "denied": 0,
+            "corrupt": 0,
+            "new_ar_count": 0,
+            "returned_exact_requested_line": 1,
+            "returned_exact_other_line": 0,
+            "backing_has_exact_other_line": 1
+          }
+        ]
+      },
+      "pre_dirty_l1_a_expected_failures": {
+        "status": "FAIL",
+        "passed": 161,
+        "failed": 23,
+        "log_sha256": "df0d0f323f4d79d74e9903db0c31d3ee3c92c0e8af5fc3979e493c3e0c64eec3",
+        "failed_checks_by_scope": {
+          "dirty_l1_a": 11,
+          "clamped_dirty_l1_a": 12,
+          "lookup": 0,
+          "other": 0
+        },
+        "clamped_opcode_checks": {
+          "count": 9,
+          "rows": [
+            "0 0 1 1 0 0 1 1 0 0",
+            "0 0 0 1 0 0 1 1 0 0",
+            "0 0 1 0 0 0 1 1 0 0",
+            "0 1 1 1 0 0 1 1 0 0",
+            "0 1 0 1 0 0 1 1 0 0",
+            "0 1 1 0 0 0 1 1 0 0",
+            "0 0 1 2 0 0 1 1 0 0",
+            "0 3 1 1 0 0 1 1 0 0",
+            "0 4 1 1 0 0 1 0 0 0"
+          ],
+          "columns": "deny_pin_connected Tl_A_opcode dirty_mask deny_mask original_D_denied RAS original_AR_count original_AW_count peer_D_denied peer_AR_count"
+        },
+        "dirty_l1_a_matrix": {
+          "count": 18,
+          "rows": [
+            "0 1 B 0 -1 0 1 0 0 1 0 1",
+            "0 0 B 0 -1 0 1 0 0 1 0 1",
+            "0 1 R 0 0 0 1 0 0 1 0 1",
+            "0 1 R 0 3 0 1 0 0 1 0 1",
+            "0 1 R 0 7 0 1 0 0 1 0 1",
+            "0 0 R 0 3 0 1 0 0 1 0 1",
+            "0 1 B 2 -1 0 1 0 0 1 1 0",
+            "0 0 B 2 -1 0 1 0 0 1 1 0",
+            "0 1 R 2 0 0 0 0 0 1 1 0",
+            "0 1 R 2 3 0 0 0 0 1 1 0",
+            "0 1 R 2 7 0 0 0 0 1 1 0",
+            "0 0 R 2 3 0 0 0 0 1 1 0",
+            "0 1 B 3 -1 0 1 0 0 1 1 0",
+            "0 0 B 3 -1 0 1 0 0 1 1 0",
+            "0 1 R 3 0 0 0 0 0 1 1 0",
+            "0 1 R 3 3 0 0 0 0 1 1 0",
+            "0 1 R 3 7 0 0 0 0 1 1 0",
+            "0 0 R 3 3 0 0 0 0 1 1 0"
+          ],
+          "columns": "pin_present submitted_marker error_channel response failing_R_beat RAS AW_count peer_denied peer_corrupt peer_AR_count peer_exact_OLD peer_exact_NEW"
+        },
+        "physical_lookup_cases": [
+          {
+            "same_set": 1,
+            "accepted_a": 1,
+            "accepted_c_during_lookup": 0,
+            "accepted_c": 1,
+            "responded_d": 1,
+            "denied": 0,
+            "corrupt": 0,
+            "new_ar_count": 0,
+            "returned_exact_requested_line": 1,
+            "returned_exact_other_line": 0,
+            "backing_has_exact_other_line": 1
+          },
+          {
+            "same_set": 0,
+            "accepted_a": 1,
+            "accepted_c_during_lookup": 1,
+            "accepted_c": 1,
+            "responded_d": 1,
+            "denied": 0,
+            "corrupt": 0,
+            "new_ar_count": 0,
+            "returned_exact_requested_line": 1,
+            "returned_exact_other_line": 0,
+            "backing_has_exact_other_line": 1
+          }
+        ]
+      },
+      "pre_clamp_marker_aware_snapshot": {
+        "status": "FAIL",
+        "passed": 172,
+        "failed": 12,
+        "log_sha256": "8a450da745799f77f6d4653560e957d3a382442fd42f2b64737f6b7ee58b531b",
+        "failed_checks_by_scope": {
+          "dirty_l1_a": 0,
+          "clamped_dirty_l1_a": 12,
+          "lookup": 0,
+          "other": 0
+        },
+        "clamped_opcode_checks": {
+          "count": 9,
+          "rows": [
+            "0 0 1 1 0 0 1 1 0 0",
+            "0 0 0 1 0 0 1 1 0 0",
+            "0 0 1 0 0 0 1 1 0 0",
+            "0 1 1 1 0 0 1 1 0 0",
+            "0 1 0 1 0 0 1 1 0 0",
+            "0 1 1 0 0 0 1 1 0 0",
+            "0 0 1 2 0 0 1 1 0 0",
+            "0 3 1 1 0 0 1 1 0 0",
+            "0 4 1 1 0 0 1 0 0 0"
+          ],
+          "columns": "deny_pin_connected Tl_A_opcode dirty_mask deny_mask original_D_denied RAS original_AR_count original_AW_count peer_D_denied peer_AR_count"
+        },
+        "dirty_l1_a_matrix": {
+          "count": 18,
+          "rows": [
+            "1 1 B 0 -1 0 1 0 0 1 0 1",
+            "1 0 B 0 -1 0 1 0 0 1 0 1",
+            "1 1 R 0 0 0 1 0 0 1 0 1",
+            "1 1 R 0 3 0 1 0 0 1 0 1",
+            "1 1 R 0 7 0 1 0 0 1 0 1",
+            "1 0 R 0 3 0 1 0 0 1 0 1",
+            "1 1 B 2 -1 1 1 1 1 0 0 0",
+            "1 0 B 2 -1 0 1 0 0 1 1 0",
+            "1 1 R 2 0 1 0 1 1 0 0 0",
+            "1 1 R 2 3 1 0 1 1 0 0 0",
+            "1 1 R 2 7 1 0 1 1 0 0 0",
+            "1 0 R 2 3 0 0 0 0 1 1 0",
+            "1 1 B 3 -1 1 1 1 1 0 0 0",
+            "1 0 B 3 -1 0 1 0 0 1 1 0",
+            "1 1 R 3 0 1 0 1 1 0 0 0",
+            "1 1 R 3 3 1 0 1 1 0 0 0",
+            "1 1 R 3 7 1 0 1 1 0 0 0",
+            "1 0 R 3 3 0 0 0 0 1 1 0"
+          ],
+          "columns": "pin_present submitted_marker error_channel response failing_R_beat RAS AW_count peer_denied peer_corrupt peer_AR_count peer_exact_OLD peer_exact_NEW"
+        },
+        "physical_lookup_cases": [
+          {
+            "same_set": 1,
+            "accepted_a": 1,
+            "accepted_c_during_lookup": 0,
+            "accepted_c": 1,
+            "responded_d": 1,
+            "denied": 0,
+            "corrupt": 0,
+            "new_ar_count": 0,
+            "returned_exact_requested_line": 1,
+            "returned_exact_other_line": 0,
+            "backing_has_exact_other_line": 1
+          },
+          {
+            "same_set": 0,
+            "accepted_a": 1,
+            "accepted_c_during_lookup": 1,
+            "accepted_c": 1,
+            "responded_d": 1,
+            "denied": 0,
+            "corrupt": 0,
+            "new_ar_count": 0,
+            "returned_exact_requested_line": 1,
+            "returned_exact_other_line": 0,
+            "backing_has_exact_other_line": 1
+          }
+        ]
+      },
+      "final_bank_clamp_input_tied_off": {
+        "status": "FAIL",
+        "passed": 172,
+        "failed": 12,
+        "log_sha256": "8a450da745799f77f6d4653560e957d3a382442fd42f2b64737f6b7ee58b531b",
+        "failed_checks_by_scope": {
+          "dirty_l1_a": 0,
+          "clamped_dirty_l1_a": 12,
+          "lookup": 0,
+          "other": 0
+        },
+        "clamped_opcode_checks": {
+          "count": 9,
+          "rows": [
+            "0 0 1 1 0 0 1 1 0 0",
+            "0 0 0 1 0 0 1 1 0 0",
+            "0 0 1 0 0 0 1 1 0 0",
+            "0 1 1 1 0 0 1 1 0 0",
+            "0 1 0 1 0 0 1 1 0 0",
+            "0 1 1 0 0 0 1 1 0 0",
+            "0 0 1 2 0 0 1 1 0 0",
+            "0 3 1 1 0 0 1 1 0 0",
+            "0 4 1 1 0 0 1 0 0 0"
+          ],
+          "columns": "deny_pin_connected Tl_A_opcode dirty_mask deny_mask original_D_denied RAS original_AR_count original_AW_count peer_D_denied peer_AR_count"
+        },
+        "dirty_l1_a_matrix": {
+          "count": 18,
+          "rows": [
+            "1 1 B 0 -1 0 1 0 0 1 0 1",
+            "1 0 B 0 -1 0 1 0 0 1 0 1",
+            "1 1 R 0 0 0 1 0 0 1 0 1",
+            "1 1 R 0 3 0 1 0 0 1 0 1",
+            "1 1 R 0 7 0 1 0 0 1 0 1",
+            "1 0 R 0 3 0 1 0 0 1 0 1",
+            "1 1 B 2 -1 1 1 1 1 0 0 0",
+            "1 0 B 2 -1 0 1 0 0 1 1 0",
+            "1 1 R 2 0 1 0 1 1 0 0 0",
+            "1 1 R 2 3 1 0 1 1 0 0 0",
+            "1 1 R 2 7 1 0 1 1 0 0 0",
+            "1 0 R 2 3 0 0 0 0 1 1 0",
+            "1 1 B 3 -1 1 1 1 1 0 0 0",
+            "1 0 B 3 -1 0 1 0 0 1 1 0",
+            "1 1 R 3 0 1 0 1 1 0 0 0",
+            "1 1 R 3 3 1 0 1 1 0 0 0",
+            "1 1 R 3 7 1 0 1 1 0 0 0",
+            "1 0 R 3 3 0 0 0 0 1 1 0"
+          ],
+          "columns": "pin_present submitted_marker error_channel response failing_R_beat RAS AW_count peer_denied peer_corrupt peer_AR_count peer_exact_OLD peer_exact_NEW"
+        },
+        "physical_lookup_cases": [
+          {
+            "same_set": 1,
+            "accepted_a": 1,
+            "accepted_c_during_lookup": 0,
+            "accepted_c": 1,
+            "responded_d": 1,
+            "denied": 0,
+            "corrupt": 0,
+            "new_ar_count": 0,
+            "returned_exact_requested_line": 1,
+            "returned_exact_other_line": 0,
+            "backing_has_exact_other_line": 1
+          },
+          {
+            "same_set": 0,
+            "accepted_a": 1,
+            "accepted_c_during_lookup": 1,
+            "accepted_c": 1,
+            "responded_d": 1,
+            "denied": 0,
+            "corrupt": 0,
+            "new_ar_count": 0,
+            "returned_exact_requested_line": 1,
+            "returned_exact_other_line": 0,
+            "backing_has_exact_other_line": 1
+          }
+        ]
+      },
+      "clamp_gate_bmc_expected_fail": {
+        "task": "prove_42",
+        "mode": "bmc",
+        "status": "FAIL",
+        "assertions_and_cover_source_sha256": "db9d2afee8521335f6dc903eca1175657397ac2e4a3553f775002ae27182a026",
+        "depth": 5,
+        "expected": "FAIL",
+        "assertion": "l2_wb_containment_props.svh:102.7-103.73",
+        "counterexample_step": 2
+      },
+      "strict_wrap_by_bus_width": {
+        "64": {
+          "worktree": {
+            "passed": 8,
+            "failed": 0,
+            "log_sha256": "4e37a5de2622a379e866ce78593ff4e70add9d6cdeed842cb13761a4e541aac9",
+            "cpu_word_offsets": [
+              {
+                "index": 0,
+                "ar_addr": "80001000",
+                "expected_ar_addr": "80001000",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001000",
+                  "80001008",
+                  "80001010",
+                  "80001018",
+                  "80001020",
+                  "80001028",
+                  "80001030",
+                  "80001038"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 1,
+                "ar_addr": "80001048",
+                "expected_ar_addr": "80001048",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001048",
+                  "80001050",
+                  "80001058",
+                  "80001060",
+                  "80001068",
+                  "80001070",
+                  "80001078",
+                  "80001040"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 2,
+                "ar_addr": "80001090",
+                "expected_ar_addr": "80001090",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001090",
+                  "80001098",
+                  "800010a0",
+                  "800010a8",
+                  "800010b0",
+                  "800010b8",
+                  "80001080",
+                  "80001088"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 3,
+                "ar_addr": "800010d8",
+                "expected_ar_addr": "800010d8",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "800010d8",
+                  "800010e0",
+                  "800010e8",
+                  "800010f0",
+                  "800010f8",
+                  "800010c0",
+                  "800010c8",
+                  "800010d0"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 4,
+                "ar_addr": "80001120",
+                "expected_ar_addr": "80001120",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001120",
+                  "80001128",
+                  "80001130",
+                  "80001138",
+                  "80001100",
+                  "80001108",
+                  "80001110",
+                  "80001118"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 5,
+                "ar_addr": "80001168",
+                "expected_ar_addr": "80001168",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001168",
+                  "80001170",
+                  "80001178",
+                  "80001140",
+                  "80001148",
+                  "80001150",
+                  "80001158",
+                  "80001160"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 6,
+                "ar_addr": "800011b0",
+                "expected_ar_addr": "800011b0",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "800011b0",
+                  "800011b8",
+                  "80001180",
+                  "80001188",
+                  "80001190",
+                  "80001198",
+                  "800011a0",
+                  "800011a8"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 7,
+                "ar_addr": "800011f8",
+                "expected_ar_addr": "800011f8",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "800011f8",
+                  "800011c0",
+                  "800011c8",
+                  "800011d0",
+                  "800011d8",
+                  "800011e0",
+                  "800011e8",
+                  "800011f0"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              }
+            ]
+          },
+          "lookup_baseline": {
+            "passed": 8,
+            "failed": 0,
+            "log_sha256": "693cf2ebc7caf93f1651b9f4af7105054b49e75eaf2e6691642b2ea81739974f",
+            "cpu_word_offsets": [
+              {
+                "index": 0,
+                "ar_addr": "80001000",
+                "expected_ar_addr": "80001000",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001000",
+                  "80001008",
+                  "80001010",
+                  "80001018",
+                  "80001020",
+                  "80001028",
+                  "80001030",
+                  "80001038"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 1,
+                "ar_addr": "80001048",
+                "expected_ar_addr": "80001048",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001048",
+                  "80001050",
+                  "80001058",
+                  "80001060",
+                  "80001068",
+                  "80001070",
+                  "80001078",
+                  "80001040"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 2,
+                "ar_addr": "80001090",
+                "expected_ar_addr": "80001090",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001090",
+                  "80001098",
+                  "800010a0",
+                  "800010a8",
+                  "800010b0",
+                  "800010b8",
+                  "80001080",
+                  "80001088"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 3,
+                "ar_addr": "800010d8",
+                "expected_ar_addr": "800010d8",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "800010d8",
+                  "800010e0",
+                  "800010e8",
+                  "800010f0",
+                  "800010f8",
+                  "800010c0",
+                  "800010c8",
+                  "800010d0"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 4,
+                "ar_addr": "80001120",
+                "expected_ar_addr": "80001120",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001120",
+                  "80001128",
+                  "80001130",
+                  "80001138",
+                  "80001100",
+                  "80001108",
+                  "80001110",
+                  "80001118"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 5,
+                "ar_addr": "80001168",
+                "expected_ar_addr": "80001168",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001168",
+                  "80001170",
+                  "80001178",
+                  "80001140",
+                  "80001148",
+                  "80001150",
+                  "80001158",
+                  "80001160"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 6,
+                "ar_addr": "800011b0",
+                "expected_ar_addr": "800011b0",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "800011b0",
+                  "800011b8",
+                  "80001180",
+                  "80001188",
+                  "80001190",
+                  "80001198",
+                  "800011a0",
+                  "800011a8"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 7,
+                "ar_addr": "800011f8",
+                "expected_ar_addr": "800011f8",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "800011f8",
+                  "800011c0",
+                  "800011c8",
+                  "800011d0",
+                  "800011d8",
+                  "800011e0",
+                  "800011e8",
+                  "800011f0"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              }
+            ]
+          }
+        },
+        "128": {
+          "worktree": {
+            "passed": 8,
+            "failed": 0,
+            "log_sha256": "c8241f0c728a2a9e405fa519247855f7e587451557b339cba6bd3193ea5ad755",
+            "cpu_word_offsets": [
+              {
+                "index": 0,
+                "ar_addr": "80001000",
+                "expected_ar_addr": "80001000",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001000",
+                  "80001010",
+                  "80001020",
+                  "80001030"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 1,
+                "ar_addr": "80001040",
+                "expected_ar_addr": "80001040",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001040",
+                  "80001050",
+                  "80001060",
+                  "80001070"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 2,
+                "ar_addr": "80001090",
+                "expected_ar_addr": "80001090",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001090",
+                  "800010a0",
+                  "800010b0",
+                  "80001080"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 3,
+                "ar_addr": "800010d0",
+                "expected_ar_addr": "800010d0",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "800010d0",
+                  "800010e0",
+                  "800010f0",
+                  "800010c0"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 4,
+                "ar_addr": "80001120",
+                "expected_ar_addr": "80001120",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001120",
+                  "80001130",
+                  "80001100",
+                  "80001110"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 5,
+                "ar_addr": "80001160",
+                "expected_ar_addr": "80001160",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001160",
+                  "80001170",
+                  "80001140",
+                  "80001150"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 6,
+                "ar_addr": "800011b0",
+                "expected_ar_addr": "800011b0",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "800011b0",
+                  "80001180",
+                  "80001190",
+                  "800011a0"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 7,
+                "ar_addr": "800011f0",
+                "expected_ar_addr": "800011f0",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "800011f0",
+                  "800011c0",
+                  "800011d0",
+                  "800011e0"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              }
+            ]
+          },
+          "lookup_baseline": {
+            "passed": 4,
+            "failed": 4,
+            "log_sha256": "e70e6fb6f6c3271e29de6b47d8b949819cdd35137790b24b2542b7f6a20d59ce",
+            "cpu_word_offsets": [
+              {
+                "index": 0,
+                "ar_addr": "80001000",
+                "expected_ar_addr": "80001000",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001000",
+                  "80001010",
+                  "80001020",
+                  "80001030"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 1,
+                "ar_addr": "80001048",
+                "expected_ar_addr": "80001040",
+                "ar_legal": false,
+                "slave_r_beat_addresses": [],
+                "d_denied": true,
+                "d_corrupt": true,
+                "visited_word_mask": "00",
+                "exact_64B": false,
+                "exact_cpu_word": false,
+                "passed": false
+              },
+              {
+                "index": 2,
+                "ar_addr": "80001090",
+                "expected_ar_addr": "80001090",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001090",
+                  "800010a0",
+                  "800010b0",
+                  "80001080"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 3,
+                "ar_addr": "800010d8",
+                "expected_ar_addr": "800010d0",
+                "ar_legal": false,
+                "slave_r_beat_addresses": [],
+                "d_denied": true,
+                "d_corrupt": true,
+                "visited_word_mask": "00",
+                "exact_64B": false,
+                "exact_cpu_word": false,
+                "passed": false
+              },
+              {
+                "index": 4,
+                "ar_addr": "80001120",
+                "expected_ar_addr": "80001120",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "80001120",
+                  "80001130",
+                  "80001100",
+                  "80001110"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 5,
+                "ar_addr": "80001168",
+                "expected_ar_addr": "80001160",
+                "ar_legal": false,
+                "slave_r_beat_addresses": [],
+                "d_denied": true,
+                "d_corrupt": true,
+                "visited_word_mask": "00",
+                "exact_64B": false,
+                "exact_cpu_word": false,
+                "passed": false
+              },
+              {
+                "index": 6,
+                "ar_addr": "800011b0",
+                "expected_ar_addr": "800011b0",
+                "ar_legal": true,
+                "slave_r_beat_addresses": [
+                  "800011b0",
+                  "80001180",
+                  "80001190",
+                  "800011a0"
+                ],
+                "d_denied": false,
+                "d_corrupt": false,
+                "visited_word_mask": "ff",
+                "exact_64B": true,
+                "exact_cpu_word": true,
+                "passed": true
+              },
+              {
+                "index": 7,
+                "ar_addr": "800011f8",
+                "expected_ar_addr": "800011f0",
+                "ar_legal": false,
+                "slave_r_beat_addresses": [],
+                "d_denied": true,
+                "d_corrupt": true,
+                "visited_word_mask": "00",
+                "exact_64B": false,
+                "exact_cpu_word": false,
+                "passed": false
+              }
+            ]
+          }
+        }
+      },
+      "release_writeback_sby": [
+        {
+          "task": "prove_42",
+          "mode": "prove",
+          "status": "PASS",
+          "assertions_and_cover_source_sha256": "db9d2afee8521335f6dc903eca1175657397ac2e4a3553f775002ae27182a026",
+          "depth": 5,
+          "base_case_passed": true,
+          "temporal_induction_passed": true
+        },
+        {
+          "task": "cover_42",
+          "mode": "cover",
+          "status": "PASS",
+          "assertions_and_cover_source_sha256": "db9d2afee8521335f6dc903eca1175657397ac2e4a3553f775002ae27182a026",
+          "depth": 26,
+          "witnesses": [
+            {
+              "property": "release_ack_slverr_then_denied",
+              "step": 10
+            },
+            {
+              "property": "release_ack_decerr_then_denied",
+              "step": 10
+            },
+            {
+              "property": "release_ack_okay_then_clean",
+              "step": 11
+            },
+            {
+              "property": "second_distinct_failure_denies_third_address",
+              "step": 23
+            }
+          ]
+        },
+        {
+          "task": "tagged_cover_42",
+          "mode": "cover",
+          "status": "PASS",
+          "assertions_and_cover_source_sha256": "db9d2afee8521335f6dc903eca1175657397ac2e4a3553f775002ae27182a026",
+          "depth": 32,
+          "witnesses": [
+            {
+              "property": "tagged_put_slverr_b_then_denied_get",
+              "step": 25
+            },
+            {
+              "property": "tagged_put_decerr_b_then_denied_get",
+              "step": 25
+            },
+            {
+              "property": "tagged_put_slverr_r_then_denied_get",
+              "step": 25
+            },
+            {
+              "property": "tagged_put_decerr_r_then_denied_get",
+              "step": 25
+            },
+            {
+              "property": "tagged_put_okay_then_exact_critical_word",
+              "step": 28
+            }
+          ]
+        },
+        {
+          "task": "clamp_cover_42",
+          "mode": "cover",
+          "status": "PASS",
+          "assertions_and_cover_source_sha256": "db9d2afee8521335f6dc903eca1175657397ac2e4a3553f775002ae27182a026",
+          "depth": 18,
+          "witnesses": [
+            {
+              "property": "repeat_clamped_byte_address_in_X_then_distinct_Y_then_denied_Z",
+              "step": 15
+            },
+            {
+              "property": "background_X_B_DECERR_and_clamped_Y_on_same_edge_then_denied_Z",
+              "step": 15
+            }
+          ]
+        },
+        {
+          "task": "scrub_42",
+          "mode": "pdr",
+          "status": "PASS",
+          "assertions_and_cover_source_sha256": "db9d2afee8521335f6dc903eca1175657397ac2e4a3553f775002ae27182a026",
+          "engine": "abc pdr",
+          "unbounded_property_proved": true
+        }
+      ],
+      "axi64_scrub_lookup_wrap_pdr": {
+        "task": "scrub_42",
+        "mode": "pdr",
+        "status": "PASS",
+        "assertions_and_cover_source_sha256": "db9d2afee8521335f6dc903eca1175657397ac2e4a3553f775002ae27182a026",
+        "engine": "abc pdr",
+        "unbounded_property_proved": true
+      },
+      "pre_boundary_properties_bmc_expected_fail": {
+        "task": "scrub_42",
+        "mode": "bmc",
+        "status": "FAIL",
+        "assertions_and_cover_source_sha256": "db9d2afee8521335f6dc903eca1175657397ac2e4a3553f775002ae27182a026",
+        "depth": 8,
+        "expected": "FAIL",
+        "assertion": "l2_wb_containment_props.svh:285.9-285.34",
+        "counterexample_step": 3
+      },
+      "legacy_bank_coherence_sby": [
+        {
+          "task": "prove_42",
+          "mode": "prove",
+          "status": "PASS",
+          "depth": 3,
+          "base_case_passed": true,
+          "temporal_induction_passed": true
+        },
+        {
+          "task": "bmc_42",
+          "mode": "bmc",
+          "status": "PASS",
+          "depth": 15
+        },
+        {
+          "task": "cover_buddy_42",
+          "mode": "cover",
+          "status": "PASS",
+          "depth": 36,
+          "witnesses": [
+            {
+              "property": "dirty_buddy_heal_after_unrelated_refill",
+              "step": 34
+            }
+          ]
+        }
+      ],
+      "legacy_main_cover_with_fixed_public_inputs": {
+        "task": "cover_42",
+        "mode": "cover",
+        "status": "PASS",
+        "depth": 24,
+        "witnesses": [
+          {
+            "property": "interleaved_release_read",
+            "step": 11
+          },
+          {
+            "property": "scrub_cancellation_observed",
+            "step": 16
+          },
+          {
+            "property": "last_read_error_then_successful_read_same_line",
+            "step": 18
+          },
+          {
+            "property": "scrub_exec_seen_then_clean_read",
+            "step": 18
+          },
+          {
+            "property": "three_raw_lines_then_read",
+            "step": 22
+          },
+          {
+            "property": "dirty_raw_installed_then_uncorrectable",
+            "step": 23
+          }
+        ]
+      },
+      "legacy_individual_depth_24_witnesses": [
+        {
+          "property": "interleaved_release_read",
+          "step": 11,
+          "status": "PASS"
+        },
+        {
+          "property": "three_raw_lines_then_read",
+          "step": 22,
+          "status": "PASS"
+        },
+        {
+          "property": "dirty_raw_installed_then_uncorrectable",
+          "step": 23,
+          "status": "PASS"
+        },
+        {
+          "property": "last_read_error_then_successful_read_same_line",
+          "step": 18,
+          "status": "PASS"
+        },
+        {
+          "property": "scrub_exec_seen_then_clean_read",
+          "step": 18,
+          "status": "PASS"
+        },
+        {
+          "property": "scrub_cancellation_observed",
+          "step": 16,
+          "status": "PASS"
+        }
+      ],
+      "tagged_individual_depth_32_witnesses": [
+        {
+          "property": "tagged_put_slverr_b_then_denied_get",
+          "step": 25,
+          "status": "PASS"
+        },
+        {
+          "property": "tagged_put_decerr_b_then_denied_get",
+          "step": 25,
+          "status": "PASS"
+        },
+        {
+          "property": "tagged_put_slverr_r_then_denied_get",
+          "step": 25,
+          "status": "PASS"
+        },
+        {
+          "property": "tagged_put_decerr_r_then_denied_get",
+          "step": 25,
+          "status": "PASS"
+        },
+        {
+          "property": "tagged_put_okay_then_exact_critical_word",
+          "step": 28,
+          "status": "PASS"
+        }
+      ],
+      "clamp_individual_depth_18_witnesses": [
+        {
+          "property": "repeat_clamped_byte_address_in_X_then_distinct_Y_then_denied_Z",
+          "step": 15,
+          "status": "PASS"
+        },
+        {
+          "property": "background_X_B_DECERR_and_clamped_Y_on_same_edge_then_denied_Z",
+          "step": 15,
+          "status": "PASS"
+        }
+      ]
+    }
+  },
+  "contract": [
+    "A dirty ReleaseData may produce ReleaseAck before AXI B. The bank waits on active or queued same-PA writeback before admitting a new demand to that physical line, including across TileLink domains. A solicited dirty ProbeAckData transfers ownership to the bank and its demand waits on B.",
+    "A coherent L1 can relinquish dirty ownership through PutFull or PutPartial on A. The accepted per-master tl_a_dirty_wb_i identifies this source; a nonzero memory B, any failed RMW/refetch R beat, or terminal dirty DBE records that physical line and raises RAS. A simultaneous failed background B and marked R/decoder error at different addresses isolates the whole bank in that cycle. A harmless corrected or retried clean DBE alone does not poison.",
+    "When safety or a core fence prohibits a posted L1 line write, the bridge submits the original dirty Put to its destination with the deny sideband. An accepted marked PutFull/PutPartial in this mode immediately records its own physical line and raises RAS. It returns denied AccessAck with zero data; it starts no AXI transaction or coherent probe. A write already queued independently retains its identity. A simultaneous failing background B at a different address escalates the receiving bank. Repeats on the same line do not escalate. A deny bit for another master, a Get, an AMO or an unmarked Put does not trigger this path.",
+    "After any failed custody transfer the first failed PA stays isolated. Repeated failures at that PA preserve unrelated service. A second distinct failed PA makes subsequently admitted demand requests to the entire bank fail. A previously offered D remains stable under backpressure.",
+    "New quarantined Gets, puts, AMOs and acquires receive a denied D, with zero payload and corrupt set for data-bearing D. A demand cannot refill from OLD or write through the quarantined PA. Background C can still drain. A later successful C write, domain flush, eviction or CMO cannot remove the record.",
+    "A plain synchronous write-through failure with no dirty handoff faults its waiting demand. Recovery requires trusted restoration of all affected backing lines before system reset, which clears containment. No automatic retry or software-visible recovery/repair protocol was certified."
+  ],
+  "directed_test": {
+    "top": "mosaic_l2_bank",
+    "parameters": {
+      "NUM_MASTERS": 4,
+      "NUM_SETS": 16,
+      "TAG_WAYS": 4,
+      "PA_W": 48,
+      "AXI_DATA_W": 64,
+      "MOXOR_COMP_EN": 1,
+      "ECC_EN": 1
+    },
+    "data": "The success oracle compares all eight 64-bit words. For unsuccessful writeback the AXI slave preserves deliberately different backing bytes. A quarantined D must carry zero data. The directed AXI slave is deterministic; AW can complete before W, B and D can be stalled independently.",
+    "cases": [
+      "ReleaseData OKAY, SLVERR and DECERR with a held ReleaseAck, independent AW/W/B stalls, an A kept valid through the B edge and an L2 fastlane candidate.",
+      "Eight same-set replacements followed by whole-bank CMO, domain flush and a peer request in a different domain. OKAY refills NEW in one AR. Each failed B returns a denied corrupt D with no new AR.",
+      "All six Put/atomic/acquire classes on a quarantined line, duplicate failures at one address, later successful dirty C, second distinct failure and a third address, and backing restored before reset.",
+      "Simultaneous B and incoming background C both with an empty and a full tail. A third dirty C must stall until it has space. Full payloads must reach backing in order.",
+      "Solicited dirty ProbeAckData from the probed owner on a cross-master Get. Check the current peer D, full backing line, and subsequent clean or denied reread after physical invalidation.",
+      "Overlapping same-PA C and an earlier A miss with a stalled AR, eight-beat refill and held D. The earlier A returns its original full line before C custody begins. Following DECERR the next denied D remains stable across six stalls.",
+      "B5b observes a matching pending scrub, a real owner ReleaseData handshake on its tag, suppression of scrub write, and cancellation. A peer hits the exact new 64B without AR.",
+      "B5c fills the other three tags with ZERO lines, triggers physical replacement of a pending scrub owner, handshakes every C, initializes backing to distinct bytes, and checks all four full payloads and a cache hit for the last.",
+      "B5d observes the queued ownership and matching domain flush on one edge, no scrub execution, pending cleared and an exact new line after one external AR.",
+      "Marked and ordinary Puts compared at a shared physical line. OKAY, SLVERR and DECERR on B and first/middle/last R beats, including verified no AW on early R failure. After a whole-bank CMO a peer gets the complete new data or a denied/corrupt zero line with no AR, according to origin. Ordinary failed Puts retain recoverable per-request semantics.",
+      "Tagged PutPartial on a genuine uncorrectable dirty SRAM line before any AW, and simultaneous tagged R SLVERR with independent background B DECERR followed by a third address.",
+      "The retry test deliberately changes one backing word after the failed B to model a partially committed slave. Both untagged and marked retries on a poisoned line produce no AR or AW; after an ordinary failed store both retries can complete and preserve the other word.",
+      "19 additional clamp cases per geometry: nine source/opcode combinations, same-line and distinct same-bank repeated failures, and eight held-background comparisons (same/different address, good/error B, coincident/delayed B). The C++ golden slave checks the actual original AR/AW, the response under four ready-low D cycles, and peer/third-address reads. The pre-clamp marker-aware snapshot and the final executable with just the deny input tied low each fail the same 12 checks. Direct-bank replay sends the candidate Put to the bank; it shows unauthorized reads/writes without the sideband. The cluster's historical local-drop failure has a separate receipt."
+    ]
+  },
+  "formal": {
+    "writeback": {
+      "suite": "formal/l2_release_writeback.sby",
+      "properties": "formal/l2_wb_containment_props.svh",
+      "parameters": {
+        "NUM_MASTERS": 2,
+        "NUM_SETS": 2,
+        "TAG_WAYS": 4,
+        "PA_W": 16,
+        "AXI_DATA_W": 128,
+        "NUM_DOMAINS": 2,
+        "PRCT_ENTRIES": 4,
+        "SLO_ENTRIES": 4,
+        "MOXOR_COMP_EN": 1,
+        "ECC_EN": 1
+      },
+      "prove": "Depth-5 base case and temporal induction using an arbitrary physical line and one arbitrary bit of each 512-bit queue entry. Reset is required initially. Primary handshakes and BRESP are otherwise symbolic in prove. The independent AW-address history follows the external AW handshake; the synchronous/background distinction also observes internal MSHR state.",
+      "checks": [
+        "Each transferred dirty line whose AXI B fails remains protected by the exact physical record or whole-bank escalation. A same-PA A cannot be admitted on the failing edge. Pending/active async payload cannot coexist with an earlier live same-line demand before global escalation.",
+        "An admitted poisoned request produces a stable denied/zero D, with corrupt for data-bearing opcodes, and does not cause a refill, coherent probe, data write or fastlane hit. An AXI AR retains VALID and address while stalled. A failed solicited owner write also sets the waiting D error.",
+        "Every bit of an accepted background payload enters the correct head or tail. Completing B promotes the prior tail and retains a coincident new C. RAS indicates a failed custody transfer.",
+        "Domain flush, accepted physical CMO or a dirty C overwriting or evicting the owner suppresses execution of that pending scrub. Its old identity is absent at the next edge. An executing scrub writes its assigned data/tag set and way with a live matching version."
+      ],
+      "cover": "Depth 26. Two legal, non-overlapping background ReleaseData transfers are offered with ready channels; their addresses alternate, and a Get to a third address follows. The physical AXI write has four 128-bit beats. ReleaseAck precedes B. These are reachability witnesses; independent channel stalls are admitted by the safety proof.",
+      "scrub": "Separate unbounded ABC PDR on the physical scrub port and cancellation logic. No encoder cutpoint. Actual pending conflicts are exercised by the 16-set directed B5 tests.",
+      "tagged_put": "The unbounded model independently samples A address, opcode and origin at the accepted public A handshake. The watched-address monitor records both failed tagged B and tagged R/terminal-decode failures and their simultaneous combination with a different background B. Dedicated depth-32 covers issue a cold marked Put followed by a Get. SLVERR and DECERR are independently reached on B and on the final R beat; the OKAY witness checks the exact 64-bit new word. The general safety proof places no restriction on which R beat fails.",
+      "tagged_witness_crosscheck": "Each of the five existing depth-32 goals was also checked independently per geometry. The SBY-emitted SMT model keeps its assumptions, initial state, definitions and transition relation. Removing only unrelated cover-discovery comments selects one goal; additional public-input constraints hold unused interfaces inactive and select the desired slave response. The failed transaction followed by denied/corrupt Get is reachable in step 25; the good B followed by exact updated critical word in step 28. This is a reachability check, separate from unbounded induction.",
+      "clamped_put": "The independent observer samples the ready and valid master, both sidebands, opcode and public PA. The monitored clamped requests follow the same fail-stop invariant as failed B or R, with a denied AccessAck stable under backpressure, no new AR/probe/writeback, and no change to an unrelated waiting background write. The dedicated depth-18 covers issue a rejected X, another word of X, rejected Y then a denied third-line Get, or match the accepted clamp of Y with the exact failed background B for X then reject a third-line Get. The gate tie-off mutation is detected in BMC at step 2."
+    },
+    "legacy_coherence": {
+      "suite": "formal/l2_moxor_bank_coherence.sby",
+      "prove": "Depth 3, FORMAL_PROVE_ONLY. Structural allocation, healed provenance, RRESP tag-install safety and conditional scrub progress. The golden 64B read/heal/scrub equalities are excluded by that define.",
+      "bmc": "Depth 15 with ABC bmc3. Four tracked physical lines, a constrained request alphabet and eight-bit symbolic seeds. This checks exact read/heal/scrub line data when applicable, under OKAY BRESP, ready channels, stable RAS during active transfers, and the harness's concurrency and domain-flush restrictions.",
+      "cover": "Depth 24 main and depth 36 buddy. Covers show that the specified event predicates can occur under their purpose-built stimuli. A single generic scrub-cancel cover does not resolve its cause; the directed B5 tests qualify each specific race.",
+      "fixed_input_scope": "Six public pin schedules through formal/l2_moxor_cover_inputs.smtc use the same unmodified compiled RTL, harness and six depth-24 goals. Positive witnesses establish reachability in the original input space. The final runs used these optional public pin schedules; no separate solver completion is claimed for a fresh free-input depth-24 search on the final bank. The dirty/no-buddy witness injects a genuine SRAM DBE and drops the buddy through an idle RAS-mode transition. Repeated dirty faults at fixed RAS mode are separately exercised in simulation.",
+      "individual_crosscheck": "The same SBY-emitted SMT model was also checked six times per geometry by pinning the external w26_scenario selector to the intended fixture and asking yosys-smtbmc about one existing cover at a time. The single-goal view removes only discovery comments for unrelated covers; all SMT definitions, initial states, transition relations and assumptions are retained. Every selected target returns PASSED in depth 24. The separate combined SBY run retains all six cover metadata entries."
+    },
+    "protocol": {
+      "suite": "formal/l2_tlc_coherence.sby",
+      "parameters": {
+        "NUM_MASTERS": 3,
+        "DATA_WAYS": 2,
+        "AXI_DATA_W": 64
+      },
+      "bmc_depth": 20,
+      "induction_depth": 12,
+      "cover_depth": 24,
+      "results": {
+        "bmc": "PASS",
+        "prove": "PASS",
+        "cover": "PASS"
+      },
+      "mutation_results": {
+        "skip_prct_promote_probe": {
+          "expected": "FAIL",
+          "observed": "FAIL"
+        },
+        "drop_dirty_probeack": {
+          "expected": "FAIL",
+          "observed": "FAIL"
+        },
+        "nonpow2_ptr_bug": {
+          "expected": "FAIL",
+          "observed": "FAIL"
+        },
+        "c_blocked_by_a": {
+          "expected": "FAIL",
+          "observed": "FAIL"
+        },
+        "early_grant_before_e": {
+          "expected": "FAIL",
+          "observed": "FAIL"
+        }
+      }
+    }
+  },
+  "limits": [
+    "Only demand traffic that reaches this bank is contained. Previously accepted unrelated transactions retain their earlier ordering. No claim here covers bypassing private-cache hits, routing integrity, full-chip liveness, transport retries, foundry SRAM timing, PPA or FPGA behavior.",
+    "Solicited C response classification uses the bank probe state and physical line. It does not independently authenticate an already-sent B target against the responding master. Correct B/C routing by the coherent agents is an interface assumption.",
+    "The open-source SRAM model and fault injection exercise functional SECDED/RAS, not arbitrary physical multi-bit fault distributions or timing. No unconditional liveness is claimed if a downstream endpoint or SRAM arbiter is stalled forever.",
+    "The bank test macro uses direct observation of pending scrub identity and physical target for the simulated 16-set bank. It does not force scrub state. Dynamic scenarios and the 16-bit-PA formal instance have different geometry and coverage boundaries.",
+    "Negative-control failure counts are failing checks in the directed suite. Several checks can observe one defect. They are not distinct bug counts.",
+    "The selected RR winner's PA feeds the pending-write comparison and A ready. A conflicting winner can temporarily head-of-line block other masters. No timing or throughput estimate substitutes for ICsprout55 placement and STA.",
+    "With one prior fault recorded, any outstanding B temporarily stops further demand admission so that a failing write on a second PA cannot race a new successful response. Healthy demand service resumes when writeback drains if quarantine has not escalated. No maximum stall duration is guaranteed.",
+    "The main stale-reread matrix intentionally keeps all backing beats OLD on slave failure. The separate retry case changes a backing word to model a partial commit. The proof prevents subsequent bank demand reads irrespective of backing-store contents. Restoring the actual memory is an external recovery obligation.",
+    "A plain failed Put/AMO without a transferred dirty owner retains the original per-request error semantics. Rollback or atomic recovery from partially committed downstream writes requires a separate system-level memory contract.",
+    "Directed BRESP stimuli are OKAY (00), SLVERR (10) and DECERR (11). The actual non-exclusive write path treats any nonzero BRESP as an error; the symbolic safety proof admits all two-bit BRESP values.",
+    "The bank trusts tl_a_dirty_wb_i as provenance for PutFull/PutPartial. A bank-only proof cannot establish correct generation through the producer, Pod wrappers, bridge and directory. The complete W4 path has independent cluster tests. Random or fabricated routing/markers are outside the interface contract.",
+    "The W4 producer marks selected L1D line-engine writes, including a nonresident cbo.zero that sends a zero-filled line through the same posted-write bridge. A request locally terminated before the bank is outside this bank-only proof."
+  ],
+  "boundary_checks": {
+    "strict_wrap": "A 16-set, two-master bank and a strict external WRAP slave check all eight 64-bit CPU offsets on AXI64 and AXI128. The slave rejects misaligned AR with DECERR, derives beat byte addresses from the public AR, returns distinguishable words, injects R bubbles and holds AR and D. The test checks the complete line, selected CPU word, bus alignment, length, size, burst type and all eight visited words.",
+    "axi_reference": "https://documentation-service.arm.com/static/63ff0ebd56ea36189d4e7ee7#page=53",
+    "lookup": "While the next victim is tag/data way 0 and the prior A hit way 1, accept a Get for way 0. A second master holds a full RAW standalone ProbeAckData on a different address. The same-set transfer waits through TAG_DIR then completes; a different set is admitted immediately. Check both transactions, exact independent 64B lines, the absence of a new AR and the committed C in backing.",
+    "properties": "Unbounded PDR includes the external C READY test for a same-set dirty ProbeAckData during TAG_DIR, immediate READY for a sole different-set eligible dirty C with a writeback slot, the WRAP burst type, size, length, and beat-aligned address. Separate production-width AXI64 and parameterized AXI128 runs.",
+    "cluster_limit": "The W4 bridge emits ProbeAckData in response to a real B with its latched address; voluntary dirty transfers use ReleaseData. The bank waits for its targeted masters before retiring the single MSHR. A standalone different-line dirty ProbeAckData during TAG_DIR was accepted and reproduced on the bank boundary. No end-to-end architectural occurrence or formal cluster unreachability is claimed.",
+    "production_w4_axi_width": 64,
+    "beat_addresses": "AXI carries the public start on AR. The listed R beat addresses are derived by the strict slave from that observed start and burst size, modulo its 64-byte line; no separate address is transmitted on R. Illegal bursts return DECERR without reading backing."
+  }
+}

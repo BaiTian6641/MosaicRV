@@ -291,13 +291,10 @@ def parse_liberty_leakage_area(path: Path) -> dict[str, dict[str, float]]:
         cname = cm.group(1)
         am = re.search(r"\barea\s*:\s*([0-9.eE+-]+)\s*;", chunk[:4000])
         area = float(am.group(1)) if am else 0.0
-        # Restrict leakage_power search before first pin(/bus( header to avoid sub-block matches
-        cut = len(chunk)
-        for sep in ("\n    pin", "\n  pin", "\n  bus", "\n    bus"):
-            idx = chunk.find(sep)
-            if idx > 0:
-                cut = min(cut, idx)
-        hdr = chunk[:min(cut, 8000)]
+        # Multi-input ICsprout gates can have more than 20 kB of cell-level
+        # leakage states. A fixed prefix silently drops states and supply rails.
+        first_pin = re.search(r"^[ \t]*(?:pin|bus)\s*\(", chunk, re.MULTILINE)
+        hdr = chunk[:first_pin.start()] if first_pin else chunk
 
         by_state: dict[str, list[float]] = {"VDD": [], "VNW": [], "VPW": []}
         by_def: dict[str, float] = {}
@@ -335,11 +332,13 @@ def parse_liberty_leakage_area(path: Path) -> dict[str, dict[str, float]]:
 def load_leakage_area_db(
     sram_macros: list[str] | None = None,
     rebuild: bool = False,
+    *,
+    cache_dir: Path | None = None,
 ) -> dict[str, dict[str, dict[str, float]]]:
     """Load & cache per-cell area + multi-rail VDD/VNW/VPW leakage across TT/SS/FF/FF_HOT."""
-    cache_dir = BUILD_ROOT / "cache"
+    cache_dir = cache_dir if cache_dir is not None else BUILD_ROOT / "cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
-    cache_file = cache_dir / "leakage_area_db.json"
+    cache_file = cache_dir / "leakage_area_db_full_header_v2.json"
     macros = list(sram_macros or list(MACRO_SPECS.keys()))
 
     if cache_file.is_file() and not rebuild:
@@ -360,7 +359,10 @@ def load_leakage_area_db(
                 cdata.update(parse_liberty_leakage_area(slib))
         db[ckey] = cdata
 
-    cache_file.write_text(json.dumps(db))
+    with tempfile.NamedTemporaryFile(mode="w", dir=cache_dir, delete=False) as fp:
+        json.dump(db, fp)
+        pending = Path(fp.name)
+    pending.replace(cache_file)
     return db
 
 

@@ -1,0 +1,1619 @@
+{
+  "scope": "Full W4_STD_PROD mosaic_chimera_v25_fe frontend at its module boundary. Physical estimates from ICsprout55 v2 and its SRAM and 9T libraries.",
+  "sources": {
+    "baseline": "625abf23862b54af10906d2c7ace991330e19617",
+    "candidate": "4a8caabb6adcf561d4984b105cf9c463281b8473",
+    "effective_source_recheck": {
+      "git_revision": "e37d60bef5a966910cbcdd9f5eef3ab2337fa4cc",
+      "tracked_input_files_compared_to_commit": 12,
+      "mismatches": 0,
+      "effective_inputs_including_2_generated_headers_compared_to_current_checkout_and_captured_SKU": 14,
+      "live_input_mismatches": 0
+    },
+    "mapping_receipt": "results/reports/w26_ics55_full_fe_synth_ab.json",
+    "input_mapped_verilog_sha256": {
+      "before": "17e7662674a92518df4ff7b0bd408bc100b8c3b7bfe0eaca34e4a3989027fee7",
+      "after": "a1131ec5f2573d560e7e8c28a527d6fbd6723717f438f2178f55a1fbe8bffdde"
+    },
+    "canonical_candidate_rtl_set_sha256": "b3973ee3f806f8697b9e473e0fc4dcab1ea27744eef1b0087791da8246d73ae6"
+  },
+  "replay": {
+    "setup": "Run the full FE synthesis A/B first; outputs go under build/w26_full_fe_map.",
+    "example": "python3 -B products/w4_chimera_mpu/pnr/icsprout55_chimera_omni/run_full_fe_physical_ab.py --stage place",
+    "stage_order": [
+      "place",
+      "place_sta --threads 1",
+      "place_distribution --threads 1",
+      "cts",
+      "cts_sta --threads 1",
+      "cts_distribution --threads 1",
+      "grt",
+      "grt_annotation --threads 1",
+      "grt_distribution --threads 1",
+      "grt_sta --threads 1"
+    ],
+    "raw": "build/w26_full_fe_physical/<before|after>/<stage>/; STA paths, coverage and rule reports are under <stage>_scene_<corner>/."
+  },
+  "matched_controls": {
+    "orfs_image": "sha256:b7be8a1b7be792eface91b4df4a737bee93ec15136a77a03ed0bdf1416905510",
+    "pdk_commit": "b021e8329b29a8407550563ed769f7f7a15a8683",
+    "sram_repository_commit": "7e69553fea6f31b2b6e052022c16d18070ed3d3c",
+    "technology": "55 nm, 9T SVT/LVT/HVT",
+    "tech_cell_sram_lefs_count": 6,
+    "lef_sha256_set": "b72c2810042e0c311be1dcfe97cdc18491ae2938b8b6a7a9ece97f55171c9aac",
+    "lef_individual_sha256": {
+      "icsprout55-pdk/prtech/techLEF/N551P6M_ecos.lef": "8fae4f13f733e77460cf79573df7ffbbd48ee73841d701792e4b7416c118b3ed",
+      "icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_SVT/lef/ICsprout55_9TSVT_basic.lef": "f15864a159ef6518170bdfa56ff931e226741007f7d84ce19f9f98d3695c2fed",
+      "icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_LVT/lef/ICsprout55_9TLVT_basic.lef": "675b2a5f2264d60269f2b73db663f97ed733e71eac79d71de9f8dd41870861e2",
+      "icsprout55-pdk/IP/STD_cell/ICsprout55_SC9T_BASIC_HVT/lef/ICsprout55_9THVT_basic.lef": "1839a6ab4345bee4d195a7c659924546a651f6848bb3b28297fbe4a7779cb340",
+      "ics55_ecos_sram/macros/ics55_ecos_sram_256x128_m4/ics55_ecos_sram_256x128_m4/lef/ics55_ecos_sram_256x128_m4.lef": "ac9af2541ec6306cfa168d630ab6b275ba4ae17797aec918e213ccce9895afa6",
+      "ics55_ecos_sram/macros/ics55_ecos_sram_256x64_m4_ww/ics55_ecos_sram_256x64_m4_ww/lef/ics55_ecos_sram_256x64_m4_ww.lef": "07794a55a2f31ac3724f9ba6db1ac2f3364fdf37ebb929a18136ae2cd9026c5d"
+    },
+    "placement_threads_per_variant": 4,
+    "die_um": [
+      3000,
+      2250
+    ],
+    "core_box_um": [
+      20.0,
+      21.6,
+      2980.0,
+      2228.4
+    ],
+    "placement_target_density": 0.33,
+    "clock_period_ns": 16.6,
+    "setup_hold_uncertainty_ns": [
+      0.15,
+      0.05
+    ],
+    "clock_transition_ns": 0.1,
+    "nonclock_inputs_min_max_ns": [
+      3.32,
+      3.32
+    ],
+    "output_delay_ns": 3.32,
+    "input_driver": "BUFX4_9TSVT/Y",
+    "output_load_pf": 0.02,
+    "max_transition_ns": 0.45,
+    "max_fanout": 16,
+    "sdc_false_paths": 0,
+    "ciso_ffs_per_input_netlist": 608,
+    "sdc_sha256": {
+      "before": "ca6abebe63775a119c86239277b9e91efda078e8ca633a9d3f0bd3feecbd77b1",
+      "after": "b850ab0a6fc39bddbfe299d5d9f4e37b908d17dcced667d2972984e8fd2a7b23"
+    },
+    "multicycle_endpoint_scope": "OpenSTA counts all cold-clock endpoint cells, including SRAM endpoints and CTS dummy loads when present. It independently resolves 608 CISO cells on each side. The two cold CTS trees insert 1+1599/1+1554 dummy loads on baseline/candidate, exactly matching their post-CTS increase in endpoint counts.",
+    "sdc_scope": "Baseline SDC byte-identical to archived top_mainline; candidate uses the same constraints with its own Yosys FF names for the 2-cycle setup/1-cycle hold cold-domain exceptions.",
+    "rc": "Nominal estimated LEF RC; signal MET3, clock MET5. Placement and CTS timing use location-estimated RC; first global-route timing uses a nominal guide-based SPEF.",
+    "ports": "Native IO pin-placement policy reruns for each mapped design. Macro placement, orientation, geometry, FIRM state and VDD/VSS connections are identical across both sides and the archived floorplan."
+  },
+  "stages": {
+    "place": {
+      "matched_physical_checkpoint": true,
+      "three_corner_sta_complete": true,
+      "variants": {
+        "before": {
+          "odb_sha256": "61bcc62b3c274a902e5cc4b5eca906e56c0acabcfabb80fc1dc1fa6bb236e479",
+          "placed_masters": {
+            "sram": {
+              "count": 20,
+              "area_um2": 475713.945
+            },
+            "stdcell": {
+              "count": 316426,
+              "area_um2": 1122130.8
+            },
+            "tap": {
+              "count": 66152,
+              "area_um2": 119073.6
+            },
+            "filler": {
+              "count": 0,
+              "area_um2": 0.0
+            }
+          },
+          "total_placed_area_including_taps_um2": 1716918.345,
+          "last_legalized_hpwl_um": 17526231.3,
+          "last_gpl_estimate": {
+            "passes": 4,
+            "initial_weighted": 1.3985,
+            "final_weighted": 1.0039,
+            "target": 1.01,
+            "overfull_actionable_tiles": 382,
+            "actionable_tiles": 186878
+          },
+          "hard_icgs": {
+            "CKGTX2_9TSVT": 2
+          },
+          "stdcell_vt_counts": {
+            "LVT": 30498,
+            "SVT": 275594,
+            "HVT": 10334
+          },
+          "timing": {
+            "tt": {
+              "setup_wns_ns": 5.326993,
+              "setup_tns_ns": 0.0,
+              "hold_wns_ns": -0.059448,
+              "hold_tns_ns": -0.23858,
+              "max_slew_violations": 0,
+              "worst_slew_violation": null,
+              "max_capacitance_violations": 0,
+              "max_fanout_violations": 0,
+              "paths": {
+                "max_all": [
+                  5.327,
+                  "cfg_data_i[0]",
+                  "i_base_fe.i_ctrl.cfg_crc32_q[18]"
+                ],
+                "max_reg2reg": [
+                  7.8769,
+                  "i_base_fe.i_parsevm.g_ics55_pvm_sram.g_pvm_bank[1].u_pvm_sram_ics55.wbq_valid_q[16]",
+                  "af_br_tgt_q[30]"
+                ],
+                "min_all": [
+                  -0.0594,
+                  "af_uop_amo_q[2]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[1].u_sram_256x128"
+                ],
+                "min_reg2reg": [
+                  -0.0594,
+                  "af_uop_amo_q[2]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[1].u_sram_256x128"
+                ]
+              },
+              "cold_clock_gate_fanout_endpoints": 18416,
+              "ciso_endpoints": 608
+            },
+            "ss": {
+              "setup_wns_ns": -1.661933,
+              "setup_tns_ns": -50.775041,
+              "hold_wns_ns": -0.149602,
+              "hold_tns_ns": -1.083114,
+              "max_slew_violations": 31,
+              "worst_slew_violation": {
+                "pin": "place181095/A",
+                "limit_ns": 0.45,
+                "actual_ns": 0.655,
+                "slack_ns": -0.205
+              },
+              "max_capacitance_violations": 0,
+              "max_fanout_violations": 0,
+              "paths": {
+                "max_all": [
+                  -1.6619,
+                  "cfg_data_i[0]",
+                  "i_base_fe.i_ctrl.cfg_crc32_q[18]"
+                ],
+                "max_reg2reg": [
+                  0.1307,
+                  "i_base_fe.i_parsevm.g_ics55_pvm_sram.g_pvm_bank[1].u_pvm_sram_ics55.wbq_valid_q[16]",
+                  "af_br_tgt_q[30]"
+                ],
+                "min_all": [
+                  -0.1496,
+                  "af_uop_amo_q[2]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[1].u_sram_256x128"
+                ],
+                "min_reg2reg": [
+                  -0.1496,
+                  "af_uop_amo_q[2]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[1].u_sram_256x128"
+                ]
+              },
+              "cold_clock_gate_fanout_endpoints": 18416,
+              "ciso_endpoints": 608
+            },
+            "ff": {
+              "setup_wns_ns": 7.033877,
+              "setup_tns_ns": 0.0,
+              "hold_wns_ns": -0.032681,
+              "hold_tns_ns": -0.095973,
+              "max_slew_violations": 0,
+              "worst_slew_violation": null,
+              "max_capacitance_violations": 0,
+              "max_fanout_violations": 0,
+              "paths": {
+                "max_all": [
+                  7.0339,
+                  "mode_key_i[3]",
+                  "sys_intercept_pc_o[44]"
+                ],
+                "max_reg2reg": [
+                  10.9394,
+                  "i_base_fe.i_parsevm.g_ics55_pvm_sram.g_pvm_bank[1].u_pvm_sram_ics55.wbq_valid_q[16]",
+                  "af_ustate_ext_q[0]"
+                ],
+                "min_all": [
+                  -0.0327,
+                  "af_uop_amo_q[2]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[1].u_sram_256x128"
+                ],
+                "min_reg2reg": [
+                  -0.0327,
+                  "af_uop_amo_q[2]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[1].u_sram_256x128"
+                ]
+              },
+              "cold_clock_gate_fanout_endpoints": 18416,
+              "ciso_endpoints": 608
+            }
+          },
+          "coverage_warnings": {
+            "tt": [],
+            "ss": [],
+            "ff": []
+          },
+          "library_characterized_state_mean_leakage_uw": {
+            "tt": {
+              "VDD": 259.883,
+              "VNW_stdcell": 0.293,
+              "VPW_stdcell": 0.0,
+              "sram_VDD_included": 30.198,
+              "all_rails": 260.176
+            },
+            "ss": {
+              "VDD": 741.843,
+              "VNW_stdcell": 989.314,
+              "VPW_stdcell": 0.0,
+              "sram_VDD_included": 124.401,
+              "all_rails": 1731.157
+            },
+            "ff": {
+              "VDD": 363.26,
+              "VNW_stdcell": 0.651,
+              "VPW_stdcell": 0.0,
+              "sram_VDD_included": 41.886,
+              "all_rails": 363.911
+            },
+            "ff_hot": {
+              "VDD": 74260.3,
+              "VNW_stdcell": 4534.573,
+              "VPW_stdcell": 0.0,
+              "sram_VDD_included": 7769.414,
+              "all_rails": 78794.873
+            }
+          },
+          "prior_8kb_parser_total_uw_same_instances": {
+            "tt": 259.192,
+            "ss": 1730.856,
+            "ff": 361.767,
+            "ff_hot": 78561.45
+          },
+          "signal_ports": 5024,
+          "signal_pin_shapes_sha256": "78e4cf41892375694883b328d820fc513064e5d884438a46dc7e60d24e61f23f",
+          "ss_endpoints_below_zero": {
+            "setup": 160,
+            "hold": 17,
+            "setup_wns_ns": -1.661933,
+            "hold_wns_ns": -0.149602,
+            "top_32_setup_endpoint_families": {
+              "i_base_fe.i_ctrl.cfg_crc32_q": 32
+            },
+            "top_17_hold_endpoint_families": {
+              "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[1].u_sram_256x128/D": 6,
+              "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[0].u_sram_256x128/D": 6,
+              "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[1].u_sram_256x128/D": 3,
+              "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[0].u_sram_256x128/D": 2
+            }
+          }
+        },
+        "after": {
+          "odb_sha256": "20ab79292cc738109b8a8c9482d2c2faf768c212a5be460ad00a9bf7c5a4b030",
+          "placed_masters": {
+            "sram": {
+              "count": 20,
+              "area_um2": 475713.945
+            },
+            "stdcell": {
+              "count": 331422,
+              "area_um2": 1174092.48
+            },
+            "tap": {
+              "count": 66152,
+              "area_um2": 119073.6
+            },
+            "filler": {
+              "count": 0,
+              "area_um2": 0.0
+            }
+          },
+          "total_placed_area_including_taps_um2": 1768880.025,
+          "last_legalized_hpwl_um": 18212701.7,
+          "last_gpl_estimate": {
+            "passes": 9,
+            "initial_weighted": 1.563,
+            "final_weighted": 1.002,
+            "target": 1.01,
+            "overfull_actionable_tiles": 428,
+            "actionable_tiles": 189580
+          },
+          "hard_icgs": {
+            "CKGTX2_9TSVT": 2
+          },
+          "stdcell_vt_counts": {
+            "LVT": 33060,
+            "SVT": 288437,
+            "HVT": 9925
+          },
+          "timing": {
+            "tt": {
+              "setup_wns_ns": 4.542457,
+              "setup_tns_ns": 0.0,
+              "hold_wns_ns": 0.028071,
+              "hold_tns_ns": 0.0,
+              "max_slew_violations": 6,
+              "worst_slew_violation": {
+                "pin": "_306501_/B0",
+                "limit_ns": 0.45,
+                "actual_ns": 0.5823,
+                "slack_ns": -0.1323
+              },
+              "max_capacitance_violations": 0,
+              "max_fanout_violations": 0,
+              "paths": {
+                "max_all": [
+                  4.5425,
+                  "omni_cfg_i[14]",
+                  "cstack_br_target_o[35]"
+                ],
+                "max_reg2reg": [
+                  7.8109,
+                  "i_base_fe.i_parsevm.g_ics55_pvm_sram.g_pvm_bank[1].u_pvm_sram_ics55.wbq_valid_q[22]",
+                  "af_ustate_ext_q[0]"
+                ],
+                "min_all": [
+                  0.0281,
+                  "af_rf_imm64_c[0]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[0].u_sram_256x128"
+                ],
+                "min_reg2reg": [
+                  0.0281,
+                  "af_rf_imm64_c[0]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[0].u_sram_256x128"
+                ]
+              },
+              "cold_clock_gate_fanout_endpoints": 18421,
+              "ciso_endpoints": 608
+            },
+            "ss": {
+              "setup_wns_ns": -1.640945,
+              "setup_tns_ns": -1096.180571,
+              "hold_wns_ns": -0.010808,
+              "hold_tns_ns": -0.017228,
+              "max_slew_violations": 20,
+              "worst_slew_violation": {
+                "pin": "_306501_/B0",
+                "limit_ns": 0.45,
+                "actual_ns": 1.1145,
+                "slack_ns": -0.6645
+              },
+              "max_capacitance_violations": 3,
+              "max_fanout_violations": 0,
+              "paths": {
+                "max_all": [
+                  -1.6409,
+                  "omni_cfg_i[3]",
+                  "af_ustate_ext_q[3]"
+                ],
+                "max_reg2reg": [
+                  -0.1405,
+                  "i_base_fe.i_parsevm.g_ics55_pvm_sram.g_pvm_bank[1].u_pvm_sram_ics55.wbq_valid_q[22]",
+                  "af_ustate_ext_q[3]"
+                ],
+                "min_all": [
+                  -0.0108,
+                  "af_uop_aux_q[2]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[0].u_sram_256x128"
+                ],
+                "min_reg2reg": [
+                  -0.0108,
+                  "af_uop_aux_q[2]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[0].u_sram_256x128"
+                ]
+              },
+              "cold_clock_gate_fanout_endpoints": 18421,
+              "ciso_endpoints": 608
+            },
+            "ff": {
+              "setup_wns_ns": 6.423454,
+              "setup_tns_ns": 0.0,
+              "hold_wns_ns": 0.027197,
+              "hold_tns_ns": 0.0,
+              "max_slew_violations": 0,
+              "worst_slew_violation": null,
+              "max_capacitance_violations": 0,
+              "max_fanout_violations": 0,
+              "paths": {
+                "max_all": [
+                  6.4235,
+                  "omni_cfg_i[14]",
+                  "cstack_br_target_o[35]"
+                ],
+                "max_reg2reg": [
+                  11.0172,
+                  "i_base_fe.i_parsevm.g_ics55_pvm_sram.g_pvm_bank[1].u_pvm_sram_ics55.wbq_valid_q[22]",
+                  "af_ustate_ext_q[0]"
+                ],
+                "min_all": [
+                  0.0272,
+                  "af_uop_dom_q[3]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[1].u_sram_256x128"
+                ],
+                "min_reg2reg": [
+                  0.0272,
+                  "af_uop_dom_q[3]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[1].u_sram_256x128"
+                ]
+              },
+              "cold_clock_gate_fanout_endpoints": 18421,
+              "ciso_endpoints": 608
+            }
+          },
+          "coverage_warnings": {
+            "tt": [],
+            "ss": [],
+            "ff": []
+          },
+          "library_characterized_state_mean_leakage_uw": {
+            "tt": {
+              "VDD": 296.799,
+              "VNW_stdcell": 0.3,
+              "VPW_stdcell": 0.0,
+              "sram_VDD_included": 30.198,
+              "all_rails": 297.1
+            },
+            "ss": {
+              "VDD": 843.483,
+              "VNW_stdcell": 1035.546,
+              "VPW_stdcell": 0.0,
+              "sram_VDD_included": 124.401,
+              "all_rails": 1879.029
+            },
+            "ff": {
+              "VDD": 408.925,
+              "VNW_stdcell": 0.685,
+              "VPW_stdcell": 0.0,
+              "sram_VDD_included": 41.886,
+              "all_rails": 409.61
+            },
+            "ff_hot": {
+              "VDD": 82633.751,
+              "VNW_stdcell": 4748.465,
+              "VPW_stdcell": 0.0,
+              "sram_VDD_included": 7769.414,
+              "all_rails": 87382.216
+            }
+          },
+          "prior_8kb_parser_total_uw_same_instances": {
+            "tt": 295.979,
+            "ss": 1878.594,
+            "ff": 407.219,
+            "ff_hot": 87118.366
+          },
+          "signal_ports": 5026,
+          "signal_pin_shapes_sha256": "da88e7e0ef397d24c9a71acc428690ecfa0d23c0f128c94ba468df6c9094710e",
+          "ss_endpoints_below_zero": {
+            "setup": 5889,
+            "hold": 3,
+            "setup_wns_ns": -1.640945,
+            "hold_wns_ns": -0.010808,
+            "top_32_setup_endpoint_families": {
+              "af_ustate_ext_q": 8,
+              "af_gbytes_q": 7,
+              "af_sp_exit_q": 5,
+              "af_uop_valid_q": 4,
+              "af_gops_q": 4,
+              "af_uop_cnt_q": 2,
+              "af_imm_ok_q": 1,
+              "i_base_fe.i_parsevm.g_ics55_pvm_sram.g_pvm_bank[0].u_pvm_sram_ics55.wbq_data_q": 1
+            },
+            "top_3_hold_endpoint_families": {
+              "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[0].u_sram_256x128/D": 2,
+              "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[0].u_sram_256x128/D": 1
+            }
+          }
+        }
+      },
+      "port_placement_comparison": {
+        "common_signal_ports": 5024,
+        "identical_layer_and_box": 2045,
+        "before_only": 0,
+        "after_only": [
+          "cstack_br_fence_en_i",
+          "cstack_br_pend_i"
+        ]
+      },
+      "hpwl_delta_pct": 3.9168,
+      "stdcell_area_delta_pct": 4.6306
+    },
+    "cts": {
+      "matched_physical_checkpoint": true,
+      "three_corner_sta_complete": true,
+      "variants": {
+        "before": {
+          "odb_sha256": "4dba4bdc7bddff99a97dcea11f441ba524827276f5901b78bf058a7bb7212b6d",
+          "placed_masters": {
+            "sram": {
+              "count": 20,
+              "area_um2": 475713.945
+            },
+            "stdcell": {
+              "count": 324859,
+              "area_um2": 1177909.92
+            },
+            "tap": {
+              "count": 66152,
+              "area_um2": 119073.6
+            },
+            "filler": {
+              "count": 0,
+              "area_um2": 0.0
+            }
+          },
+          "total_placed_area_including_taps_um2": 1772697.465,
+          "last_legalized_hpwl_um": 17949162.2,
+          "created_clock_buffers_by_tree_in_log_order": [
+            3,
+            3,
+            13,
+            2699,
+            9,
+            2000
+          ],
+          "hard_icgs": {
+            "CKGTX2_9TSVT": 2
+          },
+          "stdcell_vt_counts": {
+            "LVT": 31550,
+            "SVT": 282780,
+            "HVT": 10529
+          },
+          "timing": {
+            "tt": {
+              "setup_wns_ns": 5.311602,
+              "setup_tns_ns": 0.0,
+              "hold_wns_ns": -0.107778,
+              "hold_tns_ns": -1.203161,
+              "max_slew_violations": 0,
+              "worst_slew_violation": null,
+              "max_capacitance_violations": 0,
+              "max_fanout_violations": 59,
+              "paths": {
+                "max_all": [
+                  5.3116,
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[1].u_sram_256x128",
+                  "sys_intercept_pc_o[44]"
+                ],
+                "max_reg2reg": [
+                  7.9222,
+                  "i_base_fe.i_parsevm.g_ics55_pvm_sram.g_pvm_bank[1].u_pvm_sram_ics55.wbq_valid_q[16]",
+                  "af_ustate_ext_q[0]"
+                ],
+                "min_all": [
+                  -0.1078,
+                  "af_uop_f0_q[0]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[0].u_sram_256x128"
+                ],
+                "min_reg2reg": [
+                  -0.1078,
+                  "af_uop_f0_q[0]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[0].u_sram_256x128"
+                ]
+              },
+              "cold_clock_gate_fanout_endpoints": 20016,
+              "ciso_endpoints": 608
+            },
+            "ss": {
+              "setup_wns_ns": -1.814389,
+              "setup_tns_ns": -530.826541,
+              "hold_wns_ns": -0.196289,
+              "hold_tns_ns": -2.471516,
+              "max_slew_violations": 33,
+              "worst_slew_violation": {
+                "pin": "g_warm_icg.u_icg_warm_root.i_icg/E",
+                "limit_ns": 0.45,
+                "actual_ns": 0.7163,
+                "slack_ns": -0.2663
+              },
+              "max_capacitance_violations": 0,
+              "max_fanout_violations": 59,
+              "paths": {
+                "max_all": [
+                  -1.8144,
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[1].u_sram_256x128",
+                  "sys_intercept_pc_o[40]"
+                ],
+                "max_reg2reg": [
+                  0.2525,
+                  "i_base_fe.i_parsevm.g_ics55_pvm_sram.g_pvm_bank[1].u_pvm_sram_ics55.wbq_valid_q[16]",
+                  "af_br_tgt_q[30]"
+                ],
+                "min_all": [
+                  -0.1963,
+                  "af_uop_f0_q[0]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[0].u_sram_256x128"
+                ],
+                "min_reg2reg": [
+                  -0.1963,
+                  "af_uop_f0_q[0]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[0].u_sram_256x128"
+                ]
+              },
+              "cold_clock_gate_fanout_endpoints": 20016,
+              "ciso_endpoints": 608
+            },
+            "ff": {
+              "setup_wns_ns": 7.033877,
+              "setup_tns_ns": 0.0,
+              "hold_wns_ns": -0.081062,
+              "hold_tns_ns": -0.904827,
+              "max_slew_violations": 0,
+              "worst_slew_violation": null,
+              "max_capacitance_violations": 0,
+              "max_fanout_violations": 59,
+              "paths": {
+                "max_all": [
+                  7.0339,
+                  "mode_key_i[3]",
+                  "sys_intercept_pc_o[44]"
+                ],
+                "max_reg2reg": [
+                  10.958,
+                  "i_base_fe.i_parsevm.g_ics55_pvm_sram.g_pvm_bank[1].u_pvm_sram_ics55.wbq_valid_q[16]",
+                  "af_ustate_ext_q[0]"
+                ],
+                "min_all": [
+                  -0.0811,
+                  "af_uop_f0_q[0]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[0].u_sram_256x128"
+                ],
+                "min_reg2reg": [
+                  -0.0811,
+                  "af_uop_f0_q[0]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[0].u_sram_256x128"
+                ]
+              },
+              "cold_clock_gate_fanout_endpoints": 20016,
+              "ciso_endpoints": 608
+            }
+          },
+          "coverage_warnings": {
+            "tt": [],
+            "ss": [],
+            "ff": []
+          },
+          "library_characterized_state_mean_leakage_uw": {
+            "tt": {
+              "VDD": 287.352,
+              "VNW_stdcell": 0.316,
+              "VPW_stdcell": 0.0,
+              "sram_VDD_included": 30.198,
+              "all_rails": 287.668
+            },
+            "ss": {
+              "VDD": 827.285,
+              "VNW_stdcell": 1027.848,
+              "VPW_stdcell": 0.0,
+              "sram_VDD_included": 124.401,
+              "all_rails": 1855.132
+            },
+            "ff": {
+              "VDD": 401.983,
+              "VNW_stdcell": 0.726,
+              "VPW_stdcell": 0.0,
+              "sram_VDD_included": 41.886,
+              "all_rails": 402.71
+            },
+            "ff_hot": {
+              "VDD": 81922.254,
+              "VNW_stdcell": 4676.624,
+              "VPW_stdcell": 0.0,
+              "sram_VDD_included": 7769.414,
+              "all_rails": 86598.878
+            }
+          },
+          "prior_8kb_parser_total_uw_same_instances": {
+            "tt": 286.684,
+            "ss": 1854.832,
+            "ff": 400.566,
+            "ff_hot": 86365.455
+          },
+          "signal_ports": 5024,
+          "signal_pin_shapes_sha256": "78e4cf41892375694883b328d820fc513064e5d884438a46dc7e60d24e61f23f",
+          "ss_endpoints_below_zero": {
+            "setup": 996,
+            "hold": 24,
+            "setup_wns_ns": -1.814389,
+            "hold_wns_ns": -0.196289,
+            "top_32_setup_endpoint_families": {
+              "sys_intercept_pc_o": 28,
+              "o_duc_miss_ctr_o": 2,
+              "trap_tval_o": 1,
+              "emit_store_auth_o": 1
+            },
+            "top_24_hold_endpoint_families": {
+              "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[0].u_sram_256x128/D": 12,
+              "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[1].u_sram_256x128/D": 6,
+              "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[1].u_sram_256x128/D": 3,
+              "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[0].u_sram_256x128/D": 3
+            }
+          }
+        },
+        "after": {
+          "odb_sha256": "1b52110d92117c2956d420aafa849e79c4b6618ce1ed33c719f10909343b73b2",
+          "placed_masters": {
+            "sram": {
+              "count": 20,
+              "area_um2": 475713.945
+            },
+            "stdcell": {
+              "count": 339793,
+              "area_um2": 1229538.6
+            },
+            "tap": {
+              "count": 66152,
+              "area_um2": 119073.6
+            },
+            "filler": {
+              "count": 0,
+              "area_um2": 0.0
+            }
+          },
+          "total_placed_area_including_taps_um2": 1824326.145,
+          "last_legalized_hpwl_um": 18637449.5,
+          "created_clock_buffers_by_tree_in_log_order": [
+            3,
+            3,
+            13,
+            2706,
+            9,
+            1981
+          ],
+          "hard_icgs": {
+            "CKGTX2_9TSVT": 2
+          },
+          "stdcell_vt_counts": {
+            "LVT": 34174,
+            "SVT": 295492,
+            "HVT": 10127
+          },
+          "timing": {
+            "tt": {
+              "setup_wns_ns": 4.542457,
+              "setup_tns_ns": 0.0,
+              "hold_wns_ns": -0.051002,
+              "hold_tns_ns": -0.324479,
+              "max_slew_violations": 8,
+              "worst_slew_violation": {
+                "pin": "_306501_/B0",
+                "limit_ns": 0.45,
+                "actual_ns": 0.5823,
+                "slack_ns": -0.1323
+              },
+              "max_capacitance_violations": 0,
+              "max_fanout_violations": 52,
+              "paths": {
+                "max_all": [
+                  4.5425,
+                  "omni_cfg_i[14]",
+                  "cstack_br_target_o[35]"
+                ],
+                "max_reg2reg": [
+                  7.8268,
+                  "i_base_fe.i_parsevm.g_ics55_pvm_sram.g_pvm_bank[1].u_pvm_sram_ics55.wbq_valid_q[22]",
+                  "af_ustate_ext_q[3]"
+                ],
+                "min_all": [
+                  -0.051,
+                  "af_uop_dom_q[3]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[1].u_sram_256x128"
+                ],
+                "min_reg2reg": [
+                  -0.051,
+                  "af_uop_dom_q[3]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[1].u_sram_256x128"
+                ]
+              },
+              "cold_clock_gate_fanout_endpoints": 19976,
+              "ciso_endpoints": 608
+            },
+            "ss": {
+              "setup_wns_ns": -1.429783,
+              "setup_tns_ns": -997.526086,
+              "hold_wns_ns": -0.097212,
+              "hold_tns_ns": -1.166382,
+              "max_slew_violations": 22,
+              "worst_slew_violation": {
+                "pin": "_306501_/B0",
+                "limit_ns": 0.45,
+                "actual_ns": 1.1145,
+                "slack_ns": -0.6645
+              },
+              "max_capacitance_violations": 4,
+              "max_fanout_violations": 52,
+              "paths": {
+                "max_all": [
+                  -1.4298,
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[1].u_sram_256x128",
+                  "native_out_insn_o[37]"
+                ],
+                "max_reg2reg": [
+                  -0.1376,
+                  "i_base_fe.i_parsevm.g_ics55_pvm_sram.g_pvm_bank[1].u_pvm_sram_ics55.wbq_valid_q[22]",
+                  "af_ustate_ext_q[3]"
+                ],
+                "min_all": [
+                  -0.0972,
+                  "af_uop_op_q[0]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[0].u_sram_256x128"
+                ],
+                "min_reg2reg": [
+                  -0.0972,
+                  "af_uop_op_q[0]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[0].u_sram_256x128"
+                ]
+              },
+              "cold_clock_gate_fanout_endpoints": 19976,
+              "ciso_endpoints": 608
+            },
+            "ff": {
+              "setup_wns_ns": 6.423454,
+              "setup_tns_ns": 0.0,
+              "hold_wns_ns": -0.043432,
+              "hold_tns_ns": -0.294498,
+              "max_slew_violations": 0,
+              "worst_slew_violation": null,
+              "max_capacitance_violations": 0,
+              "max_fanout_violations": 52,
+              "paths": {
+                "max_all": [
+                  6.4235,
+                  "omni_cfg_i[14]",
+                  "cstack_br_target_o[35]"
+                ],
+                "max_reg2reg": [
+                  11.0305,
+                  "i_base_fe.i_parsevm.g_ics55_pvm_sram.g_pvm_bank[1].u_pvm_sram_ics55.wbq_valid_q[22]",
+                  "af_ustate_ext_q[3]"
+                ],
+                "min_all": [
+                  -0.0434,
+                  "af_uop_dom_q[3]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[1].u_sram_256x128"
+                ],
+                "min_reg2reg": [
+                  -0.0434,
+                  "af_uop_dom_q[3]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[1].u_sram_256x128"
+                ]
+              },
+              "cold_clock_gate_fanout_endpoints": 19976,
+              "ciso_endpoints": 608
+            }
+          },
+          "coverage_warnings": {
+            "tt": [],
+            "ss": [],
+            "ff": []
+          },
+          "library_characterized_state_mean_leakage_uw": {
+            "tt": {
+              "VDD": 324.139,
+              "VNW_stdcell": 0.323,
+              "VPW_stdcell": 0.0,
+              "sram_VDD_included": 30.198,
+              "all_rails": 324.462
+            },
+            "ss": {
+              "VDD": 928.497,
+              "VNW_stdcell": 1073.832,
+              "VPW_stdcell": 0.0,
+              "sram_VDD_included": 124.401,
+              "all_rails": 2002.329
+            },
+            "ff": {
+              "VDD": 447.474,
+              "VNW_stdcell": 0.761,
+              "VPW_stdcell": 0.0,
+              "sram_VDD_included": 41.886,
+              "all_rails": 448.234
+            },
+            "ff_hot": {
+              "VDD": 90257.607,
+              "VNW_stdcell": 4889.535,
+              "VPW_stdcell": 0.0,
+              "sram_VDD_included": 7769.414,
+              "all_rails": 95147.142
+            }
+          },
+          "prior_8kb_parser_total_uw_same_instances": {
+            "tt": 323.342,
+            "ss": 2001.894,
+            "ff": 445.843,
+            "ff_hot": 94883.292
+          },
+          "signal_ports": 5026,
+          "signal_pin_shapes_sha256": "da88e7e0ef397d24c9a71acc428690ecfa0d23c0f128c94ba468df6c9094710e",
+          "ss_endpoints_below_zero": {
+            "setup": 1328,
+            "hold": 27,
+            "setup_wns_ns": -1.429783,
+            "hold_wns_ns": -0.097212,
+            "top_32_setup_endpoint_families": {
+              "native_out_insn_o": 21,
+              "native_out_pc_o": 11
+            },
+            "top_27_hold_endpoint_families": {
+              "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[1].u_sram_256x128/D": 10,
+              "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[1].u_sram_256x128/D": 8,
+              "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[0].u_sram_256x128/D": 5,
+              "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[0].u_sram_256x128/D": 4
+            }
+          }
+        }
+      },
+      "port_placement_comparison": {
+        "common_signal_ports": 5024,
+        "identical_layer_and_box": 2045,
+        "before_only": 0,
+        "after_only": [
+          "cstack_br_fence_en_i",
+          "cstack_br_pend_i"
+        ]
+      },
+      "hpwl_delta_pct": 3.8346,
+      "stdcell_area_delta_pct": 4.3831
+    },
+    "grt": {
+      "matched_physical_checkpoint": true,
+      "three_corner_sta_complete": true,
+      "variants": {
+        "before": {
+          "odb_sha256": "c5a465445da718e484897d423de367386c893bab4fbd2af32c559c29ec2b7413",
+          "placed_masters": {
+            "sram": {
+              "count": 20,
+              "area_um2": 475713.945
+            },
+            "stdcell": {
+              "count": 368656,
+              "area_um2": 1414578.95999
+            },
+            "tap": {
+              "count": 66152,
+              "area_um2": 119073.6
+            },
+            "filler": {
+              "count": 0,
+              "area_um2": 0.0
+            }
+          },
+          "total_placed_area_including_taps_um2": 2009366.50499,
+          "last_legalized_hpwl_um": 18206138.7,
+          "first_global_route": {
+            "resource": 36469593,
+            "demand": 6746826,
+            "usage_percent": 18.5,
+            "max_horizontal_overflow": 0,
+            "max_vertical_overflow": 0,
+            "total_overflow": 0,
+            "routed_nets": 369202,
+            "wirelength_um": 23701188,
+            "layers": {
+              "MET1": {
+                "resource": 2077877,
+                "demand": 409465,
+                "usage_percent": 19.71,
+                "max_horizontal_overflow": 0,
+                "max_vertical_overflow": 0,
+                "total_overflow": 0
+              },
+              "MET2": {
+                "resource": 7383016,
+                "demand": 2136729,
+                "usage_percent": 28.94,
+                "max_horizontal_overflow": 0,
+                "max_vertical_overflow": 0,
+                "total_overflow": 0
+              },
+              "MET3": {
+                "resource": 8235589,
+                "demand": 2189385,
+                "usage_percent": 26.58,
+                "max_horizontal_overflow": 0,
+                "max_vertical_overflow": 0,
+                "total_overflow": 0
+              },
+              "MET4": {
+                "resource": 8032705,
+                "demand": 1065398,
+                "usage_percent": 13.26,
+                "max_horizontal_overflow": 0,
+                "max_vertical_overflow": 0,
+                "total_overflow": 0
+              },
+              "MET5": {
+                "resource": 8838730,
+                "demand": 777545,
+                "usage_percent": 8.8,
+                "max_horizontal_overflow": 0,
+                "max_vertical_overflow": 0,
+                "total_overflow": 0
+              },
+              "T4M2": {
+                "resource": 1901676,
+                "demand": 168304,
+                "usage_percent": 8.85,
+                "max_horizontal_overflow": 0,
+                "max_vertical_overflow": 0,
+                "total_overflow": 0
+              }
+            }
+          },
+          "hard_icgs": {
+            "CKGTX2_9TSVT": 2
+          },
+          "stdcell_vt_counts": {
+            "LVT": 31575,
+            "SVT": 282863,
+            "HVT": 54218
+          },
+          "timing": {
+            "tt": {
+              "setup_wns_ns": 5.919342,
+              "setup_tns_ns": 0.0,
+              "hold_wns_ns": 0.214306,
+              "hold_tns_ns": 0.0,
+              "max_slew_violations": 17,
+              "worst_slew_violation": {
+                "pin": "_243068_/A0",
+                "limit_ns": 0.45,
+                "actual_ns": 0.5666,
+                "slack_ns": -0.1166
+              },
+              "max_capacitance_violations": 0,
+              "max_fanout_violations": 59,
+              "paths": {
+                "max_all": [
+                  5.9193,
+                  "mode_key_i[3]",
+                  "emit_store_auth_o[3]"
+                ],
+                "max_reg2reg": [
+                  7.7924,
+                  "i_base_fe.i_parsevm.g_ics55_pvm_sram.g_pvm_bank[1].u_pvm_sram_ics55.wbq_valid_q[16]",
+                  "af_ckpt_ustate_ext_q[1]"
+                ],
+                "min_all": [
+                  0.2143,
+                  "i_base_fe.i_parsevm.b_lut_op_mask_q[0][4]",
+                  "i_base_fe.i_parsevm.g_ics55_pvm_sram.g_pvm_bank[1].u_pvm_sram_ics55.u_lut_desc_sram"
+                ],
+                "min_reg2reg": [
+                  0.2143,
+                  "i_base_fe.i_parsevm.b_lut_op_mask_q[0][4]",
+                  "i_base_fe.i_parsevm.g_ics55_pvm_sram.g_pvm_bank[1].u_pvm_sram_ics55.u_lut_desc_sram"
+                ]
+              },
+              "parasitic_driver_annotation": {
+                "unannotated": 4048,
+                "partially_unannotated": 0
+              },
+              "cold_clock_gate_fanout_endpoints": 20016,
+              "ciso_endpoints": 608
+            },
+            "ss": {
+              "setup_wns_ns": -0.411875,
+              "setup_tns_ns": -12.361263,
+              "hold_wns_ns": 0.376811,
+              "hold_tns_ns": 0.0,
+              "max_slew_violations": 372,
+              "worst_slew_violation": {
+                "pin": "_243068_/A0",
+                "limit_ns": 0.45,
+                "actual_ns": 0.9399,
+                "slack_ns": -0.4899
+              },
+              "max_capacitance_violations": 5,
+              "max_fanout_violations": 59,
+              "paths": {
+                "max_all": [
+                  -0.4119,
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[1].u_sram_256x128",
+                  "trap_tval_o[41]"
+                ],
+                "max_reg2reg": [
+                  0.1273,
+                  "i_base_fe.i_parsevm.g_ics55_pvm_sram.g_pvm_bank[1].u_pvm_sram_ics55.wbq_valid_q[16]",
+                  "af_br_tgt_q[18]"
+                ],
+                "min_all": [
+                  0.3768,
+                  "af_rf_imm64_c[151]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[1].u_sram_256x128"
+                ],
+                "min_reg2reg": [
+                  0.3768,
+                  "af_rf_imm64_c[151]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[1].u_sram_256x128"
+                ]
+              },
+              "parasitic_driver_annotation": {
+                "unannotated": 4048,
+                "partially_unannotated": 0
+              },
+              "cold_clock_gate_fanout_endpoints": 20016,
+              "ciso_endpoints": 608
+            },
+            "ff": {
+              "setup_wns_ns": 7.218042,
+              "setup_tns_ns": 0.0,
+              "hold_wns_ns": 0.126031,
+              "hold_tns_ns": 0.0,
+              "max_slew_violations": 0,
+              "worst_slew_violation": null,
+              "max_capacitance_violations": 0,
+              "max_fanout_violations": 59,
+              "paths": {
+                "max_all": [
+                  7.218,
+                  "mode_key_i[3]",
+                  "emit_store_auth_o[3]"
+                ],
+                "max_reg2reg": [
+                  10.9053,
+                  "i_base_fe.i_parsevm.g_ics55_pvm_sram.g_pvm_bank[1].u_pvm_sram_ics55.wbq_valid_q[16]",
+                  "af_ckpt_ustate_ext_q[1]"
+                ],
+                "min_all": [
+                  0.126,
+                  "i_base_fe.i_parsevm.b_lut_op_mask_q[0][4]",
+                  "i_base_fe.i_parsevm.g_ics55_pvm_sram.g_pvm_bank[1].u_pvm_sram_ics55.u_lut_desc_sram"
+                ],
+                "min_reg2reg": [
+                  0.126,
+                  "i_base_fe.i_parsevm.b_lut_op_mask_q[0][4]",
+                  "i_base_fe.i_parsevm.g_ics55_pvm_sram.g_pvm_bank[1].u_pvm_sram_ics55.u_lut_desc_sram"
+                ]
+              },
+              "parasitic_driver_annotation": {
+                "unannotated": 4048,
+                "partially_unannotated": 0
+              },
+              "cold_clock_gate_fanout_endpoints": 20016,
+              "ciso_endpoints": 608
+            }
+          },
+          "exported_spef": {
+            "grt_ff.spef.gz": {
+              "networks": 369202,
+              "sha256_from_first_d_net": "12e231594855d9dc45e39dd84a53e8d57f2cabcef6c9db24fec6246c3656a05a"
+            },
+            "grt_ss.spef.gz": {
+              "networks": 369202,
+              "sha256_from_first_d_net": "12e231594855d9dc45e39dd84a53e8d57f2cabcef6c9db24fec6246c3656a05a"
+            }
+          },
+          "post_cts_native_repair": {
+            "hold_target_margin_ns": 0.15,
+            "inserted_hold_buffers": 43780
+          },
+          "unannotated_driver_odb_audit": {
+            "count": 4048,
+            "classes": {
+              "top_port": 128,
+              "other_cell_output": 112,
+              "cts_dummy_output": 3680,
+              "sram_output": 128
+            },
+            "port_buses": {
+              "coh_inv_addr_i": 64,
+              "cstack_cmd_arity_i": 2,
+              "xcmd_arg_i": 62
+            },
+            "unresolved_drivers": [],
+            "drivers_with_cell_or_output_port_loads": []
+          },
+          "coverage_warnings": {
+            "tt": [],
+            "ss": [],
+            "ff": []
+          },
+          "library_characterized_state_mean_leakage_uw": {
+            "tt": {
+              "VDD": 288.819,
+              "VNW_stdcell": 0.56,
+              "VPW_stdcell": 0.0,
+              "sram_VDD_included": 30.198,
+              "all_rails": 289.38
+            },
+            "ss": {
+              "VDD": 832.247,
+              "VNW_stdcell": 1203.488,
+              "VPW_stdcell": 0.0,
+              "sram_VDD_included": 124.401,
+              "all_rails": 2035.735
+            },
+            "ff": {
+              "VDD": 405.028,
+              "VNW_stdcell": 1.088,
+              "VPW_stdcell": 0.0,
+              "sram_VDD_included": 41.886,
+              "all_rails": 406.116
+            },
+            "ff_hot": {
+              "VDD": 82248.164,
+              "VNW_stdcell": 5371.229,
+              "VPW_stdcell": 0.0,
+              "sram_VDD_included": 7769.414,
+              "all_rails": 87619.393
+            }
+          },
+          "prior_8kb_parser_total_uw_same_instances": {
+            "tt": 288.392,
+            "ss": 2035.43,
+            "ff": 403.966,
+            "ff_hot": 87385.369
+          },
+          "signal_ports": 5024,
+          "signal_pin_shapes_sha256": "78e4cf41892375694883b328d820fc513064e5d884438a46dc7e60d24e61f23f",
+          "ss_endpoints_below_zero": {
+            "setup": 123,
+            "hold": 0,
+            "setup_wns_ns": -0.411875,
+            "hold_wns_ns": 0.376811,
+            "top_32_setup_endpoint_families": {
+              "sys_intercept_pc_o": 20,
+              "trap_tval_o": 9,
+              "o_duc_miss_ctr_o": 2,
+              "emit_store_auth_o": 1
+            },
+            "top_0_hold_endpoint_families": {}
+          }
+        },
+        "after": {
+          "odb_sha256": "54efea3231b45b4d38aafeefa4c04537562eedd58deb04a33d57371717922881",
+          "placed_masters": {
+            "sram": {
+              "count": 20,
+              "area_um2": 475713.945
+            },
+            "stdcell": {
+              "count": 383497,
+              "area_um2": 1465666.55999
+            },
+            "tap": {
+              "count": 66152,
+              "area_um2": 119073.6
+            },
+            "filler": {
+              "count": 0,
+              "area_um2": 0.0
+            }
+          },
+          "total_placed_area_including_taps_um2": 2060454.10499,
+          "last_legalized_hpwl_um": 18892733.6,
+          "first_global_route": {
+            "resource": 36424287,
+            "demand": 7028199,
+            "usage_percent": 19.3,
+            "max_horizontal_overflow": 0,
+            "max_vertical_overflow": 0,
+            "total_overflow": 0,
+            "routed_nets": 384149,
+            "wirelength_um": 24649407,
+            "layers": {
+              "MET1": {
+                "resource": 2032571,
+                "demand": 418778,
+                "usage_percent": 20.6,
+                "max_horizontal_overflow": 0,
+                "max_vertical_overflow": 0,
+                "total_overflow": 0
+              },
+              "MET2": {
+                "resource": 7383016,
+                "demand": 2234735,
+                "usage_percent": 30.27,
+                "max_horizontal_overflow": 0,
+                "max_vertical_overflow": 0,
+                "total_overflow": 0
+              },
+              "MET3": {
+                "resource": 8235589,
+                "demand": 2255217,
+                "usage_percent": 27.38,
+                "max_horizontal_overflow": 0,
+                "max_vertical_overflow": 0,
+                "total_overflow": 0
+              },
+              "MET4": {
+                "resource": 8032705,
+                "demand": 1115418,
+                "usage_percent": 13.89,
+                "max_horizontal_overflow": 0,
+                "max_vertical_overflow": 0,
+                "total_overflow": 0
+              },
+              "MET5": {
+                "resource": 8838730,
+                "demand": 823584,
+                "usage_percent": 9.32,
+                "max_horizontal_overflow": 0,
+                "max_vertical_overflow": 0,
+                "total_overflow": 0
+              },
+              "T4M2": {
+                "resource": 1901676,
+                "demand": 180467,
+                "usage_percent": 9.49,
+                "max_horizontal_overflow": 0,
+                "max_vertical_overflow": 0,
+                "total_overflow": 0
+              }
+            }
+          },
+          "hard_icgs": {
+            "CKGTX2_9TSVT": 2
+          },
+          "stdcell_vt_counts": {
+            "LVT": 34214,
+            "SVT": 295592,
+            "HVT": 53691
+          },
+          "timing": {
+            "tt": {
+              "setup_wns_ns": 4.771942,
+              "setup_tns_ns": 0.0,
+              "hold_wns_ns": 0.176335,
+              "hold_tns_ns": 0.0,
+              "max_slew_violations": 20,
+              "worst_slew_violation": {
+                "pin": "_284683_/B0",
+                "limit_ns": 0.45,
+                "actual_ns": 0.5709,
+                "slack_ns": -0.1209
+              },
+              "max_capacitance_violations": 0,
+              "max_fanout_violations": 52,
+              "paths": {
+                "max_all": [
+                  4.7719,
+                  "mode_key_i[5]",
+                  "cstack_br_target_o[7]"
+                ],
+                "max_reg2reg": [
+                  7.8435,
+                  "i_base_fe.i_parsevm.g_ics55_pvm_sram.g_pvm_bank[1].u_pvm_sram_ics55.wbq_valid_q[22]",
+                  "af_ckpt_ustate_ext_q[1]"
+                ],
+                "min_all": [
+                  0.1763,
+                  "af_sp_exit_q[2]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[3].u_sram_256x128"
+                ],
+                "min_reg2reg": [
+                  0.1763,
+                  "af_sp_exit_q[2]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[3].u_sram_256x128"
+                ]
+              },
+              "parasitic_driver_annotation": {
+                "unannotated": 3944,
+                "partially_unannotated": 0
+              },
+              "cold_clock_gate_fanout_endpoints": 19976,
+              "ciso_endpoints": 608
+            },
+            "ss": {
+              "setup_wns_ns": -0.323626,
+              "setup_tns_ns": -18.196066,
+              "hold_wns_ns": 0.273668,
+              "hold_tns_ns": 0.0,
+              "max_slew_violations": 558,
+              "worst_slew_violation": {
+                "pin": "_284683_/B0",
+                "limit_ns": 0.45,
+                "actual_ns": 1.0828,
+                "slack_ns": -0.6328
+              },
+              "max_capacitance_violations": 2,
+              "max_fanout_violations": 52,
+              "paths": {
+                "max_all": [
+                  -0.3236,
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[2].u_sram_256x128",
+                  "native_out_pc_o[131]"
+                ],
+                "max_reg2reg": [
+                  -0.0078,
+                  "i_base_fe.i_parsevm.g_ics55_pvm_sram.g_pvm_bank[1].u_pvm_sram_ics55.wbq_valid_q[22]",
+                  "af_ckpt_ustate_ext_q[1]"
+                ],
+                "min_all": [
+                  0.2737,
+                  "af_sp_exit_q[2]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[3].u_sram_256x128"
+                ],
+                "min_reg2reg": [
+                  0.2737,
+                  "af_sp_exit_q[2]",
+                  "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[3].u_sram_256x128"
+                ]
+              },
+              "parasitic_driver_annotation": {
+                "unannotated": 3944,
+                "partially_unannotated": 0
+              },
+              "cold_clock_gate_fanout_endpoints": 19976,
+              "ciso_endpoints": 608
+            },
+            "ff": {
+              "setup_wns_ns": 6.531293,
+              "setup_tns_ns": 0.0,
+              "hold_wns_ns": 0.107118,
+              "hold_tns_ns": 0.0,
+              "max_slew_violations": 9,
+              "worst_slew_violation": {
+                "pin": "emit_op_flag1_o[3]",
+                "limit_ns": 0.45,
+                "actual_ns": 0.4902,
+                "slack_ns": -0.0402
+              },
+              "max_capacitance_violations": 0,
+              "max_fanout_violations": 52,
+              "paths": {
+                "max_all": [
+                  6.5313,
+                  "mode_key_i[5]",
+                  "cstack_br_target_o[7]"
+                ],
+                "max_reg2reg": [
+                  10.997,
+                  "i_base_fe.i_parsevm.g_ics55_pvm_sram.g_pvm_bank[1].u_pvm_sram_ics55.wbq_valid_q[22]",
+                  "af_ckpt_ustate_ext_q[1]"
+                ],
+                "min_all": [
+                  0.1071,
+                  "i_base_fe.i_emit.g_hard_emit_sram.g_hard_emit_bank[1].u_emit_sram_ics55.g_emit_lane[1].l_hold_q[18]",
+                  "i_base_fe.i_emit.g_hard_emit_sram.g_hard_emit_bank[1].u_emit_sram_ics55.g_emit_lane[1].l_hold_q[18]"
+                ],
+                "min_reg2reg": [
+                  0.1071,
+                  "i_base_fe.i_emit.g_hard_emit_sram.g_hard_emit_bank[1].u_emit_sram_ics55.g_emit_lane[1].l_hold_q[18]",
+                  "i_base_fe.i_emit.g_hard_emit_sram.g_hard_emit_bank[1].u_emit_sram_ics55.g_emit_lane[1].l_hold_q[18]"
+                ]
+              },
+              "parasitic_driver_annotation": {
+                "unannotated": 3944,
+                "partially_unannotated": 0
+              },
+              "cold_clock_gate_fanout_endpoints": 19976,
+              "ciso_endpoints": 608
+            }
+          },
+          "exported_spef": {
+            "grt_ff.spef.gz": {
+              "networks": 384149,
+              "sha256_from_first_d_net": "d9a468a4f2f33dc5b41306219a2625156aa591b9fde217d386403a96630d3efe"
+            },
+            "grt_ss.spef.gz": {
+              "networks": 384149,
+              "sha256_from_first_d_net": "d9a468a4f2f33dc5b41306219a2625156aa591b9fde217d386403a96630d3efe"
+            }
+          },
+          "post_cts_native_repair": {
+            "hold_target_margin_ns": 0.15,
+            "inserted_hold_buffers": 43690
+          },
+          "unannotated_driver_odb_audit": {
+            "count": 3944,
+            "classes": {
+              "top_port": 128,
+              "other_cell_output": 58,
+              "cts_dummy_output": 3630,
+              "sram_output": 128
+            },
+            "port_buses": {
+              "coh_inv_addr_i": 64,
+              "cstack_cmd_arity_i": 2,
+              "xcmd_arg_i": 62
+            },
+            "unresolved_drivers": [],
+            "drivers_with_cell_or_output_port_loads": []
+          },
+          "coverage_warnings": {
+            "tt": [],
+            "ss": [],
+            "ff": []
+          },
+          "library_characterized_state_mean_leakage_uw": {
+            "tt": {
+              "VDD": 325.711,
+              "VNW_stdcell": 0.567,
+              "VPW_stdcell": 0.0,
+              "sram_VDD_included": 30.198,
+              "all_rails": 326.278
+            },
+            "ss": {
+              "VDD": 933.748,
+              "VNW_stdcell": 1249.081,
+              "VPW_stdcell": 0.0,
+              "sram_VDD_included": 124.401,
+              "all_rails": 2182.83
+            },
+            "ff": {
+              "VDD": 450.653,
+              "VNW_stdcell": 1.122,
+              "VPW_stdcell": 0.0,
+              "sram_VDD_included": 41.886,
+              "all_rails": 451.775
+            },
+            "ff_hot": {
+              "VDD": 90608.053,
+              "VNW_stdcell": 5582.634,
+              "VPW_stdcell": 0.0,
+              "sram_VDD_included": 7769.414,
+              "all_rails": 96190.686
+            }
+          },
+          "prior_8kb_parser_total_uw_same_instances": {
+            "tt": 325.154,
+            "ss": 2182.393,
+            "ff": 449.38,
+            "ff_hot": 95926.539
+          },
+          "signal_ports": 5026,
+          "signal_pin_shapes_sha256": "da88e7e0ef397d24c9a71acc428690ecfa0d23c0f128c94ba468df6c9094710e",
+          "ss_endpoints_below_zero": {
+            "setup": 166,
+            "hold": 0,
+            "setup_wns_ns": -0.323626,
+            "hold_wns_ns": 0.273668,
+            "top_32_setup_endpoint_families": {
+              "cstack_br_target_o": 19,
+              "trap_tval_o": 8,
+              "native_out_pc_o": 4,
+              "native_out_insn_o": 1
+            },
+            "top_0_hold_endpoint_families": {}
+          }
+        }
+      },
+      "port_placement_comparison": {
+        "common_signal_ports": 5024,
+        "identical_layer_and_box": 2045,
+        "before_only": 0,
+        "after_only": [
+          "cstack_br_fence_en_i",
+          "cstack_br_pend_i"
+        ]
+      },
+      "hpwl_delta_pct": 3.7712,
+      "stdcell_area_delta_pct": 3.6115
+    }
+  },
+  "timing_path_tuple": "[worst slack ns, launch register Q net or source, capture register Q net or sink]. The constrained reg2reg report uses OpenSTA all_registers on both ends and can include synchronous SRAM timing pins. Full stage reports retain actual start/end names and cell paths.",
+  "power_model": {
+    "method": "Per-master inventory from measured stage OpenDB. Liberty leakage_power when-state arithmetic means per VDD/VNW/VPW, same corner for both variants, summed for standard cells plus SRAM. SRAM views characterize only VDD, including CEB and !CEB states. TAP/FILL area is counted separately.",
+    "corners": {
+      "tt": "1.20 V, 25 C",
+      "ss": "1.08 V, 125 C",
+      "ff": "1.32 V,-40 C",
+      "ff_hot": "1.32 V,125 C (static leakage only)"
+    },
+    "model_inputs_sha256_set": "b456f9cbfd4449955d0819bd996720c329d8954b728a75664edf9f4fcdb4fe55",
+    "physical_library_scan": {
+      "views": 20,
+      "master_views": 8636,
+      "leakage_power_groups": 505228,
+      "masters_with_leakage_after_first_signal_pin_or_bus": 0
+    },
+    "parser_fix": "Removed the 8,000-byte header limit. 157 SVT TT masters have additional leakage groups after that offset. The old parser fails the long-table regression; the full-header parser passes. MX4X0P5_9TSVT TT changes from 1.091409579 to 1.172253924 nW. Historical archives were preserved.",
+    "dynamic_power_measured": false,
+    "dynamic_waveform_evidence": "Archived W25 native_idle and guest VCDs report 16,836 directly annotated pins and 1,209,254 unannotated (1.373% direct), at 7.0 ns. No matched candidate waveform and annotation evidence was used in this run."
+  },
+  "annotation_scope": "Each nominal GRT SPEF contains exactly as many networks as there are routed nets. All three corners use the same nominal wire model. Every unannotated OpenSTA driver was cross-referenced to its ODB net and counted against real cell inputs and output-port loads. The 128 zero-load ports on each side are 64 coh_inv_addr_i, 62 xcmd_arg_i and two cstack_cmd_arity_i bits. The UOC RTL implements a whole-valid-vector invalidate on coh_inv_valid_i.",
+  "physical_scope": "Place is legal placement pre-CTS with an ideal clock. CTS is the real clock tree after clock-net repair and legalization, prior to multi-corner data-path repair. GRT, if listed, is the first native global route after post-CTS data-path repair, before its optional post-GRT repair loop, HVT recovery and detailed routing. No new full-frontend detailed route, signoff-PVT extraction, foundry DRC/LVS, or full-core frequency claim."
+}
