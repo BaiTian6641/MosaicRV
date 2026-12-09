@@ -234,6 +234,7 @@ localparam bit          CORE_VEC_ENABLE = 1'b1;
 // The memory path's geometry, from the generated profile like everything else.
 localparam int unsigned CORE_LQ_N     = mosaic_cfg_pkg::MOSAIC_LQ_ENTRIES;
 localparam int unsigned CORE_SQ_N     = mosaic_cfg_pkg::MOSAIC_SQ_ENTRIES;
+localparam int unsigned CORE_LQ_IDX_W = (CORE_LQ_N <= 1) ? 1 : $clog2(CORE_LQ_N);
 localparam int unsigned CORE_LQ_CNT_W = $clog2(CORE_LQ_N + 1);
 localparam int unsigned CORE_SQ_CNT_W = $clog2(CORE_SQ_N + 1);
 localparam bit          CORE_SQ_POW2  = (CORE_SQ_N != 0) && ((CORE_SQ_N & (CORE_SQ_N - 1)) == 0);
@@ -1123,6 +1124,8 @@ module mosaic_core #(
   // Wave 10D-2 / 10D-4 / 12B feature gates (enabled across W1 MCU through W10 Server;
   // FORCE_WAVE10D4 kept as compatibility parameter for unit testbench wrappers).
   localparam bit          POD_F2_LEAN          = POD_DONOR_CAPABLE && !GENERATE_UNCONV && (CORE_ROB_N <= 32);
+  localparam bit          CORE_OOO_AGU_EN      = (CORE_ALLOC_N >= 4) && !POD_F2_LEAN &&
+                                                 CORE_WB_HAS_ST_PORT && CORE_DUAL_MEM;
   localparam bit          CORE_BR_EXEC_RECOVER = FORCE_WAVE10D4 || 1'b1;
   localparam bit          CORE_FTQ_LBUF        = FORCE_WAVE10D4 || 1'b1;
   localparam bit          CORE_QMAP_EN         = FORCE_WAVE10D4 || 1'b1;
@@ -2103,6 +2106,22 @@ module mosaic_core #(
   logic                       lq_result2_dst_x0;
   logic [CORE_XLEN-1:0]       lq_result2_data, lq_result2_cause, lq_result2_tval;
   logic                       lq_result2_fault;
+  logic                       disp_mem_addr_valid, disp_mem2_addr_valid, disp_mem3_addr_valid;
+  logic [CORE_LQ_IDX_W-1:0]   lq_alloc_pidx, lq_alloc2_pidx;
+  logic                       agu_ld_fill0_valid, agu_ld_fill1_valid;
+  logic [CORE_LQ_IDX_W-1:0]   agu_ld_fill0_pidx, agu_ld_fill1_pidx;
+  logic [CORE_UOP_ID_W-1:0]   agu_ld_fill0_id, agu_ld_fill1_id;
+  logic [CORE_MEM_ID_W-1:0]   agu_ld_fill0_full_id, agu_ld_fill1_full_id;
+  logic [CORE_XLEN-1:0]       agu_ld_fill0_base, agu_ld_fill0_imm_raw, agu_ld_fill0_imm, agu_ld_fill0_ea_pm;
+  logic [CORE_XLEN-1:0]       agu_ld_fill1_base, agu_ld_fill1_imm_raw, agu_ld_fill1_imm, agu_ld_fill1_ea_pm;
+  logic                       agu_st_fill_valid, agu_st_fill_ready, agu_st_fill_fire_c;
+  logic [CORE_UOP_ID_W-1:0]   agu_st_fill_id;
+  logic [CORE_MEM_ID_W-1:0]   agu_st_fill_full_id;
+  logic [CORE_XLEN-1:0]       agu_st_fill_base, agu_st_fill_imm_raw, agu_st_fill_imm, agu_st_fill_ea_pm;
+  logic [2:0]                 agu_st_fill_size;
+  logic [1:0]                 agu_st_fault_c;
+  logic                       agu_st_misalign_ok_c, agu_st_faults_c;
+  logic                       dc_miss_inflight;
   /* verilator lint_on UNUSEDSIGNAL */
 
   logic                       lq_alloc_valid, lq_alloc_ready;
@@ -7181,6 +7200,7 @@ module mosaic_core #(
       .o_mem_beat      (),
       .o_line_txn      (),
       .o_bypass_txn    (),
+      .o_miss_inflight (),
       .loc_llb_en_i    (1'b0),
       .loc_pf_en_i     (1'b0),
       .loc_pf_conf_thresh_i (2'd0),
@@ -18016,6 +18036,7 @@ module mosaic_core #(
       .EXTRA_WU        (CORE_EXTRA_WU),
       .EXTRA_RQ        (CORE_DSP_EXTRA_RQ),
       .DUAL_PRF_RD     (CORE_DUAL_PRF_RD),
+      .LEAN_DISP       (POD_F2_LEAN),
       .ENABLE_QMAP_OBS (GENERATE_UNCONV)
   ) u_disp (
       .clk              (clk),
@@ -18343,7 +18364,34 @@ module mosaic_core #(
       .o_qmap_rdy_valid (disp_qmap_rdy_valid),
       .o_qmap_rdy_pc    (disp_qmap_rdy_pc),
       .o_qmap_rdy_va    (disp_qmap_rdy_va),
-      .o_qmap_rdy_size  (disp_qmap_rdy_size)
+      .o_qmap_rdy_size  (disp_qmap_rdy_size),
+`ifdef MOSAIC_W26_EXP_NO_EARLY_LSQ
+      .early_lsq_en_i        (1'b0),
+`else
+      .early_lsq_en_i        (CORE_OOO_AGU_EN && fe_fast_fetch_en_i && !ztso_en_c && !uc_b2_en_c),
+`endif
+      .mem_ins_addr_valid_o  (disp_mem_addr_valid),
+      .mem_ins2_addr_valid_o (disp_mem2_addr_valid),
+      .mem_ins3_addr_valid_o (disp_mem3_addr_valid),
+      .mem_ins_pidx_i        (lq_alloc_pidx),
+      .mem_ins2_pidx_i       (disp_mem_is_store ? lq_alloc_pidx : lq_alloc2_pidx),
+      .mem_ins3_pidx_i       (lq_alloc2_pidx),
+      .agu_ld_fill0_valid_o  (agu_ld_fill0_valid),
+      .agu_ld_fill0_pidx_o   (agu_ld_fill0_pidx),
+      .agu_ld_fill0_id_o     (agu_ld_fill0_id),
+      .agu_ld_fill0_base_o   (agu_ld_fill0_base),
+      .agu_ld_fill0_imm_o    (agu_ld_fill0_imm_raw),
+      .agu_ld_fill1_valid_o  (agu_ld_fill1_valid),
+      .agu_ld_fill1_pidx_o   (agu_ld_fill1_pidx),
+      .agu_ld_fill1_id_o     (agu_ld_fill1_id),
+      .agu_ld_fill1_base_o   (agu_ld_fill1_base),
+      .agu_ld_fill1_imm_o    (agu_ld_fill1_imm_raw),
+      .agu_st_fill_valid_o   (agu_st_fill_valid),
+      .agu_st_fill_ready_i   (agu_st_fill_ready),
+      .agu_st_fill_id_o      (agu_st_fill_id),
+      .agu_st_fill_base_o    (agu_st_fill_base),
+      .agu_st_fill_imm_o     (agu_st_fill_imm_raw),
+      .agu_st_fill_size_o    (agu_st_fill_size)
   );
 
 
@@ -21797,6 +21845,7 @@ module mosaic_core #(
       .o_mem_beat      (dc_unused_mem_beat),
       .o_line_txn      (dc_unused_line_txn),
       .o_bypass_txn    (dc_unused_bypass_txn),
+      .o_miss_inflight (dc_miss_inflight),
       .loc_llb_en_i    (ENABLE_LLB && loc_llb_en_i),
       .loc_pf_en_i     (loc_pf_en_i),
       .loc_pf_conf_thresh_i (loc_pf_conf_thresh_i),
@@ -24982,6 +25031,15 @@ module mosaic_core #(
   logic                       st1_sq_ok_c, st2_sq_ok_c, st3_sq_ok_c;
   logic                       sq_alloc_from2_c, sq_alloc_from3_c;
   logic                       st1_cmp_c, st2_cmp_c, st3_cmp_c;
+  logic [CORE_OCC_W-1:0]      lq_rob_ret_cnt_c;
+  always_comb begin : p_lq_rob_ret_cnt
+    lq_rob_ret_cnt_c = {CORE_OCC_W{1'b0}};
+    if (CORE_L1D_NB_EN && !rob_flush_pulse && !br_rec_fire_c) begin
+      for (int unsigned l = 0; l < CORE_RET_N; l++) begin
+        if (rob_retire_ack[l]) lq_rob_ret_cnt_c = lq_rob_ret_cnt_c + CORE_OCC_W'(1);
+      end
+    end
+  end
   mosaic_load_queue u_lq (
       .clk                  (clk),
       .rst                  (rst),
@@ -25090,7 +25148,20 @@ module mosaic_core #(
       .l0_data0_i           ((!CORE_L0_WAVE11B) ? uc_l0_src_data_c : uc_tok_val_data_w),
       .l0_hit1_i            (uc_l0_tok_direct1_c),
       .l0_data1_i           (uc_l0_req2_data_w),
-      .rsp_bypass_en_i      (CORE_L1D_NB_EN && fe_fast_fetch_en_i)
+      .rsp_bypass_en_i      (CORE_L1D_NB_EN && fe_fast_fetch_en_i),
+      .alloc_addr_valid_i   (lq_alloc_from2_c ? disp_mem2_addr_valid : disp_mem_addr_valid),
+      .alloc2_addr_valid_i  (lq_alloc2_from3_c ? disp_mem3_addr_valid : disp_mem2_addr_valid),
+      .alloc_pidx_o         (lq_alloc_pidx),
+      .alloc2_pidx_o        (lq_alloc2_pidx),
+      .addr_fill0_valid_i   (agu_ld_fill0_valid && !lq_flush && !br_rec_fire_c),
+      .addr_fill0_pidx_i    (agu_ld_fill0_pidx),
+      .addr_fill0_id_i      (agu_ld_fill0_full_id),
+      .addr_fill0_ea_i      (agu_ld_fill0_ea_pm),
+      .addr_fill1_valid_i   (agu_ld_fill1_valid && !lq_flush && !br_rec_fire_c),
+      .addr_fill1_pidx_i    (agu_ld_fill1_pidx),
+      .addr_fill1_id_i      (agu_ld_fill1_full_id),
+      .addr_fill1_ea_i      (agu_ld_fill1_ea_pm),
+      .rob_ret_cnt_i        (lq_rob_ret_cnt_c)
   );
 
   // One access class gets the wrong size: the store queue is always told the
@@ -25305,7 +25376,7 @@ module mosaic_core #(
             mdp_rob_ld_wait_q  <= {CORE_ROB_N{1'b0}};
           end else begin
             // Release store liveness & LFST entry as soon as store address enters SQ
-            if (st1_sq_ok_c) begin
+            if (st1_sq_ok_c && disp_mem_addr_valid) begin
               logic [CORE_IDX_W-1:0] sr1_v;
               sr1_v = disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W];
               mdp_rob_st_live_q[sr1_v] <= 1'b0;
@@ -25318,7 +25389,7 @@ module mosaic_core #(
                 end
               end
             end
-            if (st2_sq_ok_c) begin
+            if (st2_sq_ok_c && disp_mem2_addr_valid) begin
               logic [CORE_IDX_W-1:0] sr2_v;
               sr2_v = disp_mem2_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W];
               mdp_rob_st_live_q[sr2_v] <= 1'b0;
@@ -25331,7 +25402,7 @@ module mosaic_core #(
                 end
               end
             end
-            if (st3_sq_ok_c) begin
+            if (st3_sq_ok_c && disp_mem3_addr_valid) begin
               logic [CORE_IDX_W-1:0] sr3_v;
               sr3_v = disp_mem3_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W];
               mdp_rob_st_live_q[sr3_v] <= 1'b0;
@@ -25340,6 +25411,19 @@ module mosaic_core #(
               end
               for (int unsigned i = 0; i < CORE_ROB_N; i++) begin
                 if (mdp_rob_ld_wait_q[i] && (mdp_rob_wait_st_q[i] == sr3_v)) begin
+                  mdp_rob_ld_wait_q[i] <= 1'b0;
+                end
+              end
+            end
+            if (agu_st_fill_fire_c && !agu_st_faults_c) begin
+              logic [CORE_IDX_W-1:0] sra_v;
+              sra_v = agu_st_fill_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W];
+              mdp_rob_st_live_q[sra_v] <= 1'b0;
+              if (mdp_rob_ssid_v_q[sra_v] && (mdp_lfst_rob_q[mdp_rob_ssid_q[sra_v]] == sra_v)) begin
+                mdp_lfst_valid_q[mdp_rob_ssid_q[sra_v]] <= 1'b0;
+              end
+              for (int unsigned i = 0; i < CORE_ROB_N; i++) begin
+                if (mdp_rob_ld_wait_q[i] && (mdp_rob_wait_st_q[i] == sra_v)) begin
                   mdp_rob_ld_wait_q[i] <= 1'b0;
                 end
               end
@@ -25593,7 +25677,7 @@ module mosaic_core #(
       .alloc_base_i         (sq_alloc_from3_c ? disp_mem3_base_pm    : (sq_alloc_from2_c ? disp_mem2_base_pm    : disp_mem_base_pm)),
       .alloc_imm_i          (sq_alloc_from3_c ? disp_mem3_imm_pm     : (sq_alloc_from2_c ? disp_mem2_imm_pm     : disp_mem_imm_pm)),
       .alloc_size_i         (sq_alloc_size),
-      .alloc_addr_valid_i   (1'b1),
+      .alloc_addr_valid_i   (sq_alloc_from3_c ? disp_mem3_addr_valid : (sq_alloc_from2_c ? disp_mem2_addr_valid : disp_mem_addr_valid)),
       .alloc_data_i         (sq_alloc_from3_c ? disp_mem3_data       : (sq_alloc_from2_c ? disp_mem2_data       : disp_mem_data)),
       .alloc_data_valid_i   (sq_alloc_from3_c ? disp_mem3_data_valid : (sq_alloc_from2_c ? disp_mem2_data_valid : disp_mem_data_valid)),
       .alloc2_valid_i       (sq_alloc2_valid),
@@ -25602,7 +25686,7 @@ module mosaic_core #(
       .alloc2_base_i        (disp_mem2_base_pm),
       .alloc2_imm_i         (disp_mem2_imm_pm),
       .alloc2_size_i        (disp_mem2_size),
-      .alloc2_addr_valid_i  (1'b1),
+      .alloc2_addr_valid_i  (disp_mem2_addr_valid),
       .alloc2_data_i        (disp_mem2_data),
       .alloc2_data_valid_i  (disp_mem2_data_valid),
       .fill_valid_i         (st_fill_valid_eff_c),
@@ -25663,7 +25747,10 @@ module mosaic_core #(
       .o_last_fault_tval    (sq_unused_last_fault_tval),
       .o_last_fault_cause   (sq_unused_last_fault_cause),
       .o_last_fault_id      (sq_unused_last_fault_id),
-      .o_entry_pay          (sq_entry_pay)
+      .o_entry_pay          (sq_entry_pay),
+      .addr_fill_valid_i    (agu_st_fill_fire_c && !agu_st_faults_c && !sq_squash_valid),
+      .addr_fill_id_i       (agu_st_fill_full_id),
+      .addr_fill_ea_i       (agu_st_fill_ea_pm)
   );
 
   // ==========================================================================
@@ -25857,7 +25944,9 @@ module mosaic_core #(
           if (dc_miss_p) begin
             tma_ctr_q[25] <= tma_ctr_q[25] + 32'd1;
           end
-          if ((dmem_ep_inflight_q != '0) || nb_ld_any_valid_c) begin
+          // Wave 26 Track C (W26-1): tma_ctr_q[26] = l1d_miss_inflight_cyc
+          // (true L1D MSHR miss / uncore memory transaction active; excludes L1D hits in nb_ld_valid_q).
+          if (dc_miss_inflight || (dmem_ep_inflight_q != '0)) begin
             tma_ctr_q[26] <= tma_ctr_q[26] + 32'd1;
           end
           if (mshr_full_v) begin
@@ -25895,9 +25984,12 @@ module mosaic_core #(
   // (the uop id without the hart field); p0 has one hart, so the full identity
   // is that field zero-extended -- the same rule every other producer in this
   // file uses.
-  assign disp_mem_full_id  = {CORE_HART_ID, disp_mem_id};
-  assign disp_mem2_full_id = {CORE_HART_ID, disp_mem2_id};
-  assign disp_mem3_full_id = {CORE_HART_ID, disp_mem3_id};
+  assign disp_mem_full_id      = {CORE_HART_ID, disp_mem_id};
+  assign disp_mem2_full_id     = {CORE_HART_ID, disp_mem2_id};
+  assign disp_mem3_full_id     = {CORE_HART_ID, disp_mem3_id};
+  assign agu_ld_fill0_full_id  = {CORE_HART_ID, agu_ld_fill0_id};
+  assign agu_ld_fill1_full_id  = {CORE_HART_ID, agu_ld_fill1_id};
+  assign agu_st_fill_full_id   = {CORE_HART_ID, agu_st_fill_id};
 
   // ------------------------------------------------------ the store fault check
   //
@@ -26027,6 +26119,27 @@ module mosaic_core #(
         h_guest_mem[disp_mem3_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]]
           ? h_context_paged_c : xlate_active_c);
     disp_mem3_imm_pm = {CORE_XLEN{1'b0}};
+    agu_ld_fill0_ea_pm = mosaic_pkg::pmm_data_addr(
+        agu_ld_fill0_base + agu_ld_fill0_imm,
+        h_guest_mem[agu_ld_fill0_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]]
+          ? h_guest_pmm : eff_pmm_sel_v,
+        h_guest_mem[agu_ld_fill0_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] || eff_pmm_priv_v,
+        h_guest_mem[agu_ld_fill0_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]]
+          ? h_context_paged_c : xlate_active_c);
+    agu_ld_fill1_ea_pm = mosaic_pkg::pmm_data_addr(
+        agu_ld_fill1_base + agu_ld_fill1_imm,
+        h_guest_mem[agu_ld_fill1_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]]
+          ? h_guest_pmm : eff_pmm_sel_v,
+        h_guest_mem[agu_ld_fill1_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] || eff_pmm_priv_v,
+        h_guest_mem[agu_ld_fill1_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]]
+          ? h_context_paged_c : xlate_active_c);
+    agu_st_fill_ea_pm = mosaic_pkg::pmm_data_addr(
+        agu_st_fill_base + agu_st_fill_imm,
+        h_guest_mem[agu_st_fill_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]]
+          ? h_guest_pmm : eff_pmm_sel_v,
+        h_guest_mem[agu_st_fill_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] || eff_pmm_priv_v,
+        h_guest_mem[agu_st_fill_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]]
+          ? h_context_paged_c : xlate_active_c);
   end
 
   assign disp_store_addr   = disp_mem_base_pm + disp_mem_imm_pm;
@@ -26097,21 +26210,34 @@ module mosaic_core #(
   // HSV's address is a guest VA even while the CPU remains in HS/M. Its
   // legality and physical PMP/PMA checks are resolved at the precise head,
   // after guest translation, not against this virtual address at dispatch.
-  assign disp_store_faults = disp_mem_valid && disp_mem_is_store &&
+  assign disp_store_faults = disp_mem_valid && disp_mem_addr_valid && disp_mem_is_store &&
                              !h_guest_mem[disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] &&
                              (((disp_store_fault == STORE_MISALIGN) &&
                                !disp_store_misalign_ok) ||
                               ((disp_store_fault == STORE_ACCESS) && !xlate_active_c));
-  assign disp_store2_faults = disp_mem2_valid && disp_mem2_is_store &&
+  assign disp_store2_faults = disp_mem2_valid && disp_mem2_addr_valid && disp_mem2_is_store &&
                               !h_guest_mem[disp_mem2_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] &&
                               (((disp_store2_fault == STORE_MISALIGN) &&
                                 !disp_store2_misalign_ok) ||
                                ((disp_store2_fault == STORE_ACCESS) && !xlate_active_c));
-  assign disp_store3_faults = CORE_LSU_2L1S && disp_mem3_valid && disp_mem3_is_store &&
+  assign disp_store3_faults = CORE_LSU_2L1S && disp_mem3_valid && disp_mem3_addr_valid && disp_mem3_is_store &&
                               !h_guest_mem[disp_mem3_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] &&
                               (((disp_store3_fault == STORE_MISALIGN) &&
                                 !disp_store3_misalign_ok) ||
                                ((disp_store3_fault == STORE_ACCESS) && !xlate_active_c));
+  assign agu_st_fault_c     = agu_st_fill_size[2]
+                              ? store_fault_kind(agu_st_fill_ea_pm, mosaic_pkg::SZ_BYTE)
+                              : store_fault_kind(agu_st_fill_ea_pm, agu_st_fill_size);
+`ifdef MOSAIC_CORE_MUTANT_TRAP_MISALIGN_STORE
+  assign agu_st_misalign_ok_c = 1'b0;
+`else
+  assign agu_st_misalign_ok_c = (agu_st_fault_c == STORE_MISALIGN) &&
+                                (xlate_active_c || mosaic_cfg_pkg::mosaic_pa_cacheable(agu_st_fill_ea_pm));
+`endif
+  assign agu_st_faults_c    = agu_st_fill_valid &&
+                              !h_guest_mem[agu_st_fill_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] &&
+                              (((agu_st_fault_c == STORE_MISALIGN) && !agu_st_misalign_ok_c) ||
+                               ((agu_st_fault_c == STORE_ACCESS) && !xlate_active_c));
 
   // A store that faults takes the *completion* path and not the queue's: it is
   // never allocated into the store queue (the queue's contract is that only a
@@ -26156,21 +26282,27 @@ module mosaic_core #(
       (disp_mem_is_store
       ? (disp_store_faults ? (CORE_WB_HAS_ST_PORT ? store_wb_ready_int : (lsu_wb_ready && !lq_result_valid && !cas_q_hi_wb_pend_q))
                            : (sq_alloc_ready && (disp_mem_data_valid || st_pend_has_free_c) &&
-                              (CORE_WB_HAS_ST_PORT ? store_wb_ready_int : (lsu_wb_ready && !lq_result_valid && !cas_q_hi_wb_pend_q))))
+                              (!disp_mem_addr_valid ||
+                               (CORE_WB_HAS_ST_PORT ? store_wb_ready_int : (lsu_wb_ready && !lq_result_valid && !cas_q_hi_wb_pend_q)))))
       : (lq_alloc_ready && (!disp_mem_is_atomic || !amo_busy) &&
          (!(CORE_DUAL_DST && disp_mem_aux_wb_valid) || store_wb_ready_int)));
 
-  logic st1_wb_use_c;
-  assign st1_wb_use_c = disp_mem_is_store || (CORE_DUAL_DST && disp_mem_aux_wb_valid);
+  logic st1_wb_use_c, store2_wb_avail_c;
+  assign st1_wb_use_c      = (disp_mem_is_store && disp_mem_addr_valid) ||
+                             (CORE_DUAL_DST && disp_mem_aux_wb_valid);
+  assign store2_wb_avail_c = store2_wb_ready_int && !(CORE_OOO_AGU_EN && agu_st_fill_valid);
+  assign agu_st_fill_ready = CORE_OOO_AGU_EN && !rob_flush_pulse && !br_rec_fire_c && store2_wb_ready_int;
+  assign agu_st_fill_fire_c= agu_st_fill_valid && agu_st_fill_ready;
+
   assign disp_mem2_ready = CORE_DUAL_MEM && disp_mem_valid && disp_mem_ready &&
       !fence_block_younger2_c && !(CORE_VEC_VIQ && vec_q_has_mem_c) && !rob_flush_pulse && !br_rec_fire_c &&
       (disp_mem2_is_store
       ? (disp_store2_faults
-         ? (st1_wb_use_c ? store2_wb_ready_int : store_wb_ready_int)
+         ? (st1_wb_use_c ? store2_wb_avail_c : store_wb_ready_int)
          : ((disp_mem_is_store ? sq_alloc2_ready : sq_alloc_ready) &&
             (disp_mem2_data_valid ? 1'b1 :
              ((disp_mem_is_store && !disp_mem_data_valid) ? st_pend_has_2free_c : st_pend_has_free_c)) &&
-            (st1_wb_use_c ? store2_wb_ready_int : store_wb_ready_int)))
+            (!disp_mem2_addr_valid || (st1_wb_use_c ? store2_wb_avail_c : store_wb_ready_int))))
       : (disp_mem_is_store ? lq_alloc_ready : lq_alloc2_ready));
 
   // Wave 15A-3: Asymmetric 3-LSU (2 Load + 1 Store) ready & routing.
@@ -26182,9 +26314,9 @@ module mosaic_core #(
       (disp_mem3_is_store
       ? (!disp_mem_is_store && !disp_mem2_is_store &&
          (disp_store3_faults
-          ? (st1_wb_use_c ? store2_wb_ready_int : store_wb_ready_int)
+          ? (st1_wb_use_c ? store2_wb_avail_c : store_wb_ready_int)
           : (sq_alloc_ready && (disp_mem3_data_valid || st_pend_has_free_c) &&
-             (st1_wb_use_c ? store2_wb_ready_int : store_wb_ready_int))))
+             (!disp_mem3_addr_valid || (st1_wb_use_c ? store2_wb_avail_c : store_wb_ready_int)))))
       : ((disp_mem_is_store ^ disp_mem2_is_store) && lq_alloc2_ready));
 
   assign lq_alloc_from2_c  = CORE_DUAL_MEM && disp_mem_valid && disp_mem_is_store &&
@@ -26201,8 +26333,9 @@ module mosaic_core #(
                              !fence_block_younger_c && !(CORE_VEC_VIQ && vec_q_has_mem_c) &&
                              !rob_flush_pulse && !br_rec_fire_c &&
                              (disp_mem_data_valid || st_pend_has_free_c) &&
-                             (CORE_WB_HAS_ST_PORT ? store_wb_ready_int
-                                                  : (lsu_wb_ready && !lq_result_valid && !cas_q_hi_wb_pend_q));
+                             (!disp_mem_addr_valid ||
+                              (CORE_WB_HAS_ST_PORT ? store_wb_ready_int
+                                                   : (lsu_wb_ready && !lq_result_valid && !cas_q_hi_wb_pend_q)));
   assign sq_want2_c        = CORE_DUAL_MEM && disp_mem_valid &&
                              ((disp_mem_is_store && !disp_store_faults) ? sq_want1_c : disp_mem_ready) &&
                              disp_mem2_valid && disp_mem2_is_store && !disp_store2_faults &&
@@ -26211,14 +26344,14 @@ module mosaic_core #(
                              (disp_mem2_data_valid ? 1'b1
                                                    : ((disp_mem_is_store && !disp_mem_data_valid)
                                                       ? st_pend_has_2free_c : st_pend_has_free_c)) &&
-                             (st1_wb_use_c ? store2_wb_ready_int : store_wb_ready_int);
+                             (!disp_mem2_addr_valid || (st1_wb_use_c ? store2_wb_avail_c : store_wb_ready_int));
   assign sq_want3_c        = CORE_LSU_2L1S && disp_mem2_valid && !disp_mem_is_store &&
                              !disp_mem2_is_store && disp_mem2_ready &&
                              disp_mem3_valid && disp_mem3_is_store && !disp_store3_faults &&
                              !fence_block_younger3_c && !(CORE_VEC_VIQ && vec_q_has_mem_c) &&
                              !rob_flush_pulse && !br_rec_fire_c &&
                              (disp_mem3_data_valid || st_pend_has_free_c) &&
-                             (st1_wb_use_c ? store2_wb_ready_int : store_wb_ready_int);
+                             (!disp_mem3_addr_valid || (st1_wb_use_c ? store2_wb_avail_c : store_wb_ready_int));
   assign sq_alloc_from2_c  = !sq_want1_c && sq_want2_c;
   assign sq_alloc_from3_c  = !sq_want1_c && !sq_want2_c && sq_want3_c;
 
@@ -26233,14 +26366,14 @@ module mosaic_core #(
   logic ld_aux_cmp_c;
   assign ld_aux_cmp_c     = CORE_DUAL_DST && disp_mem_valid && !disp_mem_is_store &&
                             disp_mem_aux_wb_valid && disp_mem_ready;
-  assign st1_cmp_c        = disp_mem_valid && disp_mem_is_store && disp_mem_ready;
-  assign st2_cmp_c        = CORE_DUAL_MEM && disp_mem2_valid && disp_mem2_is_store && disp_mem2_ready;
-  assign st3_cmp_c        = CORE_LSU_2L1S && disp_mem3_valid && disp_mem3_is_store && disp_mem3_ready;
+  assign st1_cmp_c        = disp_mem_valid && disp_mem_addr_valid && disp_mem_is_store && disp_mem_ready;
+  assign st2_cmp_c        = CORE_DUAL_MEM && disp_mem2_valid && disp_mem2_addr_valid && disp_mem2_is_store && disp_mem2_ready;
+  assign st3_cmp_c        = CORE_LSU_2L1S && disp_mem3_valid && disp_mem3_addr_valid && disp_mem3_is_store && disp_mem3_ready;
   assign st_sel2_c        = !(st1_cmp_c || ld_aux_cmp_c) && st2_cmp_c;
   assign st_sel3_c        = !(st1_cmp_c || ld_aux_cmp_c || st2_cmp_c) && st3_cmp_c;
   assign st2_use3_c       = (st1_cmp_c || ld_aux_cmp_c) && !st2_cmp_c && st3_cmp_c;
   assign store_cmp_valid  = st1_cmp_c || st2_cmp_c || st3_cmp_c || ld_aux_cmp_c;
-  assign store2_cmp_valid = (st1_cmp_c || ld_aux_cmp_c) && (st2_cmp_c || st3_cmp_c);
+  assign store2_cmp_valid = agu_st_fill_fire_c || ((st1_cmp_c || ld_aux_cmp_c) && (st2_cmp_c || st3_cmp_c));
 
   // A store is complete when both its address/op and writeback handshake finish.
   // Wave 11C/12C-2: fused store patterns publish disp_mem_st_wb_val; Pattern 16/17
@@ -26295,27 +26428,43 @@ module mosaic_core #(
       store_wb_ev.exc.tval    = st_sel3_c ? disp_store3_addr : (st_sel2_c ? disp_store2_addr : disp_store_addr);
     end
 
-    store2_wb_ev.id          = st2_use3_c ? disp_mem3_full_id : disp_mem2_full_id;
+    if (agu_st_fill_fire_c) begin
+      store2_wb_ev.id          = agu_st_fill_full_id;
+      store2_wb_ev.dst.tag     = {CORE_TAG_W{1'b0}};
+      store2_wb_ev.dst.gen     = {CORE_PGEN_W{1'b0}};
+      store2_wb_ev.dst.x0      = 1'b1;
+      store2_wb_ev.value_valid = 1'b0;
+      store2_wb_ev.value       = {CORE_XLEN{1'b0}};
+      store2_wb_ev.is_store    = 1'b1;
+      store2_wb_ev.is_load     = 1'b0;
+      store2_wb_ev.exc.valid   = agu_st_faults_c;
+      store2_wb_ev.exc.cause   = (agu_st_fault_c == STORE_MISALIGN)
+                                 ? mosaic_pkg::EXC_STORE_MISALIGNED
+                                 : mosaic_pkg::EXC_STORE_ACCESS;
+      store2_wb_ev.exc.tval    = agu_st_fill_ea_pm;
+    end else begin
+      store2_wb_ev.id          = st2_use3_c ? disp_mem3_full_id : disp_mem2_full_id;
 `ifdef MOSAIC_FUS2_MUTANT_ST_DROP_RD0
-    store2_wb_ev.dst.tag     = {CORE_TAG_W{1'b0}};
-    store2_wb_ev.dst.gen     = {CORE_PGEN_W{1'b0}};
-    store2_wb_ev.dst.x0      = 1'b1;
-    store2_wb_ev.value_valid = 1'b0;
-    store2_wb_ev.value       = {CORE_XLEN{1'b0}};
+      store2_wb_ev.dst.tag     = {CORE_TAG_W{1'b0}};
+      store2_wb_ev.dst.gen     = {CORE_PGEN_W{1'b0}};
+      store2_wb_ev.dst.x0      = 1'b1;
+      store2_wb_ev.value_valid = 1'b0;
+      store2_wb_ev.value       = {CORE_XLEN{1'b0}};
 `else
-    store2_wb_ev.dst.tag     = st2_use3_c ? disp_mem3_dst_tag : disp_mem2_dst_tag;
-    store2_wb_ev.dst.gen     = {{(CORE_PGEN_W - CORE_IGEN_W){1'b0}}, (st2_use3_c ? disp_mem3_dst_gen : disp_mem2_dst_gen)};
-    store2_wb_ev.dst.x0      = st2_use3_c ? disp_mem3_dst_x0  : disp_mem2_dst_x0;
-    store2_wb_ev.value_valid = st2_has_wb_v;
-    store2_wb_ev.value       = st2_has_wb_v ? (st2_use3_c ? disp_mem3_st_wb_val : disp_mem2_st_wb_val) : {CORE_XLEN{1'b0}};
+      store2_wb_ev.dst.tag     = st2_use3_c ? disp_mem3_dst_tag : disp_mem2_dst_tag;
+      store2_wb_ev.dst.gen     = {{(CORE_PGEN_W - CORE_IGEN_W){1'b0}}, (st2_use3_c ? disp_mem3_dst_gen : disp_mem2_dst_gen)};
+      store2_wb_ev.dst.x0      = st2_use3_c ? disp_mem3_dst_x0  : disp_mem2_dst_x0;
+      store2_wb_ev.value_valid = st2_has_wb_v;
+      store2_wb_ev.value       = st2_has_wb_v ? (st2_use3_c ? disp_mem3_st_wb_val : disp_mem2_st_wb_val) : {CORE_XLEN{1'b0}};
 `endif
-    store2_wb_ev.is_store    = 1'b1;
-    store2_wb_ev.is_load     = 1'b0;
-    store2_wb_ev.exc.valid   = st2_use3_c ? disp_store3_faults : disp_store2_faults;
-    store2_wb_ev.exc.cause   = ((st2_use3_c ? disp_store3_fault : disp_store2_fault) == STORE_MISALIGN)
-                               ? mosaic_pkg::EXC_STORE_MISALIGNED
-                               : mosaic_pkg::EXC_STORE_ACCESS;
-    store2_wb_ev.exc.tval    = st2_use3_c ? disp_store3_addr : disp_store2_addr;
+      store2_wb_ev.is_store    = 1'b1;
+      store2_wb_ev.is_load     = 1'b0;
+      store2_wb_ev.exc.valid   = st2_use3_c ? disp_store3_faults : disp_store2_faults;
+      store2_wb_ev.exc.cause   = ((st2_use3_c ? disp_store3_fault : disp_store2_fault) == STORE_MISALIGN)
+                                 ? mosaic_pkg::EXC_STORE_MISALIGNED
+                                 : mosaic_pkg::EXC_STORE_ACCESS;
+      store2_wb_ev.exc.tval    = st2_use3_c ? disp_store3_addr : disp_store2_addr;
+    end
   end
 
   // A load's completion carries the merged, sign-extended value the load queue
@@ -26871,15 +27020,21 @@ module mosaic_core #(
         uc_rob_rvc_mem[desc_wr_index[a]]  <= (desc_wr_len[a] == 3'd2);
       end
     end
-    if (disp_mem_valid && disp_mem_ready && !disp_mem_is_store &&
+    if (disp_mem_valid && disp_mem_addr_valid && disp_mem_ready && !disp_mem_is_store &&
         !disp_mem_is_amo && !disp_mem_is_lr && !disp_mem_is_sc) begin
       uc_rob_va_mem[disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] <= disp_mem_base_pm + disp_mem_imm_pm;
     end
-    if (CORE_QMAP_EN && CORE_DUAL_MEM && disp_mem2_valid && disp_mem2_ready && !disp_mem2_is_store) begin
+    if (CORE_QMAP_EN && CORE_DUAL_MEM && disp_mem2_valid && disp_mem2_addr_valid && disp_mem2_ready && !disp_mem2_is_store) begin
       uc_rob_va_mem[disp_mem2_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] <= disp_mem2_base + disp_mem2_imm;
     end
-    if (CORE_QMAP_EN && CORE_LSU_2L1S && disp_mem3_valid && disp_mem3_ready && !disp_mem3_is_store) begin
+    if (CORE_QMAP_EN && CORE_LSU_2L1S && disp_mem3_valid && disp_mem3_addr_valid && disp_mem3_ready && !disp_mem3_is_store) begin
       uc_rob_va_mem[disp_mem3_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] <= disp_mem3_base + disp_mem3_imm;
+    end
+    if (CORE_OOO_AGU_EN && agu_ld_fill0_valid) begin
+      uc_rob_va_mem[agu_ld_fill0_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] <= agu_ld_fill0_ea_pm;
+    end
+    if (CORE_OOO_AGU_EN && agu_ld_fill1_valid) begin
+      uc_rob_va_mem[agu_ld_fill1_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] <= agu_ld_fill1_ea_pm;
     end
   end
 
@@ -33708,23 +33863,41 @@ module mosaic_core #(
             cur_dict_v[d] = cvm_hi_dict_q[d];
           end
 
-          if (disp_mem_valid && disp_mem_ready) begin
+          if (disp_mem_valid && disp_mem_addr_valid && disp_mem_ready) begin
             logic [CORE_IDX_W-1:0] m0_ridx_v;
             m0_ridx_v               = disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W];
             next_en_v[m0_ridx_v]    = 1'b0;
             next_dlive_v[m0_ridx_v] = 1'b0;
           end
-          if (CORE_DUAL_MEM && disp_mem2_valid && disp_mem2_ready) begin
+          if (CORE_DUAL_MEM && disp_mem2_valid && disp_mem2_addr_valid && disp_mem2_ready) begin
             logic [CORE_IDX_W-1:0] m1_ridx_v;
             m1_ridx_v               = disp_mem2_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W];
             next_en_v[m1_ridx_v]    = 1'b0;
             next_dlive_v[m1_ridx_v] = 1'b0;
           end
-          if (CORE_LSU_2L1S && disp_mem3_valid && disp_mem3_ready) begin
+          if (CORE_LSU_2L1S && disp_mem3_valid && disp_mem3_addr_valid && disp_mem3_ready) begin
             logic [CORE_IDX_W-1:0] m2_ridx_v;
             m2_ridx_v               = disp_mem3_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W];
             next_en_v[m2_ridx_v]    = 1'b0;
             next_dlive_v[m2_ridx_v] = 1'b0;
+          end
+          if (CORE_OOO_AGU_EN && agu_ld_fill0_valid) begin
+            logic [CORE_IDX_W-1:0] af0_ridx_v;
+            af0_ridx_v               = agu_ld_fill0_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W];
+            next_en_v[af0_ridx_v]    = 1'b0;
+            next_dlive_v[af0_ridx_v] = 1'b0;
+          end
+          if (CORE_OOO_AGU_EN && agu_ld_fill1_valid) begin
+            logic [CORE_IDX_W-1:0] af1_ridx_v;
+            af1_ridx_v               = agu_ld_fill1_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W];
+            next_en_v[af1_ridx_v]    = 1'b0;
+            next_dlive_v[af1_ridx_v] = 1'b0;
+          end
+          if (CORE_OOO_AGU_EN && agu_st_fill_fire_c) begin
+            logic [CORE_IDX_W-1:0] afs_ridx_v;
+            afs_ridx_v               = agu_st_fill_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W];
+            next_en_v[afs_ridx_v]    = 1'b0;
+            next_dlive_v[afs_ridx_v] = 1'b0;
           end
           for (int unsigned l = 0; l < CORE_RET_N; l++) begin
             if (rob_retire_ack[l]) begin
@@ -33840,9 +34013,12 @@ module mosaic_core #(
         end
       endfunction
 
-      assign disp_mem_imm  = disp_mem_valid  ? cvm_expand_mem_imm(disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W],  disp_mem_imm_raw)  : disp_mem_imm_raw;
-      assign disp_mem2_imm = disp_mem2_valid ? cvm_expand_mem_imm(disp_mem2_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W], disp_mem2_imm_raw) : disp_mem2_imm_raw;
-      assign disp_mem3_imm = disp_mem3_valid ? cvm_expand_mem_imm(disp_mem3_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W], disp_mem3_imm_raw) : disp_mem3_imm_raw;
+      assign disp_mem_imm       = disp_mem_valid       ? cvm_expand_mem_imm(disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W],       disp_mem_imm_raw)       : disp_mem_imm_raw;
+      assign disp_mem2_imm      = disp_mem2_valid      ? cvm_expand_mem_imm(disp_mem2_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W],      disp_mem2_imm_raw)      : disp_mem2_imm_raw;
+      assign disp_mem3_imm      = disp_mem3_valid      ? cvm_expand_mem_imm(disp_mem3_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W],      disp_mem3_imm_raw)      : disp_mem3_imm_raw;
+      assign agu_ld_fill0_imm   = agu_ld_fill0_valid   ? cvm_expand_mem_imm(agu_ld_fill0_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W],   agu_ld_fill0_imm_raw)   : agu_ld_fill0_imm_raw;
+      assign agu_ld_fill1_imm   = agu_ld_fill1_valid   ? cvm_expand_mem_imm(agu_ld_fill1_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W],   agu_ld_fill1_imm_raw)   : agu_ld_fill1_imm_raw;
+      assign agu_st_fill_imm    = agu_st_fill_valid    ? cvm_expand_mem_imm(agu_st_fill_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W],    agu_st_fill_imm_raw)    : agu_st_fill_imm_raw;
 
       assign cvm_iq_ready_c = cvm_active_c && dbuf_room && !dbuf_hold && !dbuf_purge && !ext_admit_hold_i && cvm_hi_dict_room_c;
 
@@ -33966,6 +34142,9 @@ module mosaic_core #(
       assign disp_mem_imm            = disp_mem_imm_raw;
       assign disp_mem2_imm           = disp_mem2_imm_raw;
       assign disp_mem3_imm           = disp_mem3_imm_raw;
+      assign agu_ld_fill0_imm        = agu_ld_fill0_imm_raw;
+      assign agu_ld_fill1_imm        = agu_ld_fill1_imm_raw;
+      assign agu_st_fill_imm         = agu_st_fill_imm_raw;
       assign cvm_active_c            = 1'b0;
       assign cvm_inj_pred_taken_w    = {CORE_DECODE_W{1'b0}};
       assign cvm_inj_pred_target_w   = {(CORE_DECODE_W*CORE_XLEN){1'b0}};

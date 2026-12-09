@@ -482,8 +482,8 @@ void PrintTmaSummary(const TmaProfileRecord& r) {
       "  [%-24s | %-22s] cyc=%7llu inst=%7llu IPC=%5.3f (%7.3f) | "
       "L1: Ret=%5.1f%% BadSpec=%5.1f%% (locSq=%llu dnrSq=%llu dnrFl=%llu) "
       "FE=%5.1f%% BE=%5.1f%% | "
-      "L2_Core(ROB=%llu/%llu IQ=%llu/%llu MD=%llu) "
-      "L2_Mem(LQ=%llu SQ=%llu L1Dm=%llu MSHRf=%llu RDQf=%llu maxBt=%llu) | "
+      "L2_Core(ROB=%llu/%llu DQf=%llu IQ=%llu/%llu TMA20=%llu MD=%llu) "
+      "L2_Mem(LQ=%llu SQ=%llu L1Dm=%llu L1DmCyc=%llu MSHRf=%llu RDQf=%llu maxBt=%llu) | "
       "Dnr=%5.1f%% L0=%u/%u",
       r.config_id.c_str(), r.bench_name.c_str(),
       static_cast<unsigned long long>(r.timed_cycles),
@@ -496,12 +496,15 @@ void PrintTmaSummary(const TmaProfileRecord& r) {
       r.l1_fe_bound_pct, r.l1_be_bound_pct,
       static_cast<unsigned long long>(r.c0_tma[15]),
       static_cast<unsigned long long>(r.c0_tma[16]),
+      static_cast<unsigned long long>(r.c0_tma[17]),
       static_cast<unsigned long long>(r.c0_tma[18]),
       static_cast<unsigned long long>(r.c0_tma[19]),
+      static_cast<unsigned long long>(r.c0_tma[20]),
       static_cast<unsigned long long>(r.c0_tma[21]),
       static_cast<unsigned long long>(r.c0_tma[23]),
       static_cast<unsigned long long>(r.c0_tma[24]),
       static_cast<unsigned long long>(r.c0_tma[25]),
+      static_cast<unsigned long long>(r.c0_tma[26]),
       static_cast<unsigned long long>(r.c0_tma[27]),
       static_cast<unsigned long long>(r.pod_tma[0]),
       static_cast<unsigned long long>(r.pod_tma[7]),
@@ -567,7 +570,7 @@ bool WriteJsonReport(const std::string& path,
         << "        \"lq_full_cyc\": " << r.c0_tma[23] << ",\n"
         << "        \"sq_full_cyc\": " << r.c0_tma[24] << ",\n"
         << "        \"l1d_miss_cnt\": " << r.c0_tma[25] << ",\n"
-        << "        \"l1d_miss_busy_cyc\": " << r.c0_tma[26] << ",\n"
+        << "        \"l1d_miss_inflight_cyc\": " << r.c0_tma[26] << ",\n"
         << "        \"mshr_full_cyc\": " << r.c0_tma[27] << "\n"
         << "      },\n"
         << "      \"pod_tma\": {\n"

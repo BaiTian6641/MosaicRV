@@ -7,6 +7,12 @@
 // dual-slot issue & OOO-WB arbiters.
 `ifndef MOSAIC_LOAD_QUEUE_SV_
 `define MOSAIC_LOAD_QUEUE_SV_
+`ifdef VERILATOR
+`verilator_config
+lint_off -rule PINMISSING -file "*" -match "*alloc_pidx_o*"
+lint_off -rule PINMISSING -file "*" -match "*alloc2_pidx_o*"
+`verilog
+`endif
 `default_nettype none
 `include "mosaic_cfg_pkg.svh"
 module mosaic_load_queue #(
@@ -138,7 +144,23 @@ module mosaic_load_queue #(
     input  logic                   l0_hit1_i      = 1'b0,
     input  logic [XLEN-1:0]        l0_data1_i     = '0,
     // Wave 12E-1: Zero-bubble registered-response bypass
-    input  logic                   rsp_bypass_en_i = 1'b0
+    input  logic                   rsp_bypass_en_i = 1'b0,
+    // Wave 26 Track C (W26-1): Early in-order LQ slot reservation + 2-port O(1)
+    // index-direct late OoO AGU effective-address fill (default-on addr_valid=1
+    // preserves 100% bit-exact legacy & unit-TB behavior).
+    input  logic                   alloc_addr_valid_i  = 1'b1,
+    input  logic                   alloc2_addr_valid_i = 1'b1,
+    output logic [IDX_W-1:0]       alloc_pidx_o,
+    output logic [IDX_W-1:0]       alloc2_pidx_o,
+    input  logic                   addr_fill0_valid_i  = 1'b0,
+    input  logic [IDX_W-1:0]       addr_fill0_pidx_i   = '0,
+    input  mosaic_uop_pkg::uop_id_t addr_fill0_id_i    = '0,
+    input  logic [XLEN-1:0]        addr_fill0_ea_i     = {XLEN{1'b0}},
+    input  logic                   addr_fill1_valid_i  = 1'b0,
+    input  logic [IDX_W-1:0]       addr_fill1_pidx_i   = '0,
+    input  mosaic_uop_pkg::uop_id_t addr_fill1_id_i    = '0,
+    input  logic [XLEN-1:0]        addr_fill1_ea_i     = {XLEN{1'b0}},
+    input  logic [ROB_OCC_W-1:0]   rob_ret_cnt_i       = '0
 );
   generate
     if (ENTRIES < 2 || SQ_ENTRIES < 2) begin : g_bad_entries
@@ -193,8 +215,10 @@ module mosaic_load_queue #(
     logic [4:0]       fault_code;
   } dyn_pay_t;
 
-  // Partition 3: Reset-clean per-slot control & speculation state (8b/slot).
+  // Partition 3: Reset-clean per-slot control & speculation state (10b/slot).
   typedef struct packed {
+    logic committed;
+    logic addr_valid;
     logic issued;
     logic done;
     logic serial;
@@ -913,7 +937,7 @@ module mosaic_load_queue #(
       sq_size_c[j]      = sq_entry_pay_i[j*SQ_ENTRY_W+SQ_OFF_SIZE +: 3];
       sq_av_c[j]        = sq_entry_pay_i[j*SQ_ENTRY_W+SQ_OFF_ADDR_VALID];
       sq_dv_c[j]        = sq_entry_pay_i[j*SQ_ENTRY_W+SQ_OFF_DATA_VALID];
-      sq_is_dev_c[j]    = mosaic_uop_pkg::is_device_addr(ea_v);
+      sq_is_dev_c[j]    = sq_av_c[j] && mosaic_uop_pkg::is_device_addr(ea_v);
       sq_res_raw_c[j]   = (SQ_CNT_W'(j) < sq_count_i);
       sq_valid_c[j]     = sq_res_raw_c[j] && !sq_is_dev_c[j];
       sq_id_c[j]        = sq_entry_pay_i[j*SQ_ENTRY_W+SQ_OFF_ID +: ID_W];
@@ -1004,7 +1028,7 @@ module mosaic_load_queue #(
     for (int unsigned p = 0; p < ENTRIES; p++) begin
       lq_dist_c[p]       = lq_rob_dist(alloc_desc_q[p].id.rob_index);
       lq_atomic_c[p]     = atomic_valid_i && mosaic_uop_pkg::uop_id_eq(alloc_desc_q[p].id, atomic_id_i);
-      lq_serial_eff_c[p] = ctrl_q[p].serial || alloc_desc_q[p].is_dev || lq_atomic_c[p];
+      lq_serial_eff_c[p] = ctrl_q[p].serial || (ctrl_q[p].addr_valid && alloc_desc_q[p].is_dev) || lq_atomic_c[p];
     end
   end
 
@@ -1046,7 +1070,7 @@ module mosaic_load_queue #(
       in_l1_p             = (l1_iss0_v_q && (l1_iss0_q.pidx == IDX_W'(p))) ||
                             (l1_iss1_v_q && (l1_iss1_q.pidx == IDX_W'(p)));
       phys_inflight_m[p]  = slot_valid_q[p] && ctrl_q[p].issued && !ctrl_q[p].done;
-      phys_uniss_raw_m[p] = slot_valid_q[p] && !ctrl_q[p].issued && !in_l1_p;
+      phys_uniss_raw_m[p] = slot_valid_q[p] && ctrl_q[p].addr_valid && !ctrl_q[p].issued && !in_l1_p;
       phys_ser_m[p]       = slot_valid_q[p] && lq_serial_eff_c[p];
       phys_rsp_m[p]       = phys_inflight_m[p] &&
                             mosaic_uop_pkg::uop_id_eq(alloc_desc_q[p].id, rsp_i.id);
@@ -1315,7 +1339,8 @@ module mosaic_load_queue #(
       logic [BYTES-1:0]     l_ev_m_v, l_od_m_v;
       logic                 slot_viol_v;
 
-      can_viol_v  = slot_valid_q[p] && ctrl_q[p].issued && ctrl_q[p].spec_bypassed &&
+      can_viol_v  = slot_valid_q[p] && !ctrl_q[p].committed &&
+                    ctrl_q[p].issued && ctrl_q[p].spec_bypassed &&
                     !ctrl_q[p].replay_pending && !ctrl_q[p].serial && !snoop_viol_q[p] &&
                     !flush_valid_i && !pflush_valid_i;
       fwd_m_v     = dyn_pay_q[p].fwd_mask;
@@ -1380,7 +1405,7 @@ module mosaic_load_queue #(
       if (phys_raw_violation_c[p]) begin
         phys_violation_c[p] = 1'b1;
       end else if (older_viol_m[p] &&
-                   slot_valid_q[p] && ctrl_q[p].issued &&
+                   slot_valid_q[p] && !ctrl_q[p].committed && ctrl_q[p].issued &&
                    !ctrl_q[p].replay_pending && !ctrl_q[p].serial && !snoop_viol_q[p] &&
                    !flush_valid_i && !pflush_valid_i) begin
 `ifndef MOSAIC_LQ_MUTANT_REPLAY_LOAD_ONLY
@@ -1700,7 +1725,7 @@ module mosaic_load_queue #(
       hit_rsp1_v    = complete2_c && (rsp2_phys_idx_c == IDX_W'(p));
       ctrl_rsp_d[p] = ctrl_q[p];
       dyn_rsp_d[p]  = dyn_pay_q[p];
-      if (snoop_viol_q[p] && slot_valid_q[p]) begin
+      if (snoop_viol_q[p] && slot_valid_q[p] && !ctrl_q[p].committed) begin
 `ifndef MOSAIC_LQ_MUTANT_REPLAY_NO_THROTTLE
         ctrl_rsp_d[p].replayed = 1'b1;
 `endif
@@ -1984,15 +2009,17 @@ module mosaic_load_queue #(
                     ? ((count_q != '0) && !flush_valid_i && !pflush_valid_i &&
                        ctrl_q[head0_phys_c].done &&
                        (ctrl_q[head0_phys_c].result_sent || h0_sel_c) &&
-                       !ctrl_q[head0_phys_c].replay_pending && !snoop_viol_q[head0_phys_c] && !snoop_hold_c &&
-                       !(ctrl_q[head0_phys_c].spec_bypassed && head_older_addr_unknown_c))
+                       (ctrl_q[head0_phys_c].committed ||
+                        (!ctrl_q[head0_phys_c].replay_pending && !snoop_viol_q[head0_phys_c] && !snoop_hold_c &&
+                         !(ctrl_q[head0_phys_c].spec_bypassed && head_older_addr_unknown_c))))
                     : handoff0_c;
   assign pop1_eff_c = ooo_wb_en_i
                     ? (dual_lq_en_i && pop0_eff_c && (count_q >= CNT_W'(2)) &&
                        ctrl_q[head1_phys_c].done &&
                        (ctrl_q[head1_phys_c].result_sent || h1_sel_c) &&
-                       !ctrl_q[head1_phys_c].replay_pending && !snoop_viol_q[head1_phys_c] && !snoop_hold_c &&
-                       !(ctrl_q[head1_phys_c].spec_bypassed && head1_older_addr_unknown_c))
+                       (ctrl_q[head1_phys_c].committed ||
+                        (!ctrl_q[head1_phys_c].replay_pending && !snoop_viol_q[head1_phys_c] && !snoop_hold_c &&
+                         !(ctrl_q[head1_phys_c].spec_bypassed && head1_older_addr_unknown_c))))
                     : handoff1_c;
   assign res0_fire_c = ooo_wb_en_i ? ooo_sel0_v : handoff0_c;
   assign res1_fire_c = ooo_wb_en_i ? ooo_sel1_v : handoff1_c;
@@ -2017,7 +2044,7 @@ module mosaic_load_queue #(
 
     f_surv_v = lq_fault_v_q && slot_valid_q[lq_fault_idx_q] &&
                !flush_valid_i &&
-               !lq_pflush_drop(alloc_desc_q[lq_fault_idx_q].id.rob_index) &&
+               (ctrl_q[lq_fault_idx_q].committed || !lq_pflush_drop(alloc_desc_q[lq_fault_idx_q].id.rob_index)) &&
                !snoop_viol_q[lq_fault_idx_q] &&
                !(pop0_eff_c && (lq_fault_idx_q == head0_phys_c)) &&
                !(pop0_eff_c && pop1_eff_c && (lq_fault_idx_q == head1_phys_c));
@@ -2048,63 +2075,69 @@ module mosaic_load_queue #(
   end
 
   // ---------------------------- zero-shift circular ring allocation & update
-  alloc_desc_t alloc_desc1_c, alloc_desc2_c;
+  function automatic alloc_desc_t lq_build_desc(
+      input mosaic_uop_pkg::uop_id_t id_v,
+      input logic [XLEN-1:0]         ea_v,
+      input logic                    av_v,
+      input logic [2:0]              sz_v,
+      input logic                    sgn_v,
+      input logic [TAG_W-1:0]        dtag_v,
+      input logic [IGEN_W-1:0]       dgen_v,
+      input logic                    dx0_v
+  );
+    alloc_desc_t          d_v;
+    logic [DW_W-1:0]      dw_v;
+    logic [HALF_DW_W-1:0] hi1_v;
+    logic [15:0]          rm_v;
+    logic                 al_v;
+    begin
+      dw_v  = ea_v[XLEN-1:3];
+      hi1_v = dw_v[DW_W-1:1] + {{(HALF_DW_W-1){1'b0}}, 1'b1};
+      rm_v  = lq_access_masks(ea_v[2:0], sz_v, &dw_v);
+      case (sz_v)
+        mosaic_pkg::SZ_BYTE: al_v = 1'b1;
+        mosaic_pkg::SZ_HALF: al_v = (ea_v[0]   == 1'b0);
+        mosaic_pkg::SZ_WORD: al_v = (ea_v[1:0] == 2'b00);
+        mosaic_pkg::SZ_DBL:  al_v = (ea_v[2:0] == 3'b000);
+        default:             al_v = 1'b0;
+      endcase
+      d_v.id           = id_v;
+      d_v.ea           = ea_v;
+      d_v.ea_even_tag  = dw_v[0] ? hi1_v : dw_v[DW_W-1:1];
+      d_v.even_mask    = dw_v[0] ? rm_v[15:8] : rm_v[7:0];
+      d_v.odd_mask     = dw_v[0] ? rm_v[7:0]  : rm_v[15:8];
+      d_v.aligned      = al_v;
+      d_v.size         = sz_v;
+      d_v.signed_      = sgn_v;
+      d_v.is_dev       = av_v && mosaic_uop_pkg::is_device_addr(ea_v);
+      d_v.is_cacheable = av_v && mosaic_cfg_pkg::mosaic_pa_cacheable(ea_v);
+      d_v.dst_tag      = dtag_v;
+      d_v.dst_gen      = dgen_v;
+      d_v.dst_x0       = dx0_v;
+      lq_build_desc    = d_v;
+    end
+  endfunction
+
+  alloc_desc_t alloc_desc1_c, alloc_desc2_c, af0_desc_c, af1_desc_c;
   always_comb begin : p_alloc_desc_prep
-    logic [XLEN-1:0]      ea1_v, ea2_v;
-    logic [DW_W-1:0]      dw1_v, dw2_v;
-    logic [HALF_DW_W-1:0] hi1_1_v, hi1_2_v;
-    logic [15:0]          rm1_v, rm2_v;
-    logic                 al1_v, al2_v;
-
-    ea1_v   = alloc_base_i + alloc_imm_i;
-    dw1_v   = ea1_v[XLEN-1:3];
-    hi1_1_v = dw1_v[DW_W-1:1] + {{(HALF_DW_W-1){1'b0}}, 1'b1};
-    rm1_v   = lq_access_masks(ea1_v[2:0], alloc_size_i, &dw1_v);
-    case (alloc_size_i)
-      mosaic_pkg::SZ_BYTE: al1_v = 1'b1;
-      mosaic_pkg::SZ_HALF: al1_v = (ea1_v[0]   == 1'b0);
-      mosaic_pkg::SZ_WORD: al1_v = (ea1_v[1:0] == 2'b00);
-      mosaic_pkg::SZ_DBL:  al1_v = (ea1_v[2:0] == 3'b000);
-      default:             al1_v = 1'b0;
-    endcase
-    alloc_desc1_c.id           = alloc_id_i;
-    alloc_desc1_c.ea           = ea1_v;
-    alloc_desc1_c.ea_even_tag  = dw1_v[0] ? hi1_1_v : dw1_v[DW_W-1:1];
-    alloc_desc1_c.even_mask    = dw1_v[0] ? rm1_v[15:8] : rm1_v[7:0];
-    alloc_desc1_c.odd_mask     = dw1_v[0] ? rm1_v[7:0]  : rm1_v[15:8];
-    alloc_desc1_c.aligned      = al1_v;
-    alloc_desc1_c.size         = alloc_size_i;
-    alloc_desc1_c.signed_      = alloc_signed_i;
-    alloc_desc1_c.is_dev       = mosaic_uop_pkg::is_device_addr(ea1_v);
-    alloc_desc1_c.is_cacheable = mosaic_cfg_pkg::mosaic_pa_cacheable(ea1_v);
-    alloc_desc1_c.dst_tag      = alloc_dst_tag_i;
-    alloc_desc1_c.dst_gen      = alloc_dst_gen_i;
-    alloc_desc1_c.dst_x0       = alloc_dst_x0_i;
-
-    ea2_v   = alloc2_base_i + alloc2_imm_i;
-    dw2_v   = ea2_v[XLEN-1:3];
-    hi1_2_v = dw2_v[DW_W-1:1] + {{(HALF_DW_W-1){1'b0}}, 1'b1};
-    rm2_v   = lq_access_masks(ea2_v[2:0], alloc2_size_i, &dw2_v);
-    case (alloc2_size_i)
-      mosaic_pkg::SZ_BYTE: al2_v = 1'b1;
-      mosaic_pkg::SZ_HALF: al2_v = (ea2_v[0]   == 1'b0);
-      mosaic_pkg::SZ_WORD: al2_v = (ea2_v[1:0] == 2'b00);
-      mosaic_pkg::SZ_DBL:  al2_v = (ea2_v[2:0] == 3'b000);
-      default:             al2_v = 1'b0;
-    endcase
-    alloc_desc2_c.id           = alloc2_id_i;
-    alloc_desc2_c.ea           = ea2_v;
-    alloc_desc2_c.ea_even_tag  = dw2_v[0] ? hi1_2_v : dw2_v[DW_W-1:1];
-    alloc_desc2_c.even_mask    = dw2_v[0] ? rm2_v[15:8] : rm2_v[7:0];
-    alloc_desc2_c.odd_mask     = dw2_v[0] ? rm2_v[7:0]  : rm2_v[15:8];
-    alloc_desc2_c.aligned      = al2_v;
-    alloc_desc2_c.size         = alloc2_size_i;
-    alloc_desc2_c.signed_      = alloc2_signed_i;
-    alloc_desc2_c.is_dev       = mosaic_uop_pkg::is_device_addr(ea2_v);
-    alloc_desc2_c.is_cacheable = mosaic_cfg_pkg::mosaic_pa_cacheable(ea2_v);
-    alloc_desc2_c.dst_tag      = alloc2_dst_tag_i;
-    alloc_desc2_c.dst_gen      = alloc2_dst_gen_i;
-    alloc_desc2_c.dst_x0       = alloc2_dst_x0_i;
+    alloc_desc1_c = lq_build_desc(alloc_id_i, alloc_base_i + alloc_imm_i, alloc_addr_valid_i,
+                                  alloc_size_i, alloc_signed_i,
+                                  alloc_dst_tag_i, alloc_dst_gen_i, alloc_dst_x0_i);
+    alloc_desc2_c = lq_build_desc(alloc2_id_i, alloc2_base_i + alloc2_imm_i, alloc2_addr_valid_i,
+                                  alloc2_size_i, alloc2_signed_i,
+                                  alloc2_dst_tag_i, alloc2_dst_gen_i, alloc2_dst_x0_i);
+    af0_desc_c    = lq_build_desc(alloc_desc_q[addr_fill0_pidx_i].id, addr_fill0_ea_i, 1'b1,
+                                  alloc_desc_q[addr_fill0_pidx_i].size,
+                                  alloc_desc_q[addr_fill0_pidx_i].signed_,
+                                  alloc_desc_q[addr_fill0_pidx_i].dst_tag,
+                                  alloc_desc_q[addr_fill0_pidx_i].dst_gen,
+                                  alloc_desc_q[addr_fill0_pidx_i].dst_x0);
+    af1_desc_c    = lq_build_desc(alloc_desc_q[addr_fill1_pidx_i].id, addr_fill1_ea_i, 1'b1,
+                                  alloc_desc_q[addr_fill1_pidx_i].size,
+                                  alloc_desc_q[addr_fill1_pidx_i].signed_,
+                                  alloc_desc_q[addr_fill1_pidx_i].dst_tag,
+                                  alloc_desc_q[addr_fill1_pidx_i].dst_gen,
+                                  alloc_desc_q[addr_fill1_pidx_i].dst_x0);
   end
 
   assign alloc_ready_o  = (count_q < CNT_W'(ENTRIES)) && !flush_valid_i && !pflush_valid_i;
@@ -2117,19 +2150,22 @@ module mosaic_load_queue #(
   dyn_pay_t           dyn_wdata_c     [0:ENTRIES-1];
   fwd_src_t           fwd_src_wdata_c [0:ENTRIES-1];
 
-  assign a1_fire_c = alloc_valid_i && alloc_ready_o;
-  assign a2_fire_c = dual_lq_en_i && alloc2_valid_i && alloc2_ready_o;
-  assign a1_phys_c = tail_q;
-  assign a2_phys_c = a1_fire_c ? LqNextIdx(tail_q) : tail_q;
+  assign a1_fire_c     = alloc_valid_i && alloc_ready_o;
+  assign a2_fire_c     = dual_lq_en_i && alloc2_valid_i && alloc2_ready_o;
+  assign a1_phys_c     = tail_q;
+  assign a2_phys_c     = a1_fire_c ? LqNextIdx(tail_q) : tail_q;
+  assign alloc_pidx_o  = a1_phys_c;
+  assign alloc2_pidx_o = a2_phys_c;
 
   always_comb begin : p_ring_update
     logic [ENTRIES-1:0] pflush_keep_m;
     logic [CNT_W-1:0]   pflush_kept_cnt_v;
     logic [1:0]         pop_cnt_v, alloc_cnt_v;
-    logic               is_a1_v, is_a2_v, is_iss0_v, is_iss1_v, is_rsp0_v, is_rsp1_v;
+    logic               is_a1_v, is_a2_v, is_af0_v, is_af1_v, is_iss0_v, is_iss1_v, is_rsp0_v, is_rsp1_v;
 
     for (int unsigned p = 0; p < ENTRIES; p++) begin
-      pflush_keep_m[p] = slot_valid_q[p] && !(lq_dist_c[p] >= pflush_keep_i);
+      pflush_keep_m[p] = slot_valid_q[p] &&
+                         (ctrl_q[p].committed || !(lq_dist_c[p] >= pflush_keep_i));
     end
     pflush_kept_cnt_v = lq_popcount(pflush_keep_m);
     pop_cnt_v         = {1'b0, pop0_eff_c} + {1'b0, (pop0_eff_c && pop1_eff_c)};
@@ -2165,6 +2201,8 @@ module mosaic_load_queue #(
     fwd_src_we_c = '0;
     is_a1_v      = 1'b0;
     is_a2_v      = 1'b0;
+    is_af0_v     = 1'b0;
+    is_af1_v     = 1'b0;
     is_iss0_v    = 1'b0;
     is_iss1_v    = 1'b0;
     is_rsp0_v    = 1'b0;
@@ -2172,13 +2210,23 @@ module mosaic_load_queue #(
     for (int unsigned p = 0; p < ENTRIES; p++) begin
       is_a1_v   = a1_fire_c && (a1_phys_c == IDX_W'(p));
       is_a2_v   = a2_fire_c && (a2_phys_c == IDX_W'(p));
+      is_af0_v  = addr_fill0_valid_i && (addr_fill0_pidx_i == IDX_W'(p)) &&
+                  slot_valid_q[p] && !ctrl_q[p].addr_valid &&
+                  !flush_valid_i && !(pflush_valid_i && !pflush_keep_m[p]) &&
+                  mosaic_uop_pkg::uop_id_eq(alloc_desc_q[p].id, addr_fill0_id_i);
+      is_af1_v  = addr_fill1_valid_i && (addr_fill1_pidx_i == IDX_W'(p)) &&
+                  slot_valid_q[p] && !ctrl_q[p].addr_valid && !is_af0_v &&
+                  !flush_valid_i && !(pflush_valid_i && !pflush_keep_m[p]) &&
+                  mosaic_uop_pkg::uop_id_eq(alloc_desc_q[p].id, addr_fill1_id_i);
       is_iss0_v = (issue_accept_c || fast_sq_fwd0_c) && (issue_phys_idx_c == IDX_W'(p));
       is_iss1_v = (issue2_accept_c || fast_sq_fwd2_ooo_c) && (issue2_phys_idx_c == IDX_W'(p));
       is_rsp0_v = complete_c  && (rsp_phys_idx_c  == IDX_W'(p));
       is_rsp1_v = complete2_c && (rsp2_phys_idx_c == IDX_W'(p));
 
-      alloc_we_c[p]   = is_a1_v || is_a2_v;
-      alloc_wdata_c[p]= is_a1_v ? alloc_desc1_c : alloc_desc2_c;
+      alloc_we_c[p]   = is_a1_v || is_a2_v || is_af0_v || is_af1_v;
+      alloc_wdata_c[p]= is_a1_v  ? alloc_desc1_c
+                      : (is_a2_v ? alloc_desc2_c
+                      : (is_af0_v ? af0_desc_c : af1_desc_c));
 
       dyn_we_c[p]     = is_a1_v || is_a2_v || is_iss0_v || is_iss1_v || is_rsp0_v || is_rsp1_v;
       dyn_wdata_c[p]  = (is_a1_v || is_a2_v) ? '0 : dyn_pre_d[p];
@@ -2188,10 +2236,20 @@ module mosaic_load_queue #(
       fwd_src_wdata_c[p] = (issue_accept_c  && (issue_phys_idx_c  == IDX_W'(p)))
                            ? fwd_src0_c : fwd_src1_c;
 
-      if (is_a1_v || is_a2_v || !slot_valid_d[p]) begin
+      if (is_a1_v) begin
+        ctrl_d[p]            = '0;
+        ctrl_d[p].addr_valid = alloc_addr_valid_i;
+      end else if (is_a2_v) begin
+        ctrl_d[p]            = '0;
+        ctrl_d[p].addr_valid = alloc2_addr_valid_i;
+      end else if (!slot_valid_d[p]) begin
         ctrl_d[p] = '0;
       end else begin
         ctrl_d[p] = ctrl_post_d[p];
+        if (use_rob_age_i && ooo_wb_en_i && !pflush_valid_i && (lq_dist_c[p] < rob_ret_cnt_i)) begin
+          ctrl_d[p].committed = 1'b1;
+        end
+        if (is_af0_v || is_af1_v) ctrl_d[p].addr_valid = 1'b1;
       end
     end
   end

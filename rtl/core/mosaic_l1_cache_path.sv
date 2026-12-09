@@ -63,6 +63,7 @@
 lint_off -rule PINMISSING -file "*" -match "*o_st_wr_all*"
 lint_off -rule PINMISSING -file "*" -match "*mem_req_pbmt_o*"
 lint_off -rule PINMISSING -file "*" -match "*o_coh_cmo_*"
+lint_off -rule PINMISSING -file "*" -match "*o_miss_inflight*"
 `verilog
 `endif
 
@@ -183,6 +184,7 @@ module mosaic_l1_cache_path #(
   output logic [31:0]                   o_mem_beat,
   output logic [31:0]                   o_line_txn,
   output logic [31:0]                   o_bypass_txn,
+  output logic                          o_miss_inflight,
 
   // --------------------------------------------------- the locality path (I-060)
   // The clean-copy locality buffer and the bounded prefetcher sit on the L1
@@ -452,6 +454,10 @@ module mosaic_l1_cache_path #(
   logic [3:0] lat_perms_c;
   logic [63:0] lat_pc_c;
   logic [1:0] lat_pf_thresh_c;
+  localparam int CACHE_ENT_CNT_W = $clog2(MSHR_ENTRIES + 1);
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [CACHE_ENT_CNT_W-1:0] cache_mshr_out_c;
+  /* verilator lint_on UNUSEDSIGNAL */
 
   /* verilator lint_off PINCONNECTEMPTY */
   generate
@@ -483,6 +489,7 @@ module mosaic_l1_cache_path #(
       assign cache_cpu_resp_line_valid = mshr_rsp_line_valid;
       assign cache_cpu_resp_line       = mshr_rsp_line;
       assign cache_cpu_resp_line_pa    = {ADDR_WIDTH{1'b0}};
+      assign o_miss_inflight           = mshr_mem_req_valid || bridge_mem_busy || mem_req_valid_o;
       assign cache2_cpu_req_ready      = 1'b0;
       assign cache2_cpu_resp_valid     = 1'b0;
       assign cache2_cpu_resp_rdata     = {CPU_DATA_WIDTH{1'b0}};
@@ -667,7 +674,7 @@ module mosaic_l1_cache_path #(
         .cpu_resp_line_pa_o    (cache_cpu_resp_line_pa),
         .ev_evict_o            (o_evict_valid),
         .ev_evict_pa_o         (o_evict_pa),
-        .o_outstanding  (),
+        .o_outstanding  (cache_mshr_out_c),
         .nb_pipe_en_i   (NB_L1D_EN && !loc_llb_en_i && !loc_pf_en_i),
         .cpu_req2_valid (cache2_cpu_req_valid),
         .cpu_req2_addr  (cpu_req2_i.addr),
@@ -689,6 +696,7 @@ module mosaic_l1_cache_path #(
         .o_st_wr_pa     (o_st_wr_pa),
         .o_st_wr_all    (o_st_wr_all)
       );
+      assign o_miss_inflight = (cache_mshr_out_c != '0) || bridge_mem_busy || mem_req_valid_o;
     end
   endgenerate
   /* verilator lint_on PINCONNECTEMPTY */

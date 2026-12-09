@@ -156,7 +156,13 @@ module mosaic_store_queue #(
     input  logic [TID_W-1:0]              pflush_tid_i       = '0,
     input  logic [TID_W-1:0]              fwd_query_tid_i    = '0,
     input  logic [TID_W-1:0]              status_tid_i       = '0,
-    input  logic                          smt_occ_pack_en_i  = 1'b0
+    input  logic                          smt_occ_pack_en_i  = 1'b0,
+    // Wave 26 Track C (W26-1): Dedicated late OoO AGU store-address fill port
+    // (decoupled from st_pend data-only fill_valid_i / fill2_valid_i ports).
+    input  logic                          addr_fill_valid_i  = 1'b0,
+    input  mosaic_uop_pkg::uop_id_t       addr_fill_id_i     = '0,
+    input  logic [XLEN-1:0]               addr_fill_ea_i     = {XLEN{1'b0}},
+    input  logic [TID_W-1:0]              addr_fill_tid_i    = '0
     /* verilator lint_on UNUSEDSIGNAL */
 );
 
@@ -604,7 +610,7 @@ module mosaic_store_queue #(
     alloc_entry_c.data       = alloc_data_i;
     alloc_entry_c.addr_valid = alloc_addr_valid_i;
     alloc_entry_c.data_valid = alloc_data_valid_i;
-    alloc_entry_c.is_dev     = mosaic_uop_pkg::is_device_addr(a1_ea_v);
+    alloc_entry_c.is_dev     = alloc_addr_valid_i && mosaic_uop_pkg::is_device_addr(a1_ea_v);
 
     a2_ea_v                   = alloc2_base_i + alloc2_imm_i;
     alloc2_entry_c.id         = alloc2_id_i;
@@ -613,7 +619,7 @@ module mosaic_store_queue #(
     alloc2_entry_c.data       = alloc2_data_i;
     alloc2_entry_c.addr_valid = alloc2_addr_valid_i;
     alloc2_entry_c.data_valid = alloc2_data_valid_i;
-    alloc2_entry_c.is_dev     = mosaic_uop_pkg::is_device_addr(a2_ea_v);
+    alloc2_entry_c.is_dev     = alloc2_addr_valid_i && mosaic_uop_pkg::is_device_addr(a2_ea_v);
   end
 
   // ------------------------------------------------------------------ the fill
@@ -659,15 +665,19 @@ module mosaic_store_queue #(
   assign fill2_apply_c = fill2_valid_i && fill2_found_c;
 
   logic [XLEN-1:0] fill_ea_c, fill2_ea_c;
-  logic            fill_is_dev_c, fill2_is_dev_c;
+  logic            fill_is_dev_c, fill2_is_dev_c, afill_is_dev_c;
+  logic [ENTRIES-1:0] afill_hit_m_c;
   assign fill_ea_c      = fill_base_i  + fill_imm_i;
   assign fill_is_dev_c  = mosaic_uop_pkg::is_device_addr(fill_ea_c);
   assign fill2_ea_c     = fill2_base_i + fill2_imm_i;
   assign fill2_is_dev_c = mosaic_uop_pkg::is_device_addr(fill2_ea_c);
+  assign afill_is_dev_c = mosaic_uop_pkg::is_device_addr(addr_fill_ea_i);
 
   sq_entry_t ent_filled_phys_c [0:ENTRIES-1];
   always_comb begin : p_ent_filled_phys
     for (int unsigned p = 0; p < ENTRIES; p++) begin
+      afill_hit_m_c[p] = addr_fill_valid_i && slot_valid_q[p] && !ent_q[p].addr_valid &&
+                         mosaic_uop_pkg::uop_id_eq(ent_q[p].id, addr_fill_id_i);
       ent_filled_phys_c[p] = ent_q[p];
       if (fill_apply_c && (fill_phys_idx_c == IDX_W'(p))) begin
         if (fill_addr_valid_i) begin
@@ -690,6 +700,11 @@ module mosaic_store_queue #(
         end
         ent_filled_phys_c[p].addr_valid = ent_filled_phys_c[p].addr_valid || fill2_addr_valid_i;
         ent_filled_phys_c[p].data_valid = ent_filled_phys_c[p].data_valid || fill2_data_valid_i;
+      end
+      if (afill_hit_m_c[p]) begin
+        ent_filled_phys_c[p].ea         = addr_fill_ea_i;
+        ent_filled_phys_c[p].is_dev     = afill_is_dev_c;
+        ent_filled_phys_c[p].addr_valid = 1'b1;
       end
     end
   end
@@ -1015,7 +1030,7 @@ module mosaic_store_queue #(
       is_f2_v = fill2_apply_c && (fill2_phys_idx_c == IDX_W'(p));
       is_sh_v = shift_pull_phys_m[p];
 
-      ent_we_c[p] = is_a1_v || is_a2_v || is_sh_v || is_f1_v || is_f2_v;
+      ent_we_c[p] = is_a1_v || is_a2_v || is_sh_v || is_f1_v || is_f2_v || afill_hit_m_c[p];
       if (is_a1_v) begin
         ent_wdata_c[p] = alloc_entry_c;
       end else if (is_a2_v) begin
@@ -1507,7 +1522,7 @@ module mosaic_store_queue #(
       alloc_entry_c.data       = alloc_data_i;
       alloc_entry_c.addr_valid = alloc_addr_valid_i;
       alloc_entry_c.data_valid = alloc_data_valid_i;
-      alloc_entry_c.is_dev     = mosaic_uop_pkg::is_device_addr(a1_ea_v);
+      alloc_entry_c.is_dev     = alloc_addr_valid_i && mosaic_uop_pkg::is_device_addr(a1_ea_v);
 
       a2_ea_v                   = alloc2_base_i + alloc2_imm_i;
       alloc2_entry_c.id         = alloc2_id_i;
@@ -1516,7 +1531,7 @@ module mosaic_store_queue #(
       alloc2_entry_c.data       = alloc2_data_i;
       alloc2_entry_c.addr_valid = alloc2_addr_valid_i;
       alloc2_entry_c.data_valid = alloc2_data_valid_i;
-      alloc2_entry_c.is_dev     = mosaic_uop_pkg::is_device_addr(a2_ea_v);
+      alloc2_entry_c.is_dev     = alloc2_addr_valid_i && mosaic_uop_pkg::is_device_addr(a2_ea_v);
     end
 
     // ------------------------------------------------------------------ fill
@@ -1576,15 +1591,20 @@ module mosaic_store_queue #(
     assign fill2_apply_c = fill2_valid_i && fill2_found_c;
 
     logic [XLEN-1:0] fill_ea_c, fill2_ea_c;
-    logic            fill_is_dev_c, fill2_is_dev_c;
+    logic            fill_is_dev_c, fill2_is_dev_c, afill_is_dev_c;
+    logic [ENTRIES-1:0] afill_hit_m_c;
     assign fill_ea_c      = fill_base_i  + fill_imm_i;
     assign fill_is_dev_c  = mosaic_uop_pkg::is_device_addr(fill_ea_c);
     assign fill2_ea_c     = fill2_base_i + fill2_imm_i;
     assign fill2_is_dev_c = mosaic_uop_pkg::is_device_addr(fill2_ea_c);
+    assign afill_is_dev_c = mosaic_uop_pkg::is_device_addr(addr_fill_ea_i);
 
     sq_entry_t ent_filled_phys_c [0:ENTRIES-1];
     always_comb begin : p_smt_ent_filled
       for (int unsigned p = 0; p < ENTRIES; p++) begin
+        afill_hit_m_c[p] = addr_fill_valid_i && slot_valid_q[p] &&
+                           (slot_tid_q[p] == addr_fill_tid_i[0]) && !ent_q[p].addr_valid &&
+                           mosaic_uop_pkg::uop_id_eq(ent_q[p].id, addr_fill_id_i);
         ent_filled_phys_c[p] = ent_q[p];
         if (fill_apply_c && (fill_phys_idx_c == IDX_W'(p))) begin
           if (fill_addr_valid_i) begin
@@ -1607,6 +1627,11 @@ module mosaic_store_queue #(
           end
           ent_filled_phys_c[p].addr_valid = ent_filled_phys_c[p].addr_valid || fill2_addr_valid_i;
           ent_filled_phys_c[p].data_valid = ent_filled_phys_c[p].data_valid || fill2_data_valid_i;
+        end
+        if (afill_hit_m_c[p]) begin
+          ent_filled_phys_c[p].ea         = addr_fill_ea_i;
+          ent_filled_phys_c[p].is_dev     = afill_is_dev_c;
+          ent_filled_phys_c[p].addr_valid = 1'b1;
         end
       end
     end
@@ -1833,7 +1858,7 @@ module mosaic_store_queue #(
           is_f2_v = fill2_apply_c && (fill2_phys_idx_c == p);
           is_sh_v = shift_pull_m[lp];
 
-          ent_we_c[p] = is_a1_v || is_a2_v || is_sh_v || is_f1_v || is_f2_v;
+          ent_we_c[p] = is_a1_v || is_a2_v || is_sh_v || is_f1_v || is_f2_v || afill_hit_m_c[p];
           if (is_a1_v) begin
             ent_wdata_c[p]     = alloc_entry_c;
             slot_tid_next_c[p] = a1_tid_c;
