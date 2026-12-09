@@ -172,6 +172,7 @@ module tb_uvm_core_top (
       .imem_rsp_len_i          (imem_rsp_len_i),
 
       .dmem_req_valid_o        (dmem_req_valid_o),
+      .dmem_req_dirty_wb_o     (),
       .dmem_req_ready_i        (dmem_req_ready_i),
       .dmem_req_we_o           (dmem_req_we_o),
       .dmem_req_addr_o         (dmem_req_addr_o),

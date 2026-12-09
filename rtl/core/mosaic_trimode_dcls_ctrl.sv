@@ -91,6 +91,7 @@ module mosaic_trimode_dcls_ctrl #(
     input  logic [XLEN-1:0]       s0_store_addr_i,
     input  logic [XLEN-1:0]       s0_store_data_i,
     input  logic [7:0]            s0_store_strb_i,
+    input  logic                  s0_store_dirty_wb_i = 1'b0,
     input  logic                  s0_csr_we_i,
     input  logic [11:0]           s0_csr_addr_i,
     input  logic [XLEN-1:0]       s0_csr_val_i,
@@ -106,6 +107,7 @@ module mosaic_trimode_dcls_ctrl #(
     input  logic [XLEN-1:0]       s1_store_addr_i,
     input  logic [XLEN-1:0]       s1_store_data_i,
     input  logic [7:0]            s1_store_strb_i,
+    input  logic                  s1_store_dirty_wb_i = 1'b0,
     input  logic                  s1_csr_we_i,
     input  logic [11:0]           s1_csr_addr_i,
     input  logic [XLEN-1:0]       s1_csr_val_i,
@@ -160,6 +162,7 @@ module mosaic_trimode_dcls_ctrl #(
     output logic [XLEN-1:0]      f_d0_st_addr_o,
     output logic [XLEN-1:0]      f_d0_st_data_o,
     output logic [7:0]           f_d0_st_strb_o,
+    output logic                 f_d0_st_dirty_wb_o,
     output logic [XLEN-1:0]      f_c1_st_addr_o,
     output logic [XLEN-1:0]      f_c1_st_data_o,
     output logic [7:0]           f_c1_st_strb_o,
@@ -298,7 +301,7 @@ module mosaic_trimode_dcls_ctrl #(
     // Outbound S0 Safety-Signature Hold Buffer (Delayed by EFF_SKEW to match S1)
     // -------------------------------------------------------------------------
     localparam int unsigned RET_SIG_W = EFF_RET_W * (1 + XLEN + 5 + XLEN);
-    localparam int unsigned SIG_W     = RET_SIG_W + 1 + XLEN + XLEN + 8 + 1 + 12 + XLEN + 1 + 6 + 1;
+    localparam int unsigned SIG_W     = RET_SIG_W + 1 + XLEN + XLEN + 8 + 1 + 1 + 12 + XLEN + 1 + 6 + 1;
     logic [SIG_W-1:0]    s0_sig_raw_c;
     logic [SIG_W-1:0]    s0_sig_pipe_q [0:EFF_SKEW-1];
     logic [EFF_SKEW-1:0] s0_sig_armed_q;
@@ -306,7 +309,7 @@ module mosaic_trimode_dcls_ctrl #(
 
     assign s0_sig_raw_c = {
         s0_retire_valid_i, s0_retire_pc_i, s0_retire_rd_i, s0_retire_val_i,
-        s0_store_valid_i, s0_store_addr_i, s0_store_data_i, s0_store_strb_i,
+        s0_store_valid_i, s0_store_addr_i, s0_store_data_i, s0_store_strb_i, s0_store_dirty_wb_i,
         s0_csr_we_i, s0_csr_addr_i, s0_csr_val_i,
         s0_trap_valid_i, s0_trap_cause_i, s0_chimera_oob_i
     };
@@ -345,6 +348,7 @@ module mosaic_trimode_dcls_ctrl #(
     logic [XLEN-1:0]           d0_st_addr;
     logic [XLEN-1:0]           d0_st_data;
     logic [7:0]                d0_st_strb;
+    logic                      d0_st_dirty_wb;
     logic                      d0_csr_we;
     logic [11:0]               d0_csr_addr;
     logic [XLEN-1:0]           d0_csr_val;
@@ -354,7 +358,7 @@ module mosaic_trimode_dcls_ctrl #(
 
     assign {
         d0_ret_v, d0_ret_pc, d0_ret_rd, d0_ret_val,
-        d0_st_v, d0_st_addr, d0_st_data, d0_st_strb,
+        d0_st_v, d0_st_addr, d0_st_data, d0_st_strb, d0_st_dirty_wb,
         d0_csr_we, d0_csr_addr, d0_csr_val,
         d0_trap_v, d0_trap_cause, d0_oob
     } = s0_sig_pipe_q[EFF_SKEW - 1];
@@ -443,7 +447,8 @@ module mosaic_trimode_dcls_ctrl #(
 
     assign err_ret_c  = |err_ret_lane_c;
     assign err_st_c   = (gd0_st_v  != g1_st_v) ||
-                        (gd0_st_v  && ((gd0_st_addr != c1_st_addr) || (gd0_st_data != c1_st_data) || (gd0_st_strb != c1_st_strb)));
+                        (gd0_st_v  && ((gd0_st_addr != c1_st_addr) || (gd0_st_data != c1_st_data) || (gd0_st_strb != c1_st_strb) ||
+                                       (d0_st_dirty_wb != s1_store_dirty_wb_i)));
     assign err_csr_c  = (gd0_csr_we != g1_csr_we) ||
                         (gd0_csr_we && ((gd0_csr_addr != g1_csr_addr) || (gd0_csr_val != c1_csr_val)));
     assign err_trap_c = (gd0_trap_v != g1_trap_v) ||
@@ -724,6 +729,7 @@ module mosaic_trimode_dcls_ctrl #(
     assign f_d0_st_addr_o       = d0_st_addr;
     assign f_d0_st_data_o       = d0_st_data;
     assign f_d0_st_strb_o       = d0_st_strb;
+    assign f_d0_st_dirty_wb_o   = d0_st_dirty_wb;
     assign f_c1_st_addr_o       = c1_st_addr;
     assign f_c1_st_data_o       = c1_st_data;
     assign f_c1_st_strb_o       = c1_st_strb;

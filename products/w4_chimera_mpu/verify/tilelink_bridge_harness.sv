@@ -20,6 +20,8 @@ module tilelink_bridge_harness (
 
     input  logic        dmem_req_valid_i,
     input  logic        dmem_req_we_i,
+    input  logic        dmem_req_dirty_wb_i,
+    input  logic        dmem_req_deny_dirty_wb_i,
     input  logic [63:0] dmem_req_addr_i,
     input  logic [2:0]  dmem_req_size_i,
     input  logic [7:0]  dmem_req_wstrb_i,
@@ -80,6 +82,8 @@ module tilelink_bridge_harness (
   logic [7:0]  tl_a_mask_o;
   logic [63:0] tl_a_data_o;
   logic        tl_a_corrupt_o;
+  logic        tl_a_dirty_wb_o;
+  logic        tl_a_deny_dirty_wb_o;
 
   logic        tl_b_ready_o;
 
@@ -140,6 +144,8 @@ module tilelink_bridge_harness (
       .dmem_req_valid_i  (dmem_req_valid_i),
       .dmem_req_ready_o  (dmem_req_ready_o),
       .dmem_req_we_i     (dmem_req_we_i),
+      .dmem_req_dirty_wb_i     (dmem_req_dirty_wb_i),
+      .dmem_req_deny_dirty_wb_i     (dmem_req_deny_dirty_wb_i),
       .dmem_req_addr_i   (dmem_req_addr_i),
       .dmem_req_size_i   (dmem_req_size_i),
       .dmem_req_wstrb_i  (dmem_req_wstrb_i),
@@ -166,6 +172,8 @@ module tilelink_bridge_harness (
       .tl_a_mask_o       (tl_a_mask_o),
       .tl_a_data_o       (tl_a_data_o),
       .tl_a_corrupt_o    (tl_a_corrupt_o),
+      .tl_a_dirty_wb_o    (tl_a_dirty_wb_o),
+      .tl_a_deny_dirty_wb_o    (tl_a_deny_dirty_wb_o),
       .tl_b_valid_i      (tl_b_valid_i),
       .tl_b_ready_o      (tl_b_ready_o),
       .tl_b_opcode_i     (tl_b_opcode_i),
@@ -378,6 +386,8 @@ module tilelink_bridge_harness (
         assert($stable(tl_a_mask_o));
         assert($stable(tl_a_data_o));
         assert($stable(tl_a_corrupt_o));
+        assert($stable(tl_a_dirty_wb_o));
+        assert($stable(tl_a_deny_dirty_wb_o));
       end
 
       // P2: Channel C valid/payload stability

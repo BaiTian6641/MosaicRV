@@ -343,6 +343,7 @@ module mosaic_smt_core #(
   mosaic_uop_pkg::mem_rsp_t h1_imem_rsp_s, h1_dmem_rsp_s;
 
   logic        h0_core_dmem_req_valid, h1_core_dmem_req_valid;
+  logic        h0_core_dmem_dirty_wb, h1_core_dmem_dirty_wb;
   logic        h0_core_dmem_req_ready, h1_core_dmem_req_ready;
   logic        h0_core_dmem_rsp_valid, h1_core_dmem_rsp_valid;
   logic        h0_core_dmem_rsp_ready, h1_core_dmem_rsp_ready;
@@ -635,6 +636,7 @@ module mosaic_smt_core #(
       .c0_dmem_req_valid_i     (coh_xbar_en_i && h0_core_dmem_req_valid),
       .c0_dmem_req_ready_o     (xbar_h0_dmem_req_ready),
       .c0_dmem_req_we_i        (h0_dmem_req_s.we),
+      .c0_dmem_req_dirty_wb_i  (h0_core_dmem_dirty_wb),
       .c0_dmem_req_addr_i      (h0_dmem_req_s.addr),
       .c0_dmem_req_size_i      (h0_dmem_req_s.size),
       .c0_dmem_req_wstrb_i     (h0_dmem_req_s.wstrb),
@@ -650,6 +652,7 @@ module mosaic_smt_core #(
       .c1_dmem_req_valid_i     (coh_xbar_en_i && h1_core_dmem_req_valid),
       .c1_dmem_req_ready_o     (xbar_h1_dmem_req_ready),
       .c1_dmem_req_we_i        (h1_dmem_req_s.we),
+      .c1_dmem_req_dirty_wb_i  (h1_core_dmem_dirty_wb),
       .c1_dmem_req_addr_i      (h1_dmem_req_s.addr),
       .c1_dmem_req_size_i      (h1_dmem_req_s.size),
       .c1_dmem_req_wstrb_i     (h1_dmem_req_s.wstrb),
@@ -690,6 +693,7 @@ module mosaic_smt_core #(
       .sh_dmem_req_valid_o     (sh_dmem_req_valid_o),
       .sh_dmem_req_ready_i     (sh_dmem_req_ready_i),
       .sh_dmem_req_we_o        (sh_dmem_req_we_o),
+      .sh_dmem_req_dirty_wb_o  (),
       .sh_dmem_req_addr_o      (sh_dmem_req_addr_o),
       .sh_dmem_req_size_o      (sh_dmem_req_size_o),
       .sh_dmem_req_wstrb_o     (sh_dmem_req_wstrb_o),
@@ -890,6 +894,7 @@ module mosaic_smt_core #(
       .imem_rsp_epoch       (h0_imem_rsp_epoch_i),
       .imem_rsp_len         (h0_imem_rsp_len_i),
       .dmem_req_valid       (h0_core_dmem_req_valid),
+      .dmem_req_dirty_wb    (h0_core_dmem_dirty_wb),
       .dmem_req             (h0_dmem_req_s),
       .dmem_req_ready       (h0_core_dmem_req_ready),
       .dmem_rsp_valid       (h0_core_dmem_rsp_valid),
@@ -1285,6 +1290,7 @@ module mosaic_smt_core #(
       .imem_rsp_epoch       (h1_imem_rsp_epoch_i),
       .imem_rsp_len         (h1_imem_rsp_len_i),
       .dmem_req_valid       (h1_core_dmem_req_valid),
+      .dmem_req_dirty_wb    (h1_core_dmem_dirty_wb),
       .dmem_req             (h1_dmem_req_s),
       .dmem_req_ready       (h1_core_dmem_req_ready),
       .dmem_rsp_valid       (h1_core_dmem_rsp_valid),

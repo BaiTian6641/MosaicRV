@@ -218,6 +218,25 @@ static inline uint64_t GetField(const T& port, int bit_off, int width) {
 }
 
 // Independent 64B-line golden reference memory + AXI4 slave model
+// A pre-tagged historical bank can replay the same public input transactions.
+// On that interface the marker is absent and all Puts look like ordinary stores.
+template <typename Model>
+static auto SetL1Writeback(Model& dut, unsigned mask, int) -> decltype(dut.tl_a_dirty_wb_i = mask, bool()) {
+  dut.tl_a_dirty_wb_i = mask;
+  return true;
+}
+template <typename Model>
+static bool SetL1Writeback(Model&, unsigned, long) { return false; }
+
+template <typename Model>
+static auto SetDeniedWriteback(Model& dut, unsigned mask, int) -> decltype(dut.tl_a_deny_dirty_wb_i = mask, bool()) {
+  const bool enabled = !*Verilated::commandArgsPlusMatch("w26_tie_off_dirty_deny");
+  dut.tl_a_deny_dirty_wb_i = enabled ? mask : 0;
+  return enabled;
+}
+template <typename Model>
+static bool SetDeniedWriteback(Model&, unsigned, long) { return false; }
+
 struct BankAxiHarness {
   Vmoxor_bank dut;
   std::unordered_map<uint64_t, Line64B> dram_lines;
@@ -230,6 +249,7 @@ struct BankAxiHarness {
   int      w_beat       = 0;
   bool     b_pending    = false;
   bool     hold_b       = false;
+  bool     hold_r       = false;
 
   // Programmable AXI fault injection
   bool     inj_r_err    = false;
@@ -279,6 +299,9 @@ struct BankAxiHarness {
     w_beat = 0;
     b_pending = false;
     hold_b = false;
+    hold_r = false;
+    SetL1Writeback(dut, 0, 0);
+    SetDeniedWriteback(dut, 0, 0);
     inj_r_err = false;
     inj_r_beat = -1;
     inj_b_err = false;
@@ -371,7 +394,7 @@ struct BankAxiHarness {
   void DriveAxiComb() {
     dut.axi_bvalid_i = b_pending && !hold_b;
     dut.axi_bresp_i  = (b_pending && inj_b_err) ? inj_b_resp : 0;
-    if (r_act) {
+    if (r_act && !hold_r) {
       dut.axi_rvalid_i = 1;
       int widx = ((r_base >> 3) + r_beat) & 7;
       bool err_here = inj_r_err && (inj_r_beat < 0 || inj_r_beat == r_beat);
@@ -1387,6 +1410,31 @@ static inline uint32_t ClusterSet(uint64_t pa) {
   return static_cast<uint32_t>((pa >> 6) & (CLUSTER_SETS - 1U));
 }
 
+struct RetirePoint {
+  uint64_t pc = 0;
+  unsigned visits = 0;
+  void Sample(uint64_t retired_pc) {
+    if (pc && retired_pc == pc) ++visits;
+  }
+};
+
+// The archived marker-aware cluster predates this read-only audit pin.
+template <typename Model>
+static auto DeniedDirtyMask(const Model& dut, int) -> decltype(dut.tlc_deny_dirty_wb_obs_o) {
+  return dut.tlc_deny_dirty_wb_obs_o;
+}
+template <typename Model>
+static unsigned DeniedDirtyMask(const Model&, long) { return 0; }
+
+struct SecondDirtyLine {
+  uint64_t pa = 0;
+  unsigned puts = 0, tagged = 0, denied = 0, word_mask = 0;
+  unsigned ar = 0, ar_after_x_error = 0, aw = 0, w = 0, b = 0;
+  unsigned cycle = 0, first_b_error = 0, first_clamp = 0, first_put = 0;
+  RetirePoint first_fault, first_ok, owner_done, peer_new, peer_bad;
+  bool Matches(uint64_t addr) const { return pa && (addr & ~63ULL) == pa; }
+};
+
 struct ClusterAuditHarness {
   std::unique_ptr<Vw4_cluster_top> dut;
   std::vector<uint8_t> mem;
@@ -1419,14 +1467,21 @@ struct ClusterAuditHarness {
   uint8_t write_response = 0;
   unsigned b_delay = 0, b_delay_left = 0;
   unsigned watched_ar = 0, watched_aw = 0, watched_w = 0, watched_b = 0;
+  unsigned good_writes_before_error = 0, failed_b = 0, ar_after_failed_b = 0;
+  unsigned owner_puts = 0, tagged_owner_puts = 0, owner_put_word_mask = 0;
   unsigned release_data_beats = 0, probe_data_beats = 0;
   uint64_t trap_loop_pc = 0;
   unsigned trap_loop_retires = 0;
   uint64_t old_loop_pc = 0;
   unsigned old_loop_retires = 0;
+  SecondDirtyLine second;
 
   bool Watched(uint64_t pa) const {
     return watch_writeback && (pa & ~63ULL) == watched_line;
+  }
+
+  uint8_t TargetBresp() const {
+    return Watched(wr_addr) && watched_b >= good_writes_before_error ? write_response : 0;
   }
 
   // Live L2 telemetry accumulators
@@ -1521,7 +1576,7 @@ struct ClusterAuditHarness {
     dut->m_axi_wready_i  = (wr_aw_got && !wr_b_pend) ? 1 : 0;
     dut->m_axi_bvalid_i  = wr_b_pend && b_delay_left == 0;
     dut->m_axi_bid_i     = wr_id;
-    dut->m_axi_bresp_i   = Watched(wr_addr) ? write_response : 0;
+    dut->m_axi_bresp_i   = TargetBresp();
   }
 
   void Step() {
@@ -1555,11 +1610,44 @@ struct ClusterAuditHarness {
     uint8_t  pre_ra   = dut->tlc_rel_ack_fire_obs_o;
     if (dut->tlc_release_data_fire_obs_o & 1U) ++release_data_beats;
     if (dut->tlc_probe_data_fire_obs_o & 1U) ++probe_data_beats;
+    const uint64_t owner_pa = uint64_t(dut->tlc_a_address_obs_o[0]) |
+                              (uint64_t(dut->tlc_a_address_obs_o[1]) << 32);
+    if ((dut->tlc_put_fire_obs_o & 1U) && Watched(owner_pa)) {
+      ++owner_puts;
+      if (dut->tlc_dirty_wb_obs_o & 1U) ++tagged_owner_puts;
+      owner_put_word_mask |= 1U << ((owner_pa >> 3) & 7U);
+    }
+    if (second.pa) {
+      ++second.cycle;
+      if (dut->rst_ni && dut->sentinel_fault_o && dut->cluster_bus_clamp_o && !second.first_clamp)
+        second.first_clamp = second.cycle;
+      if (b_f && Watched(wr_addr) && TargetBresp() && !second.first_b_error)
+        second.first_b_error = second.cycle;
+      if ((dut->tlc_put_fire_obs_o & 1U) && second.Matches(owner_pa)) {
+        if (!second.puts) second.first_put = second.cycle;
+        ++second.puts;
+        second.tagged += dut->tlc_dirty_wb_obs_o & 1U;
+        second.denied += DeniedDirtyMask(*dut, 0) & 1U;
+        second.word_mask |= 1U << ((owner_pa >> 3) & 7U);
+      }
+      second.ar += ar_f && second.Matches(ar_a);
+      second.ar_after_x_error += ar_f && second.Matches(ar_a) && second.first_b_error;
+      second.aw += aw_f && second.Matches(aw_a);
+      second.w += w_f && second.Matches(wr_addr);
+      second.b += b_f && second.Matches(wr_addr);
+      if (dut->retire_valid_obs_o & 1U)
+        second.owner_done.Sample(uint64_t(dut->retire_pc_obs_o[0]) |
+                                 (uint64_t(dut->retire_pc_obs_o[1]) << 32));
+    }
     const uint64_t peer_ret_pc = uint64_t(dut->retire_pc_obs_o[2]) |
                                  (uint64_t(dut->retire_pc_obs_o[3]) << 32);
     if (dut->retire_valid_obs_o & 2U) {
       if (trap_loop_pc && peer_ret_pc == trap_loop_pc) ++trap_loop_retires;
       if (old_loop_pc && peer_ret_pc == old_loop_pc) ++old_loop_retires;
+      second.first_fault.Sample(peer_ret_pc);
+      second.first_ok.Sample(peer_ret_pc);
+      second.peer_new.Sample(peer_ret_pc);
+      second.peer_bad.Sample(peer_ret_pc);
     }
 
     dut->clk_i = 1;
@@ -1589,7 +1677,10 @@ struct ClusterAuditHarness {
     }
 
     if (ar_f) {
-      if (Watched(ar_a)) ++watched_ar;
+      if (Watched(ar_a)) {
+        ++watched_ar;
+        if (failed_b) ++ar_after_failed_b;
+      }
       rd_active = true; rd_id = ar_id; rd_addr = ar_a; rd_len = ar_l; rd_burst = ar_b; rd_beat = 0;
       ++ar_cnt;
     } else if (r_f) {
@@ -1604,7 +1695,7 @@ struct ClusterAuditHarness {
     }
     if (w_f) {
       if (Watched(wr_addr)) ++watched_w;
-      if (!Watched(wr_addr) || write_response == 0)
+      if (TargetBresp() == 0)
         WriteWord64(BeatAddr(wr_addr, wr_burst, wr_beat), w_d, w_s);
       if (w_last) {
         wr_aw_got = false;
@@ -1613,7 +1704,10 @@ struct ClusterAuditHarness {
       }
       else ++wr_beat;
     } else if (b_f) {
-      if (Watched(wr_addr)) ++watched_b;
+      if (Watched(wr_addr)) {
+        if (TargetBresp() != 0) ++failed_b;
+        ++watched_b;
+      }
       wr_b_pend = false;
     } else if (wr_b_pend && b_delay_left) {
       --b_delay_left;
@@ -2453,7 +2547,12 @@ static void RunRealClusterAuditSuite() {
 
 // A failed AXI slave retains OLD. Hart 1 evicts the target, then either verifies
 // all eight NEW words or publishes the exact trapping PC and mcause to MMIO.
-static void RunDirtyWriteback(uint8_t response, bool sentinel, unsigned delay, bool solicited) {
+enum class DirtyOrigin { Release, Probe, PrivateCache };
+
+static void RunDirtyWriteback(uint8_t response, bool sentinel, unsigned delay, DirtyOrigin origin,
+                              unsigned good_writes = 0) {
+  const bool natural = origin == DirtyOrigin::PrivateCache;
+  const bool solicited = origin != DirtyOrigin::Release;
   const uint32_t target = solicited ? 0x80041000U : 0x80020240U;
   constexpr uint32_t trap_vector = 0x80001000U;
   constexpr uint32_t probe_trap_vector = 0x80001200U;
@@ -2467,6 +2566,7 @@ static void RunDirtyWriteback(uint8_t response, bool sentinel, unsigned delay, b
   h.watch_writeback = true;
   h.watched_line = target;
   h.b_delay = delay;
+  h.good_writes_before_error = good_writes;
 
   Rv64Asm program(kRamBase);
   program.Emit(Rv64Asm::Csrrs(A0, kCsrMhartid, X0));
@@ -2474,6 +2574,10 @@ static void RunDirtyWriteback(uint8_t response, bool sentinel, unsigned delay, b
   program.Emit(Rv64Asm::Nop());
   program.EmitLiU32(S0, target);
   program.Emit(Rv64Asm::Ld(T0, S0, 0));
+  if (natural) {
+    EmitStoreLine64(program, target, new_line);
+    program.Emit(Rv64Asm::FenceRwRw());
+  }
   EmitWriteMbox(program, 0, 1);
   program.Emit(Rv64Asm::Jal(X0, 0));
   program.Patch(branch_peer, Rv64Asm::Bne(A0, X0, static_cast<int32_t>(
@@ -2582,14 +2686,17 @@ static void RunDirtyWriteback(uint8_t response, bool sentinel, unsigned delay, b
     first_fault.WriteToRam(h.mem);
   }
 
-  h.ResetCluster(!solicited, solicited ? 3 : 0);
+  h.ResetCluster(natural || !solicited, solicited ? 3 : 0);
   h.dut->sentinel_en_i = sentinel;
-  AUDIT_CHECK(h.WaitMbox0Eq(1) && (!solicited || h.WaitMbox1Eq(peer_ready)) && h.watched_ar == 1,
+  AUDIT_CHECK(h.WaitMbox0Eq(1) && (!solicited || h.WaitMbox1Eq(peer_ready)) && h.watched_ar == 1 &&
+              h.watched_aw == 0 && LinesEqual(h.ReadLine(target), old_line),
               "dirty writeback: hart 0 warmed the target before fault injection");
   h.write_response = response;
   if (solicited) {
-    SetW512(reinterpret_cast<uint32_t*>(&h.dut->tlc_probe_wb_line_i), new_line);
-    h.dut->tlc_probe_dirty_i = 1;
+    if (!natural) {
+      SetW512(reinterpret_cast<uint32_t*>(&h.dut->tlc_probe_wb_line_i), new_line);
+      h.dut->tlc_probe_dirty_i = 1;
+    }
     h.SignalHostStep(1);
   } else {
     h.dut->tlc_rel_req_valid_i = h.dut->tlc_rel_req_dirty_i = 1;
@@ -2605,11 +2712,13 @@ static void RunDirtyWriteback(uint8_t response, bool sentinel, unsigned delay, b
   h.dut->tlc_probe_dirty_i = 0;
   h.Step();
   const unsigned beats = solicited ? h.probe_data_beats : h.release_data_beats;
-  AUDIT_CHECK(beats == 8 && h.rel_ack_fires[0] == unsigned(!solicited) &&
-              h.watched_aw == 1 && h.watched_w == 8 && h.watched_b == 1,
-              "dirty writeback: eight matching C beats, correct ack count, and one target writeback");
-  AUDIT_CHECK(LinesEqual(h.ReadLine(target), response ? old_line : new_line),
-              "dirty writeback: backing store reflects selected B response");
+  if (!natural) {
+    AUDIT_CHECK(beats == 8 && h.rel_ack_fires[0] == unsigned(!solicited) &&
+                h.watched_aw == 1 && h.watched_w == 8 && h.watched_b == 1,
+                "dirty writeback: eight matching C beats, correct ack count, and one target writeback");
+    AUDIT_CHECK(LinesEqual(h.ReadLine(target), response ? old_line : new_line),
+                "dirty writeback: backing store reflects selected B response");
+  }
 
   const unsigned warm_ar = h.watched_ar;
   if (!solicited) h.SignalHostStep(1);
@@ -2622,19 +2731,204 @@ static void RunDirtyWriteback(uint8_t response, bool sentinel, unsigned delay, b
   }
   std::printf("C%d ways=4:%d B=%u delay=%u sentinel=%d C=%u ack=%llu"
               " AW=%u W=%u B_count=%u peer_AR=%u RAS=%d fault=%d trap_retires=%u old_line_retires=%u peer=0x%llx mbox_pc=0x%llx\n",
-              solicited ? 6 : 5, CLUSTER_DATA_WAYS, response, delay, sentinel, beats,
+              natural ? 7 : (solicited ? 6 : 5), CLUSTER_DATA_WAYS, response, delay, sentinel, beats,
               static_cast<unsigned long long>(h.rel_ack_fires[0]), h.watched_aw, h.watched_w,
               h.watched_b, h.watched_ar - warm_ar, h.seen_uncorr, int(h.dut->sentinel_fault_o),
               h.trap_loop_retires, h.old_loop_retires,
               static_cast<unsigned long long>(h.dut->mailbox1_o),
               static_cast<unsigned long long>(h.dut->mailbox0_o));
-  AUDIT_CHECK(!h.old_loop_retires && (error ? (h.trap_loop_retires >= 2 && h.watched_ar == warm_ar &&
+  if (natural) {
+    unsigned backing_new = 0;
+    bool known_words = true;
+    const auto backing = h.ReadLine(target);
+    for (unsigned word = 0; word < 8; ++word) {
+      if (backing[word] == new_line[word]) ++backing_new;
+      else if (backing[word] != old_line[word]) known_words = false;
+    }
+    std::printf("NATURAL ways=4:%d B=%u delay=%u sentinel=%d good_before_error=%u"
+                " puts=%u tagged=%u offset_mask=0x%x failed_B=%u AR_after_failed_B=%u backing_NEW_words=%u\n",
+                CLUSTER_DATA_WAYS, response, delay, sentinel, good_writes, h.owner_puts, h.tagged_owner_puts,
+                h.owner_put_word_mask, h.failed_b, h.ar_after_failed_b, backing_new);
+    AUDIT_CHECK(!h.probe_data_beats && !h.release_data_beats && h.owner_puts > 0 &&
+                h.owner_puts == h.tagged_owner_puts && (error || h.owner_put_word_mask == 0xff),
+                "private dirty drain: hart 0 wrote a full line using tagged A Puts with zero injected C data");
+    const unsigned expected_bursts = error ? good_writes + 1 : 8;
+    AUDIT_CHECK(known_words && backing_new == (error ? good_writes : 8) &&
+                h.watched_aw == expected_bursts && h.watched_w == 8 * expected_bursts &&
+                h.watched_b == expected_bursts && h.failed_b == unsigned(error),
+                "private dirty drain: exact committed words and AXI write responses");
+  }
+  const bool no_later_ar = natural ? h.ar_after_failed_b == 0 : h.watched_ar == warm_ar;
+  AUDIT_CHECK(!h.old_loop_retires && (error ? (h.trap_loop_retires >= 2 && no_later_ar &&
                        (sentinel ? h.dut->cluster_bus_clamp_o && h.dut->mailbox1_o == (solicited ? peer_ready : 0)
                                  : h.dut->mailbox1_o == 5 && h.dut->mailbox0_o == watched_pc))
                     : (h.dut->mailbox1_o == success && h.watched_ar > warm_ar && h.trap_loop_retires == 0)),
               "dirty writeback: peer faults at the target load or verifies every NEW word");
   AUDIT_CHECK(h.seen_uncorr == error && bool(h.dut->sentinel_fault_o) == (sentinel && error),
               "dirty writeback: RAS and sentinel agree with injection");
+}
+
+// Compare in the hart so that a clamped MMIO store is never the result oracle.
+static uint64_t EmitVerifyLine(Rv64Asm& code, uint32_t pa, const Line64B& line, uint64_t mismatch_pc) {
+  code.EmitLiU32(S0, pa);
+  const uint64_t first_load = code.Pc();
+  for (unsigned word = 0; word < line.size(); ++word) {
+    code.Emit(Rv64Asm::Ld(T0, S0, 8 * word));
+    code.EmitLi64(T1, T2, line[word]);
+    code.Emit(Rv64Asm::Beq(T0, T1, 8));
+    code.Emit(Rv64Asm::Jal(X0, static_cast<int32_t>(mismatch_pc - code.Pc())));
+  }
+  return first_load;
+}
+
+static void RunSecondDirtyLine(uint8_t response, bool sentinel, bool same_bank) {
+  constexpr uint32_t x = 0x80041000;
+  const uint32_t y = same_bank ? x + 128 : x + 64;
+  constexpr uint32_t peer_base = 0x80004000, old_check = 0x80004800;
+  constexpr uint32_t bad_pc = 0x80004c00, trap_base = 0x80006000;
+  const auto old_x = MakeRaw64Line(0x11a5), new_x = MakeRaw64Line(0x22b6);
+  const auto old_y = MakeRaw64Line(0x33c7), new_y = MakeRaw64Line(0x44d8);
+  ClusterAuditHarness h;
+  auto& line = h.second;
+  line.pa = y;
+  h.watched_line = x;
+  h.watch_writeback = true;
+  h.b_delay = 9;
+  h.WriteLine(x, old_x);
+  h.WriteLine(y, old_y);
+  constexpr uint32_t scratch = 0x80180000;
+  for (unsigned i = 0; i < 8; ++i)
+    h.WriteLine(scratch + (y & 0x1fc0) + i * 0x2000, MakeRaw64Line(0xc500 + i));
+
+  Rv64Asm owner(kRamBase);
+  owner.Emit(Rv64Asm::Csrrs(A0, kCsrMhartid, X0));
+  owner.Emit(Rv64Asm::Beq(A0, X0, 8));
+  owner.Emit(Rv64Asm::Jal(X0, static_cast<int32_t>(peer_base - owner.Pc())));
+  for (const uint32_t pa : {x, y}) {
+    owner.EmitLiU32(S0, pa);
+    owner.Emit(Rv64Asm::Ld(T0, S0, 0));
+    EmitStoreLine64(owner, pa, pa == x ? new_x : new_y);
+  }
+  owner.Emit(Rv64Asm::FenceRwRw());
+  EmitVerifyLine(owner, x, new_x, bad_pc);
+  EmitVerifyLine(owner, y, new_y, bad_pc);
+  EmitWriteMbox(owner, 0, 1);
+  EmitWaitHostStep(owner, 2);
+  EmitEvictWbL1dLine(owner, y, scratch);
+  line.owner_done.pc = owner.Pc();
+  owner.Emit(Rv64Asm::Jal(X0, 0));
+  owner.WriteToRam(h.mem);
+
+  Rv64Asm peer(peer_base);
+  peer.EmitLiU32(T0, trap_base);
+  peer.Emit(Rv64Asm::Csrrw(X0, kCsrMtvec, T0));
+  EmitWriteMbox(peer, 1, 1);
+  EmitWaitHostStep(peer, 1);
+  peer.EmitLiU32(S0, x);
+  const uint64_t x_load = peer.Pc();
+  peer.Emit(Rv64Asm::Ld(T0, S0, 0));
+  peer.EmitLi64(T1, T2, new_x[0]);
+  peer.Emit(Rv64Asm::Beq(T0, T1, 8));
+  peer.Emit(Rv64Asm::Jal(X0, static_cast<int32_t>(bad_pc - peer.Pc())));
+  line.first_ok.pc = peer.Pc();
+  peer.Emit(Rv64Asm::Nop());
+  const uint64_t after_x = peer.Pc();
+  EmitWaitHostStep(peer, 3);
+  const uint64_t y_load = EmitVerifyLine(peer, y, new_y, old_check);
+  line.peer_new.pc = peer.Pc();
+  peer.Emit(Rv64Asm::Jal(X0, 0));
+  peer.WriteToRam(h.mem);
+  Rv64Asm old(old_check);
+  EmitVerifyLine(old, y, old_y, bad_pc);
+  h.old_loop_pc = old.Pc();
+  old.Emit(Rv64Asm::Jal(X0, 0));
+  old.WriteToRam(h.mem);
+  Rv64Asm bad(bad_pc);
+  line.peer_bad.pc = bad.Pc();
+  bad.Emit(Rv64Asm::Jal(X0, 0));
+  bad.WriteToRam(h.mem);
+
+  Rv64Asm trap(trap_base);
+  trap.Emit(Rv64Asm::Csrrs(T0, kCsrMcause, X0));
+  trap.Emit(Rv64Asm::Addi(T1, X0, 5));
+  trap.Emit(Rv64Asm::Beq(T0, T1, 8));
+  trap.Emit(Rv64Asm::Jal(X0, static_cast<int32_t>(bad_pc - trap.Pc())));
+  trap.Emit(Rv64Asm::Csrrs(T0, kCsrMepc, X0));
+  trap.EmitLiU32(T1, x_load);
+  const auto check_y = trap.Count();
+  trap.Emit(Rv64Asm::Nop());
+  trap.EmitLiU32(T1, after_x);
+  line.first_fault.pc = trap.Pc();
+  trap.Emit(Rv64Asm::Csrrw(X0, kCsrMepc, T1));
+  trap.Emit(Rv64Asm::Mret());
+  trap.Patch(check_y, Rv64Asm::Bne(T0, T1, static_cast<int32_t>(trap.Pc() - (trap_base + 4 * check_y))));
+  trap.EmitLiU32(T1, y_load);
+  trap.Emit(Rv64Asm::Beq(T0, T1, 8));
+  trap.Emit(Rv64Asm::Jal(X0, static_cast<int32_t>(bad_pc - trap.Pc())));
+  h.trap_loop_pc = trap.Pc();
+  trap.Emit(Rv64Asm::Jal(X0, 0));
+  trap.WriteToRam(h.mem);
+
+  h.ResetCluster(true, 3);
+  h.dut->sentinel_en_i = sentinel;
+  const bool ready = h.WaitMbox0Eq(1) && h.WaitMbox1Eq(1) &&
+                     !h.owner_puts && !h.watched_aw && !line.aw && !line.puts &&
+                     LinesEqual(h.ReadLine(x), old_x) && LinesEqual(h.ReadLine(y), old_y);
+  AUDIT_CHECK(ready && ((ClusterBank2(x) == ClusterBank2(y)) == same_bank),
+              "C8: hart 0 verified NEW in both private lines while both backing lines held OLD");
+  h.write_response = response;  // Only the AXI slave for X can return the injected error.
+  h.SignalHostStep(1);
+  for (unsigned i = 0; i < 30000 && !line.first_ok.visits && !line.first_fault.visits; ++i) h.Step();
+  const bool first_done = response ? line.first_fault.visits && !line.first_ok.visits :
+                                     line.first_ok.visits && !line.first_fault.visits;
+  const unsigned x_bursts = response ? 1 : 8;
+  AUDIT_CHECK(first_done && h.watched_aw == x_bursts && h.watched_w == 8 * x_bursts &&
+              h.owner_puts && h.tagged_owner_puts == h.owner_puts &&
+              h.watched_b == x_bursts && h.failed_b == unsigned(response != 0) &&
+              LinesEqual(h.ReadLine(x), response ? old_x : new_x) &&
+              bool(h.dut->cluster_bus_clamp_o) == bool(response && sentinel),
+              "C8: first line completed with the selected BRESP and hart 1 verified its load outcome");
+
+  h.SignalHostStep(2);
+  for (unsigned i = 0; i < 30000 && line.owner_done.visits < 2; ++i) h.Step();
+  const auto y_ar_before_peer = line.ar;
+  h.SignalHostStep(3);
+  for (unsigned i = 0; i < 30000 && h.trap_loop_retires < 2 && h.old_loop_retires < 2 &&
+       line.peer_new.visits < 2 && line.peer_bad.visits < 2; ++i) h.Step();
+  const bool clamped = response && sentinel;
+  const bool backing_old = LinesEqual(h.ReadLine(y), old_y);
+  const bool backing_new = LinesEqual(h.ReadLine(y), new_y);
+  const auto peer_ar = line.ar - y_ar_before_peer;
+  std::printf("C8 ways=4:%d B=%u sentinel=%d owner_verified=%d X_bank=%u Y_bank=%u"
+              " X_put=%u X_tag=%u X_AW=%u X_W=%u X_B=%u X_failed_B=%u X_fault=%u X_ok=%u X_B_error_cycle=%u"
+              " clamp_cycle=%u Y_first_put_cycle=%u Y_put=%u Y_tag=%u Y_deny=%u Y_mask=0x%x"
+              " Y_AW=%u Y_W=%u Y_B=%u Y_AR_after_X_error=%u Y_peer_AR=%u Y_backing_OLD=%d Y_backing_NEW=%d"
+              " owner_done=%u Y_NEW=%u Y_OLD=%u Y_fault=%u Y_bad=%u X_pc=0x%llx Y_pc=0x%llx\n",
+              CLUSTER_DATA_WAYS, response, sentinel, ready, ClusterBank2(x), ClusterBank2(y),
+              h.owner_puts, h.tagged_owner_puts, h.watched_aw, h.watched_w, h.watched_b, h.failed_b, line.first_fault.visits,
+              line.first_ok.visits, line.first_b_error, line.first_clamp, line.first_put,
+              line.puts, line.tagged, line.denied, line.word_mask, line.aw, line.w, line.b,
+              line.ar_after_x_error, peer_ar, backing_old, backing_new, line.owner_done.visits, line.peer_new.visits,
+              h.old_loop_retires, h.trap_loop_retires, line.peer_bad.visits,
+              static_cast<unsigned long long>(x_load), static_cast<unsigned long long>(y_load));
+  std::fflush(stdout);  // Keep the observation intact when stderr reports a failing control.
+  AUDIT_CHECK(!h.probe_data_beats && !h.release_data_beats && line.owner_done.visits >= 2 &&
+              !line.peer_bad.visits && h.seen_uncorr == bool(response) &&
+              bool(h.dut->sentinel_fault_o) == clamped && bool(h.dut->cluster_bus_clamp_o) == clamped,
+              "C8: owner finished eviction, no injected C payload, sentinel and RAS match the injection");
+  if (clamped) {
+    AUDIT_CHECK(line.first_b_error && line.first_clamp >= line.first_b_error &&
+                line.first_put >= line.first_clamp && line.puts == 8 && line.tagged == 8 &&
+                line.denied == 8 && line.word_mask == 0xff && !line.aw && !line.w && !line.b &&
+                backing_old && !line.ar_after_x_error && !peer_ar && h.trap_loop_retires >= 2 &&
+                !h.old_loop_retires && !line.peer_new.visits,
+                "C8: clamped Y reaches its bank without AXI writes and hart 1 faults precisely on Y");
+  } else {
+    AUDIT_CHECK(line.puts == 8 && line.tagged == 8 && !line.denied && line.word_mask == 0xff &&
+                line.aw == 8 && line.w == 64 && line.b == 8 && backing_new &&
+                line.peer_new.visits >= 2 && !h.old_loop_retires && !h.trap_loop_retires,
+                "C8: healthy Y drains exactly once per word and hart 1 verified the full NEW line");
+  }
 }
 
 #endif // AUDIT_MODE_CLUSTER
@@ -2645,12 +2939,28 @@ int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
 #ifdef AUDIT_MODE_CLUSTER
   const bool release_only = argc == 2 && std::strcmp(argv[1], "--writeback-only") == 0;
-  if (!release_only) RunRealClusterAuditSuite();
-  for (const uint8_t response : {0, 2, 3})
-    for (const bool sentinel : {false, true})
-      for (const unsigned delay : {0U, 9U})
-        for (const bool solicited : {false, true})
-          RunDirtyWriteback(response, sentinel, delay, solicited);
+  const bool natural_only = argc == 2 && std::strcmp(argv[1], "--natural-writeback-only") == 0;
+  const bool second_only = argc == 2 && std::strcmp(argv[1], "--second-dirty-only") == 0;
+  if (argc == 1) RunRealClusterAuditSuite();
+  if (argc == 1 || second_only)
+    for (const bool same_bank : {false, true})
+      for (const uint8_t response : {0, 2, 3})
+        for (const bool sentinel : {false, true}) RunSecondDirtyLine(response, sentinel, same_bank);
+  if (!second_only) {
+    for (const uint8_t response : {0, 2, 3})
+      for (const bool sentinel : {false, true})
+        for (const unsigned delay : {0U, 9U}) {
+          if (!natural_only) {
+            RunDirtyWriteback(response, sentinel, delay, DirtyOrigin::Release);
+            RunDirtyWriteback(response, sentinel, delay, DirtyOrigin::Probe);
+          }
+          if (!release_only) RunDirtyWriteback(response, sentinel, delay, DirtyOrigin::PrivateCache);
+        }
+    if (!release_only)
+      for (const uint8_t response : {2, 3})
+        for (const unsigned good_writes : {3U, 7U})
+          RunDirtyWriteback(response, false, 9, DirtyOrigin::PrivateCache, good_writes);
+  }
 #else
   RunFullBankAuditSuite();
 #endif

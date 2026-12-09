@@ -31,6 +31,7 @@ module trimode_dcls_safety_harness (
     input  logic [63:0] s0_store_addr_i,
     input  logic [63:0] s0_store_data_i,
     input  logic [7:0]  s0_store_strb_i,
+    input  logic        s0_store_dirty_wb_i,
     input  logic        s0_csr_we_i,
     input  logic [11:0] s0_csr_addr_i,
     input  logic [63:0] s0_csr_val_i,
@@ -45,6 +46,7 @@ module trimode_dcls_safety_harness (
     input  logic [63:0] s1_store_addr_i,
     input  logic [63:0] s1_store_data_i,
     input  logic [7:0]  s1_store_strb_i,
+    input  logic        s1_store_dirty_wb_i,
     input  logic        s1_csr_we_i,
     input  logic [11:0] s1_csr_addr_i,
     input  logic [63:0] s1_csr_val_i,
@@ -80,7 +82,7 @@ module trimode_dcls_safety_harness (
     logic [7:0]  fault_mask;
     logic [31:0] ls_cyc, fault_cnt;
     logic [6:0]  f_state_inv;
-    logic        f_codeword_ok, f_chk_armed, f_d0_st_v;
+    logic        f_codeword_ok, f_chk_armed, f_d0_st_v, f_d0_st_dirty_wb;
     logic [63:0] f_d0_st_addr, f_d0_st_data, f_c1_st_addr, f_c1_st_data;
     logic [7:0]  f_d0_st_strb, f_c1_st_strb;
     logic        f_cmp_mismatch, f_any_safety_fault;
@@ -126,6 +128,7 @@ module trimode_dcls_safety_harness (
         .s0_store_addr_i       (s0_store_addr_i),
         .s0_store_data_i       (s0_store_data_i),
         .s0_store_strb_i       (s0_store_strb_i),
+        .s0_store_dirty_wb_i   (s0_store_dirty_wb_i),
         .s0_csr_we_i           (s0_csr_we_i),
         .s0_csr_addr_i         (s0_csr_addr_i),
         .s0_csr_val_i          (s0_csr_val_i),
@@ -140,6 +143,7 @@ module trimode_dcls_safety_harness (
         .s1_store_addr_i       (s1_store_addr_i),
         .s1_store_data_i       (s1_store_data_i),
         .s1_store_strb_i       (s1_store_strb_i),
+        .s1_store_dirty_wb_i   (s1_store_dirty_wb_i),
         .s1_csr_we_i           (s1_csr_we_i),
         .s1_csr_addr_i         (s1_csr_addr_i),
         .s1_csr_val_i          (s1_csr_val_i),
@@ -183,6 +187,7 @@ module trimode_dcls_safety_harness (
         .f_d0_st_addr_o        (f_d0_st_addr),
         .f_d0_st_data_o        (f_d0_st_data),
         .f_d0_st_strb_o        (f_d0_st_strb),
+        .f_d0_st_dirty_wb_o    (f_d0_st_dirty_wb),
         .f_c1_st_addr_o        (f_c1_st_addr),
         .f_c1_st_data_o        (f_c1_st_data),
         .f_c1_st_strb_o        (f_c1_st_strb),
@@ -208,7 +213,8 @@ module trimode_dcls_safety_harness (
                 (f_d0_st_v != s1_store_valid_i ||
                  (f_d0_st_v && (f_d0_st_addr != f_c1_st_addr ||
                                 f_d0_st_data != f_c1_st_data ||
-                                f_d0_st_strb != f_c1_st_strb)) ||
+                                f_d0_st_strb != f_c1_st_strb ||
+                                f_d0_st_dirty_wb != s1_store_dirty_wb_i)) ||
                  f_cmp_mismatch || ecc_dbe_i)) begin
                 assert (!ext_st_v);
                 assert (bus_clamp);
@@ -220,6 +226,7 @@ module trimode_dcls_safety_harness (
                 assert (f_d0_st_addr == f_c1_st_addr);
                 assert (f_d0_st_data == f_c1_st_data);
                 assert (f_d0_st_strb == f_c1_st_strb);
+                assert (f_d0_st_dirty_wb == s1_store_dirty_wb_i);
                 assert (!f_cmp_mismatch && !ecc_dbe_i && !inj_fsm_seu_i);
                 assert (!bus_clamp);
                 assert (^err_dr == 1'b1);
@@ -302,6 +309,10 @@ module trimode_dcls_safety_harness (
             // Reachability covers across all 3 operating modes + staggered entry/exit + drain + fault
             cover (fsm_code == FS_FUSED_RUN);
             cover (fsm_code == FS_LOCKSTEP_RUN && ext_st_v);
+            cover (fsm_code == FS_LOCKSTEP_RUN && f_chk_armed && f_d0_st_v && s1_store_valid_i &&
+                   f_d0_st_addr == f_c1_st_addr && f_d0_st_data == f_c1_st_data &&
+                   f_d0_st_strb == f_c1_st_strb && f_d0_st_dirty_wb != s1_store_dirty_wb_i &&
+                   bus_clamp && !ext_st_v);
             cover (fsm_code == FS_LOCKSTEP_RUN && !s0_admit_hold && s1_admit_hold);
             cover (fsm_code == FS_LOCKSTEP_EXIT && ext_st_v);
             cover (fsm_code == FS_LOCKSTEP_EXIT && s0_admit_hold && !s1_admit_hold);

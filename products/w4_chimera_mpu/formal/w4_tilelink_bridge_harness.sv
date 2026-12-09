@@ -23,6 +23,8 @@ module w4_tilelink_bridge_harness (
 
     input  logic         dmem_req_valid_i,
     input  logic         dmem_req_we_i,
+    input  logic         dmem_req_dirty_wb_i,
+    input  logic         dmem_req_deny_dirty_wb_i,
     input  logic [63:0]  dmem_req_addr_i,
     input  logic [2:0]   dmem_req_size_i,
     input  logic [7:0]   dmem_req_wstrb_i,
@@ -93,6 +95,8 @@ module w4_tilelink_bridge_harness (
   logic [7:0]  tl_a_mask_o;
   logic [63:0] tl_a_data_o;
   logic        tl_a_corrupt_o;
+  logic        tl_a_dirty_wb_o;
+  logic        tl_a_deny_dirty_wb_o;
 
   logic        tl_b_ready_o;
 
@@ -158,6 +162,8 @@ module w4_tilelink_bridge_harness (
       .dmem_req_valid_i    (dmem_req_valid_i),
       .dmem_req_ready_o    (dmem_req_ready_o),
       .dmem_req_we_i       (dmem_req_we_i),
+      .dmem_req_dirty_wb_i       (dmem_req_dirty_wb_i),
+      .dmem_req_deny_dirty_wb_i       (dmem_req_deny_dirty_wb_i),
       .dmem_req_addr_i     (dmem_req_addr_i),
       .dmem_req_size_i     (dmem_req_size_i),
       .dmem_req_wstrb_i    (dmem_req_wstrb_i),
@@ -184,6 +190,8 @@ module w4_tilelink_bridge_harness (
       .tl_a_mask_o         (tl_a_mask_o),
       .tl_a_data_o         (tl_a_data_o),
       .tl_a_corrupt_o      (tl_a_corrupt_o),
+      .tl_a_dirty_wb_o      (tl_a_dirty_wb_o),
+      .tl_a_deny_dirty_wb_o      (tl_a_deny_dirty_wb_o),
       .tl_b_valid_i        (tl_b_valid_i),
       .tl_b_ready_o        (tl_b_ready_o),
       .tl_b_opcode_i       (tl_b_opcode_i),
@@ -263,6 +271,8 @@ module w4_tilelink_bridge_harness (
       // Inductive state invariants
       assert(f_tl_state_o <= 3'd4);
       assert(f_pb_state_o <= 2'd3);
+      if (f_req_is_imem_o) assert(!tl_a_dirty_wb_o);
+      if (f_req_is_imem_o) assert(!tl_a_deny_dirty_wb_o);
 
       // Channel A alignment including 64B (size=6) cache-line bursts
       if (tl_a_valid_o) begin
@@ -286,6 +296,11 @@ module w4_tilelink_bridge_harness (
     end
 
     if (f_past_valid && !rst_i && !$past(rst_i)) begin
+      if (tl_a_valid_o && !f_req_is_imem_o && $past(f_tl_state_o == 0)) begin
+        assert($past(dmem_req_valid_i && dmem_req_ready_o));
+        assert(tl_a_dirty_wb_o == $past(dmem_req_dirty_wb_i && dmem_req_we_i && !dmem_req_amo_i));
+        assert(tl_a_deny_dirty_wb_o == $past(dmem_req_dirty_wb_i && dmem_req_deny_dirty_wb_i && dmem_req_we_i && !dmem_req_amo_i));
+      end
       // Channel A valid/payload stability
       if ($past(tl_a_valid_o && !tl_a_ready_i)) begin
         assert(tl_a_valid_o);
@@ -294,6 +309,8 @@ module w4_tilelink_bridge_harness (
         assert($stable(tl_a_size_o));
         assert($stable(tl_a_source_o));
         assert($stable(tl_a_address_o));
+        assert($stable(tl_a_dirty_wb_o));
+        assert($stable(tl_a_deny_dirty_wb_o));
         assert($stable(tl_a_mask_o));
         assert($stable(tl_a_data_o));
       end
@@ -331,6 +348,10 @@ module w4_tilelink_bridge_harness (
     end
 
 `ifdef FORMAL_COVER
+    cover(!rst_i && tl_a_valid_o && !tl_a_ready_i && tl_a_dirty_wb_o);
+    cover(!rst_i && tl_a_valid_o && !tl_a_ready_i && tl_a_deny_dirty_wb_o);
+    cover(!rst_i && tl_a_valid_o && tl_a_ready_i && tl_a_opcode_o == 0 && !tl_a_dirty_wb_o);
+    cover(!rst_i && tl_a_valid_o && tl_a_ready_i && tl_a_opcode_o == 0 && !tl_a_deny_dirty_wb_o);
     // Cover 8-beat 64B (size=6) AcquireBlock -> 8-beat GrantData -> E GrantAck
     cover(!rst_i && tl_e_valid_o && tl_e_ready_i && (f_req_raw_size_o == 3'd6));
     // Cover 8-beat 64B dirty ProbeAckData (opcode=5) completing WHILE Channel A is stalled!

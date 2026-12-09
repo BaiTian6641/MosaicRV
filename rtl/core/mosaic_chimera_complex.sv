@@ -721,6 +721,7 @@ module mosaic_chimera_complex #(
         .imem_rsp_epoch             (imem_rsp_epoch_i),
         .imem_rsp_len               (imem_rsp_len_i),
         .dmem_req_valid             (core_dmem_req_valid_w),
+        .dmem_req_dirty_wb          (),
         .dmem_req                   (core_dmem_req_w),
         .dmem_req_ready             (core_dmem_req_ready_c),
         .dmem_rsp_valid             (core_dmem_rsp_valid_c),

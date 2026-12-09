@@ -6,6 +6,8 @@ pod_l0_prove
 pod_l0_cover
 mutant_pod_l0_rsp_race
 xbar_bmc
+xbar_origin_prove
+mutant_xbar_origin_label
 xbar_cover
 mutant_xbar_evict_wb
 mutant_xbar_fused_dma
@@ -27,6 +29,10 @@ mutant_pod_l0_rsp_race: mode bmc
 mutant_pod_l0_rsp_race: depth 8
 mutant_pod_l0_rsp_race: expect fail
 
+xbar_origin_prove: mode prove
+mutant_xbar_origin_label: mode bmc
+mutant_xbar_origin_label: depth 14
+mutant_xbar_origin_label: expect fail
 xbar_bmc: mode bmc
 xbar_bmc: depth 14
 xbar_cover: mode cover
@@ -39,7 +45,8 @@ mutant_xbar_fused_dma: depth 10
 mutant_xbar_fused_dma: expect fail
 
 [engines]
-smtbmc --nopresat z3
+xbar_origin_prove: abc pdr
+~xbar_origin_prove: smtbmc --nopresat z3
 
 [script]
 lrsc_prove: read -formal -sv -I. -DTOP0_FORMAL_LRSC mosaic_cfg_pkg.svh mosaic_reservation.sv top0_coherence_invariants.sv
@@ -59,6 +66,12 @@ pod_l0_cover: prep -flatten -top top0_pod_l0_harness
 
 mutant_pod_l0_rsp_race: read -formal -sv -I. -DTOP0_FORMAL_POD_L0 -DMOSAIC_POD_L0_MUTANT_RSP_SNOOP_RACE mosaic_tile_l0_pod_coh.sv top0_coherence_invariants.sv
 mutant_pod_l0_rsp_race: prep -flatten -top top0_pod_l0_harness
+
+xbar_origin_prove: read -formal -sv -I. -DTOP0_FORMAL_XBAR -DTOP0_XBAR_ORIGIN_ONLY mosaic_cfg_pkg.svh mosaic_coherence_dir.sv mosaic_dualcore_coh_xbar.sv top0_coherence_invariants.sv
+xbar_origin_prove: prep -flatten -top top0_xbar_harness
+
+mutant_xbar_origin_label: read -formal -sv -I. -DTOP0_FORMAL_XBAR -DTOP0_XBAR_WRONG_ORIGIN mosaic_cfg_pkg.svh mosaic_coherence_dir.sv mosaic_dualcore_coh_xbar.sv top0_coherence_invariants.sv
+mutant_xbar_origin_label: prep -flatten -top top0_xbar_harness
 
 xbar_bmc: read -formal -sv -I. -DTOP0_FORMAL_XBAR mosaic_cfg_pkg.svh mosaic_coherence_dir.sv mosaic_dualcore_coh_xbar.sv top0_coherence_invariants.sv
 xbar_bmc: prep -flatten -top top0_xbar_harness

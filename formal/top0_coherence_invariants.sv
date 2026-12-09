@@ -346,9 +346,11 @@ module top0_xbar_harness (
     input  logic        pod_fused_mode_i,
     input  logic        c0_dmem_req_valid_i,
     input  logic        c0_dmem_req_we_i,
+    input  logic        c0_dirty_origin_i,
     input  logic [1:0]  c0_line_sel_i,
     input  logic        c1_dmem_req_valid_i,
     input  logic        c1_dmem_req_we_i,
+    input  logic        c1_dirty_origin_i,
     input  logic [1:0]  c1_line_sel_i,
     input  logic        c0_coh_snoop_busy_i,
     input  logic        c1_coh_snoop_busy_i,
@@ -363,6 +365,16 @@ module top0_xbar_harness (
   wire [63:0] c1_addr = {56'h0000_0000_8000_00, c1_line_sel_i, 6'd0};
   wire [63:0] dma_addr = {56'h0000_0000_8000_00, dma_line_sel_i, 6'd0};
 
+  // The marker is independent of the address, source ID, strobes and data signature.
+  // Carry a copy in an ordinary payload bit to score both overlapping xbar slots.
+  wire c0_origin = c0_dirty_origin_i && c0_dmem_req_we_i;
+  wire c1_origin = c1_dirty_origin_i && c1_dmem_req_we_i;
+`ifdef TOP0_XBAR_WRONG_ORIGIN
+  wire c0_wb_label = c0_dmem_req_we_i; // Negative control: every CPU write is mislabeled.
+`else
+  wire c0_wb_label = c0_origin;
+`endif
+  logic        sh_dmem_req_dirty_wb_o;
   logic        c0_dmem_req_ready_o, c0_dmem_rsp_valid_o, c0_dmem_rsp_fault_o;
   logic [63:0] c0_dmem_rsp_rdata_o;
   logic        c1_dmem_req_ready_o, c1_dmem_rsp_valid_o, c1_dmem_rsp_fault_o;
@@ -392,10 +404,11 @@ module top0_xbar_harness (
       .c0_dmem_req_valid_i     (c0_dmem_req_valid_i),
       .c0_dmem_req_ready_o     (c0_dmem_req_ready_o),
       .c0_dmem_req_we_i        (c0_dmem_req_we_i),
+      .c0_dmem_req_dirty_wb_i  (c0_wb_label),
       .c0_dmem_req_addr_i      (c0_addr),
       .c0_dmem_req_size_i      (3'd3),
       .c0_dmem_req_wstrb_i     (8'hFF),
-      .c0_dmem_req_wdata_i     (64'hAAAA_0000_0000_0001),
+      .c0_dmem_req_wdata_i     (64'hAAAA_0000_0000_0001 | (64'(c0_origin) << 8)),
       .c0_dmem_req_amo_i       (1'b0),
       .c0_dmem_req_amo_op_i    (4'd0),
       .c0_dmem_req_aq_i        (1'b0),
@@ -407,10 +420,11 @@ module top0_xbar_harness (
       .c1_dmem_req_valid_i     (c1_dmem_req_valid_i),
       .c1_dmem_req_ready_o     (c1_dmem_req_ready_o),
       .c1_dmem_req_we_i        (c1_dmem_req_we_i),
+      .c1_dmem_req_dirty_wb_i  (c1_origin),
       .c1_dmem_req_addr_i      (c1_addr),
       .c1_dmem_req_size_i      (3'd3),
       .c1_dmem_req_wstrb_i     (8'hFF),
-      .c1_dmem_req_wdata_i     (64'hBBBB_0000_0000_0002),
+      .c1_dmem_req_wdata_i     (64'hBBBB_0000_0000_0002 | (64'(c1_origin) << 8)),
       .c1_dmem_req_amo_i       (1'b0),
       .c1_dmem_req_amo_op_i    (4'd0),
       .c1_dmem_req_aq_i        (1'b0),
@@ -447,6 +461,7 @@ module top0_xbar_harness (
       .sh_dmem_req_valid_o     (sh_dmem_req_valid_o),
       .sh_dmem_req_ready_i     (sh_dmem_req_ready_i),
       .sh_dmem_req_we_o        (sh_dmem_req_we_o),
+      .sh_dmem_req_dirty_wb_o  (sh_dmem_req_dirty_wb_o),
       .sh_dmem_req_addr_o      (sh_dmem_req_addr_o),
       .sh_dmem_req_size_o      (sh_dmem_req_size_o),
       .sh_dmem_req_wstrb_o     (sh_dmem_req_wstrb_o),
@@ -582,6 +597,14 @@ module top0_xbar_harness (
     end
     // Clean RAM handshake: sh_dmem_rsp_valid only when a request was issued (no spurious noise)
     if (!rst) begin
+      assert(sh_dmem_req_dirty_wb_o == (sh_dmem_req_valid_o && sh_dmem_req_wdata_o[8]));
+      if (sh_dmem_req_dirty_wb_o) assert(sh_dmem_req_we_o);
+      if (past_valid && !$past(rst) && $past(sh_dmem_req_valid_o && !sh_dmem_req_ready_i)) begin
+        assert(sh_dmem_req_valid_o);
+        assert($stable({sh_dmem_req_dirty_wb_o, sh_dmem_req_we_o, sh_dmem_req_addr_o,
+                        sh_dmem_req_wstrb_o, sh_dmem_req_wdata_o}));
+      end
+`ifndef TOP0_XBAR_ORIGIN_ONLY
       // P0-15a: Fused-mode external DMA write MUST NOT issue its own RAM write
       // (payload 64'hDDDD_0000_0000_0003) while either core's snoop drain has not completed!
       if (pod_fused_mode_i && fused_dma_pend_q && !fused_dma_drained_q) begin
@@ -595,10 +618,14 @@ module top0_xbar_harness (
       if (!pod_fused_mode_i && c0_evwb_pend_q && c0_evwb_need_snoop_q) begin
         assert(!(sh_dmem_req_valid_o && sh_dmem_req_we_o &&
                  (sh_dmem_req_addr_o[7:6] == c0_evwb_new_lsel_q) &&
-                 (sh_dmem_req_wdata_o == 64'hAAAA_0000_0000_0001)));
+                 ((sh_dmem_req_wdata_o & ~64'h100) == 64'hAAAA_0000_0000_0001)));
       end
+`endif
 
 `ifdef FORMAL_COVER
+      cover(sh_dmem_req_dirty_wb_o && !sh_dmem_req_ready_i && sh_dmem_req_wdata_o[3:0] == 4'd1);
+      cover(sh_dmem_req_dirty_wb_o &&  sh_dmem_req_ready_i && sh_dmem_req_wdata_o[3:0] == 4'd2);
+      cover(fused_dma_pend_q && sh_dmem_req_valid_o && sh_dmem_req_ready_i && sh_dmem_req_dirty_wb_o);
       cover(pod_fused_mode_i && fused_dma_pend_q && fused_dma_drained_q &&
             sh_dmem_req_valid_o && sh_dmem_req_we_o && (sh_dmem_req_addr_o == fused_dma_addr_q));
       cover(!pod_fused_mode_i && c0_evwb_pend_q && !c0_evwb_need_snoop_q &&

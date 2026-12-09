@@ -115,6 +115,7 @@ module w4_chimera_mpu_top #(
     output logic                          dmem_req_valid_o,
     input  logic                          dmem_req_ready_i,
     output logic                          dmem_req_we_o,
+    output logic                          dmem_req_dirty_wb_o,
     output logic [XLEN-1:0]               dmem_req_addr_o,
     output logic [2:0]                    dmem_req_size_o,
     output logic [7:0]                    dmem_req_wstrb_o,
@@ -472,6 +473,7 @@ module w4_chimera_mpu_top #(
 
       // Data memory port
       .dmem_req_valid       (dmem_req_valid_o),
+      .dmem_req_dirty_wb    (dmem_req_dirty_wb_o),
       .dmem_req             (core_dmem_req),
       .dmem_req_ready       (dmem_req_ready_i),
       .dmem_rsp_valid       (dmem_rsp_valid_i),

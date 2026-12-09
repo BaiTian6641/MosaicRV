@@ -71,6 +71,7 @@ module mosaic_dualcore_coh_xbar #(
     input  logic        c0_dmem_req_valid_i,
     output logic        c0_dmem_req_ready_o,
     input  logic        c0_dmem_req_we_i,
+    input  logic        c0_dmem_req_dirty_wb_i = 1'b0,
     input  logic [63:0] c0_dmem_req_addr_i,
     input  logic [2:0]  c0_dmem_req_size_i,
     input  logic [7:0]  c0_dmem_req_wstrb_i,
@@ -88,6 +89,7 @@ module mosaic_dualcore_coh_xbar #(
     input  logic        c1_dmem_req_valid_i,
     output logic        c1_dmem_req_ready_o,
     input  logic        c1_dmem_req_we_i,
+    input  logic        c1_dmem_req_dirty_wb_i = 1'b0,
     input  logic [63:0] c1_dmem_req_addr_i,
     input  logic [2:0]  c1_dmem_req_size_i,
     input  logic [7:0]  c1_dmem_req_wstrb_i,
@@ -138,6 +140,7 @@ module mosaic_dualcore_coh_xbar #(
     output logic        sh_dmem_req_valid_o,
     input  logic        sh_dmem_req_ready_i,
     output logic        sh_dmem_req_we_o,
+    output logic        sh_dmem_req_dirty_wb_o,
     output logic [63:0] sh_dmem_req_addr_o,
     output logic [2:0]  sh_dmem_req_size_o,
     output logic [7:0]  sh_dmem_req_wstrb_o,
@@ -219,6 +222,7 @@ module mosaic_dualcore_coh_xbar #(
   logic        cur_is_all_q;
   logic [2:0]  cur_dir_op_q;
   logic        cur_we_q;
+  logic        cur_dirty_wb_q;
   logic [63:0] cur_addr_q;
   logic [2:0]  cur_size_q;
   logic [7:0]  cur_wstrb_q;
@@ -236,6 +240,7 @@ module mosaic_dualcore_coh_xbar #(
   logic        drain_src_q;     // 0=c0, 1=c1
   logic        drain_wb_seen_q;
   logic        drain_we_q;
+  logic        drain_dirty_wb_q;
   logic [63:0] drain_addr_q;
   logic [2:0]  drain_size_q;
   logic [7:0]  drain_wstrb_q;
@@ -441,6 +446,7 @@ module mosaic_dualcore_coh_xbar #(
   always_comb begin
     sh_dmem_req_valid_o  = 1'b0;
     sh_dmem_req_we_o     = 1'b0;
+    sh_dmem_req_dirty_wb_o = 1'b0;
     sh_dmem_req_addr_o   = 64'd0;
     sh_dmem_req_size_o   = 3'd3;
     sh_dmem_req_wstrb_o  = 8'hFF;
@@ -453,6 +459,7 @@ module mosaic_dualcore_coh_xbar #(
       if (in_drain_state_c && drain_ram_req_q) begin
         sh_dmem_req_valid_o  = 1'b1;
         sh_dmem_req_we_o     = drain_we_q;
+        sh_dmem_req_dirty_wb_o = drain_dirty_wb_q;
         sh_dmem_req_addr_o   = drain_addr_q;
         sh_dmem_req_size_o   = drain_size_q;
         sh_dmem_req_wstrb_o  = drain_wstrb_q;
@@ -464,6 +471,7 @@ module mosaic_dualcore_coh_xbar #(
       end else if (state_q == X_RAM_REQ) begin
         sh_dmem_req_valid_o  = 1'b1;
         sh_dmem_req_we_o     = cur_we_q;
+        sh_dmem_req_dirty_wb_o = cur_dirty_wb_q;
         sh_dmem_req_addr_o   = cur_addr_q;
         sh_dmem_req_size_o   = cur_size_q;
         sh_dmem_req_wstrb_o  = cur_wstrb_q;
@@ -621,6 +629,7 @@ module mosaic_dualcore_coh_xbar #(
       cur_is_all_q          <= 1'b0;
       cur_dir_op_q          <= OP_GETS;
       cur_we_q              <= 1'b0;
+      cur_dirty_wb_q        <= 1'b0;
       cur_addr_q            <= 64'd0;
       cur_size_q            <= 3'd3;
       cur_wstrb_q           <= 8'hFF;
@@ -636,6 +645,7 @@ module mosaic_dualcore_coh_xbar #(
       drain_src_q           <= 1'b0;
       drain_wb_seen_q       <= 1'b0;
       drain_we_q            <= 1'b0;
+      drain_dirty_wb_q      <= 1'b0;
       drain_addr_q          <= 64'd0;
       drain_size_q          <= 3'd3;
       drain_wstrb_q         <= 8'hFF;
@@ -837,6 +847,8 @@ module mosaic_dualcore_coh_xbar #(
 
             if (take_v) begin
               cur_src_q    <= src_v;
+              cur_dirty_wb_q <= (idle_pick_c0_c && c0_dmem_req_dirty_wb_i) ||
+                                (idle_pick_c1_c && c1_dmem_req_dirty_wb_i);
               cur_is_upg_q <= is_upg_v;
               cur_is_all_q <= is_all_v;
               cur_dir_op_q <= dop_v;
@@ -963,6 +975,7 @@ module mosaic_dualcore_coh_xbar #(
               drain_src_q     <= 1'b0;
               drain_rr_q      <= 1'b1;
               drain_we_q      <= c0_dmem_req_we_i;
+              drain_dirty_wb_q <= c0_dmem_req_dirty_wb_i;
               drain_addr_q    <= c0_dmem_req_addr_i;
               drain_size_q    <= c0_dmem_req_size_i;
               drain_wstrb_q   <= c0_dmem_req_wstrb_i;
@@ -987,6 +1000,7 @@ module mosaic_dualcore_coh_xbar #(
               drain_src_q     <= 1'b1;
               drain_rr_q      <= 1'b0;
               drain_we_q      <= c1_dmem_req_we_i;
+              drain_dirty_wb_q <= c1_dmem_req_dirty_wb_i;
               drain_addr_q    <= c1_dmem_req_addr_i;
               drain_size_q    <= c1_dmem_req_size_i;
               drain_wstrb_q   <= c1_dmem_req_wstrb_i;

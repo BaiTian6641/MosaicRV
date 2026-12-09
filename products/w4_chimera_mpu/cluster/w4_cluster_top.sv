@@ -371,6 +371,10 @@ module w4_cluster_top #(
     output logic [NUM_CORES-1:0]              tlc_c_beat_fire_obs_o,
     output logic [NUM_CORES-1:0]              tlc_release_data_fire_obs_o,
     output logic [NUM_CORES-1:0]              tlc_probe_data_fire_obs_o,
+    output logic [NUM_CORES-1:0]              tlc_put_fire_obs_o,
+    output logic [NUM_CORES-1:0]              tlc_dirty_wb_obs_o,
+    output logic [NUM_CORES-1:0]              tlc_deny_dirty_wb_obs_o,
+    output logic [NUM_CORES*XLEN-1:0]         tlc_a_address_obs_o,
     output logic [NUM_CORES-1:0]              retire_valid_obs_o,
     output logic [NUM_CORES*XLEN-1:0]         retire_pc_obs_o,
     output logic [NUM_CORES-1:0]              tlc_rel_ack_fire_obs_o,
@@ -532,6 +536,7 @@ module w4_cluster_top #(
   logic [NUM_CORES-1:0] core_dmem_req_valid;
   logic [NUM_CORES-1:0] core_dmem_req_ready;
   logic [NUM_CORES-1:0] core_dmem_req_we;
+  logic [NUM_CORES-1:0] core_dmem_req_dirty_wb;
   logic [XLEN-1:0]      core_dmem_req_addr   [0:NUM_CORES-1];
   logic [2:0]           core_dmem_req_size   [0:NUM_CORES-1];
   logic [7:0]           core_dmem_req_wstrb  [0:NUM_CORES-1];
@@ -860,6 +865,7 @@ module w4_cluster_top #(
           .dmem_req_valid_o    (core_dmem_req_valid[c]),
           .dmem_req_ready_i    (core_dmem_req_ready[c]),
           .dmem_req_we_o       (core_dmem_req_we[c]),
+          .dmem_req_dirty_wb_o (core_dmem_req_dirty_wb[c]),
           .dmem_req_addr_o     (core_dmem_req_addr[c]),
           .dmem_req_size_o     (core_dmem_req_size[c]),
           .dmem_req_wstrb_o    (core_dmem_req_wstrb[c]),
@@ -1062,6 +1068,7 @@ module w4_cluster_top #(
             .c0_dmem_req_valid_o    (core_dmem_req_valid[C0]),
             .c0_dmem_req_ready_i    (core_dmem_req_ready[C0]),
             .c0_dmem_req_we_o       (core_dmem_req_we[C0]),
+            .c0_dmem_req_dirty_wb_o (core_dmem_req_dirty_wb[C0]),
             .c0_dmem_req_addr_o     (core_dmem_req_addr[C0]),
             .c0_dmem_req_size_o     (core_dmem_req_size[C0]),
             .c0_dmem_req_wstrb_o    (core_dmem_req_wstrb[C0]),
@@ -1096,6 +1103,7 @@ module w4_cluster_top #(
             .c1_dmem_req_valid_o    (core_dmem_req_valid[C1]),
             .c1_dmem_req_ready_i    (core_dmem_req_ready[C1]),
             .c1_dmem_req_we_o       (core_dmem_req_we[C1]),
+            .c1_dmem_req_dirty_wb_o (core_dmem_req_dirty_wb[C1]),
             .c1_dmem_req_addr_o     (core_dmem_req_addr[C1]),
             .c1_dmem_req_size_o     (core_dmem_req_size[C1]),
             .c1_dmem_req_wstrb_o    (core_dmem_req_wstrb[C1]),
@@ -1115,6 +1123,7 @@ module w4_cluster_top #(
 
             .sh_dmem_req_valid_o    (),
             .sh_dmem_req_we_o       (),
+            .sh_dmem_req_dirty_wb_o (),
             .sh_dmem_req_addr_o     (),
             .sh_dmem_req_size_o     (),
             .sh_dmem_req_wstrb_o    (),
@@ -1268,6 +1277,7 @@ module w4_cluster_top #(
             .c0_dmem_req_valid_o    (core_dmem_req_valid[C0]),
             .c0_dmem_req_ready_i    (core_dmem_req_ready[C0]),
             .c0_dmem_req_we_o       (core_dmem_req_we[C0]),
+            .c0_dmem_req_dirty_wb_o (core_dmem_req_dirty_wb[C0]),
             .c0_dmem_req_addr_o     (core_dmem_req_addr[C0]),
             .c0_dmem_req_size_o     (core_dmem_req_size[C0]),
             .c0_dmem_req_wstrb_o    (core_dmem_req_wstrb[C0]),
@@ -1302,6 +1312,7 @@ module w4_cluster_top #(
             .c1_dmem_req_valid_o    (core_dmem_req_valid[C1]),
             .c1_dmem_req_ready_i    (core_dmem_req_ready[C1]),
             .c1_dmem_req_we_o       (core_dmem_req_we[C1]),
+            .c1_dmem_req_dirty_wb_o (core_dmem_req_dirty_wb[C1]),
             .c1_dmem_req_addr_o     (core_dmem_req_addr[C1]),
             .c1_dmem_req_size_o     (core_dmem_req_size[C1]),
             .c1_dmem_req_wstrb_o    (core_dmem_req_wstrb[C1]),
@@ -1321,6 +1332,7 @@ module w4_cluster_top #(
 
             .sh_dmem_req_valid_o    (),
             .sh_dmem_req_we_o       (),
+            .sh_dmem_req_dirty_wb_o (),
             .sh_dmem_req_addr_o     (),
             .sh_dmem_req_size_o     (),
             .sh_dmem_req_wstrb_o    (),
@@ -1605,6 +1617,7 @@ module w4_cluster_top #(
   logic [NUM_CORES-1:0]   dmem_is_mmio_c;
   logic [NUM_CORES-1:0]   dmem_is_nc_c;
   logic [NUM_CORES-1:0]   dmem_bus_blocked_c;
+  logic [NUM_CORES-1:0]   dmem_clamp_custody_c;
   logic [NUM_CORES-1:0]   dmem_dirty_conflict_c;
   logic [CORE_W-1:0]      dmem_dirty_owner_c  [0:NUM_CORES-1];
   logic [NUM_CORES-1:0]   dmem_dirty_is_all_c;
@@ -1729,6 +1742,12 @@ module w4_cluster_top #(
       // Safety clamp / dynamic core fence blocks writes & external requests
       dmem_bus_blocked_c[c] = (!xver_core_bus_en_w[c] && core_dmem_req_we[c]) ||
                               (cluster_bus_clamp_c && core_dmem_req_we[c]);
+
+      // The private cache retires an emitted line beat even on a local error.
+      // Before acknowledging a clamped drain, transfer its physical address
+      // to the owning bank for quarantine. The bank issues no memory write.
+      dmem_clamp_custody_c[c] = dmem_bus_blocked_c[c] && core_dmem_req_dirty_wb[c] &&
+                                !dmem_is_mmio_c[c] && !dmem_is_nc_c[c] && !core_dmem_req_amo[c];
 
       // Eligible AMO Beat-1 starters when lock is currently free
       amo_req_vec_c[c] = !amo_lock_q && core_dmem_req_valid[c] && !dmem_is_mmio_c[c] &&
@@ -2668,7 +2687,7 @@ module w4_cluster_top #(
           core_dmem_wr_inflight_q[c] <= 1'b0;
         end
         if (core_dmem_req_valid[c] && core_dmem_req_ready[c]) begin
-          if (dmem_bus_blocked_c[c]) begin
+          if (dmem_bus_blocked_c[c] && !dmem_clamp_custody_c[c]) begin
             core_dmem_clamp_rsp_q[c] <= 1'b1;
           end else begin
             core_dmem_inflight_q[c]    <= 1'b1;
@@ -2688,7 +2707,8 @@ module w4_cluster_top #(
       can_issue = !core_dmem_inflight_q[c] && !core_dmem_clamp_rsp_q[c] &&
                   !dmem_dirty_conflict_c[c] && !dmem_amo_blocked_c[c];
       br_dmem_req_valid_c[c]   = core_dmem_req_valid[c] && can_issue &&
-                                 !dmem_is_mmio_c[c] && !dmem_is_nc_c[c] && !dmem_bus_blocked_c[c];
+                                 !dmem_is_mmio_c[c] && !dmem_is_nc_c[c] &&
+                                 (!dmem_bus_blocked_c[c] || dmem_clamp_custody_c[c]);
       mmio_core_req_valid_c[c] = core_dmem_req_valid[c] && can_issue &&
                                  dmem_is_mmio_c[c] && !dmem_bus_blocked_c[c];
       nc_core_req_valid_c[c]   = core_dmem_req_valid[c] && can_issue &&
@@ -2701,7 +2721,7 @@ module w4_cluster_top #(
       logic can_issue;
       can_issue = !core_dmem_inflight_q[c] && !core_dmem_clamp_rsp_q[c] &&
                   !dmem_dirty_conflict_c[c] && !dmem_amo_blocked_c[c];
-      if (dmem_bus_blocked_c[c]) begin
+      if (dmem_bus_blocked_c[c] && !dmem_clamp_custody_c[c]) begin
         core_dmem_req_ready[c] = !core_dmem_inflight_q[c] && !core_dmem_clamp_rsp_q[c];
       end else if (dmem_is_mmio_c[c]) begin
         core_dmem_req_ready[c] = can_issue && mmio_core_req_ready_w[c];
@@ -2746,6 +2766,7 @@ module w4_cluster_top #(
   //    Connected 1:1 to Master Ports [0..NUM_CORES-1] of `mosaic_l2_coh_dir`
   // =========================================================================
   logic [NUM_CORES-1:0]           l2_tl_a_valid;
+  logic [NUM_CORES-1:0]           l2_tl_a_dirty_wb, l2_tl_a_deny_dirty_wb;
   logic [NUM_CORES-1:0]           l2_tl_a_ready;
   logic [NUM_CORES*3-1:0]         l2_tl_a_opcode;
   logic [NUM_CORES*3-1:0]         l2_tl_a_param;
@@ -2897,6 +2918,8 @@ module w4_cluster_top #(
         .dmem_req_valid_i  (br_dmem_req_valid_c[m]),
         .dmem_req_ready_o  (br_dmem_req_ready_w[m]),
         .dmem_req_we_i     (core_dmem_req_we[m]),
+        .dmem_req_dirty_wb_i (core_dmem_req_dirty_wb[m]),
+        .dmem_req_deny_dirty_wb_i (dmem_clamp_custody_c[m]),
         .dmem_req_addr_i   (core_dmem_req_addr[m]),
         .dmem_req_size_i   (core_dmem_req_size[m]),
         .dmem_req_wstrb_i  (core_dmem_req_wstrb[m]),
@@ -2914,6 +2937,8 @@ module w4_cluster_top #(
         .snoop_inv_pa_o    (br_snoop_pa_w),
         .ztso_snoop_busy_i (l2_ztso_snoop_busy_c[m]),
         .tl_a_valid_o      (l2_tl_a_valid[m]),
+        .tl_a_dirty_wb_o   (l2_tl_a_dirty_wb[m]),
+        .tl_a_deny_dirty_wb_o (l2_tl_a_deny_dirty_wb[m]),
         .tl_a_ready_i      (l2_tl_a_ready[m]),
         .tl_a_opcode_o     (l2_tl_a_opcode[m*3 +: 3]),
         .tl_a_param_o      (l2_tl_a_param[m*3 +: 3]),
@@ -3030,6 +3055,11 @@ module w4_cluster_top #(
     assign tlc_c_beat_fire_obs_o[m]  = br_c_valid_w && br_c_ready_c;
     assign tlc_release_data_fire_obs_o[m] = br_c_valid_w && br_c_ready_c && (br_c_opcode_w == 3'd7);
     assign tlc_probe_data_fire_obs_o[m] = br_c_valid_w && br_c_ready_c && (br_c_opcode_w == 3'd5);
+    assign tlc_put_fire_obs_o[m] = l2_tl_a_valid[m] && l2_tl_a_ready[m] &&
+                                   (l2_tl_a_opcode[m*3 +: 3] <= 3'd1);
+    assign tlc_a_address_obs_o[m*XLEN +: XLEN] = br_a_addr_w;
+    assign tlc_dirty_wb_obs_o[m] = l2_tl_a_dirty_wb[m];
+    assign tlc_deny_dirty_wb_obs_o[m] = l2_tl_a_deny_dirty_wb[m];
     assign retire_valid_obs_o[m] = core_ret_valid_w[m];
     assign retire_pc_obs_o[m*XLEN +: XLEN] = core_ret_pc_w[m];
     assign tlc_rel_ack_fire_obs_o[m] = l2_tl_d_valid[m] && l2_tl_d_ready[m] &&
@@ -3290,6 +3320,8 @@ module w4_cluster_top #(
       .ztso_snoop_pa_o          (l2_ztso_snoop_pa),
       .ztso_snoop_busy_i        (l2_ztso_snoop_busy_c),
       .tl_a_valid_i             (l2_tl_a_valid),
+      .tl_a_dirty_wb_i          (l2_tl_a_dirty_wb),
+      .tl_a_deny_dirty_wb_i     (l2_tl_a_deny_dirty_wb),
       .tl_a_ready_o             (l2_tl_a_ready),
       .tl_a_opcode_i            (l2_tl_a_opcode),
       .tl_a_param_i             (l2_tl_a_param),

@@ -206,6 +206,7 @@ module mosaic_fused_dualcore #(
     output logic                          c0_dmem_req_valid_o,
     input  logic                          c0_dmem_req_ready_i,
     output logic                          c0_dmem_req_we_o,
+    output logic                          c0_dmem_req_dirty_wb_o,
     output logic [FUS_XLEN-1:0]           c0_dmem_req_addr_o,
     output logic [2:0]                    c0_dmem_req_size_o,
     output logic [FUS_XLEN/8-1:0]         c0_dmem_req_wstrb_o,
@@ -240,6 +241,7 @@ module mosaic_fused_dualcore #(
     output logic                          c1_dmem_req_valid_o,
     input  logic                          c1_dmem_req_ready_i,
     output logic                          c1_dmem_req_we_o,
+    output logic                          c1_dmem_req_dirty_wb_o,
     output logic [FUS_XLEN-1:0]           c1_dmem_req_addr_o,
     output logic [2:0]                    c1_dmem_req_size_o,
     output logic [FUS_XLEN/8-1:0]         c1_dmem_req_wstrb_o,
@@ -343,6 +345,7 @@ module mosaic_fused_dualcore #(
     output logic                          sh_dmem_req_valid_o,
     input  logic                          sh_dmem_req_ready_i = 1'b0,
     output logic                          sh_dmem_req_we_o,
+    output logic                          sh_dmem_req_dirty_wb_o,
     output logic [FUS_XLEN-1:0]           sh_dmem_req_addr_o,
     output logic [2:0]                    sh_dmem_req_size_o,
     output logic [FUS_XLEN/8-1:0]         sh_dmem_req_wstrb_o,
@@ -527,6 +530,7 @@ module mosaic_fused_dualcore #(
 
   // Core DMEM, Xbar, and True-Pod Tile-L0 Accelerator (l0a) wires
   logic        c0_core_dmem_req_valid, c1_core_dmem_req_valid;
+  logic        c0_core_dmem_req_dirty_wb, c1_core_dmem_req_dirty_wb;
   logic        c0_core_dmem_req_ready, c1_core_dmem_req_ready;
   logic        c0_core_dmem_rsp_valid, c1_core_dmem_rsp_valid;
   logic        c0_core_dmem_rsp_ready, c1_core_dmem_rsp_ready;
@@ -541,6 +545,7 @@ module mosaic_fused_dualcore #(
 
   // Unified downstream DMEM request/response channel (shared by direct RAM & u_coh_xbar)
   logic                     dn0_req_valid_c, dn1_req_valid_c;
+  logic                     dn0_dirty_wb_c, dn1_dirty_wb_c;
   mosaic_uop_pkg::mem_req_t dn0_req_s_c,     dn1_req_s_c;
   logic                     dn0_rsp_ready_c, dn1_rsp_ready_c;
   wire                      dn0_req_ready_c = coh_xbar_en_i ? xbar_c0_dmem_req_ready : c0_dmem_req_ready_i;
@@ -621,6 +626,7 @@ module mosaic_fused_dualcore #(
   dcls_st_e                 dcls_st_q;
   logic [DCLS_SKEW_W-1:0]   dcls_st_cnt_q;
   mosaic_uop_pkg::mem_req_t dcls_st_req_q;
+  logic                     dcls_st_dirty_wb_q;
   logic [4:0]               dcls_rd_out_q;
   logic [31:0]              dcls_escaped_stores_q;
 
@@ -703,6 +709,8 @@ module mosaic_fused_dualcore #(
 
   // Unified Downstream DMEM Routing (Legacy Pod / DCLS Pre-Pub Gate / True Pod L0A / Direct Core)
   always_comb begin : dmem_route_comb
+    dn0_dirty_wb_c         = 1'b0;
+    dn1_dirty_wb_c         = 1'b0;
     dn0_req_valid_c        = 1'b0;
     dn0_req_s_c            = '0;
     dn0_rsp_ready_c        = 1'b0;
@@ -744,6 +752,7 @@ module mosaic_fused_dualcore #(
         if (dcls_st_q == DST_EXT_REQ) begin
           dn0_req_valid_c = 1'b1;
           dn0_req_s_c     = dcls_st_req_q;
+          dn0_dirty_wb_c  = dcls_st_dirty_wb_q;
         end else if ((dcls_st_q == DST_IDLE) && c0_core_dmem_req_valid && !c0_req_is_wr_c) begin
           dn0_req_valid_c = 1'b1;
           dn0_req_s_c     = c0_dmem_req_s;
@@ -773,6 +782,7 @@ module mosaic_fused_dualcore #(
       // True Pod Mode (SPLIT / FUSED) with live coherent Tile-L0 data accelerator (l0a)
       dn0_req_valid_c        = dcls_bus_clamp_w ? 1'b0 : l0a0_dn_req_valid_c;
       dn0_req_s_c            = c0_dmem_req_s;
+      dn0_dirty_wb_c         = c0_core_dmem_req_dirty_wb;
       dn0_rsp_ready_c        = l0a0_dn_rsp_ready_c;
       c0_core_dmem_req_ready = dcls_latched_fault_c ? 1'b0 : l0a0_core_req_ready_c;
       c0_core_dmem_rsp_valid = l0a0_core_rsp_valid_c;
@@ -781,6 +791,7 @@ module mosaic_fused_dualcore #(
 
       dn1_req_valid_c        = dcls_bus_clamp_w ? 1'b0 : l0a1_dn_req_valid_c;
       dn1_req_s_c            = c1_dmem_req_s;
+      dn1_dirty_wb_c         = c1_core_dmem_req_dirty_wb;
       dn1_rsp_ready_c        = l0a1_dn_rsp_ready_c;
       c1_core_dmem_req_ready = dcls_latched_fault_c ? 1'b0 : l0a1_core_req_ready_c;
       c1_core_dmem_rsp_valid = l0a1_core_rsp_valid_c;
@@ -790,6 +801,7 @@ module mosaic_fused_dualcore #(
       // Legacy Dual-Core Mode (TRUE_POD_EN == 0, pod_exec_en_i == 0)
       dn0_req_valid_c        = dcls_bus_clamp_w ? 1'b0 : c0_core_dmem_req_valid;
       dn0_req_s_c            = c0_dmem_req_s;
+      dn0_dirty_wb_c         = c0_core_dmem_req_dirty_wb;
       dn0_rsp_ready_c        = c0_core_dmem_rsp_ready;
       c0_core_dmem_req_ready = dcls_latched_fault_c ? 1'b0 : dn0_req_ready_c;
       c0_core_dmem_rsp_valid = dn0_rsp_valid_c;
@@ -798,6 +810,7 @@ module mosaic_fused_dualcore #(
 
       dn1_req_valid_c        = dcls_bus_clamp_w ? 1'b0 : c1_core_dmem_req_valid;
       dn1_req_s_c            = c1_dmem_req_s;
+      dn1_dirty_wb_c         = c1_core_dmem_req_dirty_wb;
       dn1_rsp_ready_c        = c1_core_dmem_rsp_ready;
       c1_core_dmem_req_ready = dcls_latched_fault_c ? 1'b0 : dn1_req_ready_c;
       c1_core_dmem_rsp_valid = dn1_rsp_valid_c;
@@ -819,6 +832,7 @@ module mosaic_fused_dualcore #(
   assign c0_dmem_req_valid_o  = coh_xbar_en_i ? 1'b0 : dn0_req_valid_c;
   assign c0_dmem_rsp_ready_o  = coh_xbar_en_i ? 1'b0 : dn0_rsp_ready_c;
   assign c0_dmem_req_we_o     = dn0_req_s_c.we;
+  assign c0_dmem_req_dirty_wb_o = c0_dmem_req_valid_o && dn0_dirty_wb_c;
   assign c0_dmem_req_addr_o   = dn0_req_s_c.addr;
   assign c0_dmem_req_size_o   = dn0_req_s_c.size;
   assign c0_dmem_req_wstrb_o  = dn0_req_s_c.wstrb;
@@ -831,6 +845,7 @@ module mosaic_fused_dualcore #(
   assign c1_dmem_req_valid_o  = coh_xbar_en_i ? 1'b0 : dn1_req_valid_c;
   assign c1_dmem_rsp_ready_o  = coh_xbar_en_i ? 1'b0 : dn1_rsp_ready_c;
   assign c1_dmem_req_we_o     = dn1_req_s_c.we;
+  assign c1_dmem_req_dirty_wb_o = c1_dmem_req_valid_o && dn1_dirty_wb_c;
   assign c1_dmem_req_addr_o   = dn1_req_s_c.addr;
   assign c1_dmem_req_size_o   = dn1_req_s_c.size;
   assign c1_dmem_req_wstrb_o  = dn1_req_s_c.wstrb;
@@ -1322,6 +1337,7 @@ module mosaic_fused_dualcore #(
         dcls_st_q             <= DST_IDLE;
         dcls_st_cnt_q         <= {DCLS_SKEW_W{1'b0}};
         dcls_st_req_q         <= '0;
+        dcls_st_dirty_wb_q    <= 1'b0;
         dcls_rd_out_q         <= 5'd0;
         dcls_escaped_stores_q <= 32'd0;
         for (int unsigned d = 0; d < EFF_DCLS_SKEW; d++) begin
@@ -1391,6 +1407,7 @@ module mosaic_fused_dualcore #(
                 dcls_st_q     <= DST_WAIT_CHK;
                 dcls_st_cnt_q <= DCLS_SKEW_W'(EFF_DCLS_SKEW - 1);
                 dcls_st_req_q <= c0_dmem_req_s;
+                dcls_st_dirty_wb_q <= c0_core_dmem_req_dirty_wb;
               end
             end
             DST_WAIT_CHK: begin
@@ -1465,6 +1482,7 @@ module mosaic_fused_dualcore #(
         .s0_store_addr_i       (dcls_s0_st_addr_c),
         .s0_store_data_i       (dcls_s0_st_data_c),
         .s0_store_strb_i       (dcls_s0_st_strb_c),
+        .s0_store_dirty_wb_i   (c0_core_dmem_req_dirty_wb),
         .s0_csr_we_i           (dcls_s0_csr_we_c),
         .s0_csr_addr_i         (dcls_s0_csr_addr_c),
         .s0_csr_val_i          (dcls_s0_csr_val_c),
@@ -1479,6 +1497,7 @@ module mosaic_fused_dualcore #(
         .s1_store_addr_i       (dcls_s1_st_addr_c),
         .s1_store_data_i       (dcls_s1_st_data_c),
         .s1_store_strb_i       (dcls_s1_st_strb_c),
+        .s1_store_dirty_wb_i   (c1_core_dmem_req_dirty_wb),
         .s1_csr_we_i           (dcls_s1_csr_we_c),
         .s1_csr_addr_i         (dcls_s1_csr_addr_c),
         .s1_csr_val_i          (dcls_s1_csr_val_c),
@@ -1548,6 +1567,7 @@ module mosaic_fused_dualcore #(
     assign dcls_st_q                  = DST_IDLE;
     assign dcls_st_cnt_q              = {DCLS_SKEW_W{1'b0}};
     assign dcls_st_req_q              = '0;
+    assign dcls_st_dirty_wb_q         = 1'b0;
     assign dcls_rd_out_q              = 5'd0;
     assign dcls_escaped_stores_q      = 32'd0;
     for (genvar gd = 0; gd < EFF_DCLS_SKEW; gd++) begin : g_dcls_pipe_off
@@ -1916,6 +1936,7 @@ module mosaic_fused_dualcore #(
       .c0_dmem_req_valid_i     (coh_xbar_en_i && dn0_req_valid_c),
       .c0_dmem_req_ready_o     (xbar_c0_dmem_req_ready),
       .c0_dmem_req_we_i        (dn0_req_s_c.we),
+      .c0_dmem_req_dirty_wb_i  (dn0_dirty_wb_c),
       .c0_dmem_req_addr_i      (dn0_req_s_c.addr),
       .c0_dmem_req_size_i      (dn0_req_s_c.size),
       .c0_dmem_req_wstrb_i     (dn0_req_s_c.wstrb),
@@ -1931,6 +1952,7 @@ module mosaic_fused_dualcore #(
       .c1_dmem_req_valid_i     (coh_xbar_en_i && dn1_req_valid_c),
       .c1_dmem_req_ready_o     (xbar_c1_dmem_req_ready),
       .c1_dmem_req_we_i        (dn1_req_s_c.we),
+      .c1_dmem_req_dirty_wb_i  (dn1_dirty_wb_c),
       .c1_dmem_req_addr_i      (dn1_req_s_c.addr),
       .c1_dmem_req_size_i      (dn1_req_s_c.size),
       .c1_dmem_req_wstrb_i     (dn1_req_s_c.wstrb),
@@ -1971,6 +1993,7 @@ module mosaic_fused_dualcore #(
       .sh_dmem_req_valid_o     (sh_dmem_req_valid_o),
       .sh_dmem_req_ready_i     (sh_dmem_req_ready_i),
       .sh_dmem_req_we_o        (sh_dmem_req_we_o),
+      .sh_dmem_req_dirty_wb_o  (sh_dmem_req_dirty_wb_o),
       .sh_dmem_req_addr_o      (sh_dmem_req_addr_o),
       .sh_dmem_req_size_o      (sh_dmem_req_size_o),
       .sh_dmem_req_wstrb_o     (sh_dmem_req_wstrb_o),
@@ -2862,6 +2885,7 @@ module mosaic_fused_dualcore #(
       .imem_rsp_epoch       (c0_imem_rsp_epoch_i),
       .imem_rsp_len         (c0_imem_rsp_len_i),
       .dmem_req_valid       (c0_core_dmem_req_valid),
+      .dmem_req_dirty_wb    (c0_core_dmem_req_dirty_wb),
       .dmem_req             (c0_dmem_req_s),
       .dmem_req_ready       (c0_core_dmem_req_ready),
       .dmem_rsp_valid       (c0_core_dmem_rsp_valid),
@@ -3321,6 +3345,7 @@ module mosaic_fused_dualcore #(
       .imem_rsp_epoch       (c1_imem_rsp_epoch_to_core_c),
       .imem_rsp_len         (c1_imem_rsp_len_to_core_c),
       .dmem_req_valid       (c1_core_dmem_req_valid),
+      .dmem_req_dirty_wb    (c1_core_dmem_req_dirty_wb),
       .dmem_req             (c1_dmem_req_s),
       .dmem_req_ready       (c1_core_dmem_req_ready),
       .dmem_rsp_valid       (c1_core_dmem_rsp_valid),
@@ -3973,11 +3998,14 @@ module mosaic_fused_dualcore #(
                           c0_coh_wr_valid || l0a0_dm_wr_fire_c ||
                           c1_ext_wr_valid_c || c1_snoop_coll_c;
 
-    wire l0a0_can_probe_c = l0a_en_c && (l0a0_st_q == L0A_IDLE) && (l0a0_dn_out_q == 7'd0) &&
+    // An offered downstream beat keeps its route while ready is low, including
+    // when the preceding response drains the last outstanding entry.
+    logic l0a0_forward_held_q, l0a1_forward_held_q;
+    wire l0a0_can_probe_c = l0a_en_c && !l0a0_forward_held_q && (l0a0_st_q == L0A_IDLE) && (l0a0_dn_out_q == 7'd0) &&
                             c0_is_cache_rd_c && !l0a0_fill_pend_q &&
                             !c0_coh_snoop_busy && !l0a0_any_inv_c &&
                             !(l0a0_miss_v_q && (l0a0_miss_line_q == c0_dmem_req_s.addr[63:6]));
-    wire l0a1_can_probe_c = l0a_en_c && (l0a1_st_q == L0A_IDLE) && (l0a1_dn_out_q == 7'd0) &&
+    wire l0a1_can_probe_c = l0a_en_c && !l0a1_forward_held_q && (l0a1_st_q == L0A_IDLE) && (l0a1_dn_out_q == 7'd0) &&
                             c1_is_cache_rd_c && !l0a1_fill_pend_q &&
                             !c1_coh_snoop_busy && !l0a1_any_inv_c &&
                             !(l0a1_miss_v_q && (l0a1_miss_line_q == c1_dmem_req_s.addr[63:6]));
@@ -4152,6 +4180,7 @@ module mosaic_fused_dualcore #(
     always_ff @(posedge clk) begin : ff_l0a_ctl
       if (pod_rst_c) begin
         l0a0_st_q          <= L0A_IDLE;
+        l0a0_forward_held_q <= 1'b0;
         l0a0_probe_addr_q  <= 64'd0;
         l0a0_hit_rdata_q   <= 64'd0;
         l0a0_miss_v_q      <= 1'b0;
@@ -4171,6 +4200,7 @@ module mosaic_fused_dualcore #(
         l0a0_fill_pa_q     <= 64'd0;
 
         l0a1_st_q          <= L0A_IDLE;
+        l0a1_forward_held_q <= 1'b0;
         l0a1_probe_addr_q  <= 64'd0;
         l0a1_hit_rdata_q   <= 64'd0;
         l0a1_miss_v_q      <= 1'b0;
@@ -4192,6 +4222,7 @@ module mosaic_fused_dualcore #(
         // Slice 0 L0A state machine
         if (dcls_in_lockstep_c || dcls_safe_fault_w) begin
           l0a0_st_q         <= L0A_IDLE;
+          l0a0_forward_held_q <= 1'b0;
           l0a0_miss_v_q     <= 1'b0;
           l0a0_dn_out_q     <= 7'd0;
           l0a0_rdq_head_q   <= '0;
@@ -4204,6 +4235,7 @@ module mosaic_fused_dualcore #(
           l0a0_fbuf_mask_q  <= 8'd0;
           l0a0_fill_pend_q  <= 1'b0;
         end else begin
+          l0a0_forward_held_q <= l0a0_dn_req_valid_c && !dn0_req_ready_c;
           l0a0_dn_out_q <= l0a0_dn_out_q + {6'd0, l0a0_dn_req_fire_c} - {6'd0, l0a0_dn_rsp_fire_c};
           if (l0a0_dn_req_fire_c) begin
             l0a0_rdq_iscache_q[l0a0_rdq_tail_q] <= c0_is_cache_rd_c;
@@ -4318,6 +4350,7 @@ module mosaic_fused_dualcore #(
         // Slice 1 L0A state machine
         if (dcls_in_lockstep_c || dcls_safe_fault_w) begin
           l0a1_st_q         <= L0A_IDLE;
+          l0a1_forward_held_q <= 1'b0;
           l0a1_miss_v_q     <= 1'b0;
           l0a1_dn_out_q     <= 7'd0;
           l0a1_rdq_head_q   <= '0;
@@ -4330,6 +4363,7 @@ module mosaic_fused_dualcore #(
           l0a1_fbuf_mask_q  <= 8'd0;
           l0a1_fill_pend_q  <= 1'b0;
         end else begin
+          l0a1_forward_held_q <= l0a1_dn_req_valid_c && !dn1_req_ready_c;
           l0a1_dn_out_q <= l0a1_dn_out_q + {6'd0, l0a1_dn_req_fire_c} - {6'd0, l0a1_dn_rsp_fire_c};
           if (l0a1_dn_req_fire_c) begin
             l0a1_rdq_iscache_q[l0a1_rdq_tail_q] <= c1_is_cache_rd_c;
@@ -4439,6 +4473,7 @@ module mosaic_fused_dualcore #(
     end
 
     assign l0a_busy_c = (l0a0_st_q != L0A_IDLE) || (l0a1_st_q != L0A_IDLE) ||
+                        l0a0_forward_held_q || l0a1_forward_held_q ||
                         (l0a0_dn_out_q != 7'd0) || (l0a1_dn_out_q != 7'd0) ||
                         l0a0_fill_pend_q || l0a1_fill_pend_q;
 

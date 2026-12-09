@@ -434,6 +434,7 @@ module mosaic_core #(
 
     // -------------------------------------------------------- data memory port
     output logic                        dmem_req_valid,
+    output logic                        dmem_req_dirty_wb,
     output mosaic_uop_pkg::mem_req_t    dmem_req,
     input  logic                        dmem_req_ready,
     input  logic                        dmem_rsp_valid,
@@ -21580,6 +21581,7 @@ module mosaic_core #(
                          : (cfi_dmem_req_valid_c ? MEM_OWN_CFI
                          : ((dc_mem_req_valid && !uc_imc_prio_c) ? MEM_OWN_EP : MEM_OWN_IMC))));
   always_comb begin
+    dmem_req_dirty_wb = 1'b0;
     dmem_req_pbmt_o = 2'd0;
     if (ptw_mem_req_valid) begin
       // A PTE access is always an 8-byte access to the PTE's physical address.
@@ -21634,6 +21636,8 @@ module mosaic_core #(
     end else if (dc_mem_req_valid && !uc_imc_prio_c) begin
       dmem_req        = dc_mem_req;
       dmem_req_pbmt_o = dc_mem_req_pbmt;
+      // Only the selected cache-generated write transfers dirty line ownership.
+      dmem_req_dirty_wb = dmem_req_valid && !dc_mem_req_cpu && dc_mem_req.we;
     end else begin
       dmem_req        = uc_imc_bus_req;
       dmem_req_pbmt_o = 2'd0;

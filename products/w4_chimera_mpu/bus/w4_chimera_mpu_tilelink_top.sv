@@ -65,6 +65,7 @@ module w4_chimera_mpu_tilelink_top #(
     output logic [7:0]              tl_a_mask_o,
     output logic [XLEN-1:0]         tl_a_data_o,
     output logic                    tl_a_corrupt_o,
+    output logic                    tl_a_dirty_wb_o,
 
     input  logic                    tl_b_valid_i,
     output logic                    tl_b_ready_o,
@@ -182,6 +183,7 @@ module w4_chimera_mpu_tilelink_top #(
 
   logic                 dmem_req_valid, dmem_req_ready;
   logic                 dmem_req_we;
+  logic                 dmem_req_dirty_wb;
   logic [XLEN-1:0]      dmem_req_addr;
   logic [2:0]           dmem_req_size;
   logic [7:0]           dmem_req_wstrb;
@@ -235,6 +237,7 @@ module w4_chimera_mpu_tilelink_top #(
       .dmem_req_valid_o    (dmem_req_valid),
       .dmem_req_ready_i    (dmem_req_ready),
       .dmem_req_we_o       (dmem_req_we),
+      .dmem_req_dirty_wb_o (dmem_req_dirty_wb),
       .dmem_req_addr_o     (dmem_req_addr),
       .dmem_req_size_o     (dmem_req_size),
       .dmem_req_wstrb_o    (dmem_req_wstrb),
@@ -341,6 +344,8 @@ module w4_chimera_mpu_tilelink_top #(
       .dmem_req_valid_i  (dmem_req_valid),
       .dmem_req_ready_o  (dmem_req_ready),
       .dmem_req_we_i     (dmem_req_we),
+      .dmem_req_dirty_wb_i (dmem_req_dirty_wb),
+      .dmem_req_deny_dirty_wb_i (1'b0),
       .dmem_req_addr_i   (dmem_req_addr),
       .dmem_req_size_i   (dmem_req_size),
       .dmem_req_wstrb_i  (dmem_req_wstrb),
@@ -367,6 +372,8 @@ module w4_chimera_mpu_tilelink_top #(
       .tl_a_mask_o       (tl_a_mask_o),
       .tl_a_data_o       (tl_a_data_o),
       .tl_a_corrupt_o    (tl_a_corrupt_o),
+      .tl_a_dirty_wb_o   (tl_a_dirty_wb_o),
+      .tl_a_deny_dirty_wb_o (),
       .tl_b_valid_i      (tl_b_valid_i),
       .tl_b_ready_o      (tl_b_ready_o),
       .tl_b_opcode_i     (tl_b_opcode_i),

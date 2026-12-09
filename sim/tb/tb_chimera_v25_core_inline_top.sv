@@ -425,6 +425,7 @@ module tb_chimera_v25_core_inline_top #(
         .imem_rsp_epoch         (imem_rsp_epoch_i),
         .imem_rsp_len           (imem_rsp_len_i),
         .dmem_req_valid         (dmem_req_valid_o),
+        .dmem_req_dirty_wb      (),
         .dmem_req               (core_dmem_req),
         .dmem_req_ready         (dmem_req_ready_i),
         .dmem_rsp_valid         (dmem_rsp_valid_i),

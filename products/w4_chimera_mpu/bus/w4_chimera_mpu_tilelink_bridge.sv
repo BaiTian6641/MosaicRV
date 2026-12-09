@@ -64,6 +64,8 @@ module w4_chimera_mpu_tilelink_bridge #(
     input  logic                  dmem_req_valid_i,
     output logic                  dmem_req_ready_o,
     input  logic                  dmem_req_we_i,
+    input  logic                  dmem_req_dirty_wb_i = 1'b0,
+    input  logic                  dmem_req_deny_dirty_wb_i = 1'b0,
     input  logic [ADDR_W-1:0]     dmem_req_addr_i,
     input  logic [2:0]            dmem_req_size_i,
     input  logic [MASK_W-1:0]     dmem_req_wstrb_i,
@@ -97,6 +99,8 @@ module w4_chimera_mpu_tilelink_bridge #(
     output logic [MASK_W-1:0]     tl_a_mask_o,
     output logic [DATA_W-1:0]     tl_a_data_o,
     output logic                  tl_a_corrupt_o,
+    output logic                  tl_a_dirty_wb_o,
+    output logic                  tl_a_deny_dirty_wb_o,
 
     // Channel B (Coherence Probe from Interconnect)
     input  logic                  tl_b_valid_i,
@@ -267,6 +271,7 @@ module w4_chimera_mpu_tilelink_bridge #(
   logic [ADDR_W-1:0]   a_address_q;
   logic [MASK_W-1:0]   a_mask_q;
   logic [DATA_W-1:0]   a_data_q;
+  logic                a_dirty_wb_q, a_deny_dirty_wb_q;
 
   // Registered Channel E & core response state
   logic [SINK_W-1:0]   e_sink_q;
@@ -396,6 +401,8 @@ module w4_chimera_mpu_tilelink_bridge #(
   assign tl_a_mask_o    = a_mask_q;
   assign tl_a_data_o    = a_data_q;
   assign tl_a_corrupt_o = 1'b0;
+  assign tl_a_dirty_wb_o = a_dirty_wb_q;
+  assign tl_a_deny_dirty_wb_o = a_deny_dirty_wb_q;
 
   // Channel D & E Outputs
   logic pb_wait_rel_ack_c;
@@ -450,6 +457,8 @@ module w4_chimera_mpu_tilelink_bridge #(
       tl_state_q     <= TL_IDLE;
       rr_dmem_q      <= 1'b1;
       req_is_imem_q  <= 1'b0;
+      a_dirty_wb_q   <= 1'b0;
+      a_deny_dirty_wb_q <= 1'b0;
       req_raw_size_q <= 3'd0;
       req_addr_low_q <= 3'd0;
       req_word_sel_q <= 3'd0;
@@ -475,6 +484,9 @@ module w4_chimera_mpu_tilelink_bridge #(
           if (pick_dmem_c) begin
             req_is_imem_q  <= 1'b0;
             req_raw_size_q <= dmem_req_size_i;
+            a_dirty_wb_q   <= dmem_req_dirty_wb_i && dmem_req_we_i && !dmem_req_amo_i;
+            a_deny_dirty_wb_q <= dmem_req_deny_dirty_wb_i && dmem_req_dirty_wb_i &&
+                                 dmem_req_we_i && !dmem_req_amo_i;
             req_addr_low_q <= dmem_req_addr_i[2:0];
             req_word_sel_q <= dmem_req_addr_i[5:3];
             req_burst64_q  <= TL_C_BURST64_EN && !dmem_req_we_i && !dmem_req_amo_i &&
@@ -494,6 +506,8 @@ module w4_chimera_mpu_tilelink_bridge #(
             tl_state_q     <= TL_A_REQ;
           end else if (pick_imem_c) begin
             req_is_imem_q  <= 1'b1;
+            a_dirty_wb_q   <= 1'b0;
+            a_deny_dirty_wb_q <= 1'b0;
             req_raw_size_q <= imem_req_size_i;
             req_addr_low_q <= imem_req_addr_i[2:0];
             req_word_sel_q <= 3'd0;
@@ -624,6 +638,7 @@ module w4_chimera_mpu_tilelink_bridge #(
                        !pb_wb_rsp_q &&
                        ((tl_state_q == TL_IDLE) || req_is_imem_q) &&
                        dmem_req_valid_i && dmem_req_we_i && !dmem_req_amo_i &&
+                       !(dmem_req_dirty_wb_i && dmem_req_deny_dirty_wb_i) &&
                        (&dmem_req_wstrb_i) &&
                        (dmem_req_addr_i[ADDR_W-1:6] == pb_address_q[ADDR_W-1:6]);
 

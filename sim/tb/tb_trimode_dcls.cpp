@@ -27,6 +27,7 @@ struct Sig {
   uint64_t st_addr = 0;
   uint64_t st_data = 0;
   uint8_t st_strb = 0;
+  bool st_dirty_wb = false;
   bool csr_we = false;
   uint16_t csr_addr = 0;
   uint64_t csr_val = 0;
@@ -85,6 +86,7 @@ struct Harness {
     dut.s0_store_addr_i   = s.st_addr;
     dut.s0_store_data_i   = s.st_data;
     dut.s0_store_strb_i   = s.st_strb;
+    dut.s0_store_dirty_wb_i = s.st_dirty_wb;
     dut.s0_csr_we_i       = s.csr_we;
     dut.s0_csr_addr_i     = s.csr_addr;
     dut.s0_csr_val_i      = s.csr_val;
@@ -102,6 +104,7 @@ struct Harness {
     dut.s1_store_addr_i   = s.st_addr;
     dut.s1_store_data_i   = s.st_data;
     dut.s1_store_strb_i   = s.st_strb;
+    dut.s1_store_dirty_wb_i = s.st_dirty_wb;
     dut.s1_csr_we_i       = s.csr_we;
     dut.s1_csr_addr_i     = s.csr_addr;
     dut.s1_csr_val_i      = s.csr_val;
@@ -204,6 +207,7 @@ int main(int argc, char** argv) {
     s.st_addr    = 0x90000000ULL + ((r >> 25) & 0xFFF8ULL);
     s.st_data    = next_rng();
     s.st_strb    = 0xFFu;
+    s.st_dirty_wb = ((r >> 43) & 1u) != 0;
     if (c == 510) {
       s.st_v    = true;
       s.st_addr = 0x9000AAA0ULL;
@@ -394,14 +398,15 @@ int main(int argc, char** argv) {
   h.Check(h.dut.fsm_state_code_o == FS_SAFE_FAULT && (h.dut.fault_cause_mask_o & 0x1u) != 0,
           "Online BIST selftest latched FS_SAFE_FAULT and cause bit 0");
 
-  // 5. Exhaustive 10-Channel Fault Injection (All 8 fields + Hsiao DBE + FSM SEU)
+  // 5. Eight compare injections, ECC, FSM, and each direction of a WB-origin mismatch.
   int escaped_stores = 0;
-  for (int ch = 0; ch < 10; ++ch) {
+  for (int ch = 0; ch < 12; ++ch) {
     h.ColdReset();
     h.EnterLockstep(false);
     Sig live{};
     live.ret_v = true; live.ret_pc = 0x80001000ULL + ch * 4; live.ret_rd = 5; live.ret_val = 0x11223344ULL;
     live.st_v = true; live.st_addr = 0x90002000ULL; live.st_data = 0xDEADBEEFCAFE0000ULL + ch; live.st_strb = 0xFF;
+    live.st_dirty_wb = ch == 11;
     live.csr_we = true; live.csr_addr = 0x7C1; live.csr_val = 1;
     live.trap_v = true; live.trap_cause = 5; live.oob = false;
     // Prime D=2 pipeline
@@ -414,8 +419,10 @@ int main(int argc, char** argv) {
       h.dut.inj_field_sel_i = ch;
     } else if (ch == 8) {
       h.dut.ecc_dbe_i = 1;
-    } else {
+    } else if (ch == 9) {
       h.dut.inj_fsm_seu_i = 1;
+    } else {
+      h.dut.s1_store_dirty_wb_i = !live.st_dirty_wb;
     }
     h.dut.eval();
     if (h.dut.ext_store_valid_o) ++escaped_stores;
@@ -433,7 +440,7 @@ int main(int argc, char** argv) {
     h.Check(h.dut.fsm_state_code_o == FS_SAFE_FAULT && h.dut.ext_store_valid_o == 0,
             "Channel " + std::to_string(ch) + " remains fail-safe latched until cold reset");
   }
-  h.Check(escaped_stores == 0, "ZERO corrupted stores escaped across all 10 fault channels");
+  h.Check(escaped_stores == 0, "ZERO corrupted stores escaped across all 12 fault scenarios");
 
   std::printf("[tb_trimode_dcls] checks=%d errors=%d stores_pub=%d dr_toggles=%d escaped=%d %s\n",
               h.checks, h.errors, stores_published, dr_toggles, escaped_stores,

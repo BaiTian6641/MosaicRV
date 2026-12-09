@@ -147,6 +147,10 @@ module mosaic_l2_bank #(
     // ---------------------------------------- TileLink 1.8.1 TL-C Slave Ports
     // Channel A (from NUM_MASTERS masters, flattened)
     input  logic [NUM_MASTERS-1:0]          tl_a_valid_i,
+    // Set by the coherent L1 producer on a dirty writeback beat sent as Put.
+    input  logic [NUM_MASTERS-1:0]          tl_a_dirty_wb_i = '0,
+    // A safety-clamped L1 line write must record its PA without issuing AXI.
+    input  logic [NUM_MASTERS-1:0]          tl_a_deny_dirty_wb_i = '0,
     output logic [NUM_MASTERS-1:0]          tl_a_ready_o,
     input  logic [NUM_MASTERS*3-1:0]        tl_a_opcode_i,
     input  logic [NUM_MASTERS*3-1:0]        tl_a_param_i,
@@ -874,6 +878,7 @@ module mosaic_l2_bank #(
   logic [DOM_W-1:0]       req_dom_q;
   logic                   req_pg16k_q;
   logic                   req_cas_q;
+  logic                   req_dirty_wb_q;
   logic [63:0]            req_cas_cmp_q;
 
   // Resolved Tag / Coherence / MSHR context
@@ -928,7 +933,7 @@ module mosaic_l2_bank #(
   logic                   wb_pend_q;
   logic [LINE_ADDR_W-1:0] wb_pend_addr_q;
   logic [511:0]           wb_pend_line_q;
-  // A ReleaseAck or a dirty probe response transfers the last dirty copy
+  // A ReleaseAck, a dirty probe response or an L1 dirty Put transfers custody
   // to this bank. On a failed writeback the backing line is untrustworthy, even
   // after tag replacement, a domain switch, CMO, or another write to the PA.
   // Save the first failed physical line. A second distinct failure contains
@@ -937,9 +942,12 @@ module mosaic_l2_bank #(
   logic                   wb_poison_valid_q, wb_poison_all_q;
   logic [LINE_ADDR_W-1:0] wb_poison_addr_q;
   logic                   wb_b_fire_c, wb_custody_fail_c;
+  logic                   req_dirty_put_c;
+  assign req_dirty_put_c = req_dirty_wb_q &&
+                           ((req_opcode_q == OP_A_PUT_FULL) || (req_opcode_q == OP_A_PUT_PARTIAL));
   assign wb_b_fire_c       = axi_bvalid_i && axi_bready_o;
   assign wb_custody_fail_c = wb_b_fire_c && (axi_bresp_i != 2'b00) &&
-                             (!wb_wait_q || probe_got_dirty_q);
+                             (!wb_wait_q || probe_got_dirty_q || req_dirty_put_c);
 
   // Pending ReleaseAck (from voluntary Channel C Release/ReleaseData)
   logic                   rel_ack_pend_q;
@@ -1086,18 +1094,24 @@ module mosaic_l2_bank #(
   logic [MID_W-1:0]       a_grant_mid_c;
   logic                   a_can_accept_c;
   logic [LINE_ADDR_W-1:0] a_line_addr_c;
-  logic                   a_wb_conflict_c, a_quarantined_c;
+  logic [2:0]             a_opcode_c;
+  logic                   a_wb_conflict_c, a_quarantined_c, a_deny_dirty_put_c;
 
   assign a_grant_oh_c   = rr_pick_onehot(tl_a_valid_i, rr_a_ptr_q);
   assign a_grant_mid_c  = oh_to_idx(a_grant_oh_c);
   assign a_line_addr_c  = tl_a_addr_i[a_grant_mid_c*PA_W+6 +: LINE_ADDR_W];
+  assign a_opcode_c     = tl_a_opcode_i[a_grant_mid_c*3 +: 3];
+  assign a_deny_dirty_put_c = tl_a_dirty_wb_i[a_grant_mid_c] && tl_a_deny_dirty_wb_i[a_grant_mid_c] &&
+                              ((a_opcode_c == OP_A_PUT_FULL) || (a_opcode_c == OP_A_PUT_PARTIAL));
   // Until B, even an L2 hit must not pass a same-line background write.
   // Once the first fault is recorded a different B error can quarantine
   // the whole bank, so wait for outstanding writes before admitting more A.
-  assign a_wb_conflict_c = !wb_poison_all_q &&
+  // A clamped dirty Put only records a failure and returns a denied Ack. It
+  // can complete even if a previously offered background AXI write is held.
+  assign a_wb_conflict_c = !a_deny_dirty_put_c && !wb_poison_all_q &&
       ((wb_active_q && (wb_poison_valid_q || (wb_addr_q == a_line_addr_c))) ||
        (wb_pend_q && (wb_poison_valid_q || (wb_pend_addr_q == a_line_addr_c))));
-  assign a_quarantined_c = wb_poison_all_q ||
+  assign a_quarantined_c = a_deny_dirty_put_c || wb_poison_all_q ||
                             (wb_poison_valid_q && (wb_poison_addr_q == a_line_addr_c));
   assign a_can_accept_c = (fsm_q == ST_IDLE) && !c_can_accept_c && !rel_ack_pend_q &&
                           !cmo_req_valid_i && !a_wb_conflict_c && (|tl_a_valid_i);
@@ -2023,6 +2037,17 @@ module mosaic_l2_bank #(
   assign dec_refetch_eff_c = !mshr_line_valid_q && dec_sram_ready_c && comp_dec_refetch_o_c;
   assign dec_uncorr_eff_c  = !mshr_line_valid_q && dec_sram_ready_c && comp_dec_uncorr_o_c;
 
+  // A dirty L1 Put may need the other words before it can issue its full-line
+  // write. A failed R beat or terminal decoder error also loses that handoff.
+  logic a_dirty_data_fail_c, a_clamp_fail_c;
+  logic [LINE_ADDR_W-1:0] a_failed_line_c, failed_line_c;
+  assign a_dirty_data_fail_c = req_dirty_put_c &&
+      ((axi_rvalid_i && axi_rready_o && axi_rresp_i != 2'b00) ||
+       ((fsm_q == ST_DECODE_RSP) && dec_uncorr_eff_c && !dec_refetch_eff_c));
+  assign a_clamp_fail_c = a_can_accept_c && a_deny_dirty_put_c;
+  assign a_failed_line_c = a_clamp_fail_c ? a_line_addr_c : req_line_addr_c;
+  assign failed_line_c = wb_custody_fail_c ? wb_addr_q : a_failed_line_c;
+
   assign req_word_idx_c    = req_addr_q[5:3];
   assign rsp_data_avail_c  = (fsm_q == ST_DECODE_RSP) &&
                              (mshr_line_valid_q || dec_sram_ready_c);
@@ -2131,6 +2156,7 @@ module mosaic_l2_bank #(
       req_dom_q            <= {DOM_W{1'b0}};
       req_pg16k_q          <= 1'b0;
       req_cas_q            <= 1'b0;
+      req_dirty_wb_q       <= 1'b0;
       req_cas_cmp_q        <= 64'd0;
       hit_q                <= 1'b0;
       hit_tway_q           <= {TWAY_W{1'b0}};
@@ -2654,7 +2680,7 @@ module mosaic_l2_bank #(
           if (a_can_accept_c) begin
             rr_a_ptr_q        <= rr_rotate_next(a_grant_oh_c);
             req_master_q      <= a_grant_mid_c;
-            req_opcode_q      <= tl_a_opcode_i[a_grant_mid_c*3 +: 3];
+            req_opcode_q      <= a_opcode_c;
             req_param_q       <= tl_a_param_i[a_grant_mid_c*3 +: 3];
             req_size_q        <= tl_a_size_i[a_grant_mid_c*3 +: 3];
             req_source_q      <= tl_a_source_i[a_grant_mid_c*SRC_W +: SRC_W];
@@ -2664,6 +2690,7 @@ module mosaic_l2_bank #(
             req_dom_q         <= tl_a_dom_i[a_grant_mid_c*DOM_W +: DOM_W];
             req_pg16k_q       <= tl_a_pg16k_i[a_grant_mid_c];
             req_cas_q         <= tl_a_cas_i[a_grant_mid_c];
+            req_dirty_wb_q    <= tl_a_dirty_wb_i[a_grant_mid_c];
             req_cas_cmp_q     <= tl_a_cas_cmp_i[a_grant_mid_c*64 +: 64];
             mshr_line_valid_q <= a_quarantined_c;
             sram_rd_pend_q    <= 1'b0;
@@ -3110,12 +3137,14 @@ module mosaic_l2_bank #(
         end
       endcase
       // Highest priority over simultaneous RAS decode status pulses.
-      if (wb_custody_fail_c) begin
+      if (wb_custody_fail_c || a_dirty_data_fail_c || a_clamp_fail_c) begin
         ras_uncorr_q <= 1'b1;
         if (!wb_poison_valid_q) begin
           wb_poison_valid_q <= 1'b1;
-          wb_poison_addr_q  <= wb_addr_q;
-        end else if (wb_poison_addr_q != wb_addr_q) begin
+          wb_poison_addr_q  <= failed_line_c;
+        end
+        if ((wb_poison_valid_q && wb_poison_addr_q != failed_line_c) ||
+            (wb_custody_fail_c && (a_dirty_data_fail_c || a_clamp_fail_c) && wb_addr_q != a_failed_line_c)) begin
           wb_poison_all_q <= 1'b1;
         end
       end

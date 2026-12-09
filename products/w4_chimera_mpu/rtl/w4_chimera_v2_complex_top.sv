@@ -514,6 +514,7 @@ module w4_chimera_v2_complex_top #(
       .imem_rsp_epoch_i    (imem_rsp_epoch_i),
       .imem_rsp_len_i      (imem_rsp_len_i),
       .dmem_req_valid_o    (core_dmem_req_valid),
+      .dmem_req_dirty_wb_o (),
       .dmem_req_ready_i    (core_dmem_req_ready),
       .dmem_req_we_o       (core_dmem_req_we),
       .dmem_req_addr_o     (core_dmem_req_addr),

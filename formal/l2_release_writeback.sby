@@ -3,6 +3,10 @@ prove_44 w4
 prove_42 w2
 cover_44 w4 reach
 cover_42 w2 reach
+tagged_cover_44 w4 tagged
+tagged_cover_42 w2 tagged
+clamp_cover_44 w4 clamp
+clamp_cover_42 w2 clamp
 scrub_44 w4 scrub
 scrub_42 w2 scrub
 
@@ -10,21 +14,29 @@ scrub_42 w2 scrub
 prove_44: mode prove
 prove_42: mode prove
 reach: mode cover
+tagged: mode cover
+clamp: mode cover
 scrub: mode prove
 prove_44: depth 5
 prove_42: depth 5
 reach: depth 26
+tagged: depth 32
+clamp: depth 18
 
 [engines]
 prove_44: smtbmc --nopresat z3
 prove_42: smtbmc --nopresat z3
 reach: smtbmc --nopresat z3
+tagged: smtbmc --nopresat z3
+clamp: smtbmc --nopresat z3
 scrub: abc pdr
 
 [script]
 prove_44: read -formal -sv -I. -DFORMAL_WB_CONTAINMENT mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv
 prove_42: read -formal -sv -I. -DFORMAL_WB_CONTAINMENT mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv
 reach: read -formal -sv -I. -DFORMAL_WB_CONTAINMENT -DFORMAL_WB_COVER mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv
+tagged: read -formal -sv -I. -DFORMAL_WB_CONTAINMENT -DFORMAL_WB_TAGGED_COVER mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv
+clamp: read -formal -sv -I. -DFORMAL_WB_CONTAINMENT -DFORMAL_WB_CLAMP_COVER mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv
 scrub: read -formal -sv -I. -DFORMAL_WB_CONTAINMENT -DFORMAL_SCRUB_REVOKE mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv
 w4: chparam -set DATA_WAYS 4 -set TAG_WAYS 4 -set NUM_MASTERS 2 -set NUM_SETS 2 -set PA_W 16 -set AXI_DATA_W 128 -set PRCT_ENTRIES 4 -set SLO_ENTRIES 4 -set NUM_DOMAINS 2 -set MOXOR_COMP_EN 1 -set ECC_EN 1 mosaic_l2_bank
 w2: chparam -set DATA_WAYS 2 -set TAG_WAYS 4 -set NUM_MASTERS 2 -set NUM_SETS 2 -set PA_W 16 -set AXI_DATA_W 128 -set PRCT_ENTRIES 4 -set SLO_ENTRIES 4 -set NUM_DOMAINS 2 -set MOXOR_COMP_EN 1 -set ECC_EN 1 mosaic_l2_bank

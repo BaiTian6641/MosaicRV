@@ -363,7 +363,267 @@ static void CheckLookupCollision(bool same_set) {
               "B1d: lookup with same_set=%u returns A without AR and commits independent C", same_set);
 }
 
+// Eject the SRAM copy to distinguish sticky containment from a still-resident
+// failing cache line. A subsequent peer reads from a different master.
+static bool FlushBankData(BankAxiHarness& h) {
+  h.dut.cmo_req_valid_i = 1;
+  h.dut.cmo_req_all_i = 1;
+  h.dut.cmo_req_op_i = 1;
+  for (unsigned i = 0; i < 100; ++i) {
+    EvaluateBank(h);
+    const bool accepted = h.dut.cmo_req_ready_o;
+    h.Step();
+    if (accepted) {
+      h.dut.cmo_req_valid_i = h.dut.cmo_req_all_i = 0;
+      return true;
+    }
+  }
+  h.dut.cmo_req_valid_i = h.dut.cmo_req_all_i = 0;
+  return false;
+}
+
+static void CheckTaggedPut(bool tagged, bool read_failure, unsigned response, int beat) {
+  BankAxiHarness h;
+  h.Reset();
+  constexpr uint64_t pa = 0x1000;
+  const auto backing = MakeRaw64Line(0x9a4f12ace);
+  auto updated = backing;
+  updated[3] ^= 0x1020304050607080ULL;
+  h.InitLine(pa, backing);
+  if (!read_failure) h.DoA(0, pa, 0);
+  h.inj_r_err = read_failure && response;
+  h.inj_r_resp = response;
+  h.inj_r_beat = beat;
+  h.inj_b_err = !read_failure && response;
+  h.inj_b_resp = response;
+  const bool pin = SetL1Writeback(h.dut, tagged ? 1 : 0, 0);
+  auto put = h.DoA(0, pa + 24, 0, 0, 0, updated[3]);
+  SetL1Writeback(h.dut, 0, 0);
+  h.inj_r_err = h.inj_b_err = false;
+  const bool flushed = FlushBankData(h);
+  const auto before = h.ar_cnt;
+  auto peer = h.DoA(1, pa, 0, 4, 0, 0, 0xff, true, true);
+  const bool blocked = tagged && response;
+  printf("  A-drain pin=%d tagged=%d source=%c resp=%u beat=%d RAS=%d AW=%llu denied=%d corrupt=%d AR=%llu OLD=%d NEW=%d\n",
+         pin, tagged, read_failure ? 'R' : 'B', response, beat, h.sticky_ras_uncorr,
+         static_cast<unsigned long long>(h.aw_cnt), peer.denied, peer.corrupt,
+         static_cast<unsigned long long>(h.ar_cnt - before), LinesEqual(peer.line, backing), LinesEqual(peer.line, updated));
+  AUDIT_CHECK(put.ok && put.denied == bool(response) && !put.corrupt && flushed &&
+              h.aw_cnt == (read_failure && response ? 0U : 1U) &&
+              h.r_err_beats == unsigned(read_failure && response) && h.b_err_cnt == unsigned(!read_failure && response) &&
+              peer.ok && peer.denied == blocked && peer.corrupt == blocked && h.ar_cnt - before == unsigned(!blocked) &&
+              (!blocked || h.sticky_ras_uncorr) &&
+              LinesEqual(peer.line, blocked ? MakeZeroLine() : (response ? backing : updated)),
+              "A-drain: tagged=%d %c%u beat=%d reports exact transaction and post-CMO peer result", tagged, read_failure ? 'R' : 'B', response, beat);
+}
+
+static void CheckTaggedPutDbe() {
+  BankAxiHarness h;
+  h.Reset();
+  constexpr uint64_t pa = 0x1000;
+  const auto backing = MakeRaw64Line(0x35e8);
+  h.InitLine(pa, backing);
+  h.dut.ras_mode_i = 1;
+  auto initial = h.DoA(0, pa, 0, 6, 1);
+  h.dut.ras_mode_i = 0; h.Step();
+  h.dut.ras_mode_i = 1; h.Step();
+  h.InjectMbistDbe(0, 0, 0);
+  SetL1Writeback(h.dut, 1, 0);
+  auto put = h.DoA(0, pa, 0, 1, 0, 0x99, 1);
+  SetL1Writeback(h.dut, 0, 0);
+  const bool flushed = FlushBankData(h);
+  const auto before = h.ar_cnt;
+  auto peer = h.DoA(1, pa, 0, 4, 0, 0, 0xff, true, true);
+  AUDIT_CHECK(initial.ok && put.ok && put.denied && !put.corrupt && h.sticky_ras_uncorr && flushed &&
+              peer.ok && peer.denied && peer.corrupt && h.aw_cnt == 0 && h.ar_cnt == before &&
+              LinesEqual(peer.line, MakeZeroLine()) && LinesEqual(h.GetDramLine(pa), backing),
+              "A-drain: tagged PutPartial with terminal dirty DBE remains contained after CMO");
+}
+
+static void CheckDirtyRetry(bool tagged) {
+  BankAxiHarness h;
+  h.Reset();
+  constexpr uint64_t pa = 0x3000;
+  auto actual = MakeRaw64Line(0xc572);
+  h.InitLine(pa, actual);
+  h.inj_b_err = true;
+  SetL1Writeback(h.dut, tagged, 0);
+  auto first = h.DoA(0, pa, 0, 0, 0, 0x941);
+  h.inj_b_err = false;
+  // A slave may have modified some bytes before its failed response.
+  actual[1] ^= 0x3b5a10;
+  h.SetDramWord(pa + 8, actual[1]);
+  const auto aw = h.aw_cnt, ar = h.ar_cnt;
+  SetL1Writeback(h.dut, 0, 0);
+  auto retry = h.DoA(0, pa, 0, 0, 0, 0xc1);
+  if (!tagged) actual[0] = 0xc1;
+  SetL1Writeback(h.dut, 1, 0);
+  auto l1_retry = h.DoA(0, pa + 16, 0, 0, 0, 0xc2);
+  SetL1Writeback(h.dut, 0, 0);
+  if (!tagged) actual[2] = 0xc2;
+  AUDIT_CHECK(first.ok && first.denied && retry.ok && l1_retry.ok &&
+              retry.denied == tagged && l1_retry.denied == tagged &&
+              h.aw_cnt - aw == (tagged ? 0U : 2U) && h.ar_cnt - ar == (tagged ? 0U : 1U) &&
+              LinesEqual(h.GetDramLine(pa), actual),
+              "A-drain: original tagged=%d ordinary and tagged retries preserve or repair independently committed bytes", tagged);
+}
+
+static void CheckSimultaneousTaggedErrors() {
+  BankAxiHarness h;
+  h.Reset();
+  constexpr uint64_t pa = 0x1000, other = 0x2040;
+  h.InitLine(pa, MakeRaw64Line(0xab15));
+  h.hold_r = h.hold_b = true;
+  h.dut.tl_a_valid_i = 1;
+  SetL1Writeback(h.dut, 1, 0);
+  SetField(h.dut.tl_a_opcode_i, 0, 3, 0);
+  SetField(h.dut.tl_a_size_i, 0, 3, 3);
+  SetField(h.dut.tl_a_mask_i, 0, 8, 0xff);
+  SetField(h.dut.tl_a_data_i, 0, 64, 0x9a7453);
+  SetField(h.dut.tl_a_addr_i, 0, 48, pa);
+  EvaluateBank(h);
+  const bool accepted = h.dut.tl_a_ready_o & 1;
+  h.Step(); h.dut.tl_a_valid_i = 0;
+  SetL1Writeback(h.dut, 0, 0);
+  for (unsigned i = 0; i < 40 && !h.r_act; ++i) h.Step();
+  h.inj_b_err = true; h.inj_b_resp = 3;
+  const bool bg = AcceptDirtyC(h, 5, other, MakeRaw64Line(0xa0c9));
+  for (unsigned i = 0; i < 40 && !h.b_pending; ++i) h.Step();
+  h.inj_r_err = true; h.inj_r_resp = 2; h.inj_r_beat = 0;
+  h.hold_r = h.hold_b = false;
+  EvaluateBank(h);
+  const bool both = h.dut.axi_rvalid_i && h.dut.axi_rready_o && h.dut.axi_bvalid_i && h.dut.axi_bready_o;
+  h.Step(); h.inj_r_err = h.inj_b_err = false;
+  h.DrainWb(28);
+  const auto before = h.ar_cnt;
+  auto third = h.DoA(1, pa + 0x80, 0, 4, 0, 0, 0xff, true, true);
+  AUDIT_CHECK(accepted && bg && both && h.r_err_beats == 1 && h.b_err_cnt == 1 && h.sticky_ras_uncorr &&
+              third.ok && third.denied && third.corrupt && LinesEqual(third.line, MakeZeroLine()) && h.ar_cnt == before,
+              "A-drain: simultaneous tagged R error and independent background B error deny a third PA");
+}
+
+static void CheckClampedOpcode(unsigned opcode, unsigned dirty_mask, unsigned deny_mask) {
+  BankAxiHarness h;
+  h.Reset();
+  constexpr uint64_t pa = 0x4000, data = 0x5bd34067a10c9ef1ULL;
+  const auto old = MakeRaw64Line(0x5a3c);
+  auto expected = old;
+  h.InitLine(pa, old);
+  const bool blocked = (dirty_mask & deny_mask & 1) && opcode <= 1;
+  SetL1Writeback(h.dut, dirty_mask, 0);
+  const bool enabled = SetDeniedWriteback(h.dut, deny_mask, 0);
+  auto first = h.DoA(0, pa, 0, opcode, 0, data, opcode == 1 ? 0x0f : 0xff);
+  SetL1Writeback(h.dut, 0, 0);
+  SetDeniedWriteback(h.dut, 0, 0);
+  const auto first_ar = h.ar_cnt, first_aw = h.aw_cnt;
+  if (!blocked) {
+    if (opcode == 0) expected[0] = data;
+    if (opcode == 1) expected[0] = (old[0] & 0xffffffff00000000ULL) | (data & 0xffffffff);
+    if (opcode == 3) expected[0] = old[0] ^ data;
+  }
+  auto peer = h.DoA(1, pa, 0, 4, 0, 0, 0xff, true, true);
+  printf("  clamp-op pin=%d opcode=%u dirty_mask=%u deny_mask=%u first_denied=%d RAS=%d AR=%llu AW=%llu peer_denied=%d peer_AR=%llu\n",
+         enabled, opcode, dirty_mask, deny_mask, first.denied, h.sticky_ras_uncorr,
+         (unsigned long long)first_ar, (unsigned long long)first_aw, peer.denied, (unsigned long long)(h.ar_cnt - first_ar));
+  AUDIT_CHECK(first.ok && first.denied == blocked && !first.corrupt && peer.ok && peer.denied == blocked &&
+              peer.corrupt == blocked && h.sticky_ras_uncorr == blocked &&
+              first_ar == (blocked ? 0U : 1U) && first_aw == (!blocked && opcode != 4 ? 1U : 0U) &&
+              (!blocked || (first.word == 0 && LinesEqual(first.line, MakeZeroLine()) && h.ar_cnt == first_ar)) &&
+              LinesEqual(h.GetDramLine(pa), expected) && LinesEqual(peer.line, blocked ? MakeZeroLine() : expected),
+              "A-clamp: opcode=%u dirty_mask=%u deny_mask=%u obeys source and opcode", opcode, dirty_mask, deny_mask);
+}
+
+static void CheckRepeatedClamp(bool same) {
+  BankAxiHarness h;
+  h.Reset();
+  constexpr uint64_t x = 0x4000, z = 0x4880;
+  const uint64_t y = same ? x + 8 : x + 0x400;
+  const auto healthy = MakeRaw64Line(0x5913);
+  h.InitLine(z, healthy);
+  SetL1Writeback(h.dut, 1, 0); SetDeniedWriteback(h.dut, 1, 0);
+  auto first = h.DoA(0, x, 0, 0, 0, 0xab);
+  auto next = h.DoA(0, y, 0, 1, 0, 0xcd, 3);
+  SetL1Writeback(h.dut, 0, 0); SetDeniedWriteback(h.dut, 0, 0);
+  auto peer_x = h.DoA(1, x, 0, 4, 0, 0, 0xff, true, true);
+  auto peer_y = h.DoA(1, y, 0, 4, 0, 0, 0xff, true, true);
+  const auto ar_before = h.ar_cnt, aw_before = h.aw_cnt;
+  auto third = h.DoA(1, z, 0, 4, 0, 0, 0xff, true, true);
+  AUDIT_CHECK(first.ok && first.denied && next.ok && next.denied && peer_x.ok && peer_x.denied && peer_x.corrupt &&
+              peer_y.ok && peer_y.denied && peer_y.corrupt && !ar_before && !aw_before && third.ok &&
+              third.denied == !same && third.corrupt == !same && h.ar_cnt == unsigned(same) &&
+              LinesEqual(third.line, same ? healthy : MakeZeroLine()),
+              "A-clamp: repeat_same_line=%d denied X/Y with no AXI and precise third-line policy", same);
+}
+
+static void CheckClampedDuringBackground(bool same, bool b_error, bool coincident) {
+  BankAxiHarness h;
+  h.Reset();
+  constexpr uint64_t x = 0x5000, z = 0x5880;
+  const uint64_t y = same ? x : x + 0x400;
+  const auto fresh = MakeRaw64Line(0x3bac);
+  h.InitLine(z, fresh);
+  h.hold_b = true;
+  h.inj_b_err = b_error;
+  h.inj_b_resp = 3;
+  const bool bg = AcceptDirtyC(h, 5, x, MakeRaw64Line(0x45ac));
+  for (unsigned n = 0; n < 40 && !h.b_pending; ++n) h.Step();
+  h.dut.tl_d_ready_i = 0;
+  h.dut.tl_a_valid_i = 2;
+  SetField(h.dut.tl_a_opcode_i, 3, 3, 0);
+  SetField(h.dut.tl_a_size_i, 3, 3, 3);
+  SetField(h.dut.tl_a_addr_i, 48, 48, y);
+  SetField(h.dut.tl_a_mask_i, 8, 8, 255);
+  SetL1Writeback(h.dut, 2, 0); SetDeniedWriteback(h.dut, 2, 0);
+  h.hold_b = !coincident;
+  EvaluateBank(h);
+  const bool accepted = h.dut.tl_a_ready_o == 2;
+  const bool b_at_a = h.dut.axi_bvalid_i && h.dut.axi_bready_o;
+  h.Step(); h.dut.tl_a_valid_i = 0;
+  SetL1Writeback(h.dut, 0, 0); SetDeniedWriteback(h.dut, 0, 0);
+  bool stable = true;
+  for (unsigned n = 0; n < 4; ++n) {
+    EvaluateBank(h);
+    stable &= h.dut.tl_d_valid_o && h.dut.tl_d_master_o == 1 && h.dut.tl_d_opcode_o == 0 &&
+              h.dut.tl_d_denied_o && !h.dut.tl_d_corrupt_o && !h.dut.tl_d_data_o && !h.dut.axi_arvalid_o &&
+              !h.dut.tl_b_valid_o && LinesEqual(GetW512(reinterpret_cast<uint32_t*>(&h.dut.tl_d_line_o)), MakeZeroLine());
+    h.Step();
+  }
+  h.dut.tl_d_ready_i = 1; h.hold_b = false; h.Step(); h.DrainWb(18);
+  const auto ar = h.ar_cnt, aw = h.aw_cnt;
+  auto peer = h.DoA(1, y, 0, 4, 0, 0, 0xff, true, true);
+  auto third = h.DoA(1, z, 0, 4, 0, 0, 0xff, true, true);
+  const bool global = b_error && !same;
+  AUDIT_CHECK(bg && accepted && b_at_a == coincident && stable && !ar && aw == 1 &&
+              h.b_err_cnt == unsigned(b_error) && peer.ok && peer.denied && peer.corrupt &&
+              third.ok && third.denied == global && third.corrupt == global && h.ar_cnt == unsigned(!global) &&
+              LinesEqual(third.line, global ? MakeZeroLine() : fresh),
+              "A-clamp: held background B same_line=%d error=%d coincident=%d keeps D stable and accounts for both lines", same, b_error, coincident);
+}
+
 static void RunWritebackContainmentCases() {
+  for (unsigned opcode : {0U, 1U}) {
+    CheckClampedOpcode(opcode, 1, 1);
+    CheckClampedOpcode(opcode, 0, 1);
+    CheckClampedOpcode(opcode, 1, 0);
+  }
+  CheckClampedOpcode(0, 1, 2);
+  CheckClampedOpcode(3, 1, 1);
+  CheckClampedOpcode(4, 1, 1);
+  for (bool same : {false, true}) {
+    CheckRepeatedClamp(same);
+    for (bool error : {false, true})
+      for (bool coincident : {false, true}) CheckClampedDuringBackground(same, error, coincident);
+  }
+  for (unsigned response : {0U, 2U, 3U}) {
+    CheckTaggedPut(true, false, response, -1);
+    CheckTaggedPut(false, false, response, -1);
+    for (int beat : {0, 3, 7}) CheckTaggedPut(true, true, response, beat);
+    CheckTaggedPut(false, true, response, 3);
+  }
+  CheckTaggedPutDbe();
+  CheckDirtyRetry(false);
+  CheckDirtyRetry(true);
+  CheckSimultaneousTaggedErrors();
   CheckLookupCollision(true);
   CheckLookupCollision(false);
   for (uint8_t response : {0, 2, 3}) {

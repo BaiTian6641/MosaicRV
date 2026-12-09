@@ -147,6 +147,7 @@ module w4_chimera_mpu_wishbone_top #(
 
   logic                 dmem_req_valid, dmem_req_ready;
   logic                 dmem_req_we;
+  logic                 unused_dmem_dirty_wb;
   logic [XLEN-1:0]      dmem_req_addr;
   logic [2:0]           dmem_req_size;
   logic [7:0]           dmem_req_wstrb;
@@ -196,6 +197,7 @@ module w4_chimera_mpu_wishbone_top #(
       .dmem_req_valid_o    (dmem_req_valid),
       .dmem_req_ready_i    (dmem_req_ready),
       .dmem_req_we_o       (dmem_req_we),
+      .dmem_req_dirty_wb_o (unused_dmem_dirty_wb),
       .dmem_req_addr_o     (dmem_req_addr),
       .dmem_req_size_o     (dmem_req_size),
       .dmem_req_wstrb_o    (dmem_req_wstrb),
