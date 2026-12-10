@@ -104,18 +104,19 @@ IO_PORT "rxp"           IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
 //IO_LOC  "rxp"         Y14;
 //IO_PORT "rxp"         IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
 
-// ====== 8. SPI Flash Persistence Port (Enable `use_mspi_as_gpio` in Gowin EDA!) ======
-// GW5AST-LV138 MSPI dedicated flash interface pins (set_option -use_mspi_as_gpio 1):
-IO_LOC  "flash_cs_n"    P18;
+// ====== 8. SPI Flash Persistence Port (Enable `--mspi_as_gpio` / `use_mspi_as_gpio`) ======
+// Verified GW5AST-LV138PG484AC1/I0 (`PBGA484A`) MSPI dedicated flash interface pins:
+//   T19 = MCS_N (Bank 4), L12 = CCLK (Bank 10), P22 = D00/MOSI (Bank 4), R22 = D01/DIN (Bank 4)
+IO_LOC  "flash_cs_n"    T19;
 IO_PORT "flash_cs_n"    IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
 
 IO_LOC  "flash_sck"     L12;
 IO_PORT "flash_sck"     IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
 
-IO_LOC  "flash_mosi"    R14;
+IO_LOC  "flash_mosi"    P22;
 IO_PORT "flash_mosi"    IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
 
-IO_LOC  "flash_miso"    R15;
+IO_LOC  "flash_miso"    R22;
 IO_PORT "flash_miso"    IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
 
 // ====== 9. On-Board 1 GiB DDR3 SDRAM (32-bit DQ, SSTL15 / SSTL15D, BANK_VCCIO=1.5) ======

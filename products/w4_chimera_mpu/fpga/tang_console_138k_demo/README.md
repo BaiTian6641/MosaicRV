@@ -21,16 +21,17 @@ All RTL simulation, firmware compilation, WebAssembly oracle cross-checks, SPI F
 | **WS2812 (`J16`) Hardware NZR** | **0 Timing Errors** | `2,254` 48-bit frames decoded: `T0H=360ns`, `T0L=840ns`, `T1H=800ns`, `T1L=400ns`, `RET>=280us`; LED0 Emerald -> Red Alarm -> Recovery, LED1 breathing |
 | **8-Bit LED PMOD1 (`W19..D21`)** | **PASS** | `2,260` toggles, `2,259` RTOS heartbeat toggles, hardware alarm bit `4` verified on trap |
 | **SPI Flash Boot & Packing** | **PASS** | JEDEC `0xEF4018` verified, `"CHM5"` signed payload (`1,490 B`, `CRC-32C=0x941CD669`) verified on boot (`BOOT=FLASH_VERIFIED`) with automatic BRAM fallback |
-| **Yosys Gowin GW5A Synthesis** | **48.78% LUT+ALU** | `GW5AST-LV138`: **`63,982` LUT4 + `3,446` ALU = `67,428 / 138,240` (48.78%)**, **`20,611` DFF (14.91%)**, **`52 / 340` BSRAM (15.29%)**, **`0` DSP**, **`0` latches, `0 $div/$mod`** |
+| **Yosys + `nextpnr-himbaechel` + `gowin_pack` (Open-Source GW5AST-138C)** | **21% LUT4, `overused=0`** | `GW5AST-LV138PG484AC1/I0` (`GW5AST-138C`): **`29,294 / 138,240` LUT4 (21%)**, **`3,212` ALU (3%)**, **`7,459 / 138,240` DFF (5%)**, **`176 / 340` BSRAM (51%)** (`64 KiB` init BootROM + `256 KiB` non-aliasing RAM + `12 SDPX9B` core RFs + `4 SPX9` Chimera tables), **`0` latches, `0 $div/$mod`**, **`29.36 MHz` STA**, `.fs` `5,158,892 B` (`4.92 MiB`) |
+| **Live Physical Silicon + Winbond W25Q64 SPI Flash Boot** | **PASS (Verified Cold Boot)** | Connected Tang Console 138K (`idcode 0x1081b`, Winbond `W25Q64` `JEDEC=0xef4017` `8 MiB`): burned & 100% readback-verified (`0x000000..0x4EC000`), cold-booted via `openFPGALoader -b tangconsole -r`! Live UART (`/dev/cu.usbserial-20250414201`): **`V8_EXACT=PASS`** (`0xEBC79F04` Cube `10.10x` HW speedup, `0x39F9ABC0` Octa `12.4 FPS`), **`502` frames / `314.4M` Wasm insns**, **`4/4` live attacks PASS (`canary_corrupt=0`)** |
 | **Governance (`R01`)** | **PASS (`R01 == 0`)** | `python3 -B tools/chimera/isa_oracles.py --check-r01` PASS; zero edits to canonical RTL or top-level `docs/` |
 
-> **Honest Local vs. On-Host Toolchain Scope:** Proprietary Gowin EDA (`gw_sh`) bitstream Place & Route and `openFPGALoader` / Gowin Programmer board flashing are not installed on this macOS host. All RTL, firmware, Wasm binaries, constraints, `.gprj`, `.cst`, `.sdc`, `build_gowin_flash.tcl`, `pack_flash_image.py`, and `burn_flash.sh` are packaged turnkey and pre-verified by Yosys GW5A synthesis + Verilator full-SoC co-simulation so final bitstream P&R and Flash burn run cleanly on a Gowin EDA host with zero edits.
+> **Live Hardware Bring-Up Verified (100% Open-Source Toolchain):** The complete open-source `oss-cad-suite` flow (`yosys + slang.so -> nextpnr-himbaechel -> gowin_pack -> openFPGALoader`) has been executed end-to-end on a physically connected **Sipeed Tang Console 138K**, verified across 502+ live 3D frames in SRAM, permanently burned & readback-verified into its Winbond `W25Q64` (`0xef4017`) SPI Flash, and verified on cold reload (`openFPGALoader -r`). See [docs_demo/HW_BRINGUP_REPORT.md](docs_demo/HW_BRINGUP_REPORT.md) for the exact JTAG/Flash logs, P&R utilization, SHA-256, and live captured UART transcripts! Proprietary Gowin EDA (`gw_sh`, `.gprj`, `-DGOWIN_DDR3_EMIF`) remains supported for full 1 GiB DDR3 & 48 MHz PLL builds.
 
 ---
 
 ## 2. Verified Tang Console 138K Hardware Pinout Summary
 
-Full constraints live in [tang_console_138k_demo.cst](file:///Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-gw5a-nano-demo-neon-893a7d32/products/w4_chimera_mpu/fpga/tang_console_138k_demo/constraints/tang_console_138k_demo.cst) and [tang_console_138k_demo.sdc](file:///Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-gw5a-nano-demo-neon-893a7d32/products/w4_chimera_mpu/fpga/tang_console_138k_demo/constraints/tang_console_138k_demo.sdc).
+Full constraints live in [constraints/tang_console_138k_demo.cst](constraints/tang_console_138k_demo.cst) and [constraints/tang_console_138k_demo.sdc](constraints/tang_console_138k_demo.sdc).
 
 | Interface | Signal | Pin (`PG484`) | Notes |
 | :--- | :--- | :---: | :--- |
@@ -48,7 +49,7 @@ Full constraints live in [tang_console_138k_demo.cst](file:///Users/flare/.gemin
 | **USB Soft CDC-ACM** | `usb_dp`, `usb_dn` | `H13`, `G13` | USB1 Full-Speed 12 Mbps Virtual COM (`USB2 = M15/M16` 1-line option in `.cst`) |
 | **BL616 UART** | `txp`, `rxp` | `U15`, `V14` | Always-on 115200 8N1 Console Tee (v31002 `rxp=Y14` documented in `.cst`) |
 | **1 GiB DDR3 SDRAM** | `ddr3_*` | Verified `SSTL15`/`SSTL15D` | Enabled with `-DTANG138K_ENABLE_DDR3_PINS` + `-DGOWIN_DDR3_EMIF` |
-| **SPI Flash** | `flash_*` | User SPI / MSPI | Stage-0 boot @ `0x0040_0000` + automatic BRAM fallback |
+| **SPI Flash** | `flash_cs_n/sck/mosi/miso` | `T19, L12, P22, R22` | Verified `PBGA484A` MSPI pins (Winbond `W25Q64`, `0xef4017`, `8 MiB`); automatic BSRAM BootROM boot |
 
 ---
 
@@ -68,21 +69,27 @@ make r01        # Verify Project Chimera R01 ISA-agnostic RTL governance
 make verify     # Execute all steps above end-to-end
 ```
 
-### B. Build Bitstream & Flash Tang Console 138K (Gowin EDA Host)
-1. **Option 1 — Gowin EDA GUI:** Open [tang_console_138k_demo.gprj](file:///Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-gw5a-nano-demo-neon-893a7d32/products/w4_chimera_mpu/fpga/tang_console_138k_demo/tang_console_138k_demo.gprj) in Gowin EDA (`V1.9.10+`) and click **Synthesize -> Place & Route**. (Optionally attach Gowin `PLL_48M` + `DDR3 Memory Interface` IP with `-DGOWIN_PLL_48M -DGOWIN_DDR3_EMIF`.)
+### B. Build Open-Source Bitstream & Flash Tang Console 138K (`oss-cad-suite` — Live-Verified!)
+```bash
+cd products/w4_chimera_mpu/fpga/tang_console_138k_demo
+
+# 1. Build complete open-source GW5AST-138C bitstream (yosys + slang -> nextpnr-himbaechel -> gowin_pack):
+make oss-bitstream
+
+# 2. Volatile SRAM test (instant boot; UART on /dev/cu.usbserial-* @ 115200 8N1):
+make flash-sram
+
+# 3. Permanent Winbond W25Q64 SPI Flash burn + 100% readback verify + cold reload:
+make flash-spi
+```
+
+### C. Optional Gowin EDA Build (Full 1 GiB DDR3 EMIF + 48 MHz PLL)
+1. **Option 1 — Gowin EDA GUI:** Open [tang_console_138k_demo.gprj](tang_console_138k_demo.gprj) in Gowin EDA (`V1.9.10+`) and click **Synthesize -> Place & Route**. (Optionally attach Gowin `PLL_48M` + `DDR3 Memory Interface` IP with `-DGOWIN_USB_PLL -DGOWIN_DDR3_EMIF`.)
 2. **Option 2 — Headless Tcl:**
    ```bash
    gw_sh scripts/build_gowin_flash.tcl
-   ```
-3. **Burn Bitstream + Persistent SPI Flash Wasm Payload:**
-   ```bash
-   # Volatile SRAM test (instant, boots immediately using embedded BRAM firmware!):
-   ./scripts/burn_flash.sh --sram impl/pnr/tang_console_138k_demo.fs
-
-   # Full Non-Volatile SPI Flash Persistence (bitstream @ 0x0 + signed Wasm @ 0x00400000):
    ./scripts/burn_flash.sh --flash impl/pnr/tang_console_138k_demo.fs
    ```
-   Or in **Gowin Programmer**: select **`External Flash Mode`** -> **`exFlash Erase, Program through GAO-Bridge 5A`** for `tang_console_138k_demo.fs` at `0x00000000` and `build/flash_payload_0x400000.bin` at `0x00400000`.
 
 ---
 
@@ -100,7 +107,7 @@ Connect either the **USB Soft-PHY Virtual COM** (`H13/G13`) or **BL616 UART** (`
 
 ## 5. Architecture & Detailed Bring-Up Documentation
 
-See [docs_demo/ARCHITECTURE_AND_BRINGUP.md](file:///Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-gw5a-nano-demo-neon-893a7d32/products/w4_chimera_mpu/fpga/tang_console_138k_demo/docs_demo/ARCHITECTURE_AND_BRINGUP.md) for the complete block diagram, memory & CSR map, RTOS jitter analysis, hardware containerization proof, per-module GW5A utilization breakdown, and board-revision troubleshooting notes.
+See [docs_demo/ARCHITECTURE_AND_BRINGUP.md](docs_demo/ARCHITECTURE_AND_BRINGUP.md) for the complete block diagram, memory & CSR map, RTOS jitter analysis, hardware containerization proof, and board-revision notes, and [docs_demo/HW_BRINGUP_REPORT.md](docs_demo/HW_BRINGUP_REPORT.md) for the live physical Tang Console 138K silicon bring-up, `nextpnr-himbaechel` P&R metrics, Winbond `W25Q64` SPI Flash burn verification, and captured UART transcripts.
 
 ---
 
@@ -118,7 +125,8 @@ tang_console_138k_demo/
 │   ├── tang_console_138k_demo.cst        # Complete verified Tang Console 138K pinout
 │   └── tang_console_138k_demo.sdc        # 50 MHz sys_clk, 48 MHz USB PLL, 25 MHz SPI clocks
 ├── docs_demo/
-│   └── ARCHITECTURE_AND_BRINGUP.md       # Deep technical architecture, benchmarks & burn guide
+│   ├── ARCHITECTURE_AND_BRINGUP.md       # Deep technical architecture, benchmarks & burn guide
+│   └── HW_BRINGUP_REPORT.md              # Live Tang Console 138K silicon & SPI Flash bring-up report
 ├── rtl/
 │   ├── rv64ima_chimera_nano_core.sv      # Compact RV64IMA+Zicsr core + canonical Chimera-Nano FE
 │   ├── tang_console_138k_demo_top.sv     # Top-level SoC, 2-master WB arbiter, CLINT, POR, PLL hook
@@ -139,10 +147,11 @@ tang_console_138k_demo/
 │       ├── gen_wasm_3d.py, wasm_3d_golden.js, wasm_payloads.h
 │       └── render_3d.wasm, attack_oob.wasm, attack_wrap64.wasm, attack_dos_loop.wasm, scene_tables.bin
 ├── scripts/
+│   ├── build_oss_bitstream.sh            # Live-verified open-source oss-cad-suite GW5AST-138C .fs flow
 │   ├── synth_gowin_demo.py               # Live Yosys (read_slang + synth_gowin -family gw5a) flow
 │   ├── build_gowin_flash.tcl             # Headless Gowin EDA (gw_sh) P&R + bitstream Tcl script
 │   ├── pack_flash_image.py               # Signed "CHM5" SPI Flash payload & combined image packer
-│   └── burn_flash.sh                     # Turnkey openFPGALoader + Gowin Programmer burn helper
+│   └── burn_flash.sh                     # Turnkey openFPGALoader SRAM + W25Q64 SPI Flash programmer
 └── verify/
     └── tb_tang_console_demo.cpp          # Cycle-accurate full-SoC Verilator C++ TB (28 checks)
 ```

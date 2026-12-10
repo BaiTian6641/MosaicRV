@@ -1,66 +1,98 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # ============================================================================
-# burn_flash.sh -- Turnkey SPI Flash Programming Script for Sipeed Tang Console 138K
-# (`GW5AST-LV138PG484AC1/I0` / `GW5AST-LV138FPG676A`).
+# burn_flash.sh -- Turnkey SRAM & SPI Flash Programmer for Sipeed Tang Console
+# 138K (`GW5AST-LV138PG484AC1/I0`, JTAG IDCODE `0x1081b`, Winbond `W25Q64`
+# JEDEC `0xef4017` 64 Mbit / 8 MiB SPI Flash).
 #
-# Supports:
-#   1. `openFPGALoader` (recommended CLI: programs FPGA bitstream .fs to external
-#      SPI Flash AND burns signed Wasm container payload at offset 0x00400000)
-#   2. Gowin Programmer GUI / CLI (`programmer_cli`):
-#      Access Mode = "External Flash Mode"
-#      Operation   = "exFlash Erase, Program through GAO-Bridge 5A"
+# Usage:
+#   ./scripts/burn_flash.sh --sram  [path/to/bitstream.fs]
+#   ./scripts/burn_flash.sh --flash [path/to/bitstream.fs]
+#   ./scripts/burn_flash.sh --flash --with-payload [path/to/bitstream.fs] [payload.bin]
+#
+# Notes:
+#   * Open-source `gowin_pack` `.fs` bitstreams (`build/oss/tang_console_138k_demo_top.fs`)
+#     embed the complete 64 KiB RV64IMA RTOS + 3D Wasm + attack payloads directly
+#     inside initialized BSRAM (`INIT_RAM`), so burning ONLY the `.fs` gives full
+#     standalone power-cycle persistence on the 8 MiB W25Q64 (`0x000000..0x4EC000`).
+#   * Pass `--with-payload` only with compressed (<4 MiB) Gowin EDA `.fs` builds
+#     or a payload offset (`PAYLOAD_OFFSET=0x00600000`) beyond the bitstream end.
 # ============================================================================
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEMO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-FS_FILE="${1:-$DEMO_DIR/impl/pnr/tang_console_138k_demo.fs}"
-PAYLOAD_BIN="${2:-$DEMO_DIR/build/flash_payload_0x400000.bin}"
-BOARD="${TANG_BOARD:-tangconsole138k}"
-
-echo "========================================================================"
-echo " Tang Console 138K Chimera-Nano Demo — SPI Flash Persistence Programmer"
-echo "========================================================================"
-echo " Bitstream (.fs)     : $FS_FILE"
-echo " Wasm Flash Payload  : $PAYLOAD_BIN (@ 0x00400000)"
-echo " Board Profile       : $BOARD"
-echo ""
-
-if [ ! -f "$PAYLOAD_BIN" ]; then
-  echo "[1/3] Generating signed SPI Flash Wasm payload..."
-  python3 -B "$DEMO_DIR/scripts/pack_flash_image.py"
+OSS_CAD_BIN="${OSS_CAD_BIN:-/Users/flare/mosaic-ref/eda/oss-cad-suite/bin}"
+if [ -d "${OSS_CAD_BIN}" ]; then
+  export PATH="${OSS_CAD_BIN}:${PATH}"
 fi
 
+MODE="flash"
+WITH_PAYLOAD=0
+ARGS=()
+for arg in "$@"; do
+  case "$arg" in
+    --sram)         MODE="sram" ;;
+    --flash)        MODE="flash" ;;
+    --with-payload) WITH_PAYLOAD=1 ;;
+    *)              ARGS+=("$arg") ;;
+  esac
+done
+
+DEFAULT_FS="$DEMO_DIR/build/oss/tang_console_138k_demo_top.fs"
+if [ ! -f "$DEFAULT_FS" ] && [ -f "$DEMO_DIR/impl/pnr/tang_console_138k_demo.fs" ]; then
+  DEFAULT_FS="$DEMO_DIR/impl/pnr/tang_console_138k_demo.fs"
+fi
+
+FS_FILE="${ARGS[0]:-$DEFAULT_FS}"
+PAYLOAD_BIN="${ARGS[1]:-$DEMO_DIR/build/flash_payload_0x400000.bin}"
+PAYLOAD_OFFSET="${PAYLOAD_OFFSET:-0x00400000}"
+BOARD="${TANG_BOARD:-tangconsole}"
+
+echo "========================================================================"
+echo " Tang Console 138K Chimera-Nano Demo — Hardware Programmer (${MODE})"
+echo "========================================================================"
+echo " Bitstream (.fs)     : $FS_FILE"
+echo " Board Profile       : $BOARD"
+if [ "$WITH_PAYLOAD" -eq 1 ]; then
+  echo " Wasm Flash Payload  : $PAYLOAD_BIN (@ ${PAYLOAD_OFFSET})"
+fi
+echo ""
+
 if [ ! -f "$FS_FILE" ]; then
-  echo "NOTE: Bitstream '$FS_FILE' not yet built on this host."
-  echo "      Run Gowin EDA first on a workstation with gw_sh:"
-  echo "        cd $DEMO_DIR && gw_sh scripts/build_gowin_flash.tcl"
-  echo ""
-  echo "      Or open '$DEMO_DIR/tang_console_138k_demo.gprj' in Gowin EDA GUI,"
-  echo "      click 'Run All', and then program using Gowin Programmer:"
-  echo "        Access Mode : External Flash Mode"
-  echo "        Operation   : exFlash Erase, Program through GAO-Bridge 5A"
-  echo "        File Name   : impl/pnr/tang_console_138k_demo.fs (Start Addr: 0x000000)"
-  echo "      Optional Wasm Persistence Slot:"
-  echo "        File Name   : build/flash_payload_0x400000.bin   (Start Addr: 0x400000)"
+  echo "ERROR: Bitstream '$FS_FILE' not found."
+  echo "Build with open-source oss-cad-suite:"
+  echo "  make -C $DEMO_DIR oss-bitstream"
+  echo "Or build with Gowin EDA:"
+  echo "  cd $DEMO_DIR && gw_sh scripts/build_gowin_flash.tcl"
   exit 1
 fi
 
-if command -v openFPGALoader >/dev/null 2>&1; then
-  echo "[2/3] Burning FPGA Bitstream to external SPI Flash via openFPGALoader..."
-  openFPGALoader -b "$BOARD" -f --verify "$FS_FILE"
-  echo "[3/3] Burning signed W3C Wasm container manifest at SPI Flash 0x00400000..."
-  openFPGALoader -b "$BOARD" --external-flash -o 0x00400000 --verify "$PAYLOAD_BIN"
-  echo "PASS: Tang Console 138K SPI Flash programmed & verified! Power-cycle board to boot."
-elif command -v programmer_cli >/dev/null 2>&1; then
-  echo "[2/3] Burning FPGA Bitstream via Gowin programmer_cli (GAO-Bridge 5A)..."
-  programmer_cli --device GW5AST-138B --operation_index 5 --fsFile "$FS_FILE"
-  echo "PASS: Bitstream burned to external SPI Flash! Reboot board to start demo."
-else
-  echo "ERROR: Neither 'openFPGALoader' nor 'programmer_cli' found in PATH."
-  echo "Install openFPGALoader (brew install openfpgaloader / apt install openfpgaloader)"
-  echo "or flash '$FS_FILE' using Gowin Programmer GUI:"
-  echo "  Operation: exFlash Erase, Program through GAO-Bridge 5A"
+if ! command -v openFPGALoader >/dev/null 2>&1; then
+  if command -v programmer_cli >/dev/null 2>&1 && [ "$MODE" = "flash" ]; then
+    echo "Burning FPGA Bitstream via Gowin programmer_cli (GAO-Bridge 5A)..."
+    programmer_cli --device GW5AST-138B --operation_index 5 --fsFile "$FS_FILE"
+    exit 0
+  fi
+  echo "ERROR: 'openFPGALoader' not found in PATH (OSS_CAD_BIN=${OSS_CAD_BIN})." >&2
   exit 2
+fi
+
+if [ "$MODE" = "sram" ]; then
+  echo "[1/1] Loading volatile SRAM via openFPGALoader -b ${BOARD}..."
+  openFPGALoader -b "$BOARD" "$FS_FILE"
+  echo "PASS: Volatile SRAM loaded! Open UART (/dev/cu.usbserial-* @ 115200 8N1)."
+else
+  echo "[1/2] Burning & verifying FPGA Bitstream in Winbond W25Q64 SPI Flash..."
+  openFPGALoader -b "$BOARD" -f --verify "$FS_FILE"
+  if [ "$WITH_PAYLOAD" -eq 1 ]; then
+    if [ ! -f "$PAYLOAD_BIN" ]; then
+      python3 -B "$DEMO_DIR/scripts/pack_flash_image.py"
+    fi
+    echo "[2/2] Burning signed W3C Wasm payload at SPI Flash ${PAYLOAD_OFFSET}..."
+    openFPGALoader -b "$BOARD" --external-flash -o "$PAYLOAD_OFFSET" --verify "$PAYLOAD_BIN"
+  fi
+  echo "[2/2] Triggering cold reload from external SPI Flash (openFPGALoader -b ${BOARD} -r)..."
+  openFPGALoader -b "$BOARD" -r
+  echo "PASS: Tang Console 138K SPI Flash programmed, verified, and booted!"
 fi

@@ -215,29 +215,32 @@ Every security invariant was verified live inside the running RTOS with 256-byte
 
 ---
 
-## 7. Gowin `GW5AST-LV138` Gate-Level Resource Utilization
+## 7. Gowin `GW5AST-LV138` Open-Source Place & Route Utilization
 
-Synthesized live via `scripts/synth_gowin_demo.py` using `yosys 0.69+post` (`read_slang` + `synth_gowin -family gw5a`) with strict post-synthesis hygiene assertions (**`0 $dlatch`, `0 $adlatch`, `0 $dlatchsr`, `0 $div`, `0 $mod`** across every module):
+With synchronous BSRAM register files (`12 × SDPX9B` for GPRs/OStack/Locals), compact 256 KiB non-aliasing BSRAM memory (`128 × SP`, `DDR_COMPACT_MAP=1`), `PIPE_MUL_EN=0`, `NANO_UOC_ENTRIES=0`, `-nowidelut`, and `nextpnr-himbaechel` (`--placer-heap-beta 0.35 --router router2`), the complete live-verified Tang Console 138K bitstream (`GW5AST-LV138PG484AC1/I0`, family `GW5AST-138C`) achieves:
 
-| Module | `LUT4` | `ALU` | `LUT4+ALU` | `% of 138,240` | `DFF` | `18Kb BSRAM` | `DSP` |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `tang_st7735s_spi_dma` | 678 | 176 | 854 | 0.62% | 479 | 0 | 0 |
-| `tang_ws2812_ctrl` | 161 | 76 | 237 | 0.17% | 171 | 0 | 0 |
-| `tang_gpio_btn_led` | 111 | 174 | 285 | 0.21% | 172 | 0 | 0 |
-| `tang_spi_flash` | 106 | 19 | 125 | 0.09% | 63 | 0 | 0 |
-| `tang_usb_cdc_soft` | 6,040 | 339 | 6,379 | 4.61% | 988 | 0 | 0 |
-| `tang_uart_console` | 2,091 | 175 | 2,266 | 1.64% | 1,103 | 0 | 0 |
-| `tang_bram_bootrom` (`64 KiB`) | 14 | 0 | 14 | 0.01% | 1 | 32 | 0 |
-| `rv64ima_chimera_nano_core` | 54,606 | 2,343 | 56,949 | 41.20% | 17,431 | 4 | 0 |
-| **Full SoC (`tang_console_138k_demo_top`)** | **63,982** | **3,446** | **67,428** | **48.78%** | **20,611 (14.91%)** | **52 / 340 (15.29%)** | **0 / 298** |
+- **`LUT4`:** `29,294 / 138,240` (`21%`) — `0` wide-LUT macros, **`0 $dlatch / 0 $div / 0 $mod`**
+- **`ALU`:** `3,212 / 103,680` (`3%`)
+- **`DFF`:** `7,459 / 138,240` (`5%`)
+- **`18 Kb BSRAM`:** `176 / 340` (`51%`) — `32 SP` (64 KiB init BootROM) + `128 SP` (256 KiB compact RAM) + `4 SPX9` (Chimera-Nano LUT/TPL) + `12 SDPX9B` (Core RFs)
+- **`IOB`:** `23 / 297` (`7%`, zero bank conflicts; verified `PBGA484A` MSPI pins `T19/L12/P22/R22`)
+- **Routing & Timing:** `overused = 0` (`397,499` wires in 26 `router2` iterations), `29.36 MHz` worst-case STA; validated live on real 50 MHz Tang Console 138K silicon (`502` frames, `314.4M` Wasm insns, `V8_EXACT=PASS`).
 
-More than **51% LUT4 headroom**, **85% DFF headroom**, **84% BSRAM headroom**, and **100% DSP headroom** remain available on `GW5AST-LV138` for the Gowin DDR3 Memory Interface IP, 48 MHz PLL, and on-chip debug logic.
+See [HW_BRINGUP_REPORT.md](HW_BRINGUP_REPORT.md) for the complete physical hardware bring-up report, Winbond `W25Q64` (`0xef4017`) SPI Flash burn transcript, and live captured UART logs.
 
 ---
 
-## 8. Step-by-Step Gowin EDA Bitstream & SPI Flash Bring-Up
+## 8. Step-by-Step Open-Source & Gowin EDA Bitstream Bring-Up
 
-### 8.1 Generating the Bitstream on a Gowin EDA Host (`gw_sh` / GUI)
+### 8.1 Open-Source Flow (`oss-cad-suite` — Verified on Connected Tang Console 138K)
+```bash
+cd products/w4_chimera_mpu/fpga/tang_console_138k_demo
+make oss-bitstream   # Yosys + slang -> nextpnr-himbaechel -> gowin_pack (.fs)
+make flash-sram      # Volatile SRAM test (openFPGALoader -b tangconsole)
+make flash-spi       # Permanent Winbond W25Q64 SPI Flash burn + verify + cold reload (-r)
+```
+
+### 8.2 Optional Gowin EDA Build (`gw_sh` / GUI for 1 GiB DDR3 EMIF + 48 MHz PLL)
 1. Ensure `fw/rtos/firmware.hex` is up to date (pre-built and committed in repo; rebuild anytime with `make fw`).
 2. **Headless CLI:**
    ```bash
@@ -249,22 +252,21 @@ More than **51% LUT4 headroom**, **85% DFF headroom**, **84% BSRAM headroom**, a
    - Generate Gowin IP `Gowin_PLL_48M` (`50 MHz -> 48 MHz` for USB1 Soft-PHY) and add `-DGOWIN_PLL_48M`.
    - Generate Gowin `DDR3 Memory Interface` IP (32-bit DQ, 1 GiB `MT41K256M16` x2) and add `-DTANG138K_ENABLE_DDR3_PINS -DGOWIN_DDR3_EMIF` (uncommenting DDR3 constraints in `constraints/tang_console_138k_demo.cst`).
 
-### 8.2 Programming Volatile SRAM vs. Persistent SPI Flash
+### 8.3 Programming Volatile SRAM vs. Persistent SPI Flash
 
-1. **Instant Volatile SRAM Test (works with single `.fs` — embedded BRAM BootROM boots automatically!):**
+1. **Instant Volatile SRAM Test (embedded BRAM BootROM boots automatically):**
    ```bash
-   ./scripts/burn_flash.sh --sram impl/pnr/tang_console_138k_demo.fs
+   ./scripts/burn_flash.sh --sram build/oss/tang_console_138k_demo_top.fs
    ```
-2. **Persistent SPI Flash Boot (Bitstream @ `0x00000000` + Signed `"CHM5"` Wasm Payload @ `0x00400000`):**
-   - Generate payload: `make flash-img` (produces `build/flash_payload_0x400000.bin`, `1,490 B`, `CRC-32C = 0x941CD669`).
-   - Using `openFPGALoader`:
+2. **Persistent SPI Flash Boot on Tang Console 138K (`Winbond W25Q64`, `0xef4017`, `8 MiB`):**
+   - Using `openFPGALoader` (recommended — self-contained BSRAM BootROM image):
      ```bash
-     ./scripts/burn_flash.sh --flash impl/pnr/tang_console_138k_demo.fs
+     ./scripts/burn_flash.sh --flash build/oss/tang_console_138k_demo_top.fs
      ```
-   - Using **Gowin Programmer** GUI:
+   - Using **Gowin Programmer** GUI (with Gowin EDA compressed `<4 MiB` `.fs`):
      1. Connect Tang Console 138K USB-JTAG cable (`BL616` port).
      2. Set **Access Mode** = **`External Flash Mode`**.
      3. Set **Operation** = **`exFlash Erase, Program through GAO-Bridge 5A`**.
      4. Program `impl/pnr/tang_console_138k_demo.fs` at Start Address **`0x00000000`**.
-     5. Program `build/flash_payload_0x400000.bin` at Start Address **`0x00400000`** (Binary format).
-     6. Power-cycle the board: Stage-0 BootROM verifies JEDEC ID + CRC-32C and prints `[BOOT] SPI_FLASH JEDEC=0x... BOOT=FLASH_VERIFIED len=1474 crc=0x941CD669`.
+     5. Optionally program `build/flash_payload_0x400000.bin` at Start Address **`0x00400000`** (for compressed `<4 MiB` Gowin EDA builds; use `>= 0x00600000` on uncompressed `4.92 MiB` open-source `.fs` builds).
+     6. Power-cycle or run `openFPGALoader -b tangconsole -r` to verify cold boot on UART (`115200 8N1`).

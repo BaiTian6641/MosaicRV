@@ -41,8 +41,9 @@ module tang_console_138k_demo_top #(
     parameter int unsigned UART_BAUD_DIV     = 0,
     parameter int unsigned BRAM_WORDS        = 8192,      // 64 KiB
     parameter              INIT_HEX          = "fw/rtos/firmware.hex",
-    parameter int unsigned DDR_SIM_WORDS     = 65536,     // 512 KiB in sim (16384 in standalone BSRAM)
+    parameter int unsigned DDR_SIM_WORDS     = 65536,     // 512 KiB in sim (32768 = 256 KiB compact BSRAM)
     parameter bit          SIM_DDR_LATENCY   = 1'b1,
+    parameter bit          DDR_COMPACT_MAP   = 1'b0,      // 1 = non-aliasing 256 KiB BSRAM remap for OSS bitstream
     parameter bit          ENABLE_DDR3_PINS  = 1'b0,
     parameter int unsigned NANO_UOC_ENTRIES  = 64,
     parameter bit          PIPE_MUL_EN       = 1'b1,
@@ -423,9 +424,10 @@ module tang_console_138k_demo_top #(
   // 7.2 1 GiB DDR3 SDRAM Subsystem (`0x4000_0000 .. 0x7FFF_FFFF`)
   logic ddr_calib_done_w;
   tang_ddr3_subsys #(
-      .SIM_WORDS        (DDR_SIM_WORDS),
-      .SIM_DDR_LATENCY  (SIM_DDR_LATENCY),
-      .ENABLE_DDR3_PINS (ENABLE_DDR3_PINS)
+      .SIM_WORDS         (DDR_SIM_WORDS),
+      .SIM_DDR_LATENCY   (SIM_DDR_LATENCY),
+      .ENABLE_DDR3_PINS  (ENABLE_DDR3_PINS),
+      .COMPACT_BSRAM_MAP (DDR_COMPACT_MAP)
   ) u_ddr3_subsys (
       .clk_i            (sys_clk),
       .rst_i            (soc_rst_q),

@@ -24,10 +24,11 @@
 `default_nettype none
 
 module tang_ddr3_subsys #(
-    parameter int unsigned SIM_WORDS        = 65536, // 65536 x 8B = 512 KiB in sim
-    parameter bit          SIM_DDR_LATENCY  = 1'b1,  // 1 = row-hit/miss timing model
+    parameter int unsigned SIM_WORDS         = 65536, // 65536 x 8B = 512 KiB in sim
+    parameter bit          SIM_DDR_LATENCY   = 1'b1,  // 1 = row-hit/miss timing model
     /* verilator lint_off UNUSEDPARAM */
-    parameter bit          ENABLE_DDR3_PINS = 1'b0
+    parameter bit          ENABLE_DDR3_PINS  = 1'b0,
+    parameter bit          COMPACT_BSRAM_MAP = 1'b0   // 1 = non-aliasing 256 KiB (32768x64b) remap
     /* verilator lint_on UNUSEDPARAM */
 ) (
     input  logic        clk_i,
@@ -205,12 +206,50 @@ module tang_ddr3_subsys #(
 `else
   // Clean unreset synchronous 1RW BSRAM / Behavioral DDR3 array
   (* ram_style = "block" *) logic [63:0] mem_q [0:SIM_WORDS-1];
+  logic [SIM_ADDR_W-1:0] mapped_adr_c;
   logic [SIM_ADDR_W-1:0] word_addr_c;
   logic                  mem_en_c;
   logic                  mem_we_c;
   logic [63:0]           mem_wdata_c;
   logic [7:0]            mem_sel_c;
   logic [63:0]           rdata_q;
+
+  // Compact 256 KiB (16 x 16 KiB = 32768 x 64b = 128 GW5A BSRAMs) non-aliasing
+  // address remapper for standalone open-source bitstreams (no proprietary EMIF).
+  // Maps every active region in 0x4000_0000..0x4006_3FFF to a unique 16 KiB slot:
+  //   FB0 (0x00000..0x0BFFF) -> 0..2  | FB1 (0x10000..0x1BFFF) -> 3..5
+  //   ZBuf(0x20000..0x27FFF) -> 6..7  | Telem(0x30000..0x33FFF)-> 8
+  //   PreC(0x3C000..0x3FFFF) -> 9     | Wasm (0x40000..0x4FFFF)-> 10..13
+  //   Post(0x50000..0x53FFF) -> 14    | Code (0x60000..0x63FFF)-> 15
+  generate
+    if (COMPACT_BSRAM_MAP && (SIM_ADDR_W == 15)) begin : g_compact_map
+      logic [3:0] phys_slot_c;
+      always_comb begin : comb_compact_slot
+        case (wb_adr_i[18:14])
+          5'd0:    phys_slot_c = 4'd0;
+          5'd1:    phys_slot_c = 4'd1;
+          5'd2:    phys_slot_c = 4'd2;
+          5'd4:    phys_slot_c = 4'd3;
+          5'd5:    phys_slot_c = 4'd4;
+          5'd6:    phys_slot_c = 4'd5;
+          5'd8:    phys_slot_c = 4'd6;
+          5'd9:    phys_slot_c = 4'd7;
+          5'd12:   phys_slot_c = 4'd8;
+          5'd15:   phys_slot_c = 4'd9;
+          5'd16:   phys_slot_c = 4'd10;
+          5'd17:   phys_slot_c = 4'd11;
+          5'd18:   phys_slot_c = 4'd12;
+          5'd19:   phys_slot_c = 4'd13;
+          5'd20:   phys_slot_c = 4'd14;
+          5'd24:   phys_slot_c = 4'd15;
+          default: phys_slot_c = wb_adr_i[17:14];
+        endcase
+      end
+      assign mapped_adr_c = {phys_slot_c, wb_adr_i[13:3]};
+    end else begin : g_flat_map
+      assign mapped_adr_c = wb_adr_i[SIM_ADDR_W+2 : 3];
+    end
+  endgenerate
 
   always_ff @(posedge clk_i) begin : ff_ddr_mem
     if (mem_en_c) begin
@@ -277,7 +316,7 @@ module tang_ddr3_subsys #(
         end else if (req_accept_c) begin
           busy_q     <= 1'b1;
           lat_we_q   <= wb_we_i;
-          lat_adr_q  <= wb_adr_i[SIM_ADDR_W+2 : 3];
+          lat_adr_q  <= mapped_adr_c;
           lat_wdat_q <= wb_dat_i;
           lat_sel_q  <= wb_sel_i;
           row_open_q <= 1'b1;
@@ -301,7 +340,7 @@ module tang_ddr3_subsys #(
     logic ack_q;
     assign mem_en_c    = wb_cyc_i && wb_stb_i;
     assign mem_we_c    = wb_we_i;
-    assign word_addr_c = wb_adr_i[SIM_ADDR_W+2 : 3];
+    assign word_addr_c = mapped_adr_c;
     assign mem_wdata_c = wb_dat_i;
     assign mem_sel_c   = wb_sel_i;
 

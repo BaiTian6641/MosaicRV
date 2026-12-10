@@ -261,8 +261,17 @@ module rv64ima_chimera_nano_core #(
   logic        ibuf_need_hi_q;
   logic [63:0] guest_bytes_q;
 
-  // RV64IMA Integer Register File (32 x 64b)
-  logic [63:0] regs_q [0:31];
+  // RV64IMA Integer Register File (2 x 32 x 64b SDP BSRAM copies -> 4 GW5A BSRAMs)
+  (* ram_style = "block" *) logic [63:0] regs_rs1_mem [0:31];
+  (* ram_style = "block" *) logic [63:0] regs_rs2_mem [0:31];
+  logic        rf_we_c;
+  logic [4:0]  rf_waddr_c;
+  logic [63:0] rf_wdata_c;
+  logic        rf_re_c;
+  logic [4:0]  rf_r1_addr_c, rf_r2_addr_c;
+  logic [63:0] rf_rd1_q, rf_rd2_q;
+  logic        rf_byp1_q, rf_byp2_q;
+  logic [63:0] rf_byp_data_q;
 
   // RV64A LR/SC Reservation Register
   logic        rsv_valid_q;
@@ -302,10 +311,25 @@ module rv64ima_chimera_nano_core #(
   logic        chim_oob_trap_seen_q;
   logic        chim_wdt_trap_seen_q;
 
-  // Generic Stack Machine Operand Stack (32 x 64b) & Locals (32 x 64b)
-  logic [63:0] ostack_q  [0:31];
+  // Generic Stack Machine Operand Stack (3 x 32 x 64b SDP BSRAM) & Locals (1 x 32 x 64b SDP BSRAM)
+  (* ram_style = "block" *) logic [63:0] ostack_tos_mem [0:31];
+  (* ram_style = "block" *) logic [63:0] ostack_nos_mem [0:31];
+  (* ram_style = "block" *) logic [63:0] ostack_ths_mem [0:31];
+  logic        ost_we_c;
+  logic [4:0]  ost_waddr_c;
+  logic [63:0] ost_wdata_c;
+  logic        ost_re_c;
+  logic [4:0]  ost_r_tos_addr_c, ost_r_nos_addr_c, ost_r_ths_addr_c;
+  logic [63:0] ost_rd_tos_q, ost_rd_nos_q, ost_rd_ths_q;
   logic [5:0]  osp_q;
-  logic [63:0] wlocals_q [0:31];
+
+  (* ram_style = "block" *) logic [63:0] wlocals_mem [0:31];
+  logic        wloc_we_c;
+  logic [4:0]  wloc_waddr_c;
+  logic [63:0] wloc_wdata_c;
+  logic        wloc_re_c;
+  logic [4:0]  wloc_raddr_c;
+  logic [63:0] wloc_rd_q;
 
   // Generic 16-entry Forward Control-Flow Target Table (ISA-agnostic)
   logic [15:0] cf_valid_q;
@@ -380,7 +404,7 @@ module rv64ima_chimera_nano_core #(
   logic [31:0] nano_pmu_oob_traps_w;
 
   logic        nano_bcond_c;
-  assign nano_bcond_c = (osp_q != 6'd0) && (ostack_q[osp_q[4:0] - 5'd1][31:0] != 32'd0);
+  assign nano_bcond_c = (osp_q != 6'd0) && (ost_rd_tos_q[31:0] != 32'd0);
 
   assign nano_guest_req_v_c = (st_q == ST_WAIT_NANO) && !nano_sent_q;
   assign nano_emit_r_c      = (st_q == ST_WAIT_NANO) && nano_sent_q;
@@ -528,11 +552,11 @@ module rv64ima_chimera_nano_core #(
   assign c0_sub_c   = cur_ir_q[19:15];
   assign c0_f7_c    = cur_ir_q[31:25];
 
-  // Top 3 operand stack peeks (purely combinational)
+  // Top 3 operand stack peeks (registered directly from SDP BSRAM in ST_FETCH)
   logic [63:0] tos_c, nos_c, ths_c;
-  assign tos_c = (osp_q >= 6'd1) ? ostack_q[osp_q[4:0] - 5'd1] : 64'd0;
-  assign nos_c = (osp_q >= 6'd2) ? ostack_q[osp_q[4:0] - 5'd2] : 64'd0;
-  assign ths_c = (osp_q >= 6'd3) ? ostack_q[osp_q[4:0] - 5'd3] : 64'd0;
+  assign tos_c = (osp_q >= 6'd1) ? ost_rd_tos_q : 64'd0;
+  assign nos_c = (osp_q >= 6'd2) ? ost_rd_nos_q : 64'd0;
+  assign ths_c = (osp_q >= 6'd3) ? ost_rd_ths_q : 64'd0;
 
   // Generic LEB128 immediate decode on guest_bytes_q
   logic [67:0] leb_const_c;
@@ -571,8 +595,8 @@ module rv64ima_chimera_nano_core #(
   assign rs1_idx_c = amo_valid_c ? cur_ir_q[19:15] : base_ctl_w.rs1;
   assign rs2_idx_c = amo_valid_c ? cur_ir_q[24:20] : base_ctl_w.rs2;
   assign rd_idx_c  = amo_valid_c ? cur_ir_q[11:7]  : base_ctl_w.rd;
-  assign rs1_val_c = (rs1_idx_c == 5'd0) ? 64'd0 : regs_q[rs1_idx_c];
-  assign rs2_val_c = (rs2_idx_c == 5'd0) ? 64'd0 : regs_q[rs2_idx_c];
+  assign rs1_val_c = (rs1_idx_c == 5'd0) ? 64'd0 : (rf_byp1_q ? rf_byp_data_q : rf_rd1_q);
+  assign rs2_val_c = (rs2_idx_c == 5'd0) ? 64'd0 : (rf_byp2_q ? rf_byp_data_q : rf_rd2_q);
 
   // Drive canonical Chimera-Nano 66-bit wrap-safe I08 guard for guest memory ops!
   assign nano_linmem_chk_v_c = (st_q == ST_EXEC) &&
@@ -835,8 +859,8 @@ module rv64ima_chimera_nano_core #(
                                            nano_pmu_uoc_misses_w[15:0]};
       CSR_CHIM_LOCAL_IDX:   csr_rdata_c = {58'd0, chim_local_idx_q};
       CSR_CHIM_LOCAL_DATA:  csr_rdata_c = chim_local_idx_q[5]
-                                        ? ostack_q[chim_local_idx_q[4:0]]
-                                        : wlocals_q[chim_local_idx_q[4:0]];
+                                        ? ost_rd_tos_q
+                                        : wloc_rd_q;
       CSR_CHIM_TRAP_INFO:   csr_rdata_c = {53'd0, chim_wdt_trap_seen_q, chim_oob_trap_seen_q,
                                            chim_guest_ret_seen_q, chim_last_trap_q};
       CSR_CHIM_CRC_LIVE:    csr_rdata_c = {nano_active_hash_w, nano_crc32c_live_w};
@@ -946,11 +970,6 @@ module rv64ima_chimera_nano_core #(
       guest_bytes_q         <= 64'd0;
       nano_sent_q           <= 1'b0;
 
-      for (int unsigned r = 0; r < 32; r = r + 1) begin
-        regs_q[r]    <= 64'd0;
-        ostack_q[r]  <= 64'd0;
-        wlocals_q[r] <= 64'd0;
-      end
       osp_q                 <= 6'd0;
       cf_valid_q            <= 16'd0;
       for (int unsigned k = 0; k < 16; k = k + 1) begin
@@ -1192,11 +1211,8 @@ module rv64ima_chimera_nano_core #(
                 // Stack ALU / MulDiv / Cmp / Select / Drop / Cast
                 unique case (c0_sub_c)
                   5'd0: begin // Binary ALU via canonical mosaic_alu
-                    logic [63:0] res_v;
-                    res_v = c0_f7_c[6] ? alu_res_w : {32'd0, alu_res_w[31:0]};
                     if (osp_q >= 6'd2) begin
-                      ostack_q[osp_q[4:0] - 5'd2] <= res_v;
-                      osp_q                       <= osp_q - 6'd1;
+                      osp_q <= osp_q - 6'd1;
                     end
                     pc_q             <= cur_next_pc_q;
                     minstret_q       <= minstret_q + 64'd1;
@@ -1211,14 +1227,9 @@ module rv64ima_chimera_nano_core #(
                     end
                   end
                   5'd2: begin // Compare (eqz unary, others binary)
-                    if (c0_f7_c[3:0] == 4'd0) begin
-                      if (osp_q >= 6'd1) begin
-                        ostack_q[osp_q[4:0] - 5'd1] <= {63'd0, c0_cmp_res_c};
-                      end
-                    end else begin
+                    if (c0_f7_c[3:0] != 4'd0) begin
                       if (osp_q >= 6'd2) begin
-                        ostack_q[osp_q[4:0] - 5'd2] <= {63'd0, c0_cmp_res_c};
-                        osp_q                       <= osp_q - 6'd1;
+                        osp_q <= osp_q - 6'd1;
                       end
                     end
                     pc_q             <= cur_next_pc_q;
@@ -1228,8 +1239,7 @@ module rv64ima_chimera_nano_core #(
                   end
                   5'd3: begin // Select (pops cond, v2, v1 -> pushes cond!=0 ? v1 : v2)
                     if (osp_q >= 6'd3) begin
-                      ostack_q[osp_q[4:0] - 5'd3] <= (tos_c[31:0] != 32'd0) ? ths_c : nos_c;
-                      osp_q                       <= osp_q - 6'd2;
+                      osp_q <= osp_q - 6'd2;
                     end
                     pc_q             <= cur_next_pc_q;
                     minstret_q       <= minstret_q + 64'd1;
@@ -1244,20 +1254,12 @@ module rv64ima_chimera_nano_core #(
                     st_q             <= ST_FETCH;
                   end
                   5'd5: begin // Extend 32b -> 64b (signed if f7[0], else unsigned)
-                    if (osp_q >= 6'd1) begin
-                      ostack_q[osp_q[4:0] - 5'd1] <= c0_f7_c[0]
-                          ? {{32{tos_c[31]}}, tos_c[31:0]}
-                          : {32'd0, tos_c[31:0]};
-                    end
                     pc_q             <= cur_next_pc_q;
                     minstret_q       <= minstret_q + 64'd1;
                     chim_guest_cnt_q <= chim_guest_cnt_q + 64'd1;
                     st_q             <= ST_FETCH;
                   end
                   5'd6: begin // Wrap 64b -> 32b
-                    if (osp_q >= 6'd1) begin
-                      ostack_q[osp_q[4:0] - 5'd1] <= {32'd0, tos_c[31:0]};
-                    end
                     pc_q             <= cur_next_pc_q;
                     minstret_q       <= minstret_q + 64'd1;
                     chim_guest_cnt_q <= chim_guest_cnt_q + 64'd1;
@@ -1272,8 +1274,7 @@ module rv64ima_chimera_nano_core #(
 
               3'd1: begin // Generic LEB128 Constant Push
                 if (osp_q < 6'd32) begin
-                  ostack_q[osp_q[4:0]] <= leb_const_c[63:0];
-                  osp_q                <= osp_q + 6'd1;
+                  osp_q <= osp_q + 6'd1;
                 end
                 pc_q             <= cur_pc_q + 64'd1 + {60'd0, leb_const_c[67:64]};
                 minstret_q       <= minstret_q + 64'd1;
@@ -1282,24 +1283,15 @@ module rv64ima_chimera_nano_core #(
               end
 
               3'd2: begin // Generic Local Access (0=get, 1=set, 2=tee), idx patched in [24:20]
-                logic [4:0] lidx_v;
-                lidx_v = cur_ir_q[24:20];
                 unique case (c0_sub_c[1:0])
                   2'd0: begin // get
                     if (osp_q < 6'd32) begin
-                      ostack_q[osp_q[4:0]] <= wlocals_q[lidx_v];
-                      osp_q                <= osp_q + 6'd1;
+                      osp_q <= osp_q + 6'd1;
                     end
                   end
                   2'd1: begin // set
                     if (osp_q != 6'd0) begin
-                      wlocals_q[lidx_v] <= tos_c;
-                      osp_q             <= osp_q - 6'd1;
-                    end
-                  end
-                  2'd2: begin // tee
-                    if (osp_q != 6'd0) begin
-                      wlocals_q[lidx_v] <= tos_c;
+                      osp_q <= osp_q - 6'd1;
                     end
                   end
                   default: ;
@@ -1424,9 +1416,8 @@ module rv64ima_chimera_nano_core #(
                 wb_sent_q        <= 1'b0;
                 st_q             <= ST_DMEM_WB;
               end else begin
-                // Reservation lost -> skip store, return 1
+                // Reservation lost -> skip store, return 1 (written via rf_we_c)
                 rsv_valid_q <= 1'b0;
-                if (rd_idx_c != 5'd0) regs_q[rd_idx_c] <= 64'd1;
                 pc_q        <= cur_next_pc_q;
                 minstret_q  <= minstret_q + 64'd1;
                 st_q        <= ST_FETCH;
@@ -1552,9 +1543,6 @@ module rv64ima_chimera_nano_core #(
               pc_q              <= {mtvec_q[63:2], 2'b00};
               ibuf_valid_q      <= 1'b0;
             end else begin
-              if (base_ctl_w.reg_write && (rd_idx_c != 5'd0)) begin
-                regs_q[rd_idx_c] <= csr_rdata_c;
-              end
               if (base_ctl_w.csr_writes) begin
                 case (base_ctl_w.csr_addr)
                   CSR_MSTATUS: mstatus_q  <= {51'd0, 2'b11, 3'd0, csr_wdata_c[7], 3'd0, csr_wdata_c[3], 3'd0};
@@ -1591,10 +1579,7 @@ module rv64ima_chimera_nano_core #(
                   CSR_CHIM_LINMEM_LIM:  chim_linmem_lim_q  <= csr_wdata_c;
                   CSR_CHIM_WDT_QUOTA:   chim_wdt_cnt_q     <= csr_wdata_c[31:0];
                   CSR_CHIM_LOCAL_IDX:   chim_local_idx_q   <= csr_wdata_c[5:0];
-                  CSR_CHIM_LOCAL_DATA: begin
-                    if (chim_local_idx_q[5]) ostack_q[chim_local_idx_q[4:0]]  <= csr_wdata_c;
-                    else                     wlocals_q[chim_local_idx_q[4:0]] <= csr_wdata_c;
-                  end
+                  CSR_CHIM_LOCAL_DATA:  ; // written via ost_we_c / wloc_we_c BSRAM ports
                   CSR_CHIM_CF_TBL: begin
                     cf_valid_q[csr_wdata_c[3:0]] <= csr_wdata_c[56];
                     cf_match_q[csr_wdata_c[3:0]] <= csr_wdata_c[31:8];
@@ -1610,11 +1595,6 @@ module rv64ima_chimera_nano_core #(
           end
           // ---- 9. Single-Cycle RV64I ALU / Branch / JAL / JALR / FENCE ----
           else begin
-            logic [63:0] wb_val_v;
-            wb_val_v = base_ctl_w.writes_link ? rv_link_c : alu_res_w;
-            if (base_ctl_w.reg_write && (rd_idx_c != 5'd0)) begin
-              regs_q[rd_idx_c] <= wb_val_v;
-            end
             if (base_ctl_w.is_fence_i) begin
               ibuf_valid_q <= 1'b0;
             end
@@ -1635,15 +1615,10 @@ module rv64ima_chimera_nano_core #(
         ST_WAIT_MD: begin
           if (md_res_v_w) begin
             if (md_to_ostack_q) begin
-              logic [63:0] r_v;
-              r_v = md_is_64b_q ? md_res_data_w : {32'd0, md_res_data_w[31:0]};
               if (osp_q >= 6'd2) begin
-                ostack_q[osp_q[4:0] - 5'd2] <= r_v;
-                osp_q                       <= osp_q - 6'd1;
+                osp_q <= osp_q - 6'd1;
               end
               chim_guest_cnt_q <= chim_guest_cnt_q + 64'd1;
-            end else if (base_ctl_w.reg_write && (rd_idx_c != 5'd0)) begin
-              regs_q[rd_idx_c] <= md_res_data_w;
             end
             pc_q       <= cur_next_pc_q;
             minstret_q <= minstret_q + 64'd1;
@@ -1670,21 +1645,11 @@ module rv64ima_chimera_nano_core #(
               ibuf_valid_q      <= 1'b0;
               st_q              <= ST_FETCH;
             end else begin
-              if (dmem_is_sc_q) begin
-                if (dmem_rd_q != 5'd0) regs_q[dmem_rd_q] <= 64'd0; // SC success
-              end else if (!dmem_we_q) begin
-                logic [63:0] sh_v, ext_v;
-                sh_v  = wb_dat_i >> {dmem_adr_q[2:0], 3'b000};
-                ext_v = load_extend(sh_v, dmem_size_q, dmem_signed_q);
+              if (!dmem_is_sc_q && !dmem_we_q) begin
                 if (dmem_to_ostack_q) begin
                   if (osp_q < 6'd32) begin
-                    ostack_q[osp_q[4:0]] <= (dmem_size_q == mosaic_pkg::SZ_DBL)
-                                          ? ext_v
-                                          : {32'd0, ext_v[31:0]};
-                    osp_q                <= osp_q + 6'd1;
+                    osp_q <= osp_q + 6'd1;
                   end
-                end else if (dmem_rd_q != 5'd0) begin
-                  regs_q[dmem_rd_q] <= ext_v;
                 end
                 if (dmem_is_lr_q) begin
                   rsv_valid_q <= 1'b1;
@@ -1743,10 +1708,6 @@ module rv64ima_chimera_nano_core #(
               ibuf_valid_q      <= 1'b0;
               st_q              <= ST_FETCH;
             end else begin
-              logic [63:0] sh_v, ext_v;
-              sh_v  = amo_old_win_q >> {dmem_adr_q[2:0], 3'b000};
-              ext_v = load_extend(sh_v, dmem_size_q, 1'b1);
-              if (dmem_rd_q != 5'd0) regs_q[dmem_rd_q] <= ext_v;
               pc_q       <= cur_next_pc_q;
               minstret_q <= minstret_q + 64'd1;
               st_q       <= ST_FETCH;
@@ -1757,6 +1718,264 @@ module rv64ima_chimera_nano_core #(
         default: st_q <= ST_FETCH;
       endcase
     end
+  end
+
+  // =========================================================================
+  // 14B. Synchronous SDP BSRAM Register Files (GPRs + OStack + Wasm Locals)
+  // =========================================================================
+  assign rf_re_c      = (st_q == ST_FETCH) || (st_q == ST_WAIT_NANO) || ((st_q == ST_EXEC) && emit_has_w1_q);
+  assign rf_r1_addr_c = (st_q == ST_FETCH)     ? ibuf_win64_c[19:15]
+                      : (st_q == ST_WAIT_NANO) ? nano_emit_bits_w[19:15]
+                                               : emit_w1_q[19:15];
+  assign rf_r2_addr_c = (st_q == ST_FETCH)     ? ibuf_win64_c[24:20]
+                      : (st_q == ST_WAIT_NANO) ? nano_emit_bits_w[24:20]
+                                               : emit_w1_q[24:20];
+
+  assign wloc_re_c    = (st_q == ST_FETCH) || (st_q == ST_WAIT_NANO);
+  assign wloc_raddr_c = (st_q == ST_WAIT_NANO) ? nano_emit_bits_w[24:20] : chim_local_idx_q[4:0];
+
+  assign ost_re_c         = (st_q == ST_FETCH);
+  assign ost_r_tos_addr_c = (chim_mode_key_q == 8'd0) ? chim_local_idx_q[4:0] : (osp_q[4:0] - 5'd1);
+  assign ost_r_nos_addr_c = osp_q[4:0] - 5'd2;
+  assign ost_r_ths_addr_c = osp_q[4:0] - 5'd3;
+
+  always_comb begin : comb_bsram_rf_writes
+    logic [63:0] dmem_ext_v;
+    logic [63:0] amo_ext_v;
+    dmem_ext_v = load_extend(wb_dat_i >> {dmem_adr_q[2:0], 3'b000}, dmem_size_q, dmem_signed_q);
+    amo_ext_v  = load_extend(amo_old_win_q >> {dmem_adr_q[2:0], 3'b000}, dmem_size_q, 1'b1);
+
+    rf_we_c      = 1'b0;
+    rf_waddr_c   = 5'd0;
+    rf_wdata_c   = 64'd0;
+    wloc_we_c    = 1'b0;
+    wloc_waddr_c = 5'd0;
+    wloc_wdata_c = 64'd0;
+    ost_we_c     = 1'b0;
+    ost_waddr_c  = 5'd0;
+    ost_wdata_c  = 64'd0;
+
+    if (!rst_i) begin
+      unique case (st_q)
+        ST_EXEC: begin
+          if (c0_valid_c) begin
+            unique case (c0_f3_c)
+              3'd0: begin
+                unique case (c0_sub_c)
+                  5'd0: begin
+                    if (osp_q >= 6'd2) begin
+                      ost_we_c    = 1'b1;
+                      ost_waddr_c = osp_q[4:0] - 5'd2;
+                      ost_wdata_c = c0_f7_c[6] ? alu_res_w : {32'd0, alu_res_w[31:0]};
+                    end
+                  end
+                  5'd2: begin
+                    if (c0_f7_c[3:0] == 4'd0) begin
+                      if (osp_q >= 6'd1) begin
+                        ost_we_c    = 1'b1;
+                        ost_waddr_c = osp_q[4:0] - 5'd1;
+                        ost_wdata_c = {63'd0, c0_cmp_res_c};
+                      end
+                    end else begin
+                      if (osp_q >= 6'd2) begin
+                        ost_we_c    = 1'b1;
+                        ost_waddr_c = osp_q[4:0] - 5'd2;
+                        ost_wdata_c = {63'd0, c0_cmp_res_c};
+                      end
+                    end
+                  end
+                  5'd3: begin
+                    if (osp_q >= 6'd3) begin
+                      ost_we_c    = 1'b1;
+                      ost_waddr_c = osp_q[4:0] - 5'd3;
+                      ost_wdata_c = (tos_c[31:0] != 32'd0) ? ths_c : nos_c;
+                    end
+                  end
+                  5'd5: begin
+                    if (osp_q >= 6'd1) begin
+                      ost_we_c    = 1'b1;
+                      ost_waddr_c = osp_q[4:0] - 5'd1;
+                      ost_wdata_c = c0_f7_c[0]
+                                  ? {{32{tos_c[31]}}, tos_c[31:0]}
+                                  : {32'd0, tos_c[31:0]};
+                    end
+                  end
+                  5'd6: begin
+                    if (osp_q >= 6'd1) begin
+                      ost_we_c    = 1'b1;
+                      ost_waddr_c = osp_q[4:0] - 5'd1;
+                      ost_wdata_c = {32'd0, tos_c[31:0]};
+                    end
+                  end
+                  default: ;
+                endcase
+              end
+              3'd1: begin
+                if (osp_q < 6'd32) begin
+                  ost_we_c    = 1'b1;
+                  ost_waddr_c = osp_q[4:0];
+                  ost_wdata_c = leb_const_c[63:0];
+                end
+              end
+              3'd2: begin
+                unique case (c0_sub_c[1:0])
+                  2'd0: begin
+                    if (osp_q < 6'd32) begin
+                      ost_we_c    = 1'b1;
+                      ost_waddr_c = osp_q[4:0];
+                      ost_wdata_c = wloc_rd_q;
+                    end
+                  end
+                  2'd1, 2'd2: begin
+                    if (osp_q != 6'd0) begin
+                      wloc_we_c    = 1'b1;
+                      wloc_waddr_c = cur_ir_q[24:20];
+                      wloc_wdata_c = tos_c;
+                    end
+                  end
+                  default: ;
+                endcase
+              end
+              default: ;
+            endcase
+          end else if (cur_ir_q == INSN_WFI) begin
+            // no regfile write
+          end else if (amo_valid_c) begin
+            if (!amo_is_lr_c && amo_is_sc_c &&
+                !(rsv_valid_q && (rsv_addr_q == rs1_val_c[63:3])) &&
+                (rd_idx_c != 5'd0)) begin
+              rf_we_c    = 1'b1;
+              rf_waddr_c = rd_idx_c;
+              rf_wdata_c = 64'd1;
+            end
+          end else if (!base_ctl_w.valid || base_ctl_w.is_ecall || base_ctl_w.is_ebreak ||
+                       base_ctl_w.is_mret || base_ctl_w.is_muldiv ||
+                       (base_ctl_w.mem_kind != mosaic_pkg::MEM_NONE)) begin
+            // no immediate regfile write
+          end else if (base_ctl_w.csr_reads || base_ctl_w.csr_writes) begin
+            if (csr_legal_c) begin
+              if (base_ctl_w.reg_write && (rd_idx_c != 5'd0)) begin
+                rf_we_c    = 1'b1;
+                rf_waddr_c = rd_idx_c;
+                rf_wdata_c = csr_rdata_c;
+              end
+              if (base_ctl_w.csr_writes && (base_ctl_w.csr_addr == CSR_CHIM_LOCAL_DATA)) begin
+                if (chim_local_idx_q[5]) begin
+                  ost_we_c    = 1'b1;
+                  ost_waddr_c = chim_local_idx_q[4:0];
+                  ost_wdata_c = csr_wdata_c;
+                end else begin
+                  wloc_we_c    = 1'b1;
+                  wloc_waddr_c = chim_local_idx_q[4:0];
+                  wloc_wdata_c = csr_wdata_c;
+                end
+              end
+            end
+          end else begin
+            if (base_ctl_w.reg_write && (rd_idx_c != 5'd0)) begin
+              rf_we_c    = 1'b1;
+              rf_waddr_c = rd_idx_c;
+              rf_wdata_c = base_ctl_w.writes_link ? rv_link_c : alu_res_w;
+            end
+          end
+        end
+
+        ST_WAIT_MD: begin
+          if (md_res_v_w) begin
+            if (md_to_ostack_q) begin
+              if (osp_q >= 6'd2) begin
+                ost_we_c    = 1'b1;
+                ost_waddr_c = osp_q[4:0] - 5'd2;
+                ost_wdata_c = md_is_64b_q ? md_res_data_w : {32'd0, md_res_data_w[31:0]};
+              end
+            end else if (base_ctl_w.reg_write && (rd_idx_c != 5'd0)) begin
+              rf_we_c    = 1'b1;
+              rf_waddr_c = rd_idx_c;
+              rf_wdata_c = md_res_data_w;
+            end
+          end
+        end
+
+        ST_DMEM_WB: begin
+          if (wb_sent_q && wb_ack_i && !wb_err_i) begin
+            if (dmem_is_sc_q) begin
+              if (dmem_rd_q != 5'd0) begin
+                rf_we_c    = 1'b1;
+                rf_waddr_c = dmem_rd_q;
+                rf_wdata_c = 64'd0;
+              end
+            end else if (!dmem_we_q) begin
+              if (dmem_to_ostack_q) begin
+                if (osp_q < 6'd32) begin
+                  ost_we_c    = 1'b1;
+                  ost_waddr_c = osp_q[4:0];
+                  ost_wdata_c = (dmem_size_q == mosaic_pkg::SZ_DBL)
+                              ? dmem_ext_v
+                              : {32'd0, dmem_ext_v[31:0]};
+                end
+              end else if (dmem_rd_q != 5'd0) begin
+                rf_we_c    = 1'b1;
+                rf_waddr_c = dmem_rd_q;
+                rf_wdata_c = dmem_ext_v;
+              end
+            end
+          end
+        end
+
+        ST_AMO_WR_WB: begin
+          if (wb_sent_q && wb_ack_i && !wb_err_i && (dmem_rd_q != 5'd0)) begin
+            rf_we_c    = 1'b1;
+            rf_waddr_c = dmem_rd_q;
+            rf_wdata_c = amo_ext_v;
+          end
+        end
+
+        default: ;
+      endcase
+    end
+  end
+
+  // Clean unreset synchronous 1R1W BSRAM blocks (12 x GW5A SDPX9B total!)
+  always_ff @(posedge clk_i) begin : ff_bsram_rf_rs1
+    if (rf_we_c) regs_rs1_mem[rf_waddr_c] <= rf_wdata_c;
+    if (rf_re_c) rf_rd1_q                 <= regs_rs1_mem[rf_r1_addr_c];
+  end
+
+  always_ff @(posedge clk_i) begin : ff_bsram_rf_rs2
+    if (rf_we_c) regs_rs2_mem[rf_waddr_c] <= rf_wdata_c;
+    if (rf_re_c) rf_rd2_q                 <= regs_rs2_mem[rf_r2_addr_c];
+  end
+
+  always_ff @(posedge clk_i) begin : ff_bsram_rf_byp
+    if (rst_i) begin
+      rf_byp1_q     <= 1'b0;
+      rf_byp2_q     <= 1'b0;
+      rf_byp_data_q <= 64'd0;
+    end else if (rf_re_c) begin
+      rf_byp1_q     <= rf_we_c && (rf_waddr_c == rf_r1_addr_c);
+      rf_byp2_q     <= rf_we_c && (rf_waddr_c == rf_r2_addr_c);
+      rf_byp_data_q <= rf_wdata_c;
+    end
+  end
+
+  always_ff @(posedge clk_i) begin : ff_bsram_wlocals
+    if (wloc_we_c) wlocals_mem[wloc_waddr_c] <= wloc_wdata_c;
+    if (wloc_re_c) wloc_rd_q                 <= wlocals_mem[wloc_raddr_c];
+  end
+
+  always_ff @(posedge clk_i) begin : ff_bsram_ostack_tos
+    if (ost_we_c) ostack_tos_mem[ost_waddr_c] <= ost_wdata_c;
+    if (ost_re_c) ost_rd_tos_q                <= ostack_tos_mem[ost_r_tos_addr_c];
+  end
+
+  always_ff @(posedge clk_i) begin : ff_bsram_ostack_nos
+    if (ost_we_c) ostack_nos_mem[ost_waddr_c] <= ost_wdata_c;
+    if (ost_re_c) ost_rd_nos_q                <= ostack_nos_mem[ost_r_nos_addr_c];
+  end
+
+  always_ff @(posedge clk_i) begin : ff_bsram_ostack_ths
+    if (ost_we_c) ostack_ths_mem[ost_waddr_c] <= ost_wdata_c;
+    if (ost_re_c) ost_rd_ths_q                <= ostack_ths_mem[ost_r_ths_addr_c];
   end
 
   /* verilator lint_off UNUSEDSIGNAL */

@@ -51,19 +51,22 @@ FW_SRCS      := fw/rtos/start.S \
 FW_CFLAGS    := -march=rv64ima_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax \
                 -O2 -Wall -Wextra -ffreestanding -nostdlib -nostartfiles -fno-builtin
 
-.PHONY: help wasm fw lint sim synth flash-img r01 verify clean
+.PHONY: help wasm fw lint sim synth oss-bitstream flash-sram flash-spi flash-img r01 verify clean
 
 help:
 	@echo "Tang Console 138K RV64IMA + Chimera-Nano 3D Wasm RTOS Showcase:"
-	@echo "  make wasm      Build real W3C .wasm 3D binaries & verify bit-exact in Node.js V8"
-	@echo "  make fw        Compile RV64IMA Preemptive RTOS firmware (HW + Sim hex)"
-	@echo "  make lint      Verilator -Wall zero-warning lint across all SoC RTL"
-	@echo "  make sim       Run live cycle-accurate Verilator full-SoC co-simulation"
-	@echo "  make synth     Run real Yosys (read_slang + synth_gowin -family gw5a) synthesis"
-	@echo "  make flash-img Pack signed SPI Flash Wasm container payload (0x00400000)"
-	@echo "  make r01       Run canonical Project Chimera R01 governance check"
-	@echo "  make verify    Run full end-to-end suite (wasm + fw + lint + sim + synth + flash-img + r01)"
-	@echo "  make clean     Remove build/ and temporary sim artifacts"
+	@echo "  make wasm          Build real W3C .wasm 3D binaries & verify bit-exact in Node.js V8"
+	@echo "  make fw            Compile RV64IMA Preemptive RTOS firmware (HW + Sim hex)"
+	@echo "  make lint          Verilator -Wall zero-warning lint across all SoC RTL"
+	@echo "  make sim           Run live cycle-accurate Verilator full-SoC co-simulation"
+	@echo "  make synth         Run real Yosys (read_slang + synth_gowin -family gw5a) synthesis"
+	@echo "  make oss-bitstream Run full open-source yosys -> nextpnr-himbaechel -> gowin_pack .fs"
+	@echo "  make flash-sram    Load open-source .fs into Tang Console 138K volatile SRAM"
+	@echo "  make flash-spi     Burn & verify open-source .fs into Tang Console W25Q64 SPI Flash"
+	@echo "  make flash-img     Pack signed SPI Flash Wasm container payload"
+	@echo "  make r01           Run canonical Project Chimera R01 governance check"
+	@echo "  make verify        Run full end-to-end suite (wasm + fw + lint + sim + synth + flash-img + r01)"
+	@echo "  make clean         Remove build/ and temporary sim artifacts"
 
 wasm: fw/wasm_3d/wasm_payloads.h
 
@@ -107,6 +110,15 @@ sim: fw
 
 synth: fw
 	$(PYTHON) -B scripts/synth_gowin_demo.py --build-dir $(BUILD_DIR)/synth --ddr-words 4096
+
+oss-bitstream: fw
+	bash scripts/build_oss_bitstream.sh
+
+flash-sram:
+	bash scripts/burn_flash.sh --sram $(BUILD_DIR)/oss/tang_console_138k_demo_top.fs
+
+flash-spi:
+	bash scripts/burn_flash.sh --flash $(BUILD_DIR)/oss/tang_console_138k_demo_top.fs
 
 flash-img: wasm
 	$(PYTHON) -B scripts/pack_flash_image.py
