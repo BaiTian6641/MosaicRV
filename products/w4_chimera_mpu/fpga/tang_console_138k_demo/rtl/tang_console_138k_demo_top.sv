@@ -45,7 +45,9 @@ module tang_console_138k_demo_top #(
     parameter bit          SIM_DDR_LATENCY   = 1'b1,
     parameter bit          DDR_COMPACT_MAP   = 1'b0,      // 1 = non-aliasing 256 KiB BSRAM remap for OSS bitstream
     parameter bit          ENABLE_DDR3_PINS  = 1'b0,
-    parameter int unsigned NANO_UOC_ENTRIES  = 64,
+    parameter int unsigned NANO_UOC_ENTRIES  = 0,
+    parameter bit          BSRAM_UOC_EN      = 1'b1,
+    parameter int unsigned BSRAM_UOC_ENTRIES = 512,
     parameter bit          PIPE_MUL_EN       = 1'b1,
     parameter int unsigned POR_CYCLES        = 255,       // Clean internal Power-On Reset
     parameter int unsigned BTN_DEBOUNCE_CYC  = 500_000,   // 10 ms @ 50 MHz (override in sim)
@@ -205,10 +207,12 @@ module tang_console_138k_demo_top #(
   /* verilator lint_on UNUSEDSIGNAL */
 
   rv64ima_chimera_nano_core #(
-      .RESET_PC         (64'h0000_0000_8000_0000),
-      .NANO_UOC_ENTRIES (NANO_UOC_ENTRIES),
-      .PIPE_MUL_EN      (PIPE_MUL_EN),
-      .ICG_EN           (1'b1)
+      .RESET_PC          (64'h0000_0000_8000_0000),
+      .NANO_UOC_ENTRIES  (NANO_UOC_ENTRIES),
+      .BSRAM_UOC_EN      (BSRAM_UOC_EN),
+      .BSRAM_UOC_ENTRIES (BSRAM_UOC_ENTRIES),
+      .PIPE_MUL_EN       (PIPE_MUL_EN),
+      .ICG_EN            (1'b1)
   ) u_cpu (
       .clk_i                (sys_clk),
       .rst_i                (soc_rst_q),
@@ -291,7 +295,7 @@ module tang_console_138k_demo_top #(
   end
 
   // =========================================================================
-  // 6. 1-to-8 Wishbone B4 Address Decoder
+  // 6. 1-to-9 Wishbone B4 Address Decoder
   // =========================================================================
   localparam logic [3:0] SLV_NONE    = 4'd0;
   localparam logic [3:0] SLV_BRAM    = 4'd1;
@@ -302,20 +306,35 @@ module tang_console_138k_demo_top #(
   localparam logic [3:0] SLV_GPIO    = 4'd6;
   localparam logic [3:0] SLV_WS2812  = 4'd7;
   localparam logic [3:0] SLV_FLASH   = 4'd8;
+  localparam logic [3:0] SLV_L0      = 4'd9;
 
   logic [3:0] slv_sel_c;
   logic [3:0] slv_rsp_q;
+  logic       bus_hi_zero_c;
+  logic       bus_mmio_base_c;
+
+  assign bus_hi_zero_c   = (bus_adr_c[63:32] == 32'd0);
+  assign bus_mmio_base_c = bus_hi_zero_c && (bus_adr_c[31:20] == 12'h100) && (bus_adr_c[15:8] == 8'h00);
 
   always_comb begin : comb_addr_dec
-    if (bus_adr_c[63:16] == 48'h0000_0000_8000)      slv_sel_c = SLV_BRAM;
-    else if (bus_adr_c[63:30] == 34'h0_0000_0001)    slv_sel_c = SLV_DDR3; // 0x4000_0000..0x7FFF_FFFF
-    else if (bus_adr_c[63:16] == 48'h0000_0000_0200) slv_sel_c = SLV_CLINT;
-    else if (bus_adr_c[63:8]  == 56'h0000_0000_1000_00) slv_sel_c = SLV_CONSOLE;
-    else if (bus_adr_c[63:8]  == 56'h0000_0000_1001_00) slv_sel_c = SLV_LCD;
-    else if (bus_adr_c[63:8]  == 56'h0000_0000_1002_00) slv_sel_c = SLV_GPIO;
-    else if (bus_adr_c[63:8]  == 56'h0000_0000_1003_00) slv_sel_c = SLV_WS2812;
-    else if (bus_adr_c[63:8]  == 56'h0000_0000_1004_00) slv_sel_c = SLV_FLASH;
-    else                                             slv_sel_c = SLV_NONE;
+    slv_sel_c = SLV_NONE;
+    if (bus_hi_zero_c && (bus_adr_c[31:30] == 2'b01)) begin
+      slv_sel_c = SLV_DDR3; // 0x4000_0000..0x7FFF_FFFF (parallel 2-level decode!)
+    end else if (bus_hi_zero_c && (bus_adr_c[31:16] == 16'h8000)) begin
+      slv_sel_c = SLV_BRAM;
+    end else if (bus_hi_zero_c && (bus_adr_c[31:16] == 16'h0200)) begin
+      slv_sel_c = SLV_CLINT;
+    end else if (bus_mmio_base_c) begin
+      case (bus_adr_c[19:16])
+        4'h0:    slv_sel_c = SLV_CONSOLE;
+        4'h1:    slv_sel_c = SLV_LCD;
+        4'h2:    slv_sel_c = SLV_GPIO;
+        4'h3:    slv_sel_c = SLV_WS2812;
+        4'h4:    slv_sel_c = SLV_FLASH;
+        4'h5:    slv_sel_c = SLV_L0;
+        default: slv_sel_c = SLV_NONE;
+      endcase
+    end
   end
 
   // Per-slave handshake wires
@@ -327,7 +346,17 @@ module tang_console_138k_demo_top #(
   logic        gpio_stall, gpio_ack, gpio_err;     logic [63:0] gpio_dat;
   logic        ws_stall,   ws_ack,   ws_err;       logic [63:0] ws_dat;
   logic        fl_stall,   fl_ack,   fl_err;       logic [63:0] fl_dat;
+  logic        l0_mmio_ack;                        logic [63:0] l0_mmio_dat;
   logic        unmapped_err_q;
+
+  // Tile-L0 & DDR3 Latency Control Registers (`0x1005_0000`)
+  logic        l0_en_q;
+  logic        l0_flash_inv_q;
+  logic        l0_clear_ctrs_q;
+  logic [5:0]  ddr_lat_cyc_q;
+  logic [3:0]  l0_domain_id_q;
+  logic [31:0] l0_pmu_hits_w, l0_pmu_misses_w, l0_pmu_flash_invs_w, l0_pmu_scrubs_w;
+  logic        l0_scrub_busy_w;
 
   // Slave select request gating
   logic req_active_c;
@@ -348,32 +377,43 @@ module tang_console_138k_demo_top #(
 
   always_comb begin : comb_bus_rsp
     unique case (slv_rsp_q)
-      SLV_BRAM:    begin bus_ack_c = bram_ack;  bus_err_c = bram_err;  bus_dat_s2m_c = bram_dat;  end
-      SLV_DDR3:    begin bus_ack_c = ddr_ack;   bus_err_c = ddr_err;   bus_dat_s2m_c = ddr_dat;   end
-      SLV_CLINT:   begin bus_ack_c = clint_ack; bus_err_c = 1'b0;      bus_dat_s2m_c = clint_dat; end
-      SLV_CONSOLE: begin bus_ack_c = con_ack;   bus_err_c = con_err;   bus_dat_s2m_c = con_dat;   end
-      SLV_LCD:     begin bus_ack_c = lcd_ack;   bus_err_c = lcd_err;   bus_dat_s2m_c = lcd_dat;   end
-      SLV_GPIO:    begin bus_ack_c = gpio_ack;  bus_err_c = gpio_err;  bus_dat_s2m_c = gpio_dat;  end
-      SLV_WS2812:  begin bus_ack_c = ws_ack;    bus_err_c = ws_err;    bus_dat_s2m_c = ws_dat;    end
-      SLV_FLASH:   begin bus_ack_c = fl_ack;    bus_err_c = fl_err;    bus_dat_s2m_c = fl_dat;    end
-      default:     begin bus_ack_c = 1'b0;      bus_err_c = unmapped_err_q; bus_dat_s2m_c = 64'd0; end
+      SLV_BRAM:    begin bus_ack_c = bram_ack;    bus_err_c = bram_err; bus_dat_s2m_c = bram_dat;    end
+      SLV_DDR3:    begin bus_ack_c = ddr_ack;     bus_err_c = ddr_err;  bus_dat_s2m_c = ddr_dat;     end
+      SLV_CLINT:   begin bus_ack_c = clint_ack;   bus_err_c = 1'b0;     bus_dat_s2m_c = clint_dat;   end
+      SLV_CONSOLE: begin bus_ack_c = con_ack;     bus_err_c = con_err;  bus_dat_s2m_c = con_dat;     end
+      SLV_LCD:     begin bus_ack_c = lcd_ack;     bus_err_c = lcd_err;  bus_dat_s2m_c = lcd_dat;     end
+      SLV_GPIO:    begin bus_ack_c = gpio_ack;    bus_err_c = gpio_err; bus_dat_s2m_c = gpio_dat;    end
+      SLV_WS2812:  begin bus_ack_c = ws_ack;      bus_err_c = ws_err;   bus_dat_s2m_c = ws_dat;      end
+      SLV_FLASH:   begin bus_ack_c = fl_ack;      bus_err_c = fl_err;   bus_dat_s2m_c = fl_dat;      end
+      SLV_L0:      begin bus_ack_c = l0_mmio_ack; bus_err_c = 1'b0;     bus_dat_s2m_c = l0_mmio_dat; end
+      default:     begin bus_ack_c = 1'b0;        bus_err_c = unmapped_err_q; bus_dat_s2m_c = 64'd0; end
     endcase
   end
 
-  // CLINT & Response Slave Tracker
+  // CLINT, Tile-L0/DDR-Latency MMIO, & Response Slave Tracker
   always_ff @(posedge sys_clk) begin : ff_clint_and_mux
     if (soc_rst_q) begin
-      mtime_q        <= 64'd0;
-      mtimecmp_q     <= 64'hFFFF_FFFF_FFFF_FFFF;
-      msip_q         <= 1'b0;
-      clint_ack      <= 1'b0;
-      clint_dat      <= 64'd0;
-      slv_rsp_q      <= SLV_NONE;
-      unmapped_err_q <= 1'b0;
+      mtime_q         <= 64'd0;
+      mtimecmp_q      <= 64'hFFFF_FFFF_FFFF_FFFF;
+      msip_q          <= 1'b0;
+      clint_ack       <= 1'b0;
+      clint_dat       <= 64'd0;
+      l0_mmio_ack     <= 1'b0;
+      l0_mmio_dat     <= 64'd0;
+      l0_en_q         <= 1'b1;  // Tile-L0 enabled by default!
+      l0_flash_inv_q  <= 1'b0;
+      l0_clear_ctrs_q <= 1'b0;
+      ddr_lat_cyc_q   <= 6'd16; // Realistic 16-cycle DDR3 read latency by default!
+      l0_domain_id_q  <= 4'd0;
+      slv_rsp_q       <= SLV_NONE;
+      unmapped_err_q  <= 1'b0;
     end else begin
-      mtime_q        <= mtime_q + 64'd1;
-      clint_ack      <= 1'b0;
-      unmapped_err_q <= 1'b0;
+      mtime_q         <= mtime_q + 64'd1;
+      clint_ack       <= 1'b0;
+      l0_mmio_ack     <= 1'b0;
+      l0_flash_inv_q  <= 1'b0;
+      l0_clear_ctrs_q <= 1'b0;
+      unmapped_err_q  <= 1'b0;
 
       if (req_active_c && !bus_stall_c) begin
         slv_rsp_q <= slv_sel_c;
@@ -391,6 +431,28 @@ module tang_console_138k_demo_top #(
             else if (bus_adr_c[15:0] == 16'h4000) clint_dat <= mtimecmp_q;
             else if (bus_adr_c[15:0] == 16'hBFF8) clint_dat <= mtime_q;
             else                                  clint_dat <= 64'd0;
+          end
+        end else if (slv_sel_c == SLV_L0) begin
+          l0_mmio_ack <= 1'b1;
+          if (bus_we_c) begin
+            l0_mmio_dat <= 64'd0;
+            if (bus_adr_c[7:0] == 8'h00) begin
+              l0_en_q         <= bus_dat_m2s_c[0];
+              l0_flash_inv_q  <= bus_dat_m2s_c[1];
+              ddr_lat_cyc_q   <= bus_dat_m2s_c[13:8];
+              l0_domain_id_q  <= bus_dat_m2s_c[19:16];
+              l0_clear_ctrs_q <= bus_dat_m2s_c[24];
+            end
+          end else begin
+            unique case (bus_adr_c[7:0])
+              8'h00:   l0_mmio_dat <= {32'd0, l0_scrub_busy_w, 11'd0,
+                                       l0_domain_id_q, 2'd0, ddr_lat_cyc_q, 7'd0, l0_en_q};
+              8'h08:   l0_mmio_dat <= {32'd0, l0_pmu_hits_w};
+              8'h10:   l0_mmio_dat <= {32'd0, l0_pmu_misses_w};
+              8'h18:   l0_mmio_dat <= {32'd0, l0_pmu_flash_invs_w};
+              8'h20:   l0_mmio_dat <= {32'd0, l0_pmu_scrubs_w};
+              default: l0_mmio_dat <= 64'd0;
+            endcase
           end
         end
       end
@@ -421,8 +483,57 @@ module tang_console_138k_demo_top #(
       .wb_dat_o   (bram_dat)
   );
 
-  // 7.2 1 GiB DDR3 SDRAM Subsystem (`0x4000_0000 .. 0x7FFF_FFFF`)
-  logic ddr_calib_done_w;
+  // 7.2 Unmodified Canonical MosaicRV `mosaic_tile_l0` (2 KiB Banked 2-Way, 64B Lines,
+  //     1-Cycle Hit, Write-Through + Store-Update, 1-Cycle Flash-Inv + Hardware Zero-Scrub)
+  //     + 1 GiB DDR3 SDRAM Subsystem (`0x4000_0000 .. 0x7FFF_FFFF`) with Configurable Latency
+  logic        l0_ddr_cyc, l0_ddr_stb, l0_ddr_we, l0_ddr_is_dma;
+  logic [29:0] l0_ddr_adr;
+  logic [63:0] l0_ddr_dat_o, l0_ddr_dat_i;
+  logic [7:0]  l0_ddr_sel;
+  logic        l0_ddr_stall, l0_ddr_ack, l0_ddr_err;
+  logic        ddr_calib_done_w;
+
+  tang_tile_l0_wb_bridge #(
+      .SETS           (16),
+      .WAYS           (2),
+      .NUM_BANKS      (2),
+      .LINES_PER_PAGE (16)
+  ) u_tile_l0 (
+      .clk_i          (sys_clk),
+      .rst_i          (soc_rst_q),
+      .l0_en_i        (l0_en_q),
+      .l0_flash_inv_i (l0_flash_inv_q),
+      .domain_id_i    (l0_domain_id_q),
+      .clear_ctrs_i   (l0_clear_ctrs_q),
+      .is_dma_i       (grant_dma_c),
+      .wb_cyc_i       (req_active_c && (slv_sel_c == SLV_DDR3)),
+      .wb_stb_i       (req_active_c && (slv_sel_c == SLV_DDR3)),
+      .wb_we_i        (bus_we_c),
+      .wb_adr_i       (bus_adr_c[29:0]),
+      .wb_dat_i       (bus_dat_m2s_c),
+      .wb_sel_i       (bus_sel_c),
+      .wb_stall_o     (ddr_stall),
+      .wb_ack_o       (ddr_ack),
+      .wb_err_o       (ddr_err),
+      .wb_dat_o       (ddr_dat),
+      .ddr_cyc_o      (l0_ddr_cyc),
+      .ddr_stb_o      (l0_ddr_stb),
+      .ddr_we_o       (l0_ddr_we),
+      .ddr_adr_o      (l0_ddr_adr),
+      .ddr_dat_o      (l0_ddr_dat_o),
+      .ddr_sel_o      (l0_ddr_sel),
+      .ddr_is_dma_o   (l0_ddr_is_dma),
+      .ddr_stall_i    (l0_ddr_stall),
+      .ddr_ack_i      (l0_ddr_ack),
+      .ddr_err_i      (l0_ddr_err),
+      .ddr_dat_i      (l0_ddr_dat_i),
+      .pmu_hits_o     (l0_pmu_hits_w),
+      .pmu_misses_o   (l0_pmu_misses_w),
+      .pmu_invs_o     (l0_pmu_flash_invs_w),
+      .pmu_scrubs_o   (l0_pmu_scrubs_w),
+      .scrub_busy_o   (l0_scrub_busy_w)
+  );
+
   tang_ddr3_subsys #(
       .SIM_WORDS         (DDR_SIM_WORDS),
       .SIM_DDR_LATENCY   (SIM_DDR_LATENCY),
@@ -431,16 +542,18 @@ module tang_console_138k_demo_top #(
   ) u_ddr3_subsys (
       .clk_i            (sys_clk),
       .rst_i            (soc_rst_q),
-      .wb_cyc_i         (req_active_c && (slv_sel_c == SLV_DDR3)),
-      .wb_stb_i         (req_active_c && (slv_sel_c == SLV_DDR3)),
-      .wb_we_i          (bus_we_c),
-      .wb_adr_i         (bus_adr_c[29:0]),
-      .wb_dat_i         (bus_dat_m2s_c),
-      .wb_sel_i         (bus_sel_c),
-      .wb_stall_o       (ddr_stall),
-      .wb_ack_o         (ddr_ack),
-      .wb_err_o         (ddr_err),
-      .wb_dat_o         (ddr_dat),
+      .wb_cyc_i         (l0_ddr_cyc),
+      .wb_stb_i         (l0_ddr_stb),
+      .wb_we_i          (l0_ddr_we),
+      .wb_adr_i         (l0_ddr_adr),
+      .wb_dat_i         (l0_ddr_dat_o),
+      .wb_sel_i         (l0_ddr_sel),
+      .ddr_lat_cyc_i    (ddr_lat_cyc_q),
+      .is_dma_i         (l0_ddr_is_dma),
+      .wb_stall_o       (l0_ddr_stall),
+      .wb_ack_o         (l0_ddr_ack),
+      .wb_err_o         (l0_ddr_err),
+      .wb_dat_o         (l0_ddr_dat_i),
       .ddr_calib_done_o (ddr_calib_done_w)
 `ifdef TANG138K_ENABLE_DDR3_PINS
       ,

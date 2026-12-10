@@ -6,6 +6,7 @@
 .global trap_vector
 .global rtos_start_first_task
 .global chimera_launch_guest_asm
+.global rtos_run_guarded_container_asm
 
 /* Context frame layout on task stack (35 x 8 = 280 bytes, 16-byte aligned -> 288 bytes):
  *   0..240  : x1..x31 (31 GPRs: ra=0, sp_unused=8, gp=16, tp=24, t0=32, ..., t6=240)
@@ -235,10 +236,10 @@ chimera_launch_guest_asm:
     sd   sp, 0(t1)
 
     /* Flush C-Stack + O-Stack, configure saved_mode_key & cond_pop_op (passed in a1), WDT in a2 */
+    /* Note: CSR 0x7C0 clears ibuf_valid_q; BSRAM UOC stays warm across frames & flushes on fence.i/pack switch! */
     csrw 0x7C6, a2
     csrw 0x7C0, a1
     csrw mepc, a0
-    fence.i
 
     /* Set MPIE=1, MPP=M(3) so mret enables interrupts & enters Chimera-Nano guest mode! */
     li   t0, 0x1880
@@ -247,6 +248,72 @@ chimera_launch_guest_asm:
 
 .Lguest_exit_resume:
     /* Trap handler redirects here with a0 = exit_mcause, a1 = exit_mtval, MIE = 1 */
+    ld   a3, 104(sp)
+    beqz a3, 1f
+    sd   a1, 0(a3)
+1:
+    ld   ra,   0(sp)
+    ld   s0,   8(sp)
+    ld   s1,  16(sp)
+    ld   s2,  24(sp)
+    ld   s3,  32(sp)
+    ld   s4,  40(sp)
+    ld   s5,  48(sp)
+    ld   s6,  56(sp)
+    ld   s7,  64(sp)
+    ld   s8,  72(sp)
+    ld   s9,  80(sp)
+    ld   s10, 88(sp)
+    ld   s11, 96(sp)
+    addi sp, sp, 112
+    ret
+
+/* ==========================================================================
+ * uint64_t rtos_run_guarded_container_asm(uint64_t (*fn)(uint64_t, uint64_t),
+ *                                         uint64_t arg0, uint64_t arg1,
+ *                                         uint64_t *wdt_killed_ticks_out)
+ *
+ * Runs a software Wasm interpreter or native C plugin inside Task 2 under a
+ * genuine RTOS Supervisor Frame-Deadline Watchdog. If the container hangs in
+ * an infinite loop (e.g. attack_dos_loop.wasm), the 1 kHz MTIME ISR unwinds
+ * Task 2 cleanly to `.Lsw_wdt_abort_resume` with a0=0 and a1=elapsed_ticks!
+ * ========================================================================== */
+.global sw_wdt_resume_pc
+.global sw_wdt_saved_sp
+
+rtos_run_guarded_container_asm:
+    addi sp, sp, -112
+    sd   ra,   0(sp)
+    sd   s0,   8(sp)
+    sd   s1,  16(sp)
+    sd   s2,  24(sp)
+    sd   s3,  32(sp)
+    sd   s4,  40(sp)
+    sd   s5,  48(sp)
+    sd   s6,  56(sp)
+    sd   s7,  64(sp)
+    sd   s8,  72(sp)
+    sd   s9,  80(sp)
+    sd   s10, 88(sp)
+    sd   s11, 96(sp)
+    sd   a3, 104(sp)   /* wdt_killed_ticks_out */
+
+    /* Record unwind target for RTOS Supervisor Watchdog hard-kill */
+    la   t0, .Lsw_wdt_abort_resume
+    la   t1, sw_wdt_resume_pc
+    sd   t0, 0(t1)
+    la   t1, sw_wdt_saved_sp
+    sd   sp, 0(t1)
+
+    /* Call fn(arg0, arg1) with interrupts enabled */
+    mv   t0, a0
+    mv   a0, a1
+    mv   a1, a2
+    jalr ra, t0, 0
+
+    /* Normal return (not killed by RTOS WDT): set *wdt_killed_ticks_out = 0 */
+    li   a1, 0
+.Lsw_wdt_abort_resume:
     ld   a3, 104(sp)
     beqz a3, 1f
     sd   a1, 0(a3)

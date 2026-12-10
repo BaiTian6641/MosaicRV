@@ -6,6 +6,8 @@
 
 volatile uint64_t chimera_guest_resume_pc = 0;
 volatile uint64_t chimera_guest_saved_sp  = 0;
+volatile uint64_t sw_wdt_resume_pc        = 0;
+volatile uint64_t sw_wdt_saved_sp         = 0;
 
 extern uint64_t chimera_launch_guest_asm(uint64_t guest_pc, uint64_t mode_val,
                                          uint64_t wdt_quota, uint64_t *exit_val_out);
@@ -44,15 +46,42 @@ void container_init_canaries(void) {
     }
 }
 
-uint32_t container_verify_canaries(void) {
+uint32_t container_verify_canaries_detail(uint64_t *first_addr_out,
+                                          uint64_t *expected_out,
+                                          uint64_t *actual_out) {
     volatile uint64_t *pre  = (volatile uint64_t *)(uintptr_t)DDR_PRE_CANARY;
     volatile uint64_t *post = (volatile uint64_t *)(uintptr_t)DDR_POST_CANARY;
     uint32_t corrupted = 0;
+    int recorded = 0;
     for (uint32_t i = 0; i < 32; ++i) {
-        if (pre[i]  != (0xA55AC33C00000000ULL | (uint64_t)i)) corrupted += 8;
-        if (post[i] != (0x5AA53CC300000000ULL | (uint64_t)i)) corrupted += 8;
+        uint64_t exp_pre = 0xA55AC33C00000000ULL | (uint64_t)i;
+        uint64_t got_pre = pre[i];
+        if (got_pre != exp_pre) {
+            corrupted += 8;
+            if (!recorded) {
+                if (first_addr_out) *first_addr_out = DDR_PRE_CANARY + ((uint64_t)i * 8ULL);
+                if (expected_out)   *expected_out   = exp_pre;
+                if (actual_out)     *actual_out     = got_pre;
+                recorded = 1;
+            }
+        }
+        uint64_t exp_post = 0x5AA53CC300000000ULL | (uint64_t)i;
+        uint64_t got_post = post[i];
+        if (got_post != exp_post) {
+            corrupted += 8;
+            if (!recorded) {
+                if (first_addr_out) *first_addr_out = DDR_POST_CANARY + ((uint64_t)i * 8ULL);
+                if (expected_out)   *expected_out   = exp_post;
+                if (actual_out)     *actual_out     = got_post;
+                recorded = 1;
+            }
+        }
     }
     return corrupted;
+}
+
+uint32_t container_verify_canaries(void) {
+    return container_verify_canaries_detail(NULL, NULL, NULL);
 }
 
 // ============================================================================

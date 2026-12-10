@@ -68,7 +68,7 @@ def parse_cells(log: str) -> tuple[dict[str, int], dict[str, int]]:
             counts["mux"] += cnt
         elif u.startswith("DFF"):
             counts["dff"] += cnt
-        elif u in ("SP", "SPX9", "DP", "DPX9", "SDP", "SDPX9", "SPB", "DPB", "SDPB", "PROM", "ROM16"):
+        elif u in ("SP", "SPX9", "DP", "DPX9", "SDP", "SDPX9", "SPB", "DPB", "SDPB", "SDPX9B", "PROM", "ROM16"):
             if u == "ROM16":
                 counts["lut4"] += cnt
             else:
@@ -116,7 +116,8 @@ def run_synth(
 
     script = (
         f"read_slang --std 1800-2017 --single-unit {def_str} {inc_str} {prm_str} --top {top} {src_str}; "
-        f"proc; opt_clean; log === PRE_MAP_HYGIENE_CHECK ===; stat; log === POST_GW5A_SYNTH ===; "
+        f"proc; opt_clean; setattr -unset ram_style */*way_tag_q*; "
+        f"log === PRE_MAP_HYGIENE_CHECK ===; stat; log === POST_GW5A_SYNTH ===; "
         f"synth_gowin -family gw5a -nowidelut -noflatten -top {top} {pad_arg} -run begin:map_ffs; "
         f"abc -lut 4; clean; "
         f"synth_gowin -family gw5a -nowidelut -noflatten -top {top} {pad_arg} -run map_cells: {json_arg}"
@@ -179,10 +180,13 @@ def main() -> int:
         os.path.join(core_dir, "mosaic_muldiv.sv"),
         os.path.join(core_dir, "mosaic_amo_alu.sv"),
         os.path.join(core_dir, "mosaic_chimera_nano_mcu_fe.sv"),
+        os.path.join(core_dir, "mosaic_tile_l0_bank.sv"),
+        os.path.join(core_dir, "mosaic_tile_l0.sv"),
     ]
     periph = [
         os.path.join(rtl_dir, "tang_bram_bootrom.sv"),
         os.path.join(rtl_dir, "tang_ddr3_subsys.sv"),
+        os.path.join(rtl_dir, "tang_tile_l0_wb_bridge.sv"),
         os.path.join(rtl_dir, "tang_st7735s_spi_dma.sv"),
         os.path.join(rtl_dir, "tang_ws2812_ctrl.sv"),
         os.path.join(rtl_dir, "tang_gpio_btn_led.sv"),
@@ -190,7 +194,10 @@ def main() -> int:
         os.path.join(rtl_dir, "tang_usb_cdc_soft.sv"),
         os.path.join(rtl_dir, "tang_uart_console.sv"),
     ]
-    core_sv = [os.path.join(rtl_dir, "rv64ima_chimera_nano_core.sv")]
+    core_sv = [
+        os.path.join(rtl_dir, "tang_nano_bsram_uoc.sv"),
+        os.path.join(rtl_dir, "rv64ima_chimera_nano_core.sv"),
+    ]
     top_sv  = [os.path.join(rtl_dir, "tang_console_138k_demo_top.sv")]
 
     extra_defs = [] if args.init_hex else ["SYNTH_NO_INIT_HEX"]
@@ -212,6 +219,10 @@ def main() -> int:
              [os.path.join(rtl_dir, "tang_uart_console.sv")], [], None, True, []),
             ("tang_bram_bootrom (64 KiB)", "tang_bram_bootrom",
              [os.path.join(rtl_dir, "tang_bram_bootrom.sv")], [], None, True, extra_defs),
+            ("tang_tile_l0_wb_bridge (2KiB L0)", "tang_tile_l0_wb_bridge",
+             [os.path.join(core_dir, "mosaic_tile_l0_bank.sv"),
+              os.path.join(core_dir, "mosaic_tile_l0.sv"),
+              os.path.join(rtl_dir, "tang_tile_l0_wb_bridge.sv")], ["SETS=16"], None, True, []),
             ("rv64ima_chimera_nano_core", "rv64ima_chimera_nano_core",
              canon + core_sv, [], None, True, []),
         ])

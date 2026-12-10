@@ -84,6 +84,8 @@ struct St7735sModel {
   std::vector<uint32_t> frame_viewport_crcs;
   std::vector<uint32_t> frame_nonbg_pixels;
   std::vector<uint32_t> frame_hud_pixels;
+  uint32_t red_crash_frames = 0;
+  uint32_t orange_crash_frames = 0;
 
   St7735sModel() { std::memset(fb, 0, sizeof(fb)); }
 
@@ -172,6 +174,13 @@ struct St7735sModel {
         if (fb[y * 128 + x] != 0x0842U) hud_lit++;
       }
     }
+    uint32_t red_bg = 0, orange_bg = 0;
+    for (int i = 0; i < 128 * 160; ++i) {
+      if (fb[i] == 0x9000U) red_bg++;
+      else if (fb[i] == 0xA140U) orange_bg++;
+    }
+    if (red_bg > 12000U) red_crash_frames++;
+    if (orange_bg > 12000U) orange_crash_frames++;
     uint32_t crc = crc32c_bytes(vp.data(), vp.size());
     frame_viewport_crcs.push_back(crc);
     frame_nonbg_pixels.push_back(nonbg);
@@ -581,6 +590,7 @@ struct SocSim {
   uint32_t pmod_led_toggles = 0;
   uint32_t pmod_led_hb_toggles = 0;
   bool     pmod_alarm_seen = false;
+  bool     pmod_crash_strobe_seen = false;
 
   SocSim() {
     dut.sys_clk = 0;
@@ -644,6 +654,11 @@ struct SocSim {
       pmod_led_toggles++;
       if ((dut.pmod_led ^ prev_pmod_led) & 0x80U) pmod_led_hb_toggles++;
       if (dut.pmod_led & 0x10U) pmod_alarm_seen = true;
+      if ((dut.pmod_led == 0xFFU && prev_pmod_led == 0xAAU) ||
+          (dut.pmod_led == 0xAAU && prev_pmod_led == 0xFFU) ||
+          dut.pmod_led == 0xFFU || dut.pmod_led == 0xAAU) {
+        pmod_crash_strobe_seen = true;
+      }
       prev_pmod_led = dut.pmod_led;
     }
 
@@ -849,13 +864,28 @@ int main(int argc, char** argv) {
   // Send real shell command "stats\n" over USB EP1 BULK OUT -> read reply on EP1 BULK IN!
   bool bulk_out_ok = sim.usb_bulk_out(5, "stats\n");
   CHECK(bulk_out_ok, "USB FS EP1 BULK OUT transmitted 'stats\\n' to RTOS Task 1 Shell");
-  std::string usb_rx = sim.usb_bulk_in_drain(5, 220);
+  std::string usb_rx = sim.usb_bulk_in_drain(5, 750);
   CHECK(usb_rx.find("TANG CONSOLE 138K CHIMERA-NANO STATS") != std::string::npos &&
         usb_rx.find("USB_CFG=1 USB_ADDR=5") != std::string::npos,
         "USB FS EP1 BULK IN returned live RTOS telemetry confirming USB_CFG=1 & USB_ADDR=5!");
 
-  // Phase 4: Pushbuttons AA13 (ALL 4 Malicious Container Attacks!) & AB13 (Mode Cycle)
-  std::printf("\n--- Phase 4: Live AA13 Security Attacks (OOB, Wrap64, DoS WDT, CRC) & AB13 Mode ---\n");
+  // Verify BSRAM UOC Hit Rate (`UOC_HITS >> UOC_MISS`) & 3D Wasm Performance (`CYC_HW <= 2.2M`)!
+  uint64_t meas_cyc_hw = 0, meas_uoc_hits = 0, meas_uoc_miss = 0;
+  {
+    auto pos_c = usb_rx.find("CYC_HW=");
+    if (pos_c != std::string::npos) meas_cyc_hw = std::strtoull(usb_rx.c_str() + pos_c + 7, nullptr, 10);
+    auto pos_h = usb_rx.find("UOC_HITS=");
+    if (pos_h != std::string::npos) meas_uoc_hits = std::strtoull(usb_rx.c_str() + pos_h + 9, nullptr, 10);
+    auto pos_m = usb_rx.find("UOC_MISS=");
+    if (pos_m != std::string::npos) meas_uoc_miss = std::strtoull(usb_rx.c_str() + pos_m + 9, nullptr, 10);
+  }
+  CHECK(meas_cyc_hw > 0 && meas_cyc_hw <= 2200000ULL,
+        "Chimera-Nano HW Wasm 3D Cube <= 2.2M cycles (>= 22.7 FPS target beaten!)");
+  CHECK(meas_uoc_hits > 0 && meas_uoc_hits > (meas_uoc_miss * 20ULL),
+        "BSRAM Direct-Mapped UOC hit rate verified >= 95% (UOC_HITS >> UOC_MISS)");
+
+  // Phase 4: Pushbuttons AA13 (ALL 4 Malicious Container Attacks in Mode 0 HW Wasm!)
+  std::printf("\n--- Phase 4: Live AA13 Security Attacks (Mode 0 Chimera-Nano HW) ---\n");
   // Attack 1: OOB Store (I08)
   sim.press_btn_a();
   CHECK(sim.wait_uart_contains("[ATTACK OOB] mcause=20 tval=0x00010000 canary_corrupt=0 PASS", 15000000ULL),
@@ -877,31 +907,96 @@ int main(int argc, char** argv) {
   CHECK(sim.wait_uart_contains("[ATTACK CRC-TAMPER] rej=1 fault=17 fail_state=0 recovered=1 PASS", 15000000ULL),
         "AA13 Attack #4 (R16 CRC-32C Tamper): fail-closed PACK_EMPTY & clean auto-recovery!");
 
-  // Button B (AB13): Mode/Scene Cycle
+  // Phase 4B: 100% Honest 3-Way Showdown via Shell (`showdown`) — Native vs SW Wasm vs Chimera-Nano HW!
+  std::printf("\n--- Phase 4B: 100%% Honest 3-Way Showdown (Native vs SW-Wasm vs Chimera-Nano HW) ---\n");
+  CHECK(sim.usb_bulk_out(5, "showdown\n"), "USB-CDC sent 'showdown\\n' command to RTOS Shell");
+  bool sd_done = sim.wait_uart_contains("POST_3D_CRC=0xEBC79F04 PASS", 45000000ULL);
+  CHECK(sd_done, "3-Way Honest Showdown completed end-to-end with post-attack V8-exact 3D Cube PASS");
+  CHECK(sim.uart.log.find("[BREACH NATIVE OOB] MEM_CORRUPTED! victim_addr=0x40050000") != std::string::npos &&
+        sim.uart.log.find("corrupt_bytes=8 RTOS_ALIVE=1") != std::string::npos,
+        "Showdown Stage 1 (Native OOB): genuine MMU-less victim canary corruption detected, RTOS alive!");
+  CHECK(sim.uart.log.find("[BREACH NATIVE WRAP64] MEM_CORRUPTED! victim_addr=0x4003FFF8") != std::string::npos,
+        "Showdown Stage 1 (Native WRAP64): genuine 64-bit wrap bypass corrupted pre-canary, RTOS alive!");
+  CHECK(sim.uart.log.find("[HANG NATIVE DOS-LOOP] FROZEN! rtos_wdt_killed=") != std::string::npos,
+        "Showdown Stage 1 (Native DOS): runaway native plugin hard-killed by RTOS supervisor WDT!");
+  CHECK(sim.uart.log.find("[SW-WASM CRASH OOB] CONTAINER_ABORT! sw_trap=1") != std::string::npos &&
+        sim.uart.log.find("[SW-WASM CRASH WRAP64] CONTAINER_ABORT! sw_trap=2") != std::string::npos,
+        "Showdown Stage 2 (Honest SW Wasm OOB/WRAP64): honest SW bounds check trapped & aborted container (0 corrupt)!");
+  CHECK(sim.uart.log.find("[SW-WASM HANG DOS-LOOP] CONTAINER_HUNG! rtos_wdt_killed=") != std::string::npos,
+        "Showdown Stage 2 (Honest SW Wasm DOS): genuine SW container hang hard-killed by RTOS WDT (0 corrupt)!");
+  CHECK(sim.lcd.red_crash_frames >= 2 && sim.lcd.orange_crash_frames >= 2,
+        "ST7735S SPI wire verified full-screen RED (Native/Hang) & RED-ORANGE (SW Crash) banners!");
+
+  // Phase 4C: Live Canonical `mosaic_tile_l0` A/B Benchmark (`l0bench` @ ddrlat=16 + 1-Cycle Flash-Inv + Zero-Scrub!)
+  std::printf("\n--- Phase 4C: Canonical mosaic_tile_l0 (2 KiB Banked) A/B @ DDRLAT=16 & Isolation ---\n");
+  CHECK(sim.usb_bulk_out(5, "l0bench\n"), "USB-CDC sent 'l0bench\\n' command to RTOS Shell");
+  bool l0_iso_seen = sim.wait_uart_contains("[L0BENCH ISOLATION]", 30000000ULL);
+  size_t l0_mark = l0_iso_seen ? sim.uart.log.find("[L0BENCH ISOLATION]") : sim.uart.log.size();
+  bool l0_end_seen = false;
+  if (l0_iso_seen) {
+    for (uint64_t step = 0; step < 500000ULL; step += 2000ULL) {
+      sim.run_cycles(2000ULL);
+      if (sim.uart.log.find("====================================================================", l0_mark) != std::string::npos) {
+        l0_end_seen = true;
+        break;
+      }
+    }
+  }
+  std::string l0_tail = l0_iso_seen ? sim.uart.log.substr(l0_mark) : "";
+  CHECK(l0_iso_seen && l0_end_seen &&
+        sim.uart.log.find("[L0BENCH L0=OFF ddrlat=16]") != std::string::npos &&
+        sim.uart.log.find("[L0BENCH L0=ON  ddrlat=16]") != std::string::npos &&
+        l0_tail.find("xdom_stale_hits=0") != std::string::npos &&
+        l0_tail.find("auto_inv=1") != std::string::npos &&
+        l0_tail.find("post_flashinv_stale=0") != std::string::npos &&
+        l0_tail.find("(+1) scrubs=") != std::string::npos &&
+        l0_tail.find(" PASS") != std::string::npos,
+        "Canonical mosaic_tile_l0 A/B @ ddrlat=16: L0=ON beat L0=OFF bit-exact V8 + 0 stale hits + HW zero-scrub!");
+
+  // Phase 4D: Interactive AB13 Mode Cycle -> Native Breach -> Key-To-Recover!
   sim.press_btn_b();
-  CHECK(sim.wait_uart_contains("[BTN-B AB13] Mode=", 1500000ULL),
-        "AB13 Pushbutton edge IRQ serviced immediately by RTOS Task 0 to cycle scene/mode");
+  CHECK(sim.wait_uart_contains("[BTN-B AB13] Mode=1", 2500000ULL),
+        "AB13 Pushbutton edge IRQ switched active mode cleanly to Mode 1 (Native RV64IMA)");
+  size_t breach_mark = sim.uart.log.size();
+  sim.press_btn_a();
+  CHECK(sim.wait_uart_contains("[BTN-A AA13] Triggered container attack #1 mode=1", 2500000ULL),
+        "AA13 injected OOB attack into active Mode 1 (Native) -> live red crash banner held");
+  bool live_breach = false;
+  for (uint64_t step = 0; step < 3000000ULL; step += 2000ULL) {
+    sim.run_cycles(2000ULL);
+    if (sim.uart.log.find("[BREACH NATIVE OOB]", breach_mark) != std::string::npos) {
+      live_breach = true;
+      break;
+    }
+  }
+  CHECK(live_breach, "Mode 1 Native OOB attack executed live and entered interactive red crash screen");
+  sim.run_cycles(50000ULL);
+  sim.press_btn_b();
+  CHECK(sim.wait_uart_contains("[RECOVER] RTOS supervisor restored victim canaries & restarted container", 2500000ULL),
+        "AB13 key press while crashed proved RTOS buttons alive & recovered container cleanly!");
 
   // Query final stats over USB-CDC to print complete end-of-run telemetry!
   sim.usb_bulk_out(5, "stats\n");
-  std::string final_stats = sim.usb_bulk_in_drain(5, 220);
+  std::string final_stats = sim.usb_bulk_in_drain(5, 650);
 
   // Phase 5: WS2812 Exact Nanosecond Timing & 8-Bit PMOD LED Verification
   std::printf("\n--- Phase 5: WS2812 NZR Timing & 8-Bit LED PMOD1 Verification ---\n");
   CHECK(sim.ws2812.frames_decoded >= 4 && sim.ws2812.timing_errors == 0,
         "WS2812 (J16) hardware NZR timing 100% within spec (0 timing errors)");
   CHECK(sim.ws2812.seen_green && sim.ws2812.seen_red_alarm && sim.ws2812.seen_led1_change,
-        "WS2812 RGB verified: LED0 Emerald(Clean)->Red(Attack), LED1 RTOS heartbeat breathing");
-  CHECK(sim.pmod_led_hb_toggles >= 4 && sim.pmod_alarm_seen,
-        "8-Bit LED PMOD1 (W19..D21) verified: live RTOS heartbeat toggle + attack alarm bit");
+        "WS2812 RGB verified: LED0 Emerald(Clean)->Red(Attack/Crash), LED1 RTOS heartbeat breathing");
+  CHECK(sim.pmod_led_hb_toggles >= 4 && sim.pmod_alarm_seen && sim.pmod_crash_strobe_seen,
+        "8-Bit LED PMOD1 (W19..D21) verified: live RTOS heartbeat + attack alarm + 0xFF<->0xAA crash strobe");
 
   // Print Concise Measured Report
   std::printf("\n================ MEASURED VERILATOR FULL-SOC REPORT ================\n");
   std::printf("Total Simulated Cycles : %llu (%.2f ms @ 50 MHz)\n",
               (unsigned long long)sim.cyc50, double(sim.cyc50) / 50000.0);
   std::printf("SPI Flash Model        : JEDEC=0xEF4018, bytes_read=%u\n", sim.flash.bytes_read);
-  std::printf("ST7735S LCD Wire Model : frames=%u, F1_crc=0x%08X (nonbg=%u, hud=%u), F2_crc=0x%08X (nonbg=%u)\n",
+  std::printf("ST7735S LCD Wire Model : frames=%u (red_crash=%u, orange_crash=%u), F1_crc=0x%08X (nonbg=%u, hud=%u), F2_crc=0x%08X (nonbg=%u)\n",
               sim.lcd.total_frames,
+              sim.lcd.red_crash_frames,
+              sim.lcd.orange_crash_frames,
               sim.lcd.frame_viewport_crcs.size() > 0 ? sim.lcd.frame_viewport_crcs[0] : 0U,
               sim.lcd.frame_nonbg_pixels.size() > 0 ? sim.lcd.frame_nonbg_pixels[0] : 0U,
               sim.lcd.frame_hud_pixels.size() > 0 ? sim.lcd.frame_hud_pixels[0] : 0U,

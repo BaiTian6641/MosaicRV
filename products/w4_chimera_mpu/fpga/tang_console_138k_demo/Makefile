@@ -28,16 +28,20 @@ CANON_RTL    := $(CORE_RTL_DIR)/mosaic_pkg.sv \
                 $(CORE_RTL_DIR)/mosaic_branch_target.sv \
                 $(CORE_RTL_DIR)/mosaic_muldiv.sv \
                 $(CORE_RTL_DIR)/mosaic_amo_alu.sv \
-                $(CORE_RTL_DIR)/mosaic_chimera_nano_mcu_fe.sv
+                $(CORE_RTL_DIR)/mosaic_chimera_nano_mcu_fe.sv \
+                $(CORE_RTL_DIR)/mosaic_tile_l0_bank.sv \
+                $(CORE_RTL_DIR)/mosaic_tile_l0.sv
 
 DEMO_RTL     := rtl/tang_bram_bootrom.sv \
                 rtl/tang_ddr3_subsys.sv \
+                rtl/tang_tile_l0_wb_bridge.sv \
                 rtl/tang_st7735s_spi_dma.sv \
                 rtl/tang_ws2812_ctrl.sv \
                 rtl/tang_gpio_btn_led.sv \
                 rtl/tang_spi_flash.sv \
                 rtl/tang_usb_cdc_soft.sv \
                 rtl/tang_uart_console.sv \
+                rtl/tang_nano_bsram_uoc.sv \
                 rtl/rv64ima_chimera_nano_core.sv \
                 rtl/tang_console_138k_demo_top.sv
 

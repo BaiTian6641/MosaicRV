@@ -65,6 +65,27 @@
 #define FLASH_CTRL          REG64(0x10040008ULL)
 #define FLASH_STATUS        REG64(0x10040010ULL)
 
+// Unmodified Canonical MosaicRV `mosaic_tile_l0` & DDR3 Latency Controller (`0x1005_0000`)
+#define L0_CTRL             REG64(0x10050000ULL)
+#define L0_HITS             REG64(0x10050008ULL)
+#define L0_MISSES           REG64(0x10050010ULL)
+#define L0_FLASH_INVS       REG64(0x10050018ULL)
+#define L0_SCRUBS           REG64(0x10050020ULL)
+
+static inline uint64_t l0_make_ctrl(uint32_t en, uint32_t flash_inv,
+                                    uint32_t ddr_lat, uint32_t dom, uint32_t clr_ctrs) {
+    return ((uint64_t)(en & 1U)) |
+           ((uint64_t)(flash_inv & 1U) << 1) |
+           ((uint64_t)(ddr_lat & 0x3FU) << 8) |
+           ((uint64_t)(dom & 0xFU) << 16) |
+           ((uint64_t)(clr_ctrs & 1U) << 24);
+}
+
+static inline void l0_trigger_flash_inv(void) {
+    uint64_t c = L0_CTRL;
+    L0_CTRL = (c & 0x000F3F01ULL) | (1ULL << 1);
+}
+
 // ============================================================================
 // 3. Chimera-Nano Supervisor CSRs (0x7C0 .. 0x7CF) & XCMD Opcodes
 // ============================================================================
@@ -171,15 +192,19 @@ static inline void spin_unlock(volatile uint32_t *lock) {
 #define SYS_CLK_HZ 50000000ULL
 
 #ifdef SIM_FAST_TIMING
-#define RTOS_TICK_CYCLES     50000ULL   // 1.0 ms (1 kHz) real-time tick @ 50 MHz (matches HW 1:1!)
-#define LCD_RESET_DELAY_CYC  64ULL
-#define WASM_WDT_QUOTA       120000ULL  // Fast deterministic WDT trigger on DoS attack
-#define WASM_RENDER_WDT      25000000ULL
+#define RTOS_TICK_CYCLES       50000ULL   // 1.0 ms (1 kHz) real-time tick @ 50 MHz (matches HW 1:1!)
+#define LCD_RESET_DELAY_CYC    64ULL
+#define WASM_WDT_QUOTA         120000ULL  // Fast deterministic HW I16 WDT trigger on DoS attack
+#define WASM_RENDER_WDT        25000000ULL
+#define SW_WDT_DEADLINE_TICKS  8ULL       // 8 ms (8 real 1 kHz ticks) genuine RTOS WDT kill in sim
+#define SHOWDOWN_HOLD_TICKS    2ULL       // Brief banner hold during automated showdown in sim
 #else
-#define RTOS_TICK_CYCLES     50000ULL   // 1.0 ms (1 kHz) real-time tick @ 50 MHz on Tang Console 138K
-#define LCD_RESET_DELAY_CYC  250000ULL  // 5 ms panel reset pulse on hardware
-#define WASM_WDT_QUOTA       2500000ULL // 50 ms DoS watchdog on hardware
-#define WASM_RENDER_WDT      25000000ULL
+#define RTOS_TICK_CYCLES       50000ULL   // 1.0 ms (1 kHz) real-time tick @ 50 MHz on Tang Console 138K
+#define LCD_RESET_DELAY_CYC    250000ULL  // 5 ms panel reset pulse on hardware
+#define WASM_WDT_QUOTA         2500000ULL // 50 ms deterministic HW I16 DoS watchdog on hardware
+#define WASM_RENDER_WDT        25000000ULL
+#define SW_WDT_DEADLINE_TICKS  200ULL     // 200 ms genuine frame-deadline miss -> RTOS WDT hard-kill
+#define SHOWDOWN_HOLD_TICKS    1200ULL    // 1.2 s visible crash banner hold during live HW showdown
 #endif
 
 // WS2812 GRB color helper (0xGGRRBB)

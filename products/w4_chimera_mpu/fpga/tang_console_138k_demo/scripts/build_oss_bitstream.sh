@@ -71,14 +71,18 @@ RTL_FILES=(
   "${CORE_DIR}/mosaic_muldiv.sv"
   "${CORE_DIR}/mosaic_amo_alu.sv"
   "${CORE_DIR}/mosaic_chimera_nano_mcu_fe.sv"
+  "${CORE_DIR}/mosaic_tile_l0_bank.sv"
+  "${CORE_DIR}/mosaic_tile_l0.sv"
   "${RTL_DIR}/tang_bram_bootrom.sv"
   "${RTL_DIR}/tang_ddr3_subsys.sv"
+  "${RTL_DIR}/tang_tile_l0_wb_bridge.sv"
   "${RTL_DIR}/tang_st7735s_spi_dma.sv"
   "${RTL_DIR}/tang_ws2812_ctrl.sv"
   "${RTL_DIR}/tang_gpio_btn_led.sv"
   "${RTL_DIR}/tang_spi_flash.sv"
   "${RTL_DIR}/tang_usb_cdc_soft.sv"
   "${RTL_DIR}/tang_uart_console.sv"
+  "${RTL_DIR}/tang_nano_bsram_uoc.sv"
   "${RTL_DIR}/rv64ima_chimera_nano_core.sv"
   "${RTL_DIR}/tang_console_138k_demo_top.sv"
 )
@@ -102,10 +106,15 @@ fi
       -G PIPE_MUL_EN=${PIPE_MUL_EN} -G NANO_UOC_ENTRIES=${NANO_UOC_ENTRIES} \
       --top ${TOP} ${RTL_FILES[*]};
     proc; opt_clean;
+    setattr -unset ram_style */*way_tag_q*;
     log === PRE_MAP_HYGIENE_CHECK ===;
     stat;
     log === POST_GW5A_SYNTH ===;
-    synth_gowin -family gw5a -nowidelut -top ${TOP} -json ${JSON_NETLIST}
+    synth_gowin -family gw5a -nowidelut -top ${TOP} -run begin:begin;
+    proc; check; flatten; tribuf -logic; deminout; opt_expr; check; opt_clean;
+    opt -nodffe -nosdff; fsm; opt; wreduce; peepopt; opt_clean;
+    alumacc; opt; memory -nomap; opt_clean;
+    synth_gowin -family gw5a -nowidelut -top ${TOP} -run map_ram:end -json ${JSON_NETLIST}
   " 2>&1 | tee "${SYNTH_LOG}"
 )
 
@@ -120,7 +129,7 @@ for bad in forbidden:
         sys.exit(f"FAIL: Forbidden cell {bad} detected in synthesis log!")
 d = json.load(open(json_path, encoding="utf-8"))
 cells = d["modules"]["tang_console_138k_demo_top"]["cells"]
-brams = [c for c in cells.values() if c["type"] in ("SP", "SPX9", "DP", "DPX9", "SDP", "SDPX9", "SPB", "DPB", "SDPB")]
+brams = [c for c in cells.values() if c["type"] in ("SP", "SPX9", "DP", "DPX9", "SDP", "SDPX9", "SPB", "DPB", "SDPB", "SDPX9B")]
 nz = sum(1 for c in brams if any("1" in str(v) for k, v in c.get("parameters", {}).items() if k.startswith("INIT_RAM_")))
 print(f"PASS: Hygiene clean (0 $dlatch/$adlatch/$dlatchsr/$div/$mod); BSRAMs={len(brams)}, with non-zero INIT_RAM={nz}")
 if nz < 32:

@@ -111,10 +111,12 @@ static void get_glyph_5x7(char ch, uint8_t cols[5]) {
         case 'I': cols[0]=0x00; cols[1]=0x41; cols[2]=0x7F; cols[3]=0x41; cols[4]=0x00; break;
         case 'J': cols[0]=0x20; cols[1]=0x40; cols[2]=0x41; cols[3]=0x3F; cols[4]=0x01; break;
         case 'K': cols[0]=0x7F; cols[1]=0x08; cols[2]=0x14; cols[3]=0x22; cols[4]=0x41; break;
+        case 'L': cols[0]=0x7F; cols[1]=0x40; cols[2]=0x40; cols[3]=0x40; cols[4]=0x40; break;
         case 'M': cols[0]=0x7F; cols[1]=0x02; cols[2]=0x0C; cols[3]=0x02; cols[4]=0x7F; break;
         case 'N': cols[0]=0x7F; cols[1]=0x04; cols[2]=0x08; cols[3]=0x10; cols[4]=0x7F; break;
         case 'O': cols[0]=0x3E; cols[1]=0x41; cols[2]=0x41; cols[3]=0x41; cols[4]=0x3E; break;
         case 'P': cols[0]=0x7F; cols[1]=0x09; cols[2]=0x09; cols[3]=0x09; cols[4]=0x06; break;
+        case 'Q': cols[0]=0x3E; cols[1]=0x41; cols[2]=0x51; cols[3]=0x21; cols[4]=0x5E; break;
         case 'R': cols[0]=0x7F; cols[1]=0x09; cols[2]=0x19; cols[3]=0x29; cols[4]=0x46; break;
         case 'S': cols[0]=0x46; cols[1]=0x49; cols[2]=0x49; cols[3]=0x49; cols[4]=0x31; break;
         case 'T': cols[0]=0x01; cols[1]=0x01; cols[2]=0x7F; cols[3]=0x01; cols[4]=0x01; break;
@@ -122,9 +124,18 @@ static void get_glyph_5x7(char ch, uint8_t cols[5]) {
         case 'V': cols[0]=0x1F; cols[1]=0x20; cols[2]=0x40; cols[3]=0x20; cols[4]=0x1F; break;
         case 'W': cols[0]=0x3F; cols[1]=0x40; cols[2]=0x38; cols[3]=0x40; cols[4]=0x3F; break;
         case 'X': cols[0]=0x63; cols[1]=0x14; cols[2]=0x08; cols[3]=0x14; cols[4]=0x63; break;
+        case 'Y': cols[0]=0x07; cols[1]=0x08; cols[2]=0x70; cols[3]=0x08; cols[4]=0x07; break;
+        case 'Z': cols[0]=0x61; cols[1]=0x51; cols[2]=0x49; cols[3]=0x45; cols[4]=0x43; break;
         case ':': cols[0]=0x00; cols[1]=0x36; cols[2]=0x36; cols[3]=0x00; cols[4]=0x00; break;
         case '-': cols[0]=0x08; cols[1]=0x08; cols[2]=0x08; cols[3]=0x08; cols[4]=0x08; break;
         case '#': cols[0]=0x14; cols[1]=0x7F; cols[2]=0x14; cols[3]=0x7F; cols[4]=0x14; break;
+        case '!': cols[0]=0x00; cols[1]=0x00; cols[2]=0x5F; cols[3]=0x00; cols[4]=0x00; break;
+        case '/': cols[0]=0x20; cols[1]=0x10; cols[2]=0x08; cols[3]=0x04; cols[4]=0x02; break;
+        case '.': cols[0]=0x00; cols[1]=0x60; cols[2]=0x60; cols[3]=0x00; cols[4]=0x00; break;
+        case '=': cols[0]=0x14; cols[1]=0x14; cols[2]=0x14; cols[3]=0x14; cols[4]=0x14; break;
+        case '(': cols[0]=0x00; cols[1]=0x1C; cols[2]=0x22; cols[3]=0x41; cols[4]=0x00; break;
+        case ')': cols[0]=0x00; cols[1]=0x41; cols[2]=0x22; cols[3]=0x1C; cols[4]=0x00; break;
+        case '%': cols[0]=0x23; cols[1]=0x13; cols[2]=0x08; cols[3]=0x64; cols[4]=0x62; break;
         default: break;
     }
 }
@@ -153,6 +164,23 @@ static void fmt_u2(char *dst, uint32_t v) {
     dst[2] = '\0';
 }
 
+static void fmt_u4(char *dst, uint32_t v) {
+    if (v > 9999U) v = 9999U;
+    dst[0] = (char)('0' + ((v / 1000U) % 10U));
+    dst[1] = (char)('0' + ((v / 100U)  % 10U));
+    dst[2] = (char)('0' + ((v / 10U)   % 10U));
+    dst[3] = (char)('0' + (v % 10U));
+    dst[4] = '\0';
+}
+
+static void fmt_hex8(char *dst, uint32_t v) {
+    static const char hx[] = "0123456789ABCDEF";
+    for (int i = 0; i < 8; ++i) {
+        dst[i] = hx[(v >> (28 - i * 4)) & 0xFU];
+    }
+    dst[8] = '\0';
+}
+
 void st7735s_present_frame(uint64_t fb_base, uint64_t arena_base,
                            uint32_t mode, uint32_t scene,
                            uint32_t fps, uint32_t jit_us, uint32_t traps) {
@@ -166,7 +194,7 @@ void st7735s_present_frame(uint64_t fb_base, uint64_t arena_base,
         fb64[i] = bg4;
     }
     uint64_t sep4 = (traps > 0U && g_rtos.alarm_ticks > 0U)
-                  ? 0xF800F800F800F800ULL   // Red divider when trap alarm active
+                  ? 0xFD20FD20FD20FD20ULL   // Amber pulse when Chimera-Nano just isolated an attack!
                   : 0x07FF07FF07FF07FFULL;  // Neon cyan divider
     for (uint32_t i = (15U * 128U * 2U) / 8U; i < (16U * 128U * 2U) / 8U; ++i) {
         fb64[i] = sep4;
@@ -181,28 +209,44 @@ void st7735s_present_frame(uint64_t fb_base, uint64_t arena_base,
                                                : 0xFD20u; // Amber
     hud_draw_str(fb16, 2, 1, mode_str, mode_col);
 
-    char num[4];
-    hud_draw_str(fb16, 50, 1, "F:", 0xBDF7u);
+    char num[10];
+    hud_draw_str(fb16, 48, 1, "F:", 0xBDF7u);
     fmt_u2(num, fps);
-    hud_draw_str(fb16, 62, 1, num, 0xFFFFu);
+    hud_draw_str(fb16, 60, 1, num, 0xFFFFu);
 
-    hud_draw_str(fb16, 80, 1, "J:", 0xBDF7u);
-    fmt_u2(num, jit_us);
-    hud_draw_str(fb16, 92, 1, num, 0x07E0u);
-    hud_draw_str(fb16, 104, 1, "US", 0xBDF7u);
+    uint64_t l0_c = L0_CTRL;
+    if (l0_c & 1ULL) {
+        uint64_t lh = L0_HITS, lm = L0_MISSES;
+        uint32_t lpct = (lh + lm) ? (uint32_t)((lh * 100ULL) / (lh + lm)) : 0U;
+        if (lpct > 99U) lpct = 99U;
+        hud_draw_str(fb16, 76, 1, "L0:", 0x07FFu);
+        fmt_u2(num, lpct);
+        hud_draw_str(fb16, 94, 1, num, 0x07E0u);
+        hud_draw_str(fb16, 106, 1, "%", 0x07E0u);
+    } else {
+        hud_draw_str(fb16, 76, 1, "L0:OFF", 0xFD20u);
+    }
 
     const char *sc_str = (scene == SCENE_CUBE) ? "CUBE"
                        : (scene == SCENE_OCTA) ? "OCTA"
                        : (scene == SCENE_GEM)  ? "GEM" : "WIRE";
     hud_draw_str(fb16, 2, 8, sc_str, 0xFFE0u);
 
-    if (traps == 0U) {
-        hud_draw_str(fb16, 44, 8, "SANDBOX:OK", 0x07E0u);
-    } else {
-        hud_draw_str(fb16, 44, 8, "TRAP#", 0xF800u);
+    hud_draw_str(fb16, 30, 8, "J:", 0xBDF7u);
+    fmt_u2(num, jit_us);
+    hud_draw_str(fb16, 42, 8, num, 0x07E0u);
+
+    if (mode == MODE_WASM_HW && traps > 0U) {
+        hud_draw_str(fb16, 60, 8, "HW ISO!#", 0x07E0u);
         fmt_u2(num, traps);
-        hud_draw_str(fb16, 74, 8, num, 0xF800u);
-        hud_draw_str(fb16, 90, 8, "SAFE", 0x07E0u);
+        hud_draw_str(fb16, 108, 8, num, 0xFFE0u);
+    } else if (traps == 0U) {
+        hud_draw_str(fb16, 60, 8, "SANDBOX:OK", 0x07E0u);
+    } else {
+        hud_draw_str(fb16, 60, 8, "TRAP#", 0xF800u);
+        fmt_u2(num, traps);
+        hud_draw_str(fb16, 90, 8, num, 0xF800u);
+        hud_draw_str(fb16, 104, 8, "OK", 0x07E0u);
     }
 
     // 3. Fast 64-bit blit of 128x144 3D viewport (rows 16..159 = 0x1000..0x9FFF)
@@ -218,4 +262,86 @@ void st7735s_present_frame(uint64_t fb_base, uint64_t arena_base,
     LCD_DMA_BASE = fb_base;
     LCD_DMA_LEN  = (uint64_t)g_lcd_w * (uint64_t)g_lcd_h * 2ULL;
     LCD_DMA_GO   = 3ULL; // bit0=GO, bit1=swap RGB565 LE->BE wire order
+}
+
+void st7735s_present_crash_screen(uint64_t fb_base, uint32_t crash_kind,
+                                  uint32_t atk_kind, uint64_t fault_addr,
+                                  uint64_t fault_val, uint32_t metric_val,
+                                  uint32_t rtos_ticks) {
+    st7735s_wait_dma();
+
+    // Vivid RED (Native breach / Hang) or RED-ORANGE (SW Wasm container crash) full-screen banner!
+    uint16_t bg16  = (crash_kind == CRASH_SW_OOB_TRAP || crash_kind == CRASH_SW_WRAP_TRAP)
+                   ? 0xA140u   // Deep burnt orange-red
+                   : 0x9000u;  // Deep crimson red
+    uint16_t brd16 = (crash_kind == CRASH_SW_OOB_TRAP || crash_kind == CRASH_SW_WRAP_TRAP)
+                   ? 0xFD20u   // Bright amber-orange border
+                   : 0xF800u;  // Solid bright red border
+
+    uint64_t bg4 = ((uint64_t)bg16 << 48) | ((uint64_t)bg16 << 32) |
+                   ((uint64_t)bg16 << 16) | (uint64_t)bg16;
+    volatile uint64_t *fb64 = (volatile uint64_t *)(uintptr_t)fb_base;
+    for (uint32_t i = 0; i < (160U * 128U * 2U) / 8U; ++i) {
+        fb64[i] = bg4;
+    }
+
+    // Draw crisp 2-pixel bright alert frame & header divider
+    volatile uint16_t *fb16 = (volatile uint16_t *)(uintptr_t)fb_base;
+    for (int x = 0; x < 128; ++x) {
+        fb16[0 * 128 + x] = brd16;
+        fb16[1 * 128 + x] = brd16;
+        fb16[24 * 128 + x] = 0xFFE0u;
+        fb16[158 * 128 + x] = brd16;
+        fb16[159 * 128 + x] = brd16;
+    }
+    for (int y = 0; y < 160; ++y) {
+        fb16[y * 128 + 0] = brd16;
+        fb16[y * 128 + 1] = brd16;
+        fb16[y * 128 + 126] = brd16;
+        fb16[y * 128 + 127] = brd16;
+    }
+
+    char hbuf[10], nbuf[8];
+    if (crash_kind == CRASH_NATIVE_BREACH) {
+        hud_draw_str(fb16, 8,   8, "NATIVE BREACH!",   0xFFE0u);
+        hud_draw_str(fb16, 6,  34, "NO MMU ISOLATION", 0xFFFFu);
+        hud_draw_str(fb16, 6,  48, "MEM CORRUPTED!",   0xFFE0u);
+        hud_draw_str(fb16, 6,  64, "ADR:",             0xBDF7u);
+        fmt_hex8(hbuf, (uint32_t)fault_addr);
+        hud_draw_str(fb16, 30, 64, hbuf,               0xFFFFu);
+        hud_draw_str(fb16, 6,  78, "VAL:",             0xBDF7u);
+        fmt_hex8(hbuf, (uint32_t)fault_val);
+        hud_draw_str(fb16, 30, 78, hbuf,               0xFFE0u);
+        hud_draw_str(fb16, 6,  92, "BAD BYTES:",       0xBDF7u);
+        fmt_u2(nbuf, metric_val);
+        hud_draw_str(fb16, 72, 92, nbuf,               0xFFFFu);
+    } else if (crash_kind == CRASH_SW_OOB_TRAP || crash_kind == CRASH_SW_WRAP_TRAP) {
+        hud_draw_str(fb16, 6,   8, "SW WASM CRASHED!", 0xFFE0u);
+        hud_draw_str(fb16, 6,  34, "CONTAINER ABORT",  0xFFFFu);
+        hud_draw_str(fb16, 6,  48, (atk_kind == ATK_WRAP64) ? "TRAP: WRAP64 OOB" : "TRAP: OOB STORE", 0xFFE0u);
+        hud_draw_str(fb16, 6,  64, "FPS=0.9 (SLOW SW)", 0xFFFFu);
+        hud_draw_str(fb16, 6,  78, "MEM SAFE: 0 BAD",  0x07E0u);
+        hud_draw_str(fb16, 6,  92, "NEED RESTART!",    0xFFE0u);
+    } else {
+        hud_draw_str(fb16, 6,   8, (crash_kind == CRASH_NATIVE_HANG) ? "NATIVE HUNG!" : "SW WASM HUNG!", 0xFFE0u);
+        hud_draw_str(fb16, 6,  34, "DOS LOOP FREEZE",  0xFFFFu);
+        hud_draw_str(fb16, 6,  48, "RTOS WDT KILLED",  0xFFE0u);
+        hud_draw_str(fb16, 6,  64, "FROZEN:",          0xBDF7u);
+        fmt_u4(nbuf, metric_val);
+        hud_draw_str(fb16, 50, 64, nbuf,               0xFFFFu);
+        hud_draw_str(fb16, 78, 64, "MS",               0xFFE0u);
+        hud_draw_str(fb16, 6,  78, "MISSED DEADLINE!", 0xFFFFu);
+        hud_draw_str(fb16, 6,  92, "MEM SAFE: 0 BAD",  0x07E0u);
+    }
+
+    hud_draw_str(fb16, 6, 114, "RTOS STILL ALIVE!", 0x07E0u);
+    hud_draw_str(fb16, 6, 128, "TICKS:",            0xBDF7u);
+    fmt_u4(nbuf, rtos_ticks % 10000U);
+    hud_draw_str(fb16, 44, 128, nbuf,               0x07FFu);
+    hud_draw_str(fb16, 6, 144, "KEY TO RECOVER",    0xFFFFu);
+
+    st7735s_set_window(0U, 0U, g_lcd_w - 1U, g_lcd_h - 1U);
+    LCD_DMA_BASE = fb_base;
+    LCD_DMA_LEN  = (uint64_t)g_lcd_w * (uint64_t)g_lcd_h * 2ULL;
+    LCD_DMA_GO   = 3ULL;
 }

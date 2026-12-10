@@ -14,14 +14,18 @@
         <File path="../../../../rtl/core/mosaic_muldiv.sv" type="file.verilog" enable="1"/>
         <File path="../../../../rtl/core/mosaic_amo_alu.sv" type="file.verilog" enable="1"/>
         <File path="../../../../rtl/core/mosaic_chimera_nano_mcu_fe.sv" type="file.verilog" enable="1"/>
+        <File path="../../../../rtl/core/mosaic_tile_l0_bank.sv" type="file.verilog" enable="1"/>
+        <File path="../../../../rtl/core/mosaic_tile_l0.sv" type="file.verilog" enable="1"/>
         <File path="rtl/tang_bram_bootrom.sv" type="file.verilog" enable="1"/>
         <File path="rtl/tang_ddr3_subsys.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/tang_tile_l0_wb_bridge.sv" type="file.verilog" enable="1"/>
         <File path="rtl/tang_st7735s_spi_dma.sv" type="file.verilog" enable="1"/>
         <File path="rtl/tang_ws2812_ctrl.sv" type="file.verilog" enable="1"/>
         <File path="rtl/tang_gpio_btn_led.sv" type="file.verilog" enable="1"/>
         <File path="rtl/tang_spi_flash.sv" type="file.verilog" enable="1"/>
         <File path="rtl/tang_usb_cdc_soft.sv" type="file.verilog" enable="1"/>
         <File path="rtl/tang_uart_console.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/tang_nano_bsram_uoc.sv" type="file.verilog" enable="1"/>
         <File path="rtl/rv64ima_chimera_nano_core.sv" type="file.verilog" enable="1"/>
         <File path="rtl/tang_console_138k_demo_top.sv" type="file.verilog" enable="1"/>
         <File path="constraints/tang_console_138k_demo.cst" type="file.cst" enable="1"/>

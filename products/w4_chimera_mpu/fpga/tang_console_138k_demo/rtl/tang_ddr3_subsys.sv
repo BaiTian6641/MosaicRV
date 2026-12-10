@@ -43,6 +43,8 @@ module tang_ddr3_subsys #(
     /* verilator lint_on UNUSEDSIGNAL */
     input  logic [63:0] wb_dat_i,
     input  logic [7:0]  wb_sel_i,
+    input  logic [5:0]  ddr_lat_cyc_i = 6'd0, // Runtime configurable DDR3 read latency (0..63 cyc)
+    input  logic        is_dma_i      = 1'b0, // 1 = unthrottled ST7735S DMA bypass
     output logic        wb_stall_o,
     output logic        wb_ack_o,
     output logic        wb_err_o,
@@ -265,96 +267,69 @@ module tang_ddr3_subsys #(
     end
   end
 
-  if (SIM_DDR_LATENCY) begin : g_sim_lat
-    // Realistic open-row DDR3 timing model (row hit = 2 cyc, row miss = 5 cyc)
-    logic        busy_q;
-    logic [2:0]  lat_cnt_q;
-    logic        lat_we_q;
-    logic [SIM_ADDR_W-1:0] lat_adr_q;
-    logic [63:0] lat_wdat_q;
-    logic [7:0]  lat_sel_q;
-    logic [18:0] open_row_q;
-    logic        row_open_q;
-    logic        ack_q;
-    logic [3:0]  calib_cnt_q;
-    logic        calib_done_q;
+  // Unified Runtime-Configurable DDR3 Read Latency Injector (`ddr_lat_cyc_i`, 0..63 cycles)
+  // * ST7735S DMA (`is_dma_i`), posted writes (`wb_we_i`), and `ddr_lat_cyc_i==0` run in 1 cycle!
+  // * CPU reads when `ddr_lat_cyc_i > 0` inject exact `ddr_lat_cyc_i` cycles of realistic DDR3 latency
+  //   so canonical `mosaic_tile_l0` demonstrates real live latency-hiding speedup on silicon & Verilator!
+  logic                  busy_q;
+  logic [5:0]            lat_cnt_q;
+  logic [SIM_ADDR_W-1:0] lat_adr_q;
+  logic                  ack_q;
+  logic [3:0]            calib_cnt_q;
+  logic                  calib_done_q;
+  logic                  calib_ok_c;
+  logic                  req_accept_c;
+  logic                  fast_req_c;
+  logic                  lat_fire_c;
 
-    logic req_accept_c;
-    assign req_accept_c = wb_cyc_i && wb_stb_i && !busy_q && calib_done_q;
+  assign calib_ok_c   = SIM_DDR_LATENCY ? calib_done_q : 1'b1;
+  assign req_accept_c = wb_cyc_i && wb_stb_i && !busy_q && calib_ok_c;
+  assign fast_req_c   = req_accept_c && (is_dma_i || wb_we_i || (ddr_lat_cyc_i == 6'd0));
+  assign lat_fire_c   = busy_q && (lat_cnt_q == 6'd1);
 
-    assign mem_en_c    = busy_q && (lat_cnt_q == 3'd1);
-    assign mem_we_c    = lat_we_q;
-    assign word_addr_c = lat_adr_q;
-    assign mem_wdata_c = lat_wdat_q;
-    assign mem_sel_c   = lat_sel_q;
+  assign mem_en_c     = fast_req_c || lat_fire_c;
+  assign mem_we_c     = fast_req_c && wb_we_i;
+  assign word_addr_c  = lat_fire_c ? lat_adr_q : mapped_adr_c;
+  assign mem_wdata_c  = wb_dat_i;
+  assign mem_sel_c    = wb_sel_i;
 
-    always_ff @(posedge clk_i) begin : ff_ddr_timing
-      if (rst_i) begin
-        busy_q       <= 1'b0;
-        lat_cnt_q    <= 3'd0;
-        lat_we_q     <= 1'b0;
-        lat_adr_q    <= '0;
-        lat_wdat_q   <= 64'd0;
-        lat_sel_q    <= 8'd0;
-        open_row_q   <= 19'd0;
-        row_open_q   <= 1'b0;
-        ack_q        <= 1'b0;
-        calib_cnt_q  <= 4'd0;
-        calib_done_q <= 1'b0;
-      end else begin
-        ack_q <= 1'b0;
-        if (!calib_done_q) begin
-          if (calib_cnt_q == 4'd15) calib_done_q <= 1'b1;
-          else                      calib_cnt_q  <= calib_cnt_q + 4'd1;
-        end else if (busy_q) begin
-          if (lat_cnt_q == 3'd1) begin
-            busy_q <= 1'b0;
-            ack_q  <= 1'b1;
-          end else begin
-            lat_cnt_q <= lat_cnt_q - 3'd1;
-          end
-        end else if (req_accept_c) begin
-          busy_q     <= 1'b1;
-          lat_we_q   <= wb_we_i;
-          lat_adr_q  <= mapped_adr_c;
-          lat_wdat_q <= wb_dat_i;
-          lat_sel_q  <= wb_sel_i;
-          row_open_q <= 1'b1;
-          open_row_q <= wb_adr_i[29:11];
-          // Row hit = 2 cycles total; Row miss = 5 cycles total
-          if (row_open_q && (open_row_q == wb_adr_i[29:11])) begin
-            lat_cnt_q <= 3'd1;
-          end else begin
-            lat_cnt_q <= 3'd4;
-          end
+  always_ff @(posedge clk_i) begin : ff_ddr_timing
+    if (rst_i) begin
+      busy_q       <= 1'b0;
+      lat_cnt_q    <= 6'd0;
+      lat_adr_q    <= '0;
+      ack_q        <= 1'b0;
+      calib_cnt_q  <= 4'd0;
+      calib_done_q <= 1'b0;
+    end else begin
+      ack_q <= 1'b0;
+      if (SIM_DDR_LATENCY && !calib_done_q) begin
+        if (calib_cnt_q == 4'd15) calib_done_q <= 1'b1;
+        else                      calib_cnt_q  <= calib_cnt_q + 4'd1;
+      end else if (busy_q) begin
+        if (lat_cnt_q == 6'd1) begin
+          busy_q <= 1'b0;
+          ack_q  <= 1'b1;
+        end else begin
+          lat_cnt_q <= lat_cnt_q - 6'd1;
+        end
+      end else if (req_accept_c) begin
+        if (is_dma_i || wb_we_i || (ddr_lat_cyc_i == 6'd0)) begin
+          ack_q <= 1'b1;
+        end else begin
+          busy_q    <= 1'b1;
+          lat_adr_q <= mapped_adr_c;
+          lat_cnt_q <= ddr_lat_cyc_i;
         end
       end
     end
-
-    assign wb_stall_o       = busy_q || !calib_done_q;
-    assign wb_ack_o         = ack_q;
-    assign wb_err_o         = 1'b0;
-    assign wb_dat_o         = rdata_q;
-    assign ddr_calib_done_o = calib_done_q;
-  end else begin : g_fast_bram
-    logic ack_q;
-    assign mem_en_c    = wb_cyc_i && wb_stb_i;
-    assign mem_we_c    = wb_we_i;
-    assign word_addr_c = mapped_adr_c;
-    assign mem_wdata_c = wb_dat_i;
-    assign mem_sel_c   = wb_sel_i;
-
-    always_ff @(posedge clk_i) begin : ff_ddr_fast_ack
-      if (rst_i) ack_q <= 1'b0;
-      else       ack_q <= wb_cyc_i && wb_stb_i;
-    end
-
-    assign wb_stall_o       = 1'b0;
-    assign wb_ack_o         = ack_q;
-    assign wb_err_o         = 1'b0;
-    assign wb_dat_o         = rdata_q;
-    assign ddr_calib_done_o = 1'b1;
   end
+
+  assign wb_stall_o       = busy_q || !calib_ok_c;
+  assign wb_ack_o         = ack_q;
+  assign wb_err_o         = 1'b0;
+  assign wb_dat_o         = rdata_q;
+  assign ddr_calib_done_o = calib_ok_c;
 
 `ifdef TANG138K_ENABLE_DDR3_PINS
   assign ddr_addr_o   = 16'd0;

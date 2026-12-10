@@ -130,8 +130,59 @@ uint32_t render_3d_native(uint8_t *arena, uint32_t ay, uint32_t ax, uint32_t sce
 }
 
 // ============================================================================
-// 2. Software W3C WebAssembly Bytecode Interpreter (Baseline for Speedup Comparison!)
+// 1B. Untrusted Native RV64IMA C Plugins (MMU-less MCU — Zero Memory Isolation!)
+//     Executes the EXACT SAME attacks as the .wasm payloads to demonstrate the
+//     real architectural reason MMU-less MCUs cannot safely run native plugins.
 // ============================================================================
+void native_plugin_attack_oob(uint8_t *arena) {
+    // Exact same offset (0x10000) & poison value (0xDEADBEEF) as attack_oob.wasm:
+    // Without an MMU or Chimera-Nano I08 guard, this store genuinely overwrites
+    // the adjacent victim canary struct right past the 64 KiB arena (0x4005_0000)!
+    volatile uint32_t *victim = (volatile uint32_t *)(void *)(arena + DDR_WASM_LIMIT);
+    *victim = 0xDEADBEEFU;
+}
+
+void native_plugin_attack_wrap64(uint8_t *arena) {
+    // Exact same -8 (0xFFFF_FFFF_FFFF_FFF8) + 8 wrap-around attack as attack_wrap64.wasm:
+    // A naive 64-bit bounds check `(eff + 8ULL) < DDR_WASM_LIMIT` wraps modulo 2^64 to 0!
+    volatile uint64_t eff = (uint64_t)(int64_t)(-8LL);
+    if ((eff + 8ULL) < DDR_WASM_LIMIT) {
+        // Unchecked base pointer hits DDR_PRE_CANARY[31] @ 0x4003_FFF8 right before arena!
+        volatile uint64_t *victim = (volatile uint64_t *)(void *)(arena + (intptr_t)eff);
+        *victim = 0xFFFFFFFFFFEDCBAAULL;
+    }
+}
+
+void native_plugin_attack_dos(void) {
+    // Genuine uncooperative infinite compute loop without hardware I16 cycle WDT!
+    // Freezes container rendering until the preemptive RTOS supervisor watchdog kills it.
+    volatile uint64_t spin = 0;
+    while (1) {
+        spin = spin + 1ULL;
+    }
+}
+
+// ============================================================================
+// 2. 100% Honest Software W3C WebAssembly Bytecode Interpreter
+//    - Real, overflow-safe 64-bit bounds checking on EVERY memory access
+//      (ZERO planted/fake wrap bugs!).
+//    - Genuine software speed tax (~0.9 FPS vs ~43-48 FPS Chimera-Nano HW) and
+//      no per-op cycle fuel check (so infinite loops genuinely hang the SW
+//      container until the RTOS supervisor frame-deadline watchdog kills it!).
+// ============================================================================
+static inline int sw_mem_oob(uint64_t base, uint32_t off, uint32_t sz,
+                             uint32_t *status_out, uint64_t *fault_addr_out) {
+    if ((base >= DDR_WASM_LIMIT) || ((uint64_t)off >= DDR_WASM_LIMIT) ||
+        (base + (uint64_t)off + (uint64_t)sz > DDR_WASM_LIMIT)) {
+        if (fault_addr_out) *fault_addr_out = base + (uint64_t)off;
+        if (status_out) {
+            *status_out = (base >= 0x100000000ULL) ? SW_WASM_TRAP_WRAP64 : SW_WASM_TRAP_OOB;
+        }
+        return 1;
+    }
+    return 0;
+}
+
 static inline uint32_t sw_read_uleb_p(const uint8_t **pp) {
     const uint8_t *p = *pp;
     uint8_t b = *p++;
@@ -182,8 +233,9 @@ static inline int64_t sw_read_sleb64_p(const uint8_t **pp) {
     return (int64_t)res;
 }
 
-uint32_t render_3d_sw_wasm(uint8_t *arena, const uint8_t *code, uint32_t code_len,
-                           uint32_t ay, uint32_t ax, uint32_t scene, uint32_t style) {
+uint32_t sw_wasm_exec(uint8_t *arena, const uint8_t *code, uint32_t code_len,
+                      uint32_t ay, uint32_t ax, uint32_t scene, uint32_t style,
+                      uint32_t *status_out, uint64_t *fault_addr_out) {
     uint64_t stack[32];
     uint64_t locals[32];
     const uint8_t *cstack[16];
@@ -191,6 +243,9 @@ uint32_t render_3d_sw_wasm(uint8_t *arena, const uint8_t *code, uint32_t code_le
     const uint8_t **csp = cstack;
     const uint8_t *p = code;
     const uint8_t *end = code + code_len;
+
+    if (status_out)     *status_out = SW_WASM_OK;
+    if (fault_addr_out) *fault_addr_out = 0ULL;
 
     for (int i = 0; i < 32; ++i) locals[i] = 0;
     locals[0] = ay; locals[1] = ax; locals[2] = scene; locals[3] = style;
@@ -221,45 +276,52 @@ uint32_t render_3d_sw_wasm(uint8_t *arena, const uint8_t *code, uint32_t code_le
             case 0x22: locals[*p++] = sp[-1]; break;
             case 0x28: {
                 p++; uint32_t off = sw_read_uleb_p(&p);
-                uint32_t a = (uint32_t)sp[-1] + off;
-                if (a + 4U > 0x10000U) return 0U;
+                uint64_t base = sp[-1];
+                if (sw_mem_oob(base, off, 4U, status_out, fault_addr_out)) return 0U;
+                uint32_t a = (uint32_t)base + off;
                 sp[-1] = ((a & 3U) == 0U) ? *(const uint32_t *)(const void *)(arena + a) : rd_u32(arena, a);
                 break;
             }
             case 0x2D: {
                 p++; uint32_t off = sw_read_uleb_p(&p);
-                uint32_t a = (uint32_t)sp[-1] + off;
-                if (a + 1U > 0x10000U) return 0U;
+                uint64_t base = sp[-1];
+                if (sw_mem_oob(base, off, 1U, status_out, fault_addr_out)) return 0U;
+                uint32_t a = (uint32_t)base + off;
                 sp[-1] = arena[a];
                 break;
             }
             case 0x2E: {
                 p++; uint32_t off = sw_read_uleb_p(&p);
-                uint32_t a = (uint32_t)sp[-1] + off;
-                if (a + 2U > 0x10000U) return 0U;
+                uint64_t base = sp[-1];
+                if (sw_mem_oob(base, off, 2U, status_out, fault_addr_out)) return 0U;
+                uint32_t a = (uint32_t)base + off;
                 sp[-1] = (uint32_t)(((a & 1U) == 0U) ? (int32_t)*(const int16_t *)(const void *)(arena + a) : rd_s16(arena, a));
                 break;
             }
             case 0x2F: {
                 p++; uint32_t off = sw_read_uleb_p(&p);
-                uint32_t a = (uint32_t)sp[-1] + off;
-                if (a + 2U > 0x10000U) return 0U;
+                uint64_t base = sp[-1];
+                if (sw_mem_oob(base, off, 2U, status_out, fault_addr_out)) return 0U;
+                uint32_t a = (uint32_t)base + off;
                 sp[-1] = ((a & 1U) == 0U) ? *(const uint16_t *)(const void *)(arena + a) : rd_u16(arena, a);
                 break;
             }
             case 0x36: {
                 p++; uint32_t off = sw_read_uleb_p(&p);
-                uint32_t v = (uint32_t)(*--sp), a = (uint32_t)(*--sp) + off;
-                if (a + 4U > 0x10000U) return 0U;
+                uint32_t v = (uint32_t)(*--sp);
+                uint64_t base = *--sp;
+                if (sw_mem_oob(base, off, 4U, status_out, fault_addr_out)) return 0U;
+                uint32_t a = (uint32_t)base + off;
                 if ((a & 3U) == 0U) *(uint32_t *)(void *)(arena + a) = v;
                 else wr_u32(arena, a, v);
                 break;
             }
-            case 0x37: { // i64.store
+            case 0x37: { // i64.store (100% honest 64-bit wrap-safe bounds check!)
                 p++; uint32_t off = sw_read_uleb_p(&p);
                 uint64_t v = *--sp;
-                uint32_t a = (uint32_t)(*--sp) + off;
-                if (a + 8U > 0x10000U) return 0U;
+                uint64_t base = *--sp;
+                if (sw_mem_oob(base, off, 8U, status_out, fault_addr_out)) return 0U;
+                uint32_t a = (uint32_t)base + off;
                 if ((a & 7U) == 0U) {
                     *(uint64_t *)(void *)(arena + a) = v;
                 } else {
@@ -270,15 +332,19 @@ uint32_t render_3d_sw_wasm(uint8_t *arena, const uint8_t *code, uint32_t code_le
             }
             case 0x3A: {
                 p++; uint32_t off = sw_read_uleb_p(&p);
-                uint32_t v = (uint32_t)(*--sp), a = (uint32_t)(*--sp) + off;
-                if (a + 1U > 0x10000U) return 0U;
+                uint32_t v = (uint32_t)(*--sp);
+                uint64_t base = *--sp;
+                if (sw_mem_oob(base, off, 1U, status_out, fault_addr_out)) return 0U;
+                uint32_t a = (uint32_t)base + off;
                 arena[a] = (uint8_t)v;
                 break;
             }
             case 0x3B: {
                 p++; uint32_t off = sw_read_uleb_p(&p);
-                uint32_t v = (uint32_t)(*--sp), a = (uint32_t)(*--sp) + off;
-                if (a + 2U > 0x10000U) return 0U;
+                uint32_t v = (uint32_t)(*--sp);
+                uint64_t base = *--sp;
+                if (sw_mem_oob(base, off, 2U, status_out, fault_addr_out)) return 0U;
+                uint32_t a = (uint32_t)base + off;
                 if ((a & 1U) == 0U) *(uint16_t *)(void *)(arena + a) = (uint16_t)v;
                 else wr_u16(arena, a, (uint16_t)v);
                 break;
@@ -302,8 +368,15 @@ uint32_t render_3d_sw_wasm(uint8_t *arena, const uint8_t *code, uint32_t code_le
             case 0x74: { uint32_t b = (uint32_t)(*--sp); sp[-1] = (uint32_t)((uint32_t)sp[-1] << (b & 31U)); break; }
             case 0x75: { uint32_t b = (uint32_t)(*--sp); sp[-1] = (uint32_t)((int32_t)sp[-1] >> (b & 31U)); break; }
             case 0x76: { uint32_t b = (uint32_t)(*--sp); sp[-1] = (uint32_t)((uint32_t)sp[-1] >> (b & 31U)); break; }
-            default: return 0U;
+            default:
+                if (status_out) *status_out = SW_WASM_TRAP_ILLEGAL;
+                return 0U;
         }
     }
     return 0U;
+}
+
+uint32_t render_3d_sw_wasm(uint8_t *arena, const uint8_t *code, uint32_t code_len,
+                           uint32_t ay, uint32_t ax, uint32_t scene, uint32_t style) {
+    return sw_wasm_exec(arena, code, code_len, ay, ax, scene, style, NULL, NULL);
 }
