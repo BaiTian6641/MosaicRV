@@ -1,0 +1,521 @@
+{
+  "date": "2026-12-09",
+  "review_branch": "codex/w26-final-polish",
+  "review_commit": "55454a57ea351b8a3b1b615c65a93c4a39f1cfca",
+  "input_report_sha256": "b802f27c2235f9e14b7fedceb4805ad657121d50f2e65a8965cbe37a9e0fa43b",
+  "cluster": {
+    "backend": "Two W4 RTL harts in Verilator, AXI64, 2 banks, 16 sets per bank, Pod disabled. Reused hash-checked C8 models. T9 uses its recorded width observer.",
+    "functional_commit": "e37d60bef5a966910cbcdd9f5eef3ab2337fa4cc",
+    "reference_receipt": "w26_second_dirty_ab.json",
+    "reference_sha256": "cec542a2fee2fea301de589f188cceb9323836a592a8a5ddb62964b1ee5cf42c",
+    "geometries": {
+      "4:4": {
+        "before": {
+          "passed": 44,
+          "failed": 4,
+          "exit_code": 1,
+          "matching_reference_case_rows": 12,
+          "clamped_fault_cases": 4,
+          "model_binary_sha256": "5d2f00a7fe3f0b21122d2d1ee4418e9d796c78a4b5e7f96aa4692d2bc3aa7a59",
+          "stdout_sha256": "f309ef82e11bd7e4a3085e26cd9db0c6a5555b2b3f83ee86f1d0e42c1a1e8840"
+        },
+        "after": {
+          "passed": 48,
+          "failed": 0,
+          "exit_code": 0,
+          "matching_reference_case_rows": 12,
+          "clamped_fault_cases": 4,
+          "model_binary_sha256": "39163a8bbb6bc002e6bc9deaea0ced1a6ae319436a8840d51afd28e4138b0fa0",
+          "stdout_sha256": "9edbe529cfdbc311222209df6e24813559f3c7d38dbd81656517ffdee3bf827e"
+        },
+        "default_C1_C8": {
+          "passed": 275,
+          "failed": 0,
+          "exit_code": 0,
+          "stdout_sha256": "62cfa0554ca0038b257dc3551c42b5e7fd271c3cbd7170e2c2eb6b16395702ed"
+        },
+        "pbmt_T9": {
+          "passed": 7,
+          "failed": 2,
+          "exit_code": 1,
+          "model_binary_sha256": "c91f0c8c5882e70c2295787a67fe6934090b6a1f7e74415b0ea63a36b768bb6c",
+          "stdout_sha256": "8c66ed50eb50c8fbcd813101b3b1089fde984347bed4b4b3fc4b4119247e90d8",
+          "axi_observations": [
+            "NC LWU AR addr=0x80021008 size=3 len=0 cache=2",
+            "IO LBU AR addr=0x80022008 size=3 len=0 cache=0"
+          ]
+        }
+      },
+      "4:2": {
+        "before": {
+          "passed": 44,
+          "failed": 4,
+          "exit_code": 1,
+          "matching_reference_case_rows": 12,
+          "clamped_fault_cases": 4,
+          "model_binary_sha256": "854d39abf3a640710b9ea5caccd7b70642749d0669ce67160988b6d6c9288897",
+          "stdout_sha256": "076cd1150bfc1b896bfe6fc5ccf860eee97e35c7f1aef38b321ebe62c278e278"
+        },
+        "after": {
+          "passed": 48,
+          "failed": 0,
+          "exit_code": 0,
+          "matching_reference_case_rows": 12,
+          "clamped_fault_cases": 4,
+          "model_binary_sha256": "5223560d5c6f7fe824ddb135bc7f37c3cfc1df93b05e3f5e767838a77b6f98e9",
+          "stdout_sha256": "693acd73cff11ca85f6dd85f0ab65e51273f5824c5032e1c70d0261eec6d17bf"
+        },
+        "default_C1_C8": {
+          "passed": 275,
+          "failed": 0,
+          "exit_code": 0,
+          "stdout_sha256": "f9153fa854c97ff600f7957557da48a2d50e8eabacf8899de9722deb09523895"
+        },
+        "pbmt_T9": {
+          "passed": 7,
+          "failed": 2,
+          "exit_code": 1,
+          "model_binary_sha256": "098b118f186435f748fa821b743886d839a4531b917df9b8c7d1d065c49a5af4",
+          "stdout_sha256": "8c66ed50eb50c8fbcd813101b3b1089fde984347bed4b4b3fc4b4119247e90d8",
+          "axi_observations": [
+            "NC LWU AR addr=0x80021008 size=3 len=0 cache=2",
+            "IO LBU AR addr=0x80022008 size=3 len=0 cache=0"
+          ]
+        }
+      }
+    }
+  },
+  "bank_sby": {
+    "top": "mosaic_l2_bank",
+    "masters": 2,
+    "sets": 2,
+    "pa_bits": 16,
+    "axi_bits": 128,
+    "command": "sby --prefix <scratch>/bank -j 4 formal/l2_release_writeback.sby prove_44 prove_42 clamp_cover_44 clamp_cover_42",
+    "tasks": {
+      "prove_44": {
+        "status": "PASS",
+        "mode": "prove",
+        "log_sha256": "d58224b1434c9b2f6f98298c97420a61cdaceb994ff914d91958cce09ccdf7a2"
+      },
+      "prove_42": {
+        "status": "PASS",
+        "mode": "prove",
+        "log_sha256": "902b3c9f01627b2383211aa48e5db0bc7e362e8db23bfdf9c7f8de16d008f9a8"
+      },
+      "clamp_cover_44": {
+        "status": "PASS",
+        "mode": "cover",
+        "log_sha256": "60f57170ae1665d1b6f71a44bfcd3b260a1a0f67919cf9b8dc0a728a7d22bc27"
+      },
+      "clamp_cover_42": {
+        "status": "PASS",
+        "mode": "cover",
+        "log_sha256": "03b3b9160c547dbbc131097ba7755388a7b60c708e5060acbb394ac960e29414"
+      }
+    }
+  },
+  "w2": {
+    "scope": "Shared VPU arbitration and both sides of the response handshake with a symbolic execution pipe and independent ready inputs. The controller suite checks the default standalone controller. Vector arithmetic, the W2 hierarchy and external response timing are exercised in simulation.",
+    "simulation": {
+      "product_passed": 20,
+      "product_failed": 0,
+      "replay_exit": 0,
+      "reference_identical_simulations": true,
+      "reference_identical_source_hashes": true
+    },
+    "independent_sby_tasks": {
+      "pod_shared_vpu_isolation": {
+        "bmc_isolation": "PASS",
+        "prove_isolation": "PASS",
+        "cover_isolation": "PASS",
+        "mutant_cross_write": "FAIL",
+        "mutant_starve_s1": "FAIL",
+        "mutant_skip_dcls": "FAIL",
+        "mutant_early_follower": "FAIL"
+      },
+      "trimode_dcls_safety": {
+        "bmc": "PASS",
+        "prove": "PASS",
+        "cover": "PASS",
+        "mutant_bypass_gate": "FAIL"
+      }
+    },
+    "reference_receipt": "w26_w2_lockstep_delivery.json",
+    "reference_sha256": "a825b468b624d37c23f9a825b17d218cd507527a2c370f13b384cdcd9e6f10d7",
+    "all_recorded_inputs_match_commit": "e37d60bef5a966910cbcdd9f5eef3ab2337fa4cc",
+    "matched_input_files": 10
+  },
+  "perf": {
+    "scope": "Independent elaborations of a single four-wide W4 in w4_pod_top. Pod L0 and donor off. One run per configuration and workload. Full-system timing and silicon are outside this test.",
+    "replay": {
+      "source": "Start from a fresh git archive of each variant source_commit. For candidate apply candidate_only_diff to 26d4a98c. Run commands with that source tree as cwd. The installed GCC and Spike paths are those used by the archived profiler.",
+      "gen_sku": "python3 -B products/w4_chimera_mpu/scripts/gen_product_manifest.py --sku W4_STD_PROD --out <sku>",
+      "elaborate": "verilator --cc --exe --build -j 4 --output-split 18000 --output-split-cfuncs 500 -MAKEFLAGS \"OPT_FAST=-O1 OPT_SLOW=-O0\" -Wno-fatal -Wno-DECLFILENAME -Wno-VARHIDDEN -I<sku>/rtl -Irtl/common -Irtl/core -Iproducts/w4_chimera_mpu/rtl -y rtl/core -y rtl/common -y rtl/soc -y products/w4_chimera_mpu/rtl -y products/w4_chimera_mpu/cluster products/w4_chimera_mpu/verify/mosaic_core_lint.vlt --top-module w4_pod_top --Mdir <obj> [extra_define with +define+ prefix when present] -GBASE_WIDTH=4 -GTRUE_DONOR_POD_EN=0 -GENABLE_TMA_PMU=1 -GVEC_ENABLE=1 -GBR_CKPTS=8 -GPMM_PMLEN16_EN=1 -GENABLE_PG16K=1 -GENABLE_W22_CSRS=1 -GENABLE_AUX6_RENAME=1 -GENABLE_CHIMERA_VM_FETCH=1 -CFLAGS \"-std=c++17 -O1\" rtl/core/mosaic_pkg.sv rtl/core/mosaic_uop_pkg.sv products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv rtl/core/mosaic_core.sv products/w4_chimera_mpu/rtl/w4_pod_top.sv <src>/sim/tb/tb_w25_5_perf_profiler.cpp",
+      "run": "<obj>/Vw4_pod_top --monolithic --dmem-latency 18 --work-dir <scratch> --json-out <suite.json>. Add --bench dhrystone_rva23 for the independent single-workload pass.",
+      "oracle": "Each simulation requires tohost=1 and compares all four 64-bit signature words. Four fixed ELFs were hash-checked and independently replayed through Spike. The native profiler generates and runs Spike on ILP4 in each variant. The five PT_LOAD segments of all four generated ILP4 files match in address, flags, length and content.",
+      "design_digest": "SHA-256 of compact sorted-key JSON mapping repository-relative HDL and generated_sku/... HDL paths to SHA-256, excluding Verilator standard library. The early-off switch is separately recorded.",
+      "verilator": "Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905",
+      "candidate_only_diff": "--- a/rtl/core/mosaic_load_queue.sv\n+++ b/rtl/core/mosaic_load_queue.sv\n@@ -1012,11 +1012,9 @@\n                         (spec_en_i != prev_spec_en_q) ||\n                         (va_synonym_guard_c != prev_va_guard_q);\n     l1_0_stale_c      = l1_iss0_v_q && (l1_global_stale_c ||\n-                                        (l1_iss0_q.older_unk && (|sq_newly_res_m_c)) ||\n-                                        ((|l1_iss0_q.lane_fwd) && sq_head_moved_c));\n+                                        (l1_iss0_q.older_unk && ((|sq_newly_res_m_c) || ((|l1_iss0_q.lane_fwd) && sq_head_moved_c))));\n     l1_1_stale_c      = l1_iss1_v_q && (l1_global_stale_c ||\n-                                        (l1_iss1_q.older_unk && (|sq_newly_res_m_c)) ||\n-                                        ((|l1_iss1_q.lane_fwd) && sq_head_moved_c));\n+                                        (l1_iss1_q.older_unk && ((|sq_newly_res_m_c) || ((|l1_iss1_q.lane_fwd) && sq_head_moved_c))));\n   end\n \n   // --------------------------------------------------- precomputed LQ view\n"
+    },
+    "benchmarks": {
+      "coremark_perf_rva23": {
+        "elf": "tests/benchmarks/elf/coremark_perf_rva23.elf",
+        "elf_sha256": "f6e9018ff1a8399a9edf6221f2ebd78cb787b3430216754592b4be4e3e3325b3",
+        "spike_isa": "rv64gc_zicntr_zba_zbb_zbs_zicond_zcb",
+        "spike_signature_u64_hex": [
+          "434f524500000000",
+          "e9f5e7141fd78e3a",
+          "0000e71400000001",
+          "434f52454d41524b"
+        ]
+      },
+      "dhrystone_rva23": {
+        "elf": "tests/benchmarks/elf/dhrystone_rva23.elf",
+        "elf_sha256": "0f8afdda3ff64cf2090ecf0f48b2237f22b108f1e710a8b9860ddaab13316d6a",
+        "spike_isa": "rv64gc_zicntr_zba_zbb_zbs_zicond_zcb",
+        "spike_signature_u64_hex": [
+          "4448525900170000",
+          "6b705f33111484ff",
+          "000000c800000017",
+          "4448525953544f4e"
+        ]
+      },
+      "ilp4_matvec_rva23": {
+        "spike_signature_u64_hex": [
+          "494c503400060000",
+          "5e0602627085d77e",
+          "0000000600000030",
+          "494c50344d564543"
+        ],
+        "elf_per_variant": {
+          "freeze": "c682896c0fc303d861e3da90a144bee7c20a820b39854c704bef2b6fca491a64",
+          "track": "603ef5fa4e5069bc93c9afc8a4489fa7f0b86cb60c2040a32f691dc4aa2a6f3b",
+          "early_off": "a4892c32d3ab984300dec84facc074b35b60fdcbe274a355c5dbab699332da76",
+          "candidate": "d0475b056c5b55ebe8019d6b628302d7aad9a455a1e36654713338ca04079fbb"
+        },
+        "pt_load_segments": [
+          {
+            "paddr": "0x80000000",
+            "vaddr": "0x80000000",
+            "filesz": 312,
+            "memsz": 312,
+            "flags": 5,
+            "data_sha256": "c3a92dc5290073ce5a6fc9a3eec9adf59d603c579f3772bf92568c85828dea31"
+          },
+          {
+            "paddr": "0x80000400",
+            "vaddr": "0x80000400",
+            "filesz": 0,
+            "memsz": 32,
+            "flags": 6,
+            "data_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "paddr": "0x80005000",
+            "vaddr": "0x80005000",
+            "filesz": 1006,
+            "memsz": 1006,
+            "flags": 5,
+            "data_sha256": "932038cb7f164e6114359dfea1794a009da501033cc71c1bdb3c1959bcf7a964"
+          },
+          {
+            "paddr": "0x800053f0",
+            "vaddr": "0x800053f0",
+            "filesz": 16,
+            "memsz": 16,
+            "flags": 4,
+            "data_sha256": "7d898d9176b960ff6f6c991dfcc2ca5ac14aa5ff228a4d2274fdfa15901d99ec"
+          },
+          {
+            "paddr": "0x80006000",
+            "vaddr": "0x80006000",
+            "filesz": 0,
+            "memsz": 69632,
+            "flags": 6,
+            "data_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ],
+        "common_entry": "0x80000000"
+      },
+      "fp_vec_bench_rv64gcv": {
+        "elf": "tests/benchmarks/elf/fp_vec_bench_rv64gcv.elf",
+        "elf_sha256": "950ada6173b66c60a12503663d2abbc98483c11740da18790cc74fcabe556eaa",
+        "spike_isa": "rv64gcv_zicntr",
+        "spike_signature_u64_hex": [
+          "4650564300050000",
+          "79706656cbb33240",
+          "000000050000001f",
+          "46505645434f4b31"
+        ]
+      },
+      "general_stress_rv64gcv": {
+        "elf": "tests/benchmarks/elf/general_stress_rv64gcv.elf",
+        "elf_sha256": "c876922d58004f8fe2ecad4a49cc33827c9a725b98bc17b27af16736f0cf292e",
+        "spike_isa": "rv64gcv_zicntr_zba_zbb_zbs_zicond",
+        "spike_signature_u64_hex": [
+          "4753545200060000",
+          "9fc449154f6db2e6",
+          "000000060000003f",
+          "47454e5354524553"
+        ]
+      }
+    },
+    "variants": {
+      "freeze": {
+        "source_commit": "a401b040887df9bfe03e76f63bc40bd5fe6d4c21",
+        "early_lsq_enabled": null,
+        "extra_define": null,
+        "load_queue_sha256": "b79db8ca3027e2d19068fe035968926ebbe4a9b633ff22b2e8ee54fcb8ec7f2c",
+        "elaborated_hdl_count": 98,
+        "hdl_sha256_map_digest": "83144a4f124e8b6255407918d6d7991e12ee62a48dd16f18a1df719529c26437",
+        "native_profiler_source_sha256": "2bc5b236c63b1d5a49e1bf33f8b2bdc4e3db5b85fc3d6d333105b10fbc470f50",
+        "binary_sha256": "0404fcf635b2b88ed128ab23cbd7a09fbb33d985335d822f8909427bddba7a6a",
+        "suite_metrics_sha256": "8141600b138d51579e9b300ebacab36a1903968d528db7415e441f4a230b8308",
+        "suite_exit": 0,
+        "dhrystone_standalone_exit": 0,
+        "dhrystone_bad_spec_pct": 9.4794,
+        "results": {
+          "coremark_perf_rva23": {
+            "timed_cycles": 131102,
+            "timed_instret": 307435,
+            "ipc": 2.34501
+          },
+          "dhrystone_rva23": {
+            "timed_cycles": 45997,
+            "timed_instret": 109820,
+            "ipc": 2.38755
+          },
+          "ilp4_matvec_rva23": {
+            "timed_cycles": 23216,
+            "timed_instret": 46706,
+            "ipc": 2.0118
+          },
+          "fp_vec_bench_rv64gcv": {
+            "timed_cycles": 28789,
+            "timed_instret": 23122,
+            "ipc": 0.803154
+          },
+          "general_stress_rv64gcv": {
+            "timed_cycles": 283464,
+            "timed_instret": 299328,
+            "ipc": 1.05596
+          }
+        }
+      },
+      "track": {
+        "source_commit": "26d4a98c4a553bdb1f5fd817d25e8361e105eb32",
+        "early_lsq_enabled": true,
+        "extra_define": null,
+        "load_queue_sha256": "83c2835c4ea7878592d81cc2d414e53fbd649a0a1f823ae8af6e41100ad8b5a1",
+        "elaborated_hdl_count": 98,
+        "hdl_sha256_map_digest": "d53c04bfa846044fbb53b5cb48d02076d1bebd8860bed158e49dea7dc969ec64",
+        "native_profiler_source_sha256": "806270d52bd33b3d6f9dd9494544e90259a4edd6dd55fec3c502e44fc23d29b8",
+        "binary_sha256": "0d190c6f0c331fc9269298a2ef897a1846a901aba1c169c13fcc2d946e53466d",
+        "suite_metrics_sha256": "a245cea11068da8b3d333e11718720a5e20d6b52c94857873798bdcde6167af1",
+        "suite_exit": 0,
+        "dhrystone_standalone_exit": 0,
+        "dhrystone_bad_spec_pct": 6.55171,
+        "results": {
+          "coremark_perf_rva23": {
+            "timed_cycles": 125567,
+            "timed_instret": 307435,
+            "ipc": 2.44837
+          },
+          "dhrystone_rva23": {
+            "timed_cycles": 52828,
+            "timed_instret": 109820,
+            "ipc": 2.07882
+          },
+          "ilp4_matvec_rva23": {
+            "timed_cycles": 23618,
+            "timed_instret": 46706,
+            "ipc": 1.97756
+          },
+          "fp_vec_bench_rv64gcv": {
+            "timed_cycles": 28758,
+            "timed_instret": 23122,
+            "ipc": 0.80402
+          },
+          "general_stress_rv64gcv": {
+            "timed_cycles": 284220,
+            "timed_instret": 299328,
+            "ipc": 1.05316
+          }
+        }
+      },
+      "early_off": {
+        "source_commit": "26d4a98c4a553bdb1f5fd817d25e8361e105eb32",
+        "early_lsq_enabled": false,
+        "extra_define": "MOSAIC_W26_EXP_NO_EARLY_LSQ",
+        "load_queue_sha256": "83c2835c4ea7878592d81cc2d414e53fbd649a0a1f823ae8af6e41100ad8b5a1",
+        "elaborated_hdl_count": 98,
+        "hdl_sha256_map_digest": "d53c04bfa846044fbb53b5cb48d02076d1bebd8860bed158e49dea7dc969ec64",
+        "native_profiler_source_sha256": "806270d52bd33b3d6f9dd9494544e90259a4edd6dd55fec3c502e44fc23d29b8",
+        "binary_sha256": "3677163db5a67200e6b59fe480e18e919a39a2a6dddd9d480ad25c891c4b0948",
+        "suite_metrics_sha256": "6e869c621eb38c914866395c5f27eed891cd7874cd59e86c7a732975c7e80fe1",
+        "suite_exit": 0,
+        "dhrystone_standalone_exit": 0,
+        "dhrystone_bad_spec_pct": 6.37357,
+        "results": {
+          "coremark_perf_rva23": {
+            "timed_cycles": 133694,
+            "timed_instret": 307435,
+            "ipc": 2.29954
+          },
+          "dhrystone_rva23": {
+            "timed_cycles": 46089,
+            "timed_instret": 109820,
+            "ipc": 2.38278
+          },
+          "ilp4_matvec_rva23": {
+            "timed_cycles": 23588,
+            "timed_instret": 46706,
+            "ipc": 1.98007
+          },
+          "fp_vec_bench_rv64gcv": {
+            "timed_cycles": 28758,
+            "timed_instret": 23122,
+            "ipc": 0.80402
+          },
+          "general_stress_rv64gcv": {
+            "timed_cycles": 284105,
+            "timed_instret": 299328,
+            "ipc": 1.05358
+          }
+        }
+      },
+      "candidate": {
+        "source_commit": "26d4a98c4a553bdb1f5fd817d25e8361e105eb32",
+        "early_lsq_enabled": true,
+        "extra_define": null,
+        "load_queue_sha256": "babc9b66c9e220a9079f60df126587799f7d7a2dc3645fb19e145791f74b4b97",
+        "elaborated_hdl_count": 98,
+        "hdl_sha256_map_digest": "7bac5900665a2d093b86ccaaccd808cf9b76dc0748431052052a976cf10a6557",
+        "native_profiler_source_sha256": "806270d52bd33b3d6f9dd9494544e90259a4edd6dd55fec3c502e44fc23d29b8",
+        "binary_sha256": "0aa8f4f707351b3c5693aa4be7d5086af511f42115bfff13eae493b61247e8f9",
+        "suite_metrics_sha256": "2013fdaf18ded2b5b8d7a0ac9ec6dddfc103890ec3d95e6ffc89209dc529155a",
+        "suite_exit": 0,
+        "dhrystone_standalone_exit": 0,
+        "dhrystone_bad_spec_pct": 6.08455,
+        "results": {
+          "coremark_perf_rva23": {
+            "timed_cycles": 125108,
+            "timed_instret": 307435,
+            "ipc": 2.45736
+          },
+          "dhrystone_rva23": {
+            "timed_cycles": 44771,
+            "timed_instret": 109820,
+            "ipc": 2.45293
+          },
+          "ilp4_matvec_rva23": {
+            "timed_cycles": 23618,
+            "timed_instret": 46706,
+            "ipc": 1.97756
+          },
+          "fp_vec_bench_rv64gcv": {
+            "timed_cycles": 28758,
+            "timed_instret": 23122,
+            "ipc": 0.80402
+          },
+          "general_stress_rv64gcv": {
+            "timed_cycles": 279981,
+            "timed_instret": 299328,
+            "ipc": 1.0691
+          }
+        }
+      }
+    }
+  },
+  "rva23": {
+    "live": {
+      "target": "RVA23S64",
+      "profile": "p3",
+      "design_build_id": "79188ccb3e12be376da2701c6f1432fd4df210507c32f9511f0b7456229d33c2",
+      "verdict": "CLAIM_INCOMPLETE",
+      "positive_exit": 1,
+      "counts": {
+        "mandatory_total": 60,
+        "mandatory_accepted": 0,
+        "mandatory_missing": 60,
+        "options_total": 23,
+        "options_selected": 0,
+        "options_accepted": 0,
+        "options_deferred": 23,
+        "integrity_defects": 0,
+        "advertisement_defects": 0
+      },
+      "negative_exit": 0,
+      "negative_controls_caught": 39,
+      "negative_controls_total": 39
+    },
+    "historical_workspace_record": {
+      "source_commit": "ca9d654ef07d29a8103ec9591d27e701f433c2db",
+      "p3_design_id": "f56801c59f23c05d34846b70e871665122b3d3410e2e1a46d57f23f837cec698",
+      "accepted": 60,
+      "receipt_sha256": "c0bb6d0b93681dac593cb00bccc2a27867375a490f3fd40399137fcb5d71fb29"
+    }
+  },
+  "physical_receipt_review_only": {
+    "source_commits": {
+      "baseline": "625abf23862b54af10906d2c7ace991330e19617",
+      "candidate": "4a8caabb6adcf561d4984b105cf9c463281b8473"
+    },
+    "fe_grt": {
+      "before": {
+        "tt_setup_wns_ns": 5.919342,
+        "ss_setup_wns_ns": -0.411875,
+        "ss_setup_tns_ns": -12.361263,
+        "ss_negative_setup_endpoints": 123,
+        "ss_worst_setup_path": [
+          -0.4119,
+          "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[1].g_slice[1].u_sram_256x128",
+          "trap_tval_o[41]"
+        ]
+      },
+      "after": {
+        "tt_setup_wns_ns": 4.771942,
+        "ss_setup_wns_ns": -0.323626,
+        "ss_setup_tns_ns": -18.196066,
+        "ss_negative_setup_endpoints": 166,
+        "ss_worst_setup_path": [
+          -0.3236,
+          "i_uop_cache.g_ics55_uoc_sram.u_uoc_sram.g_bank[0].g_slice[2].u_sram_256x128",
+          "native_out_pc_o[131]"
+        ]
+      }
+    },
+    "full_fe_receipt_sha256": "500e61c99d1b5781332ed2f37ebbd8cea1650f6591424926837a6ba9d70eaff9",
+    "wcb_receipt_sha256": "bc41ef30a7256cc8cf0d1284f25933faa60ef089c7bb41fa09535aca00293874",
+    "wcb_before_commit": "65bdea06e56f984a75b541a35bc95cda253a20f3",
+    "wcb_after_commit": "4a8caabb6adcf561d4984b105cf9c463281b8473"
+  },
+  "workspace_receipts_read_only": {
+    "F2": {
+      "source_commit": "ca9d654ef07d29a8103ec9591d27e701f433c2db",
+      "scope": "Local W4/W8 CL RTL Verilator co-simulation and HDK entrypoint dry-run on the host, using the product-specific ELF banner. No DCP, AFI, on-board result or cloud run here.",
+      "source_receipt_sha256": "afabe73bcef98f671cc6f42102aee75c36fc58b5f95196215016a5b43dcaac2a"
+    },
+    "W4_W8_Pod": {
+      "base_before_producer_changes": "ca9d654ef07d29a8103ec9591d27e701f433c2db",
+      "scope": "W4 and W8 scalar Pod geometries, plus the actual W8 CL Pod parameter overrides. This is direct Verilator RTL without an AFI, FPGA board, or cluster L2.",
+      "results": {
+        "models": 3,
+        "origin_cases": 48,
+        "unique_target_write_transfers": 384,
+        "shared_dma_controls": 24,
+        "transitions": 18,
+        "dirty_line_obligations_within_transition_tests": 195
+      },
+      "source_receipt_sha256": "0c0b0613ed2aa7ca98438f9005caa355aa2acf04657f248d1f39f397ecf4209b"
+    }
+  },
+  "repo_checks": {
+    "check_docs_with_16_generated_markdown_copies_in_build": "Inventory AssertionError, followed by TypeError when printing its tuple. make exit 2.",
+    "check_docs_after_moving_only_generated_copies": "PASS",
+    "check_records": "PASS",
+    "check_isolation": "PASS (11 checks)",
+    "r01": "PASS (14 files, naming check)"
+  }
+}
