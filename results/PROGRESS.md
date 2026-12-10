@@ -1,3 +1,7 @@
+## 2026-12-09 · Wave 26 实现审查与平台对标
+
+审查 `codex/w26-final-polish@80de271a`。双 hart 的 4:4、4:2 集群回归各 275/275。新增的窄读观察在两种几何各发现 2 项错误，NC 的 4 字节读和 IO 的 1 字节读都变成了 8 字节 AXI 读，而程序签名正确。当前版本的 RVA23 发布证据为 0/60。交接稿列出钳位、隔离、原子更新、验证缺口，以及 N100、昆明湖 V2、两代 Xeon 各自还需要的测量。[审查与 worker 验收](reports/w26_platform_gap_review.md) · [窄读观测差异](reports/w26_pbmt_width_review.patch)
+
 ## 2026-12-09 · Wave 26 双 hart 写回验证与 worker 交接
 
 在 `codex/w26-final-polish@e37d60be`，两个 W4 hart 以真实 store/load 验证了第一条写回失败后第二条脏行的读值。4:4、4:2 在同 bank 和跨 bank 都得到相同结论。旧路由的 8 个钳位场景全部读回整行 OLD，修复版全部在 Y 的 load 上触发精确异常，Y 的外部写和后续 AR 均为零。每种几何的定向断言从 44 过、4 败到 48 过、0 败。bank 的两项归纳证明和两项 cover、W2 产品仿真、独立 WCB 及 ICsprout55 的分阶段时序分别列在交接稿。[worker 交接与重放命令](reports/w26_second_dirty_worker_handoff.md) · [集群 A/B 收据](reports/w26_second_dirty_ab.json)
