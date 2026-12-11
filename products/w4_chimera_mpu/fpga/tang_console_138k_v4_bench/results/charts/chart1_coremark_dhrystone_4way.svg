@@ -25,25 +25,25 @@
 <line x1="93" y1="146.0" x2="491" y2="146.0" stroke="#223052" stroke-dasharray="3,3"/>
 <text x="89" y="150.0" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="10">5.04</text>
 <rect x="105.0" y="181.4" width="63.2" height="196.6" fill="#22D3EE" rx="4"/>
-<text x="136.6" y="175.4" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="10.5" font-weight="700">4.268</text>
+<text x="136.6" y="175.4" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="10.5" font-weight="700">4.272</text>
 <text x="136.6" y="396" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">W1-O3</text>
 <text x="136.6" y="410" text-anchor="middle" fill="#64748B" font-family="monospace" font-size="9">1.17Mc</text>
-<rect x="182.2" y="221.8" width="63.2" height="156.2" fill="#38BDF8" rx="4"/>
-<text x="213.8" y="215.8" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="10.5" font-weight="700">3.390</text>
+<rect x="182.2" y="222.0" width="63.2" height="156.0" fill="#38BDF8" rx="4"/>
+<text x="213.8" y="216.0" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="10.5" font-weight="700">3.390</text>
 <text x="213.8" y="396" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">RV64-O2</text>
 <text x="213.8" y="410" text-anchor="middle" fill="#64748B" font-family="monospace" font-size="9">1.47Mc</text>
-<rect x="259.4" y="357.8" width="63.2" height="20.2" fill="#10B981" rx="4"/>
-<text x="291.0" y="351.8" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="10.5" font-weight="700">0.439</text>
+<rect x="259.4" y="352.9" width="63.2" height="25.1" fill="#10B981" rx="4"/>
+<text x="291.0" y="346.9" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="10.5" font-weight="700">0.545</text>
 <text x="291.0" y="396" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">Wasm-HW</text>
-<text x="291.0" y="410" text-anchor="middle" fill="#64748B" font-family="monospace" font-size="9">2.28Mc</text>
-<rect x="336.6" y="347.9" width="63.2" height="30.1" fill="#A855F7" rx="4"/>
-<text x="368.2" y="341.9" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="10.5" font-weight="700">0.653</text>
+<text x="291.0" y="410" text-anchor="middle" fill="#64748B" font-family="monospace" font-size="9">1.83Mc</text>
+<rect x="336.6" y="337.2" width="63.2" height="40.8" fill="#A855F7" rx="4"/>
+<text x="368.2" y="331.2" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="10.5" font-weight="700">0.887</text>
 <text x="368.2" y="396" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">Thumb2</text>
-<text x="368.2" y="410" text-anchor="middle" fill="#64748B" font-family="monospace" font-size="9">1.53Mc</text>
-<rect x="413.8" y="373.8" width="63.2" height="4.2" fill="#F59E0B" rx="4"/>
-<text x="445.4" y="367.8" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="10.5" font-weight="700">0.091</text>
+<text x="368.2" y="410" text-anchor="middle" fill="#64748B" font-family="monospace" font-size="9">1.13Mc</text>
+<rect x="413.8" y="373.7" width="63.2" height="4.3" fill="#F59E0B" rx="4"/>
+<text x="445.4" y="367.7" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="10.5" font-weight="700">0.093</text>
 <text x="445.4" y="396" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">wasm3</text>
-<text x="445.4" y="410" text-anchor="middle" fill="#64748B" font-family="monospace" font-size="9">10.93Mc</text>
+<text x="445.4" y="410" text-anchor="middle" fill="#64748B" font-family="monospace" font-size="9">10.75Mc</text>
 <rect x="545" y="100" width="460" height="322" fill="#121A2E" rx="6"/>
 <text x="775.0" y="120" text-anchor="middle" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="13" font-weight="600">Dhrystone 2.2 (DMIPS/MHz)</text>
 <line x1="593" y1="378.0" x2="991" y2="378.0" stroke="#223052" stroke-dasharray="3,3"/>
@@ -64,17 +64,17 @@
 <text x="713.8" y="181.7" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="10.5" font-weight="700">1.087</text>
 <text x="713.8" y="396" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">RV64-O2</text>
 <text x="713.8" y="410" text-anchor="middle" fill="#64748B" font-family="monospace" font-size="9">314Kc</text>
-<rect x="759.4" y="363.3" width="63.2" height="14.7" fill="#10B981" rx="4"/>
-<text x="791.0" y="357.3" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="10.5" font-weight="700">0.084</text>
+<rect x="759.4" y="345.6" width="63.2" height="32.4" fill="#10B981" rx="4"/>
+<text x="791.0" y="339.6" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="10.5" font-weight="700">0.185</text>
 <text x="791.0" y="396" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">Wasm-HW</text>
-<text x="791.0" y="410" text-anchor="middle" fill="#64748B" font-family="monospace" font-size="9">1.34Mc</text>
-<rect x="836.6" y="370.3" width="63.2" height="7.7" fill="#A855F7" rx="4"/>
-<text x="868.2" y="364.3" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="10.5" font-weight="700">0.044</text>
+<text x="791.0" y="410" text-anchor="middle" fill="#64748B" font-family="monospace" font-size="9">614Kc</text>
+<rect x="836.6" y="351.0" width="63.2" height="27.0" fill="#A855F7" rx="4"/>
+<text x="868.2" y="345.0" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="10.5" font-weight="700">0.154</text>
 <text x="868.2" y="396" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">Thumb2</text>
-<text x="868.2" y="410" text-anchor="middle" fill="#64748B" font-family="monospace" font-size="9">2.57Mc</text>
+<text x="868.2" y="410" text-anchor="middle" fill="#64748B" font-family="monospace" font-size="9">736Kc</text>
 <rect x="913.8" y="374.3" width="63.2" height="3.7" fill="#F59E0B" rx="4"/>
 <text x="945.4" y="368.3" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="10.5" font-weight="700">0.021</text>
 <text x="945.4" y="396" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">wasm3</text>
-<text x="945.4" y="410" text-anchor="middle" fill="#64748B" font-family="monospace" font-size="9">5.36Mc</text>
-<text x="520" y="458" text-anchor="middle" fill="#10B981" font-family="ui-sans-serif,sans-serif" font-size="12" font-weight="600">Chimera-Nano HW Wasm vs Unmodified wasm3 (MIT): CoreMark 4.80x faster | Dhrystone 3.99x faster (exact same .wasm binaries!)</text>
+<text x="945.4" y="410" text-anchor="middle" fill="#64748B" font-family="monospace" font-size="9">5.26Mc</text>
+<text x="520" y="458" text-anchor="middle" fill="#10B981" font-family="ui-sans-serif,sans-serif" font-size="12" font-weight="600">Chimera-Nano HW Wasm vs Unmodified wasm3 (MIT): CoreMark 5.86x faster | Dhrystone 8.57x faster (exact same .wasm binaries!)</text>
 </svg>

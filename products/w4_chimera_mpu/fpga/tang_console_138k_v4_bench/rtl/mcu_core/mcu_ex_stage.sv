@@ -45,6 +45,7 @@ module mcu_ex_stage #(
     input  logic [63:0]              np_rs2_nol0_fwd_i,
     input  logic                     ex_rs1_from_mem_ld_i,
     input  logic                     ex_rs2_from_mem_ld_i,
+    input  logic                     ex_rs1_hi0_i,
     input  logic [63:0]              mem_ld_fin_i,
     input  logic [63:0]              np_p1_rs1_fwd_i,
     input  logic [63:0]              np_p1_rs2_fwd_i,
@@ -66,7 +67,9 @@ module mcu_ex_stage #(
     output mosaic_pkg::mem_kind_e    ex_mem_kind_o,
     output logic                     ex_wr_nzcv_o,
     output logic                     ex_tos_fwd_v_o,
+    output logic [31:0]              ex_tos_fwd_dat_o,
     output logic [7:0]               ex_tos_busy_mask_o,
+    output logic [2:0]               mem_mul_nz_o,
 
     // EX-Stage Branch Resolution & In-Pipeline MulDiv Stall
     output logic                     ex_squash_o,
@@ -89,6 +92,7 @@ module mcu_ex_stage #(
     output logic [63:0]              ex_i08_tval_o,
 
     // NPIPE EX -> MEM Output + Direct EX-Launched Tile-L0 Fast Lookup + MEM Fast-MUL Result
+    output logic                     ex_l0_likely_o,
     output logic                     ex_l0_req_v_o,
     output logic [63:0]              ex_l0_req_pa_o,
     output logic [1:0]               ex_l0_req_sz_o,
@@ -135,7 +139,8 @@ module mcu_ex_stage #(
   id_to_ex_t   ex_q;
   logic        ex_md_sent_q;
   logic [2:0]  mem_nzcv_wr_q;
-  logic [63:0] mem_nzcv_dat_q;
+  logic [31:0] mem_nzcv_dat_q;
+  logic        mem_mul_nz_v_q;
   logic        ex_i08_oob_q;
   logic [63:0] ex_i08_pc_q;
   logic [63:0] ex_i08_tval_q;
@@ -169,11 +174,14 @@ module mcu_ex_stage #(
   assign ex_p1_rs1_o     = ex_q.p1_rs1;
   assign ex_p1_rs2_o     = ex_q.p1_rs2;
   assign ex_mem_kind_o   = ex_q.mem_kind;
+  // Registered MEM-stage NZCV & TOS forwarding (pure-FF outputs into u_chimera_fe!
+  // Physically severs `u_shared_alu / u_br_cmp -> u_chimera_fe -> u_bsram_uoc` STA path while
+  // single-cycle ALU/cmp ops forward from pure-FF `mem_q.alu_res` / `mem_nzcv_*_q` in MEM!).
   assign ex_wr_nzcv_o    = ex_q.valid && ex_q.from_guest && (ex_q.wr_nzcv != 3'd0);
 
-  wire ex_tos_wr_c      = ex_q.valid && ex_q.from_guest && ex_q.reg_write &&
-                          (ex_q.rd_bank == 4'd1) && (ex_q.rd[4:3] == 2'b10);
-  assign ex_tos_fwd_v_o = 1'b0;
+  wire ex_tos_wr_c       = ex_q.valid && ex_q.from_guest && ex_q.reg_write &&
+                           (ex_q.rd_bank == 4'd1) && (ex_q.rd[4:3] == 2'b10);
+  assign ex_tos_fwd_v_o  = 1'b0;
 
   always_comb begin : comb_ex_tos_busy
     ex_tos_busy_mask_o = 8'd0;
@@ -194,8 +202,10 @@ module mcu_ex_stage #(
 
   wire [63:0] pre_alu_a_c    = in_npipe_i ? np_alu_a_ff_c : slow_alu_a_c;
   wire [63:0] pre_alu_b_c    = in_npipe_i ? np_alu_b_ff_c : slow_alu_b_c;
-  wire        ld_byp_alu_a_c = in_npipe_i && !ex_q.is_auipc && ex_q.uses_rs1 && ex_rs1_from_mem_ld_i;
-  wire        ld_byp_alu_b_c = in_npipe_i && !ex_q.uses_imm && ex_rs2_from_mem_ld_i;
+  // Guest load-use always interlocks 1 cycle in ID (`np_id_lu_c`), so gating with `!ex_q.from_guest`
+  // is 100% logic-equivalent and physically severs `L0/STB -> shared_alu -> FE` STA paths!
+  wire        ld_byp_alu_a_c = in_npipe_i && !ex_q.from_guest && !ex_q.is_auipc && ex_q.uses_rs1 && ex_rs1_from_mem_ld_i;
+  wire        ld_byp_alu_b_c = in_npipe_i && !ex_q.from_guest && !ex_q.uses_imm && ex_rs2_from_mem_ld_i;
 
   wire [63:0] shared_alu_a_c  = ld_byp_alu_a_c ? mem_ld_fin_i : pre_alu_a_c;
   wire [63:0] shared_alu_b_c  = ld_byp_alu_b_c ? mem_ld_fin_i : pre_alu_b_c;
@@ -261,12 +271,14 @@ module mcu_ex_stage #(
   // =========================================================================
   wire        np_cmp32_sgn_c   = !ex_q.branch_funct[1];
   wire        np_use_cmp32_c   = ex_q.from_guest && ex_q.cmp32;
+  // Guest load-use interlocks 1 cycle in ID (`np_id_lu_c`), so `ex_q.from_guest` uses pure-FF
+  // `np_rs{1,2}_nol0_fwd_i` (physically severs `L0/STB -> u_br_cmp -> FE` false STA path!).
   wire [63:0] np_cmp_a_c       = np_use_cmp32_c
-                               ? (np_cmp32_sgn_c ? {{32{np_rs1_fwd_i[31]}}, np_rs1_fwd_i[31:0]} : {32'd0, np_rs1_fwd_i[31:0]})
-                               : np_rs1_fwd_i;
+                               ? (np_cmp32_sgn_c ? {{32{np_rs1_nol0_fwd_i[31]}}, np_rs1_nol0_fwd_i[31:0]} : {32'd0, np_rs1_nol0_fwd_i[31:0]})
+                               : (ex_q.from_guest ? np_rs1_nol0_fwd_i : np_rs1_fwd_i);
   wire [63:0] np_cmp_b_c       = np_use_cmp32_c
-                               ? (np_cmp32_sgn_c ? {{32{np_rs2_fwd_i[31]}}, np_rs2_fwd_i[31:0]} : {32'd0, np_rs2_fwd_i[31:0]})
-                               : np_rs2_fwd_i;
+                               ? (np_cmp32_sgn_c ? {{32{np_rs2_nol0_fwd_i[31]}}, np_rs2_nol0_fwd_i[31:0]} : {32'd0, np_rs2_nol0_fwd_i[31:0]})
+                               : (ex_q.from_guest ? np_rs2_nol0_fwd_i : np_rs2_fwd_i);
 
   wire        slow_cmp32_sgn_c = !slow_dec_i.branch_funct[1];
   wire [63:0] slow_cmp_a_c     = slow_cmp32_i
@@ -358,13 +370,17 @@ module mcu_ex_stage #(
   wire [63:0] np_agu_addr_c   = (ex_q.from_guest && ex_q.is_linmem) ? np_i08_host_adr_i : np_raw_agu_c;
   wire        ex_i08_oob_c    = in_npipe_i && !np_stall_mem_i && !ex_i08_oob_q && np_i08_chk_v_c && np_i08_oob_i;
 
-  // Tightly-Coupled EX -> Tile-L0 Fast Lookup (handles back-to-back pointer-chase `LD -> LD` in 1 cycle!
-  // Guest loads use pure-FF `np_rs1_nol0_fwd_i` for I08 so `L0 -> I08` stays physically severed!)
+  // Tightly-Coupled EX -> Tile-L0 Fast Lookup for Native + Non-Linmem Guest loads!
+  // (Bit-exact theorem for all 12-bit signed load immediates `imm in [-4096, +4095]`:
+  //    `(rs1 + imm)[63:30] == 34'd1  <==>  (rs1[63:32] == 32'd0) && ((rs1 + imm)[31:30] == 2'b01)`
+  //  Evaluates `ex_rs1_hi0_i` IN PARALLEL with lower-32b AGU carry chain, cutting ~9 ns off
+  //  the `mem_ld_fin_c -> AGU -> Tile-L0` STA critical path with 0 cycle penalty!)
+  wire        ex_imm_small_c  = (ex_q.imm[63:12] == 52'd0) || (&ex_q.imm[63:12]);
   wire        ex_l0_split_c   = (({1'b0, np_raw_agu_c[2:0]} + size_to_bytes(ex_q.mem_size)) > 4'd8);
-  assign ex_l0_req_v_o  = in_npipe_i && !np_stall_mem_i && !ex_md_stall_c &&
-                          ex_q.valid && !ex_q.from_guest &&
-                          (ex_q.mem_kind == mosaic_pkg::MEM_LOAD) &&
-                          !ex_l0_split_c && (np_raw_agu_c[63:30] == 34'd1);
+  assign ex_l0_likely_o = in_npipe_i && ex_q.valid && (ex_q.mem_kind == mosaic_pkg::MEM_LOAD) &&
+                          !(ex_q.from_guest && ex_q.is_linmem) && ex_imm_small_c;
+  assign ex_l0_req_v_o  = ex_l0_likely_o && !np_stall_mem_i && !ex_md_stall_c && !ex_i08_oob_q &&
+                          !ex_l0_split_c && ex_rs1_hi0_i && (np_raw_agu_c[31:30] == 2'b01);
   assign ex_l0_req_pa_o = {34'd1, np_raw_agu_c[29:0]};
   assign ex_l0_req_sz_o = ex_q.mem_size[1:0];
 
@@ -448,21 +464,23 @@ module mcu_ex_stage #(
                                                                 : shared_alu_res_w;
   wire [63:0] ex_fin_res_c = (ex_q.from_guest && ex_q.zext32) ? {32'd0, ex_raw_res_c[31:0]} : ex_raw_res_c;
 
-  // Registered EX -> Chimera-FE NZCV Flag & Precise I08 OOB Trap Pipeline (severs EX ALU -> FE path!)
+  // Registered MEM-Stage NZCV, MUL NZ & I08 OOB Pipeline (100% pure-FF into u_chimera_fe!)
   always_ff @(posedge clk_i) begin : ff_ex_fe_pipe
     if (rst_i || np_enter_i || np_flush_ex_i || !in_npipe_i) begin
       mem_nzcv_wr_q  <= 3'd0;
-      mem_nzcv_dat_q <= 64'd0;
+      mem_nzcv_dat_q <= 32'd0;
+      mem_mul_nz_v_q <= 1'b0;
       ex_i08_oob_q   <= 1'b0;
       ex_i08_pc_q    <= RESET_PC;
       ex_i08_tval_q  <= 64'd0;
     end else begin
-      if (np_ex_guest_alu_c && (ex_q.wr_nzcv != 3'd0)) begin
+      if (np_ex_guest_alu_c && !ex_q.is_mul && (ex_q.wr_nzcv != 3'd0)) begin
         mem_nzcv_wr_q  <= ex_q.wr_nzcv;
-        mem_nzcv_dat_q <= ex_fin_res_c;
+        mem_nzcv_dat_q <= shared_alu_res_w[31:0];
       end else begin
         mem_nzcv_wr_q  <= 3'd0;
       end
+      mem_mul_nz_v_q <= np_ex_guest_alu_c && ex_q.is_mul && (ex_q.wr_nzcv != 3'd0);
 
       if (ex_i08_oob_c) begin
         ex_i08_oob_q  <= 1'b1;
@@ -474,8 +492,10 @@ module mcu_ex_stage #(
     end
   end
 
-  assign ex_nzcv_wr_o  = mem_nzcv_wr_q;
-  assign ex_nzcv_dat_o = mem_nzcv_dat_q;
+  assign ex_nzcv_wr_o     = mem_nzcv_wr_q;
+  assign ex_nzcv_dat_o    = {32'd0, mem_nzcv_dat_q};
+  assign ex_tos_fwd_dat_o = 32'd0;
+  assign mem_mul_nz_o     = {mem_mul_nz_v_q, np_mul_res_o[31], (np_mul_res_o[31:0] == 32'd0)};
 
   always_comb begin : comb_ex_to_mem
     ex_to_mem_o              = '0;
@@ -503,6 +523,7 @@ module mcu_ex_stage #(
     ex_to_mem_o.from_guest   = ex_q.from_guest;
     ex_to_mem_o.zext32       = ex_q.zext32;
     ex_to_mem_o.guest_commit = ex_q.guest_commit;
+    ex_to_mem_o.cap_kind     = ex_q.from_guest ? ex_q.cap_kind : 2'd0;
   end
 
   // =========================================================================

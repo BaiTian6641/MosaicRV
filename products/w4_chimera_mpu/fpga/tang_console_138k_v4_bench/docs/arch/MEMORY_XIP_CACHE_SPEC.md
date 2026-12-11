@@ -1,7 +1,7 @@
 # Split I-Side / D-Side Memory Hierarchy, Hardware XIP & Boot Architecture Specification
 
 **Document ID:** `MOSAIC-W1-MEM-003`
-**Applies To:** Tang Console 138K v4.1 Modular Framework (`GW5AST-LV138PG484AC1/I0`) & `W1-Chimera-MCU` (`MR-MCU-1`) ASIC Memory Architecture
+**Applies To:** Tang Console 138K v4.3 Modular Framework (`GW5AST-LV138PG484AC1/I0`) & `W1-Chimera-MCU` (`MR-MCU-1`) ASIC Memory Architecture
 **Companion Specs:** [W1_MCU_FRAMEWORK_SPEC.md](./W1_MCU_FRAMEWORK_SPEC.md) · [CHIMERA_SHARED_BACKEND_MICROCODE_SPEC.md](./CHIMERA_SHARED_BACKEND_MICROCODE_SPEC.md)
 **Key Diagram:** [04_memory_xip_l0_l2_ddr3_datapath.svg](./diagrams/04_memory_xip_l0_l2_ddr3_datapath.svg)
 
@@ -13,8 +13,8 @@ Prior FPGA prototypes baked the entire `225–256 KiB` firmware payload (FreeRTO
 
 The **v4 / W1-MCU Split Memory Architecture** solves both FPGA routability and product realism in a single clean architectural stroke:
 
-1. **Dedicated Instruction-Side (`I-Side`) + Hardware XIP Cache & Prefetcher:** Shrinks on-chip Stage-0 BootROM (`tang_bram_bootrom`) from `256 KiB` (`128` BSRAMs) → **`16 KiB` (`8` DPB BSRAMs)**, adds an **`8 MiB` Hardware SPI Flash XIP Controller** (`0x2000_0000..0x207F_FFFF`), inserts a **`32 KiB` 2-Way Hardware XIP Cache + Autonomous Next-Line Stream Prefetcher** (`tang_xip_cache_prefetch.sv`, `19` BSRAMs, serving **both** I-Cache refills and D-Side `.rodata`/strings at **`98.9%` hit rate** and **`81.2%` prefetcher hit rate**!), and a **`32 KiB` Direct-Mapped L1 I-Cache** (`mcu_icache_32k`, `17` BSRAMs, **`99.8%` hit rate**).
-2. **Split-Channel `SoC_IPs` AXI4 Smart Hub & Tightly-Coupled Core-Internal Data Hierarchy:** Replaces blocking single-transaction Wishbone with a **3-Master × 4-Slave Split-Channel AXI4 Smart Hub** (`tang_axi4_smart_hub.sv`, independent `AR/R` and `AW/W/B` channels, `46.4M` live silicon transactions, `0` errors), embeds unmodified canonical `2 KiB` `mosaic_tile_l0` directly inside `u_lsu_1p5` (**EX→MEM zero-load-use `1.12 cyc/op` hit**!), and couples `64 KiB` Write-Back L2 (`tang_l2_cache_64k`, `256b` wide L0 fill + **Critical-Word-First** DDR3 miss delivery) to `1 GiB` physical DDR3.
+1. **Dedicated Instruction-Side (`I-Side`) + Hardware XIP Cache & Prefetcher:** Shrinks on-chip Stage-0 BootROM (`tang_bram_bootrom`) from `256 KiB` (`128` BSRAMs) → **`16 KiB` (`8` DPB BSRAMs)**, adds an **`8 MiB` Hardware SPI Flash XIP Controller** (`0x2000_0000..0x207F_FFFF`), inserts a **`32 KiB` 2-Way Hardware XIP Cache + Autonomous Next-Line Stream Prefetcher** (`tang_xip_cache_prefetch.sv`, `19` BSRAMs, serving **both** I-Cache refills and D-Side `.rodata`/strings at **`98.8%` hit rate** and **`81.1%` prefetcher hit rate**!), and a **`32 KiB` Direct-Mapped L1 I-Cache** (`mcu_icache_32k`, `17` BSRAMs, **`99.8%` hit rate**).
+2. **Split-Channel `SoC_IPs` AXI4 Smart Hub & Zero-Overhead Tightly-Coupled Core-Internal Data Hierarchy:** Replaces blocking single-transaction Wishbone with a **3-Master × 4-Slave Split-Channel AXI4 Smart Hub** (`tang_axi4_smart_hub.sv`, independent `AR/R` and `AW/W/B` channels, `34.0M` live silicon transactions, `0` errors), embeds unmodified canonical `2 KiB` `mosaic_tile_l0` directly inside `u_lsu_1p5` (**EX→MEM zero-load-use `1.12 cyc/op` hit** + v4.3 EX/MEM lookup priority over deferred fills + 0-stall fill-buffer word forwarding delivering **`0.00 cyc/op` miss penalty vs L2**!), and couples `64 KiB` Write-Back L2 (`tang_l2_cache_64k`, `256b` wide L0 fill + **Critical-Word-First** DDR3 miss delivery) to `1 GiB` physical DDR3.
 3. **Production MCU Boot Fidelity:** Mirrors real embedded silicon (`W1-Chimera-MCU`): immutable Stage-0 BootROM (`0x8000_0000..0x8000_0FFF`) verifies an integrity-checked `MRV4` image (`262,032 B`, CRC-32C `0x6D350E9A`) in external SPI NOR Flash (`0x60_0000` → XIP `0x2060_0000`), initializes `.data` (`472 B` → `0x8000_1000`) & `.bss` (`7,472 B` → `0x8000_11E0`) in fast on-chip BRAM RAM, records the `STG0` handoff struct at `0x8000_3F00`, provides an unbrickable UART rescue fallback on corruption, and jumps directly to XIP Flash (`0x2060_0040`).
 
 ---
@@ -55,7 +55,7 @@ The **v4 / W1-MCU Split Memory Architecture** solves both FPGA routability and p
 
 ### 2.3 `MRV4` XIP Firmware Header & Fail-Safe Stage-0 Boot Sequence
 
-Firmware linked for XIP execution (`262,032 B`, CRC-32C `0x6D350E9A`) is packaged with a 64-byte **`MRV4`** header and flashed at `W25Q64` offset **`0x60_0000`** (XIP physical address **`0x2060_0000`**, cleanly non-overlapping with the `5,222,486 B` `.fs` bitstream at `0x00_0000..0x4F_B056` and the `1,490 B` signed `CHM5` Wasm payload at `0x58_0000` / XIP `0x2058_0000`):
+Firmware linked for XIP execution (`262,032 B`, CRC-32C `0x6D350E9A`) is packaged with a 64-byte **`MRV4`** header and flashed at `W25Q64` offset **`0x60_0000`** (XIP physical address **`0x2060_0000`**, cleanly non-overlapping with the `5,238,358 B` `.fs` bitstream at `0x00_0000..0x4F_EE56` and the `1,490 B` signed `CHM5` Wasm payload at `0x58_0000` / XIP `0x2058_0000`):
 
 | Header Offset | Field (`uint32_t` / `uint64_t`) | Value / Semantics |
 | :---: | :--- | :--- |
@@ -155,16 +155,16 @@ Every data access to DDR3 (`0x4000_0000..0x7FFF_FFFF`) from native RV64IMAC, RVV
 
 ### 4.1 Complete SoC Memory Latency & Bandwidth Ladder (`clk_sys_pll = 20.833 MHz`, Locked Gowin P&R)
 
-| Memory Tier | Path | Capacity | Line / Width | Hit / Access Latency | Peak Bandwidth | BSRAMs (`228/340` PnR SoC) |
+| Memory Tier | Path | Capacity | Line / Width | Hit / Access Latency | Peak Bandwidth | BSRAMs (`234/340` PnR SoC) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Stage-0 BootROM / RAM (`u_bram` Port-A)** | I-Side | `16 KiB` | `64 b` | **1 cyc** (`0`-wait NPIPE) | `167 MB/s` | `8` (`DPB`) |
 | **`32 KiB` L1 I-Cache (`mcu_icache_32k`)** | I-Side | `32 KiB` | `32 B` / `64 b` | **1 cyc** (`99.8%` live hit) | `167 MB/s` | `17` (`16` SDPB + `1` Tag) |
-| **`32 KiB` Hardware XIP$ + Prefetcher** | I+D XIP | `32 KiB` | `32 B` / `64 b` | **1 cyc** (`98.9%` hit, `81.2%` pref hit) | `167 MB/s` | `19` (`16` Data + `3` Tag/Pref) |
+| **`32 KiB` Hardware XIP$ + Prefetcher** | I+D XIP | `32 KiB` | `32 B` / `64 b` | **1 cyc** (`98.8%` hit, `81.1%` pref hit) | `167 MB/s` | `19` (`16` Data + `3` Tag/Pref) |
 | **`W25Q64` HW XIP (`tang_spi_flash`)** | I+D XIP | `8 MiB` | `64 b` burst | `~210` cyc cold / `~137` cyc seq | `~1.08 MB/s` (`10.42 MHz` SPI) | `0` |
-| **Coalescing Posted STB (`mcu_lsu_1p5`)** | D-Side | `4 × 64 b` | `64 b` | **0-stall** LD-fwd / **1-cyc** store | `167 MB/s` burst | `0` (FFs) |
-| **Core-Internal `2 KiB` `mosaic_tile_l0`** | D-Side | `2 KiB` | `64 B` / `64 b` | **1.12 cyc/op** EX→MEM hit! | `149 MB/s` pointer-chase | `32` (`SDPX9B`) |
-| **`64 KiB` CWF Write-Back L2 (`L2_LAT=5`)** | D-Side | `64 KiB` | `64 B` / `256 b` | **12.1 cyc/op** hit / `21.3` CWF DDR3 | `256b` wide L0 fill | `34` (`32` Data + `2` Tag/CWF) |
-| **`1 GiB` Physical DDR3 (EMIF + CDC)** | D-Side | `1 GiB` | `32 B` / `256 b` | `18.5–20.0 cyc/op` real silicon | `256b` BL8 EMIF | `16` (EMIF PHY) |
+| **Coalescing Posted STB (`mcu_lsu_1p5`)** | D-Side | `4 × 64 b` | `64 b` | **0-stall** flat LD-fwd / **1-cyc** store | `167 MB/s` burst | `0` (FFs) |
+| **Core-Internal `2 KiB` `mosaic_tile_l0`** | D-Side | `2 KiB` | `64 B` / `64 b` | **1.12 cyc/op** EX→MEM hit (**`0.00` miss OH!**) | `149 MB/s` pointer-chase | `32` (`SDPX9B`) |
+| **`64 KiB` CWF Write-Back L2 (`L2_LAT=5`)** | D-Side | `64 KiB` | `64 B` / `256 b` | **12.12 cyc/op** hit / `21.33` CWF DDR3 | `256b` wide L0 fill | `34` (`32` Data + `2` Tag/CWF) |
+| **`1 GiB` Physical DDR3 (EMIF + CDC)** | D-Side | `1 GiB` | `32 B` / `256 b` | `18.46–20.00 cyc/op` real silicon | `256b` BL8 EMIF | `16` (EMIF PHY) |
 
 ### 4.2 Rigorous 4-Combo `(L0, L2)` Ablation Semantics
 

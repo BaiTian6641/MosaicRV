@@ -38,7 +38,7 @@ module tang_console_138k_soc_top #(
     parameter bit          ENABLE_DDR3_PINS  = 1'b0,
     parameter int unsigned NANO_UOC_ENTRIES  = 0,
     parameter bit          BSRAM_UOC_EN      = 1'b1,
-    parameter int unsigned BSRAM_UOC_ENTRIES = 1024,
+    parameter int unsigned BSRAM_UOC_ENTRIES = 2048,
     parameter bit          PIPE_MUL_EN       = 1'b1,
     parameter bit          ICG_EN            = 1'b1,
     parameter int unsigned POR_CYCLES        = 255,

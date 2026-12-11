@@ -97,6 +97,7 @@ module mcu_id_rf_stage #(
     input  logic [4:0]                 mem_rd_i,
     input  logic [63:0]                mem_alu_res_i,
     input  logic [63:0]                mem_fwd_data_i,
+    input  logic                       mem_ld_hi0_i,
     input  logic                       mem_p1_v_i,
     input  logic                       mem_p1_reg_wr_i,
     input  logic [4:0]                 mem_p1_rd_i,
@@ -117,6 +118,7 @@ module mcu_id_rf_stage #(
     output logic [63:0]                np_rs2_nol0_fwd_o,
     output logic                       ex_rs1_from_mem_ld_o,
     output logic                       ex_rs2_from_mem_ld_o,
+    output logic                       ex_rs1_hi0_o,
     output logic [63:0]                np_p1_rs1_fwd_o,
     output logic [63:0]                np_p1_rs2_fwd_o,
 
@@ -374,6 +376,7 @@ module mcu_id_rf_stage #(
     id_to_ex_o.alu_cin       = id_sb_q.alu_cin;
     id_to_ex_o.wr_nzcv       = id_from_guest_q ? id_sb_q.wr_nzcv : 3'd0;
     id_to_ex_o.guest_commit  = id_from_guest_q && id_sb_q.guest_commit;
+    id_to_ex_o.cap_kind      = id_from_guest_q ? id_sb_q.cap_kind : 2'd0;
   end
 
   // =========================================================================
@@ -587,6 +590,7 @@ module mcu_id_rf_stage #(
   assign np_rs2_nol0_fwd_o    = np_rs2_nol0_fwd_c;
   assign ex_rs1_from_mem_ld_o = mem_ld_r1_c;
   assign ex_rs2_from_mem_ld_o = mem_ld_r2_c;
+  assign ex_rs1_hi0_o         = mem_ld_r1_c ? mem_ld_hi0_i : (np_rs1_nol0_fwd_c[63:32] == 32'd0);
   assign np_rs1_fwd_o         = mem_ld_r1_c ? mem_fwd_data_i : np_rs1_nol0_fwd_c;
   assign np_rs2_fwd_o         = mem_ld_r2_c ? mem_fwd_data_i : np_rs2_nol0_fwd_c;
 

@@ -80,6 +80,7 @@ module mcu_lsu_1p5 #(
     input  logic                        in_npipe_i,
     input  logic                        np_enter_i,
     input  logic                        np_flush_mem_i,
+    input  logic                        ex_l0_likely_i,
     input  logic                        ex_l0_req_v_i,
     input  logic [63:0]                 ex_l0_req_pa_i,
     input  logic [1:0]                  ex_l0_req_sz_i,
@@ -98,6 +99,7 @@ module mcu_lsu_1p5 #(
     output logic [4:0]                  mem_rd_o,
     output logic [63:0]                 mem_alu_res_o,
     output logic [63:0]                 mem_fwd_data_o,
+    output logic                        mem_ld_hi0_o,
     output logic [7:0]                  mem_tos_busy_mask_o,
     output logic                        mem_p1_v_o,
     output logic                        mem_p1_reg_wr_o,
@@ -110,6 +112,9 @@ module mcu_lsu_1p5 #(
     output logic [63:0]                 wb_data_o,
     output logic                        wb_from_guest_o,
     output logic                        wb_guest_commit_o,
+    output logic                        pipe_cap_v_o,
+    output logic [1:0]                  pipe_cap_kind_o,
+    output logic [63:0]                 pipe_cap_data_o,
     output logic                        wb_p1_v_o,
     output logic                        wb_p1_reg_wr_o,
     output logic [4:0]                  wb_p1_rd_o,
@@ -231,12 +236,14 @@ module mcu_lsu_1p5 #(
   (* syn_maxfan = 32 *) logic [63:0] wb_data_q;
   logic        wb_from_guest_q;
   logic        wb_guest_commit_q;
+  logic [1:0]  wb_cap_kind_q;
   logic        wb_p1_v_q;
   logic        wb_p1_reg_wr_q;
   logic [4:0]  wb_p1_rd_q;
   (* syn_maxfan = 32 *) logic [63:0] wb_p1_data_q;
 
   logic         l0_fill_pend_q;
+  logic [3:0]   l0_fill_dom_q;
   logic [63:0]  l0_fill_pa_q;
   logic [3:0]   l0_fill_sm_q;
   logic [255:0] l0_fill_dat256_q;
@@ -258,39 +265,52 @@ module mcu_lsu_1p5 #(
   wire         np_mem_post_st_c = in_npipe_i && mem_q.valid && mem_q.is_store && !mem_split_c && np_mem_is_ddr_c;
   wire         np_mem_np_st_c   = in_npipe_i && mem_q.valid && mem_q.is_store && (mem_split_c || !np_mem_is_ddr_c);
 
-  // Byte-Accurate 4-Entry Posted STB Store-to-Load Forwarding (27-bit DDR3 word tags, oldest -> youngest!)
+  // Byte-Accurate 4-Entry Posted STB Store-to-Load Forwarding (parallel fixed-slot tag compare
+  // BEFORE `stb_head_q` oldest->youngest rotation — severs stb_head_q -> 27b comparator STA path!)
+  logic [3:0]  stb_match_blk32_c;
+  logic [3:0]  stb_match_word_c;
+  genvar gs_stb;
+  generate
+    for (gs_stb = 0; gs_stb < 4; gs_stb = gs_stb + 1) begin : g_stb_cmp
+      assign stb_match_blk32_c[gs_stb] = stb_valid_q[gs_stb] && (stb_adr_q[gs_stb][26:2] == mem_q.agu_addr[29:5]);
+      assign stb_match_word_c[gs_stb]  = stb_valid_q[gs_stb] && (stb_adr_q[gs_stb]       == mem_q.agu_addr[29:3]);
+    end
+  endgenerate
+
+  // Order-Independent 1-LUT `stb_fwd_mask_c` + Flat Youngest-Wins `stb_fwd_data_c`
+  // (Cuts ~6 ns off `mem_q.agu_addr -> stb_fwd_full_c -> mem_ld_fin_c -> AGU -> L0`!)
   logic [7:0]  stb_fwd_mask_c;
   logic [63:0] stb_fwd_data_c;
-  logic        stb_blk32_hit_c;
+  wire         stb_blk32_hit_c = np_mem_is_ddr_c && (|stb_match_blk32_c);
+  wire [1:0]   stb_s0_c = stb_head_q;
+  wire [1:0]   stb_s1_c = stb_head_q + 2'd1;
+  wire [1:0]   stb_s2_c = stb_head_q + 2'd2;
+  wire [1:0]   stb_s3_c = stb_head_q + 2'd3;
+
+  assign stb_fwd_mask_c = np_mem_is_ddr_c ? (
+                            (stb_match_word_c[0] ? stb_sel_q[0] : 8'd0) |
+                            (stb_match_word_c[1] ? stb_sel_q[1] : 8'd0) |
+                            (stb_match_word_c[2] ? stb_sel_q[2] : 8'd0) |
+                            (stb_match_word_c[3] ? stb_sel_q[3] : 8'd0)
+                          ) : 8'd0;
+
   always_comb begin : comb_stb_fwd
-    logic [1:0] idx_v;
-    idx_v           = 2'd0;
-    stb_fwd_mask_c  = 8'd0;
-    stb_fwd_data_c  = 64'd0;
-    stb_blk32_hit_c = 1'b0;
-    if (np_mem_is_ddr_c) begin
-      for (int unsigned k = 0; k < 4; k = k + 1) begin
-        idx_v = stb_head_q + k[1:0];
-        if (stb_valid_q[idx_v]) begin
-          if (stb_adr_q[idx_v][26:2] == mem_q.agu_addr[29:5]) begin
-            stb_blk32_hit_c = 1'b1;
-          end
-          if (stb_adr_q[idx_v] == mem_q.agu_addr[29:3]) begin
-            for (int unsigned b = 0; b < 8; b = b + 1) begin
-              if (stb_sel_q[idx_v][b]) begin
-                stb_fwd_mask_c[b]        = 1'b1;
-                stb_fwd_data_c[b*8 +: 8] = stb_dat_q[idx_v][b*8 +: 8];
-              end
-            end
-          end
-        end
-      end
+    logic h3_v, h2_v, h1_v;
+    stb_fwd_data_c = 64'd0;
+    for (int unsigned b = 0; b < 8; b = b + 1) begin
+      h3_v = stb_match_word_c[stb_s3_c] && stb_sel_q[stb_s3_c][b];
+      h2_v = stb_match_word_c[stb_s2_c] && stb_sel_q[stb_s2_c][b];
+      h1_v = stb_match_word_c[stb_s1_c] && stb_sel_q[stb_s1_c][b];
+      stb_fwd_data_c[b*8 +: 8] = h3_v ? stb_dat_q[stb_s3_c][b*8 +: 8]
+                               : h2_v ? stb_dat_q[stb_s2_c][b*8 +: 8]
+                               : h1_v ? stb_dat_q[stb_s1_c][b*8 +: 8]
+                                      : stb_dat_q[stb_s0_c][b*8 +: 8];
     end
   end
 
   wire [7:0] ld_mask_c         = size_to_wstrb8(mem_q.mem_size, mem_q.agu_addr[2:0]);
   wire       stb_fwd_any_c     = |(stb_fwd_mask_c & ld_mask_c);
-  wire       stb_fwd_full_c    = !mem_split_c && ((stb_fwd_mask_c & ld_mask_c) == ld_mask_c);
+  wire       stb_fwd_full_c    = !mem_split_c && (&(~ld_mask_c | stb_fwd_mask_c));
   wire       stb_fwd_partial_c = !mem_split_c && stb_fwd_any_c && !stb_fwd_full_c;
 
   // =========================================================================
@@ -300,6 +320,7 @@ module mcu_lsu_1p5 #(
   logic [31:0] hits_hi_q, misses_hi_q, invs_hi_q, scrubs_hi_q;
   logic        hits_msb_q, misses_msb_q, invs_msb_q, scrubs_msb_q;
   logic [63:0] hits_base_q, misses_base_q;
+  logic [63:0] l0_fill_hits_q, l0_fill_overmiss_q;
 
   logic        l0_req_hit_w;
   logic [63:0] l0_req_rdata_q_w;
@@ -393,24 +414,41 @@ module mcu_lsu_1p5 #(
     end
   end
 
-  wire l0_inv_all_c   = l0_flash_inv_i || (l0_en_prev_q && !l0_en_i);
-  wire l0_fill_fire_c = l0_fill_pend_q && l0_en_i && !l0_inv_all_c && !l0_upd_v_c;
+  wire l0_inv_all_c      = l0_flash_inv_i || (l0_en_prev_q && !l0_en_i);
+  wire l0_fill_dom_ok_c  = (l0_fill_dom_q == l0_domain_id_i);
   wire [511:0] l0_fill_dat_c = {l0_fill_dat256_q, l0_fill_dat256_q};
 
   // Registered 1-Cycle 32B Half-Line Sector Fill Capture on AXI4 RVALID
   wire l0_fill_cap_c = np_mem_ld_c && !mem_split_c && np_mem_is_ddr_c && l0_en_i &&
                        np_mem_ar_sent_q && dmem_rvalid_i && !dmem_r_err_c && dmem_fill256_valid_i;
 
-  // Dual-Chance Tightly-Coupled L0 Lookup:
-  //   1. Primary: EX-stage fast launch (`ex_l0_req_v_i`) -> synchronous `l0_req_rdata_q_w` ready at t=0 of MEM!
-  //   2. Fallback: MEM-stage Cycle-0 probe (`mem_l0_fb_probe_c`) when EX 1RW port was busy or guest load!
-  wire l0_1rw_free_c     = l0_en_i && !l0_inv_all_c && !l0_fill_pend_q && !l0_upd_v_c;
-  wire mem_l0_fb_probe_c = np_mem_ld_c && !mem_split_c && np_mem_is_ddr_c && !mem_q.l0_probed &&
-                           !stb_fwd_full_c && l0_1rw_free_c && !np_mem_miss_q && !np_mem_ar_sent_q;
-  wire ex_l0_can_launch_c= ex_l0_req_v_i && l0_1rw_free_c && !np_mem_ar_sent_q && !mem_l0_fb_probe_c;
-  wire l0_mux_req_v_c    = ex_l0_can_launch_c || mem_l0_fb_probe_c;
-  wire [63:0] l0_mux_pa_c= ex_l0_can_launch_c ? ex_l0_req_pa_i : {34'd1, mem_q.agu_addr[29:0]};
-  wire [1:0]  l0_mux_sz_c= ex_l0_can_launch_c ? ex_l0_req_sz_i : mem_q.mem_size[1:0];
+  // 0-Stall Pending 32B Fill-Buffer Hit (forwards same-sector loads while fill waits to commit!)
+  wire mem_l0_fill_hit_c = np_mem_ld_c && !mem_split_c && np_mem_is_ddr_c && l0_en_i &&
+                           !(mem_q.l0_probed && mem_q.l0_hit) &&
+                           l0_fill_pend_q && l0_fill_dom_ok_c && !l0_inv_all_c &&
+                           !stb_fwd_any_c && !np_mem_ar_sent_q &&
+                           (mem_q.agu_addr[29:6] == l0_fill_pa_q[29:6]) &&
+                           (mem_q.agu_addr[5] ? l0_fill_sm_q[2] : l0_fill_sm_q[0]);
+
+  // Dual-Chance Tightly-Coupled L0 Lookup with Priority OVER Deferred Sector Fill!
+  //   1. Store Update (`l0_upd_v_c`) > EX/MEM L0 Lookup (`l0_mux_req_v_c`) > Deferred Fill (`l0_fill_fire_c`).
+  //   2. `l0_fill_fire_c` uses pure-FF `ex_l0_likely_i` / `mem_l0_block_fill_c` so `fill_valid_i`
+  //      never inherits EX AGU/RF delay while provably remaining 100% mutually exclusive with lookups!
+  //   3. `l0_mux_pa_c` / `l0_mux_sz_c` select on early `mem_l0_fb_probe_c` so `np_raw_agu_c`
+  //      reaches `u_canonical_tile_l0` in parallel with the 34-bit DDR3 range check!
+  wire l0_1rw_free_c      = l0_en_i && !l0_inv_all_c && !l0_upd_v_c;
+  wire mem_l0_fb_probe_c  = np_mem_ld_c && !mem_split_c && np_mem_is_ddr_c && !mem_q.l0_probed &&
+                            !stb_fwd_full_c && !mem_l0_fill_hit_c && l0_1rw_free_c &&
+                            !np_mem_miss_q && !np_mem_ar_sent_q;
+  wire ex_l0_can_launch_c = ex_l0_req_v_i && l0_1rw_free_c && !mem_l0_fb_probe_c;
+  wire l0_mux_req_v_c     = ex_l0_can_launch_c || mem_l0_fb_probe_c;
+  wire ex_l0_block_fill_c = ex_l0_likely_i && (!np_mem_ar_sent_q || dmem_rvalid_i);
+  wire mem_l0_block_fill_c = in_npipe_i && mem_q.valid && mem_q.is_load && np_mem_is_ddr_c &&
+                             !mem_q.l0_probed && !np_mem_miss_q && !np_mem_ar_sent_q;
+  wire l0_fill_fire_c     = l0_fill_pend_q && l0_fill_dom_ok_c && l0_en_i && !l0_inv_all_c &&
+                            !l0_upd_v_c && !ex_l0_block_fill_c && !mem_l0_block_fill_c;
+  wire [63:0] l0_mux_pa_c = mem_l0_fb_probe_c ? {34'd1, mem_q.agu_addr[29:0]} : ex_l0_req_pa_i;
+  wire [1:0]  l0_mux_sz_c = mem_l0_fb_probe_c ? mem_q.mem_size[1:0]           : ex_l0_req_sz_i;
 
   assign ex_l0_launched_o = ex_l0_can_launch_c;
   assign ex_l0_hit_o      = l0_req_hit_w;
@@ -566,10 +604,12 @@ module mcu_lsu_1p5 #(
       .evict_refused_ctr_o   (l0_evref_ctr_w)
   );
 
-  wire [63:0] raw_l0_hits_c   = {hits_hi_q,   l0_hit_ctr_w};
-  wire [63:0] raw_l0_misses_c = {misses_hi_q, l0_miss_ctr_w};
-  assign l0_pmu_hits_o   = raw_l0_hits_c   - hits_base_q;
-  assign l0_pmu_misses_o = raw_l0_misses_c - misses_base_q;
+  wire [63:0] raw_l0_hits_c    = {hits_hi_q,   l0_hit_ctr_w};
+  wire [63:0] raw_l0_misses_c  = {misses_hi_q, l0_miss_ctr_w};
+  wire [63:0] base_l0_misses_c = raw_l0_misses_c - misses_base_q;
+  assign l0_pmu_hits_o   = (raw_l0_hits_c - hits_base_q) + l0_fill_hits_q;
+  assign l0_pmu_misses_o = (base_l0_misses_c >= l0_fill_overmiss_q)
+                           ? (base_l0_misses_c - l0_fill_overmiss_q) : 64'd0;
   assign l0_pmu_invs_o   = {invs_hi_q,   l0_inv_ctr_w};
   assign l0_pmu_scrubs_o = {scrubs_hi_q, l0_scrub_ctr_w};
   assign l0_scrub_busy_o = l0_dbg_scrub_pend_w;
@@ -583,7 +623,7 @@ module mcu_lsu_1p5 #(
   //   * XIP (.rodata) / BRAM (.data/.bss) load: IMMEDIATELY over split-channel AXI4 Smart Hub (disjoint from DDR3 STB!)
   //   * MMIO load or DDR3 split load: when `stb_empty_w && !stb_wr_active_q`
   wire mem_l0_known_miss_c = np_mem_miss_q || (mem_q.l0_probed && (!mem_q.l0_hit || stb_fwd_partial_c));
-  wire np_mem_need_ar_c = np_mem_ld_c && !mem_l0_hit_ready_c && !stb_fwd_full_c && !g_rd_active_q &&
+  wire np_mem_need_ar_c = np_mem_ld_c && !mem_l0_hit_ready_c && !mem_l0_fill_hit_c && !stb_fwd_full_c && !g_rd_active_q &&
                           (np_mem_is_fast_ro_c ? 1'b1
                           : (mem_split_c ? (stb_empty_w && !stb_wr_active_q)
                           : (np_mem_is_ddr_c ? ((!l0_en_i || mem_l0_known_miss_c) && !stb_fwd_partial_c && !stb_blk32_hit_c)
@@ -598,6 +638,7 @@ module mcu_lsu_1p5 #(
   // Zero-extra-stall MEM load completion straight into wb_q.data (no EX load-bypass path!)
   wire np_mem_rd_done_c = np_mem_ld_c && (
                             mem_l0_hit_ready_c ||
+                            mem_l0_fill_hit_c ||
                             (stb_fwd_full_c && !np_mem_ar_sent_q) ||
                             (np_mem_ar_sent_q && dmem_rvalid_i && !dmem_r_err_c && (!mem_split_c || np_split_hi_q))
                           );
@@ -613,11 +654,14 @@ module mcu_lsu_1p5 #(
   wire [63:0] mem_l0_ext_raw_c = load_extend(l0_req_rdata_q_w, mem_q.mem_size, mem_q.mem_signed);
   wire [63:0] mem_l0_ext_c     = (mem_q.from_guest && mem_q.zext32) ? {32'd0, mem_l0_ext_raw_c[31:0]} : mem_l0_ext_raw_c;
 
-  // Combine aligned or 2-beat unaligned load data directly for WB latch (`wb_q.data`)
-  wire [127:0] np_ld_cat128_c = {dmem_rdata_i, np_split_lo_q};
-  wire [63:0]  np_ld_raw64_c  = stb_fwd_full_c ? (stb_fwd_data_c >> {mem_q.agu_addr[2:0], 3'b000})
-                              : np_split_hi_q  ? np_ld_cat128_c[{1'b0, mem_q.agu_addr[2:0], 3'b000} +: 64]
-                                               : (dmem_rdata_i >> {mem_q.agu_addr[2:0], 3'b000});
+  // Combine aligned, pending fill-buffer, or 2-beat unaligned load data directly for WB latch (`wb_q.data`)
+  wire [63:0]  l0_fill_word64_c = l0_fill_dat256_q[{mem_q.agu_addr[4:3], 6'd0} +: 64];
+  wire [127:0] np_ld_cat128_c   = {dmem_rdata_i, np_split_lo_q};
+  wire [63:0]  np_ld_word64_c   = stb_fwd_full_c    ? stb_fwd_data_c
+                                : mem_l0_fill_hit_c ? l0_fill_word64_c
+                                                    : dmem_rdata_i;
+  wire [63:0]  np_ld_raw64_c    = np_split_hi_q     ? np_ld_cat128_c[{1'b0, mem_q.agu_addr[2:0], 3'b000} +: 64]
+                                                    : (np_ld_word64_c >> {mem_q.agu_addr[2:0], 3'b000});
   wire [63:0]  np_ld_ext_c    = load_extend(np_ld_raw64_c, mem_q.mem_size, mem_q.mem_signed);
   wire [63:0]  np_ld_fin_c    = (mem_q.from_guest && mem_q.zext32) ? {32'd0, np_ld_ext_c[31:0]} : np_ld_ext_c;
   wire [63:0]  mem_ld_fin_c   = mem_l0_hit_ready_c ? mem_l0_ext_c : np_ld_fin_c;
@@ -632,6 +676,20 @@ module mcu_lsu_1p5 #(
   assign mem_rd_o                = mem_q.rd;
   assign mem_alu_res_o           = mem_q.alu_res;
   assign mem_fwd_data_o          = mem_q.is_load ? mem_ld_fin_c : mem_q.alu_res;
+  // Fast upper-32b zero check for EX->L0 AGU fast-path (skips 32-fanout sign-extension tree!)
+  wire mem_l0_hi0_c = (mem_q.from_guest && mem_q.zext32) ? 1'b1
+                    : (mem_q.mem_size == 3'd3)           ? (l0_req_rdata_q_w[63:32] == 32'd0)
+                    : !mem_q.mem_signed                  ? 1'b1
+                    : (mem_q.mem_size == 3'd2)           ? !l0_req_rdata_q_w[31]
+                    : (mem_q.mem_size == 3'd1)           ? !l0_req_rdata_q_w[15]
+                                                         : !l0_req_rdata_q_w[7];
+  wire np_ld_hi0_c  = (mem_q.from_guest && mem_q.zext32) ? 1'b1
+                    : (mem_q.mem_size == 3'd3)           ? (np_ld_raw64_c[63:32] == 32'd0)
+                    : !mem_q.mem_signed                  ? 1'b1
+                    : (mem_q.mem_size == 3'd2)           ? !np_ld_raw64_c[31]
+                    : (mem_q.mem_size == 3'd1)           ? !np_ld_raw64_c[15]
+                                                         : !np_ld_raw64_c[7];
+  assign mem_ld_hi0_o            = mem_l0_hit_ready_c ? mem_l0_hi0_c : np_ld_hi0_c;
   assign mem_p1_v_o              = mem_q.valid && mem_q.p1_valid;
   assign mem_p1_reg_wr_o         = mem_q.p1_reg_write;
   assign mem_p1_rd_o             = mem_q.p1_rd;
@@ -652,6 +710,12 @@ module mcu_lsu_1p5 #(
   assign wb_data_o               = wb_data_q;
   assign wb_from_guest_o         = wb_from_guest_q;
   assign wb_guest_commit_o       = wb_guest_commit_q;
+  // Pure-FF Pipe Capture for Streamed Chimera-FE Ops (`MEM` for ALU ops, `WB` for loads!)
+  wire mem_cap_hit_c = in_npipe_i && mem_q.valid && !mem_q.is_load && !mem_q.is_mul && (mem_q.cap_kind != 2'd0);
+  wire wb_cap_hit_c  = in_npipe_i && wb_v_q && (wb_cap_kind_q != 2'd0);
+  assign pipe_cap_v_o            = mem_cap_hit_c || wb_cap_hit_c;
+  assign pipe_cap_kind_o         = wb_cap_hit_c ? wb_cap_kind_q : mem_q.cap_kind;
+  assign pipe_cap_data_o         = wb_cap_hit_c ? wb_data_q     : mem_q.alu_res;
   assign wb_p1_v_o               = wb_p1_v_q;
   assign wb_p1_reg_wr_o          = wb_p1_reg_wr_q;
   assign wb_p1_rd_o              = wb_p1_rd_q;
@@ -894,6 +958,8 @@ module mcu_lsu_1p5 #(
       scrubs_msb_q       <= 1'b0;
       hits_base_q        <= 64'd0;
       misses_base_q      <= 64'd0;
+      l0_fill_hits_q     <= 64'd0;
+      l0_fill_overmiss_q <= 64'd0;
 
       mem_q              <= '0;
       mem_q.pc           <= RESET_PC;
@@ -911,12 +977,14 @@ module mcu_lsu_1p5 #(
       wb_data_q          <= 64'd0;
       wb_from_guest_q    <= 1'b0;
       wb_guest_commit_q  <= 1'b0;
+      wb_cap_kind_q      <= 2'd0;
       wb_p1_v_q          <= 1'b0;
       wb_p1_reg_wr_q     <= 1'b0;
       wb_p1_rd_q         <= 5'd0;
       wb_p1_data_q       <= 64'd0;
 
       l0_fill_pend_q     <= 1'b0;
+      l0_fill_dom_q      <= 4'd0;
       l0_fill_pa_q       <= 64'd0;
       l0_fill_sm_q       <= 4'd0;
       l0_fill_dat256_q   <= 256'd0;
@@ -1010,20 +1078,28 @@ module mcu_lsu_1p5 #(
       if (invs_msb_q   && !l0_inv_ctr_w[31])   invs_hi_q   <= invs_hi_q   + 32'd1;
       if (scrubs_msb_q && !l0_scrub_ctr_w[31]) scrubs_hi_q <= scrubs_hi_q + 32'd1;
       if (l0_clear_ctrs_i) begin
-        hits_base_q   <= raw_l0_hits_c;
-        misses_base_q <= raw_l0_misses_c;
+        hits_base_q        <= raw_l0_hits_c;
+        misses_base_q      <= raw_l0_misses_c;
+        l0_fill_hits_q     <= 64'd0;
+        l0_fill_overmiss_q <= 64'd0;
+      end else if (mem_l0_fill_hit_c && !np_flush_mem_i && !np_enter_i) begin
+        l0_fill_hits_q     <= l0_fill_hits_q + 64'd1;
+        if (mem_q.l0_probed && !mem_q.l0_hit) begin
+          l0_fill_overmiss_q <= l0_fill_overmiss_q + 64'd1;
+        end
       end
 
-      // ---- Registered 1-Cycle L0 Sector Fill Pipeline (Coherent with Store Update & Flush) ----
+      // ---- Registered 1-Cycle L0 Sector Fill Pipeline (Coherent with Store Update, Domain & Flush) ----
       if (l0_inv_all_c || !l0_en_i) begin
         l0_fill_pend_q <= 1'b0;
       end else if (l0_fill_cap_c) begin
         l0_fill_pend_q   <= 1'b1;
+        l0_fill_dom_q    <= l0_domain_id_i;
         l0_fill_pa_q     <= {34'd1, mem_q.agu_addr[29:6], 6'd0};
         l0_fill_sm_q     <= mem_q.agu_addr[5] ? 4'b1100 : 4'b0011;
         l0_fill_dat256_q <= dmem_fill256_data_i;
       end else if (l0_fill_pend_q) begin
-        if (l0_upd_v_c && (l0_upd_pa_c[29:6] == l0_fill_pa_q[29:6])) begin
+        if (!l0_fill_dom_ok_c || (l0_upd_v_c && (l0_upd_pa_c[29:6] == l0_fill_pa_q[29:6]))) begin
           l0_fill_pend_q <= 1'b0;
         end else if (l0_fill_fire_c) begin
           l0_fill_pend_q <= 1'b0;
@@ -1114,6 +1190,7 @@ module mcu_lsu_1p5 #(
         np_mem_w_sent_q  <= 1'b0;
         np_split_hi_q    <= 1'b0;
         wb_v_q           <= 1'b0;
+        wb_cap_kind_q    <= 2'd0;
         wb_p1_v_q        <= 1'b0;
       end else if (in_npipe_i) begin
         if (np_mem_err_c) begin
@@ -1125,10 +1202,11 @@ module mcu_lsu_1p5 #(
           np_mem_w_sent_q  <= 1'b0;
           np_split_hi_q    <= 1'b0;
           wb_v_q           <= 1'b0;
+          wb_cap_kind_q    <= 2'd0;
           wb_p1_v_q        <= 1'b0;
           rsv_valid_q      <= 1'b0;
         end else begin
-          // Fallback MEM L0 probe (when EX 1RW port was busy or guest load),
+          // Fallback MEM L0 probe (when EX 1RW port was busy),
           // plus 1-cycle expiry guard for `r0_valid_q` if `mem_q` ever stalls (e.g. `stb_fwd_partial_c`)!
           if (mem_l0_fb_probe_c) begin
             mem_q.l0_probed <= 1'b1;
@@ -1143,7 +1221,7 @@ module mcu_lsu_1p5 #(
             np_mem_miss_q <= 1'b1;
           end
 
-          if (np_mem_ld_c && !stb_fwd_full_c && !mem_l0_hit_ready_c) begin
+          if (np_mem_ld_c && !stb_fwd_full_c && !mem_l0_hit_ready_c && !mem_l0_fill_hit_c) begin
             if (!np_mem_ar_sent_q) begin
               if (np_mem_need_ar_c && dmem_arready_i) np_mem_ar_sent_q <= 1'b1;
             end else if (dmem_rvalid_i) begin
@@ -1183,6 +1261,7 @@ module mcu_lsu_1p5 #(
             wb_rd_q           <= mem_q.rd;
             wb_from_guest_q   <= mem_q.from_guest;
             wb_guest_commit_q <= mem_q.guest_commit;
+            wb_cap_kind_q     <= (mem_q.valid && (mem_q.is_load || mem_q.is_mul)) ? mem_q.cap_kind : 2'd0;
             wb_data_q         <= mem_q.is_load ? mem_ld_fin_c
                                : mem_q.is_mul  ? ((mem_q.from_guest && mem_q.zext32) ? {32'd0, np_mul_res_i[31:0]} : np_mul_res_i)
                                                : mem_q.alu_res;
@@ -1198,13 +1277,15 @@ module mcu_lsu_1p5 #(
             np_mem_w_sent_q   <= 1'b0;
             np_split_hi_q     <= 1'b0;
           end else begin
-            wb_v_q    <= 1'b0;
-            wb_p1_v_q <= 1'b0;
+            wb_v_q        <= 1'b0;
+            wb_cap_kind_q <= 2'd0;
+            wb_p1_v_q     <= 1'b0;
           end
         end
       end else begin
-        wb_v_q    <= 1'b0;
-        wb_p1_v_q <= 1'b0;
+        wb_v_q        <= 1'b0;
+        wb_cap_kind_q <= 2'd0;
+        wb_p1_v_q     <= 1'b0;
       end
 
       // ---- Primary 1.0-LSU (Scalar / Unaligned / AMO / VMEM over Split AXI4!) ----

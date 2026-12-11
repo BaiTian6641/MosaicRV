@@ -153,7 +153,7 @@ module tang_console_138k_v4_gowin_top #(
       .ENABLE_DDR3_PINS  (1'b1),
       .NANO_UOC_ENTRIES  (0),
       .BSRAM_UOC_EN      (1'b1),
-      .BSRAM_UOC_ENTRIES (1024),
+      .BSRAM_UOC_ENTRIES (2048),
       .PIPE_MUL_EN       (1'b1),
       .ICG_EN            (1'b0),
       .POR_CYCLES        (255),

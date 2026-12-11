@@ -121,7 +121,14 @@ package mcu_core_pkg;
     logic        alu_cin;      // Carry/borrow input to mosaic_alu
     logic [2:0]  wr_nzcv;      // 0=none, 1=ADD flags, 2=SUB flags, 3=NZ only, 4=bit0->C, 5=bit0->C+NZ
     logic        guest_commit; // Final uop of guest macro (increment minstret / guest_cnt)
+    logic [1:0]  cap_kind;     // 0=none, 1=CAP_PC, 2=CAP_SH, 3=CAP_SPILL (pure-FF MEM/WB pipe capture)
   } fe_sideband_t;
+
+  // Pipelined Chimera-FE Capture Tags (`cap_kind`)
+  localparam logic [1:0] FE_CAP_NONE  = 2'd0;
+  localparam logic [1:0] FE_CAP_PC    = 2'd1;
+  localparam logic [1:0] FE_CAP_SH    = 2'd2;
+  localparam logic [1:0] FE_CAP_SPILL = 2'd3;
 
   // Canonical mosaic_alu ENABLE_FLAG_TAPS extension encodings
   localparam logic [4:0] ALU_EXT_ADD_CARRY     = 5'd16;
@@ -267,6 +274,7 @@ package mcu_core_pkg;
     logic                  alu_cin;
     logic [2:0]            wr_nzcv;
     logic                  guest_commit;
+    logic [1:0]            cap_kind;
   } id_to_ex_t;
 
   typedef struct packed {
@@ -295,6 +303,7 @@ package mcu_core_pkg;
     logic        from_guest;
     logic        zext32;
     logic        guest_commit;
+    logic [1:0]  cap_kind;
   } ex_to_mem_t;
 
   typedef struct packed {

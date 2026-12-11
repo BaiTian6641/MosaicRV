@@ -54,13 +54,13 @@
 <rect x="44" y="370" width="272" height="96" fill="#0B1020" stroke="#10B981" stroke-width="1.5" rx="6"/>
 <text x="56" y="390" fill="#10B981" font-family="ui-sans-serif,sans-serif" font-size="11" font-weight="700">Chimera-Nano HW: thumb.gba</text>
 <text x="56" y="410" fill="#E2E8F0" font-family="monospace" font-size="10">Status: PASS | r7=0 | CRC=0x7CB92381</text>
-<text x="56" y="428" fill="#94A3B8" font-family="monospace" font-size="10">Insns: 11196 | IPS: 4,619/s</text>
-<text x="56" y="446" fill="#94A3B8" font-family="monospace" font-size="10">UOC: 92.21% | BPU: 98.86% | Can=0</text>
+<text x="56" y="428" fill="#94A3B8" font-family="monospace" font-size="10">Insns: 11196 | IPS: 8,167/s</text>
+<text x="56" y="446" fill="#94A3B8" font-family="monospace" font-size="10">UOC: 97.62% | BPU: 98.85% | Can=0</text>
 <rect x="332" y="370" width="272" height="96" fill="#0B1020" stroke="#38BDF8" stroke-width="1.5" rx="6"/>
 <text x="344" y="390" fill="#38BDF8" font-family="ui-sans-serif,sans-serif" font-size="11" font-weight="700">Chimera-Nano HW: hello.gba</text>
 <text x="344" y="410" fill="#E2E8F0" font-family="monospace" font-size="10">Status: PASS | r7=0 | CRC=0x9FBB1937</text>
-<text x="344" y="428" fill="#94A3B8" font-family="monospace" font-size="10">Insns: 9677 | IPS: 4,308/s</text>
-<text x="344" y="446" fill="#94A3B8" font-family="monospace" font-size="10">UOC: 92.62% | BPU: 98.85% | Can=0</text>
+<text x="344" y="428" fill="#94A3B8" font-family="monospace" font-size="10">Insns: 9677 | IPS: 7,391/s</text>
+<text x="344" y="446" fill="#94A3B8" font-family="monospace" font-size="10">UOC: 97.69% | BPU: 98.84% | Can=0</text>
 <rect x="620" y="370" width="272" height="96" fill="#0B1020" stroke="#F59E0B" stroke-width="1.5" rx="6"/>
 <text x="632" y="390" fill="#F59E0B" font-family="ui-sans-serif,sans-serif" font-size="11" font-weight="700">Upstream wasm3 (MIT): GBA</text>
 <text x="632" y="416" fill="#F59E0B" font-family="monospace" font-size="11" font-weight="700">N/A — Too slow for real-time</text>

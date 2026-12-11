@@ -39,7 +39,7 @@ module mcu_core_top #(
     parameter logic [63:0] RESET_PC          = 64'h0000_0000_8000_0000,
     parameter int unsigned NANO_UOC_ENTRIES  = 0,
     parameter bit          BSRAM_UOC_EN      = 1'b1,
-    parameter int unsigned BSRAM_UOC_ENTRIES = 1024,
+    parameter int unsigned BSRAM_UOC_ENTRIES = 2048,
     parameter bit          PIPE_MUL_EN       = 1'b1,
     parameter bit          ICG_EN            = 1'b1
 ) (
@@ -179,7 +179,7 @@ module mcu_core_top #(
   mosaic_pkg::decode_ctl_t np_dec_w, slow_dec_w;
   id_to_ex_t   id_to_ex_w;
   logic [63:0] np_rs1_fwd_w, np_rs2_fwd_w, np_rs1_nol0_fwd_w, np_rs2_nol0_fwd_w, np_p1_rs1_fwd_w, np_p1_rs2_fwd_w, rs1_val_w, rs2_val_w, amo_rd_val_w;
-  logic        ex_rs1_from_mem_ld_w, ex_rs2_from_mem_ld_w;
+  logic        ex_rs1_from_mem_ld_w, ex_rs2_from_mem_ld_w, ex_rs1_hi0_w;
   amo_dec_t    amo_dec_w;
   rvv_dec_t    rvv_dec_w;
   logic [63:0] vset_new_vtype_w;
@@ -187,12 +187,14 @@ module mcu_core_top #(
 
   // EX (ONE shared mosaic_alu + ONE mosaic_branch_cmp + ONE 16-DSP u_muldiv + EX Branch Resolver)
   logic        ex_v_w, ex_from_guest_w, ex_is_mul_w, ex_wr_nzcv_w, ex_tos_fwd_v_w, ex_squash_w, ex_redir_w, ex_md_stall_w, ex_i08_oob_w;
-  logic        ex_l0_req_v_w, ex_l0_launched_w, ex_l0_hit_w;
+  logic        ex_l0_likely_w, ex_l0_req_v_w, ex_l0_launched_w, ex_l0_hit_w;
   logic [63:0] ex_l0_req_pa_w, np_mul_res_w;
   logic [1:0]  ex_l0_req_sz_w;
   logic [63:0] ex_pc_w, ex_next_pc_w, ex_redir_tgt_w, ex_nzcv_dat_w, ex_i08_pc_w, ex_i08_tval_w;
   logic [3:0]  ex_r1_bank_w, ex_r2_bank_w, ex_rd_bank_w;
+  logic [31:0] ex_tos_fwd_dat_w;
   logic [7:0]  ex_tos_busy_mask_w;
+  logic [2:0]  mem_mul_nz_w;
   logic [4:0]  ex_rs1_w, ex_rs2_w, ex_rd_w, ex_p1_rs1_w, ex_p1_rs2_w;
   logic [2:0]  ex_nzcv_wr_w;
   logic        np_i08_chk_v_w;
@@ -207,7 +209,7 @@ module mcu_core_top #(
   logic [63:0] md_res_data_w;
 
   // LSU 1.5 (Core-Internal Canonical mosaic_tile_l0 + Split AXI4 + Inline Split + W1.5 Sidecar)
-  logic        np_stall_mem_w, mem_v_w, mem_reg_wr_w, mem_is_load_w, mem_is_mul_w;
+  logic        np_stall_mem_w, mem_v_w, mem_reg_wr_w, mem_is_load_w, mem_is_mul_w, mem_ld_hi0_w;
   logic [63:0] mem_pc_w, mem_alu_res_w, mem_fwd_data_w;
   logic [3:0]  mem_rd_bank_w;
   logic [7:0]  mem_tos_busy_mask_w;
@@ -216,6 +218,9 @@ module mcu_core_top #(
   logic [4:0]  mem_p1_rd_w;
   logic [63:0] mem_p1_data_w;
   logic        wb_v_w, wb_reg_wr_w, wb_from_guest_w, wb_guest_commit_w;
+  logic        pipe_cap_v_w;
+  logic [1:0]  pipe_cap_kind_w;
+  logic [63:0] pipe_cap_data_w;
   logic [3:0]  wb_rd_bank_w;
   logic [4:0]  wb_rd_w;
   logic [63:0] wb_data_w;
@@ -368,10 +373,10 @@ module mcu_core_top #(
   wire [31:0] mux_i08_stat_c      = exec_st_c ? cur_sb_q.imm_val[31:0]: np_i08_stat_w;
   wire [3:0]  mux_i08_sz_c        = exec_st_c ? size_to_bytes(dec_ctl_q.mem_size) : np_i08_sz_w;
 
-  // 8-Slot Stack-RAT Shadow Snoop + Registered MEM/WB/RF_WB Zero-Wait Forwarding (Bank 1 x16..x23!)
+  // 8-Slot Stack-RAT Shadow Snoop + Live EX/MEM/WB/RF_WB Zero-Wait Forwarding (Bank 1 x16..x23!)
   wire        ex_snoop_v_c       = in_guest_pipe_c && ex_tos_fwd_v_w;
   wire [2:0]  ex_snoop_slot_c    = ex_rd_w[2:0];
-  wire [31:0] ex_snoop_dat_c     = ex_nzcv_dat_w[31:0];
+  wire [31:0] ex_snoop_dat_c     = ex_tos_fwd_dat_w;
   wire        mem_snoop_v_c      = in_guest_pipe_c && mem_v_w && mem_reg_wr_w && !mem_is_load_w && !mem_is_mul_w &&
                                    (mem_rd_bank_w == 4'd1) && (mem_rd_w[4:3] == 2'b10);
   wire [2:0]  mem_snoop_slot_c   = mem_rd_w[2:0];
@@ -573,6 +578,7 @@ module mcu_core_top #(
       .mem_rd_i           (mem_rd_w),
       .mem_alu_res_i      (mem_alu_res_w),
       .mem_fwd_data_i     (mem_fwd_data_w),
+      .mem_ld_hi0_i       (mem_ld_hi0_w),
       .mem_p1_v_i         (mem_p1_v_w),
       .mem_p1_reg_wr_i    (mem_p1_reg_wr_w),
       .mem_p1_rd_i        (mem_p1_rd_w),
@@ -592,6 +598,7 @@ module mcu_core_top #(
       .np_rs2_nol0_fwd_o    (np_rs2_nol0_fwd_w),
       .ex_rs1_from_mem_ld_o (ex_rs1_from_mem_ld_w),
       .ex_rs2_from_mem_ld_o (ex_rs2_from_mem_ld_w),
+      .ex_rs1_hi0_o         (ex_rs1_hi0_w),
       .np_p1_rs1_fwd_o      (np_p1_rs1_fwd_w),
       .np_p1_rs2_fwd_o      (np_p1_rs2_fwd_w),
       .slow_dec_word_i    (dec_word_c),
@@ -640,6 +647,7 @@ module mcu_core_top #(
       .np_rs2_nol0_fwd_i    (np_rs2_nol0_fwd_w),
       .ex_rs1_from_mem_ld_i (ex_rs1_from_mem_ld_w),
       .ex_rs2_from_mem_ld_i (ex_rs2_from_mem_ld_w),
+      .ex_rs1_hi0_i         (ex_rs1_hi0_w),
       .mem_ld_fin_i         (mem_fwd_data_w),
       .np_p1_rs1_fwd_i      (np_p1_rs1_fwd_w),
       .np_p1_rs2_fwd_i      (np_p1_rs2_fwd_w),
@@ -659,7 +667,9 @@ module mcu_core_top #(
       .ex_mem_kind_o      (ex_mem_kind_w),
       .ex_wr_nzcv_o       (ex_wr_nzcv_w),
       .ex_tos_fwd_v_o     (ex_tos_fwd_v_w),
+      .ex_tos_fwd_dat_o   (ex_tos_fwd_dat_w),
       .ex_tos_busy_mask_o (ex_tos_busy_mask_w),
+      .mem_mul_nz_o       (mem_mul_nz_w),
       .ex_squash_o        (ex_squash_w),
       .ex_redir_o         (ex_redir_w),
       .ex_redir_tgt_o     (ex_redir_tgt_w),
@@ -676,6 +686,7 @@ module mcu_core_top #(
       .ex_i08_oob_o       (ex_i08_oob_w),
       .ex_i08_pc_o        (ex_i08_pc_w),
       .ex_i08_tval_o      (ex_i08_tval_w),
+      .ex_l0_likely_o     (ex_l0_likely_w),
       .ex_l0_req_v_o      (ex_l0_req_v_w),
       .ex_l0_req_pa_o     (ex_l0_req_pa_w),
       .ex_l0_req_sz_o     (ex_l0_req_sz_w),
@@ -746,6 +757,7 @@ module mcu_core_top #(
       .in_npipe_i              (in_pipe_c),
       .np_enter_i              (np_enter_c),
       .np_flush_mem_i          (np_flush_all_c),
+      .ex_l0_likely_i          (ex_l0_likely_w),
       .ex_l0_req_v_i           (ex_l0_req_v_w),
       .ex_l0_req_pa_i          (ex_l0_req_pa_w),
       .ex_l0_req_sz_i          (ex_l0_req_sz_w),
@@ -763,6 +775,7 @@ module mcu_core_top #(
       .mem_rd_o                (mem_rd_w),
       .mem_alu_res_o           (mem_alu_res_w),
       .mem_fwd_data_o          (mem_fwd_data_w),
+      .mem_ld_hi0_o            (mem_ld_hi0_w),
       .mem_tos_busy_mask_o     (mem_tos_busy_mask_w),
       .mem_p1_v_o              (mem_p1_v_w),
       .mem_p1_reg_wr_o         (mem_p1_reg_wr_w),
@@ -775,6 +788,9 @@ module mcu_core_top #(
       .wb_data_o               (wb_data_w),
       .wb_from_guest_o         (wb_from_guest_w),
       .wb_guest_commit_o       (wb_guest_commit_w),
+      .pipe_cap_v_o            (pipe_cap_v_w),
+      .pipe_cap_kind_o         (pipe_cap_kind_w),
+      .pipe_cap_data_o         (pipe_cap_data_w),
       .wb_p1_v_o               (wb_p1_v_w),
       .wb_p1_reg_wr_o          (wb_p1_reg_wr_w),
       .wb_p1_rd_o              (wb_p1_rd_w),
@@ -989,6 +1005,10 @@ module mcu_core_top #(
       .ex_wr_nzcv_i          (ex_wr_nzcv_w),
       .ex_nzcv_wr_i          (ex_nzcv_wr_w),
       .ex_nzcv_dat_i         (ex_nzcv_dat_w),
+      .mem_mul_nz_i          (mem_mul_nz_w),
+      .pipe_cap_v_i          (pipe_cap_v_w),
+      .pipe_cap_kind_i       (pipe_cap_kind_w),
+      .pipe_cap_data_i       (pipe_cap_data_w),
       .ex_snoop_v_i          (ex_snoop_v_c),
       .ex_snoop_slot_i       (ex_snoop_slot_c),
       .ex_snoop_dat_i        (ex_snoop_dat_c),

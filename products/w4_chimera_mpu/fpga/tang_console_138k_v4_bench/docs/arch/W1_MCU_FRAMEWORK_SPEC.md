@@ -1,7 +1,7 @@
-# W1-Chimera-MCU Baseline & Tang Console 138K v4.1 Modular Framework Specification
+# W1-Chimera-MCU Baseline & Tang Console 138K v4.3 Modular Framework Specification
 
 **Document ID:** `MOSAIC-W1-MCU-ARCH-001`
-**Applies To:** `W1-Chimera-MCU` (`MR-MCU-1`, Product ID `0x57314D43`) ASIC Baseline & Tang Console 138K (`GW5AST-LV138PG484AC1/I0`) v4.1 FPGA Framework (`feat/gw5a-mini-mosaic-v4`)
+**Applies To:** `W1-Chimera-MCU` (`MR-MCU-1`, Product ID `0x57314D43`) ASIC Baseline & Tang Console 138K (`GW5AST-LV138PG484AC1/I0`) v4.3 FPGA Framework (`feat/gw5a-mini-mosaic-v4`)
 **Companion Specs:** [CHIMERA_SHARED_BACKEND_MICROCODE_SPEC.md](./CHIMERA_SHARED_BACKEND_MICROCODE_SPEC.md) · [MEMORY_XIP_CACHE_SPEC.md](./MEMORY_XIP_CACHE_SPEC.md)
 **Key Diagrams:** [01_w1_mcu_soc_architecture.svg](./diagrams/01_w1_mcu_soc_architecture.svg) · [02_w1_mcu_core_shared_backend_pipeline.svg](./diagrams/02_w1_mcu_core_shared_backend_pipeline.svg)
 
@@ -22,12 +22,12 @@ All ASIC stdcell areas and SRAM macro footprints below are live Yosys + OpenSTA 
 | **Core Topology** | 2-Wide Dual-Issue, 6-Stage Overlapped In-Order + IF1 Zero-Bubble `mcu_bpu` | 1-Wide, 5-Stage In-Order (M-mode, Bare) | 1-Wide, 5-Stage In-Order + Internal VPU | 2-Wide OoO (`mosaic_core` `p2`, ROB=64, PRF=96) | 2×W1 Split ↔ 2W Fused ↔ `D=2` DCLS Lockstep |
 | **Base ISA Profile** | `RV64IMACB + Zicond` + `Zabha/Zacas` + `VLEN=128` Int/SIMD + IEEE-754 `FP32/FP16/BF16` (`FP64=0`) | `RV64IMCB + Zicsr/Zifencei/Zicntr` | `RV64IMCB + Zicsr` + Lean `VLEN=128` (`FP64=0`) | `RV64IMACBV + Zicsr/Zicond` (Mandatory `VLEN>=128`) | Lean `RV64IMCB + Zaamo/Zalrsc + Zicond` + Shared `VLEN=128` |
 | **Privilege / MMU** | M-mode Only, Bare (0 MMU bloat) | M-mode Only, Bare (0 MMU bloat) | M-mode Only, Bare (0 MMU bloat) | M / S / U (Canonical `mosaic_core`) | M / U, Bare + 16-entry PMP (0 MMU bloat) |
-| **Chimera-Nano FE** | Unmodified `mosaic_chimera_nano_mcu_fe` + `1024`-ent `mcu_bsram_uoc` + `mcu_chimera_ucode_seq` (`1 µop/c` into `CORE_NPIPE`) | Always-included `mosaic_chimera_nano_mcu_fe` (`EMIT_W=1, UOC=0`) | Always-included `mosaic_chimera_nano_mcu_fe` (`EMIT_W=1, UOC=0`) | Always-included `mosaic_chimera_nano_mcu_fe` (`EMIT_W=2, UOC=32`) | `2×` `mosaic_chimera_nano_mcu_fe` (`EMIT_W=1`, 1+1 Fused) |
+| **Chimera-Nano FE** | Unmodified `mosaic_chimera_nano_mcu_fe` + **2W `2048`-ent `mcu_bsram_uoc`** + streamed `mcu_chimera_fe` (`1 µop/c` into `CORE_NPIPE`) | Always-included `mosaic_chimera_nano_mcu_fe` (`EMIT_W=1, UOC=0`) | Always-included `mosaic_chimera_nano_mcu_fe` (`EMIT_W=1, UOC=0`) | Always-included `mosaic_chimera_nano_mcu_fe` (`EMIT_W=2, UOC=32`) | `2×` `mosaic_chimera_nano_mcu_fe` (`EMIT_W=1`, 1+1 Fused) |
 | **Vector Unit (`VLEN=128`)** | `mcu_vpu_128` (`4×` Shared Int+FP `MULTALU27X18` DSPs, IEEE-754 **`FP32/FP16/BF16`**, `FP64` trapped) | Omitted (`VPU_EN=0`) | `mosaic_vpu_pipe128` (`VEC_FP64_MODE=0` TRAP) | Mandatory `mosaic_vpu_pipe128` (`$error` if disabled) | `1×` Shared `mosaic_pod_shared_vpu` (`2×` isolated VRFs, `-50%` pipe) |
 | **Local Memory / Cache** | `16 KiB` Stage-0 BRAM + `32 KiB` XIP$ & Prefetcher + `32 KiB` L1 I$ + Core-Internal `2 KiB` L0 + `64 KiB` CWF L2 + `1 GiB` DDR3 | `4 KiB` 1RW D-TCM (`512×64`) + `64b` I/D Bus | `4 KiB` 1RW D-TCM (`512×64`) + `64b` I/D Bus | `16–32 KiB` L1I/D + `4–8 KiB` Tile-L0 | `2×(8K L1I/D + 4K L0)` ↔ Fused `16K/16K + 8K` `pa[6]` L0 |
 | **55 nm `ICsprout55` Stdcell** | FPGA Prototype (`GW5AST-138B`, `20.833 MHz`, `5/5 0 TNS`) | **`81.17 kGE`** (`4,927` FFs, `0.1789 mm²` bare) | **`253.59 kGE`** (`15,491` FFs, `0.4272 mm²` bare) | `mosaic_core p2` + **`50.83 kGE`** Nano (`UOC=32`) | **`534.94 kGE`** (`36,750` FFs, `0.8403 mm²` w/ `L0=8L`) |
 | **130 nm `IHP SG13G2` Stdcell** | — | **`87.02 kGE`** (`3` hard SRAMs, `7.44 uW` TT leak) | **`266.59 kGE`** (`3` hard SRAMs, `22.71 uW` TT leak) | `mosaic_core p2` + **`56.98 kGE`** Nano (`UOC=32`) | **`572.48 kGE`** (`4` Nano SRAMs, `48.50 uW` TT leak) |
-| **Chimera-Nano Share** | **`11,806` LUT / `2,513` ALU / `17` BSRAM** (Pipelined `1 µop/c` into `CORE_NPIPE`) | **`19.09 kGE`** (`23.5%` of scalar MCU) | **`19.09 kGE`** (`7.5%` of vector MCU) | **`50.83 kGE`** (`-88.6%` vs legacy `P2`) | `2× 19.09 kGE` (`7.1%` of W2 Pod) |
+| **Chimera-Nano Share** | **`15,031` LUT / `2,707` ALU / `23` BSRAM** (Streamed `1 µop/c` + 2W `2048`-ent UOC) | **`19.09 kGE`** (`23.5%` of scalar MCU) | **`19.09 kGE`** (`7.5%` of vector MCU) | **`50.83 kGE`** (`-88.6%` vs legacy `P2`) | `2× 19.09 kGE` (`7.1%` of W2 Pod) |
 
 > **Methodology & Honesty Disclosure:** Canonical ASIC kGE and leakage figures above are pre-placement Yosys/OpenSTA measurements (`master @ 5e36ae93`); full-core post-PnR silicon frequency signoff requires CTS, high-fanout buffer trees, and hard-SRAM VRF/L0 macro binding. No functional-safety certification (`SIL`/`ASIL`) is claimed from RTL alone.
 
@@ -55,7 +55,7 @@ products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/
 │   ├── mcu_csr_pmu_trap.sv              # M-Mode/FP(frm/fflags)/RVV/Chimera CSRs (0x7C0..0x7DE), 64b PMUs, I16 WDT, IRQ/Trap Controller
 │   ├── mcu_chimera_fe.sv                # Pure R01=0 Pipelined Chimera-Nano Wrapper (unmodified mosaic_chimera_nano_mcu_fe)
 │   ├── mcu_chimera_ucode_seq.sv         # Compact Microcode Sequencer (1 µop/c pipelined injection into CORE_NPIPE)
-│   └── mcu_bsram_uoc.sv                 # 1024-Entry Direct-Mapped BSRAM Generic µop Cache (6 BSRAMs, 1-cyc hit/flush)
+│   └── mcu_bsram_uoc.sv                 # 2-Way 2048-Entry Folded-Hash BSRAM Generic µop Cache (12 SDPX9B, 1-cyc hit/flush)
 ├── mem/                                 # Layer 2: Split BootROM + XIP Cache + 3-Tier Data Memory Hierarchy
 │   ├── tang_bram_bootrom.sv             # 16 KiB True Dual-Port Stage-0 BootROM (8 DPB BSRAMs; Port-A IF, Port-B AXI4)
 │   ├── tang_xip_cache_prefetch.sv       # 32 KiB 2-Way Hardware XIP Cache + Autonomous Next-Line Stream Prefetcher (19 BSRAMs)
@@ -91,7 +91,7 @@ products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/
 | `mcu_csr_pmu_trap` | `u_csr_pmu_trap` | `RESET_PC=0x8000_0000` | CSR & 64b PMU FFs | M-Mode, RVV, and Chimera Supervisor CSRs (`0x7C0..0x7DE`); 64-bit MSB-wrap extension over canonical 32-bit counters; `I16` Guest Cycle WDT; `MEI > MSI > MTI` priority interrupt controller. |
 | `mcu_chimera_fe` | `u_chimera_fe` | `EMIT_W=1, CSTACK_DEPTH=16, R01=0` | `2× 256×64` BSRAM (LUT+TPL) + `16×48b` C-Stack FFs | **Pure Translation Frontend**: wraps 100% unmodified canonical `rtl/core/mosaic_chimera_nano_mcu_fe.sv` (`R16` CRC-32C fail-closed pack lifecycle, `I08` 66-bit guard, 0-cycle native bypass + warm ICG) + `mcu_bsram_uoc` + `mcu_chimera_ucode_seq`; emits standard 32-bit RV64IMACBV µops into the unified backend (`0` guest ALUs/shifters/RFs!). |
 | `mcu_chimera_ucode_seq` | `u_ucode_seq` | `R01=0` | Compact BSRAM spill/CF/itbl tables | Expands multi-µop guest macros (LEB128 varint, Stack-RAT spill/fill when TOS>4, `call`/`call_indirect`/`return`, `br_table`, `memory.grow`, `0xFD` v128 prefix, Thumb-2 `PUSH`/`POP`/`LDMIA`/`STMIA`) into deterministic 1/cycle native RV64IMACBV µop sequences. |
-| `mcu_bsram_uoc` | `u_bsram_uoc` | `ENTRIES=1024, R01=0` | `3× SDPX9B` BSRAMs (`108b`/entry) | Direct-mapped warm generic micro-op cache (`1-cycle` lookup hit, `12-bit` generation epoch invalidation + wrap scrubber, `<50` soft FFs). |
+| `mcu_bsram_uoc` | `u_bsram_uoc` | `ENTRIES=2048 (2W×1024), R01=0` | `12× SDPX9B` BSRAMs (`2 ways × 108b`/entry) | 2-way set-associative ISA-agnostic folded-hash (`{pc[10]^pc[0], pc[9:1]}`) warm µop cache (`22b` tag `{pc[31:11], pc[0]}`, 256b folded PLRU, `1-cycle` hit, `12-bit` generation epoch invalidation + dual-way wrap scrubber). |
 
 ---
 
@@ -137,7 +137,7 @@ The core maintains a **6-stage overlapped in-order pipeline (`CORE_NPIPE`)** for
 | :--- | :--- | :--- |
 | **`MISA` Register (`0x301`)** | **`0x8000_0000_0000_1107`** (`RV64IMACB`, bit 1 `B=1`, bit 21 `V` **explicitly 0**) | `0x8000_0000_0000_1106` (`RV64IMCB`, `VPU_EN=0`) or `0x8000_0000_0020_1106` (`VPU_EN=1`) |
 | **Mandatory Scalar ISA** | `RV64I` + `M` (`16-DSP` In-Pipe MUL + canonical DIV) + `A` (`LR/SC` + AMO + `Zabha` `.B/.H` + `Zacas` `AMOCAS.{B,H,W,D}`) + `C` (16-bit RVC) + `B` (`Zba`/`Zbb`/`Zbs`) + `Zicond` + `Zicsr`/`Zifencei`/`Zicntr` | `RV64IMCB` + `Zicsr`/`Zifencei`/`Zicntr` (`Zba`/`Zbb`/`Zbs`) |
-| **Vector ISA Disclosure** | **Lean RVV 1.0 Integer/SIMD + Real Hardware IEEE-754 `FP32 / FP16 / BF16` (`VLEN=128, ELEN=64, LMUL <= 1, VEC_FP64_MODE=0`) + Wasm `v128` Accelerator.** Per RVV 1.0, setting `MISA.V=1` mandates `Zve64d` (vector FP64); because v4.1 implements full hardware `FP32`/`FP16`/`BF16` (`vputest 6/6 PASS`) while intentionally trapping `FP64` (`SEW=64`, `mcause=2`) to match canonical `VEC_FP64_MODE=0`, `MISA[21]` is **honestly cleared to `0`**. | `VPU_EN=1` wraps canonical `mosaic_vpu_pipe128` (`VEC_FP64_MODE=0` TRAP default, INT8/16/32/64 + FP32/FP16/BF16 + Wasm `v128`, zero FP64 vector HW). |
+| **Vector ISA Disclosure** | **Lean RVV 1.0 Integer/SIMD + Real Hardware IEEE-754 `FP32 / FP16 / BF16` (`VLEN=128, ELEN=64, LMUL <= 1, VEC_FP64_MODE=0`) + Wasm `v128` Accelerator.** Per RVV 1.0, setting `MISA.V=1` mandates `Zve64d` (vector FP64); because v4.3 implements full hardware `FP32`/`FP16`/`BF16` (`vputest 6/6 PASS`) while intentionally trapping `FP64` (`SEW=64`, `mcause=2`) to match canonical `VEC_FP64_MODE=0`, `MISA[21]` is **honestly cleared to `0`**. | `VPU_EN=1` wraps canonical `mosaic_vpu_pipe128` (`VEC_FP64_MODE=0` TRAP default, INT8/16/32/64 + FP32/FP16/BF16 + Wasm `v128`, zero FP64 vector HW). |
 
 ### 4.2 Lean `VLEN=128` VPU Semantics (GPT-6 Astra Pro Red-Team Verified)
 
@@ -237,7 +237,7 @@ All active slaves reside in the lower 4 GiB (`adr[63:32] == 32'd0`, checked via 
 
 | Flash Offset | XIP Physical Address | Size / Actual Payload | Partition Contents | Integrity / Boot Rule |
 | :---: | :---: | :---: | :--- | :--- |
-| `0x00_0000 .. 0x57_FFFF` | `0x2000_0000 .. 0x2057_FFFF` | `5.5 MiB` (**`5,222,486 B`**, `0x4FB056`, `4.98 MiB`) | Compressed Gowin GW5AST-138B FPGA Bitstream (`.fs`) | **`531 KiB` clear margin** before `0x58_0000`; programmed at offset `0x000000` with `--verify`. |
+| `0x00_0000 .. 0x57_FFFF` | `0x2000_0000 .. 0x2057_FFFF` | `5.5 MiB` (**`5,238,358 B`**, `0x4FEE56`, `5.00 MiB`) | Compressed Gowin GW5AST-138B FPGA Bitstream (`.fs`) | **`516 KiB` clear margin** before `0x58_0000`; programmed at offset `0x000000` with `--verify`. |
 | `0x58_0000 .. 0x5F_FFFF` | **`0x2058_0000 .. 0x205F_FFFF`** | `512 KiB` (**`1,490 B`**) | **Signed `CHM5` Wasm Payload** | Directly readable via Hardware XIP at `0x2058_0000` without touching `.fs` or `MRV4` sectors. |
 | `0x60_0000 .. 0x7F_FFFF` | **`0x2060_0000 .. 0x207F_FFFF`** | **`2.0 MiB`** (**`262,032 B`**) | **Main `MRV4` XIP Firmware Image** (`firmware_flash.bin`) | 64-byte `MRV4` (`0x4D525634`) header at `0x2060_0000`, entry **`0x2060_0040`**, Castagnoli CRC-32C (`0x6D350E9A`) checked by Stage-0 BootROM; copies `.data` (`472 B`) → `0x8000_1000`, zeroes `.bss` (`7,472 B`) → `0x8000_11E0`, writes `STG0` handoff at `0x8000_3F00`; UART rescue fallback on mismatch! |
 
@@ -247,29 +247,29 @@ The Gowin top wrapper (`tang_console_138k_v4_gowin_top.sv`) instantiates one har
 
 | Clock Domain | Source / Divider | Target Frequency | Period (`ns`) | Measured STA Fmax | Setup / Hold TNS | Primary Consumers |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
-| `sys_clk` | Board XTAL (`V22`) | `50.000 MHz` | `20.000` | **`230.747 MHz`** | **`0.000 / 0.000 ns`** | `PLL_INIT`, DDR3 EMIF ref clock |
-| `clk_sys_pll` | `PLL CLKOUT0` (**`ODIV0=60`**) | **`20.833 MHz`** | `48.000` | **`20.841 MHz`** | **`0.000 / 0.000 ns`** | `mcu_core_top`, `u_icache`, `u_xip_cache`, `u_l2_cache`, AXI4 Hub, Peripherals |
-| `clk_usb_48m` | `PLL CLKOUT1` (`ODIV1=26`) | `48.077 MHz` | `20.800` | **`58.003 MHz`** | **`0.000 / 0.000 ns`** | `tang_usb_cdc_soft` (`+0.16%` USB 1.1 FS spec) |
+| `sys_clk` | Board XTAL (`V22`) | `50.000 MHz` | `20.000` | **`253.727 MHz`** | **`0.000 / 0.000 ns`** | `PLL_INIT`, DDR3 EMIF ref clock |
+| `clk_sys_pll` | `PLL CLKOUT0` (**`ODIV0=60`**) | **`20.833 MHz`** | `48.000` | **`20.835 MHz`** | **`0.000 / 0.000 ns`** | `mcu_core_top`, `u_icache`, `u_xip_cache`, `u_l2_cache`, AXI4 Hub, Peripherals |
+| `clk_usb_48m` | `PLL CLKOUT1` (`ODIV1=26`) | `48.077 MHz` | `20.800` | **`56.312 MHz`** | **`0.000 / 0.000 ns`** | `tang_usb_cdc_soft` (`+0.16%` USB 1.1 FS spec) |
 | `ddr_mem_clk` | `PLL CLKOUT2` (`ODIV2=4`) | `312.500 MHz` | `3.200` | **`2016.129 MHz`** | **`0.000 / 0.000 ns`** | `DDR3_Memory_Interface_Top` PHY (`DDR3-625`, `ENCLK2=ddr_pll_stop`) |
-| `ddr_ui_clk` | EMIF `fclkdiv` (`1:4`) | `78.125 MHz` | `12.800` | **`96.119 MHz`** | **`0.000 / 0.000 ns`** | DDR3 EMIF User Interface + 2-FF Toggle CDC Slave |
+| `ddr_ui_clk` | EMIF `fclkdiv` (`1:4`) | `78.125 MHz` | `12.800` | **`96.864 MHz`** | **`0.000 / 0.000 ns`** | DDR3 EMIF User Interface + 2-FF Toggle CDC Slave |
 
 #### Official Gowin EDA GW5AST-LV138PG484AC1/I0 Per-Submodule Resource Breakdown (`results/evidence/gowin_v4_{pnr.rpt.txt,syn_rsc.xml}`)
 
 | Subsystem / Module | LUT4 (`T_Lut`) | ALU (`T_Alu`) | Regs (`T_Reg`) | BSRAM (Syn XML) | DSP (`298` max) | Architectural Notes |
 | :--- | ---: | ---: | ---: | :---: | :---: | :--- |
-| **`u_cpu` (`mcu_core_top` Subtotal)** | **`66,096`** | **`7,517`** | **`18,698`** | **`95`** | **`20`** | **Dual-Issue Shared-Backend + Core-L0 + IEEE-754 VPU + Pipelined FE (`R01==0`)** |
-| &nbsp;&nbsp;├ `u_if_stage` (incl. `mcu_icache_32k`) | `3,826` | `290` | `1,844` | `17` | `0` | `32 KiB` L1 I-Cache (`16` SDPB + `1` Tag) + dual fetch aligner |
-| &nbsp;&nbsp;├ `u_bpu` (`2W 512-BTB + TAGE-Lite + 64-iBTB + 8-RAS`) | `1,784` | `217` | `861` | `9` | `0` | IF1 zero-bubble BPU (`96.8%` aggregate live silicon accuracy) |
-| &nbsp;&nbsp;├ `u_id_rf` (16-Bank `512×64b` 4R2W RF) | `8,793` | `246` | `888` | `16` | `0` | Dual-issue decode + 4R2W 16-bank RF (Bank `0` Host + Banks `1..15` Guest) |
-| &nbsp;&nbsp;├ `u_ex_stage` (`2× mosaic_alu` + `u_muldiv`) | `8,253` | `965` | `1,704` | `0` | **`16`** | Pipe-0 + Pipe-1 canonical `mosaic_alu` (`RV64B+Zicond`) + `mosaic_branch_cmp` + 2c MUL |
-| &nbsp;&nbsp;├ `u_lsu_1p5` (incl. Core-Internal `2K` L0) | `12,005` | `1,397` | `4,262` | `32` | `0` | Zero-load-use EX→MEM `mosaic_tile_l0` (`1.12 cyc/op`) + Coalescing STB + `I08` |
-| &nbsp;&nbsp;├ `u_csr_pmu_trap` (`0x7C0..0x7DE`, 64b PMUs) | `2,502` | `283` | `1,307` | `0` | `0` | M-Mode/FP(`frm`/`fflags`)/RVV/Chimera CSRs, `I16` WDT, `MEI>MSI>MTI` IRQ |
-| &nbsp;&nbsp;├ `u_chimera_fe` (`mosaic_chimera_nano` + UOC + Seq) | `11,806` | `2,513` | `4,234` | `17` | `0` | Pure `R01==0` pipelined `1 µop/c` frontend into `CORE_NPIPE` (`988K` 3D cube!) |
-| &nbsp;&nbsp;└ `u_vpu_128` (`VLEN=128`, Int + **FP32/16/BF16**) | `12,205` | `1,352` | `2,177` | `4` | **`4`** | Shared Int/SIMD + IEEE-754 `FP32/FP16/BF16` (`4` Shared DSPs, `vputest 6/6 PASS`) |
-| **`u_axi_hub`** (`SoC_IPs` `3M × 4S` AXI4 Smart Hub) | `2,902` | `411` | `1,936` | `0` | `0` | Split `AR/R` & `AW/W/B` crossbar + registered slices (`46.4M` txns, `0` errs) |
+| **`u_cpu` (`mcu_core_top` Subtotal)** | **`69,979`** | **`8,104`** | **`19,174`** | **`101`** | **`20`** | **Dual-Issue Shared-Backend + Zero-OH Core-L0 + IEEE-754 VPU + Streamed 2W-UOC FE (`R01==0`)** |
+| &nbsp;&nbsp;├ `u_if_stage` (incl. `mcu_icache_32k`) | `3,876` | `290` | `1,844` | `17` | `0` | `32 KiB` L1 I-Cache (`16` SDPB + `1` Tag) + dual fetch aligner |
+| &nbsp;&nbsp;├ `u_bpu` (`2W 512-BTB + TAGE-Lite + 64-iBTB + 8-RAS`) | `1,658` | `217` | `861` | `9` | `0` | IF1 zero-bubble BPU (`96.8%` aggregate live silicon accuracy) |
+| &nbsp;&nbsp;├ `u_id_rf` (16-Bank `512×64b` 4R2W RF) | `7,786` | `248` | `890` | `16` | `0` | Dual-issue decode + 4R2W 16-bank RF (Bank `0` Host + Banks `1..15` Guest) |
+| &nbsp;&nbsp;├ `u_ex_stage` (`2× mosaic_alu` + `u_muldiv`) | `9,781` | `965` | `1,707` | `0` | **`16`** | Pipe-0 + Pipe-1 canonical `mosaic_alu` (`RV64B+Zicond`) + `mosaic_branch_cmp` + 2c MUL |
+| &nbsp;&nbsp;├ `u_lsu_1p5` (incl. Core-Internal `2K` L0) | `12,009` | `1,786` | `4,370` | `32` | `0` | Zero-miss-overhead EX→MEM `mosaic_tile_l0` (`1.12`/`12.12`/`21.33`) + Flat STB + `I08` |
+| &nbsp;&nbsp;├ `u_csr_pmu_trap` (`0x7C0..0x7DE`, 64b PMUs) | `1,391` | `283` | `1,307` | `0` | `0` | M-Mode/FP(`frm`/`fflags`)/RVV/Chimera CSRs, `I16` WDT, `MEI>MSI>MTI` IRQ |
+| &nbsp;&nbsp;├ `u_chimera_fe` (`mosaic_chimera_nano` + 2W UOC + Seq) | `15,031` | `2,707` | `4,595` | `23` | `0` | Pure `R01==0` streamed `1 µop/c` FE + 2W `2048`-ent folded-hash UOC (`12` SDPX9B, `97.6–99.6%` hit!) |
+| &nbsp;&nbsp;└ `u_vpu_128` (`VLEN=128`, Int + **FP32/16/BF16**) | `12,259` | `1,354` | `2,181` | `4` | **`4`** | Shared Int/SIMD + IEEE-754 `FP32/FP16/BF16` (`4` Shared DSPs, `vputest 6/6 PASS`) |
+| **`u_axi_hub`** (`SoC_IPs` `3M × 4S` AXI4 Smart Hub) | `2,970` | `409` | `1,936` | `0` | `0` | Split `AR/R` & `AW/W/B` crossbar + registered slices (`34.0M` txns, `0` errs) |
 | **`u_bram`** (`16 KiB` Stage-0 BootROM + Fast RAM) | `9` | `0` | `1` | **`8`** (`DPB`) | `0` | Stage-0 BootROM + `.data`/`472 B` + `.bss`/`7,472 B` + IRQ stack |
-| **`u_xip_cache`** (`32 KiB` XIP$ + Next-Line Prefetch) | `1,193` | `105` | `588` | `19` | `0` | Serves I-Side + D-Side `.rodata` (`98.9%` hit, `81.2%` prefetch hit!) |
-| **`u_l2_cache`** (`64 KiB` WB L2 + CWF, `L2_LAT=5`) | `2,188` | `140` | `891` | `34` | `0` | `256b` wide L0 fill + Critical-Word-First DDR3 miss delivery |
-| **`u_ddr3_subsys`** (Real `1 GiB` EMIF v5.9 + CDC) | `3,073` | `190` | `6,826` | `16` | `0` | `2× SK hynix H5TQ4G63EFR-RDC` + 2-FF toggle CDC (`20.833 <-> 78.125 MHz`) |
-| **Peripherals (`rtl/soc/`)** | `5,283` | `277` | `2,740` | `9` | `0` | `u_usb_cdc` (`3,265/8B`), `u_console` (`812/1B`), `u_st7735s` (`581`), `u_spi_flash` (`233`), `u_gpio` (`212`), `u_ws2812` (`180`) |
-| **Final Post-P&R SoC Total (`GW5AST-LV138`)** | **`82,046`** | **`9,071`** | **`32,196`** | **`228 / 340` PnR** | **`20 / 298`** | **Logic `91,117` (`66%`) · Regs `24%` · Latches `0` (`0%`) · CLS `82%` · BSRAM `68%` · DSP `7%`** |
+| **`u_xip_cache`** (`32 KiB` XIP$ + Next-Line Prefetch) | `1,176` | `105` | `588` | `19` | `0` | Serves I-Side + D-Side `.rodata` (`98.8%` hit, `81.1%` prefetch hit!) |
+| **`u_l2_cache`** (`64 KiB` WB L2 + CWF, `L2_LAT=5`) | `2,178` | `140` | `891` | `34` | `0` | `256b` wide L0 fill + Critical-Word-First DDR3 miss delivery |
+| **`u_ddr3_subsys`** (Real `1 GiB` EMIF v5.9 + CDC) | `3,099` | `190` | `6,826` | `16` | `0` | `2× SK hynix H5TQ4G63EFR-RDC` + 2-FF toggle CDC (`20.833 <-> 78.125 MHz`) |
+| **Peripherals (`rtl/soc/`)** | `5,288` | `294` | `2,920` | `9` | `0` | `u_usb_cdc` (`3,261/8B`), `u_console` (`796/1B`), `u_st7735s` (`600`), `u_spi_flash` (`238`), `u_gpio` (`215`), `u_ws2812` (`178`) |
+| **Final Post-P&R SoC Total (`GW5AST-LV138`)** | **`86,003`** | **`9,668`** | **`32,672`** | **`234 / 340` PnR** | **`20 / 298`** | **Logic `95,671` (`70%`) · Regs `24%` · Latches `0` (`0%`) · CLS `85%` · BSRAM `69%` · DSP `7%`** |
