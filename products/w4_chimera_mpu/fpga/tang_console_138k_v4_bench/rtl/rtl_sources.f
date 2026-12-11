@@ -1,0 +1,30 @@
+# Authoritative v4 Modular RTL Manifest (consumed by Makefile, Gowin TCL, Yosys/Slang, OSS, and .gprj)
+# Canonical W1-Chimera-MCU Unified Shared-Backend + Microcoded Frontend + Hardware XIP + 32 KiB L1 I-Cache.
+rtl/mcu_core/mcu_core_pkg.sv
+rtl/mcu_core/mcu_amo_alu.sv
+rtl/mcu_core/mcu_muldiv_dsp.sv
+rtl/mcu_core/mcu_bsram_uoc.sv
+rtl/mcu_core/mcu_bpu.sv
+rtl/mcu_core/mcu_vpu_128.sv
+rtl/mcu_core/mcu_icache_32k.sv
+rtl/mcu_core/mcu_if_stage.sv
+rtl/mcu_core/mcu_id_rf_stage.sv
+rtl/mcu_core/mcu_ex_stage.sv
+rtl/mcu_core/mcu_lsu_1p5.sv
+rtl/mcu_core/mcu_csr_pmu_trap.sv
+rtl/mcu_core/mcu_chimera_ucode_seq.sv
+rtl/mcu_core/mcu_chimera_fe.sv
+rtl/mcu_core/mcu_core_top.sv
+rtl/mem/tang_bram_bootrom.sv
+rtl/mem/tang_l2_cache_64k.sv
+rtl/mem/tang_ddr3_subsys.sv
+rtl/mem/w4_tile_l0_data_gw5a.sv
+rtl/mem/tang_tile_l0_wb_bridge.sv
+rtl/soc/tang_wb_interconnect.sv
+rtl/soc/tang_st7735s_spi_dma.sv
+rtl/soc/tang_ws2812_ctrl.sv
+rtl/soc/tang_gpio_btn_led.sv
+rtl/soc/tang_spi_flash.sv
+rtl/soc/tang_usb_cdc_soft.sv
+rtl/soc/tang_uart_console.sv
+rtl/soc/tang_console_138k_soc_top.sv

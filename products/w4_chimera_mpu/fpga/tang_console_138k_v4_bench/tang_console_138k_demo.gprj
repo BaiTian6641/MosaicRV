@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE Gowin-FPGA-Project>
+<Project>
+    <Template>FPGA</Template>
+    <Version>5</Version>
+    <Device name="GW5AST-138B" pn="GW5AST-LV138PG484AC1/I0">gw5ast138b-002</Device>
+    <FileList>
+        <File path="../../../../rtl/core/mosaic_pkg.sv" type="file.verilog" enable="1"/>
+        <File path="../../../../rtl/common/mosaic_icg.sv" type="file.verilog" enable="1"/>
+        <File path="../../../../rtl/core/mosaic_decoder.sv" type="file.verilog" enable="1"/>
+        <File path="../../../../rtl/core/mosaic_alu.sv" type="file.verilog" enable="1"/>
+        <File path="../../../../rtl/core/mosaic_branch_cmp.sv" type="file.verilog" enable="1"/>
+        <File path="../../../../rtl/core/mosaic_branch_target.sv" type="file.verilog" enable="1"/>
+        <File path="../../../../rtl/core/mosaic_muldiv.sv" type="file.verilog" enable="1"/>
+        <File path="../../../../rtl/core/mosaic_amo_alu.sv" type="file.verilog" enable="1"/>
+        <File path="../../../../rtl/core/mosaic_chimera_nano_mcu_fe.sv" type="file.verilog" enable="1"/>
+        <File path="../../../../rtl/core/mosaic_tile_l0_bank.sv" type="file.verilog" enable="1"/>
+        <File path="../../../../rtl/core/mosaic_tile_l0.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mcu_core/mcu_core_pkg.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mcu_core/mcu_amo_alu.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mcu_core/mcu_muldiv_dsp.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mcu_core/mcu_bsram_uoc.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mcu_core/mcu_bpu.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mcu_core/mcu_vpu_128.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mcu_core/mcu_icache_32k.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mcu_core/mcu_if_stage.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mcu_core/mcu_id_rf_stage.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mcu_core/mcu_ex_stage.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mcu_core/mcu_lsu_1p5.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mcu_core/mcu_csr_pmu_trap.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mcu_core/mcu_chimera_ucode_seq.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mcu_core/mcu_chimera_fe.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mcu_core/mcu_core_top.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mem/tang_bram_bootrom.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mem/tang_l2_cache_64k.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mem/tang_ddr3_subsys.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mem/w4_tile_l0_data_gw5a.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mem/tang_tile_l0_wb_bridge.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/soc/tang_wb_interconnect.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/soc/tang_st7735s_spi_dma.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/soc/tang_ws2812_ctrl.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/soc/tang_gpio_btn_led.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/soc/tang_spi_flash.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/soc/tang_usb_cdc_soft.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/soc/tang_uart_console.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/soc/tang_console_138k_soc_top.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/soc/tang_console_138k_v4_gowin_top.sv" type="file.verilog" enable="1"/>
+        <File path="constraints/tang_console_138k_v3_ddr3.cst" type="file.cst" enable="1"/>
+        <File path="constraints/tang_console_138k_demo.sdc" type="file.sdc" enable="1"/>
+    </FileList>
+    <OptionList>
+        <Option type="disable_insert_pad" value="0"/>
+        <Option type="include_path" value="config;../../../../rtl/common;../../../../rtl/core;rtl;rtl/mcu_core;rtl/mem;rtl/soc"/>
+        <Option type="looplimit" value="2000"/>
+        <Option type="output_file" value="tang_console_138k_v4"/>
+        <Option type="top_module" value="tang_console_138k_v4_gowin_top"/>
+        <Option type="use_mspi_as_gpio" value="1"/>
+        <Option type="use_sspi_as_gpio" value="1"/>
+        <Option type="use_cpu_as_gpio" value="1"/>
+        <Option type="verilog_language" value="sysv-2017"/>
+        <Option type="bit_compress" value="1"/>
+        <Option type="gen_bin" value="1"/>
+    </OptionList>
+</Project>

@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="480" viewBox="0 0 920 480">
+<rect width="920" height="480" fill="#0B1020" rx="10"/>
+<text x="28" y="34" fill="#E2E8F0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="18" font-weight="700">Chart 1: Standard CoreMark 1.0 &amp; Dhrystone 2.2 — 4-Way Cross-ISA Silicon Performance</text>
+<text x="28" y="54" fill="#94A3B8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">Tang Console 138K GW5AST-138 @ 25.00 MHz | 2 KiB L0 + 64 KiB 5-cyc L2 + 1 GiB DDR3 | Bit-Exact vs Spike &amp; V8</text>
+<rect x="28" y="70" width="12" height="12" fill="#38BDF8" rx="2"/>
+<text x="46" y="80" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">Native RV64IMAC (-O2)</text>
+<rect x="238" y="70" width="12" height="12" fill="#10B981" rx="2"/>
+<text x="256" y="80" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">Chimera-Nano HW Wasm</text>
+<rect x="448" y="70" width="12" height="12" fill="#A855F7" rx="2"/>
+<text x="466" y="80" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">Chimera-Nano HW Thumb2</text>
+<rect x="658" y="70" width="12" height="12" fill="#F59E0B" rx="2"/>
+<text x="676" y="80" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">Upstream wasm3 (MIT)</text>
+<rect x="50" y="100" width="380" height="305" fill="#121A2E" rx="6"/>
+<text x="240.0" y="118" text-anchor="middle" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="13" font-weight="600">EEMBC CoreMark 1.0 (CoreMark/MHz)</text>
+<line x1="88" y1="395.0" x2="418" y2="395.0" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="84" y="399.0" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="10">0.00</text>
+<line x1="88" y1="331.2" x2="418" y2="331.2" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="84" y="335.2" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="10">0.20</text>
+<line x1="88" y1="267.5" x2="418" y2="267.5" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="84" y="271.5" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="10">0.40</text>
+<line x1="88" y1="203.8" x2="418" y2="203.8" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="84" y="207.8" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="10">0.60</text>
+<line x1="88" y1="140.0" x2="418" y2="140.0" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="84" y="144.0" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="10">0.79</text>
+<rect x="102.0" y="186.0" width="63.5" height="209.0" fill="#38BDF8" rx="4"/>
+<text x="133.8" y="180.0" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="700">0.651</text>
+<text x="133.8" y="411" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">(-O2)</text>
+<text x="133.8" y="425" text-anchor="middle" fill="#64748B" font-family="monospace" font-size="9">1.54M cyc</text>
+<rect x="179.5" y="352.9" width="63.5" height="42.1" fill="#10B981" rx="4"/>
+<text x="211.2" y="346.9" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="700">0.131</text>
+<text x="211.2" y="411" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">Wasm</text>
+<text x="211.2" y="425" text-anchor="middle" fill="#64748B" font-family="monospace" font-size="9">7.60M cyc</text>
+<rect x="257.0" y="314.4" width="63.5" height="80.6" fill="#A855F7" rx="4"/>
+<text x="288.8" y="308.4" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="700">0.251</text>
+<text x="288.8" y="411" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">Thumb2</text>
+<text x="288.8" y="425" text-anchor="middle" fill="#64748B" font-family="monospace" font-size="9">3.98M cyc</text>
+<rect x="334.5" y="386.7" width="63.5" height="8.3" fill="#F59E0B" rx="4"/>
+<text x="366.2" y="380.7" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="700">0.026</text>
+<text x="366.2" y="411" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">(MIT)</text>
+<text x="366.2" y="425" text-anchor="middle" fill="#64748B" font-family="monospace" font-size="9">38.42M cyc</text>
+<rect x="490" y="100" width="380" height="305" fill="#121A2E" rx="6"/>
+<text x="680.0" y="118" text-anchor="middle" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="13" font-weight="600">Dhrystone 2.2 (DMIPS/MHz)</text>
+<line x1="528" y1="395.0" x2="858" y2="395.0" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="524" y="399.0" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="10">0.00</text>
+<line x1="528" y1="331.2" x2="858" y2="331.2" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="524" y="335.2" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="10">0.02</text>
+<line x1="528" y1="267.5" x2="858" y2="267.5" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="524" y="271.5" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="10">0.03</text>
+<line x1="528" y1="203.8" x2="858" y2="203.8" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="524" y="207.8" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="10">0.05</text>
+<line x1="528" y1="140.0" x2="858" y2="140.0" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="524" y="144.0" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="10">0.06</text>
+<rect x="542.0" y="186.0" width="63.5" height="209.0" fill="#38BDF8" rx="4"/>
+<text x="573.8" y="180.0" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="700">0.053</text>
+<text x="573.8" y="411" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">(-O2)</text>
+<text x="573.8" y="425" text-anchor="middle" fill="#64748B" font-family="monospace" font-size="9">2.14M cyc</text>
+<rect x="619.5" y="245.1" width="63.5" height="149.9" fill="#10B981" rx="4"/>
+<text x="651.2" y="239.1" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="700">0.038</text>
+<text x="651.2" y="411" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">Wasm</text>
+<text x="651.2" y="425" text-anchor="middle" fill="#64748B" font-family="monospace" font-size="9">2.95M cyc</text>
+<rect x="697.0" y="280.6" width="63.5" height="114.4" fill="#A855F7" rx="4"/>
+<text x="728.8" y="274.6" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="700">0.029</text>
+<text x="728.8" y="411" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">Thumb2</text>
+<text x="728.8" y="425" text-anchor="middle" fill="#64748B" font-family="monospace" font-size="9">3.85M cyc</text>
+<rect x="774.5" y="375.3" width="63.5" height="19.7" fill="#F59E0B" rx="4"/>
+<text x="806.2" y="369.3" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="700">0.005</text>
+<text x="806.2" y="411" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">(MIT)</text>
+<text x="806.2" y="425" text-anchor="middle" fill="#64748B" font-family="monospace" font-size="9">22.63M cyc</text>
+<text x="460" y="458" text-anchor="middle" fill="#10B981" font-family="ui-sans-serif,sans-serif" font-size="12" font-weight="600">Chimera-Nano HW Wasm vs Unmodified wasm3 (MIT): CoreMark 5.05x faster | Dhrystone 7.66x faster (exact same .wasm binaries!)</text>
+</svg>

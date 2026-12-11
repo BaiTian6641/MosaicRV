@@ -1,0 +1,7 @@
+build/
+impl/
+fw/rtos/firmware_sim.hex
+*.ppm
+*.vcd
+*.fst
+__pycache__/

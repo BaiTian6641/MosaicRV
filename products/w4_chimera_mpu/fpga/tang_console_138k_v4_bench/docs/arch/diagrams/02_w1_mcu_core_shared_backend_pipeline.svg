@@ -1,0 +1,375 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1760 1120" width="1760" height="1120" role="img" aria-label="W1-Chimera-MCU 6-Stage Overlapped Pipeline, Branch Predictor, and Unified Shared Execution Backend">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#cbd5e1"/>
+    </marker>
+    <marker id="arr-cyan" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#22d3ee"/>
+    </marker>
+    <marker id="arr-emerald" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#34d399"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#60a5fa"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#fbbf24"/>
+    </marker>
+    <marker id="arr-violet" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#a78bfa"/>
+    </marker>
+    <marker id="arr-rose" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="6.2" markerHeight="6.2" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#fb7185"/>
+    </marker>
+    <filter id="glow-cyan" x="-6%" y="-8%" width="112%" height="116%">
+      <feDropShadow dx="0" dy="0" stdDeviation="2.8" flood-color="#22d3ee" flood-opacity="0.30"/>
+    </filter>
+    <filter id="glow-amber" x="-6%" y="-8%" width="112%" height="116%">
+      <feDropShadow dx="0" dy="0" stdDeviation="2.2" flood-color="#f59e0b" flood-opacity="0.20"/>
+    </filter>
+    <linearGradient id="bg-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b0e14"/>
+      <stop offset="100%" stop-color="#07090e"/>
+    </linearGradient>
+    <linearGradient id="innov-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0d2c3b"/>
+      <stop offset="100%" stop-color="#091d29"/>
+    </linearGradient>
+    <linearGradient id="emerald-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#143a2b"/>
+      <stop offset="100%" stop-color="#0e291e"/>
+    </linearGradient>
+    <linearGradient id="blue-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#27507e"/>
+      <stop offset="100%" stop-color="#1b3a5d"/>
+    </linearGradient>
+    <linearGradient id="violet-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#432869"/>
+      <stop offset="100%" stop-color="#2e1b4a"/>
+    </linearGradient>
+    <linearGradient id="amber-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#7c450f"/>
+      <stop offset="100%" stop-color="#5d3209"/>
+    </linearGradient>
+    <linearGradient id="rose-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#611f3b"/>
+      <stop offset="100%" stop-color="#461529"/>
+    </linearGradient>
+    <linearGradient id="slate-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1f2939"/>
+      <stop offset="100%" stop-color="#161f2c"/>
+    </linearGradient>
+    <pattern id="bg-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#334155" stroke-width="0.6" stroke-opacity="0.16"/>
+    </pattern>
+  </defs>
+  <rect width="1760" height="1120" fill="url(#bg-grad)"/>
+  <rect width="1760" height="1120" fill="url(#bg-grid)"/>
+  <rect x="28" y="22" width="1716" height="1084" rx="18" fill="#0d1118" stroke="#1e293b" stroke-width="1.2"/>
+  <rect x="18" y="14" width="1716" height="1084" rx="18" fill="#121822" stroke="#475569" stroke-width="1.6"/>
+  <line x1="34" y1="84" x2="1718" y2="84" stroke="#253245" stroke-width="1.2"/>
+  <line x1="301" y1="146" x2="301" y2="782" stroke="#334155" stroke-width="1.1" stroke-dasharray="4,4"/>
+  <line x1="578" y1="146" x2="578" y2="782" stroke="#334155" stroke-width="1.1" stroke-dasharray="4,4"/>
+  <line x1="918" y1="146" x2="918" y2="782" stroke="#334155" stroke-width="1.1" stroke-dasharray="4,4"/>
+  <line x1="1210" y1="146" x2="1210" y2="782" stroke="#334155" stroke-width="1.1" stroke-dasharray="4,4"/>
+  <line x1="1512" y1="146" x2="1512" y2="782" stroke="#334155" stroke-width="1.1" stroke-dasharray="4,4"/>
+  <rect x="38" y="98" width="256" height="40" rx="7" fill="#102b21" stroke="#34d399" stroke-width="1.2"/>
+  <rect x="308" y="98" width="260" height="40" rx="7" fill="#0d2a3a" stroke="#22d3ee" stroke-width="1.2"/>
+  <rect x="658" y="98" width="252" height="40" rx="7" fill="#172d47" stroke="#60a5fa" stroke-width="1.2"/>
+  <rect x="926" y="98" width="276" height="40" rx="7" fill="#172d47" stroke="#60a5fa" stroke-width="1.2"/>
+  <rect x="1218" y="98" width="286" height="40" rx="7" fill="#281b3d" stroke="#a78bfa" stroke-width="1.2"/>
+  <rect x="1520" y="98" width="200" height="40" rx="7" fill="#1a2332" stroke="#cbd5e1" stroke-width="1.2"/>
+  <rect x="38.0" y="150.0" width="530.0" height="312.0" rx="12" fill="#0f231b" stroke="#245943" stroke-width="1.4"/>
+  <text x="52.0" y="172.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#d1fae5" text-anchor="start">Native RV64IMAC Path (mode_key == 0)</text>
+  <text x="52.0" y="187.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#86efac" text-anchor="start">Literal 0-Cycle Bypass • 0% Latency / IPC / Fmax Penalty</text>
+  <rect x="470.0" y="159.0" width="86.0" height="20" rx="10" fill="#0b131e" stroke="#34d399" stroke-width="1.1"/>
+  <text x="513.0" y="172.5" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.8" font-weight="700" fill="#d1fae5" text-anchor="middle">0-cyc Bypass</text>
+  <rect x="38.0" y="476.0" width="530.0" height="298.0" rx="12" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="2.0" filter="url(#glow-cyan)"/>
+  <text x="52.0" y="498.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#67e8f9" text-anchor="start">★ Chimera-Nano Microcoded Frontend (mode_key != 0)</text>
+  <text x="52.0" y="513.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#bae6fd" text-anchor="start">Pure R01 == 0 Translation Frontend • Root Warm ICG Clock-Gated in Native</text>
+  <rect x="470.0" y="485.0" width="86.0" height="20" rx="10" fill="#0b131e" stroke="#22d3ee" stroke-width="1.1"/>
+  <text x="513.0" y="498.5" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.8" font-weight="700" fill="#67e8f9" text-anchor="middle">0 Guest ALUs</text>
+  <rect x="658.0" y="150.0" width="1062.0" height="624.0" rx="12" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="2.0" filter="url(#glow-cyan)"/>
+  <text x="672.0" y="172.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#eff6ff" text-anchor="start">★ ONE Unified Shared RV64IMACBV Execution Backend (Zero Duplicate Execution Units)</text>
+  <text x="672.0" y="187.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#bfdbfe" text-anchor="start">Both Native RV64IMAC (CORE_NPIPE / CORE_EXEC) and Chimera-Nano Guest µops (CORE_GUEST) Execute on the Exact Same Silicon</text>
+  <rect x="1622.0" y="159.0" width="86.0" height="20" rx="10" fill="#0b131e" stroke="#60a5fa" stroke-width="1.1"/>
+  <text x="1665.0" y="172.5" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.8" font-weight="700" fill="#eff6ff" text-anchor="middle">100% Shared</text>
+  <rect x="38.0" y="812.0" width="540.0" height="240.0" rx="12" fill="#141b26" stroke="#475569" stroke-width="1.4"/>
+  <text x="52.0" y="834.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#f8fafc" text-anchor="start">Hazard, Stall &amp; Flush Matrix</text>
+  <text x="52.0" y="849.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#94a3b8" text-anchor="start">Exact 6-Stage Overlapped Pipeline Control Semantics</text>
+  <rect x="598.0" y="812.0" width="558.0" height="240.0" rx="12" fill="#29131e" stroke="#832c4f" stroke-width="1.4"/>
+  <text x="612.0" y="834.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#ffe4e6" text-anchor="start">CSR, 64-Bit PMU &amp; RTOS Preemption (mcu_csr_pmu_trap)</text>
+  <text x="612.0" y="849.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#fda4af" text-anchor="start">Hard Real-Time FreeRTOS 1 kHz Preemption Mid-Guest Container</text>
+  <rect x="1176.0" y="812.0" width="544.0" height="240.0" rx="12" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="2.0" filter="url(#glow-cyan)"/>
+  <text x="1190.0" y="834.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#67e8f9" text-anchor="start">★ Shared-Backend Area &amp; Silicon Advantage</text>
+  <text x="1190.0" y="849.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#bae6fd" text-anchor="start">Why Pure Microcode Frontend Beats Standalone Second-CPU Patchwork</text>
+  <rect x="52.0" y="198.0" width="232.0" height="108.0" rx="7" fill="#102b21" stroke="#2a7357" stroke-width="1.25"/>
+  <rect x="52.0" y="318.0" width="232.0" height="130.0" rx="7" fill="url(#emerald-grad)" stroke="#34d399" stroke-width="1.25"/>
+  <rect x="222.2" y="324.0" width="54.8" height="16.5" rx="8" fill="#0a111a" stroke="#34d399" stroke-width="1.0"/>
+  <rect x="314.0" y="198.0" width="240.0" height="126.0" rx="7" fill="url(#amber-grad)" stroke="#f59e0b" stroke-width="1.25"/>
+  <rect x="487.1" y="204.0" width="59.9" height="16.5" rx="8" fill="#0a111a" stroke="#fbbf24" stroke-width="1.0"/>
+  <rect x="314.0" y="336.0" width="240.0" height="112.0" rx="7" fill="#102b21" stroke="#2a7357" stroke-width="1.25"/>
+  <rect x="52.0" y="524.0" width="244.0" height="118.0" rx="7" fill="#0d2a3a" stroke="#0ea5e9" stroke-width="1.25"/>
+  <rect x="229.1" y="530.0" width="59.9" height="16.5" rx="8" fill="#0a111a" stroke="#22d3ee" stroke-width="1.0"/>
+  <rect x="52.0" y="654.0" width="244.0" height="106.0" rx="7" fill="#0d2a3a" stroke="#0ea5e9" stroke-width="1.25"/>
+  <rect x="229.1" y="660.0" width="59.9" height="16.5" rx="8" fill="#0a111a" stroke="#22d3ee" stroke-width="1.0"/>
+  <rect x="314.0" y="524.0" width="240.0" height="236.0" rx="7" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="1.8" filter="url(#glow-cyan)"/>
+  <rect x="492.2" y="530.0" width="54.8" height="16.5" rx="8" fill="#0a111a" stroke="#22d3ee" stroke-width="1.0"/>
+  <polygon points="582,284 634,324 634,576 582,616" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="2.2" filter="url(#glow-cyan)"/>
+  <rect x="672.0" y="200.0" width="232.0" height="126.0" rx="7" fill="url(#blue-grad)" stroke="#60a5fa" stroke-width="1.25"/>
+  <rect x="849.0" y="206.0" width="48.0" height="16.5" rx="8" fill="#0a111a" stroke="#60a5fa" stroke-width="1.0"/>
+  <rect x="672.0" y="340.0" width="232.0" height="206.0" rx="7" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="1.8" filter="url(#glow-cyan)"/>
+  <rect x="842.2" y="346.0" width="54.8" height="16.5" rx="8" fill="#0a111a" stroke="#22d3ee" stroke-width="1.0"/>
+  <rect x="672.0" y="560.0" width="232.0" height="198.0" rx="7" fill="#1a2332" stroke="#475569" stroke-width="1.25"/>
+  <rect x="837.1" y="566.0" width="59.9" height="16.5" rx="8" fill="#0a111a" stroke="#cbd5e1" stroke-width="1.0"/>
+  <rect x="932.0" y="200.0" width="264.0" height="184.0" rx="7" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="1.8" filter="url(#glow-cyan)"/>
+  <rect x="1134.2" y="206.0" width="54.8" height="16.5" rx="8" fill="#0a111a" stroke="#22d3ee" stroke-width="1.0"/>
+  <rect x="932.0" y="398.0" width="264.0" height="114.0" rx="7" fill="#172d47" stroke="#3b82f6" stroke-width="1.25"/>
+  <rect x="932.0" y="524.0" width="264.0" height="100.0" rx="7" fill="#172d47" stroke="#3b82f6" stroke-width="1.25"/>
+  <rect x="932.0" y="636.0" width="264.0" height="122.0" rx="7" fill="url(#violet-grad)" stroke="#a78bfa" stroke-width="1.25"/>
+  <rect x="1139.3" y="642.0" width="49.7" height="16.5" rx="8" fill="#0a111a" stroke="#a78bfa" stroke-width="1.0"/>
+  <rect x="1224.0" y="200.0" width="274.0" height="102.0" rx="7" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="1.8" filter="url(#glow-cyan)"/>
+  <rect x="1426.0" y="206.0" width="65.0" height="16.5" rx="8" fill="#0a111a" stroke="#fb7185" stroke-width="1.0"/>
+  <rect x="1224.0" y="314.0" width="274.0" height="224.0" rx="7" fill="url(#amber-grad)" stroke="#f59e0b" stroke-width="1.25"/>
+  <rect x="1431.1" y="320.0" width="59.9" height="16.5" rx="8" fill="#0a111a" stroke="#fbbf24" stroke-width="1.0"/>
+  <rect x="1224.0" y="550.0" width="274.0" height="208.0" rx="7" fill="url(#violet-grad)" stroke="#a78bfa" stroke-width="1.25"/>
+  <rect x="1441.3" y="556.0" width="49.7" height="16.5" rx="8" fill="#0a111a" stroke="#a78bfa" stroke-width="1.0"/>
+  <rect x="1526.0" y="200.0" width="180.0" height="232.0" rx="7" fill="url(#slate-grad)" stroke="#64748b" stroke-width="1.25"/>
+  <rect x="1644.2" y="206.0" width="54.8" height="16.5" rx="8" fill="#0a111a" stroke="#cbd5e1" stroke-width="1.0"/>
+  <rect x="1526.0" y="448.0" width="180.0" height="148.0" rx="7" fill="#1a2332" stroke="#475569" stroke-width="1.25"/>
+  <rect x="1526.0" y="610.0" width="180.0" height="148.0" rx="7" fill="#0d2a3a" stroke="#0ea5e9" stroke-width="1.25"/>
+  <rect x="52.0" y="862.0" width="512.0" height="176.0" rx="7" fill="#1a2332" stroke="#475569" stroke-width="1.25"/>
+  <rect x="612.0" y="862.0" width="530.0" height="176.0" rx="7" fill="#3b1728" stroke="#be185d" stroke-width="1.25"/>
+  <rect x="1190.0" y="862.0" width="516.0" height="176.0" rx="7" fill="#0d2a3a" stroke="#0ea5e9" stroke-width="1.25"/>
+  <polyline points="284.0,252.0 314.0,252.0" fill="none" stroke="#34d399" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-emerald)"/>
+  <polyline points="284.0,382.0 314.0,382.0" fill="none" stroke="#34d399" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="5,3.5" marker-end="url(#arr-emerald)"/>
+  <polyline points="434.0,324.0 434.0,336.0" fill="none" stroke="#fbbf24" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-amber)"/>
+  <polyline points="296.0,582.0 314.0,582.0" fill="none" stroke="#22d3ee" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-cyan)"/>
+  <polyline points="296.0,706.0 314.0,706.0" fill="none" stroke="#22d3ee" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-cyan)"/>
+  <polyline points="554.0,392.0 582.0,392.0" fill="none" stroke="#34d399" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-emerald)"/>
+  <polyline points="554.0,540.0 582.0,540.0" fill="none" stroke="#22d3ee" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-cyan)"/>
+  <polyline points="634.0,444.0 672.0,444.0" fill="none" stroke="#22d3ee" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-cyan)"/>
+  <polyline points="646.0,444.0 646.0,264.0 672.0,264.0" fill="none" stroke="#22d3ee" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-cyan)"/>
+  <polyline points="904.0,286.0 932.0,286.0" fill="none" stroke="#60a5fa" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-blue)"/>
+  <polyline points="904.0,450.0 932.0,450.0" fill="none" stroke="#60a5fa" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-blue)"/>
+  <polyline points="904.0,660.0 932.0,660.0" fill="none" stroke="#60a5fa" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-blue)"/>
+  <polyline points="1196.0,260.0 1224.0,260.0" fill="none" stroke="#fb7185" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-rose)"/>
+  <polyline points="1196.0,426.0 1224.0,426.0" fill="none" stroke="#fbbf24" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-amber)"/>
+  <polyline points="1196.0,690.0 1224.0,690.0" fill="none" stroke="#a78bfa" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-violet)"/>
+  <polyline points="1498.0,360.0 1526.0,360.0" fill="none" stroke="#cbd5e1" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+  <polyline points="1498.0,650.0 1512.0,650.0 1512.0,510.0 1526.0,510.0" fill="none" stroke="#a78bfa" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-violet)"/>
+  <polyline points="1706.0,316.0 1730.0,316.0 1730.0,786.0 788.0,786.0 788.0,758.0" fill="none" stroke="#67e8f9" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="5,3.5" marker-end="url(#arr-cyan)"/>
+  <polyline points="932.0,492.0 918.0,492.0 918.0,800.0 28.0,800.0 28.0,382.0 52.0,382.0" fill="none" stroke="#34d399" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="5,3.5" marker-end="url(#arr-emerald)"/>
+  <text x="168.0" y="227.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#d1fae5" text-anchor="middle">IF1 PC Mux &amp; Region Decode</text>
+  <text x="168.0" y="242.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#a7f3d0" text-anchor="middle">PC Sources: +2/+4, BPU ID Redir,</text>
+  <text x="168.0" y="256.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#a7f3d0" text-anchor="middle">EX Mispred, Trap mtvec, mret</text>
+  <text x="168.0" y="270.1" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#6ee7b7" text-anchor="middle">0x8000_* -&gt; Port-A Stage-0 BRAM</text>
+  <text x="168.0" y="283.8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#fde68a" text-anchor="middle">0x2000_*/0x4000_* -&gt; 32 KiB L1 I$</text>
+  <text x="249.6" y="335.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#d1fae5" text-anchor="middle">3 BSRAMs</text>
+  <text x="168.0" y="357.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#d1fae5" text-anchor="middle">mcu_bpu (Branch Predictor)</text>
+  <text x="168.0" y="373.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#86efac" text-anchor="middle">128-BTB (51b, 2× SDPX9B)</text>
+  <text x="168.0" y="387.1" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#86efac" text-anchor="middle">256-Entry 2b GShare BHT (pc^ghr)</text>
+  <text x="168.0" y="400.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#a7f3d0" text-anchor="middle">4-Entry Spec + Arch Shadow RAS</text>
+  <text x="168.0" y="414.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#6ee7b7" text-anchor="middle">1-cyc Lookup -&gt; ID Redirect</text>
+  <text x="168.0" y="428.2" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#fde68a" text-anchor="middle">64b BPU_PREDS / MISPREDS PMU</text>
+  <text x="517.0" y="215.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#fff7ed" text-anchor="middle">1-cyc Hit</text>
+  <text x="434.0" y="242.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#fff7ed" text-anchor="middle">mcu_icache_32k + Port-A BRAM</text>
+  <text x="434.0" y="258.2" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#fde68a" text-anchor="middle">32 KiB L1 I$ (1024×32B, 17 BSRAMs)</text>
+  <text x="434.0" y="271.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#6ee7b7" text-anchor="middle">1-cyc Hit -&gt; 0-wait Steady Fetch</text>
+  <text x="434.0" y="285.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#ffedd5" text-anchor="middle">1-cyc FENCE.I Valid-Vector Flush</text>
+  <text x="434.0" y="299.3" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#fde68a" text-anchor="middle">4-Beat 32B Burst Refill (XIP/DDR3)</text>
+  <text x="434.0" y="367.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#d1fae5" text-anchor="middle">IF2 16B Aligner &amp; RVC Expander</text>
+  <text x="434.0" y="382.7" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#86efac" text-anchor="middle">Dual 64b Buffer (nib_lo / nib_hi)</text>
+  <text x="434.0" y="396.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#a7f3d0" text-anchor="middle">Cross-8B Boundary Handling</text>
+  <text x="434.0" y="410.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#a7f3d0" text-anchor="middle">16b RVC + 32b RV64 Pre-Align</text>
+  <text x="434.0" y="423.8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#bae6fd" text-anchor="middle">16B Guest IBUF (Non-NPIPE / Cold)</text>
+  <text x="259.0" y="541.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#67e8f9" text-anchor="middle">19.09 kGE</text>
+  <text x="174.0" y="564.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#67e8f9" text-anchor="middle">Unmodified mosaic_chimera_nano</text>
+  <text x="174.0" y="580.2" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#fde68a" text-anchor="middle">2× 256×64 LUT + TPL 1RW SRAMs</text>
+  <text x="174.0" y="593.9" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#bae6fd" text-anchor="middle">PATCH_* Combinational Imm Splicer</text>
+  <text x="174.0" y="607.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="600" fill="#67e8f9" text-anchor="middle">16×48b Hardware C-Stack (0 µops)</text>
+  <text x="174.0" y="621.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#fda4af" text-anchor="middle">R16 Castagnoli CRC-32C Fail-Closed</text>
+  <text x="259.0" y="671.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#67e8f9" text-anchor="middle">1-cyc Hit</text>
+  <text x="174.0" y="688.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#67e8f9" text-anchor="middle">mcu_bsram_uoc (1024-Entry UOC)</text>
+  <text x="174.0" y="704.2" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#bae6fd" text-anchor="middle">3× SDPX9B BSRAMs (108b / entry)</text>
+  <text x="174.0" y="717.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#6ee7b7" text-anchor="middle">1-cyc Warm Hit (96–98% Hit Rate)</text>
+  <text x="174.0" y="731.6" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#bae6fd" text-anchor="middle">12b Generation Epoch 1-cyc Flush</text>
+  <text x="174.0" y="745.3" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#fde68a" text-anchor="middle">64b UOC_HITS64 / UOC_MISS64</text>
+  <text x="519.6" y="541.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#67e8f9" text-anchor="middle">9.9k LUT</text>
+  <text x="325.0" y="582.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#67e8f9" text-anchor="start">mcu_chimera_ucode_seq</text>
+  <text x="325.0" y="598.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="600" fill="#67e8f9" text-anchor="start">Compact R01=0 Macro Sequencer</text>
+  <text x="325.0" y="612.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e0f2fe" text-anchor="start">Single-µop: 1-shot Direct Emit</text>
+  <text x="325.0" y="625.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="600" fill="#fde68a" text-anchor="start">Multi-µop Macro Expansion (1/cyc):</text>
+  <text x="325.0" y="639.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e0f2fe" text-anchor="start">• LEB128 Varint Immediate Splicing</text>
+  <text x="325.0" y="653.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e0f2fe" text-anchor="start">• Stack-RAT TOS&gt;4 Spill (ostack_mem)</text>
+  <text x="325.0" y="667.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e0f2fe" text-anchor="start">• call / return Bank Switch (2..15)</text>
+  <text x="325.0" y="680.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#fda4af" text-anchor="start">• call_indirect HW CFI itbl Check</text>
+  <text x="325.0" y="694.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e0f2fe" text-anchor="start">• 0xFD v128 &amp; Thumb-2 PUSH/POP</text>
+  <text x="325.0" y="708.1" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#67e8f9" text-anchor="start">Out: fe_uop_insn32_o + fe_uop_sb_o</text>
+  <text x="608.0" y="424.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.0" font-weight="700" fill="#67e8f9" text-anchor="middle">★</text>
+  <text x="608.0" y="444.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.4" font-weight="700" fill="#e0f2fe" text-anchor="middle">UNIFIED</text>
+  <text x="608.0" y="458.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.4" font-weight="700" fill="#e0f2fe" text-anchor="middle">ISSUE</text>
+  <text x="608.0" y="472.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.4" font-weight="700" fill="#67e8f9" text-anchor="middle">MUX</text>
+  <text x="608.0" y="492.0" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="7.8" font-weight="600" fill="#94a3b8" text-anchor="middle">mode</text>
+  <text x="608.0" y="504.0" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="7.8" font-weight="600" fill="#94a3b8" text-anchor="middle">_key</text>
+  <text x="873.0" y="217.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#eff6ff" text-anchor="middle">1-Wide</text>
+  <text x="788.0" y="244.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#eff6ff" text-anchor="middle">Canonical mosaic_decoder</text>
+  <text x="788.0" y="260.2" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#bfdbfe" text-anchor="middle">RV64IMAC + RV64B Zba/Zbb/Zbs</text>
+  <text x="788.0" y="273.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#dbeafe" text-anchor="middle">RV64A + Zabha + Zacas Overlay</text>
+  <text x="788.0" y="287.6" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#ddd6fe" text-anchor="middle">RVV 1.0 vsetvli / vill / OP-V</text>
+  <text x="788.0" y="301.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#6ee7b7" text-anchor="middle">BPU Qualification -&gt; ID Redir</text>
+  <text x="869.6" y="357.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#67e8f9" text-anchor="middle">+0 BSRAM</text>
+  <text x="788.0" y="397.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#67e8f9" text-anchor="middle">★ Banked u_id_rf (512 × 64b)</text>
+  <text x="788.0" y="412.8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#67e8f9" text-anchor="middle">SAME 4× SDPX9B (+0 BSRAMs!)</text>
+  <text x="788.0" y="426.5" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#fde68a" text-anchor="middle">Addr: {rf_bank[3:0], reg[4:0]}</text>
+  <text x="788.0" y="440.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#6ee7b7" text-anchor="middle">Bank 0: Host / FreeRTOS (0-cyc IRQ)</text>
+  <text x="788.0" y="453.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e0f2fe" text-anchor="middle">Bank 1: Guest Work &amp; Stack-RAT</text>
+  <text x="788.0" y="467.6" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#bae6fd" text-anchor="middle">  x24..27 TOS0..3 + ostack_mem</text>
+  <text x="788.0" y="481.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e0f2fe" text-anchor="middle">Banks 2..15: 14 Guest Call Frames</text>
+  <text x="788.0" y="495.0" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#bae6fd" text-anchor="middle">  Bank 2 [0..15] = Thumb-2 r0..r15</text>
+  <text x="788.0" y="508.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e0f2fe" text-anchor="middle">2R1W Sync Read + Bypass FFs</text>
+  <text x="867.0" y="577.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#f8fafc" text-anchor="middle">4-Tap Fwd</text>
+  <text x="788.0" y="620.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#f8fafc" text-anchor="middle">Hazard &amp; 4-Tap Forwarding</text>
+  <text x="788.0" y="635.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="600" fill="#fde68a" text-anchor="middle">Priority Bypass to EX Inputs:</text>
+  <text x="788.0" y="649.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#94a3b8" text-anchor="middle">1) x0 == 0 Hardwired Zero</text>
+  <text x="788.0" y="663.1" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#94a3b8" text-anchor="middle">2) MEM Stage Non-Load ALU</text>
+  <text x="788.0" y="676.8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#94a3b8" text-anchor="middle">3) WB Stage Registered Data</text>
+  <text x="788.0" y="690.5" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#94a3b8" text-anchor="middle">4) RF_WB Port / BSRAM Bypass</text>
+  <text x="788.0" y="704.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#fda4af" text-anchor="middle">Load-Use Interlock: 1-cyc Bubble</text>
+  <text x="788.0" y="717.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e2e8f0" text-anchor="middle">Drain Handoff: Slow/AMO/VPU/IRQ</text>
+  <text x="1161.6" y="217.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#67e8f9" text-anchor="middle">1-cyc EX</text>
+  <text x="1064.0" y="253.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#67e8f9" text-anchor="middle">★ Single Shared mosaic_alu</text>
+  <text x="1064.0" y="268.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="600" fill="#67e8f9" text-anchor="middle">100% Unified Scalar ALU Engine</text>
+  <text x="1064.0" y="282.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e0f2fe" text-anchor="middle">Shared 64b Carry-In Adder</text>
+  <text x="1064.0" y="296.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e0f2fe" text-anchor="middle">6-Stage 127-&gt;64 Funnel Shifter</text>
+  <text x="1064.0" y="309.8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#fde68a" text-anchor="middle">RV64B: CLZ/CTZ/CPOP/ROL/ROR</text>
+  <text x="1064.0" y="323.5" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#bae6fd" text-anchor="middle">  SEXT/ZEXT/REV8/SH*ADD (Zba/b/s)</text>
+  <text x="1064.0" y="337.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#6ee7b7" text-anchor="middle">ENABLE_FLAG_TAPS=1: 1-cyc 32b</text>
+  <text x="1064.0" y="350.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e0f2fe" text-anchor="middle">  NZCV Flags for Thumb-2 (0 dup!)</text>
+  <text x="1064.0" y="430.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#eff6ff" text-anchor="middle">Branch Resolve &amp; BPU Update</text>
+  <text x="1064.0" y="445.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#dbeafe" text-anchor="middle">Carry-Chain 64b Signed/Unsigned CMP</text>
+  <text x="1064.0" y="459.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#bfdbfe" text-anchor="middle">Target Calc (BR / JAL / JALR)</text>
+  <text x="1064.0" y="473.1" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#6ee7b7" text-anchor="middle">Authoritative bpu_upd_o -&gt; mcu_bpu</text>
+  <text x="1064.0" y="486.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#fda4af" text-anchor="middle">Mispred Flush: 2-cyc + Arch RAS Restore</text>
+  <text x="1064.0" y="556.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#eff6ff" text-anchor="middle">Dedicated AGU + Split Detect</text>
+  <text x="1064.0" y="571.6" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#bfdbfe" text-anchor="middle">agu_addr = rs1_fwd + imm (64b)</text>
+  <text x="1064.0" y="585.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="600" fill="#fde68a" text-anchor="middle">Cross-8B Boundary -&gt; 2-Beat Split</text>
+  <text x="1064.0" y="599.0" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#bfdbfe" text-anchor="middle">Byte-Lane Shift &amp; 16b Mask Gen</text>
+  <text x="1164.1" y="653.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#f5f3ff" text-anchor="middle">16 DSPs</text>
+  <text x="1064.0" y="678.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#f5f3ff" text-anchor="middle">Shared mcu_muldiv_dsp</text>
+  <text x="1064.0" y="694.2" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#fde68a" text-anchor="middle">16× MULTALU27X18 Hard DSPs</text>
+  <text x="1064.0" y="707.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#ede9fe" text-anchor="middle">3-Stage 64×64 -&gt; 128b MUL (&gt;120M)</text>
+  <text x="1064.0" y="721.6" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#ddd6fe" text-anchor="middle">Canonical mosaic_muldiv Divider</text>
+  <text x="1064.0" y="735.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#ddd6fe" text-anchor="middle">Serves RV64M + Wasm + Thumb-2 MUL</text>
+  <text x="1458.5" y="217.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#ffe4e6" text-anchor="middle">SBY Proved</text>
+  <text x="1361.0" y="239.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#67e8f9" text-anchor="middle">★ Inline I08 66-Bit Bounds Guard</text>
+  <text x="1361.0" y="255.1" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#fda4af" text-anchor="middle">{2&#x27;b0,eff}+{34&#x27;b0,stat}+{62&#x27;b0,sz}&lt;=lim</text>
+  <text x="1361.0" y="268.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#ffe4e6" text-anchor="middle">Blocks OOB &amp; 32b/64b Wrap BEFORE Bus!</text>
+  <text x="1361.0" y="282.5" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#fde68a" text-anchor="middle">0 Bus Cycles on Trap (mcause=20)</text>
+  <text x="1461.0" y="331.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#fff7ed" text-anchor="middle">1-cyc STB</text>
+  <text x="1235.0" y="366.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#fff7ed" text-anchor="start">Shared mcu_lsu_1p5 (1.5-LSU)</text>
+  <text x="1235.0" y="382.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="600" fill="#fde68a" text-anchor="start">0.5-LSU: 4-Entry Posted Store Buffer</text>
+  <text x="1235.0" y="396.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#ffedd5" text-anchor="start">• 1-cyc DDR3 Store Accept (NPIPE+Guest)</text>
+  <text x="1235.0" y="409.9" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#fde68a" text-anchor="start">• Addr-Match Load Stall (stb_ld_hit_c)</text>
+  <text x="1235.0" y="423.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#ffedd5" text-anchor="start">• Strict Drain on MMIO / AMO / FENCE</text>
+  <text x="1235.0" y="437.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#bae6fd" text-anchor="start">1.0-LSU: Primary Load / Store Engine</text>
+  <text x="1235.0" y="451.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#ffedd5" text-anchor="start">• Hardware 2-Beat Unaligned Split</text>
+  <text x="1235.0" y="464.7" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#fde68a" text-anchor="start">• mcu_amo_alu: RV64A + Zabha + Zacas</text>
+  <text x="1235.0" y="478.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#6ee7b7" text-anchor="start">• Unified vmem_elem_active_c (0 stray)</text>
+  <text x="1235.0" y="492.1" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#fde68a" text-anchor="start">-&gt; 64b WB Master -&gt; 2K L0 -&gt; 64K L2</text>
+  <text x="1466.1" y="567.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#f5f3ff" text-anchor="middle">16 DSPs</text>
+  <text x="1361.0" y="615.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#f5f3ff" text-anchor="middle">Shared mcu_vpu_128 (VLEN=128)</text>
+  <text x="1361.0" y="630.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#ddd6fe" text-anchor="middle">Serves RVV 1.0 Int/SIMD + Wasm v128</text>
+  <text x="1361.0" y="644.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#fde68a" text-anchor="middle">16× MULTALU27X18 (4×17×17 Pipe)</text>
+  <text x="1361.0" y="658.1" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#ddd6fe" text-anchor="middle">4× SDPX9B VRF (32×128b) + v0 Shadow</text>
+  <text x="1361.0" y="671.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#ede9fe" text-anchor="middle">16B Seg ALU + 6-Stg Funnel Shifter</text>
+  <text x="1361.0" y="685.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#ede9fe" text-anchor="middle">16×16:1 Byte Permute / Swizzle Xbar</text>
+  <text x="1361.0" y="699.2" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#6ee7b7" text-anchor="middle">Exact vstart · vmerge · LMUL&lt;=1 · vill</text>
+  <text x="1361.0" y="712.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#fda4af" text-anchor="middle">VEC_FP64_MODE=0: FP Traps (mcause=2)</text>
+  <text x="1671.6" y="217.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#f8fafc" text-anchor="middle">1-cyc WB</text>
+  <text x="1616.0" y="270.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#f8fafc" text-anchor="middle">Stage 6 · WB</text>
+  <text x="1616.0" y="285.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e2e8f0" text-anchor="middle">Pure-FF Registered</text>
+  <text x="1616.0" y="299.5" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#67e8f9" text-anchor="middle">rf_wb_we_q</text>
+  <text x="1616.0" y="313.2" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#94a3b8" text-anchor="middle">rf_wb_addr_q</text>
+  <text x="1616.0" y="326.9" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#94a3b8" text-anchor="middle">rf_wb_data_q</text>
+  <text x="1616.0" y="340.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e2e8f0" text-anchor="middle">Load Sign/Zero Ext</text>
+  <text x="1616.0" y="354.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e2e8f0" text-anchor="middle">Commits to Active</text>
+  <text x="1616.0" y="368.0" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#fde68a" text-anchor="middle">rf_bank[3:0]</text>
+  <text x="1616.0" y="381.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e2e8f0" text-anchor="middle">x0 Masked in Bank 0</text>
+  <text x="1616.0" y="490.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#f8fafc" text-anchor="middle">Architectural Retire</text>
+  <text x="1616.0" y="505.9" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#94a3b8" text-anchor="middle">minstret_q += 1</text>
+  <text x="1616.0" y="519.6" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#67e8f9" text-anchor="middle">chim_guest_cnt += 1</text>
+  <text x="1616.0" y="533.3" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#ddd6fe" text-anchor="middle">vpu_ops_cnt += 1</text>
+  <text x="1616.0" y="547.0" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#94a3b8" text-anchor="middle">Clear vstart &lt;= 0</text>
+  <text x="1616.0" y="560.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#fda4af" text-anchor="middle">Precise Trap Fence</text>
+  <text x="1616.0" y="652.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#67e8f9" text-anchor="middle">W1-MCU Parity</text>
+  <text x="1616.0" y="667.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e0f2fe" text-anchor="middle">Direct mapping to</text>
+  <text x="1616.0" y="681.6" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#67e8f9" text-anchor="middle">w1_chimera_mcu_top</text>
+  <text x="1616.0" y="695.3" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#6ee7b7" text-anchor="middle">81.17 kGE (VPU=0)</text>
+  <text x="1616.0" y="709.0" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#ddd6fe" text-anchor="middle">253.59 kGE (VPU=1)</text>
+  <text x="1616.0" y="722.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e0f2fe" text-anchor="middle">55nm ICsprout55</text>
+  <rect x="1131.1" y="778.5" width="285.8" height="15.0" rx="4" fill="#0c121b" stroke="#67e8f9" stroke-opacity="0.55" stroke-width="0.9"/>
+  <text x="1274.0" y="789.0" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.3" font-weight="600" fill="#67e8f9" text-anchor="middle">WB -&gt; Banked u_id_rf Writeback &amp; 4-Tap Forwarding Bus</text>
+  <rect x="335.2" y="792.5" width="249.6" height="15.0" rx="4" fill="#0c121b" stroke="#34d399" stroke-opacity="0.55" stroke-width="0.9"/>
+  <text x="460.0" y="803.0" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.3" font-weight="600" fill="#34d399" text-anchor="middle">EX Authoritative BPU Update &amp; Mispred Redirect</text>
+  <text x="63.0" y="905.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#f8fafc" text-anchor="start">Deterministic Hazard &amp; Ordering Rules</text>
+  <text x="63.0" y="920.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#6ee7b7" text-anchor="start">• ALU-&gt;ALU / Load-WB-&gt;EX: 0-cyc Stall via 4-Tap Forwarding</text>
+  <text x="63.0" y="934.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="600" fill="#fde68a" text-anchor="start">• Back-to-Back Load-Use (EX load -&gt; ID rs1/rs2): 1-cyc Interlock Bubble</text>
+  <text x="63.0" y="947.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#e2e8f0" text-anchor="start">• BPU Taken Hit at ID: 1-cyc Redirect Penalty (vs 2-cyc EX Mispred)</text>
+  <text x="63.0" y="961.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="600" fill="#67e8f9" text-anchor="start">• DDR3 Aligned Store: 1-cyc Posted STB Enqueue (0 stall unless full)</text>
+  <text x="63.0" y="974.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#e2e8f0" text-anchor="start">• Younger Load Matching STB Addr: Exact Drain Stall (stb_ld_hit_c)</text>
+  <text x="63.0" y="988.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#e2e8f0" text-anchor="start">• Cross-8B Unaligned / AMO / MulDiv / VPU: Clean Drain to 1.0-LSU/EX</text>
+  <text x="63.0" y="1001.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#fda4af" text-anchor="start">• Traps / IRQs: Flush Younger Stages, Switch Bank 0, Jump mtvec</text>
+  <text x="623.0" y="905.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#ffe4e6" text-anchor="start">Deterministic Interrupt &amp; Watchdog Architecture</text>
+  <text x="623.0" y="920.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#fecdd3" text-anchor="start">• Priority Encoder: MEI (11, GPIO) &gt; MSI (3, IPI) &gt; MTI (7, 1 kHz CLINT)</text>
+  <text x="623.0" y="934.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#fecdd3" text-anchor="start">• Atomic Guest Entry: mret with MPIE=1 enables IRQs mid-Wasm/Thumb-2/GBA</text>
+  <text x="623.0" y="947.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="600" fill="#67e8f9" text-anchor="start">• 0-Cycle Host Context Protection: IRQ sets rf_bank&lt;=0, saves mode_key</text>
+  <text x="623.0" y="961.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="600" fill="#fde68a" text-anchor="start">• I16 Hardware Guest Cycle WDT (0x7C6): Traps infinite loops (mcause=26)</text>
+  <text x="623.0" y="974.9" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.0" font-weight="500" fill="#fda4af" text-anchor="start">• 64-Bit PMUs: mcycle, minstret, UOC_HITS/MISS, CSTACK, OOB, VPU, BPU, I$</text>
+  <text x="623.0" y="988.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.0" font-weight="500" fill="#fda4af" text-anchor="start">• Honest MISA (0x301) = 0x8000_0000_0000_1105 (bit 21 V cleared; FP64=0)</text>
+  <text x="623.0" y="1001.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#6ee7b7" text-anchor="start">• Live Silicon 1 kHz Tick ISR: 11.7–20.4 µs (Wasm) · 939c taskYIELD</text>
+  <text x="1201.0" y="905.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#67e8f9" text-anchor="start">Measured Area, Routing &amp; Verification Gains</text>
+  <text x="1201.0" y="920.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="600" fill="#67e8f9" text-anchor="start">• Deleted mcu_chimera_guest_pipe &amp; mcu_rv64i_alu (0 dup ALUs!)</text>
+  <text x="1201.0" y="934.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#6ee7b7" text-anchor="start">• Deleted Separate wloc_a/b_mem RF -&gt; Saved 4 BSRAMs via Banked u_id_rf</text>
+  <text x="1201.0" y="947.9" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.0" font-weight="600" fill="#fde68a" text-anchor="start">• Slashed Chimera FE: 24,266 -&gt; 9,903 LUT (-59.2%, 14 BSRAM, 0 Latch)</text>
+  <text x="1201.0" y="961.4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#e0f2fe" text-anchor="start">• Locked GW5AST-138 P&amp;R: 72,728 Logic (53%) · 174 BSRAM · 0 TNS</text>
+  <text x="1201.0" y="974.9" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.0" font-weight="500" fill="#6ee7b7" text-anchor="start">• 55nm ICsprout55 ASIC: Chimera-Nano = 19.09 kGE (23.5% of scalar W1)</text>
+  <text x="1201.0" y="988.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.0" font-weight="500" fill="#bae6fd" text-anchor="start">• 130nm IHP SG13G2 ASIC: Chimera-Nano = 20.25 kGE (87.02 kGE W1 total)</text>
+  <text x="1201.0" y="1001.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.0" font-weight="500" fill="#e0f2fe" text-anchor="start">• Single Verification Surface: All Guest Ops Share RV64IMACBV Backend</text>
+  <text x="36.0" y="44.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="19.5" font-weight="700" fill="#f8fafc" text-anchor="start">W1-Chimera-MCU — 6-Stage Overlapped Pipeline &amp; Unified Shared RV64IMACBV Backend</text>
+  <text x="36.0" y="67.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.0" font-weight="500" fill="#94a3b8" text-anchor="start">Zero Duplicate Guest Execution Units • 0-Cycle Native Bypass &amp; Microcoded Chimera-Nano Frontend Converge onto ONE Shared Backend</text>
+  <rect x="1594.7" y="30.0" width="121.3" height="28.0" rx="14" fill="#36230d" stroke="#fbbf24" stroke-width="1.3"/>
+  <text x="1655.4" y="48.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.4" font-weight="700" fill="#fff7ed" text-anchor="middle">1-cyc Posted STB</text>
+  <rect x="1436.9" y="30.0" width="147.8" height="28.0" rx="14" fill="#102b21" stroke="#34d399" stroke-width="1.3"/>
+  <text x="1510.8" y="48.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.4" font-weight="700" fill="#d1fae5" text-anchor="middle">1-cyc BPU ID Redirect</text>
+  <rect x="1271.0" y="30.0" width="155.9" height="28.0" rx="14" fill="#172d47" stroke="#60a5fa" stroke-width="1.3"/>
+  <text x="1348.9" y="48.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.4" font-weight="700" fill="#eff6ff" text-anchor="middle">0 Duplicate ALUs / RFs</text>
+  <rect x="1031.8" y="30.0" width="229.2" height="28.0" rx="14" fill="#0c2836" stroke="#22d3ee" stroke-width="1.3" filter="url(#glow-cyan)"/>
+  <text x="1146.4" y="48.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.4" font-weight="700" fill="#67e8f9" text-anchor="middle">★ Cyan Border = MosaicRV Innovation</text>
+  <text x="166.0" y="114.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" fill="#d1fae5" text-anchor="middle">STAGE 1 · IF1</text>
+  <text x="166.0" y="129.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.6" font-weight="500" fill="#86efac" text-anchor="middle">Addr Gen &amp; SRAM Launch</text>
+  <text x="438.0" y="114.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" fill="#67e8f9" text-anchor="middle">STAGE 2 · IF2 / FE</text>
+  <text x="438.0" y="129.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.6" font-weight="500" fill="#bae6fd" text-anchor="middle">L1 I$ · Align · Chimera FE</text>
+  <text x="784.0" y="114.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" fill="#eff6ff" text-anchor="middle">STAGE 3 · ID / RF</text>
+  <text x="784.0" y="129.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.6" font-weight="500" fill="#bfdbfe" text-anchor="middle">Decode &amp; Banked 512×64b RF</text>
+  <text x="1064.0" y="114.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" fill="#eff6ff" text-anchor="middle">STAGE 4 · EX / AGU</text>
+  <text x="1064.0" y="129.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.6" font-weight="500" fill="#bfdbfe" text-anchor="middle">Single Shared ALU + DSP MulDiv</text>
+  <text x="1361.0" y="114.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" fill="#f5f3ff" text-anchor="middle">STAGE 5 · MEM / VPU</text>
+  <text x="1361.0" y="129.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.6" font-weight="500" fill="#ddd6fe" text-anchor="middle">1.5-LSU · I08 Guard · VLEN=128</text>
+  <text x="1620.0" y="114.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" fill="#f8fafc" text-anchor="middle">STAGE 6 · WB</text>
+  <text x="1620.0" y="129.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.6" font-weight="500" fill="#94a3b8" text-anchor="middle">Registered Commit &amp; Retire</text>
+  <rect x="36.0" y="1068.0" width="1684.0" height="26.0" rx="6" fill="#0d131c" stroke="#263447" stroke-width="1.1"/>
+  <rect x="50.0" y="1075.0" width="12" height="12" rx="3" fill="#102b21" stroke="#34d399" stroke-width="1.4"/>
+  <text x="68.0" y="1084.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#cbd5e1" text-anchor="start">Native 0-Cycle Path</text>
+  <rect x="179.3" y="1075.0" width="12" height="12" rx="3" fill="#0d2a3a" stroke="#22d3ee" stroke-width="1.4" filter="url(#glow-cyan)"/>
+  <text x="197.3" y="1084.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#cbd5e1" text-anchor="start">★ Chimera-Nano / Banked-RF / Shared-ALU</text>
+  <rect x="418.4" y="1075.0" width="12" height="12" rx="3" fill="#172d47" stroke="#60a5fa" stroke-width="1.4"/>
+  <text x="436.4" y="1084.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#cbd5e1" text-anchor="start">Shared Scalar Backend</text>
+  <rect x="559.3" y="1075.0" width="12" height="12" rx="3" fill="#281b3d" stroke="#a78bfa" stroke-width="1.4"/>
+  <text x="577.3" y="1084.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#cbd5e1" text-anchor="start">Hard-DSP MulDiv &amp; VPU</text>
+  <rect x="711.7" y="1075.0" width="12" height="12" rx="3" fill="#36230d" stroke="#fbbf24" stroke-width="1.4"/>
+  <text x="729.7" y="1084.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#cbd5e1" text-anchor="start">1.5-LSU / L1 I$</text>
+  <rect x="816.4" y="1075.0" width="12" height="12" rx="3" fill="#3b1728" stroke="#fb7185" stroke-width="1.4"/>
+  <text x="834.4" y="1084.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.4" font-weight="600" fill="#cbd5e1" text-anchor="start">I08 Guard &amp; RTOS IRQ</text>
+  <text x="1708.0" y="1084.5" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#94a3b8" text-anchor="end">6-Stage Overlapped Pipeline · Unified RV64IMACBV Execution Backend · R01 == 0</text>
+</svg>

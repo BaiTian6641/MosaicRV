@@ -1,0 +1,4 @@
+rom,engine,status,insns,exp_insns,frames,r7,fb_crc,exp_crc,load_cyc,exec_cyc,cyc_per_frame,ips,uoc_hits,uoc_miss,uoc_hit_pct,l0_hits,l0_miss,l2_hits,l2_miss,bpu_preds,bpu_mispreds,bpu_acc_pct,isr_jitter_max_cyc,canary_corrupt,notes
+thumb.gba,wasm3_mit,N/A,,,,,,,,,,,0,0,,,,,,0,0,,,,Too slow for real-time SW Wasm emulation
+thumb.gba,chimera_wasm_hw,PASS,11196,11196,2,0,0x7CB92381,0x7CB92381,4885865,119790134,59895067,2336,11021753,1475846,88.19,2024998,369919,963245,65469,465844,115043,75.3,22207,0,
+hello.gba,chimera_wasm_hw,PASS,9677,9677,2,0,0x9FBB1937,0x9FBB1937,4948811,113726756,56863378,2127,10743541,1330232,88.98,1846927,329545,897514,55160,442261,109220,75.3,22207,0,
