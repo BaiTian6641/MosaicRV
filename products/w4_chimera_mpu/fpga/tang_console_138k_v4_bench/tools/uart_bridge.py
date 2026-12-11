@@ -428,14 +428,26 @@ def export_all_csvs(parsed: dict[str, Any], out_dir: str = CSV_DIR) -> list[str]
     with open(p3, "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["workload", "engine", "exec_cyc", "rel_vs_native", "result_hex", "status"])
-        # CoreMark & Dhrystone
+        # CoreMark (normalized per 1 iteration) & Dhrystone (normalized per 200-run pass)
         for bench in ("coremark", "dhrystone"):
-            nat_c = int(parsed["cmbench"].get((bench, "native_l0_on"), {}).get("exec_cyc", 0))
+            def _norm_cyc(row: dict[str, str]) -> int:
+                ec = int(row.get("exec_cyc", 0))
+                sc = int(row.get("score_x1000", 0))
+                if ec <= 0 or sc <= 0:
+                    return ec
+                if bench == "coremark":
+                    iters = max(1, round((sc * ec) / 1_000_000_000.0))
+                else:
+                    iters = max(1, round((sc * 1757.0 * ec) / 200_000_000_000.0))
+                return round(ec / iters)
+
+            nat_row = parsed["cmbench"].get((bench, "native_l0_on"), {})
+            nat_c = _norm_cyc(nat_row) if nat_row else 0
             for eng, label in (("native_l0_on", "native_rv64"), ("chimera_wasm_hw", "chimera_wasm_hw"),
                                ("chimera_thumb2_hw", "chimera_thumb2_hw"), ("wasm3_mit", "wasm3_mit")):
                 r = parsed["cmbench"].get((bench, eng))
                 if r:
-                    ec = int(r.get("exec_cyc", 0))
+                    ec = _norm_cyc(r)
                     rel = round(ec / nat_c, 3) if nat_c > 0 else 0.0
                     w.writerow([bench, label, ec, rel, r.get("sig"), r.get("status")])
         # 3D Cube

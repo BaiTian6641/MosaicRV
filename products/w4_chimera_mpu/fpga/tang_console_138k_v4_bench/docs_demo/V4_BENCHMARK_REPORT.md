@@ -14,7 +14,7 @@
 Mini Mosaic RV v4.1 eliminates every bottleneck identified in v4.0 while preserving 100% canonical MosaicRV IP reuse and closing **all 5/5 clocks at TRUE `0.000 ns` Setup & Hold TNS** on real physical `GW5AST-138B` silicon:
 
 1. **Dual-Issue In-Order `CORE_NPIPE` + IF1 Zero-Bubble BPU + Full `RV64B` & `Zicond` (`4.268 CoreMark/MHz`, `IPC = 1.129`):**
-   - Instantiates **two** unmodified canonical `rtl/core/mosaic_alu.sv` units (Pipe-0 `u_shared_alu` + Pipe-1 `u_p1_alu`) with full `RV64B` (`Zba/Zbb/Zbs`) and `Zicond`, paired with unmodified canonical `rtl/core/mosaic_branch_cmp.sv`, IF1 zero-bubble BPU prediction (`128-BTB`, `256-2b GShare`, `4-RAS`, **`96.8%` aggregate accuracy** on live silicon!), EX-stage 2-cycle branch resolution, and in-pipeline hard-DSP `MUL`/`DIV` (`16× MULTALU27X18`, zero pipeline exit/flush).
+   - Instantiates **two** unmodified canonical `rtl/core/mosaic_alu.sv` units (Pipe-0 `u_shared_alu` + Pipe-1 `u_p1_alu`) with full `RV64B` (`Zba/Zbb/Zbs`) and `Zicond`, paired with unmodified canonical `rtl/core/mosaic_branch_cmp.sv`, IF1 zero-bubble `MCU_PRED`-style BPU (`2W 512-BTB`, 3-Table `TAGE-Lite`, `64-iBTB`, `8-RAS`, **`96.8%` aggregate accuracy** on live silicon!), EX-stage 2-cycle branch resolution, and in-pipeline hard-DSP `MUL`/`DIV` (`16× MULTALU27X18`, zero pipeline exit/flush).
    - Achieves **`4.268 CoreMark/MHz`** (`IPC = 1.129`) on `-O3` (`RV64IMACB + Zicond`) and **`3.390 CoreMark/MHz`** (`IPC = 1.121`) on baseline `-O2` (`RV64IMAC`) — a **`5.2×–6.6×`** native CoreMark leap over v4.0 (`0.651 CM/MHz`)!
 2. **Tightly-Coupled Core-Internal `2 KiB` Canonical `mosaic_tile_l0` + Wide `256-bit` L0↔L2 Coupling + L2 Critical-Word-First (`1.12 cyc/op`):**
    - Moved unmodified canonical `rtl/core/mosaic_tile_l0.sv` (`2 KiB`, `.SETS(16)`, 2-way, 2-bank, 64B lines) directly inside `u_lsu_1p5` with **zero-load-use EX→MEM launch**, byte-accurate Posted STB store-to-load forwarding, and direct `256-bit` wide line-fill coupling from `tang_l2_cache_64k.sv`.
@@ -60,7 +60,7 @@ Raw tool outputs archived verbatim in [`results/evidence/gowin_v4_sta.tr`](../re
 |---|---:|---:|---:|---:|---:|---|
 | `u_cpu` (W1-Chimera-MCU v4.1 Core) | `66,096` | `7,517` | `18,698` | `95` | `20` | Dual-Issue RV64IMACB + IEEE-754 VPU + Pipelined Chimera FE |
 | ↳ `u_if_stage` (incl. `mcu_icache_32k`) | `3,826` | `290` | `1,844` | `17` | `0` | Dual-fetch IF1/IF2 + 32 KiB L1 I-Cache + dual RVC expander |
-| ↳ `u_bpu` | `1,784` | `217` | `861` | `9` | `0` | IF1 Zero-Bubble 128-BTB + 256-GShare BHT + 4-RAS |
+| ↳ `u_bpu` | `1,784` | `217` | `861` | `9` | `0` | IF1 Zero-Bubble `2W 512-BTB` + 3-Table `TAGE-Lite` + `64-iBTB` + `8-RAS` |
 | ↳ `u_id_rf` | `8,793` | `246` | `888` | `16` | `0` | Dual-Issue Decoder + 16-Bank `512×64b` 4R2W BSRAM GPR File |
 | ↳ `u_ex_stage` | `8,253` | `965` | `1,704` | `0` | `16` | **2×** Canonical `mosaic_alu` (`RV64B+Zicond`) + `mosaic_branch_cmp` + 16-DSP MulDiv |
 | ↳ `u_lsu_1p5` (incl. `u_tile_l0`) | `12,005` | `1,397` | `4,262` | `32` | `0` | Tightly-Coupled EX→MEM `2 KiB` Canonical `mosaic_tile_l0` + Posted STB + Inline `I08` |
@@ -132,8 +132,8 @@ Source CSV: [`results/csv/multi_isa_wasm_thumb2_native.csv`](../results/csv/mult
 
 | Workload | Native RV64 (cyc) | Chimera HW Wasm (cyc) | Chimera HW Thumb-2 (cyc) | `wasm3` MIT (cyc) | Golden Result / CRC |
 |---|---:|---:|---:|---:|---|
-| **CoreMark 1.0** | `1,474,726` (`-O2`) / `1,171,435` (`-O3`) | `2,276,473` (`1.54×` vs `-O2`) | `1,530,042` (`1.04×` vs `-O2`) | `10,928,199` (`7.41×`) | `0xE9F5E7141FD78E3A` |
-| **Dhrystone 2.2** | `314,084` (`-O2`) / `304,076` (`-O3`) | `1,341,980` (`4.27×`) | `2,574,841` (`8.20×`) | `5,358,659` (`17.06×`) | `0x6B705F33111484FF` |
+| **CoreMark 1.0** (per 1 iter) | `294,945` (`-O2`, 5 iters = `1,474,726`) / `234,287` (`-O3`) | `2,276,473` (`7.72×` vs `-O2`) | `1,530,042` (`5.19×` vs `-O2`) | `10,928,199` (`37.05×`) | `0xE9F5E7141FD78E3A` |
+| **Dhrystone 2.2** (per 200 runs) | `104,695` (`-O2`, 600 runs = `314,084`) / `101,359` (`-O3`) | `1,341,980` (`12.82×` vs `-O2`) | `2,574,841` (`24.59×` vs `-O2`) | `5,358,659` (`51.18×`) | `0x6B705F33111484FF` |
 | **3D Cube Render** | `316,770` (`65 FPS`) | **`988,361`** (`21 FPS`, **`8.25×`** vs `wasm3`) | — | `8,155,548` (`2.5 FPS`) | `0xEBC79F04` (`4386 px`) |
 | **VLEN=128 SIMD Vec** | `165,931` (RVV) / `42,517` (sca) | `532,571` (`v128`, **`2.49×`** vs `wasm3`) / `175,542` (sca) | — | `1,326,499` | `0x0D0588FC` |
 | **W3C Sieve + CRC** | — | **`427,446`** (**`6.19×`** faster) | — | `2,643,959` | `0xAF27F089` |

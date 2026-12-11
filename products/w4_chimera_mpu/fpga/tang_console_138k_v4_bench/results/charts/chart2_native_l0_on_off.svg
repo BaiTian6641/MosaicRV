@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="425" viewBox="0 0 900 425">
 <rect width="900" height="425" fill="#0B1020" rx="10"/>
 <text x="28" y="34" fill="#E2E8F0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="18" font-weight="700">Chart 2: Native RV64IMAC CoreMark &amp; Dhrystone — Canonical 2 KiB Tile-L0 ON vs OFF</text>
-<text x="28" y="54" fill="#94A3B8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">Holding 64 KiB Write-Back L2 @ 5-cycle hit latency + real 1 GiB DDR3 constant (2-cycle L0 warm hit)</text>
+<text x="28" y="54" fill="#94A3B8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">Holding 64 KiB Write-Back L2 @ 5-cycle hit latency + real 1 GiB DDR3 constant (EX→MEM 1-cycle L0 warm hit)</text>
 <rect x="30" y="70" width="12" height="12" fill="#10B981" rx="2"/>
-<text x="48" y="80" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">2 KiB mosaic_tile_l0 = ON (2-cyc hit)</text>
+<text x="48" y="80" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">2 KiB mosaic_tile_l0 = ON (1-cyc hit)</text>
 <rect x="315" y="70" width="12" height="12" fill="#64748B" rx="2"/>
 <text x="333" y="80" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">L0 = OFF (direct 5-cyc 64 KiB L2)</text>
 <rect x="45" y="100" width="390" height="268" fill="#121A2E" rx="6"/>

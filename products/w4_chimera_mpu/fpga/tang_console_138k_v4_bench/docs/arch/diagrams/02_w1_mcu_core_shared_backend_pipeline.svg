@@ -81,7 +81,7 @@
   <rect x="1520" y="98" width="200" height="40" rx="7" fill="#1a2332" stroke="#cbd5e1" stroke-width="1.2"/>
   <rect x="38.0" y="150.0" width="530.0" height="312.0" rx="12" fill="#0f231b" stroke="#245943" stroke-width="1.4"/>
   <text x="52.0" y="172.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#d1fae5" text-anchor="start">Native RV64IMACB + Zicond Path (mode_key == 0)</text>
-  <text x="52.0" y="187.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#86efac" text-anchor="start">0-Bubble IF1 BPU • 0-Cycle Bypass • 0.856 IPC / 2.97 CoreMark/MHz</text>
+  <text x="52.0" y="187.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#86efac" text-anchor="start">0-Bubble IF1 BPU • 0-Cycle Bypass • 1.129 IPC / 4.268 CoreMark/MHz</text>
   <rect x="470.0" y="159.0" width="86.0" height="20" rx="10" fill="#0b131e" stroke="#34d399" stroke-width="1.1"/>
   <text x="513.0" y="172.5" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.8" font-weight="700" fill="#d1fae5" text-anchor="middle">0-cyc Bypass</text>
   <rect x="38.0" y="476.0" width="530.0" height="298.0" rx="12" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="2.0" filter="url(#glow-cyan)"/>
@@ -114,12 +114,12 @@
   <rect x="52.0" y="654.0" width="244.0" height="106.0" rx="7" fill="#0d2a3a" stroke="#0ea5e9" stroke-width="1.25"/>
   <rect x="229.1" y="660.0" width="59.9" height="16.5" rx="8" fill="#0a111a" stroke="#22d3ee" stroke-width="1.0"/>
   <rect x="314.0" y="524.0" width="240.0" height="236.0" rx="7" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="1.8" filter="url(#glow-cyan)"/>
-  <rect x="492.2" y="530.0" width="54.8" height="16.5" rx="8" fill="#0a111a" stroke="#22d3ee" stroke-width="1.0"/>
+  <rect x="487.1" y="530.0" width="59.9" height="16.5" rx="8" fill="#0a111a" stroke="#22d3ee" stroke-width="1.0"/>
   <polygon points="582,284 634,324 634,576 582,616" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="2.2" filter="url(#glow-cyan)"/>
   <rect x="672.0" y="200.0" width="232.0" height="126.0" rx="7" fill="url(#blue-grad)" stroke="#60a5fa" stroke-width="1.25"/>
   <rect x="849.0" y="206.0" width="48.0" height="16.5" rx="8" fill="#0a111a" stroke="#60a5fa" stroke-width="1.0"/>
   <rect x="672.0" y="340.0" width="232.0" height="206.0" rx="7" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="1.8" filter="url(#glow-cyan)"/>
-  <rect x="842.2" y="346.0" width="54.8" height="16.5" rx="8" fill="#0a111a" stroke="#22d3ee" stroke-width="1.0"/>
+  <rect x="847.3" y="346.0" width="49.7" height="16.5" rx="8" fill="#0a111a" stroke="#22d3ee" stroke-width="1.0"/>
   <rect x="672.0" y="560.0" width="232.0" height="198.0" rx="7" fill="#1a2332" stroke="#475569" stroke-width="1.25"/>
   <rect x="837.1" y="566.0" width="59.9" height="16.5" rx="8" fill="#0a111a" stroke="#cbd5e1" stroke-width="1.0"/>
   <rect x="932.0" y="200.0" width="264.0" height="184.0" rx="7" fill="url(#innov-grad)" stroke="#22d3ee" stroke-width="1.8" filter="url(#glow-cyan)"/>
@@ -167,9 +167,9 @@
   <text x="168.0" y="283.8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#fde68a" text-anchor="middle">0x2000_*/0x4000_* -&gt; 32 KiB L1 I$</text>
   <text x="249.6" y="335.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#d1fae5" text-anchor="middle">0-Bubble</text>
   <text x="168.0" y="357.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#d1fae5" text-anchor="middle">mcu_bpu (Zero-Bubble IF1)</text>
-  <text x="168.0" y="373.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#86efac" text-anchor="middle">128-BTB (51b, 2× SDPX9B)</text>
-  <text x="168.0" y="387.1" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#86efac" text-anchor="middle">256-Entry 2b GShare BHT (pc^ghr)</text>
-  <text x="168.0" y="400.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#a7f3d0" text-anchor="middle">4-Entry Spec + Arch Shadow RAS</text>
+  <text x="168.0" y="373.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#86efac" text-anchor="middle">2W 512-BTB (50b) + 64-Entry iBTB</text>
+  <text x="168.0" y="387.1" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#86efac" text-anchor="middle">3-Table TAGE-Lite (T0/T1/T2, 16b GHR)</text>
+  <text x="168.0" y="400.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#a7f3d0" text-anchor="middle">8-Entry Spec + Arch Shadow RAS</text>
   <text x="168.0" y="414.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#6ee7b7" text-anchor="middle">0-Bubble IF1 Taken Redirect!</text>
   <text x="168.0" y="428.2" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#fde68a" text-anchor="middle">64b BPU_PREDS / MISPREDS PMU</text>
   <text x="517.0" y="215.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#fff7ed" text-anchor="middle">1-cyc Hit</text>
@@ -195,7 +195,7 @@
   <text x="174.0" y="717.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#6ee7b7" text-anchor="middle">1-cyc Warm Hit (96–98% Hit Rate)</text>
   <text x="174.0" y="731.6" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#bae6fd" text-anchor="middle">12b Generation Epoch 1-cyc Flush</text>
   <text x="174.0" y="745.3" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#fde68a" text-anchor="middle">64b UOC_HITS64 / UOC_MISS64</text>
-  <text x="519.6" y="541.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#67e8f9" text-anchor="middle">9.9k LUT</text>
+  <text x="517.0" y="541.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#67e8f9" text-anchor="middle">11.8k LUT</text>
   <text x="325.0" y="582.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#67e8f9" text-anchor="start">mcu_chimera_ucode_seq</text>
   <text x="325.0" y="598.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="600" fill="#67e8f9" text-anchor="start">Compact R01=0 Macro Sequencer</text>
   <text x="325.0" y="612.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e0f2fe" text-anchor="start">Single-µop: 1-shot Direct Emit</text>
@@ -210,24 +210,23 @@
   <text x="608.0" y="444.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.4" font-weight="700" fill="#e0f2fe" text-anchor="middle">UNIFIED</text>
   <text x="608.0" y="458.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.4" font-weight="700" fill="#e0f2fe" text-anchor="middle">ISSUE</text>
   <text x="608.0" y="472.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.4" font-weight="700" fill="#67e8f9" text-anchor="middle">MUX</text>
-  <text x="608.0" y="492.0" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="7.8" font-weight="600" fill="#94a3b8" text-anchor="middle">mode</text>
-  <text x="608.0" y="504.0" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="7.8" font-weight="600" fill="#94a3b8" text-anchor="middle">_key</text>
+  <text x="608.0" y="496.0" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="7.2" font-weight="600" fill="#94a3b8" text-anchor="middle">mode_key</text>
   <text x="873.0" y="217.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#eff6ff" text-anchor="middle">2-Wide</text>
   <text x="788.0" y="244.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#eff6ff" text-anchor="middle">Dual mosaic_decoder + RV64B</text>
   <text x="788.0" y="260.2" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#6ee7b7" text-anchor="middle">Full Zba/Zbb/Zbs + Zicond in NPIPE!</text>
   <text x="788.0" y="273.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#dbeafe" text-anchor="middle">RV64A + Zabha + Zacas Overlay</text>
   <text x="788.0" y="287.6" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#ddd6fe" text-anchor="middle">RVV 1.0 vsetvli / vill / OP-V</text>
   <text x="788.0" y="301.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="600" fill="#67e8f9" text-anchor="middle">Direct 1 µop/c Guest Injection!</text>
-  <text x="869.6" y="357.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#67e8f9" text-anchor="middle">+0 BSRAM</text>
+  <text x="872.1" y="357.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#67e8f9" text-anchor="middle">4R2W RF</text>
   <text x="788.0" y="397.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#67e8f9" text-anchor="middle">★ Banked u_id_rf (512 × 64b)</text>
-  <text x="788.0" y="412.8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#67e8f9" text-anchor="middle">SAME 4× SDPX9B (+0 BSRAMs!)</text>
+  <text x="788.0" y="412.8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#67e8f9" text-anchor="middle">16× SDPX9B 4R2W Dual-Issue RF</text>
   <text x="788.0" y="426.5" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#fde68a" text-anchor="middle">Addr: {rf_bank[3:0], reg[4:0]}</text>
   <text x="788.0" y="440.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#6ee7b7" text-anchor="middle">Bank 0: Host / FreeRTOS (0-cyc IRQ)</text>
   <text x="788.0" y="453.9" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e0f2fe" text-anchor="middle">Bank 1: Guest Work &amp; Stack-RAT</text>
   <text x="788.0" y="467.6" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#bae6fd" text-anchor="middle">  x24..27 TOS0..3 + ostack_mem</text>
   <text x="788.0" y="481.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e0f2fe" text-anchor="middle">Banks 2..15: 14 Guest Call Frames</text>
   <text x="788.0" y="495.0" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#bae6fd" text-anchor="middle">  Bank 2 [0..15] = Thumb-2 r0..r15</text>
-  <text x="788.0" y="508.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e0f2fe" text-anchor="middle">2R1W Sync Read + Bypass FFs</text>
+  <text x="788.0" y="508.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e0f2fe" text-anchor="middle">4R2W Sync Read + Bypass FFs</text>
   <text x="867.0" y="577.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#f8fafc" text-anchor="middle">4-Tap Fwd</text>
   <text x="788.0" y="620.1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#f8fafc" text-anchor="middle">Hazard &amp; 4-Tap Forwarding</text>
   <text x="788.0" y="635.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="600" fill="#fde68a" text-anchor="middle">Priority Bypass to EX Inputs:</text>
@@ -353,7 +352,7 @@
   <text x="784.0" y="114.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" fill="#eff6ff" text-anchor="middle">STAGE 3 · ID / RF</text>
   <text x="784.0" y="129.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.6" font-weight="500" fill="#bfdbfe" text-anchor="middle">Decode &amp; Banked 512×64b RF</text>
   <text x="1064.0" y="114.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" fill="#eff6ff" text-anchor="middle">STAGE 4 · EX / AGU</text>
-  <text x="1064.0" y="129.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.6" font-weight="500" fill="#bfdbfe" text-anchor="middle">Single Shared ALU + DSP MulDiv</text>
+  <text x="1064.0" y="129.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.6" font-weight="500" fill="#bfdbfe" text-anchor="middle">2× Canonical ALU + DSP MulDiv</text>
   <text x="1361.0" y="114.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" fill="#f5f3ff" text-anchor="middle">STAGE 5 · MEM / VPU</text>
   <text x="1361.0" y="129.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8.6" font-weight="500" fill="#ddd6fe" text-anchor="middle">1.5-LSU · I08 Guard · VLEN=128</text>
   <text x="1620.0" y="114.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="700" fill="#f8fafc" text-anchor="middle">STAGE 6 · WB</text>

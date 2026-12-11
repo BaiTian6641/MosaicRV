@@ -153,14 +153,14 @@ def chart2_native_l0_on_off() -> str:
     out = svg_header(
         w, h,
         "Chart 2: Native RV64IMAC CoreMark & Dhrystone — Canonical 2 KiB Tile-L0 ON vs OFF",
-        "Holding 64 KiB Write-Back L2 @ 5-cycle hit latency + real 1 GiB DDR3 constant (2-cycle L0 warm hit)",
+        "Holding 64 KiB Write-Back L2 @ 5-cycle hit latency + real 1 GiB DDR3 constant (EX→MEM 1-cycle L0 warm hit)",
     )
     by_key = {(r["benchmark"], r["l0_state"]): r for r in rows}
     y_top, y_bot = 112, 336
     plot_h = y_bot - y_top
 
     out.append(f'<rect x="30" y="70" width="12" height="12" fill="{PALETTE["chim_wasm"]}" rx="2"/>')
-    out.append(f'<text x="48" y="80" fill="{PALETTE["text"]}" font-family="ui-sans-serif,sans-serif" font-size="11">2 KiB mosaic_tile_l0 = ON (2-cyc hit)</text>')
+    out.append(f'<text x="48" y="80" fill="{PALETTE["text"]}" font-family="ui-sans-serif,sans-serif" font-size="11">2 KiB mosaic_tile_l0 = ON (1-cyc hit)</text>')
     out.append(f'<rect x="315" y="70" width="12" height="12" fill="{PALETTE["l0_off"]}" rx="2"/>')
     out.append(f'<text x="333" y="80" fill="{PALETTE["text"]}" font-family="ui-sans-serif,sans-serif" font-size="11">L0 = OFF (direct 5-cyc 64 KiB L2)</text>')
 
@@ -227,10 +227,12 @@ def chart3_multi_isa_wasm_thumb2_native() -> str:
     y1 = cur_y + 4.0
     h = int(y1 + 56)
 
+    sw_row = next((r for r in rows if r["workload"] == "3d_cube" and r["engine"] == "sw_interp"), None)
+    sw_m = (int(sw_row["exec_cyc"]) / 1e6) if sw_row else 16.6
     out = svg_header(
         w, h,
         "Chart 3: Multi-ISA Execution Spectrum — Native RV64 vs Chimera-Nano HW vs wasm3",
-        "Log10 cycle counts across 10 live workloads on the exact same R01==0 silicon (lower is faster; sw_interp 37.1M in CSV)",
+        f"Log10 normalized per-pass cycle counts across 10 live workloads on R01==0 silicon (lower is faster; sw_interp {sw_m:.1f}M in CSV)",
     )
     lx = 28
     for e, c in eng_colors.items():
