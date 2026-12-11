@@ -66,10 +66,10 @@ def write_svg(filename: str, lines: list[str]) -> str:
 
 def chart1_coremark_dhrystone_4way() -> str:
     rows = read_csv("coremark_dhrystone_4way.csv")
-    w, h = 920, 480
+    w, h = 960, 480
     out = svg_header(
         w, h,
-        "Chart 1: Standard CoreMark 1.0 & Dhrystone 2.2 — 4-Way Cross-ISA Silicon Performance",
+        "Chart 1: Standard CoreMark 1.0 & Dhrystone 2.2 — 4-Way Cross-ISA Performance",
         "Tang Console 138K GW5AST-138 @ 25.00 MHz | 2 KiB L0 + 64 KiB 5-cyc L2 + 1 GiB DDR3 | Bit-Exact vs Spike & V8",
     )
     eng_order = [
@@ -81,111 +81,106 @@ def chart1_coremark_dhrystone_4way() -> str:
     data = {(r["benchmark"], r["engine"]): float(r["score_per_mhz"]) for r in rows}
     cycs = {(r["benchmark"], r["engine"]): int(r["exec_cyc"]) for r in rows}
 
-    # Two side-by-side panels: CoreMark/MHz (left) & DMIPS/MHz (right)
     panels = [
-        ("coremark",  "EEMBC CoreMark 1.0 (CoreMark/MHz)", 50,  430),
-        ("dhrystone", "Dhrystone 2.2 (DMIPS/MHz)",         490, 870),
+        ("coremark",  "EEMBC CoreMark 1.0 (CoreMark/MHz)", 45,  460, 0.80, "{:.2f}"),
+        ("dhrystone", "Dhrystone 2.2 (DMIPS/MHz)",         500, 915, 0.06, "{:.3f}"),
     ]
-    y_top, y_bot = 110, 395
+    y_top, y_bot = 112, 378
     plot_h = y_bot - y_top
 
-    # Legend
     lx = 28
     for _, lbl, col in eng_order:
         out.append(f'<rect x="{lx}" y="70" width="12" height="12" fill="{col}" rx="2"/>')
         out.append(f'<text x="{lx + 18}" y="80" fill="{PALETTE["text"]}" font-family="ui-sans-serif,sans-serif" font-size="11">{html.escape(lbl)}</text>')
-        lx += 210
+        lx += 220
 
-    for bench, ptitle, x0, x1 in panels:
+    for bench, ptitle, x0, x1, vmax_fixed, tick_fmt in panels:
         pw = x1 - x0
-        out.append(f'<rect x="{x0}" y="{y_top - 10}" width="{pw}" height="{plot_h + 20}" fill="{PALETTE["panel"]}" rx="6"/>')
+        out.append(f'<rect x="{x0}" y="{y_top - 12}" width="{pw}" height="{plot_h + 56}" fill="{PALETTE["panel"]}" rx="6"/>')
         out.append(f'<text x="{x0 + pw/2:.1f}" y="{y_top + 8}" text-anchor="middle" fill="{PALETTE["text"]}" font-family="ui-sans-serif,sans-serif" font-size="13" font-weight="600">{html.escape(ptitle)}</text>')
         vals = [data.get((bench, e), 0.0) for e, _, _ in eng_order]
-        vmax = max(vals) if vals and max(vals) > 0 else 1.0
-        vmax_nice = vmax * 1.22
+        vmax_nice = max(vmax_fixed, (max(vals) * 1.18) if vals else 1.0)
 
-        # Gridlines
         for g in range(5):
-            yv = y_bot - (plot_h - 30) * g / 4.0
+            yv = y_bot - (plot_h - 34) * g / 4.0
             tick = vmax_nice * g / 4.0
-            out.append(f'<line x1="{x0 + 38}" y1="{yv:.1f}" x2="{x1 - 12}" y2="{yv:.1f}" stroke="{PALETTE["grid"]}" stroke-dasharray="3,3"/>')
-            out.append(f'<text x="{x0 + 34}" y="{yv + 4:.1f}" text-anchor="end" fill="{PALETTE["subtext"]}" font-family="monospace" font-size="10">{tick:.2f}</text>')
+            out.append(f'<line x1="{x0 + 48}" y1="{yv:.1f}" x2="{x1 - 14}" y2="{yv:.1f}" stroke="{PALETTE["grid"]}" stroke-dasharray="3,3"/>')
+            out.append(f'<text x="{x0 + 44}" y="{yv + 4:.1f}" text-anchor="end" fill="{PALETTE["subtext"]}" font-family="monospace" font-size="10">{tick_fmt.format(tick)}</text>')
 
-        bw = (pw - 70) / len(eng_order)
+        bw = (pw - 74) / len(eng_order)
         for i, (eng, lbl, col) in enumerate(eng_order):
             val = data.get((bench, eng), 0.0)
             cyc = cycs.get((bench, eng), 0)
-            bh = (val / vmax_nice) * (plot_h - 30)
-            bx = x0 + 46 + i * bw + 6
+            bh = (val / vmax_nice) * (plot_h - 34)
+            bx = x0 + 54 + i * bw + 6
             by = y_bot - bh
             out.append(f'<rect x="{bx:.1f}" y="{by:.1f}" width="{bw - 14:.1f}" height="{bh:.1f}" fill="{col}" rx="4"/>')
             out.append(f'<text x="{bx + (bw-14)/2:.1f}" y="{by - 6:.1f}" text-anchor="middle" fill="{PALETTE["text"]}" font-family="monospace" font-size="11" font-weight="700">{val:.3f}</text>')
             short = lbl.split()[-1]
-            out.append(f'<text x="{bx + (bw-14)/2:.1f}" y="{y_bot + 16}" text-anchor="middle" fill="{PALETTE["subtext"]}" font-family="ui-sans-serif,sans-serif" font-size="10">{html.escape(short)}</text>')
-            out.append(f'<text x="{bx + (bw-14)/2:.1f}" y="{y_bot + 30}" text-anchor="middle" fill="{PALETTE["axis"]}" font-family="monospace" font-size="9">{cyc/1e6:.2f}M cyc</text>')
+            out.append(f'<text x="{bx + (bw-14)/2:.1f}" y="{y_bot + 18}" text-anchor="middle" fill="{PALETTE["subtext"]}" font-family="ui-sans-serif,sans-serif" font-size="10">{html.escape(short)}</text>')
+            out.append(f'<text x="{bx + (bw-14)/2:.1f}" y="{y_bot + 32}" text-anchor="middle" fill="{PALETTE["axis"]}" font-family="monospace" font-size="9">{cyc/1e6:.2f}M cyc</text>')
 
-    # Speedup annotation footer
     cm_m3 = cycs.get(("coremark", "wasm3_mit"), 0)
     cm_hw = cycs.get(("coremark", "chimera_wasm_hw"), 1)
     dh_m3 = cycs.get(("dhrystone", "wasm3_mit"), 0)
     dh_hw = cycs.get(("dhrystone", "chimera_wasm_hw"), 1)
     note = (f"Chimera-Nano HW Wasm vs Unmodified wasm3 (MIT): "
             f"CoreMark {cm_m3/cm_hw:.2f}x faster | Dhrystone {dh_m3/dh_hw:.2f}x faster (exact same .wasm binaries!)")
-    out.append(f'<text x="460" y="458" text-anchor="middle" fill="{PALETTE["chim_wasm"]}" font-family="ui-sans-serif,sans-serif" font-size="12" font-weight="600">{html.escape(note)}</text>')
+    out.append(f'<text x="480" y="458" text-anchor="middle" fill="{PALETTE["chim_wasm"]}" font-family="ui-sans-serif,sans-serif" font-size="12" font-weight="600">{html.escape(note)}</text>')
     return write_svg("chart1_coremark_dhrystone_4way.svg", out)
 
 
 def chart2_native_l0_on_off() -> str:
     rows = read_csv("native_l0_ablation.csv")
-    w, h = 860, 440
+    w, h = 900, 425
     out = svg_header(
         w, h,
         "Chart 2: Native RV64IMAC CoreMark & Dhrystone — Canonical 2 KiB Tile-L0 ON vs OFF",
         "Holding 64 KiB Write-Back L2 @ 5-cycle hit latency + real 1 GiB DDR3 constant (2-cycle L0 warm hit)",
     )
     by_key = {(r["benchmark"], r["l0_state"]): r for r in rows}
-    y_top, y_bot = 110, 355
+    y_top, y_bot = 112, 336
     plot_h = y_bot - y_top
 
     out.append(f'<rect x="30" y="70" width="12" height="12" fill="{PALETTE["chim_wasm"]}" rx="2"/>')
     out.append(f'<text x="48" y="80" fill="{PALETTE["text"]}" font-family="ui-sans-serif,sans-serif" font-size="11">2 KiB mosaic_tile_l0 = ON (2-cyc hit)</text>')
-    out.append(f'<rect x="310" y="70" width="12" height="12" fill="{PALETTE["l0_off"]}" rx="2"/>')
-    out.append(f'<text x="328" y="80" fill="{PALETTE["text"]}" font-family="ui-sans-serif,sans-serif" font-size="11">L0 = OFF (direct 5-cyc 64 KiB L2)</text>')
+    out.append(f'<rect x="315" y="70" width="12" height="12" fill="{PALETTE["l0_off"]}" rx="2"/>')
+    out.append(f'<text x="333" y="80" fill="{PALETTE["text"]}" font-family="ui-sans-serif,sans-serif" font-size="11">L0 = OFF (direct 5-cyc 64 KiB L2)</text>')
 
     panels = [
-        ("coremark",  "Native CoreMark 1.0 (Cycles, Lower=Better)",  55,  415),
-        ("dhrystone", "Native Dhrystone 2.2 (Cycles, Lower=Better)", 465, 825),
+        ("coremark",  "Native CoreMark 1.0 (Cycles, Lower=Better)",  45,  435, 2000000),
+        ("dhrystone", "Native Dhrystone 2.2 (Cycles, Lower=Better)", 465, 855, 2500000),
     ]
-    for bench, ptitle, x0, x1 in panels:
+    for bench, ptitle, x0, x1, vmax_fixed in panels:
         pw = x1 - x0
-        out.append(f'<rect x="{x0}" y="{y_top - 10}" width="{pw}" height="{plot_h + 20}" fill="{PALETTE["panel"]}" rx="6"/>')
+        out.append(f'<rect x="{x0}" y="{y_top - 12}" width="{pw}" height="{plot_h + 44}" fill="{PALETTE["panel"]}" rx="6"/>')
         out.append(f'<text x="{x0 + pw/2:.1f}" y="{y_top + 8}" text-anchor="middle" fill="{PALETTE["text"]}" font-family="ui-sans-serif,sans-serif" font-size="12" font-weight="600">{html.escape(ptitle)}</text>')
         r_on  = by_key.get((bench, "L0_ON_2KiB"), {})
         r_off = by_key.get((bench, "L0_OFF"), {})
         c_on  = int(r_on.get("exec_cyc", 0))
         c_off = int(r_off.get("exec_cyc", 0))
-        vmax  = max(c_on, c_off, 1) * 1.25
+        vmax  = max(vmax_fixed, max(c_on, c_off, 1) * 1.15)
+        for g in range(5):
+            yv = y_bot - (plot_h - 38) * g / 4.0
+            tick = vmax * g / 4.0
+            out.append(f'<line x1="{x0 + 50}" y1="{yv:.1f}" x2="{x1 - 14}" y2="{yv:.1f}" stroke="{PALETTE["grid"]}" stroke-dasharray="3,3"/>')
+            out.append(f'<text x="{x0 + 46}" y="{yv + 4:.1f}" text-anchor="end" fill="{PALETTE["subtext"]}" font-family="monospace" font-size="9.5">{tick/1e6:.2f}M</text>')
         for i, (lbl, c, col) in enumerate([("L0=ON (2 KiB)", c_on, PALETTE["chim_wasm"]), ("L0=OFF (5-cyc L2)", c_off, PALETTE["l0_off"])]):
-            bh = (c / vmax) * (plot_h - 45)
-            bx = x0 + 60 + i * 130
+            bh = (c / vmax) * (plot_h - 38)
+            bx = x0 + 82 + i * 145
             by = y_bot - bh
-            out.append(f'<rect x="{bx}" y="{by:.1f}" width="92" height="{bh:.1f}" fill="{col}" rx="4"/>')
-            out.append(f'<text x="{bx + 46}" y="{by - 6:.1f}" text-anchor="middle" fill="{PALETTE["text"]}" font-family="monospace" font-size="11" font-weight="700">{c:,}</text>')
-            out.append(f'<text x="{bx + 46}" y="{y_bot + 16}" text-anchor="middle" fill="{PALETTE["subtext"]}" font-family="ui-sans-serif,sans-serif" font-size="10">{html.escape(lbl)}</text>')
+            out.append(f'<rect x="{bx}" y="{by:.1f}" width="96" height="{bh:.1f}" fill="{col}" rx="4"/>')
+            out.append(f'<text x="{bx + 48}" y="{by - 6:.1f}" text-anchor="middle" fill="{PALETTE["text"]}" font-family="monospace" font-size="11" font-weight="700">{c:,}</text>')
+            out.append(f'<text x="{bx + 48}" y="{y_bot + 18}" text-anchor="middle" fill="{PALETTE["subtext"]}" font-family="ui-sans-serif,sans-serif" font-size="10">{html.escape(lbl)}</text>')
         sp = float(r_on.get("l0_speedup_vs_off", 1.0)) if r_on else 1.0
         hp = float(r_on.get("l0_hit_pct", 0.0)) if r_on else 0.0
-        out.append(f'<text x="{x0 + pw/2:.1f}" y="{y_bot + 38}" text-anchor="middle" fill="{PALETTE["cyan"]}" font-family="ui-sans-serif,sans-serif" font-size="12" font-weight="700">L0 Speedup: {sp:.2f}x | L0 Hit Rate: {hp:.1f}%</text>')
+        out.append(f'<text x="{x0 + pw/2:.1f}" y="{y_bot + 54}" text-anchor="middle" fill="{PALETTE["cyan"]}" font-family="ui-sans-serif,sans-serif" font-size="12" font-weight="700">L0 Speedup: {sp:.2f}x | L0 Hit Rate: {hp:.1f}%</text>')
     return write_svg("chart2_native_l0_on_off.svg", out)
 
 
 def chart3_multi_isa_wasm_thumb2_native() -> str:
     rows = read_csv("multi_isa_wasm_thumb2_native.csv")
-    w, h = 940, 520
-    out = svg_header(
-        w, h,
-        "Chart 3: Multi-ISA Execution Spectrum — Native RV64IMAC vs Chimera-Nano HW (Wasm/Thumb-2) vs wasm3",
-        "Log-scale cycle counts across 10 workloads on the exact same R01==0 silicon (lower is faster)",
-    )
+    w = 1040
     workloads = ["coremark", "dhrystone", "3d_cube", "vec_simd", "sieve_crc", "matmul_int", "fib25", "dot64", "crc32c", "bsort32"]
     present_wl = [wl for wl in workloads if any(r["workload"] == wl for r in rows)]
     eng_colors = {
@@ -201,43 +196,65 @@ def chart3_multi_isa_wasm_thumb2_native() -> str:
         if r["workload"] in by_wl and r["engine"] in eng_colors:
             by_wl[r["workload"]].append(r)
 
+    bar_h = 11.0
+    bar_gap = 3.0
+    grp_pad = 12.0
+    y0 = 102.0
+    cur_y = y0 + 10.0
+    group_pos: list[tuple[str, float, float, list[dict[str, str]]]] = []
+    for wl in present_wl:
+        items = by_wl[wl]
+        gh = len(items) * (bar_h + bar_gap) - bar_gap
+        group_pos.append((wl, cur_y, gh, items))
+        cur_y += gh + grp_pad
+    y1 = cur_y + 4.0
+    h = int(y1 + 56)
+
+    out = svg_header(
+        w, h,
+        "Chart 3: Multi-ISA Execution Spectrum — Native RV64 vs Chimera-Nano HW vs wasm3",
+        "Log10 cycle counts across 10 live workloads on the exact same R01==0 silicon (lower is faster; sw_interp 37.1M in CSV)",
+    )
     lx = 28
     for e, c in eng_colors.items():
         out.append(f'<rect x="{lx}" y="70" width="11" height="11" fill="{c}" rx="2"/>')
-        out.append(f'<text x="{lx + 15}" y="80" fill="{PALETTE["text"]}" font-family="ui-sans-serif,sans-serif" font-size="10">{e}</text>')
-        lx += 148
+        out.append(f'<text x="{lx + 15}" y="80" fill="{PALETTE["text"]}" font-family="ui-sans-serif,sans-serif" font-size="10.5">{e}</text>')
+        lx += 164
 
-    x0, x1, y0, y1 = 120, 900, 100, 485
+    x0, x1 = 125.0, 998.0
+    plot_w = x1 - x0 - 95.0
     out.append(f'<rect x="{x0}" y="{y0}" width="{x1 - x0}" height="{y1 - y0}" fill="{PALETTE["panel"]}" rx="6"/>')
-    log_min, log_max = 2.0, 8.5  # 10^2 .. 3e8 cycles
+    log_min, log_max = 2.0, 8.2
     for exp in range(2, 9):
-        gx = x0 + (exp - log_min) / (log_max - log_min) * (x1 - x0 - 20)
+        if exp > log_max:
+            continue
+        gx = x0 + (exp - log_min) / (log_max - log_min) * plot_w
         out.append(f'<line x1="{gx:.1f}" y1="{y0}" x2="{gx:.1f}" y2="{y1}" stroke="{PALETTE["grid"]}" stroke-dasharray="3,3"/>')
-        out.append(f'<text x="{gx:.1f}" y="{y1 + 16}" text-anchor="middle" fill="{PALETTE["subtext"]}" font-family="monospace" font-size="10">10^{exp}</text>')
+        out.append(f'<text x="{gx:.1f}" y="{y1 + 17:.1f}" text-anchor="middle" fill="{PALETTE["subtext"]}" font-family="monospace" font-size="10">10^{exp}</text>')
 
-    row_h = (y1 - y0 - 16) / max(len(present_wl), 1)
-    for wi, wl in enumerate(present_wl):
-        ry = y0 + 10 + wi * row_h
-        out.append(f'<text x="{x0 - 10}" y="{ry + row_h/2 + 4:.1f}" text-anchor="end" fill="{PALETTE["text"]}" font-family="monospace" font-size="11" font-weight="600">{html.escape(wl)}</text>')
-        items = by_wl[wl]
-        bh = max(4.0, (row_h - 8) / max(len(items), 1) - 1.5)
+    for idx, (wl, gy, gh, items) in enumerate(group_pos):
+        if idx > 0:
+            out.append(f'<line x1="{x0 + 4}" y1="{gy - grp_pad/2:.1f}" x2="{x1 - 4}" y2="{gy - grp_pad/2:.1f}" stroke="{PALETTE["grid"]}" opacity="0.45"/>')
+        out.append(f'<text x="{x0 - 10:.1f}" y="{gy + gh/2 + 4:.1f}" text-anchor="end" fill="{PALETTE["text"]}" font-family="monospace" font-size="11" font-weight="600">{html.escape(wl)}</text>')
         for bi, it in enumerate(items):
             cyc = max(int(it["exec_cyc"]), 100)
             lv = max(log_min, min(log_max, math.log10(cyc)))
-            bw = (lv - log_min) / (log_max - log_min) * (x1 - x0 - 20)
-            by = ry + 3 + bi * (bh + 1.5)
+            bw = (lv - log_min) / (log_max - log_min) * plot_w
+            by = gy + bi * (bar_h + bar_gap)
             col = eng_colors.get(it["engine"], PALETTE["axis"])
-            out.append(f'<rect x="{x0}" y="{by:.1f}" width="{bw:.1f}" height="{bh:.1f}" fill="{col}" rx="2"/>')
-            out.append(f'<text x="{x0 + bw + 5:.1f}" y="{by + bh - 1:.1f}" fill="{PALETTE["subtext"]}" font-family="monospace" font-size="9">{cyc:,}</text>')
+            out.append(f'<rect x="{x0:.1f}" y="{by:.1f}" width="{bw:.1f}" height="{bar_h:.1f}" fill="{col}" rx="2"/>')
+            out.append(f'<text x="{x0 + bw + 6:.1f}" y="{by + bar_h - 1.5:.1f}" fill="{PALETTE["subtext"]}" font-family="monospace" font-size="9.5">{cyc:,}</text>')
+
+    out.append(f'<text x="{w/2:.1f}" y="{h - 14}" text-anchor="middle" fill="{PALETTE["subtext"]}" font-family="ui-sans-serif,sans-serif" font-size="11">Execution Cycles (Log10 Scale, Uniform Bar Pitch, Bit-Exact Verified)</text>')
     return write_svg("chart3_multi_isa_wasm_thumb2_native.svg", out)
 
 
 def chart4_cache_hierarchy_stress() -> str:
     rows = read_csv("cache_stress_sweep.csv")
-    w, h = 940, 480
+    w, h = 960, 480
     out = svg_header(
         w, h,
-        "Chart 4: 4-Combo Memory Hierarchy Latency Sweep (512 B .. 1 MiB Pointer Chase @ L2_LAT=5)",
+        "Chart 4: 4-Combo Memory Hierarchy Latency Sweep (512 B .. 1 MiB @ L2_LAT=5)",
         "Exposing 2 KiB Canonical Tile-L0 knee, 64 KiB Write-Back L2 knee, and real 1 GiB H5TQ4G63EFR-RDC DDR3 floor",
     )
     tiers = [
@@ -257,17 +274,16 @@ def chart4_cache_hierarchy_stress() -> str:
     for _, lbl, col in tiers:
         out.append(f'<rect x="{lx}" y="70" width="12" height="4" fill="{col}" rx="1"/>')
         out.append(f'<text x="{lx + 16}" y="76" fill="{PALETTE["text"]}" font-family="ui-sans-serif,sans-serif" font-size="10">{html.escape(lbl)}</text>')
-        lx += 225
+        lx += 228
 
-    x0, x1, y0, y1 = 75, 905, 98, 420
+    x0, x1, y0, y1 = 75, 920, 98, 418
     out.append(f'<rect x="{x0}" y="{y0}" width="{x1 - x0}" height="{y1 - y0}" fill="{PALETTE["panel"]}" rx="6"/>')
     all_ws = sorted({ws for plist in pts.values() for ws, _ in plist}) or [512, 1048576]
     all_y  = [y for plist in pts.values() for _, y in plist] or [50.0]
     lx_min = math.log2(min(all_ws))
     lx_max = math.log2(max(all_ws)) if max(all_ws) > min(all_ws) else lx_min + 1.0
-    ymax   = max(all_y) * 1.15
+    ymax   = max(200.0, math.ceil(max(all_y) / 40.0) * 40.0)
 
-    # Vertical knee markers: 2 KiB L0 & 64 KiB L2
     for kb, klbl in ((2048, "2 KiB L0"), (65536, "64 KiB L2")):
         if min(all_ws) <= kb <= max(all_ws):
             kx = x0 + (math.log2(kb) - lx_min) / (lx_max - lx_min) * (x1 - x0)
@@ -275,14 +291,19 @@ def chart4_cache_hierarchy_stress() -> str:
             out.append(f'<text x="{kx + 5:.1f}" y="{y0 + 16}" fill="{PALETTE["cyan"]}" font-family="ui-sans-serif,sans-serif" font-size="10" font-weight="700">{klbl}</text>')
 
     for g in range(6):
-        gy = y1 - (y1 - y0 - 15) * g / 5.0
+        gy = y1 - (y1 - y0 - 16) * g / 5.0
         yv = ymax * g / 5.0
         out.append(f'<line x1="{x0}" y1="{gy:.1f}" x2="{x1}" y2="{gy:.1f}" stroke="{PALETTE["grid"]}" stroke-dasharray="3,3"/>')
         out.append(f'<text x="{x0 - 8}" y="{gy + 4:.1f}" text-anchor="end" fill="{PALETTE["subtext"]}" font-family="monospace" font-size="10">{yv:.0f}</text>')
 
     for ws in all_ws:
         px = x0 + (math.log2(ws) - lx_min) / (lx_max - lx_min) * (x1 - x0)
-        lbl = f"{ws}B" if ws < 1024 else (f"{ws//1024}K" if ws < 1048576 else f"{ws//1048576}M")
+        if ws < 1024:
+            lbl = f"{ws}B"
+        elif ws < 1048576:
+            lbl = f"{ws//1024}K" if (ws % 1024 == 0) else f"{ws/1024:.1f}K"
+        else:
+            lbl = f"{ws//1048576}M"
         out.append(f'<text x="{px:.1f}" y="{y1 + 18}" text-anchor="middle" fill="{PALETTE["subtext"]}" font-family="monospace" font-size="9">{lbl}</text>')
 
     for t, _, col in tiers:
@@ -292,7 +313,7 @@ def chart4_cache_hierarchy_stress() -> str:
         coords = []
         for ws, cpo in pl:
             px = x0 + (math.log2(ws) - lx_min) / (lx_max - lx_min) * (x1 - x0)
-            py = y1 - (cpo / ymax) * (y1 - y0 - 15)
+            py = y1 - (cpo / ymax) * (y1 - y0 - 16)
             coords.append((px, py))
         d = " ".join(f"{'M' if i == 0 else 'L'}{px:.1f},{py:.1f}" for i, (px, py) in enumerate(coords))
         out.append(f'<path d="{d}" fill="none" stroke="{col}" stroke-width="2.5"/>')
@@ -300,17 +321,17 @@ def chart4_cache_hierarchy_stress() -> str:
             out.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="3.5" fill="{col}"/>')
 
     out.append(f'<text x="20" y="265" transform="rotate(-90 20 265)" text-anchor="middle" fill="{PALETTE["subtext"]}" font-family="ui-sans-serif,sans-serif" font-size="11">Cycles / Random 64B-Line Access</text>')
-    out.append(f'<text x="490" y="458" text-anchor="middle" fill="{PALETTE["subtext"]}" font-family="ui-sans-serif,sans-serif" font-size="11">Working-Set Footprint (Bytes, Log2 Scale)</text>')
+    out.append(f'<text x="498" y="458" text-anchor="middle" fill="{PALETTE["subtext"]}" font-family="ui-sans-serif,sans-serif" font-size="11">Working-Set Footprint (Bytes, Log2 Scale)</text>')
     return write_svg("chart4_cache_hierarchy_stress.svg", out)
 
 
 def chart5_freertos_realtime_jitter() -> str:
     rows = read_csv("freertos_realtime_bench.csv")
-    w, h = 920, 460
+    w, h = 1080, 470
     out = svg_header(
         w, h,
-        "Chart 5: Unmodified FreeRTOS-Kernel Real-Time Determinism (Idle & Under Wasm/Thumb-2 Load)",
-        "1 kHz CLINT Tick ISR Entry Jitter (min/avg/p95/p99/max) & Kernel Primitive Latencies (cycles & us @ 25.00 MHz)",
+        "Chart 5: FreeRTOS-Kernel Real-Time Determinism (Idle & Under Wasm / Thumb-2 Load)",
+        "1 kHz CLINT Tick ISR Entry Jitter & Kernel Primitive Latencies (avg / p99 / max in us & avg cycles @ 25.00 MHz)",
     )
     by_m = {r["metric"]: r for r in rows}
     order = [
@@ -324,15 +345,19 @@ def chart5_freertos_realtime_jitter() -> str:
         ("mutex_prio_inherit",     "Mutex Priority Inherit"),
     ]
     present = [(k, lbl) for k, lbl in order if k in by_m]
-    x0, x1, y0, y1 = 215, 880, 92, 415
+    x0, x1, y0, y1 = 205, 745, 92, 412
     out.append(f'<rect x="{x0}" y="{y0}" width="{x1 - x0}" height="{y1 - y0}" fill="{PALETTE["panel"]}" rx="6"/>')
-    vmax = max([float(by_m[k]["max_us"]) for k, _ in present] + [10.0]) * 1.18
+    out.append(f'<rect x="{x1 + 12}" y="{y0}" width="{w - x1 - 36}" height="{y1 - y0}" fill="{PALETTE["panel"]}" rx="6"/>')
+    out.append(f'<text x="{x1 + 24}" y="{y0 - 8}" fill="{PALETTE["cyan"]}" font-family="monospace" font-size="10.5" font-weight="700">avg / p99 / max (avg cyc)</text>')
+
+    raw_max = max([float(by_m[k]["max_us"]) for k, _ in present] + [10.0])
+    vmax = max(500.0, math.ceil(raw_max / 100.0) * 100.0)
 
     for g in range(6):
-        gx = x0 + (x1 - x0 - 20) * g / 5.0
+        gx = x0 + (x1 - x0 - 18) * g / 5.0
         uv = vmax * g / 5.0
         out.append(f'<line x1="{gx:.1f}" y1="{y0}" x2="{gx:.1f}" y2="{y1}" stroke="{PALETTE["grid"]}" stroke-dasharray="3,3"/>')
-        out.append(f'<text x="{gx:.1f}" y="{y1 + 18}" text-anchor="middle" fill="{PALETTE["subtext"]}" font-family="monospace" font-size="10">{uv:.1f} us</text>')
+        out.append(f'<text x="{gx:.1f}" y="{y1 + 18}" text-anchor="middle" fill="{PALETTE["subtext"]}" font-family="monospace" font-size="10">{uv:.0f} us</text>')
 
     rh = (y1 - y0 - 16) / max(len(present), 1)
     for i, (k, lbl) in enumerate(present):
@@ -342,18 +367,23 @@ def chart5_freertos_realtime_jitter() -> str:
         p99_us = float(r["p99_us"])
         max_us = float(r["max_us"])
         out.append(f'<text x="{x0 - 10}" y="{ry + rh/2 + 4:.1f}" text-anchor="end" fill="{PALETTE["text"]}" font-family="ui-sans-serif,sans-serif" font-size="11">{html.escape(lbl)}</text>')
-        w_max = (max_us / vmax) * (x1 - x0 - 20)
-        w_p99 = (p99_us / vmax) * (x1 - x0 - 20)
-        w_avg = (avg_us / vmax) * (x1 - x0 - 20)
-        bh = max(10.0, rh - 14)
+        w_max = max(2.0, (max_us / vmax) * (x1 - x0 - 18))
+        w_p99 = max(2.0, (p99_us / vmax) * (x1 - x0 - 18))
+        w_avg = max(2.0, (avg_us / vmax) * (x1 - x0 - 18))
+        bh = max(12.0, rh - 14)
         by = ry + (rh - bh) / 2.0
-        out.append(f'<rect x="{x0}" y="{by:.1f}" width="{w_max:.1f}" height="{bh:.1f}" fill="{PALETTE["wasm3"]}" opacity="0.45" rx="3"/>')
-        out.append(f'<rect x="{x0}" y="{by:.1f}" width="{w_p99:.1f}" height="{bh:.1f}" fill="{PALETTE["native"]}" opacity="0.75" rx="3"/>')
-        out.append(f'<rect x="{x0}" y="{by:.1f}" width="{w_avg:.1f}" height="{bh:.1f}" fill="{PALETTE["chim_wasm"]}" rx="3"/>')
-        txt = f"avg {avg_us:.1f}us / p99 {p99_us:.1f}us / max {max_us:.1f}us ({r['avg_cyc']} cyc)"
-        out.append(f'<text x="{x0 + w_max + 8:.1f}" y="{by + bh/2 + 4:.1f}" fill="{PALETTE["text"]}" font-family="monospace" font-size="10">{html.escape(txt)}</text>')
+        out.append(f'<rect x="{x0}" y="{by:.1f}" width="{w_max:.1f}" height="{bh:.1f}" fill="{PALETTE["wasm3"]}" rx="3"/>')
+        out.append(f'<rect x="{x0}" y="{by + 2:.1f}" width="{w_p99:.1f}" height="{bh - 4:.1f}" fill="{PALETTE["native"]}" rx="2"/>')
+        out.append(f'<rect x="{x0}" y="{by + 4:.1f}" width="{w_avg:.1f}" height="{bh - 8:.1f}" fill="{PALETTE["chim_wasm"]}" rx="2"/>')
+        txt = f"{avg_us:5.1f} / {p99_us:5.1f} / {max_us:5.1f} us ({int(r['avg_cyc']):,}c)"
+        out.append(f'<text x="{x1 + 24}" y="{by + bh/2 + 4:.1f}" fill="{PALETTE["text"]}" font-family="monospace" font-size="10.5">{html.escape(txt)}</text>')
 
-    out.append(f'<text x="545" y="448" text-anchor="middle" fill="{PALETTE["subtext"]}" font-family="ui-sans-serif,sans-serif" font-size="11">Green = Average | Blue = p99 | Amber = Max (Latency in Microseconds @ 25.00 MHz)</text>')
+    # Legend with explicit color swatches
+    lx = 260
+    for col, ltxt in [(PALETTE["chim_wasm"], "Average"), (PALETTE["native"], "p99"), (PALETTE["wasm3"], "Max (us @ 25.00 MHz)")]:
+        out.append(f'<rect x="{lx}" y="445" width="12" height="10" fill="{col}" rx="2"/>')
+        out.append(f'<text x="{lx + 18}" y="454" fill="{PALETTE["subtext"]}" font-family="ui-sans-serif,sans-serif" font-size="11">{html.escape(ltxt)}</text>')
+        lx += 130
     return write_svg("chart5_freertos_realtime_jitter.svg", out)
 
 

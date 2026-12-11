@@ -1,59 +1,66 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="920" height="460" viewBox="0 0 920 460">
-<rect width="920" height="460" fill="#0B1020" rx="10"/>
-<text x="28" y="34" fill="#E2E8F0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="18" font-weight="700">Chart 5: Unmodified FreeRTOS-Kernel Real-Time Determinism (Idle &amp; Under Wasm/Thumb-2 Load)</text>
-<text x="28" y="54" fill="#94A3B8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">1 kHz CLINT Tick ISR Entry Jitter (min/avg/p95/p99/max) &amp; Kernel Primitive Latencies (cycles &amp; us @ 25.00 MHz)</text>
-<rect x="215" y="92" width="665" height="323" fill="#121A2E" rx="6"/>
-<line x1="215.0" y1="92" x2="215.0" y2="415" stroke="#223052" stroke-dasharray="3,3"/>
-<text x="215.0" y="433" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">0.0 us</text>
-<line x1="344.0" y1="92" x2="344.0" y2="415" stroke="#223052" stroke-dasharray="3,3"/>
-<text x="344.0" y="433" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">104.7 us</text>
-<line x1="473.0" y1="92" x2="473.0" y2="415" stroke="#223052" stroke-dasharray="3,3"/>
-<text x="473.0" y="433" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">209.3 us</text>
-<line x1="602.0" y1="92" x2="602.0" y2="415" stroke="#223052" stroke-dasharray="3,3"/>
-<text x="602.0" y="433" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">314.0 us</text>
-<line x1="731.0" y1="92" x2="731.0" y2="415" stroke="#223052" stroke-dasharray="3,3"/>
-<text x="731.0" y="433" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">418.6 us</text>
-<line x1="860.0" y1="92" x2="860.0" y2="415" stroke="#223052" stroke-dasharray="3,3"/>
-<text x="860.0" y="433" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">523.3 us</text>
-<text x="205" y="125.2" text-anchor="end" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">1kHz ISR Jitter (Idle)</text>
-<rect x="215" y="109.0" width="17.7" height="24.4" fill="#F59E0B" opacity="0.45" rx="3"/>
-<rect x="215" y="109.0" width="16.0" height="24.4" fill="#38BDF8" opacity="0.75" rx="3"/>
-<rect x="215" y="109.0" width="15.3" height="24.4" fill="#10B981" rx="3"/>
-<text x="240.7" y="125.2" fill="#E2E8F0" font-family="monospace" font-size="10">avg 12.4us / p99 13.0us / max 14.4us (311 cyc)</text>
-<text x="205" y="163.6" text-anchor="end" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">1kHz ISR Jitter (Wasm Load)</text>
-<rect x="215" y="147.4" width="25.2" height="24.4" fill="#F59E0B" opacity="0.45" rx="3"/>
-<rect x="215" y="147.4" width="23.5" height="24.4" fill="#38BDF8" opacity="0.75" rx="3"/>
-<rect x="215" y="147.4" width="20.0" height="24.4" fill="#10B981" rx="3"/>
-<text x="248.2" y="163.6" fill="#E2E8F0" font-family="monospace" font-size="10">avg 16.2us / p99 19.0us / max 20.4us (406 cyc)</text>
-<text x="205" y="201.9" text-anchor="end" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">1kHz ISR Jitter (Thumb-2)</text>
-<rect x="215" y="185.8" width="120.5" height="24.4" fill="#F59E0B" opacity="0.45" rx="3"/>
-<rect x="215" y="185.8" width="114.9" height="24.4" fill="#38BDF8" opacity="0.75" rx="3"/>
-<rect x="215" y="185.8" width="16.6" height="24.4" fill="#10B981" rx="3"/>
-<text x="343.5" y="201.9" fill="#E2E8F0" font-family="monospace" font-size="10">avg 13.5us / p99 93.2us / max 97.8us (337 cyc)</text>
-<text x="205" y="240.3" text-anchor="end" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">FromISR Sem Wakeup</text>
-<rect x="215" y="224.1" width="528.9" height="24.4" fill="#F59E0B" opacity="0.45" rx="3"/>
-<rect x="215" y="224.1" width="528.9" height="24.4" fill="#38BDF8" opacity="0.75" rx="3"/>
-<rect x="215" y="224.1" width="46.9" height="24.4" fill="#10B981" rx="3"/>
-<text x="751.9" y="240.3" fill="#E2E8F0" font-family="monospace" font-size="10">avg 38.1us / p99 429.1us / max 429.1us (952 cyc)</text>
-<text x="205" y="278.7" text-anchor="end" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">taskYIELD Ctx Switch</text>
-<rect x="215" y="262.5" width="46.3" height="24.4" fill="#F59E0B" opacity="0.45" rx="3"/>
-<rect x="215" y="262.5" width="46.3" height="24.4" fill="#38BDF8" opacity="0.75" rx="3"/>
-<rect x="215" y="262.5" width="46.3" height="24.4" fill="#10B981" rx="3"/>
-<text x="269.3" y="278.7" fill="#E2E8F0" font-family="monospace" font-size="10">avg 37.6us / p99 37.6us / max 37.6us (939 cyc)</text>
-<text x="205" y="317.1" text-anchor="end" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">xQueue Send+Recv</text>
-<rect x="215" y="300.9" width="450.7" height="24.4" fill="#F59E0B" opacity="0.45" rx="3"/>
-<rect x="215" y="300.9" width="189.8" height="24.4" fill="#38BDF8" opacity="0.75" rx="3"/>
-<rect x="215" y="300.9" width="31.6" height="24.4" fill="#10B981" rx="3"/>
-<text x="673.7" y="317.1" fill="#E2E8F0" font-family="monospace" font-size="10">avg 25.6us / p99 154.0us / max 365.7us (641 cyc)</text>
-<text x="205" y="355.4" text-anchor="end" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">Mutex Take+Give</text>
-<rect x="215" y="339.2" width="265.8" height="24.4" fill="#F59E0B" opacity="0.45" rx="3"/>
-<rect x="215" y="339.2" width="209.6" height="24.4" fill="#38BDF8" opacity="0.75" rx="3"/>
-<rect x="215" y="339.2" width="29.5" height="24.4" fill="#10B981" rx="3"/>
-<text x="488.8" y="355.4" fill="#E2E8F0" font-family="monospace" font-size="10">avg 24.0us / p99 170.0us / max 215.7us (599 cyc)</text>
-<text x="205" y="393.8" text-anchor="end" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">Mutex Priority Inherit</text>
-<rect x="215" y="377.6" width="546.6" height="24.4" fill="#F59E0B" opacity="0.45" rx="3"/>
-<rect x="215" y="377.6" width="546.6" height="24.4" fill="#38BDF8" opacity="0.75" rx="3"/>
-<rect x="215" y="377.6" width="546.6" height="24.4" fill="#10B981" rx="3"/>
-<text x="769.6" y="393.8" fill="#E2E8F0" font-family="monospace" font-size="10">avg 443.5us / p99 443.5us / max 443.5us (11087 cyc)</text>
-<text x="545" y="448" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="11">Green = Average | Blue = p99 | Amber = Max (Latency in Microseconds @ 25.00 MHz)</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="470" viewBox="0 0 1080 470">
+<rect width="1080" height="470" fill="#0B1020" rx="10"/>
+<text x="28" y="34" fill="#E2E8F0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="18" font-weight="700">Chart 5: FreeRTOS-Kernel Real-Time Determinism (Idle &amp; Under Wasm / Thumb-2 Load)</text>
+<text x="28" y="54" fill="#94A3B8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">1 kHz CLINT Tick ISR Entry Jitter &amp; Kernel Primitive Latencies (avg / p99 / max in us &amp; avg cycles @ 25.00 MHz)</text>
+<rect x="205" y="92" width="540" height="320" fill="#121A2E" rx="6"/>
+<rect x="757" y="92" width="299" height="320" fill="#121A2E" rx="6"/>
+<text x="769" y="84" fill="#22D3EE" font-family="monospace" font-size="10.5" font-weight="700">avg / p99 / max (avg cyc)</text>
+<line x1="205.0" y1="92" x2="205.0" y2="412" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="205.0" y="430" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">0 us</text>
+<line x1="309.4" y1="92" x2="309.4" y2="412" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="309.4" y="430" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">100 us</text>
+<line x1="413.8" y1="92" x2="413.8" y2="412" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="413.8" y="430" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">200 us</text>
+<line x1="518.2" y1="92" x2="518.2" y2="412" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="518.2" y="430" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">300 us</text>
+<line x1="622.6" y1="92" x2="622.6" y2="412" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="622.6" y="430" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">400 us</text>
+<line x1="727.0" y1="92" x2="727.0" y2="412" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="727.0" y="430" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">500 us</text>
+<text x="195" y="125.0" text-anchor="end" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">1kHz ISR Jitter (Idle)</text>
+<rect x="205" y="109.0" width="15.0" height="24.0" fill="#F59E0B" rx="3"/>
+<rect x="205" y="111.0" width="13.6" height="20.0" fill="#38BDF8" rx="2"/>
+<rect x="205" y="113.0" width="13.0" height="16.0" fill="#10B981" rx="2"/>
+<text x="769" y="125.0" fill="#E2E8F0" font-family="monospace" font-size="10.5"> 12.4 /  13.0 /  14.4 us (311c)</text>
+<text x="195" y="163.0" text-anchor="end" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">1kHz ISR Jitter (Wasm Load)</text>
+<rect x="205" y="147.0" width="21.3" height="24.0" fill="#F59E0B" rx="3"/>
+<rect x="205" y="149.0" width="19.9" height="20.0" fill="#38BDF8" rx="2"/>
+<rect x="205" y="151.0" width="17.0" height="16.0" fill="#10B981" rx="2"/>
+<text x="769" y="163.0" fill="#E2E8F0" font-family="monospace" font-size="10.5"> 16.2 /  19.0 /  20.4 us (406c)</text>
+<text x="195" y="201.0" text-anchor="end" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">1kHz ISR Jitter (Thumb-2)</text>
+<rect x="205" y="185.0" width="102.1" height="24.0" fill="#F59E0B" rx="3"/>
+<rect x="205" y="187.0" width="97.3" height="20.0" fill="#38BDF8" rx="2"/>
+<rect x="205" y="189.0" width="14.1" height="16.0" fill="#10B981" rx="2"/>
+<text x="769" y="201.0" fill="#E2E8F0" font-family="monospace" font-size="10.5"> 13.5 /  93.2 /  97.8 us (337c)</text>
+<text x="195" y="239.0" text-anchor="end" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">FromISR Sem Wakeup</text>
+<rect x="205" y="223.0" width="448.0" height="24.0" fill="#F59E0B" rx="3"/>
+<rect x="205" y="225.0" width="448.0" height="20.0" fill="#38BDF8" rx="2"/>
+<rect x="205" y="227.0" width="39.8" height="16.0" fill="#10B981" rx="2"/>
+<text x="769" y="239.0" fill="#E2E8F0" font-family="monospace" font-size="10.5"> 38.1 / 429.1 / 429.1 us (952c)</text>
+<text x="195" y="277.0" text-anchor="end" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">taskYIELD Ctx Switch</text>
+<rect x="205" y="261.0" width="39.2" height="24.0" fill="#F59E0B" rx="3"/>
+<rect x="205" y="263.0" width="39.2" height="20.0" fill="#38BDF8" rx="2"/>
+<rect x="205" y="265.0" width="39.2" height="16.0" fill="#10B981" rx="2"/>
+<text x="769" y="277.0" fill="#E2E8F0" font-family="monospace" font-size="10.5"> 37.6 /  37.6 /  37.6 us (939c)</text>
+<text x="195" y="315.0" text-anchor="end" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">xQueue Send+Recv</text>
+<rect x="205" y="299.0" width="381.8" height="24.0" fill="#F59E0B" rx="3"/>
+<rect x="205" y="301.0" width="160.8" height="20.0" fill="#38BDF8" rx="2"/>
+<rect x="205" y="303.0" width="26.8" height="16.0" fill="#10B981" rx="2"/>
+<text x="769" y="315.0" fill="#E2E8F0" font-family="monospace" font-size="10.5"> 25.6 / 154.0 / 365.7 us (641c)</text>
+<text x="195" y="353.0" text-anchor="end" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">Mutex Take+Give</text>
+<rect x="205" y="337.0" width="225.2" height="24.0" fill="#F59E0B" rx="3"/>
+<rect x="205" y="339.0" width="177.5" height="20.0" fill="#38BDF8" rx="2"/>
+<rect x="205" y="341.0" width="25.0" height="16.0" fill="#10B981" rx="2"/>
+<text x="769" y="353.0" fill="#E2E8F0" font-family="monospace" font-size="10.5"> 24.0 / 170.0 / 215.7 us (599c)</text>
+<text x="195" y="391.0" text-anchor="end" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">Mutex Priority Inherit</text>
+<rect x="205" y="375.0" width="463.0" height="24.0" fill="#F59E0B" rx="3"/>
+<rect x="205" y="377.0" width="463.0" height="20.0" fill="#38BDF8" rx="2"/>
+<rect x="205" y="379.0" width="463.0" height="16.0" fill="#10B981" rx="2"/>
+<text x="769" y="391.0" fill="#E2E8F0" font-family="monospace" font-size="10.5">443.5 / 443.5 / 443.5 us (11,087c)</text>
+<rect x="260" y="445" width="12" height="10" fill="#10B981" rx="2"/>
+<text x="278" y="454" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="11">Average</text>
+<rect x="390" y="445" width="12" height="10" fill="#38BDF8" rx="2"/>
+<text x="408" y="454" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="11">p99</text>
+<rect x="520" y="445" width="12" height="10" fill="#F59E0B" rx="2"/>
+<text x="538" y="454" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="11">Max (us @ 25.00 MHz)</text>
 </svg>

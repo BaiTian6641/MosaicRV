@@ -1,98 +1,108 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="940" height="520" viewBox="0 0 940 520">
-<rect width="940" height="520" fill="#0B1020" rx="10"/>
-<text x="28" y="34" fill="#E2E8F0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="18" font-weight="700">Chart 3: Multi-ISA Execution Spectrum — Native RV64IMAC vs Chimera-Nano HW (Wasm/Thumb-2) vs wasm3</text>
-<text x="28" y="54" fill="#94A3B8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">Log-scale cycle counts across 10 workloads on the exact same R01==0 silicon (lower is faster)</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="654" viewBox="0 0 1040 654">
+<rect width="1040" height="654" fill="#0B1020" rx="10"/>
+<text x="28" y="34" fill="#E2E8F0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="18" font-weight="700">Chart 3: Multi-ISA Execution Spectrum — Native RV64 vs Chimera-Nano HW vs wasm3</text>
+<text x="28" y="54" fill="#94A3B8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">Log10 cycle counts across 10 live workloads on the exact same R01==0 silicon (lower is faster; sw_interp 37.1M in CSV)</text>
 <rect x="28" y="70" width="11" height="11" fill="#38BDF8" rx="2"/>
-<text x="43" y="80" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="10">native_rv64</text>
-<rect x="176" y="70" width="11" height="11" fill="#22D3EE" rx="2"/>
-<text x="191" y="80" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="10">native_rvv128</text>
-<rect x="324" y="70" width="11" height="11" fill="#34D399" rx="2"/>
-<text x="339" y="80" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="10">chimera_wasm_v128</text>
-<rect x="472" y="70" width="11" height="11" fill="#10B981" rx="2"/>
-<text x="487" y="80" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="10">chimera_wasm_hw</text>
-<rect x="620" y="70" width="11" height="11" fill="#A855F7" rx="2"/>
-<text x="635" y="80" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="10">chimera_thumb2_hw</text>
-<rect x="768" y="70" width="11" height="11" fill="#F59E0B" rx="2"/>
-<text x="783" y="80" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="10">wasm3_mit</text>
-<rect x="120" y="100" width="780" height="385" fill="#121A2E" rx="6"/>
-<line x1="120.0" y1="100" x2="120.0" y2="485" stroke="#223052" stroke-dasharray="3,3"/>
-<text x="120.0" y="501" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">10^2</text>
-<line x1="236.9" y1="100" x2="236.9" y2="485" stroke="#223052" stroke-dasharray="3,3"/>
-<text x="236.9" y="501" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">10^3</text>
-<line x1="353.8" y1="100" x2="353.8" y2="485" stroke="#223052" stroke-dasharray="3,3"/>
-<text x="353.8" y="501" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">10^4</text>
-<line x1="470.8" y1="100" x2="470.8" y2="485" stroke="#223052" stroke-dasharray="3,3"/>
-<text x="470.8" y="501" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">10^5</text>
-<line x1="587.7" y1="100" x2="587.7" y2="485" stroke="#223052" stroke-dasharray="3,3"/>
-<text x="587.7" y="501" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">10^6</text>
-<line x1="704.6" y1="100" x2="704.6" y2="485" stroke="#223052" stroke-dasharray="3,3"/>
-<text x="704.6" y="501" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">10^7</text>
-<line x1="821.5" y1="100" x2="821.5" y2="485" stroke="#223052" stroke-dasharray="3,3"/>
-<text x="821.5" y="501" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">10^8</text>
-<text x="110" y="132.4" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">coremark</text>
-<rect x="120" y="113.0" width="489.5" height="5.7" fill="#38BDF8" rx="2"/>
-<text x="614.5" y="117.7" fill="#94A3B8" font-family="monospace" font-size="9">1,535,791</text>
-<rect x="120" y="120.2" width="570.7" height="5.7" fill="#10B981" rx="2"/>
-<text x="695.7" y="124.9" fill="#94A3B8" font-family="monospace" font-size="9">7,604,665</text>
-<rect x="120" y="127.5" width="537.8" height="5.7" fill="#A855F7" rx="2"/>
-<text x="662.8" y="132.2" fill="#94A3B8" font-family="monospace" font-size="9">3,976,802</text>
-<rect x="120" y="134.7" width="653.0" height="5.7" fill="#F59E0B" rx="2"/>
-<text x="778.0" y="139.4" fill="#94A3B8" font-family="monospace" font-size="9">38,421,918</text>
-<text x="110" y="169.3" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">dhrystone</text>
-<rect x="120" y="149.9" width="506.4" height="5.7" fill="#38BDF8" rx="2"/>
-<text x="631.4" y="154.6" fill="#94A3B8" font-family="monospace" font-size="9">2,143,369</text>
-<rect x="120" y="157.1" width="522.7" height="5.7" fill="#10B981" rx="2"/>
-<text x="647.7" y="161.8" fill="#94A3B8" font-family="monospace" font-size="9">2,953,878</text>
-<rect x="120" y="164.3" width="536.1" height="5.7" fill="#A855F7" rx="2"/>
-<text x="661.1" y="169.1" fill="#94A3B8" font-family="monospace" font-size="9">3,845,262</text>
-<rect x="120" y="171.6" width="626.1" height="5.7" fill="#F59E0B" rx="2"/>
-<text x="751.1" y="176.3" fill="#94A3B8" font-family="monospace" font-size="9">22,625,612</text>
-<text x="110" y="206.2" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">3d_cube</text>
-<rect x="120" y="186.8" width="440.4" height="8.1" fill="#38BDF8" rx="2"/>
-<text x="565.4" y="193.9" fill="#94A3B8" font-family="monospace" font-size="9">584,654</text>
-<rect x="120" y="196.4" width="556.4" height="8.1" fill="#10B981" rx="2"/>
-<text x="681.4" y="203.6" fill="#94A3B8" font-family="monospace" font-size="9">5,741,877</text>
-<rect x="120" y="206.1" width="626.6" height="8.1" fill="#F59E0B" rx="2"/>
-<text x="751.6" y="213.2" fill="#94A3B8" font-family="monospace" font-size="9">22,880,872</text>
-<text x="110" y="243.1" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">vec_simd</text>
-<rect x="120" y="223.7" width="366.1" height="4.3" fill="#22D3EE" rx="2"/>
-<text x="491.1" y="227.0" fill="#94A3B8" font-family="monospace" font-size="9">135,346</text>
-<rect x="120" y="229.5" width="370.9" height="4.3" fill="#38BDF8" rx="2"/>
-<text x="495.9" y="232.8" fill="#94A3B8" font-family="monospace" font-size="9">148,766</text>
-<rect x="120" y="235.3" width="422.0" height="4.3" fill="#34D399" rx="2"/>
-<text x="547.0" y="238.5" fill="#94A3B8" font-family="monospace" font-size="9">406,943</text>
-<rect x="120" y="241.0" width="467.6" height="4.3" fill="#10B981" rx="2"/>
-<text x="592.6" y="244.3" fill="#94A3B8" font-family="monospace" font-size="9">997,928</text>
-<rect x="120" y="246.8" width="561.8" height="4.3" fill="#F59E0B" rx="2"/>
-<text x="686.8" y="250.1" fill="#94A3B8" font-family="monospace" font-size="9">6,380,717</text>
-<text x="110" y="280.1" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">sieve_crc</text>
-<rect x="120" y="260.6" width="511.6" height="12.9" fill="#10B981" rx="2"/>
-<text x="636.6" y="272.6" fill="#94A3B8" font-family="monospace" font-size="9">2,372,544</text>
-<rect x="120" y="275.1" width="561.2" height="12.9" fill="#F59E0B" rx="2"/>
-<text x="686.2" y="287.0" fill="#94A3B8" font-family="monospace" font-size="9">6,304,838</text>
-<text x="110" y="316.9" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">matmul_int</text>
-<rect x="120" y="297.5" width="472.6" height="12.9" fill="#10B981" rx="2"/>
-<text x="597.6" y="309.4" fill="#94A3B8" font-family="monospace" font-size="9">1,101,053</text>
-<rect x="120" y="311.9" width="545.3" height="12.9" fill="#F59E0B" rx="2"/>
-<text x="670.3" y="323.9" fill="#94A3B8" font-family="monospace" font-size="9">4,614,991</text>
-<text x="110" y="353.8" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">fib25</text>
-<rect x="120" y="334.4" width="169.5" height="12.9" fill="#38BDF8" rx="2"/>
-<text x="294.5" y="346.3" fill="#94A3B8" font-family="monospace" font-size="9">2,814</text>
-<rect x="120" y="348.8" width="258.4" height="12.9" fill="#A855F7" rx="2"/>
-<text x="383.4" y="360.8" fill="#94A3B8" font-family="monospace" font-size="9">16,207</text>
-<text x="110" y="390.8" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">dot64</text>
-<rect x="120" y="371.3" width="180.5" height="12.9" fill="#38BDF8" rx="2"/>
-<text x="305.5" y="383.2" fill="#94A3B8" font-family="monospace" font-size="9">3,495</text>
-<rect x="120" y="385.8" width="325.0" height="12.9" fill="#A855F7" rx="2"/>
-<text x="450.0" y="397.7" fill="#94A3B8" font-family="monospace" font-size="9">60,189</text>
-<text x="110" y="427.6" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">crc32c</text>
-<rect x="120" y="408.2" width="285.2" height="12.9" fill="#38BDF8" rx="2"/>
-<text x="410.2" y="420.1" fill="#94A3B8" font-family="monospace" font-size="9">27,491</text>
-<rect x="120" y="422.6" width="371.2" height="12.9" fill="#A855F7" rx="2"/>
-<text x="496.2" y="434.6" fill="#94A3B8" font-family="monospace" font-size="9">149,606</text>
-<text x="110" y="464.5" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">bsort32</text>
-<rect x="120" y="445.1" width="271.2" height="12.9" fill="#38BDF8" rx="2"/>
-<text x="396.2" y="457.0" fill="#94A3B8" font-family="monospace" font-size="9">20,859</text>
-<rect x="120" y="459.5" width="357.6" height="12.9" fill="#A855F7" rx="2"/>
-<text x="482.6" y="471.5" fill="#94A3B8" font-family="monospace" font-size="9">114,418</text>
+<text x="43" y="80" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="10.5">native_rv64</text>
+<rect x="192" y="70" width="11" height="11" fill="#22D3EE" rx="2"/>
+<text x="207" y="80" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="10.5">native_rvv128</text>
+<rect x="356" y="70" width="11" height="11" fill="#34D399" rx="2"/>
+<text x="371" y="80" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="10.5">chimera_wasm_v128</text>
+<rect x="520" y="70" width="11" height="11" fill="#10B981" rx="2"/>
+<text x="535" y="80" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="10.5">chimera_wasm_hw</text>
+<rect x="684" y="70" width="11" height="11" fill="#A855F7" rx="2"/>
+<text x="699" y="80" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="10.5">chimera_thumb2_hw</text>
+<rect x="848" y="70" width="11" height="11" fill="#F59E0B" rx="2"/>
+<text x="863" y="80" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="10.5">wasm3_mit</text>
+<rect x="125.0" y="102.0" width="873.0" height="496.0" fill="#121A2E" rx="6"/>
+<line x1="125.0" y1="102.0" x2="125.0" y2="598.0" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="125.0" y="615.0" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">10^2</text>
+<line x1="250.5" y1="102.0" x2="250.5" y2="598.0" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="250.5" y="615.0" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">10^3</text>
+<line x1="376.0" y1="102.0" x2="376.0" y2="598.0" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="376.0" y="615.0" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">10^4</text>
+<line x1="501.5" y1="102.0" x2="501.5" y2="598.0" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="501.5" y="615.0" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">10^5</text>
+<line x1="626.9" y1="102.0" x2="626.9" y2="598.0" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="626.9" y="615.0" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">10^6</text>
+<line x1="752.4" y1="102.0" x2="752.4" y2="598.0" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="752.4" y="615.0" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">10^7</text>
+<line x1="877.9" y1="102.0" x2="877.9" y2="598.0" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="877.9" y="615.0" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">10^8</text>
+<text x="115.0" y="142.5" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">coremark</text>
+<rect x="125.0" y="112.0" width="525.3" height="11.0" fill="#38BDF8" rx="2"/>
+<text x="656.3" y="121.5" fill="#94A3B8" font-family="monospace" font-size="9.5">1,535,791</text>
+<rect x="125.0" y="126.0" width="612.5" height="11.0" fill="#10B981" rx="2"/>
+<text x="743.5" y="135.5" fill="#94A3B8" font-family="monospace" font-size="9.5">7,604,665</text>
+<rect x="125.0" y="140.0" width="577.2" height="11.0" fill="#A855F7" rx="2"/>
+<text x="708.2" y="149.5" fill="#94A3B8" font-family="monospace" font-size="9.5">3,976,802</text>
+<rect x="125.0" y="154.0" width="700.8" height="11.0" fill="#F59E0B" rx="2"/>
+<text x="831.8" y="163.5" fill="#94A3B8" font-family="monospace" font-size="9.5">38,421,918</text>
+<line x1="129.0" y1="171.0" x2="994.0" y2="171.0" stroke="#223052" opacity="0.45"/>
+<text x="115.0" y="207.5" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">dhrystone</text>
+<rect x="125.0" y="177.0" width="543.5" height="11.0" fill="#38BDF8" rx="2"/>
+<text x="674.5" y="186.5" fill="#94A3B8" font-family="monospace" font-size="9.5">2,143,369</text>
+<rect x="125.0" y="191.0" width="561.0" height="11.0" fill="#10B981" rx="2"/>
+<text x="692.0" y="200.5" fill="#94A3B8" font-family="monospace" font-size="9.5">2,953,878</text>
+<rect x="125.0" y="205.0" width="575.3" height="11.0" fill="#A855F7" rx="2"/>
+<text x="706.3" y="214.5" fill="#94A3B8" font-family="monospace" font-size="9.5">3,845,262</text>
+<rect x="125.0" y="219.0" width="671.9" height="11.0" fill="#F59E0B" rx="2"/>
+<text x="802.9" y="228.5" fill="#94A3B8" font-family="monospace" font-size="9.5">22,625,612</text>
+<line x1="129.0" y1="236.0" x2="994.0" y2="236.0" stroke="#223052" opacity="0.45"/>
+<text x="115.0" y="265.5" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">3d_cube</text>
+<rect x="125.0" y="242.0" width="472.7" height="11.0" fill="#38BDF8" rx="2"/>
+<text x="603.7" y="251.5" fill="#94A3B8" font-family="monospace" font-size="9.5">584,654</text>
+<rect x="125.0" y="256.0" width="597.2" height="11.0" fill="#10B981" rx="2"/>
+<text x="728.2" y="265.5" fill="#94A3B8" font-family="monospace" font-size="9.5">5,741,877</text>
+<rect x="125.0" y="270.0" width="672.5" height="11.0" fill="#F59E0B" rx="2"/>
+<text x="803.5" y="279.5" fill="#94A3B8" font-family="monospace" font-size="9.5">22,880,872</text>
+<line x1="129.0" y1="287.0" x2="994.0" y2="287.0" stroke="#223052" opacity="0.45"/>
+<text x="115.0" y="330.5" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">vec_simd</text>
+<rect x="125.0" y="293.0" width="392.9" height="11.0" fill="#22D3EE" rx="2"/>
+<text x="523.9" y="302.5" fill="#94A3B8" font-family="monospace" font-size="9.5">135,346</text>
+<rect x="125.0" y="307.0" width="398.1" height="11.0" fill="#38BDF8" rx="2"/>
+<text x="529.1" y="316.5" fill="#94A3B8" font-family="monospace" font-size="9.5">148,766</text>
+<rect x="125.0" y="321.0" width="452.9" height="11.0" fill="#34D399" rx="2"/>
+<text x="583.9" y="330.5" fill="#94A3B8" font-family="monospace" font-size="9.5">406,943</text>
+<rect x="125.0" y="335.0" width="501.8" height="11.0" fill="#10B981" rx="2"/>
+<text x="632.8" y="344.5" fill="#94A3B8" font-family="monospace" font-size="9.5">997,928</text>
+<rect x="125.0" y="349.0" width="602.9" height="11.0" fill="#F59E0B" rx="2"/>
+<text x="733.9" y="358.5" fill="#94A3B8" font-family="monospace" font-size="9.5">6,380,717</text>
+<line x1="129.0" y1="366.0" x2="994.0" y2="366.0" stroke="#223052" opacity="0.45"/>
+<text x="115.0" y="388.5" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">sieve_crc</text>
+<rect x="125.0" y="372.0" width="549.0" height="11.0" fill="#10B981" rx="2"/>
+<text x="680.0" y="381.5" fill="#94A3B8" font-family="monospace" font-size="9.5">2,372,544</text>
+<rect x="125.0" y="386.0" width="602.3" height="11.0" fill="#F59E0B" rx="2"/>
+<text x="733.3" y="395.5" fill="#94A3B8" font-family="monospace" font-size="9.5">6,304,838</text>
+<line x1="129.0" y1="403.0" x2="994.0" y2="403.0" stroke="#223052" opacity="0.45"/>
+<text x="115.0" y="425.5" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">matmul_int</text>
+<rect x="125.0" y="409.0" width="507.2" height="11.0" fill="#10B981" rx="2"/>
+<text x="638.2" y="418.5" fill="#94A3B8" font-family="monospace" font-size="9.5">1,101,053</text>
+<rect x="125.0" y="423.0" width="585.3" height="11.0" fill="#F59E0B" rx="2"/>
+<text x="716.3" y="432.5" fill="#94A3B8" font-family="monospace" font-size="9.5">4,614,991</text>
+<line x1="129.0" y1="440.0" x2="994.0" y2="440.0" stroke="#223052" opacity="0.45"/>
+<text x="115.0" y="462.5" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">fib25</text>
+<rect x="125.0" y="446.0" width="181.9" height="11.0" fill="#38BDF8" rx="2"/>
+<text x="312.9" y="455.5" fill="#94A3B8" font-family="monospace" font-size="9.5">2,814</text>
+<rect x="125.0" y="460.0" width="277.3" height="11.0" fill="#A855F7" rx="2"/>
+<text x="408.3" y="469.5" fill="#94A3B8" font-family="monospace" font-size="9.5">16,207</text>
+<line x1="129.0" y1="477.0" x2="994.0" y2="477.0" stroke="#223052" opacity="0.45"/>
+<text x="115.0" y="499.5" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">dot64</text>
+<rect x="125.0" y="483.0" width="193.7" height="11.0" fill="#38BDF8" rx="2"/>
+<text x="324.7" y="492.5" fill="#94A3B8" font-family="monospace" font-size="9.5">3,495</text>
+<rect x="125.0" y="497.0" width="348.8" height="11.0" fill="#A855F7" rx="2"/>
+<text x="479.8" y="506.5" fill="#94A3B8" font-family="monospace" font-size="9.5">60,189</text>
+<line x1="129.0" y1="514.0" x2="994.0" y2="514.0" stroke="#223052" opacity="0.45"/>
+<text x="115.0" y="536.5" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">crc32c</text>
+<rect x="125.0" y="520.0" width="306.1" height="11.0" fill="#38BDF8" rx="2"/>
+<text x="437.1" y="529.5" fill="#94A3B8" font-family="monospace" font-size="9.5">27,491</text>
+<rect x="125.0" y="534.0" width="398.4" height="11.0" fill="#A855F7" rx="2"/>
+<text x="529.4" y="543.5" fill="#94A3B8" font-family="monospace" font-size="9.5">149,606</text>
+<line x1="129.0" y1="551.0" x2="994.0" y2="551.0" stroke="#223052" opacity="0.45"/>
+<text x="115.0" y="573.5" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">bsort32</text>
+<rect x="125.0" y="557.0" width="291.0" height="11.0" fill="#38BDF8" rx="2"/>
+<text x="422.0" y="566.5" fill="#94A3B8" font-family="monospace" font-size="9.5">20,859</text>
+<rect x="125.0" y="571.0" width="383.8" height="11.0" fill="#A855F7" rx="2"/>
+<text x="514.8" y="580.5" fill="#94A3B8" font-family="monospace" font-size="9.5">114,418</text>
+<text x="520.0" y="640" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="11">Execution Cycles (Log10 Scale, Uniform Bar Pitch, Bit-Exact Verified)</text>
 </svg>

@@ -1,27 +1,47 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="860" height="440" viewBox="0 0 860 440">
-<rect width="860" height="440" fill="#0B1020" rx="10"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="425" viewBox="0 0 900 425">
+<rect width="900" height="425" fill="#0B1020" rx="10"/>
 <text x="28" y="34" fill="#E2E8F0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="18" font-weight="700">Chart 2: Native RV64IMAC CoreMark &amp; Dhrystone — Canonical 2 KiB Tile-L0 ON vs OFF</text>
 <text x="28" y="54" fill="#94A3B8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">Holding 64 KiB Write-Back L2 @ 5-cycle hit latency + real 1 GiB DDR3 constant (2-cycle L0 warm hit)</text>
 <rect x="30" y="70" width="12" height="12" fill="#10B981" rx="2"/>
 <text x="48" y="80" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">2 KiB mosaic_tile_l0 = ON (2-cyc hit)</text>
-<rect x="310" y="70" width="12" height="12" fill="#64748B" rx="2"/>
-<text x="328" y="80" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">L0 = OFF (direct 5-cyc 64 KiB L2)</text>
-<rect x="55" y="100" width="360" height="265" fill="#121A2E" rx="6"/>
-<text x="235.0" y="118" text-anchor="middle" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="12" font-weight="600">Native CoreMark 1.0 (Cycles, Lower=Better)</text>
-<rect x="115" y="212.6" width="92" height="142.4" fill="#10B981" rx="4"/>
-<text x="161" y="206.6" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="700">1,535,791</text>
-<text x="161" y="371" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">L0=ON (2 KiB)</text>
-<rect x="245" y="195.0" width="92" height="160.0" fill="#64748B" rx="4"/>
-<text x="291" y="189.0" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="700">1,726,177</text>
-<text x="291" y="371" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">L0=OFF (5-cyc L2)</text>
-<text x="235.0" y="393" text-anchor="middle" fill="#22D3EE" font-family="ui-sans-serif,sans-serif" font-size="12" font-weight="700">L0 Speedup: 1.12x | L0 Hit Rate: 99.0%</text>
-<rect x="465" y="100" width="360" height="265" fill="#121A2E" rx="6"/>
-<text x="645.0" y="118" text-anchor="middle" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="12" font-weight="600">Native Dhrystone 2.2 (Cycles, Lower=Better)</text>
-<rect x="525" y="202.5" width="92" height="152.5" fill="#10B981" rx="4"/>
-<text x="571" y="196.5" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="700">2,143,369</text>
-<text x="571" y="371" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">L0=ON (2 KiB)</text>
-<rect x="655" y="195.0" width="92" height="160.0" fill="#64748B" rx="4"/>
-<text x="701" y="189.0" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="700">2,248,821</text>
-<text x="701" y="371" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">L0=OFF (5-cyc L2)</text>
-<text x="645.0" y="393" text-anchor="middle" fill="#22D3EE" font-family="ui-sans-serif,sans-serif" font-size="12" font-weight="700">L0 Speedup: 1.05x | L0 Hit Rate: 97.2%</text>
+<rect x="315" y="70" width="12" height="12" fill="#64748B" rx="2"/>
+<text x="333" y="80" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">L0 = OFF (direct 5-cyc 64 KiB L2)</text>
+<rect x="45" y="100" width="390" height="268" fill="#121A2E" rx="6"/>
+<text x="240.0" y="120" text-anchor="middle" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="12" font-weight="600">Native CoreMark 1.0 (Cycles, Lower=Better)</text>
+<line x1="95" y1="336.0" x2="421" y2="336.0" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="91" y="340.0" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="9.5">0.00M</text>
+<line x1="95" y1="289.5" x2="421" y2="289.5" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="91" y="293.5" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="9.5">0.50M</text>
+<line x1="95" y1="243.0" x2="421" y2="243.0" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="91" y="247.0" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="9.5">1.00M</text>
+<line x1="95" y1="196.5" x2="421" y2="196.5" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="91" y="200.5" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="9.5">1.50M</text>
+<line x1="95" y1="150.0" x2="421" y2="150.0" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="91" y="154.0" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="9.5">2.00M</text>
+<rect x="127" y="193.2" width="96" height="142.8" fill="#10B981" rx="4"/>
+<text x="175" y="187.2" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="700">1,535,791</text>
+<text x="175" y="354" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">L0=ON (2 KiB)</text>
+<rect x="272" y="175.5" width="96" height="160.5" fill="#64748B" rx="4"/>
+<text x="320" y="169.5" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="700">1,726,177</text>
+<text x="320" y="354" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">L0=OFF (5-cyc L2)</text>
+<text x="240.0" y="390" text-anchor="middle" fill="#22D3EE" font-family="ui-sans-serif,sans-serif" font-size="12" font-weight="700">L0 Speedup: 1.12x | L0 Hit Rate: 99.0%</text>
+<rect x="465" y="100" width="390" height="268" fill="#121A2E" rx="6"/>
+<text x="660.0" y="120" text-anchor="middle" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="12" font-weight="600">Native Dhrystone 2.2 (Cycles, Lower=Better)</text>
+<line x1="515" y1="336.0" x2="841" y2="336.0" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="511" y="340.0" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="9.5">0.00M</text>
+<line x1="515" y1="289.5" x2="841" y2="289.5" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="511" y="293.5" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="9.5">0.65M</text>
+<line x1="515" y1="243.0" x2="841" y2="243.0" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="511" y="247.0" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="9.5">1.29M</text>
+<line x1="515" y1="196.5" x2="841" y2="196.5" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="511" y="200.5" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="9.5">1.94M</text>
+<line x1="515" y1="150.0" x2="841" y2="150.0" stroke="#223052" stroke-dasharray="3,3"/>
+<text x="511" y="154.0" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="9.5">2.59M</text>
+<rect x="547" y="181.8" width="96" height="154.2" fill="#10B981" rx="4"/>
+<text x="595" y="175.8" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="700">2,143,369</text>
+<text x="595" y="354" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">L0=ON (2 KiB)</text>
+<rect x="692" y="174.3" width="96" height="161.7" fill="#64748B" rx="4"/>
+<text x="740" y="168.3" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="700">2,248,821</text>
+<text x="740" y="354" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">L0=OFF (5-cyc L2)</text>
+<text x="660.0" y="390" text-anchor="middle" fill="#22D3EE" font-family="ui-sans-serif,sans-serif" font-size="12" font-weight="700">L0 Speedup: 1.05x | L0 Hit Rate: 97.2%</text>
 </svg>
