@@ -64,41 +64,58 @@ def write_svg(filename: str, lines: list[str]) -> str:
     return path
 
 
+def detect_clk_mhz() -> float:
+    rows = read_csv("freertos_realtime_bench.csv")
+    for r in rows:
+        try:
+            cyc = float(r.get("max_cyc", 0))
+            us = float(r.get("max_us", 0))
+            if cyc > 0 and us > 0:
+                return round(cyc / us, 2)
+        except ValueError:
+            pass
+    return 20.83
+
+
 def chart1_coremark_dhrystone_4way() -> str:
     rows = read_csv("coremark_dhrystone_4way.csv")
-    w, h = 960, 480
+    clk_mhz = detect_clk_mhz()
+    w, h = 1040, 480
     out = svg_header(
         w, h,
-        "Chart 1: Standard CoreMark 1.0 & Dhrystone 2.2 — 4-Way Cross-ISA Performance",
-        "Tang Console 138K GW5AST-138 @ 25.00 MHz | 2 KiB L0 + 64 KiB 5-cyc L2 + 1 GiB DDR3 | Bit-Exact vs Spike & V8",
+        "Chart 1: Standard CoreMark 1.0 & Dhrystone 2.2 — Multi-ISA & W1-MCU Performance",
+        f"Tang Console 138K GW5AST-138 @ {clk_mhz:.2f} MHz | AXI4 Hub + 32 KiB XIP$ + 2 KiB L0 + 64 KiB L2 + 1 GiB DDR3",
     )
     eng_order = [
-        ("native_l0_on",      "Native RV64IMAC (-O2)", PALETTE["native"]),
-        ("chimera_wasm_hw",   "Chimera-Nano HW Wasm",  PALETTE["chim_wasm"]),
-        ("chimera_thumb2_hw", "Chimera-Nano HW Thumb2",PALETTE["chim_t2"]),
-        ("wasm3_mit",         "Upstream wasm3 (MIT)",  PALETTE["wasm3"]),
+        ("native_w1_rv64imacb_o3", "W1 RV64IMACB (-O3)",   PALETTE["cyan"],      "W1-O3"),
+        ("native_l0_on",           "Native RV64IMAC (-O2)", PALETTE["native"],    "RV64-O2"),
+        ("chimera_wasm_hw",        "Chimera-Nano HW Wasm",  PALETTE["chim_wasm"], "Wasm-HW"),
+        ("chimera_thumb2_hw",      "Chimera-Nano Thumb-2",  PALETTE["chim_t2"],   "Thumb2"),
+        ("wasm3_mit",              "Upstream wasm3 (MIT)",  PALETTE["wasm3"],     "wasm3"),
     ]
+    if not any(r.get("engine") == "native_w1_rv64imacb_o3" for r in rows):
+        eng_order = eng_order[1:]
     data = {(r["benchmark"], r["engine"]): float(r["score_per_mhz"]) for r in rows}
     cycs = {(r["benchmark"], r["engine"]): int(r["exec_cyc"]) for r in rows}
 
     panels = [
-        ("coremark",  "EEMBC CoreMark 1.0 (CoreMark/MHz)", 45,  460, 0.80, "{:.2f}"),
-        ("dhrystone", "Dhrystone 2.2 (DMIPS/MHz)",         500, 915, 0.06, "{:.3f}"),
+        ("coremark",  "EEMBC CoreMark 1.0 (CoreMark/MHz)", 45,  505, 0.80, "{:.2f}"),
+        ("dhrystone", "Dhrystone 2.2 (DMIPS/MHz)",         545, 1005, 0.06, "{:.2f}"),
     ]
     y_top, y_bot = 112, 378
     plot_h = y_bot - y_top
 
     lx = 28
-    for _, lbl, col in eng_order:
+    for _, lbl, col, _ in eng_order:
         out.append(f'<rect x="{lx}" y="70" width="12" height="12" fill="{col}" rx="2"/>')
-        out.append(f'<text x="{lx + 18}" y="80" fill="{PALETTE["text"]}" font-family="ui-sans-serif,sans-serif" font-size="11">{html.escape(lbl)}</text>')
-        lx += 220
+        out.append(f'<text x="{lx + 17}" y="80" fill="{PALETTE["text"]}" font-family="ui-sans-serif,sans-serif" font-size="11">{html.escape(lbl)}</text>')
+        lx += 198
 
     for bench, ptitle, x0, x1, vmax_fixed, tick_fmt in panels:
         pw = x1 - x0
         out.append(f'<rect x="{x0}" y="{y_top - 12}" width="{pw}" height="{plot_h + 56}" fill="{PALETTE["panel"]}" rx="6"/>')
         out.append(f'<text x="{x0 + pw/2:.1f}" y="{y_top + 8}" text-anchor="middle" fill="{PALETTE["text"]}" font-family="ui-sans-serif,sans-serif" font-size="13" font-weight="600">{html.escape(ptitle)}</text>')
-        vals = [data.get((bench, e), 0.0) for e, _, _ in eng_order]
+        vals = [data.get((bench, e), 0.0) for e, _, _, _ in eng_order]
         vmax_nice = max(vmax_fixed, (max(vals) * 1.18) if vals else 1.0)
 
         for g in range(5):
@@ -108,17 +125,17 @@ def chart1_coremark_dhrystone_4way() -> str:
             out.append(f'<text x="{x0 + 44}" y="{yv + 4:.1f}" text-anchor="end" fill="{PALETTE["subtext"]}" font-family="monospace" font-size="10">{tick_fmt.format(tick)}</text>')
 
         bw = (pw - 74) / len(eng_order)
-        for i, (eng, lbl, col) in enumerate(eng_order):
+        for i, (eng, lbl, col, short) in enumerate(eng_order):
             val = data.get((bench, eng), 0.0)
             cyc = cycs.get((bench, eng), 0)
             bh = (val / vmax_nice) * (plot_h - 34)
             bx = x0 + 54 + i * bw + 6
             by = y_bot - bh
             out.append(f'<rect x="{bx:.1f}" y="{by:.1f}" width="{bw - 14:.1f}" height="{bh:.1f}" fill="{col}" rx="4"/>')
-            out.append(f'<text x="{bx + (bw-14)/2:.1f}" y="{by - 6:.1f}" text-anchor="middle" fill="{PALETTE["text"]}" font-family="monospace" font-size="11" font-weight="700">{val:.3f}</text>')
-            short = lbl.split()[-1]
+            out.append(f'<text x="{bx + (bw-14)/2:.1f}" y="{by - 6:.1f}" text-anchor="middle" fill="{PALETTE["text"]}" font-family="monospace" font-size="10.5" font-weight="700">{val:.3f}</text>')
             out.append(f'<text x="{bx + (bw-14)/2:.1f}" y="{y_bot + 18}" text-anchor="middle" fill="{PALETTE["subtext"]}" font-family="ui-sans-serif,sans-serif" font-size="10">{html.escape(short)}</text>')
-            out.append(f'<text x="{bx + (bw-14)/2:.1f}" y="{y_bot + 32}" text-anchor="middle" fill="{PALETTE["axis"]}" font-family="monospace" font-size="9">{cyc/1e6:.2f}M cyc</text>')
+            cyc_lbl = f"{cyc/1e6:.2f}M" if cyc >= 1000000 else f"{cyc/1e3:.0f}K"
+            out.append(f'<text x="{bx + (bw-14)/2:.1f}" y="{y_bot + 32}" text-anchor="middle" fill="{PALETTE["axis"]}" font-family="monospace" font-size="9">{cyc_lbl}c</text>')
 
     cm_m3 = cycs.get(("coremark", "wasm3_mit"), 0)
     cm_hw = cycs.get(("coremark", "chimera_wasm_hw"), 1)
@@ -126,7 +143,7 @@ def chart1_coremark_dhrystone_4way() -> str:
     dh_hw = cycs.get(("dhrystone", "chimera_wasm_hw"), 1)
     note = (f"Chimera-Nano HW Wasm vs Unmodified wasm3 (MIT): "
             f"CoreMark {cm_m3/cm_hw:.2f}x faster | Dhrystone {dh_m3/dh_hw:.2f}x faster (exact same .wasm binaries!)")
-    out.append(f'<text x="480" y="458" text-anchor="middle" fill="{PALETTE["chim_wasm"]}" font-family="ui-sans-serif,sans-serif" font-size="12" font-weight="600">{html.escape(note)}</text>')
+    out.append(f'<text x="{w/2:.0f}" y="458" text-anchor="middle" fill="{PALETTE["chim_wasm"]}" font-family="ui-sans-serif,sans-serif" font-size="12" font-weight="600">{html.escape(note)}</text>')
     return write_svg("chart1_coremark_dhrystone_4way.svg", out)
 
 
@@ -148,8 +165,8 @@ def chart2_native_l0_on_off() -> str:
     out.append(f'<text x="333" y="80" fill="{PALETTE["text"]}" font-family="ui-sans-serif,sans-serif" font-size="11">L0 = OFF (direct 5-cyc 64 KiB L2)</text>')
 
     panels = [
-        ("coremark",  "Native CoreMark 1.0 (Cycles, Lower=Better)",  45,  435, 2000000),
-        ("dhrystone", "Native Dhrystone 2.2 (Cycles, Lower=Better)", 465, 855, 2500000),
+        ("coremark",  "Native CoreMark 1.0 (Cycles, Lower=Better)",  45,  435, 100000),
+        ("dhrystone", "Native Dhrystone 2.2 (Cycles, Lower=Better)", 465, 855, 100000),
     ]
     for bench, ptitle, x0, x1, vmax_fixed in panels:
         pw = x1 - x0
@@ -282,7 +299,7 @@ def chart4_cache_hierarchy_stress() -> str:
     all_y  = [y for plist in pts.values() for _, y in plist] or [50.0]
     lx_min = math.log2(min(all_ws))
     lx_max = math.log2(max(all_ws)) if max(all_ws) > min(all_ws) else lx_min + 1.0
-    ymax   = max(200.0, math.ceil(max(all_y) / 40.0) * 40.0)
+    ymax   = max(45.0, math.ceil((max(all_y) * 1.15) / 10.0) * 10.0)
 
     for kb, klbl in ((2048, "2 KiB L0"), (65536, "64 KiB L2")):
         if min(all_ws) <= kb <= max(all_ws):
@@ -327,11 +344,12 @@ def chart4_cache_hierarchy_stress() -> str:
 
 def chart5_freertos_realtime_jitter() -> str:
     rows = read_csv("freertos_realtime_bench.csv")
+    clk_mhz = detect_clk_mhz()
     w, h = 1080, 470
     out = svg_header(
         w, h,
         "Chart 5: FreeRTOS-Kernel Real-Time Determinism (Idle & Under Wasm / Thumb-2 Load)",
-        "1 kHz CLINT Tick ISR Entry Jitter & Kernel Primitive Latencies (avg / p99 / max in us & avg cycles @ 25.00 MHz)",
+        f"1 kHz CLINT Tick ISR Entry Jitter & Kernel Primitive Latencies (avg / p99 / max in us & avg cycles @ {clk_mhz:.2f} MHz)",
     )
     by_m = {r["metric"]: r for r in rows}
     order = [
@@ -380,7 +398,7 @@ def chart5_freertos_realtime_jitter() -> str:
 
     # Legend with explicit color swatches
     lx = 260
-    for col, ltxt in [(PALETTE["chim_wasm"], "Average"), (PALETTE["native"], "p99"), (PALETTE["wasm3"], "Max (us @ 25.00 MHz)")]:
+    for col, ltxt in [(PALETTE["chim_wasm"], "Average"), (PALETTE["native"], "p99"), (PALETTE["wasm3"], f"Max (us @ {clk_mhz:.2f} MHz)")]:
         out.append(f'<rect x="{lx}" y="445" width="12" height="10" fill="{col}" rx="2"/>')
         out.append(f'<text x="{lx + 18}" y="454" fill="{PALETTE["subtext"]}" font-family="ui-sans-serif,sans-serif" font-size="11">{html.escape(ltxt)}</text>')
         lx += 130

@@ -16,6 +16,7 @@ BUILD_DIR    := build
 VERILATOR    ?= verilator
 PYTHON       ?= python3
 RISCV_GCC    ?= riscv64-elf-gcc
+RISCV_LD     ?= riscv64-elf-ld
 RISCV_OBJCPY ?= riscv64-elf-objcopy
 RISCV_SIZE   ?= riscv64-elf-size
 BUILD_JOBS   ?= 8
@@ -104,13 +105,32 @@ CM_CFLAGS    := $(COMMON_ARCH) -O2 -I$(WPORT_DIR) -I$(CM_DIR) \
                 -DITERATIONS=1 -DPERFORMANCE_RUN=1 -Dmain=native_coremark_orig_main \
                 -Wno-unused-parameter -Wno-unused-variable -Wno-sign-compare
 
+CM_O3_CFLAGS := -march=rv64imac_zicsr_zifencei_zba_zbb_zbs_zicond -mabi=lp64 -mcmodel=medany -mno-relax \
+                -ffunction-sections -fdata-sections -ffreestanding -fno-builtin \
+                -O3 -flto -funroll-loops --param max-unroll-times=4 -finline-functions -finline-limit=250 \
+                -fipa-cp-clone -fomit-frame-pointer -falign-functions=8 -falign-loops=8 -fvisibility=hidden \
+                -I$(WPORT_DIR) -I$(CM_DIR) \
+                -DITERATIONS=1 -DPERFORMANCE_RUN=1 \
+                '-Dmain=__attribute__((externally_visible,visibility("default"))) native_coremark_o3_main' \
+                -Wno-unused-parameter -Wno-unused-variable -Wno-sign-compare
+
 DHRY_CFLAGS  := $(COMMON_ARCH) -O2 -std=gnu89 -fno-inline -I$(WPORT_DIR) -I$(DHRY_DIR) \
                 -DTIME -DNOSTRUCTASSIGN=0 -Dmain=native_dhrystone_main \
                 -Wno-unknown-pragmas -Wno-implicit-int -Wno-return-type -Wno-unused-parameter -Wno-unused-variable
 
+DHRY_O3_CFLAGS := -march=rv64imac_zicsr_zifencei_zba_zbb_zbs_zicond -mabi=lp64 -mcmodel=medany -mno-relax \
+                -ffunction-sections -fdata-sections -ffreestanding -fno-builtin \
+                -O3 -funroll-loops -std=gnu89 -fno-inline -I$(WPORT_DIR) -I$(DHRY_DIR) \
+                -DTIME -DNOSTRUCTASSIGN=0 -Dmain=native_dhrystone_o3_main \
+                -Wno-unknown-pragmas -Wno-implicit-int -Wno-return-type -Wno-unused-parameter -Wno-unused-variable
+
 WASM3_OBJS   := $(patsubst $(WASM3_DIR)/%.c,$(BUILD_DIR)/fw/wasm3_%.o,$(WASM3_SRCS))
 CM_OBJS      := $(patsubst $(CM_DIR)/%.c,$(BUILD_DIR)/fw/cm_%.o,$(CM_SRCS))
+CM_O3_OBJS   := $(patsubst $(CM_DIR)/%.c,$(BUILD_DIR)/fw/cm_o3_%.o,$(CM_SRCS))
+CM_O3_BUNDLE := $(BUILD_DIR)/fw/cm_o3_bundle.o
 DHRY_OBJS    := $(patsubst $(DHRY_DIR)/%.c,$(BUILD_DIR)/fw/dhry_%.o,$(DHRY_SRCS))
+DHRY_O3_OBJS := $(patsubst $(DHRY_DIR)/%.c,$(BUILD_DIR)/fw/dhry_o3_%.o,$(DHRY_SRCS))
+DHRY_O3_BUNDLE := $(BUILD_DIR)/fw/dhry_o3_bundle.o
 
 FRTOS_HW_OBJS  := $(patsubst %.c,$(BUILD_DIR)/fw/frtos_hw_%.o,$(notdir $(FRTOS_C_SRCS))) $(BUILD_DIR)/fw/frtos_hw_portASM.o
 FRTOS_SIM_OBJS := $(patsubst %.c,$(BUILD_DIR)/fw/frtos_sim_%.o,$(notdir $(FRTOS_C_SRCS))) $(BUILD_DIR)/fw/frtos_sim_portASM.o
@@ -159,9 +179,49 @@ $(BUILD_DIR)/fw/cm_%.o: $(CM_DIR)/%.c
 	@mkdir -p $(BUILD_DIR)/fw
 	$(RISCV_GCC) $(CM_CFLAGS) -c -o $@ $<
 
+$(BUILD_DIR)/fw/cm_o3_%.o: $(CM_DIR)/%.c
+	@mkdir -p $(BUILD_DIR)/fw
+	$(RISCV_GCC) $(CM_O3_CFLAGS) -c -o $@ $<
+
+$(CM_O3_BUNDLE): $(CM_O3_OBJS)
+	$(RISCV_GCC) $(CM_O3_CFLAGS) -fwhole-program -flto-partition=one -flinker-output=nolto-rel -r -nostdlib -o $@ $(CM_O3_OBJS)
+	$(RISCV_OBJCPY) --keep-global-symbol=native_coremark_o3_main $@
+
 $(BUILD_DIR)/fw/dhry_%.o: $(DHRY_DIR)/%.c
 	@mkdir -p $(BUILD_DIR)/fw
 	$(RISCV_GCC) $(DHRY_CFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/fw/dhry_o3_%.o: $(DHRY_DIR)/%.c
+	@mkdir -p $(BUILD_DIR)/fw
+	$(RISCV_GCC) $(DHRY_O3_CFLAGS) -c -o $@ $<
+
+$(DHRY_O3_BUNDLE): $(DHRY_O3_OBJS)
+	$(RISCV_LD) -r -o $@ $(DHRY_O3_OBJS)
+	$(RISCV_OBJCPY) \
+	  --redefine-sym Ptr_Glob=o3_Ptr_Glob \
+	  --redefine-sym Next_Ptr_Glob=o3_Next_Ptr_Glob \
+	  --redefine-sym Int_Glob=o3_Int_Glob \
+	  --redefine-sym Bool_Glob=o3_Bool_Glob \
+	  --redefine-sym Ch_1_Glob=o3_Ch_1_Glob \
+	  --redefine-sym Ch_2_Glob=o3_Ch_2_Glob \
+	  --redefine-sym Arr_1_Glob=o3_Arr_1_Glob \
+	  --redefine-sym Arr_2_Glob=o3_Arr_2_Glob \
+	  --redefine-sym Begin_Time=o3_Begin_Time \
+	  --redefine-sym End_Time=o3_End_Time \
+	  --redefine-sym User_Time=o3_User_Time $@
+	$(RISCV_OBJCPY) \
+	  --keep-global-symbol=native_dhrystone_o3_main \
+	  --keep-global-symbol=o3_Ptr_Glob \
+	  --keep-global-symbol=o3_Next_Ptr_Glob \
+	  --keep-global-symbol=o3_Int_Glob \
+	  --keep-global-symbol=o3_Bool_Glob \
+	  --keep-global-symbol=o3_Ch_1_Glob \
+	  --keep-global-symbol=o3_Ch_2_Glob \
+	  --keep-global-symbol=o3_Arr_1_Glob \
+	  --keep-global-symbol=o3_Arr_2_Glob \
+	  --keep-global-symbol=o3_Begin_Time \
+	  --keep-global-symbol=o3_End_Time \
+	  --keep-global-symbol=o3_User_Time $@
 
 $(BUILD_DIR)/fw/frtos_hw_tasks.o: $(FRTOS_DIR)/tasks.c $(FW_HDRS)
 	@mkdir -p $(BUILD_DIR)/fw
@@ -213,18 +273,18 @@ fw/bootrom/bootrom.hex: fw/bootrom/bootrom_start.S fw/bootrom/bootrom_main.c fw/
 	$(PYTHON) -B -c "import os,sys; sz=os.path.getsize('$(BUILD_DIR)/fw/bootrom.bin'); print(f'[bootrom] size={sz} B / 4096 B max'); sys.exit(0 if sz<=4096 else 1)"
 	$(PYTHON) -B fw/rtos/elf2hex64.py $(BUILD_DIR)/fw/bootrom.bin fw/bootrom/bootrom.hex 2048
 
-$(BUILD_DIR)/fw/firmware_flash.bin: $(FW_SRCS) $(WASM3_OBJS) $(CM_OBJS) $(DHRY_OBJS) $(FRTOS_HW_OBJS) $(FW_HDRS) $(PAYLOAD_HDRS) scripts/mk_xip_image.py
+$(BUILD_DIR)/fw/firmware_flash.bin: $(FW_SRCS) $(WASM3_OBJS) $(CM_OBJS) $(CM_O3_BUNDLE) $(DHRY_OBJS) $(DHRY_O3_BUNDLE) $(FRTOS_HW_OBJS) $(FW_HDRS) $(PAYLOAD_HDRS) scripts/mk_xip_image.py
 	@mkdir -p $(BUILD_DIR)/fw
 	$(RISCV_GCC) $(FW_CFLAGS) -T fw/rtos/linker.ld -o $(BUILD_DIR)/fw/firmware.elf \
-	  $(FW_SRCS) $(FRTOS_HW_OBJS) $(WASM3_OBJS) $(CM_OBJS) $(DHRY_OBJS)
+	  $(FW_SRCS) $(FRTOS_HW_OBJS) $(WASM3_OBJS) $(CM_OBJS) $(CM_O3_BUNDLE) $(DHRY_OBJS) $(DHRY_O3_BUNDLE)
 	$(RISCV_OBJCPY) -O binary $(BUILD_DIR)/fw/firmware.elf $(BUILD_DIR)/fw/firmware.bin
 	$(RISCV_SIZE) $(BUILD_DIR)/fw/firmware.elf
 	$(PYTHON) -B scripts/mk_xip_image.py $(BUILD_DIR)/fw/firmware.elf $(BUILD_DIR)/fw/firmware.bin $@
 
-$(BUILD_DIR)/fw/firmware_sim_flash.bin: $(FW_SRCS) $(WASM3_OBJS) $(CM_OBJS) $(DHRY_OBJS) $(FRTOS_SIM_OBJS) $(FW_HDRS) $(PAYLOAD_HDRS) scripts/mk_xip_image.py
+$(BUILD_DIR)/fw/firmware_sim_flash.bin: $(FW_SRCS) $(WASM3_OBJS) $(CM_OBJS) $(CM_O3_BUNDLE) $(DHRY_OBJS) $(DHRY_O3_BUNDLE) $(FRTOS_SIM_OBJS) $(FW_HDRS) $(PAYLOAD_HDRS) scripts/mk_xip_image.py
 	@mkdir -p $(BUILD_DIR)/fw
 	$(RISCV_GCC) $(FW_CFLAGS) -DSIM_FAST_TIMING -T fw/rtos/linker.ld -o $(BUILD_DIR)/fw/firmware_sim.elf \
-	  $(FW_SRCS) $(FRTOS_SIM_OBJS) $(WASM3_OBJS) $(CM_OBJS) $(DHRY_OBJS)
+	  $(FW_SRCS) $(FRTOS_SIM_OBJS) $(WASM3_OBJS) $(CM_OBJS) $(CM_O3_BUNDLE) $(DHRY_OBJS) $(DHRY_O3_BUNDLE)
 	$(RISCV_OBJCPY) -O binary $(BUILD_DIR)/fw/firmware_sim.elf $(BUILD_DIR)/fw/firmware_sim.bin
 	$(PYTHON) -B scripts/mk_xip_image.py $(BUILD_DIR)/fw/firmware_sim.elf $(BUILD_DIR)/fw/firmware_sim.bin $@
 
@@ -235,7 +295,7 @@ lint:
 	  $(INC_FLAGS) --top-module tang_console_138k_soc_top $(CANON_RTL) $(DEMO_RTL)
 	@echo "PASS: Verilator -Wall lint clean (0 warnings, 0 errors)."
 
-sim: fw
+sim-build: fw
 	@mkdir -p $(BUILD_DIR)/sim
 	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
 	  -Wall -Wno-DECLFILENAME --pins-inout-enables -DSIM_EXT_USB_CLK \
@@ -246,7 +306,12 @@ sim: fw
 	  --top-module tang_console_138k_soc_top $(INC_FLAGS) \
 	  -CFLAGS "-O3 -std=c++17 -DSIM_UART_BAUD_DIV=$(SIM_BAUD_DIV)" \
 	  $(CANON_RTL) $(DEMO_RTL) verify/tb_tang_console_demo.cpp
+
+sim: sim-build
 	./$(BUILD_DIR)/sim/sim_tang_console_demo
+
+sim-fast: sim-build
+	./$(BUILD_DIR)/sim/sim_tang_console_demo --fast-perf
 
 sim-ddr3-cdc:
 	@mkdir -p $(BUILD_DIR)/sim_cdc

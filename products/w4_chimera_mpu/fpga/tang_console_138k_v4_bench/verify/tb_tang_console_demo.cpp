@@ -30,6 +30,7 @@
 
 #include "verilated.h"
 #include "Vtang_console_138k_soc_top.h"
+#include "Vtang_console_138k_soc_top___024root.h"
 #include "../fw/wasm_3d/wasm_payloads.h"
 #include "../fw/thumb2/thumb2_payloads.h"
 #include "../fw/benchmarks/wasm_std_payloads.h"
@@ -316,7 +317,7 @@ struct SpiFlashModel {
 };
 
 // ============================================================================
-// 3. Behavioral WS2812B 800 kHz NZR Exact Nanosecond Timing Checker (30 MHz = 33.33 ns/cyc)
+// 3. Behavioral WS2812B 800 kHz NZR Exact Nanosecond Timing Checker (20.833 MHz = 48.00 ns/cyc)
 // ============================================================================
 struct Ws2812Checker {
   uint8_t  prev = 0;
@@ -341,7 +342,7 @@ struct Ws2812Checker {
     if (dout) {
       if (!prev) {
         // Rising edge: validate previous low pulse (either bit-low or RET)
-        uint64_t low_ns = (low_cyc * 100ULL) / 3ULL;
+        uint64_t low_ns = low_cyc * 48ULL;
         if (bits > 0 && low_ns < 50000ULL) {
           if (last_bit_was_one) {
             min_t1l_ns = std::min(min_t1l_ns, low_ns);
@@ -361,7 +362,7 @@ struct Ws2812Checker {
     } else {
       if (prev) {
         // Falling edge: decode 0 vs 1 from high pulse width
-        uint64_t hi_ns = (high_cyc * 100ULL) / 3ULL;
+        uint64_t hi_ns = high_cyc * 48ULL;
         if (hi_ns >= 220 && hi_ns <= 550) {
           min_t0h_ns = std::min(min_t0h_ns, hi_ns);
           max_t0h_ns = std::max(max_t0h_ns, hi_ns);
@@ -381,7 +382,7 @@ struct Ws2812Checker {
         high_cyc = 0;
       } else {
         low_cyc++;
-        uint64_t low_ns = (low_cyc * 100ULL) / 3ULL;
+        uint64_t low_ns = low_cyc * 48ULL;
         if (bits == 48 && low_ns >= 280000ULL) {
           max_ret_ns = std::max(max_ret_ns, low_ns);
           uint32_t led0 = uint32_t((shift48 >> 24) & 0xFFFFFFU);
@@ -863,6 +864,10 @@ static bool has_line_with_all(const std::string& log, size_t start_pos,
 // 7. Main Verification Suite (v4 Full-SoC Co-Sim)
 // ============================================================================
 int main(int argc, char** argv) {
+  bool fast_perf = false;
+  for (int i = 1; i < argc; ++i) {
+    if (std::string(argv[i]) == "--fast-perf") fast_perf = true;
+  }
   Verilated::commandArgs(argc, argv);
   SocSim sim;
 
@@ -880,8 +885,8 @@ int main(int argc, char** argv) {
 
   CHECK(has_line_with_all(sim.uart.log, 0, {"[STAGE0]", "XIP_HDR_OK", "entry=0x20600040"}),
         "16 KiB Stage-0 BootROM verified MRV4 CRC-32C over Hardware SPI Flash XIP & jumped to 0x20600040");
-  CHECK(has_line_with_all(sim.uart.log, 0, {"[BOOT]", "MISA=0x8000000000001105", "RV64IMAC_HONEST_MISA=PASS"}),
-        "Audit Fix #4: MISA honestly reports RV64IMAC (0x8000000000001105, V bit cleared)");
+  CHECK(has_line_with_all(sim.uart.log, 0, {"[BOOT]", "MISA=0x8000000000001107", "RV64IMACB_HONEST_MISA=PASS"}),
+        "Audit Fix #4: MISA honestly reports RV64IMACB (0x8000000000001107, Zba/Zbb/Zbs B=1, V=0)");
   CHECK(has_line_with_all(sim.uart.log, 0, {"[BOOT]", "PIPE6_STB15_SELFTEST PASS"}),
         "6-stage modular pipeline + 1.5-LSU Posted STB self-test PASS");
   CHECK(has_line_with_all(sim.uart.log, 0, {"[BOOT]", "DDR3_UNCACHED_MEMTEST (L0=0,L2=0)", "PASS"}) &&
@@ -895,8 +900,8 @@ int main(int argc, char** argv) {
         "RV64A + Zabha + Zacas atomics + HW unaligned load/store PASS");
   CHECK(has_line_with_all(sim.uart.log, 0, {"[BOOT]", "RVV128_VPU_SELFTEST fp64_trap=1 PASS"}),
         "VLEN=128 VPU subset self-test + FP64 mcause=2 trap PASS");
-  CHECK(has_line_with_all(sim.uart.log, 0, {"[VPUTEST]", "f1_vmerge=1", "f2_mask_bus=1", "(dw0=0,dw5=2,dr0=0,dr5=2)", "f3_vstart=1", "f4_vill=1", "PASS"}),
-        "Audit Fixes #1-#4: vmerge, masked vector bus-txn gating (0 & 2 txns!), vstart, and vill/LMUL>1 trap PASS!");
+  CHECK(has_line_with_all(sim.uart.log, 0, {"[VPUTEST]", "f1_vmerge=1", "f2_mask_bus=1", "(dw0=0,dw5=2,dr0=0,dr5=2)", "f3_vstart=1", "f4_vill=1", "f5_vfp32_fma=1", "f6_vfp16=1", "PASS"}),
+        "VPU Audit 6/6: vmerge, masked bus-txn gating (0 & 2 txns!), vstart, vill/LMUL>1 trap, HW FP32 FMA+fflags+sNaN, and HW FP16/BF16 PASS!");
   CHECK(sim.flash.jedec_read_seen &&
         has_line_with_all(sim.uart.log, 0, {"[BOOT]", "SPI_FLASH JEDEC=0xEF4018 BOOT=FLASH_VERIFIED"}),
         "Stage-0 SPI Flash boot verified JEDEC 0xEF4018 & CRC-32C signed image");
@@ -953,7 +958,7 @@ int main(int argc, char** argv) {
         "USB 1.1 FS CDC-ACM full enumeration (DEV/ADDR/CFG/SET_CFG) PASS");
   CHECK(sim.usb_bulk_out(5, "stats\n"), "USB-CDC EP1 BULK OUT 'stats\\n' sent");
   std::string usb_rx = sim.usb_bulk_in_drain(5, 2400);
-  uint64_t bpu_preds = 0, bpu_acc = 0, ic_hits = 0;
+  uint64_t bpu_preds = 0, bpu_acc = 0, ic_hits = 0, xip_hits = 0, xip_pref = 0, hub_txns = 0, nano_cs = 0;
   {
     auto pp = usb_rx.find("BPU_PREDS=");
     if (pp != std::string::npos) bpu_preds = std::strtoull(usb_rx.c_str() + pp + 10, nullptr, 10);
@@ -961,28 +966,46 @@ int main(int argc, char** argv) {
     if (pa != std::string::npos) bpu_acc = std::strtoull(usb_rx.c_str() + pa + 8, nullptr, 10);
     auto pi = usb_rx.find("ICACHE_HITS=");
     if (pi != std::string::npos) ic_hits = std::strtoull(usb_rx.c_str() + pi + 12, nullptr, 10);
+    auto px = usb_rx.find("XIP_CACHE_HITS=");
+    if (px != std::string::npos) xip_hits = std::strtoull(usb_rx.c_str() + px + 15, nullptr, 10);
+    auto pf = usb_rx.find("XIP_PREF_ISSUED=");
+    if (pf != std::string::npos) xip_pref = std::strtoull(usb_rx.c_str() + pf + 16, nullptr, 10);
+    auto ph = usb_rx.find("AXI4_SMART_HUB_TXNS=");
+    if (ph != std::string::npos) hub_txns = std::strtoull(usb_rx.c_str() + ph + 20, nullptr, 10);
+    auto pcs = usb_rx.find("HW_CSTACK_OPS=");
+    if (pcs != std::string::npos) nano_cs = std::strtoull(usb_rx.c_str() + pcs + 14, nullptr, 10);
   }
   CHECK(usb_rx.find("TANG CONSOLE 138K v4") != std::string::npos &&
         usb_rx.find("USB_CFG=1 USB_ADDR=5") != std::string::npos &&
+        usb_rx.find("NANO_FE ACTIVE=1") != std::string::npos &&
+        usb_rx.find("NATIVE_BYPASS=1 WARM_CLKEN=0") != std::string::npos &&
         usb_rx.find("XIP_BOOT=1 XIP_BASE=0x20600000 XIP_CRC_OK=1 ICACHE_KB=32") != std::string::npos &&
-        ic_hits > 10000ULL &&
+        usb_rx.find("HUB_ERRS=0 HUB_TIMEOUT=0") != std::string::npos &&
+        nano_cs > 0ULL && ic_hits > 10000ULL && xip_hits > 0ULL && xip_pref > 0ULL && hub_txns > 1000ULL &&
         bpu_preds > 10000ULL && bpu_acc >= 80ULL,
-        "USB-CDC 'stats' returned v4 FreeRTOS + XIP + 32KiB L1 I$ + BPU telemetry!");
+        "USB-CDC 'stats' returned v4.1 FreeRTOS + Canonical Nano-FE (C-Stack/Bypass/ICG) + XIP$ + AXI4 Smart Hub + BPU telemetry!");
 
-  // Phase 4: 4-Way Standard Benchmarks (`cmbench`: CoreMark 1.0 & Dhrystone 2.2 x 5 rows each!)
-  std::printf("\n--- Phase 4: 4-Way CoreMark 1.0 & Dhrystone 2.2 (`cmbench`) ---\n");
+  // Phase 4: 4-Way Standard Benchmarks (`cmbench` or `--fast-perf` `cmfast`)
+  std::printf("\n--- Phase 4: 4-Way CoreMark 1.0 & Dhrystone 2.2 (`%s`) ---\n",
+              fast_perf ? "cmfast" : "cmbench");
   {
     size_t m = sim.uart.log.size();
-    sim.uart_send_str("cmbench\n");
-    bool done = sim.wait_uart_since("[CMBENCH SUMMARY] ALL_4WAY_BITEXACT", m, 450000000ULL);
-    CHECK(done && has_line_with_all(sim.uart.log, m, {"[CMBENCH SUMMARY] ALL_4WAY_BITEXACT PASS"}),
-          "cmbench completed end-to-end with ALL_4WAY_BITEXACT PASS");
-    const char* engs[5] = {"native_l0_on", "native_l0_off", "wasm3_mit", "chimera_wasm_hw", "chimera_thumb2_hw"};
-    for (int i = 0; i < 5; ++i) {
+    sim.uart_send_str(fast_perf ? "cmfast\n" : "cmbench\n");
+    bool done = sim.wait_uart_since("[CMBENCH SUMMARY]", m, 450000000ULL);
+    if (!fast_perf) {
+      CHECK(done && has_line_with_all(sim.uart.log, m, {"[CMBENCH SUMMARY] ALL_4WAY_BITEXACT PASS"}),
+            "cmbench completed end-to-end with ALL_4WAY_BITEXACT PASS");
+    } else {
+      CHECK(done, "cmfast completed end-to-end");
+    }
+    const char* engs[6] = {"native_l0_on", "native_l0_off", "native_w1_rv64imacb_o3", "wasm3_mit", "chimera_wasm_hw", "chimera_thumb2_hw"};
+    for (int i = 0; i < 6; ++i) {
+      if (fast_perf && i == 3) continue;
       std::string tag = std::string("CoreMark 1.0 strict per-engine PASS: ") + engs[i];
       CHECK(has_line_with_all(sim.uart.log, m, {"[CMBENCH_ROW]", "bench=coremark", std::string("engine=") + engs[i], "sig=0xE9F5E7141FD78E3A", "status=PASS"}), tag.c_str());
     }
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 6; ++i) {
+      if (fast_perf && i == 3) continue;
       std::string tag = std::string("Dhrystone 2.2 strict per-engine PASS: ") + engs[i];
       CHECK(has_line_with_all(sim.uart.log, m, {"[CMBENCH_ROW]", "bench=dhrystone", std::string("engine=") + engs[i], "sig=0x6B705F33111484FF", "status=PASS"}), tag.c_str());
     }
@@ -1019,6 +1042,12 @@ int main(int argc, char** argv) {
           has_line_with_all(sim.uart.log, m, {"[RTBENCH_ROW]", "metric=isr_jitter_wasm_load"}) &&
           has_line_with_all(sim.uart.log, m, {"[RTBENCH SUMMARY]", "canary_corrupt=0 PASS"}),
           "FreeRTOS-Kernel rtbench (Idle + FromISR + Yield + Queue + Mutex PI + Wasm/Thumb-2 Load) PASS");
+  }
+
+  if (fast_perf) {
+    std::printf("\n=== FAST-PERF VERILATOR SUMMARY: %d PASS, %d FAIL (cyc=%llu) ===\n",
+                g_pass, g_fail, (unsigned long long)sim.cyc50);
+    return (g_fail == 0) ? 0 : 1;
   }
 
   // Phase 7: Fair Symmetric 6-Attack x 3-Engine Security & Injection Suite (`showdown`)
@@ -1060,8 +1089,8 @@ int main(int argc, char** argv) {
   CHECK(sim.pmod_led_hb_toggles >= 4, "8-Bit PMOD1 LED FreeRTOS heartbeat verified live");
 
   std::printf("\n================ MEASURED VERILATOR v4 FULL-SOC REPORT ================\n");
-  std::printf("Total Simulated Cycles : %llu (%.2f ms @ 25.00 MHz)\n",
-              (unsigned long long)sim.cyc50, double(sim.cyc50) / 25000.0);
+  std::printf("Total Simulated Cycles : %llu (%.2f ms @ 20.83 MHz)\n",
+              (unsigned long long)sim.cyc50, double(sim.cyc50) / 20833.333);
   std::printf("ST7735S LCD Wire Model : frames=%u, CASET=%u..%u, RASET=%u..%u, hud_clip=%u\n",
               sim.lcd.total_frames, sim.lcd.last_caset_x0, sim.lcd.last_caset_x1,
               sim.lcd.last_raset_y0, sim.lcd.last_raset_y1,

@@ -54,9 +54,12 @@ module mcu_csr_pmu_trap #(
     input  mcu_core_pkg::trap_req_t trap_req_i,
     input  logic                    mret_en_i,
 
-    // Retire, VSET & VPU Updates
+    // Retire, VSET & VPU Updates (supports dual-retire & fused macro-op +2 retire!)
     input  logic                    retire_inc_i,
+    input  logic                    retire_inc2_i,
+    input  logic                    retire_inc3_i,
     input  logic                    guest_retire_inc_i,
+    input  logic                    guest_retire_inc2_i,
     input  logic                    vpu_ops_inc_i,
     input  logic                    vpu_flags_we_i,
     input  logic [4:0]              vpu_fflags_i,
@@ -71,6 +74,8 @@ module mcu_csr_pmu_trap #(
     input  logic [63:0]             g_linmem_grow_lim_i,
 
     // Canonical Frontend & Guest Pipe Status / 64-Bit PMU Inputs
+    input  logic                    nano_native_bypass_i,
+    input  logic                    nano_warm_clk_en_i,
     input  logic [2:0]              nano_pack_state_i,
     input  logic                    nano_active_valid_i,
     input  logic [31:0]             nano_active_hash_i,
@@ -101,6 +106,7 @@ module mcu_csr_pmu_trap #(
     // Exported Architectural / Chimera Supervisor State
     output logic [63:0]             mtvec_o,
     output logic [63:0]             mepc_o,
+    output logic [2:0]              frm_o,
     output logic [7:0]              vl_o,
     output logic [63:0]             vtype_o,
     output logic [6:0]              vstart_o,
@@ -250,7 +256,9 @@ module mcu_csr_pmu_trap #(
       CSR_MIMPID:          csr_rdata_o = 64'h0000_0000_4E41_4E34; // "NAN4"
       CSR_MHARTID:         csr_rdata_o = 64'd0;
 
-      CSR_CHIM_MODE:       csr_rdata_o = {35'd0, chim_op_byte_sel_q, chim_cfg_lock_q, 2'd0,
+      CSR_CHIM_MODE:       csr_rdata_o = {nano_pmu_cstack_ops_i, 1'b0,
+                                          nano_warm_clk_en_i, nano_native_bypass_i,
+                                          chim_op_byte_sel_q, chim_cfg_lock_q, 2'd0,
                                           chim_cond_pop_op_q, chim_saved_mode_q, chim_mode_key_q};
       CSR_CHIM_XCMD:       csr_rdata_o = {15'd0, g_osp_i[5:0], nano_cstack_depth_i,
                                           nano_cfg_wr_cnt_i, nano_decode_epoch_i,
@@ -375,8 +383,10 @@ module mcu_csr_pmu_trap #(
       chim_cstack_flush_q <= 1'b0;
       chim_guest_flush_q  <= 1'b0;
 
-      if (retire_inc_i)       minstret_q       <= minstret_q + 64'd1;
-      if (guest_retire_inc_i) chim_guest_cnt_q <= chim_guest_cnt_q + 64'd1;
+      if (retire_inc_i || retire_inc2_i || retire_inc3_i)
+        minstret_q       <= minstret_q + {63'd0, retire_inc_i} + {63'd0, retire_inc2_i} + {63'd0, retire_inc3_i};
+      if (guest_retire_inc_i || guest_retire_inc2_i)
+        chim_guest_cnt_q <= chim_guest_cnt_q + {63'd0, guest_retire_inc_i} + {63'd0, guest_retire_inc2_i};
       if (vpu_ops_inc_i)      vpu_ops_cnt_q    <= vpu_ops_cnt_q + 64'd1;
       if (vstart_clr_i)       vstart_q         <= 7'd0;
 
@@ -505,6 +515,7 @@ module mcu_csr_pmu_trap #(
   // Exported State Assignments
   assign mtvec_o             = mtvec_q;
   assign mepc_o              = mepc_q;
+  assign frm_o               = frm_q;
   assign vl_o                = vl_q;
   assign vtype_o             = vtype_q;
   assign vstart_o            = vstart_q;

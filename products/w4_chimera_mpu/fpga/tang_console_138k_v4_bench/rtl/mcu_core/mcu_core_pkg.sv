@@ -11,8 +11,8 @@
 
 package mcu_core_pkg;
 
-  // MISA = RV64 (2<<62) | M(12) | I(8) | C(2) | A(0) (Honest RV64IMAC; experimental RVV integer/SIMD subset)
-  localparam logic [63:0] MISA_VAL             = 64'h8000_0000_0000_1105;
+  // MISA = RV64 (2<<62) | M(12) | I(8) | C(2) | B(1) | A(0) (Honest RV64IMACB + Zicond; V bit cleared)
+  localparam logic [63:0] MISA_VAL             = 64'h8000_0000_0000_1107;
   localparam logic [63:0] MSTATUS_RESET        = 64'h0000_0000_0000_1800; // MPP = M(3)
   localparam logic [6:0]  OP_CUSTOM0           = 7'b000_1011;
   localparam logic [31:0] INSN_WFI             = 32'h1050_0073;
@@ -93,15 +93,16 @@ package mcu_core_pkg;
   localparam logic [63:0] IRQ_CAUSE_MEI        = 64'h8000_0000_0000_000B;
 
   // Top-Level MCU Core Coordination States
-  typedef enum logic [2:0] {
-    CORE_FETCH     = 3'd0,
-    CORE_IFETCH_WB = 3'd1,
-    CORE_NPIPE     = 3'd2,
-    CORE_GUEST_FE  = 3'd3,
-    CORE_EXEC      = 3'd4,
-    CORE_WAIT_MD   = 3'd5,
-    CORE_WAIT_LSU  = 3'd6,
-    CORE_WAIT_VPU  = 3'd7
+  typedef enum logic [3:0] {
+    CORE_FETCH     = 4'd0,
+    CORE_IFETCH_WB = 4'd1,
+    CORE_NPIPE     = 4'd2,
+    CORE_GUEST_FE  = 4'd3,
+    CORE_EXEC      = 4'd4,
+    CORE_WAIT_MD   = 4'd5,
+    CORE_WAIT_LSU  = 4'd6,
+    CORE_WAIT_VPU  = 4'd7,
+    CORE_EXEC_WB   = 4'd8
   } core_top_st_e;
 
   // Minimal Architectural Sideband accompanying Native RV64IMACBV fe_uop_insn32
@@ -157,14 +158,23 @@ package mcu_core_pkg;
   endfunction
 
   // =========================================================================
-  // Inter-Stage Typed Structs
+  // Inter-Stage Typed Structs (Canonical MCU_PRED BPU + W1.5 Dual-Issue!)
   // =========================================================================
   typedef struct packed {
     logic        valid;
     logic        taken;
     logic [63:0] target;
-    logic [7:0]  ghr;
+    logic [15:0] ghr;
+    logic        btb_hit;
+    logic        btb_way;
     logic [1:0]  bht_cnt;
+    logic [1:0]  prov;
+    logic        alt_diff;
+    logic [2:0]  t1_ctr;
+    logic [2:0]  t2_ctr;
+    logic        t1_u;
+    logic        t2_u;
+    logic        is_cond;
     logic        is_call;
     logic        is_ret;
   } bpu_pred_t;
@@ -175,12 +185,22 @@ package mcu_core_pkg;
     logic [63:0] target;
     logic [63:0] link_pc;
     logic        taken;
+    logic        is_ctrl;
     logic        is_cond;
     logic        is_call;
     logic        is_ret;
+    logic        is_indir;
     logic        mispred;
-    logic [7:0]  ghr;
+    logic [15:0] ghr;
+    logic        btb_hit;
+    logic        btb_way;
     logic [1:0]  old_bht;
+    logic [1:0]  prov;
+    logic        alt_diff;
+    logic [2:0]  t1_ctr;
+    logic [2:0]  t2_ctr;
+    logic        t1_u;
+    logic        t2_u;
   } bpu_upd_t;
 
   typedef struct packed {
@@ -189,8 +209,19 @@ package mcu_core_pkg;
     logic [63:0]           next_pc;
     logic                  pred_taken;
     logic [63:0]           pred_tgt;
-    logic [7:0]            pred_ghr;
+    logic [15:0]           pred_ghr;
+    logic                  pred_btb_hit;
+    logic                  pred_btb_way;
     logic [1:0]            pred_cnt;
+    logic [1:0]            pred_prov;
+    logic                  pred_alt_diff;
+    logic [2:0]            pred_t1_ctr;
+    logic [2:0]            pred_t2_ctr;
+    logic                  pred_t1_u;
+    logic                  pred_t2_u;
+    logic [3:0]            r1_bank;
+    logic [3:0]            r2_bank;
+    logic [3:0]            rd_bank;
     logic [4:0]            rs1;
     logic [4:0]            rs2;
     logic [4:0]            rd;
@@ -204,15 +235,45 @@ package mcu_core_pkg;
     logic                  is_jalr;
     logic [2:0]            branch_funct;
     mosaic_pkg::alu_op_e   alu_op;
+    logic                  is_mul;
+    logic                  is_muldiv;
+    mosaic_pkg::md_op_e    md_op;
+    logic                  md_w;
     mosaic_pkg::mem_kind_e mem_kind;
     logic [2:0]            mem_size;
     logic                  mem_signed;
     logic [63:0]           imm;
     logic [63:0]           br_tgt;
+    // Canonical W1.5 Sidecar Pipe-1 Payload (Host Bank-0 0.5-Width ALU/Jump!)
+    logic                  p1_valid;
+    logic                  p1_reg_write;
+    logic                  p1_uses_rs1;
+    logic                  p1_uses_imm;
+    logic                  p1_is_auipc;
+    logic [4:0]            p1_rs1;
+    logic [4:0]            p1_rs2;
+    logic [4:0]            p1_rd;
+    logic [63:0]           p1_pc;
+    logic [63:0]           p1_imm;
+    mosaic_pkg::alu_op_e   p1_alu_op;
+    // Pipelined Chimera-Nano Shared-Backend Sideband (0 when Native!)
+    logic                  from_guest;
+    logic                  zext32;
+    logic                  cmp_to_rd;
+    logic                  cmp32;
+    logic                  is_linmem;
+    logic                  alu_ext_v;
+    logic [4:0]            alu_ext_op;
+    logic                  alu_cin;
+    logic [2:0]            wr_nzcv;
+    logic                  guest_commit;
   } id_to_ex_t;
 
   typedef struct packed {
     logic        valid;
+    logic        is_mul;
+    logic        l0_probed;
+    logic        l0_hit;
     logic [63:0] pc;
     logic [63:0] alu_res;
     logic [63:0] agu_addr;
@@ -223,9 +284,17 @@ package mcu_core_pkg;
     logic [2:0]  mem_size;
     logic        mem_signed;
     logic        reg_write;
+    logic [3:0]  rd_bank;
     logic [4:0]  rd;
-    logic        redir;
-    logic [63:0] redir_tgt;
+    // Canonical W1.5 Sidecar Pipe-1 Retire Payload (Host Bank-0)
+    logic        p1_valid;
+    logic        p1_reg_write;
+    logic [4:0]  p1_rd;
+    logic [63:0] p1_alu_res;
+    // Guest flags
+    logic        from_guest;
+    logic        zext32;
+    logic        guest_commit;
   } ex_to_mem_t;
 
   typedef struct packed {
@@ -395,6 +464,180 @@ package mcu_core_pkg;
     endcase
   endfunction
 
+  // Canonical RV64B (Zba/Zbb/Zbs) + Zicond Decode Overlay (matches w1_chimera_mcu_top!)
+  function automatic mosaic_pkg::decode_ctl_t apply_rvb_zicond_dec(
+      input logic [31:0]             insn,
+      input logic                    insn16,
+      input mosaic_pkg::decode_ctl_t base_ctl
+  );
+    mosaic_pkg::decode_ctl_t c;
+    logic [6:0] opc_v, f7_v;
+    logic [5:0] f6_v;
+    logic [2:0] f3_v;
+    logic [4:0] rs1_v, rs2_v, rd_v;
+    logic       ok_v, use_rs2_v, use_imm_v;
+    mosaic_pkg::alu_op_e aop_v;
+    logic [63:0] imm_v;
+
+    c         = base_ctl;
+    opc_v     = insn[6:0];
+    f7_v      = insn[31:25];
+    f6_v      = insn[31:26];
+    f3_v      = insn[14:12];
+    rs1_v     = insn[19:15];
+    rs2_v     = insn[24:20];
+    rd_v      = insn[11:7];
+    ok_v      = 1'b0;
+    use_rs2_v = 1'b0;
+    use_imm_v = 1'b0;
+    aop_v     = mosaic_pkg::ALU_ADD;
+    imm_v     = 64'd0;
+
+    if (!insn16 && !base_ctl.valid) begin
+      if (opc_v == mosaic_pkg::OP_MUL_DIV) begin
+        case (f7_v)
+          7'b0010000: begin // Zba sh{1,2,3}add
+            use_rs2_v = 1'b1;
+            case (f3_v)
+              3'b010: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_SH1ADD; end
+              3'b100: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_SH2ADD; end
+              3'b110: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_SH3ADD; end
+              default: ;
+            endcase
+          end
+          7'b0100000: begin // Zbb andn/orn/xnor
+            use_rs2_v = 1'b1;
+            case (f3_v)
+              3'b111: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_ANDN; end
+              3'b110: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_ORN;  end
+              3'b100: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_XNOR; end
+              default: ;
+            endcase
+          end
+          7'b0000101: begin // Zbb min/minu/max/maxu
+            use_rs2_v = 1'b1;
+            case (f3_v)
+              3'b100: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_MIN;  end
+              3'b101: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_MINU; end
+              3'b110: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_MAX;  end
+              3'b111: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_MAXU; end
+              default: ;
+            endcase
+          end
+          7'b0110000: begin // Zbb rol/ror
+            use_rs2_v = 1'b1;
+            if (f3_v == 3'b001)      begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_ROL; end
+            else if (f3_v == 3'b101) begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_ROR; end
+          end
+          7'b0010100: if (f3_v == 3'b001) begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_BSET; use_rs2_v = 1'b1; end
+          7'b0100100: begin
+            use_rs2_v = 1'b1;
+            if (f3_v == 3'b001)      begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_BCLR; end
+            else if (f3_v == 3'b101) begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_BEXT; end
+          end
+          7'b0110100: if (f3_v == 3'b001) begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_BINV; use_rs2_v = 1'b1; end
+          7'b0000111: begin // Zicond czero.eqz / czero.nez
+            use_rs2_v = 1'b1;
+            if (f3_v == 3'b101)      begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_CZERO_EQZ; end
+            else if (f3_v == 3'b111) begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_CZERO_NEZ; end
+          end
+          default: ;
+        endcase
+      end else if (opc_v == mosaic_pkg::OP_IMM) begin
+        case (f6_v)
+          6'b011000: begin
+            if (f3_v == 3'b101) begin
+              ok_v = 1'b1; aop_v = mosaic_pkg::ALU_RORI; use_imm_v = 1'b1; imm_v = {58'd0, insn[25:20]};
+            end else if (f3_v == 3'b001) begin
+              case (insn[25:20])
+                6'd0: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_CLZ;    end
+                6'd1: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_CTZ;    end
+                6'd2: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_CPOP;   end
+                6'd4: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_SEXT_B; end
+                6'd5: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_SEXT_H; end
+                default: ;
+              endcase
+            end
+          end
+          6'b001010: begin
+            if (f3_v == 3'b001) begin
+              ok_v = 1'b1; aop_v = mosaic_pkg::ALU_BSETI; use_imm_v = 1'b1; imm_v = {58'd0, insn[25:20]};
+            end else if ((f3_v == 3'b101) && (insn[25:20] == 6'd7)) begin
+              ok_v = 1'b1; aop_v = mosaic_pkg::ALU_ORC_B;
+            end
+          end
+          6'b010010: begin
+            if (f3_v == 3'b001) begin
+              ok_v = 1'b1; aop_v = mosaic_pkg::ALU_BCLRI; use_imm_v = 1'b1; imm_v = {58'd0, insn[25:20]};
+            end else if (f3_v == 3'b101) begin
+              ok_v = 1'b1; aop_v = mosaic_pkg::ALU_BEXTI; use_imm_v = 1'b1; imm_v = {58'd0, insn[25:20]};
+            end
+          end
+          6'b011010: begin
+            if (f3_v == 3'b001) begin
+              ok_v = 1'b1; aop_v = mosaic_pkg::ALU_BINVI; use_imm_v = 1'b1; imm_v = {58'd0, insn[25:20]};
+            end else if ((f3_v == 3'b101) && (insn[31:20] == 12'h6B8)) begin
+              ok_v = 1'b1; aop_v = mosaic_pkg::ALU_REV8;
+            end
+          end
+          default: ;
+        endcase
+      end else if (opc_v == mosaic_pkg::OP_32) begin
+        use_rs2_v = 1'b1;
+        case (f7_v)
+          7'b0000100: begin
+            if (f3_v == 3'b000) begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_ADD_UW; end
+            else if ((f3_v == 3'b100) && (rs2_v == 5'd0)) begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_ZEXT_H; use_rs2_v = 1'b0; end
+          end
+          7'b0010000: begin
+            case (f3_v)
+              3'b010: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_SH1ADD_UW; end
+              3'b100: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_SH2ADD_UW; end
+              3'b110: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_SH3ADD_UW; end
+              default: ;
+            endcase
+          end
+          7'b0110000: begin
+            if (f3_v == 3'b001)      begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_ROLW; end
+            else if (f3_v == 3'b101) begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_RORW; end
+          end
+          default: ;
+        endcase
+      end else if (opc_v == mosaic_pkg::OP_IMM_32) begin
+        if ((f6_v == 6'b000010) && (f3_v == 3'b001)) begin
+          ok_v = 1'b1; aop_v = mosaic_pkg::ALU_SLLI_UW; use_imm_v = 1'b1; imm_v = {58'd0, insn[25:20]};
+        end else if (f7_v == 7'b0110000) begin
+          if (f3_v == 3'b101) begin
+            ok_v = 1'b1; aop_v = mosaic_pkg::ALU_RORIW; use_imm_v = 1'b1; imm_v = {59'd0, rs2_v};
+          end else if (f3_v == 3'b001) begin
+            case (rs2_v)
+              5'd0: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_CLZW;  end
+              5'd1: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_CTZW;  end
+              5'd2: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_CPOPW; end
+              default: ;
+            endcase
+          end
+        end
+      end
+    end
+
+    if (ok_v) begin
+      c.valid     = 1'b1;
+      c.illegal   = 1'b0;
+      c.rs1       = rs1_v;
+      c.rs2       = use_rs2_v ? rs2_v : 5'd0;
+      c.rd        = rd_v;
+      c.uses_rs1  = 1'b1;
+      c.uses_rs2  = use_rs2_v;
+      c.uses_imm  = use_imm_v;
+      c.uses_alu  = 1'b1;
+      c.reg_write = (rd_v != 5'd0);
+      c.imm       = imm_v;
+      c.alu_op    = aop_v;
+    end
+    apply_rvb_zicond_dec = c;
+  endfunction
+
   function automatic logic [9:0] pre_extract_rs1_rs2(input logic [24:0] w25);
     logic [4:0]  r1, r2;
     logic [1:0]  q;
@@ -449,6 +692,45 @@ package mcu_core_pkg;
       endcase
     end
     pre_extract_rs1_rs2 = {r2, r1};
+  endfunction
+
+  /* verilator lint_off UNUSEDSIGNAL */
+  function automatic logic [4:0] pre_extract_rd(input logic [31:0] w);
+  /* verilator lint_on UNUSEDSIGNAL */
+    logic [4:0]  rd_v;
+    logic [15:0] h;
+    h    = w[15:0];
+    rd_v = 5'd0;
+    if (w[1:0] == 2'b11) begin
+      if ((w[6:0] != mosaic_pkg::OP_BRANCH)   &&
+          (w[6:0] != mosaic_pkg::OP_STORE)    &&
+          (w[6:0] != mosaic_pkg::OP_STORE_FP) &&
+          (w[6:0] != mosaic_pkg::OP_MISC_MEM)) begin
+        rd_v = w[11:7];
+      end
+    end else begin
+      unique case (h[1:0])
+        2'b00: begin
+          if ((h[15:13] == 3'b000) || (h[15:13] == 3'b010) || (h[15:13] == 3'b011))
+            rd_v = {2'b01, h[4:2]};
+        end
+        2'b01: begin
+          if (h[15] == 1'b0)      rd_v = h[11:7];
+          else if (h[14:13] == 2'b00) rd_v = {2'b01, h[9:7]};
+        end
+        default: begin // 2'b10
+          unique case (h[15:13])
+            3'b000, 3'b010, 3'b011: rd_v = h[11:7];
+            3'b100: begin
+              if (h[6:2] == 5'd0) rd_v = h[12] ? 5'd1 : 5'd0; // C.JALR writes x1 (ra)!
+              else                rd_v = h[11:7];             // C.MV / C.ADD
+            end
+            default: rd_v = 5'd0;
+          endcase
+        end
+      endcase
+    end
+    return rd_v;
   endfunction
 
   function automatic logic [67:0] decode_leb128(
@@ -514,7 +796,8 @@ package mcu_core_pkg;
     logic       ok_v;
     base_v = 8'd0;
     eff_v  = 8'd0;
-    ok_v   = (vtype_raw[63:8] == 56'd0) && (vtype_raw[5:3] <= 3'd3);
+    // Allow `altfmt` (`vtype[8]=1`) ONLY when `SEW=16` (`vsew==3'd1`, BF16); all bits [63:9] must be 0.
+    ok_v   = (vtype_raw[63:9] == 55'd0) && (!vtype_raw[8] || (vtype_raw[5:3] == 3'd1)) && (vtype_raw[5:3] <= 3'd3);
     case (vtype_raw[5:3])
       3'd0:    base_v = 8'd16;
       3'd1:    base_v = 8'd8;

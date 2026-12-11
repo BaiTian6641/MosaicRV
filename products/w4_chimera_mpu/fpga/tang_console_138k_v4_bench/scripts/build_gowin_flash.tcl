@@ -178,7 +178,7 @@ set_option -use_cpu_as_gpio 1
 set_option -use_done_as_gpio 0
 set_option -bit_compress 1
 set_option -output_base_name tang_console_138k_v4
-set_option -frequency 30
+set_option -frequency 21
 set_option -maxfan 200
 set_option -resource_sharing 1
 set_option -rw_check_on_ram 0

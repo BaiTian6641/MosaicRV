@@ -68,7 +68,7 @@ def parse_cells(log: str) -> tuple[dict[str, int], dict[str, int]]:
             counts["mux"] += cnt
         elif u.startswith("DFF"):
             counts["dff"] += cnt
-        elif u in ("SP", "SPX9", "DP", "DPX9", "SDP", "SDPX9", "SPB", "DPB", "SDPB", "SDPX9B", "PROM", "ROM16"):
+        elif u in ("SP", "SPX9", "SPX9B", "DP", "DPX9", "DPX9B", "SDP", "SDPX9", "SPB", "DPB", "SDPB", "SDPX9B", "PROM", "ROM16"):
             if u == "ROM16":
                 counts["lut4"] += cnt
             else:
@@ -212,7 +212,9 @@ def main() -> int:
             os.path.join(DEMO_DIR, ln.strip())
             for ln in mf if ln.strip() and not ln.strip().startswith("#")
         ]
-    core_sv = [p for p in demo_manifest if "/rtl/mcu_core/" in p]
+    core_sv = [os.path.join(rtl_dir, "mem/w4_tile_l0_data_gw5a.sv")] + [
+        p for p in demo_manifest if "/rtl/mcu_core/" in p
+    ]
 
     extra_defs = [] if args.init_hex else ["SYNTH_NO_INIT_HEX"]
 
@@ -233,14 +235,16 @@ def main() -> int:
              [os.path.join(rtl_dir, "soc/tang_uart_console.sv")], [], None, True, []),
             ("tang_bram_bootrom (16KiB Stage0)", "tang_bram_bootrom",
              [os.path.join(rtl_dir, "mem/tang_bram_bootrom.sv")], ["DEPTH_WORDS=2048"], None, True, extra_defs),
-            ("tang_tile_l0_wb_bridge (2KiB L0)", "tang_tile_l0_wb_bridge",
-             [os.path.join(core_dir, "mosaic_tile_l0_bank.sv"),
-              os.path.join(core_dir, "mosaic_tile_l0.sv"),
-              os.path.join(rtl_dir, "mem/w4_tile_l0_data_gw5a.sv"),
-              os.path.join(rtl_dir, "mem/tang_tile_l0_wb_bridge.sv")], ["SETS=16"], None, True, []),
+            ("tang_xip_cache_prefetch (32KiB)", "tang_xip_cache_prefetch",
+             [os.path.join(rtl_dir, "mem/tang_xip_cache_prefetch.sv")], [], None, True, []),
+            ("tang_axi4_smart_hub (5x8 AXI4)", "tang_axi4_smart_hub",
+             [os.path.join(rtl_dir, "soc/rr_arbiter.sv"),
+              os.path.join(rtl_dir, "soc/skid_buffer.sv"),
+              os.path.join(rtl_dir, "soc/tang_axi4_reg_slice64.sv"),
+              os.path.join(rtl_dir, "soc/tang_axi4_smart_hub.sv")], [], None, True, []),
             ("mcu_vpu_128 (VLEN=128)", "mcu_vpu_128",
              [os.path.join(rtl_dir, "mcu_core/mcu_vpu_128.sv")], [], None, True, []),
-            ("mcu_core_top (modular 3-layer)", "mcu_core_top",
+            ("mcu_core_top (modular + 2KiB L0)", "mcu_core_top",
              canon + core_sv, [], None, True, []),
         ])
 

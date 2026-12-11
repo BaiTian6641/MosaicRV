@@ -242,10 +242,12 @@ uint64_t chimera_run_wasm_func(uint64_t code_addr, uint32_t vloc_mask,
     uint64_t mode_val = (3ULL << 8) | ((uint64_t)CHIMERA_COND_POP_OP << 16) |
                         (1ULL << 24) | (1ULL << 25);
 
+    bench_exec_pmu_begin();
     uint64_t c0 = csr_read(mcycle);
     uint64_t ret_val = 0;
     uint64_t cause = chimera_launch_guest_asm(code_addr, mode_val, wdt_quota, &ret_val);
     uint64_t c1 = csr_read(mcycle);
+    bench_exec_pmu_end();
     csr_write(0x7D2, 0ULL);
     if (ret_out)    *ret_out    = ret_val;
     if (cycles_out) *cycles_out = c1 - c0;
@@ -295,10 +297,12 @@ uint64_t chimera_run_thumb2(uint64_t code_addr,
     uint64_t mode_val = (0x12ULL << 8) | (0xFFULL << 16) |
                         (1ULL << 24) | (1ULL << 25) | (1ULL << 28);
 
+    bench_exec_pmu_begin();
     uint64_t c0 = csr_read(mcycle);
     uint64_t ret_val = 0;
     uint64_t cause = chimera_launch_guest_asm(code_addr, mode_val, wdt_quota, &ret_val);
     uint64_t c1 = csr_read(mcycle);
+    bench_exec_pmu_end();
     if (r0_out)     *r0_out     = ret_val;
     if (cycles_out) *cycles_out = c1 - c0;
     return cause;
@@ -671,10 +675,12 @@ uint64_t chimera_exec_loaded_wasm(uint64_t entry_pc, uint64_t arena_base, uint32
     uint64_t mode_val = (3ULL << 8) | ((uint64_t)CHIMERA_COND_POP_OP << 16) |
                         (1ULL << 24) | (1ULL << 25);
 
+    bench_exec_pmu_begin();
     uint64_t c0 = csr_read(mcycle);
     uint64_t ret_val = 0;
     uint64_t cause = chimera_launch_guest_asm(entry_pc, mode_val, wdt_quota, &ret_val);
     uint64_t c1 = csr_read(mcycle);
+    bench_exec_pmu_end();
     if (ret_out)    *ret_out    = ret_val;
     if (cycles_out) *cycles_out = c1 - c0;
     return cause;

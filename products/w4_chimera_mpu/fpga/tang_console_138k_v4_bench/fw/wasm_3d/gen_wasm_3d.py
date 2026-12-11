@@ -1084,7 +1084,7 @@ def build_chimera_nano_pack() -> tuple[list[tuple[int, int, int]], list[tuple[in
     add_op(0x00, 1, enc_c0_cf(11))                                 # unreachable
     entries.append((0, 0x01, make_lut(True, 0, 1, 0, 0)))          # nop
     add_op(0x02, 2, enc_c0_cf(0))                                  # block <bt>
-    add_op(0x03, 2, enc_c0_cf(1))                                  # loop <bt>
+    entries.append((0, 0x03, make_lut(True, 2, 2, 0, 0)))          # loop <bt> (canonical CS_PUSH_LOOP on 16x48b C-Stack!)
     add_op(0x04, 2, enc_c0_cf(2))                                  # if <bt>
     add_op(0x05, 1, enc_c0_cf(3))                                  # else
     add_op(0x0B, 1, enc_c0_cf(4))                                  # end

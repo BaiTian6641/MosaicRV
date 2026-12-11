@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // ============================================================================
 // tang_console_138k_soc_top.sv -- Clean Structural SoC Top-Level for Sipeed
-// Tang Console 138K (`GW5AST-LV138PG484AC1/I0`) Mini Mosaic RV v4 Benchmark
+// Tang Console 138K (`GW5AST-LV138PG484AC1/I0`) Mini Mosaic RV v4.1 Benchmark
 // & Stress Showcase.
 //
-// 3-Layer Modular Architecture:
-//   * `rtl/mcu_core/*` : Modular 6-Stage RV64IMAC + Experimental RVV Integer/SIMD
-//                        + Canonical Chimera-Nano Multi-ISA MCU Core (`u_cpu`)
-//   * `rtl/mem/*`      : 16 KiB Stage-0 BootROM (8 DPB) + 32 KiB L1 I-Cache
-//                        + Hardware SPI Flash XIP + 2 KiB Canonical
-//                        `mosaic_tile_l0` (2-cyc hit) + 64 KiB Write-Back L2
-//                        (configurable 5-cyc hit lat) + Real 1 GiB DDR3 EMIF
-//   * `rtl/soc/*`      : 2-Master Wishbone Interconnect, CLINT, UART+USB CDC,
-//                        ST7735S SPI DMA, GPIO/LED, WS2812, W25Q64 SPI Flash.
+// v4.1 Canonical High-IPC + Split-Channel AXI4 + XIP Cache+Prefetcher Topology:
+//   * `rtl/mcu_core/*` : Modular High-IPC RV64IMACB + Zicond + Experimental RVV
+//                        + Pipelined Chimera-Nano MCU Core (`u_cpu`) with
+//                        CORE-INTERNAL UNMODIFIED Canonical `mosaic_tile_l0`
+//                        (2 KiB, 0-stall 1-cyc hit!) + 32 KiB L1 I-Cache
+//   * `rtl/soc/tang_axi4_xbar.sv` : 3-Master x 4-Slave Split-Channel AXI4
+//                        Crossbar (M0 I-Side R, M1 D-Side Split R/W, M2 LCD DMA R)
+//   * `rtl/mem/*`      : 16 KiB Stage-0 BootROM (8 DPB) + 32 KiB Hardware XIP
+//                        Cache + Autonomous Next-Line Stream Prefetcher +
+//                        64 KiB 256-Bit-Wide Write-Back L2 Cache (direct 256b
+//                        wide fill to core-internal L0!) + Real 1 GiB DDR3 EMIF
+//   * `rtl/soc/*`      : CLINT, UART+USB CDC, AXI4 ST7735S SPI DMA, GPIO/LED,
+//                        WS2812, W25Q64 Mode-0 SPI Flash (MMIO + XIP abort).
 //
 // Strictly ISA-Agnostic (`R01 == 0`), 0 latches, Verilator `-Wall` clean.
 // ============================================================================
@@ -23,7 +27,7 @@
 `default_nettype none
 
 module tang_console_138k_soc_top #(
-    parameter int unsigned CLK_HZ            = 25_000_000,
+    parameter int unsigned CLK_HZ            = 20_833_333,
     parameter int unsigned UART_BAUD         = 115_200,
     parameter int unsigned UART_BAUD_DIV     = 0,
     parameter int unsigned BRAM_WORDS        = 2048,       // 16 KiB Stage-0 BootROM (8 x DPB)
@@ -34,13 +38,13 @@ module tang_console_138k_soc_top #(
     parameter bit          ENABLE_DDR3_PINS  = 1'b0,
     parameter int unsigned NANO_UOC_ENTRIES  = 0,
     parameter bit          BSRAM_UOC_EN      = 1'b1,
-    parameter int unsigned BSRAM_UOC_ENTRIES = 512,
+    parameter int unsigned BSRAM_UOC_ENTRIES = 1024,
     parameter bit          PIPE_MUL_EN       = 1'b1,
     parameter bit          ICG_EN            = 1'b1,
     parameter int unsigned POR_CYCLES        = 255,
-    parameter int unsigned BTN_DEBOUNCE_CYC  = 250_000,
-    parameter int unsigned BTN_SOFTRST_CYC   = 50_000_000,
-    parameter int unsigned WS2812_RST_CYC    = 7500,
+    parameter int unsigned BTN_DEBOUNCE_CYC  = 208_333,
+    parameter int unsigned BTN_SOFTRST_CYC   = 41_666_666,
+    parameter int unsigned WS2812_RST_CYC    = 6000,
     parameter int unsigned LCD_SPI_HALF_DIV  = 1,
     parameter int unsigned USB_RST_CYCLES    = 120
 ) (
@@ -107,16 +111,13 @@ module tang_console_138k_soc_top #(
 `endif
 );
 
-  localparam logic [3:0] SLV_BRAM    = 4'd1;
-  localparam logic [3:0] SLV_DDR3    = 4'd2;
   localparam logic [3:0] SLV_CLINT   = 4'd3;
   localparam logic [3:0] SLV_CONSOLE = 4'd4;
   localparam logic [3:0] SLV_LCD     = 4'd5;
   localparam logic [3:0] SLV_GPIO    = 4'd6;
   localparam logic [3:0] SLV_WS2812  = 4'd7;
-  localparam logic [3:0] SLV_FLASH     = 4'd8;
-  localparam logic [3:0] SLV_L0        = 4'd9;
-  localparam logic [3:0] SLV_FLASH_XIP = 4'd10;
+  localparam logic [3:0] SLV_FLASH   = 4'd8;
+  localparam logic [3:0] SLV_L0      = 4'd9;
 
   // =========================================================================
   // 1. Synchronous Power-On Reset + Dual-Button Soft-Reset + USB Clock Sync
@@ -168,17 +169,54 @@ module tang_console_138k_soc_top #(
   wire usb_rst_c = usb_rst_sync_q[1];
 
   // =========================================================================
-  // 2. Modular MCU Core (`mcu_core_top`)
+  // 2. Modular High-IPC MCU Core (`mcu_core_top` + Core-Internal Tile-L0!)
   // =========================================================================
   logic [63:0] mtime_q, mtimecmp_q;
   logic        msip_q, irq_mtip_q, gpio_irq_w;
 
-  logic        cpu_wb_cyc, cpu_wb_stb, cpu_wb_we, cpu_wb_stall, cpu_wb_ack, cpu_wb_err;
-  logic [63:0] cpu_wb_adr, cpu_wb_dat_o, cpu_wb_dat_i;
-  logic [7:0]  cpu_wb_sel;
+  // M0: CPU I-Side AXI4 Read-Only
+  logic        m0_arvalid, m0_arready, m0_rvalid, m0_rready, m0_rlast;
+  logic [63:0] m0_araddr, m0_rdata;
+  logic [7:0]  m0_arlen;
+  logic [1:0]  m0_rresp;
+
+  // M1: CPU D-Side Split-Channel AXI4 (R + W decoupled + 256b Tile-L0 fill!)
+  logic        m1_arvalid, m1_arready, m1_rvalid, m1_rready, m1_rlast, m1_fill256_valid;
+  logic [63:0] m1_araddr, m1_rdata;
+  logic [1:0]  m1_rresp;
+  logic [255:0] m1_fill256_data;
+  logic        m1_awvalid, m1_awready, m1_wvalid, m1_wready, m1_wlast, m1_bvalid, m1_bready;
+  logic [63:0] m1_awaddr, m1_wdata;
+  logic [7:0]  m1_wstrb;
+  logic [1:0]  m1_bresp;
+
+  // M2: ST7735S LCD DMA AXI4 Read-Only
+  logic        m2_arvalid, m2_arready, m2_rvalid, m2_rready, m2_rlast;
+  logic [63:0] m2_araddr, m2_rdata;
+  logic [1:0]  m2_rresp;
+
+  // Port-A Stage-0 BRAM I-Fetch
   logic        cpu_bram_if_en;
   logic [31:0] cpu_bram_if_adr;
   logic [63:0] cpu_bram_if_dat;
+
+  // L0 / L2 / XIP Control & PMU Telemetry
+  logic        l0_en_q, l0_flash_inv_q, l0_clear_ctrs_q;
+  logic [5:0]  ddr_lat_cyc_q;
+  logic [3:0]  l0_domain_id_q;
+  logic [63:0] l0_pmu_hits_w, l0_pmu_misses_w, l0_pmu_flash_invs_w, l0_pmu_scrubs_w;
+  logic        l0_scrub_busy_w;
+
+  logic        l2_en_q, l2_flush_wb_q, l2_clear_ctrs_q;
+  logic [3:0]  l2_lat_cyc_q;
+  logic        l2_busy_w, ddr_is_real_emif_w, ddr_calib_done_w;
+  logic [63:0] l2_pmu_hits_w, l2_pmu_misses_w, l2_pmu_wb_w;
+  logic [63:0] l2_pmu_word_txns_w, l2_pmu_ddr_rd_w, l2_pmu_ddr_wr_w;
+
+  logic        xip_clear_ctrs_q, xip_flush_q;
+  logic [63:0] xip_pmu_hits_w, xip_pmu_misses_w, xip_pmu_pref_iss_w, xip_pmu_pref_hits_w;
+  logic [63:0] hub_txn_cnt_w, hub_err_cnt_w;
+  logic        hub_timeout_alert_w;
 
   /* verilator lint_off UNUSEDSIGNAL */
   logic        chim_guest_active_w, chim_native_bypass_w, chim_warm_clk_en_w;
@@ -197,16 +235,45 @@ module tang_console_138k_soc_top #(
   ) u_cpu (
       .clk_i                (sys_clk),
       .rst_i                (soc_rst_q),
-      .wb_cyc_o             (cpu_wb_cyc),
-      .wb_stb_o             (cpu_wb_stb),
-      .wb_we_o              (cpu_wb_we),
-      .wb_adr_o             (cpu_wb_adr),
-      .wb_dat_o             (cpu_wb_dat_o),
-      .wb_sel_o             (cpu_wb_sel),
-      .wb_stall_i           (cpu_wb_stall),
-      .wb_ack_i             (cpu_wb_ack),
-      .wb_err_i             (cpu_wb_err),
-      .wb_dat_i             (cpu_wb_dat_i),
+      .imem_arvalid_o       (m0_arvalid),
+      .imem_arready_i       (m0_arready),
+      .imem_araddr_o        (m0_araddr),
+      .imem_arlen_o         (m0_arlen),
+      .imem_rvalid_i        (m0_rvalid),
+      .imem_rready_o        (m0_rready),
+      .imem_rdata_i         (m0_rdata),
+      .imem_rresp_i         (m0_rresp),
+      .imem_rlast_i         (m0_rlast),
+      .dmem_arvalid_o       (m1_arvalid),
+      .dmem_arready_i       (m1_arready),
+      .dmem_araddr_o        (m1_araddr),
+      .dmem_rvalid_i        (m1_rvalid),
+      .dmem_rready_o        (m1_rready),
+      .dmem_rdata_i         (m1_rdata),
+      .dmem_rresp_i         (m1_rresp),
+      .dmem_rlast_i         (m1_rlast),
+      .dmem_fill256_valid_i (m1_fill256_valid),
+      .dmem_fill256_data_i  (m1_fill256_data),
+      .dmem_awvalid_o       (m1_awvalid),
+      .dmem_awready_i       (m1_awready),
+      .dmem_awaddr_o        (m1_awaddr),
+      .dmem_wvalid_o        (m1_wvalid),
+      .dmem_wready_i        (m1_wready),
+      .dmem_wdata_o         (m1_wdata),
+      .dmem_wstrb_o         (m1_wstrb),
+      .dmem_wlast_o         (m1_wlast),
+      .dmem_bvalid_i        (m1_bvalid),
+      .dmem_bready_o        (m1_bready),
+      .dmem_bresp_i         (m1_bresp),
+      .l0_en_i              (l0_en_q),
+      .l0_flash_inv_i       (l0_flash_inv_q),
+      .l0_domain_id_i       (l0_domain_id_q),
+      .l0_clear_ctrs_i      (l0_clear_ctrs_q),
+      .l0_pmu_hits_o        (l0_pmu_hits_w),
+      .l0_pmu_misses_o      (l0_pmu_misses_w),
+      .l0_pmu_invs_o        (l0_pmu_flash_invs_w),
+      .l0_pmu_scrubs_o      (l0_pmu_scrubs_w),
+      .l0_scrub_busy_o      (l0_scrub_busy_w),
       .bram_if_en_o         (cpu_bram_if_en),
       .bram_if_adr_o        (cpu_bram_if_adr),
       .bram_if_dat_i        (cpu_bram_if_dat),
@@ -228,159 +295,255 @@ module tang_console_138k_soc_top #(
   );
 
   // =========================================================================
-  // 3. Wishbone B4 2-Master Interconnect (`tang_wb_interconnect`)
+  // 3. Split-Channel 3-Master x 4-Slave AXI4 Crossbar (`tang_axi4_xbar`)
   // =========================================================================
-  logic        dma_wb_cyc, dma_wb_stb, dma_wb_we, dma_wb_stall, dma_wb_ack, dma_wb_err;
-  logic [63:0] dma_wb_adr, dma_wb_dat_o, dma_wb_dat_i;
-  logic [7:0]  dma_wb_sel;
+  // S0: L2/DDR3 AXI4
+  logic         s0_arvalid, s0_arready, s0_aruser_dma;
+  logic [29:0]  s0_araddr;
+  logic [7:0]   s0_arlen;
+  logic [1:0]   s0_arid;
+  logic         s0_rvalid, s0_rready, s0_rlast, s0_fill256_valid;
+  logic [63:0]  s0_rdata;
+  logic [1:0]   s0_rresp, s0_rid;
+  logic [255:0] s0_fill256_data;
+  logic         s0_awvalid, s0_awready, s0_wvalid, s0_wready, s0_bvalid, s0_bready;
+  logic [29:0]  s0_awaddr;
+  logic [1:0]   s0_awid, s0_bresp, s0_bid;
+  logic [63:0]  s0_wdata;
+  logic [7:0]   s0_wstrb;
 
-  logic        req_active_c, bus_we_c, bus_is_dma_c, bus_stall_c;
+  // S1: Hardware XIP Cache+Prefetcher AXI4
+  logic         s1_arvalid, s1_arready, s1_rvalid, s1_rready, s1_rlast;
+  logic [22:0]  s1_araddr;
+  logic [7:0]   s1_arlen;
+  logic [1:0]   s1_arid, s1_rresp, s1_rid;
+  logic [63:0]  s1_rdata;
+  logic         s1_awvalid, s1_awready, s1_wvalid, s1_wready, s1_bvalid, s1_bready;
+  logic [1:0]   s1_bresp;
+
+  // S2: Stage-0 BRAM Port B (Thin WB)
+  logic         bram_wb_cyc, bram_wb_stb, bram_wb_we, bram_ack, bram_err;
+  logic [31:0]  bram_wb_adr;
+  logic [63:0]  bram_wb_dat_o, bram_dat;
+  logic [7:0]   bram_wb_sel;
+
+  // S3: Low-Speed MMIO Peripherals (Thin WB)
+  logic         mmio_req_active_w, mmio_we_w, spi_mmio_req_w;
   /* verilator lint_off UNUSEDSIGNAL */
-  logic [63:0] bus_adr_c, bus_dat_m2s_c;
+  logic [63:0]  mmio_adr_w, mmio_dat_w;
+  logic         bram_stall, con_stall, lcd_stall, gpio_stall, ws_stall;
   /* verilator lint_on UNUSEDSIGNAL */
-  logic [7:0]  bus_sel_c;
-  logic [3:0]  slv_sel_c;
+  logic [7:0]   mmio_sel_w;
+  logic [3:0]   mmio_slv_sel_w;
+  logic         fl_stall;
 
-  /* verilator lint_off UNUSEDSIGNAL */
-  logic        bram_stall, con_stall, lcd_stall, gpio_stall, ws_stall, fl_stall;
-  /* verilator lint_on UNUSEDSIGNAL */
-  logic        bram_ack, bram_err;  logic [63:0] bram_dat;
-  logic        ddr_stall, ddr_ack, ddr_err; logic [63:0] ddr_dat;
-  logic        clint_ack;           logic [63:0] clint_dat;
-  logic        con_ack, con_err;    logic [63:0] con_dat;
-  logic        lcd_ack, lcd_err;    logic [63:0] lcd_dat;
-  logic        gpio_ack, gpio_err;  logic [63:0] gpio_dat;
-  logic        ws_ack, ws_err;      logic [63:0] ws_dat;
-  logic        fl_ack, fl_err;      logic [63:0] fl_dat;
-  logic        l0_mmio_ack;         logic [63:0] l0_mmio_dat;
-  logic        xip_ack, xip_err;    logic [63:0] xip_dat;
+  logic         clint_ack;           logic [63:0] clint_dat;
+  logic         con_ack, con_err;    logic [63:0] con_dat;
+  logic         lcd_ack, lcd_err;    logic [63:0] lcd_dat;
+  logic         gpio_ack, gpio_err;  logic [63:0] gpio_dat;
+  logic         ws_ack, ws_err;      logic [63:0] ws_dat;
+  logic         fl_ack, fl_err;      logic [63:0] fl_dat;
+  logic         l0_mmio_ack;         logic [63:0] l0_mmio_dat;
 
-  tang_wb_interconnect u_wb_ic (
-      .clk_i            (sys_clk),
-      .rst_i            (soc_rst_q),
-      .cpu_wb_cyc_i     (cpu_wb_cyc),
-      .cpu_wb_stb_i     (cpu_wb_stb),
-      .cpu_wb_we_i      (cpu_wb_we),
-      .cpu_wb_adr_i     (cpu_wb_adr),
-      .cpu_wb_dat_i     (cpu_wb_dat_o),
-      .cpu_wb_sel_i     (cpu_wb_sel),
-      .cpu_wb_stall_o   (cpu_wb_stall),
-      .cpu_wb_ack_o     (cpu_wb_ack),
-      .cpu_wb_err_o     (cpu_wb_err),
-      .cpu_wb_dat_o     (cpu_wb_dat_i),
-      .dma_wb_cyc_i     (dma_wb_cyc),
-      .dma_wb_stb_i     (dma_wb_stb),
-      .dma_wb_we_i      (dma_wb_we),
-      .dma_wb_adr_i     (dma_wb_adr),
-      .dma_wb_dat_i     (dma_wb_dat_o),
-      .dma_wb_sel_i     (dma_wb_sel),
-      .dma_wb_stall_o   (dma_wb_stall),
-      .dma_wb_ack_o     (dma_wb_ack),
-      .dma_wb_err_o     (dma_wb_err),
-      .dma_wb_dat_o     (dma_wb_dat_i),
-      .bus_req_active_o (req_active_c),
-      .bus_we_o         (bus_we_c),
-      .bus_adr_o        (bus_adr_c),
-      .bus_dat_o        (bus_dat_m2s_c),
-      .bus_sel_o        (bus_sel_c),
-      .bus_is_dma_o     (bus_is_dma_c),
-      .slv_sel_o        (slv_sel_c),
-      .bus_stall_o      (bus_stall_c),
-      .ddr_stall_i      (ddr_stall),
-      .bram_ack_i       (bram_ack),    .bram_err_i (bram_err), .bram_dat_i    (bram_dat),
-      .ddr_ack_i        (ddr_ack),     .ddr_err_i  (ddr_err),  .ddr_dat_i     (ddr_dat),
-      .clint_ack_i      (clint_ack),                           .clint_dat_i   (clint_dat),
-      .con_ack_i        (con_ack),     .con_err_i  (con_err),  .con_dat_i     (con_dat),
-      .lcd_ack_i        (lcd_ack),     .lcd_err_i  (lcd_err),  .lcd_dat_i     (lcd_dat),
-      .gpio_ack_i       (gpio_ack),    .gpio_err_i (gpio_err), .gpio_dat_i    (gpio_dat),
-      .ws_ack_i         (ws_ack),      .ws_err_i   (ws_err),   .ws_dat_i      (ws_dat),
-      .fl_ack_i         (fl_ack),      .fl_err_i   (fl_err),   .fl_dat_i      (fl_dat),
-      .l0_mmio_ack_i    (l0_mmio_ack),                         .l0_mmio_dat_i (l0_mmio_dat),
-      .xip_ack_i        (xip_ack),     .xip_err_i  (xip_err),  .xip_dat_i     (xip_dat)
+  tang_axi4_smart_hub #(
+      .PIPE_MASTER    (1'b1),
+      .PIPE_MASTER_WR (1'b1),
+      .PIPE_SLAVE     (1'b1),
+      .AGING_MAX      (16),
+      .TIMEOUT_CYCLES (262144)
+  ) u_axi_hub (
+      .clk_i              (sys_clk),
+      .rst_i              (soc_rst_q),
+      .clear_ctrs_i       (xip_clear_ctrs_q),
+      .m0_arvalid_i       (m0_arvalid),
+      .m0_arready_o       (m0_arready),
+      .m0_araddr_i        (m0_araddr),
+      .m0_arlen_i         (m0_arlen),
+      .m0_rvalid_o        (m0_rvalid),
+      .m0_rready_i        (m0_rready),
+      .m0_rdata_o         (m0_rdata),
+      .m0_rresp_o         (m0_rresp),
+      .m0_rlast_o         (m0_rlast),
+      .m1_arvalid_i       (m1_arvalid),
+      .m1_arready_o       (m1_arready),
+      .m1_araddr_i        (m1_araddr),
+      .m1_arlen_i         (8'd0),
+      .m1_rvalid_o        (m1_rvalid),
+      .m1_rready_i        (m1_rready),
+      .m1_rdata_o         (m1_rdata),
+      .m1_rresp_o         (m1_rresp),
+      .m1_rlast_o         (m1_rlast),
+      .m1_fill256_valid_o (m1_fill256_valid),
+      .m1_fill256_data_o  (m1_fill256_data),
+      .m1_awvalid_i       (m1_awvalid),
+      .m1_awready_o       (m1_awready),
+      .m1_awaddr_i        (m1_awaddr),
+      .m1_wvalid_i        (m1_wvalid),
+      .m1_wready_o        (m1_wready),
+      .m1_wdata_i         (m1_wdata),
+      .m1_wstrb_i         (m1_wstrb),
+      .m1_wlast_i         (m1_wlast),
+      .m1_bvalid_o        (m1_bvalid),
+      .m1_bready_i        (m1_bready),
+      .m1_bresp_o         (m1_bresp),
+      .m2_arvalid_i       (m2_arvalid),
+      .m2_arready_o       (m2_arready),
+      .m2_araddr_i        (m2_araddr),
+      .m2_rvalid_o        (m2_rvalid),
+      .m2_rready_i        (m2_rready),
+      .m2_rdata_o         (m2_rdata),
+      .m2_rresp_o         (m2_rresp),
+      .m2_rlast_o         (m2_rlast),
+      .s0_arvalid_o       (s0_arvalid),
+      .s0_arready_i       (s0_arready),
+      .s0_araddr_o        (s0_araddr),
+      .s0_arlen_o         (s0_arlen),
+      .s0_arid_o          (s0_arid),
+      .s0_aruser_dma_o    (s0_aruser_dma),
+      .s0_rvalid_i        (s0_rvalid),
+      .s0_rready_o        (s0_rready),
+      .s0_rdata_i         (s0_rdata),
+      .s0_rresp_i         (s0_rresp),
+      .s0_rlast_i         (s0_rlast),
+      .s0_rid_i           (s0_rid),
+      .s0_fill256_valid_i (s0_fill256_valid),
+      .s0_fill256_data_i  (s0_fill256_data),
+      .s0_awvalid_o       (s0_awvalid),
+      .s0_awready_i       (s0_awready),
+      .s0_awaddr_o        (s0_awaddr),
+      .s0_awid_o          (s0_awid),
+      .s0_wvalid_o        (s0_wvalid),
+      .s0_wready_i        (s0_wready),
+      .s0_wdata_o         (s0_wdata),
+      .s0_wstrb_o         (s0_wstrb),
+      .s0_bvalid_i        (s0_bvalid),
+      .s0_bready_o        (s0_bready),
+      .s0_bresp_i         (s0_bresp),
+      .s0_bid_i           (s0_bid),
+      .s1_arvalid_o       (s1_arvalid),
+      .s1_arready_i       (s1_arready),
+      .s1_araddr_o        (s1_araddr),
+      .s1_arlen_o         (s1_arlen),
+      .s1_arid_o          (s1_arid),
+      .s1_rvalid_i        (s1_rvalid),
+      .s1_rready_o        (s1_rready),
+      .s1_rdata_i         (s1_rdata),
+      .s1_rresp_i         (s1_rresp),
+      .s1_rlast_i         (s1_rlast),
+      .s1_rid_i           (s1_rid),
+      .s1_awvalid_o       (s1_awvalid),
+      .s1_awready_i       (s1_awready),
+      .s1_wvalid_o        (s1_wvalid),
+      .s1_wready_i        (s1_wready),
+      .s1_bvalid_i        (s1_bvalid),
+      .s1_bready_o        (s1_bready),
+      .s1_bresp_i         (s1_bresp),
+      .bram_wb_cyc_o      (bram_wb_cyc),
+      .bram_wb_stb_o      (bram_wb_stb),
+      .bram_wb_we_o       (bram_wb_we),
+      .bram_wb_adr_o      (bram_wb_adr),
+      .bram_wb_dat_o      (bram_wb_dat_o),
+      .bram_wb_sel_o      (bram_wb_sel),
+      .bram_wb_ack_i      (bram_ack),
+      .bram_wb_err_i      (bram_err),
+      .bram_wb_dat_i      (bram_dat),
+      .mmio_req_active_o  (mmio_req_active_w),
+      .mmio_we_o          (mmio_we_w),
+      .mmio_adr_o         (mmio_adr_w),
+      .mmio_dat_o         (mmio_dat_w),
+      .mmio_sel_o         (mmio_sel_w),
+      .mmio_slv_sel_o     (mmio_slv_sel_w),
+      .spi_mmio_req_o     (spi_mmio_req_w),
+      .fl_stall_i         (fl_stall),
+      .clint_ack_i        (clint_ack),                             .clint_dat_i   (clint_dat),
+      .con_ack_i          (con_ack),     .con_err_i  (con_err),    .con_dat_i     (con_dat),
+      .lcd_ack_i          (lcd_ack),     .lcd_err_i  (lcd_err),    .lcd_dat_i     (lcd_dat),
+      .gpio_ack_i         (gpio_ack),    .gpio_err_i (gpio_err),   .gpio_dat_i    (gpio_dat),
+      .ws_ack_i           (ws_ack),      .ws_err_i   (ws_err),     .ws_dat_i      (ws_dat),
+      .fl_ack_i           (fl_ack),      .fl_err_i   (fl_err),     .fl_dat_i      (fl_dat),
+      .l0_mmio_ack_i      (l0_mmio_ack),                           .l0_mmio_dat_i (l0_mmio_dat),
+      .perf_txn_cnt_o     (hub_txn_cnt_w),
+      .perf_err_cnt_o     (hub_err_cnt_w),
+      .timeout_alert_o    (hub_timeout_alert_w)
   );
 
   // =========================================================================
-  // 4. CLINT (`0x0200_0000`) & L0/L2/DDR3 Control + 64b PMU MMIO (`0x1005_0000`)
+  // 4. CLINT (`0x0200_0000`) & L0/L2/IC/XIP Control + 64b PMU MMIO (`0x1005_0000`)
   // =========================================================================
-  logic        l0_en_q, l0_flash_inv_q, l0_clear_ctrs_q;
-  logic [5:0]  ddr_lat_cyc_q;
-  logic [3:0]  l0_domain_id_q;
-  logic [63:0] l0_pmu_hits_w, l0_pmu_misses_w, l0_pmu_flash_invs_w, l0_pmu_scrubs_w;
-  logic        l0_scrub_busy_w;
-
-  logic        l2_en_q, l2_flush_wb_q, l2_clear_ctrs_q;
-  logic [3:0]  l2_lat_cyc_q;
-  logic        l2_busy_w, ddr_is_real_emif_w, ddr_calib_done_w;
-  logic [63:0] l2_pmu_hits_w, l2_pmu_misses_w, l2_pmu_wb_w;
-  logic [63:0] l2_pmu_word_txns_w, l2_pmu_ddr_rd_w, l2_pmu_ddr_wr_w;
-
   always_ff @(posedge sys_clk) begin : ff_clint_and_l0_mmio
     if (soc_rst_q) begin
-      mtime_q         <= 64'd0;
-      mtimecmp_q      <= 64'hFFFF_FFFF_FFFF_FFFF;
-      msip_q          <= 1'b0;
-      irq_mtip_q      <= 1'b0;
-      clint_ack       <= 1'b0;
-      clint_dat       <= 64'd0;
-      l0_mmio_ack     <= 1'b0;
-      l0_mmio_dat     <= 64'd0;
-      l0_en_q         <= 1'b1;
-      l0_flash_inv_q  <= 1'b0;
-      l0_clear_ctrs_q <= 1'b0;
-      ddr_lat_cyc_q   <= 6'd16;
-      l0_domain_id_q  <= 4'd0;
-      l2_en_q         <= 1'b1;
-      l2_flush_wb_q   <= 1'b0;
-      l2_clear_ctrs_q <= 1'b0;
-      l2_lat_cyc_q    <= 4'd5;
+      mtime_q          <= 64'd0;
+      mtimecmp_q       <= 64'hFFFF_FFFF_FFFF_FFFF;
+      msip_q           <= 1'b0;
+      irq_mtip_q       <= 1'b0;
+      clint_ack        <= 1'b0;
+      clint_dat        <= 64'd0;
+      l0_mmio_ack      <= 1'b0;
+      l0_mmio_dat      <= 64'd0;
+      l0_en_q          <= 1'b1;
+      l0_flash_inv_q   <= 1'b0;
+      l0_clear_ctrs_q  <= 1'b0;
+      ddr_lat_cyc_q    <= 6'd16;
+      l0_domain_id_q   <= 4'd0;
+      l2_en_q          <= 1'b1;
+      l2_flush_wb_q    <= 1'b0;
+      l2_clear_ctrs_q  <= 1'b0;
+      l2_lat_cyc_q     <= 4'd5;
+      xip_clear_ctrs_q <= 1'b0;
+      xip_flush_q      <= 1'b0;
     end else begin
-      mtime_q         <= mtime_q + 64'd1;
-      irq_mtip_q      <= (mtime_q >= mtimecmp_q);
-      clint_ack       <= 1'b0;
-      l0_mmio_ack     <= 1'b0;
-      l0_flash_inv_q  <= 1'b0;
-      l0_clear_ctrs_q <= 1'b0;
-      l2_flush_wb_q   <= 1'b0;
-      l2_clear_ctrs_q <= 1'b0;
+      mtime_q          <= mtime_q + 64'd1;
+      irq_mtip_q       <= (mtime_q >= mtimecmp_q);
+      clint_ack        <= 1'b0;
+      l0_mmio_ack      <= 1'b0;
+      l0_flash_inv_q   <= 1'b0;
+      l0_clear_ctrs_q  <= 1'b0;
+      l2_flush_wb_q    <= 1'b0;
+      l2_clear_ctrs_q  <= 1'b0;
+      xip_clear_ctrs_q <= 1'b0;
+      xip_flush_q      <= 1'b0;
 
-      if (req_active_c && !bus_stall_c) begin
-        if (slv_sel_c == SLV_CLINT) begin
+      if (mmio_req_active_w) begin
+        if (mmio_slv_sel_w == SLV_CLINT) begin
           clint_ack <= 1'b1;
-          if (bus_we_c) begin
+          if (mmio_we_w) begin
             clint_dat <= 64'd0;
-            if (bus_adr_c[15:3] == 13'h0000) begin
-              if (bus_sel_c[0]) msip_q <= bus_dat_m2s_c[0];
-            end else if (bus_adr_c[15:3] == 13'h0800) begin
+            if (mmio_adr_w[15:3] == 13'h0000) begin
+              if (mmio_sel_w[0]) msip_q <= mmio_dat_w[0];
+            end else if (mmio_adr_w[15:3] == 13'h0800) begin
               for (int b = 0; b < 8; b = b + 1)
-                if (bus_sel_c[b]) mtimecmp_q[b*8 +: 8] <= bus_dat_m2s_c[b*8 +: 8];
-            end else if (bus_adr_c[15:3] == 13'h17FF) begin
+                if (mmio_sel_w[b]) mtimecmp_q[b*8 +: 8] <= mmio_dat_w[b*8 +: 8];
+            end else if (mmio_adr_w[15:3] == 13'h17FF) begin
               for (int b = 0; b < 8; b = b + 1)
-                if (bus_sel_c[b]) mtime_q[b*8 +: 8] <= bus_dat_m2s_c[b*8 +: 8];
+                if (mmio_sel_w[b]) mtime_q[b*8 +: 8] <= mmio_dat_w[b*8 +: 8];
             end
           end else begin
-            if (bus_adr_c[15:3] == 13'h0000)      clint_dat <= {63'd0, msip_q};
-            else if (bus_adr_c[15:3] == 13'h0800) clint_dat <= mtimecmp_q;
-            else if (bus_adr_c[15:3] == 13'h17FF) clint_dat <= mtime_q;
-            else                                  clint_dat <= 64'd0;
+            if (mmio_adr_w[15:3] == 13'h0000)      clint_dat <= {63'd0, msip_q};
+            else if (mmio_adr_w[15:3] == 13'h0800) clint_dat <= mtimecmp_q;
+            else if (mmio_adr_w[15:3] == 13'h17FF) clint_dat <= mtime_q;
+            else                                   clint_dat <= 64'd0;
           end
-        end else if (slv_sel_c == SLV_L0) begin
+        end else if (mmio_slv_sel_w == SLV_L0) begin
           l0_mmio_ack <= 1'b1;
-          if (bus_we_c) begin
+          if (mmio_we_w) begin
             l0_mmio_dat <= 64'd0;
-            if (bus_adr_c[7:0] == 8'h00) begin
-              l0_en_q         <= bus_dat_m2s_c[0];
-              l0_flash_inv_q  <= bus_dat_m2s_c[1];
-              ddr_lat_cyc_q   <= bus_dat_m2s_c[13:8];
-              l0_domain_id_q  <= bus_dat_m2s_c[19:16];
-              l0_clear_ctrs_q <= bus_dat_m2s_c[24];
-            end else if (bus_adr_c[7:0] == 8'h40) begin
-              l2_en_q         <= bus_dat_m2s_c[0];
-              l2_flush_wb_q   <= bus_dat_m2s_c[1];
-              l2_lat_cyc_q    <= bus_dat_m2s_c[11:8];
-              l2_clear_ctrs_q <= bus_dat_m2s_c[24];
+            if (mmio_adr_w[7:0] == 8'h00) begin
+              l0_en_q         <= mmio_dat_w[0];
+              l0_flash_inv_q  <= mmio_dat_w[1] || (mmio_dat_w[19:16] != l0_domain_id_q);
+              ddr_lat_cyc_q   <= mmio_dat_w[13:8];
+              l0_domain_id_q  <= mmio_dat_w[19:16];
+              l0_clear_ctrs_q <= mmio_dat_w[24];
+            end else if (mmio_adr_w[7:0] == 8'h40) begin
+              l2_en_q         <= mmio_dat_w[0];
+              l2_flush_wb_q   <= mmio_dat_w[1];
+              l2_lat_cyc_q    <= mmio_dat_w[11:8];
+              l2_clear_ctrs_q <= mmio_dat_w[24];
+            end else if (mmio_adr_w[7:0] == 8'h88) begin
+              xip_clear_ctrs_q <= mmio_dat_w[0];
+              xip_flush_q      <= mmio_dat_w[1];
             end
           end else begin
-            unique case (bus_adr_c[7:0])
+            unique case (mmio_adr_w[7:0])
               8'h00:   l0_mmio_dat <= {32'd0, l0_scrub_busy_w, 11'd0,
                                        l0_domain_id_q, 2'd0, ddr_lat_cyc_q, 7'd0, l0_en_q};
               8'h08:   l0_mmio_dat <= l0_pmu_hits_w;
@@ -397,6 +560,13 @@ module tang_console_138k_soc_top #(
               8'h70:   l0_mmio_dat <= l2_pmu_ddr_wr_w;
               8'h78:   l0_mmio_dat <= ic_pmu_hits_w;
               8'h80:   l0_mmio_dat <= ic_pmu_misses_w;
+              8'h88:   l0_mmio_dat <= xip_pmu_hits_w;
+              8'h90:   l0_mmio_dat <= xip_pmu_misses_w;
+              8'h98:   l0_mmio_dat <= xip_pmu_pref_iss_w;
+              8'hA0:   l0_mmio_dat <= xip_pmu_pref_hits_w;
+              8'hA8:   l0_mmio_dat <= hub_txn_cnt_w;
+              8'hB0:   l0_mmio_dat <= hub_err_cnt_w;
+              8'hB8:   l0_mmio_dat <= {63'd0, hub_timeout_alert_w};
               default: l0_mmio_dat <= 64'd0;
             endcase
           end
@@ -406,7 +576,7 @@ module tang_console_138k_soc_top #(
   end
 
   // =========================================================================
-  // 5. True 3-Tier Physical Memory Hierarchy (`rtl/mem/*`)
+  // 5. True 3-Tier Physical Memory + 32 KiB Hardware XIP Cache+Prefetcher
   // =========================================================================
   (* syn_hier = "hard" *) tang_bram_bootrom #(
       .DEPTH_WORDS (BRAM_WORDS),
@@ -418,70 +588,23 @@ module tang_console_138k_soc_top #(
       .ifetch_en_i  (cpu_bram_if_en),
       .ifetch_adr_i (cpu_bram_if_adr),
       .ifetch_dat_o (cpu_bram_if_dat),
-      .wb_cyc_i     (req_active_c && (slv_sel_c == SLV_BRAM)),
-      .wb_stb_i     (req_active_c && (slv_sel_c == SLV_BRAM)),
-      .wb_we_i      (bus_we_c),
-      .wb_adr_i     (bus_adr_c[31:0]),
-      .wb_dat_i     (bus_dat_m2s_c),
-      .wb_sel_i     (bus_sel_c),
+      .wb_cyc_i     (bram_wb_cyc),
+      .wb_stb_i     (bram_wb_stb),
+      .wb_we_i      (bram_wb_we),
+      .wb_adr_i     (bram_wb_adr),
+      .wb_dat_i     (bram_wb_dat_o),
+      .wb_sel_i     (bram_wb_sel),
       .wb_stall_o   (bram_stall),
       .wb_ack_o     (bram_ack),
       .wb_err_o     (bram_err),
       .wb_dat_o     (bram_dat)
   );
 
-  logic         l0_ddr_cyc, l0_ddr_stb, l0_ddr_we, l0_ddr_is_dma;
-  logic [29:0]  l0_ddr_adr;
-  logic [63:0]  l0_ddr_dat_o, l0_ddr_dat_i;
-  logic [7:0]   l0_ddr_sel;
-  logic         l0_ddr_stall, l0_ddr_ack, l0_ddr_err;
-
   logic         l2_mem_req_v, l2_mem_req_r, l2_mem_req_we, l2_mem_req_dma;
   logic [24:0]  l2_mem_req_adr32;
   logic [255:0] l2_mem_req_wdata, l2_mem_rsp_rdata;
   logic [31:0]  l2_mem_req_wstrb;
   logic         l2_mem_rsp_v;
-
-  tang_tile_l0_wb_bridge #(
-      .SETS           (16),         // 2 KiB Unmodified Canonical mosaic_tile_l0 (2-cyc warm hit!)
-      .WAYS           (2),
-      .NUM_BANKS      (2),
-      .LINES_PER_PAGE (16)
-  ) u_tile_l0 (
-      .clk_i          (sys_clk),
-      .rst_i          (soc_rst_q),
-      .l0_en_i        (l0_en_q),
-      .l0_flash_inv_i (l0_flash_inv_q),
-      .domain_id_i    (l0_domain_id_q),
-      .clear_ctrs_i   (l0_clear_ctrs_q),
-      .is_dma_i       (bus_is_dma_c),
-      .wb_cyc_i       (req_active_c && (slv_sel_c == SLV_DDR3)),
-      .wb_stb_i       (req_active_c && (slv_sel_c == SLV_DDR3)),
-      .wb_we_i        (bus_we_c),
-      .wb_adr_i       (bus_adr_c[29:0]),
-      .wb_dat_i       (bus_dat_m2s_c),
-      .wb_sel_i       (bus_sel_c),
-      .wb_stall_o     (ddr_stall),
-      .wb_ack_o       (ddr_ack),
-      .wb_err_o       (ddr_err),
-      .wb_dat_o       (ddr_dat),
-      .ddr_cyc_o      (l0_ddr_cyc),
-      .ddr_stb_o      (l0_ddr_stb),
-      .ddr_we_o       (l0_ddr_we),
-      .ddr_adr_o      (l0_ddr_adr),
-      .ddr_dat_o      (l0_ddr_dat_o),
-      .ddr_sel_o      (l0_ddr_sel),
-      .ddr_is_dma_o   (l0_ddr_is_dma),
-      .ddr_stall_i    (l0_ddr_stall),
-      .ddr_ack_i      (l0_ddr_ack),
-      .ddr_err_i      (l0_ddr_err),
-      .ddr_dat_i      (l0_ddr_dat_i),
-      .pmu_hits_o     (l0_pmu_hits_w),
-      .pmu_misses_o   (l0_pmu_misses_w),
-      .pmu_invs_o     (l0_pmu_flash_invs_w),
-      .pmu_scrubs_o   (l0_pmu_scrubs_w),
-      .scrub_busy_o   (l0_scrub_busy_w)
-  );
 
   tang_l2_cache_64k u_l2_cache (
       .clk_i               (sys_clk),
@@ -497,17 +620,32 @@ module tang_console_138k_soc_top #(
       .pmu_word_txns_o     (l2_pmu_word_txns_w),
       .pmu_ddr_rd_bursts_o (l2_pmu_ddr_rd_w),
       .pmu_ddr_wr_bursts_o (l2_pmu_ddr_wr_w),
-      .wb_cyc_i            (l0_ddr_cyc),
-      .wb_stb_i            (l0_ddr_stb),
-      .wb_we_i             (l0_ddr_we),
-      .wb_adr_i            (l0_ddr_adr),
-      .wb_dat_i            (l0_ddr_dat_o),
-      .wb_sel_i            (l0_ddr_sel),
-      .is_dma_i            (l0_ddr_is_dma),
-      .wb_stall_o          (l0_ddr_stall),
-      .wb_ack_o            (l0_ddr_ack),
-      .wb_err_o            (l0_ddr_err),
-      .wb_dat_o            (l0_ddr_dat_i),
+      .s_axi_arvalid_i     (s0_arvalid),
+      .s_axi_arready_o     (s0_arready),
+      .s_axi_araddr_i      (s0_araddr),
+      .s_axi_arlen_i       (s0_arlen),
+      .s_axi_arid_i        (s0_arid),
+      .s_axi_aruser_dma_i  (s0_aruser_dma),
+      .s_axi_rvalid_o      (s0_rvalid),
+      .s_axi_rready_i      (s0_rready),
+      .s_axi_rdata_o       (s0_rdata),
+      .s_axi_rresp_o       (s0_rresp),
+      .s_axi_rlast_o       (s0_rlast),
+      .s_axi_rid_o         (s0_rid),
+      .l2_fill256_valid_o  (s0_fill256_valid),
+      .l2_fill256_data_o   (s0_fill256_data),
+      .s_axi_awvalid_i     (s0_awvalid),
+      .s_axi_awready_o     (s0_awready),
+      .s_axi_awaddr_i      (s0_awaddr),
+      .s_axi_awid_i        (s0_awid),
+      .s_axi_wvalid_i      (s0_wvalid),
+      .s_axi_wready_o      (s0_wready),
+      .s_axi_wdata_i       (s0_wdata),
+      .s_axi_wstrb_i       (s0_wstrb),
+      .s_axi_bvalid_o      (s0_bvalid),
+      .s_axi_bready_i      (s0_bready),
+      .s_axi_bresp_o       (s0_bresp),
+      .s_axi_bid_o         (s0_bid),
       .mem_req_valid_o     (l2_mem_req_v),
       .mem_req_ready_i     (l2_mem_req_r),
       .mem_req_we_o        (l2_mem_req_we),
@@ -566,6 +704,51 @@ module tang_console_138k_soc_top #(
 `endif
   );
 
+  // 32 KiB Hardware XIP Cache + Autonomous Next-Line Stream Prefetcher
+  logic        xip_cyc, xip_stb, xip_we, xip_abort, xip_ack, xip_err, xip_busy, spi_mmio_active;
+  logic [22:0] xip_adr;
+  logic [63:0] xip_dat;
+
+  tang_xip_cache_prefetch #(.LINES(1024)) u_xip_cache (
+      .clk_i             (sys_clk),
+      .rst_i             (soc_rst_q),
+      .clear_ctrs_i      (xip_clear_ctrs_q),
+      .flush_i           (xip_flush_q),
+      .s_axi_arvalid_i   (s1_arvalid),
+      .s_axi_arready_o   (s1_arready),
+      .s_axi_araddr_i    (s1_araddr),
+      .s_axi_arlen_i     (s1_arlen),
+      .s_axi_arid_i      (s1_arid),
+      .s_axi_rvalid_o    (s1_rvalid),
+      .s_axi_rready_i    (s1_rready),
+      .s_axi_rdata_o     (s1_rdata),
+      .s_axi_rresp_o     (s1_rresp),
+      .s_axi_rlast_o     (s1_rlast),
+      .s_axi_rid_o       (s1_rid),
+      .s_axi_awvalid_i   (s1_awvalid),
+      .s_axi_awready_o   (s1_awready),
+      .s_axi_wvalid_i    (s1_wvalid),
+      .s_axi_wready_o    (s1_wready),
+      .s_axi_bvalid_o    (s1_bvalid),
+      .s_axi_bready_i    (s1_bready),
+      .s_axi_bresp_o     (s1_bresp),
+      .spi_mmio_req_i    (spi_mmio_req_w),
+      .spi_mmio_active_i (spi_mmio_active),
+      .xip_cyc_o         (xip_cyc),
+      .xip_stb_o         (xip_stb),
+      .xip_we_o          (xip_we),
+      .xip_adr_o         (xip_adr),
+      .xip_abort_o       (xip_abort),
+      .xip_ack_i         (xip_ack),
+      .xip_err_i         (xip_err),
+      .xip_dat_i         (xip_dat),
+      .xip_busy_i        (xip_busy),
+      .pmu_hits_o        (xip_pmu_hits_w),
+      .pmu_misses_o      (xip_pmu_misses_w),
+      .pmu_pref_issued_o (xip_pmu_pref_iss_w),
+      .pmu_pref_hits_o   (xip_pmu_pref_hits_w)
+  );
+
   // =========================================================================
   // 6. Board Peripherals (`rtl/soc/*`)
   // =========================================================================
@@ -607,12 +790,12 @@ module tang_console_138k_soc_top #(
   ) u_console (
       .clk_i             (sys_clk),
       .rst_i             (soc_rst_q),
-      .wb_cyc_i          (req_active_c && (slv_sel_c == SLV_CONSOLE)),
-      .wb_stb_i          (req_active_c && (slv_sel_c == SLV_CONSOLE)),
-      .wb_we_i           (bus_we_c),
-      .wb_adr_i          (bus_adr_c[7:0]),
-      .wb_dat_i          (bus_dat_m2s_c),
-      .wb_sel_i          (bus_sel_c),
+      .wb_cyc_i          (mmio_req_active_w && (mmio_slv_sel_w == SLV_CONSOLE)),
+      .wb_stb_i          (mmio_req_active_w && (mmio_slv_sel_w == SLV_CONSOLE)),
+      .wb_we_i           (mmio_we_w),
+      .wb_adr_i          (mmio_adr_w[7:0]),
+      .wb_dat_i          (mmio_dat_w),
+      .wb_sel_i          (mmio_sel_w),
       .wb_stall_o        (con_stall),
       .wb_ack_o          (con_ack),
       .wb_err_o          (con_err),
@@ -635,26 +818,24 @@ module tang_console_138k_soc_top #(
   tang_st7735s_spi_dma #(.DEFAULT_HALF_DIV(LCD_SPI_HALF_DIV)) u_st7735s (
       .clk_i          (sys_clk),
       .rst_i          (soc_rst_q),
-      .wb_cyc_i       (req_active_c && (slv_sel_c == SLV_LCD)),
-      .wb_stb_i       (req_active_c && (slv_sel_c == SLV_LCD)),
-      .wb_we_i        (bus_we_c),
-      .wb_adr_i       (bus_adr_c[7:0]),
-      .wb_dat_i       (bus_dat_m2s_c),
-      .wb_sel_i       (bus_sel_c),
+      .wb_cyc_i       (mmio_req_active_w && (mmio_slv_sel_w == SLV_LCD)),
+      .wb_stb_i       (mmio_req_active_w && (mmio_slv_sel_w == SLV_LCD)),
+      .wb_we_i        (mmio_we_w),
+      .wb_adr_i       (mmio_adr_w[7:0]),
+      .wb_dat_i       (mmio_dat_w),
+      .wb_sel_i       (mmio_sel_w),
       .wb_stall_o     (lcd_stall),
       .wb_ack_o       (lcd_ack),
       .wb_err_o       (lcd_err),
       .wb_dat_o       (lcd_dat),
-      .dma_wb_cyc_o   (dma_wb_cyc),
-      .dma_wb_stb_o   (dma_wb_stb),
-      .dma_wb_we_o    (dma_wb_we),
-      .dma_wb_adr_o   (dma_wb_adr),
-      .dma_wb_dat_o   (dma_wb_dat_o),
-      .dma_wb_sel_o   (dma_wb_sel),
-      .dma_wb_stall_i (dma_wb_stall),
-      .dma_wb_ack_i   (dma_wb_ack),
-      .dma_wb_err_i   (dma_wb_err),
-      .dma_wb_dat_i   (dma_wb_dat_i),
+      .dma_arvalid_o  (m2_arvalid),
+      .dma_arready_i  (m2_arready),
+      .dma_araddr_o   (m2_araddr),
+      .dma_rvalid_i   (m2_rvalid),
+      .dma_rready_o   (m2_rready),
+      .dma_rresp_i    (m2_rresp),
+      .dma_rlast_i    (m2_rlast),
+      .dma_rdata_i    (m2_rdata),
       .lcd_sck_o      (lcd_sck),
       .lcd_rst_no     (lcd_rst_n),
       .lcd_dc_o       (lcd_dc),
@@ -668,12 +849,12 @@ module tang_console_138k_soc_top #(
   ) u_gpio (
       .clk_i          (sys_clk),
       .rst_i          (soc_rst_q),
-      .wb_cyc_i       (req_active_c && (slv_sel_c == SLV_GPIO)),
-      .wb_stb_i       (req_active_c && (slv_sel_c == SLV_GPIO)),
-      .wb_we_i        (bus_we_c),
-      .wb_adr_i       (bus_adr_c[7:0]),
-      .wb_dat_i       (bus_dat_m2s_c),
-      .wb_sel_i       (bus_sel_c),
+      .wb_cyc_i       (mmio_req_active_w && (mmio_slv_sel_w == SLV_GPIO)),
+      .wb_stb_i       (mmio_req_active_w && (mmio_slv_sel_w == SLV_GPIO)),
+      .wb_we_i        (mmio_we_w),
+      .wb_adr_i       (mmio_adr_w[7:0]),
+      .wb_dat_i       (mmio_dat_w),
+      .wb_sel_i       (mmio_sel_w),
       .wb_stall_o     (gpio_stall),
       .wb_ack_o       (gpio_ack),
       .wb_err_o       (gpio_err),
@@ -695,12 +876,12 @@ module tang_console_138k_soc_top #(
   ) u_ws2812 (
       .clk_i         (sys_clk),
       .rst_i         (soc_rst_q),
-      .wb_cyc_i      (req_active_c && (slv_sel_c == SLV_WS2812)),
-      .wb_stb_i      (req_active_c && (slv_sel_c == SLV_WS2812)),
-      .wb_we_i       (bus_we_c),
-      .wb_adr_i      (bus_adr_c[7:0]),
-      .wb_dat_i      (bus_dat_m2s_c),
-      .wb_sel_i      (bus_sel_c),
+      .wb_cyc_i      (mmio_req_active_w && (mmio_slv_sel_w == SLV_WS2812)),
+      .wb_stb_i      (mmio_req_active_w && (mmio_slv_sel_w == SLV_WS2812)),
+      .wb_we_i       (mmio_we_w),
+      .wb_adr_i      (mmio_adr_w[7:0]),
+      .wb_dat_i      (mmio_dat_w),
+      .wb_sel_i      (mmio_sel_w),
       .wb_stall_o    (ws_stall),
       .wb_ack_o      (ws_ack),
       .wb_err_o      (ws_err),
@@ -709,30 +890,37 @@ module tang_console_138k_soc_top #(
   );
 
   tang_spi_flash #(.DEFAULT_HALF_DIV(2), .XIP_HALF_DIV(1)) u_spi_flash (
-      .clk_i        (sys_clk),
-      .rst_i        (soc_rst_q),
-      .wb_cyc_i     (req_active_c && (slv_sel_c == SLV_FLASH)),
-      .wb_stb_i     (req_active_c && (slv_sel_c == SLV_FLASH)),
-      .wb_we_i      (bus_we_c),
-      .wb_adr_i     (bus_adr_c[7:0]),
-      .wb_dat_i     (bus_dat_m2s_c),
-      .wb_sel_i     (bus_sel_c),
-      .wb_stall_o   (fl_stall),
-      .wb_ack_o     (fl_ack),
-      .wb_err_o     (fl_err),
-      .wb_dat_o     (fl_dat),
-      .xip_wb_cyc_i (req_active_c && (slv_sel_c == SLV_FLASH_XIP)),
-      .xip_wb_stb_i (req_active_c && (slv_sel_c == SLV_FLASH_XIP)),
-      .xip_wb_we_i  (bus_we_c),
-      .xip_wb_adr_i (bus_adr_c[22:0]),
-      .xip_wb_ack_o (xip_ack),
-      .xip_wb_err_o (xip_err),
-      .xip_wb_dat_o (xip_dat),
-      .flash_sck_o  (flash_sck),
-      .flash_cs_no  (flash_cs_n),
-      .flash_mosi_o (flash_mosi),
-      .flash_miso_i (flash_miso)
+      .clk_i         (sys_clk),
+      .rst_i         (soc_rst_q),
+      .wb_cyc_i      (mmio_req_active_w && (mmio_slv_sel_w == SLV_FLASH)),
+      .wb_stb_i      (mmio_req_active_w && (mmio_slv_sel_w == SLV_FLASH)),
+      .wb_we_i       (mmio_we_w),
+      .wb_adr_i      (mmio_adr_w[7:0]),
+      .wb_dat_i      (mmio_dat_w),
+      .wb_sel_i      (mmio_sel_w),
+      .wb_stall_o    (fl_stall),
+      .wb_ack_o      (fl_ack),
+      .wb_err_o      (fl_err),
+      .wb_dat_o      (fl_dat),
+      .xip_wb_cyc_i  (xip_cyc),
+      .xip_wb_stb_i  (xip_stb),
+      .xip_wb_we_i   (xip_we),
+      .xip_wb_adr_i  (xip_adr),
+      .xip_abort_i   (xip_abort),
+      .xip_wb_ack_o  (xip_ack),
+      .xip_wb_err_o  (xip_err),
+      .xip_wb_dat_o  (xip_dat),
+      .xip_busy_o    (xip_busy),
+      .mmio_active_o (spi_mmio_active),
+      .flash_sck_o   (flash_sck),
+      .flash_cs_no   (flash_cs_n),
+      .flash_mosi_o  (flash_mosi),
+      .flash_miso_i  (flash_miso)
   );
+
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire unused_soc_ok_w = &{1'b0, bram_stall, con_stall, lcd_stall, gpio_stall, ws_stall};
+  /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule : tang_console_138k_soc_top
 

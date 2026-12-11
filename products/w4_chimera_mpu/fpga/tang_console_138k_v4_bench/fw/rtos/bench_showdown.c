@@ -57,18 +57,22 @@ static int run_l0_xdom_probe(uint64_t *xdom_stale_out, uint64_t *scrubs_out) {
 
     volatile uint64_t *probe = (volatile uint64_t *)(uintptr_t)(DDR_WASM_ARENA + 0xF880ULL);
     L0_CTRL = l0_make_ctrl(1U, 1U, lat, 1U, 1U);
+    __asm__ volatile("fence" ::: "memory");
+    for (int d = 0; d < 40; ++d) { __asm__ volatile("" : "+r"(d)); }
     *probe = 0xCAFEBABE13370001ULL;
-    volatile uint64_t v1 = *probe; (void)v1;
-    volatile uint64_t v2 = *probe; (void)v2;
+    __asm__ volatile("fence" ::: "memory");
+    uint64_t v1 = *probe; (void)v1;
+    uint64_t v2 = *probe; (void)v2;
     uint64_t d1_hits = L0_HITS;
-    for (volatile int d = 0; d < 40; ++d) {}
+    for (int d = 0; d < 40; ++d) { __asm__ volatile("" : "+r"(d)); }
 
     // Switch domain 1 -> domain 2 WITHOUT SW flash-inv (hardware MUST auto-invalidate & scrub!)
     L0_CTRL = l0_make_ctrl(1U, 0U, lat, 2U, 0U);
+    __asm__ volatile("fence" ::: "memory");
     uint64_t h0 = L0_HITS, sc0 = L0_SCRUBS;
-    volatile uint64_t v3 = *probe; (void)v3;
+    uint64_t v3 = *probe; (void)v3;
     uint64_t xdom_stale = L0_HITS - h0;
-    for (volatile int d = 0; d < 40; ++d) {}
+    for (int d = 0; d < 40; ++d) { __asm__ volatile("" : "+r"(d)); }
     uint64_t dscrub = L0_SCRUBS - sc0;
 
     L0_CTRL = (saved_l0 & 0x000F3F01ULL) | (1ULL << 1);

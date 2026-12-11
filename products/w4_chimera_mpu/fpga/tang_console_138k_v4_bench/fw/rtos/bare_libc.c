@@ -208,7 +208,36 @@ size_t strnlen(const char *s, size_t maxlen) {
     return n;
 }
 
-int strcmp(const char *a, const char *b) {
+int __attribute__((optimize("O2"))) strcmp(const char *a, const char *b) {
+    if ((((uintptr_t)a | (uintptr_t)b) & 7ULL) == 0ULL) {
+        const uint64_t *wa = (const uint64_t *)(const void *)a;
+        const uint64_t *wb = (const uint64_t *)(const void *)b;
+        for (;;) {
+            uint64_t va = *wa;
+            uint64_t vb = *wb;
+            if (va != vb || (((va - 0x0101010101010101ULL) & ~va & 0x8080808080808080ULL) != 0ULL)) {
+                a = (const char *)wa;
+                b = (const char *)wb;
+                break;
+            }
+            ++wa;
+            ++wb;
+        }
+    } else if ((((uintptr_t)a | (uintptr_t)b) & 3ULL) == 0ULL) {
+        const uint32_t *wa = (const uint32_t *)(const void *)a;
+        const uint32_t *wb = (const uint32_t *)(const void *)b;
+        for (;;) {
+            uint32_t va = *wa;
+            uint32_t vb = *wb;
+            if (va != vb || (((va - 0x01010101U) & ~va & 0x80808080U) != 0U)) {
+                a = (const char *)wa;
+                b = (const char *)wb;
+                break;
+            }
+            ++wa;
+            ++wb;
+        }
+    }
     while (*a && *a == *b) { ++a; ++b; }
     return (int)(uint8_t)*a - (int)(uint8_t)*b;
 }
@@ -218,8 +247,35 @@ int strncmp(const char *a, const char *b, size_t n) {
     return n ? ((int)(uint8_t)*a - (int)(uint8_t)*b) : 0;
 }
 
-char *strcpy(char *dst, const char *src) {
+char * __attribute__((optimize("O2"))) strcpy(char *dst, const char *src) {
     char *r = dst;
+    if ((((uintptr_t)dst | (uintptr_t)src) & 7ULL) == 0ULL) {
+        uint64_t *wd = (uint64_t *)(void *)dst;
+        const uint64_t *ws = (const uint64_t *)(const void *)src;
+        for (;;) {
+            uint64_t v = *ws;
+            if (((v - 0x0101010101010101ULL) & ~v & 0x8080808080808080ULL) != 0ULL) {
+                dst = (char *)wd;
+                src = (const char *)ws;
+                break;
+            }
+            *wd++ = v;
+            ++ws;
+        }
+    } else if ((((uintptr_t)dst | (uintptr_t)src) & 3ULL) == 0ULL) {
+        uint32_t *wd = (uint32_t *)(void *)dst;
+        const uint32_t *ws = (const uint32_t *)(const void *)src;
+        for (;;) {
+            uint32_t v = *ws;
+            if (((v - 0x01010101U) & ~v & 0x80808080U) != 0U) {
+                dst = (char *)wd;
+                src = (const char *)ws;
+                break;
+            }
+            *wd++ = v;
+            ++ws;
+        }
+    }
     while ((*dst++ = *src++) != '\0') {}
     return r;
 }

@@ -27,12 +27,12 @@ def make_clean_log() -> str:
         "[BENCH WASM-SW] px=4386 cyc=24000000 fps=1.2 crc=0xEBC79F04 V8_EXACT=PASS",
     ]
     for bench, sig in (("coremark", "0xE9F5E7141FD78E3A"), ("dhrystone", "0x6B705F33111484FF")):
-        for eng in ("native_l0_on", "native_l0_off", "wasm3_mit", "chimera_wasm_hw", "chimera_thumb2_hw"):
+        for eng in ("native_l0_on", "native_l0_off", "native_w1_rv64imacb_o3", "wasm3_mit", "chimera_wasm_hw", "chimera_thumb2_hw"):
             lines.append(
                 f"[CMBENCH_ROW] bench={bench} engine={eng} l0=1 l2=1 l2lat=5 sig={sig} exp={sig} "
-                f"compile_cyc=1000 exec_cyc=500000 score_x1000=1200 l0_hits=100 l0_miss=10 "
+                f"compile_cyc=1000 exec_cyc=500000 minstret=425000 ipc_x1000=850 score_x1000=1200 l0_hits=100 l0_miss=10 "
                 f"l2_hits=50 l2_miss=5 l2_wb=1 ddr_rd=10 ddr_wr=2 bpu_preds=1000 bpu_mispreds=50 "
-                f"uoc_hits=100 uoc_miss=5 heap_peak=0 status=PASS"
+                f"uoc_hits=100 uoc_miss=5 xip_hits=500 xip_miss=2 xip_pref_iss=4 xip_pref_hits=3 heap_peak=0 status=PASS"
             )
     for k in ("fib25", "dot64", "crc32c", "bsort32"):
         for e in ("native_rv64", "chimera_thumb2_hw"):

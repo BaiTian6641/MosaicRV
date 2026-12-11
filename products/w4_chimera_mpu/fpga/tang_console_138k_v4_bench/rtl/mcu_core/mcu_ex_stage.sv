@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // ============================================================================
-// mcu_ex_stage.sv -- Unified Shared Scalar Execution Unit (EX/AGU + Canonical
-// `mosaic_alu` [RV64I + RV64B Zba/Zbb/Zbs + Zicond + Chimera Flag-Taps] +
-// Canonical `mosaic_branch_cmp` / `mosaic_branch_target` + 16-DSP MulDiv).
+// mcu_ex_stage.sv -- Unified High-IPC Scalar Execution Unit (EX/AGU +
+// Canonical `mosaic_alu` [RV64I + RV64B Zba/Zbb/Zbs + Zicond + Chimera
+// Flag-Taps] + Canonical `mosaic_branch_cmp` / `mosaic_branch_target` +
+// In-Pipeline 2-Cycle 16-DSP MulDiv + EX-Stage Branch Resolution + Inline I08).
 //
-// Strictly ONE scalar execution backend serving BOTH:
-//   * Native 6-Stage `CORE_NPIPE` & Slow `CORE_EXEC` RV64IMACBV instructions
-//   * Translated Chimera-Nano Guest µops (ISA-agnostic microcoded FE, zero FE ALUs!)
+// v4.1 Upgrades:
+//   * EX-Stage Branch Resolution: 2-cycle mispredict penalty (down from 4!),
+//     false-BTB-hit self-heal (`is_ctrl=0, mispred=1`).
+//   * In-Pipeline `MUL/DIV/REM` inside `CORE_NPIPE` EX: ZERO pipeline flush,
+//     ZERO STB drain, 2-cycle hard-DSP `MUL`!
+//   * Full Pipelined Chimera-Nano Shared-Backend Execution inside `CORE_NPIPE`
+//     EX: flag-tap ALU extensions, `cmp32`/`cmp_to_rd`, `zext32`, inline `I08`
+//     bounds check (`ex_i08_oob_o`), and live `EX -> FE` `NZCV` update!
 //
 // Strictly ISA-Agnostic (`R01 == 0`), 0 latches, Verilator `-Wall` clean.
 // ============================================================================
@@ -23,41 +29,76 @@ module mcu_ex_stage #(
     input  logic                     clk_i,
     input  logic                     rst_i,
 
-    // NPIPE Control & ID -> EX Input
+    // NPIPE Control & ID -> EX Input (serves BOTH Native and Pipelined Guest!)
     input  logic                     in_npipe_i,
     input  logic                     np_enter_i,
     input  logic                     np_flush_ex_i,
+    input  logic                     np_flush_all_i,
     input  logic                     np_stall_ex_i,
     input  logic                     np_stall_mem_i,
-    input  logic                     mem_redir_i,
     input  mcu_core_pkg::id_to_ex_t  id_to_ex_i,
 
-    // Forwarded EX Operands from ID/RF Stage
+    // Forwarded EX Operands (Pipe-0 + Pure-FF No-L0 Bypass + W1.5 Sidecar Pipe-1!)
     input  logic [63:0]              np_rs1_fwd_i,
     input  logic [63:0]              np_rs2_fwd_i,
+    input  logic [63:0]              np_rs1_nol0_fwd_i,
+    input  logic [63:0]              np_rs2_nol0_fwd_i,
+    input  logic                     ex_rs1_from_mem_ld_i,
+    input  logic                     ex_rs2_from_mem_ld_i,
+    input  logic [63:0]              mem_ld_fin_i,
+    input  logic [63:0]              np_p1_rs1_fwd_i,
+    input  logic [63:0]              np_p1_rs2_fwd_i,
 
-    // Exposed EX Reg Fields (for ID load-use hazard & forwarding)
+    // Exposed EX Reg Fields (for ID load-use hazard, bank-aware fwd & Chimera snoop)
     output logic                     ex_v_o,
+    output logic                     ex_from_guest_o,
+    output logic                     ex_is_mul_o,
     output logic [63:0]              ex_pc_o,
     output logic [63:0]              ex_next_pc_o,
+    output logic [3:0]               ex_r1_bank_o,
+    output logic [3:0]               ex_r2_bank_o,
+    output logic [3:0]               ex_rd_bank_o,
     output logic [4:0]               ex_rs1_o,
     output logic [4:0]               ex_rs2_o,
     output logic [4:0]               ex_rd_o,
+    output logic [4:0]               ex_p1_rs1_o,
+    output logic [4:0]               ex_p1_rs2_o,
     output mosaic_pkg::mem_kind_e    ex_mem_kind_o,
-    output logic [2:0]               ex_mem_size_o,
-    output logic                     ex_mem_signed_o,
+    output logic                     ex_wr_nzcv_o,
+    output logic                     ex_tos_fwd_v_o,
+    output logic [7:0]               ex_tos_busy_mask_o,
 
-    // NPIPE EX -> MEM Output & Unaligned Split Handoff
-    output mcu_core_pkg::ex_to_mem_t ex_to_mem_o,
-    output logic                     np_ex_split_o,
-    output logic [63:0]              np_agu_addr_o,
-    output logic [15:0]              np_ex_m16_o,
-    output logic [127:0]             np_sp_sh128_o,
-
-    // Authoritative EX -> BPU Resolution Update
+    // EX-Stage Branch Resolution & In-Pipeline MulDiv Stall
+    output logic                     ex_squash_o,
+    output logic                     ex_redir_o,
+    output logic [63:0]              ex_redir_tgt_o,
     output mcu_core_pkg::bpu_upd_t   bpu_upd_o,
+    output logic                     ex_md_stall_o,
 
-    // Shared CORE_EXEC Scalar Path (Native RV64 + Translated Chimera-Nano µops!)
+    // Pipelined Chimera-FE Live NZCV Update & Inline I08 Bounds Check
+    output logic [2:0]               ex_nzcv_wr_o,
+    output logic [63:0]              ex_nzcv_dat_o,
+    output logic                     np_i08_chk_v_o,
+    output logic [63:0]              np_i08_eff_o,
+    output logic [31:0]              np_i08_stat_o,
+    output logic [3:0]               np_i08_sz_o,
+    input  logic                     np_i08_oob_i,
+    input  logic [63:0]              np_i08_host_adr_i,
+    output logic                     ex_i08_oob_o,
+    output logic [63:0]              ex_i08_pc_o,
+    output logic [63:0]              ex_i08_tval_o,
+
+    // NPIPE EX -> MEM Output + Direct EX-Launched Tile-L0 Fast Lookup + MEM Fast-MUL Result
+    output logic                     ex_l0_req_v_o,
+    output logic [63:0]              ex_l0_req_pa_o,
+    output logic [1:0]               ex_l0_req_sz_o,
+    input  logic                     ex_l0_launched_i,
+    input  logic                     ex_l0_hit_i,
+    output logic [63:0]              np_mul_res_o,
+    output mcu_core_pkg::ex_to_mem_t ex_to_mem_o,
+
+    // Shared CORE_EXEC Scalar Path (Native Slow + Slow Guest Micro-Ops; registered output!)
+    input  logic                     slow_exec_cap_i,
     input  logic [63:0]              slow_pc_i,
     input  logic                     slow_is_rvc_i,
     input  mosaic_pkg::decode_ctl_t  slow_dec_i,
@@ -74,7 +115,7 @@ module mcu_ex_stage #(
     output logic                     slow_btgt_taken_o,
     output logic [63:0]              slow_btgt_target_o,
 
-    // Shared 16-DSP MulDiv Unit
+    // Shared 16-DSP MulDiv Unit (Slow CORE_EXEC Port)
     input  logic                     md_req_v_i,
     output logic                     md_req_r_o,
     input  mosaic_pkg::md_op_e       md_op_i,
@@ -89,51 +130,80 @@ module mcu_ex_stage #(
   import mcu_core_pkg::*;
 
   // =========================================================================
-  // 1. NPIPE EX Pipeline Register
+  // 1. NPIPE EX Pipeline Register + In-Pipeline MulDiv State
   // =========================================================================
-  id_to_ex_t ex_q;
+  id_to_ex_t   ex_q;
+  logic        ex_md_sent_q;
+  logic [2:0]  mem_nzcv_wr_q;
+  logic [63:0] mem_nzcv_dat_q;
+  logic        ex_i08_oob_q;
+  logic [63:0] ex_i08_pc_q;
+  logic [63:0] ex_i08_tval_q;
 
   always_ff @(posedge clk_i) begin : ff_ex_reg
     if (rst_i) begin
-      ex_q         <= '0;
-      ex_q.pc      <= RESET_PC;
-      ex_q.next_pc <= RESET_PC;
-      ex_q.br_tgt  <= RESET_PC;
-      ex_q.pred_tgt<= RESET_PC;
-      ex_q.pred_cnt<= 2'b01;
-    end else if (np_enter_i || np_flush_ex_i) begin
-      ex_q.valid   <= 1'b0;
-    end else if (in_npipe_i && !np_stall_ex_i) begin
-      ex_q         <= id_to_ex_i;
+      ex_q          <= '0;
+      ex_q.pc       <= RESET_PC;
+      ex_q.next_pc  <= RESET_PC;
+      ex_q.br_tgt   <= RESET_PC;
+      ex_q.pred_tgt <= RESET_PC;
+      ex_q.pred_cnt <= 2'b01;
+    end else if (np_enter_i || np_flush_ex_i || !in_npipe_i) begin
+      ex_q.valid    <= 1'b0;
+    end else if (!np_stall_ex_i) begin
+      ex_q          <= id_to_ex_i;
     end
   end
 
   assign ex_v_o          = ex_q.valid;
+  assign ex_from_guest_o = ex_q.from_guest;
+  assign ex_is_mul_o     = ex_q.valid && ex_q.is_mul;
   assign ex_pc_o         = ex_q.pc;
   assign ex_next_pc_o    = ex_q.next_pc;
+  assign ex_r1_bank_o    = ex_q.r1_bank;
+  assign ex_r2_bank_o    = ex_q.r2_bank;
+  assign ex_rd_bank_o    = ex_q.rd_bank;
   assign ex_rs1_o        = ex_q.rs1;
   assign ex_rs2_o        = ex_q.rs2;
   assign ex_rd_o         = ex_q.rd;
+  assign ex_p1_rs1_o     = ex_q.p1_rs1;
+  assign ex_p1_rs2_o     = ex_q.p1_rs2;
   assign ex_mem_kind_o   = ex_q.mem_kind;
-  assign ex_mem_size_o   = ex_q.mem_size;
-  assign ex_mem_signed_o = ex_q.mem_signed;
+  assign ex_wr_nzcv_o    = ex_q.valid && ex_q.from_guest && (ex_q.wr_nzcv != 3'd0);
+
+  wire ex_tos_wr_c      = ex_q.valid && ex_q.from_guest && ex_q.reg_write &&
+                          (ex_q.rd_bank == 4'd1) && (ex_q.rd[4:3] == 2'b10);
+  assign ex_tos_fwd_v_o = 1'b0;
+
+  always_comb begin : comb_ex_tos_busy
+    ex_tos_busy_mask_o = 8'd0;
+    if (ex_tos_wr_c) begin
+      ex_tos_busy_mask_o[ex_q.rd[2:0]] = 1'b1;
+    end
+  end
 
   // =========================================================================
   // 2. ONE SINGLE Canonical `mosaic_alu` (RV64I + RV64B + Zicond + Flag-Taps)
-  //    Serves BOTH 6-stage `CORE_NPIPE` AND `CORE_EXEC` (Native + Chimera FE!)
+  //    Direct 1-Mux MEM-Load Bypass (`mem_ld_fin_i`) right at ALU inputs!
   // =========================================================================
   wire [63:0] slow_eff_imm_c = slow_imm_ov_i ? slow_imm_val_i : slow_dec_i.imm;
-  wire [63:0] np_alu_a_c     = ex_q.is_auipc ? ex_q.pc : (ex_q.uses_rs1 ? np_rs1_fwd_i : 64'd0);
-  wire [63:0] np_alu_b_c     = ex_q.uses_imm ? ex_q.imm : np_rs2_fwd_i;
+  wire [63:0] np_alu_a_ff_c  = ex_q.is_auipc ? ex_q.pc : (ex_q.uses_rs1 ? np_rs1_nol0_fwd_i : 64'd0);
+  wire [63:0] np_alu_b_ff_c  = ex_q.uses_imm ? ex_q.imm : np_rs2_nol0_fwd_i;
   wire [63:0] slow_alu_a_c   = slow_dec_i.is_auipc ? slow_pc_i : (slow_dec_i.uses_rs1 ? slow_rs1_i : 64'd0);
   wire [63:0] slow_alu_b_c   = (slow_dec_i.uses_imm || slow_imm_ov_i) ? slow_eff_imm_c : slow_rs2_i;
 
-  (* syn_keep = 1 *) wire [63:0] shared_alu_a_c    = in_npipe_i ? np_alu_a_c : slow_alu_a_c;
-  (* syn_keep = 1 *) wire [63:0] shared_alu_b_c    = in_npipe_i ? np_alu_b_c : slow_alu_b_c;
-  wire [5:0]  shared_alu_op_c   = in_npipe_i ? 6'(ex_q.alu_op) : 6'(slow_dec_i.alu_op);
-  wire        shared_ext_v_c    = !in_npipe_i && slow_alu_ext_v_i;
-  wire [4:0]  shared_ext_op_c   = slow_alu_ext_op_i;
-  wire        shared_cin_c      = slow_alu_cin_i;
+  wire [63:0] pre_alu_a_c    = in_npipe_i ? np_alu_a_ff_c : slow_alu_a_c;
+  wire [63:0] pre_alu_b_c    = in_npipe_i ? np_alu_b_ff_c : slow_alu_b_c;
+  wire        ld_byp_alu_a_c = in_npipe_i && !ex_q.is_auipc && ex_q.uses_rs1 && ex_rs1_from_mem_ld_i;
+  wire        ld_byp_alu_b_c = in_npipe_i && !ex_q.uses_imm && ex_rs2_from_mem_ld_i;
+
+  wire [63:0] shared_alu_a_c  = ld_byp_alu_a_c ? mem_ld_fin_i : pre_alu_a_c;
+  wire [63:0] shared_alu_b_c  = ld_byp_alu_b_c ? mem_ld_fin_i : pre_alu_b_c;
+  wire [5:0]  shared_alu_op_c = in_npipe_i ? 6'(ex_q.alu_op) : 6'(slow_dec_i.alu_op);
+  wire        shared_ext_v_c  = in_npipe_i ? (ex_q.from_guest && ex_q.alu_ext_v) : slow_alu_ext_v_i;
+  wire [4:0]  shared_ext_op_c = in_npipe_i ? ex_q.alu_ext_op : slow_alu_ext_op_i;
+  wire        shared_cin_c    = in_npipe_i ? ex_q.alu_cin    : slow_alu_cin_i;
+
   logic [63:0] shared_alu_res_w;
   /* verilator lint_off UNUSEDSIGNAL */
   logic        shared_alu_zero_w;
@@ -154,61 +224,162 @@ module mcu_ex_stage #(
       .ext_valid_i (shared_ext_v_c),
       .ext_op_i    (shared_ext_op_c),
       .cin_i       (shared_cin_c),
-      .flag_sz_i   (2'd2) // 32-bit guest flag taps (N, Z, C, V)
+      .flag_sz_i   (2'd2)
   );
 
-  assign slow_alu_res_o = shared_alu_res_w;
+  // =========================================================================
+  // 2B. Canonical W1.5 Sidecar Pipe-1 ALU (UNMODIFIED `rtl/core/mosaic_alu`!)
+  // =========================================================================
+  wire [63:0] p1_a_c  = ex_q.p1_is_auipc ? ex_q.p1_pc : (ex_q.p1_uses_rs1 ? np_p1_rs1_fwd_i : 64'd0);
+  wire [63:0] p1_b_c  = ex_q.p1_uses_imm ? ex_q.p1_imm : np_p1_rs2_fwd_i;
+  wire [5:0]  p1_op_c = ex_q.p1_alu_op;
+  logic [63:0] p1_alu_res_w;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic        p1_alu_zero_w;
+  /* verilator lint_on UNUSEDSIGNAL */
+
+  mosaic_alu #(
+      .XLEN             (64),
+      .ENABLE_ZBC       (1'b0),
+      .ENABLE_ZBKB      (1'b0),
+      .ENABLE_ZBKX      (1'b0),
+      .ENABLE_FLAG_TAPS (1'b0)
+  ) u_p1_alu (
+      .a           (p1_a_c),
+      .b           (p1_b_c),
+      .op          (p1_op_c),
+      .result      (p1_alu_res_w),
+      .zero        (p1_alu_zero_w),
+      .ext_valid_i (1'b0),
+      .ext_op_i    (5'd0),
+      .cin_i       (1'b0),
+      .flag_sz_i   (2'd2)
+  );
 
   // =========================================================================
   // 3. ONE SINGLE Canonical `mosaic_branch_cmp` (Serves NPIPE + Slow + Guest!)
   // =========================================================================
-  wire        cmp32_sgn_c  = !slow_dec_i.branch_funct[1];
-  wire [63:0] slow_cmp_a_c = slow_cmp32_i
-                           ? (cmp32_sgn_c ? {{32{slow_rs1_i[31]}}, slow_rs1_i[31:0]} : {32'd0, slow_rs1_i[31:0]})
-                           : slow_rs1_i;
-  wire [63:0] slow_cmp_b_c = slow_cmp32_i
-                           ? (cmp32_sgn_c ? {{32{slow_rs2_i[31]}}, slow_rs2_i[31:0]} : {32'd0, slow_rs2_i[31:0]})
-                           : slow_rs2_i;
+  wire        np_cmp32_sgn_c   = !ex_q.branch_funct[1];
+  wire        np_use_cmp32_c   = ex_q.from_guest && ex_q.cmp32;
+  wire [63:0] np_cmp_a_c       = np_use_cmp32_c
+                               ? (np_cmp32_sgn_c ? {{32{np_rs1_fwd_i[31]}}, np_rs1_fwd_i[31:0]} : {32'd0, np_rs1_fwd_i[31:0]})
+                               : np_rs1_fwd_i;
+  wire [63:0] np_cmp_b_c       = np_use_cmp32_c
+                               ? (np_cmp32_sgn_c ? {{32{np_rs2_fwd_i[31]}}, np_rs2_fwd_i[31:0]} : {32'd0, np_rs2_fwd_i[31:0]})
+                               : np_rs2_fwd_i;
 
-  wire [63:0] br_cmp_a_c   = in_npipe_i ? np_rs1_fwd_i     : slow_cmp_a_c;
-  wire [63:0] br_cmp_b_c   = in_npipe_i ? np_rs2_fwd_i     : slow_cmp_b_c;
-  wire [2:0]  br_cmp_f3_c  = in_npipe_i ? ex_q.branch_funct : slow_dec_i.branch_funct;
+  wire        slow_cmp32_sgn_c = !slow_dec_i.branch_funct[1];
+  wire [63:0] slow_cmp_a_c     = slow_cmp32_i
+                               ? (slow_cmp32_sgn_c ? {{32{slow_rs1_i[31]}}, slow_rs1_i[31:0]} : {32'd0, slow_rs1_i[31:0]})
+                               : slow_rs1_i;
+  wire [63:0] slow_cmp_b_c     = slow_cmp32_i
+                               ? (slow_cmp32_sgn_c ? {{32{slow_rs2_i[31]}}, slow_rs2_i[31:0]} : {32'd0, slow_rs2_i[31:0]})
+                               : slow_rs2_i;
+
+  wire [63:0] br_cmp_a_c       = in_npipe_i ? np_cmp_a_c       : slow_cmp_a_c;
+  wire [63:0] br_cmp_b_c       = in_npipe_i ? np_cmp_b_c       : slow_cmp_b_c;
+  wire [2:0]  br_cmp_f3_c      = in_npipe_i ? ex_q.branch_funct : slow_dec_i.branch_funct;
   logic       br_taken_w;
 
-  (* syn_hier = "hard" *) mosaic_branch_cmp #(.XLEN(64)) u_br_cmp (
+  mosaic_branch_cmp #(.XLEN(64)) u_br_cmp (
       .rs1_value    (br_cmp_a_c),
       .rs2_value    (br_cmp_b_c),
       .branch_funct (br_cmp_f3_c),
       .taken        (br_taken_w)
   );
 
-  assign slow_br_taken_o = br_taken_w;
+  // =========================================================================
+  // 4. ONE Shared 16-DSP Zero-Stall Pipelined Multiplier + Iterative Divider
+  // =========================================================================
+  logic        md_req_r_w, md_res_v_w;
+  logic [63:0] md_res_data_w;
+
+  wire ex_md_need_c   = in_npipe_i && ex_q.valid && ex_q.is_muldiv;
+  wire ex_md_done_c   = ex_md_need_c && ex_md_sent_q && md_res_v_w;
+  wire ex_md_stall_c  = ex_md_need_c && !ex_md_done_c;
+  wire np_mul_fire_c  = in_npipe_i && ex_q.valid && ex_q.is_mul && !np_stall_mem_i;
+
+  // Issue to shared u_muldiv from either NPIPE EX (DIV/REM or fast MUL) or slow CORE_EXEC
+  wire md_mux_req_v_c  = in_npipe_i ? (ex_md_need_c && !ex_md_sent_q && !np_stall_mem_i) : md_req_v_i;
+  wire mosaic_pkg::md_op_e md_mux_op_c = in_npipe_i ? ex_q.md_op : md_op_i;
+  wire        md_mux_w_c      = in_npipe_i ? ex_q.md_w        : md_w_i;
+  wire [63:0] md_mux_a_c      = in_npipe_i ? np_rs1_fwd_i     : md_a_i;
+  wire [63:0] md_mux_b_c      = in_npipe_i ? np_rs2_fwd_i     : md_b_i;
+  // Consume result on EX advance, slow CORE_WAIT_MD, or stale orphaned result drain!
+  wire md_mux_res_r_c  = in_npipe_i ? (ex_md_sent_q ? !np_stall_mem_i : 1'b1)
+                                    : (md_res_r_i || !md_req_v_i);
+
+  always_ff @(posedge clk_i) begin : ff_ex_md_sent
+    if (rst_i || np_enter_i || np_flush_ex_i || !in_npipe_i) begin
+      ex_md_sent_q <= 1'b0;
+    end else if (ex_md_need_c) begin
+      if (!ex_md_sent_q) begin
+        if (md_mux_req_v_c && md_req_r_w) ex_md_sent_q <= 1'b1;
+      end else if (md_res_v_w && !np_stall_mem_i) begin
+        ex_md_sent_q <= 1'b0;
+      end
+    end else begin
+      ex_md_sent_q <= 1'b0;
+    end
+  end
+
+  mcu_muldiv_dsp #(
+      .PIPE_MUL_EN   (PIPE_MUL_EN),
+      .FAST_MUL_2CYC (1'b0)
+  ) u_muldiv (
+      .clk_i         (clk_i),
+      .rst_i         (rst_i),
+      .req_valid_i   (md_mux_req_v_c),
+      .req_ready_o   (md_req_r_w),
+      .req_op_i      (md_mux_op_c),
+      .req_w_i       (md_mux_w_c),
+      .req_a_i       (md_mux_a_c),
+      .req_b_i       (md_mux_b_c),
+      .res_valid_o   (md_res_v_w),
+      .res_ready_i   (md_mux_res_r_c),
+      .res_data_o    (md_res_data_w),
+      .np_mul_fire_i (np_mul_fire_c),
+      .np_mul_res_o  (np_mul_res_o)
+  );
+
+  assign ex_md_stall_o = ex_md_stall_c;
+  assign md_req_r_o    = md_req_r_w;
+  assign md_res_v_o    = md_res_v_w;
+  assign md_res_data_o = md_res_data_w;
 
   // =========================================================================
-  // 4. NPIPE AGU, BPU Resolver, & EX -> MEM Packet
+  // 5. NPIPE AGU, Inline I08 Bounds Check, EX Branch Resolver & EX -> MEM
   // =========================================================================
-  logic [63:0] np_agu_addr_c;
-  logic        np_ex_is_mem_c;
-  logic        np_ex_split_c;
-  logic [15:0] np_ex_m16_c;
-  logic [127:0] np_sp_sh128_c;
+  wire        np_ex_is_mem_c  = (ex_q.mem_kind == mosaic_pkg::MEM_LOAD) ||
+                                (ex_q.mem_kind == mosaic_pkg::MEM_STORE);
+  // Pure ex_q FF qualification into I08 (severs chim_mode_key_q -> in_pipe_c -> np_stall_mem_i -> I08!)
+  wire        np_i08_chk_v_c  = ex_q.valid && ex_q.from_guest && ex_q.is_linmem && np_ex_is_mem_c;
+  wire [63:0] np_raw_agu_c    = np_rs1_fwd_i + ex_q.imm;
+  wire [63:0] np_agu_addr_c   = (ex_q.from_guest && ex_q.is_linmem) ? np_i08_host_adr_i : np_raw_agu_c;
+  wire        ex_i08_oob_c    = in_npipe_i && !np_stall_mem_i && !ex_i08_oob_q && np_i08_chk_v_c && np_i08_oob_i;
 
-  assign np_agu_addr_c  = np_rs1_fwd_i + ex_q.imm;
-  assign np_ex_is_mem_c = (ex_q.mem_kind == mosaic_pkg::MEM_LOAD) ||
-                          (ex_q.mem_kind == mosaic_pkg::MEM_STORE);
-  assign np_ex_split_c  = ex_q.valid && np_ex_is_mem_c &&
-                          (({1'b0, np_agu_addr_c[2:0]} + size_to_bytes(ex_q.mem_size)) > 4'd8);
-  assign np_ex_m16_c    = size_to_wstrb16(ex_q.mem_size, np_agu_addr_c[2:0]);
-  assign np_sp_sh128_c  = {64'd0, np_rs2_fwd_i} << {np_agu_addr_c[2:0], 3'b000};
+  // Tightly-Coupled EX -> Tile-L0 Fast Lookup (handles back-to-back pointer-chase `LD -> LD` in 1 cycle!
+  // Guest loads use pure-FF `np_rs1_nol0_fwd_i` for I08 so `L0 -> I08` stays physically severed!)
+  wire        ex_l0_split_c   = (({1'b0, np_raw_agu_c[2:0]} + size_to_bytes(ex_q.mem_size)) > 4'd8);
+  assign ex_l0_req_v_o  = in_npipe_i && !np_stall_mem_i && !ex_md_stall_c &&
+                          ex_q.valid && !ex_q.from_guest &&
+                          (ex_q.mem_kind == mosaic_pkg::MEM_LOAD) &&
+                          !ex_l0_split_c && (np_raw_agu_c[63:30] == 34'd1);
+  assign ex_l0_req_pa_o = {34'd1, np_raw_agu_c[29:0]};
+  assign ex_l0_req_sz_o = ex_q.mem_size[1:0];
 
-  assign np_ex_split_o  = np_ex_split_c;
-  assign np_agu_addr_o  = np_agu_addr_c;
-  assign np_ex_m16_o    = np_ex_m16_c;
-  assign np_sp_sh128_o  = np_sp_sh128_c;
+  assign np_i08_chk_v_o = np_i08_chk_v_c;
+  assign np_i08_eff_o   = np_rs1_nol0_fwd_i;
+  assign np_i08_stat_o  = ex_q.imm[31:0];
+  assign np_i08_sz_o    = size_to_bytes(ex_q.mem_size);
+  assign ex_i08_oob_o   = ex_i08_oob_q;
+  assign ex_i08_pc_o    = ex_i08_pc_q;
+  assign ex_i08_tval_o  = ex_i08_tval_q;
 
+  // EX-Stage Branch Resolution (2-Cycle Mispredict Penalty!)
   wire        np_ex_is_ctrl_c      = ex_q.is_branch || ex_q.is_jal || ex_q.is_jalr;
   wire        np_ex_actual_taken_c = ex_q.is_jal || ex_q.is_jalr || (ex_q.is_branch && br_taken_w);
-  wire [63:0] np_ex_tgt_c          = ex_q.is_jalr ? {np_agu_addr_c[63:1], 1'b0} : ex_q.br_tgt;
+  wire [63:0] np_ex_tgt_c          = ex_q.is_jalr ? {np_raw_agu_c[63:1], 1'b0} : ex_q.br_tgt;
   wire [63:0] np_ex_actual_next_c  = np_ex_actual_taken_c ? np_ex_tgt_c : ex_q.next_pc;
   wire        np_ex_mispred_c      = (np_ex_actual_taken_c != ex_q.pred_taken) ||
                                      (np_ex_actual_taken_c && (np_ex_tgt_c != ex_q.pred_tgt));
@@ -216,53 +387,135 @@ module mcu_ex_stage #(
   wire        np_ex_rs1_link_c     = (ex_q.rs1 == 5'd1) || (ex_q.rs1 == 5'd5);
   wire        np_ex_is_call_c      = (ex_q.is_jal || ex_q.is_jalr) && np_ex_rd_link_c;
   wire        np_ex_is_ret_c       = ex_q.is_jalr && !np_ex_rd_link_c && np_ex_rs1_link_c && (ex_q.imm == 64'd0);
-  wire        np_ex_fire_c         = in_npipe_i && ex_q.valid && !mem_redir_i && !np_ex_split_c && !np_stall_mem_i;
+  // Native EX fire is strictly independent of guest I08 bounds check (severs I08 -> ex_squash -> pipeline CE!)
+  wire        np_ex_native_fire_c  = in_npipe_i && ex_q.valid && !ex_q.from_guest && !np_stall_mem_i && !ex_md_stall_c;
+  wire        np_ex_guest_alu_c    = in_npipe_i && ex_q.valid &&  ex_q.from_guest && !np_stall_mem_i && !ex_md_stall_c;
 
-  // Registered EX -> BPU Resolution Update (fires in MEM aligned with mem_redir, cuts EX->BPU critical path!)
+  // EX-Stage Local Squash (`ID`/`EX`) + Registered 1-Cycle `IF1` Redirect (severs EX -> IF1 -> BRAM/ICache!)
+  wire        ex_squash_c = np_ex_native_fire_c && np_ex_mispred_c;
+  logic       ex_redir_q;
+  logic [63:0] ex_redir_tgt_q;
+
+  always_ff @(posedge clk_i) begin : ff_ex_redir
+    if (rst_i || np_enter_i || np_flush_all_i || !in_npipe_i) begin
+      ex_redir_q     <= 1'b0;
+      ex_redir_tgt_q <= RESET_PC;
+    end else if (ex_squash_c) begin
+      ex_redir_q     <= 1'b1;
+      ex_redir_tgt_q <= np_ex_actual_next_c;
+    end else begin
+      ex_redir_q     <= 1'b0;
+    end
+  end
+
+  assign ex_squash_o    = ex_squash_c;
+  assign ex_redir_o     = ex_redir_q;
+  assign ex_redir_tgt_o = ex_redir_tgt_q;
+
+  // Registered EX -> Canonical MCU_PRED BPU Resolution Update (2W-BTB + TAGE-Lite + iBTB!)
   always_ff @(posedge clk_i) begin : ff_bpu_upd
     if (rst_i) begin
       bpu_upd_o <= '0;
     end else begin
-      bpu_upd_o.valid   <= np_ex_fire_c && np_ex_is_ctrl_c;
-      bpu_upd_o.pc      <= ex_q.pc;
-      bpu_upd_o.target  <= np_ex_tgt_c;
-      bpu_upd_o.link_pc <= ex_q.next_pc;
-      bpu_upd_o.taken   <= np_ex_actual_taken_c;
-      bpu_upd_o.is_cond <= ex_q.is_branch;
-      bpu_upd_o.is_call <= np_ex_is_call_c;
-      bpu_upd_o.is_ret  <= np_ex_is_ret_c;
-      bpu_upd_o.mispred <= np_ex_mispred_c;
-      bpu_upd_o.ghr     <= ex_q.pred_ghr;
-      bpu_upd_o.old_bht <= ex_q.pred_cnt;
+      bpu_upd_o.valid    <= np_ex_native_fire_c && (np_ex_is_ctrl_c || ex_q.pred_taken);
+      bpu_upd_o.pc       <= ex_q.pc;
+      bpu_upd_o.target   <= np_ex_tgt_c;
+      bpu_upd_o.link_pc  <= ex_q.next_pc;
+      bpu_upd_o.taken    <= np_ex_actual_taken_c;
+      bpu_upd_o.is_ctrl  <= np_ex_is_ctrl_c;
+      bpu_upd_o.is_cond  <= ex_q.is_branch;
+      bpu_upd_o.is_call  <= np_ex_is_call_c;
+      bpu_upd_o.is_ret   <= np_ex_is_ret_c;
+      bpu_upd_o.is_indir <= ex_q.is_jalr && !np_ex_is_ret_c;
+      bpu_upd_o.mispred  <= np_ex_mispred_c;
+      bpu_upd_o.ghr      <= ex_q.pred_ghr;
+      bpu_upd_o.btb_hit  <= ex_q.pred_btb_hit;
+      bpu_upd_o.btb_way  <= ex_q.pred_btb_way;
+      bpu_upd_o.old_bht  <= ex_q.pred_cnt;
+      bpu_upd_o.prov     <= ex_q.pred_prov;
+      bpu_upd_o.alt_diff <= ex_q.pred_alt_diff;
+      bpu_upd_o.t1_ctr   <= ex_q.pred_t1_ctr;
+      bpu_upd_o.t2_ctr   <= ex_q.pred_t2_ctr;
+      bpu_upd_o.t1_u     <= ex_q.pred_t1_u;
+      bpu_upd_o.t2_u     <= ex_q.pred_t2_u;
     end
   end
 
+  // Unified EX Result (ALU / MulDiv / Guest CMP / Link + zext32)
+  wire [63:0] ex_raw_res_c = ex_q.is_muldiv                     ? md_res_data_w
+                           : (ex_q.from_guest && ex_q.cmp_to_rd) ? {63'd0, br_taken_w}
+                           : ex_q.writes_link                   ? ex_q.next_pc
+                                                                : shared_alu_res_w;
+  wire [63:0] ex_fin_res_c = (ex_q.from_guest && ex_q.zext32) ? {32'd0, ex_raw_res_c[31:0]} : ex_raw_res_c;
+
+  // Registered EX -> Chimera-FE NZCV Flag & Precise I08 OOB Trap Pipeline (severs EX ALU -> FE path!)
+  always_ff @(posedge clk_i) begin : ff_ex_fe_pipe
+    if (rst_i || np_enter_i || np_flush_ex_i || !in_npipe_i) begin
+      mem_nzcv_wr_q  <= 3'd0;
+      mem_nzcv_dat_q <= 64'd0;
+      ex_i08_oob_q   <= 1'b0;
+      ex_i08_pc_q    <= RESET_PC;
+      ex_i08_tval_q  <= 64'd0;
+    end else begin
+      if (np_ex_guest_alu_c && (ex_q.wr_nzcv != 3'd0)) begin
+        mem_nzcv_wr_q  <= ex_q.wr_nzcv;
+        mem_nzcv_dat_q <= ex_fin_res_c;
+      end else begin
+        mem_nzcv_wr_q  <= 3'd0;
+      end
+
+      if (ex_i08_oob_c) begin
+        ex_i08_oob_q  <= 1'b1;
+        ex_i08_pc_q   <= ex_q.pc;
+        ex_i08_tval_q <= np_rs1_nol0_fwd_i + {32'd0, ex_q.imm[31:0]};
+      end else begin
+        ex_i08_oob_q  <= 1'b0;
+      end
+    end
+  end
+
+  assign ex_nzcv_wr_o  = mem_nzcv_wr_q;
+  assign ex_nzcv_dat_o = mem_nzcv_dat_q;
+
   always_comb begin : comb_ex_to_mem
-    ex_to_mem_o           = '0;
-    ex_to_mem_o.valid     = ex_q.valid && !mem_redir_i && !np_ex_split_c;
-    ex_to_mem_o.pc        = ex_q.pc;
-    ex_to_mem_o.alu_res   = ex_q.writes_link ? ex_q.next_pc : shared_alu_res_w;
-    ex_to_mem_o.agu_addr  = np_agu_addr_c;
-    ex_to_mem_o.st_data   = np_sp_sh128_c[63:0];
-    ex_to_mem_o.st_sel    = np_ex_m16_c[7:0];
-    ex_to_mem_o.is_load   = (ex_q.mem_kind == mosaic_pkg::MEM_LOAD);
-    ex_to_mem_o.is_store  = (ex_q.mem_kind == mosaic_pkg::MEM_STORE);
-    ex_to_mem_o.mem_size  = ex_q.mem_size;
-    ex_to_mem_o.mem_signed= ex_q.mem_signed;
-    ex_to_mem_o.reg_write = ex_q.reg_write;
-    ex_to_mem_o.rd        = ex_q.rd;
-    ex_to_mem_o.redir     = np_ex_fire_c && np_ex_mispred_c;
-    ex_to_mem_o.redir_tgt = np_ex_actual_next_c;
+    ex_to_mem_o              = '0;
+    ex_to_mem_o.valid        = ex_q.valid && !ex_md_stall_c && !ex_i08_oob_c && !ex_i08_oob_q;
+    ex_to_mem_o.is_mul       = ex_q.is_mul;
+    ex_to_mem_o.l0_probed    = ex_l0_launched_i;
+    ex_to_mem_o.l0_hit       = ex_l0_launched_i && ex_l0_hit_i;
+    ex_to_mem_o.pc           = ex_q.pc;
+    ex_to_mem_o.alu_res      = ex_fin_res_c;
+    ex_to_mem_o.agu_addr     = np_agu_addr_c;
+    ex_to_mem_o.st_data      = np_rs2_fwd_i; // Unshifted: MEM handles both aligned & inline 2-beat split!
+    ex_to_mem_o.st_sel       = size_to_wstrb8(ex_q.mem_size, np_agu_addr_c[2:0]);
+    ex_to_mem_o.is_load      = (ex_q.mem_kind == mosaic_pkg::MEM_LOAD);
+    ex_to_mem_o.is_store     = (ex_q.mem_kind == mosaic_pkg::MEM_STORE);
+    ex_to_mem_o.mem_size     = ex_q.mem_size;
+    ex_to_mem_o.mem_signed   = ex_q.mem_signed;
+    ex_to_mem_o.reg_write    = ex_q.reg_write;
+    ex_to_mem_o.rd_bank      = ex_q.rd_bank;
+    ex_to_mem_o.rd           = ex_q.rd;
+    // W1.5 Sidecar Pipe-1 Retire Payload (squashed cleanly if Pipe-0 mispredicted in EX; 0 I08 dependency!)
+    ex_to_mem_o.p1_valid     = ex_q.valid && !ex_md_stall_c && !ex_q.from_guest && ex_q.p1_valid && !np_ex_mispred_c;
+    ex_to_mem_o.p1_reg_write = ex_q.p1_reg_write;
+    ex_to_mem_o.p1_rd        = ex_q.p1_rd;
+    ex_to_mem_o.p1_alu_res   = p1_alu_res_w;
+    ex_to_mem_o.from_guest   = ex_q.from_guest;
+    ex_to_mem_o.zext32       = ex_q.zext32;
+    ex_to_mem_o.guest_commit = ex_q.guest_commit;
   end
 
   // =========================================================================
-  // 5. Canonical Slow-Path Branch Target Calculator
+  // 6. Canonical Slow-Path Branch Target + Registered Slow-Path Output Stage
+  //    (Physically severs `u_shared_alu -> u_cpu/rf_wb_data_q` `-6.75ns` path!)
   // =========================================================================
   /* verilator lint_off UNUSEDSIGNAL */
   logic [63:0] btgt_link_w;
   /* verilator lint_on UNUSEDSIGNAL */
+  logic [63:0] slow_btgt_target_w;
+  logic        slow_btgt_taken_w;
 
-  (* syn_hier = "hard" *) mosaic_branch_target #(.XLEN(64)) u_br_tgt (
+  mosaic_branch_target #(.XLEN(64)) u_br_tgt (
       .pc           (slow_dec_i.is_jalr ? slow_rs1_i : slow_pc_i),
       .insn_len     (slow_is_rvc_i ? 3'd2 : 3'd4),
       .imm          (slow_eff_imm_c),
@@ -271,29 +524,34 @@ module mcu_ex_stage #(
       .is_jalr      (slow_dec_i.is_jalr),
       .branch_taken (br_taken_w),
       .link         (btgt_link_w),
-      .target       (slow_btgt_target_o),
-      .is_taken     (slow_btgt_taken_o)
+      .target       (slow_btgt_target_w),
+      .is_taken     (slow_btgt_taken_w)
   );
 
-  // =========================================================================
-  // 6. ONE Shared 16-DSP 3-Stage 64x64 Multiplier + Iterative Divider
-  // =========================================================================
-  mcu_muldiv_dsp #(.PIPE_MUL_EN(PIPE_MUL_EN)) u_muldiv (
-      .clk_i       (clk_i),
-      .rst_i       (rst_i),
-      .req_valid_i (md_req_v_i),
-      .req_ready_o (md_req_r_o),
-      .req_op_i    (md_op_i),
-      .req_w_i     (md_w_i),
-      .req_a_i     (md_a_i),
-      .req_b_i     (md_b_i),
-      .res_valid_o (md_res_v_o),
-      .res_ready_i (md_res_r_i),
-      .res_data_o  (md_res_data_o)
-  );
+  logic [63:0] slow_alu_res_q, slow_btgt_target_q;
+  logic        slow_br_taken_q, slow_btgt_taken_q;
+
+  always_ff @(posedge clk_i) begin : ff_slow_exec_out
+    if (rst_i) begin
+      slow_alu_res_q     <= 64'd0;
+      slow_br_taken_q    <= 1'b0;
+      slow_btgt_taken_q  <= 1'b0;
+      slow_btgt_target_q <= RESET_PC;
+    end else if (slow_exec_cap_i) begin
+      slow_alu_res_q     <= shared_alu_res_w;
+      slow_br_taken_q    <= br_taken_w;
+      slow_btgt_taken_q  <= slow_btgt_taken_w;
+      slow_btgt_target_q <= slow_btgt_target_w;
+    end
+  end
+
+  assign slow_alu_res_o     = slow_alu_res_q;
+  assign slow_br_taken_o    = slow_br_taken_q;
+  assign slow_btgt_taken_o  = slow_btgt_taken_q;
+  assign slow_btgt_target_o = slow_btgt_target_q;
 
   /* verilator lint_off UNUSEDSIGNAL */
-  wire unused_ex_ok_w = &{1'b0, shared_alu_zero_w, btgt_link_w, slow_dec_i};
+  wire unused_ex_ok_w = &{1'b0, shared_alu_zero_w, p1_alu_zero_w, btgt_link_w, slow_dec_i};
   /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule : mcu_ex_stage

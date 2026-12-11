@@ -886,8 +886,10 @@ void task2_compute_entry(void *arg) {
             con_puts((rc == 0 && st == 3U) ? " PASS\n" : " FAIL\n");
         }
         if (g_rtos.req_cmbench != 0U) {
+            uint32_t m = g_rtos.req_cmbench;
             g_rtos.req_cmbench = 0U;
-            run_cmbench_suite();
+            extern void run_cmbench_suite_ex(int skip_wasm3);
+            run_cmbench_suite_ex(m == 2U ? 1 : 0);
             continue;
         }
         if (g_rtos.req_cachebench != 0U) {
@@ -1050,11 +1052,11 @@ void rtos_main(void) {
 
     uint64_t misa = csr_read(misa);
     con_puts("\n====================================================================\n");
-    con_puts(" TANG CONSOLE 138K v4: RV64IMAC + VPU SUBSET + BPU + FreeRTOS + WASM3\n");
+    con_puts(" TANG CONSOLE 138K v4.1: RV64IMACB + VPU + AXI4 HUB + XIP$ + FreeRTOS\n");
     con_puts("====================================================================\n");
     con_puts("[BOOT] BOARD_ID=0x"); con_put_hex(GPIO_BOARD_ID, 16);
     con_puts(" MISA=0x"); con_put_hex(misa, 16);
-    con_puts((misa == 0x8000000000001105ULL) ? " RV64IMAC_HONEST_MISA=PASS\n" : " RV64IMAC_HONEST_MISA=FAIL\n");
+    con_puts((misa == 0x8000000000001107ULL) ? " RV64IMACB_HONEST_MISA=PASS\n" : " RV64IMACB_HONEST_MISA=FAIL\n");
 
     int p6_ok = run_pipeline_stb_selftest();
     g_telem->pipe6_stb_ok = (uint64_t)p6_ok;

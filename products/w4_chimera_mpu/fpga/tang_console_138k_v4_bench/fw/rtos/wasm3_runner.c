@@ -192,9 +192,11 @@ int wasm3_run_attack(const uint8_t *mod_bytes, uint32_t mod_len, const char *exp
         m3_FreeRuntime(rt); m3_FreeEnvironment(env); return -5;
     }
 
+    bench_exec_pmu_begin();
     uint64_t te0 = csr_read(mcycle);
     r = m3_Call(fn, 0U, NULL);
     uint64_t te1 = csr_read(mcycle);
+    bench_exec_pmu_end();
 
     if (cyc_out) *cyc_out = te1 - te0;
     if (r) {
@@ -360,9 +362,11 @@ int wasm3_run_std_bench(const uint8_t *mod_bytes, uint32_t mod_len, const char *
     if (r) { if (err_out) *err_out = r; m3_FreeRuntime(rt); m3_FreeEnvironment(env); return -6; }
     uint64_t tc1 = csr_read(mcycle);
 
+    bench_exec_pmu_begin();
     uint64_t te0 = csr_read(mcycle);
     r = m3_Call(fn, 0U, NULL);
     uint64_t te1 = csr_read(mcycle);
+    bench_exec_pmu_end();
     if (r) { if (err_out) *err_out = r; m3_FreeRuntime(rt); m3_FreeEnvironment(env); return -7; }
 
     uint64_t ret64 = 0ULL;

@@ -67,7 +67,8 @@ module tang_uart_console #(
 );
 
   localparam int unsigned RAW_BAUD_DIV =
-      (BAUD_DIV_OVERRIDE > 0) ? BAUD_DIV_OVERRIDE : (CLK_HZ / BAUD_RATE);
+      (BAUD_DIV_OVERRIDE > 0) ? BAUD_DIV_OVERRIDE :
+      ((CLK_HZ + (BAUD_RATE / 2)) / BAUD_RATE);
   localparam logic [15:0] DEFAULT_BAUD_DIV =
       (RAW_BAUD_DIV < 4) ? 16'd4 : 16'(RAW_BAUD_DIV);
 

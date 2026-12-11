@@ -25,7 +25,7 @@ run_ptr_chase(uint64_t *head, uint32_t steps) {
     uint64_t *p = head;
     uint32_t n = steps >> 3;
     uint64_t c0 = csr_read(mcycle);
-    for (uint32_t i = 0; i < n; ++i) {
+    for (uint32_t i = n; i != 0U; --i) {
         p = *(uint64_t **)p;
         p = *(uint64_t **)p;
         p = *(uint64_t **)p;
@@ -210,15 +210,19 @@ void run_cachebench_suite(void) {
             warm = (warm + 7U) & ~7U;
             (void)run_ptr_chase(head, warm);
 
-            // Clear PMU counters without invalidating warmed caches!
+            // Clear PMU counters without invalidating warmed caches (guard against Tick ISR mid-chase!)
             uint32_t ddr_lat = l2_is_real_ddr3() ? 0U : 16U;
+            uint64_t saved_ms = 0ULL;
+            __asm__ volatile("csrrci %0, mstatus, 8" : "=r"(saved_ms));
             L2_CTRL = (uint64_t)t_l2[ti] | (5ULL << 8) | (1ULL << 24);
             L0_CTRL = l0_make_ctrl(t_l0[ti], 0U, ddr_lat, 3U, 1U);
             uint64_t cyc = run_ptr_chase(head, chase_steps);
+            uint64_t l0h = L0_HITS, l0m = L0_MISSES, l2h = L2_HITS, l2m = L2_MISSES;
+            uint64_t l2wb = L2_WB_EVICTS, l2w = L2_WORD_TXNS, drd = DDR3_RD_BURSTS, dwr = DDR3_WR_BURSTS;
+            if (saved_ms & 8ULL) __asm__ volatile("csrsi mstatus, 8");
             emit_cache_row("ptr_chase", ws, t_names[ti], t_l0[ti], t_l2[ti], 5U,
                            cyc, chase_steps,
-                           L0_HITS, L0_MISSES, L2_HITS, L2_MISSES, L2_WB_EVICTS,
-                           L2_WORD_TXNS, DDR3_RD_BURSTS, DDR3_WR_BURSTS);
+                           l0h, l0m, l2h, l2m, l2wb, l2w, drd, dwr);
         }
     }
 
@@ -522,22 +526,22 @@ void run_rtbench_suite(void) {
     {
         uint8_t *arena = (uint8_t *)(uintptr_t)DDR_WASM_ARENA;
         chimera_ensure_pack(PACK_WASM);
+        chimera_stage_payloads();
         container_init_canaries();
         rtos_jitter_reset_capture(jbuf, n_load);
 
         int load_crc_ok = 1;
         uint32_t runs = 0;
-        while (runs < 24U) {
+        while (runs < 64U) {
             uint64_t px = 0, cyc = 0;
             uint64_t ca = chimera_run_wasm_3d(24U, 18U, 0U, 0U, &px, &cyc);
             uint32_t crc = sw_crc32c(arena + 0x1000U, 0x9000U);
             if (ca != EXC_CHIM_GUEST_RET || crc != V8_GOLDEN_CUBE_CRC) load_crc_ok = 0;
             runs++;
-            if (g_telem->isr_jitter_samples > 0ULL && runs >= 4U) {
-                // Keep running until n_load ticks collected
+            if (g_telem->isr_jitter_samples >= (uint64_t)n_load) {
                 uint64_t pre_now = 0;
                 uint32_t cur = rtos_jitter_stop_capture(&pre_now);
-                if (cur >= n_load) {
+                if (cur > 0U) {
                     uint64_t sum = 0;
                     uint32_t hist[8] = {0};
                     for (uint32_t i = 0; i < cur; ++i) {
@@ -561,8 +565,6 @@ void run_rtbench_suite(void) {
                     con_puts("\n");
                     goto done_wasm_load;
                 }
-                // Re-arm capture if not enough samples yet
-                rtos_jitter_reset_capture(jbuf, n_load);
             }
         }
         {
@@ -578,19 +580,22 @@ void run_rtbench_suite(void) {
             }
         }
 done_wasm_load:;
-        // Mid-Thumb-2 Guest Preemption check (CoreMark Thumb-2 ~20M cyc -> multiple ticks!)
+        // Mid-Thumb-2 Guest Preemption check (2 runs guarantee >= 128 preemption ticks @ 25 MHz!)
         chimera_ensure_pack(PACK_THUMB2);
-        memset(arena, 0, DDR_WASM_LIMIT);
-        memcpy(arena + DDR_THUMB2_CODE_OFF, g_t2_dhrystone_bin, T2_DHRYSTONE_LEN);
-        fence_i();
         rtos_jitter_reset_capture(jbuf, n_load);
-        uint64_t r0 = 0, t2_cyc = 0;
-        uint64_t t2_ca = chimera_run_thumb2(DDR_THUMB2_CODE_ADR, 0x0800U, 0U, 0U, 0U,
-                                            0xF800U, 100000000ULL, &r0, &t2_cyc);
+        int t2_ok = 1;
+        for (uint32_t t2_runs = 0; t2_runs < 2U; ++t2_runs) {
+            memset(arena, 0, DDR_WASM_LIMIT);
+            memcpy(arena + DDR_THUMB2_CODE_OFF, g_t2_dhrystone_bin, T2_DHRYSTONE_LEN);
+            fence_i();
+            uint64_t r0 = 0, t2_cyc = 0;
+            uint64_t t2_ca = chimera_run_thumb2(DDR_THUMB2_CODE_ADR, 0x0800U, 0U, 0U, 0U,
+                                                0xF800U, 100000000ULL, &r0, &t2_cyc);
+            uint64_t t2_sig = *(volatile uint64_t *)(uintptr_t)(DDR_WASM_ARENA + 0x0800ULL);
+            if (t2_ca != EXC_CHIM_GUEST_RET || t2_sig != T2_GOLDEN_DHRYSTONE) t2_ok = 0;
+        }
         uint64_t pre_t2 = 0;
         uint32_t got_t2 = rtos_jitter_stop_capture(&pre_t2);
-        uint64_t t2_sig = *(volatile uint64_t *)(uintptr_t)(DDR_WASM_ARENA + 0x0800ULL);
-        int t2_ok = (t2_ca == EXC_CHIM_GUEST_RET && t2_sig == T2_GOLDEN_DHRYSTONE);
         if (got_t2 > 0U) {
             uint64_t sum = 0;
             for (uint32_t i = 0; i < got_t2; ++i) sum += jbuf[i];
@@ -625,9 +630,9 @@ int run_vpu_audit_selftest(int verbose) {
     static int32_t vmask_src[4] __attribute__((aligned(16))) = { 0x1111, 0x2222, 0x3333, 0x4444 };
     static int32_t vstart_out[4] __attribute__((aligned(16))) = { 0 };
 
-    // --- Fix #4a: Honest MISA (RV64IMAC = 0x8000_0000_0000_1105, V bit cleared!) ---
+    // --- Fix #4a: Honest MISA (RV64IMACB = 0x8000_0000_0000_1107, V bit cleared!) ---
     uint64_t misa = csr_read(misa);
-    int misa_ok = (misa == 0x8000000000001105ULL);
+    int misa_ok = (misa == 0x8000000000001107ULL);
 
     // --- Fix #1: vmerge.vvm & vmerge.vxm MUST write ALL lanes (v0 is selector ONLY!) ---
     uint64_t mask0101 = 0x5ULL; // bits 0 and 2 = 1; bits 1 and 3 = 0
@@ -763,7 +768,124 @@ int run_vpu_audit_selftest(int verbose) {
     __asm__ volatile(".insn i 0x57, 7, %0, %1, 0x010" : "=r"(vl_rest) : "r"(4ULL));
     int f4_ok = misa_ok && vill_trap_ok && (vl_rest == 4ULL);
 
-    int all_ok = f1_ok && f2_ok && f3_ok && f4_ok;
+    // --- Fix #5: Real Hardware 4-Lane IEEE-754 FP32 (`vfadd/vfsub/vfmul/vfmacc` + fflags + masked sNaN!) ---
+    static uint32_t fa[4] __attribute__((aligned(16))) = { 0x3FC00000U, 0xC0100000U, 0x3F800001U, 0x40400000U };
+    static uint32_t fb[4] __attribute__((aligned(16))) = { 0x40200000U, 0x40800000U, 0x3F7FFFFEU, 0x3F000000U };
+    static uint32_t fc[4] __attribute__((aligned(16))) = { 0x3E800000U, 0x41200000U, 0xBF800000U, 0x33C00000U };
+    static uint32_t f_add[4] __attribute__((aligned(16))) = { 0 };
+    static uint32_t f_sub[4] __attribute__((aligned(16))) = { 0 };
+    static uint32_t f_mul[4] __attribute__((aligned(16))) = { 0 };
+    static uint32_t f_fma[4] __attribute__((aligned(16))) = { 0 };
+    uint64_t ff_fma = 0ULL, ff_masked_snan = 0ULL, ff_active_snan = 0ULL;
+
+    __asm__ volatile(
+        ".insn i 0x57, 7, zero, %1, 0x010\n"        // vsetvli zero, 4, e32, m1
+        "csrw 0x001, zero\n"                        // clear fflags
+        "csrw 0x002, zero\n"                        // frm = RNE (0)
+        ".insn r 0x07, 6, 0x01, x1, %2, x0\n"       // vle32.v v1, (fa)
+        ".insn r 0x07, 6, 0x01, x2, %3, x0\n"       // vle32.v v2, (fb)
+        ".insn r 0x07, 6, 0x01, x3, %4, x0\n"       // vle32.v v3, (fc)
+        ".insn r 0x57, 1, 0x01, x4, x1, x2\n"       // vfadd.vv v4, v2, v1
+        ".insn r 0x57, 1, 0x05, x5, x1, x2\n"       // vfsub.vv v5, v2, v1
+        ".insn r 0x57, 1, 0x59, x3, x1, x2\n"       // vfmacc.vv v3, v1, v2 (single-rounding FMA!)
+        "csrr %0, 0x001\n"                          // read fflags after vfadd/vfsub/vfmacc (expect NX=1, NV=0!)
+        ".insn r 0x57, 1, 0x49, x6, x1, x2\n"       // vfmul.vv v6, v2, v1
+        ".insn r 0x27, 6, 0x01, x4, %5, x0\n"       // vse32.v v4 -> f_add
+        ".insn r 0x27, 6, 0x01, x5, %6, x0\n"       // vse32.v v5 -> f_sub
+        ".insn r 0x27, 6, 0x01, x6, %7, x0\n"       // vse32.v v6 -> f_mul
+        ".insn r 0x27, 6, 0x01, x3, %8, x0\n"       // vse32.v v3 -> f_fma
+        : "=&r"(ff_fma)
+        : "r"(4ULL), "r"(fa), "r"(fb), "r"(fc), "r"(f_add), "r"(f_sub), "r"(f_mul), "r"(f_fma)
+        : "memory");
+
+    // Masked-off sNaN suppression test: mask v0 = 0x5 (lanes 1 & 3 masked OFF with sNaN 0x7F800001 -> NV MUST stay 0!)
+    static uint32_t snan_a[4] __attribute__((aligned(16))) = { 0x3F800000U, 0x7F800001U, 0x40000000U, 0x7F800001U };
+    static uint32_t snan_b[4] __attribute__((aligned(16))) = { 0x40000000U, 0x3F800000U, 0x40400000U, 0x3F800000U };
+    static uint32_t snan_dst[4] __attribute__((aligned(16))) = { 0xDEADBEEFU, 0xDEADBEEFU, 0xDEADBEEFU, 0xDEADBEEFU };
+    static uint32_t snan_act[4] __attribute__((aligned(16))) = { 0 };
+    __asm__ volatile(
+        ".insn i 0x57, 7, zero, %2, 0x010\n"
+        "csrw 0x001, zero\n"                        // clear fflags
+        ".insn r 0x57, 4, 0x2F, x0, %3, x0\n"       // vmv.v.x v0, 0x5 (mask: lanes 0,2 active; 1,3 masked OFF!)
+        ".insn r 0x07, 6, 0x01, x1, %4, x0\n"       // vle32.v v1, (snan_a)
+        ".insn r 0x07, 6, 0x01, x2, %5, x0\n"       // vle32.v v2, (snan_b)
+        ".insn r 0x07, 6, 0x01, x7, %6, x0\n"       // vle32.v v7, (snan_dst sentinel)
+        ".insn r 0x57, 1, 0x00, x7, x1, x2\n"       // masked vfadd.vv v7, v2, v1, v0.t
+        "csrr %0, 0x001\n"                          // fflags MUST be 0 (masked sNaN suppressed!)
+        ".insn r 0x27, 6, 0x01, x7, %6, x0\n"       // store v7 -> snan_dst
+        ".insn r 0x57, 1, 0x01, x8, x1, x2\n"       // unmasked vfadd.vv v8, v2, v1 -> active sNaN MUST set NV (0x10)!
+        "csrr %1, 0x001\n"                          // fflags MUST be 0x10 (NV=1!)
+        ".insn r 0x27, 6, 0x01, x8, %7, x0\n"       // store v8 -> snan_act
+        "csrw 0x001, zero\n"
+        : "=&r"(ff_masked_snan), "=&r"(ff_active_snan)
+        : "r"(4ULL), "r"(5ULL), "r"(snan_a), "r"(snan_b), "r"(snan_dst), "r"(snan_act)
+        : "memory");
+
+    int f5_ok = (f_add[0] == 0x40800000U && f_add[1] == 0x3FE00000U &&
+                 f_add[2] == 0x40000000U && f_add[3] == 0x40600000U) &&
+                (f_sub[0] == 0x3F800000U && f_sub[1] == 0x40C80000U &&
+                 f_sub[2] == 0xB4800000U && f_sub[3] == 0xC0200000U) &&
+                (f_mul[0] == 0x40700000U && f_mul[1] == 0xC1100000U &&
+                 f_mul[2] == 0x3F800000U && f_mul[3] == 0x3FC00000U) &&
+                (f_fma[0] == 0x40800000U && f_fma[1] == 0x3F800000U &&
+                 f_fma[2] == 0xA8800000U && f_fma[3] == 0x3FC00001U) &&
+                (ff_fma == 0x01ULL) &&
+                (ff_masked_snan == 0x00ULL) &&
+                (snan_dst[0] == 0x40400000U && snan_dst[1] == 0xDEADBEEFU &&
+                 snan_dst[2] == 0x40A00000U && snan_dst[3] == 0xDEADBEEFU) &&
+                (ff_active_snan == 0x10ULL) &&
+                (snan_act[1] == 0x7FC00000U && snan_act[3] == 0x7FC00000U);
+
+    // --- Fix #6: Real Hardware 8-Lane IEEE-754 FP16 (SEW=16) + 8-Lane BF16 (altfmt=1) ---
+    static uint16_t ha[8]  __attribute__((aligned(16))) = { 0x3C00U, 0x3E00U, 0xC000U, 0x3800U, 0x4200U, 0xC400U, 0x3400U, 0x4500U };
+    static uint16_t hb[8]  __attribute__((aligned(16))) = { 0x4000U, 0x4080U, 0x3E00U, 0x4200U, 0x3C00U, 0x3800U, 0x4400U, 0xC000U };
+    static uint16_t hc[8]  __attribute__((aligned(16))) = { 0x3800U, 0x3C00U, 0x4400U, 0x3800U, 0xC000U, 0x4200U, 0x3C00U, 0x4900U };
+    static uint16_t h_add[8] __attribute__((aligned(16))) = { 0 };
+    static uint16_t h_mul[8] __attribute__((aligned(16))) = { 0 };
+    static uint16_t h_fma[8] __attribute__((aligned(16))) = { 0 };
+    static uint16_t bfa[8] __attribute__((aligned(16))) = { 0x3FC0U, 0xC000U, 0x3F80U, 0x4040U, 0x3F00U, 0x4080U, 0xBF80U, 0x40A0U };
+    static uint16_t bfb[8] __attribute__((aligned(16))) = { 0x4000U, 0x3FC0U, 0x4040U, 0x3F00U, 0x4080U, 0xBF00U, 0x4000U, 0x3F00U };
+    static uint16_t bfc[8] __attribute__((aligned(16))) = { 0x3F00U, 0x4040U, 0x3F80U, 0x3F00U, 0x3F80U, 0x4000U, 0x4040U, 0x3F00U };
+    static uint16_t bf_fma[8] __attribute__((aligned(16))) = { 0 };
+    uint64_t vl_h = 0ULL, vl_bf = 0ULL;
+
+    __asm__ volatile(
+        ".insn i 0x57, 7, %0, %2, 0x008\n"          // vsetvli vl_h, 8, e16, m1 (FP16)
+        ".insn r 0x07, 5, 0x01, x1, %3, x0\n"       // vle16.v v1, (ha)
+        ".insn r 0x07, 5, 0x01, x2, %4, x0\n"       // vle16.v v2, (hb)
+        ".insn r 0x07, 5, 0x01, x3, %5, x0\n"       // vle16.v v3, (hc)
+        ".insn r 0x57, 1, 0x01, x4, x1, x2\n"       // vfadd.vv v4, v2, v1 (8x FP16)
+        ".insn r 0x57, 1, 0x49, x5, x1, x2\n"       // vfmul.vv v5, v2, v1 (8x FP16)
+        ".insn r 0x57, 1, 0x59, x3, x1, x2\n"       // vfmacc.vv v3, v1, v2 (8x FP16)
+        ".insn r 0x27, 5, 0x01, x4, %6, x0\n"       // vse16.v v4 -> h_add
+        ".insn r 0x27, 5, 0x01, x5, %7, x0\n"       // vse16.v v5 -> h_mul
+        ".insn r 0x27, 5, 0x01, x3, %8, x0\n"       // vse16.v v3 -> h_fma
+        ".insn i 0x57, 7, %1, %2, 0x108\n"          // vsetvli vl_bf, 8, e16, m1, altfmt=1 (BF16!)
+        ".insn r 0x07, 5, 0x01, x1, %9, x0\n"       // vle16.v v1, (bfa)
+        ".insn r 0x07, 5, 0x01, x2, %10, x0\n"      // vle16.v v2, (bfb)
+        ".insn r 0x07, 5, 0x01, x3, %11, x0\n"      // vle16.v v3, (bfc)
+        ".insn r 0x57, 1, 0x59, x3, x1, x2\n"       // vfmacc.vv v3, v1, v2 (8x BF16!)
+        ".insn r 0x27, 5, 0x01, x3, %12, x0\n"      // vse16.v v3 -> bf_fma
+        ".insn i 0x57, 7, zero, %13, 0x010\n"       // restore e32, m1
+        "csrw 0x001, zero\n"
+        : "=&r"(vl_h), "=&r"(vl_bf)
+        : "r"(8ULL), "r"(ha), "r"(hb), "r"(hc), "r"(h_add), "r"(h_mul), "r"(h_fma),
+          "r"(bfa), "r"(bfb), "r"(bfc), "r"(bf_fma), "r"(4ULL)
+        : "memory");
+
+    static const uint16_t exp_h_add[8]  = { 0x4200U, 0x4380U, 0xB800U, 0x4300U, 0x4400U, 0xC300U, 0x4440U, 0x4200U };
+    static const uint16_t exp_h_mul[8]  = { 0x4000U, 0x42C0U, 0xC200U, 0x3E00U, 0x4200U, 0xC000U, 0x3C00U, 0xC900U };
+    static const uint16_t exp_h_fma[8]  = { 0x4100U, 0x4460U, 0x3C00U, 0x4000U, 0x3C00U, 0x3C00U, 0x4000U, 0x0000U };
+    static const uint16_t exp_bf_fma[8] = { 0x4060U, 0x0000U, 0x4080U, 0x4000U, 0x4040U, 0x0000U, 0x3F80U, 0x4040U };
+    int f6_ok = (vl_h == 8ULL) && (vl_bf == 8ULL);
+    for (int i = 0; i < 8; i++) {
+        if (h_add[i] != exp_h_add[i] || h_mul[i] != exp_h_mul[i] ||
+            h_fma[i] != exp_h_fma[i] || bf_fma[i] != exp_bf_fma[i]) {
+            f6_ok = 0;
+        }
+    }
+
+    int all_ok = f1_ok && f2_ok && f3_ok && f4_ok && f5_ok && f6_ok;
     g_telem->vpu_audit_ok = (uint64_t)all_ok;
 
     if (verbose || !all_ok) {
@@ -774,11 +896,27 @@ int run_vpu_audit_selftest(int verbose) {
         con_puts(",dr0="); con_put_u64(dr0); con_puts(",dr5="); con_put_u64(dr5);
         con_puts(") f3_vstart="); con_put_u64((uint64_t)f3_ok);
         con_puts(" f4_vill="); con_put_u64((uint64_t)f4_ok);
+        con_puts(" f5_vfp32_fma="); con_put_u64((uint64_t)f5_ok);
+        con_puts(" f6_vfp16="); con_put_u64((uint64_t)f6_ok);
         if (!f4_ok) {
             con_puts(" [vl_bad="); con_put_u64(vl_bad);
             con_puts(" vt_bad=0x"); con_put_hex(vt_bad, 16);
             con_puts(" caught="); con_put_u64(g_rtos.illegal_trap_caught);
             con_puts(" vl_rest="); con_put_u64(vl_rest); con_putc(']');
+        }
+        if (!f5_ok) {
+            con_puts(" [fma2=0x"); con_put_hex(f_fma[2], 8);
+            con_puts(" fma3=0x"); con_put_hex(f_fma[3], 8);
+            con_puts(" ff="); con_put_hex(ff_fma, 2);
+            con_puts(" msn="); con_put_hex(ff_masked_snan, 2);
+            con_puts(" asn="); con_put_hex(ff_active_snan, 2); con_putc(']');
+        }
+        if (!f6_ok) {
+            con_puts(" [vl_h="); con_put_u64(vl_h);
+            con_puts(" vl_bf="); con_put_u64(vl_bf);
+            con_puts(" h_fma0=0x"); con_put_hex(h_fma[0], 4);
+            con_puts(" h_fma1=0x"); con_put_hex(h_fma[1], 4);
+            con_puts(" bf0=0x"); con_put_hex(bf_fma[0], 4); con_putc(']');
         }
         con_puts(all_ok ? " PASS\n" : " FAIL\n");
     }

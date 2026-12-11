@@ -1,0 +1,940 @@
+// SPDX-License-Identifier: Apache-2.0
+// ============================================================================
+// tang_axi4_smart_hub.sv -- 64-Bit AXI4 Smart Bus Hub (`DATA_W = 64`,
+// `STRB_W = 8`, `ADDR_W = 64`) for Sipeed Tang Console 138K Mini Mosaic RV v4.1.
+//
+// Directly adapted from BaiTian6641/SoC_IPs (`interconnect/crossbars/axi4_xbar.sv`
+// + `interconnect/smart_switch/smart_switch_interconnect.sv`, Apache-2.0) and
+// widened natively to 64 bits with ZERO 32-bit narrowing:
+//   * True Non-Blocking Split Write (`AW/W/B`) & Read (`AR/R`) Switch Planes
+//     supporting concurrent I-Side reads, D-Side reads, Posted-STB writes, and
+//     ST7735S LCD DMA reads with independent INCR bursts & decoupled AW/W.
+//   * Per-Slave `SoC_IPs` `rr_arbiter` with Dynamic QoS + Anti-Starvation Aging
+//     (`AGING_MAX = 16`):
+//       - M2 ST7735S LCD DMA       : QoS 12 (zero LCD underrun)
+//       - M0 CPU I-Fetch Demand    : QoS 10
+//       - M1 CPU D-Load Demand     : QoS 10
+//       - M1 CPU Posted-STB Write  : QoS  6 (decoupled zero-bubble skid slice!)
+//       - XIP Prefetch (downstream): QoS  2 (yields to demand/MMIO)
+//   * Zero-Bubble `skid_buffer` Register Slices (`tang_axi4_reg_slice64`) on
+//     master & slave boundaries (`PIPE_MASTER`, `PIPE_MASTER_WR`, `PIPE_SLAVE`).
+//   * Watchdog Timeout Protection (`TIMEOUT_CYCLES`, sticky `timeout_alert_o`),
+//     4KB-Boundary & Illegal-Burst (`SLVERR`) + Unmapped (`DECERR`) Responder,
+//     and 64-Bit Hardware Telemetry (`perf_txn_cnt_o`, `perf_err_cnt_o`).
+//   * Clean 2-Tier Topology (4 Fast Slave Ports):
+//       - SLV0 (`0x4000_0000..0x7FFF_FFFF`): 64 KiB L2 / 1 GiB DDR3 (+256b L0 fill!)
+//       - SLV1 (`0x2000_0000..0x207F_FFFF`): 32 KiB Hardware XIP Cache+Prefetch
+//       - SLV2 (`0x8000_0000..0x8000_3FFF`): 16 KiB Stage-0 BootROM (Port B)
+//       - SLV3 (`0x0200_0000`, `0x1000_0000..0x1005_00FF`): MMIO Sub-Bridge
+//
+// Strictly ISA-Agnostic (`R01 == 0`), 0 latches, zero $div/$mod.
+// Clean under Verilator `-Wall`, Yosys, and GowinSynthesis SV2017.
+// ============================================================================
+
+`ifndef TANG_AXI4_SMART_HUB_SV_
+`define TANG_AXI4_SMART_HUB_SV_
+
+`default_nettype none
+
+module tang_axi4_smart_hub #(
+    parameter bit          PIPE_MASTER    = 1'b0,
+    parameter bit          PIPE_MASTER_WR = 1'b1,   // Zero-bubble skid slice on async STB AW/W/B!
+    parameter bit          PIPE_SLAVE     = 1'b0,
+    parameter int unsigned AGING_MAX      = 16,
+    parameter int unsigned TIMEOUT_CYCLES = 262144  // > full 64 KiB L2 dirty flush + DDR3 refresh
+) (
+    input  logic         clk_i,
+    input  logic         rst_i,
+    input  logic         clear_ctrs_i,
+
+    // ----------------------------------------------------------------- M0: CPU I-Side (Read-Only, QoS=10)
+    input  logic         m0_arvalid_i,
+    output logic         m0_arready_o,
+    input  logic [63:0]  m0_araddr_i,
+    input  logic [7:0]   m0_arlen_i,
+    output logic         m0_rvalid_o,
+    input  logic         m0_rready_i,
+    output logic [63:0]  m0_rdata_o,
+    output logic [1:0]   m0_rresp_o,
+    output logic         m0_rlast_o,
+
+    // ----------------------------------------------------------------- M1: CPU D-Side (Split R QoS=10, W QoS=6)
+    input  logic         m1_arvalid_i,
+    output logic         m1_arready_o,
+    input  logic [63:0]  m1_araddr_i,
+    input  logic [7:0]   m1_arlen_i,
+    output logic         m1_rvalid_o,
+    input  logic         m1_rready_i,
+    output logic [63:0]  m1_rdata_o,
+    output logic [1:0]   m1_rresp_o,
+    output logic         m1_rlast_o,
+    output logic         m1_fill256_valid_o,
+    output logic [255:0] m1_fill256_data_o,
+
+    input  logic         m1_awvalid_i,
+    output logic         m1_awready_o,
+    input  logic [63:0]  m1_awaddr_i,
+    input  logic         m1_wvalid_i,
+    output logic         m1_wready_o,
+    input  logic [63:0]  m1_wdata_i,
+    input  logic [7:0]   m1_wstrb_i,
+    input  logic         m1_wlast_i,
+    output logic         m1_bvalid_o,
+    input  logic         m1_bready_i,
+    output logic [1:0]   m1_bresp_o,
+
+    // ----------------------------------------------------------------- M2: ST7735S LCD DMA (Read-Only, QoS=12)
+    input  logic         m2_arvalid_i,
+    output logic         m2_arready_o,
+    input  logic [63:0]  m2_araddr_i,
+    output logic         m2_rvalid_o,
+    input  logic         m2_rready_i,
+    output logic [63:0]  m2_rdata_o,
+    output logic [1:0]   m2_rresp_o,
+    output logic         m2_rlast_o,
+
+    // ----------------------------------------------------------------- SLV0: 64 KiB L2 / 1 GiB DDR3
+    output logic         s0_arvalid_o,
+    input  logic         s0_arready_i,
+    output logic [29:0]  s0_araddr_o,
+    output logic [7:0]   s0_arlen_o,
+    output logic [1:0]   s0_arid_o,
+    output logic         s0_aruser_dma_o,
+    input  logic         s0_rvalid_i,
+    output logic         s0_rready_o,
+    input  logic [63:0]  s0_rdata_i,
+    input  logic [1:0]   s0_rresp_i,
+    input  logic         s0_rlast_i,
+    input  logic [1:0]   s0_rid_i,
+    input  logic         s0_fill256_valid_i,
+    input  logic [255:0] s0_fill256_data_i,
+
+    output logic         s0_awvalid_o,
+    input  logic         s0_awready_i,
+    output logic [29:0]  s0_awaddr_o,
+    output logic [1:0]   s0_awid_o,
+    output logic         s0_wvalid_o,
+    input  logic         s0_wready_i,
+    output logic [63:0]  s0_wdata_o,
+    output logic [7:0]   s0_wstrb_o,
+    input  logic         s0_bvalid_i,
+    output logic         s0_bready_o,
+    input  logic [1:0]   s0_bresp_i,
+    input  logic [1:0]   s0_bid_i,
+
+    // ----------------------------------------------------------------- SLV1: 32 KiB XIP Cache + Prefetch
+    output logic         s1_arvalid_o,
+    input  logic         s1_arready_i,
+    output logic [22:0]  s1_araddr_o,
+    output logic [7:0]   s1_arlen_o,
+    output logic [1:0]   s1_arid_o,
+    input  logic         s1_rvalid_i,
+    output logic         s1_rready_o,
+    input  logic [63:0]  s1_rdata_i,
+    input  logic [1:0]   s1_rresp_i,
+    input  logic         s1_rlast_i,
+    input  logic [1:0]   s1_rid_i,
+
+    output logic         s1_awvalid_o,
+    input  logic         s1_awready_i,
+    output logic         s1_wvalid_o,
+    input  logic         s1_wready_i,
+    input  logic         s1_bvalid_i,
+    output logic         s1_bready_o,
+    input  logic [1:0]   s1_bresp_i,
+
+    // ----------------------------------------------------------------- SLV2: 16 KiB BootROM Port B (WB)
+    output logic         bram_wb_cyc_o,
+    output logic         bram_wb_stb_o,
+    output logic         bram_wb_we_o,
+    output logic [31:0]  bram_wb_adr_o,
+    output logic [63:0]  bram_wb_dat_o,
+    output logic [7:0]   bram_wb_sel_o,
+    input  logic         bram_wb_ack_i,
+    input  logic         bram_wb_err_i,
+    input  logic [63:0]  bram_wb_dat_i,
+
+    // ----------------------------------------------------------------- SLV3: Low-Speed MMIO Sub-Bridge (WB)
+    output logic         mmio_req_active_o,
+    output logic         mmio_we_o,
+    output logic [63:0]  mmio_adr_o,
+    output logic [63:0]  mmio_dat_o,
+    output logic [7:0]   mmio_sel_o,
+    output logic [3:0]   mmio_slv_sel_o,
+    output logic         spi_mmio_req_o,
+
+    input  logic         fl_stall_i,
+    input  logic         clint_ack_i,                                 input logic [63:0] clint_dat_i,
+    input  logic         con_ack_i,     input logic        con_err_i, input logic [63:0] con_dat_i,
+    input  logic         lcd_ack_i,     input logic        lcd_err_i, input logic [63:0] lcd_dat_i,
+    input  logic         gpio_ack_i,    input logic        gpio_err_i,input logic [63:0] gpio_dat_i,
+    input  logic         ws_ack_i,      input logic        ws_err_i,  input logic [63:0] ws_dat_i,
+    input  logic         fl_ack_i,      input logic        fl_err_i,  input logic [63:0] fl_dat_i,
+    input  logic         l0_mmio_ack_i,                               input logic [63:0] l0_mmio_dat_i,
+
+    // ----------------------------------------------------------------- Smart Hub Telemetry & Watchdog
+    output logic [63:0]  perf_txn_cnt_o,
+    output logic [63:0]  perf_err_cnt_o,
+    output logic         timeout_alert_o
+);
+
+  localparam int unsigned NUM_MASTERS = 3;
+  localparam int unsigned NUM_SLAVES  = 4;
+  localparam int unsigned ERR_SLAVE   = NUM_SLAVES; // 3'd4
+  localparam int unsigned M_IDX_W     = 2;
+  localparam int unsigned S_IDX_W     = 3;
+
+  localparam logic [1:0] AXI_BURST_FIXED = 2'b00;
+  localparam logic [1:0] AXI_BURST_INCR  = 2'b01;
+  localparam logic [1:0] AXI_BURST_WRAP  = 2'b10;
+  localparam logic [1:0] AXI_RESP_OKAY   = 2'b00;
+  localparam logic [1:0] AXI_RESP_SLVERR = 2'b10;
+  localparam logic [1:0] AXI_RESP_DECERR = 2'b11;
+
+  // Explicit QoS Tiers (BaiTian6641/SoC_IPs Dynamic QoS + Anti-Starvation Aging!)
+  localparam logic [3:0] QOS_LCD_DMA     = 4'd12;
+  localparam logic [3:0] QOS_CPU_DEMAND  = 4'd10;
+  localparam logic [3:0] QOS_CPU_STB_WR  = 4'd6;
+
+  // Low-Speed MMIO Sub-Slave IDs (matches tang_console_138k_soc_top!)
+  localparam logic [3:0] MMIO_NONE    = 4'd0;
+  localparam logic [3:0] MMIO_CLINT   = 4'd3;
+  localparam logic [3:0] MMIO_CONSOLE = 4'd4;
+  localparam logic [3:0] MMIO_LCD     = 4'd5;
+  localparam logic [3:0] MMIO_GPIO    = 4'd6;
+  localparam logic [3:0] MMIO_WS2812  = 4'd7;
+  localparam logic [3:0] MMIO_FLASH   = 4'd8;
+  localparam logic [3:0] MMIO_L0      = 4'd9;
+
+  wire rst_ni = !rst_i;
+
+  // =========================================================================
+  // 1. 64-Bit AXI4 Address & Burst Legality Helpers (SoC_IPs AMBA A3.4 Rules)
+  // =========================================================================
+  /* verilator lint_off UNUSEDSIGNAL */
+  function automatic logic [3:0] decode_mmio_sub(input logic [63:0] a);
+    if (a[63:32] != 32'd0)                     return MMIO_NONE;
+    if (a[31:16] == 16'h0200)                  return MMIO_CLINT;
+    if (a[31:8]  == 24'h1000_00)               return MMIO_CONSOLE;
+    if (a[31:8]  == 24'h1001_00)               return MMIO_LCD;
+    if (a[31:8]  == 24'h1002_00)               return MMIO_GPIO;
+    if (a[31:8]  == 24'h1003_00)               return MMIO_WS2812;
+    if (a[31:8]  == 24'h1004_00)               return MMIO_FLASH;
+    if (a[31:8]  == 24'h1005_00)               return MMIO_L0;
+    return MMIO_NONE;
+  endfunction
+
+  function automatic logic burst_illegal_attr64(
+      input logic [63:0] addr,
+      input logic [7:0]  len,
+      input logic [2:0]  size,
+      input logic [1:0]  burst
+  );
+    logic bad;
+    bad = 1'b0;
+    if (size > 3'd3)    bad = 1'b1; // 64-bit bus max = 2^3 = 8 bytes/beat
+    if (burst == 2'b11) bad = 1'b1;
+    if (burst == AXI_BURST_WRAP) begin
+      if (!(len == 8'd1 || len == 8'd3 || len == 8'd7 || len == 8'd15)) bad = 1'b1;
+      if ((addr[7:0] & ((8'd1 << size) - 8'd1)) != 8'd0)                bad = 1'b1;
+    end
+    if ((burst == AXI_BURST_FIXED) && (len > 8'd15)) bad = 1'b1;
+    return bad;
+  endfunction
+
+  function automatic logic axi_crosses_4kb_64(
+      input logic [63:0] addr,
+      input logic [7:0]  len,
+      input logic [2:0]  size,
+      input logic [1:0]  burst
+  );
+    logic [15:0] step_mask, start_off, end_off;
+    step_mask = (16'd1 << size) - 16'd1;
+    start_off = {4'd0, addr[11:0]} & ~step_mask;
+    end_off   = start_off + ({8'd0, len} << size);
+    return (burst == AXI_BURST_INCR) && (end_off >= 16'h1000);
+  endfunction
+  /* verilator lint_on UNUSEDSIGNAL */
+
+  function automatic logic [S_IDX_W-1:0] decode_target64(
+      input logic [63:0] addr,
+      input logic [7:0]  len,
+      input logic [2:0]  size,
+      input logic [1:0]  burst
+  );
+    if (burst_illegal_attr64(addr, len, size, burst) || axi_crosses_4kb_64(addr, len, size, burst)) begin
+      return S_IDX_W'(ERR_SLAVE);
+    end
+    if ((addr[63:32] == 32'd0) && (addr[31:30] == 2'b01)) return 3'd0; // SLV0: 1 GiB DDR3 / 64 KiB L2
+    if ((addr[63:32] == 32'd0) && (addr[31:23] == 9'h040))return 3'd1; // SLV1: 8 MiB XIP Cache+Prefetch
+    if ((addr[63:32] == 32'd0) && (addr[31:14] == 18'h20000)) return 3'd2; // SLV2: 16 KiB BootROM
+    if (decode_mmio_sub(addr) != MMIO_NONE)               return 3'd3; // SLV3: MMIO Peripheral Sub-Bridge
+    return S_IDX_W'(ERR_SLAVE);
+  endfunction
+
+  // =========================================================================
+  // 2. Zero-Bubble Master & Slave Register Slices (`tang_axi4_reg_slice64`)
+  // =========================================================================
+  // Master-side internal arrays (post master slice)
+  logic [NUM_MASTERS-1:0][3:0]  ms_awid, ms_awqos, ms_arid, ms_arqos, mm_bid, mm_rid;
+  logic [NUM_MASTERS-1:0][63:0] ms_awaddr, ms_wdata, ms_araddr, mm_rdata;
+  logic [NUM_MASTERS-1:0][7:0]  ms_awlen, ms_wstrb, ms_arlen;
+  logic [NUM_MASTERS-1:0][2:0]  ms_awsize, ms_arsize;
+  logic [NUM_MASTERS-1:0][1:0]  ms_awburst, ms_arburst, mm_bresp, mm_rresp;
+  logic [NUM_MASTERS-1:0]       ms_awvalid, mm_awready, ms_wlast, ms_wvalid, mm_wready;
+  logic [NUM_MASTERS-1:0]       mm_bvalid, ms_bready, ms_arvalid, mm_arready, mm_rlast, mm_rvalid, ms_rready;
+
+  // Slave-side internal arrays (pre slave slice -> post slave slice)
+  logic [NUM_SLAVES-1:0][3:0]   sm_awid, sm_awqos, sm_arid, sm_arqos, ss_bid, ss_rid;
+  logic [NUM_SLAVES-1:0][63:0]  sm_awaddr, sm_wdata, sm_araddr, ss_rdata;
+  logic [NUM_SLAVES-1:0][7:0]   sm_awlen, sm_wstrb, sm_arlen;
+  logic [NUM_SLAVES-1:0][2:0]   sm_awsize, sm_arsize;
+  logic [NUM_SLAVES-1:0][1:0]   sm_awburst, sm_arburst, ss_bresp, ss_rresp;
+  logic [NUM_SLAVES-1:0]        sm_awvalid, ss_awready, sm_wlast, sm_wvalid, ss_wready;
+  logic [NUM_SLAVES-1:0]        ss_bvalid, sm_bready, sm_arvalid, ss_arready, ss_rlast, ss_rvalid, sm_rready;
+
+  logic [NUM_SLAVES-1:0][3:0]   so_awid, so_awqos, so_arid, so_arqos, si_bid, si_rid;
+  logic [NUM_SLAVES-1:0][63:0]  so_awaddr, so_wdata, so_araddr, si_rdata;
+  logic [NUM_SLAVES-1:0][7:0]   so_awlen, so_wstrb, so_arlen;
+  logic [NUM_SLAVES-1:0][2:0]   so_awsize, so_arsize;
+  logic [NUM_SLAVES-1:0][1:0]   so_awburst, so_arburst, si_bresp, si_rresp;
+  logic [NUM_SLAVES-1:0]        so_awvalid, si_awready, so_wlast, so_wvalid, si_wready;
+  logic [NUM_SLAVES-1:0]        si_bvalid, so_bready, so_arvalid, si_arready, si_rlast, si_rvalid, so_rready;
+
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic        m0_awr_u, m0_wr_u, m0_bv_u, m0_ru_u;
+  logic [3:0]  m0_bid_u, m0_rid_u, m1_bid_u, m1_rid_u, m2_bid_u, m2_rid_u;
+  logic [1:0]  m0_bresp_u, m2_bresp_u;
+  logic        m2_awr_u, m2_wr_u, m2_bv_u, m2_ru_u;
+  logic [NUM_SLAVES-1:0] s_ru_u;
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic [256:0] mm_ruser1_c, m1_ruser_w;
+
+  // M0 Slice (CPU I-Side Read-Only, QoS = 10)
+  tang_axi4_reg_slice64 #(.BYPASS(!PIPE_MASTER)) u_m0_slice (
+      .clk_i(clk_i), .rst_ni(rst_ni),
+      .s_awid_i(4'd0), .s_awaddr_i(64'd0), .s_awlen_i(8'd0), .s_awsize_i(3'd3),
+      .s_awburst_i(AXI_BURST_INCR), .s_awqos_i(4'd0), .s_awvalid_i(1'b0), .s_awready_o(m0_awr_u),
+      .s_wdata_i(64'd0), .s_wstrb_i(8'd0), .s_wlast_i(1'b1), .s_wvalid_i(1'b0), .s_wready_o(m0_wr_u),
+      .s_bid_o(m0_bid_u), .s_bresp_o(m0_bresp_u), .s_bvalid_o(m0_bv_u), .s_bready_i(1'b1),
+      .s_arid_i(4'd0), .s_araddr_i(m0_araddr_i), .s_arlen_i(m0_arlen_i), .s_arsize_i(3'd3),
+      .s_arburst_i(AXI_BURST_INCR), .s_arqos_i(QOS_CPU_DEMAND), .s_arvalid_i(m0_arvalid_i), .s_arready_o(m0_arready_o),
+      .s_rid_o(m0_rid_u), .s_rdata_o(m0_rdata_o), .s_rresp_o(m0_rresp_o), .s_rlast_o(m0_rlast_o), .s_ruser_o(m0_ru_u),
+      .s_rvalid_o(m0_rvalid_o), .s_rready_i(m0_rready_i),
+      .m_awid_o(ms_awid[0]), .m_awaddr_o(ms_awaddr[0]), .m_awlen_o(ms_awlen[0]), .m_awsize_o(ms_awsize[0]),
+      .m_awburst_o(ms_awburst[0]), .m_awqos_o(ms_awqos[0]), .m_awvalid_o(ms_awvalid[0]), .m_awready_i(mm_awready[0]),
+      .m_wdata_o(ms_wdata[0]), .m_wstrb_o(ms_wstrb[0]), .m_wlast_o(ms_wlast[0]), .m_wvalid_o(ms_wvalid[0]), .m_wready_i(mm_wready[0]),
+      .m_bid_i(mm_bid[0]), .m_bresp_i(mm_bresp[0]), .m_bvalid_i(mm_bvalid[0]), .m_bready_o(ms_bready[0]),
+      .m_arid_o(ms_arid[0]), .m_araddr_o(ms_araddr[0]), .m_arlen_o(ms_arlen[0]), .m_arsize_o(ms_arsize[0]),
+      .m_arburst_o(ms_arburst[0]), .m_arqos_o(ms_arqos[0]), .m_arvalid_o(ms_arvalid[0]), .m_arready_i(mm_arready[0]),
+      .m_rid_i(mm_rid[0]), .m_rdata_i(mm_rdata[0]), .m_rresp_i(mm_rresp[0]), .m_rlast_i(mm_rlast[0]), .m_ruser_i(1'b0),
+      .m_rvalid_i(mm_rvalid[0]), .m_rready_o(ms_rready[0])
+  );
+
+  // M1 Slice (CPU D-Side Split R QoS = 10 + 257b L0 Fill Sideband, Posted-STB Write QoS = 6!)
+  tang_axi4_reg_slice64 #(
+      .R_USER_W  (257),
+      .BYPASS_AW (!PIPE_MASTER_WR),
+      .BYPASS_W  (!PIPE_MASTER_WR),
+      .BYPASS_B  (!PIPE_MASTER_WR),
+      .BYPASS_AR (!PIPE_MASTER),
+      .BYPASS_R  (!PIPE_MASTER)
+  ) u_m1_slice (
+      .clk_i(clk_i), .rst_ni(rst_ni),
+      .s_awid_i(4'd1), .s_awaddr_i(m1_awaddr_i), .s_awlen_i(8'd0), .s_awsize_i(3'd3),
+      .s_awburst_i(AXI_BURST_INCR), .s_awqos_i(QOS_CPU_STB_WR), .s_awvalid_i(m1_awvalid_i), .s_awready_o(m1_awready_o),
+      .s_wdata_i(m1_wdata_i), .s_wstrb_i(m1_wstrb_i), .s_wlast_i(m1_wlast_i), .s_wvalid_i(m1_wvalid_i), .s_wready_o(m1_wready_o),
+      .s_bid_o(m1_bid_u), .s_bresp_o(m1_bresp_o), .s_bvalid_o(m1_bvalid_o), .s_bready_i(m1_bready_i),
+      .s_arid_i(4'd1), .s_araddr_i(m1_araddr_i), .s_arlen_i(m1_arlen_i), .s_arsize_i(3'd3),
+      .s_arburst_i(AXI_BURST_INCR), .s_arqos_i(QOS_CPU_DEMAND), .s_arvalid_i(m1_arvalid_i), .s_arready_o(m1_arready_o),
+      .s_rid_o(m1_rid_u), .s_rdata_o(m1_rdata_o), .s_rresp_o(m1_rresp_o), .s_rlast_o(m1_rlast_o), .s_ruser_o(m1_ruser_w),
+      .s_rvalid_o(m1_rvalid_o), .s_rready_i(m1_rready_i),
+      .m_awid_o(ms_awid[1]), .m_awaddr_o(ms_awaddr[1]), .m_awlen_o(ms_awlen[1]), .m_awsize_o(ms_awsize[1]),
+      .m_awburst_o(ms_awburst[1]), .m_awqos_o(ms_awqos[1]), .m_awvalid_o(ms_awvalid[1]), .m_awready_i(mm_awready[1]),
+      .m_wdata_o(ms_wdata[1]), .m_wstrb_o(ms_wstrb[1]), .m_wlast_o(ms_wlast[1]), .m_wvalid_o(ms_wvalid[1]), .m_wready_i(mm_wready[1]),
+      .m_bid_i(mm_bid[1]), .m_bresp_i(mm_bresp[1]), .m_bvalid_i(mm_bvalid[1]), .m_bready_o(ms_bready[1]),
+      .m_arid_o(ms_arid[1]), .m_araddr_o(ms_araddr[1]), .m_arlen_o(ms_arlen[1]), .m_arsize_o(ms_arsize[1]),
+      .m_arburst_o(ms_arburst[1]), .m_arqos_o(ms_arqos[1]), .m_arvalid_o(ms_arvalid[1]), .m_arready_i(mm_arready[1]),
+      .m_rid_i(mm_rid[1]), .m_rdata_i(mm_rdata[1]), .m_rresp_i(mm_rresp[1]), .m_rlast_i(mm_rlast[1]), .m_ruser_i(mm_ruser1_c),
+      .m_rvalid_i(mm_rvalid[1]), .m_rready_o(ms_rready[1])
+  );
+
+  // M2 Slice (ST7735S LCD DMA Read-Only, QoS = 12)
+  tang_axi4_reg_slice64 #(.BYPASS(!PIPE_MASTER)) u_m2_slice (
+      .clk_i(clk_i), .rst_ni(rst_ni),
+      .s_awid_i(4'd2), .s_awaddr_i(64'd0), .s_awlen_i(8'd0), .s_awsize_i(3'd3),
+      .s_awburst_i(AXI_BURST_INCR), .s_awqos_i(4'd0), .s_awvalid_i(1'b0), .s_awready_o(m2_awr_u),
+      .s_wdata_i(64'd0), .s_wstrb_i(8'd0), .s_wlast_i(1'b1), .s_wvalid_i(1'b0), .s_wready_o(m2_wr_u),
+      .s_bid_o(m2_bid_u), .s_bresp_o(m2_bresp_u), .s_bvalid_o(m2_bv_u), .s_bready_i(1'b1),
+      .s_arid_i(4'd2), .s_araddr_i(m2_araddr_i), .s_arlen_i(8'd0), .s_arsize_i(3'd3),
+      .s_arburst_i(AXI_BURST_INCR), .s_arqos_i(QOS_LCD_DMA), .s_arvalid_i(m2_arvalid_i), .s_arready_o(m2_arready_o),
+      .s_rid_o(m2_rid_u), .s_rdata_o(m2_rdata_o), .s_rresp_o(m2_rresp_o), .s_rlast_o(m2_rlast_o), .s_ruser_o(m2_ru_u),
+      .s_rvalid_o(m2_rvalid_o), .s_rready_i(m2_rready_i),
+      .m_awid_o(ms_awid[2]), .m_awaddr_o(ms_awaddr[2]), .m_awlen_o(ms_awlen[2]), .m_awsize_o(ms_awsize[2]),
+      .m_awburst_o(ms_awburst[2]), .m_awqos_o(ms_awqos[2]), .m_awvalid_o(ms_awvalid[2]), .m_awready_i(mm_awready[2]),
+      .m_wdata_o(ms_wdata[2]), .m_wstrb_o(ms_wstrb[2]), .m_wlast_o(ms_wlast[2]), .m_wvalid_o(ms_wvalid[2]), .m_wready_i(mm_wready[2]),
+      .m_bid_i(mm_bid[2]), .m_bresp_i(mm_bresp[2]), .m_bvalid_i(mm_bvalid[2]), .m_bready_o(ms_bready[2]),
+      .m_arid_o(ms_arid[2]), .m_araddr_o(ms_araddr[2]), .m_arlen_o(ms_arlen[2]), .m_arsize_o(ms_arsize[2]),
+      .m_arburst_o(ms_arburst[2]), .m_arqos_o(ms_arqos[2]), .m_arvalid_o(ms_arvalid[2]), .m_arready_i(mm_arready[2]),
+      .m_rid_i(mm_rid[2]), .m_rdata_i(mm_rdata[2]), .m_rresp_i(mm_rresp[2]), .m_rlast_i(mm_rlast[2]), .m_ruser_i(1'b0),
+      .m_rvalid_i(mm_rvalid[2]), .m_rready_o(ms_rready[2])
+  );
+
+  // Slave Slices (register high-fanout BSRAM slave S0 [L2] AW/W/AR; bypass S1 [XIP] for 0-extra-cycle .rodata!)
+  genvar gs;
+  generate
+    for (gs = 0; gs < NUM_SLAVES; gs = gs + 1) begin : gen_s_slice
+      tang_axi4_reg_slice64 #(
+          .BYPASS_AW (!(PIPE_SLAVE && (gs == 0))),
+          .BYPASS_W  (!(PIPE_SLAVE && (gs == 0))),
+          .BYPASS_B  (1'b1),
+          .BYPASS_AR (!(PIPE_SLAVE && (gs == 0))),
+          .BYPASS_R  (1'b1)
+      ) u_s_slice (
+          .clk_i(clk_i), .rst_ni(rst_ni),
+          .s_awid_i(sm_awid[gs]), .s_awaddr_i(sm_awaddr[gs]), .s_awlen_i(sm_awlen[gs]), .s_awsize_i(sm_awsize[gs]),
+          .s_awburst_i(sm_awburst[gs]), .s_awqos_i(sm_awqos[gs]), .s_awvalid_i(sm_awvalid[gs]), .s_awready_o(ss_awready[gs]),
+          .s_wdata_i(sm_wdata[gs]), .s_wstrb_i(sm_wstrb[gs]), .s_wlast_i(sm_wlast[gs]), .s_wvalid_i(sm_wvalid[gs]), .s_wready_o(ss_wready[gs]),
+          .s_bid_o(ss_bid[gs]), .s_bresp_o(ss_bresp[gs]), .s_bvalid_o(ss_bvalid[gs]), .s_bready_i(sm_bready[gs]),
+          .s_arid_i(sm_arid[gs]), .s_araddr_i(sm_araddr[gs]), .s_arlen_i(sm_arlen[gs]), .s_arsize_i(sm_arsize[gs]),
+          .s_arburst_i(sm_arburst[gs]), .s_arqos_i(sm_arqos[gs]), .s_arvalid_i(sm_arvalid[gs]), .s_arready_o(ss_arready[gs]),
+          .s_rid_o(ss_rid[gs]), .s_rdata_o(ss_rdata[gs]), .s_rresp_o(ss_rresp[gs]), .s_rlast_o(ss_rlast[gs]), .s_ruser_o(s_ru_u[gs]),
+          .s_rvalid_o(ss_rvalid[gs]), .s_rready_i(sm_rready[gs]),
+          .m_awid_o(so_awid[gs]), .m_awaddr_o(so_awaddr[gs]), .m_awlen_o(so_awlen[gs]), .m_awsize_o(so_awsize[gs]),
+          .m_awburst_o(so_awburst[gs]), .m_awqos_o(so_awqos[gs]), .m_awvalid_o(so_awvalid[gs]), .m_awready_i(si_awready[gs]),
+          .m_wdata_o(so_wdata[gs]), .m_wstrb_o(so_wstrb[gs]), .m_wlast_o(so_wlast[gs]), .m_wvalid_o(so_wvalid[gs]), .m_wready_i(si_wready[gs]),
+          .m_bid_i(si_bid[gs]), .m_bresp_i(si_bresp[gs]), .m_bvalid_i(si_bvalid[gs]), .m_bready_o(so_bready[gs]),
+          .m_arid_o(so_arid[gs]), .m_araddr_o(so_araddr[gs]), .m_arlen_o(so_arlen[gs]), .m_arsize_o(so_arsize[gs]),
+          .m_arburst_o(so_arburst[gs]), .m_arqos_o(so_arqos[gs]), .m_arvalid_o(so_arvalid[gs]), .m_arready_i(si_arready[gs]),
+          .m_rid_i(si_rid[gs]), .m_rdata_i(si_rdata[gs]), .m_rresp_i(si_rresp[gs]), .m_rlast_i(si_rlast[gs]), .m_ruser_i(1'b0),
+          .m_rvalid_i(si_rvalid[gs]), .m_rready_o(so_rready[gs])
+      );
+    end
+  endgenerate
+
+  // =========================================================================
+  // 3. Per-Master Split Write & Read Trackers + Per-Slave QoS `rr_arbiter` + Watchdog
+  // =========================================================================
+  logic [NUM_MASTERS-1:0]              wr_busy_q, rd_busy_q;
+  logic [NUM_MASTERS-1:0][S_IDX_W-1:0] wr_tgt_q,  rd_tgt_q;
+  logic [NUM_MASTERS-1:0]              wr_aw_sent_q, wr_w_done_q, rd_ar_sent_q;
+
+  logic [NUM_MASTERS-1:0][3:0]         err_wid_q, err_rid_q;
+  logic [NUM_MASTERS-1:0][7:0]         err_rlen_q;
+  logic [NUM_MASTERS-1:0]              err_bvalid_q, err_rvalid_q;
+  logic [NUM_MASTERS-1:0]              err_wslverr_q, err_rslverr_q;
+
+  logic [NUM_SLAVES-1:0][NUM_MASTERS-1:0] s_wr_req, s_wr_gnt, s_rd_req, s_rd_gnt;
+  logic [NUM_SLAVES-1:0][M_IDX_W-1:0]     s_wr_win, s_rd_win;
+  logic [NUM_SLAVES-1:0]                  s_wr_vld, s_rd_vld;
+  logic [NUM_SLAVES-1:0][19:0]            s_wr_wdog_q, s_rd_wdog_q;
+  logic [NUM_SLAVES-1:0]                  s_wr_timeout, s_rd_timeout;
+
+  genvar s_i, m_i;
+  generate
+    for (s_i = 0; s_i < NUM_SLAVES; s_i = s_i + 1) begin : gen_slave_arbs
+      for (m_i = 0; m_i < NUM_MASTERS; m_i = m_i + 1) begin : gen_s_reqs
+        assign s_wr_req[s_i][m_i] = wr_busy_q[m_i] && (wr_tgt_q[m_i] == S_IDX_W'(s_i));
+        assign s_rd_req[s_i][m_i] = rd_busy_q[m_i] && (rd_tgt_q[m_i] == S_IDX_W'(s_i));
+      end
+
+      assign s_wr_timeout[s_i] = (s_wr_wdog_q[s_i] >= 20'(TIMEOUT_CYCLES));
+      assign s_rd_timeout[s_i] = (s_rd_wdog_q[s_i] >= 20'(TIMEOUT_CYCLES));
+
+      wire s_wr_done_c = (ss_bvalid[s_i] && sm_bready[s_i]) || s_wr_timeout[s_i];
+      wire s_rd_done_c = (ss_rvalid[s_i] && sm_rready[s_i] && ss_rlast[s_i]) || s_rd_timeout[s_i];
+
+      rr_arbiter #(
+          .N            (NUM_MASTERS),
+          .ENABLE_AGING (1'b1),
+          .AGING_MAX    (AGING_MAX)
+      ) u_wr_arb (
+          .clk_i   (clk_i),
+          .rst_ni  (rst_ni),
+          .req_i   (s_wr_req[s_i]),
+          .qos_i   (ms_awqos),
+          .lock_i  (s_wr_vld[s_i] && !s_wr_done_c),
+          .ack_i   (s_wr_done_c),
+          .gnt_o   (s_wr_gnt[s_i]),
+          .idx_o   (s_wr_win[s_i]),
+          .valid_o (s_wr_vld[s_i])
+      );
+
+      rr_arbiter #(
+          .N            (NUM_MASTERS),
+          .ENABLE_AGING (1'b1),
+          .AGING_MAX    (AGING_MAX)
+      ) u_rd_arb (
+          .clk_i   (clk_i),
+          .rst_ni  (rst_ni),
+          .req_i   (s_rd_req[s_i]),
+          .qos_i   (ms_arqos),
+          .lock_i  (s_rd_vld[s_i] && !s_rd_done_c),
+          .ack_i   (s_rd_done_c),
+          .gnt_o   (s_rd_gnt[s_i]),
+          .idx_o   (s_rd_win[s_i]),
+          .valid_o (s_rd_vld[s_i])
+      );
+
+      always_ff @(posedge clk_i) begin : ff_wdog
+        if (!rst_ni) begin
+          s_wr_wdog_q[s_i] <= 20'd0;
+          s_rd_wdog_q[s_i] <= 20'd0;
+        end else begin
+          if (s_wr_vld[s_i] && !s_wr_done_c) s_wr_wdog_q[s_i] <= s_wr_wdog_q[s_i] + 20'd1;
+          else                               s_wr_wdog_q[s_i] <= 20'd0;
+          if (s_rd_vld[s_i] && !s_rd_done_c) s_rd_wdog_q[s_i] <= s_rd_wdog_q[s_i] + 20'd1;
+          else                               s_rd_wdog_q[s_i] <= 20'd0;
+        end
+      end
+    end
+  endgenerate
+
+  // =========================================================================
+  // 4. Split-Plane Non-Blocking Crossbar Switch Matrix
+  // =========================================================================
+  always_comb begin : comb_switch_matrix
+    logic [$clog2(NUM_SLAVES)-1:0] sw_v, sr_v;
+    sw_v = '0;
+    sr_v = '0;
+    for (int s = 0; s < int'(NUM_SLAVES); s = s + 1) begin
+      sm_awid[s]    = 4'd0;
+      sm_awaddr[s]  = 64'd0;
+      sm_awlen[s]   = 8'd0;
+      sm_awsize[s]  = 3'd3;
+      sm_awburst[s] = AXI_BURST_INCR;
+      sm_awqos[s]   = 4'd0;
+      sm_awvalid[s] = 1'b0;
+      sm_wdata[s]   = 64'd0;
+      sm_wstrb[s]   = 8'd0;
+      sm_wlast[s]   = 1'b1;
+      sm_wvalid[s]  = 1'b0;
+      sm_bready[s]  = 1'b0;
+      sm_arid[s]    = 4'd0;
+      sm_araddr[s]  = 64'd0;
+      sm_arlen[s]   = 8'd0;
+      sm_arsize[s]  = 3'd3;
+      sm_arburst[s] = AXI_BURST_INCR;
+      sm_arqos[s]   = 4'd0;
+      sm_arvalid[s] = 1'b0;
+      sm_rready[s]  = 1'b0;
+
+      if (s_wr_vld[s] && !s_wr_timeout[s]) begin
+        sm_awid[s]    = ms_awid[s_wr_win[s]];
+        sm_awaddr[s]  = ms_awaddr[s_wr_win[s]];
+        sm_awlen[s]   = ms_awlen[s_wr_win[s]];
+        sm_awsize[s]  = ms_awsize[s_wr_win[s]];
+        sm_awburst[s] = ms_awburst[s_wr_win[s]];
+        sm_awqos[s]   = ms_awqos[s_wr_win[s]];
+        sm_awvalid[s] = ms_awvalid[s_wr_win[s]] && !wr_aw_sent_q[s_wr_win[s]];
+        sm_wdata[s]   = ms_wdata[s_wr_win[s]];
+        sm_wstrb[s]   = ms_wstrb[s_wr_win[s]];
+        sm_wlast[s]   = ms_wlast[s_wr_win[s]];
+        sm_wvalid[s]  = ms_wvalid[s_wr_win[s]] && !wr_w_done_q[s_wr_win[s]];
+        sm_bready[s]  = ms_bready[s_wr_win[s]];
+      end
+      if (s_rd_vld[s] && !s_rd_timeout[s]) begin
+        sm_arid[s]    = ms_arid[s_rd_win[s]];
+        sm_araddr[s]  = ms_araddr[s_rd_win[s]];
+        sm_arlen[s]   = ms_arlen[s_rd_win[s]];
+        sm_arsize[s]  = ms_arsize[s_rd_win[s]];
+        sm_arburst[s] = ms_arburst[s_rd_win[s]];
+        sm_arqos[s]   = ms_arqos[s_rd_win[s]];
+        sm_arvalid[s] = ms_arvalid[s_rd_win[s]] && !rd_ar_sent_q[s_rd_win[s]];
+        sm_rready[s]  = ms_rready[s_rd_win[s]];
+      end
+    end
+
+    for (int m = 0; m < int'(NUM_MASTERS); m = m + 1) begin
+      mm_awready[m] = 1'b0;
+      mm_wready[m]  = 1'b0;
+      mm_bvalid[m]  = 1'b0;
+      mm_bid[m]     = 4'd0;
+      mm_bresp[m]   = AXI_RESP_OKAY;
+      mm_arready[m] = 1'b0;
+      mm_rvalid[m]  = 1'b0;
+      mm_rid[m]     = 4'd0;
+      mm_rdata[m]   = 64'd0;
+      mm_rresp[m]   = AXI_RESP_OKAY;
+      mm_rlast[m]   = 1'b1;
+
+      if (wr_busy_q[m]) begin
+        if (wr_tgt_q[m] == S_IDX_W'(ERR_SLAVE)) begin
+          mm_awready[m] = !wr_aw_sent_q[m];
+          mm_wready[m]  = !wr_w_done_q[m];
+          mm_bvalid[m]  = err_bvalid_q[m];
+          mm_bid[m]     = err_wid_q[m];
+          mm_bresp[m]   = err_wslverr_q[m] ? AXI_RESP_SLVERR : AXI_RESP_DECERR;
+        end else begin
+          sw_v = wr_tgt_q[m][$clog2(NUM_SLAVES)-1:0];
+          if (s_wr_gnt[sw_v][m]) begin
+            if (s_wr_timeout[sw_v]) begin
+              mm_awready[m] = !wr_aw_sent_q[m];
+              mm_wready[m]  = !wr_w_done_q[m];
+              mm_bvalid[m]  = 1'b1;
+              mm_bid[m]     = ms_awid[m];
+              mm_bresp[m]   = AXI_RESP_SLVERR;
+            end else begin
+              mm_awready[m] = ss_awready[sw_v] && !wr_aw_sent_q[m];
+              mm_wready[m]  = ss_wready[sw_v]  && !wr_w_done_q[m];
+              mm_bvalid[m]  = ss_bvalid[sw_v];
+              mm_bid[m]     = ss_bid[sw_v];
+              mm_bresp[m]   = ss_bresp[sw_v];
+            end
+          end
+        end
+      end
+
+      if (rd_busy_q[m]) begin
+        if (rd_tgt_q[m] == S_IDX_W'(ERR_SLAVE)) begin
+          mm_arready[m] = !rd_ar_sent_q[m];
+          mm_rvalid[m]  = err_rvalid_q[m];
+          mm_rid[m]     = err_rid_q[m];
+          mm_rdata[m]   = 64'hBAD0_DEC0_BAD0_DEC0;
+          mm_rresp[m]   = err_rslverr_q[m] ? AXI_RESP_SLVERR : AXI_RESP_DECERR;
+          mm_rlast[m]   = (err_rlen_q[m] == 8'd0);
+        end else begin
+          sr_v = rd_tgt_q[m][$clog2(NUM_SLAVES)-1:0];
+          if (s_rd_gnt[sr_v][m]) begin
+            if (s_rd_timeout[sr_v]) begin
+              mm_arready[m] = !rd_ar_sent_q[m];
+              mm_rvalid[m]  = 1'b1;
+              mm_rid[m]     = ms_arid[m];
+              mm_rdata[m]   = 64'hDEAD_713E_DEAD_713E;
+              mm_rresp[m]   = AXI_RESP_SLVERR;
+              mm_rlast[m]   = 1'b1;
+            end else begin
+              mm_arready[m] = ss_arready[sr_v] && !rd_ar_sent_q[m];
+              mm_rvalid[m]  = ss_rvalid[sr_v];
+              mm_rid[m]     = ss_rid[sr_v];
+              mm_rdata[m]   = ss_rdata[sr_v];
+              mm_rresp[m]   = ss_rresp[sr_v];
+              mm_rlast[m]   = ss_rlast[sr_v];
+            end
+          end
+        end
+      end
+    end
+  end
+
+  // Direct 256-Bit L2 -> Core-Internal Tile-L0 Line-Fill Return (Skid-aligned with M1 R!)
+  wire mm_fill256_v_c       = rd_busy_q[1] && (rd_tgt_q[1] == 3'd0) && s_rd_gnt[0][1] &&
+                              !s_rd_timeout[0] && s0_fill256_valid_i;
+  assign mm_ruser1_c        = {mm_fill256_v_c, s0_fill256_data_i};
+  assign {m1_fill256_valid_o, m1_fill256_data_o} = m1_ruser_w;
+
+  // =========================================================================
+  // 5. Per-Master Tracker FSMs + Pipelined 64-Bit Telemetry Counters
+  // =========================================================================
+  logic [63:0] txn_cnt_q, err_cnt_q;
+  logic [2:0]  txn_inc_q, err_inc_q;
+  logic        timeout_sticky_q;
+
+  assign perf_txn_cnt_o  = txn_cnt_q;
+  assign perf_err_cnt_o  = err_cnt_q;
+  assign timeout_alert_o = timeout_sticky_q;
+
+  always_ff @(posedge clk_i) begin : ff_hub_trackers
+    if (!rst_ni) begin
+      wr_busy_q        <= '0;
+      rd_busy_q        <= '0;
+      wr_tgt_q         <= '0;
+      rd_tgt_q         <= '0;
+      wr_aw_sent_q     <= '0;
+      wr_w_done_q      <= '0;
+      rd_ar_sent_q     <= '0;
+      err_wid_q        <= '0;
+      err_rid_q        <= '0;
+      err_rlen_q       <= '0;
+      err_bvalid_q     <= '0;
+      err_rvalid_q     <= '0;
+      err_wslverr_q    <= '0;
+      err_rslverr_q    <= '0;
+      txn_cnt_q        <= 64'd0;
+      err_cnt_q        <= 64'd0;
+      txn_inc_q        <= 3'd0;
+      err_inc_q        <= 3'd0;
+      timeout_sticky_q <= 1'b0;
+    end else begin
+      automatic logic [2:0] t_inc_v = 3'd0;
+      automatic logic [2:0] e_inc_v = 3'd0;
+
+      if (|s_wr_timeout || |s_rd_timeout) timeout_sticky_q <= 1'b1;
+
+      for (int m = 0; m < int'(NUM_MASTERS); m = m + 1) begin
+        // Write Channel Tracker
+        if (!wr_busy_q[m]) begin
+          if (ms_awvalid[m]) begin
+            wr_busy_q[m]     <= 1'b1;
+            wr_tgt_q[m]      <= decode_target64(ms_awaddr[m], ms_awlen[m], ms_awsize[m], ms_awburst[m]);
+            wr_aw_sent_q[m]  <= 1'b0;
+            wr_w_done_q[m]   <= 1'b0;
+            err_wid_q[m]     <= ms_awid[m];
+            err_wslverr_q[m] <= burst_illegal_attr64(ms_awaddr[m], ms_awlen[m], ms_awsize[m], ms_awburst[m]);
+            err_bvalid_q[m]  <= 1'b0;
+          end
+        end else begin
+          automatic logic aw_now = wr_aw_sent_q[m] || (ms_awvalid[m] && mm_awready[m]);
+          automatic logic w_now  = wr_w_done_q[m]  || (ms_wvalid[m]  && mm_wready[m] && ms_wlast[m]);
+          if (ms_awvalid[m] && mm_awready[m])               wr_aw_sent_q[m] <= 1'b1;
+          if (ms_wvalid[m]  && mm_wready[m] && ms_wlast[m]) wr_w_done_q[m]  <= 1'b1;
+
+          if (mm_bvalid[m] && ms_bready[m]) begin
+            wr_busy_q[m]    <= 1'b0;
+            err_bvalid_q[m] <= 1'b0;
+            t_inc_v = t_inc_v + 3'd1;
+            if (mm_bresp[m] != AXI_RESP_OKAY) e_inc_v = e_inc_v + 3'd1;
+          end else if ((wr_tgt_q[m] == S_IDX_W'(ERR_SLAVE)) && aw_now && w_now && !err_bvalid_q[m]) begin
+            err_bvalid_q[m] <= 1'b1;
+          end
+        end
+
+        // Read Channel Tracker
+        if (!rd_busy_q[m]) begin
+          if (ms_arvalid[m]) begin
+            rd_busy_q[m]     <= 1'b1;
+            rd_tgt_q[m]      <= decode_target64(ms_araddr[m], ms_arlen[m], ms_arsize[m], ms_arburst[m]);
+            rd_ar_sent_q[m]  <= 1'b0;
+            err_rid_q[m]     <= ms_arid[m];
+            err_rslverr_q[m] <= burst_illegal_attr64(ms_araddr[m], ms_arlen[m], ms_arsize[m], ms_arburst[m]);
+            err_rlen_q[m]    <= ms_arlen[m];
+            err_rvalid_q[m]  <= 1'b0;
+          end
+        end else begin
+          if (ms_arvalid[m] && mm_arready[m]) begin
+            rd_ar_sent_q[m] <= 1'b1;
+            if (rd_tgt_q[m] == S_IDX_W'(ERR_SLAVE)) err_rvalid_q[m] <= 1'b1;
+          end
+          if (mm_rvalid[m] && ms_rready[m]) begin
+            if (mm_rlast[m]) begin
+              rd_busy_q[m]    <= 1'b0;
+              err_rvalid_q[m] <= 1'b0;
+              t_inc_v = t_inc_v + 3'd1;
+              if (mm_rresp[m] != AXI_RESP_OKAY) e_inc_v = e_inc_v + 3'd1;
+            end else if (rd_tgt_q[m] == S_IDX_W'(ERR_SLAVE)) begin
+              err_rlen_q[m] <= err_rlen_q[m] - 8'd1;
+            end
+          end
+        end
+      end
+
+      if (clear_ctrs_i) begin
+        txn_cnt_q        <= 64'd0;
+        err_cnt_q        <= 64'd0;
+        txn_inc_q        <= 3'd0;
+        err_inc_q        <= 3'd0;
+        timeout_sticky_q <= 1'b0;
+      end else begin
+        txn_inc_q <= t_inc_v;
+        err_inc_q <= e_inc_v;
+        txn_cnt_q <= txn_cnt_q + {61'd0, txn_inc_q};
+        err_cnt_q <= err_cnt_q + {61'd0, err_inc_q};
+      end
+    end
+  end
+
+  // =========================================================================
+  // 6. Downstream Slave Connections (SLV0 L2/DDR3, SLV1 XIP, SLV2 BRAM, SLV3 MMIO)
+  // =========================================================================
+  // ---- SLV0: 64 KiB L2 / 1 GiB DDR3 ----
+  assign s0_arvalid_o    = so_arvalid[0];
+  assign si_arready[0]   = s0_arready_i;
+  assign s0_araddr_o     = so_araddr[0][29:0];
+  assign s0_arlen_o      = so_arlen[0];
+  assign s0_arid_o       = so_arid[0][1:0];
+  assign s0_aruser_dma_o = (so_arid[0][1:0] == 2'd2);
+  assign si_rvalid[0]    = s0_rvalid_i;
+  assign s0_rready_o     = so_rready[0];
+  assign si_rdata[0]     = s0_rdata_i;
+  assign si_rresp[0]     = s0_rresp_i;
+  assign si_rlast[0]     = s0_rlast_i;
+  assign si_rid[0]       = {2'd0, s0_rid_i};
+
+  assign s0_awvalid_o    = so_awvalid[0];
+  assign si_awready[0]   = s0_awready_i;
+  assign s0_awaddr_o     = so_awaddr[0][29:0];
+  assign s0_awid_o       = so_awid[0][1:0];
+  assign s0_wvalid_o     = so_wvalid[0];
+  assign si_wready[0]    = s0_wready_i;
+  assign s0_wdata_o      = so_wdata[0];
+  assign s0_wstrb_o      = so_wstrb[0];
+  assign si_bvalid[0]    = s0_bvalid_i;
+  assign s0_bready_o     = so_bready[0];
+  assign si_bresp[0]     = s0_bresp_i;
+  assign si_bid[0]       = {2'd0, s0_bid_i};
+
+  // ---- SLV1: 32 KiB Hardware XIP Cache + Next-Line Stream Prefetcher ----
+  assign s1_arvalid_o    = so_arvalid[1];
+  assign si_arready[1]   = s1_arready_i;
+  assign s1_araddr_o     = so_araddr[1][22:0];
+  assign s1_arlen_o      = so_arlen[1];
+  assign s1_arid_o       = so_arid[1][1:0];
+  assign si_rvalid[1]    = s1_rvalid_i;
+  assign s1_rready_o     = so_rready[1];
+  assign si_rdata[1]     = s1_rdata_i;
+  assign si_rresp[1]     = s1_rresp_i;
+  assign si_rlast[1]     = s1_rlast_i;
+  assign si_rid[1]       = {2'd0, s1_rid_i};
+
+  assign s1_awvalid_o    = so_awvalid[1];
+  assign si_awready[1]   = s1_awready_i;
+  assign s1_wvalid_o     = so_wvalid[1];
+  assign si_wready[1]    = s1_wready_i;
+  assign si_bvalid[1]    = s1_bvalid_i;
+  assign s1_bready_o     = so_bready[1];
+  assign si_bresp[1]     = s1_bresp_i;
+  assign si_bid[1]       = so_awid[1];
+
+  // ---- SLV2: 16 KiB Stage-0 BootROM Port B (Thin AXI4 -> 1RW WB Bridge) ----
+  logic        s2_busy_q, s2_we_q;
+  logic [3:0]  s2_id_q;
+  logic [7:0]  s2_beats_q;
+  logic [31:0] s2_addr_q;
+
+  wire s2_rd_go_c   = !s2_busy_q && so_arvalid[2];
+  wire s2_wr_go_c   = !s2_busy_q && !so_arvalid[2] && so_awvalid[2] && so_wvalid[2];
+  wire s2_rd_more_c = s2_busy_q && !s2_we_q && bram_wb_ack_i && (s2_beats_q != 8'd0);
+
+  assign si_arready[2] = s2_rd_go_c;
+  assign si_awready[2] = s2_wr_go_c;
+  assign si_wready[2]  = s2_wr_go_c;
+
+  assign bram_wb_cyc_o = s2_rd_go_c || s2_wr_go_c || s2_busy_q;
+  assign bram_wb_stb_o = s2_rd_go_c || s2_wr_go_c || s2_rd_more_c;
+  assign bram_wb_we_o  = s2_wr_go_c;
+  assign bram_wb_adr_o = s2_rd_more_c ? (s2_addr_q + 32'd8)
+                       : s2_rd_go_c   ? so_araddr[2][31:0]
+                                      : so_awaddr[2][31:0];
+  assign bram_wb_dat_o = so_wdata[2];
+  assign bram_wb_sel_o = s2_wr_go_c ? so_wstrb[2] : 8'hFF;
+
+  assign si_rvalid[2]  = s2_busy_q && !s2_we_q && (bram_wb_ack_i || bram_wb_err_i);
+  assign si_rdata[2]   = bram_wb_dat_i;
+  assign si_rresp[2]   = bram_wb_err_i ? AXI_RESP_SLVERR : AXI_RESP_OKAY;
+  assign si_rlast[2]   = (s2_beats_q == 8'd0) || bram_wb_err_i;
+  assign si_rid[2]     = s2_id_q;
+
+  assign si_bvalid[2]  = s2_busy_q && s2_we_q && (bram_wb_ack_i || bram_wb_err_i);
+  assign si_bresp[2]   = bram_wb_err_i ? AXI_RESP_SLVERR : AXI_RESP_OKAY;
+  assign si_bid[2]     = s2_id_q;
+
+  always_ff @(posedge clk_i) begin : ff_s2_bram_bridge
+    if (!rst_ni) begin
+      s2_busy_q  <= 1'b0;
+      s2_we_q    <= 1'b0;
+      s2_id_q    <= 4'd0;
+      s2_beats_q <= 8'd0;
+      s2_addr_q  <= 32'd0;
+    end else if (!s2_busy_q) begin
+      if (s2_rd_go_c) begin
+        s2_busy_q  <= 1'b1;
+        s2_we_q    <= 1'b0;
+        s2_id_q    <= so_arid[2];
+        s2_beats_q <= so_arlen[2];
+        s2_addr_q  <= so_araddr[2][31:0];
+      end else if (s2_wr_go_c) begin
+        s2_busy_q  <= 1'b1;
+        s2_we_q    <= 1'b1;
+        s2_id_q    <= so_awid[2];
+        s2_beats_q <= 8'd0;
+        s2_addr_q  <= so_awaddr[2][31:0];
+      end
+    end else if (bram_wb_ack_i || bram_wb_err_i) begin
+      if (!s2_we_q && !bram_wb_err_i && (s2_beats_q != 8'd0)) begin
+        s2_beats_q <= s2_beats_q - 8'd1;
+        s2_addr_q  <= s2_addr_q + 32'd8;
+      end else begin
+        s2_busy_q <= 1'b0;
+      end
+    end
+  end
+
+  // ---- SLV3: Low-Speed MMIO Peripheral Sub-Bridge (2-Tier Isolation!) ----
+  logic        s3_busy_q, s3_we_q;
+  logic [3:0]  s3_id_q, s3_sub_q;
+
+  wire [3:0] s3_rd_sub_c   = decode_mmio_sub(so_araddr[3]);
+  wire [3:0] s3_wr_sub_c   = decode_mmio_sub(so_awaddr[3]);
+  wire       s3_rd_wait_fl = (s3_rd_sub_c == MMIO_FLASH) && fl_stall_i;
+  wire       s3_wr_wait_fl = (s3_wr_sub_c == MMIO_FLASH) && fl_stall_i;
+
+  wire s3_rd_go_c = !s3_busy_q && so_arvalid[3] && !s3_rd_wait_fl;
+  wire s3_wr_go_c = !s3_busy_q && !so_arvalid[3] && so_awvalid[3] && so_wvalid[3] && !s3_wr_wait_fl;
+
+  // Signal SPI Flash MMIO request immediately to abort background XIP prefetch cleanly!
+  assign spi_mmio_req_o = (!s3_busy_q && so_arvalid[3] && (s3_rd_sub_c == MMIO_FLASH)) ||
+                          (!s3_busy_q && !so_arvalid[3] && so_awvalid[3] && (s3_wr_sub_c == MMIO_FLASH));
+
+  assign si_arready[3]     = s3_rd_go_c;
+  assign si_awready[3]     = s3_wr_go_c;
+  assign si_wready[3]      = s3_wr_go_c;
+
+  assign mmio_req_active_o = s3_rd_go_c || s3_wr_go_c;
+  assign mmio_we_o         = s3_wr_go_c;
+  assign mmio_adr_o        = s3_rd_go_c ? so_araddr[3] : so_awaddr[3];
+  assign mmio_dat_o        = so_wdata[3];
+  assign mmio_sel_o        = s3_wr_go_c ? so_wstrb[3] : 8'hFF;
+  assign mmio_slv_sel_o    = s3_rd_go_c ? s3_rd_sub_c : s3_wr_sub_c;
+
+  logic        s3_ack_c, s3_err_c;
+  logic [63:0] s3_dat_c;
+  always_comb begin : comb_s3_rsp
+    s3_ack_c = 1'b0;
+    s3_err_c = 1'b0;
+    s3_dat_c = 64'd0;
+    unique case (s3_sub_q)
+      MMIO_CLINT:   begin s3_ack_c = clint_ack_i;   s3_dat_c = clint_dat_i; end
+      MMIO_CONSOLE: begin s3_ack_c = con_ack_i;     s3_err_c = con_err_i;   s3_dat_c = con_dat_i; end
+      MMIO_LCD:     begin s3_ack_c = lcd_ack_i;     s3_err_c = lcd_err_i;   s3_dat_c = lcd_dat_i; end
+      MMIO_GPIO:    begin s3_ack_c = gpio_ack_i;    s3_err_c = gpio_err_i;  s3_dat_c = gpio_dat_i; end
+      MMIO_WS2812:  begin s3_ack_c = ws_ack_i;      s3_err_c = ws_err_i;    s3_dat_c = ws_dat_i; end
+      MMIO_FLASH:   begin s3_ack_c = fl_ack_i;      s3_err_c = fl_err_i;    s3_dat_c = fl_dat_i; end
+      MMIO_L0:      begin s3_ack_c = l0_mmio_ack_i; s3_dat_c = l0_mmio_dat_i; end
+      default:      begin s3_ack_c = 1'b1;          s3_err_c = 1'b1; end
+    endcase
+  end
+
+  assign si_rvalid[3] = s3_busy_q && !s3_we_q && (s3_ack_c || s3_err_c);
+  assign si_rdata[3]  = s3_dat_c;
+  assign si_rresp[3]  = s3_err_c ? AXI_RESP_SLVERR : AXI_RESP_OKAY;
+  assign si_rlast[3]  = 1'b1;
+  assign si_rid[3]    = s3_id_q;
+
+  assign si_bvalid[3] = s3_busy_q && s3_we_q && (s3_ack_c || s3_err_c);
+  assign si_bresp[3]  = s3_err_c ? AXI_RESP_SLVERR : AXI_RESP_OKAY;
+  assign si_bid[3]    = s3_id_q;
+
+  always_ff @(posedge clk_i) begin : ff_s3_mmio_bridge
+    if (!rst_ni) begin
+      s3_busy_q <= 1'b0;
+      s3_we_q   <= 1'b0;
+      s3_id_q   <= 4'd0;
+      s3_sub_q  <= MMIO_NONE;
+    end else if (!s3_busy_q) begin
+      if (s3_rd_go_c) begin
+        s3_busy_q <= 1'b1;
+        s3_we_q   <= 1'b0;
+        s3_id_q   <= so_arid[3];
+        s3_sub_q  <= s3_rd_sub_c;
+      end else if (s3_wr_go_c) begin
+        s3_busy_q <= 1'b1;
+        s3_we_q   <= 1'b1;
+        s3_id_q   <= so_awid[3];
+        s3_sub_q  <= s3_wr_sub_c;
+      end
+    end else if (s3_ack_c || s3_err_c) begin
+      s3_busy_q <= 1'b0;
+    end
+  end
+
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire unused_hub_ok_w = &{1'b0, m0_awr_u, m0_wr_u, m0_bv_u, m0_bid_u, m0_rid_u, m0_bresp_u,
+      m1_bid_u, m1_rid_u, m2_awr_u, m2_wr_u, m2_bv_u, m2_bid_u, m2_rid_u, m2_bresp_u,
+      so_awid, so_awaddr, so_awlen, so_awsize, so_awburst, so_awqos, so_wdata, so_wstrb, so_wlast,
+      so_arid, so_araddr, so_arlen, so_arsize, so_arburst, so_arqos, so_bready, so_rready};
+  /* verilator lint_on UNUSEDSIGNAL */
+
+endmodule : tang_axi4_smart_hub
+
+`default_nettype wire
+`endif // TANG_AXI4_SMART_HUB_SV_

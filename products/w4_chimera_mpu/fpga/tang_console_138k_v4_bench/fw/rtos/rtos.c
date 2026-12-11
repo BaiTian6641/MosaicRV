@@ -486,6 +486,17 @@ static void shell_print_stats(void) {
     con_puts(" CANARY_CORRUPT="); con_put_u64(g_telem->canary_corrupt_bytes);
     con_puts(" CSTACK_OPS="); con_put_u64(cstk);
     con_puts(" OOB_TRAPS="); con_put_u64(oob64);
+    uint64_t cmode = csr_read(0x7C0);
+    uint64_t cxcmd = csr_read(0x7C1);
+    uint64_t ccrc  = csr_read(0x7CB);
+    con_puts("\nNANO_FE ACTIVE="); con_put_u64((cxcmd >> 3) & 1ULL);
+    con_puts(" HASH=0x"); con_put_hex((uint32_t)(ccrc >> 32), 8);
+    con_puts(" EPOCH="); con_put_u64((cxcmd >> 14) & 0xFFULL);
+    con_puts(" COLD_MISS="); con_put_u64(uoc_m);
+    con_puts(" HW_CSTACK_OPS="); con_put_u64(cmode >> 32);
+    con_puts(" OOB_TRAPS="); con_put_u64(oob64);
+    con_puts(" NATIVE_BYPASS="); con_put_u64((cmode >> 29) & 1ULL);
+    con_puts(" WARM_CLKEN="); con_put_u64((cmode >> 30) & 1ULL);
     con_puts("\nUOC_HITS="); con_put_u64(uoc_h);
     con_puts(" UOC_MISS="); con_put_u64(uoc_m);
     con_puts(" UOC_PCT="); con_put_u64(uoc_pct);
@@ -530,6 +541,18 @@ static void shell_print_stats(void) {
     con_puts(" ICACHE_PCT="); con_put_u64(ic_pct / 10ULL); con_putc('.'); con_put_u64(ic_pct % 10ULL);
     con_puts("%");
 
+    uint64_t xh = XIP_CACHE_HITS, xm = XIP_CACHE_MISSES;
+    uint64_t xpi = XIP_PREF_ISSUED, xph = XIP_PREF_HITS;
+    uint64_t xpct = (xh + xm) ? ((xh * 1000ULL) / (xh + xm)) : 0ULL;
+    con_puts("\nXIP_CACHE_KB=32 XIP_CACHE_HITS="); con_put_u64(xh);
+    con_puts(" XIP_CACHE_MISSES="); con_put_u64(xm);
+    con_puts(" XIP_CACHE_PCT="); con_put_u64(xpct / 10ULL); con_putc('.'); con_put_u64(xpct % 10ULL);
+    con_puts("% XIP_PREF_ISSUED="); con_put_u64(xpi);
+    con_puts(" XIP_PREF_HITS="); con_put_u64(xph);
+    con_puts("\nAXI4_SMART_HUB_TXNS="); con_put_u64(HUB_TXN_CNT);
+    con_puts(" HUB_ERRS="); con_put_u64(HUB_ERR_CNT);
+    con_puts(" HUB_TIMEOUT="); con_put_u64(HUB_STATUS & 1ULL);
+
     uint16_t lcol = 0, lrow = 0; uint32_t lbgr = 0;
     st7735s_get_offset(&lcol, &lrow, &lbgr);
     con_puts("\nLCD_OFF col="); con_put_u64(lcol); con_puts(" row="); con_put_u64(lrow); con_puts(" bgr="); con_put_u64(lbgr);
@@ -559,6 +582,9 @@ static void shell_exec(const char *cmd) {
     } else if (str_eq(cmd, "cmbench")) {
         g_rtos.req_cmbench = 1U;
         con_puts("[OK] cmbench queued\n");
+    } else if (str_eq(cmd, "cmfast")) {
+        g_rtos.req_cmbench = 2U;
+        con_puts("[OK] cmfast queued\n");
     } else if (str_eq(cmd, "cachebench")) {
         g_rtos.req_cachebench = 1U;
         con_puts("[OK] cachebench queued\n");

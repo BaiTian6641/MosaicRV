@@ -157,6 +157,9 @@ module mcu_chimera_ucode_seq (
     logic [1:0]  m_sz2_v;
     logic [2:0]  m_f3_v;
     logic [31:0] m_imm32_v;
+    logic        is_c_step_v;
+    logic [3:0]  bbank_v;
+    logic [4:0]  breg_v;
 
     uop_valid_o    = 1'b0;
     uop_insn32_o   = 32'h0000_0013; // ADDI x0, x0, 0 (NOP)
@@ -181,6 +184,9 @@ module mcu_chimera_ucode_seq (
     m_sz2_v      = cur_ir_i[23:22];
     m_f3_v       = {1'b0, m_sz2_v};
     m_imm32_v    = 32'd0;
+    is_c_step_v  = 1'b0;
+    bbank_v      = BANK_WORK;
+    breg_v       = REG_ZERO;
 
     unique case (c0_f3_c)
       // ---------------------------------------------------------------------
@@ -561,7 +567,6 @@ module mcu_chimera_ucode_seq (
                   uop_cap_sh_o     = 1'b1;
                 end else begin
                   // Shift execution step(s) using exact sh_eff_v (imm5 or captured sh_amt_i)
-                  logic is_c_step_v;
                   is_c_step_v = g_setfl_c && (g_uimm_c ? (step_i == 4'd0) : (step_i == 4'd1));
                   uop_sb_o.r1_bank = BANK_GREG;
                   if (sh_eff_v == 8'd0) begin
@@ -672,8 +677,6 @@ module mcu_chimera_ucode_seq (
               uop_insn32_o     = rv_enc_r(7'b0000000, g_rb_c, g_ra_c, 3'b000, REG_T0, mosaic_pkg::OP_32);
               uop_is_last_o    = 1'b0;
             end else begin
-              logic [3:0] bbank_v;
-              logic [4:0] breg_v;
               bbank_v = (cur_ir_i[26:24] == 3'd1) || (cur_ir_i[26:24] == 3'd3) ? BANK_WORK : BANK_GREG;
               breg_v  = (cur_ir_i[26:24] == 3'd1) ? REG_T0
                       : (cur_ir_i[26:24] == 3'd3) ? REG_ZERO : g_ra_c;

@@ -10,19 +10,19 @@
 #define REG64(addr) (*(volatile uint64_t *)(uintptr_t)(addr))
 
 // ============================================================================
-// 1. Exact Core Clock & Timing Constants (`ODIV0=50` -> 25.000000 MHz exact)
+// 1. Exact Core Clock & Timing Constants (`ODIV0=60` -> 20.833333 MHz exact)
 // ============================================================================
-#define SYS_CLK_HZ          25000000ULL
+#define SYS_CLK_HZ          20833333ULL
 #define WASM_WDT_QUOTA      2048ULL
 #define WASM_RENDER_WDT     50000000ULL
 
 #ifdef SIM_FAST_TIMING
-#define RTOS_TICK_CYCLES    6250ULL
+#define RTOS_TICK_CYCLES    5208ULL
 #define LCD_RESET_DELAY_CYC 32ULL
 #define SW_WDT_DEADLINE_MS  4ULL
 #else
-#define RTOS_TICK_CYCLES    25000ULL
-#define LCD_RESET_DELAY_CYC 125000ULL
+#define RTOS_TICK_CYCLES    20833ULL
+#define LCD_RESET_DELAY_CYC 104167ULL
 #define SW_WDT_DEADLINE_MS  250ULL
 #endif
 
@@ -123,6 +123,18 @@
 #define ICACHE_HITS         REG64(0x10050078ULL) // 32 KiB L1 I-Cache 64b fetch hits
 #define ICACHE_MISSES       REG64(0x10050080ULL) // 32 KiB L1 I-Cache 32B line fills
 
+// 32 KiB Hardware XIP Cache + Next-Line Stream Prefetcher & AXI4 Smart Bus Hub PMUs
+#define XIP_CACHE_HITS      REG64(0x10050088ULL) // R: XIP cache hits; W: bit0=clr XIP+Hub ctrs, bit1=flush XIP
+#define XIP_CACHE_MISSES    REG64(0x10050090ULL) // R: XIP cache demand misses
+#define XIP_PREF_ISSUED     REG64(0x10050098ULL) // R: Autonomous next-line prefetches issued
+#define XIP_PREF_HITS       REG64(0x100500A0ULL) // R: Demand hits served/promoted from prefetched lines
+#define HUB_TXN_CNT         REG64(0x100500A8ULL) // R: AXI4 Smart Bus Hub completed transactions
+#define HUB_ERR_CNT         REG64(0x100500B0ULL) // R: AXI4 Smart Bus Hub SLVERR/DECERR count
+#define HUB_STATUS          REG64(0x100500B8ULL) // R: bit0=sticky watchdog timeout_alert_o
+
+static inline void xip_clear_pmu(void)   { XIP_CACHE_HITS = 1ULL; }
+static inline void xip_flush_cache(void) { XIP_CACHE_HITS = 2ULL; }
+
 // Hardware SPI Flash XIP Read-Only Window & Stage-0 BootROM Handoff (`0x8000_3F00`)
 #define XIP_FLASH_BASE      0x20000000ULL
 #define XIP_CHM5_ADDR       0x20580000ULL
@@ -164,19 +176,31 @@ static inline uint32_t l2_get_lat(void) {
 }
 
 static inline void l2_flush_wb(void) {
+    uint64_t mie_saved;
+    __asm__ volatile("csrrci %0, mstatus, 8" : "=r"(mie_saved));
     l2_wait_idle();
     uint64_t keep = L2_CTRL & 0x00000F01ULL;
     L2_CTRL = keep | (1ULL << 1);
     l2_wait_idle();
+    if (mie_saved & 8ULL) __asm__ volatile("csrsi mstatus, 8");
 }
 
 static inline void l2_set_cfg(uint32_t en, uint32_t lat_cyc, uint32_t clr_ctrs) {
-    if (!en) l2_flush_wb();
-    else     l2_wait_idle();
+    uint64_t mie_saved;
+    __asm__ volatile("csrrci %0, mstatus, 8" : "=r"(mie_saved));
+    if (!en) {
+        l2_wait_idle();
+        uint64_t keep = L2_CTRL & 0x00000F01ULL;
+        L2_CTRL = keep | (1ULL << 1);
+        l2_wait_idle();
+    } else {
+        l2_wait_idle();
+    }
     L2_CTRL = ((uint64_t)(en & 1U)) |
               ((uint64_t)(lat_cyc & 0xFU) << 8) |
               ((uint64_t)(clr_ctrs & 1U) << 24);
     l2_wait_idle();
+    if (mie_saved & 8ULL) __asm__ volatile("csrsi mstatus, 8");
 }
 
 static inline void l2_set_en(uint32_t en, uint32_t clr_ctrs) {

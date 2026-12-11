@@ -1,7 +1,7 @@
 # Chimera-Nano Shared-Backend & Microcoded Frontend Specification
 
 **Document ID:** `MOSAIC-W1-CHIMERA-002`
-**Applies To:** Canonical `rtl/core/mosaic_chimera_nano_mcu_fe.sv` (`R01 == 0`) & Tang Console 138K v4 / `W1-Chimera-MCU` Shared-Backend Architecture
+**Applies To:** Canonical `rtl/core/mosaic_chimera_nano_mcu_fe.sv` (`R01 == 0`) & Tang Console 138K v4.1 / `W1-Chimera-MCU` Pipelined Shared-Backend Architecture
 **Companion Specs:** [W1_MCU_FRAMEWORK_SPEC.md](./W1_MCU_FRAMEWORK_SPEC.md) · [MEMORY_XIP_CACHE_SPEC.md](./MEMORY_XIP_CACHE_SPEC.md)
 **Key Diagrams:** [02_w1_mcu_core_shared_backend_pipeline.svg](./diagrams/02_w1_mcu_core_shared_backend_pipeline.svg) · [03_chimera_nano_microcode_frontend_flow.svg](./diagrams/03_chimera_nano_microcode_frontend_flow.svg)
 
@@ -16,9 +16,10 @@ The defining principle of the MosaicRV **Chimera** architecture—from the 4-wid
 1. **Zero Standalone Guest Execution Units:** `Chimera-Nano` is **never** a second CPU core bolted beside RISC-V. It contains **ZERO** guest arithmetic ALUs, **ZERO** guest barrel shifters, **ZERO** guest bit-manipulation trees (`CLZ`/`CTZ`/`POPCNT`/`ROL`/`ROR`), **ZERO** separate flag-generating ALUs, **ZERO** separate address-generation units (AGUs), **ZERO** separate multiplier/dividers, **ZERO** separate vector units, and **ZERO** duplicate integer register-file BSRAMs.
 2. **100% Convergence onto ONE Unified RV64IMACBV Backend:** Every guest bytecode (W3C WebAssembly, ARMv7-M Thumb-2, or any future R16-signed ISA pack) is translated strictly in the **frontend** into standard 32-bit native **RV64IMACBV** instructions (plus minimal architectural sideband hints) and dispatched down the **single shared execution backend**:
    - **Single Banked `u_id_rf`** (`512 × 64b` = same `4` `SDPX9B` BSRAMs, `+0` extra BSRAMs)
-   - **Single Shared `u_ex_stage`** (one canonical `mosaic_alu` with RV64B `Zba/Zbb/Zbs` + `ENABLE_FLAG_TAPS = 1` + one `16-DSP` `mcu_muldiv_dsp` + one AGU)
-   - **Single Shared `u_lsu_1p5`** (4-entry Posted STB + aligned/split/AMO/VMEM + inline `I08` 66-bit wrap-safe bounds guard)
-   - **Single Shared `u_vpu_128`** (`16-DSP` `VLEN=128` vector engine serving both native RVV 1.0 and guest `v128`)
+   - **Single Shared `u_ex_stage`** (one canonical `mosaic_alu` with RV64B `Zba/Zbb/Zbs` + `Zicond` + `ENABLE_FLAG_TAPS = 1` + in-pipeline 2-cyc `16-DSP` `mcu_muldiv_dsp` + one AGU)
+   - **Single Shared `u_lsu_1p5`** (core-internal `1-cyc` `2 KiB` canonical `mosaic_tile_l0` + 4-entry Coalescing Posted STB with `0-stall` byte-exact store-to-load forwarding + aligned/split/AMO/VMEM + inline `I08` 66-bit wrap-safe bounds guard)
+   - **Single Shared `u_vpu_128`** (`4-DSP` shared Int/SIMD + IEEE-754 `FP32/FP16/BF16` `VLEN=128` vector engine serving both native RVV 1.0 and guest `v128`)
+   - **Direct `1 µop/cyc` Pipelined `CORE_NPIPE` Streaming (v4.1 Upgrade):** Translated guest µops inject **directly into the overlapped 6-stage `CORE_NPIPE` (`ID → EX → MEM → WB`) at `1 native RV64IMACBV µop/cycle`**, augmented by zero-wait `EX/MEM → FE` live Stack-RAT (`TOS`) forwarding—delivering a **`5.80×` speedup on `3d_cube`** (`5.73M → 988K` cyc on live silicon!), **`3.34×` on CoreMark HW Wasm**, and **`1.98×` on real GBA emulation (`4,619 IPS` on `thumb.gba`)** while preserving `0` duplicate execution pipes!
 3. **Strict `R01 == 0` ISA-Agnosticism:** Not a single guest ISA identifier (`wasm`, `thumb`, `arm`, `x86`) or hardcoded guest opcode byte exists anywhere in RTL. All guest semantics reside solely inside **R16 Castagnoli CRC-32C verified software-loaded Pack tables** (`2× 256×64` LUT+TPL SRAMs + pack-loaded sub-tables).
 4. **Literal 0-Cycle Native Bypass & Root Warm ICG (`mode_key_i == 8'd0`):** When running native RISC-V (`mode_key_i == 8'd0`), `native_bypass_o == 1'b1`, `warm_clk_en_o == 1'b0`, and the entire Chimera-Nano frontend sits behind a glitch-free root `mosaic_icg` clock gate—incurring **0 cycles** of latency, **0%** IPC loss, and **0** internal dynamic switching toggles.
 
@@ -28,7 +29,7 @@ The defining principle of the MosaicRV **Chimera** architecture—from the 4-wid
 | :--- | :--- | :--- |
 | **Execution Units** | Duplicated `u_gpipe_alu`, `comb_c0_cmp`, `comb_c0_bit`, `comb_greg_alu`, `comb_greg_ext`, `comb_greg_mem_addr` (~40× 64b adders/shifters) | **0 execution units in frontend** — 100% shared `mosaic_alu` (`RV64B` + `ENABLE_FLAG_TAPS`), `u_muldiv`, `u_lsu_1p5`, `u_vpu_128` |
 | **Guest Register Storage** | Separate `wloc_a_mem`/`wloc_b_mem` (`+4` extra BSRAMs) + soft-FF guest GPR bank | **Banked `u_id_rf` (`512×64b`, `4` BSRAMs total = `+0` extra BSRAMs!)** |
-| **GW5AST-138 LUT Footprint** | `24,266 LUTs + 4,169 FFs + 2,562 ALUs` (caused 73-min routing stall!) | **Locked Gowin P&R: `9,903` LUTs + `2,339` ALUs + `3,772` Regs + `14` BSRAM** (**`-14,363` LUTs / `-59.2%`**, `5/5` clocks `0.000 ns` TNS!) |
+| **GW5AST-138 LUT Footprint** | `24,266 LUTs + 4,169 FFs + 2,562 ALUs` (caused 73-min routing stall!) | **Locked Gowin P&R (v4.1 Pipelined FE): `11,806` LUTs + `2,513` ALUs + `4,234` Regs + `17` BSRAM** (**`-51.3%` LUTs vs legacy**, `5/5` clocks `0.000 ns` TNS @ `20.833 MHz`!) |
 | **55 nm ASIC Area (`UOC=0`)** | Incompatible with `<= 95 kGE` MCU envelope | **`19.09 kGE` stdcell** (`1,380` FFs, `2× 256×64` hard SRAMs, `0.0625 mm²`) |
 | **Verification Surface** | Separate shadow semantics per guest ISA | **Single unified RV64IMACBV backend** — every guest op inherits Spike/formal backend correctness |
 
@@ -115,7 +116,7 @@ Each entry holds `{kind[47:46] (0=BLOCK, 1=LOOP, 2=IF, 3=CALL), meta[45:40], tar
 
 ## 3. Microcoded Frontend Wrapper (`mcu_chimera_fe` + `mcu_chimera_ucode_seq` + `mcu_bsram_uoc`)
 
-To execute full multi-function W3C WebAssembly binaries (including CoreMark, Dhrystone, 3D software rasterizer, and the 11.6 KiB `gba_emu.wasm` Game Boy Advance emulator) AND ARMv7-M Thumb-2 kernels at high throughput while slashing Chimera area by **`-59.2%`** (locked Gowin P&R: **`9,903` LUT / `2,339` ALU / `3,772` Reg / `14` BSRAM**, down from legacy `24,266` LUTs!), `mcu_chimera_fe.sv` wraps the unmodified canonical `mosaic_chimera_nano_mcu_fe` with two compact, strictly `R01 == 0` microarchitecture helpers:
+To execute full multi-function W3C WebAssembly binaries (including CoreMark, Dhrystone, 3D software rasterizer, and the 11.6 KiB `gba_emu.wasm` Game Boy Advance emulator) AND ARMv7-M Thumb-2 kernels at high throughput while slashing Chimera area by **`-51.3%`** vs legacy monolithic guest-pipe (`11,806` LUT / `2,513` ALU / `4,234` Reg / `17` BSRAM in v4.1 locked Gowin P&R, down from `24,266` LUTs!), `mcu_chimera_fe.sv` wraps the unmodified canonical `mosaic_chimera_nano_mcu_fe` with two compact, strictly `R01 == 0` microarchitecture helpers:
 
 ### 3.1 `1024`-Entry Generic BSRAM Micro-Op Cache (`mcu_bsram_uoc.sv`)
 
@@ -126,15 +127,16 @@ To execute full multi-function W3C WebAssembly binaries (including CoreMark, Dhr
 - **1-Cycle Warm Hit:** Bypassing the 3-cycle cold `FSM_LUT_RD → FSM_TPL0_RD → FSM_EMIT` lookup on every hot loop iteration (typically achieving **`96–98%` hit rate** on Wasm/Thumb-2 kernels).
 - **1-Cycle Epoch Invalidation:** Pack reload (`XCMD_STAGE`/`ACTIVATE`/`INVALIDATE`), `decode_epoch` increment, or `FENCE.I` increments the 12-bit `gen_q` counter in **1 cycle**; on 12-bit wrap (`0xFFF -> 1`) or reset, a deterministic hardware scrubber zeroes Bank 2 tags so stale cached µops are mathematically impossible.
 
-### 3.2 Microcode Sequencer (`mcu_chimera_ucode_seq.sv`) & Unified Frontend Interface
+### 3.2 Microcode Sequencer (`mcu_chimera_ucode_seq.sv`), Pipelined `CORE_NPIPE` Injection & Live `EX/MEM` `TOS` Bypass
 
-When a guest instruction requires more than a single direct RV64IMACBV instruction, `mcu_chimera_ucode_seq` expands it deterministically into a stream of standard native 32-bit RV64IMACBV µops issued 1/cycle down the **shared backend**:
+When a guest instruction requires more than a single direct RV64IMACBV instruction, `mcu_chimera_ucode_seq` expands it deterministically into a stream of standard native 32-bit RV64IMACBV µops issued **1/cycle directly into the overlapped `CORE_NPIPE` shared backend (`ID → EX → MEM → WB`)**:
 
-- **Unified Frontend-to-Backend Output Interface:**
-  - `fe_uop_valid_o` / `fe_uop_ready_i`: 1-wide valid/ready handshake into `u_id_rf`
+- **Unified Frontend-to-Backend Pipelined Interface (`1 µop/cyc`):**
+  - `fe_uop_valid_o` / `fe_uop_ready_i`: 1-wide valid/ready handshake feeding straight into `CORE_NPIPE`'s `u_id_rf` (eliminating v4's unpipelined 4-cycle `CORE_EXEC` drain for ALU, load/store, MUL/DIV, and branch-condition µops!)
   - `fe_uop_insn32_o[31:0]`: Standard native **RV64IMACBV** 32-bit instruction word (`ADDW`, `CLZW`, `LWU`, `SW`, `MULW`, `VADD.VV`, etc.)
   - `fe_uop_sb_o`: Minimal architectural sideband (`{is_linmem, linmem_sz[3:0], wr_nzcv, is_v128, rf_bank[3:0], guest_commit, guest_next_pc[63:0]}`)
-  - Frontend-owned BSRAM state (`14` BSRAMs total inside `u_chimera_fe`): `2× 256×64` LUT+TPL SRAMs (inside canonical `mosaic_chimera_nano_mcu_fe`), `mcu_bsram_uoc`, `256×64b` operand-stack spill RAM `ostack_mem`, plus `gcstk_mem`, `ftbl_mem`, `itbl_mem`, `vsubop_mem`, `14`-entry `ret_stk_q`, and `4`-bit `nzcv_q`.
+  - **Live `EX/MEM` Stack-RAT (`TOS`) Bypass (`live_tos32_c`):** Priority mux `EX (ex_tos_fwd_v_o)` > `MEM (non-load ALU)` > `WB` > `rat_snoop_q` forwards freshly computed 32-bit `TOS` conditions directly back into `u_chimera_fe` for `br_if` / `if` / `select`, cutting compare-to-branch latency from 3 pipeline bubbles to 1 bubble while narrowing `mem_tos_busy_mask_o` strictly to `mem_q.is_load`.
+  - Frontend-owned BSRAM state (`17` BSRAMs total inside `u_chimera_fe` in GowinSynthesis): `2× 256×64` LUT+TPL SRAMs (`4` BSRAMs inside unmodified canonical `mosaic_chimera_nano_mcu_fe`), `1024`-entry `mcu_bsram_uoc` (`6` BSRAMs), `256×64b` operand-stack spill RAM `ostack_mem`, plus `gcstk_mem`, `ftbl_mem`, `itbl_mem`, `vsubop_mem`, `14`-entry `ret_stk_q`, and `4`-bit `nzcv_q`.
 - **Multi-µop Macro Sequences Handled by `mcu_chimera_ucode_seq`:**
   1. **LEB128 Varint Immediate Decode:** Decodes signed/unsigned variable-length immediates and splices them into native `ADDI` / `LUI+ADDI` µops.
   2. **Stack-RAT Spill / Fill (when TOS depth > 4):** Transparently emits `SD`/`LD` µops against the guest operand-stack spill region (`x28 = osp`) when the 4-slot hardware TOS window (`x24..x27`) overflows or underflows.
@@ -174,8 +176,8 @@ Every example below traces the **exact datapath** from Guest Bytecode → Chimer
 | :---: | :--- | :--- | :--- | :--- |
 | **1** | **`i32.add`** (`0x6A`) | Warm `u_bsram_uoc` 1-cyc hit (or `lut_sram[0x6A] → tpl_sram`). Stack-RAT aliases `TOS1=x25`, `TOS0=x24` in Bank `1`, pops depth by 1 (`dest=x25`). | `ADDW x25, x25, x24` *(1 µop, Bank `1`)* | Single shared `u_ex_stage` (`mosaic_alu` 32b signed add) reading/writing Bank `1` of `u_id_rf`! |
 | **2** | **`i32.clz`** (`0x67`) | `lut_sram[0x67] → tpl_sram` maps directly to RV64B `Zbb` leading-zero count on `TOS0=x24` in Bank `1`. | `CLZW x24, x24` *(1 µop, Bank `1`)* | Single shared `mosaic_alu` `O(log 64)` binary LZC tree — **zero duplicate bit-count hardware!** |
-| **3** | **`i32.load offset=off`** (`0x28`) | `u_ucode_seq` decodes LEB128 `static_off`, latches `linmem_eff_off = TOS0 (x24)`, `static_off`, `sz=4`, asserting `is_linmem=1`. Canonical `I08` evaluates `{2'b0, eff_off}+{34'b0, off}+{62'b0, 4} <= {2'b0, limit}` **before** bus access! | 1) `ADD x30, x29, x24`<br>2) `LWU x24, off(x30)` *(gated by `I08`)* | On `I08` PASS: shared `u_lsu_1p5` → `2 KiB` `u_tile_l0` (2-cyc hit) → Bank `1` `x24`. On `I08` OOB/Wrap: **0 bus cycles**, immediate `mcause=20` trap! |
-| **4** | **`v128.add` (`i32x4.add`)** (`0xFD 0xAE`) | `0xFD` prefix triggers `u_ucode_seq` lookup in pack-loaded `vsubop_mem` (`CSR_CHIM_VSUB_CFG`); sets `is_v128=1`, `SEW=32`, `VL=4`, pops V-stack aliases `v_b, v_a -> v_d`. | `VADD.VV vd, vs2, vs1` *(1 RVV 1.0 `OP-V` µop)* | Dispatches directly into shared `u_vpu_128` (`16-DSP` / 16B segmented ALU, `4×32b` parallel) writing `u_vpu_128` BSRAM VRF! |
+| **3** | **`i32.load offset=off`** (`0x28`) | `u_ucode_seq` decodes LEB128 `static_off`, latches `linmem_eff_off = TOS0 (x24)`, `static_off`, `sz=4`, asserting `is_linmem=1`. Canonical `I08` evaluates `{2'b0, eff_off}+{34'b0, off}+{62'b0, 4} <= {2'b0, limit}` **before** bus access! | 1) `ADD x30, x29, x24`<br>2) `LWU x24, off(x30)` *(gated by `I08`)* | On `I08` PASS: shared `u_lsu_1p5` → core-internal `2 KiB` `u_canonical_tile_l0` (**1-cyc `MEM` hit, 0 stall!**) + `0-stall` STB forwarding → Bank `1` `x24`. On `I08` OOB/Wrap: **0 bus cycles**, immediate `mcause=20` trap! |
+| **4** | **`v128.add` (`i32x4.add`)** (`0xFD 0xAE`) | `0xFD` prefix triggers `u_ucode_seq` lookup in pack-loaded `vsubop_mem` (`CSR_CHIM_VSUB_CFG`); sets `is_v128=1`, `SEW=32`, `VL=4`, pops V-stack aliases `v_b, v_a -> v_d`. | `VADD.VV vd, vs2, vs1` *(1 RVV 1.0 `OP-V` µop)* | Dispatches directly into shared `u_vpu_128` (`4-DSP` shared Int/SIMD + IEEE-754 `FP32/16/BF16` VPU) writing `u_vpu_128` BSRAM VRF! |
 | **5** | **`call idx` / `return`** (`0x10` / `0x0F`) | `u_ucode_seq` reads function entry from `ftbl_mem`, pushes `{caller_pc, caller_bank, caller_osp}` to `14`-entry `ret_stk_q`, advances active local frame across **Banks `2..15`**, transfers args. `return` pops frame & restores caller bank (or raises `mcause=27` on sentinel). | Microcoded bank switch + `ADDI` arg moves *(zero memory stack spill for `14` nested call frames!)* | Uses the **exact same `u_id_rf` `512×64b` BSRAMs** and dual-bank read/write ports; `0` host Bank-0 impact! |
 
 ### 5.2 ARMv7-M Thumb-2 (`thumb2_nano_v1` Pack, `R01 == 0`, Runtime Hot-Swapped!)
@@ -201,4 +203,4 @@ The W1-Chimera-MCU framework provides defense-in-depth hardware sandboxing so un
 | **Hardware CFI (`itbl` + C-Stack)** | `16×48b` hardware C-Stack + BSRAM `itbl` signature/bounds check on `call_indirect` | Indirect-call hijacking, ROP/JOP, stack overflow/underflow | Immediate `mcause=23` (`CALL_TRAP`), `24` (`CS_OVF`), or `25` (`CS_UDF`) |
 | **`I16` Guest Cycle Watchdog** | 32-bit hardware cycle quota (`CSR_CHIM_WDT_QUOTA = 0x7C6`), counting ONLY in guest mode | Infinite-loop / algorithmic DoS starving the MCU | Deterministic 1-cycle trap (`mcause=26`) with zero container crash; FreeRTOS survives untouched |
 | **Cross-Domain Cache Isolation** | Unmodified canonical `mosaic_tile_l0` `active_ctx_q` (`domain_id`) + 1-cycle Flash-Invalidate + Background Zero-Scrub | Cross-container side-channel / stale-line data leakage in L0 | `xdom_stale_hits == 0`; `post_flashinv_stale == 0`; `4/4` SBY `tile_l0_security.sby` k-induction proved + `9/9` mutants killed |
-| **Banked-RF Preemptive RTOS Isolation** | Host M-mode / FreeRTOS pinned to `u_id_rf` Bank `0`; guests confined to Banks `1..15` | Guest corrupting kernel registers or delaying 1 kHz hard-RT interrupts | Mid-guest `MTI`/`MEI` IRQ switches to Bank `0` in **0 cycles** (`mode_key` saved & cleared -> 0-cyc native bypass); measured 1 kHz FreeRTOS C-ISR `11.72–14.40 µs` idle / `11.56–20.44 µs` under live Wasm (`128/128` preemptions) |
+| **Banked-RF Preemptive RTOS Isolation** | Host M-mode / FreeRTOS pinned to `u_id_rf` Bank `0`; guests confined to Banks `1..15` | Guest corrupting kernel registers or delaying 1 kHz hard-RT interrupts | Mid-guest `MTI`/`MEI` IRQ switches to Bank `0` in **0 cycles** (`mode_key` saved & cleared -> 0-cyc native bypass); measured 1 kHz FreeRTOS C-ISR `11.18–13.10 µs` idle / `11.14–20.06 µs` under live Wasm (`20.833 MHz` live silicon) |

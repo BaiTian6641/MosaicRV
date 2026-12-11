@@ -639,15 +639,15 @@ def build_diagram_01() -> SvgCanvas:
     c = SvgCanvas(
         1760,
         1140,
-        "W1-Chimera-MCU / Tang Console 138K v4 — Modular SoC Architecture",
-        "3-Layer Processor Framework (rtl/mcu_core · rtl/mem · rtl/soc) • GW5AST-LV138 FPGA Prototype ↔ 55nm / 130nm MR-MCU-1 ASIC",
-        "W1-Chimera-MCU and Tang Console 138K v4 Full SoC and Peripheral Architecture",
+        "W1-Chimera-MCU / Tang Console 138K v4.1 — Modular SoC Architecture",
+        "Split-Channel AXI4 Crossbar • 32 KiB 2-Way XIP$ + Prefetch • Core-Internal L0 + 256b L2 CWF • Pipelined Chimera-Nano FE",
+        "W1-Chimera-MCU and Tang Console 138K v4.1 Full SoC and Peripheral Architecture",
     )
     c.add_kpi_pills([
         ("★ Cyan Border = MosaicRV Innovation", "cyan"),
-        ("25.000 MHz · 5/5 Clocks 0 TNS", "emerald"),
-        ("72.7K Logic · 174 BSRAM · 32 DSP", "violet"),
-        ("1 GiB DDR3 + 8 MiB XIP", "amber"),
+        ("20.833 MHz · 5/5 Clocks 0 TNS", "emerald"),
+        ("91.1K Logic · 228 BSRAM · 20 DSP", "violet"),
+        ("AXI4 Hub + 32K XIP$ + 1 GiB DDR3", "amber"),
     ])
 
     # ---- Top-Left: Hard PLL & Clocking ----
@@ -658,17 +658,17 @@ def build_diagram_01() -> SvgCanvas:
         theme="slate",
         badge="5 Clocks",
     )
-    c.card(50, 148, 266, 52, "Board Oscillator (V22)", [("50.000 MHz (Fmax 281M) -> 1250M VCO", True, None)], theme="slate", sub=True)
-    c.card(50, 208, 266, 56, "clk_sys_pll (ODIV0 = 50)", [("25.000 MHz (Fmax 25.005M) · Core/WB", True, "#6ee7b7")], theme="emerald", sub=True, tag="40.0 ns")
-    c.card(50, 272, 266, 52, "clk_usb_48m (ODIV1 = 26)", [("48.077 MHz (Fmax 53.6M) · USB 1.1 FS", True, None)], theme="blue", sub=True)
-    c.card(50, 332, 266, 58, "DDR3 PHY / UI Clocks (ODIV2 = 4)", [("ddr_mem_clk 312.5 MHz (DDR3-625)", True, "#fde68a"), ("ddr_ui_clk 78.125 MHz (Fmax 105.1M)", True, None)], theme="amber", sub=True)
+    c.card(50, 148, 266, 52, "Board Oscillator (V22)", [("50.000 MHz (Fmax 231M) -> 1250M VCO", True, None)], theme="slate", sub=True)
+    c.card(50, 208, 266, 56, "clk_sys_pll (ODIV0 = 60)", [("20.833 MHz (Fmax 20.841M) · Core/AXI", True, "#6ee7b7")], theme="emerald", sub=True, tag="48.0 ns")
+    c.card(50, 272, 266, 52, "clk_usb_48m (ODIV1 = 26)", [("48.077 MHz (Fmax 58.0M) · USB 1.1 FS", True, None)], theme="blue", sub=True)
+    c.card(50, 332, 266, 58, "DDR3 PHY / UI Clocks (ODIV2 = 4)", [("ddr_mem_clk 312.5 MHz (DDR3-625)", True, "#fde68a"), ("ddr_ui_clk 78.125 MHz (Fmax 96.1M)", True, None)], theme="amber", sub=True)
     c.card(50, 398, 266, 62, "Reset & Async CDC", [("255-cyc POR + 2s Dual-Button Soft-Reset", False, None), ("2-FF Toggle CDC (Core <-> DDR3/USB)", True, "#cbd5e1")], theme="rose", sub=True)
 
     # ---- Top-Right: Layer 1 Modular MCU Core ----
     r_core = c.region(
         352, 98, 1368, 376,
-        "Layer 1: Modular W1-MCU Core (rtl/mcu_core/ · mcu_core_top)",
-        "One Unified RV64IMACBV Execution Backend + Pure R01 == 0 Microcoded Chimera-Nano Frontend • Honest MISA 0x8000_0000_0000_1105",
+        "Layer 1: Modular W1-MCU Core (rtl/mcu_core/ · mcu_core_top · 95 BSRAMs)",
+        "Dual-Issue CORE_NPIPE (RV64IMACB + Zicond) + Tightly-Coupled 2K Tile-L0 + Pipelined Chimera-FE • MISA 0x8000_0000_0000_1107",
         theme="blue",
         badge="R01 == 0",
     )
@@ -678,8 +678,8 @@ def build_diagram_01() -> SvgCanvas:
         368, 148, 294, 88,
         "mcu_if_stage (IF1 / IF2)",
         [
-            ("16B NPIPE Stream + 16B Guest IBUF", False, None),
-            ("RVC 16b/32b Aligner · Port-A 0-wait BRAM", True, None),
+            ("0-Bubble IF1 BPU Taken Redirect!", False, "#6ee7b7"),
+            ("4-Beat AXI4 AR/R I$ Refill + Guest IBUF", True, None),
         ],
         theme="emerald",
         tag="6-Stage",
@@ -690,7 +690,7 @@ def build_diagram_01() -> SvgCanvas:
         [
             ("1024 × 32B Direct-Mapped · 17 BSRAMs", True, "#fde68a"),
             ("1-cyc Hit · 1-cyc FENCE.I · 64b PMUs", False, None),
-            ("Runs Native C & wasm3 at 1.0 IPC on XIP", False, "#bae6fd"),
+            ("Backed by 32 KiB 2-Way XIP$ + Prefetch", False, "#bae6fd"),
         ],
         theme="amber",
         innov=True,
@@ -699,11 +699,11 @@ def build_diagram_01() -> SvgCanvas:
     )
     c_bpu = c.card(
         368, 358, 294, 102,
-        "mcu_bpu (Branch Predictor)",
+        "mcu_bpu (IF1 Zero-Bubble BPU)",
         [
             ("128-BTB (51b, 2 SDPX9B) + 256-GShare BHT", True, None),
-            ("4-Entry Spec + Arch Shadow RAS", False, None),
-            ("256-cyc POR Scrub · 64b Pred/Mispred PMU", True, "#a7f3d0"),
+            ("0-cyc IF1 Taken Hit · 2-cyc EX Mispred", False, "#6ee7b7"),
+            ("4-RAS · 256-cyc Scrub · 92–97% Accuracy", True, "#a7f3d0"),
         ],
         theme="emerald",
         sub=True,
@@ -714,7 +714,7 @@ def build_diagram_01() -> SvgCanvas:
     r_chim = c.region(
         694, 146, 360, 314,
         "★ Chimera-Nano Frontend",
-        "Pure Microcode (9,903 LUT · 14 BSRAM · 0 ALUs)",
+        "Pipelined 1 µop/c -> CORE_NPIPE (17 BSRAM · 0 ALUs)",
         theme="cyan",
         innov=True,
         badge="mode_key!=0",
@@ -741,7 +741,7 @@ def build_diagram_01() -> SvgCanvas:
     c_uoc = c.card(
         708, 324, 332, 58,
         "mcu_bsram_uoc (1024-Entry UOC)",
-        [("3× SDPX9B · 1-cyc Hit (96–98%) · 1-cyc Flush", True, None)],
+        [("6 BSRAM · 1-cyc Hit (96–99%) + EX/MEM TOS Fwd", True, None)],
         theme="cyan",
         sub=True,
         align="start",
@@ -750,7 +750,7 @@ def build_diagram_01() -> SvgCanvas:
     c_seq = c.card(
         708, 390, 332, 58,
         "mcu_chimera_ucode_seq (Sequencer)",
-        [("LEB128 · TOS>4 · call/ret/itbl · 0xFD · PUSH", True, None)],
+        [("Streams 1 RV64IMACBV µop/c into CORE_NPIPE!", True, "#6ee7b7")],
         theme="cyan",
         sub=True,
         align="start",
@@ -761,7 +761,7 @@ def build_diagram_01() -> SvgCanvas:
     r_be = c.region(
         1086, 146, 618, 314,
         "ONE Unified Shared RV64IMACBV Backend",
-        "Native CORE_NPIPE + Slow CORE_EXEC + Guest CORE_GUEST Share 100%",
+        "Native CORE_NPIPE + Pipelined Guest µops Share 100% of Execution Silicon",
         theme="blue",
         badge="0 Dup Pipes",
     )
@@ -769,19 +769,19 @@ def build_diagram_01() -> SvgCanvas:
         1100, 192, 304, 80,
         "★ Banked u_id_rf (512 × 64b)",
         [
-            ("SAME 4× SDPX9B BSRAMs (+0 Extra!)", True, "#67e8f9"),
-            ("B0: Host | B1: Stack-RAT | B2..15: Frames", False, None),
+            ("4R2W Dual-Issue 16-Bank BSRAM RF", True, "#67e8f9"),
+            ("Dual RV64IMACB+Zicond Dec + 4-Tap Fwd", False, None),
         ],
         theme="cyan",
         innov=True,
-        tag="4 BSRAMs",
+        tag="16 BSRAMs",
     )
     c_ex = c.card(
         1100, 280, 304, 84,
-        "u_ex_stage + mcu_muldiv_dsp",
+        "u_ex_stage + In-Pipe MulDiv",
         [
-            ("Single mosaic_alu (5.1K LUT) + FlagTaps", False, None),
-            ("16× MULTALU27X18 3-cyc MUL + Canon DIV", True, "#ddd6fe"),
+            ("2× Canonical mosaic_alu (Pipe0+Pipe1)", False, None),
+            ("In-Pipe 2-cyc 16-DSP MUL & DIV (0 Flush!)", True, "#ddd6fe"),
         ],
         theme="blue",
         tag="16 DSPs",
@@ -789,27 +789,27 @@ def build_diagram_01() -> SvgCanvas:
     )
     c_lsu = c.card(
         1100, 372, 304, 76,
-        "mcu_lsu_1p5 (1.5-LSU) + I08 Guard",
+        "★ u_lsu_1p5 + Core-Internal 2K L0",
         [
-            ("4-Entry Posted STB · Split · RV64A/Zabha/Zacas", False, None),
-            ("Inline 66-bit Wrap-Safe I08 Bounds Fence", True, "#fda4af"),
+            ("0-Load-Use EX->MEM L0 (1.12 cyc/op!)", False, "#67e8f9"),
+            ("0-Stall STB->LD Fwd + Inline 66b I08 Guard", True, "#fda4af"),
         ],
-        theme="blue",
-        sub=True,
-        tag="I08 Guard",
-        tag_theme="rose",
+        theme="cyan",
+        innov=True,
+        tag="1.12c L0",
+        tag_theme="emerald",
     )
     c_vpu = c.card(
         1418, 192, 272, 122,
         "mcu_vpu_128 (VLEN=128)",
         [
-            ("Shared RVV 1.0 Int/SIMD + Wasm v128", False, None),
-            ("16× MULTALU27X18 Hard DSPs", True, "#fde68a"),
+            ("RVV 1.0 Int/SIMD + IEEE-754 FP32/16/BF16", False, "#6ee7b7"),
+            ("4× MULTALU27X18 Shared Int+FP DSPs!", True, "#fde68a"),
             ("4× SDPX9B VRF (32×128b) + v0 Shadow", True, None),
-            ("FP64/FP32 -> mcause=2 · vstart/vmerge OK", False, "#fda4af"),
+            ("FP64 -> mcause=2 · vputest 6/6 PASS!", False, "#fda4af"),
         ],
         theme="violet",
-        tag="16 DSPs",
+        tag="4 DSPs",
     )
     c_csr = c.card(
         1418, 324, 272, 124,
@@ -834,62 +834,63 @@ def build_diagram_01() -> SvgCanvas:
     c.wire([(1404, 408), (1418, 408)], color="#fb7185", width=1.4, end_arrow="arr-rose")
     c.wire([(330, 236), (352, 236)], color="#34d399", width=1.6, end_arrow="arr-emerald")
 
-    # ---- Middle Horizontal Spine: 2-Master Wishbone B4 Interconnect ----
+    # ---- Middle Horizontal Spine: Split-Channel AXI4 Smart Hub Crossbar ----
     c_wb = c.card(
         36, 498, 1684, 54,
-        "tang_wb_interconnect — 64-Bit Wishbone B4 Pipelined Arbiter & 10-Slave Balanced Address Decoder",
-        [("Masters: M1 ST7735S LCD DMA (Priority, 0 Underruns) > M0 MCU Core (u_lsu_1p5)  |  3-LUT Upper-32b Zero Tree  |  Unmapped -> 1-cyc wb_err", True, "#cbd5e1")],
-        theme="slate",
-        title_size=11.5,
-        body_size=9.1,
+        "★ tang_axi4_smart_hub — Split-Channel 3×8 AXI4 Crossbar (AR/R Decoupled from AW/W/B · 256-Bit L2→L0 Line-Fill Fast-Path)",
+        [("Masters: M0 I-Cache 4-Beat AR/R | M1 LSU + Posted STB AW/W/B & AR/R | M2 ST7735S Priority DMA  •  QoS Aging  •  0 HoL Blocking", True, "#bae6fd")],
+        theme="cyan",
+        innov=True,
+        title_size=11.3,
+        body_size=9.0,
     )
-    # Core LSU -> WB Interconnect
-    c.wire([(1252, 448), (1252, 498)], color="#60a5fa", width=2.2, start_arrow="arr-blue", end_arrow="arr-blue", label="M0: 64b WB Master", label_pos=(1176, 482))
+    # Core LSU -> AXI4 Smart Hub
+    c.wire([(1252, 448), (1252, 498)], color="#22d3ee", width=2.2, start_arrow="arr-cyan", end_arrow="arr-cyan", label="M0/M1: AXI4 + 256b Fill", label_pos=(1154, 482))
     # Port-A direct BRAM fast path (terminates cleanly at tang_bram_bootrom RIGHT edge x=338!)
     c.wire([(368, 174), (344, 174), (344, 678), (338, 678)], color="#34d399", width=1.8, end_arrow="arr-emerald", dashed=True, label="Port-A 64b IF (0-wait)", label_pos=(268, 570))
 
     # ---- Bottom Left: Layer 2 Split Memory & XIP Subsystem ----
     r_mem = c.region(
         36, 588, 1084, 486,
-        "Layer 2: Split Memory & XIP (rtl/mem/)",
-        "Dedicated I-Side (-103 BSRAMs) + Pure D-Side L0/L2/DDR3",
+        "Layer 2: Split Memory, 32 KiB XIP$ & 64 KiB CWF L2 (rtl/mem/)",
+        "Unified I+D 32 KiB 2-Way XIP$ + Stream Prefetcher + 256b Wide L0↔L2 CWF",
         theme="amber",
-        badge="89 Mem (174 SoC)",
+        badge="77 Mem (163 SoC)",
     )
 
-    # Row 1: I-Side Boot & HW XIP
+    # Row 1: I-Side Boot & 32 KiB Hardware XIP Cache + Prefetcher
     c_bram = c.card(
         52, 638, 286, 128,
         "tang_bram_bootrom (Stage-0)",
         [
             ("16 KiB (8 DPB): 1.8K Stage-0 + RAM", True, "#fde68a"),
             ("0x8000_0000..3FFF (.data/.bss/STG0)", True, None),
-            ("Port-A: 0-wait IF | Port-B: WB R/W", False, None),
+            ("Port-A: 0-wait IF | Port-B: AXI4 R/W", False, None),
             ("MRV4 Verify + UART Rescue Fallback", False, "#a7f3d0"),
         ],
         theme="emerald",
-        tag="-120 BSRAMs",
+        tag="8 DPB",
         tag_theme="emerald",
     )
     c_xip = c.card(
         368, 638, 378, 128,
-        "★ tang_spi_flash (Dual-Port W25Q64 XIP)",
+        "★ tang_xip_cache_prefetch (32K 2-Way)",
         [
-            ("Port-B RO HW XIP: 0x2000_0000 .. 0x207F_FFFF", True, "#67e8f9"),
-            ("Port-A MMIO: 0x1004_0000 (Auto CS# Release)", True, None),
-            ("Mode-0 0x03 @ 12.50 MHz · Continuous CS# Burst", False, None),
-            ("~210c Cold / ~137c Seq Beat · Write -> wb_err", True, "#fde68a"),
+            ("512 Sets × 2 Ways × 32B · 19 BSRAMs (1-cyc Hit!)", True, "#67e8f9"),
+            ("Serves BOTH I$ Refills & D-Side .rodata Loads!", False, "#6ee7b7"),
+            ("Autonomous L+1 (+32B) CS#-Held Stream Prefetch", False, None),
+            ("{gen8, pref, tag9} BSRAM Tags · 64b XIP$ PMUs", True, "#fde68a"),
         ],
         theme="cyan",
         innov=True,
-        tag="8 MiB XIP",
+        tag="1-cyc XIP$",
     )
     c_w25 = c.card(
         776, 638, 328, 128,
-        "Winbond W25Q64 (Off-Chip Flash)",
+        "tang_spi_flash + Winbond W25Q64",
         [
-            ("8 MiB SPI NOR · JEDEC 0xEF4017", True, "#fde68a"),
-            ("0x00_0000..57_FFFF: .fs (4.83 MiB)", True, None),
+            ("8 MiB SPI NOR · 12.50 MHz Seq Burst", True, "#fde68a"),
+            ("0x00_0000..57_FFFF: .fs (<5.5 MiB)", True, None),
             ("0x58_0000: CHM5 Wasm (0x2058_0000)", True, "#a7f3d0"),
             ("0x60_0000: MRV4 FW (0x2060_0000)", True, "#67e8f9"),
         ],
@@ -901,35 +902,36 @@ def build_diagram_01() -> SvgCanvas:
     # Row 2: D-Side 3-Tier Hierarchy
     c_l0 = c.card(
         52, 822, 260, 234,
-        "★ Canonical mosaic_tile_l0",
+        "★ Core-Internal mosaic_tile_l0",
         [
-            ("tang_tile_l0_wb_bridge (Unmodified)", True, "#67e8f9"),
+            ("Inside u_lsu_1p5 (Before AXI4 Hub!)", True, "#67e8f9"),
             ("2 KiB · SETS=16 · 2-Way · 2-Bank", True, "#fde68a"),
             ("64B Line · 32× SDPX9B BSRAMs", True, None),
-            ("2-Cycle Warm Read Hit!", False, "#6ee7b7"),
-            ("Write-Through + Store Upd-on-Hit", False, None),
-            ("active_ctx_q Domain Isolation", False, None),
+            ("1-Cycle Sync Hit in MEM (0 Stall!)", False, "#6ee7b7"),
+            ("2-Beat 256b Wide Fill -> 512b Port", False, None),
+            ("2-Bit Spatial/Reuse Conf Filter", False, None),
             ("1-cyc Flash-Inv + Zero-Scrub", True, "#fda4af"),
         ],
         theme="cyan",
         innov=True,
-        tag="2-cyc Hit",
+        tag="1-cyc Hit",
         tag_theme="emerald",
     )
     c_l2 = c.card(
         342, 822, 250, 234,
-        "tang_l2_cache_64k",
+        "★ tang_l2_cache_64k (CWF)",
         [
             ("64 KiB Direct-Mapped WB L2", True, "#fde68a"),
-            ("1024 × 64B · 33 BSRAMs", True, None),
-            ("(32 Byte-Bank Data + 1 Tag)", False, None),
-            ("Configurable L2_LAT_CYC (def 5)", True, "#67e8f9"),
-            ("-> 7-cyc Total Hit (3.5× L0)", False, None),
-            ("L2_FLUSH_WB Dirty Sweep", False, None),
-            ("64b Demand/Word/DDR3 PMUs", True, None),
+            ("1024 × 64B · 34 BSRAMs", True, None),
+            ("1 Lookup -> 2×256b Wide L0 Fill!", False, "#67e8f9"),
+            ("Critical-Word-First DDR3 Miss:", True, "#6ee7b7"),
+            ("Target 32B Half First + BG 2nd!", False, None),
+            ("0-Wait Posted Write Hit + Flush", False, None),
+            ("Config L2_LAT (def 5) · 64b PMUs", True, None),
         ],
         theme="amber",
-        tag="5-cyc Lat",
+        innov=True,
+        tag="CWF + 256b",
     )
     c_emif = c.card(
         622, 822, 232, 234,
@@ -939,7 +941,7 @@ def build_diagram_01() -> SvgCanvas:
             ("256-bit (32B) Native BL8", True, None),
             ("2 Bursts per 64B L2 Line", False, None),
             ("2-FF Req/Ack Toggle CDC:", False, None),
-            ("25.000M <-> 78.125M UI", True, "#67e8f9"),
+            ("20.833M <-> 78.125M UI", True, "#67e8f9"),
             ("312.5 MHz DDR3-625 PHY", True, None),
             ("16 EMIF BSRAMs · Soft-Reset", False, None),
         ],
@@ -965,12 +967,12 @@ def build_diagram_01() -> SvgCanvas:
     )
 
     # Memory Subsystem Interconnect Wires (zero text crossings!)
-    c.wire([(112, 552), (112, 576), (43, 576), (43, 700), (52, 700)], color="#34d399", width=1.6, start_arrow="arr-emerald", end_arrow="arr-emerald", label="WB BRAM", label_pos=(112, 570))
-    c.wire([(556, 552), (556, 638)], color="#22d3ee", width=1.8, start_arrow="arr-cyan", end_arrow="arr-cyan", label="XIP + MMIO", label_pos=(616, 570))
+    c.wire([(112, 552), (112, 576), (43, 576), (43, 700), (52, 700)], color="#34d399", width=1.6, start_arrow="arr-emerald", end_arrow="arr-emerald", label="AXI4 BRAM", label_pos=(112, 570))
+    c.wire([(556, 552), (556, 638)], color="#22d3ee", width=1.8, start_arrow="arr-cyan", end_arrow="arr-cyan", label="AXI4 XIP$", label_pos=(616, 570))
     c.wire([(746, 702), (776, 702)], color="#fbbf24", width=1.8, start_arrow="arr-amber", end_arrow="arr-amber")
-    # WB -> L0 (routed cleanly down x=354 right of Layer 2 header!)
-    c.wire([(356, 552), (356, 794), (182, 794), (182, 822)], color="#fbbf24", width=2.0, start_arrow="arr-amber", end_arrow="arr-amber", label="64b DDR3 Path (0x4000_*)", label_pos=(268, 794))
-    c.wire([(312, 939), (342, 939)], color="#fbbf24", width=2.0, start_arrow="arr-amber", end_arrow="arr-amber", label="64b", label_pos=(327, 916))
+    # AXI4 Hub -> L0/L2 (routed cleanly down x=356 right of Layer 2 header!)
+    c.wire([(356, 552), (356, 794), (182, 794), (182, 822)], color="#fbbf24", width=2.0, start_arrow="arr-amber", end_arrow="arr-amber", label="AXI4 + 256b Fill (0x4000_*)", label_pos=(262, 794))
+    c.wire([(312, 939), (342, 939)], color="#22d3ee", width=2.0, start_arrow="arr-cyan", end_arrow="arr-cyan", label="256b", label_pos=(327, 916))
     c.wire([(592, 939), (622, 939)], color="#fbbf24", width=2.2, start_arrow="arr-amber", end_arrow="arr-amber", label="256b", label_pos=(607, 916))
     c.wire([(854, 939), (884, 939)], color="#cbd5e1", width=2.2, start_arrow="arr", end_arrow="arr", label="32b", label_pos=(869, 916))
 
@@ -996,12 +998,12 @@ def build_diagram_01() -> SvgCanvas:
     )
     c.card(
         1438, 638, 266, 126,
-        "Cache & DDR3 Control MMIO",
+        "Cache, XIP$ & Hub PMU MMIO",
         [
             ("0x1005_0000 (SLV_L0)", True, "#fde68a"),
-            ("+0x00..20: L0 Ctrl/Dom/FlashInv/PMUs", True, None),
-            ("+0x40..70: L2 Ctrl/L2_LAT/Flush/PMUs", True, None),
-            ("+0x78/+0x80: 64b ICACHE_HITS/MISSES", True, "#67e8f9"),
+            ("+0x00..70: L0/L2 Ctrl, Flush & PMUs", True, None),
+            ("+0x78..A0: 64b I$ & XIP$ Hits/Pref", True, "#67e8f9"),
+            ("+0xB0..C0: AXI4 SmartHub Txns/Errs", True, "#6ee7b7"),
         ],
         theme="amber",
         sub=True,
@@ -1024,13 +1026,13 @@ def build_diagram_01() -> SvgCanvas:
         1438, 780, 266, 126,
         "ST7735S SPI LCD + DMA",
         [
-            ("0x1001_0000 (SLV_LCD + Master M1)", True, "#ddd6fe"),
+            ("0x1001_0000 (SLV_LCD + Master M2)", True, "#ddd6fe"),
             ("128×160 RGB565 · col_off=2, row_off=1", True, None),
-            ("Double-Buffered 64b WB DMA Streamer", False, None),
+            ("Double-Buffered 64b AXI4 DMA Streamer", False, None),
             ("Gap-Free 12.5 MHz SPI · LE->BE Swap", False, None),
         ],
         theme="violet",
-        tag="WB M1 DMA",
+        tag="AXI4 M2",
     )
     c.card(
         1156, 922, 266, 134,
@@ -1060,8 +1062,8 @@ def build_diagram_01() -> SvgCanvas:
     )
 
     # WB -> Peripherals, DMA M1 -> WB, IRQs -> Core (clean right channel into bottom of mcu_csr_pmu_trap)
-    c.wire([(1360, 552), (1360, 588)], color="#cbd5e1", width=1.8, start_arrow="arr", end_arrow="arr", label="64b MMIO", label_pos=(1304, 570))
-    c.wire([(1570, 588), (1570, 552)], color="#a78bfa", width=2.0, end_arrow="arr-violet", label="M1: LCD DMA", label_pos=(1632, 570))
+    c.wire([(1360, 552), (1360, 588)], color="#cbd5e1", width=1.8, start_arrow="arr", end_arrow="arr", label="AXI4-Lite", label_pos=(1304, 570))
+    c.wire([(1570, 588), (1570, 552)], color="#a78bfa", width=2.0, end_arrow="arr-violet", label="M2: LCD DMA", label_pos=(1632, 570))
     c.wire([(1720, 680), (1732, 680), (1732, 482), (1600, 482), (1600, 448)], color="#fb7185", width=1.7, end_arrow="arr-rose", dashed=True, label="MTI/MSI/MEI", label_pos=(1668, 482))
 
     c.add_legend_strip(
@@ -1070,10 +1072,10 @@ def build_diagram_01() -> SvgCanvas:
             ("cyan", "★ MosaicRV Innovation"),
             ("blue", "Unified Shared RV64 Backend"),
             ("violet", "VLEN=128 VPU / Hard DSPs"),
-            ("amber", "Memory / Cache / XIP"),
+            ("amber", "Memory / Cache / XIP$"),
             ("rose", "Security (I08/R16) & RTOS"),
         ],
-        "W1-Chimera-MCU · Tang Console v4 · 72,728 Logic (53%) · 174 BSRAM · 0 TNS",
+        "W1-Chimera-MCU · Tang Console v4.1 · 87,727 Logic (63%) · 163 BSRAM · 0 TNS",
     )
     return c
 
@@ -1085,15 +1087,15 @@ def build_diagram_02() -> SvgCanvas:
     c = SvgCanvas(
         1760,
         1120,
-        "W1-Chimera-MCU — 6-Stage Overlapped Pipeline & Unified Shared RV64IMACBV Backend",
-        "Zero Duplicate Guest Execution Units • 0-Cycle Native Bypass & Microcoded Chimera-Nano Frontend Converge onto ONE Shared Backend",
-        "W1-Chimera-MCU 6-Stage Overlapped Pipeline, Branch Predictor, and Unified Shared Execution Backend",
+        "W1-Chimera-MCU — High-IPC 6-Stage Pipeline & Pipelined Shared Backend",
+        "0-Bubble IF1 BPU • In-Pipeline DSP MulDiv • Core-Internal 1-cyc Tile-L0 • 1 µop/cyc Pipelined Chimera-Nano Injection",
+        "W1-Chimera-MCU 6-Stage Overlapped Pipeline, Zero-Bubble Branch Predictor, and Unified Shared Execution Backend",
     )
     c.add_kpi_pills([
         ("★ Cyan Border = MosaicRV Innovation", "cyan"),
-        ("0 Duplicate ALUs / RFs", "blue"),
-        ("1-cyc BPU ID Redirect", "emerald"),
-        ("1-cyc Posted STB", "amber"),
+        ("0-Bubble IF1 BPU", "emerald"),
+        ("1-cyc Core-Internal L0", "amber"),
+        ("1 µop/c Pipelined Guest", "blue"),
     ])
 
     # ---- Stage Column Header Ribbon ----
@@ -1124,8 +1126,8 @@ def build_diagram_02() -> SvgCanvas:
     # ---- LEFT FRONTEND: UPPER TRACK (Native 0-Cycle Path) ----
     c.region(
         38, 150, 530, 312,
-        "Native RV64IMAC Path (mode_key == 0)",
-        "Literal 0-Cycle Bypass • 0% Latency / IPC / Fmax Penalty",
+        "Native RV64IMACB + Zicond Path (mode_key == 0)",
+        "0-Bubble IF1 BPU • 0-Cycle Bypass • 0.856 IPC / 2.97 CoreMark/MHz",
         theme="emerald",
         badge="0-cyc Bypass",
     )
@@ -1133,8 +1135,8 @@ def build_diagram_02() -> SvgCanvas:
         52, 198, 232, 108,
         "IF1 PC Mux & Region Decode",
         [
-            ("PC Sources: +2/+4, BPU ID Redir,", False, None),
-            ("EX Mispred, Trap mtvec, mret", False, None),
+            ("PC Sources: +2/+4, 0-cyc IF1 BPU,", False, "#6ee7b7"),
+            ("EX Mispred (2c), Trap mtvec, mret", False, None),
             ("0x8000_* -> Port-A Stage-0 BRAM", True, "#6ee7b7"),
             ("0x2000_*/0x4000_* -> 32 KiB L1 I$", True, "#fde68a"),
         ],
@@ -1143,16 +1145,16 @@ def build_diagram_02() -> SvgCanvas:
     )
     c.card(
         52, 318, 232, 130,
-        "mcu_bpu (Branch Predictor)",
+        "mcu_bpu (Zero-Bubble IF1)",
         [
             ("128-BTB (51b, 2× SDPX9B)", True, None),
             ("256-Entry 2b GShare BHT (pc^ghr)", True, None),
             ("4-Entry Spec + Arch Shadow RAS", False, None),
-            ("1-cyc Lookup -> ID Redirect", False, "#6ee7b7"),
+            ("0-Bubble IF1 Taken Redirect!", False, "#6ee7b7"),
             ("64b BPU_PREDS / MISPREDS PMU", True, "#fde68a"),
         ],
         theme="emerald",
-        tag="3 BSRAMs",
+        tag="0-Bubble",
     )
     c.card(
         314, 198, 240, 126,
@@ -1261,7 +1263,7 @@ def build_diagram_02() -> SvgCanvas:
     c.region(
         658, 150, 1062, 624,
         "★ ONE Unified Shared RV64IMACBV Execution Backend (Zero Duplicate Execution Units)",
-        "Both Native RV64IMAC (CORE_NPIPE / CORE_EXEC) and Chimera-Nano Guest µops (CORE_GUEST) Execute on the Exact Same Silicon",
+        "Both Native RV64IMACB+Zicond and Pipelined Chimera-Nano Guest µops Stream Directly Down CORE_NPIPE at 1 µop/cyc!",
         theme="blue",
         innov=True,
         badge="100% Shared",
@@ -1270,15 +1272,15 @@ def build_diagram_02() -> SvgCanvas:
     # Stage 3: ID / Banked-RF (x=672..904)
     c.card(
         672, 200, 232, 126,
-        "Canonical mosaic_decoder",
+        "Dual mosaic_decoder + RV64B",
         [
-            ("RV64IMAC + RV64B Zba/Zbb/Zbs", True, None),
+            ("Full Zba/Zbb/Zbs + Zicond in NPIPE!", True, "#6ee7b7"),
             ("RV64A + Zabha + Zacas Overlay", False, None),
             ("RVV 1.0 vsetvli / vill / OP-V", True, "#ddd6fe"),
-            ("BPU Qualification -> ID Redir", False, "#6ee7b7"),
+            ("Direct 1 µop/c Guest Injection!", False, "#67e8f9"),
         ],
         theme="blue",
-        tag="1-Wide",
+        tag="2-Wide",
     )
     c.card(
         672, 340, 232, 206,
@@ -1317,19 +1319,19 @@ def build_diagram_02() -> SvgCanvas:
     # Stage 4: EX / Shared-ALU (x=932..1196)
     c.card(
         932, 200, 264, 184,
-        "★ Single Shared mosaic_alu",
+        "★ Dual Canonical mosaic_alu",
         [
-            ("100% Unified Scalar ALU Engine", False, "#67e8f9"),
-            ("Shared 64b Carry-In Adder", False, None),
+            ("Pipe-0 (Shared) + Pipe-1 (Dual-Issue)", False, "#67e8f9"),
+            ("Shared 64b Carry-In Adder & Branch CMP", False, None),
             ("6-Stage 127->64 Funnel Shifter", False, None),
-            ("RV64B: CLZ/CTZ/CPOP/ROL/ROR", True, "#fde68a"),
+            ("RV64B: CLZ/CTZ/CPOP/ROL/ROR/Zicond", True, "#fde68a"),
             ("  SEXT/ZEXT/REV8/SH*ADD (Zba/b/s)", True, None),
             ("ENABLE_FLAG_TAPS=1: 1-cyc 32b", False, "#6ee7b7"),
             ("  NZCV Flags for Thumb-2 (0 dup!)", False, None),
         ],
         theme="cyan",
         innov=True,
-        tag="1-cyc EX",
+        tag="2× ALU",
     )
     c.card(
         932, 398, 264, 114,
@@ -1356,15 +1358,15 @@ def build_diagram_02() -> SvgCanvas:
     )
     c.card(
         932, 636, 264, 122,
-        "Shared mcu_muldiv_dsp",
+        "In-Pipe mcu_muldiv_dsp",
         [
             ("16× MULTALU27X18 Hard DSPs", True, "#fde68a"),
-            ("3-Stage 64×64 -> 128b MUL (>120M)", False, None),
-            ("Canonical mosaic_muldiv Divider", True, None),
+            ("2-cyc In-Pipeline EX MUL (0 Flush!)", False, "#6ee7b7"),
+            ("In-Pipeline Iterative DIV/REM", True, None),
             ("Serves RV64M + Wasm + Thumb-2 MUL", False, "#ddd6fe"),
         ],
         theme="violet",
-        tag="16 DSPs",
+        tag="2c EX MUL",
     )
 
     # Stage 5: MEM / 1.5-LSU & VPU (x=1224..1498)
@@ -1383,36 +1385,37 @@ def build_diagram_02() -> SvgCanvas:
     )
     c.card(
         1224, 314, 274, 224,
-        "Shared mcu_lsu_1p5 (1.5-LSU)",
+        "★ u_lsu_1p5 + Core-Internal 2K L0",
         [
-            ("0.5-LSU: 4-Entry Posted Store Buffer", False, "#fde68a"),
-            ("• 1-cyc DDR3 Store Accept (NPIPE+Guest)", False, None),
-            ("• Addr-Match Load Stall (stb_ld_hit_c)", True, None),
-            ("• Strict Drain on MMIO / AMO / FENCE", False, None),
-            ("1.0-LSU: Primary Load / Store Engine", False, "#bae6fd"),
-            ("• Hardware 2-Beat Unaligned Split", False, None),
-            ("• mcu_amo_alu: RV64A + Zabha + Zacas", True, None),
+            ("Core-Internal Canonical mosaic_tile_l0:", False, "#67e8f9"),
+            ("• 1-cyc Sync Hit in MEM (0 Stall!)", False, "#6ee7b7"),
+            ("• 2×256b Wide L2->512b Fill + 2b Conf", True, None),
+            ("0.5-LSU: 4-Entry Coalescing Posted STB", False, "#fde68a"),
+            ("• 0-Stall Byte-Exact STB->LD Forward!", False, "#6ee7b7"),
+            ("• Async AXI4 AW/W/B Drain (0 RD Block)", False, None),
+            ("1.0-LSU: 2-Beat Split + Zabha/Zacas", True, None),
             ("• Unified vmem_elem_active_c (0 stray)", True, "#6ee7b7"),
-            ("-> 64b WB Master -> 2K L0 -> 64K L2", True, "#fde68a"),
+            ("-> AXI4 Smart Hub -> 32K XIP$ / 64K L2", True, "#fde68a"),
         ],
-        theme="amber",
+        theme="cyan",
+        innov=True,
         align="start",
-        tag="1-cyc STB",
+        tag="1-cyc L0",
     )
     c.card(
         1224, 550, 274, 208,
         "Shared mcu_vpu_128 (VLEN=128)",
         [
-            ("Serves RVV 1.0 Int/SIMD + Wasm v128", False, "#ddd6fe"),
-            ("16× MULTALU27X18 (4×17×17 Pipe)", True, "#fde68a"),
+            ("RVV 1.0 Int/SIMD + IEEE-754 FP32/16/BF16", False, "#6ee7b7"),
+            ("4× MULTALU27X18 Shared Int+FP DSPs!", True, "#fde68a"),
             ("4× SDPX9B VRF (32×128b) + v0 Shadow", True, None),
-            ("16B Seg ALU + 6-Stg Funnel Shifter", False, None),
-            ("16×16:1 Byte Permute / Swizzle Xbar", False, None),
+            ("Single-Rounding FMA · 5 frm · Exact fflags", False, "#ddd6fe"),
+            ("2-Beat 64b ALU/Shift + 4-Beat Permute", False, None),
             ("Exact vstart · vmerge · LMUL<=1 · vill", True, "#6ee7b7"),
-            ("VEC_FP64_MODE=0: FP Traps (mcause=2)", False, "#fda4af"),
+            ("VEC_FP64_MODE=0: FP64 Traps (mcause=2)", False, "#fda4af"),
         ],
         theme="violet",
-        tag="16 DSPs",
+        tag="4 DSPs",
     )
 
     # Stage 6: WB (x=1526..1706)
@@ -1501,14 +1504,14 @@ def build_diagram_02() -> SvgCanvas:
     )
     c.card(
         52, 862, 512, 176,
-        "Deterministic Hazard & Ordering Rules",
+        "Deterministic Hazard & Ordering Rules (v4.1 High-IPC)",
         [
-            ("• ALU->ALU / Load-WB->EX: 0-cyc Stall via 4-Tap Forwarding", False, "#6ee7b7"),
-            ("• Back-to-Back Load-Use (EX load -> ID rs1/rs2): 1-cyc Interlock Bubble", False, "#fde68a"),
-            ("• BPU Taken Hit at ID: 1-cyc Redirect Penalty (vs 2-cyc EX Mispred)", False, None),
-            ("• DDR3 Aligned Store: 1-cyc Posted STB Enqueue (0 stall unless full)", False, "#67e8f9"),
-            ("• Younger Load Matching STB Addr: Exact Drain Stall (stb_ld_hit_c)", False, None),
-            ("• Cross-8B Unaligned / AMO / MulDiv / VPU: Clean Drain to 1.0-LSU/EX", False, None),
+            ("• ALU->ALU / Load-WB->EX: 0-cyc Stall via 4-Tap + EX/MEM TOS Forwarding", False, "#6ee7b7"),
+            ("• Core-Internal 2 KiB Tile-L0 Hit: 0 Pipeline Stall (1-cyc Load-Use Only)", False, "#67e8f9"),
+            ("• BPU Taken Hit in IF1: 0-Bubble Redirect (vs 2-cyc EX Mispredict Flush)", False, "#6ee7b7"),
+            ("• Coalescing Posted STB: 0-Stall Byte-Exact Store-to-Load Forwarding!", False, "#fde68a"),
+            ("• In-Pipeline MUL (2-cyc EX) & DIV/REM: 0 Pipeline Flush / 0 STB Drain!", False, None),
+            ("• Cross-8B Unaligned / AMO / VPU: Clean Drain to 1.0-LSU / VPU", False, None),
             ("• Traps / IRQs: Flush Younger Stages, Switch Bank 0, Jump mtvec", False, "#fda4af"),
         ],
         theme="slate",
@@ -1532,8 +1535,8 @@ def build_diagram_02() -> SvgCanvas:
             ("• 0-Cycle Host Context Protection: IRQ sets rf_bank<=0, saves mode_key", False, "#67e8f9"),
             ("• I16 Hardware Guest Cycle WDT (0x7C6): Traps infinite loops (mcause=26)", False, "#fde68a"),
             ("• 64-Bit PMUs: mcycle, minstret, UOC_HITS/MISS, CSTACK, OOB, VPU, BPU, I$", True, None),
-            ("• Honest MISA (0x301) = 0x8000_0000_0000_1105 (bit 21 V cleared; FP64=0)", True, "#fda4af"),
-            ("• Live Silicon 1 kHz Tick ISR: 11.7–20.4 µs (Wasm) · 939c taskYIELD", False, "#6ee7b7"),
+            ("• Honest MISA (0x301) = 0x8000_0000_0000_1107 (RV64IMACB, B=1, V=0; FP64=0)", True, "#fda4af"),
+            ("• Fast 517-cyc taskYIELD · 12.7 µs Avg 1 kHz ISR Jitter Under Wasm Load", False, "#6ee7b7"),
         ],
         theme="rose",
         sub=True,
@@ -1554,8 +1557,8 @@ def build_diagram_02() -> SvgCanvas:
         [
             ("• Deleted mcu_chimera_guest_pipe & mcu_rv64i_alu (0 dup ALUs!)", False, "#67e8f9"),
             ("• Deleted Separate wloc_a/b_mem RF -> Saved 4 BSRAMs via Banked u_id_rf", False, "#6ee7b7"),
-            ("• Slashed Chimera FE: 24,266 -> 9,903 LUT (-59.2%, 14 BSRAM, 0 Latch)", True, "#fde68a"),
-            ("• Locked GW5AST-138 P&R: 72,728 Logic (53%) · 174 BSRAM · 0 TNS", False, None),
+            ("• Pipelined 1 µop/c CORE_NPIPE Guest Stream: 5.8× 3d_cube (988K cyc!)", False, "#6ee7b7"),
+            ("• GW5AST-138 PnR: 91,117 Logic (66%) · 228 BSRAM · 20 DSP · 0 Latch", False, None),
             ("• 55nm ICsprout55 ASIC: Chimera-Nano = 19.09 kGE (23.5% of scalar W1)", True, "#6ee7b7"),
             ("• 130nm IHP SG13G2 ASIC: Chimera-Nano = 20.25 kGE (87.02 kGE W1 total)", True, None),
             ("• Single Verification Surface: All Guest Ops Share RV64IMACBV Backend", False, "#e0f2fe"),
@@ -1587,9 +1590,9 @@ def build_diagram_03() -> SvgCanvas:
     c = SvgCanvas(
         1760,
         1140,
-        "Chimera-Nano R01 == 0 Microcoded Frontend & Walk-Throughs",
-        "Unmodified Canonical mosaic_chimera_nano_mcu_fe + 1024-Entry BSRAM-UOC + mcu_chimera_ucode_seq → Unified RV64IMACBV Backend",
-        "Chimera-Nano R01-Clean Microcoded Frontend, R16 CRC-32C Pack Lifecycle, Banked Register File Mapping, and Instruction Walk-Throughs",
+        "Chimera-Nano R01 == 0 Pipelined Microcode Frontend & Walk-Throughs",
+        "Unmodified mosaic_chimera_nano_mcu_fe + 1024-Entry BSRAM-UOC + EX/MEM TOS Bypass → 1 µop/cyc CORE_NPIPE Backend",
+        "Chimera-Nano R01-Clean Pipelined Microcoded Frontend, R16 CRC-32C Pack Lifecycle, Banked Register File Mapping, and Instruction Walk-Throughs",
     )
     c.add_kpi_pills([
         ("★ Cyan Border = MosaicRV Innovation", "cyan"),
@@ -1631,8 +1634,8 @@ def build_diagram_03() -> SvgCanvas:
     # ---- BAND 2 LEFT: Pure Translation & Microcode Frontend (x=36..870, y=260..712) ----
     c.region(
         36, 260, 834, 452,
-        "2. Pure Microcoded Chimera-Nano Frontend (mcu_chimera_fe · ZERO Guest Execution Units)",
-        "Canonical 2×256×64 LUT+TPL + 16×48b C-Stack + 1024-UOC + ucode_seq (Locked 9,903 LUT · 14 BSRAM)",
+        "2. Pipelined Microcoded Chimera-Nano Frontend (mcu_chimera_fe · ZERO Guest Execution Units)",
+        "Streams 1 RV64IMACBV µop/cyc Directly into CORE_NPIPE + EX/MEM Stack-RAT Bypass (17 BSRAM · 0 ALUs)",
         theme="cyan",
         innov=True,
         badge="R01 == 0",
@@ -1831,13 +1834,13 @@ def build_diagram_03() -> SvgCanvas:
     )
     c.card(
         1312, 534, 194, 162,
-        "Shared 1.5-LSU",
+        "Shared 1.5-LSU + L0",
         [
-            ("mcu_lsu_1p5", True, None),
-            ("4-Entry Posted STB", False, "#fde68a"),
+            ("Core-Internal 2K L0", True, "#67e8f9"),
+            ("1-cyc MEM Hit (0 Stl)", False, "#6ee7b7"),
+            ("0-Stall STB->LD Fwd", False, "#fde68a"),
             ("Inline I08 66b Gate", True, "#fda4af"),
-            ("LB/LH/LW/LD/SB/SW", True, None),
-            ("-> 2K L0 -> 64K L2", True, None),
+            ("-> AXI4 -> 64K CWF L2", True, None),
         ],
         theme="amber",
         body_size=8.8,
@@ -1874,7 +1877,7 @@ def build_diagram_03() -> SvgCanvas:
         ("i32.add (0x6A)", "ADDW x25, x25, x24  (1 µop, Bank 1 TOS)", "Shared mosaic_alu (Bank 1)", "blue"),
         ("i32.clz (0x67)", "CLZW x24, x24       (1 µop, RV64B Zbb LZC)", "Shared mosaic_alu LZC Tree", "cyan"),
         ("i32.load off", "ADD x30,x29,x24 ; LWU x24,off(x30) [I08=1]", "I08 66b -> Shared 1.5-LSU -> L0", "amber"),
-        ("v128.add (0xFD)", "VADD.VV vd, vs2, vs1 (SEW=32, VL=4, 1 µop)", "Shared 16-DSP mcu_vpu_128", "violet"),
+        ("v128.add (0xFD)", "VADD.VV vd, vs2, vs1 (SEW=32, VL=4, 1 µop)", "Shared 4-DSP mcu_vpu_128", "violet"),
         ("call / return", "rf_bank <- 2..15 + 14-ent ret_stk_q/ftbl", "Banked u_id_rf (0 spill d=1..14)", "emerald"),
     ]
     ry = 778
@@ -1943,34 +1946,34 @@ def build_diagram_04() -> SvgCanvas:
     c = SvgCanvas(
         1760,
         1140,
-        "W1-Chimera-MCU — Split I-Side (XIP + L1 I$) & D-Side (L0 + L2 + DDR3)",
-        "Zero-Contamination Split Hierarchy • -103 Net I-Side BSRAM Savings (128 → 25) • 4-Combo (00/10/01/11) Ablation & ASIC SRAM Map",
-        "Split Instruction-Side BootROM, Hardware SPI Flash XIP, 32 KiB L1 I-Cache, and Data-Side 1.5-LSU, 2 KiB Canonical Tile-L0, 64 KiB L2, and 1 GiB DDR3 Datapath",
+        "W1-Chimera-MCU — Split I-Side (L1 I$ + 32K XIP$) & D-Side (Core L0 + CWF L2 + DDR3)",
+        "Split-Channel AXI4 Crossbar • 32 KiB 2-Way XIP$ + Next-Line Stream Prefetch • Core-Internal 1-cyc L0 + 256b CWF L2",
+        "Split Instruction-Side BootROM, 32 KiB 2-Way XIP Cache + Prefetcher, 32 KiB L1 I-Cache, and Core-Internal 2 KiB Tile-L0, 64 KiB CWF L2, and 1 GiB DDR3 Datapath",
     )
     c.add_kpi_pills([
         ("★ Cyan Border = MosaicRV Innovation", "cyan"),
-        ("L1 I$: 32 KiB (1-cyc Hit)", "emerald"),
-        ("L0: 2 KiB (2-cyc Hit)", "cyan"),
-        ("L2: 64 KiB (5-cyc) + 1 GiB DDR3", "amber"),
+        ("L1 I$ + 32K XIP$: 1-cyc Hit", "emerald"),
+        ("Core-Internal L0: 1-cyc Hit", "cyan"),
+        ("64K CWF L2 + 1 GiB DDR3", "amber"),
     ])
 
-    # ---- TOP LEFT: I-SIDE INSTRUCTION & XIP BOOT PATH (x=36..864, y=98..700) ----
+    # ---- TOP LEFT: I-SIDE + UNIFIED 32 KiB XIP CACHE & PREFETCHER (x=36..864, y=98..700) ----
     c.region(
         36, 98, 828, 602,
-        "Instruction-Side (I-Side) Path — BootROM + W25Q64 HW XIP + 32 KiB L1 I-Cache",
-        "Feeds CORE_NPIPE + mcu_bpu at 1.0 IPC Directly from External SPI Flash (Zero Data-Cache Contamination!)",
+        "I-Side + Unified 32 KiB 2-Way XIP$ + Next-Line Stream Prefetcher",
+        "Eliminates Both Cold I$ Refill Stalls AND D-Side .rodata / Jump-Table SPI Flash Stalls (99%+ XIP$ Hit!)",
         theme="emerald",
-        badge="25 BSRAMs (-103!)",
+        badge="44 BSRAMs (8+17+19)",
     )
     c.card(
         180, 148, 540, 66,
-        "mcu_if_stage (IF1/IF2) + mcu_bpu (128-BTB · 256-BHT · 4-RAS)",
+        "mcu_if_stage (IF1/IF2) + Zero-Bubble IF1 mcu_bpu (128-BTB · 256-BHT · 4-RAS)",
         [
             ("0x8000_0000..3FFF -> Port-A BRAM  |  0x2000_* XIP & 0x4000_* DDR3 -> L1 I$", True, "#a7f3d0"),
         ],
         theme="emerald",
         align="start",
-        tag="64b / cyc",
+        tag="0-Bubble",
     )
     # Left branch: Stage-0 BootROM
     c.card(
@@ -2003,29 +2006,29 @@ def build_diagram_04() -> SvgCanvas:
         tag="1-cyc Hit",
         tag_theme="emerald",
     )
-    # Below L1 I$: Hardware XIP Controller & W25Q64 Flash
+    # Below L1 I$: 32 KiB 2-Way Hardware XIP Cache + Next-Line Stream Prefetcher & W25Q64
     c.card(
         52, 438, 444, 134,
-        "★ tang_spi_flash (W25Q64 HW XIP + MMIO)",
+        "★ tang_xip_cache_prefetch (32K 2-Way + Prefetch)",
         [
-            ("Port-B RO XIP: 0x2000_0000..0x207F_FFFF (8 MiB)", True, "#67e8f9"),
-            ("Port-A MMIO: 0x1004_0000 (Auto-Releases XIP CS#)", True, None),
-            ("Mode-0 0x03 @ 12.50 MHz (clk/2) · 4-cyc tSHSL Gap", False, "#fde68a"),
-            ("Continuous CS# Burst: ~210c Cold / ~137c Seq (~621c/32B)", True, "#6ee7b7"),
-            ("Write to XIP Window -> 1-cyc wb_err (mcause=7)", False, "#fda4af"),
+            ("512 Sets × 2 Ways × 32B · 19 BSRAMs (1-cyc Hit!)", True, "#67e8f9"),
+            ("Serves BOTH I$ 4-Beat Bursts & D-Side .rodata Loads!", False, "#6ee7b7"),
+            ("Autonomous L+1 (+32B) CS#-Held Background Prefetch", False, "#fde68a"),
+            ("{gen8, pref, tag9} BSRAM Tags (0 Soft-FF Bloat!)", True, None),
+            ("Clean Abort on New Miss or MMIO 0x1004_0000", False, "#fda4af"),
         ],
         theme="cyan",
         innov=True,
-        tag="12.50 MHz",
+        tag="19 BSRAM",
     )
     c.card(
         526, 438, 322, 134,
-        "Winbond W25Q64 (8 MiB NOR Flash)",
+        "tang_spi_flash + W25Q64 (8 MiB)",
         [
-            ("JEDEC ID: 0xEF4017 · SPI Mode-0", True, "#fde68a"),
-            ("0x00_0000..57_FFFF: .fs (4.83 MiB)", True, None),
+            ("Mode-0 0x03 @ 12.50 MHz Continuous CS#", True, "#fde68a"),
+            ("0x00_0000..57_FFFF: .fs (<5.5 MiB)", True, None),
             ("0x58_0000: CHM5 Wasm 1.5K (0x2058_0000)", True, "#a7f3d0"),
-            ("0x60_0000: MRV4 FW 232K (0x2060_0000)", True, "#67e8f9"),
+            ("0x60_0000: MRV4 FW 262K (0x2060_0000)", True, "#67e8f9"),
             ("  -> Verified Entry Point: 0x2060_0040!", True, "#6ee7b7"),
         ],
         theme="amber",
@@ -2055,63 +2058,64 @@ def build_diagram_04() -> SvgCanvas:
     # I-Side Wires
     c.wire([(320, 214), (320, 232), (200, 232), (200, 250)], color="#34d399", width=1.8, start_arrow="arr-emerald", end_arrow="arr-emerald", label="Port-A 64b", label_pos=(256, 232))
     c.wire([(570, 214), (570, 250)], color="#22d3ee", width=1.8, start_arrow="arr-cyan", end_arrow="arr-cyan", label="64b 1-cyc", label_pos=(632, 232))
-    c.wire([(610, 402), (610, 420), (274, 420), (274, 438)], color="#fbbf24", width=1.8, start_arrow="arr-amber", end_arrow="arr-amber", label="4-Beat 32B Burst Refill (WB -> XIP)", label_pos=(442, 420))
+    c.wire([(610, 402), (610, 420), (274, 420), (274, 438)], color="#22d3ee", width=1.8, start_arrow="arr-cyan", end_arrow="arr-cyan", label="AXI4 I$ 4-Beat + D-Side .rodata -> XIP$", label_pos=(442, 420))
     c.wire([(496, 505), (526, 505)], color="#fbbf24", width=1.8, start_arrow="arr-amber", end_arrow="arr-amber")
 
     # ---- TOP RIGHT: D-SIDE 3-TIER DATA HIERARCHY (x=892..1720, y=98..700) ----
     c.region(
         892, 98, 828, 602,
-        "Data-Side (D-Side) Path — 1.5-LSU + 2 KiB Canonical L0 + 64 KiB WB L2 + 1 GiB DDR3",
-        "Pure Data / Heap / Stack / Guest-Arena / Framebuffer Path (Uncontaminated for 4-Combo Ablation)",
+        "D-Side Path — Core-Internal 2K L0 + Split AXI4 Hub + 64K CWF L2 + 1 GiB DDR3",
+        "Monotonic Hierarchy: 1-cyc Core-Internal L0 -> 256b×2 Wide L2 Fill -> Critical-Word-First DDR3",
         theme="amber",
-        badge="81 BSRAM (32+33+16)",
+        badge="82 BSRAM (32+34+16)",
     )
     # Tier 0: 1.5-LSU + DMA Master
     c.card(
         908, 148, 540, 88,
-        "Tier 0: mcu_lsu_1p5 (1.5-LSU) + Inline I08 66b Bounds Guard",
+        "Tier 0: mcu_lsu_1p5 + Coalescing STB + Inline I08 Guard",
         [
-            ("0.5-LSU: 4-Entry Posted STB (1-cyc DDR3 Store Accept, Addr-Match Load Stall)", True, "#fde68a"),
-            ("1.0-LSU: Aligned / 2-Beat Split / RV64A+Zabha+Zacas / Masked VMEM", False, None),
+            ("0.5-LSU: 4-Entry Coalescing STB + 0-Stall Byte-Exact Store->Load Forwarding!", True, "#6ee7b7"),
+            ("Async AXI4 AW/W/B Drain Never Blocks L0 Read Hits or AXI4 AR/R Reads!", False, "#fde68a"),
         ],
         theme="blue",
-        tag="1-cyc STB",
+        tag="0-Stall Fwd",
     )
     c.card(
         1468, 148, 236, 88,
-        "ST7735S LCD DMA (M1)",
+        "ST7735S LCD DMA (M2)",
         [
-            ("Priority WB Master (0 Underrun)", False, "#ddd6fe"),
-            ("Bypasses L0 -> Coherent via WT", True, None),
+            ("Priority AXI4 Master (0 Underrun)", False, "#ddd6fe"),
+            ("Coherent via WT STB -> L2", True, None),
         ],
         theme="violet",
-        tag="WB M1",
+        tag="AXI4 M2",
     )
-    # Tier 1: Canonical 2 KiB Tile-L0
+    # Tier 1: Canonical 2 KiB Tile-L0 (Core-Internal!)
     c.card(
         908, 272, 796, 114,
-        "★ Tier 1: tang_tile_l0_wb_bridge → Unmodified Canonical mosaic_tile_l0 (2 KiB)",
+        "★ Tier 1: Core-Internal Canonical mosaic_tile_l0 (2 KiB, BEFORE AXI4 Crossbar!)",
         [
-            ("Geometry: SETS=16 · WAYS=2 · NUM_BANKS=2 · 64B Line · 32× SDPX9B BSRAMs (2,048 B)", True, "#67e8f9"),
-            ("2-Cycle Warm Read Hit (ST_IDLE -> ST_L0_LOOKUP -> ST_HIT_CAP)  |  8-Beat 64B Fill (Beat 0 Demand + 1..7 Stream)", False, "#6ee7b7"),
-            ("Write-Through + Registered Store Update-on-Hit (0 extra wr cyc)  |  active_ctx_q Domain Isolation · 1-cyc Flash-Inv + Zero-Scrub", False, "#fda4af"),
+            ("Geometry: SETS=16 · WAYS=2 · NUM_BANKS=2 · 64B Line · 32× SDPX9B BSRAMs inside u_lsu_1p5", True, "#67e8f9"),
+            ("1-Cycle Sync Hit Directly in MEM (0 Stall!)  |  2×256b Zero-Wait Wide Fill -> 512b fill_data_i  |  2-Bit Spatial/Reuse Conf", False, "#6ee7b7"),
+            ("Write-Through + Store Upd-on-Hit (st_upd_en_i)  |  active_ctx_q Domain Isolation · 1-cyc Flash-Inv + Zero-Scrub", False, "#fda4af"),
         ],
         theme="cyan",
         innov=True,
-        tag="2-cyc Hit",
+        tag="1-cyc MEM",
         tag_theme="emerald",
     )
-    # Tier 2: 64 KiB WB L2
+    # Tier 2: 64 KiB WB L2 (Critical-Word-First!)
     c.card(
         908, 422, 796, 114,
-        "Tier 2: tang_l2_cache_64k — 64 KiB Direct-Mapped Write-Back / Write-Allocate L2",
+        "★ Tier 2: tang_l2_cache_64k — 64 KiB Write-Back L2 with Critical-Word-First & 256b Fill",
         [
-            ("Geometry: 1024 lines × 64B · 33 BSRAMs (32 Byte-Bank Data + 1 Tag {valid, dirty, tag[13:0]}) · 1024-cyc POR Init", True, "#fde68a"),
-            ("Configurable Hit Latency L2_CTRL[11:8] (default 5 cyc -> 7-cyc Demand Hit = 3.5× slower than L0; l2lat 0..15)", False, "#67e8f9"),
-            ("Dirty Line Eviction & L2_FLUSH_WB Sweep  |  Separated 64b PMUs: L2_HITS / MISSES / WB_EVICTS / WORD_TXNS / DDR3_BURSTS", False, None),
+            ("Geometry: 1024 lines × 64B · 34 BSRAMs · 1 Tag Check + 1× L2_LAT (def 5) -> Returns 64b Word + 2×256b L0 Line!", True, "#fde68a"),
+            ("Critical-Word-First DDR3 Miss: Fetches Target 32B Half (addr[5]) FIRST, Returns CPU Word Immediately, Finishes 2nd Half in BG!", False, "#6ee7b7"),
+            ("0-Wait Posted Write Hit  |  Atomic MIE-Masked L2_FLUSH_WB  |  Separated 64b L2 & DDR3 Burst PMUs", False, "#67e8f9"),
         ],
         theme="amber",
-        tag="7-cyc (Lat=5)",
+        innov=True,
+        tag="CWF + 256b",
     )
     # Tier 3: DDR3 EMIF CDC + Physical DDR3
     c.card(
@@ -2120,7 +2124,7 @@ def build_diagram_04() -> SvgCanvas:
         [
             ("256-bit (32B) Native BL8 (2 Bursts / 64B Line)", True, "#fde68a"),
             ("Glitch-Free 2-FF Req/Ack Toggle CDC Bridge:", False, None),
-            ("clk_sys_pll 25.000 MHz <-> ddr_ui_clk 78.125 MHz", True, "#67e8f9"),
+            ("clk_sys_pll 20.833 MHz <-> ddr_ui_clk 78.125 MHz", True, "#67e8f9"),
             ("ddr_mem_clk 312.5 MHz · 16 EMIF BSRAMs", False, None),
         ],
         theme="amber",
@@ -2142,10 +2146,10 @@ def build_diagram_04() -> SvgCanvas:
     )
 
     # D-Side Wires
-    c.wire([(1178, 236), (1178, 272)], color="#fbbf24", width=2.0, start_arrow="arr-amber", end_arrow="arr-amber", label="64b WB (M0)", label_pos=(1110, 254))
-    c.wire([(1586, 236), (1586, 272)], color="#a78bfa", width=1.8, start_arrow="arr-violet", end_arrow="arr-violet", label="64b DMA (M1)", label_pos=(1644, 254))
-    c.wire([(1306, 386), (1306, 422)], color="#fbbf24", width=2.0, start_arrow="arr-amber", end_arrow="arr-amber", label="64b WB (Miss: B0 Demand + B1..7 Stream)", label_pos=(1456, 404))
-    c.wire([(1114, 536), (1114, 572)], color="#fbbf24", width=2.4, start_arrow="arr-amber", end_arrow="arr-amber", label="256-bit (32B) Burst", label_pos=(1210, 554))
+    c.wire([(1178, 236), (1178, 272)], color="#22d3ee", width=2.0, start_arrow="arr-cyan", end_arrow="arr-cyan", label="Core-Internal 1c", label_pos=(1098, 254))
+    c.wire([(1586, 236), (1586, 272)], color="#a78bfa", width=1.8, start_arrow="arr-violet", end_arrow="arr-violet", label="AXI4 DMA (M2)", label_pos=(1644, 254))
+    c.wire([(1306, 386), (1306, 422)], color="#22d3ee", width=2.0, start_arrow="arr-cyan", end_arrow="arr-cyan", label="Split AXI4 Hub + 2×256b Wide Line-Fill", label_pos=(1456, 404))
+    c.wire([(1114, 536), (1114, 572)], color="#fbbf24", width=2.4, start_arrow="arr-amber", end_arrow="arr-amber", label="256b CWF Burst", label_pos=(1210, 554))
     c.wire([(1320, 629), (1348, 629)], color="#cbd5e1", width=2.2, start_arrow="arr", end_arrow="arr", label="32b", label_pos=(1334, 606))
 
     # ---- BOTTOM 3 PANELS (y=718..1072) ----
@@ -2170,9 +2174,9 @@ def build_diagram_04() -> SvgCanvas:
             ("  400C_0000..FFFFF  256K    4-Page GBA Emulator Arena (gba_emu)", True, "#ddd6fe"),
             ("  4010_0000..1FFFFF 1 MiB   Cache-Stress Sweep & Walk Memtest", True, None),
             ("  4020_0000..3FFFFF 2 MiB   FreeRTOS heap_4 (1.5M) + wasm3 (512K)", True, None),
-            ("0x2060_0000 / 2058  XIP     MRV4 FW (232K) + CHM5 Wasm (1.5K)", True, "#67e8f9"),
-            ("0x1000_0000..1005_* MMIO    UART/USB · LCD · GPIO · SPI · L0/L2/I$ PMU", True, None),
-            ("0x0200_0000..FFFF   64 KiB  CLINT (msip, mtimecmp, mtime @ 25 MHz)", True, "#fecdd3"),
+            ("0x2060_0000 / 2058  XIP     MRV4 FW (262K) + CHM5 Wasm (1.5K)", True, "#67e8f9"),
+            ("0x1000_0000..1005_* MMIO    UART/USB · LCD · GPIO · SPI · L0/L2/I$/XIP", True, None),
+            ("0x0200_0000..FFFF   64 KiB  CLINT (msip, mtimecmp, mtime @ 20.83 MHz)", True, "#fecdd3"),
         ],
         theme="slate",
         sub=True,
@@ -2191,13 +2195,13 @@ def build_diagram_04() -> SvgCanvas:
     )
     c.card(
         618, 766, 524, 134,
-        "All 4 Hardware Cache Modes (Runtime L0_CTRL / L2_CTRL)",
+        "Monotonic 4-Combo Hardware Cache Modes (0 Inversions!)",
         [
-            ("T0_RAW    (L0=0, L2=0): Direct Physical DDR3 (~14–22c / 32B)", True, "#fda4af"),
-            ("T1_L0ONLY (L0=1, L2=0): 2 KiB L0 (2c) -> Physical DDR3", True, "#67e8f9"),
-            ("T2_L2ONLY (L0=0, L2=1): 64 KiB L2 (7c @ Lat=5) -> DDR3", True, "#fde68a"),
-            ("T3_FULL   (L0=1, L2=1): 2 KiB L0 (2c) -> 64 KiB L2 (7c) -> DDR3", True, "#6ee7b7"),
-            ("  * Swept at BOTH L2_LAT=5 (realistic) and L2_LAT=0 (2c floor)!", False, "#bae6fd"),
+            ("T0_RAW    (L0=0, L2=0): Direct Physical DDR3 (18.5–20.0 cyc/op)", True, "#fda4af"),
+            ("T1_L0ONLY (L0=1, L2=0): 2 KiB Core-L0 (1.12c hit, 20.2–22.1c miss)", True, "#67e8f9"),
+            ("T2_L2ONLY (L0=0, L2=1): 64 KiB CWF L2 (12.1c hit, 21.3c CWF DDR3)", True, "#fde68a"),
+            ("T3_FULL   (L0=1, L2=1): 1.12c (<=2K) -> 14.0c (<=64K) -> 22.9c DDR3", True, "#6ee7b7"),
+            ("  * EX->MEM L0 + 256b×2 fill + CWF eliminate ALL inversions!", False, "#bae6fd"),
         ],
         theme="cyan",
         sub=True,
@@ -2206,14 +2210,14 @@ def build_diagram_04() -> SvgCanvas:
     )
     c.card(
         618, 912, 524, 146,
-        "End-to-End Latency & Bandwidth Summary (@ 25.000 MHz)",
+        "End-to-End Latency & Bandwidth Summary (@ 20.833 MHz)",
         [
-            ("Stage-0 BRAM Port-A :  1 cyc  (200 MB/s)  |   8 DPB BSRAMs", True, "#6ee7b7"),
-            ("32 KiB L1 I-Cache   :  1 cyc  (200 MB/s)  |  17 BSRAMs (16+1)", True, "#6ee7b7"),
-            ("Posted STB (0.5-LSU):  1 cyc  DDR3 Store  |   0 BSRAM (4 FFs)", True, "#e0f2fe"),
-            ("2 KiB Canon Tile-L0 :  2 cyc  (100 MB/s)  |  32 SDPX9B BSRAMs", True, "#67e8f9"),
-            ("64 KiB WB L2 (Lat=5):  7 cyc  ( 29 MB/s)  |  33 BSRAMs (32+1)", True, "#fde68a"),
-            ("W25Q64 HW XIP (Seq) : ~137c/8B (~1.29MB/s)|   0 BSRAM (12.5M)", True, "#cbd5e1"),
+            ("Stage-0 BRAM + 32K L1 I$:  1 cyc  (167 MB/s)  |  25 BSRAMs (8+17)", True, "#6ee7b7"),
+            ("32 KiB 2-Way XIP$ + Pref:  1 cyc  (167 MB/s)  |  19 BSRAMs (I+D!)", True, "#67e8f9"),
+            ("Core-Internal 2K Tile-L0:  1.12c  EX->MEM hit |  32 SDPX9B BSRAMs", True, "#6ee7b7"),
+            ("Coalescing Posted STB   :  0 cyc  LD-Fwd/Post |   0 BSRAM (4 FFs)", True, "#e0f2fe"),
+            ("64 KiB CWF WB L2 (Lat=5): 12.1c  + 256b Fill  |  34 BSRAMs (CWF!)", True, "#fde68a"),
+            ("W25Q64 Seq Prefetch SPI : ~137c/8B (~1.08MB/s)|   0 BSRAM (10.4M)", True, "#cbd5e1"),
         ],
         theme="slate",
         sub=True,
@@ -2256,13 +2260,13 @@ def build_diagram_04() -> SvgCanvas:
     c.add_legend_strip(
         [
             ("emerald", "I-Side BootROM / Hit"),
-            ("cyan", "★ L1 I$ / HW XIP / Tile-L0"),
-            ("blue", "1.5-LSU Master"),
+            ("cyan", "★ L1 I$ / 32K XIP$ / Core L0"),
+            ("blue", "1.5-LSU + STB Fwd"),
             ("violet", "ST7735S Priority DMA"),
-            ("amber", "64 KiB WB L2 / DDR3 EMIF"),
+            ("amber", "64K CWF L2 / DDR3 EMIF"),
             ("rose", "I08 Guard / Canaries / Rescue"),
         ],
-        "Split I-Side (25 BSRAM) & D-Side (81 BSRAM) · 174/340 SoC BSRAM · 0 TNS @ 25 MHz",
+        "Split I-Side (44 BSRAM) & D-Side (82 BSRAM) · 228/340 SoC BSRAM · 0 TNS @ 20.833 MHz",
     )
     return c
 

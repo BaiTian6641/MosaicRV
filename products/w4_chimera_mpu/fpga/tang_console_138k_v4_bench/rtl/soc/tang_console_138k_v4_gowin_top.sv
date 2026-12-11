@@ -4,7 +4,7 @@
 // for Sipeed Tang Console 138K (`GW5AST-LV138PG484AC1/I0`, `GW5AST-138B`).
 //
 // Instantiates GW5AST-138B Hard `PLL` + `PLL_INIT` (`Fvco = 1250 MHz`):
-//   * `CLKOUT0`: `25.000 MHz` (`ODIV0=50`, 0.000 ns Setup & Hold TNS!)
+//   * `CLKOUT0`: `20.833 MHz` (`ODIV0=60`, 0.000 ns Setup & Hold TNS!)
 //   * `CLKOUT1`: `48.077 MHz` (`ODIV1=26`, USB 1.1 FS +0.16%)
 //   * `CLKOUT2`: `312.500 MHz` (`ODIV2=4`, DDR3-625 / 78.125 MHz UI!)
 // ============================================================================
@@ -12,8 +12,8 @@
 `default_nettype none
 
 module tang_console_138k_v4_gowin_top #(
-    parameter int unsigned CLK_HZ           = 25_000_000,
-    parameter int unsigned SYS_ODIV         = 50,
+    parameter int unsigned CLK_HZ           = 20_833_333,
+    parameter int unsigned SYS_ODIV         = 60,
     parameter int unsigned LCD_SPI_HALF_DIV = 1
 ) (
     input  logic        sys_clk,
@@ -153,7 +153,7 @@ module tang_console_138k_v4_gowin_top #(
       .ENABLE_DDR3_PINS  (1'b1),
       .NANO_UOC_ENTRIES  (0),
       .BSRAM_UOC_EN      (1'b1),
-      .BSRAM_UOC_ENTRIES (512),
+      .BSRAM_UOC_ENTRIES (1024),
       .PIPE_MUL_EN       (1'b1),
       .ICG_EN            (1'b0),
       .POR_CYCLES        (255),

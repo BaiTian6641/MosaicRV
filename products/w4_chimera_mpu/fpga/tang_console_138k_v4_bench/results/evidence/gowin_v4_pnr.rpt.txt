@@ -5,34 +5,34 @@
 1. PnR Messages
 
   <Report Title>: PnR Report
-  <Design File>: /Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-gw5a-v4-neon-e618a3ea/products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/impl/gwsynthesis/tang_console_138k_v4.vg
-  <Physical Constraints File>: /Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-gw5a-v4-neon-e618a3ea/products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/constraints/tang_console_138k_v3_ddr3.cst
-  <Timing Constraints File>: /Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-gw5a-v4-neon-e618a3ea/products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/constraints/tang_console_138k_demo.sdc
+  <Design File>: /Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-gw5a-v41-perf-neon-4d130af0/products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/impl/gwsynthesis/tang_console_138k_v4.vg
+  <Physical Constraints File>: /Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-gw5a-v41-perf-neon-4d130af0/products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/constraints/tang_console_138k_v3_ddr3.cst
+  <Timing Constraints File>: /Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-gw5a-v41-perf-neon-4d130af0/products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/constraints/tang_console_138k_demo.sdc
   <Tool Version>: V1.9.11.03 Education
   <Part Number>: GW5AST-LV138PG484AC1/I0
   <Device>: GW5AST-138
   <Device Version>: B
-  <Created Time>:Thu Dec 10 18:23:45 2026
+  <Created Time>:Fri Dec 11 03:17:16 2026
 
 
 2. PnR Details
 
   Running placement:
-    Placement Phase 0: CPU time = 0h 0m 16s, Elapsed time = 0h 0m 16s
-    Placement Phase 1: CPU time = 0h 0m 0.458s, Elapsed time = 0h 0m 0.458s
-    Placement Phase 2: CPU time = 0h 1m 8s, Elapsed time = 0h 1m 8s
-    Placement Phase 3: CPU time = 0h 1m 15s, Elapsed time = 0h 1m 15s
-    Total Placement: CPU time = 0h 2m 39s, Elapsed time = 0h 2m 39s
+    Placement Phase 0: CPU time = 0h 0m 22s, Elapsed time = 0h 0m 22s
+    Placement Phase 1: CPU time = 0h 0m 0.542s, Elapsed time = 0h 0m 0.543s
+    Placement Phase 2: CPU time = 0h 1m 21s, Elapsed time = 0h 1m 21s
+    Placement Phase 3: CPU time = 0h 1m 32s, Elapsed time = 0h 1m 32s
+    Total Placement: CPU time = 0h 3m 15s, Elapsed time = 0h 3m 15s
  Running routing:
-    Routing Phase 0: CPU time = 0h 0m 0.375s, Elapsed time = 0h 0m 0.376s
-    Routing Phase 1: CPU time = 0h 8m 30s, Elapsed time = 0h 8m 30s
-    Routing Phase 2: CPU time = 0h 0m 0.749s, Elapsed time = 0h 0m 0.75s
+    Routing Phase 0: CPU time = 0h 0m 0.376s, Elapsed time = 0h 0m 0.377s
+    Routing Phase 1: CPU time = 0h 2m 15s, Elapsed time = 0h 2m 15s
+    Routing Phase 2: CPU time = 0h 0m 0.878s, Elapsed time = 0h 0m 0.878s
     Routing Phase 3: CPU time = 0h 0m 0s, Elapsed time = 0h 0m 0s
-    Total Routing: CPU time = 0h 8m 31s, Elapsed time = 0h 8m 31s
+    Total Routing: CPU time = 0h 2m 16s, Elapsed time = 0h 2m 17s
  Generate output files:
     CPU time = 0h 0m 7s, Elapsed time = 0h 0m 7s
 
- Total Time and Memory Usage: CPU time = 0h 11m 17s, Elapsed time = 0h 11m 17s, Peak memory usage = 2722MB
+ Total Time and Memory Usage: CPU time = 0h 5m 39s, Elapsed time = 0h 5m 39s, Peak memory usage = 2904MB
 
 
 3. Resource Usage Summary
@@ -40,15 +40,15 @@
   --------------------------------------------------------------------------------
   Resources                   | Usage                               | Utilization
   --------------------------------------------------------------------------------
-  Logic                       | 72728/138240                        |  53%
-    --LUT,ALU,ROM16           | 72728(64194 LUT, 8534 ALU, 0 ROM16) | -
+  Logic                       | 91117/138240                        |  66%
+    --LUT,ALU,ROM16           | 91117(82046 LUT, 9071 ALU, 0 ROM16) | -
     --SSRAM(RAM16)            | 0                                   | -
-  Register                    | 28148/139095                        |  21%
+  Register                    | 32196/139095                        |  24%
     --Logic Register as Latch | 0/138240                            |  0%
-    --Logic Register as FF    | 28148/138240                        |  21%
+    --Logic Register as FF    | 32196/138240                        |  24%
     --I/O Register as Latch   | 0/855                               |  0%
     --I/O Register as FF      | 0/855                               |  0%
-  CLS                         | 46815/69120                         |  68%
+  CLS                         | 56484/69120                         |  82%
   I/O Port                    | 96/297                              |  33%
   I/O Buf                     | 91                                  | -
     --Input Buf               | 5                                   | -
@@ -59,14 +59,14 @@
     --OSER8                   | 25
     --OSER8_MEM               | 40
     --IODELAY                 | 32
-  BSRAM                       | 174/340                             | 52%
+  BSRAM                       | 228/340                             | 68%
     --SP                      | 36
-    --SDPB                    | 97
-    --SDPX9B                  | 25
+    --SDPB                    | 149
+    --SDPX9B                  | 27
     --DPB                     | 8
     --pROM                    | 8
-  DSP                         | 32/298                              | 11%
-    --MULTALU27X18            | 32
+  DSP                         | 20/298                              | 7%
+    --MULTALU27X18            | 20
   ================================================================================
 
 
@@ -109,17 +109,17 @@
   sys_clk_d      | PRIMARY        |  PTR0 PBR0
   clk_sys_pll_w  | PRIMARY        |  PTR0 PTR1 PTR2 PTR3 PBR0 PBR1 PBR2 PBR3
   clk_usb_48m_w  | PRIMARY        |  PBR2 PBR3
-  u_soc/soc_rst_q| PRIMARY        |  PTR0 PTR1 PTR2 PTR3 PBR1 PBR2 PBR3
-  u_soc/u_cpu/u_id_rf/n12393_6| PRIMARY        |  PTR1 PTR2 PBR1 PBR2
-  u_soc/u_cpu/u_vpu_128/raw_mask_q_15_9| PRIMARY        |  PTR2
+  u_soc/u_cpu/nif_pc_q_31_5| PRIMARY        |  PBR1 PBR2
+  u_soc/u_cpu/u_if_stage/ic_wr_commit_c| PRIMARY        |  PTR0 PTR1
+  u_soc/u_cpu/u_ex_stage/m1_v_q| PRIMARY        |  PBR1 PBR2
   u_soc/u_ddr3_subsys/ddr_ui_clk| PRIMARY        |  PTR0 PBR0 PBR1
   u_soc/soc_rst_q_8| LW             |  -
-  u_soc/u_cpu/lsu_req_q.sel_7_8| LW             |  -
-  u_soc/u_cpu/u_if_stage/u_icache/n9575_3| LW             |  -
-  u_soc/u_cpu/u_ex_stage/n4986_6| LW             |  -
-  u_soc/u_cpu/u_lsu_1p5/n21229_11| LW             |  -
-  u_soc/u_cpu/u_lsu_1p5/n29472_9| LW             |  -
-  u_soc/u_cpu/u_chimera_fe/n70847_8| LW             |  -
+  u_soc/u_cpu/n9592_3| LW             |  -
+  u_soc/u_cpu/u_id_rf/id_pc_q_63_5| LW             |  -
+  u_soc/u_cpu/u_ex_stage/n9224_5| LW             |  -
+  u_soc/u_cpu/u_lsu_1p5/n41404_6| LW             |  -
+  u_soc/u_cpu/u_chimera_fe/fe_vmem_req_o.we_6| LW             |  -
+  u_soc/u_cpu/u_chimera_fe/n96141_6| LW             |  -
   u_soc/u_ddr3_subsys/ddr_ui_rst| LW             |  -
   ddr_mem_clk_w  | HCLK           | BANK6_HCLK0 BANK7_HCLK0
   ===========================================

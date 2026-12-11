@@ -60,19 +60,17 @@ module tang_st7735s_spi_dma #(
     output logic        wb_err_o,
     output logic [63:0] wb_dat_o,
 
-    // 64-bit Wishbone B4 Master (Read-Only DMA from DDR3 FB0/FB1)
-    output logic        dma_wb_cyc_o,
-    output logic        dma_wb_stb_o,
-    output logic        dma_wb_we_o,
-    output logic [63:0] dma_wb_adr_o,
-    output logic [63:0] dma_wb_dat_o,
-    output logic [7:0]  dma_wb_sel_o,
-    input  logic        dma_wb_stall_i,
-    input  logic        dma_wb_ack_i,
+    // 64-bit AXI4 Read-Only Master (DMA from DDR3 FB0/FB1)
+    output logic        dma_arvalid_o,
+    input  logic        dma_arready_i,
+    output logic [63:0] dma_araddr_o,
+    input  logic        dma_rvalid_i,
+    output logic        dma_rready_o,
     /* verilator lint_off UNUSEDSIGNAL */
-    input  logic        dma_wb_err_i,
+    input  logic [1:0]  dma_rresp_i,
+    input  logic        dma_rlast_i,
     /* verilator lint_on UNUSEDSIGNAL */
-    input  logic [63:0] dma_wb_dat_i,
+    input  logic [63:0] dma_rdata_i,
 
     // Physical ST7735S PMOD0 Pins
     output logic        lcd_sck_o,
@@ -131,13 +129,10 @@ module tang_st7735s_spi_dma #(
   assign wb_err_o   = 1'b0;
   assign wb_dat_o   = wb_dat_q;
 
-  // Master DMA Wishbone signals
-  assign dma_wb_cyc_o = dma_active_q && (dma_req_stb_q || dma_req_inflight_q);
-  assign dma_wb_stb_o = dma_active_q && dma_req_stb_q;
-  assign dma_wb_we_o  = 1'b0;
-  assign dma_wb_adr_o = dma_rd_adr_q;
-  assign dma_wb_dat_o = 64'd0;
-  assign dma_wb_sel_o = 8'hFF;
+  // Master DMA AXI4 Read signals
+  assign dma_arvalid_o = dma_active_q && dma_req_stb_q;
+  assign dma_araddr_o  = dma_rd_adr_q;
+  assign dma_rready_o  = dma_active_q && !dma_req_stb_q && dma_req_inflight_q;
 
   // Physical pins
   assign lcd_sck_o  = sck_q;
@@ -165,7 +160,7 @@ module tang_st7735s_spi_dma #(
   logic dma_push_c;
   logic buf_pop_c;
   assign spi_finishing_c = spi_busy_q && (div_cnt_q == 8'd0) && sck_q && (bit_rem_q == 3'd0);
-  assign dma_push_c      = dma_active_q && !dma_req_stb_q && dma_req_inflight_q && dma_wb_ack_i;
+  assign dma_push_c      = dma_active_q && !dma_req_stb_q && dma_req_inflight_q && dma_rvalid_i;
   assign buf_pop_c       = dma_active_q && (!spi_busy_q || spi_finishing_c) &&
                            (dma_tx_rem_q != 24'd0) && buf_valid_q && (buf_byte_idx_q == 3'd7);
 
@@ -233,24 +228,24 @@ module tang_st7735s_spi_dma #(
 
       // ------------------------------------------------ DMA Prefetch & Feeder
       if (dma_active_q) begin
-        // 1. Wishbone Master read state
+        // 1. AXI4 Master read state
         if (dma_req_stb_q) begin
-          if (!dma_wb_stall_i) begin
+          if (dma_arready_i) begin
             dma_req_stb_q      <= 1'b0;
             dma_req_inflight_q <= 1'b1;
           end
         end else if (dma_req_inflight_q) begin
-          if (dma_wb_ack_i) begin
+          if (dma_rvalid_i) begin
             dma_req_inflight_q <= 1'b0;
             dma_rd_adr_q       <= dma_rd_adr_q + 64'd8;
             dma_rd_rem_q       <= (dma_rd_rem_q >= 24'd8) ? (dma_rd_rem_q - 24'd8) : 24'd0;
             if (!buf_valid_q || (buf_pop_c && !pref_valid_q)) begin
               buf_valid_q    <= 1'b1;
-              buf_data_q     <= dma_wb_dat_i;
+              buf_data_q     <= dma_rdata_i;
               buf_byte_idx_q <= 3'd0;
             end else begin
               pref_valid_q <= 1'b1;
-              pref_data_q  <= dma_wb_dat_i;
+              pref_data_q  <= dma_rdata_i;
             end
           end
         end else if ((dma_rd_rem_q != 24'd0) && (!buf_valid_q || !pref_valid_q)) begin

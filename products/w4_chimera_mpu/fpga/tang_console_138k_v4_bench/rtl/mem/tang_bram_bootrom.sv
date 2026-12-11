@@ -136,9 +136,9 @@ module tang_bram_bootrom #(
 
   assign ifetch_dat_o = if_rdata_q;
   assign wb_stall_o   = 1'b0;
-  assign wb_ack_o     = ack2_q;
-  assign wb_err_o     = err2_q;
-  assign wb_dat_o     = wb_dat_q;
+  assign wb_ack_o     = (DEPTH_WORDS <= 2048) ? ack_q : ack2_q;
+  assign wb_err_o     = (DEPTH_WORDS <= 2048) ? err_q : err2_q;
+  assign wb_dat_o     = (DEPTH_WORDS <= 2048) ? rdata_q : wb_dat_q;
 
 endmodule : tang_bram_bootrom
 

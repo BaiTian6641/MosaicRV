@@ -30,79 +30,79 @@
 <line x1="877.9" y1="102.0" x2="877.9" y2="598.0" stroke="#223052" stroke-dasharray="3,3"/>
 <text x="877.9" y="615.0" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">10^8</text>
 <text x="115.0" y="142.5" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">coremark</text>
-<rect x="125.0" y="112.0" width="525.3" height="11.0" fill="#38BDF8" rx="2"/>
-<text x="656.3" y="121.5" fill="#94A3B8" font-family="monospace" font-size="9.5">1,535,791</text>
-<rect x="125.0" y="126.0" width="612.5" height="11.0" fill="#10B981" rx="2"/>
-<text x="743.5" y="135.5" fill="#94A3B8" font-family="monospace" font-size="9.5">7,604,665</text>
-<rect x="125.0" y="140.0" width="577.2" height="11.0" fill="#A855F7" rx="2"/>
-<text x="708.2" y="149.5" fill="#94A3B8" font-family="monospace" font-size="9.5">3,976,802</text>
-<rect x="125.0" y="154.0" width="700.8" height="11.0" fill="#F59E0B" rx="2"/>
-<text x="831.8" y="163.5" fill="#94A3B8" font-family="monospace" font-size="9.5">38,421,918</text>
+<rect x="125.0" y="112.0" width="523.1" height="11.0" fill="#38BDF8" rx="2"/>
+<text x="654.1" y="121.5" fill="#94A3B8" font-family="monospace" font-size="9.5">1,474,726</text>
+<rect x="125.0" y="126.0" width="546.8" height="11.0" fill="#10B981" rx="2"/>
+<text x="677.8" y="135.5" fill="#94A3B8" font-family="monospace" font-size="9.5">2,276,473</text>
+<rect x="125.0" y="140.0" width="525.1" height="11.0" fill="#A855F7" rx="2"/>
+<text x="656.1" y="149.5" fill="#94A3B8" font-family="monospace" font-size="9.5">1,530,042</text>
+<rect x="125.0" y="154.0" width="632.3" height="11.0" fill="#F59E0B" rx="2"/>
+<text x="763.3" y="163.5" fill="#94A3B8" font-family="monospace" font-size="9.5">10,928,199</text>
 <line x1="129.0" y1="171.0" x2="994.0" y2="171.0" stroke="#223052" opacity="0.45"/>
 <text x="115.0" y="207.5" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">dhrystone</text>
-<rect x="125.0" y="177.0" width="543.5" height="11.0" fill="#38BDF8" rx="2"/>
-<text x="674.5" y="186.5" fill="#94A3B8" font-family="monospace" font-size="9.5">2,143,369</text>
-<rect x="125.0" y="191.0" width="561.0" height="11.0" fill="#10B981" rx="2"/>
-<text x="692.0" y="200.5" fill="#94A3B8" font-family="monospace" font-size="9.5">2,953,878</text>
-<rect x="125.0" y="205.0" width="575.3" height="11.0" fill="#A855F7" rx="2"/>
-<text x="706.3" y="214.5" fill="#94A3B8" font-family="monospace" font-size="9.5">3,845,262</text>
-<rect x="125.0" y="219.0" width="671.9" height="11.0" fill="#F59E0B" rx="2"/>
-<text x="802.9" y="228.5" fill="#94A3B8" font-family="monospace" font-size="9.5">22,625,612</text>
+<rect x="125.0" y="177.0" width="438.8" height="11.0" fill="#38BDF8" rx="2"/>
+<text x="569.8" y="186.5" fill="#94A3B8" font-family="monospace" font-size="9.5">314,084</text>
+<rect x="125.0" y="191.0" width="518.0" height="11.0" fill="#10B981" rx="2"/>
+<text x="649.0" y="200.5" fill="#94A3B8" font-family="monospace" font-size="9.5">1,341,980</text>
+<rect x="125.0" y="205.0" width="553.5" height="11.0" fill="#A855F7" rx="2"/>
+<text x="684.5" y="214.5" fill="#94A3B8" font-family="monospace" font-size="9.5">2,574,841</text>
+<rect x="125.0" y="219.0" width="593.4" height="11.0" fill="#F59E0B" rx="2"/>
+<text x="724.4" y="228.5" fill="#94A3B8" font-family="monospace" font-size="9.5">5,358,659</text>
 <line x1="129.0" y1="236.0" x2="994.0" y2="236.0" stroke="#223052" opacity="0.45"/>
 <text x="115.0" y="265.5" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">3d_cube</text>
-<rect x="125.0" y="242.0" width="472.7" height="11.0" fill="#38BDF8" rx="2"/>
-<text x="603.7" y="251.5" fill="#94A3B8" font-family="monospace" font-size="9.5">584,654</text>
-<rect x="125.0" y="256.0" width="597.2" height="11.0" fill="#10B981" rx="2"/>
-<text x="728.2" y="265.5" fill="#94A3B8" font-family="monospace" font-size="9.5">5,741,877</text>
-<rect x="125.0" y="270.0" width="672.5" height="11.0" fill="#F59E0B" rx="2"/>
-<text x="803.5" y="279.5" fill="#94A3B8" font-family="monospace" font-size="9.5">22,880,872</text>
+<rect x="125.0" y="242.0" width="439.3" height="11.0" fill="#38BDF8" rx="2"/>
+<text x="570.3" y="251.5" fill="#94A3B8" font-family="monospace" font-size="9.5">316,770</text>
+<rect x="125.0" y="256.0" width="501.3" height="11.0" fill="#10B981" rx="2"/>
+<text x="632.3" y="265.5" fill="#94A3B8" font-family="monospace" font-size="9.5">988,361</text>
+<rect x="125.0" y="270.0" width="616.3" height="11.0" fill="#F59E0B" rx="2"/>
+<text x="747.3" y="279.5" fill="#94A3B8" font-family="monospace" font-size="9.5">8,155,548</text>
 <line x1="129.0" y1="287.0" x2="994.0" y2="287.0" stroke="#223052" opacity="0.45"/>
 <text x="115.0" y="330.5" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">vec_simd</text>
-<rect x="125.0" y="293.0" width="392.9" height="11.0" fill="#22D3EE" rx="2"/>
-<text x="523.9" y="302.5" fill="#94A3B8" font-family="monospace" font-size="9.5">135,346</text>
-<rect x="125.0" y="307.0" width="398.1" height="11.0" fill="#38BDF8" rx="2"/>
-<text x="529.1" y="316.5" fill="#94A3B8" font-family="monospace" font-size="9.5">148,766</text>
-<rect x="125.0" y="321.0" width="452.9" height="11.0" fill="#34D399" rx="2"/>
-<text x="583.9" y="330.5" fill="#94A3B8" font-family="monospace" font-size="9.5">406,943</text>
-<rect x="125.0" y="335.0" width="501.8" height="11.0" fill="#10B981" rx="2"/>
-<text x="632.8" y="344.5" fill="#94A3B8" font-family="monospace" font-size="9.5">997,928</text>
-<rect x="125.0" y="349.0" width="602.9" height="11.0" fill="#F59E0B" rx="2"/>
-<text x="733.9" y="358.5" fill="#94A3B8" font-family="monospace" font-size="9.5">6,380,717</text>
+<rect x="125.0" y="293.0" width="404.0" height="11.0" fill="#22D3EE" rx="2"/>
+<text x="535.0" y="302.5" fill="#94A3B8" font-family="monospace" font-size="9.5">165,931</text>
+<rect x="125.0" y="307.0" width="329.8" height="11.0" fill="#38BDF8" rx="2"/>
+<text x="460.8" y="316.5" fill="#94A3B8" font-family="monospace" font-size="9.5">42,517</text>
+<rect x="125.0" y="321.0" width="467.6" height="11.0" fill="#34D399" rx="2"/>
+<text x="598.6" y="330.5" fill="#94A3B8" font-family="monospace" font-size="9.5">532,571</text>
+<rect x="125.0" y="335.0" width="407.1" height="11.0" fill="#10B981" rx="2"/>
+<text x="538.1" y="344.5" fill="#94A3B8" font-family="monospace" font-size="9.5">175,542</text>
+<rect x="125.0" y="349.0" width="517.3" height="11.0" fill="#F59E0B" rx="2"/>
+<text x="648.3" y="358.5" fill="#94A3B8" font-family="monospace" font-size="9.5">1,326,499</text>
 <line x1="129.0" y1="366.0" x2="994.0" y2="366.0" stroke="#223052" opacity="0.45"/>
 <text x="115.0" y="388.5" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">sieve_crc</text>
-<rect x="125.0" y="372.0" width="549.0" height="11.0" fill="#10B981" rx="2"/>
-<text x="680.0" y="381.5" fill="#94A3B8" font-family="monospace" font-size="9.5">2,372,544</text>
-<rect x="125.0" y="386.0" width="602.3" height="11.0" fill="#F59E0B" rx="2"/>
-<text x="733.3" y="395.5" fill="#94A3B8" font-family="monospace" font-size="9.5">6,304,838</text>
+<rect x="125.0" y="372.0" width="455.6" height="11.0" fill="#10B981" rx="2"/>
+<text x="586.6" y="381.5" fill="#94A3B8" font-family="monospace" font-size="9.5">427,446</text>
+<rect x="125.0" y="386.0" width="554.9" height="11.0" fill="#F59E0B" rx="2"/>
+<text x="685.9" y="395.5" fill="#94A3B8" font-family="monospace" font-size="9.5">2,643,959</text>
 <line x1="129.0" y1="403.0" x2="994.0" y2="403.0" stroke="#223052" opacity="0.45"/>
 <text x="115.0" y="425.5" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">matmul_int</text>
-<rect x="125.0" y="409.0" width="507.2" height="11.0" fill="#10B981" rx="2"/>
-<text x="638.2" y="418.5" fill="#94A3B8" font-family="monospace" font-size="9.5">1,101,053</text>
-<rect x="125.0" y="423.0" width="585.3" height="11.0" fill="#F59E0B" rx="2"/>
-<text x="716.3" y="432.5" fill="#94A3B8" font-family="monospace" font-size="9.5">4,614,991</text>
+<rect x="125.0" y="409.0" width="410.2" height="11.0" fill="#10B981" rx="2"/>
+<text x="541.2" y="418.5" fill="#94A3B8" font-family="monospace" font-size="9.5">185,825</text>
+<rect x="125.0" y="423.0" width="512.1" height="11.0" fill="#F59E0B" rx="2"/>
+<text x="643.1" y="432.5" fill="#94A3B8" font-family="monospace" font-size="9.5">1,205,536</text>
 <line x1="129.0" y1="440.0" x2="994.0" y2="440.0" stroke="#223052" opacity="0.45"/>
 <text x="115.0" y="462.5" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">fib25</text>
-<rect x="125.0" y="446.0" width="181.9" height="11.0" fill="#38BDF8" rx="2"/>
-<text x="312.9" y="455.5" fill="#94A3B8" font-family="monospace" font-size="9.5">2,814</text>
-<rect x="125.0" y="460.0" width="277.3" height="11.0" fill="#A855F7" rx="2"/>
-<text x="408.3" y="469.5" fill="#94A3B8" font-family="monospace" font-size="9.5">16,207</text>
+<rect x="125.0" y="446.0" width="178.9" height="11.0" fill="#38BDF8" rx="2"/>
+<text x="309.9" y="455.5" fill="#94A3B8" font-family="monospace" font-size="9.5">2,665</text>
+<rect x="125.0" y="460.0" width="288.5" height="11.0" fill="#A855F7" rx="2"/>
+<text x="419.5" y="469.5" fill="#94A3B8" font-family="monospace" font-size="9.5">19,909</text>
 <line x1="129.0" y1="477.0" x2="994.0" y2="477.0" stroke="#223052" opacity="0.45"/>
 <text x="115.0" y="499.5" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">dot64</text>
-<rect x="125.0" y="483.0" width="193.7" height="11.0" fill="#38BDF8" rx="2"/>
-<text x="324.7" y="492.5" fill="#94A3B8" font-family="monospace" font-size="9.5">3,495</text>
-<rect x="125.0" y="497.0" width="348.8" height="11.0" fill="#A855F7" rx="2"/>
-<text x="479.8" y="506.5" fill="#94A3B8" font-family="monospace" font-size="9.5">60,189</text>
+<rect x="125.0" y="483.0" width="140.4" height="11.0" fill="#38BDF8" rx="2"/>
+<text x="271.4" y="492.5" fill="#94A3B8" font-family="monospace" font-size="9.5">1,316</text>
+<rect x="125.0" y="497.0" width="186.2" height="11.0" fill="#A855F7" rx="2"/>
+<text x="317.2" y="506.5" fill="#94A3B8" font-family="monospace" font-size="9.5">3,046</text>
 <line x1="129.0" y1="514.0" x2="994.0" y2="514.0" stroke="#223052" opacity="0.45"/>
 <text x="115.0" y="536.5" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">crc32c</text>
-<rect x="125.0" y="520.0" width="306.1" height="11.0" fill="#38BDF8" rx="2"/>
-<text x="437.1" y="529.5" fill="#94A3B8" font-family="monospace" font-size="9.5">27,491</text>
-<rect x="125.0" y="534.0" width="398.4" height="11.0" fill="#A855F7" rx="2"/>
-<text x="529.4" y="543.5" fill="#94A3B8" font-family="monospace" font-size="9.5">149,606</text>
+<rect x="125.0" y="520.0" width="279.3" height="11.0" fill="#38BDF8" rx="2"/>
+<text x="410.3" y="529.5" fill="#94A3B8" font-family="monospace" font-size="9.5">16,831</text>
+<rect x="125.0" y="534.0" width="323.1" height="11.0" fill="#A855F7" rx="2"/>
+<text x="454.1" y="543.5" fill="#94A3B8" font-family="monospace" font-size="9.5">37,562</text>
 <line x1="129.0" y1="551.0" x2="994.0" y2="551.0" stroke="#223052" opacity="0.45"/>
 <text x="115.0" y="573.5" text-anchor="end" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="600">bsort32</text>
-<rect x="125.0" y="557.0" width="291.0" height="11.0" fill="#38BDF8" rx="2"/>
-<text x="422.0" y="566.5" fill="#94A3B8" font-family="monospace" font-size="9.5">20,859</text>
-<rect x="125.0" y="571.0" width="383.8" height="11.0" fill="#A855F7" rx="2"/>
-<text x="514.8" y="580.5" fill="#94A3B8" font-family="monospace" font-size="9.5">114,418</text>
+<rect x="125.0" y="557.0" width="213.0" height="11.0" fill="#38BDF8" rx="2"/>
+<text x="344.0" y="566.5" fill="#94A3B8" font-family="monospace" font-size="9.5">4,978</text>
+<rect x="125.0" y="571.0" width="278.3" height="11.0" fill="#A855F7" rx="2"/>
+<text x="409.3" y="580.5" fill="#94A3B8" font-family="monospace" font-size="9.5">16,505</text>
 <text x="520.0" y="640" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="11">Execution Cycles (Log10 Scale, Uniform Bar Pitch, Bit-Exact Verified)</text>
 </svg>

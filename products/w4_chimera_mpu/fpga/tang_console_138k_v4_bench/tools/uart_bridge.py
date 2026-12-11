@@ -250,7 +250,8 @@ def parse_transcript(log_text: str) -> dict[str, Any]:
                         "RVV128_VPU", "VPU_AUDIT", "R16_TAMPER", "CHIMERA_PACK_ACTIVE"):
                 if key in line:
                     parsed["boot"][key] = line
-        elif any(k in line for k in ("BPU_PREDS=", "CLK_HZ=", "CANARY_CORRUPT=", "MISA=0x")):
+        elif any(k in line for k in ("BPU_PREDS=", "CLK_HZ=", "CANARY_CORRUPT=", "MISA=0x",
+                                     "NANO_FE ", "XIP_CACHE_HITS=", "AXI4_SMART_HUB_TXNS=")):
             parsed["stats"].update(parse_kv_fields(line))
 
     return parsed
@@ -260,12 +261,15 @@ def validate_strict_records(parsed: dict[str, Any]) -> tuple[bool, list[str]]:
     """Strictly validate EVERY engine row individually (rejects any partial failure!)."""
     errors: list[str] = []
 
-    # 1. All 10 CoreMark / Dhrystone engine rows MUST exist and independently PASS with exact golden sig!
+    # 1. All 12 CoreMark / Dhrystone engine rows MUST exist and independently PASS with exact golden sig!
     expected_cm = {
         "coremark":  "0xE9F5E7141FD78E3A",
         "dhrystone": "0x6B705F33111484FF",
     }
-    engines = ("native_l0_on", "native_l0_off", "wasm3_mit", "chimera_wasm_hw", "chimera_thumb2_hw")
+    engines = (
+        "native_l0_on", "native_l0_off", "native_w1_rv64imacb_o3",
+        "wasm3_mit", "chimera_wasm_hw", "chimera_thumb2_hw",
+    )
     for bench, exp_sig in expected_cm.items():
         for eng in engines:
             row = parsed["cmbench"].get((bench, eng))
@@ -349,7 +353,7 @@ def export_all_csvs(parsed: dict[str, Any], out_dir: str = CSV_DIR) -> list[str]
     """Write all 7 raw CSV datasets strictly from parsed live silicon records."""
     os.makedirs(out_dir, exist_ok=True)
     written: list[str] = []
-    clk_hz = 25000000.0
+    clk_hz = float(parsed["stats"].get("CLK_HZ", 20833333.0))
 
     # 1. coremark_dhrystone_4way.csv
     p1 = os.path.join(out_dir, "coremark_dhrystone_4way.csv")
@@ -357,29 +361,35 @@ def export_all_csvs(parsed: dict[str, Any], out_dir: str = CSV_DIR) -> list[str]
         w = csv.writer(f)
         w.writerow([
             "benchmark", "engine", "l0_en", "l2_en", "l2_lat_cyc",
-            "compile_cyc", "exec_cyc", "total_cyc", "score_per_mhz", "score_unit",
+            "compile_cyc", "exec_cyc", "total_cyc", "minstret", "ipc",
+            "score_per_mhz", "score_unit",
             "l0_hits", "l0_miss", "l2_hits", "l2_miss", "l2_wb", "ddr_rd", "ddr_wr",
             "bpu_preds", "bpu_mispreds", "bpu_acc_pct", "uoc_hits", "uoc_miss",
+            "xip_hits", "xip_miss", "xip_pref_iss", "xip_pref_hits",
             "heap_peak_bytes", "sig_hex", "exp_hex", "status"
         ])
         for bench in ("coremark", "dhrystone"):
             unit = "CoreMark/MHz" if bench == "coremark" else "DMIPS/MHz"
-            for eng in ("native_l0_on", "wasm3_mit", "chimera_wasm_hw", "chimera_thumb2_hw"):
+            for eng in ("native_w1_rv64imacb_o3", "native_l0_on", "wasm3_mit", "chimera_wasm_hw", "chimera_thumb2_hw"):
                 r = parsed["cmbench"].get((bench, eng), {})
                 if not r:
                     continue
                 cc = int(r.get("compile_cyc", 0))
                 ec = int(r.get("exec_cyc", 0))
+                ins = int(r.get("minstret", 0))
+                ipc = round(int(r.get("ipc_x1000", 0)) / 1000.0, 3) if "ipc_x1000" in r else (round(ins / ec, 3) if ec > 0 else 0.0)
                 bp = int(r.get("bpu_preds", 0))
                 bm = int(r.get("bpu_mispreds", 0))
                 bacc = round(100.0 * (bp - bm) / bp, 2) if bp > 0 else 0.0
                 score = round(int(r.get("score_x1000", 0)) / 1000.0, 4)
                 w.writerow([
                     bench, eng, r.get("l0"), r.get("l2"), r.get("l2lat"),
-                    cc, ec, cc + ec, score, unit,
+                    cc, ec, cc + ec, ins, ipc, score, unit,
                     r.get("l0_hits"), r.get("l0_miss"), r.get("l2_hits"), r.get("l2_miss"),
                     r.get("l2_wb"), r.get("ddr_rd"), r.get("ddr_wr"),
                     bp, bm, bacc, r.get("uoc_hits"), r.get("uoc_miss"),
+                    r.get("xip_hits", 0), r.get("xip_miss", 0),
+                    r.get("xip_pref_iss", 0), r.get("xip_pref_hits", 0),
                     r.get("heap_peak"), r.get("sig"), r.get("exp"), r.get("status"),
                 ])
     written.append(p1)

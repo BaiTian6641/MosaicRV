@@ -47,15 +47,15 @@ module mcu_icache_32k (
 
   // Address breakdown for 32 KiB (1024 lines x 32 B = 4096 x 64b words):
   //   adr_i[28:0] = byte_addr[31:3]
-  //   word_idx    = adr_i[11:0]  (0..4095)
-  //   line_idx    = adr_i[11:2]  (0..1023)
-  //   tag         = adr_i[28:12] (17 bits = byte_addr[31:15])
-  wire [11:0] rd_widx_c = rd_adr_i[11:0];
-  wire [9:0]  rd_lidx_c = rd_adr_i[11:2];
+  //   line_idx    = adr_i[11:2] ^ {3'b000, adr_i[18:12]} (XOR-hashed 0..1023)
+  //   word_idx    = {line_idx, adr_i[1:0]}               (0..4095)
+  //   tag         = adr_i[28:12] (17 bits = byte_addr[31:15], bijective w/ XOR!)
+  wire [9:0]  rd_lidx_c = rd_adr_i[11:2] ^ {3'b000, rd_adr_i[18:12]};
+  wire [11:0] rd_widx_c = {rd_lidx_c, rd_adr_i[1:0]};
   wire [16:0] rd_tag_c  = rd_adr_i[28:12];
 
-  wire [11:0] wr_widx_c = wr_adr_i[11:0];
-  wire [9:0]  wr_lidx_c = wr_adr_i[11:2];
+  wire [9:0]  wr_lidx_c = wr_adr_i[11:2] ^ {3'b000, wr_adr_i[18:12]};
+  wire [11:0] wr_widx_c = {wr_lidx_c, wr_adr_i[1:0]};
   wire [16:0] wr_tag_c  = wr_adr_i[28:12];
 
   // 4 x (4096 x 16b) Data BSRAMs (= 16 x SDPB on GW5AST-138B)
@@ -71,6 +71,7 @@ module mcu_icache_32k (
   logic [16:0] rd_tag_mem_q;
   logic [9:0]  rd_lidx_q;
   logic [16:0] rd_tag_req_q;
+  logic        rd_clash_q;
   logic [1023:0] valid_q;
 
   logic [63:0] pmu_hits_q;
@@ -107,18 +108,21 @@ module mcu_icache_32k (
       valid_q      <= 1024'd0;
       rd_lidx_q    <= 10'd0;
       rd_tag_req_q <= 17'd0;
+      rd_clash_q   <= 1'b0;
       pmu_hits_q   <= 64'd0;
       pmu_misses_q <= 64'd0;
     end else begin
       if (flush_i) begin
         valid_q <= 1024'd0;
-      end else if (wr_en_i && wr_commit_line_i) begin
-        valid_q[wr_lidx_c] <= 1'b1;
+      end else if (wr_en_i) begin
+        // Clear valid on beats 0..2 so partial/torn lines can NEVER hit; set valid on beat 3 commit!
+        valid_q[wr_lidx_c] <= wr_commit_line_i;
       end
 
       if (rd_en_i) begin
         rd_lidx_q    <= rd_lidx_c;
         rd_tag_req_q <= rd_tag_c;
+        rd_clash_q   <= wr_en_i && (wr_lidx_c == rd_lidx_c);
       end
 
       if (pmu_hit_inc_i)  pmu_hits_q   <= pmu_hits_q   + 64'd1;
@@ -126,7 +130,7 @@ module mcu_icache_32k (
     end
   end
 
-  assign rd_hit_o     = valid_q[rd_lidx_q] && (rd_tag_mem_q == rd_tag_req_q);
+  assign rd_hit_o     = !rd_clash_q && valid_q[rd_lidx_q] && (rd_tag_mem_q == rd_tag_req_q);
   assign rd_dat_o     = {rd_h3_q, rd_h2_q, rd_h1_q, rd_h0_q};
   assign pmu_hits_o   = pmu_hits_q;
   assign pmu_misses_o = pmu_misses_q;

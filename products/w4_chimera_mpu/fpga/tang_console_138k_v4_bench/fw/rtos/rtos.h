@@ -258,6 +258,8 @@ void     native_plugin_attack_wrap64(uint8_t *arena);
 void     native_plugin_attack_dos(void);
 
 // v4 Benchmark Suites (bench_std.c, bench_cache_rt.c, bench_showdown.c)
+void     bench_exec_pmu_begin(void);
+void     bench_exec_pmu_end(void);
 void     run_cmbench_suite(void);
 void     run_cachebench_suite(void);
 void     run_rtbench_suite(void);

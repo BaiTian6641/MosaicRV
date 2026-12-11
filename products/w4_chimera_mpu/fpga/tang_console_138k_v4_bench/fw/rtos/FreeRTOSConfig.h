@@ -7,10 +7,10 @@
 #include <stdint.h>
 
 #ifdef SIM_FAST_TIMING
-#define configCPU_CLOCK_HZ                      ( ( uint32_t ) 25000000U )
+#define configCPU_CLOCK_HZ                      ( ( uint32_t ) 20833333U )
 #define configTICK_RATE_HZ                      ( ( TickType_t ) 4000U )
 #else
-#define configCPU_CLOCK_HZ                      ( ( uint32_t ) 25000000U )
+#define configCPU_CLOCK_HZ                      ( ( uint32_t ) 20833333U )
 #define configTICK_RATE_HZ                      ( ( TickType_t ) 1000U )
 #endif
 

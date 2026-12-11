@@ -10,16 +10,15 @@
 //                          [15:8] = half_period_div (min 1 -> SCK = clk/(2*div))
 //   +0x10 SPI_STATUS (R) : [0] = busy, [1] = cs_asserted, [15:8] = half_period_div
 //
-// Interface 2 — Hardware XIP Read-Only Window (`0x2000_0000..0x207F_FFFF`, 8 MiB):
-//   * 64-bit Wishbone read issues Mode-0 SPI Read Data (`0x03`, SCK = clk/2 ~ 15 MHz)
+// Interface 2 — Hardware XIP Read-Only Stream Port (backed by `tang_xip_cache_prefetch`):
+//   * 64-bit read issues Mode-0 SPI Read Data (`0x03`, SCK = clk/2)
 //     returning 8 little-endian bytes per beat (`byte 0 -> [7:0]`, ..., `byte 7 -> [63:56]`).
 //   * Continuous Sequential Burst: keeps `CS#` asserted across sequential
 //     `adr == next_adr` beats (skipping 32-bit `0x03 + addr24` header overhead!),
-//     ideal for 4-beat 32B L1 I-Cache line refills and linear CRC-32C verification!
-//   * Automatically inserts 4-cycle `tSHSL` (`CS#` high >= 134 ns > 50 ns W25Q64 spec)
-//     on non-sequential XIP address jumps and cleanly releases `CS#` upon any
-//     MMIO `0x1004_0000` register access.
-//   * Writes to the XIP window return `xip_wb_err_o = 1` in 1 cycle.
+//     ideal for 32B XIP Cache refills and autonomous next-line stream prefetch!
+//   * Clean Prefetch Abort (`xip_abort_i`): finishes the active SPI byte cleanly,
+//     deasserts `CS#`, and returns to `XIP_IDLE` within <= 16 cycles so new
+//     demand misses or MMIO `0x1004_0000` commands never contend or corrupt SPI.
 //
 // Zero latches, zero $div/$mod, Verilator -Wall and GowinSynthesis clean.
 // ============================================================================
@@ -30,8 +29,8 @@
 `default_nettype none
 
 module tang_spi_flash #(
-    parameter int unsigned DEFAULT_HALF_DIV = 2, // MMIO default: clk / 4 (~7.5 MHz)
-    parameter int unsigned XIP_HALF_DIV     = 1  // XIP fast read: clk / 2 (~14.9 MHz <= 50 MHz W25Q64)
+    parameter int unsigned DEFAULT_HALF_DIV = 2, // MMIO default: clk / 4
+    parameter int unsigned XIP_HALF_DIV     = 1  // XIP fast read: clk / 2 (<= 50 MHz W25Q64)
 ) (
     input  logic        clk_i,
     input  logic        rst_i,
@@ -50,16 +49,19 @@ module tang_spi_flash #(
     output logic        wb_err_o,
     output logic [63:0] wb_dat_o,
 
-    // Port B: 64-bit Wishbone B4 Read-Only Hardware XIP Slave (`0x2000_0000..0x207F_FFFF`)
+    // Port B: 64-bit Read-Only Hardware XIP Stream Slave (from `tang_xip_cache_prefetch`)
     input  logic        xip_wb_cyc_i,
     input  logic        xip_wb_stb_i,
     input  logic        xip_wb_we_i,
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic [22:0] xip_wb_adr_i,
     /* verilator lint_on UNUSEDSIGNAL */
+    input  logic        xip_abort_i  = 1'b0,
     output logic        xip_wb_ack_o,
     output logic        xip_wb_err_o,
     output logic [63:0] xip_wb_dat_o,
+    output logic        xip_busy_o,
+    output logic        mmio_active_o,
 
     // SPI Flash Pins (Mode 0: CPOL=0, CPHA=0)
     output logic        flash_sck_o,
@@ -109,7 +111,10 @@ module tang_spi_flash #(
   wire [7:0]  div_load_c = (eff_div_c == 8'd0) ? 8'd0 : (eff_div_c - 8'd1);
   wire [7:0]  xip_div_c  = (XIP_HALF_DIV <= 1) ? 8'd0 : 8'(XIP_HALF_DIV - 1);
 
-  assign wb_stall_o   = 1'b0;
+  assign xip_busy_o    = (xip_st_q != XIP_IDLE) || (busy_q && cur_is_xip_q);
+  assign mmio_active_o = mmio_cs_q || (busy_q && !cur_is_xip_q);
+
+  assign wb_stall_o   = xip_busy_o;
   assign wb_ack_o     = wb_ack_q;
   assign wb_err_o     = 1'b0;
   assign wb_dat_o     = wb_dat_q;
@@ -148,7 +153,7 @@ module tang_spi_flash #(
       wb_ack_q        <= 1'b0;
       wb_dat_q        <= 64'd0;
     end else begin
-      wb_ack_q  <= wb_req_c;
+      wb_ack_q  <= wb_req_c && !xip_busy_o;
       xip_ack_q <= 1'b0;
       xip_err_q <= 1'b0;
 
@@ -183,7 +188,9 @@ module tang_spi_flash #(
       // ---------------------------------------------------------------------
       unique case (xip_st_q)
         XIP_IDLE: begin
-          if (xip_req_c && !xip_ack_q && !xip_err_q) begin
+          if (xip_abort_i) begin
+            xip_cs_active_q <= 1'b0;
+          end else if (xip_req_c && !xip_ack_q && !xip_err_q && !wb_req_c) begin
             if (xip_wb_we_i) begin
               xip_err_q <= 1'b1;
             end else begin
@@ -213,7 +220,10 @@ module tang_spi_flash #(
         end
 
         XIP_CS_GAP: begin
-          if (!busy_q) begin
+          if (xip_abort_i && !busy_q) begin
+            xip_cs_active_q <= 1'b0;
+            xip_st_q        <= XIP_IDLE;
+          end else if (!busy_q) begin
             if (xip_gap_cnt_q != 3'd0) begin
               xip_gap_cnt_q <= xip_gap_cnt_q - 3'd1;
             end else begin
@@ -234,7 +244,10 @@ module tang_spi_flash #(
 
         XIP_SEND_H: begin
           if (!busy_q) begin
-            if (xip_byte_idx_q < 3'd3) begin
+            if (xip_abort_i) begin
+              xip_cs_active_q <= 1'b0;
+              xip_st_q        <= XIP_IDLE;
+            end else if (xip_byte_idx_q < 3'd3) begin
               xip_byte_idx_q <= xip_byte_idx_q + 3'd1;
               cur_is_xip_q   <= 1'b1;
               unique case (xip_byte_idx_q)
@@ -264,21 +277,26 @@ module tang_spi_flash #(
 
         XIP_READ_B: begin
           if (!busy_q) begin
-            // Capture just-finished byte into little-endian 64-bit word
-            xip_dat_q[xip_byte_idx_q * 8 +: 8] <= rx_data_q;
-            if (xip_byte_idx_q == 3'd7) begin
-              xip_next_adr_q <= xip_req_adr_q + 23'd8;
-              xip_ack_q      <= 1'b1;
-              xip_st_q       <= XIP_IDLE;
+            if (xip_abort_i) begin
+              xip_cs_active_q <= 1'b0;
+              xip_st_q        <= XIP_IDLE;
             end else begin
-              xip_byte_idx_q <= xip_byte_idx_q + 3'd1;
-              cur_is_xip_q   <= 1'b1;
-              tx_shift_q     <= 8'hFF;
-              rx_shift_q     <= 8'd0;
-              bit_rem_q      <= 3'd7;
-              sck_q          <= 1'b0;
-              div_cnt_q      <= xip_div_c;
-              busy_q         <= 1'b1;
+              // Capture just-finished byte into little-endian 64-bit word
+              xip_dat_q[xip_byte_idx_q * 8 +: 8] <= rx_data_q;
+              if (xip_byte_idx_q == 3'd7) begin
+                xip_next_adr_q <= xip_req_adr_q + 23'd8;
+                xip_ack_q      <= 1'b1;
+                xip_st_q       <= XIP_IDLE;
+              end else begin
+                xip_byte_idx_q <= xip_byte_idx_q + 3'd1;
+                cur_is_xip_q   <= 1'b1;
+                tx_shift_q     <= 8'hFF;
+                rx_shift_q     <= 8'd0;
+                bit_rem_q      <= 3'd7;
+                sck_q          <= 1'b0;
+                div_cnt_q      <= xip_div_c;
+                busy_q         <= 1'b1;
+              end
             end
           end
         end
@@ -289,7 +307,7 @@ module tang_spi_flash #(
       // ---------------------------------------------------------------------
       // 3. Port A: Wishbone MMIO (`0x1004_0000`) — auto-releases XIP CS#
       // ---------------------------------------------------------------------
-      if (wb_req_c) begin
+      if (wb_req_c && !xip_busy_o) begin
         xip_cs_active_q <= 1'b0;
         if (wb_we_i) begin
           wb_dat_q <= 64'd0;
