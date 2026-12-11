@@ -1,3 +1,9 @@
+## 2026-12-11 · Wave 26 奇美拉、两级 L0 与 Mosaic 融核验收
+
+在 `codex/w26-final-polish@0dd00617` 复核。**W8 默认融合暂缓放行。** P2 资源、Pod L0 开、18 拍 DMEM 下，ILP4 的分支恢复在第 40,082 拍留下无效队头，40,090 拍覆盖未完成的 load。两次完整运行均到 150 万拍仍停在 `0x800051a6`。隔离候选重算 LQ 头尾后，ILP4 15,467 拍通过，另外四项周期不变。中间有空洞时仍需证明可达性和处理方式。主线 RTL 未改。
+
+W4 独立核的两种行为配置与 ICsprout55 厂商 SRAM 配置各 107/107。W8 的装包连接、8 路填充和可选桥接元数据仍有缺口。W4 ILP4 单任务融合省 34.46% 计时周期。W8 CoreMark 的 donor 更活跃时反而多用 6,832 拍。两份独立工作均就绪时优先 SPLIT。计数器逐拍核对、Xeon 平台差距、暗硅评估及各 worker 的复跑条件见[验收报告](reports/w26_mosaic_acceptance.md)、[原始计数与失败现场](reports/w26_mosaic_acceptance.json)和[隔离复跑脚本](../scripts/run_w26_mosaic_acceptance.py)。
+
 ## 2026-12-09 · Wave 26 Carbon 报告二审与实测记录
 
 审查 `codex/w26-final-polish@55454a57`。逐项复核 Carbon 原稿的 22 个 ID。两套双 hart 集群的 C8 均重现旧路由 44/48、修复版 48/48，默认回归各 275/275。bank 的两项 SBY 归纳与两项 cover 通过。T9 在两种几何均为 7/9，NC/IO 窄读在 AXI 口拓宽。更正了 AXI 门控的提交归属、PRCT 探测位图与 W2 设备端观测范围，W2 产品重建为 20/20。当前 p3 发布证据 0/60，门槛负控 39/39。[审查、物理结果与平台差距](reports/w26_carbon_redteam_audit_and_next_plan.md)

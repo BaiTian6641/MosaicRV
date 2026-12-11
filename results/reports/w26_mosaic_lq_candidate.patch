@@ -1,0 +1,32 @@
+--- a/rtl/core/mosaic_load_queue.sv
++++ b/rtl/core/mosaic_load_queue.sv
+@@ -2125,6 +2125,8 @@
+   always_comb begin : p_ring_update
+     logic [ENTRIES-1:0] pflush_keep_m;
+     logic [CNT_W-1:0]   pflush_kept_cnt_v;
++    logic               survivor_v;
++    logic [IDX_W-1:0]   first_survivor;
+     logic [1:0]         pop_cnt_v, alloc_cnt_v;
+     logic               is_a1_v, is_a2_v, is_iss0_v, is_iss1_v, is_rsp0_v, is_rsp1_v;
+
+@@ -2132,6 +2134,7 @@
+       pflush_keep_m[p] = slot_valid_q[p] && !(lq_dist_c[p] >= pflush_keep_i);
+     end
+     pflush_kept_cnt_v = lq_popcount(pflush_keep_m);
++    lq_pick_first_circ(pflush_keep_m, ge_head_q, survivor_v, first_survivor);
+     pop_cnt_v         = {1'b0, pop0_eff_c} + {1'b0, (pop0_eff_c && pop1_eff_c)};
+     alloc_cnt_v       = {1'b0, a1_fire_c}  + {1'b0, a2_fire_c};
+
+@@ -2141,8 +2144,10 @@
+       count_d      = {CNT_W{1'b0}};
+       slot_valid_d = {ENTRIES{1'b0}};
+     end else if (pflush_valid_i) begin
+-      head_d       = head_q;
+-      tail_d       = LqWrapSum(head_q, pflush_kept_cnt_v);
++      // Experimental. Survivors must form one run in the old circular order.
++      // The old head may already have left the ROB during deferred LQ drain.
++      head_d       = survivor_v ? first_survivor : head_q;
++      tail_d       = LqWrapSum(head_d, pflush_kept_cnt_v);
+       count_d      = pflush_kept_cnt_v;
+       slot_valid_d = pflush_keep_m;
+     end else begin

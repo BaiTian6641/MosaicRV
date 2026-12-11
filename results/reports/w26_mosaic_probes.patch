@@ -1,0 +1,711 @@
+--- a/profiler.cpp
++++ b/profiler.cpp
+@@ -15,6 +15,7 @@
+
+ #include <algorithm>
+ #include <array>
++#include <iostream>
+ #include <cstdint>
+ #include <cstdio>
+ #include <cstdlib>
+@@ -34,6 +35,16 @@
+ #else
+ #include "Vw4_pod_top.h"
+ #endif
++
++#ifdef PROF_TARGET_W8_POD
++#include "Vw8_pod_top___024root.h"
++#define OBS_POD(name) sim.dut.rootp->w8_pod_top__DOT__u_pod_core__DOT__i_pod__DOT__##name
++#else
++#include "Vw4_pod_top___024root.h"
++#define OBS_POD(name) sim.dut.rootp->w4_pod_top__DOT__i_pod__DOT__##name
++#endif
++#define OBS_GRANT OBS_POD(u_c0__DOT__g_pod_donor_clu_top__DOT__comb_pod_pmu_inc__DOT__grant_sum_v)
++#define OBS_MD (OBS_POD(c0_m_md_valid_w) && OBS_POD(c0_m_md_ready_c))
+
+ double sc_time_stamp() { return 0.0; }
+
+@@ -929,9 +940,148 @@
+   const uint64_t base_dm_wrs = sim.dm0.wr_txns + sim.dm1.wr_txns;
+
+   constexpr uint64_t kMaxCyc = 1500000;
++  std::array<uint64_t, 9> retire_histogram{};
++  uint64_t donor_active = 0;
++  uint64_t donor_writeback = 0;
++  uint64_t simultaneous_exec = 0;
++  uint64_t underflows=0, first_bad=0, aligned_total=0, aligned_active=0, aligned_both=0;
++  uint64_t raw_total=0, donations=0, grants=0;
++  unsigned prev_md=0;
++  unsigned idle=0, holes=0, wrong_count=0, wrong_tail=0, first=0;
++#define LQ(name) OBS_POD(u_c0__DOT__u_lq__DOT__##name)
++#define C0(name) OBS_POD(u_c0__DOT__##name)
++  auto expected_mask=[](unsigned h,unsigned n) {
++    uint32_t r=0;
++    for (unsigned i=0;i<n;++i) r|=1u<<((i+h)%32);
++    return r;
++  };
++
++  const uint64_t sample_start = sim.cycle;
+   while (sim.cycle < kMaxCyc && !sim.ram0.tohost_written) {
++#ifdef PROF_TARGET_W8_POD
++    const uint32_t hd=LQ(head_d), td=LQ(tail_d), nd=LQ(count_d), mask=LQ(slot_valid_d);
++    const uint32_t expected=expected_mask(hd,nd);
++    if (mask!=expected) ++holes;
++    if (__builtin_popcount(mask)!=nd) ++wrong_count;
++    if (((hd+nd)%32)!=td) ++wrong_tail;
++    if ((mask!=expected && !first) || (wrong_count==1 && __builtin_popcount(mask)!=nd)) {
++      if (!first) first=sim.cycle+1;
++      std::cerr << "PRE edge=" << sim.cycle+1 << " pc=" << std::hex << sim.dut.c0_arch_pc_o
++        << " valid=" << LQ(slot_valid_q) << " keepmask=" << LQ(p_ring_update__DOT__pflush_keep_m)
++        << " next=" << mask << " expected=" << expected << std::dec
++        << " h=" << unsigned(LQ(head_q)) << " t=" << unsigned(LQ(tail_q)) << " n=" << unsigned(LQ(count_q))
++        << " hd=" << hd << " td=" << td << " nd=" << nd << " pop=" << unsigned(LQ(p_ring_update__DOT__pop_cnt_v))
++        << " alloc=" << unsigned(LQ(p_ring_update__DOT__alloc_cnt_v)) << " rec=" << unsigned(C0(br_rec_fire_c))
++        << " rh=" << unsigned(C0(u_rob__DOT__g_st__DOT__head_ptr)) << " ri=" << unsigned(C0(br_rec_idx_c))
++        << " keep=" << unsigned(C0(br_rec_keep_cnt_c)) << " flush=" << unsigned(C0(lq_flush)) << std::endl;
++      for (unsigned i=0;i<unsigned(LQ(count_q));++i) {
++        const unsigned p=(unsigned(LQ(head_q))+i)%32;
++        std::cerr << "PRE_SLOT p=" << p << " dist=" << unsigned(LQ(lq_dist_c)[p]) << " ctrl=" << unsigned(LQ(ctrl_q)[p])
++          << " desc5=" << std::hex << LQ(alloc_desc_q)[p][5] << std::dec << std::endl;
++      }
++    }
++#endif
++    const auto commit_before=sim.dut.c0_commit_ctr_o;
++    const unsigned md = OBS_MD;
++    const unsigned grant = OBS_GRANT;
++    const auto donor_before = sim.dut.c1_donor_exec_cnt_o;
++    const auto wb_before = sim.dut.c1_donor_wb_cnt_o;
++    const auto local_before = sim.dut.c0_local_exec_cnt_o;
+     sim.Step();
+-  }
++    const bool did_exec = sim.dut.c1_donor_exec_cnt_o != donor_before;
++    idle = (sim.dut.c0_commit_ctr_o == commit_before) ? idle+1 : 0;
++    if (idle==256 || idle==4096 || idle==16384) {
++#ifdef PROF_TARGET_W8_POD
++      std::cerr << "SNAP";
++      std::cerr << " g_true_pod_l0a.l0a0_st_q=" << unsigned(OBS_POD(g_true_pod_l0a__DOT__l0a0_st_q));
++      std::cerr << " g_true_pod_l0a.l0a0_dn_out_q=" << unsigned(OBS_POD(g_true_pod_l0a__DOT__l0a0_dn_out_q));
++      std::cerr << " g_true_donor_ring.dnr_st_q=" << unsigned(OBS_POD(g_true_donor_ring__DOT__dnr_st_q));
++      std::cerr << " u_c0.u_lq.count_q=" << unsigned(OBS_POD(u_c0__DOT__u_lq__DOT__count_q));
++      std::cerr << " u_c0.u_lq.head_q=" << unsigned(OBS_POD(u_c0__DOT__u_lq__DOT__head_q));
++      std::cerr << " u_c0.u_lq.slot_valid_q=" << unsigned(OBS_POD(u_c0__DOT__u_lq__DOT__slot_valid_q));
++      std::cerr << " u_c0.u_sq.g_st.count_q=" << unsigned(OBS_POD(u_c0__DOT__u_sq__DOT__g_st__DOT__count_q));
++      std::cerr << " u_c0.u_rob.g_st.head_ptr=" << unsigned(OBS_POD(u_c0__DOT__u_rob__DOT__g_st__DOT__head_ptr));
++      std::cerr << " u_c0.u_rob.g_st.alloc_ptr=" << unsigned(OBS_POD(u_c0__DOT__u_rob__DOT__g_st__DOT__alloc_ptr));
++      std::cerr << " u_c0.u_rob.g_st.occ_cnt=" << unsigned(OBS_POD(u_c0__DOT__u_rob__DOT__g_st__DOT__occ_cnt));
++      std::cerr << " u_c0.lq_req_valid=" << unsigned(OBS_POD(u_c0__DOT__lq_req_valid));
++      std::cerr << " u_c0.dc_mem_req_valid=" << unsigned(OBS_POD(u_c0__DOT__dc_mem_req_valid));
++      std::cerr << " u_c0.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank__BRA__0__KET__.u_bank.mshr_any_valid_c=" << unsigned(OBS_POD(u_c0__DOT__u_dcache_path__DOT__g_dcache__DOT__u_cache__DOT__g_dual_bank__DOT__g_bank__BRA__0__KET____DOT__u_bank__DOT__mshr_any_valid_c));
++      std::cerr << " u_c0.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank__BRA__1__KET__.u_bank.mshr_any_valid_c=" << unsigned(OBS_POD(u_c0__DOT__u_dcache_path__DOT__g_dcache__DOT__u_cache__DOT__g_dual_bank__DOT__g_bank__BRA__1__KET____DOT__u_bank__DOT__mshr_any_valid_c));
++      std::cerr << " ext_pending=" << sim.dm0.HasRsp() << std::endl;
++      unsigned head=OBS_POD(u_c0__DOT__u_rob__DOT__g_st__DOT__head_ptr);
++      for (unsigned i=0;i<8;i++) {
++        unsigned ptr=(head+i)%128,row=ptr/8;
++        std::cerr << "ROB ptr=" << ptr;
++#define BANK_FIELD(b, name) C0(u_rob__DOT__g_st__DOT__g_banked__DOT__g_bank__BRA__##b##__KET____DOT__b_##name)
++#define DUMP_BANK(b) case b: std::cerr << " count=" << unsigned(BANK_FIELD(b,count)[row]) \
++          << " done=" << ((BANK_FIELD(b,done)[row/4] >> (8*(row%4)))&255) \
++          << " closed=" << ((BANK_FIELD(b,closed) >> row)&1) \
++          << " gen=" << unsigned(BANK_FIELD(b,gen)[row]) \
++          << " off=" << std::hex << unsigned(BANK_FIELD(b,pc_off)[row]) << std::dec; break
++        switch (ptr%8) {
++          DUMP_BANK(0); DUMP_BANK(1); DUMP_BANK(2); DUMP_BANK(3);
++          DUMP_BANK(4); DUMP_BANK(5); DUMP_BANK(6); DUMP_BANK(7);
++        }
++#undef DUMP_BANK
++#undef BANK_FIELD
++        std::cerr << std::endl;
++      }
++      for (unsigned i=0;i<32;i++) {
++        if ((OBS_POD(u_c0__DOT__u_lq__DOT__slot_valid_q)>>i)&1) {
++          auto &desc=OBS_POD(u_c0__DOT__u_lq__DOT__alloc_desc_q)[i];
++          std::cerr << "LQ slot=" << i << " ctrl=" << unsigned(OBS_POD(u_c0__DOT__u_lq__DOT__ctrl_q)[i])
++            << " desc=" << std::hex << desc[5] << "/" << desc[4] << "/" << desc[3] << "/" << desc[2] << "/" << desc[1] << "/" << desc[0] << std::dec << std::endl;
++        }
++      }
++#endif
++      std::fprintf(stderr,"STOPCHECK %s cyc=%llu pc=%llx commits=%u idle=%u mode=%u fsm=%u c0exec=%u c1exec=%u rd=%llu wr=%llu\n",
++        spec.name.c_str(),(unsigned long long)sim.cycle,(unsigned long long)sim.dut.c0_arch_pc_o,
++        sim.dut.c0_commit_ctr_o,idle,sim.dut.dcls_active_mode_o,sim.dut.dcls_fsm_state_code_o,
++        sim.dut.c0_local_exec_cnt_o,sim.dut.c1_donor_exec_cnt_o,
++        (unsigned long long)sim.dm0.rd_txns,(unsigned long long)sim.dm0.wr_txns);
++    }
++#ifdef PROF_TARGET_W8_POD
++    if (idle==16384 || sim.ram0.tohost_written)
++      std::cerr << "RING first=" << first << " hole_cycles=" << holes << " count_bad=" << wrong_count << " tail_bad=" << wrong_tail << std::endl;
++    if (sim.ram0.tohost_written && (holes || wrong_count || wrong_tail)) return false;
++#endif
++    if (idle==16384 && !std::getenv("MOSAIC_REVIEW_FULL_TIMEOUT")) return false;
++    const unsigned inc = uint32_t(sim.dut.c0_local_exec_cnt_o-local_before);
++    // grant is the previous cycle's IQ count. MD transfer is from the current grant.
++    if (inc != ((grant - md) & 15u) || grant < prev_md ||
++        unsigned(OBS_GRANT) < md) {
++      std::fprintf(stderr,"Unexpected grant/transfer observation at %llu: %u %u %u %u %u\n",
++        (unsigned long long)sim.cycle, inc, grant, md, prev_md, unsigned(OBS_GRANT));
++      return false;
++    }
++    if (grant < md) {
++      ++underflows;
++      if (!first_bad) first_bad = sim.cycle;
++    }
++    grants += grant;
++    donations += md;
++    raw_total += inc;
++    aligned_total += grant - prev_md;
++    aligned_active += grant != prev_md;
++    aligned_both += did_exec && grant != prev_md;
++    prev_md = md;
++    donor_active += did_exec;
++    donor_writeback += sim.dut.c1_donor_wb_cnt_o != wb_before;
++    simultaneous_exec += did_exec && sim.dut.c0_local_exec_cnt_o != local_before;
++    const unsigned retired = __builtin_popcount(sim.dut.c0_ev_valid_o);
++    if (retired >= retire_histogram.size()) return false;
++    ++retire_histogram[retired];
++  }
++  std::printf("OBS %s %s %llu %llu %llu %llu", spec.name.c_str(), config_id.c_str(),
++              (unsigned long long)(sim.cycle - sample_start), (unsigned long long)donor_active,
++              (unsigned long long)donor_writeback, (unsigned long long)simultaneous_exec);
++  for (const auto count : retire_histogram) std::printf(" %llu", (unsigned long long)count);
++  std::puts("");
++  if (prev_md || raw_total != aligned_total+16*underflows ||
++      aligned_total+donations != grants) return false;
++  std::cout << "ALIGN " << spec.name << " " << grants << " " << donations << " "
++            << raw_total << " " << aligned_total << " " << underflows << " "
++            << first_bad << " " << aligned_active << " " << aligned_both << std::endl;
+   if (!sim.ram0.tohost_written || sim.ram0.tohost_val != 1) {
+     std::fprintf(stderr, "FAIL [%s/%s]: timeout/tohost=0x%llx pc=0x%llx commits=%u\n",
+                  spec.name.c_str(), config_id.c_str(),
+@@ -1508,42 +1658,17 @@
+   PodProfSim sim;
+   for (const auto& b : benches) {
+     if (!only_bench.empty() && b.name.find(only_bench) == std::string::npos) continue;
+-    if (monolithic_mode) {
+-      TmaProfileRecord r;
+-      if (!RunPodProfilePoint(sim, target_label, b, "monolithic_single_core",
+-                              /*fused_mode=*/false, /*donor_en=*/false,
+-                              /*l0_en=*/false, dmem_latency, &r)) {
+-        return 1;
+-      }
+-      results.push_back(r);
+-      continue;
+-    }
+-    if (!fused_only) {
+-      TmaProfileRecord r_1xw;
+-      if (!RunPodProfilePoint(sim, target_label, b, "1_split_1xW_base",
+-                              /*fused_mode=*/false, /*donor_en=*/true,
+-                              /*l0_en=*/true, dmem_latency, &r_1xw)) {
+-        return 1;
+-      }
+-      results.push_back(r_1xw);
+-    }
+-    TmaProfileRecord r_fused;
+-    if (!RunPodProfilePoint(sim, target_label, b, "4_fused_1x2W_donor_on",
+-                            /*fused_mode=*/true, /*donor_en=*/true,
+-                            /*l0_en=*/true, dmem_latency, &r_fused)) {
+-      return 1;
+-    }
+-    results.push_back(r_fused);
+-
+-    if (include_l0_ablation) {
+-      TmaProfileRecord r_nol0;
+-      if (!RunPodProfilePoint(sim, target_label, b, "5_fused_1x2W_l0_off",
+-                              /*fused_mode=*/true, /*donor_en=*/true,
+-                              /*l0_en=*/false, dmem_latency, &r_nol0)) {
+-        return 1;
+-      }
+-      results.push_back(r_nol0);
+-    }
++    const char* chosen = std::getenv("MOSAIC_REVIEW_MODE");
++    if (!chosen) return 2;
++    const std::string mode(chosen);
++    const bool split = mode == "split";
++    const bool fused_off = mode == "fused_off";
++    const bool l0_off = mode == "fused_no_l0";
++    if (!split && !fused_off && !l0_off && mode != "fused") return 2;
++    TmaProfileRecord sample;
++    if (!RunPodProfilePoint(sim, target_label, b, mode, !split, !fused_off, !l0_off,
++                            dmem_latency, &sample)) return 1;
++    results.push_back(sample);
+   }
+ #else
+   ClusterProfSim sim;
+--- /dev/null
++++ b/paired.cpp
+@@ -0,0 +1,88 @@
++// SPDX-License-Identifier: Apache-2.0
++// Link with the same Verilated Pod model and the unmodified simulator classes.
++#define main profile_main
++#include "profiler.cpp"
++#undef main
++
++static unsigned transition(PodProfSim &s, bool fuse) {
++    const auto start = s.cycle;
++    s.fuse_req = fuse;
++    s.split_req = !fuse;
++    s.sw_coop_ack = true;
++    do {
++        s.Step();
++        if (s.cycle-start >= 20000) {
++            std::fprintf(stderr,"timeout state=%u mode=%u\n",s.dut.dcls_fsm_state_code_o,s.dut.dcls_active_mode_o);
++            std::exit(3);
++        }
++    } while (s.dut.dcls_active_mode_o != unsigned(fuse) ||
++             s.dut.dcls_fsm_state_code_o != (fuse ? kFsFusedRun : 0));
++    s.fuse_req = s.split_req = s.sw_coop_ack = false;
++    return unsigned(s.cycle-start);
++}
++
++int main(int argc,char **argv) {
++    if (argc != 4) return 2;
++    const std::string test=argv[1], mode=argv[2], dir=argv[3];
++    const bool two=mode=="dual";
++    PodProfSim s;
++    s.core_en = 0;
++    s.Reset(18);
++    auto enter=transition(s,true);
++    for (int i=0;i<4;++i) s.Step();
++    auto leave=transition(s,false);
++    std::printf("empty entry=%u exit=%u\n",enter,leave);
++    std::fflush(stdout);
++    std::array<uint64_t,4> gold;
++    std::string elf;
++    if (test=="dhry") {
++        elf="tests/benchmarks/elf/dhrystone_rva23.elf";
++        gold=kDhrystoneGoldenSig;
++    } else if (test=="cm") {
++        elf="tests/benchmarks/elf/coremark_perf_rva23.elf";
++        gold=kCoreMarkGoldenSig;
++    } else if (test=="ilp4") {
++        elf=dir+"/ilp4_matvec_rva23.elf";
++        std::ifstream sig(dir+"/ilp4_matvec_rva23.spike.sig");
++        for(auto& n:gold) if(!(sig>>std::hex>>n)) return 4;
++        if(gold[0]!=0x494c503400060000ull || gold[3]!=0x494c50344d564543ull) return 4;
++    } else return 2;
++    if(!s.ram0.LoadElf64(elf) || (two&&!s.ram1.LoadElf64(elf))) return 4;
++    s.core_en = two?3:0;
++    s.Reset(18);
++    auto start=s.cycle;
++    if(!two) {
++        enter=transition(s,true);
++        s.core_en=3;
++    }
++    uint64_t finish[2]={0,0};
++    unsigned histogram[16]={};
++    unsigned first15=0;
++    while(s.cycle-start<1500000 && (!finish[0] || (two&&!finish[1]))) {
++        auto before=s.dut.c0_local_exec_cnt_o;
++        s.Step();
++        unsigned delta=s.dut.c0_local_exec_cnt_o-before;
++        if(delta>=16) return 5;
++        ++histogram[delta];
++        if(delta==15&&!first15) first15=unsigned(s.cycle);
++        if(!finish[0] && s.ram0.tohost_written) finish[0]=s.cycle-start;
++        if(!finish[1] && s.ram1.tohost_written) finish[1]=s.cycle-start;
++    }
++    for(int i=0;i<(two?2:1);++i) {
++        const auto &r=i?s.ram1:s.ram0;
++        if(!finish[i] || r.tohost_val!=1 || !CheckSig(r,gold,i?"c1":"c0") ||
++           !r.Get64(kTelemCycles) || !r.Get64(kTelemInstret)) return 1;
++        std::printf("hart=%d finished=%llu timed=%llu inst=%llu\n", i,
++            (unsigned long long)finish[i], (unsigned long long)r.Get64(kTelemCycles),
++            (unsigned long long)r.Get64(kTelemInstret));
++    }
++    std::printf("first15=%u local_exec_delta_hist",first15);
++    for(auto count: histogram) std::printf(" %u",count);
++    std::printf("\n");
++    std::fflush(stdout);
++    if(!two) {
++        const unsigned loaded=transition(s,false);
++        std::printf("fused entry=%u exit_after_tohost=%u\n",enter,loaded);
++    }
++    return 0;
++}
+--- a/contrast.cpp
++++ b/contrast.cpp
+@@ -4412,15 +4412,21 @@
+     }
+
+     // Group D: Forced 4-way set conflict (5 jump-chained canonical A64 blocks sharing identical pc[19:0] == 0x40000!)
+-    {
++    for (unsigned layout=0; layout<2; ++layout) {
+       auto EncodeA64B = [](uint64_t src_pc, uint64_t dst_pc) -> uint32_t {
+         const int64_t off = (static_cast<int64_t>(dst_pc) - static_cast<int64_t>(src_pc)) >> 2;
+         return 0x14000000u | (static_cast<uint32_t>(off) & 0x03FFFFFFu);
+       };
+       SparseRam ram;
+       SeedDotArrays(&ram, kGuestDataPa, kDotN, false);
+-      const uint64_t blk_va[5] = {0x040000ULL, 0x140000ULL, 0x240000ULL, 0x340000ULL, 0x440000ULL};
+-      const uint64_t blk_pa[5] = {kGuestCodePa, 0x80060000ULL, 0x80061000ULL, 0x80062000ULL, 0x80063000ULL};
++      uint64_t blk_va[5] = {0x040000ULL, 0x140000ULL, 0x240000ULL, 0x340000ULL, 0x440000ULL};
++      uint64_t blk_pa[5] = {kGuestCodePa, 0x80060000ULL, 0x80061000ULL, 0x80062000ULL, 0x80063000ULL};
++      if (layout) {
++        for (unsigned b=1;b<5;++b) {
++          blk_va[b] += 0x24*b;
++          blk_pa[b] += 0x24*b;
++        }
++      }
+       // Block 0 @ 0x040000: ldr w1,[x5]; ldr w2,[x6]; b 0x140000
+       ram.Write32(blk_pa[0] + 0, 0xB94000A1u);
+       ram.Write32(blk_pa[0] + 4, 0xB94000C2u);
+@@ -4448,14 +4454,18 @@
+       cfg.init_x[5] = kGuestDataVa + 0x000ULL;
+       cfg.init_x[6] = kGuestDataVa + 0x400ULL;
+       cfg.init_x[7] = static_cast<uint64_t>(kDotN);
+-      for (int b = 1; b < 5; ++b) cfg.extra_code_pages.push_back({blk_va[b], blk_pa[b]});
++      for (int b = 1; b < 5; ++b) cfg.extra_code_pages.push_back({blk_va[b]&~0xfffull, blk_pa[b]&~0xfffull});
+       cfg.max_cycles = 240000ULL;
+-      const LiveStats rD = ExecuteLiveCore(&ram, cfg);
+-      const bool okD = rD.halted && static_cast<uint32_t>(rD.x[28]) == kDotGolden128 &&
+-                       rD.uc_ctr_fills >= 100u;
+-      Check(okD, "DuC Ablation Group D (forced 4-way set conflict >=100 conflict fills, golden=129856)");
+-      PushAbl("D_4way_set_conflict", "Forced 4-way set conflict (5 blocks, identical pc[19:0])", rD, okD,
+-              "5 canonical A64 blocks at 1 MiB stride (0x040000..0x440000) force 5>4 way evictions in skewed-XOR set");
++      for (unsigned disable=0;disable<2;++disable) {
++        SparseRam fresh = ram;
++        cfg.uoc_dis = disable;
++        const LiveStats rD=ExecuteLiveCore(&fresh,cfg);
++        std::printf("CONTROL layout=%u disable=%u halted=%u hash=%u cycles=%llu hits=%u misses=%u fills=%u inst=%llu\n",
++           layout,disable,unsigned(rD.halted),unsigned(rD.x[28]),(unsigned long long)rD.guest_cycles,
++           unsigned(rD.uc_ctr_hits),unsigned(rD.uc_ctr_misses),unsigned(rD.uc_ctr_fills),(unsigned long long)rD.retired_uops);
++        if (!rD.halted || uint32_t(rD.x[28])!=kDotGolden128 ||
++            (disable && (rD.uc_ctr_hits || rD.uc_ctr_fills))) return 2;
++      }
+     }
+
+     // Group E1: Pack A <-> Pack B switch via Track A Dual-Slot `XCMD_SWITCH_BANK` (0 refills!)
+@@ -4697,3 +4707,4 @@
+               kModeLabel.c_str(), g_checks, g_errors);
+   return (g_errors == 0) ? 0 : 1;
+ }
++double sc_time_stamp() {return 0.0;}
+--- a/hard_omni.cpp
++++ b/hard_omni.cpp
+@@ -809,12 +809,26 @@
+   }
+ }
+
++// Follow the vendor model delays on both clock levels.
++void StepTimed(Vw4_chimera_mpu_top* dut) {
++  auto *ctx=dut->contextp();
++  dut->eval();
++  const uint64_t target=ctx->time()+300;
++  while (dut->eventsPending() && dut->nextTimeSlot()<=target) {
++    ctx->time(dut->nextTimeSlot());
++    dut->eval();
++  }
++  ctx->time(target);
++  dut->eval();
++}
++void StepTimed(const std::unique_ptr<Vw4_chimera_mpu_top> &dut) {StepTimed(dut.get());}
++
+ void LoadPackIntoDut(Vw4_chimera_mpu_top* dut, const GenericPack& pack,
+                      uint32_t omni_cfg, uint16_t pkt_len, uint64_t vreg_base_pa,
+                      bool* ok_out, bool* cfg_err_out, uint32_t* hash_out) {
+   auto RawTick = [&]() {
+-    dut->clk_i = 0; dut->eval();
+-    dut->clk_i = 1; dut->eval();
++    dut->clk_i = 0; StepTimed(dut);
++    dut->clk_i = 1; StepTimed(dut);
+   };
+   auto PulseCfg = [&](uint8_t op, uint16_t idx, uint8_t sw, uint64_t data) {
+     dut->chimera_cfg_valid_i   = 1;
+@@ -890,12 +904,12 @@
+
+ void ResetDut(Vw4_chimera_mpu_top* dut) {
+   auto RawTick = [&]() {
+-    dut->clk_i = 0; dut->eval();
+-    dut->clk_i = 1; dut->eval();
++    dut->clk_i = 0; StepTimed(dut);
++    dut->clk_i = 1; StepTimed(dut);
+   };
+   dut->clk_i = 0;
+   dut->rst_ni = 0;
+-  dut->eval();  // run _eval_initial before driving non-zero inputs
++  StepTimed(dut);  // run _eval_initial before driving non-zero inputs
+   dut->cache_en_i = 1;
+   dut->fab_dyn_i = 0;
+   dut->fab_sched_mode_i = 0;
+@@ -1012,7 +1026,7 @@
+     } else {
+       dut->dmem_rsp_valid_i = 0;
+     }
+-    dut->eval();
++    StepTimed(dut);
+
+ #if defined(TB_MAINLINE_MODE) && defined(TB_ENABLE_VCD)
+     if (vcd_armed && !vcd_active && entered_guest && !exited_guest &&
+@@ -1053,7 +1067,7 @@
+         rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_eff_emit_valid_c;
+
+     dut->clk_i = 1;
+-    dut->eval();
++    StepTimed(dut);
+
+ #if defined(TB_MAINLINE_MODE) && defined(TB_ENABLE_VCD)
+     if (vcd_active && vcd_cyc_captured < cfg.vcd_cycles) {
+@@ -1294,7 +1308,7 @@
+     } else {
+       dut->dmem_rsp_valid_i = 0;
+     }
+-    dut->eval();
++    StepTimed(dut);
+
+ #if defined(TB_MAINLINE_MODE) && defined(TB_ENABLE_VCD)
+     if (vcd_armed && cyc >= 2000ULL && vcd_cyc < 200ULL) {
+@@ -1318,7 +1332,7 @@
+     const bool dm_rsp = dut->dmem_rsp_valid_i && dut->dmem_rsp_ready_o;
+
+     dut->clk_i = 1;
+-    dut->eval();
++    StepTimed(dut);
+
+ #if defined(TB_MAINLINE_MODE) && defined(TB_ENABLE_VCD)
+     if (vcd_armed && cyc >= 2000ULL && vcd_cyc < 200ULL) {
+@@ -1666,8 +1680,8 @@
+   ResetDut(dut.get());
+
+   auto RawTick = [&]() {
+-    dut->clk_i = 0; dut->eval();
+-    dut->clk_i = 1; dut->eval();
++    dut->clk_i = 0; StepTimed(dut);
++    dut->clk_i = 1; StepTimed(dut);
+   };
+   auto PulseXcmd = [&](uint8_t op, uint64_t arg = 0) {
+     dut->chimera_xcmd_valid_i = 1;
+@@ -1713,7 +1727,7 @@
+     } else {
+       dut->dmem_rsp_valid_i = 0;
+     }
+-    dut->eval();
++    StepTimed(dut);
+
+     const bool im_req = dut->imem_req_valid_o && dut->imem_req_ready_i;
+     const uint64_t im_a = dut->imem_req_addr_o;
+@@ -1741,7 +1755,7 @@
+         (rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_redir_valid_c == 0u);
+
+     dut->clk_i = 1;
+-    dut->eval();
++    StepTimed(dut);
+
+     if (step_running && cur_step < steps.size()) {
+       auto& st = results[cur_step];
+--- a/run_macro.sh
++++ b/run_macro.sh
+@@ -3,27 +3,28 @@
+ # Live Verilator software R/W, coherence & CoreMark regression directly on
+ # `w4_chimera_mpu_top` (`SKU=W4_STD_PROD`, `ENABLE_TILE_L0=1`):
+ #   1. `USE_ICS55_HARD_SRAM=1` compiled DIRECTLY against all 5 unmodified
+-#      official vendor `ics55_ecos_sram_*.v` timing models (116 real macros:
++#      official vendor `ics55_ecos_sram_*.v` timing models (including 116 cache macros:
+ #      16x Tile-L0 + 20x L1I + 80x L1D) under Verilator `--timing`.
+ #   2. `USE_ICS55_HARD_SRAM=0` behavioral reference build.
+ # Proves 100% bit-exact agreement across RV64 16-macro kernel, cache_en=0
+ # bypass, AND fixed CoreMark ELF (`coremark_perf_rva23.elf`).
+ set -euo pipefail
+
+-REPO_ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
++REPO_ROOT="$(pwd)"
++export ACCEPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ cd "$REPO_ROOT"
+
+ source scripts/fast_verify_env.sh multi
+ BUILD_JOBS=3
+ export OMP_NUM_THREADS=1
+
+-SKU_DIR="build/ics55_pnr/sku_W4_STD_PROD"
++SKU_DIR="${ACCEPT_DIR}/macro/sku_W4_STD_PROD"
+ if [ ! -f "$SKU_DIR/rtl/mosaic_cfg_pkg.svh" ] || [ ! -f "$SKU_DIR/sim/w4_sku_expected.h" ]; then
+   python3 products/w4_chimera_mpu/scripts/gen_product_manifest.py \
+     --sku W4_STD_PROD --check-cfg-hash 0x75b80555d788dd1f --out "$SKU_DIR"
+ fi
+
+-SRAM=/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros
++SRAM=${SRAM:-/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros}
+ MODELS=(
+   "$SRAM/ics55_ecos_sram_64x128_m4/ics55_ecos_sram_64x128_m4/verilog/ics55_ecos_sram_64x128_m4.v"
+   "$SRAM/ics55_ecos_sram_256x128_m4/ics55_ecos_sram_256x128_m4/verilog/ics55_ecos_sram_256x128_m4.v"
+@@ -32,7 +33,7 @@
+   "$SRAM/ics55_ecos_sram_128x32_m4_ww/ics55_ecos_sram_128x32_m4_ww/verilog/ics55_ecos_sram_128x32_m4_ww.v"
+ )
+
+-OUT_ROOT="build/ics55_pnr/prod_tile_l0_16macro_sim"
++OUT_ROOT="${ACCEPT_DIR}/macro/prod_tile_l0_16macro_sim"
+ mkdir -p "$OUT_ROOT"
+
+ build_variant() {
+@@ -59,13 +60,14 @@
+     -y rtl/core -y rtl/common -y products/w4_chimera_mpu/nodes/icsprout55 \
+     products/w4_chimera_mpu/verify/mosaic_core_lint.vlt \
+     products/w4_chimera_mpu/pnr/icsprout55_w4_prod/prod_tile_l0_obs.vlt \
+-    -CFLAGS "-O1 -std=c++17 -I$REPO_ROOT/products/w4_chimera_mpu/verify -I$REPO_ROOT/$SKU_DIR/sim" \
++    -CFLAGS "-O1 -std=c++17 -I$REPO_ROOT/products/w4_chimera_mpu/verify -I$SKU_DIR/sim" \
+     --top-module w4_chimera_mpu_top \
+     --Mdir "$mdir" -o "sim_$tag" \
+     ${extra_models[@]+"${extra_models[@]}"} \
+     rtl/core/mosaic_pkg.sv \
+     rtl/core/mosaic_uop_pkg.sv \
+     products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv \
++    products/w4_chimera_mpu/nodes/icsprout55/w4_chimera_sram_ics55.sv \
+     products/w4_chimera_mpu/nodes/icsprout55/w4_sram_1rw_ics55.sv \
+     products/w4_chimera_mpu/nodes/icsprout55/w4_tile_l0_data_ics55.sv \
+     rtl/core/mosaic_ztso_snoop.sv \
+@@ -94,8 +96,9 @@
+ python3 - <<'PY'
+ import json
+ from pathlib import Path
++import os
+
+-root = Path("build/ics55_pnr/prod_tile_l0_16macro_sim")
++root = Path(os.environ["ACCEPT_DIR"]) / Path("macro/prod_tile_l0_16macro_sim")
+ pairs = [
+     ("kernel_cache_en1", "hard16_kernel.json", "behav0_kernel.json"),
+     ("kernel_cache_en0", "hard16_bypass.json", "behav0_bypass.json"),
+@@ -120,7 +123,7 @@
+         "behav_sram_0": b,
+     }
+
+-out_p = Path("products/w4_chimera_mpu/pnr/icsprout55_w4_prod/prod_tile_l0_16macro_sim_summary.json")
++out_p = Path(os.environ["ACCEPT_DIR"]) / Path("macro/summary.json")
+ out_p.write_text(json.dumps(summary, indent=2) + "\n")
+ print(json.dumps({
+     "verdict": summary["verdict"],
+@@ -140,4 +143,4 @@
+ if summary["verdict"] != "PASS":
+     raise SystemExit(1)
+ PY
+-echo "PASS: w4_chimera_mpu_top USE_ICS55_HARD_SRAM=1 (116 real vendor SRAMs) bit-exact vs USE_ICS55_HARD_SRAM=0!"
++echo "PASS: w4_chimera_mpu_top USE_ICS55_HARD_SRAM=1 (hard SRAM models) bit-exact vs USE_ICS55_HARD_SRAM=0!"
+--- /dev/null
++++ b/sweep.py
+@@ -0,0 +1,59 @@
++# SPDX-License-Identifier: Apache-2.0
++from pathlib import Path
++import subprocess
++b=Path(__file__).resolve().parent
++s=(b/'mosaic_load_queue.sv').read_text()
++def fn(name):
++ i=s.index('  function automatic ',s.rfind('  function automatic ',0,s.index(' '+name+'(')))
++ return s[i:s.index('  endfunction',i)+13]
++funcs='\n'.join(fn(f) for f in ['LqWrapSum','lq_popcount','lq_pick_first','lq_pick_first_circ'])
++code='''module sweep;
++  localparam int ENTRIES = 32; localparam bit POW2_ENTRIES = 1;
++  localparam int IDX_W = $clog2(ENTRIES), CNT_W = $clog2(ENTRIES + 1);
++'''+funcs+'''
++  function automatic logic [31:0] span(input int h, input int n);
++    span = 0;
++    for (int i=0;i<n;i++) span[(h+i)%32]=1'b1;
++  endfunction
++  initial begin
++    logic [31:0] kept, ge;
++    logic [4:0] first, rebased, new_tail;
++    logic found;
++    logic [5:0] n;
++    int cases, old_bad, new_bad;
++    cases=0;
++    old_bad=0;
++    new_bad=0;
++    for (int h=0;h<32;h++) begin
++      ge = '1 << h;
++      for (int len=0;len<=32;len++) begin
++        for (int skip=0;skip<=len;skip++) begin
++          for (int k=0;k<=len-skip;k++) begin
++            kept = span(h+skip,k);
++            n = lq_popcount(kept);
++            lq_pick_first_circ(kept,ge,found,first);
++            rebased = found ? first : 5'(h);
++            new_tail = LqWrapSum(rebased,n);
++            if (span(h,int'(n))!=kept) old_bad++;
++            if (span(int'(rebased),int'(n))!=kept || n!=6'(k) ||
++                new_tail!=5'(h+(k!=0 ? skip+k : 0))) new_bad++;
++            cases++;
++          end
++        end
++      end
++    end
++    $display("cases=%0d old_bad=%0d new_bad=%0d",cases,old_bad,new_bad);
++    if (new_bad!=0 || old_bad==0) $fatal;
++    // Two disconnected survivors, kept here only to expose the assumption.
++    kept=5;
++    n=lq_popcount(kept);
++    lq_pick_first_circ(kept,'1,found,first);
++    if (span(int'(first),int'(n))==kept) $fatal;
++    $display("disconnected=%0h rebuilt=%0h",kept,span(int'(first),int'(n)));
++    $finish;
++  end
++endmodule
++'''
++(b/'sweep.sv').write_text(code)
++subprocess.run(['verilator','--binary','--top-module','sweep','--Mdir',b/'sweep',b/'sweep.sv'],check=True)
++subprocess.run([b/'sweep/Vsweep'],check=True)
+--- /dev/null
++++ b/bridge.sv
+@@ -0,0 +1,49 @@
++// SPDX-License-Identifier: Apache-2.0
++// One ALU uop per macro. All compacted lanes must retain both boundaries.
++module bridge #(parameter int unsigned W = 8);
++  logic [W-1:0] valid, mf, ml;
++  logic [$clog2(W+1)-1:0] count;
++  logic output_valid;
++  logic [W*64-1:0] pc_in, pc_out;
++  mosaic_chimera_uop_bridge #(.EMIT_W(W), .REG_OUT_EN(1'b0)) dut (
++      .chimera_active_i(1'b1), .emit_valid_i(valid),
++      .emit_class_i('0), .emit_domain_i('0), .emit_rd_i('0), .emit_rs1_i('0),
++      .emit_rs2_i('0), .emit_rs3_i('0), .emit_imm_i('0), .emit_pc_i(pc_in),
++      .emit_op_i('0), .emit_mem_size_i('0), .emit_aux_ctrl_i('0), .emit_use_imm_i('0),
++      .emit_is_amo_i('0), .emit_amo_aq_i('0), .emit_amo_rl_i('0),
++      .emit_is_ext_alu_i('0), .emit_op_flag0_i('0), .emit_op_flag1_i('0),
++      .trap_valid_i(1'b0), .oob_trap_i(1'b0), .trap_pc_i('0),
++      .emit_macro_first_i('1), .emit_macro_last_i('1),
++      .inj_valid_o(output_valid), .inj_count_o(count), .inj_pc_o(pc_out),
++      .inj_macro_first_o(mf), .inj_macro_last_o(ml)
++  );
++
++  initial begin
++    int errors, order_errors, n, bound_errors;
++    logic [W-1:0] want;
++    errors = 0;
++    order_errors = 0;
++    bound_errors = 0;
++    for (int k=0; k<W; k++) pc_in[k*64 +: 64] = 64'h40000 + 64'(4*k);
++    for (int pattern=0; pattern<(1<<W); pattern++) begin
++      valid = W'(pattern);
++      #1;
++      n = 0;
++      for (int k=0; k<W; k++) begin
++        if (valid[k]) begin
++          if (pc_out[n*64 +: 64] !== pc_in[k*64 +: 64]) order_errors++;
++          n++;
++        end
++      end
++      if (int'(count)!=n || output_valid!=(n!=0)) errors++;
++      want = W'((1<<n)-1);
++      if ((mf & want)!==want || (ml & want)!==want) bound_errors++;
++      if (valid == want)
++        $display("W=%0d mask=%h count=%0d first=%h last=%h expected=%h",W,valid,count,mf,ml,want);
++    end
++    $display("W=%0d cases=%0d count_errors=%0d pc_errors=%0d boundary_errors=%0d",
++             W,(1<<W),errors,order_errors,bound_errors);
++    if (errors || order_errors || bound_errors) $fatal(1, "Bridge comparison failed");
++    $finish;
++  end
++endmodule
+--- /dev/null
++++ b/bridge.sh
+@@ -0,0 +1,16 @@
++#!/usr/bin/env bash
++# SPDX-License-Identifier: Apache-2.0
++set -eu
++b=$(dirname "$0")
++w=$1
++src=rtl/core/mosaic_chimera_uop_bridge.sv
++o="$b/bridge$w"
++if [ "${2:-}" = "candidate" ]; then
++  o="$b/fixed$w"
++  mkdir -p "$o"
++  sed "s/cnt_v\\[1:0\\]/int'(cnt_v)/g" "$src" > "$o/mosaic_chimera_uop_bridge.sv"
++  src="$o/mosaic_chimera_uop_bridge.sv"
++fi
++mkdir -p "$o"
++verilator --binary --timing -j 2 -Wno-fatal -Wno-PINMISSING -Wno-DECLFILENAME -DMOSAIC_CHIMERA_V25_EXT_PORTS -I"$b/sku/rtl" -Irtl/core -Irtl/common --top-module bridge --Mdir "$o/obj" -GW="$w" "$src" "$b/bridge.sv" > "$o/compile.log" 2>&1
++"$o/obj/Vbridge" > "$o/run.log" 2>&1
