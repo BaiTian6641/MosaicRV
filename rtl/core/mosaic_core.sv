@@ -22759,10 +22759,24 @@ module mosaic_core #(
     end
   endfunction
 
+  // A PBMT override can make cacheable physical RAM a device window. Trap
+  // before the LSU can turn a misaligned access into aligned 8-byte beats.
+  // Size encodings 4..7 denote cache-block operations, not scalar accesses.
+  function automatic logic pbmt_misaligned(input logic [1:0] pbmt,
+                                           input logic [2:0] size,
+                                           input logic [2:0] low);
+    return (pbmt != 2'd0) && (((size == 3'd1) && low[0]) ||
+                              ((size == 3'd2) && (|low[1:0])) ||
+                              ((size == 3'd3) && (|low)));
+  endfunction
+
   // ------------------------------------------------------ the store translation
   assign st_hit0_c = st_r0_valid_q && rob_head_valid[0] &&
                      (st_r0_idx_q == rob_head_index[0]) && (st_r0_gen_q == rob_head_gen[0]);
-  assign st_fault0_c = st_hit0_c && st_r0_fault_q;
+  // Check the matching head before retirement, not the live SQ payload at
+  // PTW response time. Translation faults take priority over alignment.
+  assign st_fault0_c = st_hit0_c && (st_r0_fault_q ||
+      pbmt_misaligned(st_r0_pbmt_q, sq_pay0_size, st_r0_pa_q[2:0]));
   always_comb begin
     h_store_physical_fault_c = store_fault_kind(pmp_store_addr0_c, sq_pay0_size);
     if (h_store_physical_fault_c == STORE_MISALIGN &&
@@ -22771,7 +22785,7 @@ module mosaic_core #(
   end
   assign st_cause0_c = store_env_verdict_c == 2 ? 5'd22
                        : store_env_verdict_c == 1 ? 5'd2
-                       : st_fault0_c ? st_r0_cause_q
+                       : st_fault0_c ? (st_r0_fault_q ? st_r0_cause_q : 5'd6)
                        : h_store_physical_fault_c == STORE_MISALIGN ? 5'd6 : 5'd7;
   assign st_pa0_c    = st_hit0_c ? st_r0_pa_q : sq_pay0_addr;
   // Svpbmt: the drain's PBMT. A lane whose translation is not (or no longer) the
@@ -23050,6 +23064,10 @@ module mosaic_core #(
               lq_xl_htval_gen_q   <= lq_hold_q.id.rob_gen;
               lq_xl_htval_valid_q <= ptw_xl_fault && ptw_xl_guest;
               lq_stg_state_q <= LS_FAULT;
+            end else if (pbmt_misaligned(ptw_xl_pbmt, lq_hold_q.size, ptw_xl_pa[2:0])) begin
+              lq_xl_cause_q       <= 5'd4;
+              lq_xl_htval_valid_q <= 1'b0;
+              lq_stg_state_q      <= LS_FAULT;
             end else begin
               lq_hold_pa_q   <= ptw_xl_pa;
               lq_hold_pbmt_q <= ptw_xl_pbmt;

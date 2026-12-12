@@ -575,6 +575,7 @@ module w4_cluster_top #(
   logic [1:0]  l2_cmo_req_op_c;
   logic [PA_W-1:0] l2_cmo_req_pa_c;
   logic        l2_cmo_req_ready_w;
+  logic        nc_poison_w, sba_poison_w;
 
   // Internal VirtIO-MMIO <-> Coherent DMA wrapper wires
   logic        vdev_dma_req_valid_w;
@@ -624,6 +625,7 @@ module w4_cluster_top #(
   logic        cm_sba_axi_rd_req_c;
   logic        cm_sba_axi_wr_req_c;
   logic        cm_sba_axi_ack_c;
+  logic        cm_sba_axi_abort_c;
   logic [63:0] cm_sba_axi_addr_c;
   logic [7:0]  cm_sba_axi_wstrb_c;
   logic [63:0] cm_sba_axi_wdata_c;
@@ -636,6 +638,7 @@ module w4_cluster_top #(
   logic        nc_axi_rd_req_c;
   logic        nc_axi_wr_req_c;
   logic        nc_axi_ack_c;
+  logic        nc_axi_abort_c;
   logic [63:0] nc_axi_addr_c;
   logic [7:0]  nc_axi_wstrb_c;
   logic [63:0] nc_axi_wdata_c;
@@ -1594,8 +1597,10 @@ module w4_cluster_top #(
   nc_state_e              nc_state_q;
   logic [CORE_W-1:0]      nc_core_q;
   logic                   nc_we_q;
+  logic                   nc_post_write_q;
   logic [1:0]             nc_pbmt_q;
   logic [XLEN-1:0]        nc_addr_q;
+  logic [2:0]             nc_size_q;
   logic [7:0]             nc_wstrb_q;
   logic [63:0]            nc_wdata_q;
   logic [63:0]            nc_rdata_q;
@@ -1866,8 +1871,7 @@ module w4_cluster_top #(
   assign cm_want_vdma_c  = vdev_dma_req_valid_w && !vdev_dma_rsp_v_q;
   assign cm_want_vdesc_c = vdev_desc_valid_w;
   assign cm_want_vused_c = virtio_used_valid_i && vdev_used_ready_w;
-  assign cm_want_sba_c   = sba_req_valid_w && pa_is_ram(sba_req_addr_w) &&
-                           !sba_ram_rsp_v_q && (!sba_req_we_w || !cluster_bus_clamp_c);
+  assign cm_want_sba_c   = sba_req_valid_w && pa_is_ram(sba_req_addr_w) && !sba_ram_rsp_v_q;
 
   always_comb begin : comb_cm_snoop_done
     cm_snoop_retire_c = {NUM_CORES{1'b0}};
@@ -1886,8 +1890,22 @@ module w4_cluster_top #(
   // L2 CMO port arbitration between Svpbmt NC/IO bypass (higher priority -> zero deadlock!)
   // and Unified Coherence Maintenance FSM
   logic nc_l2_cmo_v_c;
+  // Never issue a wider fallback for an unsupported direct transfer. The
+  // scalar endpoint supplies one naturally aligned, already steered beat.
+  logic [7:0] nc_lanes_c;
+  logic       nc_shape_ok_c;
+  always_comb begin
+    case (nc_size_q)
+      3'd0: nc_lanes_c = 8'h01 << nc_addr_q[2:0];
+      3'd1: nc_lanes_c = nc_addr_q[0]     ? 8'd0 : (8'h03 << nc_addr_q[2:0]);
+      3'd2: nc_lanes_c = |nc_addr_q[1:0]  ? 8'd0 : (8'h0f << nc_addr_q[2:0]);
+      3'd3: nc_lanes_c = |nc_addr_q[2:0]  ? 8'd0 : 8'hff;
+      default: nc_lanes_c = 8'd0;
+    endcase
+  end
+  assign nc_shape_ok_c = (nc_lanes_c != 8'd0) && (!nc_we_q || nc_wstrb_q == nc_lanes_c);
   logic cm_l2_cmo_v_c;
-  assign nc_l2_cmo_v_c = (nc_state_q == NC_L2_CMO);
+  assign nc_l2_cmo_v_c = (nc_state_q == NC_L2_CMO) && nc_shape_ok_c;
   assign cm_l2_cmo_v_c = (cm_state_q == CM_L2_CMO) || (cm_state_q == CM_POST_L2);
 
   assign l2_cmo_req_valid_c = nc_l2_cmo_v_c || cm_l2_cmo_v_c;
@@ -1930,8 +1948,9 @@ module w4_cluster_top #(
   assign sba_ram_req_ready_c = cm_can_start_c && !cm_want_ext_c && !cm_want_cmo_c &&
                                !cm_want_vdma_c && !cm_want_vdesc_c && !cm_want_vused_c &&
                                cm_want_sba_c;
-  assign cm_sba_axi_rd_req_c = (cm_state_q == CM_SBA_AXI_REQ) && !cm_we_q;
-  assign cm_sba_axi_wr_req_c = (cm_state_q == CM_SBA_AXI_REQ) &&  cm_we_q && !cluster_bus_clamp_c;
+  assign cm_sba_axi_rd_req_c = (cm_state_q == CM_SBA_AXI_REQ) && !cm_we_q && !sba_poison_w;
+  assign cm_sba_axi_wr_req_c = (cm_state_q == CM_SBA_AXI_REQ) && cm_we_q &&
+                               !sba_poison_w && !cluster_bus_clamp_c;
   assign cm_sba_axi_addr_c   = {cm_pa_q[XLEN-1:3], 3'b000};
   assign cm_sba_axi_wstrb_c  = cm_wstrb_q;
   assign cm_sba_axi_wdata_c  = cm_wdata_q;
@@ -1955,9 +1974,12 @@ module w4_cluster_top #(
     end
   end
 
-  assign nc_axi_rd_req_c  = (nc_state_q == NC_AXI_REQ) && !nc_we_q;
-  assign nc_axi_wr_req_c  = (nc_state_q == NC_AXI_REQ) &&  nc_we_q && !cluster_bus_clamp_c;
-  assign nc_axi_addr_c    = {nc_addr_q[XLEN-1:3], 3'b000};
+  assign nc_axi_rd_req_c  = (nc_state_q == NC_AXI_REQ) && !nc_we_q && !nc_poison_w;
+  assign nc_axi_wr_req_c  = (nc_state_q == NC_AXI_REQ) && nc_we_q &&
+                            !nc_poison_w && !cluster_bus_clamp_c;
+  // A single device access must retain its byte address and transfer size.
+  // The LSU already steers WDATA/WSTRB and extracts the addressed RDATA lane.
+  assign nc_axi_addr_c    = nc_addr_q;
   assign nc_axi_wstrb_c   = nc_wstrb_q;
   assign nc_axi_wdata_c   = nc_wdata_q;
   assign nc_axi_cache_c   = (nc_pbmt_q == 2'd1) ? 4'b0010 : 4'b0000;
@@ -2020,8 +2042,10 @@ module w4_cluster_top #(
       nc_state_q           <= NC_IDLE;
       nc_core_q            <= {CORE_W{1'b0}};
       nc_we_q              <= 1'b0;
+      nc_post_write_q      <= 1'b0;
       nc_pbmt_q            <= 2'd0;
       nc_addr_q            <= {XLEN{1'b0}};
+      nc_size_q            <= 3'd0;
       nc_wstrb_q           <= 8'd0;
       nc_wdata_q           <= 64'd0;
       nc_rdata_q           <= 64'd0;
@@ -2274,6 +2298,11 @@ module w4_cluster_top #(
               cm_snoop_mask_q <= {NUM_CORES{1'b1}};
               cm_redirtied_q  <= {NUM_CORES{1'b0}};
               cm_state_q      <= CM_SNOOP_PULSE;
+            end else if (cm_want_sba_c && sba_req_we_w && cluster_bus_clamp_c) begin
+              // Consume a refused RAM write once. No snoop or AXI obligation.
+              sba_ram_rsp_v_q     <= 1'b1;
+              sba_ram_rsp_rdata_q <= 64'd0;
+              sba_ram_rsp_err_q   <= 1'b1;
             end else if (cm_want_sba_c) begin
               cm_src_q        <= CM_SRC_SBA;
               cm_we_q         <= sba_req_we_w;
@@ -2393,15 +2422,28 @@ module w4_cluster_top #(
         end
 
         CM_SBA_AXI_REQ: begin
-          if (cm_sba_axi_ack_c) begin
+          // Maintenance has completed. No AW/W was granted for this request.
+          if (sba_poison_w || (cm_we_q && cluster_bus_clamp_c)) begin
+            sba_ram_rsp_v_q     <= 1'b1;
+            sba_ram_rsp_rdata_q <= 64'd0;
+            sba_ram_rsp_err_q   <= 1'b1;
+            cm_src_q            <= CM_SRC_NONE;
+            cm_state_q          <= CM_IDLE;
+          end else if (cm_sba_axi_ack_c) begin
             cm_state_q <= CM_SBA_AXI_WT;
           end
         end
 
         CM_SBA_AXI_WT: begin
-          if (cm_sba_axi_rsp_v_c) begin
-            sba_ram_rsp_rdata_q <= cm_sba_axi_rsp_rdata_c;
-            sba_ram_rsp_err_q   <= cm_sba_axi_rsp_err_c;
+          if (cm_sba_axi_abort_c) begin
+            sba_ram_rsp_v_q     <= 1'b1;
+            sba_ram_rsp_rdata_q <= 64'd0;
+            sba_ram_rsp_err_q   <= 1'b1;
+            cm_src_q            <= CM_SRC_NONE;
+            cm_state_q          <= CM_IDLE;
+          end else if (cm_sba_axi_rsp_v_c) begin
+            sba_ram_rsp_rdata_q <= sba_poison_w ? 64'd0 : cm_sba_axi_rsp_rdata_c;
+            sba_ram_rsp_err_q   <= sba_poison_w || cm_sba_axi_rsp_err_c;
             if (cm_we_q) begin
               for (int unsigned p = 0; p < NUM_CORES; p = p + 1) begin
                 if (nxt_ps_v[p] && (nxt_ps_pa[p][PA_W-1:6] != cm_pa_q[PA_W-1:6])) begin
@@ -2444,8 +2486,10 @@ module w4_cluster_top #(
             nc_rr_ptr_q <= rr_rot_core_oh(nc_pick_oh_c);
             nc_core_q   <= nc_pick_cid_c;
             nc_we_q     <= core_dmem_req_we[nc_pick_cid_c];
+            nc_post_write_q <= 1'b0;
             nc_pbmt_q   <= core_dmem_req_pbmt[nc_pick_cid_c];
             nc_addr_q   <= core_dmem_req_addr[nc_pick_cid_c];
+            nc_size_q   <= core_dmem_req_size[nc_pick_cid_c];
             nc_wstrb_q  <= core_dmem_req_wstrb[nc_pick_cid_c];
             nc_wdata_q  <= core_dmem_req_wdata[nc_pick_cid_c];
             nc_state_q  <= NC_L2_CMO;
@@ -2453,28 +2497,44 @@ module w4_cluster_top #(
         end
 
         NC_L2_CMO: begin
-          if (l2_cmo_req_ready_w) begin
+          if (!nc_shape_ok_c) begin
+            nc_err_q   <= 1'b1;
+            nc_rdata_q <= 64'd0;
+            nc_state_q <= NC_RET;
+          end else if (l2_cmo_req_ready_w) begin
             nc_state_q <= NC_AXI_REQ;
           end
         end
 
         NC_AXI_REQ: begin
-          if (nc_axi_ack_c) begin
+          // A clamped write cannot win arbitration. Return its local fault
+          // without inventing a B response for an already granted transfer.
+          if (nc_poison_w || (nc_we_q && cluster_bus_clamp_c)) begin
+            nc_rdata_q <= 64'd0;
+            nc_err_q   <= 1'b1;
+            nc_state_q <= NC_RET;
+          end else if (nc_axi_ack_c) begin
             nc_state_q <= NC_AXI_WAIT;
           end
         end
 
         NC_AXI_WAIT: begin
-          if (nc_axi_rsp_v_c) begin
-            nc_rdata_q <= nc_axi_rsp_rdata_c;
-            nc_err_q   <= nc_axi_rsp_err_c;
+          if (nc_axi_abort_c) begin
+            nc_rdata_q <= 64'd0;
+            nc_err_q   <= 1'b1;
+            nc_state_q <= NC_RET;
+          end else if (nc_axi_rsp_v_c) begin
+            nc_post_write_q <= nc_we_q;
+            // Recheck after draining R/B. Poison may have appeared under stall.
+            nc_rdata_q <= nc_poison_w ? 64'd0 : nc_axi_rsp_rdata_c;
+            nc_err_q   <= nc_poison_w || nc_axi_rsp_err_c;
             nc_state_q <= NC_RET;
           end
         end
 
         NC_RET: begin
           if (nc_core_rsp_ready_c[nc_core_q]) begin
-            if (nc_we_q) begin
+            if (nc_post_write_q) begin
               for (int unsigned p = 0; p < NUM_CORES; p = p + 1) begin
                 if (CORE_W'(p) != nc_core_q) begin
                   if (nxt_ps_v[p] && (nxt_ps_pa[p][PA_W-1:6] != nc_addr_q[PA_W-1:6])) begin
@@ -3299,6 +3359,8 @@ module w4_cluster_top #(
       .cmo_req_op_i             (l2_cmo_req_op_c),
       .cmo_req_pa_i             (l2_cmo_req_pa_c),
       .cmo_req_ready_o          (l2_cmo_req_ready_w),
+      .bypass_line_i            ({cm_pa_q[PA_W-1:6], nc_addr_q[PA_W-1:6]}),
+      .bypass_poison_o          ({sba_poison_w, nc_poison_w}),
       .tpl_wr_reject_o          (l2_tpl_rej_w),
       .barrier_req_valid_i      (1'b0),
       .barrier_req_kind_i       (2'd0),
@@ -4647,6 +4709,7 @@ module w4_cluster_top #(
   logic [BANK_W-1:0]  axw_rr_q;
   logic               axw_aw_done_q;
   logic               axw_w_done_q;
+  logic               axw_offered_q;
   logic [XLEN-1:0]    axw_addr_q;
   logic [7:0]         axw_len_q;
   logic [2:0]         axw_size_q;
@@ -4708,6 +4771,13 @@ module w4_cluster_top #(
 
   assign nc_axi_ack_c = ((axr_state_q == AXR_IDLE) && !axr_found_c && nc_rd_elig_c) ||
                         ((axw_state_q == AXW_IDLE) && !axw_found_c && nc_wr_elig_c);
+  // Arbitration precedes the first external offer by one cycle. Only a
+  // direct write that has never asserted either VALID may be cancelled.
+  // A stalled VALID already obligates the master even without a handshake.
+  assign nc_axi_abort_c = (axw_state_q == AXW_SEND) && (axw_src_q == AX_SRC_NC) &&
+                          !axw_offered_q && cluster_bus_clamp_c;
+  assign cm_sba_axi_abort_c = (axw_state_q == AXW_SEND) && (axw_src_q == AX_SRC_SBA) &&
+                              !axw_offered_q && cluster_bus_clamp_c;
   assign nc_axi_rsp_v_c     = nc_axi_r_v_q || nc_axi_b_v_q;
   assign nc_axi_rsp_rdata_c = nc_axi_r_v_q ? nc_axi_rdata_q : 64'd0;
   assign nc_axi_rsp_err_c   = nc_axi_r_v_q ? nc_axi_rerr_q  : nc_axi_berr_q;
@@ -4765,7 +4835,7 @@ module w4_cluster_top #(
             axr_src_q    <= AX_SRC_NC;
             axr_addr_q   <= nc_axi_addr_c;
             axr_len_q    <= 8'd0;
-            axr_size_q   <= 3'd3;
+            axr_size_q   <= nc_size_q;
             axr_burst_q  <= 2'b01;
             axr_cache_q  <= nc_axi_cache_c;
             axr_state_q  <= AXR_ADDR;
@@ -4857,6 +4927,7 @@ module w4_cluster_top #(
       axw_rr_q        <= {BANK_W{1'b0}};
       axw_aw_done_q   <= 1'b0;
       axw_w_done_q    <= 1'b0;
+      axw_offered_q   <= 1'b0;
       axw_addr_q      <= {XLEN{1'b0}};
       axw_len_q       <= 8'd0;
       axw_size_q      <= 3'd3;
@@ -4877,6 +4948,7 @@ module w4_cluster_top #(
       end
       case (axw_state_q)
         AXW_IDLE: begin
+          axw_offered_q <= 1'b0;
           if (axw_found_c) begin
             axw_src_q     <= AX_SRC_L2;
             axw_bank_q    <= axw_pick_c;
@@ -4893,7 +4965,7 @@ module w4_cluster_top #(
             axw_src_q       <= AX_SRC_NC;
             axw_addr_q      <= nc_axi_addr_c;
             axw_len_q       <= 8'd0;
-            axw_size_q      <= 3'd3;
+            axw_size_q      <= nc_size_q;
             axw_burst_q     <= 2'b01;
             axw_cache_q     <= nc_axi_cache_c;
             axw_aux_wdata_q <= nc_axi_wdata_c;
@@ -4923,7 +4995,10 @@ module w4_cluster_top #(
           nxt_w_done  = axw_w_done_q  || (m_axi_wvalid_o  && m_axi_wready_i && m_axi_wlast_o);
           axw_aw_done_q <= nxt_aw_done;
           axw_w_done_q  <= nxt_w_done;
-          if (nxt_aw_done && nxt_w_done) begin
+          if (m_axi_awvalid_o || m_axi_wvalid_o) axw_offered_q <= 1'b1;
+          if (nc_axi_abort_c || cm_sba_axi_abort_c) begin
+            axw_state_q <= AXW_IDLE;
+          end else if (nxt_aw_done && nxt_w_done) begin
             axw_state_q <= AXW_RESP;
           end
         end
@@ -5006,7 +5081,7 @@ module w4_cluster_top #(
   logic unused_axi_ids;
   assign unused_axi_ids = (^m_axi_rid_i) ^ (^m_axi_bid_i) ^
                           (|ext_snoop_inv_pa_i[5:0]) ^
-                          (|core_dmem_req_size[0]) ^ (|core_dmem_req_amo_op[0]) ^
+                          (|core_dmem_req_amo_op[0]) ^
                           (|core_dmem_req_aq) ^ (|core_dmem_req_rl);
   /* verilator lint_on UNUSEDSIGNAL */
 

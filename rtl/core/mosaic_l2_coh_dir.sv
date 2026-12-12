@@ -23,6 +23,7 @@
 `ifdef VERILATOR
 `verilator_config
 lint_off -rule PINMISSING -file "*" -match "*cmo_req_ready_o*"
+lint_off -rule PINMISSING -file "*" -match "*bypass_poison_o*"
 lint_off -rule PINMISSING -file "*" -match "*coh_inv_uoc_all_o*"
 lint_off -rule PINMISSING -file "*" -match "*ztso_snoop_all_o*"
 lint_off -rule PINMISSING -file "*" -match "*bank_tag_parity_err_o*"
@@ -83,6 +84,8 @@ module mosaic_l2_coh_dir #(
     input  logic [1:0]                        cmo_req_op_i    = 2'd0,
     input  logic [PA_W-1:0]                   cmo_req_pa_i    = {PA_W{1'b0}},
     output logic                              cmo_req_ready_o,
+    input  logic [2*(PA_W-6)-1:0]             bypass_line_i = '0,
+    output logic [1:0]                        bypass_poison_o,
 
     // Domain-private immutable template broadcast install & flush
     input  logic                              tpl64_wr_valid_i,
@@ -375,6 +378,14 @@ module mosaic_l2_coh_dir #(
 
   assign cmo_target_bk_c = xor_bank_hash(cmo_req_pa_i);
 
+  // A second failed line may poison a whole bank. Only that bank's
+  // verdict applies, even when NC and SBA are targeting different lines.
+  logic [1:0] b_bypass_poison_c [0:NUM_BANKS-1];
+  for (genvar q = 0; q < 2; q++) begin : g_bypass_route
+    wire [BANK_W-1:0] target = xor_bank_hash({bypass_line_i[q*(PA_W-6) +: PA_W-6], 6'd0});
+    assign bypass_poison_o[q] = b_bypass_poison_c[target][q];
+  end
+
   always_comb begin : comb_cmo_route
     b_cmo_valid_c   = {NUM_BANKS{1'b0}};
     cmo_req_ready_o = 1'b0;
@@ -448,6 +459,8 @@ module mosaic_l2_coh_dir #(
         .cmo_req_op_i           (cmo_req_op_i),
         .cmo_req_pa_i           (cmo_req_pa_i),
         .cmo_req_ready_o        (b_cmo_ready_c[bk]),
+        .bypass_line_i          (bypass_line_i),
+        .bypass_poison_o        (b_bypass_poison_c[bk]),
         .tpl64_wr_valid_i       (tpl64_wr_valid_i),
         .tpl64_wr_dom_i         (tpl64_wr_dom_i),
         .tpl64_wr_idx_i         (tpl64_wr_idx_i),

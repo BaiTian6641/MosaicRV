@@ -19,8 +19,8 @@
 //         to 8x 64-bit beats on `s_axi_r*`.
 //       - 8x 64-bit write burst (`AWLEN=7, AWSIZE=3, INCR, addr[5:0]==0`) ->
 //         packed into single 1-beat 512-bit write (`M_AWLEN=0, M_AWSIZE=6`).
-//   * Single-beat & narrow sub-64B read/write lane extraction/steering via
-//     exact 64-bit lane index `addr[5:3]` and 64-byte `WSTRB` masking.
+//   * Single-beat NC/IO requests preserve the byte address and size. The
+//     64-bit lane index is addr[5:3], with byte steering by the requester.
 //   * Independent Read & Write FSMs (concurrent 1 read + 1 write outstanding),
 //     strictly registered AXI4 outputs (AMBA AXI4 A3.2.1 compliant), zero
 //     $mod/$div/$dlatch, lint-clean under -Wall and slang-tidy.
@@ -184,6 +184,7 @@ module cl_mosaicrv_axi_bridge #(
   logic [1:0]         rd_resp_q;
 
   logic               ar_is_line64_c;
+  logic               rd_direct_c;
   logic [2:0]         rd_lane_sel_c;
   logic [ADDR_W-1:0]  rd_step_bytes_c;
 
@@ -193,14 +194,17 @@ module cl_mosaicrv_axi_bridge #(
                            (s_axi_araddr_i[5:0] == 6'd0);
 
   assign rd_lane_sel_c   = rd_is_line64_q ? rd_beat_q[2:0] : rd_addr_q[5:3];
+  // W4 uses AxCACHE=0010 for NC and 0000 for IO. A 512-bit data port
+  // does not authorize reading adjacent device registers.
+  assign rd_direct_c     = (rd_len_q == 0) && ((rd_cache_q == 4'h2) || (rd_cache_q == 4'h0));
   assign rd_step_bytes_c = (rd_burst_q == AXI_BURST_INCR) ? (ADDR_W'(1) << rd_size_q) : '0;
 
   assign s_axi_arready_o = (rd_state_q == RD_IDLE) && !flr_quiesce_i && !soft_quiesce_i;
 
   assign m_axi_arid_o    = {{(M_ID_W-S_ID_W){1'b0}}, rd_id_q};
-  assign m_axi_araddr_o  = {rd_addr_q[ADDR_W-1:6], 6'd0};
+  assign m_axi_araddr_o  = rd_direct_c ? rd_addr_q : {rd_addr_q[ADDR_W-1:6], 6'd0};
   assign m_axi_arlen_o   = 8'd0;
-  assign m_axi_arsize_o  = M_SIZE_64B;
+  assign m_axi_arsize_o  = rd_direct_c ? rd_size_q : M_SIZE_64B;
   assign m_axi_arburst_o = AXI_BURST_INCR;
   assign m_axi_arcache_o = rd_cache_q;
   assign m_axi_arprot_o  = rd_prot_q;
@@ -245,6 +249,7 @@ module cl_mosaicrv_axi_bridge #(
 
   logic               aw_is_line64_c;
   logic [2:0]         wr_lane_sel_c;
+  logic               wr_direct_c;
   logic [ADDR_W-1:0]  wr_step_bytes_c;
   logic               wr_beat_is_last_c;
 
@@ -254,6 +259,7 @@ module cl_mosaicrv_axi_bridge #(
                              (s_axi_awaddr_i[5:0] == 6'd0);
 
   assign wr_lane_sel_c     = wr_is_line64_q ? wr_beat_q[2:0] : wr_addr_q[5:3];
+  assign wr_direct_c       = (wr_len_q == 0) && ((wr_cache_q == 4'h2) || (wr_cache_q == 4'h0));
   assign wr_step_bytes_c   = (wr_burst_q == AXI_BURST_INCR) ? (ADDR_W'(1) << wr_size_q) : '0;
   assign wr_beat_is_last_c = (wr_beat_q == wr_len_q) || s_axi_wlast_i;
 
@@ -261,9 +267,9 @@ module cl_mosaicrv_axi_bridge #(
   assign s_axi_wready_o  = (wr_state_q == WR_COLLECT) && !flr_quiesce_i;
 
   assign m_axi_awid_o    = {{(M_ID_W-S_ID_W){1'b0}}, wr_id_q};
-  assign m_axi_awaddr_o  = {wr_addr_q[ADDR_W-1:6], 6'd0};
+  assign m_axi_awaddr_o  = wr_direct_c ? wr_addr_q : {wr_addr_q[ADDR_W-1:6], 6'd0};
   assign m_axi_awlen_o   = 8'd0;
-  assign m_axi_awsize_o  = M_SIZE_64B;
+  assign m_axi_awsize_o  = wr_direct_c ? wr_size_q : M_SIZE_64B;
   assign m_axi_awburst_o = AXI_BURST_INCR;
   assign m_axi_awcache_o = wr_cache_q;
   assign m_axi_awprot_o  = wr_prot_q;

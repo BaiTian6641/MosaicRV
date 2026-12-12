@@ -37,6 +37,7 @@
 `ifdef VERILATOR
 `verilator_config
 lint_off -rule PINMISSING -file "*" -match "*cmo_req_ready_o*"
+lint_off -rule PINMISSING -file "*" -match "*bypass_poison_o*"
 lint_off -rule PINMISSING -file "*" -match "*sentinel_tag_parity_err_o*"
 lint_off -rule PINMISSING -file "*" -match "*sentinel_prct_parity_err_o*"
 `verilog
@@ -104,6 +105,9 @@ module mosaic_l2_bank #(
     input  logic [1:0]                      cmo_req_op_i    = 2'd0,
     input  logic [PA_W-1:0]                 cmo_req_pa_i    = {PA_W{1'b0}},
     output logic                            cmo_req_ready_o,
+    // Read-only line lookups for the direct NC and debug RAM requesters.
+    input  logic [2*LINE_ADDR_W-1:0]        bypass_line_i = '0,
+    output logic [1:0]                      bypass_poison_o,
 
     // Domain-private immutable template install & flush
     input  logic                            tpl64_wr_valid_i,
@@ -1111,8 +1115,13 @@ module mosaic_l2_bank #(
   assign a_wb_conflict_c = !a_deny_dirty_put_c && !wb_poison_all_q &&
       ((wb_active_q && (wb_poison_valid_q || (wb_addr_q == a_line_addr_c))) ||
        (wb_pend_q && (wb_poison_valid_q || (wb_pend_addr_q == a_line_addr_c))));
-  assign a_quarantined_c = a_deny_dirty_put_c || wb_poison_all_q ||
-                            (wb_poison_valid_q && (wb_poison_addr_q == a_line_addr_c));
+  function automatic logic line_poisoned(input logic [LINE_ADDR_W-1:0] line);
+    line_poisoned = wb_poison_all_q || (wb_poison_valid_q && (wb_poison_addr_q == line));
+  endfunction
+  assign a_quarantined_c = a_deny_dirty_put_c || line_poisoned(a_line_addr_c);
+  for (genvar q = 0; q < 2; q++) begin : g_bypass_poison
+    assign bypass_poison_o[q] = line_poisoned(bypass_line_i[q*LINE_ADDR_W +: LINE_ADDR_W]);
+  end
   assign a_can_accept_c = (fsm_q == ST_IDLE) && !c_can_accept_c && !rel_ack_pend_q &&
                           !cmo_req_valid_i && !a_wb_conflict_c && (|tl_a_valid_i);
   assign tl_a_ready_o   = a_can_accept_c ? a_grant_oh_c : {NUM_MASTERS{1'b0}};
