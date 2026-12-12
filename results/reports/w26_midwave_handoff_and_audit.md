@@ -2,10 +2,11 @@
 
 - **Date:** `2026-12-09`
 - **Repository:** `/Users/flare/MosaicRV` (`git@github.com:BaiTian6641/MosaicRV.git`)
-- **Remote Frozen Release (`origin/master`):** `a401b040` (tagged `w25.5-freeze-a401b040` — **Wave 25 Track D + Wave 25.5 Tracks 1 & 2 + Refreshed `RVA23 60/60 RELEASE_CLAIM_ACCEPTED`**, pushed cleanly to GitHub).
-- **Local `master` HEAD (Pre-Doc Commit):** `b4f1c3f1` (**100% Pure Gemini** — contains **Wave 26 Track B (`e67c807a`)** + **Wave 26 Track A (`065eb0d4`)**, both independently verified & merged cleanly, **not yet pushed** to `origin/master`).
-- **Preserved WIP Branch (Unmerged):** `w26-track-c-wip @ 26d4a98c` (branched from `a401b040` — contains **Wave 26 Track C `W26-1` OoO AGU**, kept off `master` pending Dhrystone `early_lsq` fix + cleanup of 4 temporary ablation `ifdef` macros).
-- **Active Swarm Workers:** `0` (all workers cleanly retired; `w26-track-c-wip` preserves Track C safely in Git).
+- Wave 25.5 release tag `w25.5-freeze-a401b040` points to `a401b040`.
+- Wave 26 Tracks A and B are on `master` and `origin/master` at `65bdea06`, tagged `w26-midwave-ab-65bdea06`. The pre-document merge was `b4f1c3f1`.
+- Track C remains on `w26-track-c-wip` at `26d4a98c`, based on `a401b040`.
+- This file preserves the mid-wave measurements and integration plan. Later RTL fixes, topology, negative controls and branch-specific RVA23 evidence are recorded in the [Wave 26 red-team audit](w26_carbon_redteam_audit_and_next_plan.md) and [Wave 26 NC/IO & sentinel receipts](w26_nc_io.md).
+
 
 ---
 

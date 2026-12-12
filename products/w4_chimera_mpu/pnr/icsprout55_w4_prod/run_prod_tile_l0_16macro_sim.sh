@@ -67,6 +67,7 @@ build_variant() {
     rtl/core/mosaic_uop_pkg.sv \
     products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv \
     products/w4_chimera_mpu/nodes/icsprout55/w4_sram_1rw_ics55.sv \
+    products/w4_chimera_mpu/nodes/icsprout55/w4_chimera_sram_ics55.sv \
     products/w4_chimera_mpu/nodes/icsprout55/w4_tile_l0_data_ics55.sv \
     rtl/core/mosaic_ztso_snoop.sv \
     rtl/core/mosaic_core.sv \
