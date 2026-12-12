@@ -1,0 +1,206 @@
+{
+  "wave": "W26-Final-Polish",
+  "track": "Track-2B-Core-Pod-Chimera-Provenance",
+  "worker": "w26-core-pod-neon",
+  "board_assignment_seq": 800,
+  "base_commit": "df3175b925cf0388b100a739b1914064fb1a4529",
+  "status": "CLOSED",
+  "exclusive_ownership_clean": true,
+  "forbidden_files_touched": 0,
+  "hygiene": {
+    "check_docs": "PASS",
+    "git_whitespace": "PASS",
+    "chimera_r01_violations": 0,
+    "chimera_r01_files_scanned": 14,
+    "verilator_wall_warnings": 0,
+    "verilator_wall_errors": 0,
+    "tb_w22_core_fullstack": {
+      "pass": 95,
+      "fail": 0
+    }
+  },
+  "gates": {
+    "P1-CORE-03a": {
+      "title": "Svadu Atomic PTE A/D Update",
+      "status": "CLOSED",
+      "rtl_files": [
+        "rtl/core/mosaic_ptw.sv",
+        "rtl/core/mosaic_core.sv"
+      ],
+      "formal": {
+        "formal/w26_core_svadu_cas.sby": {
+          "pass": 4,
+          "total": 4,
+          "tasks": ["bmc_cas", "prove_cas", "cover_cas", "mutant_nonatomic (KILLED)"]
+        },
+        "formal/mmu_pg16k_hext_tlb.sby": {
+          "svadu_pass": 4,
+          "svadu_total": 4,
+          "tasks": ["bmc_svadu", "prove_svadu", "cover_svadu", "mutant_ptw_svadu_no_write (KILLED)"]
+        },
+        "formal/ptw_cancel.sby": "PASS"
+      },
+      "verilator": {
+        "tb": "sim/tb/tb_w26_core_svadu_cas.cpp",
+        "dut": "w4_chimera_mpu_top (W4_STD_PROD)",
+        "fixed": { "pass": 33, "fail": 0 },
+        "mutant": {
+          "define": "MOSAIC_PTW_MUTANT_SVADU_NONATOMIC",
+          "pass": 16,
+          "fail": 17,
+          "killed": true
+        }
+      }
+    },
+    "P0-CORE-01": {
+      "title": "Chimera-VM Fetch Final PA PMP/PMA Execution Auth",
+      "status": "CLOSED",
+      "rtl_files": [
+        "rtl/core/mosaic_core.sv"
+      ],
+      "formal": {
+        "formal/w26_core_fetch_pmp.sby": {
+          "pass": 5,
+          "total": 5,
+          "tasks": ["bmc_fetch_pmp", "prove_fetch_pmp", "cover_fetch_pmp", "mutant_cvm_skip_pmp (KILLED)", "mutant_skip_pma (KILLED)"]
+        }
+      },
+      "verilator": {
+        "tb": "sim/tb/tb_w26_core_fetch_pmp.cpp",
+        "dut": "w4_chimera_mpu_top (W4_STD_PROD, ENABLE_CHIMERA_VM_FETCH=1)",
+        "fixed": { "pass": 32, "fail": 0 },
+        "mutant": {
+          "define": "MOSAIC_CORE_MUTANT_CVM_SKIP_FETCH_PMP",
+          "pass": 23,
+          "fail": 9,
+          "killed": true
+        }
+      }
+    },
+    "P0-CORE-02": {
+      "title": "LSQ ROB-Age STLF Byte-Forwarding Cross-Wrap Lifetime",
+      "status": "CLOSED",
+      "rtl_files": [
+        "rtl/core/mosaic_load_queue.sv"
+      ],
+      "formal": {
+        "formal/w26_core_lsq_wrap.sby": {
+          "pass": 4,
+          "total": 4,
+          "tasks": ["bmc_lsq_wrap", "prove_lsq_wrap", "cover_lsq_wrap (5/5)", "mutant_rob_age_wrap (KILLED)"]
+        },
+        "formal/w26_lq_ring.sby": {
+          "pass": 7,
+          "total": 7
+        }
+      },
+      "verilator": {
+        "tb": "sim/tb/tb_w26_core_lsq_wrap.cpp",
+        "dut": "mosaic_load_queue",
+        "fixed": { "pass": 6, "fail": 0, "rob_wraps": 41, "random_loads": 120 },
+        "mutant": {
+          "define": "MOSAIC_LQ_MUTANT_ROB_AGE_WRAP",
+          "pass": 1,
+          "fail": 5,
+          "mismatches": 22,
+          "killed": true
+        }
+      }
+    },
+    "P0-POD-02_P0-POD-03": {
+      "title": "W2 Authorized Side-Effect Port & FUSED Slice-1 Park/Drain",
+      "status": "CLOSED",
+      "rtl_files": [
+        "products/w4_chimera_mpu/rtl/w2_pod_top.sv"
+      ],
+      "formal": {
+        "formal/pod_shared_vpu_isolation.sby": { "pass": 7, "total": 7 },
+        "formal/trimode_dcls_safety.sby": { "pass": 4, "total": 4 }
+      },
+      "verilator": {
+        "runner": "scripts/run_w26_w2_lockstep.py",
+        "tb": "sim/tb/tb_w25_5_mcu_family.cpp (-DTARGET_W2_POD)",
+        "fixed": { "pass": 26, "fail": 0, "raw_lockstep_escapes": 0, "bp_stability_errs": 0 },
+        "pod_vpu_delivery": "PASS",
+        "mutant": {
+          "define": "MOSAIC_W2_POD_MUTANT_RAW_STORE_ESCAPE",
+          "pass": 20,
+          "fail": 6,
+          "killed": true
+        }
+      }
+    },
+    "P0-CHIM-01": {
+      "title": "Chimera Omni/Nano Trusted Pack-Load & Write-Lock Contract",
+      "status": "CLOSED",
+      "rtl_files": [
+        "rtl/core/mosaic_chimera_ctrl.sv",
+        "rtl/core/mosaic_chimera_nano_mcu_fe.sv"
+      ],
+      "formal": {
+        "formal/w26_core_chimera_pack_lock.sby": {
+          "pass": 7,
+          "total": 7,
+          "tasks": [
+            "bmc_pack_lock",
+            "prove_pack_lock",
+            "cover_pack_lock (5/5)",
+            "mutant_omni_bypass_lock (KILLED)",
+            "mutant_omni_skip_crc (KILLED)",
+            "mutant_nano_bypass_lock (KILLED)",
+            "mutant_nano_skip_tbl_init (KILLED step 9)"
+          ]
+        },
+        "formal/chimera_omni_primitives.sby": { "pass": 4, "total": 4 }
+      },
+      "verilator": {
+        "tb": "sim/tb/tb_w26_core_chimera_pack_lock.cpp",
+        "fixed": { "pass": 47, "fail": 0 },
+        "mutant": { "pass": 26, "fail": 21, "killed": true }
+      }
+    },
+    "P1-VER-01": {
+      "title": "ELAB_CFG_HASH Completeness (SYNC_PRED_SRAM, ENABLE_TILE_L0, BTB, RAS)",
+      "status": "CLOSED",
+      "canonical_hashes": {
+        "W4_STD": "0xb2113c9f3f0dc8f0",
+        "W4_STD_SQ32": "0x7a873d73f99aad4e",
+        "W4_N1": "0x7d61e8c4d635b071",
+        "W4_SMT": "0xaed9b25a51484e80",
+        "W4_130NM": "0x67441b173e78f065",
+        "W4_STD_PROD": "0x5bb15599ff778996",
+        "W4_STD_PROD_legacy_rejected": "0x75b80555d788dd1f",
+        "W4_STD_PROD_sync_pred_0": "0x9bc04e1e477971fa",
+        "W4_STD_PROD_tile_l0_0": "0xdbc34f664f7919f5",
+        "W4_STD_PROD_btb_256": "0x591156196b7389e2",
+        "W4_STD_PROD_ras_32": "0x2531619a0f660916"
+      },
+      "rtl_and_manifest_files": [
+        "products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv",
+        "products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv",
+        "products/w4_chimera_mpu/scripts/gen_product_manifest.py"
+      ],
+      "synchronized_live_hash_consumers": [
+        "products/w4_chimera_mpu/fpga/aws_f2/hdk/test_hdk_entrypoint.py",
+        "products/w4_chimera_mpu/fpga/aws_f2/scripts/gen_f2_bringup_manifest.py",
+        "products/w4_chimera_mpu/fpga/aws_f2/scripts/gen_f2_pod_manifest.py",
+        "products/w4_chimera_mpu/fpga/aws_f2/tb_aws_f2_cl_cosim.cpp",
+        "products/w4_chimera_mpu/pnr/icsprout55_w4_prod/run_prod_core_ics55_synth.py",
+        "products/w4_chimera_mpu/pnr/icsprout55_w4_prod/run_prod_tile_l0_16macro_sim.sh",
+        "products/w4_chimera_mpu/pnr/icsprout55_w4_prod/run_top_floorplan.py"
+      ],
+      "checks": {
+        "verilator_elab_matrix": { "pass": 7, "total": 7, "legacy_hash_rejected": true },
+        "tb_w26_core_cfg_hash": { "pass": 7, "fail": 0 },
+        "gen_product_manifest_check_cfg_hash": "PASS",
+        "gen_product_manifest_legacy_rejected_rc": 2,
+        "test_hdk_entrypoint": "PASS"
+      }
+    }
+  },
+  "residual_boundaries": [
+    "Historical frozen reports/JSONs retain their archival pre-P1-VER-01 hash (0x75b80555d788dd1f); all live RTL, manifest generators, F2 tests, and PnR scripts enforce 0x5bb15599ff778996.",
+    "Two-stage VS/G-stage hypervisor walks in mosaic_ptw2.sv remain Svade; P1-CORE-03a closes single-stage Svadu CAS for both D-PTW and I-PTW in mosaic_ptw.sv and mosaic_core.sv.",
+    "Verification consists of SymbiYosys formal proofs and Verilator 5.052 RTL simulations; no FPGA bitstream or silicon hardware runs were executed by Track 2B."
+  ]
+}

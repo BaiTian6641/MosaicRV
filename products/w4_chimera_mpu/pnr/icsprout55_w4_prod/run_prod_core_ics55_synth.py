@@ -92,7 +92,7 @@ def ensure_sku_manifest() -> Path:
                 "python3",
                 "products/w4_chimera_mpu/scripts/gen_product_manifest.py",
                 "--sku", "W4_STD_PROD",
-                "--check-cfg-hash", "0x75b80555d788dd1f",
+                "--check-cfg-hash", "0x5bb15599ff778996",
                 "--out", str(SKU_DIR),
             ],
             cwd=str(REPO_ROOT),
@@ -514,7 +514,7 @@ write_verilog -noattr -noexpr {synth_v}
         "schema_version": 1,
         "target_top": "w4_chimera_mpu_top",
         "target_sku": "W4_STD_PROD",
-        "hw_cfg_hash64": "0x75b80555d788dd1f",
+        "hw_cfg_hash64": "0x5bb15599ff778996",
         "parameters": {
             "SKU": "SKU_STD_PROD (4)",
             "ENABLE_TILE_L0": 1,

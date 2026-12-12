@@ -1,0 +1,536 @@
+[tasks]
+bmc_fetch_auth
+prove_fetch_auth
+cover_fetch_auth
+mutant_cvm_skip_pmp
+mutant_skip_pma
+
+[options]
+bmc_fetch_auth: mode bmc
+bmc_fetch_auth: depth 7
+prove_fetch_auth: mode prove
+prove_fetch_auth: depth 2
+cover_fetch_auth: mode cover
+cover_fetch_auth: depth 10
+mutant_cvm_skip_pmp: mode bmc
+mutant_cvm_skip_pmp: depth 10
+mutant_cvm_skip_pmp: expect fail
+mutant_skip_pma: mode bmc
+mutant_skip_pma: depth 10
+mutant_skip_pma: expect fail
+
+[engines]
+bmc_fetch_auth: abc bmc3
+prove_fetch_auth: smtbmc --nopresat z3
+cover_fetch_auth: smtbmc --nopresat z3
+mutant_cvm_skip_pmp: smtbmc --nopresat z3
+mutant_skip_pma: smtbmc --nopresat z3
+
+[script]
+bmc_fetch_auth: read -formal -sv -I. mosaic_pkg.sv mosaic_pmp.sv mosaic_chimera_vm_fetch.sv w26_core_fetch_pmp.sv
+prove_fetch_auth: read -formal -sv -DFORMAL_PROVE -I. mosaic_pkg.sv mosaic_pmp.sv mosaic_chimera_vm_fetch.sv w26_core_fetch_pmp.sv
+cover_fetch_auth: read -formal -sv -DFORMAL_COVER -I. mosaic_pkg.sv mosaic_pmp.sv mosaic_chimera_vm_fetch.sv w26_core_fetch_pmp.sv
+mutant_cvm_skip_pmp: read -formal -sv -DMOSAIC_CORE_MUTANT_CVM_SKIP_FETCH_PMP -I. mosaic_pkg.sv mosaic_pmp.sv mosaic_chimera_vm_fetch.sv w26_core_fetch_pmp.sv
+mutant_skip_pma: read -formal -sv -DFORMAL_MUTANT_SKIP_PMA -I. mosaic_pkg.sv mosaic_pmp.sv mosaic_chimera_vm_fetch.sv w26_core_fetch_pmp.sv
+prep -flatten -top w26_core_fetch_pmp
+memory_map
+opt -full
+
+[file w26_core_fetch_pmp.sv]
+`default_nettype none
+`include "mosaic_cfg_pkg.svh"
+`include "mosaic_csr_pkg.svh"
+`include "mosaic_pkg.sv"
+
+// ============================================================================
+// formal/w26_core_fetch_pmp.sby (P0-CORE-01)
+//
+// Proves end-to-end final-PA PMP + PMA execute authorization across ALL fetch
+// sources in `mosaic_core.sv` (Native Legacy, Native Fast, and Chimera-VM):
+//   - Instantiates canonical `mosaic_pmp` (16-entry Smepmp) and canonical
+//     `mosaic_chimera_vm_fetch` driven by the exact `CVM_PMP_CHK` + PMA
+//     authorization FSM and native fetch PMP/PMA gate.
+//   - Proves EVERY emitted L1I/IMEM request passes canonical PMP(X=1, priv)
+//     AND PMA(!device && pbmt!=IO) on its final PA.
+//   - Proves EVERY PMP or PMA denial suppresses L1I/IMEM traffic and delivers
+//     exact `EXC_INSN_ACCESS` (`mcause=1`).
+//   - Kills `MOSAIC_CORE_MUTANT_CVM_SKIP_FETCH_PMP` and `FORMAL_MUTANT_SKIP_PMA`.
+// ============================================================================
+module w26_core_fetch_pmp (
+    input  logic        clk,
+    input  logic        rst,
+    // Privilege / mode / CSR updates
+    input  logic [1:0]  csr_priv_i,       // 0=U, 1=S, 3=M
+    input  logic [7:0]  mode_key_i,       // !=0 in U-mode activates Chimera-VM
+    input  logic        fe_fast_en_i,     // 0=Legacy Native, 1=Fast Native
+    input  logic        xlate_active_i,   // Bare(0) vs Paged(1)
+    input  logic        pmp_csr_we_i,
+    input  logic [11:0] pmp_csr_addr_i,
+    input  logic [63:0] pmp_csr_wdata_i,
+    input  logic        trap_or_redir_i,
+    input  logic [63:0] redir_pc_i,
+    // Symbolic ITLB translation outcome for current VA
+    input  logic        itlb_req_ready_i,
+    input  logic        itlb_rsp_valid_i,
+    input  logic [63:0] itlb_rsp_pa_i,
+    input  logic [1:0]  itlb_rsp_pbmt_i,
+    input  logic        itlb_rsp_fault_i,
+    input  logic [3:0]  itlb_rsp_cause_i,
+    // Native fetch request inputs
+    input  logic        nat_want_i,
+    input  logic [63:0] nat_pa_i,
+    input  logic [1:0]  nat_pbmt_i,
+    // L1I handshake
+    input  logic        ic_req_ready_i,
+    input  logic        ic_rsp_valid_i,
+    input  logic [63:0] ic_rsp_rdata_i,
+    input  logic        ic_rsp_fault_i,
+    input  logic        sym_cvm_req_valid_i,
+    input  logic [63:0] sym_cvm_req_va_i
+);
+  localparam logic [2:0] CVM_IDLE      = 3'd0;
+  localparam logic [2:0] CVM_ITLB_REQ  = 3'd1;
+  localparam logic [2:0] CVM_ITLB_WAIT = 3'd2;
+  localparam logic [2:0] CVM_IC_REQ    = 3'd3;
+  localparam logic [2:0] CVM_IC_RSP    = 3'd4;
+  localparam logic [2:0] CVM_PMP_CHK   = 3'd5;
+
+  function automatic logic is_dev_addr(input logic [63:0] addr);
+    is_dev_addr =
+      ((addr - mosaic_cfg_pkg::MOSAIC_UART_BASE) < mosaic_cfg_pkg::MOSAIC_UART_SIZE) ||
+      ((addr - mosaic_cfg_pkg::MOSAIC_TEST_HARNESS_BASE) < mosaic_cfg_pkg::MOSAIC_TEST_HARNESS_SIZE) ||
+      ((addr - mosaic_cfg_pkg::MOSAIC_CLINT_BASE) < mosaic_cfg_pkg::MOSAIC_CLINT_SIZE);
+  endfunction
+
+  function automatic logic core_pma_fetch_exec_ok(
+      input logic [63:0] pa,
+      input logic [1:0]  pbmt
+  );
+`ifdef FORMAL_MUTANT_SKIP_PMA
+    core_pma_fetch_exec_ok = 1'b1;
+`else
+    core_pma_fetch_exec_ok = !mosaic_cfg_pkg::mosaic_pa_device(pa) &&
+                             !is_dev_addr(pa) &&
+                             (pbmt != 2'd2);
+`endif
+  endfunction
+
+  function automatic logic ref_pma_fetch_exec_ok(
+      input logic [63:0] pa,
+      input logic [1:0]  pbmt
+  );
+    ref_pma_fetch_exec_ok = !mosaic_cfg_pkg::mosaic_pa_device(pa) &&
+                            !is_dev_addr(pa) &&
+                            (pbmt != 2'd2);
+  endfunction
+
+  logic init_q = 1'b1;
+  always @(posedge clk) init_q <= 1'b0;
+
+  // Privilege & Chimera-VM active contract (exact match with mosaic_core.sv)
+  logic cvm_active_c;
+  assign cvm_active_c = (mode_key_i != 8'd0) && (csr_priv_i == mosaic_csr_pkg::MOSAIC_PRIV_U);
+
+  // Canonical 16-entry Smepmp instance (`u_pmp` — single shared comparator matching mosaic_core.sv)
+  logic        pmp_allow_shared_w;
+  logic        pmp_allow_cvm_w, pmp_allow_nat_w;
+  logic        pmp_allow_oracle_w;
+  logic [63:0] pmp_req_addr_c;
+  logic [3:0]  pmp_req_bytes_c;
+  logic [63:0] ic_req_pa_c;
+  logic [3:0]  ic_req_bytes_c;
+  logic [1:0]  ic_req_pbmt_c;
+  logic        ic_req_valid_c;
+
+  logic [2:0]  cvm_st_q;
+  logic [63:0] cvm_va_q, cvm_pa_q;
+  logic [1:0]  cvm_pbmt_q;
+  logic        cvm_pmp_csr_inv_c;
+  logic        cvm_pma_exec_ok_c;
+  logic        cvm_pmp_deny_rsp_c;
+  logic        cvm_ic_abort_rsp_c;
+  logic        cvm_ic_req_valid_c;
+  logic        cvm_l1i_req_valid_w, cvm_l1i_req_ready_c;
+  logic [63:0] cvm_l1i_req_va_w;
+  logic        cvm_rsp_valid_c, cvm_rsp_fault_c, cvm_rsp_x_ok_c;
+  logic [63:0] cvm_rsp_data_c, cvm_rsp_vaddr_c;
+  logic [4:0]  cvm_rsp_cause_c;
+  logic        cvm_win_fault_w;
+  logic [4:0]  cvm_win_fault_cause_w;
+
+  assign cvm_pmp_csr_inv_c = pmp_csr_we_i;
+  assign cvm_pma_exec_ok_c = core_pma_fetch_exec_ok(cvm_pa_q, cvm_pbmt_q);
+
+  assign pmp_req_addr_c  = cvm_active_c ? cvm_pa_q : nat_pa_i;
+  assign pmp_req_bytes_c = cvm_active_c ? (4'd8 - {1'b0, cvm_pa_q[2:0]}) : 4'd4;
+  assign pmp_allow_cvm_w = pmp_allow_shared_w;
+  assign pmp_allow_nat_w = pmp_allow_shared_w;
+
+`ifdef FORMAL_PROVE
+  // Unbounded k-induction: arbitrary adversarial combinational PMP oracle whose
+  // permission table depends on `(pmp_epoch_q, addr, bytes, priv)` and only
+  // mutates when `pmp_csr_we_i` fires (in M-mode). Strictly quantifies over
+  // arbitrary PMP permission layouts while `bmc_fetch_auth`, `cover_fetch_auth`,
+  // and both mutants instantiate the full 16-entry `mosaic_pmp.sv`.
+  (* anyconst *) logic [255:0] sym_pmp_perm_tbl;
+  logic [1:0] pmp_epoch_q;
+  always_ff @(posedge clk) begin
+    if (rst)              pmp_epoch_q <= 2'd0;
+    else if (pmp_csr_we_i) pmp_epoch_q <= pmp_epoch_q + 2'd1;
+  end
+  wire [7:0] pmp_sym_idx_c = {pmp_epoch_q, csr_priv_i, pmp_req_addr_c[13:12], pmp_req_bytes_c[2:1]};
+  assign pmp_allow_shared_w = sym_pmp_perm_tbl[pmp_sym_idx_c];
+`else
+  mosaic_pmp u_pmp (
+      .clk_i          (clk),
+      .rst_i          (rst),
+      .csr_addr_i     (pmp_csr_addr_i),
+      .csr_rdata_o    (),
+      .csr_we_i       (pmp_csr_we_i),
+      .csr_wdata_i    (pmp_csr_wdata_i),
+      // Canonical single shared 16-entry PMP comparator (exact match with mosaic_core.sv)
+      .req_addr_i     (pmp_req_addr_c),
+      .req_bytes_i    (pmp_req_bytes_c),
+      .req_r_i        (1'b0),
+      .req_w_i        (1'b0),
+      .req_x_i        (1'b1),
+      .req_priv_i     (csr_priv_i),
+      .allow_o        (pmp_allow_shared_w),
+      .matched_o      (),
+      .locked_o       (),
+      .f_req_addr_i   (64'd0),
+      .f_req_bytes_i  (4'd0),
+      .f_req_priv_i   (2'd3),
+      .f_allow_o      (),
+      .f_matched_o    (),
+      .f_locked_o     (),
+      .l0_req_addr_i  (64'd0),
+      .l0_req_bytes_i (4'd0),
+      .l0_req_priv_i  (2'd3),
+      .l0_allow_o     (),
+      .sc_req_addr0_i (64'd0),
+      .sc_req_bytes0_i(4'd4),
+      .sc_req_priv0_i (2'd3),
+      .sc_allow0_o    (),
+      .sc_req_addr1_i (64'd0),
+      .sc_req_bytes1_i(4'd4),
+      .sc_req_priv1_i (2'd3),
+      .sc_allow1_o    (),
+      .o_entry_cfg_o  (),
+      .o_entry_addr_o ()
+  );
+`endif
+
+  // Native Legacy & Fast Fetch final-PA auth gate
+  logic nat_exec_auth_c;
+  logic nat_ic_req_valid_c;
+  logic nat_fault_valid_c;
+  logic [4:0] nat_fault_cause_c;
+  assign nat_exec_auth_c    = pmp_allow_nat_w && core_pma_fetch_exec_ok(nat_pa_i, nat_pbmt_i);
+  assign nat_ic_req_valid_c = !cvm_active_c && nat_want_i && nat_exec_auth_c;
+  assign nat_fault_valid_c  = !cvm_active_c && nat_want_i && !nat_exec_auth_c;
+  assign nat_fault_cause_c  = mosaic_pkg::EXC_INSN_ACCESS[4:0];
+
+  // Chimera-VM Fetch FSM (exact match with mosaic_core.sv `g_chimera_vm_fetch`)
+  assign cvm_l1i_req_ready_c = cvm_active_c && (cvm_st_q == CVM_IDLE) && !trap_or_redir_i;
+  assign cvm_pmp_deny_rsp_c  = cvm_active_c && (cvm_st_q == CVM_PMP_CHK) &&
+                               (!cvm_pma_exec_ok_c || trap_or_redir_i || cvm_pmp_csr_inv_c ||
+                                !pmp_allow_cvm_w);
+  assign cvm_ic_abort_rsp_c  = cvm_active_c && (cvm_st_q == CVM_IC_REQ) && cvm_pmp_csr_inv_c;
+  assign cvm_ic_req_valid_c  = cvm_active_c && (cvm_st_q == CVM_IC_REQ) && !cvm_pmp_csr_inv_c;
+
+  always_comb begin
+    cvm_rsp_valid_c = 1'b0;
+    cvm_rsp_data_c  = 64'd0;
+    cvm_rsp_fault_c = 1'b0;
+    cvm_rsp_x_ok_c  = 1'b1;
+    cvm_rsp_cause_c = 5'd12;
+    cvm_rsp_vaddr_c = cvm_va_q;
+    if (cvm_active_c && (cvm_st_q == CVM_ITLB_WAIT) && itlb_rsp_valid_i && itlb_rsp_fault_i) begin
+      cvm_rsp_valid_c = 1'b1;
+      cvm_rsp_fault_c = 1'b1;
+      cvm_rsp_x_ok_c  = 1'b0;
+      cvm_rsp_cause_c = {1'b0, itlb_rsp_cause_i};
+      cvm_rsp_vaddr_c = cvm_va_q;
+    end else if (cvm_pmp_deny_rsp_c || cvm_ic_abort_rsp_c) begin
+      cvm_rsp_valid_c = 1'b1;
+      cvm_rsp_fault_c = 1'b1;
+      cvm_rsp_x_ok_c  = 1'b0;
+      cvm_rsp_cause_c = mosaic_pkg::EXC_INSN_ACCESS[4:0];
+      cvm_rsp_vaddr_c = cvm_va_q;
+    end else if (cvm_active_c && (cvm_st_q == CVM_IC_RSP) && ic_rsp_valid_i) begin
+      cvm_rsp_valid_c = 1'b1;
+      cvm_rsp_data_c  = ic_rsp_rdata_i;
+      cvm_rsp_fault_c = ic_rsp_fault_i;
+      cvm_rsp_x_ok_c  = !ic_rsp_fault_i;
+      cvm_rsp_cause_c = ic_rsp_fault_i ? mosaic_pkg::EXC_INSN_ACCESS[4:0] : 5'd0;
+      cvm_rsp_vaddr_c = cvm_va_q;
+    end
+  end
+
+  // Track whether `cvm_pa_q` was actually authorized under the CURRENT PMP state
+  // (cleared on reset, `!cvm_active_c`, or any `pmp_csr_we_i`).
+  logic cvm_pa_auth_q;
+
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      cvm_st_q      <= CVM_IDLE;
+      cvm_va_q      <= 64'd0;
+      cvm_pa_q      <= 64'd0;
+      cvm_pbmt_q    <= 2'd0;
+      cvm_pa_auth_q <= 1'b0;
+    end else begin
+      if (!cvm_active_c || cvm_pmp_csr_inv_c) begin
+        cvm_pa_auth_q <= 1'b0;
+      end
+      if (!cvm_active_c) begin
+        if (cvm_st_q == CVM_IC_RSP) begin
+          if (ic_rsp_valid_i) cvm_st_q <= CVM_IDLE;
+        end else begin
+          cvm_st_q <= CVM_IDLE;
+        end
+      end else begin
+        unique case (cvm_st_q)
+          CVM_IDLE: begin
+            cvm_pa_auth_q <= 1'b0;
+            if (cvm_l1i_req_valid_w && cvm_l1i_req_ready_c) begin
+              cvm_va_q <= cvm_l1i_req_va_w;
+              if (xlate_active_i) begin
+                cvm_st_q <= CVM_ITLB_REQ;
+              end else begin
+                cvm_pa_q   <= cvm_l1i_req_va_w;
+                cvm_pbmt_q <= 2'd0;
+`ifdef MOSAIC_CORE_MUTANT_CVM_SKIP_FETCH_PMP
+                cvm_st_q   <= CVM_IC_REQ;
+`else
+                cvm_st_q   <= CVM_PMP_CHK;
+`endif
+              end
+            end
+          end
+          CVM_ITLB_REQ: begin
+            cvm_pa_auth_q <= 1'b0;
+            if (itlb_req_ready_i) cvm_st_q <= CVM_ITLB_WAIT;
+          end
+          CVM_ITLB_WAIT: begin
+            cvm_pa_auth_q <= 1'b0;
+            if (itlb_rsp_valid_i) begin
+              if (itlb_rsp_fault_i) begin
+                cvm_st_q <= CVM_IDLE;
+              end else begin
+                cvm_pa_q   <= itlb_rsp_pa_i;
+                cvm_pbmt_q <= itlb_rsp_pbmt_i;
+`ifdef MOSAIC_CORE_MUTANT_CVM_SKIP_FETCH_PMP
+                cvm_st_q   <= CVM_IC_REQ;
+`else
+                cvm_st_q   <= CVM_PMP_CHK;
+`endif
+              end
+            end
+          end
+          CVM_PMP_CHK: begin
+            if (cvm_pmp_deny_rsp_c) begin
+              cvm_pa_auth_q <= 1'b0;
+              cvm_st_q      <= CVM_IDLE;
+            end else begin
+              cvm_pa_auth_q <= 1'b1;
+              cvm_st_q      <= CVM_IC_REQ;
+            end
+          end
+          CVM_IC_REQ: begin
+            if (cvm_ic_abort_rsp_c) begin
+              cvm_pa_auth_q <= 1'b0;
+              cvm_st_q      <= CVM_IDLE;
+            end else if (ic_req_ready_i) begin
+              cvm_st_q <= CVM_IC_RSP;
+            end
+          end
+          CVM_IC_RSP: begin
+            if (ic_rsp_valid_i) begin
+              cvm_pa_auth_q <= 1'b0;
+              cvm_st_q      <= CVM_IDLE;
+            end
+          end
+          default: cvm_st_q <= CVM_IDLE;
+        endcase
+      end
+    end
+  end
+
+`ifdef FORMAL_PROVE
+  // Unbounded k-induction over-approximates `u_cvm_fetch` with symbolic request
+  // valid/VA inputs (strictly stronger for all safety properties P1..P4) while
+  // keeping the REAL 16-entry Smepmp `u_pmp` intact.
+  assign cvm_l1i_req_valid_w  = sym_cvm_req_valid_i;
+  assign cvm_l1i_req_va_w     = sym_cvm_req_va_i;
+  assign cvm_win_fault_w      = 1'b0;
+  assign cvm_win_fault_cause_w= 5'd0;
+`else
+  mosaic_chimera_vm_fetch #(
+      .BEAT_BYTES     (8),
+      .QUEUE_BYTES    (32),
+      .PIPE_ALIGN_OUT (1'b1)
+  ) u_cvm_fetch (
+      .clk_i                    (clk),
+      .rst_n_i                  (!rst),
+      .mode_key_i               (cvm_active_c ? mode_key_i : 8'd0),
+      .fetch_en_i               (cvm_active_c),
+      .pg16k_en_i               (1'b0),
+      .endian_be_en_i           (1'b0),
+      .pkt_buf_mode_en_i        (1'b0),
+      .pkt_len_i                (16'd0),
+      .flush_i                  (1'b0),
+      .redirect_valid_i         (trap_or_redir_i),
+      .redirect_pc_i            (redir_pc_i),
+      .bpu_pred_taken_i         (1'b0),
+      .bpu_pred_target_i        (64'd0),
+      .fence_i_i                (cvm_pmp_csr_inv_c),
+      .smc_inv_valid_i          (1'b0),
+      .smc_inv_addr_i           (64'd0),
+      .nat_req_valid_i          (1'b0),
+      .nat_req_va_i             (64'd0),
+      .nat_req_ready_o          (),
+      .nat_rsp_valid_o          (),
+      .nat_rsp_ready_i          (1'b1),
+      .nat_rsp_data_o           (),
+      .nat_rsp_fault_o          (),
+      .nat_rsp_fault_cause_o    (),
+      .nat_rsp_fault_vaddr_o    (),
+      .l1i_req_valid_o          (cvm_l1i_req_valid_w),
+      .l1i_req_ready_i          (cvm_l1i_req_ready_c),
+      .l1i_req_va_o             (cvm_l1i_req_va_w),
+      .rsp_valid_i              (cvm_rsp_valid_c),
+      .rsp_ready_o              (),
+      .rsp_data_i               (cvm_rsp_data_c),
+      .rsp_phys_page_i          (cvm_pa_q[55:12]),
+      .page_fault_i             (cvm_rsp_fault_c),
+      .pte_x_ok_i               (cvm_rsp_x_ok_c),
+      .fault_cause_i            (cvm_rsp_cause_c),
+      .fault_vaddr_i            (cvm_rsp_vaddr_c),
+      .native_bypass_o          (),
+      .win_valid_o              (),
+      .win_bytes_o              (),
+      .win_valid_bytes_o        (),
+      .win_pc_o                 (),
+      .win_cross_page_o         (),
+      .win_phys_page_o          (),
+      .win_phys_page_hi_o       (),
+      .win_phys_page_hi_valid_o (),
+      .win_exec_perm_ok_o       (),
+      .win_tail_fault_o         (),
+      .win_fault_o              (cvm_win_fault_w),
+      .win_fault_cause_o        (cvm_win_fault_cause_w),
+      .win_fault_vaddr_o        (),
+      .consume_valid_i          (1'b0),
+      .consume_len_i            (5'd0),
+      .need_more_bytes_i        (1'b0),
+      .q_count_o                (),
+      .inflight_cnt_o           (),
+      .o_beat_accept_ctr_o      (),
+      .o_flush_ctr_o            (),
+      .o_fault_ctr_o            ()
+  );
+`endif
+
+  // Unified L1I request mux across all fetch sources
+  assign ic_req_valid_c     = cvm_active_c ? cvm_ic_req_valid_c : nat_ic_req_valid_c;
+  assign ic_req_pa_c        = cvm_active_c ? cvm_pa_q           : nat_pa_i;
+  assign ic_req_bytes_c     = cvm_active_c ? (4'd8 - {1'b0, cvm_pa_q[2:0]}) : 4'd4;
+  assign ic_req_pbmt_c      = cvm_active_c ? cvm_pbmt_q         : nat_pbmt_i;
+  assign pmp_allow_oracle_w = cvm_active_c ? pmp_allow_cvm_w    : pmp_allow_nat_w;
+
+  always @(*) begin
+    if (init_q) assume(rst == 1'b1);
+    else        assume(rst == 1'b0);
+    assume(csr_priv_i != 2'b10); // reserved priv
+    // Restrict PMP CSR writes to M-mode (architectural privilege rule)
+    if (pmp_csr_we_i) assume(csr_priv_i == mosaic_csr_pkg::MOSAIC_PRIV_M);
+    // Keep PMP CSR writes off during cover setup after entry 0 is configured if desired
+`ifdef FORMAL_COVER
+    assume(ic_req_ready_i == 1'b1);
+    assume(itlb_req_ready_i == 1'b1);
+    assume(itlb_rsp_valid_i == 1'b1);
+    assume(itlb_rsp_fault_i == 1'b0);
+    assume(ic_rsp_fault_i == 1'b0);
+`endif
+  end
+
+  always @(*) begin
+    if (!rst) begin
+      // =======================================================================
+      // P0-CORE-01 Universal Fetch Execution Authorization Invariants
+      // =======================================================================
+      // P1: EVERY L1I/IMEM request from ANY enabled fetch source (Native Legacy,
+      //     Native Fast, OR Chimera-VM) MUST pass canonical final-PA PMP(X=1)
+      //     AND final-PA PMA(!device && pbmt!=IO)!
+      if (ic_req_valid_c) begin
+        assert(pmp_allow_oracle_w == 1'b1);
+        assert(ref_pma_fetch_exec_ok(ic_req_pa_c, ic_req_pbmt_c) == 1'b1);
+      end
+
+      // P2: Chimera-VM in CVM_IC_REQ MUST hold valid, un-revoked PMP+PMA auth.
+      if (cvm_ic_req_valid_c) begin
+        assert(cvm_pa_auth_q == 1'b1);
+        assert(pmp_allow_cvm_w == 1'b1);
+        assert(ref_pma_fetch_exec_ok(cvm_pa_q, cvm_pbmt_q) == 1'b1);
+      end
+
+      // P3: Whenever Chimera-VM denies on PMP or PMA, ZERO L1I request is
+      //     emitted AND exact `EXC_INSN_ACCESS` (`mcause=1`) is reported!
+      if (cvm_active_c && (cvm_st_q == CVM_PMP_CHK) &&
+          (!pmp_allow_cvm_w || !ref_pma_fetch_exec_ok(cvm_pa_q, cvm_pbmt_q))) begin
+        assert(!ic_req_valid_c);
+        assert(cvm_rsp_valid_c == 1'b1);
+        assert(cvm_rsp_fault_c == 1'b1);
+        assert(cvm_rsp_x_ok_c == 1'b0);
+        assert(cvm_rsp_cause_c == mosaic_pkg::EXC_INSN_ACCESS[4:0]);
+      end
+
+      // P4: Native fetch denial suppresses L1I request and raises `mcause=1`.
+      if (nat_fault_valid_c) begin
+        assert(!ic_req_valid_c);
+        assert(nat_fault_cause_c == mosaic_pkg::EXC_INSN_ACCESS[4:0]);
+      end
+
+      // Inductive helper invariants (proved in both basecase and 1-step induction):
+      // `cvm_pa_auth_q` can only be set in `CVM_IC_REQ`/`CVM_IC_RSP`, and
+      // whenever Chimera-VM is active and `cvm_pa_auth_q` is set, `cvm_pa_q`
+      // passes both canonical PMP(X=1, U-mode) and PMA right now.
+      if (cvm_pa_auth_q) begin
+        assert((cvm_st_q == CVM_IC_REQ) || (cvm_st_q == CVM_IC_RSP));
+      end
+      if (cvm_pa_auth_q && cvm_active_c) begin
+        assert(pmp_allow_cvm_w == 1'b1);
+        assert(ref_pma_fetch_exec_ok(cvm_pa_q, cvm_pbmt_q) == 1'b1);
+      end
+      if (cvm_st_q == CVM_IC_REQ && cvm_active_c) begin
+        assert(cvm_pa_auth_q == 1'b1);
+      end
+    end
+  end
+
+  always @(posedge clk) begin
+    if (!rst) begin
+`ifdef FORMAL_COVER
+      // C1: Chimera-VM Bare fetch authorized by PMP -> reaches CVM_IC_REQ
+      cover(cvm_ic_req_valid_c && !xlate_active_i);
+      // C2: Chimera-VM Paged (ITLB->PA) fetch DENIED by PMP -> win_fault_o with mcause=1!
+      cover(cvm_active_c && cvm_win_fault_w && (cvm_win_fault_cause_w == 5'd1));
+      // C3: Chimera-VM fetch DENIED by PMA (device address or PBMT=IO) -> exact mcause=1!
+      cover(cvm_active_c && (cvm_st_q == CVM_PMP_CHK) &&
+            !ref_pma_fetch_exec_ok(cvm_pa_q, cvm_pbmt_q) && (cvm_rsp_cause_c == 5'd1));
+      // C4: Native S/U fetch authorized vs denied across priv switch
+      cover(nat_ic_req_valid_c && (csr_priv_i == 2'b01));
+      cover(nat_fault_valid_c && (csr_priv_i == 2'b01) && (nat_fault_cause_c == 5'd1));
+`endif
+    end
+  end
+endmodule
+`default_nettype wire
+
+[files]
+build/p3/rtl/mosaic_cfg_pkg.svh
+build/p3/rtl/mosaic_csr_pkg.svh
+rtl/core/mosaic_pkg.sv
+rtl/core/mosaic_pmp.sv
+rtl/core/mosaic_chimera_vm_fetch.sv

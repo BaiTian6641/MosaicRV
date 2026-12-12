@@ -1,0 +1,37 @@
+  // In-module portion of nc_lanes, assembled by run_w26_nc_formal.py.
+  typedef struct packed {
+    logic [63:0] store_data;
+    logic [2:0] size;
+    logic is_signed;
+  } op_t;
+  typedef struct packed {logic [63:0] rdata;} rsp_t;
+  (* anyconst *) op_t req_q;
+  (* anyconst *) rsp_t mem_rsp_i;
+  (* anyconst *) logic [2:0] addr_q;
+  wire [2:0] addr_c = addr_q;
+  op_t req_i;
+  assign req_i = req_q;
+  localparam split_q=0, split_hi_q=0, state_q=0, ST_AMO_WAIT=1;
+  localparam [63:0] split_lo_q=0, amo_old_q=0;
+  // LSU_DATAPATH
+`endif
+
+  wire [7:0] enables = expected_wstrb(req_q.size, addr_q);
+  wire [3:0] count = 4'h1 << req_q.size;
+  wire [3:0] stop = {1'b0, addr_q} + count;
+  always_comb begin
+    if (req_q.size < 4 && (addr_q & (count - 1)) == 0) begin
+      assert(stop <= 8);
+      for (integer i=0; i<8; i=i+1) begin
+        assert(enables[i] == (i >= addr_q && i < stop));
+        if (i < count) begin
+          assert(extracted_c[8*i+:8] == mem_rsp_i.rdata[8*(addr_q+i)+:8]);
+          assert(shifted_store_c[8*(addr_q+i)+:8] == req_q.store_data[8*i+:8]);
+          assert(fast_shifted_store_c[8*(addr_q+i)+:8] == req_q.store_data[8*i+:8]);
+        end else begin
+          assert(extracted_c[8*i+:8] == {8{req_q.is_signed && mem_rsp_i.rdata[8*stop-1]}});
+        end
+      end
+    end
+  end
+endmodule

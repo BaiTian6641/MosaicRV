@@ -1,3 +1,40 @@
+## 2026-12-12 · Wave 26 Final Polish 全线签核与 RVA23S64 60/60 冻结复签
+
+`codex/w26-final-polish`，`65bdea06` → `9db1df72`（Track 2A `5e954aa3` + Track 2B `9db1df72` 合并冻结 RTL，Phase 3 零 RTL 改动完成跨轨联调与 RVA23 全量复签）。
+
+- **跨轨联调与集群/总线门控：** `make -C products/w4_chimera_mpu sim-axi4` 通过 **7/7**（`W4_STD` `hw_hash=0xb2113c9f3f0dc8f0`，含 `AXI4_excl_okay_exokay_err` 零协议错）；`run_w26_nc_io.py` 退出码 `0`、`open: []`，4:4 与 4:2 双几何均通过 **12/12 `--clamp-flight`**、`T9 9/9`、`T4–T11 33/33`、`clamp-local 18/18`、`dirty 2/2`、`C8 48/48`、`C1–C8 275/275` 且 `pre_build_hash_verified=true`。
+- **RVA23S64 60/60 复签：** 在冻结 RTL `9db1df72`（`p3 design_build_id=8042b443...`）上重建 9 项必选 `p1/p3` 单元用例、60 份条款级独立参考记录与 M25/M53 变异负控；`check_rva23_acceptance.py --require-claim` 通过 **`60/60 RELEASE_CLAIM_ACCEPTED`（exit 0）**，`--negative` 捕获 **`39/39`（exit 0）**。
+- **产品 / 性能 / F2 / 16-Macro 与仓库卫生：** Pod 脏源与三模切换 `48/48` 脏源用例、`384/384` 写传输零丢弃、`18/18` 切换全过（见[Pod 脏源收据](reports/w26_pod_dirty_origin.json)）；`W4_STD_PROD` 5 项基准全部对齐 Spike 四字签名（相对 `a401b040` 几何平均 IPC `+14.50%`，`ilp4=3.100`）；AWS F2 四档本地 Verilator 联调与严格 4 域 `sim-neg` 全过（`W4_STD_PROD=0x5bb15599ff778996`）；ICsprout55 116 颗厂商真 SRAM 宏与行为模型 3/3 逐拍比特一致；`check-docs`/`check-records`/`check-isolation` 与 `R01==0` 全过。
+- **诚实遗留的合并后轨道：** ICsprout55 55 nm 完整前端 GRT 仍有 SS 角 166 负端点（`estimated_lef_rc`，未做代工签核 RCX/DRC/LVS）；W8 Chimera 8 宽前端与默认融合；独立 `mosaic_wcb.sv` / Track C 早分配集成；AWS F2 云端 Vivado DCP/AFI 与上板实测。详见[Wave 26 最终签核报告](reports/w26_final_signoff_report.md)（[JSON](reports/w26_final_signoff_report.json)）、[Track 2A 集群钳位闭环](reports/w26_track_a_clamp_closure.md)和[Track 2B 核/Pod/Chimera 闭环](reports/w26_track_b_core_pod_closure.md)。
+
+## 2026-12-11 · W4 NC/IO 与 sentinel 阶段存档
+
+`codex/w26-final-polish`，`64980d82` → `2f35d4b9`。4:4、4:2 的本地双 hart 仿真中，窄读写的 AXI 形状错误从 112 读、56 写降到零。已隔离的脏行无法再经 NC 或 JTAG SBA 读到 OLD。C8 各 48/48，C1–C8 各 275/275。SBY 的 NC、LSU lane、F2 桥三项局部归纳通过。
+
+**下一步 P0 仍有 12 个在途写失败用例。** AW/W 已对外拉高 VALID 后遭同拍钳位，单边握手可能挂起。先明确下游中止或排空合同，再补 L2 逐拍验证、跨 bank 隔离证明与恢复回归。见[欠缺、下一步计划、验收标准和前后对照](reports/w26_nc_io.md)及[数据存档](reports/w26_nc_io.json)。
+
+## 2026-12-11 · Wave 26 W8 融核 LQ 恢复与 PMU 修复
+
+`codex/w26-final-polish`，`3e0bca70` → `66da8b19`。**本项 P0 关闭。** 真实 RV64 指令流在第 332 拍产生中间空洞，原版和仅移动队首的候选都卡在 fence。正式修复版跨洞排空，第 631 拍完成检查。原有 ILP4 第 40,082 拍队首失效的用例也通过，计时 15,467 拍。双 hart 独立 ELF 各自核签，六种共享内存切换全部通过，拆分后 H1 读回总和 `0x60000001c`。
+
+SBY 验证生产环控制与 PMU 的局部合同，三个负例按预期失败。38 个本地 Pod RTL 性能点共 5,093,558 个采样周期，修正 MulDiv 捐赠扣款后与原始 IQ 授权逐拍相符。五项默认融合单任务同频加速几何平均 0.985×，保持 SPLIT 优先，W8 只作服务器候选。未测集群、实卡、整核频率和每瓦吞吐。详见[交接报告及复跑命令](reports/w26_w8_recovery.md)和[原始对照与计数](reports/w26_w8_recovery.json)。
+
+## 2026-12-11 · Wave 26 奇美拉、两级 L0 与 Mosaic 融核验收
+
+在 `codex/w26-final-polish@0dd00617` 复核。**W8 默认融合暂缓放行。** P2 资源、Pod L0 开、18 拍 DMEM 下，ILP4 的分支恢复在第 40,082 拍留下无效队头，40,090 拍覆盖未完成的 load。两次完整运行均到 150 万拍仍停在 `0x800051a6`。隔离候选重算 LQ 头尾后，ILP4 15,467 拍通过，另外四项周期不变。中间有空洞时仍需证明可达性和处理方式。主线 RTL 未改。
+
+W4 独立核的两种行为配置与 ICsprout55 厂商 SRAM 配置各 107/107。W8 的装包连接、8 路填充和可选桥接元数据仍有缺口。W4 ILP4 单任务融合省 34.46% 计时周期。W8 CoreMark 的 donor 更活跃时反而多用 6,832 拍。两份独立工作均就绪时优先 SPLIT。计数器逐拍核对、Xeon 平台差距、暗硅评估及各 worker 的复跑条件见[验收报告](reports/w26_mosaic_acceptance.md)、[原始计数与失败现场](reports/w26_mosaic_acceptance.json)和[隔离复跑脚本](../scripts/run_w26_mosaic_acceptance.py)。
+
+## 2026-12-09 · Wave 26 Carbon 报告二审与实测记录
+
+审查 `codex/w26-final-polish@55454a57`。逐项复核 Carbon 原稿的 22 个 ID。两套双 hart 集群的 C8 均重现旧路由 44/48、修复版 48/48，默认回归各 275/275。bank 的两项 SBY 归纳与两项 cover 通过。T9 在两种几何均为 7/9，NC/IO 窄读在 AXI 口拓宽。更正了 AXI 门控的提交归属、PRCT 探测位图与 W2 设备端观测范围，W2 产品重建为 20/20。当前 p3 发布证据 0/60，门槛负控 39/39。[审查、物理结果与平台差距](reports/w26_carbon_redteam_audit_and_next_plan.md)
+
+Track C 从冻结基线、原版、关闭 early、两通道候选四份输入独立构建。五个工作负载各跑四份，20/20 通过签名。Dhrystone 依次为 45,997、52,828、46,089、44,771 拍。候选 ILP4 仍比冻结基线多 402 拍。文档给出独立 WCB 的 SS 180.41 → 189.11 MHz，以及完整前端首次 GRT 的 SS 166 个负端点，各有自己的物理边界。[复核收据与构建参数](reports/w26_carbon_review_replay.json)
+
+## 2026-12-09 · Wave 26 实现审查与平台对标
+
+审查 `codex/w26-final-polish@80de271a`。双 hart 的 4:4、4:2 集群回归各 275/275。新增的窄读观察在两种几何各发现 2 项错误，NC 的 4 字节读和 IO 的 1 字节读都变成了 8 字节 AXI 读，而程序签名正确。当前版本的 RVA23 发布证据为 0/60。交接稿列出钳位、隔离、原子更新、验证缺口，以及 N100、昆明湖 V2、两代 Xeon 各自还需要的测量。[审查与 worker 验收](reports/w26_platform_gap_review.md) · [窄读观测差异](reports/w26_pbmt_width_review.patch)
+
 ## 2026-12-09 · Wave 26 双 hart 写回验证与 worker 交接
 
 在 `codex/w26-final-polish@e37d60be`，两个 W4 hart 以真实 store/load 验证了第一条写回失败后第二条脏行的读值。4:4、4:2 在同 bank 和跨 bank 都得到相同结论。旧路由的 8 个钳位场景全部读回整行 OLD，修复版全部在 Y 的 load 上触发精确异常，Y 的外部写和后续 AR 均为零。每种几何的定向断言从 44 过、4 败到 48 过、0 败。bank 的两项归纳证明和两项 cover、W2 产品仿真、独立 WCB 及 ICsprout55 的分阶段时序分别列在交接稿。[worker 交接与重放命令](reports/w26_second_dirty_worker_handoff.md) · [集群 A/B 收据](reports/w26_second_dirty_ab.json)

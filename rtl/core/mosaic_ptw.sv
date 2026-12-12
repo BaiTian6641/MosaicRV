@@ -304,13 +304,15 @@ module mosaic_ptw #(
   localparam logic [3:0] SATP_MODE_SV48 = 4'd9;
 
   // Under Svade (`adue_en_i=0`) the walk stops at a page fault on clear A/D.
-  // Under Svadu (`adue_en_i=1`) ST_AD_UPD performs the atomic PTE A/D writeback
-  // over the PTE request/response handshake before proceeding to ST_COMPOSE.
+  // Under Svadu (`adue_en_i=1`) ST_AD_CMP + ST_AD_UPD perform an atomic
+  // compare-and-swap PTE A/D update over the PTE request/response handshake
+  // (re-walking from root on concurrent modification without clobbering).
   typedef enum logic [2:0] {
     ST_IDLE     = 3'd0,
     ST_READ     = 3'd1,   // offering a PTE read and taking its response
     ST_EVAL     = 3'd2,   // steps 3-6 and step 7 A/D check on the PTE just read
-    ST_AD_UPD   = 3'd3,   // Svadu: atomic PTE A/D bit writeback handshake
+    ST_AD_UPD   = 3'd3,   // Svadu: atomic PTE A/D CAS phase-2 writeback
+    ST_AD_CMP   = 3'd4,   // Svadu: atomic PTE A/D CAS phase-1 compare-read
     ST_COMPOSE  = 3'd5,   // step 8
     ST_DONE     = 3'd6    // holding the result for the requester
   } state_e;
@@ -325,9 +327,11 @@ module mosaic_ptw #(
   logic        mxr_q;
 
   // The walk position: the current level (2..0 for Sv39), the current table's
-  // PPN, and the PTE being examined.
+  // PPN, the latched root table PPN (for Svadu CAS-mismatch re-walk), and the
+  // PTE being examined.
   logic [1:0]  level_q;
   logic [43:0] table_ppn_q;
+  logic [43:0] root_ppn_q;
 
   // Which walk this is, and which access class its permission/A-D checks use.
   // Both are latched with the request so one walk sees one answer.
@@ -593,23 +597,29 @@ module mosaic_ptw #(
   assign xl_bare_o      = bare_q;
 
   // Reads are offered while `ST_READ` still needs its beat; under Svadu
-  // (`adue_en_i=1`), `ST_AD_UPD` issues an atomic 8-byte PTE A/D writeback.
+  // (`adue_en_i=1`), `ST_AD_CMP` issues an atomic compare-read (`we=0`,
+  // `wstrb=8'hFF`, `wdata=pte_q`) and on exact match `ST_AD_UPD` issues the
+  // lock-held atomic 8-byte PTE A/D writeback (`we=1`, `wstrb=8'hFF`).
+  logic        pte_is_ad_cmp_c;
   logic        pte_is_ad_wr_c;
   logic [63:0] pte_ad_wdata_c;
-  assign pte_is_ad_wr_c = (state_q == ST_AD_UPD);
-  assign pte_ad_wdata_c = pte_q | 64'h0000_0000_0000_0040 |
-                          ((perm_kind_q == KIND_STORE) ? 64'h0000_0000_0000_0080 : 64'd0);
+  assign pte_is_ad_cmp_c = (state_q == ST_AD_CMP);
+  assign pte_is_ad_wr_c  = (state_q == ST_AD_UPD);
+  assign pte_ad_wdata_c  = pte_q | 64'h0000_0000_0000_0040 |
+                           ((perm_kind_q == KIND_STORE) ? 64'h0000_0000_0000_0080 : 64'd0);
 
 `ifdef MOSAIC_PTW_MUTANT_CANCEL_DROP
   assign pte_req_valid_o = !cancel_pending_q & !beat_sent_q &
-                           ((state_q == ST_READ) || pte_is_ad_wr_c);
+                           ((state_q == ST_READ) || pte_is_ad_cmp_c || pte_is_ad_wr_c);
 `else
-  assign pte_req_valid_o = !beat_sent_q && ((state_q == ST_READ) || pte_is_ad_wr_c);
+  assign pte_req_valid_o = !beat_sent_q &&
+                           ((state_q == ST_READ) || pte_is_ad_cmp_c || pte_is_ad_wr_c);
 `endif
   assign pte_req_we_o    = pte_is_ad_wr_c;
   assign pte_req_addr_o  = pte_addr_c;
-  assign pte_req_wdata_o = pte_is_ad_wr_c ? pte_ad_wdata_c : 64'd0;
-  assign pte_req_wstrb_o = pte_is_ad_wr_c ? 8'hFF : 8'h00;
+  assign pte_req_wdata_o = pte_is_ad_wr_c  ? pte_ad_wdata_c :
+                           (pte_is_ad_cmp_c ? pte_q          : 64'd0);
+  assign pte_req_wstrb_o = (pte_is_ad_wr_c || pte_is_ad_cmp_c) ? 8'hFF : 8'h00;
 
   // The response is always taken: the walker owns the single outstanding beat
   // and has nowhere else to put it.
@@ -652,6 +662,7 @@ module mosaic_ptw #(
       bare_q           <= 1'b0;
       level_q          <= 2'd2;
       table_ppn_q      <= 44'd0;
+      root_ppn_q       <= 44'd0;
       va_q             <= 64'd0;
       kind_q           <= KIND_LOAD;
       gstage_q         <= 1'b0;
@@ -762,8 +773,11 @@ module mosaic_ptw #(
                 // wrong base. The two-stage case's hgatp-root-align check names
                 // it.
                 table_ppn_q <= xl_satp_ppn_i;
+                root_ppn_q  <= xl_satp_ppn_i;
 `else
                 table_ppn_q <= (xl_gstage_i || req_pg16k_c) ? {xl_satp_ppn_i[43:2], 2'b0}
+                                                            : xl_satp_ppn_i;
+                root_ppn_q  <= (xl_gstage_i || req_pg16k_c) ? {xl_satp_ppn_i[43:2], 2'b0}
                                                             : xl_satp_ppn_i;
 `endif
                 beat_sent_q <= 1'b0;
@@ -775,6 +789,8 @@ module mosaic_ptw #(
               // table. The case's non-canonical checks name it.
               level_q     <= req_is_sv48_c ? 2'd3 : 2'd2;
               table_ppn_q <= (xl_gstage_i || req_pg16k_c) ? {xl_satp_ppn_i[43:2], 2'b0}
+                                                          : xl_satp_ppn_i;
+              root_ppn_q  <= (xl_gstage_i || req_pg16k_c) ? {xl_satp_ppn_i[43:2], 2'b0}
                                                           : xl_satp_ppn_i;
               beat_sent_q <= 1'b0;
               state_q     <= ST_READ;
@@ -915,10 +931,17 @@ module mosaic_ptw #(
                 // NEGATIVE CONTROL (Svadu): skips atomic PTE writeback to memory!
                 pte_q   <= pte_ad_wdata_c;
                 state_q <= ST_COMPOSE;
-`else
-                // Svadu step 9: perform atomic PTE A/D writeback over PTE port.
+`elsif MOSAIC_PTW_MUTANT_SVADU_NONATOMIC
+                // NEGATIVE CONTROL (Svadu P1-CORE-03a): skips atomic compare-read
+                // and issues a blind non-atomic PTE write that clobbers concurrent
+                // peer PTE updates.
                 beat_sent_q <= 1'b0;
                 state_q     <= ST_AD_UPD;
+`else
+                // Svadu step 9: perform coherent atomic CAS (compare-read then
+                // lock-held conditional writeback) over the PTE port.
+                beat_sent_q <= 1'b0;
+                state_q     <= ST_AD_CMP;
 `endif
               end else begin
                 // Svade step 9: A=0, or a store with D=0, is a page fault of the
@@ -956,7 +979,47 @@ module mosaic_ptw #(
         end
 
         // ------------------------------------------------------------------
-        // Step 7 (Svadu): atomic PTE A/D bit writeback handshake.
+        // Step 7a (Svadu): atomic compare-read (CAS Phase 1) on the leaf PTE.
+        // If current memory matches `pte_q`, proceed under held atomic lock to
+        // ST_AD_UPD; on mismatch (concurrent peer PTE update), issue ZERO
+        // write and restart walk from Step 2 (root table).
+        ST_AD_CMP: begin
+          if (beat_sent_q && pte_rsp_valid_i) begin
+            beat_sent_q <= 1'b0;
+            if (cancel_pending_q || xl_cancel_i) begin
+              cancel_pending_q <= 1'b0;
+              rsp_valid_q      <= 1'b0;
+              cancel_ctr_q     <= cancel_ctr_q + 32'd1;
+              state_q          <= ST_IDLE;
+            end else if (pte_rsp_fault_i) begin
+              pa_q               <= 64'd0;
+              fault_q            <= 1'b1;
+              cause_q            <= access_cause_c;
+              bare_q             <= 1'b0;
+              rsp_valid_q        <= 1'b1;
+              fault_ctr_q        <= fault_ctr_q + 32'd1;
+              last_fault_cause_q <= {60'd0, access_cause_c};
+              last_fault_tval_q  <= va_q;
+              state_q            <= ST_DONE;
+            end else if (pte_rsp_rdata_i == pte_q) begin
+              state_q <= ST_AD_UPD;
+            end else begin
+              level_q     <= sv48_q ? 2'd3 : 2'd2;
+              table_ppn_q <= root_ppn_q;
+              state_q     <= ST_READ;
+            end
+          end else begin
+            if (xl_cancel_i) begin
+              cancel_pending_q <= 1'b1;
+            end
+            if (!beat_sent_q && pte_req_ready_i) begin
+              beat_sent_q <= 1'b1;
+            end
+          end
+        end
+
+        // ------------------------------------------------------------------
+        // Step 7b (Svadu): lock-held atomic PTE A/D writeback (CAS Phase 2).
         ST_AD_UPD: begin
           if (beat_sent_q && pte_rsp_valid_i) begin
             beat_sent_q <= 1'b0;

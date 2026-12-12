@@ -807,7 +807,7 @@ def run_vcd_activity_power(period_ns: float = 4.000) -> dict:
     if not (sku_dir / "rtl" / "mosaic_cfg_pkg.svh").is_file():
         subprocess.run(
             ["python3", "products/w4_chimera_mpu/scripts/gen_product_manifest.py",
-             "--sku", "W4_STD_PROD", "--check-cfg-hash", "0x75b80555d788dd1f", "--out", str(sku_dir)],
+             "--sku", "W4_STD_PROD", "--check-cfg-hash", "0x5bb15599ff778996", "--out", str(sku_dir)],
             cwd=str(REPO_ROOT), check=True,
         )
 

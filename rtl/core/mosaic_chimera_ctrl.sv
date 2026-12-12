@@ -34,7 +34,8 @@ module mosaic_chimera_ctrl #(
     parameter int unsigned PROG_ENTRIES        = 64,
     parameter int unsigned MICRO_DEPTH         = 256,
     parameter int unsigned MAX_STEPS           = 128,
-    parameter bit          COLD_SHADOW_BANK_EN = 1'b1
+    parameter bit          COLD_SHADOW_BANK_EN = 1'b1,
+    parameter bit          REQUIRE_CRC_EN      = 1'b0
 ) (
     input  logic        clk_i,
     input  logic        rst_n_i,
@@ -301,9 +302,14 @@ module mosaic_chimera_ctrl #(
                            (staged_parse_used_q > 16'(PROG_ENTRIES)) ||
                            (staged_micro_used_q > 16'(MICRO_DEPTH)) ||
                            (staged_max_steps_q  > 16'(MAX_STEPS));
-        val_bad_crc_c    = staged_crc_en_q &&
-                           (((~cfg_crc32_q) != staged_exp_crc32_q) ||
-                            (cfg_wr_cnt_q != staged_exp_cnt_q));
+`ifdef MOSAIC_CHIMERA_MUTANT_SKIP_CRC_CHECK
+        val_bad_crc_c    = 1'b0;
+`else
+        val_bad_crc_c    = (REQUIRE_CRC_EN && !staged_crc_en_q) ||
+                           (staged_crc_en_q &&
+                            (((~cfg_crc32_q) != staged_exp_crc32_q) ||
+                             (cfg_wr_cnt_q != staged_exp_cnt_q)));
+`endif
 
         hdr_val_pass_c = !val_bad_hash_c && !val_bad_caps_c && !val_bad_budget_c;
         if (val_bad_hash_c)        hdr_val_fault_code_c = FAULT_CTRL_BAD_HASH;
@@ -328,21 +334,33 @@ module mosaic_chimera_ctrl #(
     logic        nano_auto_begin_load_c;
     logic        next_stage_bank_c;
 
+`ifdef MOSAIC_CHIMERA_MUTANT_BYPASS_WRITELOCK
+    assign cfg_unlocked_c         = 1'b1;
+`else
     assign cfg_unlocked_c         = (cfg_lock_i == 2'b00);
+`endif
     assign next_stage_bank_c      = COLD_SHADOW_BANK_EN ? (active_valid_q ? ~active_bank_q : active_bank_q) : 1'b0;
     assign ctrl_non_mani_acc_c    = cfg_sram_ok_c && (cfg_op_i != CFG_MANIFEST);
-    assign any_non_mani_acc_c     = ctrl_non_mani_acc_c || (cfg_unlocked_c && ext_cfg_accepted_i);
+    assign any_non_mani_acc_c     = ctrl_non_mani_acc_c ||
+                                    (cfg_unlocked_c && !xcmd_valid_i &&
+                                     (pack_state_q != PACK_QUIESCING) &&
+                                     (staged_state_q == PACK_STAGED) && ext_cfg_accepted_i);
     assign crc_cfg_op_c           = ctrl_non_mani_acc_c ? {1'b0, cfg_op_i} : ext_cfg_op_i;
     assign crc_tuple80_c          = {crc_cfg_op_c, cfg_subword_i, cfg_idx_i, cfg_data_i};
     // Nano fail-closed guard: first accepted SRAM write while PACK_STAGED atomically drops Pack A into LOADING!
     assign nano_auto_begin_load_c = !COLD_SHADOW_BANK_EN && !nano_loading_q &&
                                     (ctrl_non_mani_acc_c ||
-                                     (cfg_unlocked_c && ext_cfg_accepted_i && (ext_cfg_op_i != 3'd6)));
+                                     (cfg_unlocked_c && !xcmd_valid_i &&
+                                      (pack_state_q != PACK_QUIESCING) &&
+                                      (staged_state_q == PACK_STAGED) &&
+                                      ext_cfg_accepted_i && (ext_cfg_op_i != 3'd6)));
 
     always_comb begin : comb_cfg_decode
-        cfg_sram_ok_c     = cfg_unlocked_c && cfg_valid_i && (pack_state_q != PACK_QUIESCING) &&
+        cfg_sram_ok_c     = cfg_unlocked_c && cfg_valid_i && !xcmd_valid_i &&
+                            (pack_state_q != PACK_QUIESCING) &&
                             (staged_state_q == PACK_STAGED) && !macro_inflight_i;
-        cfg_manifest_ok_c = cfg_unlocked_c && cfg_valid_i && (pack_state_q != PACK_QUIESCING) &&
+        cfg_manifest_ok_c = cfg_unlocked_c && cfg_valid_i && !xcmd_valid_i &&
+                            (pack_state_q != PACK_QUIESCING) &&
                             (staged_state_q == PACK_STAGED) && (cfg_subword_i <= 3'd4);
 
         parse_cam_we_o      = cfg_sram_ok_c && (cfg_op_i == CFG_CAM);
@@ -477,7 +495,7 @@ module mosaic_chimera_ctrl #(
                             3'd4: begin
                                 staged_exp_crc32_q <= cfg_data_i[31:0];
                                 staged_exp_cnt_q   <= cfg_data_i[47:32];
-                                staged_crc_en_q    <= (cfg_data_i[47:0] != 48'd0);
+                                staged_crc_en_q    <= 1'b1;
                             end
                             default: ;
                         endcase
@@ -517,9 +535,26 @@ module mosaic_chimera_ctrl #(
                             active_bank_q            <= 1'b0;
                             staged_bank_q            <= 1'b0;
                             bank_valid_q             <= 2'b00;
-                            nano_loading_q           <= 1'b0;
-                            cfg_clear_all_q          <= 1'b1;
-                            uoc_inv_all_q            <= 1'b1;
+                            nano_loading_q                 <= 1'b0;
+                            staged_pack_hash_q             <= 32'd0;
+                            staged_verify_hash_q           <= 32'd0;
+                            staged_magic_q                 <= 32'd0;
+                            staged_req_caps_q              <= 32'd0;
+                            staged_cam_used_q              <= 16'd0;
+                            staged_parse_used_q            <= 16'd0;
+                            staged_micro_used_q            <= 16'd0;
+                            staged_max_steps_q             <= 16'd0;
+                            staged_pack_req_ztso_q         <= 1'b0;
+                            staged_pack_req_stack_rat_q    <= 1'b0;
+                            staged_pack_req_linmem_guard_q <= 1'b0;
+                            staged_pack_v2_emit_q          <= 1'b0;
+                            cfg_crc32_q                    <= 32'hFFFF_FFFF;
+                            cfg_wr_cnt_q                   <= 16'd0;
+                            staged_crc_en_q                <= 1'b0;
+                            staged_exp_crc32_q             <= 32'd0;
+                            staged_exp_cnt_q               <= 16'd0;
+                            cfg_clear_all_q                <= 1'b1;
+                            uoc_inv_all_q                  <= 1'b1;
                         end else if (COLD_SHADOW_BANK_EN && quiesce_for_switch_q) begin
                             logic sw_b_v;
                             sw_b_v                   = ~active_bank_q;
@@ -577,7 +612,7 @@ module mosaic_chimera_ctrl #(
                         xcmd_fault_code_q <= FAULT_CTRL_BAD_STATE;
                         reject_ctr_q      <= reject_ctr_q + 32'd1;
                     end
-                end else if ((cfg_lock_i != 2'b00) &&
+                end else if ((!cfg_unlocked_c) &&
                              (xcmd_op_i != XCMD_QUERY) &&
                              (xcmd_op_i != XCMD_ENTER) &&
                              (xcmd_op_i != XCMD_LEAVE) &&
@@ -623,9 +658,12 @@ module mosaic_chimera_ctrl #(
                                 cfg_stage_scrub_q               <= 1'b1;
                                 uoc_bank_scrub_v_q              <= 1'b1;
                                 uoc_bank_scrub_id_q             <= next_stage_bank_c;
-                            end else if (!active_valid_q) begin
+                            end else if (!active_valid_q || nano_loading_q) begin
                                 nano_loading_q    <= 1'b1;
                                 cfg_stage_scrub_q <= 1'b1;
+                                if (nano_loading_q) begin
+                                    uoc_inv_all_q <= 1'b1;
+                                end
                             end else begin
                                 nano_loading_q <= 1'b0;
                             end
@@ -643,9 +681,34 @@ module mosaic_chimera_ctrl #(
                                 reject_ctr_q      <= reject_ctr_q + 32'd1;
                             end else if (!val_pass_c) begin
                                 // R16: reject invalid manifest/CRC while keeping Mainline ACTIVE pack intact;
-                                // on Nano after LOADING began (`!active_valid_q`), fail closed to PACK_EMPTY!
-                                staged_state_q    <= PACK_EMPTY;
-                                if (!COLD_SHADOW_BANK_EN && nano_loading_q) begin
+                                // scrub partial staged shadow bank & clear staged metadata cleanly.
+                                staged_state_q                 <= PACK_EMPTY;
+                                staged_pack_hash_q             <= 32'd0;
+                                staged_verify_hash_q           <= 32'd0;
+                                staged_magic_q                 <= 32'd0;
+                                staged_req_caps_q              <= 32'd0;
+                                staged_cam_used_q              <= 16'd0;
+                                staged_parse_used_q            <= 16'd0;
+                                staged_micro_used_q            <= 16'd0;
+                                staged_max_steps_q             <= 16'd0;
+                                staged_pack_req_ztso_q         <= 1'b0;
+                                staged_pack_req_stack_rat_q    <= 1'b0;
+                                staged_pack_req_linmem_guard_q <= 1'b0;
+                                staged_pack_v2_emit_q          <= 1'b0;
+                                cfg_crc32_q                    <= 32'hFFFF_FFFF;
+                                cfg_wr_cnt_q                   <= 16'd0;
+                                staged_crc_en_q                <= 1'b0;
+                                staged_exp_crc32_q             <= 32'd0;
+                                staged_exp_cnt_q               <= 16'd0;
+                                if (COLD_SHADOW_BANK_EN) begin
+                                    bank_valid_q[staged_bank_q] <= 1'b0;
+                                    cfg_stage_scrub_q           <= 1'b1;
+                                    uoc_bank_scrub_v_q          <= 1'b1;
+                                    uoc_bank_scrub_id_q         <= staged_bank_q;
+                                    if (!active_valid_q) begin
+                                        pack_state_q <= PACK_EMPTY;
+                                    end
+                                end else if (nano_loading_q) begin
                                     nano_loading_q  <= 1'b0;
                                     pack_state_q    <= PACK_EMPTY;
                                     cfg_clear_all_q <= 1'b1;
@@ -741,7 +804,24 @@ module mosaic_chimera_ctrl #(
                                         xcmd_fault_code_q <= FAULT_CTRL_BAD_STATE;
                                         reject_ctr_q      <= reject_ctr_q + 32'd1;
                                     end else if (!hdr_val_pass_c) begin
-                                        staged_state_q    <= PACK_EMPTY;
+                                        staged_state_q                 <= PACK_EMPTY;
+                                        staged_pack_hash_q             <= 32'd0;
+                                        staged_verify_hash_q           <= 32'd0;
+                                        staged_magic_q                 <= 32'd0;
+                                        staged_req_caps_q              <= 32'd0;
+                                        staged_cam_used_q              <= 16'd0;
+                                        staged_parse_used_q            <= 16'd0;
+                                        staged_micro_used_q            <= 16'd0;
+                                        staged_max_steps_q             <= 16'd0;
+                                        staged_pack_req_ztso_q         <= 1'b0;
+                                        staged_pack_req_stack_rat_q    <= 1'b0;
+                                        staged_pack_req_linmem_guard_q <= 1'b0;
+                                        staged_pack_v2_emit_q          <= 1'b0;
+                                        cfg_crc32_q                    <= 32'hFFFF_FFFF;
+                                        cfg_wr_cnt_q                   <= 16'd0;
+                                        staged_crc_en_q                <= 1'b0;
+                                        staged_exp_crc32_q             <= 32'd0;
+                                        staged_exp_cnt_q               <= 16'd0;
                                         if (!COLD_SHADOW_BANK_EN && nano_loading_q) begin
                                             nano_loading_q  <= 1'b0;
                                             pack_state_q    <= PACK_EMPTY;

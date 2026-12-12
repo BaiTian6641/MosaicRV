@@ -1,0 +1,28 @@
+[tasks]
+prove
+cover
+mutant_ignore_excl
+
+[options]
+prove: mode prove
+prove: depth 8
+cover: mode cover
+cover: depth 16
+mutant_ignore_excl: mode bmc
+mutant_ignore_excl: depth 12
+mutant_ignore_excl: expect fail
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+prove: read -formal -sv -I. w4_chimera_mpu_axi4_bridge.sv w26_cluster_axi4_excl.sv
+cover: read -formal -sv -DFORMAL_COVER -I. w4_chimera_mpu_axi4_bridge.sv w26_cluster_axi4_excl.sv
+mutant_ignore_excl: read -formal -sv -DW4_AXI4_MUTANT_IGNORE_EXCL_OKAY -I. w4_chimera_mpu_axi4_bridge.sv w26_cluster_axi4_excl.sv
+prep -flatten -top w26_cluster_axi4_excl
+memory_map
+opt -full
+
+[files]
+products/w4_chimera_mpu/bus/w4_chimera_mpu_axi4_bridge.sv
+formal/w26_cluster_axi4_excl.sv

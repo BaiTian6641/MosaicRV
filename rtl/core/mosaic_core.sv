@@ -35,6 +35,7 @@ lint_off -rule PINMISSING -file "*" -match "*tma_pmu_*"
 
 /* verilator lint_off UNUSEDPARAM */
 `include "mosaic_cfg_pkg.svh"
+`include "mosaic_pod_exec.svh"
 /* verilator lint_on UNUSEDPARAM */
 /* verilator lint_off UNUSEDSIGNAL */
 `include "mosaic_id_pkg.svh"
@@ -1286,6 +1287,10 @@ module mosaic_core #(
   logic        cvm_ic_req_valid_c, cvm_itlb_req_valid_c, cvm_itlb_cancel_c;
   logic [63:0] cvm_ic_req_addr_c, cvm_itlb_req_va_c;
   logic [1:0]  cvm_ic_req_pbmt_c;
+  // Wave 26 (P0-CORE-01): Chimera-VM fetch final-PA PMP/PMA execution auth wires
+  logic        cvm_pmp_need_c, pmp_gnt_cvm_c;
+  logic [63:0] cvm_pmp_addr_c;
+  logic [3:0]  cvm_pmp_bytes_c;
   /* verilator lint_off UNUSEDSIGNAL */
   logic [5:0]  o_aux6_arch_o    /* verilator public_flat_rd */;
   logic        o_cfi_elp_o      /* verilator public_flat_rd */;
@@ -2236,6 +2241,15 @@ module mosaic_core #(
   logic [7:0]  ptw_mem_wstrb;
   logic        ptw_mem_rsp_valid, ptw_mem_rsp_ready, ptw_mem_fault;
   logic [63:0] ptw_mem_rdata;
+  // Wave 26 (P1-CORE-03a): Svadu atomic CAS lock & snoop guard for D-PTW / I-PTW
+  logic        ptw_is_cas_c, iptw_is_cas_c;
+  logic        ptw_sel_c, iptw_sel_c;
+  logic [1:0]  ptw_cas_lock_q;      // 2'd0=NONE, 2'd1=PTW, 2'd2=IPTW
+  logic [57:0] ptw_cas_line_q;
+  logic [63:0] ptw_cas_exp_q;
+  logic        ptw_cas_snooped_q;
+  logic        ptw_cas_snoop_hit_c, ptw_cas_local_wr_c;
+  logic        ptw_cas_cmp_abort_c, iptw_cas_cmp_abort_c;
   logic        ep_mem_req_valid, ep_mem_req_ready;
   mosaic_uop_pkg::mem_req_t ep_mem_req;
   logic        ep_mem_rsp_valid, ep_mem_rsp_ready;
@@ -2728,6 +2742,18 @@ module mosaic_core #(
   // data path make this access, and may the front end read this address.
   logic                       pmp_data_allow, pmp_data_matched, pmp_data_locked;
   logic                       pmp_fetch_allow, pmp_fetch_matched, pmp_fetch_locked;
+  logic                       fetch_exec_auth_c, fetch_f2_exec_auth_c;
+  // Wave 26 (P0-CORE-01): Canonical final-PA PMA execute authorization predicate
+  // (shared across legacy fetch, fast line-buffer fetch, and Chimera-VM fetch).
+  // Rejects device/MMIO physical addresses and Svpbmt IO (2'd2) before L1I/IMEM.
+  function automatic logic core_pma_fetch_exec_ok(
+      input logic [63:0] pa,
+      input logic [1:0]  pbmt
+  );
+    core_pma_fetch_exec_ok = !mosaic_cfg_pkg::mosaic_pa_device(pa) &&
+                             !mosaic_uop_pkg::is_device_addr(pa) &&
+                             (pbmt != 2'd2);
+  endfunction
   logic [63:0]                lsu_req_addr_c;
   logic                       lsu_req_r_c, lsu_req_w_c;
   logic [3:0]                 lsu_req_bytes_c;
@@ -3985,10 +4011,14 @@ module mosaic_core #(
   // still does not apply to fetch ("Instruction address-translation and
   // protection are unaffected by the setting of MPRV"), so the privilege is the
   // current one.
+  assign fetch_exec_auth_c    = pmp_fetch_allow &&
+                                core_pma_fetch_exec_ok(fetch_xl_pa_c, fetch_xl_pbmt_c);
+  assign fetch_f2_exec_auth_c = pmp_f2_allow &&
+                                core_pma_fetch_exec_ok(pmp_f2_req_addr_c, fetch_xl_pbmt_c);
   assign fetch_pmp_deny_c = !fe_fast_fetch_en_i && want_imem_req && fetch_slot_free &&
                             fetch_xl_ready_c &&
                             (fetch_outstanding == {CORE_FETCH_CNT_W{1'b0}}) &&
-                            !fetch_rsp_live && !fetch_out_valid && !pmp_fetch_allow;
+                            !fetch_rsp_live && !fetch_out_valid && !fetch_exec_auth_c;
 
   // ------------------------------------------------------- the L1 cache path
   logic                     ic_cpu_req_valid;
@@ -4694,7 +4724,7 @@ module mosaic_core #(
         l0_is_fault       = 1'b1;
         fe_q_push_valid_c = 1'b1;
       end else if (fe_xl_ok0_c) begin
-        if (!pmp_fetch_allow) begin
+        if (!fetch_exec_auth_c) begin
           l0_is_pmp         = 1'b1;
           fe_q_push_valid_c = 1'b1;
         end else if (fe_cross_pg_q) begin
@@ -4732,7 +4762,7 @@ module mosaic_core #(
           // off0 == 62 and 32-bit instruction spanning 64B cache-line boundary
           if (fetch_pc_q[11:0] >= 12'hFFE) begin
             fe_cross_step_start_c = 1'b1;
-          end else if (!pmp_f2_allow) begin
+          end else if (!fetch_f2_exec_auth_c) begin
             nxt_pmp_deny      = 1'b1;
             l0_is_pmp         = 1'b1;
             fe_q_push_valid_c = 1'b1;
@@ -4832,8 +4862,13 @@ module mosaic_core #(
         l_fits        = ({1'b0, cur_off_ext} < l_max_b) && span_wmask[l_w0_4] &&
                         (l_rvc || ((({1'b0, cur_off_ext} + 8'd4) <= l_max_b) &&
                                    ((l_off7[2:0] != 3'd6) || span_wmask[l_w0_p1_4])));
-        l_pmp_ok      = (l == 1) ? ((cur_off_ext < 7'd64) ? pmp_f2_lane_allow_c : !fe_lbuf_pmp_any_en_c)
-                                 : (!fe_lbuf_pmp_any_en_c || (fetch_pmp_page_uni_c && pmp_fetch_allow));
+        l_pmp_ok      = (l == 1)
+                        ? ((cur_off_ext < 7'd64)
+                           ? (pmp_f2_lane_allow_c && core_pma_fetch_exec_ok({fe_pa0_c[63:6], l_off7[5:0]}, fetch_xl_pbmt_c))
+                           : (!fe_lbuf_pmp_any_en_c && (!CORE_HAS_PMP || (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_M)) &&
+                              core_pma_fetch_exec_ok(fe_p_nxt_pa_c, fetch_xl_pbmt_c)))
+                        : ((!fe_lbuf_pmp_any_en_c && (!CORE_HAS_PMP || (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_M))) ||
+                           (fetch_pmp_page_uni_c && fetch_exec_auth_c));
         if (chain_ok && l_fits && l_pmp_ok) begin
           fe_q_lane_can_c[l] = 1'b1;
           fe_q_lane_pc_c[l]  = cur_pc;
@@ -5483,19 +5518,23 @@ module mosaic_core #(
     fe_early_misp_pf_want_c  = fe_early_misp_hold_c && !fe_q_miss_want_c && !fe_lbuf_req_q &&
                                cache_en_i && want_imem_req &&
                                !fe_any_redir_c && !fe_lbuf_inv_c &&
-                               !fe_lbuf_pmp_any_en_c && !xlate_active_c &&
+                               !fe_lbuf_pmp_any_en_c && !fetch_xlate_active_c &&
+                               (!CORE_HAS_PMP || (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_M)) &&
                                !fe_early_misp_hit_c &&
+                               core_pma_fetch_exec_ok(fe_early_misp_tgt_c, 2'd0) &&
                                mosaic_cfg_pkg::mosaic_pa_cacheable(fe_early_misp_tgt_c);
 
     fe_lbuf_lookahead_want_c = !fe_q_miss_want_c && !fe_early_misp_pf_want_c && !fe_lbuf_req_q &&
                                !fe_lb_replay_active_c &&
                                fe_fast_fetch_en_i && want_imem_req && !fe_early_misp_hold_c &&
                                !fe_any_redir_c && !fe_lbuf_inv_c &&
-                               fe_xl_ok0_c && pmp_fetch_allow && (fetch_xl_pbmt_c == 2'd0) &&
+                               fe_xl_ok0_c && fetch_exec_auth_c && (fetch_xl_pbmt_c == 2'd0) &&
                                fe_p_cur_hit_c && !fe_cross_pg_q &&
                                !fe_lbuf_pmp_any_en_c &&
+                               (!CORE_HAS_PMP || (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_M)) &&
                                !(fe_lbuf_fault_q && (fe_lbuf_fault_pc_q == fetch_pc_q)) &&
                                (fe_pa0_c[5:3] < 3'd7) &&
+                               core_pma_fetch_exec_ok({fe_pa0_c[63:6], fe_pa0_c[5:3] + 3'd1, 3'b000}, 2'd0) &&
                                !fe_p_cur_wmask_c[fe_pa0_c[5:3] + 3'd1];
 
     fe_ftq_pf_want_c         = CORE_FTQ_LBUF && fe_policy_eff_c[13] &&
@@ -5504,8 +5543,10 @@ module mosaic_core #(
                                !fe_lbuf_lookahead_want_c && !fe_lbuf_req_q && !fe_lb_replay_active_c &&
                                fe_fast_fetch_en_i && fe_bpu_en_i && cache_en_i && want_imem_req &&
                                !fe_early_misp_hold_c && !fe_any_redir_c && !fe_lbuf_inv_c &&
-                               !fe_lbuf_pmp_any_en_c && !xlate_active_c &&
+                               !fe_lbuf_pmp_any_en_c && !fetch_xlate_active_c &&
+                               (!CORE_HAS_PMP || (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_M)) &&
                                fe_ftq_pf_v_c && !fe_ftq_pf_hit_c &&
+                               core_pma_fetch_exec_ok(fe_ftq_pf_pc_c, 2'd0) &&
                                ((fe_ftq_pf_pc_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
                                mosaic_cfg_pkg::mosaic_pa_cacheable(fe_ftq_pf_pc_c);
 
@@ -5516,9 +5557,10 @@ module mosaic_core #(
                                fe_fast_fetch_en_i && cache_en_i && want_imem_req &&
                                !fe_early_misp_hold_c &&
                                !fe_any_redir_c && !fe_lbuf_inv_c &&
-                               fe_xl_ok0_c && pmp_fetch_allow &&
+                               fe_xl_ok0_c && fetch_exec_auth_c &&
                                fe_p_cur_hit_c && !fe_cross_pg_q &&
-                               !fe_lbuf_pmp_any_en_c && !xlate_active_c &&
+                               !fe_lbuf_pmp_any_en_c && !fetch_xlate_active_c &&
+                               (!CORE_HAS_PMP || (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_M)) &&
                                !(fe_lbuf_fault_q && (fe_lbuf_fault_pc_q == fetch_pc_q)) &&
                                (fe_pa0_c[11:6] != 6'h3F) &&
                                !fe_p_nxt_hit_c &&
@@ -5526,6 +5568,7 @@ module mosaic_core #(
                                  (fe_p_nxt_pa_c[6] ? fe_sram_b1_v_w[{(!xlate_active_c && fe_p_nxt_pa_c[12]), fe_p_nxt_pa_c[11:7]}]
                                                    : fe_sram_b0_v_w[{(!xlate_active_c && fe_p_nxt_pa_c[12]), fe_p_nxt_pa_c[11:7]}])) &&
                                (fe_p_off0_c >= 6'd32) &&
+                               core_pma_fetch_exec_ok(fe_p_nxt_pa_c, 2'd0) &&
                                mosaic_cfg_pkg::mosaic_pa_cacheable(fe_p_nxt_pa_c) &&
                                !(fe_q_push_valid_c &&
                                  (fe_pkt_next_pc_c[63:6] != fe_pa0_c[63:6]) &&
@@ -5672,7 +5715,7 @@ module mosaic_core #(
                              !fe_lbuf_inv_c && !fe_any_redir_c &&
                              !fe_lbuf_req_q && !ic_cpu_rsp_valid && !fe_lbuf_ic_req_valid_c &&
                              !fe_sram_ff_hit_c && fe_sram_cur_hit_c &&
-                             (fe_pkt_push_fire_c || (fe_xl_ok0_c && pmp_fetch_allow));
+                             (fe_pkt_push_fire_c || (fe_xl_ok0_c && fetch_exec_auth_c));
 
   // SRAM-friendly Line Buffer tag/data arrays (no global reset; gated by valid_q)
   always_ff @(posedge clk) begin
@@ -14168,7 +14211,8 @@ module mosaic_core #(
     logic [POD_HALF_CLU-1:0]       phys_ins0_v_c,   phys_ins0_rdy_w;
     logic [POD_HALF_CLU-1:0]       phys_ins1_v_c,   phys_ins1_rdy_w;
     logic [POD_HALF_CLU-1:0]       clu_busy_vec_c;
-    logic [3:0]                    pod_prev_grant_lo_q [0:POD_HALF_CLU-1];
+    logic [4*POD_HALF_CLU-1:0]     pod_grant_lows_c;
+    logic [3:0]                    pod_grant_delta_c, pod_local_delta_c;
     logic                          pod_md_rr_q;
     /* verilator lint_off UNUSEDSIGNAL */
     wire                           _unused_pod_fab_dyn_c = &{1'b0, fab_dyn_bp_en_c};
@@ -15115,32 +15159,33 @@ module mosaic_core #(
 
     assign pod_donor_worker_busy_o = (|clu_busy_vec_c) || md0_unit_busy || md_wb_valid;
 
+    for (genvar k = 0; k < POD_HALF_CLU; k++) begin : g_pmu_grant
+      assign pod_grant_lows_c[4*k +: 4] = c_grant_total[k][3:0];
+    end
+    mosaic_pod_exec #(.CLUSTERS(POD_HALF_CLU)) u_pmu_exec (
+        .clk(clk), .rst(rst), .totals_i(pod_grant_lows_c),
+        .donate_i(pod_donor_m_md_valid_o && pod_donor_m_md_ready_i),
+        .grants_o(pod_grant_delta_c), .local_o(pod_local_delta_c)
+    );
+
     always_ff @(posedge clk) begin : ff_pod_pmu_track
       if (rst) begin
         pod_md_rr_q <= 1'b0;
-        for (int unsigned k = 0; k < POD_HALF_CLU; k++) begin
-          pod_prev_grant_lo_q[k] <= 4'd0;
-        end
       end else begin
         if (!pod_donor_worker_en_i && c_md_req_valid[0] && c_md_req_ready[0] &&
             !omni_md0_cand_c && !(CORE_DUAL_DST && c_md_req_mac_dst2_v[0])) begin
           pod_md_rr_q <= ~pod_md_rr_q;
         end
-        for (int unsigned k = 0; k < POD_HALF_CLU; k++) begin
-          pod_prev_grant_lo_q[k] <= c_grant_total[k][3:0];
-        end
       end
     end
 
     always_comb begin : comb_pod_pmu_inc
-      logic [3:0] iss_v, exe_v, wb_v, grant_sum_v;
+      logic [3:0] iss_v, wb_v;
       iss_v       = 4'd0;
       wb_v        = 4'd0;
-      grant_sum_v = 4'd0;
       for (int unsigned k = 0; k < POD_HALF_CLU; k++) begin
         iss_v = iss_v + {3'd0, (phys_ins0_v_c[k] && phys_ins0_rdy_w[k])}
                       + {3'd0, (phys_ins1_v_c[k] && phys_ins1_rdy_w[k])};
-        grant_sum_v = grant_sum_v + (c_grant_total[k][3:0] - pod_prev_grant_lo_q[k]);
         wb_v = wb_v + {3'd0, (c_wb_valid[k] && c_wb_ready[k])}
                     + {3'd0, (CORE_CLU_DUAL_WB && c_wb1_valid[k] && c_wb1_ready[k])}
                     + {3'd0, (CORE_DUAL_DST && c_fus_wb_valid[k] && c_fus_wb_ready[k])}
@@ -15148,15 +15193,14 @@ module mosaic_core #(
       end
       wb_v  = wb_v + {3'd0, ((fp_wb_valid && fp_wb_ready) ||
                              (pod_donor_md_loc_wb_valid_c && pod_donor_md_loc_wb_ready_c))};
-      exe_v = grant_sum_v - {3'd0, (pod_donor_m_md_valid_o && pod_donor_m_md_ready_i)};
       if (pod_donor_worker_en_i) begin
         pod_donor_local_issue_inc_o = 4'd0;
         pod_donor_local_exec_inc_o  = 4'd0;
         pod_donor_local_wb_inc_o    = 4'd0;
-        pod_donor_worker_exec_inc_o = grant_sum_v + {3'd0, (pod_donor_w_md_valid_i && pod_donor_w_md_ready_o)};
+        pod_donor_worker_exec_inc_o = pod_grant_delta_c + {3'd0, (pod_donor_w_md_valid_i && pod_donor_w_md_ready_o)};
       end else begin
         pod_donor_local_issue_inc_o = iss_v;
-        pod_donor_local_exec_inc_o  = exe_v;
+        pod_donor_local_exec_inc_o  = pod_local_delta_c;
         pod_donor_local_wb_inc_o    = wb_v;
         pod_donor_worker_exec_inc_o = 4'd0;
       end
@@ -21471,11 +21515,33 @@ module mosaic_core #(
   // beat has no translation left to do.
   // The walker's response is always taken (its `pte_rsp_ready_o` is tied high):
   // it owns the single outstanding beat and has nowhere else to put it.
-  assign ptw_mem_rdata     = dmem_rsp.rdata;
+`ifdef MOSAIC_PTW_MUTANT_SVADU_NONATOMIC
+  // NEGATIVE CONTROL (P1-CORE-03a): disables atomic CAS signaling & snoop abort
+  // on Svadu PTE beats, reverting to the old non-atomic plain write behavior.
+  assign ptw_is_cas_c         = 1'b0;
+  assign iptw_is_cas_c        = 1'b0;
+  assign ptw_cas_snoop_hit_c  = 1'b0;
+  assign ptw_cas_local_wr_c   = 1'b0;
+  assign ptw_cas_cmp_abort_c  = 1'b0;
+  assign iptw_cas_cmp_abort_c = 1'b0;
+`else
+  assign ptw_is_cas_c         = (ptw_mem_wstrb == 8'hFF);
+  assign iptw_is_cas_c        = (iptw_mem_wstrb == 8'hFF);
+  assign ptw_cas_snoop_hit_c  = ext_write_valid &&
+                                (ext_write_addr[63:6] == ptw_cas_line_q);
+  assign ptw_cas_local_wr_c   = (cache_en_i && dc_cpu_req_valid && dc_cpu_req_ready &&
+                                 (dc_cpu_req.we || dc_cpu_req.amo || dc_cpu_req.size[2])) ||
+                                ptw_st_draining_c;
+  assign ptw_cas_cmp_abort_c  = (ptw_cas_lock_q == 2'd1) &&
+                                (ptw_cas_snooped_q || ptw_cas_snoop_hit_c || ptw_cas_local_wr_c);
+  assign iptw_cas_cmp_abort_c = (ptw_cas_lock_q == 2'd2) &&
+                                (ptw_cas_snooped_q || ptw_cas_snoop_hit_c || ptw_cas_local_wr_c);
+`endif
+  assign ptw_mem_rdata     = ptw_cas_cmp_abort_c ? ~ptw_cas_exp_q : dmem_rsp.rdata;
   assign ptw_mem_fault     = dmem_rsp.fault;
   assign ptw_mem_rsp_valid = dmem_rsp_valid && (mem_owner_q == MEM_OWN_PTW);
   // The instruction-side walker's own beat, routed by the same owner register.
-  assign iptw_mem_rdata     = dmem_rsp.rdata;
+  assign iptw_mem_rdata     = iptw_cas_cmp_abort_c ? ~ptw_cas_exp_q : dmem_rsp.rdata;
   assign iptw_mem_fault     = dmem_rsp.fault;
   assign iptw_mem_rsp_valid = dmem_rsp_valid && (mem_owner_q == MEM_OWN_IPTW);
   // The endpoint's slot on the arbiter is now the L1 data cache path's memory
@@ -21496,16 +21562,24 @@ module mosaic_core #(
   assign uc_imc_bus_rsp_rdata = uc_dc_imc_inflight_q ? uc_imc_dc_rsp_rdata_c : dmem_rsp.rdata;
   assign uc_imc_bus_rsp_fault = uc_dc_imc_inflight_q ? uc_imc_dc_rsp_fault_c : dmem_rsp.fault;
 
-  // The data-side walker keeps its priority (it is on the critical path of a
-  // store's retirement); the instruction-side walker is next, then the vector
-  // engine (uncached/translated fallback), then the endpoint, then uncached IMC preview.
-  assign ptw_mem_req_ready        = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE);
+  // The data-side walker keeps its priority unless I-PTW holds the 2-beat Svadu
+  // atomic CAS lock (`ptw_cas_lock_q == 2'd2`). While either walker holds the
+  // CAS lock, all other dmem masters wait so Beat 1 (compare-read) and Beat 2
+  // (writeback) stay strictly atomic on the memory bus.
+  assign ptw_sel_c                = ptw_mem_req_valid && (ptw_cas_lock_q != 2'd2);
+  assign iptw_sel_c               = iptw_mem_req_valid && (ptw_cas_lock_q != 2'd1) &&
+                                    ((ptw_cas_lock_q == 2'd2) || !ptw_mem_req_valid);
+  assign ptw_mem_req_ready        = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE) &&
+                                    (ptw_cas_lock_q != 2'd2);
   assign iptw_mem_req_ready       = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE) &&
-                                    !ptw_mem_req_valid;
+                                    (ptw_cas_lock_q != 2'd1) &&
+                                    ((ptw_cas_lock_q == 2'd2) || !ptw_mem_req_valid);
   assign vec_mem_dmem_req_valid_c = vec_mem_req_valid && !vec_mem_dc_elig_c && !vec_dc_inflight_q;
   assign vec_mem_dmem_req_ready_c = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE) &&
+                                    (ptw_cas_lock_q == 2'd0) &&
                                     !ptw_mem_req_valid && !iptw_mem_req_valid;
   assign cfi_dmem_req_ready_c     = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE) &&
+                                    (ptw_cas_lock_q == 2'd0) &&
                                     !ptw_mem_req_valid && !iptw_mem_req_valid &&
                                     !vec_mem_dmem_req_valid_c;
   assign vec_mem_req_ready        = vec_mem_dc_elig_c
@@ -21555,57 +21629,63 @@ module mosaic_core #(
   assign dmem_ep_pipe_ok_c  = CORE_L1D_NB_EN && (mem_owner_q == MEM_OWN_EP) &&
                               (dmem_ep_inflight_q < 7'(CORE_DMEM_PIPE_MAX_BEATS)) &&
                               !dc_mem_req_cpu && !dmem_ep_cpu_q &&
+                              (ptw_cas_lock_q == 2'd0) &&
                               !ptw_mem_req_valid && !iptw_mem_req_valid &&
                               !vec_mem_dmem_req_valid_c && !cfi_dmem_req_valid_c &&
                               !uc_imc_prio_c;
 
   assign dc_mem_req_ready   = dmem_req_ready &&
                               ((mem_owner_q == MEM_OWN_NONE) || dmem_ep_pipe_ok_c) &&
+                              (ptw_cas_lock_q == 2'd0) &&
                               !ptw_mem_req_valid && !iptw_mem_req_valid &&
                               !vec_mem_dmem_req_valid_c && !cfi_dmem_req_valid_c &&
                               !uc_imc_prio_c;
   assign uc_imc_dmem_req_valid_c = !cache_en_i && uc_imc_bus_req_valid &&
                                    (uc_imc_prio_c || (!dc_mem_req_valid && !ep_mem_req_valid));
   assign uc_imc_dmem_req_ready_c = dmem_req_ready && (mem_owner_q == MEM_OWN_NONE) &&
+                                   (ptw_cas_lock_q == 2'd0) &&
                                    !ptw_mem_req_valid && !iptw_mem_req_valid &&
                                    !vec_mem_dmem_req_valid_c && !cfi_dmem_req_valid_c &&
                                    (uc_imc_prio_c || (!dc_mem_req_valid && !ep_mem_req_valid));
   assign dmem_req_valid    = ((mem_owner_q == MEM_OWN_NONE) &&
-                              (ptw_mem_req_valid || iptw_mem_req_valid ||
-                               vec_mem_dmem_req_valid_c || cfi_dmem_req_valid_c ||
-                               dc_mem_req_valid || uc_imc_dmem_req_valid_c)) ||
+                              (ptw_sel_c || iptw_sel_c ||
+                               ((ptw_cas_lock_q == 2'd0) &&
+                                (vec_mem_dmem_req_valid_c || cfi_dmem_req_valid_c ||
+                                 dc_mem_req_valid || uc_imc_dmem_req_valid_c)))) ||
                              (dmem_ep_pipe_ok_c && dc_mem_req_valid);
-  assign o_mem_req_owner = ptw_mem_req_valid ? MEM_OWN_PTW
-                         : (iptw_mem_req_valid ? MEM_OWN_IPTW
+  assign o_mem_req_owner = ptw_sel_c ? MEM_OWN_PTW
+                         : (iptw_sel_c ? MEM_OWN_IPTW
                          : (vec_mem_dmem_req_valid_c ? MEM_OWN_VEC
                          : (cfi_dmem_req_valid_c ? MEM_OWN_CFI
                          : ((dc_mem_req_valid && !uc_imc_prio_c) ? MEM_OWN_EP : MEM_OWN_IMC))));
   always_comb begin
     dmem_req_dirty_wb = 1'b0;
     dmem_req_pbmt_o = 2'd0;
-    if (ptw_mem_req_valid) begin
+    if (ptw_sel_c) begin
       // A PTE access is always an 8-byte access to the PTE's physical address.
+      // Under Svadu (`ptw_is_cas_c`), Beat 1 (we=0) and Beat 2 (we=1) carry
+      // `amo=1, amo_op=AMO_OP_CAS` for coherent multi-hart CAS serialization.
       dmem_req.we     = ptw_mem_we;
       dmem_req.addr   = ptw_mem_addr;
       dmem_req.size   = mosaic_pkg::SZ_DBL;
       dmem_req.wstrb  = ptw_mem_wstrb;
       dmem_req.wdata  = ptw_mem_wdata;
-      dmem_req.amo    = 1'b0;
-      dmem_req.amo_op = mosaic_pkg::AMO_ADD;
-      dmem_req.aq     = 1'b0;
-      dmem_req.rl     = 1'b0;
+      dmem_req.amo    = ptw_is_cas_c;
+      dmem_req.amo_op = ptw_is_cas_c ? mosaic_uop_pkg::AMO_OP_CAS : mosaic_pkg::AMO_ADD;
+      dmem_req.aq     = ptw_is_cas_c;
+      dmem_req.rl     = ptw_is_cas_c;
       dmem_req_pbmt_o = 2'd0;
-    end else if (iptw_mem_req_valid) begin
+    end else if (iptw_sel_c) begin
       // The instruction-side walker's PTE access: the same shape, its own port.
       dmem_req.we     = iptw_mem_we;
       dmem_req.addr   = iptw_mem_addr;
       dmem_req.size   = mosaic_pkg::SZ_DBL;
       dmem_req.wstrb  = iptw_mem_wstrb;
       dmem_req.wdata  = iptw_mem_wdata;
-      dmem_req.amo    = 1'b0;
-      dmem_req.amo_op = mosaic_pkg::AMO_ADD;
-      dmem_req.aq     = 1'b0;
-      dmem_req.rl     = 1'b0;
+      dmem_req.amo    = iptw_is_cas_c;
+      dmem_req.amo_op = iptw_is_cas_c ? mosaic_uop_pkg::AMO_OP_CAS : mosaic_pkg::AMO_ADD;
+      dmem_req.aq     = iptw_is_cas_c;
+      dmem_req.rl     = iptw_is_cas_c;
       dmem_req_pbmt_o = 2'd0;
     end else if (vec_mem_dmem_req_valid_c) begin
       // The packetizer's one request per element: the 8-byte-aligned beat, the
@@ -21655,7 +21735,53 @@ module mosaic_core #(
       uc_imc_starve_q    <= 1'b0;
       dmem_ep_inflight_q <= 7'd0;
       dmem_ep_cpu_q      <= 1'b0;
+      ptw_cas_lock_q     <= 2'd0;
+      ptw_cas_line_q     <= 58'd0;
+      ptw_cas_exp_q      <= 64'd0;
+      ptw_cas_snooped_q  <= 1'b0;
     end else begin
+      // Wave 26 (P1-CORE-03a): Svadu 2-beat atomic CAS lock & snoop tracking
+      if (ptw_sel_c && ptw_mem_req_ready) begin
+        if (ptw_is_cas_c && !ptw_mem_we) begin
+          ptw_cas_lock_q    <= 2'd1;
+          ptw_cas_line_q    <= ptw_mem_addr[63:6];
+          ptw_cas_exp_q     <= ptw_mem_wdata;
+          ptw_cas_snooped_q <= 1'b0;
+        end else if (ptw_cas_lock_q == 2'd1) begin
+          ptw_cas_lock_q    <= 2'd0;
+          ptw_cas_snooped_q <= 1'b0;
+        end
+      end else if (iptw_sel_c && iptw_mem_req_ready) begin
+        if (iptw_is_cas_c && !iptw_mem_we) begin
+          ptw_cas_lock_q    <= 2'd2;
+          ptw_cas_line_q    <= iptw_mem_addr[63:6];
+          ptw_cas_exp_q     <= iptw_mem_wdata;
+          ptw_cas_snooped_q <= 1'b0;
+        end else if (ptw_cas_lock_q == 2'd2) begin
+          ptw_cas_lock_q    <= 2'd0;
+          ptw_cas_snooped_q <= 1'b0;
+        end
+      end else if (ptw_cas_lock_q == 2'd1) begin
+        if (ptw_cas_snoop_hit_c || ptw_cas_local_wr_c) begin
+          ptw_cas_snooped_q <= 1'b1;
+        end
+        if ((ptw_mem_rsp_valid && (dmem_rsp.fault || (ptw_mem_rdata != ptw_cas_exp_q) || ptw_xl_cancel)) ||
+            ((mem_owner_q == MEM_OWN_NONE) && (!dtlb_busy || ptw_pmp_fault_rsp_q || ptw_xl_cancel))) begin
+          ptw_cas_lock_q    <= 2'd0;
+          ptw_cas_snooped_q <= 1'b0;
+        end
+      end else if (ptw_cas_lock_q == 2'd2) begin
+        if (ptw_cas_snoop_hit_c || ptw_cas_local_wr_c) begin
+          ptw_cas_snooped_q <= 1'b1;
+        end
+        if ((iptw_mem_rsp_valid && (dmem_rsp.fault || (iptw_mem_rdata != ptw_cas_exp_q) ||
+                                    (cvm_active_c ? cvm_itlb_cancel_c : fetch_xl_cancel_c))) ||
+            ((mem_owner_q == MEM_OWN_NONE) &&
+             (!itlb_busy || iptw_pmp_fault_rsp_q || (cvm_active_c ? cvm_itlb_cancel_c : fetch_xl_cancel_c)))) begin
+          ptw_cas_lock_q    <= 2'd0;
+          ptw_cas_snooped_q <= 1'b0;
+        end
+      end
       if (CORE_L1D_NB_EN) begin
         logic ep_req_fire_v, ep_rsp_fire_v;
         logic [6:0] next_ep_cnt_v;
@@ -22757,10 +22883,24 @@ module mosaic_core #(
     end
   endfunction
 
+  // A PBMT override can make cacheable physical RAM a device window. Trap
+  // before the LSU can turn a misaligned access into aligned 8-byte beats.
+  // Size encodings 4..7 denote cache-block operations, not scalar accesses.
+  function automatic logic pbmt_misaligned(input logic [1:0] pbmt,
+                                           input logic [2:0] size,
+                                           input logic [2:0] low);
+    return (pbmt != 2'd0) && (((size == 3'd1) && low[0]) ||
+                              ((size == 3'd2) && (|low[1:0])) ||
+                              ((size == 3'd3) && (|low)));
+  endfunction
+
   // ------------------------------------------------------ the store translation
   assign st_hit0_c = st_r0_valid_q && rob_head_valid[0] &&
                      (st_r0_idx_q == rob_head_index[0]) && (st_r0_gen_q == rob_head_gen[0]);
-  assign st_fault0_c = st_hit0_c && st_r0_fault_q;
+  // Check the matching head before retirement, not the live SQ payload at
+  // PTW response time. Translation faults take priority over alignment.
+  assign st_fault0_c = st_hit0_c && (st_r0_fault_q ||
+      pbmt_misaligned(st_r0_pbmt_q, sq_pay0_size, st_r0_pa_q[2:0]));
   always_comb begin
     h_store_physical_fault_c = store_fault_kind(pmp_store_addr0_c, sq_pay0_size);
     if (h_store_physical_fault_c == STORE_MISALIGN &&
@@ -22769,7 +22909,7 @@ module mosaic_core #(
   end
   assign st_cause0_c = store_env_verdict_c == 2 ? 5'd22
                        : store_env_verdict_c == 1 ? 5'd2
-                       : st_fault0_c ? st_r0_cause_q
+                       : st_fault0_c ? (st_r0_fault_q ? st_r0_cause_q : 5'd6)
                        : h_store_physical_fault_c == STORE_MISALIGN ? 5'd6 : 5'd7;
   assign st_pa0_c    = st_hit0_c ? st_r0_pa_q : sq_pay0_addr;
   // Svpbmt: the drain's PBMT. A lane whose translation is not (or no longer) the
@@ -23048,6 +23188,10 @@ module mosaic_core #(
               lq_xl_htval_gen_q   <= lq_hold_q.id.rob_gen;
               lq_xl_htval_valid_q <= ptw_xl_fault && ptw_xl_guest;
               lq_stg_state_q <= LS_FAULT;
+            end else if (pbmt_misaligned(ptw_xl_pbmt, lq_hold_q.size, ptw_xl_pa[2:0])) begin
+              lq_xl_cause_q       <= 5'd4;
+              lq_xl_htval_valid_q <= 1'b0;
+              lq_stg_state_q      <= LS_FAULT;
             end else begin
               lq_hold_pa_q   <= ptw_xl_pa;
               lq_hold_pbmt_q <= ptw_xl_pbmt;
@@ -23850,12 +23994,15 @@ module mosaic_core #(
   logic       ptw_allow_now_c, ptw_deny_now_c;
   logic       iptw_allow_now_c, iptw_deny_now_c;
 
+  logic ptw_pmp_w_c, iptw_pmp_w_c;
+  assign ptw_pmp_w_c    = ptw_mem_we || ptw_is_cas_c;
+  assign iptw_pmp_w_c   = iptw_mem_we || iptw_is_cas_c;
   assign ptw_uc_res_c   = core_pmp_uc_lookup(ptw_mem_addr, 4'd8, pg16k_pmp_eff_c,
                               pmp_uc_valid_q, pmp_uc_pfn_q[0], pmp_uc_pfn_q[1], pmp_uc_pfn_q[2], pmp_uc_pfn_q[3],
                               pmp_uc_rwx_q[0], pmp_uc_rwx_q[1], pmp_uc_rwx_q[2], pmp_uc_rwx_q[3],
                               pmp_uc_m_q, pmp_uc_l_q);
   assign ptw_uc_allow_c = core_pmp_perm_allow(ptw_uc_res_c[1], ptw_uc_res_c[0], ptw_uc_res_c[4:2],
-                              !ptw_mem_we, ptw_mem_we, 1'b0, mosaic_csr_pkg::MOSAIC_PRIV_S);
+                              !ptw_pmp_w_c, ptw_pmp_w_c, 1'b0, mosaic_csr_pkg::MOSAIC_PRIV_S);
   assign ptw_allow_now_c = !CORE_HAS_PMP ||
                            (pmp_table_active_c && ((ptw_uc_res_c[5] && ptw_uc_allow_c) || ptw_pmp_ok_q));
   assign ptw_deny_now_c  = CORE_HAS_PMP &&
@@ -23866,7 +24013,7 @@ module mosaic_core #(
                                pmp_uc_rwx_q[0], pmp_uc_rwx_q[1], pmp_uc_rwx_q[2], pmp_uc_rwx_q[3],
                                pmp_uc_m_q, pmp_uc_l_q);
   assign iptw_uc_allow_c = core_pmp_perm_allow(iptw_uc_res_c[1], iptw_uc_res_c[0], iptw_uc_res_c[4:2],
-                               !iptw_mem_we, iptw_mem_we, 1'b0, mosaic_csr_pkg::MOSAIC_PRIV_S);
+                               !iptw_pmp_w_c, iptw_pmp_w_c, 1'b0, mosaic_csr_pkg::MOSAIC_PRIV_S);
   assign iptw_allow_now_c = !CORE_HAS_PMP ||
                             (pmp_table_active_c && ((iptw_uc_res_c[5] && iptw_uc_allow_c) || iptw_pmp_ok_q));
   assign iptw_deny_now_c  = CORE_HAS_PMP &&
@@ -23904,11 +24051,14 @@ module mosaic_core #(
     end
   end
 
-  assign ptw_mem_req_valid  = ptw_mem_req_raw && ptw_allow_now_c && !ptw_dc_hold_c;
-  assign ptw_mem_ready_raw  = ptw_allow_now_c ? (ptw_mem_req_ready && !ptw_dc_hold_c)
+  logic ptw_hold_eff_c, iptw_hold_eff_c;
+  assign ptw_hold_eff_c     = ptw_dc_hold_c && !((ptw_cas_lock_q == 2'd1) && ptw_mem_we);
+  assign iptw_hold_eff_c    = ptw_dc_hold_c && !((ptw_cas_lock_q == 2'd2) && iptw_mem_we);
+  assign ptw_mem_req_valid  = ptw_mem_req_raw && ptw_allow_now_c && !ptw_hold_eff_c;
+  assign ptw_mem_ready_raw  = ptw_allow_now_c ? (ptw_mem_req_ready && !ptw_hold_eff_c)
                             : (ptw_deny_now_c ? !ptw_pmp_fault_rsp_q : 1'b0);
-  assign iptw_mem_req_valid = iptw_mem_req_raw && iptw_allow_now_c && !ptw_dc_hold_c;
-  assign iptw_mem_ready_raw = iptw_allow_now_c ? (iptw_mem_req_ready && !ptw_dc_hold_c)
+  assign iptw_mem_req_valid = iptw_mem_req_raw && iptw_allow_now_c && !iptw_hold_eff_c;
+  assign iptw_mem_ready_raw = iptw_allow_now_c ? (iptw_mem_req_ready && !iptw_hold_eff_c)
                             : (iptw_deny_now_c ? !iptw_pmp_fault_rsp_q : 1'b0);
 
   // ---------------------------------------------------------------------------
@@ -24446,6 +24596,7 @@ module mosaic_core #(
     pmp_gnt_cfi_c     = 1'b0;
     pmp_gnt_fe1_c     = 1'b0;
     pmp_gnt_fe2_c     = 1'b0;
+    pmp_gnt_cvm_c     = 1'b0;
     pmp_mux_addr_c    = lsu_req_addr_c;
     pmp_mux_bytes_c   = lsu_req_bytes_c;
     pmp_mux_r_c       = lsu_req_r_c;
@@ -24458,8 +24609,8 @@ module mosaic_core #(
       pmp_gnt_ptw_c   = 1'b1;
       pmp_mux_addr_c  = ptw_mem_addr;
       pmp_mux_bytes_c = 4'd8;
-      pmp_mux_r_c     = !ptw_mem_we;
-      pmp_mux_w_c     = ptw_mem_we;
+      pmp_mux_r_c     = !ptw_pmp_w_c;
+      pmp_mux_w_c     = ptw_pmp_w_c;
       pmp_mux_x_c     = 1'b0;
       pmp_mux_priv_c  = mosaic_csr_pkg::MOSAIC_PRIV_S;
     end else if (dtlb_fill_want_c) begin
@@ -24475,8 +24626,8 @@ module mosaic_core #(
       pmp_gnt_iptw_c  = 1'b1;
       pmp_mux_addr_c  = iptw_mem_addr;
       pmp_mux_bytes_c = 4'd8;
-      pmp_mux_r_c     = !iptw_mem_we;
-      pmp_mux_w_c     = iptw_mem_we;
+      pmp_mux_r_c     = !iptw_pmp_w_c;
+      pmp_mux_w_c     = iptw_pmp_w_c;
       pmp_mux_x_c     = 1'b0;
       pmp_mux_priv_c  = mosaic_csr_pkg::MOSAIC_PRIV_S;
     end else if (itlb_fill_want_c) begin
@@ -24544,6 +24695,14 @@ module mosaic_core #(
       pmp_mux_w_c     = 1'b0;
       pmp_mux_x_c     = 1'b1;
       pmp_mux_priv_c  = csr_priv;
+    end else if (cvm_pmp_need_c) begin
+      pmp_gnt_cvm_c   = 1'b1;
+      pmp_mux_addr_c  = cvm_pmp_addr_c;
+      pmp_mux_bytes_c = cvm_pmp_bytes_c;
+      pmp_mux_r_c     = 1'b0;
+      pmp_mux_w_c     = 1'b0;
+      pmp_mux_x_c     = 1'b1;
+      pmp_mux_priv_c  = csr_priv;
     end
   end
 
@@ -24554,7 +24713,7 @@ module mosaic_core #(
   assign pmp_arb_valid_c       = pmp_gnt_ptw_c || pmp_gnt_dtlb_c || pmp_gnt_iptw_c ||
                                  pmp_gnt_itlb_c || pmp_gnt_st0_c || pmp_gnt_cas_c ||
                                  pmp_gnt_ep_c || pmp_gnt_vec_c || pmp_gnt_cfi_c ||
-                                 pmp_gnt_fe1_c || pmp_gnt_fe2_c;
+                                 pmp_gnt_fe1_c || pmp_gnt_fe2_c || pmp_gnt_cvm_c;
   assign pmp_shared_raw_rwx_w  = {pmp_raw_x_w, pmp_raw_w_w, pmp_raw_r_w};
 
   always_ff @(posedge clk) begin
@@ -24734,7 +24893,8 @@ module mosaic_core #(
                                   (pmp_arb_valid_c && pmp_shared_locked_w);
   assign pmp_cnt_fetch_deny_c   = fetch_pmp_deny_c ||
                                   (fe_fast_fetch_en_i && fe_pkt_push_fire_c &&
-                                   fe_pkt_pmp_c[0] && !fe_q_xl_fault_seen_c);
+                                   fe_pkt_pmp_c[0] && !fe_q_xl_fault_seen_c) ||
+                                  (pmp_gnt_cvm_c && !pmp_shared_allow_w);
 
   /* verilator lint_off UNUSEDSIGNAL */
   logic unused_pmp_l0_w;
@@ -24869,12 +25029,20 @@ module mosaic_core #(
   assign lsu_pool_rsp_ready      = !cas_rsp_valid && ep_rsp_ready;
   assign ep_busy                 = lsu_pool_busy || cas_exec_busy || cas_lock_w;
   assign ep_pbmt_q               = cas_exec_busy ? ser_hold_pbmt_q : lsu_pool_pbmt_q;
-  assign res_own_write_valid     = (cas_mem_req_valid && cas_mem_req.we) || lsu_pool_res_own_wr_valid;
-  assign res_own_write_addr      = (cas_mem_req_valid && cas_mem_req.we)
-                                   ? cas_mem_req.addr : lsu_pool_res_own_wr_addr;
-  assign res_own_write_bytes     = (cas_mem_req_valid && cas_mem_req.we)
-                                   ? 4'(mosaic_uop_pkg::size_bytes(cas_mem_req.size))
-                                   : lsu_pool_res_own_wr_bytes;
+  logic ptw_res_wr_fire_c;
+  assign ptw_res_wr_fire_c       = (ptw_sel_c && ptw_mem_req_ready && ptw_mem_we) ||
+                                   (iptw_sel_c && iptw_mem_req_ready && iptw_mem_we);
+  assign res_own_write_valid     = (cas_mem_req_valid && cas_mem_req.we) ||
+                                   lsu_pool_res_own_wr_valid || ptw_res_wr_fire_c;
+  assign res_own_write_addr      = ptw_res_wr_fire_c
+                                   ? ((ptw_sel_c && ptw_mem_req_ready && ptw_mem_we) ? ptw_mem_addr : iptw_mem_addr)
+                                   : ((cas_mem_req_valid && cas_mem_req.we)
+                                      ? cas_mem_req.addr : lsu_pool_res_own_wr_addr);
+  assign res_own_write_bytes     = ptw_res_wr_fire_c
+                                   ? 4'd8
+                                   : ((cas_mem_req_valid && cas_mem_req.we)
+                                      ? 4'(mosaic_uop_pkg::size_bytes(cas_mem_req.size))
+                                      : lsu_pool_res_own_wr_bytes);
 
   // Diagnostic-only reservation-set observation counters this path does not
   // read. Named exact-width wires (not empty pins) keep the build free of
@@ -32319,15 +32487,20 @@ module mosaic_core #(
       localparam logic [2:0] CVM_ITLB_WAIT = 3'd2;
       localparam logic [2:0] CVM_IC_REQ    = 3'd3;
       localparam logic [2:0] CVM_IC_RSP    = 3'd4;
+      localparam logic [2:0] CVM_PMP_CHK   = 3'd5;
 
       logic [2:0]  cvm_st_q;
       logic        cvm_active_prev_q;
       logic        cvm_fault_sent_q;
+      logic        cvm_pmp_page_uni_q;
       logic [63:0] cvm_va_q;
       /* verilator lint_off UNUSEDSIGNAL */
       logic [63:0] cvm_pa_q;
       /* verilator lint_on UNUSEDSIGNAL */
       logic [1:0]  cvm_pbmt_q;
+      logic        cvm_pma_exec_ok_c;
+      logic        cvm_pmp_deny_rsp_c;
+      logic        cvm_ic_abort_rsp_c;
 
       logic [7:0]  cvm_mode_key_c;
       logic        cvm_enter_pulse_c;
@@ -32418,7 +32591,18 @@ module mosaic_core #(
       assign cvm_itlb_req_valid_c = cvm_active_c && (cvm_st_q == CVM_ITLB_REQ);
       assign cvm_itlb_req_va_c    = cvm_va_q;
       assign cvm_itlb_cancel_c    = !cvm_active_c && (cvm_st_q == CVM_ITLB_WAIT);
-      assign cvm_ic_req_valid_c   = cvm_active_c && (cvm_st_q == CVM_IC_REQ);
+      assign cvm_pma_exec_ok_c    = core_pma_fetch_exec_ok(cvm_pa_q, cvm_pbmt_q);
+      assign cvm_pmp_addr_c       = cvm_pa_q;
+      assign cvm_pmp_bytes_c      = 4'd8 - {1'b0, cvm_pa_q[2:0]};
+      assign cvm_pmp_need_c       = CORE_HAS_PMP && cvm_active_c && (cvm_st_q == CVM_PMP_CHK) &&
+                                    cvm_pma_exec_ok_c &&
+                                    !(cvm_redir_valid_c || rob_flush_pulse || cvm_tlb_or_all_inv_c);
+      assign cvm_pmp_deny_rsp_c   = cvm_active_c && (cvm_st_q == CVM_PMP_CHK) &&
+                                    (!cvm_pma_exec_ok_c ||
+                                     (cvm_redir_valid_c || rob_flush_pulse || cvm_tlb_or_all_inv_c) ||
+                                     (CORE_HAS_PMP && pmp_gnt_cvm_c && !pmp_shared_allow_w));
+      assign cvm_ic_abort_rsp_c   = cvm_active_c && (cvm_st_q == CVM_IC_REQ) && cvm_tlb_or_all_inv_c;
+      assign cvm_ic_req_valid_c   = cvm_active_c && (cvm_st_q == CVM_IC_REQ) && !cvm_tlb_or_all_inv_c;
       assign cvm_ic_req_addr_c    = {cvm_pa_q[63:3], 3'b000};
       assign cvm_ic_req_pbmt_c    = cvm_pbmt_q;
 
@@ -32436,6 +32620,14 @@ module mosaic_core #(
           cvm_rsp_x_ok_c  = 1'b0;
           cvm_rsp_cause_c = {1'b0, itlb_xl_cause} + (itlb_xl_guest ? 5'd8 : 5'd0);
           cvm_rsp_vaddr_c = cvm_va_q;
+        end else if (cvm_pmp_deny_rsp_c || cvm_ic_abort_rsp_c) begin
+          // Wave 26 (P0-CORE-01): Final-PA PMP/PMA execute denial raises exact
+          // instruction access fault (mcause=1) with zero L1I/IMEM traffic.
+          cvm_rsp_valid_c = 1'b1;
+          cvm_rsp_fault_c = 1'b1;
+          cvm_rsp_x_ok_c  = 1'b0;
+          cvm_rsp_cause_c = mosaic_pkg::EXC_INSN_ACCESS[4:0];
+          cvm_rsp_vaddr_c = cvm_va_q;
         end else if (cvm_active_c && (cvm_st_q == CVM_IC_RSP) && ic_cpu_rsp_valid) begin
           cvm_rsp_valid_c = 1'b1;
           cvm_rsp_data_c  = ic_cpu_rsp.rdata;
@@ -32449,18 +32641,23 @@ module mosaic_core #(
 
       always_ff @(posedge clk) begin : cvm_fsm_ff
         if (rst) begin
-          cvm_st_q          <= CVM_IDLE;
-          cvm_active_prev_q <= 1'b0;
-          cvm_fault_sent_q  <= 1'b0;
-          cvm_va_q          <= 64'd0;
-          cvm_pa_q          <= 64'd0;
-          cvm_pbmt_q        <= 2'd0;
+          cvm_st_q           <= CVM_IDLE;
+          cvm_active_prev_q  <= 1'b0;
+          cvm_fault_sent_q   <= 1'b0;
+          cvm_pmp_page_uni_q <= 1'b0;
+          cvm_va_q           <= 64'd0;
+          cvm_pa_q           <= 64'd0;
+          cvm_pbmt_q         <= 2'd0;
         end else begin
           cvm_active_prev_q <= cvm_active_c;
           if (!cvm_active_c || cvm_redir_valid_c || rob_flush_pulse) begin
             cvm_fault_sent_q <= 1'b0;
           end else if (cvm_send_fault_c && cvm_iq_ready_c) begin
             cvm_fault_sent_q <= 1'b1;
+          end
+
+          if (!cvm_active_c || cvm_tlb_or_all_inv_c) begin
+            cvm_pmp_page_uni_q <= 1'b0;
           end
 
           if (!cvm_active_c) begin
@@ -32479,7 +32676,11 @@ module mosaic_core #(
                   end else begin
                     cvm_pa_q   <= cvm_l1i_req_va_w;
                     cvm_pbmt_q <= 2'd0;
+`ifdef MOSAIC_CORE_MUTANT_CVM_SKIP_FETCH_PMP
                     cvm_st_q   <= CVM_IC_REQ;
+`else
+                    cvm_st_q   <= CVM_PMP_CHK;
+`endif
                   end
                 end
               end
@@ -32495,12 +32696,32 @@ module mosaic_core #(
                   end else begin
                     cvm_pa_q   <= itlb_xl_pa;
                     cvm_pbmt_q <= itlb_xl_pbmt;
+`ifdef MOSAIC_CORE_MUTANT_CVM_SKIP_FETCH_PMP
                     cvm_st_q   <= CVM_IC_REQ;
+`else
+                    cvm_st_q   <= CVM_PMP_CHK;
+`endif
                   end
                 end
               end
+              CVM_PMP_CHK: begin
+                if (cvm_pmp_deny_rsp_c) begin
+                  cvm_pmp_page_uni_q <= 1'b0;
+                  cvm_st_q           <= CVM_IDLE;
+                end else if (!CORE_HAS_PMP) begin
+                  cvm_pmp_page_uni_q <= 1'b1;
+                  cvm_st_q           <= CVM_IC_REQ;
+                end else if (pmp_gnt_cvm_c) begin
+                  // `pmp_shared_allow_w` is guaranteed 1 here (`!cvm_pmp_deny_rsp_c`)
+                  cvm_pmp_page_uni_q <= !pmp_table_active_c ||
+                                        (!pmp_smepmp_active_c && pmp_shared_base_uni_w);
+                  cvm_st_q           <= CVM_IC_REQ;
+                end
+              end
               CVM_IC_REQ: begin
-                if (ic_cpu_req_ready) begin
+                if (cvm_ic_abort_rsp_c) begin
+                  cvm_st_q <= CVM_IDLE;
+                end else if (ic_cpu_req_ready) begin
                   cvm_st_q <= CVM_IC_RSP;
                 end
               end
@@ -33303,7 +33524,7 @@ module mosaic_core #(
                           uoc_stream_vpage_q            <= s2_cur_vpage_c;
                           uoc_stream_ppn_q              <= cvm_win_phys_page_w;
 
-                          if (s2_next_same_page_c) begin
+                          if (s2_next_same_page_c && cvm_pmp_page_uni_q) begin
                             uoc_stream_en_q <= 1'b1;
                             uoc_s1_valid_q  <= 1'b1;
                             uoc_s1_pc_q     <= s2_true_next_pc_c;
@@ -33983,6 +34204,9 @@ module mosaic_core #(
       assign cvm_ic_req_valid_c      = 1'b0;
       assign cvm_ic_req_addr_c       = 64'd0;
       assign cvm_ic_req_pbmt_c       = 2'd0;
+      assign cvm_pmp_need_c          = 1'b0;
+      assign cvm_pmp_addr_c          = 64'd0;
+      assign cvm_pmp_bytes_c         = 4'd8;
       assign cvm_itlb_req_valid_c    = 1'b0;
       assign cvm_itlb_req_va_c       = 64'd0;
       assign cvm_itlb_cancel_c       = 1'b0;

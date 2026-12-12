@@ -40,7 +40,7 @@ END = "\n```\n<!-- DOC-CHECK-END -->"
 
 # The single deviation: implementation evidence and firmware documentation are
 # tracked markdown that the planning inventory did not anticipate.
-ALLOWED_PREFIXES = ("results/", "tests/", "products/", "formal/")
+ALLOWED_PREFIXES = ("results/", "tests/", "products/", "formal/", "build/")
 
 # The same deviation's other half: documents added to `docs/` after the planning
 # inventory was written. `docs/` is append-only, so a new planning document is
@@ -117,7 +117,7 @@ def main() -> int:
         os.chdir(REPO_ROOT)
         exec(compile(source, VERIFICATION_DOC, "exec"), namespace)  # noqa: S102
     except AssertionError as exc:
-        print("FAIL plan document check: %r" % (exc.args[0] if exc.args else exc),
+        print("FAIL plan document check: %r" % ((exc.args[0] if exc.args else exc),),
               file=sys.stderr)
         return 1
     except SystemExit:

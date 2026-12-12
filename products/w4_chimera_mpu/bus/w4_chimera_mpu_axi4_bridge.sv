@@ -206,6 +206,8 @@ module w4_chimera_mpu_axi4_bridge #(
   localparam logic [2:0] WR_RSP     = 3'd4;
 
   localparam logic [1:0] AXI_BURST_INCR  = 2'b01;
+  localparam logic [1:0] AXI_RESP_OKAY   = 2'b00;
+  localparam logic [1:0] AXI_RESP_EXOKAY = 2'b01;
   localparam logic [1:0] AXI_RESP_SLVERR = 2'b10;
   localparam logic [1:0] AXI_RESP_DECERR = 2'b11;
 
@@ -290,6 +292,7 @@ module w4_chimera_mpu_axi4_bridge #(
   logic [3:0]          wr_rsp_rem_q;  // remaining dmem_rsp acks to emit
   logic [1:0]          wr_wait_q;     // idle cycles waiting for sequential beat
   logic                wr_rsp_fault_q;
+  logic                wr_rsp_exfail_q; // AWLOCK=1 write received OKAY (exclusive contention fail != bus error)
 
   // ---------------------------------------- Registered Shared AR Output Stage
   logic                ar_valid_q;
@@ -636,7 +639,12 @@ module w4_chimera_mpu_axi4_bridge #(
                           : ((im_rsp_rdata_q[1:0] == 2'b11) ? 3'd4 : 3'd2);
 
   assign dmem_rsp_valid_o = (dm_rd_state_q == DM_RD_RSP) || (wr_state_q == WR_RSP);
-  assign dmem_rsp_rdata_o = (dm_rd_state_q == DM_RD_RSP) ? dm_rsp_rdata_q : {DATA_W{1'b0}};
+  // AMBA AXI4 A7.2.4 exclusive write status propagation:
+  //   EXOKAY (2'b01) on AWLOCK=1 -> dmem_rsp_fault_o=0, dmem_rsp_rdata_o=64'd0 (exclusive succeed)
+  //   OKAY   (2'b00) on AWLOCK=1 -> dmem_rsp_fault_o=0, dmem_rsp_rdata_o=64'd1 (exclusive fail != bus error)
+  //   SLVERR/DECERR/bad BID      -> dmem_rsp_fault_o=1, dmem_rsp_rdata_o=64'd0 (bus error)
+  assign dmem_rsp_rdata_o = (dm_rd_state_q == DM_RD_RSP) ? dm_rsp_rdata_q :
+                            (wr_rsp_exfail_q ? {{(DATA_W-1){1'b0}}, 1'b1} : {DATA_W{1'b0}});
   assign dmem_rsp_fault_o = (dm_rd_state_q == DM_RD_RSP) ? dm_rsp_fault_q : wr_rsp_fault_q;
 
 `ifdef FORMAL
@@ -682,8 +690,10 @@ module w4_chimera_mpu_axi4_bridge #(
   assign f_wr_burst_attrs_ok_o = (wr_addr_q[5:0] == 6'd0) && wr_cacheable_q &&
                                  (wr_pbmt_q == 2'd0) &&
                                  (wr_size_q == 3'd3) && (&wr_wstrb_q) && !wr_amo_q && !wr_aq_q && !wr_rl_q;
-  assign f_dm_cache_match_o    = (dm_rd_cacheable_q == (dm_rd_addr_q >= CACHEABLE_BASE));
-  assign f_wr_cache_match_o    = (wr_cacheable_q == (wr_addr_q >= CACHEABLE_BASE));
+  assign f_dm_cache_match_o    = (dm_rd_cacheable_q ==
+                                  ((dm_rd_addr_q >= CACHEABLE_BASE) && (dm_rd_addr_q <= CACHEABLE_END)));
+  assign f_wr_cache_match_o    = (wr_cacheable_q ==
+                                  ((wr_addr_q >= CACHEABLE_BASE) && (wr_addr_q <= CACHEABLE_END)));
 `endif
 
   // --------------------------------------- Unreset Bulk Burst Data Storage
@@ -767,6 +777,7 @@ module w4_chimera_mpu_axi4_bridge #(
       wr_rsp_rem_q        <= 4'd0;
       wr_wait_q           <= 2'd0;
       wr_rsp_fault_q      <= 1'b0;
+      wr_rsp_exfail_q     <= 1'b0;
 
       ar_valid_q          <= 1'b0;
       ar_is_imem_q        <= 1'b0;
@@ -1164,18 +1175,32 @@ module w4_chimera_mpu_axi4_bridge #(
 
         WR_WAIT: begin
           if (m_axi_bvalid_i && m_axi_bready_o) begin
-            wr_rsp_fault_q <= (m_axi_bresp_i == AXI_RESP_SLVERR) ||
-                              (m_axi_bresp_i == AXI_RESP_DECERR) ||
-                              (m_axi_bid_i != AXI_ID_DMEM);
-            wr_state_q     <= WR_RSP;
+            logic b_bus_err_v;
+            b_bus_err_v = (m_axi_bresp_i == AXI_RESP_SLVERR) ||
+                          (m_axi_bresp_i == AXI_RESP_DECERR) ||
+                          (m_axi_bid_i != AXI_ID_DMEM);
+            wr_rsp_fault_q  <= b_bus_err_v;
+`ifdef W4_AXI4_MUTANT_IGNORE_EXCL_OKAY
+            // Negative-control mutant: drops EXOKAY vs OKAY distinction on exclusive writes.
+            wr_rsp_exfail_q <= 1'b0;
+`else
+            // AMBA AXI4 A7.2.4: exclusive write (AWLOCK=1) returning OKAY means
+            // exclusive failure (contention; memory unmodified), distinct from
+            // EXOKAY (exclusive succeed) and SLVERR/DECERR (bus error).
+            wr_rsp_exfail_q <= wr_amo_q && !b_bus_err_v &&
+                               (m_axi_bresp_i == AXI_RESP_OKAY) &&
+                               (m_axi_bresp_i != AXI_RESP_EXOKAY);
+`endif
+            wr_state_q      <= WR_RSP;
           end
         end
 
         WR_RSP: begin
           if (dmem_rsp_ready_i) begin
             if (wr_rsp_rem_q <= 4'd1) begin
-              wr_rsp_rem_q <= 4'd0;
-              wr_state_q   <= WR_IDLE;
+              wr_rsp_rem_q    <= 4'd0;
+              wr_rsp_exfail_q <= 1'b0;
+              wr_state_q      <= WR_IDLE;
             end else begin
               wr_rsp_rem_q <= wr_rsp_rem_q - 4'd1;
             end

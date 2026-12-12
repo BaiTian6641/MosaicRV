@@ -1,0 +1,157 @@
+--- a/profiler.cpp
++++ b/profiler.cpp
+@@ -15,6 +15,7 @@
+
+ #include <algorithm>
+ #include <array>
++#include <iostream>
+ #include <cstdint>
+ #include <cstdio>
+ #include <cstdlib>
+@@ -34,6 +35,22 @@
+ #else
+ #include "Vw4_pod_top.h"
+ #endif
++
++#ifdef PROF_TARGET_W8_POD
++#include "Vw8_pod_top___024root.h"
++#define OBS_POD(name) sim.dut.rootp->w8_pod_top__DOT__u_pod_core__DOT__i_pod__DOT__##name
++#else
++#include "Vw4_pod_top___024root.h"
++#define OBS_POD(name) sim.dut.rootp->w4_pod_top__DOT__i_pod__DOT__##name
++#endif
++#define OBS_IQ(k) OBS_POD(u_c0__DOT__g_pod_donor_clu_top__DOT__g_cluster__BRA__##k##__KET____DOT__u_cluster__DOT__u_iq__DOT__grant_total_q)
++#ifdef PROF_TARGET_W8_POD
++#define OBS_GRANTS uint32_t(OBS_IQ(0) + OBS_IQ(1))
++#else
++#define OBS_GRANTS uint32_t(OBS_IQ(0))
++#endif
++#include "w26_lq_watch.hpp"
++#define OBS_MD (OBS_POD(c0_m_md_valid_w) && OBS_POD(c0_m_md_ready_c))
+
+ double sc_time_stamp() { return 0.0; }
+
+@@ -929,9 +946,68 @@
+   const uint64_t base_dm_wrs = sim.dm0.wr_txns + sim.dm1.wr_txns;
+
+   constexpr uint64_t kMaxCyc = 1500000;
++  std::array<uint64_t, 9> retire_histogram{};
++  uint64_t donor_active = 0;
++  uint64_t donor_writeback = 0;
++  uint64_t simultaneous_exec = 0;
++  uint64_t legacy_wraps=0, first_bad=0, aligned_total=0, aligned_active=0, aligned_both=0;
++  uint64_t raw_total=0, donations=0, grants=0;
++  unsigned prev_md=0, grant=0;
++  unsigned idle=0;
++  LqWatch queue;
++  const uint64_t sample_start = sim.cycle;
+   while (sim.cycle < kMaxCyc && !sim.ram0.tohost_written) {
++    if (!WATCH_LQ(queue,0)) return false;
++    const auto commit_before=sim.dut.c0_commit_ctr_o;
++    const unsigned md = OBS_MD;
++    const uint32_t before_grants = OBS_GRANTS;
++    const auto donor_before = sim.dut.c1_donor_exec_cnt_o;
++    const auto wb_before = sim.dut.c1_donor_wb_cnt_o;
++    const auto local_before = sim.dut.c0_local_exec_cnt_o;
+     sim.Step();
+-  }
++    const bool did_exec = sim.dut.c1_donor_exec_cnt_o != donor_before;
++    idle = (sim.dut.c0_commit_ctr_o == commit_before) ? idle+1 : 0;
++    if (idle==16384 || sim.ram0.tohost_written) queue.report(0);
++    if (idle==16384 && !std::getenv("MOSAIC_REVIEW_FULL_TIMEOUT")) return false;
++    const unsigned inc = uint32_t(sim.dut.c0_local_exec_cnt_o-local_before);
++    // Reconstruct the next increment directly from the 32-bit IQ counters.
++    const uint32_t next_grant = OBS_GRANTS - before_grants;
++    if (inc != grant - prev_md || grant < prev_md ||
++        next_grant < md || next_grant > 4) {
++      std::fprintf(stderr,"Unexpected grant/transfer observation at %llu: %u %u %u %u %u\n",
++        (unsigned long long)sim.cycle, inc, grant, md, prev_md, next_grant);
++      return false;
++    }
++    // Counterfactual only: how often the pre-fix debit would wrap.
++    if (grant < md) {
++      ++legacy_wraps;
++      if (!first_bad) first_bad = sim.cycle;
++    }
++    grants += grant;
++    donations += md;
++    raw_total += inc;
++    aligned_total += grant - prev_md;
++    aligned_active += grant != prev_md;
++    aligned_both += did_exec && grant != prev_md;
++    prev_md = md;
++    grant = next_grant;
++    donor_active += did_exec;
++    donor_writeback += sim.dut.c1_donor_wb_cnt_o != wb_before;
++    simultaneous_exec += did_exec && sim.dut.c0_local_exec_cnt_o != local_before;
++    const unsigned retired = __builtin_popcount(sim.dut.c0_ev_valid_o);
++    if (retired >= retire_histogram.size()) return false;
++    ++retire_histogram[retired];
++  }
++  std::printf("OBS %s %s %llu %llu %llu %llu", spec.name.c_str(), config_id.c_str(),
++              (unsigned long long)(sim.cycle - sample_start), (unsigned long long)donor_active,
++              (unsigned long long)donor_writeback, (unsigned long long)simultaneous_exec);
++  for (const auto count : retire_histogram) std::printf(" %llu", (unsigned long long)count);
++  std::puts("");
++  if (prev_md || raw_total != aligned_total ||
++      aligned_total+donations != grants) return false;
++  std::cout << "ALIGN " << spec.name << " " << grants << " " << donations << " "
++            << raw_total << " " << aligned_total << " " << legacy_wraps << " "
++            << first_bad << " " << aligned_active << " " << aligned_both << std::endl;
+   if (!sim.ram0.tohost_written || sim.ram0.tohost_val != 1) {
+     std::fprintf(stderr, "FAIL [%s/%s]: timeout/tohost=0x%llx pc=0x%llx commits=%u\n",
+                  spec.name.c_str(), config_id.c_str(),
+@@ -1508,42 +1584,17 @@
+   PodProfSim sim;
+   for (const auto& b : benches) {
+     if (!only_bench.empty() && b.name.find(only_bench) == std::string::npos) continue;
+-    if (monolithic_mode) {
+-      TmaProfileRecord r;
+-      if (!RunPodProfilePoint(sim, target_label, b, "monolithic_single_core",
+-                              /*fused_mode=*/false, /*donor_en=*/false,
+-                              /*l0_en=*/false, dmem_latency, &r)) {
+-        return 1;
+-      }
+-      results.push_back(r);
+-      continue;
+-    }
+-    if (!fused_only) {
+-      TmaProfileRecord r_1xw;
+-      if (!RunPodProfilePoint(sim, target_label, b, "1_split_1xW_base",
+-                              /*fused_mode=*/false, /*donor_en=*/true,
+-                              /*l0_en=*/true, dmem_latency, &r_1xw)) {
+-        return 1;
+-      }
+-      results.push_back(r_1xw);
+-    }
+-    TmaProfileRecord r_fused;
+-    if (!RunPodProfilePoint(sim, target_label, b, "4_fused_1x2W_donor_on",
+-                            /*fused_mode=*/true, /*donor_en=*/true,
+-                            /*l0_en=*/true, dmem_latency, &r_fused)) {
+-      return 1;
+-    }
+-    results.push_back(r_fused);
+-
+-    if (include_l0_ablation) {
+-      TmaProfileRecord r_nol0;
+-      if (!RunPodProfilePoint(sim, target_label, b, "5_fused_1x2W_l0_off",
+-                              /*fused_mode=*/true, /*donor_en=*/true,
+-                              /*l0_en=*/false, dmem_latency, &r_nol0)) {
+-        return 1;
+-      }
+-      results.push_back(r_nol0);
+-    }
++    const char* chosen = std::getenv("MOSAIC_REVIEW_MODE");
++    if (!chosen) return 2;
++    const std::string mode(chosen);
++    const bool split = mode == "split";
++    const bool fused_off = mode == "fused_off";
++    const bool l0_off = mode == "fused_no_l0";
++    if (!split && !fused_off && !l0_off && mode != "fused") return 2;
++    TmaProfileRecord sample;
++    if (!RunPodProfilePoint(sim, target_label, b, mode, !split, !fused_off, !l0_off,
++                            dmem_latency, &sample)) return 1;
++    results.push_back(sample);
+   }
+ #else
+   ClusterProfSim sim;

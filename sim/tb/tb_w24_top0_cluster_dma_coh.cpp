@@ -51,6 +51,11 @@
 
 #if defined(TB_MODE_CLUSTER_2C) || defined(TB_MODE_CLUSTER_6C_POD)
 #include "Vw4_cluster_top.h"
+#ifdef W26_NC_AUDIT
+#include "Vw4_cluster_top___024root.h"
+#include <functional>
+#include <tuple>
+#endif
 #else
 #define TB_MODE_UNIT 1
 #include "Vmosaic_l2_coh_dir.h"
@@ -749,6 +754,7 @@ struct AxiTxnLog {
   uint64_t addr;
   uint8_t len;
   uint8_t cache;
+  uint8_t size;
 };
 
 class ClusterSim {
@@ -763,6 +769,11 @@ class ClusterSim {
   int  rd_lat_cnt   = 0;
   int  ar_count     = 0;
   std::vector<AxiTxnLog> axi_log;
+#ifdef W26_NC_AUDIT
+  // A separate, lane-aware device can claim the single outstanding read
+  // and/or write channel. Ordinary bursts remain on the original RAM.
+  std::function<void(bool&, bool&)> device;
+#endif
 
   // Coherent VirtIO Backend (directly attached to cluster DMA/desc/used pins)
   bool virtio_en = false;
@@ -871,7 +882,7 @@ class ClusterSim {
       uint64_t beat_addr = (ar_burst_ == 2)
           ? ((ar_addr_ & ~63ULL) | (((ar_addr_ + static_cast<uint64_t>(ar_beat_) * 8ULL)) & 63ULL))
           : (ar_addr_ + static_cast<uint64_t>(ar_beat_) * 8ULL);
-      dut->m_axi_rdata_i = RamRead64(beat_addr);
+      dut->m_axi_rdata_i = RamRead64(beat_addr & ~7ULL);
       dut->m_axi_rlast_i = (ar_beat_ == ar_len_) ? 1 : 0;
     } else {
       dut->m_axi_rdata_i = 0;
@@ -898,25 +909,31 @@ class ClusterSim {
     dut->clk_i = 0;
     dut->eval();
 
+    bool device_read = false, device_write = false;
+#ifdef W26_NC_AUDIT
+    if (device) device(device_read, device_write);
+#endif
     // Sample master requests prior to rising edge
-    bool ar_fire = dut->m_axi_arvalid_o && dut->m_axi_arready_i;
+    const uint8_t ar_size = dut->m_axi_arsize_o;
+    const uint8_t aw_size = dut->m_axi_awsize_o;
+    bool ar_fire = !device_read && dut->m_axi_arvalid_o && dut->m_axi_arready_i;
     uint64_t ar_addr_n = dut->m_axi_araddr_o;
     uint8_t ar_len_n   = dut->m_axi_arlen_o;
     uint8_t ar_burst_n = dut->m_axi_arburst_o;
     uint8_t ar_id_n    = dut->m_axi_arid_o;
     uint8_t ar_cache_n = dut->m_axi_arcache_o;
-    bool r_fire = dut->m_axi_rvalid_i && dut->m_axi_rready_o;
+    bool r_fire = !device_read && dut->m_axi_rvalid_i && dut->m_axi_rready_o;
 
-    bool aw_fire = dut->m_axi_awvalid_o && dut->m_axi_awready_i;
+    bool aw_fire = !device_write && dut->m_axi_awvalid_o && dut->m_axi_awready_i;
     uint64_t aw_addr_n = dut->m_axi_awaddr_o;
     uint8_t aw_len_n   = dut->m_axi_awlen_o;
     uint8_t aw_id_n    = dut->m_axi_awid_o;
     uint8_t aw_cache_n = dut->m_axi_awcache_o;
-    bool w_fire = dut->m_axi_wvalid_o && dut->m_axi_wready_i;
+    bool w_fire = !device_write && dut->m_axi_wvalid_o && dut->m_axi_wready_i;
     uint64_t w_data_n = dut->m_axi_wdata_o;
     uint8_t w_strb_n  = dut->m_axi_wstrb_o;
     bool w_last_n     = dut->m_axi_wlast_o;
-    bool b_fire = dut->m_axi_bvalid_i && dut->m_axi_bready_o;
+    bool b_fire = !device_write && dut->m_axi_bvalid_i && dut->m_axi_bready_o;
 
     bool v_dma_fire = dut->virtio_dma_req_valid_o && dut->virtio_dma_req_ready_i;
     bool v_dma_we   = dut->virtio_dma_req_we_o;
@@ -948,7 +965,7 @@ class ClusterSim {
       ar_beat_   = 0;
       ++ar_count;
       rd_lat_cnt = (extra_rd_lat > 0 && (ar_count % 4 == 0)) ? extra_rd_lat : 0;
-      axi_log.push_back({false, ar_addr_n, ar_len_n, ar_cache_n});
+      axi_log.push_back({false, ar_addr_n, ar_len_n, ar_cache_n, ar_size});
     }
     if (b_fire) b_valid_ = false;
     if (aw_fire) {
@@ -957,10 +974,10 @@ class ClusterSim {
       aw_len_    = aw_len_n;
       aw_id_     = aw_id_n;
       aw_beat_   = 0;
-      axi_log.push_back({true, aw_addr_n, aw_len_n, aw_cache_n});
+      axi_log.push_back({true, aw_addr_n, aw_len_n, aw_cache_n, aw_size});
     }
     if (w_fire) {
-      RamWrite64(aw_addr_ + static_cast<uint64_t>(aw_beat_) * 8ULL, w_data_n, w_strb_n);
+      RamWrite64((aw_addr_ & ~7ULL) + static_cast<uint64_t>(aw_beat_) * 8ULL, w_data_n, w_strb_n);
       if (w_last_n) { aw_active_ = false; b_valid_ = true; }
       else ++aw_beat_;
     }
@@ -1697,9 +1714,15 @@ void RunT9CoherentVirtioAndSvpbmt(ClusterSim& sim) {
   b.W(RvBuf::Sd(T0, S2, 0));
   b.W(RvBuf::Ld(A3, S2, 0));
 
-  // Report XOR of (A1 ^ A2 ^ A3) to mailbox0
+  sim.RamWrite64(kPaNc + 8, 0x1111222233334444ULL);
+  sim.RamWrite64(kPaIo + 8, 0x5555666677778888ULL);
+  b.W(RvBuf::Lwu(A4, S0, 12));
+  b.W(RvBuf::Lbu(A5, S1, 11));
+  // Include both narrow loads in the architectural signature.
   b.W(RvBuf::Xor(T2, A1, A2));
   b.W(RvBuf::Xor(T2, T2, A3));
+  b.W(RvBuf::Xor(T2, T2, A4));
+  b.W(RvBuf::Xor(T2, T2, A5));
   b.Li32(T5, 0x10020060U);
   b.W(RvBuf::Sd(T2, T5, 0));
   b.W(RvBuf::Jal(X0, 0));
@@ -1725,7 +1748,8 @@ void RunT9CoherentVirtioAndSvpbmt(ClusterSim& sim) {
           "P0-18a: Core 0 observed VirtIO DMA WRITE status=0, used.idx=1, & sector 0 data (0 l2_evict_line!)");
 
   // Verify Part B (Svpbmt NC/IO L2 bypass & exact AXI4 AxCACHE / AxLEN!)
-  const uint64_t kExpXor = 0x1111222233334444ULL ^ 0x5555666677778888ULL ^ 0x9999AAAABBBBCCCCULL;
+  const uint64_t kExpXor = 0x1111222233334444ULL ^ 0x5555666677778888ULL ^ 0x9999AAAABBBBCCCCULL ^
+                           0x11112222ULL ^ 0x77ULL;
   CheckEq(sim.dut->mailbox0_o, kExpXor, "P0-18b: Svpbmt NC/IO/PMA data round-trip exact");
 
   bool saw_nc_wr = false, saw_nc_rd = false, saw_io_wr = false, saw_io_rd = false, saw_pma_rd = false;
@@ -1736,6 +1760,23 @@ void RunT9CoherentVirtioAndSvpbmt(ClusterSim& sim) {
     if (t.addr == kPaIo && !t.is_wr && t.cache == 0x0 && t.len == 0) saw_io_rd = true;
     if ((t.addr & ~63ULL) == kPaPma && !t.is_wr && t.cache == 0xF)   saw_pma_rd = true;
   }
+  auto check_read = [&](const char* name, uint64_t addr, uint8_t size, uint8_t cache) {
+    unsigned observed = 0;
+    unsigned matching = 0;
+    for (const auto& t : sim.axi_log) {
+      if (t.is_wr || (t.addr >> 3) != (addr >> 3)) continue;
+      ++observed;
+      matching += (t.addr == addr && t.size == size && t.len == 0 && t.cache == cache);
+      std::printf("%s AR addr=0x%llx size=%u len=%u cache=%u\n", name,
+                  static_cast<unsigned long long>(t.addr), t.size, t.len, t.cache);
+    }
+    Check(observed == 1 && matching == 1, std::string(name) + " exact narrow AXI transfer");
+  };
+  std::printf("mailbox=0x%016llx expected=0x%016llx\n",
+              static_cast<unsigned long long>(sim.dut->mailbox0_o),
+              static_cast<unsigned long long>(kExpXor));
+  check_read("NC LWU", kPaNc + 12, 2, 2);
+  check_read("IO LBU", kPaIo + 11, 0, 0);
   Check(saw_nc_wr && saw_nc_rd, "P0-18b: Svpbmt NC emitted exact AxCACHE=4'b0010, AxLEN=0 (L2 bypassed)");
   Check(saw_io_wr && saw_io_rd, "P0-18b: Svpbmt IO emitted exact AxCACHE=4'b0000, AxLEN=0 (L2 bypassed)");
   Check(saw_pma_rd, "P0-18b: Svpbmt PMA emitted AxCACHE=4'b1111 via L2");
@@ -1889,6 +1930,9 @@ void RunT11ExtSnoopAndSentinelParity(ClusterSim& sim) {
         "P2-1b: real L2 PRCT parity fault tripped sentinel_cause_mask[5] & cluster_bus_clamp_o=1");
 }
 
+#ifdef W26_NC_AUDIT
+#include "w26_nc_io.hpp"
+#endif
 #endif // TB_MODE_CLUSTER_2C
 
 #ifdef TB_MODE_CLUSTER_6C_POD
@@ -2030,6 +2074,14 @@ int main(int argc, char** argv) {
   std::printf(" MosaicRV Track R12 Directed Closure Suite [LIVE 2C/2B w4_cluster_top]\n");
   std::printf("==========================================================================\n");
   ClusterSim sim;
+  if (argc == 2 && std::string(argv[1]) == "--pbmt-width") {
+    RunT9CoherentVirtioAndSvpbmt(sim);
+    std::printf("T9 %d passed, %d failed\n", g_pass, g_fail);
+    return g_fail ? 1 : 0;
+  }
+#ifdef W26_NC_AUDIT
+  if (argc == 2) return RunNcAudit(sim, argv[1]);
+#endif
   RunT4ImemDirtyConflict(sim);
   RunT5WbOnlyAndRedirty(sim);
   RunT6WatchdogSafety(sim);

@@ -57,7 +57,7 @@ def check_pod_plan(profile: str, profile_id: int, temp: pathlib.Path) -> None:
     assert shell.returncode == 0, shell.stderr
     identity = json.loads((AWS_F2_DIR / "build" / ("profile_" + profile) / "sku_identity.json").read_text())
     expected = identity["hw_cfg_hash64_hex"][2:]
-    assert identity["cl_profile_id"] == profile_id and expected != "75b80555d788dd1f"
+    assert identity["cl_profile_id"] == profile_id and expected != "5bb15599ff778996"
     env_line = next(s for s in shell.stdout.splitlines() if s.startswith("DRY_RUN_ENV:"))
     assert f"CL_PROFILE_ID={profile_id} " in env_line and f"EXPECTED_CFG_HASH=0x{expected} " in env_line, env_line
     probe = temp / "inspect_plan.tcl"
@@ -118,7 +118,7 @@ def main() -> int:
         assert "--cl A1" not in cmd and "-cl A1" not in cmd, f"BAD --cl <recipe> flag: {cmd}"
         assert "CL_PROFILE=W4_STD_PROD" in env, env
         assert "CL_PROFILE_ID=0" in env, env
-        assert "EXPECTED_CFG_HASH=0x75b80555d788dd1f" in env, env
+        assert "EXPECTED_CFG_HASH=0x5bb15599ff778996" in env, env
         assert "CL_GIT_SHA=0x00000000" not in env, f"stale/zero GIT_SHA: {env}"
         assert "62cb4357" not in env.lower(), f"stale 62cb4357 GIT_SHA: {env}"
 
@@ -146,7 +146,7 @@ def main() -> int:
         assert "--aws_clk_gen" in cmd2, cmd2
         assert "CL_PROFILE=W4_F2_BRINGUP" in env2, env2
         assert "CL_PROFILE_ID=1" in env2, env2
-        assert "EXPECTED_CFG_HASH=0x75b80555d788dd1f" not in env2, (
+        assert "EXPECTED_CFG_HASH=0x5bb15599ff778996" not in env2, (
             f"W4_F2_BRINGUP must NOT reuse W4_STD_PROD hash: {env2}"
         )
         for name, profile_id in (("W4_POD_F2", 2), ("W8_POD_F2", 3)):

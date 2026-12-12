@@ -155,10 +155,22 @@ module w2_pod_top #(
     output logic                 l0_s1_req_hit_o,
 
     // ----------------------------------------- Pre-Publication Gated Store Bus
+    // Authoritative product-boundary DCLS-gated side-effect port (POD-02):
+    //   - In LOCKSTEP (`ext_store_auth_active_o == 1`), raw Slice 0/1 DMEM store
+    //     writes are suppressed at the product boundary; external devices and
+    //     memory MUST commit side effects exclusively on `ext_store_valid_o &&
+    //     ext_store_ready_i`.
+    //   - Supports arbitrary downstream backpressure (`ext_store_ready_i`) via an
+    //     internal 4-entry verified publication FIFO with combinational fault clamp.
     output logic                 ext_store_valid_o,
+    input  logic                 ext_store_ready_i     = 1'b1,
     output logic [XLEN-1:0]      ext_store_addr_o,
     output logic [XLEN-1:0]      ext_store_data_o,
     output logic [7:0]           ext_store_strb_o,
+    output logic                 ext_store_auth_active_o,
+    output logic [31:0]          dcls_raw_store_escape_o,
+    output logic [7:0]           pending_obligations_o,
+    output logic                 s1_fused_parked_o,
 
     // ------------------------------------ Product ID, Tri-Mode & Safety Status
     output logic [31:0]          product_id_o,
@@ -234,6 +246,50 @@ module w2_pod_top #(
   logic        irq_mask_w, l0_flash_inv_w, l0_snoop_en_w;
   logic        pred_clear_w, proto_reject_w;
   logic [1:0]  state_mode_w;
+  logic        vpu_busy_w;
+
+  // Controller pre-publication store output (fed into POD-02 backpressure-safe FIFO)
+  logic        ctrl_ext_st_v_w;
+  logic [XLEN-1:0] ctrl_ext_st_a_w, ctrl_ext_st_d_w;
+  logic [7:0]  ctrl_ext_st_s_w;
+
+  // POD-02 / POD-03 live obligation & lockstep store-hold tracking
+  logic        s0_imem_pend_q, s0_dmem_pend_q, s0_vpu_pend_q;
+  logic        s1_imem_pend_q, s1_dmem_pend_q, s1_vpu_pend_q;
+  logic        lockstep_st_ack_q;
+  logic [2:0]  lockstep_st_inflight_q;
+  logic [2:0]  auth_st_cnt_q;
+  logic        in_lockstep_c;
+  logic        s0_eff_inflight_c, s1_eff_inflight_c;
+  logic [7:0]  pending_obligations_c;
+  logic        pre_trans_hold_c;
+  logic        s1_fused_park_c;
+
+  wire auth_st_pend_c = (auth_st_cnt_q != 3'd0) || (lockstep_st_inflight_q != 3'd0) || lockstep_st_ack_q;
+  assign s0_eff_inflight_c = s0_inflight_w || s0_imem_pend_q || s0_dmem_pend_q || s0_vpu_pend_q ||
+                             (in_lockstep_c && auth_st_pend_c);
+  assign s1_eff_inflight_c = s1_inflight_w || s1_imem_pend_q || s1_dmem_pend_q || s1_vpu_pend_q;
+  assign pending_obligations_c = {7'd0, s0_imem_pend_q} + {7'd0, s0_dmem_pend_q} + {7'd0, s0_vpu_pend_q} +
+                                 {7'd0, s1_imem_pend_q} + {7'd0, s1_dmem_pend_q} + {7'd0, s1_vpu_pend_q} +
+                                 {7'd0, s0_inflight_w}  + {7'd0, s1_inflight_w}  + {7'd0, vpu_busy_w}     +
+                                 {5'd0, auth_st_cnt_q}  + {5'd0, lockstep_st_inflight_q};
+  assign pending_obligations_o = pending_obligations_c;
+
+  // Pre-transition drain hold (POD-03): when SPLIT receives a cooperative FUSED
+  // or LOCKSTEP request while obligations are still draining, halt new fetches
+  // on both slices so all in-flight LSU/VPU/IMEM ops finish cleanly to zero.
+  assign pre_trans_hold_c = (state_mode_w == 2'd0) && (fusion_state_o == 3'd0) &&
+                            ((fuse_req_i && sw_coop_ack_i) || lockstep_req_i) &&
+                            (pending_obligations_c != 8'd0);
+  // FUSED residency park (POD-03): keep Slice 1 parked throughout FUSED mode
+  // (`FS_DRAIN_EXPORT`, `FS_FUSED_RUN`, `FS_SPLIT_DRAIN`) so it never issues
+  // new fetches or hits the disabled FUSED Slice-1 VPU port, preserving full
+  // architectural PC/GPR/VRF state to resume retiring after FUSED -> SPLIT.
+  assign s1_fused_park_c   = (state_mode_w == 2'd1);
+  assign s1_fused_parked_o = s1_fused_park_c && !s1_eff_inflight_c;
+
+  // POD-02: Local lockstep store ack merges into pod_dmem_rsp_v_i (auto-staggered to S1!)
+  wire pod_dmem_rsp_v_eff_c = s0_dmem_rsp_valid_i || (in_lockstep_c && lockstep_st_ack_q);
 
   mosaic_trimode_dcls_ctrl #(
       .TIME_SKEW (DCLS_TIME_SKEW),
@@ -250,17 +306,17 @@ module w2_pod_top #(
       .lockstep_exit_req_i   (lockstep_exit_req_i),
       .lockstep_hard_lock_i  (lockstep_hard_lock_i),
       .sw_coop_ack_i         (sw_coop_ack_i),
-      .pending_obligations_i (8'd0),
+      .pending_obligations_i (pending_obligations_c),
       .h0_asid_i             (16'd0),
       .h1_asid_i             (16'd0),
-      .s0_inflight_busy_i    (s0_inflight_w),
-      .s1_inflight_busy_i    (s1_inflight_w),
+      .s0_inflight_busy_i    (s0_eff_inflight_c),
+      .s1_inflight_busy_i    (s1_eff_inflight_c),
       .sync_state_done_i     (1'b1),
       .pod_irq_vec_i         (pod_irq_vec_i),
       .pod_mtime_i           (pod_mtime_i),
       .pod_imem_rsp_v_i      (s0_imem_rsp_valid_i),
       .pod_imem_rsp_data_i   (s0_imem_rsp_rdata_i),
-      .pod_dmem_rsp_v_i      (s0_dmem_rsp_valid_i),
+      .pod_dmem_rsp_v_i      (pod_dmem_rsp_v_eff_c),
       .pod_dmem_rsp_data_i   (s0_dmem_rsp_rdata_i),
       .s0_irq_vec_o          (s0_irq_w),
       .s0_mtime_o            (s0_mtime_w),
@@ -311,10 +367,10 @@ module w2_pod_top #(
       .inj_err_i             (dcls_inj_err_i),
       .inj_field_sel_i       (dcls_inj_field_sel_i),
       .inj_fsm_seu_i         (dcls_inj_fsm_seu_i),
-      .ext_store_valid_o     (ext_store_valid_o),
-      .ext_store_addr_o      (ext_store_addr_o),
-      .ext_store_data_o      (ext_store_data_o),
-      .ext_store_strb_o      (ext_store_strb_o),
+      .ext_store_valid_o     (ctrl_ext_st_v_w),
+      .ext_store_addr_o      (ctrl_ext_st_a_w),
+      .ext_store_data_o      (ctrl_ext_st_d_w),
+      .ext_store_strb_o      (ctrl_ext_st_s_w),
       .fsm_state_code_o      (dcls_fsm_state_code_o),
       .legacy_fusion_state_o (fusion_state_o),
       .active_mode_o         (state_mode_w),
@@ -351,16 +407,134 @@ module w2_pod_top #(
   logic rst_sync_n_c;
   assign rst_sync_n_c = rst_sync_q[1];
 
-  // Track escaped external stores under safety clamp (must remain strictly 0!)
+  // =========================================================================
+  // 1b. POD-02 Backpressure-Safe DCLS-Authorized Side-Effect Publication Port
+  //     & Raw Lockstep DMEM Store Suppression + POD-03 Obligation Trackers
+  // =========================================================================
+  assign in_lockstep_c           = l0_lockstep_mode_o && !pred_clear_w;
+  assign ext_store_auth_active_o = in_lockstep_c;
+
+  logic            auth_st_clamped_c;
+  logic            auth_st_enq_c, auth_st_bypass_c, auth_st_push_c, auth_st_pop_c;
+  logic [XLEN-1:0] auth_st_addr_q [0:3];
+  logic [XLEN-1:0] auth_st_data_q [0:3];
+  logic [7:0]      auth_st_strb_q [0:3];
+  logic [1:0]      auth_st_wr_q, auth_st_rd_q;
+
+  assign auth_st_clamped_c = dcls_bus_clamp_o || dcls_safe_fault_o;
+  assign auth_st_enq_c     = ctrl_ext_st_v_w && !auth_st_clamped_c;
+  assign auth_st_bypass_c  = (auth_st_cnt_q == 3'd0) && auth_st_enq_c;
+
+  assign ext_store_valid_o = !auth_st_clamped_c && ((auth_st_cnt_q != 3'd0) || auth_st_enq_c);
+  assign ext_store_addr_o  = (auth_st_cnt_q != 3'd0) ? auth_st_addr_q[auth_st_rd_q] : ctrl_ext_st_a_w;
+  assign ext_store_data_o  = (auth_st_cnt_q != 3'd0) ? auth_st_data_q[auth_st_rd_q] : ctrl_ext_st_d_w;
+  assign ext_store_strb_o  = (auth_st_cnt_q != 3'd0) ? auth_st_strb_q[auth_st_rd_q] : ctrl_ext_st_s_w;
+
+  assign auth_st_push_c    = auth_st_enq_c && !(auth_st_bypass_c && ext_store_ready_i) && (auth_st_cnt_q < 3'd4);
+  assign auth_st_pop_c     = !auth_st_clamped_c && (auth_st_cnt_q != 3'd0) && ext_store_ready_i;
+
+  // Internal per-slice master request wires prior to product-boundary POD-02 gating
+  logic s0_imem_req_v_int_w, s0_dmem_req_v_int_w, s0_dmem_req_we_int_w;
+  logic s1_imem_req_v_int_w, s1_dmem_req_v_int_w, s1_dmem_req_we_int_w;
+
+  wire ls_st_can_accept_c = !lockstep_st_ack_q && (lockstep_st_inflight_q < 3'd3) && (auth_st_cnt_q < 3'd3);
+  wire ls_ld_can_issue_c  = (lockstep_st_inflight_q == 3'd0) && (auth_st_cnt_q == 3'd0);
+
+  logic s0_dmem_req_ready_int_c;
+  logic ls_st_local_acc_c;
+
+  assign s0_imem_req_valid_o = s0_imem_req_v_int_w && !auth_st_clamped_c;
+`ifdef MOSAIC_W2_POD_MUTANT_RAW_STORE_ESCAPE
+  // NEGATIVE CONTROL MUTANT (POD-02): leaks raw unverified Slice 0 DMEM stores in LOCKSTEP!
+  assign s0_dmem_req_valid_o     = s0_dmem_req_v_int_w;
+  assign s0_dmem_req_we_o        = s0_dmem_req_we_int_w;
+  assign s0_dmem_req_ready_int_c = s0_dmem_req_ready_i;
+  assign ls_st_local_acc_c       = 1'b0;
+`else
+  assign s0_dmem_req_valid_o     = auth_st_clamped_c ? 1'b0
+                                 : (in_lockstep_c
+                                    ? (s0_dmem_req_v_int_w && !s0_dmem_req_we_int_w && ls_ld_can_issue_c)
+                                    : s0_dmem_req_v_int_w);
+  assign s0_dmem_req_we_o        = (auth_st_clamped_c || in_lockstep_c) ? 1'b0 : s0_dmem_req_we_int_w;
+  assign s0_dmem_req_ready_int_c = auth_st_clamped_c ? 1'b0
+                                 : (in_lockstep_c
+                                    ? (s0_dmem_req_we_int_w ? ls_st_can_accept_c : (ls_ld_can_issue_c && s0_dmem_req_ready_i))
+                                    : s0_dmem_req_ready_i);
+  assign ls_st_local_acc_c       = in_lockstep_c && !auth_st_clamped_c &&
+                                   s0_dmem_req_v_int_w && s0_dmem_req_we_int_w && ls_st_can_accept_c;
+`endif
+
+  // Slice 1 is shadow-checked in LOCKSTEP and parked in FUSED -> suppress raw external bus reqs in LOCKSTEP/FAULT
+  assign s1_imem_req_valid_o = (in_lockstep_c || auth_st_clamped_c) ? 1'b0 : s1_imem_req_v_int_w;
+  assign s1_dmem_req_valid_o = (in_lockstep_c || auth_st_clamped_c) ? 1'b0 : s1_dmem_req_v_int_w;
+  assign s1_dmem_req_we_o    = (in_lockstep_c || auth_st_clamped_c) ? 1'b0 : s1_dmem_req_we_int_w;
+
+  wire ls_st_pub_done_c = in_lockstep_c && ext_store_valid_o && ext_store_ready_i;
+
+  // Track escaped external stores under safety clamp & raw lockstep DMEM store escapes (must remain 0!)
   logic [31:0] escaped_stores_q;
-  always_ff @(posedge clk_i) begin : ff_escaped_monitor
+  logic [31:0] raw_store_escape_q;
+  always_ff @(posedge clk_i) begin : ff_escaped_and_auth_fifo
     if (!rst_sync_n_c) begin
-      escaped_stores_q <= 32'd0;
-    end else if (dcls_bus_clamp_o && ext_store_valid_o) begin
-      escaped_stores_q <= escaped_stores_q + 32'd1;
+      escaped_stores_q       <= 32'd0;
+      raw_store_escape_q     <= 32'd0;
+      auth_st_wr_q           <= 2'd0;
+      auth_st_rd_q           <= 2'd0;
+      auth_st_cnt_q          <= 3'd0;
+      lockstep_st_ack_q      <= 1'b0;
+      lockstep_st_inflight_q <= 3'd0;
+      for (int unsigned k = 0; k < 4; k = k + 1) begin
+        auth_st_addr_q[k] <= '0;
+        auth_st_data_q[k] <= '0;
+        auth_st_strb_q[k] <= 8'd0;
+      end
+    end else begin
+      if (dcls_bus_clamp_o && ext_store_valid_o) begin
+        escaped_stores_q <= escaped_stores_q + 32'd1;
+      end
+      if ((in_lockstep_c || auth_st_clamped_c) &&
+          ((s0_dmem_req_valid_o && s0_dmem_req_we_o) ||
+           (s1_dmem_req_valid_o && s1_dmem_req_we_o))) begin
+        raw_store_escape_q <= raw_store_escape_q + 32'd1;
+      end
+
+      if (auth_st_clamped_c) begin
+        auth_st_wr_q           <= 2'd0;
+        auth_st_rd_q           <= 2'd0;
+        auth_st_cnt_q          <= 3'd0;
+        lockstep_st_ack_q      <= 1'b0;
+        lockstep_st_inflight_q <= 3'd0;
+      end else begin
+        if (auth_st_push_c) begin
+          auth_st_addr_q[auth_st_wr_q] <= ctrl_ext_st_a_w;
+          auth_st_data_q[auth_st_wr_q] <= ctrl_ext_st_d_w;
+          auth_st_strb_q[auth_st_wr_q] <= ctrl_ext_st_s_w;
+          auth_st_wr_q                 <= auth_st_wr_q + 2'd1;
+        end
+        if (auth_st_pop_c) begin
+          auth_st_rd_q <= auth_st_rd_q + 2'd1;
+        end
+        case ({auth_st_push_c, auth_st_pop_c})
+          2'b10:   auth_st_cnt_q <= auth_st_cnt_q + 3'd1;
+          2'b01:   auth_st_cnt_q <= auth_st_cnt_q - 3'd1;
+          default: ;
+        endcase
+
+        lockstep_st_ack_q <= ls_st_local_acc_c;
+        if (!in_lockstep_c) begin
+          lockstep_st_inflight_q <= 3'd0;
+        end else begin
+          case ({ls_st_local_acc_c, ls_st_pub_done_c})
+            2'b10:   if (lockstep_st_inflight_q < 3'd7) lockstep_st_inflight_q <= lockstep_st_inflight_q + 3'd1;
+            2'b01:   if (lockstep_st_inflight_q > 3'd0) lockstep_st_inflight_q <= lockstep_st_inflight_q - 3'd1;
+            default: ;
+          endcase
+        end
+      end
     end
   end
-  assign dcls_escaped_stores_o = escaped_stores_q;
+  assign dcls_escaped_stores_o   = escaped_stores_q;
+  assign dcls_raw_store_escape_o = raw_store_escape_q;
 
   // =========================================================================
   // 2. Two Lean `W1` MCU Slices (Symmetric `Chimera-Nano`, External Shared VPU)
@@ -392,9 +566,6 @@ module w2_pod_top #(
   // LOCKSTEP_SYNC first holds new admissions and drains the old independent
   // slices. Their last memory/VPU responses still belong to SPLIT. The
   // controller begins staggered uarch resets only after both slices are idle.
-  logic in_lockstep_c;
-  assign in_lockstep_c = l0_lockstep_mode_o && !pred_clear_w;
-
   logic        s0_eff_imem_rsp_v_c, s1_eff_imem_rsp_v_c;
   logic [63:0] s0_eff_imem_rsp_d_c, s1_eff_imem_rsp_d_c;
   logic        s0_eff_dmem_rsp_v_c, s1_eff_dmem_rsp_v_c;
@@ -409,6 +580,53 @@ module w2_pod_top #(
   assign s1_eff_imem_rsp_d_c = in_lockstep_c ? s1_imem_rsp_d_dcls_w : s1_imem_rsp_rdata_i;
   assign s1_eff_dmem_rsp_v_c = in_lockstep_c ? s1_dmem_rsp_v_dcls_w : s1_dmem_rsp_valid_i;
   assign s1_eff_dmem_rsp_d_c = in_lockstep_c ? s1_dmem_rsp_d_dcls_w : s1_dmem_rsp_rdata_i;
+
+  // POD-03: Track exact outstanding per-slice IMEM, DMEM, and Shared-VPU obligations
+  logic vpu_flush_c;
+  always_ff @(posedge clk_i) begin : ff_pod_obligations
+    if (!rst_sync_n_c) begin
+      s0_imem_pend_q <= 1'b0;
+      s0_dmem_pend_q <= 1'b0;
+      s0_vpu_pend_q  <= 1'b0;
+      s1_imem_pend_q <= 1'b0;
+      s1_dmem_pend_q <= 1'b0;
+      s1_vpu_pend_q  <= 1'b0;
+    end else begin
+      if (s0_uarch_rst_w || auth_st_clamped_c) begin
+        s0_imem_pend_q <= 1'b0;
+        s0_dmem_pend_q <= 1'b0;
+        s0_vpu_pend_q  <= 1'b0;
+      end else begin
+        if (s0_imem_req_valid_o && s0_imem_req_ready_i)      s0_imem_pend_q <= 1'b1;
+        else if (s0_eff_imem_rsp_v_c)                        s0_imem_pend_q <= 1'b0;
+
+        if ((s0_dmem_req_valid_o && s0_dmem_req_ready_i) || ls_st_local_acc_c) s0_dmem_pend_q <= 1'b1;
+        else if (s0_eff_dmem_rsp_v_c)                                          s0_dmem_pend_q <= 1'b0;
+
+        if (vpu_flush_c)                                     s0_vpu_pend_q <= 1'b0;
+        else if (s0_vpu_req_v_w && s0_vpu_req_r_w)           s0_vpu_pend_q <= 1'b1;
+        else if (s0_vpu_rsp_v_w && s0_vpu_rsp_r_w)           s0_vpu_pend_q <= 1'b0;
+      end
+
+      if (s1_uarch_rst_w || auth_st_clamped_c) begin
+        s1_imem_pend_q <= 1'b0;
+        s1_dmem_pend_q <= 1'b0;
+        s1_vpu_pend_q  <= 1'b0;
+      end else begin
+        if (in_lockstep_c)                                   s1_imem_pend_q <= 1'b0;
+        else if (s1_imem_req_valid_o && s1_imem_req_ready_i) s1_imem_pend_q <= 1'b1;
+        else if (s1_eff_imem_rsp_v_c)                        s1_imem_pend_q <= 1'b0;
+
+        if (in_lockstep_c)                                   s1_dmem_pend_q <= 1'b0;
+        else if (s1_dmem_req_valid_o && s1_dmem_req_ready_i) s1_dmem_pend_q <= 1'b1;
+        else if (s1_eff_dmem_rsp_v_c)                        s1_dmem_pend_q <= 1'b0;
+
+        if (vpu_flush_c)                                     s1_vpu_pend_q <= 1'b0;
+        else if (s1_vpu_req_v_w && s1_vpu_req_r_w)           s1_vpu_pend_q <= 1'b1;
+        else if (s1_vpu_rsp_v_w && s1_vpu_rsp_r_w)           s1_vpu_pend_q <= 1'b0;
+      end
+    end
+  end
 
   /* verilator lint_off PINCONNECTEMPTY */
   w1_chimera_mcu_top #(
@@ -427,16 +645,16 @@ module w2_pod_top #(
       .clk_i                 (clk_i),
       .rst_ni                (rst_sync_n_c && !s0_uarch_rst_w),
       .dft_scan_en_i         (dft_scan_en_i),
-      .admit_hold_i          (s0_admit_hold_w || dcls_safe_fault_o),
-      .imem_req_valid_o      (s0_imem_req_valid_o),
-      .imem_req_ready_i      (s0_imem_req_ready_i),
+      .admit_hold_i          (s0_admit_hold_w || pre_trans_hold_c || dcls_safe_fault_o),
+      .imem_req_valid_o      (s0_imem_req_v_int_w),
+      .imem_req_ready_i      (s0_imem_req_ready_i && !auth_st_clamped_c),
       .imem_req_addr_o       (s0_imem_req_addr_o),
       .imem_rsp_valid_i      (s0_eff_imem_rsp_v_c),
       .imem_rsp_rdata_i      (s0_eff_imem_rsp_d_c),
       .imem_rsp_fault_i      (s0_imem_rsp_fault_i),
-      .dmem_req_valid_o      (s0_dmem_req_valid_o),
-      .dmem_req_ready_i      (s0_dmem_req_ready_i),
-      .dmem_req_we_o         (s0_dmem_req_we_o),
+      .dmem_req_valid_o      (s0_dmem_req_v_int_w),
+      .dmem_req_ready_i      (s0_dmem_req_ready_int_c),
+      .dmem_req_we_o         (s0_dmem_req_we_int_w),
       .dmem_req_addr_o       (s0_dmem_req_addr_o),
       .dmem_req_size_o       (s0_dmem_req_size_o),
       .dmem_req_wstrb_o      (s0_dmem_req_wstrb_o),
@@ -540,16 +758,16 @@ module w2_pod_top #(
       .clk_i                 (clk_i),
       .rst_ni                (rst_sync_n_c && !s1_uarch_rst_w),
       .dft_scan_en_i         (dft_scan_en_i),
-      .admit_hold_i          (s1_admit_hold_w || dcls_safe_fault_o),
-      .imem_req_valid_o      (s1_imem_req_valid_o),
-      .imem_req_ready_i      (in_lockstep_c ? 1'b1 : s1_imem_req_ready_i),
+      .admit_hold_i          (s1_admit_hold_w || pre_trans_hold_c || s1_fused_park_c || dcls_safe_fault_o),
+      .imem_req_valid_o      (s1_imem_req_v_int_w),
+      .imem_req_ready_i      (in_lockstep_c ? 1'b1 : (s1_imem_req_ready_i && !auth_st_clamped_c)),
       .imem_req_addr_o       (s1_imem_req_addr_o),
       .imem_rsp_valid_i      (s1_eff_imem_rsp_v_c),
       .imem_rsp_rdata_i      (s1_eff_imem_rsp_d_c),
       .imem_rsp_fault_i      (in_lockstep_c ? 1'b0 : s1_imem_rsp_fault_i),
-      .dmem_req_valid_o      (s1_dmem_req_valid_o),
-      .dmem_req_ready_i      (in_lockstep_c ? 1'b1 : s1_dmem_req_ready_i),
-      .dmem_req_we_o         (s1_dmem_req_we_o),
+      .dmem_req_valid_o      (s1_dmem_req_v_int_w),
+      .dmem_req_ready_i      (in_lockstep_c ? 1'b1 : (s1_dmem_req_ready_i && !auth_st_clamped_c)),
+      .dmem_req_we_o         (s1_dmem_req_we_int_w),
       .dmem_req_addr_o       (s1_dmem_req_addr_o),
       .dmem_req_size_o       (s1_dmem_req_size_o),
       .dmem_req_wstrb_o      (s1_dmem_req_wstrb_o),
@@ -642,7 +860,6 @@ module w2_pod_top #(
   // 3. SINGLE Shared 1x128-bit VLEN=128 Pod VPU (`mosaic_pod_shared_vpu`)
   // =========================================================================
   logic [1:0] vpu_pod_mode_c;
-  logic vpu_flush_c;
   // The comparator keeps seeing LOCKSTEP on its own fault cycle. It clamps
   // the consumers immediately and retains the source for software diagnosis.
   assign vpu_pod_mode_c = pred_clear_w ? 2'd0 : state_mode_w;
@@ -751,7 +968,7 @@ module w2_pod_top #(
       .s1_vxrm_o             (),
       .s1_fflags_o           (),
 
-      .o_busy_o              (),
+      .o_busy_o              (vpu_busy_w),
       .o_rr_turn_o           (),
       .o_s0_grants_o         (vpu_s0_grants_o),
       .o_s1_grants_o         (vpu_s1_grants_o),

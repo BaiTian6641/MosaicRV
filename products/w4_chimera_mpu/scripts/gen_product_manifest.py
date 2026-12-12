@@ -119,6 +119,10 @@ def compute_hw_cfg_hash64(
     enable_aux6_rename: int,
     vec_compact_pipe128: int,
     generate_unconv: int,
+    sync_pred_sram: int = 0,
+    enable_tile_l0: int = 0,
+    btb_entries: int = 128,
+    ras_entries: int = 16,
 ) -> int:
     """Bit-identical Python mirror of w4_chimera_mpu_pkg::w4_compute_cfg_hash64."""
     w0 = (
@@ -161,8 +165,14 @@ def compute_hw_cfg_hash64(
         | ((core_threads & 0xFF) << 16)
         | flags
     )
+    w4 = (
+        ((btb_entries & 0xFFFF) << 48)
+        | ((ras_entries & 0xFF) << 40)
+        | ((enable_tile_l0 & 1) << 1)
+        | (sync_pred_sram & 1)
+    )
     h = 0x57344D5043464731  # "W4MPCFG1"
-    for w in (w0, w1, w2, w3):
+    for w in (w0, w1, w2, w3, w4):
         h = _w4_mix64(h, w)
     return h
 
@@ -194,10 +204,18 @@ def enrich_misa_reset(base_misa: int, sku_cfg: dict) -> int:
     return misa
 
 
-def build_p3_geometry_from_sku(sku_name: str, sku_cfg: dict, sq_override: int | None) -> dict:
+def build_p3_geometry_from_sku(
+    sku_name: str,
+    sku_cfg: dict,
+    sq_override: int | None,
+    btb_override: int | None = None,
+    ras_override: int | None = None,
+) -> dict:
     uarch = sku_cfg["microarchitecture"]
     caches = sku_cfg["caches"]
     sq_entries = int(sq_override) if sq_override is not None else int(uarch["sq_entries"])
+    btb_entries = int(btb_override) if btb_override is not None else int(uarch.get("btb_entries", 128))
+    ras_entries = int(ras_override) if ras_override is not None else int(uarch.get("ras_entries", 16))
     cfg_rel = os.path.relpath(SKU_SPECS[sku_name]["config_file"], REPO_ROOT)
     return {
         "schema_version": 1,
@@ -208,9 +226,9 @@ def build_p3_geometry_from_sku(sku_name: str, sku_cfg: dict, sq_override: int | 
         ),
         "frontend": {
             "fetch_outstanding": 4,
-            "btb_entries": 128,
+            "btb_entries": btb_entries,
             "bpu_entries": 1024,
-            "ras_entries": 16,
+            "ras_entries": ras_entries,
             "decode_width": int(uarch["decode_width"]),
             "idec_queue_entries": int(uarch.get("idec_queue_entries", 32)),
             "target_quantum": 32,
@@ -289,6 +307,10 @@ def main() -> int:
     parser.add_argument("--enable-w22-csrs", type=int, choices=[0, 1], default=None)
     parser.add_argument("--enable-aux6-rename", type=int, choices=[0, 1], default=None)
     parser.add_argument("--br-ckpts", type=int, default=None)
+    parser.add_argument("--sync-pred-sram", type=int, choices=[0, 1], default=None)
+    parser.add_argument("--enable-tile-l0", type=int, choices=[0, 1], default=None)
+    parser.add_argument("--btb-entries", type=int, default=None)
+    parser.add_argument("--ras-entries", type=int, default=None)
     parser.add_argument(
         "--check-cfg-hash",
         default="",
@@ -309,7 +331,13 @@ def main() -> int:
 
 
 def _run_locked(args: argparse.Namespace, spec: dict, sku_cfg: dict, out_dir: pathlib.Path) -> int:
-    geom_dict = build_p3_geometry_from_sku(args.sku, sku_cfg, spec["sq_override"])
+    geom_dict = build_p3_geometry_from_sku(
+        args.sku,
+        sku_cfg,
+        spec["sq_override"],
+        btb_override=args.btb_entries,
+        ras_override=args.ras_entries,
+    )
     with tempfile.TemporaryDirectory(prefix=f"cfg_overlay_{args.sku}_", dir=str(out_dir)) as tmp_dir:
         overlay_dir = pathlib.Path(tmp_dir) / "config"
         prepare_config_overlay(overlay_dir, geom_dict)
@@ -351,6 +379,10 @@ def _run_locked(args: argparse.Namespace, spec: dict, sku_cfg: dict, out_dir: pa
     ztso_snoop_en = int(args.ztso_snoop_en if args.ztso_snoop_en is not None else bool(uarch.get("ztso_snoop_en", True)))
     enable_w22_csrs = int(args.enable_w22_csrs if args.enable_w22_csrs is not None else bool(uarch.get("enable_w22_csrs", True)))
     enable_aux6_rename = int(args.enable_aux6_rename if args.enable_aux6_rename is not None else bool(uarch.get("enable_aux6_rename", True)))
+    sync_pred_sram = int(args.sync_pred_sram if args.sync_pred_sram is not None else bool(uarch.get("sync_pred_sram", is_prod)))
+    enable_tile_l0 = int(args.enable_tile_l0 if args.enable_tile_l0 is not None else bool(uarch.get("enable_tile_l0", is_prod or bool(generate_unconv))))
+    btb_entries = int(geom_dict["frontend"]["btb_entries"])
+    ras_entries = int(geom_dict["frontend"]["ras_entries"])
 
     feature_flags = {
         "br_ckpts": br_ckpts,
@@ -367,6 +399,10 @@ def _run_locked(args: argparse.Namespace, spec: dict, sku_cfg: dict, out_dir: pa
         "ztso_snoop_en": ztso_snoop_en,
         "enable_w22_csrs": enable_w22_csrs,
         "enable_aux6_rename": enable_aux6_rename,
+        "sync_pred_sram": sync_pred_sram,
+        "enable_tile_l0": enable_tile_l0,
+        "btb_entries": btb_entries,
+        "ras_entries": ras_entries,
     }
 
     hw_cfg_hash64 = compute_hw_cfg_hash64(
@@ -398,6 +434,10 @@ def _run_locked(args: argparse.Namespace, spec: dict, sku_cfg: dict, out_dir: pa
         enable_aux6_rename=enable_aux6_rename,
         vec_compact_pipe128=vec_compact_pipe128,
         generate_unconv=generate_unconv,
+        sync_pred_sram=sync_pred_sram,
+        enable_tile_l0=enable_tile_l0,
+        btb_entries=btb_entries,
+        ras_entries=ras_entries,
     )
 
     hash_payload = json.dumps(
@@ -464,6 +504,10 @@ def _run_locked(args: argparse.Namespace, spec: dict, sku_cfg: dict, out_dir: pa
             "lb_depth": lb_depth,
             "bpu_upd_n": bpu_upd_n,
             "fe_pf_n": fe_pf_n,
+            "sync_pred_sram": sync_pred_sram,
+            "enable_tile_l0": enable_tile_l0,
+            "btb_entries": btb_entries,
+            "ras_entries": ras_entries,
         },
     }
     (out_dir / "sku_identity.json").write_text(json.dumps(identity, indent=2) + "\n", encoding="utf-8")
@@ -513,6 +557,10 @@ inline constexpr uint32_t    kEnableChimeraVmFetch = {enable_chimera_vm_fetch}u;
 inline constexpr uint32_t    kZtsoSnoopEn          = {ztso_snoop_en}u;
 inline constexpr uint32_t    kEnableW22Csrs        = {enable_w22_csrs}u;
 inline constexpr uint32_t    kEnableAux6Rename     = {enable_aux6_rename}u;
+inline constexpr uint32_t    kSyncPredSram         = {sync_pred_sram}u;
+inline constexpr uint32_t    kEnableTileL0         = {enable_tile_l0}u;
+inline constexpr uint32_t    kBtbEntries           = {btb_entries}u;
+inline constexpr uint32_t    kRasEntries           = {ras_entries}u;
 }}  // namespace w4_sku_expected
 
 #endif  // W4_SKU_EXPECTED_H_

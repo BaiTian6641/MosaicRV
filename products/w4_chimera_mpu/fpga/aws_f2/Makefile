@@ -277,16 +277,17 @@ sim: fw $(SIM_BIN)
 	./$(SIM_BIN)
 
 sim-neg: $(SIM_BIN)
-	@echo "=== Negative Identity Controls (MUST ALL FAIL NON-ZERO!) ==="
-	@! ./$(SIM_BIN) --neg-bad-git-sha   >/dev/null 2>&1 || (echo "ERROR: --neg-bad-git-sha unexpectedly passed!"; exit 1)
-	@echo "  [KILLED] --neg-bad-git-sha   -> rejected non-zero"
-	@! ./$(SIM_BIN) --neg-bad-hw-hash   >/dev/null 2>&1 || (echo "ERROR: --neg-bad-hw-hash unexpectedly passed!"; exit 1)
-	@echo "  [KILLED] --neg-bad-hw-hash   -> rejected non-zero"
-	@! ./$(SIM_BIN) --neg-bad-sync-pred >/dev/null 2>&1 || (echo "ERROR: --neg-bad-sync-pred unexpectedly passed!"; exit 1)
-	@echo "  [KILLED] --neg-bad-sync-pred -> rejected non-zero"
-	@! ./$(SIM_BIN) --neg-bad-sku       >/dev/null 2>&1 || (echo "ERROR: --neg-bad-sku unexpectedly passed!"; exit 1)
-	@echo "  [KILLED] --neg-bad-sku       -> rejected non-zero"
-	@echo "PASS: ALL 4 OCL identity negative controls cleanly KILLED!"
+	@echo "=== Negative Identity Controls ==="
+	@set -eu; for pair in git-sha:REG_CL_GIT_SHA hw-hash:HW_CFG_HASH64 \
+	    sync-pred:REG_FEATURE_FLAGS sku:REG_SKU_ID; do \
+	  name=$${pair%:*}; field=$${pair#*:}; rc=0; \
+	  msg=$$(./$(SIM_BIN) --neg-bad-$$name 2>&1) || rc=$$?; \
+	  if [ "$$rc" -ne 1 ] || ! echo "$$msg" | grep -Fq "FAIL [IDENTITY]: $$field="; then \
+	    echo "Unexpected result for --neg-bad-$$name (exit $$rc)"; echo "$$msg"; exit 1; \
+	  fi; \
+	  echo "  [KILLED] --neg-bad-$$name rejected at $$field"; \
+	done
+	@echo "PASS: all four OCL identity controls rejected the selected field."
 
 sim-syncpred0: ensure-manifest $(F2_CL_RTL) tb_aws_f2_cl_cosim.cpp
 	@echo "=== Elaborated SYNC_PRED_SRAM=0 Identity A/B Differential Verification ==="

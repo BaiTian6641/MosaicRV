@@ -20,7 +20,7 @@ export OMP_NUM_THREADS=1
 SKU_DIR="build/ics55_pnr/sku_W4_STD_PROD"
 if [ ! -f "$SKU_DIR/rtl/mosaic_cfg_pkg.svh" ] || [ ! -f "$SKU_DIR/sim/w4_sku_expected.h" ]; then
   python3 products/w4_chimera_mpu/scripts/gen_product_manifest.py \
-    --sku W4_STD_PROD --check-cfg-hash 0x75b80555d788dd1f --out "$SKU_DIR"
+    --sku W4_STD_PROD --check-cfg-hash 0x5bb15599ff778996 --out "$SKU_DIR"
 fi
 
 SRAM=/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros
@@ -67,6 +67,7 @@ build_variant() {
     rtl/core/mosaic_uop_pkg.sv \
     products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv \
     products/w4_chimera_mpu/nodes/icsprout55/w4_sram_1rw_ics55.sv \
+    products/w4_chimera_mpu/nodes/icsprout55/w4_chimera_sram_ics55.sv \
     products/w4_chimera_mpu/nodes/icsprout55/w4_tile_l0_data_ics55.sv \
     rtl/core/mosaic_ztso_snoop.sv \
     rtl/core/mosaic_core.sv \

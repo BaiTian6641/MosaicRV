@@ -18,6 +18,42 @@ def commit_id(rev):
                                    cwd=ROOT, text=True).strip()
 
 
+def sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def snapshot_source_hashes(search_dirs, explicit_files) -> dict:
+    """Hash all candidate build inputs BEFORE invoking Verilator (P1-VER-01)."""
+    exts = {".sv", ".svh", ".v", ".vh", ".vlt", ".cpp", ".hpp", ".h"}
+    snaps = {}
+    for d in search_dirs:
+        if d.exists():
+            for p in sorted(d.rglob("*")):
+                if p.is_file() and p.suffix in exts:
+                    snaps[p.resolve()] = sha256_file(p)
+    for p in explicit_files:
+        rp = p.resolve()
+        if rp.is_file():
+            snaps[rp] = sha256_file(rp)
+    return snaps
+
+
+def verify_build_provenance(pre_hashes: dict, files_to_check) -> dict:
+    """Verify post-build hashes match pre-build snapshot; fail cleanly on drift."""
+    verified = {}
+    for p in sorted({Path(x).resolve() for x in files_to_check}):
+        if p not in pre_hashes:
+            raise RuntimeError(f"Provenance error: compiled input {p} missing from pre-build hash snapshot")
+        post = sha256_file(p)
+        if post != pre_hashes[p]:
+            raise RuntimeError(
+                f"Provenance error: mid-build source drift detected for {p}: "
+                f"pre={pre_hashes[p]} post={post}"
+            )
+        verified[p] = pre_hashes[p]
+    return verified
+
+
 def old_clamp_route(commit, out):
     # Keep the dirty-origin path, bank and read-only audit ports in both builds.
     # Restore the sequential response routing and its VALID/READY blocks verbatim.
@@ -47,6 +83,7 @@ def main():
     mode.add_argument("--second-dirty-only", action="store_true", help="Only C8, two real harts and two dirty lines")
     baseline = parser.add_mutually_exclusive_group()
     baseline.add_argument("--bank-from", metavar="COMMIT", help="Use a historical bank with the current cluster")
+    baseline.add_argument("--nc-from", metavar="COMMIT", help="Use the historical core, cluster, directory and bank for NC/IO A/B")
     baseline.add_argument("--clamp-route-from", metavar="COMMIT",
                           help="Use the historical local clamp response with the current dirty-writeback marker (C8)")
     parser.add_argument("--report", type=Path, help="Write a JSON receipt, including failed assertions")
@@ -61,6 +98,10 @@ def main():
     legacy_port = False
     bank_ref = None
     route_ref = None
+    nc_ref = None
+    if args.nc_from:
+        nc_ref = commit_id(args.nc_from)
+        out = out / ("nc_" + nc_ref[:12])
     if args.bank_from:
         bank_ref = commit_id(args.bank_from)
         out = out / ("bank_" + bank_ref[:12])
@@ -72,12 +113,25 @@ def main():
     obj = out / "obj"
     out.mkdir(parents=True, exist_ok=True)
     cluster = old_clamp_route(route_ref, out) if route_ref else ROOT / CLUSTER
+    core = ROOT / "rtl/core/mosaic_core.sv"
+    if nc_ref:
+        for src in (cluster, core, bank, directory):
+            (out / src.name).write_bytes(subprocess.check_output(
+                ["git", "show", f"{nc_ref}:{src.relative_to(ROOT)}"], cwd=ROOT))
+        cluster, core = out / cluster.name, out / core.name
+        bank, directory = out / bank.name, out / directory.name
     if bank_ref:
         bank = out / "mosaic_l2_bank.sv"
         bank.write_bytes(subprocess.check_output(["git", "show", bank_ref + ":rtl/core/mosaic_l2_bank.sv"],
                                                  cwd=ROOT))
         native = directory.read_text()
         adapted = native
+        # Old bank-only reproductions predate the optional quarantine ports.
+        if "bypass_poison_o" not in bank.read_text():
+            adapted = adapted.replace("        .bypass_line_i          (bypass_line_i),\n", "")
+            adapted = adapted.replace("        .bypass_poison_o        (b_bypass_poison_c[bk]),",
+                                      "        // No direct quarantine port on historical banks.")
+            adapted = adapted.replace("    mosaic_l2_bank #(", "    assign b_bypass_poison_c[bk] = '0;\n    mosaic_l2_bank #(")
         for pin in ("tl_a_dirty_wb_i", "tl_a_deny_dirty_wb_i"):
             if pin not in bank.read_text():
                 adapted, count = re.subn(rf"^ *\.{pin} +\({pin}\),\n", "", adapted, flags=re.MULTILINE)
@@ -89,6 +143,22 @@ def main():
             directory.write_text(adapted)
     subprocess.run(["python3", "-B", PRODUCT / "scripts/gen_product_manifest.py",
                     "--sku", "W4_STD_PROD", "--out", sku], cwd=ROOT, check=True)
+    tool_root = Path(subprocess.check_output(["verilator", "--getenv", "VERILATOR_ROOT"], text=True).strip()).resolve()
+    explicit_sources = [
+        ROOT / PRODUCT / "cluster/w4_cluster_top.sv",
+        ROOT / PRODUCT / "bus/w4_chimera_mpu_tilelink_bridge.sv",
+        ROOT / PRODUCT / "rtl/w4_chimera_mpu_top.sv",
+        ROOT / "rtl/core/mosaic_core.sv",
+        ROOT / "rtl/core/mosaic_l1_cache_path.sv",
+        ROOT / "sim/tb/tb_w24_moxor_l2_audit.cpp",
+        ROOT / PRODUCT / "verify/mosaic_core_lint.vlt",
+        bank, directory, cluster, core, Path(__file__),
+    ]
+    pre_build_hashes = snapshot_source_hashes(
+        [sku, ROOT / "rtl/common", ROOT / "rtl/core", ROOT / "rtl/soc",
+         ROOT / PRODUCT / "rtl", ROOT / PRODUCT / "bus", tool_root / "include"],
+        explicit_sources,
+    )
     cmd = [
         "verilator", "--cc", "--exe", "--build", "-j", str(args.jobs),
         "--output-split", "15000", "--output-split-cfuncs", "500",
@@ -107,17 +177,19 @@ def main():
         "-CFLAGS", f"-std=c++17 -DAUDIT_MODE_CLUSTER -DCLUSTER_SETS=16 -DCLUSTER_DATA_WAYS={args.data_ways}",
         "rtl/core/mosaic_pkg.sv", "rtl/core/mosaic_uop_pkg.sv", bank, directory,
         PRODUCT / "rtl/w4_chimera_mpu_pkg.sv", "rtl/core/mosaic_ztso_snoop.sv",
-        "rtl/core/mosaic_core.sv", PRODUCT / "rtl/w4_chimera_mpu_top.sv",
+        core, PRODUCT / "rtl/w4_chimera_mpu_top.sv",
         PRODUCT / "rtl/w4_pod_top.sv", PRODUCT / "bus/w4_chimera_mpu_tilelink_bridge.sv",
         cluster, ROOT / "sim/tb/tb_w24_moxor_l2_audit.cpp",
     ]
     subprocess.run(cmd, cwd=ROOT, check=True)
     verfiles = (obj / "Vw4_cluster_top__verFiles.dat").read_text()
     compiled = {(ROOT / shlex.split(row)[-1]).resolve() for row in verfiles.splitlines() if row.startswith("S ")}
-    for selected in (bank, directory, cluster):
+    for selected in (bank, directory, cluster, core):
         matches = {p for p in compiled if p.name == selected.name}
         if matches != {selected.resolve()}:
             raise RuntimeError(f"Unexpected elaborated source for {selected.name}: {matches}")
+    compiled_rtl = {p for p in compiled if p.suffix in (".sv", ".svh", ".v", ".vh", ".vlt")}
+    verified_hashes = verify_build_provenance(pre_build_hashes, compiled_rtl | set(explicit_sources))
     options = ["--writeback-only"] if args.writeback_only else []
     if args.natural_writeback_only:
         options = ["--natural-writeback-only"]
@@ -169,21 +241,21 @@ def main():
             raise RuntimeError("The historical route did not reproduce exactly the four stale-line outcomes")
     if args.report:
         transcript = simulation.stdout.splitlines()
-        tool_root = Path(subprocess.check_output(["verilator", "--getenv", "VERILATOR_ROOT"], text=True).strip()).resolve()
         sources = [PRODUCT / "cluster/w4_cluster_top.sv", PRODUCT / "bus/w4_chimera_mpu_tilelink_bridge.sv",
                    PRODUCT / "rtl/w4_chimera_mpu_top.sv", Path("rtl/core/mosaic_core.sv"),
                    Path("rtl/core/mosaic_l1_cache_path.sv"), Path("sim/tb/tb_w24_moxor_l2_audit.cpp")]
-        hashes = {str(p): hashlib.sha256((ROOT / p).read_bytes()).hexdigest() for p in sources}
-        hashes["rtl/core/mosaic_l2_coh_dir.sv"] = hashlib.sha256(directory.read_bytes()).hexdigest()
-        hashes["rtl/core/mosaic_l2_bank.sv"] = hashlib.sha256(bank.read_bytes()).hexdigest()
-        hashes[str(CLUSTER)] = hashlib.sha256(cluster.read_bytes()).hexdigest()
+        hashes = {str(p): verified_hashes[(ROOT / p).resolve()] for p in sources}
+        hashes["rtl/core/mosaic_l2_coh_dir.sv"] = verified_hashes[directory.resolve()]
+        hashes["rtl/core/mosaic_l2_bank.sv"] = verified_hashes[bank.resolve()]
+        hashes[str(CLUSTER)] = verified_hashes[cluster.resolve()]
+        hashes["rtl/core/mosaic_core.sv"] = verified_hashes[core.resolve()]
         # Capture exactly the repository RTL and generated SKU that Verilator consumed.
         for path in sorted(compiled):
             if path.suffix not in (".sv", ".svh", ".v", ".vh", ".vlt"):
                 continue
             if path.is_relative_to(sku):
                 key = "generated_sku/" + str(path.relative_to(sku))
-            elif path in (bank, directory, cluster):
+            elif path in (bank.resolve(), directory.resolve(), cluster.resolve(), core.resolve()):
                 continue
             elif path.is_relative_to(ROOT):
                 key = str(path.relative_to(ROOT))
@@ -191,13 +263,14 @@ def main():
                 key = "verilator/" + str(path.relative_to(tool_root))
             else:
                 key = str(path)
-            hashes[key] = hashlib.sha256(path.read_bytes()).hexdigest()
+            hashes[key] = verified_hashes[path.resolve()]
         report = {
             "sku": "W4_STD_PROD", "cores": 2, "banks": 2, "sets_per_bank": 16, "tag_ways": 4,
             "data_ways": args.data_ways, "axi_bits": 64, "pod_mode": False,
             "historical_bank_override": bank_ref, "historical_directory_omits_new_origin_pin": legacy_port,
             "checkout_commit": commit_id("HEAD"), "historical_clamp_route_only": route_ref,
-            "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+            "runner_sha256": verified_hashes[Path(__file__).resolve()],
+            "pre_build_hash_verified": True,
             "second_dirty_only": args.second_dirty_only, "second_dirty_cases": second,
             "writeback_only": args.writeback_only, "natural_writeback_only": args.natural_writeback_only,
             "source_sha256": hashes, "verilator": subprocess.check_output(["verilator", "--version"], text=True).strip(),
@@ -206,6 +279,8 @@ def main():
             "exit_code": simulation.returncode,
             "observations": [s.strip() for s in transcript if re.match(r"\s*(C[2567] |NATURAL |\[C4 TELEMETRY|\[FAIL)", s)],
         }
+        if nc_ref:
+            report["historical_nc_rtl"] = nc_ref
         args.report.write_text(json.dumps(report, indent=2) + "\n")
     if route_ref:
         print("Historical local response confirmed: hart 1 verified all eight OLD words in each clamped case.")

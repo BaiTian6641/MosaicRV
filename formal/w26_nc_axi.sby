@@ -1,0 +1,64 @@
+[tasks]
+prove cluster
+cover cluster
+lanes
+old_read cluster
+old_write cluster
+flight cluster
+flight_cover cluster
+flight_mutant cluster
+bridge adapter
+bridge_cover adapter
+bridge_old adapter
+
+[options]
+mode prove
+depth 8
+cover: mode cover
+cover: depth 15
+lanes: depth 2
+old_read: mode bmc
+old_read: expect fail
+old_write: mode bmc
+old_write: expect fail
+flight: mode prove
+flight: depth 10
+flight_cover: mode cover
+flight_cover: depth 20
+flight_mutant: mode bmc
+flight_mutant: expect fail
+flight_mutant: depth 10
+bridge: depth 4
+bridge_cover: mode cover
+bridge_cover: depth 14
+bridge_old: mode bmc
+bridge_old: expect fail
+
+[engines]
+smtbmc z3
+
+[script]
+prove: read -formal -sv w26_nc_axi.sv
+cover: read -formal -sv -DREACH w26_nc_axi.sv
+old_read: read -formal -sv -DBEFORE w26_nc_axi.sv
+old_write: read -formal -sv -DBEFORE -DWRITE w26_nc_axi.sv
+flight: read -formal -sv -DFLIGHT w26_nc_axi.sv
+flight_cover: read -formal -sv -DFLIGHT -DFLIGHT_COVER w26_nc_axi.sv
+flight_mutant: read -formal -sv -DFLIGHT -DW26_MUTANT_WITHDRAW_OFFERED_VALID w26_nc_axi.sv
+lanes: read -formal -sv nc_lanes.sv
+lanes: prep -top nc_lanes
+cluster: prep -top nc_axi
+bridge: read -formal -sv -DSYNTHESIS bridge.sv
+bridge_cover: read -formal -sv -DSYNTHESIS bridge.sv
+bridge_old: read -formal -sv -DSYNTHESIS bridge_before.sv
+adapter: prep -top cl_mosaicrv_axi_bridge
+check -assert
+
+[files]
+bridge.sv
+bridge_before.sv
+w26_nc_bridge.svh
+nc_lanes.sv
+nc_before.svh
+nc_fixed.svh
+w26_nc_axi.sv

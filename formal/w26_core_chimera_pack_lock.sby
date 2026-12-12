@@ -1,0 +1,470 @@
+[tasks]
+bmc_pack_lock
+prove_pack_lock
+cover_pack_lock
+mutant_omni_bypass_lock
+mutant_omni_skip_crc
+mutant_nano_bypass_lock
+mutant_nano_skip_tbl_init
+
+[options]
+bmc_pack_lock: mode bmc
+bmc_pack_lock: depth 14
+prove_pack_lock: mode prove
+prove_pack_lock: depth 4
+cover_pack_lock: mode cover
+cover_pack_lock: depth 14
+
+mutant_omni_bypass_lock: mode bmc
+mutant_omni_bypass_lock: depth 8
+mutant_omni_bypass_lock: expect fail
+
+mutant_omni_skip_crc: mode bmc
+mutant_omni_skip_crc: depth 10
+mutant_omni_skip_crc: expect fail
+
+mutant_nano_bypass_lock: mode bmc
+mutant_nano_bypass_lock: depth 8
+mutant_nano_bypass_lock: expect fail
+
+mutant_nano_skip_tbl_init: mode bmc
+mutant_nano_skip_tbl_init: depth 10
+mutant_nano_skip_tbl_init: expect fail
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+slang_so = os.environ.get("YOSYS_SLANG_SO", str(Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"))
+output("plugin -i " + slang_so)
+--pycode-end--
+
+bmc_pack_lock: read_slang --single-unit -I. --top w26_chimera_pack_lock_top -DFORMAL -DFORMAL_INIT_RESET mosaic_chimera_ctrl.sv mosaic_chimera_nano_mcu_fe.sv w26_chimera_pack_lock_top.sv
+prove_pack_lock: read_slang --single-unit -I. --top w26_chimera_pack_lock_top -DFORMAL mosaic_chimera_ctrl.sv mosaic_chimera_nano_mcu_fe.sv w26_chimera_pack_lock_top.sv
+cover_pack_lock: read_slang --single-unit -I. --top w26_chimera_pack_lock_top -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_COVER mosaic_chimera_ctrl.sv mosaic_chimera_nano_mcu_fe.sv w26_chimera_pack_lock_top.sv
+mutant_omni_bypass_lock: read_slang --single-unit -I. --top w26_chimera_pack_lock_top -DFORMAL -DFORMAL_INIT_RESET -DMOSAIC_CHIMERA_MUTANT_BYPASS_WRITELOCK mosaic_chimera_ctrl.sv mosaic_chimera_nano_mcu_fe.sv w26_chimera_pack_lock_top.sv
+mutant_omni_skip_crc: read_slang --single-unit -I. --top w26_chimera_pack_lock_top -DFORMAL -DFORMAL_INIT_RESET -DMOSAIC_CHIMERA_MUTANT_SKIP_CRC_CHECK mosaic_chimera_ctrl.sv mosaic_chimera_nano_mcu_fe.sv w26_chimera_pack_lock_top.sv
+mutant_nano_bypass_lock: read_slang --single-unit -I. --top w26_chimera_pack_lock_top -DFORMAL -DFORMAL_INIT_RESET -DMOSAIC_CHIMERA_NANO_MUTANT_BYPASS_LOCK mosaic_chimera_ctrl.sv mosaic_chimera_nano_mcu_fe.sv w26_chimera_pack_lock_top.sv
+mutant_nano_skip_tbl_init: read_slang --single-unit -I. --top w26_chimera_pack_lock_top -DFORMAL -DFORMAL_INIT_RESET -DMOSAIC_CHIMERA_NANO_MUTANT_SKIP_TBL_INIT mosaic_chimera_ctrl.sv mosaic_chimera_nano_mcu_fe.sv w26_chimera_pack_lock_top.sv
+prep -flatten -top w26_chimera_pack_lock_top
+opt -full
+
+[files]
+rtl/core/mosaic_chimera_ctrl.sv
+rtl/core/mosaic_chimera_nano_mcu_fe.sv
+
+[file w26_chimera_pack_lock_top.sv]
+`default_nettype none
+
+module w26_chimera_pack_lock_top (
+    input  logic        clk_i,
+    input  logic        rst_ni,
+    // Omni dual-bank controller stimulus
+    input  logic [31:0] o_hw_caps_i,
+    input  logic        o_macro_inflight_i,
+    input  logic        o_cbc_inv_ack_i,
+    input  logic [1:0]  o_cfg_lock_i,
+    input  logic        o_m2_wbq_busy_i,
+    input  logic        o_cfg_valid_i,
+    input  logic [1:0]  o_cfg_op_i,
+    input  logic [9:0]  o_cfg_idx_i,
+    input  logic [2:0]  o_cfg_subword_i,
+    input  logic [63:0] o_cfg_data_i,
+    input  logic        o_xcmd_valid_i,
+    input  logic [2:0]  o_xcmd_op_i,
+    input  logic [63:0] o_xcmd_arg_i,
+    // Nano single-bank frontend stimulus
+    input  logic [7:0]  n_mode_key_i,
+    input  logic [31:0] n_hw_caps_i,
+    input  logic [1:0]  n_cfg_lock_i,
+    input  logic        n_macro_inflight_i,
+    input  logic        n_cfg_valid_i,
+    input  logic [1:0]  n_cfg_op_i,
+    input  logic [7:0]  n_cfg_idx_i,
+    input  logic [63:0] n_cfg_data_i,
+    input  logic        n_xcmd_valid_i,
+    input  logic [2:0]  n_xcmd_op_i,
+    input  logic [63:0] n_xcmd_arg_i,
+    input  logic        n_guest_valid_i,
+    input  logic [63:0] n_guest_pc_i,
+    input  logic [63:0] n_guest_bytes_i,
+    input  logic        n_emit_ready_i
+);
+    // -------------------------------------------------------------------------
+    // 1. Omni Dual-Bank Controller (STRICT REQUIRE_CRC_EN=1, COLD_SHADOW_BANK_EN=1)
+    // -------------------------------------------------------------------------
+    logic        o_cfg_rdy, o_cfg_rej, o_xcmd_rdy, o_xcmd_ok, o_xcmd_rej;
+    logic [7:0]  o_xcmd_fault, o_decode_epoch;
+    logic        o_cfg_clr, o_cam_we, o_prog_we, o_mprog_we, o_mtpl_we;
+    logic [2:0]  o_pack_state, o_staged_state;
+    logic        o_active_valid, o_entered, o_freeze, o_cbc_inv, o_inv_acked;
+    logic [31:0] o_active_hash;
+    logic        o_active_bank, o_cfg_bank, o_stage_scrub;
+    logic        o_uoc_inv_all, o_uoc_scrub_v, o_uoc_scrub_id, o_uoc_sw_v, o_epoch_wrap;
+
+    mosaic_chimera_ctrl #(
+        .CAM_ENTRIES         (4),
+        .PROG_ENTRIES        (8),
+        .MICRO_DEPTH         (16),
+        .MAX_STEPS           (8),
+        .COLD_SHADOW_BANK_EN (1'b1),
+        .REQUIRE_CRC_EN      (1'b1)
+    ) u_omni (
+        .clk_i                    (clk_i),
+        .rst_n_i                  (rst_ni),
+        .cold_en_i                (1'b1),
+        .hw_caps_i                (o_hw_caps_i),
+        .macro_inflight_i         (o_macro_inflight_i),
+        .cbc_inv_ack_i            (o_cbc_inv_ack_i),
+        .cfg_lock_i               (o_cfg_lock_i),
+        .m2_wbq_busy_i            (o_m2_wbq_busy_i),
+        .ext_cfg_valid_i          (1'b0),
+        .ext_cfg_op_i             (3'd0),
+        .ext_cfg_accepted_i       (1'b0),
+        .cfg_valid_i              (o_cfg_valid_i),
+        .cfg_ready_o              (o_cfg_rdy),
+        .cfg_op_i                 (o_cfg_op_i),
+        .cfg_idx_i                (o_cfg_idx_i),
+        .cfg_subword_i            (o_cfg_subword_i),
+        .cfg_data_i               (o_cfg_data_i),
+        .cfg_reject_o             (o_cfg_rej),
+        .xcmd_valid_i             (o_xcmd_valid_i),
+        .xcmd_ready_o             (o_xcmd_rdy),
+        .xcmd_op_i                (o_xcmd_op_i),
+        .xcmd_arg_i               (o_xcmd_arg_i),
+        .xcmd_ok_o                (o_xcmd_ok),
+        .xcmd_reject_o            (o_xcmd_rej),
+        .xcmd_fault_code_o        (o_xcmd_fault),
+        .cfg_clear_all_o          (o_cfg_clr),
+        .parse_cam_we_o           (o_cam_we),
+        .parse_cam_idx_o          (),
+        .parse_cam_subword_o      (),
+        .parse_cam_wdata_o        (),
+        .parse_prog_we_o          (o_prog_we),
+        .parse_prog_idx_o         (),
+        .parse_prog_wdata_o       (),
+        .micro_prog_we_o          (o_mprog_we),
+        .micro_prog_idx_o         (),
+        .micro_prog_wdata_o       (),
+        .micro_tpl_we_o           (o_mtpl_we),
+        .micro_tpl_idx_o          (),
+        .micro_tpl_wdata_o        (),
+        .pack_state_o             (o_pack_state),
+        .staged_state_o           (o_staged_state),
+        .active_valid_o           (o_active_valid),
+        .active_pack_hash_o       (o_active_hash),
+        .decode_epoch_o           (o_decode_epoch),
+        .chimera_entered_o        (o_entered),
+        .freeze_admission_o       (o_freeze),
+        .cbc_inv_all_o            (o_cbc_inv),
+        .inv_acked_o              (o_inv_acked),
+        .o_activate_ctr_o         (),
+        .o_reject_ctr_o           (),
+        .pack_req_ztso_o          (),
+        .ztso_en_o                (),
+        .active_stack_rat_en_o    (),
+        .active_linmem_guard_en_o (),
+        .active_v2_emit_o         (),
+        .active_pack_caps_o       (),
+        .staged_req_caps_o        (),
+        .staged_v2_flags_o        (),
+        .active_bank_o            (o_active_bank),
+        .cfg_bank_o               (o_cfg_bank),
+        .cfg_stage_scrub_o        (o_stage_scrub),
+        .uoc_inv_all_o            (o_uoc_inv_all),
+        .uoc_bank_scrub_v_o       (o_uoc_scrub_v),
+        .uoc_bank_scrub_id_o      (o_uoc_scrub_id),
+        .uoc_switch_bank_v_o      (o_uoc_sw_v),
+        .epoch_wrap_inv_o         (o_epoch_wrap)
+    );
+
+    // -------------------------------------------------------------------------
+    // 2. Nano Single-Bank MCU Frontend (ICG_EN=0 for clean single-clock SBY)
+    // -------------------------------------------------------------------------
+    logic        n_cfg_rdy, n_cfg_rej, n_xcmd_rdy, n_xcmd_ok, n_xcmd_rej;
+    logic [7:0]  n_xcmd_fault, n_decode_epoch, n_trap_cause;
+    logic [2:0]  n_pack_state;
+    logic        n_active_valid, n_guest_rdy, n_emit_valid, n_trap_valid;
+    logic [31:0] n_active_hash, n_crc_live;
+    logic [15:0] n_wr_cnt;
+
+    mosaic_chimera_nano_mcu_fe #(
+        .XLEN                 (64),
+        .EMIT_W               (1),
+        .UOC_ENTRIES          (0),
+        .CSTACK_DEPTH         (4),
+        .USE_ICS55_HARD_SRAM  (1'b0),
+        .USE_IHP130_HARD_SRAM (1'b0),
+        .ICG_EN               (1'b0)
+    ) u_nano (
+        .clk_i                (clk_i),
+        .rst_ni               (rst_ni),
+        .dft_scan_en_i        (1'b0),
+        .mode_key_i           (n_mode_key_i),
+        .hw_caps_i            (n_hw_caps_i),
+        .cfg_lock_i           (n_cfg_lock_i),
+        .macro_inflight_i     (n_macro_inflight_i),
+        .native_bypass_o      (),
+        .warm_clk_en_o        (),
+        .cfg_valid_i          (n_cfg_valid_i),
+        .cfg_ready_o          (n_cfg_rdy),
+        .cfg_op_i             (n_cfg_op_i),
+        .cfg_idx_i            (n_cfg_idx_i),
+        .cfg_data_i           (n_cfg_data_i),
+        .cfg_reject_o         (n_cfg_rej),
+        .xcmd_valid_i         (n_xcmd_valid_i),
+        .xcmd_ready_o         (n_xcmd_rdy),
+        .xcmd_op_i            (n_xcmd_op_i),
+        .xcmd_arg_i           (n_xcmd_arg_i),
+        .xcmd_ok_o            (n_xcmd_ok),
+        .xcmd_reject_o        (n_xcmd_rej),
+        .xcmd_fault_code_o    (n_xcmd_fault),
+        .pack_state_o         (n_pack_state),
+        .active_valid_o       (n_active_valid),
+        .active_pack_hash_o   (n_active_hash),
+        .decode_epoch_o       (n_decode_epoch),
+        .crc32c_live_o        (n_crc_live),
+        .cfg_wr_cnt_o         (n_wr_cnt),
+        .guest_req_valid_i    (n_guest_valid_i),
+        .guest_req_ready_o    (n_guest_rdy),
+        .guest_pc_i           (n_guest_pc_i),
+        .guest_bytes_i        (n_guest_bytes_i),
+        .branch_cond_i        (1'b0),
+        .cstack_flush_i       (1'b0),
+        .emit_valid_o         (n_emit_valid),
+        .emit_ready_i         (n_emit_ready_i),
+        .emit_count_o         (),
+        .emit_bits_o          (),
+        .emit_guest_pc_o      (),
+        .emit_guest_len_o     (),
+        .emit_next_guest_pc_o (),
+        .emit_is_cstack_o     (),
+        .emit_cstack_taken_o  (),
+        .emit_is_vec128_o     (),
+        .emit_is_mem_o        (),
+        .emit_mem_sz_o        (),
+        .emit_uoc_hit_o       (),
+        .cstack_depth_o       (),
+        .cstack_top_pc_o      (),
+        .cstack_top_meta_o    (),
+        .linmem_base_i        (64'd0),
+        .linmem_limit_i       (64'd0),
+        .linmem_check_valid_i (1'b0),
+        .linmem_eff_off_i     (64'd0),
+        .linmem_static_off_i  (32'd0),
+        .linmem_access_sz_i   (4'd0),
+        .linmem_oob_trap_o    (),
+        .linmem_host_addr_o   (),
+        .trap_valid_o         (n_trap_valid),
+        .trap_cause_o         (n_trap_cause),
+        .trap_pc_o            (),
+        .pmu_uoc_hits_o       (),
+        .pmu_uoc_misses_o     (),
+        .pmu_cstack_ops_o     (),
+        .pmu_oob_traps_o      ()
+    );
+
+    // -------------------------------------------------------------------------
+    // Reference Shadow Trackers for Unbounded Induction & Complete Table Init
+    // -------------------------------------------------------------------------
+    reg         f_past_valid = 1'b0;
+    reg         o_crc_sw4_written_q = 1'b0;
+    reg [255:0] ref_nano_lut_init_q = 256'd0;
+    reg [255:0] ref_nano_tpl_init_q = 256'd0;
+
+    wire o_any_sram_we_c = o_cam_we || o_prog_we || o_mprog_we || o_mtpl_we;
+    wire n_any_sram_we_c = u_nano.lut_we_c || u_nano.tpl_we_c;
+
+    always @(posedge clk_i) begin
+        f_past_valid <= 1'b1;
+        if (!f_past_valid) begin
+            assume(!rst_ni);
+        end
+
+        if (!rst_ni) begin
+            o_crc_sw4_written_q <= 1'b0;
+            ref_nano_lut_init_q <= 256'd0;
+            ref_nano_tpl_init_q <= 256'd0;
+        end else begin
+            // Track whether Omni manifest subword 4 was legally written during current staging
+            if (o_xcmd_valid_i && (o_pack_state != 3'd4) && (o_cfg_lock_i == 2'b00)) begin
+                if ((o_xcmd_op_i == 3'd1) && !o_m2_wbq_busy_i) begin
+                    o_crc_sw4_written_q <= 1'b0;
+                end else if ((o_xcmd_op_i == 3'd2) && (o_staged_state == 3'd1) && !u_omni.val_pass_c) begin
+                    o_crc_sw4_written_q <= 1'b0;
+                end else if ((o_xcmd_op_i == 3'd7) && (o_xcmd_arg_i[1:0] == 2'd0) &&
+                             (o_staged_state == 3'd1) && !u_omni.hdr_val_pass_c) begin
+                    o_crc_sw4_written_q <= 1'b0;
+                end
+            end else if (o_pack_state == 3'd4) begin
+                if (!u_omni.cbc_inv_req_q && !o_macro_inflight_i && !o_m2_wbq_busy_i &&
+                    (o_cbc_inv_ack_i || o_inv_acked) && u_omni.quiesce_for_invalid_q) begin
+                    o_crc_sw4_written_q <= 1'b0;
+                end
+            end else if (o_cfg_valid_i && !o_xcmd_valid_i && (o_cfg_lock_i == 2'b00) &&
+                         (o_pack_state != 3'd4) && (o_staged_state == 3'd1) &&
+                         (o_cfg_op_i == 2'd3) && (o_cfg_subword_i == 3'd4)) begin
+                o_crc_sw4_written_q <= 1'b1;
+            end
+
+            // Reference tracker for Nano LUT/TPL initialization (independent of RTL mutant!)
+            if (u_nano.lut_we_c) begin
+                ref_nano_lut_init_q[u_nano.lut_addr_c] <= 1'b1;
+            end
+            if (u_nano.tpl_we_c) begin
+                ref_nano_tpl_init_q[u_nano.tpl_addr_c] <= 1'b1;
+            end
+            if (!u_nano.activate_pend_q && n_xcmd_valid_i && (n_cfg_lock_i == 2'b00)) begin
+                if (((n_xcmd_op_i == 3'd1) || ((n_xcmd_op_i == 3'd7) && (n_xcmd_arg_i[1:0] == 2'd1))) &&
+                    !n_macro_inflight_i && (u_nano.fsm_q == 3'd0)) begin
+                    ref_nano_lut_init_q <= 256'd0;
+                    ref_nano_tpl_init_q <= 256'd0;
+                end else if (n_xcmd_op_i == 3'd6) begin
+                    ref_nano_lut_init_q <= 256'd0;
+                    ref_nano_tpl_init_q <= 256'd0;
+                end else if ((n_xcmd_op_i == 3'd2) && (n_pack_state == 3'd1)) begin
+                    if (!u_nano.manif_lo_wr_q || !u_nano.manif_hi_wr_q ||
+                        (u_nano.manif_magic_q != 32'h4348_4D33) ||
+                        ((u_nano.manif_req_caps_q & ~n_hw_caps_i) != 32'd0) ||
+                        (u_nano.manif_exp_wrcnt_q == 16'd0) ||
+                        (n_wr_cnt != u_nano.manif_exp_wrcnt_q) ||
+                        (n_crc_live != u_nano.manif_exp_crc_q)) begin
+                        ref_nano_lut_init_q <= 256'd0;
+                        ref_nano_tpl_init_q <= 256'd0;
+                    end
+                end else if ((n_xcmd_op_i == 3'd3) && (n_pack_state == 3'd1)) begin
+                    ref_nano_lut_init_q <= 256'd0;
+                    ref_nano_tpl_init_q <= 256'd0;
+                end
+            end
+        end
+
+        if (rst_ni) begin
+            // -----------------------------------------------------------------
+            // P1: OMNI WRITE-LOCK & POST-VALIDATE/POST-COMMIT IMMUTABILITY
+            // -----------------------------------------------------------------
+            // No SRAM write when cfg_lock_i != 0, or not PACK_STAGED, or simultaneous xcmd_valid_i!
+            if ((o_cfg_lock_i != 2'b00) || (o_staged_state != 3'd1) ||
+                (o_pack_state == 3'd4) || o_xcmd_valid_i || o_macro_inflight_i) begin
+                assert(!o_any_sram_we_c);
+            end
+            // Active bank and shadow bank are strictly disjoint whenever a bank is active!
+            if (o_active_valid) begin
+                assert(o_cfg_bank == ~o_active_bank);
+            end
+
+            // -----------------------------------------------------------------
+            // P2: NANO FULL 2-BIT WRITE-LOCK & TOCTOU RACE EXCLUSION
+            // -----------------------------------------------------------------
+            // No SRAM write when cfg_lock_i != 2'b00 (BOTH bits!), not PACK_STAGED,
+            // simultaneous xcmd_valid_i, or activate_pend_q!
+            if ((n_cfg_lock_i != 2'b00) || (n_pack_state != 3'd1) ||
+                n_xcmd_valid_i || u_nano.activate_pend_q) begin
+                assert(!n_any_sram_we_c);
+            end
+
+            // -----------------------------------------------------------------
+            // P3: NANO COMPLETE TABLE INITIALIZATION (ZERO STALE SRAM EXEC!)
+            // -----------------------------------------------------------------
+            // When in FSM_LUT_RD (3'd1), an uninitialized LUT slot MUST NEVER pass lut_d_valid_c!
+            if (u_nano.fsm_q == 3'd1) begin
+                if (!ref_nano_lut_init_q[u_nano.req_bytes_q[7:0]]) begin
+                    assert(!u_nano.lut_d_valid_c);
+                end
+            end
+
+            // Inductive helper invariants linking reference trackers to RTL state
+            assert(u_omni.staged_crc_en_q == o_crc_sw4_written_q);
+            assert(u_nano.lut_written_q == ref_nano_lut_init_q);
+            assert(u_nano.tpl_written_q == ref_nano_tpl_init_q);
+        end
+
+        if (f_past_valid && $past(rst_ni) && rst_ni) begin
+            // -----------------------------------------------------------------
+            // P4: OMNI STRICT CRC-32C ENFORCEMENT (KILLS MUTANT_SKIP_CRC)
+            // -----------------------------------------------------------------
+            // With REQUIRE_CRC_EN=1, XCMD_VALIDATE can ONLY transition to PACK_VALIDATED
+            // if subword 4 was written AND both CRC-32C and write-count matched exactly!
+            if ($past(o_staged_state == 3'd1) && (o_staged_state == 3'd2)) begin
+                assert($past(o_crc_sw4_written_q));
+                assert($past(~u_omni.cfg_crc32_q == u_omni.staged_exp_crc32_q));
+                assert($past(u_omni.cfg_wr_cnt_q == u_omni.staged_exp_cnt_q));
+            end
+
+            // -----------------------------------------------------------------
+            // P5: OMNI ABORTED / FAILED VALIDATE SCRUBS SHADOW BANK & PRESERVES ACTIVE
+            // -----------------------------------------------------------------
+            if ($past(o_xcmd_valid_i && (o_xcmd_op_i == 3'd2) && (o_staged_state == 3'd1) &&
+                      (o_pack_state != 3'd4) && (o_cfg_lock_i == 2'b00)) && o_xcmd_rej) begin
+                assert(o_staged_state == 3'd0);
+                assert(o_stage_scrub);
+                assert(o_uoc_scrub_v);
+                assert(!u_omni.staged_crc_en_q);
+                assert(u_omni.cfg_wr_cnt_q == 16'd0);
+                if ($past(o_active_valid && (o_pack_state == 3'd3))) begin
+                    assert(o_active_valid && (o_pack_state == 3'd3));
+                    assert(o_active_bank == $past(o_active_bank));
+                    assert(o_active_hash == $past(o_active_hash));
+                end
+            end
+
+            // -----------------------------------------------------------------
+            // P6: OMNI ATOMIC BANK SWITCH ONLY VIA QUIESCE DRAIN BARRIER
+            // -----------------------------------------------------------------
+            if ($past(o_pack_state) != 3'd4) begin
+                assert(o_active_bank  == $past(o_active_bank));
+                assert(o_active_hash  == $past(o_active_hash));
+                assert(o_decode_epoch == $past(o_decode_epoch));
+            end else if ($past(o_macro_inflight_i || o_m2_wbq_busy_i)) begin
+                assert(o_pack_state == 3'd4);
+                assert(o_active_bank == $past(o_active_bank));
+                assert(o_active_hash == $past(o_active_hash));
+            end
+
+            // -----------------------------------------------------------------
+            // P7: NANO 2-BIT LOCK REJECTION FOR ALL MUTATING XCMDS (01, 10, 11)
+            // -----------------------------------------------------------------
+            if ($past(!u_nano.activate_pend_q && n_xcmd_valid_i && (n_cfg_lock_i != 2'b00) &&
+                      ((n_xcmd_op_i == 3'd1) || (n_xcmd_op_i == 3'd2) ||
+                       (n_xcmd_op_i == 3'd3) || (n_xcmd_op_i == 3'd6) ||
+                       ((n_xcmd_op_i == 3'd7) && (n_xcmd_arg_i[1:0] <= 2'd2))))) begin
+                assert(n_xcmd_rej && (n_xcmd_fault == 8'd18));
+                assert(n_pack_state == $past(n_pack_state));
+                assert(n_active_hash == $past(n_active_hash));
+            end
+
+            // -----------------------------------------------------------------
+            // P8: NANO INTERRUPTED / FAILED LOAD FAILS CLOSED TO PACK_EMPTY
+            // -----------------------------------------------------------------
+            if ($past(!u_nano.activate_pend_q && n_xcmd_valid_i && (n_cfg_lock_i == 2'b00) &&
+                      (n_pack_state == 3'd1) &&
+                      ((n_xcmd_op_i == 3'd2) || (n_xcmd_op_i == 3'd3))) && n_xcmd_rej) begin
+                assert(n_pack_state == 3'd0);
+                assert(!n_active_valid);
+                assert(n_active_hash == 32'd0);
+                assert(u_nano.lut_written_q == 256'd0);
+                assert(u_nano.tpl_written_q == 256'd0);
+            end
+        end
+
+`ifdef FORMAL_COVER
+        if (f_past_valid && rst_ni) begin
+            // Cover 1: Omni strict-CRC validated & atomically activated pack
+            cover(o_active_valid && (o_pack_state == 3'd3) && (o_decode_epoch == 8'd1));
+            // Cover 2: Omni dual-bank active pack A survives failed Bank B validation + shadow scrub
+            cover(o_active_valid && (o_pack_state == 3'd3) && o_xcmd_rej && o_stage_scrub && o_uoc_scrub_v);
+            // Cover 3: Nano validated & activated pack with non-zero CRC write count
+            cover(n_active_valid && (n_pack_state == 3'd3) && (n_wr_cnt != 16'd0));
+            // Cover 4: Nano rejects cfg_lock_i == 2'b10 on XCMD_STAGE with FAULT_CTRL_LOCKED
+            cover($past(n_cfg_lock_i == 2'b10) && n_xcmd_rej && (n_xcmd_fault == 8'd18));
+            // Cover 5: Nano traps uninitialized LUT slot on active pack (FAULT_UNKNOWN_OP = 21)
+            cover(n_active_valid && n_trap_valid && (n_trap_cause == 8'd21));
+        end
+`endif
+    end
+endmodule
+
+`default_nettype wire

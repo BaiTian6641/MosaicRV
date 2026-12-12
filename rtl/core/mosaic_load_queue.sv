@@ -9,6 +9,7 @@
 `define MOSAIC_LOAD_QUEUE_SV_
 `default_nettype none
 `include "mosaic_cfg_pkg.svh"
+`include "mosaic_lq_ring.svh"
 module mosaic_load_queue #(
     localparam int unsigned ENTRIES = mosaic_cfg_pkg::MOSAIC_LQ_ENTRIES,
     localparam int unsigned SQ_ENTRIES = mosaic_cfg_pkg::MOSAIC_SQ_ENTRIES,
@@ -151,7 +152,10 @@ module mosaic_load_queue #(
   localparam int unsigned DW_W         = XLEN - 3;
   localparam int unsigned HALF_DW_W    = DW_W - 1;
   localparam int unsigned AGE_TAG_W    = (ROB_INDEX_W > ROB_GEN_W) ? ROB_INDEX_W : ROB_GEN_W;
-  localparam int unsigned LANE_SRC_W   = AGE_TAG_W + UOP_INDEX_W;
+  // P0-CORE-02: Include 1-bit `snap_auth` (store already committed/retired from
+  // ROB at STLF capture) so ROB-age comparisons remain exact across full ROB
+  // wrap-around and slot reuse.
+  localparam int unsigned LANE_SRC_W   = 1 + AGE_TAG_W + UOP_INDEX_W;
 
   // Compact muxed per-byte forwarding-source age vector (`8 x 9b = 72b` on 64-ROB,
   // `8 x 10b = 80b` on 128-ROB; replaces 8x16b = 128b per-lane bloat while keeping
@@ -184,6 +188,7 @@ module mosaic_load_queue #(
     logic [XLEN-1:0]         ea;
     logic                    signed_;
     logic [2:0]              size;
+    logic                    live;
   } obs_slice_t;
 
   // Partition 2: Dynamic data & mask payload (~77b/slot, written on alloc/issue/rsp).
@@ -348,23 +353,6 @@ module mosaic_load_queue #(
         LqNextIdx = idx + IDX_W'(1);
       end else begin
         LqNextIdx = (idx == IDX_W'(ENTRIES - 1)) ? {IDX_W{1'b0}} : (idx + IDX_W'(1));
-      end
-    end
-  endfunction
-
-  function automatic logic [IDX_W-1:0] LqWrapSum(
-      input logic [IDX_W-1:0] base_idx,
-      input logic [CNT_W-1:0] delta
-  );
-    logic [CNT_W:0] sum_v;
-    begin
-      if (POW2_ENTRIES) begin
-        LqWrapSum = base_idx + delta[IDX_W-1:0];
-      end else begin
-        sum_v     = {1'b0, CNT_W'(base_idx)} + {1'b0, delta};
-        LqWrapSum = (sum_v >= (CNT_W + 1)'(ENTRIES))
-                    ? IDX_W'(sum_v - (CNT_W + 1)'(ENTRIES))
-                    : sum_v[IDX_W-1:0];
       end
     end
   endfunction
@@ -921,7 +909,9 @@ module mosaic_load_queue #(
       sq_gen_c[j]       = sq_entry_pay_i[j*SQ_ENTRY_W+SQ_OFF_ID+UOP_INDEX_W +: ROB_GEN_W];
       sq_uop_c[j]       = sq_entry_pay_i[j*SQ_ENTRY_W+SQ_OFF_ID +: UOP_INDEX_W];
       sq_dist_c[j]      = lq_rob_dist(sq_ridx_c[j]);
-      sq_lane_src_c[j]  = {use_rob_age_i ? AGE_TAG_W'(sq_ridx_c[j]) : AGE_TAG_W'(sq_gen_c[j]), sq_uop_c[j]};
+      sq_lane_src_c[j]  = {(use_rob_age_i && (SQ_CNT_W'(j) < sq_auth_cnt_i)),
+                           use_rob_age_i ? AGE_TAG_W'(sq_ridx_c[j]) : AGE_TAG_W'(sq_gen_c[j]),
+                           sq_uop_c[j]};
 
       raw_m_v          = lq_access_masks(ea_v[2:0], sq_size_c[j], &dw_v);
       sq_raw_mask_c[j] = raw_m_v;
@@ -1349,16 +1339,45 @@ module mosaic_load_queue #(
         ov_load_m_v = 8'({ov_hi_v, ov_lo_v} >> alloc_desc_q[p].ea[2:0]);
 `endif
         for (int unsigned lb = 0; lb < BYTES; lb++) begin
-          logic [LANE_SRC_W-1:0] snap_tag_v;
-          logic [ROB_OCC_W-1:0]  snap_dist_v;
-          logic                  snap_older_b;
-          snap_tag_v  = fwd_src_q[p][lb*LANE_SRC_W +: LANE_SRC_W];
-          snap_dist_v = lq_rob_dist(snap_tag_v[UOP_INDEX_W +: ROB_INDEX_W]);
+          logic [LANE_SRC_W-1:0]  snap_tag_v;
+          logic                   snap_auth_v, snap_post_ret_v, snap_retired_v, snp_is_auth_v;
+          logic [ROB_OCC_W-1:0]   snap_dist_v;
+          logic [UOP_INDEX_W-1:0] snap_uop_v;
+          logic                   snap_older_b;
+          snap_tag_v      = fwd_src_q[p][lb*LANE_SRC_W +: LANE_SRC_W];
+          snap_auth_v     = snap_tag_v[LANE_SRC_W-1];
+          snap_uop_v      = snap_tag_v[UOP_INDEX_W-1:0];
+          snap_dist_v     = lq_rob_dist(snap_tag_v[UOP_INDEX_W +: ROB_INDEX_W]);
+          snp_is_auth_v   = (SQ_CNT_W'(snp_j[k]) < sq_auth_cnt_i);
+          snap_post_ret_v = 1'b0;
+          snap_retired_v  = 1'b0;
+          snap_older_b    = 1'b0;
           if (use_rob_age_i) begin
-            snap_older_b = {snap_dist_v, snap_tag_v[UOP_INDEX_W-1:0]} < {snp_dist[k], snp_uop[k]};
+`ifdef MOSAIC_LQ_MUTANT_ROB_AGE_WRAP
+            // Negative control: raw circular distance without retirement / wrap tracking
+            snap_older_b = {snap_dist_v, snap_uop_v} < {snp_dist[k], snp_uop[k]};
+`else
+            // P0-CORE-02: A forwarding store older than load `p` either was
+            // already retired from ROB at STLF capture (`snap_auth_v`), or
+            // retired afterward as `pflush_head_i` passed its `rob_index`
+            // (causing circular `snap_dist_v` to jump strictly past `lq_dist_c[p]`).
+            snap_post_ret_v = (snap_dist_v > lq_dist_c[p]) ||
+                              ((snap_dist_v == lq_dist_c[p]) &&
+                               (snap_uop_v >= alloc_desc_q[p].id.uop_index));
+            snap_retired_v  = snap_auth_v || snap_post_ret_v;
+            if (snap_retired_v) begin
+              // Retired source is strictly older than any uncommitted store
+              // (and conservatively forces replay if snoop store is also marked auth).
+              snap_older_b = 1'b1;
+            end else if (snp_is_auth_v) begin
+              snap_older_b = 1'b0;
+            end else begin
+              snap_older_b = {snap_dist_v, snap_uop_v} < {snp_dist[k], snp_uop[k]};
+            end
+`endif
           end else begin
             snap_older_b = older(snap_tag_v[UOP_INDEX_W +: ROB_GEN_W], snp_gen[k],
-                                 snap_tag_v[UOP_INDEX_W-1:0], snp_uop[k]);
+                                 snap_uop_v, snp_uop[k]);
           end
           if (ov_load_m_v[lb] && (!fwd_m_v[lb] || snap_older_b)) begin
             slot_viol_v = 1'b1;
@@ -1974,7 +1993,7 @@ module mosaic_load_queue #(
   assign res1_src_phys_c = ooo_wb_en_i ? ooo_sel1_phys_idx : head1_phys_c;
 
   assign handoff1_c = dual_lq_en_i && handoff0_c && (count_q >= CNT_W'(2)) &&
-                      ctrl_q[head1_phys_c].done && !ctrl_q[head1_phys_c].replay_pending &&
+                      slot_valid_q[head1_phys_c] && ctrl_q[head1_phys_c].done && !ctrl_q[head1_phys_c].replay_pending &&
                       !snoop_viol_q[head1_phys_c] && !snoop_hold_c &&
                       !(ctrl_q[head1_phys_c].spec_bypassed && head1_older_addr_unknown_c) &&
                       !ctrl_q[head1_phys_c].resp_fault && !ctrl_q[head1_phys_c].serial &&
@@ -1989,7 +2008,7 @@ module mosaic_load_queue #(
                     : handoff0_c;
   assign pop1_eff_c = ooo_wb_en_i
                     ? (dual_lq_en_i && pop0_eff_c && (count_q >= CNT_W'(2)) &&
-                       ctrl_q[head1_phys_c].done &&
+                       slot_valid_q[head1_phys_c] && ctrl_q[head1_phys_c].done &&
                        (ctrl_q[head1_phys_c].result_sent || h1_sel_c) &&
                        !ctrl_q[head1_phys_c].replay_pending && !snoop_viol_q[head1_phys_c] && !snoop_hold_c &&
                        !(ctrl_q[head1_phys_c].spec_bypassed && head1_older_addr_unknown_c))
@@ -2022,8 +2041,8 @@ module mosaic_load_queue #(
                !(pop0_eff_c && (lq_fault_idx_q == head0_phys_c)) &&
                !(pop0_eff_c && pop1_eff_c && (lq_fault_idx_q == head1_phys_c));
 
-    inc0_v  = c0_ok_c && rsp_i.fault;
-    inc1_v  = c1_ok_c && rsp2_i.fault;
+    inc0_v  = c0_ok_c && rsp_i.fault && !lq_pflush_drop(rsp_i.id.rob_index);
+    inc1_v  = c1_ok_c && rsp2_i.fault && !lq_pflush_drop(rsp2_i.id.rob_index);
     inc_v   = inc0_v || inc1_v;
     take0_v = inc0_v && (!inc1_v ||
               (LqDistFromHead(rsp_phys_idx_c, head_q) <= LqDistFromHead(rsp2_phys_idx_c, head_q)));
@@ -2107,9 +2126,6 @@ module mosaic_load_queue #(
     alloc_desc2_c.dst_x0       = alloc2_dst_x0_i;
   end
 
-  assign alloc_ready_o  = (count_q < CNT_W'(ENTRIES)) && !flush_valid_i && !pflush_valid_i;
-  assign alloc2_ready_o = dual_lq_en_i && (count_q < CNT_W'(ENTRIES - 1)) && !flush_valid_i && !pflush_valid_i;
-
   logic               a1_fire_c, a2_fire_c;
   logic [IDX_W-1:0]   a1_phys_c, a2_phys_c;
   logic [ENTRIES-1:0] alloc_we_c, dyn_we_c, fwd_src_we_c;
@@ -2117,44 +2133,23 @@ module mosaic_load_queue #(
   dyn_pay_t           dyn_wdata_c     [0:ENTRIES-1];
   fwd_src_t           fwd_src_wdata_c [0:ENTRIES-1];
 
-  assign a1_fire_c = alloc_valid_i && alloc_ready_o;
-  assign a2_fire_c = dual_lq_en_i && alloc2_valid_i && alloc2_ready_o;
+  logic [ENTRIES-1:0] pflush_keep_c;
+  for (genvar p = 0; p < ENTRIES; p++) begin : g_keep
+    assign pflush_keep_c[p] = lq_dist_c[p] < pflush_keep_i;
+  end
   assign a1_phys_c = tail_q;
-  assign a2_phys_c = a1_fire_c ? LqNextIdx(tail_q) : tail_q;
+  mosaic_lq_ring #(.N(ENTRIES)) u_ring (
+      .head_i(head_q), .tail_i(tail_q), .count_i(count_q), .valid_i(slot_valid_q),
+      .keep_i(pflush_keep_c), .flush_i(flush_valid_i), .partial_i(pflush_valid_i),
+      .dual_i(dual_lq_en_i), .pop0_i(pop0_eff_c), .pop1_i(pop1_eff_c),
+      .alloc0_i(alloc_valid_i), .alloc1_i(alloc2_valid_i),
+      .ready0_o(alloc_ready_o), .ready1_o(alloc2_ready_o),
+      .push0_o(a1_fire_c), .push1_o(a2_fire_c), .second_o(a2_phys_c),
+      .head_o(head_d), .tail_o(tail_d), .count_o(count_d), .valid_o(slot_valid_d)
+  );
 
   always_comb begin : p_ring_update
-    logic [ENTRIES-1:0] pflush_keep_m;
-    logic [CNT_W-1:0]   pflush_kept_cnt_v;
-    logic [1:0]         pop_cnt_v, alloc_cnt_v;
-    logic               is_a1_v, is_a2_v, is_iss0_v, is_iss1_v, is_rsp0_v, is_rsp1_v;
-
-    for (int unsigned p = 0; p < ENTRIES; p++) begin
-      pflush_keep_m[p] = slot_valid_q[p] && !(lq_dist_c[p] >= pflush_keep_i);
-    end
-    pflush_kept_cnt_v = lq_popcount(pflush_keep_m);
-    pop_cnt_v         = {1'b0, pop0_eff_c} + {1'b0, (pop0_eff_c && pop1_eff_c)};
-    alloc_cnt_v       = {1'b0, a1_fire_c}  + {1'b0, a2_fire_c};
-
-    if (flush_valid_i) begin
-      head_d       = {IDX_W{1'b0}};
-      tail_d       = {IDX_W{1'b0}};
-      count_d      = {CNT_W{1'b0}};
-      slot_valid_d = {ENTRIES{1'b0}};
-    end else if (pflush_valid_i) begin
-      head_d       = head_q;
-      tail_d       = LqWrapSum(head_q, pflush_kept_cnt_v);
-      count_d      = pflush_kept_cnt_v;
-      slot_valid_d = pflush_keep_m;
-    end else begin
-      head_d       = LqWrapSum(head_q, CNT_W'(pop_cnt_v));
-      tail_d       = LqWrapSum(tail_q, CNT_W'(alloc_cnt_v));
-      count_d      = count_q - CNT_W'(pop_cnt_v) + CNT_W'(alloc_cnt_v);
-      slot_valid_d = slot_valid_q;
-      if (pop0_eff_c)               slot_valid_d[head0_phys_c] = 1'b0;
-      if (pop0_eff_c && pop1_eff_c) slot_valid_d[head1_phys_c] = 1'b0;
-      if (a1_fire_c)                slot_valid_d[a1_phys_c]    = 1'b1;
-      if (a2_fire_c)                slot_valid_d[a2_phys_c]    = 1'b1;
-    end
+    logic is_a1_v, is_a2_v, is_iss0_v, is_iss1_v, is_rsp0_v, is_rsp1_v;
     head1_d = LqNextIdx(head_d);
     for (int unsigned p = 0; p < ENTRIES; p++) begin
       ge_head_d[p] = (IDX_W'(p) >= head_d);
@@ -2505,6 +2500,7 @@ module mosaic_load_queue #(
       logic [IDX_W-1:0] pk;
       pk = (k < ENTRIES) ? IDX_W'(k) : IDX_W'(k - ENTRIES);
       stg_o[k] = '{
+        live:    slot_valid_q[pk],
         id:      alloc_desc_q[pk].id,
         ea:      alloc_desc_q[pk].ea,
         signed_: alloc_desc_q[pk].signed_,
@@ -2525,7 +2521,7 @@ module mosaic_load_queue #(
       end
     end
     for (int unsigned i = 0; i < ENTRIES; i++) begin
-      o_occ[i]                          = (CNT_W'(i) < count_q);
+      o_occ[i]                          = stg_o[i].live;
       o_entry_pay[i*ENTRY_W +: ENTRY_W] = {ENTRY_W{1'b0}};
       if (o_occ[i]) begin
         o_entry_pay[i*ENTRY_W+OFF_SIZE +: 3]    = stg_o[i].size;

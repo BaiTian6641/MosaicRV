@@ -24,6 +24,7 @@
 #include <string>
 
 #include "Vw4_chimera_mpu_axi4_top.h"
+#include "Vw4_chimera_mpu_axi4_top___024root.h"
 #include "tb_w4_common.h"
 
 namespace {
@@ -133,6 +134,12 @@ struct RunCfg {
   uint8_t fast_fetch_en = 0;
   bool enable_snoop = false;
   bool enable_doorbell_irq = false;
+  bool enable_excl_monitor = false;
+  uint64_t excl_contend_addr = 0;
+  uint64_t excl_contend_val = 0;
+  uint64_t excl_slverr_addr = 0;
+  uint64_t excl_decerr_addr = 0;
+  uint64_t excl_lrsc_snoop_addr = 0;
   bool allow_traps = false;
   bool stress_backpressure = true;
   uint64_t max_cycles = 250000;
@@ -150,6 +157,12 @@ struct RunStats {
   bool snoop0_injected = false;
   bool snoop1_injected = false;
   bool saw_ztso_replay = false;
+  bool excl_contend_injected = false;
+  uint32_t excl_wr_exok = 0;
+  uint32_t excl_wr_ok_fail = 0;
+  uint32_t excl_wr_slverr = 0;
+  uint32_t excl_wr_decerr = 0;
+  uint32_t excl_rsp_mismatch = 0;
   uint64_t ar_beats = 0;
   uint64_t aw_beats = 0;
   uint64_t ar_burst8 = 0;
@@ -208,6 +221,15 @@ RunStats RunAxi4Sim(w4_tb::FlatRam* ram, const RunCfg& cfg) {
   int      b_delay     = 0;
   uint8_t  b_id        = 0;
   uint8_t  b_resp      = 0;
+  bool     b_is_excl   = false;
+
+  bool     ex_mon_valid       = false;
+  uint8_t  ex_mon_id          = 0;
+  uint64_t ex_mon_addr        = 0;
+  bool     lrsc_snoop_done    = false;
+  int      lrsc_snoop_delay   = 0;
+  bool     wait_excl_rsp      = false;
+  uint8_t  wait_excl_bresp    = 0;
 
   bool     pending_snoop      = false;
   uint64_t pending_snoop_pa   = 0;
@@ -283,9 +305,39 @@ RunStats RunAxi4Sim(w4_tb::FlatRam* ram, const RunCfg& cfg) {
       if (dut->ztso_replay_valid_o) {
         st.saw_ztso_replay = true;
       }
+      if (cfg.enable_excl_monitor && wait_excl_rsp &&
+          (dut->rootp->w4_chimera_mpu_axi4_top__DOT__u_axi4_bridge__DOT__wr_state_q == 4u) &&
+          dut->rootp->w4_chimera_mpu_axi4_top__DOT__dmem_rsp_valid &&
+          dut->rootp->w4_chimera_mpu_axi4_top__DOT__dmem_rsp_ready) {
+        const uint64_t rdata =
+            dut->rootp->w4_chimera_mpu_axi4_top__DOT__u_axi4_bridge__DOT__wr_rsp_exfail_q ? 1ull : 0ull;
+        const bool fault =
+            dut->rootp->w4_chimera_mpu_axi4_top__DOT__u_axi4_bridge__DOT__wr_rsp_fault_q != 0;
+        if (wait_excl_bresp == 1u) {
+          if (!fault && rdata == 0ull) ++st.excl_wr_exok;
+          else ++st.excl_rsp_mismatch;
+        } else if (wait_excl_bresp == 0u) {
+          if (!fault && rdata == 1ull) ++st.excl_wr_ok_fail;
+          else ++st.excl_rsp_mismatch;
+        } else if (wait_excl_bresp == 2u) {
+          if (fault && rdata == 0ull) ++st.excl_wr_slverr;
+          else ++st.excl_rsp_mismatch;
+        } else if (wait_excl_bresp == 3u) {
+          if (fault && rdata == 0ull) ++st.excl_wr_decerr;
+          else ++st.excl_rsp_mismatch;
+        }
+        wait_excl_rsp = false;
+      }
     }
 
     pending_snoop = false;
+    if (!in_reset && lrsc_snoop_delay > 0) {
+      --lrsc_snoop_delay;
+      if (lrsc_snoop_delay == 0) {
+        pending_snoop    = true;
+        pending_snoop_pa = cfg.excl_lrsc_snoop_addr & ~63ull;
+      }
+    }
 
     if (!in_reset) {
       if (!rd_q.empty()) {
@@ -293,6 +345,13 @@ RunStats RunAxi4Sim(w4_tb::FlatRam* ram, const RunCfg& cfg) {
           --rd_q.front().delay;
         } else if (dut->m_axi_rvalid_i && dut->m_axi_rready_o) {
           if (rd_q.front().beat == rd_q.front().len) {
+            if (cfg.enable_excl_monitor && !lrsc_snoop_done &&
+                cfg.excl_lrsc_snoop_addr != 0 &&
+                (rd_q.front().addr & ~63ull) == (cfg.excl_lrsc_snoop_addr & ~63ull) &&
+                rd_q.front().id == 1) {
+              lrsc_snoop_done  = true;
+              lrsc_snoop_delay = 10; // let lr.d.aq commit and latch reservation before snooping
+            }
             rd_q.pop_front();
           } else {
             ++rd_q.front().beat;
@@ -307,6 +366,19 @@ RunStats RunAxi4Sim(w4_tb::FlatRam* ram, const RunCfg& cfg) {
         r.beat  = 0;
         r.lock  = dut->m_axi_arlock_o;
         r.delay = cfg.stress_backpressure ? 1 : 0;
+
+        if (cfg.enable_excl_monitor && r.lock) {
+          ex_mon_valid = true;
+          ex_mon_id    = r.id;
+          ex_mon_addr  = r.addr & ~7ull;
+          if (!st.excl_contend_injected && cfg.excl_contend_addr != 0 &&
+              ex_mon_addr == cfg.excl_contend_addr) {
+            // Simulate a competing master updating the exclusive target between AR and AW.
+            st.excl_contend_injected = true;
+            ram->PutWord64(cfg.excl_contend_addr, cfg.excl_contend_val);
+            ex_mon_valid = false;
+          }
+        }
 
         if (cfg.enable_snoop && dut->m_axi_arid_o == 1) {
           const uint64_t line = dut->m_axi_araddr_o & ~63ull;
@@ -330,7 +402,12 @@ RunStats RunAxi4Sim(w4_tb::FlatRam* ram, const RunCfg& cfg) {
         if (b_delay > 0) {
           --b_delay;
         } else if (dut->m_axi_bvalid_i && dut->m_axi_bready_o) {
-          b_active = false;
+          if (cfg.enable_excl_monitor && b_is_excl) {
+            wait_excl_rsp   = true;
+            wait_excl_bresp = b_resp;
+          }
+          b_active  = false;
+          b_is_excl = false;
         }
       }
       if (!aw_captured && !b_active && dut->m_axi_awvalid_o && dut->m_axi_awready_i) {
@@ -362,14 +439,39 @@ RunStats RunAxi4Sim(w4_tb::FlatRam* ram, const RunCfg& cfg) {
           ++mon.proto_errors;
         }
         bool ok_w = true;
-        for (uint8_t b = 0; b < wr_w_cnt; ++b) {
-          ok_w &= ram->Write64Strobe(wr_addr + static_cast<uint64_t>(b) * 8ull,
-                                     wr_data_buf[b], wr_strb_buf[b]);
+        uint8_t next_bresp = 0;
+        if (cfg.enable_excl_monitor && wr_lock) {
+          const uint64_t a8 = wr_addr & ~7ull;
+          if (cfg.excl_slverr_addr != 0 && a8 == cfg.excl_slverr_addr) {
+            next_bresp = 2; // SLVERR bus error; memory untouched
+          } else if (cfg.excl_decerr_addr != 0 && a8 == cfg.excl_decerr_addr) {
+            next_bresp = 3; // DECERR bus error; memory untouched
+          } else if (ex_mon_valid && (ex_mon_id == wr_id) && (ex_mon_addr == a8)) {
+            for (uint8_t b = 0; b < wr_w_cnt; ++b) {
+              ok_w &= ram->Write64Strobe(wr_addr + static_cast<uint64_t>(b) * 8ull,
+                                         wr_data_buf[b], wr_strb_buf[b]);
+            }
+            ex_mon_valid = false;
+            next_bresp   = ok_w ? 1 : 2; // EXOKAY on win
+          } else {
+            // AMBA AXI4 A7.2.4: exclusive monitor cleared -> OKAY (fail), memory untouched!
+            next_bresp = 0;
+          }
+        } else {
+          for (uint8_t b = 0; b < wr_w_cnt; ++b) {
+            const uint64_t wa = wr_addr + static_cast<uint64_t>(b) * 8ull;
+            if (cfg.enable_excl_monitor && ex_mon_valid && ((wa & ~7ull) == ex_mon_addr)) {
+              ex_mon_valid = false;
+            }
+            ok_w &= ram->Write64Strobe(wa, wr_data_buf[b], wr_strb_buf[b]);
+          }
+          next_bresp = ok_w ? (wr_lock ? 1 : 0) : 2;
         }
         b_active    = true;
         b_delay     = cfg.stress_backpressure ? 1 : 0;
         b_id        = wr_id;
-        b_resp      = ok_w ? (wr_lock ? 1 : 0) : 2;
+        b_resp      = next_bresp;
+        b_is_excl   = (wr_lock != 0);
         aw_captured = false;
         w_last_seen = false;
         wr_w_cnt    = 0;
@@ -627,7 +729,141 @@ int main(int argc, char** argv) {
                 static_cast<unsigned long long>(st.cycles), st.commits, st.traps_seen);
   }
 
-  std::printf("PASS [w4_chimera_mpu_axi4_top]: ALL 6 product regression subtests PASSED (SKU=%s).\n",
+  // 5. P1-CORE-03b: Exclusive Write EXOKAY (win) vs OKAY (contention fail != bus err)
+  //    vs SLVERR/DECERR (bus error -> precise Store/AMO Access Fault trap) + LR/SC snoop
+  {
+    constexpr uint64_t kExclWinAddr     = w4_tb::kScratch + 0x80ull;
+    constexpr uint64_t kExclContendAddr = w4_tb::kScratch + 0x88ull;
+    constexpr uint64_t kExclSlverrAddr  = w4_tb::kScratch + 0x90ull;
+    constexpr uint64_t kExclDecerrAddr  = w4_tb::kScratch + 0x98ull;
+    constexpr uint64_t kExclLrscAddr    = w4_tb::kScratch + 0xC0ull;
+    constexpr uint64_t kContenderVal    = 0xC07E11D055AA1234ull;
+    constexpr uint64_t kTrapVec         = w4_tb::kRamBase + 0x0800ull;
+    constexpr uint32_t kCrMtval         = 0x343u;
+    constexpr uint32_t A5               = 15u;
+
+    ram.Reset();
+    ram.PutWord64(kExclWinAddr,     0x100ull);
+    ram.PutWord64(kExclContendAddr, 0x200ull);
+    ram.PutWord64(kExclSlverrAddr,  0x300ull);
+    ram.PutWord64(kExclDecerrAddr,  0x400ull);
+    ram.PutWord64(kExclLrscAddr,    0x500ull);
+
+    w4_tb::MiniAsm a(w4_tb::kRamBase);
+    a.Li32(w4_tb::S0, static_cast<uint32_t>(w4_tb::kFrame));
+    a.Li32(w4_tb::T0, static_cast<uint32_t>(kTrapVec));
+    a.Csrrw(w4_tb::X0, w4_tb::kCrMtvec, w4_tb::T0);
+    a.Addi(w4_tb::S2, w4_tb::X0, 0); // trap counter
+
+    // (1) Exclusive WIN (EXOKAY): amoadd.d +0x25 -> old=0x100, mem=0x125, 0 traps
+    a.Li32(w4_tb::S1, static_cast<uint32_t>(kExclWinAddr));
+    a.Addi(w4_tb::T0, w4_tb::X0, 0x25);
+    a.AmoOp(0x00u, w4_tb::F3_D, 1, 1, w4_tb::A0, w4_tb::T0, w4_tb::S1);
+    a.Sd(w4_tb::A0, w4_tb::S0, 0x00);
+
+    // (2) Exclusive CONTENTION FAIL (OKAY): slave drops write & returns OKAY (NOT bus error!)
+    a.Li32(w4_tb::S1, static_cast<uint32_t>(kExclContendAddr));
+    a.Addi(w4_tb::T0, w4_tb::X0, 0x33);
+    a.AmoOp(0x00u, w4_tb::F3_D, 1, 1, w4_tb::A1, w4_tb::T0, w4_tb::S1);
+    a.Sd(w4_tb::A1, w4_tb::S0, 0x08);
+
+    // (3) LR/SC contention fail via snoop (rd=1, RAM untouched) + uncontended LR/SC win (rd=0)
+    a.Li32(w4_tb::S1, static_cast<uint32_t>(kExclLrscAddr));
+    a.Emit(w4_tb::MiniAsm::Amo(0x02u, 1, 0, w4_tb::F3_D, w4_tb::T0, w4_tb::S1, 0)); // lr.d.aq
+    for (int k = 0; k < 28; ++k) a.Nop(); // allow lr.d.aq to commit and snoop_inv_valid_i to arrive before sc.d
+    a.Addi(w4_tb::T1, w4_tb::X0, 0x77);
+    a.Emit(w4_tb::MiniAsm::Amo(0x03u, 0, 1, w4_tb::F3_D, w4_tb::A2, w4_tb::S1, w4_tb::T1)); // sc.d.rl -> fail (1)
+    a.Sd(w4_tb::A2, w4_tb::S0, 0x10);
+    a.Ld(w4_tb::T2, w4_tb::S1, 0);
+    a.Sd(w4_tb::T2, w4_tb::S0, 0x18); // expect still 0x500
+    a.Emit(w4_tb::MiniAsm::Amo(0x02u, 1, 0, w4_tb::F3_D, w4_tb::T0, w4_tb::S1, 0)); // lr.d.aq
+    a.Addi(w4_tb::T1, w4_tb::X0, 0x88);
+    a.Emit(w4_tb::MiniAsm::Amo(0x03u, 0, 1, w4_tb::F3_D, w4_tb::A3, w4_tb::S1, w4_tb::T1)); // sc.d.rl -> win (0)
+    a.Sd(w4_tb::A3, w4_tb::S0, 0x20);
+
+    // (4) Exclusive SLVERR bus error -> exact Store/AMO Access Fault trap (mcause=7)
+    a.Li32(w4_tb::S1, static_cast<uint32_t>(kExclSlverrAddr));
+    a.Addi(w4_tb::T0, w4_tb::X0, 1);
+    const uint64_t slverr_pc = a.CurPc();
+    a.AmoOp(0x00u, w4_tb::F3_D, 1, 1, w4_tb::A4, w4_tb::T0, w4_tb::S1);
+    a.Fence();
+
+    // (5) Exclusive DECERR bus error -> exact Store/AMO Access Fault trap (mcause=7)
+    a.Li32(w4_tb::S1, static_cast<uint32_t>(kExclDecerrAddr));
+    a.Addi(w4_tb::T0, w4_tb::X0, 1);
+    const uint64_t decerr_pc = a.CurPc();
+    a.AmoOp(0x00u, w4_tb::F3_D, 1, 1, A5, w4_tb::T0, w4_tb::S1);
+    a.Fence();
+
+    a.Sd(w4_tb::S2, w4_tb::S0, 0x28); // total traps logged
+    a.Li32(w4_tb::T0, static_cast<uint32_t>(w4_tb::kToHost));
+    a.Addi(w4_tb::T1, w4_tb::X0, 1);
+    a.Sd(w4_tb::T1, w4_tb::T0, 0);
+    a.JalSelf();
+    a.LoadIntoRam(&ram);
+
+    // Trap handler at kTrapVec: record (mcause, mtval, mepc) at kFrame + 0x100 + 32*s2, skip insn.
+    w4_tb::MiniAsm tr(kTrapVec);
+    tr.Csrrs(w4_tb::T3, w4_tb::kCrMcause, w4_tb::X0);
+    tr.Csrrs(w4_tb::T4, kCrMtval,         w4_tb::X0);
+    tr.Csrrs(w4_tb::T5, w4_tb::kCrMepc,   w4_tb::X0);
+    tr.Slli(w4_tb::T6, w4_tb::S2, 5);
+    tr.Add(w4_tb::T6, w4_tb::T6, w4_tb::S0);
+    tr.Addi(w4_tb::T6, w4_tb::T6, 0x100);
+    tr.Sd(w4_tb::T3, w4_tb::T6, 0);
+    tr.Sd(w4_tb::T4, w4_tb::T6, 8);
+    tr.Sd(w4_tb::T5, w4_tb::T6, 16);
+    tr.Addi(w4_tb::S2, w4_tb::S2, 1);
+    tr.Addi(w4_tb::T5, w4_tb::T5, 4);
+    tr.Csrrw(w4_tb::X0, w4_tb::kCrMepc, w4_tb::T5);
+    tr.Mret();
+    tr.LoadIntoRam(&ram);
+
+    RunCfg cfg;
+    cfg.name                 = "AXI4_excl_okay_exokay_err";
+    cfg.enable_excl_monitor  = true;
+    cfg.excl_contend_addr    = kExclContendAddr;
+    cfg.excl_contend_val     = kContenderVal;
+    cfg.excl_slverr_addr     = kExclSlverrAddr;
+    cfg.excl_decerr_addr     = kExclDecerrAddr;
+    cfg.excl_lrsc_snoop_addr = kExclLrscAddr;
+    cfg.allow_traps          = true;
+    RunStats st = RunAxi4Sim(&ram, cfg);
+    if (!st.ok) return 1;
+    bool pass = true;
+    pass &= w4_tb::CheckEq64("excl_win_old",     ram.GetWord64(w4_tb::kFrame + 0x00), 0x100ull);
+    pass &= w4_tb::CheckEq64("excl_win_mem",     ram.GetWord64(kExclWinAddr),         0x125ull);
+    pass &= w4_tb::CheckEq64("excl_contend_mem", ram.GetWord64(kExclContendAddr),     kContenderVal);
+    pass &= w4_tb::CheckEq64("lrsc_fail_rd",     ram.GetWord64(w4_tb::kFrame + 0x10), 1ull);
+    pass &= w4_tb::CheckEq64("lrsc_fail_mem",    ram.GetWord64(w4_tb::kFrame + 0x18), 0x500ull);
+    pass &= w4_tb::CheckEq64("lrsc_win_rd",      ram.GetWord64(w4_tb::kFrame + 0x20), 0ull);
+    pass &= w4_tb::CheckEq64("lrsc_win_mem",     ram.GetWord64(kExclLrscAddr),        0x88ull);
+    pass &= w4_tb::CheckEq64("excl_slverr_mem",  ram.GetWord64(kExclSlverrAddr),      0x300ull);
+    pass &= w4_tb::CheckEq64("excl_decerr_mem",  ram.GetWord64(kExclDecerrAddr),      0x400ull);
+    pass &= w4_tb::CheckEq64("excl_trap_cnt",    ram.GetWord64(w4_tb::kFrame + 0x28), 2ull);
+    pass &= w4_tb::CheckEq64("trap0_mcause",     ram.GetWord64(w4_tb::kFrame + 0x100), 7ull);
+    pass &= w4_tb::CheckEq64("trap0_mtval",      ram.GetWord64(w4_tb::kFrame + 0x108), kExclSlverrAddr);
+    pass &= w4_tb::CheckEq64("trap0_mepc",       ram.GetWord64(w4_tb::kFrame + 0x110), slverr_pc);
+    pass &= w4_tb::CheckEq64("trap1_mcause",     ram.GetWord64(w4_tb::kFrame + 0x120), 7ull);
+    pass &= w4_tb::CheckEq64("trap1_mtval",      ram.GetWord64(w4_tb::kFrame + 0x128), kExclDecerrAddr);
+    pass &= w4_tb::CheckEq64("trap1_mepc",       ram.GetWord64(w4_tb::kFrame + 0x130), decerr_pc);
+    if (st.traps_seen != 2u || !st.excl_contend_injected ||
+        st.excl_wr_exok != 1u || st.excl_wr_ok_fail != 1u ||
+        st.excl_wr_slverr != 1u || st.excl_wr_decerr != 1u ||
+        st.excl_rsp_mismatch != 0u) {
+      std::fprintf(stderr,
+                   "FAIL [AXI4_excl_okay_exokay_err]: traps=%u contend=%d exok=%u ok_fail=%u slverr=%u decerr=%u mismatch=%u\n",
+                   st.traps_seen, st.excl_contend_injected ? 1 : 0, st.excl_wr_exok,
+                   st.excl_wr_ok_fail, st.excl_wr_slverr, st.excl_wr_decerr, st.excl_rsp_mismatch);
+      pass = false;
+    }
+    if (!pass) return 1;
+    std::printf("PASS [AXI4_excl_okay_exokay_err]: cycles=%llu exok=%u ok_fail=%u slverr=%u decerr=%u traps=%u proto_err=0\n",
+                static_cast<unsigned long long>(st.cycles), st.excl_wr_exok, st.excl_wr_ok_fail,
+                st.excl_wr_slverr, st.excl_wr_decerr, st.traps_seen);
+  }
+
+  std::printf("PASS [w4_chimera_mpu_axi4_top]: ALL 7 product regression subtests PASSED (SKU=%s).\n",
               w4_sku_expected::kSkuName);
   return 0;
 }

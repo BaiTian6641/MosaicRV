@@ -820,6 +820,11 @@ int main(int argc, char** argv) {
 #elif defined(TARGET_W2_POD)
 
 struct W2PodHarness {
+  struct AuthStoreRec {
+    uint64_t addr;
+    uint64_t data;
+    uint8_t  strb;
+  };
   Vw2_pod_top dut;
   ByteRam ram0, ram1;
   uint64_t cyc = 0;
@@ -830,10 +835,28 @@ struct W2PodHarness {
   uint64_t verified_ext_stores = 0;
   uint64_t ext_store_addr = 0, ext_store_data = 0;
   uint8_t ext_store_strb = 0;
+  // POD-02 authoritative side-effect port scoring & backpressure verification
+  std::vector<AuthStoreRec> auth_device_writes;
+  uint64_t raw_lockstep_store_escapes = 0;
+  uint64_t bp_stability_errs = 0;
+  bool     ext_store_ready_cfg = true;
+  uint32_t ext_store_bp_period = 0; // if >0, ready=1 only when (cyc % period) == 0
+  uint32_t ext_store_bp_hold   = 0; // force ready=0 for N cycles
+  bool     prev_bp_stall       = false;
+  AuthStoreRec prev_bp_rec{0, 0, 0};
 
   void step() {
     dut.s0_imem_req_ready_i = 1; dut.s0_dmem_req_ready_i = 1;
     dut.s1_imem_req_ready_i = 1; dut.s1_dmem_req_ready_i = 1;
+
+    bool ext_rdy = ext_store_ready_cfg;
+    if (ext_store_bp_hold > 0) {
+      ext_rdy = false;
+      --ext_store_bp_hold;
+    } else if (ext_store_bp_period > 0) {
+      ext_rdy = ((cyc % ext_store_bp_period) == 0);
+    }
+    dut.ext_store_ready_i = ext_rdy ? 1 : 0;
 
     dut.s0_imem_rsp_valid_i = s0_ip ? 1 : 0;
     dut.s0_imem_rsp_rdata_i = s0_ip ? ram0.read64(s0_ia) : 0;
@@ -846,12 +869,37 @@ struct W2PodHarness {
     dut.s1_dmem_rsp_rdata_i = (s1_dp && !s1_dwe) ? ram1.read64(s1_da & ~7ULL) : 0;
 
     dut.eval();
-    if (dut.ext_store_valid_o && !dut.dcls_bus_clamp_o) {
-      ++verified_ext_stores;
-      ext_store_addr = dut.ext_store_addr_o;
-      ext_store_data = dut.ext_store_data_o;
-      ext_store_strb = dut.ext_store_strb_o;
+    const bool in_ls_auth = (dut.ext_store_auth_active_o != 0);
+    const bool clamped    = (dut.dcls_bus_clamp_o != 0) || (dut.dcls_safe_fault_o != 0);
+
+    // POD-02: Raw DMEM writes MUST NEVER appear on Slice 0 or Slice 1 buses in LOCKSTEP or FAULT!
+    if ((in_ls_auth || clamped) &&
+        ((dut.s0_dmem_req_valid_o && dut.s0_dmem_req_we_o) ||
+         (dut.s1_dmem_req_valid_o && dut.s1_dmem_req_we_o))) {
+      ++raw_lockstep_store_escapes;
     }
+
+    // POD-02: Valid/payload stability check under ext_store_ready_i backpressure
+    if (prev_bp_stall && !clamped) {
+      if (!dut.ext_store_valid_o ||
+          dut.ext_store_addr_o != prev_bp_rec.addr ||
+          dut.ext_store_data_o != prev_bp_rec.data ||
+          dut.ext_store_strb_o != prev_bp_rec.strb) {
+        ++bp_stability_errs;
+      }
+    }
+
+    bool auth_fire = (dut.ext_store_valid_o != 0) && (dut.ext_store_ready_i != 0) && !clamped;
+    AuthStoreRec auth_rec{dut.ext_store_addr_o, dut.ext_store_data_o, uint8_t(dut.ext_store_strb_o)};
+    if (auth_fire) {
+      ++verified_ext_stores;
+      ext_store_addr = auth_rec.addr;
+      ext_store_data = auth_rec.data;
+      ext_store_strb = auth_rec.strb;
+      auth_device_writes.push_back(auth_rec);
+    }
+    prev_bp_stall = (dut.ext_store_valid_o != 0) && (dut.ext_store_ready_i == 0) && !clamped;
+    if (prev_bp_stall) prev_bp_rec = auth_rec;
 
     bool n0i = dut.s0_imem_req_valid_o && dut.s0_imem_req_ready_i; uint64_t n0ia = dut.s0_imem_req_addr_o;
     bool n0d = dut.s0_dmem_req_valid_o && dut.s0_dmem_req_ready_i; bool n0dw = dut.s0_dmem_req_we_o;
@@ -865,13 +913,23 @@ struct W2PodHarness {
     dut.clk_i = 0; dut.eval();
     ++cyc;
 
-    if (s0_dp && s0_dwe) ram0.write_strb64(s0_da, s0_dwd, s0_ds);
-    if (s1_dp && s1_dwe) ram1.write_strb64(s1_da, s1_dwd, s1_ds);
+    // In LOCKSTEP (`ext_store_auth_active_o==1`), commit external RAM/device side effects
+    // EXCLUSIVELY from the authoritative DCLS-gated side-effect port (`ext_store_*_o`).
+    // In SPLIT/FUSED, raw DMEM writes commit to private Slice 0/1 RAMs.
+    if (in_ls_auth) {
+      if (auth_fire) {
+        ram0.write_strb64(auth_rec.addr, auth_rec.data << ((auth_rec.addr & 7ULL) * 8ULL), auth_rec.strb);
+      }
+    } else {
+      if (s0_dp && s0_dwe) ram0.write_strb64(s0_da, s0_dwd, s0_ds);
+      if (s1_dp && s1_dwe) ram1.write_strb64(s1_da, s1_dwd, s1_ds);
+    }
     s0_ip = n0i; s0_ia = n0ia; s0_dp = n0d; s0_dwe = n0dw; s0_da = n0da; s0_dwd = n0dwd; s0_ds = n0ds;
     s1_ip = n1i; s1_ia = n1ia; s1_dp = n1d; s1_dwe = n1dw; s1_da = n1da; s1_dwd = n1dwd; s1_ds = n1ds;
   }
 
   void reset() {
+    dut.clk_i = 0; dut.eval();
     dut.rst_ni = 0; dut.clk_i = 0; dut.dft_scan_en_i = 0;
     dut.fuse_req_i = 0; dut.split_req_i = 0; dut.lockstep_req_i = 0;
     dut.lockstep_exit_req_i = 0; dut.lockstep_hard_lock_i = 0; dut.sw_coop_ack_i = 1;
@@ -883,8 +941,16 @@ struct W2PodHarness {
     dut.l0_s0_fill_valid_i = 0; dut.l0_s0_lk_valid_i = 0;
     dut.l0_s1_fill_valid_i = 0; dut.l0_s1_lk_valid_i = 0;
     dut.pod_irq_vec_i = 0; dut.pod_mtime_i = 0;
+    dut.ext_store_ready_i = 1;
     s0_ip = s0_dp = s1_ip = s1_dp = false;
     verified_ext_stores = 0;
+    auth_device_writes.clear();
+    raw_lockstep_store_escapes = 0;
+    bp_stability_errs = 0;
+    ext_store_ready_cfg = true;
+    ext_store_bp_period = 0;
+    ext_store_bp_hold = 0;
+    prev_bp_stall = false;
     for (int i = 0; i < 6; ++i) step();
     dut.rst_ni = 1;
     for (int i = 0; i < 4; ++i) step();
@@ -997,7 +1063,9 @@ static void check_lockstep_vector_retirement(LockstepVectorCase test) {
           h.dut.dcls_safe_fault_o && h.dut.active_mode_o == 3 && h.dut.dcls_bus_clamp_o &&
           h.dut.dcls_fault_cnt_o == 1 && h.dut.vpu_pipe_retires_o == before_pipe_retires &&
           !h.dut.s0_vpu_retire_cnt_o && !h.dut.s1_vpu_retire_cnt_o && clean_dest &&
-          !h.verified_ext_stores && !h.dut.dcls_escaped_stores_o && !h.ram0.read64(0x80010000ULL),
+          !h.verified_ext_stores && !h.dut.dcls_escaped_stores_o &&
+          !h.raw_lockstep_store_escapes && !h.dut.dcls_raw_store_escape_o &&
+          !h.ram0.read64(0x80010000ULL),
           "VPU mismatch immediately clamps the bus, latches SAFE_FAULT and holds the dependent store");
     return;
   }
@@ -1013,13 +1081,15 @@ static void check_lockstep_vector_retirement(LockstepVectorCase test) {
   CHECK(retire[0][0] >= 0 && retire[0][1] > retire[0][0] &&
         retire[1][0] == retire[0][0] + 2 && retire[1][1] == retire[0][1] + 2,
         "Real W1 vector retirement preserves D=2 on both instructions");
-  std::printf("  VECTOR_RETIRE entry=%s lead=%d,%d follower=%d,%d ext_stores=%llu\n",
+  std::printf("  VECTOR_RETIRE entry=%s lead=%d,%d follower=%d,%d ext_stores=%llu raw_esc=%llu\n",
               test == LockstepVectorCase::OutstandingSplit ? "split_pending" : "idle",
               retire[0][0], retire[0][1], retire[1][0], retire[1][1],
-              static_cast<unsigned long long>(h.verified_ext_stores));
+              static_cast<unsigned long long>(h.verified_ext_stores),
+              static_cast<unsigned long long>(h.raw_lockstep_store_escapes));
   CHECK(h.verified_ext_stores == 1 && h.ext_store_addr == 0x80010000ULL && h.ext_store_data == 0x55 &&
-        h.ext_store_strb == 0xff && h.ram0.read64(0x80010000ULL) == 0x55,
-        "Lockstep scalar store after the vector dependency publishes exactly once");
+        h.ext_store_strb == 0xff && h.ram0.read64(0x80010000ULL) == 0x55 &&
+        h.raw_lockstep_store_escapes == 0 && h.dut.dcls_raw_store_escape_o == 0,
+        "Lockstep scalar store after the vector dependency publishes exactly once via authoritative port");
 }
 
 int main(int argc, char** argv) {
@@ -1173,15 +1243,237 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 5; ++i) h.step();
 
     bool caught = (h.dut.dcls_safe_fault_o == 1 && h.dut.dcls_bus_clamp_o == 1 &&
-                   h.dut.dcls_escaped_stores_o == 0);
+                   h.dut.dcls_escaped_stores_o == 0 && h.raw_lockstep_store_escapes == 0 &&
+                   h.dut.dcls_raw_store_escape_o == 0);
     if (caught) ++faults_caught;
-    total_escaped += h.dut.dcls_escaped_stores_o;
-    std::printf("  [DCLS-INJ %d/5] %-20s caught=%d clamp=%d escaped=%u\n",
+    total_escaped += h.dut.dcls_escaped_stores_o + h.raw_lockstep_store_escapes;
+    std::printf("  [DCLS-INJ %d/5] %-20s caught=%d clamp=%d escaped=%u raw_esc=%llu\n",
                 f + 1, fault_names[f], int(h.dut.dcls_safe_fault_o),
-                int(h.dut.dcls_bus_clamp_o), h.dut.dcls_escaped_stores_o);
+                int(h.dut.dcls_bus_clamp_o), h.dut.dcls_escaped_stores_o,
+                static_cast<unsigned long long>(h.raw_lockstep_store_escapes));
   }
   CHECK(faults_caught == 5 && total_escaped == 0,
-        "W2 Pod D=2 DCLS 5/5 fault injections caught with 0 escaped stores (dcls_escaped_stores==0)");
+        "W2 Pod D=2 DCLS 5/5 fault injections caught with 0 escaped stores (auth & raw == 0)");
+
+  // -------------------------------------------------------------------------
+  // T4.4 (POD-02): Authoritative DCLS Side-Effect Port under Normal,
+  //                Backpressured, and Fault-During-Backpressure Runs
+  // -------------------------------------------------------------------------
+  auto run_pod02_case = [&](const char* label, uint32_t bp_period, uint32_t bp_burst, bool inject_fault) {
+    W2PodHarness p;
+    uint64_t a = 0x80000000ULL;
+    auto em = [&](uint32_t w) { p.ram0.write32(a, w); a += 4; };
+    em(enc_u(0x40008, 6, 0x37));             // x6 = 0x40008000
+    em(enc_i(1, 6, 1, 6, 0x13));             // x6 = 0x80010000 (device/MMIO base)
+    em(enc_i(0x111, 0, 0, 5, 0x13));         // x5 = 0x111
+    em(enc_s(0, 5, 6, 3, 0x23));             // sd x5, 0(x6)   -> #1
+    em(enc_i(0x222, 0, 0, 7, 0x13));         // x7 = 0x222
+    em(enc_s(8, 7, 6, 3, 0x23));             // sd x7, 8(x6)   -> #2
+    em(enc_i(0x333, 0, 0, 8, 0x13));         // x8 = 0x333
+    em(enc_s(16, 8, 6, 3, 0x23));            // sd x8, 16(x6)  -> #3
+    em(enc_i(0x444, 0, 0, 9, 0x13));         // x9 = 0x444
+    em(enc_s(24, 9, 6, 3, 0x23));            // sd x9, 24(x6)  -> #4
+    // Load-after-store coherence check through authoritative port!
+    em(enc_i(0,  6, 3, 10, 0x03));           // ld x10, 0(x6)
+    em(enc_i(8,  6, 3, 11, 0x03));           // ld x11, 8(x6)
+    em(enc_i(16, 6, 3, 12, 0x03));           // ld x12, 16(x6)
+    em(enc_i(24, 6, 3, 13, 0x03));           // ld x13, 24(x6)
+    em(enc_r(0, 11, 10, 0, 10, 0x33));       // x10 += x11
+    em(enc_r(0, 12, 10, 0, 10, 0x33));       // x10 += x12
+    em(enc_r(0, 13, 10, 0, 10, 0x33));       // x10 += x13 == 0xAAA
+    em(enc_s(32, 10, 6, 3, 0x23));           // sd x10, 32(x6) -> #5 (0xAAA)
+    em(0x10500073U);                         // wfi
+
+    p.reset();
+    p.dut.lockstep_req_i = 1;
+    for (int i = 0; i < 40 && p.dut.active_mode_o != 2; ++i) p.step();
+    p.dut.lockstep_req_i = 0;
+    for (int i = 0; i < 80 && !p.dut.dcls_lockstep_cyc_o; ++i) p.step();
+    p.auth_device_writes.clear();
+    p.verified_ext_stores = 0;
+    p.ext_store_bp_period = bp_period;
+
+    bool burst_fired = false;
+    uint64_t writes_at_fault = 0;
+    bool fault_injected = false;
+    for (int i = 0; i < 600; ++i) {
+      if (bp_burst > 0 && !burst_fired && p.dut.ext_store_valid_o) {
+        p.ext_store_bp_hold = bp_burst;
+        burst_fired = true;
+      }
+      if (inject_fault && !fault_injected && p.dut.ext_store_valid_o) {
+        // Inject store-data fault while downstream port is stalled!
+        p.ext_store_bp_hold = 8;
+        p.dut.dcls_selftest_en_i = 1;
+        p.dut.dcls_inj_err_i = 1;
+        p.dut.dcls_inj_field_sel_i = 3; // StoreData mismatch
+        fault_injected = true;
+        writes_at_fault = p.auth_device_writes.size();
+      }
+      p.step();
+      if (fault_injected && p.dut.dcls_safe_fault_o) {
+        p.dut.dcls_selftest_en_i = 0;
+        p.dut.dcls_inj_err_i = 0;
+        for (int k = 0; k < 20; ++k) p.step();
+        break;
+      }
+      if (!inject_fault && p.auth_device_writes.size() >= 5 && p.ram0.read64(0x80010020ULL) == 0xAAAULL) {
+        for (int k = 0; k < 10; ++k) p.step();
+        break;
+      }
+    }
+    if (inject_fault) {
+      bool ok = fault_injected && p.dut.dcls_safe_fault_o && p.dut.dcls_bus_clamp_o &&
+                (p.auth_device_writes.size() == writes_at_fault) &&
+                (p.dut.dcls_escaped_stores_o == 0) &&
+                (p.dut.dcls_raw_store_escape_o == 0) &&
+                (p.raw_lockstep_store_escapes == 0);
+      std::printf("  [POD-02 %s] safe=%u writes_before=%llu writes_after=%zu raw_esc=%llu\n",
+                  label, unsigned(p.dut.dcls_safe_fault_o),
+                  static_cast<unsigned long long>(writes_at_fault),
+                  p.auth_device_writes.size(),
+                  static_cast<unsigned long long>(p.raw_lockstep_store_escapes));
+      CHECK(ok, "POD-02 fault during backpressured lockstep clamps immediately with 0 escaped device writes");
+    } else {
+      const uint64_t exp_d[5] = {0x111ULL, 0x222ULL, 0x333ULL, 0x444ULL, 0xAAAULL};
+      const uint64_t exp_a[5] = {0x80010000ULL, 0x80010008ULL, 0x80010010ULL, 0x80010018ULL, 0x80010020ULL};
+      bool seq_ok = (p.auth_device_writes.size() == 5);
+      for (size_t k = 0; seq_ok && k < 5; ++k) {
+        seq_ok &= (p.auth_device_writes[k].addr == exp_a[k] &&
+                   p.auth_device_writes[k].data == exp_d[k] &&
+                   p.auth_device_writes[k].strb == 0xFFU);
+      }
+      bool ok = seq_ok && !p.dut.dcls_safe_fault_o &&
+                (p.ram0.read64(0x80010020ULL) == 0xAAAULL) &&
+                (p.raw_lockstep_store_escapes == 0) &&
+                (p.dut.dcls_raw_store_escape_o == 0) &&
+                (p.bp_stability_errs == 0);
+      std::printf("  [POD-02 %s] auth_writes=%zu sum=0x%llx raw_esc=%llu bp_errs=%llu\n",
+                  label, p.auth_device_writes.size(),
+                  static_cast<unsigned long long>(p.ram0.read64(0x80010020ULL)),
+                  static_cast<unsigned long long>(p.raw_lockstep_store_escapes),
+                  static_cast<unsigned long long>(p.bp_stability_errs));
+      CHECK(ok, bp_period > 0
+                    ? "POD-02 backpressured lockstep publishes exact 5/5 ordered device writes + load-after-store coherent"
+                    : "POD-02 normal lockstep publishes exact 5/5 device writes exclusively on authoritative port");
+    }
+  };
+  run_pod02_case("normal", 0, 0, false);
+  run_pod02_case("backpressure_4x_plus_burst12", 4, 12, false);
+  run_pod02_case("fault_under_backpressure", 4, 0, true);
+
+  // -------------------------------------------------------------------------
+  // T4.5 (POD-03): Active Slice-1 SPLIT -> FUSED -> SPLIT Drain / Park / Resume
+  //                with Real pending_obligations_i Tracking (Scalar+DMEM+VPU)
+  // -------------------------------------------------------------------------
+  {
+    W2PodHarness f;
+    // Slice 0: continuous scalar + shared-VPU loop (runs through SPLIT, FUSED, and back to SPLIT!)
+    uint64_t a0 = 0x80000000ULL;
+    auto es0 = [&](uint32_t w) { f.ram0.write32(a0, w); a0 += 4; };
+    es0(enc_vsetivli(1, 4, 0x10));          // vl=4, e32
+    es0(enc_i(0, 0, 0, 10, 0x13));          // x10 = 0
+    // loop at 0x80000008:
+    es0(enc_opv(0x00, 1, 3, 1, 0, 3));      // v3 = v3 + v1 (shared VPU active in FUSED!)
+    es0(enc_i(1, 10, 0, 10, 0x13));         // x10 += 1
+    es0(enc_j(-8, 0));                      // repeat
+
+    // Slice 1: finite 8-iteration scalar + Shared-VPU + DMEM store kernel!
+    //   x10 = 8..1, x11 = sum(1..8) = 36, v3 = 8 * [1,2,3,4] = [8,16,24,32],
+    //   stores partial x11 to 0x80010100, then final 0xBEEF to 0x80010108, then wfi!
+    uint64_t a1 = 0x80000000ULL;
+    auto es1 = [&](uint32_t w) { f.ram1.write32(a1, w); a1 += 4; };
+    es1(enc_vsetivli(1, 4, 0x10));          // vl=4, e32
+    es1(enc_u(0x40008, 6, 0x37));           // x6 = 0x40008000
+    es1(enc_i(1, 6, 1, 6, 0x13));           // x6 = 0x80010000
+    es1(enc_i(0x100, 6, 0, 6, 0x13));       // x6 = 0x80010100
+    es1(enc_i(8, 0, 0, 10, 0x13));          // x10 = 8
+    es1(enc_i(0, 0, 0, 11, 0x13));          // x11 = 0
+    // loop at 0x80000018 (6 insns = 24B):
+    es1(enc_opv(0x00, 1, 3, 1, 0, 3));      // v3 = v3 + v1
+    es1(enc_r(0, 10, 11, 0, 11, 0x33));     // x11 += x10
+    es1(enc_s(0, 11, 6, 3, 0x23));          // sd x11, 0(x6)
+    es1(enc_i(-1, 10, 0, 10, 0x13));        // x10 -= 1
+    es1(enc_b(-16, 0, 10, 1));              // bne x10, x0, -16
+    es1(enc_u(0xC, 12, 0x37));              // lui x12, 0xC -> 0xC000
+    es1(enc_i(-0x111, 12, 0, 12, 0x13));    // x12 = 0xBEEF
+    es1(enc_s(8, 12, 6, 3, 0x23));          // sd x12, 8(x6)
+    es1(0x10500073U);                       // wfi
+
+    f.reset();
+    f.vrf_wr(0, 1, 10, 20, 30, 40);
+    f.vrf_wr(0, 3, 0, 0, 0, 0);
+    f.vrf_wr(1, 1, 1, 2, 3, 4);
+    f.vrf_wr(1, 3, 0, 0, 0, 0);
+
+    // Run in SPLIT until Slice 1 is actively mid-loop (>=2 VPU retires, <8) with live obligations!
+    bool saw_nonzero_oblig = false;
+    for (int i = 0; i < 200; ++i) {
+      f.step();
+      if (f.dut.s1_vpu_retire_cnt_o >= 2 && f.dut.pending_obligations_o > 0) {
+        saw_nonzero_oblig = true;
+        break;
+      }
+    }
+    uint32_t s1_vpu_before_fuse = f.dut.s1_vpu_retire_cnt_o;
+    uint32_t s1_oblig_at_req = f.dut.pending_obligations_o;
+    CHECK(saw_nonzero_oblig && s1_vpu_before_fuse >= 2 && s1_vpu_before_fuse < 8 && s1_oblig_at_req > 0,
+          "POD-03 active Slice-1 caught mid-loop with live pending_obligations > 0 before FUSED request");
+
+    // Request FUSED while BOTH Slice 0 & Slice 1 are actively executing scalar+DMEM+VPU!
+    f.dut.fuse_req_i = 1;
+    int drain_cycs = 0;
+    for (int i = 0; i < 80 && f.dut.active_mode_o != 1; ++i) {
+      f.step();
+      ++drain_cycs;
+    }
+    f.dut.fuse_req_i = 0;
+    f.step();
+    bool entered_fused = (f.dut.active_mode_o == 1 && f.dut.s1_fused_parked_o == 1);
+
+    // Hold FUSED for 80 cycles: Slice 0 MUST keep retiring + using shared VPU;
+    // Slice 1 MUST stay 100% parked (0 IMEM, 0 DMEM, 0 VPU grants, 0 commits)!
+    uint32_t s0_commits_f0 = f.dut.s0_commit_ctr_o;
+    uint32_t s0_vpu_f0     = f.dut.s0_vpu_retire_cnt_o;
+    uint32_t s1_commits_f0 = f.dut.s1_commit_ctr_o;
+    uint32_t s1_vpu_f0     = f.dut.s1_vpu_retire_cnt_o;
+    uint32_t s1_grants_f0  = f.dut.vpu_s1_grants_o;
+    uint32_t s1_bus_activity_in_fused = 0;
+    for (int i = 0; i < 80; ++i) {
+      f.step();
+      if (f.dut.s1_imem_req_valid_o || f.dut.s1_dmem_req_valid_o) ++s1_bus_activity_in_fused;
+    }
+    bool s0_active_in_fused = (f.dut.s0_commit_ctr_o > s0_commits_f0 + 5) &&
+                              (f.dut.s0_vpu_retire_cnt_o > s0_vpu_f0 + 1);
+    bool s1_quiet_in_fused  = (f.dut.s1_commit_ctr_o == s1_commits_f0) &&
+                              (f.dut.s1_vpu_retire_cnt_o == s1_vpu_f0) &&
+                              (f.dut.vpu_s1_grants_o == s1_grants_f0) &&
+                              (s1_bus_activity_in_fused == 0);
+    CHECK(entered_fused && s0_active_in_fused && s1_quiet_in_fused,
+          "POD-03 active Slice-1 cleanly drains & parks during FUSED while Slice-0 executes scalar+VPU");
+
+    // Exit FUSED -> SPLIT and verify Slice 1 resumes automatically & completes bit-exact results!
+    f.dut.split_req_i = 1;
+    for (int i = 0; i < 80 && f.dut.active_mode_o != 0; ++i) f.step();
+    f.dut.split_req_i = 0;
+    for (int i = 0; i < 600 && f.ram1.read64(0x80010108ULL) != 0xBEEFULL; ++i) f.step();
+    for (int i = 0; i < 10; ++i) f.step();
+
+    uint32_t s1v3_final[4];
+    f.vrf_rd(1, 3, s1v3_final);
+    f.dut.dbg_reg_addr_i = 11; f.dut.eval();
+    uint64_t s1_sum_final = f.dut.s1_dbg_reg_data_o;
+    std::printf("  [POD-03] drain_cycs=%d oblig_at_req=%u s1_vpu=%u->%u s1_sum=%llu s1_v3=[%u,%u,%u,%u] done=0x%llx\n",
+                drain_cycs, s1_oblig_at_req, s1_vpu_before_fuse, f.dut.s1_vpu_retire_cnt_o,
+                static_cast<unsigned long long>(s1_sum_final),
+                s1v3_final[0], s1v3_final[1], s1v3_final[2], s1v3_final[3],
+                static_cast<unsigned long long>(f.ram1.read64(0x80010108ULL)));
+    CHECK(f.dut.active_mode_o == 0 && f.dut.s1_fused_parked_o == 0 &&
+          f.dut.s1_vpu_retire_cnt_o == 8 && s1_sum_final == 36 &&
+          f.ram1.read64(0x80010100ULL) == 36ULL && f.ram1.read64(0x80010108ULL) == 0xBEEFULL &&
+          s1v3_final[0] == 8 && s1v3_final[1] == 16 && s1v3_final[2] == 24 && s1v3_final[3] == 32,
+          "POD-03 Slice-1 resumes after FUSED->SPLIT exit and completes exact scalar(36)+DMEM(0xBEEF)+VPU([8,16,24,32])");
+  }
 
   std::printf("RESULT: %d passed, %d failed\n", g_pass, g_fail);
   return (g_fail == 0) ? 0 : 1;

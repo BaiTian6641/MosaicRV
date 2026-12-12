@@ -1,0 +1,4987 @@
+{
+  "date": "2026-12-11",
+  "branch": "codex/w26-final-polish",
+  "input_commit": "0dd00617f6fdf5cf7bb075fb0b8ab0b369ab0b54",
+  "review_type": "Design and RTL acceptance. Production RTL unchanged. Candidate profiles are isolated.",
+  "tools": {
+    "verilator": "5.052",
+    "riscv64-elf-gcc": "16.2.0",
+    "spike": "1.1.1-dev",
+    "sby": "0.69",
+    "yosys": "0.69+post 143eb14f9cc55d6f8927e68523b0c9d2166ed02c"
+  },
+  "replay_files_sha256": {
+    "scripts/run_w26_mosaic_acceptance.py": "988d514a994d506c3b90338adb5949dcecd3fae89c9637cae7ff3936e9c517a2",
+    "results/reports/w26_mosaic_probes.patch": "a5298856fe02b2b64caa83748e9fd31d4a9969cb31be079c13479a29c09aade6",
+    "results/reports/w26_mosaic_lq_candidate.patch": "e766cd7b96f6e8aaafdda8a308bf051510ac80cb0d27beb550cb03265542a509"
+  },
+  "builds": {
+    "w4": {
+      "gen": "python3 -B products/w4_chimera_mpu/scripts/gen_product_manifest.py --sku W4_STD_PROD --out $REVIEW/w4/sku",
+      "build": "verilator --cc --exe --build -j 4 --output-split 18000 --output-split-cfuncs 500 -MAKEFLAGS 'OPT_FAST=-O1 OPT_SLOW=-O0' -Wno-fatal -Wno-DECLFILENAME -Wno-VARHIDDEN -I$REVIEW/w4/sku/rtl -Irtl/core -Irtl/common -Iproducts/w4_chimera_mpu/rtl -y rtl/core -y rtl/common -y rtl/soc -y products/w4_chimera_mpu/rtl -y products/w4_chimera_mpu/cluster products/w4_chimera_mpu/verify/mosaic_core_lint.vlt --top-module w4_pod_top --Mdir $REVIEW/w4/obj -GENABLE_TMA_PMU=1 -GVEC_ENABLE=1 -GENABLE_CHIMERA_VM_FETCH=0 -GPOD_STEER_MODE=1 -CFLAGS '-O1 -std=c++17' rtl/core/mosaic_pkg.sv rtl/core/mosaic_uop_pkg.sv products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv rtl/core/mosaic_core.sv products/w4_chimera_mpu/rtl/w4_pod_top.sv $REVIEW/profiler.cpp",
+      "binary_sha256": "abf6229f0133aef9ea9a6c8304a8f0910d08060cb3819992e5187290b5ee0380",
+      "profiler_sha256": "48decaad6e5882063689f28fda57d2b023a75e316591d4f40b3b2a31b735bd5b",
+      "source_file_count": 99,
+      "source_map_sha256": "fd0bc5cd15cd8b859f211ebea83f56c70ddfad4b349effb07822a4aa4b8426cd",
+      "generated_sources": {
+        "sku/rtl/mosaic_cfg_pkg.svh": "3dcc8adebee387399cc676abdd9a1bb9ef452106d29576edc8fbeb4bc61b0e2a",
+        "sku/rtl/mosaic_csr_pkg.svh": "fb4071b563179aaf21d206cc0481bd897b777055ce3e9063d7df5af224aa3c96",
+        "sku/rtl/mosaic_id_pkg.svh": "c212ab73dce989ff43f744b2b93dbef72c7ee4a4565494d550d7587145408cc9"
+      }
+    },
+    "w8": {
+      "gen": "python3 -B products/w4_chimera_mpu/fpga/aws_f2/scripts/gen_f2_pod_manifest.py --profile W8_POD_F2 --rob 128 --prf 192 --iq 16 --lq 32 --sq 24 --l1-sets 128 --mshrs 8 --vec-enable 1 --br-ckpts 8 --tlb-sets 16 --tlb-ways 4 --enable-pg16k 1 --out $REVIEW/w8/sku",
+      "build": "verilator --cc --exe --build -j 4 --output-split 18000 --output-split-cfuncs 500 -MAKEFLAGS 'OPT_FAST=-O1 OPT_SLOW=-O0' -Wno-fatal -Wno-DECLFILENAME -Wno-VARHIDDEN -I$REVIEW/w8/sku/rtl -Irtl/core -Irtl/common -Iproducts/w4_chimera_mpu/rtl -y rtl/core -y rtl/common -y rtl/soc -y products/w4_chimera_mpu/rtl -y products/w4_chimera_mpu/cluster products/w4_chimera_mpu/verify/mosaic_core_lint.vlt --top-module w8_pod_top --Mdir $REVIEW/w8/obj -GENABLE_TMA_PMU=1 -GVEC_ENABLE=1 -GENABLE_CHIMERA_VM_FETCH=0 -GPOD_STEER_MODE=1 -CFLAGS '-O1 -std=c++17 -DPROF_TARGET_W8_POD' rtl/core/mosaic_pkg.sv rtl/core/mosaic_uop_pkg.sv products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv rtl/core/mosaic_core.sv products/w4_chimera_mpu/rtl/w8_pod_top.sv $REVIEW/profiler.cpp",
+      "binary_sha256": "e6f7796fad56f5e7924c02ab8fceee497c0d12233c357d893e78c4451dcbbde8",
+      "profiler_sha256": "48decaad6e5882063689f28fda57d2b023a75e316591d4f40b3b2a31b735bd5b",
+      "source_file_count": 100,
+      "source_map_sha256": "4296d57299c04155c0f72db72c90fc0dd5ae285876b29c1c43fa582886d244c2",
+      "generated_sources": {
+        "sku/rtl/mosaic_cfg_pkg.svh": "a075d5cebf48ba4b17a58c27b835bda83515531d60bf70b0d58330ae50f42911",
+        "sku/rtl/mosaic_csr_pkg.svh": "fb4071b563179aaf21d206cc0481bd897b777055ce3e9063d7df5af224aa3c96",
+        "sku/rtl/mosaic_id_pkg.svh": "6767840d1daf0739ec9591bedcb623ecf44aa04540c81420524cd6e42b1bce77"
+      }
+    },
+    "w8_flat": {
+      "gen": "python3 -B products/w4_chimera_mpu/fpga/aws_f2/scripts/gen_f2_pod_manifest.py --profile W8_POD_F2 --rob 128 --prf 192 --iq 16 --lq 32 --sq 24 --l1-sets 128 --mshrs 8 --vec-enable 1 --br-ckpts 8 --tlb-sets 16 --tlb-ways 4 --enable-pg16k 1 --out $REVIEW/w8_flat/sku",
+      "build": "verilator --cc --exe --build -j 4 --output-split 18000 --output-split-cfuncs 500 -MAKEFLAGS 'OPT_FAST=-O1 OPT_SLOW=-O0' -Wno-fatal -Wno-DECLFILENAME -Wno-VARHIDDEN -I$REVIEW/w8_flat/sku/rtl -Irtl/core -Irtl/common -Iproducts/w4_chimera_mpu/rtl -y rtl/core -y rtl/common -y rtl/soc -y products/w4_chimera_mpu/rtl -y products/w4_chimera_mpu/cluster products/w4_chimera_mpu/verify/mosaic_core_lint.vlt --top-module w8_pod_top --Mdir $REVIEW/w8_flat/obj -GENABLE_TMA_PMU=1 -GVEC_ENABLE=1 -GENABLE_CHIMERA_VM_FETCH=0 -GPOD_STEER_MODE=0 -CFLAGS '-O1 -std=c++17 -DPROF_TARGET_W8_POD' rtl/core/mosaic_pkg.sv rtl/core/mosaic_uop_pkg.sv products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv rtl/core/mosaic_core.sv products/w4_chimera_mpu/rtl/w8_pod_top.sv $REVIEW/profiler.cpp",
+      "binary_sha256": "5336fdf03a7f7613591e7c405280d41b1abbb404302b6d4870b4204c8ca7fbb7",
+      "profiler_sha256": "48decaad6e5882063689f28fda57d2b023a75e316591d4f40b3b2a31b735bd5b",
+      "source_file_count": 100,
+      "source_map_sha256": "4296d57299c04155c0f72db72c90fc0dd5ae285876b29c1c43fa582886d244c2",
+      "generated_sources": {
+        "sku/rtl/mosaic_cfg_pkg.svh": "a075d5cebf48ba4b17a58c27b835bda83515531d60bf70b0d58330ae50f42911",
+        "sku/rtl/mosaic_csr_pkg.svh": "fb4071b563179aaf21d206cc0481bd897b777055ce3e9063d7df5af224aa3c96",
+        "sku/rtl/mosaic_id_pkg.svh": "6767840d1daf0739ec9591bedcb623ecf44aa04540c81420524cd6e42b1bce77"
+      }
+    },
+    "w8_rebase": {
+      "gen": "python3 -B products/w4_chimera_mpu/fpga/aws_f2/scripts/gen_f2_pod_manifest.py --profile W8_POD_F2 --rob 128 --prf 192 --iq 16 --lq 32 --sq 24 --l1-sets 128 --mshrs 8 --vec-enable 1 --br-ckpts 8 --tlb-sets 16 --tlb-ways 4 --enable-pg16k 1 --out $REVIEW/w8_rebase/sku",
+      "build": "verilator --cc --exe --build -j 4 --output-split 18000 --output-split-cfuncs 500 -MAKEFLAGS 'OPT_FAST=-O1 OPT_SLOW=-O0' -Wno-fatal -Wno-DECLFILENAME -Wno-VARHIDDEN -I$REVIEW/w8_rebase/sku/rtl -Irtl/core -Irtl/common -Iproducts/w4_chimera_mpu/rtl -y rtl/core -y rtl/common -y rtl/soc -y products/w4_chimera_mpu/rtl -y products/w4_chimera_mpu/cluster products/w4_chimera_mpu/verify/mosaic_core_lint.vlt --top-module w8_pod_top --Mdir $REVIEW/w8_rebase/obj -GENABLE_TMA_PMU=1 -GVEC_ENABLE=1 -GENABLE_CHIMERA_VM_FETCH=0 -GPOD_STEER_MODE=1 -CFLAGS '-O1 -std=c++17 -DPROF_TARGET_W8_POD' rtl/core/mosaic_pkg.sv rtl/core/mosaic_uop_pkg.sv products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv $REVIEW/mosaic_load_queue.sv rtl/core/mosaic_core.sv products/w4_chimera_mpu/rtl/w8_pod_top.sv $REVIEW/ring.cpp",
+      "binary_sha256": "58b516cf8d3bf20b2f4911ede5ff0a2c7d2133fe9e696583387b88d6e291252d",
+      "profiler_sha256": "fddb9dd5c1c34125e71ef50b2f395c0f30dd2fb309ef3916a88a04cef68c124c",
+      "source_file_count": 100,
+      "source_map_sha256": "392a54ad62e6651a5792b3cc450106a2f37176080e5084baae7adfd11c5863c4",
+      "generated_sources": {
+        "sku/rtl/mosaic_cfg_pkg.svh": "a075d5cebf48ba4b17a58c27b835bda83515531d60bf70b0d58330ae50f42911",
+        "sku/rtl/mosaic_csr_pkg.svh": "fb4071b563179aaf21d206cc0481bd897b777055ce3e9063d7df5af224aa3c96",
+        "sku/rtl/mosaic_id_pkg.svh": "6767840d1daf0739ec9591bedcb623ecf44aa04540c81420524cd6e42b1bce77"
+      },
+      "changed_rtl_sha256": {
+        "rtl/core/mosaic_load_queue.sv": "d4ff9fe8dd0ecfd2c4c0d8de15797b5149d59bfe05f62aaadd808a42ff266733"
+      }
+    },
+    "w8_rebase_flat": {
+      "gen": "python3 -B products/w4_chimera_mpu/fpga/aws_f2/scripts/gen_f2_pod_manifest.py --profile W8_POD_F2 --rob 128 --prf 192 --iq 16 --lq 32 --sq 24 --l1-sets 128 --mshrs 8 --vec-enable 1 --br-ckpts 8 --tlb-sets 16 --tlb-ways 4 --enable-pg16k 1 --out $REVIEW/w8_rebase_flat/sku",
+      "build": "verilator --cc --exe --build -j 4 --output-split 18000 --output-split-cfuncs 500 -MAKEFLAGS 'OPT_FAST=-O1 OPT_SLOW=-O0' -Wno-fatal -Wno-DECLFILENAME -Wno-VARHIDDEN -I$REVIEW/w8_rebase_flat/sku/rtl -Irtl/core -Irtl/common -Iproducts/w4_chimera_mpu/rtl -y rtl/core -y rtl/common -y rtl/soc -y products/w4_chimera_mpu/rtl -y products/w4_chimera_mpu/cluster products/w4_chimera_mpu/verify/mosaic_core_lint.vlt --top-module w8_pod_top --Mdir $REVIEW/w8_rebase_flat/obj -GENABLE_TMA_PMU=1 -GVEC_ENABLE=1 -GENABLE_CHIMERA_VM_FETCH=0 -GPOD_STEER_MODE=0 -CFLAGS '-O1 -std=c++17 -DPROF_TARGET_W8_POD' rtl/core/mosaic_pkg.sv rtl/core/mosaic_uop_pkg.sv products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv $REVIEW/mosaic_load_queue.sv rtl/core/mosaic_core.sv products/w4_chimera_mpu/rtl/w8_pod_top.sv $REVIEW/ring.cpp",
+      "binary_sha256": "4032210ab69d2cf2d138a8cf05b46a61e3bd0a8fca3f9f5ab15b972b97d413c0",
+      "profiler_sha256": "fddb9dd5c1c34125e71ef50b2f395c0f30dd2fb309ef3916a88a04cef68c124c",
+      "source_file_count": 100,
+      "source_map_sha256": "392a54ad62e6651a5792b3cc450106a2f37176080e5084baae7adfd11c5863c4",
+      "generated_sources": {
+        "sku/rtl/mosaic_cfg_pkg.svh": "a075d5cebf48ba4b17a58c27b835bda83515531d60bf70b0d58330ae50f42911",
+        "sku/rtl/mosaic_csr_pkg.svh": "fb4071b563179aaf21d206cc0481bd897b777055ce3e9063d7df5af224aa3c96",
+        "sku/rtl/mosaic_id_pkg.svh": "6767840d1daf0739ec9591bedcb623ecf44aa04540c81420524cd6e42b1bce77"
+      },
+      "changed_rtl_sha256": {
+        "rtl/core/mosaic_load_queue.sv": "d4ff9fe8dd0ecfd2c4c0d8de15797b5149d59bfe05f62aaadd808a42ff266733"
+      }
+    },
+    "omni_l0_0": {
+      "harness": "34686196d2b1168a170d7d1f172e3c361eab3233fb4f95c88d6cd7cbc1703b06",
+      "binary": "e60ed6553fc6c915f63256d014a02b72bfc910ba183db80290383ef211724b5e",
+      "build": "verilator --cc --exe --build -j 3 --output-split 15000 --output-split-cfuncs 500 -MAKEFLAGS 'OPT_FAST=-O1 OPT_SLOW=-O0' -Wno-fatal -Wno-DECLFILENAME -Wno-VARHIDDEN -DW4_ENFORCE_SKU_GEOM -DW4_DEFAULT_SKU_STD_PROD -GENABLE_TILE_L0=0 -I$REVIEW/macro/sku_W4_STD_PROD/rtl -Irtl/core -Irtl/common -Iproducts/w4_chimera_mpu/rtl -y rtl/core -y rtl/common products/w4_chimera_mpu/verify/mosaic_core_lint.vlt $REVIEW/omni_l0_0/observe.vlt --top-module w4_chimera_mpu_top --Mdir $REVIEW/omni_l0_0/obj -CFLAGS '-O1 -std=c++17 -DTB_MAINLINE_MODE -I$REVIEW/omni -I$ROOT/build/w25_omni_workloads -I$REVIEW/macro/sku_W4_STD_PROD/sim -I$ROOT/products/w4_chimera_mpu/verify' rtl/core/mosaic_pkg.sv rtl/core/mosaic_uop_pkg.sv products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv rtl/core/mosaic_ztso_snoop.sv rtl/core/mosaic_core.sv products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv $ROOT/sim/tb/tb_w25_chimera_omni_real_workloads.cpp",
+      "source_file_count": 93,
+      "source_map_sha256": "c9b95cec98bdda22fe288e5e17744127226a59e48b0e38ebbfe2ade7d82e1d55",
+      "generated_sources": {
+        "sku/rtl/mosaic_cfg_pkg.svh": "3dcc8adebee387399cc676abdd9a1bb9ef452106d29576edc8fbeb4bc61b0e2a",
+        "sku/rtl/mosaic_csr_pkg.svh": "fb4071b563179aaf21d206cc0481bd897b777055ce3e9063d7df5af224aa3c96",
+        "sku/rtl/mosaic_id_pkg.svh": "c212ab73dce989ff43f744b2b93dbef72c7ee4a4565494d550d7587145408cc9"
+      }
+    },
+    "omni_l0_1": {
+      "harness": "34686196d2b1168a170d7d1f172e3c361eab3233fb4f95c88d6cd7cbc1703b06",
+      "binary": "3a6386bc6cfbea09b764d7bc5fd811b27ef1b005e443f84864bdbe383e64589c",
+      "build": "verilator --cc --exe --build -j 3 --output-split 15000 --output-split-cfuncs 500 -MAKEFLAGS 'OPT_FAST=-O1 OPT_SLOW=-O0' -Wno-fatal -Wno-DECLFILENAME -Wno-VARHIDDEN -DW4_ENFORCE_SKU_GEOM -DW4_DEFAULT_SKU_STD_PROD -GENABLE_TILE_L0=1 -I$REVIEW/macro/sku_W4_STD_PROD/rtl -Irtl/core -Irtl/common -Iproducts/w4_chimera_mpu/rtl -y rtl/core -y rtl/common products/w4_chimera_mpu/verify/mosaic_core_lint.vlt $REVIEW/omni_l0_1/observe.vlt --top-module w4_chimera_mpu_top --Mdir $REVIEW/omni_l0_1/obj -CFLAGS '-O1 -std=c++17 -DTB_MAINLINE_MODE -I$REVIEW/omni -I$ROOT/build/w25_omni_workloads -I$REVIEW/macro/sku_W4_STD_PROD/sim -I$ROOT/products/w4_chimera_mpu/verify' rtl/core/mosaic_pkg.sv rtl/core/mosaic_uop_pkg.sv products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv rtl/core/mosaic_ztso_snoop.sv rtl/core/mosaic_core.sv products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv $ROOT/sim/tb/tb_w25_chimera_omni_real_workloads.cpp",
+      "source_file_count": 93,
+      "source_map_sha256": "c9b95cec98bdda22fe288e5e17744127226a59e48b0e38ebbfe2ade7d82e1d55",
+      "generated_sources": {
+        "sku/rtl/mosaic_cfg_pkg.svh": "3dcc8adebee387399cc676abdd9a1bb9ef452106d29576edc8fbeb4bc61b0e2a",
+        "sku/rtl/mosaic_csr_pkg.svh": "fb4071b563179aaf21d206cc0481bd897b777055ce3e9063d7df5af224aa3c96",
+        "sku/rtl/mosaic_id_pkg.svh": "c212ab73dce989ff43f744b2b93dbef72c7ee4a4565494d550d7587145408cc9"
+      }
+    }
+  },
+  "baseline_sources": {
+    "unique_compiled_rtl_files": 99,
+    "all_matched_commit": true,
+    "source_map_sha256": "da74c0bb9cf95af59d845f4ae7797a952e8455a8a2e43d20a7cec630ca84f0db",
+    "key_files": {
+      "products/w4_chimera_mpu/rtl/w4_pod_top.sv": "c5ba9b684aaf5da5b9b69a9f348711c960c3cb47d42bcb78d69fb422c0d52322",
+      "rtl/core/mosaic_chimera_uop_bridge.sv": "44171b92fe32a17977d7272e5d4a6f8fcfaffc4a2380312ffbcbbf73757ab6d9",
+      "rtl/core/mosaic_chimera_v25_fe.sv": "55f829a301a2200be611f5aadaeb841f640ba72d66b84daeab88dffe83abc566",
+      "rtl/core/mosaic_core.sv": "da5863f04e1cd3939d940d1caa149fe9851eef97754bd3393d9d2a005df8175f",
+      "rtl/core/mosaic_fused_dualcore.sv": "85b6a4af090747b539291758bfa9be92bb33543e1c32324ed4399ee9163ecce4",
+      "rtl/core/mosaic_iq.sv": "e8701f9413696f98d619a7f0f759a4b9afc43108d0f795d9558f25d9598be3a0",
+      "rtl/core/mosaic_load_queue.sv": "b79db8ca3027e2d19068fe035968926ebbe4a9b633ff22b2e8ee54fcb8ec7f2c",
+      "rtl/core/mosaic_tile_l0.sv": "bbacc07339bd6f92339259276749658c35e4c116fcd9ffa260d9f00b4c175024",
+      "rtl/core/mosaic_tile_l0_pod_coh.sv": "ff191060c06540f0660b7ebe1ee025239815b999c824cf8032eced5a6c821f4e",
+      "products/w4_chimera_mpu/rtl/w8_pod_top.sv": "41404e39bd6f7492c06aa8548e61d21cb9afd7fba95b7d42dffd7a9f027fff63",
+      "sim/tb/tb_w25_5_perf_profiler.cpp": "2bc5b236c63b1d5a49e1bf33f8b2bdc4e3db5b85fc3d6d333105b10fbc470f50",
+      "sim/tb/tb_w25_chimera_omni_real_workloads.cpp": "34686196d2b1168a170d7d1f172e3c361eab3233fb4f95c88d6cd7cbc1703b06",
+      "sim/tb/tb_w24_prod_tile_l0_16macro.cpp": "df237c076dc609c0a2ec8cfea8b0ad677f5f7c7a5b2911fab1b6c2f06fa88596",
+      "tests/benchmarks/port/start.S": "d7e7f2d266d7bf6cfc5ad6bcd27997806374d0e67b0a1c7fc7db93f9345c8228",
+      "tests/benchmarks/port/bench.ld": "b9336117807b075217dbe797ee2f5288b7d1f2d01347bd8aa54f384b4598eada"
+    }
+  },
+  "w8_generated_geometry": {
+    "cl_profile": "W8_POD_F2",
+    "cl_profile_id": 3,
+    "cl_profile_tag_hex": "0x57385044",
+    "cl_profile_tag_ascii": "W8PD",
+    "pod_product_id_hex": "0x57385044",
+    "pod_base_width": 4,
+    "pod_fused_width": 8,
+    "sku_enum_name": "SKU_130NM",
+    "sku_enum_val": 3,
+    "base_hw_cfg_hash64_hex": "0xdbccf42ee2c0919f",
+    "cl_hw_cfg_hash64_hex": "0x22cf8f4187ffe2d3",
+    "hw_cfg_hash64_hex": "0x22cf8f4187ffe2d3",
+    "feature_flags": {
+      "br_ckpts": 8,
+      "pod_vec_enable": 1,
+      "vec_compact_pipe128": 1,
+      "generate_unconv": 0,
+      "fe_lbuf_lines": 4,
+      "lb_depth": 16,
+      "bpu_upd_n": 16,
+      "fe_pf_n": 16,
+      "core_num_threads": 2,
+      "enable_pg16k": 1,
+      "pmm_pmlen16_en": 0,
+      "enable_chimera_vm_fetch": 0,
+      "ztso_snoop_en": 1,
+      "enable_w22_csrs": 0,
+      "enable_aux6_rename": 0,
+      "sync_pred_sram": 1,
+      "pod_tlb_sets": 16,
+      "pod_tlb_ways": 4
+    },
+    "geometry": {
+      "schema_version": 1,
+      "profile": "p3",
+      "source": "Explicit AWS EC2 F2 Tri-Mode Pod Profile (W8_POD_F2, CL_PROFILE_ID=3, BASE_WIDTH=4)",
+      "frontend": {
+        "fetch_outstanding": 4,
+        "btb_entries": 128,
+        "bpu_entries": 512,
+        "ras_entries": 16,
+        "decode_width": 8,
+        "idec_queue_entries": 64,
+        "target_quantum": 32
+      },
+      "rename": {
+        "rename_width": 8,
+        "dispatch_width": 8
+      },
+      "rob": {
+        "entries": 128,
+        "commit_width": 8,
+        "max_uops_per_macro": 8
+      },
+      "int_prf": {
+        "entries": 192,
+        "banks": 4,
+        "ports_per_bank": 1
+      },
+      "fabric": {
+        "clusters": 4,
+        "iq_entries_per_cluster": 16,
+        "alu_per_cluster": 2,
+        "mul_div_units": 2,
+        "fp_units": 1,
+        "vec_units": 1,
+        "result_fifo_per_cluster": 2,
+        "remote_link_latency": 2
+      },
+      "lsu": {
+        "units": 3,
+        "lq_entries": 32,
+        "sq_entries": 24
+      },
+      "caches": {
+        "line_bytes": 64,
+        "l1i_sets": 128,
+        "l1i_ways": 4,
+        "l1d_sets": 128,
+        "l1d_ways": 4,
+        "mshrs": 8
+      },
+      "vector": {
+        "vlen": 128,
+        "elen": 64,
+        "lanes": 1,
+        "vrf_banks": 32,
+        "vrf_bank_bytes": 16,
+        "lane_groups_small": 2,
+        "lane_groups_medium": 4,
+        "lane_groups_large": 8,
+        "max_eu64_per_group": 16
+      },
+      "pmp": {
+        "entries": 16,
+        "granularity_bytes": 4
+      }
+    },
+    "distinct_from_w4_std_prod": true,
+    "w4_std_prod_hw_cfg_hash64_hex": "0x75b80555d788dd1f",
+    "cfg_sha256": "1ecbcc3645da1762d3f2aadb2fb23be52652c52a86c7338fd562532e3b5a275c"
+  },
+  "configuration_notes": [
+    "Direct Verilator w4_pod_top / w8_pod_top. No CL or board. Geometry hashes do not identify override parameters, compiled code, or mode. W8 direct top leaves ENABLE_W22_CSRS and ENABLE_AUX6_RENAME at 1.",
+    "18 cycles DMEM unless swept. No shared crossbar or peer snoop. Split single uses C0 only. The paired dual test uses two independent memories. VM fetch and core Tile-L0 off in Pod profiling. Pod L0 on unless fused_no_l0.",
+    "Timed counts are guest telemetry. The wider sample covers boot and completion and excludes initial fused transition and 4 settle cycles. Histograms count popcount(c0_ev_valid_o). C1 execution includes speculative activity. Aligned local count is a shadow measurement, never substituted for raw RTL.",
+    "fused_off disables donor execution and constrains width and ROB space. w8_flat uses POD_STEER_MODE=0. w8_rebase changes only the partial-flush head and tail computation."
+  ],
+  "pod_successful_runs": {
+    "w4": {
+      "coremark": {
+        "split": {
+          "bench": "coremark_perf_rva23",
+          "config": "split",
+          "timed_cycles": 167558,
+          "timed_instret": 307435,
+          "eff_width": 2,
+          "backend_split": {
+            "c0_local_issue": 235195,
+            "c0_local_exec": 231547,
+            "c0_local_wb": 251933,
+            "c1_donor_issue": 0,
+            "c1_donor_exec": 0,
+            "c1_donor_wb": 0,
+            "donor_exec_share_pct": 0,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 903,
+            "ext_dmem_writes": 457
+          },
+          "l1_tma_pct": {
+            "retiring": 80.4039,
+            "bad_speculation": 7.46198,
+            "frontend_bound": 4.39088,
+            "backend_bound": 7.74325
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 73,
+            "tile_l0_bubble_cyc": 73,
+            "donor_credit_stall_cyc": 0,
+            "cross_slice_wu_cyc": 0,
+            "donor_br_redir_cnt": 0,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 212611,
+            "c1_exec_active": 0,
+            "c1_wb_active": 0,
+            "both_raw": 0,
+            "c0_ev_valid_histogram": [
+              30657,
+              22013,
+              159941,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 3988,
+            "lq_full_cyc": 2159,
+            "mshr_full_cyc": 892,
+            "donor_squashed_uops": 0,
+            "local_squashed_uops": 31554,
+            "donor_iq_full_cyc": 0,
+            "l1d_miss_cnt": 127,
+            "retire_uops": 341895
+          }
+        },
+        "fused_off": {
+          "bench": "coremark_perf_rva23",
+          "config": "fused_off",
+          "timed_cycles": 167558,
+          "timed_instret": 307435,
+          "eff_width": 2,
+          "backend_split": {
+            "c0_local_issue": 235195,
+            "c0_local_exec": 231547,
+            "c0_local_wb": 251933,
+            "c1_donor_issue": 0,
+            "c1_donor_exec": 0,
+            "c1_donor_wb": 0,
+            "donor_exec_share_pct": 0,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 903,
+            "ext_dmem_writes": 457
+          },
+          "l1_tma_pct": {
+            "retiring": 80.4046,
+            "bad_speculation": 7.46205,
+            "frontend_bound": 4.38998,
+            "backend_bound": 7.74332
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 73,
+            "tile_l0_bubble_cyc": 73,
+            "donor_credit_stall_cyc": 0,
+            "cross_slice_wu_cyc": 0,
+            "donor_br_redir_cnt": 0,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 212609,
+            "c1_exec_active": 0,
+            "c1_wb_active": 0,
+            "both_raw": 0,
+            "c0_ev_valid_histogram": [
+              30655,
+              22013,
+              159941,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 3988,
+            "lq_full_cyc": 2159,
+            "mshr_full_cyc": 892,
+            "donor_squashed_uops": 0,
+            "local_squashed_uops": 31554,
+            "donor_iq_full_cyc": 0,
+            "l1d_miss_cnt": 127,
+            "retire_uops": 341895
+          }
+        },
+        "fused": {
+          "bench": "coremark_perf_rva23",
+          "config": "fused",
+          "timed_cycles": 144579,
+          "timed_instret": 307435,
+          "eff_width": 4,
+          "backend_split": {
+            "c0_local_issue": 132105,
+            "c0_local_exec": 128417,
+            "c0_local_wb": 133766,
+            "c1_donor_issue": 121426,
+            "c1_donor_exec": 117552,
+            "c1_donor_wb": 125569,
+            "donor_exec_share_pct": 47.7914,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 927,
+            "ext_dmem_writes": 457
+          },
+          "l1_tma_pct": {
+            "retiring": 46.1592,
+            "bad_speculation": 7.62061,
+            "frontend_bound": 16.5069,
+            "backend_bound": 29.7133
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 74,
+            "tile_l0_bubble_cyc": 74,
+            "donor_credit_stall_cyc": 22693,
+            "cross_slice_wu_cyc": 135683,
+            "donor_br_redir_cnt": 38722,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 185182,
+            "c1_exec_active": 88859,
+            "c1_wb_active": 86584,
+            "both_raw": 57550,
+            "c0_ev_valid_histogram": [
+              68700,
+              20661,
+              21477,
+              19077,
+              55267,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 4839,
+            "lq_full_cyc": 2166,
+            "mshr_full_cyc": 1052,
+            "donor_squashed_uops": 24830,
+            "local_squashed_uops": 29304,
+            "donor_iq_full_cyc": 24835,
+            "l1d_miss_cnt": 125,
+            "retire_uops": 341914
+          },
+          "aligned": {
+            "grants": 127468,
+            "md_handoffs": 3243,
+            "local": 124225,
+            "cycles_with_delta15": 262,
+            "first_delta15": 2321,
+            "c0_active": 93093,
+            "both_active": 56907,
+            "donor_share_pct": 48.62001
+          }
+        },
+        "fused_no_l0": {
+          "bench": "coremark_perf_rva23",
+          "config": "fused_no_l0",
+          "timed_cycles": 144354,
+          "timed_instret": 307435,
+          "eff_width": 4,
+          "backend_split": {
+            "c0_local_issue": 131899,
+            "c0_local_exec": 127505,
+            "c0_local_wb": 133526,
+            "c1_donor_issue": 121376,
+            "c1_donor_exec": 117603,
+            "c1_donor_wb": 125642,
+            "donor_exec_share_pct": 47.9801,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 929,
+            "ext_dmem_writes": 457
+          },
+          "l1_tma_pct": {
+            "retiring": 46.2236,
+            "bad_speculation": 7.60465,
+            "frontend_bound": 16.709,
+            "backend_bound": 29.4628
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 0,
+            "tile_l0_bubble_cyc": 0,
+            "donor_credit_stall_cyc": 22191,
+            "cross_slice_wu_cyc": 135607,
+            "donor_br_redir_cnt": 38593,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 184923,
+            "c1_exec_active": 88871,
+            "c1_wb_active": 86647,
+            "both_raw": 57523,
+            "c0_ev_valid_histogram": [
+              68459,
+              20647,
+              21450,
+              19103,
+              55264,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 4797,
+            "lq_full_cyc": 2167,
+            "mshr_full_cyc": 998,
+            "donor_squashed_uops": 24733,
+            "local_squashed_uops": 29214,
+            "donor_iq_full_cyc": 24335,
+            "l1d_miss_cnt": 123,
+            "retire_uops": 341912
+          }
+        }
+      },
+      "dhrystone": {
+        "split": {
+          "bench": "dhrystone_rva23",
+          "config": "split",
+          "timed_cycles": 61503,
+          "timed_instret": 109820,
+          "eff_width": 2,
+          "backend_split": {
+            "c0_local_issue": 68460,
+            "c0_local_exec": 67776,
+            "c0_local_wb": 68373,
+            "c1_donor_issue": 0,
+            "c1_donor_exec": 0,
+            "c1_donor_wb": 0,
+            "donor_exec_share_pct": 0,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 1520,
+            "ext_dmem_writes": 1417
+          },
+          "l1_tma_pct": {
+            "retiring": 73.1594,
+            "bad_speculation": 5.21914,
+            "frontend_bound": 5.82939,
+            "backend_bound": 15.792
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 183,
+            "tile_l0_bubble_cyc": 183,
+            "donor_credit_stall_cyc": 0,
+            "cross_slice_wu_cyc": 0,
+            "donor_br_redir_cnt": 0,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 76526,
+            "c1_exec_active": 0,
+            "c1_wb_active": 0,
+            "both_raw": 0,
+            "c0_ev_valid_histogram": [
+              19320,
+              2440,
+              54766,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 7306,
+            "lq_full_cyc": 769,
+            "mshr_full_cyc": 432,
+            "donor_squashed_uops": 0,
+            "local_squashed_uops": 7917,
+            "donor_iq_full_cyc": 0,
+            "l1d_miss_cnt": 206,
+            "retire_uops": 111972
+          }
+        },
+        "fused_off": {
+          "bench": "dhrystone_rva23",
+          "config": "fused_off",
+          "timed_cycles": 61503,
+          "timed_instret": 109820,
+          "eff_width": 2,
+          "backend_split": {
+            "c0_local_issue": 68460,
+            "c0_local_exec": 67776,
+            "c0_local_wb": 68373,
+            "c1_donor_issue": 0,
+            "c1_donor_exec": 0,
+            "c1_donor_wb": 0,
+            "donor_exec_share_pct": 0,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 1520,
+            "ext_dmem_writes": 1417
+          },
+          "l1_tma_pct": {
+            "retiring": 73.1614,
+            "bad_speculation": 5.21928,
+            "frontend_bound": 5.82693,
+            "backend_bound": 15.7924
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 183,
+            "tile_l0_bubble_cyc": 183,
+            "donor_credit_stall_cyc": 0,
+            "cross_slice_wu_cyc": 0,
+            "donor_br_redir_cnt": 0,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 76524,
+            "c1_exec_active": 0,
+            "c1_wb_active": 0,
+            "both_raw": 0,
+            "c0_ev_valid_histogram": [
+              19318,
+              2440,
+              54766,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 7306,
+            "lq_full_cyc": 769,
+            "mshr_full_cyc": 432,
+            "donor_squashed_uops": 0,
+            "local_squashed_uops": 7917,
+            "donor_iq_full_cyc": 0,
+            "l1d_miss_cnt": 206,
+            "retire_uops": 111972
+          }
+        },
+        "fused": {
+          "bench": "dhrystone_rva23",
+          "config": "fused",
+          "timed_cycles": 49859,
+          "timed_instret": 109820,
+          "eff_width": 4,
+          "backend_split": {
+            "c0_local_issue": 35826,
+            "c0_local_exec": 36200,
+            "c0_local_wb": 36142,
+            "c1_donor_issue": 32433,
+            "c1_donor_exec": 32311,
+            "c1_donor_wb": 32753,
+            "donor_exec_share_pct": 47.1618,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 1520,
+            "ext_dmem_writes": 1417
+          },
+          "l1_tma_pct": {
+            "retiring": 43.3503,
+            "bad_speculation": 1.29311,
+            "frontend_bound": 14.6655,
+            "backend_bound": 40.6911
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 178,
+            "tile_l0_bubble_cyc": 178,
+            "donor_credit_stall_cyc": 2258,
+            "cross_slice_wu_cyc": 43340,
+            "donor_br_redir_cnt": 12654,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 64747,
+            "c1_exec_active": 26658,
+            "c1_wb_active": 26454,
+            "both_raw": 17073,
+            "c0_ev_valid_histogram": [
+              31065,
+              3527,
+              4143,
+              3589,
+              22423,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 12263,
+            "lq_full_cyc": 201,
+            "mshr_full_cyc": 3283,
+            "donor_squashed_uops": 1377,
+            "local_squashed_uops": 1585,
+            "donor_iq_full_cyc": 2458,
+            "l1d_miss_cnt": 207,
+            "retire_uops": 112272
+          },
+          "aligned": {
+            "grants": 35678,
+            "md_handoffs": 182,
+            "local": 35496,
+            "cycles_with_delta15": 44,
+            "first_delta15": 37824,
+            "c0_active": 28507,
+            "both_active": 16997,
+            "donor_share_pct": 47.65142
+          }
+        },
+        "fused_no_l0": {
+          "bench": "dhrystone_rva23",
+          "config": "fused_no_l0",
+          "timed_cycles": 49859,
+          "timed_instret": 109820,
+          "eff_width": 4,
+          "backend_split": {
+            "c0_local_issue": 35826,
+            "c0_local_exec": 36200,
+            "c0_local_wb": 36142,
+            "c1_donor_issue": 32432,
+            "c1_donor_exec": 32310,
+            "c1_donor_wb": 32752,
+            "donor_exec_share_pct": 47.161,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 1520,
+            "ext_dmem_writes": 1417
+          },
+          "l1_tma_pct": {
+            "retiring": 43.4664,
+            "bad_speculation": 1.29503,
+            "frontend_bound": 14.7374,
+            "backend_bound": 40.5012
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 0,
+            "tile_l0_bubble_cyc": 0,
+            "donor_credit_stall_cyc": 2258,
+            "cross_slice_wu_cyc": 43346,
+            "donor_br_redir_cnt": 12654,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 64574,
+            "c1_exec_active": 26655,
+            "c1_wb_active": 26454,
+            "both_raw": 17080,
+            "c0_ev_valid_histogram": [
+              30890,
+              3526,
+              4152,
+              3582,
+              22424,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 12089,
+            "lq_full_cyc": 201,
+            "mshr_full_cyc": 3102,
+            "donor_squashed_uops": 1377,
+            "local_squashed_uops": 1581,
+            "donor_iq_full_cyc": 2458,
+            "l1d_miss_cnt": 207,
+            "retire_uops": 112272
+          }
+        }
+      },
+      "ilp4": {
+        "split": {
+          "bench": "ilp4_matvec_rva23",
+          "config": "split",
+          "timed_cycles": 23909,
+          "timed_instret": 46706,
+          "eff_width": 2,
+          "backend_split": {
+            "c0_local_issue": 55185,
+            "c0_local_exec": 55144,
+            "c0_local_wb": 55790,
+            "c1_donor_issue": 0,
+            "c1_donor_exec": 0,
+            "c1_donor_wb": 0,
+            "donor_exec_share_pct": 0,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 4672,
+            "ext_dmem_writes": 4649
+          },
+          "l1_tma_pct": {
+            "retiring": 59.2269,
+            "bad_speculation": 1.80655,
+            "frontend_bound": 8.30937,
+            "backend_bound": 30.6571
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 583,
+            "tile_l0_bubble_cyc": 583,
+            "donor_credit_stall_cyc": 0,
+            "cross_slice_wu_cyc": 0,
+            "donor_br_redir_cnt": 0,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 66425,
+            "c1_exec_active": 0,
+            "c1_wb_active": 0,
+            "both_raw": 0,
+            "c0_ev_valid_histogram": [
+              24256,
+              5655,
+              36514,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 22709,
+            "lq_full_cyc": 229,
+            "mshr_full_cyc": 585,
+            "donor_squashed_uops": 0,
+            "local_squashed_uops": 2390,
+            "donor_iq_full_cyc": 0,
+            "l1d_miss_cnt": 585,
+            "retire_uops": 78683
+          }
+        },
+        "fused_off": {
+          "bench": "ilp4_matvec_rva23",
+          "config": "fused_off",
+          "timed_cycles": 23909,
+          "timed_instret": 46706,
+          "eff_width": 2,
+          "backend_split": {
+            "c0_local_issue": 55185,
+            "c0_local_exec": 55144,
+            "c0_local_wb": 55790,
+            "c1_donor_issue": 0,
+            "c1_donor_exec": 0,
+            "c1_donor_wb": 0,
+            "donor_exec_share_pct": 0,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 4672,
+            "ext_dmem_writes": 4649
+          },
+          "l1_tma_pct": {
+            "retiring": 59.2287,
+            "bad_speculation": 1.8066,
+            "frontend_bound": 8.30661,
+            "backend_bound": 30.6581
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 583,
+            "tile_l0_bubble_cyc": 583,
+            "donor_credit_stall_cyc": 0,
+            "cross_slice_wu_cyc": 0,
+            "donor_br_redir_cnt": 0,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 66423,
+            "c1_exec_active": 0,
+            "c1_wb_active": 0,
+            "both_raw": 0,
+            "c0_ev_valid_histogram": [
+              24254,
+              5655,
+              36514,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 22709,
+            "lq_full_cyc": 229,
+            "mshr_full_cyc": 585,
+            "donor_squashed_uops": 0,
+            "local_squashed_uops": 2390,
+            "donor_iq_full_cyc": 0,
+            "l1d_miss_cnt": 585,
+            "retire_uops": 78683
+          }
+        },
+        "fused": {
+          "bench": "ilp4_matvec_rva23",
+          "config": "fused",
+          "timed_cycles": 15671,
+          "timed_instret": 46706,
+          "eff_width": 4,
+          "backend_split": {
+            "c0_local_issue": 27913,
+            "c0_local_exec": 39007,
+            "c0_local_wb": 24895,
+            "c1_donor_issue": 29728,
+            "c1_donor_exec": 29602,
+            "c1_donor_wb": 30094,
+            "donor_exec_share_pct": 43.1459,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 4688,
+            "ext_dmem_writes": 4649
+          },
+          "l1_tma_pct": {
+            "retiring": 35.2683,
+            "bad_speculation": 1.2522,
+            "frontend_bound": 14.5454,
+            "backend_bound": 48.934
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 584,
+            "tile_l0_bubble_cyc": 584,
+            "donor_credit_stall_cyc": 2547,
+            "cross_slice_wu_cyc": 26837,
+            "donor_br_redir_cnt": 3331,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 55043,
+            "c1_exec_active": 22478,
+            "c1_wb_active": 22701,
+            "both_raw": 17911,
+            "c0_ev_valid_histogram": [
+              31637,
+              1705,
+              1852,
+              7154,
+              12695,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 23928,
+            "lq_full_cyc": 122,
+            "mshr_full_cyc": 588,
+            "donor_squashed_uops": 2082,
+            "local_squashed_uops": 629,
+            "donor_iq_full_cyc": 2655,
+            "l1d_miss_cnt": 588,
+            "retire_uops": 77651
+          },
+          "aligned": {
+            "grants": 27696,
+            "md_handoffs": 3153,
+            "local": 24543,
+            "cycles_with_delta15": 904,
+            "first_delta15": 34761,
+            "c0_active": 19690,
+            "both_active": 16114,
+            "donor_share_pct": 54.67171
+          }
+        },
+        "fused_no_l0": {
+          "bench": "ilp4_matvec_rva23",
+          "config": "fused_no_l0",
+          "timed_cycles": 15715,
+          "timed_instret": 46706,
+          "eff_width": 4,
+          "backend_split": {
+            "c0_local_issue": 28022,
+            "c0_local_exec": 39538,
+            "c0_local_wb": 24900,
+            "c1_donor_issue": 29744,
+            "c1_donor_exec": 29594,
+            "c1_donor_wb": 30021,
+            "donor_exec_share_pct": 42.808,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 4672,
+            "ext_dmem_writes": 4649
+          },
+          "l1_tma_pct": {
+            "retiring": 35.6186,
+            "bad_speculation": 1.41177,
+            "frontend_bound": 14.8103,
+            "backend_bound": 48.1594
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 0,
+            "tile_l0_bubble_cyc": 0,
+            "donor_credit_stall_cyc": 2571,
+            "cross_slice_wu_cyc": 26859,
+            "donor_br_redir_cnt": 3336,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 54506,
+            "c1_exec_active": 22500,
+            "c1_wb_active": 22655,
+            "both_raw": 18022,
+            "c0_ev_valid_histogram": [
+              31087,
+              1734,
+              1840,
+              7137,
+              12708,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 23359,
+            "lq_full_cyc": 135,
+            "mshr_full_cyc": 1,
+            "donor_squashed_uops": 2269,
+            "local_squashed_uops": 754,
+            "donor_iq_full_cyc": 2693,
+            "l1d_miss_cnt": 585,
+            "retire_uops": 77657
+          }
+        }
+      },
+      "fp_vec": {
+        "split": {
+          "bench": "fp_vec_bench_rv64gcv",
+          "config": "split",
+          "timed_cycles": 25248,
+          "timed_instret": 23122,
+          "eff_width": 2,
+          "backend_split": {
+            "c0_local_issue": 30898,
+            "c0_local_exec": 30055,
+            "c0_local_wb": 30651,
+            "c1_donor_issue": 0,
+            "c1_donor_exec": 0,
+            "c1_donor_wb": 0,
+            "donor_exec_share_pct": 0,
+            "l0_b0_hits": 32,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 1128,
+            "ext_dmem_writes": 721
+          },
+          "l1_tma_pct": {
+            "retiring": 37.1398,
+            "bad_speculation": 5.07734,
+            "frontend_bound": 12.3011,
+            "backend_bound": 45.4818
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 32,
+            "tile_l0_miss_cnt": 109,
+            "tile_l0_bubble_cyc": 109,
+            "donor_credit_stall_cyc": 0,
+            "cross_slice_wu_cyc": 0,
+            "donor_br_redir_cnt": 0,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 49455,
+            "c1_exec_active": 0,
+            "c1_wb_active": 0,
+            "both_raw": 0,
+            "c0_ev_valid_histogram": [
+              29336,
+              3503,
+              16616,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 2558,
+            "lq_full_cyc": 355,
+            "mshr_full_cyc": 318,
+            "donor_squashed_uops": 0,
+            "local_squashed_uops": 4975,
+            "donor_iq_full_cyc": 0,
+            "l1d_miss_cnt": 157,
+            "retire_uops": 36735
+          }
+        },
+        "fused_off": {
+          "bench": "fp_vec_bench_rv64gcv",
+          "config": "fused_off",
+          "timed_cycles": 25248,
+          "timed_instret": 23122,
+          "eff_width": 2,
+          "backend_split": {
+            "c0_local_issue": 30898,
+            "c0_local_exec": 30055,
+            "c0_local_wb": 30651,
+            "c1_donor_issue": 0,
+            "c1_donor_exec": 0,
+            "c1_donor_wb": 0,
+            "donor_exec_share_pct": 0,
+            "l0_b0_hits": 16,
+            "l0_b1_hits": 16,
+            "ext_dmem_reads": 1128,
+            "ext_dmem_writes": 721
+          },
+          "l1_tma_pct": {
+            "retiring": 37.1413,
+            "bad_speculation": 5.07755,
+            "frontend_bound": 12.2975,
+            "backend_bound": 45.4836
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 32,
+            "tile_l0_miss_cnt": 109,
+            "tile_l0_bubble_cyc": 109,
+            "donor_credit_stall_cyc": 0,
+            "cross_slice_wu_cyc": 0,
+            "donor_br_redir_cnt": 0,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 49453,
+            "c1_exec_active": 0,
+            "c1_wb_active": 0,
+            "both_raw": 0,
+            "c0_ev_valid_histogram": [
+              29334,
+              3503,
+              16616,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 2558,
+            "lq_full_cyc": 355,
+            "mshr_full_cyc": 318,
+            "donor_squashed_uops": 0,
+            "local_squashed_uops": 4975,
+            "donor_iq_full_cyc": 0,
+            "l1d_miss_cnt": 157,
+            "retire_uops": 36735
+          }
+        },
+        "fused": {
+          "bench": "fp_vec_bench_rv64gcv",
+          "config": "fused",
+          "timed_cycles": 28292,
+          "timed_instret": 23122,
+          "eff_width": 4,
+          "backend_split": {
+            "c0_local_issue": 13476,
+            "c0_local_exec": 27832,
+            "c0_local_wb": 11536,
+            "c1_donor_issue": 20429,
+            "c1_donor_exec": 19735,
+            "c1_donor_wb": 19727,
+            "donor_exec_share_pct": 41.4888,
+            "l0_b0_hits": 17,
+            "l0_b1_hits": 16,
+            "ext_dmem_reads": 1136,
+            "ext_dmem_writes": 721
+          },
+          "l1_tma_pct": {
+            "retiring": 17.4773,
+            "bad_speculation": 4.5276,
+            "frontend_bound": 17.7051,
+            "backend_bound": 60.2899
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 32,
+            "tile_l0_miss_cnt": 111,
+            "tile_l0_bubble_cyc": 111,
+            "donor_credit_stall_cyc": 4422,
+            "cross_slice_wu_cyc": 20294,
+            "donor_br_redir_cnt": 4916,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 52561,
+            "c1_exec_active": 15158,
+            "c1_wb_active": 13964,
+            "both_raw": 6121,
+            "c0_ev_valid_histogram": [
+              39447,
+              1670,
+              3491,
+              3719,
+              4234,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 2891,
+            "lq_full_cyc": 387,
+            "mshr_full_cyc": 305,
+            "donor_squashed_uops": 6188,
+            "local_squashed_uops": 3091,
+            "donor_iq_full_cyc": 4763,
+            "l1d_miss_cnt": 158,
+            "retire_uops": 36745
+          },
+          "aligned": {
+            "grants": 12848,
+            "md_handoffs": 1576,
+            "local": 11272,
+            "cycles_with_delta15": 1035,
+            "first_delta15": 6037,
+            "c0_active": 9631,
+            "both_active": 4610,
+            "donor_share_pct": 63.64692
+          }
+        },
+        "fused_no_l0": {
+          "bench": "fp_vec_bench_rv64gcv",
+          "config": "fused_no_l0",
+          "timed_cycles": 28260,
+          "timed_instret": 23122,
+          "eff_width": 4,
+          "backend_split": {
+            "c0_local_issue": 13419,
+            "c0_local_exec": 27818,
+            "c0_local_wb": 11470,
+            "c1_donor_issue": 20496,
+            "c1_donor_exec": 19792,
+            "c1_donor_wb": 19773,
+            "donor_exec_share_pct": 41.5711,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 1168,
+            "ext_dmem_writes": 721
+          },
+          "l1_tma_pct": {
+            "retiring": 17.5186,
+            "bad_speculation": 4.54212,
+            "frontend_bound": 17.7565,
+            "backend_bound": 60.1827
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 0,
+            "tile_l0_bubble_cyc": 0,
+            "donor_credit_stall_cyc": 4243,
+            "cross_slice_wu_cyc": 20240,
+            "donor_br_redir_cnt": 4925,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 52437,
+            "c1_exec_active": 15135,
+            "c1_wb_active": 13902,
+            "both_raw": 6087,
+            "c0_ev_valid_histogram": [
+              39330,
+              1677,
+              3469,
+              3714,
+              4247,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 2842,
+            "lq_full_cyc": 390,
+            "mshr_full_cyc": 121,
+            "donor_squashed_uops": 6056,
+            "local_squashed_uops": 3218,
+            "donor_iq_full_cyc": 4581,
+            "l1d_miss_cnt": 158,
+            "retire_uops": 36745
+          }
+        }
+      },
+      "general_stress": {
+        "split": {
+          "bench": "general_stress_rv64gcv",
+          "config": "split",
+          "timed_cycles": 297944,
+          "timed_instret": 299328,
+          "eff_width": 2,
+          "backend_split": {
+            "c0_local_issue": 273892,
+            "c0_local_exec": 268527,
+            "c0_local_wb": 276083,
+            "c1_donor_issue": 0,
+            "c1_donor_exec": 0,
+            "c1_donor_wb": 0,
+            "donor_exec_share_pct": 0,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 50848,
+            "ext_dmem_writes": 44945
+          },
+          "l1_tma_pct": {
+            "retiring": 38.7475,
+            "bad_speculation": 4.62451,
+            "frontend_bound": 5.65877,
+            "backend_bound": 50.9692
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 1416,
+            "tile_l0_bubble_cyc": 1416,
+            "donor_credit_stall_cyc": 0,
+            "cross_slice_wu_cyc": 0,
+            "donor_br_redir_cnt": 0,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 432143,
+            "c1_exec_active": 0,
+            "c1_wb_active": 0,
+            "both_raw": 0,
+            "c0_ev_valid_histogram": [
+              244730,
+              39937,
+              147476,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 178669,
+            "lq_full_cyc": 3044,
+            "mshr_full_cyc": 2532,
+            "donor_squashed_uops": 0,
+            "local_squashed_uops": 39628,
+            "donor_iq_full_cyc": 0,
+            "l1d_miss_cnt": 6520,
+            "retire_uops": 334889
+          }
+        },
+        "fused_off": {
+          "bench": "general_stress_rv64gcv",
+          "config": "fused_off",
+          "timed_cycles": 297976,
+          "timed_instret": 299328,
+          "eff_width": 2,
+          "backend_split": {
+            "c0_local_issue": 273888,
+            "c0_local_exec": 268528,
+            "c0_local_wb": 276084,
+            "c1_donor_issue": 0,
+            "c1_donor_exec": 0,
+            "c1_donor_wb": 0,
+            "donor_exec_share_pct": 0,
+            "l0_b0_hits": 8,
+            "l0_b1_hits": 8,
+            "ext_dmem_reads": 50832,
+            "ext_dmem_writes": 44945
+          },
+          "l1_tma_pct": {
+            "retiring": 38.7471,
+            "bad_speculation": 4.62377,
+            "frontend_bound": 5.65571,
+            "backend_bound": 50.9734
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 16,
+            "tile_l0_miss_cnt": 1416,
+            "tile_l0_bubble_cyc": 1416,
+            "donor_credit_stall_cyc": 0,
+            "cross_slice_wu_cyc": 0,
+            "donor_br_redir_cnt": 0,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 432147,
+            "c1_exec_active": 0,
+            "c1_wb_active": 0,
+            "both_raw": 0,
+            "c0_ev_valid_histogram": [
+              244737,
+              39931,
+              147479,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 178669,
+            "lq_full_cyc": 3044,
+            "mshr_full_cyc": 2569,
+            "donor_squashed_uops": 0,
+            "local_squashed_uops": 39620,
+            "donor_iq_full_cyc": 0,
+            "l1d_miss_cnt": 6520,
+            "retire_uops": 334889
+          }
+        },
+        "fused": {
+          "bench": "general_stress_rv64gcv",
+          "config": "fused",
+          "timed_cycles": 293977,
+          "timed_instret": 299328,
+          "eff_width": 4,
+          "backend_split": {
+            "c0_local_issue": 148733,
+            "c0_local_exec": 188307,
+            "c0_local_wb": 137067,
+            "c1_donor_issue": 162522,
+            "c1_donor_exec": 154624,
+            "c1_donor_wb": 152283,
+            "donor_exec_share_pct": 45.089,
+            "l0_b0_hits": 8,
+            "l0_b1_hits": 8,
+            "ext_dmem_reads": 50832,
+            "ext_dmem_writes": 44945
+          },
+          "l1_tma_pct": {
+            "retiring": 19.5335,
+            "bad_speculation": 6.05847,
+            "frontend_bound": 11.6739,
+            "backend_bound": 62.7341
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 16,
+            "tile_l0_miss_cnt": 1449,
+            "tile_l0_bubble_cyc": 1449,
+            "donor_credit_stall_cyc": 41785,
+            "cross_slice_wu_cyc": 160253,
+            "donor_br_redir_cnt": 21920,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 428136,
+            "c1_exec_active": 119715,
+            "c1_wb_active": 113543,
+            "both_raw": 73833,
+            "c0_ev_valid_histogram": [
+              311014,
+              19853,
+              19347,
+              35715,
+              42207,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 184909,
+            "lq_full_cyc": 3708,
+            "mshr_full_cyc": 3132,
+            "donor_squashed_uops": 60054,
+            "local_squashed_uops": 41315,
+            "donor_iq_full_cyc": 45270,
+            "l1d_miss_cnt": 6514,
+            "retire_uops": 334520
+          },
+          "aligned": {
+            "grants": 139481,
+            "md_handoffs": 6598,
+            "local": 132883,
+            "cycles_with_delta15": 3464,
+            "first_delta15": 114652,
+            "c0_active": 107286,
+            "both_active": 69329,
+            "donor_share_pct": 53.78095
+          }
+        },
+        "fused_no_l0": {
+          "bench": "general_stress_rv64gcv",
+          "config": "fused_no_l0",
+          "timed_cycles": 293554,
+          "timed_instret": 299328,
+          "eff_width": 4,
+          "backend_split": {
+            "c0_local_issue": 148481,
+            "c0_local_exec": 187936,
+            "c0_local_wb": 136663,
+            "c1_donor_issue": 162370,
+            "c1_donor_exec": 154575,
+            "c1_donor_wb": 152455,
+            "donor_exec_share_pct": 45.1299,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 50848,
+            "ext_dmem_writes": 44945
+          },
+          "l1_tma_pct": {
+            "retiring": 19.5929,
+            "bad_speculation": 6.06149,
+            "frontend_bound": 11.7067,
+            "backend_bound": 62.6389
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 0,
+            "tile_l0_bubble_cyc": 0,
+            "donor_credit_stall_cyc": 42063,
+            "cross_slice_wu_cyc": 160315,
+            "donor_br_redir_cnt": 21970,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 426863,
+            "c1_exec_active": 119746,
+            "c1_wb_active": 113560,
+            "both_raw": 73614,
+            "c0_ev_valid_histogram": [
+              309608,
+              19921,
+              19476,
+              35766,
+              42092,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 183656,
+            "lq_full_cyc": 3716,
+            "mshr_full_cyc": 1662,
+            "donor_squashed_uops": 60656,
+            "local_squashed_uops": 40518,
+            "donor_iq_full_cyc": 45537,
+            "l1d_miss_cnt": 6512,
+            "retire_uops": 334539
+          }
+        }
+      }
+    },
+    "w8": {
+      "coremark": {
+        "split": {
+          "bench": "coremark_perf_rva23",
+          "config": "split",
+          "timed_cycles": 138867,
+          "timed_instret": 307435,
+          "eff_width": 4,
+          "backend_split": {
+            "c0_local_issue": 285811,
+            "c0_local_exec": 272545,
+            "c0_local_wb": 268041,
+            "c1_donor_issue": 0,
+            "c1_donor_exec": 0,
+            "c1_donor_wb": 0,
+            "donor_exec_share_pct": 0,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 922,
+            "ext_dmem_writes": 457
+          },
+          "l1_tma_pct": {
+            "retiring": 52.8661,
+            "bad_speculation": 11.5802,
+            "frontend_bound": 7.83882,
+            "backend_bound": 27.7149
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 76,
+            "tile_l0_bubble_cyc": 76,
+            "donor_credit_stall_cyc": 0,
+            "cross_slice_wu_cyc": 0,
+            "donor_br_redir_cnt": 0,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 175846,
+            "c1_exec_active": 0,
+            "c1_wb_active": 0,
+            "both_raw": 0,
+            "c0_ev_valid_histogram": [
+              46308,
+              25805,
+              25720,
+              17445,
+              60568,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 5217,
+            "lq_full_cyc": 2817,
+            "mshr_full_cyc": 910,
+            "donor_squashed_uops": 0,
+            "local_squashed_uops": 80595,
+            "donor_iq_full_cyc": 0,
+            "l1d_miss_cnt": 156,
+            "retire_uops": 371852
+          }
+        },
+        "fused_off": {
+          "bench": "coremark_perf_rva23",
+          "config": "fused_off",
+          "timed_cycles": 138867,
+          "timed_instret": 307435,
+          "eff_width": 4,
+          "backend_split": {
+            "c0_local_issue": 285811,
+            "c0_local_exec": 272545,
+            "c0_local_wb": 268041,
+            "c1_donor_issue": 0,
+            "c1_donor_exec": 0,
+            "c1_donor_wb": 0,
+            "donor_exec_share_pct": 0,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 922,
+            "ext_dmem_writes": 457
+          },
+          "l1_tma_pct": {
+            "retiring": 52.8667,
+            "bad_speculation": 11.5803,
+            "frontend_bound": 7.83777,
+            "backend_bound": 27.7152
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 76,
+            "tile_l0_bubble_cyc": 76,
+            "donor_credit_stall_cyc": 0,
+            "cross_slice_wu_cyc": 0,
+            "donor_br_redir_cnt": 0,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 175844,
+            "c1_exec_active": 0,
+            "c1_wb_active": 0,
+            "both_raw": 0,
+            "c0_ev_valid_histogram": [
+              46306,
+              25805,
+              25720,
+              17445,
+              60568,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 5217,
+            "lq_full_cyc": 2817,
+            "mshr_full_cyc": 910,
+            "donor_squashed_uops": 0,
+            "local_squashed_uops": 80595,
+            "donor_iq_full_cyc": 0,
+            "l1d_miss_cnt": 156,
+            "retire_uops": 371852
+          }
+        },
+        "fused": {
+          "bench": "coremark_perf_rva23",
+          "config": "fused",
+          "timed_cycles": 144337,
+          "timed_instret": 307435,
+          "eff_width": 8,
+          "backend_split": {
+            "c0_local_issue": 278612,
+            "c0_local_exec": 256173,
+            "c0_local_wb": 250030,
+            "c1_donor_issue": 26669,
+            "c1_donor_exec": 26410,
+            "c1_donor_wb": 26262,
+            "donor_exec_share_pct": 9.34593,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 932,
+            "ext_dmem_writes": 457
+          },
+          "l1_tma_pct": {
+            "retiring": 25.6066,
+            "bad_speculation": 7.53726,
+            "frontend_bound": 17.7289,
+            "backend_bound": 49.1273
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 75,
+            "tile_l0_bubble_cyc": 75,
+            "donor_credit_stall_cyc": 19699,
+            "cross_slice_wu_cyc": 133498,
+            "donor_br_redir_cnt": 3129,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 181543,
+            "c1_exec_active": 19789,
+            "c1_wb_active": 19987,
+            "both_raw": 13135,
+            "c0_ev_valid_histogram": [
+              70489,
+              30027,
+              25857,
+              17721,
+              9927,
+              3786,
+              4196,
+              3142,
+              16398
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 5326,
+            "lq_full_cyc": 2489,
+            "mshr_full_cyc": 953,
+            "donor_squashed_uops": 892,
+            "local_squashed_uops": 102707,
+            "donor_iq_full_cyc": 139858,
+            "l1d_miss_cnt": 162,
+            "retire_uops": 371896
+          },
+          "aligned": {
+            "grants": 258687,
+            "md_handoffs": 4258,
+            "local": 254429,
+            "cycles_with_delta15": 109,
+            "first_delta15": 1848,
+            "c0_active": 112593,
+            "both_active": 12827,
+            "donor_share_pct": 9.40396
+          }
+        },
+        "fused_no_l0": {
+          "bench": "coremark_perf_rva23",
+          "config": "fused_no_l0",
+          "timed_cycles": 144357,
+          "timed_instret": 307435,
+          "eff_width": 8,
+          "backend_split": {
+            "c0_local_issue": 277799,
+            "c0_local_exec": 256678,
+            "c0_local_wb": 249816,
+            "c1_donor_issue": 26540,
+            "c1_donor_exec": 26197,
+            "c1_donor_wb": 25965,
+            "donor_exec_share_pct": 9.26098,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 918,
+            "ext_dmem_writes": 457
+          },
+          "l1_tma_pct": {
+            "retiring": 25.6259,
+            "bad_speculation": 7.45616,
+            "frontend_bound": 17.6755,
+            "backend_bound": 49.2425
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 0,
+            "tile_l0_bubble_cyc": 0,
+            "donor_credit_stall_cyc": 19169,
+            "cross_slice_wu_cyc": 133330,
+            "donor_br_redir_cnt": 3212,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 181397,
+            "c1_exec_active": 19839,
+            "c1_wb_active": 19950,
+            "both_raw": 13379,
+            "c0_ev_valid_histogram": [
+              70238,
+              30308,
+              25877,
+              17534,
+              9949,
+              3670,
+              4226,
+              3049,
+              16546
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 5327,
+            "lq_full_cyc": 2485,
+            "mshr_full_cyc": 916,
+            "donor_squashed_uops": 1747,
+            "local_squashed_uops": 100533,
+            "donor_iq_full_cyc": 139123,
+            "l1d_miss_cnt": 157,
+            "retire_uops": 371877
+          }
+        }
+      },
+      "dhrystone": {
+        "split": {
+          "bench": "dhrystone_rva23",
+          "config": "split",
+          "timed_cycles": 49298,
+          "timed_instret": 109820,
+          "eff_width": 4,
+          "backend_split": {
+            "c0_local_issue": 79613,
+            "c0_local_exec": 75103,
+            "c0_local_wb": 74192,
+            "c1_donor_issue": 0,
+            "c1_donor_exec": 0,
+            "c1_donor_wb": 0,
+            "donor_exec_share_pct": 0,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 1520,
+            "ext_dmem_writes": 1417
+          },
+          "l1_tma_pct": {
+            "retiring": 44.2974,
+            "bad_speculation": 9.55107,
+            "frontend_bound": 7.09434,
+            "backend_bound": 39.0572
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 180,
+            "tile_l0_bubble_cyc": 180,
+            "donor_credit_stall_cyc": 0,
+            "cross_slice_wu_cyc": 0,
+            "donor_br_redir_cnt": 0,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 63896,
+            "c1_exec_active": 0,
+            "c1_wb_active": 0,
+            "both_raw": 0,
+            "c0_ev_valid_histogram": [
+              28795,
+              4368,
+              4874,
+              4335,
+              21524,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 8199,
+            "lq_full_cyc": 592,
+            "mshr_full_cyc": 2826,
+            "donor_squashed_uops": 0,
+            "local_squashed_uops": 24203,
+            "donor_iq_full_cyc": 0,
+            "l1d_miss_cnt": 231,
+            "retire_uops": 113217
+          }
+        },
+        "fused_off": {
+          "bench": "dhrystone_rva23",
+          "config": "fused_off",
+          "timed_cycles": 49298,
+          "timed_instret": 109820,
+          "eff_width": 4,
+          "backend_split": {
+            "c0_local_issue": 79613,
+            "c0_local_exec": 75103,
+            "c0_local_wb": 74192,
+            "c1_donor_issue": 0,
+            "c1_donor_exec": 0,
+            "c1_donor_wb": 0,
+            "donor_exec_share_pct": 0,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 1520,
+            "ext_dmem_writes": 1417
+          },
+          "l1_tma_pct": {
+            "retiring": 44.2988,
+            "bad_speculation": 9.55137,
+            "frontend_bound": 7.09143,
+            "backend_bound": 39.0584
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 180,
+            "tile_l0_bubble_cyc": 180,
+            "donor_credit_stall_cyc": 0,
+            "cross_slice_wu_cyc": 0,
+            "donor_br_redir_cnt": 0,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 63894,
+            "c1_exec_active": 0,
+            "c1_wb_active": 0,
+            "both_raw": 0,
+            "c0_ev_valid_histogram": [
+              28793,
+              4368,
+              4874,
+              4335,
+              21524,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 8199,
+            "lq_full_cyc": 592,
+            "mshr_full_cyc": 2826,
+            "donor_squashed_uops": 0,
+            "local_squashed_uops": 24203,
+            "donor_iq_full_cyc": 0,
+            "l1d_miss_cnt": 231,
+            "retire_uops": 113217
+          }
+        },
+        "fused": {
+          "bench": "dhrystone_rva23",
+          "config": "fused",
+          "timed_cycles": 49187,
+          "timed_instret": 109820,
+          "eff_width": 8,
+          "backend_split": {
+            "c0_local_issue": 67453,
+            "c0_local_exec": 66298,
+            "c0_local_wb": 65400,
+            "c1_donor_issue": 5702,
+            "c1_donor_exec": 5540,
+            "c1_donor_wb": 5454,
+            "donor_exec_share_pct": 7.7118,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 1520,
+            "ext_dmem_writes": 1417
+          },
+          "l1_tma_pct": {
+            "retiring": 22.1687,
+            "bad_speculation": 3.44617,
+            "frontend_bound": 10.1741,
+            "backend_bound": 64.2109
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 179,
+            "tile_l0_bubble_cyc": 179,
+            "donor_credit_stall_cyc": 36,
+            "cross_slice_wu_cyc": 37840,
+            "donor_br_redir_cnt": 1650,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 63810,
+            "c1_exec_active": 3973,
+            "c1_wb_active": 4341,
+            "both_raw": 3623,
+            "c0_ev_valid_histogram": [
+              33042,
+              6170,
+              5857,
+              5286,
+              3730,
+              3517,
+              1137,
+              470,
+              4601
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 14404,
+            "lq_full_cyc": 599,
+            "mshr_full_cyc": 2865,
+            "donor_squashed_uops": 85,
+            "local_squashed_uops": 16783,
+            "donor_iq_full_cyc": 25567,
+            "l1d_miss_cnt": 231,
+            "retire_uops": 113167
+          },
+          "aligned": {
+            "grants": 66095,
+            "md_handoffs": 181,
+            "local": 65914,
+            "cycles_with_delta15": 24,
+            "first_delta15": 10505,
+            "c0_active": 37364,
+            "both_active": 3571,
+            "donor_share_pct": 7.75324
+          }
+        },
+        "fused_no_l0": {
+          "bench": "dhrystone_rva23",
+          "config": "fused_no_l0",
+          "timed_cycles": 49186,
+          "timed_instret": 109820,
+          "eff_width": 8,
+          "backend_split": {
+            "c0_local_issue": 67447,
+            "c0_local_exec": 66303,
+            "c0_local_wb": 65403,
+            "c1_donor_issue": 5704,
+            "c1_donor_exec": 5542,
+            "c1_donor_wb": 5455,
+            "donor_exec_share_pct": 7.71383,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 1520,
+            "ext_dmem_writes": 1417
+          },
+          "l1_tma_pct": {
+            "retiring": 22.2309,
+            "bad_speculation": 3.44565,
+            "frontend_bound": 10.1981,
+            "backend_bound": 64.1254
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 0,
+            "tile_l0_bubble_cyc": 0,
+            "donor_credit_stall_cyc": 36,
+            "cross_slice_wu_cyc": 37840,
+            "donor_br_redir_cnt": 1656,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 63631,
+            "c1_exec_active": 3975,
+            "c1_wb_active": 4340,
+            "both_raw": 3624,
+            "c0_ev_valid_histogram": [
+              32881,
+              6172,
+              5850,
+              5271,
+              3729,
+              3501,
+              1144,
+              468,
+              4615
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 14233,
+            "lq_full_cyc": 598,
+            "mshr_full_cyc": 2683,
+            "donor_squashed_uops": 0,
+            "local_squashed_uops": 16845,
+            "donor_iq_full_cyc": 25558,
+            "l1d_miss_cnt": 231,
+            "retire_uops": 113166
+          }
+        }
+      },
+      "ilp4": {
+        "split": {
+          "bench": "ilp4_matvec_rva23",
+          "config": "split",
+          "timed_cycles": 16144,
+          "timed_instret": 46706,
+          "eff_width": 4,
+          "backend_split": {
+            "c0_local_issue": 55995,
+            "c0_local_exec": 55645,
+            "c0_local_wb": 55444,
+            "c1_donor_issue": 0,
+            "c1_donor_exec": 0,
+            "c1_donor_wb": 0,
+            "donor_exec_share_pct": 0,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 4832,
+            "ext_dmem_writes": 4745
+          },
+          "l1_tma_pct": {
+            "retiring": 35.734,
+            "bad_speculation": 1.68753,
+            "frontend_bound": 8.86328,
+            "backend_bound": 53.7152
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 533,
+            "tile_l0_bubble_cyc": 533,
+            "donor_credit_stall_cyc": 0,
+            "cross_slice_wu_cyc": 0,
+            "donor_br_redir_cnt": 0,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 55273,
+            "c1_exec_active": 0,
+            "c1_wb_active": 0,
+            "both_raw": 0,
+            "c0_ev_valid_histogram": [
+              31100,
+              1590,
+              3747,
+              5423,
+              13413,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 26566,
+            "lq_full_cyc": 205,
+            "mshr_full_cyc": 637,
+            "donor_squashed_uops": 0,
+            "local_squashed_uops": 3703,
+            "donor_iq_full_cyc": 0,
+            "l1d_miss_cnt": 636,
+            "retire_uops": 79005
+          }
+        },
+        "fused_off": {
+          "bench": "ilp4_matvec_rva23",
+          "config": "fused_off",
+          "timed_cycles": 16144,
+          "timed_instret": 46706,
+          "eff_width": 4,
+          "backend_split": {
+            "c0_local_issue": 55995,
+            "c0_local_exec": 55645,
+            "c0_local_wb": 55444,
+            "c1_donor_issue": 0,
+            "c1_donor_exec": 0,
+            "c1_donor_wb": 0,
+            "donor_exec_share_pct": 0,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 4832,
+            "ext_dmem_writes": 4745
+          },
+          "l1_tma_pct": {
+            "retiring": 35.7353,
+            "bad_speculation": 1.68759,
+            "frontend_bound": 8.85998,
+            "backend_bound": 53.7171
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 533,
+            "tile_l0_bubble_cyc": 533,
+            "donor_credit_stall_cyc": 0,
+            "cross_slice_wu_cyc": 0,
+            "donor_br_redir_cnt": 0,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 55271,
+            "c1_exec_active": 0,
+            "c1_wb_active": 0,
+            "both_raw": 0,
+            "c0_ev_valid_histogram": [
+              31098,
+              1590,
+              3747,
+              5423,
+              13413,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 26566,
+            "lq_full_cyc": 205,
+            "mshr_full_cyc": 637,
+            "donor_squashed_uops": 0,
+            "local_squashed_uops": 3703,
+            "donor_iq_full_cyc": 0,
+            "l1d_miss_cnt": 636,
+            "retire_uops": 79005
+          }
+        },
+        "fused_no_l0": {
+          "bench": "ilp4_matvec_rva23",
+          "config": "fused_no_l0",
+          "timed_cycles": 15383,
+          "timed_instret": 46706,
+          "eff_width": 8,
+          "backend_split": {
+            "c0_local_issue": 53881,
+            "c0_local_exec": 56976,
+            "c0_local_wb": 49761,
+            "c1_donor_issue": 5852,
+            "c1_donor_exec": 5841,
+            "c1_donor_wb": 5827,
+            "donor_exec_share_pct": 9.29844,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 4832,
+            "ext_dmem_writes": 4745
+          },
+          "l1_tma_pct": {
+            "retiring": 18.2919,
+            "bad_speculation": 2.19133,
+            "frontend_bound": 10.4719,
+            "backend_bound": 69.0448
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 0,
+            "tile_l0_bubble_cyc": 0,
+            "donor_credit_stall_cyc": 4,
+            "cross_slice_wu_cyc": 26559,
+            "donor_br_redir_cnt": 22,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 53974,
+            "c1_exec_active": 5723,
+            "c1_wb_active": 5717,
+            "both_raw": 5677,
+            "c0_ev_valid_histogram": [
+              37758,
+              509,
+              1059,
+              5576,
+              746,
+              1180,
+              3090,
+              244,
+              3812
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 26076,
+            "lq_full_cyc": 265,
+            "mshr_full_cyc": 113,
+            "donor_squashed_uops": 181,
+            "local_squashed_uops": 9214,
+            "donor_iq_full_cyc": 18532,
+            "l1d_miss_cnt": 634,
+            "retire_uops": 78983
+          }
+        }
+      },
+      "fp_vec": {
+        "split": {
+          "bench": "fp_vec_bench_rv64gcv",
+          "config": "split",
+          "timed_cycles": 24689,
+          "timed_instret": 23122,
+          "eff_width": 4,
+          "backend_split": {
+            "c0_local_issue": 32963,
+            "c0_local_exec": 31473,
+            "c0_local_wb": 30998,
+            "c1_donor_issue": 0,
+            "c1_donor_exec": 0,
+            "c1_donor_wb": 0,
+            "donor_exec_share_pct": 0,
+            "l0_b0_hits": 33,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 1128,
+            "ext_dmem_writes": 721
+          },
+          "l1_tma_pct": {
+            "retiring": 19.4546,
+            "bad_speculation": 4.73297,
+            "frontend_bound": 14.0219,
+            "backend_bound": 61.7905
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 32,
+            "tile_l0_miss_cnt": 111,
+            "tile_l0_bubble_cyc": 111,
+            "donor_credit_stall_cyc": 0,
+            "cross_slice_wu_cyc": 0,
+            "donor_br_redir_cnt": 0,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 48310,
+            "c1_exec_active": 0,
+            "c1_wb_active": 0,
+            "both_raw": 0,
+            "c0_ev_valid_histogram": [
+              35287,
+              1485,
+              3387,
+              3269,
+              4882,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 2879,
+            "lq_full_cyc": 451,
+            "mshr_full_cyc": 238,
+            "donor_squashed_uops": 0,
+            "local_squashed_uops": 8995,
+            "donor_iq_full_cyc": 0,
+            "l1d_miss_cnt": 172,
+            "retire_uops": 37594
+          }
+        },
+        "fused_off": {
+          "bench": "fp_vec_bench_rv64gcv",
+          "config": "fused_off",
+          "timed_cycles": 24689,
+          "timed_instret": 23122,
+          "eff_width": 4,
+          "backend_split": {
+            "c0_local_issue": 32963,
+            "c0_local_exec": 31473,
+            "c0_local_wb": 30998,
+            "c1_donor_issue": 0,
+            "c1_donor_exec": 0,
+            "c1_donor_wb": 0,
+            "donor_exec_share_pct": 0,
+            "l0_b0_hits": 17,
+            "l0_b1_hits": 16,
+            "ext_dmem_reads": 1128,
+            "ext_dmem_writes": 721
+          },
+          "l1_tma_pct": {
+            "retiring": 19.4554,
+            "bad_speculation": 4.73317,
+            "frontend_bound": 14.0184,
+            "backend_bound": 61.7931
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 32,
+            "tile_l0_miss_cnt": 111,
+            "tile_l0_bubble_cyc": 111,
+            "donor_credit_stall_cyc": 0,
+            "cross_slice_wu_cyc": 0,
+            "donor_br_redir_cnt": 0,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 48308,
+            "c1_exec_active": 0,
+            "c1_wb_active": 0,
+            "both_raw": 0,
+            "c0_ev_valid_histogram": [
+              35285,
+              1485,
+              3387,
+              3269,
+              4882,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 2879,
+            "lq_full_cyc": 451,
+            "mshr_full_cyc": 238,
+            "donor_squashed_uops": 0,
+            "local_squashed_uops": 8995,
+            "donor_iq_full_cyc": 0,
+            "l1d_miss_cnt": 172,
+            "retire_uops": 37594
+          }
+        },
+        "fused": {
+          "bench": "fp_vec_bench_rv64gcv",
+          "config": "fused",
+          "timed_cycles": 26301,
+          "timed_instret": 23122,
+          "eff_width": 8,
+          "backend_split": {
+            "c0_local_issue": 31048,
+            "c0_local_exec": 29616,
+            "c0_local_wb": 27288,
+            "c1_donor_issue": 4214,
+            "c1_donor_exec": 4124,
+            "c1_donor_wb": 4088,
+            "donor_exec_share_pct": 12.2229,
+            "l0_b0_hits": 17,
+            "l0_b1_hits": 16,
+            "ext_dmem_reads": 1128,
+            "ext_dmem_writes": 721
+          },
+          "l1_tma_pct": {
+            "retiring": 9.34618,
+            "bad_speculation": 4.89722,
+            "frontend_bound": 20.0908,
+            "backend_bound": 65.6658
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 32,
+            "tile_l0_miss_cnt": 111,
+            "tile_l0_bubble_cyc": 111,
+            "donor_credit_stall_cyc": 61,
+            "cross_slice_wu_cyc": 18019,
+            "donor_br_redir_cnt": 579,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 50304,
+            "c1_exec_active": 3243,
+            "c1_wb_active": 3263,
+            "both_raw": 2301,
+            "c0_ev_valid_histogram": [
+              38948,
+              1303,
+              3497,
+              3147,
+              936,
+              775,
+              578,
+              173,
+              947
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 3045,
+            "lq_full_cyc": 524,
+            "mshr_full_cyc": 238,
+            "donor_squashed_uops": 1167,
+            "local_squashed_uops": 17859,
+            "donor_iq_full_cyc": 26497,
+            "l1d_miss_cnt": 174,
+            "retire_uops": 37612
+          },
+          "aligned": {
+            "grants": 29444,
+            "md_handoffs": 1556,
+            "local": 27888,
+            "cycles_with_delta15": 108,
+            "first_delta15": 6031,
+            "c0_active": 17546,
+            "both_active": 1356,
+            "donor_share_pct": 12.88267
+          }
+        },
+        "fused_no_l0": {
+          "bench": "fp_vec_bench_rv64gcv",
+          "config": "fused_no_l0",
+          "timed_cycles": 26592,
+          "timed_instret": 23122,
+          "eff_width": 8,
+          "backend_split": {
+            "c0_local_issue": 31395,
+            "c0_local_exec": 31990,
+            "c0_local_wb": 27588,
+            "c1_donor_issue": 3872,
+            "c1_donor_exec": 3800,
+            "c1_donor_wb": 3766,
+            "donor_exec_share_pct": 10.6175,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 1168,
+            "ext_dmem_writes": 721
+          },
+          "l1_tma_pct": {
+            "retiring": 9.28562,
+            "bad_speculation": 4.77858,
+            "frontend_bound": 19.8034,
+            "backend_bound": 66.1324
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 0,
+            "tile_l0_bubble_cyc": 0,
+            "donor_credit_stall_cyc": 917,
+            "cross_slice_wu_cyc": 18077,
+            "donor_br_redir_cnt": 254,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 50593,
+            "c1_exec_active": 3349,
+            "c1_wb_active": 3323,
+            "both_raw": 2583,
+            "c0_ev_valid_histogram": [
+              39246,
+              1296,
+              3500,
+              3121,
+              933,
+              822,
+              560,
+              198,
+              917
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 2979,
+            "lq_full_cyc": 509,
+            "mshr_full_cyc": 62,
+            "donor_squashed_uops": 330,
+            "local_squashed_uops": 18454,
+            "donor_iq_full_cyc": 27594,
+            "l1d_miss_cnt": 173,
+            "retire_uops": 37583
+          }
+        }
+      },
+      "general_stress": {
+        "split": {
+          "bench": "general_stress_rv64gcv",
+          "config": "split",
+          "timed_cycles": 286507,
+          "timed_instret": 299328,
+          "eff_width": 4,
+          "backend_split": {
+            "c0_local_issue": 311599,
+            "c0_local_exec": 292198,
+            "c0_local_wb": 286146,
+            "c1_donor_issue": 0,
+            "c1_donor_exec": 0,
+            "c1_donor_wb": 0,
+            "donor_exec_share_pct": 0,
+            "l0_b0_hits": 16,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 57768,
+            "ext_dmem_writes": 47313
+          },
+          "l1_tma_pct": {
+            "retiring": 20.4494,
+            "bad_speculation": 5.6629,
+            "frontend_bound": 6.76229,
+            "backend_bound": 67.1254
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 16,
+            "tile_l0_miss_cnt": 1020,
+            "tile_l0_bubble_cyc": 1020,
+            "donor_credit_stall_cyc": 0,
+            "cross_slice_wu_cyc": 0,
+            "donor_br_redir_cnt": 0,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 419913,
+            "c1_exec_active": 0,
+            "c1_wb_active": 0,
+            "both_raw": 0,
+            "c0_ev_valid_histogram": [
+              304956,
+              15589,
+              16882,
+              35818,
+              46668,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 186519,
+            "lq_full_cyc": 3357,
+            "mshr_full_cyc": 3891,
+            "donor_squashed_uops": 0,
+            "local_squashed_uops": 94733,
+            "donor_iq_full_cyc": 0,
+            "l1d_miss_cnt": 7486,
+            "retire_uops": 343479
+          }
+        },
+        "fused_off": {
+          "bench": "general_stress_rv64gcv",
+          "config": "fused_off",
+          "timed_cycles": 286507,
+          "timed_instret": 299328,
+          "eff_width": 4,
+          "backend_split": {
+            "c0_local_issue": 311599,
+            "c0_local_exec": 292198,
+            "c0_local_wb": 286146,
+            "c1_donor_issue": 0,
+            "c1_donor_exec": 0,
+            "c1_donor_wb": 0,
+            "donor_exec_share_pct": 0,
+            "l0_b0_hits": 8,
+            "l0_b1_hits": 8,
+            "ext_dmem_reads": 57768,
+            "ext_dmem_writes": 47313
+          },
+          "l1_tma_pct": {
+            "retiring": 20.4495,
+            "bad_speculation": 5.66293,
+            "frontend_bound": 6.76185,
+            "backend_bound": 67.1257
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 16,
+            "tile_l0_miss_cnt": 1020,
+            "tile_l0_bubble_cyc": 1020,
+            "donor_credit_stall_cyc": 0,
+            "cross_slice_wu_cyc": 0,
+            "donor_br_redir_cnt": 0,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 419911,
+            "c1_exec_active": 0,
+            "c1_wb_active": 0,
+            "both_raw": 0,
+            "c0_ev_valid_histogram": [
+              304954,
+              15589,
+              16882,
+              35818,
+              46668,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 186519,
+            "lq_full_cyc": 3357,
+            "mshr_full_cyc": 3891,
+            "donor_squashed_uops": 0,
+            "local_squashed_uops": 94733,
+            "donor_iq_full_cyc": 0,
+            "l1d_miss_cnt": 7486,
+            "retire_uops": 343479
+          }
+        },
+        "fused": {
+          "bench": "general_stress_rv64gcv",
+          "config": "fused",
+          "timed_cycles": 291949,
+          "timed_instret": 299328,
+          "eff_width": 8,
+          "backend_split": {
+            "c0_local_issue": 269322,
+            "c0_local_exec": 247234,
+            "c0_local_wb": 235777,
+            "c1_donor_issue": 53213,
+            "c1_donor_exec": 53065,
+            "c1_donor_wb": 52585,
+            "donor_exec_share_pct": 17.6707,
+            "l0_b0_hits": 8,
+            "l0_b1_hits": 8,
+            "ext_dmem_reads": 57768,
+            "ext_dmem_writes": 47313
+          },
+          "l1_tma_pct": {
+            "retiring": 10.1023,
+            "bad_speculation": 4.28175,
+            "frontend_bound": 9.81389,
+            "backend_bound": 75.802
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 16,
+            "tile_l0_miss_cnt": 1051,
+            "tile_l0_bubble_cyc": 1051,
+            "donor_credit_stall_cyc": 1585,
+            "cross_slice_wu_cyc": 147628,
+            "donor_br_redir_cnt": 5288,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 425369,
+            "c1_exec_active": 38602,
+            "c1_wb_active": 38668,
+            "both_raw": 25078,
+            "c0_ev_valid_histogram": [
+              325194,
+              19526,
+              18068,
+              34967,
+              4694,
+              3901,
+              2795,
+              1629,
+              14595
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 194553,
+            "lq_full_cyc": 3189,
+            "mshr_full_cyc": 4072,
+            "donor_squashed_uops": 2378,
+            "local_squashed_uops": 139089,
+            "donor_iq_full_cyc": 106292,
+            "l1d_miss_cnt": 7449,
+            "retire_uops": 343777
+          },
+          "aligned": {
+            "grants": 247925,
+            "md_handoffs": 6483,
+            "local": 241442,
+            "cycles_with_delta15": 362,
+            "first_delta15": 114651,
+            "c0_active": 153670,
+            "both_active": 21843,
+            "donor_share_pct": 18.01825
+          }
+        },
+        "fused_no_l0": {
+          "bench": "general_stress_rv64gcv",
+          "config": "fused_no_l0",
+          "timed_cycles": 291304,
+          "timed_instret": 299328,
+          "eff_width": 8,
+          "backend_split": {
+            "c0_local_issue": 270355,
+            "c0_local_exec": 248306,
+            "c0_local_wb": 236335,
+            "c1_donor_issue": 52987,
+            "c1_donor_exec": 52827,
+            "c1_donor_wb": 52313,
+            "donor_exec_share_pct": 17.5427,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 57784,
+            "ext_dmem_writes": 47313
+          },
+          "l1_tma_pct": {
+            "retiring": 10.1328,
+            "bad_speculation": 4.3449,
+            "frontend_bound": 9.85263,
+            "backend_bound": 75.6697
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 0,
+            "tile_l0_bubble_cyc": 0,
+            "donor_credit_stall_cyc": 1905,
+            "cross_slice_wu_cyc": 146895,
+            "donor_br_redir_cnt": 5261,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 424124,
+            "c1_exec_active": 38374,
+            "c1_wb_active": 38555,
+            "both_raw": 26139,
+            "c0_ev_valid_histogram": [
+              324445,
+              19091,
+              18032,
+              34890,
+              4581,
+              3969,
+              2756,
+              1605,
+              14755
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 193221,
+            "lq_full_cyc": 3223,
+            "mshr_full_cyc": 2728,
+            "donor_squashed_uops": 2644,
+            "local_squashed_uops": 140495,
+            "donor_iq_full_cyc": 105983,
+            "l1d_miss_cnt": 7455,
+            "retire_uops": 343805
+          }
+        }
+      }
+    },
+    "w8_flat": {
+      "coremark": {
+        "fused": {
+          "bench": "coremark_perf_rva23",
+          "config": "fused",
+          "timed_cycles": 151169,
+          "timed_instret": 307435,
+          "eff_width": 8,
+          "backend_split": {
+            "c0_local_issue": 144306,
+            "c0_local_exec": 145568,
+            "c0_local_wb": 129822,
+            "c1_donor_issue": 164620,
+            "c1_donor_exec": 155508,
+            "c1_donor_wb": 149215,
+            "donor_exec_share_pct": 51.6507,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 1021,
+            "ext_dmem_writes": 457
+          },
+          "l1_tma_pct": {
+            "retiring": 24.3672,
+            "bad_speculation": 7.16603,
+            "frontend_bound": 17.3751,
+            "backend_bound": 51.0917
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 77,
+            "tile_l0_bubble_cyc": 77,
+            "donor_credit_stall_cyc": 28639,
+            "cross_slice_wu_cyc": 141731,
+            "donor_br_redir_cnt": 40886,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 190761,
+            "c1_exec_active": 93665,
+            "c1_wb_active": 92920,
+            "both_raw": 54456,
+            "c0_ev_valid_histogram": [
+              91892,
+              23996,
+              21511,
+              12473,
+              8407,
+              5856,
+              3131,
+              2226,
+              21269
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 5208,
+            "lq_full_cyc": 2533,
+            "mshr_full_cyc": 1161,
+            "donor_squashed_uops": 49956,
+            "local_squashed_uops": 52884,
+            "donor_iq_full_cyc": 31104,
+            "l1d_miss_cnt": 163,
+            "retire_uops": 371865
+          },
+          "aligned": {
+            "grants": 135794,
+            "md_handoffs": 4146,
+            "local": 131648,
+            "cycles_with_delta15": 870,
+            "first_delta15": 2302,
+            "c0_active": 86475,
+            "both_active": 53502,
+            "donor_share_pct": 54.15454
+          }
+        }
+      },
+      "dhrystone": {
+        "fused": {
+          "bench": "dhrystone_rva23",
+          "config": "fused",
+          "timed_cycles": 49908,
+          "timed_instret": 109820,
+          "eff_width": 8,
+          "backend_split": {
+            "c0_local_issue": 35928,
+            "c0_local_exec": 35938,
+            "c0_local_wb": 34534,
+            "c1_donor_issue": 39270,
+            "c1_donor_exec": 38224,
+            "c1_donor_wb": 37305,
+            "donor_exec_share_pct": 51.5412,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 1528,
+            "ext_dmem_writes": 1417
+          },
+          "l1_tma_pct": {
+            "retiring": 21.8701,
+            "bad_speculation": 4.12834,
+            "frontend_bound": 11.2892,
+            "backend_bound": 62.7124
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 182,
+            "tile_l0_bubble_cyc": 182,
+            "donor_credit_stall_cyc": 1099,
+            "cross_slice_wu_cyc": 41054,
+            "donor_br_redir_cnt": 12989,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 64687,
+            "c1_exec_active": 27521,
+            "c1_wb_active": 27180,
+            "both_raw": 17299,
+            "c0_ev_valid_histogram": [
+              38040,
+              4639,
+              3937,
+              3645,
+              2624,
+              3044,
+              2655,
+              741,
+              5362
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 13058,
+            "lq_full_cyc": 800,
+            "mshr_full_cyc": 2527,
+            "donor_squashed_uops": 9114,
+            "local_squashed_uops": 11492,
+            "donor_iq_full_cyc": 1529,
+            "l1d_miss_cnt": 229,
+            "retire_uops": 113177
+          },
+          "aligned": {
+            "grants": 35045,
+            "md_handoffs": 179,
+            "local": 34866,
+            "cycles_with_delta15": 67,
+            "first_delta15": 36705,
+            "c0_active": 25771,
+            "both_active": 17204,
+            "donor_share_pct": 52.29717
+          }
+        }
+      },
+      "ilp4": {
+        "fused": {
+          "bench": "ilp4_matvec_rva23",
+          "config": "fused",
+          "timed_cycles": 14919,
+          "timed_instret": 46706,
+          "eff_width": 8,
+          "backend_split": {
+            "c0_local_issue": 28466,
+            "c0_local_exec": 48056,
+            "c0_local_wb": 24946,
+            "c1_donor_issue": 31096,
+            "c1_donor_exec": 30805,
+            "c1_donor_wb": 30485,
+            "donor_exec_share_pct": 39.0624,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 4792,
+            "ext_dmem_writes": 4737
+          },
+          "l1_tma_pct": {
+            "retiring": 18.2704,
+            "bad_speculation": 1.59013,
+            "frontend_bound": 10.2756,
+            "backend_bound": 69.8638
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 529,
+            "tile_l0_bubble_cyc": 529,
+            "donor_credit_stall_cyc": 304,
+            "cross_slice_wu_cyc": 26178,
+            "donor_br_redir_cnt": 2576,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 54060,
+            "c1_exec_active": 20677,
+            "c1_wb_active": 20814,
+            "both_raw": 17256,
+            "c0_ev_valid_histogram": [
+              38193,
+              518,
+              899,
+              5466,
+              526,
+              1204,
+              2822,
+              210,
+              4222
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 26452,
+            "lq_full_cyc": 212,
+            "mshr_full_cyc": 586,
+            "donor_squashed_uops": 4356,
+            "local_squashed_uops": 2407,
+            "donor_iq_full_cyc": 488,
+            "l1d_miss_cnt": 619,
+            "retire_uops": 79016
+          },
+          "aligned": {
+            "grants": 28073,
+            "md_handoffs": 3057,
+            "local": 25016,
+            "cycles_with_delta15": 1440,
+            "first_delta15": 34936,
+            "c0_active": 19337,
+            "both_active": 15143,
+            "donor_share_pct": 55.18532
+          }
+        }
+      },
+      "fp_vec": {
+        "fused": {
+          "bench": "fp_vec_bench_rv64gcv",
+          "config": "fused",
+          "timed_cycles": 28459,
+          "timed_instret": 23122,
+          "eff_width": 8,
+          "backend_split": {
+            "c0_local_issue": 17485,
+            "c0_local_exec": 30853,
+            "c0_local_wb": 14523,
+            "c1_donor_issue": 19608,
+            "c1_donor_exec": 18355,
+            "c1_donor_wb": 17390,
+            "donor_exec_share_pct": 37.3008,
+            "l0_b0_hits": 16,
+            "l0_b1_hits": 24,
+            "ext_dmem_reads": 1136,
+            "ext_dmem_writes": 721
+          },
+          "l1_tma_pct": {
+            "retiring": 8.84622,
+            "bad_speculation": 5.3332,
+            "frontend_bound": 19.9354,
+            "backend_bound": 65.8852
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 40,
+            "tile_l0_miss_cnt": 109,
+            "tile_l0_bubble_cyc": 109,
+            "donor_credit_stall_cyc": 1726,
+            "cross_slice_wu_cyc": 20444,
+            "donor_br_redir_cnt": 3911,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 53188,
+            "c1_exec_active": 12814,
+            "c1_wb_active": 12177,
+            "both_raw": 5371,
+            "c0_ev_valid_histogram": [
+              41625,
+              1371,
+              3656,
+              3340,
+              927,
+              543,
+              555,
+              183,
+              988
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 3146,
+            "lq_full_cyc": 568,
+            "mshr_full_cyc": 222,
+            "donor_squashed_uops": 12330,
+            "local_squashed_uops": 9529,
+            "donor_iq_full_cyc": 2251,
+            "l1d_miss_cnt": 174,
+            "retire_uops": 37641
+          },
+          "aligned": {
+            "grants": 16324,
+            "md_handoffs": 1567,
+            "local": 14757,
+            "cycles_with_delta15": 1006,
+            "first_delta15": 6135,
+            "c0_active": 10884,
+            "both_active": 3966,
+            "donor_share_pct": 55.43308
+          }
+        }
+      },
+      "general_stress": {
+        "fused": {
+          "bench": "general_stress_rv64gcv",
+          "config": "fused",
+          "timed_cycles": 303162,
+          "timed_instret": 299328,
+          "eff_width": 8,
+          "backend_split": {
+            "c0_local_issue": 157086,
+            "c0_local_exec": 192353,
+            "c0_local_wb": 132033,
+            "c1_donor_issue": 195096,
+            "c1_donor_exec": 179172,
+            "c1_donor_wb": 169448,
+            "donor_exec_share_pct": 48.2261,
+            "l0_b0_hits": 8,
+            "l0_b1_hits": 8,
+            "ext_dmem_reads": 57800,
+            "ext_dmem_writes": 47313
+          },
+          "l1_tma_pct": {
+            "retiring": 9.82703,
+            "bad_speculation": 5.51894,
+            "frontend_bound": 11.3077,
+            "backend_bound": 73.3463
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 16,
+            "tile_l0_miss_cnt": 1087,
+            "tile_l0_bubble_cyc": 1087,
+            "donor_credit_stall_cyc": 30635,
+            "cross_slice_wu_cyc": 169195,
+            "donor_br_redir_cnt": 29856,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 436916,
+            "c1_exec_active": 122310,
+            "c1_wb_active": 118214,
+            "both_raw": 59306,
+            "c0_ev_valid_histogram": [
+              338670,
+              18318,
+              17704,
+              34139,
+              5015,
+              3747,
+              2511,
+              1013,
+              15799
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 190712,
+            "lq_full_cyc": 3629,
+            "mshr_full_cyc": 2578,
+            "donor_squashed_uops": 120029,
+            "local_squashed_uops": 67173,
+            "donor_iq_full_cyc": 34085,
+            "l1d_miss_cnt": 7421,
+            "retire_uops": 343487
+          },
+          "aligned": {
+            "grants": 141882,
+            "md_handoffs": 7305,
+            "local": 134577,
+            "cycles_with_delta15": 3611,
+            "first_delta15": 114656,
+            "c0_active": 97840,
+            "both_active": 54393,
+            "donor_share_pct": 57.1068
+          }
+        }
+      }
+    },
+    "w8_rebase": {
+      "coremark": {
+        "fused": {
+          "bench": "coremark_perf_rva23",
+          "config": "fused",
+          "timed_cycles": 144337,
+          "timed_instret": 307435,
+          "eff_width": 8,
+          "backend_split": {
+            "c0_local_issue": 278612,
+            "c0_local_exec": 256173,
+            "c0_local_wb": 250030,
+            "c1_donor_issue": 26669,
+            "c1_donor_exec": 26410,
+            "c1_donor_wb": 26262,
+            "donor_exec_share_pct": 9.34593,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 932,
+            "ext_dmem_writes": 457
+          },
+          "l1_tma_pct": {
+            "retiring": 25.6066,
+            "bad_speculation": 7.53726,
+            "frontend_bound": 17.7289,
+            "backend_bound": 49.1273
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 75,
+            "tile_l0_bubble_cyc": 75,
+            "donor_credit_stall_cyc": 19699,
+            "cross_slice_wu_cyc": 133498,
+            "donor_br_redir_cnt": 3129,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 181543,
+            "c1_exec_active": 19789,
+            "c1_wb_active": 19987,
+            "both_raw": 13135,
+            "c0_ev_valid_histogram": [
+              70489,
+              30027,
+              25857,
+              17721,
+              9927,
+              3786,
+              4196,
+              3142,
+              16398
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 5326,
+            "lq_full_cyc": 2489,
+            "mshr_full_cyc": 953,
+            "donor_squashed_uops": 892,
+            "local_squashed_uops": 102707,
+            "donor_iq_full_cyc": 139858,
+            "l1d_miss_cnt": 162,
+            "retire_uops": 371896
+          },
+          "aligned": {
+            "grants": 258687,
+            "md_handoffs": 4258,
+            "local": 254429,
+            "cycles_with_delta15": 109,
+            "first_delta15": 1848,
+            "c0_active": 112593,
+            "both_active": 12827,
+            "donor_share_pct": 9.40396
+          }
+        }
+      },
+      "dhrystone": {
+        "fused": {
+          "bench": "dhrystone_rva23",
+          "config": "fused",
+          "timed_cycles": 49187,
+          "timed_instret": 109820,
+          "eff_width": 8,
+          "backend_split": {
+            "c0_local_issue": 67453,
+            "c0_local_exec": 66298,
+            "c0_local_wb": 65400,
+            "c1_donor_issue": 5702,
+            "c1_donor_exec": 5540,
+            "c1_donor_wb": 5454,
+            "donor_exec_share_pct": 7.7118,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 1520,
+            "ext_dmem_writes": 1417
+          },
+          "l1_tma_pct": {
+            "retiring": 22.1687,
+            "bad_speculation": 3.44617,
+            "frontend_bound": 10.1741,
+            "backend_bound": 64.2109
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 179,
+            "tile_l0_bubble_cyc": 179,
+            "donor_credit_stall_cyc": 36,
+            "cross_slice_wu_cyc": 37840,
+            "donor_br_redir_cnt": 1650,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 63810,
+            "c1_exec_active": 3973,
+            "c1_wb_active": 4341,
+            "both_raw": 3623,
+            "c0_ev_valid_histogram": [
+              33042,
+              6170,
+              5857,
+              5286,
+              3730,
+              3517,
+              1137,
+              470,
+              4601
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 14404,
+            "lq_full_cyc": 599,
+            "mshr_full_cyc": 2865,
+            "donor_squashed_uops": 85,
+            "local_squashed_uops": 16783,
+            "donor_iq_full_cyc": 25567,
+            "l1d_miss_cnt": 231,
+            "retire_uops": 113167
+          },
+          "aligned": {
+            "grants": 66095,
+            "md_handoffs": 181,
+            "local": 65914,
+            "cycles_with_delta15": 24,
+            "first_delta15": 10505,
+            "c0_active": 37364,
+            "both_active": 3571,
+            "donor_share_pct": 7.75324
+          }
+        }
+      },
+      "ilp4": {
+        "fused": {
+          "bench": "ilp4_matvec_rva23",
+          "config": "fused",
+          "timed_cycles": 15467,
+          "timed_instret": 46706,
+          "eff_width": 8,
+          "backend_split": {
+            "c0_local_issue": 53792,
+            "c0_local_exec": 57432,
+            "c0_local_wb": 49683,
+            "c1_donor_issue": 5920,
+            "c1_donor_exec": 5908,
+            "c1_donor_wb": 5894,
+            "donor_exec_share_pct": 9.32744,
+            "l0_b0_hits": 0,
+            "l0_b1_hits": 0,
+            "ext_dmem_reads": 4872,
+            "ext_dmem_writes": 4753
+          },
+          "l1_tma_pct": {
+            "retiring": 18.0815,
+            "bad_speculation": 2.19387,
+            "frontend_bound": 10.4023,
+            "backend_bound": 69.3223
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 0,
+            "tile_l0_miss_cnt": 536,
+            "tile_l0_bubble_cyc": 536,
+            "donor_credit_stall_cyc": 4,
+            "cross_slice_wu_cyc": 26607,
+            "donor_br_redir_cnt": 36,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 54584,
+            "c1_exec_active": 5750,
+            "c1_wb_active": 5738,
+            "both_raw": 5707,
+            "c0_ev_valid_histogram": [
+              38363,
+              488,
+              1084,
+              5599,
+              755,
+              1202,
+              3027,
+              216,
+              3850
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 26593,
+            "lq_full_cyc": 330,
+            "mshr_full_cyc": 636,
+            "donor_squashed_uops": 293,
+            "local_squashed_uops": 9220,
+            "donor_iq_full_cyc": 18577,
+            "l1d_miss_cnt": 643,
+            "retire_uops": 78957
+          },
+          "aligned": {
+            "grants": 53027,
+            "md_handoffs": 3115,
+            "local": 49912,
+            "cycles_with_delta15": 470,
+            "first_delta15": 34966,
+            "c0_active": 29343,
+            "both_active": 4554,
+            "donor_share_pct": 10.58402
+          }
+        }
+      },
+      "fp_vec": {
+        "fused": {
+          "bench": "fp_vec_bench_rv64gcv",
+          "config": "fused",
+          "timed_cycles": 26301,
+          "timed_instret": 23122,
+          "eff_width": 8,
+          "backend_split": {
+            "c0_local_issue": 31048,
+            "c0_local_exec": 29616,
+            "c0_local_wb": 27288,
+            "c1_donor_issue": 4214,
+            "c1_donor_exec": 4124,
+            "c1_donor_wb": 4088,
+            "donor_exec_share_pct": 12.2229,
+            "l0_b0_hits": 17,
+            "l0_b1_hits": 16,
+            "ext_dmem_reads": 1128,
+            "ext_dmem_writes": 721
+          },
+          "l1_tma_pct": {
+            "retiring": 9.34618,
+            "bad_speculation": 4.89722,
+            "frontend_bound": 20.0908,
+            "backend_bound": 65.6658
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 32,
+            "tile_l0_miss_cnt": 111,
+            "tile_l0_bubble_cyc": 111,
+            "donor_credit_stall_cyc": 61,
+            "cross_slice_wu_cyc": 18019,
+            "donor_br_redir_cnt": 579,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 50304,
+            "c1_exec_active": 3243,
+            "c1_wb_active": 3263,
+            "both_raw": 2301,
+            "c0_ev_valid_histogram": [
+              38948,
+              1303,
+              3497,
+              3147,
+              936,
+              775,
+              578,
+              173,
+              947
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 3045,
+            "lq_full_cyc": 524,
+            "mshr_full_cyc": 238,
+            "donor_squashed_uops": 1167,
+            "local_squashed_uops": 17859,
+            "donor_iq_full_cyc": 26497,
+            "l1d_miss_cnt": 174,
+            "retire_uops": 37612
+          },
+          "aligned": {
+            "grants": 29444,
+            "md_handoffs": 1556,
+            "local": 27888,
+            "cycles_with_delta15": 108,
+            "first_delta15": 6031,
+            "c0_active": 17546,
+            "both_active": 1356,
+            "donor_share_pct": 12.88267
+          }
+        }
+      },
+      "general_stress": {
+        "fused": {
+          "bench": "general_stress_rv64gcv",
+          "config": "fused",
+          "timed_cycles": 291949,
+          "timed_instret": 299328,
+          "eff_width": 8,
+          "backend_split": {
+            "c0_local_issue": 269322,
+            "c0_local_exec": 247234,
+            "c0_local_wb": 235777,
+            "c1_donor_issue": 53213,
+            "c1_donor_exec": 53065,
+            "c1_donor_wb": 52585,
+            "donor_exec_share_pct": 17.6707,
+            "l0_b0_hits": 8,
+            "l0_b1_hits": 8,
+            "ext_dmem_reads": 57768,
+            "ext_dmem_writes": 47313
+          },
+          "l1_tma_pct": {
+            "retiring": 10.1023,
+            "bad_speculation": 4.28175,
+            "frontend_bound": 9.81389,
+            "backend_bound": 75.802
+          },
+          "pod_tma": {
+            "l0a_rdq_full_cyc": 0,
+            "tile_l0_hit_cnt": 16,
+            "tile_l0_miss_cnt": 1051,
+            "tile_l0_bubble_cyc": 1051,
+            "donor_credit_stall_cyc": 1585,
+            "cross_slice_wu_cyc": 147628,
+            "donor_br_redir_cnt": 5288,
+            "l0a_max_inflight_beats": 18
+          },
+          "sample": {
+            "cycles": 425369,
+            "c1_exec_active": 38602,
+            "c1_wb_active": 38668,
+            "both_raw": 25078,
+            "c0_ev_valid_histogram": [
+              325194,
+              19526,
+              18068,
+              34967,
+              4694,
+              3901,
+              2795,
+              1629,
+              14595
+            ]
+          },
+          "c0_tma": {
+            "sq_full_cyc": 194553,
+            "lq_full_cyc": 3189,
+            "mshr_full_cyc": 4072,
+            "donor_squashed_uops": 2378,
+            "local_squashed_uops": 139089,
+            "donor_iq_full_cyc": 106292,
+            "l1d_miss_cnt": 7449,
+            "retire_uops": 343777
+          },
+          "aligned": {
+            "grants": 247925,
+            "md_handoffs": 6483,
+            "local": 241442,
+            "cycles_with_delta15": 362,
+            "first_delta15": 114651,
+            "c0_active": 153670,
+            "both_active": 21843,
+            "donor_share_pct": 18.01825
+          }
+        }
+      }
+    }
+  },
+  "same_candidate_ilp4": {
+    "split": {
+      "bench": "ilp4_matvec_rva23",
+      "config": "split",
+      "timed_cycles": 16144,
+      "timed_instret": 46706,
+      "eff_width": 4,
+      "backend_split": {
+        "c0_local_issue": 55995,
+        "c0_local_exec": 55645,
+        "c0_local_wb": 55444,
+        "c1_donor_issue": 0,
+        "c1_donor_exec": 0,
+        "c1_donor_wb": 0,
+        "donor_exec_share_pct": 0,
+        "l0_b0_hits": 0,
+        "l0_b1_hits": 0,
+        "ext_dmem_reads": 4832,
+        "ext_dmem_writes": 4745
+      },
+      "l1_tma_pct": {
+        "retiring": 35.734,
+        "bad_speculation": 1.68753,
+        "frontend_bound": 8.86328,
+        "backend_bound": 53.7152
+      },
+      "pod_tma": {
+        "l0a_rdq_full_cyc": 0,
+        "tile_l0_hit_cnt": 0,
+        "tile_l0_miss_cnt": 533,
+        "tile_l0_bubble_cyc": 533,
+        "donor_credit_stall_cyc": 0,
+        "cross_slice_wu_cyc": 0,
+        "donor_br_redir_cnt": 0,
+        "l0a_max_inflight_beats": 18
+      },
+      "sample": {
+        "cycles": 55273,
+        "c1_exec_active": 0,
+        "c1_wb_active": 0,
+        "both_raw": 0,
+        "c0_ev_valid_histogram": [
+          31100,
+          1590,
+          3747,
+          5423,
+          13413,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "c0_tma": {
+        "sq_full_cyc": 26566,
+        "lq_full_cyc": 205,
+        "mshr_full_cyc": 637,
+        "donor_squashed_uops": 0,
+        "local_squashed_uops": 3703,
+        "donor_iq_full_cyc": 0,
+        "l1d_miss_cnt": 636,
+        "retire_uops": 79005
+      },
+      "aligned": {
+        "grants": 55645,
+        "md_handoffs": 0,
+        "local": 55645,
+        "cycles_with_delta15": 0,
+        "first_delta15": 0,
+        "c0_active": 31202,
+        "both_active": 0,
+        "donor_share_pct": 0.0
+      }
+    },
+    "fused_no_l0": {
+      "bench": "ilp4_matvec_rva23",
+      "config": "fused_no_l0",
+      "timed_cycles": 15383,
+      "timed_instret": 46706,
+      "eff_width": 8,
+      "backend_split": {
+        "c0_local_issue": 53881,
+        "c0_local_exec": 56976,
+        "c0_local_wb": 49761,
+        "c1_donor_issue": 5852,
+        "c1_donor_exec": 5841,
+        "c1_donor_wb": 5827,
+        "donor_exec_share_pct": 9.29844,
+        "l0_b0_hits": 0,
+        "l0_b1_hits": 0,
+        "ext_dmem_reads": 4832,
+        "ext_dmem_writes": 4745
+      },
+      "l1_tma_pct": {
+        "retiring": 18.2919,
+        "bad_speculation": 2.19133,
+        "frontend_bound": 10.4719,
+        "backend_bound": 69.0448
+      },
+      "pod_tma": {
+        "l0a_rdq_full_cyc": 0,
+        "tile_l0_hit_cnt": 0,
+        "tile_l0_miss_cnt": 0,
+        "tile_l0_bubble_cyc": 0,
+        "donor_credit_stall_cyc": 4,
+        "cross_slice_wu_cyc": 26559,
+        "donor_br_redir_cnt": 22,
+        "l0a_max_inflight_beats": 18
+      },
+      "sample": {
+        "cycles": 53974,
+        "c1_exec_active": 5723,
+        "c1_wb_active": 5717,
+        "both_raw": 5677,
+        "c0_ev_valid_histogram": [
+          37758,
+          509,
+          1059,
+          5576,
+          746,
+          1180,
+          3090,
+          244,
+          3812
+        ]
+      },
+      "c0_tma": {
+        "sq_full_cyc": 26076,
+        "lq_full_cyc": 265,
+        "mshr_full_cyc": 113,
+        "donor_squashed_uops": 181,
+        "local_squashed_uops": 9214,
+        "donor_iq_full_cyc": 18532,
+        "l1d_miss_cnt": 634,
+        "retire_uops": 78983
+      },
+      "aligned": {
+        "grants": 53100,
+        "md_handoffs": 3116,
+        "local": 49984,
+        "cycles_with_delta15": 437,
+        "first_delta15": 34475,
+        "c0_active": 29341,
+        "both_active": 4552,
+        "donor_share_pct": 10.46305
+      }
+    },
+    "fused_steer_0": {
+      "bench": "ilp4_matvec_rva23",
+      "config": "fused",
+      "timed_cycles": 14919,
+      "timed_instret": 46706,
+      "eff_width": 8,
+      "backend_split": {
+        "c0_local_issue": 28466,
+        "c0_local_exec": 48056,
+        "c0_local_wb": 24946,
+        "c1_donor_issue": 31096,
+        "c1_donor_exec": 30805,
+        "c1_donor_wb": 30485,
+        "donor_exec_share_pct": 39.0624,
+        "l0_b0_hits": 0,
+        "l0_b1_hits": 0,
+        "ext_dmem_reads": 4792,
+        "ext_dmem_writes": 4737
+      },
+      "l1_tma_pct": {
+        "retiring": 18.2704,
+        "bad_speculation": 1.59013,
+        "frontend_bound": 10.2756,
+        "backend_bound": 69.8638
+      },
+      "pod_tma": {
+        "l0a_rdq_full_cyc": 0,
+        "tile_l0_hit_cnt": 0,
+        "tile_l0_miss_cnt": 529,
+        "tile_l0_bubble_cyc": 529,
+        "donor_credit_stall_cyc": 304,
+        "cross_slice_wu_cyc": 26178,
+        "donor_br_redir_cnt": 2576,
+        "l0a_max_inflight_beats": 18
+      },
+      "sample": {
+        "cycles": 54060,
+        "c1_exec_active": 20677,
+        "c1_wb_active": 20814,
+        "both_raw": 17256,
+        "c0_ev_valid_histogram": [
+          38193,
+          518,
+          899,
+          5466,
+          526,
+          1204,
+          2822,
+          210,
+          4222
+        ]
+      },
+      "c0_tma": {
+        "sq_full_cyc": 26452,
+        "lq_full_cyc": 212,
+        "mshr_full_cyc": 586,
+        "donor_squashed_uops": 4356,
+        "local_squashed_uops": 2407,
+        "donor_iq_full_cyc": 488,
+        "l1d_miss_cnt": 619,
+        "retire_uops": 79016
+      },
+      "aligned": {
+        "grants": 28073,
+        "md_handoffs": 3057,
+        "local": 25016,
+        "cycles_with_delta15": 1440,
+        "first_delta15": 34936,
+        "c0_active": 19337,
+        "both_active": 15143,
+        "donor_share_pct": 55.18532
+      }
+    },
+    "fused": {
+      "bench": "ilp4_matvec_rva23",
+      "config": "fused",
+      "timed_cycles": 15467,
+      "timed_instret": 46706,
+      "eff_width": 8,
+      "backend_split": {
+        "c0_local_issue": 53792,
+        "c0_local_exec": 57432,
+        "c0_local_wb": 49683,
+        "c1_donor_issue": 5920,
+        "c1_donor_exec": 5908,
+        "c1_donor_wb": 5894,
+        "donor_exec_share_pct": 9.32744,
+        "l0_b0_hits": 0,
+        "l0_b1_hits": 0,
+        "ext_dmem_reads": 4872,
+        "ext_dmem_writes": 4753
+      },
+      "l1_tma_pct": {
+        "retiring": 18.0815,
+        "bad_speculation": 2.19387,
+        "frontend_bound": 10.4023,
+        "backend_bound": 69.3223
+      },
+      "pod_tma": {
+        "l0a_rdq_full_cyc": 0,
+        "tile_l0_hit_cnt": 0,
+        "tile_l0_miss_cnt": 536,
+        "tile_l0_bubble_cyc": 536,
+        "donor_credit_stall_cyc": 4,
+        "cross_slice_wu_cyc": 26607,
+        "donor_br_redir_cnt": 36,
+        "l0a_max_inflight_beats": 18
+      },
+      "sample": {
+        "cycles": 54584,
+        "c1_exec_active": 5750,
+        "c1_wb_active": 5738,
+        "both_raw": 5707,
+        "c0_ev_valid_histogram": [
+          38363,
+          488,
+          1084,
+          5599,
+          755,
+          1202,
+          3027,
+          216,
+          3850
+        ]
+      },
+      "c0_tma": {
+        "sq_full_cyc": 26593,
+        "lq_full_cyc": 330,
+        "mshr_full_cyc": 636,
+        "donor_squashed_uops": 293,
+        "local_squashed_uops": 9220,
+        "donor_iq_full_cyc": 18577,
+        "l1d_miss_cnt": 643,
+        "retire_uops": 78957
+      },
+      "aligned": {
+        "grants": 53027,
+        "md_handoffs": 3115,
+        "local": 49912,
+        "cycles_with_delta15": 470,
+        "first_delta15": 34966,
+        "c0_active": 29343,
+        "both_active": 4554,
+        "donor_share_pct": 10.58402
+      }
+    }
+  },
+  "pod_benchmarks": {
+    "coremark_perf_rva23": {
+      "elf_sha256": "f6e9018ff1a8399a9edf6221f2ebd78cb787b3430216754592b4be4e3e3325b3",
+      "oracle": "Frozen four-word signature in tb_w25_5_perf_profiler.cpp"
+    },
+    "dhrystone_rva23": {
+      "elf_sha256": "0f8afdda3ff64cf2090ecf0f48b2237f22b108f1e710a8b9860ddaab13316d6a",
+      "oracle": "Frozen four-word signature in tb_w25_5_perf_profiler.cpp"
+    },
+    "ilp4_matvec_rva23": {
+      "elf_sha256": "584be6daa218264e6bb8dfa5cda8a664b5661520ea446557b2b239e24a4b03ba",
+      "oracle": "Spike, generated for each invocation"
+    },
+    "fp_vec_bench_rv64gcv": {
+      "elf_sha256": "950ada6173b66c60a12503663d2abbc98483c11740da18790cc74fcabe556eaa",
+      "oracle": "Frozen four-word signature in tb_w25_5_perf_profiler.cpp"
+    },
+    "general_stress_rv64gcv": {
+      "elf_sha256": "c876922d58004f8fe2ecad4a49cc33827c9a725b98bc17b27af16736f0cf292e",
+      "oracle": "Frozen four-word signature in tb_w25_5_perf_profiler.cpp"
+    }
+  },
+  "ilp4_oracle": {
+    "words": [
+      "494c503400060000",
+      "5e0602627085d77e",
+      "0000000600000030",
+      "494c50344d564543"
+    ],
+    "source_sha256": "a96d51defa44ea754cdab6e83a166df5af4f0fee13faa484c8e8b8f3cc0d72d2",
+    "images_checked": 46,
+    "distinct_raw_elf_files": 46,
+    "distinct_loaded_images": 1,
+    "sha256_of_loaded_2MiB_RAM": "bfc0252898fa978f6973340cc58af9b0a97882d82b9d00914eb15ddbe6a79bca"
+  },
+  "w8_ilp4_blocker": {
+    "time_limit": 1500000,
+    "complete_attempts": {
+      "profile": "FAIL [ilp4_matvec_rva23/fused]: timeout/tohost=0x0 pc=0x800051a6 commits=52174",
+      "with_shadow_counters": "FAIL [ilp4_matvec_rva23/fused]: timeout/tohost=0x0 pc=0x800051a6 commits=52174"
+    },
+    "exit_code": 1,
+    "paired_single_exit": 1,
+    "short_monitor_status": "FAIL after 16384 cycles without commit",
+    "pre_edges": [
+      "PRE edge=40082 pc=80005188 valid=7ffffff0 keepmask=3ffffe0 next=3ffffe0 expected=1fffff0 h=4 t=31 n=27 hd=4 td=25 nd=21 pop=0 alloc=0 rec=1 rh=111 ri=35 keep=53 flush=0",
+      "PRE edge=40090 pc=80005188 valid=3ffffe0 keepmask=0 next=7ffffe0 expected=7fffff0 h=4 t=25 n=21 hd=4 td=27 nd=23 pop=0 alloc=2 rec=0 rh=2 ri=2 keep=0 flush=0"
+    ],
+    "first_recovery_LQ": [
+      "PRE_SLOT p=4 dist=126 ctrl=208 desc5=36c400",
+      "PRE_SLOT p=5 dist=1 ctrl=208 desc5=384580",
+      "PRE_SLOT p=6 dist=4 ctrl=208 desc5=39c700",
+      "PRE_SLOT p=7 dist=6 ctrl=208 desc5=3ac800",
+      "PRE_SLOT p=8 dist=8 ctrl=208 desc5=3bc900",
+      "PRE_SLOT p=9 dist=10 ctrl=208 desc5=3cca00",
+      "PRE_SLOT p=10 dist=15 ctrl=208 desc5=3f4c80",
+      "PRE_SLOT p=11 dist=16 ctrl=128 desc5=3fcd00",
+      "PRE_SLOT p=12 dist=17 ctrl=0 desc5=4d80",
+      "PRE_SLOT p=13 dist=20 ctrl=0 desc5=1cf00",
+      "PRE_SLOT p=14 dist=23 ctrl=0 desc5=35080",
+      "PRE_SLOT p=15 dist=25 ctrl=0 desc5=45180",
+      "PRE_SLOT p=16 dist=27 ctrl=0 desc5=55280",
+      "PRE_SLOT p=17 dist=29 ctrl=0 desc5=65380",
+      "PRE_SLOT p=18 dist=34 ctrl=0 desc5=8d600",
+      "PRE_SLOT p=19 dist=35 ctrl=0 desc5=95680",
+      "PRE_SLOT p=20 dist=36 ctrl=0 desc5=9d700",
+      "PRE_SLOT p=21 dist=39 ctrl=0 desc5=b5880",
+      "PRE_SLOT p=22 dist=42 ctrl=0 desc5=cda00",
+      "PRE_SLOT p=23 dist=44 ctrl=0 desc5=ddb00",
+      "PRE_SLOT p=24 dist=46 ctrl=0 desc5=edc00",
+      "PRE_SLOT p=25 dist=48 ctrl=0 desc5=fdd00",
+      "PRE_SLOT p=26 dist=53 ctrl=0 desc5=125f80",
+      "PRE_SLOT p=27 dist=54 ctrl=0 desc5=12e000",
+      "PRE_SLOT p=28 dist=55 ctrl=0 desc5=136080",
+      "PRE_SLOT p=29 dist=58 ctrl=0 desc5=14e200",
+      "PRE_SLOT p=30 dist=61 ctrl=0 desc5=166380"
+    ],
+    "stop_samples": [
+      "STOPCHECK ilp4_matvec_rva23 cyc=40361 pc=800051a6 commits=52174 idle=256 mode=1 fsm=30 c0exec=35606 c1exec=3557 rd=4776 wr=680",
+      "STOPCHECK ilp4_matvec_rva23 cyc=44201 pc=800051a6 commits=52174 idle=4096 mode=1 fsm=30 c0exec=35606 c1exec=3557 rd=4776 wr=680",
+      "STOPCHECK ilp4_matvec_rva23 cyc=56489 pc=800051a6 commits=52174 idle=16384 mode=1 fsm=30 c0exec=35606 c1exec=3557 rd=4776 wr=680",
+      "RING first=40082 hole_cycles=16408 count_bad=16400 tail_bad=0"
+    ],
+    "snapshot": "SNAP g_true_pod_l0a.l0a0_st_q=0 g_true_pod_l0a.l0a0_dn_out_q=0 g_true_pod_l0a.l0a0_forward_held_q=0 g_true_donor_ring.dnr_st_q=1 g_true_donor_ring.ring_ins0_v_q=0 g_true_donor_ring.ring_ins1_v_q=0 g_true_donor_ring.ring_md_v_q=0 g_true_donor_ring.ret_md_v_q=0 c0_m_room0_c=3 c0_m_room1_c=3 c0_m_md_ready_c=1 u_c0.u_lq.count_q=32 u_c0.u_lq.head_q=4 u_c0.u_lq.slot_valid_q=4294967279 u_c0.u_sq.g_st.count_q=1 u_c0.u_rob.g_st.head_ptr=31 u_c0.u_rob.g_st.alloc_ptr=7 u_c0.u_rob.g_st.occ_cnt=104 u_c0.lq_req_valid=0 u_c0.lq_req_ready=1 u_c0.lq_req2_valid=0 u_c0.lq_req2_ready=0 u_c0.lq_result_valid=0 u_c0.lq_result_ready=1 u_c0.lq_result2_valid=0 u_c0.dc_mem_req_valid=0 u_c0.dc_mem_rsp_valid=0 u_c0.dc_cpu_req_valid=0 u_c0.dc_cpu_rsp_valid=0 u_c0.md_req_valid=0 u_c0.md_req_ready=1 u_c0.rob_head_replay_c=0 u_c0.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank__BRA__0__KET__.u_bank.mshr_any_valid_c=0 u_c0.u_dcache_path.g_dcache.u_cache.g_dual_bank.g_bank__BRA__1__KET__.u_bank.mshr_any_valid_c=0 ext_pending=0",
+    "rob_head": "ROB ptr=31 count=1 done=0 closed=1 gen=186 off=1a6",
+    "slot25_after": "LQ slot=25 ctrl=208 desc=147500/8/90800/8/908ff/ba0e0a",
+    "alloc_desc5_decode": "W8 P2: ROB index=(word5>>15)&127, generation=(word5>>7)&255. Open load 31/186 in slot25 replaced by 40/234.",
+    "opcode": "0x800051a6 ff87b583 ld a1,-8(a5)"
+  },
+  "ring_monitor": {
+    "w8/ring_fused_ilp4_17": {
+      "monitor": "RING first=0 hole_cycles=0 count_bad=0 tail_bad=0",
+      "result": "PASS",
+      "timed_cycles": 15334,
+      "timed_instret": 46706
+    },
+    "w8/ring_fused_ilp4_18": {
+      "monitor": "RING first=40082 hole_cycles=16408 count_bad=16400 tail_bad=0",
+      "result": "FAIL"
+    },
+    "w8/ring_fused_ilp4_19": {
+      "monitor": "RING first=0 hole_cycles=0 count_bad=0 tail_bad=0",
+      "result": "PASS",
+      "timed_cycles": 15413,
+      "timed_instret": 46706
+    },
+    "w8/ring_fused_ilp4_24": {
+      "monitor": "RING first=0 hole_cycles=0 count_bad=0 tail_bad=0",
+      "result": "PASS",
+      "timed_cycles": 15370,
+      "timed_instret": 46706
+    },
+    "w8/ring_fused_no_l0_ilp4_18": {
+      "monitor": "RING first=0 hole_cycles=0 count_bad=0 tail_bad=0",
+      "result": "PASS",
+      "timed_cycles": 15383,
+      "timed_instret": 46706
+    },
+    "w8/ring_fused_off_ilp4_18": {
+      "monitor": "RING first=0 hole_cycles=0 count_bad=0 tail_bad=0",
+      "result": "PASS",
+      "timed_cycles": 16144,
+      "timed_instret": 46706
+    },
+    "w8/ring_split_ilp4_18": {
+      "monitor": "RING first=0 hole_cycles=0 count_bad=0 tail_bad=0",
+      "result": "PASS",
+      "timed_cycles": 16144,
+      "timed_instret": 46706
+    },
+    "w8_flat/ring_fused_ilp4_18": {
+      "monitor": "RING first=0 hole_cycles=0 count_bad=0 tail_bad=0",
+      "result": "PASS",
+      "timed_cycles": 14919,
+      "timed_instret": 46706
+    },
+    "w8_rebase/ring_fused_coremark_18": {
+      "monitor": "RING first=0 hole_cycles=0 count_bad=0 tail_bad=0",
+      "result": "PASS",
+      "timed_cycles": 144337,
+      "timed_instret": 307435
+    },
+    "w8_rebase/ring_fused_dhrystone_18": {
+      "monitor": "RING first=0 hole_cycles=0 count_bad=0 tail_bad=0",
+      "result": "PASS",
+      "timed_cycles": 49187,
+      "timed_instret": 109820
+    },
+    "w8_rebase/ring_fused_fp_vec_18": {
+      "monitor": "RING first=0 hole_cycles=0 count_bad=0 tail_bad=0",
+      "result": "PASS",
+      "timed_cycles": 26301,
+      "timed_instret": 23122
+    },
+    "w8_rebase/ring_fused_general_stress_18": {
+      "monitor": "RING first=0 hole_cycles=0 count_bad=0 tail_bad=0",
+      "result": "PASS",
+      "timed_cycles": 291949,
+      "timed_instret": 299328
+    },
+    "w8_rebase/ring_fused_ilp4_17": {
+      "monitor": "RING first=0 hole_cycles=0 count_bad=0 tail_bad=0",
+      "result": "PASS",
+      "timed_cycles": 15334,
+      "timed_instret": 46706
+    },
+    "w8_rebase/ring_fused_ilp4_18": {
+      "monitor": "RING first=0 hole_cycles=0 count_bad=0 tail_bad=0",
+      "result": "PASS",
+      "timed_cycles": 15467,
+      "timed_instret": 46706
+    },
+    "w8_rebase/ring_fused_ilp4_19": {
+      "monitor": "RING first=0 hole_cycles=0 count_bad=0 tail_bad=0",
+      "result": "PASS",
+      "timed_cycles": 15413,
+      "timed_instret": 46706
+    },
+    "w8_rebase/ring_fused_ilp4_24": {
+      "monitor": "RING first=0 hole_cycles=0 count_bad=0 tail_bad=0",
+      "result": "PASS",
+      "timed_cycles": 15370,
+      "timed_instret": 46706
+    },
+    "w8_rebase/ring_fused_no_l0_ilp4_18": {
+      "monitor": "RING first=0 hole_cycles=0 count_bad=0 tail_bad=0",
+      "result": "PASS",
+      "timed_cycles": 15383,
+      "timed_instret": 46706
+    },
+    "w8_rebase/ring_split_ilp4_18": {
+      "monitor": "RING first=0 hole_cycles=0 count_bad=0 tail_bad=0",
+      "result": "PASS",
+      "timed_cycles": 16144,
+      "timed_instret": 46706
+    },
+    "w8_rebase_flat/ring_fused_ilp4_18": {
+      "monitor": "RING first=0 hole_cycles=0 count_bad=0 tail_bad=0",
+      "result": "PASS",
+      "timed_cycles": 14919,
+      "timed_instret": 46706
+    }
+  },
+  "ring_extracted_helper_sweep": {
+    "scope": "Verilator, ENTRIES=32, enumeration of head, length, skipped prefix and retained run. Not formal. Empty selections can repeat.",
+    "result": [
+      "cases=209440 old_bad=174592 new_bad=0",
+      "disconnected=5 rebuilt=3"
+    ]
+  },
+  "paired": {
+    "w4/dhry-dual": {
+      "exit": 0,
+      "log": [
+        "empty entry=21 exit=26",
+        "hart=0 finished=76526 timed=61503 inst=109820",
+        "hart=1 finished=76526 timed=61503 inst=109820",
+        "first15=0 local_exec_delta_hist 26750 31776 18000 0 0 0 0 0 0 0 0 0 0 0 0 0"
+      ]
+    },
+    "w4/dhry-fused": {
+      "exit": 0,
+      "log": [
+        "empty entry=21 exit=26",
+        "hart=0 finished=64772 timed=49859 inst=109820",
+        "first15=37824 local_exec_delta_hist 36158 21558 6991 0 0 0 0 0 0 0 0 0 0 0 0 44",
+        "fused entry=21 exit_after_tohost=51"
+      ]
+    },
+    "w4/ilp4-dual": {
+      "exit": 0,
+      "log": [
+        "empty entry=21 exit=26",
+        "hart=0 finished=66425 timed=23909 inst=46706",
+        "hart=1 finished=66425 timed=23909 inst=46706",
+        "first15=0 local_exec_delta_hist 26009 25688 14728 0 0 0 0 0 0 0 0 0 0 0 0 0"
+      ]
+    },
+    "w4/ilp4-fused": {
+      "exit": 0,
+      "log": [
+        "empty entry=21 exit=26",
+        "hart=0 finished=55068 timed=15671 inst=46706",
+        "first15=34761 local_exec_delta_hist 33786 15267 5090 0 0 0 0 0 0 0 0 0 0 0 0 904",
+        "fused entry=21 exit_after_tohost=51"
+      ]
+    },
+    "w8/dhry-dual": {
+      "exit": 0,
+      "log": [
+        "empty entry=21 exit=26",
+        "hart=0 finished=63896 timed=49298 inst=109820",
+        "hart=1 finished=63896 timed=49298 inst=109820",
+        "first15=0 local_exec_delta_hist 25138 15379 12266 9260 1853 0 0 0 0 0 0 0 0 0 0 0"
+      ]
+    },
+    "w8/dhry-fused": {
+      "exit": 0,
+      "log": [
+        "empty entry=21 exit=26",
+        "hart=0 finished=63835 timed=49187 inst=109820",
+        "first15=10505 local_exec_delta_hist 26418 17003 13304 5933 1132 0 0 0 0 0 0 0 0 0 0 24",
+        "fused entry=21 exit_after_tohost=51"
+      ]
+    },
+    "w8/ilp4-dual": {
+      "exit": 0,
+      "log": [
+        "empty entry=21 exit=26",
+        "hart=0 finished=55273 timed=16144 inst=46706",
+        "hart=1 finished=55273 timed=16144 inst=46706",
+        "first15=0 local_exec_delta_hist 24071 15035 9224 5610 1333 0 0 0 0 0 0 0 0 0 0 0"
+      ]
+    },
+    "w8/ilp4-fused": {
+      "exit": 1,
+      "log": [
+        "empty entry=21 exit=26"
+      ]
+    },
+    "w8_rebase/ilp4-dual": {
+      "exit": 0,
+      "log": [
+        "empty entry=21 exit=26",
+        "hart=0 finished=55273 timed=16144 inst=46706",
+        "hart=1 finished=55273 timed=16144 inst=46706",
+        "first15=0 local_exec_delta_hist 24071 15035 9224 5610 1333 0 0 0 0 0 0 0 0 0 0 0"
+      ]
+    },
+    "w8_rebase/ilp4-fused": {
+      "exit": 0,
+      "log": [
+        "empty entry=21 exit=26",
+        "hart=0 finished=54609 timed=15467 inst=46706",
+        "first15=34966 local_exec_delta_hist 24552 14007 11194 3473 892 0 0 0 0 0 0 0 0 0 0 470",
+        "fused entry=21 exit_after_tohost=51"
+      ]
+    }
+  },
+  "formal": {
+    "chimera_emit_policy_w1": "PASS",
+    "chimera_emit_policy_w2": "PASS",
+    "chimera_emit_policy_w4": "PASS",
+    "chimera_emit_policy_w8": "PASS",
+    "pod_tile_l0_coherency_bmc": "PASS",
+    "pod_tile_l0_coherency_cover": "PASS",
+    "pod_tile_l0_coherency_mutant_no_snoop": "FAIL",
+    "pod_tile_l0_coherency_prove": "PASS",
+    "pod_true_fusion_safety_bmc": "PASS",
+    "pod_true_fusion_safety_cover": "PASS",
+    "pod_true_fusion_safety_mutant_dcls_bypass": "FAIL",
+    "pod_true_fusion_safety_mutant_fused_no_snoop": "FAIL",
+    "pod_true_fusion_safety_mutant_skip_wb_drain": "FAIL",
+    "pod_true_fusion_safety_prove": "PASS"
+  },
+  "formal_scope": "Mutants are expected FAIL. pod_true_fusion_safety and pod_tile_l0_coherency use 4 lines per bank and one 64-bit word per line. Neither proves the full Pod or LQ. emit_policy is a combinational miter.",
+  "chimera": {
+    "tests": {
+      "core_l0_off": 107,
+      "core_l0_on": 107,
+      "timed_hard_on": 107
+    },
+    "native": {
+      "halted": true,
+      "cycles": 11431,
+      "minstret": 27538,
+      "spike_minstret": 27538,
+      "ipc": 2.40906,
+      "crc32_hex": "0xdcf36eda",
+      "matvec_hex": "0xcb68e0aa",
+      "fsm_hex": "0xee88ad7f",
+      "bitmix_hex": "0x74b150f7",
+      "run_all_hex": "0x327bc3a5bfd9b05d"
+    },
+    "spike_signature": [
+      "dcf36edacb68e0aa",
+      "ee88ad7f74b150f7",
+      "327bc3a5bfd9b05d",
+      "0000000000006b92"
+    ],
+    "canonical_activations": [
+      "aarch64_omni_v2",
+      "loongarch64_v1",
+      "mips64_v1",
+      "thumb2_v1",
+      "x86_64_omni_v2",
+      "jvm_se21_v1",
+      "dalvik_dex_v1",
+      "python_pep659_v1",
+      "lua54_v1",
+      "js_v8_v1",
+      "spirv_ml_v1",
+      "p4_ebpf_v1",
+      "aarch64_v82a_v1",
+      "x86_64_modern_v1",
+      "ebpf_core_v1",
+      "wasm_core_v1"
+    ],
+    "deopt": [
+      {
+        "target_id": "T10",
+        "vm_name": "CPython 3.14 PEP 659",
+        "guard_kind": "UOP_TAG_GUARD_EQ (int->float)",
+        "expected_deopt_id": 257,
+        "observed_scause": 22,
+        "observed_stval": 257,
+        "expected_sepc_hex": "0x40008",
+        "observed_sepc_hex": "0x40008",
+        "zero_store_leak": true,
+        "older_op_committed": true,
+        "c_deopt_trap_to_stvec": 53,
+        "c_deopt_guest_to_stvec": 143,
+        "pass": true
+      },
+      {
+        "target_id": "T11",
+        "vm_name": "Lua 5.4",
+        "guard_kind": "UOP_SHAPE_IC_GUARD (metatable)",
+        "expected_deopt_id": 514,
+        "observed_scause": 22,
+        "observed_stval": 514,
+        "expected_sepc_hex": "0x40004",
+        "observed_sepc_hex": "0x40004",
+        "zero_store_leak": true,
+        "older_op_committed": true,
+        "c_deopt_trap_to_stvec": 53,
+        "c_deopt_guest_to_stvec": 163,
+        "pass": true
+      },
+      {
+        "target_id": "T12",
+        "vm_name": "Node v26 JS (V8 Ignition)",
+        "guard_kind": "UOP_SHAPE_IC_GUARD (Map* hidden class)",
+        "expected_deopt_id": 771,
+        "observed_scause": 22,
+        "observed_stval": 771,
+        "expected_sepc_hex": "0x40004",
+        "observed_sepc_hex": "0x40004",
+        "zero_store_leak": true,
+        "older_op_committed": true,
+        "c_deopt_trap_to_stvec": 53,
+        "c_deopt_guest_to_stvec": 163,
+        "pass": true
+      }
+    ],
+    "p4_wire_checks": 10,
+    "vex_l0": {
+      "config": "W4_STD_PROD_VLEN128",
+      "ran": true,
+      "lo4_exact": true,
+      "hi4_sentinel_untouched": true,
+      "v0_upper128_zeroed": true,
+      "cycles": 440,
+      "pass": true
+    },
+    "duc": [
+      {
+        "group_id": "A_duc_off_cold",
+        "iters": 128,
+        "guest_cycles": 64833,
+        "retired_uops": 1281,
+        "uc_hits": 0,
+        "uc_misses": 128,
+        "uc_fills": 0,
+        "golden_matched": true
+      },
+      {
+        "group_id": "B_duc_on_cold_start",
+        "iters": 128,
+        "guest_cycles": 1588,
+        "retired_uops": 1281,
+        "uc_hits": 396,
+        "uc_misses": 2,
+        "uc_fills": 3,
+        "golden_matched": true
+      },
+      {
+        "group_id": "C_duc_on_prewarmed",
+        "iters": 128,
+        "guest_cycles": 1051,
+        "retired_uops": 1281,
+        "uc_hits": 399,
+        "uc_misses": 1,
+        "uc_fills": 0,
+        "golden_matched": true
+      },
+      {
+        "group_id": "D_4way_set_conflict",
+        "iters": 128,
+        "guest_cycles": 98425,
+        "retired_uops": 1920,
+        "uc_hits": 0,
+        "uc_misses": 641,
+        "uc_fills": 895,
+        "golden_matched": true
+      },
+      {
+        "group_id": "E1_pack_ab_switch_bank",
+        "iters": 128,
+        "guest_cycles": 1051,
+        "retired_uops": 1281,
+        "uc_hits": 399,
+        "uc_misses": 1,
+        "uc_fills": 0,
+        "golden_matched": true
+      },
+      {
+        "group_id": "E2_pack_ab_flash_inv",
+        "iters": 128,
+        "guest_cycles": 1549,
+        "retired_uops": 1281,
+        "uc_hits": 396,
+        "uc_misses": 2,
+        "uc_fills": 3,
+        "golden_matched": true
+      },
+      {
+        "group_id": "E3_asid_1_2_1_switch",
+        "iters": 128,
+        "guest_cycles": 1576,
+        "retired_uops": 1281,
+        "uc_hits": 396,
+        "uc_misses": 2,
+        "uc_fills": 3,
+        "golden_matched": true
+      }
+    ],
+    "five_block_control": [
+      "CONTROL layout=0 disable=0 halted=1 hash=129856 cycles=98425 hits=0 misses=641 fills=895 inst=1920",
+      "CONTROL layout=0 disable=1 halted=1 hash=129856 cycles=98421 hits=0 misses=641 fills=0 inst=1920",
+      "CONTROL layout=1 disable=0 halted=1 hash=129856 cycles=20018 hits=889 misses=9 fills=7 inst=1920",
+      "CONTROL layout=1 disable=1 halted=1 hash=129856 cycles=98421 hits=0 misses=641 fills=0 inst=1920"
+    ],
+    "hard_and_behavioral_full_json_equal": true,
+    "result_sha256": {
+      "omni_l0_0": "8d2cd6fef57e8bb5cd8b84dbfed5bca79bb98237daa983e8cf77ad8865189b12",
+      "omni_l0_1": "e4b33b6e3cc58305a959d4db936676d32cd2ff4ce26bc7845baa76ea488008ff",
+      "omni_hard": "e4b33b6e3cc58305a959d4db936676d32cd2ff4ce26bc7845baa76ea488008ff"
+    },
+    "inputs": {
+      "native/omni_rva23.elf": "62edbdf9f7c5b6af8eccb7b290bd29cec0ee1789e81fc4d827f984410f943a0a",
+      "omni/aarch64_omni_v2_hw.h": "9d61f3d024a85cff81fa8f8c51a0e5003d035a7c4c55c108523466293a2f5d65",
+      "omni/aarch64_v82a_v1_hw.h": "a819a432b15864a1966e3b281f1524ce91a726d150cee34a673d23bdd36519f8",
+      "omni/dalvik_dex_v1_hw.h": "d6e9fa739cc132b17a133c5f1692f98de267d35f127e0f8c77b47bfcfca2c022",
+      "omni/ebpf_core_v1_hw.h": "0a88fbb919d0ae79b20ab9e5f74cdb3b7a43e1d3b1ea54da749ff57c1715d823",
+      "omni/js_v8_v1_hw.h": "c50846f8e287ce4ede113a7f10f9f6b5cf63de11db9d0b189d75a154fb7f11e8",
+      "omni/jvm_se21_v1_hw.h": "dd2bde57f329749fc5892f1161b54cfc20f31eb9304a30988d48e74499c1eedf",
+      "omni/loongarch64_v1_hw.h": "5dab98949e9f8814c24ba01bb808a17b5a1f8f97f13ed56e487cb47e5332119e",
+      "omni/lua54_v1_hw.h": "31a048b3dd24712cf889627d9634771c73dab339b3607a343adcda619eb200ac",
+      "omni/mips64_v1_hw.h": "44c64b6a02a99be0176b20913c5e24e109f01fe59e4c3fa8d032ab56a743a3b8",
+      "omni/p4_ebpf_v1_hw.h": "2f50a2ebe250be2eb4e3a1e76ac1a40d85044a1ab4bf8c80bff28babe53b382d",
+      "omni/python_pep659_v1_hw.h": "2d8daca8246aa4f9dc6df1d8d12b519493c39f110d2d2ea63954998d5fc9ae53",
+      "omni/spirv_ml_v1_hw.h": "148129d09b35e294c2c2f95e8c409b498896eb4f4019e3fcc6fbb6bccbbe4429",
+      "omni/thumb2_v1_hw.h": "9a7597643ebc3c16d0840391804c158e39237993641f94a5c5460e4cf3a8d78b",
+      "omni/wasm_std_chimera_data.h": "938c8145db7cb4db0c177aeb3db99bcd0e3665852dbe9a3e2986625c76250f53",
+      "omni/x86_64_modern_v1_hw.h": "8112c3dc306a41b6cf3504ccad4ffe599ce483c5bc5ada08f0a4fec6b58bd36f",
+      "omni/x86_64_omni_v2_hw.h": "8093fe0f6ee4fd024f4a73e4b67a08fb2245bb9f3108cb3ccafad01c5491cd83",
+      "build/w25_omni_workloads/omni_accel_net_workloads.h": "f923ac662042592eccee5fe986606582f713275bcdd756d6fe67243960f0bc94",
+      "build/w25_omni_workloads/omni_compiled_packs.h": "89cd5e8fb6c6f52f112973524697f8608b4b98d22f85ee1b3e5d87db4721b134",
+      "build/w25_omni_workloads/omni_native_workloads.h": "4d09b031c960e4621eb72d220452e39a85d5c658a623f075e0d16db0a208e549",
+      "build/w25_omni_workloads/omni_real_workloads_all.h": "113be135716de3ce26d9fceca831e7ec1c21583c6512b1d107928b728bd304bc",
+      "build/w25_omni_workloads/omni_vm_workloads.h": "cfe422863ff3b201edb40074f6cc585e34c7321c7e03650f21f337cb28b8f34e"
+    },
+    "benchmarks": [
+      {
+        "target": "T01",
+        "tier": "native_rva23",
+        "iterations": 128,
+        "guest_cycles_off": 1103,
+        "guest_cycles_on": 1103,
+        "cold_cycles_on": 105
+      },
+      {
+        "target": "T02",
+        "tier": "canonical_hw_pack",
+        "iterations": 128,
+        "guest_cycles_off": 1588,
+        "guest_cycles_on": 1588,
+        "cold_cycles_on": 571
+      },
+      {
+        "target": "T03",
+        "tier": "operand_complete_live_pack",
+        "iterations": 128,
+        "guest_cycles_off": 1300,
+        "guest_cycles_on": 1300,
+        "cold_cycles_on": 264
+      },
+      {
+        "target": "T04",
+        "tier": "operand_complete_live_pack",
+        "iterations": 128,
+        "guest_cycles_off": 1144,
+        "guest_cycles_on": 1144,
+        "cold_cycles_on": 123
+      },
+      {
+        "target": "T05",
+        "tier": "operand_complete_live_pack",
+        "iterations": 128,
+        "guest_cycles_off": 1153,
+        "guest_cycles_on": 1153,
+        "cold_cycles_on": 139
+      },
+      {
+        "target": "T06",
+        "tier": "canonical_hw_pack",
+        "iterations": 128,
+        "guest_cycles_off": 1469,
+        "guest_cycles_on": 1469,
+        "cold_cycles_on": 387
+      },
+      {
+        "target": "T07",
+        "tier": "canonical_hw_pack",
+        "iterations": 128,
+        "guest_cycles_off": 3605,
+        "guest_cycles_on": 3605,
+        "cold_cycles_on": 1461
+      },
+      {
+        "target": "T07_AVX2",
+        "tier": "canonical_hw_pack",
+        "iterations": 16,
+        "guest_cycles_off": 4613,
+        "guest_cycles_on": 4613,
+        "cold_cycles_on": 1191
+      },
+      {
+        "target": "T08",
+        "tier": "operand_complete_live_pack",
+        "iterations": 128,
+        "guest_cycles_off": 1200,
+        "guest_cycles_on": 1200,
+        "cold_cycles_on": 193
+      },
+      {
+        "target": "T09",
+        "tier": "operand_complete_live_pack",
+        "iterations": 128,
+        "guest_cycles_off": 1184,
+        "guest_cycles_on": 1184,
+        "cold_cycles_on": 148
+      },
+      {
+        "target": "T10",
+        "tier": "operand_complete_live_pack",
+        "iterations": 128,
+        "guest_cycles_off": 1370,
+        "guest_cycles_on": 1370,
+        "cold_cycles_on": 241
+      },
+      {
+        "target": "T11",
+        "tier": "operand_complete_live_pack",
+        "iterations": 128,
+        "guest_cycles_off": 1733,
+        "guest_cycles_on": 1712,
+        "cold_cycles_on": 131
+      },
+      {
+        "target": "T12",
+        "tier": "operand_complete_live_pack",
+        "iterations": 128,
+        "guest_cycles_off": 1692,
+        "guest_cycles_on": 1671,
+        "cold_cycles_on": 131
+      },
+      {
+        "target": "T01_VEC",
+        "tier": "native_rva23",
+        "iterations": 16,
+        "guest_cycles_off": 5225,
+        "guest_cycles_on": 5225,
+        "cold_cycles_on": 5225
+      },
+      {
+        "target": "T13",
+        "tier": "operand_complete_live_pack",
+        "iterations": 16,
+        "guest_cycles_off": 5223,
+        "guest_cycles_on": 5223,
+        "cold_cycles_on": 738
+      },
+      {
+        "target": "T14_P4",
+        "tier": "l2_p4_presummed_synthetic",
+        "iterations": 64,
+        "guest_cycles_off": 405,
+        "guest_cycles_on": 405,
+        "cold_cycles_on": 113
+      },
+      {
+        "target": "T14_EBPF",
+        "tier": "operand_complete_live_pack",
+        "iterations": 64,
+        "guest_cycles_off": 2298,
+        "guest_cycles_on": 2298,
+        "cold_cycles_on": 173
+      }
+    ],
+    "ilp4_benchmarks": [
+      {
+        "target": "T01_ILP4",
+        "tier": "native_rva23",
+        "iterations": 128,
+        "guest_cycles_off": 744,
+        "guest_cycles_on": 744,
+        "cold_cycles_on": 107
+      },
+      {
+        "target": "T02_ILP4",
+        "tier": "canonical_hw_pack",
+        "iterations": 128,
+        "guest_cycles_off": 1881,
+        "guest_cycles_on": 1881,
+        "cold_cycles_on": 1209
+      },
+      {
+        "target": "T03_ILP4",
+        "tier": "operand_complete_live_pack",
+        "iterations": 128,
+        "guest_cycles_off": 846,
+        "guest_cycles_on": 846,
+        "cold_cycles_on": 165
+      },
+      {
+        "target": "T04_ILP4",
+        "tier": "operand_complete_live_pack",
+        "iterations": 128,
+        "guest_cycles_off": 851,
+        "guest_cycles_on": 851,
+        "cold_cycles_on": 171
+      },
+      {
+        "target": "T05_ILP4",
+        "tier": "operand_complete_live_pack",
+        "iterations": 128,
+        "guest_cycles_off": 846,
+        "guest_cycles_on": 846,
+        "cold_cycles_on": 165
+      },
+      {
+        "target": "T06_ILP4",
+        "tier": "operand_complete_live_pack",
+        "iterations": 128,
+        "guest_cycles_off": 2651,
+        "guest_cycles_on": 2651,
+        "cold_cycles_on": 441
+      },
+      {
+        "target": "T07_ILP4",
+        "tier": "canonical_hw_pack",
+        "iterations": 128,
+        "guest_cycles_off": 4447,
+        "guest_cycles_on": 4447,
+        "cold_cycles_on": 3641
+      },
+      {
+        "target": "T08_ILP4",
+        "tier": "operand_complete_live_pack",
+        "iterations": 128,
+        "guest_cycles_off": 2651,
+        "guest_cycles_on": 2651,
+        "cold_cycles_on": 441
+      },
+      {
+        "target": "T09_ILP4",
+        "tier": "operand_complete_live_pack",
+        "iterations": 128,
+        "guest_cycles_off": 846,
+        "guest_cycles_on": 846,
+        "cold_cycles_on": 165
+      },
+      {
+        "target": "T10_ILP4",
+        "tier": "operand_complete_live_pack",
+        "iterations": 128,
+        "guest_cycles_off": 1890,
+        "guest_cycles_on": 1890,
+        "cold_cycles_on": 441
+      },
+      {
+        "target": "T11_ILP4",
+        "tier": "operand_complete_live_pack",
+        "iterations": 128,
+        "guest_cycles_off": 1011,
+        "guest_cycles_on": 1011,
+        "cold_cycles_on": 163
+      },
+      {
+        "target": "T12_ILP4",
+        "tier": "operand_complete_live_pack",
+        "iterations": 128,
+        "guest_cycles_off": 1018,
+        "guest_cycles_on": 1018,
+        "cold_cycles_on": 173
+      }
+    ],
+    "physical_model": "Functional simulation with vendor SRAM models, --timing and a 300 simulation-unit event advance per evaluation. Not post-route timing. No workload power measurement."
+  },
+  "macro_harness": {
+    "before": [
+      "%Error-MODMISSING: rtl/core/mosaic_chimera_emitter.sv:693:13: Cannot find file containing module: 'w4_chimera_emit_sram_ics55'",
+      "%Error-MODMISSING: rtl/core/mosaic_chimera_parsevm.sv:615:13: Cannot find file containing module: 'w4_chimera_pvm_sram_ics55'",
+      "%Error-MODMISSING: rtl/core/mosaic_chimera_parsevm.sv:965:17: Cannot find file containing module: 'w4_chimera_cam_sram_ics55'",
+      "%Error-MODMISSING: rtl/core/mosaic_chimera_uop_cache.sv:698:9: Cannot find file containing module: 'w4_chimera_uoc_sram_ics55'"
+    ],
+    "after": {
+      "verdict": "PASS",
+      "cases": {
+        "kernel_cache_en1": {
+          "bit_exact_match": true,
+          "hard_sram_1": {
+            "mode": "kernel",
+            "cache_en": 1,
+            "ok": true,
+            "fails": 0,
+            "cycles": 1766,
+            "commits": 2874,
+            "tohost": "0x1",
+            "l0_hits": 630,
+            "l0_invs": 4,
+            "frame": [
+              "0xc3f87fd78870f580",
+              "0x0000000000000000",
+              "0xc3f87fd78870f580",
+              "0x0000000000000000",
+              "0xc3f87fd78870f580",
+              "0x0000000000000000",
+              "0xa55ac3387e579bdf",
+              "0x8778877d43211355",
+              "0x89abcdefdf9a8acb",
+              "0x123456789abcdef0",
+              "0x00569abc9abcdef0",
+              "0x629d629d62c5a940",
+              "0xa55ac33c13579bdf",
+              "0xa55ac33c13579c34",
+              "0xdeadbeefcafe0123",
+              "0xfeedface1234abcd"
+            ],
+            "sig": [
+              "0x0205551302051513",
+              "0x0185338300053303",
+              "0x007282b3006282b3",
+              "0x0585338304053303"
+            ]
+          },
+          "behav_sram_0": {
+            "mode": "kernel",
+            "cache_en": 1,
+            "ok": true,
+            "fails": 0,
+            "cycles": 1766,
+            "commits": 2874,
+            "tohost": "0x1",
+            "l0_hits": 630,
+            "l0_invs": 4,
+            "frame": [
+              "0xc3f87fd78870f580",
+              "0x0000000000000000",
+              "0xc3f87fd78870f580",
+              "0x0000000000000000",
+              "0xc3f87fd78870f580",
+              "0x0000000000000000",
+              "0xa55ac3387e579bdf",
+              "0x8778877d43211355",
+              "0x89abcdefdf9a8acb",
+              "0x123456789abcdef0",
+              "0x00569abc9abcdef0",
+              "0x629d629d62c5a940",
+              "0xa55ac33c13579bdf",
+              "0xa55ac33c13579c34",
+              "0xdeadbeefcafe0123",
+              "0xfeedface1234abcd"
+            ],
+            "sig": [
+              "0x0205551302051513",
+              "0x0185338300053303",
+              "0x007282b3006282b3",
+              "0x0585338304053303"
+            ]
+          }
+        },
+        "kernel_cache_en0": {
+          "bit_exact_match": true,
+          "hard_sram_1": {
+            "mode": "kernel",
+            "cache_en": 0,
+            "ok": true,
+            "fails": 0,
+            "cycles": 2042,
+            "commits": 2890,
+            "tohost": "0x1",
+            "l0_hits": 0,
+            "l0_invs": 0,
+            "frame": [
+              "0xc3f87fd78870f580",
+              "0x0000000000000000",
+              "0xc3f87fd78870f580",
+              "0x0000000000000000",
+              "0xc3f87fd78870f580",
+              "0x0000000000000000",
+              "0xa55ac3387e579bdf",
+              "0x8778877d43211355",
+              "0x89abcdefdf9a8acb",
+              "0x123456789abcdef0",
+              "0x00569abc9abcdef0",
+              "0x629d629d62c5a940",
+              "0xa55ac33c13579bdf",
+              "0xa55ac33c13579c34",
+              "0xdeadbeefcafe0123",
+              "0xfeedface1234abcd"
+            ],
+            "sig": [
+              "0x0205551302051513",
+              "0x0185338300053303",
+              "0x007282b3006282b3",
+              "0x0585338304053303"
+            ]
+          },
+          "behav_sram_0": {
+            "mode": "kernel",
+            "cache_en": 0,
+            "ok": true,
+            "fails": 0,
+            "cycles": 2042,
+            "commits": 2890,
+            "tohost": "0x1",
+            "l0_hits": 0,
+            "l0_invs": 0,
+            "frame": [
+              "0xc3f87fd78870f580",
+              "0x0000000000000000",
+              "0xc3f87fd78870f580",
+              "0x0000000000000000",
+              "0xc3f87fd78870f580",
+              "0x0000000000000000",
+              "0xa55ac3387e579bdf",
+              "0x8778877d43211355",
+              "0x89abcdefdf9a8acb",
+              "0x123456789abcdef0",
+              "0x00569abc9abcdef0",
+              "0x629d629d62c5a940",
+              "0xa55ac33c13579bdf",
+              "0xa55ac33c13579c34",
+              "0xdeadbeefcafe0123",
+              "0xfeedface1234abcd"
+            ],
+            "sig": [
+              "0x0205551302051513",
+              "0x0185338300053303",
+              "0x007282b3006282b3",
+              "0x0585338304053303"
+            ]
+          }
+        },
+        "coremark_rva23": {
+          "bit_exact_match": true,
+          "hard_sram_1": {
+            "mode": "elf",
+            "cache_en": 1,
+            "ok": true,
+            "fails": 0,
+            "cycles": 166714,
+            "commits": 380578,
+            "tohost": "0x1",
+            "l0_hits": 4218,
+            "l0_invs": 1,
+            "frame": [
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000"
+            ],
+            "sig": [
+              "0x434f524500000000",
+              "0xe9f5e7141fd78e3a",
+              "0x0000e71400000001",
+              "0x434f52454d41524b"
+            ]
+          },
+          "behav_sram_0": {
+            "mode": "elf",
+            "cache_en": 1,
+            "ok": true,
+            "fails": 0,
+            "cycles": 166714,
+            "commits": 380578,
+            "tohost": "0x1",
+            "l0_hits": 4218,
+            "l0_invs": 1,
+            "frame": [
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000",
+              "0x0000000000000000"
+            ],
+            "sig": [
+              "0x434f524500000000",
+              "0xe9f5e7141fd78e3a",
+              "0x0000e71400000001",
+              "0x434f52454d41524b"
+            ]
+          }
+        }
+      }
+    },
+    "packaged_replay_matches": true
+  },
+  "w8_combined_elaboration": {
+    "generator": "python3 -B products/w4_chimera_mpu/fpga/aws_f2/scripts/gen_f2_pod_manifest.py --profile W8_POD_F2 --rob 128 --prf 192 --iq 16 --lq 32 --sq 24 --l1-sets 128 --mshrs 8 --vec-enable 1 --br-ckpts 8 --tlb-sets 16 --tlb-ways 4 --enable-pg16k 1 --out $REVIEW/combined/sku --enable-chimera-vm-fetch 1",
+    "variants": [
+      {
+        "command": "verilator --cc -Wno-fatal -Wno-DECLFILENAME -Wno-VARHIDDEN -I$REVIEW/combined/sku/rtl -Irtl/core -Irtl/common -Iproducts/w4_chimera_mpu/rtl -y rtl/core -y rtl/common -y rtl/soc -y products/w4_chimera_mpu/rtl -y products/w4_chimera_mpu/cluster products/w4_chimera_mpu/verify/mosaic_core_lint.vlt --top-module w8_pod_top --Mdir $REVIEW/combined/0 -GENABLE_TMA_PMU=1 -GVEC_ENABLE=1 -GENABLE_CHIMERA_VM_FETCH=1 -GPOD_STEER_MODE=1 -GENABLE_CORE_TILE_L0=1 -GCOLD_SHADOW_BANK_EN=0 rtl/core/mosaic_pkg.sv rtl/core/mosaic_uop_pkg.sv products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv rtl/core/mosaic_core.sv products/w4_chimera_mpu/rtl/w8_pod_top.sv",
+        "sources_present": [
+          "mosaic_chimera_v25_fe",
+          "mosaic_tile_l0",
+          "mosaic_tile_l0_pod_coh",
+          "mosaic_fused_dualcore"
+        ],
+        "files": 485,
+        "digest": "20169359f42270d2381fafd05e0fb729955bebac6ae4b37fa398b74581ed1abd"
+      },
+      {
+        "command": "verilator --cc -Wno-fatal -Wno-DECLFILENAME -Wno-VARHIDDEN -I$REVIEW/combined/sku/rtl -Irtl/core -Irtl/common -Iproducts/w4_chimera_mpu/rtl -y rtl/core -y rtl/common -y rtl/soc -y products/w4_chimera_mpu/rtl -y products/w4_chimera_mpu/cluster products/w4_chimera_mpu/verify/mosaic_core_lint.vlt --top-module w8_pod_top --Mdir $REVIEW/combined/1 -GENABLE_TMA_PMU=1 -GVEC_ENABLE=1 -GENABLE_CHIMERA_VM_FETCH=1 -GPOD_STEER_MODE=1 -GENABLE_CORE_TILE_L0=1 -GCOLD_SHADOW_BANK_EN=1 rtl/core/mosaic_pkg.sv rtl/core/mosaic_uop_pkg.sv products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv rtl/core/mosaic_core.sv products/w4_chimera_mpu/rtl/w8_pod_top.sv",
+        "sources_present": [
+          "mosaic_chimera_v25_fe",
+          "mosaic_tile_l0",
+          "mosaic_tile_l0_pod_coh",
+          "mosaic_fused_dualcore"
+        ],
+        "files": 485,
+        "digest": "20169359f42270d2381fafd05e0fb729955bebac6ae4b37fa398b74581ed1abd"
+      }
+    ],
+    "differences": [],
+    "warnings_per_variant": {
+      "%Warning-WIDTHEXPAND: rtl/core/mosaic_chimera_uop_bridge.sv": 12,
+      "%Warning-WIDTHEXPAND: rtl/core/mosaic_chimera_v25_fe.sv": 15,
+      "%Warning-UNSIGNED: rtl/core/mosaic_chimera_v25_fe.sv": 3
+    }
+  },
+  "bridge_ext_port": {
+    "bridge4": [
+      "W=4 mask=0 count=0 first=0 last=0 expected=0",
+      "W=4 mask=1 count=1 first=1 last=1 expected=1",
+      "W=4 mask=3 count=2 first=3 last=3 expected=3",
+      "W=4 mask=7 count=3 first=7 last=7 expected=7",
+      "W=4 mask=f count=4 first=f last=f expected=f",
+      "W=4 cases=16 count_errors=0 pc_errors=0 boundary_errors=0"
+    ],
+    "bridge8": [
+      "W=8 mask=00 count=0 first=00 last=00 expected=00",
+      "W=8 mask=01 count=1 first=01 last=01 expected=01",
+      "W=8 mask=03 count=2 first=03 last=03 expected=03",
+      "W=8 mask=07 count=3 first=07 last=07 expected=07",
+      "W=8 mask=0f count=4 first=0f last=0f expected=0f",
+      "W=8 mask=1f count=5 first=0f last=0f expected=1f",
+      "W=8 mask=3f count=6 first=0f last=0f expected=3f",
+      "W=8 mask=7f count=7 first=0f last=0f expected=7f",
+      "W=8 mask=ff count=8 first=0f last=0f expected=ff",
+      "W=8 cases=256 count_errors=0 pc_errors=0 boundary_errors=93"
+    ],
+    "fixed4": [
+      "W=4 mask=0 count=0 first=0 last=0 expected=0",
+      "W=4 mask=1 count=1 first=1 last=1 expected=1",
+      "W=4 mask=3 count=2 first=3 last=3 expected=3",
+      "W=4 mask=7 count=3 first=7 last=7 expected=7",
+      "W=4 mask=f count=4 first=f last=f expected=f",
+      "W=4 cases=16 count_errors=0 pc_errors=0 boundary_errors=0"
+    ],
+    "fixed8": [
+      "W=8 mask=00 count=0 first=00 last=00 expected=00",
+      "W=8 mask=01 count=1 first=01 last=01 expected=01",
+      "W=8 mask=03 count=2 first=03 last=03 expected=03",
+      "W=8 mask=07 count=3 first=07 last=07 expected=07",
+      "W=8 mask=0f count=4 first=0f last=0f expected=0f",
+      "W=8 mask=1f count=5 first=1f last=1f expected=1f",
+      "W=8 mask=3f count=6 first=3f last=3f expected=3f",
+      "W=8 mask=7f count=7 first=7f last=7f expected=7f",
+      "W=8 mask=ff count=8 first=ff last=ff expected=ff",
+      "W=8 cases=256 count_errors=0 pc_errors=0 boundary_errors=0"
+    ],
+    "scope": "MOSAIC_CHIMERA_V25_EXT_PORTS, single-uop ALU macros. The ordinary integrated core does not consume these optional outputs. fixed replaces all 12 cnt_v[1:0] indices in the bridge only."
+  },
+  "replay_cli_validation": {
+    "w8_rebase": {
+      "fused_ilp4_18": {
+        "exit_code": 0,
+        "timed_cycles": 15467,
+        "ring": [
+          "RING first=0 hole_cycles=0 count_bad=0 tail_bad=0"
+        ]
+      }
+    },
+    "w8": {
+      "split_ilp4_18": {
+        "exit_code": 0,
+        "timed_cycles": 16144,
+        "ring": [
+          "RING first=0 hole_cycles=0 count_bad=0 tail_bad=0"
+        ]
+      },
+      "fused_ilp4_18": {
+        "exit_code": 1,
+        "timed_cycles": null,
+        "ring": [
+          "RING first=40082 hole_cycles=16408 count_bad=16400 tail_bad=0"
+        ]
+      }
+    },
+    "w4": {
+      "fused_ilp4_18": {
+        "exit_code": 0,
+        "timed_cycles": 15671,
+        "ring": []
+      }
+    },
+    "w8_rebase_flat": {
+      "fused_coremark_18": {
+        "exit_code": 0,
+        "timed_cycles": 151169,
+        "ring": [
+          "RING first=0 hole_cycles=0 count_bad=0 tail_bad=0"
+        ]
+      },
+      "fused_ilp4_18": {
+        "exit_code": 0,
+        "timed_cycles": 14919,
+        "ring": [
+          "RING first=0 hole_cycles=0 count_bad=0 tail_bad=0"
+        ]
+      }
+    }
+  }
+}

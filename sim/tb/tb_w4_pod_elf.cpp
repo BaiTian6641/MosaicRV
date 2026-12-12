@@ -425,12 +425,69 @@ class Rv64Asm {
   int next_lbl_ = 0;
 };
 
+// Independent oracle for identical eight SQ stores with cache enabled/disabled.
+struct DirtyOriginProbe {
+  static constexpr uint64_t base = 0x80020000ull;
+  static constexpr uint64_t data = 0x500ull;
+  struct Beat {
+    bool dirty, write, amo;
+    uint8_t size, strobe;
+    uint64_t addr, value;
+    bool operator==(const Beat& o) const {
+      return dirty == o.dirty && write == o.write && amo == o.amo &&
+             size == o.size && strobe == o.strobe && addr == o.addr && value == o.value;
+    }
+  };
+  bool expected_dirty = false, dma_phase = false, failed = false;
+  int owner_port = 0, stalled_target = 0, dma_writes = 0;
+  std::array<int, 8> writes{};
+  std::array<bool, 3> stalled{};
+  std::array<Beat, 3> held{};
+
+  void Observe(int port, bool valid, bool ready, Beat beat) {
+    if (stalled[port] && (!valid || !(held[port] == beat))) {
+      if (!failed) std::fprintf(stderr, "origin hold port=%d old(valid=1 addr=%llx we=%d dirty=%d data=%llx) "
+          "new(valid=%d addr=%llx we=%d dirty=%d data=%llx)\n", port,
+          (unsigned long long)held[port].addr, held[port].write, held[port].dirty,
+          (unsigned long long)held[port].value, valid, (unsigned long long)beat.addr, beat.write,
+          beat.dirty, (unsigned long long)beat.value);
+      failed = true;
+    }
+    stalled[port] = valid && !ready;
+    if (stalled[port]) held[port] = beat;
+    if (beat.dirty && (!valid || !beat.write || beat.amo || beat.size != 3 || beat.strobe != 0xff)) {
+      if (!failed) std::fprintf(stderr, "origin format port=%d valid=%d we=%d amo=%d size=%u strb=%x\n",
+                               port, valid, beat.write, beat.amo, beat.size, beat.strobe);
+      failed = true;
+    }
+    if (!valid || !beat.write || beat.addr < base || beat.addr >= base + 64) return;
+    if (!ready) { ++stalled_target; return; }
+    const int word = static_cast<int>((beat.addr - base) / 8);
+    if (port != owner_port || beat.addr != base + 8u * word || beat.strobe != 0xff ||
+        beat.size != 3 || beat.value != data + word || beat.dirty != expected_dirty) {
+      if (!failed) std::fprintf(stderr, "origin target port=%d want=%d addr=%llx data=%llx want=%llx "
+                               "size=%u strb=%x dirty=%d want=%d\n", port, owner_port,
+                               (unsigned long long)beat.addr, (unsigned long long)beat.value,
+                               (unsigned long long)(data + word), beat.size, beat.strobe,
+                               beat.dirty, expected_dirty);
+      failed = true;
+    }
+    if (dma_phase) {
+      ++dma_writes;
+      if (word != 3) failed = true;
+    } else {
+      ++writes[word];
+    }
+  }
+};
+
 struct PodSim {
   PodDut dut;
   FlatRam ram0;
   FlatRam ram1;
   BusQueue im0, dm0, im1, dm1, sh_dm;
   bool use_shared_ram = false;
+  DirtyOriginProbe* origin_probe = nullptr;
   uint64_t cycle = 0;
 
   // Controllable runtime inputs
@@ -611,9 +668,9 @@ struct PodSim {
     const bool active = !in_rst && (dut.rst_sync_o == 0);
     dut.c0_imem_req_ready_i = active ? 1 : 0;
     dut.c1_imem_req_ready_i = active ? 1 : 0;
-    dut.c0_dmem_req_ready_i = (active && !use_shared_ram) ? 1 : 0;
-    dut.c1_dmem_req_ready_i = (active && !use_shared_ram) ? 1 : 0;
-    dut.sh_dmem_req_ready_i = (active && use_shared_ram) ? 1 : 0;
+    dut.c0_dmem_req_ready_i = active && !use_shared_ram && (!origin_probe || cycle % 8 == 1);
+    dut.c1_dmem_req_ready_i = active && !use_shared_ram && (!origin_probe || cycle % 8 == 4);
+    dut.sh_dmem_req_ready_i = active && use_shared_ram && (!origin_probe || cycle % 8 == 6);
 
     auto drive_im = [&](const BusQueue& q, CData& v, QData& rd, CData& f,
                         CData& id, CData& ep, CData& len) {
@@ -655,6 +712,17 @@ struct PodSim {
     ext_dma_rsp_fault      = (dut.ext_dma_rsp_fault_o != 0);
 
     if (active) {
+      if (origin_probe) {
+        origin_probe->Observe(0, dut.c0_dmem_req_valid_o, dut.c0_dmem_req_ready_i,
+            {bool(dut.c0_dmem_req_dirty_wb_o), bool(dut.c0_dmem_req_we_o), bool(dut.c0_dmem_req_amo_o),
+             dut.c0_dmem_req_size_o, dut.c0_dmem_req_wstrb_o, dut.c0_dmem_req_addr_o, dut.c0_dmem_req_wdata_o});
+        origin_probe->Observe(1, dut.c1_dmem_req_valid_o, dut.c1_dmem_req_ready_i,
+            {bool(dut.c1_dmem_req_dirty_wb_o), bool(dut.c1_dmem_req_we_o), bool(dut.c1_dmem_req_amo_o),
+             dut.c1_dmem_req_size_o, dut.c1_dmem_req_wstrb_o, dut.c1_dmem_req_addr_o, dut.c1_dmem_req_wdata_o});
+        origin_probe->Observe(2, dut.sh_dmem_req_valid_o, dut.sh_dmem_req_ready_i,
+            {bool(dut.sh_dmem_req_dirty_wb_o), bool(dut.sh_dmem_req_we_o), bool(dut.sh_dmem_req_amo_o),
+             dut.sh_dmem_req_size_o, dut.sh_dmem_req_wstrb_o, dut.sh_dmem_req_addr_o, dut.sh_dmem_req_wdata_o});
+      }
       if (dut.c0_imem_req_valid_o && dut.c0_imem_req_ready_i) {
         im0.AcceptInst(dut.c0_imem_req_addr_o, dut.c0_imem_req_size_o,
                        dut.c0_imem_req_id_o, dut.c0_imem_req_epoch_o);
@@ -1173,6 +1241,15 @@ bool RunAllSixTriModeTransitionsSuite(PodSim& sim, std::vector<TransitionRecord>
       sim.Step();
       if (sim.ram0.tohost_written) break;
     }
+    // H1 must see the data stored by fused H0, not just reach the flag.
+    const uint64_t p3_sum = sim.ram0.Get64(kP3SumAddr);
+    if (p3_sum != 8ull * 0xC0000000ull + 28ull) {
+      std::fprintf(stderr, "FAIL [T2-RESUME]: H1 readback sum=0x%llx\n",
+                   static_cast<unsigned long long>(p3_sum));
+      return false;
+    }
+    std::printf("  PASS [T2-RESUME]: H1 readback sum=0x%llx\n",
+                static_cast<unsigned long long>(p3_sum));
     if (!sim.ram0.tohost_written || sim.ram0.tohost_val != 1 ||
         sim.ram0.Get64(kFinalOkAddr) != kFinalMagic) {
       std::fprintf(stderr, "FAIL [T2-RESUME]: SPLIT resume failed\n");
@@ -1432,6 +1509,72 @@ bool EnterLockstep(PodSim& sim, bool hard_lock = false) {
   sim.lockstep_req = false;
   sim.lockstep_hard_lock = false;
   return entered;
+}
+
+bool RunDirtyOriginSuite(PodSim& sim) {
+  Rv64Asm a(kRamBase);
+  a.LaAbs(5, DirtyOriginProbe::base);
+  for (int i = 0; i < 8; ++i) {
+    a.Addi(6, 0, int(DirtyOriginProbe::data) + i);
+    a.Sd(6, 5, i * 8);
+  }
+  a.Fence();
+  // Keep the within-set offset constant. Sixteen 16-KiB conflicts evict the victim.
+  for (int i = 1; i <= 16; ++i) {
+    a.LaAbs(7, DirtyOriginProbe::base + 0x4000u * i);
+    a.Ld(8, 7, 0);
+  }
+  a.JalSelf();
+  const auto program = a.Build();
+  const char* names[] = {"SPLIT-C0", "SPLIT-C1", "FUSED", "LOCKSTEP"};
+  for (bool shared : {false, true}) for (bool cache : {false, true}) for (int mode = 0; mode < 4; ++mode) {
+    DirtyOriginProbe probe;
+    probe.expected_dirty = cache;
+    probe.owner_port = shared ? 2 : int(mode == 1);
+    sim.origin_probe = &probe;
+    sim.ClearControlInputs();
+    sim.ConfigureMemory(shared, cache, shared);
+    sim.ram0.Clear();
+    sim.ram1.Clear();
+    sim.ram0.LoadBytes(kRamBase, program);
+    sim.ram1.LoadBytes(kRamBase, program);
+    if (mode == 3) {
+      if (!EnterLockstep(sim)) return false;
+    } else {
+      sim.core_en = 0;
+      sim.Reset();
+      if (mode == 2) {
+        sim.fuse_req = true;
+        sim.sw_coop_ack = true;
+        if (!WaitMode(sim, 1, kFsFusedRun)) return false;
+        sim.fuse_req = false;
+        sim.sw_coop_ack = false;
+      }
+      sim.core_en = mode == 2 ? 3 : (1 << mode);
+    }
+    for (int i = 0; i < 6000; ++i) sim.Step();
+    bool ok = !probe.failed && probe.stalled_target > 0 && sim.dut.dcls_fault_cnt_o == 0 &&
+              sim.dut.dcls_escaped_stores_o == 0;
+    const auto& ram = shared || mode != 1 ? sim.ram0 : sim.ram1;
+    for (int i = 0; i < 8; ++i) {
+      ok &= probe.writes[i] == 1 && ram.Get64(probe.base + 8u*i) == probe.data + i;
+    }
+    if (shared) {
+      // Same address, data, size and strobes as the fourth CPU word.
+      probe.expected_dirty = false;
+      probe.dma_phase = true;
+      ok &= sim.IssueExtDmaWrite(probe.base + 24, probe.data + 3);
+      ok &= !probe.failed && probe.dma_writes == 1;
+    }
+    sim.origin_probe = nullptr;
+    std::printf("%s [dirty origin] %s shared=%u cache=%u writes=%d/%d/%d/%d/%d/%d/%d/%d "
+                "stalled_target_cycles=%d dma=%d mismatch=%u dcls_fault=%u\n",
+                ok ? "PASS" : "FAIL", names[mode], shared, cache, probe.writes[0], probe.writes[1],
+                probe.writes[2], probe.writes[3], probe.writes[4], probe.writes[5], probe.writes[6],
+                probe.writes[7], probe.stalled_target, probe.dma_writes, probe.failed, sim.dut.dcls_fault_cnt_o);
+    if (!ok) return false;
+  }
+  return true;
 }
 
 bool RunLockstepModeSuite(PodSim& sim, const std::string& dhry_elf) {
@@ -2015,6 +2158,7 @@ int main(int argc, char** argv) {
   std::string work_dir = "build/pod_bench_tmp";
   std::string json_out;
   bool transitions_only = false;
+  bool dirty_origin_only = false;
   bool monolithic_only  = false;
   bool iso_l1d_only     = false;
   bool skip_ilp4        = false;
@@ -2032,6 +2176,8 @@ int main(int argc, char** argv) {
     } else if (std::strcmp(argv[i], "--mode4-only") == 0 ||
                std::strcmp(argv[i], "--transitions-only") == 0) {
       transitions_only = true;
+    } else if (std::strcmp(argv[i], "--dirty-origin-only") == 0) {
+      dirty_origin_only = true;
     } else if (std::strcmp(argv[i], "--monolithic-only") == 0) {
       monolithic_only = true;
     } else if (std::strcmp(argv[i], "--iso-l1d-only") == 0) {
@@ -2047,13 +2193,14 @@ int main(int argc, char** argv) {
       {"coremark_perf_rva23", cm_elf, kCoreMarkGoldenSig, kCoreMarkGoldenInstret, "CM/MHz"},
       {"dhrystone_rva23", dhry_elf, kDhrystoneGoldenSig, 0, "DM/MHz"},
   };
-  if (!skip_ilp4 && !transitions_only) {
+  if (!skip_ilp4 && !transitions_only && !dirty_origin_only) {
     BenchElfSpec ilp4_spec;
     if (!BuildAndVerifyIlp4MatvecRva23(work_dir, &ilp4_spec)) return 1;
     benches.push_back(ilp4_spec);
   }
 
   PodSim sim;
+  if (dirty_origin_only) return RunDirtyOriginSuite(sim) ? 0 : 1;
   std::vector<TransitionRecord> transitions;
   std::vector<AblationRunResult> ablations;
 
