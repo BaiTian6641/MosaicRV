@@ -1,3 +1,12 @@
+## 2026-12-12 · Wave 26 Final Polish 全线签核与 RVA23S64 60/60 冻结复签
+
+`codex/w26-final-polish`，`65bdea06` → `9db1df72`（Track 2A `5e954aa3` + Track 2B `9db1df72` 合并冻结 RTL，Phase 3 零 RTL 改动完成跨轨联调与 RVA23 全量复签）。
+
+- **跨轨联调与集群/总线门控：** `make -C products/w4_chimera_mpu sim-axi4` 通过 **7/7**（`W4_STD` `hw_hash=0xb2113c9f3f0dc8f0`，含 `AXI4_excl_okay_exokay_err` 零协议错）；`run_w26_nc_io.py` 退出码 `0`、`open: []`，4:4 与 4:2 双几何均通过 **12/12 `--clamp-flight`**、`T9 9/9`、`T4–T11 33/33`、`clamp-local 18/18`、`dirty 2/2`、`C8 48/48`、`C1–C8 275/275` 且 `pre_build_hash_verified=true`。
+- **RVA23S64 60/60 复签：** 在冻结 RTL `9db1df72`（`p3 design_build_id=8042b443...`）上重建 9 项必选 `p1/p3` 单元用例、60 份条款级独立参考记录与 M25/M53 变异负控；`check_rva23_acceptance.py --require-claim` 通过 **`60/60 RELEASE_CLAIM_ACCEPTED`（exit 0）**，`--negative` 捕获 **`39/39`（exit 0）**。
+- **产品 / 性能 / F2 / 16-Macro 与仓库卫生：** Pod 脏源与三模切换 `48/48` 脏源用例、`384/384` 写传输零丢弃、`18/18` 切换全过（见[Pod 脏源收据](reports/w26_pod_dirty_origin.json)）；`W4_STD_PROD` 5 项基准全部对齐 Spike 四字签名（相对 `a401b040` 几何平均 IPC `+14.50%`，`ilp4=3.100`）；AWS F2 四档本地 Verilator 联调与严格 4 域 `sim-neg` 全过（`W4_STD_PROD=0x5bb15599ff778996`）；ICsprout55 116 颗厂商真 SRAM 宏与行为模型 3/3 逐拍比特一致；`check-docs`/`check-records`/`check-isolation` 与 `R01==0` 全过。
+- **诚实遗留的合并后轨道：** ICsprout55 55 nm 完整前端 GRT 仍有 SS 角 166 负端点（`estimated_lef_rc`，未做代工签核 RCX/DRC/LVS）；W8 Chimera 8 宽前端与默认融合；独立 `mosaic_wcb.sv` / Track C 早分配集成；AWS F2 云端 Vivado DCP/AFI 与上板实测。详见[Wave 26 最终签核报告](reports/w26_final_signoff_report.md)（[JSON](reports/w26_final_signoff_report.json)）、[Track 2A 集群钳位闭环](reports/w26_track_a_clamp_closure.md)和[Track 2B 核/Pod/Chimera 闭环](reports/w26_track_b_core_pod_closure.md)。
+
 ## 2026-12-11 · W4 NC/IO 与 sentinel 阶段存档
 
 `codex/w26-final-polish`，`64980d82` → `2f35d4b9`。4:4、4:2 的本地双 hart 仿真中，窄读写的 AXI 形状错误从 112 读、56 写降到零。已隔离的脏行无法再经 NC 或 JTAG SBA 读到 OLD。C8 各 48/48，C1–C8 各 275/275。SBY 的 NC、LSU lane、F2 桥三项局部归纳通过。

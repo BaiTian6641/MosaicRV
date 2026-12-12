@@ -43,7 +43,7 @@
         "verdict": "PASS",
         "checks": 7,
         "failures": 0,
-        "dut_binary_sha256": "f3fba910a4ad07a2275b029255d49f632a37f5f108173c65bcd7fbe9fcbbdefc"
+        "dut_binary_sha256": "0cfb6ea671e41aca4d07064069e692db0c6d3b11fc2240b661c80de12e75f2ef"
       }
     ],
     "checkpoint_digest_sha256": "86daf065f0c384460c19a7459a2ecf3c0074356f20bbec061534aa4f0a713420"
@@ -61,7 +61,7 @@
     "tool": "scripts/gen_rva23_clause_reference.py",
     "profile": "p3",
     "case": "rva23.v085_mandatory_isa_diel",
-    "design_build_id": "b6c4e2fff6bbe893d0fc7438f2cc4010117bc6a94eab1af9e2ef088761b5f7f2",
+    "design_build_id": "8042b443b5685b1908dbc779ddd1923269ed773a62903e07e7cffc6a852bfb88",
     "source_sha256": {
       "rtl/core/mosaic_vec_crypto.sv": "8ee9346c70ea07f000dc2896632f00e004602e4f3b71a1526c527e18cf3e2315",
       "sim/unit/tb_stage10_vcrypto.cpp": "f29cfbcf828b102554c6057ca873fa3d17e4ff99cf6a0dee97f500fabce77183",
@@ -77,6 +77,9 @@
       "sim/common/sim_common.h": "df4c8017cb92987e360b0afdad5f60199045c8c3320f7dac19c2245fccb48a8a",
       "sim/common/stage_g2_common.h": "3815760b934d2a0105c5a91b2428224ee5e4e8633392dd4c24f6eb723f33d5a3",
       "sim/tb/chimera_v25_test_packs.h": "5a32f1e30606eda56f237ea07b9c8e907783e5caf3164ae2b5a84957f35a3fe6",
+      "sim/tb/moxor_l2_writeback_cases.h": "c83a7e100c5a68b03fa57a1bad6789f7caa58dd40b1261239b34918c3853db04",
+      "sim/tb/w26_lq_watch.hpp": "aae1cd15d5edea3b648e8b5232c8e72de8bdd8d93e63f0df67872d1b325bf5c1",
+      "sim/tb/w26_nc_io.hpp": "ed6b483336d09e26333394f089dfca5d8e84df2d961ee51b9010ab703279bd73",
       "sim/unit/checkpoint_codec.h": "3c14afefa0f6fadac8ce203b52e5d0d3a2a6bb8a271a5706a904a44d6a068345",
       "sim/unit/chimera_compiled_packs.h": "ea0b4c8bf479e8d4270826f556d77519832436a0895ddabd67d03a773ec82714",
       "sim/unit/fp_numeric_ref.h": "87739031cd3803d37bad543186161f24942c94468933ebb0a63f438fdccc57c7",
@@ -87,7 +90,7 @@
       "sim/unit/wb_env.h": "7941ae2c5aa01fe0f388543d77f8e04a17ad405698f129abc017c55b971c36d4"
     },
     "test_binary_sha256": "2eeb299cd14cdbc732619255730ac0dfd5fabaffe94ccdcd49995d322802867a",
-    "build_command": "verilator --cc --exe --build --build-jobs 4 --threads 1 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_vec_crypto -Mdir /Users/flare/MosaicRV/build/p3/unit/rva23.v085_mandatory_isa_diel/obj_dir -I/Users/flare/MosaicRV/build/p3/sim -I/Users/flare/MosaicRV/rtl/core -I/Users/flare/MosaicRV/rtl/common -I/Users/flare/MosaicRV/build/p3/rtl -CFLAGS -I/Users/flare/MosaicRV/sim/common -CFLAGS -I/Users/flare/MosaicRV/build/p3/sim -o /Users/flare/MosaicRV/build/p3/unit/rva23.v085_mandatory_isa_diel/rva23.v085_mandatory_isa_diel /Users/flare/MosaicRV/rtl/core/mosaic_vec_crypto.sv /Users/flare/MosaicRV/sim/unit/tb_stage10_vcrypto.cpp /Users/flare/MosaicRV/sim/common/sim_common.cpp",
+    "build_command": "verilator --cc --exe --build --build-jobs 2 --threads 1 -O2 -CFLAGS -O2 -std=c++17 -Wall --x-assign unique --x-initial unique --top-module mosaic_vec_crypto -Mdir /Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w26-rva23-signoff-neon-9205d900/build/p3/unit/rva23.v085_mandatory_isa_diel/obj_dir -I/Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w26-rva23-signoff-neon-9205d900/build/p3/sim -I/Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w26-rva23-signoff-neon-9205d900/rtl/core -I/Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w26-rva23-signoff-neon-9205d900/rtl/common -I/Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w26-rva23-signoff-neon-9205d900/build/p3/rtl -CFLAGS -I/Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w26-rva23-signoff-neon-9205d900/sim/common -CFLAGS -I/Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w26-rva23-signoff-neon-9205d900/build/p3/sim -o /Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w26-rva23-signoff-neon-9205d900/build/p3/unit/rva23.v085_mandatory_isa_diel/rva23.v085_mandatory_isa_diel /Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w26-rva23-signoff-neon-9205d900/rtl/core/mosaic_vec_crypto.sv /Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w26-rva23-signoff-neon-9205d900/sim/unit/tb_stage10_vcrypto.cpp /Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-w26-rva23-signoff-neon-9205d900/sim/common/sim_common.cpp",
     "observed_exit": 0
   }
 }

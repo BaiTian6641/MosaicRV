@@ -1,0 +1,418 @@
+{
+  "schema_version": 1,
+  "report_id": "w26_final_signoff_report",
+  "date": "2026-12-12",
+  "phase": "Wave 26 Final Polish \u2014 Phase 3 Unified Frozen RTL Cross-Integration & Full RVA23S64 60/60 Re-Sign",
+  "worker": "w26-rva23-signoff-neon",
+  "status": "SIGNED_OFF",
+  "rtl_modified_in_phase3": false,
+  "commits": {
+    "w25_5_freeze": "a401b040",
+    "master_midwave_ab": "65bdea06e56f984a75b541a35bc95cda253a20f3",
+    "rescue_base": "df3175b925cf0388b100a739b1914064fb1a4529",
+    "track_2a_closure": "5e954aa3858722702416e5a2ce2c35576fac30c1",
+    "frozen_unified_rtl": "9db1df72e4b2e793c8c5b800a238a830a7cad292"
+  },
+  "tooling": {
+    "verilator": "Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905"
+  },
+  "design_identities": {
+    "p1_design_build_id": "aafc5725f2b2e04baa895d3efce76e1b8035400d79a63ab799bc6c54623e78a0",
+    "p3_design_build_id": "8042b443b5685b1908dbc779ddd1923269ed773a62903e07e7cffc6a852bfb88",
+    "w4_std_elab_cfg_hash": "0xb2113c9f3f0dc8f0",
+    "w4_std_prod_elab_cfg_hash": "0x5bb15599ff778996",
+    "w4_f2_bringup_elab_cfg_hash": "0x973884ab40498894",
+    "w4_pod_f2_elab_cfg_hash": "0xe66267ed02327886",
+    "w8_pod_f2_elab_cfg_hash": "0xcff5c5a5a727ea35"
+  },
+  "unified_cross_integration": {
+    "sim_axi4": {
+      "command": "CCACHE_DIR=/Users/flare/MosaicRV/build/.ccache OMP_NUM_THREADS=1 make -C products/w4_chimera_mpu BUILD_JOBS=2 sim-axi4",
+      "sku": "W4_STD",
+      "hw_hash": "0xb2113c9f3f0dc8f0",
+      "cfg_hash": "0xd25c18226498cb01",
+      "exit_code": 0,
+      "passed": 7,
+      "total": 7,
+      "excl_subtest": {
+        "name": "AXI4_excl_okay_exokay_err",
+        "cycles": 898,
+        "exok": 1,
+        "ok_fail": 1,
+        "slverr": 1,
+        "decerr": 1,
+        "traps": 2,
+        "proto_err": 0
+      }
+    },
+    "nc_io_cluster_matrix": {
+      "command": "CCACHE_DIR=/Users/flare/MosaicRV/build/.ccache OMP_NUM_THREADS=1 python3 -B scripts/run_w26_nc_io.py --jobs 2 --parallel 1",
+      "exit_code": 0,
+      "rtl_commit": "9db1df72e4b2e793c8c5b800a238a830a7cad292",
+      "open": [],
+      "clamp_flight_total_pass": 12,
+      "clamp_flight_total_cases": 12,
+      "geometries": {
+        "4:4": {
+          "pre_build_hash_verified": true,
+          "clamp_flight": "6/6",
+          "clamp_local": "18/18",
+          "clamp_dirty": "2/2",
+          "pbmt_t9": "9/9",
+          "t4_t11": "33/33",
+          "nc_lanes_ar_bad": 0,
+          "nc_lanes_aw_bad": 0,
+          "nc_lanes_protocol": 0,
+          "nc_misaligned_in": 0,
+          "c8": "48/48",
+          "c8_matched": true,
+          "c1_c8": "275/275"
+        },
+        "4:2": {
+          "pre_build_hash_verified": true,
+          "clamp_flight": "6/6",
+          "clamp_local": "18/18",
+          "clamp_dirty": "2/2",
+          "pbmt_t9": "9/9",
+          "t4_t11": "33/33",
+          "nc_lanes_ar_bad": 0,
+          "nc_lanes_aw_bad": 0,
+          "nc_lanes_protocol": 0,
+          "nc_misaligned_in": 0,
+          "c8": "48/48",
+          "c8_matched": true,
+          "c1_c8": "275/275"
+        }
+      }
+    }
+  },
+  "rva23_acceptance": {
+    "target": "RVA23S64",
+    "profile": "p3",
+    "design_build_id": "8042b443b5685b1908dbc779ddd1923269ed773a62903e07e7cffc6a852bfb88",
+    "positive_command": "python3 -B tools/check_rva23_acceptance.py --require-claim",
+    "positive_exit": 0,
+    "verdict": "RELEASE_CLAIM_ACCEPTED",
+    "counts": {
+      "mandatory_total": 60,
+      "mandatory_accepted": 60,
+      "mandatory_missing": 0,
+      "options_total": 23,
+      "options_selected": 0,
+      "options_accepted": 0,
+      "options_deferred": 23,
+      "integrity_defects": 0,
+      "advertisement_defects": 0
+    },
+    "negative_command": "python3 -B tools/check_rva23_acceptance.py --negative",
+    "negative_exit": 0,
+    "negative_controls_caught": 39,
+    "negative_controls_total": 39,
+    "clause_reference_manifest": {
+      "path": "results/reference/rva23_host_oracle_p3/result.json",
+      "sha256": "bbe53476b75b1c79c30289f5e9f2f6c5690e97b58b2a2612878dc3ce99c830a0",
+      "clauses_verified": 60,
+      "design_build_id": "8042b443b5685b1908dbc779ddd1923269ed773a62903e07e7cffc6a852bfb88"
+    },
+    "controls": {
+      "m25_scalar_diel": {
+        "path": "results/controls/scalar_diel/p3/summary.json",
+        "sha256": "b5b181318ff53c0a7c8f91b5dd42259df85ad68812e723e7659d79c2d8e20a8e",
+        "design_build_id": "8042b443b5685b1908dbc779ddd1923269ed773a62903e07e7cffc6a852bfb88",
+        "caught": true,
+        "mutant_exit": 1,
+        "different_binary": true
+      },
+      "m53_hypervisor_vs_timer": {
+        "path": "results/controls/hypervisor_vs_timer/summary.json",
+        "sha256": "bc34bbf2c651a9bbd8225bfb761139a44b5ba7c4987801538e59c35a98736acc",
+        "design_build_id": "8042b443b5685b1908dbc779ddd1923269ed773a62903e07e7cffc6a852bfb88",
+        "mutants_caught": 5,
+        "mutants_total": 5
+      }
+    },
+    "unit_cases": {
+      "p1:alu.boundaries": {
+        "verdict": "PASS",
+        "checks": 361506,
+        "failures": 0,
+        "design_build_id": "aafc5725f2b2e04baa895d3efce76e1b8035400d79a63ab799bc6c54623e78a0",
+        "observed_exit": 0,
+        "result_sha256": "9bdfca718797e72a2a3ab3a4d516897481d6e0350cef544a16dcb5d8d7a356bd"
+      },
+      "p3:core.discovery": {
+        "verdict": "PASS",
+        "checks": 7,
+        "failures": 0,
+        "design_build_id": "8042b443b5685b1908dbc779ddd1923269ed773a62903e07e7cffc6a852bfb88",
+        "observed_exit": 0,
+        "result_sha256": "8bbf9e3994f006bb0bc6d9cad329c4552136f9ab7b3277d495ee39d305fcdf46"
+      },
+      "p3:decode.rv64im_reserved": {
+        "verdict": "PASS",
+        "checks": 2809,
+        "failures": 0,
+        "design_build_id": "8042b443b5685b1908dbc779ddd1923269ed773a62903e07e7cffc6a852bfb88",
+        "observed_exit": 0,
+        "result_sha256": "7962810c1690e8bfc48837e6d6c1b1c3fa8833789e7ef0928292f477441177fd"
+      },
+      "p3:hypervisor.csr_block": {
+        "verdict": "PASS",
+        "checks": 1409,
+        "failures": 0,
+        "design_build_id": "8042b443b5685b1908dbc779ddd1923269ed773a62903e07e7cffc6a852bfb88",
+        "observed_exit": 0,
+        "result_sha256": "348ff1928b6de831cc8ac7f5dc1b16ae1edfc403f4ee4d6b2cb4d0cfbe5c7236"
+      },
+      "p3:rva23.v085_mandatory_isa_diel": {
+        "verdict": "PASS",
+        "checks": 21,
+        "failures": 0,
+        "design_build_id": "8042b443b5685b1908dbc779ddd1923269ed773a62903e07e7cffc6a852bfb88",
+        "observed_exit": 0,
+        "result_sha256": "3c84630106c05870dec57676d6fe5bbc7289850b94569f07206e6f975e952395"
+      },
+      "p3:rva23.v086_cmo_mop_zicond_pma": {
+        "verdict": "PASS",
+        "checks": 11,
+        "failures": 0,
+        "design_build_id": "8042b443b5685b1908dbc779ddd1923269ed773a62903e07e7cffc6a852bfb88",
+        "observed_exit": 0,
+        "result_sha256": "2f685c0367b8f315a88be5519a9629e4740a5360c7c0479282cdcc7f22e39f1c"
+      },
+      "p3:rva23.v087_pointer_masking_vm": {
+        "verdict": "PASS",
+        "checks": 11,
+        "failures": 0,
+        "design_build_id": "8042b443b5685b1908dbc779ddd1923269ed773a62903e07e7cffc6a852bfb88",
+        "observed_exit": 0,
+        "result_sha256": "d9c4184306b8b0d44fc9b573c5767f5e2d2e9d839bb1ba986fa8679518901fcf"
+      },
+      "p3:rvv.integer_mask_permute": {
+        "verdict": "PASS",
+        "checks": 107049,
+        "failures": 0,
+        "design_build_id": "8042b443b5685b1908dbc779ddd1923269ed773a62903e07e7cffc6a852bfb88",
+        "observed_exit": 0,
+        "result_sha256": "765cff9d407fa53d2f9bb35f057b34a98645b4f9fb05c612d4db8a1c733dcb6c"
+      },
+      "p3:vrf.mapping_aliases": {
+        "verdict": "PASS",
+        "checks": 11,
+        "failures": 0,
+        "design_build_id": "8042b443b5685b1908dbc779ddd1923269ed773a62903e07e7cffc6a852bfb88",
+        "observed_exit": 0,
+        "result_sha256": "63e624766c690b6a31fca596510b569b40422d6a19e9a6df8e7cad47bcaf07d8"
+      }
+    }
+  },
+  "product_perf_f2_ics55": {
+    "pod_dirty_origin": {
+      "receipt_path": "results/reports/w26_pod_dirty_origin.json",
+      "receipt_sha256": "4ac593c2cd58c23ab70f0a5da082336af5de69b0eaeff3fd3163a615130981d6",
+      "verdict": "PASS",
+      "summary": {
+        "models": 3,
+        "origin_cases": 48,
+        "target_writes": 384,
+        "unique_target_beats": 384,
+        "dropped_writes": 0,
+        "shared_dma_controls": 24,
+        "mismatches": 0,
+        "dcls_faults": 0,
+        "transitions": 18,
+        "dirty_line_checks": 195,
+        "lost_stores": 0
+      }
+    },
+    "w4_std_prod_perf": {
+      "command": "CCACHE_DIR=/Users/flare/MosaicRV/build/.ccache OMP_NUM_THREADS=1 python3 -B scripts/run_w26_w4_perf.py --jobs 2",
+      "exit_code": 0,
+      "dmem_latency": 18,
+      "tma_slot_conservation_pct": 100.0,
+      "geomean_ipc_ratio_vs_a401b040": 1.145,
+      "geomean_ipc_delta_pct_vs_a401b040": 14.5,
+      "note": "CoreMark (-1.25%) and Dhrystone (-0.89%) vs w25.5-freeze-a401b040 originate from commit 065eb0d4 (already merged on master @ 65bdea06: 2-way SRAM BTB + 3-stage II=1 MUL), which simultaneously boosted ILP4 (+54.07%), FP-Vec (+23.45%), and general_stress (+5.72%) for +14.50% geomean IPC overall.",
+      "benchmarks": {
+        "coremark_perf_rva23": {
+          "timed_cycles": 132756,
+          "timed_instret": 307435,
+          "ipc": 2.31579,
+          "baseline_a401b040_cycles": 131102,
+          "baseline_a401b040_ipc": 2.34501,
+          "ipc_delta_pct_vs_a401b040": -1.25,
+          "spike_4word_signature_match": true
+        },
+        "dhrystone_rva23": {
+          "timed_cycles": 46411,
+          "timed_instret": 109820,
+          "ipc": 2.36625,
+          "baseline_a401b040_cycles": 45997,
+          "baseline_a401b040_ipc": 2.38755,
+          "ipc_delta_pct_vs_a401b040": -0.89,
+          "spike_4word_signature_match": true
+        },
+        "ilp4_matvec_rva23": {
+          "timed_cycles": 15068,
+          "timed_instret": 46706,
+          "ipc": 3.09968,
+          "baseline_a401b040_cycles": 23216,
+          "baseline_a401b040_ipc": 2.0118,
+          "ipc_delta_pct_vs_a401b040": 54.07,
+          "spike_4word_signature_match": true
+        },
+        "fp_vec_bench_rv64gcv": {
+          "timed_cycles": 23320,
+          "timed_instret": 23122,
+          "ipc": 0.991509,
+          "baseline_a401b040_cycles": 28789,
+          "baseline_a401b040_ipc": 0.803154,
+          "ipc_delta_pct_vs_a401b040": 23.45,
+          "spike_4word_signature_match": true
+        },
+        "general_stress_rv64gcv": {
+          "timed_cycles": 268129,
+          "timed_instret": 299328,
+          "ipc": 1.11636,
+          "baseline_a401b040_cycles": 283464,
+          "baseline_a401b040_ipc": 1.05596,
+          "ipc_delta_pct_vs_a401b040": 5.72,
+          "spike_4word_signature_match": true
+        }
+      }
+    },
+    "aws_f2_local_cosim": {
+      "scope": "Local Verilator CL co-simulation, HDK entrypoint/XDC/TCL unit test, and strict 4-field negative identity controls; no Vivado DCP/AFI build or FPGA hardware run.",
+      "test_hdk_exit": 0,
+      "profiles": {
+        "W4_STD_PROD": {
+          "profile_tag": "0x50524F44",
+          "git_sha": "0x9DB1DF72",
+          "hw_cfg_hash64": "0x5bb15599ff778996",
+          "sku_id": "0x01404004",
+          "sim_checks": "6/6 PASS",
+          "sim_neg_killed": "4/4 (exit 1 at REG_CL_GIT_SHA, HW_CFG_HASH64, REG_FEATURE_FLAGS, REG_SKU_ID)",
+          "commits": 494,
+          "cycles": 1471,
+          "axi_viol": 0
+        },
+        "W4_F2_BRINGUP": {
+          "profile_tag": "0x46324255",
+          "git_sha": "0x9DB1DF72",
+          "hw_cfg_hash64": "0x973884ab40498894",
+          "sku_id": "0x01413003",
+          "sim_checks": "6/6 PASS",
+          "sim_neg_killed": "4/4 (exit 1)",
+          "commits": 519,
+          "cycles": 1547,
+          "axi_viol": 0
+        },
+        "W4_POD_F2": {
+          "profile_tag": "0x57345044",
+          "git_sha": "0x9DB1DF72",
+          "hw_cfg_hash64": "0xe66267ed02327886",
+          "sku_id": "0x02423003",
+          "sim_checks": "7/7 PASS (SPLIT->FUSED W=4->LOCKSTEP+FAULT_INJ escaped_stores=0->FLR)",
+          "sim_neg_killed": "4/4 (exit 1)",
+          "commits": 490,
+          "cycles": 1829,
+          "axi_viol": 0
+        },
+        "W8_POD_F2": {
+          "profile_tag": "0x57385044",
+          "git_sha": "0x9DB1DF72",
+          "hw_cfg_hash64": "0xcff5c5a5a727ea35",
+          "sku_id": "0x02433003",
+          "sim_checks": "7/7 PASS (SPLIT->FUSED W=8->LOCKSTEP+FAULT_INJ escaped_stores=0->FLR)",
+          "sim_neg_killed": "4/4 (exit 1)",
+          "commits": 478,
+          "cycles": 1757,
+          "axi_viol": 0
+        }
+      }
+    },
+    "ics55_16macro_vendor_sram_sim": {
+      "command": "CCACHE_DIR=/Users/flare/MosaicRV/build/.ccache OMP_NUM_THREADS=1 bash products/w4_chimera_mpu/pnr/icsprout55_w4_prod/run_prod_tile_l0_16macro_sim.sh",
+      "vendor_sram_dir_present": true,
+      "vendor_sram_dir": "/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros",
+      "hard_sram_macros_instantiated": 116,
+      "elab_cfg_hash": "0x5bb15599ff778996",
+      "summary_path": "products/w4_chimera_mpu/pnr/icsprout55_w4_prod/prod_tile_l0_16macro_sim_summary.json",
+      "summary_sha256": "a568110c378a14bb9f53e2d5acd2ff84b39bd2368217c9b26f5e347a8ddae327",
+      "verdict": "PASS",
+      "cases": {
+        "kernel_cache_en1": {
+          "bit_exact_match": true,
+          "hard1_cycles": 1766,
+          "behav0_cycles": 1766,
+          "hard1_commits": 2874,
+          "behav0_commits": 2874,
+          "hard1_l0_hits": 630,
+          "hard1_l0_invs": 4
+        },
+        "kernel_cache_en0": {
+          "bit_exact_match": true,
+          "hard1_cycles": 2042,
+          "behav0_cycles": 2042,
+          "hard1_commits": 2890,
+          "behav0_commits": 2890,
+          "hard1_l0_hits": 0,
+          "hard1_l0_invs": 0
+        },
+        "coremark_rva23": {
+          "bit_exact_match": true,
+          "hard1_cycles": 166714,
+          "behav0_cycles": 166714,
+          "hard1_commits": 380578,
+          "behav0_commits": 380578,
+          "hard1_l0_hits": 4218,
+          "hard1_l0_invs": 1
+        }
+      }
+    }
+  },
+  "repo_governance_gates": {
+    "check_docs": "PASS (git_whitespace=PASS, claim_gate_checks=12, DOCS_DIFF=0)",
+    "check_records": "PASS (186 delivered packages, 271 registered cases, 8/8 record controls)",
+    "check_isolation": "PASS (11/11 isolation checks)",
+    "chimera_r01": "PASS (0 violations across 14 rtl/core/mosaic_chimera_*.sv files)"
+  },
+  "component_closure_reports": {
+    "track_2a_md": "results/reports/w26_track_a_clamp_closure.md",
+    "track_2a_json_sha256": "f9f5c660e7e4cb80c319d12f46d0dc35ef253ba9cc4b6aaff94b4e671f00d747",
+    "track_2b_md": "results/reports/w26_track_b_core_pod_closure.md",
+    "track_2b_json_sha256": "e2b703a78e235f81ab6713380e95d74a702debbaa3fa735e8ad89dacb3b6cc0b"
+  },
+  "residual_post_merge_tracks": [
+    {
+      "id": "POST-ICS55-FE-TIMING",
+      "area": "ICsprout55 55 nm Full-FE Physical Timing Closure",
+      "status": "OPEN (post-merge physical track)",
+      "details": "Pre-signoff OpenROAD GRT (estimated_lef_rc, NOT foundry signoff RCX/DRC/LVS) retains 166 negative setup endpoints in SS (1.08V/125C, WNS=-0.3236ns, TNS=-18.196ns; TT WNS=+4.772ns). Requires post-merge physical pipelining/floorplan closure and foundry signoff RCX/DRC/LVS."
+    },
+    {
+      "id": "POST-W8-CHIMERA-FE",
+      "area": "W8 Chimera 8-Wide Frontend & W8 Default Fusion Policy",
+      "status": "OPEN (post-merge roadmap)",
+      "details": "W8 Pod retains SPLIT-first scheduling (0.985x single-task fused geomean in w26_w8_recovery.md) as a server-class candidate; W8 Chimera 8-wide pack connection/fill and optional bridge metadata remain post-merge work."
+    },
+    {
+      "id": "POST-WCB-INTEGRATION",
+      "area": "Standalone WCB (rtl/core/mosaic_wcb.sv) & Track C Early-LSQ Integration",
+      "status": "OPEN (post-merge microarch track)",
+      "details": "rtl/core/mosaic_wcb.sv is verified standalone (9/9 SBY + 300,869 Verilator checks + 55nm PPA) on master @ 65bdea06, but is not yet wired into mosaic_core.sv st_fifo drain; Track C (w26-track-c-wip @ 26d4a98c) early-LSQ Dhrystone fix remains unmerged."
+    },
+    {
+      "id": "POST-F2-DCP-AFI",
+      "area": "AWS EC2 F2 Vivado DCP / AFI Cloud Build & Hardware Bring-Up",
+      "status": "OPEN (cloud FPGA track)",
+      "details": "All 4 AWS F2 CL profiles are verified via local Verilator co-sim, HDK CLI/XDC/TCL dry-run unit tests, and strict 4-field negative identity controls; cloud Vivado DCP synthesis, AFI registration, and on-board FPGA testing remain post-merge."
+    },
+    {
+      "id": "POST-PTW2-AMO-RETRY",
+      "area": "Two-Stage mosaic_ptw2.sv Svadu & Standalone AXI4 Core AMO Retry",
+      "status": "OPEN (post-merge enhancement)",
+      "details": "P1-CORE-03a closes single-stage Svadu CAS in mosaic_ptw.sv/mosaic_core.sv while two-stage hypervisor walks in mosaic_ptw2.sv remain Svade; P1-CORE-03b propagates EXOKAY/OKAY/SLVERR/DECERR in w4_chimera_mpu_axi4_bridge.sv without adding a core-side hardware retry loop on contended AWLOCK=1 OKAY."
+    }
+  ]
+}
