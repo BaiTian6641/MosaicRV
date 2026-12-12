@@ -147,8 +147,10 @@ def compute_pod_base_hash64(geom: dict, feat: dict) -> int:
         | ((2 & 0xFF) << 16)
         | flags
     )
+    # Mirrors w4_chimera_mpu_pkg::w4_compute_cfg_hash64 28-arg defaults (SKU_130NM=3)
+    w4 = ((128 & 0xFFFF) << 48) | ((16 & 0xFF) << 40)
     h = 0x57344D5043464731  # "W4MPCFG1"
-    for w in (w0, w1, w2, w3):
+    for w in (w0, w1, w2, w3, w4):
         h = _w4_mix64(h, w)
     return h
 

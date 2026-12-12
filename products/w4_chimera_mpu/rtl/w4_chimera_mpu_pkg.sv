@@ -320,7 +320,8 @@ package w4_chimera_mpu_pkg;
   endfunction
 
   // Canonical 64-bit hardware configuration hash covering SKU wire ID,
-  // elaborated core geometry, buffer depths, and ALL PROD feature flags.
+  // elaborated core geometry, buffer depths, ALL PROD feature flags, and
+  // predictor/Tile-L0/BTB/RAS implementation parameters (P1-VER-01).
   function automatic logic [63:0] w4_compute_cfg_hash64(
       input w4_sku_e     sku,
       input logic [7:0]  decode_w,
@@ -349,10 +350,17 @@ package w4_chimera_mpu_pkg;
       input bit          enable_w22_csrs,
       input bit          enable_aux6_rename,
       input bit          vec_compact_pipe128,
-      input bit          generate_unconv
+      input bit          generate_unconv,
+      input logic [1:0]  sync_pred_sram_cfg = 2'd2, // 0=off, 1=on, 2=SKU default
+      input logic [1:0]  enable_tile_l0_cfg = 2'd2, // 0=off, 1=on, 2=SKU default
+      input logic [15:0] btb_entries        = 16'd128,
+      input logic [7:0]  ras_entries        = 8'd16
   );
-    logic [63:0] w0, w1, w2, w3, h;
+    logic [63:0] w0, w1, w2, w3, w4, h;
+    logic        eff_sync_pred, eff_tile_l0;
     begin
+      eff_sync_pred = (sync_pred_sram_cfg == 2'd2) ? (sku == SKU_STD_PROD) : sync_pred_sram_cfg[0];
+      eff_tile_l0   = (enable_tile_l0_cfg == 2'd2) ? ((sku == SKU_STD_PROD) || generate_unconv) : enable_tile_l0_cfg[0];
       w0 = {W4_PRODUCT_ID, 13'd0, 3'(sku), decode_w, retire_w};
       w1 = {rob_n, prf_n, lq_n, sq_n, lsu_n, fpu_n};
       w2 = {vpu_lanes, idec_n, iq_n, l1i_sets, l1d_sets, br_ckpts};
@@ -360,11 +368,13 @@ package w4_chimera_mpu_pkg;
             8'd0,
             enable_chimera_vm_fetch, pmm_pmlen16_en, enable_pg16k, ztso_snoop_en,
             enable_w22_csrs, enable_aux6_rename, vec_compact_pipe128, generate_unconv};
+      w4 = {btb_entries, ras_entries, 38'd0, eff_tile_l0, eff_sync_pred};
       h = 64'h5734_4D50_4346_4731; // "W4MPCFG1"
       h = w4_mix64(h, w0);
       h = w4_mix64(h, w1);
       h = w4_mix64(h, w2);
       h = w4_mix64(h, w3);
+      h = w4_mix64(h, w4);
       w4_compute_cfg_hash64 = h;
     end
   endfunction

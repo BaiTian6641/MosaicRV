@@ -1988,7 +1988,7 @@ int main(int argc, char** argv) {
       id_exp.sku_enum_val ^= 1u;
       identity_only = true;
     } else if (arg == "--expect-prod-hash") {
-      id_exp.hw_cfg_hash64  = 0x75b80555d788dd1fULL;
+      id_exp.hw_cfg_hash64  = 0x5bb15599ff778996ULL;
       id_exp.sync_pred_sram = 1u;
       id_exp.cl_profile_id  = 0u;
       id_exp.cl_profile_tag = 0x50524F44u;

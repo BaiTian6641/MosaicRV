@@ -310,7 +310,11 @@ module w4_chimera_mpu_top #(
       ENABLE_W22_CSRS,
       ENABLE_AUX6_RENAME,
       VEC_COMPACT_PIPE128,
-      GENERATE_UNCONV
+      GENERATE_UNCONV,
+      {1'b0, SYNC_PRED_SRAM},
+      {1'b0, ENABLE_TILE_L0},
+      16'(mosaic_cfg_pkg::MOSAIC_BTB_ENTRIES),
+      8'(mosaic_cfg_pkg::MOSAIC_RAS_ENTRIES)
   );
   localparam bit CFG_HASH_MATCH = (EXPECTED_CFG_HASH == 64'd0) || (ELAB_CFG_HASH == EXPECTED_CFG_HASH);
 

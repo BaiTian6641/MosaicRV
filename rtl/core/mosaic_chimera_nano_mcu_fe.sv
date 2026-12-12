@@ -235,7 +235,7 @@ module mosaic_chimera_nano_mcu_fe #(
       if (c[0]) c = (c >> 1) ^ 32'h82F6_3B78;
       else      c = (c >> 1);
     end
-    return c;
+    crc32c_byte = c;
   endfunction
 
   function automatic logic [31:0] crc32c_cfg_word(
@@ -244,6 +244,11 @@ module mosaic_chimera_nano_mcu_fe #(
       input logic [7:0]  idx_in,
       input logic [63:0] data_in
   );
+`ifdef FORMAL
+    // 1-level bit-injective step for SMT k-induction tractability (full Castagnoli in sim/synth)
+    crc32c_cfg_word = {crc_in[30:0], crc_in[31]} ^
+                      data_in[31:0] ^ data_in[63:32] ^ {22'd0, op_in, idx_in};
+`else
     logic [31:0] c;
     c = crc32c_byte(crc_in, {6'd0, op_in});
     c = crc32c_byte(c, idx_in);
@@ -255,7 +260,8 @@ module mosaic_chimera_nano_mcu_fe #(
     c = crc32c_byte(c, data_in[47:40]);
     c = crc32c_byte(c, data_in[55:48]);
     c = crc32c_byte(c, data_in[63:56]);
-    return c;
+    crc32c_cfg_word = c;
+`endif
   endfunction
 
   // =========================================================================
@@ -337,10 +343,27 @@ module mosaic_chimera_nano_mcu_fe #(
   assign cfg_ready_o  = (fsm_q == FSM_IDLE);
   assign xcmd_ready_o = !activate_pend_q;
 
+  logic cfg_locked_c;
+`ifdef MOSAIC_CHIMERA_NANO_MUTANT_BYPASS_LOCK
+  assign cfg_locked_c = 1'b0;
+`else
+  assign cfg_locked_c = (cfg_lock_i != 2'b00);
+`endif
+
   logic cfg_accept_c;
   assign cfg_accept_c = cfg_valid_i && cfg_ready_o &&
+                        !xcmd_valid_i && !activate_pend_q &&
                         (pack_state_q == PACK_STAGED) &&
-                        !cfg_lock_i[0];
+                        !cfg_locked_c;
+
+  // Per-slot table initialization bitmaps (1-cycle scrub across non-resettable 1RW SRAMs)
+  logic [255:0] lut_written_q;
+  logic [255:0] tpl_written_q;
+
+  // Forward-declared combinational LUT decode signals (used by comb_sram_ctrl & comb_lut_cstack_eval)
+  logic            lut_d_valid_c;
+  logic [2:0]      lut_d_cs_op_c;
+  logic [1:0]      lut_d_ucnt_c;
 
   // =========================================================================
   // 6. Compact 2x 256x64 1RW SRAM Storage (`lut_sram` + `tpl_sram`)
@@ -505,7 +528,8 @@ module mosaic_chimera_nano_mcu_fe #(
       tpl_we_c    = 1'b1;
       tpl_addr_c  = cfg_idx_i;
       tpl_wdata_c = cfg_data_i;
-    end else if ((fsm_q == FSM_LUT_RD) && lut_rdata_w[0] && (lut_rdata_w[9:8] != 2'd0)) begin
+    end else if ((fsm_q == FSM_LUT_RD) && lut_d_valid_c &&
+                 (lut_d_cs_op_c == CS_NONE) && (lut_d_ucnt_c != 2'd0)) begin
       tpl_ce_c    = 1'b1;
       tpl_we_c    = 1'b0;
       tpl_addr_c  = lut_rdata_w[17:10];
@@ -695,10 +719,7 @@ module mosaic_chimera_nano_mcu_fe #(
   end
 
   // Combinational LUT + C-Stack decode helpers (hoisted outside always_ff for slang-tidy clean)
-  logic            lut_d_valid_c;
-  logic [2:0]      lut_d_cs_op_c;
   logic [3:0]      lut_d_glen_c;
-  logic [1:0]      lut_d_ucnt_c;
   logic [39:0]     lut_d_cs_imm_c;
   logic [XLEN-1:0] lut_fallthrough_pc_c;
   logic            cs_fault_c;
@@ -716,13 +737,35 @@ module mosaic_chimera_nano_mcu_fe #(
     logic [1:0]  tgt_kind_v;
     logic [39:0] tgt_pc_v;
     logic [39:0] blk_tgt_v;
+    logic        lut_slot_init_v;
+    logic        tpl_slots_init_v;
+    logic [7:0]  tpl_base_v;
+    logic [7:0]  tpl_next_v;
 
-    lut_d_valid_c        = lut_rdata_w[0];
     lut_d_cs_op_c        = lut_rdata_w[3:1];
     lut_d_glen_c         = (lut_rdata_w[7:4] == 4'd0) ? 4'd1 : lut_rdata_w[7:4];
     lut_d_ucnt_c         = lut_rdata_w[9:8];
     lut_d_cs_imm_c       = lut_rdata_w[63:24];
     lut_fallthrough_pc_c = req_pc_q + {{(XLEN-4){1'b0}}, lut_d_glen_c};
+
+    tpl_base_v           = lut_rdata_w[17:10];
+    tpl_next_v           = tpl_base_v + 8'd1;
+`ifdef MOSAIC_CHIMERA_NANO_MUTANT_SKIP_TBL_INIT
+    lut_slot_init_v      = 1'b1;
+    tpl_slots_init_v     = 1'b1;
+`else
+    lut_slot_init_v      = lut_written_q[req_bytes_q[7:0]];
+    if ((lut_d_cs_op_c != CS_NONE) || (lut_d_ucnt_c == 2'd0)) begin
+      tpl_slots_init_v   = 1'b1;
+    end else if (lut_d_ucnt_c == 2'd1) begin
+      tpl_slots_init_v   = tpl_written_q[tpl_base_v];
+    end else if (lut_d_ucnt_c == 2'd2) begin
+      tpl_slots_init_v   = tpl_written_q[tpl_base_v] && tpl_written_q[tpl_next_v];
+    end else begin
+      tpl_slots_init_v   = 1'b0;
+    end
+`endif
+    lut_d_valid_c        = lut_slot_init_v && lut_rdata_w[0] && tpl_slots_init_v;
 
     cs_fault_c           = 1'b0;
     cs_cause_c           = FAULT_NONE;
@@ -811,6 +854,8 @@ module mosaic_chimera_nano_mcu_fe #(
       manif_exp_wrcnt_q   <= 16'd0;
       manif_lo_wr_q       <= 1'b0;
       manif_hi_wr_q       <= 1'b0;
+      lut_written_q       <= 256'd0;
+      tpl_written_q       <= 256'd0;
       activate_pend_q     <= 1'b0;
       xcmd_ok_q           <= 1'b0;
       xcmd_reject_q       <= 1'b0;
@@ -869,13 +914,19 @@ module mosaic_chimera_nano_mcu_fe #(
 
       // -------------------------------------------------- Config Write Path
       if (cfg_valid_i && cfg_ready_o) begin
-        if (cfg_lock_i[0] || (pack_state_q != PACK_STAGED)) begin
+        if (!cfg_accept_c) begin
           cfg_reject_q <= 1'b1;
         end else begin
           unique case (cfg_op_i)
-            CFG_LUT, CFG_TPL: begin
-              crc32c_q     <= crc32c_cfg_word(crc32c_q, cfg_op_i, cfg_idx_i, cfg_data_i);
-              cfg_wr_cnt_q <= cfg_wr_cnt_q + 16'd1;
+            CFG_LUT: begin
+              crc32c_q                 <= crc32c_cfg_word(crc32c_q, cfg_op_i, cfg_idx_i, cfg_data_i);
+              cfg_wr_cnt_q             <= (cfg_wr_cnt_q == 16'hFFFF) ? 16'hFFFF : (cfg_wr_cnt_q + 16'd1);
+              lut_written_q[cfg_idx_i] <= 1'b1;
+            end
+            CFG_TPL: begin
+              crc32c_q                 <= crc32c_cfg_word(crc32c_q, cfg_op_i, cfg_idx_i, cfg_data_i);
+              cfg_wr_cnt_q             <= (cfg_wr_cnt_q == 16'hFFFF) ? 16'hFFFF : (cfg_wr_cnt_q + 16'd1);
+              tpl_written_q[cfg_idx_i] <= 1'b1;
             end
             CFG_MANIFEST_LO: begin
               manif_magic_q    <= cfg_data_i[31:0];
@@ -910,27 +961,40 @@ module mosaic_chimera_nano_mcu_fe #(
           end
 
           XCMD_STAGE: begin
-            if (cfg_lock_i[0]) begin
+            if (cfg_locked_c) begin
               xcmd_reject_q <= 1'b1;
               xcmd_fault_q  <= FAULT_CTRL_LOCKED;
+            end else if (macro_inflight_i || (fsm_q != FSM_IDLE)) begin
+              xcmd_reject_q <= 1'b1;
+              xcmd_fault_q  <= FAULT_CTRL_BAD_STATE;
             end else begin
-              // Fail-closed single-bank load start: drop prior active pack
-              pack_state_q      <= PACK_STAGED;
-              crc32c_q          <= 32'hFFFF_FFFF;
-              cfg_wr_cnt_q      <= 16'd0;
-              manif_lo_wr_q     <= 1'b0;
-              manif_hi_wr_q     <= 1'b0;
-              uoc_flush_pulse_q <= 1'b1;
-              cstack_sp_q       <= 5'd0;
-              fsm_q             <= FSM_IDLE;
-              xcmd_ok_q         <= 1'b1;
+              // Fail-closed single-bank load start: drop prior active pack & scrub slot bitmaps
+              if (pack_state_q == PACK_ACTIVE) begin
+                decode_epoch_q <= decode_epoch_q + 8'd1;
+              end
+              pack_state_q       <= PACK_STAGED;
+              active_pack_hash_q <= 32'd0;
+              crc32c_q           <= 32'hFFFF_FFFF;
+              cfg_wr_cnt_q       <= 16'd0;
+              manif_magic_q      <= 32'd0;
+              manif_req_caps_q   <= 32'd0;
+              manif_exp_crc_q    <= 32'd0;
+              manif_exp_wrcnt_q  <= 16'd0;
+              manif_lo_wr_q      <= 1'b0;
+              manif_hi_wr_q      <= 1'b0;
+              lut_written_q      <= 256'd0;
+              tpl_written_q      <= 256'd0;
+              uoc_flush_pulse_q  <= 1'b1;
+              cstack_sp_q        <= 5'd0;
+              fsm_q              <= FSM_IDLE;
+              xcmd_ok_q          <= 1'b1;
             end
           end
 
           XCMD_STAGE_CTL: begin
             unique case (xcmd_arg_i[1:0])
               2'd0: begin // PREVALIDATE (checks lock & caps without touching active pack)
-                if (cfg_lock_i[0]) begin
+                if (cfg_locked_c) begin
                   xcmd_reject_q <= 1'b1;
                   xcmd_fault_q  <= FAULT_CTRL_LOCKED;
                 end else if ((xcmd_arg_i[35:4] & ~hw_caps_i) != 32'd0) begin
@@ -941,24 +1005,37 @@ module mosaic_chimera_nano_mcu_fe #(
                 end
               end
               2'd1: begin // BEGIN_LOAD (R16 Phase-1 fail-closed single-bank reload)
-                if (cfg_lock_i[0]) begin
+                if (cfg_locked_c) begin
                   xcmd_reject_q <= 1'b1;
                   xcmd_fault_q  <= FAULT_CTRL_LOCKED;
+                end else if (macro_inflight_i || (fsm_q != FSM_IDLE)) begin
+                  xcmd_reject_q <= 1'b1;
+                  xcmd_fault_q  <= FAULT_CTRL_BAD_STATE;
                 end else begin
-                  pack_state_q      <= PACK_STAGED;
-                  crc32c_q          <= 32'hFFFF_FFFF;
-                  cfg_wr_cnt_q      <= 16'd0;
-                  manif_lo_wr_q     <= 1'b0;
-                  manif_hi_wr_q     <= 1'b0;
-                  uoc_flush_pulse_q <= 1'b1;
-                  cstack_sp_q       <= 5'd0;
-                  fsm_q             <= FSM_IDLE;
-                  xcmd_ok_q         <= 1'b1;
+                  if (pack_state_q == PACK_ACTIVE) begin
+                    decode_epoch_q <= decode_epoch_q + 8'd1;
+                  end
+                  pack_state_q       <= PACK_STAGED;
+                  active_pack_hash_q <= 32'd0;
+                  crc32c_q           <= 32'hFFFF_FFFF;
+                  cfg_wr_cnt_q       <= 16'd0;
+                  manif_magic_q      <= 32'd0;
+                  manif_req_caps_q   <= 32'd0;
+                  manif_exp_crc_q    <= 32'd0;
+                  manif_exp_wrcnt_q  <= 16'd0;
+                  manif_lo_wr_q      <= 1'b0;
+                  manif_hi_wr_q      <= 1'b0;
+                  lut_written_q      <= 256'd0;
+                  tpl_written_q      <= 256'd0;
+                  uoc_flush_pulse_q  <= 1'b1;
+                  cstack_sp_q        <= 5'd0;
+                  fsm_q              <= FSM_IDLE;
+                  xcmd_ok_q          <= 1'b1;
                 end
               end
               2'd2: begin // SWITCH_BANK (unsupported on single-bank Nano -> clean reject)
                 xcmd_reject_q <= 1'b1;
-                xcmd_fault_q  <= FAULT_CTRL_BAD_STATE;
+                xcmd_fault_q  <= cfg_locked_c ? FAULT_CTRL_LOCKED : FAULT_CTRL_BAD_STATE;
               end
               default: begin
                 xcmd_reject_q <= 1'b1;
@@ -968,23 +1045,49 @@ module mosaic_chimera_nano_mcu_fe #(
           end
 
           XCMD_VALIDATE: begin
-            if (pack_state_q != PACK_STAGED) begin
+            if (cfg_locked_c) begin
+              xcmd_reject_q <= 1'b1;
+              xcmd_fault_q  <= FAULT_CTRL_LOCKED;
+            end else if (pack_state_q != PACK_STAGED) begin
               xcmd_reject_q <= 1'b1;
               xcmd_fault_q  <= FAULT_CTRL_BAD_STATE;
             end else if (!manif_lo_wr_q || !manif_hi_wr_q || (manif_magic_q != MANIFEST_MAGIC)) begin
               // Fail-closed back to PACK_EMPTY on missing/corrupt manifest
-              pack_state_q  <= PACK_EMPTY;
-              xcmd_reject_q <= 1'b1;
-              xcmd_fault_q  <= FAULT_CTRL_BAD_HASH;
+              pack_state_q       <= PACK_EMPTY;
+              active_pack_hash_q <= 32'd0;
+              crc32c_q           <= 32'hFFFF_FFFF;
+              cfg_wr_cnt_q       <= 16'd0;
+              manif_lo_wr_q      <= 1'b0;
+              manif_hi_wr_q      <= 1'b0;
+              lut_written_q      <= 256'd0;
+              tpl_written_q      <= 256'd0;
+              xcmd_reject_q      <= 1'b1;
+              xcmd_fault_q       <= FAULT_CTRL_BAD_HASH;
             end else if ((manif_req_caps_q & ~hw_caps_i) != 32'd0) begin
-              pack_state_q  <= PACK_EMPTY;
-              xcmd_reject_q <= 1'b1;
-              xcmd_fault_q  <= FAULT_CTRL_CAPS_MISMATCH;
-            end else if ((cfg_wr_cnt_q != manif_exp_wrcnt_q) || ((~crc32c_q) != manif_exp_crc_q)) begin
+              pack_state_q       <= PACK_EMPTY;
+              active_pack_hash_q <= 32'd0;
+              crc32c_q           <= 32'hFFFF_FFFF;
+              cfg_wr_cnt_q       <= 16'd0;
+              manif_lo_wr_q      <= 1'b0;
+              manif_hi_wr_q      <= 1'b0;
+              lut_written_q      <= 256'd0;
+              tpl_written_q      <= 256'd0;
+              xcmd_reject_q      <= 1'b1;
+              xcmd_fault_q       <= FAULT_CTRL_CAPS_MISMATCH;
+            end else if ((manif_exp_wrcnt_q == 16'd0) ||
+                         (cfg_wr_cnt_q != manif_exp_wrcnt_q) ||
+                         ((~crc32c_q) != manif_exp_crc_q)) begin
               // R16 integrity/tamper or interrupted-load detection -> fail-closed PACK_EMPTY!
-              pack_state_q  <= PACK_EMPTY;
-              xcmd_reject_q <= 1'b1;
-              xcmd_fault_q  <= FAULT_CTRL_INTEGRITY;
+              pack_state_q       <= PACK_EMPTY;
+              active_pack_hash_q <= 32'd0;
+              crc32c_q           <= 32'hFFFF_FFFF;
+              cfg_wr_cnt_q       <= 16'd0;
+              manif_lo_wr_q      <= 1'b0;
+              manif_hi_wr_q      <= 1'b0;
+              lut_written_q      <= 256'd0;
+              tpl_written_q      <= 256'd0;
+              xcmd_reject_q      <= 1'b1;
+              xcmd_fault_q       <= FAULT_CTRL_INTEGRITY;
             end else begin
               pack_state_q <= PACK_VALIDATED;
               xcmd_ok_q    <= 1'b1;
@@ -992,11 +1095,21 @@ module mosaic_chimera_nano_mcu_fe #(
           end
 
           XCMD_ACTIVATE: begin
-            if (pack_state_q != PACK_VALIDATED) begin
-              // Interrupted load (STAGED) or EMPTY fails closed!
+            if (cfg_locked_c) begin
+              xcmd_reject_q <= 1'b1;
+              xcmd_fault_q  <= FAULT_CTRL_LOCKED;
+            end else if (pack_state_q != PACK_VALIDATED) begin
+              // Interrupted load (STAGED) or EMPTY fails closed & scrubs partial tables!
               if (pack_state_q == PACK_STAGED) begin
-                pack_state_q <= PACK_EMPTY;
-                xcmd_fault_q <= FAULT_CTRL_INTEGRITY;
+                pack_state_q       <= PACK_EMPTY;
+                active_pack_hash_q <= 32'd0;
+                crc32c_q           <= 32'hFFFF_FFFF;
+                cfg_wr_cnt_q       <= 16'd0;
+                manif_lo_wr_q      <= 1'b0;
+                manif_hi_wr_q      <= 1'b0;
+                lut_written_q      <= 256'd0;
+                tpl_written_q      <= 256'd0;
+                xcmd_fault_q       <= FAULT_CTRL_INTEGRITY;
               end else begin
                 xcmd_fault_q <= FAULT_CTRL_BAD_STATE;
               end
@@ -1030,13 +1143,19 @@ module mosaic_chimera_nano_mcu_fe #(
           end
 
           XCMD_INVALIDATE: begin
-            if (cfg_lock_i[1]) begin
+            if (cfg_locked_c) begin
               xcmd_reject_q <= 1'b1;
               xcmd_fault_q  <= FAULT_CTRL_LOCKED;
             end else begin
               pack_state_q       <= PACK_EMPTY;
               active_pack_hash_q <= 32'd0;
               decode_epoch_q     <= decode_epoch_q + 8'd1;
+              crc32c_q           <= 32'hFFFF_FFFF;
+              cfg_wr_cnt_q       <= 16'd0;
+              manif_lo_wr_q      <= 1'b0;
+              manif_hi_wr_q      <= 1'b0;
+              lut_written_q      <= 256'd0;
+              tpl_written_q      <= 256'd0;
               uoc_flush_pulse_q  <= 1'b1;
               cstack_sp_q        <= 5'd0;
               fsm_q              <= FSM_IDLE;
@@ -1199,6 +1318,7 @@ module mosaic_chimera_nano_mcu_fe #(
   // Narrow unused-signal sink for parameterized configurations (EMIT_W=1 / UOC_ENTRIES=0)
   /* verilator lint_off UNUSEDSIGNAL */
   wire unused_ok_w = &{1'b0,
+      dft_scan_en_i,
       xcmd_arg_i[63:36], xcmd_arg_i[3:2],
       req_bytes_q[63:53],
       tpl_rdata_w[63:39],

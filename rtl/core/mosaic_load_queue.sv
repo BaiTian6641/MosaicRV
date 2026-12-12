@@ -152,7 +152,10 @@ module mosaic_load_queue #(
   localparam int unsigned DW_W         = XLEN - 3;
   localparam int unsigned HALF_DW_W    = DW_W - 1;
   localparam int unsigned AGE_TAG_W    = (ROB_INDEX_W > ROB_GEN_W) ? ROB_INDEX_W : ROB_GEN_W;
-  localparam int unsigned LANE_SRC_W   = AGE_TAG_W + UOP_INDEX_W;
+  // P0-CORE-02: Include 1-bit `snap_auth` (store already committed/retired from
+  // ROB at STLF capture) so ROB-age comparisons remain exact across full ROB
+  // wrap-around and slot reuse.
+  localparam int unsigned LANE_SRC_W   = 1 + AGE_TAG_W + UOP_INDEX_W;
 
   // Compact muxed per-byte forwarding-source age vector (`8 x 9b = 72b` on 64-ROB,
   // `8 x 10b = 80b` on 128-ROB; replaces 8x16b = 128b per-lane bloat while keeping
@@ -906,7 +909,9 @@ module mosaic_load_queue #(
       sq_gen_c[j]       = sq_entry_pay_i[j*SQ_ENTRY_W+SQ_OFF_ID+UOP_INDEX_W +: ROB_GEN_W];
       sq_uop_c[j]       = sq_entry_pay_i[j*SQ_ENTRY_W+SQ_OFF_ID +: UOP_INDEX_W];
       sq_dist_c[j]      = lq_rob_dist(sq_ridx_c[j]);
-      sq_lane_src_c[j]  = {use_rob_age_i ? AGE_TAG_W'(sq_ridx_c[j]) : AGE_TAG_W'(sq_gen_c[j]), sq_uop_c[j]};
+      sq_lane_src_c[j]  = {(use_rob_age_i && (SQ_CNT_W'(j) < sq_auth_cnt_i)),
+                           use_rob_age_i ? AGE_TAG_W'(sq_ridx_c[j]) : AGE_TAG_W'(sq_gen_c[j]),
+                           sq_uop_c[j]};
 
       raw_m_v          = lq_access_masks(ea_v[2:0], sq_size_c[j], &dw_v);
       sq_raw_mask_c[j] = raw_m_v;
@@ -1334,16 +1339,45 @@ module mosaic_load_queue #(
         ov_load_m_v = 8'({ov_hi_v, ov_lo_v} >> alloc_desc_q[p].ea[2:0]);
 `endif
         for (int unsigned lb = 0; lb < BYTES; lb++) begin
-          logic [LANE_SRC_W-1:0] snap_tag_v;
-          logic [ROB_OCC_W-1:0]  snap_dist_v;
-          logic                  snap_older_b;
-          snap_tag_v  = fwd_src_q[p][lb*LANE_SRC_W +: LANE_SRC_W];
-          snap_dist_v = lq_rob_dist(snap_tag_v[UOP_INDEX_W +: ROB_INDEX_W]);
+          logic [LANE_SRC_W-1:0]  snap_tag_v;
+          logic                   snap_auth_v, snap_post_ret_v, snap_retired_v, snp_is_auth_v;
+          logic [ROB_OCC_W-1:0]   snap_dist_v;
+          logic [UOP_INDEX_W-1:0] snap_uop_v;
+          logic                   snap_older_b;
+          snap_tag_v      = fwd_src_q[p][lb*LANE_SRC_W +: LANE_SRC_W];
+          snap_auth_v     = snap_tag_v[LANE_SRC_W-1];
+          snap_uop_v      = snap_tag_v[UOP_INDEX_W-1:0];
+          snap_dist_v     = lq_rob_dist(snap_tag_v[UOP_INDEX_W +: ROB_INDEX_W]);
+          snp_is_auth_v   = (SQ_CNT_W'(snp_j[k]) < sq_auth_cnt_i);
+          snap_post_ret_v = 1'b0;
+          snap_retired_v  = 1'b0;
+          snap_older_b    = 1'b0;
           if (use_rob_age_i) begin
-            snap_older_b = {snap_dist_v, snap_tag_v[UOP_INDEX_W-1:0]} < {snp_dist[k], snp_uop[k]};
+`ifdef MOSAIC_LQ_MUTANT_ROB_AGE_WRAP
+            // Negative control: raw circular distance without retirement / wrap tracking
+            snap_older_b = {snap_dist_v, snap_uop_v} < {snp_dist[k], snp_uop[k]};
+`else
+            // P0-CORE-02: A forwarding store older than load `p` either was
+            // already retired from ROB at STLF capture (`snap_auth_v`), or
+            // retired afterward as `pflush_head_i` passed its `rob_index`
+            // (causing circular `snap_dist_v` to jump strictly past `lq_dist_c[p]`).
+            snap_post_ret_v = (snap_dist_v > lq_dist_c[p]) ||
+                              ((snap_dist_v == lq_dist_c[p]) &&
+                               (snap_uop_v >= alloc_desc_q[p].id.uop_index));
+            snap_retired_v  = snap_auth_v || snap_post_ret_v;
+            if (snap_retired_v) begin
+              // Retired source is strictly older than any uncommitted store
+              // (and conservatively forces replay if snoop store is also marked auth).
+              snap_older_b = 1'b1;
+            end else if (snp_is_auth_v) begin
+              snap_older_b = 1'b0;
+            end else begin
+              snap_older_b = {snap_dist_v, snap_uop_v} < {snp_dist[k], snp_uop[k]};
+            end
+`endif
           end else begin
             snap_older_b = older(snap_tag_v[UOP_INDEX_W +: ROB_GEN_W], snp_gen[k],
-                                 snap_tag_v[UOP_INDEX_W-1:0], snp_uop[k]);
+                                 snap_uop_v, snp_uop[k]);
           end
           if (ov_load_m_v[lb] && (!fwd_m_v[lb] || snap_older_b)) begin
             slot_viol_v = 1'b1;
