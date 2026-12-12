@@ -587,10 +587,13 @@ struct W2Harness {
   std::deque<ImRsp> im_q;
   std::deque<DmRsp> dm_q;
   uint64_t warm_clk_native_on = 0;
+  bool quiet_native_fetch = false;
+  unsigned guest_x1_hits = 0;
+  unsigned guest_x2_hits = 0;
 
   void step() {
     dut.clk_i = 0;
-    dut.imem_req_ready_i = (im_q.size() < 4U) ? 1 : 0;
+    dut.imem_req_ready_i = (!quiet_native_fetch && im_q.size() < 4U) ? 1 : 0;
     dut.dmem_req_ready_i = (dm_q.size() < 4U) ? 1 : 0;
     if (!im_q.empty()) {
       dut.imem_rsp_valid_i = 1;
@@ -633,6 +636,19 @@ struct W2Harness {
 
     dut.clk_i = 1;
     dut.eval();
+    if (quiet_native_fetch && dut.chim_mode_key_i) {
+      for (int lane = 0; lane < 2; ++lane) {
+        if (!((dut.rvfi_valid_o >> lane) & 1U)) continue;
+        if (!((dut.rvfi_rd_we_o >> lane) & 1U)) continue;
+        const uint64_t pc = uint64_t(dut.rvfi_pc_o[2 * lane]) |
+                            (uint64_t(dut.rvfi_pc_o[2 * lane + 1]) << 32);
+        const unsigned rd = (dut.rvfi_rd_addr_o >> (lane * 5)) & 0x1FU;
+        const uint64_t val = uint64_t(dut.rvfi_rd_wdata_o[2 * lane]) |
+                             (uint64_t(dut.rvfi_rd_wdata_o[2 * lane + 1]) << 32);
+        if (pc == 0x1000ULL && rd == 1 && val == 1ULL) ++guest_x1_hits;
+        if (pc == 0x1000ULL && rd == 2 && val == 2ULL) ++guest_x2_hits;
+      }
+    }
     ++cyc;
 
     if (im_rsp && !im_q.empty()) im_q.pop_front();
@@ -658,13 +674,13 @@ struct W2Harness {
     dut.fe_bpu_en_i = 1; dut.fe_fast_fetch_en_i = 1;
     dut.irq_msip_i = 0; dut.irq_mtip_i = 0; dut.irq_meip_i = 0; dut.irq_seip_i = 0;
     dut.mtime_i = 0;
-    dut.chim_mode_key_i = 0; dut.chim_hw_caps_i = 0xFF; dut.chim_cfg_lock_i = 0;
+    dut.chim_mode_key_i = quiet_native_fetch ? 1 : 0; dut.chim_hw_caps_i = 0xFF; dut.chim_cfg_lock_i = 0;
     dut.chim_cfg_valid_i = 0; dut.chim_xcmd_valid_i = 0; dut.chim_guest_valid_i = 0;
     dut.chim_branch_cond_i = 0; dut.chim_cstack_flush_i = 0; dut.chim_linmem_chk_v_i = 0;
     im_q.clear(); dm_q.clear();
     for (int i = 0; i < 6; ++i) step();
     dut.rst_ni = 1;
-    for (int i = 0; i < 4; ++i) step();
+    for (int i = 0; i < (quiet_native_fetch ? 2 : 4); ++i) step();
   }
 
   void send_xcmd(uint8_t op, uint64_t arg = 0) {
@@ -778,9 +794,13 @@ int main(int argc, char** argv) {
               double(h.dut.commit_ctr_o) / double(w2_cycles ? w2_cycles : 1));
 
   // T3.3: Side-by-side Chimera-Nano (EMIT_W=2, UOC=32) warm UOC hit + live injection into mosaic_core
-  h.reset(); // Fresh non-WFI core ready to accept chimera_inj_* from Chimera-Nano!
-  h.dut.chim_mode_key_i = 0;
+  h.quiet_native_fetch = true;
+  h.guest_x1_hits = 0;
+  h.guest_x2_hits = 0;
+  h.reset(); // Fresh non-WFI core with native fetch held off during pack load & guest injection
+  h.dut.chim_mode_key_i = 1;
   h.send_xcmd(7, 1); // BEGIN_LOAD
+  CHECK(h.dut.chim_xcmd_ok_o == 1, "W2-MCU Chimera-Nano BEGIN_LOAD accepted cleanly");
   uint64_t lut_2w = make_lut(true, 0, 1, 2, 0); // 2-uop fused guest opcode!
   uint64_t tpl0   = make_tpl(enc_i(1, 0, 0, 1, 0x13));
   uint64_t tpl1   = make_tpl(enc_i(2, 0, 0, 2, 0x13));
@@ -791,7 +811,7 @@ int main(int argc, char** argv) {
   h.send_cfg(2, 0, (0x01ULL << 32) | 0x43484D33ULL);
   h.send_cfg(3, 0, (3ULL << 32) | uint64_t(~crc));
   h.send_xcmd(2, 0);
-  h.dut.chim_mode_key_i = 1; // Hold core native fetch idle during activate + guest injection
+  CHECK(h.dut.chim_xcmd_ok_o == 1, "W2-MCU Chimera-Nano VALIDATE accepted cleanly");
   h.send_xcmd(3, 0);
   for (int t = 0; t < 40 && !h.dut.chim_active_o; ++t) h.step();
   CHECK(h.dut.chim_active_o == 1, "W2-MCU Chimera-Nano (EMIT_W=2, UOC=32) signed pack active");
@@ -808,6 +828,8 @@ int main(int argc, char** argv) {
   }
   CHECK(h.dut.chim_pmu_uoc_hits_o >= 1,
         "W2-MCU Chimera-Nano 32-entry warm UOC records hit on repeat PC (pmu_uoc_hits>=1)");
+  CHECK(h.guest_x1_hits == 2 && h.guest_x2_hits == 2,
+        "W2-MCU cold+hot 2-uop op 0x55 retires BOTH x1=1 (2x) and x2=2 (2x) via RVFI");
 
   std::printf("RESULT: %d passed, %d failed\n", g_pass, g_fail);
   return (g_fail == 0) ? 0 : 1;

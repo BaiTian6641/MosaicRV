@@ -569,7 +569,11 @@ module mosaic_chimera_uop_cache #(
     end
 
     // Pack refill header & lane words before data SRAM instantiation
-    logic [UOP_W-1:0]     rf_lane_w_c [0:3];
+    localparam int unsigned LANE_STORE_N = (EMIT_W < 4) ? 4 : EMIT_W;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [UOP_W-1:0]     rf_lane_w_c [0:LANE_STORE_N-1];
+    logic [UOP_W-1:0]     hit_lane_w  [0:LANE_STORE_N-1];
+    /* verilator lint_on UNUSEDSIGNAL */
     logic [HDR_EXT_W-1:0] rf_hdr_c;
 
     // Unpack Hit Superblock + Optional SYNC_UOC_RD 2-Stage Sync-SRAM Pipeline + Live I08 Guard
@@ -678,6 +682,30 @@ module mosaic_chimera_uop_cache #(
             assign hit_lane2_w       = s2_l2_q;
             assign hit_lane3_w       = s2_l3_q;
         end
+
+        if (EMIT_W > 4) begin : g_behav_uoc_hi_lanes
+            for (genvar gl = 4; gl < EMIT_W; gl = gl + 1) begin : g_hi_lane
+                (* ram_style = "block" *) logic [UOP_W-1:0] lane_hi_mem_q [0:EFF_WAYS*SETS-1];
+
+                always_ff @(posedge clk_i) begin : ff_behav_uoc_hi_sram_wr
+                    if (do_rf_we_c) begin
+                        lane_hi_mem_q[rf_slot_c] <= rf_lane_w_c[gl];
+                    end
+                end
+
+                if (!SYNC_UOC_RD) begin : g_hi_comb_rd
+                    assign hit_lane_w[gl] = any_hit_c ? lane_hi_mem_q[hit_slot_c] : {UOP_W{1'b0}};
+                end else begin : g_hi_sync_rd
+                    logic [UOP_W-1:0] s2_lhi_q;
+                    always_ff @(posedge clk_i) begin : ff_sync_uoc_hi_data
+                        if (any_hit_c && !lk_hold_i) begin
+                            s2_lhi_q <= lane_hi_mem_q[hit_slot_c];
+                        end
+                    end
+                    assign hit_lane_w[gl] = s2_lhi_q;
+                end
+            end
+        end
     end else begin : g_ics55_uoc_sram
         // Official 8x `ics55_ecos_sram_256x128_m4` (2-bank x 4-slice 512-entry) hard SRAM binding
         localparam int unsigned HARD_DATA_W = HDR_EXT_W + 4 * UOP_W;
@@ -738,6 +766,11 @@ module mosaic_chimera_uop_cache #(
         assign s2_lk_valid_c     = s2_lk_v_q;
         assign {hit_hdr_w, hit_lane3_w, hit_lane2_w, hit_lane1_w, hit_lane0_w} = sram_rdata_w;
     end
+
+    assign hit_lane_w[0] = hit_lane0_w;
+    assign hit_lane_w[1] = hit_lane1_w;
+    assign hit_lane_w[2] = hit_lane2_w;
+    assign hit_lane_w[3] = hit_lane3_w;
 
     // Parallel 8-bit carry-select fallthrough PC pre-compute (decoupled from late SRAM Q -> OOB path!)
     logic [6:0]  raw_gbytes_c;
@@ -846,13 +879,7 @@ module mosaic_chimera_uop_cache #(
         oob_cmp_v             = 1'b0;
 
         for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
-            case (k)
-                0:       u_v = hit_lane0_w;
-                1:       u_v = hit_lane1_w;
-                2:       u_v = hit_lane2_w;
-                3:       u_v = hit_lane3_w;
-                default: u_v = '0;
-            endcase
+            u_v                    = hit_lane_w[k];
             imm32_v                = u_v[0 +: 32];
             lane_imm32_v[k*32 +: 32] = imm32_v;
             is_lm_v         = u_v[38];
@@ -929,7 +956,7 @@ module mosaic_chimera_uop_cache #(
         logic [5:0] pk_rs3_v;
         logic [5:0] pk_rd_v;
         logic [5:0] pk_rs2_v;
-        for (int unsigned k = 0; k < 4; k = k + 1) begin
+        for (int unsigned k = 0; k < LANE_STORE_N; k = k + 1) begin
             if (k < EMIT_W) begin
                 if (rf_is_guard49_c[k]) begin
                     pk_rs3_v = {1'b1, rf_uop_imm_i[k*64 + 44 +: 5]};
@@ -1147,8 +1174,9 @@ module mosaic_chimera_uop_cache #(
     assign f_ctx_va_hi_o        = ctx_va_hi_q[act_b_c];
     assign f_valid_any_o        = |valid_q;
     assign f_raw_uop_v_o        = raw_uop_v_c;
-    assign f_hit_imm32_o        = {hit_lane3_w[31:0], hit_lane2_w[31:0],
-                                   hit_lane1_w[31:0], hit_lane0_w[31:0]};
+    for (genvar gf = 0; gf < EMIT_W; gf = gf + 1) begin : g_f_hit_imm32
+        assign f_hit_imm32_o[gf*32 +: 32] = hit_lane_w[gf][31:0];
+    end
     assign f_rf_way_o           = rf_way_c;
     assign f_tag_sram_re_o      = tag_sram_re_c;
     assign f_valid_vec_o        = valid_q;

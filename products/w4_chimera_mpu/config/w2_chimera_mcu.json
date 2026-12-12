@@ -27,7 +27,10 @@
   "microarchitecture": {
     "core_module": "mosaic_core",
     "geometry_profile": "p2",
+    "manifest_sku": "W2_CHIMERA_MCU",
+    "manifest_generator": "products/w4_chimera_mpu/scripts/gen_product_manifest.py --sku W2_CHIMERA_MCU",
     "decode_width": 2,
+    "idec_queue_entries": 16,
     "rename_width": 2,
     "dispatch_width": 2,
     "retire_width": 2,

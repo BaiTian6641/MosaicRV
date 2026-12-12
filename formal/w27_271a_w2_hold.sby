@@ -1,0 +1,46 @@
+[tasks]
+bmc
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 14
+cover: mode cover
+cover: depth 14
+
+[engines]
+smtbmc z3
+
+[script]
+--pycode-begin--
+import os
+output("plugin -i " + os.environ.get("YOSYS_SLANG_SO", "slang"))
+--pycode-end--
+read_slang --single-unit -I. --top w27_271a_w2_hold mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_decoder.sv w2_chimera_mcu_top.sv w27_271a_w2_hold.sv
+prep -flatten -top w27_271a_w2_hold
+async2sync
+
+[files]
+rtl/core/mosaic_pkg.sv
+rtl/core/mosaic_uop_pkg.sv
+rtl/core/mosaic_decoder.sv
+products/w4_chimera_mpu/rtl/w2_chimera_mcu_top.sv
+formal/w27_271a_w2_hold.sv
+
+[file mosaic_cfg_pkg.svh]
+--pycode-begin--
+import subprocess, sys, tempfile, pathlib
+with tempfile.TemporaryDirectory() as td:
+    subprocess.run([sys.executable, "-B", "tools/gen_manifest.py", "--profile", "p2", "--out", td],
+                   check=True, stdout=subprocess.DEVNULL)
+    output((pathlib.Path(td) / "rtl" / "mosaic_cfg_pkg.svh").read_text())
+--pycode-end--
+
+[file mosaic_id_pkg.svh]
+--pycode-begin--
+import subprocess, sys, tempfile, pathlib
+with tempfile.TemporaryDirectory() as td:
+    subprocess.run([sys.executable, "-B", "tools/gen_manifest.py", "--profile", "p2", "--out", td],
+                   check=True, stdout=subprocess.DEVNULL)
+    output((pathlib.Path(td) / "rtl" / "mosaic_id_pkg.svh").read_text())
+--pycode-end--

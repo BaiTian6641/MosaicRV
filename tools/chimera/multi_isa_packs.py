@@ -994,8 +994,10 @@ def build_aarch64_v82a_v1_dict() -> Dict[str, Any]:
         {"opcode": "0x5A", "name": "a64_clz_w",  "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_dp_misc", "template": "T_A64_CLZ_W",  "category": "a64_bit"},
         {"opcode": "0x9B", "name": "a64_mul_x",  "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_dp_misc", "template": "T_A64_MUL_X",  "category": "a64_mul"},
         {"opcode": "0x1B", "name": "a64_mul_w",  "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_dp_misc", "template": "T_A64_MUL_W",  "category": "a64_mul"},
-        {"opcode": "0x14", "name": "a64_b_fwd",  "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_b_uncond", "template": "T_A64_B", "category": "a64_br"},
-        {"opcode": "0x17", "name": "a64_b_bwd",  "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_b_uncond", "template": "T_A64_B", "category": "a64_br"},
+        {"opcode": "0x14", "name": "a64_b_fwd",    "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_b_uncond", "template": "T_A64_B", "category": "a64_br"},
+        {"opcode": "0x15", "name": "a64_b_fwd_hi", "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_b_uncond", "template": "T_A64_B", "category": "a64_br"},
+        {"opcode": "0x16", "name": "a64_b_bwd_hi", "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_b_uncond", "template": "T_A64_B", "category": "a64_br"},
+        {"opcode": "0x17", "name": "a64_b_bwd",    "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_b_uncond", "template": "T_A64_B", "category": "a64_br"},
         {"opcode": "0x54", "name": "a64_b_cond", "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_b_cond",   "template": "T_A64_B_EQ", "category": "a64_br"},
         {"opcode": "0xB4", "name": "a64_cbz_x",  "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_cbz",      "template": "T_A64_CBZ", "category": "a64_br"},
         {"opcode": "0xB5", "name": "a64_cbnz_x", "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_cbz",      "template": "T_A64_CBNZ", "category": "a64_br"},
@@ -1032,6 +1034,8 @@ def build_aarch64_v82a_v1_dict() -> Dict[str, Any]:
                 "ADD_SUB_REG_IMM_64X_32W_ZEXT": "HW_DIRECT (fixes 8B020020 & 91000420)",
                 "SP_VS_XZR_ENCODING_31": "HW_DIRECT",
                 "NZCV_AUX6_BCOND_CSEL_CBZ": "HW_DIRECT",
+                "B_UNCOND_IMM26": "HW_DIRECT (opcodes 0x14..0x17, full signed 26-bit word offset: [-128 MiB, +128 MiB - 4])",
+                "BL_IMM26": "UNMAPPED_TRAP (opcodes 0x94..0x97 fail-closed mcause=2 in aarch64_v82a_v1; supported in aarch64_omni_v2)",
                 "LDR_STR_64X_32W_ZEXT": "HW_DIRECT",
                 "LDAR_STLR_LDAXR_CAS_LSE": "HW_DIRECT (Zalasr + Zacas)",
                 "STLXR_EXCLUSIVE_STATUS": "SW_ASSIST (cause=22 exclusive monitor)",
@@ -1401,6 +1405,32 @@ def run_self_test(*, write_packs: bool = True, emit_headers_dir: Optional[Path] 
             f0 = dec["f0"]
             got_regs = (f0 & 0x3F, (f0 >> 8) & 0x3F, (f0 >> 16) & 0x3F)
             assert got_regs == exp_regs, f"A64 '{asm_s}' reg slots {got_regs} != {exp_regs}"
+
+    # W27 P1-A64-01: Full B imm26 [-128 MiB, +128 MiB - 4] quadrant boundaries (0x14..0x17)
+    # including Astra 16 MiB stride 5-block back-edge 0x16FFFFFE (-64 MiB - 8), plus unmapped BL reject.
+    a64_br_cases = [
+        (0x14000001, 4),                  # 0x14 min nonzero forward (+4 B)
+        (0x14FFFFFF, 0x03FFFFFC),         # 0x14 max (+64 MiB - 4)
+        (0x15000000, 0x04000000),         # 0x15 min (+64 MiB)
+        (0x15FFFFFF, 0x07FFFFFC),         # 0x15 max (+128 MiB - 4)
+        (0x16000000, -0x08000000),        # 0x16 min (-128 MiB)
+        (0x16FFFFFE, -0x04000008),        # 0x16 16 MiB stride 5-block back-edge (-64 MiB - 8)
+        (0x16FFFFFF, -0x04000004),        # 0x16 max (-64 MiB - 4)
+        (0x17000000, -0x04000000),        # 0x17 min (-64 MiB)
+        (0x17FFFFFF, -4),                 # 0x17 max (-4 B)
+    ]
+    for insn_word, exp_off in a64_br_cases:
+        dec = simulate_hw_decode(a64_raw, cp_a64, insn_word.to_bytes(4, "little"), 0x0B)
+        assert dec["status"] == "accept" and dec["tpl_name"] == "T_A64_B" and dec["insn_len"] == 4, (
+            f"A64 B 0x{insn_word:08x} failed decode: {dec}"
+        )
+        assert dec["f1"] == (exp_off & MASK64), (
+            f"A64 B 0x{insn_word:08x} offset 0x{dec['f1']:016x} != 0x{exp_off & MASK64:016x}"
+        )
+    for bl_word in (0x94000001, 0x95000000, 0x96FFFFFE, 0x97FFFFFF):
+        assert simulate_hw_decode(a64_raw, cp_a64, bl_word.to_bytes(4, "little"), 0x0B)["status"] == "reject", (
+            f"A64 unmapped BL 0x{bl_word:08x} should fail-closed reject"
+        )
 
     return {
         "x86_64_modern_v1": {

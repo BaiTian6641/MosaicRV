@@ -22,6 +22,8 @@
       "ADD_SUB_REG_IMM_64X_32W_ZEXT": "HW_DIRECT (fixes 8B020020 & 91000420)",
       "SP_VS_XZR_ENCODING_31": "HW_DIRECT",
       "NZCV_AUX6_BCOND_CSEL_CBZ": "HW_DIRECT",
+      "B_UNCOND_IMM26": "HW_DIRECT (opcodes 0x14..0x17, full signed 26-bit word offset: [-128 MiB, +128 MiB - 4])",
+      "BL_IMM26": "UNMAPPED_TRAP (opcodes 0x94..0x97 fail-closed mcause=2 in aarch64_v82a_v1; supported in aarch64_omni_v2)",
       "LDR_STR_64X_32W_ZEXT": "HW_DIRECT",
       "LDAR_STLR_LDAXR_CAS_LSE": "HW_DIRECT (Zalasr + Zacas)",
       "STLXR_EXCLUSIVE_STATUS": "SW_ASSIST (cause=22 exclusive monitor)",
@@ -349,6 +351,24 @@
       {
         "opcode": "0x14",
         "name": "a64_b_fwd",
+        "delegate_tier": "parsevm",
+        "insn_len": 4,
+        "parse_entry": "p_b_uncond",
+        "template": "T_A64_B",
+        "category": "a64_br"
+      },
+      {
+        "opcode": "0x15",
+        "name": "a64_b_fwd_hi",
+        "delegate_tier": "parsevm",
+        "insn_len": 4,
+        "parse_entry": "p_b_uncond",
+        "template": "T_A64_B",
+        "category": "a64_br"
+      },
+      {
+        "opcode": "0x16",
+        "name": "a64_b_bwd_hi",
         "delegate_tier": "parsevm",
         "insn_len": 4,
         "parse_entry": "p_b_uncond",
@@ -3463,8 +3483,8 @@
   },
   "signature": {
     "algorithm": "sha256+crc32",
-    "pack_hash": "0x20c282a6",
-    "crc32": "0x0b560340",
-    "sha256": "a682c220d4fe53153e96716a77dbae113697d48969440c3a94e32ae3f5a46a7a"
+    "pack_hash": "0x74b1ea0d",
+    "crc32": "0x300a257b",
+    "sha256": "0deab174cc78dfdadaec54088c66c5d785905dcdd6e280a6adec336b8ed2ce95"
   }
 }

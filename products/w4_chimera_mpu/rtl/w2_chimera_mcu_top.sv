@@ -199,6 +199,7 @@ module w2_chimera_mcu_top #(
   assign product_id_o = W2_MCU_PRODUCT_ID;
 
   assign w2_geom_match_o =
+      (mosaic_cfg_pkg::MOSAIC_DECODE_WIDTH   >= 2) &&
       (mosaic_cfg_pkg::MOSAIC_RENAME_WIDTH   == 2) &&
       (mosaic_cfg_pkg::MOSAIC_DISPATCH_WIDTH == 2) &&
       (mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES    == 64) &&
@@ -247,6 +248,10 @@ module w2_chimera_mcu_top #(
   logic [31:0] nano_pack_hash_w, nano_crc_live_w, nano_uoc_misses_w;
   logic [15:0] nano_wr_cnt_w;
   logic        core_inj_ready_w;
+  logic        nano_emit_ready_c;
+  logic        nano_hold_busy_c;
+  logic [31:0] dec1_insn_c;
+  logic [31:0] core_fe_br_mispred_ctr_w;
 
   mosaic_chimera_nano_mcu_fe #(
       .XLEN                 (XLEN),
@@ -263,7 +268,7 @@ module w2_chimera_mcu_top #(
       .mode_key_i           (chim_mode_key_i),
       .hw_caps_i            (chim_hw_caps_i),
       .cfg_lock_i           (chim_cfg_lock_i),
-      .macro_inflight_i     (inflight_busy_o && !wfi_halt_o),
+      .macro_inflight_i     ((inflight_busy_o && !wfi_halt_o) || nano_hold_busy_c),
       .native_bypass_o      (chim_native_bypass_o),
       .warm_clk_en_o        (chim_warm_clk_en_o),
       .cfg_valid_i          (chim_cfg_valid_i),
@@ -292,7 +297,7 @@ module w2_chimera_mcu_top #(
       .branch_cond_i        (chim_branch_cond_i),
       .cstack_flush_i       (chim_cstack_flush_i),
       .emit_valid_o         (nano_emit_v_w),
-      .emit_ready_i         (nano_emit_cnt_w == 2'd0 ? 1'b1 : core_inj_ready_w),
+      .emit_ready_i         (nano_emit_ready_c),
       .emit_count_o         (nano_emit_cnt_w),
       .emit_bits_o          (nano_emit_bits_w),
       .emit_guest_pc_o      (nano_emit_gpc_w),
@@ -326,8 +331,8 @@ module w2_chimera_mcu_top #(
 
   // Decode 2 emitted native instructions into canonical `mosaic_core` chimera_inj_* bus
   mosaic_pkg::decode_ctl_t nano_ctl0_w, nano_ctl1_w;
-  mosaic_decoder u_nano_dec0 (.insn_raw(nano_emit_bits_w[31:0]),  .insn16(1'b0), .ctl(nano_ctl0_w));
-  mosaic_decoder u_nano_dec1 (.insn_raw(nano_emit_bits_w[63:32]), .insn16(1'b0), .ctl(nano_ctl1_w));
+  mosaic_decoder u_nano_dec0 (.insn_raw(nano_emit_bits_w[31:0]), .insn16(1'b0), .ctl(nano_ctl0_w));
+  mosaic_decoder u_nano_dec1 (.insn_raw(dec1_insn_c),            .insn16(1'b0), .ctl(nano_ctl1_w));
 
   logic                       inj_en_c, inj_valid_c;
   logic [GRP_CNT_W-1:0]       inj_count_c;
@@ -336,17 +341,111 @@ module w2_chimera_mcu_top #(
   logic [DEC_W*3-1:0]         inj_len_c;
   logic [DEC_W*32-1:0]        inj_bits_c;
 
-  assign inj_en_c    = !chim_native_bypass_o;
-  assign inj_valid_c = inj_en_c && nano_emit_v_w && (nano_emit_cnt_w != 2'd0);
+  assign inj_en_c = !chim_native_bypass_o;
 
   if (DEC_W == 1) begin : g_inj_w1
-    assign inj_count_c = 1'b1;
-    assign inj_pc_c    = nano_emit_gpc_w;
-    assign inj_ctl_c   = nano_ctl0_w;
-    assign inj_len_c   = 3'd4;
-    assign inj_bits_c  = nano_emit_bits_w[31:0];
+    // W27 P0-W2-01 defense-in-depth: 1-entry pending-uop1 hold register with
+    // nano emit_ready backpressure and flush/redirect/trap/reset clear so a
+    // DEC_W=1 instantiation delivers BOTH uop0 and uop1 across 2 beats with
+    // zero drop and zero duplicate commit.
+    logic        pend_uop1_v_q;
+    logic        pend_flush_q;
+    logic [63:0] pend_uop1_pc_q;
+    logic [31:0] pend_uop1_bits_q;
+    logic [31:0] prev_br_misp_ctr_q;
+    logic        br_redir_evt_c;
+    logic        inj_flush_c;
+    logic        xcmd_pause_c;
+
+    assign br_redir_evt_c   = (core_fe_br_mispred_ctr_w != prev_br_misp_ctr_q);
+    assign inj_flush_c      = chim_native_bypass_o || !chim_active_o ||
+                              chim_cstack_flush_i || trap_valid_o || br_redir_evt_c;
+    assign xcmd_pause_c     = chim_xcmd_valid_i;
+    assign nano_hold_busy_c = pend_uop1_v_q;
+    assign dec1_insn_c      = pend_uop1_bits_q;
+    assign inj_count_c      = 1'b1;
+    assign inj_len_c        = 3'd4;
+
+    always_comb begin : comb_inj_w1
+      inj_valid_c       = 1'b0;
+      inj_pc_c          = nano_emit_gpc_w;
+      inj_ctl_c         = nano_ctl0_w;
+      inj_bits_c        = nano_emit_bits_w[31:0];
+      nano_emit_ready_c = 1'b0;
+
+      if (pend_uop1_v_q) begin
+        inj_pc_c   = pend_uop1_pc_q;
+        inj_ctl_c  = nano_ctl1_w;
+        inj_bits_c = pend_uop1_bits_q;
+        if (!nano_emit_v_w) begin
+          inj_valid_c       = 1'b0;
+          nano_emit_ready_c = 1'b0;
+        end else if (xcmd_pause_c) begin
+          inj_valid_c       = 1'b0;
+          nano_emit_ready_c = 1'b0;
+        end else if (inj_flush_c || pend_flush_q) begin
+          inj_valid_c       = 1'b0;
+          nano_emit_ready_c = 1'b1;
+        end else begin
+          inj_valid_c       = inj_en_c;
+          nano_emit_ready_c = core_inj_ready_w;
+        end
+      end else if (nano_emit_v_w && !xcmd_pause_c) begin
+        if (nano_emit_cnt_w == 2'd0) begin
+          inj_valid_c       = 1'b0;
+          nano_emit_ready_c = 1'b1;
+        end else if (inj_flush_c) begin
+          inj_valid_c       = 1'b0;
+          nano_emit_ready_c = 1'b1;
+        end else if (nano_emit_cnt_w == 2'd1) begin
+          inj_valid_c       = inj_en_c;
+          nano_emit_ready_c = core_inj_ready_w;
+        end else begin
+          inj_valid_c       = inj_en_c;
+          nano_emit_ready_c = 1'b0;
+        end
+      end
+    end
+
+    always_ff @(posedge clk_i) begin : ff_inj_w1_hold
+      if (rst_sync_c) begin
+        pend_uop1_v_q      <= 1'b0;
+        pend_flush_q       <= 1'b0;
+        pend_uop1_pc_q     <= 64'd0;
+        pend_uop1_bits_q   <= 32'd0;
+        prev_br_misp_ctr_q <= 32'd0;
+      end else begin
+        prev_br_misp_ctr_q <= core_fe_br_mispred_ctr_w;
+        if (pend_uop1_v_q) begin
+          if (!nano_emit_v_w) begin
+            pend_uop1_v_q <= 1'b0;
+            pend_flush_q  <= 1'b0;
+          end else if (xcmd_pause_c) begin
+            if (inj_flush_c) pend_flush_q <= 1'b1;
+          end else if (inj_flush_c || pend_flush_q || (inj_valid_c && core_inj_ready_w)) begin
+            pend_uop1_v_q <= 1'b0;
+            pend_flush_q  <= 1'b0;
+          end
+        end else begin
+          pend_flush_q <= 1'b0;
+          if (nano_emit_v_w && !xcmd_pause_c && !inj_flush_c &&
+              (nano_emit_cnt_w >= 2'd2) && inj_valid_c && core_inj_ready_w) begin
+            pend_uop1_v_q    <= 1'b1;
+            pend_uop1_pc_q   <= nano_emit_gpc_w;
+            pend_uop1_bits_q <= nano_emit_bits_w[63:32];
+          end
+        end
+      end
+    end
   end else begin : g_inj_w2p
-    assign inj_count_c = GRP_CNT_W'(nano_emit_cnt_w);
+    assign nano_hold_busy_c  = 1'b0;
+    assign dec1_insn_c       = nano_emit_bits_w[63:32];
+    assign inj_valid_c       = inj_en_c && chim_active_o && nano_emit_v_w &&
+                               !chim_xcmd_valid_i && (nano_emit_cnt_w != 2'd0);
+    assign nano_emit_ready_c = (!chim_xcmd_valid_i && chim_active_o && nano_emit_v_w)
+                               ? ((nano_emit_cnt_w == 2'd0) ? 1'b1 : core_inj_ready_w)
+                               : 1'b0;
+    assign inj_count_c       = GRP_CNT_W'(nano_emit_cnt_w);
     always_comb begin : comb_pack_inj
       inj_pc_c                 = '0;
       inj_ctl_c                = '0;
@@ -499,6 +598,7 @@ module w2_chimera_mcu_top #(
       .unconv_spec_off_i    (1'b1),
       .fe_bpu_en_i          (fe_bpu_en_i),
       .fe_fast_fetch_en_i   (fe_fast_fetch_en_i),
+      .o_fe_br_mispred_ctr  (core_fe_br_mispred_ctr_w),
       .ext_admit_hold_i     (1'b0),
       .ext_borrow_wb_valid_i(1'b0),
       .ext_borrow_wb_ev_i   ('0),
@@ -522,7 +622,7 @@ module w2_chimera_mcu_top #(
 
   /* verilator lint_off UNUSEDSIGNAL */
   wire unused_ok_w = &{1'b0,
-      nano_ctl1_w, nano_emit_bits_w[63:32],
+      nano_ctl1_w, nano_emit_bits_w[63:32], core_fe_br_mispred_ctr_w,
       core_imem_req.we, core_imem_req.wstrb, core_imem_req.wdata,
       core_imem_req.amo, core_imem_req.amo_op, core_imem_req.aq, core_imem_req.rl,
       nano_emit_glen_w, nano_emit_is_cs_w, nano_emit_cs_taken_w,

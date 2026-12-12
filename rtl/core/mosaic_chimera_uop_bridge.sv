@@ -362,10 +362,10 @@ module mosaic_chimera_uop_bridge #(
                             comb_inj_bits_c[int'(cnt_v)*32 +: 32]    = guest_meta_pack_en_i ? meta_bits_v : 32'h0000_0073;
                             comb_inj_sys_intercept_c[int'(cnt_v)]    = 1'b1;
                             comb_inj_guest_len_c[int'(cnt_v)*4 +: 4] = glen_v;
-                            comb_inj_macro_first_c[cnt_v[1:0]]       = 1'b1;
-                            comb_inj_macro_last_c[cnt_v[1:0]]        = 1'b1;
-                            comb_inj_wr_aux6_c[cnt_v[1:0]]           = 1'b0;
-                            comb_inj_rd_aux6_c[cnt_v[1:0]]           = 1'b0;
+                            comb_inj_macro_first_c[int'(cnt_v)]      = 1'b1;
+                            comb_inj_macro_last_c[int'(cnt_v)]       = 1'b1;
+                            comb_inj_wr_aux6_c[int'(cnt_v)]          = 1'b0;
+                            comb_inj_rd_aux6_c[int'(cnt_v)]          = 1'b0;
                             cnt_v                                    = cnt_v + CNT_W'(1);
                             squash_younger_v                         = 1'b1;
                         end else if (is_cfi_fail_v) begin
@@ -381,8 +381,8 @@ module mosaic_chimera_uop_bridge #(
                             comb_inj_cfi_trap_c[int'(cnt_v)]         = 1'b1;
                             comb_inj_cfi_kind_c[int'(cnt_v)*2 +: 2]  = cfi_kind_v;
                             comb_inj_guest_len_c[int'(cnt_v)*4 +: 4] = glen_v;
-                            comb_inj_macro_first_c[cnt_v[1:0]]       = 1'b1;
-                            comb_inj_macro_last_c[cnt_v[1:0]]        = 1'b1;
+                            comb_inj_macro_first_c[int'(cnt_v)]      = 1'b1;
+                            comb_inj_macro_last_c[int'(cnt_v)]       = 1'b1;
                             cnt_v                                    = cnt_v + CNT_W'(1);
                             squash_younger_v                         = 1'b1;
                         end else begin
@@ -839,8 +839,8 @@ module mosaic_chimera_uop_bridge #(
                                 comb_inj_len_c[int'(cnt_v)*3 +: 3]         = 3'd4;
                                 comb_inj_bits_c[int'(cnt_v)*32 +: 32]      = 32'h0000_0073;
                                 comb_inj_guest_len_c[int'(cnt_v)*4 +: 4]   = glen_v;
-                                comb_inj_macro_first_c[cnt_v[1:0]]         = 1'b1;
-                                comb_inj_macro_last_c[cnt_v[1:0]]          = 1'b1;
+                                comb_inj_macro_first_c[int'(cnt_v)]        = 1'b1;
+                                comb_inj_macro_last_c[int'(cnt_v)]         = 1'b1;
                                 cnt_v                                      = cnt_v + CNT_W'(1);
                                 squash_younger_v                           = 1'b1;
                             end else begin
@@ -862,10 +862,10 @@ module mosaic_chimera_uop_bridge #(
                                 comb_inj_len_c[int'(cnt_v)*3 +: 3]         = 3'd4;
                                 comb_inj_bits_c[int'(cnt_v)*32 +: 32]      = guest_meta_pack_en_i ? meta_bits_v : 32'h0000_0013;
                                 comb_inj_guest_len_c[int'(cnt_v)*4 +: 4]   = glen_v;
-                                comb_inj_macro_first_c[cnt_v[1:0]]         = mfirst_v;
-                                comb_inj_macro_last_c[cnt_v[1:0]]          = mlast_v;
-                                comb_inj_wr_aux6_c[cnt_v[1:0]]             = waux_v;
-                                comb_inj_rd_aux6_c[cnt_v[1:0]]             = raux_v;
+                                comb_inj_macro_first_c[int'(cnt_v)]        = mfirst_v;
+                                comb_inj_macro_last_c[int'(cnt_v)]         = mlast_v;
+                                comb_inj_wr_aux6_c[int'(cnt_v)]            = waux_v;
+                                comb_inj_rd_aux6_c[int'(cnt_v)]            = raux_v;
                                 // D3: Clean pointer-tag / masking metadata passthrough aligned to compacted slot
                                 if (ptr_mask_en_i) begin
                                     comb_inj_tag_valid_c[int'(cnt_v)]        = (cls_v == UOP_LOAD) || (cls_v == UOP_STORE) || (tag_v != 8'd0);

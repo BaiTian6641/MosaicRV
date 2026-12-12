@@ -1,0 +1,130 @@
+{
+  "track": "Wave 27 Phase 27.1 Track 27.1A",
+  "worker": "w27-w2-bridge-pack-neon",
+  "base_commit": "c3fc7be56c7efc99db245f685e487d7afddaf6a3",
+  "branch": "w27-track-271a",
+  "status": "PASS",
+  "deliverables": {
+    "P0-W2-01": {
+      "severity": "P0",
+      "status": "PASS",
+      "manifest_hashes": {
+        "W2_CHIMERA_MCU": {
+          "decode_width": 2,
+          "cfg_hash64": "0x115c12c94b2a236a",
+          "hw_cfg_hash64": "0x25e0f0f38406598b"
+        },
+        "W4_STD_PROD_preserved": {
+          "cfg_hash64": "0xcda80334ed543e62",
+          "hw_cfg_hash64": "0x5bb15599ff778996"
+        }
+      },
+      "proofs": {
+        "replay_w2_dec1": { "x1": 2, "x2": 2, "hits": 1, "geometry_ok": 0, "status": "PASS" },
+        "replay_w2_d2": { "x1": 2, "x2": 2, "hits": 1, "geometry_ok": 1, "passed": 11, "failed": 0, "status": "PASS" },
+        "tb_w25_5_mcu_family_d2": { "passed": 13, "failed": 0, "status": "PASS" },
+        "tb_w27_271a_w2_mcu_d2": { "passed": 23, "failed": 0, "stall_cycs": 18, "status": "PASS" },
+        "tb_w27_271a_w2_mcu_d1": { "passed": 23, "failed": 0, "stall_cycs": 33, "status": "PASS" },
+        "sby_w27_271a_w2_hold": { "bmc_depth": 14, "bmc": "PASS", "cover_witnesses": 5, "cover": "PASS" }
+      }
+    },
+    "P0-CHIM-W8-01": {
+      "severity": "P0",
+      "status": "PASS",
+      "proofs": {
+        "tb_w27_271a_autofill_w8_c4_s0": { "passed": 23, "failed": 0, "status": "PASS" },
+        "tb_w27_271a_autofill_w8_c2_s1": { "passed": 23, "failed": 0, "status": "PASS" },
+        "tb_w27_271a_autofill_w4_c4_s0": { "passed": 18, "failed": 0, "status": "PASS" },
+        "tb_w27_271a_autofill_w4_c2_s1": { "passed": 18, "failed": 0, "status": "PASS" },
+        "tb_chimera_v25_features_w4": { "checks": 125, "errors": 0, "hits_4b": 256, "status": "PASS" },
+        "sby_w27_271a_autofill": {
+          "bmc_w8": { "depth": 5, "status": "PASS", "elapsed_s": 381 },
+          "cover_w8": { "depth": 6, "status": "PASS", "witnesses": 9, "elapsed_s": 21 },
+          "bmc_w4": { "depth": 6, "status": "PASS", "elapsed_s": 194 },
+          "cover_w4": { "depth": 6, "status": "PASS", "witnesses": 4 }
+        }
+      }
+    },
+    "P1-BRIDGE-01": {
+      "severity": "P1",
+      "status": "PASS",
+      "sites_fixed": 12,
+      "proofs": {
+        "replay_bridge": { "w4_cases": 16, "w8_candidate_cases": 256, "w8_fixed_cases": 256, "errors": 0, "status": "PASS" },
+        "tb_w27_271a_bridge_w4_r0": { "passed": 6, "failed": 0, "status": "PASS" },
+        "tb_w27_271a_bridge_w4_r1": { "passed": 7, "failed": 0, "status": "PASS" },
+        "tb_w27_271a_bridge_w8_r0": { "passed": 6, "failed": 0, "status": "PASS" },
+        "tb_w27_271a_bridge_w8_r1": { "passed": 7, "failed": 0, "status": "PASS" }
+      }
+    },
+    "P1-A64-01": {
+      "severity": "P1",
+      "status": "PASS",
+      "pack_metadata": {
+        "pack_id": "aarch64_v82a_v1",
+        "pack_hash": "0x74b1ea0d",
+        "crc32": "0x300a257b",
+        "sha256": "0deab174cc78dfdadaec54088c66c5d785905dcdd6e280a6adec336b8ed2ce95",
+        "b_imm26_range_bytes": [-134217728, 134217724],
+        "bl_imm26_behavior": "unmapped_fail_closed_cause_2"
+      },
+      "proofs": {
+        "tb_w27_271a_a64_longbr": {
+          "passed": 24,
+          "failed": 0,
+          "dot_16mib_uoc_on": { "insn": "0x16fffffe", "x28": 129856, "retired_uops": 1920, "guest_cycles": 99066, "cause": 8, "epc": "0x0404000c" },
+          "dot_16mib_uoc_off": { "insn": "0x16fffffe", "x28": 129856, "retired_uops": 1920, "guest_cycles": 98429, "cause": 8, "epc": "0x0404000c" },
+          "dot_1mib_uoc_on": { "insn": "0x17effffe", "x28": 129856, "retired_uops": 1920, "guest_cycles": 99066 },
+          "dot_1mib_uoc_off": { "insn": "0x17effffe", "x28": 129856, "retired_uops": 1920, "guest_cycles": 98429 },
+          "pos_boundaries_passed": 8,
+          "neg_boundaries_passed": 8,
+          "bl_fail_closed_passed": 4
+        },
+        "multi_isa_packs_self_test": "PASS",
+        "pack_compiler_self_test": "PASS",
+        "check_pack_fixtures": "PASS",
+        "reference_vectors": "PASS"
+      }
+    }
+  },
+  "final_gates": {
+    "r01_violations": 0,
+    "r01_files_verified": 14,
+    "verilator_wall_warnings": 0,
+    "yosys_slang_checks": {
+      "bridge_w4_r0": { "dlatch": 0, "div": 0, "mod": 0 },
+      "bridge_w8_r1": { "dlatch": 0, "div": 0, "mod": 0 },
+      "uop_cache_w4": { "dlatch": 0, "div": 0, "mod": 0 },
+      "uop_cache_w8": { "dlatch": 0, "div": 0, "mod": 0 },
+      "v25_fe_w4": { "dlatch": 0, "div": 0, "mod": 0 },
+      "v25_fe_w8": { "dlatch": 0, "div": 0, "mod": 0 },
+      "w2_mcu_d1": { "dlatch": 0, "div": 0, "mod": 0 },
+      "w2_mcu_d2": { "dlatch": 0, "div": 0, "mod": 0 }
+    },
+    "check_docs": "PASS",
+    "file_ownership_isolation": "PASS"
+  },
+  "modified_files": [
+    "products/w4_chimera_mpu/config/w2_chimera_mcu.json",
+    "products/w4_chimera_mpu/rtl/w2_chimera_mcu_top.sv",
+    "products/w4_chimera_mpu/scripts/gen_product_manifest.py",
+    "rtl/core/mosaic_chimera_uop_bridge.sv",
+    "rtl/core/mosaic_chimera_uop_cache.sv",
+    "rtl/core/mosaic_chimera_v25_fe.sv",
+    "sim/tb/tb_w25_5_mcu_family.cpp",
+    "tools/chimera/multi_isa_packs.py",
+    "tools/chimera/packs/aarch64_v82a_v1.json"
+  ],
+  "added_files": [
+    "formal/w27_271a_autofill.sby",
+    "formal/w27_271a_autofill.sv",
+    "formal/w27_271a_w2_hold.sby",
+    "formal/w27_271a_w2_hold.sv",
+    "sim/tb/tb_w27_271a_a64_longbr.cpp",
+    "sim/tb/tb_w27_271a_autofill.cpp",
+    "sim/tb/tb_w27_271a_bridge.cpp",
+    "sim/tb/tb_w27_271a_w2_mcu.cpp",
+    "results/reports/w27_closure/phase27_1a_report.md",
+    "results/reports/w27_closure/phase27_1a_report.json"
+  ]
+}

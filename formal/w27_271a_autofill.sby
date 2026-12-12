@@ -1,0 +1,36 @@
+[tasks]
+bmc_w8
+cover_w8
+bmc_w4
+cover_w4
+
+[options]
+bmc_w8: mode bmc
+bmc_w8: depth 5
+cover_w8: mode cover
+cover_w8: depth 6
+bmc_w4: mode bmc
+bmc_w4: depth 6
+cover_w4: mode cover
+cover_w4: depth 6
+
+[engines]
+smtbmc z3
+
+[script]
+--pycode-begin--
+import os
+output("plugin -i " + os.environ.get("YOSYS_SLANG_SO", "slang"))
+--pycode-end--
+bmc_w8: read_slang --single-unit -I. -G EMIT_W=8 -G COLD_EMIT_W=4 --top w27_271a_autofill mosaic_icg.sv mosaic_chimera_uop_cache.sv mosaic_chimera_v25_fe.sv w27_271a_autofill.sv
+cover_w8: read_slang --single-unit -I. -G EMIT_W=8 -G COLD_EMIT_W=4 --top w27_271a_autofill mosaic_icg.sv mosaic_chimera_uop_cache.sv mosaic_chimera_v25_fe.sv w27_271a_autofill.sv
+bmc_w4: read_slang --single-unit -I. -G EMIT_W=4 -G COLD_EMIT_W=4 --top w27_271a_autofill mosaic_icg.sv mosaic_chimera_uop_cache.sv mosaic_chimera_v25_fe.sv w27_271a_autofill.sv
+cover_w4: read_slang --single-unit -I. -G EMIT_W=4 -G COLD_EMIT_W=4 --top w27_271a_autofill mosaic_icg.sv mosaic_chimera_uop_cache.sv mosaic_chimera_v25_fe.sv w27_271a_autofill.sv
+prep -flatten -top w27_271a_autofill
+
+[files]
+rtl/common/mosaic_icg.sv
+rtl/core/mosaic_chimera_emit_policy.svh
+rtl/core/mosaic_chimera_uop_cache.sv
+rtl/core/mosaic_chimera_v25_fe.sv
+formal/w27_271a_autofill.sv

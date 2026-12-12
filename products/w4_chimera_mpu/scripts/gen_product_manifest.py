@@ -7,12 +7,14 @@ Single source of truth:
   products/w4_chimera_mpu/config/w4_chimera_mpu_smt.json     (SKU=W4_SMT)
   products/w4_chimera_mpu/sku/w4_chimera_mpu_130nm.json      (SKU=W4_130NM)
   products/w4_chimera_mpu/sku/w4_chimera_mpu_std_prod.json   (SKU=W4_STD_PROD)
+  products/w4_chimera_mpu/config/w2_chimera_mcu.json         (SKU=W2_CHIMERA_MCU)
 
 Synthesizes a sandboxed config overlay mirroring root `config/` with
-`geometry/p3.json` derived directly from the selected SKU JSON, runs the
-canonical `tools/gen_manifest.py --profile p3` configuration-legality gate,
-and emits deterministic SKU identity + C++ expectation headers so RTL
-elaboration and simulation testbenches can never silently drift to 2-wide p3.
+`geometry/p3.json` (or `geometry/p2.json` for `W2_CHIMERA_MCU`) derived directly
+from the selected SKU JSON, runs the canonical `tools/gen_manifest.py`
+configuration-legality gate, and emits deterministic SKU identity + C++
+expectation headers so RTL elaboration and simulation testbenches can never
+silently drift to mismatched widths (e.g., 2-wide p3 or 1-wide decode p2).
 """
 
 from __future__ import annotations
@@ -69,6 +71,14 @@ SKU_SPECS = {
         "sku_enum_val": 4,
         "sku_enum_name": "SKU_STD_PROD",
         "sku_profile_val": 4,
+        "sq_override": None,
+    },
+    "W2_CHIMERA_MCU": {
+        "config_file": PROD_DIR / "config" / "w2_chimera_mcu.json",
+        "profile": "p2",
+        "sku_enum_val": 5,
+        "sku_enum_name": "SKU_W2_CHIMERA_MCU",
+        "sku_profile_val": 5,
         "sq_override": None,
     },
 }
@@ -288,11 +298,53 @@ def build_p3_geometry_from_sku(
     }
 
 
-def prepare_config_overlay(overlay_dir: pathlib.Path, geom_dict: dict) -> None:
+def build_p2_geometry_from_sku(
+    sku_name: str,
+    sku_cfg: dict,
+    sq_override: int | None,
+    btb_override: int | None = None,
+    ras_override: int | None = None,
+) -> dict:
+    """Build explicit 2-wide decode p2 geometry for W2_CHIMERA_MCU without mutating shared config/geometry/p2.json."""
+    base = json.loads((REPO_ROOT / "config" / "geometry" / "p2.json").read_text(encoding="utf-8"))
+    uarch = sku_cfg["microarchitecture"]
+    sq_entries = int(sq_override) if sq_override is not None else int(uarch["sq_entries"])
+    btb_entries = int(btb_override) if btb_override is not None else int(base["frontend"]["btb_entries"])
+    ras_entries = int(ras_override) if ras_override is not None else int(base["frontend"]["ras_entries"])
+    cfg_rel = os.path.relpath(SKU_SPECS[sku_name]["config_file"], REPO_ROOT)
+
+    geom = json.loads(json.dumps(base))
+    geom["profile"] = "p2"
+    geom["source"] = (
+        f"Generated from {cfg_rel} "
+        f"for SKU {sku_name} (2-wide W2-MCU with explicit decode_width=2 and mandatory VLEN=128 VPU)"
+    )
+    geom["frontend"]["btb_entries"] = btb_entries
+    geom["frontend"]["ras_entries"] = ras_entries
+    geom["frontend"]["decode_width"] = int(uarch["decode_width"])
+    geom["frontend"]["idec_queue_entries"] = int(uarch.get("idec_queue_entries", 16))
+    geom["rename"]["rename_width"] = int(uarch["rename_width"])
+    geom["rename"]["dispatch_width"] = int(uarch["dispatch_width"])
+    geom["rob"]["entries"] = int(uarch["rob_entries"])
+    geom["rob"]["commit_width"] = int(uarch["retire_width"])
+    geom["int_prf"]["entries"] = int(uarch["prf_entries"])
+    geom["fabric"]["clusters"] = int(uarch.get("iq_clusters", geom["fabric"]["clusters"]))
+    geom["fabric"]["iq_entries_per_cluster"] = int(uarch["iq_entries_per_cluster"])
+    geom["fabric"]["fp_units"] = int(uarch.get("fpu_units", geom["fabric"].get("fp_units", 1)))
+    geom["fabric"]["vec_units"] = int(uarch.get("vec_units", 1))
+    geom["lsu"]["lq_entries"] = int(uarch["lq_entries"])
+    geom["lsu"]["sq_entries"] = sq_entries
+    geom["vector"]["vlen"] = int(uarch["vlen_bits"])
+    geom["vector"]["elen"] = int(uarch["elen_bits"])
+    geom["vector"]["lanes"] = int(uarch["vpu_lanes"])
+    return geom
+
+
+def prepare_config_overlay(overlay_dir: pathlib.Path, geom_dict: dict, profile: str = "p3") -> None:
     if overlay_dir.exists():
         shutil.rmtree(overlay_dir)
     shutil.copytree(REPO_ROOT / "config", overlay_dir)
-    geom_path = overlay_dir / "geometry" / "p3.json"
+    geom_path = overlay_dir / "geometry" / f"{profile}.json"
     geom_path.write_text(json.dumps(geom_dict, indent=2) + "\n", encoding="utf-8")
 
 
@@ -331,21 +383,31 @@ def main() -> int:
 
 
 def _run_locked(args: argparse.Namespace, spec: dict, sku_cfg: dict, out_dir: pathlib.Path) -> int:
-    geom_dict = build_p3_geometry_from_sku(
-        args.sku,
-        sku_cfg,
-        spec["sq_override"],
-        btb_override=args.btb_entries,
-        ras_override=args.ras_entries,
-    )
+    profile = spec.get("profile", "p3")
+    if profile == "p2":
+        geom_dict = build_p2_geometry_from_sku(
+            args.sku,
+            sku_cfg,
+            spec["sq_override"],
+            btb_override=args.btb_entries,
+            ras_override=args.ras_entries,
+        )
+    else:
+        geom_dict = build_p3_geometry_from_sku(
+            args.sku,
+            sku_cfg,
+            spec["sq_override"],
+            btb_override=args.btb_entries,
+            ras_override=args.ras_entries,
+        )
     with tempfile.TemporaryDirectory(prefix=f"cfg_overlay_{args.sku}_", dir=str(out_dir)) as tmp_dir:
         overlay_dir = pathlib.Path(tmp_dir) / "config"
-        prepare_config_overlay(overlay_dir, geom_dict)
+        prepare_config_overlay(overlay_dir, geom_dict, profile=profile)
 
         cmd = [
             sys.executable,
             str(REPO_ROOT / "tools" / "gen_manifest.py"),
-            "--profile", "p3",
+            "--profile", profile,
             "--config-root", str(overlay_dir),
             "--out", str(out_dir),
         ]
@@ -363,24 +425,25 @@ def _run_locked(args: argparse.Namespace, spec: dict, sku_cfg: dict, out_dir: pa
     uarch = sku_cfg["microarchitecture"]
     is_prod = args.sku == "W4_STD_PROD"
     is_130nm = args.sku == "W4_130NM"
-    br_ckpts = int(args.br_ckpts if args.br_ckpts is not None else uarch.get("br_ckpts", 8 if is_prod else (4 if is_130nm else 16)))
-    vec_compact_pipe128 = int(bool(uarch.get("vec_compact_pipe128", is_prod or is_130nm)))
-    generate_unconv = int(bool(uarch.get("generate_unconv", not (is_prod or is_130nm))))
-    fe_lbuf_lines = int(uarch.get("fe_lbuf_lines", 4 if (is_prod or is_130nm) else 128))
+    is_w2 = args.sku == "W2_CHIMERA_MCU"
+    br_ckpts = int(args.br_ckpts if args.br_ckpts is not None else uarch.get("br_ckpts", 8 if is_prod else (4 if (is_130nm or is_w2) else 16)))
+    vec_compact_pipe128 = int(bool(uarch.get("vec_compact_pipe128", is_prod or is_130nm or is_w2)))
+    generate_unconv = int(bool(uarch.get("generate_unconv", not (is_prod or is_130nm or is_w2))))
+    fe_lbuf_lines = int(uarch.get("fe_lbuf_lines", 4 if (is_prod or is_130nm or is_w2) else 128))
     lb_depth = int(uarch.get("lb_depth", 16))
-    bpu_upd_n = int(uarch.get("bpu_upd_n", 16 if (is_prod or is_130nm) else 32))
-    fe_pf_n = int(uarch.get("fe_pf_n", 16 if (is_prod or is_130nm) else 32))
+    bpu_upd_n = int(uarch.get("bpu_upd_n", 16 if (is_prod or is_130nm or is_w2) else 32))
+    fe_pf_n = int(uarch.get("fe_pf_n", 16 if (is_prod or is_130nm or is_w2) else 32))
     core_threads = int(uarch.get("smt_threads", 2 if args.sku == "W4_SMT" else 1))
-    enable_pg16k = int(args.enable_pg16k if args.enable_pg16k is not None else bool(uarch.get("enable_pg16k", True)))
+    enable_pg16k = int(args.enable_pg16k if args.enable_pg16k is not None else bool(uarch.get("enable_pg16k", not is_w2)))
     pmm_pmlen16_en = int(args.pmm_pmlen16_en if args.pmm_pmlen16_en is not None else bool(uarch.get("pmm_pmlen16_en", is_prod)))
     enable_chimera_vm_fetch = int(
         args.enable_chimera_vm_fetch if args.enable_chimera_vm_fetch is not None else bool(uarch.get("enable_chimera_vm_fetch", is_prod))
     )
-    ztso_snoop_en = int(args.ztso_snoop_en if args.ztso_snoop_en is not None else bool(uarch.get("ztso_snoop_en", True)))
-    enable_w22_csrs = int(args.enable_w22_csrs if args.enable_w22_csrs is not None else bool(uarch.get("enable_w22_csrs", True)))
-    enable_aux6_rename = int(args.enable_aux6_rename if args.enable_aux6_rename is not None else bool(uarch.get("enable_aux6_rename", True)))
+    ztso_snoop_en = int(args.ztso_snoop_en if args.ztso_snoop_en is not None else bool(uarch.get("ztso_snoop_en", not is_w2)))
+    enable_w22_csrs = int(args.enable_w22_csrs if args.enable_w22_csrs is not None else bool(uarch.get("enable_w22_csrs", not is_w2)))
+    enable_aux6_rename = int(args.enable_aux6_rename if args.enable_aux6_rename is not None else bool(uarch.get("enable_aux6_rename", not is_w2)))
     sync_pred_sram = int(args.sync_pred_sram if args.sync_pred_sram is not None else bool(uarch.get("sync_pred_sram", is_prod)))
-    enable_tile_l0 = int(args.enable_tile_l0 if args.enable_tile_l0 is not None else bool(uarch.get("enable_tile_l0", is_prod or bool(generate_unconv))))
+    enable_tile_l0 = int(args.enable_tile_l0 if args.enable_tile_l0 is not None else bool(uarch.get("enable_tile_l0", (is_prod or bool(generate_unconv)) and not is_w2)))
     btb_entries = int(geom_dict["frontend"]["btb_entries"])
     ras_entries = int(geom_dict["frontend"]["ras_entries"])
 
