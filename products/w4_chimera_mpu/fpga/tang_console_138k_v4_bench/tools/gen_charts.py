@@ -74,7 +74,7 @@ def detect_clk_mhz() -> float:
                 return round(cyc / us, 2)
         except ValueError:
             pass
-    return 20.83
+    return 12.50
 
 
 def chart1_coremark_dhrystone_4way() -> str:

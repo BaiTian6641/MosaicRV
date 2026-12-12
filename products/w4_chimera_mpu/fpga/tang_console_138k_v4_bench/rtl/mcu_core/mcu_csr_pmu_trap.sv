@@ -60,6 +60,7 @@ module mcu_csr_pmu_trap #(
     input  logic                    retire_inc3_i,
     input  logic                    guest_retire_inc_i,
     input  logic                    guest_retire_inc2_i,
+    input  logic                    guest_retire_inc3_i,
     input  logic                    vpu_ops_inc_i,
     input  logic                    vpu_flags_we_i,
     input  logic [4:0]              vpu_fflags_i,
@@ -385,8 +386,8 @@ module mcu_csr_pmu_trap #(
 
       if (retire_inc_i || retire_inc2_i || retire_inc3_i)
         minstret_q       <= minstret_q + {63'd0, retire_inc_i} + {63'd0, retire_inc2_i} + {63'd0, retire_inc3_i};
-      if (guest_retire_inc_i || guest_retire_inc2_i)
-        chim_guest_cnt_q <= chim_guest_cnt_q + {63'd0, guest_retire_inc_i} + {63'd0, guest_retire_inc2_i};
+      if (guest_retire_inc_i || guest_retire_inc2_i || guest_retire_inc3_i)
+        chim_guest_cnt_q <= chim_guest_cnt_q + {63'd0, guest_retire_inc_i} + {63'd0, guest_retire_inc2_i} + {63'd0, guest_retire_inc3_i};
       if (vpu_ops_inc_i)      vpu_ops_cnt_q    <= vpu_ops_cnt_q + 64'd1;
       if (vstart_clr_i)       vstart_q         <= 7'd0;
 

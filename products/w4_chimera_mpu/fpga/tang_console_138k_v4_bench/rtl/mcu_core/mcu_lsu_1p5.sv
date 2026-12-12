@@ -103,6 +103,7 @@ module mcu_lsu_1p5 #(
     output logic [7:0]                  mem_tos_busy_mask_o,
     output logic                        mem_p1_v_o,
     output logic                        mem_p1_reg_wr_o,
+    output logic [3:0]                  mem_p1_rd_bank_o,
     output logic [4:0]                  mem_p1_rd_o,
     output logic [63:0]                 mem_p1_data_o,
     output logic                        wb_v_o,
@@ -112,13 +113,16 @@ module mcu_lsu_1p5 #(
     output logic [63:0]                 wb_data_o,
     output logic                        wb_from_guest_o,
     output logic                        wb_guest_commit_o,
+    output logic                        wb_guest_commit2_o,
     output logic                        pipe_cap_v_o,
     output logic [1:0]                  pipe_cap_kind_o,
     output logic [63:0]                 pipe_cap_data_o,
     output logic                        wb_p1_v_o,
     output logic                        wb_p1_reg_wr_o,
+    output logic [3:0]                  wb_p1_rd_bank_o,
     output logic [4:0]                  wb_p1_rd_o,
     output logic [63:0]                 wb_p1_data_o,
+    output logic                        wb_p1_guest_commit_o,
     output logic                        np_mem_err_o,
     output logic                        np_mem_err_we_o,
     output logic                        np_mem_err_from_guest_o,
@@ -236,11 +240,14 @@ module mcu_lsu_1p5 #(
   (* syn_maxfan = 32 *) logic [63:0] wb_data_q;
   logic        wb_from_guest_q;
   logic        wb_guest_commit_q;
+  logic        wb_guest_commit2_q;
   logic [1:0]  wb_cap_kind_q;
   logic        wb_p1_v_q;
   logic        wb_p1_reg_wr_q;
+  logic [3:0]  wb_p1_rd_bank_q;
   logic [4:0]  wb_p1_rd_q;
   (* syn_maxfan = 32 *) logic [63:0] wb_p1_data_q;
+  logic        wb_p1_guest_commit_q;
 
   logic         l0_fill_pend_q;
   logic [3:0]   l0_fill_dom_q;
@@ -692,6 +699,7 @@ module mcu_lsu_1p5 #(
   assign mem_ld_hi0_o            = mem_l0_hit_ready_c ? mem_l0_hi0_c : np_ld_hi0_c;
   assign mem_p1_v_o              = mem_q.valid && mem_q.p1_valid;
   assign mem_p1_reg_wr_o         = mem_q.p1_reg_write;
+  assign mem_p1_rd_bank_o        = mem_q.p1_rd_bank;
   assign mem_p1_rd_o             = mem_q.p1_rd;
   assign mem_p1_data_o           = mem_q.p1_alu_res;
 
@@ -710,6 +718,7 @@ module mcu_lsu_1p5 #(
   assign wb_data_o               = wb_data_q;
   assign wb_from_guest_o         = wb_from_guest_q;
   assign wb_guest_commit_o       = wb_guest_commit_q;
+  assign wb_guest_commit2_o      = wb_guest_commit2_q;
   // Pure-FF Pipe Capture for Streamed Chimera-FE Ops (`MEM` for ALU ops, `WB` for loads!)
   wire mem_cap_hit_c = in_npipe_i && mem_q.valid && !mem_q.is_load && !mem_q.is_mul && (mem_q.cap_kind != 2'd0);
   wire wb_cap_hit_c  = in_npipe_i && wb_v_q && (wb_cap_kind_q != 2'd0);
@@ -718,8 +727,10 @@ module mcu_lsu_1p5 #(
   assign pipe_cap_data_o         = wb_cap_hit_c ? wb_data_q     : mem_q.alu_res;
   assign wb_p1_v_o               = wb_p1_v_q;
   assign wb_p1_reg_wr_o          = wb_p1_reg_wr_q;
+  assign wb_p1_rd_bank_o         = wb_p1_rd_bank_q;
   assign wb_p1_rd_o              = wb_p1_rd_q;
   assign wb_p1_data_o            = wb_p1_data_q;
+  assign wb_p1_guest_commit_o    = wb_p1_guest_commit_q;
   assign np_mem_err_o            = np_mem_err_c;
   assign np_mem_err_we_o         = mem_q.is_store;
   assign np_mem_err_from_guest_o = mem_q.from_guest;
@@ -975,13 +986,16 @@ module mcu_lsu_1p5 #(
       wb_rd_bank_q       <= 4'd0;
       wb_rd_q            <= 5'd0;
       wb_data_q          <= 64'd0;
-      wb_from_guest_q    <= 1'b0;
-      wb_guest_commit_q  <= 1'b0;
-      wb_cap_kind_q      <= 2'd0;
-      wb_p1_v_q          <= 1'b0;
-      wb_p1_reg_wr_q     <= 1'b0;
-      wb_p1_rd_q         <= 5'd0;
-      wb_p1_data_q       <= 64'd0;
+      wb_from_guest_q      <= 1'b0;
+      wb_guest_commit_q    <= 1'b0;
+      wb_guest_commit2_q   <= 1'b0;
+      wb_cap_kind_q        <= 2'd0;
+      wb_p1_v_q            <= 1'b0;
+      wb_p1_reg_wr_q       <= 1'b0;
+      wb_p1_rd_bank_q      <= 4'd0;
+      wb_p1_rd_q           <= 5'd0;
+      wb_p1_data_q         <= 64'd0;
+      wb_p1_guest_commit_q <= 1'b0;
 
       l0_fill_pend_q     <= 1'b0;
       l0_fill_dom_q      <= 4'd0;
@@ -1259,16 +1273,19 @@ module mcu_lsu_1p5 #(
             wb_reg_wr_q       <= mem_q.reg_write;
             wb_rd_bank_q      <= mem_q.rd_bank;
             wb_rd_q           <= mem_q.rd;
-            wb_from_guest_q   <= mem_q.from_guest;
-            wb_guest_commit_q <= mem_q.guest_commit;
-            wb_cap_kind_q     <= (mem_q.valid && (mem_q.is_load || mem_q.is_mul)) ? mem_q.cap_kind : 2'd0;
-            wb_data_q         <= mem_q.is_load ? mem_ld_fin_c
-                               : mem_q.is_mul  ? ((mem_q.from_guest && mem_q.zext32) ? {32'd0, np_mul_res_i[31:0]} : np_mul_res_i)
-                                               : mem_q.alu_res;
-            wb_p1_v_q         <= mem_q.valid && mem_q.p1_valid;
-            wb_p1_reg_wr_q    <= mem_q.p1_reg_write;
-            wb_p1_rd_q        <= mem_q.p1_rd;
-            wb_p1_data_q      <= mem_q.p1_alu_res;
+            wb_from_guest_q      <= mem_q.from_guest;
+            wb_guest_commit_q    <= mem_q.guest_commit;
+            wb_guest_commit2_q   <= mem_q.guest_commit2;
+            wb_cap_kind_q        <= (mem_q.valid && (mem_q.is_load || mem_q.is_mul)) ? mem_q.cap_kind : 2'd0;
+            wb_data_q            <= mem_q.is_load ? mem_ld_fin_c
+                                  : mem_q.is_mul  ? ((mem_q.from_guest && mem_q.zext32) ? {32'd0, np_mul_res_i[31:0]} : np_mul_res_i)
+                                                  : mem_q.alu_res;
+            wb_p1_v_q            <= mem_q.valid && mem_q.p1_valid;
+            wb_p1_reg_wr_q       <= mem_q.p1_reg_write;
+            wb_p1_rd_bank_q      <= mem_q.p1_rd_bank;
+            wb_p1_rd_q           <= mem_q.p1_rd;
+            wb_p1_data_q         <= mem_q.p1_alu_res;
+            wb_p1_guest_commit_q <= mem_q.p1_guest_commit;
 
             mem_q             <= ex_to_mem_i;
             np_mem_miss_q     <= 1'b0;

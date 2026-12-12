@@ -656,7 +656,8 @@ int run_vpu_audit_selftest(int verbose) {
                 (vd[0] == 777 && vd[1] == 20 && vd[2] == 777 && vd[3] == 40);
 
     // --- Fix #2: Masked Vector Load/Store MUST Suppress External Bus Transactions! ---
-    // Measure exact DDR3_RD_BURSTS / DDR3_WR_BURSTS deltas with L0=0, L2=0, MIE=0!
+    // Measure exact DDR3_RD_BURSTS / DDR3_WR_BURSTS deltas with LCD DMA idle, L0=0, L2=0, MIE=0!
+    st7735s_wait_dma();
     uint64_t saved_l0 = L0_CTRL;
     uint32_t saved_lat = l2_get_lat();
     uint64_t mstat_prev;

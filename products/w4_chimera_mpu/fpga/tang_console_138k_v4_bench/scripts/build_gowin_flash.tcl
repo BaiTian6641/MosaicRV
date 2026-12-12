@@ -184,7 +184,7 @@ set_option -resource_sharing 1
 set_option -rw_check_on_ram 0
 set_option -replicate_resources 0
 set_option -timing_driven 1
-set_option -place_option 2
+set_option -place_option 0
 set_option -route_option 0
 set_option -route_maxfan 100
 set_option -correct_hold_violation 1

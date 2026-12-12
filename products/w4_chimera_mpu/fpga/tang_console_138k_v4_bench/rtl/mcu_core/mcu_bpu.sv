@@ -33,8 +33,10 @@ module mcu_bpu (
     input  logic        rst_i,
     input  logic        flush_btb_i = 1'b0,
 
-    // Synchronous 1-cycle Prediction Lookup (launched from IF1!)
+    // Synchronous 1-cycle Prediction Lookup (shared between Native IF1 and Guest FE_STREAM!)
     input  logic        pred_en_i,
+    input  logic        pred_guest_i = 1'b0,
+    input  logic [2:0]  guest_epoch_i = 3'd0,
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic [63:0] pred_pc_i,
     /* verilator lint_on UNUSEDSIGNAL */
@@ -64,46 +66,52 @@ module mcu_bpu (
 
   // =========================================================================
   // 1. Synchronous BSRAM Tables (2W-BTB + T0/T1/T2 TAGE-Lite + 64-Entry iBTB)
+  //    Shared between Native & Guest with 0 extra BSRAMs (domain-isolated!)
   // =========================================================================
-  // BTB word (50b): {valid[49], tag[48:35] ({pc[31:29], pc[19:9]}), target[34:4], is_cond[3], is_call[2], is_ret[1], is_indir[0]}
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [49:0] btb_w0_mem [0:255];
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [49:0] btb_w1_mem [0:255];
+  // BTB word (56b <= 72b = 2x SDPB):
+  //   {valid[55], tag19[54:36] ({is_guest, epoch[2:0], pc[31:29], pc[19:9], is_guest&pc[0]}),
+  //    target32[35:4] (target[31:0]), is_cond[3], is_call[2], is_ret[1], is_indir[0]}
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [55:0] btb_w0_mem [0:255];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [55:0] btb_w1_mem [0:255];
   logic btb_rr_q; // 1-bit victim tie-breaker when both ways are already valid (empty-way-first!)
 
   // TAGE-Lite Tables:
-  //   T0: 1024 x 2b bimodal counter
-  //   T1/T2: 512 x 13b {valid[12], u[11], tag[10:3] (8b), ctr[2:0] (3b)}
+  //   T0: 1024 x 2b bimodal counter (split domain MSB: Native vs Guest zero interference!)
+  //   T1/T2: 512 x 14b {valid[13], is_guest[12], u[11], tag[10:3] (8b), ctr[2:0] (3b)}
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [1:0]  t0_mem [0:1023];
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [12:0] t1_mem [0:511];
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [12:0] t2_mem [0:511];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [13:0] t1_mem [0:511];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [13:0] t2_mem [0:511];
 
-  // iBTB (64 x 40b): {valid[39], tag[38:31] (8b), target[30:0] (target[31:1])}
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [39:0] ibtb_mem [0:63];
+  // iBTB (64 x 42b <= 72b = 2x SDPB): {valid[41], is_guest[40], tag[39:32] (8b), target[31:0]}
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [41:0] ibtb_mem [0:63];
 
   // Registered BSRAM read outputs
-  logic [49:0] btb_w0_rd_q, btb_w1_rd_q;
+  logic [55:0] btb_w0_rd_q, btb_w1_rd_q;
   logic [1:0]  t0_rd_q;
-  logic [12:0] t1_rd_q, t2_rd_q;
-  logic [39:0] ibtb_rd_q;
+  logic [13:0] t1_rd_q, t2_rd_q;
+  logic [41:0] ibtb_rd_q;
 
   // 1-Cycle Write-to-Read Bypass Registers (0 tight-loop read/write clash drops!)
   logic        w0_byp_v_q, w1_byp_v_q, t0_byp_v_q, t1_byp_v_q, t2_byp_v_q, ib_byp_v_q;
-  logic [49:0] w0_byp_dat_q, w1_byp_dat_q;
+  logic [55:0] w0_byp_dat_q, w1_byp_dat_q;
   logic [1:0]  t0_byp_dat_q;
-  logic [12:0] t1_byp_dat_q, t2_byp_dat_q;
-  logic [39:0] ib_byp_dat_q;
+  logic [13:0] t1_byp_dat_q, t2_byp_dat_q;
+  logic [41:0] ib_byp_dat_q;
 
   // Deterministic 1024-cycle POR/FENCE.I scrubber
   logic        scrub_busy_q;
   logic [9:0]  scrub_idx_q;
 
-  // 16-bit Speculative + Architectural Global History Registers
+  // Separate 16-bit Speculative + Architectural GHRs for Native & Guest (zero ISR/Guest GHR pollution!)
   logic [15:0] spec_ghr_q;
   logic [15:0] arch_ghr_q;
+  logic [15:0] g_spec_ghr_q;
+  logic [15:0] g_arch_ghr_q;
 
-  // Registered IF1 -> IF2 lookup tags & metadata
+  // Registered IF1/FE -> IF2/STREAM lookup tags & metadata
   logic        rd_v_q;
-  logic [13:0] rd_btb_tag_q;
+  logic        rd_guest_q;
+  logic [18:0] rd_btb_tag_q;
   logic [7:0]  rd_t1_tag_q, rd_t2_tag_q, rd_ib_tag_q;
   logic [15:0] rd_ghr_q;
 
@@ -122,25 +130,25 @@ module mcu_bpu (
   // 2. Canonical TAGE-Lite + iBTB Hash Functions (Balanced 2-LUT XOR Trees!)
   // =========================================================================
   /* verilator lint_off UNUSEDSIGNAL */
-  function automatic logic [8:0] hash_t1_idx(input logic [63:0] pc, input logic [15:0] ghr);
-    return pc[9:1] ^ pc[18:10] ^ {ghr[5:0], ghr[2:0]};
+  function automatic logic [8:0] hash_t1_idx(input logic [63:0] pc, input logic [15:0] ghr, input logic g);
+    return (pc[9:1] ^ pc[18:10] ^ {ghr[5:0], ghr[2:0]}) ^ {g, 7'd0, (g & pc[0])};
   endfunction
-  function automatic logic [7:0] hash_t1_tag(input logic [63:0] pc, input logic [15:0] ghr);
-    return pc[8:1] ^ pc[16:9] ^ {ghr[5:0], ghr[5:4]};
-  endfunction
-
-  function automatic logic [8:0] hash_t2_idx(input logic [63:0] pc, input logic [15:0] ghr);
-    return pc[9:1] ^ pc[18:10] ^ ghr[8:0] ^ {ghr[15:9], ghr[15:14]};
-  endfunction
-  function automatic logic [7:0] hash_t2_tag(input logic [63:0] pc, input logic [15:0] ghr);
-    return pc[11:4] ^ ghr[7:0] ^ ghr[15:8];
+  function automatic logic [7:0] hash_t1_tag(input logic [63:0] pc, input logic [15:0] ghr, input logic g);
+    return (pc[8:1] ^ pc[16:9] ^ {ghr[5:0], ghr[5:4]}) ^ {7'd0, (g & pc[0])};
   endfunction
 
-  function automatic logic [5:0] hash_ib_idx(input logic [63:0] pc, input logic [15:0] ghr);
-    return pc[6:1] ^ ghr[5:0] ^ ghr[11:6];
+  function automatic logic [8:0] hash_t2_idx(input logic [63:0] pc, input logic [15:0] ghr, input logic g);
+    return (pc[9:1] ^ pc[18:10] ^ ghr[8:0] ^ {ghr[15:9], ghr[15:14]}) ^ {g, 7'd0, (g & pc[0])};
   endfunction
-  function automatic logic [7:0] hash_ib_tag(input logic [63:0] pc, input logic [15:0] ghr);
-    return pc[14:7] ^ ghr[7:0] ^ {ghr[15:12], pc[4:1]};
+  function automatic logic [7:0] hash_t2_tag(input logic [63:0] pc, input logic [15:0] ghr, input logic g);
+    return (pc[11:4] ^ ghr[7:0] ^ ghr[15:8]) ^ {7'd0, (g & pc[0])};
+  endfunction
+
+  function automatic logic [5:0] hash_ib_idx(input logic [63:0] pc, input logic [15:0] ghr, input logic g);
+    return (pc[6:1] ^ ghr[5:0] ^ ghr[11:6]) ^ {g, 4'd0, (g & pc[0])};
+  endfunction
+  function automatic logic [7:0] hash_ib_tag(input logic [63:0] pc, input logic [15:0] ghr, input logic g);
+    return (pc[14:7] ^ ghr[7:0] ^ {ghr[15:12], pc[4:1]}) ^ {7'd0, (g & pc[0])};
   endfunction
   /* verilator lint_on UNUSEDSIGNAL */
 
@@ -155,45 +163,60 @@ module mcu_bpu (
   endfunction
 
   // =========================================================================
-  // 3. Speculative GHR, IF1 Lookup Indices & EX Authoritative Update Logic
+  // 3. Speculative GHR, IF1/FE Lookup Indices & EX Authoritative Update Logic
   // =========================================================================
-  wire [15:0] new_arch_ghr_c  = (upd_i.valid && upd_i.is_cond) ? {arch_ghr_q[14:0], upd_i.taken}            : arch_ghr_q;
-  wire [15:0] base_spec_ghr_c = (upd_i.valid && upd_i.mispred) ? new_arch_ghr_c                             : spec_ghr_q;
-  wire [15:0] eff_spec_ghr_c  = spec_cond_fire_i               ? {base_spec_ghr_c[14:0], spec_cond_taken_i} : base_spec_ghr_c;
+  wire        upd_nat_c         = upd_i.valid && !upd_i.is_guest;
+  wire        upd_gst_c         = upd_i.valid &&  upd_i.is_guest;
+  wire [15:0] new_arch_ghr_c    = (upd_nat_c && upd_i.is_cond) ? {arch_ghr_q[14:0], upd_i.taken}             : arch_ghr_q;
+  wire [15:0] base_spec_ghr_c   = (upd_nat_c && upd_i.mispred) ? new_arch_ghr_c                              : spec_ghr_q;
+  wire [15:0] eff_spec_ghr_c    = (!pred_guest_i && spec_cond_fire_i) ? {base_spec_ghr_c[14:0], spec_cond_taken_i} : base_spec_ghr_c;
 
-  // IF1 Lookup Addresses
-  wire [7:0]  rd_btb_set_c = pred_pc_i[8:1];
-  wire [13:0] rd_btb_tag_c = {pred_pc_i[31:29], pred_pc_i[19:9]};
-  wire [9:0]  rd_t0_idx_c  = pred_pc_i[10:1];
-  wire [8:0]  rd_t1_idx_c  = hash_t1_idx(pred_pc_i, eff_spec_ghr_c);
-  wire [7:0]  rd_t1_tag_c  = hash_t1_tag(pred_pc_i, eff_spec_ghr_c);
-  wire [8:0]  rd_t2_idx_c  = hash_t2_idx(pred_pc_i, eff_spec_ghr_c);
-  wire [7:0]  rd_t2_tag_c  = hash_t2_tag(pred_pc_i, eff_spec_ghr_c);
-  wire [5:0]  rd_ib_idx_c  = hash_ib_idx(pred_pc_i, eff_spec_ghr_c);
-  wire [7:0]  rd_ib_tag_c  = hash_ib_tag(pred_pc_i, eff_spec_ghr_c);
+  wire [15:0] new_g_arch_ghr_c  = (upd_gst_c && upd_i.is_cond) ? {g_arch_ghr_q[14:0], upd_i.taken}           : g_arch_ghr_q;
+  wire [15:0] base_g_spec_ghr_c = (upd_gst_c && upd_i.mispred) ? new_g_arch_ghr_c                            : g_spec_ghr_q;
+  wire [15:0] eff_g_spec_ghr_c  = (pred_guest_i && spec_cond_fire_i) ? {base_g_spec_ghr_c[14:0], spec_cond_taken_i} : base_g_spec_ghr_c;
 
-  // EX Update Indices & Write Enables
+  wire [15:0] lk_ghr_c          = pred_guest_i ? eff_g_spec_ghr_c : eff_spec_ghr_c;
+
+  // IF1 / Guest FE_STREAM Lookup Addresses (bijective 1-byte-aligned fold for Guest PCs!)
+  wire [7:0]  rd_btb_set_c = pred_guest_i ? {pred_pc_i[8] ^ pred_pc_i[0], pred_pc_i[7:1]} : pred_pc_i[8:1];
+  wire [18:0] rd_btb_tag_c = {pred_guest_i, (pred_guest_i ? guest_epoch_i : 3'd0),
+                              pred_pc_i[31:29], (pred_pc_i[19:11] ^ pred_pc_i[28:20]), pred_pc_i[10:9],
+                              (pred_guest_i & pred_pc_i[0])};
+  wire [9:0]  rd_t0_idx_c  = pred_guest_i ? {pred_pc_i[10] ^ 1'b1 ^ pred_pc_i[0], pred_pc_i[9:1]} : pred_pc_i[10:1];
+  wire [8:0]  rd_t1_idx_c  = hash_t1_idx(pred_pc_i, lk_ghr_c, pred_guest_i);
+  wire [7:0]  rd_t1_tag_c  = hash_t1_tag(pred_pc_i, lk_ghr_c, pred_guest_i);
+  wire [8:0]  rd_t2_idx_c  = hash_t2_idx(pred_pc_i, lk_ghr_c, pred_guest_i);
+  wire [7:0]  rd_t2_tag_c  = hash_t2_tag(pred_pc_i, lk_ghr_c, pred_guest_i);
+  wire [5:0]  rd_ib_idx_c  = hash_ib_idx(pred_pc_i, lk_ghr_c, pred_guest_i);
+  wire [7:0]  rd_ib_tag_c  = hash_ib_tag(pred_pc_i, lk_ghr_c, pred_guest_i);
+
+  // EX Update Indices & Write Enables (Native + Guest shared!)
   wire        upd_clear_false_btb_c = upd_i.valid && !upd_i.is_ctrl && upd_i.mispred;
-  wire        upd_btb_alloc_c       = upd_i.valid && ((upd_i.taken && upd_i.mispred) || upd_clear_false_btb_c);
-  wire [7:0]  wr_btb_set_c          = scrub_busy_q ? scrub_idx_q[7:0] : upd_i.pc[8:1];
+  wire        upd_btb_alloc_c       = upd_i.valid && ((upd_i.taken && (upd_i.mispred || (upd_i.is_guest && !upd_i.btb_hit))) || upd_clear_false_btb_c);
+  wire [7:0]  wr_btb_set_c          = scrub_busy_q ? scrub_idx_q[7:0]
+                                    : (upd_i.is_guest ? {upd_i.pc[8] ^ upd_i.pc[0], upd_i.pc[7:1]} : upd_i.pc[8:1]);
+  wire [18:0] wr_btb_tag_c          = {upd_i.is_guest, (upd_i.is_guest ? guest_epoch_i : 3'd0),
+                                       upd_i.pc[31:29], (upd_i.pc[19:11] ^ upd_i.pc[28:20]), upd_i.pc[10:9],
+                                       (upd_i.is_guest & upd_i.pc[0])};
   wire        upd_sel_way_c         = upd_i.btb_way;
   wire        wr_btb_w0_en_c        = scrub_busy_q ? (scrub_idx_q[9:8] == 2'd0) : (upd_btb_alloc_c && !upd_sel_way_c);
   wire        wr_btb_w1_en_c        = scrub_busy_q ? (scrub_idx_q[9:8] == 2'd0) : (upd_btb_alloc_c &&  upd_sel_way_c);
-  wire [49:0] wr_btb_dat_c          = (scrub_busy_q || upd_clear_false_btb_c)
-                                    ? 50'd0
-                                    : {1'b1, upd_i.pc[31:29], upd_i.pc[19:9], upd_i.target[31:1],
+  wire [55:0] wr_btb_dat_c          = (scrub_busy_q || upd_clear_false_btb_c)
+                                    ? 56'd0
+                                    : {1'b1, wr_btb_tag_c, upd_i.target[31:0],
                                        upd_i.is_cond, upd_i.is_call, upd_i.is_ret, upd_i.is_indir};
 
   // TAGE-Lite Provider Update & Mispredict Allocation
-  wire [9:0]  wr_t0_idx_c = scrub_busy_q ? scrub_idx_q      : upd_i.pc[10:1];
-  wire [8:0]  wr_t1_idx_c = scrub_busy_q ? scrub_idx_q[8:0] : hash_t1_idx(upd_i.pc, upd_i.ghr);
-  wire [7:0]  wr_t1_tag_c = hash_t1_tag(upd_i.pc, upd_i.ghr);
-  wire [8:0]  wr_t2_idx_c = scrub_busy_q ? scrub_idx_q[8:0] : hash_t2_idx(upd_i.pc, upd_i.ghr);
-  wire [7:0]  wr_t2_tag_c = hash_t2_tag(upd_i.pc, upd_i.ghr);
+  wire [9:0]  wr_t0_idx_c = scrub_busy_q ? scrub_idx_q
+                          : (upd_i.is_guest ? {upd_i.pc[10] ^ 1'b1 ^ upd_i.pc[0], upd_i.pc[9:1]} : upd_i.pc[10:1]);
+  wire [8:0]  wr_t1_idx_c = scrub_busy_q ? scrub_idx_q[8:0] : hash_t1_idx(upd_i.pc, upd_i.ghr, upd_i.is_guest);
+  wire [7:0]  wr_t1_tag_c = hash_t1_tag(upd_i.pc, upd_i.ghr, upd_i.is_guest);
+  wire [8:0]  wr_t2_idx_c = scrub_busy_q ? scrub_idx_q[8:0] : hash_t2_idx(upd_i.pc, upd_i.ghr, upd_i.is_guest);
+  wire [7:0]  wr_t2_tag_c = hash_t2_tag(upd_i.pc, upd_i.ghr, upd_i.is_guest);
 
   logic        wr_t0_en_c, wr_t1_en_c, wr_t2_en_c;
   logic [1:0]  wr_t0_dat_c;
-  logic [12:0] wr_t1_dat_c, wr_t2_dat_c;
+  logic [13:0] wr_t1_dat_c, wr_t2_dat_c;
 
   always_comb begin : comb_tage_upd
     logic [2:0] init_ctr3_v;
@@ -202,52 +225,49 @@ module mcu_bpu (
     wr_t0_en_c  = 1'b0;
     wr_t0_dat_c = 2'b01;
     wr_t1_en_c  = 1'b0;
-    wr_t1_dat_c = 13'd0;
+    wr_t1_dat_c = 14'd0;
     wr_t2_en_c  = 1'b0;
-    wr_t2_dat_c = 13'd0;
+    wr_t2_dat_c = 14'd0;
 
     if (scrub_busy_q) begin
       wr_t0_en_c  = 1'b1;
       wr_t0_dat_c = 2'b01;
       wr_t1_en_c  = !scrub_idx_q[9];
-      wr_t1_dat_c = 13'd0;
+      wr_t1_dat_c = 14'd0;
       wr_t2_en_c  = !scrub_idx_q[9];
-      wr_t2_dat_c = 13'd0;
+      wr_t2_dat_c = 14'd0;
     end else if (upd_i.valid && upd_i.is_cond) begin
       unique case (upd_i.prov)
         2'd2: begin
-          // T2 was provider: update T2 counter & usefulness
           wr_t2_en_c  = 1'b1;
-          wr_t2_dat_c = {1'b1, (upd_i.alt_diff ? !upd_i.mispred : upd_i.t2_u),
+          wr_t2_dat_c = {1'b1, upd_i.is_guest, (upd_i.alt_diff ? !upd_i.mispred : upd_i.t2_u),
                          wr_t2_tag_c, sat_cnt3(upd_i.t2_ctr, upd_i.taken)};
         end
         2'd1: begin
-          // T1 was provider: update T1 counter & usefulness; on mispred allocate/age T2!
           wr_t1_en_c  = 1'b1;
-          wr_t1_dat_c = {1'b1, (upd_i.alt_diff ? !upd_i.mispred : upd_i.t1_u),
+          wr_t1_dat_c = {1'b1, upd_i.is_guest, (upd_i.alt_diff ? !upd_i.mispred : upd_i.t1_u),
                          wr_t1_tag_c, sat_cnt3(upd_i.t1_ctr, upd_i.taken)};
           if (upd_i.mispred) begin
             wr_t2_en_c  = !upd_i.t2_u || upd_i.ghr[0];
-            wr_t2_dat_c = {1'b1, 1'b0, wr_t2_tag_c, init_ctr3_v};
+            wr_t2_dat_c = {1'b1, upd_i.is_guest, 1'b0, wr_t2_tag_c, init_ctr3_v};
           end
         end
         default: begin
-          // Base Bimodal T0 was provider: update T0; on mispred allocate in T1 (or T2)!
           wr_t0_en_c  = 1'b1;
           wr_t0_dat_c = sat_cnt2(upd_i.old_bht, upd_i.taken);
           if (upd_i.mispred) begin
             if (!upd_i.t1_u) begin
               wr_t1_en_c  = 1'b1;
-              wr_t1_dat_c = {1'b1, 1'b0, wr_t1_tag_c, init_ctr3_v};
+              wr_t1_dat_c = {1'b1, upd_i.is_guest, 1'b0, wr_t1_tag_c, init_ctr3_v};
             end else if (!upd_i.t2_u) begin
               wr_t2_en_c  = 1'b1;
-              wr_t2_dat_c = {1'b1, 1'b0, wr_t2_tag_c, init_ctr3_v};
+              wr_t2_dat_c = {1'b1, upd_i.is_guest, 1'b0, wr_t2_tag_c, init_ctr3_v};
             end else if (upd_i.ghr[0]) begin
               wr_t2_en_c  = 1'b1;
-              wr_t2_dat_c = {1'b1, 1'b0, wr_t2_tag_c, init_ctr3_v};
+              wr_t2_dat_c = {1'b1, upd_i.is_guest, 1'b0, wr_t2_tag_c, init_ctr3_v};
             end else begin
               wr_t1_en_c  = 1'b1;
-              wr_t1_dat_c = {1'b1, 1'b0, wr_t1_tag_c, init_ctr3_v};
+              wr_t1_dat_c = {1'b1, upd_i.is_guest, 1'b0, wr_t1_tag_c, init_ctr3_v};
             end
           end
         end
@@ -256,11 +276,11 @@ module mcu_bpu (
   end
 
   // History-Hashed iBTB Update (indirect JALR excluding returns!)
-  wire [5:0]  wr_ib_idx_c = scrub_busy_q ? scrub_idx_q[5:0] : hash_ib_idx(upd_i.pc, upd_i.ghr);
+  wire [5:0]  wr_ib_idx_c = scrub_busy_q ? scrub_idx_q[5:0] : hash_ib_idx(upd_i.pc, upd_i.ghr, upd_i.is_guest);
   wire        wr_ib_en_c  = scrub_busy_q ? (scrub_idx_q[9:6] == 4'd0)
                                          : (upd_i.valid && upd_i.is_indir && upd_i.mispred);
-  wire [39:0] wr_ib_dat_c = scrub_busy_q ? 40'd0
-                                         : {1'b1, hash_ib_tag(upd_i.pc, upd_i.ghr), upd_i.target[31:1]};
+  wire [41:0] wr_ib_dat_c = scrub_busy_q ? 42'd0
+                                         : {1'b1, upd_i.is_guest, hash_ib_tag(upd_i.pc, upd_i.ghr, upd_i.is_guest), upd_i.target[31:0]};
 
   // =========================================================================
   // 4. Synchronous 1R1W BSRAM Arrays
@@ -296,50 +316,50 @@ module mcu_bpu (
   end
 
   // =========================================================================
-  // 5. IF2 Combinational Prediction Resolution (2W-BTB + TAGE-Lite + iBTB + RAS)
+  // 5. IF2 / STREAM Combinational Prediction Resolution (2W-BTB + TAGE-Lite + iBTB + RAS)
   // =========================================================================
-  wire [49:0] eff_w0_c = w0_byp_v_q ? w0_byp_dat_q : btb_w0_rd_q;
-  wire [49:0] eff_w1_c = w1_byp_v_q ? w1_byp_dat_q : btb_w1_rd_q;
+  wire [55:0] eff_w0_c = w0_byp_v_q ? w0_byp_dat_q : btb_w0_rd_q;
+  wire [55:0] eff_w1_c = w1_byp_v_q ? w1_byp_dat_q : btb_w1_rd_q;
   wire [1:0]  eff_t0_c = t0_byp_v_q ? t0_byp_dat_q : t0_rd_q;
-  wire [12:0] eff_t1_c = t1_byp_v_q ? t1_byp_dat_q : t1_rd_q;
-  wire [12:0] eff_t2_c = t2_byp_v_q ? t2_byp_dat_q : t2_rd_q;
-  wire [39:0] eff_ib_c = ib_byp_v_q ? ib_byp_dat_q : ibtb_rd_q;
+  wire [13:0] eff_t1_c = t1_byp_v_q ? t1_byp_dat_q : t1_rd_q;
+  wire [13:0] eff_t2_c = t2_byp_v_q ? t2_byp_dat_q : t2_rd_q;
+  wire [41:0] eff_ib_c = ib_byp_v_q ? ib_byp_dat_q : ibtb_rd_q;
 
-  wire w0_hit_c    = rd_v_q && !scrub_busy_q && eff_w0_c[49] && (eff_w0_c[48:35] == rd_btb_tag_q);
-  wire w1_hit_c    = rd_v_q && !scrub_busy_q && eff_w1_c[49] && (eff_w1_c[48:35] == rd_btb_tag_q) && !w0_hit_c;
+  wire w0_hit_c    = rd_v_q && !scrub_busy_q && eff_w0_c[55] && (eff_w0_c[54:36] == rd_btb_tag_q);
+  wire w1_hit_c    = rd_v_q && !scrub_busy_q && eff_w1_c[55] && (eff_w1_c[54:36] == rd_btb_tag_q) && !w0_hit_c;
   wire btb_hit_c        = w0_hit_c || w1_hit_c;
-  wire btb_victim_way_c = !eff_w0_c[49] ? 1'b0 : (!eff_w1_c[49] ? 1'b1 : btb_rr_q);
+  wire btb_victim_way_c = !eff_w0_c[55] ? 1'b0 : (!eff_w1_c[55] ? 1'b1 : btb_rr_q);
   wire btb_way_c        = btb_hit_c ? w1_hit_c : btb_victim_way_c;
-  wire [34:0] btb_sel_c = w1_hit_c ? eff_w1_c[34:0] : eff_w0_c[34:0];
+  wire [35:0] btb_sel_c = w1_hit_c ? eff_w1_c[35:0] : eff_w0_c[35:0];
 
   wire btb_is_cond_c  = btb_sel_c[3];
   wire btb_is_call_c  = btb_sel_c[2];
   wire btb_is_ret_c   = btb_sel_c[1];
   wire btb_is_indir_c = btb_sel_c[0];
 
-  // TAGE-Lite Hit & Longest-History Provider Selection
-  wire t1_hit_c   = rd_v_q && !scrub_busy_q && eff_t1_c[12] && (eff_t1_c[10:3] == rd_t1_tag_q);
-  wire t2_hit_c   = rd_v_q && !scrub_busy_q && eff_t2_c[12] && (eff_t2_c[10:3] == rd_t2_tag_q);
+  // TAGE-Lite Hit & Longest-History Provider Selection (domain-tagged by is_guest!)
+  wire t1_hit_c   = rd_v_q && !scrub_busy_q && eff_t1_c[13] && (eff_t1_c[12] == rd_guest_q) && (eff_t1_c[10:3] == rd_t1_tag_q);
+  wire t2_hit_c   = rd_v_q && !scrub_busy_q && eff_t2_c[13] && (eff_t2_c[12] == rd_guest_q) && (eff_t2_c[10:3] == rd_t2_tag_q);
   wire [1:0] prov_c = t2_hit_c ? 2'd2 : (t1_hit_c ? 2'd1 : 2'd0);
   wire alt_pred_c   = (t2_hit_c && t1_hit_c) ? eff_t1_c[2] : eff_t0_c[1];
   wire tage_dir_c   = t2_hit_c ? eff_t2_c[2] : (t1_hit_c ? eff_t1_c[2] : eff_t0_c[1]);
   wire alt_diff_c   = (tage_dir_c != alt_pred_c);
 
   // iBTB & 8-Entry RAS Target Selection
-  wire ibtb_hit_c          = rd_v_q && !scrub_busy_q && eff_ib_c[39] && (eff_ib_c[38:31] == rd_ib_tag_q);
-  wire ras_has_top_c       = (spec_cnt_q != 4'd0);
+  wire ibtb_hit_c          = rd_v_q && !scrub_busy_q && eff_ib_c[41] && (eff_ib_c[40] == rd_guest_q) && (eff_ib_c[39:32] == rd_ib_tag_q);
+  wire ras_has_top_c       = !rd_guest_q && (spec_cnt_q != 4'd0);
   wire [2:0]  ras_top_idx_c= spec_sp_q - 3'd1;
   wire [30:0] ras_top_pc_c = spec_ras_q[ras_top_idx_c];
 
-  wire [30:0] eff_tgt31_c = (btb_is_ret_c && ras_has_top_c)  ? ras_top_pc_c
-                          : (btb_is_indir_c && ibtb_hit_c)   ? eff_ib_c[30:0]
-                                                             : btb_sel_c[34:4];
+  wire [31:0] eff_tgt32_c = (btb_is_ret_c && ras_has_top_c)  ? {ras_top_pc_c, 1'b0}
+                          : (btb_is_indir_c && ibtb_hit_c)   ? eff_ib_c[31:0]
+                                                             : btb_sel_c[35:4];
 
   always_comb begin : comb_pred_out
     pred_o          = '0;
     pred_o.valid    = btb_hit_c;
     pred_o.taken    = btb_hit_c && (btb_is_cond_c ? tage_dir_c : (btb_is_ret_c ? ras_has_top_c : 1'b1));
-    pred_o.target   = {32'd0, eff_tgt31_c, 1'b0};
+    pred_o.target   = {32'd0, eff_tgt32_c};
     pred_o.ghr      = rd_ghr_q;
     pred_o.btb_hit  = btb_hit_c;
     pred_o.btb_way  = btb_way_c;
@@ -348,15 +368,15 @@ module mcu_bpu (
     pred_o.alt_diff = alt_diff_c;
     pred_o.t1_ctr   = eff_t1_c[2:0];
     pred_o.t2_ctr   = eff_t2_c[2:0];
-    pred_o.t1_u     = rd_v_q && !scrub_busy_q && eff_t1_c[12] && eff_t1_c[11];
-    pred_o.t2_u     = rd_v_q && !scrub_busy_q && eff_t2_c[12] && eff_t2_c[11];
+    pred_o.t1_u     = rd_v_q && !scrub_busy_q && eff_t1_c[13] && eff_t1_c[11];
+    pred_o.t2_u     = rd_v_q && !scrub_busy_q && eff_t2_c[13] && eff_t2_c[11];
     pred_o.is_cond  = btb_hit_c && btb_is_cond_c;
     pred_o.is_call  = btb_hit_c && btb_is_call_c;
     pred_o.is_ret   = btb_hit_c && btb_is_ret_c;
   end
 
   // =========================================================================
-  // 6. Control, PLRU, 16-Entry RAS, 16-Bit GHR & 64-Bit PMU Registers
+  // 6. Control, PLRU, 8-Entry RAS, 16-Bit Native/Guest GHR & 64-Bit PMU
   // =========================================================================
   always_ff @(posedge clk_i) begin : ff_bpu_ctl
     if (rst_i) begin
@@ -365,8 +385,11 @@ module mcu_bpu (
       btb_rr_q       <= 1'b0;
       spec_ghr_q     <= 16'd0;
       arch_ghr_q     <= 16'd0;
+      g_spec_ghr_q   <= 16'd0;
+      g_arch_ghr_q   <= 16'd0;
       rd_v_q         <= 1'b0;
-      rd_btb_tag_q   <= 14'd0;
+      rd_guest_q     <= 1'b0;
+      rd_btb_tag_q   <= 19'd0;
       rd_t1_tag_q    <= 8'd0;
       rd_t2_tag_q    <= 8'd0;
       rd_ib_tag_q    <= 8'd0;
@@ -377,12 +400,12 @@ module mcu_bpu (
       t1_byp_v_q     <= 1'b0;
       t2_byp_v_q     <= 1'b0;
       ib_byp_v_q     <= 1'b0;
-      w0_byp_dat_q   <= 50'd0;
-      w1_byp_dat_q   <= 50'd0;
+      w0_byp_dat_q   <= 56'd0;
+      w1_byp_dat_q   <= 56'd0;
       t0_byp_dat_q   <= 2'b01;
-      t1_byp_dat_q   <= 13'd0;
-      t2_byp_dat_q   <= 13'd0;
-      ib_byp_dat_q   <= 40'd0;
+      t1_byp_dat_q   <= 14'd0;
+      t2_byp_dat_q   <= 14'd0;
+      ib_byp_dat_q   <= 42'd0;
       spec_sp_q      <= 3'd0;
       spec_cnt_q     <= 4'd0;
       arch_sp_q      <= 3'd0;
@@ -414,11 +437,12 @@ module mcu_bpu (
 
       if (pred_en_i) begin
         rd_v_q       <= !scrub_busy_q && !flush_btb_i;
+        rd_guest_q   <= pred_guest_i;
         rd_btb_tag_q <= rd_btb_tag_c;
         rd_t1_tag_q  <= rd_t1_tag_c;
         rd_t2_tag_q  <= rd_t2_tag_c;
         rd_ib_tag_q  <= rd_ib_tag_c;
-        rd_ghr_q     <= eff_spec_ghr_c;
+        rd_ghr_q     <= lk_ghr_c;
 
         w0_byp_v_q   <= wr_btb_w0_en_c && (wr_btb_set_c == rd_btb_set_c);
         w0_byp_dat_q <= wr_btb_dat_c;
@@ -434,8 +458,9 @@ module mcu_bpu (
         ib_byp_dat_q <= wr_ib_dat_c;
       end
 
-      // Speculative GHR & 8-Entry Shadow RAS Update (zero static array temporaries!)
-      spec_ghr_q <= eff_spec_ghr_c;
+      // Separate Native & Guest Speculative/Architectural GHRs + Native 8-Entry Shadow RAS
+      spec_ghr_q   <= eff_spec_ghr_c;
+      g_spec_ghr_q <= eff_g_spec_ghr_c;
 
       if (upd_i.valid) begin
         if (upd_i.is_ctrl) begin
@@ -443,18 +468,21 @@ module mcu_bpu (
           if (upd_i.mispred) pmu_mispreds_q <= pmu_mispreds_q + 64'd1;
         end
         if (upd_i.is_cond) begin
-          arch_ghr_q <= {arch_ghr_q[14:0], upd_i.taken};
+          if (upd_i.is_guest) g_arch_ghr_q <= {g_arch_ghr_q[14:0], upd_i.taken};
+          else                arch_ghr_q   <= {arch_ghr_q[14:0],   upd_i.taken};
         end
-        if (upd_i.taken && upd_i.is_call) begin
-          arch_sp_q  <= arch_sp_q + 3'd1;
-          arch_cnt_q <= (arch_cnt_q < 4'd8) ? (arch_cnt_q + 4'd1) : 4'd8;
-        end else if (upd_i.taken && upd_i.is_ret && (arch_cnt_q != 4'd0)) begin
-          arch_sp_q  <= arch_sp_q - 3'd1;
-          arch_cnt_q <= arch_cnt_q - 4'd1;
+        if (!upd_i.is_guest) begin
+          if (upd_i.taken && upd_i.is_call) begin
+            arch_sp_q  <= arch_sp_q + 3'd1;
+            arch_cnt_q <= (arch_cnt_q < 4'd8) ? (arch_cnt_q + 4'd1) : 4'd8;
+          end else if (upd_i.taken && upd_i.is_ret && (arch_cnt_q != 4'd0)) begin
+            arch_sp_q  <= arch_sp_q - 3'd1;
+            arch_cnt_q <= arch_cnt_q - 4'd1;
+          end
         end
       end
 
-      if (upd_i.valid && upd_i.mispred) begin
+      if (upd_nat_c && upd_i.mispred) begin
         if (upd_i.taken && upd_i.is_call) begin
           spec_sp_q  <= arch_sp_q + 3'd1;
           spec_cnt_q <= (arch_cnt_q < 4'd8) ? (arch_cnt_q + 4'd1) : 4'd8;
@@ -465,7 +493,7 @@ module mcu_bpu (
           spec_sp_q  <= arch_sp_q;
           spec_cnt_q <= arch_cnt_q;
         end
-      end else if (spec_redirect_fire_i) begin
+      end else if (!pred_guest_i && spec_redirect_fire_i) begin
         if (spec_is_call_i) begin
           spec_sp_q  <= spec_sp_q + 3'd1;
           spec_cnt_q <= (spec_cnt_q < 4'd8) ? (spec_cnt_q + 4'd1) : 4'd8;
@@ -476,13 +504,13 @@ module mcu_bpu (
       end
 
       for (int i = 0; i < 8; i = i + 1) begin
-        if (upd_i.valid && upd_i.taken && upd_i.is_call && (arch_sp_q == i[2:0])) begin
+        if (upd_nat_c && upd_i.taken && upd_i.is_call && (arch_sp_q == i[2:0])) begin
           arch_ras_q[i] <= upd_i.link_pc[31:1];
         end
-        if (upd_i.valid && upd_i.mispred) begin
+        if (upd_nat_c && upd_i.mispred) begin
           spec_ras_q[i] <= (upd_i.taken && upd_i.is_call && (arch_sp_q == i[2:0]))
                          ? upd_i.link_pc[31:1] : arch_ras_q[i];
-        end else if (spec_redirect_fire_i && spec_is_call_i && (spec_sp_q == i[2:0])) begin
+        end else if (!pred_guest_i && spec_redirect_fire_i && spec_is_call_i && (spec_sp_q == i[2:0])) begin
           spec_ras_q[i] <= spec_link_pc_i[31:1];
         end
       end

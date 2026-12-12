@@ -54,11 +54,16 @@ module mcu_id_rf_stage #(
     input  logic [31:0]                nif_p1_word32_i,
     input  logic                       nif_p1_is_rvc_i,
 
-    // Chimera-Nano Pipelined Guest µop Injection -> Shared CORE_NPIPE ID!
+    // Chimera-Nano Pipelined Guest µop Injection -> Shared CORE_NPIPE ID (2-Wide Pipe-0 + Pipe-1!)
     input  logic                       fe_pipe_valid_i,
     input  logic [63:0]                fe_pipe_pc_i,
     input  logic [31:0]                fe_pipe_insn32_i,
     input  mcu_core_pkg::fe_sideband_t fe_pipe_sb_i,
+    input  mcu_core_pkg::bpu_pred_t    fe_pipe_pred_i,
+    input  logic                       fe_pipe_p1_valid_i,
+    input  logic [31:0]                fe_pipe_p1_insn32_i,
+    input  mcu_core_pkg::fe_p1_sb_t    fe_pipe_p1_sb_i,
+    input  logic [31:0]                chim_linmem_base32_i,
     output logic                       fe_pipe_ready_o,
 
     // ID Stage Outputs (to EX, Core Top Drain Handoff, and Chimera-FE Snoop)
@@ -87,6 +92,8 @@ module mcu_id_rf_stage #(
     input  logic [4:0]                 ex_rs1_i,
     input  logic [4:0]                 ex_rs2_i,
     input  logic [4:0]                 ex_rd_i,
+    input  logic [3:0]                 ex_p1_r1_bank_i,
+    input  logic [3:0]                 ex_p1_r2_bank_i,
     input  logic [4:0]                 ex_p1_rs1_i,
     input  logic [4:0]                 ex_p1_rs2_i,
     input  logic                       mem_v_i,
@@ -100,6 +107,7 @@ module mcu_id_rf_stage #(
     input  logic                       mem_ld_hi0_i,
     input  logic                       mem_p1_v_i,
     input  logic                       mem_p1_reg_wr_i,
+    input  logic [3:0]                 mem_p1_rd_bank_i,
     input  logic [4:0]                 mem_p1_rd_i,
     input  logic [63:0]                mem_p1_data_i,
     input  logic                       wb_v_i,
@@ -109,6 +117,7 @@ module mcu_id_rf_stage #(
     input  logic [63:0]                wb_data_i,
     input  logic                       wb_p1_v_i,
     input  logic                       wb_p1_reg_wr_i,
+    input  logic [3:0]                 wb_p1_rd_bank_i,
     input  logic [4:0]                 wb_p1_rd_i,
     input  logic [63:0]                wb_p1_data_i,
 
@@ -137,12 +146,13 @@ module mcu_id_rf_stage #(
     output logic [63:0]                amo_rd_val_o,
     input  logic [4:0]                 amo_rd_idx_i,
 
-    // Registered Banked GPR Writeback Ports (W0: Primary + Guest/Slow; W1: Host W1.5 Sidecar Pipe-1!)
+    // Registered Banked GPR Writeback Ports (W0: Primary + Guest/Slow; W1: Unified Sidecar Pipe-1!)
     input  logic                       rf_wb_we_i,
     input  logic [3:0]                 rf_wb_bank_i,
     input  logic [4:0]                 rf_wb_addr_i,
     input  logic [63:0]                rf_wb_data_i,
     input  logic                       rf_wb_p1_we_i,
+    input  logic [3:0]                 rf_wb_p1_bank_i,
     input  logic [4:0]                 rf_wb_p1_addr_i,
     input  logic [63:0]                rf_wb_p1_data_i,
 
@@ -176,11 +186,12 @@ module mcu_id_rf_stage #(
   bpu_pred_t    id_pred_q;
   fe_sideband_t id_sb_q;
 
-  // W1.5 Sidecar Pipe-1 ID Registers
+  // W1.5 Sidecar Pipe-1 ID Registers (Unified Native + Guest Dual-Issue!)
   logic         id_p1_v_q;
   logic [63:0]  id_p1_pc_q;
   logic [31:0]  id_p1_ir_q;
   logic         id_p1_is_rvc_q;
+  fe_p1_sb_t    id_p1_sb_q;
 
   logic         ex_held_q;
   logic [63:0]  ex_rs1_hold_q;
@@ -269,16 +280,24 @@ module mcu_id_rf_stage #(
                            np_dec_ext_c.is_muldiv || (np_dec_ext_c.mem_kind != mosaic_pkg::MEM_NONE);
   wire id_needs_rs2_c    = np_dec_ext_c.uses_rs2 || np_dec_ext_c.is_branch ||
                            np_dec_ext_c.is_muldiv || (np_dec_ext_c.mem_kind == mosaic_pkg::MEM_STORE);
-  wire id_p1_act_c       = id_v_q && !id_from_guest_q && id_p1_v_q && p1_dec_ext_c.valid && !p1_dec_ext_c.illegal;
+  wire id_p1_act_c       = id_v_q && id_p1_v_q && p1_dec_ext_c.valid && !p1_dec_ext_c.illegal;
+  wire [3:0] id_p1_r1_bank_c = id_from_guest_q ? id_p1_sb_q.r1_bank : 4'd0;
+  wire [3:0] id_p1_r2_bank_c = id_from_guest_q ? id_p1_sb_q.r2_bank : 4'd0;
+  wire [3:0] id_p1_rd_bank_c = id_from_guest_q ? id_p1_sb_q.rd_bank : 4'd0;
+  wire [4:0] id_p1_rd_c      = p1_dec_ext_c.rd;
+  wire       id_p1_reg_wr_c  = (p1_dec_ext_c.reg_write ||
+                                (id_from_guest_q && (id_p1_rd_bank_c >= 4'd2))) &&
+                               !((id_p1_rd_bank_c[3:1] == 3'd0) && (id_p1_rd_c == 5'd0)) &&
+                               !p1_dec_ext_c.is_jal;
   wire p1_needs_rs1_c    = id_p1_act_c && p1_dec_ext_c.uses_rs1;
-  wire p1_needs_rs2_c    = id_p1_act_c && p1_dec_ext_c.uses_rs2;
+  wire p1_needs_rs2_c    = id_p1_act_c && p1_dec_ext_c.uses_rs2 && !(id_from_guest_q && id_p1_sb_q.imm_override);
   wire ex_rd_is_x0_c     = (ex_rd_bank_i[3:1] == 3'd0) && (ex_rd_i == 5'd0);
 
   wire p0_uses_ex_rd_c   = (id_needs_rs1_c && ({id_r1_bank_c, np_dec_ext_c.rs1} == {ex_rd_bank_i, ex_rd_i})) ||
-                           (id_needs_rs2_c && ({id_r2_bank_c, np_dec_ext_c.rs2} == {ex_rd_bank_i, ex_rd_i}));
-  wire p1_uses_ex_rd_c   = (ex_rd_bank_i == 4'd0) &&
-                           ((p1_needs_rs1_c && (p1_dec_ext_c.rs1 == ex_rd_i)) ||
-                            (p1_needs_rs2_c && (p1_dec_ext_c.rs2 == ex_rd_i)));
+                           (id_needs_rs2_c && !(id_from_guest_q && id_sb_q.imm_override && !np_dec_ext_c.is_branch && (np_dec_ext_c.mem_kind != mosaic_pkg::MEM_STORE)) &&
+                            ({id_r2_bank_c, np_dec_ext_c.rs2} == {ex_rd_bank_i, ex_rd_i}));
+  wire p1_uses_ex_rd_c   = (p1_needs_rs1_c && ({id_p1_r1_bank_c, p1_dec_ext_c.rs1} == {ex_rd_bank_i, ex_rd_i})) ||
+                           (p1_needs_rs2_c && ({id_p1_r2_bank_c, p1_dec_ext_c.rs2} == {ex_rd_bank_i, ex_rd_i}));
 
   // True 0-Cycle Load-Use on Pipe-0 (`EX -> MEM` tightly-coupled Tile-L0 + STB forwarding!
   // Achieves ~1.13 cyc/op pointer-chase, >= 4.25 CM/MHz -O3, >= 3.45 CM/MHz -O2!).
@@ -296,12 +315,16 @@ module mcu_id_rf_stage #(
   assign np_id_lu_o      = np_id_lu_c;
   assign np_id_drain_o   = np_id_drain_c;
 
-  // Chimera-FE Hazard Snoop Signals (NZCV writes & Bank-1 8-Slot Stack-RAT x16..x23 writes in ID)
-  assign id_wr_nzcv_o = id_v_q && id_from_guest_q && (id_sb_q.wr_nzcv != 3'd0);
+  // Chimera-FE Hazard Snoop Signals (NZCV writes & Bank-1 8-Slot Stack-RAT x16..x23 writes in ID P0+P1)
+  assign id_wr_nzcv_o = id_v_q && id_from_guest_q &&
+                        ((id_sb_q.wr_nzcv != 3'd0) || (id_p1_act_c && (id_p1_sb_q.wr_nzcv != 3'd0)));
   always_comb begin : comb_id_tos_busy
     id_tos_busy_mask_o = 8'd0;
     if (id_v_q && id_from_guest_q && id_reg_wr_c && (id_rd_bank_c == 4'd1) && (id_rd_c[4:3] == 2'b10)) begin
       id_tos_busy_mask_o[id_rd_c[2:0]] = 1'b1;
+    end
+    if (id_p1_act_c && id_from_guest_q && id_p1_reg_wr_c && (id_p1_rd_bank_c == 4'd1) && (id_p1_rd_c[4:3] == 2'b10)) begin
+      id_tos_busy_mask_o[id_p1_rd_c[2:0]] = 1'b1;
     end
   end
 
@@ -313,11 +336,11 @@ module mcu_id_rf_stage #(
     id_to_ex_o               = '0;
     id_to_ex_o.valid         = p0_go_v;
     id_to_ex_o.pc            = id_pc_q;
-    id_to_ex_o.next_pc       = id_next_pc_q;
-    id_to_ex_o.pred_taken    = !id_from_guest_q && id_pred_q.taken;
+    id_to_ex_o.next_pc       = (id_from_guest_q && id_sb_q.g_br_chk) ? {32'd0, id_sb_q.g_br_next_pc} : id_next_pc_q;
+    id_to_ex_o.pred_taken    = id_from_guest_q ? (id_sb_q.g_br_chk && id_sb_q.g_br_pred_tkn) : id_pred_q.taken;
     id_to_ex_o.pred_tgt      = id_pred_q.target;
     id_to_ex_o.pred_ghr      = id_pred_q.ghr;
-    id_to_ex_o.pred_btb_hit  = !id_from_guest_q && id_pred_q.btb_hit;
+    id_to_ex_o.pred_btb_hit  = id_pred_q.btb_hit;
     id_to_ex_o.pred_btb_way  = id_pred_q.btb_way;
     id_to_ex_o.pred_cnt      = id_pred_q.bht_cnt;
     id_to_ex_o.pred_prov     = id_pred_q.prov;
@@ -334,7 +357,8 @@ module mcu_id_rf_stage #(
     id_to_ex_o.rd            = id_rd_c;
     id_to_ex_o.reg_write     = id_reg_wr_c;
     id_to_ex_o.uses_rs1      = np_dec_ext_c.uses_rs1;
-    id_to_ex_o.uses_imm      = np_dec_ext_c.uses_imm || (id_from_guest_q && id_sb_q.imm_override);
+    id_to_ex_o.uses_imm      = (np_dec_ext_c.uses_imm && !(id_from_guest_q && np_dec_ext_c.is_branch)) ||
+                               (id_from_guest_q && id_sb_q.imm_override);
     id_to_ex_o.is_auipc      = np_dec_ext_c.is_auipc;
     id_to_ex_o.writes_link   = np_dec_ext_c.writes_link;
     id_to_ex_o.is_branch     = np_dec_ext_c.is_branch;
@@ -350,90 +374,128 @@ module mcu_id_rf_stage #(
     id_to_ex_o.mem_size      = np_dec_ext_c.mem_size;
     id_to_ex_o.mem_signed    = np_dec_ext_c.mem_signed;
     id_to_ex_o.imm           = (id_from_guest_q && id_sb_q.imm_override) ? id_sb_q.imm_val : np_dec_ext_c.imm;
-    id_to_ex_o.br_tgt        = id_pc_q + np_dec_ext_c.imm;
+    id_to_ex_o.br_tgt        = (id_from_guest_q && id_sb_q.g_br_chk) ? {32'd0, id_sb_q.g_br_tgt} : (id_pc_q + np_dec_ext_c.imm);
 
-    // Canonical W1.5 Sidecar Pipe-1 Payload (Host Bank-0 ALU / Folded Uncond Jump!)
-    id_to_ex_o.p1_valid      = p0_go_v && id_p1_act_c;
-    id_to_ex_o.p1_reg_write  = p1_dec_ext_c.reg_write && (p1_dec_ext_c.rd != 5'd0) && !p1_dec_ext_c.is_jal;
-    id_to_ex_o.p1_uses_rs1   = p1_dec_ext_c.uses_rs1;
-    id_to_ex_o.p1_uses_imm   = p1_dec_ext_c.uses_imm;
-    id_to_ex_o.p1_is_auipc   = p1_dec_ext_c.is_auipc;
-    id_to_ex_o.p1_rs1        = p1_dec_ext_c.rs1;
-    id_to_ex_o.p1_rs2        = p1_dec_ext_c.rs2;
-    id_to_ex_o.p1_rd         = p1_dec_ext_c.rd;
-    id_to_ex_o.p1_pc         = id_p1_pc_q;
-    id_to_ex_o.p1_imm        = p1_dec_ext_c.imm;
-    id_to_ex_o.p1_alu_op     = p1_dec_ext_c.alu_op;
+    // Canonical W1.5 Sidecar Pipe-1 Payload (Unified Host Bank-0 + Guest Banks 1..15!)
+    id_to_ex_o.p1_valid       = p0_go_v && id_p1_act_c;
+    id_to_ex_o.p1_reg_write   = id_p1_reg_wr_c;
+    id_to_ex_o.p1_uses_rs1    = p1_dec_ext_c.uses_rs1;
+    id_to_ex_o.p1_uses_imm    = p1_dec_ext_c.uses_imm || (id_from_guest_q && id_p1_sb_q.imm_override);
+    id_to_ex_o.p1_is_auipc    = !id_from_guest_q && p1_dec_ext_c.is_auipc;
+    id_to_ex_o.p1_r1_bank     = id_p1_r1_bank_c;
+    id_to_ex_o.p1_r2_bank     = id_p1_r2_bank_c;
+    id_to_ex_o.p1_rd_bank     = id_p1_rd_bank_c;
+    id_to_ex_o.p1_rs1         = p1_dec_ext_c.rs1;
+    id_to_ex_o.p1_rs2         = p1_dec_ext_c.rs2;
+    id_to_ex_o.p1_rd          = id_p1_rd_c;
+    id_to_ex_o.p1_pc          = id_p1_pc_q;
+    id_to_ex_o.p1_imm         = (id_from_guest_q && id_p1_sb_q.imm_override)
+                              ? (id_p1_sb_q.imm_sext64 ? {{32{id_p1_sb_q.imm_val[31]}}, id_p1_sb_q.imm_val} : {32'd0, id_p1_sb_q.imm_val})
+                              : p1_dec_ext_c.imm;
+    id_to_ex_o.p1_alu_op      = p1_dec_ext_c.alu_op;
+    id_to_ex_o.p1_zext32      = id_from_guest_q && id_p1_sb_q.zext32;
+    id_to_ex_o.p1_wr_nzcv     = id_from_guest_q ? id_p1_sb_q.wr_nzcv : 3'd0;
+    id_to_ex_o.p1_guest_commit= id_from_guest_q && id_p1_sb_q.guest_commit;
 
     // Chimera-Nano Shared-Backend Sideband
-    id_to_ex_o.from_guest    = id_from_guest_q;
-    id_to_ex_o.zext32        = id_from_guest_q && id_sb_q.zext32;
-    id_to_ex_o.cmp_to_rd     = id_from_guest_q && id_sb_q.cmp_to_rd;
-    id_to_ex_o.cmp32         = id_from_guest_q && id_sb_q.cmp32;
-    id_to_ex_o.is_linmem     = id_from_guest_q && id_sb_q.is_linmem;
-    id_to_ex_o.alu_ext_v     = id_from_guest_q && id_sb_q.alu_ext_v;
-    id_to_ex_o.alu_ext_op    = id_sb_q.alu_ext_op;
-    id_to_ex_o.alu_cin       = id_sb_q.alu_cin;
-    id_to_ex_o.wr_nzcv       = id_from_guest_q ? id_sb_q.wr_nzcv : 3'd0;
-    id_to_ex_o.guest_commit  = id_from_guest_q && id_sb_q.guest_commit;
-    id_to_ex_o.cap_kind      = id_from_guest_q ? id_sb_q.cap_kind : 2'd0;
+    id_to_ex_o.from_guest     = id_from_guest_q;
+    id_to_ex_o.zext32         = id_from_guest_q && id_sb_q.zext32;
+    id_to_ex_o.cmp_to_rd      = id_from_guest_q && id_sb_q.cmp_to_rd;
+    id_to_ex_o.cmp32          = id_from_guest_q && id_sb_q.cmp32;
+    id_to_ex_o.cmp_imm_swap   = id_from_guest_q && id_sb_q.cmp_imm_swap;
+    id_to_ex_o.is_linmem      = id_from_guest_q && id_sb_q.is_linmem;
+    id_to_ex_o.linmem_off     = chim_linmem_base32_i + id_sb_q.imm_val[31:0];
+    id_to_ex_o.alu_ext_v      = id_from_guest_q && id_sb_q.alu_ext_v;
+    id_to_ex_o.alu_ext_op     = id_sb_q.alu_ext_op;
+    id_to_ex_o.alu_cin        = id_sb_q.alu_cin;
+    id_to_ex_o.wr_nzcv        = id_from_guest_q ? id_sb_q.wr_nzcv : 3'd0;
+    id_to_ex_o.guest_commit   = id_from_guest_q && id_sb_q.guest_commit;
+    id_to_ex_o.guest_commit2  = id_from_guest_q && id_sb_q.guest_commit2;
+    id_to_ex_o.cap_kind       = id_from_guest_q ? id_sb_q.cap_kind : 2'd0;
+    id_to_ex_o.g_br_chk       = id_from_guest_q && id_sb_q.g_br_chk;
+    id_to_ex_o.g_br_kind      = id_sb_q.g_br_kind;
+    id_to_ex_o.g_br_cc        = id_sb_q.g_br_cc;
+    id_to_ex_o.g_br_inv       = id_from_guest_q && id_sb_q.g_br_inv;
+    id_to_ex_o.g_br_use_fe_tgt= id_from_guest_q && id_sb_q.g_br_use_fe_tgt;
   end
 
   // =========================================================================
-  // 2. Live-Value-Table (LVT) 4R2W BSRAM GPR (`16` SDPB, `0` LUT Mux Crossbars!)
-  //    * Bank 0      : Host M-Mode / FreeRTOS RV64 x1..x31 (`4R2W` LVT BSRAM, x0 = 0!)
-  //    * Bank 1      : Guest Working / Globals / 8-Slot Stack-RAT / Temps (BSRAM, x0 = 0)
-  //    * Banks 2..15 : Guest Call Frames 0..13 (32 writable locals/frame; BSRAM)
+  // 2. Unified 16-Bank 4R2W LVT BSRAM GPR (`16` SDPB, +0 BSRAMs vs v4.3!)
+  //    * Bank 0      : Host M-Mode / FreeRTOS RV64 x1..x31 (`4R2W`, x0 = 0)
+  //    * Bank 1      : Guest Working / Globals / 8-Slot Stack-RAT (`4R2W` on x16..x31!)
+  //    * Bank 2      : Guest Register-Bank r0..r15 (`4R2W`) / Frame 0 locals
+  //    * Banks 3..15 : Guest Call Frames 1..13 (32 writable locals/frame, W0 + 4R!)
+  //    Compact 64-entry W1/LVT covers 100% of Pipe-1 targets (Bank 0[0..31],
+  //    Bank 1[16..31], Bank 2[0..15]) -> 8x smaller LVT (-2.4k LUTs, -448 FFs)!
   // =========================================================================
-  logic [31:0] host_lvt_q;  // 0 = latest Bank-0 write on W0 (P0/Slow), 1 = latest on W1 (Sidecar P1)
-  logic [31:0] host_init_q; // Tracks post-reset written registers so uninitialized reads return 0!
-  logic        slow_is_host1_q, slow_is_host2_q;
+  logic [63:0]  rf_lvt_q;    // 0 = latest write on W0 (P0/Slow), 1 = latest on W1 (Sidecar P1)
+  logic [31:0]  host_init_q; // Tracks post-reset written Bank-0 registers so uninitialized reads return 0!
 
-  // W0 (`512x64b` for P0/Slow/Guest + `256x64b` Bank-0 mirror for P1) & W1 (`256x64b` Bank-0 for P0/P1)
+  // W0 (512x64b) & Compact W1 (64x64b) BSRAM Banks (8 x 2 = 16 SDPB total, +0 extra BSRAMs!)
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] regs_rs1_mem [0:511];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] regs_rs2_mem [0:511];
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p1_w0_r1_mem [0:255];
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p1_w0_r2_mem [0:255];
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p0_w1_r1_mem [0:255];
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p0_w1_r2_mem [0:255];
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p1_w1_r1_mem [0:255];
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p1_w1_r2_mem [0:255];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p1_w0_r1_mem [0:511];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p1_w0_r2_mem [0:511];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p0_w1_r1_mem [0:63];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p0_w1_r2_mem [0:63];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p1_w1_r1_mem [0:63];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p1_w1_r2_mem [0:63];
 
   logic        rf_re_c;
-  logic [8:0]  rf_r1_addr9_c, rf_r2_addr9_c, rf_wb_addr9_c;
-  logic        rf_r1_is_x0_c, rf_r2_is_x0_c, rf_wb_is_x0_c;
+  logic [8:0]  rf_r1_addr9_c, rf_r2_addr9_c, rf_p1_r1_addr9_c, rf_p1_r2_addr9_c;
+  logic [8:0]  rf_wb_addr9_c, rf_wb_p1_addr9_c;
+  logic        rf_wb_is_x0_c, rf_wb_p1_is_x0_c;
   logic [63:0] rf_rd1_q, rf_rd2_q;
   logic [63:0] p1_w0_rd1_q, p1_w0_rd2_q;
   logic [63:0] p0_w1_rd1_q, p0_w1_rd2_q;
   logic [63:0] p1_w1_rd1_q, p1_w1_rd2_q;
-  (* syn_maxfan = 32 *) logic rf_byp1_q, rf_byp2_q;
-  (* syn_maxfan = 32 *) logic rf_zero1_q, rf_zero2_q;
   logic [63:0] rf_byp_data_q, rf_byp_p1_data_q;
   logic [3:0]  p0_r1_sel_q, p0_r2_sel_q, p1_r1_sel_q, p1_r2_sel_q;
 
-  assign rf_re_c       = pipe_active_c ? (!np_stall_ex_i && !np_id_lu_c) : slow_rf_re_i;
-  assign rf_r1_addr9_c = pipe_active_c ? {id_r1_bank_c, np_id_rs12_c[4:0]} : {slow_rf_r1_bank_i, slow_rf_r1_i};
-  assign rf_r2_addr9_c = pipe_active_c ? {id_r2_bank_c, np_id_rs12_c[9:5]} : {slow_rf_r2_bank_i, slow_rf_r2_i};
-  assign rf_wb_addr9_c = {rf_wb_bank_i, rf_wb_addr_i};
+  assign rf_re_c          = pipe_active_c ? (!np_stall_ex_i && !np_id_lu_c) : slow_rf_re_i;
+  assign rf_r1_addr9_c    = pipe_active_c ? {id_r1_bank_c,    np_id_rs12_c[4:0]} : {slow_rf_r1_bank_i, slow_rf_r1_i};
+  assign rf_r2_addr9_c    = pipe_active_c ? {id_r2_bank_c,    np_id_rs12_c[9:5]} : {slow_rf_r2_bank_i, slow_rf_r2_i};
+  assign rf_p1_r1_addr9_c = {id_p1_r1_bank_c, p1_id_rs12_c[4:0]};
+  assign rf_p1_r2_addr9_c = {id_p1_r2_bank_c, p1_id_rs12_c[9:5]};
+  assign rf_wb_addr9_c    = {rf_wb_bank_i,    rf_wb_addr_i};
+  assign rf_wb_p1_addr9_c = {rf_wb_p1_bank_i, rf_wb_p1_addr_i};
 
   // x0 is hardwired zero in Bank 0 (Host RV64) and Bank 1 (Guest Working Bank); Banks 2..15 are 32 writable locals!
-  assign rf_r1_is_x0_c = (rf_r1_addr9_c[8:6] == 3'd0) && (rf_r1_addr9_c[4:0] == 5'd0);
-  assign rf_r2_is_x0_c = (rf_r2_addr9_c[8:6] == 3'd0) && (rf_r2_addr9_c[4:0] == 5'd0);
-  assign rf_wb_is_x0_c = (rf_wb_addr9_c[8:6] == 3'd0) && (rf_wb_addr9_c[4:0] == 5'd0);
+  assign rf_wb_is_x0_c    = (rf_wb_addr9_c[8:6]    == 3'd0) && (rf_wb_addr9_c[4:0]    == 5'd0);
+  assign rf_wb_p1_is_x0_c = (rf_wb_p1_addr9_c[8:6] == 3'd0) && (rf_wb_p1_addr9_c[4:0] == 5'd0);
 
-  wire host_w0_en_c = rf_wb_we_i    && (rf_wb_bank_i == 4'd0) && (rf_wb_addr_i    != 5'd0);
-  wire host_w1_en_c = rf_wb_p1_we_i &&                           (rf_wb_p1_addr_i != 5'd0);
-
-  // Returns {use_zero[3], use_byp_w1[2], use_byp_w0[1], sel_w1[0]} for Host Bank-0 index
-  function automatic logic [3:0] host_lvt_ctrl(input logic [4:0] idx);
-    if (idx == 5'd0)                              return 4'b1000;
-    if (host_w1_en_c && (rf_wb_p1_addr_i == idx)) return 4'b0100;
-    if (host_w0_en_c && (rf_wb_addr_i    == idx)) return 4'b0010;
-    if (!host_init_q[idx])                        return 4'b1000;
-    return {3'b000, host_lvt_q[idx]};
+  function automatic logic w1_can_map(input logic [4:0] hi5);
+    return (hi5[4:1] == 4'd0) ||
+           ((hi5[4:1] == 4'd1) &&  hi5[0]) ||
+           ((hi5[4:1] == 4'd2) && !hi5[0]);
   endfunction
 
-  function automatic logic [63:0] mux_host_rd(
+  function automatic logic [5:0] w1_idx6(input logic [8:0] a9);
+    if (a9[8:5] == 4'd0)      return {1'b0, a9[4:0]};
+    else if (a9[8:5] == 4'd1) return {2'b10, a9[3:0]};
+    else                      return {2'b11, a9[3:0]};
+  endfunction
+
+  wire       w0_en_c        = rf_wb_we_i    && !rf_wb_is_x0_c;
+  wire       w1_en_c        = rf_wb_p1_we_i && !rf_wb_p1_is_x0_c;
+  wire       w1_bsram_en_c  = w1_en_c && w1_can_map(rf_wb_p1_addr9_c[8:4]);
+  wire [5:0] w1_wr_idx6_c   = w1_idx6(rf_wb_p1_addr9_c);
+  wire [5:0] w0_lvt_idx6_c  = w1_idx6(rf_wb_addr9_c);
+  wire [5:0] p0_r1_w1_idx_c = w1_idx6(rf_r1_addr9_c);
+  wire [5:0] p0_r2_w1_idx_c = w1_idx6(rf_r2_addr9_c);
+  wire [5:0] p1_r1_w1_idx_c = w1_idx6(rf_p1_r1_addr9_c);
+  wire [5:0] p1_r2_w1_idx_c = w1_idx6(rf_p1_r2_addr9_c);
+
+  // Returns {use_zero[3], use_byp_w1[2], use_byp_w0[1], sel_w1[0]} for ANY 9-bit {bank, reg}
+  function automatic logic [3:0] rf_lvt_ctrl(input logic [8:0] a9);
+    if ((a9[8:6] == 3'd0) && (a9[4:0] == 5'd0))     return 4'b1000;
+    if (w1_en_c && (rf_wb_p1_addr9_c == a9))        return 4'b0100;
+    if (w0_en_c && (rf_wb_addr9_c    == a9))        return 4'b0010;
+    if ((a9[8:5] == 4'd0) && !host_init_q[a9[4:0]]) return 4'b1000;
+    return {3'b000, w1_can_map(a9[8:4]) && rf_lvt_q[w1_idx6(a9)]};
+  endfunction
+
+  function automatic logic [63:0] mux_rf_rd(
       input logic [3:0]  sel,
       input logic [63:0] w0_dat,
       input logic [63:0] w1_dat,
@@ -447,55 +509,49 @@ module mcu_id_rf_stage #(
   endfunction
 
   always_ff @(posedge clk_i) begin : ff_bsram_rf_w0_p0_r1
-    if (rf_wb_we_i && !rf_wb_is_x0_c) regs_rs1_mem[rf_wb_addr9_c] <= rf_wb_data_i;
-    if (rf_re_c)                      rf_rd1_q                    <= regs_rs1_mem[rf_r1_addr9_c];
+    if (w0_en_c) regs_rs1_mem[rf_wb_addr9_c] <= rf_wb_data_i;
+    if (rf_re_c) rf_rd1_q                    <= regs_rs1_mem[rf_r1_addr9_c];
   end
 
   always_ff @(posedge clk_i) begin : ff_bsram_rf_w0_p0_r2
-    if (rf_wb_we_i && !rf_wb_is_x0_c) regs_rs2_mem[rf_wb_addr9_c] <= rf_wb_data_i;
-    if (rf_re_c)                      rf_rd2_q                    <= regs_rs2_mem[rf_r2_addr9_c];
+    if (w0_en_c) regs_rs2_mem[rf_wb_addr9_c] <= rf_wb_data_i;
+    if (rf_re_c) rf_rd2_q                    <= regs_rs2_mem[rf_r2_addr9_c];
   end
 
   always_ff @(posedge clk_i) begin : ff_bsram_rf_w0_p1_r1
-    if (host_w0_en_c) p1_w0_r1_mem[{3'd0, rf_wb_addr_i}] <= rf_wb_data_i;
-    if (rf_re_c)      p1_w0_rd1_q                        <= p1_w0_r1_mem[{3'd0, p1_id_rs12_c[4:0]}];
+    if (w0_en_c) p1_w0_r1_mem[rf_wb_addr9_c] <= rf_wb_data_i;
+    if (rf_re_c) p1_w0_rd1_q                 <= p1_w0_r1_mem[rf_p1_r1_addr9_c];
   end
 
   always_ff @(posedge clk_i) begin : ff_bsram_rf_w0_p1_r2
-    if (host_w0_en_c) p1_w0_r2_mem[{3'd0, rf_wb_addr_i}] <= rf_wb_data_i;
-    if (rf_re_c)      p1_w0_rd2_q                        <= p1_w0_r2_mem[{3'd0, p1_id_rs12_c[9:5]}];
+    if (w0_en_c) p1_w0_r2_mem[rf_wb_addr9_c] <= rf_wb_data_i;
+    if (rf_re_c) p1_w0_rd2_q                 <= p1_w0_r2_mem[rf_p1_r2_addr9_c];
   end
 
   always_ff @(posedge clk_i) begin : ff_bsram_rf_w1_p0_r1
-    if (host_w1_en_c) p0_w1_r1_mem[{3'd0, rf_wb_p1_addr_i}] <= rf_wb_p1_data_i;
-    if (rf_re_c)      p0_w1_rd1_q                           <= p0_w1_r1_mem[{3'd0, rf_r1_addr9_c[4:0]}];
+    if (w1_bsram_en_c) p0_w1_r1_mem[w1_wr_idx6_c] <= rf_wb_p1_data_i;
+    if (rf_re_c)       p0_w1_rd1_q                <= p0_w1_r1_mem[p0_r1_w1_idx_c];
   end
 
   always_ff @(posedge clk_i) begin : ff_bsram_rf_w1_p0_r2
-    if (host_w1_en_c) p0_w1_r2_mem[{3'd0, rf_wb_p1_addr_i}] <= rf_wb_p1_data_i;
-    if (rf_re_c)      p0_w1_rd2_q                           <= p0_w1_r2_mem[{3'd0, rf_r2_addr9_c[4:0]}];
+    if (w1_bsram_en_c) p0_w1_r2_mem[w1_wr_idx6_c] <= rf_wb_p1_data_i;
+    if (rf_re_c)       p0_w1_rd2_q                <= p0_w1_r2_mem[p0_r2_w1_idx_c];
   end
 
   always_ff @(posedge clk_i) begin : ff_bsram_rf_w1_p1_r1
-    if (host_w1_en_c) p1_w1_r1_mem[{3'd0, rf_wb_p1_addr_i}] <= rf_wb_p1_data_i;
-    if (rf_re_c)      p1_w1_rd1_q                           <= p1_w1_r1_mem[{3'd0, p1_id_rs12_c[4:0]}];
+    if (w1_bsram_en_c) p1_w1_r1_mem[w1_wr_idx6_c] <= rf_wb_p1_data_i;
+    if (rf_re_c)       p1_w1_rd1_q                <= p1_w1_r1_mem[p1_r1_w1_idx_c];
   end
 
   always_ff @(posedge clk_i) begin : ff_bsram_rf_w1_p1_r2
-    if (host_w1_en_c) p1_w1_r2_mem[{3'd0, rf_wb_p1_addr_i}] <= rf_wb_p1_data_i;
-    if (rf_re_c)      p1_w1_rd2_q                           <= p1_w1_r2_mem[{3'd0, p1_id_rs12_c[9:5]}];
+    if (w1_bsram_en_c) p1_w1_r2_mem[w1_wr_idx6_c] <= rf_wb_p1_data_i;
+    if (rf_re_c)       p1_w1_rd2_q                <= p1_w1_r2_mem[p1_r2_w1_idx_c];
   end
 
   always_ff @(posedge clk_i) begin : ff_lvt_and_byp
     if (rst_i) begin
-      host_lvt_q       <= 32'd0;
+      rf_lvt_q         <= 64'd0;
       host_init_q      <= 32'd0;
-      slow_is_host1_q  <= 1'b1;
-      slow_is_host2_q  <= 1'b1;
-      rf_byp1_q        <= 1'b0;
-      rf_byp2_q        <= 1'b0;
-      rf_zero1_q       <= 1'b1;
-      rf_zero2_q       <= 1'b1;
       rf_byp_data_q    <= 64'd0;
       rf_byp_p1_data_q <= 64'd0;
       p0_r1_sel_q      <= 4'b1000;
@@ -503,80 +559,73 @@ module mcu_id_rf_stage #(
       p1_r1_sel_q      <= 4'b1000;
       p1_r2_sel_q      <= 4'b1000;
     end else begin
-      for (int i = 1; i < 32; i = i + 1) begin
-        if (host_w1_en_c && (rf_wb_p1_addr_i == i[4:0])) begin
-          host_lvt_q[i]  <= 1'b1;
-          host_init_q[i] <= 1'b1;
-        end else if (host_w0_en_c && (rf_wb_addr_i == i[4:0])) begin
-          host_lvt_q[i]  <= 1'b0;
-          host_init_q[i] <= 1'b1;
-        end
+      if (w0_en_c) begin
+        if (w1_can_map(rf_wb_addr9_c[8:4])) rf_lvt_q[w0_lvt_idx6_c] <= 1'b0;
+        if (rf_wb_bank_i == 4'd0) host_init_q[rf_wb_addr_i] <= 1'b1;
+      end
+      if (w1_en_c) begin
+        if (w1_can_map(rf_wb_p1_addr9_c[8:4])) rf_lvt_q[w1_wr_idx6_c] <= 1'b1;
+        if (rf_wb_p1_bank_i == 4'd0) host_init_q[rf_wb_p1_addr_i] <= 1'b1;
       end
 
       if (rf_re_c) begin
-        slow_is_host1_q  <= (rf_r1_addr9_c[8:5] == 4'd0);
-        slow_is_host2_q  <= (rf_r2_addr9_c[8:5] == 4'd0);
-        rf_byp1_q        <= rf_wb_we_i && !rf_wb_is_x0_c && (rf_wb_addr9_c == rf_r1_addr9_c);
-        rf_byp2_q        <= rf_wb_we_i && !rf_wb_is_x0_c && (rf_wb_addr9_c == rf_r2_addr9_c);
-        rf_zero1_q       <= rf_r1_is_x0_c;
-        rf_zero2_q       <= rf_r2_is_x0_c;
         rf_byp_data_q    <= rf_wb_data_i;
         rf_byp_p1_data_q <= rf_wb_p1_data_i;
-        p0_r1_sel_q      <= host_lvt_ctrl(rf_r1_addr9_c[4:0]);
-        p0_r2_sel_q      <= host_lvt_ctrl(rf_r2_addr9_c[4:0]);
-        p1_r1_sel_q      <= host_lvt_ctrl(p1_id_rs12_c[4:0]);
-        p1_r2_sel_q      <= host_lvt_ctrl(p1_id_rs12_c[9:5]);
+        p0_r1_sel_q      <= rf_lvt_ctrl(rf_r1_addr9_c);
+        p0_r2_sel_q      <= rf_lvt_ctrl(rf_r2_addr9_c);
+        p1_r1_sel_q      <= rf_lvt_ctrl(rf_p1_r1_addr9_c);
+        p1_r2_sel_q      <= rf_lvt_ctrl(rf_p1_r2_addr9_c);
       end
     end
   end
 
-  wire [63:0] p0_host_r1_c = mux_host_rd(p0_r1_sel_q, rf_rd1_q,    p0_w1_rd1_q, rf_byp_data_q, rf_byp_p1_data_q);
-  wire [63:0] p0_host_r2_c = mux_host_rd(p0_r2_sel_q, rf_rd2_q,    p0_w1_rd2_q, rf_byp_data_q, rf_byp_p1_data_q);
-  wire [63:0] p1_host_r1_c = mux_host_rd(p1_r1_sel_q, p1_w0_rd1_q, p1_w1_rd1_q, rf_byp_data_q, rf_byp_p1_data_q);
-  wire [63:0] p1_host_r2_c = mux_host_rd(p1_r2_sel_q, p1_w0_rd2_q, p1_w1_rd2_q, rf_byp_data_q, rf_byp_p1_data_q);
+  wire [63:0] p0_rf_r1_c = mux_rf_rd(p0_r1_sel_q, rf_rd1_q,    p0_w1_rd1_q, rf_byp_data_q, rf_byp_p1_data_q);
+  wire [63:0] p0_rf_r2_c = mux_rf_rd(p0_r2_sel_q, rf_rd2_q,    p0_w1_rd2_q, rf_byp_data_q, rf_byp_p1_data_q);
+  wire [63:0] p1_rf_r1_c = mux_rf_rd(p1_r1_sel_q, p1_w0_rd1_q, p1_w1_rd1_q, rf_byp_data_q, rf_byp_p1_data_q);
+  wire [63:0] p1_rf_r2_c = mux_rf_rd(p1_r2_sel_q, p1_w0_rd2_q, p1_w1_rd2_q, rf_byp_data_q, rf_byp_p1_data_q);
 
-  assign rs1_val_o    = rf_zero1_q ? 64'd0 : (slow_is_host1_q ? p0_host_r1_c : (rf_byp1_q ? rf_byp_data_q : rf_rd1_q));
-  assign rs2_val_o    = rf_zero2_q ? 64'd0 : (slow_is_host2_q ? p0_host_r2_c : (rf_byp2_q ? rf_byp_data_q : rf_rd2_q));
-  assign amo_rd_val_o = (amo_rd_idx_i == 5'd0) ? 64'd0 : p0_host_r1_c;
+  assign rs1_val_o    = p0_rf_r1_c;
+  assign rs2_val_o    = p0_rf_r2_c;
+  assign amo_rd_val_o = (amo_rd_idx_i == 5'd0) ? 64'd0 : p0_rf_r1_c;
 
   // =========================================================================
   // 2B. Bank-Aware W1.5 Dual-Issue EX-Stage Forwarding (`MEM.P1 > MEM.P0 > WB.P1 > WB.P0 > RF_WB > RF`)
   // =========================================================================
-  wire [8:0] ex_r1_a9_c  = {ex_r1_bank_i,  ex_rs1_i};
-  wire [8:0] ex_r2_a9_c  = {ex_r2_bank_i,  ex_rs2_i};
-  wire [8:0] mem_rd_a9_c = {mem_rd_bank_i, mem_rd_i};
-  wire [8:0] wb_rd_a9_c  = {wb_rd_bank_i,  wb_rd_i};
-  wire       ex_r1_h0_c  = (ex_r1_bank_i == 4'd0);
-  wire       ex_r2_h0_c  = (ex_r2_bank_i == 4'd0);
-  wire       ex_r1_x0_c  = (ex_r1_bank_i[3:1] == 3'd0) && (ex_rs1_i == 5'd0);
-  wire       ex_r2_x0_c  = (ex_r2_bank_i[3:1] == 3'd0) && (ex_rs2_i == 5'd0);
+  wire [8:0] ex_r1_a9_c     = {ex_r1_bank_i,     ex_rs1_i};
+  wire [8:0] ex_r2_a9_c     = {ex_r2_bank_i,     ex_rs2_i};
+  wire [8:0] ex_p1_r1_a9_c  = {ex_p1_r1_bank_i,  ex_p1_rs1_i};
+  wire [8:0] ex_p1_r2_a9_c  = {ex_p1_r2_bank_i,  ex_p1_rs2_i};
+  wire [8:0] mem_rd_a9_c    = {mem_rd_bank_i,    mem_rd_i};
+  wire [8:0] mem_p1_rd_a9_c = {mem_p1_rd_bank_i, mem_p1_rd_i};
+  wire [8:0] wb_rd_a9_c     = {wb_rd_bank_i,     wb_rd_i};
+  wire [8:0] wb_p1_rd_a9_c  = {wb_p1_rd_bank_i,  wb_p1_rd_i};
+  wire       ex_r1_x0_c     = (ex_r1_bank_i[3:1]    == 3'd0) && (ex_rs1_i    == 5'd0);
+  wire       ex_r2_x0_c     = (ex_r2_bank_i[3:1]    == 3'd0) && (ex_rs2_i    == 5'd0);
+  wire       ex_p1_r1_x0_c  = (ex_p1_r1_bank_i[3:1] == 3'd0) && (ex_p1_rs1_i == 5'd0);
+  wire       ex_p1_r2_x0_c  = (ex_p1_r2_bank_i[3:1] == 3'd0) && (ex_p1_rs2_i == 5'd0);
 
   // Pipe-0 Top-Level MEM -> EX Forwarding (Younger MEM.P1 pure-FF > MEM.P0 L0/STB/ALU!)
-  wire mem_p1_r1_c  = !ex_r1_x0_c && ex_r1_h0_c && mem_p1_v_i && mem_p1_reg_wr_i && (mem_p1_rd_i == ex_rs1_i);
-  wire mem_p1_r2_c  = !ex_r2_x0_c && ex_r2_h0_c && mem_p1_v_i && mem_p1_reg_wr_i && (mem_p1_rd_i == ex_rs2_i);
+  wire mem_p1_r1_c  = !ex_r1_x0_c && mem_p1_v_i && mem_p1_reg_wr_i && (mem_p1_rd_a9_c == ex_r1_a9_c);
+  wire mem_p1_r2_c  = !ex_r2_x0_c && mem_p1_v_i && mem_p1_reg_wr_i && (mem_p1_rd_a9_c == ex_r2_a9_c);
   wire mem_fwd_r1_c = !ex_r1_x0_c && mem_v_i && mem_reg_wr_i && !mem_is_mul_i && (mem_rd_a9_c == ex_r1_a9_c);
   wire mem_fwd_r2_c = !ex_r2_x0_c && mem_v_i && mem_reg_wr_i && !mem_is_mul_i && (mem_rd_a9_c == ex_r2_a9_c);
 
-  wire [63:0] p0_rf_r1_c = ex_r1_h0_c ? p0_host_r1_c : (rf_byp1_q ? rf_byp_data_q : rf_rd1_q);
-  wire [63:0] p0_rf_r2_c = ex_r2_h0_c ? p0_host_r2_c : (rf_byp2_q ? rf_byp_data_q : rf_rd2_q);
-
   logic [63:0] np_rs1_nonmem_c, np_rs2_nonmem_c;
   assign np_rs1_nonmem_c = ex_r1_x0_c ? 64'd0
-                         : (ex_r1_h0_c && wb_p1_v_i && wb_p1_reg_wr_i && (wb_p1_rd_i      == ex_rs1_i))  ? wb_p1_data_i
-                         : (wb_v_i     && wb_reg_wr_i                 && (wb_rd_a9_c      == ex_r1_a9_c))? wb_data_i
-                         : (ex_r1_h0_c && host_w1_en_c                && (rf_wb_p1_addr_i == ex_rs1_i))  ? rf_wb_p1_data_i
-                         : (rf_wb_we_i && !rf_wb_is_x0_c              && (rf_wb_addr9_c   == ex_r1_a9_c))? rf_wb_data_i
+                         : (wb_p1_v_i && wb_p1_reg_wr_i && (wb_p1_rd_a9_c    == ex_r1_a9_c)) ? wb_p1_data_i
+                         : (wb_v_i    && wb_reg_wr_i    && (wb_rd_a9_c       == ex_r1_a9_c)) ? wb_data_i
+                         : (w1_en_c                     && (rf_wb_p1_addr9_c == ex_r1_a9_c)) ? rf_wb_p1_data_i
+                         : (w0_en_c                     && (rf_wb_addr9_c    == ex_r1_a9_c)) ? rf_wb_data_i
                          : (ex_held_q ? ex_rs1_hold_q : p0_rf_r1_c);
 
   assign np_rs2_nonmem_c = ex_r2_x0_c ? 64'd0
-                         : (ex_r2_h0_c && wb_p1_v_i && wb_p1_reg_wr_i && (wb_p1_rd_i      == ex_rs2_i))  ? wb_p1_data_i
-                         : (wb_v_i     && wb_reg_wr_i                 && (wb_rd_a9_c      == ex_r2_a9_c))? wb_data_i
-                         : (ex_r2_h0_c && host_w1_en_c                && (rf_wb_p1_addr_i == ex_rs2_i))  ? rf_wb_p1_data_i
-                         : (rf_wb_we_i && !rf_wb_is_x0_c              && (rf_wb_addr9_c   == ex_r2_a9_c))? rf_wb_data_i
+                         : (wb_p1_v_i && wb_p1_reg_wr_i && (wb_p1_rd_a9_c    == ex_r2_a9_c)) ? wb_p1_data_i
+                         : (wb_v_i    && wb_reg_wr_i    && (wb_rd_a9_c       == ex_r2_a9_c)) ? wb_data_i
+                         : (w1_en_c                     && (rf_wb_p1_addr9_c == ex_r2_a9_c)) ? rf_wb_p1_data_i
+                         : (w0_en_c                     && (rf_wb_addr9_c    == ex_r2_a9_c)) ? rf_wb_data_i
                          : (ex_held_q ? ex_rs2_hold_q : p0_rf_r2_c);
 
   // Bank-Aware Pipe-0 EX Forwarding (`MEM.P1 > MEM.P0[L0/STB/ALU] > WB.P1 > WB.P0 > RF_WB > RF`)
-  // Pure-FF `np_rs{1,2}_nol0_fwd_o` + 1-bit `ex_rs{1,2}_from_mem_ld_o` let u_ex_stage apply ONE final 2:1 mux!
   wire mem_ld_r1_c  = mem_fwd_r1_c && mem_is_load_i && !mem_p1_r1_c;
   wire mem_ld_r2_c  = mem_fwd_r2_c && mem_is_load_i && !mem_p1_r2_c;
   wire [63:0] np_rs1_nol0_fwd_c = mem_p1_r1_c                      ? mem_p1_data_i
@@ -594,33 +643,33 @@ module mcu_id_rf_stage #(
   assign np_rs1_fwd_o         = mem_ld_r1_c ? mem_fwd_data_i : np_rs1_nol0_fwd_c;
   assign np_rs2_fwd_o         = mem_ld_r2_c ? mem_fwd_data_i : np_rs2_nol0_fwd_c;
 
-  // Pipe-1 EX Forwarding (100% Pure D-FF Sources Only — ZERO L0 combinational load path!)
+  // Bank-Aware Pipe-1 EX Forwarding (100% Pure D-FF Sources Only — ZERO L0 combinational load path!)
   logic [63:0] np_p1_rs1_nonmem_c, np_p1_rs2_nonmem_c;
-  assign np_p1_rs1_nonmem_c = (ex_p1_rs1_i == 5'd0) ? 64'd0
-                            : (wb_p1_v_i  && wb_p1_reg_wr_i  && (wb_p1_rd_i  == ex_p1_rs1_i)) ? wb_p1_data_i
-                            : (wb_v_i     && wb_reg_wr_i     && (wb_rd_bank_i == 4'd0) && (wb_rd_i == ex_p1_rs1_i)) ? wb_data_i
-                            : (host_w1_en_c && (rf_wb_p1_addr_i == ex_p1_rs1_i))              ? rf_wb_p1_data_i
-                            : (host_w0_en_c && (rf_wb_addr_i    == ex_p1_rs1_i))              ? rf_wb_data_i
-                            : (ex_held_q ? ex_p1_rs1_hold_q : p1_host_r1_c);
+  assign np_p1_rs1_nonmem_c = ex_p1_r1_x0_c ? 64'd0
+                            : (wb_p1_v_i && wb_p1_reg_wr_i && (wb_p1_rd_a9_c    == ex_p1_r1_a9_c)) ? wb_p1_data_i
+                            : (wb_v_i    && wb_reg_wr_i    && (wb_rd_a9_c       == ex_p1_r1_a9_c)) ? wb_data_i
+                            : (w1_en_c                     && (rf_wb_p1_addr9_c == ex_p1_r1_a9_c)) ? rf_wb_p1_data_i
+                            : (w0_en_c                     && (rf_wb_addr9_c    == ex_p1_r1_a9_c)) ? rf_wb_data_i
+                            : (ex_held_q ? ex_p1_rs1_hold_q : p1_rf_r1_c);
 
-  assign np_p1_rs2_nonmem_c = (ex_p1_rs2_i == 5'd0) ? 64'd0
-                            : (wb_p1_v_i  && wb_p1_reg_wr_i  && (wb_p1_rd_i  == ex_p1_rs2_i)) ? wb_p1_data_i
-                            : (wb_v_i     && wb_reg_wr_i     && (wb_rd_bank_i == 4'd0) && (wb_rd_i == ex_p1_rs2_i)) ? wb_data_i
-                            : (host_w1_en_c && (rf_wb_p1_addr_i == ex_p1_rs2_i))              ? rf_wb_p1_data_i
-                            : (host_w0_en_c && (rf_wb_addr_i    == ex_p1_rs2_i))              ? rf_wb_data_i
-                            : (ex_held_q ? ex_p1_rs2_hold_q : p1_host_r2_c);
+  assign np_p1_rs2_nonmem_c = ex_p1_r2_x0_c ? 64'd0
+                            : (wb_p1_v_i && wb_p1_reg_wr_i && (wb_p1_rd_a9_c    == ex_p1_r2_a9_c)) ? wb_p1_data_i
+                            : (wb_v_i    && wb_reg_wr_i    && (wb_rd_a9_c       == ex_p1_r2_a9_c)) ? wb_data_i
+                            : (w1_en_c                     && (rf_wb_p1_addr9_c == ex_p1_r2_a9_c)) ? rf_wb_p1_data_i
+                            : (w0_en_c                     && (rf_wb_addr9_c    == ex_p1_r2_a9_c)) ? rf_wb_data_i
+                            : (ex_held_q ? ex_p1_rs2_hold_q : p1_rf_r2_c);
 
-  assign np_p1_rs1_fwd_o = (ex_p1_rs1_i == 5'd0) ? 64'd0
-                         : (mem_p1_v_i && mem_p1_reg_wr_i && (mem_p1_rd_i == ex_p1_rs1_i)) ? mem_p1_data_i
+  assign np_p1_rs1_fwd_o = ex_p1_r1_x0_c ? 64'd0
+                         : (mem_p1_v_i && mem_p1_reg_wr_i && (mem_p1_rd_a9_c == ex_p1_r1_a9_c)) ? mem_p1_data_i
                          : (mem_v_i && mem_reg_wr_i && !mem_is_mul_i && !mem_is_load_i &&
-                            (mem_rd_bank_i == 4'd0) && (mem_rd_i == ex_p1_rs1_i))          ? mem_alu_res_i
-                                                                                           : np_p1_rs1_nonmem_c;
+                            (mem_rd_a9_c == ex_p1_r1_a9_c))                                      ? mem_alu_res_i
+                                                                                                 : np_p1_rs1_nonmem_c;
 
-  assign np_p1_rs2_fwd_o = (ex_p1_rs2_i == 5'd0) ? 64'd0
-                         : (mem_p1_v_i && mem_p1_reg_wr_i && (mem_p1_rd_i == ex_p1_rs2_i)) ? mem_p1_data_i
+  assign np_p1_rs2_fwd_o = ex_p1_r2_x0_c ? 64'd0
+                         : (mem_p1_v_i && mem_p1_reg_wr_i && (mem_p1_rd_a9_c == ex_p1_r2_a9_c)) ? mem_p1_data_i
                          : (mem_v_i && mem_reg_wr_i && !mem_is_mul_i && !mem_is_load_i &&
-                            (mem_rd_bank_i == 4'd0) && (mem_rd_i == ex_p1_rs2_i))          ? mem_alu_res_i
-                                                                                           : np_p1_rs2_nonmem_c;
+                            (mem_rd_a9_c == ex_p1_r2_a9_c))                                      ? mem_alu_res_i
+                                                                                                 : np_p1_rs2_nonmem_c;
 
   // =========================================================================
   // 3. RV64A + Zabha + Zacas & RVV 1.0 Decode Overlays (Slow EXEC Path)
@@ -873,6 +922,7 @@ module mcu_id_rf_stage #(
       id_p1_pc_q      <= RESET_PC;
       id_p1_ir_q      <= 32'h0000_0013;
       id_p1_is_rvc_q  <= 1'b0;
+      id_p1_sb_q      <= '0;
       ex_held_q        <= 1'b0;
       ex_rs1_hold_q    <= 64'd0;
       ex_rs2_hold_q    <= 64'd0;
@@ -880,55 +930,58 @@ module mcu_id_rf_stage #(
       ex_p1_rs2_hold_q <= 64'd0;
     end else begin
       // Unified BSRAM EX operand hold across MEM or EX-MulDiv stalls (captures WB + RF_WB every stalled cycle!)
+      // Decouple np_flush_ex_i from the 256 data FFs (only clear 1-bit ex_held_q on flush -> -10.8 ns STA cut!)
+      if (np_stall_ex_i && ex_v_i) begin
+        ex_rs1_hold_q    <= np_rs1_nonmem_c;
+        ex_rs2_hold_q    <= np_rs2_nonmem_c;
+        ex_p1_rs1_hold_q <= np_p1_rs1_nonmem_c;
+        ex_p1_rs2_hold_q <= np_p1_rs2_nonmem_c;
+      end
       if (np_enter_i || np_flush_ex_i || !pipe_active_c) begin
         ex_held_q <= 1'b0;
       end else if (np_stall_ex_i) begin
-        if (ex_v_i) begin
-          ex_rs1_hold_q    <= np_rs1_nonmem_c;
-          ex_rs2_hold_q    <= np_rs2_nonmem_c;
-          ex_p1_rs1_hold_q <= np_p1_rs1_nonmem_c;
-          ex_p1_rs2_hold_q <= np_p1_rs2_nonmem_c;
-          ex_held_q        <= 1'b1;
-        end
+        if (ex_v_i) ex_held_q <= 1'b1;
       end else begin
         ex_held_q <= 1'b0;
       end
 
-      // ID stage advance (Native W1.5 Dual-Issue IF2 or Pipelined Chimera-Nano FE!)
+      // ID stage data advance (pure !np_stall_id_i CE — decouples branch squash from 400+ data FFs!)
+      if (!np_stall_id_i) begin
+        if (in_guest_pipe_i && fe_pipe_valid_i) begin
+          id_pc_q         <= fe_pipe_pc_i;
+          id_ir_q         <= fe_pipe_insn32_i;
+          id_is_rvc_q     <= 1'b0;
+          id_pred_q       <= fe_pipe_pred_i;
+          id_sb_q         <= fe_pipe_sb_i;
+          id_p1_ir_q      <= fe_pipe_p1_insn32_i;
+          id_p1_is_rvc_q  <= 1'b0;
+          id_p1_sb_q      <= fe_pipe_p1_sb_i;
+        end else if (!in_guest_pipe_i && nif_ready_i) begin
+          id_pc_q         <= nif_pc_i;
+          id_next_pc_q    <= nif_next_pc_i;
+          id_ir_q         <= nif_word32_i;
+          id_is_rvc_q     <= nif_is_rvc_i;
+          id_pred_q       <= nif_pred_i;
+          id_p1_pc_q      <= nif_p1_pc_i;
+          id_p1_ir_q      <= nif_p1_word32_i;
+          id_p1_is_rvc_q  <= nif_p1_is_rvc_i;
+        end
+      end
+
+      // ID stage valid bits ONLY (3 FFs on np_flush_id_i instead of 400+ FFs!)
       if (np_enter_i || np_flush_id_i || !pipe_active_c) begin
         id_v_q          <= 1'b0;
         id_from_guest_q <= 1'b0;
         id_p1_v_q       <= 1'b0;
       end else if (!np_stall_id_i) begin
         if (in_guest_pipe_i) begin
-          if (fe_pipe_valid_i) begin
-            id_v_q          <= 1'b1;
-            id_from_guest_q <= 1'b1;
-            id_pc_q         <= fe_pipe_pc_i;
-            id_next_pc_q    <= fe_pipe_pc_i + 64'd4;
-            id_ir_q         <= fe_pipe_insn32_i;
-            id_is_rvc_q     <= 1'b0;
-            id_pred_q       <= '0;
-            id_sb_q         <= fe_pipe_sb_i;
-            id_p1_v_q       <= 1'b0;
-          end else begin
-            id_v_q          <= 1'b0;
-            id_from_guest_q <= 1'b0;
-            id_p1_v_q       <= 1'b0;
-          end
+          id_v_q          <= fe_pipe_valid_i;
+          id_from_guest_q <= fe_pipe_valid_i;
+          id_p1_v_q       <= fe_pipe_valid_i && fe_pipe_p1_valid_i;
         end else if (nif_ready_i) begin
           id_v_q          <= 1'b1;
           id_from_guest_q <= 1'b0;
-          id_pc_q         <= nif_pc_i;
-          id_next_pc_q    <= nif_next_pc_i;
-          id_ir_q         <= nif_word32_i;
-          id_is_rvc_q     <= nif_is_rvc_i;
-          id_pred_q       <= nif_pred_i;
-          id_sb_q         <= '0;
           id_p1_v_q       <= nif_p1_valid_i;
-          id_p1_pc_q      <= nif_p1_pc_i;
-          id_p1_ir_q      <= nif_p1_word32_i;
-          id_p1_is_rvc_q  <= nif_p1_is_rvc_i;
         end else begin
           id_v_q          <= 1'b0;
           id_from_guest_q <= 1'b0;
@@ -940,6 +993,7 @@ module mcu_id_rf_stage #(
 
   /* verilator lint_off UNUSEDSIGNAL */
   wire unused_id_ok_w = &{1'b0, nif_pred_i.valid, nif_pred_i.is_cond, nif_pred_i.is_call, nif_pred_i.is_ret,
+                          fe_pipe_pred_i.valid, fe_pipe_pred_i.is_cond, fe_pipe_pred_i.is_call, fe_pipe_pred_i.is_ret,
                           id_pred_q.valid, id_pred_q.is_cond, id_pred_q.is_call, id_pred_q.is_ret,
                           np_dec_ext_c, np_dec_raw_w, p1_dec_ext_c, p1_dec_raw_w, slow_dec_raw_w};
   /* verilator lint_on UNUSEDSIGNAL */

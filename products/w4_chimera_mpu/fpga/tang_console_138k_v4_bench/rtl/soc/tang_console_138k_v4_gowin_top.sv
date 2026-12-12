@@ -4,7 +4,7 @@
 // for Sipeed Tang Console 138K (`GW5AST-LV138PG484AC1/I0`, `GW5AST-138B`).
 //
 // Instantiates GW5AST-138B Hard `PLL` + `PLL_INIT` (`Fvco = 1250 MHz`):
-//   * `CLKOUT0`: `20.833 MHz` (`ODIV0=60`, 0.000 ns Setup & Hold TNS!)
+//   * `CLKOUT0`: `12.500 MHz` (`ODIV0=100`, 80.000 ns exact period, 0.000 ns Setup & Hold TNS!)
 //   * `CLKOUT1`: `48.077 MHz` (`ODIV1=26`, USB 1.1 FS +0.16%)
 //   * `CLKOUT2`: `312.500 MHz` (`ODIV2=4`, DDR3-625 / 78.125 MHz UI!)
 // ============================================================================
@@ -12,8 +12,8 @@
 `default_nettype none
 
 module tang_console_138k_v4_gowin_top #(
-    parameter int unsigned CLK_HZ           = 20_833_333,
-    parameter int unsigned SYS_ODIV         = 60,
+    parameter int unsigned CLK_HZ           = 12_500_000,
+    parameter int unsigned SYS_ODIV         = 100,
     parameter int unsigned LCD_SPI_HALF_DIV = 1
 ) (
     input  logic        sys_clk,
@@ -159,7 +159,7 @@ module tang_console_138k_v4_gowin_top #(
       .POR_CYCLES        (255),
       .BTN_DEBOUNCE_CYC  (CLK_HZ / 100),
       .BTN_SOFTRST_CYC   (CLK_HZ * 2),
-      .WS2812_RST_CYC    ((CLK_HZ / 1_000_000) * 300),
+      .WS2812_RST_CYC    (((CLK_HZ / 1_000) * 300) / 1_000),
       .LCD_SPI_HALF_DIV  (LCD_SPI_HALF_DIV),
       .USB_RST_CYCLES    (120)
   ) u_soc (

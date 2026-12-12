@@ -134,12 +134,13 @@ module mcu_core_top #(
   mosaic_pkg::decode_ctl_t dec_ctl_q;
   logic [4:0]              vpu_native_rd_q;
 
-  // Unified Registered Banked GPR Writeback Port (Host Bank 0 + Guest Banks 1..15)
+  // Unified Registered Banked GPR Writeback Port (Host Bank 0 + Guest Banks 1..15, 2W!)
   logic        rf_wb_we_q;
   logic [3:0]  rf_wb_bank_q;
   (* syn_maxfan = 16 *) logic [4:0]  rf_wb_addr_q;
   logic [63:0] rf_wb_data_q;
   logic        rf_wb_p1_we_q;
+  logic [3:0]  rf_wb_p1_bank_q;
   (* syn_maxfan = 16 *) logic [4:0]  rf_wb_p1_addr_q;
   logic [63:0] rf_wb_p1_data_q;
 
@@ -185,18 +186,19 @@ module mcu_core_top #(
   logic [63:0] vset_new_vtype_w;
   logic [7:0]  vset_new_vl_w;
 
-  // EX (ONE shared mosaic_alu + ONE mosaic_branch_cmp + ONE 16-DSP u_muldiv + EX Branch Resolver)
+  // EX (2x Canonical mosaic_alu + 1x mosaic_branch_cmp + 16-DSP u_muldiv + Unified Native/Guest EX Branch Resolver)
   logic        ex_v_w, ex_from_guest_w, ex_is_mul_w, ex_wr_nzcv_w, ex_tos_fwd_v_w, ex_squash_w, ex_redir_w, ex_md_stall_w, ex_i08_oob_w;
+  logic        g_ex_squash_w, g_ex_br_ok_w, g_ex_redir_w, g_ex_redir_taken_w;
   logic        ex_l0_likely_w, ex_l0_req_v_w, ex_l0_launched_w, ex_l0_hit_w;
   logic [63:0] ex_l0_req_pa_w, np_mul_res_w;
   logic [1:0]  ex_l0_req_sz_w;
-  logic [63:0] ex_pc_w, ex_next_pc_w, ex_redir_tgt_w, ex_nzcv_dat_w, ex_i08_pc_w, ex_i08_tval_w;
-  logic [3:0]  ex_r1_bank_w, ex_r2_bank_w, ex_rd_bank_w;
+  logic [63:0] ex_pc_w, ex_next_pc_w, ex_redir_tgt_w, g_ex_redir_tgt_w, ex_i08_pc_w, ex_i08_tval_w;
+  logic [3:0]  ex_r1_bank_w, ex_r2_bank_w, ex_rd_bank_w, ex_p1_r1_bank_w, ex_p1_r2_bank_w;
   logic [31:0] ex_tos_fwd_dat_w;
   logic [7:0]  ex_tos_busy_mask_w;
   logic [2:0]  mem_mul_nz_w;
   logic [4:0]  ex_rs1_w, ex_rs2_w, ex_rd_w, ex_p1_rs1_w, ex_p1_rs2_w;
-  logic [2:0]  ex_nzcv_wr_w;
+  logic [3:0]  ex_nzcv_mask_w, ex_nzcv_val_w, fe_live_nzcv_w;
   logic        np_i08_chk_v_w;
   logic [63:0] np_i08_eff_w;
   logic [31:0] np_i08_stat_w;
@@ -215,16 +217,18 @@ module mcu_core_top #(
   logic [7:0]  mem_tos_busy_mask_w;
   logic [4:0]  mem_rd_w;
   logic        mem_p1_v_w, mem_p1_reg_wr_w;
+  logic [3:0]  mem_p1_rd_bank_w;
   logic [4:0]  mem_p1_rd_w;
   logic [63:0] mem_p1_data_w;
-  logic        wb_v_w, wb_reg_wr_w, wb_from_guest_w, wb_guest_commit_w;
+  logic        wb_v_w, wb_reg_wr_w, wb_from_guest_w, wb_guest_commit_w, wb_guest_commit2_w;
   logic        pipe_cap_v_w;
   logic [1:0]  pipe_cap_kind_w;
   logic [63:0] pipe_cap_data_w;
   logic [3:0]  wb_rd_bank_w;
   logic [4:0]  wb_rd_w;
   logic [63:0] wb_data_w;
-  logic        wb_p1_v_w, wb_p1_reg_wr_w;
+  logic        wb_p1_v_w, wb_p1_reg_wr_w, wb_p1_guest_commit_w;
+  logic [3:0]  wb_p1_rd_bank_w;
   logic [4:0]  wb_p1_rd_w;
   logic [63:0] wb_p1_data_w;
   logic        np_mem_err_w, np_mem_err_we_w, np_mem_err_from_guest_w;
@@ -267,10 +271,13 @@ module mcu_core_top #(
   logic        g_ibuf_refill_start_w, fe_uop_valid_w;
   logic [31:0] fe_uop_insn32_w;
   fe_sideband_t fe_uop_sb_w;
-  logic        in_guest_pipe_w, fe_pipe_valid_w;
+  logic        in_guest_pipe_w, fe_pipe_valid_w, fe_pipe_p1_valid_w;
   logic [63:0] fe_pipe_pc_w;
-  logic [31:0] fe_pipe_insn32_w;
+  logic [31:0] fe_pipe_insn32_w, fe_pipe_p1_insn32_w;
   fe_sideband_t fe_pipe_sb_w;
+  fe_p1_sb_t    fe_pipe_p1_sb_w;
+  logic         fe_bpu_pred_en_w, fe_bpu_spec_cond_w, fe_bpu_spec_tkn_w, fe_spec_force_mispred_w;
+  logic [63:0]  fe_bpu_pred_pc_w, fe_spec_br_tgt_w;
   logic        be_i08_oob_w;
   logic [63:0] be_i08_host_adr_w;
   lsu_vmem_req_t fe_vmem_req_w;
@@ -373,22 +380,33 @@ module mcu_core_top #(
   wire [31:0] mux_i08_stat_c      = exec_st_c ? cur_sb_q.imm_val[31:0]: np_i08_stat_w;
   wire [3:0]  mux_i08_sz_c        = exec_st_c ? size_to_bytes(dec_ctl_q.mem_size) : np_i08_sz_w;
 
-  // 8-Slot Stack-RAT Shadow Snoop + Live EX/MEM/WB/RF_WB Zero-Wait Forwarding (Bank 1 x16..x23!)
-  wire        ex_snoop_v_c       = in_guest_pipe_c && ex_tos_fwd_v_w;
-  wire [2:0]  ex_snoop_slot_c    = ex_rd_w[2:0];
-  wire [31:0] ex_snoop_dat_c     = ex_tos_fwd_dat_w;
-  wire        mem_snoop_v_c      = in_guest_pipe_c && mem_v_w && mem_reg_wr_w && !mem_is_load_w && !mem_is_mul_w &&
-                                   (mem_rd_bank_w == 4'd1) && (mem_rd_w[4:3] == 2'b10);
-  wire [2:0]  mem_snoop_slot_c   = mem_rd_w[2:0];
-  wire [31:0] mem_snoop_dat_c    = mem_alu_res_w[31:0];
-  wire        wb_snoop_v_c       = in_guest_pipe_c && wb_v_w && wb_reg_wr_w &&
-                                   (wb_rd_bank_w == 4'd1) && (wb_rd_w[4:3] == 2'b10);
-  wire [2:0]  wb_snoop_slot_c    = wb_rd_w[2:0];
-  wire [31:0] wb_snoop_dat_c     = wb_data_w[31:0];
-  wire        rf_wb_snoop_v_c    = rf_wb_we_q && (rf_wb_bank_q == 4'd1) && (rf_wb_addr_q[4:3] == 2'b10);
-  wire [2:0]  rf_wb_snoop_slot_c = rf_wb_addr_q[2:0];
-  wire [31:0] rf_wb_snoop_dat_c  = rf_wb_data_q[31:0];
-  wire [7:0]  tos_busy_mask_c    = id_tos_busy_mask_w | ex_tos_busy_mask_w | mem_tos_busy_mask_w;
+  // 8-Slot Stack-RAT Shadow Snoop + Live EX/MEM/WB/RF_WB Zero-Wait Forwarding (Pipe-0 + Pipe-1, Bank 1 x16..x23!)
+  wire        ex_snoop_v_c          = in_guest_pipe_c && ex_tos_fwd_v_w;
+  wire [2:0]  ex_snoop_slot_c       = ex_rd_w[2:0];
+  wire [31:0] ex_snoop_dat_c        = ex_tos_fwd_dat_w;
+  wire        mem_snoop_v_c         = in_guest_pipe_c && mem_v_w && mem_reg_wr_w && !mem_is_load_w && !mem_is_mul_w &&
+                                      (mem_rd_bank_w == 4'd1) && (mem_rd_w[4:3] == 2'b10);
+  wire [2:0]  mem_snoop_slot_c      = mem_rd_w[2:0];
+  wire [31:0] mem_snoop_dat_c       = mem_alu_res_w[31:0];
+  wire        mem_p1_snoop_v_c      = in_guest_pipe_c && mem_p1_v_w && mem_p1_reg_wr_w &&
+                                      (mem_p1_rd_bank_w == 4'd1) && (mem_p1_rd_w[4:3] == 2'b10);
+  wire [2:0]  mem_p1_snoop_slot_c   = mem_p1_rd_w[2:0];
+  wire [31:0] mem_p1_snoop_dat_c    = mem_p1_data_w[31:0];
+  wire        wb_snoop_v_c          = in_guest_pipe_c && wb_v_w && wb_reg_wr_w &&
+                                      (wb_rd_bank_w == 4'd1) && (wb_rd_w[4:3] == 2'b10);
+  wire [2:0]  wb_snoop_slot_c       = wb_rd_w[2:0];
+  wire [31:0] wb_snoop_dat_c        = wb_data_w[31:0];
+  wire        wb_p1_snoop_v_c       = in_guest_pipe_c && wb_v_w && wb_p1_v_w && wb_p1_reg_wr_w &&
+                                      (wb_p1_rd_bank_w == 4'd1) && (wb_p1_rd_w[4:3] == 2'b10);
+  wire [2:0]  wb_p1_snoop_slot_c    = wb_p1_rd_w[2:0];
+  wire [31:0] wb_p1_snoop_dat_c     = wb_p1_data_w[31:0];
+  wire        rf_wb_snoop_v_c       = rf_wb_we_q && (rf_wb_bank_q == 4'd1) && (rf_wb_addr_q[4:3] == 2'b10);
+  wire [2:0]  rf_wb_snoop_slot_c    = rf_wb_addr_q[2:0];
+  wire [31:0] rf_wb_snoop_dat_c     = rf_wb_data_q[31:0];
+  wire        rf_wb_p1_snoop_v_c    = rf_wb_p1_we_q && (rf_wb_p1_bank_q == 4'd1) && (rf_wb_p1_addr_q[4:3] == 2'b10);
+  wire [2:0]  rf_wb_p1_snoop_slot_c = rf_wb_p1_addr_q[2:0];
+  wire [31:0] rf_wb_p1_snoop_dat_c  = rf_wb_p1_data_q[31:0];
+  wire [7:0]  tos_busy_mask_c       = id_tos_busy_mask_w | ex_tos_busy_mask_w | mem_tos_busy_mask_w;
 
   // Unified Native + Guest VPU Request & VRF External Port
   vpu_req_t host_vpu_req_c;
@@ -503,15 +521,17 @@ module mcu_core_top #(
       .clk_i                (clk_i),
       .rst_i                (rst_i),
       .flush_btb_i          (host_fence_i_q),
-      .pred_en_i            (bpu_pred_en_w),
-      .pred_pc_i            (bpu_pred_pc_w),
+      .pred_en_i            (in_guest_fe_c ? fe_bpu_pred_en_w : bpu_pred_en_w),
+      .pred_guest_i         (in_guest_fe_c),
+      .guest_epoch_i        (nano_decode_epoch_w[2:0]),
+      .pred_pc_i            (in_guest_fe_c ? fe_bpu_pred_pc_w : bpu_pred_pc_w),
       .pred_o               (bpu_pred_w),
-      .spec_redirect_fire_i (bpu_spec_redir_w),
+      .spec_redirect_fire_i (in_npipe_c && bpu_spec_redir_w),
       .spec_is_call_i       (bpu_spec_is_call_w),
       .spec_is_ret_i        (bpu_spec_is_ret_w),
       .spec_link_pc_i       (bpu_spec_link_pc_w),
-      .spec_cond_fire_i     (bpu_spec_cond_w),
-      .spec_cond_taken_i    (bpu_spec_cond_taken_w),
+      .spec_cond_fire_i     (in_guest_fe_c ? fe_bpu_spec_cond_w : bpu_spec_cond_w),
+      .spec_cond_taken_i    (in_guest_fe_c ? fe_bpu_spec_tkn_w  : bpu_spec_cond_taken_w),
       .upd_i                (bpu_upd_w),
       .pmu_preds_o          (bpu_pmu_preds_w),
       .pmu_mispreds_o       (bpu_pmu_mispreds_w)
@@ -523,8 +543,8 @@ module mcu_core_top #(
       .in_npipe_i         (in_npipe_c),
       .in_guest_pipe_i    (in_guest_pipe_c),
       .np_enter_i         (np_enter_c),
-      .np_flush_id_i      (ex_squash_w || ex_redir_w || np_flush_all_c),
-      .np_flush_ex_i      (ex_squash_w || ex_redir_w || np_flush_all_c),
+      .np_flush_id_i      (ex_squash_w || ex_redir_w || g_ex_squash_w || g_ex_redir_w || np_flush_all_c),
+      .np_flush_ex_i      (ex_squash_w || ex_redir_w || g_ex_squash_w || g_ex_redir_w || np_flush_all_c),
       .np_flush_all_i     (np_flush_all_c),
       .np_stall_id_i      (np_stall_id_c),
       .np_stall_ex_i      (np_stall_ex_c),
@@ -544,6 +564,11 @@ module mcu_core_top #(
       .fe_pipe_pc_i       (fe_pipe_pc_w),
       .fe_pipe_insn32_i   (fe_pipe_insn32_w),
       .fe_pipe_sb_i       (fe_pipe_sb_w),
+      .fe_pipe_pred_i     (bpu_pred_w),
+      .fe_pipe_p1_valid_i (fe_pipe_p1_valid_w),
+      .fe_pipe_p1_insn32_i(fe_pipe_p1_insn32_w),
+      .fe_pipe_p1_sb_i    (fe_pipe_p1_sb_w),
+      .chim_linmem_base32_i(chim_linmem_base_w[31:0]),
       .fe_pipe_ready_o    (fe_pipe_ready_w),
       .id_v_o             (id_v_w),
       .id_from_guest_o    (id_from_guest_w),
@@ -568,6 +593,8 @@ module mcu_core_top #(
       .ex_rs1_i           (ex_rs1_w),
       .ex_rs2_i           (ex_rs2_w),
       .ex_rd_i            (ex_rd_w),
+      .ex_p1_r1_bank_i    (ex_p1_r1_bank_w),
+      .ex_p1_r2_bank_i    (ex_p1_r2_bank_w),
       .ex_p1_rs1_i        (ex_p1_rs1_w),
       .ex_p1_rs2_i        (ex_p1_rs2_w),
       .mem_v_i            (mem_v_w),
@@ -581,6 +608,7 @@ module mcu_core_top #(
       .mem_ld_hi0_i       (mem_ld_hi0_w),
       .mem_p1_v_i         (mem_p1_v_w),
       .mem_p1_reg_wr_i    (mem_p1_reg_wr_w),
+      .mem_p1_rd_bank_i   (mem_p1_rd_bank_w),
       .mem_p1_rd_i        (mem_p1_rd_w),
       .mem_p1_data_i      (mem_p1_data_w),
       .wb_v_i             (wb_v_w),
@@ -590,6 +618,7 @@ module mcu_core_top #(
       .wb_data_i          (wb_data_w),
       .wb_p1_v_i          (wb_p1_v_w),
       .wb_p1_reg_wr_i     (wb_p1_reg_wr_w),
+      .wb_p1_rd_bank_i    (wb_p1_rd_bank_w),
       .wb_p1_rd_i         (wb_p1_rd_w),
       .wb_p1_data_i       (wb_p1_data_w),
       .np_rs1_fwd_o         (np_rs1_fwd_w),
@@ -618,6 +647,7 @@ module mcu_core_top #(
       .rf_wb_addr_i       (rf_wb_addr_q),
       .rf_wb_data_i       (rf_wb_data_q),
       .rf_wb_p1_we_i      (rf_wb_p1_we_q),
+      .rf_wb_p1_bank_i    (rf_wb_p1_bank_q),
       .rf_wb_p1_addr_i    (rf_wb_p1_addr_q),
       .rf_wb_p1_data_i    (rf_wb_p1_data_q),
       .cur_ir_i           (cur_ir_q),
@@ -636,7 +666,7 @@ module mcu_core_top #(
       .rst_i              (rst_i),
       .in_npipe_i         (in_pipe_c),
       .np_enter_i         (np_enter_c),
-      .np_flush_ex_i      (ex_squash_w || ex_redir_w || np_flush_all_c),
+      .np_flush_ex_i      (ex_squash_w || ex_redir_w || g_ex_squash_w || g_ex_redir_w || np_flush_all_c),
       .np_flush_all_i     (np_flush_all_c),
       .np_stall_ex_i      (np_stall_ex_c),
       .np_stall_mem_i     (np_stall_mem_w),
@@ -662,6 +692,8 @@ module mcu_core_top #(
       .ex_rs1_o           (ex_rs1_w),
       .ex_rs2_o           (ex_rs2_w),
       .ex_rd_o            (ex_rd_w),
+      .ex_p1_r1_bank_o    (ex_p1_r1_bank_w),
+      .ex_p1_r2_bank_o    (ex_p1_r2_bank_w),
       .ex_p1_rs1_o        (ex_p1_rs1_w),
       .ex_p1_rs2_o        (ex_p1_rs2_w),
       .ex_mem_kind_o      (ex_mem_kind_w),
@@ -673,10 +705,18 @@ module mcu_core_top #(
       .ex_squash_o        (ex_squash_w),
       .ex_redir_o         (ex_redir_w),
       .ex_redir_tgt_o     (ex_redir_tgt_w),
+      .fe_live_nzcv_i     (fe_live_nzcv_w),
+      .fe_spec_br_tgt_i   (fe_spec_br_tgt_w),
+      .fe_spec_force_mispred_i(fe_spec_force_mispred_w),
+      .g_ex_squash_o      (g_ex_squash_w),
+      .g_ex_br_ok_o       (g_ex_br_ok_w),
+      .g_ex_redir_o       (g_ex_redir_w),
+      .g_ex_redir_taken_o (g_ex_redir_taken_w),
+      .g_ex_redir_tgt_o   (g_ex_redir_tgt_w),
       .bpu_upd_o          (bpu_upd_w),
       .ex_md_stall_o      (ex_md_stall_w),
-      .ex_nzcv_wr_o       (ex_nzcv_wr_w),
-      .ex_nzcv_dat_o      (ex_nzcv_dat_w),
+      .ex_nzcv_mask_o     (ex_nzcv_mask_w),
+      .ex_nzcv_val_o      (ex_nzcv_val_w),
       .np_i08_chk_v_o     (np_i08_chk_v_w),
       .np_i08_eff_o       (np_i08_eff_w),
       .np_i08_stat_o      (np_i08_stat_w),
@@ -779,6 +819,7 @@ module mcu_core_top #(
       .mem_tos_busy_mask_o     (mem_tos_busy_mask_w),
       .mem_p1_v_o              (mem_p1_v_w),
       .mem_p1_reg_wr_o         (mem_p1_reg_wr_w),
+      .mem_p1_rd_bank_o        (mem_p1_rd_bank_w),
       .mem_p1_rd_o             (mem_p1_rd_w),
       .mem_p1_data_o           (mem_p1_data_w),
       .wb_v_o                  (wb_v_w),
@@ -788,13 +829,16 @@ module mcu_core_top #(
       .wb_data_o               (wb_data_w),
       .wb_from_guest_o         (wb_from_guest_w),
       .wb_guest_commit_o       (wb_guest_commit_w),
+      .wb_guest_commit2_o      (wb_guest_commit2_w),
       .pipe_cap_v_o            (pipe_cap_v_w),
       .pipe_cap_kind_o         (pipe_cap_kind_w),
       .pipe_cap_data_o         (pipe_cap_data_w),
       .wb_p1_v_o               (wb_p1_v_w),
       .wb_p1_reg_wr_o          (wb_p1_reg_wr_w),
+      .wb_p1_rd_bank_o         (wb_p1_rd_bank_w),
       .wb_p1_rd_o              (wb_p1_rd_w),
       .wb_p1_data_o            (wb_p1_data_w),
+      .wb_p1_guest_commit_o    (wb_p1_guest_commit_w),
       .np_mem_err_o            (np_mem_err_w),
       .np_mem_err_we_o         (np_mem_err_we_w),
       .np_mem_err_from_guest_o (np_mem_err_from_guest_w),
@@ -842,9 +886,10 @@ module mcu_core_top #(
       .g_wb_dat_o              (g_wb_rdat_w)
   );
 
-  wire pipe_retire_inc_c       = (in_npipe_c && wb_v_w) || (in_guest_pipe_c && wb_v_w && wb_guest_commit_w);
-  wire pipe_retire_p1_c        = in_npipe_c && wb_v_w && wb_p1_v_w;
-  wire pipe_guest_retire_inc_c = in_guest_pipe_c && wb_v_w && wb_guest_commit_w;
+  wire pipe_retire_inc_c        = (in_npipe_c && wb_v_w) || (in_guest_pipe_c && wb_v_w && wb_guest_commit_w);
+  wire pipe_guest_retire_inc3_c = in_guest_pipe_c && wb_v_w && (wb_guest_commit2_w || (wb_p1_v_w && wb_p1_guest_commit_w));
+  wire pipe_retire_p1_c         = (in_npipe_c && wb_v_w && wb_p1_v_w) || pipe_guest_retire_inc3_c;
+  wire pipe_guest_retire_inc_c  = in_guest_pipe_c && wb_v_w && wb_guest_commit_w;
 
   mcu_csr_pmu_trap #(.RESET_PC(RESET_PC)) u_csr_pmu_trap (
       .clk_i                 (clk_i),
@@ -873,6 +918,7 @@ module mcu_core_top #(
       .retire_inc3_i         (pipe_retire_p1_c),
       .guest_retire_inc_i    (core_guest_retire_q || fe_retire_inc_w),
       .guest_retire_inc2_i   (pipe_guest_retire_inc_c),
+      .guest_retire_inc3_i   (pipe_guest_retire_inc3_c),
       .vpu_ops_inc_i         (host_vpu_inc_q || g_vpu_ops_inc_w || vmem_vpu_cnt_inc_w),
       .vpu_flags_we_i        (host_vpu_flags_q || g_vpu_flags_we_w),
       .vpu_fflags_i          (g_vpu_flags_we_w ? g_vpu_fflags_w : host_vpu_fflags_q),
@@ -998,31 +1044,55 @@ module mcu_core_top #(
       .fe_pipe_valid_o       (fe_pipe_valid_w),
       .fe_pipe_pc_o          (fe_pipe_pc_w),
       .fe_pipe_insn32_o      (fe_pipe_insn32_w),
-      .fe_pipe_sb_o          (fe_pipe_sb_w),
-      .fe_pipe_ready_i       (fe_pipe_ready_w),
-      .np_pipe_empty_i       (np_pipe_empty_c),
-      .id_wr_nzcv_i          (id_wr_nzcv_w),
-      .ex_wr_nzcv_i          (ex_wr_nzcv_w),
-      .ex_nzcv_wr_i          (ex_nzcv_wr_w),
-      .ex_nzcv_dat_i         (ex_nzcv_dat_w),
-      .mem_mul_nz_i          (mem_mul_nz_w),
-      .pipe_cap_v_i          (pipe_cap_v_w),
-      .pipe_cap_kind_i       (pipe_cap_kind_w),
-      .pipe_cap_data_i       (pipe_cap_data_w),
-      .ex_snoop_v_i          (ex_snoop_v_c),
-      .ex_snoop_slot_i       (ex_snoop_slot_c),
-      .ex_snoop_dat_i        (ex_snoop_dat_c),
-      .mem_snoop_v_i         (mem_snoop_v_c),
-      .mem_snoop_slot_i      (mem_snoop_slot_c),
-      .mem_snoop_dat_i       (mem_snoop_dat_c),
-      .wb_snoop_v_i          (wb_snoop_v_c),
-      .wb_snoop_slot_i       (wb_snoop_slot_c),
-      .wb_snoop_dat_i        (wb_snoop_dat_c),
-      .rf_wb_snoop_v_i       (rf_wb_snoop_v_c),
-      .rf_wb_snoop_slot_i    (rf_wb_snoop_slot_c),
-      .rf_wb_snoop_dat_i     (rf_wb_snoop_dat_c),
-      .pipe_tos_busy_mask_i  (tos_busy_mask_c),
-      .fe_pipe_abort_i       (guest_pipe_trap_c),
+      .fe_pipe_sb_o           (fe_pipe_sb_w),
+      .fe_pipe_p1_valid_o     (fe_pipe_p1_valid_w),
+      .fe_pipe_p1_insn32_o    (fe_pipe_p1_insn32_w),
+      .fe_pipe_p1_sb_o        (fe_pipe_p1_sb_w),
+      .fe_pipe_ready_i        (fe_pipe_ready_w),
+      .np_pipe_empty_i        (np_pipe_empty_c),
+      .id_wr_nzcv_i           (id_wr_nzcv_w),
+      .ex_wr_nzcv_i           (ex_wr_nzcv_w),
+      .ex_nzcv_mask_i         (ex_nzcv_mask_w),
+      .ex_nzcv_val_i          (ex_nzcv_val_w),
+      .fe_live_nzcv_o         (fe_live_nzcv_w),
+      .mem_mul_nz_i           (mem_mul_nz_w),
+      .pipe_cap_v_i           (pipe_cap_v_w),
+      .pipe_cap_kind_i        (pipe_cap_kind_w),
+      .pipe_cap_data_i        (pipe_cap_data_w),
+      .ex_snoop_v_i           (ex_snoop_v_c),
+      .ex_snoop_slot_i        (ex_snoop_slot_c),
+      .ex_snoop_dat_i         (ex_snoop_dat_c),
+      .mem_snoop_v_i          (mem_snoop_v_c),
+      .mem_snoop_slot_i       (mem_snoop_slot_c),
+      .mem_snoop_dat_i        (mem_snoop_dat_c),
+      .mem_p1_snoop_v_i       (mem_p1_snoop_v_c),
+      .mem_p1_snoop_slot_i    (mem_p1_snoop_slot_c),
+      .mem_p1_snoop_dat_i     (mem_p1_snoop_dat_c),
+      .wb_snoop_v_i           (wb_snoop_v_c),
+      .wb_snoop_slot_i        (wb_snoop_slot_c),
+      .wb_snoop_dat_i         (wb_snoop_dat_c),
+      .wb_p1_snoop_v_i        (wb_p1_snoop_v_c),
+      .wb_p1_snoop_slot_i     (wb_p1_snoop_slot_c),
+      .wb_p1_snoop_dat_i      (wb_p1_snoop_dat_c),
+      .rf_wb_snoop_v_i        (rf_wb_snoop_v_c),
+      .rf_wb_snoop_slot_i     (rf_wb_snoop_slot_c),
+      .rf_wb_snoop_dat_i      (rf_wb_snoop_dat_c),
+      .rf_wb_p1_snoop_v_i     (rf_wb_p1_snoop_v_c),
+      .rf_wb_p1_snoop_slot_i  (rf_wb_p1_snoop_slot_c),
+      .rf_wb_p1_snoop_dat_i   (rf_wb_p1_snoop_dat_c),
+      .pipe_tos_busy_mask_i   (tos_busy_mask_c),
+      .fe_pipe_abort_i        (guest_pipe_trap_c),
+      .fe_bpu_pred_en_o       (fe_bpu_pred_en_w),
+      .fe_bpu_pred_pc_o       (fe_bpu_pred_pc_w),
+      .bpu_pred_i             (bpu_pred_w),
+      .fe_bpu_spec_cond_o     (fe_bpu_spec_cond_w),
+      .fe_bpu_spec_tkn_o      (fe_bpu_spec_tkn_w),
+      .fe_spec_br_tgt_o       (fe_spec_br_tgt_w),
+      .fe_spec_force_mispred_o(fe_spec_force_mispred_w),
+      .g_ex_br_ok_i           (g_ex_br_ok_w),
+      .g_ex_redir_i           (g_ex_redir_w),
+      .g_ex_redir_taken_i     (g_ex_redir_taken_w),
+      .g_ex_redir_tgt_i       (g_ex_redir_tgt_w),
       .be_i08_chk_v_i        (mux_i08_chk_v_c),
       .be_i08_eff_i          (mux_i08_eff_c),
       .be_i08_stat_i         (mux_i08_stat_c),
@@ -1161,6 +1231,7 @@ module mcu_core_top #(
       rf_wb_addr_q        <= 5'd0;
       rf_wb_data_q        <= 64'd0;
       rf_wb_p1_we_q       <= 1'b0;
+      rf_wb_p1_bank_q     <= 4'd0;
       rf_wb_p1_addr_q     <= 5'd0;
       rf_wb_p1_data_q     <= 64'd0;
       be_done_q           <= 1'b0;
@@ -1269,6 +1340,7 @@ module mcu_core_top #(
           end
           if (wb_v_w && wb_p1_v_w && wb_p1_reg_wr_w && (wb_p1_rd_w != 5'd0)) begin
             rf_wb_p1_we_q   <= 1'b1;
+            rf_wb_p1_bank_q <= 4'd0;
             rf_wb_p1_addr_q <= wb_p1_rd_w;
             rf_wb_p1_data_q <= wb_p1_data_w;
           end
@@ -1306,13 +1378,20 @@ module mcu_core_top #(
 
         // ---- Chimera-Nano Microcode Frontend (1.00 uop/cyc Pipelined FE_STREAM + Slow Fallback!) ----
         CORE_GUEST_FE: begin
-          // Banked Writeback from Shared CORE_NPIPE while FE_STREAM / FE_PIPE_DRAIN is active!
+          // 2-Wide Banked Writeback from Shared CORE_NPIPE while FE_STREAM / FE_PIPE_DRAIN is active!
           if (in_guest_pipe_w && wb_v_w && wb_reg_wr_w &&
               !((wb_rd_bank_w[3:1] == 3'd0) && (wb_rd_w == 5'd0))) begin
             rf_wb_we_q   <= 1'b1;
             rf_wb_bank_q <= wb_rd_bank_w;
             rf_wb_addr_q <= wb_rd_w;
             rf_wb_data_q <= wb_data_w;
+          end
+          if (in_guest_pipe_w && wb_v_w && wb_p1_v_w && wb_p1_reg_wr_w &&
+              !((wb_p1_rd_bank_w[3:1] == 3'd0) && (wb_p1_rd_w == 5'd0))) begin
+            rf_wb_p1_we_q   <= 1'b1;
+            rf_wb_p1_bank_q <= wb_p1_rd_bank_w;
+            rf_wb_p1_addr_q <= wb_p1_rd_w;
+            rf_wb_p1_data_q <= wb_p1_data_w;
           end
 
           if (fe_trap_req_w.valid) begin

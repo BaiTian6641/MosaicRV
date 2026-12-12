@@ -317,7 +317,7 @@ struct SpiFlashModel {
 };
 
 // ============================================================================
-// 3. Behavioral WS2812B 800 kHz NZR Exact Nanosecond Timing Checker (20.833 MHz = 48.00 ns/cyc)
+// 3. Behavioral WS2812B 800 kHz NZR Exact Nanosecond Timing Checker (12.500 MHz = 80.00 ns/cyc)
 // ============================================================================
 struct Ws2812Checker {
   uint8_t  prev = 0;
@@ -342,7 +342,7 @@ struct Ws2812Checker {
     if (dout) {
       if (!prev) {
         // Rising edge: validate previous low pulse (either bit-low or RET)
-        uint64_t low_ns = low_cyc * 48ULL;
+        uint64_t low_ns = low_cyc * 80ULL;
         if (bits > 0 && low_ns < 50000ULL) {
           if (last_bit_was_one) {
             min_t1l_ns = std::min(min_t1l_ns, low_ns);
@@ -362,7 +362,7 @@ struct Ws2812Checker {
     } else {
       if (prev) {
         // Falling edge: decode 0 vs 1 from high pulse width
-        uint64_t hi_ns = high_cyc * 48ULL;
+        uint64_t hi_ns = high_cyc * 80ULL;
         if (hi_ns >= 220 && hi_ns <= 550) {
           min_t0h_ns = std::min(min_t0h_ns, hi_ns);
           max_t0h_ns = std::max(max_t0h_ns, hi_ns);
@@ -382,7 +382,7 @@ struct Ws2812Checker {
         high_cyc = 0;
       } else {
         low_cyc++;
-        uint64_t low_ns = low_cyc * 48ULL;
+        uint64_t low_ns = low_cyc * 80ULL;
         if (bits == 48 && low_ns >= 280000ULL) {
           max_ret_ns = std::max(max_ret_ns, low_ns);
           uint32_t led0 = uint32_t((shift48 >> 24) & 0xFFFFFFU);
@@ -1089,8 +1089,8 @@ int main(int argc, char** argv) {
   CHECK(sim.pmod_led_hb_toggles >= 4, "8-Bit PMOD1 LED FreeRTOS heartbeat verified live");
 
   std::printf("\n================ MEASURED VERILATOR v4 FULL-SOC REPORT ================\n");
-  std::printf("Total Simulated Cycles : %llu (%.2f ms @ 20.83 MHz)\n",
-              (unsigned long long)sim.cyc50, double(sim.cyc50) / 20833.333);
+  std::printf("Total Simulated Cycles : %llu (%.2f ms @ 12.500 MHz)\n",
+              (unsigned long long)sim.cyc50, double(sim.cyc50) / 12500.0);
   std::printf("ST7735S LCD Wire Model : frames=%u, CASET=%u..%u, RASET=%u..%u, hud_clip=%u\n",
               sim.lcd.total_frames, sim.lcd.last_caset_x0, sim.lcd.last_caset_x1,
               sim.lcd.last_raset_y0, sim.lcd.last_raset_y1,

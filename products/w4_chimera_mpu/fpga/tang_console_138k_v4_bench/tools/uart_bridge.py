@@ -353,7 +353,7 @@ def export_all_csvs(parsed: dict[str, Any], out_dir: str = CSV_DIR) -> list[str]
     """Write all 7 raw CSV datasets strictly from parsed live silicon records."""
     os.makedirs(out_dir, exist_ok=True)
     written: list[str] = []
-    clk_hz = float(parsed["stats"].get("CLK_HZ", 20833333.0))
+    clk_hz = float(parsed["stats"].get("CLK_HZ", 12500000.0))
 
     # 1. coremark_dhrystone_4way.csv
     p1 = os.path.join(out_dir, "coremark_dhrystone_4way.csv")

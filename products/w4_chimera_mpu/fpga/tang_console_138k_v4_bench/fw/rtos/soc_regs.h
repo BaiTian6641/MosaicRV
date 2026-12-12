@@ -10,19 +10,19 @@
 #define REG64(addr) (*(volatile uint64_t *)(uintptr_t)(addr))
 
 // ============================================================================
-// 1. Exact Core Clock & Timing Constants (`ODIV0=60` -> 20.833333 MHz exact)
+// 1. Exact Core Clock & Timing Constants (`ODIV0=100` -> 12.500000 MHz exact)
 // ============================================================================
-#define SYS_CLK_HZ          20833333ULL
+#define SYS_CLK_HZ          12500000ULL
 #define WASM_WDT_QUOTA      2048ULL
 #define WASM_RENDER_WDT     50000000ULL
 
 #ifdef SIM_FAST_TIMING
-#define RTOS_TICK_CYCLES    5208ULL
+#define RTOS_TICK_CYCLES    3125ULL
 #define LCD_RESET_DELAY_CYC 32ULL
 #define SW_WDT_DEADLINE_MS  4ULL
 #else
-#define RTOS_TICK_CYCLES    20833ULL
-#define LCD_RESET_DELAY_CYC 104167ULL
+#define RTOS_TICK_CYCLES    12500ULL
+#define LCD_RESET_DELAY_CYC 62500ULL
 #define SW_WDT_DEADLINE_MS  250ULL
 #endif
 

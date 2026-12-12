@@ -107,22 +107,51 @@ package mcu_core_pkg;
 
   // Minimal Architectural Sideband accompanying Native RV64IMACBV fe_uop_insn32
   typedef struct packed {
-    logic [3:0]  r1_bank;      // 0=Host, 1=Guest Work/Stack-RAT/Globals, 2..15=Call Frames 0..13
+    logic [3:0]  r1_bank;         // 0=Host, 1=Guest Work/Stack-RAT/Globals, 2..15=Call Frames 0..13
     logic [3:0]  r2_bank;
     logic [3:0]  rd_bank;
-    logic        imm_override; // Override decoder imm with 64-bit imm_val
+    logic        imm_override;    // Override decoder imm with 64-bit imm_val
     logic [63:0] imm_val;
-    logic        zext32;       // Zero-extend 32-bit writeback ({32'd0, res[31:0]})
-    logic        cmp_to_rd;    // Write {63'd0, br_taken} from shared mosaic_branch_cmp to rd
-    logic        cmp32;        // Compare low 32 bits (signed/unsigned per branch_funct)
-    logic        is_linmem;    // Route eff_off + static_off + size through canonical I08 bounds guard
-    logic        alu_ext_v;    // Canonical mosaic_alu ENABLE_FLAG_TAPS ext op valid
-    logic [4:0]  alu_ext_op;   // EXT_ADD_CARRY / EXT_SUB_BORROW / EXT_ALU_FLAGS_*
-    logic        alu_cin;      // Carry/borrow input to mosaic_alu
-    logic [2:0]  wr_nzcv;      // 0=none, 1=ADD flags, 2=SUB flags, 3=NZ only, 4=bit0->C, 5=bit0->C+NZ
-    logic        guest_commit; // Final uop of guest macro (increment minstret / guest_cnt)
-    logic [1:0]  cap_kind;     // 0=none, 1=CAP_PC, 2=CAP_SH, 3=CAP_SPILL (pure-FF MEM/WB pipe capture)
+    logic        zext32;          // Zero-extend 32-bit writeback ({32'd0, res[31:0]})
+    logic        cmp_to_rd;       // Write {63'd0, br_taken} from shared mosaic_branch_cmp to rd
+    logic        cmp32;           // Compare low 32 bits (signed/unsigned per branch_funct)
+    logic        cmp_imm_swap;    // Swap imm onto rs1 side of mosaic_branch_cmp (folded const + gt/le)
+    logic        is_linmem;       // Route eff_off + static_off + size through canonical I08 bounds guard
+    logic        alu_ext_v;       // Canonical mosaic_alu ENABLE_FLAG_TAPS ext op valid
+    logic [4:0]  alu_ext_op;      // EXT_ADD_CARRY / EXT_SUB_BORROW / EXT_ALU_FLAGS_*
+    logic        alu_cin;         // Carry/borrow input to mosaic_alu
+    logic [2:0]  wr_nzcv;         // 0=none, 1=ADD ext, 2=SUB ext, 3=NZ, 4=bit0->C, 5=bit0->C+NZ, 6=bit31->C+NZ, 7=fast 1-cyc ADD/SUB 4-flag
+    logic        guest_commit;    // Final uop of guest macro #0 (increment minstret / guest_cnt)
+    logic        guest_commit2;   // Fused/folded 2nd guest macro retires on Pipe-0 simultaneously
+    logic [1:0]  cap_kind;        // 0=none, 1=CAP_PC, 2=CAP_SH, 3=CAP_SPILL (pure-FF MEM/WB pipe capture)
+    // Speculative Guest Conditional Branch Verification Sideband (shared u_bpu + EX resolver!)
+    logic        g_br_chk;        // 1 = EX-stage speculative guest conditional branch check
+    logic [1:0]  g_br_kind;       // 0=GBR_CMP (u_br_cmp), 1=GBR_MEM_NZCV, 2=GBR_EX_NZCV (fused!)
+    logic [3:0]  g_br_cc;         // 4-bit condition code for eval_cond4
+    logic        g_br_inv;        // Invert u_br_cmp polarity (branch-on-false structured cond)
+    logic        g_br_use_fe_tgt; // Use registered FE gcstk target in EX instead of g_br_tgt
+    logic        g_br_pred_tkn;   // Predicted taken/not-taken from shared u_bpu / static BTFNT
+    logic [31:0] g_br_tgt;        // Known taken target PC (when !g_br_use_fe_tgt)
+    logic [31:0] g_br_next_pc;    // Exact fallthrough PC after this op/fused pair
   } fe_sideband_t;
+
+  // Compact Sideband for Guest Sidecar Pipe-1 (`u_p1_alu`, 0 memory/branch/mul/CSR!)
+  typedef struct packed {
+    logic [3:0]  r1_bank;
+    logic [3:0]  r2_bank;
+    logic [3:0]  rd_bank;
+    logic        imm_override;
+    logic        imm_sext64;      // 1=sign-extend imm_val[31:0] to 64b, 0=zero-extend
+    logic [31:0] imm_val;
+    logic        zext32;
+    logic [2:0]  wr_nzcv;         // 0=none, 3=NZ only, 5=shift C+NZ, 7=fast 1-cyc ADD/SUB 4-flag
+    logic        guest_commit;
+  } fe_p1_sb_t;
+
+  // Guest EX Branch Check Kinds
+  localparam logic [1:0] GBR_CMP      = 2'd0;
+  localparam logic [1:0] GBR_MEM_NZCV = 2'd1;
+  localparam logic [1:0] GBR_EX_NZCV  = 2'd2;
 
   // Pipelined Chimera-FE Capture Tags (`cap_kind`)
   localparam logic [1:0] FE_CAP_NONE  = 2'd0;
@@ -188,6 +217,7 @@ package mcu_core_pkg;
 
   typedef struct packed {
     logic        valid;
+    logic        is_guest;
     logic [63:0] pc;
     logic [63:0] target;
     logic [63:0] link_pc;
@@ -251,30 +281,44 @@ package mcu_core_pkg;
     logic                  mem_signed;
     logic [63:0]           imm;
     logic [63:0]           br_tgt;
-    // Canonical W1.5 Sidecar Pipe-1 Payload (Host Bank-0 0.5-Width ALU/Jump!)
+    // Canonical W1.5 Sidecar Pipe-1 Payload (Unified Host Bank-0 + Guest Banks 1..15!)
     logic                  p1_valid;
     logic                  p1_reg_write;
     logic                  p1_uses_rs1;
     logic                  p1_uses_imm;
     logic                  p1_is_auipc;
+    logic [3:0]            p1_r1_bank;
+    logic [3:0]            p1_r2_bank;
+    logic [3:0]            p1_rd_bank;
     logic [4:0]            p1_rs1;
     logic [4:0]            p1_rs2;
     logic [4:0]            p1_rd;
     logic [63:0]           p1_pc;
     logic [63:0]           p1_imm;
     mosaic_pkg::alu_op_e   p1_alu_op;
+    logic                  p1_zext32;
+    logic [2:0]            p1_wr_nzcv;
+    logic                  p1_guest_commit;
     // Pipelined Chimera-Nano Shared-Backend Sideband (0 when Native!)
     logic                  from_guest;
     logic                  zext32;
     logic                  cmp_to_rd;
     logic                  cmp32;
+    logic                  cmp_imm_swap;
     logic                  is_linmem;
+    logic [31:0]           linmem_off;
     logic                  alu_ext_v;
     logic [4:0]            alu_ext_op;
     logic                  alu_cin;
     logic [2:0]            wr_nzcv;
     logic                  guest_commit;
+    logic                  guest_commit2;
     logic [1:0]            cap_kind;
+    logic                  g_br_chk;
+    logic [1:0]            g_br_kind;
+    logic [3:0]            g_br_cc;
+    logic                  g_br_inv;
+    logic                  g_br_use_fe_tgt;
   } id_to_ex_t;
 
   typedef struct packed {
@@ -294,15 +338,18 @@ package mcu_core_pkg;
     logic        reg_write;
     logic [3:0]  rd_bank;
     logic [4:0]  rd;
-    // Canonical W1.5 Sidecar Pipe-1 Retire Payload (Host Bank-0)
+    // Canonical W1.5 Sidecar Pipe-1 Retire Payload (Host Bank-0 + Guest Banks 1..15!)
     logic        p1_valid;
     logic        p1_reg_write;
+    logic [3:0]  p1_rd_bank;
     logic [4:0]  p1_rd;
     logic [63:0] p1_alu_res;
+    logic        p1_guest_commit;
     // Guest flags
     logic        from_guest;
     logic        zext32;
     logic        guest_commit;
+    logic        guest_commit2;
     logic [1:0]  cap_kind;
   } ex_to_mem_t;
 

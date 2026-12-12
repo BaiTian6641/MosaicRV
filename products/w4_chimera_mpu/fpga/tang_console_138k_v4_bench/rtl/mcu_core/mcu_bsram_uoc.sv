@@ -59,14 +59,33 @@ module mcu_bsram_uoc #(
     input  logic        wr_sext64_i,
     input  logic        wr_is_vec128_i,
 
-    // Registered lookup outputs (valid 1 cycle after rd_en_i)
+    // Dynamic 2-Wide Paired Super-Entry Fill Port (Slot 1 learned on consecutive FE_STREAM hits!)
+    input  logic        pair_wr_en_i,
+    input  logic [9:0]  pair_wr_idx_i,
+    input  logic        pair_wr_way_i,
+    input  logic [31:0] pair_wr_ir_i,
+    input  logic [3:0]  pair_wr_len_i,
+    input  logic [31:0] pair_wr_aux32_i,
+    input  logic        pair_wr_sext64_i,
+    input  logic        pair_wr_msz0_i,
+    input  logic        pair_wr_is_mem_i,
+
+    // Registered lookup outputs (valid 1 cycle after rd_en_i: Slot 0 + Paired Slot 1!)
     output logic        rd_hit_o,
+    output logic [9:0]  rd_hit_idx_o,
+    output logic        rd_hit_way_o,
     output logic [31:0] rd_ir_o,
     output logic [3:0]  rd_len_o,
     output logic [63:0] rd_aux64_o,
     output logic [3:0]  rd_msz_o,
     output logic        rd_is_mem_o,
     output logic        rd_is_vec128_o,
+    output logic        rd_p2_valid_o,
+    output logic [31:0] rd_p2_ir_o,
+    output logic [3:0]  rd_p2_len_o,
+    output logic [63:0] rd_p2_aux64_o,
+    output logic        rd_p2_msz0_o,
+    output logic        rd_p2_is_mem_o,
     output logic        scrub_busy_o
 );
 
@@ -91,6 +110,7 @@ module mcu_bsram_uoc #(
   logic             scrub_busy_q;
   logic [IDX_W-1:0] scrub_idx_q;
   logic             rd_valid_q;
+  logic             rd_p2_clash_q;
   logic [IDX_W-1:0] rd_idx_q;
   logic [TAG_W-1:0] rd_tag_q;
 
@@ -99,26 +119,35 @@ module mcu_bsram_uoc #(
   logic [IDX_W-1:0] miss_vic_idx_q;
   logic             miss_vic_way_q;
 
-  // Clean unreset synchronous 1R1W BSRAM arrays (2 ways x 3 banks x 1024 x 36b = 12 GW5A SDPX9B)
+  // Clean unreset synchronous 1R1W BSRAM arrays (2 ways x 5 banks x 1024 x 36b = 20 GW5A SDPX9B):
+  //   Slot 0 (12 SDPX9B): b0={ir0,len0}, b1={aux0,msz0}, b2={gen,tag,mem0,sext0,v128}
+  //   Slot 1 ( 8 SDPX9B): b3={ir1,len1}, b4={aux1,has_pair,sext1,msz1_0,mem1}
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [35:0] w0_b0_mem [0:SETS-1];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [35:0] w0_b1_mem [0:SETS-1];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [35:0] w0_b2_mem [0:SETS-1];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [35:0] w0_b3_mem [0:SETS-1];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [35:0] w0_b4_mem [0:SETS-1];
 
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [35:0] w1_b0_mem [0:SETS-1];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [35:0] w1_b1_mem [0:SETS-1];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [35:0] w1_b2_mem [0:SETS-1];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [35:0] w1_b3_mem [0:SETS-1];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [35:0] w1_b4_mem [0:SETS-1];
 
-  logic [35:0] rd_w0_b0_q, rd_w0_b1_q, rd_w0_b2_q;
-  logic [35:0] rd_w1_b0_q, rd_w1_b1_q, rd_w1_b2_q;
+  logic [35:0] rd_w0_b0_q, rd_w0_b1_q, rd_w0_b2_q, rd_w0_b3_q, rd_w0_b4_q;
+  logic [35:0] rd_w1_b0_q, rd_w1_b1_q, rd_w1_b2_q, rd_w1_b3_q, rd_w1_b4_q;
 
-  logic             fill_ok_c;
+  logic             fill_ok_c, pair_ok_c;
   logic             wr_way_c;
   logic             w0_fill_c, w1_fill_c;
   logic             w0_b2_we_c, w1_b2_we_c;
-  logic [IDX_W-1:0] b2_widx_c;
-  logic [35:0]      b0_wdat_c, b1_wdat_c, b2_wdat_c;
+  logic             w0_b3_we_c, w1_b3_we_c, w0_b4_we_c, w1_b4_we_c;
+  logic [IDX_W-1:0] b2_widx_c, b4_widx_c, pair_idx_c;
+  logic [35:0]      b0_wdat_c, b1_wdat_c, b2_wdat_c, b3_wdat_c, b4_wdat_c;
 
   assign fill_ok_c  = wr_en_i && !scrub_busy_q && !flush_i;
+  assign pair_ok_c  = pair_wr_en_i && !fill_ok_c && !scrub_busy_q && !flush_i;
+  assign pair_idx_c = pair_wr_idx_i[IDX_W-1:0];
   assign wr_way_c   = (miss_vic_v_q && (wr_idx_c == miss_vic_idx_q))
                     ? miss_vic_way_q : plru_q[wr_idx_c[7:0]];
   assign w0_fill_c  = fill_ok_c && !wr_way_c;
@@ -130,32 +159,57 @@ module mcu_bsram_uoc #(
   assign b2_widx_c  = scrub_busy_q ? scrub_idx_q : wr_idx_c;
   assign b2_wdat_c  = scrub_busy_q ? 36'd0 : {gen_q, wr_tag_c, wr_is_mem_i, wr_sext64_i, wr_is_vec128_i};
 
+  // Clear Slot 1 `has_pair` atomically on every Slot 0 fill; populate Slot 1 on dynamic pair-learn!
+  assign w0_b3_we_c = pair_ok_c && !pair_wr_way_i;
+  assign w1_b3_we_c = pair_ok_c &&  pair_wr_way_i;
+  assign w0_b4_we_c = w0_fill_c || w0_b3_we_c;
+  assign w1_b4_we_c = w1_fill_c || w1_b3_we_c;
+  assign b4_widx_c  = fill_ok_c ? wr_idx_c : pair_idx_c;
+  assign b3_wdat_c  = {pair_wr_ir_i, pair_wr_len_i};
+  assign b4_wdat_c  = fill_ok_c ? 36'd0 : {pair_wr_aux32_i, 1'b1, pair_wr_sext64_i, pair_wr_msz0_i, pair_wr_is_mem_i};
+
   // Way 0 synchronous 1R1W BSRAM banks
   always_ff @(posedge clk_i) begin : ff_uoc_w0_b0
-    if (w0_fill_c)  w0_b0_mem[wr_idx_c]  <= b0_wdat_c;
-    if (rd_en_i)    rd_w0_b0_q           <= w0_b0_mem[rd_idx_c];
+    if (w0_fill_c)  w0_b0_mem[wr_idx_c]   <= b0_wdat_c;
+    if (rd_en_i)    rd_w0_b0_q            <= w0_b0_mem[rd_idx_c];
   end
   always_ff @(posedge clk_i) begin : ff_uoc_w0_b1
-    if (w0_fill_c)  w0_b1_mem[wr_idx_c]  <= b1_wdat_c;
-    if (rd_en_i)    rd_w0_b1_q           <= w0_b1_mem[rd_idx_c];
+    if (w0_fill_c)  w0_b1_mem[wr_idx_c]   <= b1_wdat_c;
+    if (rd_en_i)    rd_w0_b1_q            <= w0_b1_mem[rd_idx_c];
   end
   always_ff @(posedge clk_i) begin : ff_uoc_w0_b2
-    if (w0_b2_we_c) w0_b2_mem[b2_widx_c] <= b2_wdat_c;
-    if (rd_en_i)    rd_w0_b2_q           <= w0_b2_mem[rd_idx_c];
+    if (w0_b2_we_c) w0_b2_mem[b2_widx_c]  <= b2_wdat_c;
+    if (rd_en_i)    rd_w0_b2_q            <= w0_b2_mem[rd_idx_c];
+  end
+  always_ff @(posedge clk_i) begin : ff_uoc_w0_b3
+    if (w0_b3_we_c) w0_b3_mem[pair_idx_c] <= b3_wdat_c;
+    if (rd_en_i)    rd_w0_b3_q            <= w0_b3_mem[rd_idx_c];
+  end
+  always_ff @(posedge clk_i) begin : ff_uoc_w0_b4
+    if (w0_b4_we_c) w0_b4_mem[b4_widx_c]  <= b4_wdat_c;
+    if (rd_en_i)    rd_w0_b4_q            <= w0_b4_mem[rd_idx_c];
   end
 
   // Way 1 synchronous 1R1W BSRAM banks
   always_ff @(posedge clk_i) begin : ff_uoc_w1_b0
-    if (w1_fill_c)  w1_b0_mem[wr_idx_c]  <= b0_wdat_c;
-    if (rd_en_i)    rd_w1_b0_q           <= w1_b0_mem[rd_idx_c];
+    if (w1_fill_c)  w1_b0_mem[wr_idx_c]   <= b0_wdat_c;
+    if (rd_en_i)    rd_w1_b0_q            <= w1_b0_mem[rd_idx_c];
   end
   always_ff @(posedge clk_i) begin : ff_uoc_w1_b1
-    if (w1_fill_c)  w1_b1_mem[wr_idx_c]  <= b1_wdat_c;
-    if (rd_en_i)    rd_w1_b1_q           <= w1_b1_mem[rd_idx_c];
+    if (w1_fill_c)  w1_b1_mem[wr_idx_c]   <= b1_wdat_c;
+    if (rd_en_i)    rd_w1_b1_q            <= w1_b1_mem[rd_idx_c];
   end
   always_ff @(posedge clk_i) begin : ff_uoc_w1_b2
-    if (w1_b2_we_c) w1_b2_mem[b2_widx_c] <= b2_wdat_c;
-    if (rd_en_i)    rd_w1_b2_q           <= w1_b2_mem[rd_idx_c];
+    if (w1_b2_we_c) w1_b2_mem[b2_widx_c]  <= b2_wdat_c;
+    if (rd_en_i)    rd_w1_b2_q            <= w1_b2_mem[rd_idx_c];
+  end
+  always_ff @(posedge clk_i) begin : ff_uoc_w1_b3
+    if (w1_b3_we_c) w1_b3_mem[pair_idx_c] <= b3_wdat_c;
+    if (rd_en_i)    rd_w1_b3_q            <= w1_b3_mem[rd_idx_c];
+  end
+  always_ff @(posedge clk_i) begin : ff_uoc_w1_b4
+    if (w1_b4_we_c) w1_b4_mem[b4_widx_c]  <= b4_wdat_c;
+    if (rd_en_i)    rd_w1_b4_q            <= w1_b4_mem[rd_idx_c];
   end
 
   // Hit evaluation across both ways
@@ -171,6 +225,7 @@ module mcu_bsram_uoc #(
       scrub_busy_q   <= 1'b1;
       scrub_idx_q    <= '0;
       rd_valid_q     <= 1'b0;
+      rd_p2_clash_q  <= 1'b0;
       rd_idx_q       <= '0;
       rd_tag_q       <= '0;
       plru_q         <= 256'd0;
@@ -213,24 +268,28 @@ module mcu_bsram_uoc #(
       end
 
       if (rd_en_i) begin
-        rd_idx_q   <= rd_idx_c;
-        rd_tag_q   <= rd_tag_c;
-        rd_valid_q <= !scrub_busy_q && !flush_i && !(fill_ok_c && (wr_idx_c == rd_idx_c));
+        rd_idx_q      <= rd_idx_c;
+        rd_tag_q      <= rd_tag_c;
+        rd_valid_q    <= !scrub_busy_q && !flush_i && !(fill_ok_c && (wr_idx_c == rd_idx_c));
+        rd_p2_clash_q <= pair_ok_c && (pair_idx_c == rd_idx_c);
       end else if (flush_i || scrub_busy_q) begin
-        rd_valid_q <= 1'b0;
+        rd_valid_q    <= 1'b0;
+        rd_p2_clash_q <= 1'b0;
       end
     end
   end
 
-  // Registered outputs & 2:1 way mux
-  logic [35:0] sel_b0_c, sel_b1_c;
+  // Registered outputs & 2:1 way mux (Slot 0 + Paired Slot 1!)
+  logic [35:0] sel_b0_c, sel_b1_c, sel_b3_c, sel_b4_c;
   logic [2:0]  sel_fl_c;
-  logic [31:0] aux32_w;
-  logic        sext64_w;
+  logic [31:0] aux32_w, p2_aux32_w;
+  logic        sext64_w, p2_sext64_w;
 
   assign sel_b0_c       = w1_hit_c ? rd_w1_b0_q      : rd_w0_b0_q;
   assign sel_b1_c       = w1_hit_c ? rd_w1_b1_q      : rd_w0_b1_q;
   assign sel_fl_c       = w1_hit_c ? rd_w1_b2_q[2:0] : rd_w0_b2_q[2:0];
+  assign sel_b3_c       = w1_hit_c ? rd_w1_b3_q      : rd_w0_b3_q;
+  assign sel_b4_c       = w1_hit_c ? rd_w1_b4_q      : rd_w0_b4_q;
 
   assign aux32_w        = sel_b1_c[35:4];
   assign sext64_w       = sel_fl_c[1];
@@ -241,6 +300,17 @@ module mcu_bsram_uoc #(
   assign rd_is_vec128_o = sel_fl_c[0];
   assign rd_aux64_o     = sext64_w ? {{32{aux32_w[31]}}, aux32_w} : {32'd0, aux32_w};
   assign rd_hit_o       = any_hit_c;
+  assign rd_hit_idx_o   = 10'(rd_idx_q);
+  assign rd_hit_way_o   = w1_hit_c;
+
+  assign p2_aux32_w     = sel_b4_c[35:4];
+  assign p2_sext64_w    = sel_b4_c[2];
+  assign rd_p2_valid_o  = any_hit_c && !rd_p2_clash_q && sel_b4_c[3];
+  assign rd_p2_ir_o     = sel_b3_c[35:4];
+  assign rd_p2_len_o    = sel_b3_c[3:0];
+  assign rd_p2_aux64_o  = p2_sext64_w ? {{32{p2_aux32_w[31]}}, p2_aux32_w} : {32'd0, p2_aux32_w};
+  assign rd_p2_msz0_o   = sel_b4_c[1];
+  assign rd_p2_is_mem_o = sel_b4_c[0];
   assign scrub_busy_o   = scrub_busy_q;
 
 endmodule : mcu_bsram_uoc

@@ -1,66 +1,66 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1080" height="470" viewBox="0 0 1080 470">
 <rect width="1080" height="470" fill="#0B1020" rx="10"/>
 <text x="28" y="34" fill="#E2E8F0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="18" font-weight="700">Chart 5: FreeRTOS-Kernel Real-Time Determinism (Idle &amp; Under Wasm / Thumb-2 Load)</text>
-<text x="28" y="54" fill="#94A3B8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">1 kHz CLINT Tick ISR Entry Jitter &amp; Kernel Primitive Latencies (avg / p99 / max in us &amp; avg cycles @ 20.83 MHz)</text>
+<text x="28" y="54" fill="#94A3B8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">1 kHz CLINT Tick ISR Entry Jitter &amp; Kernel Primitive Latencies (avg / p99 / max in us &amp; avg cycles @ 12.50 MHz)</text>
 <rect x="205" y="92" width="540" height="320" fill="#121A2E" rx="6"/>
 <rect x="757" y="92" width="299" height="320" fill="#121A2E" rx="6"/>
 <text x="769" y="84" fill="#22D3EE" font-family="monospace" font-size="10.5" font-weight="700">avg / p99 / max (avg cyc)</text>
 <line x1="205.0" y1="92" x2="205.0" y2="412" stroke="#223052" stroke-dasharray="3,3"/>
 <text x="205.0" y="430" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">0 us</text>
 <line x1="309.4" y1="92" x2="309.4" y2="412" stroke="#223052" stroke-dasharray="3,3"/>
-<text x="309.4" y="430" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">120 us</text>
+<text x="309.4" y="430" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">160 us</text>
 <line x1="413.8" y1="92" x2="413.8" y2="412" stroke="#223052" stroke-dasharray="3,3"/>
-<text x="413.8" y="430" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">240 us</text>
+<text x="413.8" y="430" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">320 us</text>
 <line x1="518.2" y1="92" x2="518.2" y2="412" stroke="#223052" stroke-dasharray="3,3"/>
-<text x="518.2" y="430" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">360 us</text>
+<text x="518.2" y="430" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">480 us</text>
 <line x1="622.6" y1="92" x2="622.6" y2="412" stroke="#223052" stroke-dasharray="3,3"/>
-<text x="622.6" y="430" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">480 us</text>
+<text x="622.6" y="430" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">640 us</text>
 <line x1="727.0" y1="92" x2="727.0" y2="412" stroke="#223052" stroke-dasharray="3,3"/>
-<text x="727.0" y="430" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">600 us</text>
+<text x="727.0" y="430" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="10">800 us</text>
 <text x="195" y="125.0" text-anchor="end" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">1kHz ISR Jitter (Idle)</text>
-<rect x="205" y="109.0" width="11.1" height="24.0" fill="#F59E0B" rx="3"/>
-<rect x="205" y="111.0" width="10.6" height="20.0" fill="#38BDF8" rx="2"/>
-<rect x="205" y="113.0" width="10.1" height="16.0" fill="#10B981" rx="2"/>
-<text x="769" y="125.0" fill="#E2E8F0" font-family="monospace" font-size="10.5"> 11.6 /  12.1 /  12.8 us (242c)</text>
+<rect x="205" y="109.0" width="13.6" height="24.0" fill="#F59E0B" rx="3"/>
+<rect x="205" y="111.0" width="13.4" height="20.0" fill="#38BDF8" rx="2"/>
+<rect x="205" y="113.0" width="12.9" height="16.0" fill="#10B981" rx="2"/>
+<text x="769" y="125.0" fill="#E2E8F0" font-family="monospace" font-size="10.5"> 19.8 /  20.5 /  20.8 us (248c)</text>
 <text x="195" y="163.0" text-anchor="end" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">1kHz ISR Jitter (Wasm Load)</text>
-<rect x="205" y="147.0" width="16.9" height="24.0" fill="#F59E0B" rx="3"/>
-<rect x="205" y="149.0" width="16.3" height="20.0" fill="#38BDF8" rx="2"/>
-<rect x="205" y="151.0" width="11.0" height="16.0" fill="#10B981" rx="2"/>
-<text x="769" y="163.0" fill="#E2E8F0" font-family="monospace" font-size="10.5"> 12.7 /  18.8 /  19.4 us (264c)</text>
+<rect x="205" y="147.0" width="19.3" height="24.0" fill="#F59E0B" rx="3"/>
+<rect x="205" y="149.0" width="18.7" height="20.0" fill="#38BDF8" rx="2"/>
+<rect x="205" y="151.0" width="13.6" height="16.0" fill="#10B981" rx="2"/>
+<text x="769" y="163.0" fill="#E2E8F0" font-family="monospace" font-size="10.5"> 20.9 /  28.6 /  29.6 us (261c)</text>
 <text x="195" y="201.0" text-anchor="end" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">1kHz ISR Jitter (Thumb-2)</text>
-<rect x="205" y="185.0" width="35.5" height="24.0" fill="#F59E0B" rx="3"/>
-<rect x="205" y="187.0" width="35.5" height="20.0" fill="#38BDF8" rx="2"/>
-<rect x="205" y="189.0" width="11.2" height="16.0" fill="#10B981" rx="2"/>
-<text x="769" y="201.0" fill="#E2E8F0" font-family="monospace" font-size="10.5"> 12.9 /  40.8 /  40.8 us (268c)</text>
+<rect x="205" y="185.0" width="34.9" height="24.0" fill="#F59E0B" rx="3"/>
+<rect x="205" y="187.0" width="31.6" height="20.0" fill="#38BDF8" rx="2"/>
+<rect x="205" y="189.0" width="14.3" height="16.0" fill="#10B981" rx="2"/>
+<text x="769" y="201.0" fill="#E2E8F0" font-family="monospace" font-size="10.5"> 21.8 /  48.5 /  53.4 us (273c)</text>
 <text x="195" y="239.0" text-anchor="end" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">FromISR Sem Wakeup</text>
-<rect x="205" y="223.0" width="452.6" height="24.0" fill="#F59E0B" rx="3"/>
-<rect x="205" y="225.0" width="452.6" height="20.0" fill="#38BDF8" rx="2"/>
-<rect x="205" y="227.0" width="32.4" height="16.0" fill="#10B981" rx="2"/>
-<text x="769" y="239.0" fill="#E2E8F0" font-family="monospace" font-size="10.5"> 37.3 / 520.2 / 520.2 us (777c)</text>
+<rect x="205" y="223.0" width="465.7" height="24.0" fill="#F59E0B" rx="3"/>
+<rect x="205" y="225.0" width="465.7" height="20.0" fill="#38BDF8" rx="2"/>
+<rect x="205" y="227.0" width="37.7" height="16.0" fill="#10B981" rx="2"/>
+<text x="769" y="239.0" fill="#E2E8F0" font-family="monospace" font-size="10.5"> 57.8 / 713.7 / 713.7 us (722c)</text>
 <text x="195" y="277.0" text-anchor="end" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">taskYIELD Ctx Switch</text>
-<rect x="205" y="261.0" width="21.5" height="24.0" fill="#F59E0B" rx="3"/>
-<rect x="205" y="263.0" width="21.5" height="20.0" fill="#38BDF8" rx="2"/>
-<rect x="205" y="265.0" width="21.5" height="16.0" fill="#10B981" rx="2"/>
-<text x="769" y="277.0" fill="#E2E8F0" font-family="monospace" font-size="10.5"> 24.7 /  24.7 /  24.7 us (515c)</text>
+<rect x="205" y="261.0" width="28.9" height="24.0" fill="#F59E0B" rx="3"/>
+<rect x="205" y="263.0" width="28.9" height="20.0" fill="#38BDF8" rx="2"/>
+<rect x="205" y="265.0" width="28.9" height="16.0" fill="#10B981" rx="2"/>
+<text x="769" y="277.0" fill="#E2E8F0" font-family="monospace" font-size="10.5"> 44.3 /  44.3 /  44.3 us (554c)</text>
 <text x="195" y="315.0" text-anchor="end" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">xQueue Send+Recv</text>
-<rect x="205" y="299.0" width="254.2" height="24.0" fill="#F59E0B" rx="3"/>
-<rect x="205" y="301.0" width="94.7" height="20.0" fill="#38BDF8" rx="2"/>
-<rect x="205" y="303.0" width="16.0" height="16.0" fill="#10B981" rx="2"/>
-<text x="769" y="315.0" fill="#E2E8F0" font-family="monospace" font-size="10.5"> 18.4 / 108.9 / 292.2 us (384c)</text>
+<rect x="205" y="299.0" width="444.1" height="24.0" fill="#F59E0B" rx="3"/>
+<rect x="205" y="301.0" width="183.9" height="20.0" fill="#38BDF8" rx="2"/>
+<rect x="205" y="303.0" width="21.5" height="16.0" fill="#10B981" rx="2"/>
+<text x="769" y="315.0" fill="#E2E8F0" font-family="monospace" font-size="10.5"> 33.0 / 281.8 / 680.6 us (412c)</text>
 <text x="195" y="353.0" text-anchor="end" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">Mutex Take+Give</text>
-<rect x="205" y="337.0" width="148.7" height="24.0" fill="#F59E0B" rx="3"/>
-<rect x="205" y="339.0" width="93.1" height="20.0" fill="#38BDF8" rx="2"/>
-<rect x="205" y="341.0" width="14.3" height="16.0" fill="#10B981" rx="2"/>
-<text x="769" y="353.0" fill="#E2E8F0" font-family="monospace" font-size="10.5"> 16.5 / 107.0 / 170.9 us (343c)</text>
+<rect x="205" y="337.0" width="185.7" height="24.0" fill="#F59E0B" rx="3"/>
+<rect x="205" y="339.0" width="153.3" height="20.0" fill="#38BDF8" rx="2"/>
+<rect x="205" y="341.0" width="20.5" height="16.0" fill="#10B981" rx="2"/>
+<text x="769" y="353.0" fill="#E2E8F0" font-family="monospace" font-size="10.5"> 31.4 / 234.9 / 284.6 us (393c)</text>
 <text x="195" y="391.0" text-anchor="end" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="11">Mutex Priority Inherit</text>
-<rect x="205" y="375.0" width="352.5" height="24.0" fill="#F59E0B" rx="3"/>
-<rect x="205" y="377.0" width="352.5" height="20.0" fill="#38BDF8" rx="2"/>
-<rect x="205" y="379.0" width="352.5" height="16.0" fill="#10B981" rx="2"/>
-<text x="769" y="391.0" fill="#E2E8F0" font-family="monospace" font-size="10.5">405.2 / 405.2 / 405.2 us (8,441c)</text>
+<rect x="205" y="375.0" width="406.2" height="24.0" fill="#F59E0B" rx="3"/>
+<rect x="205" y="377.0" width="406.2" height="20.0" fill="#38BDF8" rx="2"/>
+<rect x="205" y="379.0" width="406.2" height="16.0" fill="#10B981" rx="2"/>
+<text x="769" y="391.0" fill="#E2E8F0" font-family="monospace" font-size="10.5">622.5 / 622.5 / 622.5 us (7,781c)</text>
 <rect x="260" y="445" width="12" height="10" fill="#10B981" rx="2"/>
 <text x="278" y="454" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="11">Average</text>
 <rect x="390" y="445" width="12" height="10" fill="#38BDF8" rx="2"/>
 <text x="408" y="454" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="11">p99</text>
 <rect x="520" y="445" width="12" height="10" fill="#F59E0B" rx="2"/>
-<text x="538" y="454" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="11">Max (us @ 20.83 MHz)</text>
+<text x="538" y="454" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="11">Max (us @ 12.50 MHz)</text>
 </svg>

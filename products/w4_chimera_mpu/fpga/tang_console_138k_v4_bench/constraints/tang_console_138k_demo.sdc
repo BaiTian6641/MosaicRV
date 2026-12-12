@@ -7,8 +7,8 @@
 // 1. Primary 50 MHz Crystal Oscillator (`V22`)
 create_clock -name sys_clk -period 20.000 -waveform {0 10} [get_ports {sys_clk}]
 
-// 2. Hard PLL (`PLL_L[0]`) Derived Global Clocks (Fvco=1250 MHz: 20.833M SoC [ODIV0=60], 48.077M USB, 312.5M DDR3 / 78.125M UI)
-create_clock -name clk_sys_pll -period 48.000 -waveform {0 24.000} [get_nets {clk_sys_pll_w}]
+// 2. Hard PLL (`PLL_L[0]`) Derived Global Clocks (Fvco=1250 MHz: 12.500M SoC [ODIV0=100], 48.077M USB, 312.5M DDR3 / 78.125M UI)
+create_clock -name clk_sys_pll -period 80.000 -waveform {0 40.000} [get_nets {clk_sys_pll_w}]
 create_clock -name clk_usb_48m -period 20.800 -waveform {0 10.400} [get_nets {clk_usb_48m_w}]
 create_clock -name ddr_mem_clk -period 3.200  -waveform {0 1.600}  [get_nets {ddr_mem_clk_w}]
 create_clock -name ddr_ui_clk  -period 12.800 -waveform {0 6.400}  [get_pins {u_soc/u_ddr3_subsys/u_ddr3_emif/gw3_top/u_ddr_phy_top/fclkdiv/CLKOUT}]

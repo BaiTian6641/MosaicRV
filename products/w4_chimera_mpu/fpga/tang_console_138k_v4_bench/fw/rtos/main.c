@@ -613,6 +613,7 @@ static void run_thumb2_benchmark(void) {
 // ============================================================================
 static void run_l0_benchmark(void) {
     uint8_t *arena = (uint8_t *)(uintptr_t)DDR_WASM_ARENA;
+    chimera_stage_payloads();
     uint64_t saved_ctrl = L0_CTRL;
     uint32_t saved_l2_lat = l2_get_lat();
     uint32_t lat = l2_is_real_ddr3() ? 0U : 16U;
@@ -654,13 +655,15 @@ static void run_l0_benchmark(void) {
     __asm__ volatile("csrrci %0, mstatus, 8" : "=r"(mstat_prev));
     volatile uint64_t *probe = (volatile uint64_t *)(uintptr_t)(DDR_WASM_ARENA + 0xF880ULL);
     L0_CTRL = l0_make_ctrl(1U, 1U, lat, 1U, 1U);
+    for (volatile int d = 0; d < 32; ++d) {}
     *probe = 0xCAFEBABE13370001ULL;
+    __asm__ volatile("fence rw, rw" ::: "memory");
     volatile uint64_t v1 = *probe; (void)v1;
     volatile uint64_t v2 = *probe; (void)v2;
     uint64_t dom1_hits = L0_HITS;
     for (volatile int d = 0; d < 40; ++d) {}
-    L0_CTRL = l0_make_ctrl(1U, 0U, lat, 2U, 0U);
     uint64_t h_before = L0_HITS, fi0 = L0_FLASH_INVS, sc0 = L0_SCRUBS;
+    L0_CTRL = l0_make_ctrl(1U, 0U, lat, 2U, 0U);
     volatile uint64_t v3 = *probe; (void)v3;
     uint64_t xdom_stale = L0_HITS - h_before;
     for (volatile int d = 0; d < 40; ++d) {}
@@ -684,6 +687,7 @@ static void run_l0_benchmark(void) {
 // ============================================================================
 static void run_3d_benchmark(void) {
     uint8_t *arena = (uint8_t *)(uintptr_t)DDR_WASM_ARENA;
+    chimera_stage_payloads();
     uint64_t px_hw = 0, cyc_hw = 0;
 
     uint64_t cause = chimera_run_wasm_3d(24U, 18U, 0U, 0U, &px_hw, &cyc_hw);

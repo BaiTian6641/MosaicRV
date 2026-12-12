@@ -27,7 +27,7 @@
 `default_nettype none
 
 module tang_console_138k_soc_top #(
-    parameter int unsigned CLK_HZ            = 20_833_333,
+    parameter int unsigned CLK_HZ            = 12_500_000,
     parameter int unsigned UART_BAUD         = 115_200,
     parameter int unsigned UART_BAUD_DIV     = 0,
     parameter int unsigned BRAM_WORDS        = 2048,       // 16 KiB Stage-0 BootROM (8 x DPB)
@@ -42,9 +42,9 @@ module tang_console_138k_soc_top #(
     parameter bit          PIPE_MUL_EN       = 1'b1,
     parameter bit          ICG_EN            = 1'b1,
     parameter int unsigned POR_CYCLES        = 255,
-    parameter int unsigned BTN_DEBOUNCE_CYC  = 208_333,
-    parameter int unsigned BTN_SOFTRST_CYC   = 41_666_666,
-    parameter int unsigned WS2812_RST_CYC    = 6000,
+    parameter int unsigned BTN_DEBOUNCE_CYC  = 125_000,
+    parameter int unsigned BTN_SOFTRST_CYC   = 25_000_000,
+    parameter int unsigned WS2812_RST_CYC    = 3750,
     parameter int unsigned LCD_SPI_HALF_DIV  = 1,
     parameter int unsigned USB_RST_CYCLES    = 120
 ) (
@@ -869,9 +869,9 @@ module tang_console_138k_soc_top #(
   );
 
   tang_ws2812_ctrl #(
-      .T0H_CYCLES   (((CLK_HZ / 1_000_000) * 35) / 100),
-      .T1H_CYCLES   (((CLK_HZ / 1_000_000) * 80) / 100),
-      .BIT_CYCLES   (((CLK_HZ / 1_000_000) * 120) / 100),
+      .T0H_CYCLES   ((((CLK_HZ / 1_000) * 380) + 500_000) / 1_000_000),
+      .T1H_CYCLES   ((((CLK_HZ / 1_000) * 830) + 500_000) / 1_000_000),
+      .BIT_CYCLES   ((((CLK_HZ / 1_000) * 1280) + 500_000) / 1_000_000),
       .RESET_CYCLES (WS2812_RST_CYC)
   ) u_ws2812 (
       .clk_i         (sys_clk),
