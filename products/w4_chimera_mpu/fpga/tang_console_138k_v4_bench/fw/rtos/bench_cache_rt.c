@@ -112,6 +112,21 @@ kernel_stream64(uint64_t *buf, uint32_t n_lines, uint32_t rounds) {
 }
 
 static uint64_t __attribute__((noinline, optimize("O2")))
+kernel_stream_ro_stride(const uint64_t *buf, uint32_t n_lines, uint32_t rounds) {
+    // 64B-stride read-only stream (>64 KiB -> spills L0+L2, proves L2 stride prefetcher beats T1!)
+    uint64_t c0 = csr_read(mcycle);
+    uint64_t sum = 0;
+    for (uint32_t r = 0; r < rounds; ++r) {
+        for (uint32_t i = 0; i < n_lines; ++i) {
+            sum += buf[i << 3];
+        }
+    }
+    uint64_t c1 = csr_read(mcycle);
+    if (sum == 0x1122334455667788ULL) con_putc('!');
+    return c1 - c0;
+}
+
+static uint64_t __attribute__((noinline, optimize("O2")))
 kernel_hot_lut(uint32_t *lut, uint32_t iters) {
     // Hot 1.5 KiB lookup table (384 uint32_t entries -> fits inside 2 KiB L0!)
     for (uint32_t i = 0; i < 384U; ++i) lut[i] = (i * 2654435761U) ^ 0xA5A55A5AU;
@@ -253,7 +268,35 @@ void run_cachebench_suite(void) {
                        L2_WORD_TXNS, DDR3_RD_BURSTS, DDR3_WR_BURSTS);
     }
 
-    // 3. Key L2_LAT=0 Sanity Points (Audit Fix #5: compare 0-cyc L2 vs 5-cyc L2!)
+    // 2b. >64 KiB Strided Stream (`stream_128k`, 2048 x 64B = 128 KiB -> proves T3 < T1 past 64 KiB!)
+    {
+        const uint32_t n_128k = 2048U;
+#ifdef SIM_FAST_TIMING
+        const uint32_t rds_128k = 1U;
+#else
+        const uint32_t rds_128k = 4U;
+#endif
+        cfg_cache_tier(1U, 1U, 5U);
+        for (uint32_t i = 0; i < n_128k; ++i) k_strm[i << 3] = 0x2000ULL + i;
+        l2_flush_wb();
+        uint32_t ddr_lat = l2_is_real_ddr3() ? 0U : 16U;
+        for (uint32_t ti = 0; ti < 4U; ++ti) {
+            cfg_cache_tier(t_l0[ti], t_l2[ti], 5U);
+            uint64_t saved_ms = 0ULL;
+            __asm__ volatile("csrrci %0, mstatus, 8" : "=r"(saved_ms));
+            L2_CTRL = (uint64_t)t_l2[ti] | (5ULL << 8) | (1ULL << 24);
+            L0_CTRL = l0_make_ctrl(t_l0[ti], 0U, ddr_lat, 3U, 1U);
+            uint64_t cyc = kernel_stream_ro_stride(k_strm, n_128k, rds_128k);
+            uint64_t l0h = L0_HITS, l0m = L0_MISSES, l2h = L2_HITS, l2m = L2_MISSES;
+            uint64_t l2wb = L2_WB_EVICTS, l2w = L2_WORD_TXNS, drd = DDR3_RD_BURSTS, dwr = DDR3_WR_BURSTS;
+            if (saved_ms & 8ULL) __asm__ volatile("csrsi mstatus, 8");
+            emit_cache_row("stream_128k", 131072U, t_names[ti], t_l0[ti], t_l2[ti], 5U,
+                           cyc, rds_128k * n_128k,
+                           l0h, l0m, l2h, l2m, l2wb, l2w, drd, dwr);
+        }
+    }
+
+    // 3. Key L2_LAT=0 Sanity Points (Audit Fix #5: compare 0-cyc L2 vs 5-cyc L2, IRQ-masked!)
     static const uint32_t lat0_ws[3] = { 2048U, 16384U, 262144U };
     for (uint32_t i = 0; i < 3U; ++i) {
         uint32_t ws = lat0_ws[i];
@@ -266,13 +309,17 @@ void run_cachebench_suite(void) {
             if (warm < 16U) warm = 16U;
             (void)run_ptr_chase(head, warm);
             uint32_t ddr_lat = l2_is_real_ddr3() ? 0U : 16U;
+            uint64_t saved_ms = 0ULL;
+            __asm__ volatile("csrrci %0, mstatus, 8" : "=r"(saved_ms));
             L2_CTRL = (uint64_t)t_l2[ti] | (0ULL << 8) | (1ULL << 24);
             L0_CTRL = l0_make_ctrl(t_l0[ti], 0U, ddr_lat, 3U, 1U);
             uint64_t cyc = run_ptr_chase(head, chase_steps);
+            uint64_t l0h = L0_HITS, l0m = L0_MISSES, l2h = L2_HITS, l2m = L2_MISSES;
+            uint64_t l2wb = L2_WB_EVICTS, l2w = L2_WORD_TXNS, drd = DDR3_RD_BURSTS, dwr = DDR3_WR_BURSTS;
+            if (saved_ms & 8ULL) __asm__ volatile("csrsi mstatus, 8");
             emit_cache_row("ptr_chase_lat0", ws, t_names[ti], t_l0[ti], t_l2[ti], 0U,
                            cyc, chase_steps,
-                           L0_HITS, L0_MISSES, L2_HITS, L2_MISSES, L2_WB_EVICTS,
-                           L2_WORD_TXNS, DDR3_RD_BURSTS, DDR3_WR_BURSTS);
+                           l0h, l0m, l2h, l2m, l2wb, l2w, drd, dwr);
         }
     }
 

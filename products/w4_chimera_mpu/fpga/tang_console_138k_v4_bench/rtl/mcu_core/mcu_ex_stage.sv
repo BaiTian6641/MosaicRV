@@ -250,11 +250,10 @@ module mcu_ex_stage #(
 
   wire [63:0] pre_alu_a_c    = in_npipe_i ? np_alu_a_ff_c : slow_alu_a_c;
   wire [63:0] pre_alu_b_c    = in_npipe_i ? np_alu_b_ff_c : slow_alu_b_c;
-  // Phase P2B (D3): Enable 0-cycle MEM-load bypass for Native AND pure Guest Pipe-0 ALU!
-  // Keeps `L0 -> I08`, `L0 -> u_br_cmp`, and `L0 -> FE NZCV` STA paths physically severed!
+  // v4.6: Enable 0-cycle MEM-load bypass for Native AND Guest Pipe-0 ALU (incl. flag-ALU & shifts)!
+  // Keeps `L0 -> I08` and `L0 -> g_ex_squash_c` STA paths physically severed (`!ex_q.g_br_chk`)!
   wire        ex_alu_byp_ok_c = !ex_q.from_guest ||
-                                (!ex_q.is_linmem && !ex_q.g_br_chk && !ex_q.cmp_to_rd &&
-                                 (ex_q.wr_nzcv == 3'd0) && !ex_q.alu_ext_v);
+                                (!ex_q.is_linmem && !ex_q.g_br_chk && !ex_q.alu_ext_v);
   wire        ld_byp_alu_a_c  = in_npipe_i && ex_alu_byp_ok_c && !ex_q.is_auipc && ex_q.uses_rs1 && ex_rs1_from_mem_ld_i;
   wire        ld_byp_alu_b_c  = in_npipe_i && ex_alu_byp_ok_c && !ex_q.uses_imm && ex_rs2_from_mem_ld_i;
 
@@ -322,10 +321,12 @@ module mcu_ex_stage #(
   // =========================================================================
   wire        np_cmp32_sgn_c   = !ex_q.branch_funct[1];
   wire        np_use_cmp32_c   = ex_q.from_guest && ex_q.cmp32;
-  // Guest load-use interlocks 1 cycle in ID (`np_id_lu_c`), so `ex_q.from_guest` uses pure-FF
-  // `np_rs{1,2}_nol0_fwd_i` (with optional immediate operand for folded stack const+cmp!).
-  wire [63:0] g_cmp_a_raw_c    = (ex_q.uses_imm &&  ex_q.cmp_imm_swap) ? ex_q.imm : np_rs1_nol0_fwd_i;
-  wire [63:0] g_cmp_b_raw_c    = (ex_q.uses_imm && !ex_q.cmp_imm_swap) ? ex_q.imm : np_rs2_nol0_fwd_i;
+  // Non-branch guest `cmp_to_rd` enjoys 0-cycle MEM-load bypass; `g_br_chk` stays strictly pure-FF (zero L0 -> squash path!)
+  wire        ex_cmp_byp_ok_c  = ex_q.from_guest && ex_q.cmp_to_rd && !ex_q.g_br_chk;
+  wire [63:0] g_cmp_rs1_c      = (ex_cmp_byp_ok_c && ex_rs1_from_mem_ld_i) ? mem_ld_fin_i : np_rs1_nol0_fwd_i;
+  wire [63:0] g_cmp_rs2_c      = (ex_cmp_byp_ok_c && ex_rs2_from_mem_ld_i) ? mem_ld_fin_i : np_rs2_nol0_fwd_i;
+  wire [63:0] g_cmp_a_raw_c    = (ex_q.uses_imm &&  ex_q.cmp_imm_swap) ? ex_q.imm : g_cmp_rs1_c;
+  wire [63:0] g_cmp_b_raw_c    = (ex_q.uses_imm && !ex_q.cmp_imm_swap) ? ex_q.imm : g_cmp_rs2_c;
   wire [63:0] np_cmp_a_c       = np_use_cmp32_c
                                ? (np_cmp32_sgn_c ? {{32{g_cmp_a_raw_c[31]}}, g_cmp_a_raw_c[31:0]} : {32'd0, g_cmp_a_raw_c[31:0]})
                                : (ex_q.from_guest ? g_cmp_a_raw_c : np_rs1_fwd_i);
@@ -493,22 +494,29 @@ module mcu_ex_stage #(
     endcase
   end
 
-  wire [3:0] p0_fast_nzcv_c = eval_fast_nzcv32(g_ff_a32_c[31], g_ff_b32_c[31], g_ff_alu32_c,
-                                               (ex_q.alu_op == mosaic_pkg::ALU_SUB));
-  wire [3:0] p1_fast_nzcv_c = eval_fast_nzcv32(p1_a_c[31], p1_b_c[31], p1_alu_res_w[31:0],
-                                               (ex_q.p1_alu_op == mosaic_pkg::ALU_SUB));
-  wire       g_ff_ror_n_c   = g_ff_a32_c[g_ff_sh5_c - 5'd1];
-  wire       g_ff_a_zero_c  = (g_ff_a32_c == 32'd0);
-  wire       g_ff_srl_c_c   = g_ff_a32_c[g_ff_sh5_c];
-  wire       g_ff_alu_z_c   = (g_ff_alu32_c == 32'd0);
+  wire [3:0] p0_fast_nzcv_c   = eval_fast_nzcv32(g_ff_a32_c[31], g_ff_b32_c[31], g_ff_alu32_c,
+                                                 (ex_q.alu_op == mosaic_pkg::ALU_SUB));
+  wire [3:0] p0_shared_nzcv_c = eval_fast_nzcv32(shared_alu_a_c[31], shared_alu_b_c[31], shared_alu_res_w[31:0],
+                                                 (ex_q.alu_op == mosaic_pkg::ALU_SUB));
+  wire [3:0] p1_fast_nzcv_c   = eval_fast_nzcv32(p1_a_c[31], p1_b_c[31], p1_alu_res_w[31:0],
+                                                 (ex_q.p1_alu_op == mosaic_pkg::ALU_SUB));
+  wire       g_ff_srl_c_c     = g_ff_a32_c[g_ff_sh5_c];
+  wire       g_ff_alu_z_c     = (g_ff_alu32_c == 32'd0);
 
   logic [3:0] ex_p0_nz_mask_c, ex_p0_nz_val_c, ex_p0_f2_mask_c, ex_p0_f2_val_c;
   logic [3:0] ex_p1_nz_mask_c, ex_p1_nz_val_c;
   logic [3:0] ex_comb_nz_mask_c, ex_comb_nz_val_c, ex_fused_nzcv_c;
 
   always_comb begin : comb_ex_nzcv
-    logic [4:0] p1_cpos_v;
+    logic [4:0] p0_cpos_v, p0_ff_cpos_v, p1_cpos_v;
+    logic [7:0] p0_sh8_v;
+    logic       p0_reg_c_v, p0_res_z_v;
+    p0_cpos_v       = 5'd0;
+    p0_ff_cpos_v    = 5'd0;
     p1_cpos_v       = 5'd0;
+    p0_sh8_v        = shared_alu_b_c[7:0];
+    p0_reg_c_v      = 1'b0;
+    p0_res_z_v      = (shared_alu_res_w[31:0] == 32'd0);
     ex_p0_nz_mask_c = 4'b0000;
     ex_p0_nz_val_c  = 4'b0000;
     ex_p0_f2_mask_c = 4'b0000;
@@ -525,33 +533,50 @@ module mcu_ex_stage #(
         end
         3'd3: begin
           ex_p0_nz_mask_c = 4'b1100;
-          ex_p0_nz_val_c  = {shared_alu_res_w[31], (shared_alu_res_w[31:0] == 32'd0), 2'b00};
+          ex_p0_nz_val_c  = {shared_alu_res_w[31], p0_res_z_v, 2'b00};
           ex_p0_f2_mask_c = 4'b1100;
           ex_p0_f2_val_c  = {g_ff_alu32_c[31], g_ff_alu_z_c, 2'b00};
         end
         3'd4: begin
           ex_p0_nz_mask_c = 4'b0010;
-          ex_p0_nz_val_c  = {2'b00, g_ff_srl_c_c, 1'b0};
+          ex_p0_nz_val_c  = {2'b00, shared_alu_res_w[0], 1'b0};
           ex_p0_f2_mask_c = 4'b0010;
           ex_p0_f2_val_c  = {2'b00, g_ff_srl_c_c, 1'b0};
         end
         3'd5: begin
-          ex_p0_nz_mask_c = 4'b1110;
-          ex_p0_nz_val_c  = (ex_q.alu_op == mosaic_pkg::ALU_SRAW)
-                          ? {np_alu_a_ff_c[31], ~np_alu_a_ff_c[31], np_alu_a_ff_c[31], 1'b0}
-                          : 4'b0100;
-          ex_p0_f2_mask_c = 4'b1110;
-          ex_p0_f2_val_c  = ex_p0_nz_val_c;
+          // Single-uop immediate shift #1..31 (N,Z,C) OR variable reg-shift carry-out (C only when sh8 != 0)!
+          p0_cpos_v    = (ex_q.alu_op == mosaic_pkg::ALU_SLLW) ? (5'd0 - p0_sh8_v[4:0]) : (p0_sh8_v[4:0] - 5'd1);
+          p0_ff_cpos_v = (ex_q.alu_op == mosaic_pkg::ALU_SLLW) ? (5'd0 - g_ff_sh5_c)    : (g_ff_sh5_c    - 5'd1);
+          if (ex_q.uses_imm) begin
+            ex_p0_nz_mask_c = 4'b1110;
+            ex_p0_nz_val_c  = {shared_alu_res_w[31], p0_res_z_v, shared_alu_a_c[{1'b0, p0_cpos_v}], 1'b0};
+            ex_p0_f2_mask_c = 4'b1110;
+            ex_p0_f2_val_c  = {shared_alu_res_w[31], p0_res_z_v, g_ff_a32_c[p0_ff_cpos_v], 1'b0};
+          end else if (p0_sh8_v != 8'd0) begin
+            p0_reg_c_v      = (p0_sh8_v < 8'd32)  ? shared_alu_a_c[{1'b0, p0_cpos_v}]
+                            : (p0_sh8_v == 8'd32) ? ((ex_q.alu_op == mosaic_pkg::ALU_SLLW) ? shared_alu_a_c[0] : shared_alu_a_c[31])
+                                                  : ((ex_q.alu_op == mosaic_pkg::ALU_SRAW) ? shared_alu_a_c[31] : 1'b0);
+            ex_p0_nz_mask_c = 4'b0010;
+            ex_p0_nz_val_c  = {2'b00, p0_reg_c_v, 1'b0};
+          end
         end
         3'd6: begin
-          ex_p0_nz_mask_c = 4'b1110;
-          ex_p0_nz_val_c  = {g_ff_ror_n_c, g_ff_a_zero_c, g_ff_ror_n_c, 1'b0};
-          ex_p0_f2_mask_c = 4'b1110;
-          ex_p0_f2_val_c  = ex_p0_nz_val_c;
+          // RORIW/RORW (sh8==0 preserves C!), ASR>=32 (SRAIW #31), LSL/LSR>32 (ADDI 0): N=res[31], Z=(res==0), C=res[31]!
+          if (!ex_q.uses_imm && (p0_sh8_v == 8'd0)) begin
+            ex_p0_nz_mask_c = 4'b1100;
+            ex_p0_nz_val_c  = {shared_alu_res_w[31], p0_res_z_v, 2'b00};
+            ex_p0_f2_mask_c = 4'b1100;
+            ex_p0_f2_val_c  = ex_p0_nz_val_c;
+          end else begin
+            ex_p0_nz_mask_c = 4'b1110;
+            ex_p0_nz_val_c  = {shared_alu_res_w[31], p0_res_z_v, shared_alu_res_w[31], 1'b0};
+            ex_p0_f2_mask_c = 4'b1110;
+            ex_p0_f2_val_c  = ex_p0_nz_val_c;
+          end
         end
         3'd7: begin
           ex_p0_nz_mask_c = 4'b1111;
-          ex_p0_nz_val_c  = p0_fast_nzcv_c;
+          ex_p0_nz_val_c  = p0_shared_nzcv_c;
           ex_p0_f2_mask_c = 4'b1111;
           ex_p0_f2_val_c  = p0_fast_nzcv_c;
         end
@@ -604,7 +629,8 @@ module mcu_ex_stage #(
 
   // Guest EX-Stage Conditional Branch Verification (zero bubbles on hit, registered redirect on miss!)
   wire        g_ex_br_fire_c       = np_ex_guest_alu_c && ex_q.g_br_chk;
-  wire        g_ex_actual_taken_c  = (ex_q.g_br_kind == GBR_CMP)      ? (ex_q.g_br_inv ? !br_taken_w : br_taken_w)
+  wire        g_ex_actual_taken_c  = ((ex_q.g_br_kind == GBR_CMP) || (ex_q.g_br_kind == GBR_RAS))
+                                   ? (ex_q.g_br_inv ? !br_taken_w : br_taken_w)
                                    : (ex_q.g_br_kind == GBR_EX_NZCV)  ? eval_cond4(ex_q.g_br_cc, ex_fused_nzcv_c)
                                                                       : eval_cond4(ex_q.g_br_cc, fe_live_nzcv_i);
   wire [63:0] g_ex_tgt_c           = ex_q.g_br_use_fe_tgt ? fe_spec_br_tgt_i : ex_q.br_tgt;
@@ -665,9 +691,9 @@ module mcu_ex_stage #(
       bpu_upd_o.link_pc  <= ex_q.next_pc;
       bpu_upd_o.taken    <= g_ex_br_fire_c ? g_ex_actual_taken_c : np_ex_actual_taken_c;
       bpu_upd_o.is_ctrl  <= g_ex_br_fire_c ? 1'b1                : np_ex_is_ctrl_c;
-      bpu_upd_o.is_cond  <= g_ex_br_fire_c ? 1'b1                : ex_q.is_branch;
-      bpu_upd_o.is_call  <= g_ex_br_fire_c ? 1'b0                : np_ex_is_call_c;
-      bpu_upd_o.is_ret   <= g_ex_br_fire_c ? 1'b0                : np_ex_is_ret_c;
+      bpu_upd_o.is_cond  <= g_ex_br_fire_c ? (ex_q.g_br_kind != GBR_RAS) : ex_q.is_branch;
+      bpu_upd_o.is_call  <= g_ex_br_fire_c ? 1'b0                        : np_ex_is_call_c;
+      bpu_upd_o.is_ret   <= g_ex_br_fire_c ? (ex_q.g_br_kind == GBR_RAS) : np_ex_is_ret_c;
       bpu_upd_o.is_indir <= g_ex_br_fire_c ? 1'b0                : (ex_q.is_jalr && !np_ex_is_ret_c);
       bpu_upd_o.mispred  <= g_ex_br_fire_c ? g_ex_mispred_c      : np_ex_mispred_c;
       bpu_upd_o.ghr      <= ex_q.pred_ghr;
@@ -782,7 +808,9 @@ module mcu_ex_stage #(
     ex_to_mem_o.pc              = ex_q.pc;
     ex_to_mem_o.alu_res         = ex_fin_res_c;
     ex_to_mem_o.agu_addr        = np_agu_addr_c;
-    ex_to_mem_o.st_data         = ex_q.is_fp_st ? {32'd0, ex_fp_st_data_i} : np_rs2_fwd_i;
+    ex_to_mem_o.st_data         = ex_q.is_fp_st ? {32'd0, ex_fp_st_data_i}
+                                : (ex_q.from_guest && ex_q.is_linmem && ex_q.cmp_imm_swap) ? {32'd0, ex_q.imm[63:32]}
+                                : np_rs2_fwd_i;
     ex_to_mem_o.st_sel          = size_to_wstrb8(ex_q.mem_size, np_agu_addr_c[2:0]);
     ex_to_mem_o.is_load         = (ex_q.mem_kind == mosaic_pkg::MEM_LOAD);
     ex_to_mem_o.is_store        = (ex_q.mem_kind == mosaic_pkg::MEM_STORE);
@@ -804,6 +832,7 @@ module mcu_ex_stage #(
     ex_to_mem_o.zext32          = ex_q.zext32;
     ex_to_mem_o.guest_commit    = ex_q.guest_commit;
     ex_to_mem_o.guest_commit2   = ex_q.guest_commit2;
+    ex_to_mem_o.guest_commit3   = ex_q.guest_commit3;
     ex_to_mem_o.cap_kind        = ex_q.from_guest ? ex_q.cap_kind : 2'd0;
   end
 

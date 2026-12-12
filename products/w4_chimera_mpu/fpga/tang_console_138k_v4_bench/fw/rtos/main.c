@@ -143,9 +143,11 @@ static int run_ddr3_l2_selftest(int *l2_coh_ok_out, int *contig_1m_ok_out) {
     if (!c1m_ok) { con_puts(" err_idx="); con_put_u64(c1m_err_idx); }
     con_puts(c1m_ok ? " PASS\n" : " FAIL\n");
 
-    // 2. 64 KiB Write-Back L2 Coherence Proof (L2=1 dirty write -> L2_FLUSH_WB -> L2=0 DDR3 verify!)
+    // 2. 64 KiB Write-Back L2 + WBB Coherence Proof (L2=1 dirty write + alias eviction + WBB fwd -> L2_FLUSH_WB -> L2=0 DDR3 verify!)
     l2_set_cfg(1U, saved_l2_lat, 1U);
-    volatile uint64_t *l2p = (volatile uint64_t *)(uintptr_t)(offs[0] + 0x200ULL);
+    volatile uint64_t *l2p  = (volatile uint64_t *)(uintptr_t)(offs[0] + 0x200ULL);
+    volatile uint64_t *l2p1 = (volatile uint64_t *)(uintptr_t)(offs[0] + 0x10200ULL); // +64 KiB direct-mapped alias
+    volatile uint64_t *l2p2 = (volatile uint64_t *)(uintptr_t)(offs[0] + 0x20200ULL); // +128 KiB direct-mapped alias
     for (uint32_t k = 0; k < 8U; ++k) l2p[k] = 0x55AA00FF00001000ULL + (uint64_t)k * 0x1111ULL;
     int l2_rd_ok = 1;
     for (uint32_t k = 0; k < 8U; ++k) {
@@ -153,6 +155,11 @@ static int run_ddr3_l2_selftest(int *l2_coh_ok_out, int *contig_1m_ok_out) {
     }
     uint64_t l2_h = L2_HITS;
     uint64_t wb0  = L2_WB_EVICTS;
+    // Dirty alias stress: evict l2p -> WBB, immediately read back l2p (WBB hazard), then double-dirty evict l2p2!
+    l2p1[0] = 0xAABBCCDD00002222ULL;
+    if (l2p[0]  != 0x55AA00FF00001000ULL) l2_rd_ok = 0;
+    l2p2[0] = 0x1122334400003333ULL;
+    if (l2p1[0] != 0xAABBCCDD00002222ULL) l2_rd_ok = 0;
     l2_flush_wb();
     uint64_t wb1  = L2_WB_EVICTS;
     l2_set_cfg(0U, saved_l2_lat, 0U);
@@ -160,6 +167,8 @@ static int run_ddr3_l2_selftest(int *l2_coh_ok_out, int *contig_1m_ok_out) {
     for (uint32_t k = 0; k < 8U; ++k) {
         if (l2p[k] != (0x55AA00FF00001000ULL + (uint64_t)k * 0x1111ULL)) ddr_wb_ok = 0;
     }
+    if (l2p1[0] != 0xAABBCCDD00002222ULL) ddr_wb_ok = 0;
+    if (l2p2[0] != 0x1122334400003333ULL) ddr_wb_ok = 0;
     // Re-enable full 3-tier hierarchy (2 KiB L0 + 64 KiB 5-cyc L2 + 1 GiB DDR3)!
     l2_set_cfg(1U, saved_l2_lat, 1U);
     L0_CTRL = (saved_l0 & 0x000F3F01ULL) | (1ULL << 1) | (1ULL << 24);

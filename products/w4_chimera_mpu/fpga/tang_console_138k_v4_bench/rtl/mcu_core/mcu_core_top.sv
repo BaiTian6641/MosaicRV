@@ -243,7 +243,7 @@ module mcu_core_top #(
   logic [3:0]  mem_p1_rd_bank_w;
   logic [4:0]  mem_p1_rd_w;
   logic [63:0] mem_p1_data_w;
-  logic        wb_v_w, wb_reg_wr_w, wb_is_fp_ld_w, wb_fp_is_h_w, wb_from_guest_w, wb_guest_commit_w, wb_guest_commit2_w;
+  logic        wb_v_w, wb_reg_wr_w, wb_is_fp_ld_w, wb_fp_is_h_w, wb_from_guest_w, wb_guest_commit_w, wb_guest_commit2_w, wb_guest_commit3_w;
   logic        pipe_cap_v_w;
   logic [1:0]  pipe_cap_kind_w;
   logic [63:0] pipe_cap_data_w;
@@ -303,6 +303,11 @@ module mcu_core_top #(
   fe_p1_sb_t    fe_pipe_p1_sb_w;
   logic         fe_bpu_pred_en_w, fe_bpu_spec_cond_w, fe_bpu_spec_tkn_w, fe_spec_force_mispred_w;
   logic [63:0]  fe_bpu_pred_pc_w, fe_spec_br_tgt_w;
+  logic         fe_ras_push_w, fe_ras_pop_w, fe_ras_restore_w, bpu_g_ras_valid_w;
+  logic [30:0]  fe_ras_link_w;
+  logic [2:0]   fe_ras_restore_sp_w, bpu_g_ras_sp_w;
+  logic [3:0]   fe_ras_restore_cnt_w, bpu_g_ras_cnt_w;
+  logic [31:0]  bpu_g_ras_top_w;
   logic        be_i08_oob_w;
   logic [63:0] be_i08_host_adr_w;
   lsu_vmem_req_t fe_vmem_req_w;
@@ -313,7 +318,8 @@ module mcu_core_top #(
   logic        g_wb_req_w, g_wb_we_w, g_wb_gnt_w, g_wb_ack_w, g_wb_err_w;
   logic [63:0] g_wb_adr_w, g_wb_dat_w, g_wb_rdat_w;
   logic [7:0]  g_wb_sel_w;
-  logic        fe_retire_inc_w, g_vpu_ops_inc_w, g_vpu_flags_we_w, g_linmem_grow_we_w;
+  logic [1:0]  fe_retire_cnt_w;
+  logic        g_vpu_ops_inc_w, g_vpu_flags_we_w, g_linmem_grow_we_w;
   logic [4:0]  g_vpu_fflags_w;
   logic        g_vpu_vxsat_w;
   trap_req_t   fe_trap_req_w;
@@ -777,6 +783,18 @@ module mcu_core_top #(
       .spec_cond_fire_i     (in_guest_fe_c ? fe_bpu_spec_cond_w : bpu_spec_cond_w),
       .spec_cond_taken_i    (in_guest_fe_c ? fe_bpu_spec_tkn_w  : bpu_spec_cond_taken_w),
       .upd_i                (bpu_upd_w),
+      .g_ras_active_i       (in_guest_fe_c),
+      .g_ras_flush_i        (chim_guest_flush_w),
+      .g_ras_push_i         (fe_ras_push_w),
+      .g_ras_link_i         (fe_ras_link_w),
+      .g_ras_pop_i          (fe_ras_pop_w),
+      .g_ras_restore_i      (fe_ras_restore_w),
+      .g_ras_restore_sp_i   (fe_ras_restore_sp_w),
+      .g_ras_restore_cnt_i  (fe_ras_restore_cnt_w),
+      .g_ras_valid_o        (bpu_g_ras_valid_w),
+      .g_ras_top_o          (bpu_g_ras_top_w),
+      .g_ras_sp_o           (bpu_g_ras_sp_w),
+      .g_ras_cnt_o          (bpu_g_ras_cnt_w),
       .pmu_preds_o          (bpu_pmu_preds_w),
       .pmu_mispreds_o       (bpu_pmu_mispreds_w)
   );
@@ -1115,6 +1133,7 @@ module mcu_core_top #(
       .wb_from_guest_o         (wb_from_guest_w),
       .wb_guest_commit_o       (wb_guest_commit_w),
       .wb_guest_commit2_o      (wb_guest_commit2_w),
+      .wb_guest_commit3_o      (wb_guest_commit3_w),
       .pipe_cap_v_o            (pipe_cap_v_w),
       .pipe_cap_kind_o         (pipe_cap_kind_w),
       .pipe_cap_data_o         (pipe_cap_data_w),
@@ -1171,10 +1190,16 @@ module mcu_core_top #(
       .g_wb_dat_o              (g_wb_rdat_w)
   );
 
-  wire pipe_retire_inc_c        = (in_npipe_c && wb_v_w) || (in_guest_pipe_c && wb_v_w && wb_guest_commit_w);
-  wire pipe_guest_retire_inc3_c = in_guest_pipe_c && wb_v_w && (wb_guest_commit2_w || (wb_p1_v_w && wb_p1_guest_commit_w));
-  wire pipe_retire_p1_c         = (in_npipe_c && wb_v_w && wb_p1_v_w) || pipe_guest_retire_inc3_c;
-  wire pipe_guest_retire_inc_c  = in_guest_pipe_c && wb_v_w && wb_guest_commit_w;
+  wire [2:0] pipe_wb_guest_cnt_c = (in_guest_pipe_c && wb_v_w)
+                                 ? ({2'd0, wb_guest_commit_w} + {2'd0, wb_guest_commit2_w} +
+                                    {2'd0, wb_guest_commit3_w} + {2'd0, (wb_p1_v_w && wb_p1_guest_commit_w)})
+                                 : 3'd0;
+  wire [2:0] pipe_wb_nat_cnt_c   = (in_npipe_c && wb_v_w)
+                                 ? (3'd1 + {2'd0, wb_p1_v_w}) : 3'd0;
+  wire [2:0] total_retire_cnt_c  = {2'd0, core_retire_q} + {1'b0, fe_retire_cnt_w} +
+                                   pipe_wb_nat_cnt_c + pipe_wb_guest_cnt_c;
+  wire [2:0] guest_retire_cnt_c  = {2'd0, core_guest_retire_q} + {1'b0, fe_retire_cnt_w} +
+                                   pipe_wb_guest_cnt_c;
 
   mcu_csr_pmu_trap #(.RESET_PC(RESET_PC)) u_csr_pmu_trap (
       .clk_i                 (clk_i),
@@ -1198,12 +1223,8 @@ module mcu_core_top #(
       .csr_legal_o           (csr_legal_w),
       .trap_req_i            (mux_trap_req_c),
       .mret_en_i             (host_mret_q),
-      .retire_inc_i          (core_retire_q || fe_retire_inc_w),
-      .retire_inc2_i         (pipe_retire_inc_c),
-      .retire_inc3_i         (pipe_retire_p1_c),
-      .guest_retire_inc_i    (core_guest_retire_q || fe_retire_inc_w),
-      .guest_retire_inc2_i   (pipe_guest_retire_inc_c),
-      .guest_retire_inc3_i   (pipe_guest_retire_inc3_c),
+      .retire_cnt_i          (total_retire_cnt_c),
+      .guest_retire_cnt_i    (guest_retire_cnt_c),
       .vpu_ops_inc_i         (host_vpu_inc_q || g_vpu_ops_inc_w || vmem_vpu_cnt_inc_w),
       .vpu_flags_we_i        (host_vpu_flags_q || g_vpu_flags_we_w),
       .vpu_fflags_i          (g_vpu_flags_we_w ? g_vpu_fflags_w : host_vpu_fflags_q),
@@ -1384,6 +1405,16 @@ module mcu_core_top #(
       .bpu_pred_i             (bpu_pred_w),
       .fe_bpu_spec_cond_o     (fe_bpu_spec_cond_w),
       .fe_bpu_spec_tkn_o      (fe_bpu_spec_tkn_w),
+      .fe_ras_push_o          (fe_ras_push_w),
+      .fe_ras_link_o          (fe_ras_link_w),
+      .fe_ras_pop_o           (fe_ras_pop_w),
+      .fe_ras_restore_o       (fe_ras_restore_w),
+      .fe_ras_restore_sp_o    (fe_ras_restore_sp_w),
+      .fe_ras_restore_cnt_o   (fe_ras_restore_cnt_w),
+      .bpu_g_ras_valid_i      (bpu_g_ras_valid_w),
+      .bpu_g_ras_top_i        (bpu_g_ras_top_w),
+      .bpu_g_ras_sp_i         (bpu_g_ras_sp_w),
+      .bpu_g_ras_cnt_i        (bpu_g_ras_cnt_w),
       .fe_spec_br_tgt_o       (fe_spec_br_tgt_w),
       .fe_spec_force_mispred_o(fe_spec_force_mispred_w),
       .g_ex_br_ok_i           (g_ex_br_ok_w),
@@ -1431,7 +1462,7 @@ module mcu_core_top #(
       .g_wb_err_i            (g_wb_err_w),
       .g_wb_dat_i            (g_wb_rdat_w),
       .g_arch_pc_o           (g_arch_pc_w),
-      .g_retire_inc_o        (fe_retire_inc_w),
+      .g_retire_cnt_o        (fe_retire_cnt_w),
       .g_vpu_ops_inc_o       (g_vpu_ops_inc_w),
       .g_vpu_flags_we_o      (g_vpu_flags_we_w),
       .g_vpu_fflags_o        (g_vpu_fflags_w),

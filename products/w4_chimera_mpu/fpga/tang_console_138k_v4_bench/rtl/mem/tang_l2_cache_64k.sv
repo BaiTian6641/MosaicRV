@@ -2,24 +2,31 @@
 // ============================================================================
 // tang_l2_cache_64k.sv -- 64 KiB On-Chip 256-Bit-Wide Write-Back / Write-Allocate
 // L2 Cache (`2048 lines x 32 B/line`, Direct-Mapped, `34` GW5A BSRAMs) with
-// Split-Channel AXI4 Slave Interface and Direct 256-Bit Wide Line Return to
-// Core-Internal Canonical `mosaic_tile_l0`!
+// Split-Channel AXI4 Slave Interface, Direct 256-Bit Wide Line Return to
+// Core-Internal Canonical `mosaic_tile_l0`, Zero-Inversion Miss Launch,
+// Non-Blocking 1-Entry Victim Writeback Buffer (WBB), Single-Beat Read/Write
+// Bypass, and Confidence-Filtered Stride Prefetcher (v4.6)!
 //
-// Key v4.1 Architectural Breakthroughs:
-//   1. Native 256-bit (32-Byte) Organization (`32 x 2048x8b` Data BSRAMs +
-//      `2 x 2048x16b` Tag BSRAMs = `34` BSRAMs total, +1 vs v4!):
-//        * 1:1 matched to real physical DDR3 EMIF 256-bit BL8 burst width!
-//        * Every L2 miss or dirty eviction uses EXACTLY ONE 256b DDR3 burst
-//          and ONE 1-cycle BSRAM write/read (eliminates v4's 2x/3x cache cliff!).
-//   2. Direct Wide 256-Bit L0 <-> L2 Line-Fill Port (`l2_fill256_valid_o`,
-//      `l2_fill256_data_o[255:0]`):
-//        * On L0 miss -> L2 lookup: pays `l2_lat_cyc` ONCE and returns BOTH the
-//          critical 64b demand word AND the entire 256b (32B) line in 1 cycle
-//          on L2 Hit, L2 Miss, AND L2 Bypass (`L2_EN=0`, fixing `T1=167` -> `~22`!).
-//   3. Split-Channel AXI4 Slave (`AR/R` decoupled from `AW/W/B`):
-//        * Supports single-beat (`ARLEN=0`) D-Side/DMA reads, 4-beat (`ARLEN=3`)
-//          I-Cache 32B line fills, and Posted STB `AW/W/B` writes with read
-//          priority over queued writes.
+// Key v4.6 Architectural Upgrades (on top of v4.1 256-bit 34-BSRAM engine):
+//   1. Zero-Cycle Clean/Dirty Miss Launch directly in `ST_TAG_CHK`:
+//        * Eliminates the +1 core-cycle hop (`ST_TAG_CHK -> ST_FILL_REQ`) so
+//          `L2_EN=1` launches DDR3 reads on the exact same cycle as `L2_EN=0`
+//          (`T3 == T1`, 0.00 cyc/op inversion on random `ptr_chase > 64 KiB`!).
+//   2. 1-Entry Non-Blocking Victim Writeback Buffer (WBB, ~282 FFs):
+//        * On dirty miss in `ST_TAG_CHK`, latches victim `{tag, idx, data}` into
+//          WBB (with 25-bit line-address hazard check & forwarding), launches the
+//          DEMAND READ FIRST in `ST_TAG_CHK`, returns data to CPU immediately,
+//          and drains the dirty victim to DDR3 in the background!
+//   3. Single-Beat Read & Write Bypass in `ST_FILL_WAIT`/`ST_BYP_WAIT`/`ST_BUF_HIT`:
+//        * Forwards single-beat (`req_len_q == 0`) `mem_rsp_rdata_i` straight
+//          onto `s_axi_rvalid_o`/`l2_fill256_valid_o` (skipping `ST_RSP_R`,
+//          saving -1.0 cyc/op with clean fallback to `ST_RSP_R` if `!rready`).
+//   4. 1-Entry Confidence-Filtered Next-Line / Stride Prefetch Buffer:
+//        * Requires 2 consecutive matching small strides (`|delta| in 1..4`
+//          32B lines) before launching background prefetches when L2 & DDR3 are
+//          idle — zero interference on random `ptr_chase`, while streaming and
+//          strided workloads `> 64 KiB` actively BEAT `T1` (`T3 < T1`), including
+//          in-flight prefetch coalescing!
 //
 // Strictly ISA-Agnostic (`R01 == 0`), 0 latches, zero $div/$mod,
 // Clean under Verilator `-Wall` and GowinSynthesis.
@@ -47,7 +54,7 @@ module tang_l2_cache_64k (
     output logic [63:0]  pmu_ddr_rd_bursts_o,
     output logic [63:0]  pmu_ddr_wr_bursts_o,
 
-    // Upstream Split-Channel AXI4 Slave (from `tang_axi4_xbar`, 1 GiB DDR3 `adr[29:0]`)
+    // Upstream Split-Channel AXI4 Slave (from `tang_axi4_smart_hub`, 1 GiB DDR3 `adr[29:0]`)
     input  logic         s_axi_arvalid_i,
     output logic         s_axi_arready_o,
     /* verilator lint_off UNUSEDSIGNAL */
@@ -146,26 +153,39 @@ module tang_l2_cache_64k (
   wire [7:0]   wr_eff_strb_c   = w_hold_q  ? w_strb_q : s_axi_wstrb_i;
 
   // =========================================================================
-  // 3. Main Cache Controller FSM
+  // 3. Main Cache Controller FSM + 1-Entry WBB + 1-Entry Stride Prefetcher
   // =========================================================================
   typedef enum logic [3:0] {
     ST_INIT       = 4'd0,  // 2048-cycle deterministic Tag BSRAM clear on POR
     ST_IDLE       = 4'd1,  // Ready for AXI4 AR (priority) / AW+W / L2_FLUSH_WB
-    ST_TAG_CHK    = 4'd2,  // Check tag_rd_q; 1-cycle hit or launch 1-burst miss
+    ST_TAG_CHK    = 4'd2,  // Check tag/WBB/PF; 0-cyc miss launch directly to DDR3!
     ST_HIT_LAT    = 4'd3,  // Configurable realistic L2 hit latency wait (`l2_lat_cyc_i`)
-    ST_RSP_R      = 4'd4,  // Drive AXI4 R beat(s) + 256-bit wide L0 fill sideband!
+    ST_RSP_R      = 4'd4,  // Drive AXI4 R beat(s) + 256-bit wide L0 fill sideband
     ST_RSP_B      = 4'd5,  // Drive AXI4 B write response
     ST_BYP_REQ    = 4'd6,  // L2_EN=0 uncached bypass: send 1 x 256b req to DDR3
-    ST_BYP_WAIT   = 4'd7,  // Wait for uncached DDR3 response (also delivers 256b to L0!)
-    ST_EV_REQ     = 4'd8,  // Issue 1 x 256b dirty eviction write to DDR3
-    ST_EV_WAIT    = 4'd9,  // Wait for DDR3 write ack
-    ST_FILL_REQ   = 4'd10, // Issue 1 x 256b refill read to DDR3
-    ST_FILL_WAIT  = 4'd11, // Wait for 256b DDR3 read -> 1-cycle BSRAM write + immediate R!
+    ST_BYP_WAIT   = 4'd7,  // Wait for uncached DDR3 rsp (single-beat direct bypass!)
+    ST_FILL_REQ   = 4'd10, // Fallback refill launch when DDR3 was busy in ST_TAG_CHK
+    ST_FILL_WAIT  = 4'd11, // Wait for 256b DDR3 read -> 1-cyc BSRAM write + direct R!
     ST_FLUSH_RD   = 4'd12, // Sweep tag_mem[sweep_idx_q] during L2_FLUSH_WB
-    ST_FLUSH_CHK  = 4'd13  // Check dirty bit; evict 1 x 256b burst if dirty else clear
+    ST_FLUSH_CHK  = 4'd13, // Check dirty bit; push to WBB if dirty & clear tag
+    ST_WBB_DRAIN  = 4'd14, // Wait for background WBB/DDR3 op before evict/flush/bypass
+    ST_BUF_HIT    = 4'd15  // 1-cycle BSRAM install + direct R/B return from WBB or PF!
   } l2_st_t;
 
+  typedef enum logic [1:0] {
+    MEM_NONE   = 2'd0,
+    MEM_WBB    = 2'd1,
+    MEM_PF     = 2'd2,
+    MEM_DEMAND = 2'd3
+  } mem_op_t;
+
+  localparam logic [1:0] DRAIN_FOR_FLUSH_RD   = 2'd0;
+  localparam logic [1:0] DRAIN_FOR_EVICT      = 2'd1;
+  localparam logic [1:0] DRAIN_FOR_BYP        = 2'd2;
+  localparam logic [1:0] DRAIN_FOR_FLUSH_DONE = 2'd3;
+
   l2_st_t       st_q;
+  mem_op_t      mem_inflight_q;
 
   // Latched active request
   logic         req_we_q;
@@ -180,11 +200,28 @@ module tang_l2_cache_64k (
   // Evict / Fill / Flush state
   logic         in_flush_q;
   logic [10:0]  sweep_idx_q;
-  logic [13:0]  evict_tag_q;
-  logic [10:0]  evict_idx_q;
-  logic [255:0] line_buf_q;     // 256b response/evict staging buffer
+  logic [255:0] line_buf_q;     // 256b response staging buffer
   logic [3:0]   hit_lat_q;
   logic         rsp_has_fill_q; // 1 = deliver line_buf_q on l2_fill256_data_o
+  logic [1:0]   wbb_drain_mode_q;
+  logic         buf_hit_is_wbb_q;
+
+  // 1-Entry Non-Blocking Victim Writeback Buffer (WBB, ~282 FFs)
+  logic         wbb_valid_q;
+  logic [24:0]  wbb_addr32_q;
+  logic [255:0] wbb_data_q;
+
+  // 1-Entry Confidence-Filtered Stride Prefetch Buffer
+  logic         pf_valid_q;
+  logic [24:0]  pf_addr32_q;
+  logic [255:0] pf_data_q;
+  logic         pf_pending_q;
+  logic [24:0]  pf_target_addr32_q;
+  logic [24:0]  pf_req_addr32_q;
+  logic         pf_cancel_q;
+  logic [24:0]  pf_last_addr32_q;
+  logic [3:0]   pf_stride_q;    // Signed 4-bit stride in [-4..-1, +1..+4] 32B lines
+  logic [1:0]   pf_conf_q;      // 2-bit saturating confidence (>=2 enables prefetch)
 
   // 64-bit Hardware PMUs
   logic [63:0]  pmu_hits_q;
@@ -194,30 +231,51 @@ module tang_l2_cache_64k (
   logic [63:0]  pmu_ddr_rd_bursts_q;
   logic [63:0]  pmu_ddr_wr_bursts_q;
 
-  wire [13:0] req_tag_w  = req_wadr_q[29:16];
-  wire [10:0] req_idx_w  = req_wadr_q[15:5];
-  wire [1:0]  req_word_w = req_wadr_q[4:3];
+  wire [13:0] req_tag_w    = req_wadr_q[29:16];
+  wire [10:0] req_idx_w    = req_wadr_q[15:5];
+  wire [1:0]  req_word_w   = req_wadr_q[4:3];
+  wire [24:0] req_addr32_w = {req_tag_w, req_idx_w};
 
-  wire        tag_valid_w = tag_rd_q[15];
-  wire        tag_dirty_w = tag_rd_q[14];
-  wire [13:0] tag_bits_w  = tag_rd_q[13:0];
-  wire        tag_hit_w   = tag_valid_w && (tag_bits_w == req_tag_w);
+  wire        tag_valid_w    = tag_rd_q[15];
+  wire        tag_dirty_w    = tag_rd_q[14];
+  wire [13:0] tag_bits_w     = tag_rd_q[13:0];
+  wire        tag_hit_w      = tag_valid_w && (tag_bits_w == req_tag_w);
+  wire        victim_dirty_w = tag_valid_w && tag_dirty_w;
+  wire [24:0] victim_addr32_w = {tag_bits_w, req_idx_w};
 
-  // Merge 64-bit write into 256-bit refill line cleanly
-  logic [255:0] fill_merged256_c;
+  wire        wbb_hit_w         = wbb_valid_q && (wbb_addr32_q == req_addr32_w);
+  wire        pf_hit_w          = pf_valid_q  && (pf_addr32_q  == req_addr32_w);
+  wire        pf_inflight_hit_w = (mem_inflight_q == MEM_PF) &&
+                                  (pf_req_addr32_q == req_addr32_w) && !pf_cancel_q;
+
+  // Stride detector combinational logic (used on CPU read misses in ST_TAG_CHK)
+  wire [24:0] pf_delta_c      = req_addr32_w - pf_last_addr32_q;
+  wire        pf_pos_small_c  = (pf_delta_c[24:3] == 22'd0) &&
+                                (pf_delta_c[2:0] != 3'd0) && (pf_delta_c[2:0] <= 3'd4);
+  wire        pf_neg_small_c  = (pf_delta_c[24:3] == 22'h3FFFFF) &&
+                                (pf_delta_c[2:0] >= 3'd4);
+  wire        pf_small_strd_c = pf_pos_small_c || pf_neg_small_c;
+  wire [24:0] pf_next_addr_c  = req_addr32_w + {{21{pf_delta_c[3]}}, pf_delta_c[3:0]};
+  wire        pf_addr_safe_c  = pf_delta_c[3] ? (req_addr32_w[24:4] != 21'd0)
+                                              : (req_addr32_w[24:4] != 21'h1FFFFF);
+
+  // Merge 64-bit write into 256-bit refill line cleanly (static 4x8 byte-select, 0 barrel shifters!)
+  wire  [255:0] buf_src256_c   = buf_hit_is_wbb_q ? wbb_data_q : pf_data_q;
+  wire  [255:0] merge_src256_c = (st_q == ST_BUF_HIT) ? buf_src256_c : mem_rsp_rdata_i;
+  logic [255:0] merged256_c;
+
   always_comb begin : comb_merge_write
-    fill_merged256_c = mem_rsp_rdata_i;
-    if (req_we_q) begin
+    for (int w = 0; w < 4; w = w + 1) begin
       for (int k = 0; k < 8; k = k + 1) begin
-        if (req_wsel_q[k]) begin
-          fill_merged256_c[{24'd0, req_word_w, 6'd0} + k*8 +: 8] = req_wdat_q[k*8 +: 8];
-        end
+        merged256_c[w*64 + k*8 +: 8] = (req_we_q && (req_word_w == w[1:0]) && req_wsel_q[k])
+                                     ? req_wdat_q[k*8 +: 8]
+                                     : merge_src256_c[w*64 + k*8 +: 8];
       end
     end
   end
 
   // =========================================================================
-  // 4. AXI4 Handshake Acceptance Signals
+  // 4. AXI4 Handshake Acceptance & Single-Beat Bypass Qualification
   // =========================================================================
   wire accept_rd_c = (st_q == ST_IDLE) && !l2_flush_wb_i && s_axi_arvalid_i;
   wire accept_wr_c = (st_q == ST_IDLE) && !l2_flush_wb_i && !s_axi_arvalid_i && wr_pair_ready_c;
@@ -226,8 +284,86 @@ module tang_l2_cache_64k (
   assign s_axi_awready_o = !aw_hold_q;
   assign s_axi_wready_o  = !w_hold_q;
 
+  wire mem_rsp_bypass_r_c = ((st_q == ST_FILL_WAIT) || (st_q == ST_BYP_WAIT)) &&
+                            !req_we_q && (req_len_q == 2'd0) && mem_rsp_valid_i;
+  wire buf_hit_bypass_r_c = (st_q == ST_BUF_HIT) && !req_we_q && (req_len_q == 2'd0);
+
+  wire mem_rsp_bypass_b_c = ((st_q == ST_FILL_WAIT) || (st_q == ST_BYP_WAIT)) &&
+                            req_we_q && mem_rsp_valid_i;
+  wire buf_hit_bypass_b_c = (st_q == ST_BUF_HIT) && req_we_q;
+
   // =========================================================================
-  // 5. BSRAM Address & Write-Enable Steering
+  // 5. Downstream DDR3 Master Arbitration (Zero-Cycle Miss Launch + WBB + PF)
+  // =========================================================================
+  wire can_launch_mem_c = (mem_inflight_q == MEM_NONE);
+
+  wire tag_chk_launch_fill_c = (st_q == ST_TAG_CHK) && can_launch_mem_c &&
+                               !tag_hit_w && !wbb_hit_w && !pf_hit_w && !pf_inflight_hit_w &&
+                               (!victim_dirty_w || !wbb_valid_q);
+
+  wire bg_wbb_eligible_st_c = ((st_q == ST_IDLE) && !l2_flush_wb_i && !accept_rd_c && !accept_wr_c) ||
+                              (st_q == ST_HIT_LAT) || (st_q == ST_RSP_R) || (st_q == ST_RSP_B) ||
+                              (st_q == ST_BUF_HIT) || (st_q == ST_WBB_DRAIN);
+
+  wire bg_pf_eligible_st_c  = ((st_q == ST_IDLE) && !l2_flush_wb_i && !accept_rd_c && !accept_wr_c) ||
+                              (st_q == ST_HIT_LAT) || (st_q == ST_RSP_R) || (st_q == ST_RSP_B) ||
+                              (st_q == ST_BUF_HIT);
+
+  mem_op_t mem_launch_kind_c;
+
+  always_comb begin : comb_mem_req
+    mem_req_valid_o   = 1'b0;
+    mem_req_we_o      = 1'b0;
+    mem_req_addr32_o  = req_addr32_w;
+    mem_req_wdata_o   = wbb_data_q;
+    mem_req_wstrb_o   = 32'hFFFF_FFFF;
+    mem_req_is_dma_o  = req_dma_q;
+    mem_launch_kind_c = MEM_NONE;
+
+    if (can_launch_mem_c) begin
+      if ((st_q == ST_BYP_REQ) && !wbb_valid_q) begin
+        mem_req_valid_o   = 1'b1;
+        mem_req_we_o      = req_we_q;
+        mem_req_addr32_o  = req_wadr_q[29:5];
+        mem_req_wdata_o   = {4{req_wdat_q}};
+        mem_req_wstrb_o   = req_we_q ? ({24'd0, req_wsel_q} << {req_word_w, 3'b000}) : 32'd0;
+        mem_launch_kind_c = MEM_DEMAND;
+      end else if (st_q == ST_FILL_REQ) begin
+        mem_req_valid_o   = 1'b1;
+        mem_req_we_o      = 1'b0;
+        mem_req_addr32_o  = req_addr32_w;
+        mem_req_wstrb_o   = 32'd0;
+        mem_launch_kind_c = MEM_DEMAND;
+      end else if (tag_chk_launch_fill_c) begin
+        // ZERO-CYCLE MISS LAUNCH directly in ST_TAG_CHK (matches ST_BYP_REQ C5!)
+        mem_req_valid_o   = 1'b1;
+        mem_req_we_o      = 1'b0;
+        mem_req_addr32_o  = req_addr32_w;
+        mem_req_wstrb_o   = 32'd0;
+        mem_launch_kind_c = MEM_DEMAND;
+      end else if (wbb_valid_q && bg_wbb_eligible_st_c) begin
+        // Background / Flush 1-entry Victim WBB writeback to DDR3
+        mem_req_valid_o   = 1'b1;
+        mem_req_we_o      = 1'b1;
+        mem_req_addr32_o  = wbb_addr32_q;
+        mem_req_wdata_o   = wbb_data_q;
+        mem_req_wstrb_o   = 32'hFFFF_FFFF;
+        mem_req_is_dma_o  = 1'b0;
+        mem_launch_kind_c = MEM_WBB;
+      end else if (l2_en_i && pf_pending_q && !wbb_valid_q && bg_pf_eligible_st_c) begin
+        // Background confidence-filtered stride prefetch read
+        mem_req_valid_o   = 1'b1;
+        mem_req_we_o      = 1'b0;
+        mem_req_addr32_o  = pf_target_addr32_q;
+        mem_req_wstrb_o   = 32'd0;
+        mem_req_is_dma_o  = 1'b0;
+        mem_launch_kind_c = MEM_PF;
+      end
+    end
+  end
+
+  // =========================================================================
+  // 6. BSRAM Address & Write-Enable Steering
   // =========================================================================
   always_comb begin : comb_bsram_ctrl
     tag_we_c   = 1'b0;
@@ -269,12 +405,14 @@ module tang_l2_cache_64k (
         end
       end
 
-      ST_EV_WAIT: begin
-        if (mem_rsp_valid_i && in_flush_q) begin
-          tag_we_c   = 1'b1;
-          tag_addr_c = evict_idx_q;
-          tag_wdat_c = 16'd0;
-        end
+      ST_BUF_HIT: begin
+        // Single-cycle 256-bit BSRAM install from WBB or Prefetch Buffer!
+        dat_we_c   = 32'hFFFF_FFFF;
+        dat_addr_c = req_idx_w;
+        dat_wdat_c = merged256_c;
+        tag_we_c   = 1'b1;
+        tag_addr_c = req_idx_w;
+        tag_wdat_c = {1'b1, (buf_hit_is_wbb_q || req_we_q), req_tag_w};
       end
 
       ST_FILL_WAIT: begin
@@ -282,7 +420,7 @@ module tang_l2_cache_64k (
           // Single-cycle 256-bit write into L2 Data + Tag BSRAMs!
           dat_we_c   = 32'hFFFF_FFFF;
           dat_addr_c = req_idx_w;
-          dat_wdat_c = fill_merged256_c;
+          dat_wdat_c = merged256_c;
           tag_we_c   = 1'b1;
           tag_addr_c = req_idx_w;
           tag_wdat_c = {1'b1, req_we_q, req_tag_w};
@@ -297,10 +435,8 @@ module tang_l2_cache_64k (
       ST_FLUSH_CHK: begin
         tag_addr_c = sweep_idx_q;
         dat_addr_c = sweep_idx_q;
-        if (!(tag_valid_w && tag_dirty_w)) begin
-          tag_we_c   = 1'b1;
-          tag_wdat_c = 16'd0;
-        end
+        tag_we_c   = 1'b1;
+        tag_wdat_c = 16'd0;
       end
 
       default: ;
@@ -308,11 +444,12 @@ module tang_l2_cache_64k (
   end
 
   // =========================================================================
-  // 6. Main Sequential FSM
+  // 7. Main Sequential FSM + Background WBB/PF Tracker
   // =========================================================================
   always_ff @(posedge clk_i) begin : ff_l2_fsm
     if (rst_i) begin
       st_q                <= ST_INIT;
+      mem_inflight_q      <= MEM_NONE;
       aw_hold_q           <= 1'b0;
       w_hold_q            <= 1'b0;
       aw_adr_q            <= 27'd0;
@@ -329,11 +466,21 @@ module tang_l2_cache_64k (
       req_dma_q           <= 1'b0;
       in_flush_q          <= 1'b0;
       sweep_idx_q         <= 11'd0;
-      evict_tag_q         <= 14'd0;
-      evict_idx_q         <= 11'd0;
-      line_buf_q          <= 256'd0;
       hit_lat_q           <= 4'd0;
       rsp_has_fill_q      <= 1'b0;
+      wbb_drain_mode_q    <= DRAIN_FOR_FLUSH_RD;
+      buf_hit_is_wbb_q    <= 1'b0;
+      wbb_valid_q         <= 1'b0;
+      wbb_addr32_q        <= 25'd0;
+      pf_valid_q          <= 1'b0;
+      pf_addr32_q         <= 25'd0;
+      pf_pending_q        <= 1'b0;
+      pf_target_addr32_q  <= 25'd0;
+      pf_req_addr32_q     <= 25'd0;
+      pf_cancel_q         <= 1'b0;
+      pf_last_addr32_q    <= 25'd0;
+      pf_stride_q         <= 4'd0;
+      pf_conf_q           <= 2'd0;
       pmu_hits_q          <= 64'd0;
       pmu_misses_q        <= 64'd0;
       pmu_wb_q            <= 64'd0;
@@ -371,6 +518,41 @@ module tang_l2_cache_64k (
         else              pmu_ddr_rd_bursts_q <= pmu_ddr_rd_bursts_q + 64'd1;
       end
 
+      // Invalidate prefetch state whenever L2 is disabled or flushed
+      if (!l2_en_i || l2_flush_wb_i) begin
+        pf_valid_q   <= 1'b0;
+        pf_pending_q <= 1'b0;
+        pf_conf_q    <= 2'd0;
+        if (mem_inflight_q == MEM_PF) pf_cancel_q <= 1'b1;
+      end
+
+      // Downstream DDR3 launch & completion tracking (1 outstanding DDR3 burst)
+      if (mem_req_valid_o && mem_req_ready_i) begin
+        mem_inflight_q <= mem_launch_kind_c;
+        if (mem_launch_kind_c == MEM_PF) begin
+          pf_pending_q    <= 1'b0;
+          pf_req_addr32_q <= pf_target_addr32_q;
+          pf_cancel_q     <= 1'b0;
+        end
+      end
+
+      if (mem_rsp_valid_i) begin
+        if (mem_inflight_q == MEM_WBB) begin
+          mem_inflight_q <= MEM_NONE;
+          wbb_valid_q    <= 1'b0;
+        end else if (mem_inflight_q == MEM_PF) begin
+          mem_inflight_q <= MEM_NONE;
+          pf_cancel_q    <= 1'b0;
+          if (!pf_cancel_q && l2_en_i && !l2_flush_wb_i && !in_flush_q) begin
+            pf_valid_q  <= 1'b1;
+            pf_addr32_q <= pf_req_addr32_q;
+            pf_data_q   <= mem_rsp_rdata_i;
+          end
+        end else if (mem_inflight_q == MEM_DEMAND) begin
+          mem_inflight_q <= MEM_NONE;
+        end
+      end
+
       unique case (st_q)
         ST_INIT: begin
           if (sweep_idx_q == 11'h7FF) begin
@@ -386,7 +568,12 @@ module tang_l2_cache_64k (
           if (l2_flush_wb_i) begin
             in_flush_q  <= 1'b1;
             sweep_idx_q <= 11'd0;
-            st_q        <= ST_FLUSH_RD;
+            if (wbb_valid_q || (mem_inflight_q != MEM_NONE)) begin
+              wbb_drain_mode_q <= DRAIN_FOR_FLUSH_RD;
+              st_q             <= ST_WBB_DRAIN;
+            end else begin
+              st_q             <= ST_FLUSH_RD;
+            end
           end else if (accept_rd_c) begin
             req_we_q   <= 1'b0;
             req_wadr_q <= s_axi_araddr_i[29:3];
@@ -396,7 +583,14 @@ module tang_l2_cache_64k (
             req_beat_q <= 2'd0;
             req_id_q   <= s_axi_arid_i;
             req_dma_q  <= s_axi_aruser_dma_i;
-            st_q       <= l2_en_i ? ST_TAG_CHK : ST_BYP_REQ;
+            if (l2_en_i) begin
+              st_q <= ST_TAG_CHK;
+            end else if (wbb_valid_q || (mem_inflight_q != MEM_NONE)) begin
+              wbb_drain_mode_q <= DRAIN_FOR_BYP;
+              st_q             <= ST_WBB_DRAIN;
+            end else begin
+              st_q <= ST_BYP_REQ;
+            end
           end else if (accept_wr_c) begin
             req_we_q   <= 1'b1;
             req_wadr_q <= wr_eff_adr_c;
@@ -406,13 +600,26 @@ module tang_l2_cache_64k (
             req_beat_q <= 2'd0;
             req_id_q   <= wr_eff_id_c;
             req_dma_q  <= 1'b0;
-            st_q       <= l2_en_i ? ST_TAG_CHK : ST_BYP_REQ;
+            if (l2_en_i) begin
+              st_q <= ST_TAG_CHK;
+            end else if (wbb_valid_q || (mem_inflight_q != MEM_NONE)) begin
+              wbb_drain_mode_q <= DRAIN_FOR_BYP;
+              st_q             <= ST_WBB_DRAIN;
+            end else begin
+              st_q <= ST_BYP_REQ;
+            end
           end
         end
 
         ST_TAG_CHK: begin
           if (!l2_clear_ctrs_i) pmu_word_txns_q <= pmu_word_txns_q + 64'd1;
+
+          // Keep prefetch buffer strictly coherent with L2 hits/writes
           if (tag_hit_w) begin
+            if (pf_valid_q && (pf_addr32_q == req_addr32_w)) pf_valid_q <= 1'b0;
+            if ((mem_inflight_q == MEM_PF) && (pf_req_addr32_q == req_addr32_w)) pf_cancel_q <= 1'b1;
+            if (pf_pending_q && (pf_target_addr32_q == req_addr32_w)) pf_pending_q <= 1'b0;
+
             if (!l2_clear_ctrs_i && !req_dma_q) pmu_hits_q <= pmu_hits_q + 64'd1;
             line_buf_q     <= dat_rd_q;
             rsp_has_fill_q <= !req_we_q && !req_dma_q;
@@ -423,16 +630,137 @@ module tang_l2_cache_64k (
               st_q      <= ST_HIT_LAT;
             end
           end else begin
-            if (!l2_clear_ctrs_i) pmu_misses_q <= pmu_misses_q + 64'd1;
-            if (tag_valid_w && tag_dirty_w) begin
-              // Evict 1 x 256-bit dirty line (data ALREADY read in dat_rd_q!)
-              if (!l2_clear_ctrs_i) pmu_wb_q <= pmu_wb_q + 64'd1;
-              evict_tag_q <= tag_bits_w;
-              evict_idx_q <= req_idx_w;
-              line_buf_q  <= dat_rd_q;
-              st_q        <= ST_EV_REQ;
+            // Train confidence-filtered stride prefetcher on CPU demand read misses
+            if (!req_we_q && !req_dma_q && l2_en_i) begin
+              pf_last_addr32_q <= req_addr32_w;
+              if (pf_small_strd_c) begin
+                if (pf_delta_c[3:0] == pf_stride_q) begin
+                  if (pf_conf_q != 2'd3) pf_conf_q <= pf_conf_q + 2'd1;
+                  if ((pf_conf_q >= 2'd1) && pf_addr_safe_c &&
+                      !(pf_valid_q && (pf_addr32_q == pf_next_addr_c)) &&
+                      !((mem_inflight_q == MEM_PF) && (pf_req_addr32_q == pf_next_addr_c))) begin
+                    pf_pending_q       <= 1'b1;
+                    pf_target_addr32_q <= pf_next_addr_c;
+                  end
+                end else begin
+                  pf_stride_q  <= pf_delta_c[3:0];
+                  pf_conf_q    <= 2'd1;
+                  pf_pending_q <= 1'b0;
+                end
+              end else begin
+                pf_conf_q    <= 2'd0;
+                pf_pending_q <= 1'b0;
+              end
+            end
+
+            // Keep prefetch buffer coherent if a dirty victim is being evicted
+            if (victim_dirty_w) begin
+              if (pf_valid_q && (pf_addr32_q == victim_addr32_w)) pf_valid_q <= 1'b0;
+              if ((mem_inflight_q == MEM_PF) && (pf_req_addr32_q == victim_addr32_w)) pf_cancel_q <= 1'b1;
+              if (pf_pending_q && (pf_target_addr32_q == victim_addr32_w)) pf_pending_q <= 1'b0;
+            end
+
+            // Priority resolution for L2 BSRAM miss:
+            //  1) Dirty victim + WBB already full -> drain old WBB first
+            //  2) WBB hit (clean victim) -> install directly from WBB (0 DDR3 reads!)
+            //  3) Prefetch buffer hit -> push dirty victim (if any) to WBB, install from PF!
+            //  4) In-flight prefetch hit -> push dirty victim (if any) to WBB, coalesce!
+            //  5) True miss -> push dirty victim (if any) to WBB & launch DDR3 read NOW!
+            if (victim_dirty_w && wbb_valid_q) begin
+              if (!l2_clear_ctrs_i) pmu_misses_q <= pmu_misses_q + 64'd1;
+              if (!l2_clear_ctrs_i) pmu_wb_q     <= pmu_wb_q + 64'd1;
+              wbb_drain_mode_q <= DRAIN_FOR_EVICT;
+              st_q             <= ST_WBB_DRAIN;
+            end else if (wbb_hit_w) begin
+              if (!l2_clear_ctrs_i && !req_dma_q) pmu_hits_q <= pmu_hits_q + 64'd1;
+              buf_hit_is_wbb_q <= 1'b1;
+              st_q             <= ST_BUF_HIT;
+            end else if (pf_hit_w) begin
+              if (!l2_clear_ctrs_i && !req_dma_q) pmu_hits_q <= pmu_hits_q + 64'd1;
+              if (victim_dirty_w) begin
+                if (!l2_clear_ctrs_i) pmu_wb_q <= pmu_wb_q + 64'd1;
+                wbb_valid_q  <= 1'b1;
+                wbb_addr32_q <= victim_addr32_w;
+                wbb_data_q   <= dat_rd_q;
+              end
+              buf_hit_is_wbb_q <= 1'b0;
+              st_q             <= ST_BUF_HIT;
+            end else if (pf_inflight_hit_w) begin
+              if (!l2_clear_ctrs_i) pmu_misses_q <= pmu_misses_q + 64'd1;
+              if (victim_dirty_w) begin
+                if (!l2_clear_ctrs_i) pmu_wb_q <= pmu_wb_q + 64'd1;
+                wbb_valid_q  <= 1'b1;
+                wbb_addr32_q <= victim_addr32_w;
+                wbb_data_q   <= dat_rd_q;
+              end
+              if (mem_rsp_valid_i) begin
+                // MEM_PF completes on THIS cycle -> pf_data_q captures it -> install next cycle!
+                buf_hit_is_wbb_q <= 1'b0;
+                st_q             <= ST_BUF_HIT;
+              end else begin
+                // Coalesce in-flight prefetch read directly into demand refill!
+                mem_inflight_q <= MEM_DEMAND;
+                st_q           <= ST_FILL_WAIT;
+              end
             end else begin
-              st_q        <= ST_FILL_REQ;
+              if (!l2_clear_ctrs_i) pmu_misses_q <= pmu_misses_q + 64'd1;
+              if (victim_dirty_w) begin
+                if (!l2_clear_ctrs_i) pmu_wb_q <= pmu_wb_q + 64'd1;
+                wbb_valid_q  <= 1'b1;
+                wbb_addr32_q <= victim_addr32_w;
+                wbb_data_q   <= dat_rd_q;
+              end
+              if (tag_chk_launch_fill_c && mem_req_ready_i) begin
+                // Zero-cycle launch succeeded in ST_TAG_CHK!
+                st_q <= ST_FILL_WAIT;
+              end else begin
+                st_q <= ST_FILL_REQ;
+              end
+            end
+          end
+        end
+
+        ST_BUF_HIT: begin
+          // BSRAM install happens in comb_bsram_ctrl on this posedge
+          if (buf_hit_is_wbb_q) begin
+            if (mem_inflight_q != MEM_WBB) wbb_valid_q <= 1'b0;
+          end else begin
+            pf_valid_q <= 1'b0;
+          end
+          if (buf_hit_bypass_r_c) begin
+            if (s_axi_rready_i) begin
+              st_q <= ST_IDLE;
+            end else begin
+              line_buf_q     <= buf_src256_c;
+              rsp_has_fill_q <= !req_dma_q;
+              st_q           <= ST_RSP_R;
+            end
+          end else if (buf_hit_bypass_b_c) begin
+            st_q <= s_axi_bready_i ? ST_IDLE : ST_RSP_B;
+          end else begin
+            line_buf_q     <= buf_src256_c;
+            rsp_has_fill_q <= !req_we_q && !req_dma_q;
+            st_q           <= req_we_q ? ST_RSP_B : ST_RSP_R;
+          end
+        end
+
+        ST_WBB_DRAIN: begin
+          // Wait until WBB is empty and no background DDR3 burst is in flight
+          if (!wbb_valid_q && (mem_inflight_q == MEM_NONE)) begin
+            if (wbb_drain_mode_q == DRAIN_FOR_FLUSH_RD) begin
+              st_q <= ST_FLUSH_RD;
+            end else if (wbb_drain_mode_q == DRAIN_FOR_FLUSH_DONE) begin
+              in_flush_q  <= 1'b0;
+              sweep_idx_q <= 11'd0;
+              st_q        <= ST_IDLE;
+            end else if (wbb_drain_mode_q == DRAIN_FOR_EVICT) begin
+              // Install dirty victim directly from held BSRAM dat_rd_q into now-empty WBB, launch read FIRST!
+              wbb_valid_q  <= 1'b1;
+              wbb_addr32_q <= victim_addr32_w;
+              wbb_data_q   <= dat_rd_q;
+              st_q         <= ST_FILL_REQ;
+            end else begin
+              st_q <= ST_BYP_REQ;
             end
           end
         end
@@ -463,55 +791,55 @@ module tang_l2_cache_64k (
 
         // ---- Uncached Bypass (`L2_EN == 0`) ----
         ST_BYP_REQ: begin
-          if (mem_req_ready_i) begin
+          if (can_launch_mem_c && !wbb_valid_q && mem_req_ready_i) begin
             st_q <= ST_BYP_WAIT;
           end
         end
 
         ST_BYP_WAIT: begin
           if (mem_rsp_valid_i) begin
-            line_buf_q     <= mem_rsp_rdata_i;
-            rsp_has_fill_q <= !req_we_q && !req_dma_q; // Even with L2=0, T1 gets 1-burst 256b L0 fill!
-            st_q           <= req_we_q ? ST_RSP_B : ST_RSP_R;
-          end
-        end
-
-        // ---- Single-Burst 256-bit Dirty Eviction ----
-        ST_EV_REQ: begin
-          if (mem_req_ready_i) begin
-            st_q <= ST_EV_WAIT;
-          end
-        end
-
-        ST_EV_WAIT: begin
-          if (mem_rsp_valid_i) begin
-            if (in_flush_q) begin
-              if (sweep_idx_q == 11'h7FF) begin
-                in_flush_q  <= 1'b0;
-                sweep_idx_q <= 11'd0;
-                st_q        <= ST_IDLE;
+            if (mem_rsp_bypass_r_c) begin
+              if (s_axi_rready_i) begin
+                st_q <= ST_IDLE;
               end else begin
-                sweep_idx_q <= sweep_idx_q + 11'd1;
-                st_q        <= ST_FLUSH_RD;
+                line_buf_q     <= mem_rsp_rdata_i;
+                rsp_has_fill_q <= !req_dma_q;
+                st_q           <= ST_RSP_R;
               end
+            end else if (mem_rsp_bypass_b_c) begin
+              st_q <= s_axi_bready_i ? ST_IDLE : ST_RSP_B;
             end else begin
-              st_q <= ST_FILL_REQ;
+              line_buf_q     <= mem_rsp_rdata_i;
+              rsp_has_fill_q <= !req_we_q && !req_dma_q;
+              st_q           <= req_we_q ? ST_RSP_B : ST_RSP_R;
             end
           end
         end
 
         // ---- Single-Burst 256-bit Line Refill ----
         ST_FILL_REQ: begin
-          if (mem_req_ready_i) begin
+          if (can_launch_mem_c && mem_req_ready_i) begin
             st_q <= ST_FILL_WAIT;
           end
         end
 
         ST_FILL_WAIT: begin
           if (mem_rsp_valid_i) begin
-            line_buf_q     <= fill_merged256_c;
-            rsp_has_fill_q <= !req_we_q && !req_dma_q;
-            st_q           <= req_we_q ? ST_RSP_B : ST_RSP_R;
+            if (mem_rsp_bypass_r_c) begin
+              if (s_axi_rready_i) begin
+                st_q <= ST_IDLE;
+              end else begin
+                line_buf_q     <= mem_rsp_rdata_i;
+                rsp_has_fill_q <= !req_dma_q;
+                st_q           <= ST_RSP_R;
+              end
+            end else if (mem_rsp_bypass_b_c) begin
+              st_q <= s_axi_bready_i ? ST_IDLE : ST_RSP_B;
+            end else begin
+              line_buf_q     <= mem_rsp_rdata_i;
+              rsp_has_fill_q <= !req_we_q && !req_dma_q;
+              st_q           <= req_we_q ? ST_RSP_B : ST_RSP_R;
+            end
           end
         end
 
@@ -523,10 +851,16 @@ module tang_l2_cache_64k (
         ST_FLUSH_CHK: begin
           if (tag_valid_w && tag_dirty_w) begin
             if (!l2_clear_ctrs_i) pmu_wb_q <= pmu_wb_q + 64'd1;
-            evict_tag_q <= tag_bits_w;
-            evict_idx_q <= sweep_idx_q;
-            line_buf_q  <= dat_rd_q;
-            st_q        <= ST_EV_REQ;
+            wbb_valid_q  <= 1'b1;
+            wbb_addr32_q <= {tag_bits_w, sweep_idx_q};
+            wbb_data_q   <= dat_rd_q;
+            if (sweep_idx_q == 11'h7FF) begin
+              wbb_drain_mode_q <= DRAIN_FOR_FLUSH_DONE;
+            end else begin
+              sweep_idx_q      <= sweep_idx_q + 11'd1;
+              wbb_drain_mode_q <= DRAIN_FOR_FLUSH_RD;
+            end
+            st_q <= ST_WBB_DRAIN;
           end else begin
             if (sweep_idx_q == 11'h7FF) begin
               in_flush_q  <= 1'b0;
@@ -545,54 +879,35 @@ module tang_l2_cache_64k (
   end
 
   // =========================================================================
-  // 7. AXI4 Read/Write Response & Downstream DDR3 EMIF Master Drive
+  // 8. AXI4 Read/Write Response (with Single-Beat Zero-Wait Direct Bypass!)
   // =========================================================================
-  wire [1:0] rsp_word_sel_c = req_word_w + req_beat_q;
+  wire [1:0]   rsp_word_sel_c = req_word_w + req_beat_q;
+  wire [255:0] rsp_line256_c  = mem_rsp_bypass_r_c ? mem_rsp_rdata_i :
+                                buf_hit_bypass_r_c ? buf_src256_c    :
+                                                     line_buf_q;
+  wire [1:0]   rsp_wsel_c     = (mem_rsp_bypass_r_c || buf_hit_bypass_r_c) ? req_word_w : rsp_word_sel_c;
 
-  assign s_axi_rvalid_o     = (st_q == ST_RSP_R);
-  assign s_axi_rdata_o      = line_buf_q[{rsp_word_sel_c, 6'd0} +: 64];
+  assign s_axi_rvalid_o     = (st_q == ST_RSP_R) || mem_rsp_bypass_r_c || buf_hit_bypass_r_c;
+  assign s_axi_rdata_o      = (rsp_wsel_c == 2'd0) ? rsp_line256_c[63:0]    :
+                              (rsp_wsel_c == 2'd1) ? rsp_line256_c[127:64]  :
+                              (rsp_wsel_c == 2'd2) ? rsp_line256_c[191:128] :
+                                                     rsp_line256_c[255:192];
   assign s_axi_rresp_o      = 2'b00; // OKAY
-  assign s_axi_rlast_o      = (req_beat_q == req_len_q);
+  assign s_axi_rlast_o      = (mem_rsp_bypass_r_c || buf_hit_bypass_r_c) ? 1'b1
+                                                                          : (req_beat_q == req_len_q);
   assign s_axi_rid_o        = req_id_q;
 
-  assign l2_fill256_valid_o = (st_q == ST_RSP_R) && rsp_has_fill_q && (req_beat_q == req_len_q);
-  assign l2_fill256_data_o  = line_buf_q;
+  assign l2_fill256_valid_o = mem_rsp_bypass_r_c ? !req_dma_q :
+                              buf_hit_bypass_r_c ? !req_dma_q :
+                              ((st_q == ST_RSP_R) && rsp_has_fill_q && (req_beat_q == req_len_q));
+  assign l2_fill256_data_o  = rsp_line256_c;
 
-  assign s_axi_bvalid_o     = (st_q == ST_RSP_B);
+  assign s_axi_bvalid_o     = (st_q == ST_RSP_B) || mem_rsp_bypass_b_c || buf_hit_bypass_b_c;
   assign s_axi_bresp_o      = 2'b00; // OKAY
   assign s_axi_bid_o        = req_id_q;
 
-  always_comb begin : comb_mem_req
-    mem_req_valid_o  = 1'b0;
-    mem_req_we_o     = 1'b0;
-    mem_req_addr32_o = {req_tag_w, req_idx_w};
-    mem_req_wdata_o  = line_buf_q;
-    mem_req_wstrb_o  = 32'hFFFF_FFFF;
-    mem_req_is_dma_o = req_dma_q;
-
-    if (st_q == ST_BYP_REQ) begin
-      mem_req_valid_o  = 1'b1;
-      mem_req_we_o     = req_we_q;
-      mem_req_addr32_o = req_wadr_q[29:5];
-      mem_req_wdata_o  = {4{req_wdat_q}};
-      mem_req_wstrb_o  = req_we_q ? ({24'd0, req_wsel_q} << {req_word_w, 3'b000}) : 32'd0;
-    end else if (st_q == ST_EV_REQ) begin
-      mem_req_valid_o  = 1'b1;
-      mem_req_we_o     = 1'b1;
-      mem_req_addr32_o = {evict_tag_q, evict_idx_q};
-      mem_req_wdata_o  = line_buf_q;
-      mem_req_wstrb_o  = 32'hFFFF_FFFF;
-      mem_req_is_dma_o = 1'b0;
-    end else if (st_q == ST_FILL_REQ) begin
-      mem_req_valid_o  = 1'b1;
-      mem_req_we_o     = 1'b0;
-      mem_req_addr32_o = {req_tag_w, req_idx_w};
-      mem_req_wdata_o  = 256'd0;
-      mem_req_wstrb_o  = 32'd0;
-    end
-  end
-
-  assign l2_busy_o           = (st_q != ST_IDLE) || aw_hold_q || w_hold_q;
+  assign l2_busy_o           = (st_q != ST_IDLE) || aw_hold_q || w_hold_q ||
+                               wbb_valid_q || (mem_inflight_q != MEM_NONE);
   assign pmu_hits_o          = pmu_hits_q;
   assign pmu_misses_o        = pmu_misses_q;
   assign pmu_wb_evicts_o     = pmu_wb_q;

@@ -596,16 +596,89 @@ module mcu_chimera_ucode_seq (
               end
 
               // Shifts & Rotate (6=LSL, 7=LSR, 8=ASR, 15=ROR) -> Shared mosaic_alu funnel shifter!
+              // v4.6:
+              //   * Immediate shifts #1..31 in stream: 1 single Pipe-0 uop (`wr_nzcv=3'd5`, Pipe-1 FREE for T2/T2-Swap/F2!)
+              //   * Variable reg-shifts in stream: ZERO `FE_CAP_SH` stall!
+              //       - ROR reg: 1-cyc `RORW` (`wr_nzcv=6` preserves C on sh8==0)
+              //       - LSL/LSR reg: 2-cyc `SLLW/SRLW` (exact C via `wr_nzcv=5`) + P1 `ANDI 0xE0` -> `CZERO.NEZ` (exact NZ)
+              //       - ASR reg: 3-cyc `SRAW x0` (exact C via `wr_nzcv=5`) + P1 `ANDI 0xFF` -> `MINU 31` -> `SRAW` (exact NZ)
               4'd6, 4'd7, 4'd8, 4'd15: begin
-                if (!g_uimm_c && (step_i == 4'd0)) begin
-                  // Step 0 for reg-shift: read sh8 = rb[7:0] via ANDI x0, rb, 0xFF
+                if (!g_uimm_c && is_stream_i) begin
+                  if (g_fn_c == 4'd15) begin // Variable RORS: 1-cycle RORW!
+                    uop_sb_o.r1_bank      = BANK_GREG;
+                    uop_sb_o.r2_bank      = BANK_GREG;
+                    uop_sb_o.rd_bank      = g_dst_bank_v;
+                    uop_sb_o.wr_nzcv      = g_setfl_c ? 3'd6 : 3'd0;
+                    uop_insn32_o          = rv_enc_r(7'b0110000, g_rb_c, g_ra_c, 3'b101, g_dst_v, mosaic_pkg::OP_32);
+                    uop_is_last_o         = 1'b1;
+                    uop_sb_o.guest_commit = 1'b1;
+                  end else if ((g_fn_c == 4'd6) || (g_fn_c == 4'd7)) begin // Variable LSLS / LSRS: 2 cycles!
+                    if (step_i == 4'd0) begin
+                      uop_sb_o.r1_bank = BANK_GREG;
+                      uop_sb_o.r2_bank = BANK_GREG;
+                      uop_sb_o.rd_bank = BANK_WORK;
+                      uop_sb_o.wr_nzcv = g_setfl_c ? 3'd5 : 3'd0;
+                      uop_insn32_o     = (g_fn_c == 4'd6)
+                                       ? rv_enc_r(7'b0000000, g_rb_c, g_ra_c, 3'b001, REG_T0, mosaic_pkg::OP_32)
+                                       : rv_enc_r(7'b0000000, g_rb_c, g_ra_c, 3'b101, REG_T0, mosaic_pkg::OP_32);
+                      p1_valid_o       = 1'b1;
+                      p1_sb_o.r1_bank  = BANK_GREG;
+                      p1_sb_o.rd_bank  = BANK_WORK;
+                      p1_sb_o.zext32   = 1'b1;
+                      p1_insn32_o      = rv_enc_i(12'h0E0, g_rb_c, 3'b111, REG_T1, mosaic_pkg::OP_IMM);
+                      uop_is_last_o    = 1'b0;
+                      step_inc_o       = 2'd2;
+                    end else begin
+                      uop_sb_o.r1_bank      = BANK_WORK;
+                      uop_sb_o.r2_bank      = BANK_WORK;
+                      uop_sb_o.rd_bank      = g_dst_bank_v;
+                      uop_sb_o.wr_nzcv      = g_setfl_c ? 3'd3 : 3'd0;
+                      uop_insn32_o          = rv_enc_r(7'b0000111, REG_T1, REG_T0, 3'b111, g_dst_v, mosaic_pkg::OP_MUL_DIV); // CZERO.NEZ
+                      uop_is_last_o         = 1'b1;
+                      uop_sb_o.guest_commit = 1'b1;
+                    end
+                  end else begin // Variable ASRS (g_fn_c == 4'd8): 3 cycles!
+                    if (step_i == 4'd0) begin
+                      uop_sb_o.r1_bank = BANK_GREG;
+                      uop_sb_o.r2_bank = BANK_GREG;
+                      uop_sb_o.rd_bank = BANK_WORK;
+                      uop_sb_o.wr_nzcv = g_setfl_c ? 3'd5 : 3'd0;
+                      uop_insn32_o     = rv_enc_r(7'b0100000, g_rb_c, g_ra_c, 3'b101, REG_ZERO, mosaic_pkg::OP_32);
+                      p1_valid_o       = 1'b1;
+                      p1_sb_o.r1_bank  = BANK_GREG;
+                      p1_sb_o.rd_bank  = BANK_WORK;
+                      p1_sb_o.zext32   = 1'b1;
+                      p1_insn32_o      = rv_enc_i(12'h0FF, g_rb_c, 3'b111, REG_T0, mosaic_pkg::OP_IMM);
+                      uop_is_last_o    = 1'b0;
+                      step_inc_o       = 2'd2;
+                    end else if (step_i == 4'd2) begin
+                      uop_sb_o.r1_bank      = BANK_WORK;
+                      uop_sb_o.r2_bank      = BANK_WORK;
+                      uop_sb_o.rd_bank      = BANK_WORK;
+                      uop_sb_o.imm_override = 1'b1;
+                      uop_sb_o.imm_val      = 64'd31;
+                      uop_insn32_o          = rv_enc_r(7'b0000101, REG_ZERO, REG_T0, 3'b101, REG_T0, mosaic_pkg::OP_MUL_DIV); // MINU t0, t0, 31
+                      uop_is_last_o         = 1'b0;
+                      step_inc_o            = 2'd1;
+                    end else begin
+                      uop_sb_o.r1_bank      = BANK_GREG;
+                      uop_sb_o.r2_bank      = BANK_WORK;
+                      uop_sb_o.rd_bank      = g_dst_bank_v;
+                      uop_sb_o.wr_nzcv      = g_setfl_c ? 3'd3 : 3'd0;
+                      uop_insn32_o          = rv_enc_r(7'b0100000, REG_T0, g_ra_c, 3'b101, g_dst_v, mosaic_pkg::OP_32); // SRAW
+                      uop_is_last_o         = 1'b1;
+                      uop_sb_o.guest_commit = 1'b1;
+                    end
+                  end
+                end else if (!g_uimm_c && (step_i == 4'd0)) begin
+                  // Slow non-stream fallback: capture sh8 = rb[7:0] via ANDI x0, rb, 0xFF
                   uop_sb_o.r1_bank = BANK_GREG;
                   uop_sb_o.rd_bank = BANK_WORK;
                   uop_insn32_o     = rv_enc_i(12'h0FF, g_rb_c, 3'b111, REG_ZERO, mosaic_pkg::OP_IMM);
                   uop_is_last_o    = 1'b0;
                   uop_cap_sh_o     = 1'b1;
                 end else begin
-                  // Shift execution step(s) using exact sh_eff_v (imm5 or captured sh_amt_i)
+                  // Immediate shift execution (or slow fallback step 1+)
                   is_c_step_v = g_setfl_c && (g_uimm_c ? (step_i == 4'd0) : (step_i == 4'd1));
                   uop_sb_o.r1_bank = BANK_GREG;
                   if (sh_eff_v == 8'd0) begin
@@ -615,25 +688,18 @@ module mcu_chimera_ucode_seq (
                     uop_insn32_o          = rv_enc_i(12'd0, g_ra_c, 3'b000, g_dst_v, mosaic_pkg::OP_IMM);
                     uop_is_last_o         = 1'b1;
                     uop_sb_o.guest_commit = 1'b1;
-                  end else if (g_fn_c == 4'd15) begin // RORS
+                  end else if (g_fn_c == 4'd15) begin // RORS imm
                     if (sh5_v == 5'd0) begin
-                      // sh > 0, sh%32 == 0: res = ga, C = ga[31]
                       if (is_c_step_v && is_stream_i) begin
-                        uop_sb_o.rd_bank      = BANK_WORK;
-                        uop_sb_o.wr_nzcv      = 3'd4;
-                        uop_insn32_o          = rv_enc_i(12'd31, g_ra_c, 3'b101, REG_ZERO, mosaic_pkg::OP_IMM_32);
+                        uop_sb_o.rd_bank      = g_dst_bank_v;
+                        uop_sb_o.wr_nzcv      = 3'd6; // res = ga, N/Z + C=res[31]=ga[31] in 1 single uop!
+                        uop_insn32_o          = rv_enc_i(12'd0, g_ra_c, 3'b000, g_dst_v, mosaic_pkg::OP_IMM);
                         uop_is_last_o         = 1'b1;
                         uop_sb_o.guest_commit = 1'b1;
-                        p1_valid_o            = 1'b1;
-                        p1_sb_o.r1_bank       = BANK_GREG;
-                        p1_sb_o.rd_bank       = g_dst_bank_v;
-                        p1_sb_o.zext32        = 1'b1;
-                        p1_sb_o.wr_nzcv       = 3'd3;
-                        p1_insn32_o           = rv_enc_i(12'd0, g_ra_c, 3'b000, g_dst_v, mosaic_pkg::OP_IMM);
                       end else if (is_c_step_v) begin
                         uop_sb_o.rd_bank = BANK_WORK;
-                        uop_sb_o.wr_nzcv = 3'd4; // bit0 -> C
-                        uop_insn32_o     = rv_enc_i(12'd31, g_ra_c, 3'b101, REG_ZERO, mosaic_pkg::OP_IMM_32); // SRLIW 31
+                        uop_sb_o.wr_nzcv = 3'd4;
+                        uop_insn32_o     = rv_enc_i(12'd31, g_ra_c, 3'b101, REG_ZERO, mosaic_pkg::OP_IMM_32);
                         uop_is_last_o    = 1'b0;
                       end else begin
                         uop_sb_o.rd_bank      = g_dst_bank_v;
@@ -643,33 +709,25 @@ module mcu_chimera_ucode_seq (
                         uop_sb_o.guest_commit = 1'b1;
                       end
                     end else begin
-                      // RORIW rd, ga, sh5 -> C = res[31] = N! (1 single uop with wr_nzcv=6: N->C + NZ!)
                       uop_sb_o.rd_bank      = g_dst_bank_v;
                       uop_sb_o.wr_nzcv      = g_setfl_c ? 3'd6 : 3'd0;
                       uop_insn32_o          = rv_enc_i({7'b0110000, sh5_v}, g_ra_c, 3'b101, g_dst_v, mosaic_pkg::OP_IMM_32);
                       uop_is_last_o         = 1'b1;
                       uop_sb_o.guest_commit = 1'b1;
                     end
-                  end else if (sh_eff_v < 8'd32) begin // LSL/LSR/ASR with 1..31 -> 1-cyc dual-pipe in stream!
+                  end else if (sh_eff_v < 8'd32) begin // LSL/LSR/ASR with 1..31 -> 1-uop P0 in stream (Pipe-1 FREE!)
                     sh_cpos_v = (g_fn_c == 4'd6) ? (5'd0 - sh5_v) : (sh5_v - 5'd1);
-                    if (is_c_step_v && is_stream_i) begin
-                      uop_sb_o.rd_bank      = BANK_WORK;
-                      uop_sb_o.wr_nzcv      = 3'd4;
-                      uop_insn32_o          = rv_enc_i({7'b0000000, sh_cpos_v}, g_ra_c, 3'b101, REG_ZERO, mosaic_pkg::OP_IMM_32);
-                      uop_is_last_o         = 1'b1;
-                      uop_sb_o.guest_commit = 1'b1;
-                      p1_valid_o            = 1'b1;
-                      p1_sb_o.r1_bank       = BANK_GREG;
-                      p1_sb_o.rd_bank       = g_dst_bank_v;
-                      p1_sb_o.zext32        = 1'b1;
-                      p1_sb_o.wr_nzcv       = 3'd3;
-                      p1_insn32_o           = (g_fn_c == 4'd6)
+                    if (is_stream_i) begin
+                      uop_sb_o.rd_bank      = g_dst_bank_v;
+                      uop_sb_o.wr_nzcv      = g_setfl_c ? 3'd5 : 3'd0;
+                      uop_insn32_o          = (g_fn_c == 4'd6)
                                             ? rv_enc_i({7'b0000000, sh5_v}, g_ra_c, 3'b001, g_dst_v, mosaic_pkg::OP_IMM_32)
                                             : (g_fn_c == 4'd7)
                                             ? rv_enc_i({7'b0000000, sh5_v}, g_ra_c, 3'b101, g_dst_v, mosaic_pkg::OP_IMM_32)
                                             : rv_enc_i({7'b0100000, sh5_v}, g_ra_c, 3'b101, g_dst_v, mosaic_pkg::OP_IMM_32);
+                      uop_is_last_o         = 1'b1;
+                      uop_sb_o.guest_commit = 1'b1;
                     end else if (is_c_step_v) begin
-                      // Extract carry-out bit via SRLIW x0, ga, sh_cpos_v
                       uop_sb_o.rd_bank = BANK_WORK;
                       uop_sb_o.wr_nzcv = 3'd4;
                       uop_insn32_o     = rv_enc_i({7'b0000000, sh_cpos_v}, g_ra_c, 3'b101, REG_ZERO, mosaic_pkg::OP_IMM_32);
@@ -685,9 +743,9 @@ module mcu_chimera_ucode_seq (
                       uop_is_last_o         = 1'b1;
                       uop_sb_o.guest_commit = 1'b1;
                     end
-                  end else if (g_fn_c == 4'd8) begin // ASR >= 32 -> SRAIW rd, ga, 31 (C = res[0] = ga[31] + NZ!)
+                  end else if (g_fn_c == 4'd8) begin // ASR >= 32 -> SRAIW rd, ga, 31 (C = res[31] = ga[31] + NZ!)
                     uop_sb_o.rd_bank      = g_dst_bank_v;
-                    uop_sb_o.wr_nzcv      = g_setfl_c ? 3'd5 : 3'd0;
+                    uop_sb_o.wr_nzcv      = g_setfl_c ? (is_stream_i ? 3'd6 : 3'd5) : 3'd0;
                     uop_insn32_o          = rv_enc_i({7'b0100000, 5'd31}, g_ra_c, 3'b101, g_dst_v, mosaic_pkg::OP_IMM_32);
                     uop_is_last_o         = 1'b1;
                     uop_sb_o.guest_commit = 1'b1;
@@ -724,7 +782,7 @@ module mcu_chimera_ucode_seq (
                   end else begin // LSL/LSR > 32: res = 0, C = 0
                     uop_sb_o.r1_bank      = BANK_WORK;
                     uop_sb_o.rd_bank      = g_dst_bank_v;
-                    uop_sb_o.wr_nzcv      = g_setfl_c ? 3'd5 : 3'd0; // bit0(0)->C + NZ!
+                    uop_sb_o.wr_nzcv      = g_setfl_c ? (is_stream_i ? 3'd6 : 3'd5) : 3'd0;
                     uop_insn32_o          = rv_enc_i(12'd0, REG_ZERO, 3'b000, g_dst_v, mosaic_pkg::OP_IMM);
                     uop_is_last_o         = 1'b1;
                     uop_sb_o.guest_commit = 1'b1;

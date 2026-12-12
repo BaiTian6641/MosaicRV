@@ -161,14 +161,15 @@ package mcu_core_pkg;
     logic        zext32;          // Zero-extend 32-bit writeback ({32'd0, res[31:0]})
     logic        cmp_to_rd;       // Write {63'd0, br_taken} from shared mosaic_branch_cmp to rd
     logic        cmp32;           // Compare low 32 bits (signed/unsigned per branch_funct)
-    logic        cmp_imm_swap;    // Swap imm onto rs1 side of mosaic_branch_cmp (folded const + gt/le)
+    logic        cmp_imm_swap;    // Swap imm onto rs1 side of mosaic_branch_cmp (or st_imm_data on is_linmem store!)
     logic        is_linmem;       // Route eff_off + static_off + size through canonical I08 bounds guard
     logic        alu_ext_v;       // Canonical mosaic_alu ENABLE_FLAG_TAPS ext op valid
     logic [4:0]  alu_ext_op;      // EXT_ADD_CARRY / EXT_SUB_BORROW / EXT_ALU_FLAGS_*
     logic        alu_cin;         // Carry/borrow input to mosaic_alu
-    logic [2:0]  wr_nzcv;         // 0=none, 1=ADD ext, 2=SUB ext, 3=NZ, 4=bit0->C, 5=bit0->C+NZ, 6=bit31->C+NZ, 7=fast 1-cyc ADD/SUB 4-flag
+    logic [2:0]  wr_nzcv;         // 0=none, 1=ADD ext, 2=SUB ext, 3=NZ, 4=bit0->C, 5=1-uop shift C(+NZ), 6=bit31->C+NZ, 7=fast 1-cyc ADD/SUB 4-flag
     logic        guest_commit;    // Final uop of guest macro #0 (increment minstret / guest_cnt)
     logic        guest_commit2;   // Fused/folded 2nd guest macro retires on Pipe-0 simultaneously
+    logic        guest_commit3;   // Fused/folded 3rd guest macro retires on Pipe-0 simultaneously
     logic [1:0]  cap_kind;        // 0=none, 1=CAP_PC, 2=CAP_SH, 3=CAP_SPILL (pure-FF MEM/WB pipe capture)
     // Speculative Guest Conditional Branch Verification Sideband (shared u_bpu + EX resolver!)
     logic        g_br_chk;        // 1 = EX-stage speculative guest conditional branch check
@@ -198,6 +199,7 @@ package mcu_core_pkg;
   localparam logic [1:0] GBR_CMP      = 2'd0;
   localparam logic [1:0] GBR_MEM_NZCV = 2'd1;
   localparam logic [1:0] GBR_EX_NZCV  = 2'd2;
+  localparam logic [1:0] GBR_RAS      = 2'd3;
 
   // Pipelined Chimera-FE Capture Tags (`cap_kind`)
   localparam logic [1:0] FE_CAP_NONE  = 2'd0;
@@ -359,6 +361,7 @@ package mcu_core_pkg;
     logic [2:0]            wr_nzcv;
     logic                  guest_commit;
     logic                  guest_commit2;
+    logic                  guest_commit3;
     logic [1:0]            cap_kind;
     logic                  g_br_chk;
     logic [1:0]            g_br_kind;
@@ -431,6 +434,7 @@ package mcu_core_pkg;
     logic        zext32;
     logic        guest_commit;
     logic        guest_commit2;
+    logic        guest_commit3;
     logic [1:0]  cap_kind;
   } ex_to_mem_t;
 

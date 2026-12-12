@@ -117,6 +117,7 @@ module mcu_lsu_1p5 #(
     output logic                        wb_from_guest_o,
     output logic                        wb_guest_commit_o,
     output logic                        wb_guest_commit2_o,
+    output logic                        wb_guest_commit3_o,
     output logic                        pipe_cap_v_o,
     output logic [1:0]                  pipe_cap_kind_o,
     output logic [63:0]                 pipe_cap_data_o,
@@ -251,6 +252,7 @@ module mcu_lsu_1p5 #(
   logic        wb_from_guest_q;
   logic        wb_guest_commit_q;
   logic        wb_guest_commit2_q;
+  logic        wb_guest_commit3_q;
   logic [1:0]  wb_cap_kind_q;
   logic        wb_p1_v_q;
   logic        wb_p1_reg_wr_q;
@@ -770,6 +772,7 @@ module mcu_lsu_1p5 #(
   assign wb_from_guest_o         = wb_from_guest_q;
   assign wb_guest_commit_o       = wb_guest_commit_q;
   assign wb_guest_commit2_o      = wb_guest_commit2_q;
+  assign wb_guest_commit3_o      = wb_guest_commit3_q;
   // Pure-FF Pipe Capture for Streamed Chimera-FE Ops (`MEM` for ALU ops, `WB` for loads!)
   wire mem_cap_hit_c = in_npipe_i && mem_q.valid && !mem_q.is_load && !mem_q.is_mul && (mem_q.cap_kind != 2'd0);
   wire wb_cap_hit_c  = in_npipe_i && wb_v_q && (wb_cap_kind_q != 2'd0);
@@ -1067,6 +1070,7 @@ module mcu_lsu_1p5 #(
       wb_from_guest_q      <= 1'b0;
       wb_guest_commit_q    <= 1'b0;
       wb_guest_commit2_q   <= 1'b0;
+      wb_guest_commit3_q   <= 1'b0;
       wb_cap_kind_q        <= 2'd0;
       wb_p1_v_q            <= 1'b0;
       wb_p1_reg_wr_q       <= 1'b0;
@@ -1361,6 +1365,7 @@ module mcu_lsu_1p5 #(
             wb_from_guest_q      <= mem_q.from_guest;
             wb_guest_commit_q    <= mem_q.guest_commit;
             wb_guest_commit2_q   <= mem_q.guest_commit2;
+            wb_guest_commit3_q   <= mem_q.guest_commit3;
             wb_cap_kind_q        <= (mem_q.valid && (mem_q.is_load || mem_q.is_mul)) ? mem_q.cap_kind : 2'd0;
             wb_data_q            <= mem_q.is_load ? mem_ld_fin_c
                                   : mem_q.is_mul  ? ((mem_q.from_guest && mem_q.zext32) ? {32'd0, np_mul_res_i[31:0]} : np_mul_res_i)

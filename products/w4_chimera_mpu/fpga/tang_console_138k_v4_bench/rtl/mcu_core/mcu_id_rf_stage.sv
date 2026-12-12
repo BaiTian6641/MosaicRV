@@ -317,13 +317,12 @@ module mcu_id_rf_stage #(
   wire p1_uses_ex_rd_c   = (p1_needs_rs1_c && ({id_p1_r1_bank_c, p1_dec_ext_c.rs1} == {ex_rd_bank_i, ex_rd_i})) ||
                            (p1_needs_rs2_c && ({id_p1_r2_bank_c, p1_dec_ext_c.rs2} == {ex_rd_bank_i, ex_rd_i}));
 
-  // Phase P2B (D3): Pure Guest Pipe-0 ALU & Guest Store-Data bypass `mem_ld_fin_i` with 0-cycle load-use!
-  // Keeps `L0 -> I08`, `L0 -> u_br_cmp`, and `L0 -> FE NZCV` STA paths 100% severed!
+  // v4.6: Pure Guest Pipe-0 ALU (incl. flag-setting ALU/shifts & non-branch compares!) & Guest Store-Data
+  // bypass `mem_ld_fin_i` with 0-cycle load-use while keeping `L0 -> I08` and `L0 -> g_ex_squash_c` 100% severed!
   wire id_guest_alu_byp_ok_c  = id_from_guest_q &&
                                 (np_dec_ext_c.mem_kind == mosaic_pkg::MEM_NONE) &&
-                                !np_dec_ext_c.is_muldiv && !np_dec_ext_c.is_branch &&
+                                !np_dec_ext_c.is_muldiv && (!np_dec_ext_c.is_branch || id_sb_q.cmp_to_rd) &&
                                 !id_sb_q.is_linmem && !id_sb_q.g_br_chk &&
-                                !id_sb_q.cmp_to_rd && (id_sb_q.wr_nzcv == 3'd0) &&
                                 !id_sb_q.alu_ext_v;
   wire id_guest_st_dat_only_c = id_from_guest_q &&
                                 (np_dec_ext_c.mem_kind == mosaic_pkg::MEM_STORE) &&
@@ -506,6 +505,7 @@ module mcu_id_rf_stage #(
     id_to_ex_o.wr_nzcv        = id_from_guest_q ? id_sb_q.wr_nzcv : 3'd0;
     id_to_ex_o.guest_commit   = id_from_guest_q && id_sb_q.guest_commit;
     id_to_ex_o.guest_commit2  = id_from_guest_q && id_sb_q.guest_commit2;
+    id_to_ex_o.guest_commit3  = id_from_guest_q && id_sb_q.guest_commit3;
     id_to_ex_o.cap_kind       = id_from_guest_q ? id_sb_q.cap_kind : 2'd0;
     id_to_ex_o.g_br_chk       = id_from_guest_q && id_sb_q.g_br_chk;
     id_to_ex_o.g_br_kind      = id_sb_q.g_br_kind;
@@ -515,26 +515,27 @@ module mcu_id_rf_stage #(
   end
 
   // =========================================================================
-  // 2. Unified 16-Bank 4R2W LVT BSRAM GPR (`16` SDPB, +0 BSRAMs vs v4.3!)
+  // 2. Unified Full-16-Bank 4R2W LVT BSRAM GPR (`16` SDPB, +0 BSRAMs!)
   //    * Bank 0      : Host M-Mode / FreeRTOS RV64 x1..x31 (`4R2W`, x0 = 0)
-  //    * Bank 1      : Guest Working / Globals / 8-Slot Stack-RAT (`4R2W` on x16..x31!)
-  //    * Bank 2      : Guest Register-Bank r0..r15 (`4R2W`) / Frame 0 locals
-  //    * Banks 3..15 : Guest Call Frames 1..13 (32 writable locals/frame, W0 + 4R!)
-  //    Compact 64-entry W1/LVT covers 100% of Pipe-1 targets (Bank 0[0..31],
-  //    Bank 1[16..31], Bank 2[0..15]) -> 8x smaller LVT (-2.4k LUTs, -448 FFs)!
+  //    * Bank 1      : Guest Working / Globals / 8-Slot Stack-RAT (`4R2W`)
+  //    * Bank 2      : Guest Register-Bank r0..r15 / Frame 0 locals (`4R2W`)
+  //    * Banks 3..15 : Guest Call Frames 1..13 (32 writable locals/frame, FULL `4R2W`!)
+  //    v4.6: Full 512-entry W1 unlocks 2-wide call setup & Pipe-1 local writes
+  //    using the SAME 16 native 512-deep SDPB blocks (+0 BSRAMs) + factored
+  //    active-bank LVT read mux (1x 14:1 bank mux + 4x 3:1/32:1 bit mux)!
   // =========================================================================
-  logic [63:0]  rf_lvt_q;    // 0 = latest write on W0 (P0/Slow), 1 = latest on W1 (Sidecar P1)
-  logic [31:0]  host_init_q; // Tracks post-reset written Bank-0 registers so uninitialized reads return 0!
+  logic [31:0]  rf_lvt_bank_q [0:15]; // 0 = latest write on W0 (P0/Slow), 1 = latest on W1 (Sidecar P1)
+  logic [31:0]  host_init_q;          // Tracks post-reset written Bank-0 registers so uninitialized reads return 0!
 
-  // W0 (512x64b) & Compact W1 (64x64b) BSRAM Banks (8 x 2 = 16 SDPB total, +0 extra BSRAMs!)
+  // W0 (512x64b) & Full W1 (512x64b) BSRAM Banks (8 x 2 = 16 SDPB total, +0 extra BSRAMs!)
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] regs_rs1_mem [0:511];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] regs_rs2_mem [0:511];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p1_w0_r1_mem [0:511];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p1_w0_r2_mem [0:511];
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p0_w1_r1_mem [0:63];
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p0_w1_r2_mem [0:63];
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p1_w1_r1_mem [0:63];
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p1_w1_r2_mem [0:63];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p0_w1_r1_mem [0:511];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p0_w1_r2_mem [0:511];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p1_w1_r1_mem [0:511];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p1_w1_r2_mem [0:511];
 
   logic        rf_re_c;
   logic [8:0]  rf_r1_addr9_c, rf_r2_addr9_c, rf_p1_r1_addr9_c, rf_p1_r2_addr9_c;
@@ -559,35 +560,33 @@ module mcu_id_rf_stage #(
   assign rf_wb_is_x0_c    = (rf_wb_addr9_c[8:6]    == 3'd0) && (rf_wb_addr9_c[4:0]    == 5'd0);
   assign rf_wb_p1_is_x0_c = (rf_wb_p1_addr9_c[8:6] == 3'd0) && (rf_wb_p1_addr9_c[4:0] == 5'd0);
 
-  function automatic logic w1_can_map(input logic [4:0] hi5);
-    return (hi5[4:1] == 4'd0) ||
-           ((hi5[4:1] == 4'd1) &&  hi5[0]) ||
-           ((hi5[4:1] == 4'd2) && !hi5[0]);
-  endfunction
-
-  function automatic logic [5:0] w1_idx6(input logic [8:0] a9);
-    if (a9[8:5] == 4'd0)      return {1'b0, a9[4:0]};
-    else if (a9[8:5] == 4'd1) return {2'b10, a9[3:0]};
-    else                      return {2'b11, a9[3:0]};
-  endfunction
-
-  wire       w0_en_c        = rf_wb_we_i    && !rf_wb_is_x0_c;
-  wire       w1_en_c        = rf_wb_p1_we_i && !rf_wb_p1_is_x0_c;
-  wire       w1_bsram_en_c  = w1_en_c && w1_can_map(rf_wb_p1_addr9_c[8:4]);
-  wire [5:0] w1_wr_idx6_c   = w1_idx6(rf_wb_p1_addr9_c);
-  wire [5:0] w0_lvt_idx6_c  = w1_idx6(rf_wb_addr9_c);
-  wire [5:0] p0_r1_w1_idx_c = w1_idx6(rf_r1_addr9_c);
-  wire [5:0] p0_r2_w1_idx_c = w1_idx6(rf_r2_addr9_c);
-  wire [5:0] p1_r1_w1_idx_c = w1_idx6(rf_p1_r1_addr9_c);
-  wire [5:0] p1_r2_w1_idx_c = w1_idx6(rf_p1_r2_addr9_c);
+  wire        w0_en_c        = rf_wb_we_i    && !rf_wb_is_x0_c;
+  wire        w1_en_c        = rf_wb_p1_we_i && !rf_wb_p1_is_x0_c;
+  // Every cycle reads at most one active call-frame bank (>=2), so one shared bank mux serves all 4 read ports!
+  wire [3:0]  lvt_hi_bank_c  = (rf_r1_addr9_c[8:5]    >= 4'd2) ? rf_r1_addr9_c[8:5]
+                             : (rf_r2_addr9_c[8:5]    >= 4'd2) ? rf_r2_addr9_c[8:5]
+                             : (rf_p1_r1_addr9_c[8:5] >= 4'd2) ? rf_p1_r1_addr9_c[8:5]
+                                                               : rf_p1_r2_addr9_c[8:5];
+  wire [31:0] lvt_b0_c       = rf_lvt_bank_q[0];
+  wire [31:0] lvt_b1_c       = rf_lvt_bank_q[1];
+  wire [31:0] lvt_bhi_c      = rf_lvt_bank_q[lvt_hi_bank_c];
 
   // Returns {use_zero[3], use_byp_w1[2], use_byp_w0[1], sel_w1[0]} for ANY 9-bit {bank, reg}
-  function automatic logic [3:0] rf_lvt_ctrl(input logic [8:0] a9);
+  function automatic logic [3:0] rf_lvt_ctrl(
+      input logic [8:0]  a9,
+      input logic [31:0] b0,
+      input logic [31:0] b1,
+      input logic [31:0] bhi
+  );
+    logic sel_w1_v;
     if ((a9[8:6] == 3'd0) && (a9[4:0] == 5'd0))     return 4'b1000;
     if (w1_en_c && (rf_wb_p1_addr9_c == a9))        return 4'b0100;
     if (w0_en_c && (rf_wb_addr9_c    == a9))        return 4'b0010;
     if ((a9[8:5] == 4'd0) && !host_init_q[a9[4:0]]) return 4'b1000;
-    return {3'b000, w1_can_map(a9[8:4]) && rf_lvt_q[w1_idx6(a9)]};
+    if (a9[8:5] == 4'd0)      sel_w1_v = b0[a9[4:0]];
+    else if (a9[8:5] == 4'd1) sel_w1_v = b1[a9[4:0]];
+    else                      sel_w1_v = bhi[a9[4:0]];
+    return {3'b000, sel_w1_v};
   endfunction
 
   function automatic logic [63:0] mux_rf_rd(
@@ -624,28 +623,28 @@ module mcu_id_rf_stage #(
   end
 
   always_ff @(posedge clk_i) begin : ff_bsram_rf_w1_p0_r1
-    if (w1_bsram_en_c) p0_w1_r1_mem[w1_wr_idx6_c] <= rf_wb_p1_data_i;
-    if (rf_re_c)       p0_w1_rd1_q                <= p0_w1_r1_mem[p0_r1_w1_idx_c];
+    if (w1_en_c) p0_w1_r1_mem[rf_wb_p1_addr9_c] <= rf_wb_p1_data_i;
+    if (rf_re_c) p0_w1_rd1_q                    <= p0_w1_r1_mem[rf_r1_addr9_c];
   end
 
   always_ff @(posedge clk_i) begin : ff_bsram_rf_w1_p0_r2
-    if (w1_bsram_en_c) p0_w1_r2_mem[w1_wr_idx6_c] <= rf_wb_p1_data_i;
-    if (rf_re_c)       p0_w1_rd2_q                <= p0_w1_r2_mem[p0_r2_w1_idx_c];
+    if (w1_en_c) p0_w1_r2_mem[rf_wb_p1_addr9_c] <= rf_wb_p1_data_i;
+    if (rf_re_c) p0_w1_rd2_q                    <= p0_w1_r2_mem[rf_r2_addr9_c];
   end
 
   always_ff @(posedge clk_i) begin : ff_bsram_rf_w1_p1_r1
-    if (w1_bsram_en_c) p1_w1_r1_mem[w1_wr_idx6_c] <= rf_wb_p1_data_i;
-    if (rf_re_c)       p1_w1_rd1_q                <= p1_w1_r1_mem[p1_r1_w1_idx_c];
+    if (w1_en_c) p1_w1_r1_mem[rf_wb_p1_addr9_c] <= rf_wb_p1_data_i;
+    if (rf_re_c) p1_w1_rd1_q                    <= p1_w1_r1_mem[rf_p1_r1_addr9_c];
   end
 
   always_ff @(posedge clk_i) begin : ff_bsram_rf_w1_p1_r2
-    if (w1_bsram_en_c) p1_w1_r2_mem[w1_wr_idx6_c] <= rf_wb_p1_data_i;
-    if (rf_re_c)       p1_w1_rd2_q                <= p1_w1_r2_mem[p1_r2_w1_idx_c];
+    if (w1_en_c) p1_w1_r2_mem[rf_wb_p1_addr9_c] <= rf_wb_p1_data_i;
+    if (rf_re_c) p1_w1_rd2_q                    <= p1_w1_r2_mem[rf_p1_r2_addr9_c];
   end
 
   always_ff @(posedge clk_i) begin : ff_lvt_and_byp
     if (rst_i) begin
-      rf_lvt_q         <= 64'd0;
+      for (int bk = 0; bk < 16; bk = bk + 1) rf_lvt_bank_q[bk] <= 32'd0;
       host_init_q      <= 32'd0;
       rf_byp_data_q    <= 64'd0;
       rf_byp_p1_data_q <= 64'd0;
@@ -655,21 +654,21 @@ module mcu_id_rf_stage #(
       p1_r2_sel_q      <= 4'b1000;
     end else begin
       if (w0_en_c) begin
-        if (w1_can_map(rf_wb_addr9_c[8:4])) rf_lvt_q[w0_lvt_idx6_c] <= 1'b0;
+        rf_lvt_bank_q[rf_wb_bank_i][rf_wb_addr_i] <= 1'b0;
         if (rf_wb_bank_i == 4'd0) host_init_q[rf_wb_addr_i] <= 1'b1;
       end
       if (w1_en_c) begin
-        if (w1_can_map(rf_wb_p1_addr9_c[8:4])) rf_lvt_q[w1_wr_idx6_c] <= 1'b1;
+        rf_lvt_bank_q[rf_wb_p1_bank_i][rf_wb_p1_addr_i] <= 1'b1;
         if (rf_wb_p1_bank_i == 4'd0) host_init_q[rf_wb_p1_addr_i] <= 1'b1;
       end
 
       if (rf_re_c) begin
         rf_byp_data_q    <= rf_wb_data_i;
         rf_byp_p1_data_q <= rf_wb_p1_data_i;
-        p0_r1_sel_q      <= rf_lvt_ctrl(rf_r1_addr9_c);
-        p0_r2_sel_q      <= rf_lvt_ctrl(rf_r2_addr9_c);
-        p1_r1_sel_q      <= rf_lvt_ctrl(rf_p1_r1_addr9_c);
-        p1_r2_sel_q      <= rf_lvt_ctrl(rf_p1_r2_addr9_c);
+        p0_r1_sel_q      <= rf_lvt_ctrl(rf_r1_addr9_c,    lvt_b0_c, lvt_b1_c, lvt_bhi_c);
+        p0_r2_sel_q      <= rf_lvt_ctrl(rf_r2_addr9_c,    lvt_b0_c, lvt_b1_c, lvt_bhi_c);
+        p1_r1_sel_q      <= rf_lvt_ctrl(rf_p1_r1_addr9_c, lvt_b0_c, lvt_b1_c, lvt_bhi_c);
+        p1_r2_sel_q      <= rf_lvt_ctrl(rf_p1_r2_addr9_c, lvt_b0_c, lvt_b1_c, lvt_bhi_c);
       end
     end
   end
