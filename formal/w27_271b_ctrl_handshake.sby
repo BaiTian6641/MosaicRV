@@ -1,0 +1,24 @@
+[tasks]
+bmc_dual
+bmc_single
+cover_dual
+
+[options]
+bmc_dual: mode bmc
+bmc_dual: depth 20
+bmc_single: mode bmc
+bmc_single: depth 20
+cover_dual: mode cover
+cover_dual: depth 20
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal -sv mosaic_chimera_ctrl.sv w27_271b_ctrl_handshake.sv
+bmc_single: chparam -set COLD_SHADOW_BANK_EN 0 w27_271b_ctrl_handshake
+prep -top w27_271b_ctrl_handshake
+
+[files]
+rtl/core/mosaic_chimera_ctrl.sv
+formal/w27_271b_ctrl_handshake.sv
