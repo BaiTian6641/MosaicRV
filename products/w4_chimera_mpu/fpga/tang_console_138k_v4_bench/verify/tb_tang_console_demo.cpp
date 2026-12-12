@@ -885,8 +885,8 @@ int main(int argc, char** argv) {
 
   CHECK(has_line_with_all(sim.uart.log, 0, {"[STAGE0]", "XIP_HDR_OK", "entry=0x20600040"}),
         "16 KiB Stage-0 BootROM verified MRV4 CRC-32C over Hardware SPI Flash XIP & jumped to 0x20600040");
-  CHECK(has_line_with_all(sim.uart.log, 0, {"[BOOT]", "MISA=0x8000000000001107", "RV64IMACB_HONEST_MISA=PASS"}),
-        "Audit Fix #4: MISA honestly reports RV64IMACB (0x8000000000001107, Zba/Zbb/Zbs B=1, V=0)");
+  CHECK(has_line_with_all(sim.uart.log, 0, {"[BOOT]", "MISA=0x8000000000001127", "RV64IMACBF_HONEST_MISA=PASS"}),
+        "Audit Fix #4 / Wave B: MISA honestly reports RV64IMACBF (0x8000000000001127, F=1, B=1, V=0)");
   CHECK(has_line_with_all(sim.uart.log, 0, {"[BOOT]", "PIPE6_STB15_SELFTEST PASS"}),
         "6-stage modular pipeline + 1.5-LSU Posted STB self-test PASS");
   CHECK(has_line_with_all(sim.uart.log, 0, {"[BOOT]", "DDR3_UNCACHED_MEMTEST (L0=0,L2=0)", "PASS"}) &&
@@ -900,8 +900,10 @@ int main(int argc, char** argv) {
         "RV64A + Zabha + Zacas atomics + HW unaligned load/store PASS");
   CHECK(has_line_with_all(sim.uart.log, 0, {"[BOOT]", "RVV128_VPU_SELFTEST fp64_trap=1 PASS"}),
         "VLEN=128 VPU subset self-test + FP64 mcause=2 trap PASS");
-  CHECK(has_line_with_all(sim.uart.log, 0, {"[VPUTEST]", "f1_vmerge=1", "f2_mask_bus=1", "(dw0=0,dw5=2,dr0=0,dr5=2)", "f3_vstart=1", "f4_vill=1", "f5_vfp32_fma=1", "f6_vfp16=1", "PASS"}),
-        "VPU Audit 6/6: vmerge, masked bus-txn gating (0 & 2 txns!), vstart, vill/LMUL>1 trap, HW FP32 FMA+fflags+sNaN, and HW FP16/BF16 PASS!");
+  CHECK(has_line_with_all(sim.uart.log, 0, {"[VPUTEST]", "misa=0x8000000000001127", "f1_vmerge=1", "f2_mask_bus=1", "(dw0=0,dw5=2,dr0=0,dr5=2)", "f3_vstart=1", "f4_vill=1", "f5_vfp32_fma=1", "f6_vfp16=1", "f7_scalar_f=1", "f8_zfh_bf16=1", "f9_disagg_fp=1", "f10_wasm_f32=1", "PASS"}),
+        "Disaggregated Dual-Lane VPU/FPU Audit 10/10 (vmerge, mask bus, vstart, vill, VFP32/16/BF16, Scalar RV64F+Zfh+Zfbfmin, Dual-Lane FP, Wasm f32) PASS!");
+  CHECK(has_line_with_all(sim.uart.log, 0, {"[FPUTEST_BENCH]", "wasm_f32_bits=0x40EB78B4", "PASS"}),
+        "Disaggregated Dual-Lane FP32 FIR Benchmark & Wasm f32 V8-exact PASS!");
   CHECK(sim.flash.jedec_read_seen &&
         has_line_with_all(sim.uart.log, 0, {"[BOOT]", "SPI_FLASH JEDEC=0xEF4018 BOOT=FLASH_VERIFIED"}),
         "Stage-0 SPI Flash boot verified JEDEC 0xEF4018 & CRC-32C signed image");
@@ -979,11 +981,12 @@ int main(int argc, char** argv) {
         usb_rx.find("USB_CFG=1 USB_ADDR=5") != std::string::npos &&
         usb_rx.find("NANO_FE ACTIVE=1") != std::string::npos &&
         usb_rx.find("NATIVE_BYPASS=1 WARM_CLKEN=0") != std::string::npos &&
+        usb_rx.find("PWR_STAT WARM_CLKEN=0 VPU_FP_CLKEN=1 SRAM_SLEEP=1") != std::string::npos &&
         usb_rx.find("XIP_BOOT=1 XIP_BASE=0x20600000 XIP_CRC_OK=1 ICACHE_KB=32") != std::string::npos &&
         usb_rx.find("HUB_ERRS=0 HUB_TIMEOUT=0") != std::string::npos &&
         nano_cs > 0ULL && ic_hits > 10000ULL && xip_hits > 0ULL && xip_pref > 0ULL && hub_txns > 1000ULL &&
         bpu_preds > 10000ULL && bpu_acc >= 80ULL,
-        "USB-CDC 'stats' returned v4.1 FreeRTOS + Canonical Nano-FE (C-Stack/Bypass/ICG) + XIP$ + AXI4 Smart Hub + BPU telemetry!");
+        "USB-CDC 'stats' returned v4.5 FreeRTOS + Canonical Nano-FE + Power-Gating (WARM/VPU_FP/SRAM_SLEEP) + XIP$ + AXI4 Smart Hub + BPU telemetry!");
 
   // Phase 4: 4-Way Standard Benchmarks (`cmbench` or `--fast-perf` `cmfast`)
   std::printf("\n--- Phase 4: 4-Way CoreMark 1.0 & Dhrystone 2.2 (`%s`) ---\n",
@@ -1025,6 +1028,18 @@ int main(int argc, char** argv) {
           has_line_with_all(sim.uart.log, m, {"[CACHEBENCH_ROW]", "kind=ptr_chase_lat0", "l2lat=0"}) &&
           has_line_with_all(sim.uart.log, m, {"[CACHEBENCH_ROW]", "kind=hot_lut", "tier=T3_L0ON_L2ON"}),
           "4-combo cachebench (T0/T1/T2/T3 @ L2_LAT=5 + L2_LAT=0 + stencil/stream/hot_lut) PASS");
+  }
+
+  // Phase 5b: Hybrid L0 / Deterministic Hard-RT DTCM & Cross-Domain Isolation (`l0bench`)
+  std::printf("\n--- Phase 5b: 4-Combo 3D Hierarchy, Cross-Domain L0 Isolation & Hybrid Hard-RT DTCM (`l0bench`) ---\n");
+  {
+    size_t m = sim.uart.log.size();
+    sim.uart_send_str("l0bench\n");
+    bool done = sim.wait_uart_since("[L0BENCH DTCM]", m, 180000000ULL);
+    CHECK(done &&
+          has_line_with_all(sim.uart.log, m, {"[L0BENCH ISOLATION]", "xdom_stale_hits=0", "PASS"}) &&
+          has_line_with_all(sim.uart.log, m, {"[L0BENCH DTCM]", "pwr_on=1", "pwr_off=0", "dtcm_miss=0", "data_ok=1", "PASS"}),
+          "Hybrid L0/DTCM Determinism (0 misses under 8x Way-0 thrash!) & Cross-Domain Isolation PASS!");
   }
 
   // Phase 6: Unmodified FreeRTOS-Kernel Determinism Suite (`rtbench`)

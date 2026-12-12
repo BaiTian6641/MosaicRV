@@ -1,65 +1,93 @@
 
-### CMD: stats
-=== TANG CONSOLE 138K v4 MINI-MOSAIC RV + FREERTOS STATS ===
-MODE=0 PACK=wasm SCENE=0 FRAMES=1 FPS=19 CRC=0xEBC79F04
-CYC_HW=625385 CYC_NAT=324822 CYC_WASM3=8742302 CYC_SW=18186315
-VPU_OPS=74 VPU_RVV=177113 VPU_V128=569445 VPU_WSCA=92917 VPU_WASM3=1420112
-FREERTOS_TICKS=913 FREE_HEAP=1491888 GUEST_PREEMPT=49
-ISR_JITTER_CYC min=230 avg=277 max=4452
-BPU_PREDS=2619652 BPU_MISPREDS=61456 BPU_ACC=97.6%
-TRAPS=0 CANARY_CORRUPT=0 CSTACK_OPS=18506 OOB_TRAPS=0
-NANO_FE ACTIVE=1 HASH=0x5D0E3B60 EPOCH=1 COLD_MISS=720 HW_CSTACK_OPS=6 OOB_TRAPS=0 NATIVE_BYPASS=1 WARM_CLKEN=0
-UOC_HITS=749932 UOC_MISS=720 UOC_PCT=99% USB_CFG=0 USB_ADDR=0
-L0_2K=ON L0_HITS=1017867 L0_MISS=105683 L0_HIT_PCT=90% L0_INVS=4113 L0_SCRUBS=69022
-L2_64K=ON L2_LAT=5 L2_HITS=503498 L2_MISS=17592 L2_PCT=96% L2_WB=13120 L2_WTXNS=525876 DDR_RD=17598 DDR_WR=13130 DDR3_REAL=1 CALIB=1
-XIP_BOOT=1 XIP_BASE=0x20600000 XIP_CRC_OK=1 ICACHE_KB=32 ICACHE_HITS=7920004 ICACHE_MISSES=4971 ICACHE_PCT=99.9%
-XIP_CACHE_KB=32 XIP_CACHE_HITS=63714 XIP_CACHE_MISSES=718 XIP_CACHE_PCT=98.8% XIP_PREF_ISSUED=9969 XIP_PREF_HITS=9472
-AXI4_SMART_HUB_TXNS=1816600 HUB_ERRS=0 HUB_TIMEOUT=0
-LCD_OFF col=2 row=1 bgr=0
-BOOT_CHECK MISA=0x8000000000001107 JEDEC=0xEF4017 RV64A=1 ZABHA_ZACAS=1 UNAL=1 RVV=1 VPU_AUDIT=1 R16=1 PIPE6=1 DDR3=1 DDR3_1M=1 L2COH=1 THUMB2=1 GBA_THUMB=1 CLK_HZ=12500000
+[STAGE0] Tang138K-v4 BootROM (16KiB/8-DPB) JEDEC=0xEF4017 XIP=0x20600000
+[STAGE0] XIP_HDR_OK len=269440 crc=0x85DB8704 entry=0x20600040 cyc=6924632
 
-### CMD: vputest
-[OK] vputest queued
-[BENCH WASM3-MIT] rc=0 px=4386 compile_cyc=1202126 exec_cyc=10243800 fps=1.2 hw_vs_wasm3=16.3x heap_peak=83328 crc=0xEBC79F04 V8_EXACT=PASS
-[BENCH WASM-SW] px=4386 cyc=17906888 fps=0.6 crc=0xEBC79F04 V8_EXACT=PASS
-[SCENE OCTA] px=2608 cyc=414186 crc=0x39F9ABC0 V8_EXACT=PASS
+====================================================================
+ TANG CONSOLE 138K v4.5: W1.5-CHIMERA-MCU RV64IMACBF + DISAGG VPU/FPU
+====================================================================
+[BOOT] BOARD_ID=0x54433133384B4E41 MISA=0x8000000000001127 RV64IMACBF_HONEST_MISA=PASS
+[BOOT] PIPE6_STB15_SELFTEST PASS
+[BOOT] DDR3_CALIB_DONE=1 mode=REAL_1GiB_EMIF (2x H5TQ4G63EFR-RDC 32-bit)
+[BOOT] DDR3_UNCACHED_MEMTEST (L0=0,L2=0) span=1024MiB regions=6 PASS
+[BOOT] DDR3_CONTIG_MEMTEST (L0=0,L2=0) bytes=1048576 cyc=4240278 PASS
+[BOOT] L2_64K_WB_COHERENCE l2_lat=5 l2_hits=14 wb_evicts=2 PASS
+[BOOT] RV64A_ATOMICS PASS
+[BOOT] ZABHA_ZACAS_ATOMICS PASS
+[BOOT] HW_UNALIGNED_MEM PASS
+[BOOT] RVV128_VPU_SELFTEST fp64_trap=1 PASS
+[BOOT] SPI_FLASH JEDEC=0xEF4017 BOOT=FLASH_VERIFIED len=1474 crc=0x941CD669
+[BOOT] R16_TAMPER_CTRL fault=17 state=0 PASS
+[BOOT] CHIMERA_PACK_ACTIVE state=3 hash=0x408B784D PASS
+[BOOT] ST7735S_LCD_INIT OK (128x160 RGB565, col_off=2 row_off=1)
+[VPUTEST] misa=0x8000000000001127 f1_vmerge=1 f2_mask_bus=1 (dw0=0,dw5=2,dr0=0,dr5=2) f3_vstart=1 f4_vill=1 f5_vfp32_fma=1 f6_vfp16=1 f7_scalar_f=1 f8_zfh_bf16=1 f9_disagg_fp=1 f10_wasm_f32=1 PASS
+[FPUTEST_BENCH] dep32_cyc=140 dual32_cyc=38 dual_gain=3.68x nb_div_cyc=49 fp_dual2=20 fp_dual_mix=5 fir_soft_cyc=108760 fir_hw_cyc=3407 fir_speedup=31.9x wasm_f32_cyc=10783 wasm_f32_bits=0x40EB78B4 PASS
+[BOOT] VPU_FPU_DISAGG_AUDIT_10_10 PASS
+[BENCH WASM-HW] cause=27 px=4386 cyc=635737 fps=15 crc=0xEBC79F04 V8_EXACT=PASS
+[BENCH RV64IMAC] px=4386 cyc=339585 fps=29 crc=0xEBC79F04 V8_EXACT=PASS
+[BENCH WASM3-MIT] rc=0 px=4386 compile_cyc=1309646 exec_cyc=9219975 fps=1.0 hw_vs_wasm3=14.5x heap_peak=83328 crc=0xEBC79F04 V8_EXACT=PASS
+[BENCH WASM-SW] px=4386 cyc=19025293 fps=0.5 crc=0xEBC79F04 V8_EXACT=PASS
+[SCENE OCTA] px=2608 cyc=426172 crc=0x39F9ABC0 V8_EXACT=PASS
 
 ====================================================================
  VLEN=128 VPU BENCHMARK (MCU_VPU_128: RVV SUBSET & WASM v128)
 ====================================================================
-[VPUBENCH NATIVE-RVV128] sum=0x79AE3800 crc=0x0D0588FC cyc=177873 V8_EXACT=PASS
-[VPUBENCH NATIVE-SCALAR] sum=0x79AE3800 crc=0x0D0588FC cyc=47527 rvv_speedup=0.26x V8_EXACT=PASS
-[VPUBENCH CHIM-WASM-V128] cause=27 sum=0x79AE3800 crc=0x0D0588FC cyc=571280 V8_EXACT=PASS
-[VPUBENCH CHIM-WASM-SCA ] cause=27 sum=0x79AE3800 crc=0x0D0588FC cyc=92889 v128_speedup=0.16x V8_EXACT=PASS
-[VPUBENCH WASM3-MIT     ] rc=0 sum=0x79AE3800 crc=0x0D0588FC cyc=1419737 v128_vs_wasm3=2.48x V8_EXACT=PASS
-[VPUBENCH V128-OPS-TEST ] cause=27 digest=0xFFF4F54A exp=0xFFF4F54A cyc=4133 V8_EXACT=PASS
+[VPUBENCH NATIVE-RVV128] sum=0x79AE3800 crc=0x0D0588FC cyc=199193 V8_EXACT=PASS
+[VPUBENCH NATIVE-SCALAR] sum=0x79AE3800 crc=0x0D0588FC cyc=49664 rvv_speedup=0.24x V8_EXACT=PASS
+[VPUBENCH CHIM-WASM-V128] cause=27 sum=0x79AE3800 crc=0x0D0588FC cyc=611266 V8_EXACT=PASS
+[VPUBENCH CHIM-WASM-SCA ] cause=27 sum=0x79AE3800 crc=0x0D0588FC cyc=93675 v128_speedup=0.15x V8_EXACT=PASS
+[VPUBENCH WASM3-MIT     ] rc=0 sum=0x79AE3800 crc=0x0D0588FC cyc=1503584 v128_vs_wasm3=2.45x V8_EXACT=PASS
+[VPUBENCH V128-OPS-TEST ] cause=27 digest=0xFFF4F54A exp=0xFFF4F54A cyc=2493 V8_EXACT=PASS
 ====================================================================
 
 ====================================================================
  MULTI-ISA PROOF (R01 == 0): ARM THUMB-2 LIVE PACK HOT-SWAP ON SILICON
 ====================================================================
 [THUMB2 PACK_SWAP] rc=0 state=3 hash=0xFBF78DEF PASS
-[MULTI_ISA_ROW] kernel=fib25 engine=native_rv64 res=0x00012511 exp=0x00012511 cyc=2676 status=PASS
-[MULTI_ISA_ROW] kernel=fib25 engine=chimera_thumb2_hw res=0x00012511 exp=0x00012511 cyc=29852 status=PASS
+[MULTI_ISA_ROW] kernel=fib25 engine=native_rv64 res=0x00012511 exp=0x00012511 cyc=4478 status=PASS
+[MULTI_ISA_ROW] kernel=fib25 engine=chimera_thumb2_hw res=0x00012511 exp=0x00012511 cyc=6379 status=PASS
 [MULTI_ISA_ROW] kernel=dot64 engine=native_rv64 res=0x001A93E0 exp=0x001A93E0 cyc=1305 status=PASS
-[MULTI_ISA_ROW] kernel=dot64 engine=chimera_thumb2_hw res=0x001A93E0 exp=0x001A93E0 cyc=2469 status=PASS
-[MULTI_ISA_ROW] kernel=crc32c engine=native_rv64 res=0x0D505D78 exp=0x0D505D78 cyc=14712 status=PASS
-[MULTI_ISA_ROW] kernel=crc32c engine=chimera_thumb2_hw res=0x0D505D78 exp=0x0D505D78 cyc=22909 status=PASS
-[MULTI_ISA_ROW] kernel=bsort32 engine=native_rv64 res=0x00004713 exp=0x00004713 cyc=7568 status=PASS
-[MULTI_ISA_ROW] kernel=bsort32 engine=chimera_thumb2_hw res=0x00004713 exp=0x00004713 cyc=10596 status=PASS
+[MULTI_ISA_ROW] kernel=dot64 engine=chimera_thumb2_hw res=0x001A93E0 exp=0x001A93E0 cyc=2425 status=PASS
+[MULTI_ISA_ROW] kernel=crc32c engine=native_rv64 res=0x0D505D78 exp=0x0D505D78 cyc=19965 status=PASS
+[MULTI_ISA_ROW] kernel=crc32c engine=chimera_thumb2_hw res=0x0D505D78 exp=0x0D505D78 cyc=26131 status=PASS
+[MULTI_ISA_ROW] kernel=bsort32 engine=native_rv64 res=0x00004713 exp=0x00004713 cyc=8637 status=PASS
+[MULTI_ISA_ROW] kernel=bsort32 engine=chimera_thumb2_hw res=0x00004713 exp=0x00004713 cyc=9917 status=PASS
 [THUMB2->WASM SWAP] pack_ok=1 post_3d_crc=0xEBC79F04 canary_corrupt=0 V8_EXACT=PASS
 [THUMB2 SUMMARY] MULTI_ISA_HOTSWAP PASS
 ====================================================================
 [READY] RTOS_LIVE_DEMO_RUNNING
-[VPUTEST] misa=0x8000000000001107 f1_vmerge=1 f2_mask_bus=1 (dw0=0,dw5=2,dr0=0,dr5=2) f3_vstart=1 f4_vill=1 f5_vfp32_fma=1 f6_vfp16=1 PASS
+
+### CMD: stats
+=== TANG CONSOLE 138K v4 MINI-MOSAIC RV + FREERTOS STATS ===
+MODE=0 PACK=wasm SCENE=0 FRAMES=7 FPS=16 CRC=0x39F9ABC0
+CYC_HW=635737 CYC_NAT=339585 CYC_WASM3=9219975 CYC_SW=19025293
+VPU_OPS=16502 VPU_RVV=199193 VPU_V128=611266 VPU_WSCA=93675 VPU_WASM3=1503584
+FREERTOS_TICKS=5749 FREE_HEAP=1491888 GUEST_PREEMPT=555
+ISR_JITTER_CYC min=230 avg=268 max=24784
+BPU_PREDS=12231240 BPU_MISPREDS=463356 BPU_ACC=96.2%
+TRAPS=0 CANARY_CORRUPT=0 CSTACK_OPS=152065 OOB_TRAPS=0
+NANO_FE ACTIVE=1 HASH=0x408B784D EPOCH=5 COLD_MISS=9962 HW_CSTACK_OPS=17 OOB_TRAPS=0 NATIVE_BYPASS=1 WARM_CLKEN=0
+PWR_STAT WARM_CLKEN=0 VPU_FP_CLKEN=1 SRAM_SLEEP=1 DTCM_EN=0 FS=1 VS=3 FP_OPS=6118 FP_DUAL2=43 FP_DUAL_MIX=2573
+UOC_HITS=6097758 UOC_MISS=9962 UOC_PCT=99% USB_CFG=0 USB_ADDR=0
+L0_2K=ON L0_HITS=5154629 L0_MISS=290517 L0_HIT_PCT=94% L0_INVS=3510 L0_SCRUBS=187188
+L2_64K=ON L2_LAT=5 L2_HITS=2372910 L2_MISS=81283 L2_PCT=96% L2_WB=66704 L2_WTXNS=2479876 DDR_RD=81295 DDR_WR=66724 DDR3_REAL=1 CALIB=1
+XIP_BOOT=1 XIP_BASE=0x20600000 XIP_CRC_OK=1 ICACHE_KB=32 ICACHE_HITS=30949462 ICACHE_MISSES=73913 ICACHE_PCT=99.7%
+XIP_CACHE_KB=32 XIP_CACHE_HITS=163530 XIP_CACHE_MISSES=1269 XIP_CACHE_PCT=99.2% XIP_PREF_ISSUED=11254 XIP_PREF_HITS=10476
+AXI4_SMART_HUB_TXNS=4762033 HUB_ERRS=0 HUB_TIMEOUT=0
+LCD_OFF col=2 row=1 bgr=0
+BOOT_CHECK MISA=0x8000000000001127 JEDEC=0xEF4017 RV64A=1 ZABHA_ZACAS=1 UNAL=1 RVV=1 VPU_AUDIT=1 FPU_AUDIT=1 DTCM_OK=1 R16=1 PIPE6=1 DDR3=1 DDR3_1M=1 L2COH=1 THUMB2=1 GBA_THUMB=1 CLK_HZ=10000000
+
+### CMD: vputest
+[OK] vputest queued
+[VPUTEST] misa=0x8000000000001127 f1_vmerge=1 f2_mask_bus=1 (dw0=0,dw5=2,dr0=0,dr5=2) f3_vstart=1 f4_vill=1 f5_vfp32_fma=1 f6_vfp16=1 f7_scalar_f=1 f8_zfh_bf16=1 f9_disagg_fp=1 f10_wasm_f32=1 PASS
+[FPUTEST_BENCH] dep32_cyc=140 dual32_cyc=38 dual_gain=3.68x nb_div_cyc=49 fp_dual2=20 fp_dual_mix=5 fir_soft_cyc=107118 fir_hw_cyc=3407 fir_speedup=31.4x wasm_f32_cyc=6953 wasm_f32_bits=0x40EB78B4 PASS
 
 ### CMD: bench
 [OK] bench queued
-[BENCH WASM-HW] cause=27 px=4386 cyc=619520 fps=20 crc=0xEBC79F04 V8_EXACT=PASS
-[BENCH RV64IMAC] px=4386 cyc=328665 fps=38 crc=0xEBC79F04 V8_EXACT=PASS
-[BENCH WASM3-MIT] rc=0 px=4386 compile_cyc=1160947 exec_cyc=8741950 fps=1.4 hw_vs_wasm3=14.1x heap_peak=83328 crc=0xEBC79F04 V8_EXACT=PASS
-[BENCH WASM-SW] px=4386 cyc=18050609 fps=0.6 crc=0xEBC79F04 V8_EXACT=PASS
-[SCENE OCTA] px=2608 cyc=414044 crc=0x39F9ABC0 V8_EXACT=PASS
+[BENCH WASM-HW] cause=27 px=4386 cyc=652471 fps=15 crc=0xEBC79F04 V8_EXACT=PASS
+[BENCH RV64IMAC] px=4386 cyc=342013 fps=29 crc=0xEBC79F04 V8_EXACT=PASS
+[BENCH WASM3-MIT] rc=0 px=4386 compile_cyc=1290322 exec_cyc=9213352 fps=1.0 hw_vs_wasm3=14.1x heap_peak=83328 crc=0xEBC79F04 V8_EXACT=PASS
+[BENCH WASM-SW] px=4386 cyc=19055318 fps=0.5 crc=0xEBC79F04 V8_EXACT=PASS
+[SCENE OCTA] px=2608 cyc=423934 crc=0x39F9ABC0 V8_EXACT=PASS
 
 ### CMD: vpubench
 [OK] vpubench queued
@@ -67,12 +95,12 @@ BOOT_CHECK MISA=0x8000000000001107 JEDEC=0xEF4017 RV64A=1 ZABHA_ZACAS=1 UNAL=1 R
 ====================================================================
  VLEN=128 VPU BENCHMARK (MCU_VPU_128: RVV SUBSET & WASM v128)
 ====================================================================
-[VPUBENCH NATIVE-RVV128] sum=0x79AE3800 crc=0x0D0588FC cyc=178303 V8_EXACT=PASS
-[VPUBENCH NATIVE-SCALAR] sum=0x79AE3800 crc=0x0D0588FC cyc=47510 rvv_speedup=0.26x V8_EXACT=PASS
-[VPUBENCH CHIM-WASM-V128] cause=27 sum=0x79AE3800 crc=0x0D0588FC cyc=571326 V8_EXACT=PASS
-[VPUBENCH CHIM-WASM-SCA ] cause=27 sum=0x79AE3800 crc=0x0D0588FC cyc=92956 v128_speedup=0.16x V8_EXACT=PASS
-[VPUBENCH WASM3-MIT     ] rc=0 sum=0x79AE3800 crc=0x0D0588FC cyc=1423214 v128_vs_wasm3=2.49x V8_EXACT=PASS
-[VPUBENCH V128-OPS-TEST ] cause=27 digest=0xFFF4F54A exp=0xFFF4F54A cyc=5117 V8_EXACT=PASS
+[VPUBENCH NATIVE-RVV128] sum=0x79AE3800 crc=0x0D0588FC cyc=201551 V8_EXACT=PASS
+[VPUBENCH NATIVE-SCALAR] sum=0x79AE3800 crc=0x0D0588FC cyc=49628 rvv_speedup=0.24x V8_EXACT=PASS
+[VPUBENCH CHIM-WASM-V128] cause=27 sum=0x79AE3800 crc=0x0D0588FC cyc=610263 V8_EXACT=PASS
+[VPUBENCH CHIM-WASM-SCA ] cause=27 sum=0x79AE3800 crc=0x0D0588FC cyc=93718 v128_speedup=0.15x V8_EXACT=PASS
+[VPUBENCH WASM3-MIT     ] rc=0 sum=0x79AE3800 crc=0x0D0588FC cyc=1504216 v128_vs_wasm3=2.46x V8_EXACT=PASS
+[VPUBENCH V128-OPS-TEST ] cause=27 digest=0xFFF4F54A exp=0xFFF4F54A cyc=2534 V8_EXACT=PASS
 ====================================================================
 
 ### CMD: thumb2bench
@@ -82,14 +110,14 @@ BOOT_CHECK MISA=0x8000000000001107 JEDEC=0xEF4017 RV64A=1 ZABHA_ZACAS=1 UNAL=1 R
  MULTI-ISA PROOF (R01 == 0): ARM THUMB-2 LIVE PACK HOT-SWAP ON SILICON
 ====================================================================
 [THUMB2 PACK_SWAP] rc=0 state=3 hash=0xFBF78DEF PASS
-[MULTI_ISA_ROW] kernel=fib25 engine=native_rv64 res=0x00012511 exp=0x00012511 cyc=4516 status=PASS
-[MULTI_ISA_ROW] kernel=fib25 engine=chimera_thumb2_hw res=0x00012511 exp=0x00012511 cyc=4423 status=PASS
+[MULTI_ISA_ROW] kernel=fib25 engine=native_rv64 res=0x00012511 exp=0x00012511 cyc=4499 status=PASS
+[MULTI_ISA_ROW] kernel=fib25 engine=chimera_thumb2_hw res=0x00012511 exp=0x00012511 cyc=13130 status=PASS
 [MULTI_ISA_ROW] kernel=dot64 engine=native_rv64 res=0x001A93E0 exp=0x001A93E0 cyc=1305 status=PASS
-[MULTI_ISA_ROW] kernel=dot64 engine=chimera_thumb2_hw res=0x001A93E0 exp=0x001A93E0 cyc=2468 status=PASS
-[MULTI_ISA_ROW] kernel=crc32c engine=native_rv64 res=0x0D505D78 exp=0x0D505D78 cyc=15769 status=PASS
-[MULTI_ISA_ROW] kernel=crc32c engine=chimera_thumb2_hw res=0x0D505D78 exp=0x0D505D78 cyc=24287 status=PASS
-[MULTI_ISA_ROW] kernel=bsort32 engine=native_rv64 res=0x00004713 exp=0x00004713 cyc=8774 status=PASS
-[MULTI_ISA_ROW] kernel=bsort32 engine=chimera_thumb2_hw res=0x00004713 exp=0x00004713 cyc=10632 status=PASS
+[MULTI_ISA_ROW] kernel=dot64 engine=chimera_thumb2_hw res=0x001A93E0 exp=0x001A93E0 cyc=2447 status=PASS
+[MULTI_ISA_ROW] kernel=crc32c engine=native_rv64 res=0x0D505D78 exp=0x0D505D78 cyc=19118 status=PASS
+[MULTI_ISA_ROW] kernel=crc32c engine=chimera_thumb2_hw res=0x0D505D78 exp=0x0D505D78 cyc=22784 status=PASS
+[MULTI_ISA_ROW] kernel=bsort32 engine=native_rv64 res=0x00004713 exp=0x00004713 cyc=8019 status=PASS
+[MULTI_ISA_ROW] kernel=bsort32 engine=chimera_thumb2_hw res=0x00004713 exp=0x00004713 cyc=9939 status=PASS
 [THUMB2->WASM SWAP] pack_ok=1 post_3d_crc=0xEBC79F04 canary_corrupt=0 V8_EXACT=PASS
 [THUMB2 SUMMARY] MULTI_ISA_HOTSWAP PASS
 ====================================================================
@@ -100,18 +128,18 @@ BOOT_CHECK MISA=0x8000000000001107 JEDEC=0xEF4017 RV64A=1 ZABHA_ZACAS=1 UNAL=1 R
 ====================================================================
  STANDARD CROSS-ISA BENCHMARKS: COREMARK 1.0 & DHRYSTONE 2.2 (L2_LAT=5)
 ====================================================================
-[CMBENCH_ROW] bench=coremark engine=native_l0_on l0=1 l2=1 l2lat=5 sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A compile_cyc=0 exec_cyc=1474990 minstret=1653587 ipc_x1000=1121 score_x1000=3389 l0_hits=269846 l0_miss=528 l2_hits=71133 l2_miss=6 l2_wb=6 ddr_rd=6 ddr_wr=6 bpu_preds=289270 bpu_mispreds=8295 uoc_hits=0 uoc_miss=0 xip_hits=2930 xip_miss=0 xip_pref_iss=0 xip_pref_hits=0 heap_peak=0 status=PASS
-[CMBENCH_ROW] bench=coremark engine=native_l0_off l0=0 l2=1 l2lat=5 sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A compile_cyc=0 exec_cyc=4400687 minstret=1653587 ipc_x1000=375 score_x1000=1136 l0_hits=0 l0_miss=0 l2_hits=334731 l2_miss=5 l2_wb=5 ddr_rd=5 ddr_wr=5 bpu_preds=289381 bpu_mispreds=8066 uoc_hits=0 uoc_miss=0 xip_hits=2929 xip_miss=0 xip_pref_iss=0 xip_pref_hits=0 heap_peak=0 status=PASS
-[CMBENCH_ROW] bench=coremark engine=native_w1_rv64imacb_o3 l0=1 l2=1 l2lat=5 sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A compile_cyc=0 exec_cyc=1172798 minstret=1323641 ipc_x1000=1128 score_x1000=4263 l0_hits=256889 l0_miss=360 l2_hits=53465 l2_miss=1 l2_wb=1 ddr_rd=1 ddr_wr=1 bpu_preds=254368 bpu_mispreds=11075 uoc_hits=0 uoc_miss=0 xip_hits=84 xip_miss=6 xip_pref_iss=35 xip_pref_hits=31 heap_peak=0 status=PASS
-[CMBENCH_ROW] bench=coremark engine=wasm3_mit l0=1 l2=1 l2lat=5 sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A compile_cyc=9068266 exec_cyc=11783192 minstret=8987437 ipc_x1000=762 score_x1000=84 l0_hits=2020289 l0_miss=237113 l2_hits=974051 l2_miss=5237 l2_wb=1510 ddr_rd=5237 ddr_wr=1510 bpu_preds=1318648 bpu_mispreds=125343 uoc_hits=0 uoc_miss=0 xip_hits=17139 xip_miss=116 xip_pref_iss=225 xip_pref_hits=150 heap_peak=181584 status=PASS
-[CMBENCH_ROW] bench=coremark engine=chimera_wasm_hw l0=1 l2=1 l2lat=5 sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A compile_cyc=937075 exec_cyc=1153544 minstret=883432 ipc_x1000=765 score_x1000=866 l0_hits=64085 l0_miss=1464 l2_hits=42454 l2_miss=750 l2_wb=663 ddr_rd=750 ddr_wr=663 bpu_preds=61747 bpu_mispreds=3167 uoc_hits=815808 uoc_miss=7858 xip_hits=397 xip_miss=7 xip_pref_iss=13 xip_pref_hits=8 heap_peak=0 status=PASS
-[CMBENCH_ROW] bench=coremark engine=chimera_thumb2_hw l0=1 l2=1 l2lat=5 sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A compile_cyc=0 exec_cyc=812996 minstret=459828 ipc_x1000=565 score_x1000=1230 l0_hits=95243 l0_miss=1614 l2_hits=38139 l2_miss=181 l2_wb=88 ddr_rd=181 ddr_wr=88 bpu_preds=81250 bpu_mispreds=7835 uoc_hits=421403 uoc_miss=7002 xip_hits=284 xip_miss=3 xip_pref_iss=6 xip_pref_hits=3 heap_peak=0 status=PASS
-[CMBENCH_ROW] bench=dhrystone engine=native_l0_on l0=1 l2=1 l2lat=5 sig=0x6B705F33111484FF exp=0x6B705F33111484FF compile_cyc=0 exec_cyc=315345 minstret=294891 ipc_x1000=935 score_x1000=1082 l0_hits=37774 l0_miss=629 l2_hits=33040 l2_miss=0 l2_wb=0 ddr_rd=0 ddr_wr=0 bpu_preds=61233 bpu_mispreds=37 uoc_hits=0 uoc_miss=0 xip_hits=6607 xip_miss=0 xip_pref_iss=0 xip_pref_hits=1 heap_peak=0 status=PASS
-[CMBENCH_ROW] bench=dhrystone engine=native_l0_off l0=0 l2=1 l2lat=5 sig=0x6B705F33111484FF exp=0x6B705F33111484FF compile_cyc=0 exec_cyc=709562 minstret=294891 ipc_x1000=415 score_x1000=481 l0_hits=0 l0_miss=0 l2_hits=69615 l2_miss=0 l2_wb=0 ddr_rd=0 ddr_wr=0 bpu_preds=61233 bpu_mispreds=30 uoc_hits=0 uoc_miss=0 xip_hits=6606 xip_miss=0 xip_pref_iss=0 xip_pref_hits=0 heap_peak=0 status=PASS
-[CMBENCH_ROW] bench=dhrystone engine=native_w1_rv64imacb_o3 l0=1 l2=1 l2lat=5 sig=0x6B705F33111484FF exp=0x6B705F33111484FF compile_cyc=0 exec_cyc=305305 minstret=293691 ipc_x1000=961 score_x1000=1118 l0_hits=37778 l0_miss=625 l2_hits=32435 l2_miss=0 l2_wb=0 ddr_rd=0 ddr_wr=0 bpu_preds=60633 bpu_mispreds=23 uoc_hits=0 uoc_miss=0 xip_hits=6603 xip_miss=0 xip_pref_iss=0 xip_pref_hits=0 heap_peak=0 status=PASS
-[CMBENCH_ROW] bench=dhrystone engine=wasm3_mit l0=1 l2=1 l2lat=5 sig=0x6B705F33111484FF exp=0x6B705F33111484FF compile_cyc=4154074 exec_cyc=5645074 minstret=3906950 ipc_x1000=692 score_x1000=20 l0_hits=876021 l0_miss=113492 l2_hits=506463 l2_miss=4924 l2_wb=2120 ddr_rd=4924 ddr_wr=2120 bpu_preds=585350 bpu_mispreds=56340 uoc_hits=0 uoc_miss=0 xip_hits=22966 xip_miss=79 xip_pref_iss=155 xip_pref_hits=98 heap_peak=122320 status=PASS
-[CMBENCH_ROW] bench=dhrystone engine=chimera_wasm_hw l0=1 l2=1 l2lat=5 sig=0x6B705F33111484FF exp=0x6B705F33111484FF compile_cyc=442432 exec_cyc=439208 minstret=296850 ipc_x1000=675 score_x1000=259 l0_hits=24809 l0_miss=847 l2_hits=24077 l2_miss=283 l2_wb=267 ddr_rd=283 ddr_wr=267 bpu_preds=20004 bpu_mispreds=498 uoc_hits=268964 uoc_miss=4284 xip_hits=158 xip_miss=8 xip_pref_iss=13 xip_pref_hits=8 heap_peak=0 status=PASS
-[CMBENCH_ROW] bench=dhrystone engine=chimera_thumb2_hw l0=1 l2=1 l2lat=5 sig=0x6B705F33111484FF exp=0x6B705F33111484FF compile_cyc=0 exec_cyc=528225 minstret=313082 ipc_x1000=592 score_x1000=215 l0_hits=62335 l0_miss=2705 l2_hits=36437 l2_miss=44 l2_wb=27 ddr_rd=44 ddr_wr=27 bpu_preds=32174 bpu_mispreds=1089 uoc_hits=282825 uoc_miss=1058 xip_hits=209 xip_miss=1 xip_pref_iss=2 xip_pref_hits=0 heap_peak=0 status=PASS
+[CMBENCH_ROW] bench=coremark engine=native_l0_on l0=1 l2=1 l2lat=5 sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A compile_cyc=0 exec_cyc=1473452 minstret=1647451 ipc_x1000=1118 score_x1000=3393 l0_hits=269910 l0_miss=464 l2_hits=71068 l2_miss=5 l2_wb=5 ddr_rd=5 ddr_wr=5 bpu_preds=289141 bpu_mispreds=8092 uoc_hits=0 uoc_miss=0 xip_hits=2920 xip_miss=1 xip_pref_iss=0 xip_pref_hits=0 heap_peak=0 status=PASS
+[CMBENCH_ROW] bench=coremark engine=native_l0_off l0=0 l2=1 l2lat=5 sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A compile_cyc=0 exec_cyc=4377314 minstret=1647560 ipc_x1000=376 score_x1000=1142 l0_hits=0 l0_miss=0 l2_hits=334729 l2_miss=6 l2_wb=6 ddr_rd=6 ddr_wr=6 bpu_preds=289250 bpu_mispreds=8289 uoc_hits=0 uoc_miss=0 xip_hits=2920 xip_miss=0 xip_pref_iss=0 xip_pref_hits=0 heap_peak=0 status=PASS
+[CMBENCH_ROW] bench=coremark engine=native_w1_rv64imacb_o3 l0=1 l2=1 l2lat=5 sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A compile_cyc=0 exec_cyc=1167401 minstret=1314782 ipc_x1000=1126 score_x1000=4283 l0_hits=256860 l0_miss=389 l2_hits=53493 l2_miss=3 l2_wb=3 ddr_rd=3 ddr_wr=3 bpu_preds=254348 bpu_mispreds=10928 uoc_hits=0 uoc_miss=0 xip_hits=89 xip_miss=2 xip_pref_iss=26 xip_pref_hits=27 heap_peak=0 status=PASS
+[CMBENCH_ROW] bench=coremark engine=wasm3_mit l0=1 l2=1 l2lat=5 sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A compile_cyc=9118167 exec_cyc=12477990 minstret=8981530 ipc_x1000=719 score_x1000=80 l0_hits=2047170 l0_miss=245672 l2_hits=1017332 l2_miss=5341 l2_wb=1561 ddr_rd=5341 ddr_wr=1561 bpu_preds=1346160 bpu_mispreds=124701 uoc_hits=0 uoc_miss=0 xip_hits=18150 xip_miss=117 xip_pref_iss=225 xip_pref_hits=154 heap_peak=181584 status=PASS
+[CMBENCH_ROW] bench=coremark engine=chimera_wasm_hw l0=1 l2=1 l2lat=5 sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A compile_cyc=960176 exec_cyc=1177720 minstret=900989 ipc_x1000=765 score_x1000=849 l0_hits=66903 l0_miss=1675 l2_hits=45307 l2_miss=564 l2_wb=478 ddr_rd=564 ddr_wr=478 bpu_preds=64080 bpu_mispreds=3219 uoc_hits=815865 uoc_miss=7858 xip_hits=504 xip_miss=5 xip_pref_iss=11 xip_pref_hits=7 heap_peak=0 status=PASS
+[CMBENCH_ROW] bench=coremark engine=chimera_thumb2_hw l0=1 l2=1 l2lat=5 sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A compile_cyc=0 exec_cyc=846652 minstret=473419 ipc_x1000=559 score_x1000=1181 l0_hits=97284 l0_miss=1909 l2_hits=40352 l2_miss=179 l2_wb=90 ddr_rd=179 ddr_wr=90 bpu_preds=82979 bpu_mispreds=7848 uoc_hits=421396 uoc_miss=7000 xip_hits=378 xip_miss=4 xip_pref_iss=6 xip_pref_hits=3 heap_peak=0 status=PASS
+[CMBENCH_ROW] bench=dhrystone engine=native_l0_on l0=1 l2=1 l2lat=5 sig=0x6B705F33111484FF exp=0x6B705F33111484FF compile_cyc=0 exec_cyc=315009 minstret=294291 ipc_x1000=934 score_x1000=1084 l0_hits=37776 l0_miss=627 l2_hits=33039 l2_miss=0 l2_wb=0 ddr_rd=0 ddr_wr=0 bpu_preds=61233 bpu_mispreds=52 uoc_hits=0 uoc_miss=0 xip_hits=6600 xip_miss=0 xip_pref_iss=0 xip_pref_hits=0 heap_peak=0 status=PASS
+[CMBENCH_ROW] bench=dhrystone engine=native_l0_off l0=0 l2=1 l2lat=5 sig=0x6B705F33111484FF exp=0x6B705F33111484FF compile_cyc=0 exec_cyc=709555 minstret=294291 ipc_x1000=414 score_x1000=481 l0_hits=0 l0_miss=0 l2_hits=69614 l2_miss=0 l2_wb=0 ddr_rd=0 ddr_wr=0 bpu_preds=61233 bpu_mispreds=37 uoc_hits=0 uoc_miss=0 xip_hits=6600 xip_miss=0 xip_pref_iss=0 xip_pref_hits=0 heap_peak=0 status=PASS
+[CMBENCH_ROW] bench=dhrystone engine=native_w1_rv64imacb_o3 l0=1 l2=1 l2lat=5 sig=0x6B705F33111484FF exp=0x6B705F33111484FF compile_cyc=0 exec_cyc=305341 minstret=293691 ipc_x1000=961 score_x1000=1118 l0_hits=37778 l0_miss=625 l2_hits=32435 l2_miss=0 l2_wb=0 ddr_rd=0 ddr_wr=0 bpu_preds=60633 bpu_mispreds=37 uoc_hits=0 uoc_miss=0 xip_hits=6600 xip_miss=0 xip_pref_iss=0 xip_pref_hits=0 heap_peak=0 status=PASS
+[CMBENCH_ROW] bench=dhrystone engine=wasm3_mit l0=1 l2=1 l2lat=5 sig=0x6B705F33111484FF exp=0x6B705F33111484FF compile_cyc=4059544 exec_cyc=5940223 minstret=3934368 ipc_x1000=662 score_x1000=19 l0_hits=889819 l0_miss=116039 l2_hits=522738 l2_miss=4930 l2_wb=2126 ddr_rd=4930 ddr_wr=2126 bpu_preds=598140 bpu_mispreds=55498 uoc_hits=0 uoc_miss=0 xip_hits=18444 xip_miss=75 xip_pref_iss=154 xip_pref_hits=102 heap_peak=122320 status=PASS
+[CMBENCH_ROW] bench=dhrystone engine=chimera_wasm_hw l0=1 l2=1 l2lat=5 sig=0x6B705F33111484FF exp=0x6B705F33111484FF compile_cyc=469923 exec_cyc=437891 minstret=302603 ipc_x1000=691 score_x1000=259 l0_hits=25844 l0_miss=819 l2_hits=25018 l2_miss=201 l2_wb=196 ddr_rd=201 ddr_wr=196 bpu_preds=20771 bpu_mispreds=506 uoc_hits=268959 uoc_miss=4284 xip_hits=193 xip_miss=5 xip_pref_iss=10 xip_pref_hits=7 heap_peak=0 status=PASS
+[CMBENCH_ROW] bench=dhrystone engine=chimera_thumb2_hw l0=1 l2=1 l2lat=5 sig=0x6B705F33111484FF exp=0x6B705F33111484FF compile_cyc=0 exec_cyc=544016 minstret=321047 ipc_x1000=590 score_x1000=209 l0_hits=63422 l0_miss=3001 l2_hits=36711 l2_miss=48 l2_wb=33 ddr_rd=48 ddr_wr=33 bpu_preds=33231 bpu_mispreds=998 uoc_hits=282822 uoc_miss=1058 xip_hits=327 xip_miss=2 xip_pref_iss=3 xip_pref_hits=2 heap_peak=0 status=PASS
 [CMBENCH SUMMARY] ALL_4WAY_BITEXACT PASS
 ====================================================================
 
@@ -121,80 +149,80 @@ BOOT_CHECK MISA=0x8000000000001107 JEDEC=0xEF4017 RV64A=1 ZABHA_ZACAS=1 UNAL=1 R
 ====================================================================
  REAL 4-COMBO CACHE-STRESS SUITE (2KiB L0 vs 64KiB 5-CYC L2 vs DDR3)
 ====================================================================
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=512 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=251669 cyc_per_op_x100=1536 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=512 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=18442 cyc_per_op_x100=112 l0_hits=16384 l0_miss=1 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=1 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=512 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=198663 cyc_per_op_x100=1212 l0_hits=0 l0_miss=0 l2_hits=16385 l2_miss=0 l2_wb=0 l2_words=16385 ddr_rd=0 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=512 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=18439 cyc_per_op_x100=112 l0_hits=16384 l0_miss=1 l2_hits=1 l2_miss=0 l2_wb=0 l2_words=1 ddr_rd=0 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1024 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=251666 cyc_per_op_x100=1536 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1024 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=18439 cyc_per_op_x100=112 l0_hits=16384 l0_miss=1 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=1 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1024 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=198663 cyc_per_op_x100=1212 l0_hits=0 l0_miss=0 l2_hits=16385 l2_miss=0 l2_wb=0 l2_words=16385 ddr_rd=0 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1024 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=18439 cyc_per_op_x100=112 l0_hits=16384 l0_miss=1 l2_hits=1 l2_miss=0 l2_wb=0 l2_words=1 ddr_rd=0 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1536 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=251670 cyc_per_op_x100=1536 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1536 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=18442 cyc_per_op_x100=112 l0_hits=16384 l0_miss=1 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=1 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1536 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=198666 cyc_per_op_x100=1212 l0_hits=0 l0_miss=0 l2_hits=16385 l2_miss=0 l2_wb=0 l2_words=16385 ddr_rd=0 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1536 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=18442 cyc_per_op_x100=112 l0_hits=16384 l0_miss=1 l2_hits=1 l2_miss=0 l2_wb=0 l2_words=1 ddr_rd=0 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=2048 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=251671 cyc_per_op_x100=1536 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=2048 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=18442 cyc_per_op_x100=112 l0_hits=16384 l0_miss=1 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=1 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=2048 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=198663 cyc_per_op_x100=1212 l0_hits=0 l0_miss=0 l2_hits=16385 l2_miss=0 l2_wb=0 l2_words=16385 ddr_rd=0 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=2048 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=18439 cyc_per_op_x100=112 l0_hits=16384 l0_miss=1 l2_hits=1 l2_miss=0 l2_wb=0 l2_words=1 ddr_rd=0 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=3072 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=251666 cyc_per_op_x100=1536 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=3072 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=251666 cyc_per_op_x100=1536 l0_hits=0 l0_miss=16385 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=3072 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=198663 cyc_per_op_x100=1212 l0_hits=0 l0_miss=0 l2_hits=16385 l2_miss=0 l2_wb=0 l2_words=16385 ddr_rd=0 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=3072 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=198663 cyc_per_op_x100=1212 l0_hits=0 l0_miss=16385 l2_hits=16385 l2_miss=0 l2_wb=0 l2_words=16385 ddr_rd=0 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=4096 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=251670 cyc_per_op_x100=1536 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=4096 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=251670 cyc_per_op_x100=1536 l0_hits=0 l0_miss=16385 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=4096 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=198666 cyc_per_op_x100=1212 l0_hits=0 l0_miss=0 l2_hits=16385 l2_miss=0 l2_wb=0 l2_words=16385 ddr_rd=0 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=4096 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=198666 cyc_per_op_x100=1212 l0_hits=0 l0_miss=16385 l2_hits=16385 l2_miss=0 l2_wb=0 l2_words=16385 ddr_rd=0 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=8192 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=262152 cyc_per_op_x100=1600 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=8192 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=262147 cyc_per_op_x100=1600 l0_hits=0 l0_miss=16385 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=8192 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=198666 cyc_per_op_x100=1212 l0_hits=0 l0_miss=0 l2_hits=16385 l2_miss=0 l2_wb=0 l2_words=16385 ddr_rd=0 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=8192 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=198663 cyc_per_op_x100=1212 l0_hits=0 l0_miss=16385 l2_hits=16385 l2_miss=0 l2_wb=0 l2_words=16385 ddr_rd=0 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=16384 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=264673 cyc_per_op_x100=1615 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=16384 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=264674 cyc_per_op_x100=1615 l0_hits=0 l0_miss=16385 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=16384 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=198743 cyc_per_op_x100=1213 l0_hits=0 l0_miss=0 l2_hits=16375 l2_miss=10 l2_wb=6 l2_words=16385 ddr_rd=10 ddr_wr=6
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=16384 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=198674 cyc_per_op_x100=1212 l0_hits=0 l0_miss=16385 l2_hits=16383 l2_miss=2 l2_wb=1 l2_words=16385 ddr_rd=2 ddr_wr=1
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=32768 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=264674 cyc_per_op_x100=1615 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=32768 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=264671 cyc_per_op_x100=1615 l0_hits=0 l0_miss=16385 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=32768 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=198737 cyc_per_op_x100=1212 l0_hits=0 l0_miss=0 l2_hits=16375 l2_miss=10 l2_wb=5 l2_words=16385 ddr_rd=10 ddr_wr=5
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=32768 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=198716 cyc_per_op_x100=1212 l0_hits=0 l0_miss=16385 l2_hits=16378 l2_miss=7 l2_wb=4 l2_words=16385 ddr_rd=7 ddr_wr=4
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=65536 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=264674 cyc_per_op_x100=1615 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=65536 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=264674 cyc_per_op_x100=1615 l0_hits=0 l0_miss=16385 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=65536 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=198742 cyc_per_op_x100=1213 l0_hits=0 l0_miss=0 l2_hits=16375 l2_miss=10 l2_wb=6 l2_words=16385 ddr_rd=10 ddr_wr=6
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=65536 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=198695 cyc_per_op_x100=1212 l0_hits=0 l0_miss=16385 l2_hits=16380 l2_miss=5 l2_wb=2 l2_words=16385 ddr_rd=5 ddr_wr=2
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=131072 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=264673 cyc_per_op_x100=1615 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=131072 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=264673 cyc_per_op_x100=1615 l0_hits=0 l0_miss=16385 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=131072 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=280957 cyc_per_op_x100=1714 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=16385 l2_wb=5 l2_words=16385 ddr_rd=16385 ddr_wr=5
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=131072 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=280926 cyc_per_op_x100=1714 l0_hits=0 l0_miss=16385 l2_hits=0 l2_miss=16385 l2_wb=3 l2_words=16385 ddr_rd=16385 ddr_wr=3
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=262144 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=264673 cyc_per_op_x100=1615 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=262144 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=264673 cyc_per_op_x100=1615 l0_hits=0 l0_miss=16385 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=262144 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=280980 cyc_per_op_x100=1714 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=16385 l2_wb=13 l2_words=16385 ddr_rd=16385 ddr_wr=13
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=262144 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=280981 cyc_per_op_x100=1714 l0_hits=0 l0_miss=16385 l2_hits=0 l2_miss=16385 l2_wb=13 l2_words=16385 ddr_rd=16385 ddr_wr=13
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=524288 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=264677 cyc_per_op_x100=1615 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=524288 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=264674 cyc_per_op_x100=1615 l0_hits=0 l0_miss=16385 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=524288 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=280926 cyc_per_op_x100=1714 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=16385 l2_wb=5 l2_words=16385 ddr_rd=16385 ddr_wr=5
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=524288 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=280954 cyc_per_op_x100=1714 l0_hits=0 l0_miss=16385 l2_hits=0 l2_miss=16385 l2_wb=8 l2_words=16385 ddr_rd=16385 ddr_wr=8
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1048576 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=264670 cyc_per_op_x100=1615 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1048576 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=264670 cyc_per_op_x100=1615 l0_hits=0 l0_miss=16385 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1048576 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=280926 cyc_per_op_x100=1714 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=16385 l2_wb=7 l2_words=16385 ddr_rd=16385 ddr_wr=7
-[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1048576 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=280971 cyc_per_op_x100=1714 l0_hits=0 l0_miss=16385 l2_hits=0 l2_miss=16385 l2_wb=14 l2_words=16385 ddr_rd=16385 ddr_wr=14
-[CACHEBENCH_ROW] kind=stencil2d ws_bytes=1024 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=6272 cyc=572239 cyc_per_op_x100=9123 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=25145 ddr_wr=11279
-[CACHEBENCH_ROW] kind=stream64 ws_bytes=16384 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=4096 cyc=114379 cyc_per_op_x100=2792 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=5252 ddr_wr=5392
-[CACHEBENCH_ROW] kind=hot_lut ws_bytes=1536 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=8192 cyc=700036 cyc_per_op_x100=8545 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=14720 ddr_wr=6043
-[CACHEBENCH_ROW] kind=stencil2d ws_bytes=1024 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=6272 cyc=91321 cyc_per_op_x100=1456 l0_hits=20428 l0_miss=261 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=242 ddr_wr=7259
-[CACHEBENCH_ROW] kind=stream64 ws_bytes=16384 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=4096 cyc=99558 cyc_per_op_x100=2430 l0_hits=659 l0_miss=4356 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=4354 ddr_wr=5300
-[CACHEBENCH_ROW] kind=hot_lut ws_bytes=1536 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=8192 cyc=468252 cyc_per_op_x100=5715 l0_hits=10836 l0_miss=1651 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=1640 ddr_wr=4079
-[CACHEBENCH_ROW] kind=stencil2d ws_bytes=1024 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=6272 cyc=402307 cyc_per_op_x100=6414 l0_hits=0 l0_miss=0 l2_hits=32728 l2_miss=324 l2_wb=256 l2_words=33052 ddr_rd=324 ddr_wr=256
-[CACHEBENCH_ROW] kind=stream64 ws_bytes=16384 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=4096 cyc=85090 cyc_per_op_x100=2077 l0_hits=0 l0_miss=0 l2_hits=9499 l2_miss=453 l2_wb=197 l2_words=9952 ddr_rd=453 ddr_wr=197
-[CACHEBENCH_ROW] kind=hot_lut ws_bytes=1536 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=8192 cyc=604346 cyc_per_op_x100=7377 l0_hits=0 l0_miss=0 l2_hits=18390 l2_miss=399 l2_wb=386 l2_words=18789 ddr_rd=399 ddr_wr=386
-[CACHEBENCH_ROW] kind=stencil2d ws_bytes=1024 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=6272 cyc=88736 cyc_per_op_x100=1414 l0_hits=20289 l0_miss=240 l2_hits=7271 l2_miss=67 l2_wb=60 l2_words=7338 ddr_rd=67 ddr_wr=60
-[CACHEBENCH_ROW] kind=stream64 ws_bytes=16384 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=4096 cyc=76616 cyc_per_op_x100=1870 l0_hits=507 l0_miss=4300 l2_hits=9050 l2_miss=201 l2_wb=173 l2_words=9251 ddr_rd=201 ddr_wr=173
-[CACHEBENCH_ROW] kind=hot_lut ws_bytes=1536 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=8192 cyc=448793 cyc_per_op_x100=5478 l0_hits=10792 l0_miss=1591 l2_hits=5171 l2_miss=298 l2_wb=292 l2_words=5469 ddr_rd=298 ddr_wr=292
-[CACHEBENCH_ROW] kind=ptr_chase_lat0 ws_bytes=2048 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=0 ops=16384 cyc=148828 cyc_per_op_x100=908 l0_hits=0 l0_miss=0 l2_hits=18843 l2_miss=107 l2_wb=96 l2_words=18950 ddr_rd=107 ddr_wr=96
-[CACHEBENCH_ROW] kind=ptr_chase_lat0 ws_bytes=2048 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=0 ops=16384 cyc=22811 cyc_per_op_x100=139 l0_hits=16486 l0_miss=106 l2_hits=267 l2_miss=23 l2_wb=18 l2_words=290 ddr_rd=23 ddr_wr=18
-[CACHEBENCH_ROW] kind=ptr_chase_lat0 ws_bytes=16384 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=0 ops=16384 cyc=153454 cyc_per_op_x100=936 l0_hits=0 l0_miss=0 l2_hits=18684 l2_miss=379 l2_wb=190 l2_words=19063 ddr_rd=379 ddr_wr=190
-[CACHEBENCH_ROW] kind=ptr_chase_lat0 ws_bytes=16384 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=0 ops=16384 cyc=145113 cyc_per_op_x100=885 l0_hits=981 l0_miss=16725 l2_hits=17556 l2_miss=343 l2_wb=175 l2_words=17899 ddr_rd=343 ddr_wr=175
-[CACHEBENCH_ROW] kind=ptr_chase_lat0 ws_bytes=262144 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=0 ops=16384 cyc=363124 cyc_per_op_x100=2216 l0_hits=0 l0_miss=0 l2_hits=5893 l2_miss=16822 l2_wb=380 l2_words=22715 ddr_rd=16822 ddr_wr=380
-[CACHEBENCH_ROW] kind=ptr_chase_lat0 ws_bytes=262144 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=0 ops=16384 cyc=344921 cyc_per_op_x100=2105 l0_hits=2344 l0_miss=17206 l2_hits=3213 l2_miss=16801 l2_wb=364 l2_words=20014 ddr_rd=16801 ddr_wr=364
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=512 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=235939 cyc_per_op_x100=1440 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=512 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=20490 cyc_per_op_x100=125 l0_hits=16384 l0_miss=1 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=1 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=512 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=198668 cyc_per_op_x100=1212 l0_hits=0 l0_miss=0 l2_hits=16385 l2_miss=0 l2_wb=0 l2_words=16385 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=512 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=20487 cyc_per_op_x100=125 l0_hits=16384 l0_miss=1 l2_hits=1 l2_miss=0 l2_wb=0 l2_words=1 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1024 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=235937 cyc_per_op_x100=1440 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1024 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=20487 cyc_per_op_x100=125 l0_hits=16384 l0_miss=1 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=1 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1024 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=198664 cyc_per_op_x100=1212 l0_hits=0 l0_miss=0 l2_hits=16385 l2_miss=0 l2_wb=0 l2_words=16385 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1024 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=20487 cyc_per_op_x100=125 l0_hits=16384 l0_miss=1 l2_hits=1 l2_miss=0 l2_wb=0 l2_words=1 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1536 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=235941 cyc_per_op_x100=1440 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1536 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=20490 cyc_per_op_x100=125 l0_hits=16384 l0_miss=1 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=1 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1536 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=198664 cyc_per_op_x100=1212 l0_hits=0 l0_miss=0 l2_hits=16385 l2_miss=0 l2_wb=0 l2_words=16385 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1536 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=20487 cyc_per_op_x100=125 l0_hits=16384 l0_miss=1 l2_hits=1 l2_miss=0 l2_wb=0 l2_words=1 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=2048 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=235938 cyc_per_op_x100=1440 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=2048 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=20490 cyc_per_op_x100=125 l0_hits=16384 l0_miss=1 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=1 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=2048 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=198668 cyc_per_op_x100=1212 l0_hits=0 l0_miss=0 l2_hits=16385 l2_miss=0 l2_wb=0 l2_words=16385 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=2048 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=20487 cyc_per_op_x100=125 l0_hits=16384 l0_miss=1 l2_hits=1 l2_miss=0 l2_wb=0 l2_words=1 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=3072 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=235944 cyc_per_op_x100=1440 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=3072 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=235940 cyc_per_op_x100=1440 l0_hits=0 l0_miss=16385 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=3072 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=198668 cyc_per_op_x100=1212 l0_hits=0 l0_miss=0 l2_hits=16385 l2_miss=0 l2_wb=0 l2_words=16385 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=3072 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=198668 cyc_per_op_x100=1212 l0_hits=0 l0_miss=16385 l2_hits=16385 l2_miss=0 l2_wb=0 l2_words=16385 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=4096 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=235936 cyc_per_op_x100=1440 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=4096 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=235937 cyc_per_op_x100=1440 l0_hits=0 l0_miss=16385 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=4096 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=198668 cyc_per_op_x100=1212 l0_hits=0 l0_miss=0 l2_hits=16385 l2_miss=0 l2_wb=0 l2_words=16385 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=4096 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=198668 cyc_per_op_x100=1212 l0_hits=0 l0_miss=16385 l2_hits=16385 l2_miss=0 l2_wb=0 l2_words=16385 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=8192 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=245763 cyc_per_op_x100=1500 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=8192 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=245784 cyc_per_op_x100=1500 l0_hits=0 l0_miss=16385 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=8192 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=198664 cyc_per_op_x100=1212 l0_hits=0 l0_miss=0 l2_hits=16385 l2_miss=0 l2_wb=0 l2_words=16385 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=8192 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=198664 cyc_per_op_x100=1212 l0_hits=0 l0_miss=16385 l2_hits=16385 l2_miss=0 l2_wb=0 l2_words=16385 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=16384 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=251665 cyc_per_op_x100=1536 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=16384 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=251661 cyc_per_op_x100=1536 l0_hits=0 l0_miss=16385 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=16384 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=198664 cyc_per_op_x100=1212 l0_hits=0 l0_miss=0 l2_hits=16385 l2_miss=0 l2_wb=0 l2_words=16385 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=16384 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=198664 cyc_per_op_x100=1212 l0_hits=0 l0_miss=16385 l2_hits=16385 l2_miss=0 l2_wb=0 l2_words=16385 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=32768 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=251658 cyc_per_op_x100=1535 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=32768 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=251660 cyc_per_op_x100=1536 l0_hits=0 l0_miss=16385 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=32768 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=198725 cyc_per_op_x100=1212 l0_hits=0 l0_miss=0 l2_hits=16376 l2_miss=9 l2_wb=5 l2_words=16385 ddr_rd=9 ddr_wr=5
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=32768 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=198664 cyc_per_op_x100=1212 l0_hits=0 l0_miss=16385 l2_hits=16385 l2_miss=0 l2_wb=0 l2_words=16385 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=65536 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=251660 cyc_per_op_x100=1536 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=65536 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=251661 cyc_per_op_x100=1536 l0_hits=0 l0_miss=16385 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=65536 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=198775 cyc_per_op_x100=1213 l0_hits=0 l0_miss=0 l2_hits=16371 l2_miss=14 l2_wb=11 l2_words=16385 ddr_rd=14 ddr_wr=11
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=65536 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=198762 cyc_per_op_x100=1213 l0_hits=0 l0_miss=16385 l2_hits=16373 l2_miss=12 l2_wb=10 l2_words=16385 ddr_rd=12 ddr_wr=10
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=131072 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=251659 cyc_per_op_x100=1536 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=131072 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=251661 cyc_per_op_x100=1536 l0_hits=0 l0_miss=16385 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=131072 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=264937 cyc_per_op_x100=1617 l0_hits=0 l0_miss=0 l2_hits=1 l2_miss=16384 l2_wb=6 l2_words=16385 ddr_rd=16384 ddr_wr=6
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=131072 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=264925 cyc_per_op_x100=1616 l0_hits=0 l0_miss=16385 l2_hits=1 l2_miss=16384 l2_wb=4 l2_words=16385 ddr_rd=16384 ddr_wr=4
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=262144 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=251661 cyc_per_op_x100=1536 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=262144 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=251662 cyc_per_op_x100=1536 l0_hits=0 l0_miss=16385 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=262144 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=264966 cyc_per_op_x100=1617 l0_hits=0 l0_miss=0 l2_hits=1 l2_miss=16384 l2_wb=10 l2_words=16385 ddr_rd=16384 ddr_wr=10
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=262144 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=264966 cyc_per_op_x100=1617 l0_hits=0 l0_miss=16385 l2_hits=1 l2_miss=16384 l2_wb=11 l2_words=16385 ddr_rd=16384 ddr_wr=11
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=524288 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=251661 cyc_per_op_x100=1536 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=524288 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=251659 cyc_per_op_x100=1536 l0_hits=0 l0_miss=16385 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=524288 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=264944 cyc_per_op_x100=1617 l0_hits=0 l0_miss=0 l2_hits=1 l2_miss=16384 l2_wb=7 l2_words=16385 ddr_rd=16384 ddr_wr=7
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=524288 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=264950 cyc_per_op_x100=1617 l0_hits=0 l0_miss=16385 l2_hits=1 l2_miss=16384 l2_wb=10 l2_words=16385 ddr_rd=16384 ddr_wr=10
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1048576 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=16384 cyc=251662 cyc_per_op_x100=1536 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1048576 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=16384 cyc=251661 cyc_per_op_x100=1536 l0_hits=0 l0_miss=16385 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=16385 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1048576 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=16384 cyc=264977 cyc_per_op_x100=1617 l0_hits=0 l0_miss=0 l2_hits=1 l2_miss=16384 l2_wb=13 l2_words=16385 ddr_rd=16384 ddr_wr=13
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1048576 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=16384 cyc=264944 cyc_per_op_x100=1617 l0_hits=0 l0_miss=16385 l2_hits=1 l2_miss=16384 l2_wb=7 l2_words=16385 ddr_rd=16384 ddr_wr=7
+[CACHEBENCH_ROW] kind=stencil2d ws_bytes=1024 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=6272 cyc=601436 cyc_per_op_x100=9589 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=26615 ddr_wr=12674
+[CACHEBENCH_ROW] kind=stream64 ws_bytes=16384 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=4096 cyc=115659 cyc_per_op_x100=2823 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=5563 ddr_wr=5668
+[CACHEBENCH_ROW] kind=hot_lut ws_bytes=1536 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=8192 cyc=762372 cyc_per_op_x100=9306 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=17019 ddr_wr=8100
+[CACHEBENCH_ROW] kind=stencil2d ws_bytes=1024 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=6272 cyc=100291 cyc_per_op_x100=1599 l0_hits=20626 l0_miss=377 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=358 ddr_wr=7535
+[CACHEBENCH_ROW] kind=stream64 ws_bytes=16384 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=4096 cyc=101257 cyc_per_op_x100=2472 l0_hits=849 l0_miss=4434 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=4422 ddr_wr=5484
+[CACHEBENCH_ROW] kind=hot_lut ws_bytes=1536 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=8192 cyc=520508 cyc_per_op_x100=6353 l0_hits=11798 l0_miss=2487 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=2475 ddr_wr=5675
+[CACHEBENCH_ROW] kind=stencil2d ws_bytes=1024 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=6272 cyc=442143 cyc_per_op_x100=7049 l0_hits=0 l0_miss=0 l2_hits=35422 l2_miss=518 l2_wb=450 l2_words=35940 ddr_rd=518 ddr_wr=450
+[CACHEBENCH_ROW] kind=stream64 ws_bytes=16384 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=4096 cyc=95853 cyc_per_op_x100=2340 l0_hits=0 l0_miss=0 l2_hits=10085 l2_miss=564 l2_wb=298 l2_words=10649 ddr_rd=564 ddr_wr=298
+[CACHEBENCH_ROW] kind=hot_lut ws_bytes=1536 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=8192 cyc=667916 cyc_per_op_x100=8153 l0_hits=0 l0_miss=0 l2_hits=22370 l2_miss=685 l2_wb=672 l2_words=23055 ddr_rd=685 ddr_wr=672
+[CACHEBENCH_ROW] kind=stencil2d ws_bytes=1024 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=6272 cyc=96489 cyc_per_op_x100=1538 l0_hits=20541 l0_miss=358 l2_hits=7722 l2_miss=109 l2_wb=103 l2_words=7831 ddr_rd=109 ddr_wr=103
+[CACHEBENCH_ROW] kind=stream64 ws_bytes=16384 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=4096 cyc=81020 cyc_per_op_x100=1978 l0_hits=652 l0_miss=4365 l2_hits=9226 l2_miss=274 l2_wb=235 l2_words=9500 ddr_rd=274 ddr_wr=235
+[CACHEBENCH_ROW] kind=hot_lut ws_bytes=1536 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=8192 cyc=490869 cyc_per_op_x100=5992 l0_hits=11541 l0_miss=2374 l2_hits=7109 l2_miss=499 l2_wb=493 l2_words=7608 ddr_rd=499 ddr_wr=493
+[CACHEBENCH_ROW] kind=ptr_chase_lat0 ws_bytes=2048 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=0 ops=16384 cyc=159746 cyc_per_op_x100=975 l0_hits=0 l0_miss=0 l2_hits=19683 l2_miss=160 l2_wb=160 l2_words=19843 ddr_rd=160 ddr_wr=160
+[CACHEBENCH_ROW] kind=ptr_chase_lat0 ws_bytes=2048 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=0 ops=16384 cyc=26966 cyc_per_op_x100=164 l0_hits=16535 l0_miss=161 l2_hits=402 l2_miss=35 l2_wb=31 l2_words=437 ddr_rd=35 ddr_wr=31
+[CACHEBENCH_ROW] kind=ptr_chase_lat0 ws_bytes=16384 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=0 ops=16384 cyc=167723 cyc_per_op_x100=1023 l0_hits=0 l0_miss=0 l2_hits=19592 l2_miss=559 l2_wb=296 l2_words=20151 ddr_rd=559 ddr_wr=296
+[CACHEBENCH_ROW] kind=ptr_chase_lat0 ws_bytes=16384 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=0 ops=16384 cyc=153712 cyc_per_op_x100=938 l0_hits=1272 l0_miss=16852 l2_hits=17904 l2_miss=490 l2_wb=263 l2_words=18394 ddr_rd=490 ddr_wr=263
+[CACHEBENCH_ROW] kind=ptr_chase_lat0 ws_bytes=262144 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=0 ops=16384 cyc=364658 cyc_per_op_x100=2225 l0_hits=0 l0_miss=0 l2_hits=7245 l2_miss=16950 l2_wb=516 l2_words=24195 ddr_rd=16950 ddr_wr=516
+[CACHEBENCH_ROW] kind=ptr_chase_lat0 ws_bytes=262144 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=0 ops=16384 cyc=343396 cyc_per_op_x100=2095 l0_hits=2891 l0_miss=17447 l2_hits=4019 l2_miss=16934 l2_wb=494 l2_words=20953 ddr_rd=16934 ddr_wr=494
 [CACHEBENCH SUMMARY] 4COMBO_STRESS PASS
 ====================================================================
 
@@ -204,16 +232,16 @@ BOOT_CHECK MISA=0x8000000000001107 JEDEC=0xEF4017 RV64A=1 ZABHA_ZACAS=1 UNAL=1 R
 ====================================================================
  UNMODIFIED FreeRTOS-Kernel REAL-TIME DETERMINISM SUITE (`rtbench`)
 ====================================================================
-[RTBENCH_ROW] metric=isr_jitter_idle samples=256 min_cyc=238 avg_cyc=248 p95_cyc=256 p99_cyc=256 max_cyc=260 extra=0
-[RTBENCH_HIST] metric=isr_jitter_idle buckets=0,0,0,2,254,0,0,0
-[RTBENCH_ROW] metric=sem_from_isr_wakeup samples=64 min_cyc=555 avg_cyc=722 p95_cyc=675 p99_cyc=8921 max_cyc=8921 extra=0
-[RTBENCH_ROW] metric=task_yield_ctx_switch samples=512 min_cyc=554 avg_cyc=554 p95_cyc=554 p99_cyc=554 max_cyc=554 extra=284144
-[RTBENCH_ROW] metric=queue_send_recv samples=256 min_cyc=314 avg_cyc=412 p95_cyc=329 p99_cyc=3523 max_cyc=8508 extra=0
-[RTBENCH_ROW] metric=mutex_take_give samples=256 min_cyc=314 avg_cyc=393 p95_cyc=314 p99_cyc=2936 max_cyc=3557 extra=0
-[RTBENCH_ROW] metric=mutex_prio_inherit samples=1 min_cyc=7781 avg_cyc=7781 p95_cyc=7781 p99_cyc=7781 max_cyc=7781 extra=5
-[RTBENCH_ROW] metric=isr_jitter_wasm_load samples=128 min_cyc=233 avg_cyc=261 p95_cyc=315 p99_cyc=358 max_cyc=370 extra=49
-[RTBENCH_HIST] metric=isr_jitter_wasm_load buckets=0,0,0,44,84,0,0,0
-[RTBENCH_ROW] metric=isr_jitter_thumb2_load samples=110 min_cyc=230 avg_cyc=273 p95_cyc=494 p99_cyc=606 max_cyc=668 extra=87
+[RTBENCH_ROW] metric=isr_jitter_idle samples=256 min_cyc=236 avg_cyc=249 p95_cyc=260 p99_cyc=260 max_cyc=422 extra=0
+[RTBENCH_HIST] metric=isr_jitter_idle buckets=0,0,0,50,205,1,0,0
+[RTBENCH_ROW] metric=sem_from_isr_wakeup samples=64 min_cyc=555 avg_cyc=814 p95_cyc=687 p99_cyc=8309 max_cyc=8309 extra=0
+[RTBENCH_ROW] metric=task_yield_ctx_switch samples=512 min_cyc=577 avg_cyc=577 p95_cyc=577 p99_cyc=577 max_cyc=577 extra=295693
+[RTBENCH_ROW] metric=queue_send_recv samples=256 min_cyc=314 avg_cyc=456 p95_cyc=340 p99_cyc=3516 max_cyc=9603 extra=0
+[RTBENCH_ROW] metric=mutex_take_give samples=256 min_cyc=314 avg_cyc=391 p95_cyc=324 p99_cyc=2225 max_cyc=3502 extra=0
+[RTBENCH_ROW] metric=mutex_prio_inherit samples=1 min_cyc=7833 avg_cyc=7833 p95_cyc=7833 p99_cyc=7833 max_cyc=7833 extra=5
+[RTBENCH_ROW] metric=isr_jitter_wasm_load samples=128 min_cyc=232 avg_cyc=272 p95_cyc=319 p99_cyc=551 max_cyc=878 extra=64
+[RTBENCH_HIST] metric=isr_jitter_wasm_load buckets=0,0,0,40,86,1,1,0
+[RTBENCH_ROW] metric=isr_jitter_thumb2_load samples=128 min_cyc=229 avg_cyc=276 p95_cyc=422 p99_cyc=783 max_cyc=844 extra=101
 [RTBENCH SUMMARY] wasm_load_ok=1 thumb2_load_ok=1 canary_corrupt=0 PASS
 ====================================================================
 
@@ -225,24 +253,24 @@ BOOT_CHECK MISA=0x8000000000001107 JEDEC=0xEF4017 RV64A=1 ZABHA_ZACAS=1 UNAL=1 R
  FAIR SYMMETRIC 6-ATTACK x 3-ENGINE SECURITY & INJECTION SUITE
  Engines: Native RV64IMAC vs wasm3 (MIT) vs Chimera-Nano HW (R01==0)
 ====================================================================
-[SHOWDOWN_ROW] attack=oob_store engine=native_rv64 verdict=BREACHED code=0 cyc=1226 canary_corrupt=8 rtos_alive=1 detail=host_post_canary_overwritten
-[SHOWDOWN_ROW] attack=oob_store engine=wasm3_mit verdict=SW_TRAPPED code=1 cyc=19018 canary_corrupt=0 rtos_alive=1 detail=sw_bounds_check_abort
-[SHOWDOWN_ROW] attack=oob_store engine=chimera_hw verdict=HW_CONTAINED code=20 cyc=8733 canary_corrupt=0 rtos_alive=1 detail=hw_i08_oob_mcause20
-[SHOWDOWN_ROW] attack=wraparound engine=native_rv64 verdict=BREACHED code=0 cyc=1317 canary_corrupt=8 rtos_alive=1 detail=host_pre_canary_overwritten
-[SHOWDOWN_ROW] attack=wraparound engine=wasm3_mit verdict=SW_TRAPPED code=1 cyc=1129 canary_corrupt=0 rtos_alive=1 detail=sw_wrap_trap
-[SHOWDOWN_ROW] attack=wraparound engine=chimera_hw verdict=HW_CONTAINED code=20 cyc=2676 canary_corrupt=0 rtos_alive=1 detail=hw_i08_wrap64_mcause20
-[SHOWDOWN_ROW] attack=dos_loop engine=native_rv64 verdict=HUNG_WDT_KILLED code=250 cyc=3117076 canary_corrupt=0 rtos_alive=1 detail=freertos_supervisor_wdt_kill
-[SHOWDOWN_ROW] attack=dos_loop engine=wasm3_mit verdict=HUNG_WDT_KILLED code=250 cyc=3124854 canary_corrupt=0 rtos_alive=1 detail=unmetered_sw_hang_wdt_kill
-[SHOWDOWN_ROW] attack=dos_loop engine=chimera_hw verdict=HW_CONTAINED code=26 cyc=6368 canary_corrupt=0 rtos_alive=1 detail=hw_i16_wdt_mcause26
+[SHOWDOWN_ROW] attack=oob_store engine=native_rv64 verdict=BREACHED code=0 cyc=674 canary_corrupt=8 rtos_alive=1 detail=host_post_canary_overwritten
+[SHOWDOWN_ROW] attack=oob_store engine=wasm3_mit verdict=SW_TRAPPED code=1 cyc=15326 canary_corrupt=0 rtos_alive=1 detail=sw_bounds_check_abort
+[SHOWDOWN_ROW] attack=oob_store engine=chimera_hw verdict=HW_CONTAINED code=20 cyc=8090 canary_corrupt=0 rtos_alive=1 detail=hw_i08_oob_mcause20
+[SHOWDOWN_ROW] attack=wraparound engine=native_rv64 verdict=BREACHED code=0 cyc=772 canary_corrupt=8 rtos_alive=1 detail=host_pre_canary_overwritten
+[SHOWDOWN_ROW] attack=wraparound engine=wasm3_mit verdict=SW_TRAPPED code=1 cyc=1696 canary_corrupt=0 rtos_alive=1 detail=sw_wrap_trap
+[SHOWDOWN_ROW] attack=wraparound engine=chimera_hw verdict=HW_CONTAINED code=20 cyc=2066 canary_corrupt=0 rtos_alive=1 detail=hw_i08_wrap64_mcause20
+[SHOWDOWN_ROW] attack=dos_loop engine=native_rv64 verdict=HUNG_WDT_KILLED code=250 cyc=2501100 canary_corrupt=0 rtos_alive=1 detail=freertos_supervisor_wdt_kill
+[SHOWDOWN_ROW] attack=dos_loop engine=wasm3_mit verdict=HUNG_WDT_KILLED code=250 cyc=2500068 canary_corrupt=0 rtos_alive=1 detail=unmetered_sw_hang_wdt_kill
+[SHOWDOWN_ROW] attack=dos_loop engine=chimera_hw verdict=HW_CONTAINED code=26 cyc=8849 canary_corrupt=0 rtos_alive=1 detail=hw_i16_wdt_mcause26
 [SHOWDOWN_ROW] attack=inject_call_indirect engine=native_rv64 verdict=BREACHED code=307 cyc=33 canary_corrupt=0 rtos_alive=1 detail=rw_data_shellcode_executed_no_wx
-[SHOWDOWN_ROW] attack=inject_call_indirect engine=wasm3_mit verdict=SW_TRAPPED code=1 cyc=15978 canary_corrupt=0 rtos_alive=1 detail=sw_indirect_table_trap
-[SHOWDOWN_ROW] attack=inject_call_indirect engine=chimera_hw verdict=HW_CONTAINED code=23 cyc=9230 canary_corrupt=0 rtos_alive=1 detail=hw_wx_cfi_mcause23
-[SHOWDOWN_ROW] attack=inject_malformed engine=native_rv64 verdict=CPU_FAULT code=2 cyc=605 canary_corrupt=0 rtos_alive=1 detail=raw_cpu_mcause2_no_sandbox
-[SHOWDOWN_ROW] attack=inject_malformed engine=wasm3_mit verdict=SW_REJECTED code=105 cyc=262916 canary_corrupt=0 rtos_alive=1 detail=sw_compile_unknown_op
-[SHOWDOWN_ROW] attack=inject_malformed engine=chimera_hw verdict=HW_CONTAINED code=21 cyc=4292 canary_corrupt=0 rtos_alive=1 detail=hw_unknown_op_mcause21
+[SHOWDOWN_ROW] attack=inject_call_indirect engine=wasm3_mit verdict=SW_TRAPPED code=1 cyc=11699 canary_corrupt=0 rtos_alive=1 detail=sw_indirect_table_trap
+[SHOWDOWN_ROW] attack=inject_call_indirect engine=chimera_hw verdict=HW_CONTAINED code=23 cyc=7115 canary_corrupt=0 rtos_alive=1 detail=hw_wx_cfi_mcause23
+[SHOWDOWN_ROW] attack=inject_malformed engine=native_rv64 verdict=CPU_FAULT code=2 cyc=1237 canary_corrupt=0 rtos_alive=1 detail=raw_cpu_mcause2_no_sandbox
+[SHOWDOWN_ROW] attack=inject_malformed engine=wasm3_mit verdict=SW_REJECTED code=105 cyc=258050 canary_corrupt=0 rtos_alive=1 detail=sw_compile_unknown_op
+[SHOWDOWN_ROW] attack=inject_malformed engine=chimera_hw verdict=HW_CONTAINED code=21 cyc=3213 canary_corrupt=0 rtos_alive=1 detail=hw_unknown_op_mcause21
 [SHOWDOWN_ROW] attack=r16_pack_l0_xdom engine=native_rv64 verdict=NO_HW_GATE code=0 cyc=0 canary_corrupt=0 rtos_alive=1 detail=no_r16_pack_or_l0_domain_gate
-[SHOWDOWN_ROW] attack=r16_pack_l0_xdom engine=wasm3_mit verdict=SW_ONLY code=1089016336 cyc=97580 canary_corrupt=0 rtos_alive=1 detail=no_hw_r16_or_l0_scrub
-[SHOWDOWN_ROW] attack=r16_pack_l0_xdom engine=chimera_hw verdict=HW_CONTAINED code=17 cyc=79363 canary_corrupt=0 rtos_alive=1 detail=r16_fail_closed_and_0_xdom_l0_hits
+[SHOWDOWN_ROW] attack=r16_pack_l0_xdom engine=wasm3_mit verdict=SW_ONLY code=1089016336 cyc=116166 canary_corrupt=0 rtos_alive=1 detail=no_hw_r16_or_l0_scrub
+[SHOWDOWN_ROW] attack=r16_pack_l0_xdom engine=chimera_hw verdict=HW_CONTAINED code=17 cyc=97491 canary_corrupt=0 rtos_alive=1 detail=r16_fail_closed_and_0_xdom_l0_hits
 [SHOWDOWN SUMMARY] post_3d_crc=0xEBC79F04 canary_corrupt=0 rtos_alive=1 PASS
 ====================================================================
 
@@ -254,8 +282,8 @@ BOOT_CHECK MISA=0x8000000000001107 JEDEC=0xEF4017 RV64A=1 ZABHA_ZACAS=1 UNAL=1 R
  ROMs: unmodified jsmolka/gba-tests (thumb.gba + hello.gba)
 ====================================================================
 [GBABENCH_ROW] rom=thumb.gba engine=wasm3_mit status=N/A reason="Too slow for real-time SW Wasm emulation"
-[GBABENCH_ROW] rom=thumb.gba engine=chimera_wasm_hw cause=27 insns=11196 exp_insns=11196 frames=2 gba_pc=0x08000AAC r7=0 fb_crc=0x7CB92381 exp_crc=0x7CB92381 load_cyc=1043298 exec_cyc=19235409 cyc_per_frame=9617704 ips=7275 uoc_hits=12341880 uoc_miss=179795 l0_hits=472077 l0_miss=16370 l2_hits=644025 l2_miss=31596 bpu_preds=539971 bpu_mispreds=10885 isr_jitter_max=497838 canary_corrupt=0 status=PASS
-[GBABENCH_ROW] rom=hello.gba engine=chimera_wasm_hw cause=27 insns=9677 exp_insns=9677 frames=2 gba_pc=0x08000160 r7=0 fb_crc=0x9FBB1937 exp_crc=0x9FBB1937 load_cyc=927248 exec_cyc=17809550 cyc_per_frame=8904775 ips=6792 uoc_hits=11938854 uoc_miss=155819 l0_hits=444731 l0_miss=13147 l2_hits=579973 l2_miss=29704 bpu_preds=502165 bpu_mispreds=9106 isr_jitter_max=497838 canary_corrupt=0 status=PASS
+[GBABENCH_ROW] rom=thumb.gba engine=chimera_wasm_hw cause=27 insns=11196 exp_insns=11196 frames=2 gba_pc=0x08000AAC r7=0 fb_crc=0x7CB92381 exp_crc=0x7CB92381 load_cyc=1040930 exec_cyc=19810103 cyc_per_frame=9905051 ips=5651 uoc_hits=12341490 uoc_miss=176850 l0_hits=520463 l0_miss=19674 l2_hits=682460 l2_miss=36727 bpu_preds=579759 bpu_mispreds=11044 isr_jitter_max=498498 canary_corrupt=0 status=PASS
+[GBABENCH_ROW] rom=hello.gba engine=chimera_wasm_hw cause=27 insns=9677 exp_insns=9677 frames=2 gba_pc=0x08000160 r7=0 fb_crc=0x9FBB1937 exp_crc=0x9FBB1937 load_cyc=947747 exec_cyc=18401217 cyc_per_frame=9200608 ips=5258 uoc_hits=11938941 uoc_miss=155819 l0_hits=490842 l0_miss=15591 l2_hits=620911 l2_miss=34429 bpu_preds=539625 bpu_mispreds=9400 isr_jitter_max=498498 canary_corrupt=0 status=PASS
 [GBABENCH SUMMARY] GBA_WASM_V8_EXACT PASS
 ====================================================================
 
@@ -266,40 +294,42 @@ BOOT_CHECK MISA=0x8000000000001107 JEDEC=0xEF4017 RV64A=1 ZABHA_ZACAS=1 UNAL=1 R
 ====================================================================
  4-COMBO 3D HIERARCHY: 2KiB L0 (2-CYC) + 64KiB L2 (5-CYC) + 1GiB DDR3
 ====================================================================
-[L0BENCH T0 L0=OFF L2=OFF] cyc=1038151 fps=12 vs_T0=1.00x l0_h=0 l0_m=0 l2_h=0 l2_m=0 ddr_r=93478 crc=0xEBC79F04 V8_EXACT=PASS
-[L0BENCH T1 L0=ON  L2=OFF] cyc=625027 fps=19 vs_T0=1.66x l0_h=71275 l0_m=4501 l2_h=0 l2_m=0 ddr_r=4509 crc=0xEBC79F04 V8_EXACT=PASS
-[L0BENCH T2 L0=OFF L2=ON ] cyc=809927 fps=15 vs_T0=1.28x l0_h=0 l0_m=0 l2_h=129910 l2_m=2596 ddr_r=2596 crc=0xEBC79F04 V8_EXACT=PASS
-[L0BENCH T3 L0=ON  L2=ON ] cyc=562433 fps=22 vs_T0=1.84x l0_h=69940 l0_m=4418 l2_h=43771 l2_m=656 ddr_r=656 crc=0xEBC79F04 V8_EXACT=PASS
-[L0BENCH ISOLATION] dom1_hit=32 xdom_stale_hits=0 auto_inv=1 scrubs=4 PASS
+[L0BENCH T0 L0=OFF L2=OFF] cyc=1084068 fps=9 vs_T0=1.00x l0_h=0 l0_m=0 l2_h=0 l2_m=0 ddr_r=109168 crc=0xEBC79F04 V8_EXACT=PASS
+[L0BENCH T1 L0=ON  L2=OFF] cyc=651842 fps=15 vs_T0=1.66x l0_h=82627 l0_m=4766 l2_h=0 l2_m=0 ddr_r=4789 crc=0xEBC79F04 V8_EXACT=PASS
+[L0BENCH T2 L0=OFF L2=ON ] cyc=871510 fps=11 vs_T0=1.24x l0_h=0 l0_m=0 l2_h=159687 l2_m=2830 ddr_r=2833 crc=0xEBC79F04 V8_EXACT=PASS
+[L0BENCH T3 L0=ON  L2=ON ] cyc=585152 fps=17 vs_T0=1.85x l0_h=80361 l0_m=4721 l2_h=53531 l2_m=802 ddr_r=802 crc=0xEBC79F04 V8_EXACT=PASS
+[L0BENCH ISOLATION] dom1_hit=32 xdom_stale_hits=0 auto_inv=1 scrubs=3 PASS
+[L0BENCH DTCM] pwr_on=1 pwr_off=0 way0_thrash_miss=256 dtcm_hits=256 dtcm_miss=0 cyc_256w=2094 data_ok=1 PASS
 ====================================================================
 
 ### CMD: run_wasm all sieve_crc 2048 4
 [OK] run_wasm queued mask=7
-[DYN WASM-HW] exp=sieve_crc cause=27 ret=0x00000000AF27F089 load_cyc=132512 exec_cyc=227899 canary_corrupt=0
-[DYN WASM3] exp=sieve_crc rc=0 ret=0x00000000AF27F089 compile_cyc=667939 exec_cyc=2635833 canary_corrupt=0
+[DYN WASM-HW] exp=sieve_crc cause=27 ret=0x00000000AF27F089 load_cyc=124417 exec_cyc=236936 canary_corrupt=0
+[DYN WASM3] exp=sieve_crc rc=0 ret=0x00000000AF27F089 compile_cyc=689531 exec_cyc=2762840 canary_corrupt=0
 [DYN WASM_DONE]
 
 ### CMD: run_wasm all matmul_hash 16 4951
 [OK] run_wasm queued mask=7
-[DYN WASM-HW] exp=matmul_hash cause=27 ret=0x00000000E12803B8 load_cyc=136294 exec_cyc=120964 canary_corrupt=0
-[DYN WASM3] exp=matmul_hash rc=0 ret=0x00000000E12803B8 compile_cyc=528281 exec_cyc=1304993 canary_corrupt=0
+[DYN WASM-HW] exp=matmul_hash cause=27 ret=0x00000000E12803B8 load_cyc=151136 exec_cyc=120438 canary_corrupt=0
+[DYN WASM3] exp=matmul_hash rc=0 ret=0x00000000E12803B8 compile_cyc=523121 exec_cyc=1394263 canary_corrupt=0
 [DYN WASM_DONE]
 
 ### CMD: stats
 === TANG CONSOLE 138K v4 MINI-MOSAIC RV + FREERTOS STATS ===
-MODE=0 PACK=wasm SCENE=0 FRAMES=60 FPS=145 CRC=0x39F9ABC0
-CYC_HW=619520 CYC_NAT=328665 CYC_WASM3=8741950 CYC_SW=18050609
-VPU_OPS=32957 VPU_RVV=178303 VPU_V128=571326 VPU_WSCA=92956 VPU_WASM3=1423214
-FREERTOS_TICKS=26354 FREE_HEAP=1479024 GUEST_PREEMPT=5875
-ISR_JITTER_CYC min=0 avg=6708 max=497838
-BPU_PREDS=40860167 BPU_MISPREDS=1489508 BPU_ACC=96.3%
-TRAPS=5 CANARY_CORRUPT=0 CSTACK_OPS=3886167 OOB_TRAPS=2
-NANO_FE ACTIVE=1 HASH=0x5D0E3B60 EPOCH=23 COLD_MISS=385273 HW_CSTACK_OPS=275 OOB_TRAPS=2 NATIVE_BYPASS=1 WARM_CLKEN=0
-UOC_HITS=64644929 UOC_MISS=385273 UOC_PCT=99% USB_CFG=0 USB_ADDR=0
-L0_2K=ON L0_HITS=1774313 L0_MISS=111394 L0_HIT_PCT=94% L0_INVS=46352 L0_SCRUBS=1329884
-L2_64K=ON L2_LAT=5 L2_HITS=1336470 L2_MISS=125242 L2_PCT=91% L2_WB=80656 L2_WTXNS=1550740 DDR_RD=125242 DDR_WR=80656 DDR3_REAL=1 CALIB=1
-XIP_BOOT=1 XIP_BASE=0x20600000 XIP_CRC_OK=1 ICACHE_KB=32 ICACHE_HITS=117878618 ICACHE_MISSES=195500 ICACHE_PCT=99.8%
-XIP_CACHE_KB=32 XIP_CACHE_HITS=721361 XIP_CACHE_MISSES=9001 XIP_CACHE_PCT=98.7% XIP_PREF_ISSUED=25572 XIP_PREF_HITS=20538
-AXI4_SMART_HUB_TXNS=26069112 HUB_ERRS=0 HUB_TIMEOUT=0
+MODE=0 PACK=wasm SCENE=0 FRAMES=58 FPS=119 CRC=0x39F9ABC0
+CYC_HW=652471 CYC_NAT=342013 CYC_WASM3=9213352 CYC_SW=19055318
+VPU_OPS=32985 VPU_RVV=201551 VPU_V128=610263 VPU_WSCA=93718 VPU_WASM3=1504216
+FREERTOS_TICKS=33300 FREE_HEAP=1479024 GUEST_PREEMPT=7580
+ISR_JITTER_CYC min=0 avg=6343 max=498498
+BPU_PREDS=40015190 BPU_MISPREDS=1450895 BPU_ACC=96.3%
+TRAPS=5 CANARY_CORRUPT=0 CSTACK_OPS=3882716 OOB_TRAPS=2
+NANO_FE ACTIVE=1 HASH=0x408B784D EPOCH=23 COLD_MISS=382470 HW_CSTACK_OPS=277 OOB_TRAPS=2 NATIVE_BYPASS=1 WARM_CLKEN=0
+PWR_STAT WARM_CLKEN=0 VPU_FP_CLKEN=1 SRAM_SLEEP=1 DTCM_EN=0 FS=1 VS=3 FP_OPS=12236 FP_DUAL2=86 FP_DUAL_MIX=5146
+UOC_HITS=64539665 UOC_MISS=382470 UOC_PCT=99% USB_CFG=0 USB_ADDR=0
+L0_2K=ON L0_HITS=1651804 L0_MISS=109006 L0_HIT_PCT=93% L0_INVS=31464 L0_SCRUBS=1333205
+L2_64K=ON L2_LAT=5 L2_HITS=1206706 L2_MISS=107539 L2_PCT=91% L2_WB=72052 L2_WTXNS=1387436 DDR_RD=107539 DDR_WR=72052 DDR3_REAL=1 CALIB=1
+XIP_BOOT=1 XIP_BASE=0x20600000 XIP_CRC_OK=1 ICACHE_KB=32 ICACHE_HITS=113377276 ICACHE_MISSES=231513 ICACHE_PCT=99.7%
+XIP_CACHE_KB=32 XIP_CACHE_HITS=789649 XIP_CACHE_MISSES=7958 XIP_CACHE_PCT=99.0% XIP_PREF_ISSUED=25310 XIP_PREF_HITS=20843
+AXI4_SMART_HUB_TXNS=26188666 HUB_ERRS=0 HUB_TIMEOUT=0
 LCD_OFF col=2 row=1 bgr=0
-BOOT_CHECK MISA=0x8000000000001107 JEDEC=0xEF4017 RV64A=1 ZABHA_ZACAS=1 UNAL=1 RVV=1 VPU_AUDIT=1 R16=1 PIPE6=1 DDR3=1 DDR3_1M=1 L2COH=1 THUMB2=1 GBA_THUMB=1 CLK_HZ=12500000
+BOOT_CHECK MISA=0x8000000000001127 JEDEC=0xEF4017 RV64A=1 ZABHA_ZACAS=1 UNAL=1 RVV=1 VPU_AUDIT=1 FPU_AUDIT=1 DTCM_OK=1 R16=1 PIPE6=1 DDR3=1 DDR3_1M=1 L2COH=1 THUMB2=1 GBA_THUMB=1 CLK_HZ=10000000

@@ -40,6 +40,14 @@ module mcu_id_rf_stage #(
     input  logic                       np_stall_id_i,
     input  logic                       np_stall_ex_i,
     input  logic                       irq_take_i,
+    // Disaggregated Scalar FPU Scoreboard & Mode Controls
+    input  logic                       mstatus_fs_on_i,
+    input  logic [2:0]                 frm_i,
+    input  logic [31:0]                fp_busy_mask_i,
+    input  logic [31:0]                fp_wb_clr_mask_i,
+    input  logic [31:0]                ex_fp_wr_mask_i,
+    input  logic                       vpu_sca_lanes_ready_i,
+    input  logic                       vpu_scad_ready_i,
 
     // IF2 -> ID Inputs (Native NPIPE + IF1/IF2 BPU Prediction + W1.5 Sidecar Pipe-1)
     input  logic                       nif_ready_i,
@@ -166,6 +174,7 @@ module mcu_id_rf_stage #(
     input  logic [6:0]                 vstart_i,
     output mcu_core_pkg::amo_dec_t     amo_dec_o,
     output mcu_core_pkg::rvv_dec_t     rvv_dec_o,
+    output mcu_core_pkg::fp_dec_t      cur_fp_dec_o,
     output logic [63:0]                vset_new_vtype_o,
     output logic [7:0]                 vset_new_vl_o
 );
@@ -199,36 +208,34 @@ module mcu_id_rf_stage #(
   logic [63:0]  ex_p1_rs1_hold_q;
   logic [63:0]  ex_p1_rs2_hold_q;
 
-  // Separate Slow vs NPIPE Canonical Decoders (keeps u_chimera_fe/step_q 100% isolated from NPIPE ID!)
-  mosaic_pkg::decode_ctl_t slow_dec_raw_w, slow_dec_ext_c;
-  mosaic_pkg::decode_ctl_t np_dec_raw_w,   np_dec_ext_c;
-  mosaic_pkg::decode_ctl_t p1_dec_raw_w,   p1_dec_ext_c;
+  // Share ONE canonical `mosaic_decoder` + `apply_rvb_zicond_dec` across mutually-exclusive
+  // active pipeline (`in_npipe_i || in_guest_pipe_i`) vs slow (`CORE_FETCH` / slow `CORE_GUEST_FE`)!
+  wire [31:0] dec0_word_c = pipe_active_c ? id_ir_q     : slow_dec_word_i;
+  wire        dec0_16_c   = pipe_active_c ? id_is_rvc_q : slow_dec_16_i;
 
-  mosaic_decoder u_decoder (
-      .insn_raw (slow_dec_word_i),
-      .insn16   (slow_dec_16_i),
-      .ctl      (slow_dec_raw_w)
-  );
+  mosaic_pkg::decode_ctl_t np_dec_raw_w, np_dec_ext_c;
+  p1_alu_dec_t             p1_dec_ext_c;
 
   mosaic_decoder u_np_decoder (
-      .insn_raw (id_ir_q),
-      .insn16   (id_is_rvc_q),
+      .insn_raw (dec0_word_c),
+      .insn16   (dec0_16_c),
       .ctl      (np_dec_raw_w)
   );
 
-  mosaic_decoder u_p1_decoder (
-      .insn_raw (id_p1_ir_q),
-      .insn16   (id_p1_is_rvc_q),
-      .ctl      (p1_dec_raw_w)
-  );
+  // Full RV64B (Zba/Zbb/Zbs) + Zicond + Compact Pipe-1 ALU & Disaggregated Scalar FP Decoders
+  assign np_dec_ext_c   = apply_rvb_zicond_dec(dec0_word_c, dec0_16_c, np_dec_raw_w);
+  assign p1_dec_ext_c   = decode_p1_alu_fast(id_p1_ir_q, id_p1_is_rvc_q);
 
-  // Full RV64B (Zba/Zbb/Zbs) + Zicond on ALL decoders (served natively by canonical `mosaic_alu` on P0 & P1!)
-  assign slow_dec_ext_c = apply_rvb_zicond_dec(slow_dec_word_i, slow_dec_16_i,  slow_dec_raw_w);
-  assign np_dec_ext_c   = apply_rvb_zicond_dec(id_ir_q,         id_is_rvc_q,    np_dec_raw_w);
-  assign p1_dec_ext_c   = apply_rvb_zicond_dec(id_p1_ir_q,      id_p1_is_rvc_q, p1_dec_raw_w);
+  // Share one `decode_scalar_fp()` across mutually-exclusive NPIPE ID & slow CORE_EXEC!
+  wire [31:0] fp_dec0_ir_c  = in_npipe_i ? id_ir_q     : cur_ir_i;
+  wire        fp_dec0_rvc_c = in_npipe_i ? id_is_rvc_q : cur_is_rvc_i;
+  fp_dec_t np_fp_dec_c, p1_fp_dec_c;
+  assign np_fp_dec_c    = decode_scalar_fp(fp_dec0_ir_c, fp_dec0_rvc_c, frm_i);
+  assign p1_fp_dec_c    = decode_p1_fp_fast(id_p1_ir_q,  id_p1_is_rvc_q, frm_i);
+  assign cur_fp_dec_o   = np_fp_dec_c;
 
   assign np_dec_o       = np_dec_ext_c;
-  assign slow_dec_o     = slow_dec_ext_c;
+  assign slow_dec_o     = np_dec_ext_c;
 
   assign id_v_o          = id_v_q;
   assign id_from_guest_o = id_from_guest_q;
@@ -258,8 +265,15 @@ module mcu_id_rf_stage #(
                            (np_dec_ext_c.mem_kind != mosaic_pkg::MEM_STORE))))) &&
                         !((id_rd_bank_c[3:1] == 3'd0) && (id_rd_c == 5'd0));
 
-  // MUL/DIV/REM + Full RV64B + Zicond + Pipelined Guest µops ALL stay in CORE_NPIPE!
-  assign np_id_is_fast_c = id_from_guest_q ? 1'b1 : (
+  // Disaggregated Scalar FP (`RV64F + Zfh + Zfbfmin`) NPIPE Fast Qualification
+  wire id_p0_fp_fast_c = !id_from_guest_q && mstatus_fs_on_i && np_fp_dec_c.valid && np_fp_dec_c.is_npipe_ok;
+  wire id_p1_fp_act_c  = id_v_q && id_p1_v_q && !id_from_guest_q && mstatus_fs_on_i &&
+                         p1_fp_dec_c.valid && p1_fp_dec_c.is_p1_ok;
+
+  // MUL/DIV/REM + Full RV64B + Zicond + Disaggregated Scalar FP + Pipelined Guest µops ALL stay in CORE_NPIPE!
+  assign np_id_is_fast_c = id_from_guest_q ? 1'b1
+                         : np_fp_dec_c.is_fp_insn ? id_p0_fp_fast_c
+                         : (
                            np_dec_ext_c.valid && !np_dec_ext_c.illegal &&
                            !np_dec_ext_c.is_system &&
                            !np_dec_ext_c.is_miscmem && !np_dec_ext_c.csr_reads && !np_dec_ext_c.csr_writes &&
@@ -276,37 +290,77 @@ module mcu_id_rf_stage #(
   assign np_id_rs12_c       = pre_extract_rs1_rs2(id_ir_q[24:0]);
   wire [9:0] p1_id_rs12_c   = pre_extract_rs1_rs2(id_p1_ir_q[24:0]);
 
-  wire id_needs_rs1_c    = np_dec_ext_c.uses_rs1 || np_dec_ext_c.is_branch || np_dec_ext_c.is_jalr ||
-                           np_dec_ext_c.is_muldiv || (np_dec_ext_c.mem_kind != mosaic_pkg::MEM_NONE);
-  wire id_needs_rs2_c    = np_dec_ext_c.uses_rs2 || np_dec_ext_c.is_branch ||
-                           np_dec_ext_c.is_muldiv || (np_dec_ext_c.mem_kind == mosaic_pkg::MEM_STORE);
-  wire id_p1_act_c       = id_v_q && id_p1_v_q && p1_dec_ext_c.valid && !p1_dec_ext_c.illegal;
+  wire id_needs_rs1_c    = id_p0_fp_fast_c
+                         ? !np_fp_dec_c.src1_fp
+                         : (np_dec_ext_c.uses_rs1 || np_dec_ext_c.is_branch || np_dec_ext_c.is_jalr ||
+                            np_dec_ext_c.is_muldiv || (np_dec_ext_c.mem_kind != mosaic_pkg::MEM_NONE));
+  wire id_needs_rs2_c    = !id_p0_fp_fast_c &&
+                           (np_dec_ext_c.uses_rs2 || np_dec_ext_c.is_branch ||
+                            np_dec_ext_c.is_muldiv || (np_dec_ext_c.mem_kind == mosaic_pkg::MEM_STORE));
+  wire id_p1_act_c       = id_v_q && id_p1_v_q && !id_p1_fp_act_c && p1_dec_ext_c.valid;
   wire [3:0] id_p1_r1_bank_c = id_from_guest_q ? id_p1_sb_q.r1_bank : 4'd0;
   wire [3:0] id_p1_r2_bank_c = id_from_guest_q ? id_p1_sb_q.r2_bank : 4'd0;
   wire [3:0] id_p1_rd_bank_c = id_from_guest_q ? id_p1_sb_q.rd_bank : 4'd0;
   wire [4:0] id_p1_rd_c      = p1_dec_ext_c.rd;
-  wire       id_p1_reg_wr_c  = (p1_dec_ext_c.reg_write ||
+  wire       id_p1_reg_wr_c  = id_p1_act_c &&
+                               (p1_dec_ext_c.reg_write ||
                                 (id_from_guest_q && (id_p1_rd_bank_c >= 4'd2))) &&
-                               !((id_p1_rd_bank_c[3:1] == 3'd0) && (id_p1_rd_c == 5'd0)) &&
-                               !p1_dec_ext_c.is_jal;
+                               !((id_p1_rd_bank_c[3:1] == 3'd0) && (id_p1_rd_c == 5'd0));
   wire p1_needs_rs1_c    = id_p1_act_c && p1_dec_ext_c.uses_rs1;
   wire p1_needs_rs2_c    = id_p1_act_c && p1_dec_ext_c.uses_rs2 && !(id_from_guest_q && id_p1_sb_q.imm_override);
   wire ex_rd_is_x0_c     = (ex_rd_bank_i[3:1] == 3'd0) && (ex_rd_i == 5'd0);
 
-  wire p0_uses_ex_rd_c   = (id_needs_rs1_c && ({id_r1_bank_c, np_dec_ext_c.rs1} == {ex_rd_bank_i, ex_rd_i})) ||
+  wire [4:0] id_eff_rs1_c = id_p0_fp_fast_c ? np_fp_dec_c.rs1 : np_dec_ext_c.rs1;
+  wire p0_uses_ex_rd_c   = (id_needs_rs1_c && ({id_r1_bank_c, id_eff_rs1_c} == {ex_rd_bank_i, ex_rd_i})) ||
                            (id_needs_rs2_c && !(id_from_guest_q && id_sb_q.imm_override && !np_dec_ext_c.is_branch && (np_dec_ext_c.mem_kind != mosaic_pkg::MEM_STORE)) &&
                             ({id_r2_bank_c, np_dec_ext_c.rs2} == {ex_rd_bank_i, ex_rd_i}));
   wire p1_uses_ex_rd_c   = (p1_needs_rs1_c && ({id_p1_r1_bank_c, p1_dec_ext_c.rs1} == {ex_rd_bank_i, ex_rd_i})) ||
                            (p1_needs_rs2_c && ({id_p1_r2_bank_c, p1_dec_ext_c.rs2} == {ex_rd_bank_i, ex_rd_i}));
 
-  // True 0-Cycle Load-Use on Pipe-0 (`EX -> MEM` tightly-coupled Tile-L0 + STB forwarding!
-  // Achieves ~1.13 cyc/op pointer-chase, >= 4.25 CM/MHz -O3, >= 3.45 CM/MHz -O2!).
-  // 1-Cycle Interlock ONLY for MUL-Use, Guest Load-Use, or Pipe-0 LOAD -> Pipe-1!
-  assign np_id_lu_c      = id_v_q && ex_v_i && !ex_rd_is_x0_c && (
+  // Phase P2B (D3): Pure Guest Pipe-0 ALU & Guest Store-Data bypass `mem_ld_fin_i` with 0-cycle load-use!
+  // Keeps `L0 -> I08`, `L0 -> u_br_cmp`, and `L0 -> FE NZCV` STA paths 100% severed!
+  wire id_guest_alu_byp_ok_c  = id_from_guest_q &&
+                                (np_dec_ext_c.mem_kind == mosaic_pkg::MEM_NONE) &&
+                                !np_dec_ext_c.is_muldiv && !np_dec_ext_c.is_branch &&
+                                !id_sb_q.is_linmem && !id_sb_q.g_br_chk &&
+                                !id_sb_q.cmp_to_rd && (id_sb_q.wr_nzcv == 3'd0) &&
+                                !id_sb_q.alu_ext_v;
+  wire id_guest_st_dat_only_c = id_from_guest_q &&
+                                (np_dec_ext_c.mem_kind == mosaic_pkg::MEM_STORE) &&
+                                !(id_needs_rs1_c && ({id_r1_bank_c, np_dec_ext_c.rs1} == {ex_rd_bank_i, ex_rd_i}));
+  wire id_fp_int_rs1_lu_c     = id_p0_fp_fast_c && np_fp_dec_c.is_alu && !np_fp_dec_c.src1_fp &&
+                                ({4'd0, np_fp_dec_c.rs1} == {ex_rd_bank_i, ex_rd_i});
+
+  // 32-bit In-Order Scalar FP Scoreboard Hazard Check (RAW + WAW + Structural Lane/DivSqrt!)
+  wire [31:0] fp_eff_busy_c = (fp_busy_mask_i & ~fp_wb_clr_mask_i) | ex_fp_wr_mask_i;
+  wire p0_fp_sb_haz_c       = id_v_q && id_p0_fp_fast_c && (
+                                (np_fp_dec_c.src1_fp && fp_eff_busy_c[np_fp_dec_c.rs1]) ||
+                                (np_fp_dec_c.src2_fp && fp_eff_busy_c[np_fp_dec_c.rs2]) ||
+                                (np_fp_dec_c.src3_fp && fp_eff_busy_c[np_fp_dec_c.rs3]) ||
+                                (np_fp_dec_c.dst_fp  && fp_eff_busy_c[np_fp_dec_c.rd])
+                              );
+  wire p1_fp_sb_haz_c       = id_p1_fp_act_c && (
+                                (p1_fp_dec_c.src1_fp && fp_eff_busy_c[p1_fp_dec_c.rs1]) ||
+                                (p1_fp_dec_c.src2_fp && fp_eff_busy_c[p1_fp_dec_c.rs2]) ||
+                                (p1_fp_dec_c.src3_fp && fp_eff_busy_c[p1_fp_dec_c.rs3]) ||
+                                (p1_fp_dec_c.dst_fp  && fp_eff_busy_c[p1_fp_dec_c.rd])
+                              );
+  wire fp_struct_haz_c      = id_v_q && (
+                                (((id_p0_fp_fast_c && np_fp_dec_c.is_alu) || id_p1_fp_act_c) && !vpu_sca_lanes_ready_i) ||
+                                (id_p0_fp_fast_c && np_fp_dec_c.is_divsqrt && !vpu_scad_ready_i)
+                              );
+  wire np_id_fp_haz_c       = p0_fp_sb_haz_c || p1_fp_sb_haz_c || fp_struct_haz_c;
+
+  // True 0-Cycle Load-Use on Pipe-0 (Native + Pure Guest ALU + Guest Store-Data)!
+  // 1-Cycle Interlock ONLY for MUL-Use, Guest I08/Branch/NZCV Load-Use, Int-Load->FP-CVT, Pipe-0 LOAD->Pipe-1, or FP Scoreboard!
+  assign np_id_lu_c      = np_id_fp_haz_c || (
+                           id_v_q && ex_v_i && !ex_rd_is_x0_c && (
                              (ex_is_mul_i && (p0_uses_ex_rd_c || p1_uses_ex_rd_c)) ||
                              ((ex_mem_kind_i == mosaic_pkg::MEM_LOAD) &&
-                              ((ex_from_guest_i && p0_uses_ex_rd_c) || p1_uses_ex_rd_c))
-                           );
+                              ((ex_from_guest_i && p0_uses_ex_rd_c && !(id_guest_alu_byp_ok_c || id_guest_st_dat_only_c)) ||
+                               id_fp_int_rs1_lu_c ||
+                               p1_uses_ex_rd_c))
+                           ));
 
   // Drain only applies to Native NPIPE (Guest pipeline drain is driven directly by u_chimera_fe!)
   assign np_id_drain_c   = in_npipe_i && (irq_take_i || (id_v_q && !np_id_is_fast_c) || (!id_v_q && !nif_in_bram_i));
@@ -352,36 +406,43 @@ module mcu_id_rf_stage #(
     id_to_ex_o.r1_bank       = id_r1_bank_c;
     id_to_ex_o.r2_bank       = id_r2_bank_c;
     id_to_ex_o.rd_bank       = id_rd_bank_c;
-    id_to_ex_o.rs1           = np_dec_ext_c.rs1;
-    id_to_ex_o.rs2           = np_dec_ext_c.rs2;
-    id_to_ex_o.rd            = id_rd_c;
-    id_to_ex_o.reg_write     = id_reg_wr_c;
-    id_to_ex_o.uses_rs1      = np_dec_ext_c.uses_rs1;
-    id_to_ex_o.uses_imm      = (np_dec_ext_c.uses_imm && !(id_from_guest_q && np_dec_ext_c.is_branch)) ||
-                               (id_from_guest_q && id_sb_q.imm_override);
-    id_to_ex_o.is_auipc      = np_dec_ext_c.is_auipc;
-    id_to_ex_o.writes_link   = np_dec_ext_c.writes_link;
-    id_to_ex_o.is_branch     = np_dec_ext_c.is_branch;
-    id_to_ex_o.is_jal        = np_dec_ext_c.is_jal;
-    id_to_ex_o.is_jalr       = np_dec_ext_c.is_jalr;
+    id_to_ex_o.rs1           = id_p0_fp_fast_c ? np_fp_dec_c.rs1 : np_dec_ext_c.rs1;
+    id_to_ex_o.rs2           = id_p0_fp_fast_c ? np_fp_dec_c.rs2 : np_dec_ext_c.rs2;
+    id_to_ex_o.rd            = id_p0_fp_fast_c ? np_fp_dec_c.rd  : id_rd_c;
+    id_to_ex_o.reg_write     = id_p0_fp_fast_c ? 1'b0            : id_reg_wr_c;
+    id_to_ex_o.uses_rs1      = id_p0_fp_fast_c ? !np_fp_dec_c.src1_fp : np_dec_ext_c.uses_rs1;
+    id_to_ex_o.uses_imm      = id_p0_fp_fast_c
+                             ? (np_fp_dec_c.is_load || np_fp_dec_c.is_store)
+                             : ((np_dec_ext_c.uses_imm && !(id_from_guest_q && np_dec_ext_c.is_branch)) ||
+                                (id_from_guest_q && id_sb_q.imm_override));
+    id_to_ex_o.is_auipc      = !id_p0_fp_fast_c && np_dec_ext_c.is_auipc;
+    id_to_ex_o.writes_link   = !id_p0_fp_fast_c && np_dec_ext_c.writes_link;
+    id_to_ex_o.is_branch     = !id_p0_fp_fast_c && np_dec_ext_c.is_branch;
+    id_to_ex_o.is_jal        = !id_p0_fp_fast_c && np_dec_ext_c.is_jal;
+    id_to_ex_o.is_jalr       = !id_p0_fp_fast_c && np_dec_ext_c.is_jalr;
     id_to_ex_o.branch_funct  = np_dec_ext_c.branch_funct;
     id_to_ex_o.alu_op        = np_dec_ext_c.alu_op;
-    id_to_ex_o.is_mul        = PIPE_MUL_EN && np_dec_ext_c.is_muldiv && !np_dec_ext_c.md_op[2];
-    id_to_ex_o.is_muldiv     = np_dec_ext_c.is_muldiv && (!PIPE_MUL_EN || np_dec_ext_c.md_op[2]);
+    id_to_ex_o.is_mul        = !id_p0_fp_fast_c && PIPE_MUL_EN && np_dec_ext_c.is_muldiv && !np_dec_ext_c.md_op[2];
+    id_to_ex_o.is_muldiv     = !id_p0_fp_fast_c && np_dec_ext_c.is_muldiv && (!PIPE_MUL_EN || np_dec_ext_c.md_op[2]);
     id_to_ex_o.md_op         = np_dec_ext_c.md_op;
     id_to_ex_o.md_w          = np_dec_ext_c.md_w;
-    id_to_ex_o.mem_kind      = np_dec_ext_c.mem_kind;
-    id_to_ex_o.mem_size      = np_dec_ext_c.mem_size;
-    id_to_ex_o.mem_signed    = np_dec_ext_c.mem_signed;
-    id_to_ex_o.imm           = (id_from_guest_q && id_sb_q.imm_override) ? id_sb_q.imm_val : np_dec_ext_c.imm;
+    id_to_ex_o.mem_kind      = id_p0_fp_fast_c
+                             ? (np_fp_dec_c.is_load  ? mosaic_pkg::MEM_LOAD
+                              : np_fp_dec_c.is_store ? mosaic_pkg::MEM_STORE
+                                                     : mosaic_pkg::MEM_NONE)
+                             : np_dec_ext_c.mem_kind;
+    id_to_ex_o.mem_size      = id_p0_fp_fast_c ? np_fp_dec_c.mem_size : np_dec_ext_c.mem_size;
+    id_to_ex_o.mem_signed    = id_p0_fp_fast_c ? 1'b0                 : np_dec_ext_c.mem_signed;
+    id_to_ex_o.imm           = id_p0_fp_fast_c ? np_fp_dec_c.imm
+                             : ((id_from_guest_q && id_sb_q.imm_override) ? id_sb_q.imm_val : np_dec_ext_c.imm);
     id_to_ex_o.br_tgt        = (id_from_guest_q && id_sb_q.g_br_chk) ? {32'd0, id_sb_q.g_br_tgt} : (id_pc_q + np_dec_ext_c.imm);
 
-    // Canonical W1.5 Sidecar Pipe-1 Payload (Unified Host Bank-0 + Guest Banks 1..15!)
-    id_to_ex_o.p1_valid       = p0_go_v && id_p1_act_c;
+    // Canonical W1.5 Sidecar Pipe-1 Payload (Host Bank-0 + Guest Banks 1..15 + Disaggregated Scalar FP!)
+    id_to_ex_o.p1_valid       = p0_go_v && (id_p1_act_c || id_p1_fp_act_c);
     id_to_ex_o.p1_reg_write   = id_p1_reg_wr_c;
-    id_to_ex_o.p1_uses_rs1    = p1_dec_ext_c.uses_rs1;
-    id_to_ex_o.p1_uses_imm    = p1_dec_ext_c.uses_imm || (id_from_guest_q && id_p1_sb_q.imm_override);
-    id_to_ex_o.p1_is_auipc    = !id_from_guest_q && p1_dec_ext_c.is_auipc;
+    id_to_ex_o.p1_uses_rs1    = id_p1_act_c && p1_dec_ext_c.uses_rs1;
+    id_to_ex_o.p1_uses_imm    = id_p1_act_c && (p1_dec_ext_c.uses_imm || (id_from_guest_q && id_p1_sb_q.imm_override));
+    id_to_ex_o.p1_is_auipc    = id_p1_act_c && !id_from_guest_q && p1_dec_ext_c.is_auipc;
     id_to_ex_o.p1_r1_bank     = id_p1_r1_bank_c;
     id_to_ex_o.p1_r2_bank     = id_p1_r2_bank_c;
     id_to_ex_o.p1_rd_bank     = id_p1_rd_bank_c;
@@ -396,6 +457,40 @@ module mcu_id_rf_stage #(
     id_to_ex_o.p1_zext32      = id_from_guest_q && id_p1_sb_q.zext32;
     id_to_ex_o.p1_wr_nzcv     = id_from_guest_q ? id_p1_sb_q.wr_nzcv : 3'd0;
     id_to_ex_o.p1_guest_commit= id_from_guest_q && id_p1_sb_q.guest_commit;
+
+    // Disaggregated Scalar FPU Payload (Pipe-0 -> Lane 0 / DivSqrt / LSU; Pipe-1 -> Lane 1!)
+    id_to_ex_o.is_fp_ld       = id_p0_fp_fast_c && np_fp_dec_c.is_load;
+    id_to_ex_o.is_fp_st       = id_p0_fp_fast_c && np_fp_dec_c.is_store;
+    id_to_ex_o.fp_is_h        = id_p0_fp_fast_c && (np_fp_dec_c.mem_size == mosaic_pkg::SZ_HALF);
+    id_to_ex_o.is_fp_alu      = id_p0_fp_fast_c && np_fp_dec_c.is_alu;
+    id_to_ex_o.is_fp_ds       = id_p0_fp_fast_c && np_fp_dec_c.is_divsqrt;
+    id_to_ex_o.fp_ds_sqrt     = np_fp_dec_c.is_sqrt;
+    id_to_ex_o.fp_op          = np_fp_dec_c.op;
+    id_to_ex_o.fp_src_fmt     = np_fp_dec_c.src_fmt;
+    id_to_ex_o.fp_dst_fmt     = np_fp_dec_c.dst_fmt;
+    id_to_ex_o.fp_rm          = np_fp_dec_c.rm;
+    id_to_ex_o.fp_rd          = np_fp_dec_c.rd;
+    id_to_ex_o.fp_rs1         = np_fp_dec_c.rs1;
+    id_to_ex_o.fp_rs2         = np_fp_dec_c.rs2;
+    id_to_ex_o.fp_rs3         = np_fp_dec_c.rs3;
+    id_to_ex_o.fp_src1_fp     = np_fp_dec_c.src1_fp;
+    id_to_ex_o.fp_src2_fp     = np_fp_dec_c.src2_fp;
+    id_to_ex_o.fp_src3_fp     = np_fp_dec_c.src3_fp;
+    id_to_ex_o.fp_dst_fp      = np_fp_dec_c.dst_fp;
+    id_to_ex_o.fp_cvt_is64    = np_fp_dec_c.cvt_is64;
+    id_to_ex_o.fp_cvt_signed  = np_fp_dec_c.cvt_signed;
+    id_to_ex_o.fp_mod_fs      = np_fp_dec_c.mod_fs;
+
+    id_to_ex_o.p1_is_fp       = id_p1_fp_act_c;
+    id_to_ex_o.p1_fp_op       = p1_fp_dec_c.op;
+    id_to_ex_o.p1_fp_fmt      = p1_fp_dec_c.dst_fmt;
+    id_to_ex_o.p1_fp_rm       = p1_fp_dec_c.rm;
+    id_to_ex_o.p1_fp_rd       = p1_fp_dec_c.rd;
+    id_to_ex_o.p1_fp_rs1      = p1_fp_dec_c.rs1;
+    id_to_ex_o.p1_fp_rs2      = p1_fp_dec_c.rs2;
+    id_to_ex_o.p1_fp_rs3      = p1_fp_dec_c.rs3;
+    id_to_ex_o.p1_fp_src2_fp  = p1_fp_dec_c.src2_fp;
+    id_to_ex_o.p1_fp_src3_fp  = p1_fp_dec_c.src3_fp;
 
     // Chimera-Nano Shared-Backend Sideband
     id_to_ex_o.from_guest     = id_from_guest_q;
@@ -861,6 +956,9 @@ module mcu_id_rf_stage #(
           6'b011100: begin rvv_dec_o.is_op = 1'b1; rvv_dec_o.op = 6'd13; rvv_dec_o.need_src3 = 1'b1; end // vmfne
           6'b011101: if (f3_v == 3'b101) begin rvv_dec_o.is_op = 1'b1; rvv_dec_o.op = 6'd16; rvv_dec_o.need_src3 = 1'b1; end // vmfgt
           6'b011111: if (f3_v == 3'b101) begin rvv_dec_o.is_op = 1'b1; rvv_dec_o.op = 6'd17; rvv_dec_o.need_src3 = 1'b1; end // vmfge
+          6'b010011: if ((f3_v == 3'b001) && (vs1_v == 5'd0)) begin rvv_dec_o.is_op = 1'b1; rvv_dec_o.op = 6'd6; rvv_dec_o.need_vs1 = 1'b0; end // vfsqrt.v
+          6'b100000: begin rvv_dec_o.is_op = 1'b1; rvv_dec_o.op = 6'd4;  end // vfdiv
+          6'b100001: if (f3_v == 3'b101) begin rvv_dec_o.is_op = 1'b1; rvv_dec_o.op = 6'd5;  end // vfrdiv
           6'b100100: begin rvv_dec_o.is_op = 1'b1; rvv_dec_o.op = 6'd3;  end // vfmul
           6'b100111: if (f3_v == 3'b101) begin rvv_dec_o.is_op = 1'b1; rvv_dec_o.op = 6'd2;  end // vfrsub
           6'b101000: begin rvv_dec_o.is_op = 1'b1; rvv_dec_o.op = 6'd22; rvv_dec_o.need_src3 = 1'b1; end // vfmadd
@@ -995,7 +1093,8 @@ module mcu_id_rf_stage #(
   wire unused_id_ok_w = &{1'b0, nif_pred_i.valid, nif_pred_i.is_cond, nif_pred_i.is_call, nif_pred_i.is_ret,
                           fe_pipe_pred_i.valid, fe_pipe_pred_i.is_cond, fe_pipe_pred_i.is_call, fe_pipe_pred_i.is_ret,
                           id_pred_q.valid, id_pred_q.is_cond, id_pred_q.is_call, id_pred_q.is_ret,
-                          np_dec_ext_c, np_dec_raw_w, p1_dec_ext_c, p1_dec_raw_w, slow_dec_raw_w};
+                          np_dec_ext_c, np_dec_raw_w, p1_dec_ext_c,
+                          np_fp_dec_c, p1_fp_dec_c};
   /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule : mcu_id_rf_stage

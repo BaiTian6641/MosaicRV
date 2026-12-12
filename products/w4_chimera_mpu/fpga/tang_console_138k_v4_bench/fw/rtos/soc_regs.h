@@ -10,19 +10,19 @@
 #define REG64(addr) (*(volatile uint64_t *)(uintptr_t)(addr))
 
 // ============================================================================
-// 1. Exact Core Clock & Timing Constants (`ODIV0=100` -> 12.500000 MHz exact)
+// 1. Exact Core Clock & Timing Constants (`ODIV0=125` -> 10.000000 MHz exact)
 // ============================================================================
-#define SYS_CLK_HZ          12500000ULL
+#define SYS_CLK_HZ          10000000ULL
 #define WASM_WDT_QUOTA      2048ULL
 #define WASM_RENDER_WDT     50000000ULL
 
 #ifdef SIM_FAST_TIMING
-#define RTOS_TICK_CYCLES    3125ULL
+#define RTOS_TICK_CYCLES    2500ULL
 #define LCD_RESET_DELAY_CYC 32ULL
 #define SW_WDT_DEADLINE_MS  4ULL
 #else
-#define RTOS_TICK_CYCLES    12500ULL
-#define LCD_RESET_DELAY_CYC 62500ULL
+#define RTOS_TICK_CYCLES    10000ULL
+#define LCD_RESET_DELAY_CYC 50000ULL
 #define SW_WDT_DEADLINE_MS  250ULL
 #endif
 
@@ -33,6 +33,8 @@
 #define DDR_FB1_BASE        0x40010000ULL  // 64 KiB: ST7735S RGB565 Framebuffer 1 (40 KiB)
 #define DDR_NATIVE_DATA     0x40020000ULL  // 120 KiB: Native CoreMark/Dhrystone DDR3 working arrays
 #define DDR_TELEM_BASE      0x4003E000ULL  // 4 KiB: RTOS Telemetry Struct
+#define DDR_L0_DTCM_BASE    0x4003F000ULL  // 2 KiB: Hybrid Canonical mosaic_tile_l0 Hard-RT DTCM Window (Way 1)
+#define DDR_L0_DTCM_SIZE    2048U
 #define DDR_PRE_CANARY      0x4003FF00ULL  // 256 B: Guard Canary BEFORE Container Arena
 #define DDR_WASM_ARENA      0x40040000ULL  // 64 KiB: Sandboxed Guest Arena (3D/CM/Dhry/Thumb2/Atk)
 #define DDR_WASM_LIMIT      0x00010000ULL  // Exact 64 KiB default arena limit
@@ -47,7 +49,8 @@
 #define DDR_WASM_SLOT_VOPS  (DDR_WASM_CODE_BASE + 0x1200ULL) // 512 B
 #define DDR_WASM_SLOT_CFI   (DDR_WASM_CODE_BASE + 0x1400ULL) // 512 B
 #define DDR_WASM_SLOT_BAD   (DDR_WASM_CODE_BASE + 0x1600ULL) // 512 B
-#define DDR_WASM_SLOT_DYN   (DDR_WASM_CODE_BASE + 0x1800ULL) // 2 KiB
+#define DDR_WASM_SLOT_DYN   (DDR_WASM_CODE_BASE + 0x1800ULL) // 1.5 KiB
+#define DDR_WASM_SLOT_F32   (DDR_WASM_CODE_BASE + 0x1E00ULL) // 512 B: W3C Wasm f32 HW FP32 test
 #define DDR_WASM_SLOT_FLASH (DDR_WASM_CODE_BASE + 0x2000ULL) // 8 KiB
 
 // Thumb-2 guest code inside DDR_WASM_ARENA + 0x1000 (bounds-guarded by I08!)
@@ -153,18 +156,24 @@ typedef struct {
     uint32_t boot_cycles;
 } stage0_handoff_t;
 
-static inline uint64_t l0_make_ctrl(uint32_t en, uint32_t flash_inv,
-                                    uint32_t ddr_lat, uint32_t dom, uint32_t clr_ctrs) {
+static inline uint64_t l0_make_ctrl_dtcm(uint32_t en, uint32_t flash_inv, uint32_t dtcm_en,
+                                         uint32_t ddr_lat, uint32_t dom, uint32_t clr_ctrs) {
     return ((uint64_t)(en & 1U)) |
            ((uint64_t)(flash_inv & 1U) << 1) |
+           ((uint64_t)(dtcm_en & 1U) << 2) |
            ((uint64_t)(ddr_lat & 0x3FU) << 8) |
            ((uint64_t)(dom & 0xFU) << 16) |
            ((uint64_t)(clr_ctrs & 1U) << 24);
 }
 
+static inline uint64_t l0_make_ctrl(uint32_t en, uint32_t flash_inv,
+                                    uint32_t ddr_lat, uint32_t dom, uint32_t clr_ctrs) {
+    return l0_make_ctrl_dtcm(en, flash_inv, 0U, ddr_lat, dom, clr_ctrs);
+}
+
 static inline void l0_trigger_flash_inv(void) {
     uint64_t c = L0_CTRL;
-    L0_CTRL = (c & 0x000F3F01ULL) | (1ULL << 1);
+    L0_CTRL = (c & 0x000F3F05ULL) | (1ULL << 1);
 }
 
 static inline void l2_wait_idle(void) {
@@ -256,6 +265,9 @@ static inline int l2_ddr3_calib_done(void) {
 #define CSR_CHIM_CF_BASE     0x7DC
 #define CSR_CHIM_FTBL_WR     0x7DD
 #define CSR_CHIM_ITBL_WR     0x7DE
+#define CSR_MCU_PWR_STAT     0x7DF
+#define CSR_FP_OPS64         0x7E0
+#define CSR_FP_DUAL64        0x7E1
 
 #define XCMD_QUERY           0ULL
 #define XCMD_STAGE           1ULL

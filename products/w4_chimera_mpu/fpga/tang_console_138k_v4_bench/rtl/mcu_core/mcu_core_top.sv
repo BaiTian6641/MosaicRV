@@ -83,6 +83,7 @@ module mcu_core_top #(
 
     // Core-Internal Canonical `mosaic_tile_l0` Control & 64-Bit PMUs
     input  logic         l0_en_i,
+    input  logic         l0_dtcm_en_i,
     input  logic         l0_flash_inv_i,
     input  logic [3:0]   l0_domain_id_i,
     input  logic         l0_clear_ctrs_i,
@@ -133,6 +134,14 @@ module mcu_core_top #(
   logic                    wfi_halt_q;
   mosaic_pkg::decode_ctl_t dec_ctl_q;
   logic [4:0]              vpu_native_rd_q;
+  logic                    slow_fp_wait_ds_q;
+  logic                    fp_p1_with_mem_q;
+  logic                    fp_ld_skid_v_q;
+  logic [4:0]              fp_ld_skid_rd_q;
+  logic [31:0]             fp_ld_skid_dat_q;
+
+  // 32-bit In-Order FP Scoreboard (`fp_busy_mask_q`, ZERO OoO!; Architectural FPR lives in `u_fpr_rf` 12x SDPB!)
+  logic [31:0]             fp_busy_mask_q;
 
   // Unified Registered Banked GPR Writeback Port (Host Bank 0 + Guest Banks 1..15, 2W!)
   logic        rf_wb_we_q;
@@ -183,6 +192,7 @@ module mcu_core_top #(
   logic        ex_rs1_from_mem_ld_w, ex_rs2_from_mem_ld_w, ex_rs1_hi0_w;
   amo_dec_t    amo_dec_w;
   rvv_dec_t    rvv_dec_w;
+  fp_dec_t     cur_fp_dec_w;
   logic [63:0] vset_new_vtype_w;
   logic [7:0]  vset_new_vl_w;
 
@@ -210,6 +220,19 @@ module mcu_core_top #(
   logic        md_req_r_w, md_res_v_w;
   logic [63:0] md_res_data_w;
 
+  // Disaggregated Scalar FPU EX Dispatch & Scoreboard Wires
+  logic [31:0] ex_fp_wr_mask_w;
+  logic        ex_sca0_fire_w, ex_sca1_fire_w, ex_scad_fire_w, ex_fp_ld_fire_w, ex_fp_st_fire_w;
+  logic        ex_fp_dual2_w, ex_fp_dual_mix_w;
+  logic [4:0]  ex_fp_op_w, ex_fp_rd_w, ex_fp_rs1_w, ex_fp_rs2_w, ex_fp_rs3_w;
+  logic [1:0]  ex_fp_sfmt_w, ex_fp_dfmt_w;
+  logic [2:0]  ex_fp_rm_w;
+  logic        ex_fp_dst_fp_w, ex_fp_mod_fs_w, ex_fp_cvt_is64_w, ex_fp_cvt_signed_w, ex_fp_ds_sqrt_w;
+  logic [63:0] ex_fp_int_a_w;
+  logic [4:0]  ex_p1_fp_op_w, ex_p1_fp_rd_w, ex_p1_fp_rs1_w, ex_p1_fp_rs2_w, ex_p1_fp_rs3_w;
+  logic [1:0]  ex_p1_fp_fmt_w;
+  logic [2:0]  ex_p1_fp_rm_w;
+
   // LSU 1.5 (Core-Internal Canonical mosaic_tile_l0 + Split AXI4 + Inline Split + W1.5 Sidecar)
   logic        np_stall_mem_w, mem_v_w, mem_reg_wr_w, mem_is_load_w, mem_is_mul_w, mem_ld_hi0_w;
   logic [63:0] mem_pc_w, mem_alu_res_w, mem_fwd_data_w;
@@ -220,7 +243,7 @@ module mcu_core_top #(
   logic [3:0]  mem_p1_rd_bank_w;
   logic [4:0]  mem_p1_rd_w;
   logic [63:0] mem_p1_data_w;
-  logic        wb_v_w, wb_reg_wr_w, wb_from_guest_w, wb_guest_commit_w, wb_guest_commit2_w;
+  logic        wb_v_w, wb_reg_wr_w, wb_is_fp_ld_w, wb_fp_is_h_w, wb_from_guest_w, wb_guest_commit_w, wb_guest_commit2_w;
   logic        pipe_cap_v_w;
   logic [1:0]  pipe_cap_kind_w;
   logic [63:0] pipe_cap_data_w;
@@ -255,6 +278,8 @@ module mcu_core_top #(
   logic [63:0] mtvec_w, mepc_w, vtype_w;
   /* verilator lint_on UNUSEDSIGNAL */
   logic [2:0]  frm_w;
+  logic        mstatus_fs_on_w, mstatus_vs_on_w;
+  logic        sram_sleep_en_w, vpu_fp_clken_w;
   logic [7:0]  vl_w;
   logic [6:0]  vstart_w;
   logic [7:0]  chim_mode_key_w, chim_saved_mode_w, chim_cond_pop_op_w, chim_cfg_idx_w;
@@ -303,11 +328,16 @@ module mcu_core_top #(
   logic [7:0]  g_gcsp_w;
   logic [3:0]  g_greg_flags_w;
 
-  // VPU 128
+  // VPU 128 + Disaggregated Dual-Lane Scalar FPU Wires
   logic        vpu_req_r_w, vpu_rsp_v_w, vpu_rsp_has_sca_w, vpu_rsp_vxsat_w, vpu_rsp_ill_w, vpu_rsp_fp64_w;
   logic [63:0] vpu_rsp_sca_w;
   logic [4:0]  vpu_rsp_fflags_w;
   logic [127:0] ext_vrf_rdata_w, vpu_v0_mask_w;
+  fp_lane_req_t fe_sca0_req_w, mux_sca0_req_c, mux_sca1_req_c;
+  fp_lane_rsp_t sca0_rsp_w, sca1_rsp_w;
+  fp_ds_req_t   fe_scad_req_w, mux_scad_req_c;
+  fp_ds_rsp_t   scad_rsp_w;
+  logic         sca_lanes_ready_w, scad_ready_w, fp_pipe_busy_w;
 
   // =========================================================================
   // 3. Unified Arbitration & Shared Backend Control Glue
@@ -340,7 +370,9 @@ module mcu_core_top #(
   wire np_stall_ex_c    = np_stall_mem_w || ex_md_stall_w;
   wire np_stall_id_c    = np_stall_ex_c || np_id_lu_w || np_id_drain_w;
   // `!ex_v_w` already guarantees `!ex_squash_w`; removing redundant `!ex_squash_w` severs EX->np_flush_mem_i->LSU CE!
+  // Drain in-flight scalar FP pipeline & scoreboard before CSR/VPU/IRQ/CORE_EXEC handoff (100% exact fflags/FPR!)
   wire np_id_handoff_c  = in_npipe_c && !ex_redir_w && !ex_v_w && !mem_v_w && !wb_v_w &&
+                          !fp_pipe_busy_w && !fp_ld_skid_v_q && (fp_busy_mask_q == 32'd0) &&
                           stb_empty_w && !stb_drain_active_w && !ic_fill_busy_w && np_id_drain_w;
   wire guest_pipe_trap_c= in_guest_pipe_c && (ex_i08_oob_w || np_mem_err_w);
   wire np_flush_all_c   = (in_npipe_c && np_mem_err_w) || np_id_handoff_c || guest_pipe_trap_c;
@@ -408,11 +440,218 @@ module mcu_core_top #(
   wire [31:0] rf_wb_p1_snoop_dat_c  = rf_wb_p1_data_q[31:0];
   wire [7:0]  tos_busy_mask_c       = id_tos_busy_mask_w | ex_tos_busy_mask_w | mem_tos_busy_mask_w;
 
+  // Disaggregated Scalar FPU Request Muxes, 2-Write-Port LVT BSRAM FPR Arbiter & Scoreboard Masks
+  wire        wb_fp_ld_commit_c = in_npipe_c && wb_v_w && wb_is_fp_ld_w;
+  wire [31:0] wb_fp_ld_dat_c    = wb_fp_is_h_w ? {16'hFFFF, wb_data_w[15:0]} : wb_data_w[31:0];
+  wire        sca0_fpr_wr_c     = sca0_rsp_w.valid && !sca0_rsp_w.is_guest && sca0_rsp_w.dst_fp;
+  wire        sca1_fpr_wr_c     = sca1_rsp_w.valid && !sca1_rsp_w.is_guest && sca1_rsp_w.dst_fp;
+  wire        scad_fpr_wr_c     = scad_rsp_w.valid && !scad_rsp_w.is_guest;
+
+  logic        fpr_w0_we_c, fpr_w1_we_c;
+  logic [4:0]  fpr_w0_addr_c, fpr_w1_addr_c;
+  logic [31:0] fpr_w0_data_c, fpr_w1_data_c;
+  logic        fp_skid_take_c, fp_ld_take_c, scad_take_c, scad_rsp_ready_c;
+
+  always_comb begin : comb_fpr_wb_arb
+    fpr_w0_we_c      = 1'b0; fpr_w0_addr_c = 5'd0; fpr_w0_data_c = 32'd0;
+    fpr_w1_we_c      = 1'b0; fpr_w1_addr_c = 5'd0; fpr_w1_data_c = 32'd0;
+    fp_skid_take_c   = 1'b0;
+    fp_ld_take_c     = 1'b0;
+    scad_take_c      = 1'b0;
+    scad_rsp_ready_c = 1'b0;
+
+    if (sca0_fpr_wr_c) begin
+      fpr_w0_we_c = 1'b1; fpr_w0_addr_c = sca0_rsp_w.rd; fpr_w0_data_c = sca0_rsp_w.data[31:0];
+    end else if (fp_ld_skid_v_q) begin
+      fpr_w0_we_c = 1'b1; fpr_w0_addr_c = fp_ld_skid_rd_q; fpr_w0_data_c = fp_ld_skid_dat_q;
+      fp_skid_take_c = 1'b1;
+    end else if (wb_fp_ld_commit_c) begin
+      fpr_w0_we_c = 1'b1; fpr_w0_addr_c = wb_rd_w; fpr_w0_data_c = wb_fp_ld_dat_c;
+      fp_ld_take_c = 1'b1;
+    end else begin
+      scad_rsp_ready_c = 1'b1;
+      if (scad_fpr_wr_c) begin
+        fpr_w0_we_c = 1'b1; fpr_w0_addr_c = scad_rsp_w.rd; fpr_w0_data_c = scad_rsp_w.data;
+        scad_take_c = 1'b1;
+      end
+    end
+
+    if (sca1_fpr_wr_c) begin
+      fpr_w1_we_c = 1'b1; fpr_w1_addr_c = sca1_rsp_w.rd; fpr_w1_data_c = sca1_rsp_w.data[31:0];
+    end else if (fp_ld_skid_v_q && !fp_skid_take_c) begin
+      fpr_w1_we_c = 1'b1; fpr_w1_addr_c = fp_ld_skid_rd_q; fpr_w1_data_c = fp_ld_skid_dat_q;
+      fp_skid_take_c = 1'b1;
+    end else if (wb_fp_ld_commit_c && !fp_ld_take_c) begin
+      fpr_w1_we_c = 1'b1; fpr_w1_addr_c = wb_rd_w; fpr_w1_data_c = wb_fp_ld_dat_c;
+      fp_ld_take_c = 1'b1;
+    end else if (!scad_rsp_ready_c) begin
+      scad_rsp_ready_c = 1'b1;
+      if (scad_fpr_wr_c) begin
+        fpr_w1_we_c = 1'b1; fpr_w1_addr_c = scad_rsp_w.rd; fpr_w1_data_c = scad_rsp_w.data;
+        scad_take_c = 1'b1;
+      end
+    end
+  end
+
+  logic [31:0] fp_wb_clr_mask_c;
+  logic [31:0] fp_set_mask_c;
+  always_comb begin : comb_fp_sb_masks
+    fp_wb_clr_mask_c = 32'd0;
+    if (fpr_w0_we_c) fp_wb_clr_mask_c[fpr_w0_addr_c] = 1'b1;
+    if (fpr_w1_we_c) fp_wb_clr_mask_c[fpr_w1_addr_c] = 1'b1;
+
+    fp_set_mask_c = 32'd0;
+    if (ex_fp_ld_fire_w || ex_scad_fire_w || (ex_sca0_fire_w && ex_fp_dst_fp_w)) begin
+      fp_set_mask_c[ex_fp_rd_w] = 1'b1;
+    end
+    if (ex_sca1_fire_w) begin
+      fp_set_mask_c[ex_p1_fp_rd_w] = 1'b1;
+    end
+  end
+
+  wire slow_fp_alu_go_c = (st_q == CORE_EXEC) && !cur_from_guest_q && mstatus_fs_on_w &&
+                          cur_fp_dec_w.valid && cur_fp_dec_w.is_alu && sca_lanes_ready_w;
+  wire slow_fp_ds_go_c  = (st_q == CORE_EXEC) && !cur_from_guest_q && mstatus_fs_on_w &&
+                          cur_fp_dec_w.valid && cur_fp_dec_w.is_divsqrt && scad_ready_w;
+
+  // 6R2W LVT BSRAM Architectural FPR (`12 x SDPB`, sync read on ID->EX & NPIPE/FETCH->EXEC!)
+  wire        fpr_re_c       = in_npipe_c ? ((!np_stall_ex_c && !np_id_lu_w) || np_id_handoff_c)
+                                          : (st_q == CORE_FETCH);
+  wire [4:0]  fpr_r0a_idx_c  = in_npipe_c ? id_ir_w[19:15] : ibuf_win64_w[19:15];
+  wire [4:0]  fpr_r0b_idx_c  = in_npipe_c ? id_ir_w[24:20] : ibuf_win64_w[24:20];
+  wire [4:0]  fpr_r0c_idx_c  = in_npipe_c ? id_ir_w[31:27] : ibuf_win64_w[31:27];
+  logic [31:0] fpr_r0a_raw_w, fpr_r0b_raw_w, fpr_r0c_raw_w;
+  logic [31:0] fpr_r1a_raw_w, fpr_r1b_raw_w, fpr_r1c_raw_w;
+
+  mcu_fpr_rf u_fpr_rf (
+      .clk_i      (clk_i),
+      .rst_i      (rst_i),
+      .re_i       (fpr_re_c),
+      .r0a_addr_i (fpr_r0a_idx_c),
+      .r0b_addr_i (fpr_r0b_idx_c),
+      .r0c_addr_i (fpr_r0c_idx_c),
+      .r1a_addr_i (id_to_ex_w.p1_fp_rs1),
+      .r1b_addr_i (id_to_ex_w.p1_fp_rs2),
+      .r1c_addr_i (id_to_ex_w.p1_fp_rs3),
+      .r0a_data_o (fpr_r0a_raw_w),
+      .r0b_data_o (fpr_r0b_raw_w),
+      .r0c_data_o (fpr_r0c_raw_w),
+      .r1a_data_o (fpr_r1a_raw_w),
+      .r1b_data_o (fpr_r1b_raw_w),
+      .r1c_data_o (fpr_r1c_raw_w),
+      .w0_we_i    (fpr_w0_we_c),
+      .w0_addr_i  (fpr_w0_addr_c),
+      .w0_data_i  (fpr_w0_data_c),
+      .w1_we_i    (fpr_w1_we_c),
+      .w1_addr_i  (fpr_w1_addr_c),
+      .w1_data_i  (fpr_w1_data_c)
+  );
+
+  wire [1:0]  fpr_r0_fmt_c  = in_npipe_c ? ex_fp_sfmt_w : (rvv_dec_w.is_op ? rvv_dec_w.fp_fmt : cur_fp_dec_w.src_fmt);
+  wire        fpr_r0a_ubx_c = in_npipe_c ? 1'b1 : (rvv_dec_w.is_op ? 1'b1 : (cur_fp_dec_w.op != FOP_MV_X));
+  wire [31:0] fpr_r0a_ub_c  = fp32_unbox(fpr_r0a_raw_w, fpr_r0_fmt_c, fpr_r0a_ubx_c);
+  wire [31:0] fpr_r0b_ub_c  = fp32_unbox(fpr_r0b_raw_w, fpr_r0_fmt_c, 1'b1);
+  wire [31:0] fpr_r0c_ub_c  = fp32_unbox(fpr_r0c_raw_w, fpr_r0_fmt_c, 1'b1);
+
+  always_comb begin : comb_sca_fp_reqs
+    mux_sca0_req_c = '0;
+    mux_sca1_req_c = '0;
+    mux_scad_req_c = '0;
+
+    if (in_guest_fe_c && fe_sca0_req_w.valid) begin
+      mux_sca0_req_c = fe_sca0_req_w;
+    end else if (slow_fp_alu_go_c || ex_sca0_fire_w) begin
+      mux_sca0_req_c.valid      = 1'b1;
+      mux_sca0_req_c.op         = slow_fp_alu_go_c ? cur_fp_dec_w.op         : ex_fp_op_w;
+      mux_sca0_req_c.src_fmt    = slow_fp_alu_go_c ? cur_fp_dec_w.src_fmt    : ex_fp_sfmt_w;
+      mux_sca0_req_c.dst_fmt    = slow_fp_alu_go_c ? cur_fp_dec_w.dst_fmt    : ex_fp_dfmt_w;
+      mux_sca0_req_c.rm         = slow_fp_alu_go_c ? cur_fp_dec_w.rm         : ex_fp_rm_w;
+      mux_sca0_req_c.a          = fpr_r0a_ub_c;
+      mux_sca0_req_c.b          = fpr_r0b_ub_c;
+      mux_sca0_req_c.c          = fpr_r0c_ub_c;
+      mux_sca0_req_c.int_a      = slow_fp_alu_go_c ? rs1_val_w               : ex_fp_int_a_w;
+      mux_sca0_req_c.cvt_is64   = slow_fp_alu_go_c ? cur_fp_dec_w.cvt_is64   : ex_fp_cvt_is64_w;
+      mux_sca0_req_c.cvt_signed = slow_fp_alu_go_c ? cur_fp_dec_w.cvt_signed : ex_fp_cvt_signed_w;
+      mux_sca0_req_c.rd         = slow_fp_alu_go_c ? cur_fp_dec_w.rd         : ex_fp_rd_w;
+      mux_sca0_req_c.dst_fp     = slow_fp_alu_go_c ? cur_fp_dec_w.dst_fp     : ex_fp_dst_fp_w;
+      mux_sca0_req_c.mod_fs     = slow_fp_alu_go_c ? cur_fp_dec_w.mod_fs     : ex_fp_mod_fs_w;
+      mux_sca0_req_c.is_guest   = 1'b0;
+    end
+
+    if (ex_sca1_fire_w) begin
+      mux_sca1_req_c.valid    = 1'b1;
+      mux_sca1_req_c.op       = ex_p1_fp_op_w;
+      mux_sca1_req_c.src_fmt  = ex_p1_fp_fmt_w;
+      mux_sca1_req_c.dst_fmt  = ex_p1_fp_fmt_w;
+      mux_sca1_req_c.rm       = ex_p1_fp_rm_w;
+      mux_sca1_req_c.a        = fp32_unbox(fpr_r1a_raw_w, ex_p1_fp_fmt_w, 1'b1);
+      mux_sca1_req_c.b        = fp32_unbox(fpr_r1b_raw_w, ex_p1_fp_fmt_w, 1'b1);
+      mux_sca1_req_c.c        = fp32_unbox(fpr_r1c_raw_w, ex_p1_fp_fmt_w, 1'b1);
+      mux_sca1_req_c.rd       = ex_p1_fp_rd_w;
+      mux_sca1_req_c.dst_fp   = 1'b1;
+      mux_sca1_req_c.mod_fs   = 1'b1;
+      mux_sca1_req_c.is_guest = 1'b0;
+    end
+
+    if (in_guest_fe_c && fe_scad_req_w.valid) begin
+      mux_scad_req_c = fe_scad_req_w;
+    end else if (slow_fp_ds_go_c || ex_scad_fire_w) begin
+      mux_scad_req_c.valid    = 1'b1;
+      mux_scad_req_c.is_sqrt  = slow_fp_ds_go_c ? cur_fp_dec_w.is_sqrt : ex_fp_ds_sqrt_w;
+      mux_scad_req_c.fmt      = slow_fp_ds_go_c ? cur_fp_dec_w.dst_fmt : ex_fp_dfmt_w;
+      mux_scad_req_c.rm       = slow_fp_ds_go_c ? cur_fp_dec_w.rm      : ex_fp_rm_w;
+      mux_scad_req_c.a        = fpr_r0a_ub_c;
+      mux_scad_req_c.b        = fpr_r0b_ub_c;
+      mux_scad_req_c.rd       = slow_fp_ds_go_c ? cur_fp_dec_w.rd      : ex_fp_rd_w;
+      mux_scad_req_c.is_guest = 1'b0;
+    end
+  end
+
+  wire       fp_flags_we_c = (sca0_rsp_w.valid && !sca0_rsp_w.is_guest) ||
+                             (sca1_rsp_w.valid && !sca1_rsp_w.is_guest) ||
+                             scad_take_c;
+  wire [4:0] fp_fflags_c   = ((sca0_rsp_w.valid && !sca0_rsp_w.is_guest) ? sca0_rsp_w.fflags : 5'd0) |
+                             ((sca1_rsp_w.valid && !sca1_rsp_w.is_guest) ? sca1_rsp_w.fflags : 5'd0) |
+                             (scad_take_c                                ? scad_rsp_w.fflags : 5'd0);
+  wire       fp_dirty_c    = wb_fp_ld_commit_c ||
+                             (sca0_rsp_w.valid && !sca0_rsp_w.is_guest && sca0_rsp_w.mod_fs) ||
+                             (sca1_rsp_w.valid && !sca1_rsp_w.is_guest && sca1_rsp_w.mod_fs) ||
+                             scad_take_c;
+  wire [1:0] fp_ops_inc_c  = {1'b0, (sca0_rsp_w.valid || ex_fp_ld_fire_w || ex_fp_st_fire_w)} +
+                             {1'b0, (sca1_rsp_w.valid || (scad_rsp_w.valid && scad_rsp_ready_c))};
+
+  always_ff @(posedge clk_i) begin : ff_fpr_scoreboard
+    if (rst_i) begin
+      fp_busy_mask_q   <= 32'd0;
+      fp_p1_with_mem_q <= 1'b0;
+      fp_ld_skid_v_q   <= 1'b0;
+      fp_ld_skid_rd_q  <= 5'd0;
+      fp_ld_skid_dat_q <= 32'd0;
+    end else begin
+      if (wb_fp_ld_commit_c && !fp_ld_take_c) begin
+        fp_ld_skid_v_q   <= 1'b1;
+        fp_ld_skid_rd_q  <= wb_rd_w;
+        fp_ld_skid_dat_q <= wb_fp_ld_dat_c;
+      end else if (fp_skid_take_c) begin
+        fp_ld_skid_v_q   <= 1'b0;
+      end
+
+      if ((st_q == CORE_FETCH) && !fp_pipe_busy_w && !fp_ld_skid_v_q) begin
+        fp_busy_mask_q <= 32'd0;
+      end else begin
+        fp_busy_mask_q <= (fp_busy_mask_q & ~fp_wb_clr_mask_c) | fp_set_mask_c;
+      end
+      fp_p1_with_mem_q <= ex_sca1_fire_w && (ex_mem_kind_w != mosaic_pkg::MEM_NONE);
+    end
+  end
+
   // Unified Native + Guest VPU Request & VRF External Port
   vpu_req_t host_vpu_req_c;
   always_comb begin : comb_host_vpu_req
     host_vpu_req_c = '0;
-    if ((st_q == CORE_EXEC) && !cur_from_guest_q && rvv_dec_w.is_op && vpu_req_r_w &&
+    if ((st_q == CORE_EXEC) && !cur_from_guest_q && mstatus_vs_on_w &&
+        !(rvv_dec_w.is_fp && (rvv_dec_w.form == 2'd1) && !mstatus_fs_on_w) &&
+        rvv_dec_w.is_op && vpu_req_r_w &&
         (!vtype_w[63] || (cur_ir_q[31:26] == 6'b100111 && cur_ir_q[14:12] == 3'b011))) begin
       host_vpu_req_c.valid     = 1'b1;
       host_vpu_req_c.aux_class = rvv_dec_w.aux_class;
@@ -431,7 +670,10 @@ module mcu_core_top #(
       host_vpu_req_c.vsrc3     = cur_ir_q[11:7];
       host_vpu_req_c.need_vs1  = rvv_dec_w.need_vs1;
       host_vpu_req_c.need_src3 = rvv_dec_w.need_src3;
-      host_vpu_req_c.scalar    = (rvv_dec_w.form == 2'd2) ? {{59{cur_ir_q[19]}}, cur_ir_q[19:15]} : rs1_val_w;
+      host_vpu_req_c.scalar    = (rvv_dec_w.form == 2'd2) ? {{59{cur_ir_q[19]}}, cur_ir_q[19:15]}
+                               : (rvv_dec_w.is_fp && (rvv_dec_w.form == 2'd1))
+                                 ? {32'd0, fpr_r0a_ub_c}
+                                 : rs1_val_w;
     end
   end
 
@@ -475,6 +717,8 @@ module mcu_core_top #(
       .np_stall_id_i         (np_stall_id_c),
       .np_ex_redir_i         (ex_redir_w),
       .np_ex_redir_tgt_i     (ex_redir_tgt_w),
+      .mstatus_fs_on_i       (mstatus_fs_on_w),
+      .frm_legal_i           (frm_w < 3'd5),
       .bpu_pred_en_o         (bpu_pred_en_w),
       .bpu_pred_pc_o         (bpu_pred_pc_w),
       .bpu_pred_i            (bpu_pred_w),
@@ -549,6 +793,13 @@ module mcu_core_top #(
       .np_stall_id_i      (np_stall_id_c),
       .np_stall_ex_i      (np_stall_ex_c),
       .irq_take_i         (irq_take_w),
+      .mstatus_fs_on_i       (mstatus_fs_on_w),
+      .frm_i                 (frm_w),
+      .fp_busy_mask_i        (fp_busy_mask_q),
+      .fp_wb_clr_mask_i      (fp_wb_clr_mask_c),
+      .ex_fp_wr_mask_i       (ex_fp_wr_mask_w),
+      .vpu_sca_lanes_ready_i (sca_lanes_ready_w),
+      .vpu_scad_ready_i      (scad_ready_w && !ex_scad_fire_w),
       .nif_ready_i        (nif_ready_w),
       .nif_pc_i           (nif_pc_w),
       .nif_next_pc_i      (nif_next_pc_w),
@@ -657,6 +908,7 @@ module mcu_core_top #(
       .vstart_i           (vstart_w),
       .amo_dec_o          (amo_dec_w),
       .rvv_dec_o          (rvv_dec_w),
+      .cur_fp_dec_o       (cur_fp_dec_w),
       .vset_new_vtype_o   (vset_new_vtype_w),
       .vset_new_vl_o      (vset_new_vl_w)
   );
@@ -734,6 +986,36 @@ module mcu_core_top #(
       .ex_l0_hit_i        (ex_l0_hit_w),
       .np_mul_res_o       (np_mul_res_w),
       .ex_to_mem_o        (ex_to_mem_w),
+      .ex_fp_st_data_i    (fpr_r0b_raw_w),
+      .ex_fp_wr_mask_o    (ex_fp_wr_mask_w),
+      .ex_sca0_fire_o     (ex_sca0_fire_w),
+      .ex_sca1_fire_o     (ex_sca1_fire_w),
+      .ex_scad_fire_o     (ex_scad_fire_w),
+      .ex_fp_ld_fire_o    (ex_fp_ld_fire_w),
+      .ex_fp_st_fire_o    (ex_fp_st_fire_w),
+      .ex_fp_dual2_o      (ex_fp_dual2_w),
+      .ex_fp_dual_mix_o   (ex_fp_dual_mix_w),
+      .ex_fp_op_o         (ex_fp_op_w),
+      .ex_fp_sfmt_o       (ex_fp_sfmt_w),
+      .ex_fp_dfmt_o       (ex_fp_dfmt_w),
+      .ex_fp_rm_o         (ex_fp_rm_w),
+      .ex_fp_rd_o         (ex_fp_rd_w),
+      .ex_fp_rs1_o        (ex_fp_rs1_w),
+      .ex_fp_rs2_o        (ex_fp_rs2_w),
+      .ex_fp_rs3_o        (ex_fp_rs3_w),
+      .ex_fp_dst_fp_o     (ex_fp_dst_fp_w),
+      .ex_fp_mod_fs_o     (ex_fp_mod_fs_w),
+      .ex_fp_cvt_is64_o   (ex_fp_cvt_is64_w),
+      .ex_fp_cvt_signed_o (ex_fp_cvt_signed_w),
+      .ex_fp_ds_sqrt_o    (ex_fp_ds_sqrt_w),
+      .ex_fp_int_a_o      (ex_fp_int_a_w),
+      .ex_p1_fp_op_o      (ex_p1_fp_op_w),
+      .ex_p1_fp_fmt_o     (ex_p1_fp_fmt_w),
+      .ex_p1_fp_rm_o      (ex_p1_fp_rm_w),
+      .ex_p1_fp_rd_o      (ex_p1_fp_rd_w),
+      .ex_p1_fp_rs1_o     (ex_p1_fp_rs1_w),
+      .ex_p1_fp_rs2_o     (ex_p1_fp_rs2_w),
+      .ex_p1_fp_rs3_o     (ex_p1_fp_rs3_w),
       .slow_exec_cap_i    (st_q == CORE_EXEC),
       .slow_pc_i          (cur_pc_q),
       .slow_is_rvc_i      (cur_is_rvc_q),
@@ -786,6 +1068,7 @@ module mcu_core_top #(
       .dmem_bready_o           (dmem_bready_o),
       .dmem_bresp_i            (dmem_bresp_i),
       .l0_en_i                 (l0_en_i),
+      .l0_dtcm_en_i            (l0_dtcm_en_i),
       .l0_flash_inv_i          (l0_flash_inv_i),
       .l0_domain_id_i          (l0_domain_id_i),
       .l0_clear_ctrs_i         (l0_clear_ctrs_i),
@@ -824,6 +1107,8 @@ module mcu_core_top #(
       .mem_p1_data_o           (mem_p1_data_w),
       .wb_v_o                  (wb_v_w),
       .wb_reg_wr_o             (wb_reg_wr_w),
+      .wb_is_fp_ld_o           (wb_is_fp_ld_w),
+      .wb_fp_is_h_o            (wb_fp_is_h_w),
       .wb_rd_bank_o            (wb_rd_bank_w),
       .wb_rd_o                 (wb_rd_w),
       .wb_data_o               (wb_data_w),
@@ -927,6 +1212,16 @@ module mcu_core_top #(
       .vset_vtype_i          (host_vset_vtype_q),
       .vset_vl_i             (host_vset_vl_q),
       .vstart_clr_i          (host_vstart_clr_q),
+      .fp_flags_we_i         (fp_flags_we_c),
+      .fp_fflags_i           (fp_fflags_c),
+      .fp_dirty_i            (fp_dirty_c),
+      .vs_dirty_i            (vmem_vpu_cnt_inc_w),
+      .fp_ops_inc_i          (fp_ops_inc_c),
+      .fp_dual2_inc_i        (ex_fp_dual2_w),
+      .fp_dual_mix_inc_i     (ex_fp_dual_mix_w),
+      .vpu_fp_clken_i        (vpu_fp_clken_w),
+      .sram_sleep_en_i       (sram_sleep_en_w),
+      .l0_dtcm_en_i          (l0_dtcm_en_i),
       .g_linmem_grow_we_i    (g_linmem_grow_we_w),
       .g_linmem_grow_lim_i   (g_linmem_grow_lim_w),
       .nano_native_bypass_i  (chim_native_bypass_o),
@@ -958,6 +1253,8 @@ module mcu_core_top #(
       .g_cf_valid_i          (g_cf_valid_w),
       .mtvec_o               (mtvec_w),
       .mepc_o                (mepc_w),
+      .mstatus_fs_on_o       (mstatus_fs_on_w),
+      .mstatus_vs_on_o       (mstatus_vs_on_w),
       .frm_o                 (frm_w),
       .vl_o                  (vl_w),
       .vtype_o               (vtype_w),
@@ -1118,6 +1415,12 @@ module mcu_core_top #(
       .g_vrf_waddr_o         (g_vrf_waddr_w),
       .g_vrf_wdata_o         (g_vrf_wdata_w),
       .vrf_rdata_i           (ext_vrf_rdata_w),
+      .fe_sca0_req_o         (fe_sca0_req_w),
+      .sca0_rsp_i            (sca0_rsp_w),
+      .sca_lanes_ready_i     (sca_lanes_ready_w),
+      .fe_scad_req_o         (fe_scad_req_w),
+      .scad_ready_i          (scad_ready_w),
+      .scad_rsp_i            (scad_rsp_w),
       .g_wb_req_o            (g_wb_req_w),
       .g_wb_we_o             (g_wb_we_w),
       .g_wb_adr_o            (g_wb_adr_w),
@@ -1138,6 +1441,7 @@ module mcu_core_top #(
       .g_trap_req_o          (fe_trap_req_w),
       .nano_native_bypass_o  (chim_native_bypass_o),
       .nano_warm_clk_en_o    (chim_warm_clk_en_o),
+      .sram_sleep_en_o       (sram_sleep_en_w),
       .nano_pack_state_o     (chim_pack_state_o),
       .nano_active_valid_o   (nano_active_valid_w),
       .nano_active_hash_o    (nano_active_hash_w),
@@ -1162,9 +1466,24 @@ module mcu_core_top #(
       .g_cf_valid_o          (g_cf_valid_w)
   );
 
-  mcu_vpu_128 u_vpu_128 (
+  mcu_vpu_128 #(.ICG_EN(ICG_EN)) u_vpu_128 (
       .clk_i               (clk_i),
       .rst_i               (rst_i),
+      .mstatus_fs_on_i     (mstatus_fs_on_w),
+      .mstatus_vs_on_i     (mstatus_vs_on_w),
+      .vpu_fp_clken_o      (vpu_fp_clken_w),
+      .sca_s1_squash_i     (in_npipe_c && np_mem_err_w && fp_p1_with_mem_q),
+      .sca_ds_flush_i      (1'b0),
+      .sca0_req_i          (mux_sca0_req_c),
+      .sca0_rsp_o          (sca0_rsp_w),
+      .sca1_req_i          (mux_sca1_req_c),
+      .sca1_rsp_o          (sca1_rsp_w),
+      .scad_req_i          (mux_scad_req_c),
+      .scad_ready_o        (scad_ready_w),
+      .scad_rsp_o          (scad_rsp_w),
+      .scad_rsp_ready_i    (scad_rsp_ready_c),
+      .sca_lanes_ready_o   (sca_lanes_ready_w),
+      .fp_pipe_busy_o      (fp_pipe_busy_w),
       .req_valid_i         (mux_vpu_req_c.valid),
       .req_ready_o         (vpu_req_r_w),
       .req_aux_class_i     (mux_vpu_req_c.aux_class),
@@ -1226,6 +1545,7 @@ module mcu_core_top #(
       wfi_halt_q          <= 1'b0;
       dec_ctl_q           <= '0;
       vpu_native_rd_q     <= 5'd0;
+      slow_fp_wait_ds_q   <= 1'b0;
       rf_wb_we_q          <= 1'b0;
       rf_wb_bank_q        <= 4'd0;
       rf_wb_addr_q        <= 5'd0;
@@ -1266,9 +1586,12 @@ module mcu_core_top #(
       host_ibuf_refill_q  <= 1'b0;
       ibuf_inval_q        <= 1'b0;
       guest_enter_q       <= 1'b0;
-      lsu_req_q.valid     <= 1'b0;
-      vmem_req_q.valid    <= 1'b0;
-      core_trap_req_q     <= '0;
+      lsu_req_q.valid                 <= 1'b0;
+      vmem_req_q.valid                <= 1'b0;
+      core_trap_req_q.valid           <= 1'b0;
+      core_trap_req_q.save_guest_mode <= 1'b0;
+      core_trap_req_q.set_oob_seen    <= 1'b0;
+      core_trap_req_q.set_last_trap   <= 1'b0;
       host_mret_q         <= 1'b0;
       host_rsv_clr_q      <= 1'b0;
       host_fence_i_q      <= 1'b0;
@@ -1284,8 +1607,8 @@ module mcu_core_top #(
       unique case (st_q)
         CORE_FETCH: begin
           cur_from_guest_q <= 1'b0;
-          if (core_trap_req_q.valid || host_mret_q || host_vset_we_q) begin
-            // 1-cycle settle bubble for CSR commit
+          if (core_trap_req_q.valid || host_mret_q || host_vset_we_q || fp_pipe_busy_w || fp_ld_skid_v_q) begin
+            // 1-cycle settle bubble for CSR commit or older committed FP drain!
           end else if (irq_take_w) begin
             wfi_halt_q                      <= 1'b0;
             host_rsv_clr_q                  <= 1'b1;
@@ -1435,16 +1758,69 @@ module mcu_core_top #(
 
         // ---- ONE UNIFIED CORE_EXEC (Native Slow RV64 + Complex Chimera-Nano uops!) ----
         CORE_EXEC: begin
-          if (!cur_from_guest_q && !cur_is_rvc_q && (cur_ir_q == INSN_WFI)) begin
+          logic exec_wfi_v, exec_amo_v, exec_vset_v, exec_vldst_v, exec_vop_v, exec_fp_v, exec_csr_v;
+          logic exec_illegal_v;
+          logic [63:0]  exec_eff_a_v;
+          logic [2:0]   exec_off3_v;
+          logic [127:0] exec_sh128_v;
+          logic [15:0]  exec_m16_v;
+          exec_wfi_v   = !cur_from_guest_q && !cur_is_rvc_q && (cur_ir_q == INSN_WFI);
+          exec_amo_v   = !cur_from_guest_q && amo_dec_w.valid;
+          exec_vset_v  = !cur_from_guest_q && rvv_dec_w.is_vset;
+          exec_vldst_v = !cur_from_guest_q && rvv_dec_w.is_ldst;
+          exec_vop_v   = !cur_from_guest_q && rvv_dec_w.is_op;
+          exec_fp_v    = !cur_from_guest_q && cur_fp_dec_w.is_fp_insn;
+          exec_csr_v   = !cur_from_guest_q && (dec_ctl_q.csr_reads || dec_ctl_q.csr_writes);
+          exec_eff_a_v = exec_amo_v          ? rs1_val_w
+                       : exec_is_guest_mem_c ? be_i08_host_adr_w
+                       : (rs1_val_w + (cur_from_guest_q && cur_sb_q.imm_override ? cur_sb_q.imm_val : dec_ctl_q.imm));
+          exec_off3_v  = exec_eff_a_v[2:0];
+          unique case (exec_off3_v)
+            3'd0:    exec_sh128_v = {64'd0, rs2_val_w};
+            3'd1:    exec_sh128_v = {56'd0, rs2_val_w, 8'd0};
+            3'd2:    exec_sh128_v = {48'd0, rs2_val_w, 16'd0};
+            3'd3:    exec_sh128_v = {40'd0, rs2_val_w, 24'd0};
+            3'd4:    exec_sh128_v = {32'd0, rs2_val_w, 32'd0};
+            3'd5:    exec_sh128_v = {24'd0, rs2_val_w, 40'd0};
+            3'd6:    exec_sh128_v = {16'd0, rs2_val_w, 48'd0};
+            default: exec_sh128_v = {8'd0,  rs2_val_w, 56'd0};
+          endcase
+          exec_m16_v   = size_to_wstrb16(exec_amo_v ? amo_dec_w.size : dec_ctl_q.mem_size, exec_off3_v);
+          exec_illegal_v =
+            (exec_vset_v  && !mstatus_vs_on_w) ||
+            (exec_vldst_v && (!mstatus_vs_on_w || (vtype_w[63] && !rvv_dec_w.ldst_whole))) ||
+            (exec_vop_v   && (!mstatus_vs_on_w ||
+                              (rvv_dec_w.is_fp && (rvv_dec_w.form == 2'd1) && !mstatus_fs_on_w) ||
+                              (vtype_w[63] && !(cur_ir_q[31:26] == 6'b100111 && cur_ir_q[14:12] == 3'b011)))) ||
+            (exec_fp_v    && (!mstatus_fs_on_w || !cur_fp_dec_w.valid || cur_fp_dec_w.is_load || cur_fp_dec_w.is_store)) ||
+            (!exec_wfi_v && !exec_amo_v && !exec_vset_v && !exec_vldst_v && !exec_vop_v && !exec_fp_v &&
+             (!dec_ctl_q.valid || (exec_csr_v && !csr_legal_w)));
+
+          if (exec_illegal_v) begin
+            host_rsv_clr_q        <= 1'b1;
+            core_trap_req_q.valid <= 1'b1;
+            core_trap_req_q.epc   <= cur_pc_q;
+            core_trap_req_q.cause <= mosaic_pkg::EXC_ILLEGAL_INSN;
+            core_trap_req_q.tval  <= {32'd0, cur_ir_q};
+            pc_q                  <= {mtvec_w[63:2], 2'b00};
+            ibuf_inval_q          <= 1'b1;
+            st_q                  <= CORE_FETCH;
+          end else if (exec_wfi_v) begin
             wfi_halt_q    <= !irq_pending_w;
             pc_q          <= cur_next_pc_q;
             core_retire_q <= 1'b1;
             st_q          <= CORE_FETCH;
-          end else if (!cur_from_guest_q && amo_dec_w.valid) begin
+          end else if (exec_amo_v) begin
             if (amo_dec_w.is_lr) begin
-              lsu_req_q           <= '0;
               lsu_req_q.valid     <= 1'b1;
+              lsu_req_q.we        <= 1'b0;
               lsu_req_q.is_lr     <= 1'b1;
+              lsu_req_q.is_sc     <= 1'b0;
+              lsu_req_q.is_amo    <= 1'b0;
+              lsu_req_q.is_cas    <= 1'b0;
+              lsu_req_q.is_split  <= 1'b0;
+              lsu_req_q.zext32    <= 1'b0;
+              lsu_req_q.i08_oob   <= 1'b0;
               lsu_req_q.adr       <= rs1_val_w;
               lsu_req_q.size      <= amo_dec_w.size;
               lsu_req_q.is_signed <= 1'b1;
@@ -1455,17 +1831,22 @@ module mcu_core_top #(
               st_q                <= CORE_WAIT_LSU;
             end else if (amo_dec_w.is_sc) begin
               if (rsv_valid_w && (rsv_addr_w == rs1_val_w[63:3])) begin
-                lsu_req_q         <= '0;
-                lsu_req_q.valid   <= 1'b1;
-                lsu_req_q.we      <= 1'b1;
-                lsu_req_q.is_sc   <= 1'b1;
-                lsu_req_q.adr     <= rs1_val_w;
-                lsu_req_q.size    <= amo_dec_w.size;
-                lsu_req_q.sel     <= size_to_wstrb8(amo_dec_w.size, rs1_val_w[2:0]);
-                lsu_req_q.wdat    <= rs2_val_w << {rs1_val_w[2:0], 3'b000};
-                lsu_req_q.rd_bank <= 4'd0;
-                lsu_req_q.rd      <= rd_idx_c;
-                st_q              <= CORE_WAIT_LSU;
+                lsu_req_q.valid    <= 1'b1;
+                lsu_req_q.we       <= 1'b1;
+                lsu_req_q.is_lr    <= 1'b0;
+                lsu_req_q.is_sc    <= 1'b1;
+                lsu_req_q.is_amo   <= 1'b0;
+                lsu_req_q.is_cas   <= 1'b0;
+                lsu_req_q.is_split <= 1'b0;
+                lsu_req_q.zext32   <= 1'b0;
+                lsu_req_q.i08_oob  <= 1'b0;
+                lsu_req_q.adr      <= rs1_val_w;
+                lsu_req_q.size     <= amo_dec_w.size;
+                lsu_req_q.sel      <= exec_m16_v[7:0];
+                lsu_req_q.wdat     <= exec_sh128_v[63:0];
+                lsu_req_q.rd_bank  <= 4'd0;
+                lsu_req_q.rd       <= rd_idx_c;
+                st_q               <= CORE_WAIT_LSU;
               end else begin
                 host_rsv_clr_q <= 1'b1;
                 if (rd_idx_c != 5'd0) begin
@@ -1474,20 +1855,25 @@ module mcu_core_top #(
                 pc_q <= cur_next_pc_q; core_retire_q <= 1'b1; st_q <= CORE_FETCH;
               end
             end else begin
-              lsu_req_q             <= '0;
               lsu_req_q.valid       <= 1'b1;
+              lsu_req_q.we          <= 1'b0;
+              lsu_req_q.is_lr       <= 1'b0;
+              lsu_req_q.is_sc       <= 1'b0;
               lsu_req_q.is_amo      <= 1'b1;
               lsu_req_q.is_cas      <= amo_dec_w.is_cas;
+              lsu_req_q.is_split    <= 1'b0;
+              lsu_req_q.zext32      <= 1'b0;
+              lsu_req_q.i08_oob     <= 1'b0;
               lsu_req_q.adr         <= rs1_val_w;
               lsu_req_q.size        <= amo_dec_w.size;
-              lsu_req_q.sel         <= size_to_wstrb8(amo_dec_w.size, rs1_val_w[2:0]);
+              lsu_req_q.sel         <= exec_m16_v[7:0];
               lsu_req_q.rd_bank     <= 4'd0;
               lsu_req_q.rd          <= rd_idx_c;
               lsu_req_q.amo_op      <= amo_dec_w.op;
               lsu_req_q.amo_operand <= rs2_val_w;
               st_q                  <= CORE_WAIT_LSU;
             end
-          end else if (!cur_from_guest_q && rvv_dec_w.is_vset) begin
+          end else if (exec_vset_v) begin
             host_vset_we_q    <= 1'b1;
             host_vset_vtype_q <= vset_new_vtype_w;
             host_vset_vl_q    <= vset_new_vl_w;
@@ -1495,70 +1881,56 @@ module mcu_core_top #(
               rf_wb_we_q <= 1'b1; rf_wb_bank_q <= 4'd0; rf_wb_addr_q <= rd_idx_c; rf_wb_data_q <= {56'd0, vset_new_vl_w};
             end
             pc_q <= cur_next_pc_q; core_retire_q <= 1'b1; st_q <= CORE_FETCH;
-          end else if (!cur_from_guest_q && rvv_dec_w.is_ldst) begin
-            if (vtype_w[63] && !rvv_dec_w.ldst_whole) begin
-              host_rsv_clr_q        <= 1'b1;
-              core_trap_req_q.valid <= 1'b1;
-              core_trap_req_q.epc   <= cur_pc_q;
-              core_trap_req_q.cause <= mosaic_pkg::EXC_ILLEGAL_INSN;
-              core_trap_req_q.tval  <= {32'd0, cur_ir_q};
-              pc_q                  <= {mtvec_w[63:2], 2'b00};
-              ibuf_inval_q          <= 1'b1;
-              st_q                  <= CORE_FETCH;
+          end else if (exec_vldst_v) begin
+            logic [4:0] nelems_v, eff_cnt_v;
+            logic       fast128_v;
+            nelems_v  = (rvv_dec_w.ldst_eew == 2'd0) ? 5'd16
+                      : (rvv_dec_w.ldst_eew == 2'd1) ? 5'd8
+                      : (rvv_dec_w.ldst_eew == 2'd2) ? 5'd4 : 5'd2;
+            eff_cnt_v = rvv_dec_w.ldst_whole ? nelems_v : ((vl_w > {3'd0, nelems_v}) ? nelems_v : vl_w[4:0]);
+            fast128_v = !rvv_dec_w.ldst_strided && !(!cur_ir_q[25] && !rvv_dec_w.ldst_whole) &&
+                        (vstart_w == 7'd0) && (eff_cnt_v == nelems_v) && (rs1_val_w[2:0] == 3'b000);
+            if ((eff_cnt_v == 5'd0) || (!rvv_dec_w.ldst_whole && (vstart_w >= {2'd0, eff_cnt_v}))) begin
+              host_vstart_clr_q <= 1'b1; pc_q <= cur_next_pc_q; core_retire_q <= 1'b1; st_q <= CORE_FETCH;
             end else begin
-              logic [4:0] nelems_v, eff_cnt_v;
-              logic       fast128_v;
-              nelems_v  = (rvv_dec_w.ldst_eew == 2'd0) ? 5'd16
-                        : (rvv_dec_w.ldst_eew == 2'd1) ? 5'd8
-                        : (rvv_dec_w.ldst_eew == 2'd2) ? 5'd4 : 5'd2;
-              eff_cnt_v = rvv_dec_w.ldst_whole ? nelems_v : ((vl_w > {3'd0, nelems_v}) ? nelems_v : vl_w[4:0]);
-              fast128_v = !rvv_dec_w.ldst_strided && !(!cur_ir_q[25] && !rvv_dec_w.ldst_whole) &&
-                          (vstart_w == 7'd0) && (eff_cnt_v == nelems_v) && (rs1_val_w[2:0] == 3'b000);
-              if ((eff_cnt_v == 5'd0) || (!rvv_dec_w.ldst_whole && (vstart_w >= {2'd0, eff_cnt_v}))) begin
-                host_vstart_clr_q <= 1'b1; pc_q <= cur_next_pc_q; core_retire_q <= 1'b1; st_q <= CORE_FETCH;
-              end else begin
-                vmem_req_q         <= '0;
-                vmem_req_q.valid   <= 1'b1;
-                vmem_req_q.we      <= rvv_dec_w.ldst_we;
-                vmem_req_q.fast128 <= fast128_v;
-                vmem_req_q.mask_en <= !cur_ir_q[25] && !rvv_dec_w.ldst_whole;
-                vmem_req_q.eew     <= rvv_dec_w.ldst_eew;
-                vmem_req_q.vreg    <= cur_ir_q[11:7];
-                vmem_req_q.addr    <= rs1_val_w;
-                vmem_req_q.stride  <= rvv_dec_w.ldst_strided ? rs2_val_w : (64'd1 << rvv_dec_w.ldst_eew);
-                vmem_req_q.cnt     <= fast128_v ? 5'd2 : eff_cnt_v;
-                vmem_req_q.vstart  <= rvv_dec_w.ldst_whole ? 5'd0 : vstart_w[4:0];
-                st_q               <= CORE_WAIT_LSU;
-              end
+              vmem_req_q.valid      <= 1'b1;
+              vmem_req_q.we         <= rvv_dec_w.ldst_we;
+              vmem_req_q.fast128    <= fast128_v;
+              vmem_req_q.mask_en    <= !cur_ir_q[25] && !rvv_dec_w.ldst_whole;
+              vmem_req_q.guest_wrap <= 1'b0;
+              vmem_req_q.guest_chk2 <= 1'b0;
+              vmem_req_q.i08_oob    <= 1'b0;
+              vmem_req_q.eew        <= rvv_dec_w.ldst_eew;
+              vmem_req_q.vreg       <= cur_ir_q[11:7];
+              vmem_req_q.addr       <= rs1_val_w;
+              vmem_req_q.stride     <= rvv_dec_w.ldst_strided ? rs2_val_w : (64'd1 << rvv_dec_w.ldst_eew);
+              vmem_req_q.cnt        <= fast128_v ? 5'd2 : eff_cnt_v;
+              vmem_req_q.vstart     <= rvv_dec_w.ldst_whole ? 5'd0 : vstart_w[4:0];
+              st_q                  <= CORE_WAIT_LSU;
             end
-          end else if (!cur_from_guest_q && rvv_dec_w.is_op) begin
-            if (vtype_w[63] && !(cur_ir_q[31:26] == 6'b100111 && cur_ir_q[14:12] == 3'b011)) begin
-              host_rsv_clr_q        <= 1'b1;
-              core_trap_req_q.valid <= 1'b1;
-              core_trap_req_q.epc   <= cur_pc_q;
-              core_trap_req_q.cause <= mosaic_pkg::EXC_ILLEGAL_INSN;
-              core_trap_req_q.tval  <= {32'd0, cur_ir_q};
-              pc_q                  <= {mtvec_w[63:2], 2'b00};
-              ibuf_inval_q          <= 1'b1;
-              st_q                  <= CORE_FETCH;
-            end else if (vpu_req_r_w) begin
+          end else if (exec_vop_v) begin
+            if (vpu_req_r_w) begin
               vpu_native_rd_q <= rd_idx_c;
               st_q            <= CORE_WAIT_VPU;
             end
-          end else if (!dec_ctl_q.valid) begin
-            host_rsv_clr_q        <= 1'b1;
-            core_trap_req_q.valid <= 1'b1;
-            core_trap_req_q.epc   <= cur_pc_q;
-            core_trap_req_q.cause <= mosaic_pkg::EXC_ILLEGAL_INSN;
-            core_trap_req_q.tval  <= {32'd0, cur_ir_q};
-            pc_q                  <= {mtvec_w[63:2], 2'b00};
-            ibuf_inval_q          <= 1'b1;
-            st_q                  <= CORE_FETCH;
+          end else if (exec_fp_v) begin
+            if (cur_fp_dec_w.is_alu) begin
+              if (sca_lanes_ready_w) begin
+                slow_fp_wait_ds_q <= 1'b0;
+                st_q              <= CORE_WAIT_FP;
+              end
+            end else if (cur_fp_dec_w.is_divsqrt) begin
+              if (scad_ready_w) begin
+                slow_fp_wait_ds_q <= 1'b1;
+                st_q              <= CORE_WAIT_FP;
+              end
+            end
           end else if (!cur_from_guest_q && dec_ctl_q.is_ecall) begin
             host_rsv_clr_q        <= 1'b1;
             core_trap_req_q.valid <= 1'b1;
             core_trap_req_q.epc   <= cur_pc_q;
             core_trap_req_q.cause <= mosaic_pkg::EXC_ECALL_M;
+            core_trap_req_q.tval  <= 64'd0;
             pc_q                  <= {mtvec_w[63:2], 2'b00};
             ibuf_inval_q          <= 1'b1;
             st_q                  <= CORE_FETCH;
@@ -1587,59 +1959,43 @@ module mcu_core_top #(
           end else if (dec_ctl_q.is_muldiv) begin
             if (md_req_r_w) st_q <= CORE_WAIT_MD;
           end else if (dec_ctl_q.mem_kind != mosaic_pkg::MEM_NONE) begin
-            logic [63:0]  eff_a_v;
-            logic [2:0]   off3_v;
-            logic [127:0] sh128_v;
-            logic [15:0]  m16_v;
-            eff_a_v = exec_is_guest_mem_c ? be_i08_host_adr_w
-                    : (rs1_val_w + (cur_from_guest_q && cur_sb_q.imm_override ? cur_sb_q.imm_val : dec_ctl_q.imm));
-            off3_v  = eff_a_v[2:0];
-            sh128_v = {64'd0, rs2_val_w} << {off3_v, 3'b000};
-            m16_v   = size_to_wstrb16(dec_ctl_q.mem_size, off3_v);
-            lsu_req_q           <= '0;
             lsu_req_q.valid     <= 1'b1;
             lsu_req_q.we        <= (dec_ctl_q.mem_kind == mosaic_pkg::MEM_STORE);
-            lsu_req_q.is_split  <= ({1'b0, off3_v} + size_to_bytes(dec_ctl_q.mem_size)) > 4'd8;
+            lsu_req_q.is_lr     <= 1'b0;
+            lsu_req_q.is_sc     <= 1'b0;
+            lsu_req_q.is_amo    <= 1'b0;
+            lsu_req_q.is_cas    <= 1'b0;
+            lsu_req_q.is_split  <= ({1'b0, exec_off3_v} + size_to_bytes(dec_ctl_q.mem_size)) > 4'd8;
             lsu_req_q.zext32    <= cur_from_guest_q && cur_sb_q.zext32;
             lsu_req_q.i08_oob   <= exec_is_guest_mem_c && be_i08_oob_w;
             lsu_req_q.i08_tval  <= rs1_val_w + {32'd0, cur_sb_q.imm_val[31:0]};
-            lsu_req_q.adr       <= eff_a_v;
-            lsu_req_q.wdat      <= sh128_v[63:0];
-            lsu_req_q.wdat_hi   <= sh128_v[127:64];
-            lsu_req_q.sel       <= m16_v[7:0];
-            lsu_req_q.sel_hi    <= m16_v[15:8];
+            lsu_req_q.adr       <= exec_eff_a_v;
+            lsu_req_q.wdat      <= exec_sh128_v[63:0];
+            lsu_req_q.wdat_hi   <= exec_sh128_v[127:64];
+            lsu_req_q.sel       <= exec_m16_v[7:0];
+            lsu_req_q.sel_hi    <= exec_m16_v[15:8];
             lsu_req_q.size      <= dec_ctl_q.mem_size;
             lsu_req_q.is_signed <= dec_ctl_q.mem_signed;
-            lsu_req_q.orig_off  <= off3_v;
+            lsu_req_q.orig_off  <= exec_off3_v;
             lsu_req_q.rd_bank   <= cur_from_guest_q ? cur_sb_q.rd_bank : 4'd0;
             lsu_req_q.rd        <= rd_idx_c;
             st_q                <= CORE_WAIT_LSU;
-          end else if (!cur_from_guest_q && (dec_ctl_q.csr_reads || dec_ctl_q.csr_writes)) begin
-            if (!csr_legal_w) begin
-              host_rsv_clr_q        <= 1'b1;
-              core_trap_req_q.valid <= 1'b1;
-              core_trap_req_q.epc   <= cur_pc_q;
-              core_trap_req_q.cause <= mosaic_pkg::EXC_ILLEGAL_INSN;
-              core_trap_req_q.tval  <= {32'd0, cur_ir_q};
-              pc_q                  <= {mtvec_w[63:2], 2'b00};
-              ibuf_inval_q          <= 1'b1;
-            end else begin
-              if (dec_ctl_q.csr_writes && (dec_ctl_q.csr_addr == CSR_CHIM_LOCAL_DATA)) begin
-                rf_wb_we_q   <= 1'b1;
-                rf_wb_bank_q <= csr_loc_bank_c;
-                rf_wb_addr_q <= csr_loc_reg_c;
-                rf_wb_data_q <= csr_wdata_w;
-              end else if (dec_ctl_q.reg_write && (rd_idx_c != 5'd0)) begin
-                rf_wb_we_q   <= 1'b1;
-                rf_wb_bank_q <= 4'd0;
-                rf_wb_addr_q <= rd_idx_c;
-                rf_wb_data_q <= csr_rdata_w;
-              end
-              if (dec_ctl_q.csr_writes && (dec_ctl_q.csr_addr == CSR_CHIM_MODE)) ibuf_inval_q <= 1'b1;
-              pc_q          <= cur_next_pc_q;
-              core_retire_q <= 1'b1;
+          end else if (exec_csr_v) begin
+            if (dec_ctl_q.csr_writes && (dec_ctl_q.csr_addr == CSR_CHIM_LOCAL_DATA)) begin
+              rf_wb_we_q   <= 1'b1;
+              rf_wb_bank_q <= csr_loc_bank_c;
+              rf_wb_addr_q <= csr_loc_reg_c;
+              rf_wb_data_q <= csr_wdata_w;
+            end else if (dec_ctl_q.reg_write && (rd_idx_c != 5'd0)) begin
+              rf_wb_we_q   <= 1'b1;
+              rf_wb_bank_q <= 4'd0;
+              rf_wb_addr_q <= rd_idx_c;
+              rf_wb_data_q <= csr_rdata_w;
             end
-            st_q <= CORE_FETCH;
+            if (dec_ctl_q.csr_writes && (dec_ctl_q.csr_addr == CSR_CHIM_MODE)) ibuf_inval_q <= 1'b1;
+            pc_q          <= cur_next_pc_q;
+            core_retire_q <= 1'b1;
+            st_q          <= CORE_FETCH;
           end else begin
             // Capture `u_shared_alu` / `u_br_cmp` / `u_br_tgt` into EX output FFs -> retire in CORE_EXEC_WB!
             st_q <= CORE_EXEC_WB;
@@ -1778,6 +2134,24 @@ module mcu_core_top #(
           end
         end
 
+        CORE_WAIT_FP: begin
+          if (!slow_fp_wait_ds_q && sca0_rsp_w.valid && !sca0_rsp_w.is_guest) begin
+            if (!sca0_rsp_w.dst_fp && (sca0_rsp_w.rd != 5'd0)) begin
+              rf_wb_we_q   <= 1'b1;
+              rf_wb_bank_q <= 4'd0;
+              rf_wb_addr_q <= sca0_rsp_w.rd;
+              rf_wb_data_q <= sca0_rsp_w.data;
+            end
+            pc_q          <= cur_next_pc_q;
+            core_retire_q <= 1'b1;
+            st_q          <= CORE_FETCH;
+          end else if (slow_fp_wait_ds_q && scad_take_c) begin
+            pc_q          <= cur_next_pc_q;
+            core_retire_q <= 1'b1;
+            st_q          <= CORE_FETCH;
+          end
+        end
+
         default: st_q <= CORE_FETCH;
       endcase
     end
@@ -1787,7 +2161,9 @@ module mcu_core_top #(
   wire unused_top_ok_w = &{1'b0, ibuf_refill_busy_w, lsu_busy_w, dec_ctl_q, np_dec_w,
                            cur_sb_q, chim_local_idx_w, nif_consume_w, id_from_guest_w,
                            ex_from_guest_w, ex_next_pc_w, wb_from_guest_w, np_mem_err_from_guest_w,
-                           mem_fwd_data_w};
+                           mem_fwd_data_w, cur_fp_dec_w, sca0_rsp_w, sca1_rsp_w, scad_rsp_w,
+                           ex_fp_rs1_w, ex_fp_rs2_w, ex_fp_rs3_w,
+                           ex_p1_fp_rs1_w, ex_p1_fp_rs2_w, ex_p1_fp_rs3_w};
   /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule : mcu_core_top

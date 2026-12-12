@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: Apache-2.0
+// ============================================================================
+// mcu_fpr_rf.sv -- Compact 6R2W LVT BSRAM Architectural Floating-Point
+// Register File (`f0..f31`, 32 x 32b FLEN=32 NaN-Boxed) for Disaggregated
+// Dual-Lane W1.5 Scalar FPU (`RV64F + Zfh + Zfbfmin`).
+//
+// Architecture (Identical LVT+Bypass Pattern to `mcu_id_rf_stage.sv`):
+//   * 12 x `32x32b` single-write / single-read synchronous BSRAM banks
+//     (`2` write-banks x `6` read-ports = `12 x SDPB` on Gowin GW5AST-138B).
+//   * Replaces ~8,200 LUTs of 6x 32:1 FF read muxes and 4-port write muxes
+//     with ~200 LUTs of 2:1 LVT + same-cycle write-to-read bypass muxes.
+//   * 1-cycle synchronous read timed to ID->EX (and CORE_FETCH/NPIPE->EXEC),
+//     holding read outputs + registered bypass operands across EX stalls.
+//   * Zero-init tracking (`fpr_init_q[31:0]`) guarantees deterministic 32'd0
+//     reads on uninitialized registers without resetting BSRAM contents.
+//
+// Strictly ISA-Agnostic (`R01 == 0`), 0 latches, Verilator `-Wall` clean.
+// ============================================================================
+
+`ifndef MCU_FPR_RF_SV_
+`define MCU_FPR_RF_SV_
+
+`default_nettype none
+
+module mcu_fpr_rf (
+    input  logic        clk_i,
+    input  logic        rst_i,
+
+    // Synchronous 6-Port Read Interface (Sampled on `re_i`, held across stalls!)
+    input  logic        re_i,
+    input  logic [4:0]  r0a_addr_i,
+    input  logic [4:0]  r0b_addr_i,
+    input  logic [4:0]  r0c_addr_i,
+    input  logic [4:0]  r1a_addr_i,
+    input  logic [4:0]  r1b_addr_i,
+    input  logic [4:0]  r1c_addr_i,
+
+    output logic [31:0] r0a_data_o,
+    output logic [31:0] r0b_data_o,
+    output logic [31:0] r0c_data_o,
+    output logic [31:0] r1a_data_o,
+    output logic [31:0] r1b_data_o,
+    output logic [31:0] r1c_data_o,
+
+    // Dual Concurrent Write Ports (W0: Lane0/Load/DivSqrt; W1: Lane1/Load/DivSqrt)
+    input  logic        w0_we_i,
+    input  logic [4:0]  w0_addr_i,
+    input  logic [31:0] w0_data_i,
+    input  logic        w1_we_i,
+    input  logic [4:0]  w1_addr_i,
+    input  logic [31:0] w1_data_i
+);
+
+  logic [31:0] w0_r0a_q, w0_r0b_q, w0_r0c_q, w0_r1a_q, w0_r1b_q, w0_r1c_q;
+  logic [31:0] w1_r0a_q, w1_r0b_q, w1_r0c_q, w1_r1a_q, w1_r1b_q, w1_r1c_q;
+
+  // 2 Write-Banks x 6 Read-Ports = 12 x `32x32b` Storage Banks:
+  //   * On Gowin GW5AST-138B (`GOWIN_EXT_PLL`): explicit 12 x hard `SDPB`
+  //     (`BIT_WIDTH_0=32, BIT_WIDTH_1=32, READ_MODE=0`, 1 physical BSRAM per bank,
+  //     half the 24 physical SDPBs of behavioral inference, ZERO extra LUTs!).
+  //   * On Verilator / Yosys / 55nm ASIC: clean 1R1W synchronous `$mem_v2` arrays.
+`ifdef GOWIN_EXT_PLL
+  wire [4:0]  rd_addrs_w [0:5];
+  assign rd_addrs_w[0] = r0a_addr_i;
+  assign rd_addrs_w[1] = r0b_addr_i;
+  assign rd_addrs_w[2] = r0c_addr_i;
+  assign rd_addrs_w[3] = r1a_addr_i;
+  assign rd_addrs_w[4] = r1b_addr_i;
+  assign rd_addrs_w[5] = r1c_addr_i;
+
+  wire [31:0] w0_rd_w [0:5];
+  wire [31:0] w1_rd_w [0:5];
+
+  genvar gp;
+  generate
+    for (gp = 0; gp < 6; gp = gp + 1) begin : g_fpr_sdpb_p
+      SDPB #(
+          .READ_MODE   (1'b0),
+          .BIT_WIDTH_0 (32),
+          .BIT_WIDTH_1 (32),
+          .BLK_SEL_0   (3'b000),
+          .BLK_SEL_1   (3'b000),
+          .RESET_MODE  ("SYNC")
+      ) u_w0_sdpb (
+          .DO      (w0_rd_w[gp]),
+          .DI      (w0_data_i),
+          .BLKSELA (3'b000),
+          .BLKSELB (3'b000),
+          .ADA     ({4'b0000, w0_addr_i, 1'b0, 4'b1111}),
+          .ADB     ({4'b0000, rd_addrs_w[gp], 5'b00000}),
+          .CLKA    (clk_i),
+          .CLKB    (clk_i),
+          .CEA     (w0_we_i),
+          .CEB     (re_i),
+          .OCE     (1'b1),
+          .RESET   (1'b0)
+      );
+      SDPB #(
+          .READ_MODE   (1'b0),
+          .BIT_WIDTH_0 (32),
+          .BIT_WIDTH_1 (32),
+          .BLK_SEL_0   (3'b000),
+          .BLK_SEL_1   (3'b000),
+          .RESET_MODE  ("SYNC")
+      ) u_w1_sdpb (
+          .DO      (w1_rd_w[gp]),
+          .DI      (w1_data_i),
+          .BLKSELA (3'b000),
+          .BLKSELB (3'b000),
+          .ADA     ({4'b0000, w1_addr_i, 1'b0, 4'b1111}),
+          .ADB     ({4'b0000, rd_addrs_w[gp], 5'b00000}),
+          .CLKA    (clk_i),
+          .CLKB    (clk_i),
+          .CEA     (w1_we_i),
+          .CEB     (re_i),
+          .OCE     (1'b1),
+          .RESET   (1'b0)
+      );
+    end
+  endgenerate
+
+  assign w0_r0a_q = w0_rd_w[0]; assign w1_r0a_q = w1_rd_w[0];
+  assign w0_r0b_q = w0_rd_w[1]; assign w1_r0b_q = w1_rd_w[1];
+  assign w0_r0c_q = w0_rd_w[2]; assign w1_r0c_q = w1_rd_w[2];
+  assign w0_r1a_q = w0_rd_w[3]; assign w1_r1a_q = w1_rd_w[3];
+  assign w0_r1b_q = w0_rd_w[4]; assign w1_r1b_q = w1_rd_w[4];
+  assign w0_r1c_q = w0_rd_w[5]; assign w1_r1c_q = w1_rd_w[5];
+`else
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] w0_r0a_mem [0:31];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] w0_r0b_mem [0:31];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] w0_r0c_mem [0:31];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] w0_r1a_mem [0:31];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] w0_r1b_mem [0:31];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] w0_r1c_mem [0:31];
+
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] w1_r0a_mem [0:31];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] w1_r0b_mem [0:31];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] w1_r0c_mem [0:31];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] w1_r1a_mem [0:31];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] w1_r1b_mem [0:31];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] w1_r1c_mem [0:31];
+
+  // Bank W0 Synchronous Storage Blocks
+  always_ff @(posedge clk_i) begin : ff_fpr_w0_r0a
+    if (w0_we_i) w0_r0a_mem[w0_addr_i] <= w0_data_i;
+    if (re_i)    w0_r0a_q              <= w0_r0a_mem[r0a_addr_i];
+  end
+  always_ff @(posedge clk_i) begin : ff_fpr_w0_r0b
+    if (w0_we_i) w0_r0b_mem[w0_addr_i] <= w0_data_i;
+    if (re_i)    w0_r0b_q              <= w0_r0b_mem[r0b_addr_i];
+  end
+  always_ff @(posedge clk_i) begin : ff_fpr_w0_r0c
+    if (w0_we_i) w0_r0c_mem[w0_addr_i] <= w0_data_i;
+    if (re_i)    w0_r0c_q              <= w0_r0c_mem[r0c_addr_i];
+  end
+  always_ff @(posedge clk_i) begin : ff_fpr_w0_r1a
+    if (w0_we_i) w0_r1a_mem[w0_addr_i] <= w0_data_i;
+    if (re_i)    w0_r1a_q              <= w0_r1a_mem[r1a_addr_i];
+  end
+  always_ff @(posedge clk_i) begin : ff_fpr_w0_r1b
+    if (w0_we_i) w0_r1b_mem[w0_addr_i] <= w0_data_i;
+    if (re_i)    w0_r1b_q              <= w0_r1b_mem[r1b_addr_i];
+  end
+  always_ff @(posedge clk_i) begin : ff_fpr_w0_r1c
+    if (w0_we_i) w0_r1c_mem[w0_addr_i] <= w0_data_i;
+    if (re_i)    w0_r1c_q              <= w0_r1c_mem[r1c_addr_i];
+  end
+
+  // Bank W1 Synchronous Storage Blocks
+  always_ff @(posedge clk_i) begin : ff_fpr_w1_r0a
+    if (w1_we_i) w1_r0a_mem[w1_addr_i] <= w1_data_i;
+    if (re_i)    w1_r0a_q              <= w1_r0a_mem[r0a_addr_i];
+  end
+  always_ff @(posedge clk_i) begin : ff_fpr_w1_r0b
+    if (w1_we_i) w1_r0b_mem[w1_addr_i] <= w1_data_i;
+    if (re_i)    w1_r0b_q              <= w1_r0b_mem[r0b_addr_i];
+  end
+  always_ff @(posedge clk_i) begin : ff_fpr_w1_r0c
+    if (w1_we_i) w1_r0c_mem[w1_addr_i] <= w1_data_i;
+    if (re_i)    w1_r0c_q              <= w1_r0c_mem[r0c_addr_i];
+  end
+  always_ff @(posedge clk_i) begin : ff_fpr_w1_r1a
+    if (w1_we_i) w1_r1a_mem[w1_addr_i] <= w1_data_i;
+    if (re_i)    w1_r1a_q              <= w1_r1a_mem[r1a_addr_i];
+  end
+  always_ff @(posedge clk_i) begin : ff_fpr_w1_r1b
+    if (w1_we_i) w1_r1b_mem[w1_addr_i] <= w1_data_i;
+    if (re_i)    w1_r1b_q              <= w1_r1b_mem[r1b_addr_i];
+  end
+  always_ff @(posedge clk_i) begin : ff_fpr_w1_r1c
+    if (w1_we_i) w1_r1c_mem[w1_addr_i] <= w1_data_i;
+    if (re_i)    w1_r1c_q              <= w1_r1c_mem[r1c_addr_i];
+  end
+`endif
+
+  // Compact 32-bit Live-Value Table (`0`=W0 bank, `1`=W1 bank) + Reset-Free Init Mask
+  logic [31:0] fpr_lvt_q;
+  logic [31:0] fpr_init_q;
+
+  // Same-Cycle Write-to-Read Bypass Registers (updated ONLY on `re_i` -> stall-safe!)
+  logic [31:0] byp0_dat_q, byp1_dat_q;
+  logic [3:0]  sel_r0a_q, sel_r0b_q, sel_r0c_q, sel_r1a_q, sel_r1b_q, sel_r1c_q;
+
+  // Returns {use_zero[3], use_byp_w1[2], use_byp_w0[1], sel_w1[0]}
+  function automatic logic [3:0] fpr_lvt_ctrl(input logic [4:0] a);
+    if (w1_we_i && (w1_addr_i == a)) return 4'b0100;
+    if (w0_we_i && (w0_addr_i == a)) return 4'b0010;
+    if (!fpr_init_q[a])              return 4'b1000;
+    return {3'b000, fpr_lvt_q[a]};
+  endfunction
+
+  function automatic logic [31:0] fpr_mux_rd(
+      input logic [3:0]  sel,
+      input logic [31:0] w0_d,
+      input logic [31:0] w1_d,
+      input logic [31:0] b0_d,
+      input logic [31:0] b1_d
+  );
+    if (sel[3]) return 32'd0;
+    if (sel[2]) return b1_d;
+    if (sel[1]) return b0_d;
+    return sel[0] ? w1_d : w0_d;
+  endfunction
+
+  always_ff @(posedge clk_i) begin : ff_fpr_lvt_ctrl
+    if (rst_i) begin
+      fpr_lvt_q  <= 32'd0;
+      fpr_init_q <= 32'd0;
+      byp0_dat_q <= 32'd0;
+      byp1_dat_q <= 32'd0;
+      sel_r0a_q  <= 4'b1000;
+      sel_r0b_q  <= 4'b1000;
+      sel_r0c_q  <= 4'b1000;
+      sel_r1a_q  <= 4'b1000;
+      sel_r1b_q  <= 4'b1000;
+      sel_r1c_q  <= 4'b1000;
+    end else begin
+      if (w0_we_i) begin
+        fpr_lvt_q[w0_addr_i]  <= 1'b0;
+        fpr_init_q[w0_addr_i] <= 1'b1;
+      end
+      if (w1_we_i) begin
+        fpr_lvt_q[w1_addr_i]  <= 1'b1;
+        fpr_init_q[w1_addr_i] <= 1'b1;
+      end
+      if (re_i) begin
+        byp0_dat_q <= w0_data_i;
+        byp1_dat_q <= w1_data_i;
+        sel_r0a_q  <= fpr_lvt_ctrl(r0a_addr_i);
+        sel_r0b_q  <= fpr_lvt_ctrl(r0b_addr_i);
+        sel_r0c_q  <= fpr_lvt_ctrl(r0c_addr_i);
+        sel_r1a_q  <= fpr_lvt_ctrl(r1a_addr_i);
+        sel_r1b_q  <= fpr_lvt_ctrl(r1b_addr_i);
+        sel_r1c_q  <= fpr_lvt_ctrl(r1c_addr_i);
+      end
+    end
+  end
+
+  assign r0a_data_o = fpr_mux_rd(sel_r0a_q, w0_r0a_q, w1_r0a_q, byp0_dat_q, byp1_dat_q);
+  assign r0b_data_o = fpr_mux_rd(sel_r0b_q, w0_r0b_q, w1_r0b_q, byp0_dat_q, byp1_dat_q);
+  assign r0c_data_o = fpr_mux_rd(sel_r0c_q, w0_r0c_q, w1_r0c_q, byp0_dat_q, byp1_dat_q);
+  assign r1a_data_o = fpr_mux_rd(sel_r1a_q, w0_r1a_q, w1_r1a_q, byp0_dat_q, byp1_dat_q);
+  assign r1b_data_o = fpr_mux_rd(sel_r1b_q, w0_r1b_q, w1_r1b_q, byp0_dat_q, byp1_dat_q);
+  assign r1c_data_o = fpr_mux_rd(sel_r1c_q, w0_r1c_q, w1_r1c_q, byp0_dat_q, byp1_dat_q);
+
+endmodule : mcu_fpr_rf
+
+`default_nettype wire
+`endif // MCU_FPR_RF_SV_

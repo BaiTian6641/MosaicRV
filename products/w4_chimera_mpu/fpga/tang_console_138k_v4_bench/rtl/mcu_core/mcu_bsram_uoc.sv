@@ -39,6 +39,7 @@ module mcu_bsram_uoc #(
     input  logic        clk_i,
     input  logic        rst_i,
     input  logic        flush_i,
+    input  logic        sram_sleep_en_i,
 
     // Synchronous 1-cycle lookup port
     input  logic        rd_en_i,
@@ -145,8 +146,9 @@ module mcu_bsram_uoc #(
   logic [IDX_W-1:0] b2_widx_c, b4_widx_c, pair_idx_c;
   logic [35:0]      b0_wdat_c, b1_wdat_c, b2_wdat_c, b3_wdat_c, b4_wdat_c;
 
-  assign fill_ok_c  = wr_en_i && !scrub_busy_q && !flush_i;
-  assign pair_ok_c  = pair_wr_en_i && !fill_ok_c && !scrub_busy_q && !flush_i;
+  wire uoc_rd_ok_c = rd_en_i && !sram_sleep_en_i;
+  assign fill_ok_c  = wr_en_i && !sram_sleep_en_i && !scrub_busy_q && !flush_i;
+  assign pair_ok_c  = pair_wr_en_i && !sram_sleep_en_i && !fill_ok_c && !scrub_busy_q && !flush_i;
   assign pair_idx_c = pair_wr_idx_i[IDX_W-1:0];
   assign wr_way_c   = (miss_vic_v_q && (wr_idx_c == miss_vic_idx_q))
                     ? miss_vic_way_q : plru_q[wr_idx_c[7:0]];
@@ -168,48 +170,48 @@ module mcu_bsram_uoc #(
   assign b3_wdat_c  = {pair_wr_ir_i, pair_wr_len_i};
   assign b4_wdat_c  = fill_ok_c ? 36'd0 : {pair_wr_aux32_i, 1'b1, pair_wr_sext64_i, pair_wr_msz0_i, pair_wr_is_mem_i};
 
-  // Way 0 synchronous 1R1W BSRAM banks
+  // Way 0 synchronous 1R1W BSRAM banks (CE gated off when sram_sleep_en_i == 1!)
   always_ff @(posedge clk_i) begin : ff_uoc_w0_b0
-    if (w0_fill_c)  w0_b0_mem[wr_idx_c]   <= b0_wdat_c;
-    if (rd_en_i)    rd_w0_b0_q            <= w0_b0_mem[rd_idx_c];
+    if (w0_fill_c)   w0_b0_mem[wr_idx_c]   <= b0_wdat_c;
+    if (uoc_rd_ok_c) rd_w0_b0_q            <= w0_b0_mem[rd_idx_c];
   end
   always_ff @(posedge clk_i) begin : ff_uoc_w0_b1
-    if (w0_fill_c)  w0_b1_mem[wr_idx_c]   <= b1_wdat_c;
-    if (rd_en_i)    rd_w0_b1_q            <= w0_b1_mem[rd_idx_c];
+    if (w0_fill_c)   w0_b1_mem[wr_idx_c]   <= b1_wdat_c;
+    if (uoc_rd_ok_c) rd_w0_b1_q            <= w0_b1_mem[rd_idx_c];
   end
   always_ff @(posedge clk_i) begin : ff_uoc_w0_b2
-    if (w0_b2_we_c) w0_b2_mem[b2_widx_c]  <= b2_wdat_c;
-    if (rd_en_i)    rd_w0_b2_q            <= w0_b2_mem[rd_idx_c];
+    if (w0_b2_we_c)  w0_b2_mem[b2_widx_c]  <= b2_wdat_c;
+    if (uoc_rd_ok_c) rd_w0_b2_q            <= w0_b2_mem[rd_idx_c];
   end
   always_ff @(posedge clk_i) begin : ff_uoc_w0_b3
-    if (w0_b3_we_c) w0_b3_mem[pair_idx_c] <= b3_wdat_c;
-    if (rd_en_i)    rd_w0_b3_q            <= w0_b3_mem[rd_idx_c];
+    if (w0_b3_we_c)  w0_b3_mem[pair_idx_c] <= b3_wdat_c;
+    if (uoc_rd_ok_c) rd_w0_b3_q            <= w0_b3_mem[rd_idx_c];
   end
   always_ff @(posedge clk_i) begin : ff_uoc_w0_b4
-    if (w0_b4_we_c) w0_b4_mem[b4_widx_c]  <= b4_wdat_c;
-    if (rd_en_i)    rd_w0_b4_q            <= w0_b4_mem[rd_idx_c];
+    if (w0_b4_we_c)  w0_b4_mem[b4_widx_c]  <= b4_wdat_c;
+    if (uoc_rd_ok_c) rd_w0_b4_q            <= w0_b4_mem[rd_idx_c];
   end
 
-  // Way 1 synchronous 1R1W BSRAM banks
+  // Way 1 synchronous 1R1W BSRAM banks (CE gated off when sram_sleep_en_i == 1!)
   always_ff @(posedge clk_i) begin : ff_uoc_w1_b0
-    if (w1_fill_c)  w1_b0_mem[wr_idx_c]   <= b0_wdat_c;
-    if (rd_en_i)    rd_w1_b0_q            <= w1_b0_mem[rd_idx_c];
+    if (w1_fill_c)   w1_b0_mem[wr_idx_c]   <= b0_wdat_c;
+    if (uoc_rd_ok_c) rd_w1_b0_q            <= w1_b0_mem[rd_idx_c];
   end
   always_ff @(posedge clk_i) begin : ff_uoc_w1_b1
-    if (w1_fill_c)  w1_b1_mem[wr_idx_c]   <= b1_wdat_c;
-    if (rd_en_i)    rd_w1_b1_q            <= w1_b1_mem[rd_idx_c];
+    if (w1_fill_c)   w1_b1_mem[wr_idx_c]   <= b1_wdat_c;
+    if (uoc_rd_ok_c) rd_w1_b1_q            <= w1_b1_mem[rd_idx_c];
   end
   always_ff @(posedge clk_i) begin : ff_uoc_w1_b2
-    if (w1_b2_we_c) w1_b2_mem[b2_widx_c]  <= b2_wdat_c;
-    if (rd_en_i)    rd_w1_b2_q            <= w1_b2_mem[rd_idx_c];
+    if (w1_b2_we_c)  w1_b2_mem[b2_widx_c]  <= b2_wdat_c;
+    if (uoc_rd_ok_c) rd_w1_b2_q            <= w1_b2_mem[rd_idx_c];
   end
   always_ff @(posedge clk_i) begin : ff_uoc_w1_b3
-    if (w1_b3_we_c) w1_b3_mem[pair_idx_c] <= b3_wdat_c;
-    if (rd_en_i)    rd_w1_b3_q            <= w1_b3_mem[rd_idx_c];
+    if (w1_b3_we_c)  w1_b3_mem[pair_idx_c] <= b3_wdat_c;
+    if (uoc_rd_ok_c) rd_w1_b3_q            <= w1_b3_mem[rd_idx_c];
   end
   always_ff @(posedge clk_i) begin : ff_uoc_w1_b4
-    if (w1_b4_we_c) w1_b4_mem[b4_widx_c]  <= b4_wdat_c;
-    if (rd_en_i)    rd_w1_b4_q            <= w1_b4_mem[rd_idx_c];
+    if (w1_b4_we_c)  w1_b4_mem[b4_widx_c]  <= b4_wdat_c;
+    if (uoc_rd_ok_c) rd_w1_b4_q            <= w1_b4_mem[rd_idx_c];
   end
 
   // Hit evaluation across both ways

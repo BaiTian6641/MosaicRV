@@ -111,6 +111,38 @@ module mcu_ex_stage #(
     output logic [63:0]              np_mul_res_o,
     output mcu_core_pkg::ex_to_mem_t ex_to_mem_o,
 
+    // Disaggregated Scalar FPU Dispatch & Scoreboard Sideband (Pipe-0 -> Lane 0 / DivSqrt; Pipe-1 -> Lane 1!)
+    input  logic [31:0]              ex_fp_st_data_i,
+    output logic [31:0]              ex_fp_wr_mask_o,
+    output logic                     ex_sca0_fire_o,
+    output logic                     ex_sca1_fire_o,
+    output logic                     ex_scad_fire_o,
+    output logic                     ex_fp_ld_fire_o,
+    output logic                     ex_fp_st_fire_o,
+    output logic                     ex_fp_dual2_o,
+    output logic                     ex_fp_dual_mix_o,
+    output logic [4:0]               ex_fp_op_o,
+    output logic [1:0]               ex_fp_sfmt_o,
+    output logic [1:0]               ex_fp_dfmt_o,
+    output logic [2:0]               ex_fp_rm_o,
+    output logic [4:0]               ex_fp_rd_o,
+    output logic [4:0]               ex_fp_rs1_o,
+    output logic [4:0]               ex_fp_rs2_o,
+    output logic [4:0]               ex_fp_rs3_o,
+    output logic                     ex_fp_dst_fp_o,
+    output logic                     ex_fp_mod_fs_o,
+    output logic                     ex_fp_cvt_is64_o,
+    output logic                     ex_fp_cvt_signed_o,
+    output logic                     ex_fp_ds_sqrt_o,
+    output logic [63:0]              ex_fp_int_a_o,
+    output logic [4:0]               ex_p1_fp_op_o,
+    output logic [1:0]               ex_p1_fp_fmt_o,
+    output logic [2:0]               ex_p1_fp_rm_o,
+    output logic [4:0]               ex_p1_fp_rd_o,
+    output logic [4:0]               ex_p1_fp_rs1_o,
+    output logic [4:0]               ex_p1_fp_rs2_o,
+    output logic [4:0]               ex_p1_fp_rs3_o,
+
     // Shared CORE_EXEC Scalar Path (Native Slow + Slow Guest Micro-Ops; registered output!)
     input  logic                     slow_exec_cap_i,
     input  logic [63:0]              slow_pc_i,
@@ -218,10 +250,13 @@ module mcu_ex_stage #(
 
   wire [63:0] pre_alu_a_c    = in_npipe_i ? np_alu_a_ff_c : slow_alu_a_c;
   wire [63:0] pre_alu_b_c    = in_npipe_i ? np_alu_b_ff_c : slow_alu_b_c;
-  // Guest load-use always interlocks 1 cycle in ID (`np_id_lu_c`), so gating with `!ex_q.from_guest`
-  // is 100% logic-equivalent and physically severs `L0/STB -> shared_alu -> FE` STA paths!
-  wire        ld_byp_alu_a_c = in_npipe_i && !ex_q.from_guest && !ex_q.is_auipc && ex_q.uses_rs1 && ex_rs1_from_mem_ld_i;
-  wire        ld_byp_alu_b_c = in_npipe_i && !ex_q.from_guest && !ex_q.uses_imm && ex_rs2_from_mem_ld_i;
+  // Phase P2B (D3): Enable 0-cycle MEM-load bypass for Native AND pure Guest Pipe-0 ALU!
+  // Keeps `L0 -> I08`, `L0 -> u_br_cmp`, and `L0 -> FE NZCV` STA paths physically severed!
+  wire        ex_alu_byp_ok_c = !ex_q.from_guest ||
+                                (!ex_q.is_linmem && !ex_q.g_br_chk && !ex_q.cmp_to_rd &&
+                                 (ex_q.wr_nzcv == 3'd0) && !ex_q.alu_ext_v);
+  wire        ld_byp_alu_a_c  = in_npipe_i && ex_alu_byp_ok_c && !ex_q.is_auipc && ex_q.uses_rs1 && ex_rs1_from_mem_ld_i;
+  wire        ld_byp_alu_b_c  = in_npipe_i && ex_alu_byp_ok_c && !ex_q.uses_imm && ex_rs2_from_mem_ld_i;
 
   wire [63:0] shared_alu_a_c  = ld_byp_alu_a_c ? mem_ld_fin_i : pre_alu_a_c;
   wire [63:0] shared_alu_b_c  = ld_byp_alu_b_c ? mem_ld_fin_i : pre_alu_b_c;
@@ -472,6 +507,8 @@ module mcu_ex_stage #(
   logic [3:0] ex_comb_nz_mask_c, ex_comb_nz_val_c, ex_fused_nzcv_c;
 
   always_comb begin : comb_ex_nzcv
+    logic [4:0] p1_cpos_v;
+    p1_cpos_v       = 5'd0;
     ex_p0_nz_mask_c = 4'b0000;
     ex_p0_nz_val_c  = 4'b0000;
     ex_p0_f2_mask_c = 4'b0000;
@@ -528,7 +565,6 @@ module mcu_ex_stage #(
       unique case (ex_q.p1_wr_nzcv)
         3'd3: begin ex_p1_nz_mask_c = 4'b1100; ex_p1_nz_val_c = {p1_alu_res_w[31], (p1_alu_res_w[31:0] == 32'd0), 2'b00}; end
         3'd5: begin
-          logic [4:0] p1_cpos_v;
           p1_cpos_v       = (ex_q.p1_alu_op == mosaic_pkg::ALU_SLLW) ? (5'd0 - p1_b_c[4:0]) : (p1_b_c[4:0] - 5'd1);
           ex_p1_nz_mask_c = 4'b1110;
           ex_p1_nz_val_c  = {p1_alu_res_w[31], (p1_alu_res_w[31:0] == 32'd0), p1_a_c[{1'b0, p1_cpos_v}], 1'b0};
@@ -689,6 +725,54 @@ module mcu_ex_stage #(
   assign ex_tos_fwd_dat_o = 32'd0;
   assign mem_mul_nz_o     = {mem_mul_nz_v_q, np_mul_res_o[31], (np_mul_res_o[31:0] == 32'd0)};
 
+  // Disaggregated Scalar FPU Dispatch Triggers & Scoreboard Mask (Zero OoO!)
+  wire ex_p0_fp_any_c  = ex_q.is_fp_ld || ex_q.is_fp_st || ex_q.is_fp_alu || ex_q.is_fp_ds;
+  wire ex_p1_fp_fire_c = np_ex_native_fire_c && ex_q.p1_valid && ex_q.p1_is_fp && !np_ex_mispred_c;
+  assign ex_sca0_fire_o    = np_ex_native_fire_c && ex_q.is_fp_alu;
+  assign ex_sca1_fire_o    = ex_p1_fp_fire_c;
+  assign ex_scad_fire_o    = np_ex_native_fire_c && ex_q.is_fp_ds;
+  assign ex_fp_ld_fire_o   = np_ex_native_fire_c && ex_q.is_fp_ld;
+  assign ex_fp_st_fire_o   = np_ex_native_fire_c && ex_q.is_fp_st;
+  assign ex_fp_dual2_o     = np_ex_native_fire_c && ex_q.p1_valid && !np_ex_mispred_c &&
+                             (ex_q.is_fp_alu || ex_q.is_fp_ds) && ex_q.p1_is_fp;
+  assign ex_fp_dual_mix_o  = np_ex_native_fire_c && ex_q.p1_valid && !np_ex_mispred_c &&
+                             ((ex_p0_fp_any_c && !ex_q.p1_is_fp) ||
+                              (!ex_q.is_fp_alu && !ex_q.is_fp_ds && ex_q.p1_is_fp));
+
+  always_comb begin : comb_ex_fp_wr_mask
+    ex_fp_wr_mask_o = 32'd0;
+    if (in_npipe_i && ex_q.valid && !ex_q.from_guest) begin
+      if (ex_q.is_fp_ld || ex_q.is_fp_ds || (ex_q.is_fp_alu && ex_q.fp_dst_fp)) begin
+        ex_fp_wr_mask_o[ex_q.fp_rd] = 1'b1;
+      end
+      if (ex_q.p1_valid && ex_q.p1_is_fp) begin
+        ex_fp_wr_mask_o[ex_q.p1_fp_rd] = 1'b1;
+      end
+    end
+  end
+
+  assign ex_fp_op_o         = ex_q.fp_op;
+  assign ex_fp_sfmt_o       = ex_q.fp_src_fmt;
+  assign ex_fp_dfmt_o       = ex_q.fp_dst_fmt;
+  assign ex_fp_rm_o         = ex_q.fp_rm;
+  assign ex_fp_rd_o         = ex_q.fp_rd;
+  assign ex_fp_rs1_o        = ex_q.fp_rs1;
+  assign ex_fp_rs2_o        = ex_q.fp_rs2;
+  assign ex_fp_rs3_o        = ex_q.fp_rs3;
+  assign ex_fp_dst_fp_o     = ex_q.fp_dst_fp;
+  assign ex_fp_mod_fs_o     = ex_q.fp_mod_fs;
+  assign ex_fp_cvt_is64_o   = ex_q.fp_cvt_is64;
+  assign ex_fp_cvt_signed_o = ex_q.fp_cvt_signed;
+  assign ex_fp_ds_sqrt_o    = ex_q.fp_ds_sqrt;
+  assign ex_fp_int_a_o      = np_rs1_nol0_fwd_i;
+  assign ex_p1_fp_op_o      = ex_q.p1_fp_op;
+  assign ex_p1_fp_fmt_o     = ex_q.p1_fp_fmt;
+  assign ex_p1_fp_rm_o      = ex_q.p1_fp_rm;
+  assign ex_p1_fp_rd_o      = ex_q.p1_fp_rd;
+  assign ex_p1_fp_rs1_o     = ex_q.p1_fp_rs1;
+  assign ex_p1_fp_rs2_o     = ex_q.p1_fp_rs2;
+  assign ex_p1_fp_rs3_o     = ex_q.p1_fp_rs3;
+
   always_comb begin : comb_ex_to_mem
     ex_to_mem_o                 = '0;
     ex_to_mem_o.valid           = ex_q.valid && !ex_md_stall_c && !ex_i08_oob_c && !ex_i08_oob_q;
@@ -698,10 +782,12 @@ module mcu_ex_stage #(
     ex_to_mem_o.pc              = ex_q.pc;
     ex_to_mem_o.alu_res         = ex_fin_res_c;
     ex_to_mem_o.agu_addr        = np_agu_addr_c;
-    ex_to_mem_o.st_data         = np_rs2_fwd_i; // Unshifted: MEM handles both aligned & inline 2-beat split!
+    ex_to_mem_o.st_data         = ex_q.is_fp_st ? {32'd0, ex_fp_st_data_i} : np_rs2_fwd_i;
     ex_to_mem_o.st_sel          = size_to_wstrb8(ex_q.mem_size, np_agu_addr_c[2:0]);
     ex_to_mem_o.is_load         = (ex_q.mem_kind == mosaic_pkg::MEM_LOAD);
     ex_to_mem_o.is_store        = (ex_q.mem_kind == mosaic_pkg::MEM_STORE);
+    ex_to_mem_o.is_fp_ld        = ex_q.is_fp_ld;
+    ex_to_mem_o.fp_is_h         = ex_q.fp_is_h;
     ex_to_mem_o.mem_size        = ex_q.mem_size;
     ex_to_mem_o.mem_signed      = ex_q.mem_signed;
     ex_to_mem_o.reg_write       = ex_q.reg_write;
@@ -767,7 +853,9 @@ module mcu_ex_stage #(
   assign slow_btgt_target_o = slow_btgt_target_q;
 
   /* verilator lint_off UNUSEDSIGNAL */
-  wire unused_ex_ok_w = &{1'b0, shared_alu_zero_w, p1_alu_zero_w, btgt_link_w, slow_dec_i};
+  wire unused_ex_ok_w = &{1'b0, shared_alu_zero_w, p1_alu_zero_w, btgt_link_w, slow_dec_i,
+                          ex_q.fp_src1_fp, ex_q.fp_src2_fp, ex_q.fp_src3_fp,
+                          ex_q.p1_fp_src2_fp, ex_q.p1_fp_src3_fp};
   /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule : mcu_ex_stage

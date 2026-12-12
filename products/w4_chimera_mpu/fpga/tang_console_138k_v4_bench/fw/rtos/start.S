@@ -13,7 +13,7 @@
 _start:
     /* Disable interrupts and set up boot stack */
     csrw mie, zero
-    li   t0, 0x1800
+    li   t0, 0x3A00
     csrw mstatus, t0
     la   sp, __stack_top
 
@@ -121,8 +121,8 @@ chimera_launch_guest_asm:
     csrw 0x7C0, a1
     csrw mepc, a0
 
-    /* MPIE=1, MPP=M(3): mret enables interrupts & activates Chimera-Nano guest! */
-    li   t0, 0x1880
+    /* MPIE=1, MPP=M(3), FS=Initial, VS=Initial: mret enables interrupts & Chimera-Nano guest + FP/VPU! */
+    li   t0, 0x3A80
     csrw mstatus, t0
     mret
 

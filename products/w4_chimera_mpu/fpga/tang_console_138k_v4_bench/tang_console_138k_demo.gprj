@@ -21,6 +21,9 @@
         <File path="rtl/mcu_core/mcu_muldiv_dsp.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mcu_core/mcu_bsram_uoc.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mcu_core/mcu_bpu.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mcu_core/mcu_fp_lane.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mcu_core/mcu_fp_divsqrt.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mcu_core/mcu_fpr_rf.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mcu_core/mcu_vpu_128.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mcu_core/mcu_icache_32k.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mcu_core/mcu_if_stage.sv" type="file.verilog" enable="1"/>

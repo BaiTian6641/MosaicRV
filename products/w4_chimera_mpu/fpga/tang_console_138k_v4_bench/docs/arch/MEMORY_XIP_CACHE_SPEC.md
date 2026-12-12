@@ -1,7 +1,7 @@
 # Split I-Side / D-Side Memory Hierarchy, Hardware XIP & Boot Architecture Specification
 
 **Document ID:** `MOSAIC-W1-MEM-003`
-**Applies To:** Tang Console 138K v4.4 Wave A Modular Framework (`GW5AST-LV138PG484AC1/I0`) & `W1.5-Chimera-MCU` (`MR-MCU-1`) ASIC Memory Architecture
+**Applies To:** Tang Console 138K v4.5 Wave B Modular Framework (`GW5AST-LV138PG484AC1/I0`) & `W1.5-Chimera-MCU` (`MR-MCU-1`) ASIC Memory Architecture
 **Companion Specs:** [W1_MCU_FRAMEWORK_SPEC.md](./W1_MCU_FRAMEWORK_SPEC.md) · [CHIMERA_SHARED_BACKEND_MICROCODE_SPEC.md](./CHIMERA_SHARED_BACKEND_MICROCODE_SPEC.md)
 **Key Diagram:** [04_memory_xip_l0_l2_ddr3_datapath.svg](./diagrams/04_memory_xip_l0_l2_ddr3_datapath.svg)
 
@@ -13,9 +13,9 @@ Prior FPGA prototypes baked the entire `225–256 KiB` firmware payload (FreeRTO
 
 The **v4 / W1-MCU Split Memory Architecture** solves both FPGA routability and product realism in a single clean architectural stroke:
 
-1. **Dedicated Instruction-Side (`I-Side`) + Hardware XIP Cache & Prefetcher:** Shrinks on-chip Stage-0 BootROM (`tang_bram_bootrom`) from `256 KiB` (`128` BSRAMs) → **`16 KiB` (`8` DPB BSRAMs)**, adds an **`8 MiB` Hardware SPI Flash XIP Controller** (`0x2000_0000..0x207F_FFFF`), inserts a **`32 KiB` 2-Way Hardware XIP Cache + Autonomous Next-Line Stream Prefetcher** (`tang_xip_cache_prefetch.sv`, `19` BSRAMs, serving **both** I-Cache refills and D-Side `.rodata`/strings at **`98.7%` hit rate** and **`80.3%` prefetcher hit rate**!), and a **`32 KiB` Direct-Mapped L1 I-Cache** (`mcu_icache_32k`, `17` BSRAMs, **`99.8%` hit rate**).
-2. **Split-Channel `SoC_IPs` AXI4 Smart Hub & Zero-Overhead Tightly-Coupled Core-Internal Data Hierarchy:** Replaces blocking single-transaction Wishbone with a **3-Master × 4-Slave Split-Channel AXI4 Smart Hub** (`tang_axi4_smart_hub.sv`, independent `AR/R` and `AW/W/B` channels, `26.1M` live silicon transactions, `0` errors), embeds unmodified canonical `2 KiB` `mosaic_tile_l0` directly inside `u_lsu_1p5` (**EX→MEM zero-load-use `1.12 cyc/op` hit** + EX/MEM lookup priority over deferred fills + 0-stall fill-buffer word forwarding + Wave A EX Guest `is_linmem` probe delivering **`0.00 cyc/op` miss penalty vs L2**!), and couples `64 KiB` Write-Back L2 (`tang_l2_cache_64k`, `256b` wide L0 fill + **Critical-Word-First** DDR3 miss delivery) to `1 GiB` physical DDR3.
-3. **Production MCU Boot Fidelity:** Mirrors real embedded silicon (`W1.5-Chimera-MCU`): immutable Stage-0 BootROM (`0x8000_0000..0x8000_0FFF`) verifies an integrity-checked `MRV4` image (`262,032 B`, CRC-32C `0xDE06E6D3`) in external SPI NOR Flash (`0x60_0000` → XIP `0x2060_0000`), initializes `.data` (`472 B` → `0x8000_1000`) & `.bss` (`7,472 B` → `0x8000_11E0`) in fast on-chip BRAM RAM, records the `STG0` handoff struct at `0x8000_3F00`, provides an unbrickable UART rescue fallback on corruption, and jumps directly to XIP Flash (`0x2060_0040`).
+1. **Dedicated Instruction-Side (`I-Side`) + Hardware XIP Cache & Prefetcher:** Shrinks on-chip Stage-0 BootROM (`tang_bram_bootrom`) from `256 KiB` (`128` BSRAMs) → **`16 KiB` (`8` DPB BSRAMs)**, adds an **`8 MiB` Hardware SPI Flash XIP Controller** (`0x2000_0000..0x207F_FFFF`), inserts a **`32 KiB` 2-Way Hardware XIP Cache + Autonomous Next-Line Stream Prefetcher** (`tang_xip_cache_prefetch.sv`, `19` BSRAMs, serving **both** I-Cache refills and D-Side `.rodata`/strings at **`99.0%` hit rate** and **`82.4%` prefetcher hit rate**!), and a **`32 KiB` Direct-Mapped L1 I-Cache** (`mcu_icache_32k`, `17` BSRAMs, **`99.7%` hit rate**).
+2. **Split-Channel `SoC_IPs` AXI4 Smart Hub & Hybrid Core-Internal `2+2 KiB` L0/DTCM Data Hierarchy:** Replaces blocking single-transaction Wishbone with a **3-Master × 4-Slave Split-Channel AXI4 Smart Hub** (`tang_axi4_smart_hub.sv`, independent `AR/R` and `AW/W/B` channels, `26.2M` live silicon transactions, `0` errors), embeds unmodified canonical `mosaic_tile_l0` (`ENABLE_DTCM_MODE=1`, `SETS=16, WAYS=4, DTCM_WAYS=2`) directly inside `u_lsu_1p5` (**`2 KiB` 2-way L0 Cache [`1.25 cyc/op` hit, `0.00 cyc/op` miss penalty vs L2] + runtime `L0_CTRL[2]` `2 KiB` 0-miss deterministic Hard-RT DTCM @ `0x4003_F000`, verified `256/256` hits & `0` misses under 256-miss Way-0 thrash!**), and couples `64 KiB` Write-Back L2 (`tang_l2_cache_64k`, `256b` wide L0 fill + **Critical-Word-First** DDR3 miss delivery) to `1 GiB` physical DDR3.
+3. **Production MCU Boot Fidelity:** Mirrors real embedded silicon (`W1.5-Chimera-MCU`): immutable Stage-0 BootROM (`0x8000_0000..0x8000_0FFF`) verifies an integrity-checked `MRV4` image (`269,504 B`, CRC-32C `0x85DB8704`) in external SPI NOR Flash (`0x60_0000` → XIP `0x2060_0000`), initializes `.data` (`568 B` → `0x8000_1000`) & `.bss` (`7,536 B` → `0x8000_1240`) in fast on-chip BRAM RAM, records the `STG0` handoff struct at `0x8000_3F00`, provides an unbrickable UART rescue fallback on corruption, and jumps directly to XIP Flash (`0x2060_0040`).
 
 ---
 
@@ -38,13 +38,13 @@ The **v4 / W1-MCU Split Memory Architecture** solves both FPGA routability and p
 
 | Port | Physical Address Window | Purpose & Protocol |
 | :--- | :--- | :--- |
-| **Port A — MMIO** | `0x1004_0000 .. 0x1004_00FF` | Software register access (`+0x00 TXRX`, `+0x08 CTRL`, `+0x10 STATUS`, `DEFAULT_HALF_DIV=2` → `~3.13 MHz` SCK @ `12.500 MHz`). Used for JEDEC `0xEF4017` check, sector erase, and page programming. **Any Port A access automatically deasserts `xip_cs_active_q <= 0`** so MMIO and XIP never contend on `CS#`. |
-| **Port B — Hardware XIP (via `32 KiB` XIP$ + Prefetcher)** | **`0x2000_0000 .. 0x207F_FFFF`** | **Read-Only 8 MiB XIP window** fronted by `tang_xip_cache_prefetch.sv` (`32 KiB` 2-way, 1-cyc hit, autonomous next-line `L+1` stream prefetcher keeping `CS#` asserted across consecutive `32 B` lines; `XIP_HALF_DIV=1` → **`SCK = clk_sys_pll / 2 = 6.25 MHz`**). Any write attempt immediately returns `SLVERR` (`mcause = 7`). |
+| **Port A — MMIO** | `0x1004_0000 .. 0x1004_00FF` | Software register access (`+0x00 TXRX`, `+0x08 CTRL`, `+0x10 STATUS`, `DEFAULT_HALF_DIV=2` → `2.50 MHz` SCK @ `10.000 MHz`). Used for JEDEC `0xEF4017` check, sector erase, and page programming. **Any Port A access automatically deasserts `xip_cs_active_q <= 0`** so MMIO and XIP never contend on `CS#`. |
+| **Port B — Hardware XIP (via `32 KiB` XIP$ + Prefetcher)** | **`0x2000_0000 .. 0x207F_FFFF`** | **Read-Only 8 MiB XIP window** fronted by `tang_xip_cache_prefetch.sv` (`32 KiB` 2-way, 1-cyc hit, autonomous next-line `L+1` stream prefetcher keeping `CS#` asserted across consecutive `32 B` lines; `XIP_HALF_DIV=1` → **`SCK = clk_sys_pll / 2 = 5.00 MHz`**). Any write attempt immediately returns `SLVERR` (`mcause = 7`). |
 
 #### Continuous Sequential `CS#` Burst State Machine (`XIP_IDLE / CS_GAP / SEND_H / READ_B`)
 
 1. **Cold / Non-Sequential Read (`aligned_adr != xip_next_adr_q` or `!xip_cs_active_q`):**
-   - `XIP_CS_GAP`: Deasserts `CS#` HIGH for **`4` core cycles (`320 ns` at `12.500 MHz`, strictly exceeding W25Q64's `50 ns` `tSHSL` spec)**.
+   - `XIP_CS_GAP`: Deasserts `CS#` HIGH for **`4` core cycles (`400 ns` at `10.000 MHz`, strictly exceeding W25Q64's `50 ns` `tSHSL` spec)**.
    - `XIP_SEND_H`: Asserts `CS#` LOW and clocks out 4 header bytes: `{8'h03, 1'b0, addr[22:16], addr[15:8], addr[7:0]}` (`~68` core cycles).
    - `XIP_READ_B`: Clocks in 8 little-endian bytes (`byte 0 → [7:0]` .. `byte 7 → [63:56]`, `~136` core cycles), updates `xip_next_adr_q <= aligned_adr + 8`, asserts `xip_ack_q = 1`, and **keeps `xip_cs_active_q == 1` (`CS#` held LOW!)**.
    - Total cold 64-bit beat latency: **`~210` core cycles (`~8.40 µs`)**.
@@ -55,7 +55,7 @@ The **v4 / W1-MCU Split Memory Architecture** solves both FPGA routability and p
 
 ### 2.3 `MRV4` XIP Firmware Header & Fail-Safe Stage-0 Boot Sequence
 
-Firmware linked for XIP execution (`262,032 B`, CRC-32C `0xDE06E6D3`) is packaged with a 64-byte **`MRV4`** header and flashed at `W25Q64` offset **`0x60_0000`** (XIP physical address **`0x2060_0000`**, cleanly non-overlapping with the `5,283,212 B` `.fs` bitstream at `0x00_0000..0x50_9D8C` and the `1,490 B` signed `CHM5` Wasm payload at `0x58_0000` / XIP `0x2058_0000`):
+Firmware linked for XIP execution (`269,504 B`, CRC-32C `0x85DB8704`) is packaged with a 64-byte **`MRV4`** header and flashed at `W25Q64` offset **`0x60_0000`** (XIP physical address **`0x2060_0000`**, cleanly non-overlapping with the `5,267,340 B` `.fs` bitstream at `0x00_0000..0x50_5F8C` and the `1,490 B` signed `CHM5` Wasm payload at `0x58_0000` / XIP `0x2058_0000`):
 
 | Header Offset | Field (`uint32_t` / `uint64_t`) | Value / Semantics |
 | :---: | :--- | :--- |

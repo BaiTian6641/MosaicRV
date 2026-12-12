@@ -212,6 +212,7 @@ void chimera_stage_payloads(void) {
     mem_copy_bytes(DDR_WASM_SLOT_V128, g_wasm_vec_v128_code,   WASM_VEC_V128_CODE_LEN);
     mem_copy_bytes(DDR_WASM_SLOT_VSCA, g_wasm_vec_scalar_code, WASM_VEC_SCALAR_LEN);
     mem_copy_bytes(DDR_WASM_SLOT_VOPS, g_wasm_vops_code,       WASM_VOPS_CODE_LEN);
+    mem_copy_bytes(DDR_WASM_SLOT_F32,  g_wasm_f32_dot_code,    WASM_F32_DOT_CODE_LEN);
     fence_i();
 }
 

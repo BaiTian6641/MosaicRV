@@ -1,5 +1,5 @@
 benchmark,l0_state,l2_en,l2_lat_cyc,exec_cyc,score_per_mhz,l0_speedup_vs_off,l0_hits,l0_miss,l0_hit_pct,l2_hits,l2_miss,ddr_rd,ddr_wr,status
-coremark,L0_ON_2KiB,1,5,1474990,3.389,2.984,269846,528,99.8,71133,6,6,6,PASS
-coremark,L0_OFF,1,5,4400687,1.136,1.0,0,0,0.0,334731,5,5,5,PASS
-dhrystone,L0_ON_2KiB,1,5,315345,1.082,2.25,37774,629,98.36,33040,0,0,0,PASS
-dhrystone,L0_OFF,1,5,709562,0.481,1.0,0,0,0.0,69615,0,0,0,PASS
+coremark,L0_ON_2KiB,1,5,1473452,3.393,2.971,269910,464,99.83,71068,5,5,5,PASS
+coremark,L0_OFF,1,5,4377314,1.142,1.0,0,0,0.0,334729,6,6,6,PASS
+dhrystone,L0_ON_2KiB,1,5,315009,1.084,2.252,37776,627,98.37,33039,0,0,0,PASS
+dhrystone,L0_OFF,1,5,709555,0.481,1.0,0,0,0.0,69614,0,0,0,PASS

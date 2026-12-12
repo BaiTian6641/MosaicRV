@@ -26,6 +26,7 @@ const wasmBadBytes    = fs.readFileSync(path.join(dir, "attack_malformed.wasm"))
 const wasmV128Bytes   = fs.readFileSync(path.join(dir, "vec_simd_v128.wasm"));
 const wasmVscaBytes   = fs.readFileSync(path.join(dir, "vec_scalar.wasm"));
 const wasmVopsBytes   = fs.readFileSync(path.join(dir, "vec_v128_ops_test.wasm"));
+const wasmF32Bytes    = fs.readFileSync(path.join(dir, "wasm_f32_dot.wasm"));
 const tablesBytes     = fs.readFileSync(path.join(dir, "scene_tables.bin"));
 
 for (const [name, bytes] of [
@@ -37,6 +38,7 @@ for (const [name, bytes] of [
   ["vec_simd_v128", wasmV128Bytes],
   ["vec_scalar", wasmVscaBytes],
   ["vec_v128_ops_test", wasmVopsBytes],
+  ["wasm_f32_dot", wasmF32Bytes],
 ]) {
   if (!WebAssembly.validate(bytes)) {
     console.error(`W3C WebAssembly.validate FAILED for ${name}!`);
@@ -105,6 +107,10 @@ const instVops = new WebAssembly.Instance(new WebAssembly.Module(wasmVopsBytes))
 initVecMem(instVops);
 const vopsDigest = instVops.exports.vec_ops_test(1234) >>> 0;
 
+// 5. Verify W3C Wasm f32 hardware FP32 dot-product + sqrt/div/minmax/select kernel
+const instF32 = new WebAssembly.Instance(new WebAssembly.Module(wasmF32Bytes));
+const f32DotBits = instF32.exports.f32_dot(16) >>> 0;
+
 console.log(JSON.stringify({
   node_version: process.version,
   valid: true,
@@ -120,6 +126,7 @@ console.log(JSON.stringify({
   vec_v128_crc: vecV128Crc,
   vec_match: true,
   v128_ops_digest: vopsDigest,
+  f32_dot_bits: f32DotBits,
   oob_trapped: oobTrapped,
   wrap32_trapped: wrap32Trapped
 }));

@@ -136,9 +136,9 @@ def run_synth(
         f"read_slang --std 1800-2017 --single-unit {def_str} {inc_str} {prm_str} --top {top} {src_str}; "
         f"proc; opt_clean; setattr -unset ram_style */*way_tag_q*; "
         f"log === PRE_MAP_HYGIENE_CHECK ===; stat; log === POST_GW5A_SYNTH ===; "
-        f"synth_gowin -family gw5a -nowidelut -noflatten -top {top} {pad_arg} -run begin:map_ffs; "
+        f"synth_gowin -family gw5a -top {top} {pad_arg} -run begin:map_ffs; "
         f"abc -lut 4; clean; "
-        f"synth_gowin -family gw5a -nowidelut -noflatten -top {top} {pad_arg} -run map_cells: {json_arg}"
+        f"synth_gowin -family gw5a -top {top} {pad_arg} -run map_cells: {json_arg}"
     )
 
     t0 = time.monotonic()
@@ -243,7 +243,12 @@ def main() -> int:
               os.path.join(rtl_dir, "soc/tang_axi4_reg_slice64.sv"),
               os.path.join(rtl_dir, "soc/tang_axi4_smart_hub.sv")], [], None, True, []),
             ("mcu_vpu_128 (VLEN=128)", "mcu_vpu_128",
-             [os.path.join(rtl_dir, "mcu_core/mcu_vpu_128.sv")], [], None, True, []),
+             [os.path.join(core_dir, "mosaic_pkg.sv"),
+              os.path.join(comm_dir, "mosaic_icg.sv"),
+              os.path.join(rtl_dir, "mcu_core/mcu_core_pkg.sv"),
+              os.path.join(rtl_dir, "mcu_core/mcu_fp_lane.sv"),
+              os.path.join(rtl_dir, "mcu_core/mcu_fp_divsqrt.sv"),
+              os.path.join(rtl_dir, "mcu_core/mcu_vpu_128.sv")], [], None, True, []),
             ("mcu_core_top (modular + 2KiB L0)", "mcu_core_top",
              canon + core_sv, [], None, True, []),
         ])

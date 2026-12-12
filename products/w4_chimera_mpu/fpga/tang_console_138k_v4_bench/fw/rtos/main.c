@@ -679,6 +679,66 @@ static void run_l0_benchmark(void) {
     con_puts(" auto_inv="); con_put_u64(auto_inv);
     con_puts(" scrubs="); con_put_u64(auto_scrub);
     con_puts(sec_ok ? " PASS\n" : " FAIL\n");
+
+    // Hybrid Canonical mosaic_tile_l0 Hard-RT DTCM Determinism Proof (Way 1 = 2 KiB DTCM @ 0x4003_F000, Way 0 = Cache!)
+    {
+        uint64_t ms_dtcm;
+        __asm__ volatile("csrrci %0, mstatus, 8" : "=r"(ms_dtcm));
+        L0_CTRL = l0_make_ctrl_dtcm(1U, 1U, 1U, lat, 3U, 1U);
+        for (volatile int d = 0; d < 24; ++d) {}
+        uint64_t pwr_on = (csr_read(0x7DF) >> 3) & 1ULL;
+
+        volatile uint64_t *dtcm = (volatile uint64_t *)(uintptr_t)DDR_L0_DTCM_BASE;
+        volatile uint64_t *thr  = (volatile uint64_t *)(uintptr_t)DDR_CACHEBENCH_BASE;
+        // 1. Write & preload all 32 x 64B lines (both 32B sectors = 256 words = 2 KiB) in DTCM Ways 2..3
+        for (uint32_t i = 0; i < 256U; ++i) {
+            dtcm[i] = 0xD7C0000012340000ULL ^ ((uint64_t)i * 0x9E3779B97F4A7C15ULL);
+        }
+        __asm__ volatile("fence rw, rw" ::: "memory");
+        uint64_t warm_xor = 0ULL;
+        for (uint32_t i = 0; i < 256U; i += 4U) warm_xor ^= dtcm[i];
+
+        // 2. Actively thrash Cache Way 0 with 16 KiB (256 x 64B lines = 8x Way-0 capacity!)
+        L0_CTRL = l0_make_ctrl_dtcm(1U, 0U, 1U, lat, 3U, 1U);
+        uint64_t thr_xor = 0ULL;
+        for (uint32_t ln = 0; ln < 256U; ++ln) {
+            thr_xor ^= thr[ln << 3];
+        }
+        uint64_t thr_miss = L0_MISSES;
+
+        // 3. Measure all 256 DTCM reads after heavy Way-0 thrashing: MUST have 0 misses & 100% hits!
+        L0_CTRL = l0_make_ctrl_dtcm(1U, 0U, 1U, lat, 3U, 1U);
+        int dtcm_data_ok = 1;
+        uint64_t c0 = csr_read(mcycle);
+        for (uint32_t i = 0; i < 256U; ++i) {
+            uint64_t exp = 0xD7C0000012340000ULL ^ ((uint64_t)i * 0x9E3779B97F4A7C15ULL);
+            if (dtcm[i] != exp) dtcm_data_ok = 0;
+        }
+        uint64_t dtcm_cyc  = csr_read(mcycle) - c0;
+        uint64_t dtcm_hits = L0_HITS;
+        uint64_t dtcm_miss = L0_MISSES;
+
+        // 4. Cleanly restore DTCM_EN = 0 (full 2-way cache mode)
+        L0_CTRL = l0_make_ctrl_dtcm(1U, 1U, 0U, lat, 3U, 0U);
+        for (volatile int d = 0; d < 24; ++d) {}
+        uint64_t pwr_off = (csr_read(0x7DF) >> 3) & 1ULL;
+        L0_CTRL = (saved_ctrl & 0x000F3F01ULL) | (1ULL << 1);
+        l2_set_cfg(1U, saved_l2_lat, 0U);
+        if (ms_dtcm & 8ULL) __asm__ volatile("csrsi mstatus, 8");
+
+        if ((warm_xor ^ thr_xor) == 0x1122334455667788ULL) con_putc('!');
+        int dtcm_ok = (pwr_on == 1ULL) && (pwr_off == 0ULL) && dtcm_data_ok &&
+                      (thr_miss >= 200ULL) && (dtcm_hits >= 256ULL) && (dtcm_miss == 0ULL);
+        g_telem->dtcm_selftest_ok = (uint64_t)dtcm_ok;
+        con_puts("[L0BENCH DTCM] pwr_on="); con_put_u64(pwr_on);
+        con_puts(" pwr_off="); con_put_u64(pwr_off);
+        con_puts(" way0_thrash_miss="); con_put_u64(thr_miss);
+        con_puts(" dtcm_hits="); con_put_u64(dtcm_hits);
+        con_puts(" dtcm_miss="); con_put_u64(dtcm_miss);
+        con_puts(" cyc_256w="); con_put_u64(dtcm_cyc);
+        con_puts(" data_ok="); con_put_u64((uint64_t)dtcm_data_ok);
+        con_puts(dtcm_ok ? " PASS\n" : " FAIL\n");
+    }
     con_puts("====================================================================\n");
 }
 
@@ -858,7 +918,9 @@ static void exec_dynamic_thumb2(void) {
 // ============================================================================
 void task2_compute_entry(void *arg) {
     (void)arg;
-    // Boot verification benchmarks: 3D Wasm + VPU + Thumb-2 Multi-ISA
+    // Boot verification benchmarks: Disaggregated VPU/FPU 10/10 + 3D Wasm + VPU + Thumb-2 Multi-ISA
+    int vpu_aud_ok = run_vpu_audit_selftest(1);
+    con_puts(vpu_aud_ok ? "[BOOT] VPU_FPU_DISAGG_AUDIT_10_10 PASS\n" : "[BOOT] VPU_FPU_DISAGG_AUDIT_10_10 FAIL\n");
     run_3d_benchmark();
     run_vpu_benchmark();
     run_thumb2_benchmark();
@@ -906,8 +968,9 @@ void task2_compute_entry(void *arg) {
             run_rtbench_suite();
             continue;
         }
-        if (g_rtos.req_vputest != 0U) {
+        if (g_rtos.req_vputest != 0U || g_rtos.req_fputest != 0U) {
             g_rtos.req_vputest = 0U;
+            g_rtos.req_fputest = 0U;
             run_vpu_audit_selftest(1);
             continue;
         }
@@ -1012,7 +1075,8 @@ void task2_compute_entry(void *arg) {
         if (g_rtos.ul_active || g_rtos.req_cmbench || g_rtos.req_cachebench ||
             g_rtos.req_rtbench || g_rtos.req_gbabench || g_rtos.req_showdown ||
             g_rtos.req_l0bench || g_rtos.req_vpubench || g_rtos.req_vputest ||
-            g_rtos.req_thumb2bench || g_rtos.req_bench || g_rtos.pending_attack != ATK_NONE) {
+            g_rtos.req_fputest || g_rtos.req_thumb2bench || g_rtos.req_bench ||
+            g_rtos.pending_attack != ATK_NONE) {
             continue;
         }
 
@@ -1056,11 +1120,11 @@ void rtos_main(void) {
 
     uint64_t misa = csr_read(misa);
     con_puts("\n====================================================================\n");
-    con_puts(" TANG CONSOLE 138K v4.1: RV64IMACB + VPU + AXI4 HUB + XIP$ + FreeRTOS\n");
+    con_puts(" TANG CONSOLE 138K v4.5: W1.5-CHIMERA-MCU RV64IMACBF + DISAGG VPU/FPU\n");
     con_puts("====================================================================\n");
     con_puts("[BOOT] BOARD_ID=0x"); con_put_hex(GPIO_BOARD_ID, 16);
     con_puts(" MISA=0x"); con_put_hex(misa, 16);
-    con_puts((misa == 0x8000000000001107ULL) ? " RV64IMACB_HONEST_MISA=PASS\n" : " RV64IMACB_HONEST_MISA=FAIL\n");
+    con_puts((misa == 0x8000000000001127ULL) ? " RV64IMACBF_HONEST_MISA=PASS\n" : " RV64IMACBF_HONEST_MISA=FAIL\n");
 
     int p6_ok = run_pipeline_stb_selftest();
     g_telem->pipe6_stb_ok = (uint64_t)p6_ok;
@@ -1088,10 +1152,6 @@ void rtos_main(void) {
     g_telem->rvv_selftest_ok = (uint64_t)rvv_ok;
     con_puts("[BOOT] RVV128_VPU_SELFTEST fp64_trap="); con_put_u64((uint64_t)fp64_ok);
     con_puts(rvv_ok ? " PASS\n" : " FAIL\n");
-
-    // VPU Red-Team Audit Self-Test (Fixes #1-#4 incl. exact masked bus-txn count!)
-    int vpu_aud_ok = run_vpu_audit_selftest(1);
-    con_puts(vpu_aud_ok ? "[BOOT] VPU_AUDIT_FIXES_1_4 PASS\n" : "[BOOT] VPU_AUDIT_FIXES_1_4 FAIL\n");
 
     container_init_canaries();
     chimera_stage_payloads();

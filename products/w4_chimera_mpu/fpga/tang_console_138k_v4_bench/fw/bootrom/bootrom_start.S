@@ -7,7 +7,7 @@
 
 _stage0_start:
     csrw mie, zero
-    li   t0, 0x1800
+    li   t0, 0x3A00
     csrw mstatus, t0
     la   sp, __s0_stack_top
 

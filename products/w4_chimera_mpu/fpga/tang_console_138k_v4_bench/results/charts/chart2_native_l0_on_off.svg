@@ -11,20 +11,20 @@
 <line x1="95" y1="336.0" x2="421" y2="336.0" stroke="#223052" stroke-dasharray="3,3"/>
 <text x="91" y="340.0" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="9.5">0.00M</text>
 <line x1="95" y1="289.5" x2="421" y2="289.5" stroke="#223052" stroke-dasharray="3,3"/>
-<text x="91" y="293.5" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="9.5">1.27M</text>
+<text x="91" y="293.5" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="9.5">1.26M</text>
 <line x1="95" y1="243.0" x2="421" y2="243.0" stroke="#223052" stroke-dasharray="3,3"/>
-<text x="91" y="247.0" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="9.5">2.53M</text>
+<text x="91" y="247.0" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="9.5">2.52M</text>
 <line x1="95" y1="196.5" x2="421" y2="196.5" stroke="#223052" stroke-dasharray="3,3"/>
-<text x="91" y="200.5" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="9.5">3.80M</text>
+<text x="91" y="200.5" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="9.5">3.78M</text>
 <line x1="95" y1="150.0" x2="421" y2="150.0" stroke="#223052" stroke-dasharray="3,3"/>
-<text x="91" y="154.0" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="9.5">5.06M</text>
-<rect x="127" y="281.8" width="96" height="54.2" fill="#10B981" rx="4"/>
-<text x="175" y="275.8" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="700">1,474,990</text>
+<text x="91" y="154.0" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="9.5">5.03M</text>
+<rect x="127" y="281.6" width="96" height="54.4" fill="#10B981" rx="4"/>
+<text x="175" y="275.6" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="700">1,473,452</text>
 <text x="175" y="354" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">L0=ON (2 KiB)</text>
 <rect x="272" y="174.3" width="96" height="161.7" fill="#64748B" rx="4"/>
-<text x="320" y="168.3" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="700">4,400,687</text>
+<text x="320" y="168.3" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="700">4,377,314</text>
 <text x="320" y="354" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">L0=OFF (5-cyc L2)</text>
-<text x="240.0" y="390" text-anchor="middle" fill="#22D3EE" font-family="ui-sans-serif,sans-serif" font-size="12" font-weight="700">L0 Speedup: 2.98x | L0 Hit Rate: 99.8%</text>
+<text x="240.0" y="390" text-anchor="middle" fill="#22D3EE" font-family="ui-sans-serif,sans-serif" font-size="12" font-weight="700">L0 Speedup: 2.97x | L0 Hit Rate: 99.8%</text>
 <rect x="465" y="100" width="390" height="268" fill="#121A2E" rx="6"/>
 <text x="660.0" y="120" text-anchor="middle" fill="#E2E8F0" font-family="ui-sans-serif,sans-serif" font-size="12" font-weight="600">Native Dhrystone 2.2 (Cycles, Lower=Better)</text>
 <line x1="515" y1="336.0" x2="841" y2="336.0" stroke="#223052" stroke-dasharray="3,3"/>
@@ -37,11 +37,11 @@
 <text x="511" y="200.5" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="9.5">0.61M</text>
 <line x1="515" y1="150.0" x2="841" y2="150.0" stroke="#223052" stroke-dasharray="3,3"/>
 <text x="511" y="154.0" text-anchor="end" fill="#94A3B8" font-family="monospace" font-size="9.5">0.82M</text>
-<rect x="547" y="264.1" width="96" height="71.9" fill="#10B981" rx="4"/>
-<text x="595" y="258.1" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="700">315,345</text>
+<rect x="547" y="264.2" width="96" height="71.8" fill="#10B981" rx="4"/>
+<text x="595" y="258.2" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="700">315,009</text>
 <text x="595" y="354" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">L0=ON (2 KiB)</text>
 <rect x="692" y="174.3" width="96" height="161.7" fill="#64748B" rx="4"/>
-<text x="740" y="168.3" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="700">709,562</text>
+<text x="740" y="168.3" text-anchor="middle" fill="#E2E8F0" font-family="monospace" font-size="11" font-weight="700">709,555</text>
 <text x="740" y="354" text-anchor="middle" fill="#94A3B8" font-family="ui-sans-serif,sans-serif" font-size="10">L0=OFF (5-cyc L2)</text>
 <text x="660.0" y="390" text-anchor="middle" fill="#22D3EE" font-family="ui-sans-serif,sans-serif" font-size="12" font-weight="700">L0 Speedup: 2.25x | L0 Hit Rate: 98.4%</text>
 </svg>

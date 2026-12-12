@@ -27,7 +27,7 @@
 `default_nettype none
 
 module tang_console_138k_soc_top #(
-    parameter int unsigned CLK_HZ            = 12_500_000,
+    parameter int unsigned CLK_HZ            = 10_000_000,
     parameter int unsigned UART_BAUD         = 115_200,
     parameter int unsigned UART_BAUD_DIV     = 0,
     parameter int unsigned BRAM_WORDS        = 2048,       // 16 KiB Stage-0 BootROM (8 x DPB)
@@ -42,9 +42,9 @@ module tang_console_138k_soc_top #(
     parameter bit          PIPE_MUL_EN       = 1'b1,
     parameter bit          ICG_EN            = 1'b1,
     parameter int unsigned POR_CYCLES        = 255,
-    parameter int unsigned BTN_DEBOUNCE_CYC  = 125_000,
-    parameter int unsigned BTN_SOFTRST_CYC   = 25_000_000,
-    parameter int unsigned WS2812_RST_CYC    = 3750,
+    parameter int unsigned BTN_DEBOUNCE_CYC  = 100_000,
+    parameter int unsigned BTN_SOFTRST_CYC   = 20_000_000,
+    parameter int unsigned WS2812_RST_CYC    = 3000,
     parameter int unsigned LCD_SPI_HALF_DIV  = 1,
     parameter int unsigned USB_RST_CYCLES    = 120
 ) (
@@ -201,7 +201,7 @@ module tang_console_138k_soc_top #(
   logic [63:0] cpu_bram_if_dat;
 
   // L0 / L2 / XIP Control & PMU Telemetry
-  logic        l0_en_q, l0_flash_inv_q, l0_clear_ctrs_q;
+  logic        l0_en_q, l0_dtcm_en_q, l0_flash_inv_q, l0_clear_ctrs_q;
   logic [5:0]  ddr_lat_cyc_q;
   logic [3:0]  l0_domain_id_q;
   logic [63:0] l0_pmu_hits_w, l0_pmu_misses_w, l0_pmu_flash_invs_w, l0_pmu_scrubs_w;
@@ -266,6 +266,7 @@ module tang_console_138k_soc_top #(
       .dmem_bready_o        (m1_bready),
       .dmem_bresp_i         (m1_bresp),
       .l0_en_i              (l0_en_q),
+      .l0_dtcm_en_i         (l0_dtcm_en_q),
       .l0_flash_inv_i       (l0_flash_inv_q),
       .l0_domain_id_i       (l0_domain_id_q),
       .l0_clear_ctrs_i      (l0_clear_ctrs_q),
@@ -481,6 +482,7 @@ module tang_console_138k_soc_top #(
       l0_mmio_ack      <= 1'b0;
       l0_mmio_dat      <= 64'd0;
       l0_en_q          <= 1'b1;
+      l0_dtcm_en_q     <= 1'b0;
       l0_flash_inv_q   <= 1'b0;
       l0_clear_ctrs_q  <= 1'b0;
       ddr_lat_cyc_q    <= 6'd16;
@@ -530,6 +532,7 @@ module tang_console_138k_soc_top #(
             if (mmio_adr_w[7:0] == 8'h00) begin
               l0_en_q         <= mmio_dat_w[0];
               l0_flash_inv_q  <= mmio_dat_w[1] || (mmio_dat_w[19:16] != l0_domain_id_q);
+              l0_dtcm_en_q    <= mmio_dat_w[2];
               ddr_lat_cyc_q   <= mmio_dat_w[13:8];
               l0_domain_id_q  <= mmio_dat_w[19:16];
               l0_clear_ctrs_q <= mmio_dat_w[24];
@@ -545,7 +548,7 @@ module tang_console_138k_soc_top #(
           end else begin
             unique case (mmio_adr_w[7:0])
               8'h00:   l0_mmio_dat <= {32'd0, l0_scrub_busy_w, 11'd0,
-                                       l0_domain_id_q, 2'd0, ddr_lat_cyc_q, 7'd0, l0_en_q};
+                                       l0_domain_id_q, 2'd0, ddr_lat_cyc_q, 5'd0, l0_dtcm_en_q, 1'b0, l0_en_q};
               8'h08:   l0_mmio_dat <= l0_pmu_hits_w;
               8'h10:   l0_mmio_dat <= l0_pmu_misses_w;
               8'h18:   l0_mmio_dat <= l0_pmu_flash_invs_w;

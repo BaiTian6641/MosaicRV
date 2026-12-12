@@ -192,7 +192,7 @@ void vApplicationTickHook(void) {
             for (int i = 0; i < 32; ++i) nf[i] = 0ULL;
             nf[0]  = sw_wdt_resume_pc;  // mepc
             nf[1]  = 0ULL;              // CSR_CHIM_MODE = native
-            nf[2]  = 0x1880ULL;         // mstatus (MPIE=1, MPP=M)
+            nf[2]  = 0x3A80ULL;         // mstatus (MPIE=1, MPP=M, FS=Initial, VS=Initial)
             nf[9]  = 0ULL;              // a0 = 0
             nf[10] = elapsed;           // a1 = elapsed ticks
             nf[31] = 0ULL;              // xCriticalNesting = 0
@@ -216,7 +216,7 @@ void freertos_risc_v_application_exception_handler(void) {
         for (int i = 0; i < 32; ++i) nf[i] = 0ULL;
         nf[0]  = chimera_guest_resume_pc; // mepc -> .Lguest_exit_resume
         nf[1]  = 0ULL;                    // CSR_CHIM_MODE = native
-        nf[2]  = 0x1880ULL;               // mstatus (MPIE=1, MPP=M)
+        nf[2]  = 0x3A80ULL;               // mstatus (MPIE=1, MPP=M, FS=Initial, VS=Initial)
         nf[9]  = mcause;                  // a0 = mcause
         nf[10] = mtval;                   // a1 = mtval / return value
         nf[31] = 0ULL;                    // xCriticalNesting = 0
@@ -489,6 +489,9 @@ static void shell_print_stats(void) {
     uint64_t cmode = csr_read(0x7C0);
     uint64_t cxcmd = csr_read(0x7C1);
     uint64_t ccrc  = csr_read(0x7CB);
+    uint64_t pwr   = csr_read(0x7DF);
+    uint64_t fpops = csr_read(0x7E0);
+    uint64_t fpdu  = csr_read(0x7E1);
     con_puts("\nNANO_FE ACTIVE="); con_put_u64((cxcmd >> 3) & 1ULL);
     con_puts(" HASH=0x"); con_put_hex((uint32_t)(ccrc >> 32), 8);
     con_puts(" EPOCH="); con_put_u64((cxcmd >> 14) & 0xFFULL);
@@ -497,6 +500,15 @@ static void shell_print_stats(void) {
     con_puts(" OOB_TRAPS="); con_put_u64(oob64);
     con_puts(" NATIVE_BYPASS="); con_put_u64((cmode >> 29) & 1ULL);
     con_puts(" WARM_CLKEN="); con_put_u64((cmode >> 30) & 1ULL);
+    con_puts("\nPWR_STAT WARM_CLKEN="); con_put_u64(pwr & 1ULL);
+    con_puts(" VPU_FP_CLKEN="); con_put_u64((pwr >> 1) & 1ULL);
+    con_puts(" SRAM_SLEEP="); con_put_u64((pwr >> 2) & 1ULL);
+    con_puts(" DTCM_EN="); con_put_u64((pwr >> 3) & 1ULL);
+    con_puts(" FS="); con_put_u64((pwr >> 4) & 3ULL);
+    con_puts(" VS="); con_put_u64((pwr >> 6) & 3ULL);
+    con_puts(" FP_OPS="); con_put_u64(fpops);
+    con_puts(" FP_DUAL2="); con_put_u64(fpdu >> 32);
+    con_puts(" FP_DUAL_MIX="); con_put_u64(fpdu & 0xFFFFFFFFULL);
     con_puts("\nUOC_HITS="); con_put_u64(uoc_h);
     con_puts(" UOC_MISS="); con_put_u64(uoc_m);
     con_puts(" UOC_PCT="); con_put_u64(uoc_pct);
@@ -563,6 +575,8 @@ static void shell_print_stats(void) {
     con_puts(" UNAL="); con_put_u64(g_telem->unaligned_ok);
     con_puts(" RVV="); con_put_u64(g_telem->rvv_selftest_ok);
     con_puts(" VPU_AUDIT="); con_put_u64(g_telem->vpu_audit_ok);
+    con_puts(" FPU_AUDIT="); con_put_u64(g_telem->fpu_audit_ok);
+    con_puts(" DTCM_OK="); con_put_u64(g_telem->dtcm_selftest_ok);
     con_puts(" R16="); con_put_u64(g_telem->r16_tamper_rejected);
     con_puts(" PIPE6="); con_put_u64(g_telem->pipe6_stb_ok);
     con_puts(" DDR3="); con_put_u64(g_telem->ddr3_memtest_ok);
@@ -576,7 +590,7 @@ static void shell_print_stats(void) {
 
 static void shell_exec(const char *cmd) {
     if (str_eq(cmd, "help")) {
-        con_puts("CMDS: help | stats | cmbench | cachebench | rtbench | gbabench | vputest | bench | vpubench | thumb2bench | wasm3bench | l0bench | showdown [all|oob|wrap|loop|cfi|badop|crc] | l0 <on|off> | l2 <on|off|flush> | l2lat <0..15> | lcd_off <col> <row> [bgr] | pack <wasm|thumb2> | mode <hw|native|sw|wasm3> | scene <cube|octa|gem|wire> | recover | flash\n");
+        con_puts("CMDS: help | stats | cmbench | cachebench | rtbench | gbabench | vputest | fputest | bench | vpubench | thumb2bench | wasm3bench | l0bench | showdown [all|oob|wrap|loop|cfi|badop|crc] | l0 <on|off> | l2 <on|off|flush> | l2lat <0..15> | lcd_off <col> <row> [bgr] | pack <wasm|thumb2> | mode <hw|native|sw|wasm3> | scene <cube|octa|gem|wire> | recover | flash\n");
     } else if (str_eq(cmd, "stats")) {
         shell_print_stats();
     } else if (str_eq(cmd, "cmbench")) {
@@ -597,6 +611,9 @@ static void shell_exec(const char *cmd) {
     } else if (str_eq(cmd, "vputest")) {
         g_rtos.req_vputest = 1U;
         con_puts("[OK] vputest queued\n");
+    } else if (str_eq(cmd, "fputest")) {
+        g_rtos.req_fputest = 1U;
+        con_puts("[OK] fputest queued\n");
     } else if (str_starts(cmd, "l2lat ")) {
         const char *p = cmd + 6;
         uint32_t lat = parse_u32_adv(&p);

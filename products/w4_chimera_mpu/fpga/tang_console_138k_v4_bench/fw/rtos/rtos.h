@@ -93,6 +93,8 @@ typedef struct {
     uint64_t ddr3_contig_1m_ok;
     uint64_t l2_coherence_ok;
     uint64_t vpu_audit_ok;
+    uint64_t fpu_audit_ok;
+    uint64_t dtcm_selftest_ok;
     uint64_t gba_thumb_ok;
     uint64_t gba_hello_ok;
 } rtos_telemetry_t;
@@ -119,6 +121,7 @@ typedef struct {
     volatile uint32_t req_l0bench;
     volatile uint32_t req_vpubench;
     volatile uint32_t req_vputest;
+    volatile uint32_t req_fputest;
     volatile uint32_t req_thumb2bench;
     volatile uint32_t req_wasm3bench;
     volatile uint32_t req_gbabench;

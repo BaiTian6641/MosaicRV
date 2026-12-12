@@ -11,9 +11,10 @@
 
 package mcu_core_pkg;
 
-  // MISA = RV64 (2<<62) | M(12) | I(8) | C(2) | B(1) | A(0) (Honest RV64IMACB + Zicond; V bit cleared)
-  localparam logic [63:0] MISA_VAL             = 64'h8000_0000_0000_1107;
-  localparam logic [63:0] MSTATUS_RESET        = 64'h0000_0000_0000_1800; // MPP = M(3)
+  // MISA = RV64 (2<<62) | M(12) | I(8) | F(5) | C(2) | B(1) | A(0)
+  // (Honest RV64IMACBF + Zfh + Zfbfmin + Zicond; V bit cleared since VEC_FP64_MODE=0)
+  localparam logic [63:0] MISA_VAL             = 64'h8000_0000_0000_1127;
+  localparam logic [63:0] MSTATUS_RESET        = 64'h0000_0000_0000_3A00; // MPP=M(3), FS=Initial(1), VS=Initial(1)
   localparam logic [6:0]  OP_CUSTOM0           = 7'b000_1011;
   localparam logic [31:0] INSN_WFI             = 32'h1050_0073;
 
@@ -79,6 +80,50 @@ package mcu_core_pkg;
   localparam logic [11:0] CSR_CHIM_CF_BASE     = 12'h7DC;
   localparam logic [11:0] CSR_CHIM_FTBL_WR     = 12'h7DD;
   localparam logic [11:0] CSR_CHIM_ITBL_WR     = 12'h7DE;
+  // v4.5 Zero-Dark-Silicon Power Gating, Hybrid DTCM & Disaggregated FP PMU CSRs
+  localparam logic [11:0] CSR_MCU_PWR_STAT     = 12'h7DF;
+  localparam logic [11:0] CSR_FP_OPS64         = 12'h7E0;
+  localparam logic [11:0] CSR_FP_DUAL64        = 12'h7E1;
+
+  // Canonical IEEE-754 FP Formats & Disaggregated Lane Operations (matches mcu_fp_lane.sv)
+  /* verilator lint_off UNUSEDPARAM */
+  localparam logic [1:0]  FP_FMT_D             = 2'd0;
+  /* verilator lint_on UNUSEDPARAM */
+  localparam logic [1:0]  FP_FMT_S             = 2'd1;
+  localparam logic [1:0]  FP_FMT_H             = 2'd2;
+  localparam logic [1:0]  FP_FMT_BF16          = 2'd3;
+
+  localparam logic [4:0]  FOP_ADD              = 5'd0;
+  localparam logic [4:0]  FOP_SUB              = 5'd1;
+  /* verilator lint_off UNUSEDPARAM */
+  localparam logic [4:0]  FOP_RSUB             = 5'd2;
+  /* verilator lint_on UNUSEDPARAM */
+  localparam logic [4:0]  FOP_MUL              = 5'd3;
+  localparam logic [4:0]  FOP_MADD             = 5'd4;
+  localparam logic [4:0]  FOP_MSUB             = 5'd5;
+  localparam logic [4:0]  FOP_NMADD            = 5'd6;
+  localparam logic [4:0]  FOP_NMSUB            = 5'd7;
+  localparam logic [4:0]  FOP_MIN              = 5'd8;
+  localparam logic [4:0]  FOP_MAX              = 5'd9;
+  localparam logic [4:0]  FOP_SGNJ             = 5'd10;
+  localparam logic [4:0]  FOP_SGNJN            = 5'd11;
+  localparam logic [4:0]  FOP_SGNJX            = 5'd12;
+  localparam logic [4:0]  FOP_FEQ              = 5'd13;
+  localparam logic [4:0]  FOP_FNE              = 5'd14;
+  localparam logic [4:0]  FOP_FLT              = 5'd15;
+  localparam logic [4:0]  FOP_FLE              = 5'd16;
+  localparam logic [4:0]  FOP_FGT              = 5'd17;
+  localparam logic [4:0]  FOP_FGE              = 5'd18;
+  localparam logic [4:0]  FOP_CLASS            = 5'd19;
+  localparam logic [4:0]  FOP_MV_X             = 5'd20;
+  localparam logic [4:0]  FOP_MV_F             = 5'd21;
+  localparam logic [4:0]  FOP_CVT_FI           = 5'd22;
+  localparam logic [4:0]  FOP_CVT_IF           = 5'd23;
+  localparam logic [4:0]  FOP_CVT_FF           = 5'd24;
+  /* verilator lint_off UNUSEDPARAM */
+  localparam logic [4:0]  FOP_ABS              = 5'd25;
+  localparam logic [4:0]  FOP_NEG              = 5'd26;
+  /* verilator lint_on UNUSEDPARAM */
 
   // Chimera custom synchronous exception causes (M-mode causes 20..27)
   localparam logic [63:0] EXC_CHIM_OOB         = 64'd20;
@@ -102,7 +147,8 @@ package mcu_core_pkg;
     CORE_WAIT_MD   = 4'd5,
     CORE_WAIT_LSU  = 4'd6,
     CORE_WAIT_VPU  = 4'd7,
-    CORE_EXEC_WB   = 4'd8
+    CORE_EXEC_WB   = 4'd8,
+    CORE_WAIT_FP   = 4'd9
   } core_top_st_e;
 
   // Minimal Architectural Sideband accompanying Native RV64IMACBV fe_uop_insn32
@@ -319,6 +365,39 @@ package mcu_core_pkg;
     logic [3:0]            g_br_cc;
     logic                  g_br_inv;
     logic                  g_br_use_fe_tgt;
+    // Disaggregated Scalar FPU (`RV64F + Zfh + Zfbfmin`, Pipe-0 + Pipe-1!)
+    logic                  is_fp_ld;
+    logic                  is_fp_st;
+    logic                  fp_is_h;
+    logic                  is_fp_alu;
+    logic                  is_fp_ds;
+    logic                  fp_ds_sqrt;
+    logic [4:0]            fp_op;
+    logic [1:0]            fp_src_fmt;
+    logic [1:0]            fp_dst_fmt;
+    logic [2:0]            fp_rm;
+    logic [4:0]            fp_rd;
+    logic [4:0]            fp_rs1;
+    logic [4:0]            fp_rs2;
+    logic [4:0]            fp_rs3;
+    logic                  fp_src1_fp;
+    logic                  fp_src2_fp;
+    logic                  fp_src3_fp;
+    logic                  fp_dst_fp;
+    logic                  fp_cvt_is64;
+    logic                  fp_cvt_signed;
+    logic                  fp_mod_fs;
+    // Pipe-1 Disaggregated Scalar FP Slot (executes on Lane 1 concurrently with Pipe-0!)
+    logic                  p1_is_fp;
+    logic [4:0]            p1_fp_op;
+    logic [1:0]            p1_fp_fmt;
+    logic [2:0]            p1_fp_rm;
+    logic [4:0]            p1_fp_rd;
+    logic [4:0]            p1_fp_rs1;
+    logic [4:0]            p1_fp_rs2;
+    logic [4:0]            p1_fp_rs3;
+    logic                  p1_fp_src2_fp;
+    logic                  p1_fp_src3_fp;
   } id_to_ex_t;
 
   typedef struct packed {
@@ -333,6 +412,8 @@ package mcu_core_pkg;
     logic [7:0]  st_sel;
     logic        is_load;
     logic        is_store;
+    logic        is_fp_ld;
+    logic        fp_is_h;
     logic [2:0]  mem_size;
     logic        mem_signed;
     logic        reg_write;
@@ -352,6 +433,86 @@ package mcu_core_pkg;
     logic        guest_commit2;
     logic [1:0]  cap_kind;
   } ex_to_mem_t;
+
+  // Decoded Scalar FP Instruction (`RV64F + Zfh + Zfbfmin`)
+  typedef struct packed {
+    logic        valid;        // Legal scalar F/Zfh/Zfbfmin instruction
+    logic        is_fp_insn;   // Any scalar FP opcode (incl. illegal D/bad-rm) for FS==Off check
+    logic        is_load;      // FLW / FLH
+    logic        is_store;     // FSW / FSH
+    logic        is_alu;       // Executes on mcu_fp_lane (0 or 1)
+    logic        is_divsqrt;   // Executes on shared non-blocking mcu_fp_divsqrt
+    logic        is_sqrt;
+    logic        is_npipe_ok;  // Eligible for zero-drain NPIPE execution (dst_fp || is_load || is_store)
+    logic        is_p1_ok;     // Eligible for Pipe-1 disaggregated execution on Lane 1
+    logic [4:0]  op;           // FOP_*
+    logic [1:0]  src_fmt;      // FP_FMT_S / H / BF16
+    logic [1:0]  dst_fmt;      // FP_FMT_S / H / BF16
+    logic [2:0]  rm;           // Resolved rounding mode (0..4)
+    logic [4:0]  rd;
+    logic [4:0]  rs1;
+    logic [4:0]  rs2;
+    logic [4:0]  rs3;
+    logic        src1_fp;
+    logic        src2_fp;
+    logic        src3_fp;
+    logic        dst_fp;
+    logic        cvt_is64;
+    logic        cvt_signed;
+    logic        mod_fs;       // Sets mstatus.FS = Dirty
+    logic [2:0]  mem_size;     // SZ_WORD (FLW/FSW) or SZ_HALF (FLH/FSH)
+    logic [63:0] imm;          // Sign-extended I/S offset for FLW/FLH/FSW/FSH
+  } fp_dec_t;
+
+  // Disaggregated Scalar FP Execution Request / Response (Core <-> u_vpu_128 Lanes 0/1 & DivSqrt)
+  typedef struct packed {
+    logic        valid;
+    logic [4:0]  op;
+    logic [1:0]  src_fmt;
+    logic [1:0]  dst_fmt;
+    logic [2:0]  rm;
+    logic [31:0] a;
+    logic [31:0] b;
+    logic [31:0] c;
+    logic [63:0] int_a;
+    logic        cvt_is64;
+    logic        cvt_signed;
+    logic [4:0]  rd;
+    logic        dst_fp;
+    logic        mod_fs;
+    logic        is_guest;
+  } fp_lane_req_t;
+
+  typedef struct packed {
+    logic        valid;
+    logic [63:0] data;
+    logic [4:0]  fflags;
+    logic [4:0]  rd;
+    logic [1:0]  dst_fmt;
+    logic        dst_fp;
+    logic        mod_fs;
+    logic        is_guest;
+  } fp_lane_rsp_t;
+
+  typedef struct packed {
+    logic        valid;
+    logic        is_sqrt;
+    logic [1:0]  fmt;
+    logic [2:0]  rm;
+    logic [31:0] a;
+    logic [31:0] b;
+    logic [4:0]  rd;
+    logic        is_guest;
+  } fp_ds_req_t;
+
+  typedef struct packed {
+    logic        valid;
+    logic [31:0] data;
+    logic [4:0]  fflags;
+    logic [4:0]  rd;
+    logic [1:0]  fmt;
+    logic        is_guest;
+  } fp_ds_rsp_t;
 
   typedef struct packed {
     logic                valid;
@@ -892,6 +1053,717 @@ package mcu_core_pkg;
       4'hD: eval_cond4 =  z_f || (n_f != v_f);
       default: eval_cond4 = 1'b1;
     endcase
+  endfunction
+
+  // Canonical Scalar RV64F + Zfh + Zfbfmin Instruction Decoder
+  // (Aligned strictly with `rtl/core/mosaic_core.sv` & `rtl/core/mosaic_fp_unit.sv`)
+  function automatic fp_dec_t decode_scalar_fp(
+      input logic [31:0] insn,
+      input logic        is_rvc,
+      input logic [2:0]  frm_csr
+  );
+    fp_dec_t    d;
+    logic [6:0] opc;
+    logic [4:0] f5, rs1, rs2, rs3, rd;
+    logic [2:0] f3, rm_eff;
+    logic [1:0] fmt2;
+    logic       rm_bad;
+
+    d   = '0;
+    opc = insn[6:0];
+    f5  = insn[31:27];
+    fmt2= insn[26:25];
+    rs3 = insn[31:27];
+    rs2 = insn[24:20];
+    rs1 = insn[19:15];
+    f3  = insn[14:12];
+    rd  = insn[11:7];
+
+    rm_eff = (f3 == 3'b111) ? frm_csr : f3;
+    rm_bad = (rm_eff >= 3'd5);
+
+    d.rd       = rd;
+    d.rs1      = rs1;
+    d.rs2      = rs2;
+    d.rs3      = rs3;
+    d.rm       = rm_eff;
+    d.src_fmt  = (fmt2 == 2'b10) ? FP_FMT_H : FP_FMT_S;
+    d.dst_fmt  = (fmt2 == 2'b10) ? FP_FMT_H : FP_FMT_S;
+    d.mem_size = mosaic_pkg::SZ_WORD;
+
+    if (!is_rvc) begin
+      unique case (opc)
+        mosaic_pkg::OP_LOAD_FP: begin
+          if ((f3 == 3'b010) || (f3 == 3'b001)) begin
+            d.valid       = 1'b1;
+            d.is_fp_insn  = 1'b1;
+            d.is_load     = 1'b1;
+            d.is_npipe_ok = 1'b1;
+            d.dst_fp      = 1'b1;
+            d.mod_fs      = 1'b1;
+            d.dst_fmt     = (f3 == 3'b001) ? FP_FMT_H : FP_FMT_S;
+            d.mem_size    = (f3 == 3'b001) ? mosaic_pkg::SZ_HALF : mosaic_pkg::SZ_WORD;
+            d.imm         = {{52{insn[31]}}, insn[31:20]};
+          end else if (f3 == 3'b011) begin
+            d.is_fp_insn  = 1'b1; // FLD (unsupported D -> illegal trap)
+          end
+        end
+
+        mosaic_pkg::OP_STORE_FP: begin
+          if ((f3 == 3'b010) || (f3 == 3'b001)) begin
+            d.valid       = 1'b1;
+            d.is_fp_insn  = 1'b1;
+            d.is_store    = 1'b1;
+            d.is_npipe_ok = 1'b1;
+            d.src2_fp     = 1'b1;
+            d.mod_fs      = 1'b0;
+            d.src_fmt     = (f3 == 3'b001) ? FP_FMT_H : FP_FMT_S;
+            d.mem_size    = (f3 == 3'b001) ? mosaic_pkg::SZ_HALF : mosaic_pkg::SZ_WORD;
+            d.imm         = {{52{insn[31]}}, insn[31:25], insn[11:7]};
+          end else if (f3 == 3'b011) begin
+            d.is_fp_insn  = 1'b1; // FSD (unsupported D -> illegal trap)
+          end
+        end
+
+        mosaic_pkg::OP_FMADD,
+        mosaic_pkg::OP_FMSUB,
+        mosaic_pkg::OP_FNMSUB,
+        mosaic_pkg::OP_FNMADD: begin
+          d.is_fp_insn = 1'b1;
+          if (((fmt2 == 2'b00) || (fmt2 == 2'b10)) && !rm_bad) begin
+            d.valid       = 1'b1;
+            d.is_alu      = 1'b1;
+            d.is_npipe_ok = 1'b1;
+            d.is_p1_ok    = 1'b1;
+            d.src1_fp     = 1'b1;
+            d.src2_fp     = 1'b1;
+            d.src3_fp     = 1'b1;
+            d.dst_fp      = 1'b1;
+            d.mod_fs      = 1'b1;
+            unique case (opc)
+              mosaic_pkg::OP_FMADD:  d.op = FOP_MADD;
+              mosaic_pkg::OP_FMSUB:  d.op = FOP_MSUB;
+              mosaic_pkg::OP_FNMSUB: d.op = FOP_NMSUB;
+              default:               d.op = FOP_NMADD;
+            endcase
+          end
+        end
+
+        mosaic_pkg::OP_FP: begin
+          d.is_fp_insn = 1'b1;
+          if ((fmt2 == 2'b00) || (fmt2 == 2'b10)) begin
+            case (f5)
+              5'b00000, // FADD.{S,H}
+              5'b00001, // FSUB.{S,H}
+              5'b00010: begin // FMUL.{S,H}
+                if (!rm_bad) begin
+                  d.valid       = 1'b1;
+                  d.is_alu      = 1'b1;
+                  d.is_npipe_ok = 1'b1;
+                  d.is_p1_ok    = 1'b1;
+                  d.src1_fp     = 1'b1;
+                  d.src2_fp     = 1'b1;
+                  d.dst_fp      = 1'b1;
+                  d.mod_fs      = 1'b1;
+                  d.op          = (f5 == 5'b00000) ? FOP_ADD
+                                : (f5 == 5'b00001) ? FOP_SUB : FOP_MUL;
+                end
+              end
+
+              5'b00011: begin // FDIV.{S,H}
+                if (!rm_bad) begin
+                  d.valid       = 1'b1;
+                  d.is_divsqrt  = 1'b1;
+                  d.is_sqrt     = 1'b0;
+                  d.is_npipe_ok = 1'b1;
+                  d.src1_fp     = 1'b1;
+                  d.src2_fp     = 1'b1;
+                  d.dst_fp      = 1'b1;
+                  d.mod_fs      = 1'b1;
+                end
+              end
+
+              5'b01011: begin // FSQRT.{S,H}
+                if ((rs2 == 5'b00000) && !rm_bad) begin
+                  d.valid       = 1'b1;
+                  d.is_divsqrt  = 1'b1;
+                  d.is_sqrt     = 1'b1;
+                  d.is_npipe_ok = 1'b1;
+                  d.src1_fp     = 1'b1;
+                  d.dst_fp      = 1'b1;
+                  d.mod_fs      = 1'b1;
+                end
+              end
+
+              5'b00100: begin // FSGNJ / FSGNJN / FSGNJX .{S,H}
+                if (f3 <= 3'b010) begin
+                  d.valid       = 1'b1;
+                  d.is_alu      = 1'b1;
+                  d.is_npipe_ok = 1'b1;
+                  d.is_p1_ok    = 1'b1;
+                  d.src1_fp     = 1'b1;
+                  d.src2_fp     = 1'b1;
+                  d.dst_fp      = 1'b1;
+                  d.mod_fs      = 1'b1;
+                  d.op          = (f3 == 3'b000) ? FOP_SGNJ
+                                : (f3 == 3'b001) ? FOP_SGNJN : FOP_SGNJX;
+                end
+              end
+
+              5'b00101: begin // FMIN / FMAX .{S,H}
+                if (f3 <= 3'b001) begin
+                  d.valid       = 1'b1;
+                  d.is_alu      = 1'b1;
+                  d.is_npipe_ok = 1'b1;
+                  d.is_p1_ok    = 1'b1;
+                  d.src1_fp     = 1'b1;
+                  d.src2_fp     = 1'b1;
+                  d.dst_fp      = 1'b1;
+                  d.mod_fs      = 1'b1;
+                  d.op          = (f3 == 3'b000) ? FOP_MIN : FOP_MAX;
+                end
+              end
+
+              5'b01000: begin // FCVT.S.H, FCVT.H.S (Zfh), FCVT.S.BF16, FCVT.BF16.S (Zfbfmin)
+                if (!rm_bad) begin
+                  if ((fmt2 == 2'b00) && (rs2 == 5'b00010)) begin // FCVT.S.H
+                    d.valid = 1'b1; d.is_alu = 1'b1; d.is_npipe_ok = 1'b1;
+                    d.src1_fp = 1'b1; d.dst_fp = 1'b1; d.mod_fs = 1'b1;
+                    d.op = FOP_CVT_FF; d.src_fmt = FP_FMT_H; d.dst_fmt = FP_FMT_S;
+                  end else if ((fmt2 == 2'b10) && (rs2 == 5'b00000)) begin // FCVT.H.S
+                    d.valid = 1'b1; d.is_alu = 1'b1; d.is_npipe_ok = 1'b1;
+                    d.src1_fp = 1'b1; d.dst_fp = 1'b1; d.mod_fs = 1'b1;
+                    d.op = FOP_CVT_FF; d.src_fmt = FP_FMT_S; d.dst_fmt = FP_FMT_H;
+                  end else if ((fmt2 == 2'b00) && (rs2 == 5'b00110)) begin // FCVT.S.BF16 (Zfbfmin)
+                    d.valid = 1'b1; d.is_alu = 1'b1; d.is_npipe_ok = 1'b1;
+                    d.src1_fp = 1'b1; d.dst_fp = 1'b1; d.mod_fs = 1'b1;
+                    d.op = FOP_CVT_FF; d.src_fmt = FP_FMT_BF16; d.dst_fmt = FP_FMT_S;
+                  end else if ((fmt2 == 2'b10) && (rs2 == 5'b01000)) begin // FCVT.BF16.S (Zfbfmin)
+                    d.valid = 1'b1; d.is_alu = 1'b1; d.is_npipe_ok = 1'b1;
+                    d.src1_fp = 1'b1; d.dst_fp = 1'b1; d.mod_fs = 1'b1;
+                    d.op = FOP_CVT_FF; d.src_fmt = FP_FMT_S; d.dst_fmt = FP_FMT_BF16;
+                  end
+                end
+              end
+
+              5'b10100: begin // FEQ / FLT / FLE .{S,H} (FP -> Int x[rd], via CORE_EXEC!)
+                if (f3 <= 3'b010) begin
+                  d.valid   = 1'b1;
+                  d.is_alu  = 1'b1;
+                  d.src1_fp = 1'b1;
+                  d.src2_fp = 1'b1;
+                  d.dst_fp  = 1'b0;
+                  d.mod_fs  = 1'b1;
+                  d.op      = (f3 == 3'b010) ? FOP_FEQ
+                            : (f3 == 3'b001) ? FOP_FLT : FOP_FLE;
+                end
+              end
+
+              5'b11000: begin // FCVT.{W,WU,L,LU}.{S,H} (FP -> Int x[rd], via CORE_EXEC!)
+                if ((rs2 <= 5'b00011) && !rm_bad) begin
+                  d.valid      = 1'b1;
+                  d.is_alu     = 1'b1;
+                  d.src1_fp    = 1'b1;
+                  d.dst_fp     = 1'b0;
+                  d.mod_fs     = 1'b1;
+                  d.op         = FOP_CVT_FI;
+                  d.cvt_is64   = rs2[1];
+                  d.cvt_signed = !rs2[0];
+                end
+              end
+
+              5'b11010: begin // FCVT.{S,H}.{W,WU,L,LU} (Int x[rs1] -> FP f[rd], NPIPE!)
+                if ((rs2 <= 5'b00011) && !rm_bad) begin
+                  d.valid       = 1'b1;
+                  d.is_alu      = 1'b1;
+                  d.is_npipe_ok = 1'b1;
+                  d.src1_fp     = 1'b0;
+                  d.dst_fp      = 1'b1;
+                  d.mod_fs      = 1'b1;
+                  d.op          = FOP_CVT_IF;
+                  d.cvt_is64    = rs2[1];
+                  d.cvt_signed  = !rs2[0];
+                end
+              end
+
+              5'b11100: begin // FMV.X.{W,H} & FCLASS.{S,H} (FP -> Int x[rd], via CORE_EXEC!)
+                if ((rs2 == 5'b00000) && (f3 <= 3'b001)) begin
+                  d.valid   = 1'b1;
+                  d.is_alu  = 1'b1;
+                  d.src1_fp = 1'b1;
+                  d.dst_fp  = 1'b0;
+                  d.mod_fs  = 1'b0;
+                  d.op      = (f3 == 3'b000) ? FOP_MV_X : FOP_CLASS;
+                end
+              end
+
+              5'b11110: begin // FMV.{W,H}.X (Int x[rs1] -> FP f[rd], NPIPE!)
+                if ((rs2 == 5'b00000) && (f3 == 3'b000)) begin
+                  d.valid       = 1'b1;
+                  d.is_alu      = 1'b1;
+                  d.is_npipe_ok = 1'b1;
+                  d.src1_fp     = 1'b0;
+                  d.dst_fp      = 1'b1;
+                  d.mod_fs      = 1'b1;
+                  d.op          = FOP_MV_F;
+                end
+              end
+
+              default: ;
+            endcase
+          end
+        end
+
+        default: ;
+      endcase
+    end
+
+    return d;
+  endfunction
+
+  // Compact Pipe-1 Scalar FP Fast Decoder (ONLY FP->FP ops eligible for Disaggregated Lane 1:
+  // FMADD/FMSUB/FNMSUB/FNMADD + FADD/FSUB/FMUL/FSGNJ*/FMIN/FMAX for S & H). Avoids duplicating
+  // full FLW/FSW/FDIV/FSQRT/FCVT/FMV/FCLASS decode in `mcu_id_rf_stage`!
+  function automatic fp_dec_t decode_p1_fp_fast(
+      input logic [31:0] insn,
+      input logic        is_rvc,
+      input logic [2:0]  frm_csr
+  );
+    fp_dec_t    d;
+    logic [6:0] opc;
+    logic [4:0] f5;
+    logic [1:0] fmt2;
+    logic [2:0] f3, rm_eff;
+    logic       rm_bad;
+
+    d      = '0;
+    opc    = insn[6:0];
+    f5     = insn[31:27];
+    fmt2   = insn[26:25];
+    f3     = insn[14:12];
+    rm_eff = (f3 == 3'b111) ? frm_csr : f3;
+    rm_bad = (rm_eff >= 3'd5);
+
+    d.rd      = insn[11:7];
+    d.rs1     = insn[19:15];
+    d.rs2     = insn[24:20];
+    d.rs3     = insn[31:27];
+    d.rm      = rm_eff;
+    d.src_fmt = (fmt2 == 2'b10) ? FP_FMT_H : FP_FMT_S;
+    d.dst_fmt = (fmt2 == 2'b10) ? FP_FMT_H : FP_FMT_S;
+
+    if (!is_rvc && ((fmt2 == 2'b00) || (fmt2 == 2'b10))) begin
+      unique case (opc)
+        mosaic_pkg::OP_FMADD,
+        mosaic_pkg::OP_FMSUB,
+        mosaic_pkg::OP_FNMSUB,
+        mosaic_pkg::OP_FNMADD: begin
+          if (!rm_bad) begin
+            d.valid   = 1'b1;
+            d.is_p1_ok= 1'b1;
+            d.src1_fp = 1'b1;
+            d.src2_fp = 1'b1;
+            d.src3_fp = 1'b1;
+            d.dst_fp  = 1'b1;
+            unique case (opc)
+              mosaic_pkg::OP_FMADD:  d.op = FOP_MADD;
+              mosaic_pkg::OP_FMSUB:  d.op = FOP_MSUB;
+              mosaic_pkg::OP_FNMSUB: d.op = FOP_NMSUB;
+              default:               d.op = FOP_NMADD;
+            endcase
+          end
+        end
+        mosaic_pkg::OP_FP: begin
+          case (f5)
+            5'b00000, 5'b00001, 5'b00010: begin
+              if (!rm_bad) begin
+                d.valid   = 1'b1;
+                d.is_p1_ok= 1'b1;
+                d.src1_fp = 1'b1;
+                d.src2_fp = 1'b1;
+                d.dst_fp  = 1'b1;
+                d.op      = (f5 == 5'b00000) ? FOP_ADD
+                          : (f5 == 5'b00001) ? FOP_SUB : FOP_MUL;
+              end
+            end
+            5'b00100: begin
+              if (f3 <= 3'b010) begin
+                d.valid   = 1'b1;
+                d.is_p1_ok= 1'b1;
+                d.src1_fp = 1'b1;
+                d.src2_fp = 1'b1;
+                d.dst_fp  = 1'b1;
+                d.op      = (f3 == 3'b000) ? FOP_SGNJ
+                          : (f3 == 3'b001) ? FOP_SGNJN : FOP_SGNJX;
+              end
+            end
+            5'b00101: begin
+              if (f3 <= 3'b001) begin
+                d.valid   = 1'b1;
+                d.is_p1_ok= 1'b1;
+                d.src1_fp = 1'b1;
+                d.src2_fp = 1'b1;
+                d.dst_fp  = 1'b1;
+                d.op      = (f3 == 3'b000) ? FOP_MIN : FOP_MAX;
+              end
+            end
+            default: ;
+          endcase
+        end
+        default: ;
+      endcase
+    end
+    return d;
+  endfunction
+
+  // Compact Pipe-1 ALU Decode Result (strictly matches Pipe-1 ALU eligibility:
+  // RV64I/C/Zba/Zbb/Zbs/Zicond ALU/IMM/LUI/AUIPC — avoids a 2nd full `mosaic_decoder`!)
+  typedef struct packed {
+    logic                valid;
+    logic                reg_write;
+    logic                uses_rs1;
+    logic                uses_rs2;
+    logic                uses_imm;
+    logic                is_auipc;
+    logic [4:0]          rs1;
+    logic [4:0]          rs2;
+    logic [4:0]          rd;
+    logic [63:0]         imm;
+    mosaic_pkg::alu_op_e alu_op;
+  } p1_alu_dec_t;
+
+  function automatic p1_alu_dec_t decode_p1_alu_fast(
+      input logic [31:0] insn,
+      input logic        is_rvc
+  );
+    p1_alu_dec_t d;
+    logic [6:0]  opc, f7;
+    logic [5:0]  f6;
+    logic [2:0]  f3;
+    logic [4:0]  rd_v, rs1_v, rs2_v, rc1_v, rc2_v;
+    logic [15:0] ir16;
+
+    d     = '0;
+    d.alu_op = mosaic_pkg::ALU_ADD;
+    opc   = insn[6:0];
+    f7    = insn[31:25];
+    f6    = insn[31:26];
+    f3    = insn[14:12];
+    rd_v  = insn[11:7];
+    rs1_v = insn[19:15];
+    rs2_v = insn[24:20];
+    ir16  = insn[15:0];
+    rc1_v = {2'b01, ir16[9:7]};
+    rc2_v = {2'b01, ir16[4:2]};
+
+    if (is_rvc) begin
+      unique case (ir16[1:0])
+        2'b00: begin
+          if ((ir16[15:13] == 3'b000) && (ir16[12:5] != 8'd0)) begin // C.ADDI4SPN
+            d.valid     = 1'b1;
+            d.reg_write = 1'b1;
+            d.uses_rs1  = 1'b1;
+            d.uses_imm  = 1'b1;
+            d.rs1       = 5'd2;
+            d.rd        = rc2_v;
+            d.imm       = {54'd0, ir16[10:7], ir16[12:11], ir16[5], ir16[6], 2'b00};
+          end
+        end
+        2'b01: begin
+          unique case (ir16[15:13])
+            3'b000: begin // C.ADDI / C.NOP
+              d.valid     = 1'b1;
+              d.reg_write = (rd_v != 5'd0);
+              d.uses_rs1  = 1'b1;
+              d.uses_imm  = 1'b1;
+              d.rs1       = rd_v;
+              d.rd        = rd_v;
+              d.imm       = {{58{ir16[12]}}, ir16[12], ir16[6:2]};
+            end
+            3'b001: begin // C.ADDIW (RV64)
+              if (rd_v != 5'd0) begin
+                d.valid     = 1'b1;
+                d.reg_write = 1'b1;
+                d.uses_rs1  = 1'b1;
+                d.uses_imm  = 1'b1;
+                d.rs1       = rd_v;
+                d.rd        = rd_v;
+                d.alu_op    = mosaic_pkg::ALU_ADDW;
+                d.imm       = {{58{ir16[12]}}, ir16[12], ir16[6:2]};
+              end
+            end
+            3'b010: begin // C.LI
+              d.valid     = 1'b1;
+              d.reg_write = (rd_v != 5'd0);
+              d.uses_imm  = 1'b1;
+              d.rd        = rd_v;
+              d.imm       = {{58{ir16[12]}}, ir16[12], ir16[6:2]};
+            end
+            3'b011: begin // C.ADDI16SP / C.LUI
+              if ({ir16[12], ir16[6:2]} != 6'd0) begin
+                d.valid     = 1'b1;
+                d.reg_write = (rd_v != 5'd0);
+                d.uses_imm  = 1'b1;
+                d.rd        = rd_v;
+                if (rd_v == 5'd2) begin
+                  d.uses_rs1 = 1'b1;
+                  d.rs1      = 5'd2;
+                  d.imm      = {{54{ir16[12]}}, ir16[12], ir16[4:3], ir16[5], ir16[2], ir16[6], 4'd0};
+                end else begin
+                  d.imm      = {{46{ir16[12]}}, ir16[12], ir16[6:2], 12'd0};
+                end
+              end
+            end
+            3'b100: begin // C.SRLI / C.SRAI / C.ANDI / C.SUB..ADDW
+              d.reg_write = 1'b1;
+              d.uses_rs1  = 1'b1;
+              d.rs1       = rc1_v;
+              d.rd        = rc1_v;
+              unique case (ir16[11:10])
+                2'b00: begin d.valid = 1'b1; d.uses_imm = 1'b1; d.alu_op = mosaic_pkg::ALU_SRL; d.imm = {58'd0, ir16[12], ir16[6:2]}; end
+                2'b01: begin d.valid = 1'b1; d.uses_imm = 1'b1; d.alu_op = mosaic_pkg::ALU_SRA; d.imm = {58'd0, ir16[12], ir16[6:2]}; end
+                2'b10: begin d.valid = 1'b1; d.uses_imm = 1'b1; d.alu_op = mosaic_pkg::ALU_AND; d.imm = {{58{ir16[12]}}, ir16[12], ir16[6:2]}; end
+                default: begin
+                  d.uses_rs2 = 1'b1;
+                  d.rs2      = rc2_v;
+                  case ({ir16[12], ir16[6:5]})
+                    3'b000: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SUB;  end
+                    3'b001: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_XOR;  end
+                    3'b010: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_OR;   end
+                    3'b011: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_AND;  end
+                    3'b100: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SUBW; end
+                    3'b101: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_ADDW; end
+                    default: ;
+                  endcase
+                end
+              endcase
+            end
+            default: ;
+          endcase
+        end
+        2'b10: begin
+          if (ir16[15:13] == 3'b000) begin // C.SLLI
+            d.valid     = 1'b1;
+            d.reg_write = (rd_v != 5'd0);
+            d.uses_rs1  = 1'b1;
+            d.uses_imm  = 1'b1;
+            d.rs1       = rd_v;
+            d.rd        = rd_v;
+            d.alu_op    = mosaic_pkg::ALU_SLL;
+            d.imm       = {58'd0, ir16[12], ir16[6:2]};
+          end else if ((ir16[15:13] == 3'b100) && (ir16[6:2] != 5'd0)) begin // C.MV / C.ADD
+            d.valid     = 1'b1;
+            d.reg_write = (rd_v != 5'd0);
+            d.uses_rs1  = ir16[12];
+            d.uses_rs2  = 1'b1;
+            d.rs1       = ir16[12] ? rd_v : 5'd0;
+            d.rs2       = ir16[6:2];
+            d.rd        = rd_v;
+          end
+        end
+        default: ;
+      endcase
+    end else begin
+      d.rd  = rd_v;
+      d.rs1 = rs1_v;
+      d.rs2 = rs2_v;
+      unique case (opc)
+        7'b0110111: begin // LUI
+          d.valid     = 1'b1;
+          d.reg_write = (rd_v != 5'd0);
+          d.uses_imm  = 1'b1;
+          d.imm       = {{32{insn[31]}}, insn[31:12], 12'd0};
+        end
+        mosaic_pkg::OP_AUIPC: begin
+          d.valid     = 1'b1;
+          d.reg_write = (rd_v != 5'd0);
+          d.is_auipc  = 1'b1;
+          d.uses_imm  = 1'b1;
+          d.imm       = {{32{insn[31]}}, insn[31:12], 12'd0};
+        end
+        mosaic_pkg::OP_IMM: begin
+          d.reg_write = (rd_v != 5'd0);
+          d.uses_rs1  = 1'b1;
+          d.uses_imm  = 1'b1;
+          d.imm       = {{52{insn[31]}}, insn[31:20]};
+          unique case (f3)
+            3'b000: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_ADD;  end
+            3'b010: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SLT;  end
+            3'b011: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SLTU; end
+            3'b100: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_XOR;  end
+            3'b110: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_OR;   end
+            3'b111: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_AND;  end
+            3'b001: begin
+              d.imm = {58'd0, insn[25:20]};
+              case (f6)
+                6'b000000: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SLL;   end
+                6'b001010: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_BSETI; end
+                6'b010010: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_BCLRI; end
+                6'b011010: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_BINVI; end
+                6'b011000: begin
+                  d.uses_imm = 1'b0;
+                  case (insn[25:20])
+                    6'd0: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_CLZ;    end
+                    6'd1: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_CTZ;    end
+                    6'd2: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_CPOP;   end
+                    6'd4: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SEXT_B; end
+                    6'd5: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SEXT_H; end
+                    default: ;
+                  endcase
+                end
+                default: ;
+              endcase
+            end
+            default: begin // 3'b101
+              d.imm = {58'd0, insn[25:20]};
+              case (f6)
+                6'b000000: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SRL;   end
+                6'b010000: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SRA;   end
+                6'b011000: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_RORI;  end
+                6'b010010: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_BEXTI; end
+                6'b001010: if (insn[25:20] == 6'd7) begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_ORC_B; d.uses_imm = 1'b0; end
+                6'b011010: if (insn[31:20] == 12'h6B8) begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_REV8; d.uses_imm = 1'b0; end
+                default: ;
+              endcase
+            end
+          endcase
+        end
+        mosaic_pkg::OP_IMM_32: begin
+          d.reg_write = (rd_v != 5'd0);
+          d.uses_rs1  = 1'b1;
+          d.uses_imm  = 1'b1;
+          d.imm       = {{52{insn[31]}}, insn[31:20]};
+          unique case (f3)
+            3'b000: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_ADDW; end
+            3'b001: begin
+              d.imm = {58'd0, insn[25:20]};
+              if (f7 == 7'b0000000)      begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SLLW;    end
+              else if (f6 == 6'b000010)  begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SLLI_UW; end
+            end
+            3'b101: begin
+              d.imm = {59'd0, rs2_v};
+              if (f7 == 7'b0000000)      begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SRLW;  end
+              else if (f7 == 7'b0100000) begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SRAW;  end
+              else if (f7 == 7'b0110000) begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_RORIW; end
+            end
+            default: ;
+          endcase
+        end
+        mosaic_pkg::OP_MUL_DIV: begin // OP_OP (R-type ALU / Zba / Zbb / Zbs / Zicond)
+          d.reg_write = (rd_v != 5'd0);
+          d.uses_rs1  = 1'b1;
+          d.uses_rs2  = 1'b1;
+          case (f7)
+            7'b0000000: begin
+              d.valid = 1'b1;
+              unique case (f3)
+                3'b000: d.alu_op = mosaic_pkg::ALU_ADD;
+                3'b001: d.alu_op = mosaic_pkg::ALU_SLL;
+                3'b010: d.alu_op = mosaic_pkg::ALU_SLT;
+                3'b011: d.alu_op = mosaic_pkg::ALU_SLTU;
+                3'b100: d.alu_op = mosaic_pkg::ALU_XOR;
+                3'b101: d.alu_op = mosaic_pkg::ALU_SRL;
+                3'b110: d.alu_op = mosaic_pkg::ALU_OR;
+                default: d.alu_op = mosaic_pkg::ALU_AND;
+              endcase
+            end
+            7'b0100000: begin
+              case (f3)
+                3'b000: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SUB;  end
+                3'b100: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_XNOR; end
+                3'b101: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SRA;  end
+                3'b110: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_ORN;  end
+                3'b111: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_ANDN; end
+                default: ;
+              endcase
+            end
+            7'b0010000: begin
+              case (f3)
+                3'b010: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SH1ADD; end
+                3'b100: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SH2ADD; end
+                3'b110: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SH3ADD; end
+                default: ;
+              endcase
+            end
+            7'b0000101: begin
+              case (f3)
+                3'b100: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_MIN;  end
+                3'b101: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_MINU; end
+                3'b110: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_MAX;  end
+                3'b111: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_MAXU; end
+                default: ;
+              endcase
+            end
+            7'b0110000: begin
+              if (f3 == 3'b001)      begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_ROL; end
+              else if (f3 == 3'b101) begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_ROR; end
+            end
+            7'b0010100: if (f3 == 3'b001) begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_BSET; end
+            7'b0100100: begin
+              if (f3 == 3'b001)      begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_BCLR; end
+              else if (f3 == 3'b101) begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_BEXT; end
+            end
+            7'b0110100: if (f3 == 3'b001) begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_BINV; end
+            7'b0000111: begin
+              if (f3 == 3'b101)      begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_CZERO_EQZ; end
+              else if (f3 == 3'b111) begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_CZERO_NEZ; end
+            end
+            default: ;
+          endcase
+        end
+        mosaic_pkg::OP_32: begin
+          d.reg_write = (rd_v != 5'd0);
+          d.uses_rs1  = 1'b1;
+          d.uses_rs2  = 1'b1;
+          case (f7)
+            7'b0000000: begin
+              if (f3 == 3'b000)      begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_ADDW; end
+              else if (f3 == 3'b001) begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SLLW; end
+              else if (f3 == 3'b101) begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SRLW; end
+            end
+            7'b0100000: begin
+              if (f3 == 3'b000)      begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SUBW; end
+              else if (f3 == 3'b101) begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SRAW; end
+            end
+            7'b0000100: begin
+              if (f3 == 3'b000) begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_ADD_UW; end
+              else if ((f3 == 3'b100) && (rs2_v == 5'd0)) begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_ZEXT_H; d.uses_rs2 = 1'b0; end
+            end
+            7'b0010000: begin
+              case (f3)
+                3'b010: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SH1ADD_UW; end
+                3'b100: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SH2ADD_UW; end
+                3'b110: begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_SH3ADD_UW; end
+                default: ;
+              endcase
+            end
+            7'b0110000: begin
+              if (f3 == 3'b001)      begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_ROLW; end
+              else if (f3 == 3'b101) begin d.valid = 1'b1; d.alu_op = mosaic_pkg::ALU_RORW; end
+            end
+            default: ;
+          endcase
+        end
+        default: ;
+      endcase
+    end
+    return d;
+  endfunction
+
+  // Canonical RISC-V FLEN=32 NaN-Unboxing Helper (exact `mosaic_fp_unit.sv` semantics!)
+  // S (FP32) uses all 32b; H (FP16) & BF16 require upper 16b == 16'hFFFF else canonical qNaN!
+  function automatic logic [31:0] fp32_unbox(
+      input logic [31:0] raw,
+      input logic [1:0]  fmt,
+      input logic        check_box
+  );
+    if (!check_box || (fmt == FP_FMT_S)) begin
+      fp32_unbox = raw;
+    end else if (raw[31:16] == 16'hFFFF) begin
+      fp32_unbox = raw;
+    end else begin
+      fp32_unbox = (fmt == FP_FMT_BF16) ? 32'hFFFF_7FC0 : 32'hFFFF_7E00;
+    end
   endfunction
 
 endpackage : mcu_core_pkg

@@ -244,14 +244,20 @@ def parse_transcript(log_text: str) -> dict[str, Any]:
                 parsed["gbabench"][(kv["rom"], kv["engine"])] = kv
         elif line.startswith("[VPUTEST] "):
             parsed["boot"]["vputest"] = line
+        elif line.startswith("[FPUTEST_BENCH] "):
+            parsed["boot"]["fputest_bench"] = line
+        elif line.startswith("[L0BENCH DTCM] "):
+            parsed["boot"]["l0bench_dtcm"] = line
+        elif line.startswith("[L0BENCH ISOLATION] "):
+            parsed["boot"]["l0bench_iso"] = line
         elif line.startswith("[BOOT] "):
             for key in ("MISA=", "PIPE6_STB15", "DDR3_UNCACHED", "DDR3_CONTIG",
                         "L2_64K_WB", "RV64A_ATOMICS", "ZABHA_ZACAS", "HW_UNALIGNED",
-                        "RVV128_VPU", "VPU_AUDIT", "R16_TAMPER", "CHIMERA_PACK_ACTIVE"):
+                        "RVV128_VPU", "VPU_FPU_DISAGG_AUDIT", "VPU_AUDIT", "R16_TAMPER", "CHIMERA_PACK_ACTIVE"):
                 if key in line:
                     parsed["boot"][key] = line
         elif any(k in line for k in ("BPU_PREDS=", "CLK_HZ=", "CANARY_CORRUPT=", "MISA=0x",
-                                     "NANO_FE ", "XIP_CACHE_HITS=", "AXI4_SMART_HUB_TXNS=")):
+                                     "NANO_FE ", "PWR_STAT ", "XIP_CACHE_HITS=", "AXI4_SMART_HUB_TXNS=")):
             parsed["stats"].update(parse_kv_fields(line))
 
     return parsed
@@ -353,7 +359,7 @@ def export_all_csvs(parsed: dict[str, Any], out_dir: str = CSV_DIR) -> list[str]
     """Write all 7 raw CSV datasets strictly from parsed live silicon records."""
     os.makedirs(out_dir, exist_ok=True)
     written: list[str] = []
-    clk_hz = float(parsed["stats"].get("CLK_HZ", 12500000.0))
+    clk_hz = float(parsed["stats"].get("CLK_HZ", 10000000.0))
 
     # 1. coremark_dhrystone_4way.csv
     p1 = os.path.join(out_dir, "coremark_dhrystone_4way.csv")
@@ -582,7 +588,7 @@ def run_collect_all(ser: Bl616Serial, boot_prefix: str = "") -> int:
         return resp
 
     step("Live Shell & BPU/PMU Stats", "stats", "CLK_HZ=", 15.0)
-    step("VPU Red-Team Audit Self-Test", "vputest", "[VPUTEST]", 15.0)
+    step("Disaggregated VPU/FPU 10/10 Audit", "vputest", "[FPUTEST_BENCH]", 25.0)
     step("4-Way 3D WebAssembly Benchmark", "bench", "[SCENE OCTA]", 45.0)
     step("VLEN=128 VPU + Wasm v128 Benchmark", "vpubench", "V128-OPS-TEST", 45.0)
     step("Multi-ISA ARM Thumb-2 + Native Baselines", "thumb2bench", "[THUMB2 SUMMARY]", 30.0)
@@ -591,7 +597,7 @@ def run_collect_all(ser: Bl616Serial, boot_prefix: str = "") -> int:
     step("Unmodified FreeRTOS Real-Time Determinism", "rtbench", "[RTBENCH SUMMARY]", 90.0)
     step("Symmetric 6-Attack x 3-Engine Security Suite", "showdown", "[SHOWDOWN SUMMARY]", 90.0)
     step("Ultimate GBA Wasm Emulator Stress Test", "gbabench", "[GBABENCH SUMMARY]", 120.0)
-    step("4-Combo 3D Hierarchy & L0 Isolation", "l0bench", "[L0BENCH ISOLATION]", 120.0)
+    step("4-Combo 3D Hierarchy, L0 Isolation & Hybrid DTCM", "l0bench", "[L0BENCH DTCM]", 120.0)
 
     # Dynamic upload of W3C Sieve+CRC & MatMul for Chart #3!
     for fname, exp, args_str in (

@@ -1,7 +1,7 @@
-# W1-Chimera-MCU Baseline & Tang Console 138K v4.4 (Wave A) Modular Framework Specification
+# W1.5-Chimera-MCU Baseline & Tang Console 138K v4.5 (Wave B) Modular Framework Specification
 
 **Document ID:** `MOSAIC-W1-MCU-ARCH-001`
-**Applies To:** `W1-Chimera-MCU` (`MR-MCU-1`, Product ID `0x57314D43`) ASIC Baseline & Tang Console 138K (`GW5AST-LV138PG484AC1/I0`) v4.4 Wave A FPGA Framework (`feat/gw5a-mini-mosaic-v4`)
+**Applies To:** `W1.5-Chimera-MCU` (`MR-MCU-1`, Product ID `0x57314D43`) Mid-Performance IoT MCU Baseline & Tang Console 138K (`GW5AST-LV138PG484AC1/I0`) v4.5 Wave B FPGA Framework (`feat/gw5a-mini-mosaic-v4`)
 **Companion Specs:** [CHIMERA_SHARED_BACKEND_MICROCODE_SPEC.md](./CHIMERA_SHARED_BACKEND_MICROCODE_SPEC.md) · [MEMORY_XIP_CACHE_SPEC.md](./MEMORY_XIP_CACHE_SPEC.md)
 **Key Diagrams:** [01_w1_mcu_soc_architecture.svg](./diagrams/01_w1_mcu_soc_architecture.svg) · [02_w1_mcu_core_shared_backend_pipeline.svg](./diagrams/02_w1_mcu_core_shared_backend_pipeline.svg)
 
@@ -20,14 +20,14 @@ All ASIC stdcell areas and SRAM macro footprints below are live Yosys + OpenSTA 
 | **SKU / Product ID** | `NAN4` (`MARCHID=4`, `MVENDORID="MSRV"`) | `SKU_W1_CHIMERA_MCU` (`0x57314D43`) | `SKU_W1_CHIMERA_MCU` (`0x57314D43`) | `SKU_W2_CHIMERA_MCU` (`0x57324D43`) | `SKU_W2_POD_2XW1_MCU` (`0x57325044`) |
 | **Canonical Top RTL** | `rtl/soc/tang_console_138k_v4_gowin_top.sv` → `mcu_core_top` | `products/w4_chimera_mpu/rtl/w1_chimera_mcu_top.sv` | `products/w4_chimera_mpu/rtl/w1_chimera_mcu_top.sv` | `products/w4_chimera_mpu/rtl/w2_chimera_mcu_top.sv` | `products/w4_chimera_mpu/rtl/w2_pod_top.sv` |
 | **Core Topology** | 2-Wide Dual-Issue, 6-Stage Overlapped In-Order + IF1 Zero-Bubble `mcu_bpu` | 1-Wide, 5-Stage In-Order (M-mode, Bare) | 1-Wide, 5-Stage In-Order + Internal VPU | 2-Wide OoO (`mosaic_core` `p2`, ROB=64, PRF=96) | 2×W1 Split ↔ 2W Fused ↔ `D=2` DCLS Lockstep |
-| **Base ISA Profile** | `RV64IMACB + Zicond` + `Zabha/Zacas` + `VLEN=128` Int/SIMD + IEEE-754 `FP32/FP16/BF16` (`FP64=0`) | `RV64IMCB + Zicsr/Zifencei/Zicntr` | `RV64IMCB + Zicsr` + Lean `VLEN=128` (`FP64=0`) | `RV64IMACBV + Zicsr/Zicond` (Mandatory `VLEN>=128`) | Lean `RV64IMCB + Zaamo/Zalrsc + Zicond` + Shared `VLEN=128` |
+| **Base ISA Profile** | `RV64IMACBF + Zfh + Zfbfmin + Zicond + Zabha/Zacas` + Disagg `VLEN=128` VPU/FPU (`VEC_FP64_MODE=0`, `MISA=...1127`) | `RV64IMCB + Zicsr/Zifencei/Zicntr` | `RV64IMCB + Zicsr` + Lean `VLEN=128` (`FP64=0`) | `RV64IMACBV + Zicsr/Zicond` (Mandatory `VLEN>=128`) | Lean `RV64IMCB + Zaamo/Zalrsc + Zicond` + Shared `VLEN=128` |
 | **Privilege / MMU** | M-mode Only, Bare (0 MMU bloat) | M-mode Only, Bare (0 MMU bloat) | M-mode Only, Bare (0 MMU bloat) | M / S / U (Canonical `mosaic_core`) | M / U, Bare + 16-entry PMP (0 MMU bloat) |
-| **Chimera-Nano FE** | Unmodified `mosaic_chimera_nano_mcu_fe` + **2W `2048`-ent Paired `Chimera-DµC`** + Shared `u_bpu` + `2`-wide Guest Dual-Issue (`F1`/`F2` fusion) | Always-included `mosaic_chimera_nano_mcu_fe` (`EMIT_W=1, UOC=0`) | Always-included `mosaic_chimera_nano_mcu_fe` (`EMIT_W=1, UOC=0`) | Always-included `mosaic_chimera_nano_mcu_fe` (`EMIT_W=2, UOC=32`) | `2×` `mosaic_chimera_nano_mcu_fe` (`EMIT_W=1`, 1+1 Fused) |
-| **Vector Unit (`VLEN=128`)** | `mcu_vpu_128` (`4×` Shared Int+FP `MULTALU27X18` DSPs, IEEE-754 **`FP32/FP16/BF16`**, `FP64` trapped) | Omitted (`VPU_EN=0`) | `mosaic_vpu_pipe128` (`VEC_FP64_MODE=0` TRAP) | Mandatory `mosaic_vpu_pipe128` (`$error` if disabled) | `1×` Shared `mosaic_pod_shared_vpu` (`2×` isolated VRFs, `-50%` pipe) |
-| **Local Memory / Cache** | `16 KiB` Stage-0 BRAM + `32 KiB` XIP$ & Prefetcher + `32 KiB` L1 I$ + Core-Internal `2 KiB` L0 + `64 KiB` CWF L2 + `1 GiB` DDR3 | `4 KiB` 1RW D-TCM (`512×64`) + `64b` I/D Bus | `4 KiB` 1RW D-TCM (`512×64`) + `64b` I/D Bus | `16–32 KiB` L1I/D + `4–8 KiB` Tile-L0 | `2×(8K L1I/D + 4K L0)` ↔ Fused `16K/16K + 8K` `pa[6]` L0 |
-| **55 nm `ICsprout55` Stdcell** | FPGA Prototype (`GW5AST-138B`, `12.500 MHz` `ODIV0=100`, `5/5 0 TNS`) | **`81.17 kGE`** (`4,927` FFs, `0.1789 mm²` bare) | **`253.59 kGE`** (`15,491` FFs, `0.4272 mm²` bare) | `mosaic_core p2` + **`50.83 kGE`** Nano (`UOC=32`) | **`534.94 kGE`** (`36,750` FFs, `0.8403 mm²` w/ `L0=8L`) |
+| **Chimera-Nano FE** | Unmodified `mosaic_chimera_nano_mcu_fe` + **2W `2048`-ent Paired `Chimera-DµC`** + Shared `u_bpu` + 2-Wide Guest Dual-Issue + Wasm `f32.*` | Always-included `mosaic_chimera_nano_mcu_fe` (`EMIT_W=1, UOC=0`) | Always-included `mosaic_chimera_nano_mcu_fe` (`EMIT_W=1, UOC=0`) | Always-included `mosaic_chimera_nano_mcu_fe` (`EMIT_W=2, UOC=32`) | `2×` `mosaic_chimera_nano_mcu_fe` (`EMIT_W=1`, 1+1 Fused) |
+| **Vector / Scalar FP (`VLEN=128`)** | **Disagg Dual-Lane VPU/FPU** (`8×` Shared DSPs, `2×FP32 FMA/c`, SRT-4 DivSqrt, `32×64b` NaN-Box FPR, `u_icg_vpu_fp`) | Omitted (`VPU_EN=0`) | `mosaic_vpu_pipe128` (`VEC_FP64_MODE=0` TRAP) | Mandatory `mosaic_vpu_pipe128` (`$error` if disabled) | `1×` Shared `mosaic_pod_shared_vpu` (`2×` isolated VRFs, `-50%` pipe) |
+| **Local Memory / Cache** | `16 KiB` Stage-0 BRAM + `32 KiB` XIP$ & Prefetcher + `32 KiB` L1 I$ + **Hybrid `2+2 KiB` L0/DTCM** + `64 KiB` CWF L2 + `1 GiB` DDR3 | `4 KiB` 1RW D-TCM (`512×64`) + `64b` I/D Bus | `4 KiB` 1RW D-TCM (`512×64`) + `64b` I/D Bus | `16–32 KiB` L1I/D + `4–8 KiB` Tile-L0 | `2×(8K L1I/D + 4K L0)` ↔ Fused `16K/16K + 8K` `pa[6]` L0 |
+| **55 nm `ICsprout55` Stdcell** | **`555.04 kGE`** (`0.799 mm²`, `16,315` FFs, `2× CKGTX2` ICG) · FPGA: `10.000 MHz` `ODIV0=125`, `5/5 0 TNS` | **`81.17 kGE`** (`4,927` FFs, `0.1789 mm²` bare) | **`253.59 kGE`** (`15,491` FFs, `0.4272 mm²` bare) | `mosaic_core p2` + **`50.83 kGE`** Nano (`UOC=32`) | **`534.94 kGE`** (`36,750` FFs, `0.8403 mm²` w/ `L0=8L`) |
 | **130 nm `IHP SG13G2` Stdcell** | — | **`87.02 kGE`** (`3` hard SRAMs, `7.44 uW` TT leak) | **`266.59 kGE`** (`3` hard SRAMs, `22.71 uW` TT leak) | `mosaic_core p2` + **`56.98 kGE`** Nano (`UOC=32`) | **`572.48 kGE`** (`4` Nano SRAMs, `48.50 uW` TT leak) |
-| **Chimera-Nano Share** | **`16,484` LUT / `2,662` ALU / `31` BSRAM** (2-Wide Paired `Chimera-DµC` + Shared `u_bpu` Spec) | **`19.09 kGE`** (`23.5%` of scalar MCU) | **`19.09 kGE`** (`7.5%` of vector MCU) | **`50.83 kGE`** (`-88.6%` vs legacy `P2`) | `2× 19.09 kGE` (`7.1%` of W2 Pod) |
+| **Chimera-Nano Share** | **`16,368` LUT / `2,520` ALU / `31` BSRAM** (2-Wide Paired `Chimera-DµC` + Shared `u_bpu`, legacy slow-path retired) | **`19.09 kGE`** (`23.5%` of scalar MCU) | **`19.09 kGE`** (`7.5%` of vector MCU) | **`50.83 kGE`** (`-88.6%` vs legacy `P2`) | `2× 19.09 kGE` (`7.1%` of W2 Pod) |
 
 > **Methodology & Honesty Disclosure:** Canonical ASIC kGE and leakage figures above are pre-placement Yosys/OpenSTA measurements (`master @ 5e36ae93`); full-core post-PnR silicon frequency signoff requires CTS, high-fanout buffer trees, and hard-SRAM VRF/L0 macro binding. No functional-safety certification (`SIL`/`ASIL`) is claimed from RTL alone.
 
@@ -49,13 +49,16 @@ products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/
 │   ├── mcu_id_rf_stage.sv               # Dual-Issue mosaic_decoder + 16-Bank 512×64b 4R2W BSRAM RF + Forwarding
 │   ├── mcu_ex_stage.sv                  # Dual-Issue EX/AGU: 2× Canonical mosaic_alu (Pipe0+Pipe1, RV64B+Zicond+FlagTaps) + mosaic_branch_cmp + In-Pipe 16-DSP MulDiv
 │   ├── mcu_muldiv_dsp.sv                # 16× MULTALU27X18 2-cyc In-Pipe 64×64 Multiplier + canonical mosaic_muldiv Divider
-│   ├── mcu_lsu_1p5.sv                   # 1.5-LSU + Core-Internal EX->MEM 2 KiB Canonical mosaic_tile_l0 + Coalescing Posted STB + Inline I08 Guard
+│   ├── mcu_lsu_1p5.sv                   # 1.5-LSU + Hybrid 2+2 KiB Canonical mosaic_tile_l0 (ENABLE_DTCM_MODE=1) + Posted STB + Inline I08
 │   ├── mcu_amo_alu.sv                   # Single-carry-chain RV64A + Zabha (.B/.H) + Zacas (AMOCAS) Atomic ALU
-│   ├── mcu_vpu_128.sv                   # VLEN=128 ELEN=64 Int/SIMD + IEEE-754 FP32/FP16/BF16 VPU (4 Shared DSPs, 4 BSRAM VRF, FP64 TRAP)
-│   ├── mcu_csr_pmu_trap.sv              # M-Mode/FP(frm/fflags)/RVV/Chimera CSRs (0x7C0..0x7DE), 64b PMUs, I16 WDT, IRQ/Trap Controller
-│   ├── mcu_chimera_fe.sv                # Pure R01=0 Pipelined Chimera-Nano Wrapper (unmodified mosaic_chimera_nano_mcu_fe)
-│   ├── mcu_chimera_ucode_seq.sv         # Compact Microcode Sequencer (1 µop/c pipelined injection into CORE_NPIPE)
-│   └── mcu_bsram_uoc.sv                 # 2-Way 2048-Entry Folded-Hash BSRAM Generic µop Cache (12 SDPX9B, 1-cyc hit/flush)
+│   ├── mcu_fp_lane.sv                   # IEEE-754 FP32/FP16/BF16 Single-Rounding FMA/ALU/CVT Lane (4× MULTALU27X18 DSPs each)
+│   ├── mcu_fp_divsqrt.sv                # Shared Non-Blocking Iterative SRT-4 IEEE-754 FDIV/FSQRT Unit (Scalar + Vector)
+│   ├── mcu_fpr_rf.sv                    # Independent 32×64b 6R3W NaN-Boxed Architectural Scalar FPR (`f0..f31`, 12 BSRAMs)
+│   ├── mcu_vpu_128.sv                   # Disaggregated Dual-Lane VPU/FPU (2× mcu_fp_lane = 8 DSPs, 4 BSRAM VRF, u_icg_vpu_fp)
+│   ├── mcu_csr_pmu_trap.sv              # M-Mode/FP(mstatus.FS/fcsr)/RVV/Chimera/Power CSRs (0x7C0..0x7E1), 64b PMUs, I16 WDT
+│   ├── mcu_chimera_fe.sv                # Pure R01=0 2-Wide Pipelined Chimera-Nano Wrapper (unmodified mosaic_chimera_nano_mcu_fe)
+│   ├── mcu_chimera_ucode_seq.sv         # 2-Wide Microcode Sequencer (P0+P1 + F1/F2 fusion + Wasm f32.* HW path)
+│   └── mcu_bsram_uoc.sv                 # 2-Way 2048-Entry Paired Folded-Hash BSRAM Generic µop Cache (20 BSRAMs, sram_sleep_en)
 ├── mem/                                 # Layer 2: Split BootROM + XIP Cache + 3-Tier Data Memory Hierarchy
 │   ├── tang_bram_bootrom.sv             # 16 KiB True Dual-Port Stage-0 BootROM (8 DPB BSRAMs; Port-A IF, Port-B AXI4)
 │   ├── tang_xip_cache_prefetch.sv       # 32 KiB 2-Way Hardware XIP Cache + Autonomous Next-Line Stream Prefetcher (19 BSRAMs)

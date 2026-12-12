@@ -284,6 +284,31 @@ class WasmBuilder:
         self.b.append(0x42)
         self.b.extend(sleb128(v))
 
+    def f32_const(self, v: float) -> None:
+        self.b.append(0x43)
+        self.b.extend(struct.pack("<f", v))
+
+    def f32_load(self, off: int = 0) -> None:
+        self.b.extend(bytes([0x2A, 0x02]) + uleb128(off))
+
+    def f32_store(self, off: int = 0) -> None:
+        self.b.extend(bytes([0x38, 0x02]) + uleb128(off))
+
+    def f32_abs(self):              self.op(0x8B)
+    def f32_neg(self):              self.op(0x8C)
+    def f32_sqrt(self):             self.op(0x91)
+    def f32_add(self):              self.op(0x92)
+    def f32_sub(self):              self.op(0x93)
+    def f32_mul(self):              self.op(0x94)
+    def f32_div(self):              self.op(0x95)
+    def f32_min(self):              self.op(0x96)
+    def f32_max(self):              self.op(0x97)
+    def f32_copysign(self):         self.op(0x98)
+    def f32_lt(self):               self.op(0x5D)
+    def f32_convert_i32_s(self):    self.op(0xB2)
+    def i32_trunc_f32_s(self):      self.op(0xA8)
+    def i32_reinterpret_f32(self):  self.op(0xBC)
+
     def lget(self, i: int) -> None:
         self.op(0x20, i)
 
@@ -993,6 +1018,49 @@ def build_vec_v128_ops_test_code() -> tuple[bytes, int]:
     return bytes(w.b), 0x001E  # bits 1..4 are v128 locals!
 
 
+def build_wasm_f32_dot_code() -> bytes:
+    """Real W3C Wasm 1.0 hardware FP32 dot-product + transcendentals verifier (`f32_dot(n: i32) -> i32`).
+    Exercises f32.const, f32.load/store, f32.convert_i32_s, f32.mul/add/sub/div/sqrt,
+    f32.abs/neg/min/max/copysign/lt, i32.reinterpret_f32 on shared Disaggregated FP Lane 0 + DivSqrt!
+    Locals: 0=n(i32), 1=i(i32), 2=acc(f32), 3=a(f32), 4=b(f32).
+    """
+    w = WasmBuilder()
+    L_N, L_I, L_ACC, L_A, L_B = 0, 1, 2, 3, 4
+    w.i32_const(0); w.lset(L_I)
+    w.f32_const(0.0); w.lset(L_ACC)
+    w.loop()
+    # a = f32.convert_i32_s(i*3 - 11) * 0.25f; store/reload through linear memory @ 0xB800 + i*4
+    w.lget(L_I); w.i32_const(2); w.shl()
+    w.lget(L_I); w.i32_const(3); w.mul(); w.i32_const(11); w.sub(); w.f32_convert_i32_s()
+    w.f32_const(0.25); w.f32_mul()
+    w.f32_store(0xB800)
+    w.lget(L_I); w.i32_const(2); w.shl(); w.f32_load(0xB800); w.lset(L_A)
+    # b = f32.convert_i32_s(i*5 + 7) * 0.125f
+    w.lget(L_I); w.i32_const(5); w.mul(); w.i32_const(7); w.add(); w.f32_convert_i32_s()
+    w.f32_const(0.125); w.f32_mul(); w.lset(L_B)
+    # acc += a * b + min(a, b) * 0.0625f
+    w.lget(L_ACC)
+    w.lget(L_A); w.lget(L_B); w.f32_mul(); w.f32_add()
+    w.lget(L_A); w.lget(L_B); w.f32_min(); w.f32_const(0.0625); w.f32_mul(); w.f32_add()
+    w.lset(L_ACC)
+    # i++; br_if (i < n)
+    w.lget(L_I); w.i32_const(1); w.add(); w.ltee(L_I)
+    w.lget(L_N); w.lt_s(); w.br_if(0)
+    w.end()
+    # Final mix: sqrt(abs(acc)) / 1.25f - max(a, neg(b)) + copysign(0.5f, b) + (acc < 100.0f ? 1.0f : -1.0f)
+    w.lget(L_ACC); w.f32_abs(); w.f32_sqrt()
+    w.f32_const(1.25); w.f32_div()
+    w.lget(L_A); w.lget(L_B); w.f32_neg(); w.f32_max(); w.f32_sub()
+    w.f32_const(0.5); w.lget(L_B); w.f32_copysign(); w.f32_add()
+    w.f32_const(1.0); w.f32_const(-1.0)
+    w.lget(L_ACC); w.f32_const(100.0); w.f32_lt(); w.select()
+    w.f32_add()
+    w.i32_reinterpret_f32()
+    w.ret()
+    w.end()
+    return bytes(w.b)
+
+
 # ============================================================================
 # 5. Chimera-Nano Signed Pack Builder (`wasm_core_v1`, R16 Castagnoli CRC-32C)
 # ============================================================================
@@ -1016,6 +1084,14 @@ def enc_c0_misc(sub: int, f7: int = 0) -> int:
 
 def enc_c0_leb(is_signed: int, is_64b: int) -> int:
     return ((is_64b & 1) << 25) | ((is_signed & 1) << 24) | (1 << 12) | OP_CUSTOM0
+
+def enc_c0_raw32() -> int:
+    # Generic 4-byte raw little-endian literal push (`c0_f3=1, ir[26]=1`, UOC-cached!)
+    return (1 << 26) | (1 << 12) | OP_CUSTOM0
+
+def enc_c0_sfp(fop: int, is_unary: int = 0, is_signed: int = 0) -> int:
+    # Generic 32-bit Scalar FP32 Micro-Op (`c0_f3=0, sub=8`, routed to shared u_fp_lane0 / u_fp_divsqrt!)
+    return ((is_signed & 1) << 26) | ((is_unary & 1) << 25) | ((fop & 0x1F) << 20) | (8 << 15) | (0 << 12) | OP_CUSTOM0
 
 def enc_c0_local(op: int) -> int:
     # Local/Global index patched into [27:20] via PATCH_IMM_I12_U8 (byte_off=1)!
@@ -1107,10 +1183,12 @@ def build_chimera_nano_pack() -> tuple[list[tuple[int, int, int]], list[tuple[in
     add_op(0x40, 2, enc_c0_local(7))                               # memory.grow
     add_op(0x41, 1, enc_c0_leb(1, 0))                              # i32.const (SLEB128)
     add_op(0x42, 1, enc_c0_leb(1, 1))                              # i64.const (SLEB128, up to 10B via GP_LEB64!)
+    add_op(0x43, 5, enc_c0_raw32())                                # f32.const (4-byte raw IEEE-754 literal!)
 
     # I08 Bounds-Guarded Linear Memory Loads/Stores (32-bit & 64-bit full MVP set)
     add_op(0x28, 1, enc_c0_mem(0, 1, SZ_WORD, 0), is_mem=True, msz=4) # i32.load
     add_op(0x29, 1, enc_c0_mem(0, 1, SZ_DBL,  1), is_mem=True, msz=8) # i64.load
+    add_op(0x2A, 1, enc_c0_mem(0, 0, SZ_WORD, 0), is_mem=True, msz=4) # f32.load
     add_op(0x2C, 1, enc_c0_mem(0, 1, SZ_BYTE, 0), is_mem=True, msz=1) # i32.load8_s
     add_op(0x2D, 1, enc_c0_mem(0, 0, SZ_BYTE, 0), is_mem=True, msz=1) # i32.load8_u
     add_op(0x2E, 1, enc_c0_mem(0, 1, SZ_HALF, 0), is_mem=True, msz=2) # i32.load16_s
@@ -1123,6 +1201,7 @@ def build_chimera_nano_pack() -> tuple[list[tuple[int, int, int]], list[tuple[in
     add_op(0x35, 1, enc_c0_mem(0, 0, SZ_WORD, 1), is_mem=True, msz=4) # i64.load32_u
     add_op(0x36, 1, enc_c0_mem(1, 0, SZ_WORD, 0), is_mem=True, msz=4) # i32.store
     add_op(0x37, 1, enc_c0_mem(1, 0, SZ_DBL,  1), is_mem=True, msz=8) # i64.store
+    add_op(0x38, 1, enc_c0_mem(1, 0, SZ_WORD, 0), is_mem=True, msz=4) # f32.store
     add_op(0x3A, 1, enc_c0_mem(1, 0, SZ_BYTE, 0), is_mem=True, msz=1) # i32.store8
     add_op(0x3B, 1, enc_c0_mem(1, 0, SZ_HALF, 0), is_mem=True, msz=2) # i32.store16
     add_op(0x3C, 1, enc_c0_mem(1, 0, SZ_BYTE, 1), is_mem=True, msz=1) # i64.store8
@@ -1194,6 +1273,30 @@ def build_chimera_nano_pack() -> tuple[list[tuple[int, int, int]], list[tuple[in
     add_op(0xAD, 1, enc_c0_misc(5, 0))      # i64.extend_i32_u
     add_op(0xC0, 1, enc_c0_misc(7, 5))      # i32.extend8_s
     add_op(0xC1, 1, enc_c0_misc(7, 6))      # i32.extend16_s
+
+    # Wasm f32.* IEEE-754 Hardware Scalar FP32 Pack Entries (R01 == 0 -> Shared Disaggregated Lane 0 / DivSqrt!)
+    add_op(0x5B, 1, enc_c0_sfp(13, 0, 0))   # f32.eq
+    add_op(0x5C, 1, enc_c0_sfp(14, 0, 0))   # f32.ne
+    add_op(0x5D, 1, enc_c0_sfp(15, 0, 0))   # f32.lt
+    add_op(0x5E, 1, enc_c0_sfp(17, 0, 0))   # f32.gt
+    add_op(0x5F, 1, enc_c0_sfp(16, 0, 0))   # f32.le
+    add_op(0x60, 1, enc_c0_sfp(18, 0, 0))   # f32.ge
+    add_op(0x8B, 1, enc_c0_sfp(25, 1, 0))   # f32.abs
+    add_op(0x8C, 1, enc_c0_sfp(26, 1, 0))   # f32.neg
+    add_op(0x91, 1, enc_c0_sfp(29, 1, 0))   # f32.sqrt (shared radix-4 DivSqrt!)
+    add_op(0x92, 1, enc_c0_sfp( 0, 0, 0))   # f32.add
+    add_op(0x93, 1, enc_c0_sfp( 1, 0, 0))   # f32.sub
+    add_op(0x94, 1, enc_c0_sfp( 3, 0, 0))   # f32.mul
+    add_op(0x95, 1, enc_c0_sfp(28, 0, 0))   # f32.div  (shared radix-4 DivSqrt!)
+    add_op(0x96, 1, enc_c0_sfp( 8, 0, 0))   # f32.min
+    add_op(0x97, 1, enc_c0_sfp( 9, 0, 0))   # f32.max
+    add_op(0x98, 1, enc_c0_sfp(10, 0, 0))   # f32.copysign
+    add_op(0xA8, 1, enc_c0_sfp(22, 1, 1))   # i32.trunc_f32_s
+    add_op(0xA9, 1, enc_c0_sfp(22, 1, 0))   # i32.trunc_f32_u
+    add_op(0xB2, 1, enc_c0_sfp(23, 1, 1))   # f32.convert_i32_s
+    add_op(0xB3, 1, enc_c0_sfp(23, 1, 0))   # f32.convert_i32_u
+    entries.append((0, 0xBC, make_lut(True, 0, 1, 0, 0))) # i32.reinterpret_f32 (0-uop!)
+    entries.append((0, 0xBE, make_lut(True, 0, 1, 0, 0))) # f32.reinterpret_i32 (0-uop!)
 
     # Wasm v128 SIMD Prefix (`0xFD`) -> routes via `emit_is_vec128_o` to canonical `mosaic_vpu_pipe128`!
     add_op(0xFD, 1, enc_c0_v128_prefix(), is_v128=True)
@@ -1309,6 +1412,9 @@ def main() -> int:
     code_vops, vops_vloc_mask = build_vec_v128_ops_test_code()
     wasm_vops = build_wasm_module([0x7F], [0x7F], [(4, 0x7B)], code_vops, "vec_ops_test", 1, False)
 
+    code_f32 = build_wasm_f32_dot_code()
+    wasm_f32 = build_wasm_module([0x7F], [0x7F], [(1, 0x7F), (3, 0x7D)], code_f32, "f32_dot", 1, False)
+
     # Write real .wasm files
     for fname, blob in [
         ("render_3d.wasm", wasm_3d),
@@ -1321,6 +1427,7 @@ def main() -> int:
         ("vec_simd_v128.wasm", wasm_v128),
         ("vec_scalar.wasm", wasm_vsca),
         ("vec_v128_ops_test.wasm", wasm_vops),
+        ("wasm_f32_dot.wasm", wasm_f32),
         ("scene_tables.bin", tables),
     ]:
         with open(os.path.join(SCRIPT_DIR, fname), "wb") as f:
@@ -1376,6 +1483,7 @@ def main() -> int:
 #define WASM_VEC_SCALAR_LEN     {len(code_vsca)}U
 #define WASM_VOPS_CODE_LEN      {len(code_vops)}U
 #define WASM_VOPS_VLOC_MASK     0x{vops_vloc_mask:08X}U
+#define WASM_F32_DOT_CODE_LEN   {len(code_f32)}U
 
 // Node.js V8 Golden Bit-Exact Reference Checksums
 #define V8_GOLDEN_CUBE_PIXELS   {v8_res['cube_pixels']}U
@@ -1389,6 +1497,7 @@ def main() -> int:
 #define V8_GOLDEN_VEC_SUM       0x{v8_res['vec_v128_sum']:08X}U
 #define V8_GOLDEN_VEC_CRC       0x{v8_res['vec_v128_crc']:08X}U
 #define V8_GOLDEN_VOPS_DIGEST   0x{v8_res['v128_ops_digest']:08X}U
+#define V8_GOLDEN_F32_DOT_BITS  0x{v8_res['f32_dot_bits']:08X}U
 
 // R16 Castagnoli CRC-32C Signed Chimera-Nano Pack (`wasm_core_v1` + v128)
 #define CHIMERA_PACK_ENTRIES    {len(pack_entries)}U
@@ -1442,6 +1551,7 @@ static const chimera_pack_entry_t g_chimera_wasm_pack[CHIMERA_PACK_ENTRIES] = {{
     hdr += f"static const uint8_t g_wasm_vec_scalar_module[WASM_VEC_SCALAR_MOD_LEN] = {{\n{fmt_c_bytes(wasm_vsca)}\n}};\n\n"
     hdr += f"static const uint8_t g_wasm_vec_scalar_code[WASM_VEC_SCALAR_LEN] = {{\n{fmt_c_bytes(code_vsca)}\n}};\n\n"
     hdr += f"static const uint8_t g_wasm_vops_code[WASM_VOPS_CODE_LEN] = {{\n{fmt_c_bytes(code_vops)}\n}};\n\n"
+    hdr += f"static const uint8_t g_wasm_f32_dot_code[WASM_F32_DOT_CODE_LEN] = {{\n{fmt_c_bytes(code_f32)}\n}};\n\n"
     hdr += "#endif // WASM_PAYLOADS_H_\n"
 
     with open(os.path.join(SCRIPT_DIR, "wasm_payloads.h"), "w", encoding="utf-8") as f:

@@ -74,7 +74,7 @@ def detect_clk_mhz() -> float:
                 return round(cyc / us, 2)
         except ValueError:
             pass
-    return 12.50
+    return 10.00
 
 
 def chart1_coremark_dhrystone_4way() -> str:
@@ -83,8 +83,8 @@ def chart1_coremark_dhrystone_4way() -> str:
     w, h = 1040, 480
     out = svg_header(
         w, h,
-        "Chart 1: Standard CoreMark 1.0 & Dhrystone 2.2 — Multi-ISA & W1-MCU Performance",
-        f"Tang Console 138K GW5AST-138 @ {clk_mhz:.2f} MHz | AXI4 Hub + 32 KiB XIP$ + 2 KiB L0 + 64 KiB L2 + 1 GiB DDR3",
+        "Chart 1: Standard CoreMark 1.0 & Dhrystone 2.2 — Multi-ISA & W1.5-MCU v4.5",
+        f"Tang Console 138K GW5AST-138 @ {clk_mhz:.2f} MHz | AXI4 Hub + 32 KiB XIP$ + Hybrid 2+2 KiB L0/DTCM + 64 KiB L2 + 1 GiB DDR3",
     )
     eng_order = [
         ("native_w1_rv64imacb_o3", "W1 RV64IMACB (-O3)",   PALETTE["cyan"],      "W1-O3"),

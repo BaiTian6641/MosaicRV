@@ -6,6 +6,9 @@ rtl/mcu_core/mcu_amo_alu.sv
 rtl/mcu_core/mcu_muldiv_dsp.sv
 rtl/mcu_core/mcu_bsram_uoc.sv
 rtl/mcu_core/mcu_bpu.sv
+rtl/mcu_core/mcu_fp_lane.sv
+rtl/mcu_core/mcu_fp_divsqrt.sv
+rtl/mcu_core/mcu_fpr_rf.sv
 rtl/mcu_core/mcu_vpu_128.sv
 rtl/mcu_core/mcu_icache_32k.sv
 rtl/mcu_core/mcu_if_stage.sv

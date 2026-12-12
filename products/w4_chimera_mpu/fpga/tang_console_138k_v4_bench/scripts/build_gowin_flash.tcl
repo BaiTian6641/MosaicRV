@@ -154,7 +154,7 @@ foreach raw_line $manifest_lines {
     if {$rel eq "rtl/mem/tang_bram_bootrom.sv"} {
         # Replaced by direct 128x GW5A DPB BootROM generated above
         add_file -type verilog "$stage_dir/tang_bram_bootrom.sv"
-    } elseif {$rel eq "rtl/mem/tang_ddr3_subsys.sv" || $rel eq "rtl/mem/w4_tile_l0_data_gw5a.sv" || $rel eq "rtl/soc/tang_console_138k_soc_top.sv"} {
+    } elseif {$rel eq "rtl/mem/tang_ddr3_subsys.sv" || $rel eq "rtl/mem/w4_tile_l0_data_gw5a.sv" || $rel eq "rtl/mcu_core/mcu_fpr_rf.sv" || $rel eq "rtl/soc/tang_console_138k_soc_top.sv"} {
         add_file -type verilog [stage_sv "$demo_dir/$rel" $stage_dir $fw_hex $ddr_defs]
     } else {
         add_file -type verilog [stage_sv "$demo_dir/$rel" $stage_dir $fw_hex]
@@ -178,13 +178,13 @@ set_option -use_cpu_as_gpio 1
 set_option -use_done_as_gpio 0
 set_option -bit_compress 1
 set_option -output_base_name tang_console_138k_v4
-set_option -frequency 21
+set_option -frequency 10
 set_option -maxfan 200
 set_option -resource_sharing 1
 set_option -rw_check_on_ram 0
 set_option -replicate_resources 0
 set_option -timing_driven 1
-set_option -place_option 0
+set_option -place_option 4
 set_option -route_option 0
 set_option -route_maxfan 100
 set_option -correct_hold_violation 1

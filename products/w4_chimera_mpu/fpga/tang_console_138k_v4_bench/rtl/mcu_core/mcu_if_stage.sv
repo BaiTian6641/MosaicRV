@@ -46,6 +46,8 @@ module mcu_if_stage #(
     input  logic                    np_stall_id_i,
     input  logic                    np_ex_redir_i,
     input  logic [63:0]             np_ex_redir_tgt_i,
+    input  logic                    mstatus_fs_on_i,
+    input  logic                    frm_legal_i,
 
     // BPU Lookup Drive (IF1) & Prediction Return (IF2)
     output logic                    bpu_pred_en_o,
@@ -282,18 +284,26 @@ module mcu_if_stage #(
   wire [31:0] p1_stat_tgt32_c  = nif_pc1_c[31:0] + p1_stat_imm32_c;
   wire [63:0] p1_stat_tgt_c    = {32'd0, p1_stat_tgt32_c};
 
-  // Strict Pipe-0 & Pipe-1 Dual-Issue Eligibility + RAW/WAW Check
-  logic p0_dual_ok_c, p0_is_ctrl_c, p1_alu_ok_c;
+  // Strict Pipe-0 & Pipe-1 Dual-Issue Eligibility (Int ALU + Disaggregated Scalar FP!) + RAW/WAW Check
+  logic p0_dual_ok_c, p0_is_ctrl_c, p0_is_fp_c, p0_wr_fp_c;
+  logic p1_alu_ok_c, p1_fp_ok_c, p1_fp_has_r2_c, p1_fp_has_r3_c;
   always_comb begin : comb_w15_elig
     logic [2:0] f3_0, f3_1;
     logic [6:0] f7_0, f7_1;
-    f3_0 = nif_word32_c[14:12];
-    f7_0 = nif_word32_c[31:25];
-    f3_1 = nif_w1_c[14:12];
-    f7_1 = nif_w1_c[31:25];
+    logic       p0_rm_ok, p1_rm_ok, p0_fmt_sh, p1_fmt_sh;
+    f3_0      = nif_word32_c[14:12];
+    f7_0      = nif_word32_c[31:25];
+    f3_1      = nif_w1_c[14:12];
+    f7_1      = nif_w1_c[31:25];
+    p0_rm_ok  = (f3_0 < 3'd5) || ((f3_0 == 3'd7) && frm_legal_i);
+    p1_rm_ok  = (f3_1 < 3'd5) || ((f3_1 == 3'd7) && frm_legal_i);
+    p0_fmt_sh = (f7_0[1:0] == 2'b00) || (f7_0[1:0] == 2'b10);
+    p1_fmt_sh = (f7_1[1:0] == 2'b00) || (f7_1[1:0] == 2'b10);
 
     p0_dual_ok_c = 1'b0;
     p0_is_ctrl_c = 1'b0;
+    p0_is_fp_c   = 1'b0;
+    p0_wr_fp_c   = 1'b0;
     if (nif_is_rvc_c) begin
       unique case (nif_word32_c[1:0])
         2'b00: begin
@@ -335,12 +345,52 @@ module mcu_if_stage #(
         mosaic_pkg::OP_32:      p0_dual_ok_c = !((f7_0 == 7'h01) && f3_0[2]); // Exclude multi-cyc DIV/REM!
         mosaic_pkg::OP_JAL,
         mosaic_pkg::OP_JALR:    p0_is_ctrl_c = 1'b1;
-        default:                p0_dual_ok_c = 1'b0;
+        // Disaggregated Scalar FP (`RV64F + Zfh + Zfbfmin`) on Pipe-0 (pairs with Int ALU OR Pipe-1 FP!)
+        mosaic_pkg::OP_LOAD_FP: begin
+          p0_is_fp_c   = 1'b1;
+          p0_wr_fp_c   = 1'b1;
+          p0_dual_ok_c = mstatus_fs_on_i && ((f3_0 == 3'b010) || (f3_0 == 3'b001));
+        end
+        mosaic_pkg::OP_STORE_FP: begin
+          p0_is_fp_c   = 1'b1;
+          p0_dual_ok_c = mstatus_fs_on_i && ((f3_0 == 3'b010) || (f3_0 == 3'b001));
+        end
+        mosaic_pkg::OP_FMADD,
+        mosaic_pkg::OP_FMSUB,
+        mosaic_pkg::OP_FNMSUB,
+        mosaic_pkg::OP_FNMADD: begin
+          p0_is_fp_c   = 1'b1;
+          p0_wr_fp_c   = 1'b1;
+          p0_dual_ok_c = mstatus_fs_on_i && p0_fmt_sh && p0_rm_ok;
+        end
+        mosaic_pkg::OP_FP: begin
+          p0_is_fp_c = 1'b1;
+          p0_wr_fp_c = 1'b1;
+          if (mstatus_fs_on_i) begin
+            case (f7_0[6:2])
+              5'b00000, 5'b00001, 5'b00010, 5'b00011: p0_dual_ok_c = p0_fmt_sh && p0_rm_ok;
+              5'b01011: p0_dual_ok_c = p0_fmt_sh && p0_rm_ok && (nif_word32_c[24:20] == 5'd0);
+              5'b00100: p0_dual_ok_c = p0_fmt_sh && (f3_0 <= 3'd2);
+              5'b00101: p0_dual_ok_c = p0_fmt_sh && (f3_0 <= 3'd1);
+              5'b01000: p0_dual_ok_c = p0_rm_ok && (
+                                         ((f7_0[1:0] == 2'b00) && ((nif_word32_c[24:20] == 5'd2) || (nif_word32_c[24:20] == 5'd6))) ||
+                                         ((f7_0[1:0] == 2'b10) && (nif_word32_c[24:20] == 5'd0)) ||
+                                         ((f7_0[1:0] == 2'b10) && (nif_word32_c[24:20] == 5'd8)));
+              5'b11010: p0_dual_ok_c = p0_fmt_sh && p0_rm_ok && (nif_word32_c[24:20] <= 5'd3);
+              5'b11110: p0_dual_ok_c = p0_fmt_sh && (f3_0 == 3'd0) && (nif_word32_c[24:20] == 5'd0);
+              default:  p0_dual_ok_c = 1'b0;
+            endcase
+          end
+        end
+        default: p0_dual_ok_c = 1'b0;
       endcase
     end
 
-    // Pipe-1 Canonical Sidecar Eligibility (100% RV64I/C + Zba/Zbb/Zbs + Zicond via canonical `mosaic_alu`!)
-    p1_alu_ok_c = 1'b0;
+    // Pipe-1 Canonical Sidecar Eligibility (Int ALU OR Disaggregated Lane-1 Scalar FP!)
+    p1_alu_ok_c    = 1'b0;
+    p1_fp_ok_c     = 1'b0;
+    p1_fp_has_r2_c = 1'b0;
+    p1_fp_has_r3_c = 1'b0;
     if (nif_i1_rvc_c) begin
       unique case (nif_w1_c[1:0])
         2'b00: p1_alu_ok_c = (nif_w1_c[15:13] == 3'b000) && (nif_w1_c[12:5] != 8'd0);
@@ -406,29 +456,56 @@ module mcu_if_stage #(
             default:    p1_alu_ok_c = 1'b0;
           endcase
         end
+        // Disaggregated Scalar FP on Pipe-1 (`u_fp_lane1`, `2x FP32 FMA/cyc` & `FLW/Int + FP`!)
+        mosaic_pkg::OP_FMADD,
+        mosaic_pkg::OP_FMSUB,
+        mosaic_pkg::OP_FNMSUB,
+        mosaic_pkg::OP_FNMADD: begin
+          p1_fp_ok_c     = mstatus_fs_on_i && p1_fmt_sh && p1_rm_ok;
+          p1_fp_has_r2_c = 1'b1;
+          p1_fp_has_r3_c = 1'b1;
+        end
+        mosaic_pkg::OP_FP: begin
+          if (mstatus_fs_on_i && p1_fmt_sh) begin
+            case (f7_1[6:2])
+              5'b00000, 5'b00001, 5'b00010: begin p1_fp_ok_c = p1_rm_ok;     p1_fp_has_r2_c = 1'b1; end
+              5'b00100:                     begin p1_fp_ok_c = (f3_1 <= 3'd2); p1_fp_has_r2_c = 1'b1; end
+              5'b00101:                     begin p1_fp_ok_c = (f3_1 <= 3'd1); p1_fp_has_r2_c = 1'b1; end
+              default: ;
+            endcase
+          end
+        end
         default: p1_alu_ok_c = 1'b0;
       endcase
     end
   end
 
-  wire [4:0] p0_rd_c     = pre_extract_rd(nif_word32_c);
-  wire [4:0] p1_rd_c     = pre_extract_rd(nif_w1_c);
-  wire [9:0] p1_rs12_c   = pre_extract_rs1_rs2(nif_w1_c[24:0]);
-  wire       p1_has_r1_c = nif_i1_rvc_c || ((nif_w1_c[6:0] != 7'b0110111) && (nif_w1_c[6:0] != mosaic_pkg::OP_AUIPC));
-  wire       p1_has_r2_c = nif_i1_rvc_c
-                         ? !((nif_w1_c[1:0] == 2'b01) && (nif_w1_c[15:13] == 3'b100) && (nif_w1_c[11:10] != 2'b11))
-                         : ((nif_w1_c[6:0] == mosaic_pkg::OP_MUL_DIV) || (nif_w1_c[6:0] == mosaic_pkg::OP_32));
-  wire       pair_haz_c  = (p0_rd_c != 5'd0) &&
-                           ((p1_has_r1_c && (p1_rs12_c[4:0] == p0_rd_c)) ||
-                            (p1_has_r2_c && (p1_rs12_c[9:5] == p0_rd_c)) ||
-                            (p1_rd_c == p0_rd_c));
+  wire [4:0] p0_rd_c        = pre_extract_rd(nif_word32_c);
+  wire [4:0] p1_rd_c        = pre_extract_rd(nif_w1_c);
+  wire [9:0] p1_rs12_c      = pre_extract_rs1_rs2(nif_w1_c[24:0]);
+  wire       p1_has_r1_c    = nif_i1_rvc_c || ((nif_w1_c[6:0] != 7'b0110111) && (nif_w1_c[6:0] != mosaic_pkg::OP_AUIPC));
+  wire       p1_has_r2_c    = nif_i1_rvc_c
+                            ? !((nif_w1_c[1:0] == 2'b01) && (nif_w1_c[15:13] == 3'b100) && (nif_w1_c[11:10] != 2'b11))
+                            : ((nif_w1_c[6:0] == mosaic_pkg::OP_MUL_DIV) || (nif_w1_c[6:0] == mosaic_pkg::OP_32));
+  wire       int_pair_haz_c = !p0_is_fp_c && (p0_rd_c != 5'd0) &&
+                              ((p1_has_r1_c && (p1_rs12_c[4:0] == p0_rd_c)) ||
+                               (p1_has_r2_c && (p1_rs12_c[9:5] == p0_rd_c)) ||
+                               (p1_rd_c == p0_rd_c));
+  wire       fp_pair_haz_c  = p0_wr_fp_c &&
+                              ((nif_w1_c[19:15] == nif_word32_c[11:7]) ||
+                               (p1_fp_has_r2_c && (nif_w1_c[24:20] == nif_word32_c[11:7])) ||
+                               (p1_fp_has_r3_c && (nif_w1_c[31:27] == nif_word32_c[11:7])) ||
+                               (nif_w1_c[11:7] == nif_word32_c[11:7]));
 
   // Remove redundant `!stat_jmp_fire_c` from `nif_p1_valid_c` (p0_dual_ok_c is ALREADY 0 for JAL/C.J!)
   // and pre-mux pure-FF `nif_pc32_p{2,4,6,8}` + 3-bit `nif_cross8_c` (severs adder chain from ICache DO!)
   wire stat_jmp_fire_c   = if2_stat_jmp_c && is_npipe_pc32_hi(if2_stat_tgt32_c[31:14]);
   wire p1_j_ok_c         = p1_stat_j_c && !p0_is_ctrl_c && is_npipe_pc32_hi(p1_stat_tgt32_c[31:14]);
   wire nif_p1_valid_c    = nif_ready_c && nif_i1_avail_c && !bpu_raw_taken_c &&
-                           p0_dual_ok_c && ((p1_alu_ok_c && !pair_haz_c) || p1_j_ok_c);
+                           p0_dual_ok_c &&
+                           ((p1_alu_ok_c && !int_pair_haz_c) ||
+                            (p1_fp_ok_c  && !fp_pair_haz_c)  ||
+                            p1_j_ok_c);
   wire p1_j_fire_c       = nif_p1_valid_c && p1_j_ok_c;
 
   wire [31:0] nif_next_pc32_c = nif_p1_valid_c

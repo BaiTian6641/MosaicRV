@@ -622,6 +622,73 @@ done_wasm_load:;
 // ============================================================================
 // 3. VPU RED-TEAM AUDIT SELF-TEST (`vputest`: Fixes #1, #2, #3, #4!)
 // ============================================================================
+// Clean RV64IM IEEE-754 Soft-Float Reference (for honest -nostdlib Soft-Float vs HW Disaggregated FP benchmark)
+static uint32_t __attribute__((noinline)) soft_fmul32(uint32_t a, uint32_t b) {
+    uint32_t sa = a >> 31, sb = b >> 31, sr = sa ^ sb;
+    int32_t  ea = (int32_t)((a >> 23) & 0xFFU);
+    int32_t  eb = (int32_t)((b >> 23) & 0xFFU);
+    uint32_t ma = a & 0x7FFFFFU, mb = b & 0x7FFFFFU;
+    if (ea == 0 || eb == 0) return sr << 31;
+    uint64_t prod = (uint64_t)(ma | 0x800000U) * (uint64_t)(mb | 0x800000U);
+    int32_t  er = ea + eb - 127;
+    if (prod & (1ULL << 47)) { prod >>= 1; er++; }
+    uint32_t mant = (uint32_t)(prod >> 23);
+    uint32_t rem  = (uint32_t)(prod & 0x7FFFFFU);
+    if (rem > 0x400000U || (rem == 0x400000U && (mant & 1U))) {
+        mant++;
+        if (mant >= 0x1000000U) { mant >>= 1; er++; }
+    }
+    if (er <= 0) return sr << 31;
+    if (er >= 255) return (sr << 31) | 0x7F800000U;
+    return (sr << 31) | ((uint32_t)er << 23) | (mant & 0x7FFFFFU);
+}
+
+static uint32_t __attribute__((noinline)) soft_fadd32(uint32_t a, uint32_t b) {
+    uint32_t sa = a >> 31, sb = b >> 31;
+    int32_t  ea = (int32_t)((a >> 23) & 0xFFU);
+    int32_t  eb = (int32_t)((b >> 23) & 0xFFU);
+    uint32_t ma = (ea ? (a & 0x7FFFFFU) | 0x800000U : 0U);
+    uint32_t mb = (eb ? (b & 0x7FFFFFU) | 0x800000U : 0U);
+    if (ma == 0U) return b;
+    if (mb == 0U) return a;
+    if (ea < eb || (ea == eb && ma < mb)) {
+        uint32_t ts = sa; sa = sb; sb = ts;
+        int32_t  te = ea; ea = eb; eb = te;
+        uint32_t tm = ma; ma = mb; mb = tm;
+    }
+    int32_t diff = ea - eb;
+    uint64_t m1 = (uint64_t)ma << 3;
+    uint64_t m2 = (diff >= 32) ? 0ULL : (((uint64_t)mb << 3) >> diff);
+    uint32_t sticky = (diff > 0 && diff < 32) ? (((mb << 3) & ((1U << diff) - 1U)) != 0U) : (diff >= 32);
+    m2 |= sticky;
+    uint64_t sum = (sa == sb) ? (m1 + m2) : (m1 - m2);
+    if (sum == 0ULL) return 0U;
+    int32_t er = ea;
+    if (sum & (1ULL << 27)) {
+        uint64_t st = sum & 1ULL;
+        sum = (sum >> 1) | st;
+        er++;
+    } else {
+        while ((sum & (1ULL << 26)) == 0ULL && er > 1) { sum <<= 1; er--; }
+    }
+    uint32_t mant = (uint32_t)(sum >> 3);
+    uint32_t grs  = (uint32_t)(sum & 7U);
+    if (grs > 4U || (grs == 4U && (mant & 1U))) {
+        mant++;
+        if (mant >= 0x1000000U) { mant >>= 1; er++; }
+    }
+    return (sa << 31) | ((uint32_t)er << 23) | (mant & 0x7FFFFFU);
+}
+
+static uint32_t soft_i32_to_f32_pow2(int32_t v, int32_t exp_shift) {
+    if (v == 0) return 0U;
+    uint32_t s = (v < 0) ? 1U : 0U;
+    uint32_t m = (uint32_t)(v < 0 ? -v : v);
+    int32_t  e = 127 + 23 + exp_shift;
+    while ((m & 0x800000U) == 0U) { m <<= 1; e--; }
+    return (s << 31) | ((uint32_t)e << 23) | (m & 0x7FFFFFU);
+}
+
 int run_vpu_audit_selftest(int verbose) {
     static int32_t va[4] __attribute__((aligned(16))) = { 10, 20, 30, 40 };
     static int32_t vb[4] __attribute__((aligned(16))) = { 100, 200, 300, 400 };
@@ -630,9 +697,9 @@ int run_vpu_audit_selftest(int verbose) {
     static int32_t vmask_src[4] __attribute__((aligned(16))) = { 0x1111, 0x2222, 0x3333, 0x4444 };
     static int32_t vstart_out[4] __attribute__((aligned(16))) = { 0 };
 
-    // --- Fix #4a: Honest MISA (RV64IMACB = 0x8000_0000_0000_1107, V bit cleared!) ---
+    // --- Fix #4a: Honest MISA (RV64IMACBF = 0x8000_0000_0000_1127, F=1, B=1, V=0!) ---
     uint64_t misa = csr_read(misa);
-    int misa_ok = (misa == 0x8000000000001107ULL);
+    int misa_ok = (misa == 0x8000000000001127ULL);
 
     // --- Fix #1: vmerge.vvm & vmerge.vxm MUST write ALL lanes (v0 is selector ONLY!) ---
     uint64_t mask0101 = 0x5ULL; // bits 0 and 2 = 1; bits 1 and 3 = 0
@@ -886,8 +953,452 @@ int run_vpu_audit_selftest(int verbose) {
         }
     }
 
-    int all_ok = f1_ok && f2_ok && f3_ok && f4_ok && f5_ok && f6_ok;
+    // --- Fix #7: Full Architectural Scalar RV64F (IEEE-754 FMA/Div/Sqrt/Cvt/Cmp/Class/frm/fflags/FS/PowerGate) ---
+    uint64_t r_fma = 0, r_fmsub = 0, r_fnmsub = 0, r_fnmadd = 0;
+    uint64_t r_div_rne = 0, r_div_rtz = 0, r_sqrt2 = 0, r_div0 = 0, r_sqrtn = 0;
+    uint64_t ff_div0 = 0, ff_sqrtn = 0;
+    int64_t  cv_w_rne = 0, cv_w_rtz = 0;
+    uint64_t cv_s_w = 0, cmp_eq = 0, cmp_lt = 0, cmp_le = 0;
+    uint64_t r_fmin_z = 0, r_fmax_z = 0, r_sgnjx = 0, r_cls_m0 = 0, r_cls_qnan = 0;
+
+    uint64_t u_a = 0x3F800001ULL; // 1 + 2^-23
+    uint64_t u_b = 0x3F7FFFFEULL; // 1 - 2^-23
+    uint64_t u_c = 0xBF800000ULL; // -1.0
+    uint64_t u_1 = 0x3F800000ULL; // 1.0
+    uint64_t u_2 = 0x40000000ULL; // 2.0
+    uint64_t u_3 = 0x40400000ULL; // 3.0
+    uint64_t u_m1 = 0xBF800000ULL; // -1.0
+    uint64_t u_p0 = 0x00000000ULL; // +0.0
+    uint64_t u_m0 = 0x80000000ULL; // -0.0
+    uint64_t u_2p5 = 0x40200000ULL; // 2.5
+    uint64_t u_m3p9 = 0xC079999AULL; // -3.9
+    int64_t  i_m42 = -42;
+
+    __asm__ volatile(
+        "csrw 0x001, zero\n"
+        "csrw 0x002, zero\n"                           // frm = RNE (0)
+        // Single-rounding FMADD.S proof: (1+2^-23)*(1-2^-23) + (-1.0) == -2^-46 (0xA8800000)!
+        ".insn r 0x53, 0, 0x78, x1, %[ua], x0\n"       // fmv.w.x f1, ua
+        ".insn r 0x53, 0, 0x78, x2, %[ub], x0\n"       // fmv.w.x f2, ub
+        ".insn r 0x53, 0, 0x78, x3, %[uc], x0\n"       // fmv.w.x f3, uc
+        ".insn r4 0x43, 0, 0, x4, x1, x2, x3\n"        // fmadd.s f4, f1, f2, f3, rne
+        ".insn r 0x53, 0, 0x70, %[rfma], x4, x0\n"     // fmv.x.w r_fma, f4
+        // FMSUB / FNMSUB / FNMADD on 2*3 +/- 1
+        ".insn r 0x53, 0, 0x78, x1, %[u2], x0\n"       // f1 = 2.0
+        ".insn r 0x53, 0, 0x78, x2, %[u3], x0\n"       // f2 = 3.0
+        ".insn r 0x53, 0, 0x78, x3, %[u1], x0\n"       // f3 = 1.0
+        ".insn r4 0x47, 0, 0, x4, x1, x2, x3\n"        // fmsub.s  f4 = 2*3 - 1 = 5.0 (0x40A00000)
+        ".insn r4 0x4B, 0, 0, x5, x1, x2, x3\n"        // fnmsub.s f5 = -(2*3) + 1 = -5.0 (0xC0A00000)
+        ".insn r4 0x4F, 0, 0, x6, x1, x2, x3\n"        // fnmadd.s f6 = -(2*3) - 1 = -7.0 (0xC0E00000)
+        ".insn r 0x53, 0, 0x70, %[rfms], x4, x0\n"
+        ".insn r 0x53, 0, 0x70, %[rfnms], x5, x0\n"
+        ".insn r 0x53, 0, 0x70, %[rfnma], x6, x0\n"
+        // FDIV.S (RNE vs RTZ) & FSQRT.S
+        ".insn r 0x53, 0, 0x0C, x7, x3, x2\n"          // fdiv.s f7, f3(1.0), f2(3.0), rne -> 0x3EAAAAAB
+        ".insn r 0x53, 1, 0x0C, x8, x3, x2\n"          // fdiv.s f8, f3(1.0), f2(3.0), rtz -> 0x3EAAAAAA
+        ".insn r 0x53, 0, 0x2C, x9, x1, x0\n"          // fsqrt.s f9, f1(2.0), rne -> 0x3FB504F3
+        ".insn r 0x53, 0, 0x70, %[drne], x7, x0\n"
+        ".insn r 0x53, 0, 0x70, %[drtz], x8, x0\n"
+        ".insn r 0x53, 0, 0x70, %[sq2],  x9, x0\n"
+        : [rfma]"=&r"(r_fma), [rfms]"=&r"(r_fmsub), [rfnms]"=&r"(r_fnmsub), [rfnma]"=&r"(r_fnmadd),
+          [drne]"=&r"(r_div_rne), [drtz]"=&r"(r_div_rtz), [sq2]"=&r"(r_sqrt2)
+        : [ua]"r"(u_a), [ub]"r"(u_b), [uc]"r"(u_c), [u1]"r"(u_1), [u2]"r"(u_2), [u3]"r"(u_3)
+        : "memory");
+
+    __asm__ volatile(
+        // DZ & NV exception flags on FDIV/FSQRT
+        "csrw 0x001, zero\n"
+        ".insn r 0x53, 0, 0x78, x1, %[u1], x0\n"
+        ".insn r 0x53, 0, 0x78, x2, %[up0], x0\n"
+        ".insn r 0x53, 0, 0x0C, x3, x1, x2\n"          // 1.0 / +0.0 -> +inf, DZ=0x08
+        "csrr %[ffd], 0x001\n"
+        ".insn r 0x53, 0, 0x70, %[rd0], x3, x0\n"
+        "csrw 0x001, zero\n"
+        ".insn r 0x53, 0, 0x78, x4, %[um1], x0\n"
+        ".insn r 0x53, 0, 0x2C, x5, x4, x0\n"          // sqrt(-1.0) -> qNaN, NV=0x10
+        "csrr %[ffs], 0x001\n"
+        ".insn r 0x53, 0, 0x70, %[rsqn], x5, x0\n"
+        ".insn r 0x53, 1, 0x70, %[cqnan], x5, x0\n"    // fclass.s qNaN -> 1<<9 (0x200)
+        // FCVT, FCMP, FMIN/FMAX (-0 vs +0), FSGNJX, FCLASS
+        ".insn r 0x53, 0, 0x78, x6, %[u2p5], x0\n"
+        ".insn r 0x53, 0, 0x60, %[cw_rne], x6, x0\n"   // fcvt.w.s rne 2.5 -> 2
+        ".insn r 0x53, 0, 0x78, x7, %[um3p9], x0\n"
+        ".insn r 0x53, 1, 0x60, %[cw_rtz], x7, x0\n"   // fcvt.w.s rtz -3.9 -> -3
+        ".insn r 0x53, 0, 0x68, x8, %[im42], x0\n"     // fcvt.s.w -42 -> 0xC2280000
+        ".insn r 0x53, 0, 0x70, %[cs_w], x8, x0\n"
+        ".insn r 0x53, 0, 0x78, x9, %[um0], x0\n"      // -0.0
+        ".insn r 0x53, 2, 0x50, %[ceq], x2, x9\n"      // feq.s(+0.0, -0.0) == 1
+        ".insn r 0x53, 1, 0x50, %[clt], x4, x1\n"      // flt.s(-1.0, +1.0) == 1
+        ".insn r 0x53, 0, 0x50, %[cle], x1, x4\n"      // fle.s(+1.0, -1.0) == 0
+        ".insn r 0x53, 0, 0x14, x10, x2, x9\n"         // fmin.s(+0.0, -0.0) -> -0.0 (0x80000000)
+        ".insn r 0x53, 1, 0x14, x11, x9, x2\n"         // fmax.s(-0.0, +0.0) -> +0.0 (0x00000000)
+        ".insn r 0x53, 2, 0x10, x12, x1, x4\n"         // fsgnjx.s(+1.0, -1.0) -> -1.0 (0xBF800000)
+        ".insn r 0x53, 0, 0x70, %[rmin], x10, x0\n"
+        ".insn r 0x53, 0, 0x70, %[rmax], x11, x0\n"
+        ".insn r 0x53, 0, 0x70, %[rsgx], x12, x0\n"
+        ".insn r 0x53, 1, 0x70, %[cm0],  x9, x0\n"     // fclass.s(-0.0) -> 1<<3 (0x008)
+        "csrw 0x001, zero\n"
+        : [ffd]"=&r"(ff_div0), [rd0]"=&r"(r_div0), [ffs]"=&r"(ff_sqrtn), [rsqn]"=&r"(r_sqrtn),
+          [cqnan]"=&r"(r_cls_qnan), [cw_rne]"=&r"(cv_w_rne), [cw_rtz]"=&r"(cv_w_rtz),
+          [cs_w]"=&r"(cv_s_w), [ceq]"=&r"(cmp_eq), [clt]"=&r"(cmp_lt), [cle]"=&r"(cmp_le),
+          [rmin]"=&r"(r_fmin_z), [rmax]"=&r"(r_fmax_z), [rsgx]"=&r"(r_sgnjx), [cm0]"=&r"(r_cls_m0)
+        : [u1]"r"(u_1), [up0]"r"(u_p0), [um1]"r"(u_m1), [u2p5]"r"(u_2p5),
+          [um3p9]"r"(u_m3p9), [im42]"r"(i_m42), [um0]"r"(u_m0)
+        : "memory");
+
+    // Shared Vector vfdiv.vv / vfsqrt.v & RVV .vf reading architectural FPR f1!
+    static uint32_t vdn[4] __attribute__((aligned(16))) = { 0x3F800000U, 0x40400000U, 0x41200000U, 0x40E00000U }; // {1,3,10,7}
+    static uint32_t vdd[4] __attribute__((aligned(16))) = { 0x40400000U, 0x40000000U, 0x40800000U, 0x40000000U }; // {3,2,4,2}
+    static uint32_t vsq_in[4] __attribute__((aligned(16))) = { 0x3F800000U, 0x40000000U, 0x41100000U, 0x41800000U }; // {1,2,9,16}
+    static uint32_t vdiv_o[4] __attribute__((aligned(16))) = { 0 };
+    static uint32_t vsq_o[4]  __attribute__((aligned(16))) = { 0 };
+    static uint32_t vvf_o[4]  __attribute__((aligned(16))) = { 0 };
+    __asm__ volatile(
+        ".insn i 0x57, 7, zero, %[vl4], 0x010\n"       // vsetvli zero, 4, e32, m1
+        ".insn r 0x07, 6, 0x01, x1, %[vdn], x0\n"
+        ".insn r 0x07, 6, 0x01, x2, %[vdd], x0\n"
+        ".insn r 0x57, 1, 0x41, x3, x2, x1\n"          // vfdiv.vv v3, v1, v2 (vs2=v1, vs1=v2 -> v1/v2!)
+        ".insn r 0x27, 6, 0x01, x3, %[vdo], x0\n"
+        ".insn r 0x07, 6, 0x01, x4, %[vsqi], x0\n"
+        ".insn r 0x57, 1, 0x27, x5, x0, x4\n"          // vfsqrt.v v5, v4
+        ".insn r 0x27, 6, 0x01, x5, %[vsqo], x0\n"
+        ".insn r 0x53, 0, 0x78, x1, %[u2], x0\n"       // f1 = 2.0f
+        ".insn r 0x57, 5, 0x01, x6, x1, x4\n"          // vfadd.vf v6, v4, f1 -> {3,4,11,18}
+        ".insn r 0x27, 6, 0x01, x6, %[vvfo], x0\n"
+        "csrw 0x001, zero\n"
+        :: [vl4]"r"(4ULL), [vdn]"r"(vdn), [vdd]"r"(vdd), [vdo]"r"(vdiv_o),
+           [vsqi]"r"(vsq_in), [vsqo]"r"(vsq_o), [u2]"r"(u_2), [vvfo]"r"(vvf_o)
+        : "memory");
+    int vds_ok = (vdiv_o[0] == 0x3EAAAAABU && vdiv_o[1] == 0x3FC00000U &&
+                  vdiv_o[2] == 0x40200000U && vdiv_o[3] == 0x40600000U) &&
+                 (vsq_o[0]  == 0x3F800000U && vsq_o[1]  == 0x3FB504F3U &&
+                  vsq_o[2]  == 0x40400000U && vsq_o[3]  == 0x40800000U) &&
+                 (vvf_o[0]  == 0x40400000U && vvf_o[1]  == 0x40800000U &&
+                  vvf_o[2]  == 0x41300000U && vvf_o[3]  == 0x41900000U);
+
+    // mstatus.FS==Off & VS==Off -> vpu_fp_clken==0 + mcause=2 trap + FS Initial->Dirty (SD=1) proof!
+    uint64_t pwr_off_vpu = 99ULL, pwr_on_vpu = 0ULL, ms_dirty = 0ULL;
+    uint32_t fs_trap1 = 0U, fs_trap2 = 0U;
+    {
+        uint64_t ms_save;
+        __asm__ volatile("csrrci %0, mstatus, 8" : "=r"(ms_save));
+        uint64_t mask_fsvs = 0x6600ULL;
+        uint64_t init_fsvs = 0x2200ULL;
+        __asm__ volatile("csrc mstatus, %0; nop; nop; nop" :: "r"(mask_fsvs) : "memory");
+        pwr_off_vpu = (csr_read(0x7DF) >> 1) & 1ULL;
+
+        g_rtos.illegal_trap_caught = 0U;
+        g_rtos.expect_illegal_trap = 1U;
+        __asm__ volatile(".insn r 0x53, 0, 0x00, x1, x1, x1" ::: "memory"); // FADD.S with FS=0 -> trap!
+        fs_trap1 = g_rtos.illegal_trap_caught;
+
+        g_rtos.illegal_trap_caught = 0U;
+        g_rtos.expect_illegal_trap = 1U;
+        uint64_t dummy_ff = 0;
+        __asm__ volatile("csrr %0, 0x001" : "=r"(dummy_ff) :: "memory");   // fflags CSR with FS=0 -> trap!
+        (void)dummy_ff;
+        fs_trap2 = g_rtos.illegal_trap_caught;
+
+        __asm__ volatile(
+            "csrs mstatus, %[init]\n"                  // restore FS=Initial(01), VS=Initial(01)
+            "nop; nop\n"
+            "csrr %[pon], 0x7DF\n"
+            ".insn r 0x53, 0, 0x78, x1, %[u1], x0\n"   // fmv.w.x f1, 1.0 -> sets FS=Dirty(11) & SD[63]=1!
+            "nop; nop; nop; nop\n"
+            "csrr %[msd], mstatus\n"
+            : [pon]"=&r"(pwr_on_vpu), [msd]"=&r"(ms_dirty)
+            : [init]"r"(init_fsvs), [u1]"r"(u_1)
+            : "memory");
+        pwr_on_vpu = (pwr_on_vpu >> 1) & 1ULL;
+        if (ms_save & 8ULL) __asm__ volatile("csrsi mstatus, 8");
+    }
+    int fs_pg_ok = (pwr_off_vpu == 0ULL) && (pwr_on_vpu == 1ULL) &&
+                   (fs_trap1 == 1U) && (fs_trap2 == 1U) &&
+                   (((ms_dirty >> 13) & 3ULL) == 3ULL) && ((ms_dirty >> 63) == 1ULL);
+
+    int f7_ok = ((uint32_t)r_fma == 0xA8800000U) &&
+                ((uint32_t)r_fmsub == 0x40A00000U) &&
+                ((uint32_t)r_fnmsub == 0xC0A00000U) &&
+                ((uint32_t)r_fnmadd == 0xC0E00000U) &&
+                ((uint32_t)r_div_rne == 0x3EAAAAABU) &&
+                ((uint32_t)r_div_rtz == 0x3EAAAAAAU) &&
+                ((uint32_t)r_sqrt2 == 0x3FB504F3U) &&
+                ((uint32_t)r_div0 == 0x7F800000U) && (ff_div0 == 0x08ULL) &&
+                ((uint32_t)r_sqrtn == 0x7FC00000U) && (ff_sqrtn == 0x10ULL) &&
+                (cv_w_rne == 2) && (cv_w_rtz == -3) && ((uint32_t)cv_s_w == 0xC2280000U) &&
+                (cmp_eq == 1ULL) && (cmp_lt == 1ULL) && (cmp_le == 0ULL) &&
+                ((uint32_t)r_fmin_z == 0x80000000U) && ((uint32_t)r_fmax_z == 0x00000000U) &&
+                ((uint32_t)r_sgnjx == 0xBF800000U) &&
+                (r_cls_m0 == 0x008ULL) && (r_cls_qnan == 0x200ULL) &&
+                vds_ok && fs_pg_ok;
+
+    // --- Fix #8: Scalar Zfh (FP16) + Zfbfmin (BF16) + Exact RISC-V NaN-Boxing Check ---
+    static uint16_t zfh_mem[4] __attribute__((aligned(8))) = { 0x3C00U, 0x4200U, 0x4000U, 0U }; // 1.0h, 3.0h, 2.0h
+    static uint32_t unbox_bad_w __attribute__((aligned(4))) = 0x12343C00U; // Upper 16b != 0xFFFF!
+    uint64_t h_div_r = 0, h_sq2_r = 0, h_fma_r = 0, h_unbox_add = 0, h_mvx_raw = 0, ff_unbox = 0;
+    uint64_t bf_from_s = 0, s_from_bf = 0, s_from_h = 0;
+    __asm__ volatile(
+        "csrw 0x001, zero\n"
+        ".insn i 0x07, 1, x1, 0(%[zm])\n"              // flh f1, 0(zm) = 1.0h (boxed 0xFFFF3C00)
+        ".insn i 0x07, 1, x2, 2(%[zm])\n"              // flh f2, 2(zm) = 3.0h
+        ".insn i 0x07, 1, x3, 4(%[zm])\n"              // flh f3, 4(zm) = 2.0h
+        ".insn r 0x53, 0, 0x0E, x4, x1, x2\n"          // fdiv.h  f4 = 1.0h / 3.0h = 0x3555
+        ".insn r 0x53, 0, 0x2E, x5, x3, x0\n"          // fsqrt.h f5 = sqrt(2.0h)  = 0x3DA8
+        ".insn r4 0x43, 0, 2, x6, x2, x3, x1\n"        // fmadd.h f6 = 3.0h*2.0h + 1.0h = 7.0h (0x4700)
+        ".insn s 0x27, 1, x6, 6(%[zm])\n"              // fsh f6, 6(zm)
+        ".insn r 0x53, 0, 0x72, %[hdiv], x4, x0\n"     // fmv.x.h
+        ".insn r 0x53, 0, 0x72, %[hsq2], x5, x0\n"
+        ".insn r 0x53, 0, 0x72, %[hfma], x6, x0\n"
+        ".insn r 0x53, 0, 0x20, x7, x6, x2\n"          // fcvt.s.h f7, f6(7.0h) -> 7.0f (0x40E00000)
+        ".insn r 0x53, 0, 0x70, %[sfh], x7, x0\n"
+        // Zfbfmin: 1/3 (0x3EAAAAAB) -> BF16 (0x3EAB) -> FP32 (0x3EAB0000)
+        ".insn r 0x53, 0, 0x78, x8, %[u13], x0\n"      // f8 = 0x3EAAAAAB
+        ".insn r 0x53, 0, 0x22, x9, x8, x8\n"          // fcvt.bf16.s f9, f8 -> 0xFFFF3EAB
+        ".insn r 0x53, 0, 0x72, %[bfs], x9, x0\n"      // fmv.x.h -> 0x3EAB
+        ".insn r 0x53, 0, 0x20, x10, x9, x6\n"         // fcvt.s.bf16 f10, f9 -> 0x3EAB0000
+        ".insn r 0x53, 0, 0x70, %[sbf], x10, x0\n"
+        // Strict RISC-V NaN-Unboxing Check!
+        "csrw 0x001, zero\n"
+        ".insn i 0x07, 2, x11, 0(%[ubw])\n"            // flw f11, 0x12343C00 (NOT NaN-boxed for H!)
+        ".insn r 0x53, 0, 0x02, x12, x11, x1\n"        // fadd.h f12, f11, f1 -> MUST produce 0x7E00, NV=0!
+        "csrr %[ffu], 0x001\n"
+        ".insn r 0x53, 0, 0x72, %[huadd], x12, x0\n"
+        ".insn r 0x53, 0, 0x72, %[hmvr],  x11, x0\n"   // fmv.x.h MUST NOT unbox -> raw 0x3C00!
+        "csrw 0x001, zero\n"
+        : [hdiv]"=&r"(h_div_r), [hsq2]"=&r"(h_sq2_r), [hfma]"=&r"(h_fma_r),
+          [sfh]"=&r"(s_from_h), [bfs]"=&r"(bf_from_s), [sbf]"=&r"(s_from_bf),
+          [ffu]"=&r"(ff_unbox), [huadd]"=&r"(h_unbox_add), [hmvr]"=&r"(h_mvx_raw)
+        : [zm]"r"(zfh_mem), [u13]"r"(0x3EAAAAABULL), [ubw]"r"(&unbox_bad_w)
+        : "memory");
+    int f8_ok = ((uint16_t)h_div_r == 0x3555U) && ((uint16_t)h_sq2_r == 0x3DA8U) &&
+                ((uint16_t)h_fma_r == 0x4700U) && (zfh_mem[3] == 0x4700U) &&
+                ((uint32_t)s_from_h == 0x40E00000U) &&
+                ((uint16_t)bf_from_s == 0x3EABU) && ((uint32_t)s_from_bf == 0x3EAB0000U) &&
+                ((uint16_t)h_unbox_add == 0x7E00U) && (ff_unbox == 0ULL) &&
+                ((uint16_t)h_mvx_raw == 0x3C00U);
+
+    // --- Fix #9: Live Cycle-Measured Disaggregated Dual-Lane Scalar FP + Non-Blocking Div + Scalar<->Vec Switch ---
+    uint64_t cyc_dep = 0, cyc_dual2 = 0, cyc_nb_div = 0;
+    uint64_t d2_before = 0, d2_after = 0;
+    uint64_t r_dep0 = 0, r_ind0 = 0, r_ind7 = 0, r_nb_div = 0, r_nb_fma = 0;
+    static uint32_t mix_buf[8] __attribute__((aligned(16))) = {
+        0x3F800000U, 0x40000000U, 0x40400000U, 0x40800000U,
+        0x3F000000U, 0x3FC00000U, 0x40200000U, 0x40600000U
+    };
+    {
+        uint64_t ms_s;
+        __asm__ volatile("csrrci %0, mstatus, 8" : "=r"(ms_s));
+        // 2-pass loop: Pass 0 warms 32 KiB L1 I-Cache from SPI Flash XIP; Pass 1 measures pure hot-pipeline latency!
+        for (int pass = 0; pass < 2; ++pass) {
+            uint64_t t0 = 0, t1 = 0;
+            d2_before = csr_read(0x7E1);
+
+            // 9a. 32x Dependent FMADD.S (serialized on 1 lane: ~96-110 cyc hot)
+            __asm__ volatile(
+                ".insn r 0x53, 0, 0x78, x1, %[u1], x0\n"
+                ".insn r 0x53, 0, 0x78, x2, %[u1], x0\n"
+                ".insn r 0x53, 0, 0x78, x0, %[u0], x0\n"
+                "csrr %[t0], mcycle\n"
+                ".rept 32\n"
+                ".insn r4 0x43, 0, 0, x0, x1, x2, x0\n"
+                ".endr\n"
+                ".insn r 0x53, 0, 0x70, %[rd0], x0, x0\n"
+                "csrr %[t1], mcycle\n"
+                : [t0]"=&r"(t0), [t1]"=&r"(t1), [rd0]"=&r"(r_dep0)
+                : [u1]"r"(u_1), [u0]"r"(u_p0)
+                : "memory");
+            cyc_dep = t1 - t0;
+
+            // 9b. 32x Independent FMADD.S across f8..f15 (Dual-Lane Disaggregated Pipe-0 Lane 0 + Pipe-1 Lane 1: ~20-26 cyc hot!)
+            __asm__ volatile(
+                ".insn r 0x53, 0, 0x78, x1, %[u1], x0\n"
+                ".insn r 0x53, 0, 0x78, x2, %[u1], x0\n"
+                ".insn r 0x53, 0, 0x78, x8,  %[u0], x0\n"
+                ".insn r 0x53, 0, 0x78, x9,  %[u0], x0\n"
+                ".insn r 0x53, 0, 0x78, x10, %[u0], x0\n"
+                ".insn r 0x53, 0, 0x78, x11, %[u0], x0\n"
+                ".insn r 0x53, 0, 0x78, x12, %[u0], x0\n"
+                ".insn r 0x53, 0, 0x78, x13, %[u0], x0\n"
+                ".insn r 0x53, 0, 0x78, x14, %[u0], x0\n"
+                ".insn r 0x53, 0, 0x78, x15, %[u0], x0\n"
+                "csrr %[t0], mcycle\n"
+                ".rept 4\n"
+                ".insn r4 0x43, 0, 0, x8,  x1, x2, x8\n"
+                ".insn r4 0x43, 0, 0, x9,  x1, x2, x9\n"
+                ".insn r4 0x43, 0, 0, x10, x1, x2, x10\n"
+                ".insn r4 0x43, 0, 0, x11, x1, x2, x11\n"
+                ".insn r4 0x43, 0, 0, x12, x1, x2, x12\n"
+                ".insn r4 0x43, 0, 0, x13, x1, x2, x13\n"
+                ".insn r4 0x43, 0, 0, x14, x1, x2, x14\n"
+                ".insn r4 0x43, 0, 0, x15, x1, x2, x15\n"
+                ".endr\n"
+                ".insn r 0x53, 0, 0x70, %[ri0], x8, x0\n"
+                ".insn r 0x53, 0, 0x70, %[ri7], x15, x0\n"
+                "csrr %[t1], mcycle\n"
+                : [t0]"=&r"(t0), [t1]"=&r"(t1), [ri0]"=&r"(r_ind0), [ri7]"=&r"(r_ind7)
+                : [u1]"r"(u_1), [u0]"r"(u_p0)
+                : "memory");
+            cyc_dual2 = t1 - t0;
+
+            // 9c. FLW + FMADD.S Mixed Dual-Issue Overlap + Non-Blocking FDIV.S Overlap!
+            __asm__ volatile(
+                ".insn i 0x07, 2, x16, 0(%[mb])\n"
+                ".insn r4 0x43, 0, 0, x8,  x1, x2, x8\n"
+                ".insn i 0x07, 2, x17, 4(%[mb])\n"
+                ".insn r4 0x43, 0, 0, x9,  x1, x2, x9\n"
+                ".insn i 0x07, 2, x18, 8(%[mb])\n"
+                ".insn r4 0x43, 0, 0, x10, x1, x2, x10\n"
+                ".insn i 0x07, 2, x19, 12(%[mb])\n"
+                ".insn r4 0x43, 0, 0, x11, x1, x2, x11\n"
+                ".insn i 0x07, 2, x20, 16(%[mb])\n"
+                ".insn r4 0x43, 0, 0, x12, x1, x2, x12\n"
+                ".insn i 0x07, 2, x21, 20(%[mb])\n"
+                ".insn r4 0x43, 0, 0, x13, x1, x2, x13\n"
+                // Non-blocking FDIV.S (f22 = 1.0/3.0) overlapped with 8 independent FMADD.S!
+                ".insn r 0x53, 0, 0x78, x2, %[u3], x0\n"
+                "csrr %[t0], mcycle\n"
+                ".insn r 0x53, 0, 0x0C, x22, x1, x2\n"
+                ".insn r4 0x43, 0, 0, x8,  x1, x1, x8\n"
+                ".insn r4 0x43, 0, 0, x9,  x1, x1, x9\n"
+                ".insn r4 0x43, 0, 0, x10, x1, x1, x10\n"
+                ".insn r4 0x43, 0, 0, x11, x1, x1, x11\n"
+                ".insn r4 0x43, 0, 0, x12, x1, x1, x12\n"
+                ".insn r4 0x43, 0, 0, x13, x1, x1, x13\n"
+                ".insn r4 0x43, 0, 0, x14, x1, x1, x14\n"
+                ".insn r4 0x43, 0, 0, x15, x1, x1, x15\n"
+                ".insn r 0x53, 0, 0x70, %[rnbd], x22, x0\n"
+                ".insn r 0x53, 0, 0x70, %[rnbf], x8,  x0\n"
+                "csrr %[t1], mcycle\n"
+                : [t0]"=&r"(t0), [t1]"=&r"(t1), [rnbd]"=&r"(r_nb_div), [rnbf]"=&r"(r_nb_fma)
+                : [mb]"r"(mix_buf), [u3]"r"(u_3)
+                : "memory");
+            cyc_nb_div = t1 - t0;
+            d2_after = csr_read(0x7E1);
+        }
+        if (ms_s & 8ULL) __asm__ volatile("csrsi mstatus, 8");
+    }
+    uint64_t delta_dual2 = (d2_after >> 32) - (d2_before >> 32);
+    uint64_t delta_dmix  = (d2_after & 0xFFFFFFFFULL) - (d2_before & 0xFFFFFFFFULL);
+
+    // 9d. Seamless Scalar <-> Vector Lockstep Switch (Zero FPR/VRF clobber!)
+    static uint32_t sw_vout[4] __attribute__((aligned(16))) = { 0 };
+    uint64_t sw_fpr0 = 0, sw_fpr1 = 0;
+    __asm__ volatile(
+        ".insn i 0x57, 7, zero, %[vl4], 0x010\n"
+        ".insn r 0x07, 6, 0x01, x1, %[fa], x0\n"       // v1 = fa
+        ".insn r 0x07, 6, 0x01, x2, %[fb], x0\n"       // v2 = fb
+        ".insn r 0x07, 6, 0x01, x3, %[fc], x0\n"       // v3 = fc
+        ".insn r 0x53, 0, 0x78, x1, %[u2], x0\n"       // f1 = 2.0f
+        ".insn r 0x53, 0, 0x78, x2, %[u3], x0\n"       // f2 = 3.0f
+        ".insn r 0x53, 0, 0x78, x3, %[u1], x0\n"       // f3 = 1.0f
+        ".insn r4 0x43, 0, 0, x3, x1, x2, x3\n"        // Scalar FMADD.S f3 = 2*3+1 = 7.0f (0x40E00000)
+        ".insn r 0x57, 1, 0x59, x3, x1, x2\n"          // Vector vfmacc.vv v3, v1, v2 (drains scalar -> lockstep!)
+        ".insn r4 0x43, 0, 0, x3, x1, x2, x3\n"        // Scalar FMADD.S f3 = 2*3+7 = 13.0f (0x41500000)
+        ".insn r 0x27, 6, 0x01, x3, %[vout], x0\n"     // Store v3 (MUST match f_fma bit-exact!)
+        ".insn r 0x53, 0, 0x70, %[sf0], x1, x0\n"      // f1 MUST still be 2.0f!
+        ".insn r 0x53, 0, 0x70, %[sf1], x3, x0\n"      // f3 MUST be 13.0f!
+        "csrw 0x001, zero\n"
+        : [sf0]"=&r"(sw_fpr0), [sf1]"=&r"(sw_fpr1)
+        : [vl4]"r"(4ULL), [fa]"r"(fa), [fb]"r"(fb), [fc]"r"(fc), [vout]"r"(sw_vout),
+          [u1]"r"(u_1), [u2]"r"(u_2), [u3]"r"(u_3)
+        : "memory");
+    int sw_ok = ((uint32_t)sw_fpr0 == 0x40000000U) && ((uint32_t)sw_fpr1 == 0x41500000U) &&
+                (sw_vout[0] == 0x40800000U && sw_vout[1] == 0x3F800000U &&
+                 sw_vout[2] == 0xA8800000U && sw_vout[3] == 0x3FC00001U);
+    int f9_ok = ((uint32_t)r_dep0 == 0x42000000U) && // 32.0f
+                ((uint32_t)r_ind0 == 0x40800000U) && ((uint32_t)r_ind7 == 0x40800000U) && // 4.0f
+                ((uint32_t)r_nb_div == 0x3EAAAAABU) && ((uint32_t)r_nb_fma == 0x40C00000U) && // 6.0f
+                (cyc_dep > (cyc_dual2 * 2ULL)) && (delta_dual2 >= 12ULL) && (delta_dmix >= 4ULL) &&
+                sw_ok;
+
+    // --- Fix #10: Real W3C Wasm f32 Hardware FP32 Kernel (`V8_EXACT`) + 64-Tap FP32 TinyML/DSP FIR Benchmark ---
+    uint64_t wasm_f32_ret = 0ULL, wasm_f32_cyc = 0ULL, wasm_f32_cause = 0ULL;
+    {
+        uint32_t n_arg[1] = { 16U };
+        wasm_f32_cause = chimera_run_wasm_func(DDR_WASM_SLOT_F32, 0U, 1U, n_arg,
+                                               WASM_RENDER_WDT, &wasm_f32_ret, &wasm_f32_cyc);
+    }
+    int f10_wasm_ok = (wasm_f32_cause == EXC_CHIM_GUEST_RET) &&
+                      ((uint32_t)wasm_f32_ret == V8_GOLDEN_F32_DOT_BITS);
+
+    // Live 64-Tap FP32 FIR Dot-Product (16 rounds x 64 MACs = 1024 MACs = 2048 FLOPs) in L0-cached DDR3!
+    uint32_t *fir_x = (uint32_t *)(uintptr_t)(DDR_CACHEBENCH_BASE + 0x0000ULL);
+    uint32_t *fir_w = (uint32_t *)(uintptr_t)(DDR_CACHEBENCH_BASE + 0x0100ULL);
+    for (int i = 0; i < 64; ++i) {
+        fir_x[i] = soft_i32_to_f32_pow2((i % 16) - 7, -2); // * 0.25
+        fir_w[i] = soft_i32_to_f32_pow2((i % 13) - 6, -3); // * 0.125
+    }
+    // Warm-up 1 round of soft-float FIR (apples-to-apples hot L1 I$/L0!)
+    volatile const uint32_t *vx = fir_x;
+    volatile const uint32_t *vw = fir_w;
+    uint32_t s_warm_u = 0U;
+    for (int i = 0; i < 64; ++i) s_warm_u = soft_fadd32(s_warm_u, soft_fmul32(vx[i], vw[i]));
+    uint64_t c_soft0 = csr_read(mcycle);
+    uint32_t s_acc_u = 0U;
+    for (int r = 0; r < 16; ++r) {
+        for (int i = 0; i < 64; ++i) {
+            s_acc_u = soft_fadd32(s_acc_u, soft_fmul32(vx[i], vw[i]));
+        }
+    }
+    uint64_t fir_soft_cyc = csr_read(mcycle) - c_soft0;
+    if (s_warm_u == 0x12345678U) con_putc('!');
+    struct { uint32_t u; } u_soft = { s_acc_u };
+
+    uint64_t fir_hw_cyc = 0ULL, fir_hw_bits = 0ULL;
+    {
+        uint64_t ms_f;
+        __asm__ volatile("csrrci %0, mstatus, 8" : "=r"(ms_f));
+        // 2-pass loop: Pass 0 warms L1 I$ + 2-way L0; Pass 1 measures hot Disaggregated Dual-Lane FLW+FMADD.S!
+        for (int pass = 0; pass < 2; ++pass) {
+            uint64_t t0 = csr_read(mcycle);
+            __asm__ volatile(
+                ".insn r 0x53, 0, 0x78, x0, zero, x0\n"    // f0 = 0.0
+                ".insn r 0x53, 0, 0x78, x1, zero, x0\n"    // f1 = 0.0
+                ".insn r 0x53, 0, 0x78, x2, zero, x0\n"    // f2 = 0.0
+                ".insn r 0x53, 0, 0x78, x3, zero, x0\n"    // f3 = 0.0
+                "li t0, 16\n"
+                "1:\n"
+                "mv t1, %[px]\n"
+                "mv t2, %[pw]\n"
+                "li t3, 16\n"                              // 16 x 4 = 64 taps per round!
+                "2:\n"
+                ".insn i 0x07, 2, x4,  0(t1)\n"
+                ".insn i 0x07, 2, x8,  0(t2)\n"
+                ".insn i 0x07, 2, x5,  4(t1)\n"
+                ".insn i 0x07, 2, x9,  4(t2)\n"
+                ".insn i 0x07, 2, x6,  8(t1)\n"
+                ".insn r4 0x43, 0, 0, x0, x4, x8,  x0\n"   // Dual-Issue FLW (P0) + FMADD.S (P1 Lane 1)!
+                ".insn i 0x07, 2, x10, 8(t2)\n"
+                ".insn r4 0x43, 0, 0, x1, x5, x9,  x1\n"   // Dual-Issue FLW (P0) + FMADD.S (P1 Lane 1)!
+                ".insn i 0x07, 2, x7,  12(t1)\n"
+                ".insn i 0x07, 2, x11, 12(t2)\n"
+                "addi t1, t1, 16\n"
+                ".insn r4 0x43, 0, 0, x2, x6, x10, x2\n"   // Dual-Issue ADDI (P0) + FMADD.S (P1 Lane 1)!
+                "addi t2, t2, 16\n"
+                ".insn r4 0x43, 0, 0, x3, x7, x11, x3\n"   // Dual-Issue ADDI (P0) + FMADD.S (P1 Lane 1)!
+                "addi t3, t3, -1\n"
+                "bnez t3, 2b\n"
+                "addi t0, t0, -1\n"
+                "bnez t0, 1b\n"
+                ".insn r 0x53, 0, 0x00, x0, x0, x1\n"
+                ".insn r 0x53, 0, 0x00, x2, x2, x3\n"
+                ".insn r 0x53, 0, 0x00, x0, x0, x2\n"
+                ".insn r 0x53, 0, 0x70, %[res], x0, x0\n"
+                : [res]"=&r"(fir_hw_bits)
+                : [px]"r"(fir_x), [pw]"r"(fir_w)
+                : "t0", "t1", "t2", "t3", "memory");
+            fir_hw_cyc = csr_read(mcycle) - t0;
+        }
+        if (ms_f & 8ULL) __asm__ volatile("csrsi mstatus, 8");
+    }
+    int f10_fir_ok = ((uint32_t)fir_hw_bits == 0xC0800000U) && (u_soft.u == 0xC0800000U) &&
+                     (fir_soft_cyc > (fir_hw_cyc * 10ULL));
+    int f10_ok = f10_wasm_ok && f10_fir_ok;
+
+    int all_ok = f1_ok && f2_ok && f3_ok && f4_ok && f5_ok && f6_ok &&
+                 f7_ok && f8_ok && f9_ok && f10_ok;
     g_telem->vpu_audit_ok = (uint64_t)all_ok;
+    g_telem->fpu_audit_ok = (uint64_t)(f7_ok && f8_ok && f9_ok && f10_ok);
 
     if (verbose || !all_ok) {
         con_puts("[VPUTEST] misa=0x"); con_put_hex(misa, 16);
@@ -899,6 +1410,10 @@ int run_vpu_audit_selftest(int verbose) {
         con_puts(" f4_vill="); con_put_u64((uint64_t)f4_ok);
         con_puts(" f5_vfp32_fma="); con_put_u64((uint64_t)f5_ok);
         con_puts(" f6_vfp16="); con_put_u64((uint64_t)f6_ok);
+        con_puts(" f7_scalar_f="); con_put_u64((uint64_t)f7_ok);
+        con_puts(" f8_zfh_bf16="); con_put_u64((uint64_t)f8_ok);
+        con_puts(" f9_disagg_fp="); con_put_u64((uint64_t)f9_ok);
+        con_puts(" f10_wasm_f32="); con_put_u64((uint64_t)f10_ok);
         if (!f4_ok) {
             con_puts(" [vl_bad="); con_put_u64(vl_bad);
             con_puts(" vt_bad=0x"); con_put_hex(vt_bad, 16);
@@ -919,6 +1434,55 @@ int run_vpu_audit_selftest(int verbose) {
             con_puts(" h_fma1=0x"); con_put_hex(h_fma[1], 4);
             con_puts(" bf0=0x"); con_put_hex(bf_fma[0], 4); con_putc(']');
         }
+        if (!f7_ok) {
+            con_puts(" [f7 rfma=0x"); con_put_hex(r_fma, 8);
+            con_puts(" drne=0x"); con_put_hex(r_div_rne, 8);
+            con_puts(" sq2=0x"); con_put_hex(r_sqrt2, 8);
+            con_puts(" vds="); con_put_u64((uint64_t)vds_ok);
+            con_puts(" pg="); con_put_u64((uint64_t)fs_pg_ok);
+            con_puts(" poff="); con_put_u64(pwr_off_vpu);
+            con_puts(" pon="); con_put_u64(pwr_on_vpu);
+            con_puts(" tr="); con_put_u64(fs_trap1); con_putc(','); con_put_u64(fs_trap2);
+            con_puts(" msd=0x"); con_put_hex(ms_dirty, 16); con_putc(']');
+        }
+        if (!f8_ok) {
+            con_puts(" [f8 hdiv=0x"); con_put_hex(h_div_r, 4);
+            con_puts(" hsq2=0x"); con_put_hex(h_sq2_r, 4);
+            con_puts(" bfs=0x"); con_put_hex(bf_from_s, 4);
+            con_puts(" sbf=0x"); con_put_hex(s_from_bf, 8);
+            con_puts(" hu=0x"); con_put_hex(h_unbox_add, 4);
+            con_puts(" hmv=0x"); con_put_hex(h_mvx_raw, 4); con_putc(']');
+        }
+        if (!f9_ok) {
+            con_puts(" [f9 dep="); con_put_u64(cyc_dep);
+            con_puts(" dual="); con_put_u64(cyc_dual2);
+            con_puts(" d2="); con_put_u64(delta_dual2);
+            con_puts(" dm="); con_put_u64(delta_dmix);
+            con_puts(" sw="); con_put_u64((uint64_t)sw_ok); con_putc(']');
+        }
+        if (!f10_ok) {
+            con_puts(" [f10 ca="); con_put_u64(wasm_f32_cause);
+            con_puts(" wb=0x"); con_put_hex(wasm_f32_ret, 8);
+            con_puts(" exp=0x"); con_put_hex(V8_GOLDEN_F32_DOT_BITS, 8);
+            con_puts(" fir_hw=0x"); con_put_hex(fir_hw_bits, 8);
+            con_puts(" fir_sw=0x"); con_put_hex(u_soft.u, 8); con_putc(']');
+        }
+        con_puts(all_ok ? " PASS\n" : " FAIL\n");
+
+        uint64_t disagg_gain_x100 = cyc_dual2 ? ((cyc_dep * 100ULL) / cyc_dual2) : 0ULL;
+        uint64_t fir_sp_x10       = fir_hw_cyc ? ((fir_soft_cyc * 10ULL) / fir_hw_cyc) : 0ULL;
+        con_puts("[FPUTEST_BENCH] dep32_cyc="); con_put_u64(cyc_dep);
+        con_puts(" dual32_cyc="); con_put_u64(cyc_dual2);
+        con_puts(" dual_gain="); con_put_u64(disagg_gain_x100 / 100ULL);
+        con_putc('.'); con_put_u64((disagg_gain_x100 / 10ULL) % 10ULL); con_put_u64(disagg_gain_x100 % 10ULL);
+        con_puts("x nb_div_cyc="); con_put_u64(cyc_nb_div);
+        con_puts(" fp_dual2="); con_put_u64(delta_dual2);
+        con_puts(" fp_dual_mix="); con_put_u64(delta_dmix);
+        con_puts(" fir_soft_cyc="); con_put_u64(fir_soft_cyc);
+        con_puts(" fir_hw_cyc="); con_put_u64(fir_hw_cyc);
+        con_puts(" fir_speedup="); con_put_u64(fir_sp_x10 / 10ULL); con_putc('.'); con_put_u64(fir_sp_x10 % 10ULL);
+        con_puts("x wasm_f32_cyc="); con_put_u64(wasm_f32_cyc);
+        con_puts(" wasm_f32_bits=0x"); con_put_hex(wasm_f32_ret, 8);
         con_puts(all_ok ? " PASS\n" : " FAIL\n");
     }
     return all_ok;

@@ -282,8 +282,9 @@ module tang_usb_cdc_soft #(
   logic       tx_nrzi_q; // 1 = J, 0 = K
   logic       tx_oe_q;
   logic       tx_dp_q, tx_dn_q;
-  logic [7:0] tx_buf_q [0:8]; // PID + up to 8 data bytes
-  logic [3:0] tx_len_q;       // total bytes in tx_buf_q (1 for handshake, 1..9 for DATA)
+  logic [7:0] tx_cur_byte_q;  // Current TX byte being shifted out (PID first, then streamed data bytes!)
+  logic [1:0] tx_src_q;       // 0=handshake/ZLP, 1=EP0 desc_rom, 2=EP0 zeros, 3=EP1 u_tx_fifo_q
+  logic [3:0] tx_len_q;       // total bytes (1 for handshake, 1..9 for DATA)
   logic [3:0] tx_idx_q;
   logic       tx_has_crc_q;
   logic [15:0] tx_crc16_q;
@@ -334,10 +335,12 @@ module tang_usb_cdc_soft #(
   logic        ep0_status_zlp_q;
   logic        ep0_send_zeros_q;
 
-  // EP1 Bulk FIFOs (32 bytes each, 48 MHz domain)
+  // EP1 Bulk FIFOs (32 bytes each, 1R1W reset-free LUTRAM in 48 MHz domain!)
   logic [7:0]  u_rx_fifo_q [0:31];
   logic [4:0]  u_rx_wr_q, u_rx_rd_q;
   logic [5:0]  u_rx_cnt_q;
+  logic [3:0]  rx_push_rem_q;
+  logic [3:0]  rx_push_idx_q;
 
   logic [7:0]  u_tx_fifo_q [0:31];
   logic [4:0]  u_tx_wr_q, u_tx_rd_q;
@@ -360,11 +363,31 @@ module tang_usb_cdc_soft #(
   logic        sys_rx_ack_tog_q;
   logic [1:0]  usb_rx_ack_sync_q;
 
-  // Combinational RX packet completion helper
+  // Combinational RX packet completion & 1R1W FIFO write-enable helpers
   logic rx_sample_c;
   logic rx_edge_c;
-  assign rx_edge_c   = (line_cur_c != line_prev_q);
-  assign rx_sample_c = !tx_oe_q && (dpll_q == 2'd1);
+  logic tx_cdc_push_c;
+  logic rx_cdc_pop_c;
+  logic rx_push_c;
+  logic [7:0] tx_fifo_rd_byte_c;
+  logic [7:0] rx_fifo_rd_byte_c;
+  assign rx_edge_c         = (line_cur_c != line_prev_q);
+  assign rx_sample_c       = !tx_oe_q && (dpll_q == 2'd1);
+  assign tx_cdc_push_c     = !usb_rst_i && (usb_tx_req_sync_q[2] != usb_tx_ack_tog_q) && (u_tx_cnt_q < 6'd32);
+  assign rx_cdc_pop_c      = !usb_rst_i && (usb_rx_req_tog_q == usb_rx_ack_sync_q[1]) && (u_rx_cnt_q != 6'd0);
+  assign rx_push_c         = !usb_rst_i && !bus_reset_c && (rx_push_rem_q != 4'd0);
+  assign tx_fifo_rd_byte_c = u_tx_fifo_q[u_tx_rd_q + {1'b0, tx_idx_q}];
+  assign rx_fifo_rd_byte_c = u_rx_fifo_q[u_rx_rd_q];
+
+  // Clean 1R1W reset-free LUTRAM for RX/TX bulk FIFOs & RX packet buffer (zero 8-port FF mux bloat!)
+  always_ff @(posedge usb_clk_i) begin : ff_usb_fifo_ram
+    if (tx_cdc_push_c) u_tx_fifo_q[u_tx_wr_q] <= sys_tx_cdc_dat_q;
+    if (rx_push_c)     u_rx_fifo_q[u_rx_wr_q] <= rx_pkt_q[rx_push_idx_q];
+    if (!usb_rst_i && !bus_reset_c && rx_sample_c && (rx_st_q == RX_PKT) &&
+        (line_cur_c != LINE_SE0) && !rx_unstuff_q && (rx_bit_q == 3'd7) && (rx_len_q < 4'd12)) begin
+      rx_pkt_q[rx_len_q] <= {((line_cur_c == LINE_J) == rx_last_j_q), rx_sh_q};
+    end
+  end
 
   always_ff @(posedge usb_clk_i) begin : ff_usb_core
     if (usb_rst_i) begin
@@ -382,13 +405,14 @@ module tang_usb_cdc_soft #(
       tx_oe_q           <= 1'b0;
       tx_dp_q           <= 1'b1;
       tx_dn_q           <= 1'b0;
+      tx_cur_byte_q     <= 8'd0;
+      tx_src_q          <= 2'd0;
       tx_len_q          <= 4'd0;
       tx_idx_q          <= 4'd0;
       tx_has_crc_q      <= 1'b0;
       tx_crc16_q        <= 16'hFFFF;
       tx_crc_bit_q      <= 4'd0;
       tx_turn_cnt_q     <= 4'd0;
-      for (int unsigned i = 0; i < 9; i = i + 1) tx_buf_q[i] <= 8'd0;
 
       rx_st_q           <= RX_IDLE;
       rx_last_j_q       <= 1'b1;
@@ -400,7 +424,6 @@ module tang_usb_cdc_soft #(
       rx_len_q          <= 4'd0;
       rx_crc5_q         <= 5'h1F;
       rx_crc16_q        <= 16'hFFFF;
-      for (int unsigned i = 0; i < 12; i = i + 1) rx_pkt_q[i] <= 8'd0;
 
       dev_addr_q        <= 7'd0;
       pend_addr_q       <= 7'd0;
@@ -423,15 +446,13 @@ module tang_usb_cdc_soft #(
       u_rx_wr_q         <= 5'd0;
       u_rx_rd_q         <= 5'd0;
       u_rx_cnt_q        <= 6'd0;
+      rx_push_rem_q     <= 4'd0;
+      rx_push_idx_q     <= 4'd0;
       u_tx_wr_q         <= 5'd0;
       u_tx_rd_q         <= 5'd0;
       u_tx_cnt_q        <= 6'd0;
       ep1_tx_inflight_q <= 4'd0;
       ep1_in_toggle_q   <= 1'b0;
-      for (int unsigned i = 0; i < 32; i = i + 1) begin
-        u_rx_fifo_q[i] <= 8'd0;
-        u_tx_fifo_q[i] <= 8'd0;
-      end
 
       usb_tx_req_sync_q <= 3'd0;
       usb_tx_ack_tog_q  <= 1'b0;
@@ -462,26 +483,28 @@ module tang_usb_cdc_soft #(
         se0_cnt_q <= 8'd0;
       end
 
-      // CDC Bridge: pull TX byte from sys_clk domain into u_tx_fifo_q
+      // CDC Bridge & 1B/cycle RX Bulk FIFO Drain
       begin
-        logic tx_cdc_push_v;
-        logic rx_cdc_pop_v;
-        tx_cdc_push_v = (usb_tx_req_sync_q[2] != usb_tx_ack_tog_q) && (u_tx_cnt_q < 6'd32);
-        rx_cdc_pop_v  = (usb_rx_req_tog_q == usb_rx_ack_sync_q[1]) && (u_rx_cnt_q != 6'd0);
-
-        if (tx_cdc_push_v) begin
-          u_tx_fifo_q[u_tx_wr_q] <= sys_tx_cdc_dat_q;
-          u_tx_wr_q              <= u_tx_wr_q + 5'd1;
-          u_tx_cnt_q             <= u_tx_cnt_q + 6'd1;
-          usb_tx_ack_tog_q       <= usb_tx_req_sync_q[2];
+        if (tx_cdc_push_c) begin
+          u_tx_wr_q        <= u_tx_wr_q + 5'd1;
+          u_tx_cnt_q       <= u_tx_cnt_q + 6'd1;
+          usb_tx_ack_tog_q <= usb_tx_req_sync_q[2];
         end
 
-        if (rx_cdc_pop_v) begin
-          usb_rx_cdc_dat_q <= u_rx_fifo_q[u_rx_rd_q];
+        if (rx_push_c) begin
+          u_rx_wr_q     <= u_rx_wr_q + 5'd1;
+          rx_push_idx_q <= rx_push_idx_q + 4'd1;
+          rx_push_rem_q <= rx_push_rem_q - 4'd1;
+        end
+
+        if (rx_cdc_pop_c) begin
+          usb_rx_cdc_dat_q <= rx_fifo_rd_byte_c;
           u_rx_rd_q        <= u_rx_rd_q + 5'd1;
-          u_rx_cnt_q       <= u_rx_cnt_q - 6'd1;
           usb_rx_req_tog_q <= ~usb_rx_req_tog_q;
         end
+
+        if (rx_push_c && !rx_cdc_pop_c)      u_rx_cnt_q <= u_rx_cnt_q + 6'd1;
+        else if (!rx_push_c && rx_cdc_pop_c) u_rx_cnt_q <= u_rx_cnt_q - 6'd1;
 
         if (bus_reset_c) begin
           dev_addr_q        <= 7'd0;
@@ -493,6 +516,7 @@ module tang_usb_cdc_soft #(
           ep0_status_zlp_q  <= 1'b0;
           ep1_in_toggle_q   <= 1'b0;
           ep1_tx_inflight_q <= 4'd0;
+          rx_push_rem_q     <= 4'd0;
           tok_mine_q        <= 1'b0;
           rx_st_q           <= RX_IDLE;
           tx_st_q           <= TX_IDLE;
@@ -523,8 +547,8 @@ module tang_usb_cdc_soft #(
                   TX_SYNC: begin
                     // Already sent bit 0 (K) on entry to TX_SYNC; send bits 1..7 of 0x80
                     if (tx_bit_q == 3'd7) begin
-                      // First bit of PID (tx_buf_q[0][0])
-                      send_bit_v  = tx_buf_q[0][0];
+                      // First bit of PID (`tx_cur_byte_q[0]`)
+                      send_bit_v  = tx_cur_byte_q[0];
                       next_nrzi_v = send_bit_v ? tx_nrzi_q : ~tx_nrzi_q;
                       tx_nrzi_q   <= next_nrzi_v;
                       tx_dp_q     <= next_nrzi_v;
@@ -569,7 +593,7 @@ module tang_usb_cdc_soft #(
                         tx_st_q <= TX_EOP0;
                       end
                     end else begin
-                      send_bit_v  = tx_buf_q[tx_idx_q][tx_bit_q];
+                      send_bit_v  = tx_cur_byte_q[tx_bit_q];
                       next_nrzi_v = send_bit_v ? tx_nrzi_q : ~tx_nrzi_q;
                       tx_nrzi_q   <= next_nrzi_v;
                       tx_dp_q     <= next_nrzi_v;
@@ -581,6 +605,13 @@ module tang_usb_cdc_soft #(
                       if (tx_bit_q == 3'd7) begin
                         tx_bit_q <= 3'd0;
                         tx_idx_q <= tx_idx_q + 4'd1;
+                        if ((tx_idx_q + 4'd1) < tx_len_q) begin
+                          unique case (tx_src_q)
+                            2'd1:    tx_cur_byte_q <= desc_rom(ep0_desc_ptr_q + {4'd0, tx_idx_q});
+                            2'd3:    tx_cur_byte_q <= tx_fifo_rd_byte_c;
+                            default: tx_cur_byte_q <= 8'h00;
+                          endcase
+                        end
                       end else begin
                         tx_bit_q <= tx_bit_q + 3'd1;
                       end
@@ -696,19 +727,16 @@ module tang_usb_cdc_soft #(
                               // Respond to IN immediately!
                               if (ep_v == 4'd0) begin
                                 // EP0 IN (descriptor chunk or ZLP status)
-                                tx_buf_q[0]  <= ep0_in_toggle_q ? PID_DATA1 : PID_DATA0;
-                                tx_has_crc_q <= 1'b1;
+                                tx_cur_byte_q <= ep0_in_toggle_q ? PID_DATA1 : PID_DATA0;
+                                tx_has_crc_q  <= 1'b1;
                                 if (ep0_status_zlp_q) begin
                                   tx_len_q <= 4'd1; // ZLP
+                                  tx_src_q <= 2'd0;
                                 end else begin
                                   logic [3:0] chunk_v;
-                                  chunk_v = (ep0_rem_len_q > 8'd8) ? 4'd8 : ep0_rem_len_q[3:0];
+                                  chunk_v  = (ep0_rem_len_q > 8'd8) ? 4'd8 : ep0_rem_len_q[3:0];
                                   tx_len_q <= 4'd1 + chunk_v;
-                                  for (int unsigned k = 0; k < 8; k = k + 1) begin
-                                    tx_buf_q[1 + k] <= ep0_send_zeros_q
-                                        ? 8'h00
-                                        : desc_rom(ep0_desc_ptr_q + 8'(k));
-                                  end
+                                  tx_src_q <= ep0_send_zeros_q ? 2'd2 : 2'd1;
                                 end
                                 tx_turn_cnt_q <= 4'd4;
                                 tx_st_q       <= TX_TURN;
@@ -716,18 +744,17 @@ module tang_usb_cdc_soft #(
                                 // EP1 Bulk IN (Device -> Host virtual serial TX)
                                 if (u_tx_cnt_q != 6'd0) begin
                                   logic [3:0] cnt_v;
-                                  cnt_v = (u_tx_cnt_q > 6'd8) ? 4'd8 : u_tx_cnt_q[3:0];
-                                  tx_buf_q[0]       <= ep1_in_toggle_q ? PID_DATA1 : PID_DATA0;
+                                  cnt_v             = (u_tx_cnt_q > 6'd8) ? 4'd8 : u_tx_cnt_q[3:0];
+                                  tx_cur_byte_q     <= ep1_in_toggle_q ? PID_DATA1 : PID_DATA0;
+                                  tx_src_q          <= 2'd3;
                                   tx_len_q          <= 4'd1 + cnt_v;
                                   tx_has_crc_q      <= 1'b1;
                                   ep1_tx_inflight_q <= cnt_v;
-                                  for (int unsigned k = 0; k < 8; k = k + 1) begin
-                                    tx_buf_q[1 + k] <= u_tx_fifo_q[u_tx_rd_q + 5'(k)];
-                                  end
                                   tx_turn_cnt_q     <= 4'd4;
                                   tx_st_q           <= TX_TURN;
                                 end else begin
-                                  tx_buf_q[0]   <= PID_NAK;
+                                  tx_cur_byte_q <= PID_NAK;
+                                  tx_src_q      <= 2'd0;
                                   tx_len_q      <= 4'd1;
                                   tx_has_crc_q  <= 1'b0;
                                   tx_turn_cnt_q <= 4'd4;
@@ -735,7 +762,8 @@ module tang_usb_cdc_soft #(
                                 end
                               end else begin
                                 // EP2 INT IN or unconfigured EP1 -> NAK
-                                tx_buf_q[0]   <= PID_NAK;
+                                tx_cur_byte_q <= PID_NAK;
+                                tx_src_q      <= 2'd0;
                                 tx_len_q      <= 4'd1;
                                 tx_has_crc_q  <= 1'b0;
                                 tx_turn_cnt_q <= 4'd4;
@@ -828,32 +856,30 @@ module tang_usb_cdc_soft #(
                                   ep0_rem_len_q    <= 8'd0;
                                 end
                               endcase
-                              tx_buf_q[0]   <= PID_ACK;
+                              tx_cur_byte_q <= PID_ACK;
+                              tx_src_q      <= 2'd0;
                               tx_len_q      <= 4'd1;
                               tx_has_crc_q  <= 1'b0;
                               tx_turn_cnt_q <= 4'd4;
                               tx_st_q       <= TX_TURN;
                             end else if ((tok_pid_q == PID_OUT) && (tok_ep_q == 4'd0)) begin
                               // EP0 OUT (status stage ZLP or SET_LINE_CODING data) -> ACK
-                              tx_buf_q[0]   <= PID_ACK;
+                              tx_cur_byte_q <= PID_ACK;
+                              tx_src_q      <= 2'd0;
                               tx_len_q      <= 4'd1;
                               tx_has_crc_q  <= 1'b0;
                               tx_turn_cnt_q <= 4'd4;
                               tx_st_q       <= TX_TURN;
                             end else if ((tok_pid_q == PID_OUT) && (tok_ep_q == 4'd1) && configured_q) begin
-                              // EP1 Bulk OUT (Host -> Device virtual serial RX!)
-                              if ((6'd32 - u_rx_cnt_q) >= {2'd0, pay_len_v}) begin
-                                for (int unsigned k = 0; k < 8; k = k + 1) begin
-                                  if (4'(k) < pay_len_v) begin
-                                    u_rx_fifo_q[u_rx_wr_q + 5'(k)] <= rx_pkt_q[1 + k];
-                                  end
-                                end
-                                u_rx_wr_q     <= u_rx_wr_q + {1'b0, pay_len_v};
-                                u_rx_cnt_q    <= u_rx_cnt_q + {2'd0, pay_len_v} - (rx_cdc_pop_v ? 6'd1 : 6'd0);
-                                tx_buf_q[0]   <= PID_ACK;
+                              // EP1 Bulk OUT (Host -> Device virtual serial RX, drained 1B/cyc!)
+                              if ((rx_push_rem_q == 4'd0) && ((6'd32 - u_rx_cnt_q) >= {2'd0, pay_len_v})) begin
+                                rx_push_rem_q <= pay_len_v;
+                                rx_push_idx_q <= 4'd1;
+                                tx_cur_byte_q <= PID_ACK;
                               end else begin
-                                tx_buf_q[0]   <= PID_NAK;
+                                tx_cur_byte_q <= PID_NAK;
                               end
+                              tx_src_q      <= 2'd0;
                               tx_len_q      <= 4'd1;
                               tx_has_crc_q  <= 1'b0;
                               tx_turn_cnt_q <= 4'd4;
@@ -884,7 +910,7 @@ module tang_usb_cdc_soft #(
                             end
                           end else if ((tok_ep_q == 4'd1) && (ep1_tx_inflight_q != 4'd0)) begin
                             u_tx_rd_q         <= u_tx_rd_q + {1'b0, ep1_tx_inflight_q};
-                            u_tx_cnt_q        <= u_tx_cnt_q - {2'd0, ep1_tx_inflight_q} + (tx_cdc_push_v ? 6'd1 : 6'd0);
+                            u_tx_cnt_q        <= u_tx_cnt_q - {2'd0, ep1_tx_inflight_q} + (tx_cdc_push_c ? 6'd1 : 6'd0);
                             ep1_tx_inflight_q <= 4'd0;
                             ep1_in_toggle_q   <= ~ep1_in_toggle_q;
                           end
@@ -922,11 +948,10 @@ module tang_usb_cdc_soft #(
                       rx_crc16_q <= crc16_step(rx_crc16_q, dec_bit_v);
                     end
 
-                    // Shift LSB first into byte buffer
+                    // Shift LSB first into byte buffer (byte capture in reset-free ff_usb_fifo_ram)
                     if (rx_bit_q == 3'd7) begin
                       if (rx_len_q < 4'd12) begin
-                        rx_pkt_q[rx_len_q] <= {dec_bit_v, rx_sh_q};
-                        rx_len_q           <= rx_len_q + 4'd1;
+                        rx_len_q <= rx_len_q + 4'd1;
                       end
                       rx_bit_q <= 3'd0;
                     end else begin

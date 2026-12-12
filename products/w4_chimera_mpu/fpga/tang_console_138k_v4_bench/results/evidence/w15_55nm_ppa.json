@@ -1,0 +1,27 @@
+{
+  "target": "W1.5-Chimera-MCU v4.5 (mcu_core_top)",
+  "pdk": "ICsprout55 55nm (SC9T_BASIC_SVT, tt_v1p2_25c_basic_nldm)",
+  "nand2_cell": "NAND2X1_9TSVT",
+  "nand2_area_um2": 1.44,
+  "target_period_ps": 5000,
+  "target_freq_mhz": 200.0,
+  "flow": "Yosys read_slang (-DSYNTH_ICSPROUT55) + memory_collect (abstract SRAM macros) + dfflibmap + abc",
+  "stdcell_total_cells": 332178,
+  "stdcell_area_um2": 799258.68,
+  "stdcell_area_mm2": 0.7993,
+  "stdcell_seq_area_um2": 122744.88,
+  "stdcell_comb_area_um2": 676513.8,
+  "stdcell_kge": 555.04,
+  "hard_icg_ckgtx2_9tsvt_cells": 2,
+  "abstract_sram_mem_v2_blocks": 101,
+  "forbidden_latches_div_mod": 0,
+  "power_gating_hooks": {
+    "u_icg_warm_root": "CKGTX2_9TSVT (gates Chimera-FE when mode_key==0)",
+    "u_icg_vpu_fp": "CKGTX2_9TSVT (gates Disaggregated Dual-Lane FP + DivSqrt when FS==Off && VS==Off)",
+    "sram_sleep_en": "Gates Chimera-D\u00b5C (20 BSRAMs) + internal guest SRAMs in Native Mode",
+    "hybrid_tile_l0_dtcm": "Canonical mosaic_tile_l0 ENABLE_DTCM_MODE=1 (2 KiB 2W Cache + 2 KiB Hard-RT DTCM)"
+  },
+  "elapsed_s": 103.4,
+  "stdcell_dff_count": 16315,
+  "area_note": "Includes entire W1.5-Chimera-MCU v4.5 core (dual-issue RV64IMACB+Zicond+F+Zfh+Zfbfmin+V128, Disaggregated Dual-Lane IEEE-754 VPU/FPU + SRT-4 DivSqrt, Chimera-Nano FE + 2-Wide Paired DuC, Hybrid 2+2 KiB L0/DTCM, 32 KiB L1 I$); abstract SRAM macros ($mem_v2) excluded from stdcell area."
+}
