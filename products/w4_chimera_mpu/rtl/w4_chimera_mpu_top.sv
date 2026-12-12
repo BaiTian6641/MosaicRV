@@ -18,6 +18,11 @@
 `verilator_config
 lint_off -rule PINMISSING -file "*" -match "*dmem_req_pbmt_o*"
 lint_off -rule PINMISSING -file "*" -match "*coh_cmo_*"
+lint_off -rule PINMISSING -file "*" -match "*chimera_cfg_*"
+lint_off -rule PINMISSING -file "*" -match "*chimera_xcmd_*"
+lint_off -rule PINMISSING -file "*" -match "*chimera_pack_*"
+lint_off -rule PINMISSING -file "*" -match "*tma_pmu_*"
+lint_off -rule PINMISSING -file "*" -match "*tma_diag_pmu_*"
 `verilog
 `endif
 
@@ -65,7 +70,9 @@ module w4_chimera_mpu_top #(
     parameter bit                         USE_ICS55_HARD_SRAM     = 1'b0,
     parameter bit                         OMNI_EN                 = (SKU == w4_chimera_mpu_pkg::SKU_STD_PROD) || ENABLE_CHIMERA_VM_FETCH,
     parameter bit                         CHIMERA_NANO_EN         = 1'b0,
+    parameter bit                         COLD_SHADOW_BANK_EN     = !CHIMERA_NANO_EN,
     parameter bit                         WARM_ONLY_EN            = 1'b0,
+    parameter bit                         ENABLE_TMA_PMU          = 1'b0,
     // Optional 64-bit hardware config-hash lock (0 = unlocked; non-zero = strict match)
     parameter logic [63:0]                EXPECTED_CFG_HASH       = 64'd0,
     // Derived widths from canonical mosaic_cfg_pkg / mosaic_id_pkg
@@ -224,7 +231,19 @@ module w4_chimera_mpu_top #(
     output logic                          coh_cmo_valid_o,
     output logic [1:0]                    coh_cmo_op_o,
     output logic [XLEN-1:0]               coh_cmo_pa_o,
-    input  logic                          coh_cmo_ready_i        = 1'b1
+    input  logic                          coh_cmo_ready_i        = 1'b1,
+    // Wave 27 (P1-W4-CTRL-01): Full Chimera cfg/xcmd handshake, fault & status exports
+    output logic                          chimera_cfg_ready_o,
+    output logic                          chimera_cfg_reject_o,
+    output logic                          chimera_xcmd_ready_o,
+    output logic                          chimera_xcmd_ok_o,
+    output logic                          chimera_xcmd_reject_o,
+    output logic [7:0]                    chimera_xcmd_fault_code_o,
+    output logic [2:0]                    chimera_pack_state_o,
+    output logic [31:0]                   chimera_pack_hash_o,
+    // Wave 27 (P1-PMU-01): TMA & orthogonal diagnostic PMU exports
+    output logic [28*32-1:0]              tma_pmu_flat_o,
+    output logic [24*32-1:0]              tma_diag_pmu_flat_o
 );
 
   // ----------------------------------------- Product Identity & Geometry Lock
@@ -446,8 +465,10 @@ module w4_chimera_mpu_top #(
       .ENABLE_TILE_L0          (ENABLE_TILE_L0),
       .USE_ICS55_HARD_SRAM     (USE_ICS55_HARD_SRAM),
       .OMNI_EN                 (OMNI_EN),
+      .COLD_SHADOW_BANK_EN     (COLD_SHADOW_BANK_EN),
       .CHIMERA_NANO_EN         (CHIMERA_NANO_EN),
-      .WARM_ONLY_EN            (WARM_ONLY_EN)
+      .WARM_ONLY_EN            (WARM_ONLY_EN),
+      .ENABLE_TMA_PMU          (ENABLE_TMA_PMU)
   ) u_core (
       .clk                  (clk_i),
       .rst                  (rst_sync_c),
@@ -876,9 +897,19 @@ module w4_chimera_mpu_top #(
       .chimera_cfg_idx_i       (chimera_cfg_idx_i),
       .chimera_cfg_subword_i   (chimera_cfg_subword_i),
       .chimera_cfg_data_i      (chimera_cfg_data_i),
+      .chimera_cfg_ready_o     (chimera_cfg_ready_o),
+      .chimera_cfg_reject_o    (chimera_cfg_reject_o),
       .chimera_xcmd_valid_i    (chimera_xcmd_valid_i),
       .chimera_xcmd_op_i       (chimera_xcmd_op_i),
       .chimera_xcmd_arg_i      (chimera_xcmd_arg_i),
+      .chimera_xcmd_ready_o    (chimera_xcmd_ready_o),
+      .chimera_xcmd_ok_o       (chimera_xcmd_ok_o),
+      .chimera_xcmd_reject_o   (chimera_xcmd_reject_o),
+      .chimera_xcmd_fault_code_o (chimera_xcmd_fault_code_o),
+      .chimera_pack_state_o    (chimera_pack_state_o),
+      .chimera_pack_hash_o     (chimera_pack_hash_o),
+      .tma_pmu_flat_o          (tma_pmu_flat_o),
+      .tma_diag_pmu_flat_o     (tma_diag_pmu_flat_o),
       .dmem_req_pbmt_o         (dmem_req_pbmt_o),
       .o_coh_cmo_valid         (coh_cmo_valid_o),
       .o_coh_cmo_op            (coh_cmo_op_o),

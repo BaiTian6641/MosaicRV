@@ -59,6 +59,8 @@ lint_off -rule PINMISSING -file "*" -match "*o_l0_bank*_hits_o*"
 lint_off -rule PINMISSING -file "*" -match "*o_mode_transition_cyc_o*"
 lint_off -rule PINMISSING -file "*" -match "*o_last_transition_cyc_o*"
 lint_off -rule PINMISSING -file "*" -match "*tma_pmu_*"
+lint_off -rule PINMISSING -file "*" -match "*tma_diag_pmu_*"
+lint_off -rule PINMISSING -file "*" -match "*chimera_*"
 `verilog
 `endif
 
@@ -420,7 +422,43 @@ module mosaic_fused_dualcore #(
     output logic [31:0]                   o_mode_transition_cyc_o,
     output logic [31:0]                   o_last_transition_cyc_o,
     output logic [28*32-1:0]              o_c0_tma_pmu_flat_o,
-    output logic [8*32-1:0]               o_pod_tma_pmu_flat_o
+    output logic [8*32-1:0]               o_pod_tma_pmu_flat_o,
+    // Wave 27 (P1-PMU-01): Orthogonal Core-0 diagnostic TMA PMU exports
+    output logic [24*32-1:0]              o_c0_tma_diag_pmu_flat_o,
+    // Wave 27 (P0-POD-PACK-01): Per-hart external Chimera pack-load & handshake ports
+    // (all inputs default to 0 so all legacy callers remain 100% PINMISSING clean)
+    input  logic                          c0_chimera_cfg_valid_i   = 1'b0,
+    input  logic [2:0]                    c0_chimera_cfg_op_i      = 3'd0,
+    input  logic [9:0]                    c0_chimera_cfg_idx_i     = 10'd0,
+    input  logic [2:0]                    c0_chimera_cfg_subword_i = 3'd0,
+    input  logic [63:0]                   c0_chimera_cfg_data_i    = 64'd0,
+    output logic                          c0_chimera_cfg_ready_o,
+    output logic                          c0_chimera_cfg_reject_o,
+    input  logic                          c0_chimera_xcmd_valid_i  = 1'b0,
+    input  logic [2:0]                    c0_chimera_xcmd_op_i     = 3'd0,
+    input  logic [63:0]                   c0_chimera_xcmd_arg_i    = 64'd0,
+    output logic                          c0_chimera_xcmd_ready_o,
+    output logic                          c0_chimera_xcmd_ok_o,
+    output logic                          c0_chimera_xcmd_reject_o,
+    output logic [7:0]                    c0_chimera_xcmd_fault_code_o,
+    output logic [2:0]                    c0_chimera_pack_state_o,
+    output logic [31:0]                   c0_chimera_pack_hash_o,
+    input  logic                          c1_chimera_cfg_valid_i   = 1'b0,
+    input  logic [2:0]                    c1_chimera_cfg_op_i      = 3'd0,
+    input  logic [9:0]                    c1_chimera_cfg_idx_i     = 10'd0,
+    input  logic [2:0]                    c1_chimera_cfg_subword_i = 3'd0,
+    input  logic [63:0]                   c1_chimera_cfg_data_i    = 64'd0,
+    output logic                          c1_chimera_cfg_ready_o,
+    output logic                          c1_chimera_cfg_reject_o,
+    input  logic                          c1_chimera_xcmd_valid_i  = 1'b0,
+    input  logic [2:0]                    c1_chimera_xcmd_op_i     = 3'd0,
+    input  logic [63:0]                   c1_chimera_xcmd_arg_i    = 64'd0,
+    output logic                          c1_chimera_xcmd_ready_o,
+    output logic                          c1_chimera_xcmd_ok_o,
+    output logic                          c1_chimera_xcmd_reject_o,
+    output logic [7:0]                    c1_chimera_xcmd_fault_code_o,
+    output logic [2:0]                    c1_chimera_pack_state_o,
+    output logic [31:0]                   c1_chimera_pack_hash_o
 );
 
   localparam int unsigned FUS_HART0_PARAM = 32'd0;
@@ -2246,7 +2284,8 @@ module mosaic_fused_dualcore #(
   assign c0_local_exec_inc_w    = 4'd0;
   assign c0_local_wb_inc_w      = 4'd0;
   assign c1_worker_exec_inc_w   = 4'd0;
-  assign o_c0_tma_pmu_flat_o    = '0;
+  assign o_c0_tma_pmu_flat_o      = '0;
+  assign o_c0_tma_diag_pmu_flat_o = '0;
   /* verilator lint_off UNUSEDSIGNAL */
   wire _unused_pod_donor_s1 = &{1'b0, c0_donor_master_en_c, c1_donor_worker_en_c,
                                 c1_donor_exit_flush_c, c0_m_room0_c, c0_m_room1_c,
@@ -2823,9 +2862,124 @@ module mosaic_fused_dualcore #(
   /* verilator lint_off UNUSEDPARAM */
   /* verilator lint_off UNUSEDSIGNAL */
   wire _unused_tlb_params_c = &{1'b0, (CORE_TLB_SETS != 0), (CORE_TLB_WAYS != 0),
-                                COLD_SHADOW_BANK_EN, pod_l0_en_i};
+                                pod_l0_en_i};
   /* verilator lint_on UNUSEDSIGNAL */
   /* verilator lint_on UNUSEDPARAM */
+
+  // =========================================================================
+  // Wave 27 (P0-POD-PACK-01): Mode-Aware Per-Hart Chimera Pack-Load Authority
+  // =========================================================================
+  //   - SPLIT settled: C0 and C1 load & execute independent Chimera packs.
+  //   - FUSED / LOCKSTEP settled: C0 is single-point authority; C1 cfg/xcmd
+  //     writes are cleanly gated (u_c1 untouched) and rejected in 1 cycle with
+  //     FAULT_CTRL_LOCKED (8'd18) so host callers never hang.
+  //   - Mode transition (`pod_chimera_trans_hold_c`): both C0 and C1 backpressure
+  //     (`ready_o = 0`, core valid masked) while u_c0/u_c1 drain uncommitted
+  //     guest uops, macros, elastic feed queue, and any QUIESCING barrier.
+  logic        c0_core_cfg_ready_w,  c0_core_cfg_reject_w;
+  logic        c0_core_xcmd_ready_w, c0_core_xcmd_ok_w, c0_core_xcmd_reject_w;
+  logic [7:0]  c0_core_xcmd_fault_code_w;
+  logic [2:0]  c0_core_pack_state_w;
+  logic [31:0] c0_core_pack_hash_w;
+
+  logic        c1_core_cfg_ready_w,  c1_core_cfg_reject_w;
+  logic        c1_core_xcmd_ready_w, c1_core_xcmd_ok_w, c1_core_xcmd_reject_w;
+  logic [7:0]  c1_core_xcmd_fault_code_w;
+  logic [2:0]  c1_core_pack_state_w;
+  logic [31:0] c1_core_pack_hash_w;
+
+  logic        c0_core_cfg_valid_c,  c0_core_xcmd_valid_c;
+  logic        c1_core_cfg_valid_c,  c1_core_xcmd_valid_c;
+
+  if (ENABLE_CHIMERA_VM_FETCH) begin : g_pod_chimera_ctrl
+    localparam logic [6:0] DCLS_FS_FUSED_RUN_C = 7'b0011_110;
+    wire pod_dcls_trans_c         = ENABLE_TRIMODE_DCLS &&
+                                    (dcls_fsm_state_code_w != DCLS_FS_INDEPENDENT) &&
+                                    (dcls_fsm_state_code_w != DCLS_FS_FUSED_RUN_C) &&
+                                    (dcls_fsm_state_code_w != DCLS_FS_LOCKSTEP_RUN) &&
+                                    (dcls_fsm_state_code_w != DCLS_FS_SAFE_FAULT);
+    wire pod_chimera_trans_hold_c = fusion_trans_hold || pod_dcls_trans_c || tf_busy_c;
+    wire pod_c1_chimera_gated_c   = fusion_active || c1_donor_worker_en_c || dcls_in_lockstep_c;
+
+    logic c1_gated_cfg_rej_q;
+    logic c1_gated_xcmd_rej_q;
+
+    always_ff @(posedge clk) begin : ff_pod_c1_chimera_gate_rej
+      if (pod_rst_c) begin
+        c1_gated_cfg_rej_q  <= 1'b0;
+        c1_gated_xcmd_rej_q <= 1'b0;
+      end else begin
+        c1_gated_cfg_rej_q  <= !pod_chimera_trans_hold_c && pod_c1_chimera_gated_c &&
+                               c1_chimera_cfg_valid_i;
+        c1_gated_xcmd_rej_q <= !pod_chimera_trans_hold_c && pod_c1_chimera_gated_c &&
+                               c1_chimera_xcmd_valid_i;
+      end
+    end
+
+    assign c0_core_cfg_valid_c          = !pod_chimera_trans_hold_c && c0_chimera_cfg_valid_i;
+    assign c0_core_xcmd_valid_c         = !pod_chimera_trans_hold_c && c0_chimera_xcmd_valid_i;
+    assign c0_chimera_cfg_ready_o       = !pod_chimera_trans_hold_c && c0_core_cfg_ready_w;
+    assign c0_chimera_cfg_reject_o      = c0_core_cfg_reject_w;
+    assign c0_chimera_xcmd_ready_o      = !pod_chimera_trans_hold_c && c0_core_xcmd_ready_w;
+    assign c0_chimera_xcmd_ok_o         = c0_core_xcmd_ok_w;
+    assign c0_chimera_xcmd_reject_o     = c0_core_xcmd_reject_w;
+    assign c0_chimera_xcmd_fault_code_o = c0_core_xcmd_fault_code_w;
+    assign c0_chimera_pack_state_o      = c0_core_pack_state_w;
+    assign c0_chimera_pack_hash_o       = c0_core_pack_hash_w;
+
+    assign c1_core_cfg_valid_c          = !pod_chimera_trans_hold_c && !pod_c1_chimera_gated_c &&
+                                          c1_chimera_cfg_valid_i;
+    assign c1_core_xcmd_valid_c         = !pod_chimera_trans_hold_c && !pod_c1_chimera_gated_c &&
+                                          c1_chimera_xcmd_valid_i;
+    assign c1_chimera_cfg_ready_o       = !pod_chimera_trans_hold_c &&
+                                          (pod_c1_chimera_gated_c ? 1'b1 : c1_core_cfg_ready_w);
+    assign c1_chimera_cfg_reject_o      = c1_gated_cfg_rej_q || c1_core_cfg_reject_w;
+    assign c1_chimera_xcmd_ready_o      = !pod_chimera_trans_hold_c &&
+                                          (pod_c1_chimera_gated_c ? 1'b1 : c1_core_xcmd_ready_w);
+    assign c1_chimera_xcmd_ok_o         = !c1_gated_xcmd_rej_q && c1_core_xcmd_ok_w;
+    assign c1_chimera_xcmd_reject_o     = c1_gated_xcmd_rej_q || c1_core_xcmd_reject_w;
+    assign c1_chimera_xcmd_fault_code_o = c1_gated_xcmd_rej_q ? 8'd18 : c1_core_xcmd_fault_code_w;
+    assign c1_chimera_pack_state_o      = c1_core_pack_state_w;
+    assign c1_chimera_pack_hash_o       = c1_core_pack_hash_w;
+  end else begin : g_no_pod_chimera_ctrl
+    assign c0_core_cfg_valid_c          = 1'b0;
+    assign c0_core_xcmd_valid_c         = 1'b0;
+    assign c0_chimera_cfg_ready_o       = 1'b0;
+    assign c0_chimera_cfg_reject_o      = 1'b0;
+    assign c0_chimera_xcmd_ready_o      = 1'b0;
+    assign c0_chimera_xcmd_ok_o         = 1'b0;
+    assign c0_chimera_xcmd_reject_o     = 1'b0;
+    assign c0_chimera_xcmd_fault_code_o = 8'd0;
+    assign c0_chimera_pack_state_o      = 3'd0;
+    assign c0_chimera_pack_hash_o       = 32'd0;
+
+    assign c1_core_cfg_valid_c          = 1'b0;
+    assign c1_core_xcmd_valid_c         = 1'b0;
+    assign c1_chimera_cfg_ready_o       = 1'b0;
+    assign c1_chimera_cfg_reject_o      = 1'b0;
+    assign c1_chimera_xcmd_ready_o      = 1'b0;
+    assign c1_chimera_xcmd_ok_o         = 1'b0;
+    assign c1_chimera_xcmd_reject_o     = 1'b0;
+    assign c1_chimera_xcmd_fault_code_o = 8'd0;
+    assign c1_chimera_pack_state_o      = 3'd0;
+    assign c1_chimera_pack_hash_o       = 32'd0;
+
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire _unused_pod_chimera_off_c = &{1'b0,
+      c0_chimera_cfg_valid_i, c0_chimera_cfg_op_i, c0_chimera_cfg_idx_i,
+      c0_chimera_cfg_subword_i, c0_chimera_cfg_data_i,
+      c0_chimera_xcmd_valid_i, c0_chimera_xcmd_op_i, c0_chimera_xcmd_arg_i,
+      c1_chimera_cfg_valid_i, c1_chimera_cfg_op_i, c1_chimera_cfg_idx_i,
+      c1_chimera_cfg_subword_i, c1_chimera_cfg_data_i,
+      c1_chimera_xcmd_valid_i, c1_chimera_xcmd_op_i, c1_chimera_xcmd_arg_i,
+      c0_core_cfg_ready_w, c0_core_cfg_reject_w,
+      c0_core_xcmd_ready_w, c0_core_xcmd_ok_w, c0_core_xcmd_reject_w,
+      c0_core_xcmd_fault_code_w, c0_core_pack_state_w, c0_core_pack_hash_w,
+      c1_core_cfg_ready_w, c1_core_cfg_reject_w,
+      c1_core_xcmd_ready_w, c1_core_xcmd_ok_w, c1_core_xcmd_reject_w,
+      c1_core_xcmd_fault_code_w, c1_core_pack_state_w, c1_core_pack_hash_w};
+    /* verilator lint_on UNUSEDSIGNAL */
+  end
 
   mosaic_core #(
       .HART_ID                 (FUS_HART0_PARAM),
@@ -2850,13 +3004,14 @@ module mosaic_fused_dualcore #(
       .ENABLE_TILE_L0          (ENABLE_CORE_TILE_L0),
       .USE_ICS55_HARD_SRAM     (USE_ICS55_HARD_SRAM),
       .OMNI_EN                 (OMNI_EN),
-      .CHIMERA_NANO_EN         (CHIMERA_NANO_EN)
+      .COLD_SHADOW_BANK_EN     (COLD_SHADOW_BANK_EN),
+      .CHIMERA_NANO_EN         (CHIMERA_NANO_EN),
+      .CORE_TLB_SETS           (CORE_TLB_SETS),
+      .CORE_TLB_WAYS           (CORE_TLB_WAYS),
+      .ENABLE_TMA_PMU          (ENABLE_TMA_PMU)
 `ifdef MOSAIC_CORE_HAS_POD_DONOR
       ,
       .POD_DONOR_CAPABLE       (TRUE_POD_EN && TRUE_DONOR_POD_EN),
-      .CORE_TLB_SETS           (CORE_TLB_SETS),
-      .CORE_TLB_WAYS           (CORE_TLB_WAYS),
-      .ENABLE_TMA_PMU          (ENABLE_TMA_PMU),
       .POD_STEER_MODE          (POD_STEER_MODE),
       .POD_STEER_BIAS          (POD_STEER_BIAS)
 `endif
@@ -3243,7 +3398,23 @@ module mosaic_fused_dualcore #(
       .o_fe_policy_eff_o        (),
       .o_fe_fus_ext_ctr         (),
       .o_fe_lb_multibr_hit_ctr  (),
-      .chimera_inj_ready_o      ()
+      .chimera_inj_ready_o      (),
+      .chimera_cfg_valid_i      (c0_core_cfg_valid_c),
+      .chimera_cfg_op_i         (c0_chimera_cfg_op_i),
+      .chimera_cfg_idx_i        (c0_chimera_cfg_idx_i),
+      .chimera_cfg_subword_i    (c0_chimera_cfg_subword_i),
+      .chimera_cfg_data_i       (c0_chimera_cfg_data_i),
+      .chimera_cfg_ready_o      (c0_core_cfg_ready_w),
+      .chimera_cfg_reject_o     (c0_core_cfg_reject_w),
+      .chimera_xcmd_valid_i     (c0_core_xcmd_valid_c),
+      .chimera_xcmd_op_i        (c0_chimera_xcmd_op_i),
+      .chimera_xcmd_arg_i       (c0_chimera_xcmd_arg_i),
+      .chimera_xcmd_ready_o     (c0_core_xcmd_ready_w),
+      .chimera_xcmd_ok_o        (c0_core_xcmd_ok_w),
+      .chimera_xcmd_reject_o    (c0_core_xcmd_reject_w),
+      .chimera_xcmd_fault_code_o(c0_core_xcmd_fault_code_w),
+      .chimera_pack_state_o     (c0_core_pack_state_w),
+      .chimera_pack_hash_o      (c0_core_pack_hash_w)
 `ifdef MOSAIC_CORE_HAS_POD_DONOR
       ,
       .pod_donor_master_en_i    (c0_donor_master_en_c),
@@ -3285,7 +3456,8 @@ module mosaic_fused_dualcore #(
       .pod_donor_local_exec_inc_o  (c0_local_exec_inc_w),
       .pod_donor_local_wb_inc_o    (c0_local_wb_inc_w),
       .pod_donor_worker_exec_inc_o (),
-      .tma_pmu_flat_o              (o_c0_tma_pmu_flat_o)
+      .tma_pmu_flat_o              (o_c0_tma_pmu_flat_o),
+      .tma_diag_pmu_flat_o         (o_c0_tma_diag_pmu_flat_o)
 `endif
   );
 
@@ -3312,13 +3484,14 @@ module mosaic_fused_dualcore #(
       .ENABLE_TILE_L0          (ENABLE_CORE_TILE_L0),
       .USE_ICS55_HARD_SRAM     (USE_ICS55_HARD_SRAM),
       .OMNI_EN                 (OMNI_EN),
-      .CHIMERA_NANO_EN         (CHIMERA_NANO_EN)
-`ifdef MOSAIC_CORE_HAS_POD_DONOR
-      ,
-      .POD_DONOR_CAPABLE       (TRUE_POD_EN && TRUE_DONOR_POD_EN),
+      .COLD_SHADOW_BANK_EN     (COLD_SHADOW_BANK_EN),
+      .CHIMERA_NANO_EN         (CHIMERA_NANO_EN),
       .CORE_TLB_SETS           (CORE_TLB_SETS),
       .CORE_TLB_WAYS           (CORE_TLB_WAYS),
       .ENABLE_TMA_PMU          (ENABLE_TMA_PMU)
+`ifdef MOSAIC_CORE_HAS_POD_DONOR
+      ,
+      .POD_DONOR_CAPABLE       (TRUE_POD_EN && TRUE_DONOR_POD_EN)
 `endif
   ) u_c1 (
       .clk                  (clk),
@@ -3703,7 +3876,23 @@ module mosaic_fused_dualcore #(
       .o_fe_policy_eff_o        (),
       .o_fe_fus_ext_ctr         (),
       .o_fe_lb_multibr_hit_ctr  (),
-      .chimera_inj_ready_o      ()
+      .chimera_inj_ready_o      (),
+      .chimera_cfg_valid_i      (c1_core_cfg_valid_c),
+      .chimera_cfg_op_i         (c1_chimera_cfg_op_i),
+      .chimera_cfg_idx_i        (c1_chimera_cfg_idx_i),
+      .chimera_cfg_subword_i    (c1_chimera_cfg_subword_i),
+      .chimera_cfg_data_i       (c1_chimera_cfg_data_i),
+      .chimera_cfg_ready_o      (c1_core_cfg_ready_w),
+      .chimera_cfg_reject_o     (c1_core_cfg_reject_w),
+      .chimera_xcmd_valid_i     (c1_core_xcmd_valid_c),
+      .chimera_xcmd_op_i        (c1_chimera_xcmd_op_i),
+      .chimera_xcmd_arg_i       (c1_chimera_xcmd_arg_i),
+      .chimera_xcmd_ready_o     (c1_core_xcmd_ready_w),
+      .chimera_xcmd_ok_o        (c1_core_xcmd_ok_w),
+      .chimera_xcmd_reject_o    (c1_core_xcmd_reject_w),
+      .chimera_xcmd_fault_code_o(c1_core_xcmd_fault_code_w),
+      .chimera_pack_state_o     (c1_core_pack_state_w),
+      .chimera_pack_hash_o      (c1_core_pack_hash_w)
 `ifdef MOSAIC_CORE_HAS_POD_DONOR
       ,
       .pod_donor_master_en_i    (1'b0),
@@ -3752,7 +3941,8 @@ module mosaic_fused_dualcore #(
       .pod_donor_local_exec_inc_o  (),
       .pod_donor_local_wb_inc_o    (),
       .pod_donor_worker_exec_inc_o (c1_worker_exec_inc_w),
-      .tma_pmu_flat_o              ()
+      .tma_pmu_flat_o              (),
+      .tma_diag_pmu_flat_o         ()
 `endif
   );
   /* verilator lint_on PINCONNECTEMPTY */

@@ -27,6 +27,8 @@ lint_off -rule PINMISSING -file "*" -match "*l0_bank*_hits_o*"
 lint_off -rule PINMISSING -file "*" -match "*mode_transition_cyc_o*"
 lint_off -rule PINMISSING -file "*" -match "*last_transition_cyc_o*"
 lint_off -rule PINMISSING -file "*" -match "*tma_pmu_*"
+lint_off -rule PINMISSING -file "*" -match "*tma_diag_pmu_*"
+lint_off -rule PINMISSING -file "*" -match "*chimera_*"
 lint_off -rule UNDRIVEN -file "*/rtl/core/mosaic_core.sv" -match "*vec_*_busy*"
 lint_off -rule UNUSEDSIGNAL -file "*/rtl/core/mosaic_core.sv" -match "*vec_*"
 lint_off -rule SYNCASYNCNET -file "*/rtl/core/mosaic_cfi_unit.sv" -match "*rst_n*"
@@ -320,7 +322,42 @@ module w4_pod_top #(
     output logic [31:0]                   mode_transition_cyc_o,
     output logic [31:0]                   last_transition_cyc_o,
     output logic [28*32-1:0]              c0_tma_pmu_flat_o,
-    output logic [8*32-1:0]               pod_tma_pmu_flat_o
+    output logic [8*32-1:0]               pod_tma_pmu_flat_o,
+    // Wave 27 (P1-PMU-01): Orthogonal Core-0 diagnostic TMA PMU exports
+    output logic [24*32-1:0]              c0_tma_diag_pmu_flat_o,
+    // Wave 27 (P0-POD-PACK-01): Per-hart external Chimera pack-load & handshake ports
+    input  logic                          c0_chimera_cfg_valid_i   = 1'b0,
+    input  logic [2:0]                    c0_chimera_cfg_op_i      = 3'd0,
+    input  logic [9:0]                    c0_chimera_cfg_idx_i     = 10'd0,
+    input  logic [2:0]                    c0_chimera_cfg_subword_i = 3'd0,
+    input  logic [63:0]                   c0_chimera_cfg_data_i    = 64'd0,
+    output logic                          c0_chimera_cfg_ready_o,
+    output logic                          c0_chimera_cfg_reject_o,
+    input  logic                          c0_chimera_xcmd_valid_i  = 1'b0,
+    input  logic [2:0]                    c0_chimera_xcmd_op_i     = 3'd0,
+    input  logic [63:0]                   c0_chimera_xcmd_arg_i    = 64'd0,
+    output logic                          c0_chimera_xcmd_ready_o,
+    output logic                          c0_chimera_xcmd_ok_o,
+    output logic                          c0_chimera_xcmd_reject_o,
+    output logic [7:0]                    c0_chimera_xcmd_fault_code_o,
+    output logic [2:0]                    c0_chimera_pack_state_o,
+    output logic [31:0]                   c0_chimera_pack_hash_o,
+    input  logic                          c1_chimera_cfg_valid_i   = 1'b0,
+    input  logic [2:0]                    c1_chimera_cfg_op_i      = 3'd0,
+    input  logic [9:0]                    c1_chimera_cfg_idx_i     = 10'd0,
+    input  logic [2:0]                    c1_chimera_cfg_subword_i = 3'd0,
+    input  logic [63:0]                   c1_chimera_cfg_data_i    = 64'd0,
+    output logic                          c1_chimera_cfg_ready_o,
+    output logic                          c1_chimera_cfg_reject_o,
+    input  logic                          c1_chimera_xcmd_valid_i  = 1'b0,
+    input  logic [2:0]                    c1_chimera_xcmd_op_i     = 3'd0,
+    input  logic [63:0]                   c1_chimera_xcmd_arg_i    = 64'd0,
+    output logic                          c1_chimera_xcmd_ready_o,
+    output logic                          c1_chimera_xcmd_ok_o,
+    output logic                          c1_chimera_xcmd_reject_o,
+    output logic [7:0]                    c1_chimera_xcmd_fault_code_o,
+    output logic [2:0]                    c1_chimera_pack_state_o,
+    output logic [31:0]                   c1_chimera_pack_hash_o
 );
 
   // Canonical Pod Product ID: ASCII "W4PD" (`0x5734_5044`) or "W8PD" (`0x5738_5044`)
@@ -671,7 +708,40 @@ module w4_pod_top #(
       .o_mode_transition_cyc_o          (mode_transition_cyc_o),
       .o_last_transition_cyc_o          (last_transition_cyc_o),
       .o_c0_tma_pmu_flat_o              (c0_tma_pmu_flat_o),
-      .o_pod_tma_pmu_flat_o             (pod_tma_pmu_flat_o)
+      .o_pod_tma_pmu_flat_o             (pod_tma_pmu_flat_o),
+      .o_c0_tma_diag_pmu_flat_o         (c0_tma_diag_pmu_flat_o),
+      .c0_chimera_cfg_valid_i           (c0_chimera_cfg_valid_i),
+      .c0_chimera_cfg_op_i              (c0_chimera_cfg_op_i),
+      .c0_chimera_cfg_idx_i             (c0_chimera_cfg_idx_i),
+      .c0_chimera_cfg_subword_i         (c0_chimera_cfg_subword_i),
+      .c0_chimera_cfg_data_i            (c0_chimera_cfg_data_i),
+      .c0_chimera_cfg_ready_o           (c0_chimera_cfg_ready_o),
+      .c0_chimera_cfg_reject_o          (c0_chimera_cfg_reject_o),
+      .c0_chimera_xcmd_valid_i          (c0_chimera_xcmd_valid_i),
+      .c0_chimera_xcmd_op_i             (c0_chimera_xcmd_op_i),
+      .c0_chimera_xcmd_arg_i            (c0_chimera_xcmd_arg_i),
+      .c0_chimera_xcmd_ready_o          (c0_chimera_xcmd_ready_o),
+      .c0_chimera_xcmd_ok_o             (c0_chimera_xcmd_ok_o),
+      .c0_chimera_xcmd_reject_o         (c0_chimera_xcmd_reject_o),
+      .c0_chimera_xcmd_fault_code_o     (c0_chimera_xcmd_fault_code_o),
+      .c0_chimera_pack_state_o          (c0_chimera_pack_state_o),
+      .c0_chimera_pack_hash_o           (c0_chimera_pack_hash_o),
+      .c1_chimera_cfg_valid_i           (c1_chimera_cfg_valid_i),
+      .c1_chimera_cfg_op_i              (c1_chimera_cfg_op_i),
+      .c1_chimera_cfg_idx_i             (c1_chimera_cfg_idx_i),
+      .c1_chimera_cfg_subword_i         (c1_chimera_cfg_subword_i),
+      .c1_chimera_cfg_data_i            (c1_chimera_cfg_data_i),
+      .c1_chimera_cfg_ready_o           (c1_chimera_cfg_ready_o),
+      .c1_chimera_cfg_reject_o          (c1_chimera_cfg_reject_o),
+      .c1_chimera_xcmd_valid_i          (c1_chimera_xcmd_valid_i),
+      .c1_chimera_xcmd_op_i             (c1_chimera_xcmd_op_i),
+      .c1_chimera_xcmd_arg_i            (c1_chimera_xcmd_arg_i),
+      .c1_chimera_xcmd_ready_o          (c1_chimera_xcmd_ready_o),
+      .c1_chimera_xcmd_ok_o             (c1_chimera_xcmd_ok_o),
+      .c1_chimera_xcmd_reject_o         (c1_chimera_xcmd_reject_o),
+      .c1_chimera_xcmd_fault_code_o     (c1_chimera_xcmd_fault_code_o),
+      .c1_chimera_pack_state_o          (c1_chimera_pack_state_o),
+      .c1_chimera_pack_hash_o           (c1_chimera_pack_hash_o)
   );
   /* verilator lint_on PINCONNECTEMPTY */
 

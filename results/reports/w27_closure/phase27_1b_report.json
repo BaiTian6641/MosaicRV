@@ -1,0 +1,291 @@
+{
+  "wave": "W27",
+  "phase": "27.1",
+  "track": "27.1B",
+  "owner": "w27-core-pod-pmu-neon",
+  "branch": "w27-track-271b",
+  "base_commit": "c3fc7be5",
+  "status": "PASS",
+  "files_modified": [
+    "rtl/core/mosaic_core.sv",
+    "products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv",
+    "rtl/core/mosaic_fused_dualcore.sv",
+    "products/w4_chimera_mpu/rtl/w4_pod_top.sv",
+    "products/w4_chimera_mpu/rtl/w8_pod_top.sv"
+  ],
+  "files_added": [
+    "sim/tb/mosaic_timed_window.hpp",
+    "sim/tb/tb_w27_271b_ctrl_handshake.cpp",
+    "sim/tb/tb_w27_271b_pod_pack.cpp",
+    "sim/tb/tb_w27_271b_pmu_window.cpp",
+    "formal/w27_271b_ctrl_handshake.sv",
+    "formal/w27_271b_ctrl_handshake.sby",
+    "results/reports/w27_closure/phase27_1b_report.md",
+    "results/reports/w27_closure/phase27_1b_report.json"
+  ],
+  "deliverables": {
+    "P1-W4-CTRL-01": {
+      "status": "PASS",
+      "exported_ports": [
+        "chimera_cfg_ready_o",
+        "chimera_cfg_reject_o",
+        "chimera_xcmd_ready_o",
+        "chimera_xcmd_ok_o",
+        "chimera_xcmd_reject_o",
+        "chimera_xcmd_fault_code_o",
+        "chimera_pack_state_o",
+        "chimera_pack_hash_o"
+      ],
+      "verilator_tb": {
+        "vm_on": {
+          "checks_pass": 33,
+          "checks_total": 33,
+          "contract_violations": 0,
+          "cycles": 1685,
+          "xcmd_accepted": 27,
+          "cfg_accepted": 1634,
+          "busy_wait_cycles": 10
+        },
+        "vm_off": {
+          "checks_pass": 8,
+          "checks_total": 8,
+          "contract_violations": 0
+        }
+      },
+      "sby_formal": {
+        "config": "formal/w27_271b_ctrl_handshake.sby",
+        "engine": "smtbmc z3",
+        "bmc_single": { "status": "PASS", "depth": 20 },
+        "bmc_dual": { "status": "PASS", "depth": 20 },
+        "cover_dual": { "status": "PASS", "witnesses": 4, "steps": [4, 10, 10, 12] }
+      }
+    },
+    "P0-POD-PACK-01": {
+      "status": "PASS",
+      "decoupled_guest_emit_width": "min(CORE_DECODE_W, 4)",
+      "cold_guest_emit_width": "min(CVM_EMIT_W, 2)",
+      "fused_c1_fault_code": 18,
+      "verilator_tb": {
+        "w4_pod_top": {
+          "checks_pass": 31,
+          "checks_total": 31,
+          "contract_violations": 0,
+          "cycles": 1507,
+          "cold_cycles": 220,
+          "fill_cycles": 147,
+          "hot_cycles": 63,
+          "hot_speedup_vs_cold": 3.49,
+          "mode_switch_settle_extra_cycles": 62,
+          "cvm_feed_starve_cyc": 0
+        },
+        "w8_pod_top": {
+          "checks_pass": 31,
+          "checks_total": 31,
+          "contract_violations": 0,
+          "cycles": 1546,
+          "cold_cycles": 223,
+          "fill_cycles": 150,
+          "hot_cycles": 65,
+          "hot_speedup_vs_cold": 3.43,
+          "mode_switch_settle_extra_cycles": 37,
+          "cvm_feed_starve_cyc": 327
+        }
+      },
+      "regressions": {
+        "tb_w22_core_fullstack": { "status": "PASS", "pass": 95, "fail": 0 },
+        "tb_w26_pod_recovery": { "status": "PASS", "hole_fused": "PASS", "hole_dual": "PASS" },
+        "run_w26_pod_dirty_origin": {
+          "status": "PASS",
+          "configs": ["w4", "w8", "w8-cl"],
+          "origin_cases": "48/48",
+          "writes": "384/384",
+          "drops": 0,
+          "transitions": "18/18",
+          "dirty_line_checks": "195/195"
+        }
+      }
+    },
+    "P1-PMU-01": {
+      "status": "PASS",
+      "legacy_counters": 28,
+      "diag_counters": 24,
+      "timed_window_header": "sim/tb/mosaic_timed_window.hpp",
+      "verilator_tb": {
+        "checks_pass": 22,
+        "checks_total": 22,
+        "dmem_latency": 18,
+        "zero_cycle_regression_vs_c3fc7be5": true
+      },
+      "canonical_w4_workloads": [
+        {
+          "bench": "coremark_perf_rva23",
+          "baseline_cycles": 132756,
+          "timed_cycles": 132756,
+          "timed_instret": 307435,
+          "sig_ok": true,
+          "legacy_sq_full_cyc": 2483,
+          "legacy_mshr_full_cyc": 551,
+          "phys_sq_full_cyc": 809,
+          "eff_blk_sq_cyc": 637,
+          "phys_st_fifo_full_cyc": 0,
+          "eff_blk_st_fifo_cyc": 0,
+          "phys_mshr_bank_full_cyc": 0,
+          "phys_mshr_all_full_cyc": 0,
+          "eff_blk_mshr_cyc": 0,
+          "cmt_blk_store_drain_cyc": 738,
+          "cmt_blk_load_miss_cyc": 13682,
+          "cmt_blk_other_cyc": 14497,
+          "redir_cond_br_cnt": 1460,
+          "redir_indir_jalr_cnt": 221,
+          "redir_ret_ras_cnt": 0,
+          "redir_jal_call_cnt": 1,
+          "btb_miss_cnt": 499,
+          "ras_overflow_cnt": 26,
+          "ftq_empty_cyc": 19913,
+          "br_rec_fire_cnt": 1677
+        },
+        {
+          "bench": "dhrystone_rva23",
+          "baseline_cycles": 46411,
+          "timed_cycles": 46411,
+          "timed_instret": 109820,
+          "sig_ok": true,
+          "legacy_sq_full_cyc": 5990,
+          "legacy_mshr_full_cyc": 2341,
+          "phys_sq_full_cyc": 5957,
+          "eff_blk_sq_cyc": 5360,
+          "phys_st_fifo_full_cyc": 0,
+          "eff_blk_st_fifo_cyc": 0,
+          "phys_mshr_bank_full_cyc": 0,
+          "phys_mshr_all_full_cyc": 0,
+          "eff_blk_mshr_cyc": 0,
+          "cmt_blk_store_drain_cyc": 4541,
+          "cmt_blk_load_miss_cyc": 1941,
+          "cmt_blk_other_cyc": 7587,
+          "redir_cond_br_cnt": 205,
+          "redir_indir_jalr_cnt": 19,
+          "redir_ret_ras_cnt": 0,
+          "redir_jal_call_cnt": 0,
+          "btb_miss_cnt": 133,
+          "ras_overflow_cnt": 0,
+          "ftq_empty_cyc": 9461,
+          "br_rec_fire_cnt": 224
+        },
+        {
+          "bench": "ilp4_matvec_rva23",
+          "baseline_cycles": 15068,
+          "timed_cycles": 15068,
+          "timed_instret": 46706,
+          "sig_ok": true,
+          "legacy_sq_full_cyc": 145,
+          "legacy_mshr_full_cyc": 0,
+          "phys_sq_full_cyc": 0,
+          "eff_blk_sq_cyc": 0,
+          "phys_st_fifo_full_cyc": 0,
+          "eff_blk_st_fifo_cyc": 0,
+          "phys_mshr_bank_full_cyc": 0,
+          "phys_mshr_all_full_cyc": 0,
+          "eff_blk_mshr_cyc": 0,
+          "cmt_blk_store_drain_cyc": 0,
+          "cmt_blk_load_miss_cyc": 4,
+          "cmt_blk_other_cyc": 2985,
+          "redir_cond_br_cnt": 144,
+          "redir_indir_jalr_cnt": 1,
+          "redir_ret_ras_cnt": 0,
+          "redir_jal_call_cnt": 0,
+          "btb_miss_cnt": 0,
+          "ras_overflow_cnt": 0,
+          "ftq_empty_cyc": 774,
+          "br_rec_fire_cnt": 145
+        },
+        {
+          "bench": "fp_vec_bench_rv64gcv",
+          "baseline_cycles": 23320,
+          "timed_cycles": 23320,
+          "timed_instret": 23122,
+          "sig_ok": true,
+          "legacy_sq_full_cyc": 189,
+          "legacy_mshr_full_cyc": 0,
+          "phys_sq_full_cyc": 0,
+          "eff_blk_sq_cyc": 0,
+          "phys_st_fifo_full_cyc": 0,
+          "eff_blk_st_fifo_cyc": 0,
+          "phys_mshr_bank_full_cyc": 0,
+          "phys_mshr_all_full_cyc": 0,
+          "eff_blk_mshr_cyc": 0,
+          "cmt_blk_store_drain_cyc": 0,
+          "cmt_blk_load_miss_cyc": 123,
+          "cmt_blk_other_cyc": 14953,
+          "redir_cond_br_cnt": 184,
+          "redir_indir_jalr_cnt": 5,
+          "redir_ret_ras_cnt": 0,
+          "redir_jal_call_cnt": 0,
+          "btb_miss_cnt": 10,
+          "ras_overflow_cnt": 0,
+          "ftq_empty_cyc": 3743,
+          "br_rec_fire_cnt": 189
+        },
+        {
+          "bench": "general_stress_rv64gcv",
+          "baseline_cycles": 268129,
+          "timed_cycles": 268129,
+          "timed_instret": 299328,
+          "sig_ok": true,
+          "legacy_sq_full_cyc": 92600,
+          "legacy_mshr_full_cyc": 3556,
+          "phys_sq_full_cyc": 89176,
+          "eff_blk_sq_cyc": 85013,
+          "phys_st_fifo_full_cyc": 75736,
+          "eff_blk_st_fifo_cyc": 75692,
+          "phys_mshr_bank_full_cyc": 5830,
+          "phys_mshr_all_full_cyc": 0,
+          "eff_blk_mshr_cyc": 684,
+          "cmt_blk_store_drain_cyc": 83242,
+          "cmt_blk_load_miss_cyc": 25804,
+          "cmt_blk_other_cyc": 60800,
+          "redir_cond_br_cnt": 1555,
+          "redir_indir_jalr_cnt": 1555,
+          "redir_ret_ras_cnt": 354,
+          "redir_jal_call_cnt": 0,
+          "btb_miss_cnt": 1945,
+          "ras_overflow_cnt": 257,
+          "ftq_empty_cyc": 61817,
+          "br_rec_fire_cnt": 3464
+        }
+      ]
+    }
+  },
+  "gates": {
+    "r01_check": { "status": "PASS", "violations": 0, "files_checked": 14 },
+    "check_docs": { "status": "PASS", "git_whitespace": "PASS" },
+    "verilator_wall_lint": {
+      "status": "PASS",
+      "targets_passed": 9,
+      "targets_total": 9,
+      "targets": [
+        "w4_chimera_mpu_top (VM=1,PMU=1)",
+        "w4_chimera_mpu_top (VM=0,PMU=0)",
+        "w4_pod_top (VM=1,PMU=1)",
+        "w4_pod_top (VM=0,PMU=0)",
+        "w8_pod_top (VM=1,PMU=1)",
+        "w4_chimera_mpu_axi4_top",
+        "w4_cluster_top",
+        "w2_chimera_mcu_top",
+        "cl_mosaicrv (AWS F2 CL_PROFILE_ID=2)"
+      ]
+    },
+    "yosys_slang_zero_dlatch_div_mod": {
+      "status": "PASS",
+      "targets_passed": 3,
+      "targets_total": 3,
+      "targets": [
+        "w4_chimera_mpu_top (VM=1,PMU=1)",
+        "w4_pod_top (VM=1,PMU=1)",
+        "w8_pod_top (VM=1,PMU=1)"
+      ],
+      "dlatch": 0,
+      "div": 0,
+      "mod": 0
+    }
+  }
+}
