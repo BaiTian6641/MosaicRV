@@ -1,3 +1,13 @@
+## 2026-12-12 · Wave 26 宽度、融合与 Chimera 设计审阅
+
+审阅基线 `master@c323adc2`，冻结 RTL `9db1df72`。完成 19 种原生配置或模式、5 项程序的 95 个测点，其中 25 点保留内核计时区计数。候选只在隔离副本中验证，产品配置未变。
+
+- **W4 单线程与面积。** 优先验证 32 KiB L1I、64 KiB L1D，保留 ROB128、PRF160 和 2×16 IQ。五项周期均与基线相同，L1 硬宏裸面积减少 0.301 mm²。两侧均为 32 KiB 时保留 99.37% 的几何平均性能，L1 硬宏裸面积减少 0.763 mm²。整核面积、能耗和频率待测。
+- **W8 Pod 双任务。** 建议默认 SPLIT。FUSED 单任务相对本 Pod 单片为 0.985×。三项私有 RAM 双 hart 测试的并行吞吐折算为单份融合的 1.98–2.07×。六种共享内存切换均通过，未观察到丢写。下一步与两份独立 W4 共用同等 L2 和内存带宽再测。
+- **Chimera 待办。** W2 MCU 在 p2 配置下漏交付第二条微操作，Pod 外部装包和 W8 自动填充仍需完善。W8 桥的可选边界输出有 93/256 个掩码出错。各项证据和验收条件已分开登记。
+
+详见[完整审阅与复跑方法](reports/w26_width_review.md)、[后续事项](reports/w26_width_review/follow_up.md)及[测量记录](reports/w26_width_review/measurements.json)。昆明湖 V3 和 Sapphire Rapids 仅作结构对照，尚无同工作量实测。
+
 ## 2026-12-12 · Wave 26 Final Polish 全线签核与 RVA23S64 60/60 冻结复签
 
 `codex/w26-final-polish`，`65bdea06` → `9db1df72`（Track 2A `5e954aa3` + Track 2B `9db1df72` 合并冻结 RTL，Phase 3 零 RTL 改动完成跨轨联调与 RVA23 全量复签）。
