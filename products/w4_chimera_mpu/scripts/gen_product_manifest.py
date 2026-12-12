@@ -220,12 +220,16 @@ def build_p3_geometry_from_sku(
     sq_override: int | None,
     btb_override: int | None = None,
     ras_override: int | None = None,
+    l1i_ways_override: int | None = None,
+    l1d_ways_override: int | None = None,
 ) -> dict:
     uarch = sku_cfg["microarchitecture"]
     caches = sku_cfg["caches"]
     sq_entries = int(sq_override) if sq_override is not None else int(uarch["sq_entries"])
     btb_entries = int(btb_override) if btb_override is not None else int(uarch.get("btb_entries", 128))
     ras_entries = int(ras_override) if ras_override is not None else int(uarch.get("ras_entries", 16))
+    l1i_ways = int(l1i_ways_override) if l1i_ways_override is not None else int(caches["l1i"]["ways"])
+    l1d_ways = int(l1d_ways_override) if l1d_ways_override is not None else int(caches["l1d"]["ways"])
     cfg_rel = os.path.relpath(SKU_SPECS[sku_name]["config_file"], REPO_ROOT)
     return {
         "schema_version": 1,
@@ -275,9 +279,9 @@ def build_p3_geometry_from_sku(
         "caches": {
             "line_bytes": int(caches["line_bytes"]),
             "l1i_sets": int(caches["l1i"]["sets"]),
-            "l1i_ways": int(caches["l1i"]["ways"]),
+            "l1i_ways": l1i_ways,
             "l1d_sets": int(caches["l1d"]["sets"]),
-            "l1d_ways": int(caches["l1d"]["ways"]),
+            "l1d_ways": l1d_ways,
             "mshrs": 4,
         },
         "vector": {
@@ -304,6 +308,8 @@ def build_p2_geometry_from_sku(
     sq_override: int | None,
     btb_override: int | None = None,
     ras_override: int | None = None,
+    l1i_ways_override: int | None = None,
+    l1d_ways_override: int | None = None,
 ) -> dict:
     """Build explicit 2-wide decode p2 geometry for W2_CHIMERA_MCU without mutating shared config/geometry/p2.json."""
     base = json.loads((REPO_ROOT / "config" / "geometry" / "p2.json").read_text(encoding="utf-8"))
@@ -337,6 +343,10 @@ def build_p2_geometry_from_sku(
     geom["vector"]["vlen"] = int(uarch["vlen_bits"])
     geom["vector"]["elen"] = int(uarch["elen_bits"])
     geom["vector"]["lanes"] = int(uarch["vpu_lanes"])
+    if l1i_ways_override is not None:
+        geom["caches"]["l1i_ways"] = int(l1i_ways_override)
+    if l1d_ways_override is not None:
+        geom["caches"]["l1d_ways"] = int(l1d_ways_override)
     return geom
 
 
@@ -363,6 +373,8 @@ def main() -> int:
     parser.add_argument("--enable-tile-l0", type=int, choices=[0, 1], default=None)
     parser.add_argument("--btb-entries", type=int, default=None)
     parser.add_argument("--ras-entries", type=int, default=None)
+    parser.add_argument("--l1i-ways", type=int, default=None)
+    parser.add_argument("--l1d-ways", type=int, default=None)
     parser.add_argument(
         "--check-cfg-hash",
         default="",
@@ -391,6 +403,8 @@ def _run_locked(args: argparse.Namespace, spec: dict, sku_cfg: dict, out_dir: pa
             spec["sq_override"],
             btb_override=args.btb_entries,
             ras_override=args.ras_entries,
+            l1i_ways_override=args.l1i_ways,
+            l1d_ways_override=args.l1d_ways,
         )
     else:
         geom_dict = build_p3_geometry_from_sku(
@@ -399,6 +413,8 @@ def _run_locked(args: argparse.Namespace, spec: dict, sku_cfg: dict, out_dir: pa
             spec["sq_override"],
             btb_override=args.btb_entries,
             ras_override=args.ras_entries,
+            l1i_ways_override=args.l1i_ways,
+            l1d_ways_override=args.l1d_ways,
         )
     with tempfile.TemporaryDirectory(prefix=f"cfg_overlay_{args.sku}_", dir=str(out_dir)) as tmp_dir:
         overlay_dir = pathlib.Path(tmp_dir) / "config"

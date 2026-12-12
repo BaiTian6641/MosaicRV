@@ -187,6 +187,26 @@ module mosaic_cache_bank #(
     if (BANK_MSHRS < 1) begin : g_bad_mshrs
       mosaic_cache_bank_contract_violation u_mshrs ();
     end
+    // Build-time hard-SRAM elaboration guard (Wave 27.2A): forbid silent 0-macro
+    // behavioral fallback when USE_ICS55_HARD_SRAM=1 is requested on unsupported
+    // set/way/line/width geometries. Supported official ICsprout55 mappings are
+    // BANK_SETS=128 (256 total sets across 2 banks), LINE_BYTES=64,
+    // CPU_DATA_WIDTH=64, WAYS in {2,4} (32 KiB 2-way or 64 KiB 4-way), and
+    // TAG_WIDTH<=64 when USE_ICS55_TAG_SRAM=1.
+    if (USE_ICS55_HARD_SRAM &&
+        ((BANK_SETS != 128) || (LINE_BYTES != 64) || (CPU_DATA_WIDTH != 64) ||
+         ((WAYS != 2) && (WAYS != 4)) ||
+         (USE_ICS55_TAG_SRAM && (TAG_WIDTH > 64)))) begin : g_bad_ics55_hard_sram_geom
+      $error("mosaic_cache_bank: USE_ICS55_HARD_SRAM=1 forbids silent behavioral fallback; requires BANK_SETS=128, LINE_BYTES=64, CPU_DATA_WIDTH=64, WAYS in {2,4}, TAG_WIDTH<=64 (got BANK_SETS=%0d LINE_BYTES=%0d CPU_DATA_WIDTH=%0d WAYS=%0d TAG_WIDTH=%0d USE_ICS55_TAG_SRAM=%0d)",
+             BANK_SETS, LINE_BYTES, CPU_DATA_WIDTH, WAYS, TAG_WIDTH, USE_ICS55_TAG_SRAM);
+      mosaic_cache_bank_contract_violation u_ics55_hard_sram_geom ();
+`ifndef SYNTHESIS
+      initial begin
+        $fatal(1, "mosaic_cache_bank: unsupported USE_ICS55_HARD_SRAM=1 geometry BANK_SETS=%0d LINE_BYTES=%0d CPU_DATA_WIDTH=%0d WAYS=%0d TAG_WIDTH=%0d USE_ICS55_TAG_SRAM=%0d",
+               BANK_SETS, LINE_BYTES, CPU_DATA_WIDTH, WAYS, TAG_WIDTH, USE_ICS55_TAG_SRAM);
+      end
+`endif
+    end
   endgenerate
 
   // ------------------------------------------------------------------ storage

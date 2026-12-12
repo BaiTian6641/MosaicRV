@@ -119,6 +119,24 @@ module mosaic_mshr #(
     if ((MSHR_ENTRIES < 1) || (IDS < 2)) begin : g_bad_entries
       mosaic_mshr_contract_violation i_entries ();
     end
+    // Build-time hard-SRAM elaboration guard (Wave 27.2A): forbid silent 0-macro
+    // behavioral fallback when USE_ICS55_HARD_SRAM=1 is requested on unsupported
+    // set/way/line/tag geometries. Supported official ICsprout55 mappings are
+    // SETS=256, LINE_BITS=512, WAYS in {2,4} (32 KiB 2-way or 64 KiB 4-way),
+    // SYNC_TAG_EN=1, TAG_WIDTH<=64.
+    if (USE_ICS55_HARD_SRAM &&
+        ((SETS != 256) || (LINE_BITS != 512) || ((WAYS != 2) && (WAYS != 4)) ||
+         !SYNC_TAG_EN || (TAG_WIDTH > 64))) begin : g_bad_ics55_hard_sram_geom
+      $error("mosaic_mshr: USE_ICS55_HARD_SRAM=1 forbids silent behavioral fallback; requires SETS=256, LINE_BITS=512, WAYS in {2,4}, SYNC_TAG_EN=1, TAG_WIDTH<=64 (got SETS=%0d LINE_BITS=%0d WAYS=%0d SYNC_TAG_EN=%0d TAG_WIDTH=%0d)",
+             SETS, LINE_BITS, WAYS, SYNC_TAG_EN, TAG_WIDTH);
+      mosaic_mshr_contract_violation i_ics55_hard_sram_geom ();
+`ifndef SYNTHESIS
+      initial begin
+        $fatal(1, "mosaic_mshr: unsupported USE_ICS55_HARD_SRAM=1 geometry SETS=%0d LINE_BITS=%0d WAYS=%0d SYNC_TAG_EN=%0d TAG_WIDTH=%0d",
+               SETS, LINE_BITS, WAYS, SYNC_TAG_EN, TAG_WIDTH);
+      end
+`endif
+    end
   endgenerate
 
   // ------------------------------------------------------------------ metadata
