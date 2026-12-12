@@ -1173,6 +1173,15 @@ bool RunAllSixTriModeTransitionsSuite(PodSim& sim, std::vector<TransitionRecord>
       sim.Step();
       if (sim.ram0.tohost_written) break;
     }
+    // H1 must see the data stored by fused H0, not just reach the flag.
+    const uint64_t p3_sum = sim.ram0.Get64(kP3SumAddr);
+    if (p3_sum != 8ull * 0xC0000000ull + 28ull) {
+      std::fprintf(stderr, "FAIL [T2-RESUME]: H1 readback sum=0x%llx\n",
+                   static_cast<unsigned long long>(p3_sum));
+      return false;
+    }
+    std::printf("  PASS [T2-RESUME]: H1 readback sum=0x%llx\n",
+                static_cast<unsigned long long>(p3_sum));
     if (!sim.ram0.tohost_written || sim.ram0.tohost_val != 1 ||
         sim.ram0.Get64(kFinalOkAddr) != kFinalMagic) {
       std::fprintf(stderr, "FAIL [T2-RESUME]: SPLIT resume failed\n");

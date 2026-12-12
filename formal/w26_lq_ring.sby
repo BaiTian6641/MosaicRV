@@ -1,0 +1,39 @@
+[tasks]
+prove32
+prove8
+prove12
+prove2
+cover
+old
+dense
+
+[options]
+mode prove
+depth 2
+cover: mode cover
+old: mode bmc
+dense: mode bmc
+old: expect fail
+dense: expect fail
+
+[engines]
+prove32: abc pdr
+prove8: abc pdr
+prove12: smtbmc z3
+prove2: abc pdr
+cover: smtbmc z3
+old: smtbmc z3
+dense: smtbmc z3
+
+[script]
+old: verilog_defines -DOLD_RING
+dense: verilog_defines -DDENSE_REBASE
+read -formal -sv mosaic_lq_ring.svh w26_lq_ring.sv
+prove8: chparam -set N 8 w26_lq_ring
+prove12: chparam -set N 12 w26_lq_ring
+prove2: chparam -set N 2 w26_lq_ring
+prep -top w26_lq_ring -flatten
+
+[files]
+../rtl/core/mosaic_lq_ring.svh
+w26_lq_ring.sv

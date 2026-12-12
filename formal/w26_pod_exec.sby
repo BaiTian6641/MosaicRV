@@ -1,0 +1,26 @@
+[tasks]
+w8
+w4
+cover
+old
+
+[options]
+mode prove
+depth 4
+cover: mode cover
+cover: depth 15
+old: mode bmc
+old: expect fail
+
+[engines]
+smtbmc z3
+
+[script]
+old: verilog_defines -DOLD_PMU
+read -formal -sv mosaic_pod_exec.svh w26_pod_exec.sv
+w4: chparam -set K 1 w26_pod_exec
+prep -flatten -top w26_pod_exec
+
+[files]
+../rtl/core/mosaic_pod_exec.svh
+w26_pod_exec.sv

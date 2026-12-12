@@ -35,6 +35,7 @@ lint_off -rule PINMISSING -file "*" -match "*tma_pmu_*"
 
 /* verilator lint_off UNUSEDPARAM */
 `include "mosaic_cfg_pkg.svh"
+`include "mosaic_pod_exec.svh"
 /* verilator lint_on UNUSEDPARAM */
 /* verilator lint_off UNUSEDSIGNAL */
 `include "mosaic_id_pkg.svh"
@@ -14168,7 +14169,8 @@ module mosaic_core #(
     logic [POD_HALF_CLU-1:0]       phys_ins0_v_c,   phys_ins0_rdy_w;
     logic [POD_HALF_CLU-1:0]       phys_ins1_v_c,   phys_ins1_rdy_w;
     logic [POD_HALF_CLU-1:0]       clu_busy_vec_c;
-    logic [3:0]                    pod_prev_grant_lo_q [0:POD_HALF_CLU-1];
+    logic [4*POD_HALF_CLU-1:0]     pod_grant_lows_c;
+    logic [3:0]                    pod_grant_delta_c, pod_local_delta_c;
     logic                          pod_md_rr_q;
     /* verilator lint_off UNUSEDSIGNAL */
     wire                           _unused_pod_fab_dyn_c = &{1'b0, fab_dyn_bp_en_c};
@@ -15115,32 +15117,33 @@ module mosaic_core #(
 
     assign pod_donor_worker_busy_o = (|clu_busy_vec_c) || md0_unit_busy || md_wb_valid;
 
+    for (genvar k = 0; k < POD_HALF_CLU; k++) begin : g_pmu_grant
+      assign pod_grant_lows_c[4*k +: 4] = c_grant_total[k][3:0];
+    end
+    mosaic_pod_exec #(.CLUSTERS(POD_HALF_CLU)) u_pmu_exec (
+        .clk(clk), .rst(rst), .totals_i(pod_grant_lows_c),
+        .donate_i(pod_donor_m_md_valid_o && pod_donor_m_md_ready_i),
+        .grants_o(pod_grant_delta_c), .local_o(pod_local_delta_c)
+    );
+
     always_ff @(posedge clk) begin : ff_pod_pmu_track
       if (rst) begin
         pod_md_rr_q <= 1'b0;
-        for (int unsigned k = 0; k < POD_HALF_CLU; k++) begin
-          pod_prev_grant_lo_q[k] <= 4'd0;
-        end
       end else begin
         if (!pod_donor_worker_en_i && c_md_req_valid[0] && c_md_req_ready[0] &&
             !omni_md0_cand_c && !(CORE_DUAL_DST && c_md_req_mac_dst2_v[0])) begin
           pod_md_rr_q <= ~pod_md_rr_q;
         end
-        for (int unsigned k = 0; k < POD_HALF_CLU; k++) begin
-          pod_prev_grant_lo_q[k] <= c_grant_total[k][3:0];
-        end
       end
     end
 
     always_comb begin : comb_pod_pmu_inc
-      logic [3:0] iss_v, exe_v, wb_v, grant_sum_v;
+      logic [3:0] iss_v, wb_v;
       iss_v       = 4'd0;
       wb_v        = 4'd0;
-      grant_sum_v = 4'd0;
       for (int unsigned k = 0; k < POD_HALF_CLU; k++) begin
         iss_v = iss_v + {3'd0, (phys_ins0_v_c[k] && phys_ins0_rdy_w[k])}
                       + {3'd0, (phys_ins1_v_c[k] && phys_ins1_rdy_w[k])};
-        grant_sum_v = grant_sum_v + (c_grant_total[k][3:0] - pod_prev_grant_lo_q[k]);
         wb_v = wb_v + {3'd0, (c_wb_valid[k] && c_wb_ready[k])}
                     + {3'd0, (CORE_CLU_DUAL_WB && c_wb1_valid[k] && c_wb1_ready[k])}
                     + {3'd0, (CORE_DUAL_DST && c_fus_wb_valid[k] && c_fus_wb_ready[k])}
@@ -15148,15 +15151,14 @@ module mosaic_core #(
       end
       wb_v  = wb_v + {3'd0, ((fp_wb_valid && fp_wb_ready) ||
                              (pod_donor_md_loc_wb_valid_c && pod_donor_md_loc_wb_ready_c))};
-      exe_v = grant_sum_v - {3'd0, (pod_donor_m_md_valid_o && pod_donor_m_md_ready_i)};
       if (pod_donor_worker_en_i) begin
         pod_donor_local_issue_inc_o = 4'd0;
         pod_donor_local_exec_inc_o  = 4'd0;
         pod_donor_local_wb_inc_o    = 4'd0;
-        pod_donor_worker_exec_inc_o = grant_sum_v + {3'd0, (pod_donor_w_md_valid_i && pod_donor_w_md_ready_o)};
+        pod_donor_worker_exec_inc_o = pod_grant_delta_c + {3'd0, (pod_donor_w_md_valid_i && pod_donor_w_md_ready_o)};
       end else begin
         pod_donor_local_issue_inc_o = iss_v;
-        pod_donor_local_exec_inc_o  = exe_v;
+        pod_donor_local_exec_inc_o  = pod_local_delta_c;
         pod_donor_local_wb_inc_o    = wb_v;
         pod_donor_worker_exec_inc_o = 4'd0;
       end
