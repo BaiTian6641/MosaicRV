@@ -47,6 +47,7 @@ def main():
     mode.add_argument("--second-dirty-only", action="store_true", help="Only C8, two real harts and two dirty lines")
     baseline = parser.add_mutually_exclusive_group()
     baseline.add_argument("--bank-from", metavar="COMMIT", help="Use a historical bank with the current cluster")
+    baseline.add_argument("--nc-from", metavar="COMMIT", help="Use the historical core, cluster, directory and bank for NC/IO A/B")
     baseline.add_argument("--clamp-route-from", metavar="COMMIT",
                           help="Use the historical local clamp response with the current dirty-writeback marker (C8)")
     parser.add_argument("--report", type=Path, help="Write a JSON receipt, including failed assertions")
@@ -61,6 +62,10 @@ def main():
     legacy_port = False
     bank_ref = None
     route_ref = None
+    nc_ref = None
+    if args.nc_from:
+        nc_ref = commit_id(args.nc_from)
+        out = out / ("nc_" + nc_ref[:12])
     if args.bank_from:
         bank_ref = commit_id(args.bank_from)
         out = out / ("bank_" + bank_ref[:12])
@@ -72,12 +77,25 @@ def main():
     obj = out / "obj"
     out.mkdir(parents=True, exist_ok=True)
     cluster = old_clamp_route(route_ref, out) if route_ref else ROOT / CLUSTER
+    core = ROOT / "rtl/core/mosaic_core.sv"
+    if nc_ref:
+        for src in (cluster, core, bank, directory):
+            (out / src.name).write_bytes(subprocess.check_output(
+                ["git", "show", f"{nc_ref}:{src.relative_to(ROOT)}"], cwd=ROOT))
+        cluster, core = out / cluster.name, out / core.name
+        bank, directory = out / bank.name, out / directory.name
     if bank_ref:
         bank = out / "mosaic_l2_bank.sv"
         bank.write_bytes(subprocess.check_output(["git", "show", bank_ref + ":rtl/core/mosaic_l2_bank.sv"],
                                                  cwd=ROOT))
         native = directory.read_text()
         adapted = native
+        # Old bank-only reproductions predate the optional quarantine ports.
+        if "bypass_poison_o" not in bank.read_text():
+            adapted = adapted.replace("        .bypass_line_i          (bypass_line_i),\n", "")
+            adapted = adapted.replace("        .bypass_poison_o        (b_bypass_poison_c[bk]),",
+                                      "        // No direct quarantine port on historical banks.")
+            adapted = adapted.replace("    mosaic_l2_bank #(", "    assign b_bypass_poison_c[bk] = '0;\n    mosaic_l2_bank #(")
         for pin in ("tl_a_dirty_wb_i", "tl_a_deny_dirty_wb_i"):
             if pin not in bank.read_text():
                 adapted, count = re.subn(rf"^ *\.{pin} +\({pin}\),\n", "", adapted, flags=re.MULTILINE)
@@ -107,14 +125,14 @@ def main():
         "-CFLAGS", f"-std=c++17 -DAUDIT_MODE_CLUSTER -DCLUSTER_SETS=16 -DCLUSTER_DATA_WAYS={args.data_ways}",
         "rtl/core/mosaic_pkg.sv", "rtl/core/mosaic_uop_pkg.sv", bank, directory,
         PRODUCT / "rtl/w4_chimera_mpu_pkg.sv", "rtl/core/mosaic_ztso_snoop.sv",
-        "rtl/core/mosaic_core.sv", PRODUCT / "rtl/w4_chimera_mpu_top.sv",
+        core, PRODUCT / "rtl/w4_chimera_mpu_top.sv",
         PRODUCT / "rtl/w4_pod_top.sv", PRODUCT / "bus/w4_chimera_mpu_tilelink_bridge.sv",
         cluster, ROOT / "sim/tb/tb_w24_moxor_l2_audit.cpp",
     ]
     subprocess.run(cmd, cwd=ROOT, check=True)
     verfiles = (obj / "Vw4_cluster_top__verFiles.dat").read_text()
     compiled = {(ROOT / shlex.split(row)[-1]).resolve() for row in verfiles.splitlines() if row.startswith("S ")}
-    for selected in (bank, directory, cluster):
+    for selected in (bank, directory, cluster, core):
         matches = {p for p in compiled if p.name == selected.name}
         if matches != {selected.resolve()}:
             raise RuntimeError(f"Unexpected elaborated source for {selected.name}: {matches}")
@@ -177,13 +195,14 @@ def main():
         hashes["rtl/core/mosaic_l2_coh_dir.sv"] = hashlib.sha256(directory.read_bytes()).hexdigest()
         hashes["rtl/core/mosaic_l2_bank.sv"] = hashlib.sha256(bank.read_bytes()).hexdigest()
         hashes[str(CLUSTER)] = hashlib.sha256(cluster.read_bytes()).hexdigest()
+        hashes["rtl/core/mosaic_core.sv"] = hashlib.sha256(core.read_bytes()).hexdigest()
         # Capture exactly the repository RTL and generated SKU that Verilator consumed.
         for path in sorted(compiled):
             if path.suffix not in (".sv", ".svh", ".v", ".vh", ".vlt"):
                 continue
             if path.is_relative_to(sku):
                 key = "generated_sku/" + str(path.relative_to(sku))
-            elif path in (bank, directory, cluster):
+            elif path in (bank, directory, cluster, core):
                 continue
             elif path.is_relative_to(ROOT):
                 key = str(path.relative_to(ROOT))
@@ -206,6 +225,8 @@ def main():
             "exit_code": simulation.returncode,
             "observations": [s.strip() for s in transcript if re.match(r"\s*(C[2567] |NATURAL |\[C4 TELEMETRY|\[FAIL)", s)],
         }
+        if nc_ref:
+            report["historical_nc_rtl"] = nc_ref
         args.report.write_text(json.dumps(report, indent=2) + "\n")
     if route_ref:
         print("Historical local response confirmed: hart 1 verified all eight OLD words in each clamped case.")
