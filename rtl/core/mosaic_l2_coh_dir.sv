@@ -242,6 +242,14 @@ module mosaic_l2_coh_dir #(
     output logic [71:0]                       mbist_rdata_o,
     output logic [NUM_BANKS*8-1:0]            bank_data_subbank_ce_o
 `endif
+`ifdef FORMAL_QUARANTINE_OBS
+    ,
+    output logic [NUM_BANKS-1:0]              f_bank_poison_valid_o,
+    output logic [NUM_BANKS-1:0]              f_bank_poison_all_o,
+    output logic [NUM_BANKS*(PA_W-6)-1:0]     f_bank_poison_addr_o,
+    output logic [NUM_BANKS-1:0]              f_bank_custody_fail_o,
+    output logic [NUM_BANKS*(PA_W-6)-1:0]     f_bank_failed_line_o
+`endif
 );
 
   // -------------------------------------------------------------------------
@@ -601,6 +609,14 @@ module mosaic_l2_coh_dir #(
         .stat_comp_16b_o        (b_c16_c[bk]),
         .stat_comp_32b_o        (b_c32_c[bk]),
         .stat_fastlane_hits_o   (b_fl_c[bk])
+`ifdef FORMAL_QUARANTINE_OBS
+        ,
+        .f_wb_poison_valid_o    (f_bank_poison_valid_o[bk]),
+        .f_wb_poison_all_o      (f_bank_poison_all_o[bk]),
+        .f_wb_poison_addr_o     (f_bank_poison_addr_o[bk*(PA_W-6) +: (PA_W-6)]),
+        .f_custody_fail_o       (f_bank_custody_fail_o[bk]),
+        .f_failed_line_o        (f_bank_failed_line_o[bk*(PA_W-6) +: (PA_W-6)])
+`endif
     );
   end
 

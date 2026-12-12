@@ -13,7 +13,7 @@ CLUSTER = "products/w4_chimera_mpu/cluster/w4_cluster_top.sv"
 BRIDGE = "products/w4_chimera_mpu/fpga/aws_f2/cl_mosaicrv_axi_bridge.sv"
 BEFORE = "64980d82e2977e9d36cb69155e6a059e210c0848"
 TASKS = ("prove", "cover", "lanes", "old_read", "old_write", "flight",
-         "bridge", "bridge_cover", "bridge_old")
+         "flight_cover", "flight_mutant", "bridge", "bridge_cover", "bridge_old")
 
 
 def sha(text):
@@ -130,7 +130,7 @@ def main():
                                "induction": "successful proof by k-induction" in logs,
                                "counterexample": [v.split("Assert failed in ")[-1] for v in logs.splitlines()
                                                   if "Assert failed in " in v]}
-        want = "FAIL" if t in ("old_read", "old_write", "flight", "bridge_old") else "PASS"
+        want = "FAIL" if t in ("old_read", "old_write", "flight_mutant", "bridge_old") else "PASS"
         if status != want:
             result.returncode = 1
     (out / "formal.json").write_text(json.dumps(receipt, indent=2) + "\n")

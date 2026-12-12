@@ -1,0 +1,189 @@
+{
+  "track": "Wave 26 Final Polish — Track 2A (Cluster / MoXOR-L2 / AXI4 P0+P1 Closure)",
+  "branch": "swarm-w26-clamp-cluster-neon-f5bce88c",
+  "base_commit": "df3175b925cf0388b100a739b1914064fb1a4529",
+  "historical_ab_before_commit": "64980d82e2977e9d36cb69155e6a059e210c0848",
+  "tooling": {
+    "verilator": "Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905",
+    "sby": "SBY v0.69"
+  },
+  "status": "CLOSED",
+  "open_items": [],
+  "closed_findings": [
+    "P0: OPEN clamp-flight (Option 1 Committed-Offer Drain Contract + AXW_L2_ABORT)",
+    "P0 Extension: L2 multi-beat dirty writeback burst clamp across all phases + 2nd dirty line Y",
+    "P1-L2-03: End-to-end Bank -> Directory -> NC/SBA quarantine (escalation, peer bank, concurrent NC+SBA, mid-wait-R, SBA MMIO/exceptions, finite stalls)",
+    "P1-L2-05: Cluster AXI RID/BID/RLAST response hygiene & distinct slave vs protocol CSR counters",
+    "P1-CORE-03b: Standalone AXI4 bridge exclusive write EXOKAY vs OKAY vs SLVERR/DECERR propagation",
+    "P1-VER-01: Pre-build source hash snapshot & post-build drift verification in run_w26_moxor_cluster.py"
+  ],
+  "commands": {
+    "nc_formal": "OMP_NUM_THREADS=1 python3 -B scripts/run_w26_nc_formal.py --jobs 2",
+    "quarantine_formal": "OMP_NUM_THREADS=1 sby -f -j 2 --prefix build/w26_formal/quarantine formal/w26_cluster_quarantine.sby",
+    "axi4_excl_formal": "OMP_NUM_THREADS=1 sby -f -j 2 --prefix build/w26_formal/axi4_excl formal/w26_cluster_axi4_excl.sby",
+    "axi4_bridge_formal": "(cd products/w4_chimera_mpu && OMP_NUM_THREADS=1 sby -f -j 2 --prefix ../../build/w26_formal/axi4_bridge verify/axi4_bridge.sby)",
+    "nc_io_ab": "CCACHE_DIR=\"$PWD/build/.ccache\" OMP_NUM_THREADS=1 python3 -B scripts/run_w26_nc_io.py --jobs 2 --parallel 1",
+    "sim_axi4": "CCACHE_DIR=\"$PWD/build/.ccache\" OMP_NUM_THREADS=1 make -C products/w4_chimera_mpu BUILD_JOBS=2 sim-axi4",
+    "cluster_closure_tb": "c++ -O1 -std=c++17 -Wall -Werror -Wno-unused-function -I$OBJ -I$VINC -I$VINC/vltstd sim/tb/tb_w26_nc_cluster_closure.cpp $OBJ/Vw4_cluster_top__ALL.a $OBJ/verilated.o $OBJ/verilated_dpi.o $OBJ/verilated_threads.o -pthread -o $OUT && $OUT",
+    "docs_check": "python3 tools/check_docs.py"
+  },
+  "formal_results": {
+    "w26_nc_axi": {
+      "sby_file": "formal/w26_nc_axi.sby",
+      "rtl_sha256_matches_current": true,
+      "tasks": {
+        "prove": { "expected": "PASS", "status": "PASS", "induction": true },
+        "cover": { "expected": "PASS", "status": "PASS", "covers": 77 },
+        "lanes": { "expected": "PASS", "status": "PASS", "induction": true },
+        "flight": { "expected": "PASS", "status": "PASS", "induction": true },
+        "flight_cover": { "expected": "PASS", "status": "PASS", "covers": 7 },
+        "flight_mutant": { "expected": "FAIL", "status": "FAIL", "counterexample": ["nc_axi: aw_owed", "nc_axi: l2_w_owed"] },
+        "old_read": { "expected": "FAIL", "status": "FAIL", "counterexample": ["nc_axi: old_ar_addr", "nc_axi: old_ar_size"] },
+        "old_write": { "expected": "FAIL", "status": "FAIL", "counterexample": ["nc_axi: old_aw_addr", "nc_axi: old_aw_size"] },
+        "bridge": { "expected": "PASS", "status": "PASS", "induction": true },
+        "bridge_cover": { "expected": "PASS", "status": "PASS", "covers": 4 },
+        "bridge_old": { "expected": "FAIL", "status": "FAIL", "counterexample": ["cl_mosaicrv_axi_bridge: ar_size"] }
+      }
+    },
+    "w26_cluster_quarantine": {
+      "sby_file": "formal/w26_cluster_quarantine.sby",
+      "tasks": {
+        "prove": { "expected": "PASS", "status": "PASS", "induction": true },
+        "cover": { "expected": "PASS", "status": "PASS", "covers": 4 }
+      }
+    },
+    "w26_cluster_axi4_excl": {
+      "sby_file": "formal/w26_cluster_axi4_excl.sby",
+      "tasks": {
+        "prove": { "expected": "PASS", "status": "PASS", "induction": true },
+        "cover": { "expected": "PASS", "status": "PASS", "covers": 5 },
+        "mutant_ignore_excl": { "expected": "FAIL", "status": "FAIL", "counterexample": ["excl_fail_okay"] }
+      }
+    },
+    "axi4_bridge": {
+      "sby_file": "products/w4_chimera_mpu/verify/axi4_bridge.sby",
+      "tasks": {
+        "bmc": { "expected": "PASS", "status": "PASS" },
+        "prove": { "expected": "PASS", "status": "PASS", "induction": true },
+        "cover": { "expected": "PASS", "status": "PASS" },
+        "mutant_drop_valid": { "expected": "FAIL", "status": "FAIL" }
+      }
+    }
+  },
+  "simulation_results": {
+    "nc_io_ab": {
+      "exit_code": 0,
+      "open_clamp_flight": 0,
+      "before_4x4": {
+        "clamp_flight": "0/6",
+        "clamp_local": "11/18",
+        "clamp_dirty": "1/2",
+        "nc_lanes": { "rows": 60, "in": 176, "out": 176, "ar_bad": 112, "aw_bad": 56, "protocol": 0 },
+        "nc_misaligned_in": 112,
+        "t9": "7/9",
+        "t4_t11": "31/33",
+        "c8": "48/48",
+        "c1_c8": "275/275"
+      },
+      "before_4x2": {
+        "clamp_flight": "0/6",
+        "clamp_local": "11/18",
+        "clamp_dirty": "1/2",
+        "nc_lanes": { "rows": 60, "in": 176, "out": 176, "ar_bad": 112, "aw_bad": 56, "protocol": 0 },
+        "nc_misaligned_in": 112,
+        "t9": "7/9",
+        "t4_t11": "31/33",
+        "c8": "48/48",
+        "c1_c8": "275/275"
+      },
+      "after_4x4": {
+        "pre_build_hash_verified": true,
+        "c8_matched": true,
+        "clamp_flight": "6/6",
+        "clamp_local": "18/18",
+        "clamp_dirty": "2/2",
+        "nc_lanes": { "rows": 60, "in": 176, "out": 176, "ar_bad": 0, "aw_bad": 0, "protocol": 0 },
+        "nc_misaligned_in": 0,
+        "t9": "9/9",
+        "t4_t11": "33/33",
+        "c8": "48/48",
+        "c1_c8": "275/275"
+      },
+      "after_4x2": {
+        "pre_build_hash_verified": true,
+        "c8_matched": true,
+        "clamp_flight": "6/6",
+        "clamp_local": "18/18",
+        "clamp_dirty": "2/2",
+        "nc_lanes": { "rows": 60, "in": 176, "out": 176, "ar_bad": 0, "aw_bad": 0, "protocol": 0 },
+        "nc_misaligned_in": 0,
+        "t9": "9/9",
+        "t4_t11": "33/33",
+        "c8": "48/48",
+        "c1_c8": "275/275"
+      }
+    },
+    "cluster_closure_tb": {
+      "4x4": {
+        "passed": 30,
+        "failed": 0,
+        "l2_burst_clamp": "18/18",
+        "quarantine_escalation_and_peer_bank": "2/2",
+        "mid_wait_r_quarantine": "2/2",
+        "sba_mmio_hygiene_and_stalls": "8/8",
+        "axi_slv_err_csr": "0x00010001",
+        "axi_proto_err_csr": "0x0007000200010001"
+      },
+      "4x2": {
+        "passed": 30,
+        "failed": 0,
+        "l2_burst_clamp": "18/18",
+        "quarantine_escalation_and_peer_bank": "2/2",
+        "mid_wait_r_quarantine": "2/2",
+        "sba_mmio_hygiene_and_stalls": "8/8",
+        "axi_slv_err_csr": "0x00010001",
+        "axi_proto_err_csr": "0x0007000200010001"
+      }
+    },
+    "sim_axi4": {
+      "sku": "W4_STD",
+      "subtests_passed": 7,
+      "subtests_failed": 0,
+      "excl_subtest": {
+        "name": "AXI4_excl_okay_exokay_err",
+        "cycles": 898,
+        "exok": 1,
+        "ok_fail": 1,
+        "slverr": 1,
+        "decerr": 1,
+        "traps": 2,
+        "proto_err": 0
+      },
+      "bridge_verilator_wall_warnings": 0
+    },
+    "provenance_drift_unit_test": "PASS (RuntimeError raised on simulated mid-build file modification)"
+  },
+  "file_sha256": {
+    "products/w4_chimera_mpu/cluster/w4_cluster_top.sv": "641cff5dcc5b3085f9024c8b2107bcf354efb8dd3eade24e37f436dc329354f3",
+    "rtl/core/mosaic_l2_bank.sv": "7f72496a7858f84f34ad7eb1cab10b1e798e9347d99da048bf82510ed00b3408",
+    "rtl/core/mosaic_l2_coh_dir.sv": "5f9bc306a6f265f14d22dd7affd027076e1bdf3fd28a2ee340612a2c976df467",
+    "products/w4_chimera_mpu/bus/w4_chimera_mpu_axi4_bridge.sv": "0721fce8f578a5a348e66bc003c34cb6e5a173e9c7ecccf84f4de52b1430b900",
+    "products/w4_chimera_mpu/verify/tb_w4_axi4.cpp": "4b0e81a463e9b970a2cfc11d633e5cc502dac5acddf176af86984e3938ca8fab",
+    "formal/w26_nc_axi.sby": "0f73ccf6aeefc8893430840a345b3511caf6ee7f11e60dffcb2e4bc15570a5b8",
+    "formal/w26_nc_axi.sv": "3f1be127b8ff990940d55e08ccae500420ccad47df3517ff6e91bc0dd806e27f",
+    "formal/w26_cluster_axi4_excl.sby": "b246c5d12df52cf07b39e6d6f4e2e55b5ae68fbfecb753df1a063eebcfc0cdeb",
+    "formal/w26_cluster_axi4_excl.sv": "b9ae733339e985b3dbc9916079a741052b9e77202abc9adcda4ff445adfa49fb",
+    "formal/w26_cluster_quarantine.sby": "9f28dd7cb718f0b2d50f56f181968fa5cf29b1f5c30b9c0ee6c4ac52f3e6667f",
+    "formal/w26_cluster_quarantine.sv": "f1aa8a1b7cf4a96e6d2bbde32d48b9e83f1143152ee3eb75dfdd259c9bd175ba",
+    "scripts/run_w26_moxor_cluster.py": "9a85e68e6c4706bff841bfcde54bc6aad9b90c4b370d2740a2e05449f139d392",
+    "scripts/run_w26_nc_io.py": "d78e0ac7cd0ab1d0eb756acbdc889a8d622c594e1751f310ee21e4fae8fc6936",
+    "scripts/run_w26_nc_formal.py": "d616fbeeacfaefa2bfc6d4ac32d94b4eec6ce56ca1de1b07b96e3d78a47dcfc8",
+    "sim/tb/w26_nc_io.hpp": "ed6b483336d09e26333394f089dfca5d8e84df2d961ee51b9010ab703279bd73",
+    "sim/tb/tb_w26_nc_cluster_closure.cpp": "77d40b12feb21bb6377f7dbf6de871b9475c4129c34612afb503559b99e4bd64"
+  },
+  "residual_boundaries": [
+    "Standalone AXI4 bridge reports AWLOCK=1 OKAY contention fail via dmem_rsp_rdata[0]=1, dmem_rsp_fault=0 without modifying core-owned mosaic_core.sv/mosaic_amo_unit.sv.",
+    "Observation ports added to rtl/core/mosaic_l2_bank.sv and rtl/core/mosaic_l2_coh_dir.sv are strictly guarded under `ifdef FORMAL_QUARANTINE_OBS.",
+    "rtl/core/mosaic_coh_sentinel.sv is unmodified; Option 1 Committed-Offer Drain lives cleanly in products/w4_chimera_mpu/cluster/w4_cluster_top.sv."
+  ]
+}

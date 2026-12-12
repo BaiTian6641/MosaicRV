@@ -4511,6 +4511,10 @@ module w4_cluster_top #(
             9'h00D: csr_rsp_rdata_q <= csr_mailbox_q[1];
             9'h00E: csr_rsp_rdata_q <= csr_mailbox_q[2];
             9'h00F: csr_rsp_rdata_q <= csr_mailbox_q[3];
+            9'h010: csr_rsp_rdata_q <= {32'd0, axi_slv_berr_cnt_q, axi_slv_rerr_cnt_q};
+            9'h011: csr_rsp_rdata_q <= {13'd0, axi_proto_rlast_seen_q, axi_proto_bid_seen_q,
+                                        axi_proto_rid_seen_q, axi_proto_rlast_err_cnt_q,
+                                        axi_proto_bid_err_cnt_q, axi_proto_rid_err_cnt_q};
             default: csr_rsp_rdata_q <= 64'd0;
           endcase
         end
@@ -4682,9 +4686,10 @@ module w4_cluster_top #(
   } axi_rd_state_e;
 
   typedef enum logic [1:0] {
-    AXW_IDLE = 2'd0,
-    AXW_SEND = 2'd1,
-    AXW_RESP = 2'd2
+    AXW_IDLE     = 2'd0,
+    AXW_SEND     = 2'd1,
+    AXW_RESP     = 2'd2,
+    AXW_L2_ABORT = 2'd3
   } axi_wr_state_e;
 
   axi_rd_state_e      axr_state_q;
@@ -4693,6 +4698,7 @@ module w4_cluster_top #(
   logic [BANK_W-1:0]  axr_rr_q;
   logic [XLEN-1:0]    axr_addr_q;
   logic [7:0]         axr_len_q;
+  logic [7:0]         axr_beat_cnt_q;
   logic [2:0]         axr_size_q;
   logic [1:0]         axr_burst_q;
   logic [3:0]         axr_cache_q;
@@ -4702,6 +4708,11 @@ module w4_cluster_top #(
   logic               nc_axi_r_v_q;
   logic [63:0]        nc_axi_rdata_q;
   logic               nc_axi_rerr_q;
+  logic [15:0]        axi_slv_rerr_cnt_q;
+  logic [15:0]        axi_proto_rid_err_cnt_q;
+  logic [15:0]        axi_proto_rlast_err_cnt_q;
+  logic               axi_proto_rid_seen_q;
+  logic               axi_proto_rlast_seen_q;
 
   axi_wr_state_e      axw_state_q;
   logic [1:0]         axw_src_q;
@@ -4721,6 +4732,45 @@ module w4_cluster_top #(
   logic               sba_axi_berr_q;
   logic               nc_axi_b_v_q;
   logic               nc_axi_berr_q;
+  logic [15:0]        axi_slv_berr_cnt_q;
+  logic [15:0]        axi_proto_bid_err_cnt_q;
+  logic               axi_proto_bid_seen_q;
+
+  logic [AXI_ID_W-1:0] axr_exp_id_c;
+  logic [AXI_ID_W-1:0] axw_exp_id_c;
+  logic                axr_rid_err_c;
+  logic                axr_rlast_err_c;
+  logic                axr_slv_err_c;
+  logic                axr_any_err_c;
+  logic                axw_bid_err_c;
+  logic                axw_slv_err_c;
+  logic                axw_any_err_c;
+  logic                axw_allow_offer_c;
+
+  assign axr_exp_id_c = (axr_src_q == AX_SRC_SBA) ? 4'hF :
+                        (axr_src_q == AX_SRC_NC)  ? 4'hE :
+                                                    {{(AXI_ID_W-BANK_W){1'b0}}, axr_bank_q};
+  assign axw_exp_id_c = (axw_src_q == AX_SRC_SBA) ? 4'hF :
+                        (axw_src_q == AX_SRC_NC)  ? 4'hE :
+                                                    {{(AXI_ID_W-BANK_W){1'b0}}, axw_bank_q};
+  assign axr_rid_err_c   = (m_axi_rid_i != axr_exp_id_c);
+  assign axr_rlast_err_c = (axr_src_q != AX_SRC_L2)
+                           ? !m_axi_rlast_i
+                           : (m_axi_rlast_i != (axr_beat_cnt_q == axr_len_q));
+  assign axr_slv_err_c   = m_axi_rresp_i[1];
+  assign axr_any_err_c   = (m_axi_rresp_i != 2'b00) || axr_rid_err_c || axr_rlast_err_c;
+  assign axw_bid_err_c   = (m_axi_bid_i != axw_exp_id_c);
+  assign axw_slv_err_c   = m_axi_bresp_i[1];
+  assign axw_any_err_c   = (m_axi_bresp_i != 2'b00) || axw_bid_err_c;
+
+`ifdef W26_MUTANT_WITHDRAW_OFFERED_VALID
+  // Negative-control mutant: combinatorially withdraws offered AWVALID/WVALID under clamp.
+  assign axw_allow_offer_c = !cluster_bus_clamp_c;
+`else
+  // Committed-Offer Drain Contract (Option 1): never withdraw an already-offered
+  // external AWVALID/WVALID (`axw_offered_q`); reject all unoffered/new writes.
+  assign axw_allow_offer_c = axw_offered_q || !cluster_bus_clamp_c;
+`endif
 
   logic nc_rd_elig_c;
   logic nc_wr_elig_c;
@@ -4748,23 +4798,25 @@ module w4_cluster_top #(
   end
 
   // Write bank pick (power-of-2 NUM_BANKS rotating scan)
+  logic              l2_axw_found_c;
   logic              axw_found_c;
+  logic              axw_l2_clamp_found_c;
   logic [BANK_W-1:0] axw_pick_c;
   always_comb begin : comb_axw_pick
     logic [BANK_W-1:0] bk;
-    bk          = {BANK_W{1'b0}};
-    axw_found_c = 1'b0;
-    axw_pick_c  = {BANK_W{1'b0}};
-    if (!cluster_bus_clamp_c) begin
-      for (int unsigned off = 0; off < NUM_BANKS; off = off + 1) begin
-        bk = axw_rr_q + BANK_W'(off);
-        if (!axw_found_c && l2_axi_awvalid[bk]) begin
-          axw_found_c = 1'b1;
-          axw_pick_c  = bk;
-        end
+    bk             = {BANK_W{1'b0}};
+    l2_axw_found_c = 1'b0;
+    axw_pick_c     = {BANK_W{1'b0}};
+    for (int unsigned off = 0; off < NUM_BANKS; off = off + 1) begin
+      bk = axw_rr_q + BANK_W'(off);
+      if (!l2_axw_found_c && l2_axi_awvalid[bk]) begin
+        l2_axw_found_c = 1'b1;
+        axw_pick_c     = bk;
       end
     end
   end
+  assign axw_found_c          = !cluster_bus_clamp_c && l2_axw_found_c;
+  assign axw_l2_clamp_found_c =  cluster_bus_clamp_c && l2_axw_found_c;
 
   // Connect Section 6 <-> Section 12 handshakes for Svpbmt NC/IO & Coherent SBA
   assign mm_sba_ret_c = (mm_state_q == MM_RET) && mm_src_is_sba_q;
@@ -4778,6 +4830,9 @@ module w4_cluster_top #(
                           !axw_offered_q && cluster_bus_clamp_c;
   assign cm_sba_axi_abort_c = (axw_state_q == AXW_SEND) && (axw_src_q == AX_SRC_SBA) &&
                               !axw_offered_q && cluster_bus_clamp_c;
+  logic l2_axi_abort_c;
+  assign l2_axi_abort_c = (axw_state_q == AXW_SEND) && (axw_src_q == AX_SRC_L2) &&
+                          !axw_offered_q && cluster_bus_clamp_c;
   assign nc_axi_rsp_v_c     = nc_axi_r_v_q || nc_axi_b_v_q;
   assign nc_axi_rsp_rdata_c = nc_axi_r_v_q ? nc_axi_rdata_q : 64'd0;
   assign nc_axi_rsp_err_c   = nc_axi_r_v_q ? nc_axi_rerr_q  : nc_axi_berr_q;
@@ -4797,21 +4852,27 @@ module w4_cluster_top #(
   // AXI4 Read Channel FSM
   always_ff @(posedge clk_i) begin : ff_axi_rd
     if (sys_rst_sync_c) begin
-      axr_state_q     <= AXR_IDLE;
-      axr_src_q       <= AX_SRC_L2;
-      axr_bank_q      <= {BANK_W{1'b0}};
-      axr_rr_q        <= {BANK_W{1'b0}};
-      axr_addr_q      <= {XLEN{1'b0}};
-      axr_len_q       <= 8'd0;
-      axr_size_q      <= 3'd3;
-      axr_burst_q     <= 2'b01;
-      axr_cache_q     <= 4'b1111;
-      sba_axi_r_v_q   <= 1'b0;
-      sba_axi_rdata_q <= 64'd0;
-      sba_axi_rerr_q  <= 1'b0;
-      nc_axi_r_v_q    <= 1'b0;
-      nc_axi_rdata_q  <= 64'd0;
-      nc_axi_rerr_q   <= 1'b0;
+      axr_state_q               <= AXR_IDLE;
+      axr_src_q                 <= AX_SRC_L2;
+      axr_bank_q                <= {BANK_W{1'b0}};
+      axr_rr_q                  <= {BANK_W{1'b0}};
+      axr_addr_q                <= {XLEN{1'b0}};
+      axr_len_q                 <= 8'd0;
+      axr_beat_cnt_q            <= 8'd0;
+      axr_size_q                <= 3'd3;
+      axr_burst_q               <= 2'b01;
+      axr_cache_q               <= 4'b1111;
+      sba_axi_r_v_q             <= 1'b0;
+      sba_axi_rdata_q           <= 64'd0;
+      sba_axi_rerr_q            <= 1'b0;
+      nc_axi_r_v_q              <= 1'b0;
+      nc_axi_rdata_q            <= 64'd0;
+      nc_axi_rerr_q             <= 1'b0;
+      axi_slv_rerr_cnt_q        <= 16'd0;
+      axi_proto_rid_err_cnt_q   <= 16'd0;
+      axi_proto_rlast_err_cnt_q <= 16'd0;
+      axi_proto_rid_seen_q      <= 1'b0;
+      axi_proto_rlast_seen_q    <= 1'b0;
     end else begin
       if (sba_axi_r_v_q && cm_sba_axi_rsp_clr_c) begin
         sba_axi_r_v_q <= 1'b0;
@@ -4821,6 +4882,7 @@ module w4_cluster_top #(
       end
       case (axr_state_q)
         AXR_IDLE: begin
+          axr_beat_cnt_q <= 8'd0;
           if (axr_found_c) begin
             axr_src_q    <= AX_SRC_L2;
             axr_bank_q   <= axr_pick_c;
@@ -4852,24 +4914,45 @@ module w4_cluster_top #(
 
         AXR_ADDR: begin
           if (m_axi_arvalid_o && m_axi_arready_i) begin
-            axr_state_q <= AXR_DATA;
+            axr_beat_cnt_q <= 8'd0;
+            axr_state_q    <= AXR_DATA;
           end
         end
 
         AXR_DATA: begin
           if (m_axi_rvalid_i && m_axi_rready_o) begin
+            if (axr_slv_err_c && (axi_slv_rerr_cnt_q != 16'hFFFF)) begin
+              axi_slv_rerr_cnt_q <= axi_slv_rerr_cnt_q + 16'd1;
+            end
+            if (axr_rid_err_c) begin
+              axi_proto_rid_seen_q <= 1'b1;
+              if (axi_proto_rid_err_cnt_q != 16'hFFFF) begin
+                axi_proto_rid_err_cnt_q <= axi_proto_rid_err_cnt_q + 16'd1;
+              end
+            end
+            if (axr_rlast_err_c) begin
+              axi_proto_rlast_seen_q <= 1'b1;
+              if (axi_proto_rlast_err_cnt_q != 16'hFFFF) begin
+                axi_proto_rlast_err_cnt_q <= axi_proto_rlast_err_cnt_q + 16'd1;
+              end
+            end
             if (axr_src_q == AX_SRC_SBA) begin
               sba_axi_r_v_q   <= 1'b1;
               sba_axi_rdata_q <= m_axi_rdata_i;
-              sba_axi_rerr_q  <= (m_axi_rresp_i != 2'b00);
+              sba_axi_rerr_q  <= axr_any_err_c;
+              axr_beat_cnt_q  <= 8'd0;
               axr_state_q     <= AXR_IDLE;
             end else if (axr_src_q == AX_SRC_NC) begin
               nc_axi_r_v_q    <= 1'b1;
               nc_axi_rdata_q  <= m_axi_rdata_i;
-              nc_axi_rerr_q   <= (m_axi_rresp_i != 2'b00);
+              nc_axi_rerr_q   <= axr_any_err_c;
+              axr_beat_cnt_q  <= 8'd0;
               axr_state_q     <= AXR_IDLE;
-            end else if (m_axi_rlast_i) begin
-              axr_state_q <= AXR_IDLE;
+            end else if (m_axi_rlast_i || (axr_beat_cnt_q == axr_len_q)) begin
+              axr_beat_cnt_q  <= 8'd0;
+              axr_state_q     <= AXR_IDLE;
+            end else begin
+              axr_beat_cnt_q  <= axr_beat_cnt_q + 8'd1;
             end
           end
         end
@@ -4891,9 +4974,7 @@ module w4_cluster_top #(
     end
 
     m_axi_arvalid_o = (axr_state_q == AXR_ADDR);
-    m_axi_arid_o    = (axr_src_q == AX_SRC_SBA) ? 4'hF :
-                      (axr_src_q == AX_SRC_NC)  ? 4'hE :
-                                                  {{(AXI_ID_W-BANK_W){1'b0}}, axr_bank_q};
+    m_axi_arid_o    = axr_exp_id_c;
     m_axi_araddr_o  = axr_addr_q;
     m_axi_arlen_o   = axr_len_q;
     m_axi_arsize_o  = axr_size_q;
@@ -4909,8 +4990,8 @@ module w4_cluster_top #(
       end else begin
         l2_axi_rvalid[axr_bank_q]          = m_axi_rvalid_i;
         l2_axi_rdata[axr_bank_q*64 +: 64]  = m_axi_rdata_i;
-        l2_axi_rresp[axr_bank_q*2  +: 2]   = m_axi_rresp_i;
-        l2_axi_rlast[axr_bank_q]           = m_axi_rlast_i;
+        l2_axi_rresp[axr_bank_q*2  +: 2]   = (axr_rid_err_c || axr_rlast_err_c) ? 2'b10 : m_axi_rresp_i;
+        l2_axi_rlast[axr_bank_q]           = m_axi_rlast_i || (axr_beat_cnt_q == axr_len_q);
         m_axi_rready_o                     = l2_axi_rready[axr_bank_q];
       end
     end else begin
@@ -4918,27 +4999,30 @@ module w4_cluster_top #(
     end
   end
 
-  // AXI4 Write Channel FSM (strictly gated by `!cluster_bus_clamp_c`)
+  // AXI4 Write Channel FSM (Committed-Offer Drain Contract: never withdraw offered VALID!)
   always_ff @(posedge clk_i) begin : ff_axi_wr
     if (sys_rst_sync_c) begin
-      axw_state_q     <= AXW_IDLE;
-      axw_src_q       <= AX_SRC_L2;
-      axw_bank_q      <= {BANK_W{1'b0}};
-      axw_rr_q        <= {BANK_W{1'b0}};
-      axw_aw_done_q   <= 1'b0;
-      axw_w_done_q    <= 1'b0;
-      axw_offered_q   <= 1'b0;
-      axw_addr_q      <= {XLEN{1'b0}};
-      axw_len_q       <= 8'd0;
-      axw_size_q      <= 3'd3;
-      axw_burst_q     <= 2'b01;
-      axw_cache_q     <= 4'b1111;
-      axw_aux_wdata_q <= 64'd0;
-      axw_aux_wstrb_q <= 8'd0;
-      sba_axi_b_v_q   <= 1'b0;
-      sba_axi_berr_q  <= 1'b0;
-      nc_axi_b_v_q    <= 1'b0;
-      nc_axi_berr_q   <= 1'b0;
+      axw_state_q             <= AXW_IDLE;
+      axw_src_q               <= AX_SRC_L2;
+      axw_bank_q              <= {BANK_W{1'b0}};
+      axw_rr_q                <= {BANK_W{1'b0}};
+      axw_aw_done_q           <= 1'b0;
+      axw_w_done_q            <= 1'b0;
+      axw_offered_q           <= 1'b0;
+      axw_addr_q              <= {XLEN{1'b0}};
+      axw_len_q               <= 8'd0;
+      axw_size_q              <= 3'd3;
+      axw_burst_q             <= 2'b01;
+      axw_cache_q             <= 4'b1111;
+      axw_aux_wdata_q         <= 64'd0;
+      axw_aux_wstrb_q         <= 8'd0;
+      sba_axi_b_v_q           <= 1'b0;
+      sba_axi_berr_q          <= 1'b0;
+      nc_axi_b_v_q            <= 1'b0;
+      nc_axi_berr_q           <= 1'b0;
+      axi_slv_berr_cnt_q      <= 16'd0;
+      axi_proto_bid_err_cnt_q <= 16'd0;
+      axi_proto_bid_seen_q    <= 1'b0;
     end else begin
       if (sba_axi_b_v_q && cm_sba_axi_rsp_clr_c) begin
         sba_axi_b_v_q <= 1'b0;
@@ -4961,6 +5045,15 @@ module w4_cluster_top #(
             axw_aw_done_q <= 1'b0;
             axw_w_done_q  <= 1'b0;
             axw_state_q   <= AXW_SEND;
+          end else if (axw_l2_clamp_found_c) begin
+            // Unoffered L2 dirty writeback under clamp: sink internally and return SLVERR
+            // to quarantine the line with zero external AW/W/B activity.
+            axw_src_q     <= AX_SRC_L2;
+            axw_bank_q    <= axw_pick_c;
+            axw_rr_q      <= axw_pick_c + {{(BANK_W-1){1'b0}}, 1'b1};
+            axw_aw_done_q <= 1'b1;
+            axw_w_done_q  <= 1'b0;
+            axw_state_q   <= AXW_L2_ABORT;
           end else if (nc_wr_elig_c) begin
             axw_src_q       <= AX_SRC_NC;
             axw_addr_q      <= nc_axi_addr_c;
@@ -4998,21 +5091,45 @@ module w4_cluster_top #(
           if (m_axi_awvalid_o || m_axi_wvalid_o) axw_offered_q <= 1'b1;
           if (nc_axi_abort_c || cm_sba_axi_abort_c) begin
             axw_state_q <= AXW_IDLE;
+          end else if (l2_axi_abort_c) begin
+            axw_aw_done_q <= 1'b1;
+            axw_w_done_q  <= 1'b0;
+            axw_state_q   <= AXW_L2_ABORT;
           end else if (nxt_aw_done && nxt_w_done) begin
             axw_state_q <= AXW_RESP;
           end
         end
 
+        AXW_L2_ABORT: begin
+          if (!axw_w_done_q) begin
+            if (l2_axi_wvalid[axw_bank_q] && l2_axi_wlast[axw_bank_q]) begin
+              axw_w_done_q <= 1'b1;
+            end
+          end else if (l2_axi_bready[axw_bank_q]) begin
+            axw_state_q <= AXW_IDLE;
+          end
+        end
+
         AXW_RESP: begin
           if (m_axi_bvalid_i && m_axi_bready_o) begin
+            if (axw_slv_err_c && (axi_slv_berr_cnt_q != 16'hFFFF)) begin
+              axi_slv_berr_cnt_q <= axi_slv_berr_cnt_q + 16'd1;
+            end
+            if (axw_bid_err_c) begin
+              axi_proto_bid_seen_q <= 1'b1;
+              if (axi_proto_bid_err_cnt_q != 16'hFFFF) begin
+                axi_proto_bid_err_cnt_q <= axi_proto_bid_err_cnt_q + 16'd1;
+              end
+            end
             if (axw_src_q == AX_SRC_SBA) begin
               sba_axi_b_v_q  <= 1'b1;
-              sba_axi_berr_q <= (m_axi_bresp_i != 2'b00);
+              sba_axi_berr_q <= axw_any_err_c;
             end else if (axw_src_q == AX_SRC_NC) begin
               nc_axi_b_v_q   <= 1'b1;
-              nc_axi_berr_q  <= (m_axi_bresp_i != 2'b00);
+              nc_axi_berr_q  <= axw_any_err_c;
             end
-            axw_state_q <= AXW_IDLE;
+            axw_offered_q <= 1'b0;
+            axw_state_q   <= AXW_IDLE;
           end
         end
 
@@ -5027,14 +5144,12 @@ module w4_cluster_top #(
     l2_axi_bvalid  = {NUM_BANKS{1'b0}};
     l2_axi_bresp   = {(NUM_BANKS*2){1'b0}};
 
-    if ((axw_state_q == AXW_IDLE) && axw_found_c) begin
+    if ((axw_state_q == AXW_IDLE) && (axw_found_c || axw_l2_clamp_found_c)) begin
       l2_axi_awready[axw_pick_c] = 1'b1;
     end
 
-    m_axi_awvalid_o = (axw_state_q == AXW_SEND) && !axw_aw_done_q && !cluster_bus_clamp_c;
-    m_axi_awid_o    = (axw_src_q == AX_SRC_SBA) ? 4'hF :
-                      (axw_src_q == AX_SRC_NC)  ? 4'hE :
-                                                  {{(AXI_ID_W-BANK_W){1'b0}}, axw_bank_q};
+    m_axi_awvalid_o = (axw_state_q == AXW_SEND) && !axw_aw_done_q && axw_allow_offer_c;
+    m_axi_awid_o    = axw_exp_id_c;
     m_axi_awaddr_o  = axw_addr_q;
     m_axi_awlen_o   = axw_len_q;
     m_axi_awsize_o  = axw_size_q;
@@ -5046,17 +5161,23 @@ module w4_cluster_top #(
 
     if ((axw_state_q == AXW_SEND) && !axw_w_done_q) begin
       if (axw_src_q != AX_SRC_L2) begin
-        m_axi_wvalid_o = !cluster_bus_clamp_c;
+        m_axi_wvalid_o = axw_allow_offer_c;
         m_axi_wdata_o  = axw_aux_wdata_q;
         m_axi_wstrb_o  = axw_aux_wstrb_q;
         m_axi_wlast_o  = 1'b1;
       end else begin
-        m_axi_wvalid_o            = l2_axi_wvalid[axw_bank_q] && !cluster_bus_clamp_c;
+        m_axi_wvalid_o            = l2_axi_wvalid[axw_bank_q] && axw_allow_offer_c;
         m_axi_wdata_o             = l2_axi_wdata[axw_bank_q*64 +: 64];
         m_axi_wstrb_o             = l2_axi_wstrb[axw_bank_q*8  +: 8];
         m_axi_wlast_o             = l2_axi_wlast[axw_bank_q];
-        l2_axi_wready[axw_bank_q] = m_axi_wready_i && !cluster_bus_clamp_c;
+        l2_axi_wready[axw_bank_q] = m_axi_wready_i && axw_allow_offer_c;
       end
+    end else if ((axw_state_q == AXW_L2_ABORT) && !axw_w_done_q) begin
+      m_axi_wvalid_o            = 1'b0;
+      m_axi_wdata_o             = 64'd0;
+      m_axi_wstrb_o             = 8'd0;
+      m_axi_wlast_o             = 1'b0;
+      l2_axi_wready[axw_bank_q] = 1'b1;
     end else begin
       m_axi_wvalid_o = 1'b0;
       m_axi_wdata_o  = 64'd0;
@@ -5069,9 +5190,13 @@ module w4_cluster_top #(
         m_axi_bready_o = 1'b1;
       end else begin
         l2_axi_bvalid[axw_bank_q]        = m_axi_bvalid_i;
-        l2_axi_bresp[axw_bank_q*2 +: 2]  = m_axi_bresp_i;
+        l2_axi_bresp[axw_bank_q*2 +: 2]  = axw_bid_err_c ? 2'b10 : m_axi_bresp_i;
         m_axi_bready_o                   = l2_axi_bready[axw_bank_q];
       end
+    end else if ((axw_state_q == AXW_L2_ABORT) && axw_w_done_q) begin
+      l2_axi_bvalid[axw_bank_q]        = 1'b1;
+      l2_axi_bresp[axw_bank_q*2 +: 2]  = 2'b10;
+      m_axi_bready_o                   = 1'b0;
     end else begin
       m_axi_bready_o = 1'b0;
     end
@@ -5079,8 +5204,7 @@ module w4_cluster_top #(
 
   /* verilator lint_off UNUSEDSIGNAL */
   logic unused_axi_ids;
-  assign unused_axi_ids = (^m_axi_rid_i) ^ (^m_axi_bid_i) ^
-                          (|ext_snoop_inv_pa_i[5:0]) ^
+  assign unused_axi_ids = (|ext_snoop_inv_pa_i[5:0]) ^
                           (|core_dmem_req_amo_op[0]) ^
                           (|core_dmem_req_aq) ^ (|core_dmem_req_rl);
   /* verilator lint_on UNUSEDSIGNAL */

@@ -117,8 +117,7 @@ def collect(out):
         raw = json.loads(d.with_suffix(".json").read_text())
         codes = item["exit_codes"]
         for suite in SUITES:
-            if suite != "clamp-flight" or old:
-                require(codes[suite] == int(old and suite != "c8"), d / (suite + ".log"))
+            require(codes[suite] == int(old and suite != "c8"), d / (suite + ".log"))
         item["logs_sha256"] = {s: digest(d / (s + ".log")) for s in SUITES}
         item["matrix"], = records(d / "nc-lanes.log", "MATRIX")
         item["misaligned"], = records(d / "nc-misaligned.log", "MISALIGN")

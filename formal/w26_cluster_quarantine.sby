@@ -1,0 +1,27 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 14
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+prove: read -formal -sv -DFORMAL_QUARANTINE_OBS -I. mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv mosaic_l2_coh_dir.sv w26_cluster_quarantine.sv
+cover: read -formal -sv -DFORMAL_QUARANTINE_OBS -DFORMAL_COVER -I. mosaic_icg.sv mosaic_sram_1rw.sv mosaic_l2_xor_comp.sv mosaic_l2_bank.sv mosaic_l2_coh_dir.sv w26_cluster_quarantine.sv
+prep -flatten -top w26_cluster_quarantine
+memory_map
+opt -full
+
+[files]
+rtl/common/mosaic_icg.sv
+rtl/common/mosaic_sram_1rw.sv
+rtl/core/mosaic_l2_xor_comp.sv
+rtl/core/mosaic_l2_bank.sv
+rtl/core/mosaic_l2_coh_dir.sv
+formal/w26_cluster_quarantine.sv

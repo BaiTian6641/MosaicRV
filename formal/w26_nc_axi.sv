@@ -84,15 +84,77 @@ module nc_axi(input wire clk_i);
     end
 `endif
 `elsif FLIGHT
-    // Deliberately stronger than the same-cycle hard clamp. A counterexample
-    // must contain an offered AW, an accepted W and then a withdrawn AW.
-    if ($past(started && aw && !m_axi_awready_i && w && m_axi_wready_i))
-      aw_owed: assert(m_axi_awvalid_o && awp == $past(awp));
+    // Positive k-induction proof of Approved Option 1 (Committed-Offer Drain
+    // Contract) across NC, SBA and L2 writes. Under -DW26_MUTANT_WITHDRAW_OFFERED_VALID,
+    // the negative-control task `flight_mutant` MUST fail aw_owed/w_owed/l2_w_owed.
+    assert(nc_state_q <= NC_RET && axr_state_q <= AXR_DATA && axw_state_q <= AXW_L2_ABORT);
+    assert(pending == (nc_state_q != NC_IDLE));
+    if (pending) assert({hart, wr} == {nc_core_q, nc_we_q});
+    assert(take != 3 && give != 3);
+    assert((own_r || nc_axi_r_v_q) == (nc_state_q == NC_AXI_WAIT && !wr));
+    assert((own_w || nc_axi_b_v_q) == (nc_state_q == NC_AXI_WAIT && wr));
+    assert(!(own_r && nc_axi_r_v_q) && !(own_w && nc_axi_b_v_q));
+    if (axw_state_q == AXW_IDLE) begin
+      assert(!axw_offered_q && !m_axi_awvalid_o && !m_axi_wvalid_o && !m_axi_bready_o);
+    end
+    if (axw_state_q == AXW_L2_ABORT) begin
+      assert(axw_src_q == AX_SRC_L2 && !axw_offered_q && axw_aw_done_q);
+      assert(!m_axi_awvalid_o && !m_axi_wvalid_o && !m_axi_bready_o);
+    end
+    if (axw_state_q == AXW_SEND) begin
+      assert(!(axw_aw_done_q && axw_w_done_q));
+      if (axw_aw_done_q || axw_w_done_q) assert(axw_offered_q);
+    end
+    if (axw_state_q == AXW_RESP) begin
+      assert(axw_offered_q && axw_aw_done_q && axw_w_done_q);
+      assert(!m_axi_awvalid_o && !m_axi_wvalid_o);
+    end
+    // Never offer a new/unoffered write under clamp; only committed offers drain.
+    if (cluster_bus_clamp_c && (m_axi_awvalid_o || m_axi_wvalid_o))
+      clamp_blocks_unoffered: assert(axw_offered_q);
+    if (nc_axi_abort_c) assert(own_w && !axw_offered_q && !axw_aw_done_q && !axw_w_done_q);
+    if (cm_sba_axi_abort_c) assert(axw_src_q == AX_SRC_SBA && axw_state_q == AXW_SEND &&
+                                   !axw_offered_q && !axw_aw_done_q && !axw_w_done_q);
+    if (l2_axi_abort_c) assert(axw_src_q == AX_SRC_L2 && axw_state_q == AXW_SEND &&
+                               !axw_offered_q && !axw_aw_done_q && !axw_w_done_q);
+    if ($past(started)) begin
+      // Unconditional AXI4 A3.2.1 VALID & payload stability even when clamp asserts!
+      if ($past(m_axi_awvalid_o && !m_axi_awready_i))
+        aw_owed: assert(m_axi_awvalid_o && awp == $past(awp));
+      if ($past(axw_src_q != AX_SRC_L2 && m_axi_wvalid_o && !m_axi_wready_i))
+        w_owed: assert(m_axi_wvalid_o && wp == $past(wp));
+      if ($past(axw_src_q == AX_SRC_L2 && m_axi_wvalid_o && !m_axi_wready_i))
+        l2_w_owed: assert(axw_state_q == AXW_SEND && !axw_w_done_q && axw_offered_q &&
+                          axw_allow_offer_c && (m_axi_wvalid_o == l2_axi_wvalid[axw_bank_q]));
+      // Exact single completion & zero fabricated B responses.
+      no_fab_b_nc:  assert(nc_axi_b_v_q  == $past(b));
+      no_fab_b_sba: assert(sba_axi_b_v_q == ($past(axw_src_q == AX_SRC_SBA &&
+                           axw_state_q == AXW_RESP && m_axi_bvalid_i && m_axi_bready_o) ||
+                           $past(sba_axi_b_v_q && !cm_sba_axi_rsp_clr_c)));
+      if ($past(cluster_bus_clamp_c && axw_state_q == AXW_IDLE))
+        no_new_under_clamp: assert(!m_axi_awvalid_o && !m_axi_wvalid_o && !axw_offered_q);
+    end
 `else
-    assert(nc_state_q <= NC_RET && axr_state_q <= AXR_DATA && axw_state_q <= AXW_RESP);
+    assert(nc_state_q <= NC_RET && axr_state_q <= AXR_DATA && axw_state_q <= AXW_L2_ABORT);
     assert(take != 3 && give != 3);
     assert((|take) == ((|nc_core_req_valid_c) && !pending));
     assert(pending == (nc_state_q != NC_IDLE));
+    if (axr_state_q != AXR_DATA) assert(axr_beat_cnt_q == 8'd0);
+    if (axw_state_q == AXW_IDLE) begin
+      assert(!axw_offered_q && !m_axi_awvalid_o && !m_axi_wvalid_o && !m_axi_bready_o);
+    end
+    if (axw_state_q == AXW_L2_ABORT) begin
+      assert(axw_src_q == AX_SRC_L2 && !axw_offered_q && axw_aw_done_q);
+      assert(!m_axi_awvalid_o && !m_axi_wvalid_o && !m_axi_bready_o);
+    end
+    if (axw_state_q == AXW_SEND) begin
+      assert(!(axw_aw_done_q && axw_w_done_q));
+      if (axw_aw_done_q || axw_w_done_q) assert(axw_offered_q);
+    end
+    if (axw_state_q == AXW_RESP) begin
+      assert(axw_offered_q && axw_aw_done_q && axw_w_done_q);
+      assert(!m_axi_awvalid_o && !m_axi_wvalid_o);
+    end
     if (pending) begin
       assert({hart,wr,attr,size,addr,data,strb} ==
              {nc_core_q,nc_we_q,nc_pbmt_q,nc_size_q,nc_addr_q,nc_wdata_q,nc_wstrb_q});
@@ -118,16 +180,17 @@ module nc_axi(input wire clk_i);
       assert(m_axi_rready_o == (axr_state_q == AXR_DATA));
     end
     if (own_w) begin
+      assert(axw_state_q != AXW_L2_ABORT);
       assert(awp == expected && !m_axi_awprot_o && !m_axi_awqos_o);
       assert({axw_aux_wdata_q,axw_aux_wstrb_q} == {data,mask});
       assert((axw_state_q == AXW_RESP) == (axw_aw_done_q && axw_w_done_q));
       if (axw_aw_done_q || axw_w_done_q) assert(axw_offered_q);
-      assert(aw == (!axw_aw_done_q && !cluster_bus_clamp_c));
-      assert(w == (!axw_w_done_q && !cluster_bus_clamp_c));
+      assert(aw == (!axw_aw_done_q && (axw_offered_q || !cluster_bus_clamp_c)));
+      assert(w == (!axw_w_done_q && (axw_offered_q || !cluster_bus_clamp_c)));
       if (w) assert(wp == {data,mask,1'b1});
       assert(m_axi_bready_o == (axw_state_q == AXW_RESP));
     end
-    if (cluster_bus_clamp_c) assert(!m_axi_awvalid_o && !m_axi_wvalid_o);
+    if (cluster_bus_clamp_c && (m_axi_awvalid_o || m_axi_wvalid_o)) assert(axw_offered_q);
     if (nc_axi_abort_c) assert(own_w && !axw_offered_q && !axw_aw_done_q && !axw_w_done_q);
 
     if ($past(started)) begin
@@ -148,13 +211,40 @@ module nc_axi(input wire clk_i);
         assert(axw_aw_done_q == $past(axw_aw_done_q || (aw && m_axi_awready_i)));
         assert(axw_w_done_q == $past(axw_w_done_q || (w && m_axi_wready_i)));
       end
-      if ($past(aw && !m_axi_awready_i) && !cluster_bus_clamp_c) assert(aw && awp == $past(awp));
-      if ($past(w && !m_axi_wready_i) && !cluster_bus_clamp_c) assert(w && wp == $past(wp));
+      // Unconditional AXI4 A3.2.1 VALID & payload stability (no clamp escape hatch!).
+      if ($past(m_axi_awvalid_o && !m_axi_awready_i)) assert(m_axi_awvalid_o && awp == $past(awp));
+      if ($past(w && !m_axi_wready_i)) assert(w && wp == $past(wp));
       if ($past(own_w && m_axi_bready_o && !m_axi_bvalid_i)) assert(own_w && m_axi_bready_o);
       assert(nc_axi_r_v_q == $past(r));
       assert(nc_axi_b_v_q == $past(b));
-      if ($past(r)) assert(nc_axi_rdata_q == $past(m_axi_rdata_i) && nc_axi_rerr_q == $past(|m_axi_rresp_i));
-      if ($past(b)) assert(nc_axi_berr_q == $past(|m_axi_bresp_i));
+      if ($past(r)) begin
+        assert(nc_axi_rdata_q == $past(m_axi_rdata_i));
+        assert(nc_axi_rerr_q == $past((m_axi_rresp_i != 2'b00) || (m_axi_rid_i != 4'hE) || !m_axi_rlast_i));
+      end
+      if ($past(b)) begin
+        assert(nc_axi_berr_q == $past((m_axi_bresp_i != 2'b00) || (m_axi_bid_i != 4'hE)));
+      end
+      // Distinct AXI slave error vs RID/BID/RLAST protocol error counters.
+      if ($past(m_axi_rvalid_i && m_axi_rready_o && m_axi_rresp_i[1] && axi_slv_rerr_cnt_q != 16'hFFFF))
+        assert(axi_slv_rerr_cnt_q == $past(axi_slv_rerr_cnt_q) + 16'd1);
+      if ($past(m_axi_rvalid_i && m_axi_rready_o && !m_axi_rresp_i[1]))
+        assert(axi_slv_rerr_cnt_q == $past(axi_slv_rerr_cnt_q));
+      if ($past(m_axi_rvalid_i && m_axi_rready_o && (m_axi_rid_i != axr_exp_id_c) && axi_proto_rid_err_cnt_q != 16'hFFFF))
+        assert(axi_proto_rid_err_cnt_q == $past(axi_proto_rid_err_cnt_q) + 16'd1);
+      if ($past(m_axi_rvalid_i && m_axi_rready_o && (m_axi_rid_i == axr_exp_id_c)))
+        assert(axi_proto_rid_err_cnt_q == $past(axi_proto_rid_err_cnt_q));
+      if ($past(r && !m_axi_rlast_i && axi_proto_rlast_err_cnt_q != 16'hFFFF))
+        assert(axi_proto_rlast_err_cnt_q == $past(axi_proto_rlast_err_cnt_q) + 16'd1);
+      if ($past(r && m_axi_rlast_i))
+        assert(axi_proto_rlast_err_cnt_q == $past(axi_proto_rlast_err_cnt_q));
+      if ($past(m_axi_bvalid_i && m_axi_bready_o && m_axi_bresp_i[1] && axi_slv_berr_cnt_q != 16'hFFFF))
+        assert(axi_slv_berr_cnt_q == $past(axi_slv_berr_cnt_q) + 16'd1);
+      if ($past(m_axi_bvalid_i && m_axi_bready_o && !m_axi_bresp_i[1]))
+        assert(axi_slv_berr_cnt_q == $past(axi_slv_berr_cnt_q));
+      if ($past(m_axi_bvalid_i && m_axi_bready_o && (m_axi_bid_i != axw_exp_id_c) && axi_proto_bid_err_cnt_q != 16'hFFFF))
+        assert(axi_proto_bid_err_cnt_q == $past(axi_proto_bid_err_cnt_q) + 16'd1);
+      if ($past(m_axi_bvalid_i && m_axi_bready_o && (m_axi_bid_i == axw_exp_id_c)))
+        assert(axi_proto_bid_err_cnt_q == $past(axi_proto_bid_err_cnt_q));
       if ($past(nc_axi_rsp_v_c)) begin
         assert(nc_state_q == NC_RET && nc_post_write_q == wr);
         assert(nc_err_q == $past(nc_poison_w || (nc_axi_r_v_q ? nc_axi_rerr_q : nc_axi_berr_q)));
@@ -166,6 +256,35 @@ module nc_axi(input wire clk_i);
     end
 `endif
   end
+`ifdef FLIGHT_COVER
+  // Witness every committed-offer drain phase under clamp + unoffered abort + recovery.
+  logic f_saw_clamp_drain_q, f_saw_held_q, f_saw_after_aw_q, f_saw_after_w_q, f_saw_l2_burst_q;
+  always @(posedge clk_i) begin
+    if (!started) begin
+      f_saw_clamp_drain_q <= 1'b0;
+      f_saw_held_q        <= 1'b0;
+      f_saw_after_aw_q    <= 1'b0;
+      f_saw_after_w_q     <= 1'b0;
+      f_saw_l2_burst_q    <= 1'b0;
+    end else begin
+      if (cluster_bus_clamp_c && aw && !m_axi_awready_i && w && !m_axi_wready_i) f_saw_held_q <= 1'b1;
+      if (cluster_bus_clamp_c && own_w && axw_aw_done_q && w) f_saw_after_aw_q <= 1'b1;
+      if (cluster_bus_clamp_c && own_w && axw_w_done_q && aw) f_saw_after_w_q <= 1'b1;
+      if (cluster_bus_clamp_c && axw_src_q == AX_SRC_L2 && axw_state_q == AXW_SEND && axw_offered_q && m_axi_wvalid_o && !m_axi_wlast_o)
+        f_saw_l2_burst_q <= 1'b1;
+      if (cluster_bus_clamp_c && b) f_saw_clamp_drain_q <= 1'b1;
+    end
+  end
+  always @(posedge clk_i) if (started) begin
+    cover(f_saw_held_q && (|give) && !nc_err_q);
+    cover(f_saw_after_aw_q && (|give) && !nc_err_q);
+    cover(f_saw_after_w_q && (|give) && !nc_err_q);
+    cover(f_saw_l2_burst_q && axw_src_q == AX_SRC_L2 && axw_state_q == AXW_RESP && m_axi_bvalid_i && m_axi_bready_o);
+    cover(nc_axi_abort_c);
+    cover(axw_state_q == AXW_L2_ABORT && axw_w_done_q && l2_axi_bready[axw_bank_q]);
+    cover(f_saw_clamp_drain_q && !cluster_bus_clamp_c && (|give) && wr && !nc_err_q);
+  end
+`endif
 `ifdef REACH
   for (genvar sz=0; sz<4; sz=sz+1)
     for (genvar off=0; off<8; off=off+(1<<sz))

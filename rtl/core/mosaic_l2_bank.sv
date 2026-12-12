@@ -284,6 +284,14 @@ module mosaic_l2_bank #(
     output logic                            f_ids_valid_o,
     output logic                            f_c_served_o,
     output logic                            f_dirty_wb_committed_o
+`ifdef FORMAL_QUARANTINE_OBS
+    ,
+    output logic                            f_wb_poison_valid_o,
+    output logic                            f_wb_poison_all_o,
+    output logic [LINE_ADDR_W-1:0]          f_wb_poison_addr_o,
+    output logic                            f_custody_fail_o,
+    output logic [LINE_ADDR_W-1:0]          f_failed_line_o
+`endif
 `ifdef FORMAL_MOXOR_BANK
     ,
     output logic                            f_no_data_alias_o,
@@ -3377,6 +3385,13 @@ module mosaic_l2_bank #(
   assign f_buddy_wr_pend_o     = buddy_wr_pend_q;
   assign f_axi_r_err_q_o       = axi_r_err_q;
   assign f_tag_install_pulse_o = mshr_data_write_c;
+`endif
+`ifdef FORMAL_QUARANTINE_OBS
+  assign f_wb_poison_valid_o = wb_poison_valid_q;
+  assign f_wb_poison_all_o   = wb_poison_all_q;
+  assign f_wb_poison_addr_o  = wb_poison_addr_q;
+  assign f_custody_fail_o    = wb_custody_fail_c || a_dirty_data_fail_c || a_clamp_fail_c;
+  assign f_failed_line_o     = failed_line_c;
 `endif
 `endif
 

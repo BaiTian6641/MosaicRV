@@ -35,6 +35,7 @@ struct NcProbe {
   unsigned aw_wait = 0, w_wait = 0, ar_wait = 0, b_wait = 0, r_wait = 0;
   bool wr_live = false, got_aw = false, got_w = false, rd_live = false, got_ar = false;
   bool hold_aw = false, hold_w = false, hold_ar = false;
+  bool allow_drain_aw = false, allow_drain_w = false;
   bool active = false;
   uint64_t aw_addr = 0, w_data = 0, r_data = 0;
   unsigned aw_id = 0, w_strb = 0, r_id = 0;
@@ -101,6 +102,11 @@ struct NcProbe {
          (inject == "at_grant" && (sba ? NC_OBS(cm_state_q) == 9 : NC_OBS(nc_state_q) == 2)))) {
       d.sentinel_inj_en_i = 1;
       tripped = true;
+      // Committed-Offer Drain Contract (Option 1): ONLY channels already
+      // offered before clamp may finish their external handshake; no newly
+      // offered AW/W is ever permitted once sentinel clamp trips.
+      allow_drain_aw = hold_aw;
+      allow_drain_w  = hold_w;
     }
     d.eval();
     if (d.retire_valid_obs_o & 2)
@@ -110,7 +116,9 @@ struct NcProbe {
       ++dirty_put;
       denied += (d.tlc_deny_dirty_wb_obs_o & 1);
     }
-    if (tripped && (!d.cluster_bus_clamp_o || d.m_axi_awvalid_o || d.m_axi_wvalid_o)) ++protocol;
+    if (tripped && (!d.cluster_bus_clamp_o ||
+                    (d.m_axi_awvalid_o && !allow_drain_aw) ||
+                    (d.m_axi_wvalid_o  && !allow_drain_w))) ++protocol;
     if ((NC_OBS(core_dmem_clamp_rsp_q) & NC_OBS(core_dmem_rsp_ready)) & 1) ++local_ret;
     const unsigned take = NC_OBS(nc_core_req_valid_c) & NC_OBS(nc_core_req_ready_w);
     const unsigned ret = NC_OBS(nc_core_rsp_valid_w) & NC_OBS(nc_core_rsp_ready_c);
@@ -199,7 +207,7 @@ struct NcProbe {
           std::printf("BUS ch=AW h=%u pbmt=%u req=%llx size=%u addr=%llx axsize=%u len=%u cache=%u\n",
                       op.hart, op.attr, (unsigned long long)op.addr, op.size, (unsigned long long)aw_addr,
                       d.m_axi_awsize_o, d.m_axi_awlen_o, d.m_axi_awcache_o);
-        ++aw; got_aw = true;
+        ++aw; got_aw = true; allow_drain_aw = false;
       }
       if (wf) {
         w_data = d.m_axi_wdata_o; w_strb = d.m_axi_wstrb_o;
@@ -210,7 +218,7 @@ struct NcProbe {
         if (!d.m_axi_wlast_o) ++protocol;
         if (!sba && (op.size > 3 || !op.write || !active ||
             w_strb != op.strb || ((w_data ^ op.data) & (ByteMask(op.size) << (8 * (op.addr & 7)))))) ++lane_bad;
-        ++w; got_w = true;
+        ++w; got_w = true; allow_drain_w = false;
       }
       if ((af || wf) && got_aw && got_w) {
         if (af && wf) ++simultaneous;
