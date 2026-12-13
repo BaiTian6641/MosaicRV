@@ -516,7 +516,7 @@ module mcu_ex_stage #(
 
   logic [3:0] ex_p0_nz_mask_c, ex_p0_nz_val_c, ex_p0_f2_mask_c, ex_p0_f2_val_c;
   logic [3:0] ex_p1_nz_mask_c, ex_p1_nz_val_c;
-  logic [3:0] ex_comb_nz_mask_c, ex_comb_nz_val_c, ex_fused_nzcv_c;
+  logic [3:0] ex_fused_nzcv_c;
 
   always_comb begin : comb_ex_nzcv
     logic [4:0] p0_cpos_v, p0_ff_cpos_v, p1_cpos_v;
@@ -610,12 +610,9 @@ module mcu_ex_stage #(
       endcase
     end
 
-    // Younger Pipe-1 flag bits override Pipe-0 flag bits cleanly in-order!
-    // `ex_fused_nzcv_c` uses strictly pure-FF `ex_p0_f2_*` + `ex_p1_nz_*` (ZERO u_shared_alu path!).
-    ex_comb_nz_mask_c = ex_p0_nz_mask_c | ex_p1_nz_mask_c;
+    // `ex_fused_nzcv_c` uses strictly pure-FF `ex_p0_f2_*` + non-guarded `ex_p1_nz_*` (0 comb loop!).
     for (int b = 0; b < 4; b = b + 1) begin
-      ex_comb_nz_val_c[b] = ex_p1_nz_mask_c[b] ? ex_p1_nz_val_c[b] : ex_p0_nz_val_c[b];
-      ex_fused_nzcv_c[b]  = ex_p1_nz_mask_c[b] ? ex_p1_nz_val_c[b]
+      ex_fused_nzcv_c[b]  = (!ex_q.p1_spec_guard && ex_p1_nz_mask_c[b]) ? ex_p1_nz_val_c[b]
                           : ex_p0_f2_mask_c[b] ? ex_p0_f2_val_c[b]
                                                : fe_live_nzcv_i[b];
     end
@@ -651,6 +648,12 @@ module mcu_ex_stage #(
                                       ((g_ex_tgt_c[31:0] != ex_q.pred_tgt[31:0]) || fe_spec_force_mispred_i));
   wire        g_ex_squash_c        = g_ex_br_fire_c &&  g_ex_mispred_c;
   wire        g_ex_br_ok_c         = g_ex_br_fire_c && !g_ex_mispred_c;
+  wire        ex_p1_guard_ok_c     = !(ex_q.from_guest && ex_q.p1_spec_guard && g_ex_mispred_c);
+  wire [3:0]  ex_comb_nz_mask_c    = ex_p0_nz_mask_c | (ex_p1_guard_ok_c ? ex_p1_nz_mask_c : 4'b0000);
+  wire [3:0]  ex_comb_nz_val_c     = {(ex_p1_guard_ok_c && ex_p1_nz_mask_c[3]) ? ex_p1_nz_val_c[3] : ex_p0_nz_val_c[3],
+                                      (ex_p1_guard_ok_c && ex_p1_nz_mask_c[2]) ? ex_p1_nz_val_c[2] : ex_p0_nz_val_c[2],
+                                      (ex_p1_guard_ok_c && ex_p1_nz_mask_c[1]) ? ex_p1_nz_val_c[1] : ex_p0_nz_val_c[1],
+                                      (ex_p1_guard_ok_c && ex_p1_nz_mask_c[0]) ? ex_p1_nz_val_c[0] : ex_p0_nz_val_c[0]};
 
   // EX-Stage Local Squash (`ID`/`EX`) + Registered 1-Cycle `IF1`/`FE` Redirect
   wire        ex_squash_c = np_ex_native_fire_c && np_ex_mispred_c;
@@ -832,8 +835,9 @@ module mcu_ex_stage #(
     ex_to_mem_o.reg_write       = ex_q.reg_write && ex_pred_pass_c;
     ex_to_mem_o.rd_bank         = ex_q.rd_bank;
     ex_to_mem_o.rd              = ex_q.rd;
-    // Unified Native + Guest Sidecar Pipe-1 Retire Payload (0 I08 dependency; gated by ex_to_mem_o.valid in MEM!)
-    ex_to_mem_o.p1_valid        = ex_q.valid && !ex_md_stall_c && ex_q.p1_valid && (ex_q.from_guest ? 1'b1 : !np_ex_mispred_c);
+    // Unified Native + Guest Sidecar Pipe-1 Retire Payload (0 I08 dependency; Opt 5 inline branch-guard!)
+    ex_to_mem_o.p1_valid        = ex_q.valid && !ex_md_stall_c && ex_q.p1_valid &&
+                                  (ex_q.from_guest ? ex_p1_guard_ok_c : !np_ex_mispred_c);
     ex_to_mem_o.p1_reg_write    = ex_q.p1_reg_write && ex_pred_pass_c;
     ex_to_mem_o.p1_rd_bank      = ex_q.p1_rd_bank;
     ex_to_mem_o.p1_rd           = ex_q.p1_rd;

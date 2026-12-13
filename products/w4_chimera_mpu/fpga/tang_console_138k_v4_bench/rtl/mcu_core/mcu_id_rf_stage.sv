@@ -462,6 +462,7 @@ module mcu_id_rf_stage #(
     id_to_ex_o.p1_wr_nzcv        = id_from_guest_q ? id_p1_sb_q.wr_nzcv : 3'd0;
     id_to_ex_o.p1_guest_commit   = id_from_guest_q && id_p1_sb_q.guest_commit;
     id_to_ex_o.p1_guest_extra_ret= id_from_guest_q ? id_p1_sb_q.guest_extra_ret : 2'd0;
+    id_to_ex_o.p1_spec_guard     = id_from_guest_q && id_p1_sb_q.spec_guard;
 
     // Disaggregated Scalar FPU Payload (Pipe-0 -> Lane 0 / DivSqrt / LSU; Pipe-1 -> Lane 1!)
     id_to_ex_o.is_fp_ld       = id_p0_fp_fast_c && np_fp_dec_c.is_load;

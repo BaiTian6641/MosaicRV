@@ -212,6 +212,7 @@ package mcu_core_pkg;
     logic [2:0]  wr_nzcv;         // 0=none, 3=NZ only, 5=shift C+NZ, 7=fast 1-cyc ADD/SUB 4-flag
     logic        guest_commit;
     logic [1:0]  guest_extra_ret; // Additional collapsed guest ops retired on Pipe-1 (0..3)
+    logic        spec_guard;      // Opt 5 inline branch-guard: squash Pipe-1 in EX if Pipe-0 branch mispredicts!
   } fe_p1_sb_t;
 
   // Guest EX Branch Check Kinds
@@ -366,6 +367,7 @@ package mcu_core_pkg;
     logic [2:0]            p1_wr_nzcv;
     logic                  p1_guest_commit;
     logic [1:0]            p1_guest_extra_ret;
+    logic                  p1_spec_guard;
     // Pipelined Chimera-Nano Shared-Backend Sideband (0 when Native!)
     logic                  from_guest;
     logic                  zext32;

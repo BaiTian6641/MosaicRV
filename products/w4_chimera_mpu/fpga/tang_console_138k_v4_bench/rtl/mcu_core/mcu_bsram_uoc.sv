@@ -63,7 +63,7 @@ module mcu_bsram_uoc #(
     // Dynamic 2-Wide Paired Super-Entry Fill Port (Slot 1 learned on consecutive FE_STREAM hits!)
     input  logic        pair_wr_en_i,
     /* verilator lint_off UNUSEDSIGNAL */
-    input  logic [9:0]  pair_wr_idx_i,
+    input  logic [11:0] pair_wr_idx_i,
     /* verilator lint_on UNUSEDSIGNAL */
     input  logic        pair_wr_way_i,
     input  logic [31:0] pair_wr_ir_i,
@@ -76,7 +76,7 @@ module mcu_bsram_uoc #(
     // In-Place Aux32 Patch Port (caches resolved structured branch/else target PCs without clearing Slot 1!)
     input  logic        aux_patch_en_i  = 1'b0,
     /* verilator lint_off UNUSEDSIGNAL */
-    input  logic [9:0]  aux_patch_idx_i = 10'd0,
+    input  logic [11:0] aux_patch_idx_i = 12'd0,
     /* verilator lint_on UNUSEDSIGNAL */
     input  logic        aux_patch_way_i = 1'b0,
     input  logic [31:0] aux_patch_dat_i = 32'd0,
@@ -85,7 +85,7 @@ module mcu_bsram_uoc #(
     input  logic        sup_wr_en_i     = 1'b0,
     input  logic        sup_wr_clr_p2_i = 1'b0,
     /* verilator lint_off UNUSEDSIGNAL */
-    input  logic [9:0]  sup_wr_idx_i    = 10'd0,
+    input  logic [11:0] sup_wr_idx_i    = 12'd0,
     /* verilator lint_on UNUSEDSIGNAL */
     input  logic        sup_wr_way_i    = 1'b0,
     input  logic [31:0] sup_wr_ir_i     = 32'd0,
@@ -95,7 +95,7 @@ module mcu_bsram_uoc #(
 
     // Registered lookup outputs (valid 1 cycle after rd_en_i: Slot 0 + Paired Slot 1!)
     output logic        rd_hit_o,
-    output logic [9:0]  rd_hit_idx_o,
+    output logic [11:0] rd_hit_idx_o,
     output logic        rd_hit_way_o,
     output logic [31:0] rd_ir_o,
     output logic [3:0]  rd_len_o,
@@ -340,7 +340,7 @@ module mcu_bsram_uoc #(
   assign rd_is_vec128_o = sel_fl_c[0];
   assign rd_aux64_o     = sext64_w ? {{32{aux32_w[31]}}, aux32_w} : {32'd0, aux32_w};
   assign rd_hit_o       = any_hit_c;
-  assign rd_hit_idx_o   = 10'(rd_idx_q);
+  assign rd_hit_idx_o   = 12'(rd_idx_q);
   assign rd_hit_way_o   = w1_hit_c;
 
   assign p2_aux32_w     = sel_b4_c[35:4];
