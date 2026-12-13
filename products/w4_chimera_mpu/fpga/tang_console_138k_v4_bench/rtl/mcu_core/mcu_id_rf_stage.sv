@@ -533,10 +533,10 @@ module mcu_id_rf_stage #(
   //    * Bank 1      : Guest Working / Globals / 8-Slot Stack-RAT (`4R2W`)
   //    * Bank 2      : Guest Register-Bank r0..r15 / Frame 0 locals (`4R2W`)
   //    * Banks 3..15 : Guest Call Frames 1..13 (32 writable locals/frame, FULL `4R2W`!)
-  //   v5.0: Full 512-bit LVT covering ALL 16 banks x 32 regs (unlocks 2-wide Pipe-1 writeback
-  //   across all call depths & all 32 locals/frame with 0 extra BSRAMs!).
+  //   v5.0: Compact 128-bit LVT covering Bank 0[0..31], Bank 1[0..31], and Banks 2..5[0..15]
+  //   (Host + Work + 4 nested Guest Call Frames x 16 hot locals, 1-XOR zero-subtractor decode!).
   // =========================================================================
-  logic [511:0] rf_lvt_q;             // Full 16-bank x 32-reg LVT (0=W0, 1=W1)
+  logic [127:0] rf_lvt_q;             // 128-bit LVT: [0..63]=Banks 0..1[0..31], [64..127]=Banks 2..5[0..15]
   logic [31:0]  host_init_q;          // Tracks post-reset written Bank-0 registers so uninitialized reads return 0!
 
   // W0 (512x64b) & Full W1 (512x64b) BSRAM Banks (8 x 2 = 16 SDPB total, +0 extra BSRAMs!)
@@ -575,13 +575,21 @@ module mcu_id_rf_stage #(
   wire        w0_en_c        = rf_wb_we_i    && !rf_wb_is_x0_c;
   wire        w1_en_c        = rf_wb_p1_we_i && !rf_wb_p1_is_x0_c;
 
+  function automatic logic rf_lvt_ok(input logic [2:0] b3, input logic r4);
+    return (b3 == 3'd0) || (!b3[2] && (b3[1] ^ b3[0]) && !r4);
+  endfunction
+
+  function automatic logic [6:0] rf_lvt_idx7(input logic [8:0] a9);
+    return (a9[8:6] == 3'd0) ? {1'b0, a9[5:0]} : {1'b1, ~a9[6], a9[5], a9[3:0]};
+  endfunction
+
   // Returns {use_zero[3], use_byp_w1[2], use_byp_w0[1], sel_w1[0]} for ANY 9-bit {bank, reg}
   function automatic logic [3:0] rf_lvt_ctrl(input logic [8:0] a9);
     if ((a9[8:6] == 3'd0) && (a9[4:0] == 5'd0))     return 4'b1000;
     if (w1_en_c && (rf_wb_p1_addr9_c == a9))        return 4'b0100;
     if (w0_en_c && (rf_wb_addr9_c    == a9))        return 4'b0010;
     if ((a9[8:5] == 4'd0) && !host_init_q[a9[4:0]]) return 4'b1000;
-    return {3'b000, rf_lvt_q[a9]};
+    return {3'b000, rf_lvt_ok(a9[8:6], a9[4]) ? rf_lvt_q[rf_lvt_idx7(a9)] : 1'b0};
   endfunction
 
   function automatic logic [63:0] mux_rf_rd(
@@ -647,7 +655,7 @@ module mcu_id_rf_stage #(
 
   always_ff @(posedge clk_i) begin : ff_lvt_and_byp
     if (rst_i) begin
-      rf_lvt_q         <= 512'd0;
+      rf_lvt_q         <= 128'd0;
       host_init_q      <= 32'd0;
       p0_r1_sel_q      <= 4'b1000;
       p0_r2_sel_q      <= 4'b1000;
@@ -655,11 +663,11 @@ module mcu_id_rf_stage #(
       p1_r2_sel_q      <= 4'b1000;
     end else begin
       if (w0_en_c) begin
-        rf_lvt_q[rf_wb_addr9_c] <= 1'b0;
+        if (rf_lvt_ok(rf_wb_addr9_c[8:6], rf_wb_addr9_c[4])) rf_lvt_q[rf_lvt_idx7(rf_wb_addr9_c)] <= 1'b0;
         if (rf_wb_bank_i == 4'd0) host_init_q[rf_wb_addr_i] <= 1'b1;
       end
       if (w1_en_c) begin
-        rf_lvt_q[rf_wb_p1_addr9_c] <= 1'b1;
+        if (rf_lvt_ok(rf_wb_p1_addr9_c[8:6], rf_wb_p1_addr9_c[4])) rf_lvt_q[rf_lvt_idx7(rf_wb_p1_addr9_c)] <= 1'b1;
         if (rf_wb_p1_bank_i == 4'd0) host_init_q[rf_wb_p1_addr_i] <= 1'b1;
       end
 

@@ -972,7 +972,7 @@ module mcu_chimera_fillopt_emit (
                 ({rdb_v, rd_v}          == {p0_wr_bank_i, p0_wr_reg_i})
               );
     end
-    t2_sup_ok_o = elig_v && rat_ok_v && !haz_v;
+    t2_sup_ok_o = elig_v && rat_ok_v && !haz_v && ((rdb_v <= 4'd1) || ((rdb_v <= 4'd5) && !rd_v[4]));
   end
 
   /* verilator lint_off UNUSEDSIGNAL */
