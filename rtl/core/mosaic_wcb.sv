@@ -152,7 +152,24 @@ module mosaic_wcb #(
     // Bit 0 routes a partial line to beats, bit 1 routes a full line to beats.
     // Line-only: 00 (default). Beat-only: 11. Partial beats/full line: 01.
     // BEAT_DRAIN_EN=0 always routes to the line port.
-    input  logic [1:0]                  drain_beat_sel_i = 2'b00
+    input  logic [1:0]                  drain_beat_sel_i = 2'b00,
+
+    // ----------------- Optional 2nd Younger-Load Snoop Port (Wave 27.2B)
+    input  logic                        ld_snoop2_valid_i = 1'b0,
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic [PA_W-1:0]             ld_snoop2_pa_i    = '0,
+    /* verilator lint_on UNUSEDSIGNAL */
+    input  logic [7:0]                  ld_snoop2_be_i    = 8'h00,
+    output logic                        ld_snoop2_hit_line_o,
+    output logic                        ld_snoop2_hit_word_o,
+    output logic                        ld_snoop2_full_fwd_o,
+    output logic [63:0]                 ld_snoop2_fwd_data_o,
+    output logic                        ld_snoop2_partial_hazard_o,
+
+    // -------- Line-Tag & Drain-Urgency Observability for Core Coherence
+    output logic [WCB_ENTRIES-1:0]       wcb_line_valid_o,
+    output logic [WCB_ENTRIES*TAG_W-1:0] wcb_line_tag_flat_o,
+    output logic                         wcb_drain_urgent_o
 );
 
   // ==========================================================================
@@ -204,12 +221,16 @@ module mosaic_wcb #(
   logic [WORD_IDX_W-1:0] enq_word_idx_c;
   logic [TAG_W-1:0]      ld_tag_c;
   logic [WORD_IDX_W-1:0] ld_word_idx_c;
+  logic [TAG_W-1:0]      ld2_tag_c;
+  logic [WORD_IDX_W-1:0] ld2_word_idx_c;
   logic [TAG_W-1:0]      ext_tag_c;
 
   assign enq_tag_c      = enq_pa_i[PA_W-1:CL_OFF_W];
   assign enq_word_idx_c = enq_pa_i[CL_OFF_W-1:3];
   assign ld_tag_c       = ld_snoop_pa_i[PA_W-1:CL_OFF_W];
   assign ld_word_idx_c  = ld_snoop_pa_i[CL_OFF_W-1:3];
+  assign ld2_tag_c      = ld_snoop2_pa_i[PA_W-1:CL_OFF_W];
+  assign ld2_word_idx_c = ld_snoop2_pa_i[CL_OFF_W-1:3];
   assign ext_tag_c      = ext_snoop_pa_i[PA_W-1:CL_OFF_W];
 
   assign wcb_empty_o           = (cnt_q == {CNT_W{1'b0}});
@@ -217,6 +238,13 @@ module mosaic_wcb #(
   assign wcb_cnt_o             = cnt_q;
   assign o_coalesce_ctr        = coalesce_ctr_q;
   assign o_full_line_drain_ctr = full_line_drain_ctr_q;
+  assign wcb_line_valid_o      = valid_q;
+  assign wcb_drain_urgent_o    = drain_active_q && (urgent_q[drain_idx_q] || strict_q[drain_idx_q]);
+  always_comb begin : comb_line_tag_obs
+    for (int unsigned e = 0; e < WCB_ENTRIES; e++) begin
+      wcb_line_tag_flat_o[e * TAG_W +: TAG_W] = tag_q[e];
+    end
+  end
 
   // ==========================================================================
   // External Coherence Snoop Lookup (Combinational)
@@ -278,6 +306,42 @@ module mosaic_wcb #(
 `endif
 
   assign ld_snoop_partial_hazard_o = ld_snoop_hit_word_o && !ld_snoop_full_fwd_o;
+
+  // Optional 2nd Combinational Younger-Load Snoop Port (dual-load core support)
+  logic [WCB_ENTRIES-1:0] ld2_hit_vec_c;
+  logic [7:0]             ld2_word_be_c;
+  logic [63:0]            ld2_word_data_c;
+  logic                   ld2_match_nc_io_c;
+
+  always_comb begin : comb_ld_snoop2
+    ld2_hit_vec_c     = '0;
+    ld2_word_be_c     = 8'h00;
+    ld2_word_data_c   = 64'h0;
+    ld2_match_nc_io_c = 1'b0;
+
+    for (int unsigned e = 0; e < WCB_ENTRIES; e++) begin
+      if (ld_snoop2_valid_i && valid_q[e] && (tag_q[e] == ld2_tag_c)) begin
+        ld2_hit_vec_c[e]  = 1'b1;
+        ld2_word_be_c     = ld2_word_be_c     | be_q[e][{ld2_word_idx_c, 3'b000} +: 8];
+        ld2_word_data_c   = ld2_word_data_c   | data_q[e][{ld2_word_idx_c, 6'b000000} +: 64];
+        ld2_match_nc_io_c = ld2_match_nc_io_c | nc_io_q[e];
+      end
+    end
+  end
+
+  assign ld_snoop2_hit_line_o = |ld2_hit_vec_c;
+  assign ld_snoop2_hit_word_o = ld_snoop2_hit_line_o && ((ld2_word_be_c & ld_snoop2_be_i) != 8'h00);
+  assign ld_snoop2_fwd_data_o = ld2_word_data_c;
+
+`ifdef MOSAIC_WCB_MUTANT_STALE_FWD
+  assign ld_snoop2_full_fwd_o = ld_snoop2_hit_word_o;
+`else
+  assign ld_snoop2_full_fwd_o = ld_snoop2_hit_word_o &&
+                                !ld2_match_nc_io_c &&
+                                ((ld2_word_be_c & ld_snoop2_be_i) == ld_snoop2_be_i);
+`endif
+
+  assign ld_snoop2_partial_hazard_o = ld_snoop2_hit_word_o && !ld_snoop2_full_fwd_o;
 
   // ==========================================================================
   // Enqueue Classification & Handshake (Zero ready_i -> ready_o path)
@@ -489,7 +553,9 @@ module mosaic_wcb #(
 
     // 2. Flag urgent drain on external snoop hit or partial load forwarding hazard
     for (int unsigned e = 0; e < WCB_ENTRIES; e++) begin
-      if (ext_hit_vec_c[e] || (ld_snoop_partial_hazard_o && ld_hit_vec_c[e])) begin
+      if (ext_hit_vec_c[e] ||
+          (ld_snoop_partial_hazard_o  && ld_hit_vec_c[e]) ||
+          (ld_snoop2_partial_hazard_o && ld2_hit_vec_c[e])) begin
         urgent_next_c[e] = 1'b1;
       end
     end

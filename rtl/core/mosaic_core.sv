@@ -53,6 +53,10 @@ lint_off -rule PINMISSING -file "*" -match "*chimera_pack_*"
 `ifndef MOSAIC_ICG_SV_
 `include "mosaic_icg.sv"
 `endif
+`ifndef MOSAIC_WCB_SV_
+`include "mosaic_wcb.sv"
+`default_nettype none
+`endif
 `endif
 
 localparam int unsigned CORE_XLEN    = mosaic_cfg_pkg::MOSAIC_XLEN;
@@ -362,7 +366,19 @@ module mosaic_core #(
     // Wave 25.5 Fix 3: FUSED donor steering (0 = Wave 25 legacy least-occupied,
     // 1 = Branch-Local + Locality-First + Producer-Affinity + Saturation-Overflow)
     parameter int unsigned POD_STEER_MODE          = 1,
-    parameter int unsigned POD_STEER_BIAS          = 2
+    parameter int unsigned POD_STEER_BIAS          = 2,
+    // Wave 27 Phase 27.2 Track 27.2B: Independently toggled A/B store-drain
+    // arbitration (Candidate A) and mosaic_wcb core integration (Candidate B).
+`ifdef W27_CONFLICT_ST_ARB_EN_OVERRIDE
+    parameter bit          W27_CONFLICT_ST_ARB_EN  = (`W27_CONFLICT_ST_ARB_EN_OVERRIDE != 0),
+`else
+    parameter bit          W27_CONFLICT_ST_ARB_EN  = 1'b0,
+`endif
+`ifdef W27_CORE_WCB_EN_OVERRIDE
+    parameter bit          W27_CORE_WCB_EN         = (`W27_CORE_WCB_EN_OVERRIDE != 0)
+`else
+    parameter bit          W27_CORE_WCB_EN         = 1'b0
+`endif
 ) (
     input  logic                        clk,
     input  logic                        rst,
@@ -2469,6 +2485,71 @@ module mosaic_core #(
   localparam logic [CORE_DC_ID_W-1:0] CORE_DC_ID_IMC = CORE_DC_ID_W'(4);
   localparam logic [CORE_DC_ID_W-1:0] CORE_DC_ID_VEC = CORE_DC_ID_W'(5);
   localparam logic [CORE_DC_ID_W-1:0] CORE_DC_ID_PF  = CORE_DC_ID_W'(6);
+  localparam logic [CORE_DC_ID_W-1:0] CORE_DC_ID_WCB = CORE_DC_ID_W'(7);
+  localparam bit          CORE_WCB_ACT_EN     = W27_CORE_WCB_EN && CORE_L1D_NB_EN &&
+                                                (CORE_CACHE_LINE_BYTES == 64);
+  localparam int unsigned CORE_WCB_N          = 4;
+  localparam int unsigned CORE_WCB_TAG_W      = 58;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic                       wcb_empty_c, wcb_full_c, wcb_drain_urgent_c;
+  logic [2:0]                 wcb_cnt_c;
+  logic [CORE_WCB_N-1:0]      wcb_line_valid_c;
+  logic [CORE_WCB_N*CORE_WCB_TAG_W-1:0] wcb_line_tag_flat_c;
+  logic                       wcb_enq_elig_c, wcb_enq_valid_c, wcb_enq_ready_c, wcb_enq_fire_c;
+  logic                       wcb_ack_valid_q;
+  mosaic_uop_pkg::uop_id_t    wcb_ack_id_q;
+  mosaic_uop_pkg::lsu_rsp_t   wcb_ack_rsp_c;
+  logic                       wcb_drain_beat_valid_c, wcb_drain_beat_ready_c;
+  logic [63:0]                wcb_drain_beat_pa_c, wcb_drain_beat_data_c;
+  logic [7:0]                 wcb_drain_beat_be_c;
+  logic                       wcb_dc_want_p0_c, wcb_dc_beat_fire_c, wcb_dc_rsp_valid_c;
+  logic                       dc_cpu_rsp_is_wcb_c, dc_cpu_rsp2_is_wcb_c;
+  logic                       wcb_dc_inflight_q;
+  logic [63:0]                wcb_dc_inflight_pa_q;
+  logic [7:0]                 wcb_dc_inflight_be_q;
+  logic                       wcb_ld0_hit_line_c, wcb_ld0_hit_word_c, wcb_ld0_full_fwd_c, wcb_ld0_partial_haz_c;
+  logic [63:0]                wcb_ld0_fwd_data_c;
+  logic                       wcb_ld1_hit_line_c, wcb_ld1_hit_word_c, wcb_ld1_full_fwd_c, wcb_ld1_partial_haz_c;
+  logic [63:0]                wcb_ld1_fwd_data_c;
+  logic                       wcb_inflight_ld0_ov_c, wcb_inflight_ld1_ov_c;
+  logic                       wcb_ld0_block_c, wcb_ld1_block_c;
+  logic                       wcb_fwd0_fire_c, wcb_fwd1_fire_c;
+  logic                       wcb_fwd0_valid_q, wcb_fwd1_valid_q;
+  logic                       wcb_fwd0_consumed_c, wcb_fwd1_consumed_c;
+  mosaic_uop_pkg::lsu_rsp_t   wcb_fwd0_rsp_q, wcb_fwd1_rsp_q;
+  logic                       wcb_snoop_all_pend_q, wcb_ext_snoop_pend_q;
+  logic [63:0]                wcb_ext_snoop_pa_q;
+  logic                       wcb_ext_snoop_hit_c, wcb_drain_all_c;
+  logic                       wcb_st_strict_wait_c, wcb_busy_c;
+  logic                       dc_snoop_busy_w, dc_snoop_valid_eff_c, dc_snoop_all_eff_c;
+  logic [63:0]                dc_snoop_pa_eff_c;
+  logic                       wcb_pf_want_p1_c;
+  logic [63:0]                wcb_pf_req_addr_c;
+  logic [3:0]                 wcb_pf_inflight_cnt_q;
+  logic [CORE_WCB_N-1:0]      wcb_pf_sent_q;
+  logic [1:0]                 wcb_pf_pick_idx_c;
+  logic                       wcb_pf_pick_valid_c;
+  logic                       sq_inflight_eff_c;
+  /* verilator lint_on UNUSEDSIGNAL */
+
+  function automatic logic wcb_line_conflicts(
+      input logic [57:0]                            pa_line,
+      input logic [CORE_WCB_N-1:0]                  v_vec,
+      input logic [CORE_WCB_N*CORE_WCB_TAG_W-1:0]   tag_flat,
+      input logic                                   dc_inf_v,
+      input logic [57:0]                            dc_inf_pa_line
+  );
+    logic hit_v;
+    begin
+      hit_v = dc_inf_v && (dc_inf_pa_line == pa_line);
+      for (int unsigned e = 0; e < CORE_WCB_N; e++) begin
+        if (v_vec[e] && (tag_flat[e * CORE_WCB_TAG_W +: CORE_WCB_TAG_W] == pa_line)) begin
+          hit_v = 1'b1;
+        end
+      end
+      wcb_line_conflicts = hit_v;
+    end
+  endfunction
   localparam bit          CORE_L1D_PF_EN      = CORE_L1D_NB_EN && CORE_L1D_DUAL_BANK;
   logic [CORE_LSU_PIPE_W-1:0] ep_mem_req_id, ep_mem_rsp_id;
   // Wave 10D-3 hoisted non-blocking L1D / 2-bank / pipelined-dmem signals
@@ -18854,6 +18935,7 @@ module mosaic_core #(
   assign dev_ser_busy = ser_hold_valid_q || ser_dev_out_q;
   assign mem_path_idle = (sq_count == '0) && (lq_count == '0) &&
                          !sq_inflight && !ep_busy && !dev_ser_busy &&
+                         (!CORE_WCB_ACT_EN || (!wcb_busy_c && !wcb_fwd0_valid_q && !wcb_fwd1_valid_q)) &&
                          (!CORE_L1D_NB_EN ||
                           (!nb_ld_any_valid_c && !uc_dc_imc_inflight_q &&
                            !vec_dc_inflight_q && !l1d_pf_inflight_c &&
@@ -21957,9 +22039,9 @@ module mosaic_core #(
       .loc_pc_i        (loc_txn_pc),
       .loc_inv_store_valid_i (loc_inv_store_valid_c),
       .loc_inv_store_pa_i    (loc_inv_store_pa_c),
-      .loc_inv_snoop_valid_i (ext_write_valid || w22_dmem_wr_inv_c),
-      .loc_inv_snoop_pa_i    (ext_write_valid ? ext_write_addr : w22_dmem_wr_pa_c),
-      .loc_inv_snoop_all_i   (loc_snoop_all_i || (ext_write_valid && w22_dmem_wr_inv_c)),
+      .loc_inv_snoop_valid_i (dc_snoop_valid_eff_c),
+      .loc_inv_snoop_pa_i    (dc_snoop_pa_eff_c),
+      .loc_inv_snoop_all_i   (dc_snoop_all_eff_c),
       .loc_fence_valid_i     (loc_fence_valid_c),
       .loc_fence_kind_i      (loc_fence_kind_c),
       .loc_fence_vpn_i       (loc_fence_vpn_c),
@@ -22003,7 +22085,7 @@ module mosaic_core #(
       .o_st_wr_valid   (dc_st_wr_valid),
       .o_st_wr_pa      (dc_st_wr_pa),
       .o_st_wr_all     (dc_st_wr_all),
-      .o_snoop_busy_o  (o_coh_snoop_busy),
+      .o_snoop_busy_o  (dc_snoop_busy_w),
       .o_coh_cmo_valid (o_coh_cmo_valid),
       .o_coh_cmo_op    (o_coh_cmo_op),
       .o_coh_cmo_pa    (o_coh_cmo_pa),
@@ -22021,9 +22103,10 @@ module mosaic_core #(
   // cache makes for a *bypass* access is not a reuse and never reaches the
   // locality path, so no other store pulse is needed.
   assign loc_vpn_c = ep_mem_vpn;
-  assign loc_inv_store_valid_c = ep_mem_req_valid && ep_mem_req_ready &&
-                                 (ep_mem_req.we || ep_mem_req.amo);
-  assign loc_inv_store_pa_c = ep_mem_req.addr;
+  assign loc_inv_store_valid_c = (ep_mem_req_valid && ep_mem_req_ready &&
+                                  (ep_mem_req.we || ep_mem_req.amo)) ||
+                                 wcb_dc_beat_fire_c;
+  assign loc_inv_store_pa_c = wcb_dc_beat_fire_c ? wcb_drain_beat_pa_c : ep_mem_req.addr;
   // The fence-like system instructions, each as the system unit's own writeback
   // pulse. A FENCE and a FENCE.I invalidate every entry; an SFENCE.VMA or
   // SINVAL.VMA invalidates the ASID and/or page it names (they have the same
@@ -22088,6 +22171,7 @@ module mosaic_core #(
       // Eligibility of lq_tx (load 0) and lq_req2 (load 1) for direct non-blocking L1D issue
       assign nb_ld0_elig_c = cache_en_i && !ztso_en_c && !lq_st_aq_block_c &&
                              lq_tx_valid && !uc_l0_fast_fire_c &&
+                             !wcb_fwd0_fire_c && !wcb_ld0_block_c && !wcb_st_strict_wait_c &&
                              !lq_flush && !lq_hold_pflush_c &&
                              !lq_tx_req.we && !amo_active_c &&
                              !(amo_atomic_valid && mosaic_uop_pkg::uop_id_eq(lq_tx_req.id, amo_atomic_id)) &&
@@ -22100,7 +22184,7 @@ module mosaic_core #(
                              uc_l0_pmp_allow &&
                              uc_l0_nat_aligned_c &&
                              !st_fifo_ld_overlap_c &&
-                             !(sq_inflight &&
+                             !(sq_inflight_eff_c &&
                                (xlate_active_c || csr_v || csr_v_xl ||
                                 sq_inflight_cmo_q || sq_inflight_cross_q ||
                                 pa_byte_overlap(sq_inflight_pa_q, sq_inflight_size_q,
@@ -22113,7 +22197,8 @@ module mosaic_core #(
 
       assign nb_ld1_elig_c = CORE_DUAL_MEM && CORE_L1D_DUAL_BANK && cache_en_i &&
                              !ztso_en_c && !lq2_st_aq_block_c &&
-                             lq_req2_valid && !uc_l0_fast2_fire_c && !lq_flush &&
+                             lq_req2_valid && !uc_l0_fast2_fire_c &&
+                             !wcb_fwd1_fire_c && !wcb_ld1_block_c && !wcb_st_strict_wait_c && !lq_flush &&
                              !xlate_active_c && !csr_v && !csr_v_xl &&
 `ifdef MOSAIC_PMP_MUTANT_M_MODE_ENFORCED
                              !CORE_HAS_PMP &&
@@ -22131,7 +22216,7 @@ module mosaic_core #(
                              !(fp_state_dep_mem[lq_req2.id.rob_index] && fp_state_off_c) &&
                              uc_l0_nat_aligned2_c &&
                              !st_fifo_ld2_overlap_c &&
-                             !(sq_inflight &&
+                             !(sq_inflight_eff_c &&
                                (sq_inflight_cmo_q || sq_inflight_cross_q ||
                                 pa_byte_overlap(sq_inflight_pa_q, sq_inflight_size_q,
                                                 uc_l0_pa2_c, lq_req2.size))) &&
@@ -22141,12 +22226,17 @@ module mosaic_core #(
                              mosaic_cfg_pkg::mosaic_pa_normal(uc_l0_pa2_c) &&
                              !mosaic_uop_pkg::is_device_addr(uc_l0_pa2_c);
 
-      // IMC vs st_fifo/sq_inflight line conflict check
+      // IMC vs st_fifo/sq_inflight/WCB line conflict check
       always_comb begin
         logic [ST_FIFO_PTR_W-1:0] sf_idx_v;
         uc_imc_st_conflict_c = sq_inflight &&
                                (sq_inflight_cmo_q || sq_inflight_cross_q ||
                                 (sq_inflight_pa_q[63:6] == uc_imc_bus_req.addr[63:6]));
+        if (CORE_WCB_ACT_EN &&
+            wcb_line_conflicts(uc_imc_bus_req.addr[63:6], wcb_line_valid_c,
+                               wcb_line_tag_flat_c, wcb_dc_inflight_q, wcb_dc_inflight_pa_q[63:6])) begin
+          uc_imc_st_conflict_c = 1'b1;
+        end
         if (sq_drain_valid &&
             (sq_drain_req.size[2] || (sq_drain_pa_c[63:6] == uc_imc_bus_req.addr[63:6]))) begin
           uc_imc_st_conflict_c = 1'b1;
@@ -22166,6 +22256,7 @@ module mosaic_core #(
       // Wave 12E-3 / 20A (P0-NEW-1): Normal cacheable RAM vector accesses (both
       // Bare and Sv39/Sv48 translated with PBMT==0) go coherently through L1D Port 0.
       assign vec_mem_dc_elig_c = cache_en_i && vec_mem_req_valid &&
+                                 (!CORE_WCB_ACT_EN || (wcb_empty_c && !wcb_dc_inflight_q)) &&
                                  (mem_owner_q != MEM_OWN_VEC) &&
                                  !dcache_flush && !dcache_inv_valid &&
                                  (vec_xl_pbmt_c == 2'd0) &&
@@ -22224,6 +22315,11 @@ module mosaic_core #(
           pf_st_conflict_c = sq_inflight &&
                              (sq_inflight_cmo_q || sq_inflight_cross_q ||
                               (sq_inflight_pa_q[63:6] == pf_pend_line_q));
+          if (CORE_WCB_ACT_EN &&
+              wcb_line_conflicts(pf_pend_line_q, wcb_line_valid_c,
+                                 wcb_line_tag_flat_c, wcb_dc_inflight_q, wcb_dc_inflight_pa_q[63:6])) begin
+            pf_st_conflict_c = 1'b1;
+          end
           if (sq_drain_valid &&
               (sq_drain_req.size[2] || (sq_drain_pa_c[63:6] == pf_pend_line_q))) begin
             pf_st_conflict_c = 1'b1;
@@ -22294,6 +22390,7 @@ module mosaic_core #(
 
         assign l1d_pf_dc_p1_want_c = cache_en_i && fe_fast_fetch_en_i &&
                                      pf_pend_v_q && !pf_inflight_q &&
+                                     !(CORE_WCB_ACT_EN && (wcb_pf_inflight_cnt_q != 4'd0)) &&
                                      !nb_ld0_want_p1_c && !nb_ld1_want_p1_c &&
                                      !uc_imc_dc_p1_want_c &&
                                      !dcache_inv_valid && !dcache_flush &&
@@ -22382,10 +22479,12 @@ module mosaic_core #(
       end
 
       // 2-Port L1D Request Steering:
-      //   Port 0: ep_mem_req (stores/AMOs/devices/misaligned) > vec_mem_dc (ID=5) > nb_ld0 (lq_tx)
-      //   Port 1: nb_ld0 (if ep/vec took Port 0) > nb_ld1 (lq_req2) > uc_imc (ID=4) > l1d_pf (ID=6)
-      assign nb_ld0_want_p0_c    = nb_ld0_elig_c && nb_trk_free0_v && !ep_mem_req_valid && !vec_mem_dc_want_p0_c;
-      assign nb_ld0_want_p1_c    = CORE_L1D_DUAL_BANK && nb_ld0_elig_c && nb_trk_free0_v && (ep_mem_req_valid || vec_mem_dc_want_p0_c);
+      //   Port 0: ep_mem_req (stores/AMOs/devices/misaligned) > vec_mem_dc (ID=5) > wcb_dc (ID=7) > nb_ld0 (lq_tx)
+      //   Port 1: nb_ld0 (if ep/vec/wcb took Port 0) > nb_ld1 (lq_req2) > uc_imc (ID=4) > l1d_pf (ID=6) > wcb_pf (ID=6)
+      assign nb_ld0_want_p0_c    = nb_ld0_elig_c && nb_trk_free0_v &&
+                                   !ep_mem_req_valid && !vec_mem_dc_want_p0_c && !wcb_dc_want_p0_c;
+      assign nb_ld0_want_p1_c    = CORE_L1D_DUAL_BANK && nb_ld0_elig_c && nb_trk_free0_v &&
+                                   (ep_mem_req_valid || vec_mem_dc_want_p0_c || wcb_dc_want_p0_c);
       assign nb_ld1_slot_v_c     = nb_ld0_want_p0_c ? nb_trk_free1_v : nb_trk_free0_v;
       assign nb_ld1_slot_c       = nb_ld0_want_p0_c ? nb_trk_free1_idx : nb_trk_free0_idx;
       assign nb_ld1_want_p1_c    = CORE_L1D_DUAL_BANK && nb_ld1_elig_c && !nb_ld0_want_p1_c && nb_ld1_slot_v_c;
@@ -22398,11 +22497,22 @@ module mosaic_core #(
                                    !xlate_active_c && !csr_v && !csr_v_xl &&
                                    !uc_imc_st_conflict_c;
 
+      assign wcb_pf_want_p1_c    = CORE_WCB_ACT_EN && CORE_L1D_DUAL_BANK && cache_en_i &&
+                                   wcb_pf_pick_valid_c &&
+                                   (wcb_cnt_c >= 3'd2) && (st_fifo_cnt_q >= CORE_SQ_CNT_W'(4)) &&
+                                   !l1d_pf_inflight_c && !l1d_pf_dc_p1_want_c &&
+                                   !nb_ld0_want_p1_c && !nb_ld1_want_p1_c && !uc_imc_dc_p1_want_c &&
+                                   !dcache_inv_valid && !dcache_flush &&
+                                   !wcb_drain_all_c && !wcb_snoop_all_pend_q && !wcb_ext_snoop_pend_q &&
+                                   !loc_snoop_all_i && !ext_write_valid && !w22_dmem_wr_inv_c &&
+                                   (wcb_pf_inflight_cnt_q == 4'd0) &&
+                                   (dmem_ep_inflight_q <= 7'd16);
+
       assign uc_imc_dc_req_valid_c = uc_imc_dc_p1_want_c;
       assign uc_imc_dc_req_ready_c = uc_imc_dc_p1_want_c && dc_cpu_req2_ready;
       assign uc_imc_bus_req_ready  = cache_en_i ? uc_imc_dc_req_ready_c : uc_imc_dmem_req_ready_c;
 
-      assign dc_cpu_req_valid  = ep_mem_req_valid || vec_mem_dc_want_p0_c || nb_ld0_want_p0_c;
+      assign dc_cpu_req_valid  = ep_mem_req_valid || vec_mem_dc_want_p0_c || wcb_dc_want_p0_c || nb_ld0_want_p0_c;
       always_comb begin
         if (ep_mem_req_valid) begin
           dc_cpu_req        = ep_mem_req;
@@ -22418,6 +22528,16 @@ module mosaic_core #(
           dc_cpu_req.amo_op = mosaic_pkg::AMO_ADD;
           dc_cpu_req_pbmt_c = 2'd0;
           dc_cpu_req_id_c   = CORE_DC_ID_VEC;
+        end else if (wcb_dc_want_p0_c) begin
+          dc_cpu_req        = '0;
+          dc_cpu_req.we     = 1'b1;
+          dc_cpu_req.addr   = wcb_drain_beat_pa_c;
+          dc_cpu_req.size   = mosaic_pkg::SZ_DBL;
+          dc_cpu_req.wstrb  = wcb_drain_beat_be_c;
+          dc_cpu_req.wdata  = wcb_drain_beat_data_c;
+          dc_cpu_req.amo_op = mosaic_pkg::AMO_ADD;
+          dc_cpu_req_pbmt_c = 2'd0;
+          dc_cpu_req_id_c   = CORE_DC_ID_WCB;
         end else begin
           dc_cpu_req        = '0;
           dc_cpu_req.we     = 1'b0;
@@ -22428,10 +22548,12 @@ module mosaic_core #(
           dc_cpu_req_id_c   = {1'b1, NB_ID_PAD_W'(nb_trk_free0_idx)};
         end
       end
-      assign ep_mem_req_ready  = dc_cpu_req_ready;
+      assign ep_mem_req_ready       = dc_cpu_req_ready;
+      assign wcb_drain_beat_ready_c = wcb_dc_want_p0_c && dc_cpu_req_ready;
+      assign wcb_dc_beat_fire_c     = wcb_drain_beat_ready_c;
 
       assign dc_cpu_req2_valid = nb_ld0_want_p1_c || nb_ld1_want_p1_c ||
-                                 uc_imc_dc_p1_want_c || l1d_pf_dc_p1_want_c;
+                                 uc_imc_dc_p1_want_c || l1d_pf_dc_p1_want_c || wcb_pf_want_p1_c;
       assign dc_cpu_req2_pbmt_c = nb_ld0_want_p1_c ? lq_tx_pbmt_c : 2'd0;
       always_comb begin
         dc_cpu_req2        = '0;
@@ -22447,8 +22569,12 @@ module mosaic_core #(
         end else if (uc_imc_dc_p1_want_c) begin
           dc_cpu_req2      = uc_imc_bus_req;
           dc_cpu_req2_id_c = CORE_DC_ID_IMC;
-        end else begin
+        end else if (l1d_pf_dc_p1_want_c) begin
           dc_cpu_req2.addr = l1d_pf_req_addr_c;
+          dc_cpu_req2.size = mosaic_pkg::SZ_DBL;
+          dc_cpu_req2_id_c = CORE_DC_ID_PF;
+        end else begin
+          dc_cpu_req2.addr = wcb_pf_req_addr_c;
           dc_cpu_req2.size = mosaic_pkg::SZ_DBL;
           dc_cpu_req2_id_c = CORE_DC_ID_PF;
         end
@@ -22458,7 +22584,7 @@ module mosaic_core #(
                                (nb_ld0_want_p1_c && dc_cpu_req2_ready);
       assign nb_ld1_accept_c = nb_ld1_want_p1_c && dc_cpu_req2_ready;
 
-      // 2-Port L1D Response Demux (id < 4 -> u_lsu; 4 -> uc_imc; 5 -> vec; 6 -> l1d_pf; MSB == 1 -> nb_ld_trk)
+      // 2-Port L1D Response Demux (id < 4 -> u_lsu; 4 -> uc_imc; 5 -> vec; 6 -> l1d_pf/wcb_pf; 7 -> wcb; MSB == 1 -> nb_ld_trk)
       assign rsp0_id_c              = dc_cpu_rsp_id;
       assign rsp1_id_c              = dc_cpu_rsp2_id;
       assign dc_cpu_rsp_is_nb_c     = dc_cpu_rsp_valid  && rsp0_id_c[CORE_DC_ID_W-1];
@@ -22469,8 +22595,11 @@ module mosaic_core #(
       assign dc_cpu_rsp2_is_vec_c   = dc_cpu_rsp2_valid && !rsp1_id_c[CORE_DC_ID_W-1] && (rsp1_id_c == CORE_DC_ID_VEC);
       assign dc_cpu_rsp_is_pf_c     = dc_cpu_rsp_valid  && !rsp0_id_c[CORE_DC_ID_W-1] && (rsp0_id_c == CORE_DC_ID_PF);
       assign dc_cpu_rsp2_is_pf_c    = dc_cpu_rsp2_valid && !rsp1_id_c[CORE_DC_ID_W-1] && (rsp1_id_c == CORE_DC_ID_PF);
+      assign dc_cpu_rsp_is_wcb_c    = dc_cpu_rsp_valid  && !rsp0_id_c[CORE_DC_ID_W-1] && (rsp0_id_c == CORE_DC_ID_WCB);
+      assign dc_cpu_rsp2_is_wcb_c   = dc_cpu_rsp2_valid && !rsp1_id_c[CORE_DC_ID_W-1] && (rsp1_id_c == CORE_DC_ID_WCB);
       assign dc_cpu_rsp_is_ep_c     = dc_cpu_rsp_valid  && !rsp0_id_c[CORE_DC_ID_W-1] && (rsp0_id_c < CORE_DC_ID_W'(4));
       assign dc_cpu_rsp2_is_ep_c    = dc_cpu_rsp2_valid && !rsp1_id_c[CORE_DC_ID_W-1] && (rsp1_id_c < CORE_DC_ID_W'(4));
+      assign wcb_dc_rsp_valid_c     = wcb_dc_inflight_q && (dc_cpu_rsp_is_wcb_c || dc_cpu_rsp2_is_wcb_c);
       assign rsp0_nb_idx_c          = rsp0_id_c[CORE_NB_LD_W-1:0];
       assign rsp1_nb_idx_c          = rsp1_id_c[CORE_NB_LD_W-1:0];
       assign dc_cpu_rsp_nb_killed_c = dc_cpu_rsp_is_nb_c  && nb_trk_killed_q[rsp0_nb_idx_c];
@@ -22623,6 +22752,12 @@ module mosaic_core #(
       assign dc_cpu_rsp2_is_vec_c    = 1'b0;
       assign dc_cpu_rsp_is_pf_c      = 1'b0;
       assign dc_cpu_rsp2_is_pf_c     = 1'b0;
+      assign dc_cpu_rsp_is_wcb_c     = 1'b0;
+      assign dc_cpu_rsp2_is_wcb_c    = 1'b0;
+      assign wcb_drain_beat_ready_c  = 1'b0;
+      assign wcb_dc_beat_fire_c      = 1'b0;
+      assign wcb_dc_rsp_valid_c      = 1'b0;
+      assign wcb_pf_want_p1_c        = 1'b0;
       assign vec_mem_dc_elig_c       = 1'b0;
       assign vec_mem_dc_want_p0_c    = 1'b0;
       assign vec_dc_rsp_valid_c      = 1'b0;
@@ -22707,8 +22842,9 @@ module mosaic_core #(
 
   assign lq_tx_valid = lq_bypass_c ? lq_req_valid
                      : ((lq_stg_state_q == LS_PRESENT) && !lq_hold_pflush_c);
-  assign lq_tx_ready = uc_l0_fast_fire_c || nb_ld0_accept_c ||
-                       (ep_req_ready && !sq_drain_sel_c && !nb_ld0_elig_c && !lq_st_aq_block_c);
+  assign lq_tx_ready = uc_l0_fast_fire_c || wcb_fwd0_fire_c || nb_ld0_accept_c ||
+                       (ep_req_ready && !sq_drain_sel_c && !nb_ld0_elig_c && !lq_st_aq_block_c &&
+                        !wcb_ld0_block_c && !wcb_st_strict_wait_c);
 
   always_comb begin
     if (lq_bypass_c) begin
@@ -23416,6 +23552,15 @@ module mosaic_core #(
                              mosaic_uop_pkg::is_device_addr(sq_drain_pa_c) ||
                              (st_fifo_pbmt[st_fifo_head_q] != 2'd0);
 
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic lq_tx_is_near_head_c, lq_req2_is_near_head_c, sq_high_press_c;
+  /* verilator lint_on UNUSEDSIGNAL */
+  assign lq_tx_is_near_head_c   = rob_head_valid[0] &&
+                                  ((lq_tx_req.id.rob_index - rob_head_index[0]) < CORE_IDX_W'(4));
+  assign lq_req2_is_near_head_c = rob_head_valid[0] &&
+                                  ((lq_req2.id.rob_index - rob_head_index[0]) < CORE_IDX_W'(4));
+  assign sq_high_press_c        = (sq_count >= CORE_SQ_CNT_W'((CORE_SQ_N * 3) / 4));
+
   assign lq_prio_over_sq_c = CORE_LQ_PRIO_ARB && !ztso_en_c && !lq_st_aq_block_c &&
                              !ptw_raw_dmem_want_c &&
                              sq_drain_valid && !sq_drain_urgent_c && !sq_inflight &&
@@ -23429,11 +23574,18 @@ module mosaic_core #(
                                (lq_tx_pbmt_c == 2'd0) &&
                                !st_fifo_ld_overlap_c) ||
                               (CORE_L1D_NB_EN && nb_ld1_elig_c &&
-                               (sq_drain_pa_c[6] == uc_l0_pa2_c[6])));
+                               (sq_drain_pa_c[6] == uc_l0_pa2_c[6]) &&
+                               (!W27_CONFLICT_ST_ARB_EN ||
+                                ((st_fifo_cnt_q < CORE_SQ_CNT_W'(8)) &&
+                                 (!sq_high_press_c || (st_fifo_cnt_q < CORE_SQ_CNT_W'(4)))) ||
+                                lq_req2_is_near_head_c)));
 
-  assign sq_drain_sel_c = sq_drain_valid && !lq_prio_over_sq_c;
+  assign sq_drain_sel_c = sq_drain_valid && !wcb_enq_elig_c && !wcb_st_strict_wait_c && !lq_prio_over_sq_c;
 
-  assign ep_req_valid = sq_drain_sel_c || (lq_tx_valid && !sq_inflight && !uc_l0_fast_fire_c && !nb_ld0_elig_c && !lq_st_aq_block_c);
+  assign ep_req_valid = sq_drain_sel_c ||
+                        (lq_tx_valid && !sq_inflight_eff_c && !uc_l0_fast_fire_c &&
+                         !wcb_fwd0_fire_c && !wcb_ld0_block_c && !wcb_st_strict_wait_c &&
+                         !nb_ld0_elig_c && !lq_st_aq_block_c);
 
   // The AMO overlay (I-039). The operation and operand of the one atomic
   // read-modify-write the load queue is carrying live in mosaic_amo_unit; when
@@ -23481,7 +23633,7 @@ module mosaic_core #(
     end
   end
 
-  assign sq_drain_ready = sq_drain_sel_c && ep_req_ready;
+  assign sq_drain_ready = wcb_enq_fire_c || (sq_drain_sel_c && ep_req_ready);
 
   // --------------------------------------------------------------------------
   // The device serializer (I-038): non-speculative MMIO
@@ -23532,7 +23684,9 @@ module mosaic_core #(
   assign ser_serialize_c = ser_is_device_c || ser_is_amo_c ||
                            ep_req.aq || ep_req.rl || ep_req.size[2] ||
                            (!ep_req.we &&
-                            (!mosaic_cfg_pkg::mosaic_pa_normal(ser_addr_c) || (ep_pbmt_c != 2'b00)));
+                            (!mosaic_cfg_pkg::mosaic_pa_normal(ser_addr_c) ||
+                             (CORE_WCB_ACT_EN && !mosaic_cfg_pkg::mosaic_pa_cacheable(ser_addr_c)) ||
+                             (ep_pbmt_c != 2'b00)));
 
   // The identity of the ROB head, built exactly as every other identity in this
   // file is (one uop per macro, one hart), so the comparison below is a whole
@@ -23577,13 +23731,14 @@ module mosaic_core #(
   // so back-to-back paged uncached MMIO `sw -> lwu` never deadlocks; every
   // other ordinary owner in the memory pool must have drained.
   assign ordinary_pool_drained = !ep_busy && !sq_inflight &&
+      (!CORE_WCB_ACT_EN || (!wcb_busy_c && !wcb_fwd0_valid_q && !wcb_fwd1_valid_q)) &&
       (!CORE_L1D_NB_EN || !nb_ld_any_valid_c) &&
       (lq_inflight_count == ((!lq_bypass_c && (lq_stg_state_q != LS_EMPTY))
                             ? $bits(lq_inflight_count)'(1) : '0));
   assign ep_req_ready = ser_hold_valid_q || ser_dev_out_q ? 1'b0
       : (ser_fp_fs_hold_c ? 1'b0
       : (ser_serialize_c ? (ser_nonspec_c && ordinary_pool_drained)
-                         : (ser_ep_req_ready && (sq_drain_sel_c || !sq_inflight))));
+                         : (ser_ep_req_ready && (sq_drain_sel_c || !sq_inflight_eff_c))));
   // A device offer never passes through combinationally: it is always taken into
   // the hold first, so the access is presented to the endpoint in exactly one
   // cycle-window owned by this register -- the property the RETRY control below
@@ -24054,7 +24209,8 @@ module mosaic_core #(
   assign ptw_raw_dmem_want_c = (ptw_mem_req_raw && ptw_allow_now_c) ||
                                (iptw_mem_req_raw && iptw_allow_now_c);
   assign ptw_st_draining_c   = sq_drain_valid || sq_inflight ||
-                               (st_fifo_cnt_q != {CORE_SQ_CNT_W{1'b0}});
+                               (st_fifo_cnt_q != {CORE_SQ_CNT_W{1'b0}}) ||
+                               (CORE_WCB_ACT_EN && wcb_busy_c);
   assign ptw_dc_hold_c       = ptw_st_draining_c || dcache_flush ||
                                (cache_en_i && dcache_has_dirty_q);
 
@@ -25060,17 +25216,524 @@ module mosaic_core #(
   logic ptw_res_wr_fire_c;
   assign ptw_res_wr_fire_c       = (ptw_sel_c && ptw_mem_req_ready && ptw_mem_we) ||
                                    (iptw_sel_c && iptw_mem_req_ready && iptw_mem_we);
+  // --------------------------------------------------------------------------
+  // Wave 27 Phase 27.2 Track 27.2B (Candidate B): Core-Integrated mosaic_wcb
+  // Coalesces committed normal cacheable 64B-line stores between st_fifo and
+  // L1D Port 0 (CORE_DC_ID_WCB=7), with byte-exact 2-port STLF, strict drain
+  // on AMO/LR/SC/fence/MMIO/PBMT!=0/Ztso/exceptions, and 2-stage WCB-first
+  // external snoop / pod mode-switch coherence.
+  // --------------------------------------------------------------------------
+  generate
+    if (CORE_WCB_ACT_EN) begin : g_core_wcb
+      logic        wcb_st_within_8b_c, wcb_st_ram_ok_c, wcb_st_is_normal_c, wcb_st_is_strict_c;
+      logic [63:0] wcb_enq_data_c;
+      logic [7:0]  wcb_enq_be_c;
+      logic        wcb_ld0_within_8b_c, wcb_ld1_within_8b_c;
+      logic        wcb_ld0_snoop_v_c, wcb_ld1_snoop_v_c;
+      logic [7:0]  wcb_ld0_be_c, wcb_ld1_be_c;
+      logic        wcb_ld0_cross_blk_c, wcb_ld0_strict_c;
+      logic        wcb_ld0_fwd_base_ok_c, wcb_ld1_fwd_base_ok_c;
+      logic [63:0] wcb_fwd0_shift_c, wcb_fwd1_shift_c;
+      logic [63:0] wcb_fwd0_ext_c, wcb_fwd1_ext_c;
+      logic        wcb_has_dirty_c, wcb_drain_hint_c, wcb_drain_urgent_eff_c;
+      logic        wcb_ld_prio_yield_c;
+      logic        raw_ext_snoop_v_c, raw_snoop_all_c;
+      logic [63:0] raw_ext_snoop_pa_c;
+      logic        wcb_ext_snoop_in_v_c, wcb_raw_ext_hit_c, wcb_ext_pend_still_c;
+      logic [63:0] wcb_ext_snoop_in_pa_c;
+      logic        wcb_rel_snoop_all_c, wcb_rel_ext_snoop_c;
+      logic        wcb_admit_hold_q;
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic        wcb_unused_line_v, wcb_unused_line_full, wcb_unused_line_ncio, wcb_unused_line_aqrl;
+      logic [57:0] wcb_unused_line_pa;
+      logic [511:0] wcb_unused_line_data;
+      logic [63:0] wcb_unused_line_be;
+      logic        wcb_unused_beat_last, wcb_unused_beat_full, wcb_unused_beat_ncio, wcb_unused_beat_aqrl;
+      logic [31:0] wcb_unused_coal_ctr, wcb_unused_full_ctr;
+      /* verilator lint_on UNUSEDSIGNAL */
+
+      assign sq_inflight_eff_c = sq_inflight && !wcb_ack_valid_q;
+      assign wcb_has_dirty_c   = !wcb_empty_c || wcb_dc_inflight_q;
+      assign wcb_busy_c        = !wcb_empty_c || wcb_dc_inflight_q || wcb_ack_valid_q ||
+                                 (wcb_pf_inflight_cnt_q != 4'd0);
+
+      assign wcb_st_within_8b_c = ({1'b0, sq_drain_pa_c[2:0]} + (4'd1 << sq_drain_req.size[1:0])) <= 4'd8;
+      assign wcb_st_ram_ok_c    = ((sq_drain_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                                  (((sq_drain_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) +
+                                    (64'd1 << sq_drain_req.size[1:0])) <= mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                                  mosaic_cfg_pkg::mosaic_pa_cacheable(sq_drain_pa_c) &&
+                                  mosaic_cfg_pkg::mosaic_pa_normal(sq_drain_pa_c) &&
+                                  !mosaic_uop_pkg::is_device_addr(sq_drain_pa_c);
+      assign wcb_st_is_normal_c = cache_en_i && !ztso_en_c &&
+                                  !sq_drain_req.size[2] &&
+                                  !sq_drain_req.is_amo && !sq_drain_req.is_lr && !sq_drain_req.is_sc &&
+                                  !sq_drain_aq_c && !sq_drain_rl_c &&
+                                  !sq_drain_req.aq && !sq_drain_req.rl &&
+                                  (st_fifo_pbmt[st_fifo_head_q] == 2'd0) &&
+                                  wcb_st_within_8b_c && wcb_st_ram_ok_c &&
+                                  !ser_hold_valid_q && !ser_dev_out_q &&
+                                  !wcb_ack_valid_q;
+      assign wcb_st_is_strict_c = sq_drain_valid && !wcb_st_is_normal_c;
+      assign wcb_enq_elig_c     = wcb_st_is_normal_c &&
+                                  !wcb_drain_all_c && !wcb_snoop_all_pend_q && !wcb_ext_snoop_pend_q;
+      assign wcb_enq_data_c     = sq_drain_req.store_data << {sq_drain_pa_c[2:0], 3'b000};
+      assign wcb_enq_be_c       = mosaic_uop_pkg::expected_wstrb(sq_drain_req.size, sq_drain_pa_c[2:0]);
+      assign wcb_enq_valid_c    = sq_drain_valid && wcb_enq_elig_c;
+      assign wcb_enq_fire_c     = wcb_enq_valid_c && wcb_enq_ready_c;
+      assign wcb_st_strict_wait_c = sq_drain_valid && !wcb_enq_elig_c && wcb_has_dirty_c;
+
+      // Younger-load snoop & byte-exact STLF (Port 0 = lq_tx, Port 1 = lq_req2)
+      assign wcb_ld0_be_c        = mosaic_uop_pkg::expected_wstrb(lq_tx_req.size, uc_l0_pa_c[2:0]);
+      assign wcb_ld0_within_8b_c = ({1'b0, uc_l0_pa_c[2:0]} + (4'd1 << lq_tx_req.size[1:0])) <= 4'd8;
+      assign wcb_ld0_snoop_v_c   = lq_tx_valid && !lq_tx_req.we && !lq_tx_req.size[2] && wcb_ld0_within_8b_c;
+      assign wcb_ld1_be_c        = mosaic_uop_pkg::expected_wstrb(lq_req2.size, uc_l0_pa2_c[2:0]);
+      assign wcb_ld1_within_8b_c = ({1'b0, uc_l0_pa2_c[2:0]} + (4'd1 << lq_req2.size[1:0])) <= 4'd8;
+      assign wcb_ld1_snoop_v_c   = CORE_DUAL_MEM && lq_req2_valid && !lq_req2.we &&
+                                   !lq_req2.size[2] && wcb_ld1_within_8b_c;
+
+      assign wcb_inflight_ld0_ov_c = wcb_dc_inflight_q && lq_tx_valid && !lq_tx_req.we &&
+                                     (wcb_dc_inflight_pa_q[63:3] == uc_l0_pa_c[63:3]) &&
+                                     ((wcb_dc_inflight_be_q & wcb_ld0_be_c) != 8'h00);
+      assign wcb_inflight_ld1_ov_c = CORE_DUAL_MEM && wcb_dc_inflight_q && lq_req2_valid && !lq_req2.we &&
+                                     (wcb_dc_inflight_pa_q[63:3] == uc_l0_pa2_c[63:3]) &&
+                                     ((wcb_dc_inflight_be_q & wcb_ld1_be_c) != 8'h00);
+
+      assign wcb_ld0_cross_blk_c = lq_tx_valid && !lq_tx_req.we && !lq_tx_req.size[2] &&
+                                   !wcb_ld0_within_8b_c && wcb_has_dirty_c;
+      assign wcb_ld0_strict_c    = lq_tx_valid && !lq_tx_req.we &&
+                                   (amo_active_c ||
+                                    (amo_atomic_valid && mosaic_uop_pkg::uop_id_eq(lq_tx_req.id, amo_atomic_id)) ||
+                                    lq_tx_req.is_amo || lq_tx_req.is_lr || lq_tx_req.is_sc ||
+                                    lq_tx_req.aq || lq_tx_req.rl ||
+                                    (lq_tx_pbmt_c != 2'd0) ||
+                                    mosaic_uop_pkg::is_device_addr(lq_tx_pa_c));
+
+      assign wcb_ld0_fwd_base_ok_c = wcb_ld0_snoop_v_c && wcb_ld0_full_fwd_c && !wcb_inflight_ld0_ov_c &&
+                                     cache_en_i && !ztso_en_c && !lq_st_aq_block_c &&
+                                     !(wcb_st_is_strict_c && wcb_has_dirty_c) &&
+                                     !lq_flush && !lq_hold_pflush_c &&
+                                     !(br_rec_fire_c && CoreRobIsYounger(lq_tx_req.id.rob_index, rob_head_index[0], br_rec_keep_cnt_c)) &&
+                                     !amo_active_c &&
+                                     !(amo_atomic_valid && mosaic_uop_pkg::uop_id_eq(lq_tx_req.id, amo_atomic_id)) &&
+                                     !lq_tx_req.is_amo && !lq_tx_req.is_lr && !lq_tx_req.is_sc &&
+                                     !lq_tx_req.aq && !lq_tx_req.rl &&
+                                     (lq_tx_pbmt_c == 2'd0) &&
+                                     !ser_hold_valid_q && !ser_dev_out_q && !dcache_flush &&
+                                     !(fp_state_dep_mem[lq_tx_req.id.rob_index] && fp_state_off_c) &&
+                                     uc_l0_pmp_allow &&
+                                     !st_fifo_ld_overlap_c &&
+                                     !(sq_inflight_eff_c &&
+                                       (xlate_active_c || csr_v || csr_v_xl ||
+                                        sq_inflight_cmo_q || sq_inflight_cross_q ||
+                                        pa_byte_overlap(sq_inflight_pa_q, sq_inflight_size_q,
+                                                        uc_l0_pa_c, lq_tx_req.size))) &&
+                                     ((uc_l0_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                                     (((uc_l0_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) + uc_l0_size_bytes_c) <= mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                                     mosaic_cfg_pkg::mosaic_pa_cacheable(uc_l0_pa_c) &&
+                                     mosaic_cfg_pkg::mosaic_pa_normal(uc_l0_pa_c) &&
+                                     !mosaic_uop_pkg::is_device_addr(uc_l0_pa_c);
+
+      assign wcb_ld1_fwd_base_ok_c = wcb_ld1_snoop_v_c && wcb_ld1_full_fwd_c && !wcb_inflight_ld1_ov_c &&
+                                     cache_en_i && !ztso_en_c && !lq2_st_aq_block_c &&
+                                     !(wcb_st_is_strict_c && wcb_has_dirty_c) &&
+                                     !lq_flush &&
+                                     !(br_rec_fire_c && CoreRobIsYounger(lq_req2.id.rob_index, rob_head_index[0], br_rec_keep_cnt_c)) &&
+                                     !xlate_active_c && !csr_v && !csr_v_xl &&
+`ifdef MOSAIC_PMP_MUTANT_M_MODE_ENFORCED
+                                     !CORE_HAS_PMP &&
+`else
+                                     !fe_lbuf_pmp_any_en_c &&
+                                     (!CORE_HAS_PMP || (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_M)) &&
+`endif
+                                     !h_guest_mem[lq_req2.id.rob_index] &&
+                                     !amo_active_c &&
+                                     !(amo_atomic_valid && mosaic_uop_pkg::uop_id_eq(lq_req2.id, amo_atomic_id)) &&
+                                     !lq_req2.is_amo && !lq_req2.is_lr && !lq_req2.is_sc &&
+                                     !lq_req2.aq && !lq_req2.rl &&
+                                     !ser_hold_valid_q && !ser_dev_out_q && !dcache_flush &&
+                                     !(fp_state_dep_mem[lq_req2.id.rob_index] && fp_state_off_c) &&
+                                     !st_fifo_ld2_overlap_c &&
+                                     !(sq_inflight_eff_c &&
+                                       (sq_inflight_cmo_q || sq_inflight_cross_q ||
+                                        pa_byte_overlap(sq_inflight_pa_q, sq_inflight_size_q,
+                                                        uc_l0_pa2_c, lq_req2.size))) &&
+                                     ((uc_l0_pa2_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                                     (((uc_l0_pa2_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) + uc_l0_size2_bytes_c) <= mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                                     mosaic_cfg_pkg::mosaic_pa_cacheable(uc_l0_pa2_c) &&
+                                     mosaic_cfg_pkg::mosaic_pa_normal(uc_l0_pa2_c) &&
+                                     !mosaic_uop_pkg::is_device_addr(uc_l0_pa2_c);
+
+      assign wcb_fwd0_fire_c = wcb_ld0_fwd_base_ok_c && (!wcb_fwd0_valid_q || wcb_fwd0_consumed_c);
+      assign wcb_fwd1_fire_c = wcb_ld1_fwd_base_ok_c && (!wcb_fwd1_valid_q || wcb_fwd1_consumed_c);
+
+      assign wcb_ld0_block_c = wcb_ld0_hit_word_c || wcb_inflight_ld0_ov_c ||
+                               wcb_ld0_cross_blk_c || (wcb_has_dirty_c && wcb_ld0_strict_c);
+      assign wcb_ld1_block_c = wcb_ld1_hit_word_c || wcb_inflight_ld1_ov_c;
+
+      // 2-Stage WCB-First External Snoop / Pod Mode-Switch Coherence
+      assign raw_ext_snoop_v_c  = ext_write_valid || w22_dmem_wr_inv_c;
+      assign raw_ext_snoop_pa_c = ext_write_valid ? ext_write_addr : w22_dmem_wr_pa_c;
+      assign raw_snoop_all_c    = loc_snoop_all_i || (ext_write_valid && w22_dmem_wr_inv_c);
+      assign wcb_ext_snoop_in_v_c  = raw_ext_snoop_v_c || wcb_ext_snoop_pend_q;
+      assign wcb_ext_snoop_in_pa_c = wcb_ext_snoop_pend_q ? wcb_ext_snoop_pa_q : raw_ext_snoop_pa_c;
+
+      assign wcb_raw_ext_hit_c = wcb_ext_snoop_hit_c ||
+                                 (wcb_dc_inflight_q && (wcb_dc_inflight_pa_q[63:6] == raw_ext_snoop_pa_c[63:6]));
+      assign wcb_ext_pend_still_c = wcb_ext_snoop_hit_c ||
+                                    (wcb_dc_inflight_q && (wcb_dc_inflight_pa_q[63:6] == wcb_ext_snoop_pa_q[63:6]));
+
+      assign wcb_rel_snoop_all_c  = wcb_snoop_all_pend_q && !wcb_has_dirty_c && !raw_snoop_all_c;
+      assign wcb_rel_ext_snoop_c  = wcb_ext_snoop_pend_q && !wcb_ext_pend_still_c &&
+                                    !raw_snoop_all_c && !wcb_snoop_all_pend_q;
+      assign dc_snoop_all_eff_c   = wcb_rel_snoop_all_c ||
+                                    (raw_snoop_all_c && !wcb_has_dirty_c && !wcb_snoop_all_pend_q && !wcb_ext_snoop_pend_q);
+      assign dc_snoop_valid_eff_c = wcb_rel_ext_snoop_c ||
+                                    (raw_ext_snoop_v_c && !raw_snoop_all_c && !wcb_snoop_all_pend_q &&
+                                     !wcb_ext_snoop_pend_q && !wcb_raw_ext_hit_c);
+      assign dc_snoop_pa_eff_c    = wcb_rel_ext_snoop_c ? wcb_ext_snoop_pa_q : raw_ext_snoop_pa_c;
+      assign o_coh_snoop_busy     = dc_snoop_busy_w || wcb_snoop_all_pend_q || wcb_ext_snoop_pend_q;
+
+      assign wcb_drain_all_c = fence_like_q || sys_priv_wr_q || csr_pmp_or_sec_we_c ||
+                               dcache_flush ||
+                               ptw_raw_dmem_want_c || ztso_en_c ||
+                               wcb_admit_hold_q || !cache_en_i ||
+                               wcb_snoop_all_pend_q || raw_snoop_all_c ||
+                               ser_hold_valid_q || ser_dev_out_q ||
+                               vec_mem_req_valid || amo_atomic_valid ||
+                               wcb_st_is_strict_c ||
+                               wcb_ld0_cross_blk_c || wcb_ld0_strict_c ||
+                               (wcb_ld0_hit_word_c && wcb_ld0_full_fwd_c && !wcb_ld0_fwd_base_ok_c &&
+                                !st_fifo_ld_overlap_c && !sq_inflight_eff_c && !wcb_inflight_ld0_ov_c &&
+                                !lq_flush && !lq_hold_pflush_c) ||
+                               trap_decision;
+      assign wcb_drain_hint_c = (wcb_cnt_c >= 3'd3) || sq_drain_urgent_c;
+
+      mosaic_wcb #(
+          .WCB_ENTRIES   (CORE_WCB_N),
+          .PA_W          (64),
+          .BEAT_DRAIN_EN (1'b1),
+          .LINE_WORDS    (8),
+          .IDLE_THRESH   (8)
+      ) u_core_wcb (
+          .clk                       (clk),
+          .rst                       (rst),
+          .enq_valid_i               (wcb_enq_valid_c),
+          .enq_ready_o               (wcb_enq_ready_c),
+          .enq_pa_i                  (sq_drain_pa_c),
+          .enq_data_i                (wcb_enq_data_c),
+          .enq_be_i                  (wcb_enq_be_c),
+          .enq_is_nc_io_i            (1'b0),
+          .enq_is_aq_rl_i            (1'b0),
+          .enq_ztso_i                (1'b0),
+          .idle_drain_en_i           (1'b1),
+          .drain_hint_i              (wcb_drain_hint_c),
+          .ld_snoop_valid_i          (wcb_ld0_snoop_v_c),
+          .ld_snoop_pa_i             (uc_l0_pa_c),
+          .ld_snoop_be_i             (wcb_ld0_be_c),
+          .ld_snoop_hit_line_o       (wcb_ld0_hit_line_c),
+          .ld_snoop_hit_word_o       (wcb_ld0_hit_word_c),
+          .ld_snoop_full_fwd_o       (wcb_ld0_full_fwd_c),
+          .ld_snoop_fwd_data_o       (wcb_ld0_fwd_data_c),
+          .ld_snoop_partial_hazard_o (wcb_ld0_partial_haz_c),
+          .ext_snoop_valid_i         (wcb_ext_snoop_in_v_c),
+          .ext_snoop_pa_i            (wcb_ext_snoop_in_pa_c),
+          .ext_snoop_hit_o           (wcb_ext_snoop_hit_c),
+          .drain_all_i               (wcb_drain_all_c),
+          .drain_line_valid_o        (wcb_unused_line_v),
+          .drain_line_ready_i        (1'b0),
+          .drain_line_pa_o           (wcb_unused_line_pa),
+          .drain_line_data_o         (wcb_unused_line_data),
+          .drain_line_be_o           (wcb_unused_line_be),
+          .drain_line_full_o         (wcb_unused_line_full),
+          .drain_line_nc_io_o        (wcb_unused_line_ncio),
+          .drain_line_aq_rl_o        (wcb_unused_line_aqrl),
+          .drain_beat_valid_o        (wcb_drain_beat_valid_c),
+          .drain_beat_ready_i        (wcb_drain_beat_ready_c),
+          .drain_beat_pa_o           (wcb_drain_beat_pa_c),
+          .drain_beat_data_o         (wcb_drain_beat_data_c),
+          .drain_beat_be_o           (wcb_drain_beat_be_c),
+          .drain_beat_last_o         (wcb_unused_beat_last),
+          .drain_beat_full_line_o    (wcb_unused_beat_full),
+          .drain_beat_nc_io_o        (wcb_unused_beat_ncio),
+          .drain_beat_aq_rl_o        (wcb_unused_beat_aqrl),
+          .wcb_empty_o               (wcb_empty_c),
+          .wcb_full_o                (wcb_full_c),
+          .wcb_cnt_o                 (wcb_cnt_c),
+          .o_coalesce_ctr            (wcb_unused_coal_ctr),
+          .o_full_line_drain_ctr     (wcb_unused_full_ctr),
+          .drain_beat_sel_i          (2'b11),
+          .ld_snoop2_valid_i         (wcb_ld1_snoop_v_c),
+          .ld_snoop2_pa_i            (uc_l0_pa2_c),
+          .ld_snoop2_be_i            (wcb_ld1_be_c),
+          .ld_snoop2_hit_line_o      (wcb_ld1_hit_line_c),
+          .ld_snoop2_hit_word_o      (wcb_ld1_hit_word_c),
+          .ld_snoop2_full_fwd_o      (wcb_ld1_full_fwd_c),
+          .ld_snoop2_fwd_data_o      (wcb_ld1_fwd_data_c),
+          .ld_snoop2_partial_hazard_o(wcb_ld1_partial_haz_c),
+          .wcb_line_valid_o          (wcb_line_valid_c),
+          .wcb_line_tag_flat_o       (wcb_line_tag_flat_c),
+          .wcb_drain_urgent_o        (wcb_drain_urgent_c)
+      );
+
+      // Demand-load & conflict-aware Port 0 drain arbitration for WCB beats
+      assign wcb_drain_urgent_eff_c = wcb_drain_urgent_c ||
+                                      (wcb_full_c && (!lq_tx_is_near_head_c || (st_fifo_cnt_q >= CORE_SQ_CNT_W'(8)))) ||
+                                      wcb_drain_all_c ||
+                                      wcb_snoop_all_pend_q || wcb_ext_snoop_pend_q ||
+                                      wcb_ext_snoop_hit_c || sq_drain_urgent_c;
+      assign wcb_ld_prio_yield_c    = !wcb_drain_urgent_eff_c &&
+                                      ((nb_ld0_elig_c &&
+                                        ((wcb_drain_beat_pa_c[6] == uc_l0_pa_c[6]) ||
+                                         (nb_ld1_elig_c &&
+                                          (!W27_CONFLICT_ST_ARB_EN || lq_req2_is_near_head_c || (wcb_cnt_c < 3'd3))))) ||
+                                       (!nb_ld0_elig_c && nb_ld1_elig_c &&
+                                        (wcb_drain_beat_pa_c[6] == uc_l0_pa2_c[6]) &&
+                                        (!W27_CONFLICT_ST_ARB_EN || lq_req2_is_near_head_c || (wcb_cnt_c < 3'd3))));
+      assign wcb_dc_want_p0_c       = cache_en_i && wcb_drain_beat_valid_c &&
+                                      !ep_mem_req_valid && !vec_mem_dc_want_p0_c &&
+                                      !dcache_flush && !dcache_inv_valid &&
+                                      (!wcb_dc_inflight_q || wcb_dc_rsp_valid_c) &&
+                                      !wcb_ld_prio_yield_c;
+
+      // Idle-Port-1 store-line prefetch picker for queued WCB lines (store-miss MLP)
+      always_comb begin : comb_wcb_pf_pick
+        wcb_pf_pick_valid_c = 1'b0;
+        wcb_pf_pick_idx_c   = 2'd0;
+        wcb_pf_req_addr_c   = 64'd0;
+        for (int unsigned e = 0; e < CORE_WCB_N; e++) begin
+          logic [57:0] e_tag_v;
+          e_tag_v = wcb_line_tag_flat_c[e * CORE_WCB_TAG_W +: CORE_WCB_TAG_W];
+          if (!wcb_pf_pick_valid_c && wcb_line_valid_c[e] && !wcb_pf_sent_q[e] &&
+              !(wcb_drain_beat_valid_c && (e_tag_v == wcb_drain_beat_pa_c[63:6])) &&
+              !(wcb_dc_inflight_q && (e_tag_v == wcb_dc_inflight_pa_q[63:6]))) begin
+            wcb_pf_pick_valid_c = 1'b1;
+            wcb_pf_pick_idx_c   = 2'(e);
+            wcb_pf_req_addr_c   = {e_tag_v, 6'd0};
+          end
+        end
+      end
+
+      // Lane-0 shift + sign/zero extension for WCB byte-exact STLF responses
+      always_comb begin : comb_wcb_fwd_ext
+        wcb_fwd0_shift_c = wcb_ld0_fwd_data_c >> {uc_l0_pa_c[2:0], 3'b000};
+        wcb_fwd1_shift_c = wcb_ld1_fwd_data_c >> {uc_l0_pa2_c[2:0], 3'b000};
+        case (lq_tx_req.size[1:0])
+          2'd0:    wcb_fwd0_ext_c = lq_tx_req.signed_ ? {{56{wcb_fwd0_shift_c[7]}},  wcb_fwd0_shift_c[7:0]}
+                                                      : {56'd0, wcb_fwd0_shift_c[7:0]};
+          2'd1:    wcb_fwd0_ext_c = lq_tx_req.signed_ ? {{48{wcb_fwd0_shift_c[15]}}, wcb_fwd0_shift_c[15:0]}
+                                                      : {48'd0, wcb_fwd0_shift_c[15:0]};
+          2'd2:    wcb_fwd0_ext_c = lq_tx_req.signed_ ? {{32{wcb_fwd0_shift_c[31]}}, wcb_fwd0_shift_c[31:0]}
+                                                      : {32'd0, wcb_fwd0_shift_c[31:0]};
+          default: wcb_fwd0_ext_c = wcb_fwd0_shift_c;
+        endcase
+        case (lq_req2.size[1:0])
+          2'd0:    wcb_fwd1_ext_c = lq_req2.signed_ ? {{56{wcb_fwd1_shift_c[7]}},  wcb_fwd1_shift_c[7:0]}
+                                                    : {56'd0, wcb_fwd1_shift_c[7:0]};
+          2'd1:    wcb_fwd1_ext_c = lq_req2.signed_ ? {{48{wcb_fwd1_shift_c[15]}}, wcb_fwd1_shift_c[15:0]}
+                                                    : {48'd0, wcb_fwd1_shift_c[15:0]};
+          2'd2:    wcb_fwd1_ext_c = lq_req2.signed_ ? {{32{wcb_fwd1_shift_c[31]}}, wcb_fwd1_shift_c[31:0]}
+                                                    : {32'd0, wcb_fwd1_shift_c[31:0]};
+          default: wcb_fwd1_ext_c = wcb_fwd1_shift_c;
+        endcase
+        wcb_ack_rsp_c    = '0;
+        wcb_ack_rsp_c.id = wcb_ack_id_q;
+      end
+
+      always_ff @(posedge clk) begin : ff_wcb_ctrl
+        if (rst) begin
+          wcb_ack_valid_q       <= 1'b0;
+          wcb_ack_id_q          <= '0;
+          wcb_dc_inflight_q     <= 1'b0;
+          wcb_dc_inflight_pa_q  <= 64'd0;
+          wcb_dc_inflight_be_q  <= 8'h00;
+          wcb_snoop_all_pend_q  <= 1'b0;
+          wcb_ext_snoop_pend_q  <= 1'b0;
+          wcb_ext_snoop_pa_q    <= 64'd0;
+          wcb_pf_sent_q         <= '0;
+          wcb_pf_inflight_cnt_q <= 4'd0;
+          wcb_admit_hold_q      <= 1'b0;
+        end else begin
+          wcb_admit_hold_q <= ext_admit_hold_i;
+          if (wcb_enq_fire_c) begin
+            wcb_ack_valid_q <= 1'b1;
+            wcb_ack_id_q    <= sq_drain_req.id;
+          end else if (wcb_ack_valid_q && sq_rsp_ready) begin
+            wcb_ack_valid_q <= 1'b0;
+          end
+
+          if (wcb_dc_beat_fire_c) begin
+            wcb_dc_inflight_q    <= 1'b1;
+            wcb_dc_inflight_pa_q <= wcb_drain_beat_pa_c;
+            wcb_dc_inflight_be_q <= wcb_drain_beat_be_c;
+          end else if (wcb_dc_rsp_valid_c) begin
+            wcb_dc_inflight_q    <= 1'b0;
+            wcb_dc_inflight_be_q <= 8'h00;
+          end
+
+          // 2-Stage WCB-First Snoop FSM
+          if (raw_snoop_all_c) begin
+            if (wcb_has_dirty_c || wcb_snoop_all_pend_q || wcb_ext_snoop_pend_q) begin
+              wcb_snoop_all_pend_q <= 1'b1;
+              wcb_ext_snoop_pend_q <= 1'b0;
+            end
+          end else if (wcb_rel_snoop_all_c) begin
+            wcb_snoop_all_pend_q <= 1'b0;
+          end else if (raw_ext_snoop_v_c && !wcb_snoop_all_pend_q) begin
+            if (wcb_ext_snoop_pend_q && (wcb_ext_snoop_pa_q[63:6] != raw_ext_snoop_pa_c[63:6])) begin
+              wcb_snoop_all_pend_q <= 1'b1;
+              wcb_ext_snoop_pend_q <= 1'b0;
+            end else if (!wcb_ext_snoop_pend_q && wcb_raw_ext_hit_c) begin
+              wcb_ext_snoop_pend_q <= 1'b1;
+              wcb_ext_snoop_pa_q   <= raw_ext_snoop_pa_c;
+            end else if (wcb_rel_ext_snoop_c) begin
+              wcb_ext_snoop_pend_q <= 1'b0;
+            end
+          end else if (wcb_rel_ext_snoop_c) begin
+            wcb_ext_snoop_pend_q <= 1'b0;
+          end
+
+          // WCB store-line prefetch tracking
+          for (int unsigned e = 0; e < CORE_WCB_N; e++) begin
+            if (!wcb_line_valid_c[e]) begin
+              wcb_pf_sent_q[e] <= 1'b0;
+            end else if ((wcb_pf_want_p1_c && dc_cpu_req2_ready && (wcb_pf_pick_idx_c == 2'(e))) ||
+                         (wcb_dc_beat_fire_c &&
+                          (wcb_line_tag_flat_c[e * CORE_WCB_TAG_W +: CORE_WCB_TAG_W] == wcb_drain_beat_pa_c[63:6]))) begin
+              wcb_pf_sent_q[e] <= 1'b1;
+            end
+          end
+          begin
+            logic [3:0] pf_inc_v, pf_dec_v;
+            pf_inc_v = 4'(wcb_pf_want_p1_c && dc_cpu_req2_ready);
+            pf_dec_v = (wcb_pf_inflight_cnt_q != 4'd0)
+                     ? (4'(dc_cpu_rsp_is_pf_c) + 4'(dc_cpu_rsp2_is_pf_c))
+                     : 4'd0;
+            if ((wcb_pf_inflight_cnt_q + pf_inc_v) >= pf_dec_v) begin
+              wcb_pf_inflight_cnt_q <= wcb_pf_inflight_cnt_q + pf_inc_v - pf_dec_v;
+            end else begin
+              wcb_pf_inflight_cnt_q <= 4'd0;
+            end
+          end
+        end
+      end
+
+      always_ff @(posedge clk) begin : ff_wcb_fwd0
+        if (rst || lq_flush) begin
+          wcb_fwd0_valid_q <= 1'b0;
+          wcb_fwd0_rsp_q   <= '0;
+        end else begin
+          if (wcb_fwd0_valid_q &&
+              (wcb_fwd0_consumed_c ||
+               (br_rec_fire_c && CoreRobIsYounger(wcb_fwd0_rsp_q.id.rob_index, rob_head_index[0], br_rec_keep_cnt_c)))) begin
+            wcb_fwd0_valid_q <= 1'b0;
+          end
+          if (wcb_fwd0_fire_c) begin
+            wcb_fwd0_valid_q     <= 1'b1;
+            wcb_fwd0_rsp_q.id    <= lq_tx_req.id;
+            wcb_fwd0_rsp_q.fault <= 1'b0;
+            wcb_fwd0_rsp_q.cause <= 64'd0;
+            wcb_fwd0_rsp_q.tval  <= 64'd0;
+            wcb_fwd0_rsp_q.data  <= wcb_fwd0_ext_c;
+          end
+        end
+      end
+
+      always_ff @(posedge clk) begin : ff_wcb_fwd1
+        if (rst || lq_flush) begin
+          wcb_fwd1_valid_q <= 1'b0;
+          wcb_fwd1_rsp_q   <= '0;
+        end else begin
+          if (wcb_fwd1_valid_q &&
+              (wcb_fwd1_consumed_c ||
+               (br_rec_fire_c && CoreRobIsYounger(wcb_fwd1_rsp_q.id.rob_index, rob_head_index[0], br_rec_keep_cnt_c)))) begin
+            wcb_fwd1_valid_q <= 1'b0;
+          end
+          if (wcb_fwd1_fire_c) begin
+            wcb_fwd1_valid_q     <= 1'b1;
+            wcb_fwd1_rsp_q.id    <= lq_req2.id;
+            wcb_fwd1_rsp_q.fault <= 1'b0;
+            wcb_fwd1_rsp_q.cause <= 64'd0;
+            wcb_fwd1_rsp_q.tval  <= 64'd0;
+            wcb_fwd1_rsp_q.data  <= wcb_fwd1_ext_c;
+          end
+        end
+      end
+    end else begin : g_no_core_wcb
+      assign sq_inflight_eff_c      = sq_inflight;
+      assign wcb_empty_c            = 1'b1;
+      assign wcb_full_c             = 1'b0;
+      assign wcb_drain_urgent_c     = 1'b0;
+      assign wcb_cnt_c              = 3'd0;
+      assign wcb_line_valid_c       = '0;
+      assign wcb_line_tag_flat_c    = '0;
+      assign wcb_enq_elig_c         = 1'b0;
+      assign wcb_enq_valid_c        = 1'b0;
+      assign wcb_enq_ready_c        = 1'b0;
+      assign wcb_enq_fire_c         = 1'b0;
+      assign wcb_ack_valid_q        = 1'b0;
+      assign wcb_ack_id_q           = '0;
+      assign wcb_ack_rsp_c          = '0;
+      assign wcb_drain_beat_valid_c = 1'b0;
+      assign wcb_drain_beat_pa_c    = 64'd0;
+      assign wcb_drain_beat_data_c  = 64'd0;
+      assign wcb_drain_beat_be_c    = 8'h00;
+      assign wcb_dc_want_p0_c       = 1'b0;
+      assign wcb_dc_inflight_q      = 1'b0;
+      assign wcb_dc_inflight_pa_q   = 64'd0;
+      assign wcb_dc_inflight_be_q   = 8'h00;
+      assign wcb_ld0_hit_line_c     = 1'b0;
+      assign wcb_ld0_hit_word_c     = 1'b0;
+      assign wcb_ld0_full_fwd_c     = 1'b0;
+      assign wcb_ld0_partial_haz_c  = 1'b0;
+      assign wcb_ld0_fwd_data_c     = 64'd0;
+      assign wcb_ld1_hit_line_c     = 1'b0;
+      assign wcb_ld1_hit_word_c     = 1'b0;
+      assign wcb_ld1_full_fwd_c     = 1'b0;
+      assign wcb_ld1_partial_haz_c  = 1'b0;
+      assign wcb_ld1_fwd_data_c     = 64'd0;
+      assign wcb_inflight_ld0_ov_c  = 1'b0;
+      assign wcb_inflight_ld1_ov_c  = 1'b0;
+      assign wcb_ld0_block_c        = 1'b0;
+      assign wcb_ld1_block_c        = 1'b0;
+      assign wcb_fwd0_fire_c        = 1'b0;
+      assign wcb_fwd1_fire_c        = 1'b0;
+      assign wcb_fwd0_valid_q       = 1'b0;
+      assign wcb_fwd1_valid_q       = 1'b0;
+      assign wcb_fwd0_rsp_q         = '0;
+      assign wcb_fwd1_rsp_q         = '0;
+      assign wcb_snoop_all_pend_q   = 1'b0;
+      assign wcb_ext_snoop_pend_q   = 1'b0;
+      assign wcb_ext_snoop_pa_q     = 64'd0;
+      assign wcb_ext_snoop_hit_c    = 1'b0;
+      assign wcb_drain_all_c        = 1'b0;
+      assign wcb_st_strict_wait_c   = 1'b0;
+      assign wcb_busy_c             = 1'b0;
+      assign wcb_pf_req_addr_c      = 64'd0;
+      assign wcb_pf_inflight_cnt_q  = 4'd0;
+      assign wcb_pf_sent_q          = '0;
+      assign wcb_pf_pick_idx_c      = 2'd0;
+      assign wcb_pf_pick_valid_c    = 1'b0;
+      assign dc_snoop_valid_eff_c   = ext_write_valid || w22_dmem_wr_inv_c;
+      assign dc_snoop_pa_eff_c      = ext_write_valid ? ext_write_addr : w22_dmem_wr_pa_c;
+      assign dc_snoop_all_eff_c     = loc_snoop_all_i || (ext_write_valid && w22_dmem_wr_inv_c);
+      assign o_coh_snoop_busy       = dc_snoop_busy_w;
+    end
+  endgenerate
+
   assign res_own_write_valid     = (cas_mem_req_valid && cas_mem_req.we) ||
-                                   lsu_pool_res_own_wr_valid || ptw_res_wr_fire_c;
+                                   lsu_pool_res_own_wr_valid || ptw_res_wr_fire_c || wcb_enq_fire_c;
   assign res_own_write_addr      = ptw_res_wr_fire_c
                                    ? ((ptw_sel_c && ptw_mem_req_ready && ptw_mem_we) ? ptw_mem_addr : iptw_mem_addr)
                                    : ((cas_mem_req_valid && cas_mem_req.we)
-                                      ? cas_mem_req.addr : lsu_pool_res_own_wr_addr);
+                                      ? cas_mem_req.addr
+                                      : (wcb_enq_fire_c ? sq_drain_pa_c : lsu_pool_res_own_wr_addr));
   assign res_own_write_bytes     = ptw_res_wr_fire_c
                                    ? 4'd8
                                    : ((cas_mem_req_valid && cas_mem_req.we)
                                       ? 4'(mosaic_uop_pkg::size_bytes(cas_mem_req.size))
-                                      : lsu_pool_res_own_wr_bytes);
+                                      : (wcb_enq_fire_c
+                                         ? 4'(mosaic_uop_pkg::size_bytes(sq_drain_req.size))
+                                         : lsu_pool_res_own_wr_bytes));
 
   // Diagnostic-only reservation-set observation counters this path does not
   // read. Named exact-width wires (not empty pins) keep the build free of
@@ -25109,43 +25772,66 @@ module mosaic_core #(
   // When CORE_L1D_NB_EN==0, nb_rsp0_live_c/nb_rsp1_live_c are 0 and this reduces
   // bit-identically to the legacy mux.
   logic ep_rsp_load_c, uc_l0_rsp_live_c, uc_l0_rsp2_live_c;
+  logic wcb_fwd0_live_c, wcb_fwd1_live_c;
+  logic slot0_is_wcb0_c, slot0_is_wcb1_c, slot1_is_wcb1_c, slot1_is_wcb0_c;
   mosaic_uop_pkg::lsu_rsp_t lq_rsp0_mux_c, lq_rsp1_mux_c;
   assign ep_rsp_load_c    = ep_rsp_valid && !ep_owner_q;
   assign uc_l0_rsp_live_c = uc_l0_rsp_valid_q && !lq_flush;
   assign uc_l0_rsp2_live_c= CORE_DUAL_MEM && uc_l0_rsp2_valid_q && !lq_flush;
+  assign wcb_fwd0_live_c  = CORE_WCB_ACT_EN && wcb_fwd0_valid_q && !lq_flush;
+  assign wcb_fwd1_live_c  = CORE_WCB_ACT_EN && CORE_DUAL_MEM && wcb_fwd1_valid_q && !lq_flush;
 
   assign slot0_is_xl_c    = lq_xl_fault_valid;
   assign slot0_is_ep_c    = !slot0_is_xl_c && ep_rsp_load_c;
   assign slot0_is_nb0_c   = CORE_L1D_NB_EN && !slot0_is_xl_c && !slot0_is_ep_c && nb_rsp0_live_c;
   assign slot0_is_l0_c    = !slot0_is_xl_c && !slot0_is_ep_c && !slot0_is_nb0_c && uc_l0_rsp_live_c;
+  assign slot0_is_wcb0_c  = CORE_WCB_ACT_EN && !slot0_is_xl_c && !slot0_is_ep_c &&
+                            !slot0_is_nb0_c && !slot0_is_l0_c && wcb_fwd0_live_c;
   assign slot0_is_nb1_c   = CORE_L1D_NB_EN && !slot0_is_xl_c && !slot0_is_ep_c &&
-                            !slot0_is_nb0_c && !slot0_is_l0_c && nb_rsp1_live_c;
+                            !slot0_is_nb0_c && !slot0_is_l0_c && !slot0_is_wcb0_c && nb_rsp1_live_c;
+  assign slot0_is_wcb1_c  = CORE_WCB_ACT_EN && !slot0_is_xl_c && !slot0_is_ep_c &&
+                            !slot0_is_nb0_c && !slot0_is_l0_c && !slot0_is_wcb0_c &&
+                            !slot0_is_nb1_c && wcb_fwd1_live_c;
 
   assign slot1_is_nb1_c   = CORE_DUAL_MEM && CORE_L1D_NB_EN && !slot0_is_nb1_c && nb_rsp1_live_c;
   assign slot1_is_l02_c   = CORE_DUAL_MEM && !slot1_is_nb1_c && uc_l0_rsp2_live_c;
+  assign slot1_is_wcb1_c  = CORE_DUAL_MEM && CORE_WCB_ACT_EN && !slot1_is_nb1_c &&
+                            !slot1_is_l02_c && !slot0_is_wcb1_c && wcb_fwd1_live_c;
   assign slot1_is_nb0_c   = CORE_DUAL_MEM && CORE_L1D_NB_EN && !slot1_is_nb1_c && !slot1_is_l02_c &&
-                            !slot0_is_nb0_c && nb_rsp0_live_c;
+                            !slot1_is_wcb1_c && !slot0_is_nb0_c && nb_rsp0_live_c;
   assign slot1_is_l0_c    = CORE_DUAL_MEM && CORE_L1D_NB_EN && !slot1_is_nb1_c && !slot1_is_l02_c &&
-                            !slot1_is_nb0_c && !slot0_is_l0_c && uc_l0_rsp_live_c;
+                            !slot1_is_wcb1_c && !slot1_is_nb0_c && !slot0_is_l0_c && uc_l0_rsp_live_c;
+  assign slot1_is_wcb0_c  = CORE_DUAL_MEM && CORE_WCB_ACT_EN && !slot1_is_nb1_c && !slot1_is_l02_c &&
+                            !slot1_is_wcb1_c && !slot1_is_nb0_c && !slot1_is_l0_c &&
+                            !slot0_is_wcb0_c && wcb_fwd0_live_c;
 
   assign lq_rsp_valid     = slot0_is_xl_c || slot0_is_ep_c || slot0_is_nb0_c ||
-                            slot0_is_l0_c || slot0_is_nb1_c;
-  assign lq_rsp2_valid    = slot1_is_nb1_c || slot1_is_l02_c || slot1_is_nb0_c || slot1_is_l0_c;
-  assign lq_rsp0_mux_c    = slot0_is_xl_c  ? lq_xl_fault_rsp
-                          : slot0_is_ep_c  ? ep_rsp
-                          : slot0_is_nb0_c ? nb_rsp0_c
-                          : slot0_is_l0_c  ? uc_l0_rsp_eff_c
-                                           : nb_rsp1_c;
-  assign lq_rsp1_mux_c    = slot1_is_nb1_c ? nb_rsp1_c
-                          : slot1_is_l02_c ? uc_l0_rsp2_eff_c
-                          : slot1_is_nb0_c ? nb_rsp0_c
-                                           : uc_l0_rsp_eff_c;
-  assign sq_rsp_valid     = ep_rsp_valid &&  ep_owner_q;
-  assign ep_rsp_ready     = ep_owner_q ? sq_rsp_ready
+                            slot0_is_l0_c || slot0_is_wcb0_c || slot0_is_nb1_c || slot0_is_wcb1_c;
+  assign lq_rsp2_valid    = slot1_is_nb1_c || slot1_is_l02_c || slot1_is_wcb1_c ||
+                            slot1_is_nb0_c || slot1_is_l0_c || slot1_is_wcb0_c;
+  assign lq_rsp0_mux_c    = slot0_is_xl_c   ? lq_xl_fault_rsp
+                          : slot0_is_ep_c   ? ep_rsp
+                          : slot0_is_nb0_c  ? nb_rsp0_c
+                          : slot0_is_l0_c   ? uc_l0_rsp_eff_c
+                          : slot0_is_wcb0_c ? wcb_fwd0_rsp_q
+                          : slot0_is_nb1_c  ? nb_rsp1_c
+                                            : wcb_fwd1_rsp_q;
+  assign lq_rsp1_mux_c    = slot1_is_nb1_c  ? nb_rsp1_c
+                          : slot1_is_l02_c  ? uc_l0_rsp2_eff_c
+                          : slot1_is_wcb1_c ? wcb_fwd1_rsp_q
+                          : slot1_is_nb0_c  ? nb_rsp0_c
+                          : slot1_is_l0_c   ? uc_l0_rsp_eff_c
+                                            : wcb_fwd0_rsp_q;
+  assign sq_rsp_valid     = (ep_rsp_valid && ep_owner_q) || (CORE_WCB_ACT_EN && wcb_ack_valid_q);
+  assign ep_rsp_ready     = ep_owner_q ? (sq_rsp_ready && !(CORE_WCB_ACT_EN && wcb_ack_valid_q))
                                        : (lq_rsp_ready && !lq_xl_fault_valid);
   assign uc_l0_rsp_consumed_c  = (slot0_is_l0_c && lq_rsp_ready) ||
                                  (slot1_is_l0_c && lq_rsp2_ready);
   assign uc_l0_rsp2_consumed_c = slot1_is_l02_c && lq_rsp2_ready;
+  assign wcb_fwd0_consumed_c   = (slot0_is_wcb0_c && lq_rsp_ready) ||
+                                 (slot1_is_wcb0_c && lq_rsp2_ready);
+  assign wcb_fwd1_consumed_c   = (slot1_is_wcb1_c && lq_rsp2_ready) ||
+                                 (slot0_is_wcb1_c && lq_rsp_ready);
 
   // Diagnostic-only load-queue observation outputs this path does not read:
   // the per-byte forwarding mask, the occupancy bitmap, the counter surface and
@@ -25203,7 +25889,7 @@ module mosaic_core #(
       .spec_en_i            (mdp_spec_en_c),
       .sq_entry_pay_i       (sq_entry_pay),
       .sq_count_i           (sq_count),
-      .sq_inflight_i        (sq_inflight),
+      .sq_inflight_i        (sq_inflight_eff_c),
       .sq_inflight_pa_i     (sq_inflight_pa_q),
       .sq_inflight_size_i   (sq_inflight_size_q),
       .sq_inflight_exact_en_i(CORE_L0_EXACT_SQ),
@@ -25841,7 +26527,7 @@ module mosaic_core #(
       .drain_req_o          (sq_drain_req),
       .drain_rsp_valid_i    (sq_rsp_valid),
       .drain_rsp_ready_o    (sq_rsp_ready),
-      .drain_rsp_i          (ep_rsp),
+      .drain_rsp_i          ((CORE_WCB_ACT_EN && wcb_ack_valid_q) ? wcb_ack_rsp_c : ep_rsp),
       .fwd_query_addr_i     (lq_query_addr),
       .fwd_query_size_i     (lq_query_size),
       .fwd_valid_o          (lq_query_valid),
@@ -27174,7 +27860,7 @@ module mosaic_core #(
       default: uc_l0_nat_aligned2_c = (uc_l0_pa2_c[2:0] == 3'b000);
     endcase
   end
-  assign lq_req2_ready = uc_l0_fast2_fire_c || nb_ld1_accept_c;
+  assign lq_req2_ready = uc_l0_fast2_fire_c || wcb_fwd1_fire_c || nb_ld1_accept_c;
 
   // Architectural coherent write broadcast registers (always active even when
   // GENERATE_UNCONV == 0 so multi-core/Pod coherence snoops stay live).
@@ -27193,20 +27879,23 @@ module mosaic_core #(
       // Wave 24 P2-4: Include w22_dmem_wr_fire_c (Svadu PTE A/D & Zicfiss shadow-stack
       // direct dmem writes) in architectural coherent write broadcast so peer cores
       // and cluster dirty trackers observe them without stale L1D/L0 lines.
-      logic sc_coh_v, vc_coh_v, w22_coh_v;
+      logic sc_coh_v, vc_coh_v, w22_coh_v, wcb_coh_v;
       sc_coh_v  = ep_mem_req_valid && ep_mem_req_ready &&
                   (ep_mem_req.we || ep_mem_req.amo || ep_mem_req.size[2]);
       vc_coh_v  = vec_mem_req_valid && vec_mem_req_ready && vec_mem_req_we;
       w22_coh_v = w22_dmem_wr_fire_c;
-      coh_wr_valid_q <= sc_coh_v || vc_coh_v || w22_coh_v;
+      wcb_coh_v = wcb_dc_beat_fire_c;
+      coh_wr_valid_q <= sc_coh_v || vc_coh_v || w22_coh_v || wcb_coh_v;
       coh_wr_addr_q  <= sc_coh_v  ? ep_mem_req.addr
-                      : (vc_coh_v ? vec_mem_req_addr : w22_dmem_wr_pa_next_c);
+                      : (vc_coh_v ? vec_mem_req_addr
+                      : (wcb_coh_v ? wcb_drain_beat_pa_c : w22_dmem_wr_pa_next_c));
       coh_wr_bytes_q <= sc_coh_v
                       ? (ep_mem_req.size[2] ? 4'd8 : 4'(1 << ep_mem_req.size[1:0]))
                       : 4'd8;
       coh_wr_all_q   <= (sc_coh_v && vc_coh_v && (ep_mem_req.addr[63:6] != vec_mem_req_addr[63:6])) ||
                         (sc_coh_v && w22_coh_v && (ep_mem_req.addr[63:6] != w22_dmem_wr_pa_next_c[63:6])) ||
                         (vc_coh_v && w22_coh_v && (vec_mem_req_addr[63:6] != w22_dmem_wr_pa_next_c[63:6])) ||
+                        (wcb_coh_v && w22_coh_v && (wcb_drain_beat_pa_c[63:6] != w22_dmem_wr_pa_next_c[63:6])) ||
                         (sc_coh_v && !ep_mem_req.size[2] &&
                          (({1'b0, ep_mem_req.addr[5:0]} + (7'd1 << ep_mem_req.size[1:0])) > 7'd64)) ||
                         (vc_coh_v && (vec_mem_req_addr[5:0] > 6'd56)) ||
@@ -28609,11 +29298,12 @@ module mosaic_core #(
   assign uc_l0_fast2_cand_c = CORE_DUAL_MEM && uc_b2_en_c && !ztso_en_c && !lq2_st_aq_block_c &&
                               (!uc_l0_rsp2_valid_q || uc_l0_rsp2_consumed_c) &&
                               lq_req2_valid &&
+                              !wcb_ld1_block_c && !wcb_st_strict_wait_c &&
                               !xlate_active_c && !csr_v && !csr_v_xl &&
                               !fe_lbuf_pmp_any_en_c &&
                               !h_guest_mem[lq_req2.id.rob_index] &&
                               !(uc_b3_en_c && uc_sh_probe_valid_w) &&
-                              !(sq_inflight &&
+                              !(sq_inflight_eff_c &&
                                 (sq_inflight_cmo_q || sq_inflight_cross_q ||
                                  (CORE_L0_EXACT_SQ
                                   ? pa_byte_overlap(sq_inflight_pa_q, sq_inflight_size_q, uc_l0_pa2_c, lq_req2.size)
@@ -28639,8 +29329,9 @@ module mosaic_core #(
   assign uc_l0_fast_cand_c = uc_b2_en_c && !ztso_en_c && !lq_st_aq_block_c &&
                              (!uc_l0_rsp_valid_q || uc_l0_rsp_consumed_c) &&
                              lq_tx_valid &&
+                             !wcb_ld0_block_c && !wcb_st_strict_wait_c &&
                              !(uc_b3_en_c && uc_sh_probe_valid_w) &&
-                             !(sq_inflight &&
+                             !(sq_inflight_eff_c &&
                                (xlate_active_c || csr_v || csr_v_xl ||
                                 sq_inflight_cmo_q || sq_inflight_cross_q ||
                                 (CORE_L0_EXACT_SQ
@@ -30120,11 +30811,11 @@ module mosaic_core #(
   logic [CORE_CACHE_LINE_BYTES*8-1:0] dc_fill_sel_line_c;
   assign dc_fill_p0_ok_c = dc_cpu_rsp_valid && dc_cpu_rsp_line_valid && !dc_cpu_rsp.fault &&
                            (CORE_L1D_NB_EN ? (!dc_cpu_rsp_is_imc_c && !dc_cpu_rsp_is_vec_c &&
-                                              !dc_cpu_rsp_is_pf_c && !dc_cpu_rsp_nb_killed_c)
+                                              !dc_cpu_rsp_is_pf_c && !dc_cpu_rsp_is_wcb_c && !dc_cpu_rsp_nb_killed_c)
                                            : !uc_dc_imc_inflight_q);
   assign dc_fill_p1_ok_c = CORE_L1D_NB_EN && dc_cpu_rsp2_valid && dc_cpu_rsp2_line_valid &&
                            !dc_cpu_rsp2.fault && !dc_cpu_rsp2_is_imc_c && !dc_cpu_rsp2_is_vec_c &&
-                           !dc_cpu_rsp2_is_pf_c && !dc_cpu_rsp2_nb_killed_c;
+                           !dc_cpu_rsp2_is_pf_c && !dc_cpu_rsp2_is_wcb_c && !dc_cpu_rsp2_nb_killed_c;
   assign dc_fill_sel_pa_c   = (CORE_L0_WAVE11B || dc_fill_p0_ok_c) ? dc_cpu_rsp_line_pa : dc_cpu_rsp2_line_pa;
   assign dc_fill_sel_line_c = (CORE_L0_WAVE11B || dc_fill_p0_ok_c) ? dc_cpu_rsp_line    : dc_cpu_rsp2_line;
 
@@ -30135,10 +30826,21 @@ module mosaic_core #(
     sf_idx_v = {ST_FIFO_PTR_W{1'b0}};
     if (CORE_L1D_NB_EN) begin
       if ((xlate_active_c || csr_v || csr_v_xl) &&
-          (sq_inflight || sq_drain_valid || (st_fifo_cnt_q != {CORE_SQ_CNT_W{1'b0}}))) begin
+          (sq_inflight || sq_drain_valid || (st_fifo_cnt_q != {CORE_SQ_CNT_W{1'b0}}) ||
+           (CORE_WCB_ACT_EN && (!wcb_empty_c || wcb_dc_inflight_q)))) begin
         uc_l0_dc_fill_st_conflict_c  = 1'b1;
         uc_l0_dc_fill1_st_conflict_c = 1'b1;
       end else begin
+        if (CORE_WCB_ACT_EN &&
+            wcb_line_conflicts(dc_fill_sel_pa_c[63:6], wcb_line_valid_c,
+                               wcb_line_tag_flat_c, wcb_dc_inflight_q, wcb_dc_inflight_pa_q[63:6])) begin
+          uc_l0_dc_fill_st_conflict_c = 1'b1;
+        end
+        if (CORE_WCB_ACT_EN &&
+            wcb_line_conflicts(dc_cpu_rsp2_line_pa[63:6], wcb_line_valid_c,
+                               wcb_line_tag_flat_c, wcb_dc_inflight_q, wcb_dc_inflight_pa_q[63:6])) begin
+          uc_l0_dc_fill1_st_conflict_c = 1'b1;
+        end
         if (sq_inflight &&
             (sq_inflight_cmo_q || sq_inflight_cross_q ||
              (sq_inflight_pa_q[63:6] == dc_fill_sel_pa_c[63:6]))) begin
@@ -30217,9 +30919,15 @@ module mosaic_core #(
     sf_idx_v = {ST_FIFO_PTR_W{1'b0}};
     if (CORE_QMAP_EN) begin
       if ((xlate_active_c || csr_v || csr_v_xl) &&
-          (sq_inflight || sq_drain_valid || (st_fifo_cnt_q != {CORE_SQ_CNT_W{1'b0}}))) begin
+          (sq_inflight || sq_drain_valid || (st_fifo_cnt_q != {CORE_SQ_CNT_W{1'b0}}) ||
+           (CORE_WCB_ACT_EN && (!wcb_empty_c || wcb_dc_inflight_q)))) begin
         uc_l0_imc_fill_st_conflict_c = 1'b1;
       end else begin
+        if (CORE_WCB_ACT_EN &&
+            wcb_line_conflicts(uc_imc_bus_done_paline_q, wcb_line_valid_c,
+                               wcb_line_tag_flat_c, wcb_dc_inflight_q, wcb_dc_inflight_pa_q[63:6])) begin
+          uc_l0_imc_fill_st_conflict_c = 1'b1;
+        end
         if (sq_inflight &&
             (sq_inflight_cmo_q || sq_inflight_cross_q ||
              (sq_inflight_pa_q[63:6] == uc_imc_bus_done_paline_q))) begin
@@ -31451,11 +32159,12 @@ module mosaic_core #(
         assign l0_fast2_cand_c = CORE_DUAL_MEM && l0_en_c && !ztso_en_c && !lq2_st_aq_block_c &&
                                  (!uc_l0_rsp2_valid_q || uc_l0_rsp2_consumed_c) &&
                                  lq_req2_valid && !dcache_flush &&
+                                 !wcb_ld1_block_c && !wcb_st_strict_wait_c &&
                                  !xlate_active_c && !csr_v && !csr_v_xl &&
                                  !fe_lbuf_pmp_any_en_c &&
                                  (!CORE_HAS_PMP || (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_M)) &&
                                  !h_guest_mem[lq_req2.id.rob_index] &&
-                                 !(sq_inflight &&
+                                 !(sq_inflight_eff_c &&
                                    (sq_inflight_cmo_q || sq_inflight_cross_q ||
                                     (CORE_L0_EXACT_SQ
                                      ? pa_byte_overlap(sq_inflight_pa_q, sq_inflight_size_q, uc_l0_pa2_c, lq_req2.size)
@@ -31483,7 +32192,8 @@ module mosaic_core #(
         assign l0_fast_cand_c = l0_en_c && !ztso_en_c && !lq_st_aq_block_c &&
                                 (!uc_l0_rsp_valid_q || uc_l0_rsp_consumed_c) &&
                                 lq_tx_valid && !dcache_flush &&
-                                !(sq_inflight &&
+                                !wcb_ld0_block_c && !wcb_st_strict_wait_c &&
+                                !(sq_inflight_eff_c &&
                                   (xlate_active_c || csr_v || csr_v_xl ||
                                    sq_inflight_cmo_q || sq_inflight_cross_q ||
                                    (CORE_L0_EXACT_SQ
@@ -31654,10 +32364,10 @@ module mosaic_core #(
         logic [CORE_CACHE_LINE_BYTES*8-1:0] l0_dc_sel_line_c;
         assign l0_dc_p0_ok_c = dc_cpu_rsp_valid && dc_cpu_rsp_line_valid && !dc_cpu_rsp.fault &&
                                (!CORE_L1D_NB_EN || (!dc_cpu_rsp_is_imc_c && !dc_cpu_rsp_is_vec_c &&
-                                                    !dc_cpu_rsp_is_pf_c && !dc_cpu_rsp_nb_killed_c));
+                                                    !dc_cpu_rsp_is_pf_c && !dc_cpu_rsp_is_wcb_c && !dc_cpu_rsp_nb_killed_c));
         assign l0_dc_p1_ok_c = CORE_L1D_NB_EN && dc_cpu_rsp2_valid && dc_cpu_rsp2_line_valid &&
                                !dc_cpu_rsp2.fault && !dc_cpu_rsp2_is_imc_c && !dc_cpu_rsp2_is_vec_c &&
-                               !dc_cpu_rsp2_is_pf_c && !dc_cpu_rsp2_nb_killed_c;
+                               !dc_cpu_rsp2_is_pf_c && !dc_cpu_rsp2_is_wcb_c && !dc_cpu_rsp2_nb_killed_c;
         assign l0_dc_sel_pa_c   = (CORE_L0_WAVE11B || l0_dc_p0_ok_c) ? dc_cpu_rsp_line_pa : dc_cpu_rsp2_line_pa;
         assign l0_dc_sel_line_c = (CORE_L0_WAVE11B || l0_dc_p0_ok_c) ? dc_cpu_rsp_line    : dc_cpu_rsp2_line;
 
@@ -31668,10 +32378,21 @@ module mosaic_core #(
           sf_idx_v              = {ST_FIFO_PTR_W{1'b0}};
           if (CORE_L1D_NB_EN) begin
             if ((xlate_active_c || csr_v || csr_v_xl) &&
-                (sq_inflight || sq_drain_valid || (st_fifo_cnt_q != {CORE_SQ_CNT_W{1'b0}}))) begin
+                (sq_inflight || sq_drain_valid || (st_fifo_cnt_q != {CORE_SQ_CNT_W{1'b0}}) ||
+                 (CORE_WCB_ACT_EN && (!wcb_empty_c || wcb_dc_inflight_q)))) begin
               l0_dc_fill_st_conf_c  = 1'b1;
               l0_dc_fill1_st_conf_c = 1'b1;
             end else begin
+              if (CORE_WCB_ACT_EN &&
+                  wcb_line_conflicts(l0_dc_sel_pa_c[63:6], wcb_line_valid_c,
+                                     wcb_line_tag_flat_c, wcb_dc_inflight_q, wcb_dc_inflight_pa_q[63:6])) begin
+                l0_dc_fill_st_conf_c = 1'b1;
+              end
+              if (CORE_WCB_ACT_EN &&
+                  wcb_line_conflicts(dc_cpu_rsp2_line_pa[63:6], wcb_line_valid_c,
+                                     wcb_line_tag_flat_c, wcb_dc_inflight_q, wcb_dc_inflight_pa_q[63:6])) begin
+                l0_dc_fill1_st_conf_c = 1'b1;
+              end
               if (sq_inflight &&
                   (sq_inflight_cmo_q || sq_inflight_cross_q ||
                    (sq_inflight_pa_q[63:6] == l0_dc_sel_pa_c[63:6]))) begin
@@ -32164,6 +32885,8 @@ module mosaic_core #(
                            fp1_unit_busy ||
                            md0_unit_busy ||
                            md1_unit_busy ||
+                           (CORE_WCB_ACT_EN &&
+                            (wcb_busy_c || wcb_fwd0_valid_q || wcb_fwd1_valid_q)) ||
                            (CORE_L1D_NB_EN &&
                             (nb_ld_any_valid_c || vec_dc_inflight_q || l1d_pf_inflight_c ||
                              (dmem_ep_inflight_q != 7'd0) || uc_dc_imc_inflight_q)) ||

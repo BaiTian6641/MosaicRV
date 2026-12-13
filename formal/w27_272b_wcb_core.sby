@@ -1,0 +1,45 @@
+[tasks]
+bmc
+cover smt
+mutant_skip_inflight_guard smt
+mutant_early_snoop_all smt
+
+[options]
+bmc: mode bmc
+bmc: depth 12
+cover: mode cover
+cover: depth 14
+mutant_skip_inflight_guard: mode bmc
+mutant_skip_inflight_guard: depth 10
+mutant_skip_inflight_guard: expect fail
+mutant_early_snoop_all: mode bmc
+mutant_early_snoop_all: depth 10
+mutant_early_snoop_all: expect fail
+
+[engines]
+bmc: abc bmc3
+smt: smtbmc --nopresat z3
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+local_slang = Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"
+output("plugin -i " + os.environ.get("YOSYS_SLANG_SO", str(local_slang) if local_slang.is_file() else "slang"))
+--pycode-end--
+
+bmc: read_slang --single-unit -D FORMAL -I. --top w27_272b_wcb_core mosaic_wcb.sv w27_272b_wcb_core.sv
+cover: read_slang --single-unit -D FORMAL -D FORMAL_COVER -I. --top w27_272b_wcb_core mosaic_wcb.sv w27_272b_wcb_core.sv
+mutant_skip_inflight_guard: read_slang --single-unit -D FORMAL -D W27_MUTANT_SKIP_INFLIGHT_GUARD -I. --top w27_272b_wcb_core mosaic_wcb.sv w27_272b_wcb_core.sv
+mutant_early_snoop_all: read_slang --single-unit -D FORMAL -D W27_MUTANT_EARLY_SNOOP_ALL -I. --top w27_272b_wcb_core mosaic_wcb.sv w27_272b_wcb_core.sv
+
+prep -flatten -top w27_272b_wcb_core
+memory_map
+opt -full
+bmc: techmap
+bmc: opt -fast
+bmc: setundef -anyseq
+
+[files]
+rtl/core/mosaic_wcb.sv
+formal/w27_272b_wcb_core.sv
