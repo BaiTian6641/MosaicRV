@@ -1,0 +1,21 @@
+Clock core_clk
+rise -> rise
+    min     max
+   0.00    0.00 source latency
+   1.40         network latency _538680_/CK
+           1.85 network latency u_chimera_fe.u_chimera_nano.g_ics55_sram.u_lut_sram_256x64/CLK
+---------------
+   1.40    1.85 latency
+           0.46 skew
+
+fall -> fall
+    min     max
+   0.00    0.00 source latency
+   1.40         network latency _538680_/CK
+           1.83 network latency u_chimera_fe.u_chimera_nano.g_ics55_sram.u_lut_sram_256x64/CLK
+---------------
+   1.40    1.83 latency
+           0.43 skew
+
+
+

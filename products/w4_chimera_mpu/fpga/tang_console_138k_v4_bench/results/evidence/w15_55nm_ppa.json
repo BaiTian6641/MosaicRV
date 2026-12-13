@@ -1,27 +1,307 @@
 {
-  "target": "W1.5-Chimera-MCU v4.5 (mcu_core_top)",
-  "pdk": "ICsprout55 55nm (SC9T_BASIC_SVT, tt_v1p2_25c_basic_nldm)",
+  "target": "W1.5-Chimera-MCU v4.6 (mcu_core_top)",
+  "frozen_rtl_sha": "411e681157467799217e9bab4acd4540113509f4",
+  "pdk": "ICsprout55 v2 55nm (SC9T_BASIC_{SVT,LVT,HVT} + ECOS Hard-SRAM macros)",
   "nand2_cell": "NAND2X1_9TSVT",
   "nand2_area_um2": 1.44,
-  "target_period_ps": 5000,
-  "target_freq_mhz": 200.0,
-  "flow": "Yosys read_slang (-DSYNTH_ICSPROUT55) + memory_collect (abstract SRAM macros) + dfflibmap + abc",
-  "stdcell_total_cells": 332178,
-  "stdcell_area_um2": 799258.68,
-  "stdcell_area_mm2": 0.7993,
-  "stdcell_seq_area_um2": 122744.88,
-  "stdcell_comb_area_um2": 676513.8,
-  "stdcell_kge": 555.04,
+  "target_period_ps": 12000,
+  "target_freq_mhz": 83.33,
+  "flow": "Yosys read_slang (-DSYNTH_ICSPROUT55, ICG_EN=1, 54 real ECOS hard SRAMs, 0 $mem_v2, Radix-4 Booth + Kogge-Stone LCU + SS no-X0P5 ABC) + OpenROAD 55nm Physical PnR (4-quadrant affinity floorplan, PDN, pin-access padded Place+CTS+Multi-Corner Repair+GRT+0-DRC DRT+SPEF) + 4-Corner OpenSTA (TT/SS/FF/FF_HOT) & 3-Rail (VDD+VNW+VPW) Power Signoff",
+  "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer R/C; NOT calibrated foundry signoff RCX/DRC/LVS)",
+  "multivt_disclosure": "ICsprout55_9T{SVT,LVT,HVT} share identical SC9T_site (0.20x1.80 um) footprints, while N551P6M_ecos.lef declares NVT1/PVT1/NVT3/PVT3 as bare MASTERSLICE layers with zero spacing/enclosure DRC rules (1,450 OBS implant rects in LVT and HVT macro LEFs vs 0 in SVT). Reported Multi-VT area parity is iso-footprint pending foundry DRC/LVS signoff.",
+  "primary_profile": "opt_prefix_svt",
+  "hold_clean_multivt_profile": "opt_prefix_mvt",
+  "asic_pipe_opt_profile": "opt_asic_pipe",
+  "stdcell_total_cells": 440677,
+  "stdcell_area_um2": 1729839.24,
+  "stdcell_area_mm2": 1.72984,
+  "stdcell_seq_area_um2": 229510.08,
+  "stdcell_comb_area_um2": 1500329.16,
+  "stdcell_kge": 1201.277,
+  "stdcell_dff_count": 31033,
   "hard_icg_ckgtx2_9tsvt_cells": 2,
-  "abstract_sram_mem_v2_blocks": 101,
+  "hard_sram_macro_count": 54,
+  "hard_sram_macros": {
+    "ics55_ecos_sram_128x64_m4_vt2": 2,
+    "ics55_ecos_sram_256x32_m4_lp": 4,
+    "ics55_ecos_sram_256x64_m4_ww": 5,
+    "ics55_ecos_sram_32x128_m4_vt2": 1,
+    "ics55_ecos_sram_512x64_m4": 33,
+    "ics55_ecos_sram_64x128_m4": 8,
+    "ics55_ecos_sram_64x64_m4_ww": 1
+  },
+  "hard_sram_bare_area_um2": 1231923.71,
+  "hard_sram_bare_area_mm2": 1.23192,
+  "total_active_silicon_um2": 2961762.95,
+  "total_active_silicon_mm2": 2.96176,
+  "abstract_sram_mem_v2_blocks": 0,
   "forbidden_latches_div_mod": 0,
+  "area_3scope": {
+    "scope_1_post_synth_active_silicon": {
+      "baseline_svt_mm2": 2.22196,
+      "baseline_svt_stdcell_mm2": 0.99003,
+      "baseline_svt_stdcell_kge": 687.522,
+      "opt_prefix_svt_mm2": 2.40076,
+      "opt_prefix_svt_stdcell_mm2": 1.16884,
+      "opt_prefix_svt_stdcell_kge": 811.694,
+      "opt_asic_pipe_mm2": 2.40825,
+      "opt_asic_pipe_stdcell_mm2": 1.17633,
+      "opt_asic_pipe_stdcell_kge": 816.893,
+      "hard_sram_bare_mm2": 1.23192
+    },
+    "scope_2_post_pnr_placed_design_area": {
+      "opt_prefix_svt_design_mm2": 3.07589,
+      "opt_prefix_svt_stdcell_mm2": 1.72984,
+      "opt_prefix_svt_stdcell_kge": 1201.277,
+      "opt_prefix_svt_tap_mm2": 0.11412,
+      "opt_prefix_mvt_design_mm2": 3.06545,
+      "opt_prefix_mvt_stdcell_mm2": 1.7194,
+      "opt_prefix_mvt_stdcell_kge": 1194.03,
+      "opt_prefix_mvt_tap_mm2": 0.11412,
+      "hard_sram_bare_mm2": 1.23192
+    },
+    "scope_3_full_routed_die": {
+      "die_um": [
+        3120.0,
+        2340.0
+      ],
+      "die_mm2": 7.3008,
+      "core_mm2": 7.07414,
+      "placed_util_pct": 43.0,
+      "drc_violations_b1": 0,
+      "drc_violations_b2": 0
+    },
+    "sram_54macro_fpga_emulation_breakdown": {
+      "total_macros": 54,
+      "total_bare_mm2": 1.23192,
+      "fpga_1rw_emulated_multiport_wide_macros": {
+        "count": 24,
+        "bare_mm2": 0.64931,
+        "share_pct": 52.7,
+        "details": [
+          "12x 512x64_m4 (0.32465 mm^2): 4R2W 16-bank GPR via 4x 3-bank LVT 1RW replication (ASIC RF compiler shrinks ~3x-4x)",
+          "12x 512x64_m4 (0.32465 mm^2): 2-way 2048-entry 180b Paired DuC packed across 2 depth banks x 3x64b slices x 2 ways"
+        ]
+      },
+      "architectural_caches_and_tables": {
+        "count": 30,
+        "bare_mm2": 0.58261,
+        "share_pct": 47.3,
+        "details": [
+          "9x 512x64_m4 (0.24349 mm^2): 32 KiB L1 I-Cache (8 data + 1 packed tag)",
+          "8x 64x128_m4 (0.15683 mm^2): Canonical w4_tile_l0_data_ics55 Hybrid 2+2 KiB L0/DTCM",
+          "6x BPU (0.07660 mm^2): 2x 256x64 BTB + 3x 256x32 TAGE + 1x 64x64 iBTB",
+          "6x Chimera-FE (0.08835 mm^2): 2x 256x64 Nano LUT/TPL + 1x 256x64 ostack + 2x 128x64 gcstk/ftbl + 1x 256x32 vsubop",
+          "1x 32x128_m4_vt2 (0.01733 mm^2): VPU 128-bit architectural VRF"
+        ]
+      }
+    }
+  },
+  "pnr_die_um": [
+    3120.0,
+    2340.0
+  ],
+  "pnr_die_mm2": 7.3008,
+  "pnr_core_mm2": 7.07414,
+  "pnr_placed_design_mm2": 3.07589,
+  "pnr_placed_util_pct": 43.0,
+  "pnr_drc_violations": 0,
+  "pnr_wirelength_um": 29250746.0,
+  "pnr_vias": 3268306,
+  "sta_4corner_summary_opt_prefix_svt": {
+    "tt": {
+      "corner": "tt_v1p2_25c",
+      "setup_wns_ns": -0.758,
+      "setup_tns_ns": -17.068,
+      "hold_wns_ns": 0.009,
+      "hold_tns_ns": 0.0,
+      "fmax_all_paths_mhz": 78.38,
+      "fmax_reg2reg_mhz": 95.8,
+      "power_total_vdd_only_mw": 87.5,
+      "power_total_all_rails_mw": 87.4851,
+      "leakage_all_rails_mw": 0.48511
+    },
+    "ss": {
+      "corner": "ss_v1p08_125c",
+      "setup_wns_ns": -9.689,
+      "setup_tns_ns": -76531.064,
+      "hold_wns_ns": -0.003,
+      "hold_tns_ns": -0.003,
+      "fmax_all_paths_mhz": 46.11,
+      "fmax_reg2reg_mhz": 50.86,
+      "power_total_vdd_only_mw": 67.8,
+      "power_total_all_rails_mw": 69.2302,
+      "leakage_all_rails_mw": 3.13021
+    },
+    "ff": {
+      "corner": "ff_v1p32_-40c",
+      "setup_wns_ns": 2.793,
+      "setup_tns_ns": 0.0,
+      "hold_wns_ns": -0.01,
+      "hold_tns_ns": -0.016,
+      "fmax_all_paths_mhz": 108.61,
+      "fmax_reg2reg_mhz": 147.1,
+      "power_total_vdd_only_mw": 118.0,
+      "power_total_all_rails_mw": 117.5293,
+      "leakage_all_rails_mw": 0.62926
+    },
+    "ff_hot": {
+      "corner": "ff_v1p32_125c",
+      "setup_wns_ns": 1.836,
+      "setup_tns_ns": 0.0,
+      "hold_wns_ns": 0.011,
+      "hold_tns_ns": 0.0,
+      "fmax_all_paths_mhz": 98.39,
+      "fmax_reg2reg_mhz": 129.37,
+      "power_total_vdd_only_mw": 258.0,
+      "power_total_all_rails_mw": 268.9399,
+      "leakage_all_rails_mw": 142.83993
+    }
+  },
+  "sta_4corner_summary_opt_prefix_mvt": {
+    "tt": {
+      "corner": "tt_v1p2_25c",
+      "setup_wns_ns": -1.222,
+      "setup_tns_ns": -23.7,
+      "hold_wns_ns": 0.186,
+      "hold_tns_ns": 0.0,
+      "fmax_all_paths_mhz": 75.63,
+      "fmax_reg2reg_mhz": 93.55,
+      "power_total_vdd_only_mw": 89.8,
+      "power_total_all_rails_mw": 89.7395,
+      "leakage_all_rails_mw": 0.83947
+    },
+    "ss": {
+      "corner": "ss_v1p08_125c",
+      "setup_wns_ns": -10.446,
+      "setup_tns_ns": -73098.812,
+      "hold_wns_ns": 0.2,
+      "hold_tns_ns": 0.0,
+      "fmax_all_paths_mhz": 44.55,
+      "fmax_reg2reg_mhz": 50.07,
+      "power_total_vdd_only_mw": 69.7,
+      "power_total_all_rails_mw": 71.1645,
+      "leakage_all_rails_mw": 3.56447
+    },
+    "ff": {
+      "corner": "ff_v1p32_-40c",
+      "setup_wns_ns": 2.561,
+      "setup_tns_ns": 0.0,
+      "hold_wns_ns": 0.13,
+      "hold_tns_ns": 0.0,
+      "fmax_all_paths_mhz": 105.94,
+      "fmax_reg2reg_mhz": 142.01,
+      "power_total_vdd_only_mw": 120.0,
+      "power_total_all_rails_mw": 120.4515,
+      "leakage_all_rails_mw": 1.15153
+    },
+    "ff_hot": {
+      "corner": "ff_v1p32_125c",
+      "setup_wns_ns": 1.417,
+      "setup_tns_ns": 0.0,
+      "hold_wns_ns": 0.161,
+      "hold_tns_ns": 0.0,
+      "fmax_all_paths_mhz": 94.49,
+      "fmax_reg2reg_mhz": 122.96,
+      "power_total_vdd_only_mw": 310.0,
+      "power_total_all_rails_mw": 322.9035,
+      "leakage_all_rails_mw": 194.30355
+    }
+  },
+  "multivt_summary": {
+    "stdcells": 418617,
+    "stdcell_kge": 1194.03,
+    "vt_counts": {
+      "LVT": 159558,
+      "SVT": 123131,
+      "HVT": 135928
+    },
+    "vt_pct": {
+      "LVT": 38.1,
+      "SVT": 29.4,
+      "HVT": 32.5
+    },
+    "drc_violations": 0,
+    "wirelength_um": 29150915.0,
+    "vias": 3195459,
+    "zero_hold_violations_4corner": true
+  },
+  "baseline_post_synth_summary": {
+    "stdcells": 322803,
+    "stdcell_kge": 687.522,
+    "active_silicon_mm2": 2.22196,
+    "tt_fmax_all_mhz": 39.85,
+    "tt_fmax_r2r_mhz": 68.73,
+    "ss_fmax_all_mhz": 25.07,
+    "ss_fmax_r2r_mhz": 35.7
+  },
   "power_gating_hooks": {
     "u_icg_warm_root": "CKGTX2_9TSVT (gates Chimera-FE when mode_key==0)",
     "u_icg_vpu_fp": "CKGTX2_9TSVT (gates Disaggregated Dual-Lane FP + DivSqrt when FS==Off && VS==Off)",
-    "sram_sleep_en": "Gates Chimera-D\u00b5C (20 BSRAMs) + internal guest SRAMs in Native Mode",
-    "hybrid_tile_l0_dtcm": "Canonical mosaic_tile_l0 ENABLE_DTCM_MODE=1 (2 KiB 2W Cache + 2 KiB Hard-RT DTCM)"
+    "sram_sleep_en": "Gates Chimera-DuC (12x 512x64_m4) + internal guest SRAMs in Native Mode",
+    "hybrid_tile_l0_dtcm": "Canonical mosaic_tile_l0 ENABLE_DTCM_MODE=1 + w4_tile_l0_data_ics55 (8x 64x128_m4)"
   },
-  "elapsed_s": 103.4,
-  "stdcell_dff_count": 16315,
-  "area_note": "Includes entire W1.5-Chimera-MCU v4.5 core (dual-issue RV64IMACB+Zicond+F+Zfh+Zfbfmin+V128, Disaggregated Dual-Lane IEEE-754 VPU/FPU + SRT-4 DivSqrt, Chimera-Nano FE + 2-Wide Paired DuC, Hybrid 2+2 KiB L0/DTCM, 32 KiB L1 I$); abstract SRAM macros ($mem_v2) excluded from stdcell area."
+  "stage2b3_opt_asic_pipe_summary": {
+    "stage": "logical_pre_placement_buffered_post_synth",
+    "disclosure": "Pre-placement logical fanout-buffered & gate-sized post-synth STA (ideal clock, zero wireload/placement; NOT post-route SPEF signoff).",
+    "period_ns": 6.0,
+    "stdcells": 295608,
+    "stdcell_kge": 816.893,
+    "ffs": 31780,
+    "active_silicon_mm2": 2.40825,
+    "hard_sram_macro_count": 54,
+    "hard_icg_ckgtx2_cells": 2,
+    "verilator_46test_parity": "46 PASS, 0 FAIL",
+    "chimera_fe_timing_overhead_mhz": 0.0,
+    "corners": {
+      "tt": {
+        "corner": "tt_v1p2_25c",
+        "setup_wns_ns": -0.436,
+        "setup_tns_ns": -30.844,
+        "hold_wns_ns": -0.27,
+        "hold_tns_ns": -829.02,
+        "fmax_all_paths_mhz": 155.38,
+        "fmax_reg2reg_mhz": 157.93,
+        "power_total_vdd_only_mw": 74.7,
+        "power_total_all_rails_mw": 74.6297,
+        "leakage_all_rails_mw": 0.31966
+      },
+      "ss": {
+        "corner": "ss_v1p08_125c",
+        "setup_wns_ns": -6.229,
+        "setup_tns_ns": -65988.623,
+        "hold_wns_ns": -0.53,
+        "hold_tns_ns": -1583.9,
+        "fmax_all_paths_mhz": 81.77,
+        "fmax_reg2reg_mhz": 81.77,
+        "power_total_vdd_only_mw": 58.2,
+        "power_total_all_rails_mw": 59.2458,
+        "leakage_all_rails_mw": 2.11576
+      },
+      "ff": {
+        "corner": "ff_v1p32_-40c",
+        "setup_wns_ns": 1.378,
+        "setup_tns_ns": 0.0,
+        "hold_wns_ns": -0.174,
+        "hold_tns_ns": -545.047,
+        "fmax_all_paths_mhz": 216.36,
+        "fmax_reg2reg_mhz": 234.85,
+        "power_total_vdd_only_mw": 104.0,
+        "power_total_all_rails_mw": 103.7827,
+        "leakage_all_rails_mw": 0.42266
+      },
+      "ff_hot": {
+        "corner": "ff_v1p32_125c",
+        "setup_wns_ns": 0.829,
+        "setup_tns_ns": 0.0,
+        "hold_wns_ns": -0.2,
+        "hold_tns_ns": -600.562,
+        "fmax_all_paths_mhz": 193.39,
+        "fmax_reg2reg_mhz": 201.37,
+        "power_total_vdd_only_mw": 203.0,
+        "power_total_all_rails_mw": 209.0183,
+        "leakage_all_rails_mw": 95.73835
+      }
+    }
+  }
 }
