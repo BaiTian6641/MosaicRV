@@ -375,9 +375,16 @@ module mosaic_core #(
     parameter bit          W27_CONFLICT_ST_ARB_EN  = 1'b0,
 `endif
 `ifdef W27_CORE_WCB_EN_OVERRIDE
-    parameter bit          W27_CORE_WCB_EN         = (`W27_CORE_WCB_EN_OVERRIDE != 0)
+    parameter bit          W27_CORE_WCB_EN         = (`W27_CORE_WCB_EN_OVERRIDE != 0),
 `else
-    parameter bit          W27_CORE_WCB_EN         = 1'b0
+    parameter bit          W27_CORE_WCB_EN         = 1'b0,
+`endif
+    // Wave 27 Phase 27.3 Track 27.3A: Controlled minimal remote-ALU steer A/B
+    // (default 1'b0 = 100% bit-exact preservation of Phase 27.1 & 27.2B).
+`ifdef W27_POD_REMOTE_ALU_EN_OVERRIDE
+    parameter bit          W27_POD_REMOTE_ALU_EN   = (`W27_POD_REMOTE_ALU_EN_OVERRIDE != 0)
+`else
+    parameter bit          W27_POD_REMOTE_ALU_EN   = 1'b0
 `endif
 ) (
     input  logic                        clk,
@@ -14283,7 +14290,8 @@ module mosaic_core #(
       assign c_count_disp[gcd] = c_count[gcd];
     end
     /* verilator lint_off UNUSEDSIGNAL */
-    wire _unused_pod_donor_off = &{1'b0, pod_donor_master_en_i, pod_donor_worker_en_i,
+    /* verilator lint_off UNUSEDPARAM */
+    wire _unused_pod_donor_off = &{1'b0, W27_POD_REMOTE_ALU_EN, pod_donor_master_en_i, pod_donor_worker_en_i,
                                    pod_donor_exit_flush_i, pod_donor_m_room0_i,
                                    pod_donor_m_room1_i, pod_donor_m_iq_cnt_i, pod_donor_m_md_ready_i,
                                    pod_donor_m_wb_valid_i, pod_donor_m_wb_ev_i,
@@ -14296,6 +14304,7 @@ module mosaic_core #(
                                    pod_donor_w_pflush_head_i, pod_donor_w_pflush_keep_i,
                                    pod_donor_w_wb_ready_i, pod_donor_w_redir_ready_i,
                                    pod_donor_w_md_wb_ready_i};
+    /* verilator lint_on UNUSEDPARAM */
     /* verilator lint_on UNUSEDSIGNAL */
   end else begin : g_pod_donor_clu_top
     // =========================================================================
@@ -14444,6 +14453,7 @@ module mosaic_core #(
 
     /* verilator lint_off UNUSEDSIGNAL */
     logic [POD_W_REC_DIM-1:0]         w_rec_v_q;
+    logic [POD_W_REC_DIM-1:0]         w_rec_in_tag_kill_c;
     logic [POD_W_REC_W-1:0]           w_rec_wr_ptr_q;
     logic [CORE_TAG_W-1:0]            w_rec_t_q [0:POD_W_REC_DIM-1];
     logic [CORE_IGEN_W-1:0]           w_rec_g_q [0:POD_W_REC_DIM-1];
@@ -14491,17 +14501,65 @@ module mosaic_core #(
     end
 
     if (POD_W_REC_N > 0) begin : g_pod_w_rec_cam
+      // Wave 27.3A P0 Fix: Bound Worker recent-WB CAM lifetime (`w_rec_ttl_q` = 15 cyc)
+      // and invalidate matching tags on any incoming Worker producer insert so 3-bit
+      // `CORE_IGEN_W` wraparound across long flush-free loops can NEVER alias a stale WB.
+      localparam int unsigned POD_MD_DTAG_LSB = CORE_IGEN_W + CORE_TAG_W + CORE_XLEN + 3 + CORE_IGEN_W;
+      logic [3:0] w_rec_ttl_q [0:POD_W_REC_DIM-1];
+
+      always_comb begin : comb_w_rec_tag_kill
+        logic [CORE_TAG_W-1:0] md_dt_v;
+        logic [CORE_TAG_W-1:0] d0_v, d1_v;
+        md_dt_v = pod_donor_w_md_pay_i[POD_MD_DTAG_LSB +: CORE_TAG_W];
+        d0_v    = '0;
+        d1_v    = '0;
+        w_rec_in_tag_kill_c = '0;
+        if (pod_donor_worker_en_i) begin
+          for (int unsigned ri = 0; ri < POD_W_REC_DIM; ri++) begin
+            if (w_rec_v_q[ri]) begin
+              for (int unsigned k = 0; k < POD_HALF_CLU; k++) begin
+                d0_v = pod_donor_w_ins0_pay_i[k*POD_INS_PAY_W + CORE_IGEN_W +: CORE_TAG_W];
+                d1_v = pod_donor_w_ins1_pay_i[k*POD_INS_PAY_W + CORE_IGEN_W +: CORE_TAG_W];
+                if (pod_donor_w_ins0_valid_i[k] && (d0_v != {CORE_TAG_W{1'b0}}) && (d0_v == w_rec_t_q[ri])) begin
+                  w_rec_in_tag_kill_c[ri] = 1'b1;
+                end
+                if (CORE_CLU_DUAL_INS && pod_donor_w_ins1_valid_i[k] && (d1_v != {CORE_TAG_W{1'b0}}) && (d1_v == w_rec_t_q[ri])) begin
+                  w_rec_in_tag_kill_c[ri] = 1'b1;
+                end
+              end
+              if (pod_donor_w_md_valid_i && (md_dt_v != {CORE_TAG_W{1'b0}}) && (md_dt_v == w_rec_t_q[ri])) begin
+                w_rec_in_tag_kill_c[ri] = 1'b1;
+              end
+            end
+          end
+        end
+      end
+
       always_ff @(posedge clk) begin : ff_w_rec_ctrl
         logic [3:0] push_cnt_v;
         if (rst || !pod_donor_worker_en_i || pod_donor_w_flush_i ||
             pod_donor_w_pflush_v_i || pod_donor_exit_flush_i) begin
           w_rec_v_q      <= '0;
           w_rec_wr_ptr_q <= '0;
+          for (int unsigned ri = 0; ri < POD_W_REC_DIM; ri++) begin
+            w_rec_ttl_q[ri] <= 4'd0;
+          end
         end else begin
+          for (int unsigned ri = 0; ri < POD_W_REC_DIM; ri++) begin
+            if (w_rec_v_q[ri]) begin
+              if (w_rec_in_tag_kill_c[ri] || (w_rec_ttl_q[ri] == 4'd0)) begin
+                w_rec_v_q[ri]   <= 1'b0;
+                w_rec_ttl_q[ri] <= 4'd0;
+              end else begin
+                w_rec_ttl_q[ri] <= w_rec_ttl_q[ri] - 4'd1;
+              end
+            end
+          end
           push_cnt_v = 4'd0;
           for (int unsigned src = 0; src < POD_W_WU_SRCS; src++) begin
             if (w_loc_src_v_c[src] && (push_cnt_v < 4'd4)) begin
-              w_rec_v_q[w_rec_wr_ptr_q + push_cnt_v[POD_W_REC_W-1:0]] <= 1'b1;
+              w_rec_v_q[w_rec_wr_ptr_q + push_cnt_v[POD_W_REC_W-1:0]]   <= 1'b1;
+              w_rec_ttl_q[w_rec_wr_ptr_q + push_cnt_v[POD_W_REC_W-1:0]] <= 4'd15;
               push_cnt_v = push_cnt_v + 4'd1;
             end
           end
@@ -14524,8 +14582,9 @@ module mosaic_core #(
         end
       end
     end else begin : g_no_pod_w_rec_cam
-      assign w_rec_v_q      = '0;
-      assign w_rec_wr_ptr_q = '0;
+      assign w_rec_v_q           = '0;
+      assign w_rec_in_tag_kill_c = '0;
+      assign w_rec_wr_ptr_q      = '0;
       for (genvar gr = 0; gr < POD_W_REC_DIM; gr++) begin : g_tie_w_rec
         assign w_rec_t_q[gr] = '0;
         assign w_rec_g_q[gr] = '0;
@@ -14536,6 +14595,90 @@ module mosaic_core #(
     logic [POD_XBAR_N-1:0]        xb_dst_v_c;
     logic [POD_INS_PAY_W-1:0]     xb_dst_pay_c  [0:POD_XBAR_N-1];
     logic [POD_HALF_CLU-1:0]      xb_fold_loc_c;
+    logic [POD_HALF_CLU-1:0]      xb_rem_borrow_c;
+
+    // Wave 27 Phase 27.3 Track 27.3A: Controlled minimal remote-ALU steer
+    // (gated strictly by W27_POD_REMOTE_ALU_EN, default 1'b0 = bit-exact off).
+    // Keeps compare/branch/memory producer chains and immediate local consumers
+    // local; allows 2-source-ready independent ALU uops to borrow idle remote
+    // port 0 without globally relaxing pod_br_thrash_q (+128 unchanged).
+    function automatic logic pod_alu_is_cmp_fn(input mosaic_pkg::alu_op_e op);
+      pod_alu_is_cmp_fn = (op == mosaic_pkg::ALU_SLT)       ||
+                          (op == mosaic_pkg::ALU_SLTU)      ||
+                          (op == mosaic_pkg::ALU_CZERO_EQZ) ||
+                          (op == mosaic_pkg::ALU_CZERO_NEZ) ||
+                          (op == mosaic_pkg::ALU_MIN)       ||
+                          (op == mosaic_pkg::ALU_MINU)      ||
+                          (op == mosaic_pkg::ALU_MAX)       ||
+                          (op == mosaic_pkg::ALU_MAXU);
+    endfunction
+
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [CORE_PRF_N-1:0]        pod_rem_crit_tag_q;
+    logic [CORE_PRF_N-1:0]        pod_rem_imm_cons_q;
+    /* verilator lint_on UNUSEDSIGNAL */
+
+    if (W27_POD_REMOTE_ALU_EN && (POD_HALF_CLU >= 2) && !POD_IS_WORKER) begin : g_pod_rem_tag_track
+      always_ff @(posedge clk) begin : ff_pod_rem_tag_track
+        if (rst || !pod_donor_master_en_i || cluster_flush_pulse || redirect_valid) begin
+          pod_rem_crit_tag_q <= '0;
+          pod_rem_imm_cons_q <= '0;
+        end else begin
+          for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
+            if (rob_alloc_valid[a] && rob_alloc_ok[a] && ren_alloc_new_valid[a] &&
+                !ren_alloc_is_x0[a] && !ren_alloc_is_fp[a] &&
+                (int'(ren_new_tag_disp[a]) < CORE_PRF_N)) begin
+              pod_rem_crit_tag_q[ren_new_tag_disp[a]] <= 1'b0;
+              pod_rem_imm_cons_q[ren_new_tag_disp[a]] <= 1'b0;
+            end
+          end
+          for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
+            if (rob_alloc_valid[a] && rob_alloc_ok[a]) begin
+              logic is_crit_cons_v;
+              is_crit_cons_v = dbuf_ctl_disp[a].is_branch ||
+                               dbuf_ctl_disp[a].is_jal    ||
+                               dbuf_ctl_disp[a].is_jalr   ||
+                               dbuf_ctl_disp[a].is_fused  ||
+                               (dbuf_ctl_disp[a].mem_kind != mosaic_pkg::MEM_NONE) ||
+                               dbuf_ctl_disp[a].is_system ||
+                               dbuf_ctl_disp[a].is_vec    ||
+                               dbuf_ctl_disp[a].is_fp     ||
+                               dbuf_ctl_disp[a].is_muldiv ||
+                               (dbuf_ctl_disp[a].uses_alu &&
+                                pod_alu_is_cmp_fn(dbuf_ctl_disp[a].alu_op));
+              if (is_crit_cons_v) begin
+                for (int unsigned s = 0; s < 3; s++) begin
+                  if (!ren_rs_is_x0[3*a + s] && !ren_rs_is_fp[3*a + s] &&
+                      (int'(ren_rs_tag[3*a + s]) < CORE_PRF_N)) begin
+                    pod_rem_crit_tag_q[ren_rs_tag[3*a + s]] <= 1'b1;
+                  end
+                end
+              end
+              for (int unsigned p = 0; p < CORE_ALLOC_N; p++) begin
+                if ((p < a) && rob_alloc_valid[p] && rob_alloc_ok[p] &&
+                    ren_alloc_new_valid[p] && !ren_alloc_is_x0[p] && !ren_alloc_is_fp[p] &&
+                    (int'(ren_new_tag_disp[p]) < CORE_PRF_N)) begin
+                  if ((!ren_rs_is_x0[3*a + 0] && !ren_rs_is_fp[3*a + 0] &&
+                       (ren_rs_tag[3*a + 0] == ren_new_tag_disp[p])) ||
+                      (!ren_rs_is_x0[3*a + 1] && !ren_rs_is_fp[3*a + 1] &&
+                       (ren_rs_tag[3*a + 1] == ren_new_tag_disp[p])) ||
+                      (!ren_rs_is_x0[3*a + 2] && !ren_rs_is_fp[3*a + 2] &&
+                       (ren_rs_tag[3*a + 2] == ren_new_tag_disp[p]))) begin
+                    pod_rem_imm_cons_q[ren_new_tag_disp[p]] <= 1'b1;
+                    if (is_crit_cons_v) begin
+                      pod_rem_crit_tag_q[ren_new_tag_disp[p]] <= 1'b1;
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end else begin : g_no_pod_rem_tag_track
+      assign pod_rem_crit_tag_q = '0;
+      assign pod_rem_imm_cons_q = '0;
+    end
 
     for (genvar gx = 0; gx < POD_HALF_CLU; gx++) begin : g_xb_pack
       localparam int unsigned HX = gx + POD_HALF_CLU;
@@ -14609,14 +14752,144 @@ module mosaic_core #(
       wire can_unfold_pin_c = loc_r1_c && dnr_r0_c && fire_c1_c && c1_is_pin_c;
       wire fold_eff_c       = xb_fold_loc_c[gx] && !can_unfold_pin_c;
 
-      assign xb_dst_v_c[gx]                  = fire_c0_c && xb_sink_rdy_c[gx];
-      assign xb_dst_v_c[POD_HALF_CLU + gx]   = (fold_eff_c ? fire_h0_c : fire_c1_c) && xb_sink_rdy_c[POD_HALF_CLU + gx];
-      assign xb_dst_v_c[2*POD_HALF_CLU + gx] = (fold_eff_c ? fire_c1_c : fire_h0_c) && xb_sink_rdy_c[2*POD_HALF_CLU + gx];
+      logic rem_borrow_h0_c;
+      logic rem_borrow_c0_c;
+      logic rem_swap_c1_h0_c;
+
+      if (W27_POD_REMOTE_ALU_EN && (POD_HALF_CLU >= 2) && !POD_IS_WORKER) begin : g_rem_alu_steer
+        logic c0_same_cons_c, h0_same_cons_c, c1_same_cons_c;
+        logic c0_crit_or_imm_c, h0_crit_or_imm_c, c1_crit_or_imm_c;
+        logic c0_rem_elig_c, h0_rem_elig_c, c1_rem_elig_c;
+        logic rem_p0_avail_c, rem_loc_press_c;
+
+        always_comb begin : comb_rem_same_cons
+          c0_same_cons_c = 1'b0;
+          h0_same_cons_c = 1'b0;
+          c1_same_cons_c = 1'b0;
+          for (int unsigned k = 0; k < CORE_CLUSTERS; k++) begin
+            if (c_ins_valid[k] && !c_ins_is_elim_c[k]) begin
+              if ((k != gx) && (c_dst_tag[gx] != {CORE_TAG_W{1'b0}}) &&
+                  (((c_s1_tag[k] == c_dst_tag[gx]) && (c_s1_gen[k] == c_dst_gen[gx])) ||
+                   ((c_s2_tag[k] == c_dst_tag[gx]) && (c_s2_gen[k] == c_dst_gen[gx])) ||
+                   (c_ins_meta[k].uses_rs3 && (c_s3_tag[k] == c_dst_tag[gx]) && (c_s3_gen[k] == c_dst_gen[gx])))) begin
+                c0_same_cons_c = 1'b1;
+              end
+              if ((k != HX) && (c_dst_tag[HX] != {CORE_TAG_W{1'b0}}) &&
+                  (((c_s1_tag[k] == c_dst_tag[HX]) && (c_s1_gen[k] == c_dst_gen[HX])) ||
+                   ((c_s2_tag[k] == c_dst_tag[HX]) && (c_s2_gen[k] == c_dst_gen[HX])) ||
+                   (c_ins_meta[k].uses_rs3 && (c_s3_tag[k] == c_dst_tag[HX]) && (c_s3_gen[k] == c_dst_gen[HX])))) begin
+                h0_same_cons_c = 1'b1;
+              end
+              if ((c_ins1_dst_tag[gx] != {CORE_TAG_W{1'b0}}) &&
+                  (((c_s1_tag[k] == c_ins1_dst_tag[gx]) && (c_s1_gen[k] == c_ins1_dst_gen[gx])) ||
+                   ((c_s2_tag[k] == c_ins1_dst_tag[gx]) && (c_s2_gen[k] == c_ins1_dst_gen[gx])) ||
+                   (c_ins_meta[k].uses_rs3 && (c_s3_tag[k] == c_ins1_dst_tag[gx]) && (c_s3_gen[k] == c_ins1_dst_gen[gx])))) begin
+                c1_same_cons_c = 1'b1;
+              end
+            end
+            if (CORE_CLU_DUAL_INS && c_ins1_valid[k] && !c_ins1_is_elim_c[k]) begin
+              if ((c_dst_tag[gx] != {CORE_TAG_W{1'b0}}) &&
+                  (((c_ins1_s1_tag[k] == c_dst_tag[gx]) && (c_ins1_s1_gen[k] == c_dst_gen[gx])) ||
+                   ((c_ins1_s2_tag[k] == c_dst_tag[gx]) && (c_ins1_s2_gen[k] == c_dst_gen[gx])) ||
+                   (c_ins1_meta[k].uses_rs3 && (c_ins1_s3_tag[k] == c_dst_tag[gx]) && (c_ins1_s3_gen[k] == c_dst_gen[gx])))) begin
+                c0_same_cons_c = 1'b1;
+              end
+              if ((c_dst_tag[HX] != {CORE_TAG_W{1'b0}}) &&
+                  (((c_ins1_s1_tag[k] == c_dst_tag[HX]) && (c_ins1_s1_gen[k] == c_dst_gen[HX])) ||
+                   ((c_ins1_s2_tag[k] == c_dst_tag[HX]) && (c_ins1_s2_gen[k] == c_dst_gen[HX])) ||
+                   (c_ins1_meta[k].uses_rs3 && (c_ins1_s3_tag[k] == c_dst_tag[HX]) && (c_ins1_s3_gen[k] == c_dst_gen[HX])))) begin
+                h0_same_cons_c = 1'b1;
+              end
+              if ((k != gx) && (c_ins1_dst_tag[gx] != {CORE_TAG_W{1'b0}}) &&
+                  (((c_ins1_s1_tag[k] == c_ins1_dst_tag[gx]) && (c_ins1_s1_gen[k] == c_ins1_dst_gen[gx])) ||
+                   ((c_ins1_s2_tag[k] == c_ins1_dst_tag[gx]) && (c_ins1_s2_gen[k] == c_ins1_dst_gen[gx])) ||
+                   (c_ins1_meta[k].uses_rs3 && (c_ins1_s3_tag[k] == c_ins1_dst_tag[gx]) && (c_ins1_s3_gen[k] == c_ins1_dst_gen[gx])))) begin
+                c1_same_cons_c = 1'b1;
+              end
+            end
+          end
+          if (disp_mem_valid && !disp_mem_data_valid) begin
+            if ((c_dst_tag[gx] != {CORE_TAG_W{1'b0}}) && (disp_mem_data_tag == c_dst_tag[gx]) && (disp_mem_data_gen == c_dst_gen[gx])) c0_same_cons_c = 1'b1;
+            if ((c_dst_tag[HX] != {CORE_TAG_W{1'b0}}) && (disp_mem_data_tag == c_dst_tag[HX]) && (disp_mem_data_gen == c_dst_gen[HX])) h0_same_cons_c = 1'b1;
+            if ((c_ins1_dst_tag[gx] != {CORE_TAG_W{1'b0}}) && (disp_mem_data_tag == c_ins1_dst_tag[gx]) && (disp_mem_data_gen == c_ins1_dst_gen[gx])) c1_same_cons_c = 1'b1;
+          end
+          if (CORE_DUAL_MEM && disp_mem2_valid && !disp_mem2_data_valid) begin
+            if ((c_dst_tag[gx] != {CORE_TAG_W{1'b0}}) && (disp_mem2_data_tag == c_dst_tag[gx]) && (disp_mem2_data_gen == c_dst_gen[gx])) c0_same_cons_c = 1'b1;
+            if ((c_dst_tag[HX] != {CORE_TAG_W{1'b0}}) && (disp_mem2_data_tag == c_dst_tag[HX]) && (disp_mem2_data_gen == c_dst_gen[HX])) h0_same_cons_c = 1'b1;
+            if ((c_ins1_dst_tag[gx] != {CORE_TAG_W{1'b0}}) && (disp_mem2_data_tag == c_ins1_dst_tag[gx]) && (disp_mem2_data_gen == c_ins1_dst_gen[gx])) c1_same_cons_c = 1'b1;
+          end
+          if (CORE_LSU_2L1S && disp_mem3_valid && !disp_mem3_data_valid) begin
+            if ((c_dst_tag[gx] != {CORE_TAG_W{1'b0}}) && (disp_mem3_data_tag == c_dst_tag[gx]) && (disp_mem3_data_gen == c_dst_gen[gx])) c0_same_cons_c = 1'b1;
+            if ((c_dst_tag[HX] != {CORE_TAG_W{1'b0}}) && (disp_mem3_data_tag == c_dst_tag[HX]) && (disp_mem3_data_gen == c_dst_gen[HX])) h0_same_cons_c = 1'b1;
+            if ((c_ins1_dst_tag[gx] != {CORE_TAG_W{1'b0}}) && (disp_mem3_data_tag == c_ins1_dst_tag[gx]) && (disp_mem3_data_gen == c_ins1_dst_gen[gx])) c1_same_cons_c = 1'b1;
+          end
+        end
+
+        assign c0_crit_or_imm_c = (c_dst_tag[gx] != {CORE_TAG_W{1'b0}}) &&
+                                  (int'(c_dst_tag[gx]) < CORE_PRF_N) &&
+                                  (pod_rem_crit_tag_q[c_dst_tag[gx]] || pod_rem_imm_cons_q[c_dst_tag[gx]]);
+        assign h0_crit_or_imm_c = (c_dst_tag[HX] != {CORE_TAG_W{1'b0}}) &&
+                                  (int'(c_dst_tag[HX]) < CORE_PRF_N) &&
+                                  (pod_rem_crit_tag_q[c_dst_tag[HX]] || pod_rem_imm_cons_q[c_dst_tag[HX]]);
+        assign c1_crit_or_imm_c = (c_ins1_dst_tag[gx] != {CORE_TAG_W{1'b0}}) &&
+                                  (int'(c_ins1_dst_tag[gx]) < CORE_PRF_N) &&
+                                  (pod_rem_crit_tag_q[c_ins1_dst_tag[gx]] || pod_rem_imm_cons_q[c_ins1_dst_tag[gx]]);
+
+        assign c0_rem_elig_c = fire_c0_c &&
+                               (c_ins_meta[gx].class_ == mosaic_uop_pkg::UOP_ALU) &&
+                               !c_ins_meta[gx].is_fused &&
+                               !pod_alu_is_cmp_fn(c_ins_meta[gx].alu_op) &&
+                               c_s1_rdy[gx] && c_s2_rdy[gx] && (!c_ins_meta[gx].uses_rs3 || c_s3_rdy[gx]) &&
+                               !c0_crit_or_imm_c && !c0_same_cons_c;
+        assign h0_rem_elig_c = fire_h0_c &&
+                               (c_ins_meta[HX].class_ == mosaic_uop_pkg::UOP_ALU) &&
+                               !c_ins_meta[HX].is_fused &&
+                               !pod_alu_is_cmp_fn(c_ins_meta[HX].alu_op) &&
+                               c_s1_rdy[HX] && c_s2_rdy[HX] && (!c_ins_meta[HX].uses_rs3 || c_s3_rdy[HX]) &&
+                               !h0_crit_or_imm_c && !h0_same_cons_c;
+        assign c1_rem_elig_c = fire_c1_c &&
+                               (c_ins1_meta[gx].class_ == mosaic_uop_pkg::UOP_ALU) &&
+                               !c_ins1_meta[gx].is_fused &&
+                               !pod_alu_is_cmp_fn(c_ins1_meta[gx].alu_op) &&
+                               c_ins1_s1_rdy[gx] && c_ins1_s2_rdy[gx] && (!c_ins1_meta[gx].uses_rs3 || c_ins1_s3_rdy[gx]) &&
+                               !c1_crit_or_imm_c && !c1_same_cons_c;
+
+        // Borrow idle/available remote port 0 during serial-branch throttle without relaxing +128
+        assign rem_p0_avail_c   = pod_donor_master_en_i && pod_serial_br_phase_c &&
+                                  xb_fold_loc_c[gx] && !dnr_r0_c &&
+                                  pod_donor_m_room0_i[gx] && !br_rec_fire_c && !redirect_valid &&
+                                  (pod_donor_m_iq_cnt_i[gx*8 +: 8] <= 8'd2);
+        assign rem_loc_press_c  = (c_count[gx] >= 32'd2) ||
+                                  (fire_c0_c && fire_h0_c && (c_count[gx] >= 32'd1));
+        assign rem_borrow_h0_c  = rem_p0_avail_c && rem_loc_press_c &&
+                                  h0_rem_elig_c && xb_sink_rdy_c[POD_HALF_CLU + gx];
+        assign rem_borrow_c0_c  = rem_p0_avail_c && rem_loc_press_c && !rem_borrow_h0_c &&
+                                  c0_rem_elig_c && xb_sink_rdy_c[gx];
+        // Outside serial-branch phase, keep non-eligible c1 (branch/compare/critical chain) local
+        // by swapping with eligible h0 whenever both Local.ins1 and Donor.ins0 are ready.
+        assign rem_swap_c1_h0_c = fold_eff_c && loc_r1_c && dnr_r0_c &&
+                                  fire_c1_c && !c1_rem_elig_c && h0_rem_elig_c;
+      end else begin : g_no_rem_alu_steer
+        assign rem_borrow_h0_c  = 1'b0;
+        assign rem_borrow_c0_c  = 1'b0;
+        assign rem_swap_c1_h0_c = 1'b0;
+      end
+
+      wire fold_eff2_c = fold_eff_c && !rem_swap_c1_h0_c;
+      assign xb_rem_borrow_c[gx] = rem_borrow_h0_c || rem_borrow_c0_c;
+
+      assign xb_dst_v_c[gx]                  = rem_borrow_c0_c ? 1'b0 : (fire_c0_c && xb_sink_rdy_c[gx]);
+      assign xb_dst_v_c[POD_HALF_CLU + gx]   = rem_borrow_h0_c ? 1'b0
+                                             : ((fold_eff2_c ? fire_h0_c : fire_c1_c) && xb_sink_rdy_c[POD_HALF_CLU + gx]);
+      assign xb_dst_v_c[2*POD_HALF_CLU + gx] = (rem_borrow_h0_c || rem_borrow_c0_c) ? 1'b1
+                                             : ((fold_eff2_c ? fire_c1_c : fire_h0_c) && xb_sink_rdy_c[2*POD_HALF_CLU + gx]);
       assign xb_dst_v_c[3*POD_HALF_CLU + gx] = fire_h1_c && xb_sink_rdy_c[3*POD_HALF_CLU + gx];
 
       assign xb_dst_pay_c[gx]                  = pay_c0_c;
-      assign xb_dst_pay_c[POD_HALF_CLU + gx]   = fold_eff_c ? pay_h0_c : pay_c1_c;
-      assign xb_dst_pay_c[2*POD_HALF_CLU + gx] = fold_eff_c ? pay_c1_c : pay_h0_c;
+      assign xb_dst_pay_c[POD_HALF_CLU + gx]   = fold_eff2_c ? pay_h0_c : pay_c1_c;
+      assign xb_dst_pay_c[2*POD_HALF_CLU + gx] = rem_borrow_h0_c ? pay_h0_c
+                                               : (rem_borrow_c0_c ? pay_c0_c
+                                                  : (fold_eff2_c ? pay_c1_c : pay_h0_c));
       assign xb_dst_pay_c[3*POD_HALF_CLU + gx] = pay_h1_c;
     end
 
@@ -14677,7 +14950,7 @@ module mosaic_core #(
         w1_s3_r_eff = w1_s3_r; w1_s3_v_eff = w1_s3_v;
         if ((POD_W_REC_N > 0) && pod_donor_worker_en_i) begin
           for (int unsigned ri = 0; ri < POD_W_REC_DIM; ri++) begin
-            if (w_rec_v_q[ri]) begin
+            if (w_rec_v_q[ri] && !w_rec_in_tag_kill_c[ri]) begin
               if (!w0_s1_r_eff && (w0_s1_t == w_rec_t_q[ri]) && (w0_s1_g == w_rec_g_q[ri])) begin
                 w0_s1_r_eff = 1'b1; w0_s1_v_eff = w_rec_d_q[ri];
               end
@@ -15130,6 +15403,245 @@ module mosaic_core #(
       end
     end else begin : g_no_pod_br_thrash
       assign pod_br_thrash_q = 8'd0;
+    end
+
+    // Wave 27 Phase 27.3 Track 27.3A: Remote-ALU & Donor Ring Telemetry
+    // (Gated strictly by ENABLE_TMA_PMU && (POD_HALF_CLU >= 2) && !POD_IS_WORKER -> 0 gates when PMU off!)
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [31:0] pod_rem_ins_cnt_q       /* verilator public_flat_rd */;
+    logic [31:0] pod_rem_borrow_cnt_q    /* verilator public_flat_rd */;
+    logic [31:0] pod_rem_retired_cnt_q   /* verilator public_flat_rd */;
+    logic [31:0] pod_rem_squashed_cnt_q  /* verilator public_flat_rd */;
+    logic [31:0] pod_rem_cons_wait_cnt_q /* verilator public_flat_rd */;
+    logic [31:0] pod_rem_cons_wait_cyc_q /* verilator public_flat_rd */;
+    logic [31:0] pod_loc_iq_stall_cyc_q  /* verilator public_flat_rd */;
+    logic [31:0] pod_serial_phase_cyc_q  /* verilator public_flat_rd */;
+    /* verilator lint_on UNUSEDSIGNAL */
+
+    if (ENABLE_TMA_PMU && (POD_HALF_CLU >= 2) && !POD_IS_WORKER) begin : g_pod_rem_telem
+      logic [CORE_ROB_N-1:0] pod_rob_rem_q;
+      logic [CORE_PRF_N-1:0] pod_tag_rem_inflight_q;
+      logic [CORE_PRF_N-1:0] pod_tag_rem_has_cons_q;
+
+      always_ff @(posedge clk) begin : ff_pod_rem_telem
+        if (rst) begin
+          pod_rob_rem_q           <= '0;
+          pod_tag_rem_inflight_q  <= '0;
+          pod_tag_rem_has_cons_q  <= '0;
+          pod_rem_ins_cnt_q       <= 32'd0;
+          pod_rem_borrow_cnt_q    <= 32'd0;
+          pod_rem_retired_cnt_q   <= 32'd0;
+          pod_rem_squashed_cnt_q  <= 32'd0;
+          pod_rem_cons_wait_cnt_q <= 32'd0;
+          pod_rem_cons_wait_cyc_q <= 32'd0;
+          pod_loc_iq_stall_cyc_q  <= 32'd0;
+          pod_serial_phase_cyc_q  <= 32'd0;
+        end else begin
+          logic [31:0] ins_inc_v, bor_inc_v, ret_inc_v, sq_inc_v, cw_cnt_v, cw_cyc_v;
+          logic        loc_stall_v;
+          logic [CORE_ROB_N-1:0] nxt_rob_rem_v;
+          logic [CORE_PRF_N-1:0] nxt_tag_inf_v, nxt_tag_cons_v;
+
+          ins_inc_v     = 32'd0;
+          bor_inc_v     = 32'd0;
+          ret_inc_v     = 32'd0;
+          sq_inc_v      = 32'd0;
+          cw_cnt_v      = 32'd0;
+          cw_cyc_v      = 32'd0;
+          loc_stall_v   = 1'b0;
+          nxt_rob_rem_v = pod_rob_rem_q;
+          nxt_tag_inf_v = pod_tag_rem_inflight_q;
+          nxt_tag_cons_v = pod_tag_rem_has_cons_q;
+
+          if (pod_donor_master_en_i) begin
+            // 1. Retired remote work
+            for (int unsigned l = 0; l < CORE_RET_N; l++) begin
+              if (rob_retire_ack[l] && nxt_rob_rem_v[rob_head_index[l]]) begin
+                ret_inc_v = ret_inc_v + 32'd1;
+                nxt_rob_rem_v[rob_head_index[l]] = 1'b0;
+              end
+            end
+
+            // 2. Remote WB return clears inflight producer tag
+            for (int unsigned c = 0; c < POD_HALF_CLU; c++) begin
+              if (c_wb_valid[c + POD_HALF_CLU] && c_wb_ready[c + POD_HALF_CLU] &&
+                  !c_wb_ev[c + POD_HALF_CLU].dst.x0 && (int'(c_wb_ev[c + POD_HALF_CLU].dst.tag) < CORE_PRF_N)) begin
+                nxt_tag_inf_v[c_wb_ev[c + POD_HALF_CLU].dst.tag]  = 1'b0;
+                nxt_tag_cons_v[c_wb_ev[c + POD_HALF_CLU].dst.tag] = 1'b0;
+              end
+              if (CORE_CLU_DUAL_WB && c_wb1_valid[c + POD_HALF_CLU] && c_wb1_ready[c + POD_HALF_CLU] &&
+                  !c_wb1_ev[c + POD_HALF_CLU].dst.x0 && (int'(c_wb1_ev[c + POD_HALF_CLU].dst.tag) < CORE_PRF_N)) begin
+                nxt_tag_inf_v[c_wb1_ev[c + POD_HALF_CLU].dst.tag]  = 1'b0;
+                nxt_tag_cons_v[c_wb1_ev[c + POD_HALF_CLU].dst.tag] = 1'b0;
+              end
+              if (CORE_DUAL_DST && c_fus_wb_valid[c + POD_HALF_CLU] && c_fus_wb_ready[c + POD_HALF_CLU] &&
+                  !c_fus_wb_ev[c + POD_HALF_CLU].dst.x0 && (int'(c_fus_wb_ev[c + POD_HALF_CLU].dst.tag) < CORE_PRF_N)) begin
+                nxt_tag_inf_v[c_fus_wb_ev[c + POD_HALF_CLU].dst.tag]  = 1'b0;
+                nxt_tag_cons_v[c_fus_wb_ev[c + POD_HALF_CLU].dst.tag] = 1'b0;
+              end
+              if (CORE_DUAL_DST && CORE_CLU_DUAL_FUS && c_fus_wb1_valid[c + POD_HALF_CLU] && c_fus_wb1_ready[c + POD_HALF_CLU] &&
+                  !c_fus_wb1_ev[c + POD_HALF_CLU].dst.x0 && (int'(c_fus_wb1_ev[c + POD_HALF_CLU].dst.tag) < CORE_PRF_N)) begin
+                nxt_tag_inf_v[c_fus_wb1_ev[c + POD_HALF_CLU].dst.tag]  = 1'b0;
+                nxt_tag_cons_v[c_fus_wb1_ev[c + POD_HALF_CLU].dst.tag] = 1'b0;
+              end
+            end
+
+            // 3. First-dependent-consumer wait check on local inserts & active remote tags
+            for (int unsigned c = 0; c < POD_HALF_CLU; c++) begin
+              if (phys_ins0_v_c[c] && phys_ins0_rdy_w[c]) begin
+                logic [CORE_TAG_W-1:0] ls1_t, ls2_t, ls3_t;
+                logic                  ls1_r, ls2_r, ls3_r;
+                /* verilator lint_off UNUSEDSIGNAL */
+                mosaic_uop_pkg::uop_meta_t lm_v;
+                /* verilator lint_on UNUSEDSIGNAL */
+                lm_v  = xb_dst_pay_c[c][POD_INS_PAY_W - CORE_UOP_ID_W - $bits(mosaic_uop_pkg::uop_meta_t) +: $bits(mosaic_uop_pkg::uop_meta_t)];
+                ls1_t = xb_dst_pay_c[c][CORE_TAG_W + CORE_IGEN_W + 2*(CORE_TAG_W + CORE_IGEN_W + 1 + CORE_XLEN) + CORE_IGEN_W + 1 + CORE_XLEN +: CORE_TAG_W];
+                ls1_r = xb_dst_pay_c[c][CORE_TAG_W + CORE_IGEN_W + 2*(CORE_TAG_W + CORE_IGEN_W + 1 + CORE_XLEN) + CORE_XLEN];
+                ls2_t = xb_dst_pay_c[c][CORE_TAG_W + CORE_IGEN_W + 1*(CORE_TAG_W + CORE_IGEN_W + 1 + CORE_XLEN) + CORE_IGEN_W + 1 + CORE_XLEN +: CORE_TAG_W];
+                ls2_r = xb_dst_pay_c[c][CORE_TAG_W + CORE_IGEN_W + 1*(CORE_TAG_W + CORE_IGEN_W + 1 + CORE_XLEN) + CORE_XLEN];
+                ls3_t = xb_dst_pay_c[c][CORE_TAG_W + CORE_IGEN_W + CORE_IGEN_W + 1 + CORE_XLEN +: CORE_TAG_W];
+                ls3_r = xb_dst_pay_c[c][CORE_TAG_W + CORE_IGEN_W + CORE_XLEN];
+                if (!ls1_r && (ls1_t != {CORE_TAG_W{1'b0}}) && (int'(ls1_t) < CORE_PRF_N) && nxt_tag_inf_v[ls1_t]) begin
+                  if (!nxt_tag_cons_v[ls1_t]) cw_cnt_v = cw_cnt_v + 32'd1;
+                  nxt_tag_cons_v[ls1_t] = 1'b1;
+                end
+                if (!ls2_r && (ls2_t != {CORE_TAG_W{1'b0}}) && (int'(ls2_t) < CORE_PRF_N) && nxt_tag_inf_v[ls2_t]) begin
+                  if (!nxt_tag_cons_v[ls2_t]) cw_cnt_v = cw_cnt_v + 32'd1;
+                  nxt_tag_cons_v[ls2_t] = 1'b1;
+                end
+                if (lm_v.uses_rs3 && !ls3_r && (ls3_t != {CORE_TAG_W{1'b0}}) && (int'(ls3_t) < CORE_PRF_N) && nxt_tag_inf_v[ls3_t]) begin
+                  if (!nxt_tag_cons_v[ls3_t]) cw_cnt_v = cw_cnt_v + 32'd1;
+                  nxt_tag_cons_v[ls3_t] = 1'b1;
+                end
+              end
+              if (phys_ins1_v_c[c] && phys_ins1_rdy_w[c]) begin
+                logic [CORE_TAG_W-1:0] ls1_t, ls2_t, ls3_t;
+                logic                  ls1_r, ls2_r, ls3_r;
+                /* verilator lint_off UNUSEDSIGNAL */
+                mosaic_uop_pkg::uop_meta_t lm_v;
+                /* verilator lint_on UNUSEDSIGNAL */
+                lm_v  = xb_dst_pay_c[POD_HALF_CLU + c][POD_INS_PAY_W - CORE_UOP_ID_W - $bits(mosaic_uop_pkg::uop_meta_t) +: $bits(mosaic_uop_pkg::uop_meta_t)];
+                ls1_t = xb_dst_pay_c[POD_HALF_CLU + c][CORE_TAG_W + CORE_IGEN_W + 2*(CORE_TAG_W + CORE_IGEN_W + 1 + CORE_XLEN) + CORE_IGEN_W + 1 + CORE_XLEN +: CORE_TAG_W];
+                ls1_r = xb_dst_pay_c[POD_HALF_CLU + c][CORE_TAG_W + CORE_IGEN_W + 2*(CORE_TAG_W + CORE_IGEN_W + 1 + CORE_XLEN) + CORE_XLEN];
+                ls2_t = xb_dst_pay_c[POD_HALF_CLU + c][CORE_TAG_W + CORE_IGEN_W + 1*(CORE_TAG_W + CORE_IGEN_W + 1 + CORE_XLEN) + CORE_IGEN_W + 1 + CORE_XLEN +: CORE_TAG_W];
+                ls2_r = xb_dst_pay_c[POD_HALF_CLU + c][CORE_TAG_W + CORE_IGEN_W + 1*(CORE_TAG_W + CORE_IGEN_W + 1 + CORE_XLEN) + CORE_XLEN];
+                ls3_t = xb_dst_pay_c[POD_HALF_CLU + c][CORE_TAG_W + CORE_IGEN_W + CORE_IGEN_W + 1 + CORE_XLEN +: CORE_TAG_W];
+                ls3_r = xb_dst_pay_c[POD_HALF_CLU + c][CORE_TAG_W + CORE_IGEN_W + CORE_XLEN];
+                if (!ls1_r && (ls1_t != {CORE_TAG_W{1'b0}}) && (int'(ls1_t) < CORE_PRF_N) && nxt_tag_inf_v[ls1_t]) begin
+                  if (!nxt_tag_cons_v[ls1_t]) cw_cnt_v = cw_cnt_v + 32'd1;
+                  nxt_tag_cons_v[ls1_t] = 1'b1;
+                end
+                if (!ls2_r && (ls2_t != {CORE_TAG_W{1'b0}}) && (int'(ls2_t) < CORE_PRF_N) && nxt_tag_inf_v[ls2_t]) begin
+                  if (!nxt_tag_cons_v[ls2_t]) cw_cnt_v = cw_cnt_v + 32'd1;
+                  nxt_tag_cons_v[ls2_t] = 1'b1;
+                end
+                if (lm_v.uses_rs3 && !ls3_r && (ls3_t != {CORE_TAG_W{1'b0}}) && (int'(ls3_t) < CORE_PRF_N) && nxt_tag_inf_v[ls3_t]) begin
+                  if (!nxt_tag_cons_v[ls3_t]) cw_cnt_v = cw_cnt_v + 32'd1;
+                  nxt_tag_cons_v[ls3_t] = 1'b1;
+                end
+              end
+            end
+            if (|(nxt_tag_inf_v & nxt_tag_cons_v)) begin
+              cw_cyc_v = 32'd1;
+            end
+
+            // 4. Squashed remote work on full flush or branch recovery
+            if (redirect_valid || cluster_flush_pulse) begin
+              for (int unsigned r = 0; r < CORE_ROB_N; r++) begin
+                if (nxt_rob_rem_v[r]) sq_inc_v = sq_inc_v + 32'd1;
+              end
+              nxt_rob_rem_v  = '0;
+              nxt_tag_inf_v  = '0;
+              nxt_tag_cons_v = '0;
+            end else if (br_rec_fire_c) begin
+              for (int unsigned r = 0; r < CORE_ROB_N; r++) begin
+                logic [CORE_IDX_W-1:0] age_v;
+                age_v = CORE_IDX_W'(r) - rob_head_index[0];
+                if (nxt_rob_rem_v[r] && ({1'b0, age_v} >= br_rec_keep_cnt_c)) begin
+                  sq_inc_v = sq_inc_v + 32'd1;
+                  nxt_rob_rem_v[r] = 1'b0;
+                end
+              end
+              nxt_tag_inf_v  = '0;
+              nxt_tag_cons_v = '0;
+            end else begin
+              // 5. Record newly dispatched remote uops (ins0, ins1, donated MD)
+              for (int unsigned c = 0; c < POD_HALF_CLU; c++) begin
+                if (pod_donor_m_ins0_valid_o[c] && pod_donor_m_room0_i[c]) begin
+                  logic [CORE_IDX_W-1:0]    rridx_v;
+                  logic [CORE_TAG_W-1:0]    rdst_v;
+                  rridx_v = xb_dst_pay_c[2*POD_HALF_CLU + c][POD_INS_PAY_W - CORE_UOP_ID_W + CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W];
+                  rdst_v  = xb_dst_pay_c[2*POD_HALF_CLU + c][CORE_IGEN_W +: CORE_TAG_W];
+                  ins_inc_v = ins_inc_v + 32'd1;
+                  if (xb_rem_borrow_c[c]) bor_inc_v = bor_inc_v + 32'd1;
+                  nxt_rob_rem_v[rridx_v] = 1'b1;
+                  if ((rdst_v != {CORE_TAG_W{1'b0}}) && (int'(rdst_v) < CORE_PRF_N)) begin
+                    nxt_tag_inf_v[rdst_v]  = 1'b1;
+                    nxt_tag_cons_v[rdst_v] = 1'b0;
+                  end
+                end
+                if (pod_donor_m_ins1_valid_o[c] && pod_donor_m_room1_i[c]) begin
+                  logic [CORE_IDX_W-1:0]    rridx_v;
+                  logic [CORE_TAG_W-1:0]    rdst_v;
+                  rridx_v = xb_dst_pay_c[3*POD_HALF_CLU + c][POD_INS_PAY_W - CORE_UOP_ID_W + CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W];
+                  rdst_v  = xb_dst_pay_c[3*POD_HALF_CLU + c][CORE_IGEN_W +: CORE_TAG_W];
+                  ins_inc_v = ins_inc_v + 32'd1;
+                  nxt_rob_rem_v[rridx_v] = 1'b1;
+                  if ((rdst_v != {CORE_TAG_W{1'b0}}) && (int'(rdst_v) < CORE_PRF_N)) begin
+                    nxt_tag_inf_v[rdst_v]  = 1'b1;
+                    nxt_tag_cons_v[rdst_v] = 1'b0;
+                  end
+                end
+              end
+              if (pod_donor_m_md_valid_o && pod_donor_m_md_ready_i) begin
+                ins_inc_v = ins_inc_v + 32'd1;
+                nxt_rob_rem_v[c_md_req_rob_index[0]] = 1'b1;
+                if ((c_md_req_dst_tag[0] != {CORE_TAG_W{1'b0}}) && (int'(c_md_req_dst_tag[0]) < CORE_PRF_N)) begin
+                  nxt_tag_inf_v[c_md_req_dst_tag[0]]  = 1'b1;
+                  nxt_tag_cons_v[c_md_req_dst_tag[0]] = 1'b0;
+                end
+              end
+            end
+
+            // 6. Local IQ insert stalls
+            for (int unsigned c = 0; c < POD_HALF_CLU; c++) begin
+              if ((c_ins_valid[c] && !c_ins_ready[c]) ||
+                  (xb_fold_loc_c[c] && c_ins_valid[c + POD_HALF_CLU] && !c_ins_ready[c + POD_HALF_CLU])) begin
+                loc_stall_v = 1'b1;
+              end
+            end
+
+            pod_rem_ins_cnt_q       <= pod_rem_ins_cnt_q       + ins_inc_v;
+            pod_rem_borrow_cnt_q    <= pod_rem_borrow_cnt_q    + bor_inc_v;
+            pod_rem_retired_cnt_q   <= pod_rem_retired_cnt_q   + ret_inc_v;
+            pod_rem_squashed_cnt_q  <= pod_rem_squashed_cnt_q  + sq_inc_v;
+            pod_rem_cons_wait_cnt_q <= pod_rem_cons_wait_cnt_q + cw_cnt_v;
+            pod_rem_cons_wait_cyc_q <= pod_rem_cons_wait_cyc_q + cw_cyc_v;
+            if (loc_stall_v)           pod_loc_iq_stall_cyc_q <= pod_loc_iq_stall_cyc_q + 32'd1;
+            if (pod_serial_br_phase_c) pod_serial_phase_cyc_q <= pod_serial_phase_cyc_q + 32'd1;
+          end else begin
+            nxt_rob_rem_v  = '0;
+            nxt_tag_inf_v  = '0;
+            nxt_tag_cons_v = '0;
+          end
+
+          pod_rob_rem_q          <= nxt_rob_rem_v;
+          pod_tag_rem_inflight_q <= nxt_tag_inf_v;
+          pod_tag_rem_has_cons_q <= nxt_tag_cons_v;
+        end
+      end
+    end else begin : g_no_pod_rem_telem
+      /* verilator lint_off UNUSEDSIGNAL */
+      wire _unused_xb_rem_borrow = &{1'b0, xb_rem_borrow_c};
+      /* verilator lint_on UNUSEDSIGNAL */
+      assign pod_rem_ins_cnt_q       = 32'd0;
+      assign pod_rem_borrow_cnt_q    = 32'd0;
+      assign pod_rem_retired_cnt_q   = 32'd0;
+      assign pod_rem_squashed_cnt_q  = 32'd0;
+      assign pod_rem_cons_wait_cnt_q = 32'd0;
+      assign pod_rem_cons_wait_cyc_q = 32'd0;
+      assign pod_loc_iq_stall_cyc_q  = 32'd0;
+      assign pod_serial_phase_cyc_q  = 32'd0;
     end
 
     always_comb begin : comb_pod_steer_view

@@ -1,0 +1,16 @@
+[tasks]
+prove
+
+[options]
+prove: mode prove
+prove: depth 20
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal -sv w27_273a_remote_steer_equiv.sv
+prep -top w27_273a_remote_steer_equiv
+
+[files]
+formal/w27_273a_remote_steer_equiv.sv
