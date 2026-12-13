@@ -24,8 +24,9 @@
 `default_nettype none
 
 module mcu_id_rf_stage #(
-    parameter logic [63:0] RESET_PC    = 64'h0000_0000_8000_0000,
-    parameter bit          PIPE_MUL_EN = 1'b1
+    parameter logic [63:0] RESET_PC      = 64'h0000_0000_8000_0000,
+    parameter bit          PIPE_MUL_EN   = 1'b1,
+    parameter bit          ASIC_PIPE_OPT = 1'b0
 ) (
     input  logic                       clk_i,
     input  logic                       rst_i,
@@ -350,15 +351,17 @@ module mcu_id_rf_stage #(
                               );
   wire np_id_fp_haz_c       = p0_fp_sb_haz_c || p1_fp_sb_haz_c || fp_struct_haz_c;
 
-  // True 0-Cycle Load-Use on Pipe-0 (Native + Pure Guest ALU + Guest Store-Data)!
-  // 1-Cycle Interlock ONLY for MUL-Use, Guest I08/Branch/NZCV Load-Use, Int-Load->FP-CVT, Pipe-0 LOAD->Pipe-1, or FP Scoreboard!
+  // True 0-Cycle Load-Use on Pipe-0 (ASIC_PIPE_OPT=0) OR clean 1-Cycle Load-Use Interlock (ASIC_PIPE_OPT=1)!
+  // 1-Cycle Interlock for MUL-Use, Guest I08/Branch/NZCV Load-Use, Int-Load->FP-CVT, Pipe-0 LOAD->Pipe-1, or FP Scoreboard!
   assign np_id_lu_c      = np_id_fp_haz_c || (
                            id_v_q && ex_v_i && !ex_rd_is_x0_c && (
                              (ex_is_mul_i && (p0_uses_ex_rd_c || p1_uses_ex_rd_c)) ||
                              ((ex_mem_kind_i == mosaic_pkg::MEM_LOAD) &&
-                              ((ex_from_guest_i && p0_uses_ex_rd_c && !(id_guest_alu_byp_ok_c || id_guest_st_dat_only_c)) ||
-                               id_fp_int_rs1_lu_c ||
-                               p1_uses_ex_rd_c))
+                              (ASIC_PIPE_OPT
+                                ? (p0_uses_ex_rd_c || id_fp_int_rs1_lu_c || p1_uses_ex_rd_c)
+                                : ((ex_from_guest_i && p0_uses_ex_rd_c && !(id_guest_alu_byp_ok_c || id_guest_st_dat_only_c)) ||
+                                   id_fp_int_rs1_lu_c ||
+                                   p1_uses_ex_rd_c)))
                            ));
 
   // Drain only applies to Native NPIPE (Guest pipeline drain is driven directly by u_chimera_fe!)
@@ -702,8 +705,9 @@ module mcu_id_rf_stage #(
                          : (ex_held_q ? ex_rs2_hold_q : p0_rf_r2_c);
 
   // Bank-Aware Pipe-0 EX Forwarding (`MEM.P1 > MEM.P0[L0/STB/ALU] > WB.P1 > WB.P0 > RF_WB > RF`)
-  wire mem_ld_r1_c  = mem_fwd_r1_c && mem_is_load_i && !mem_p1_r1_c;
-  wire mem_ld_r2_c  = mem_fwd_r2_c && mem_is_load_i && !mem_p1_r2_c;
+  // Under ASIC_PIPE_OPT=1, 0-cycle L0 load-use bypass is severed (1-cycle interlock -> pure-FF WB forwarding!).
+  wire mem_ld_r1_c  = !ASIC_PIPE_OPT && mem_fwd_r1_c && mem_is_load_i && !mem_p1_r1_c;
+  wire mem_ld_r2_c  = !ASIC_PIPE_OPT && mem_fwd_r2_c && mem_is_load_i && !mem_p1_r2_c;
   wire [63:0] np_rs1_nol0_fwd_c = mem_p1_r1_c                      ? mem_p1_data_i
                                 : (mem_fwd_r1_c && !mem_is_load_i) ? mem_alu_res_i
                                                                    : np_rs1_nonmem_c;
@@ -1075,7 +1079,8 @@ module mcu_id_rf_stage #(
                           fe_pipe_pred_i.valid, fe_pipe_pred_i.is_cond, fe_pipe_pred_i.is_call, fe_pipe_pred_i.is_ret,
                           id_pred_q.valid, id_pred_q.is_cond, id_pred_q.is_call, id_pred_q.is_ret,
                           np_dec_ext_c, np_dec_raw_w, p1_dec_ext_c,
-                          np_fp_dec_c, p1_fp_dec_c};
+                          np_fp_dec_c, p1_fp_dec_c,
+                          id_guest_alu_byp_ok_c, id_guest_st_dat_only_c, mem_fwd_data_i, mem_ld_hi0_i};
   /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule : mcu_id_rf_stage
