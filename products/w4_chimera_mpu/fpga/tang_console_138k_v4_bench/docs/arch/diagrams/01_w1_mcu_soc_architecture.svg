@@ -89,8 +89,8 @@
   <rect x="1606.0" y="155.0" width="86.0" height="20" rx="10" fill="#0b131e" stroke="#60a5fa" stroke-width="1.1"/>
   <text x="1649.0" y="168.5" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.8" font-weight="700" fill="#eff6ff" text-anchor="middle">0 Dup Pipes</text>
   <rect x="36.0" y="588.0" width="1084.0" height="486.0" rx="12" fill="#241a0d" stroke="#784e18" stroke-width="1.4"/>
-  <text x="50.0" y="610.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#fff7ed" text-anchor="start">Layer 2: Off-Core Memory, 32 KiB XIP$ &amp; 64 KiB Zero-Inversion L2 (rtl/mem/)</text>
-  <text x="50.0" y="625.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#fde68a" text-anchor="start">Unified I+D 32 KiB 2-Way XIP$ + Prefetch • 64 KiB 2048×32B Zero-Inv WB L2 (WBB+PF) • Core L0/DTCM Resides ONLY Inside u_cpu!</text>
+  <text x="50.0" y="610.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.0" font-weight="700" fill="#fff7ed" text-anchor="start">Layer 2: Off-Core Memory, 32K XIP$ &amp; 64K Zero-Inv L2 (rtl/mem/)</text>
+  <text x="50.0" y="625.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.6" font-weight="500" fill="#fde68a" text-anchor="start">Unified 32K XIP$ + Prefetch · 64K Zero-Inv WB L2 (WBB+PF) · L0/DTCM Inside u_cpu!</text>
   <rect x="1001.4" y="597.0" width="106.6" height="20" rx="10" fill="#0b131e" stroke="#fbbf24" stroke-width="1.1"/>
   <text x="1054.7" y="610.5" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.8" font-weight="700" fill="#fff7ed" text-anchor="middle">77 Mem (260 PnR)</text>
   <rect x="1140.0" y="588.0" width="580.0" height="486.0" rx="12" fill="#141b26" stroke="#475569" stroke-width="1.4"/>
@@ -161,9 +161,9 @@
   <polyline points="1404.0,408.0 1418.0,408.0" fill="none" stroke="#fb7185" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-rose)"/>
   <polyline points="330.0,236.0 352.0,236.0" fill="none" stroke="#34d399" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-emerald)"/>
   <polyline points="1252.0,448.0 1252.0,498.0" fill="none" stroke="#22d3ee" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-start="url(#arr-cyan)" marker-end="url(#arr-cyan)"/>
-  <polyline points="368.0,174.0 344.0,174.0 344.0,678.0 338.0,678.0" fill="none" stroke="#34d399" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="5,3.5" marker-end="url(#arr-emerald)"/>
-  <polyline points="112.0,552.0 112.0,576.0 43.0,576.0 43.0,700.0 52.0,700.0" fill="none" stroke="#34d399" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-start="url(#arr-emerald)" marker-end="url(#arr-emerald)"/>
-  <polyline points="660.0,552.0 660.0,638.0" fill="none" stroke="#22d3ee" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" marker-start="url(#arr-cyan)" marker-end="url(#arr-cyan)"/>
+  <polyline points="368.0,174.0 344.0,174.0 344.0,478.0 22.0,478.0 22.0,678.0 52.0,678.0" fill="none" stroke="#34d399" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="5,3.5" marker-end="url(#arr-emerald)"/>
+  <polyline points="112.0,552.0 112.0,578.0 29.0,578.0 29.0,708.0 52.0,708.0" fill="none" stroke="#34d399" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-start="url(#arr-emerald)" marker-end="url(#arr-emerald)"/>
+  <polyline points="726.0,552.0 726.0,638.0" fill="none" stroke="#22d3ee" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" marker-start="url(#arr-cyan)" marker-end="url(#arr-cyan)"/>
   <polyline points="746.0,702.0 776.0,702.0" fill="none" stroke="#fbbf24" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" marker-start="url(#arr-amber)" marker-end="url(#arr-amber)"/>
   <polyline points="761.0,552.0 761.0,794.0 242.0,794.0 242.0,822.0" fill="none" stroke="#fbbf24" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-start="url(#arr-amber)" marker-end="url(#arr-amber)"/>
   <polyline points="432.0,939.0 466.0,939.0" fill="none" stroke="#fbbf24" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-start="url(#arr-amber)" marker-end="url(#arr-amber)"/>
@@ -205,7 +205,7 @@
   <text x="874.0" y="299.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="600" fill="#fde68a" text-anchor="middle">R16 Castagnoli CRC-32C Fail-Closed Lifecycle</text>
   <text x="1009.0" y="341.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#67e8f9" text-anchor="middle">2-Wide</text>
   <text x="719.0" y="348.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#67e8f9" text-anchor="start">mcu_bsram_uoc (2W Paired DµC)</text>
-  <text x="719.0" y="364.3" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#bae6fd" text-anchor="start">10 BS (1024 FPGA; 20 BS 2048 ASIC) · Cached br</text>
+  <text x="719.0" y="364.3" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#bae6fd" text-anchor="start">10 BS FPGA / 20 BS ASIC · Cached br/else</text>
   <text x="1000.5" y="407.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#67e8f9" text-anchor="middle">3-Op/2-µop</text>
   <text x="719.0" y="414.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#67e8f9" text-anchor="start">mcu_chimera_ucode_seq + gbuf_q[0..3]</text>
   <text x="719.0" y="430.3" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="500" fill="#6ee7b7" text-anchor="start">Peak 3-Op/2-µop · 2W Call · 0c Elide · Non-Drain</text>
@@ -239,8 +239,8 @@
   <text x="878.0" y="536.5" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.0" font-weight="500" fill="#bae6fd" text-anchor="middle">Masters: M0 I-Cache 4-Beat AR/R | M1 Core LSU/STB Split R/W | M2 ST7735S Priority DMA  •  Slaves: L2/DDR3, XIP$, BRAM, MMIO/WB Sub-Bridge</text>
   <rect x="1088.6" y="474.5" width="130.8" height="15.0" rx="4" fill="#0c121b" stroke="#22d3ee" stroke-opacity="0.55" stroke-width="0.9"/>
   <text x="1154.0" y="485.0" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.3" font-weight="600" fill="#22d3ee" text-anchor="middle">M0/M1: AXI4 + 256b Fill</text>
-  <rect x="205.2" y="562.5" width="125.7" height="15.0" rx="4" fill="#0c121b" stroke="#34d399" stroke-opacity="0.55" stroke-width="0.9"/>
-  <text x="268.0" y="573.0" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.3" font-weight="600" fill="#34d399" text-anchor="middle">Port-A 64b IF (0-wait)</text>
+  <rect x="127.2" y="470.5" width="125.7" height="15.0" rx="4" fill="#0c121b" stroke="#34d399" stroke-opacity="0.55" stroke-width="0.9"/>
+  <text x="190.0" y="481.0" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.3" font-weight="600" fill="#34d399" text-anchor="middle">Port-A 64b IF (0-wait)</text>
   <text x="307.0" y="655.4" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.2" font-weight="700" fill="#d1fae5" text-anchor="middle">8 DPB</text>
   <text x="195.0" y="683.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#d1fae5" text-anchor="middle">tang_bram_bootrom (Stage-0)</text>
   <text x="195.0" y="699.2" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#fde68a" text-anchor="middle">16 KiB (8 DPB): 1.8K Stage-0 + RAM</text>
@@ -286,10 +286,10 @@
   <text x="958.0" y="970.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#e2e8f0" text-anchor="middle">1.5 MiB FreeRTOS heap_4 · 512K wasm3</text>
   <text x="958.0" y="984.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.2" font-weight="500" fill="#6ee7b7" text-anchor="middle">1 MiB Cache-Stress Sweep (0-Inv OK!)</text>
   <text x="958.0" y="997.9" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="9.2" font-weight="600" fill="#67e8f9" text-anchor="middle">0x4003_F000 DTCM -&gt; Inside Core L0!</text>
-  <rect x="82.8" y="562.5" width="58.5" height="15.0" rx="4" fill="#0c121b" stroke="#34d399" stroke-opacity="0.55" stroke-width="0.9"/>
-  <text x="112.0" y="573.0" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.3" font-weight="600" fill="#34d399" text-anchor="middle">AXI4 BRAM</text>
-  <rect x="686.8" y="562.5" width="58.5" height="15.0" rx="4" fill="#0c121b" stroke="#22d3ee" stroke-opacity="0.55" stroke-width="0.9"/>
-  <text x="716.0" y="573.0" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.3" font-weight="600" fill="#22d3ee" text-anchor="middle">AXI4 XIP$</text>
+  <rect x="82.8" y="557.5" width="58.5" height="15.0" rx="4" fill="#0c121b" stroke="#34d399" stroke-opacity="0.55" stroke-width="0.9"/>
+  <text x="112.0" y="568.0" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.3" font-weight="600" fill="#34d399" text-anchor="middle">AXI4 BRAM</text>
+  <rect x="648.8" y="562.5" width="58.5" height="15.0" rx="4" fill="#0c121b" stroke="#22d3ee" stroke-opacity="0.55" stroke-width="0.9"/>
+  <text x="678.0" y="573.0" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.3" font-weight="600" fill="#22d3ee" text-anchor="middle">AXI4 XIP$</text>
   <rect x="395.8" y="786.5" width="208.3" height="15.0" rx="4" fill="#0c121b" stroke="#fbbf24" stroke-opacity="0.55" stroke-width="0.9"/>
   <text x="500.0" y="797.0" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="8.3" font-weight="600" fill="#fbbf24" text-anchor="middle">AXI4 SLV0 + 256b Fill (0x4000_* -&gt; L2)</text>
   <rect x="432.7" y="908.5" width="32.7" height="15.0" rx="4" fill="#0c121b" stroke="#fbbf24" stroke-opacity="0.55" stroke-width="0.9"/>

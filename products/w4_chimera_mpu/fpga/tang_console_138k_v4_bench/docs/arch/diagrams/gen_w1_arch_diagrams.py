@@ -742,7 +742,7 @@ def build_diagram_01() -> SvgCanvas:
     c_uoc = c.card(
         708, 324, 332, 58,
         "mcu_bsram_uoc (2W Paired DµC)",
-        [("10 BS (1024 FPGA; 20 BS 2048 ASIC) · Cached br", True, None)],
+        [("10 BS FPGA / 20 BS ASIC · Cached br/else", True, None)],
         theme="cyan",
         sub=True,
         align="start",
@@ -848,14 +848,14 @@ def build_diagram_01() -> SvgCanvas:
     )
     # Core LSU -> AXI4 Smart Hub
     c.wire([(1252, 448), (1252, 498)], color="#22d3ee", width=2.2, start_arrow="arr-cyan", end_arrow="arr-cyan", label="M0/M1: AXI4 + 256b Fill", label_pos=(1154, 482))
-    # Port-A direct BRAM fast path (terminates cleanly at tang_bram_bootrom RIGHT edge x=338!)
-    c.wire([(368, 174), (344, 174), (344, 678), (338, 678)], color="#34d399", width=1.8, end_arrow="arr-emerald", dashed=True, label="Port-A 64b IF (0-wait)", label_pos=(268, 570))
+    # Port-A direct BRAM fast path (routed cleanly via y=478 & left x=22 gutter outside Layer 2!)
+    c.wire([(368, 174), (344, 174), (344, 478), (22, 478), (22, 678), (52, 678)], color="#34d399", width=1.8, end_arrow="arr-emerald", dashed=True, label="Port-A 64b IF (0-wait)", label_pos=(190, 478))
 
     # ---- Bottom Left: Layer 2 Off-Core Memory & XIP Subsystem (ZERO L0 Here!) ----
     r_mem = c.region(
         36, 588, 1084, 486,
-        "Layer 2: Off-Core Memory, 32 KiB XIP$ & 64 KiB Zero-Inversion L2 (rtl/mem/)",
-        "Unified I+D 32 KiB 2-Way XIP$ + Prefetch • 64 KiB 2048×32B Zero-Inv WB L2 (WBB+PF) • Core L0/DTCM Resides ONLY Inside u_cpu!",
+        "Layer 2: Off-Core Memory, 32K XIP$ & 64K Zero-Inv L2 (rtl/mem/)",
+        "Unified 32K XIP$ + Prefetch · 64K Zero-Inv WB L2 (WBB+PF) · L0/DTCM Inside u_cpu!",
         theme="amber",
         badge="77 Mem (260 PnR)",
     )
@@ -952,9 +952,9 @@ def build_diagram_01() -> SvgCanvas:
         tag_theme="amber",
     )
 
-    # Memory Subsystem Interconnect Wires (zero text crossings!)
-    c.wire([(112, 552), (112, 576), (43, 576), (43, 700), (52, 700)], color="#34d399", width=1.6, start_arrow="arr-emerald", end_arrow="arr-emerald", label="AXI4 BRAM", label_pos=(112, 570))
-    c.wire([(660, 552), (660, 638)], color="#22d3ee", width=1.8, start_arrow="arr-cyan", end_arrow="arr-cyan", label="AXI4 XIP$", label_pos=(716, 570))
+    # Memory Subsystem Interconnect Wires (zero text crossings; AXI4 BRAM uses x=29 outer channel!)
+    c.wire([(112, 552), (112, 578), (29, 578), (29, 708), (52, 708)], color="#34d399", width=1.6, start_arrow="arr-emerald", end_arrow="arr-emerald", label="AXI4 BRAM", label_pos=(112, 565))
+    c.wire([(726, 552), (726, 638)], color="#22d3ee", width=1.8, start_arrow="arr-cyan", end_arrow="arr-cyan", label="AXI4 XIP$", label_pos=(678, 570))
     c.wire([(746, 702), (776, 702)], color="#fbbf24", width=1.8, start_arrow="arr-amber", end_arrow="arr-amber")
     # AXI4 Hub -> L2 DIRECTLY (routed cleanly down x=761 gutter clear of Layer 2 header!)
     c.wire([(761, 552), (761, 794), (242, 794), (242, 822)], color="#fbbf24", width=2.0, start_arrow="arr-amber", end_arrow="arr-amber", label="AXI4 SLV0 + 256b Fill (0x4000_* -> L2)", label_pos=(500, 794))

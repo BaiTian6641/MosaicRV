@@ -892,6 +892,8 @@ static void exec_dynamic_wasm(uint32_t eng_mask) {
         con_puts("\n");
     }
     (void)arena;
+    // Restore 3D WebAssembly demo code & geometry tables so FreeRTOS live cube resumes cleanly
+    chimera_stage_payloads();
     con_puts("[DYN WASM_DONE]\n");
 }
 
@@ -965,6 +967,7 @@ void task2_compute_entry(void *arg) {
             g_rtos.req_cmbench = 0U;
             extern void run_cmbench_suite_ex(int skip_wasm3);
             run_cmbench_suite_ex(m == 2U ? 1 : 0);
+            chimera_stage_payloads();
             continue;
         }
         if (g_rtos.req_cachebench != 0U) {
@@ -986,6 +989,7 @@ void task2_compute_entry(void *arg) {
         if (g_rtos.req_gbabench != 0U) {
             g_rtos.req_gbabench = 0U;
             run_gbabench_suite();
+            chimera_stage_payloads();
             continue;
         }
         if (g_rtos.req_showdown != 0U) {
@@ -1129,7 +1133,7 @@ void rtos_main(void) {
 
     uint64_t misa = csr_read(misa);
     con_puts("\n====================================================================\n");
-    con_puts(" TANG CONSOLE 138K v4.5: W1.5-CHIMERA-MCU RV64IMACBF + DISAGG VPU/FPU\n");
+    con_puts(" TANG CONSOLE 138K v4.6: W1.5-CHIMERA-MCU RV64IMACBF + DISAGG VPU/FPU\n");
     con_puts("====================================================================\n");
     con_puts("[BOOT] BOARD_ID=0x"); con_put_hex(GPIO_BOARD_ID, 16);
     con_puts(" MISA=0x"); con_put_hex(misa, 16);
