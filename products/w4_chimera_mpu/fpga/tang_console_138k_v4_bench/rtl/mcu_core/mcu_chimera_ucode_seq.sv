@@ -77,10 +77,10 @@ module mcu_chimera_ucode_seq #(
   wire [4:0] c0_sub_c = cur_ir_i[19:15];
   wire [6:0] c0_f7_c  = cur_ir_i[31:25];
 
-  // Register-bank (`c0_f3 == 6`) generic format unpack
+  // Register-bank (`c0_f3 == 6`) generic format unpack (`cur_ir_i[7] == 1` = fill-time DFE flag suppress!)
   wire [2:0] g_fmt_c    = cur_ir_i[27:25];
   wire       g_usesub_c = cur_ir_i[29];
-  wire       g_setfl_c  = g_usesub_c ? gsubop_entry_i[4]   : cur_ir_i[20];
+  wire       g_setfl_c  = !cur_ir_i[7] && (g_usesub_c ? gsubop_entry_i[4] : cur_ir_i[20]);
   wire       g_wrrd_c   = g_usesub_c ? gsubop_entry_i[5]   : cur_ir_i[28];
   wire [3:0] g_fn_c     = g_usesub_c ? gsubop_entry_i[3:0]
                         : ((g_fmt_c == 3'd6) ? (greg_word_i[7] ? 4'd2 : 4'd1)

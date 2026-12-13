@@ -18,6 +18,7 @@ rtl/mem/w4_tile_l0_data_gw5a.sv
 rtl/mcu_core/mcu_lsu_1p5.sv
 rtl/mcu_core/mcu_csr_pmu_trap.sv
 rtl/mcu_core/mcu_chimera_ucode_seq.sv
+rtl/mcu_core/mcu_chimera_fillopt.sv
 rtl/mcu_core/mcu_chimera_fe.sv
 rtl/mcu_core/mcu_core_top.sv
 rtl/mem/tang_bram_bootrom.sv

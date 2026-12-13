@@ -42,7 +42,8 @@ module mcu_core_top #(
     parameter int unsigned BSRAM_UOC_ENTRIES = 2048,
     parameter bit          PIPE_MUL_EN       = 1'b1,
     parameter bit          ICG_EN            = 1'b1,
-    parameter bit          OPT1_AGU_EN       = 1'b1
+    parameter bit          OPT1_AGU_EN       = 1'b1,
+    parameter bit          OPT2_FILLOPT_EN   = 1'b1
 ) (
     input  logic         clk_i,
     input  logic         rst_i,
@@ -244,6 +245,7 @@ module mcu_core_top #(
   logic [4:0]  mem_p1_rd_w;
   logic [63:0] mem_p1_data_w;
   logic        wb_v_w, wb_reg_wr_w, wb_is_fp_ld_w, wb_fp_is_h_w, wb_from_guest_w, wb_guest_commit_w, wb_guest_commit2_w, wb_guest_commit3_w;
+  logic [2:0]  wb_guest_extra_ret_w;
   logic        pipe_cap_v_w;
   logic [1:0]  pipe_cap_kind_w;
   logic [63:0] pipe_cap_data_w;
@@ -251,6 +253,7 @@ module mcu_core_top #(
   logic [4:0]  wb_rd_w;
   logic [63:0] wb_data_w;
   logic        wb_p1_v_w, wb_p1_reg_wr_w, wb_p1_guest_commit_w;
+  logic [1:0]  wb_p1_guest_extra_ret_w;
   logic [3:0]  wb_p1_rd_bank_w;
   logic [4:0]  wb_p1_rd_w;
   logic [63:0] wb_p1_data_w;
@@ -318,7 +321,7 @@ module mcu_core_top #(
   logic        g_wb_req_w, g_wb_we_w, g_wb_gnt_w, g_wb_ack_w, g_wb_err_w;
   logic [63:0] g_wb_adr_w, g_wb_dat_w, g_wb_rdat_w;
   logic [7:0]  g_wb_sel_w;
-  logic [1:0]  fe_retire_cnt_w;
+  logic [2:0]  fe_retire_cnt_w;
   logic        g_vpu_ops_inc_w, g_vpu_flags_we_w, g_linmem_grow_we_w;
   logic [4:0]  g_vpu_fflags_w;
   logic        g_vpu_vxsat_w;
@@ -1132,6 +1135,7 @@ module mcu_core_top #(
       .wb_guest_commit_o       (wb_guest_commit_w),
       .wb_guest_commit2_o      (wb_guest_commit2_w),
       .wb_guest_commit3_o      (wb_guest_commit3_w),
+      .wb_guest_extra_ret_o    (wb_guest_extra_ret_w),
       .pipe_cap_v_o            (pipe_cap_v_w),
       .pipe_cap_kind_o         (pipe_cap_kind_w),
       .pipe_cap_data_o         (pipe_cap_data_w),
@@ -1141,6 +1145,7 @@ module mcu_core_top #(
       .wb_p1_rd_o              (wb_p1_rd_w),
       .wb_p1_data_o            (wb_p1_data_w),
       .wb_p1_guest_commit_o    (wb_p1_guest_commit_w),
+      .wb_p1_guest_extra_ret_o (wb_p1_guest_extra_ret_w),
       .np_mem_err_o            (np_mem_err_w),
       .np_mem_err_we_o         (np_mem_err_we_w),
       .np_mem_err_from_guest_o (np_mem_err_from_guest_w),
@@ -1188,15 +1193,17 @@ module mcu_core_top #(
       .g_wb_dat_o              (g_wb_rdat_w)
   );
 
-  wire [2:0] pipe_wb_guest_cnt_c = (in_guest_pipe_c && wb_v_w)
-                                 ? ({2'd0, wb_guest_commit_w} + {2'd0, wb_guest_commit2_w} +
-                                    {2'd0, wb_guest_commit3_w} + {2'd0, (wb_p1_v_w && wb_p1_guest_commit_w)})
-                                 : 3'd0;
-  wire [2:0] pipe_wb_nat_cnt_c   = (in_npipe_c && wb_v_w)
-                                 ? (3'd1 + {2'd0, wb_p1_v_w}) : 3'd0;
-  wire [2:0] total_retire_cnt_c  = {2'd0, core_retire_q} + {1'b0, fe_retire_cnt_w} +
+  wire [3:0] pipe_wb_guest_cnt_c = (in_guest_pipe_c && wb_v_w)
+                                 ? ({3'd0, wb_guest_commit_w} + {3'd0, wb_guest_commit2_w} +
+                                    {3'd0, wb_guest_commit3_w} + {1'b0, wb_guest_extra_ret_w} +
+                                    {3'd0, (wb_p1_v_w && wb_p1_guest_commit_w)} +
+                                    (wb_p1_v_w ? {2'd0, wb_p1_guest_extra_ret_w} : 4'd0))
+                                 : 4'd0;
+  wire [3:0] pipe_wb_nat_cnt_c   = (in_npipe_c && wb_v_w)
+                                 ? (4'd1 + {3'd0, wb_p1_v_w}) : 4'd0;
+  wire [3:0] total_retire_cnt_c  = {3'd0, core_retire_q} + {1'b0, fe_retire_cnt_w} +
                                    pipe_wb_nat_cnt_c + pipe_wb_guest_cnt_c;
-  wire [2:0] guest_retire_cnt_c  = {2'd0, core_guest_retire_q} + {1'b0, fe_retire_cnt_w} +
+  wire [3:0] guest_retire_cnt_c  = {3'd0, core_guest_retire_q} + {1'b0, fe_retire_cnt_w} +
                                    pipe_wb_guest_cnt_c;
 
   mcu_csr_pmu_trap #(.RESET_PC(RESET_PC)) u_csr_pmu_trap (
@@ -1311,7 +1318,8 @@ module mcu_core_top #(
       .BSRAM_UOC_EN      (BSRAM_UOC_EN),
       .BSRAM_UOC_ENTRIES (BSRAM_UOC_ENTRIES),
       .ICG_EN            (ICG_EN),
-      .OPT1_AGU_EN       (OPT1_AGU_EN)
+      .OPT1_AGU_EN       (OPT1_AGU_EN),
+      .OPT2_FILLOPT_EN   (OPT2_FILLOPT_EN)
   ) u_chimera_fe (
       .clk_i                 (clk_i),
       .rst_i                 (rst_i),

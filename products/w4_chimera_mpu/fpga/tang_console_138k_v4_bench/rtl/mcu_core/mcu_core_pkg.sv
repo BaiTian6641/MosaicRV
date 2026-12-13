@@ -16,6 +16,17 @@ package mcu_core_pkg;
   localparam logic [63:0] MISA_VAL             = 64'h8000_0000_0000_1127;
   localparam logic [63:0] MSTATUS_RESET        = 64'h0000_0000_0000_3A00; // MPP=M(3), FS=Initial(1), VS=Initial(1)
   localparam logic [6:0]  OP_CUSTOM0           = 7'b000_1011;
+  localparam logic [6:0]  OP_SUPER             = 7'b010_1011;
+
+  // ISA-Agnostic Fill-Time Super-Op Kinds (`ir[9:7]` when `ir[6:0] == OP_SUPER`)
+  localparam logic [2:0]  SUP_PAIR_RR          = 3'd0; // 2-push symbolic cache {regA, regB}
+  localparam logic [2:0]  SUP_PAIR_RI          = 3'd1; // 2-push symbolic cache {regA, imm32}
+  localparam logic [2:0]  SUP_ALU_RR           = 3'd2; // 3-operand reg-reg ALU/MUL/CMP/ROT (+ optional set/tee)
+  localparam logic [2:0]  SUP_ALU_RI           = 3'd3; // 3-operand reg-imm ALU/CMP/ROT/MOV (+ optional set/tee)
+  localparam logic [2:0]  SUP_MEM_LD           = 3'd4; // Fused sandbox linear-memory load (+ optional index & set)
+  localparam logic [2:0]  SUP_MEM_ST           = 3'd5; // Fused sandbox linear-memory store (reg or small imm)
+  localparam logic [2:0]  SUP_CMP_BR           = 3'd6; // Fused compare-and-branch (reg-reg / reg-imm / eqz / nez)
+  localparam logic [2:0]  SUP_MRK_RUN          = 3'd7; // Collapsed multi-marker block-enter / block-exit run (2..7)
   localparam logic [31:0] INSN_WFI             = 32'h1050_0073;
 
   // Standard M-mode + RVV + FP CSRs
@@ -173,6 +184,7 @@ package mcu_core_pkg;
     logic        guest_commit;    // Final uop of guest macro #0 (increment minstret / guest_cnt)
     logic        guest_commit2;   // Fused/folded 2nd guest macro retires on Pipe-0 simultaneously
     logic        guest_commit3;   // Fused/folded 3rd guest macro retires on Pipe-0 simultaneously
+    logic [2:0]  guest_extra_ret; // Additional collapsed guest ops retired on Pipe-0 (0..5)
     logic [1:0]  cap_kind;        // 0=none, 1=CAP_PC, 2=CAP_SH, 3=CAP_SPILL (pure-FF MEM/WB pipe capture)
     // Speculative Guest Conditional Branch Verification Sideband (shared u_bpu + EX resolver!)
     logic        g_br_chk;        // 1 = EX-stage speculative guest conditional branch check
@@ -196,6 +208,7 @@ package mcu_core_pkg;
     logic        zext32;
     logic [2:0]  wr_nzcv;         // 0=none, 3=NZ only, 5=shift C+NZ, 7=fast 1-cyc ADD/SUB 4-flag
     logic        guest_commit;
+    logic [1:0]  guest_extra_ret; // Additional collapsed guest ops retired on Pipe-1 (0..3)
   } fe_p1_sb_t;
 
   // Guest EX Branch Check Kinds
@@ -349,6 +362,7 @@ package mcu_core_pkg;
     logic                  p1_zext32;
     logic [2:0]            p1_wr_nzcv;
     logic                  p1_guest_commit;
+    logic [1:0]            p1_guest_extra_ret;
     // Pipelined Chimera-Nano Shared-Backend Sideband (0 when Native!)
     logic                  from_guest;
     logic                  zext32;
@@ -367,6 +381,7 @@ package mcu_core_pkg;
     logic                  guest_commit;
     logic                  guest_commit2;
     logic                  guest_commit3;
+    logic [2:0]            guest_extra_ret;
     logic [1:0]            cap_kind;
     logic                  g_br_chk;
     logic [1:0]            g_br_kind;
@@ -434,12 +449,14 @@ package mcu_core_pkg;
     logic [4:0]  p1_rd;
     logic [63:0] p1_alu_res;
     logic        p1_guest_commit;
+    logic [1:0]  p1_guest_extra_ret;
     // Guest flags
     logic        from_guest;
     logic        zext32;
     logic        guest_commit;
     logic        guest_commit2;
     logic        guest_commit3;
+    logic [2:0]  guest_extra_ret;
     logic [1:0]  cap_kind;
   } ex_to_mem_t;
 

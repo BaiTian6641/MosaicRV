@@ -81,6 +81,18 @@ module mcu_bsram_uoc #(
     input  logic        aux_patch_way_i = 1'b0,
     input  logic [31:0] aux_patch_dat_i = 32'd0,
 
+    // Fill/Learn-Time In-Place Super-Op Promotion & Dead-Flag Elimination Port (Opt 2, +0 BSRAMs!)
+    input  logic        sup_wr_en_i     = 1'b0,
+    input  logic        sup_wr_clr_p2_i = 1'b0,
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic [9:0]  sup_wr_idx_i    = 10'd0,
+    /* verilator lint_on UNUSEDSIGNAL */
+    input  logic        sup_wr_way_i    = 1'b0,
+    input  logic [31:0] sup_wr_ir_i     = 32'd0,
+    input  logic [3:0]  sup_wr_len_i    = 4'd0,
+    input  logic [31:0] sup_wr_aux32_i  = 32'd0,
+    input  logic [3:0]  sup_wr_msz_i    = 4'd0,
+
     // Registered lookup outputs (valid 1 cycle after rd_en_i: Slot 0 + Paired Slot 1!)
     output logic        rd_hit_o,
     output logic [9:0]  rd_hit_idx_o,
@@ -148,46 +160,54 @@ module mcu_bsram_uoc #(
   logic [35:0] rd_w0_b0_q, rd_w0_b1_q, rd_w0_b2_q, rd_w0_b3_q, rd_w0_b4_q;
   logic [35:0] rd_w1_b0_q, rd_w1_b1_q, rd_w1_b2_q, rd_w1_b3_q, rd_w1_b4_q;
 
-  logic             fill_ok_c, pair_ok_c, patch_ok_c;
+  logic             fill_ok_c, pair_ok_c, patch_ok_c, sup_ok_c, sup_clr_p2_c;
   logic             wr_way_c;
   logic             w0_fill_c, w1_fill_c;
+  logic             w0_b0_we_c, w1_b0_we_c;
   logic             w0_b1_we_c, w1_b1_we_c;
   logic             w0_b2_we_c, w1_b2_we_c;
   logic             w0_b3_we_c, w1_b3_we_c, w0_b4_we_c, w1_b4_we_c;
-  logic [IDX_W-1:0] b1_widx_c, b2_widx_c, b4_widx_c, pair_idx_c;
+  logic [IDX_W-1:0] b0_widx_c, b1_widx_c, b2_widx_c, b4_widx_c, pair_idx_c, sup_idx_c;
   logic [35:0]      b0_wdat_c, b1_wdat_c, b2_wdat_c, b3_wdat_c, b4_wdat_c;
 
-  wire uoc_rd_ok_c = rd_en_i && !sram_sleep_en_i;
-  assign fill_ok_c  = wr_en_i && !sram_sleep_en_i && !scrub_busy_q && !flush_i;
-  assign pair_ok_c  = pair_wr_en_i && !sram_sleep_en_i && !fill_ok_c && !scrub_busy_q && !flush_i;
-  assign patch_ok_c = aux_patch_en_i && !sram_sleep_en_i && !fill_ok_c && !scrub_busy_q && !flush_i;
-  assign pair_idx_c = pair_wr_idx_i[IDX_W-1:0];
-  assign wr_way_c   = (miss_vic_v_q && (wr_idx_c == miss_vic_idx_q))
-                    ? miss_vic_way_q : plru_q[wr_idx_c[7:0]];
-  assign w0_fill_c  = fill_ok_c && !wr_way_c;
-  assign w1_fill_c  = fill_ok_c &&  wr_way_c;
-  assign w0_b1_we_c = w0_fill_c || (patch_ok_c && !aux_patch_way_i);
-  assign w1_b1_we_c = w1_fill_c || (patch_ok_c &&  aux_patch_way_i);
-  assign b1_widx_c  = fill_ok_c ? wr_idx_c : aux_patch_idx_i[IDX_W-1:0];
-  assign b0_wdat_c  = {wr_ir_i, wr_len_i};
-  assign b1_wdat_c  = fill_ok_c ? {wr_aux32_i, wr_msz_i} : {aux_patch_dat_i, 4'd0};
-  assign w0_b2_we_c = scrub_busy_q ? 1'b1 : w0_fill_c;
-  assign w1_b2_we_c = scrub_busy_q ? 1'b1 : w1_fill_c;
-  assign b2_widx_c  = scrub_busy_q ? scrub_idx_q : wr_idx_c;
-  assign b2_wdat_c  = scrub_busy_q ? 36'd0 : {gen_q, wr_tag_c, wr_is_mem_i, wr_sext64_i, wr_is_vec128_i};
+  wire uoc_rd_ok_c  = rd_en_i && !sram_sleep_en_i;
+  assign fill_ok_c    = wr_en_i && !sram_sleep_en_i && !scrub_busy_q && !flush_i;
+  assign sup_ok_c     = sup_wr_en_i && !sram_sleep_en_i && !fill_ok_c && !scrub_busy_q && !flush_i;
+  assign sup_clr_p2_c = sup_ok_c && sup_wr_clr_p2_i;
+  assign pair_ok_c    = pair_wr_en_i && !sram_sleep_en_i && !fill_ok_c && !sup_clr_p2_c && !scrub_busy_q && !flush_i;
+  assign patch_ok_c   = aux_patch_en_i && !sram_sleep_en_i && !fill_ok_c && !sup_clr_p2_c && !scrub_busy_q && !flush_i;
+  assign pair_idx_c   = pair_wr_idx_i[IDX_W-1:0];
+  assign sup_idx_c    = sup_wr_idx_i[IDX_W-1:0];
+  assign wr_way_c     = (miss_vic_v_q && (wr_idx_c == miss_vic_idx_q))
+                      ? miss_vic_way_q : plru_q[wr_idx_c[7:0]];
+  assign w0_fill_c    = fill_ok_c && !wr_way_c;
+  assign w1_fill_c    = fill_ok_c &&  wr_way_c;
+  assign w0_b0_we_c   = w0_fill_c || (sup_ok_c && !sup_wr_way_i);
+  assign w1_b0_we_c   = w1_fill_c || (sup_ok_c &&  sup_wr_way_i);
+  assign b0_widx_c    = fill_ok_c ? wr_idx_c : sup_idx_c;
+  assign b0_wdat_c    = fill_ok_c ? {wr_ir_i, wr_len_i} : {sup_wr_ir_i, sup_wr_len_i};
+  assign w0_b1_we_c   = w0_fill_c || (sup_clr_p2_c && !sup_wr_way_i) || (patch_ok_c && !aux_patch_way_i);
+  assign w1_b1_we_c   = w1_fill_c || (sup_clr_p2_c &&  sup_wr_way_i) || (patch_ok_c &&  aux_patch_way_i);
+  assign b1_widx_c    = fill_ok_c ? wr_idx_c : sup_clr_p2_c ? sup_idx_c : aux_patch_idx_i[IDX_W-1:0];
+  assign b1_wdat_c    = fill_ok_c ? {wr_aux32_i, wr_msz_i}
+                      : sup_clr_p2_c ? {sup_wr_aux32_i, sup_wr_msz_i} : {aux_patch_dat_i, 4'd0};
+  assign w0_b2_we_c   = scrub_busy_q ? 1'b1 : w0_fill_c;
+  assign w1_b2_we_c   = scrub_busy_q ? 1'b1 : w1_fill_c;
+  assign b2_widx_c    = scrub_busy_q ? scrub_idx_q : wr_idx_c;
+  assign b2_wdat_c    = scrub_busy_q ? 36'd0 : {gen_q, wr_tag_c, wr_is_mem_i, wr_sext64_i, wr_is_vec128_i};
 
-  // Clear Slot 1 `has_pair` atomically on every Slot 0 fill; populate Slot 1 on dynamic pair-learn!
-  assign w0_b3_we_c = pair_ok_c && !pair_wr_way_i;
-  assign w1_b3_we_c = pair_ok_c &&  pair_wr_way_i;
-  assign w0_b4_we_c = w0_fill_c || w0_b3_we_c;
-  assign w1_b4_we_c = w1_fill_c || w1_b3_we_c;
-  assign b4_widx_c  = fill_ok_c ? wr_idx_c : pair_idx_c;
-  assign b3_wdat_c  = {pair_wr_ir_i, pair_wr_len_i};
-  assign b4_wdat_c  = fill_ok_c ? 36'd0 : {pair_wr_aux32_i, 1'b1, pair_wr_sext64_i, pair_wr_msz0_i, pair_wr_is_mem_i};
+  // Clear Slot 1 `has_pair` atomically on every Slot 0 fill or Super-Op promotion; populate Slot 1 on pair-learn!
+  assign w0_b3_we_c   = pair_ok_c && !pair_wr_way_i;
+  assign w1_b3_we_c   = pair_ok_c &&  pair_wr_way_i;
+  assign w0_b4_we_c   = w0_fill_c || (sup_clr_p2_c && !sup_wr_way_i) || w0_b3_we_c;
+  assign w1_b4_we_c   = w1_fill_c || (sup_clr_p2_c &&  sup_wr_way_i) || w1_b3_we_c;
+  assign b4_widx_c    = fill_ok_c ? wr_idx_c : sup_clr_p2_c ? sup_idx_c : pair_idx_c;
+  assign b3_wdat_c    = {pair_wr_ir_i, pair_wr_len_i};
+  assign b4_wdat_c    = (fill_ok_c || sup_clr_p2_c) ? 36'd0 : {pair_wr_aux32_i, 1'b1, pair_wr_sext64_i, pair_wr_msz0_i, pair_wr_is_mem_i};
 
   // Way 0 synchronous 1R1W BSRAM banks (CE gated off when sram_sleep_en_i == 1!)
   always_ff @(posedge clk_i) begin : ff_uoc_w0_b0
-    if (w0_fill_c)   w0_b0_mem[wr_idx_c]   <= b0_wdat_c;
+    if (w0_b0_we_c)  w0_b0_mem[b0_widx_c]  <= b0_wdat_c;
     if (uoc_rd_ok_c) rd_w0_b0_q            <= w0_b0_mem[rd_idx_c];
   end
   always_ff @(posedge clk_i) begin : ff_uoc_w0_b1
@@ -209,7 +229,7 @@ module mcu_bsram_uoc #(
 
   // Way 1 synchronous 1R1W BSRAM banks (CE gated off when sram_sleep_en_i == 1!)
   always_ff @(posedge clk_i) begin : ff_uoc_w1_b0
-    if (w1_fill_c)   w1_b0_mem[wr_idx_c]   <= b0_wdat_c;
+    if (w1_b0_we_c)  w1_b0_mem[b0_widx_c]  <= b0_wdat_c;
     if (uoc_rd_ok_c) rd_w1_b0_q            <= w1_b0_mem[rd_idx_c];
   end
   always_ff @(posedge clk_i) begin : ff_uoc_w1_b1
@@ -289,7 +309,8 @@ module mcu_bsram_uoc #(
         rd_tag_q      <= rd_tag_c;
         rd_valid_q    <= !scrub_busy_q && !flush_i &&
                          !(fill_ok_c && (wr_idx_c == rd_idx_c)) &&
-                         !(patch_ok_c && (aux_patch_idx_i[IDX_W-1:0] == rd_idx_c));
+                         !(patch_ok_c && (aux_patch_idx_i[IDX_W-1:0] == rd_idx_c)) &&
+                         !(sup_ok_c && (sup_idx_c == rd_idx_c));
         rd_p2_clash_q <= pair_ok_c && (pair_idx_c == rd_idx_c);
       end else if (flush_i || scrub_busy_q) begin
         rd_valid_q    <= 1'b0;

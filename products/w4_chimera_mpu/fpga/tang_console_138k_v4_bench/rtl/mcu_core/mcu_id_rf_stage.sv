@@ -459,8 +459,9 @@ module mcu_id_rf_stage #(
                               : p1_dec_ext_c.imm;
     id_to_ex_o.p1_alu_op      = p1_dec_ext_c.alu_op;
     id_to_ex_o.p1_zext32      = id_from_guest_q && id_p1_sb_q.zext32;
-    id_to_ex_o.p1_wr_nzcv     = id_from_guest_q ? id_p1_sb_q.wr_nzcv : 3'd0;
-    id_to_ex_o.p1_guest_commit= id_from_guest_q && id_p1_sb_q.guest_commit;
+    id_to_ex_o.p1_wr_nzcv        = id_from_guest_q ? id_p1_sb_q.wr_nzcv : 3'd0;
+    id_to_ex_o.p1_guest_commit   = id_from_guest_q && id_p1_sb_q.guest_commit;
+    id_to_ex_o.p1_guest_extra_ret= id_from_guest_q ? id_p1_sb_q.guest_extra_ret : 2'd0;
 
     // Disaggregated Scalar FPU Payload (Pipe-0 -> Lane 0 / DivSqrt / LSU; Pipe-1 -> Lane 1!)
     id_to_ex_o.is_fp_ld       = id_p0_fp_fast_c && np_fp_dec_c.is_load;
@@ -514,6 +515,7 @@ module mcu_id_rf_stage #(
     id_to_ex_o.guest_commit   = id_from_guest_q && id_sb_q.guest_commit;
     id_to_ex_o.guest_commit2  = id_from_guest_q && id_sb_q.guest_commit2;
     id_to_ex_o.guest_commit3  = id_from_guest_q && id_sb_q.guest_commit3;
+    id_to_ex_o.guest_extra_ret= id_from_guest_q ? id_sb_q.guest_extra_ret : 3'd0;
     id_to_ex_o.cap_kind       = id_from_guest_q ? id_sb_q.cap_kind : 2'd0;
     id_to_ex_o.g_br_chk       = id_from_guest_q && id_sb_q.g_br_chk;
     id_to_ex_o.g_br_kind      = id_sb_q.g_br_kind;
@@ -528,11 +530,10 @@ module mcu_id_rf_stage #(
   //    * Bank 1      : Guest Working / Globals / 8-Slot Stack-RAT (`4R2W`)
   //    * Bank 2      : Guest Register-Bank r0..r15 / Frame 0 locals (`4R2W`)
   //    * Banks 3..15 : Guest Call Frames 1..13 (32 writable locals/frame, FULL `4R2W`!)
-  //   v4.6: Full 512-entry W1 BSRAMs (+0 extra BSRAMs) + split power-of-2 LVT
-  //   (`rf_lvt_lo_q[63:0]` for Bank 0/1/2 + `rf_lvt_hi_q[15:0]` for Banks 3..4[0..7], 0 subtractors!)
+  //   v5.0: Full 512-bit LVT covering ALL 16 banks x 32 regs (unlocks 2-wide Pipe-1 writeback
+  //   across all call depths & all 32 locals/frame with 0 extra BSRAMs!).
   // =========================================================================
-  logic [63:0]  rf_lvt_lo_q;          // Bank 0[0..31], Bank 1[16..31], Bank 2[0..15]
-  logic [15:0]  rf_lvt_hi_q;          // Call Frames Banks 3..4[0..7] indexed directly by {bank[0], reg[2:0]}!
+  logic [511:0] rf_lvt_q;             // Full 16-bank x 32-reg LVT (0=W0, 1=W1)
   logic [31:0]  host_init_q;          // Tracks post-reset written Bank-0 registers so uninitialized reads return 0!
 
   // W0 (512x64b) & Full W1 (512x64b) BSRAM Banks (8 x 2 = 16 SDPB total, +0 extra BSRAMs!)
@@ -571,41 +572,13 @@ module mcu_id_rf_stage #(
   wire        w0_en_c        = rf_wb_we_i    && !rf_wb_is_x0_c;
   wire        w1_en_c        = rf_wb_p1_we_i && !rf_wb_p1_is_x0_c;
 
-  function automatic logic w1_lo_ok(input logic [4:0] hi5);
-    return (hi5[4:1] == 4'd0) ||
-           ((hi5[4:1] == 4'd1) &&  hi5[0]) ||
-           ((hi5[4:1] == 4'd2) && !hi5[0]);
-  endfunction
-
-  function automatic logic [5:0] w1_lo_idx6(input logic [8:0] a9);
-    if (a9[8:5] == 4'd0)      return {1'b0, a9[4:0]};
-    else if (a9[8:5] == 4'd1) return {2'b10, a9[3:0]};
-    else                      return {2'b11, a9[3:0]};
-  endfunction
-
-  function automatic logic w1_hi_ok(input logic [5:0] a9_hi);
-    return ((a9_hi[5:2] == 4'd3) || (a9_hi[5:2] == 4'd4)) && (a9_hi[1:0] == 2'b00);
-  endfunction
-
-  wire       w0_lo_ok_c   = w1_lo_ok(rf_wb_addr9_c[8:4]);
-  wire       w1_lo_ok_c   = w1_lo_ok(rf_wb_p1_addr9_c[8:4]);
-  wire [5:0] w0_lo_idx6_c = w1_lo_idx6(rf_wb_addr9_c);
-  wire [5:0] w1_lo_idx6_c = w1_lo_idx6(rf_wb_p1_addr9_c);
-  wire       w0_hi_ok_c   = w1_hi_ok(rf_wb_addr9_c[8:3]);
-  wire       w1_hi_ok_c   = w1_hi_ok(rf_wb_p1_addr9_c[8:3]);
-  wire [3:0] w0_hi_idx4_c = {rf_wb_addr9_c[5],    rf_wb_addr9_c[2:0]};
-  wire [3:0] w1_hi_idx4_c = {rf_wb_p1_addr9_c[5], rf_wb_p1_addr9_c[2:0]};
-
   // Returns {use_zero[3], use_byp_w1[2], use_byp_w0[1], sel_w1[0]} for ANY 9-bit {bank, reg}
-  function automatic logic [3:0] rf_lvt_ctrl(input logic [8:0] a9, input logic chk_hi);
-    logic sel_w1_v;
+  function automatic logic [3:0] rf_lvt_ctrl(input logic [8:0] a9);
     if ((a9[8:6] == 3'd0) && (a9[4:0] == 5'd0))     return 4'b1000;
     if (w1_en_c && (rf_wb_p1_addr9_c == a9))        return 4'b0100;
     if (w0_en_c && (rf_wb_addr9_c    == a9))        return 4'b0010;
     if ((a9[8:5] == 4'd0) && !host_init_q[a9[4:0]]) return 4'b1000;
-    sel_w1_v = w1_lo_ok(a9[8:4])           ? rf_lvt_lo_q[w1_lo_idx6(a9)]
-             : (chk_hi && w1_hi_ok(a9[8:3])) ? rf_lvt_hi_q[{a9[5], a9[2:0]}] : 1'b0;
-    return {3'b000, sel_w1_v};
+    return {3'b000, rf_lvt_q[a9]};
   endfunction
 
   function automatic logic [63:0] mux_rf_rd(
@@ -671,8 +644,7 @@ module mcu_id_rf_stage #(
 
   always_ff @(posedge clk_i) begin : ff_lvt_and_byp
     if (rst_i) begin
-      rf_lvt_lo_q      <= 64'd0;
-      rf_lvt_hi_q      <= 16'd0;
+      rf_lvt_q         <= 512'd0;
       host_init_q      <= 32'd0;
       p0_r1_sel_q      <= 4'b1000;
       p0_r2_sel_q      <= 4'b1000;
@@ -680,21 +652,19 @@ module mcu_id_rf_stage #(
       p1_r2_sel_q      <= 4'b1000;
     end else begin
       if (w0_en_c) begin
-        if (w0_lo_ok_c) rf_lvt_lo_q[w0_lo_idx6_c] <= 1'b0;
-        if (w0_hi_ok_c) rf_lvt_hi_q[w0_hi_idx4_c] <= 1'b0;
+        rf_lvt_q[rf_wb_addr9_c] <= 1'b0;
         if (rf_wb_bank_i == 4'd0) host_init_q[rf_wb_addr_i] <= 1'b1;
       end
       if (w1_en_c) begin
-        if (w1_lo_ok_c) rf_lvt_lo_q[w1_lo_idx6_c] <= 1'b1;
-        if (w1_hi_ok_c) rf_lvt_hi_q[w1_hi_idx4_c] <= 1'b1;
+        rf_lvt_q[rf_wb_p1_addr9_c] <= 1'b1;
         if (rf_wb_p1_bank_i == 4'd0) host_init_q[rf_wb_p1_addr_i] <= 1'b1;
       end
 
       if (rf_re_c) begin
-        p0_r1_sel_q      <= rf_lvt_ctrl(rf_r1_addr9_c,    1'b1);
-        p0_r2_sel_q      <= rf_lvt_ctrl(rf_r2_addr9_c,    1'b1);
-        p1_r1_sel_q      <= rf_lvt_ctrl(rf_p1_r1_addr9_c, 1'b1);
-        p1_r2_sel_q      <= rf_lvt_ctrl(rf_p1_r2_addr9_c, 1'b0);
+        p0_r1_sel_q      <= rf_lvt_ctrl(rf_r1_addr9_c);
+        p0_r2_sel_q      <= rf_lvt_ctrl(rf_r2_addr9_c);
+        p1_r1_sel_q      <= rf_lvt_ctrl(rf_p1_r1_addr9_c);
+        p1_r2_sel_q      <= rf_lvt_ctrl(rf_p1_r2_addr9_c);
       end
     end
   end

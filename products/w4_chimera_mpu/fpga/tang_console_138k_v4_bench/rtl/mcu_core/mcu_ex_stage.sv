@@ -491,7 +491,8 @@ module mcu_ex_stage #(
   logic [31:0] g_ff_alu32_c;
   always_comb begin : comb_g_ff_alu32
     unique case (ex_q.alu_op)
-      mosaic_pkg::ALU_SUB:  g_ff_alu32_c = g_ff_a32_c - g_ff_b32_c;
+      mosaic_pkg::ALU_SUB,
+      mosaic_pkg::ALU_SUBW: g_ff_alu32_c = g_ff_a32_c - g_ff_b32_c;
       mosaic_pkg::ALU_AND:  g_ff_alu32_c = g_ff_a32_c & g_ff_b32_c;
       mosaic_pkg::ALU_OR:   g_ff_alu32_c = g_ff_a32_c | g_ff_b32_c;
       mosaic_pkg::ALU_XOR:  g_ff_alu32_c = g_ff_a32_c ^ g_ff_b32_c;
@@ -833,14 +834,16 @@ module mcu_ex_stage #(
     ex_to_mem_o.p1_reg_write    = ex_q.p1_reg_write;
     ex_to_mem_o.p1_rd_bank      = ex_q.p1_rd_bank;
     ex_to_mem_o.p1_rd           = ex_q.p1_rd;
-    ex_to_mem_o.p1_alu_res      = p1_fin_res_c;
-    ex_to_mem_o.p1_guest_commit = ex_q.from_guest && ex_q.p1_guest_commit;
-    ex_to_mem_o.from_guest      = ex_q.from_guest;
-    ex_to_mem_o.zext32          = ex_q.zext32;
-    ex_to_mem_o.guest_commit    = ex_q.guest_commit;
-    ex_to_mem_o.guest_commit2   = ex_q.guest_commit2;
-    ex_to_mem_o.guest_commit3   = ex_q.guest_commit3;
-    ex_to_mem_o.cap_kind        = ex_q.from_guest ? ex_q.cap_kind : 2'd0;
+    ex_to_mem_o.p1_alu_res         = p1_fin_res_c;
+    ex_to_mem_o.p1_guest_commit    = ex_q.from_guest && ex_q.p1_guest_commit;
+    ex_to_mem_o.p1_guest_extra_ret = ex_q.from_guest ? ex_q.p1_guest_extra_ret : 2'd0;
+    ex_to_mem_o.from_guest         = ex_q.from_guest;
+    ex_to_mem_o.zext32             = ex_q.zext32;
+    ex_to_mem_o.guest_commit       = ex_q.guest_commit;
+    ex_to_mem_o.guest_commit2      = ex_q.guest_commit2;
+    ex_to_mem_o.guest_commit3      = ex_q.guest_commit3;
+    ex_to_mem_o.guest_extra_ret    = ex_q.from_guest ? ex_q.guest_extra_ret : 3'd0;
+    ex_to_mem_o.cap_kind           = ex_q.from_guest ? ex_q.cap_kind : 2'd0;
   end
 
   // =========================================================================

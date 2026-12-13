@@ -55,8 +55,8 @@ module mcu_csr_pmu_trap #(
     input  logic                    mret_en_i,
 
     // Retire, VSET & VPU Updates (supports up to 4-wide guest + native dual-retire!)
-    input  logic [2:0]              retire_cnt_i,
-    input  logic [2:0]              guest_retire_cnt_i,
+    input  logic [3:0]              retire_cnt_i,
+    input  logic [3:0]              guest_retire_cnt_i,
     input  logic                    vpu_ops_inc_i,
     input  logic                    vpu_flags_we_i,
     input  logic [4:0]              vpu_fflags_i,
@@ -409,10 +409,10 @@ module mcu_csr_pmu_trap #(
       chim_cstack_flush_q <= 1'b0;
       chim_guest_flush_q  <= 1'b0;
 
-      if (retire_cnt_i != 3'd0)
-        minstret_q       <= minstret_q + {61'd0, retire_cnt_i};
-      if (guest_retire_cnt_i != 3'd0)
-        chim_guest_cnt_q <= chim_guest_cnt_q + {61'd0, guest_retire_cnt_i};
+      if (retire_cnt_i != 4'd0)
+        minstret_q       <= minstret_q + {60'd0, retire_cnt_i};
+      if (guest_retire_cnt_i != 4'd0)
+        chim_guest_cnt_q <= chim_guest_cnt_q + {60'd0, guest_retire_cnt_i};
       if (vpu_ops_inc_i)      vpu_ops_cnt_q    <= vpu_ops_cnt_q + 64'd1;
       if (fp_ops_inc_i != 2'd0) fp_ops_cnt_q   <= fp_ops_cnt_q + {62'd0, fp_ops_inc_i};
       if (fp_dual2_inc_i)     fp_dual2_cnt_q   <= fp_dual2_cnt_q + 32'd1;
