@@ -1,0 +1,13 @@
+[options]
+mode prove
+depth 1
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal -sv w27_273b_uoc_equiv.sv
+prep -top w27_273b_uoc_equiv
+
+[files]
+formal/w27_273b_uoc_equiv.sv

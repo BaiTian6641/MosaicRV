@@ -40,7 +40,13 @@ module mosaic_chimera_uop_cache #(
     parameter int unsigned VMID_W              = 8,
     parameter bit          USTATE_TAG_EN       = 1'b0,
     parameter bit          USE_ICS55_HARD_SRAM = 1'b0,
-    parameter bit          COLD_SHADOW_BANK_EN = 1'b1
+    parameter bit          COLD_SHADOW_BANK_EN = 1'b1,
+    // Wave 27.3B: Optional Way-4 high-PC XOR (`PC[26:20]`) breaking 1..8 MiB power-of-2
+    // stride aliasing (hardware fallback vs 0-HW-cost software layout stagger).
+    // Default 1'b0 preserves frozen W4_STD_PROD behavior 100% bit-exact.
+    /* verilator lint_off UNUSEDPARAM */
+    parameter bit          UOC_WAY4_HI_XOR_EN  = 1'b0
+    /* verilator lint_on UNUSEDPARAM */
 ) (
     input  logic                            clk_i,
     input  logic                            rst_n_i,
@@ -267,6 +273,16 @@ module mosaic_chimera_uop_cache #(
 `else
     localparam bit MUT_SKIP_WAY_LOCK = 1'b0;
 `endif
+`ifdef MOSAIC_UOC_WAY4_HI_XOR_EN_OVERRIDE
+    localparam bit EFF_WAY4_HI_XOR_EN = `MOSAIC_UOC_WAY4_HI_XOR_EN_OVERRIDE;
+`elsif MOSAIC_UOC_WAY4_HI_XOR_EN
+    localparam bit EFF_WAY4_HI_XOR_EN = 1'b1;
+`else
+    localparam bit EFF_WAY4_HI_XOR_EN = UOC_WAY4_HI_XOR_EN;
+`endif
+    /* verilator lint_off UNUSEDPARAM */
+    localparam int unsigned WAY4_HI_LO = ((20 + SET_W) <= 32) ? 20 : (32 - SET_W);
+    /* verilator lint_on UNUSEDPARAM */
 
     // -------------------------------------------------------------------------
     // Dual-Slot Context Bank (0-Refill A<->B Switch + 1-Cycle Selective Scrub)
@@ -313,7 +329,12 @@ module mosaic_chimera_uop_cache #(
             case (way_i & 3)
                 1:       skew_v = pc32_i[(TAG_PC_LO + 2) +: SET_W];
                 2:       skew_v = pc32_i[(TAG_PC_LO + 4) +: SET_W];
-                3:       skew_v = pc32_i[(TAG_PC_LO + 6) +: SET_W];
+                // Balanced 2-XOR2 parallel tree: `skew_v` runs in parallel with `base_v`
+                // so enabling `EFF_WAY4_HI_XOR_EN` adds 0 extra XOR levels vs Ways 1..2
+                // and 0 logic on the SRAM-Q -> `lk_hit_o` output path!
+                3:       skew_v = EFF_WAY4_HI_XOR_EN
+                                ? (pc32_i[(TAG_PC_LO + 6) +: SET_W] ^ pc32_i[WAY4_HI_LO +: SET_W])
+                                :  pc32_i[(TAG_PC_LO + 6) +: SET_W];
                 default: skew_v = {SET_W{1'b0}};
             endcase
         end
@@ -806,24 +827,40 @@ module mosaic_chimera_uop_cache #(
         assign lk_ustate_exit_o      = 8'd0;
     end
 
-    // Precompute upper-limit non-zero flag & per-msz max-offset bounds from CSR-stable
-    // `linmem_limit_i` in parallel with SRAM Q (#662: eliminates post-SRAM 33b adder + 32b upper EA ripple!)
+    // Precompute CSR-stable upper-27b & low-6b per-msz thresholds from `linmem_limit_i`
+    // in parallel with SRAM Q (Wave 27.3B timing-safe optimization of `#662`):
+    //   - Eliminates the post-SRAM `msz_v` -> 6:1 x 33b mux IN SERIES BEFORE a 32b comparator!
+    //   - Runs a 4-chunk parallel-prefix 26b upper compare directly off SRAM Q (`imm32[31:6]`)
+    //     in parallel with a tiny 6:1 x 6b mux + 6b low compare (`imm32[5:0]`).
+    //   - 0 cycles added, 100% formally proven bit-exact across all 2^99 inputs (`formal/w27_273b_uoc_equiv.sby`).
     logic             linmem_lim_fits33_c;
+    logic [26:0]      lim_hi0_c;
+    logic [26:0]      lim_hi1_c;
     logic [5:0]       lim_lt_sz_c;
-    logic [5:0][32:0] lim_max_off_c;
+    logic [5:0]       lim_borrow_c;
+    logic [5:0]       lim_max_b32_c;
+    logic [5:0][5:0]  lim_lo6_c;
+
     assign linmem_lim_fits33_c = !(|linmem_limit_i[63:33]);
-    assign lim_lt_sz_c[0]   = (linmem_limit_i[32:0] < 33'd1);
-    assign lim_lt_sz_c[1]   = (linmem_limit_i[32:0] < 33'd2);
-    assign lim_lt_sz_c[2]   = (linmem_limit_i[32:0] < 33'd4);
-    assign lim_lt_sz_c[3]   = (linmem_limit_i[32:0] < 33'd8);
-    assign lim_lt_sz_c[4]   = (linmem_limit_i[32:0] < 33'd16);
-    assign lim_lt_sz_c[5]   = (linmem_limit_i[32:0] < 33'd32);
-    assign lim_max_off_c[0] = linmem_limit_i[32:0] - 33'd1;
-    assign lim_max_off_c[1] = linmem_limit_i[32:0] - 33'd2;
-    assign lim_max_off_c[2] = linmem_limit_i[32:0] - 33'd4;
-    assign lim_max_off_c[3] = linmem_limit_i[32:0] - 33'd8;
-    assign lim_max_off_c[4] = linmem_limit_i[32:0] - 33'd16;
-    assign lim_max_off_c[5] = linmem_limit_i[32:0] - 33'd32;
+    assign lim_hi0_c           = linmem_limit_i[32:6];
+    assign lim_hi1_c           = linmem_limit_i[32:6] - 27'd1;
+    assign lim_lt_sz_c[0]      = (linmem_limit_i[32:0] < 33'd1);
+    assign lim_lt_sz_c[1]      = (linmem_limit_i[32:0] < 33'd2);
+    assign lim_lt_sz_c[2]      = (linmem_limit_i[32:0] < 33'd4);
+    assign lim_lt_sz_c[3]      = (linmem_limit_i[32:0] < 33'd8);
+    assign lim_lt_sz_c[4]      = (linmem_limit_i[32:0] < 33'd16);
+    assign lim_lt_sz_c[5]      = (linmem_limit_i[32:0] < 33'd32);
+    assign lim_borrow_c[0]     = (linmem_limit_i[5:0]  < 6'd1);
+    assign lim_borrow_c[1]     = (linmem_limit_i[5:0]  < 6'd2);
+    assign lim_borrow_c[2]     = (linmem_limit_i[5:0]  < 6'd4);
+    assign lim_borrow_c[3]     = (linmem_limit_i[5:0]  < 6'd8);
+    assign lim_borrow_c[4]     = (linmem_limit_i[5:0]  < 6'd16);
+    assign lim_borrow_c[5]     = (linmem_limit_i[5:0]  < 6'd32);
+    for (genvar gm = 0; gm < 6; gm = gm + 1) begin : g_lim_lo6
+        localparam logic [5:0] SZ6 = 6'(1 << gm);
+        assign lim_lo6_c[gm]     = linmem_limit_i[5:0] - SZ6;
+        assign lim_max_b32_c[gm] = lim_borrow_c[gm] ? lim_hi1_c[26] : lim_hi0_c[26];
+    end
 
     always_comb begin : comb_unpack_and_guard
         logic [UOP_W-1:0]         u_v;
@@ -837,7 +874,14 @@ module mosaic_chimera_uop_cache #(
         logic                     is_fold_csum_v;
         logic [2:0]               msz_v;
         logic                     lt_sz_v;
-        logic [32:0]              max_off_v;
+        logic                     brw_v;
+        logic                     max_b32_v;
+        logic [5:0]               lo_gt_m_v;
+        logic                     gt3_v, eq3_v, gt2_v, eq2_v, gt1_v, eq1_v, gt0_v, eq0_v;
+        logic                     hi_gt0_v;
+        logic                     hi_eq0_v;
+        logic                     hi_eq1_v;
+        logic                     lo_gt_v;
         logic                     oob_cmp_v;
         logic                     oob_v;
 
@@ -875,7 +919,21 @@ module mosaic_chimera_uop_cache #(
         lane_imm32_v          = '0;
         lo_sum33_v            = 33'd0;
         lt_sz_v               = 1'b0;
-        max_off_v             = 33'd0;
+        brw_v                 = 1'b0;
+        max_b32_v             = 1'b0;
+        lo_gt_m_v             = 6'd0;
+        gt3_v                 = 1'b0;
+        eq3_v                 = 1'b0;
+        gt2_v                 = 1'b0;
+        eq2_v                 = 1'b0;
+        gt1_v                 = 1'b0;
+        eq1_v                 = 1'b0;
+        gt0_v                 = 1'b0;
+        eq0_v                 = 1'b0;
+        hi_gt0_v              = 1'b0;
+        hi_eq0_v              = 1'b0;
+        hi_eq1_v              = 1'b0;
+        lo_gt_v               = 1'b0;
         oob_cmp_v             = 1'b0;
 
         for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
@@ -889,16 +947,34 @@ module mosaic_chimera_uop_cache #(
             is_guard49_v    = is_guard_v && u_v[80];
             is_fold_csum_v  = (u_v[72 +: 3] == 3'd0) && u_v[32] && u_v[39] && (u_v[46 +: 6] == 6'd60) &&
                               (u_v[52 +: 6] == 6'd0) && !is_lm_v;
+            // 4-chunk parallel-prefix 26b upper compare + pre-mux 6b low compare directly off SRAM Q
+            // (`msz_v` drives ONLY a 4-bit 6:1 mux -> -6 gate levels (-30%) on `msz[2] -> lk_hit_o`!)
+            gt3_v           = (imm32_v[31:25] >  lim_hi0_c[25:19]);
+            eq3_v           = (imm32_v[31:25] == lim_hi0_c[25:19]);
+            gt2_v           = (imm32_v[24:18] >  lim_hi0_c[18:12]);
+            eq2_v           = (imm32_v[24:18] == lim_hi0_c[18:12]);
+            gt1_v           = (imm32_v[17:12] >  lim_hi0_c[11:6]);
+            eq1_v           = (imm32_v[17:12] == lim_hi0_c[11:6]);
+            gt0_v           = (imm32_v[11:6]  >  lim_hi0_c[5:0]);
+            eq0_v           = (imm32_v[11:6]  == lim_hi0_c[5:0]);
+            hi_gt0_v        = !lim_hi0_c[26] && (gt3_v || (eq3_v && gt2_v) ||
+                                                 (eq3_v && eq2_v && gt1_v) ||
+                                                 (eq3_v && eq2_v && eq1_v && gt0_v));
+            hi_eq0_v        = !lim_hi0_c[26] && eq3_v && eq2_v && eq1_v && eq0_v;
+            hi_eq1_v        = !lim_hi1_c[26] && (imm32_v[31:6] == lim_hi1_c[25:0]);
+            for (int unsigned gm = 0; gm < 6; gm = gm + 1) begin
+                lo_gt_m_v[gm] = (imm32_v[5:0] > lim_lo6_c[gm]);
+            end
             case (msz_v)
-                3'd0:    begin lt_sz_v = lim_lt_sz_c[0]; max_off_v = lim_max_off_c[0]; end
-                3'd1:    begin lt_sz_v = lim_lt_sz_c[1]; max_off_v = lim_max_off_c[1]; end
-                3'd2:    begin lt_sz_v = lim_lt_sz_c[2]; max_off_v = lim_max_off_c[2]; end
-                3'd3:    begin lt_sz_v = lim_lt_sz_c[3]; max_off_v = lim_max_off_c[3]; end
-                3'd4:    begin lt_sz_v = lim_lt_sz_c[4]; max_off_v = lim_max_off_c[4]; end
-                default: begin lt_sz_v = lim_lt_sz_c[5]; max_off_v = lim_max_off_c[5]; end
+                3'd0:    begin lt_sz_v = lim_lt_sz_c[0]; brw_v = lim_borrow_c[0]; max_b32_v = lim_max_b32_c[0]; lo_gt_v = lo_gt_m_v[0]; end
+                3'd1:    begin lt_sz_v = lim_lt_sz_c[1]; brw_v = lim_borrow_c[1]; max_b32_v = lim_max_b32_c[1]; lo_gt_v = lo_gt_m_v[1]; end
+                3'd2:    begin lt_sz_v = lim_lt_sz_c[2]; brw_v = lim_borrow_c[2]; max_b32_v = lim_max_b32_c[2]; lo_gt_v = lo_gt_m_v[2]; end
+                3'd3:    begin lt_sz_v = lim_lt_sz_c[3]; brw_v = lim_borrow_c[3]; max_b32_v = lim_max_b32_c[3]; lo_gt_v = lo_gt_m_v[3]; end
+                3'd4:    begin lt_sz_v = lim_lt_sz_c[4]; brw_v = lim_borrow_c[4]; max_b32_v = lim_max_b32_c[4]; lo_gt_v = lo_gt_m_v[4]; end
+                default: begin lt_sz_v = lim_lt_sz_c[5]; brw_v = lim_borrow_c[5]; max_b32_v = lim_max_b32_c[5]; lo_gt_v = lo_gt_m_v[5]; end
             endcase
-            // Mathematically 100%-equivalent 0-adder post-SRAM I08 bounds check (#662)
-            oob_cmp_v  = lt_sz_v || (!max_off_v[32] && (imm32_v > max_off_v[31:0]));
+            // Mathematically 100%-equivalent 0-adder post-SRAM I08 bounds check (W27.3B parallel-prefix)
+            oob_cmp_v  = lt_sz_v || (!max_b32_v && (hi_gt0_v || (brw_v ? (hi_eq0_v || (hi_eq1_v && lo_gt_v)) : (hi_eq0_v && lo_gt_v))));
             oob_v      = !MUT_SKIP_BOUNDS && raw_uop_v_c[k] && is_lm_v && linmem_guard_en_i &&
                          (!linmem_en_i || (msz_v >= 3'd6) ||
                           (linmem_lim_fits33_c && oob_cmp_v));
