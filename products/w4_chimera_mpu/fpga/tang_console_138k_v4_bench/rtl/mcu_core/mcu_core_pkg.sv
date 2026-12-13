@@ -163,6 +163,9 @@ package mcu_core_pkg;
     logic        cmp32;           // Compare low 32 bits (signed/unsigned per branch_funct)
     logic        cmp_imm_swap;    // Swap imm onto rs1 side of mosaic_branch_cmp (or st_imm_data on is_linmem store!)
     logic        is_linmem;       // Route eff_off + static_off + size through canonical I08 bounds guard
+    logic        linmem_idx_en;   // 1 = add scaled index register to linear-memory eff_off in EX AGU
+    logic        linmem_idx_p1;   // 0 = index reg in Pipe-0 rs2 (loads), 1 = index reg in Pipe-1 rs1 (stores)
+    logic [1:0]  linmem_idx_sh;   // Left-shift scale (0..3) applied to index register in EX AGU
     logic        alu_ext_v;       // Canonical mosaic_alu ENABLE_FLAG_TAPS ext op valid
     logic [4:0]  alu_ext_op;      // EXT_ADD_CARRY / EXT_SUB_BORROW / EXT_ALU_FLAGS_*
     logic        alu_cin;         // Carry/borrow input to mosaic_alu
@@ -353,6 +356,9 @@ package mcu_core_pkg;
     logic                  cmp32;
     logic                  cmp_imm_swap;
     logic                  is_linmem;
+    logic                  linmem_idx_en;
+    logic                  linmem_idx_p1;
+    logic [1:0]            linmem_idx_sh;
     logic [31:0]           linmem_off;
     logic                  alu_ext_v;
     logic [4:0]            alu_ext_op;

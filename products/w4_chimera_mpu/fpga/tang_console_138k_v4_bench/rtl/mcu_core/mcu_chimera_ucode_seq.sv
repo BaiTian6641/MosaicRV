@@ -20,7 +20,9 @@
 
 `default_nettype none
 
-module mcu_chimera_ucode_seq (
+module mcu_chimera_ucode_seq #(
+    parameter bit OPT1_AGU_EN = 1'b1
+) (
     // Generic Decoded Pack Descriptor
     input  logic [31:0]               cur_ir_i,
     input  logic [31:0]               greg_word_i,
@@ -807,8 +809,31 @@ module mcu_chimera_ucode_seq (
               default: m_imm32_v = 32'd0;
             endcase
             uop_valid_o = 1'b1;
-            if ((cur_ir_i[26:24] == 3'd1) && (step_i == 4'd0)) begin
-              // Reg-offset [Rn, Rm]: step 0 ADDW t0, Rn, Rm (zext32) on shared mosaic_alu!
+            if ((cur_ir_i[26:24] == 3'd1) && OPT1_AGU_EN && is_stream_i) begin
+              // Opt 1 Single-Cycle Indexed Sandbox AGU [Rn, Rm]: 1 uop with inline I08 bounds check!
+              uop_sb_o.r1_bank       = BANK_GREG;
+              uop_sb_o.r2_bank       = BANK_GREG;
+              uop_sb_o.rd_bank       = BANK_GREG;
+              uop_sb_o.is_linmem     = 1'b1;
+              uop_sb_o.linmem_idx_en = 1'b1;
+              uop_sb_o.linmem_idx_p1 = cur_ir_i[20];
+              uop_sb_o.linmem_idx_sh = 2'd0;
+              uop_sb_o.imm_override  = 1'b1;
+              uop_sb_o.imm_val       = 64'd0;
+              uop_sb_o.zext32        = 1'b1;
+              uop_sb_o.guest_commit  = 1'b1;
+              uop_is_last_o          = 1'b1;
+              if (cur_ir_i[20]) begin
+                // Indexed Store: rs1=Rn, rs2=Rt (store data), Pipe-1 rs1=Rm (index reg, p1_valid=0)
+                uop_insn32_o    = rv_enc_s(12'd0, g_rd_c, g_ra_c, m_f3_v, mosaic_pkg::OP_STORE);
+                p1_insn32_o     = rv_enc_i(12'd0, g_rb_c, 3'b000, REG_ZERO, mosaic_pkg::OP_IMM);
+                p1_sb_o.r1_bank = BANK_GREG;
+              end else begin
+                // Indexed Load: rs1=Rn, rs2=Rm (index reg in bits [24:20]), rd=Rt (Pipe-1 stays 100% free!)
+                uop_insn32_o    = rv_enc_i({7'd0, g_rb_c}, g_ra_c, m_f3_v, g_rd_c, mosaic_pkg::OP_LOAD);
+              end
+            end else if ((cur_ir_i[26:24] == 3'd1) && (step_i == 4'd0)) begin
+              // Slow / non-Opt1 fallback: step 0 ADDW t0, Rn, Rm (zext32) on shared mosaic_alu!
               uop_sb_o.r1_bank = BANK_GREG;
               uop_sb_o.r2_bank = BANK_GREG;
               uop_sb_o.rd_bank = BANK_WORK;

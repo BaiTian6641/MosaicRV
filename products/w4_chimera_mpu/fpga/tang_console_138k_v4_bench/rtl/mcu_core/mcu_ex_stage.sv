@@ -24,7 +24,8 @@
 
 module mcu_ex_stage #(
     parameter logic [63:0] RESET_PC    = 64'h0000_0000_8000_0000,
-    parameter bit          PIPE_MUL_EN = 1'b1
+    parameter bit          PIPE_MUL_EN = 1'b1,
+    parameter bit          OPT1_AGU_EN = 1'b1
 ) (
     input  logic                     clk_i,
     input  logic                     rst_i,
@@ -431,8 +432,14 @@ module mcu_ex_stage #(
   //  the `mem_ld_fin_c -> AGU -> Tile-L0` STA critical path with 0 cycle penalty!)
   // Local EX-Stage Guest LinMem L0 PA (1 adder using ID-precomputed `linmem_off = base + stat`,
   // ZERO cross-die boomerang through `u_chimera_nano`; canonical I08 still traps OOB before MEM!)
+  // Opt 1 (OPT1_AGU_EN): Single-cycle indexed/scaled-index sandbox AGU (`base + zext32(rn + (rm << sh)) + stat`)!
   wire        ex_guest_linmem_c = ex_q.from_guest && ex_q.is_linmem;
-  wire [32:0] ex_guest_l0_sum_c = {1'b0, np_rs1_nol0_fwd_i[31:0]} + {1'b0, ex_q.linmem_off};
+  wire        ex_idx_en_c       = OPT1_AGU_EN && ex_guest_linmem_c && ex_q.linmem_idx_en;
+  wire [31:0] ex_idx_raw_c      = ex_q.linmem_idx_p1 ? np_p1_rs1_fwd_i[31:0] : np_rs2_nol0_fwd_i[31:0];
+  wire [31:0] ex_idx_scaled_c   = ex_idx_en_c ? (ex_idx_raw_c << ex_q.linmem_idx_sh) : 32'd0;
+  wire [31:0] ex_linmem_eff32_c = np_rs1_nol0_fwd_i[31:0] + ex_idx_scaled_c;
+  wire [63:0] ex_i08_eff_c      = ex_idx_en_c ? {32'd0, ex_linmem_eff32_c} : np_rs1_nol0_fwd_i;
+  wire [32:0] ex_guest_l0_sum_c = {1'b0, ex_linmem_eff32_c} + {1'b0, ex_q.linmem_off};
   wire [29:0] ex_l0_pa30_c      = ex_guest_linmem_c ? ex_guest_l0_sum_c[29:0] : np_raw_agu_c[29:0];
   wire        ex_imm_small_c    = (ex_q.imm[63:12] == 52'd0) || (&ex_q.imm[63:12]);
   wire        ex_l0_split_c     = (({1'b0, ex_l0_pa30_c[2:0]} + size_to_bytes(ex_q.mem_size)) > 4'd8);
@@ -447,7 +454,7 @@ module mcu_ex_stage #(
   assign ex_l0_req_sz_o = ex_q.mem_size[1:0];
 
   assign np_i08_chk_v_o = np_i08_chk_v_c;
-  assign np_i08_eff_o   = np_rs1_nol0_fwd_i;
+  assign np_i08_eff_o   = ex_i08_eff_c;
   assign np_i08_stat_o  = ex_q.imm[31:0];
   assign np_i08_sz_o    = size_to_bytes(ex_q.mem_size);
   assign ex_i08_oob_o   = ex_i08_oob_q;
@@ -739,7 +746,7 @@ module mcu_ex_stage #(
       if (ex_i08_oob_c) begin
         ex_i08_oob_q  <= 1'b1;
         ex_i08_pc_q   <= ex_q.pc;
-        ex_i08_tval_q <= np_rs1_nol0_fwd_i + {32'd0, ex_q.imm[31:0]};
+        ex_i08_tval_q <= ex_i08_eff_c + {32'd0, ex_q.imm[31:0]};
       end else begin
         ex_i08_oob_q  <= 1'b0;
       end

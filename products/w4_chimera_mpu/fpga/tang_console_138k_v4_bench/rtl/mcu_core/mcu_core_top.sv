@@ -41,7 +41,8 @@ module mcu_core_top #(
     parameter bit          BSRAM_UOC_EN      = 1'b1,
     parameter int unsigned BSRAM_UOC_ENTRIES = 2048,
     parameter bit          PIPE_MUL_EN       = 1'b1,
-    parameter bit          ICG_EN            = 1'b1
+    parameter bit          ICG_EN            = 1'b1,
+    parameter bit          OPT1_AGU_EN       = 1'b1
 ) (
     input  logic         clk_i,
     input  logic         rst_i,
@@ -928,7 +929,7 @@ module mcu_core_top #(
       .vset_new_vl_o      (vset_new_vl_w)
   );
 
-  mcu_ex_stage #(.RESET_PC(RESET_PC), .PIPE_MUL_EN(PIPE_MUL_EN)) u_ex_stage (
+  mcu_ex_stage #(.RESET_PC(RESET_PC), .PIPE_MUL_EN(PIPE_MUL_EN), .OPT1_AGU_EN(OPT1_AGU_EN)) u_ex_stage (
       .clk_i              (clk_i),
       .rst_i              (rst_i),
       .in_npipe_i         (in_pipe_c),
@@ -1309,7 +1310,8 @@ module mcu_core_top #(
       .NANO_UOC_ENTRIES  (NANO_UOC_ENTRIES),
       .BSRAM_UOC_EN      (BSRAM_UOC_EN),
       .BSRAM_UOC_ENTRIES (BSRAM_UOC_ENTRIES),
-      .ICG_EN            (ICG_EN)
+      .ICG_EN            (ICG_EN),
+      .OPT1_AGU_EN       (OPT1_AGU_EN)
   ) u_chimera_fe (
       .clk_i                 (clk_i),
       .rst_i                 (rst_i),

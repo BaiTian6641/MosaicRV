@@ -41,6 +41,7 @@ module tang_console_138k_soc_top #(
     parameter int unsigned BSRAM_UOC_ENTRIES = 2048,
     parameter bit          PIPE_MUL_EN       = 1'b1,
     parameter bit          ICG_EN            = 1'b1,
+    parameter bit          OPT1_AGU_EN       = 1'b1,
     parameter int unsigned POR_CYCLES        = 255,
     parameter int unsigned BTN_DEBOUNCE_CYC  = 100_000,
     parameter int unsigned BTN_SOFTRST_CYC   = 20_000_000,
@@ -231,7 +232,8 @@ module tang_console_138k_soc_top #(
       .BSRAM_UOC_EN      (BSRAM_UOC_EN),
       .BSRAM_UOC_ENTRIES (BSRAM_UOC_ENTRIES),
       .PIPE_MUL_EN       (PIPE_MUL_EN),
-      .ICG_EN            (ICG_EN)
+      .ICG_EN            (ICG_EN),
+      .OPT1_AGU_EN       (OPT1_AGU_EN)
   ) u_cpu (
       .clk_i                (sys_clk),
       .rst_i                (soc_rst_q),

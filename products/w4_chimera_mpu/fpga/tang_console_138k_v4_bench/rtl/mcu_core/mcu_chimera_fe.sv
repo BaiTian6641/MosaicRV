@@ -29,7 +29,8 @@ module mcu_chimera_fe #(
     parameter int unsigned NANO_UOC_ENTRIES  = 0,
     parameter bit          BSRAM_UOC_EN      = 1'b1,
     parameter int unsigned BSRAM_UOC_ENTRIES = 2048,
-    parameter bit          ICG_EN            = 1'b1
+    parameter bit          ICG_EN            = 1'b1,
+    parameter bit          OPT1_AGU_EN       = 1'b1
 ) (
     input  logic                        clk_i,
     input  logic                        rst_i,
@@ -876,7 +877,7 @@ module mcu_chimera_fe #(
   logic [1:0]  seq_need_ops_w;
   logic signed [2:0] seq_stack_delta_w;
 
-  mcu_chimera_ucode_seq u_ucode_seq (
+  mcu_chimera_ucode_seq #(.OPT1_AGU_EN(OPT1_AGU_EN)) u_ucode_seq (
       .cur_ir_i       (eff_ir_c),
       .greg_word_i    (eff_greg_w_c),
       .gsubop_entry_i (eff_subent_c),
@@ -1300,7 +1301,7 @@ module mcu_chimera_fe #(
     p1_rd_ra_v = (p2_sub_c == 5'd4) || ((g1_fn_c != 4'd0) && (g1_fn_c != 4'd10) && (g1_fn_c != 4'd11));
     p1_rd_rb_v = (p2_sub_c == 5'd0) && ((g1_fn_c == 4'd10) || (g1_fn_c == 4'd11) || !g1_uimm_v);
     t2_p0_ok_v = s_c0_v_c && (s_f3_c == 3'd6) && seq_uop_v_w && seq_is_last_w && !seq_cap_pc_w &&
-                 !seq_cap_sh_w && !seq_p1_v_w && !(s_seq_needs_cin_c && nzcv_wait_c) &&
+                 !seq_cap_sh_w && !seq_p1_v_w && !seq_uop_sb_w.linmem_idx_p1 && !(s_seq_needs_cin_c && nzcv_wait_c) &&
                  ((s_sub_c == 5'd0) || (s_sub_c == 5'd1) || ((s_sub_c == 5'd4) && !op0_c.ir[20]));
     t2_p1_ok_v = p2_c0_v_c && (p2_f3_c == 3'd6) && (
                    ((p2_sub_c == 5'd0) && !(g1_wrrd_c && (g1_rd_v == 5'd15)) &&
@@ -1590,6 +1591,31 @@ module mcu_chimera_fe #(
                                               mosaic_pkg::OP_IMM);
           iss_stack_delta_c        = 3'sd0;
         end
+      end
+
+      // ---- Opt 1 (W-AGU): Stack 32-Bit Add + Linear-Memory Load -> 1 Indexed I08 Load uop! ----
+      if (!iss_valid_c && OPT1_AGU_EN && s_c0_v_c && (s_f3_c == 3'd0) && (s_sub_c == 5'd0) &&
+          (op0_c.ir[31:25] == 7'd10) && (eff_rat_cnt_c >= 4'd2) &&
+          p2_c0_v_c && (p2_f3_c == 3'd3) && !op1_c.ir[15]) begin
+        iss_valid_c               = 1'b1;
+        pair_prod_tos_v           = 1'b1;
+        iss_p0_sb_c               = '0;
+        iss_p0_sb_c.r1_bank       = BANK_WORK;
+        iss_p0_sb_c.r2_bank       = BANK_WORK;
+        iss_p0_sb_c.rd_bank       = BANK_WORK;
+        iss_p0_sb_c.is_linmem     = 1'b1;
+        iss_p0_sb_c.linmem_idx_en = 1'b1;
+        iss_p0_sb_c.linmem_idx_p1 = 1'b0;
+        iss_p0_sb_c.linmem_idx_sh = 2'd0;
+        iss_p0_sb_c.imm_override  = 1'b1;
+        pair_imm_sel_v            = 3'd2;
+        iss_p0_sb_c.zext32        = !op1_c.ir[20];
+        iss_p0_sb_c.guest_commit  = 1'b1;
+        iss_p0_sb_c.guest_commit2 = 1'b1;
+        iss_p0_insn_c             = rv_enc_i({7'd0, eff_tos_r_c}, eff_nos_r_c,
+                                             {!op1_c.ir[16] && (op1_c.ir[19:17] != 3'd3), op1_c.ir[18:17]},
+                                             eff_nos_r_c, mosaic_pkg::OP_LOAD);
+        iss_stack_delta_c         = -3'sd1;
       end
 
       // ---- W2: Stack Producer + local.set / global.set (1-uop P0) or local.tee (P0->local, P1->Stack-RAT!) ----

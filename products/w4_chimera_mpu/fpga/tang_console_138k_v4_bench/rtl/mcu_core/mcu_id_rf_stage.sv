@@ -288,13 +288,17 @@ module mcu_id_rf_stage #(
   assign np_id_rs12_c       = pre_extract_rs1_rs2(id_ir_q[24:0]);
   wire [9:0] p1_id_rs12_c   = pre_extract_rs1_rs2(id_p1_ir_q[24:0]);
 
+  wire id_idx_uses_rs2_c = id_from_guest_q && id_sb_q.linmem_idx_en && !id_sb_q.linmem_idx_p1;
+  wire id_idx_uses_p1_c  = id_from_guest_q && id_sb_q.linmem_idx_en &&  id_sb_q.linmem_idx_p1;
+
   wire id_needs_rs1_c    = id_p0_fp_fast_c
                          ? !np_fp_dec_c.src1_fp
                          : (np_dec_ext_c.uses_rs1 || np_dec_ext_c.is_branch || np_dec_ext_c.is_jalr ||
                             np_dec_ext_c.is_muldiv || (np_dec_ext_c.mem_kind != mosaic_pkg::MEM_NONE));
   wire id_needs_rs2_c    = !id_p0_fp_fast_c &&
                            (np_dec_ext_c.uses_rs2 || np_dec_ext_c.is_branch ||
-                            np_dec_ext_c.is_muldiv || (np_dec_ext_c.mem_kind == mosaic_pkg::MEM_STORE));
+                            np_dec_ext_c.is_muldiv || (np_dec_ext_c.mem_kind == mosaic_pkg::MEM_STORE) ||
+                            id_idx_uses_rs2_c);
   wire id_p1_act_c       = id_v_q && id_p1_v_q && !id_p1_fp_act_c && p1_dec_ext_c.valid;
   wire [3:0] id_p1_r1_bank_c = id_from_guest_q ? id_p1_sb_q.r1_bank : 4'd0;
   wire [3:0] id_p1_r2_bank_c = id_from_guest_q ? id_p1_sb_q.r2_bank : 4'd0;
@@ -304,15 +308,18 @@ module mcu_id_rf_stage #(
                                (p1_dec_ext_c.reg_write ||
                                 (id_from_guest_q && (id_p1_rd_bank_c >= 4'd2))) &&
                                !((id_p1_rd_bank_c[3:1] == 3'd0) && (id_p1_rd_c == 5'd0));
-  wire p1_needs_rs1_c    = id_p1_act_c && p1_dec_ext_c.uses_rs1;
+  wire p1_needs_rs1_c    = (id_p1_act_c && p1_dec_ext_c.uses_rs1) || (id_v_q && id_idx_uses_p1_c);
   wire p1_needs_rs2_c    = id_p1_act_c && p1_dec_ext_c.uses_rs2 && !(id_from_guest_q && id_p1_sb_q.imm_override);
   wire ex_rd_is_x0_c     = (ex_rd_bank_i[3:1] == 3'd0) && (ex_rd_i == 5'd0);
 
-  wire [4:0] id_eff_rs1_c = id_p0_fp_fast_c ? np_fp_dec_c.rs1 : np_dec_ext_c.rs1;
+  wire [4:0] id_eff_rs1_c    = id_p0_fp_fast_c ? np_fp_dec_c.rs1 : np_dec_ext_c.rs1;
+  wire [4:0] id_eff_rs2_c    = id_idx_uses_rs2_c ? id_ir_q[24:20] : np_dec_ext_c.rs2;
+  wire [4:0] id_eff_p1_rs1_c = id_idx_uses_p1_c  ? id_p1_ir_q[19:15] : p1_dec_ext_c.rs1;
   wire p0_uses_ex_rd_c   = (id_needs_rs1_c && ({id_r1_bank_c, id_eff_rs1_c} == {ex_rd_bank_i, ex_rd_i})) ||
-                           (id_needs_rs2_c && !(id_from_guest_q && id_sb_q.imm_override && !np_dec_ext_c.is_branch && (np_dec_ext_c.mem_kind != mosaic_pkg::MEM_STORE)) &&
-                            ({id_r2_bank_c, np_dec_ext_c.rs2} == {ex_rd_bank_i, ex_rd_i}));
-  wire p1_uses_ex_rd_c   = (p1_needs_rs1_c && ({id_p1_r1_bank_c, p1_dec_ext_c.rs1} == {ex_rd_bank_i, ex_rd_i})) ||
+                           (id_needs_rs2_c && !(id_from_guest_q && id_sb_q.imm_override && !np_dec_ext_c.is_branch &&
+                                                (np_dec_ext_c.mem_kind != mosaic_pkg::MEM_STORE) && !id_idx_uses_rs2_c) &&
+                            ({id_r2_bank_c, id_eff_rs2_c} == {ex_rd_bank_i, ex_rd_i}));
+  wire p1_uses_ex_rd_c   = (p1_needs_rs1_c && ({id_p1_r1_bank_c, id_eff_p1_rs1_c} == {ex_rd_bank_i, ex_rd_i})) ||
                            (p1_needs_rs2_c && ({id_p1_r2_bank_c, p1_dec_ext_c.rs2} == {ex_rd_bank_i, ex_rd_i}));
 
   // v4.6: Pure Guest Pipe-0 ALU (incl. flag-setting ALU/shifts & non-branch compares!) & Guest Store-Data
@@ -404,7 +411,8 @@ module mcu_id_rf_stage #(
     id_to_ex_o.r2_bank       = id_r2_bank_c;
     id_to_ex_o.rd_bank       = id_rd_bank_c;
     id_to_ex_o.rs1           = id_p0_fp_fast_c ? np_fp_dec_c.rs1 : np_dec_ext_c.rs1;
-    id_to_ex_o.rs2           = id_p0_fp_fast_c ? np_fp_dec_c.rs2 : np_dec_ext_c.rs2;
+    id_to_ex_o.rs2           = id_idx_uses_rs2_c ? id_ir_q[24:20]
+                             : (id_p0_fp_fast_c ? np_fp_dec_c.rs2 : np_dec_ext_c.rs2);
     id_to_ex_o.rd            = id_p0_fp_fast_c ? np_fp_dec_c.rd  : id_rd_c;
     id_to_ex_o.reg_write     = id_p0_fp_fast_c ? 1'b0            : id_reg_wr_c;
     id_to_ex_o.uses_rs1      = id_p0_fp_fast_c ? !np_fp_dec_c.src1_fp : np_dec_ext_c.uses_rs1;
@@ -443,7 +451,7 @@ module mcu_id_rf_stage #(
     id_to_ex_o.p1_r1_bank     = id_p1_r1_bank_c;
     id_to_ex_o.p1_r2_bank     = id_p1_r2_bank_c;
     id_to_ex_o.p1_rd_bank     = id_p1_rd_bank_c;
-    id_to_ex_o.p1_rs1         = p1_dec_ext_c.rs1;
+    id_to_ex_o.p1_rs1         = id_eff_p1_rs1_c;
     id_to_ex_o.p1_rs2         = p1_dec_ext_c.rs2;
     id_to_ex_o.p1_rd          = id_p1_rd_c;
     id_to_ex_o.p1_imm         = (id_from_guest_q && id_p1_sb_q.imm_override)
@@ -495,6 +503,9 @@ module mcu_id_rf_stage #(
     id_to_ex_o.cmp32          = id_from_guest_q && id_sb_q.cmp32;
     id_to_ex_o.cmp_imm_swap   = id_from_guest_q && id_sb_q.cmp_imm_swap;
     id_to_ex_o.is_linmem      = id_from_guest_q && id_sb_q.is_linmem;
+    id_to_ex_o.linmem_idx_en  = id_from_guest_q && id_sb_q.linmem_idx_en;
+    id_to_ex_o.linmem_idx_p1  = id_from_guest_q && id_sb_q.linmem_idx_p1;
+    id_to_ex_o.linmem_idx_sh  = id_sb_q.linmem_idx_sh;
     id_to_ex_o.linmem_off     = chim_linmem_base32_i + id_sb_q.imm_val[31:0];
     id_to_ex_o.alu_ext_v      = id_from_guest_q && id_sb_q.alu_ext_v;
     id_to_ex_o.alu_ext_op     = id_sb_q.alu_ext_op;
