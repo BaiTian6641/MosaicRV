@@ -286,6 +286,46 @@ def s32(v: int) -> int:
     return v - 0x100000000 if (v & 0x80000000) else v
 
 
+def thumb_expand_imm_c(imm12: int, c_in: int) -> tuple[int, int]:
+    top2 = (imm12 >> 10) & 3
+    imm8 = imm12 & 0xFF
+    if top2 == 0:
+        sub = (imm12 >> 8) & 3
+        if sub == 0:
+            return imm8, c_in
+        if sub == 1:
+            return (imm8 << 16) | imm8, c_in
+        if sub == 2:
+            return (imm8 << 24) | (imm8 << 8), c_in
+        return (imm8 << 24) | (imm8 << 16) | (imm8 << 8) | imm8, c_in
+    rot = (imm12 >> 7) & 0x1F
+    unrot = 0x80 | (imm12 & 0x7F)
+    val = ((unrot >> rot) | (unrot << (32 - rot))) & 0xFFFFFFFF
+    return val, (val >> 31) & 1
+
+
+def thumb_shift_c(val: int, stype: int, imm5: int, c_in: int) -> tuple[int, int]:
+    val &= 0xFFFFFFFF
+    if stype == 0:  # LSL
+        if imm5 == 0:
+            return val, c_in
+        return (val << imm5) & 0xFFFFFFFF, (val >> (32 - imm5)) & 1
+    if stype == 1:  # LSR
+        if imm5 == 0:
+            return 0, (val >> 31) & 1
+        return (val >> imm5) & 0xFFFFFFFF, (val >> (imm5 - 1)) & 1
+    if stype == 2:  # ASR
+        if imm5 == 0:
+            c = (val >> 31) & 1
+            return (0xFFFFFFFF if c else 0), c
+        return (s32(val) >> imm5) & 0xFFFFFFFF, (val >> (imm5 - 1)) & 1
+    # stype == 3: ROR / RRX
+    if imm5 == 0:
+        return ((c_in << 31) | (val >> 1)) & 0xFFFFFFFF, val & 1
+    res = ((val >> imm5) | (val << (32 - imm5))) & 0xFFFFFFFF
+    return res, (res >> 31) & 1
+
+
 def run_armv7m_oracle(
     code: bytes,
     mem: bytearray,
@@ -306,6 +346,7 @@ def run_armv7m_oracle(
     regs[14] = RET_SENT | 1
     pc = code_base_off
     N = Z = C = V = 0
+    it_state = 0
 
     def set_nz(res: int) -> None:
         nonlocal N, Z
@@ -313,18 +354,19 @@ def run_armv7m_oracle(
         N = (res >> 31) & 1
         Z = 1 if res == 0 else 0
 
-    def add_fl(a: int, b: int, cin: int = 0) -> int:
+    def add_fl(a: int, b: int, cin: int = 0, upd_fl: bool = True) -> int:
         nonlocal C, V
         a &= 0xFFFFFFFF; b &= 0xFFFFFFFF
         tot = a + b + cin
         res = tot & 0xFFFFFFFF
-        C = 1 if tot > 0xFFFFFFFF else 0
-        V = 1 if (((a ^ res) & (b ^ res)) & 0x80000000) else 0
-        set_nz(res)
+        if upd_fl:
+            C = 1 if tot > 0xFFFFFFFF else 0
+            V = 1 if (((a ^ res) & (b ^ res)) & 0x80000000) else 0
+            set_nz(res)
         return res
 
-    def sub_fl(a: int, b: int) -> int:
-        return add_fl(a, (~b) & 0xFFFFFFFF, 1)
+    def sub_fl(a: int, b: int, upd_fl: bool = True) -> int:
+        return add_fl(a, (~b) & 0xFFFFFFFF, 1, upd_fl)
 
     def cond_ok(c: int) -> bool:
         return [
@@ -334,97 +376,199 @@ def run_armv7m_oracle(
             True, True,
         ][c & 0xF]
 
+    def alu32_exec(op4: int, s_bit: int, rn: int, rd: int, op2: int, carry_out: int) -> None:
+        nonlocal C
+        a = regs[rn]
+        b = op2 & 0xFFFFFFFF
+        wr = rd != 15
+        if op4 == 0:    # AND / TST
+            res = a & b
+            if wr: regs[rd] = res
+            if s_bit: set_nz(res); C = carry_out
+        elif op4 == 1:  # BIC
+            res = a & ((~b) & 0xFFFFFFFF)
+            if wr: regs[rd] = res
+            if s_bit: set_nz(res); C = carry_out
+        elif op4 == 2:  # ORR / MOV
+            res = b if rn == 15 else (a | b)
+            if wr: regs[rd] = res
+            if s_bit: set_nz(res); C = carry_out
+        elif op4 == 3:  # ORN / MVN
+            nb = (~b) & 0xFFFFFFFF
+            res = nb if rn == 15 else (a | nb)
+            if wr: regs[rd] = res
+            if s_bit: set_nz(res); C = carry_out
+        elif op4 == 4:  # EOR / TEQ
+            res = a ^ b
+            if wr: regs[rd] = res
+            if s_bit: set_nz(res); C = carry_out
+        elif op4 == 8:  # ADD / CMN
+            res = add_fl(a, b, 0, bool(s_bit))
+            if wr: regs[rd] = res
+        elif op4 == 10: # ADC
+            res = add_fl(a, b, C, bool(s_bit))
+            if wr: regs[rd] = res
+        elif op4 == 11: # SBC
+            res = add_fl(a, (~b) & 0xFFFFFFFF, C, bool(s_bit))
+            if wr: regs[rd] = res
+        elif op4 == 13: # SUB / CMP
+            res = sub_fl(a, b, bool(s_bit))
+            if wr: regs[rd] = res
+        elif op4 == 14: # RSB
+            res = sub_fl(b, a, bool(s_bit))
+            if wr: regs[rd] = res
+        else:
+            raise RuntimeError(f"Unsupported 32-bit ALU op4={op4} at pc=0x{pc:X}")
+
     steps = 0
     while steps < max_steps:
         steps += 1
         hw0 = struct.unpack_from("<H", mem, pc)[0]
         hi = hw0 >> 8
-        next_pc = pc + 2
+        is32 = hi >= 0xE8
+        next_pc = pc + (4 if is32 else 2)
+
+        in_it = (it_state & 0xF) != 0
+        it_pass = True if not in_it else cond_ok((it_state >> 4) & 0xF)
+        if in_it:
+            if (it_state & 0x7) == 0:
+                it_state = 0
+            else:
+                it_state = (it_state & 0xE0) | (((it_state >> 3) & 1) << 4) | ((it_state << 1) & 0xF)
+        if not it_pass:
+            pc = next_pc
+            continue
+
+        sfl16 = not in_it  # 16-bit flag-setting ops suppress NZCV inside IT blocks!
 
         if hi <= 0x07:  # LSLS imm5
             rd, rm, sh = hw0 & 7, (hw0 >> 3) & 7, (hw0 >> 6) & 31
             val = regs[rm]
             if sh > 0:
-                C = (val >> (32 - sh)) & 1
+                if sfl16: C = (val >> (32 - sh)) & 1
                 val = (val << sh) & 0xFFFFFFFF
-            regs[rd] = val; set_nz(val)
+            regs[rd] = val
+            if sfl16: set_nz(val)
         elif hi <= 0x0F:  # LSRS imm5
             rd, rm, sh = hw0 & 7, (hw0 >> 3) & 7, (hw0 >> 6) & 31
             val = regs[rm]
             if sh == 0:
-                C = (val >> 31) & 1; val = 0
+                if sfl16: C = (val >> 31) & 1
+                val = 0
             else:
-                C = (val >> (sh - 1)) & 1
+                if sfl16: C = (val >> (sh - 1)) & 1
                 val = (val >> sh) & 0xFFFFFFFF
-            regs[rd] = val; set_nz(val)
+            regs[rd] = val
+            if sfl16: set_nz(val)
         elif hi <= 0x17:  # ASRS imm5
             rd, rm, sh = hw0 & 7, (hw0 >> 3) & 7, (hw0 >> 6) & 31
             val = regs[rm]
             if sh == 0:
-                C = (val >> 31) & 1; val = 0xFFFFFFFF if C else 0
+                c0 = (val >> 31) & 1
+                if sfl16: C = c0
+                val = 0xFFFFFFFF if c0 else 0
             else:
-                C = (val >> (sh - 1)) & 1
+                if sfl16: C = (val >> (sh - 1)) & 1
                 val = (s32(val) >> sh) & 0xFFFFFFFF
-            regs[rd] = val; set_nz(val)
+            regs[rd] = val
+            if sfl16: set_nz(val)
         elif hi <= 0x19:  # ADDS reg
-            regs[hw0 & 7] = add_fl(regs[(hw0 >> 3) & 7], regs[(hw0 >> 6) & 7])
+            regs[hw0 & 7] = add_fl(regs[(hw0 >> 3) & 7], regs[(hw0 >> 6) & 7], 0, sfl16)
         elif hi <= 0x1B:  # SUBS reg
-            regs[hw0 & 7] = sub_fl(regs[(hw0 >> 3) & 7], regs[(hw0 >> 6) & 7])
+            regs[hw0 & 7] = sub_fl(regs[(hw0 >> 3) & 7], regs[(hw0 >> 6) & 7], sfl16)
         elif hi <= 0x1D:  # ADDS imm3
-            regs[hw0 & 7] = add_fl(regs[(hw0 >> 3) & 7], (hw0 >> 6) & 7)
+            regs[hw0 & 7] = add_fl(regs[(hw0 >> 3) & 7], (hw0 >> 6) & 7, 0, sfl16)
         elif hi <= 0x1F:  # SUBS imm3
-            regs[hw0 & 7] = sub_fl(regs[(hw0 >> 3) & 7], (hw0 >> 6) & 7)
+            regs[hw0 & 7] = sub_fl(regs[(hw0 >> 3) & 7], (hw0 >> 6) & 7, sfl16)
         elif hi <= 0x27:  # MOVS imm8
-            rd = (hw0 >> 8) & 7; regs[rd] = hw0 & 0xFF; set_nz(regs[rd])
+            rd = (hw0 >> 8) & 7; regs[rd] = hw0 & 0xFF
+            if sfl16: set_nz(regs[rd])
         elif hi <= 0x2F:  # CMP imm8
-            sub_fl(regs[(hw0 >> 8) & 7], hw0 & 0xFF)
+            sub_fl(regs[(hw0 >> 8) & 7], hw0 & 0xFF, True)
         elif hi <= 0x37:  # ADDS imm8
-            rd = (hw0 >> 8) & 7; regs[rd] = add_fl(regs[rd], hw0 & 0xFF)
+            rd = (hw0 >> 8) & 7; regs[rd] = add_fl(regs[rd], hw0 & 0xFF, 0, sfl16)
         elif hi <= 0x3F:  # SUBS imm8
-            rd = (hw0 >> 8) & 7; regs[rd] = sub_fl(regs[rd], hw0 & 0xFF)
+            rd = (hw0 >> 8) & 7; regs[rd] = sub_fl(regs[rd], hw0 & 0xFF, sfl16)
         elif hi <= 0x43:  # DP reg
             op4, rm, rdn = (hw0 >> 6) & 0xF, (hw0 >> 3) & 7, hw0 & 7
             a, b = regs[rdn], regs[rm]
-            if op4 == 0:   regs[rdn] = a & b; set_nz(regs[rdn])
-            elif op4 == 1: regs[rdn] = a ^ b; set_nz(regs[rdn])
+            if op4 == 0:
+                regs[rdn] = a & b
+                if sfl16: set_nz(regs[rdn])
+            elif op4 == 1:
+                regs[rdn] = a ^ b
+                if sfl16: set_nz(regs[rdn])
             elif op4 == 2:
                 sh = b & 0xFF
                 if sh == 0: res = a
-                elif sh < 32: C = (a >> (32 - sh)) & 1; res = (a << sh) & 0xFFFFFFFF
-                elif sh == 32: C = a & 1; res = 0
-                else: C = 0; res = 0
-                regs[rdn] = res; set_nz(res)
+                elif sh < 32:
+                    if sfl16: C = (a >> (32 - sh)) & 1
+                    res = (a << sh) & 0xFFFFFFFF
+                elif sh == 32:
+                    if sfl16: C = a & 1
+                    res = 0
+                else:
+                    if sfl16: C = 0
+                    res = 0
+                regs[rdn] = res
+                if sfl16: set_nz(res)
             elif op4 == 3:
                 sh = b & 0xFF
                 if sh == 0: res = a
-                elif sh < 32: C = (a >> (sh - 1)) & 1; res = a >> sh
-                elif sh == 32: C = (a >> 31) & 1; res = 0
-                else: C = 0; res = 0
-                regs[rdn] = res; set_nz(res)
+                elif sh < 32:
+                    if sfl16: C = (a >> (sh - 1)) & 1
+                    res = a >> sh
+                elif sh == 32:
+                    if sfl16: C = (a >> 31) & 1
+                    res = 0
+                else:
+                    if sfl16: C = 0
+                    res = 0
+                regs[rdn] = res
+                if sfl16: set_nz(res)
             elif op4 == 4:
                 sh = b & 0xFF
                 if sh == 0: res = a
-                elif sh < 32: C = (a >> (sh - 1)) & 1; res = (s32(a) >> sh) & 0xFFFFFFFF
-                else: C = (a >> 31) & 1; res = 0xFFFFFFFF if C else 0
-                regs[rdn] = res; set_nz(res)
-            elif op4 == 5: regs[rdn] = add_fl(a, b, C)
-            elif op4 == 6: regs[rdn] = add_fl(a, (~b) & 0xFFFFFFFF, C)
+                elif sh < 32:
+                    if sfl16: C = (a >> (sh - 1)) & 1
+                    res = (s32(a) >> sh) & 0xFFFFFFFF
+                else:
+                    c0 = (a >> 31) & 1
+                    if sfl16: C = c0
+                    res = 0xFFFFFFFF if c0 else 0
+                regs[rdn] = res
+                if sfl16: set_nz(res)
+            elif op4 == 5: regs[rdn] = add_fl(a, b, C, sfl16)
+            elif op4 == 6: regs[rdn] = add_fl(a, (~b) & 0xFFFFFFFF, C, sfl16)
             elif op4 == 7:
                 sh = b & 0xFF
                 if sh == 0: res = a
                 else:
                     r5 = sh & 31
-                    if r5 == 0: res = a; C = (a >> 31) & 1
-                    else: res = ((a >> r5) | (a << (32 - r5))) & 0xFFFFFFFF; C = (res >> 31) & 1
-                regs[rdn] = res; set_nz(res)
+                    if r5 == 0:
+                        res = a
+                        if sfl16: C = (a >> 31) & 1
+                    else:
+                        res = ((a >> r5) | (a << (32 - r5))) & 0xFFFFFFFF
+                        if sfl16: C = (res >> 31) & 1
+                regs[rdn] = res
+                if sfl16: set_nz(res)
             elif op4 == 8:  set_nz(a & b)
-            elif op4 == 9:  regs[rdn] = sub_fl(0, b)
-            elif op4 == 10: sub_fl(a, b)
-            elif op4 == 11: add_fl(a, b, 0)
-            elif op4 == 12: regs[rdn] = a | b; set_nz(regs[rdn])
-            elif op4 == 13: regs[rdn] = (a * b) & 0xFFFFFFFF; set_nz(regs[rdn])
-            elif op4 == 14: regs[rdn] = a & ((~b) & 0xFFFFFFFF); set_nz(regs[rdn])
-            elif op4 == 15: regs[rdn] = (~b) & 0xFFFFFFFF; set_nz(regs[rdn])
+            elif op4 == 9:  regs[rdn] = sub_fl(0, b, sfl16)
+            elif op4 == 10: sub_fl(a, b, True)
+            elif op4 == 11: add_fl(a, b, 0, True)
+            elif op4 == 12:
+                regs[rdn] = a | b
+                if sfl16: set_nz(regs[rdn])
+            elif op4 == 13:
+                regs[rdn] = (a * b) & 0xFFFFFFFF
+                if sfl16: set_nz(regs[rdn])
+            elif op4 == 14:
+                regs[rdn] = a & ((~b) & 0xFFFFFFFF)
+                if sfl16: set_nz(regs[rdn])
+            elif op4 == 15:
+                regs[rdn] = (~b) & 0xFFFFFFFF
+                if sfl16: set_nz(regs[rdn])
             else: raise RuntimeError(f"Unsupported DP op4={op4}")
         elif hi == 0x44:  # ADD high
             rd = ((hw0 >> 4) & 8) | (hw0 & 7); rm = (hw0 >> 3) & 0xF
@@ -545,8 +689,15 @@ def run_armv7m_oracle(
                 next_pc = tgt & ~1
             else:
                 regs[13] = a & 0xFFFFFFFF
-        elif hi == 0xBF:  # NOP
-            pass
+        elif hi in (0xB1, 0xB3, 0xB9, 0xBB):  # CBZ / CBNZ
+            rn = hw0 & 7
+            op_nz = (hw0 >> 11) & 1
+            imm6 = (((hw0 >> 9) & 1) << 6) | (((hw0 >> 3) & 0x1F) << 1)
+            if (regs[rn] != 0) if op_nz else (regs[rn] == 0):
+                next_pc = pc + 4 + imm6
+        elif hi == 0xBF:  # NOP / IT
+            if (hw0 & 0xF) != 0:
+                it_state = hw0 & 0xFF
         elif 0xC0 <= hi <= 0xC7:  # STMIA Rn!, {regs}
             rn, mask = (hw0 >> 8) & 7, hw0 & 0xFF
             a = regs[rn]
@@ -572,17 +723,230 @@ def run_armv7m_oracle(
             s11 = hw0 & 0x7FF
             if s11 >= 1024: s11 -= 2048
             next_pc = pc + 4 + (s11 << 1)
-        elif 0xF0 <= hi <= 0xF7:  # 32-bit BL
+        elif hi in (0xE8, 0xE9):  # 32-bit LDM/STM/PUSH.W/POP.W / LDRD/STRD
             hw1 = struct.unpack_from("<H", mem, pc + 2)[0]
-            s = (hw0 >> 10) & 1
-            j1 = (hw1 >> 13) & 1
-            j2 = (hw1 >> 11) & 1
-            i1 = (~(j1 ^ s)) & 1
-            i2 = (~(j2 ^ s)) & 1
-            imm25 = (s << 24) | (i1 << 23) | (i2 << 22) | ((hw0 & 0x3FF) << 12) | ((hw1 & 0x7FF) << 1)
-            if s: imm25 -= (1 << 25)
-            regs[14] = (pc + 4) | 1
-            next_pc = pc + 4 + imm25
+            if hw0 & 0x40:  # LDRD / STRD
+                P, U, W, L = (hw0 >> 8) & 1, (hw0 >> 7) & 1, (hw0 >> 5) & 1, (hw0 >> 4) & 1
+                rn, rt, rt2 = hw0 & 0xF, (hw1 >> 12) & 0xF, (hw1 >> 8) & 0xF
+                off = (hw1 & 0xFF) << 2
+                base = ((pc + 4) & ~3) if rn == 15 else regs[rn]
+                off_a = (base + off) if U else (base - off)
+                addr = (off_a if P else base) & 0xFFFFFFFF
+                if L:
+                    regs[rt] = struct.unpack_from("<I", mem, addr)[0]
+                    regs[rt2] = struct.unpack_from("<I", mem, addr + 4)[0]
+                else:
+                    struct.pack_into("<I", mem, addr, regs[rt])
+                    struct.pack_into("<I", mem, addr + 4, regs[rt2])
+                if W:
+                    regs[rn] = off_a & 0xFFFFFFFF
+            else:  # LDM.W / STM.W / PUSH.W / POP.W
+                is_db = ((hw0 >> 7) & 3) == 2
+                W, L, rn = (hw0 >> 5) & 1, (hw0 >> 4) & 1, hw0 & 0xF
+                mask = hw1
+                cnt = bin(mask).count("1")
+                a = ((regs[rn] - 4 * cnt) if is_db else regs[rn]) & 0xFFFFFFFF
+                wb_val = a if is_db else ((regs[rn] + 4 * cnt) & 0xFFFFFFFF)
+                for r in range(16):
+                    if mask & (1 << r):
+                        if L:
+                            val = struct.unpack_from("<I", mem, a)[0]
+                            if r == 15:
+                                if W: regs[rn] = wb_val
+                                if (val & ~1) == (RET_SENT & ~1):
+                                    return regs[0], steps
+                                next_pc = val & ~1
+                            else:
+                                regs[r] = val
+                        else:
+                            struct.pack_into("<I", mem, a, regs[r])
+                        a = (a + 4) & 0xFFFFFFFF
+                if W and not (L and (mask & (1 << rn))):
+                    regs[rn] = wb_val
+        elif hi in (0xEA, 0xEB):  # 32-bit Shifted-Reg ALU
+            hw1 = struct.unpack_from("<H", mem, pc + 2)[0]
+            op4, s_bit, rn = (hw0 >> 5) & 0xF, (hw0 >> 4) & 1, hw0 & 0xF
+            rd, rm = (hw1 >> 8) & 0xF, hw1 & 0xF
+            imm5 = (((hw1 >> 12) & 7) << 2) | ((hw1 >> 6) & 3)
+            stype = (hw1 >> 4) & 3
+            op2, c_out = thumb_shift_c(regs[rm], stype, imm5, C)
+            alu32_exec(op4, s_bit, rn, rd, op2, c_out)
+        elif 0xF0 <= hi <= 0xF7:  # 32-bit Mod-Imm ALU / Plain-Imm / Branches & BL
+            hw1 = struct.unpack_from("<H", mem, pc + 2)[0]
+            if hw1 & 0x8000:
+                if (hw1 & 0x5000) == 0x5000:  # BL
+                    s = (hw0 >> 10) & 1; j1 = (hw1 >> 13) & 1; j2 = (hw1 >> 11) & 1
+                    i1 = (~(j1 ^ s)) & 1; i2 = (~(j2 ^ s)) & 1
+                    imm25 = (s << 24) | (i1 << 23) | (i2 << 22) | ((hw0 & 0x3FF) << 12) | ((hw1 & 0x7FF) << 1)
+                    if s: imm25 -= (1 << 25)
+                    regs[14] = (pc + 4) | 1
+                    next_pc = pc + 4 + imm25
+                elif (hw1 & 0x5000) == 0x1000:  # B.W
+                    s = (hw0 >> 10) & 1; j1 = (hw1 >> 13) & 1; j2 = (hw1 >> 11) & 1
+                    i1 = (~(j1 ^ s)) & 1; i2 = (~(j2 ^ s)) & 1
+                    imm25 = (s << 24) | (i1 << 23) | (i2 << 22) | ((hw0 & 0x3FF) << 12) | ((hw1 & 0x7FF) << 1)
+                    if s: imm25 -= (1 << 25)
+                    next_pc = pc + 4 + imm25
+                elif (hw1 & 0x5000) == 0x0000:  # Bcc.W
+                    cond = (hw0 >> 6) & 0xF
+                    s = (hw0 >> 10) & 1; j1 = (hw1 >> 13) & 1; j2 = (hw1 >> 11) & 1
+                    disp = (s << 20) | (j2 << 19) | (j1 << 18) | ((hw0 & 0x3F) << 12) | ((hw1 & 0x7FF) << 1)
+                    if s: disp -= (1 << 21)
+                    if cond_ok(cond):
+                        next_pc = pc + 4 + disp
+                else:
+                    raise RuntimeError(f"Unsupported 32-bit F0..F7 branch hw0=0x{hw0:04X} hw1=0x{hw1:04X} at pc=0x{pc:X}")
+            elif hw0 & 0x0200:  # Plain-Imm: ADDW/SUBW/ADR.W/MOVW/MOVT/UBFX/SBFX/BFC/BFI
+                op5 = (hw0 >> 4) & 0x1F
+                rn = hw0 & 0xF
+                rd = (hw1 >> 8) & 0xF
+                imm12 = (((hw0 >> 10) & 1) << 11) | (((hw1 >> 12) & 7) << 8) | (hw1 & 0xFF)
+                imm16 = (rn << 12) | imm12
+                lsb = (((hw1 >> 12) & 7) << 2) | ((hw1 >> 6) & 3)
+                w5 = hw1 & 0x1F
+                if op5 == 0x00:    # ADDW / ADR.W (+)
+                    regs[rd] = ((((pc + 4) & ~3) if rn == 15 else regs[rn]) + imm12) & 0xFFFFFFFF
+                elif op5 == 0x0A:  # SUBW / ADR.W (-)
+                    regs[rd] = ((((pc + 4) & ~3) if rn == 15 else regs[rn]) - imm12) & 0xFFFFFFFF
+                elif op5 == 0x04:  # MOVW
+                    regs[rd] = imm16
+                elif op5 == 0x0C:  # MOVT
+                    regs[rd] = (regs[rd] & 0xFFFF) | (imm16 << 16)
+                elif op5 in (0x14, 0x1C):  # SBFX / UBFX
+                    width = w5 + 1
+                    fld = (regs[rn] >> lsb) & ((1 << width) - 1)
+                    if op5 == 0x14 and (fld & (1 << (width - 1))):
+                        fld |= (~((1 << width) - 1)) & 0xFFFFFFFF
+                    regs[rd] = fld & 0xFFFFFFFF
+                elif op5 == 0x16:  # BFC / BFI
+                    width = w5 - lsb + 1
+                    fmask = (((1 << width) - 1) << lsb) & 0xFFFFFFFF
+                    if rn == 15:
+                        regs[rd] &= (~fmask) & 0xFFFFFFFF
+                    else:
+                        regs[rd] = (regs[rd] & ((~fmask) & 0xFFFFFFFF)) | ((regs[rn] << lsb) & fmask)
+                else:
+                    raise RuntimeError(f"Unsupported 32-bit plain-imm op5=0x{op5:X} at pc=0x{pc:X}")
+            else:  # Mod-Imm ALU
+                op4, s_bit, rn = (hw0 >> 5) & 0xF, (hw0 >> 4) & 1, hw0 & 0xF
+                rd = (hw1 >> 8) & 0xF
+                imm12 = (((hw0 >> 10) & 1) << 11) | (((hw1 >> 12) & 7) << 8) | (hw1 & 0xFF)
+                op2, c_out = thumb_expand_imm_c(imm12, C)
+                alu32_exec(op4, s_bit, rn, rd, op2, c_out)
+        elif hi in (0xF8, 0xF9):  # 32-bit Single Load/Store
+            hw1 = struct.unpack_from("<H", mem, pc + 2)[0]
+            L, sz, u12, sgn = (hw0 >> 4) & 1, (hw0 >> 5) & 3, (hw0 >> 7) & 1, (hw0 >> 8) & 1
+            rn, rt = hw0 & 0xF, (hw1 >> 12) & 0xF
+            wb = False
+            wb_val = 0
+            if rn == 15:
+                off12 = hw1 & 0xFFF
+                base = (pc + 4) & ~3
+                addr = (base + off12) if u12 else (base - off12)
+            elif u12:
+                addr = (regs[rn] + (hw1 & 0xFFF)) & 0xFFFFFFFF
+            elif not (hw1 & 0x0800):
+                rm = hw1 & 0xF; sh2 = (hw1 >> 4) & 3
+                addr = (regs[rn] + ((regs[rm] << sh2) & 0xFFFFFFFF)) & 0xFFFFFFFF
+            else:
+                P, U, W = (hw1 >> 10) & 1, (hw1 >> 9) & 1, (hw1 >> 8) & 1
+                imm8 = hw1 & 0xFF
+                off_a = ((regs[rn] + imm8) if U else (regs[rn] - imm8)) & 0xFFFFFFFF
+                addr = off_a if P else regs[rn]
+                wb = bool(W); wb_val = off_a
+            if L:
+                if sz == 0:
+                    v = mem[addr]
+                    if sgn and (v & 0x80): v |= 0xFFFFFF00
+                elif sz == 1:
+                    v = struct.unpack_from("<h" if sgn else "<H", mem, addr)[0] & 0xFFFFFFFF
+                else:
+                    v = struct.unpack_from("<I", mem, addr)[0]
+                if wb: regs[rn] = wb_val
+                if rt == 15:
+                    if (v & ~1) == (RET_SENT & ~1): return regs[0], steps
+                    next_pc = v & ~1
+                else:
+                    regs[rt] = v
+            else:
+                if sz == 0: mem[addr] = regs[rt] & 0xFF
+                elif sz == 1: struct.pack_into("<H", mem, addr, regs[rt] & 0xFFFF)
+                else: struct.pack_into("<I", mem, addr, regs[rt])
+                if wb: regs[rn] = wb_val
+        elif hi == 0xFA:  # 32-bit Reg-Shift / Extend / CLZ / Byte-Rev
+            hw1 = struct.unpack_from("<H", mem, pc + 2)[0]
+            rn, rd, rm = hw0 & 0xF, (hw1 >> 8) & 0xF, hw1 & 0xF
+            if not (hw0 & 0x80) and not (hw1 & 0x80):  # LSL/LSR/ASR/ROR reg
+                stype, s_bit = (hw0 >> 5) & 3, (hw0 >> 4) & 1
+                a, sh = regs[rn], regs[rm] & 0xFF
+                if sh == 0: res, c_out = a, C
+                elif stype == 0:
+                    if sh < 32: res, c_out = (a << sh) & 0xFFFFFFFF, (a >> (32 - sh)) & 1
+                    elif sh == 32: res, c_out = 0, a & 1
+                    else: res, c_out = 0, 0
+                elif stype == 1:
+                    if sh < 32: res, c_out = a >> sh, (a >> (sh - 1)) & 1
+                    elif sh == 32: res, c_out = 0, (a >> 31) & 1
+                    else: res, c_out = 0, 0
+                elif stype == 2:
+                    if sh < 32: res, c_out = (s32(a) >> sh) & 0xFFFFFFFF, (a >> (sh - 1)) & 1
+                    else: c_out = (a >> 31) & 1; res = 0xFFFFFFFF if c_out else 0
+                else:
+                    r5 = sh & 31
+                    if r5 == 0: res, c_out = a, (a >> 31) & 1
+                    else: res = ((a >> r5) | (a << (32 - r5))) & 0xFFFFFFFF; c_out = (res >> 31) & 1
+                regs[rd] = res
+                if s_bit: set_nz(res); C = c_out
+            elif not (hw0 & 0x80) and (hw1 & 0x80):  # Sign/Zero Extend (+rot/+Rn)
+                rot = ((hw1 >> 4) & 3) * 8
+                v = regs[rm]
+                if rot: v = ((v >> rot) | (v << (32 - rot))) & 0xFFFFFFFF
+                sub = (((hw0 >> 6) & 1) << 1) | ((hw0 >> 4) & 1)
+                if sub == 0:   ext = ((v & 0xFFFF) - (0x10000 if (v & 0x8000) else 0)) & 0xFFFFFFFF
+                elif sub == 1: ext = v & 0xFFFF
+                elif sub == 2: ext = ((v & 0xFF) - (0x100 if (v & 0x80) else 0)) & 0xFFFFFFFF
+                else:          ext = v & 0xFF
+                regs[rd] = ext if rn == 15 else ((regs[rn] + ext) & 0xFFFFFFFF)
+            elif ((hw0 >> 4) & 0xF) == 0xB:  # CLZ
+                v = regs[rm]
+                regs[rd] = 32 if v == 0 else (32 - v.bit_length())
+            elif ((hw0 >> 4) & 0xF) == 0x9:  # REV/REV16/REVSH
+                v = regs[rm]; sub = (hw1 >> 4) & 3
+                b0, b1, b2, b3 = v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF, (v >> 24) & 0xFF
+                if sub == 0: regs[rd] = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+                elif sub == 1: regs[rd] = (b2 << 24) | (b3 << 16) | (b0 << 8) | b1
+                else:
+                    h = (b0 << 8) | b1
+                    regs[rd] = (h - (0x10000 if (h & 0x8000) else 0)) & 0xFFFFFFFF
+            else:
+                raise RuntimeError(f"Unsupported 32-bit FA hw0=0x{hw0:04X} hw1=0x{hw1:04X} at pc=0x{pc:X}")
+        elif hi == 0xFB:  # 32-bit MUL/MLA/MLS/SDIV/UDIV/UMULL/SMULL
+            hw1 = struct.unpack_from("<H", mem, pc + 2)[0]
+            op1 = (hw0 >> 4) & 0xF
+            rn, ra, rd, rm = hw0 & 0xF, (hw1 >> 12) & 0xF, (hw1 >> 8) & 0xF, hw1 & 0xF
+            if op1 == 0:
+                prod = (regs[rn] * regs[rm]) & 0xFFFFFFFF
+                if ra == 15: regs[rd] = prod
+                elif (hw1 & 0x10): regs[rd] = (regs[ra] - prod) & 0xFFFFFFFF
+                else: regs[rd] = (regs[ra] + prod) & 0xFFFFFFFF
+            elif op1 == 9:  # SDIV
+                a, b = s32(regs[rn]), s32(regs[rm])
+                if b == 0: regs[rd] = 0
+                elif a == -0x80000000 and b == -1: regs[rd] = 0x80000000
+                else: regs[rd] = int(a / b) & 0xFFFFFFFF
+            elif op1 == 11:  # UDIV
+                a, b = regs[rn], regs[rm]
+                regs[rd] = 0 if b == 0 else ((a // b) & 0xFFFFFFFF)
+            elif op1 == 10:  # UMULL
+                p = regs[rn] * regs[rm]
+                regs[ra] = p & 0xFFFFFFFF
+                regs[rd] = (p >> 32) & 0xFFFFFFFF
+            elif op1 == 8:  # SMULL
+                p = (s32(regs[rn]) * s32(regs[rm])) & 0xFFFFFFFFFFFFFFFF
+                regs[ra] = p & 0xFFFFFFFF
+                regs[rd] = (p >> 32) & 0xFFFFFFFF
+            else:
+                raise RuntimeError(f"Unsupported 32-bit FB hw0=0x{hw0:04X} hw1=0x{hw1:04X} at pc=0x{pc:X}")
         else:
             raise RuntimeError(f"Unsupported Thumb-2 hw0=0x{hw0:04X} at pc=0x{pc:X}")
         pc = next_pc
@@ -763,6 +1127,9 @@ def enc_c0_greg_pp(is_push: int, extra_reg: int, is_ldmstm: int = 0) -> int:
 def enc_c0_greg_ext(is_rev: int) -> int:
     return ((is_rev & 1) << 20) | (4 << 15) | (6 << 12) | OP_CUSTOM0
 
+def enc_c0_greg_sub(sub: int) -> int:
+    return ((sub & 31) << 15) | (6 << 12) | OP_CUSTOM0
+
 def make_lut(valid: bool, cs_op: int, glen: int, ucnt: int, tpl_base: int) -> int:
     return (
         (1 if valid else 0)
@@ -845,19 +1212,26 @@ def build_thumb2_nano_pack() -> tuple[list[tuple[int, int, int]], list[int], int
     bind_range(0xA8, 0xAF, 2, enc_c0_greg_alu(7, 1, 1, 0))             # ADD Rd, SP, #imm8*4
     bind_range(0xB0, 0xB0, 2, enc_c0_greg_alu(6, 1, 1, 0))             # ADD/SUB SP, #imm7*4
 
-    # 10. Sign/Zero-Extend, Byte-Reverse, PUSH / POP / NOP, STMIA / LDMIA
+    # 10. Sign/Zero-Extend, Byte-Reverse, PUSH / POP / IT / CBZ / CBNZ, STMIA / LDMIA
     bind_range(0xB2, 0xB2, 2, enc_c0_greg_ext(0))                      # SXTH/SXTB/UXTH/UXTB
     bind_range(0xBA, 0xBA, 2, enc_c0_greg_ext(1))                      # REV/REV16/REVSH
     bind_range(0xB4, 0xB5, 2, enc_c0_greg_pp(1, 14, 0))                # PUSH {regs, LR}
     bind_range(0xBC, 0xBD, 2, enc_c0_greg_pp(0, 15, 0))                # POP  {regs, PC}
-    lut_entries.append((0, 0xBF, make_lut(True, 0, 2, 0, 0)))          # NOP (ucnt=0)
+    t_sub11 = add_tpl(enc_c0_greg_sub(11))
+    for op in (0xB1, 0xB3, 0xB9, 0xBB, 0xBF):                          # CBZ/CBNZ + NOP/IT
+        lut_entries.append((0, op, make_lut(True, 0, 2, 1, t_sub11)))
     bind_range(0xC0, 0xC7, 2, enc_c0_greg_pp(1, 0, 1))                 # STMIA Rn!, {regs}
     bind_range(0xC8, 0xCF, 2, enc_c0_greg_pp(0, 0, 1))                 # LDMIA Rn!, {regs}
 
-    # 11. Conditional / Unconditional Branch & 32-bit BL (0xD0..0xDD, 0xE0..0xE7, 0xF0..0xF7)
-    bind_range(0xD0, 0xDD, 2, enc_c0_greg_br(0))             # Bcc
-    bind_range(0xE0, 0xE7, 2, enc_c0_greg_br(1))             # B
-    bind_range(0xF0, 0xF7, 4, enc_c0_greg_br(2))             # 32-bit BL
+    # 11. Conditional / Unconditional 16-bit Branches & Full 32-bit ARMv7-M Thumb-2 (0xE8..0xFB)
+    bind_range(0xD0, 0xDD, 2, enc_c0_greg_br(0))             # 16b Bcc
+    bind_range(0xE0, 0xE7, 2, enc_c0_greg_br(1))             # 16b B
+    bind_range(0xE8, 0xE9, 4, enc_c0_greg_sub(10))           # 32b LDM/STM/PUSH.W/POP.W/LDRD/STRD
+    bind_range(0xEA, 0xEB, 4, enc_c0_greg_sub(5))            # 32b Shifted-Reg ALU / MOV.W / Shift-imm
+    bind_range(0xF0, 0xF7, 4, enc_c0_greg_sub(6))            # 32b Mod-Imm / Plain-Imm / B.W / Bcc.W / BL
+    bind_range(0xF8, 0xF9, 4, enc_c0_greg_sub(7))            # 32b Single Load/Store (Lit/Imm12/Idx/WB)
+    bind_range(0xFA, 0xFA, 4, enc_c0_greg_sub(8))            # 32b Reg-Shift / Extend / CLZ / Byte-Rev
+    bind_range(0xFB, 0xFB, 4, enc_c0_greg_sub(9))            # 32b MUL/MLA/MLS/SDIV/UDIV/UMULL/SMULL
 
     # Combine all TPL writes + LUT writes
     entries: list[tuple[int, int, int]] = []
@@ -909,19 +1283,22 @@ def build_thumb2_c_image(
     cflags: list[str],
     base_addr: int = 0x1000,
 ) -> tuple[bytes, int]:
-    """Compile real unmodified C sources with Apple clang `--target=thumbv6m-none-eabi
-    -mcpu=cortex-m0 -O2` and statically link ELF32 ARM objects into a flat guest-relative
-    binary image starting at `base_addr` with `.text.entry` (`thumb2_entry`) at offset 0.
+    """Compile real unmodified C sources with Apple clang `--target=thumbv7m-none-eabi
+    -mcpu=cortex-m3 -O2` (or `THUMB_CPU=cortex-m0` for A/B ablation) and statically link
+    ELF32 ARM objects into a flat guest-relative binary image starting at `base_addr`
+    with `.text.entry` (`thumb2_entry`) at offset 0.
     Returns (rom_image_bytes [text+rodata+data], total_mem_size_incl_bss).
     """
     clang = os.environ.get("THUMB_CLANG", "/usr/bin/clang")
+    cpu = os.environ.get("THUMB_CPU", "cortex-m3")
+    target = "thumbv6m-none-eabi" if cpu == "cortex-m0" else "thumbv7m-none-eabi"
     objs: list[dict] = []
 
     with tempfile.TemporaryDirectory() as td:
         for i, src in enumerate(c_files):
             out_o = os.path.join(td, f"obj_{i}_{pathlib.Path(src).stem}.o")
             cmd = [
-                clang, "--target=thumbv6m-none-eabi", "-mcpu=cortex-m0",
+                clang, f"--target={target}", f"-mcpu={cpu}",
                 "-O2", "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
                 "-fno-jump-tables", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables",
                 "-Wno-implicit-function-declaration", "-Wno-return-type", "-Wno-deprecated-non-prototype",
@@ -929,7 +1306,7 @@ def build_thumb2_c_image(
             ]
             r = subprocess.run(cmd, capture_output=True, text=True)
             if r.returncode != 0:
-                raise RuntimeError(f"clang thumbv6m failed on {src}:\n{r.stderr}")
+                raise RuntimeError(f"clang {target}/{cpu} failed on {src}:\n{r.stderr}")
             raw = pathlib.Path(out_o).read_bytes()
             e_shoff, = struct.unpack_from("<I", raw, 32)
             e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", raw, 46)
@@ -1066,6 +1443,16 @@ def build_thumb2_c_image(
                     j2 = (~i2 ^ s) & 1
                     nhw0 = 0xF000 | (s << 10) | imm10
                     nhw1 = (hw1 & 0xD000) | (j1 << 13) | (j2 << 11) | imm11
+                    struct.pack_into("<HH", img, img_off, nhw0, nhw1)
+                elif r_type in (47, 48):  # R_ARM_THM_MOVW_ABS_NC (47), R_ARM_THM_MOVT_ABS (48)
+                    hw0, hw1 = struct.unpack_from("<HH", img, img_off)
+                    A = ((hw0 & 0xF) << 12) | (((hw0 >> 10) & 1) << 11) | (((hw1 >> 12) & 7) << 8) | (hw1 & 0xFF)
+                    if A & 0x8000:
+                        A -= 0x10000
+                    val = (S + A) & 0xFFFFFFFF
+                    imm16 = (val & 0xFFFF) if (r_type == 47) else ((val >> 16) & 0xFFFF)
+                    nhw0 = (hw0 & 0xFBF0) | (((imm16 >> 11) & 1) << 10) | ((imm16 >> 12) & 0xF)
+                    nhw1 = (hw1 & 0x8F00) | (((imm16 >> 8) & 7) << 12) | (imm16 & 0xFF)
                     struct.pack_into("<HH", img, img_off, nhw0, nhw1)
                 else:
                     raise RuntimeError(f"[{name}] Unsupported ARM ELF reloc type {r_type} for {sname}")

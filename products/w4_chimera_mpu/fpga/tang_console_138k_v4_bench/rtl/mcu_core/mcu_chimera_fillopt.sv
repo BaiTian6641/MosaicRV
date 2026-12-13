@@ -144,11 +144,16 @@ module mcu_chimera_fillopt_fold #(
   wire       p_no_pc_c  = !((p_gfmt_c == 3'd5) && prev_aux32_i[7] && (prev_aux32_i[2:0] == 3'd7));
   wire       p_nz_only_c= (p_gfn_c == 4'd0) || (p_gfn_c == 4'd3) || (p_gfn_c == 4'd4) ||
                           (p_gfn_c == 4'd5) || (p_gfn_c == 4'd9) || (p_gfn_c == 4'd10) || (p_gfn_c == 4'd12);
-  wire       n_wr_all4_c= n_gsetfl_c && ((n_gfn_c == 4'd1) || (n_gfn_c == 4'd2) || (n_gfn_c == 4'd11));
-  wire       n_rd_fl_c  = (n_gfn_c == 4'd13) || (n_gfn_c == 4'd14);
+  wire       n_galu32_c = n_c0_c && (n_f3_c == 3'd6) &&
+                          ((n_sub_c == 5'd5) || ((n_sub_c == 5'd6) && !next_aux32_i[31] && !next_aux32_i[9])) &&
+                          next_aux32_i[4] && !next_ir_i[7] &&
+                          ((next_aux32_i[8:5] == 4'd8) || (next_aux32_i[8:5] == 4'd13) || (next_aux32_i[8:5] == 4'd14));
+  wire       n_wr_all4_c= (n_galu_c && n_gsetfl_c && ((n_gfn_c == 4'd1) || (n_gfn_c == 4'd2) || (n_gfn_c == 4'd11))) ||
+                          n_galu32_c;
+  wire       n_rd_fl_c  = n_galu_c && ((n_gfn_c == 4'd13) || (n_gfn_c == 4'd14));
 
   wire       dfe_ok_c   = p_galu_c && p_gsetfl_c && p_gwrrd_c && p_no_pc_c &&
-                          n_galu_c && n_gsetfl_c && !n_rd_fl_c && (n_wr_all4_c || p_nz_only_c);
+                          (((n_galu_c && n_gsetfl_c) || n_galu32_c) && !n_rd_fl_c && (n_wr_all4_c || p_nz_only_c));
 
   // Small signed 10-bit immediate check for SUP_MEM_ST ([-512..+511])
   wire       p_aux_s10_c = (prev_aux32_i[31:9] == 23'd0) || (prev_aux32_i[31:9] == 23'h7F_FFFF);

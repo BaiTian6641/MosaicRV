@@ -195,6 +195,9 @@ package mcu_core_pkg;
     logic        g_br_pred_tkn;   // Predicted taken/not-taken from shared u_bpu / static BTFNT
     logic [31:0] g_br_tgt;        // Known taken target PC (when !g_br_use_fe_tgt)
     logic [31:0] g_br_next_pc;    // Exact fallthrough PC after this op/fused pair
+    // Zero-stall EX-stage predication (R01 == 0: gates rd_we & wr_nzcv via live NZCV!)
+    logic        pred_en;
+    logic [3:0]  pred_cc;
   } fe_sideband_t;
 
   // Compact Sideband for Guest Sidecar Pipe-1 (`u_p1_alu`, 0 memory/branch/mul/CSR!)
@@ -388,6 +391,8 @@ package mcu_core_pkg;
     logic [3:0]            g_br_cc;
     logic                  g_br_inv;
     logic                  g_br_use_fe_tgt;
+    logic                  pred_en;
+    logic [3:0]            pred_cc;
     // Disaggregated Scalar FPU (`RV64F + Zfh + Zfbfmin`, Pipe-0 + Pipe-1!)
     logic                  is_fp_ld;
     logic                  is_fp_st;
@@ -1788,6 +1793,26 @@ package mcu_core_pkg;
       fp32_unbox = raw;
     end else begin
       fp32_unbox = (fmt == FP_FMT_BF16) ? 32'hFFFF_7FC0 : 32'hFFFF_7E00;
+    end
+  endfunction
+
+  // Generic 12-bit rotated/replicated constant expander (`R01 == 0`, shared by ucode_seq & FE dual-issue)
+  function automatic logic [31:0] greg32_mod_imm(input logic [11:0] im12);
+    logic [7:0]  b8;
+    logic [31:0] unrot;
+    logic [4:0]  r5;
+    b8 = im12[7:0];
+    if (im12[11:10] == 2'b00) begin
+      unique case (im12[9:8])
+        2'b00: greg32_mod_imm = {24'd0, b8};
+        2'b01: greg32_mod_imm = {8'd0, b8, 8'd0, b8};
+        2'b10: greg32_mod_imm = {b8, 8'd0, b8, 8'd0};
+        2'b11: greg32_mod_imm = {b8, b8, b8, b8};
+      endcase
+    end else begin
+      unrot = {24'd0, 1'b1, im12[6:0]};
+      r5    = im12[11:7];
+      greg32_mod_imm = (unrot >> r5) | (unrot << (6'd32 - {1'b0, r5}));
     end
   endfunction
 

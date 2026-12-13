@@ -511,6 +511,9 @@ module mcu_ex_stage #(
   wire       g_ff_srl_c_c     = g_ff_a32_c[g_ff_sh5_c];
   wire       g_ff_alu_z_c     = (g_ff_alu32_c == 32'd0);
 
+  // Zero-stall EX-stage predication (pure-FF fe_live_nzcv_i -> 4-LUT eval_cond4, 0 memory/timing impact!)
+  wire ex_pred_pass_c = !(ex_q.from_guest && ex_q.pred_en) || eval_cond4(ex_q.pred_cc, fe_live_nzcv_i);
+
   logic [3:0] ex_p0_nz_mask_c, ex_p0_nz_val_c, ex_p0_f2_mask_c, ex_p0_f2_val_c;
   logic [3:0] ex_p1_nz_mask_c, ex_p1_nz_val_c;
   logic [3:0] ex_comb_nz_mask_c, ex_comb_nz_val_c, ex_fused_nzcv_c;
@@ -529,7 +532,7 @@ module mcu_ex_stage #(
     ex_p0_nz_val_c  = 4'b0000;
     ex_p0_f2_mask_c = 4'b0000;
     ex_p0_f2_val_c  = 4'b0000;
-    if (ex_q.from_guest && !ex_q.is_mul) begin
+    if (ex_q.from_guest && !ex_q.is_mul && ex_pred_pass_c) begin
       unique case (ex_q.wr_nzcv)
         3'd1: begin
           ex_p0_nz_mask_c = 4'b1111;
@@ -594,7 +597,7 @@ module mcu_ex_stage #(
 
     ex_p1_nz_mask_c = 4'b0000;
     ex_p1_nz_val_c  = 4'b0000;
-    if (ex_q.from_guest && ex_q.p1_valid) begin
+    if (ex_q.from_guest && ex_q.p1_valid && ex_pred_pass_c) begin
       unique case (ex_q.p1_wr_nzcv)
         3'd3: begin ex_p1_nz_mask_c = 4'b1100; ex_p1_nz_val_c = {p1_alu_res_w[31], (p1_alu_res_w[31:0] == 32'd0), 2'b00}; end
         3'd5: begin
@@ -826,12 +829,12 @@ module mcu_ex_stage #(
     ex_to_mem_o.fp_is_h         = ex_q.fp_is_h;
     ex_to_mem_o.mem_size        = ex_q.mem_size;
     ex_to_mem_o.mem_signed      = ex_q.mem_signed;
-    ex_to_mem_o.reg_write       = ex_q.reg_write;
+    ex_to_mem_o.reg_write       = ex_q.reg_write && ex_pred_pass_c;
     ex_to_mem_o.rd_bank         = ex_q.rd_bank;
     ex_to_mem_o.rd              = ex_q.rd;
     // Unified Native + Guest Sidecar Pipe-1 Retire Payload (0 I08 dependency; gated by ex_to_mem_o.valid in MEM!)
     ex_to_mem_o.p1_valid        = ex_q.valid && !ex_md_stall_c && ex_q.p1_valid && (ex_q.from_guest ? 1'b1 : !np_ex_mispred_c);
-    ex_to_mem_o.p1_reg_write    = ex_q.p1_reg_write;
+    ex_to_mem_o.p1_reg_write    = ex_q.p1_reg_write && ex_pred_pass_c;
     ex_to_mem_o.p1_rd_bank      = ex_q.p1_rd_bank;
     ex_to_mem_o.p1_rd           = ex_q.p1_rd;
     ex_to_mem_o.p1_alu_res         = p1_fin_res_c;

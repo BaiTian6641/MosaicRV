@@ -44,6 +44,7 @@ module tang_console_138k_soc_top #(
     parameter bit          OPT1_AGU_EN       = 1'b1,
     parameter bit          OPT2_FILLOPT_EN   = 1'b1,
     parameter bit          OPT3_RESCHED_EN   = 1'b1,
+    parameter bit          OPT4_FRAME_EN     = 1'b1,
     parameter int unsigned POR_CYCLES        = 255,
     parameter int unsigned BTN_DEBOUNCE_CYC  = 100_000,
     parameter int unsigned BTN_SOFTRST_CYC   = 20_000_000,
@@ -237,7 +238,8 @@ module tang_console_138k_soc_top #(
       .ICG_EN            (ICG_EN),
       .OPT1_AGU_EN       (OPT1_AGU_EN),
       .OPT2_FILLOPT_EN   (OPT2_FILLOPT_EN),
-      .OPT3_RESCHED_EN   (OPT3_RESCHED_EN)
+      .OPT3_RESCHED_EN   (OPT3_RESCHED_EN),
+      .OPT4_FRAME_EN     (OPT4_FRAME_EN)
   ) u_cpu (
       .clk_i                (sys_clk),
       .rst_i                (soc_rst_q),

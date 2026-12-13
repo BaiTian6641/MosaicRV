@@ -522,6 +522,8 @@ module mcu_id_rf_stage #(
     id_to_ex_o.g_br_cc        = id_sb_q.g_br_cc;
     id_to_ex_o.g_br_inv       = id_from_guest_q && id_sb_q.g_br_inv;
     id_to_ex_o.g_br_use_fe_tgt= id_from_guest_q && id_sb_q.g_br_use_fe_tgt;
+    id_to_ex_o.pred_en        = id_from_guest_q && id_sb_q.pred_en;
+    id_to_ex_o.pred_cc        = id_sb_q.pred_cc;
   end
 
   // =========================================================================
