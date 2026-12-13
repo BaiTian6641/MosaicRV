@@ -290,7 +290,7 @@ module mcu_ex_stage #(
   // =========================================================================
   // 2B. Canonical W1.5 Sidecar Pipe-1 ALU (UNMODIFIED `rtl/core/mosaic_alu`!)
   // =========================================================================
-  wire [63:0] p1_a_c  = ex_q.p1_is_auipc ? ex_q.p1_pc : (ex_q.p1_uses_rs1 ? np_p1_rs1_fwd_i : 64'd0);
+  wire [63:0] p1_a_c  = ex_q.p1_is_auipc ? ex_q.next_pc : (ex_q.p1_uses_rs1 ? np_p1_rs1_fwd_i : 64'd0);
   wire [63:0] p1_b_c  = ex_q.p1_uses_imm ? ex_q.p1_imm : np_p1_rs2_fwd_i;
   wire [5:0]  p1_op_c = ex_q.p1_alu_op;
   logic [63:0] p1_alu_res_w;
@@ -862,13 +862,9 @@ module mcu_ex_stage #(
   logic [63:0] slow_alu_res_q, slow_btgt_target_q;
   logic        slow_br_taken_q, slow_btgt_taken_q;
 
+  // Resetless slow-path write-before-read capture registers (removes 130 FFs from rst_i!)
   always_ff @(posedge clk_i) begin : ff_slow_exec_out
-    if (rst_i) begin
-      slow_alu_res_q     <= 64'd0;
-      slow_br_taken_q    <= 1'b0;
-      slow_btgt_taken_q  <= 1'b0;
-      slow_btgt_target_q <= RESET_PC;
-    end else if (slow_exec_cap_i) begin
+    if (slow_exec_cap_i) begin
       slow_alu_res_q     <= shared_alu_res_w;
       slow_br_taken_q    <= br_taken_w;
       slow_btgt_taken_q  <= slow_btgt_taken_w;

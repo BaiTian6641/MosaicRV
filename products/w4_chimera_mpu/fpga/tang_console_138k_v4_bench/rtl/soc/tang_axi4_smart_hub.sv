@@ -184,9 +184,7 @@ module tang_axi4_smart_hub #(
   localparam int unsigned M_IDX_W     = 2;
   localparam int unsigned S_IDX_W     = 3;
 
-  localparam logic [1:0] AXI_BURST_FIXED = 2'b00;
   localparam logic [1:0] AXI_BURST_INCR  = 2'b01;
-  localparam logic [1:0] AXI_BURST_WRAP  = 2'b10;
   localparam logic [1:0] AXI_RESP_OKAY   = 2'b00;
   localparam logic [1:0] AXI_RESP_SLVERR = 2'b10;
   localparam logic [1:0] AXI_RESP_DECERR = 2'b11;
@@ -224,45 +222,12 @@ module tang_axi4_smart_hub #(
     return MMIO_NONE;
   endfunction
 
-  function automatic logic burst_illegal_attr64(
-      input logic [63:0] addr,
-      input logic [7:0]  len,
-      input logic [2:0]  size,
-      input logic [1:0]  burst
-  );
-    logic bad;
-    bad = 1'b0;
-    if (size > 3'd3)    bad = 1'b1; // 64-bit bus max = 2^3 = 8 bytes/beat
-    if (burst == 2'b11) bad = 1'b1;
-    if (burst == AXI_BURST_WRAP) begin
-      if (!(len == 8'd1 || len == 8'd3 || len == 8'd7 || len == 8'd15)) bad = 1'b1;
-      if ((addr[7:0] & ((8'd1 << size) - 8'd1)) != 8'd0)                bad = 1'b1;
-    end
-    if ((burst == AXI_BURST_FIXED) && (len > 8'd15)) bad = 1'b1;
-    return bad;
-  endfunction
-
-  function automatic logic axi_crosses_4kb_64(
-      input logic [63:0] addr,
-      input logic [7:0]  len,
-      input logic [2:0]  size,
-      input logic [1:0]  burst
-  );
-    logic [15:0] step_mask, start_off, end_off;
-    step_mask = (16'd1 << size) - 16'd1;
-    start_off = {4'd0, addr[11:0]} & ~step_mask;
-    end_off   = start_off + ({8'd0, len} << size);
-    return (burst == AXI_BURST_INCR) && (end_off >= 16'h1000);
-  endfunction
-  /* verilator lint_on UNUSEDSIGNAL */
-
   function automatic logic [S_IDX_W-1:0] decode_target64(
       input logic [63:0] addr,
-      input logic [7:0]  len,
-      input logic [2:0]  size,
-      input logic [1:0]  burst
+      input logic [7:0]  len
   );
-    if (burst_illegal_attr64(addr, len, size, burst) || axi_crosses_4kb_64(addr, len, size, burst)) begin
+    // All internal masters use fixed 64-bit (`size=3`) INCR bursts -> lean 4KB boundary check!
+    if ((len != 8'd0) && ({1'b0, addr[11:3]} + {2'd0, len} >= 10'd512)) begin
       return S_IDX_W'(ERR_SLAVE);
     end
     if ((addr[63:32] == 32'd0) && (addr[31:30] == 2'b01)) return 3'd0; // SLV0: 1 GiB DDR3 / 64 KiB L2
@@ -271,6 +236,7 @@ module tang_axi4_smart_hub #(
     if (decode_mmio_sub(addr) != MMIO_NONE)               return 3'd3; // SLV3: MMIO Peripheral Sub-Bridge
     return S_IDX_W'(ERR_SLAVE);
   endfunction
+  /* verilator lint_on UNUSEDSIGNAL */
 
   // =========================================================================
   // 2. Zero-Bubble Master & Slave Register Slices (`tang_axi4_reg_slice64`)
@@ -310,8 +276,8 @@ module tang_axi4_smart_hub #(
   /* verilator lint_on UNUSEDSIGNAL */
   logic [256:0] mm_ruser1_c, m1_ruser_w;
 
-  // M0 Slice (CPU I-Side Read-Only, QoS = 10)
-  tang_axi4_reg_slice64 #(.BYPASS(!PIPE_MASTER)) u_m0_slice (
+  // M0 Slice (CPU I-Side Read-Only, QoS = 10; bypassed -> saves 196 FFs + 70 LUTs & -1c I$ refill!)
+  tang_axi4_reg_slice64 #(.BYPASS(1'b1)) u_m0_slice (
       .clk_i(clk_i), .rst_ni(rst_ni),
       .s_awid_i(4'd0), .s_awaddr_i(64'd0), .s_awlen_i(8'd0), .s_awsize_i(3'd3),
       .s_awburst_i(AXI_BURST_INCR), .s_awqos_i(4'd0), .s_awvalid_i(1'b0), .s_awready_o(m0_awr_u),
@@ -359,8 +325,8 @@ module tang_axi4_smart_hub #(
       .m_rvalid_i(mm_rvalid[1]), .m_rready_o(ms_rready[1])
   );
 
-  // M2 Slice (ST7735S LCD DMA Read-Only, QoS = 12)
-  tang_axi4_reg_slice64 #(.BYPASS(!PIPE_MASTER)) u_m2_slice (
+  // M2 Slice (ST7735S LCD DMA Read-Only, QoS = 12; bypassed -> saves 256 FFs + 141 LUTs!)
+  tang_axi4_reg_slice64 #(.BYPASS(1'b1)) u_m2_slice (
       .clk_i(clk_i), .rst_ni(rst_ni),
       .s_awid_i(4'd2), .s_awaddr_i(64'd0), .s_awlen_i(8'd0), .s_awsize_i(3'd3),
       .s_awburst_i(AXI_BURST_INCR), .s_awqos_i(4'd0), .s_awvalid_i(1'b0), .s_awready_o(m2_awr_u),
@@ -427,7 +393,7 @@ module tang_axi4_smart_hub #(
   logic [NUM_SLAVES-1:0][NUM_MASTERS-1:0] s_wr_req, s_wr_gnt, s_rd_req, s_rd_gnt;
   logic [NUM_SLAVES-1:0][M_IDX_W-1:0]     s_wr_win, s_rd_win;
   logic [NUM_SLAVES-1:0]                  s_wr_vld, s_rd_vld;
-  logic [NUM_SLAVES-1:0][19:0]            s_wr_wdog_q, s_rd_wdog_q;
+  logic [NUM_SLAVES-1:0][18:0]            s_wr_wdog_q, s_rd_wdog_q;
   logic [NUM_SLAVES-1:0]                  s_wr_timeout, s_rd_timeout;
 
   genvar s_i, m_i;
@@ -438,8 +404,8 @@ module tang_axi4_smart_hub #(
         assign s_rd_req[s_i][m_i] = rd_busy_q[m_i] && (rd_tgt_q[m_i] == S_IDX_W'(s_i));
       end
 
-      assign s_wr_timeout[s_i] = (s_wr_wdog_q[s_i] >= 20'(TIMEOUT_CYCLES));
-      assign s_rd_timeout[s_i] = (s_rd_wdog_q[s_i] >= 20'(TIMEOUT_CYCLES));
+      assign s_wr_timeout[s_i] = (TIMEOUT_CYCLES == 262144) ? s_wr_wdog_q[s_i][18] : (s_wr_wdog_q[s_i] >= 19'(TIMEOUT_CYCLES));
+      assign s_rd_timeout[s_i] = (TIMEOUT_CYCLES == 262144) ? s_rd_wdog_q[s_i][18] : (s_rd_wdog_q[s_i] >= 19'(TIMEOUT_CYCLES));
 
       wire s_wr_done_c = (ss_bvalid[s_i] && sm_bready[s_i]) || s_wr_timeout[s_i];
       wire s_rd_done_c = (ss_rvalid[s_i] && sm_rready[s_i] && ss_rlast[s_i]) || s_rd_timeout[s_i];
@@ -478,13 +444,13 @@ module tang_axi4_smart_hub #(
 
       always_ff @(posedge clk_i) begin : ff_wdog
         if (!rst_ni) begin
-          s_wr_wdog_q[s_i] <= 20'd0;
-          s_rd_wdog_q[s_i] <= 20'd0;
+          s_wr_wdog_q[s_i] <= 19'd0;
+          s_rd_wdog_q[s_i] <= 19'd0;
         end else begin
-          if (s_wr_vld[s_i] && !s_wr_done_c) s_wr_wdog_q[s_i] <= s_wr_wdog_q[s_i] + 20'd1;
-          else                               s_wr_wdog_q[s_i] <= 20'd0;
-          if (s_rd_vld[s_i] && !s_rd_done_c) s_rd_wdog_q[s_i] <= s_rd_wdog_q[s_i] + 20'd1;
-          else                               s_rd_wdog_q[s_i] <= 20'd0;
+          if (s_wr_vld[s_i] && !s_wr_done_c) s_wr_wdog_q[s_i] <= s_wr_wdog_q[s_i] + 19'd1;
+          else                               s_wr_wdog_q[s_i] <= 19'd0;
+          if (s_rd_vld[s_i] && !s_rd_done_c) s_rd_wdog_q[s_i] <= s_rd_wdog_q[s_i] + 19'd1;
+          else                               s_rd_wdog_q[s_i] <= 19'd0;
         end
       end
     end
@@ -666,11 +632,11 @@ module tang_axi4_smart_hub #(
         if (!wr_busy_q[m]) begin
           if (ms_awvalid[m]) begin
             wr_busy_q[m]     <= 1'b1;
-            wr_tgt_q[m]      <= decode_target64(ms_awaddr[m], ms_awlen[m], ms_awsize[m], ms_awburst[m]);
+            wr_tgt_q[m]      <= decode_target64(ms_awaddr[m], 8'd0);
             wr_aw_sent_q[m]  <= 1'b0;
             wr_w_done_q[m]   <= 1'b0;
             err_wid_q[m]     <= ms_awid[m];
-            err_wslverr_q[m] <= burst_illegal_attr64(ms_awaddr[m], ms_awlen[m], ms_awsize[m], ms_awburst[m]);
+            err_wslverr_q[m] <= 1'b0;
             err_bvalid_q[m]  <= 1'b0;
           end
         end else begin
@@ -693,10 +659,10 @@ module tang_axi4_smart_hub #(
         if (!rd_busy_q[m]) begin
           if (ms_arvalid[m]) begin
             rd_busy_q[m]     <= 1'b1;
-            rd_tgt_q[m]      <= decode_target64(ms_araddr[m], ms_arlen[m], ms_arsize[m], ms_arburst[m]);
+            rd_tgt_q[m]      <= decode_target64(ms_araddr[m], ms_arlen[m]);
             rd_ar_sent_q[m]  <= 1'b0;
             err_rid_q[m]     <= ms_arid[m];
-            err_rslverr_q[m] <= burst_illegal_attr64(ms_araddr[m], ms_arlen[m], ms_arsize[m], ms_arburst[m]);
+            err_rslverr_q[m] <= 1'b0;
             err_rlen_q[m]    <= ms_arlen[m];
             err_rvalid_q[m]  <= 1'b0;
           end

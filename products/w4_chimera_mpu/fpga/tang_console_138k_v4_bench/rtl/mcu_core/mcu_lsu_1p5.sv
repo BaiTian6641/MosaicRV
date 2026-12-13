@@ -272,16 +272,18 @@ module mcu_lsu_1p5 #(
   logic [63:0]  l0_upd_1p0_dat_q;
   logic [7:0]   l0_upd_1p0_sel_q;
 
-  // Shared 64->128b byte-left store shifter across mutually-exclusive NPIPE (`in_npipe_i`)
-  // and 1.0-LSU VMEM (`!in_npipe_i`) — eliminates a duplicate 128-bit 8:1 barrel shifter!
+  // Shared 64->128b byte-left store shifter across mutually-exclusive NPIPE (`in_npipe_i`),
+  // 1.0-LSU scalar (`scalar_req_i.valid`), and 1.0-LSU VMEM — eliminates 2x duplicate 128b shifters!
   logic [63:0]  vmem_elem64_c;
   logic [2:0]   vmem_sh_off_c;
   logic [127:0] sh_st128_c;
   always_comb begin : comb_shared_st_sh128
     logic [63:0] sh_in_v;
     logic [2:0]  sh_off_v;
-    sh_in_v  = in_npipe_i ? mem_q.st_data       : vmem_elem64_c;
-    sh_off_v = in_npipe_i ? mem_q.agu_addr[2:0] : vmem_sh_off_c;
+    sh_in_v  = in_npipe_i         ? mem_q.st_data         :
+               scalar_req_i.valid ? scalar_req_i.wdat     : vmem_elem64_c;
+    sh_off_v = in_npipe_i         ? mem_q.agu_addr[2:0]   :
+               scalar_req_i.valid ? scalar_req_i.adr[2:0] : vmem_sh_off_c;
     unique case (sh_off_v)
       3'd0:    sh_st128_c = {64'd0, sh_in_v};
       3'd1:    sh_st128_c = {56'd0, sh_in_v, 8'd0};
@@ -363,7 +365,7 @@ module mcu_lsu_1p5 #(
   logic [31:0] hits_hi_q, misses_hi_q, invs_hi_q, scrubs_hi_q;
   logic        hits_msb_q, misses_msb_q, invs_msb_q, scrubs_msb_q;
   logic [63:0] hits_base_q, misses_base_q;
-  logic [63:0] l0_fill_hits_q, l0_fill_overmiss_q;
+  logic [31:0] l0_fill_hits_q, l0_fill_overmiss_q;
 
   logic        l0_req_hit_w;
   logic [63:0] l0_req_rdata_q_w;
@@ -653,9 +655,9 @@ module mcu_lsu_1p5 #(
   wire [63:0] raw_l0_hits_c    = {hits_hi_q,   l0_hit_ctr_w};
   wire [63:0] raw_l0_misses_c  = {misses_hi_q, l0_miss_ctr_w};
   wire [63:0] base_l0_misses_c = raw_l0_misses_c - misses_base_q;
-  assign l0_pmu_hits_o   = (raw_l0_hits_c - hits_base_q) + l0_fill_hits_q;
-  assign l0_pmu_misses_o = (base_l0_misses_c >= l0_fill_overmiss_q)
-                           ? (base_l0_misses_c - l0_fill_overmiss_q) : 64'd0;
+  assign l0_pmu_hits_o   = (raw_l0_hits_c - hits_base_q) + {32'd0, l0_fill_hits_q};
+  assign l0_pmu_misses_o = (base_l0_misses_c >= {32'd0, l0_fill_overmiss_q})
+                           ? (base_l0_misses_c - {32'd0, l0_fill_overmiss_q}) : 64'd0;
   assign l0_pmu_invs_o   = {invs_hi_q,   l0_inv_ctr_w};
   assign l0_pmu_scrubs_o = {scrubs_hi_q, l0_scrub_ctr_w};
   assign l0_scrub_busy_o = l0_dbg_scrub_pend_w;
@@ -700,29 +702,18 @@ module mcu_lsu_1p5 #(
   wire [63:0] mem_l0_ext_raw_c = load_extend(l0_req_rdata_q_w, mem_q.mem_size, mem_q.mem_signed);
   wire [63:0] mem_l0_ext_c     = (mem_q.from_guest && mem_q.zext32) ? {32'd0, mem_l0_ext_raw_c[31:0]} : mem_l0_ext_raw_c;
 
-  // Combine aligned, pending fill-buffer, or 2-beat unaligned load data via ONE 120->64b shifter!
+  // Combine aligned, pending fill-buffer, or 2-beat unaligned load data via ONE shared 120->64b shifter!
   wire [63:0]  l0_fill_word64_c = l0_fill_dat256_q[{mem_q.agu_addr[4:3], 6'd0} +: 64];
   wire [63:0]  np_ld_word64_c   = stb_fwd_full_c    ? stb_fwd_data_c
                                 : mem_l0_fill_hit_c ? l0_fill_word64_c
                                                     : dmem_rdata_i;
   wire [119:0] np_ld_cat120_c   = np_split_hi_q ? {dmem_rdata_i[55:0], np_split_lo_q}
                                                 : {56'd0, np_ld_word64_c};
-  logic [63:0] np_ld_raw64_c;
-  always_comb begin : comb_np_ld_sh
-    unique case (mem_q.agu_addr[2:0])
-      3'd0:    np_ld_raw64_c = np_ld_cat120_c[63:0];
-      3'd1:    np_ld_raw64_c = np_ld_cat120_c[71:8];
-      3'd2:    np_ld_raw64_c = np_ld_cat120_c[79:16];
-      3'd3:    np_ld_raw64_c = np_ld_cat120_c[87:24];
-      3'd4:    np_ld_raw64_c = np_ld_cat120_c[95:32];
-      3'd5:    np_ld_raw64_c = np_ld_cat120_c[103:40];
-      3'd6:    np_ld_raw64_c = np_ld_cat120_c[111:48];
-      default: np_ld_raw64_c = np_ld_cat120_c[119:56];
-    endcase
-  end
-  wire [63:0]  np_ld_ext_c    = load_extend(np_ld_raw64_c, mem_q.mem_size, mem_q.mem_signed);
-  wire [63:0]  np_ld_fin_c    = (mem_q.from_guest && mem_q.zext32) ? {32'd0, np_ld_ext_c[31:0]} : np_ld_ext_c;
-  wire [63:0]  mem_ld_fin_c   = mem_l0_hit_ready_c ? mem_l0_ext_c : np_ld_fin_c;
+  logic [63:0] shared_ld_raw64_c;
+  logic [63:0] shared_ld_ext_c;
+  wire  [63:0] np_ld_ext_c      = shared_ld_ext_c;
+  wire  [63:0] np_ld_fin_c      = (mem_q.from_guest && mem_q.zext32) ? {32'd0, np_ld_ext_c[31:0]} : np_ld_ext_c;
+  wire  [63:0] mem_ld_fin_c     = mem_l0_hit_ready_c ? mem_l0_ext_c : np_ld_fin_c;
 
   assign np_stall_mem_o          = np_stall_mem_c;
   assign mem_v_o                 = mem_q.valid;
@@ -742,11 +733,11 @@ module mcu_lsu_1p5 #(
                     : (mem_q.mem_size == 3'd1)           ? !l0_req_rdata_q_w[15]
                                                          : !l0_req_rdata_q_w[7];
   wire np_ld_hi0_c  = (mem_q.from_guest && mem_q.zext32) ? 1'b1
-                    : (mem_q.mem_size == 3'd3)           ? (np_ld_raw64_c[63:32] == 32'd0)
+                    : (mem_q.mem_size == 3'd3)           ? (shared_ld_raw64_c[63:32] == 32'd0)
                     : !mem_q.mem_signed                  ? 1'b1
-                    : (mem_q.mem_size == 3'd2)           ? !np_ld_raw64_c[31]
-                    : (mem_q.mem_size == 3'd1)           ? !np_ld_raw64_c[15]
-                                                         : !np_ld_raw64_c[7];
+                    : (mem_q.mem_size == 3'd2)           ? !shared_ld_raw64_c[31]
+                    : (mem_q.mem_size == 3'd1)           ? !shared_ld_raw64_c[15]
+                                                         : !shared_ld_raw64_c[7];
   assign mem_ld_hi0_o            = mem_l0_hit_ready_c ? mem_l0_hi0_c : np_ld_hi0_c;
   assign mem_p1_v_o              = mem_q.valid && mem_q.p1_valid;
   assign mem_p1_reg_wr_o         = mem_q.p1_reg_write;
@@ -814,17 +805,17 @@ module mcu_lsu_1p5 #(
 
   mosaic_pkg::amo_op_e amo_op_q;
   logic        amo_is_cas_q, amo_cas_lat_q;
-  logic [63:0] amo_cas_exp_q, amo_operand_q, amo_old_win_q;
+  logic [63:0] amo_cas_exp_q, amo_operand_q;
 
+  // Mutually-exclusive 1.0-LSU VMEM shares 5x 64-bit regs with Scalar/AMO (-320 FFs, -400+ LUTs!):
+  //   dmem_adr_q (vmem_addr), dmem_wdat_hi_q (vmem_addr_hi), amo_operand_q (vmem_stride),
+  //   dmem_lo_q (vmem_sublo / amo_old_win), amo_cas_exp_q (vmem_guest_eff)
   logic        vmem_fast128_q, vmem_from_guest_q, vmem_mask_en_q;
   logic [1:0]  vmem_eew_q;
   logic [4:0]  vmem_vreg_q;
-  logic [63:0] vmem_addr_q, vmem_addr_hi_q, vmem_stride_q;
   logic [4:0]  vmem_idx_q, vmem_cnt_q, vmem_start_q;
   logic        vmem_subhi_q;
-  logic [63:0] vmem_sublo_q;
   logic [127:0] vmem_buf_q;
-  logic [63:0] vmem_guest_eff_q;
   logic [31:0] vmem_guest_off_q;
   logic        vmem_guest_wrap_q, vmem_guest_chk2_q;
 
@@ -833,7 +824,7 @@ module mcu_lsu_1p5 #(
       .op_i      (amo_op_q),
       .size_i    (dmem_size_q),
       .lane_i    (dmem_adr_q[2:0]),
-      .old_win_i (amo_old_win_q),
+      .old_win_i (dmem_lo_q),
       .operand_i (amo_operand_q),
       .new_win_o (amo_new_win_w),
       .cas_en_i  (amo_is_cas_q),
@@ -843,28 +834,36 @@ module mcu_lsu_1p5 #(
   assign amo_rd_re_o  = (lsu_st_q == LSU_AMO_RD) && !lsu_ar_sent_q;
   assign amo_rd_idx_o = dmem_rd_q;
 
-  // Unified 1.0-LSU 120->64b Read Shifter + Load-Extend (shared across mutually-exclusive
-  // LSU_DMEM_WB, LSU_VMEM_WB, and LSU_AMO_WR — eliminates 2 duplicate 64b barrel shifters!)
-  wire [119:0] dmem_cat120_c = (lsu_st_q == LSU_AMO_WR)  ? {56'd0, amo_old_win_q}
-                             : (lsu_st_q == LSU_VMEM_WB) ? (vmem_subhi_q   ? {dmem_rdata_i[55:0], vmem_sublo_q} : {56'd0, dmem_rdata_i})
-                                                         : (dmem_hi_beat_q ? {dmem_rdata_i[55:0], dmem_lo_q}    : {56'd0, dmem_rdata_i});
-  wire [2:0]   dmem_sh_off_c = (lsu_st_q == LSU_AMO_WR)  ? dmem_adr_q[2:0]
-                             : (lsu_st_q == LSU_VMEM_WB) ? vmem_addr_q[2:0]
-                                                         : (dmem_hi_beat_q ? dmem_orig_off_q : dmem_adr_q[2:0]);
-  logic [63:0] dmem_raw64_c;
-  always_comb begin : comb_dmem_sh
-    unique case (dmem_sh_off_c)
-      3'd0:    dmem_raw64_c = dmem_cat120_c[63:0];
-      3'd1:    dmem_raw64_c = dmem_cat120_c[71:8];
-      3'd2:    dmem_raw64_c = dmem_cat120_c[79:16];
-      3'd3:    dmem_raw64_c = dmem_cat120_c[87:24];
-      3'd4:    dmem_raw64_c = dmem_cat120_c[95:32];
-      3'd5:    dmem_raw64_c = dmem_cat120_c[103:40];
-      3'd6:    dmem_raw64_c = dmem_cat120_c[111:48];
-      default: dmem_raw64_c = dmem_cat120_c[119:56];
+  // Unified Shared 120->64b Read Shifter + Load-Extend across mutually-exclusive NPIPE (`in_npipe_i`)
+  // and 1.0-LSU (`LSU_DMEM_WB`, `LSU_VMEM_WB`, `LSU_AMO_WR`) — eliminates duplicate 120->64b barrel shifter!
+  wire [119:0] dmem_cat120_c   = (lsu_st_q == LSU_AMO_WR)
+                               ? {56'd0, dmem_lo_q}
+                               : (((lsu_st_q == LSU_VMEM_WB) ? vmem_subhi_q : dmem_hi_beat_q)
+                                  ? {dmem_rdata_i[55:0], dmem_lo_q}
+                                  : {56'd0, dmem_rdata_i});
+  wire [2:0]   dmem_sh_off_c   = ((lsu_st_q == LSU_DMEM_WB) && dmem_hi_beat_q)
+                               ? dmem_orig_off_q : dmem_adr_q[2:0];
+  wire [119:0] shared_cat120_c = in_npipe_i ? np_ld_cat120_c    : dmem_cat120_c;
+  wire [2:0]   shared_sh_off_c = in_npipe_i ? mem_q.agu_addr[2:0] : dmem_sh_off_c;
+  always_comb begin : comb_shared_ld_sh
+    unique case (shared_sh_off_c)
+      3'd0:    shared_ld_raw64_c = shared_cat120_c[63:0];
+      3'd1:    shared_ld_raw64_c = shared_cat120_c[71:8];
+      3'd2:    shared_ld_raw64_c = shared_cat120_c[79:16];
+      3'd3:    shared_ld_raw64_c = shared_cat120_c[87:24];
+      3'd4:    shared_ld_raw64_c = shared_cat120_c[95:32];
+      3'd5:    shared_ld_raw64_c = shared_cat120_c[103:40];
+      3'd6:    shared_ld_raw64_c = shared_cat120_c[111:48];
+      default: shared_ld_raw64_c = shared_cat120_c[119:56];
     endcase
   end
-  wire [63:0]  dmem_ext_c    = load_extend(dmem_raw64_c, dmem_size_q, (lsu_st_q == LSU_AMO_WR) ? 1'b1 : dmem_signed_q);
+  assign shared_ld_ext_c = load_extend(
+      shared_ld_raw64_c,
+      in_npipe_i ? mem_q.mem_size   : dmem_size_q,
+      in_npipe_i ? mem_q.mem_signed : ((lsu_st_q == LSU_AMO_WR) ? 1'b1 : dmem_signed_q)
+  );
+  wire [63:0]  dmem_raw64_c  = shared_ld_raw64_c;
+  wire [63:0]  dmem_ext_c    = shared_ld_ext_c;
 
   always_comb begin : comb_vmem_drive
     logic        hi64_v;
@@ -888,22 +887,22 @@ module mcu_lsu_1p5 #(
       2'd2:    vmem_elem64_c = {32'd0, w32_v};
       default: vmem_elem64_c = half64_v;
     endcase
-    vmem_sh_off_c  = vmem_addr_q[2:0];
-    m16            = size_to_wstrb16({1'b0, vmem_eew_q}, vmem_addr_q[2:0]);
-    vmem_wb_adr_c  = {vmem_addr_q[63:3], 3'b000};
+    vmem_sh_off_c  = dmem_adr_q[2:0];
+    m16            = size_to_wstrb16({1'b0, vmem_eew_q}, dmem_adr_q[2:0]);
+    vmem_wb_adr_c  = {dmem_adr_q[63:3], 3'b000};
     vmem_wb_wdat_c = 64'd0;
     vmem_wb_sel_c  = 8'hFF;
 
     if (vmem_fast128_q) begin
-      vmem_wb_adr_c  = {vmem_addr_q[63:3], 3'b000};
+      vmem_wb_adr_c  = {dmem_adr_q[63:3], 3'b000};
       vmem_wb_wdat_c = vmem_idx_q[0] ? vmem_buf_q[127:64] : vmem_buf_q[63:0];
       vmem_wb_sel_c  = 8'hFF;
     end else if (vmem_subhi_q) begin
-      vmem_wb_adr_c  = vmem_addr_hi_q;
+      vmem_wb_adr_c  = dmem_wdat_hi_q;
       vmem_wb_wdat_c = sh_st128_c[127:64];
       vmem_wb_sel_c  = m16[15:8];
     end else begin
-      vmem_wb_adr_c  = {vmem_addr_q[63:3], 3'b000};
+      vmem_wb_adr_c  = {dmem_adr_q[63:3], 3'b000};
       vmem_wb_wdat_c = sh_st128_c[63:0];
       vmem_wb_sel_c  = m16[7:0];
     end
@@ -917,7 +916,7 @@ module mcu_lsu_1p5 #(
   assign vmem_vrf_waddr_o = vmem_vreg_q;
   assign vmem_vrf_wdata_o = vmem_buf_q;
   assign vmem_chk2_v_o    = (lsu_st_q == LSU_VMEM_PREP) && vmem_from_guest_q && vmem_guest_chk2_q;
-  assign vmem_chk2_eff_o  = vmem_guest_eff_q;
+  assign vmem_chk2_eff_o  = amo_cas_exp_q;
   assign vmem_chk2_off_o  = vmem_guest_off_q;
 
   // =========================================================================
@@ -1012,6 +1011,16 @@ module mcu_lsu_1p5 #(
   assign dmem_bready_o = 1'b1;
   assign lsu_busy_o    = (lsu_st_q != LSU_IDLE);
 
+  // Resetless 288-bit L0 fill payload FFs (qualified by l0_fill_pend_q -> cuts rst_i/inv fanout!)
+  always_ff @(posedge clk_i) begin : ff_l0_fill_payload
+    if (l0_fill_cap_c) begin
+      l0_fill_dom_q    <= l0_domain_id_i;
+      l0_fill_pa24_q   <= mem_q.agu_addr[29:6];
+      l0_fill_sm_q     <= mem_q.agu_addr[5] ? 4'b1100 : 4'b0011;
+      l0_fill_dat256_q <= dmem_fill256_data_i;
+    end
+  end
+
   // =========================================================================
   // 7. Sequential LSU, STB, Canonical L0 PMUs, NPIPE MEM/WB & VMEM FSM
   // =========================================================================
@@ -1048,8 +1057,8 @@ module mcu_lsu_1p5 #(
       scrubs_msb_q       <= 1'b0;
       hits_base_q        <= 64'd0;
       misses_base_q      <= 64'd0;
-      l0_fill_hits_q     <= 64'd0;
-      l0_fill_overmiss_q <= 64'd0;
+      l0_fill_hits_q     <= 32'd0;
+      l0_fill_overmiss_q <= 32'd0;
 
       mem_q              <= '0;
       mem_q.pc           <= RESET_PC;
@@ -1080,10 +1089,6 @@ module mcu_lsu_1p5 #(
       wb_p1_guest_commit_q <= 1'b0;
 
       l0_fill_pend_q     <= 1'b0;
-      l0_fill_dom_q      <= 4'd0;
-      l0_fill_pa24_q     <= 24'd0;
-      l0_fill_sm_q       <= 4'd0;
-      l0_fill_dat256_q   <= 256'd0;
 
       l0_upd_1p0_v_q     <= 1'b0;
       l0_upd_1p0_adr_q   <= 27'd0;
@@ -1121,7 +1126,6 @@ module mcu_lsu_1p5 #(
       amo_cas_lat_q      <= 1'b0;
       amo_cas_exp_q      <= 64'd0;
       amo_operand_q      <= 64'd0;
-      amo_old_win_q      <= 64'd0;
 
       vmem_we_q          <= 1'b0;
       vmem_fast128_q     <= 1'b0;
@@ -1129,16 +1133,11 @@ module mcu_lsu_1p5 #(
       vmem_mask_en_q     <= 1'b0;
       vmem_eew_q         <= 2'd2;
       vmem_vreg_q        <= 5'd0;
-      vmem_addr_q        <= 64'd0;
-      vmem_addr_hi_q     <= 64'd0;
-      vmem_stride_q      <= 64'd0;
       vmem_idx_q         <= 5'd0;
       vmem_cnt_q         <= 5'd0;
       vmem_start_q       <= 5'd0;
       vmem_subhi_q       <= 1'b0;
-      vmem_sublo_q       <= 64'd0;
       vmem_buf_q         <= 128'd0;
-      vmem_guest_eff_q   <= 64'd0;
       vmem_guest_off_q   <= 32'd0;
       vmem_guest_wrap_q  <= 1'b0;
       vmem_guest_chk2_q  <= 1'b0;
@@ -1177,12 +1176,12 @@ module mcu_lsu_1p5 #(
       if (l0_clear_ctrs_i) begin
         hits_base_q        <= raw_l0_hits_c;
         misses_base_q      <= raw_l0_misses_c;
-        l0_fill_hits_q     <= 64'd0;
-        l0_fill_overmiss_q <= 64'd0;
+        l0_fill_hits_q     <= 32'd0;
+        l0_fill_overmiss_q <= 32'd0;
       end else if (mem_l0_fill_hit_c && !np_flush_mem_i && !np_enter_i) begin
-        l0_fill_hits_q     <= l0_fill_hits_q + 64'd1;
+        l0_fill_hits_q     <= l0_fill_hits_q + 32'd1;
         if (mem_q.l0_probed && !mem_q.l0_hit) begin
-          l0_fill_overmiss_q <= l0_fill_overmiss_q + 64'd1;
+          l0_fill_overmiss_q <= l0_fill_overmiss_q + 32'd1;
         end
       end
 
@@ -1190,11 +1189,7 @@ module mcu_lsu_1p5 #(
       if (l0_inv_all_c || !l0_en_i) begin
         l0_fill_pend_q <= 1'b0;
       end else if (l0_fill_cap_c) begin
-        l0_fill_pend_q   <= 1'b1;
-        l0_fill_dom_q    <= l0_domain_id_i;
-        l0_fill_pa24_q   <= mem_q.agu_addr[29:6];
-        l0_fill_sm_q     <= mem_q.agu_addr[5] ? 4'b1100 : 4'b0011;
-        l0_fill_dat256_q <= dmem_fill256_data_i;
+        l0_fill_pend_q <= 1'b1;
       end else if (l0_fill_pend_q) begin
         if (!l0_fill_dom_ok_c || (l0_upd_v_c && (l0_upd_pa_c[29:6] == l0_fill_pa24_q))) begin
           l0_fill_pend_q <= 1'b0;
@@ -1408,8 +1403,8 @@ module mcu_lsu_1p5 #(
           if (scalar_req_i.valid) begin
             dmem_we_q       <= scalar_req_i.we;
             dmem_adr_q      <= scalar_req_i.adr;
-            dmem_wdat_q     <= scalar_req_i.wdat;
-            dmem_wdat_hi_q  <= scalar_req_i.wdat_hi;
+            dmem_wdat_q     <= sh_st128_c[63:0];
+            dmem_wdat_hi_q  <= sh_st128_c[127:64];
             dmem_sel_q      <= scalar_req_i.sel;
             dmem_sel_hi_q   <= scalar_req_i.sel_hi;
             dmem_size_q     <= scalar_req_i.size;
@@ -1439,13 +1434,13 @@ module mcu_lsu_1p5 #(
             vmem_mask_en_q    <= vmem_req_i.mask_en;
             vmem_eew_q        <= vmem_req_i.eew;
             vmem_vreg_q       <= vmem_req_i.vreg;
-            vmem_addr_q       <= vmem_req_i.addr;
-            vmem_stride_q     <= vmem_req_i.stride;
+            dmem_adr_q        <= vmem_req_i.addr;
+            amo_operand_q     <= vmem_req_i.stride;
             vmem_idx_q        <= 5'd0;
             vmem_cnt_q        <= vmem_req_i.cnt;
             vmem_start_q      <= vmem_req_i.vstart;
             vmem_subhi_q      <= 1'b0;
-            vmem_guest_eff_q  <= vmem_req_i.guest_eff;
+            amo_cas_exp_q     <= vmem_req_i.guest_eff;
             vmem_guest_off_q  <= vmem_req_i.guest_off;
             vmem_guest_wrap_q <= vmem_req_i.guest_wrap;
             vmem_guest_chk2_q <= vmem_req_i.guest_chk2;
@@ -1560,8 +1555,8 @@ module mcu_lsu_1p5 #(
               lsu_is_vmem_o    <= 1'b0;
               lsu_st_q         <= LSU_IDLE;
             end else begin
-              amo_old_win_q <= dmem_rdata_i;
-              lsu_st_q      <= LSU_AMO_CALC;
+              dmem_lo_q <= dmem_rdata_i;
+              lsu_st_q  <= LSU_AMO_CALC;
             end
           end
         end
@@ -1612,7 +1607,7 @@ module mcu_lsu_1p5 #(
           end else if (vmem_from_guest_q && vmem_guest_chk2_q) begin
             vmem_guest_chk2_q <= 1'b0;
             dmem_i08_oob_q    <= (vmem_chk2_oob_i || vmem_guest_wrap_q);
-            dmem_i08_tval_q   <= vmem_guest_eff_q + {32'd0, vmem_guest_off_q};
+            dmem_i08_tval_q   <= amo_cas_exp_q + {32'd0, vmem_guest_off_q};
             lsu_st_q          <= LSU_VMEM_WB;
           end else if (vmem_cnt_q == 5'd0) begin
             lsu_done_o    <= 1'b1;
@@ -1645,8 +1640,8 @@ module mcu_lsu_1p5 #(
                 lsu_st_q   <= LSU_VMEM_PREP;
               end
             end else begin
-              vmem_idx_q  <= vmem_idx_q + 5'd1;
-              vmem_addr_q <= vmem_addr_q + vmem_stride_q;
+              vmem_idx_q <= vmem_idx_q + 5'd1;
+              dmem_adr_q <= dmem_adr_q + amo_operand_q;
             end
           end else if (!vmem_we_q) begin
             if (!lsu_ar_sent_q) begin
@@ -1659,7 +1654,7 @@ module mcu_lsu_1p5 #(
                 lsu_err_o        <= 1'b1;
                 lsu_err_is_oob_o <= 1'b0;
                 lsu_err_we_o     <= 1'b0;
-                lsu_err_tval_o   <= vmem_addr_q;
+                lsu_err_tval_o   <= dmem_adr_q;
                 lsu_is_vmem_o    <= 1'b1;
                 lsu_st_q         <= LSU_IDLE;
               end else if (vmem_fast128_q) begin
@@ -1671,15 +1666,15 @@ module mcu_lsu_1p5 #(
                 end else begin
                   vmem_buf_q[63:0] <= dmem_rdata_i;
                   vmem_idx_q       <= 5'd1;
-                  vmem_addr_q      <= vmem_addr_q + 64'd8;
+                  dmem_adr_q       <= dmem_adr_q + 64'd8;
                 end
               end else begin
                 logic need_hi_v;
-                need_hi_v = ({1'b0, vmem_addr_q[2:0]} + size_to_bytes({1'b0, vmem_eew_q})) > 4'd8;
+                need_hi_v = ({1'b0, dmem_adr_q[2:0]} + size_to_bytes({1'b0, vmem_eew_q})) > 4'd8;
                 if (!vmem_subhi_q && need_hi_v) begin
-                  vmem_sublo_q   <= dmem_rdata_i;
+                  dmem_lo_q      <= dmem_rdata_i;
                   vmem_subhi_q   <= 1'b1;
-                  vmem_addr_hi_q <= {vmem_addr_q[63:3] + 61'd1, 3'b000};
+                  dmem_wdat_hi_q <= {dmem_adr_q[63:3] + 61'd1, 3'b000};
                 end else begin
                   logic [63:0] w64_v;
                   logic [15:0] we16_v;
@@ -1698,8 +1693,8 @@ module mcu_lsu_1p5 #(
                     vmem_cnt_q         <= 5'd0;
                     lsu_st_q           <= LSU_VMEM_PREP;
                   end else begin
-                    vmem_idx_q  <= vmem_idx_q + 5'd1;
-                    vmem_addr_q <= vmem_addr_q + vmem_stride_q;
+                    vmem_idx_q <= vmem_idx_q + 5'd1;
+                    dmem_adr_q <= dmem_adr_q + amo_operand_q;
                   end
                 end
               end
@@ -1719,7 +1714,7 @@ module mcu_lsu_1p5 #(
                 lsu_err_o        <= 1'b1;
                 lsu_err_is_oob_o <= 1'b0;
                 lsu_err_we_o     <= 1'b1;
-                lsu_err_tval_o   <= vmem_addr_q;
+                lsu_err_tval_o   <= dmem_adr_q;
                 lsu_is_vmem_o    <= 1'b1;
                 lsu_st_q         <= LSU_IDLE;
               end else if (vmem_fast128_q) begin
@@ -1729,15 +1724,15 @@ module mcu_lsu_1p5 #(
                   lsu_is_vmem_o      <= 1'b1;
                   lsu_st_q           <= LSU_IDLE;
                 end else begin
-                  vmem_idx_q  <= 5'd1;
-                  vmem_addr_q <= vmem_addr_q + 64'd8;
+                  vmem_idx_q <= 5'd1;
+                  dmem_adr_q <= dmem_adr_q + 64'd8;
                 end
               end else begin
                 logic need_hi_v;
-                need_hi_v = ({1'b0, vmem_addr_q[2:0]} + size_to_bytes({1'b0, vmem_eew_q})) > 4'd8;
+                need_hi_v = ({1'b0, dmem_adr_q[2:0]} + size_to_bytes({1'b0, vmem_eew_q})) > 4'd8;
                 if (!vmem_subhi_q && need_hi_v) begin
                   vmem_subhi_q   <= 1'b1;
-                  vmem_addr_hi_q <= {vmem_addr_q[63:3] + 61'd1, 3'b000};
+                  dmem_wdat_hi_q <= {dmem_adr_q[63:3] + 61'd1, 3'b000};
                 end else begin
                   vmem_subhi_q <= 1'b0;
                   if ((vmem_idx_q + 5'd1) >= vmem_cnt_q) begin
@@ -1746,8 +1741,8 @@ module mcu_lsu_1p5 #(
                     lsu_is_vmem_o      <= 1'b1;
                     lsu_st_q           <= LSU_IDLE;
                   end else begin
-                    vmem_idx_q  <= vmem_idx_q + 5'd1;
-                    vmem_addr_q <= vmem_addr_q + vmem_stride_q;
+                    vmem_idx_q <= vmem_idx_q + 5'd1;
+                    dmem_adr_q <= dmem_adr_q + amo_operand_q;
                   end
                 end
               end

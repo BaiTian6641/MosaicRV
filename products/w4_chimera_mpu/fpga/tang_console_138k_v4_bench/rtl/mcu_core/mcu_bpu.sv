@@ -138,8 +138,6 @@ module mcu_bpu (
   logic [2:0]  arch_sp_q;
   logic [3:0]  arch_cnt_q;
 
-  logic [2:0]  g_ras_sp_q;
-  logic [3:0]  g_ras_cnt_q;
   logic        g_ras_active_d_q;
 
   logic [63:0] pmu_preds_q, pmu_mispreds_q;
@@ -428,13 +426,7 @@ module mcu_bpu (
       spec_cnt_q     <= 4'd0;
       arch_sp_q      <= 3'd0;
       arch_cnt_q     <= 4'd0;
-      g_ras_sp_q     <= 3'd0;
-      g_ras_cnt_q    <= 4'd0;
       g_ras_active_d_q <= 1'b0;
-      for (int i = 0; i < 8; i = i + 1) begin
-        spec_ras_q[i] <= 31'd0;
-        arch_ras_q[i] <= 31'd0;
-      end
       pmu_preds_q    <= 64'd0;
       pmu_mispreds_q <= 64'd0;
     end else begin
@@ -505,26 +497,24 @@ module mcu_bpu (
 
       g_ras_active_d_q <= g_ras_active_i;
 
-      // Guest RAS Pointer Management (shares spec_ras_q[0:7] during guest mode; restores native RAS on exit!)
-      if (g_ras_flush_i || (g_ras_active_d_q && !g_ras_active_i)) begin
-        g_ras_sp_q  <= 3'd0;
-        g_ras_cnt_q <= 4'd0;
-      end else if (g_ras_active_i) begin
-        if (g_ras_restore_i) begin
-          g_ras_sp_q  <= g_ras_restore_sp_i;
-          g_ras_cnt_q <= g_ras_restore_cnt_i;
-        end else if (g_ras_push_i) begin
-          g_ras_sp_q  <= g_ras_sp_q + 3'd1;
-          g_ras_cnt_q <= (g_ras_cnt_q < 4'd8) ? (g_ras_cnt_q + 4'd1) : 4'd8;
-        end else if (g_ras_pop_i && (g_ras_cnt_q != 4'd0)) begin
-          g_ras_sp_q  <= g_ras_sp_q - 3'd1;
-          g_ras_cnt_q <= g_ras_cnt_q - 4'd1;
-        end
-      end
-
+      // Unified Native/Guest Shadow RAS Pointer & Array (reuses spec_sp_q/spec_cnt_q/spec_ras_q, +0 extra RAS FFs!)
       if (g_ras_active_d_q && !g_ras_active_i) begin
         spec_sp_q  <= arch_sp_q;
         spec_cnt_q <= arch_cnt_q;
+      end else if (g_ras_active_i) begin
+        if (g_ras_flush_i || !g_ras_active_d_q) begin
+          spec_sp_q  <= 3'd0;
+          spec_cnt_q <= 4'd0;
+        end else if (g_ras_restore_i) begin
+          spec_sp_q  <= g_ras_restore_sp_i;
+          spec_cnt_q <= g_ras_restore_cnt_i;
+        end else if (g_ras_push_i) begin
+          spec_sp_q  <= spec_sp_q + 3'd1;
+          spec_cnt_q <= (spec_cnt_q < 4'd8) ? (spec_cnt_q + 4'd1) : 4'd8;
+        end else if (g_ras_pop_i && (spec_cnt_q != 4'd0)) begin
+          spec_sp_q  <= spec_sp_q - 3'd1;
+          spec_cnt_q <= spec_cnt_q - 4'd1;
+        end
       end else if (upd_nat_c && upd_i.mispred) begin
         if (upd_i.taken && upd_i.is_call) begin
           spec_sp_q  <= arch_sp_q + 3'd1;
@@ -545,32 +535,41 @@ module mcu_bpu (
           spec_cnt_q <= spec_cnt_q - 4'd1;
         end
       end
+    end
+  end
 
-      for (int i = 0; i < 8; i = i + 1) begin
-        if (upd_nat_c && upd_i.taken && upd_i.is_call && (arch_sp_q == i[2:0])) begin
-          arch_ras_q[i] <= upd_i.link_pc[31:1];
-        end
-        if (g_ras_active_d_q && !g_ras_active_i) begin
-          spec_ras_q[i] <= arch_ras_q[i];
-        end else if (g_ras_active_i) begin
-          if (g_ras_push_i && !g_ras_restore_i && (g_ras_sp_q == i[2:0])) begin
-            spec_ras_q[i] <= g_ras_link_i;
-          end
-        end else if (upd_nat_c && upd_i.mispred) begin
-          spec_ras_q[i] <= (upd_i.taken && upd_i.is_call && (arch_sp_q == i[2:0]))
-                         ? upd_i.link_pc[31:1] : arch_ras_q[i];
-        end else if (!pred_guest_i && spec_redirect_fire_i && spec_is_call_i && (spec_sp_q == i[2:0])) begin
-          spec_ras_q[i] <= spec_link_pc_i[31:1];
-        end
+  // Resetless 8-entry Shadow RAS data storage (qualified by spec_cnt_q/arch_cnt_q!)
+  always_ff @(posedge clk_i) begin : ff_bpu_ras_data
+    logic        ras_copy_arch_v, ras_push_en_v;
+    logic [2:0]  ras_push_idx_v;
+    logic [30:0] ras_push_val_v;
+    ras_copy_arch_v = (g_ras_active_d_q && !g_ras_active_i) ||
+                      (!g_ras_active_i && upd_nat_c && upd_i.mispred);
+    ras_push_en_v   = g_ras_active_i
+                    ? (g_ras_active_d_q && !g_ras_flush_i && g_ras_push_i && !g_ras_restore_i)
+                    : (g_ras_active_d_q ? 1'b0
+                    : (upd_nat_c && upd_i.mispred) ? (upd_i.taken && upd_i.is_call)
+                    : (!pred_guest_i && spec_redirect_fire_i && spec_is_call_i));
+    ras_push_idx_v  = (!g_ras_active_i && upd_nat_c && upd_i.mispred) ? arch_sp_q : spec_sp_q;
+    ras_push_val_v  = g_ras_active_i ? g_ras_link_i
+                    : (upd_nat_c && upd_i.mispred) ? upd_i.link_pc[31:1] : spec_link_pc_i[31:1];
+
+    for (int i = 0; i < 8; i = i + 1) begin
+      if (upd_nat_c && upd_i.taken && upd_i.is_call && (arch_sp_q == i[2:0])) begin
+        arch_ras_q[i] <= upd_i.link_pc[31:1];
+      end
+      if (ras_push_en_v && (ras_push_idx_v == i[2:0])) begin
+        spec_ras_q[i] <= ras_push_val_v;
+      end else if (ras_copy_arch_v) begin
+        spec_ras_q[i] <= arch_ras_q[i];
       end
     end
   end
 
-  wire [2:0] g_ras_top_idx_c = g_ras_sp_q - 3'd1;
-  assign g_ras_valid_o  = (g_ras_cnt_q != 4'd0);
-  assign g_ras_top_o    = {spec_ras_q[g_ras_top_idx_c], 1'b0};
-  assign g_ras_sp_o     = g_ras_sp_q;
-  assign g_ras_cnt_o    = g_ras_cnt_q;
+  assign g_ras_valid_o  = g_ras_active_i && g_ras_active_d_q && (spec_cnt_q != 4'd0);
+  assign g_ras_top_o    = {ras_top_pc_c, 1'b0};
+  assign g_ras_sp_o     = spec_sp_q;
+  assign g_ras_cnt_o    = spec_cnt_q;
 
   assign pmu_preds_o    = pmu_preds_q;
   assign pmu_mispreds_o = pmu_mispreds_q;

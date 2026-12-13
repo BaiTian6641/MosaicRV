@@ -535,40 +535,37 @@ module mcu_vpu_128 #(
 
   logic [3:0] lane_eq_c, lane_ltu_c, lane_lts_c, lane_cmp_c;
   always_comb begin : comb_lane_cmp
-    logic [3:0] bzero_v;
-    logic       ovf_v;
-    ovf_v      = 1'b0;
+    logic [3:0] bzero_v, bovf_v;
     lane_eq_c  = 4'd0;
     lane_ltu_c = 4'd0;
     lane_lts_c = 4'd0;
     lane_cmp_c = 4'd0;
-    for (int i = 0; i < 4; i = i + 1) bzero_v[i] = (seg_sum_c[i*8 +: 8] == 8'd0);
+    for (int i = 0; i < 4; i = i + 1) begin
+      bzero_v[i] = (seg_sum_c[i*8 +: 8] == 8'd0);
+      bovf_v[i]  = (seg_a_msb_c[i] != seg_b_msb_c[i]) && (seg_s_msb_c[i] != seg_a_msb_c[i]);
+    end
     seg_eq32_c = &bzero_v;
 
     unique case (r_sew_q)
       2'd0: for (int i = 0; i < 4; i++) begin
-        ovf_v         = (seg_a_msb_c[i] != seg_b_msb_c[i]) && (seg_s_msb_c[i] != seg_a_msb_c[i]);
         lane_eq_c[i]  = bzero_v[i];
         lane_ltu_c[i] = ~seg_cout_c[i];
-        lane_lts_c[i] = seg_s_msb_c[i] ^ ovf_v;
+        lane_lts_c[i] = seg_s_msb_c[i] ^ bovf_v[i];
       end
       2'd1: for (int i = 0; i < 2; i++) begin
-        ovf_v         = (seg_a_msb_c[i*2+1] != seg_b_msb_c[i*2+1]) && (seg_s_msb_c[i*2+1] != seg_a_msb_c[i*2+1]);
         lane_eq_c[i]  = &bzero_v[i*2 +: 2];
         lane_ltu_c[i] = ~seg_cout_c[i*2+1];
-        lane_lts_c[i] = seg_s_msb_c[i*2+1] ^ ovf_v;
+        lane_lts_c[i] = seg_s_msb_c[i*2+1] ^ bovf_v[i*2+1];
       end
       2'd2: begin
-        ovf_v         = (seg_a_msb_c[3] != seg_b_msb_c[3]) && (seg_s_msb_c[3] != seg_a_msb_c[3]);
         lane_eq_c[0]  = seg_eq32_c;
         lane_ltu_c[0] = ~seg_cout_c[3];
-        lane_lts_c[0] = seg_s_msb_c[3] ^ ovf_v;
+        lane_lts_c[0] = seg_s_msb_c[3] ^ bovf_v[3];
       end
       default: begin // SEW=64 high beat combines saved low-word equality & carry-in
-        ovf_v         = (seg_a_msb_c[3] != seg_b_msb_c[3]) && (seg_s_msb_c[3] != seg_a_msb_c[3]);
         lane_eq_c[0]  = seg_eq64_q & seg_eq32_c;
         lane_ltu_c[0] = ~seg_cout_c[3];
-        lane_lts_c[0] = seg_s_msb_c[3] ^ ovf_v;
+        lane_lts_c[0] = seg_s_msb_c[3] ^ bovf_v[3];
       end
     endcase
 
@@ -684,6 +681,7 @@ module mcu_vpu_128 #(
 
     is_left_v  = (r_op_q == VOP_SLL);
     is_arith_v = (r_op_q == VOP_SRA);
+    cur32      = 32'd0;
 
     el_lo    = ex_beat_q[1] ? op_vs2_q[95:64]  : op_vs2_q[31:0];
     el_hi    = ex_beat_q[1] ? op_vs2_q[127:96] : op_vs2_q[63:32];
@@ -815,8 +813,9 @@ module mcu_vpu_128 #(
     logic [4:0]  elem_v, off_v, gi_v;
     logic [2:0]  sub_v;
     logic        active_v, gi_ovf;
-    logic [3:0]  se, de, px_idx_v;
-    logic        px_zero_v, px_keep_v, px_sca_v;
+    logic [3:0]  px_elem_v, px_idx_v;
+    logic        px_zero_v, px_keep_v, px_sca_v, px_pack_v;
+    logic        hi32_nz_v, hi16_nz_v, hi8_nz_v;
 
     shamt      = (r_form_q == 2'd2) ? {59'd0, r_scalar_q[4:0]} : r_scalar_q;
     sh_ovf     = (shamt[63:5] != 59'd0);
@@ -828,19 +827,22 @@ module mcu_vpu_128 #(
       default: nelems = 5'd2;
     endcase
 
-    by_v    = ex_beat_q;
-    src3_b8 = byte_mux16(op_src3_q, by_v);
-    vs1_w64 = ex_beat_q[3] ? op_vs1_q[127:64] : op_vs1_q[63:0];
-    vs1_w32 = ex_beat_q[2] ? vs1_w64[63:32]   : vs1_w64[31:0];
-    vs1_w16 = ex_beat_q[1] ? vs1_w32[31:16]   : vs1_w32[15:0];
-    sw_i    = ex_beat_q[0] ? vs1_w16[15:8]    : vs1_w16[7:0];
+    by_v      = ex_beat_q;
+    src3_b8   = byte_mux16(op_src3_q, by_v);
+    vs1_w64   = ex_beat_q[3] ? op_vs1_q[127:64] : op_vs1_q[63:0];
+    vs1_w32   = ex_beat_q[2] ? vs1_w64[63:32]   : vs1_w64[31:0];
+    vs1_w16   = ex_beat_q[1] ? vs1_w32[31:16]   : vs1_w32[15:0];
+    sw_i      = ex_beat_q[0] ? vs1_w16[15:8]    : vs1_w16[7:0];
+    hi32_nz_v = |vs1_w64[63:32];
+    hi16_nz_v = |vs1_w32[31:16];
+    hi8_nz_v  = |vs1_w16[15:8];
 
     off_v     = 5'd0;
-    se        = 4'd0;
-    de        = 4'd0;
     gi_v      = sh_clamped;
     gi_ovf    = 1'b0;
+    px_elem_v = 4'd0;
     px_idx_v  = by_v;
+    px_pack_v = 1'b0;
     px_zero_v = 1'b0;
     px_keep_v = 1'b0;
     px_sca_v  = 1'b0;
@@ -852,8 +854,8 @@ module mcu_vpu_128 #(
       default: begin elem_v = {4'b0, by_v[3]};   sub_v = by_v[2:0];         end
     endcase
 
-    active_v = ({3'd0, elem_v} >= {1'b0, r_vstart_q}) &&
-               ({3'd0, elem_v} < r_vl_q) &&
+    active_v = (r_vstart_q[6:4] == 3'd0) && (elem_v[3:0] >= r_vstart_q[3:0]) &&
+               ((r_vl_q[7:4] != 4'd0) || (elem_v[3:0] < r_vl_q[3:0])) &&
                (!r_mask_en_q || v0_shadow_q[{3'd0, elem_v[3:0]}]);
 
     if (r_aux_class_q == 3'd0) begin
@@ -868,13 +870,8 @@ module mcu_vpu_128 #(
       end else if (elem_v < off_v) begin
         px_keep_v = 1'b1;
       end else begin
-        se = elem_v[3:0] - off_v[3:0];
-        unique case (r_sew_q)
-          2'd0:    px_idx_v = se;
-          2'd1:    px_idx_v = {se[2:0], sub_v[0]};
-          2'd2:    px_idx_v = {se[1:0], sub_v[1:0]};
-          default: px_idx_v = {se[0],   sub_v[2:0]};
-        endcase
+        px_elem_v = elem_v[3:0] - off_v[3:0];
+        px_pack_v = 1'b1;
       end
     end else if (r_aux_class_q == 3'd4) begin
       off_v = (r_aux_sub_q == 3'd1) ? 5'd1 : sh_clamped;
@@ -885,21 +882,16 @@ module mcu_vpu_128 #(
       end else if ((elem_v + off_v) >= nelems) begin
         px_zero_v = 1'b1;
       end else begin
-        de = elem_v[3:0] + off_v[3:0];
-        unique case (r_sew_q)
-          2'd0:    px_idx_v = de;
-          2'd1:    px_idx_v = {de[2:0], sub_v[0]};
-          2'd2:    px_idx_v = {de[1:0], sub_v[1:0]};
-          default: px_idx_v = {de[0],   sub_v[2:0]};
-        endcase
+        px_elem_v = elem_v[3:0] + off_v[3:0];
+        px_pack_v = 1'b1;
       end
     end else if (r_aux_class_q == 3'd5) begin
       if (r_aux_sub_q == 3'd0) begin
         unique case (r_sew_q)
-          2'd0:    begin gi_ovf = (sw_i[7:4] != 4'd0);      gi_v = {1'b0, sw_i[3:0]};    end
-          2'd1:    begin gi_ovf = (vs1_w16[15:3] != 13'd0); gi_v = {2'd0, vs1_w16[2:0]}; end
-          2'd2:    begin gi_ovf = (vs1_w32[31:2] != 30'd0); gi_v = {3'd0, vs1_w32[1:0]}; end
-          default: begin gi_ovf = (vs1_w64[63:1] != 63'd0); gi_v = {4'd0, vs1_w64[0]};   end
+          2'd0:    begin gi_ovf = (sw_i[7:4] != 4'd0);                                 gi_v = {1'b0, sw_i[3:0]};    end
+          2'd1:    begin gi_ovf = hi8_nz_v || (vs1_w16[7:3] != 5'd0);                  gi_v = {2'd0, vs1_w16[2:0]}; end
+          2'd2:    begin gi_ovf = hi16_nz_v || hi8_nz_v || (vs1_w32[7:2] != 6'd0);     gi_v = {3'd0, vs1_w32[1:0]}; end
+          default: begin gi_ovf = hi32_nz_v || hi16_nz_v || hi8_nz_v || (|vs1_w64[7:1]); gi_v = {4'd0, vs1_w64[0]}; end
         endcase
       end
       if (!active_v) begin
@@ -907,15 +899,20 @@ module mcu_vpu_128 #(
       end else if (gi_ovf || (gi_v >= nelems)) begin
         px_zero_v = 1'b1;
       end else begin
-        unique case (r_sew_q)
-          2'd0:    px_idx_v = gi_v[3:0];
-          2'd1:    px_idx_v = {gi_v[2:0], sub_v[0]};
-          2'd2:    px_idx_v = {gi_v[1:0], sub_v[1:0]};
-          default: px_idx_v = {gi_v[0],   sub_v[2:0]};
-        endcase
+        px_elem_v = gi_v[3:0];
+        px_pack_v = 1'b1;
       end
     end else begin
       if (elem_v[3:0] == r_vs1_q[3:0]) px_sca_v = 1'b1;
+    end
+
+    if (px_pack_v) begin
+      unique case (r_sew_q)
+        2'd0:    px_idx_v = px_elem_v;
+        2'd1:    px_idx_v = {px_elem_v[2:0], sub_v[0]};
+        2'd2:    px_idx_v = {px_elem_v[1:0], sub_v[1:0]};
+        default: px_idx_v = {px_elem_v[0],   sub_v[2:0]};
+      endcase
     end
 
     if (px_keep_v)      perm8_vec_c = src3_b8;
@@ -1128,9 +1125,11 @@ module mcu_vpu_128 #(
     logic [63:0]  d64;
     logic [9:0]   r8_v;
     logic [16:0]  r16_v;
+    logic         h64_sel, h32_sel, h16_sel;
 
     b8   = 8'd0;  h16 = 16'd0; w32 = 32'd0; d64 = 64'd0;
     r8_v = 10'd0; r16_v = 17'd0;
+    h64_sel = 1'b0; h32_sel = 1'b0; h16_sel = 1'b0;
 
     res_v         = op_src3_q;
     sca_v         = 64'd0;
@@ -1143,28 +1142,28 @@ module mcu_vpu_128 #(
     unique case (r_sew_q)
       2'd0: begin
         for (int i = 0; i < 4; i++) begin
-          logic [3:0] eidx;
-          eidx = {ex_beat_q[1:0], i[1:0]};
-          if (({4'd0, eidx} < r_vl_q) && (!r_mask_en_q || v0_shadow_q[{3'd0, eidx}]))
+          if (((r_vl_q[7:4] != 4'd0) || ({ex_beat_q[1:0], i[1:0]} < r_vl_q[3:0])) &&
+              (!r_mask_en_q || v0_shadow_q[{3'd0, ex_beat_q[1:0], i[1:0]}]))
             r8_v = r8_v + {2'd0, alu_vs2_w_c[i*8 +: 8]};
         end
         red_beat_add_c = {54'd0, r8_v};
       end
       2'd1: begin
         for (int i = 0; i < 2; i++) begin
-          logic [2:0] eidx;
-          eidx = {ex_beat_q[1:0], i[0]};
-          if (({5'd0, eidx} < r_vl_q) && (!r_mask_en_q || v0_shadow_q[{4'd0, eidx}]))
+          if (((r_vl_q[7:4] != 4'd0) || ({1'b0, ex_beat_q[1:0], i[0]} < r_vl_q[3:0])) &&
+              (!r_mask_en_q || v0_shadow_q[{4'd0, ex_beat_q[1:0], i[0]}]))
             r16_v = r16_v + {1'b0, alu_vs2_w_c[i*16 +: 16]};
         end
         red_beat_add_c = {47'd0, r16_v};
       end
       2'd2: begin
-        if (({6'd0, ex_beat_q[1:0]} < r_vl_q) && (!r_mask_en_q || v0_shadow_q[{5'd0, ex_beat_q[1:0]}]))
+        if (((r_vl_q[7:4] != 4'd0) || ({2'd0, ex_beat_q[1:0]} < r_vl_q[3:0])) &&
+            (!r_mask_en_q || v0_shadow_q[{5'd0, ex_beat_q[1:0]}]))
           red_beat_add_c = {32'd0, alu_vs2_w_c};
       end
       default: begin
-        if (!ex_beat_q[1] && ({7'd0, ex_beat_q[0]} < r_vl_q) && (!r_mask_en_q || v0_shadow_q[{6'd0, ex_beat_q[0]}]))
+        if (!ex_beat_q[1] && ((r_vl_q[7:4] != 4'd0) || ({3'd0, ex_beat_q[0]} < r_vl_q[3:0])) &&
+            (!r_mask_en_q || v0_shadow_q[{6'd0, ex_beat_q[0]}]))
           red_beat_add_c = ex_beat_q[0] ? op_vs2_q[127:64] : op_vs2_q[63:0];
       end
     endcase
@@ -1175,13 +1174,8 @@ module mcu_vpu_128 #(
           3'd0: begin // vmv.v.v / vmv1r.v
             res_v = op_vs1_q;
           end
-          3'd1, 3'd2: begin // vmv.v.x / vmv.v.i / splat
-            unique case (r_sew_q)
-              2'd0: res_v = {16{r_scalar_q[7:0]}};
-              2'd1: res_v = {8{r_scalar_q[15:0]}};
-              2'd2: res_v = {4{r_scalar_q[31:0]}};
-              default: res_v = {2{r_scalar_q}};
-            endcase
+          3'd1, 3'd2: begin // vmv.v.x / vmv.v.i / splat (reuses comb_sca_splat64 -> -192 LUTs!)
+            res_v = {sca_splat64_c, sca_splat64_c};
           end
           3'd3: begin // vmv.x.s
             aux_has_sca_c = 1'b1;
@@ -1208,7 +1202,6 @@ module mcu_vpu_128 #(
       end
 
       3'd6: begin // LANE_EXTRACT (nested 2:1 mux tree, zero $mul/$shiftx!)
-        logic        h64_sel, h32_sel, h16_sel;
         aux_has_sca_c = 1'b1;
         aux_wr_vec_c  = 1'b0;
         h64_sel = (r_sew_q == 2'd0) ? lidx[3] : ((r_sew_q == 2'd1) ? lidx[2] : ((r_sew_q == 2'd2) ? lidx[1] : lidx[0]));
@@ -1580,12 +1573,15 @@ module mcu_vpu_128 #(
   wire          elem_mask_gate_c = r_mask_en_q && (r_is_fp_q || ((r_op_q != VOP_MERGE) && (r_aux_class_q != 3'd1)));
   always_comb begin : comb_rvv_merge
     logic [15:0] act16_v, be16_v, m16_v;
-    logic        bypass_v;
-    bypass_v = r_is_packed128_q || (r_op_q == VOP_SWIZZLE) ||
-               (r_aux_class_q == 3'd3) || (r_aux_class_q == 3'd4) ||
-               (r_aux_class_q == 3'd5) || (r_aux_class_q == 3'd7);
+    logic        bypass_v, vs_lt16_v, vl_ge16_v;
+    bypass_v  = r_is_packed128_q || (r_op_q == VOP_SWIZZLE) ||
+                (r_aux_class_q == 3'd3) || (r_aux_class_q == 3'd4) ||
+                (r_aux_class_q == 3'd5) || (r_aux_class_q == 3'd7);
+    vs_lt16_v = (r_vstart_q[6:4] == 3'd0);
+    vl_ge16_v = (r_vl_q[7:4] != 4'd0);
     for (int i = 0; i < 16; i = i + 1) begin
-      act16_v[i] = (8'(i) >= {1'b0, r_vstart_q}) && (8'(i) < r_vl_q) &&
+      act16_v[i] = vs_lt16_v && (4'(i) >= r_vstart_q[3:0]) &&
+                   (vl_ge16_v || (4'(i) < r_vl_q[3:0])) &&
                    (!elem_mask_gate_c || v0_shadow_q[i]);
       m16_v[i]   = act16_v[i] ? raw_mask_q[i] : op_src3_q[i];
     end
@@ -1672,6 +1668,14 @@ module mcu_vpu_128 #(
         if (r_need_src3_q) begin
           int_vrf_re_c    = 1'b1;
           int_vrf_raddr_c = r_vsrc3_q;
+        end
+      end
+      VST_MERGE: begin
+        // Write merged_vec_c directly into VRF (removes 128b merged_vec_c mux on raw_vec_q -> -256 LUTs!)
+        if (raw_wr_vec_q) begin
+          int_vrf_we_c    = 1'b1;
+          int_vrf_waddr_c = r_vd_q;
+          int_vrf_wdata_c = merged_vec_c;
         end
       end
       VST_WB: begin
@@ -1792,10 +1796,6 @@ module mcu_vpu_128 #(
         raw_full_src_c = 2'd3;
       end
 
-      VST_MERGE: begin
-        raw_full_src_c = 2'd2;
-      end
-
       default: ;
     endcase
   end
@@ -1804,9 +1804,7 @@ module mcu_vpu_128 #(
   // unified `raw_vec_q` doubles as WB staging register -> deletes redundant 128b `wb_vec_q`!)
   always_ff @(posedge clk_i) begin : ff_vpu_datapath
     logic [127:0] full128_v;
-    full128_v = (raw_full_src_c == 2'd1) ? aux_vec_res_c
-              : (raw_full_src_c == 2'd2) ? merged_vec_c
-                                         : op_src3_q;
+    full128_v = (raw_full_src_c == 2'd1) ? aux_vec_res_c : op_src3_q;
     if ((raw_full_src_c == 2'd3) && (r_vl_q != 8'd0)) begin
       unique case (r_sew_q)
         2'd0:    full128_v[7:0]  = red_p0_q[7:0];
@@ -1841,41 +1839,40 @@ module mcu_vpu_128 #(
       end
     end
 
-    unique case (vst_q)
-      VST_IDLE: begin
-        if (req_valid_i && !req_fp_illegal_c && (req_vsew_i <= 3'd3) &&
-            !req_is_fp_i && (req_aux_class_i == 3'd1) &&
-            ((req_aux_sub_i == 3'd1) || (req_aux_sub_i == 3'd2)) &&
-            !req_need_src3_i && (req_is_packed128_i || (req_vstart_i == 7'd0))) begin
-          op_vs2_q  <= 128'd0;
-          op_vs1_q  <= 128'd0;
-          op_src3_q <= 128'd0;
-        end
-      end
-      VST_RD_VS2: begin
-        op_vs2_q <= vrf_rdata_q;
-        if (!r_need_vs1_q) begin
-          op_vs1_q <= 128'd0;
-          if (!r_need_src3_q) op_src3_q <= 128'd0;
-        end
-      end
-      VST_RD_VS1: begin
-        op_vs1_q <= vrf_rdata_q;
-        if (!r_need_src3_q) op_src3_q <= 128'd0;
-      end
-      VST_RD_SRC3: begin
-        op_src3_q <= vrf_rdata_q;
-      end
-      VST_EX_PERM: begin
-        if (!ex_beat_q[0]) perm_lo_q <= perm8_vec_c;
-      end
-      VST_EX_AUX: begin
-        if (r_aux_class_q == 3'd2) begin
-          red_p0_q <= ((ex_beat_q[1:0] == 2'd0) ? op_vs1_q[63:0] : red_p0_q) + red_beat_add_c;
-        end
-      end
-      default: ;
-    endcase
+    // Clean flat operand register loads (cuts 3x 128-bit nested FSM mux trees -> -380 LUTs!)
+    if ((vst_q == VST_RD_VS2) ||
+        ((vst_q == VST_IDLE) && req_valid_i && !req_fp_illegal_c && (req_vsew_i <= 3'd3) &&
+         !req_is_fp_i && (req_aux_class_i == 3'd1) &&
+         ((req_aux_sub_i == 3'd1) || (req_aux_sub_i == 3'd2)) &&
+         !req_need_src3_i && (req_is_packed128_i || (req_vstart_i == 7'd0)))) begin
+      op_vs2_q <= (vst_q == VST_RD_VS2) ? vrf_rdata_q : 128'd0;
+    end
+    if ((vst_q == VST_RD_VS1) ||
+        ((vst_q == VST_RD_VS2) && !r_need_vs1_q) ||
+        ((vst_q == VST_IDLE) && req_valid_i && !req_fp_illegal_c && (req_vsew_i <= 3'd3) &&
+         !req_is_fp_i && (req_aux_class_i == 3'd1) &&
+         ((req_aux_sub_i == 3'd1) || (req_aux_sub_i == 3'd2)) &&
+         !req_need_src3_i && (req_is_packed128_i || (req_vstart_i == 7'd0)))) begin
+      op_vs1_q <= (vst_q == VST_RD_VS1) ? vrf_rdata_q : 128'd0;
+    end
+    if ((vst_q == VST_RD_SRC3) ||
+        ((vst_q == VST_RD_VS1) && !r_need_src3_q) ||
+        ((vst_q == VST_RD_VS2) && !r_need_vs1_q && !r_need_src3_q) ||
+        ((vst_q == VST_IDLE) && req_valid_i && !req_fp_illegal_c && (req_vsew_i <= 3'd3) &&
+         !req_is_fp_i && (req_aux_class_i == 3'd1) &&
+         ((req_aux_sub_i == 3'd1) || (req_aux_sub_i == 3'd2)) &&
+         !req_need_src3_i && (req_is_packed128_i || (req_vstart_i == 7'd0)))) begin
+      op_src3_q <= (vst_q == VST_RD_SRC3) ? vrf_rdata_q : 128'd0;
+    end
+    if ((vst_q == VST_IDLE) && req_valid_i) begin
+      r_scalar_q <= req_scalar_i;
+    end
+    if ((vst_q == VST_EX_PERM) && !ex_beat_q[0]) begin
+      perm_lo_q <= perm8_vec_c;
+    end
+    if ((vst_q == VST_EX_AUX) && (r_aux_class_q == 3'd2)) begin
+      red_p0_q <= ((ex_beat_q[1:0] == 2'd0) ? op_vs1_q[63:0] : red_p0_q) + red_beat_add_c;
+    end
   end
 
   always_ff @(posedge clk_i) begin : ff_vpu_fsm
@@ -1902,7 +1899,6 @@ module mcu_vpu_128 #(
       r_vsrc3_q        <= 5'd0;
       r_need_vs1_q     <= 1'b0;
       r_need_src3_q    <= 1'b0;
-      r_scalar_q       <= 64'd0;
       raw_mask_q       <= 16'd0;
       raw_is_mask_q    <= 1'b0;
       raw_has_sca_q    <= 1'b0;
@@ -1982,7 +1978,6 @@ module mcu_vpu_128 #(
             r_vsrc3_q        <= req_vsrc3_i;
             r_need_vs1_q     <= req_need_vs1_i;
             r_need_src3_q    <= req_need_src3_i;
-            r_scalar_q       <= req_scalar_i;
             mul_beat_q       <= 3'd0;
             mul_last_q       <= mul_beats_for_sew(req_vsew_i[1:0]);
             mul_v2_q         <= 1'b0;
@@ -2229,7 +2224,7 @@ module mcu_vpu_128 #(
         end
 
         VST_MERGE: begin
-          wb_vec_en_q     <= raw_wr_vec_q;
+          wb_vec_en_q     <= 1'b0; // Already written directly to VRF in VST_MERGE!
           wb_scalar_q     <= raw_sca_q;
           wb_has_scalar_q <= raw_has_sca_q;
           wb_illegal_q    <= 1'b0;

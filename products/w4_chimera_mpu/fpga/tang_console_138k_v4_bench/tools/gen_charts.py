@@ -83,8 +83,8 @@ def chart1_coremark_dhrystone_4way() -> str:
     w, h = 1040, 480
     out = svg_header(
         w, h,
-        "Chart 1: Standard CoreMark 1.0 & Dhrystone 2.2 — Multi-ISA & W1.5-MCU v4.5",
-        f"Tang Console 138K GW5AST-138 @ {clk_mhz:.2f} MHz | AXI4 Hub + 32 KiB XIP$ + Hybrid 2+2 KiB L0/DTCM + 64 KiB L2 + 1 GiB DDR3",
+        "Chart 1: Standard CoreMark 1.0 & Dhrystone 2.2 — Multi-ISA & W1.5-MCU v4.6",
+        f"Tang Console 138K GW5AST-138 @ {clk_mhz:.2f} MHz | AXI4 Hub + 32 KiB XIP$ + Hybrid 2+2 KiB L0/DTCM + 64 KiB Zero-Inv L2 + 1 GiB DDR3",
     )
     eng_order = [
         ("native_w1_rv64imacb_o3", "W1 RV64IMACB (-O3)",   PALETTE["cyan"],      "W1-O3"),
@@ -273,8 +273,8 @@ def chart4_cache_hierarchy_stress() -> str:
     w, h = 960, 480
     out = svg_header(
         w, h,
-        "Chart 4: 4-Combo Memory Hierarchy Latency Sweep (512 B .. 1 MiB @ L2_LAT=5)",
-        "Exposing 2 KiB Canonical Tile-L0 knee, 64 KiB Write-Back L2 knee, and real 1 GiB H5TQ4G63EFR-RDC DDR3 floor",
+        "Chart 4: 4-Combo Memory Hierarchy Latency Sweep (512 B .. 1 MiB @ L2_LAT=5, v4.6 Zero-Inversion)",
+        "2 KiB Core-Internal Tile-L0 (1.25c) -> 64 KiB Zero-Inv L2+WBB+PF (12.12c) -> 1 GiB DDR3 Floor (14.22c, 0.00c >64K inversion!)",
     )
     tiers = [
         ("T0_L0OFF_L2OFF", "T0: L0=OFF L2=OFF (Raw DDR3)",       PALETTE["red"]),

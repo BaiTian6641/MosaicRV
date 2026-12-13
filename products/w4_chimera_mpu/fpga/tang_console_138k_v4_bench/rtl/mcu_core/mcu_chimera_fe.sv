@@ -266,9 +266,7 @@ module mcu_chimera_fe #(
     FE_RAT_FILL   = 5'd8,
     FE_TOS_RD     = 5'd9,
     FE_CF_RD      = 5'd10,
-    FE_GCSTK_RD   = 5'd12,
     FE_GCALL_RD   = 5'd13, // HW CFI / call-table trap emitter (reached from FE_STREAM_CALL_RD)
-    FE_UNWIND     = 5'd15,
     FE_VLOC_XFER  = 5'd17,
     FE_V128_SEQ   = 5'd18,
     FE_LEB64      = 5'd19,
@@ -316,11 +314,11 @@ module mcu_chimera_fe #(
   wire [4:0]   push_r_c     = {2'b10, (tos_ptr_q + 3'd1)};
   wire [4:0]   fill_r_c     = {2'b10, (tos_ptr_q - rat_cnt_q[2:0])};
 
-  // Internal 2-wide FE 0-uop retirement pulse accumulator (exact guest minstret!)
-  logic        g_retire_inc_q, g_retire_inc2_q;
-  assign g_retire_cnt_o = {1'b0, g_retire_inc_q} + {1'b0, g_retire_inc2_q};
+  // Internal FE 0-uop retirement pulse (exact guest minstret!)
+  logic        g_retire_inc_q;
+  assign g_retire_cnt_o = {1'b0, g_retire_inc_q};
 
-  // 4-Entry Strictly In-Order Sliding Descriptor FIFO (`gbuf0_q..gbuf3_q`, scalar regs -> 0 memwr muxes, 0 BSRAMs!)
+  // 2-Entry Strictly In-Order Sliding Descriptor FIFO (`gbuf0_q, gbuf1_q`) + Direct 3-Op Window (`mwin_c[0..2]`, 0 BSRAMs!)
   typedef struct packed {
     logic [31:0] ir;
     logic [3:0]  len;
@@ -332,12 +330,11 @@ module mcu_chimera_fe #(
     logic        cold;
   } gbuf_ent_t;
 
-  gbuf_ent_t   gbuf0_q, gbuf1_q, gbuf2_q;
-  logic [2:0]  gbuf_cnt_q;
+  gbuf_ent_t   gbuf0_q, gbuf1_q;
+  logic [1:0]  gbuf_cnt_q;
   logic [31:0] fetch_pc_q;
   logic        uoc_pend_q;
   logic [31:0] uoc_pend_pc_q;
-  logic        uoc_pend_cold_q;
   logic        uoc_miss_pend_q;
   logic [31:0] uoc_miss_pc_q;
   logic        cold_pipe_live_q;  // Keeps CORE_NPIPE active during normal cold UOC fill (ZERO FE_PIPE_DRAIN!)
@@ -345,9 +342,12 @@ module mcu_chimera_fe #(
   logic        br_loc_v_q, br_loc_way_q;
   logic [15:0] br_loc_pc_q;
   logic [9:0]  br_loc_idx_q;
-  // 16-Entry Distributed-RAM Structured Jump-Table Target Cache (0 BSRAMs, ~54 LUTs, 1-cyc br_table!)
-  (* ram_style = "distributed" *) logic [53:0] bt_mem [0:15];
-  logic [15:0] bt_v_q;
+  // Shared 64x32b Single-Port (`SP`) Aux BSRAM: [0..31] Jump-Table Target Cache, [32..47] Return Stack (1 BSRAM total!)
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] fe_aux_mem [0:63];
+  logic [31:0] fe_aux_rd_q;
+  logic [31:0] bt_v_q;
+  logic [4:0]  bt_ridx_q;
+  logic        bt_chk_q;
   logic        sbr_from_bt_q;
 
   // 2-Deep Shared-BPU Speculative Guest Branch Checkpoint FIFO (`spec_q[0..1]`, strictly in-order!)
@@ -361,7 +361,6 @@ module mcu_chimera_fe #(
     logic        is_if;
     logic        if_has_else;
     logic [7:0]  br_depth;
-    logic [8:0]  osp_after_pop;
     logic [31:0] br_taken_tgt;
     logic        br_fast_ok;
     logic [7:0]  br_new_gcsp;
@@ -377,14 +376,15 @@ module mcu_chimera_fe #(
   logic [1:0]  spec_cnt_q;
   logic        spec_br_gc_rd_pend_q;
   logic        spec_br_gc_rd_slot_q;
+  logic [8:0]  spec_gc_osp_q;
   logic        sbr_already_retired_q;
   logic        sbr_has_loc_q, sbr_uoc_way_q;
   logic [9:0]  sbr_uoc_idx_q;
-  logic        ras_force_cap_q, ras_cap_retired_q, ras_pop_cap_pend_q, ras_is_pop_cap_q, pp_ras_pc_q;
+  logic        ras_cap_retired_q, ras_pop_cap_pend_q, ras_is_pop_cap_q, pp_ras_pc_q;
 
-  wire spec_ent_t spec_head_c = spec_head_q ? spec1_q : spec0_q;
-  wire [7:0]      spec_gc_depth_c = spec_br_gc_rd_slot_q ? spec1_q.br_depth      : spec0_q.br_depth;
-  wire [8:0]      spec_gc_osp_c   = spec_br_gc_rd_slot_q ? spec1_q.osp_after_pop : spec0_q.osp_after_pop;
+  wire spec_ent_t spec_head_c     = spec_head_q ? spec1_q : spec0_q;
+  wire [7:0]      spec_gc_depth_c = spec_br_gc_rd_slot_q ? spec1_q.br_depth : spec0_q.br_depth;
+  wire [8:0]      spec_gc_osp_c   = spec_gc_osp_q;
   wire         spec_active_c = (spec_cnt_q != 2'd0);
   wire         spec_full_c   = (spec_cnt_q == 2'd2);
   wire         spec_can_br_c = !spec_full_c && !spec_br_gc_rd_pend_q &&
@@ -430,7 +430,9 @@ module mcu_chimera_fe #(
   logic [15:0] itbl_wdata_c, itbl_rd_q;
   logic [15:0] itbl_len_q;
 
-  logic [41:0] ret_stk_q [0:13];
+  // 16-Entry 32b Return Stack (stored in fe_aux_mem[32..47]) + 32b Top-of-Stack FF Cache (0-cyc read!)
+  logic [31:0] ret_top_q;
+  logic        ret_rd_pend_q;
   logic [5:0]  gsubop_tbl_q [0:15];
 
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [15:0] vsubop_mem [0:255];
@@ -440,7 +442,6 @@ module mcu_chimera_fe #(
   logic        vloc_xfer_is_set_q, vloc_xfer_phase_q;
   logic [4:0]  vloc_xfer_src_q, vloc_xfer_dst_q;
   logic [1:0]  v128_phase_q;
-  logic [31:0] v128_off_q;
 
   // Control-Flow / Call / Unwind / Block-Transfer State
   logic        cf_rd_is_if_q, cf_uoc_fill_q;
@@ -450,16 +451,13 @@ module mcu_chimera_fe #(
   logic        gc_br_is_else_q;
   logic        gcall_is_ind_q, gcall_phase_q;
   logic [7:0]  gcall_exp_type_q;
-  logic [31:0] gcall_tidx_q;
-  logic [23:0] gcall_ret_off_q;
+  logic [15:0] gcall_ret_off_q;
   logic [6:0]  gcall_fidx_q;
   logic [4:0]  cs_n_params_q;
   logic [5:0]  cs_n_locals_q, cs_idx_q;
   logic [1:0]  cs_phase_q; // 0=pop args, 1=zero locals
-  logic [31:0] cs_tgt_pc_q;
   logic [8:0]  unw_tgt_osp_q;
   logic        unw_keep_q;
-  logic [31:0] unw_tgt_pc_q;
 
   // Block-transfer & streamed pipe-capture state
   logic        pp_is_push_q, pp_is_ldmstm_q, pp_did_init_q, pp_did_pc_q;
@@ -467,7 +465,6 @@ module mcu_chimera_fe #(
   logic [3:0]  pp_extra_reg_q, pp_k_q, pp_cnt_q;
   logic [8:0]  pp_mask_q, pp_rem_mask_q;
   logic [1:0]  cap_mode_q;
-  logic        cold_replay_q;
 
   // Priority encoder for 9-bit block-transfer register mask (0 wasted cycles on 0-bits!)
   function automatic logic [3:0] first_set_bit9(input logic [8:0] m);
@@ -484,9 +481,8 @@ module mcu_chimera_fe #(
   endfunction
 
   // LEB64 multi-byte accumulator & Generic Guest Scalar FP32 Micro-Op State (`R01 == 0`)
-  logic [63:0] leb64_acc_q;
+  // (leb64_acc, sfp_a/b, v128_off, gcall_tidx share cur_const_q; cs_tgt_pc/unw_tgt_pc share cur_next_pc_q!)
   logic [2:0]  leb64_idx_q;
-  logic [31:0] sfp_a_q, sfp_b_q;
   logic        sfp_sent_q, sfp_mode_q;
 
   // Aux Wishbone Master (read-only CF / br_table / LEB64)
@@ -529,7 +525,7 @@ module mcu_chimera_fe #(
   wire [63:0] i08_eff_c       = be_i08_chk_v_i ? be_i08_eff_i
                               : vmem_chk2_v_i  ? vmem_chk2_eff_i : tos_val_q;
   wire [31:0] i08_stat_c      = be_i08_chk_v_i ? be_i08_stat_i
-                              : vmem_chk2_v_i  ? vmem_chk2_off_i : v128_off_q;
+                              : vmem_chk2_v_i  ? vmem_chk2_off_i : cur_const_q[31:0];
   wire [3:0]  i08_sz_c        = be_i08_chk_v_i ? be_i08_sz_i : 4'd8;
   logic       nano_linmem_oob_w;
   logic [63:0] nano_linmem_host_w;
@@ -702,7 +698,8 @@ module mcu_chimera_fe #(
   // =========================================================================
   wire        in_hit_c = uoc_pend_q && uoc_rd_hit_w;
   wire [1:0]  in_cnt_c = !in_hit_c ? 2'd0 : (uoc_rd_p2_valid_w ? 2'd2 : 2'd1);
-  wire [31:0] in_end_pc_c = uoc_pend_pc_q + {27'd0, ({1'b0, uoc_rd_len_w} + (uoc_rd_p2_valid_w ? {1'b0, uoc_rd_p2_len_w} : 5'd0))};
+  wire [31:0] uoc_pend_end0_c = uoc_pend_pc_q + {28'd0, uoc_rd_len_w};
+  wire [31:0] in_end_pc_c     = uoc_pend_pc_q + {27'd0, ({1'b0, uoc_rd_len_w} + (uoc_rd_p2_valid_w ? {1'b0, uoc_rd_p2_len_w} : 5'd0))};
 
   gbuf_ent_t in0_c, in1_c;
   always_comb begin : comb_in_ents
@@ -714,7 +711,7 @@ module mcu_chimera_fe #(
     in0_c.msz      = uoc_rd_msz_w;
     in0_c.is_mem   = uoc_rd_is_mem_w;
     in0_c.is_v128  = uoc_rd_is_v128_w;
-    in0_c.cold     = uoc_pend_cold_q;
+    in0_c.cold     = 1'b0;
 
     in1_c          = '0;
     in1_c.ir       = uoc_rd_p2_ir_w;
@@ -727,12 +724,12 @@ module mcu_chimera_fe #(
     in1_c.cold     = 1'b0;
   end
 
-  wire [2:0] mwin_cnt_c = gbuf_cnt_q + {1'b0, in_cnt_c};
+  wire [2:0] mwin_cnt_c = {1'b0, gbuf_cnt_q} + {1'b0, in_cnt_c};
   gbuf_ent_t mwin_c [0:2];
   always_comb begin : comb_mwin
-    mwin_c[0] = (gbuf_cnt_q >= 3'd1) ? gbuf0_q : in0_c;
-    mwin_c[1] = (gbuf_cnt_q >= 3'd2) ? gbuf1_q : (gbuf_cnt_q == 3'd1) ? in0_c : in1_c;
-    mwin_c[2] = (gbuf_cnt_q >= 3'd3) ? gbuf2_q : (gbuf_cnt_q == 3'd2) ? in0_c : in1_c;
+    mwin_c[0] = (gbuf_cnt_q != 2'd0) ? gbuf0_q : in0_c;
+    mwin_c[1] = (gbuf_cnt_q == 2'd2) ? gbuf1_q : (gbuf_cnt_q == 2'd1) ? in0_c : in1_c;
+    mwin_c[2] = in1_c; // uoc_rd_en_c only fires when gbuf_cnt<=1, so 3rd op is ALWAYS in1_c (0 mux LUTs!)
   end
   // Sequential in-order PC reconstruction from g_pc_q + 4-bit lens (0 PC bits in gbuf0..3!)
   wire [4:0]  mwin_len01_c  = {1'b0, mwin_c[0].len} + {1'b0, mwin_c[1].len};
@@ -742,54 +739,29 @@ module mcu_chimera_fe #(
   assign mwin_end_pc_c[1] = g_pc_q + {27'd0, mwin_len01_c};
   assign mwin_end_pc_c[2] = g_pc_q + {26'd0, mwin_len012_c};
 
-  // 0-Cycle Slot-0 Marker Elision (`drop`/`block`/`loop`/`end` at mwin[0] elided in parallel with mwin[1]!)
-  wire        m0_c0_c      = (mwin_c[0].ir[6:0] == OP_CUSTOM0);
-  wire [2:0]  m0_f3_c      = mwin_c[0].ir[14:12];
-  wire [4:0]  m0_sub_c     = mwin_c[0].ir[19:15];
-  wire        m0_is_drop_c = m0_c0_c && (m0_f3_c == 3'd0) && (m0_sub_c == 5'd4) && (rat_cnt_q >= 4'd1);
-  wire        m0_is_blk_c  = m0_c0_c && (m0_f3_c == 3'd5) && (m0_sub_c == 5'd0) && (gcsp_q < 8'd128);
-  wire        m0_is_loop_c = m0_c0_c && (m0_f3_c == 3'd5) && (m0_sub_c == 5'd1) && (gcsp_q < 8'd128);
-  wire        m0_is_end_c  = m0_c0_c && (m0_f3_c == 3'd5) && (m0_sub_c == 5'd4) && (gcsp_q > frame_gcsp_base_q);
-  wire        m0_is_mrk_c  = m0_is_drop_c || m0_is_blk_c || m0_is_loop_c || m0_is_end_c;
-  wire        m0_is_gc_c   = m0_is_blk_c || m0_is_loop_c || m0_is_end_c;
-  wire [23:0] m0_coff_c    = g_pc_q[23:0] - chim_code_base_i[23:0];
-
-  wire        m1_c0_c      = (mwin_c[1].ir[6:0] == OP_CUSTOM0);
-  wire [2:0]  m1_f3_c      = mwin_c[1].ir[14:12];
-  wire [4:0]  m1_sub_c     = mwin_c[1].ir[19:15];
-  wire        m1_loc_vec_c = m1_c0_c && (m1_f3_c == 3'd2) && (m1_sub_c < 5'd4) && chim_vloc_mask_i[mwin_c[1].ir[24:20]];
-  wire        m1_elide_ok_c= m1_c0_c && (m1_f3_c <= 3'd3) && !m1_loc_vec_c &&
-                             !((m1_f3_c == 3'd0) && ((m1_sub_c == 5'd4) || (m1_sub_c == 5'd8)));
-
-  wire        elide0_c     = (fe_st_q == FE_STREAM) && (step_q == 4'd0) && nano_active_valid_o &&
-                             !spec_active_c && !g_ex_redir_i && !irq_take_i && !wdt_exp_i &&
-                             (mwin_cnt_c >= 3'd2) && m0_is_mrk_c && m1_elide_ok_c;
-
-  // Effective 3-Op Sliding Inspection Window (`op0, op1, op2`) + Effective Stack-RAT / GCSP after Slot-0 Elision!
-  wire        op0_v_c      = (mwin_cnt_c >= 3'd1);
-  wire        op1_v_c      = elide0_c ? (mwin_cnt_c >= 3'd3) : (mwin_cnt_c >= 3'd2);
-  wire        op2_v_c      = !elide0_c && (mwin_cnt_c >= 3'd3);
+  // Direct 3-Op Sliding Inspection Window (`op0, op1, op2` — zero front-end elision muxes!)
+  wire        op0_v_c       = (mwin_cnt_c >= 3'd1);
+  wire        op1_v_c       = (mwin_cnt_c >= 3'd2);
+  wire        op2_v_c       = (mwin_cnt_c >= 3'd3);
   gbuf_ent_t  op0_c, op1_c, op2_c;
-  assign op0_c             = elide0_c ? mwin_c[1] : mwin_c[0];
-  assign op1_c             = elide0_c ? mwin_c[2] : mwin_c[1];
-  assign op2_c             = mwin_c[2];
-  wire [31:0] op0_pc_c     = elide0_c ? mwin_end_pc_c[0] : g_pc_q;
-  wire [31:0] op1_pc_c     = elide0_c ? mwin_end_pc_c[1] : mwin_end_pc_c[0];
+  assign op0_c              = mwin_c[0];
+  assign op1_c              = mwin_c[1];
+  assign op2_c              = mwin_c[2];
+  wire [31:0] op0_pc_c      = g_pc_q;
+  wire [31:0] op1_pc_c      = mwin_end_pc_c[0];
 
-  wire [63:0] op0_aux64_c  = {{32{op0_c.sext64}}, op0_c.aux32};
-  wire [63:0] op1_aux64_c  = {{32{op1_c.sext64}}, op1_c.aux32};
-  wire [63:0] op2_aux64_c  = {{32{op2_c.sext64}}, op2_c.aux32};
+  wire [63:0] op0_aux64_c   = {{32{op0_c.sext64}}, op0_c.aux32};
+  wire [63:0] op1_aux64_c   = {{32{op1_c.sext64}}, op1_c.aux32};
+  wire [63:0] op2_aux64_c   = {{32{op2_c.sext64}}, op2_c.aux32};
 
-  wire [2:0]  eff_tos_ptr_c = (elide0_c && m0_is_drop_c) ? (tos_ptr_q - 3'd1) : tos_ptr_q;
-  wire [3:0]  eff_rat_cnt_c = (elide0_c && m0_is_drop_c) ? (rat_cnt_q - 4'd1) : rat_cnt_q;
-  wire [8:0]  eff_osp_tot_c = osp_mem_q + {5'd0, eff_rat_cnt_c};
-  wire [7:0]  eff_gcsp_c    = (elide0_c && (m0_is_blk_c || m0_is_loop_c)) ? (gcsp_q + 8'd1)
-                            : (elide0_c && m0_is_end_c)                   ? (gcsp_q - 8'd1)
-                                                                          : gcsp_q;
-  wire [4:0]  eff_tos_r_c   = {2'b10, eff_tos_ptr_c};
-  wire [4:0]  eff_nos_r_c   = {2'b10, (eff_tos_ptr_c - 3'd1)};
-  wire [4:0]  eff_ths_r_c   = {2'b10, (eff_tos_ptr_c - 3'd2)};
-  wire [4:0]  eff_push_r_c  = {2'b10, (eff_tos_ptr_c + 3'd1)};
+  wire [2:0]  eff_tos_ptr_c = tos_ptr_q;
+  wire [3:0]  eff_rat_cnt_c = rat_cnt_q;
+  wire [8:0]  eff_osp_tot_c = osp_total_c;
+  wire [7:0]  eff_gcsp_c    = gcsp_q;
+  wire [4:0]  eff_tos_r_c   = tos_r_c;
+  wire [4:0]  eff_nos_r_c   = nos_r_c;
+  wire [4:0]  eff_ths_r_c   = {2'b10, (tos_ptr_q - 3'd2)};
+  wire [4:0]  eff_push_r_c  = push_r_c;
 
   // =========================================================================
   // 3. Shared LEB128 Decoder, Live Pipelined Stream Signals & Microcode Sequencer
@@ -824,7 +796,7 @@ module mcu_chimera_fe #(
   // Stream vs Slow descriptor mux into shared u_ucode_seq (ZERO duplicate sequencer!)
   wire        stream_step0_c   = (fe_st_q == FE_STREAM) && (step_q == 4'd0);
   wire [31:0] eff_pc_c         = stream_step0_c ? op0_pc_c : cur_pc_q;
-  wire [31:0] s_next_pc_c      = elide0_c ? mwin_end_pc_c[1] : mwin_end_pc_c[0];
+  wire [31:0] s_next_pc_c      = mwin_end_pc_c[0];
   /* verilator lint_off UNUSEDSIGNAL */
   wire [31:0] eff_next_pc_c    = stream_step0_c ? s_next_pc_c : cur_next_pc_q;
   /* verilator lint_on UNUSEDSIGNAL */
@@ -882,11 +854,18 @@ module mcu_chimera_fe #(
   end
   wire [31:0] greg_br_tgt_c = eff_pc_c + greg_br_disp_c;
 
-  // Return-stack top unpack
-  wire [41:0] ret_top_c  = ret_stk_q[call_sp_q - 4'd1];
-  wire [8:0]  ret_osp_c  = {1'b0, ret_top_c[39:32]};
-  wire        ret_ar_c   = (ret_top_c[41:40] != 2'd0);
-  wire [31:0] ret_rpc_c  = chim_code_base_i[31:0] + {8'd0, ret_top_c[23:0]};
+  // Return-stack top unpack (0-cycle bypass over synchronous BSRAM!) + shared sub-op table read
+  wire        ret_stk_we_c = !rst_i && !guest_enter_i && guest_active_i && !fe_pipe_abort_i &&
+                             (fe_st_q == FE_STREAM_CALL_RD) && !(gcall_is_ind_q && !gcall_phase_q) &&
+                             ftbl_rd_q[45] && (call_sp_q < 4'd13) && (osp_total_c >= {4'd0, ftbl_rd_q[28:24]});
+  wire [31:0] ret_stk_wd_c = {(ftbl_rd_q[36:35] != 2'd0), (osp_total_c[7:0] - {3'd0, ftbl_rd_q[28:24]}),
+                              frame_gcsp_base_q[6:0], gcall_ret_off_q[15:0]};
+  wire [31:0] ret_top_c    = ret_rd_pend_q ? fe_aux_rd_q : ret_top_q;
+  wire [5:0]  eff_subent_c = gsubop_tbl_q[eff_greg_w_c[9:6]];
+  wire [5:0]  g1_subent_c  = gsubop_tbl_q[op1_c.aux32[9:6]];
+  wire [8:0]  ret_osp_c  = {1'b0, ret_top_c[30:23]};
+  wire        ret_ar_c   = ret_top_c[31];
+  wire [31:0] ret_rpc_c  = chim_code_base_i[31:0] + {16'd0, ret_top_c[15:0]};
 
   // Pure Microcode Sequencer Instance (ZERO execution units!)
   logic        seq_uop_v_w, seq_p1_v_w, seq_is_last_w, seq_cap_sh_w, seq_cap_grow_w, seq_cap_pc_w, seq_need_push_w;
@@ -900,7 +879,7 @@ module mcu_chimera_fe #(
   mcu_chimera_ucode_seq u_ucode_seq (
       .cur_ir_i       (eff_ir_c),
       .greg_word_i    (eff_greg_w_c),
-      .gsubop_entry_i (gsubop_tbl_q[eff_greg_w_c[9:6]]),
+      .gsubop_entry_i (eff_subent_c),
       .const_val_i    (eff_const_c),
       .pcrel_off_i    (greg_pcrel_c),
       .cur_lr_val_i   (cur_lr_val_c),
@@ -950,25 +929,21 @@ module mcu_chimera_fe #(
   wire s_is_br_if_fill_c= s_c0_v_c && (s_f3_c == 3'd5) && (s_sub_c == 5'd6) && (eff_rat_cnt_c == 4'd0) && (osp_mem_q != 9'd0);
   wire s_is_br_tbl_c    = s_c0_v_c && (s_f3_c == 3'd5) && (s_sub_c == 5'd7) && ((eff_rat_cnt_c != 4'd0) || (osp_mem_q == 9'd0));
   wire s_is_br_tbl_fill_c= s_c0_v_c && (s_f3_c == 3'd5) && (s_sub_c == 5'd7) && (eff_rat_cnt_c == 4'd0) && (osp_mem_q != 9'd0);
-  // 16-Entry Distributed-RAM Structured Jump-Table Target Cache Lookup (1-cyc zero-bubble jump!)
-  wire [3:0]  bt_ridx_c    = s_coff_c[3:0] ^ live_tos32_c[3:0];
-  wire [53:0] bt_rd_c      = bt_mem[bt_ridx_c];
-  wire [7:0]  bt_gdrop_c   = bt_rd_c[31:24];
-  // Shared single 32b code-base target adder for Slot-0 `br`/`else`/`br_table`/`if` (replaces 5x 32b adders!)
+  // 32-Entry Single-SP Structured Jump-Table Target Cache Lookup (shared in fe_aux_mem[0..31], 100% bijective!)
+  wire [4:0]  bt_ridx_c    = s_coff_c[4:0] ^ live_tos32_c[4:0];
+  wire [7:0]  bt_gdrop_c   = {5'd0, fe_aux_rd_q[17:15]};
+  wire [31:0] bt_tgt_pc_c  = chim_code_base_i[31:0] + {17'd0, fe_aux_rd_q[14:0]};
+  wire        bt_hit_ok_c  = (cur_coff_c[23:14] == 10'd0) && (cur_const_q[31:5] == 27'd0) &&
+                             bt_v_q[bt_ridx_q] && (fe_aux_rd_q[31:23] == cur_coff_c[13:5]) &&
+                             (fe_aux_rd_q[22:18] == cur_const_q[4:0]) &&
+                             (gcsp_q >= (frame_gcsp_base_q + bt_gdrop_c));
+  // Shared single 32b code-base target adder for Slot-0 `br`/`else`/`if`
   wire [15:0] s_if_off16_c = (op0_c.aux32[31:16] != 16'd0) ? op0_c.aux32[31:16] : op0_c.aux32[15:0];
-  wire [23:0] s_cb_off24_c = s_is_br_tbl_c ? bt_rd_c[23:0]
-                           : s_is_if_c     ? {8'd0, s_if_off16_c}
-                                           : op0_c.aux32[23:0];
+  wire [23:0] s_cb_off24_c = s_is_if_c ? {8'd0, s_if_off16_c} : op0_c.aux32[23:0];
   wire [31:0] s_cb_tgt_c   = chim_code_base_i[31:0] + {8'd0, s_cb_off24_c};
   wire [31:0] s_br_cached_tgt_c = s_cb_tgt_c;
-  wire [31:0] bt_tgt_pc_c       = s_cb_tgt_c;
-  wire        bt_hit_ok_c  = s_is_br_tbl_c && !tos_wait_c && (rat_cnt_q != 4'd0) &&
-                             (s_coff_c[23:16] == 8'd0) && (live_tos32_c[31:6] == 26'd0) &&
-                             bt_v_q[bt_ridx_c] && (bt_rd_c[53:38] == s_coff_c[15:0]) &&
-                             (bt_rd_c[37:32] == live_tos32_c[5:0]) &&
-                             (gcsp_q >= (frame_gcsp_base_q + bt_gdrop_c));
   // Compact UOC patch location match (same-cycle in0_c bypass OR 1-entry br_loc_*_q!)
-  wire        in0_is_br_loc_c = in_hit_c && !uoc_pend_cold_q && (in0_c.ir[6:0] == OP_CUSTOM0) &&
+  wire        in0_is_br_loc_c = in_hit_c && (in0_c.ir[6:0] == OP_CUSTOM0) &&
                                 (in0_c.ir[14:12] == 3'd5) &&
                                 ((in0_c.ir[19:15] == 5'd3) || (in0_c.ir[19:15] == 5'd5)) && !in0_c.aux32[31];
   wire        sbr_loc_now_c   = in0_is_br_loc_c && (op0_pc_c[15:0] == uoc_pend_pc_q[15:0]);
@@ -984,7 +959,7 @@ module mcu_chimera_fe #(
                           (eff_ir_c[19:15] == 5'd2) && (eff_ir_c[21:20] == 2'd2);
   wire s_is_greg_bx_lr_c= s_c0_v_c && (s_f3_c == 3'd6) && (s_sub_c == 5'd2) &&
                           (op0_c.ir[21:20] == 2'd3) && (op0_c.aux32[6:3] == 4'd14);
-  wire s_is_ras_bx_c    = s_is_greg_bx_lr_c && bpu_g_ras_valid_i && spec_can_br_c && !ras_force_cap_q && !elide0_c;
+  wire s_is_ras_bx_c    = s_is_greg_bx_lr_c && bpu_g_ras_valid_i && spec_can_br_c;
   wire [31:0] ras_exp_lr32_c = (bpu_g_ras_top_i - chim_linmem_base_i[31:0]) | 32'd1;
   wire s_is_pp_c        = s_c0_v_c && (s_f3_c == 3'd6) && (s_sub_c == 5'd3);
 
@@ -1056,7 +1031,7 @@ module mcu_chimera_fe #(
   wire        p2_loc_vec_c    = p2_c0_v_c && (p2_f3_c == 3'd2) && (p2_sub_c < 5'd4) &&
                                 chim_vloc_mask_i[op1_c.ir[24:20]];
   wire [31:0] p2_pc_c         = op1_pc_c;
-  wire [31:0] p2_next_pc_c    = elide0_c ? mwin_end_pc_c[2] : mwin_end_pc_c[1];
+  wire [31:0] p2_next_pc_c    = mwin_end_pc_c[1];
   wire [31:0] p2_greg_w_c     = op1_c.aux32;
   wire [9:0]  p2_bcc_d10_c    = {p2_greg_w_c[7], p2_greg_w_c[7:0], 1'b0} + 10'd4;
   wire [12:0] p2_b_d13_c      = {p2_greg_w_c[10], p2_greg_w_c[10:0], 1'b0} + 13'd4;
@@ -1065,8 +1040,6 @@ module mcu_chimera_fe #(
   wire [31:0] p2_rel_tgt_c    = p2_pc_c + p2_rel_disp_c;
   wire [31:0] p2_bcc_tgt_c    = p2_rel_tgt_c;
   wire [31:0] p2_b_tgt_c      = p2_rel_tgt_c;
-  wire [31:0] p2_pcrel_c      = (({p2_pc_c[31:2], 2'b00} + 32'd4) - chim_linmem_base_i[31:0])
-                              + {22'd0, p2_greg_w_c[7:0], 2'b00};
   wire        p2_is_br_c      = p2_c0_v_c && (p2_f3_c == 3'd5) && (p2_sub_c == 5'd5);
   wire        p2_is_else_c    = p2_c0_v_c && (p2_f3_c == 3'd5) && (p2_sub_c == 5'd3);
   wire        p2_br_cached_c  = (p2_is_br_c || p2_is_else_c) && op1_c.aux32[31];
@@ -1076,12 +1049,16 @@ module mcu_chimera_fe #(
   wire [31:0] p2_if_tgt_c     = p2_cb_tgt_c;
   wire [31:0] p2_br_tgt_c     = p2_cb_tgt_c;
   wire [7:0]  p2_br_gdrop_c   = p2_is_else_c ? 8'd1 : (op1_c.aux32[30] ? op1_c.ir[27:20] : (op1_c.ir[27:20] + 8'd1));
+  wire        p2_is_drop_c    = p2_c0_v_c && (p2_f3_c == 3'd0) && (p2_sub_c == 5'd4);
+  wire        p2_is_blk_c     = p2_c0_v_c && (p2_f3_c == 3'd5) && (p2_sub_c == 5'd0) && (gcsp_q < 8'd128);
+  wire        p2_is_loop_c    = p2_c0_v_c && (p2_f3_c == 3'd5) && (p2_sub_c == 5'd1) && (gcsp_q < 8'd128);
+  wire        p2_is_end_c     = p2_c0_v_c && (p2_f3_c == 3'd5) && (p2_sub_c == 5'd4) && (gcsp_q > frame_gcsp_base_q);
+  wire [23:0] p2_coff_c       = p2_pc_c[23:0] - chim_code_base_i[23:0];
 
   // Slot-2 (`op2_c`) Lean Unpack for Unified 3-Guest-Op Peak Issue
   wire        p3_c0_v_c       = (op2_c.ir[6:0] == OP_CUSTOM0);
   wire [2:0]  p3_f3_c         = op2_c.ir[14:12];
   wire [4:0]  p3_sub_c        = op2_c.ir[19:15];
-  wire [6:0]  p3_f7_c         = op2_c.ir[31:25];
   wire        p3_loc_vec_c    = p3_c0_v_c && (p3_f3_c == 3'd2) && (p3_sub_c < 5'd4) &&
                                 chim_vloc_mask_i[op2_c.ir[24:20]];
   wire [31:0] p3_next_pc_c    = mwin_end_pc_c[2];
@@ -1100,10 +1077,7 @@ module mcu_chimera_fe #(
   wire        s1_gget_c       = p2_c0_v_c && (p2_f3_c == 3'd2) && (p2_sub_c[2:0] == 3'd4);
   wire        s1_const_c      = p2_c0_v_c && (p2_f3_c == 3'd1);
   wire        s1_msz_c        = p2_c0_v_c && (p2_f3_c == 3'd2) && (p2_sub_c[2:0] == 3'd6);
-  wire        s1_reg_push_c   = s1_lget_c || s1_gget_c;
-  wire        s1_push_any_c   = s1_reg_push_c || s1_const_c || s1_msz_c;
-  wire [3:0]  s1_src_bank_c   = s1_lget_c ? frame_bank_c : BANK_WORK;
-  wire [4:0]  s1_src_reg_c    = s1_lget_c ? op1_c.ir[24:20] : (5'd1 + {2'd0, op1_c.aux32[2:0]});
+  wire        s1_push_any_c   = s1_lget_c || s1_gget_c || s1_const_c || s1_msz_c;
 
   wire        s2_lget_c       = p3_c0_v_c && (p3_f3_c == 3'd2) && (p3_sub_c[2:0] == 3'd0) && !p3_loc_vec_c;
   wire        s2_gget_c       = p3_c0_v_c && (p3_f3_c == 3'd2) && (p3_sub_c[2:0] == 3'd4);
@@ -1114,10 +1088,10 @@ module mcu_chimera_fe #(
   wire        s2_gset_c       = p3_c0_v_c && (p3_f3_c == 3'd2) && (p3_sub_c[2:0] == 3'd5);
   wire        s2_set_any_c    = s2_lset_c || s2_gset_c;
 
-  // Slot-0 & Slot-1 Register-Bank Unpack for F2 & T2
+  // Slot-0 & Slot-1 Register-Bank Unpack for F2 & T2 (g0 reuses eff_subent_c!)
   wire [2:0]  g0_fmt_c        = op0_c.ir[27:25];
   wire        g0_usesub_c     = op0_c.ir[29];
-  wire [5:0]  g0_subent_c     = gsubop_tbl_q[op0_c.aux32[9:6]];
+  wire [5:0]  g0_subent_c     = eff_subent_c;
   wire        g0_setfl_c      = g0_usesub_c ? g0_subent_c[4] : op0_c.ir[20];
   wire        g0_wrrd_c       = g0_usesub_c ? g0_subent_c[5] : op0_c.ir[28];
   wire [3:0]  g0_fn_c         = g0_usesub_c ? g0_subent_c[3:0]
@@ -1127,7 +1101,6 @@ module mcu_chimera_fe #(
 
   wire [2:0]  g1_fmt_c        = op1_c.ir[27:25];
   wire        g1_usesub_c     = op1_c.ir[29];
-  wire [5:0]  g1_subent_c     = gsubop_tbl_q[p2_greg_w_c[9:6]];
   wire        g1_setfl_c      = g1_usesub_c ? g1_subent_c[4] : op1_c.ir[20];
   wire        g1_wrrd_c       = g1_usesub_c ? g1_subent_c[5] : op1_c.ir[28];
   wire [3:0]  g1_fn_c         = g1_usesub_c ? g1_subent_c[3:0]
@@ -1150,7 +1123,9 @@ module mcu_chimera_fe #(
   logic        iss_is_f1_if_c;
   logic        iss_spec_pred_tkn_c;
   logic [3:0]  iss_f1_pop_c;
-  logic [7:0]  iss_gc_drop_c;   // >0 for cached br/else (gdrop)
+  logic [7:0]  iss_gc_drop_c;   // >0 for cached br/else (gdrop) or W-MRK end (1)
+  logic        iss_gc_push_c;   // 1 for W-MRK block/loop push
+  logic        iss_gc_is_loop_c;// 1 for W-MRK loop vs 0 for block
 
   always_comb begin : comb_pair_dec
     logic [3:0]  s1_p1_r1_bank_v;
@@ -1160,16 +1135,11 @@ module mcu_chimera_fe #(
     logic        f1_en_v, f2_en_v;
     logic [3:0]  f1_nops_v;
     logic        f1_pred_tkn_v, f2_pred_tkn_v;
-    logic [3:0]  cmp_code_v;
     logic [2:0]  cmp_f3_v;
     logic        cmp_swap_v;
-    logic        use_3a_alu_v, use_3a_cmp_v;
-    logic [5:0]  alu_r_op_v;
-    logic [4:0]  alu_r_rd_v, alu_r_rs1_v, alu_r_rs2_v;
     logic [31:0] alu_r_insn_v;
     logic        pair_prod_tos_v;
     logic        s0_prod_set_v, s0_prod_tee_v, s0_w4_ok_v, w4_raw_v;
-    logic        s0_set2_ok_v, s1_set_v, wset2_waw_v;
     logic [2:0]  w4_p1_slot_v;
     logic        w4_rat_ok_v;
     logic [32:0] w1f_caddr33_v;
@@ -1179,23 +1149,17 @@ module mcu_chimera_fe #(
     logic        g1_uimm_v;
     logic [31:0] g1_imm32_v;
     logic        p0_wr_g_v, p1_rd_ra_v, p1_rd_rb_v, t2_p0_ok_v, t2_p1_ok_v, t2_haz_v;
-    logic        t2_s0_p1_ok_v, t2_p2_mem_ok_v, t2_swap_haz_v, t2_uncond_b_ok_v;
-    logic [1:0]  m1_sz2_v;
-    logic [2:0]  m1_f3_v;
-    logic [31:0] m1_imm32_v;
-    logic [4:0]  m1_rd_v, m1_ra_v, m1_breg_v;
-    logic [3:0]  m1_bbank_v;
-    logic        m1_uses_ra_v;
+    logic        t2_uncond_b_ok_v;
     logic        w0uop_base_ok_v;
-    logic signed [4:0] rat_after_s0_v, rat_after_pair_v;
+    logic signed [4:0] rat_after_pair_v;
     logic [31:0] t2_p1_insn_v;
     fe_p1_sb_t   t2_p1_sb_v;
-    logic [2:0]  pair_imm_sel_v; // 0=seq_uop_sb_w, 1=op0_aux64, 2=op1_aux32, 3=w1f_caddr33, 4=m1_imm32, 5={op0,op1}, 6=op1_aux64
-    logic [2:0]  p1_sel_v;       // 0=none, 1=seq_p1, 2=seq_p0(W2-tee/T2-Swap), 3=T2, 4=s1_push, 5=s2_push, 6=s1_set, 7=s2_set
+    logic [2:0]  pair_imm_sel_v; // 0=seq_uop_sb_w, 1=op0_aux64, 2=op1_aux32, 3=w1f_caddr33, 5={op0,op1}
+    logic [2:0]  p1_sel_v;       // 0=none, 1=seq_p1, 2=seq_p0(W2-tee), 3=T2, 4=s1_push, 5=s2_push
     logic [2:0]  p1_slot_v;
     logic [4:0]  p3_set_reg_v, p3_p1_r1_reg_v;
     logic [3:0]  p3_set_bank_v, p3_p1_r1_bank_v;
-    logic        p3_push_raw_v, p3_set_waw_v;
+    logic        p3_push_raw_v;
 
     iss_valid_c         = 1'b0;
     iss_cnt_c           = 2'd2;
@@ -1220,6 +1184,8 @@ module mcu_chimera_fe #(
     iss_spec_pred_tkn_c = 1'b0;
     iss_f1_pop_c        = 4'd0;
     iss_gc_drop_c       = 8'd0;
+    iss_gc_push_c       = 1'b0;
+    iss_gc_is_loop_c    = 1'b0;
 
     s1_p1_r1_bank_v = s1_lget_c ? frame_bank_c : BANK_WORK;
     s1_p1_r1_reg_v  = s1_lget_c ? op1_c.ir[24:20]
@@ -1231,35 +1197,23 @@ module mcu_chimera_fe #(
 
     // Defaults for local temporaries
     f1_nops_v    = (op0_c.ir[28:25] == 4'd0) ? 4'd1 : 4'd2;
-    f1_en_v      = spec_can_br_c && !elide0_c && s_c0_v_c && (s_f3_c == 3'd0) && (s_sub_c == 5'd2) &&
+    f1_en_v      = spec_can_br_c && s_c0_v_c && (s_f3_c == 3'd0) && (s_sub_c == 5'd2) &&
                    p2_c0_v_c && (p2_f3_c == 3'd5) &&
                    ((p2_sub_c == 5'd6) || ((p2_sub_c == 5'd2) && (eff_gcsp_c < 8'd128))) &&
                    (eff_rat_cnt_c >= f1_nops_v);
     f1_pred_tkn_v= bpu_pred_i.btb_hit ? bpu_pred_i.taken : 1'b0;
 
-    f2_en_v      = spec_can_br_c && !elide0_c && s_c0_v_c && (s_f3_c == 3'd6) && (s_sub_c == 5'd0) &&
+    f2_en_v      = spec_can_br_c && s_c0_v_c && (s_f3_c == 3'd6) && (s_sub_c == 5'd0) &&
                    g0_setfl_c && seq_uop_v_w && seq_is_last_w && !seq_cap_pc_w && !seq_cap_sh_w &&
                    (g0_fn_c != 4'd9) && (g0_fn_c != 4'd13) && (g0_fn_c != 4'd14) &&
                    p2_c0_v_c && (p2_f3_c == 3'd6) && (p2_sub_c == 5'd2) && (op1_c.ir[21:20] == 2'd0);
     f2_pred_tkn_v= bpu_pred_i.btb_hit ? bpu_pred_i.taken : p2_bcc_disp_c[31];
 
-    // 3A-ALU & 3A-CMP qualification (shares SINGLE fe_enc_alu_r, SINGLE cmp_f3_v & SINGLE imm_val mux!)
-    use_3a_alu_v = op2_v_c && s0_reg_push_c && (s1_reg_push_c || s1_const_c) && p3_c0_v_c && !p3_loc_vec_c &&
-                   (p3_f3_c == 3'd0) && (p3_sub_c == 5'd0) && (eff_rat_cnt_c <= 4'd7);
-    use_3a_cmp_v = op2_v_c && s0_reg_push_c && (s1_reg_push_c || s1_const_c) && p3_c0_v_c && !p3_loc_vec_c &&
-                   (p3_f3_c == 3'd0) && (p3_sub_c == 5'd2) && (p3_f7_c[3:0] != 4'd0) && (eff_rat_cnt_c <= 4'd7);
+    alu_r_insn_v = fe_enc_alu_r(p2_f7_c[5:0], eff_tos_r_c, eff_tos_r_c, s0_const_c ? REG_ZERO : s0_src_reg_c);
 
-    alu_r_op_v   = use_3a_alu_v ? p3_f7_c[5:0] : p2_f7_c[5:0];
-    alu_r_rd_v   = use_3a_alu_v ? eff_push_r_c : eff_tos_r_c;
-    alu_r_rs1_v  = use_3a_alu_v ? s0_src_reg_c : eff_tos_r_c;
-    alu_r_rs2_v  = use_3a_alu_v ? (s1_const_c ? REG_ZERO : s1_src_reg_c)
-                                : (s0_const_c ? REG_ZERO : s0_src_reg_c);
-    alu_r_insn_v = fe_enc_alu_r(alu_r_op_v, alu_r_rd_v, alu_r_rs1_v, alu_r_rs2_v);
-
-    cmp_code_v   = use_3a_cmp_v ? p3_f7_c[3:0] : p2_f7_c[3:0];
     cmp_f3_v     = 3'b000;
     cmp_swap_v   = 1'b0;
-    case (cmp_code_v)
+    case (p2_f7_c[3:0])
       4'd1:    begin cmp_f3_v = 3'b000; cmp_swap_v = 1'b0; end
       4'd2:    begin cmp_f3_v = 3'b001; cmp_swap_v = 1'b0; end
       4'd3:    begin cmp_f3_v = 3'b100; cmp_swap_v = 1'b0; end
@@ -1279,7 +1233,7 @@ module mcu_chimera_fe #(
                       s0_msz_c
                     );
     s0_prod_tee_v = s_c0_v_c && !s_loc_vec_c && seq_uop_v_w && seq_is_last_w && !seq_p1_v_w && s_rat_ok_c && (
-                      ((s_f3_c == 3'd0) && ((s_sub_c == 5'd0) || (s_sub_c == 5'd5) || (s_sub_c == 5'd6) || (s_sub_c == 5'd7))) ||
+                      ((s_f3_c == 3'd0) && ((s_sub_c == 5'd0) || (s_sub_c == 5'd5) || (s_sub_c == 5'd6))) ||
                       s0_push_any_c
                     );
     s0_w4_ok_v    = s_c0_v_c && !s_loc_vec_c && seq_uop_v_w && seq_is_last_w && !seq_p1_v_w && (
@@ -1295,20 +1249,11 @@ module mcu_chimera_fe #(
     w4_p1_slot_v  = eff_tos_ptr_c + seq_stack_delta_w[2:0] + 3'd1;
     w4_rat_ok_v   = (eff_rat_cnt_c >= {2'b00, seq_need_ops_w}) &&
                     ((seq_stack_delta_w != 3'sd0) || (eff_rat_cnt_c <= 4'd7));
-    s0_set2_ok_v  = s_c0_v_c && !s_loc_vec_c && seq_uop_v_w && seq_is_last_w && !seq_p1_v_w &&
-                    (eff_rat_cnt_c >= {2'b00, seq_need_ops_w}) && (
-                      ((s_f3_c == 3'd2) && ((s_sub_c[2:0] == 3'd1) || (s_sub_c[2:0] == 3'd5))) ||
-                      ((s_f3_c == 3'd3) && op0_c.ir[15])
-                    );
-    s1_set_v      = p2_c0_v_c && !p2_loc_vec_c && (p2_f3_c == 3'd2) && ((p2_sub_c[2:0] == 3'd1) || (p2_sub_c[2:0] == 3'd5));
-    wset2_waw_v   = (s_f3_c == 3'd2) && (s_sub_c[2:0] == p2_sub_c[2:0]) &&
-                    ((s_sub_c[2:0] == 3'd1) ? (op0_c.ir[24:20] == op1_c.ir[24:20]) : (op0_c.aux32[2:0] == op1_c.aux32[2:0]));
     w1f_caddr33_v = {1'b0, op0_c.aux32} + {1'b0, op1_c.aux32};
     w1f_const_ok_v= s0_const_c && !op0_c.ir[25] && !op0_c.ir[26] && !w1f_caddr33_v[32];
     w1g_const_ok_v= s0_const_c &&
                     (((op0_c.aux32 == 32'd0) && !op0_c.sext64) ||
                      (!op0_c.ir[25] && !op0_c.ir[26] && (op1_c.ir[18:17] != 2'b11)));
-    rat_after_s0_v= $signed({1'b0, eff_rat_cnt_c}) + $signed({{2{seq_stack_delta_w[2]}}, seq_stack_delta_w});
     w0uop_base_ok_v = !spec_active_c && (s_f3_c != 3'd6) && s_uop_stream_ok_c && seq_is_last_w &&
                       !seq_cap_pc_w && !seq_cap_sh_w && !seq_p1_v_w && p2_c0_v_c && !p2_loc_vec_c;
 
@@ -1339,9 +1284,9 @@ module mcu_chimera_fe #(
         3'd6: begin g1_rd_v = 5'd13; g1_ra_v = 5'd13; g1_uimm_v = 1'b1; g1_imm32_v = {23'd0, p2_greg_w_c[6:0], 2'b00}; end
         default: begin
           g1_rd_v   = {2'd0, p2_greg_w_c[10:8]};
+          g1_ra_v   = 5'd13;
           g1_uimm_v = 1'b1;
-          if (op1_c.ir[30]) begin g1_ra_v = 5'd0;  g1_imm32_v = p2_pcrel_c; end
-          else              begin g1_ra_v = 5'd13; g1_imm32_v = {22'd0, p2_greg_w_c[7:0], 2'b00}; end
+          g1_imm32_v = {22'd0, p2_greg_w_c[7:0], 2'b00};
         end
       endcase
     end else begin
@@ -1358,7 +1303,8 @@ module mcu_chimera_fe #(
                  !seq_cap_sh_w && !seq_p1_v_w && !(s_seq_needs_cin_c && nzcv_wait_c) &&
                  ((s_sub_c == 5'd0) || (s_sub_c == 5'd1) || ((s_sub_c == 5'd4) && !op0_c.ir[20]));
     t2_p1_ok_v = p2_c0_v_c && (p2_f3_c == 3'd6) && (
-                   ((p2_sub_c == 5'd0) && !(g1_wrrd_c && (g1_rd_v == 5'd15)) && (
+                   ((p2_sub_c == 5'd0) && !(g1_wrrd_c && (g1_rd_v == 5'd15)) &&
+                    !((g1_fmt_c == 3'd7) && op1_c.ir[30]) && (
                       (g1_fn_c == 4'd0) || (g1_fn_c == 4'd1) || (g1_fn_c == 4'd2) ||
                       (g1_fn_c == 4'd3) || (g1_fn_c == 4'd4) || (g1_fn_c == 4'd5) ||
                       (g1_fn_c == 4'd10) || (g1_fn_c == 4'd11) || (g1_fn_c == 4'd12) ||
@@ -1371,30 +1317,6 @@ module mcu_chimera_fe #(
                                 (((p2_sub_c == 5'd4) || g1_wrrd_c) && (g1_rd_v == g0_rd_v)))) ||
                  ((s_sub_c == 5'd0) && (g0_fn_c == 4'd9) && g0_setfl_c && (p2_sub_c == 5'd0) && g1_setfl_c);
 
-    // T2-Swap (Slot-0 ALU/ImmShift/Extend on P1 + Slot-1 immediate/SP/PC-rel LDR/STR on P0!) & T2-UncondB
-    t2_s0_p1_ok_v = s_c0_v_c && (s_f3_c == 3'd6) && seq_uop_v_w && seq_is_last_w && !seq_cap_pc_w &&
-                    !seq_cap_sh_w && !seq_p1_v_w && !seq_uop_sb_w.alu_ext_v && (
-                      ((s_sub_c == 5'd0) && !(g0_wrrd_c && (g0_rd_v == 5'd15)) &&
-                       (g0_fn_c != 4'd9) && (g0_fn_c != 4'd13) && (g0_fn_c != 4'd14) && (g0_fn_c != 4'd15) &&
-                       ((seq_uop_sb_w.wr_nzcv == 3'd0) || (seq_uop_sb_w.wr_nzcv == 3'd3) ||
-                        (seq_uop_sb_w.wr_nzcv == 3'd7) || ((seq_uop_sb_w.wr_nzcv == 3'd5) && (g0_fmt_c == 3'd0)))) ||
-                      ((s_sub_c == 5'd4) && !op0_c.ir[20])
-                    );
-    m1_sz2_v      = op1_c.ir[23:22];
-    m1_f3_v       = op1_c.ir[20] ? {1'b0, m1_sz2_v} : {!op1_c.ir[21], m1_sz2_v};
-    unique case (op1_c.ir[26:24])
-      3'd0:    m1_imm32_v = {27'd0, p2_greg_w_c[10:6]} << m1_sz2_v;
-      3'd2:    m1_imm32_v = {22'd0, p2_greg_w_c[7:0], 2'b00};
-      3'd3:    m1_imm32_v = p2_pcrel_c;
-      default: m1_imm32_v = 32'd0;
-    endcase
-    m1_rd_v       = (op1_c.ir[26:24] >= 3'd2) ? {2'd0, p2_greg_w_c[10:8]} : {2'd0, p2_greg_w_c[2:0]};
-    m1_ra_v       = (op1_c.ir[26:24] == 3'd2) ? 5'd13 : {2'd0, p2_greg_w_c[5:3]};
-    m1_uses_ra_v  = (op1_c.ir[26:24] != 3'd3);
-    m1_bbank_v    = (op1_c.ir[26:24] == 3'd3) ? BANK_WORK : BANK_GREG;
-    m1_breg_v     = (op1_c.ir[26:24] == 3'd3) ? REG_ZERO  : m1_ra_v;
-    t2_p2_mem_ok_v= p2_c0_v_c && (p2_f3_c == 3'd6) && (p2_sub_c == 5'd1) && (op1_c.ir[26:24] != 3'd1);
-    t2_swap_haz_v = p0_wr_g_v && ((m1_uses_ra_v && (m1_ra_v == g0_rd_v)) || (m1_rd_v == g0_rd_v));
     t2_uncond_b_ok_v = s_c0_v_c && (s_f3_c == 3'd6) && seq_uop_v_w && seq_is_last_w && !seq_cap_pc_w &&
                        !seq_cap_sh_w && !s_is_greg_bl_c && !(s_seq_needs_cin_c && nzcv_wait_c) &&
                        p2_c0_v_c && (p2_f3_c == 3'd6) && (p2_sub_c == 5'd2) && (op1_c.ir[21:20] == 2'd1);
@@ -1472,7 +1394,6 @@ module mcu_chimera_fe #(
     p3_p1_r1_reg_v   = s2_lget_c ? op2_c.ir[24:20]
                      : s2_gget_c ? (5'd1 + {2'd0, op2_c.aux32[2:0]}) : REG_ZERO;
     p3_push_raw_v    = 1'b0;
-    p3_set_waw_v     = 1'b0;
     rat_after_pair_v = 5'sd0;
 
     if ((fe_st_q == FE_STREAM) && (step_q == 4'd0) && nano_active_valid_o && op1_v_c) begin
@@ -1517,52 +1438,6 @@ module mcu_chimera_fe #(
         iss_spec_pred_tkn_c      = f2_pred_tkn_v;
         iss_is_redir_c           = f2_pred_tkn_v;
         iss_next_pc_c            = f2_pred_tkn_v ? p2_bcc_tgt_c : p2_next_pc_c;
-
-      // ---- 3A-ALU / 3A-CMP: (RegPush0, RegPush1/Const1) + Op2 -> 1 Single P0 uop (3 Guest Ops/Cyc!) ----
-      end else if (use_3a_alu_v) begin
-        iss_valid_c              = 1'b1;
-        iss_cnt_c                = 2'd3;
-        iss_p0_sb_c              = '0;
-        iss_p0_sb_c.r1_bank      = s0_src_bank_c;
-        iss_p0_sb_c.r2_bank      = s1_const_c ? BANK_WORK : s1_src_bank_c;
-        iss_p0_sb_c.rd_bank      = BANK_WORK;
-        iss_p0_sb_c.imm_override = s1_const_c;
-        pair_imm_sel_v           = 3'd6;
-        iss_p0_sb_c.zext32       = !p3_f7_c[6];
-        iss_p0_sb_c.guest_commit = 1'b1;
-        iss_p0_sb_c.guest_commit2= 1'b1;
-        iss_p0_sb_c.guest_commit3= 1'b1;
-        iss_p0_insn_c            = alu_r_insn_v;
-        iss_stack_delta_c        = 3'sd1;
-        iss_next_pc_c            = p3_next_pc_c;
-      end else if (use_3a_cmp_v) begin
-        iss_valid_c              = 1'b1;
-        iss_cnt_c                = 2'd3;
-        iss_p0_sb_c              = '0;
-        iss_p0_sb_c.rd_bank      = BANK_WORK;
-        iss_p0_sb_c.cmp_to_rd    = 1'b1;
-        iss_p0_sb_c.cmp32        = !p3_f7_c[6];
-        iss_p0_sb_c.imm_override = s1_const_c;
-        pair_imm_sel_v           = 3'd6;
-        iss_p0_sb_c.cmp_imm_swap = s1_const_c && cmp_swap_v;
-        iss_p0_sb_c.guest_commit = 1'b1;
-        iss_p0_sb_c.guest_commit2= 1'b1;
-        iss_p0_sb_c.guest_commit3= 1'b1;
-        if (s1_const_c) begin
-          iss_p0_sb_c.r1_bank = cmp_swap_v ? BANK_WORK     : s0_src_bank_c;
-          iss_p0_sb_c.r2_bank = cmp_swap_v ? s0_src_bank_c : BANK_WORK;
-          iss_p0_insn_c       = cmp_swap_v
-                              ? {7'd0, s0_src_reg_c, REG_ZERO,     cmp_f3_v, eff_push_r_c, mosaic_pkg::OP_BRANCH}
-                              : {7'd0, REG_ZERO,     s0_src_reg_c, cmp_f3_v, eff_push_r_c, mosaic_pkg::OP_BRANCH};
-        end else begin
-          iss_p0_sb_c.r1_bank = cmp_swap_v ? s1_src_bank_c : s0_src_bank_c;
-          iss_p0_sb_c.r2_bank = cmp_swap_v ? s0_src_bank_c : s1_src_bank_c;
-          iss_p0_insn_c       = cmp_swap_v
-                              ? {7'd0, s0_src_reg_c, s1_src_reg_c, cmp_f3_v, eff_push_r_c, mosaic_pkg::OP_BRANCH}
-                              : {7'd0, s1_src_reg_c, s0_src_reg_c, cmp_f3_v, eff_push_r_c, mosaic_pkg::OP_BRANCH};
-        end
-        iss_stack_delta_c        = 3'sd1;
-        iss_next_pc_c            = p3_next_pc_c;
 
       // ---- W1: Stack Push (`local.get`/`global.get`/`const`) Folded into Consumer! ----
       end else if ((s0_reg_push_c || s0_const_c) && p2_c0_v_c && !p2_loc_vec_c) begin
@@ -1699,30 +1574,6 @@ module mcu_chimera_fe #(
           iss_p0_sb_c.guest_commit2= 1'b1;
           iss_p0_insn_c            = rv_enc_s(12'd0, s0_const_c ? REG_ZERO : s0_src_reg_c, eff_tos_r_c, {1'b0, op1_c.ir[18:17]}, mosaic_pkg::OP_STORE);
           iss_stack_delta_c        = -3'sd1;
-        end else if (spec_can_br_c && !elide0_c && s0_reg_push_c && (p2_f3_c == 3'd5) &&
-                     ((p2_sub_c == 5'd6) || ((p2_sub_c == 5'd2) && (eff_gcsp_c < 8'd128)))) begin // W1i: RegPush + br_if/if Speculative Fusion!
-          iss_valid_c              = 1'b1;
-          iss_p0_insn_c            = {7'd0, REG_ZERO, s0_src_reg_c, 3'b001, 5'd0, mosaic_pkg::OP_BRANCH};
-          iss_p0_sb_c              = '0;
-          iss_p0_sb_c.r1_bank      = s0_src_bank_c;
-          iss_p0_sb_c.r2_bank      = BANK_WORK;
-          iss_p0_sb_c.rd_bank      = BANK_WORK;
-          iss_p0_sb_c.cmp32        = 1'b1;
-          iss_p0_sb_c.guest_commit = 1'b1;
-          iss_p0_sb_c.guest_commit2= 1'b1;
-          iss_p0_sb_c.g_br_chk     = 1'b1;
-          iss_p0_sb_c.g_br_kind    = GBR_CMP;
-          iss_p0_sb_c.g_br_inv     = (p2_sub_c == 5'd2);
-          iss_p0_sb_c.g_br_use_fe_tgt = (p2_sub_c == 5'd6);
-          iss_p0_sb_c.g_br_pred_tkn= f1_pred_tkn_v;
-          iss_stack_delta_c        = 3'sd0;
-          iss_is_spec_br_c         = 1'b1;
-          iss_is_f1_br_if_c        = (p2_sub_c == 5'd6);
-          iss_is_f1_if_c           = (p2_sub_c == 5'd2);
-          iss_spec_pred_tkn_c      = f1_pred_tkn_v;
-          iss_f1_pop_c             = 4'd0;
-          iss_is_redir_c           = f1_pred_tkn_v;
-          iss_next_pc_c            = f1_pred_tkn_v ? ((p2_sub_c == 5'd2) ? p2_if_tgt_c : bpu_pred_i.target[31:0]) : p2_next_pc_c;
         end else if ((p2_f3_c == 3'd2) && ((p2_sub_c[2:0] == 3'd1) || (p2_sub_c[2:0] == 3'd5))) begin // W1h: Push + local.set/global.set
           iss_valid_c              = 1'b1;
           iss_p0_sb_c              = '0;
@@ -1776,13 +1627,6 @@ module mcu_chimera_fe #(
         p1_sel_v                 = 3'd4;
         p1_slot_v                = w4_p1_slot_v;
         iss_stack_delta_c        = seq_stack_delta_w + 3'sd1;
-      end else if (!iss_valid_c && s0_set2_ok_v && s1_set_v && !wset2_waw_v && (rat_after_s0_v >= 5'sd1)) begin
-        iss_valid_c              = 1'b1;
-        iss_p0_insn_c            = seq_uop_insn_w;
-        iss_p0_sb_c              = seq_uop_sb_w;
-        p1_sel_v                 = 3'd6;
-        p1_slot_v                = eff_tos_ptr_c + seq_stack_delta_w[2:0];
-        iss_stack_delta_c        = seq_stack_delta_w - 3'sd1;
 
       // ---- T2: Register-Bank Dual-Issue (Op0 on P0 + ALU/Shift/Extend on P1!) ----
       end else if (!iss_valid_c && t2_p0_ok_v && t2_p1_ok_v && !t2_haz_v) begin
@@ -1790,24 +1634,6 @@ module mcu_chimera_fe #(
         iss_p0_insn_c            = seq_uop_insn_w;
         iss_p0_sb_c              = seq_uop_sb_w;
         p1_sel_v                 = 3'd3;
-        iss_stack_delta_c        = 3'sd0;
-
-      // ---- T2-Swap: Register-Bank ALU/ImmShift/Extend (Slot-0 -> P1) + Independent LDR/STR (Slot-1 -> P0)! ----
-      end else if (!iss_valid_c && t2_s0_p1_ok_v && t2_p2_mem_ok_v && !t2_swap_haz_v) begin
-        iss_valid_c              = 1'b1;
-        iss_p0_sb_c              = '0;
-        iss_p0_sb_c.r1_bank      = m1_bbank_v;
-        iss_p0_sb_c.r2_bank      = BANK_GREG;
-        iss_p0_sb_c.rd_bank      = BANK_GREG;
-        iss_p0_sb_c.is_linmem    = 1'b1;
-        iss_p0_sb_c.imm_override = 1'b1;
-        pair_imm_sel_v           = 3'd4;
-        iss_p0_sb_c.zext32       = 1'b1;
-        iss_p0_sb_c.guest_commit = 1'b1;
-        iss_p0_insn_c            = op1_c.ir[20]
-                                 ? rv_enc_s(12'd0, m1_rd_v, m1_breg_v, m1_f3_v, mosaic_pkg::OP_STORE)
-                                 : rv_enc_i(12'd0, m1_breg_v, m1_f3_v, m1_rd_v, mosaic_pkg::OP_LOAD);
-        p1_sel_v                 = 3'd2;
         iss_stack_delta_c        = 3'sd0;
 
       // ---- T2-UncondB: 1-Cycle Register-Bank Op + Unconditional Branch Fusion (0 Branch Cycles!) ----
@@ -1823,27 +1649,51 @@ module mcu_chimera_fe #(
         iss_stack_delta_c        = 3'sd0;
       end
 
-      // ---- W-BR: Any 1-Cycle Stack Op + Cached `br`/`else` Fusion (0 Branch Cycles; markers elided at Slot-0!) ----
-      if (!iss_valid_c && w0uop_base_ok_v && !(elide0_c && m0_is_gc_c) &&
-          p2_br_cached_c && (eff_gcsp_c >= (frame_gcsp_base_q + p2_br_gdrop_c))) begin
-        iss_valid_c              = 1'b1;
-        iss_p0_insn_c            = seq_uop_insn_w;
-        iss_p0_sb_c              = seq_uop_sb_w;
-        iss_p0_sb_c.guest_commit = 1'b1;
-        iss_p0_sb_c.guest_commit2= 1'b1;
-        iss_stack_delta_c        = seq_stack_delta_w;
-        iss_gc_drop_c            = p2_br_gdrop_c;
-        iss_next_pc_c            = p2_br_tgt_c;
-        iss_is_redir_c           = 1'b1;
+      // ---- W-BR / W-MRK: Any 1-Cycle Stack Op + Cached `br`/`else` OR 0-uop Marker (`drop`/`block`/`loop`/`end`) ----
+      if (!iss_valid_c && w0uop_base_ok_v) begin
+        if (p2_br_cached_c && (eff_gcsp_c >= (frame_gcsp_base_q + p2_br_gdrop_c))) begin
+          iss_valid_c              = 1'b1;
+          iss_p0_insn_c            = seq_uop_insn_w;
+          iss_p0_sb_c              = seq_uop_sb_w;
+          iss_p0_sb_c.guest_commit = 1'b1;
+          iss_p0_sb_c.guest_commit2= 1'b1;
+          iss_stack_delta_c        = seq_stack_delta_w;
+          iss_gc_drop_c            = p2_br_gdrop_c;
+          iss_next_pc_c            = p2_br_tgt_c;
+          iss_is_redir_c           = 1'b1;
+        end else if (p2_is_drop_c && (($signed({1'b0, eff_rat_cnt_c}) + $signed({{2{seq_stack_delta_w[2]}}, seq_stack_delta_w})) >= 5'sd1)) begin
+          iss_valid_c              = 1'b1;
+          iss_p0_insn_c            = seq_uop_insn_w;
+          iss_p0_sb_c              = seq_uop_sb_w;
+          iss_p0_sb_c.guest_commit = 1'b1;
+          iss_p0_sb_c.guest_commit2= 1'b1;
+          iss_stack_delta_c        = seq_stack_delta_w - 3'sd1;
+        end else if (p2_is_end_c) begin
+          iss_valid_c              = 1'b1;
+          iss_p0_insn_c            = seq_uop_insn_w;
+          iss_p0_sb_c              = seq_uop_sb_w;
+          iss_p0_sb_c.guest_commit = 1'b1;
+          iss_p0_sb_c.guest_commit2= 1'b1;
+          iss_stack_delta_c        = seq_stack_delta_w;
+          iss_gc_drop_c            = 8'd1;
+        end else if (p2_is_blk_c || p2_is_loop_c) begin
+          iss_valid_c              = 1'b1;
+          iss_p0_insn_c            = seq_uop_insn_w;
+          iss_p0_sb_c              = seq_uop_sb_w;
+          iss_p0_sb_c.guest_commit = 1'b1;
+          iss_p0_sb_c.guest_commit2= 1'b1;
+          iss_stack_delta_c        = seq_stack_delta_w;
+          iss_gc_push_c            = 1'b1;
+          iss_gc_is_loop_c         = p2_is_loop_c;
+        end
       end
 
-      // ---- Single-Layer Lean 3-Guest-Op Extension (`3B-Set`, `3C-Push`, `3C-Set`) ----
+      // ---- Single-Layer Lean 3-Guest-Op Extension (`3B-Set`, `3C-Push`) ----
       if (op2_v_c && iss_valid_c && (iss_cnt_c == 2'd2) && (p1_sel_v == 3'd0) &&
-          !iss_is_spec_br_c && !iss_is_redir_c && (iss_gc_drop_c == 8'd0) &&
+          !iss_is_spec_br_c && !iss_is_redir_c && (iss_gc_drop_c == 8'd0) && !iss_gc_push_c &&
           !iss_p0_sb_c.g_br_chk && p3_c0_v_c && !p3_loc_vec_c) begin
         p3_push_raw_v    = (s2_lget_c && (iss_p0_sb_c.rd_bank == frame_bank_c) && (iss_p0_insn_c[11:7] == op2_c.ir[24:20])) ||
                            (s2_gget_c && (iss_p0_sb_c.rd_bank == BANK_WORK) && (iss_p0_insn_c[11:7] == (5'd1 + {2'd0, op2_c.aux32[2:0]})));
-        p3_set_waw_v     = (iss_p0_sb_c.rd_bank == p3_set_bank_v) && (iss_p0_insn_c[11:7] == p3_set_reg_v);
         rat_after_pair_v = $signed({1'b0, eff_rat_cnt_c}) + $signed({{2{iss_stack_delta_c[2]}}, iss_stack_delta_c});
 
         if (pair_prod_tos_v && s2_set_any_c) begin // 3B-Set (retarget rd/rd_bank!)
@@ -1859,12 +1709,6 @@ module mcu_chimera_fe #(
           p1_slot_v                 = eff_tos_ptr_c + iss_stack_delta_c[2:0] + 3'd1;
           iss_stack_delta_c         = iss_stack_delta_c + 3'sd1;
           iss_next_pc_c             = p3_next_pc_c;
-        end else if (s2_set_any_c && !pair_prod_tos_v && !p3_set_waw_v && (rat_after_pair_v >= 5'sd1)) begin // 3C-Set
-          iss_cnt_c                 = 2'd3;
-          p1_sel_v                  = 3'd7;
-          p1_slot_v                 = eff_tos_ptr_c + iss_stack_delta_c[2:0];
-          iss_stack_delta_c         = iss_stack_delta_c - 3'sd1;
-          iss_next_pc_c             = p3_next_pc_c;
         end
       end
 
@@ -1875,17 +1719,16 @@ module mcu_chimera_fe #(
           iss_p1_insn_c  = seq_p1_insn_w;
           iss_p1_sb_c    = seq_p1_sb_w;
         end
-        3'd2: begin // seq_p0 on Pipe-1 (W2-tee / T2-Swap)
+        3'd2: begin // seq_p0 on Pipe-1 (W2-tee)
           iss_p1_valid_c           = 1'b1;
           iss_p1_insn_c            = seq_uop_insn_w;
           iss_p1_sb_c.r1_bank      = seq_uop_sb_w.r1_bank;
           iss_p1_sb_c.r2_bank      = seq_uop_sb_w.r2_bank;
-          iss_p1_sb_c.rd_bank      = (s_f3_c == 3'd6) ? seq_uop_sb_w.rd_bank : BANK_WORK;
+          iss_p1_sb_c.rd_bank      = BANK_WORK;
           iss_p1_sb_c.imm_override = seq_uop_sb_w.imm_override;
-          iss_p1_sb_c.imm_sext64   = (s_f3_c == 3'd6) ? 1'b0 : seq_uop_sb_w.imm_val[63];
+          iss_p1_sb_c.imm_sext64   = seq_uop_sb_w.imm_val[63];
           iss_p1_sb_c.imm_val      = seq_uop_sb_w.imm_val[31:0];
           iss_p1_sb_c.zext32       = seq_uop_sb_w.zext32;
-          iss_p1_sb_c.wr_nzcv      = (s_f3_c == 3'd6) ? seq_uop_sb_w.wr_nzcv : 3'd0;
           iss_p1_sb_c.guest_commit = 1'b1;
         end
         3'd3: begin // T2 dual-issue Pipe-1
@@ -1906,17 +1749,6 @@ module mcu_chimera_fe #(
           iss_p1_sb_c.zext32       = (p1_sel_v == 3'd5) ? (s2_const_c && !op2_c.ir[25]) : s1_p1_zext32_v;
           iss_p1_sb_c.guest_commit = 1'b1;
         end
-        3'd6, 3'd7: begin // Shared Stack Set on Pipe-1 (W-SET2 / 3C-Set)
-          iss_p1_valid_c           = 1'b1;
-          iss_p1_insn_c            = rv_enc_i(12'd0, {2'b10, p1_slot_v}, 3'b000,
-                                              (p1_sel_v == 3'd7) ? p3_set_reg_v
-                                              : ((p2_sub_c[2:0] == 3'd1) ? op1_c.ir[24:20] : (5'd1 + {2'd0, op1_c.aux32[2:0]})),
-                                              mosaic_pkg::OP_IMM);
-          iss_p1_sb_c.r1_bank      = BANK_WORK;
-          iss_p1_sb_c.rd_bank      = (p1_sel_v == 3'd7) ? p3_set_bank_v
-                                   : ((p2_sub_c[2:0] == 3'd1) ? frame_bank_c : BANK_WORK);
-          iss_p1_sb_c.guest_commit = 1'b1;
-        end
         default: ;
       endcase
 
@@ -1925,9 +1757,7 @@ module mcu_chimera_fe #(
         3'd1:    iss_p0_sb_c.imm_val = op0_aux64_c;
         3'd2:    iss_p0_sb_c.imm_val = {32'd0, op1_c.aux32};
         3'd3:    iss_p0_sb_c.imm_val = {32'd0, w1f_caddr33_v[31:0]};
-        3'd4:    iss_p0_sb_c.imm_val = {32'd0, m1_imm32_v};
         3'd5:    iss_p0_sb_c.imm_val = {op0_c.aux32, op1_c.aux32};
-        3'd6:    iss_p0_sb_c.imm_val = op1_aux64_c;
         default: iss_p0_sb_c.imm_val = seq_uop_sb_w.imm_val;
       endcase
     end
@@ -1963,10 +1793,10 @@ module mcu_chimera_fe #(
                         prev_uoc_v_q && (uoc_pend_pc_q == prev_uoc_next_pc_q) && in0_slot1_useful_c;
 
   // Standalone Speculative Guest Conditional Branches & Hardware Guest RAS Returns (0 Bubbles!)
-  wire        s_is_spec_br_if_c    = s_is_br_if_c && spec_can_br_c && !elide0_c &&
+  wire        s_is_spec_br_if_c    = s_is_br_if_c && spec_can_br_c &&
                                      (spec_active_c || tos_wait_c || (live_tos32_c != 32'd0));
-  wire        s_is_spec_if_c       = s_is_if_c && spec_can_br_c && !elide0_c && (spec_active_c || tos_wait_c);
-  wire        s_is_spec_bcc_c      = s_is_greg_bcc_c && spec_can_br_c && !elide0_c && (spec_active_c || nzcv_wait_c);
+  wire        s_is_spec_if_c       = s_is_if_c && spec_can_br_c && (spec_active_c || tos_wait_c);
+  wire        s_is_spec_bcc_c      = s_is_greg_bcc_c && spec_can_br_c && (spec_active_c || nzcv_wait_c);
   wire        s_is_spec_br_c       = s_is_spec_br_if_c || s_is_spec_if_c || s_is_spec_bcc_c || s_is_ras_bx_c;
   wire        s_spec_br_pred_tkn_c = s_is_ras_bx_c   ? 1'b1
                                    : s_is_spec_bcc_c ? (bpu_pred_i.btb_hit ? bpu_pred_i.taken : greg_br_disp_c[31])
@@ -1984,7 +1814,7 @@ module mcu_chimera_fe #(
                             !((c0_f3_c == 3'd0) && (c0_sub_c == 5'd8)) &&
                             !((c0_f3_c == 3'd1) && !cur_ir_q[26] && leb64_cont_c) &&
                             (c0_f3_c != 3'd4) && (c0_f3_c != 3'd7) &&
-                            !((c0_f3_c == 3'd5) && ((c0_sub_c == 5'd0) || (c0_sub_c == 5'd2) || (c0_sub_c == 5'd8))) &&
+                            !((c0_f3_c == 3'd5) && ((c0_sub_c == 5'd0) || (c0_sub_c == 5'd2))) &&
                             !seq_cap_grow_w;
 
   // Streamed Block-Transfer (`FE_STREAM_PP`) Priority-Encoded Next Register & Completion Signals
@@ -2000,11 +1830,15 @@ module mcu_chimera_fe #(
                                 (pp_did_init_q && spp_has_more_c && (spp_after_mask_c == 9'd0) && !spp_need_wb_c) ||
                                 (pp_did_init_q && !spp_has_more_c && spp_need_wb_c && !pp_did_pc_q);
 
-  // 2-Wide Call Setup (`FE_STREAM_CALL_SETUP`) Shared Classification (0 extra BSRAMs!)
-  wire        cs_p0_2param_c  = (cs_phase_q == 2'd0) && (cs_idx_q >= 6'd2) && (rat_cnt_q >= 4'd2);
+  // 2-Wide Call Setup (`FE_STREAM_CALL_SETUP`) Shared Classification (0 extra BSRAMs; P1 gated to LVT Banks 3..4[0..7]!)
+  wire        cs_p1_bk_ok_c   = (call_sp_q < 4'd2); // callee bank = 3 + call_sp_q <= 4
+  wire        cs_p1_2p_ok_c   = cs_p1_bk_ok_c && (cs_idx_q <= 6'd9);          // cs_idx_q - 2 <= 7
+  wire        cs_p1_1p1z_ok_c = cs_p1_bk_ok_c && (cs_n_params_q[4:3] == 2'd0); // cs_n_params_q <= 7
+  wire        cs_p1_z2_ok_c   = cs_p1_bk_ok_c && ((cs_idx_q + 6'd1) < cs_n_locals_q) && (cs_idx_q < 6'd7);
+  wire        cs_p0_2param_c  = (cs_phase_q == 2'd0) && (cs_idx_q >= 6'd2) && (rat_cnt_q >= 4'd2) && cs_p1_2p_ok_c;
   wire        cs_p0_1p1z_c    = (cs_phase_q == 2'd0) && (cs_idx_q == 6'd1) &&
                                 ((rat_cnt_q != 4'd0) || (osp_mem_q == 9'd0)) &&
-                                ({1'b0, cs_n_params_q} < cs_n_locals_q);
+                                ({1'b0, cs_n_params_q} < cs_n_locals_q) && cs_p1_1p1z_ok_c;
   wire        cs_p0_1param_c  = (cs_phase_q == 2'd0) && (cs_idx_q != 6'd0) &&
                                 ((rat_cnt_q != 4'd0) || (osp_mem_q == 9'd0)) &&
                                 !cs_p0_2param_c && !cs_p0_1p1z_c;
@@ -2013,7 +1847,7 @@ module mcu_chimera_fe #(
                                   (cs_p0_2param_c && (cs_idx_q == 6'd2) && ({1'b0, cs_n_params_q} >= cs_n_locals_q)) ||
                                   (cs_p0_1p1z_c   && (({1'b0, cs_n_params_q} + 6'd1) >= cs_n_locals_q)) ||
                                   (cs_p0_1param_c && (cs_idx_q == 6'd1) && ({1'b0, cs_n_params_q} >= cs_n_locals_q)) ||
-                                  (cs_p1_zero_c   && ((cs_idx_q + 6'd2) >= cs_n_locals_q))
+                                  (cs_p1_zero_c   && ((cs_idx_q + (cs_p1_z2_ok_c ? 6'd2 : 6'd1)) >= cs_n_locals_q))
                                 )) || ((cs_phase_q == 2'd1) && (cs_idx_q >= cs_n_locals_q));
 
   // Streamed Unwind (`FE_STREAM_UNW`) Alignment Signals
@@ -2039,24 +1873,21 @@ module mcu_chimera_fe #(
   wire fe_stream_pair_emit_c  = fe_stream_step0_base_c && iss_valid_c;
   wire fe_stream_spec_br_c    = fe_stream_step0_base_c && !iss_valid_c && spec_can_br_c && s_is_spec_br_c;
   wire fe_stream_spill_emit_c = fe_stream_step0_base_c && !iss_valid_c && !fe_stream_spec_br_c &&
-                                !spec_active_c && !elide0_c && s_need_rat_spill_c;
+                                !spec_active_c && s_need_rat_spill_c;
   wire s_spec_single_ok_c     = s_uop_stream_ok_c && seq_is_last_w && !seq_cap_pc_w && !seq_cap_sh_w &&
                                 !s_is_greg_bl_c && !(s_seq_needs_cin_c && nzcv_wait_c);
   wire fe_stream_step0_emit_c = fe_stream_step0_base_c && !iss_valid_c && !fe_stream_spec_br_c &&
                                 (spec_active_c
                                  ? s_spec_single_ok_c
-                                 : (s_uop_stream_ok_c && !(s_seq_needs_cin_c && nzcv_wait_c) &&
-                                    !(elide0_c && (!seq_is_last_w || seq_cap_pc_w || seq_cap_sh_w))));
+                                 : (s_uop_stream_ok_c && !(s_seq_needs_cin_c && nzcv_wait_c)));
   wire fe_stream_stepn_emit_c = (fe_st_q == FE_STREAM) && (step_q != 4'd0) && !g_ex_redir_i &&
                                 nano_active_valid_o && seq_uop_v_w;
 
-  // Unified Step-0 Sliding FIFO Consumption / Redirect / Elision Controller (shared by comb_uoc_rd, BPU, ff_chimera_fe!)
+  // Unified Step-0 Sliding FIFO Consumption / Redirect Controller (shared by comb_uoc_rd, BPU, ff_chimera_fe!)
   logic [2:0]  st0_consume_c;
   logic        st0_redir_c;
   logic [31:0] st0_redir_pc_c;
   logic        st0_leave_c;
-  logic        st0_elide_only_c;
-  logic        st0_elide_with_op_c;
   wire         s_br_cached_ok_c = s_br_cached_c && (eff_gcsp_c >= (frame_gcsp_base_q + s_br_cached_gdrop_c));
 
   always_comb begin : comb_stream_ctrl
@@ -2064,19 +1895,13 @@ module mcu_chimera_fe #(
     st0_redir_c         = 1'b0;
     st0_redir_pc_c      = s_next_pc_c;
     st0_leave_c         = 1'b0;
-    st0_elide_only_c    = 1'b0;
-    st0_elide_with_op_c = 1'b0;
 
     if (fe_stream_step0_base_c) begin
       if (fe_stream_pair_emit_c) begin
         if (fe_pipe_ready_i) begin
-          st0_consume_c       = {1'b0, iss_cnt_c} + {2'd0, elide0_c};
-          st0_elide_with_op_c = elide0_c;
-          st0_redir_c         = iss_is_redir_c;
-          st0_redir_pc_c      = iss_next_pc_c;
-        end else if (elide0_c) begin
-          st0_elide_only_c    = 1'b1;
-          st0_consume_c       = 3'd1;
+          st0_consume_c  = {1'b0, iss_cnt_c};
+          st0_redir_c    = iss_is_redir_c;
+          st0_redir_pc_c = iss_next_pc_c;
         end
       end else if (fe_stream_spec_br_c) begin
         if (fe_pipe_ready_i) begin
@@ -2090,21 +1915,13 @@ module mcu_chimera_fe #(
             st0_leave_c   = 1'b1;
             st0_consume_c = 3'd1;
           end else begin
-            st0_consume_c       = 3'd1 + {2'd0, elide0_c};
-            st0_elide_with_op_c = elide0_c;
-            st0_redir_c         = s_is_greg_bl_c;
-            st0_redir_pc_c      = greg_br_tgt_c;
+            st0_consume_c  = 3'd1;
+            st0_redir_c    = s_is_greg_bl_c;
+            st0_redir_pc_c = greg_br_tgt_c;
           end
-        end else if (elide0_c) begin
-          st0_elide_only_c = 1'b1;
-          st0_consume_c    = 3'd1;
         end
       end else if (spec_active_c) begin
         // Wait for speculative branch to resolve before non-speculative op
-      end else if (elide0_c) begin
-        // Complete Slot-0 0-uop marker cleanly while mwin[1] shifts to head for next cycle
-        st0_elide_only_c = 1'b1;
-        st0_consume_c    = 3'd1;
       end else if (s_need_rat_spill_c) begin
         if (fe_pipe_ready_i) st0_leave_c = 1'b1;
       end else if (s_need_rat_fill_c) begin
@@ -2150,13 +1967,7 @@ module mcu_chimera_fe #(
             end
           end
         end else if (s_is_br_tbl_c) begin
-          if (bt_hit_ok_c) begin
-            st0_consume_c  = 3'd1;
-            st0_redir_c    = 1'b1;
-            st0_redir_pc_c = bt_tgt_pc_c;
-          end else if (!tos_wait_c) begin
-            st0_leave_c = 1'b1;
-          end
+          if (!tos_wait_c) st0_leave_c = 1'b1;
         end else if (s_is_call_ind_c) begin
           if (!tos_wait_c) st0_leave_c = 1'b1;
         end else begin
@@ -2178,14 +1989,10 @@ module mcu_chimera_fe #(
   assign fe_bpu_spec_tkn_o    = fe_stream_pair_emit_c ? iss_spec_pred_tkn_c : s_spec_br_pred_tkn_c;
 
   // Shared Guest Hardware RAS Control Outputs (`BL` push, `BX lr`/`POP {pc}` pop, EX mispredict restore!)
-  assign fe_ras_push_o        = guest_active_i && !fe_pipe_abort_i && (
-                                  ((fe_st_q == FE_STREAM) && !g_ex_redir_i && fe_pipe_ready_i && s_is_greg_bl_c &&
-                                   ((fe_stream_step0_emit_c && seq_is_last_w) ||
-                                    (fe_stream_stepn_emit_c && seq_is_last_w))) ||
-                                  ((fe_st_q == FE_ISSUE_UOP) && uop_issued_q && backend_done_i && !backend_err_i &&
-                                   !seq_cap_pc_w && seq_is_last_w &&
-                                   (c0_f3_c == 3'd6) && (c0_sub_c == 5'd2) && (cur_ir_q[21:20] == 2'd2))
-                                );
+  assign fe_ras_push_o        = guest_active_i && !fe_pipe_abort_i &&
+                                (fe_st_q == FE_STREAM) && !g_ex_redir_i && fe_pipe_ready_i && s_is_greg_bl_c &&
+                                ((fe_stream_step0_emit_c && seq_is_last_w) ||
+                                 (fe_stream_stepn_emit_c && seq_is_last_w));
   assign fe_ras_link_o        = ((fe_st_q == FE_STREAM) && (step_q == 4'd0))
                               ? s_next_pc_c[31:1] : cur_next_pc_q[31:1];
   assign fe_ras_pop_o         = guest_active_i && !fe_pipe_abort_i && fe_pipe_ready_i && (
@@ -2357,14 +2164,14 @@ module mcu_chimera_fe #(
           fe_pipe_p1_valid_o     = 1'b1;
           fe_pipe_p1_insn32_o    = rv_enc_i(12'd0, nos_r_c, 3'b000, cs_idx_q[4:0] - 5'd2, mosaic_pkg::OP_IMM);
           fe_pipe_p1_sb_o.r1_bank= BANK_WORK;
-          fe_pipe_p1_sb_o.rd_bank= 4'd3 + call_sp_q;
+          fe_pipe_p1_sb_o.rd_bank= {1'b0, (3'd3 + call_sp_q[2:0])};
         end else if (cs_p0_1p1z_c) begin
           fe_pipe_valid_o        = 1'b1;
           fe_pipe_insn32_o       = rv_enc_i(12'd0, (rat_cnt_q != 4'd0) ? tos_r_c : REG_ZERO, 3'b000, 5'd0, mosaic_pkg::OP_IMM);
           fe_pipe_p1_valid_o     = 1'b1;
           fe_pipe_p1_insn32_o    = rv_enc_i(12'd0, REG_ZERO, 3'b000, cs_n_params_q, mosaic_pkg::OP_IMM);
           fe_pipe_p1_sb_o.r1_bank= BANK_WORK;
-          fe_pipe_p1_sb_o.rd_bank= 4'd3 + call_sp_q;
+          fe_pipe_p1_sb_o.rd_bank= {1'b0, (3'd3 + call_sp_q[2:0])};
         end else if (cs_p0_1param_c) begin
           fe_pipe_valid_o        = 1'b1;
           fe_pipe_insn32_o       = rv_enc_i(12'd0, (rat_cnt_q != 4'd0) ? tos_r_c : REG_ZERO, 3'b000,
@@ -2372,11 +2179,11 @@ module mcu_chimera_fe #(
         end else if (cs_p1_zero_c) begin
           fe_pipe_valid_o        = 1'b1;
           fe_pipe_insn32_o       = rv_enc_i(12'd0, REG_ZERO, 3'b000, cs_idx_q[4:0], mosaic_pkg::OP_IMM);
-          if ((cs_idx_q + 6'd1) < cs_n_locals_q) begin
+          if (cs_p1_z2_ok_c) begin
             fe_pipe_p1_valid_o     = 1'b1;
             fe_pipe_p1_insn32_o    = rv_enc_i(12'd0, REG_ZERO, 3'b000, cs_idx_q[4:0] + 5'd1, mosaic_pkg::OP_IMM);
             fe_pipe_p1_sb_o.r1_bank= BANK_WORK;
-            fe_pipe_p1_sb_o.rd_bank= 4'd3 + call_sp_q;
+            fe_pipe_p1_sb_o.rd_bank= {1'b0, (3'd3 + call_sp_q[2:0])};
           end
         end
       end else if ((fe_st_q == FE_STREAM_UNW) && sunw_need_uop_c) begin
@@ -2419,6 +2226,14 @@ module mcu_chimera_fe #(
                               ((gc_br_depth_q < sbr_avail_c) &&
                                (!sbr_keep_c || (osp_total_c == (sbr_tgt_osp_c + 9'd1))));
   wire        sbr_fn_ret_c  = !gc_br_is_else_q && (gc_br_depth_q >= sbr_avail_c) && (call_sp_q != 4'd0);
+  wire [4:0]  bt_wi_c       = cur_coff_c[4:0] ^ cur_const_q[4:0];
+  wire [7:0]  bt_gd_c       = gcstk_rd_q[35] ? gc_br_depth_q : (gc_br_depth_q + 8'd1);
+  wire        bt_we_c       = !rst_i && !guest_enter_i && guest_active_i && !fe_pipe_abort_i &&
+                              (fe_st_q == FE_STREAM_BR) && sbr_fast_ok_c && sbr_from_bt_q && !gc_br_is_else_q &&
+                              !uoc_flush_c && (osp_total_c == (sbr_tgt_osp_c + {8'd0, sbr_keep_c})) &&
+                              (cur_coff_c[23:14] == 10'd0) && (cur_const_q[31:5] == 27'd0) &&
+                              (gcstk_rd_q[23:15] == 9'd0) && (bt_gd_c[7:3] == 5'd0);
+  wire [31:0] bt_wd_c       = {cur_coff_c[13:5], cur_const_q[4:0], bt_gd_c[2:0], gcstk_rd_q[14:0]};
 
   // In-Place UOC Aux32 Patch for Structured `br`/`else` (eliminates 2-cyc FE_STREAM_BR bubble on loops!)
   assign uoc_aux_patch_en_c  = BSRAM_UOC_EN && guest_active_i && !fe_pipe_abort_i && !uoc_flush_c && !uoc_scrub_busy_w &&
@@ -2490,6 +2305,11 @@ module mcu_chimera_fe #(
             end
           end
         end
+      end else if ((fe_st_q == FE_STREAM_BRTBL) && bt_chk_q && bt_hit_ok_c) begin
+        uoc_rd_en_c      = 1'b1;
+        uoc_rd_pc_c      = bt_tgt_pc_c;
+        fe_bpu_pred_en_o = 1'b1;
+        fe_bpu_pred_pc_o = {g_pc_hi_q, bt_tgt_pc_c};
       end else if (fe_st_q == FE_STREAM_BR) begin
         if (sbr_fast_ok_c) begin
           uoc_rd_en_c      = 1'b1;
@@ -2537,16 +2357,16 @@ module mcu_chimera_fe #(
       end else if (fe_st_q == FE_STREAM_CALL_SETUP) begin
         if (cs_done_now_c) begin
           uoc_rd_en_c      = 1'b1;
-          uoc_rd_pc_c      = cs_tgt_pc_q;
+          uoc_rd_pc_c      = cur_next_pc_q;
           fe_bpu_pred_en_o = 1'b1;
-          fe_bpu_pred_pc_o = {g_pc_hi_q, cs_tgt_pc_q};
+          fe_bpu_pred_pc_o = {g_pc_hi_q, cur_next_pc_q};
         end
       end else if (fe_st_q == FE_STREAM_UNW) begin
         if (!sunw_need_fill_c && (!sunw_need_uop_c || fe_pipe_ready_i)) begin
           uoc_rd_en_c      = 1'b1;
-          uoc_rd_pc_c      = unw_tgt_pc_q;
+          uoc_rd_pc_c      = cur_next_pc_q;
           fe_bpu_pred_en_o = 1'b1;
-          fe_bpu_pred_pc_o = {g_pc_hi_q, unw_tgt_pc_q};
+          fe_bpu_pred_pc_o = {g_pc_hi_q, cur_next_pc_q};
         end
       end else if ((fe_st_q == FE_STREAM_RAT_FILL) && rat_fill_rd_q && fe_pipe_ready_i && (rat_ret_st_q == FE_STREAM)) begin
         uoc_rd_en_c      = 1'b1;
@@ -2561,12 +2381,6 @@ module mcu_chimera_fe #(
   // 4. Unified Micro-Op Output Mux (All FE Helper Sequences -> Native RV64!)
   // =========================================================================
   always_comb begin : comb_fe_uop_mux
-    logic [2:0] keep3_v;
-    logic [2:0] base_p_v, dst_p_v;
-
-    keep3_v                = 3'd0;
-    base_p_v               = 3'd0;
-    dst_p_v                = 3'd0;
     fe_uop_valid_o         = 1'b0;
     fe_uop_insn32_o        = 32'h0000_0013;
     fe_uop_sb_o            = '0;
@@ -2612,19 +2426,6 @@ module mcu_chimera_fe #(
           end else if ((rat_cnt_q != 4'd0) || (osp_mem_q == 9'd0)) begin // Read TOS (Bank 1 tos_r_c)
             fe_uop_valid_o  = 1'b1;
             fe_uop_insn32_o = rv_enc_i(12'd0, (rat_cnt_q != 4'd0) ? tos_r_c : REG_ZERO, 3'b000, REG_ZERO, mosaic_pkg::OP_IMM);
-          end
-        end
-
-        FE_UNWIND: begin
-          // Only needs 1 ADDI move when keep_arity=1 and target_osp > osp_mem_q and not already at target!
-          if (unw_keep_q && (rat_cnt_q != 4'd0) && (unw_tgt_osp_q > osp_mem_q)) begin
-            keep3_v  = unw_tgt_osp_q[2:0] - osp_mem_q[2:0];
-            base_p_v = tos_ptr_q - rat_cnt_q[2:0] + 3'd1;
-            dst_p_v  = base_p_v + keep3_v;
-            if ((osp_total_c != (unw_tgt_osp_q + 9'd1)) && (dst_p_v != tos_ptr_q)) begin
-              fe_uop_valid_o  = 1'b1;
-              fe_uop_insn32_o = rv_enc_i(12'd0, tos_r_c, 3'b000, {2'b10, dst_p_v}, mosaic_pkg::OP_IMM);
-            end
           end
         end
 
@@ -2720,7 +2521,7 @@ module mcu_chimera_fe #(
         ost_re_c    = 1'b1;
         ost_raddr_c = osp_mem_q[7:0] - 8'd1;
       end else if ((fe_st_q == FE_STREAM) && (step_q == 4'd0) && op0_v_c && !irq_take_i && !wdt_exp_i &&
-                   !spec_active_c && !g_ex_redir_i && !elide0_c && !iss_valid_c && s_need_rat_fill_c) begin
+                   !spec_active_c && !g_ex_redir_i && !iss_valid_c && s_need_rat_fill_c) begin
         ost_re_c    = 1'b1;
         ost_raddr_c = osp_mem_q[7:0] - 8'd1;
       end else if ((fe_st_q == FE_STREAM_CALL_SETUP) && (cs_phase_q == 2'd0) && (cs_idx_q != 6'd0) &&
@@ -2732,14 +2533,14 @@ module mcu_chimera_fe #(
         ost_raddr_c = osp_mem_q[7:0] - 8'd1;
       end
 
-      // GCStk / FTBL / ITBL reads & writes (FE_STREAM 2-deep spec + Slot-0 elision + 3-op + slow FE_DISPATCH!)
+      // GCStk / FTBL / ITBL reads & writes (FE_STREAM 2-deep spec + W-MRK + 3-op + slow FE_DISPATCH!)
       if (fe_stream_step0_base_c) begin
-        if (elide0_c && (m0_is_blk_c || m0_is_loop_c)) begin
+        if (fe_stream_pair_emit_c && iss_gc_push_c && fe_pipe_ready_i) begin
           gcstk_we_c    = 1'b1;
           gcstk_waddr_c = gcsp_q[6:0];
-          gcstk_wdata_c = m0_is_blk_c
-                        ? {1'b0, mwin_c[0].aux32[24], 2'd0, osp_total_c[7:0], mwin_c[0].aux32[23:0]}
-                        : {1'b1, 1'b0, 2'd0, osp_total_c[7:0], m0_coff_c + 24'd2};
+          gcstk_wdata_c = iss_gc_is_loop_c
+                        ? {1'b1, 1'b0, 2'd0, (osp_total_c[7:0] + {{5{iss_stack_delta_c[2]}}, iss_stack_delta_c}), p2_coff_c + 24'd2}
+                        : {1'b0, op1_c.aux32[24], 2'd0, (osp_total_c[7:0] + {{5{iss_stack_delta_c[2]}}, iss_stack_delta_c}), op1_c.aux32[23:0]};
         end else if (fe_stream_pair_emit_c && iss_is_f1_br_if_c && fe_pipe_ready_i) begin
           gcstk_re_c    = 1'b1;
           gcstk_raddr_c = (gcsp_q > (frame_gcsp_base_q + op1_c.ir[27:20]))
@@ -2756,7 +2557,7 @@ module mcu_chimera_fe #(
           gcstk_we_c    = 1'b1;
           gcstk_waddr_c = gcsp_q[6:0];
           gcstk_wdata_c = {1'b0, op0_c.msz[0], 2'd0, (osp_total_c[7:0] - 8'd1), 8'd0, op0_c.aux32[15:0]};
-        end else if (!spec_active_c && !elide0_c && !iss_valid_c && !s_is_spec_br_c) begin
+        end else if (!spec_active_c && !iss_valid_c && !s_is_spec_br_c) begin
           if (s_is_block_c) begin
             gcstk_we_c    = 1'b1;
             gcstk_waddr_c = gcsp_q[6:0];
@@ -2787,23 +2588,6 @@ module mcu_chimera_fe #(
       end else if ((fe_st_q == FE_STREAM_CALL_RD) && gcall_is_ind_q && !gcall_phase_q) begin
         ftbl_re_c    = 1'b1;
         ftbl_raddr_c = itbl_rd_q[6:0];
-      end else if ((fe_st_q == FE_DISPATCH) && (c0_f3_c == 3'd5)) begin
-        if ((c0_sub_c == 5'd0) && cur_from_uoc_q && (gcsp_q < 8'd128)) begin
-          gcstk_we_c    = 1'b1;
-          gcstk_waddr_c = gcsp_q[6:0];
-          gcstk_wdata_c = {1'b0, cur_const_q[24], 2'd0, osp_total_c[7:0], cur_const_q[23:0]};
-        end else if ((c0_sub_c == 5'd1) && (gcsp_q < 8'd128)) begin
-          gcstk_we_c    = 1'b1;
-          gcstk_waddr_c = gcsp_q[6:0];
-          gcstk_wdata_c = {1'b1, 1'b0, 2'd0, osp_total_c[7:0], cur_next_pc_q[23:0] - chim_code_base_i[23:0]};
-        end else if (c0_sub_c == 5'd3) begin
-          gcstk_re_c    = 1'b1;
-          gcstk_raddr_c = (gcsp_q > frame_gcsp_base_q) ? (gcsp_q[6:0] - 7'd1) : 7'd0;
-        end else if (c0_sub_c == 5'd5) begin
-          gcstk_re_c    = 1'b1;
-          gcstk_raddr_c = (gcsp_q > (frame_gcsp_base_q + cur_ir_q[27:20]))
-                        ? (gcsp_q[6:0] - 7'd1 - cur_ir_q[26:20]) : 7'd0;
-        end
       end else if ((fe_st_q == FE_CF_RD) && g_wb_sent_q && g_wb_ack_i && !g_wb_err_i) begin
         if (!cf_rd_is_if_q && (gcsp_q < 8'd128)) begin
           gcstk_we_c    = 1'b1;
@@ -2816,7 +2600,7 @@ module mcu_chimera_fe #(
         end
       end else if ((fe_st_q == FE_STREAM_BRTBL) && g_wb_sent_q && g_wb_ack_i && !g_wb_err_i) begin
         br_d_v = gcall_phase_q ? g_wb_dat_i[{g_wb_adr_q[2:0], 3'b000} +: 8] : g_wb_dat_i[47:40];
-        if (gcall_phase_q || (gcall_tidx_q >= {16'd0, g_wb_dat_i[39:24]})) begin
+        if (gcall_phase_q || (cur_const_q[31:0] >= {16'd0, g_wb_dat_i[39:24]})) begin
           gcstk_re_c    = 1'b1;
           gcstk_raddr_c = (gcsp_q > (frame_gcsp_base_q + br_d_v))
                         ? (gcsp_q[6:0] - 7'd1 - br_d_v[6:0]) : 7'd0;
@@ -2836,8 +2620,8 @@ module mcu_chimera_fe #(
         fe_scad_req_o.is_sqrt  = cur_ir_q[20]; // 28=FDIV (0), 29=FSQRT (1)
         fe_scad_req_o.fmt      = FP_FMT_S;
         fe_scad_req_o.rm       = 3'd0;
-        fe_scad_req_o.a        = sfp_a_q;
-        fe_scad_req_o.b        = sfp_b_q;
+        fe_scad_req_o.a        = cur_const_q[31:0];
+        fe_scad_req_o.b        = cur_const_q[63:32];
         fe_scad_req_o.rd       = 5'd0;
         fe_scad_req_o.is_guest = 1'b1;
       end else begin
@@ -2846,10 +2630,10 @@ module mcu_chimera_fe #(
         fe_sca0_req_o.src_fmt    = FP_FMT_S;
         fe_sca0_req_o.dst_fmt    = FP_FMT_S;
         fe_sca0_req_o.rm         = (cur_ir_q[24:20] == FOP_CVT_FI) ? 3'd1 : 3'd0;
-        fe_sca0_req_o.a          = sfp_a_q;
-        fe_sca0_req_o.b          = sfp_b_q;
+        fe_sca0_req_o.a          = cur_const_q[31:0];
+        fe_sca0_req_o.b          = cur_const_q[63:32];
         fe_sca0_req_o.c          = 32'd0;
-        fe_sca0_req_o.int_a      = cur_ir_q[26] ? {{32{sfp_a_q[31]}}, sfp_a_q} : {32'd0, sfp_a_q};
+        fe_sca0_req_o.int_a      = cur_ir_q[26] ? {{32{cur_const_q[31]}}, cur_const_q[31:0]} : {32'd0, cur_const_q[31:0]};
         fe_sca0_req_o.cvt_is64   = 1'b0;
         fe_sca0_req_o.cvt_signed = cur_ir_q[26];
         fe_sca0_req_o.rd         = 5'd0;
@@ -2871,6 +2655,16 @@ module mcu_chimera_fe #(
   always_ff @(posedge clk_i) begin : ff_bsram_ftbl
     if (ftbl_we_c)                      ftbl_mem[ftbl_waddr_c] <= ftbl_wdata_c;
     if (ftbl_re_c && !sram_sleep_en_c)  ftbl_rd_q              <= ftbl_mem[ftbl_raddr_c];
+  end
+  wire        fe_aux_we_c   = ret_stk_we_c || bt_we_c;
+  wire [5:0]  fe_aux_addr_c = ret_stk_we_c ? {2'b10, call_sp_q}
+                            : bt_we_c      ? {1'b0, bt_wi_c}
+                            : ((fe_st_q == FE_STREAM) && s_is_br_tbl_c) ? {1'b0, bt_ridx_c}
+                                                                        : {2'b10, (call_sp_q - 4'd2)};
+  wire [31:0] fe_aux_wdat_c = ret_stk_we_c ? ret_stk_wd_c : bt_wd_c;
+  always_ff @(posedge clk_i) begin : ff_bsram_fe_aux
+    if (fe_aux_we_c) fe_aux_mem[fe_aux_addr_c] <= fe_aux_wdat_c;
+    else             fe_aux_rd_q               <= fe_aux_mem[fe_aux_addr_c];
   end
   always_ff @(posedge clk_i) begin : ff_bsram_itbl
     if (itbl_we_c)                      itbl_mem[itbl_waddr_c] <= itbl_wdata_c;
@@ -2925,8 +2719,8 @@ module mcu_chimera_fe #(
     end
   end
 
-  // Aux Wishbone Drive (Read-Only: CF table, br_table, LEB64 tail bytes)
-  assign g_wb_req_o = ((fe_st_q == FE_CF_RD) || (fe_st_q == FE_STREAM_BRTBL) || (fe_st_q == FE_LEB64)) && !g_wb_sent_q;
+  // Aux Wishbone Drive (Read-Only: CF table, br_table on BSRAM miss, LEB64 tail bytes)
+  assign g_wb_req_o = ((fe_st_q == FE_CF_RD) || ((fe_st_q == FE_STREAM_BRTBL) && !bt_chk_q) || (fe_st_q == FE_LEB64)) && !g_wb_sent_q;
   assign g_wb_we_o  = 1'b0;
   assign g_wb_adr_o = {g_pc_hi_q, g_wb_adr_q[31:3], 3'b000};
   assign g_wb_dat_o = 64'd0;
@@ -2949,20 +2743,172 @@ module mcu_chimera_fe #(
   wire [63:0] grow_new_lim_c = chim_linmem_lim_i + {16'd0, backend_res_i[31:0], 16'd0};
 
   // Shared 2-Deep Speculative Checkpoint FIFO Push / Pop Qualifiers (handles simultaneous push + pop!)
-  wire spec_push_stream_c = guest_active_i && !fe_pipe_abort_i && (fe_st_q == FE_STREAM) && !g_ex_redir_i &&
-                            (step_q == 4'd0) && fe_pipe_ready_i &&
-                            ((fe_stream_pair_emit_c && iss_is_spec_br_c) || fe_stream_spec_br_c);
+  wire spec_push_pair_c   = guest_active_i && !fe_pipe_abort_i && (fe_st_q == FE_STREAM) && !g_ex_redir_i &&
+                            (step_q == 4'd0) && !(!spec_active_c && (irq_take_i || wdt_exp_i)) &&
+                            nano_active_valid_o && op0_v_c && fe_stream_pair_emit_c && iss_is_spec_br_c && fe_pipe_ready_i;
+  wire spec_push_solo_c   = guest_active_i && !fe_pipe_abort_i && (fe_st_q == FE_STREAM) && !g_ex_redir_i &&
+                            (step_q == 4'd0) && !(!spec_active_c && (irq_take_i || wdt_exp_i)) &&
+                            nano_active_valid_o && op0_v_c && !fe_stream_pair_emit_c && fe_stream_spec_br_c && fe_pipe_ready_i;
   wire spec_push_pp_c     = guest_active_i && !fe_pipe_abort_i && (fe_st_q == FE_STREAM_PP) &&
                             (pp_cnt_q != 4'd0) && spp_ras_fin_c && fe_pipe_ready_i;
-  wire spec_push_any_c    = spec_push_stream_c || spec_push_pp_c;
+  wire spec_push_any_c    = spec_push_pair_c || spec_push_solo_c || spec_push_pp_c;
   wire spec_pop_ok_c      = guest_active_i && !fe_pipe_abort_i && g_ex_br_ok_i && !g_ex_redir_i && spec_active_c;
+
+  // Factored single-point speculative checkpoint builder & dedicated `ff_spec` + `ff_gbuf` blocks!
+  // (Pulls 380+ data FFs out of the giant 28-state FSM case -> cuts ~1,000+ LUTs!)
+  spec_ent_t spec_push_ent_c;
+  logic [2:0] pair_tos_post_c;
+  logic [3:0] pair_rat_post_c;
+  always_comb begin : comb_spec_push
+    case (iss_stack_delta_c)
+      3'sd2:  begin pair_tos_post_c = eff_tos_ptr_c + 3'd2; pair_rat_post_c = eff_rat_cnt_c + 4'd2; end
+      3'sd1:  begin pair_tos_post_c = eff_tos_ptr_c + 3'd1; pair_rat_post_c = eff_rat_cnt_c + 4'd1; end
+      -3'sd1: begin pair_tos_post_c = eff_tos_ptr_c - 3'd1; pair_rat_post_c = (eff_rat_cnt_c >= 4'd1) ? (eff_rat_cnt_c - 4'd1) : 4'd0; end
+      -3'sd2: begin pair_tos_post_c = eff_tos_ptr_c - 3'd2; pair_rat_post_c = (eff_rat_cnt_c >= 4'd2) ? (eff_rat_cnt_c - 4'd2) : 4'd0; end
+      -3'sd3: begin pair_tos_post_c = eff_tos_ptr_c - 3'd3; pair_rat_post_c = (eff_rat_cnt_c >= 4'd3) ? (eff_rat_cnt_c - 4'd3) : 4'd0; end
+      default:begin pair_tos_post_c = eff_tos_ptr_c;        pair_rat_post_c = eff_rat_cnt_c; end
+    endcase
+
+    spec_push_ent_c           = '0;
+    spec_push_ent_c.gcsp_save = eff_gcsp_c;
+    spec_push_ent_c.ras_sp    = bpu_g_ras_sp_i;
+    spec_push_ent_c.ras_cnt   = bpu_g_ras_cnt_i;
+    if (spec_push_pair_c) begin
+      spec_push_ent_c.tos_ptr     = pair_tos_post_c;
+      spec_push_ent_c.rat_cnt     = pair_rat_post_c;
+      spec_push_ent_c.br_pc       = op0_pc_c;
+      spec_push_ent_c.pred_tkn    = iss_spec_pred_tkn_c;
+      spec_push_ent_c.is_br_if    = iss_is_f1_br_if_c;
+      spec_push_ent_c.is_if       = iss_is_f1_if_c;
+      spec_push_ent_c.if_has_else = (op1_c.aux32[31:16] != 16'd0);
+      spec_push_ent_c.br_depth    = op1_c.ir[27:20];
+    end else if (spec_push_solo_c) begin
+      spec_push_ent_c.tos_ptr     = (s_is_spec_br_if_c || s_is_spec_if_c) ? (eff_tos_ptr_c - 3'd1) : eff_tos_ptr_c;
+      spec_push_ent_c.rat_cnt     = (s_is_spec_br_if_c || s_is_spec_if_c) ? (eff_rat_cnt_c - 4'd1) : eff_rat_cnt_c;
+      spec_push_ent_c.br_pc       = op0_pc_c;
+      spec_push_ent_c.pred_tkn    = s_spec_br_pred_tkn_c;
+      spec_push_ent_c.is_br_if    = s_is_spec_br_if_c;
+      spec_push_ent_c.is_if       = s_is_spec_if_c;
+      spec_push_ent_c.if_has_else = (op0_c.aux32[31:16] != 16'd0);
+      spec_push_ent_c.br_depth    = op0_c.ir[27:20];
+      spec_push_ent_c.is_ras_ret  = s_is_ras_bx_c;
+    end else begin // spec_push_pp_c
+      spec_push_ent_c.tos_ptr     = tos_ptr_q;
+      spec_push_ent_c.rat_cnt     = rat_cnt_q;
+      spec_push_ent_c.br_pc       = cur_pc_q;
+      spec_push_ent_c.pred_tkn    = 1'b1;
+      spec_push_ent_c.is_ras_ret  = 1'b1;
+      spec_push_ent_c.ras_is_pop  = 1'b1;
+    end
+  end
+
+  wire [7:0]  sp_gc_avail_c    = gcsp_q - frame_gcsp_base_q;
+  wire [7:0]  sp_gc_idx_c      = gcsp_q - 8'd1 - spec_gc_depth_c;
+  wire [8:0]  sp_gc_tgt_osp_c  = {1'b0, gcstk_rd_q[31:24]};
+  wire        sp_gc_keep_c     = gcstk_rd_q[34];
+  wire        sp_gc_fast_c     = (spec_gc_depth_c < sp_gc_avail_c) &&
+                                 (sp_gc_keep_c ? (spec_gc_osp_c == (sp_gc_tgt_osp_c + 9'd1))
+                                               : (spec_gc_osp_c == sp_gc_tgt_osp_c));
+  wire [31:0] sp_gc_tgt_c      = (spec_gc_depth_c < sp_gc_avail_c)
+                               ? (chim_code_base_i[31:0] + {8'd0, gcstk_rd_q[23:0]})
+                               : ret_rpc_c;
+  wire [7:0]  sp_gc_new_gcsp_c = gcstk_rd_q[35] ? (sp_gc_idx_c + 8'd1) : sp_gc_idx_c;
+
+  // Resetless speculative checkpoint entries (qualified by spec_cnt_q != 0 -> removes 214 FFs from rst_i!)
+  always_ff @(posedge clk_i) begin : ff_spec_entries
+    if (spec_br_gc_rd_pend_q) begin
+      if (spec_br_gc_rd_slot_q) begin
+        spec1_q.br_taken_tgt  <= sp_gc_tgt_c;
+        spec1_q.br_new_gcsp   <= sp_gc_new_gcsp_c;
+        spec1_q.br_fast_ok    <= sp_gc_fast_c;
+        spec1_q.force_mispred <= !sp_gc_fast_c;
+      end else begin
+        spec0_q.br_taken_tgt  <= sp_gc_tgt_c;
+        spec0_q.br_new_gcsp   <= sp_gc_new_gcsp_c;
+        spec0_q.br_fast_ok    <= sp_gc_fast_c;
+        spec0_q.force_mispred <= !sp_gc_fast_c;
+      end
+    end
+    if (spec_push_any_c) begin
+      if (spec_tail_q) spec1_q <= spec_push_ent_c;
+      else             spec0_q <= spec_push_ent_c;
+    end
+  end
+
+  // Isolated 8x32b Stack-RAT shadow snoop FFs + isolated UOC/IBUF/RetTop pure-data FFs (breaks high-fanout FE CE!)
+  always_ff @(posedge clk_i) begin : ff_rat_snoop
+    if (rst_i || chim_guest_flush_i) begin
+      for (int k = 0; k < 8; k = k + 1) rat_snoop_q[k] <= 32'd0;
+    end else begin
+      if (rf_wb_snoop_v_i)    rat_snoop_q[rf_wb_snoop_slot_i]    <= rf_wb_snoop_dat_i;
+      if (rf_wb_p1_snoop_v_i) rat_snoop_q[rf_wb_p1_snoop_slot_i] <= rf_wb_p1_snoop_dat_i;
+    end
+  end
+
+  always_ff @(posedge clk_i) begin : ff_fe_pure_data
+    if (uoc_rd_en_c) uoc_pend_pc_q <= uoc_rd_pc_c;
+    if (ret_rd_pend_q) begin
+      ret_top_q <= fe_aux_rd_q;
+    end else if (ret_stk_we_c) begin
+      ret_top_q <= ret_stk_wd_c;
+    end
+    if (((fe_st_q == FE_FETCH) && !irq_take_i && !wdt_exp_i && !(BSRAM_UOC_EN && nano_active_valid_o) && ibuf_hit_i) ||
+        ((fe_st_q == FE_UOC_CHK) && ibuf_hit_i) ||
+        ((fe_st_q == FE_IBUF_WAIT) && ibuf_refill_done_i && !ibuf_refill_err_i)) begin
+      guest_bytes_q <= ibuf_win64_i;
+    end
+    if ((fe_st_q == FE_CF_RD) && g_wb_sent_q && g_wb_ack_i && !g_wb_err_i) begin
+      if (!cf_rd_is_if_q) begin
+        cf_uoc_aux_q <= g_wb_dat_i[31:0];
+        cf_uoc_msz_q <= 4'd0;
+      end else if (!cur_from_uoc_q && (g_wb_dat_i[23:16] == 8'd0) && (g_wb_dat_i[55:48] == 8'd0)) begin
+        cf_uoc_aux_q <= {g_wb_dat_i[47:32], g_wb_dat_i[15:0]};
+        cf_uoc_msz_q <= {3'b000, g_wb_dat_i[24]};
+      end
+    end
+  end
+
+  (* syn_maxfan = 48 *) wire fe_ctrl_idle_c = !guest_active_i || fe_pipe_abort_i;
+  (* syn_maxfan = 48 *) wire fe_ctrl_enter_c = guest_enter_i;
+
+  gbuf_ent_t gbuf_cold_ent_c;
+  always_comb begin : comb_gbuf_cold
+    gbuf_cold_ent_c         = '0;
+    gbuf_cold_ent_c.ir      = cur_ir_q;
+    gbuf_cold_ent_c.len     = uoc_wr_len_c;
+    gbuf_cold_ent_c.aux32   = uoc_wr_aux32_c;
+    gbuf_cold_ent_c.sext64  = uoc_wr_sext64_c && uoc_wr_aux32_c[31];
+    gbuf_cold_ent_c.msz     = cur_nano_msz_q;
+    gbuf_cold_ent_c.is_mem  = cur_nano_is_mem_q;
+    gbuf_cold_ent_c.is_v128 = uoc_wr_is_v128_c;
+    gbuf_cold_ent_c.cold    = 1'b1;
+  end
+
+  wire gbuf_cold_en_c  = !guest_enter_i && guest_active_i && !fe_pipe_abort_i &&
+                         (fe_st_q == FE_DISPATCH) && !uoc_scrub_busy_w && disp_cold_stream_c;
+  wire gbuf_shift_en_c = !guest_enter_i && guest_active_i && !fe_pipe_abort_i &&
+                         (fe_st_q == FE_STREAM) && !g_ex_redir_i && (step_q == 4'd0) &&
+                         !(!spec_active_c && (irq_take_i || wdt_exp_i)) &&
+                         nano_active_valid_o && op0_v_c && !st0_redir_c && !st0_leave_c;
+
+  always_ff @(posedge clk_i) begin : ff_gbuf_entries
+    if (gbuf_cold_en_c) begin
+      gbuf0_q <= gbuf_cold_ent_c;
+    end else if (gbuf_shift_en_c) begin
+      unique case (st0_consume_c[1:0])
+        2'd0: begin gbuf0_q <= mwin_c[0]; gbuf1_q <= mwin_c[1]; end
+        2'd1: begin gbuf0_q <= mwin_c[1]; gbuf1_q <= in1_c;     end
+        2'd2: begin gbuf0_q <= in1_c;                           end
+        default: ;
+      endcase
+    end
+  end
 
   always_ff @(posedge clk_i) begin : ff_chimera_fe
     if (rst_i) begin
       fe_st_q             <= FE_IDLE;
       rat_ret_st_q        <= FE_DISPATCH;
       drain_next_st_q     <= FE_FETCH;
-      for (int k = 0; k < 8; k = k + 1) rat_snoop_q[k] <= 32'd0;
       tos_act_q           <= 4'd0;
       g_pc_hi_q           <= 32'd0;
       g_pc_q              <= 32'd0;
@@ -2970,7 +2916,6 @@ module mcu_chimera_fe #(
       cur_next_pc_q       <= 32'd0;
       cur_ir_q            <= 32'h0000_0013;
       greg_word_q         <= 32'd0;
-      guest_bytes_q       <= 64'd0;
       cur_const_q         <= 64'd0;
       cur_glen_q          <= 4'd1;
       cur_from_uoc_q      <= 1'b0;
@@ -2992,11 +2937,9 @@ module mcu_chimera_fe #(
       tos_val_q           <= 64'd0;
       rat_fill_rd_q       <= 1'b0;
 
-      gbuf_cnt_q            <= 3'd0;
+      gbuf_cnt_q            <= 2'd0;
       fetch_pc_q            <= 32'd0;
       uoc_pend_q            <= 1'b0;
-      uoc_pend_pc_q         <= 32'd0;
-      uoc_pend_cold_q       <= 1'b0;
       uoc_miss_pend_q       <= 1'b0;
       uoc_miss_pc_q         <= 32'd0;
       cold_pipe_live_q      <= 1'b0;
@@ -3004,21 +2947,22 @@ module mcu_chimera_fe #(
       br_loc_way_q          <= 1'b0;
       br_loc_pc_q           <= 16'd0;
       br_loc_idx_q          <= 10'd0;
-      bt_v_q                <= 16'd0;
+      bt_v_q                <= 32'd0;
+      bt_ridx_q             <= 5'd0;
+      bt_chk_q              <= 1'b0;
       sbr_from_bt_q         <= 1'b0;
+      ret_rd_pend_q         <= 1'b0;
 
-      spec0_q               <= '0;
-      spec1_q               <= '0;
       spec_head_q           <= 1'b0;
       spec_tail_q           <= 1'b0;
       spec_cnt_q            <= 2'd0;
       spec_br_gc_rd_pend_q  <= 1'b0;
       spec_br_gc_rd_slot_q  <= 1'b0;
+      spec_gc_osp_q         <= 9'd0;
       sbr_already_retired_q <= 1'b0;
       sbr_has_loc_q         <= 1'b0;
       sbr_uoc_idx_q         <= 10'd0;
       sbr_uoc_way_q         <= 1'b0;
-      ras_force_cap_q       <= 1'b0;
       ras_cap_retired_q     <= 1'b0;
       ras_pop_cap_pend_q    <= 1'b0;
       ras_is_pop_cap_q      <= 1'b0;
@@ -3031,7 +2975,6 @@ module mcu_chimera_fe #(
       gcsp_q              <= 8'd0;
       frame_gcsp_base_q   <= 8'd0;
       itbl_len_q          <= 16'd0;
-      for (int k = 0; k < 14; k = k + 1) ret_stk_q[k]    <= 42'd0;
       for (int k = 0; k < 16; k = k + 1) gsubop_tbl_q[k] <= 6'd0;
 
       vsub_desc_q         <= 16'd0;
@@ -3043,32 +2986,24 @@ module mcu_chimera_fe #(
       vloc_xfer_src_q     <= 5'd0;
       vloc_xfer_dst_q     <= 5'd0;
       v128_phase_q        <= 2'd0;
-      v128_off_q          <= 32'd0;
 
       cf_rd_is_if_q       <= 1'b0;
       cf_uoc_fill_q       <= 1'b0;
-      cf_uoc_aux_q        <= 32'd0;
-      cf_uoc_msz_q        <= 4'd0;
       gc_br_depth_q       <= 8'd0;
       gc_br_is_else_q     <= 1'b0;
       gcall_is_ind_q      <= 1'b0;
       gcall_phase_q       <= 1'b0;
       gcall_exp_type_q    <= 8'd0;
-      gcall_tidx_q        <= 32'd0;
-      gcall_ret_off_q     <= 24'd0;
+      gcall_ret_off_q     <= 16'd0;
       gcall_fidx_q        <= 7'd0;
-      sfp_a_q             <= 32'd0;
-      sfp_b_q             <= 32'd0;
       sfp_sent_q          <= 1'b0;
       sfp_mode_q          <= 1'b0;
       cs_n_params_q       <= 5'd0;
       cs_n_locals_q       <= 6'd0;
       cs_idx_q            <= 6'd0;
       cs_phase_q          <= 2'd0;
-      cs_tgt_pc_q         <= 32'd0;
       unw_tgt_osp_q       <= 9'd0;
       unw_keep_q          <= 1'b0;
-      unw_tgt_pc_q        <= 32'd0;
 
       pp_is_push_q        <= 1'b0;
       pp_is_ldmstm_q      <= 1'b0;
@@ -3081,9 +3016,7 @@ module mcu_chimera_fe #(
       pp_mask_q           <= 9'd0;
       pp_rem_mask_q       <= 9'd0;
       cap_mode_q          <= FE_CAP_NONE;
-      cold_replay_q       <= 1'b0;
 
-      leb64_acc_q         <= 64'd0;
       leb64_idx_q         <= 3'd0;
       g_wb_sent_q         <= 1'b0;
       g_wb_adr_q          <= 32'd0;
@@ -3095,7 +3028,6 @@ module mcu_chimera_fe #(
       g_ibuf_refill_start_o <= 1'b0;
       fe_vmem_req_o         <= '0;
       g_retire_inc_q        <= 1'b0;
-      g_retire_inc2_q       <= 1'b0;
       g_vpu_ops_inc_o       <= 1'b0;
       g_vpu_flags_we_o      <= 1'b0;
       g_vpu_fflags_o        <= 5'd0;
@@ -3114,7 +3046,6 @@ module mcu_chimera_fe #(
       g_ibuf_refill_start_o <= 1'b0;
       fe_vmem_req_o.valid   <= 1'b0;
       g_retire_inc_q        <= 1'b0;
-      g_retire_inc2_q       <= 1'b0;
       g_vpu_ops_inc_o       <= 1'b0;
       g_vpu_flags_we_o      <= 1'b0;
       g_linmem_grow_we_o    <= 1'b0;
@@ -3130,10 +3061,6 @@ module mcu_chimera_fe #(
 
       // Universal synchronous UOC lookup tracker (matches u_bsram_uoc.rd_en_i 1:1!)
       uoc_pend_q <= uoc_rd_en_c;
-      if (uoc_rd_en_c) begin
-        uoc_pend_pc_q   <= uoc_rd_pc_c;
-        uoc_pend_cold_q <= (fe_st_q == FE_FETCH) ? cold_replay_q : 1'b0;
-      end
       if (cold_pipe_live_q && np_pipe_empty_i) begin
         cold_pipe_live_q <= 1'b0;
       end
@@ -3147,6 +3074,11 @@ module mcu_chimera_fe #(
         end
       end
 
+      // Complete 1-cycle synchronous BSRAM return-stack top latch
+      if (ret_rd_pend_q) begin
+        ret_rd_pend_q <= 1'b0;
+      end
+
       // Fresh container launch flush (NEVER fires on IRQ resume mret!)
       if (chim_guest_flush_i) begin
         tos_ptr_q             <= 3'd0;
@@ -3157,7 +3089,7 @@ module mcu_chimera_fe #(
         frame_gcsp_base_q     <= 8'd0;
         nzcv_q                <= 4'd0;
         vsp_q                 <= 5'd0;
-        gbuf_cnt_q            <= 3'd0;
+        gbuf_cnt_q            <= 2'd0;
         uoc_pend_q            <= 1'b0;
         uoc_miss_pend_q       <= 1'b0;
         cold_pipe_live_q      <= 1'b0;
@@ -3168,62 +3100,30 @@ module mcu_chimera_fe #(
         sbr_already_retired_q <= 1'b0;
         sbr_has_loc_q         <= 1'b0;
         sbr_from_bt_q         <= 1'b0;
+        bt_chk_q              <= 1'b0;
         br_loc_v_q            <= 1'b0;
-        bt_v_q                <= 16'd0;
-        ras_force_cap_q       <= 1'b0;
+        bt_v_q                <= 32'd0;
+        ret_rd_pend_q         <= 1'b0;
         ras_cap_retired_q     <= 1'b0;
         ras_pop_cap_pend_q    <= 1'b0;
         ras_is_pop_cap_q      <= 1'b0;
         pp_ras_pc_q           <= 1'b0;
         prev_uoc_v_q          <= 1'b0;
-        for (int k = 0; k < 8; k = k + 1) rat_snoop_q[k] <= 32'd0;
       end
       if (uoc_flush_c) begin
         prev_uoc_v_q <= 1'b0;
         br_loc_v_q   <= 1'b0;
-        bt_v_q       <= 16'd0;
+        bt_v_q       <= 32'd0;
       end
 
-      // Direct EX P0/P1 ALU & MEM MUL -> FE NZCV update + Pure-FF In-Order RF_WB Stack-RAT Shadow Snoop!
+      // Direct EX P0/P1 ALU & MEM MUL -> FE NZCV update
       if (mem_mul_nz_i[2] || (ex_nzcv_mask_i != 4'd0)) begin
         nzcv_q <= live_nzcv_c;
       end
-      if (rf_wb_snoop_v_i) begin
-        rat_snoop_q[rf_wb_snoop_slot_i] <= rf_wb_snoop_dat_i;
-      end
-      if (rf_wb_p1_snoop_v_i) begin
-        rat_snoop_q[rf_wb_p1_snoop_slot_i] <= rf_wb_p1_snoop_dat_i;
-      end
 
-      // Capture GCStk target & fast-path check 1 cycle after speculative br_if / F1 emit (pure FFs into EX!)
+      // Clear 1-cycle speculative GCStk lookup pending flag (patch performed cleanly in ff_spec_entries!)
       if (spec_br_gc_rd_pend_q) begin
-        logic [7:0]  sp_avail_v, sp_idx_v, sp_new_gcsp_v;
-        logic [8:0]  sp_tgt_osp_v;
-        logic [31:0] sp_tgt_v;
-        logic        sp_keep_v, sp_fast_v;
-        sp_avail_v    = gcsp_q - frame_gcsp_base_q;
-        sp_idx_v      = gcsp_q - 8'd1 - spec_gc_depth_c;
-        sp_tgt_osp_v  = {1'b0, gcstk_rd_q[31:24]};
-        sp_keep_v     = gcstk_rd_q[34];
-        sp_fast_v     = (spec_gc_depth_c < sp_avail_v) &&
-                        (sp_keep_v ? (spec_gc_osp_c == (sp_tgt_osp_v + 9'd1))
-                                   : (spec_gc_osp_c == sp_tgt_osp_v));
-        sp_tgt_v      = (spec_gc_depth_c < sp_avail_v)
-                      ? (chim_code_base_i[31:0] + {8'd0, gcstk_rd_q[23:0]})
-                      : ret_rpc_c;
-        sp_new_gcsp_v = gcstk_rd_q[35] ? (sp_idx_v + 8'd1) : sp_idx_v;
         spec_br_gc_rd_pend_q <= 1'b0;
-        if (spec_br_gc_rd_slot_q) begin
-          spec1_q.br_taken_tgt  <= sp_tgt_v;
-          spec1_q.br_new_gcsp   <= sp_new_gcsp_v;
-          spec1_q.br_fast_ok    <= sp_fast_v;
-          spec1_q.force_mispred <= !sp_fast_v;
-        end else begin
-          spec0_q.br_taken_tgt  <= sp_tgt_v;
-          spec0_q.br_new_gcsp   <= sp_new_gcsp_v;
-          spec0_q.br_fast_ok    <= sp_fast_v;
-          spec0_q.force_mispred <= !sp_fast_v;
-        end
       end
 
       // Authoritative EX-Stage Correct Speculative Guest Branch Resolution + 2-Deep FIFO Pointer Advance!
@@ -3245,14 +3145,13 @@ module mcu_chimera_fe #(
 
       if (fe_uop_valid_o && !uop_issued_q) uop_issued_q <= 1'b1;
 
-      if (guest_enter_i) begin
+      if (fe_ctrl_enter_c) begin
         g_pc_hi_q             <= enter_pc_i[63:32];
         g_pc_q                <= enter_pc_i[31:0];
         fetch_pc_q            <= enter_pc_i[31:0];
         step_q                <= 4'd0;
         uop_issued_q          <= 1'b0;
-        cold_replay_q         <= 1'b0;
-        gbuf_cnt_q            <= 3'd0;
+        gbuf_cnt_q            <= 2'd0;
         uoc_pend_q            <= 1'b0;
         uoc_miss_pend_q       <= 1'b0;
         cold_pipe_live_q      <= 1'b0;
@@ -3263,20 +3162,19 @@ module mcu_chimera_fe #(
         sbr_already_retired_q <= 1'b0;
         sbr_has_loc_q         <= 1'b0;
         sbr_from_bt_q         <= 1'b0;
+        bt_chk_q              <= 1'b0;
         br_loc_v_q            <= 1'b0;
-        ras_force_cap_q       <= 1'b0;
         ras_cap_retired_q     <= 1'b0;
         ras_pop_cap_pend_q    <= 1'b0;
         ras_is_pop_cap_q      <= 1'b0;
         pp_ras_pc_q           <= 1'b0;
         prev_uoc_v_q          <= 1'b0;
         fe_st_q               <= FE_FETCH;
-      end else if (!guest_active_i || fe_pipe_abort_i) begin
+      end else if (fe_ctrl_idle_c) begin
         fe_st_q               <= FE_IDLE;
         step_q                <= 4'd0;
         uop_issued_q          <= 1'b0;
-        cold_replay_q         <= 1'b0;
-        gbuf_cnt_q            <= 3'd0;
+        gbuf_cnt_q            <= 2'd0;
         uoc_pend_q            <= 1'b0;
         uoc_miss_pend_q       <= 1'b0;
         cold_pipe_live_q      <= 1'b0;
@@ -3287,8 +3185,8 @@ module mcu_chimera_fe #(
         sbr_already_retired_q <= 1'b0;
         sbr_has_loc_q         <= 1'b0;
         sbr_from_bt_q         <= 1'b0;
+        bt_chk_q              <= 1'b0;
         br_loc_v_q            <= 1'b0;
-        ras_force_cap_q       <= 1'b0;
         ras_cap_retired_q     <= 1'b0;
         ras_pop_cap_pend_q    <= 1'b0;
         ras_is_pop_cap_q      <= 1'b0;
@@ -3323,13 +3221,11 @@ module mcu_chimera_fe #(
           end else if (BSRAM_UOC_EN && nano_active_valid_o) begin
             cur_pc_q        <= g_pc_q;
             fetch_pc_q      <= g_pc_q;
-            gbuf_cnt_q      <= 3'd0;
+            gbuf_cnt_q      <= 2'd0;
             uoc_miss_pend_q <= 1'b0;
-            cold_replay_q   <= 1'b0;
             fe_st_q         <= FE_STREAM;
           end else if (ibuf_hit_i) begin
             cur_pc_q      <= g_pc_q;
-            guest_bytes_q <= ibuf_win64_i;
             nano_sent_q   <= 1'b0;
             fe_st_q       <= FE_WAIT_NANO;
           end else begin
@@ -3346,7 +3242,7 @@ module mcu_chimera_fe #(
             spec_head_q          <= 1'b0;
             spec_tail_q          <= 1'b0;
             spec_br_gc_rd_pend_q <= 1'b0;
-            gbuf_cnt_q           <= 3'd0;
+            gbuf_cnt_q           <= 2'd0;
             uoc_miss_pend_q      <= 1'b0;
             prev_uoc_v_q         <= 1'b0;
             br_loc_v_q           <= 1'b0;
@@ -3415,7 +3311,7 @@ module mcu_chimera_fe #(
                 adv_pc_v        = s_is_greg_bl_c ? greg_br_tgt_c : cur_next_pc_q;
                 g_pc_q          <= adv_pc_v;
                 fetch_pc_q      <= adv_pc_v;
-                gbuf_cnt_q      <= 3'd0;
+                gbuf_cnt_q      <= 2'd0;
                 uoc_miss_pend_q <= 1'b0;
                 step_q          <= 4'd0;
               end else begin
@@ -3425,7 +3321,7 @@ module mcu_chimera_fe #(
           end else if (!spec_active_c && (irq_take_i || wdt_exp_i)) begin
             // Precise guest macro boundary IRQ/WDT: drain CORE_NPIPE (2-3 cycles) then trap!
             prev_uoc_v_q    <= 1'b0;
-            gbuf_cnt_q      <= 3'd0;
+            gbuf_cnt_q      <= 2'd0;
             uoc_miss_pend_q <= 1'b0;
             drain_next_st_q <= FE_FETCH;
             fe_st_q         <= FE_PIPE_DRAIN;
@@ -3435,9 +3331,8 @@ module mcu_chimera_fe #(
             if (!spec_active_c) begin
               logic [31:0] miss_pc_v;
               miss_pc_v        = in_miss_now_c ? uoc_pend_pc_q : (uoc_miss_pend_q ? uoc_miss_pc_q : g_pc_q);
-              gbuf_cnt_q       <= 3'd0;
+              gbuf_cnt_q       <= 2'd0;
               uoc_miss_pend_q  <= 1'b0;
-              cold_replay_q    <= 1'b0;
               g_pc_q           <= miss_pc_v;
               cur_pc_q         <= miss_pc_v;
               if (!nano_active_valid_o) begin
@@ -3467,7 +3362,7 @@ module mcu_chimera_fe #(
                 prev_uoc_v_q       <= 1'b1;
                 prev_uoc_idx_q     <= uoc_rd_hit_idx_w;
                 prev_uoc_way_q     <= uoc_rd_hit_way_w;
-                prev_uoc_next_pc_q <= uoc_pend_pc_q + {28'd0, uoc_rd_len_w};
+                prev_uoc_next_pc_q <= uoc_pend_end0_c;
               end else begin
                 prev_uoc_v_q <= 1'b0;
               end
@@ -3475,24 +3370,21 @@ module mcu_chimera_fe #(
               prev_uoc_v_q <= 1'b0;
             end
 
-            // Update Sliding FIFO (`gbuf0_q..gbuf3_q`), `fetch_pc_q`, `g_pc_q`, and deferred miss flag!
+            // Update 2-Entry Sliding FIFO count (`gbuf0_q, gbuf1_q` shift in ff_gbuf_entries!), `fetch_pc_q`, `g_pc_q`!
             if (st0_redir_c) begin
-              gbuf_cnt_q      <= 3'd0;
+              gbuf_cnt_q      <= 2'd0;
               uoc_miss_pend_q <= 1'b0;
               fetch_pc_q      <= st0_redir_pc_c;
               g_pc_q          <= st0_redir_pc_c;
             end else if (st0_leave_c) begin
-              gbuf_cnt_q      <= 3'd0;
+              gbuf_cnt_q      <= 2'd0;
               uoc_miss_pend_q <= 1'b0;
             end else begin
-              gbuf_cnt_q <= st0_rem_cnt_c;
-              unique case (st0_consume_c)
-                3'd0: begin gbuf0_q <= mwin_c[0]; gbuf1_q <= mwin_c[1]; gbuf2_q <= mwin_c[2]; end
-                3'd1: begin gbuf0_q <= mwin_c[1]; gbuf1_q <= mwin_c[2]; end
-                3'd2: begin gbuf0_q <= mwin_c[2]; end
-                default: ;
-              endcase
-              if (in_hit_c) fetch_pc_q <= in_end_pc_c;
+              // If stalled with 3 ops in mwin (gbuf_cnt==1 && in_cnt==2 && consume==0), clamp to 2 & keep fetch_pc at in1!
+              gbuf_cnt_q <= (st0_rem_cnt_c == 3'd3) ? 2'd2 : st0_rem_cnt_c[1:0];
+              if (in_hit_c) begin
+                fetch_pc_q <= (st0_rem_cnt_c == 3'd3) ? uoc_pend_end0_c : in_end_pc_c;
+              end
               if (in_miss_now_c) begin
                 uoc_miss_pend_q <= 1'b1;
                 uoc_miss_pc_q   <= uoc_pend_pc_q;
@@ -3500,122 +3392,52 @@ module mcu_chimera_fe #(
               if (st0_consume_c != 3'd0) g_pc_q <= st0_next_head_c;
             end
 
-            // Commit Slot-0 Elided 0-uop Marker (`drop`/`block`/`loop`/`end`) whenever executed alone or with op!
-            if (st0_elide_only_c) begin
-              if (m0_is_drop_c) begin
-                tos_ptr_q <= tos_ptr_q - 3'd1;
-                rat_cnt_q <= rat_cnt_q - 4'd1;
-              end else if (m0_is_blk_c || m0_is_loop_c) begin
-                gcsp_q      <= gcsp_q + 8'd1;
-                gcstk_ops_q <= gcstk_ops_q + 64'd1;
-              end else if (m0_is_end_c) begin
-                gcsp_q      <= gcsp_q - 8'd1;
-                gcstk_ops_q <= gcstk_ops_q + 64'd1;
-              end
-              if (!mwin_c[0].cold) bsram_uoc_hits_q <= bsram_uoc_hits_q + 64'd1;
-              g_retire_inc_q <= 1'b1;
-            end else if (fe_stream_pair_emit_c) begin
-              // 2-Op / 3-Op Paired / Folded / Dual-Issue Dispatch (plus optional Slot-0 Marker Elision!)
+            // 2-Op / 3-Op Paired / Folded / Dual-Issue / W-MRK Dispatch!
+            if (fe_stream_pair_emit_c) begin
               if (fe_pipe_ready_i) begin
-                logic [2:0] p_tos_v;
-                logic [3:0] p_rat_v;
                 logic [7:0] p_gcsp_v;
-                p_tos_v  = eff_tos_ptr_c;
-                p_rat_v  = eff_rat_cnt_c;
                 p_gcsp_v = eff_gcsp_c;
-                case (iss_stack_delta_c)
-                  3'sd2:  begin p_tos_v = eff_tos_ptr_c + 3'd2; p_rat_v = eff_rat_cnt_c + 4'd2; end
-                  3'sd1:  begin p_tos_v = eff_tos_ptr_c + 3'd1; p_rat_v = eff_rat_cnt_c + 4'd1; end
-                  -3'sd1: begin p_tos_v = eff_tos_ptr_c - 3'd1; p_rat_v = (eff_rat_cnt_c >= 4'd1) ? (eff_rat_cnt_c - 4'd1) : 4'd0; end
-                  -3'sd2: begin p_tos_v = eff_tos_ptr_c - 3'd2; p_rat_v = (eff_rat_cnt_c >= 4'd2) ? (eff_rat_cnt_c - 4'd2) : 4'd0; end
-                  -3'sd3: begin p_tos_v = eff_tos_ptr_c - 3'd3; p_rat_v = (eff_rat_cnt_c >= 4'd3) ? (eff_rat_cnt_c - 4'd3) : 4'd0; end
-                  default: ;
-                endcase
-                tos_ptr_q        <= p_tos_v;
-                rat_cnt_q        <= p_rat_v;
+                tos_ptr_q        <= pair_tos_post_c;
+                rat_cnt_q        <= pair_rat_post_c;
                 bsram_uoc_hits_q <= bsram_uoc_hits_q +
-                                    {63'd0, (elide0_c && !mwin_c[0].cold)} +
                                     {63'd0, !op0_c.cold} + {63'd0, !op1_c.cold} +
                                     {63'd0, ((iss_cnt_c == 2'd3) && !op2_c.cold)};
-                if (elide0_c) g_retire_inc_q <= 1'b1;
 
-                // Update gcsp_q & gcstk_ops_q (Slot-0 marker + W-BR cached br/else + speculative if!)
+                // Update gcsp_q & gcstk_ops_q (W-BR cached br/else + W-MRK block/loop/end + speculative if!)
                 if (iss_gc_drop_c != 8'd0) begin
                   p_gcsp_v    = eff_gcsp_c - iss_gc_drop_c;
-                  gcstk_ops_q <= gcstk_ops_q + 64'd1 + {63'd0, (elide0_c && m0_is_gc_c)};
+                  gcstk_ops_q <= gcstk_ops_q + 64'd1;
+                end else if (iss_gc_push_c) begin
+                  p_gcsp_v    = eff_gcsp_c + 8'd1;
+                  gcstk_ops_q <= gcstk_ops_q + 64'd1;
                 end else if (iss_is_spec_br_c && iss_is_f1_if_c && (!iss_spec_pred_tkn_c || (op1_c.aux32[31:16] != 16'd0))) begin
                   p_gcsp_v    = eff_gcsp_c + 8'd1;
-                end else if (elide0_c && m0_is_gc_c) begin
-                  gcstk_ops_q <= gcstk_ops_q + 64'd1;
                 end
-                if ((p_gcsp_v != gcsp_q) || (elide0_c && m0_is_gc_c)) gcsp_q <= p_gcsp_v;
+                if (p_gcsp_v != gcsp_q) gcsp_q <= p_gcsp_v;
 
                 if (iss_is_spec_br_c) begin
-                  spec_ent_t sp_new_v;
-                  sp_new_v               = '0;
-                  sp_new_v.tos_ptr       = p_tos_v;
-                  sp_new_v.rat_cnt       = p_rat_v;
-                  sp_new_v.gcsp_save     = eff_gcsp_c;
-                  sp_new_v.br_pc         = op0_pc_c;
-                  sp_new_v.pred_tkn      = iss_spec_pred_tkn_c;
-                  sp_new_v.is_br_if      = iss_is_f1_br_if_c;
-                  sp_new_v.is_if         = iss_is_f1_if_c;
-                  sp_new_v.if_has_else   = (op1_c.aux32[31:16] != 16'd0);
-                  sp_new_v.br_depth      = op1_c.ir[27:20];
-                  sp_new_v.osp_after_pop = eff_osp_tot_c - {5'd0, iss_f1_pop_c};
-                  sp_new_v.ras_sp        = bpu_g_ras_sp_i;
-                  sp_new_v.ras_cnt       = bpu_g_ras_cnt_i;
-                  if (spec_tail_q) spec1_q <= sp_new_v;
-                  else             spec0_q <= sp_new_v;
-                  spec_br_gc_rd_pend_q     <= iss_is_f1_br_if_c;
-                  spec_br_gc_rd_slot_q     <= spec_tail_q;
+                  spec_br_gc_rd_pend_q <= iss_is_f1_br_if_c;
+                  spec_br_gc_rd_slot_q <= spec_tail_q;
+                  spec_gc_osp_q        <= eff_osp_tot_c - {5'd0, iss_f1_pop_c};
                 end
               end
             end else if (fe_stream_spec_br_c) begin
               // Standalone Speculative Guest Conditional Branch OR Hardware Guest RAS Return (`BX lr`, 1c!)
               if (fe_pipe_ready_i) begin
-                logic [2:0] sb_tos_v;
-                logic [3:0] sb_rat_v;
-                spec_ent_t  sb_new_v;
-                sb_tos_v = (s_is_spec_br_if_c || s_is_spec_if_c) ? (eff_tos_ptr_c - 3'd1) : eff_tos_ptr_c;
-                sb_rat_v = (s_is_spec_br_if_c || s_is_spec_if_c) ? (eff_rat_cnt_c - 4'd1) : eff_rat_cnt_c;
-                tos_ptr_q        <= sb_tos_v;
-                rat_cnt_q        <= sb_rat_v;
+                tos_ptr_q        <= (s_is_spec_br_if_c || s_is_spec_if_c) ? (eff_tos_ptr_c - 3'd1) : eff_tos_ptr_c;
+                rat_cnt_q        <= (s_is_spec_br_if_c || s_is_spec_if_c) ? (eff_rat_cnt_c - 4'd1) : eff_rat_cnt_c;
                 if (!op0_c.cold) bsram_uoc_hits_q <= bsram_uoc_hits_q + 64'd1;
                 if (s_is_spec_if_c && (!s_spec_br_pred_tkn_c || (op0_c.aux32[31:16] != 16'd0))) begin
                   gcsp_q <= gcsp_q + 8'd1;
                 end
-                sb_new_v               = '0;
-                sb_new_v.tos_ptr       = sb_tos_v;
-                sb_new_v.rat_cnt       = sb_rat_v;
-                sb_new_v.gcsp_save     = gcsp_q;
-                sb_new_v.br_pc         = op0_pc_c;
-                sb_new_v.pred_tkn      = s_spec_br_pred_tkn_c;
-                sb_new_v.is_br_if      = s_is_spec_br_if_c;
-                sb_new_v.is_if         = s_is_spec_if_c;
-                sb_new_v.if_has_else   = (op0_c.aux32[31:16] != 16'd0);
-                sb_new_v.br_depth      = op0_c.ir[27:20];
-                sb_new_v.osp_after_pop = osp_total_c - 9'd1;
-                sb_new_v.is_ras_ret    = s_is_ras_bx_c;
-                sb_new_v.ras_sp        = bpu_g_ras_sp_i;
-                sb_new_v.ras_cnt       = bpu_g_ras_cnt_i;
-                if (spec_tail_q) spec1_q <= sb_new_v;
-                else             spec0_q <= sb_new_v;
-                spec_br_gc_rd_pend_q     <= s_is_spec_br_if_c;
-                spec_br_gc_rd_slot_q     <= spec_tail_q;
+                spec_br_gc_rd_pend_q <= s_is_spec_br_if_c;
+                spec_br_gc_rd_slot_q <= spec_tail_q;
+                spec_gc_osp_q        <= osp_total_c - 9'd1;
               end
             end else if (fe_stream_step0_emit_c) begin
-              // Single 1.00 uop/cyc Direct Injection into CORE_NPIPE ID (plus optional Slot-0 Marker Elision!)
+              // Single 1.00 uop/cyc Direct Injection into CORE_NPIPE ID
               if (fe_pipe_ready_i) begin
-                bsram_uoc_hits_q <= bsram_uoc_hits_q +
-                                    {63'd0, (elide0_c && !mwin_c[0].cold)} + {63'd0, !op0_c.cold};
-                if (elide0_c) begin
-                  g_retire_inc_q <= 1'b1;
-                  if (m0_is_gc_c) begin
-                    gcsp_q      <= eff_gcsp_c;
-                    gcstk_ops_q <= gcstk_ops_q + 64'd1;
-                  end
-                end
+                if (!op0_c.cold) bsram_uoc_hits_q <= bsram_uoc_hits_q + 64'd1;
                 if (seq_cap_pc_w) begin
                   cur_pc_q          <= op0_pc_c;
                   cap_mode_q        <= FE_CAP_PC;
@@ -3705,8 +3527,9 @@ module mcu_chimera_fe #(
               end else if (s_is_ret_fast_c) begin
                 // 1-cycle streamed function return / function-end (ZERO pipeline drain!)
                 call_sp_q         <= call_sp_q - 4'd1;
+                ret_rd_pend_q     <= (call_sp_q >= 4'd2);
                 gcsp_q            <= frame_gcsp_base_q;
-                frame_gcsp_base_q <= ret_top_c[31:24];
+                frame_gcsp_base_q <= {1'b0, ret_top_c[22:16]};
                 gcstk_ops_q       <= gcstk_ops_q + 64'd1;
                 if (!op0_c.cold) bsram_uoc_hits_q <= bsram_uoc_hits_q + 64'd1;
                 g_retire_inc_q    <= 1'b1;
@@ -3728,7 +3551,7 @@ module mcu_chimera_fe #(
                 end else begin
                   unw_tgt_osp_q <= ret_osp_c;
                   unw_keep_q    <= 1'b1;
-                  unw_tgt_pc_q  <= ret_rpc_c;
+                  cur_next_pc_q <= ret_rpc_c;
                   fe_st_q       <= FE_STREAM_UNW;
                 end
               end else if (s_is_else_c) begin
@@ -3771,18 +3594,14 @@ module mcu_chimera_fe #(
                 if (!tos_wait_c) begin
                   if (rat_cnt_q != 4'd0) begin tos_ptr_q <= tos_ptr_q - 3'd1; rat_cnt_q <= rat_cnt_q - 4'd1; end
                   if (!op0_c.cold) bsram_uoc_hits_q <= bsram_uoc_hits_q + 64'd1;
-                  if (bt_hit_ok_c) begin
-                    gcsp_q         <= gcsp_q - bt_gdrop_c;
-                    gcstk_ops_q    <= gcstk_ops_q + 64'd1;
-                    g_retire_inc_q <= 1'b1;
-                  end else begin
-                    cur_pc_q      <= op0_pc_c;
-                    gcall_tidx_q  <= live_tos32_c;
-                    gcall_phase_q <= 1'b0;
-                    g_wb_adr_q    <= chim_cf_base_i[31:0] + {5'd0, s_coff_c, 3'b000};
-                    g_wb_sent_q   <= 1'b0;
-                    fe_st_q       <= FE_STREAM_BRTBL;
-                  end
+                  cur_pc_q          <= op0_pc_c;
+                  cur_const_q[31:0] <= live_tos32_c;
+                  gcall_phase_q     <= 1'b0;
+                  bt_ridx_q     <= bt_ridx_c;
+                  bt_chk_q      <= 1'b1;
+                  g_wb_adr_q    <= chim_cf_base_i[31:0] + {5'd0, s_coff_c, 3'b000};
+                  g_wb_sent_q   <= 1'b0;
+                  fe_st_q       <= FE_STREAM_BRTBL;
                 end
               end else if (s_is_call_c) begin
                 if (!op0_c.cold) bsram_uoc_hits_q <= bsram_uoc_hits_q + 64'd1;
@@ -3790,7 +3609,7 @@ module mcu_chimera_fe #(
                 gcall_is_ind_q  <= 1'b0;
                 gcall_phase_q   <= 1'b0;
                 gcall_fidx_q    <= op0_c.aux32[6:0];
-                gcall_ret_off_q <= s_next_pc_c[23:0] - chim_code_base_i[23:0];
+                gcall_ret_off_q <= s_next_pc_c[15:0] - chim_code_base_i[15:0];
                 fe_st_q         <= FE_STREAM_CALL_RD;
               end else if (s_is_call_ind_c) begin
                 if (!tos_wait_c) begin
@@ -3799,9 +3618,9 @@ module mcu_chimera_fe #(
                   cur_pc_q         <= op0_pc_c;
                   gcall_is_ind_q   <= 1'b1;
                   gcall_phase_q    <= 1'b0;
-                  gcall_exp_type_q <= op0_c.aux32[7:0];
-                  gcall_tidx_q     <= live_tos32_c;
-                  gcall_ret_off_q  <= s_next_pc_c[23:0] - chim_code_base_i[23:0];
+                  gcall_exp_type_q  <= op0_c.aux32[7:0];
+                  cur_const_q[31:0] <= live_tos32_c;
+                  gcall_ret_off_q   <= s_next_pc_c[15:0] - chim_code_base_i[15:0];
                   fe_st_q          <= FE_STREAM_CALL_RD;
                 end
               end else if (s_is_greg_b_c) begin
@@ -3859,15 +3678,8 @@ module mcu_chimera_fe #(
           sbr_has_loc_q <= 1'b0;
           sbr_from_bt_q <= 1'b0;
           if (sbr_fast_ok_c) begin
-            if (sbr_from_bt_q && !gc_br_is_else_q && !uoc_flush_c &&
-                (osp_total_c == (sbr_tgt_osp_c + {8'd0, sbr_keep_c})) &&
-                (cur_coff_c[23:16] == 8'd0) && (gcall_tidx_q[31:6] == 26'd0)) begin
-              logic [3:0] bt_wi_v;
-              logic [7:0] bt_gd_v;
-              bt_wi_v          = cur_coff_c[3:0] ^ gcall_tidx_q[3:0];
-              bt_gd_v          = gcstk_rd_q[35] ? gc_br_depth_q : (gc_br_depth_q + 8'd1);
-              bt_mem[bt_wi_v] <= {cur_coff_c[15:0], gcall_tidx_q[5:0], bt_gd_v, gcstk_rd_q[23:0]};
-              bt_v_q[bt_wi_v] <= 1'b1;
+            if (bt_we_c) begin
+              bt_v_q[bt_wi_c] <= 1'b1;
             end
             if (!sbr_already_retired_q) begin
               gcstk_ops_q    <= gcstk_ops_q + 64'd1;
@@ -3894,13 +3706,14 @@ module mcu_chimera_fe #(
             end
             g_pc_q          <= sbr_tgt_pc_c;
             fetch_pc_q      <= sbr_tgt_pc_c;
-            gbuf_cnt_q      <= 3'd0;
+            gbuf_cnt_q      <= 2'd0;
             uoc_miss_pend_q <= 1'b0;
             fe_st_q         <= FE_STREAM;
           end else if (sbr_fn_ret_c) begin
             call_sp_q         <= call_sp_q - 4'd1;
+            ret_rd_pend_q     <= (call_sp_q >= 4'd2);
             gcsp_q            <= frame_gcsp_base_q;
-            frame_gcsp_base_q <= ret_top_c[31:24];
+            frame_gcsp_base_q <= {1'b0, ret_top_c[22:16]};
             if (!sbr_already_retired_q) begin
               gcstk_ops_q    <= gcstk_ops_q + 64'd1;
               g_retire_inc_q <= 1'b1;
@@ -3922,13 +3735,13 @@ module mcu_chimera_fe #(
               end
               g_pc_q          <= ret_rpc_c;
               fetch_pc_q      <= ret_rpc_c;
-              gbuf_cnt_q      <= 3'd0;
+              gbuf_cnt_q      <= 2'd0;
               uoc_miss_pend_q <= 1'b0;
               fe_st_q         <= FE_STREAM;
             end else begin
               unw_tgt_osp_q <= ret_osp_c;
               unw_keep_q    <= 1'b1;
-              unw_tgt_pc_q  <= ret_rpc_c;
+              cur_next_pc_q <= ret_rpc_c;
               fe_st_q       <= FE_STREAM_UNW;
             end
           end else if (!gc_br_is_else_q && (gc_br_depth_q < sbr_avail_c)) begin
@@ -3940,11 +3753,15 @@ module mcu_chimera_fe #(
             sbr_already_retired_q <= 1'b0;
             unw_tgt_osp_q  <= sbr_tgt_osp_c;
             unw_keep_q     <= 1'b1;
-            unw_tgt_pc_q   <= sbr_tgt_pc_c;
+            cur_next_pc_q  <= sbr_tgt_pc_c;
             fe_st_q        <= FE_STREAM_UNW;
           end else begin
+            // Exclusively top-level function exit (`call_sp_q == 0`) -> drain & emit EXC_CHIM_GUEST_RET!
+            cur_ir_q              <= {17'd0, 3'd4, 5'd0, OP_CUSTOM0};
+            cur_from_uoc_q        <= 1'b1;
+            ras_cap_retired_q     <= sbr_already_retired_q;
             sbr_already_retired_q <= 1'b0;
-            drain_next_st_q       <= FE_GCSTK_RD;
+            drain_next_st_q       <= FE_DISPATCH;
             fe_st_q               <= FE_PIPE_DRAIN;
           end
         end
@@ -3955,7 +3772,7 @@ module mcu_chimera_fe #(
             g_retire_inc_q  <= 1'b1;
             g_pc_q          <= cur_next_pc_q;
             fetch_pc_q      <= cur_next_pc_q;
-            gbuf_cnt_q      <= 3'd0;
+            gbuf_cnt_q      <= 2'd0;
             uoc_miss_pend_q <= 1'b0;
             fe_st_q         <= FE_STREAM;
           end else if (fe_pipe_ready_i) begin
@@ -3971,30 +3788,16 @@ module mcu_chimera_fe #(
               if ((spp_after_mask_c == 9'd0) && !spp_need_wb_c) begin
                 g_pc_q          <= cur_next_pc_q;
                 fetch_pc_q      <= cur_next_pc_q;
-                gbuf_cnt_q      <= 3'd0;
+                gbuf_cnt_q      <= 2'd0;
                 uoc_miss_pend_q <= 1'b0;
                 fe_st_q         <= FE_STREAM;
               end
             end else if (pp_ras_pc_q) begin
-              // Hardware Guest RAS POP {..., pc}: P0 GBR_RAS + P1 SP wb emitted! Jump to RAS target!
-              spec_ent_t pp_sp_v;
-              pp_sp_v               = '0;
-              pp_sp_v.tos_ptr       = tos_ptr_q;
-              pp_sp_v.rat_cnt       = rat_cnt_q;
-              pp_sp_v.gcsp_save     = gcsp_q;
-              pp_sp_v.br_pc         = cur_pc_q;
-              pp_sp_v.pred_tkn      = 1'b1;
-              pp_sp_v.osp_after_pop = osp_total_c;
-              pp_sp_v.is_ras_ret    = 1'b1;
-              pp_sp_v.ras_is_pop    = 1'b1;
-              pp_sp_v.ras_sp        = bpu_g_ras_sp_i;
-              pp_sp_v.ras_cnt       = bpu_g_ras_cnt_i;
-              pp_ras_pc_q           <= 1'b0;
-              if (spec_tail_q) spec1_q <= pp_sp_v;
-              else             spec0_q <= pp_sp_v;
+              // Hardware Guest RAS POP {..., pc}: P0 GBR_RAS + P1 SP wb emitted (spec entry written in ff_spec_entries!)
+              pp_ras_pc_q     <= 1'b0;
               g_pc_q          <= bpu_g_ras_top_i;
               fetch_pc_q      <= bpu_g_ras_top_i;
-              gbuf_cnt_q      <= 3'd0;
+              gbuf_cnt_q      <= 2'd0;
               uoc_miss_pend_q <= 1'b0;
               fe_st_q         <= FE_STREAM;
             end else begin
@@ -4006,7 +3809,7 @@ module mcu_chimera_fe #(
               end else begin
                 g_pc_q          <= cur_next_pc_q;
                 fetch_pc_q      <= cur_next_pc_q;
-                gbuf_cnt_q      <= 3'd0;
+                gbuf_cnt_q      <= 2'd0;
                 uoc_miss_pend_q <= 1'b0;
                 fe_st_q         <= FE_STREAM;
               end
@@ -4038,7 +3841,7 @@ module mcu_chimera_fe #(
                 end else begin
                   g_pc_q            <= cap_next_pc_c;
                   fetch_pc_q        <= cap_next_pc_c;
-                  gbuf_cnt_q        <= 3'd0;
+                  gbuf_cnt_q        <= 2'd0;
                   uoc_miss_pend_q   <= 1'b0;
                   if (!ras_cap_retired_q) g_retire_inc_q <= 1'b1;
                   ras_cap_retired_q <= 1'b0;
@@ -4052,7 +3855,7 @@ module mcu_chimera_fe #(
               FE_CAP_SPILL: begin
                 if (osp_mem_q < 9'd255) osp_mem_q <= osp_mem_q + 9'd1;
                 rat_cnt_q       <= 4'd7;
-                gbuf_cnt_q      <= 3'd0;
+                gbuf_cnt_q      <= 2'd0;
                 uoc_miss_pend_q <= 1'b0;
                 fetch_pc_q      <= stream_pc_q;
                 fe_st_q         <= rat_ret_st_q;
@@ -4065,7 +3868,7 @@ module mcu_chimera_fe #(
         // ---- 1F. Streamed Call Table & HW CFI Check (`FE_STREAM_CALL_RD` -> 2-Wide `FE_STREAM_CALL_SETUP`) ----
         FE_STREAM_CALL_RD: begin
           if (gcall_is_ind_q && !gcall_phase_q) begin
-            if ((gcall_tidx_q >= {16'd0, itbl_len_q}) || !itbl_rd_q[15] || (itbl_rd_q[14:7] != gcall_exp_type_q)) begin
+            if ((cur_const_q[31:0] >= {16'd0, itbl_len_q}) || !itbl_rd_q[15] || (itbl_rd_q[14:7] != gcall_exp_type_q)) begin
               drain_next_st_q <= FE_GCALL_RD;
               fe_st_q         <= FE_PIPE_DRAIN;
             end else begin
@@ -4077,14 +3880,12 @@ module mcu_chimera_fe #(
               drain_next_st_q <= FE_GCALL_RD;
               fe_st_q         <= FE_PIPE_DRAIN;
             end else begin
-              logic [7:0]  sc_arg_base_v;
               logic [31:0] sc_tgt_pc_v;
-              sc_arg_base_v        = osp_total_c[7:0] - {3'd0, ftbl_rd_q[28:24]};
               sc_tgt_pc_v          = chim_code_base_i[31:0] + {8'd0, ftbl_rd_q[23:0]};
-              ret_stk_q[call_sp_q] <= {ftbl_rd_q[36:35], sc_arg_base_v, frame_gcsp_base_q, gcall_ret_off_q};
+              ret_rd_pend_q        <= 1'b0;
               cs_n_params_q        <= ftbl_rd_q[28:24];
               cs_n_locals_q        <= ftbl_rd_q[34:29];
-              cs_tgt_pc_q          <= sc_tgt_pc_v;
+              cur_next_pc_q        <= sc_tgt_pc_v;
               gcstk_ops_q          <= gcstk_ops_q + 64'd1;
               g_retire_inc_q       <= 1'b1;
               if ((ftbl_rd_q[28:24] == 5'd0) && (ftbl_rd_q[34:29] == 6'd0)) begin
@@ -4092,7 +3893,7 @@ module mcu_chimera_fe #(
                 frame_gcsp_base_q <= gcsp_q;
                 g_pc_q            <= sc_tgt_pc_v;
                 fetch_pc_q        <= sc_tgt_pc_v;
-                gbuf_cnt_q        <= 3'd0;
+                gbuf_cnt_q        <= 2'd0;
                 uoc_miss_pend_q   <= 1'b0;
                 fe_st_q           <= FE_STREAM;
               end else begin
@@ -4105,82 +3906,54 @@ module mcu_chimera_fe #(
         end
 
         FE_STREAM_CALL_SETUP: begin
-          if ((cs_phase_q == 2'd0) && (cs_idx_q != 6'd0)) begin
-            if ((rat_cnt_q == 4'd0) && (osp_mem_q != 9'd0)) begin
-              rat_fill_rd_q <= 1'b1;
-              rat_ret_st_q  <= FE_STREAM_CALL_SETUP;
-              fe_st_q       <= FE_STREAM_RAT_FILL;
-            end else if (fe_pipe_ready_i) begin
+          if ((cs_phase_q == 2'd0) && (cs_idx_q != 6'd0) && (rat_cnt_q == 4'd0) && (osp_mem_q != 9'd0)) begin
+            rat_fill_rd_q <= 1'b1;
+            rat_ret_st_q  <= FE_STREAM_CALL_SETUP;
+            fe_st_q       <= FE_STREAM_RAT_FILL;
+          end else if (cs_done_now_c) begin
+            if ((cs_phase_q == 2'd0) && (cs_idx_q != 6'd0)) begin
+              if (cs_p0_2param_c) begin
+                tos_ptr_q <= tos_ptr_q - 3'd2;
+                rat_cnt_q <= rat_cnt_q - 4'd2;
+              end else if (rat_cnt_q != 4'd0) begin
+                tos_ptr_q <= tos_ptr_q - 3'd1;
+                rat_cnt_q <= rat_cnt_q - 4'd1;
+              end
+            end
+            call_sp_q         <= call_sp_q + 4'd1;
+            frame_gcsp_base_q <= gcsp_q;
+            g_pc_q            <= cur_next_pc_q;
+            fetch_pc_q        <= cur_next_pc_q;
+            gbuf_cnt_q        <= 2'd0;
+            uoc_miss_pend_q   <= 1'b0;
+            fe_st_q           <= FE_STREAM;
+          end else if (fe_pipe_ready_i) begin
+            if ((cs_phase_q == 2'd0) && (cs_idx_q != 6'd0)) begin
               if (cs_p0_2param_c) begin
                 tos_ptr_q <= tos_ptr_q - 3'd2;
                 rat_cnt_q <= rat_cnt_q - 4'd2;
                 if (cs_idx_q == 6'd2) begin
-                  if ({1'b0, cs_n_params_q} < cs_n_locals_q) begin
-                    cs_phase_q <= 2'd1;
-                    cs_idx_q   <= {1'b0, cs_n_params_q};
-                  end else begin
-                    call_sp_q         <= call_sp_q + 4'd1;
-                    frame_gcsp_base_q <= gcsp_q;
-                    g_pc_q            <= cs_tgt_pc_q;
-                    fetch_pc_q        <= cs_tgt_pc_q;
-                    gbuf_cnt_q        <= 3'd0;
-                    uoc_miss_pend_q   <= 1'b0;
-                    fe_st_q           <= FE_STREAM;
-                  end
+                  cs_phase_q <= 2'd1;
+                  cs_idx_q   <= {1'b0, cs_n_params_q};
                 end else begin
                   cs_idx_q <= cs_idx_q - 6'd2;
                 end
               end else if (cs_p0_1p1z_c) begin
                 if (rat_cnt_q != 4'd0) begin tos_ptr_q <= tos_ptr_q - 3'd1; rat_cnt_q <= rat_cnt_q - 4'd1; end
-                if (({1'b0, cs_n_params_q} + 6'd1) >= cs_n_locals_q) begin
-                  call_sp_q         <= call_sp_q + 4'd1;
-                  frame_gcsp_base_q <= gcsp_q;
-                  g_pc_q            <= cs_tgt_pc_q;
-                  fetch_pc_q        <= cs_tgt_pc_q;
-                  gbuf_cnt_q        <= 3'd0;
-                  uoc_miss_pend_q   <= 1'b0;
-                  fe_st_q           <= FE_STREAM;
-                end else begin
-                  cs_phase_q <= 2'd1;
-                  cs_idx_q   <= {1'b0, cs_n_params_q} + 6'd1;
-                end
+                cs_phase_q <= 2'd1;
+                cs_idx_q   <= {1'b0, cs_n_params_q} + 6'd1;
               end else begin
                 if (rat_cnt_q != 4'd0) begin tos_ptr_q <= tos_ptr_q - 3'd1; rat_cnt_q <= rat_cnt_q - 4'd1; end
                 if (cs_idx_q == 6'd1) begin
-                  call_sp_q         <= call_sp_q + 4'd1;
-                  frame_gcsp_base_q <= gcsp_q;
-                  g_pc_q            <= cs_tgt_pc_q;
-                  fetch_pc_q        <= cs_tgt_pc_q;
-                  gbuf_cnt_q        <= 3'd0;
-                  uoc_miss_pend_q   <= 1'b0;
-                  fe_st_q           <= FE_STREAM;
+                  cs_phase_q <= 2'd1;
+                  cs_idx_q   <= {1'b0, cs_n_params_q};
                 end else begin
                   cs_idx_q <= cs_idx_q - 6'd1;
                 end
               end
+            end else if (cs_p1_zero_c) begin
+              cs_idx_q <= cs_idx_q + (cs_p1_z2_ok_c ? 6'd2 : 6'd1);
             end
-          end else if (cs_p1_zero_c) begin
-            if (fe_pipe_ready_i) begin
-              if ((cs_idx_q + 6'd2) >= cs_n_locals_q) begin
-                call_sp_q         <= call_sp_q + 4'd1;
-                frame_gcsp_base_q <= gcsp_q;
-                g_pc_q            <= cs_tgt_pc_q;
-                fetch_pc_q        <= cs_tgt_pc_q;
-                gbuf_cnt_q        <= 3'd0;
-                uoc_miss_pend_q   <= 1'b0;
-                fe_st_q           <= FE_STREAM;
-              end else begin
-                cs_idx_q <= cs_idx_q + 6'd2;
-              end
-            end
-          end else begin
-            call_sp_q         <= call_sp_q + 4'd1;
-            frame_gcsp_base_q <= gcsp_q;
-            g_pc_q            <= cs_tgt_pc_q;
-            fetch_pc_q        <= cs_tgt_pc_q;
-            gbuf_cnt_q        <= 3'd0;
-            uoc_miss_pend_q   <= 1'b0;
-            fe_st_q           <= FE_STREAM;
           end
         end
 
@@ -4193,24 +3966,24 @@ module mcu_chimera_fe #(
           end else if (unw_tgt_osp_q <= osp_mem_q) begin
             osp_mem_q       <= unw_tgt_osp_q;
             rat_cnt_q       <= (rat_cnt_q != 4'd0) ? 4'd1 : 4'd0;
-            g_pc_q          <= unw_tgt_pc_q;
-            fetch_pc_q      <= unw_tgt_pc_q;
-            gbuf_cnt_q      <= 3'd0;
+            g_pc_q          <= cur_next_pc_q;
+            fetch_pc_q      <= cur_next_pc_q;
+            gbuf_cnt_q      <= 2'd0;
             uoc_miss_pend_q <= 1'b0;
             fe_st_q         <= FE_STREAM;
           end else if (!sunw_need_uop_c) begin
             rat_cnt_q       <= sunw_keep4_c + 4'd1;
-            g_pc_q          <= unw_tgt_pc_q;
-            fetch_pc_q      <= unw_tgt_pc_q;
-            gbuf_cnt_q      <= 3'd0;
+            g_pc_q          <= cur_next_pc_q;
+            fetch_pc_q      <= cur_next_pc_q;
+            gbuf_cnt_q      <= 2'd0;
             uoc_miss_pend_q <= 1'b0;
             fe_st_q         <= FE_STREAM;
           end else if (fe_pipe_ready_i) begin
             tos_ptr_q       <= sunw_dst_p_c;
             rat_cnt_q       <= sunw_keep4_c + 4'd1;
-            g_pc_q          <= unw_tgt_pc_q;
-            fetch_pc_q      <= unw_tgt_pc_q;
-            gbuf_cnt_q      <= 3'd0;
+            g_pc_q          <= cur_next_pc_q;
+            fetch_pc_q      <= cur_next_pc_q;
+            gbuf_cnt_q      <= 2'd0;
             uoc_miss_pend_q <= 1'b0;
             fe_st_q         <= FE_STREAM;
           end
@@ -4221,7 +3994,7 @@ module mcu_chimera_fe #(
             rat_fill_rd_q   <= 1'b0;
             osp_mem_q       <= osp_mem_q - 9'd1;
             rat_cnt_q       <= rat_cnt_q + 4'd1;
-            gbuf_cnt_q      <= 3'd0;
+            gbuf_cnt_q      <= 2'd0;
             uoc_miss_pend_q <= 1'b0;
             fetch_pc_q      <= stream_pc_q;
             fe_st_q         <= rat_ret_st_q;
@@ -4229,7 +4002,19 @@ module mcu_chimera_fe #(
         end
 
         FE_STREAM_BRTBL: begin
-          if (!g_wb_sent_q) begin
+          if (bt_chk_q) begin
+            bt_chk_q <= 1'b0;
+            if (bt_hit_ok_c) begin
+              gcsp_q          <= gcsp_q - bt_gdrop_c;
+              gcstk_ops_q     <= gcstk_ops_q + 64'd1;
+              g_retire_inc_q  <= 1'b1;
+              g_pc_q          <= bt_tgt_pc_c;
+              fetch_pc_q      <= bt_tgt_pc_c;
+              gbuf_cnt_q      <= 2'd0;
+              uoc_miss_pend_q <= 1'b0;
+              fe_st_q         <= FE_STREAM;
+            end
+          end else if (!g_wb_sent_q) begin
             if (g_wb_gnt_i) g_wb_sent_q <= 1'b1;
           end else if (g_wb_ack_i || g_wb_err_i) begin
             g_wb_sent_q <= 1'b0;
@@ -4238,14 +4023,14 @@ module mcu_chimera_fe #(
               g_trap_req_o.cause <= mosaic_pkg::EXC_LOAD_ACCESS; g_trap_req_o.tval <= {g_pc_hi_q, g_wb_adr_q};
               fe_st_q <= FE_IDLE;
             end else if (!gcall_phase_q) begin
-              if (gcall_tidx_q >= {16'd0, g_wb_dat_i[39:24]}) begin
+              if (cur_const_q[31:0] >= {16'd0, g_wb_dat_i[39:24]}) begin
                 gc_br_is_else_q <= 1'b0;
                 gc_br_depth_q   <= g_wb_dat_i[47:40];
                 sbr_has_loc_q   <= 1'b0;
                 sbr_from_bt_q   <= 1'b1;
                 fe_st_q         <= FE_STREAM_BR;
               end else begin
-                g_wb_adr_q    <= chim_cf_base_i[31:0] + {8'd0, g_wb_dat_i[23:0]} + gcall_tidx_q;
+                g_wb_adr_q    <= chim_cf_base_i[31:0] + {8'd0, g_wb_dat_i[23:0]} + cur_const_q[31:0];
                 gcall_phase_q <= 1'b1;
               end
             end else begin
@@ -4272,7 +4057,6 @@ module mcu_chimera_fe #(
 
         FE_UOC_CHK: begin
           if (ibuf_hit_i) begin
-            guest_bytes_q  <= ibuf_win64_i;
             nano_sent_q    <= 1'b0;
             cur_from_uoc_q <= 1'b0;
             fe_st_q        <= FE_WAIT_NANO;
@@ -4298,7 +4082,6 @@ module mcu_chimera_fe #(
               end
             end else begin
               cur_pc_q       <= g_pc_q;
-              guest_bytes_q  <= ibuf_win64_i;
               nano_sent_q    <= 1'b0;
               cur_from_uoc_q <= 1'b0;
               fe_st_q        <= FE_WAIT_NANO;
@@ -4342,7 +4125,7 @@ module mcu_chimera_fe #(
               fetch_pc_q     <= nano_emit_next_gpc_w[31:0];
               g_retire_inc_q <= 1'b1;
               if (cold_pipe_live_q && !np_pipe_empty_i && BSRAM_UOC_EN && nano_active_valid_o) begin
-                gbuf_cnt_q      <= 3'd0;
+                gbuf_cnt_q      <= 2'd0;
                 uoc_miss_pend_q <= 1'b0;
                 cold_pipe_live_q<= 1'b0;
                 fe_st_q         <= FE_STREAM;
@@ -4368,16 +4151,8 @@ module mcu_chimera_fe #(
           if (uoc_scrub_busy_w) begin
             // Hold until UOC scrub finishes so uoc_wr_en_c & disp_cold_stream_c always succeed!
           end else if (disp_cold_stream_c) begin
-            // Non-draining cold fill -> direct enqueue into gbuf0_q & jump straight to FE_STREAM!
-            gbuf0_q.ir        <= cur_ir_q;
-            gbuf0_q.len       <= uoc_wr_len_c;
-            gbuf0_q.aux32     <= uoc_wr_aux32_c;
-            gbuf0_q.sext64    <= uoc_wr_sext64_c && uoc_wr_aux32_c[31];
-            gbuf0_q.msz       <= cur_nano_msz_q;
-            gbuf0_q.is_mem    <= cur_nano_is_mem_q;
-            gbuf0_q.is_v128   <= uoc_wr_is_v128_c;
-            gbuf0_q.cold      <= 1'b1;
-            gbuf_cnt_q        <= 3'd1;
+            // Non-draining cold fill -> direct enqueue into gbuf0_q (in ff_gbuf_entries!) & jump straight to FE_STREAM!
+            gbuf_cnt_q        <= 2'd1;
             fetch_pc_q        <= cur_pc_q + {28'd0, uoc_wr_len_c};
             uoc_miss_pend_q   <= 1'b0;
             cold_pipe_live_q  <= 1'b0;
@@ -4396,17 +4171,6 @@ module mcu_chimera_fe #(
             g_trap_req_o.cause         <= EXC_CHIM_UNKNOWN_OP;
             g_trap_req_o.tval          <= {32'd0, cur_ir_q};
             fe_st_q                    <= FE_IDLE;
-          end else if ((c0_f3_c == 3'd0) && (c0_sub_c == 5'd4)) begin
-            // DROP (0 backend ALU cycles!)
-            if (rat_cnt_q != 4'd0) begin
-              tos_ptr_q <= tos_ptr_q - 3'd1;
-              rat_cnt_q <= rat_cnt_q - 4'd1;
-            end else if (osp_mem_q != 9'd0) begin
-              osp_mem_q <= osp_mem_q - 9'd1;
-            end
-            g_pc_q         <= cur_next_pc_q;
-            g_retire_inc_q <= 1'b1;
-            fe_st_q        <= FE_FETCH;
           end else if ((c0_f3_c == 3'd0) && (c0_sub_c == 5'd8)) begin
             // Generic 32-bit Scalar FP32 Micro-Op (`R01 == 0`) -> Shared u_vpu_128 Lane 0 / DivSqrt!
             logic [3:0] sfp_need_v;
@@ -4416,8 +4180,8 @@ module mcu_chimera_fe #(
               rat_ret_st_q  <= FE_DISPATCH;
               fe_st_q       <= FE_RAT_FILL;
             end else begin
-              sfp_a_q    <= cur_ir_q[25] ? rat_snoop_q[tos_ptr_q] : rat_snoop_q[tos_ptr_q - 3'd1];
-              sfp_b_q    <= rat_snoop_q[tos_ptr_q];
+              cur_const_q[31:0]  <= cur_ir_q[25] ? rat_snoop_q[tos_ptr_q] : rat_snoop_q[tos_ptr_q - 3'd1];
+              cur_const_q[63:32] <= rat_snoop_q[tos_ptr_q];
               sfp_sent_q <= 1'b0;
               sfp_mode_q <= 1'b1;
               if (cur_ir_q[25]) begin
@@ -4430,7 +4194,7 @@ module mcu_chimera_fe #(
             end
           end else if ((c0_f3_c == 3'd1) && !cur_from_uoc_q && !cur_ir_q[26] && leb64_cont_c) begin
             // 6..10-byte 64-bit SLEB128 fetch
-            leb64_acc_q <= {29'd0, guest_bytes_q[46:40], guest_bytes_q[38:32],
+            cur_const_q <= {29'd0, guest_bytes_q[46:40], guest_bytes_q[38:32],
                             guest_bytes_q[30:24], guest_bytes_q[22:16], guest_bytes_q[14:8]};
             leb64_idx_q <= 3'd0;
             g_wb_adr_q  <= cur_pc_q + 32'd6;
@@ -4449,8 +4213,9 @@ module mcu_chimera_fe #(
               if ((c0_sub_c[1:0] == 2'd1) && (vsp_q != 5'd0)) vsp_q <= vsp_q - 5'd1;
             end
             fe_st_q <= FE_VLOC_XFER;
-          end else if (c0_f3_c == 3'd4) begin
-            // Explicit guest return -> read TOS if stack non-empty
+          end else if ((c0_f3_c == 3'd4) ||
+                       ((c0_f3_c == 3'd5) && ((c0_sub_c == 5'd4) || (c0_sub_c == 5'd8)))) begin
+            // Top-level Guest Return (`call_sp_q == 0`, or explicit f3=4) -> read TOS if stack non-empty!
             if (osp_total_c == 9'd0) begin
               g_trap_req_o.valid         <= 1'b1;
               g_trap_req_o.clear_wdt     <= 1'b1;
@@ -4460,7 +4225,8 @@ module mcu_chimera_fe #(
               g_trap_req_o.epc           <= {g_pc_hi_q, cur_pc_q};
               g_trap_req_o.cause         <= EXC_CHIM_GUEST_RET;
               g_trap_req_o.tval          <= 64'd0;
-              g_retire_inc_q             <= 1'b1;
+              if (!ras_cap_retired_q) g_retire_inc_q <= 1'b1;
+              ras_cap_retired_q          <= 1'b0;
               fe_st_q                    <= FE_IDLE;
             end else begin
               tos_act_q <= 4'd0;
@@ -4468,100 +4234,26 @@ module mcu_chimera_fe #(
                 rat_fill_rd_q <= 1'b0; rat_ret_st_q <= FE_TOS_RD; fe_st_q <= FE_RAT_FILL;
               end else fe_st_q <= FE_TOS_RD;
             end
+          end else if ((c0_f3_c == 3'd5) && (c0_sub_c == 5'd0)) begin
+            // Cold `block`: read end-offset from CF side-table & populate UOC
+            cf_rd_is_if_q <= 1'b0;
+            g_wb_adr_q    <= chim_cf_base_i[31:0] + {5'd0, cur_coff_c, 3'b000};
+            g_wb_sent_q   <= 1'b0;
+            fe_st_q       <= FE_CF_RD;
+          end else if ((c0_f3_c == 3'd5) && (c0_sub_c == 5'd2)) begin
+            // Cold `if`: read & pop TOS cond -> CF_RD
+            tos_act_q <= 4'd1;
+            if ((rat_cnt_q == 4'd0) && (osp_mem_q != 9'd0)) begin
+              rat_fill_rd_q <= 1'b0; rat_ret_st_q <= FE_TOS_RD; fe_st_q <= FE_RAT_FILL;
+            end else fe_st_q <= FE_TOS_RD;
           end else if (c0_f3_c == 3'd5) begin
-            // Structured Control Flow & Multi-Function Calls
-            if (!cur_from_uoc_q) cur_const_q <= leb_shared_c[63:0];
-            unique case (c0_sub_c)
-              5'd0: begin // block
-                if (cur_from_uoc_q) begin
-                  if (gcsp_q < 8'd128) gcsp_q <= gcsp_q + 8'd1;
-                  gcstk_ops_q    <= gcstk_ops_q + 64'd1;
-                  g_pc_q         <= cur_next_pc_q;
-                  g_retire_inc_q <= 1'b1;
-                  fe_st_q        <= FE_FETCH;
-                end else begin
-                  cf_rd_is_if_q <= 1'b0;
-                  g_wb_adr_q    <= chim_cf_base_i[31:0] + {5'd0, cur_coff_c, 3'b000};
-                  g_wb_sent_q   <= 1'b0;
-                  fe_st_q       <= FE_CF_RD;
-                end
-              end
-              5'd1: begin // loop
-                if (gcsp_q < 8'd128) gcsp_q <= gcsp_q + 8'd1;
-                gcstk_ops_q    <= gcstk_ops_q + 64'd1;
-                g_pc_q         <= cur_next_pc_q;
-                g_retire_inc_q <= 1'b1;
-                fe_st_q        <= FE_FETCH;
-              end
-              5'd2: begin // if: read & pop TOS cond -> CF_RD
-                tos_act_q <= 4'd1;
-                if ((rat_cnt_q == 4'd0) && (osp_mem_q != 9'd0)) begin
-                  rat_fill_rd_q <= 1'b0; rat_ret_st_q <= FE_TOS_RD; fe_st_q <= FE_RAT_FILL;
-                end else fe_st_q <= FE_TOS_RD;
-              end
-              5'd3: begin // else
-                gc_br_is_else_q <= 1'b1;
-                gc_br_depth_q   <= 8'd0;
-                fe_st_q         <= FE_GCSTK_RD;
-              end
-              5'd4, 5'd8: begin // end / return
-                if ((c0_sub_c == 5'd4) && (gcsp_q > frame_gcsp_base_q)) begin
-                  gcsp_q         <= gcsp_q - 8'd1;
-                  gcstk_ops_q    <= gcstk_ops_q + 64'd1;
-                  g_pc_q         <= cur_next_pc_q;
-                  g_retire_inc_q <= 1'b1;
-                  fe_st_q        <= FE_FETCH;
-                end else if (call_sp_q == 4'd0) begin
-                  if (osp_total_c == 9'd0) begin
-                    g_trap_req_o.valid         <= 1'b1;
-                    g_trap_req_o.clear_wdt     <= 1'b1;
-                    g_trap_req_o.set_ret_seen  <= 1'b1;
-                    g_trap_req_o.set_last_trap <= 1'b1;
-                    g_trap_req_o.last_trap     <= 8'd27;
-                    g_trap_req_o.epc           <= {g_pc_hi_q, cur_pc_q};
-                    g_trap_req_o.cause         <= EXC_CHIM_GUEST_RET;
-                    g_trap_req_o.tval          <= 64'd0;
-                    g_retire_inc_q             <= 1'b1;
-                    fe_st_q                    <= FE_IDLE;
-                  end else begin
-                    tos_act_q <= 4'd0;
-                    if (rat_cnt_q == 4'd0) begin
-                      rat_fill_rd_q <= 1'b0; rat_ret_st_q <= FE_TOS_RD; fe_st_q <= FE_RAT_FILL;
-                    end else fe_st_q <= FE_TOS_RD;
-                  end
-                end else begin
-                  call_sp_q         <= call_sp_q - 4'd1;
-                  gcsp_q            <= frame_gcsp_base_q;
-                  frame_gcsp_base_q <= ret_top_c[31:24];
-                  gcstk_ops_q       <= gcstk_ops_q + 64'd1;
-                  g_retire_inc_q    <= 1'b1;
-                  unw_tgt_osp_q     <= ret_osp_c;
-                  unw_keep_q        <= ret_ar_c;
-                  unw_tgt_pc_q      <= ret_rpc_c;
-                  fe_st_q           <= FE_UNWIND;
-                end
-              end
-              5'd5: begin // br <depth>
-                gc_br_is_else_q <= 1'b0;
-                gc_br_depth_q   <= cur_ir_q[27:20];
-                fe_st_q         <= FE_GCSTK_RD;
-              end
-              default: begin // unreachable (br_if/br_table/call/call_indirect stream via FE_STREAM!)
-                g_trap_req_o.valid         <= 1'b1;
-                g_trap_req_o.set_last_trap <= 1'b1;
-                g_trap_req_o.last_trap     <= 8'd21;
-                g_trap_req_o.epc           <= {g_pc_hi_q, cur_pc_q};
-                g_trap_req_o.cause         <= EXC_CHIM_UNKNOWN_OP;
-                g_trap_req_o.tval          <= {g_pc_hi_q, cur_pc_q};
-                fe_st_q                    <= FE_IDLE;
-              end
-            endcase
-          end else if ((c0_f3_c == 3'd6) && (c0_sub_c == 5'd2) && (cur_ir_q[21:20] < 2'd2)) begin
-            // Pure frontend conditional / unconditional branch (Bcc / B)
-            g_pc_q         <= ((cur_ir_q[21:20] == 2'd1) || eval_cond4(greg_word_q[11:8], nzcv_q))
-                            ? greg_br_tgt_c : cur_next_pc_q;
-            g_retire_inc_q <= 1'b1;
-            fe_st_q        <= FE_FETCH;
+            g_trap_req_o.valid         <= 1'b1;
+            g_trap_req_o.set_last_trap <= 1'b1;
+            g_trap_req_o.last_trap     <= 8'd21;
+            g_trap_req_o.epc           <= {g_pc_hi_q, cur_pc_q};
+            g_trap_req_o.cause         <= EXC_CHIM_UNKNOWN_OP;
+            g_trap_req_o.tval          <= {g_pc_hi_q, cur_pc_q};
+            fe_st_q                    <= FE_IDLE;
           end else if (c0_f3_c == 3'd7) begin
             // Guest 128b SIMD -> vsubop_mem read already issued this cycle!
             vsub_sublen_q <= leb_shared_c[67:64];
@@ -4569,15 +4261,11 @@ module mcu_chimera_fe #(
             v128_phase_q  <= 2'd0;
             fe_st_q       <= FE_V128_SEQ;
           end else begin
-            // ALL standard RV64IMACBV microcoded ops (via u_ucode_seq)!
+            // Slow-path non-UOC uops (`i64.const` >32b & `memory.grow` -> u_ucode_seq)!
             if (!cur_from_uoc_q) begin
               cur_const_q <= leb_shared_c[63:0];
               if (c0_f3_c == 3'd1) begin
                 cur_next_pc_q <= cur_pc_q + {28'd0, 4'd1 + leb_shared_c[67:64]};
-              end else if ((c0_f3_c == 3'd2) && ((c0_sub_c[2:0] == 3'd4) || (c0_sub_c[2:0] == 3'd5))) begin
-                cur_next_pc_q <= cur_pc_q + {28'd0, 4'd1 + leb_shared_c[67:64]};
-              end else if (c0_f3_c == 3'd3) begin
-                cur_next_pc_q <= cur_pc_q + {27'd0, 5'd2 + {1'b0, leb_shared_c[67:64]}};
               end
             end
             // Ensure Stack-RAT capacity/operands before entering FE_ISSUE_UOP!
@@ -4589,31 +4277,18 @@ module mcu_chimera_fe #(
               rat_ret_st_q  <= FE_DISPATCH; // Re-check in case 2+ fills needed!
               fe_st_q       <= FE_RAT_FILL;
             end else begin
-              saved_cin_q <= nzcv_q[1];
-              fe_st_q     <= FE_ISSUE_UOP;
+              fe_st_q <= FE_ISSUE_UOP;
             end
           end
         end
 
-        // ---- 3. Issue Standard RV64IMACBV Micro-Ops to Unified Shared Backend ----
+        // ---- 3. Issue Slow-Path Non-UOC Micro-Ops (`i64.const` >32b, `memory.grow`) ----
         FE_ISSUE_UOP: begin
           if (uop_issued_q && backend_done_i) begin
             uop_issued_q <= 1'b0;
             if (backend_err_i) begin
               fe_st_q <= FE_IDLE;
             end else begin
-              // Update generic 4-bit NZCV flags from shared mosaic_alu / result
-              unique case (seq_uop_sb_w.wr_nzcv)
-                3'd1: nzcv_q <= {backend_res_i[2], backend_res_i[3], backend_res_i[5], backend_res_i[4]}; // ADD aux6
-                3'd2: nzcv_q <= {backend_res_i[2], backend_res_i[3], ~backend_res_i[5], backend_res_i[4]}; // SUB aux6 (ARM C=~borrow!)
-                3'd3: nzcv_q[3:2] <= {backend_res_i[31], (backend_res_i[31:0] == 32'd0)};
-                3'd4: nzcv_q[1]   <= backend_res_i[0];
-                3'd5: nzcv_q[3:1] <= {backend_res_i[31], (backend_res_i[31:0] == 32'd0), backend_res_i[0]};
-                3'd6: nzcv_q[3:1] <= {backend_res_i[31], (backend_res_i[31:0] == 32'd0), backend_res_i[31]};
-                default: ;
-              endcase
-
-              if (seq_cap_sh_w)   sh_amt_q <= backend_res_i[7:0];
               if (seq_cap_grow_w) begin
                 cur_const_q[15:0] <= chim_linmem_lim_i[31:16];
                 if ((backend_res_i[31:16] == 16'd0) && (grow_new_lim_c <= {32'd0, chim_linmem_max_i})) begin
@@ -4624,54 +4299,12 @@ module mcu_chimera_fe #(
                   imm_fn_ov_q <= 2'd2;
                 end
               end
-
-              if (seq_cap_pc_w) begin
-                // BX Rm or MOV/ADD PC (r15) write!
-                logic [30:0] pc31_v;
-                pc31_v = backend_res_i[31:1];
-                if (pc31_v == chim_ret_sentinel_i[31:1]) begin
-                  tos_act_q <= 4'd6; // Read r0 -> trap EXC_CHIM_GUEST_RET!
-                  fe_st_q   <= FE_TOS_RD;
-                end else if ({pc31_v, 1'b0} < chim_linmem_base_i[31:0]) begin
-                  if ({32'd0, pc31_v, 1'b0} >= chim_linmem_lim_i) begin
-                    g_trap_req_o.valid         <= 1'b1;
-                    g_trap_req_o.set_oob_seen  <= 1'b1;
-                    g_trap_req_o.set_last_trap <= 1'b1;
-                    g_trap_req_o.last_trap     <= 8'd20;
-                    g_trap_req_o.epc           <= {g_pc_hi_q, cur_pc_q};
-                    g_trap_req_o.cause         <= EXC_CHIM_OOB;
-                    g_trap_req_o.tval          <= {32'd0, pc31_v, 1'b0};
-                    fe_st_q                    <= FE_IDLE;
-                  end else begin
-                    g_pc_q         <= chim_linmem_base_i[31:0] + {pc31_v, 1'b0};
-                    g_retire_inc_q <= 1'b1;
-                    fe_st_q        <= FE_FETCH;
-                  end
-                end else begin
-                  g_pc_q         <= {pc31_v, 1'b0};
-                  g_retire_inc_q <= 1'b1;
-                  fe_st_q        <= FE_FETCH;
+              if (seq_is_last_w) begin
+                if (seq_stack_delta_w == 3'sd1) begin
+                  tos_ptr_q <= tos_ptr_q + 3'd1;
+                  rat_cnt_q <= rat_cnt_q + 4'd1;
                 end
-              end else if (seq_is_last_w) begin
-                // Commit Stack-RAT delta cleanly
-                case (seq_stack_delta_w)
-                  3'sd1: begin
-                    tos_ptr_q <= tos_ptr_q + 3'd1;
-                    rat_cnt_q <= rat_cnt_q + 4'd1;
-                  end
-                  -3'sd1: begin
-                    tos_ptr_q <= tos_ptr_q - 3'd1;
-                    rat_cnt_q <= (rat_cnt_q >= 4'd1) ? (rat_cnt_q - 4'd1) : 4'd0;
-                  end
-                  -3'sd2: begin
-                    tos_ptr_q <= tos_ptr_q - 3'd2;
-                    rat_cnt_q <= (rat_cnt_q >= 4'd2) ? (rat_cnt_q - 4'd2) : 4'd0;
-                  end
-                  default: ;
-                endcase
-                // Advance guest PC (BL jumps to greg_br_tgt_c; all others to cur_next_pc_q!)
-                g_pc_q  <= ((c0_f3_c == 3'd6) && (c0_sub_c == 5'd2) && (cur_ir_q[21:20] == 2'd2))
-                         ? greg_br_tgt_c : cur_next_pc_q;
+                g_pc_q  <= cur_next_pc_q;
                 fe_st_q <= FE_FETCH;
               end else begin
                 step_q <= step_q + 4'd1;
@@ -4761,8 +4394,6 @@ module mcu_chimera_fe #(
             end else if (!cf_rd_is_if_q) begin
               if (gcsp_q < 8'd128) gcsp_q <= gcsp_q + 8'd1;
               cf_uoc_fill_q  <= 1'b1;
-              cf_uoc_aux_q   <= g_wb_dat_i[31:0];
-              cf_uoc_msz_q   <= 4'd0;
               gcstk_ops_q    <= gcstk_ops_q + 64'd1;
               g_pc_q         <= cur_pc_q + 32'd2;
               g_retire_inc_q <= 1'b1;
@@ -4770,8 +4401,6 @@ module mcu_chimera_fe #(
             end else begin
               if (!cur_from_uoc_q && (g_wb_dat_i[23:16] == 8'd0) && (g_wb_dat_i[55:48] == 8'd0)) begin
                 cf_uoc_fill_q <= 1'b1;
-                cf_uoc_aux_q  <= {g_wb_dat_i[47:32], g_wb_dat_i[15:0]};
-                cf_uoc_msz_q  <= {3'b000, g_wb_dat_i[24]};
               end
               if (tos_val_q[31:0] != 32'd0) begin
                 if (gcsp_q < 8'd128) gcsp_q <= gcsp_q + 8'd1;
@@ -4789,103 +4418,6 @@ module mcu_chimera_fe #(
           end
         end
 
-        FE_GCSTK_RD: begin
-          logic [7:0] avail_v;
-          avail_v     = gcsp_q - frame_gcsp_base_q;
-          gcstk_ops_q <= gcstk_ops_q + 64'd1;
-          if (gc_br_is_else_q) begin
-            if (gcsp_q > frame_gcsp_base_q) gcsp_q <= gcsp_q - 8'd1;
-            g_pc_q         <= chim_code_base_i[31:0] + {8'd0, gcstk_rd_q[23:0]};
-            g_retire_inc_q <= 1'b1;
-            fe_st_q        <= FE_FETCH;
-          end else if (gc_br_depth_q >= avail_v) begin
-            if (call_sp_q == 4'd0) begin
-              if (osp_total_c == 9'd0) begin
-                g_trap_req_o.valid         <= 1'b1;
-                g_trap_req_o.clear_wdt     <= 1'b1;
-                g_trap_req_o.set_ret_seen  <= 1'b1;
-                g_trap_req_o.set_last_trap <= 1'b1;
-                g_trap_req_o.last_trap     <= 8'd27;
-                g_trap_req_o.epc           <= {g_pc_hi_q, cur_pc_q};
-                g_trap_req_o.cause         <= EXC_CHIM_GUEST_RET;
-                g_trap_req_o.tval          <= 64'd0;
-                g_retire_inc_q             <= 1'b1;
-                fe_st_q                    <= FE_IDLE;
-              end else begin
-                tos_act_q <= 4'd0;
-                if (rat_cnt_q == 4'd0) begin
-                  rat_fill_rd_q <= 1'b0; rat_ret_st_q <= FE_TOS_RD; fe_st_q <= FE_RAT_FILL;
-                end else fe_st_q <= FE_TOS_RD;
-              end
-            end else begin
-              call_sp_q         <= call_sp_q - 4'd1;
-              gcsp_q            <= frame_gcsp_base_q;
-              frame_gcsp_base_q <= ret_top_c[31:24];
-              g_retire_inc_q    <= 1'b1;
-              unw_tgt_osp_q     <= ret_osp_c;
-              unw_keep_q        <= ret_ar_c;
-              unw_tgt_pc_q      <= ret_rpc_c;
-              fe_st_q           <= FE_UNWIND;
-            end
-          end else begin
-            logic [7:0] idx_v;
-            idx_v          = gcsp_q - 8'd1 - gc_br_depth_q;
-            gcsp_q         <= gcstk_rd_q[35] ? (idx_v + 8'd1) : idx_v;
-            g_retire_inc_q <= 1'b1;
-            unw_tgt_osp_q  <= {1'b0, gcstk_rd_q[31:24]};
-            unw_keep_q     <= gcstk_rd_q[34];
-            unw_tgt_pc_q   <= chim_code_base_i[31:0] + {8'd0, gcstk_rd_q[23:0]};
-            fe_st_q        <= FE_UNWIND;
-          end
-        end
-
-        FE_UNWIND: begin
-          if (osp_total_c == (unw_tgt_osp_q + {8'd0, unw_keep_q})) begin
-            g_pc_q  <= unw_tgt_pc_q;
-            fe_st_q <= FE_FETCH;
-          end else if (!unw_keep_q) begin
-            if (unw_tgt_osp_q <= osp_mem_q) begin
-              osp_mem_q <= unw_tgt_osp_q;
-              rat_cnt_q <= 4'd0;
-            end else begin
-              logic [2:0] keep3_v;
-              logic [3:0] keep4_v;
-              logic [2:0] drop3_v;
-              keep4_v   = unw_tgt_osp_q[3:0] - osp_mem_q[3:0];
-              keep3_v   = keep4_v[2:0];
-              drop3_v   = rat_cnt_q[2:0] - keep3_v;
-              tos_ptr_q <= tos_ptr_q - drop3_v;
-              rat_cnt_q <= keep4_v;
-            end
-            g_pc_q  <= unw_tgt_pc_q;
-            fe_st_q <= FE_FETCH;
-          end else if ((rat_cnt_q == 4'd0) && (osp_mem_q != 9'd0)) begin
-            rat_fill_rd_q <= 1'b0;
-            rat_ret_st_q  <= FE_UNWIND;
-            fe_st_q       <= FE_RAT_FILL;
-          end else if (unw_tgt_osp_q <= osp_mem_q) begin
-            osp_mem_q <= unw_tgt_osp_q;
-            rat_cnt_q <= (rat_cnt_q != 4'd0) ? 4'd1 : 4'd0;
-            g_pc_q    <= unw_tgt_pc_q;
-            fe_st_q   <= FE_FETCH;
-          end else if (uop_issued_q && backend_done_i) begin
-            logic [3:0] keep4_v;
-            logic [2:0] base_p_v, dst_p_v;
-            uop_issued_q <= 1'b0;
-            keep4_v      = unw_tgt_osp_q[3:0] - osp_mem_q[3:0];
-            base_p_v     = tos_ptr_q - rat_cnt_q[2:0] + 3'd1;
-            dst_p_v      = base_p_v + keep4_v[2:0];
-            tos_ptr_q    <= dst_p_v;
-            rat_cnt_q    <= keep4_v + 4'd1;
-            g_pc_q       <= unw_tgt_pc_q;
-            fe_st_q      <= FE_FETCH;
-          end else if (!fe_uop_valid_o && !uop_issued_q) begin
-            // Already aligned in dst_p == tos_ptr
-            g_pc_q  <= unw_tgt_pc_q;
-            fe_st_q <= FE_FETCH;
-          end
-        end
-
         // ---- 7. HW CFI / Call-Table Trap Emitter (reached from FE_STREAM_CALL_RD after pipe drain) ----
         FE_GCALL_RD: begin
           g_trap_req_o.valid         <= 1'b1;
@@ -4894,7 +4426,7 @@ module mcu_chimera_fe #(
           g_trap_req_o.epc           <= {g_pc_hi_q, cur_pc_q};
           g_trap_req_o.cause         <= EXC_CHIM_CALL_TRAP;
           g_trap_req_o.tval          <= (gcall_is_ind_q && !gcall_phase_q)
-                                      ? {16'd0, gcall_exp_type_q, 8'd0, gcall_tidx_q}
+                                      ? {16'd0, gcall_exp_type_q, 8'd0, cur_const_q[31:0]}
                                       : {57'd0, gcall_fidx_q};
           fe_st_q                    <= FE_IDLE;
         end
@@ -4917,9 +4449,9 @@ module mcu_chimera_fe #(
             vlen_v = 4'd1 + vsub_sublen_q +
                      (((vk_v == 4'd1) || (vk_v == 4'd2)) ? (4'd1 + leb_shared_c[67:64])
                       : ((vk_v == 4'd8) || (vk_v == 4'd9)) ? 4'd1 : 4'd0);
-            vsub_desc_q   <= vsub_rd_q;
-            v128_off_q    <= leb_shared_c[31:0];
-            cur_next_pc_q <= cur_pc_q + {28'd0, vlen_v};
+            vsub_desc_q       <= vsub_rd_q;
+            cur_const_q[31:0] <= leb_shared_c[31:0];
+            cur_next_pc_q     <= cur_pc_q + {28'd0, vlen_v};
             if (vk_v == 4'd0) begin
               g_trap_req_o.valid         <= 1'b1;
               g_trap_req_o.set_last_trap <= 1'b1;
@@ -4943,7 +4475,7 @@ module mcu_chimera_fe #(
             vk_v = vsub_desc_q[15:12];
             if ((vk_v == 4'd1) || (vk_v == 4'd2)) begin
               logic [32:0] hi_off_v;
-              hi_off_v                = {1'b0, v128_off_q} + 33'd8;
+              hi_off_v                = {1'b0, cur_const_q[31:0]} + 33'd8;
               fe_vmem_req_o           <= '0;
               fe_vmem_req_o.valid     <= 1'b1;
               fe_vmem_req_o.we        <= (vk_v == 4'd2);
@@ -4956,7 +4488,7 @@ module mcu_chimera_fe #(
               fe_vmem_req_o.stride    <= 64'd4;
               fe_vmem_req_o.cnt       <= (nano_linmem_host_w[2:0] == 3'b000) ? 5'd2 : 5'd4;
               fe_vmem_req_o.i08_oob   <= nano_linmem_oob_w;
-              fe_vmem_req_o.i08_tval  <= tos_val_q + {32'd0, v128_off_q};
+              fe_vmem_req_o.i08_tval  <= tos_val_q + {32'd0, cur_const_q[31:0]};
               fe_vmem_req_o.guest_eff <= tos_val_q;
               fe_vmem_req_o.guest_off <= hi_off_v[31:0];
               fe_vmem_req_o.guest_wrap<= hi_off_v[32];
@@ -5053,8 +4585,8 @@ module mcu_chimera_fe #(
               logic [63:0] new_acc_v, s_ext_v;
               logic [7:0]  by_v;
               by_v      = g_wb_dat_i[{g_wb_adr_q[2:0], 3'b000} +: 8];
-              new_acc_v = leb64_acc_q;
-              s_ext_v   = leb64_acc_q;
+              new_acc_v = cur_const_q;
+              s_ext_v   = cur_const_q;
               unique case (leb64_idx_q)
                 3'd0: begin
                   new_acc_v[41:35] = by_v[6:0];
@@ -5092,7 +4624,7 @@ module mcu_chimera_fe #(
                   fe_st_q <= FE_ISSUE_UOP;
                 end
               end else begin
-                leb64_acc_q <= new_acc_v;
+                cur_const_q <= new_acc_v;
                 leb64_idx_q <= leb64_idx_q + 3'd1;
                 g_wb_adr_q  <= g_wb_adr_q + 32'd1;
               end
@@ -5107,6 +4639,7 @@ module mcu_chimera_fe #(
 
   /* verilator lint_off UNUSEDSIGNAL */
   wire unused_fe_ok_w = &{1'b0, chim_cond_pop_op_i, chim_ret_sentinel_i[0], host_csr_wdata_i,
+                          frame_gcsp_base_q[7],
                           chim_code_base_i[63:32], chim_cf_base_i[63:32], g_ex_redir_tgt_i[63:32],
                           bpu_pred_i, nano_emit_next_gpc_w[63:32], nano_cstack_top_pc_w[39:32],
                           gcstk_rd_q, ftbl_rd_q, nano_cfg_r_w, nano_cfg_rej_w, nano_xcmd_r_w,
@@ -5114,8 +4647,7 @@ module mcu_chimera_fe #(
                           uoc_scrub_busy_w, uoc_rd_aux64_w[62:32], uoc_rd_p2_is_mem_w, uoc_rd_p2_ir_w[11:7],
                           uoc_rd_p2_aux64_w[62:32], p2_greg_w_c[31:12], vloc_xfer_is_set_q,
                           op1_aux64_c, op2_aux64_c, op0_c, op1_c, op2_c, spec_head_c,
-                          st0_elide_with_op_c, ras_force_cap_q, g_retire_inc2_q,
-                          bpu_g_ras_top_i[0], sca0_rsp_i, scad_rsp_i};
+                          unw_keep_q, bpu_g_ras_top_i[0], sca0_rsp_i, scad_rsp_i};
   /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule : mcu_chimera_fe

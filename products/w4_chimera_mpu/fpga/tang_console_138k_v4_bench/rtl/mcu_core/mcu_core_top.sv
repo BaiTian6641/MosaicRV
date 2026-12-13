@@ -123,7 +123,7 @@ module mcu_core_top #(
   // =========================================================================
   // 1. Top-Level Unified Execution Coordinator State
   // =========================================================================
-  core_top_st_e            st_q;
+  (* syn_maxfan = 48 *) core_top_st_e st_q;
   logic [63:0]             pc_q;
   logic [63:0]             cur_pc_q;
   logic [31:0]             cur_ir_q;
@@ -172,7 +172,6 @@ module mcu_core_top #(
   logic [63:0] bpu_pred_pc_w;
   bpu_pred_t   bpu_pred_w, nif_pred_w;
   logic        nif_p1_valid_w, nif_p1_is_rvc_w;
-  logic [63:0] nif_p1_pc_w;
   logic [31:0] nif_p1_word32_w;
   logic        bpu_spec_redir_w, bpu_spec_is_call_w, bpu_spec_is_ret_w;
   logic [63:0] bpu_spec_link_pc_w;
@@ -743,7 +742,6 @@ module mcu_core_top #(
       .nif_consume_o         (nif_consume_w),
       .nif_pred_o            (nif_pred_w),
       .nif_p1_valid_o        (nif_p1_valid_w),
-      .nif_p1_pc_o           (nif_p1_pc_w),
       .nif_p1_word32_o       (nif_p1_word32_w),
       .nif_p1_is_rvc_o       (nif_p1_is_rvc_w),
       .lookup_pc_i           (guest_mode_c ? g_lookup_pc_w : pc_q),
@@ -826,7 +824,6 @@ module mcu_core_top #(
       .nif_in_bram_i      (nif_in_bram_w),
       .nif_pred_i         (nif_pred_w),
       .nif_p1_valid_i     (nif_p1_valid_w),
-      .nif_p1_pc_i        (nif_p1_pc_w),
       .nif_p1_word32_i    (nif_p1_word32_w),
       .nif_p1_is_rvc_i    (nif_p1_is_rvc_w),
       .fe_pipe_valid_i    (fe_pipe_valid_w),
@@ -1793,7 +1790,6 @@ module mcu_core_top #(
           logic exec_illegal_v;
           logic [63:0]  exec_eff_a_v;
           logic [2:0]   exec_off3_v;
-          logic [127:0] exec_sh128_v;
           logic [15:0]  exec_m16_v;
           exec_wfi_v   = !cur_from_guest_q && !cur_is_rvc_q && (cur_ir_q == INSN_WFI);
           exec_amo_v   = !cur_from_guest_q && amo_dec_w.valid;
@@ -1806,16 +1802,6 @@ module mcu_core_top #(
                        : exec_is_guest_mem_c ? be_i08_host_adr_w
                        : (rs1_val_w + (cur_from_guest_q && cur_sb_q.imm_override ? cur_sb_q.imm_val : dec_ctl_q.imm));
           exec_off3_v  = exec_eff_a_v[2:0];
-          unique case (exec_off3_v)
-            3'd0:    exec_sh128_v = {64'd0, rs2_val_w};
-            3'd1:    exec_sh128_v = {56'd0, rs2_val_w, 8'd0};
-            3'd2:    exec_sh128_v = {48'd0, rs2_val_w, 16'd0};
-            3'd3:    exec_sh128_v = {40'd0, rs2_val_w, 24'd0};
-            3'd4:    exec_sh128_v = {32'd0, rs2_val_w, 32'd0};
-            3'd5:    exec_sh128_v = {24'd0, rs2_val_w, 40'd0};
-            3'd6:    exec_sh128_v = {16'd0, rs2_val_w, 48'd0};
-            default: exec_sh128_v = {8'd0,  rs2_val_w, 56'd0};
-          endcase
           exec_m16_v   = size_to_wstrb16(exec_amo_v ? amo_dec_w.size : dec_ctl_q.mem_size, exec_off3_v);
           exec_illegal_v =
             (exec_vset_v  && !mstatus_vs_on_w) ||
@@ -1874,7 +1860,7 @@ module mcu_core_top #(
                 lsu_req_q.adr      <= rs1_val_w;
                 lsu_req_q.size     <= amo_dec_w.size;
                 lsu_req_q.sel      <= exec_m16_v[7:0];
-                lsu_req_q.wdat     <= exec_sh128_v[63:0];
+                lsu_req_q.wdat     <= rs2_val_w;
                 lsu_req_q.rd_bank  <= 4'd0;
                 lsu_req_q.rd       <= rd_idx_c;
                 st_q               <= CORE_WAIT_LSU;
@@ -2001,8 +1987,7 @@ module mcu_core_top #(
             lsu_req_q.i08_oob   <= exec_is_guest_mem_c && be_i08_oob_w;
             lsu_req_q.i08_tval  <= rs1_val_w + {32'd0, cur_sb_q.imm_val[31:0]};
             lsu_req_q.adr       <= exec_eff_a_v;
-            lsu_req_q.wdat      <= exec_sh128_v[63:0];
-            lsu_req_q.wdat_hi   <= exec_sh128_v[127:64];
+            lsu_req_q.wdat      <= rs2_val_w;
             lsu_req_q.sel       <= exec_m16_v[7:0];
             lsu_req_q.sel_hi    <= exec_m16_v[15:8];
             lsu_req_q.size      <= dec_ctl_q.mem_size;

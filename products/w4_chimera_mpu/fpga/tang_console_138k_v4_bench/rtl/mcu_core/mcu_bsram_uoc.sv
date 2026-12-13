@@ -62,7 +62,9 @@ module mcu_bsram_uoc #(
 
     // Dynamic 2-Wide Paired Super-Entry Fill Port (Slot 1 learned on consecutive FE_STREAM hits!)
     input  logic        pair_wr_en_i,
+    /* verilator lint_off UNUSEDSIGNAL */
     input  logic [9:0]  pair_wr_idx_i,
+    /* verilator lint_on UNUSEDSIGNAL */
     input  logic        pair_wr_way_i,
     input  logic [31:0] pair_wr_ir_i,
     input  logic [3:0]  pair_wr_len_i,
@@ -73,7 +75,9 @@ module mcu_bsram_uoc #(
 
     // In-Place Aux32 Patch Port (caches resolved structured branch/else target PCs without clearing Slot 1!)
     input  logic        aux_patch_en_i  = 1'b0,
+    /* verilator lint_off UNUSEDSIGNAL */
     input  logic [9:0]  aux_patch_idx_i = 10'd0,
+    /* verilator lint_on UNUSEDSIGNAL */
     input  logic        aux_patch_way_i = 1'b0,
     input  logic [31:0] aux_patch_dat_i = 32'd0,
 
@@ -98,8 +102,8 @@ module mcu_bsram_uoc #(
 
   localparam int unsigned SETS  = (ENTRIES <= 2) ? 1 : (ENTRIES / 2);
   localparam int unsigned IDX_W = (SETS <= 1) ? 1 : $clog2(SETS);
-  localparam int unsigned TAG_W = 22;
-  localparam int unsigned GEN_W = 11;
+  localparam int unsigned TAG_W = 32 - IDX_W; // 22b for SETS=1024, 23b for SETS=512 (bijective!)
+  localparam int unsigned GEN_W = 33 - TAG_W; // 11b for SETS=1024, 10b for SETS=512 (GEN+TAG+3 == 36b)
 
   // Bijective ISA-agnostic folded set index + complete 22-bit tag covering all of pc[31:0]:
   //   * idx = {pc[IDX_W] ^ pc[0], pc[IDX_W-1 : 1]}  (for SETS=1024, IDX_W=10: {pc[10]^pc[0], pc[9:1]})
@@ -226,10 +230,10 @@ module mcu_bsram_uoc #(
   end
 
   // Hit evaluation across both ways
-  wire w0_gen_ok_c = (rd_w0_b2_q[35:25] == gen_q);
-  wire w1_gen_ok_c = (rd_w1_b2_q[35:25] == gen_q);
-  wire w0_hit_c    = rd_valid_q && !scrub_busy_q && !flush_i && w0_gen_ok_c && (rd_w0_b2_q[24:3] == rd_tag_q);
-  wire w1_hit_c    = rd_valid_q && !scrub_busy_q && !flush_i && w1_gen_ok_c && (rd_w1_b2_q[24:3] == rd_tag_q);
+  wire w0_gen_ok_c = (rd_w0_b2_q[35 -: GEN_W] == gen_q);
+  wire w1_gen_ok_c = (rd_w1_b2_q[35 -: GEN_W] == gen_q);
+  wire w0_hit_c    = rd_valid_q && !scrub_busy_q && !flush_i && w0_gen_ok_c && (rd_w0_b2_q[3 +: TAG_W] == rd_tag_q);
+  wire w1_hit_c    = rd_valid_q && !scrub_busy_q && !flush_i && w1_gen_ok_c && (rd_w1_b2_q[3 +: TAG_W] == rd_tag_q);
   wire any_hit_c   = w0_hit_c || w1_hit_c;
 
   always_ff @(posedge clk_i) begin : ff_uoc_ctl
