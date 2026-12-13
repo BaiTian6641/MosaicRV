@@ -43,7 +43,8 @@ module mcu_core_top #(
     parameter bit          PIPE_MUL_EN       = 1'b1,
     parameter bit          ICG_EN            = 1'b1,
     parameter bit          OPT1_AGU_EN       = 1'b1,
-    parameter bit          OPT2_FILLOPT_EN   = 1'b1
+    parameter bit          OPT2_FILLOPT_EN   = 1'b1,
+    parameter bit          OPT3_RESCHED_EN   = 1'b1
 ) (
     input  logic         clk_i,
     input  logic         rst_i,
@@ -1319,7 +1320,8 @@ module mcu_core_top #(
       .BSRAM_UOC_ENTRIES (BSRAM_UOC_ENTRIES),
       .ICG_EN            (ICG_EN),
       .OPT1_AGU_EN       (OPT1_AGU_EN),
-      .OPT2_FILLOPT_EN   (OPT2_FILLOPT_EN)
+      .OPT2_FILLOPT_EN   (OPT2_FILLOPT_EN),
+      .OPT3_RESCHED_EN   (OPT3_RESCHED_EN)
   ) u_chimera_fe (
       .clk_i                 (clk_i),
       .rst_i                 (rst_i),

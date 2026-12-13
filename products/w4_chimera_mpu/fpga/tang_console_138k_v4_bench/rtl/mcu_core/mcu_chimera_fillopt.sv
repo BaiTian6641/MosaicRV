@@ -371,6 +371,9 @@ module mcu_chimera_fillopt_emit (
     input  logic [3:0]                 p0_wr_bank_i,
     input  logic [4:0]                 p0_wr_reg_i,
     input  logic signed [2:0]          p0_delta_i,
+    // Opt 3: OP_SUPER T2-SWAP control (Slot-0 = op1 on P0, Slot-1 = op0 on P1)
+    input  logic                       sup0_push_off_i,
+    input  logic                       t2_sup_swap_i,
 
     // Slot-0 OP_SUPER Decoded Execution Outputs
     output logic                       sup0_is_uop_o,     // 1 = emits Pipe-0 (+ optional Pipe-1) uop
@@ -448,9 +451,14 @@ module mcu_chimera_fillopt_emit (
     endcase
   endfunction
 
-  wire [4:0] push1_r_c = {2'b10, (tos_ptr_i + 3'd1)};
+  wire [4:0] push1_r_c = {2'b10, (tos_ptr_i + (sup0_push_off_i ? 3'd2 : 3'd1))};
   wire [4:0] push2_r_c = {2'b10, (tos_ptr_i + 3'd2)};
   wire [15:0] sup0_if_off16_c = (op0_aux32_i[31:16] != 16'd0) ? op0_aux32_i[31:16] : op0_aux32_i[15:0];
+
+  // Slot-0 source register metadata for Opt 3 OP_SUPER T2-SWAP exact RAW/WAR/WAW check
+  logic       s0_u1_c, s0_u2_c;
+  logic [3:0] s0_r1b_c, s0_r2b_c;
+  logic [4:0] s0_r1_c, s0_r2_c;
 
   // =========================================================================
   // 1. Slot-0 OP_SUPER Emitter
@@ -497,6 +505,12 @@ module mcu_chimera_fillopt_emit (
     sup0_p1_sb_o.r2_bank = BANK_WORK;
     sup0_p1_sb_o.rd_bank = BANK_WORK;
     sup0_delta_o      = 3'sd0;
+    s0_u1_c           = 1'b0;
+    s0_u2_c           = 1'b0;
+    s0_r1b_c          = BANK_WORK;
+    s0_r2b_c          = BANK_WORK;
+    s0_r1_c           = REG_ZERO;
+    s0_r2_c           = REG_ZERO;
 
     sk_v    = op0_ir_i[9:7];
     r1_v    = op0_ir_i[14:10];
@@ -578,6 +592,12 @@ module mcu_chimera_fillopt_emit (
           sup0_wr_v_o      = 1'b1;
           sup0_wr_bank_o   = rdb_v;
           sup0_wr_reg_o    = rd_v;
+          s0_u1_c          = 1'b1;
+          s0_r1b_c         = r1b_v;
+          s0_r1_c          = r1_v;
+          s0_u2_c          = 1'b1;
+          s0_r2b_c         = r2b_v;
+          s0_r2_c          = r2_v;
           sup0_p0_sb_o.r1_bank        = r1b_v;
           sup0_p0_sb_o.r2_bank        = r2b_v;
           sup0_p0_sb_o.rd_bank        = rdb_v;
@@ -639,6 +659,9 @@ module mcu_chimera_fillopt_emit (
           sup0_wr_v_o      = 1'b1;
           sup0_wr_bank_o   = rdb_v;
           sup0_wr_reg_o    = rd_v;
+          s0_u1_c          = (osub_v != 2'd3) || f7_v[0];
+          s0_r1b_c         = r1b_v;
+          s0_r1_c          = r1_v;
           sup0_p0_sb_o.r1_bank        = r1b_v;
           sup0_p0_sb_o.r2_bank        = BANK_WORK;
           sup0_p0_sb_o.rd_bank        = rdb_v;
@@ -717,6 +740,12 @@ module mcu_chimera_fillopt_emit (
           sup0_wr_v_o      = 1'b1;
           sup0_wr_bank_o   = rdb_v;
           sup0_wr_reg_o    = rd_v;
+          s0_u1_c          = 1'b1;
+          s0_r1b_c         = frame_bank_i;
+          s0_r1_c          = r1_v;
+          s0_u2_c          = op0_ir_i[29];
+          s0_r2b_c         = frame_bank_i;
+          s0_r2_c          = r2_v;
           sup0_p0_sb_o.r1_bank        = frame_bank_i;
           sup0_p0_sb_o.r2_bank        = op0_ir_i[29] ? frame_bank_i : BANK_WORK;
           sup0_p0_sb_o.rd_bank        = rdb_v;
@@ -740,6 +769,12 @@ module mcu_chimera_fillopt_emit (
           r1_v           = op0_ir_i[23] ? (5'd1 + {2'd0, op0_ir_i[12:10]}) : op0_ir_i[14:10];
           r2b_v          = op0_ir_i[22] ? BANK_WORK : (op0_ir_i[24] ? BANK_WORK : frame_bank_i);
           r2_v           = op0_ir_i[22] ? REG_ZERO  : (op0_ir_i[24] ? (5'd1 + {2'd0, op0_ir_i[17:15]}) : op0_ir_i[19:15]);
+          s0_u1_c        = 1'b1;
+          s0_r1b_c       = r1b_v;
+          s0_r1_c        = r1_v;
+          s0_u2_c        = !op0_ir_i[22];
+          s0_r2b_c       = r2b_v;
+          s0_r2_c        = r2_v;
           sup0_p0_sb_o.r1_bank        = r1b_v;
           sup0_p0_sb_o.r2_bank        = r2b_v;
           sup0_p0_sb_o.rd_bank        = BANK_WORK;
@@ -840,8 +875,10 @@ module mcu_chimera_fillopt_emit (
     elig_v     = 1'b0;
     gcnt1_v    = 3'd2;
     gcnt1_m1_v = 3'd1;
-    p1_slot_v  = tos_ptr_i + p0_delta_i[2:0] + 3'd1;
-    rat_post_v = $signed({1'b0, rat_cnt_i}) + $signed({{2{p0_delta_i[2]}}, p0_delta_i});
+    p1_slot_v  = tos_ptr_i + (t2_sup_swap_i ? 3'd0 : p0_delta_i[2:0]) + 3'd1;
+    rat_post_v = $signed({1'b0, rat_cnt_i}) +
+                 (t2_sup_swap_i ? $signed({{2{sup0_delta_o[2]}}, sup0_delta_o})
+                                : $signed({{2{p0_delta_i[2]}},   p0_delta_i}));
     rat_ok_v   = 1'b1;
 
     if (op1_v_i && (op1_ir_i[6:0] == OP_SUPER)) begin
@@ -861,7 +898,7 @@ module mcu_chimera_fillopt_emit (
                    : (dm1_v == 2'd2) ? (5'd1 + {2'd0, op1_ir_i[22:20]}) : op1_ir_i[24:20];
           gcnt1_v    = op1_aux32_i[8:6];
           gcnt1_m1_v = gcnt1_v - 3'd1;
-          rat_ok_v   = (dm1_v != 2'd0) || (rat_post_v <= 5'sd7);
+          rat_ok_v   = (dm1_v != 2'd0) ? (rat_post_v <= 5'sd8) : (rat_post_v <= 5'sd7);
           t2_sup_delta_o               = (dm1_v == 2'd0) ? 3'sd1 : 3'sd0;
           t2_sup_p1_sb_o.r1_bank       = r1b_v;
           t2_sup_p1_sb_o.r2_bank       = r2b_v;
@@ -884,7 +921,7 @@ module mcu_chimera_fillopt_emit (
                    : (dm1_v == 2'd2) ? (5'd1 + {2'd0, op1_ir_i[17:15]}) : op1_ir_i[19:15];
           gcnt1_v    = (os1_v == 2'd3) ? 3'd2 : ((dm1_v == 2'd0) ? 3'd3 : 3'd4);
           gcnt1_m1_v = gcnt1_v - 3'd1;
-          rat_ok_v   = (dm1_v != 2'd0) || (rat_post_v <= 5'sd7);
+          rat_ok_v   = (dm1_v != 2'd0) ? (rat_post_v <= 5'sd8) : (rat_post_v <= 5'sd7);
           t2_sup_delta_o               = (dm1_v == 2'd0) ? 3'sd1 : 3'sd0;
           t2_sup_p1_sb_o.rd_bank       = rdb_v;
           t2_sup_p1_sb_o.guest_commit  = 1'b1;
@@ -912,11 +949,24 @@ module mcu_chimera_fillopt_emit (
       end
     end
 
-    haz_v = p0_wr_v_i && (
-              (u1_v && ({r1b_v, r1_v} == {p0_wr_bank_i, p0_wr_reg_i})) ||
-              (u2_v && ({r2b_v, r2_v} == {p0_wr_bank_i, p0_wr_reg_i})) ||
-              ({rdb_v, rd_v}          == {p0_wr_bank_i, p0_wr_reg_i})
-            );
+    if (t2_sup_swap_i) begin
+      // Opt 3 OP_SUPER T2-SWAP: op0 on P1 (older), op1 on P0 (younger) -> check RAW + WAR + WAW!
+      haz_v = ((dm1_v != 2'd0) && (
+                 (s0_u1_c && ({s0_r1b_c, s0_r1_c} == {rdb_v, rd_v})) ||
+                 (s0_u2_c && ({s0_r2b_c, s0_r2_c} == {rdb_v, rd_v}))
+               )) ||
+              (sup0_wr_v_o && (sup0_delta_o == 3'sd0) && (
+                 (u1_v && ({r1b_v, r1_v} == {sup0_wr_bank_o, sup0_wr_reg_o})) ||
+                 (u2_v && ({r2b_v, r2_v} == {sup0_wr_bank_o, sup0_wr_reg_o})) ||
+                 ((dm1_v != 2'd0) && ({rdb_v, rd_v} == {sup0_wr_bank_o, sup0_wr_reg_o}))
+               ));
+    end else begin
+      haz_v = p0_wr_v_i && (
+                (u1_v && ({r1b_v, r1_v} == {p0_wr_bank_i, p0_wr_reg_i})) ||
+                (u2_v && ({r2b_v, r2_v} == {p0_wr_bank_i, p0_wr_reg_i})) ||
+                ({rdb_v, rd_v}          == {p0_wr_bank_i, p0_wr_reg_i})
+              );
+    end
     t2_sup_ok_o = elig_v && rat_ok_v && !haz_v;
   end
 
