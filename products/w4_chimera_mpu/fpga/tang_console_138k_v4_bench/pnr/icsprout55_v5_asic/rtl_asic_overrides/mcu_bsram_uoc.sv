@@ -225,39 +225,41 @@ module mcu_bsram_uoc #(
   wire park_in_c  = !scrub_busy_q && !flush_i && in_wr_v_c && (issue_wb_c || (!wb_v_q && in_bank_busy_c && !in_same_set_rd_c));
 
   wire        act_wr_v_c   = issue_wb_c || issue_in_c;
-  wire        act_wr_way_c = issue_wb_c ? wb_way_q   : in_wr_way_c;
-  wire [IDX_W-1:0] act_wr_idx_c = scrub_busy_q ? scrub_idx_q : (issue_wb_c ? wb_idx_q : in_wr_idx_c);
-  wire [4:0]  act_b_we_c   = issue_wb_c ? wb_b_we_q  : in_b_we_c;
-  wire [63:0] act_s0_d_c   = scrub_busy_q ? 64'd0 : (issue_wb_c ? wb_s0_d_q : in_s0_d_c);
-  wire [63:0] act_s1_d_c   = scrub_busy_q ? 64'd0 : (issue_wb_c ? wb_s1_d_q : in_s1_d_c);
-  wire [63:0] act_s2_d_c   = issue_wb_c ? wb_s2_d_q : in_s2_d_c;
+  // Because issue_in_c requires !wb_v_q and issue_wb_c requires wb_v_q, muxing write
+  // way/addr/mask/data strictly on wb_v_q (pure FF!) is 100% functionally identical
+  // when act_wr_v_c==1 while completely severing rd_en_i from all 1,440 WEB + 1,536 D pins!
+  wire        act_wr_way_c = wb_v_q ? wb_way_q   : in_wr_way_c;
+  wire [IDX_W-1:0] act_wr_idx_c = scrub_busy_q ? scrub_idx_q : (wb_v_q ? wb_idx_q : in_wr_idx_c);
+  wire [4:0]  act_b_we_c   = wb_v_q ? wb_b_we_q  : in_b_we_c;
+  wire [63:0] act_s0_d_c   = scrub_busy_q ? 64'd0 : (wb_v_q ? wb_s0_d_q : in_s0_d_c);
+  wire [63:0] act_s1_d_c   = scrub_busy_q ? 64'd0 : (wb_v_q ? wb_s1_d_q : in_s1_d_c);
+  wire [63:0] act_s2_d_c   = wb_v_q ? wb_s2_d_q : in_s2_d_c;
 
-  // Per-way write enables, bit masks, and clash tracker across 3 x 64b slices
+  // Per-way write enables (drive 1-bit GWEB) and rd_en-independent bit masks (drive WEB, don't-care when GWEB=1!)
   logic [1:0]  w_s0_we_c, w_s1_we_c, w_s2_we_c;
-  logic [63:0] w_s0_wm_c [0:1], w_s1_wm_c [0:1], w_s2_wm_c [0:1];
+  logic [63:0] w_s0_wm_c, w_s1_wm_c, w_s2_wm_c;
   logic [1:0]  w_any_wr_clash_c;
 
   wire [DB_W-1:0] act_w_db_c = uoc_dbank(act_wr_idx_c);
   wire [8:0]      act_w_sa_c = uoc_sram_a(act_wr_idx_c);
 
   always_comb begin : comb_uoc_way_ctrl
-    logic [4:0] w0_b, w1_b;
+    logic [4:0] w0_b, w1_b, wm_b;
     w0_b = scrub_busy_q ? 5'b00100 : ((act_wr_v_c && !act_wr_way_c) ? act_b_we_c : 5'b00000);
     w1_b = scrub_busy_q ? 5'b00100 : ((act_wr_v_c &&  act_wr_way_c) ? act_b_we_c : 5'b00000);
+    wm_b = scrub_busy_q ? 5'b00100 : act_b_we_c;
 
     w_s0_we_c[0] = w0_b[0] || w0_b[2];
-    w_s0_wm_c[0] = {{28{w0_b[2]}}, {36{w0_b[0]}}};
     w_s1_we_c[0] = w0_b[1] || w0_b[2] || w0_b[4];
-    w_s1_wm_c[0] = {12'd0, {8{w0_b[4]}}, {8{w0_b[2]}}, {36{w0_b[1]}}};
     w_s2_we_c[0] = w0_b[3] || w0_b[4];
-    w_s2_wm_c[0] = {{28{w0_b[4]}}, {36{w0_b[3]}}};
 
     w_s0_we_c[1] = w1_b[0] || w1_b[2];
-    w_s0_wm_c[1] = {{28{w1_b[2]}}, {36{w1_b[0]}}};
     w_s1_we_c[1] = w1_b[1] || w1_b[2] || w1_b[4];
-    w_s1_wm_c[1] = {12'd0, {8{w1_b[4]}}, {8{w1_b[2]}}, {36{w1_b[1]}}};
     w_s2_we_c[1] = w1_b[3] || w1_b[4];
-    w_s2_wm_c[1] = {{28{w1_b[4]}}, {36{w1_b[3]}}};
+
+    w_s0_wm_c    = {{28{wm_b[2]}}, {36{wm_b[0]}}};
+    w_s1_wm_c    = {12'd0, {8{wm_b[4]}}, {8{wm_b[2]}}, {36{wm_b[1]}}};
+    w_s2_wm_c    = {{28{wm_b[4]}}, {36{wm_b[3]}}};
 
     w_any_wr_clash_c[0] = (w_s0_we_c[0] || w_s1_we_c[0] || w_s2_we_c[0]) && (act_w_db_c == rd_dbank_c);
     w_any_wr_clash_c[1] = (w_s0_we_c[1] || w_s1_we_c[1] || w_s2_we_c[1]) && (act_w_db_c == rd_dbank_c);
@@ -279,7 +281,7 @@ module mcu_bsram_uoc #(
             .clk_i     (clk_i),
             .rst_i     (rst_i),
             .we_i      (w_s0_we_c[gw] && wr_sel_c),
-            .wbit_en_i (w_s0_wm_c[gw]),
+            .wbit_en_i (w_s0_wm_c),
             .waddr_i   (act_w_sa_c),
             .wdata_i   (act_s0_d_c),
             .re_i      (rd_sel_c),
@@ -290,7 +292,7 @@ module mcu_bsram_uoc #(
             .clk_i     (clk_i),
             .rst_i     (rst_i),
             .we_i      (w_s1_we_c[gw] && wr_sel_c),
-            .wbit_en_i (w_s1_wm_c[gw]),
+            .wbit_en_i (w_s1_wm_c),
             .waddr_i   (act_w_sa_c),
             .wdata_i   (act_s1_d_c),
             .re_i      (rd_sel_c),
@@ -301,7 +303,7 @@ module mcu_bsram_uoc #(
             .clk_i     (clk_i),
             .rst_i     (rst_i),
             .we_i      (w_s2_we_c[gw] && wr_sel_c),
-            .wbit_en_i (w_s2_wm_c[gw]),
+            .wbit_en_i (w_s2_wm_c),
             .waddr_i   (act_w_sa_c),
             .wdata_i   (act_s2_d_c),
             .re_i      (rd_sel_c),

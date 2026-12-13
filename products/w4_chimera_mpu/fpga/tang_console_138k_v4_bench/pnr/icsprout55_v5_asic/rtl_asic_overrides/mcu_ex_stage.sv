@@ -751,7 +751,7 @@ module mcu_ex_stage #(
       end else begin
         mem_nzcv_mask_q <= 4'd0;
       end
-      mem_mul_nz_v_q <= np_ex_guest_alu_c && ex_q.is_mul && (ex_q.wr_nzcv != 3'd0);
+      mem_mul_nz_v_q <= np_ex_guest_alu_c && ex_pred_pass_c && ex_q.is_mul && (ex_q.wr_nzcv != 3'd0);
 
       if (ex_i08_oob_c) begin
         ex_i08_oob_q  <= 1'b1;

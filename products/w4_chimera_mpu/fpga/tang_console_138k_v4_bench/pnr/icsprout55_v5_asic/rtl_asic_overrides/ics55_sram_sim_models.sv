@@ -20,6 +20,14 @@
 
 `default_nettype none
 
+`ifdef ICS55_X_INIT
+  `define ICS55_INIT_VAL(w) {w{1'bx}}
+`elsif ICS55_POISON_INIT
+  `define ICS55_INIT_VAL(w) {((w)+31)/32{32'hDEAD_BEEF}}
+`else
+  `define ICS55_INIT_VAL(w) {w{1'b0}}
+`endif
+
 module ics55_ecos_sram_512x64_m4 (
     input  logic        CLK,
     input  logic        CEB,
@@ -36,8 +44,8 @@ module ics55_ecos_sram_512x64_m4 (
   logic [63:0] mem [0:511];
   logic [63:0] q_q;
   initial begin
-    q_q = 64'd0;
-    for (int i = 0; i < 512; i = i + 1) mem[i] = 64'd0;
+    q_q = `ICS55_INIT_VAL(64);
+    for (int i = 0; i < 512; i = i + 1) mem[i] = `ICS55_INIT_VAL(64);
   end
   always @(posedge CLK) begin
     if (!CEB) begin
@@ -70,8 +78,8 @@ module ics55_ecos_sram_256x64_m4_ww #(
   logic [63:0] mem [0:255];
   logic [63:0] q_q;
   initial begin
-    q_q = 64'd0;
-    for (int i = 0; i < 256; i = i + 1) mem[i] = 64'd0;
+    q_q = `ICS55_INIT_VAL(64);
+    for (int i = 0; i < 256; i = i + 1) mem[i] = `ICS55_INIT_VAL(64);
   end
   always @(posedge CLK) begin
     if (!CEB) begin
@@ -105,8 +113,8 @@ module ics55_ecos_sram_256x32_m4_lp (
   logic [31:0] mem [0:255];
   logic [31:0] q_q;
   initial begin
-    q_q = 32'd0;
-    for (int i = 0; i < 256; i = i + 1) mem[i] = 32'd0;
+    q_q = `ICS55_INIT_VAL(32);
+    for (int i = 0; i < 256; i = i + 1) mem[i] = `ICS55_INIT_VAL(32);
   end
   always @(posedge CLK) begin
     if (!CEB && !PWD && !RET && !NAP) begin
@@ -137,8 +145,8 @@ module ics55_ecos_sram_128x64_m4_vt2 (
   logic [63:0] mem [0:127];
   logic [63:0] q_q;
   initial begin
-    q_q = 64'd0;
-    for (int i = 0; i < 128; i = i + 1) mem[i] = 64'd0;
+    q_q = `ICS55_INIT_VAL(64);
+    for (int i = 0; i < 128; i = i + 1) mem[i] = `ICS55_INIT_VAL(64);
   end
   always @(posedge CLK) begin
     if (!CEB) begin
@@ -167,8 +175,8 @@ module ics55_ecos_sram_128x32_m4_ww (
   logic [31:0] mem [0:127];
   logic [31:0] q_q;
   initial begin
-    q_q = 32'd0;
-    for (int i = 0; i < 128; i = i + 1) mem[i] = 32'd0;
+    q_q = `ICS55_INIT_VAL(32);
+    for (int i = 0; i < 128; i = i + 1) mem[i] = `ICS55_INIT_VAL(32);
   end
   always @(posedge CLK) begin
     if (!CEB) begin
@@ -197,8 +205,8 @@ module ics55_ecos_sram_64x64_m4_ww (
   logic [63:0] mem [0:63];
   logic [63:0] q_q;
   initial begin
-    q_q = 64'd0;
-    for (int i = 0; i < 64; i = i + 1) mem[i] = 64'd0;
+    q_q = `ICS55_INIT_VAL(64);
+    for (int i = 0; i < 64; i = i + 1) mem[i] = `ICS55_INIT_VAL(64);
   end
   always @(posedge CLK) begin
     if (!CEB) begin
@@ -228,8 +236,8 @@ module ics55_ecos_sram_32x128_m4_vt2 (
   logic [127:0] mem [0:31];
   logic [127:0] q_q;
   initial begin
-    q_q = 128'd0;
-    for (int i = 0; i < 32; i = i + 1) mem[i] = 128'd0;
+    q_q = `ICS55_INIT_VAL(128);
+    for (int i = 0; i < 32; i = i + 1) mem[i] = `ICS55_INIT_VAL(128);
   end
   always @(posedge CLK) begin
     if (!CEB) begin

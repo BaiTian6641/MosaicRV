@@ -156,6 +156,7 @@ module mcu_core_top #(
 
   // Unified Registered Banked GPR Writeback Port (Host Bank 0 + Guest Banks 1..15, 2W!)
   logic        rf_wb_we_q;
+  logic        rf_wb_host_preload_q;
   logic [3:0]  rf_wb_bank_q;
   (* syn_maxfan = 16 *) logic [4:0]  rf_wb_addr_q;
   logic [63:0] rf_wb_data_q;
@@ -874,6 +875,7 @@ module mcu_core_top #(
       .np_stall_id_i      (np_stall_id_c),
       .np_stall_ex_i      (np_stall_ex_c),
       .irq_take_i         (irq_take_w),
+      .chim_guest_flush_i (chim_guest_flush_w),
       .mstatus_fs_on_i       (mstatus_fs_on_w),
       .frm_i                 (frm_w),
       .fp_busy_mask_i        (fp_busy_mask_q),
@@ -974,8 +976,9 @@ module mcu_core_top #(
       .rs2_val_o          (rs2_val_w),
       .amo_rd_val_o       (amo_rd_val_w),
       .amo_rd_idx_i       (amo_rd_idx_w),
-      .rf_wb_we_i         (rf_wb_we_q),
-      .rf_wb_bank_i       (rf_wb_bank_q),
+      .rf_wb_we_i           (rf_wb_we_q),
+      .rf_wb_host_preload_i (rf_wb_host_preload_q),
+      .rf_wb_bank_i         (rf_wb_bank_q),
       .rf_wb_addr_i       (rf_wb_addr_q),
       .rf_wb_data_i       (rf_wb_data_q),
       .rf_wb_p1_we_i      (rf_wb_p1_we_q),
@@ -1686,8 +1689,9 @@ module mcu_core_top #(
       dec_ctl_q           <= '0;
       vpu_native_rd_q     <= 5'd0;
       slow_fp_wait_ds_q   <= 1'b0;
-      rf_wb_we_q          <= 1'b0;
-      rf_wb_bank_q        <= 4'd0;
+      rf_wb_we_q           <= 1'b0;
+      rf_wb_host_preload_q <= 1'b0;
+      rf_wb_bank_q         <= 4'd0;
       rf_wb_addr_q        <= 5'd0;
       rf_wb_data_q        <= 64'd0;
       rf_wb_p1_we_q       <= 1'b0;
@@ -1719,8 +1723,9 @@ module mcu_core_top #(
       host_vstart_clr_q   <= 1'b0;
     end else begin
       // Single-cycle pulse defaults
-      rf_wb_we_q          <= 1'b0;
-      rf_wb_p1_we_q       <= 1'b0;
+      rf_wb_we_q           <= 1'b0;
+      rf_wb_host_preload_q <= 1'b0;
+      rf_wb_p1_we_q        <= 1'b0;
       be_done_q           <= 1'b0;
       be_err_q            <= 1'b0;
       host_ibuf_refill_q  <= 1'b0;
@@ -2112,10 +2117,11 @@ module mcu_core_top #(
             st_q                <= CORE_WAIT_LSU;
           end else if (exec_csr_v) begin
             if (dec_ctl_q.csr_writes && (dec_ctl_q.csr_addr == CSR_CHIM_LOCAL_DATA)) begin
-              rf_wb_we_q   <= 1'b1;
-              rf_wb_bank_q <= csr_loc_bank_c;
-              rf_wb_addr_q <= csr_loc_reg_c;
-              rf_wb_data_q <= csr_wdata_w;
+              rf_wb_we_q           <= 1'b1;
+              rf_wb_host_preload_q <= 1'b1;
+              rf_wb_bank_q         <= csr_loc_bank_c;
+              rf_wb_addr_q         <= csr_loc_reg_c;
+              rf_wb_data_q         <= csr_wdata_w;
             end else if (dec_ctl_q.reg_write && (rd_idx_c != 5'd0)) begin
               rf_wb_we_q   <= 1'b1;
               rf_wb_bank_q <= 4'd0;

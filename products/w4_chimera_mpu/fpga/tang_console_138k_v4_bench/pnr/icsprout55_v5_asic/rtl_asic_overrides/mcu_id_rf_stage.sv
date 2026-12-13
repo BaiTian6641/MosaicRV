@@ -41,6 +41,7 @@ module mcu_id_rf_stage #(
     input  logic                       np_stall_id_i,
     input  logic                       np_stall_ex_i,
     input  logic                       irq_take_i,
+    input  logic                       chim_guest_flush_i,
     // Disaggregated Scalar FPU Scoreboard & Mode Controls
     input  logic                       mstatus_fs_on_i,
     input  logic [2:0]                 frm_i,
@@ -157,6 +158,7 @@ module mcu_id_rf_stage #(
 
     // Registered Banked GPR Writeback Ports (W0: Primary + Guest/Slow; W1: Unified Sidecar Pipe-1!)
     input  logic                       rf_wb_we_i,
+    input  logic                       rf_wb_host_preload_i,
     input  logic [3:0]                 rf_wb_bank_i,
     input  logic [4:0]                 rf_wb_addr_i,
     input  logic [63:0]                rf_wb_data_i,
@@ -550,6 +552,9 @@ module mcu_id_rf_stage #(
   // =========================================================================
   logic [63:0]  hot_rf_q [0:127];     // Unreset Hot FF tier (slots 0 & 32 unused -> 126x64b!)
   logic [31:0]  host_init_q;          // Tracks post-reset written Bank-0 regs (uninit reads return 0)
+  logic [479:0] guest_init_q;         // Tracks written Banks 1..15 regs (scrubbed on rst_i & chim_guest_flush_i)
+  logic [7:0]   host_preload_b1_q;    // Tracks Host CSR 0x7C9 preloaded Bank 1 globals [1..8]
+  logic [31:0]  host_preload_b2_q;    // Tracks Host CSR 0x7C9 preloaded Bank 2 args/locals [0..31]
 
   logic         rf_re_c;
   logic [8:0]   rf_r1_addr9_c, rf_r2_addr9_c, rf_p1_r1_addr9_c, rf_p1_r2_addr9_c;
@@ -557,13 +562,16 @@ module mcu_id_rf_stage #(
   logic         rf_wb_is_x0_c, rf_wb_p1_is_x0_c;
   logic [63:0]  rf_rd1_q, rf_rd2_q, p1_rd1_q, p1_rd2_q;
 
-  // Cold-tier backing SRAM (1x 512x64_m4) + 32-entry Write-Allocate Direct-Mapped Cold Register Cache
+  // Cold-tier backing SRAM (1x 512x64_m4) + 32-entry Write-Allocate Direct-Mapped Cold Cache + 1-entry Victim Bypass
   logic [63:0]  cold_sram_q_w;
   logic [63:0]  cold_cache_q [0:31];
   logic [3:0]   cold_tag_q   [0:31];
   logic [31:0]  cold_v_q;
   logic         cold_pend_q;
   logic [8:0]   cold_pend_addr_q;
+  logic         cold_victim_v_q;
+  logic [8:0]   cold_victim_addr_q;
+  logic [63:0]  cold_victim_dat_q;
 
   assign rf_r1_addr9_c    = pipe_active_c ? {id_r1_bank_c,    np_id_rs12_c[4:0]} : {slow_rf_r1_bank_i, slow_rf_r1_i};
   assign rf_r2_addr9_c    = pipe_active_c ? {id_r2_bank_c,    np_id_rs12_c[9:5]} : {slow_rf_r2_bank_i, slow_rf_r2_i};
@@ -596,6 +604,11 @@ module mcu_id_rf_stage #(
   endfunction
   /* verilator lint_on UNUSEDSIGNAL */
 
+  function automatic logic reg_is_init(input logic [8:0] a9);
+    if (a9[8:5] == 4'd0) return host_init_q[a9[4:0]];
+    return guest_init_q[a9 - 9'd32];
+  endfunction
+
   // Cold-tier miss detection & single-port backing SRAM arbiter (Write-first priority!)
   wire [8:0] cold_a_c [0:3];
   assign cold_a_c[0] = rf_r1_addr9_c;
@@ -613,13 +626,14 @@ module mcu_id_rf_stage #(
   logic [3:0] cold_fetch_req_c;
   always_comb begin : comb_cold_miss
     for (int k = 0; k < 4; k = k + 1) begin
-      logic       is_cold_v, byp_w0_v, cache_hit_v, inflight_v;
+      logic       is_cold_v, byp_w0_v, cache_hit_v, vic_hit_v, inflight_v;
       logic [4:0] ci_v;
       ci_v                = cold_cidx5(cold_a_c[k]);
-      is_cold_v           = cold_req_port_c[k] && !is_hot_reg(cold_a_c[k]);
+      is_cold_v           = cold_req_port_c[k] && !is_hot_reg(cold_a_c[k]) && reg_is_init(cold_a_c[k]);
       byp_w0_v            = w0_en_c && (rf_wb_addr9_c == cold_a_c[k]);
       cache_hit_v         = cold_v_q[ci_v] && (cold_tag_q[ci_v] == cold_a_c[k][8:5]);
-      cold_miss_c[k]      = is_cold_v && !byp_w0_v && !cache_hit_v;
+      vic_hit_v           = cold_victim_v_q && (cold_victim_addr_q == cold_a_c[k]);
+      cold_miss_c[k]      = is_cold_v && !byp_w0_v && !cache_hit_v && !vic_hit_v;
       inflight_v          = cold_pend_q && (cold_pend_addr_q == cold_a_c[k]);
       cold_fetch_req_c[k] = cold_miss_c[k] && !inflight_v;
     end
@@ -644,7 +658,7 @@ module mcu_id_rf_stage #(
       .CLK  (clk_i),
       .CEB  (!(cold_we_c || cold_rd_go_c)),
       .GWEB (!cold_we_c),
-      .WEB  (cold_we_c ? 64'h0000_0000_0000_0000 : 64'hFFFF_FFFF_FFFF_FFFF),
+      .WEB  (64'h0000_0000_0000_0000),
       .A    (cold_we_c ? rf_wb_addr9_c : cold_rd_addr_c),
       .D    (rf_wb_data_i),
       .Q    (cold_sram_q_w),
@@ -658,29 +672,20 @@ module mcu_id_rf_stage #(
       $fatal(1, "ASIC GPR invariant violated: W1 wrote cold reg bank=%0d reg=%0d",
              rf_wb_p1_bank_i, rf_wb_p1_addr_i);
     end
-    if (!rst_i) begin
-      for (int p = 0; p < 4; p = p + 1) begin
-        for (int q = p + 1; q < 4; q = q + 1) begin
-          if (cold_req_port_c[p] && cold_req_port_c[q] &&
-              !is_hot_reg(cold_a_c[p]) && !is_hot_reg(cold_a_c[q]) &&
-              (cold_a_c[p] != cold_a_c[q]) &&
-              (cold_cidx5(cold_a_c[p]) == cold_cidx5(cold_a_c[q]))) begin
-            $fatal(1, "ASIC Cold Cache same-cycle index conflict: p%0d=%h vs p%0d=%h",
-                   p, cold_a_c[p], q, cold_a_c[q]);
-          end
-        end
-      end
-    end
   end
 `endif
 
   function automatic logic [63:0] read_hybrid_rf(input logic [8:0] a9);
+    logic [4:0] ci_v;
     if ((a9[8:6] == 3'd0) && (a9[4:0] == 5'd0))     return 64'd0;
     if (w1_en_c && (rf_wb_p1_addr9_c == a9))        return rf_wb_p1_data_i;
     if (w0_en_c && (rf_wb_addr9_c    == a9))        return rf_wb_data_i;
-    if ((a9[8:5] == 4'd0) && !host_init_q[a9[4:0]]) return 64'd0;
+    if (!reg_is_init(a9))                           return 64'd0;
     if (is_hot_reg(a9))                             return hot_rf_q[hot_idx7(a9)];
-    return cold_cache_q[cold_cidx5(a9)];
+    ci_v = cold_cidx5(a9);
+    if (cold_v_q[ci_v] && (cold_tag_q[ci_v] == a9[8:5])) return cold_cache_q[ci_v];
+    if (cold_victim_v_q && (cold_victim_addr_q == a9))   return cold_victim_dat_q;
+    return cold_cache_q[ci_v];
   endfunction
 
   // Resetless Hot FF write array (126 live 64-bit registers; x0 in Banks 0..1 never written!)
@@ -693,12 +698,22 @@ module mcu_id_rf_stage #(
     end
   end
 
-  wire [4:0] cold_w_cidx_c = cold_cidx5(rf_wb_addr9_c);
-  wire [4:0] cold_p_cidx_c = cold_cidx5(cold_pend_addr_q);
+  wire [4:0] cold_w_cidx_c     = cold_cidx5(rf_wb_addr9_c);
+  wire [4:0] cold_p_cidx_c     = cold_cidx5(cold_pend_addr_q);
+  wire       cold_refill_go_c  = cold_pend_q && !(cold_we_c && (cold_w_cidx_c == cold_p_cidx_c));
+  wire       cold_evict_vic_c  = cold_refill_go_c && cold_v_q[cold_p_cidx_c] &&
+                                 (cold_tag_q[cold_p_cidx_c] != cold_pend_addr_q[8:5]);
+  wire [8:0] cold_evict_a9_c   = {cold_tag_q[cold_p_cidx_c],
+                                  cold_tag_q[cold_p_cidx_c][0] ^ cold_p_cidx_c[4],
+                                  cold_p_cidx_c[3:0]};
 
-  // Resetless 32-Entry Write-Allocate Cold Cache payload/tags (qualified by cold_v_q; W0 beats refill!)
+  // Resetless 32-Entry Write-Allocate Cold Cache + 1-Entry Victim Bypass payload/tags
   always_ff @(posedge clk_i) begin : ff_cold_cache_data
-    if (cold_pend_q && !(cold_we_c && (cold_w_cidx_c == cold_p_cidx_c))) begin
+    if (cold_refill_go_c) begin
+      if (cold_evict_vic_c) begin
+        cold_victim_addr_q <= cold_evict_a9_c;
+        cold_victim_dat_q  <= cold_cache_q[cold_p_cidx_c];
+      end
       cold_cache_q[cold_p_cidx_c] <= cold_sram_q_w;
       cold_tag_q[cold_p_cidx_c]   <= cold_pend_addr_q[8:5];
     end
@@ -711,23 +726,56 @@ module mcu_id_rf_stage #(
     end
   end
 
-  // Reset control + registered 4R read output FFs (pure DFF->EX, ZERO SRAM CLK->Q on EX path!)
+  // Reset control + guest scrub bitmap + registered 4R read output FFs (pure DFF->EX, ZERO SRAM CLK->Q!)
   always_ff @(posedge clk_i) begin : ff_rf_ctrl_and_rd
     if (rst_i) begin
-      host_init_q  <= 32'd0;
-      cold_v_q     <= 32'd0;
-      cold_pend_q  <= 1'b0;
-      rf_rd1_q     <= 64'd0;
-      rf_rd2_q     <= 64'd0;
-      p1_rd1_q     <= 64'd0;
-      p1_rd2_q     <= 64'd0;
+      host_init_q       <= 32'd0;
+      guest_init_q      <= 480'd0;
+      host_preload_b1_q <= 8'd0;
+      host_preload_b2_q <= 32'd0;
+      cold_v_q          <= 32'd0;
+      cold_victim_v_q   <= 1'b0;
+      cold_pend_q       <= 1'b0;
+      rf_rd1_q          <= 64'd0;
+      rf_rd2_q          <= 64'd0;
+      p1_rd1_q          <= 64'd0;
+      p1_rd2_q          <= 64'd0;
     end else begin
       if (w0_en_c && (rf_wb_bank_i == 4'd0))    host_init_q[rf_wb_addr_i]    <= 1'b1;
       if (w1_en_c && (rf_wb_p1_bank_i == 4'd0)) host_init_q[rf_wb_p1_addr_i] <= 1'b1;
 
-      if (cold_pend_q) cold_v_q[cold_p_cidx_c] <= 1'b1;
-      if (cold_we_c)   cold_v_q[cold_w_cidx_c] <= 1'b1;
-      cold_pend_q <= cold_rd_go_c;
+      if (chim_guest_flush_i) begin
+        // Scrub ALL Banks 3..15 (416 nested-frame regs), Bank 1 scratch, and un-preloaded
+        // Bank 1/2 regs; preserve ONLY Host CSR 0x7C9 preloaded globals & args for this launch!
+        guest_init_q      <= {416'd0, host_preload_b2_q, 23'd0, host_preload_b1_q, 1'b0};
+        host_preload_b1_q <= 8'd0;
+        host_preload_b2_q <= 32'd0;
+        cold_v_q          <= 32'd0;
+        cold_victim_v_q   <= 1'b0;
+        cold_pend_q       <= 1'b0;
+      end else begin
+        if (w0_en_c && (rf_wb_bank_i != 4'd0))    guest_init_q[rf_wb_addr9_c - 9'd32]    <= 1'b1;
+        if (w1_en_c && (rf_wb_p1_bank_i != 4'd0)) guest_init_q[rf_wb_p1_addr9_c - 9'd32] <= 1'b1;
+        if (rf_wb_host_preload_i && w0_en_c) begin
+          if ((rf_wb_bank_i == 4'd1) && (rf_wb_addr_i >= 5'd1) && (rf_wb_addr_i <= 5'd8)) begin
+            host_preload_b1_q[3'(rf_wb_addr_i - 5'd1)] <= 1'b1;
+          end else if (rf_wb_bank_i == 4'd2) begin
+            host_preload_b2_q[rf_wb_addr_i] <= 1'b1;
+          end
+        end
+
+        if (cold_refill_go_c) begin
+          cold_v_q[cold_p_cidx_c] <= 1'b1;
+          if (cold_evict_vic_c) cold_victim_v_q <= 1'b1;
+        end
+        if (cold_we_c) begin
+          cold_v_q[cold_w_cidx_c] <= 1'b1;
+          if (cold_victim_v_q && (cold_victim_addr_q == rf_wb_addr9_c) && !cold_evict_vic_c) begin
+            cold_victim_v_q <= 1'b0;
+          end
+        end
+        cold_pend_q <= cold_rd_go_c;
+      end
 
       if (rf_re_c) begin
         rf_rd1_q <= read_hybrid_rf(rf_r1_addr9_c);

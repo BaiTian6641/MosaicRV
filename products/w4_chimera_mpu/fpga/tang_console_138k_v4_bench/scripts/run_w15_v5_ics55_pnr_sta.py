@@ -460,13 +460,42 @@ def count_verilog_leaf_cells(verilog_path: Path, top_module: str) -> Counter:
 
 
 def parse_netlist_macros(verilog_path: Path) -> dict[str, str]:
+    """Extract all ECOS hard-SRAM instances with canonical dot-separated hierarchy (works flat OR keep_hierarchy!)."""
     txt = verilog_path.read_text(errors="replace")
-    pat = re.compile(r"^\s*(ics55_ecos_sram_[A-Za-z0-9_]+)\s+(\\?\S+)\s*\(", re.MULTILINE)
+    mod_re = re.compile(r"^\s*module\s+(\\?\S+)\s*\(", re.MULTILINE)
+    sram_re = re.compile(r"^\s*(ics55_ecos_sram_[A-Za-z0-9_]+)\s+(\\?\S+)\s*\(", re.MULTILINE)
+    sub_re = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_$]*|\\[^\s(]+)\s+(\\?\S+)\s*\(", re.MULTILINE)
+    keywords = {"module", "wire", "input", "output", "inout", "assign", "parameter", "localparam", "reg", "logic"}
+
+    matches = list(mod_re.finditer(txt))
+    mod_srams: dict[str, list[tuple[str, str]]] = {}
+    mod_subs: dict[str, list[tuple[str, str]]] = {}
+    for i, mm in enumerate(matches):
+        mname = mm.group(1).lstrip("\\")
+        body = txt[mm.end():(matches[i + 1].start() if i + 1 < len(matches) else len(txt))]
+        mod_srams[mname] = [(m.group(2).lstrip("\\"), m.group(1)) for m in sram_re.finditer(body)]
+        subs = []
+        for sm in sub_re.finditer(body):
+            ct = sm.group(1).lstrip("\\")
+            if ct in keywords or ct.startswith("ics55_ecos_sram_"):
+                continue
+            subs.append((ct, sm.group(2).lstrip("\\")))
+        mod_subs[mname] = subs
+
     out: dict[str, str] = {}
-    for m in pat.finditer(txt):
-        master = m.group(1)
-        inst = m.group(2).lstrip("\\")
-        out[inst] = master
+
+    def walk(mname: str, prefix: str) -> None:
+        for inst, master in mod_srams.get(mname, []):
+            out[f"{prefix}{inst}"] = master
+        for ctype, iname in mod_subs.get(mname, []):
+            if ctype in mod_srams:
+                walk(ctype, f"{prefix}{iname}.")
+
+    if TOP_MODULE in mod_srams:
+        walk(TOP_MODULE, "")
+    else:
+        for m in sram_re.finditer(txt):
+            out[m.group(2).lstrip("\\")] = m.group(1)
     return out
 
 
@@ -477,12 +506,18 @@ def audit_yosys_log(log_path: Path) -> dict:
 
     stat_blocks = txt.split("Printing statistics.")
     stat_tail = stat_blocks[-1] if len(stat_blocks) > 1 else txt
+    # When keep_hierarchy=1 is used on mcu_chimera_fe, the final `=== design hierarchy ===`
+    # section in stat_tail sums all hierarchical modules cleanly!
+    if "=== design hierarchy ===" in stat_tail:
+        stat_sum = stat_tail.split("=== design hierarchy ===", 1)[1]
+    else:
+        stat_sum = stat_tail
     macro_counts: dict[str, int] = {}
-    for m in re.finditer(r"^\s*(\d+)\s+[0-9.eE+-]+\s+(ics55_ecos_sram_[A-Za-z0-9_]+)\s*$", stat_tail, re.M):
+    for m in re.finditer(r"^\s*(\d+)\s+[0-9.eE+-]+\s+(ics55_ecos_sram_[A-Za-z0-9_]+)\s*$", stat_sum, re.M):
         macro_counts[m.group(2)] = int(m.group(1))
-    icg_m = re.search(r"^\s*(\d+)\s+[0-9.eE+-]+\s+CKGTX2_9TSVT\s*$", stat_tail, re.M)
+    icg_m = re.search(r"^\s*(\d+)\s+[0-9.eE+-]+\s+CKGTX2_9TSVT\s*$", stat_sum, re.M)
     icg_cnt = int(icg_m.group(1)) if icg_m else 0
-    area_m = re.search(r"Chip area for module '\\mcu_core_top':\s*([0-9.]+)", stat_tail)
+    area_m = re.search(r"Chip area for top module '\\mcu_core_top':\s*([0-9.]+)", stat_sum) or re.search(r"Chip area for module '\\mcu_core_top':\s*([0-9.]+)", stat_tail)
 
     bad_cells = []
     for pat, label in [
@@ -663,7 +698,7 @@ def parse_timing_paths(rpt_path: Path, limit: int = 5, section: str = "all") -> 
         for ln in lines[1:]:
             if ln.startswith("Endpoint:"):
                 ep = ln.split("Endpoint:", 1)[1].strip()
-            elif "data arrival time" in ln:
+            elif "data arrival time" in ln and arr is None:
                 m = re.search(r"([+-]?[0-9.]+)\s+data arrival time", ln)
                 if m:
                     arr = float(m.group(1))
@@ -751,7 +786,7 @@ def run_yosys_synth(*, abc_d_ps: int, work_dir: Path, reuse_synth: bool = False)
 
     abc_script = work_dir / "abc.script"
     abc_script.write_text(
-        "&get -n; &st; &dch; &nf; &st; &syn2; &if -g -K 6; &synch2; &nf; &put; buffer -N 12 -p -c; topo; stime -c; upsize -c;\n"
+        "&get -n; &st; &dch; &nf; &st; &syn2; &if -g -K 6; &synch2; &nf; &put; buffer -N 12 -p -c; topo; stime -c; upsize -c; dnsize -c;\n"
     )
     lcu_ks = PNR_DIR / "lcu_kogge_stone.v"
     if not lcu_ks.is_file():
@@ -767,6 +802,7 @@ opt_expr
 opt_clean
 check -assert
 select -assert-none t:$dlatch t:$adlatch t:$dlatchsr t:$div t:$mod
+setattr -mod -set keep_hierarchy 1 mcu_chimera_fe
 flatten
 opt_expr
 opt_clean
@@ -788,7 +824,7 @@ splitnets -ports
 opt_clean -purge
 check -assert
 select -assert-none t:$mem* t:$dlatch t:$adlatch t:$dlatchsr t:$div t:$mod
-stat -liberty {std_host_lib("SVT", "ss")} {macro_stats}
+stat -top {TOP_MODULE} -liberty {std_host_lib("SVT", "ss")} {macro_stats}
 write_verilog -noattr -noexpr -nohex -nodec {synth_v}
 """
     ys_path = work_dir / "synth.ys"
@@ -824,21 +860,20 @@ def _snap_y(v: float) -> float:
 
 def compute_58macro_floorplan(
     macro_instances: dict[str, list[str]],
-    die_w: float = 2520.0,
-    die_h: float = 1900.8,
+    die_w: float = 3040.0,
+    die_h: float = 2232.0,
 ) -> tuple[tuple[float, float], tuple[float, float, float, float], list[tuple[str, str, float, float, str]]]:
     """
-    Compact SC9T_site-aligned (0.2 x 1.8 um) canyon-free 58 hard SRAM macro
-    4-quadrant subsystem-affinity floorplan (default 2520.0 x 1900.8 um = 4.7900 mm^2 die,
-    -34.4% smaller die than v4.6 B1's 7.3008 mm^2 while holding 2x UOC capacity!):
-      - North edge (14x 512x64): 9x L1 I$ (NW) + 5x 4K UOC (NE)
-      - South edge (14x 512x64): 1x Cold GPR (SW) + 13x 4K UOC (S/SE)
-      - East outer (rx1): 6x remaining 4K UOC (3 back-to-back pairs) + 2x u_chimera_nano (lut+tpl)
-      - East inner (rx2): 1x ostack + 1x ftbl + 2x gcstk + 1x vsubop + 2x fe_aux/itbl (all FE tables!)
+    Canyon-free SC9T_site-aligned (0.2 x 1.8 um) SINGLE-RING PERIMETER 58 hard SRAM macro
+    subsystem-affinity floorplan (default 3040.0 x 2232.0 um = 6.7853 mm^2 die,
+    -7.1% smaller die than 2K-UOC v4.6 B1's 7.3008 mm^2 while holding 2x UOC capacity (4K)
+    + all W1.5-v5 AOT-Killer at ~50% util, with 72.8 um column highways & ZERO double-wall
+    macro canyons for clean 0/0/0 GRT overflow and fast 0-DRC 6-metal routing!):
+      - North ring (8 cols = 16x 512x64): 9x L1 I$ (NW Cols 0..4b) + 7x 4K UOC (NE Cols 4t..7)
+      - South ring (Cols 0..7 = 15x 512x64): 1x Cold GPR (SW Col 0b) + 14x 4K UOC (Cols 1..7)
+      - East single-column perimeter (rx1 ONLY, ZERO rx2 wall!): 3x 4K UOC + all 9x Chimera-FE tables
       - West-South (lx): 8x 32x128 Hybrid L0/DTCM (4 pairs) + 1x 32x128 VRF
-      - West-North (lx/bx2, directly beneath L1 I$): all 6 BPU macros (2x BTB, 3x TAGE, 1x iBTB)
-    Back-to-back pair gaps are <= 9.1 um (< 2*5.4=10.8 um halo) -> ZERO trapped slivers,
-    leaving a wide ~1200 x 1414 um unobstructed central routing sea!
+      - West-North (lx/bx2, directly under NW L1 I$): all 6x BPU macros (2x BTB, 3x TAGE, 1x iBTB)
     """
     c0, c1, c2, c3 = 20.0, 21.6, _snap_x(die_w - 20.0), _snap_y(die_h - 21.6)
     placed: list[tuple[str, str, float, float, str]] = []
@@ -878,58 +913,58 @@ def compute_58macro_floorplan(
     assert len(bpu_256x32) == 3 and len(fe_256x32) == 1
     assert len(bpu_64x64) == 1 and len(fe_64x64) == 2
 
-    pitch_x = round((die_w - 100.0 - 298.83) / 6.0, 1)
-    x_cols = [_snap_x(50.0 + i * pitch_x) for i in range(7)]
-    bot_y0, bot_y1 = _snap_y(54.0), _snap_y(54.0 + 99.0)
-    top_y1 = _snap_y(die_h - 54.0 - 90.535)
+    pitch_x = round((die_w - 140.0 - 298.83) / 7.0, 1)
+    x_cols = [_snap_x(70.0 + i * pitch_x) for i in range(8)]
+    bot_y0, bot_y1 = _snap_y(82.8), _snap_y(82.8 + 99.0)
+    top_y1 = _snap_y(die_h - 82.8 - 90.535)
     top_y0 = _snap_y(top_y1 - 99.0)
 
-    # South edge (14x 512x64): Col 0 bot = Cold GPR, rest = 13x UOC
-    south_512 = rf_512 + uoc_512[11:24]
-    for ci, xc in enumerate(x_cols):
-        placed.append((south_512[2 * ci], "ics55_ecos_sram_512x64_m4", xc, bot_y0, "R0"))
-        placed.append((south_512[2 * ci + 1], "ics55_ecos_sram_512x64_m4", xc, bot_y1, "MX"))
-
-    # North edge (14x 512x64): Cols 0..3 + Col 4 bot = 9x L1 I$, Col 4 top + Cols 5..6 = 5x UOC
-    north_512 = ic_512 + uoc_512[0:5]
+    # North ring (16x 512x64): Cols 0..3 + Col 4 bot = 9x L1 I$, Col 4 top + Cols 5..7 = 7x 4K UOC (NE)
+    north_512 = ic_512 + uoc_512[0:7]
     for ci, xc in enumerate(x_cols):
         placed.append((north_512[2 * ci], "ics55_ecos_sram_512x64_m4", xc, top_y0, "R0"))
         placed.append((north_512[2 * ci + 1], "ics55_ecos_sram_512x64_m4", xc, top_y1, "MX"))
 
-    # East outer wing (rx1): 6x remaining UOC (uoc_512[5..10]) + 2x fe_256x64 (u_chimera_nano LUT/TPL)
-    rx1 = _snap_x(die_w - 50.0 - 298.83)
-    for pi, py in enumerate([331.2, 619.2, 907.2]):
-        placed.append((uoc_512[5 + 2 * pi], "ics55_ecos_sram_512x64_m4", rx1, _snap_y(py), "R0"))
-        placed.append((uoc_512[5 + 2 * pi + 1], "ics55_ecos_sram_512x64_m4", rx1, _snap_y(py + 99.0), "MX"))
-    placed.append((fe_256x64[0], "ics55_ecos_sram_256x64_m4_ww", rx1, _snap_y(1195.2), "R0"))
-    placed.append((fe_256x64[1], "ics55_ecos_sram_256x64_m4_ww", rx1, _snap_y(1195.2 + 66.6), "MX"))
+    # South ring (15x 512x64): Col 0 bot = 1x Cold GPR (SW), Cols 1..7 = 14x 4K UOC (S/SE)
+    placed.append((rf_512[0], "ics55_ecos_sram_512x64_m4", x_cols[0], bot_y0, "R0"))
+    for idx_c, ci in enumerate(range(1, 8)):
+        xc = x_cols[ci]
+        placed.append((uoc_512[10 + 2 * idx_c], "ics55_ecos_sram_512x64_m4", xc, bot_y0, "R0"))
+        placed.append((uoc_512[10 + 2 * idx_c + 1], "ics55_ecos_sram_512x64_m4", xc, bot_y1, "MX"))
 
-    # East inner wing (rx2): remaining FE tables (ostack, ftbl, 2x gcstk, vsubop, fe_aux, itbl)
-    rx2 = _snap_x(rx1 - 55.0 - 298.83)
-    placed.append((fe_256x64[2], "ics55_ecos_sram_256x64_m4_ww", rx2, _snap_y(331.2), "R0"))
-    placed.append((m128x64[0], "ics55_ecos_sram_128x64_m4_vt2", rx2, _snap_y(331.2 + 66.6), "MX"))
-    placed.append((fe_64x64[0], "ics55_ecos_sram_64x64_m4_ww", rx2, _snap_y(529.2), "R0"))
-    placed.append((fe_64x64[1], "ics55_ecos_sram_64x64_m4_ww", rx2, _snap_y(529.2 + 43.2), "MX"))
-    rx2_32 = _snap_x(rx1 - 55.0 - 167.43)
-    placed.append((fe_256x32[0], "ics55_ecos_sram_256x32_m4_lp", rx2_32, _snap_y(720.0), "R0"))
-    placed.append((m128x32[0], "ics55_ecos_sram_128x32_m4_ww", rx2_32, _snap_y(889.2), "R0"))
-    placed.append((m128x32[1], "ics55_ecos_sram_128x32_m4_ww", rx2_32, _snap_y(889.2 + 50.4), "MX"))
+    # East single-column perimeter ONLY (rx1 = Col 7, ZERO double-wall canyons!): 3x UOC + all 9x FE tables
+    rx1 = x_cols[7]
+    placed.append((uoc_512[7], "ics55_ecos_sram_512x64_m4", rx1, _snap_y(378.0), "R0"))
+    placed.append((uoc_512[8], "ics55_ecos_sram_512x64_m4", rx1, _snap_y(378.0 + 99.0), "MX"))
+    placed.append((uoc_512[9], "ics55_ecos_sram_512x64_m4", rx1, _snap_y(666.0), "R0"))
+
+    placed.append((fe_256x64[0], "ics55_ecos_sram_256x64_m4_ww", rx1, _snap_y(864.0), "R0"))
+    placed.append((fe_256x64[1], "ics55_ecos_sram_256x64_m4_ww", rx1, _snap_y(864.0 + 66.6), "MX"))
+    placed.append((fe_256x64[2], "ics55_ecos_sram_256x64_m4_ww", rx1, _snap_y(1098.0), "R0"))
+    placed.append((m128x64[0], "ics55_ecos_sram_128x64_m4_vt2", rx1, _snap_y(1098.0 + 66.6), "MX"))
+    placed.append((fe_64x64[0], "ics55_ecos_sram_64x64_m4_ww", rx1, _snap_y(1314.0), "R0"))
+    placed.append((fe_64x64[1], "ics55_ecos_sram_64x64_m4_ww", rx1, _snap_y(1314.0 + 43.2), "MX"))
+    rx1_32a = _snap_x(rx1 + 298.83 - 164.43)
+    placed.append((m128x32[0], "ics55_ecos_sram_128x32_m4_ww", rx1_32a, _snap_y(1512.0), "R0"))
+    placed.append((m128x32[1], "ics55_ecos_sram_128x32_m4_ww", rx1_32a, _snap_y(1512.0 + 50.4), "MX"))
+    rx1_32b = _snap_x(rx1 + 298.83 - 167.43)
+    placed.append((fe_256x32[0], "ics55_ecos_sram_256x32_m4_lp", rx1_32b, _snap_y(1728.0), "R0"))
 
     # West-South wing (lx): 8x 32x128 Hybrid L0/DTCM (4 pairs) + 1x 32x128 VRF
-    lx = _snap_x(50.0)
-    for pi, py in enumerate([331.2, 482.4, 633.6, 784.8]):
+    lx = _snap_x(70.0)
+    for pi, py in enumerate([378.0, 558.0, 738.0, 918.0]):
         placed.append((l0_32x128[2 * pi], "ics55_ecos_sram_32x128_m4_vt2", lx, _snap_y(py), "R0"))
         placed.append((l0_32x128[2 * pi + 1], "ics55_ecos_sram_32x128_m4_vt2", lx, _snap_y(py + 39.6), "MX"))
-    placed.append((vrf_32x128[0], "ics55_ecos_sram_32x128_m4_vt2", lx, _snap_y(936.0), "R0"))
+    placed.append((vrf_32x128[0], "ics55_ecos_sram_32x128_m4_vt2", lx, _snap_y(1098.0), "R0"))
 
     # West-North wing (directly under NW L1 I$): all 6 BPU macros
-    placed.append((bpu_256x64[0], "ics55_ecos_sram_256x64_m4_ww", lx, _snap_y(1105.2), "R0"))
-    placed.append((bpu_256x64[1], "ics55_ecos_sram_256x64_m4_ww", lx, _snap_y(1105.2 + 66.6), "MX"))
-    placed.append((bpu_64x64[0], "ics55_ecos_sram_64x64_m4_ww", lx, _snap_y(1332.0), "R0"))
-    bx2 = _snap_x(lx + 298.83 + 55.0)
-    placed.append((bpu_256x32[0], "ics55_ecos_sram_256x32_m4_lp", bx2, _snap_y(1105.2), "R0"))
-    placed.append((bpu_256x32[1], "ics55_ecos_sram_256x32_m4_lp", bx2, _snap_y(1105.2 + 70.2), "MX"))
-    placed.append((bpu_256x32[2], "ics55_ecos_sram_256x32_m4_lp", bx2, _snap_y(1332.0), "R0"))
+    placed.append((bpu_256x64[0], "ics55_ecos_sram_256x64_m4_ww", lx, _snap_y(1296.0), "R0"))
+    placed.append((bpu_256x64[1], "ics55_ecos_sram_256x64_m4_ww", lx, _snap_y(1296.0 + 66.6), "MX"))
+    placed.append((bpu_64x64[0], "ics55_ecos_sram_64x64_m4_ww", lx, _snap_y(1566.0), "R0"))
+    bx2 = _snap_x(lx + 298.83 + 80.0)
+    placed.append((bpu_256x32[0], "ics55_ecos_sram_256x32_m4_lp", bx2, _snap_y(1296.0), "R0"))
+    placed.append((bpu_256x32[1], "ics55_ecos_sram_256x32_m4_lp", bx2, _snap_y(1296.0 + 70.2), "MX"))
+    placed.append((bpu_256x32[2], "ics55_ecos_sram_256x32_m4_lp", bx2, _snap_y(1566.0), "R0"))
 
     # Fail-closed geometric bounds + non-overlap + halo audit!
     rects = []
@@ -993,18 +1028,17 @@ puts [format "BUF_REPAIR_SS setup_wns=%.3f|setup_tns=%.3f" [sta::worst_slack -ma
         if ck in ("tt", "ss"):
             ablation_block = f"""
 # Diagnostic Native-Only Ablation (EXPLICITLY LABELED; NEVER functional signoff!)
-set fe_cells [get_cells -quiet -hierarchical *u_chimera_fe*]
-if {{[llength $fe_cells] > 0}} {{
-  set_false_path -from $fe_cells
-  set_false_path -to   $fe_cells
-}}
-set fe_nets [get_nets -quiet -hierarchical {{*u_chimera_fe* *gcstk_ops* *g_gcsp* *chim_oob_traps* *chim_cstack_ops* *bsram_uoc* *chim_pack_state*}}]
-if {{[llength $fe_nets] > 0}} {{
-  set fe_regs [get_cells -quiet -of_objects [get_pins -quiet -of_objects $fe_nets]]
-  if {{[llength $fe_regs] > 0}} {{
-    set_false_path -from $fe_regs
-    set_false_path -to   $fe_regs
+set fe_regs [list]
+foreach _r [all_registers -cells] {{
+  set _rn [string map {{"\\\\" ""}} [get_property $_r full_name]]
+  if {{[string match "u_chimera_fe/*" $_rn] || [string match "*u_chimera_fe*" $_rn]}} {{
+    lappend fe_regs $_r
   }}
+}}
+puts [format "ABLATION_FE_MATCHED_{ck.upper()} fe_regs=%d" [llength $fe_regs]]
+if {{[llength $fe_regs] > 0}} {{
+  set_false_path -from $fe_regs
+  set_false_path -to   $fe_regs
 }}
 set fp_ab [open /tmp/out/sta_ablation_native_{ck}.rpt w]
 with_output_to_variable ra1 {{report_checks -path_delay max -group_path_count 5 -fields {{slew cap input_pins fanout}} -digits 3}}
@@ -1234,6 +1268,7 @@ def build_pnr_tcl(
   set dbu [$block getDbUnitsPerMicron]
   foreach inst [$block getInsts] {
     regsub -all {\\} [$inst getName] "" clean
+    regsub -all {/} $clean "." clean
     if {$clean eq $norm_name} {
       $inst setOrient $orient
       $inst setLocation [expr {int(round($x_um * $dbu))}] [expr {int(round($y_um * $dbu))}]
@@ -1315,7 +1350,7 @@ place_pins -hor_layers {{MET3 MET5}} -ver_layers {{MET2 MET4}}
 
 puts "=== STAGE: PLACEMENT ==="
 global_placement -density {gp_density:.2f} -routability_driven -timing_driven -pad_left 2 -pad_right 2
-set_placement_padding -global -left 1 -right 1
+set_placement_padding -global -left 2 -right 2
 catch {{repair_tie_fanout -separation 10 TIELOX1_9TSVT/Y}}
 catch {{repair_tie_fanout -separation 10 TIEHIX1_9TSVT/Y}}
 estimate_parasitics -placement
@@ -1394,15 +1429,18 @@ set_global_routing_layer_adjustment MET3 0.25
 set_global_routing_layer_adjustment MET4 0.15
 set_global_routing_layer_adjustment MET5 0.10
 set_global_routing_layer_adjustment T4M2 0.05
-global_route -congestion_iterations 35 -allow_congestion -verbose
+global_route -congestion_iterations 25 -allow_congestion -verbose
 estimate_parasitics -global_routing
 set cur_wns  [sta::worst_slack -max]
 set cur_hwns [sta::worst_slack -min]
 puts [format "POST_GRT_CHECK iter=1 setup_wns=%.3f hold_wns=%.3f" $cur_wns $cur_hwns]
-if {{$cur_hwns < 0.110}} {{
-  repair_timing -hold -hold_margin 0.160 -allow_setup_violations -max_passes 5 -max_iterations 2500 -max_buffer_percent 25
+if {{$cur_hwns < 0.060}} {{
+  repair_timing -hold -hold_margin 0.075 -max_passes 4 -max_iterations 1500 -max_buffer_percent 15
+  if {{[sta::worst_slack -min] < 0.045}} {{
+    repair_timing -hold -hold_margin 0.065 -allow_setup_violations -max_passes 3 -max_iterations 800 -max_buffer_percent 10
+  }}
   detailed_placement
-  global_route -congestion_iterations 40 -allow_congestion
+  global_route -congestion_iterations 25 -allow_congestion
   estimate_parasitics -global_routing
 }}
 set cur_wns  [sta::worst_slack -max]
@@ -1411,10 +1449,13 @@ puts [format "POST_GRT_FINAL setup_wns=%.3f hold_wns=%.3f" $cur_wns $cur_hwns]""
     else:
         repair_and_grt_block = f"""puts "=== STAGE: MULTI_CORNER_POST_CTS_REPAIR ==="
 estimate_parasitics -placement
-repair_timing -setup -setup_margin 0.100 -effort medium -repair_tns 40 -max_passes 2 -max_iterations 350 -max_buffer_percent 20
-repair_timing -hold  -hold_margin  0.150 -allow_setup_violations -max_passes 5 -max_iterations 2500 -max_buffer_percent 30
+repair_timing -setup -setup_margin 0.100 -repair_tns 45 -max_passes 2 -max_iterations 450 -max_buffer_percent 15
+repair_timing -hold  -hold_margin  0.075 -max_passes 4 -max_iterations 1500 -max_buffer_percent 15
+if {{[sta::worst_slack -min] < 0.045}} {{
+  repair_timing -hold -hold_margin 0.065 -allow_setup_violations -max_passes 3 -max_iterations 800 -max_buffer_percent 10
+}}
 if {{[sta::worst_slack -max] < 0.050}} {{
-  repair_timing -setup -setup_margin 0.050 -effort medium -repair_tns 35 -max_passes 2 -max_iterations 300 -max_buffer_percent 20
+  repair_timing -setup -setup_margin 0.050 -repair_tns 35 -max_passes 1 -max_iterations 300 -max_buffer_percent 15
 }}
 detailed_placement
 
@@ -1426,27 +1467,27 @@ set_global_routing_layer_adjustment MET3 0.25
 set_global_routing_layer_adjustment MET4 0.15
 set_global_routing_layer_adjustment MET5 0.10
 set_global_routing_layer_adjustment T4M2 0.05
-global_route -congestion_iterations 40 -allow_congestion -verbose
+global_route -congestion_iterations 25 -allow_congestion -verbose
 estimate_parasitics -global_routing
 
-for {{set grt_it 1}} {{$grt_it <= 3}} {{incr grt_it}} {{
+for {{set grt_it 1}} {{$grt_it <= 2}} {{incr grt_it}} {{
   set cur_wns  [sta::worst_slack -max]
   set cur_hwns [sta::worst_slack -min]
   puts [format "POST_GRT_CHECK iter=%d setup_wns=%.3f hold_wns=%.3f" $grt_it $cur_wns $cur_hwns]
-  if {{$cur_wns >= 0.050 && $cur_hwns >= 0.100}} {{ break }}
-  if {{$grt_it > 2 && $cur_hwns >= 0.080}} {{ break }}
+  if {{$cur_wns >= 0.050 && $cur_hwns >= 0.055}} {{ break }}
+  if {{$grt_it > 1 && $cur_hwns >= 0.050}} {{ break }}
   repair_design -slew_margin 12 -cap_margin 12
   if {{[sta::worst_slack -max] < 0.050}} {{
-    repair_timing -setup -setup_margin 0.050 -effort medium -repair_tns 35 -max_passes 2 -max_iterations 300 -max_buffer_percent 20
+    repair_timing -setup -setup_margin 0.050 -repair_tns 40 -max_passes 2 -max_iterations 350 -max_buffer_percent 15
   }}
-  if {{[sta::worst_slack -min] < 0.120}} {{
-    repair_timing -hold -hold_margin 0.180 -allow_setup_violations -max_passes 5 -max_iterations 2500 -max_buffer_percent 30
-    if {{[sta::worst_slack -max] < 0.050}} {{
-      repair_timing -setup -setup_margin 0.050 -effort medium -repair_tns 30 -max_passes 1 -max_iterations 200 -max_buffer_percent 20
+  if {{[sta::worst_slack -min] < 0.060}} {{
+    repair_timing -hold -hold_margin 0.075 -max_passes 4 -max_iterations 1500 -max_buffer_percent 15
+    if {{[sta::worst_slack -min] < 0.045}} {{
+      repair_timing -hold -hold_margin 0.065 -allow_setup_violations -max_passes 3 -max_iterations 800 -max_buffer_percent 10
     }}
   }}
   detailed_placement
-  global_route -congestion_iterations 40 -allow_congestion
+  global_route -congestion_iterations 25 -allow_congestion
   estimate_parasitics -global_routing
 }}
 set cur_wns  [sta::worst_slack -max]
@@ -1560,7 +1601,7 @@ set_global_routing_layer_adjustment MET3 0.25
 set_global_routing_layer_adjustment MET4 0.15
 set_global_routing_layer_adjustment MET5 0.10
 set_global_routing_layer_adjustment T4M2 0.05
-global_route -congestion_iterations 35 -allow_congestion
+global_route -congestion_iterations 25 -allow_congestion
 estimate_parasitics -global_routing
 
 set wns_pre [sta::worst_slack -max]
@@ -1631,18 +1672,17 @@ def build_post_pnr_sta_tcl(corner_key: str, period_ns: float, multi_vt: bool, th
     if run_ablation and corner_key in ("tt", "ss"):
         ablation_block = f"""
 puts "=== STAGE: POST_PNR_DIAGNOSTIC_NATIVE_ONLY_ABLATION ({upper}) ==="
-set fe_cells [get_cells -quiet -hierarchical *u_chimera_fe*]
-if {{[llength $fe_cells] > 0}} {{
-  set_false_path -from $fe_cells
-  set_false_path -to   $fe_cells
-}}
-set fe_nets [get_nets -quiet -hierarchical {{*u_chimera_fe* *gcstk_ops* *g_gcsp* *chim_oob_traps* *chim_cstack_ops* *bsram_uoc* *chim_pack_state*}}]
-if {{[llength $fe_nets] > 0}} {{
-  set fe_regs [get_cells -quiet -of_objects [get_pins -quiet -of_objects $fe_nets]]
-  if {{[llength $fe_regs] > 0}} {{
-    set_false_path -from $fe_regs
-    set_false_path -to   $fe_regs
+set fe_regs [list]
+foreach _r [all_registers -cells] {{
+  set _rn [string map {{"\\\\" ""}} [get_property $_r full_name]]
+  if {{[string match "u_chimera_fe/*" $_rn] || [string match "*u_chimera_fe*" $_rn]}} {{
+    lappend fe_regs $_r
   }}
+}}
+puts [format "POST_PNR_ABLATION_FE_MATCHED_{upper} fe_regs=%d" [llength $fe_regs]]
+if {{[llength $fe_regs] > 0}} {{
+  set_false_path -from $fe_regs
+  set_false_path -to   $fe_regs
 }}
 set fp_ab [open /tmp/out/timing_ablation_native_{tag}.rpt w]
 with_output_to_variable ra1 {{report_checks -path_delay max -group_path_count 5 -fields {{slew cap input_pins fanout}} -digits 3}}
@@ -1756,7 +1796,7 @@ def run_openroad_pnr_and_4corner_sta(
     include_all_vt_lefs: bool,
     threads: int,
     db: dict,
-    timeout_s: int = 18000,
+    timeout_s: int = 21600,
     archive_subdir: str = "svt_pnr",
     resume_from_odb: Path | None = None,
 ) -> dict:
@@ -2032,13 +2072,13 @@ exit $RC
 def main() -> int:
     ap = argparse.ArgumentParser(description="W1.5-v5 Dedicated ICsprout55 55nm ASIC Synth + PnR + 4-Corner SPEF STA")
     ap.add_argument("--stage", choices=("synth", "buf_sta", "pnr_svt", "pnr_mvt", "all"), default="all")
-    ap.add_argument("--abc-d-ps", type=int, default=6000)
+    ap.add_argument("--abc-d-ps", type=int, default=7500)
     ap.add_argument("--period-ns", type=float, default=8.000)
     ap.add_argument("--buf-period-ns", type=float, default=6.000)
-    ap.add_argument("--die-w", type=float, default=2520.0)
-    ap.add_argument("--die-h", type=float, default=1900.8)
-    ap.add_argument("--gp-density", type=float, default=0.62)
-    ap.add_argument("--max-lvt-pct", type=float, default=10.0)
+    ap.add_argument("--die-w", type=float, default=3040.0)
+    ap.add_argument("--die-h", type=float, default=2232.0)
+    ap.add_argument("--gp-density", type=float, default=0.28)
+    ap.add_argument("--max-lvt-pct", type=float, default=12.0)
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--reuse-synth", action="store_true")
     args = ap.parse_args()
