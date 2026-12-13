@@ -1,0 +1,21 @@
+Clock core_clk
+rise -> rise
+    min     max
+   0.00    0.00 source latency
+   0.98         network latency _544980_/CK
+           1.30 network latency u_chimera_fe.u_bsram_uoc.g_uoc_way[1].g_uoc_bank[1].u_s1.u_sram/CLK
+---------------
+   0.98    1.30 latency
+           0.32 skew
+
+fall -> fall
+    min     max
+   0.00    0.00 source latency
+   1.00         network latency _544980_/CK
+           1.30 network latency u_chimera_fe.u_bsram_uoc.g_uoc_way[1].g_uoc_bank[1].u_s1.u_sram/CLK
+---------------
+   1.00    1.30 latency
+           0.30 skew
+
+
+

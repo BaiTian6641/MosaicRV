@@ -1,0 +1,244 @@
+Startpoint: _546354_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: u_vpu_128.u_vrf_sram.u_sram
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (ideal)
+   0.000    0.000 ^ _546354_/CK (DFFQX1_9TSVT)
+   0.099    0.099 ^ _546354_/Q (DFFQX1_9TSVT)
+   0.034    0.133 ^ _300273_/Y (AO21X2_9TSVT)
+   0.000    0.133 ^ u_vpu_128.u_vrf_sram.u_sram/D[21] (ics55_ecos_sram_32x128_m4_vt2)
+            0.133   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (ideal)
+   0.080    0.080   clock uncertainty
+   0.000    0.080   clock reconvergence pessimism
+            0.080 ^ u_vpu_128.u_vrf_sram.u_sram/CLK (ics55_ecos_sram_32x128_m4_vt2)
+   0.255    0.335   library hold time
+            0.335   data required time
+-----------------------------------------------------------
+            0.335   data required time
+           -0.133   data arrival time
+-----------------------------------------------------------
+           -0.201   slack (VIOLATED)
+
+
+Startpoint: _546352_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: u_vpu_128.u_vrf_sram.u_sram
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (ideal)
+   0.000    0.000 ^ _546352_/CK (DFFQX1_9TSVT)
+   0.100    0.100 ^ _546352_/Q (DFFQX1_9TSVT)
+   0.035    0.135 ^ _300283_/Y (AO21X2_9TSVT)
+   0.000    0.135 ^ u_vpu_128.u_vrf_sram.u_sram/D[19] (ics55_ecos_sram_32x128_m4_vt2)
+            0.135   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (ideal)
+   0.080    0.080   clock uncertainty
+   0.000    0.080   clock reconvergence pessimism
+            0.080 ^ u_vpu_128.u_vrf_sram.u_sram/CLK (ics55_ecos_sram_32x128_m4_vt2)
+   0.255    0.335   library hold time
+            0.335   data required time
+-----------------------------------------------------------
+            0.335   data required time
+           -0.135   data arrival time
+-----------------------------------------------------------
+           -0.200   slack (VIOLATED)
+
+
+Startpoint: _546357_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: u_vpu_128.u_vrf_sram.u_sram
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (ideal)
+   0.000    0.000 ^ _546357_/CK (DFFQX1_9TSVT)
+   0.100    0.100 ^ _546357_/Q (DFFQX1_9TSVT)
+   0.035    0.135 ^ _300258_/Y (AO21X2_9TSVT)
+   0.000    0.135 ^ u_vpu_128.u_vrf_sram.u_sram/D[24] (ics55_ecos_sram_32x128_m4_vt2)
+            0.135   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (ideal)
+   0.080    0.080   clock uncertainty
+   0.000    0.080   clock reconvergence pessimism
+            0.080 ^ u_vpu_128.u_vrf_sram.u_sram/CLK (ics55_ecos_sram_32x128_m4_vt2)
+   0.255    0.335   library hold time
+            0.335   data required time
+-----------------------------------------------------------
+            0.335   data required time
+           -0.135   data arrival time
+-----------------------------------------------------------
+           -0.200   slack (VIOLATED)
+
+
+Startpoint: _546363_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: u_vpu_128.u_vrf_sram.u_sram
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (ideal)
+   0.000    0.000 ^ _546363_/CK (DFFQX1_9TSVT)
+   0.100    0.100 ^ _546363_/Q (DFFQX1_9TSVT)
+   0.035    0.135 ^ _300228_/Y (AO21X2_9TSVT)
+   0.000    0.135 ^ u_vpu_128.u_vrf_sram.u_sram/D[30] (ics55_ecos_sram_32x128_m4_vt2)
+            0.135   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (ideal)
+   0.080    0.080   clock uncertainty
+   0.000    0.080   clock reconvergence pessimism
+            0.080 ^ u_vpu_128.u_vrf_sram.u_sram/CLK (ics55_ecos_sram_32x128_m4_vt2)
+   0.255    0.335   library hold time
+            0.335   data required time
+-----------------------------------------------------------
+            0.335   data required time
+           -0.135   data arrival time
+-----------------------------------------------------------
+           -0.200   slack (VIOLATED)
+
+
+Startpoint: _546358_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: u_vpu_128.u_vrf_sram.u_sram
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (ideal)
+   0.000    0.000 ^ _546358_/CK (DFFQX1_9TSVT)
+   0.100    0.100 ^ _546358_/Q (DFFQX1_9TSVT)
+   0.035    0.135 ^ _300253_/Y (AO21X2_9TSVT)
+   0.000    0.135 ^ u_vpu_128.u_vrf_sram.u_sram/D[25] (ics55_ecos_sram_32x128_m4_vt2)
+            0.135   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (ideal)
+   0.080    0.080   clock uncertainty
+   0.000    0.080   clock reconvergence pessimism
+            0.080 ^ u_vpu_128.u_vrf_sram.u_sram/CLK (ics55_ecos_sram_32x128_m4_vt2)
+   0.255    0.335   library hold time
+            0.335   data required time
+-----------------------------------------------------------
+            0.335   data required time
+           -0.135   data arrival time
+-----------------------------------------------------------
+           -0.200   slack (VIOLATED)
+
+
+
+
+=== REG2REG MIN (FF_HOT) ===
+Startpoint: _546354_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: u_vpu_128.u_vrf_sram.u_sram
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (ideal)
+   0.000    0.000 ^ _546354_/CK (DFFQX1_9TSVT)
+   0.099    0.099 ^ _546354_/Q (DFFQX1_9TSVT)
+   0.034    0.133 ^ _300273_/Y (AO21X2_9TSVT)
+   0.000    0.133 ^ u_vpu_128.u_vrf_sram.u_sram/D[21] (ics55_ecos_sram_32x128_m4_vt2)
+            0.133   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (ideal)
+   0.080    0.080   clock uncertainty
+   0.000    0.080   clock reconvergence pessimism
+            0.080 ^ u_vpu_128.u_vrf_sram.u_sram/CLK (ics55_ecos_sram_32x128_m4_vt2)
+   0.255    0.335   library hold time
+            0.335   data required time
+-----------------------------------------------------------
+            0.335   data required time
+           -0.133   data arrival time
+-----------------------------------------------------------
+           -0.201   slack (VIOLATED)
+
+
+Startpoint: _546352_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: u_vpu_128.u_vrf_sram.u_sram
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (ideal)
+   0.000    0.000 ^ _546352_/CK (DFFQX1_9TSVT)
+   0.100    0.100 ^ _546352_/Q (DFFQX1_9TSVT)
+   0.035    0.135 ^ _300283_/Y (AO21X2_9TSVT)
+   0.000    0.135 ^ u_vpu_128.u_vrf_sram.u_sram/D[19] (ics55_ecos_sram_32x128_m4_vt2)
+            0.135   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (ideal)
+   0.080    0.080   clock uncertainty
+   0.000    0.080   clock reconvergence pessimism
+            0.080 ^ u_vpu_128.u_vrf_sram.u_sram/CLK (ics55_ecos_sram_32x128_m4_vt2)
+   0.255    0.335   library hold time
+            0.335   data required time
+-----------------------------------------------------------
+            0.335   data required time
+           -0.135   data arrival time
+-----------------------------------------------------------
+           -0.200   slack (VIOLATED)
+
+
+Startpoint: _546357_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: u_vpu_128.u_vrf_sram.u_sram
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (ideal)
+   0.000    0.000 ^ _546357_/CK (DFFQX1_9TSVT)
+   0.100    0.100 ^ _546357_/Q (DFFQX1_9TSVT)
+   0.035    0.135 ^ _300258_/Y (AO21X2_9TSVT)
+   0.000    0.135 ^ u_vpu_128.u_vrf_sram.u_sram/D[24] (ics55_ecos_sram_32x128_m4_vt2)
+            0.135   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   0.000    0.000   clock network delay (ideal)
+   0.080    0.080   clock uncertainty
+   0.000    0.080   clock reconvergence pessimism
+            0.080 ^ u_vpu_128.u_vrf_sram.u_sram/CLK (ics55_ecos_sram_32x128_m4_vt2)
+   0.255    0.335   library hold time
+            0.335   data required time
+-----------------------------------------------------------
+            0.335   data required time
+           -0.135   data arrival time
+-----------------------------------------------------------
+           -0.200   slack (VIOLATED)
+
+
+
