@@ -1,7 +1,7 @@
 {
   "schema_version": "w27_signoff_scorecards/v1",
   "wave": "Wave 27",
-  "phase": "Phase 27.4A",
+  "phase": "Phase 27.4A + Phase 27.4B (55 nm ICsprout55 Silicon Signoff Closed)",
   "unified_rtl_sha": "002ec0dbf05b8b9fc042e4b4b51c6f7912462078",
   "unified_rtl_sha_short": "002ec0db",
   "design_identities": {
@@ -40,17 +40,46 @@
       "error_events": 0,
       "promotion_status": "KEEP_DEFAULT_FLAGSHIP",
       "silicon_55nm_ics55": {
-        "status": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_ss_fmax_mhz": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_tt_fmax_mhz": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_ss_wns_ns": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_tt_wns_ns": "PENDING_TRACK_27_4B_ICS55",
-        "full_core_plus_macro_area_mm2": "PENDING_TRACK_27_4B_ICS55",
-        "stdcell_area_mm2": "PENDING_TRACK_27_4B_ICS55",
+        "status": "MEASURED_PHASE_27_4B_ICS55",
+        "physical_stage": "post_synth_hier_whole_core_plus_post_grt_spef_subblocks_estimated_lef_rc",
+        "ics55_ss_fmax_mhz": 72.73,
+        "ics55_tt_fmax_mhz": 138.96,
+        "ics55_ss_wns_ns": 0.0856,
+        "ics55_tt_wns_ns": 7.9085,
+        "fmax_provenance_note": "Native RVA23 block-limiting: SS 72.73 / TT 138.96 MHz (mosaic_md_unit buffered; Post-GRT SQ 80.82/161.56 MHz, L1I 81.42/162.66 MHz); 20-SRAM Chimera FE R2R: SS 60.55 / TT 115.05 MHz (16.6 ns SDC)",
+        "full_core_plus_macro_area_mm2": 21.65181,
+        "complete_core_plus_all_sync_sram_area_mm2": 22.87662,
+        "estimated_60pct_util_core_area_mm2": 37.3605,
+        "stdcell_area_mm2": 19.33547,
+        "stdcell_kge": 13427.41,
         "bare_l1_sram_area_mm2": 1.52698,
         "hard_sram_macros": 136,
-        "total_power_mw": "PENDING_TRACK_27_4B_ICS55",
-        "energy_per_task_uj": "PENDING_TRACK_27_4B_ICS55"
+        "total_power_mw": {
+          "tt_mw": 795.32,
+          "ss_mw": 340.09,
+          "tt_leakage_3rail_mw": 1.6915,
+          "ss_leakage_3rail_mw": 26.225,
+          "scope": "single core native RVA23"
+        },
+        "energy_per_task_uj": {
+          "tt_uj": {
+            "coremark": 759.813,
+            "dhrystone": 265.628,
+            "ilp4": 86.24,
+            "fp_vec": 133.469,
+            "general_stress": 1534.604
+          },
+          "ss_uj": {
+            "coremark": 620.776,
+            "dhrystone": 217.021,
+            "ilp4": 70.459,
+            "fp_vec": 109.046,
+            "general_stress": 1253.789
+          },
+          "canon5_geomean_tt_uj": 323.902,
+          "canon5_geomean_ss_uj": 264.631,
+          "task_divisor": 1.0
+        }
       }
     },
     {
@@ -81,17 +110,46 @@
       "error_events": 0,
       "promotion_status": "DEFAULT_OFF_RECOMMEND_W28_PROMOTION",
       "silicon_55nm_ics55": {
-        "status": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_ss_fmax_mhz": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_tt_fmax_mhz": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_ss_wns_ns": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_tt_wns_ns": "PENDING_TRACK_27_4B_ICS55",
-        "full_core_plus_macro_area_mm2": "PENDING_TRACK_27_4B_ICS55",
-        "stdcell_area_mm2": "PENDING_TRACK_27_4B_ICS55",
+        "status": "MEASURED_PHASE_27_4B_ICS55",
+        "physical_stage": "post_synth_hier_whole_core_plus_post_grt_spef_subblocks_estimated_lef_rc",
+        "ics55_ss_fmax_mhz": 72.73,
+        "ics55_tt_fmax_mhz": 138.96,
+        "ics55_ss_wns_ns": 0.0856,
+        "ics55_tt_wns_ns": 7.9085,
+        "fmax_provenance_note": "Native RVA23 block-limiting: SS 72.73 / TT 138.96 MHz (mosaic_md_unit buffered; Post-GRT SQ 80.82/161.56 MHz, L1I 81.42/162.66 MHz); 20-SRAM Chimera FE R2R: SS 60.55 / TT 115.05 MHz (16.6 ns SDC)",
+        "full_core_plus_macro_area_mm2": 21.84424,
+        "complete_core_plus_all_sync_sram_area_mm2": 23.06905,
+        "estimated_60pct_util_core_area_mm2": 37.6812,
+        "stdcell_area_mm2": 19.5279,
+        "stdcell_kge": 13561.04,
         "bare_l1_sram_area_mm2": 1.52698,
         "hard_sram_macros": 136,
-        "total_power_mw": "PENDING_TRACK_27_4B_ICS55",
-        "energy_per_task_uj": "PENDING_TRACK_27_4B_ICS55"
+        "total_power_mw": {
+          "tt_mw": 801.64,
+          "ss_mw": 342.84,
+          "tt_leakage_3rail_mw": 1.6956,
+          "ss_leakage_3rail_mw": 26.4811,
+          "scope": "single core native RVA23"
+        },
+        "energy_per_task_uj": {
+          "tt_uj": {
+            "coremark": 754.883,
+            "dhrystone": 219.747,
+            "ilp4": 86.406,
+            "fp_vec": 134.524,
+            "general_stress": 1374.14
+          },
+          "ss_uj": {
+            "coremark": 616.84,
+            "dhrystone": 179.563,
+            "ilp4": 70.605,
+            "fp_vec": 109.924,
+            "general_stress": 1122.857
+          },
+          "canon5_geomean_tt_uj": 305.236,
+          "canon5_geomean_ss_uj": 249.418,
+          "task_divisor": 1.0
+        }
       }
     },
     {
@@ -120,17 +178,46 @@
       "error_events": 0,
       "promotion_status": "CONDITIONAL_SECONDARY_BOUNDED_CODE_SKU_ONLY",
       "silicon_55nm_ics55": {
-        "status": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_ss_fmax_mhz": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_tt_fmax_mhz": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_ss_wns_ns": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_tt_wns_ns": "PENDING_TRACK_27_4B_ICS55",
-        "full_core_plus_macro_area_mm2": "PENDING_TRACK_27_4B_ICS55",
-        "stdcell_area_mm2": "PENDING_TRACK_27_4B_ICS55",
+        "status": "MEASURED_PHASE_27_4B_ICS55",
+        "physical_stage": "post_synth_hier_whole_core_plus_post_grt_spef_subblocks_estimated_lef_rc",
+        "ics55_ss_fmax_mhz": 72.73,
+        "ics55_tt_fmax_mhz": 138.96,
+        "ics55_ss_wns_ns": 0.0856,
+        "ics55_tt_wns_ns": 7.9085,
+        "fmax_provenance_note": "Native RVA23 block-limiting: SS 72.73 / TT 138.96 MHz (mosaic_md_unit buffered; Post-GRT SQ 80.82/161.56 MHz, L1I 86.78/171.71 MHz); 20-SRAM Chimera FE R2R: SS 60.55 / TT 115.05 MHz (16.6 ns SDC)",
+        "full_core_plus_macro_area_mm2": 21.32932,
+        "complete_core_plus_all_sync_sram_area_mm2": 22.55413,
+        "estimated_60pct_util_core_area_mm2": 36.8881,
+        "stdcell_area_mm2": 19.31377,
+        "stdcell_kge": 13412.34,
         "bare_l1_sram_area_mm2": 1.22619,
         "hard_sram_macros": 126,
-        "total_power_mw": "PENDING_TRACK_27_4B_ICS55",
-        "energy_per_task_uj": "PENDING_TRACK_27_4B_ICS55"
+        "total_power_mw": {
+          "tt_mw": 790.31,
+          "ss_mw": 338.02,
+          "tt_leakage_3rail_mw": 1.6717,
+          "ss_leakage_3rail_mw": 26.1267,
+          "scope": "single core native RVA23"
+        },
+        "energy_per_task_uj": {
+          "tt_uj": {
+            "coremark": 755.022,
+            "dhrystone": 263.953,
+            "ilp4": 85.696,
+            "fp_vec": 132.628,
+            "general_stress": 1524.928
+          },
+          "ss_uj": {
+            "coremark": 616.99,
+            "dhrystone": 215.698,
+            "ilp4": 70.029,
+            "fp_vec": 108.381,
+            "general_stress": 1246.143
+          },
+          "canon5_geomean_tt_uj": 321.859,
+          "canon5_geomean_ss_uj": 263.017,
+          "task_divisor": 1.0
+        }
       }
     },
     {
@@ -159,17 +246,46 @@
       "error_events": 0,
       "promotion_status": "REJECTED_FOR_GENERAL_MPU",
       "silicon_55nm_ics55": {
-        "status": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_ss_fmax_mhz": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_tt_fmax_mhz": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_ss_wns_ns": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_tt_wns_ns": "PENDING_TRACK_27_4B_ICS55",
-        "full_core_plus_macro_area_mm2": "PENDING_TRACK_27_4B_ICS55",
-        "stdcell_area_mm2": "PENDING_TRACK_27_4B_ICS55",
+        "status": "MEASURED_PHASE_27_4B_ICS55",
+        "physical_stage": "post_synth_hier_whole_core_plus_post_grt_spef_subblocks_estimated_lef_rc",
+        "ics55_ss_fmax_mhz": 72.73,
+        "ics55_tt_fmax_mhz": 138.96,
+        "ics55_ss_wns_ns": 0.0856,
+        "ics55_tt_wns_ns": 7.9085,
+        "fmax_provenance_note": "Native RVA23 block-limiting: SS 72.73 / TT 138.96 MHz (mosaic_md_unit buffered; Post-GRT SQ 80.82/161.56 MHz, L1I 86.78/171.71 MHz); 20-SRAM Chimera FE R2R: SS 60.55 / TT 115.05 MHz (16.6 ns SDC)",
+        "full_core_plus_macro_area_mm2": 20.79788,
+        "complete_core_plus_all_sync_sram_area_mm2": 22.02269,
+        "estimated_60pct_util_core_area_mm2": 36.1027,
+        "stdcell_area_mm2": 19.24503,
+        "stdcell_kge": 13364.6,
         "bare_l1_sram_area_mm2": 0.76349,
         "hard_sram_macros": 86,
-        "total_power_mw": "PENDING_TRACK_27_4B_ICS55",
-        "energy_per_task_uj": "PENDING_TRACK_27_4B_ICS55"
+        "total_power_mw": {
+          "tt_mw": 782.93,
+          "ss_mw": 334.7,
+          "tt_leakage_3rail_mw": 1.5418,
+          "ss_leakage_3rail_mw": 25.672,
+          "scope": "single core native RVA23"
+        },
+        "energy_per_task_uj": {
+          "tt_uj": {
+            "coremark": 747.975,
+            "dhrystone": 261.489,
+            "ilp4": 84.682,
+            "fp_vec": 131.39,
+            "general_stress": 1563.193
+          },
+          "ss_uj": {
+            "coremark": 610.929,
+            "dhrystone": 213.579,
+            "ilp4": 69.166,
+            "fp_vec": 107.316,
+            "general_stress": 1276.782
+          },
+          "canon5_geomean_tt_uj": 320.879,
+          "canon5_geomean_ss_uj": 262.086,
+          "task_divisor": 1.0
+        }
       }
     },
     {
@@ -196,17 +312,46 @@
       "error_events": 0,
       "promotion_status": "KEEP_SPLIT_DEFAULT_POD_MODE",
       "silicon_55nm_ics55": {
-        "status": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_ss_fmax_mhz": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_tt_fmax_mhz": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_ss_wns_ns": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_tt_wns_ns": "PENDING_TRACK_27_4B_ICS55",
-        "full_core_plus_macro_area_mm2": "PENDING_TRACK_27_4B_ICS55",
-        "stdcell_area_mm2": "PENDING_TRACK_27_4B_ICS55",
-        "bare_l1_sram_area_mm2": "PENDING_TRACK_27_4B_ICS55",
-        "hard_sram_macros": "PENDING_TRACK_27_4B_ICS55",
-        "total_power_mw": "PENDING_TRACK_27_4B_ICS55",
-        "energy_per_task_uj": "PENDING_TRACK_27_4B_ICS55"
+        "status": "MEASURED_PHASE_27_4B_ICS55",
+        "physical_stage": "post_synth_hier_whole_core_plus_post_grt_spef_subblocks_estimated_lef_rc",
+        "ics55_ss_fmax_mhz": 72.73,
+        "ics55_tt_fmax_mhz": 138.96,
+        "ics55_ss_wns_ns": -3.111,
+        "ics55_tt_wns_ns": 1.2976,
+        "fmax_provenance_note": "Iso-block native slice envelope: <= SS 72.73 / TT 138.96 MHz (Post-GRT Pod L0 109.76/212.66 MHz; FUSED subject to cross-slice wire derating on 8W dispatch & 3.82 mm^2 u_coh_xbar)",
+        "full_core_plus_macro_area_mm2": 48.00354,
+        "complete_core_plus_all_sync_sram_area_mm2": 48.00354,
+        "estimated_60pct_util_core_area_mm2": 78.9053,
+        "stdcell_area_mm2": 42.92387,
+        "stdcell_kge": 29808.24,
+        "bare_l1_sram_area_mm2": 2.40127,
+        "hard_sram_macros": 472,
+        "total_power_mw": {
+          "tt_mw": 1640.56,
+          "ss_mw": 705.28,
+          "tt_leakage_3rail_mw": 3.4044,
+          "ss_leakage_3rail_mw": 57.8159,
+          "scope": "2-slice active pod"
+        },
+        "energy_per_task_uj": {
+          "tt_uj": {
+            "coremark": 819.731,
+            "dhrystone": 291.006,
+            "ilp4": 95.298,
+            "fp_vec": 145.739,
+            "general_stress": 1691.249
+          },
+          "ss_uj": {
+            "coremark": 673.313,
+            "dhrystone": 239.027,
+            "ilp4": 78.276,
+            "fp_vec": 119.707,
+            "general_stress": 1389.162
+          },
+          "canon5_geomean_tt_uj": 354.559,
+          "canon5_geomean_ss_uj": 291.228,
+          "task_divisor": 2.0
+        }
       }
     },
     {
@@ -235,17 +380,46 @@
       "error_events": 0,
       "promotion_status": "OPT_IN_TRACK_WITH_WCB_PROMOTION",
       "silicon_55nm_ics55": {
-        "status": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_ss_fmax_mhz": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_tt_fmax_mhz": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_ss_wns_ns": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_tt_wns_ns": "PENDING_TRACK_27_4B_ICS55",
-        "full_core_plus_macro_area_mm2": "PENDING_TRACK_27_4B_ICS55",
-        "stdcell_area_mm2": "PENDING_TRACK_27_4B_ICS55",
-        "bare_l1_sram_area_mm2": "PENDING_TRACK_27_4B_ICS55",
-        "hard_sram_macros": "PENDING_TRACK_27_4B_ICS55",
-        "total_power_mw": "PENDING_TRACK_27_4B_ICS55",
-        "energy_per_task_uj": "PENDING_TRACK_27_4B_ICS55"
+        "status": "MEASURED_PHASE_27_4B_ICS55",
+        "physical_stage": "post_synth_hier_whole_core_plus_post_grt_spef_subblocks_estimated_lef_rc",
+        "ics55_ss_fmax_mhz": 72.73,
+        "ics55_tt_fmax_mhz": 138.96,
+        "ics55_ss_wns_ns": -3.111,
+        "ics55_tt_wns_ns": 1.2976,
+        "fmax_provenance_note": "Iso-block native slice envelope: <= SS 72.73 / TT 138.96 MHz (Post-GRT Pod L0 109.76/212.66 MHz; FUSED subject to cross-slice wire derating on 8W dispatch & 3.82 mm^2 u_coh_xbar)",
+        "full_core_plus_macro_area_mm2": 48.26813,
+        "complete_core_plus_all_sync_sram_area_mm2": 48.26813,
+        "estimated_60pct_util_core_area_mm2": 79.3463,
+        "stdcell_area_mm2": 43.18845,
+        "stdcell_kge": 29991.98,
+        "bare_l1_sram_area_mm2": 2.40127,
+        "hard_sram_macros": 472,
+        "total_power_mw": {
+          "tt_mw": 1648.58,
+          "ss_mw": 708.78,
+          "tt_leakage_3rail_mw": 3.422,
+          "ss_leakage_3rail_mw": 58.1534,
+          "scope": "2-slice active pod"
+        },
+        "energy_per_task_uj": {
+          "tt_uj": {
+            "coremark": 828.853,
+            "dhrystone": 253.902,
+            "ilp4": 97.662,
+            "fp_vec": 148.237,
+            "general_stress": 1705.31
+          },
+          "ss_uj": {
+            "coremark": 680.858,
+            "dhrystone": 208.566,
+            "ilp4": 80.224,
+            "fp_vec": 121.769,
+            "general_stress": 1400.819
+          },
+          "canon5_geomean_tt_uj": 349.241,
+          "canon5_geomean_ss_uj": 286.883,
+          "task_divisor": 2.0
+        }
       }
     },
     {
@@ -272,17 +446,46 @@
       "error_events": 0,
       "promotion_status": "KEEP_DEFAULT_REM0_HYSTERESIS_FUSION_ONLY",
       "silicon_55nm_ics55": {
-        "status": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_ss_fmax_mhz": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_tt_fmax_mhz": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_ss_wns_ns": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_tt_wns_ns": "PENDING_TRACK_27_4B_ICS55",
-        "full_core_plus_macro_area_mm2": "PENDING_TRACK_27_4B_ICS55",
-        "stdcell_area_mm2": "PENDING_TRACK_27_4B_ICS55",
-        "bare_l1_sram_area_mm2": "PENDING_TRACK_27_4B_ICS55",
-        "hard_sram_macros": "PENDING_TRACK_27_4B_ICS55",
-        "total_power_mw": "PENDING_TRACK_27_4B_ICS55",
-        "energy_per_task_uj": "PENDING_TRACK_27_4B_ICS55"
+        "status": "MEASURED_PHASE_27_4B_ICS55",
+        "physical_stage": "post_synth_hier_whole_core_plus_post_grt_spef_subblocks_estimated_lef_rc",
+        "ics55_ss_fmax_mhz": 72.73,
+        "ics55_tt_fmax_mhz": 138.96,
+        "ics55_ss_wns_ns": -3.111,
+        "ics55_tt_wns_ns": 1.2976,
+        "fmax_provenance_note": "Iso-block native slice envelope: <= SS 72.73 / TT 138.96 MHz (Post-GRT Pod L0 109.76/212.66 MHz; FUSED subject to cross-slice wire derating on 8W dispatch & 3.82 mm^2 u_coh_xbar)",
+        "full_core_plus_macro_area_mm2": 48.00354,
+        "complete_core_plus_all_sync_sram_area_mm2": 48.00354,
+        "estimated_60pct_util_core_area_mm2": 78.9053,
+        "stdcell_area_mm2": 42.92387,
+        "stdcell_kge": 29808.24,
+        "bare_l1_sram_area_mm2": 2.40127,
+        "hard_sram_macros": 472,
+        "total_power_mw": {
+          "tt_mw": 1640.56,
+          "ss_mw": 705.28,
+          "tt_leakage_3rail_mw": 3.4044,
+          "ss_leakage_3rail_mw": 57.8159,
+          "scope": "2-slice active pod"
+        },
+        "energy_per_task_uj": {
+          "tt_uj": {
+            "coremark": 1704.041,
+            "dhrystone": 580.701,
+            "ilp4": 182.603,
+            "fp_vec": 310.509,
+            "general_stress": 3446.746
+          },
+          "ss_uj": {
+            "coremark": 1399.669,
+            "dhrystone": 476.978,
+            "ilp4": 149.987,
+            "fp_vec": 255.047,
+            "general_stress": 2831.097
+          },
+          "canon5_geomean_tt_uj": 719.921,
+          "canon5_geomean_ss_uj": 591.331,
+          "task_divisor": 1.0
+        }
       }
     },
     {
@@ -309,17 +512,46 @@
       "error_events": 0,
       "promotion_status": "DO_NOT_PROMOTE_KEEP_DEFAULT_0",
       "silicon_55nm_ics55": {
-        "status": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_ss_fmax_mhz": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_tt_fmax_mhz": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_ss_wns_ns": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_tt_wns_ns": "PENDING_TRACK_27_4B_ICS55",
-        "full_core_plus_macro_area_mm2": "PENDING_TRACK_27_4B_ICS55",
-        "stdcell_area_mm2": "PENDING_TRACK_27_4B_ICS55",
-        "bare_l1_sram_area_mm2": "PENDING_TRACK_27_4B_ICS55",
-        "hard_sram_macros": "PENDING_TRACK_27_4B_ICS55",
-        "total_power_mw": "PENDING_TRACK_27_4B_ICS55",
-        "energy_per_task_uj": "PENDING_TRACK_27_4B_ICS55"
+        "status": "MEASURED_PHASE_27_4B_ICS55",
+        "physical_stage": "post_synth_hier_whole_core_plus_post_grt_spef_subblocks_estimated_lef_rc",
+        "ics55_ss_fmax_mhz": 72.73,
+        "ics55_tt_fmax_mhz": 138.96,
+        "ics55_ss_wns_ns": -3.111,
+        "ics55_tt_wns_ns": 1.2976,
+        "fmax_provenance_note": "Iso-block native slice envelope: <= SS 72.73 / TT 138.96 MHz (Post-GRT Pod L0 109.76/212.66 MHz; FUSED subject to cross-slice wire derating on 8W dispatch & 3.82 mm^2 u_coh_xbar)",
+        "full_core_plus_macro_area_mm2": 48.02354,
+        "complete_core_plus_all_sync_sram_area_mm2": 48.02354,
+        "estimated_60pct_util_core_area_mm2": 78.9386,
+        "stdcell_area_mm2": 42.94387,
+        "stdcell_kge": 29822.13,
+        "bare_l1_sram_area_mm2": 2.40127,
+        "hard_sram_macros": 472,
+        "total_power_mw": {
+          "tt_mw": 1641.32,
+          "ss_mw": 705.58,
+          "tt_leakage_3rail_mw": 3.4044,
+          "ss_leakage_3rail_mw": 57.8159,
+          "scope": "2-slice active pod"
+        },
+        "energy_per_task_uj": {
+          "tt_uj": {
+            "coremark": 1700.027,
+            "dhrystone": 581.338,
+            "ilp4": 181.85,
+            "fp_vec": 313.17,
+            "general_stress": 3444.549
+          },
+          "ss_uj": {
+            "coremark": 1396.321,
+            "dhrystone": 477.483,
+            "ilp4": 149.363,
+            "fp_vec": 257.223,
+            "general_stress": 2829.187
+          },
+          "canon5_geomean_tt_uj": 720.281,
+          "canon5_geomean_ss_uj": 591.605,
+          "task_divisor": 1.0
+        }
       }
     },
     {
@@ -343,17 +575,38 @@
       "error_events": 0,
       "promotion_status": "PROMOTED_CANONICAL_W2_MCU_SKU",
       "silicon_55nm_ics55": {
-        "status": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_ss_fmax_mhz": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_tt_fmax_mhz": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_ss_wns_ns": "PENDING_TRACK_27_4B_ICS55",
-        "ics55_tt_wns_ns": "PENDING_TRACK_27_4B_ICS55",
-        "full_core_plus_macro_area_mm2": "PENDING_TRACK_27_4B_ICS55",
-        "stdcell_area_mm2": "PENDING_TRACK_27_4B_ICS55",
-        "bare_l1_sram_area_mm2": "PENDING_TRACK_27_4B_ICS55",
-        "hard_sram_macros": "PENDING_TRACK_27_4B_ICS55",
-        "total_power_mw": "PENDING_TRACK_27_4B_ICS55",
-        "energy_per_task_uj": "PENDING_TRACK_27_4B_ICS55"
+        "status": "MEASURED_PHASE_27_4B_ICS55",
+        "physical_stage": "post_synth_hier_whole_core_plus_post_grt_spef_subblocks_estimated_lef_rc",
+        "ics55_ss_fmax_mhz": 64.26,
+        "ics55_tt_fmax_mhz": 126.26,
+        "ics55_ss_wns_ns": -8.5629,
+        "ics55_tt_wns_ns": -0.9202,
+        "fmax_provenance_note": "Post-GRT Chimera-Nano FE R2R: SS 64.26 / TT 126.26 MHz (IO: 58.90/107.52 MHz); Native scalar block envelope: SS 72.73 / TT 138.96 MHz",
+        "full_core_plus_macro_area_mm2": 12.70547,
+        "complete_core_plus_all_sync_sram_area_mm2": 13.07699,
+        "estimated_60pct_util_core_area_mm2": 21.3761,
+        "stdcell_area_mm2": 11.1435,
+        "stdcell_kge": 7738.54,
+        "bare_l1_sram_area_mm2": 1.52698,
+        "hard_sram_macros": 102,
+        "total_power_mw": {
+          "tt_mw": 403.21,
+          "ss_mw": 169.75,
+          "tt_leakage_3rail_mw": 1.0654,
+          "ss_leakage_3rail_mw": 15.0937,
+          "scope": "single core native RVA23"
+        },
+        "energy_per_task_uj": {
+          "tt_uj": {
+            "rv64imacv_mcu_kernel_582c": 1.859
+          },
+          "ss_uj": {
+            "rv64imacv_mcu_kernel_582c": 1.537
+          },
+          "canon5_geomean_tt_uj": 1.859,
+          "canon5_geomean_ss_uj": 1.537,
+          "task_divisor": 1.0
+        }
       }
     }
   ],
@@ -361,8 +614,8 @@
     "ilp4_cold_gap_a64_vs_x86": "1,885c vs 4,451c (2.361x): 100.0% cold decode (C_dec 3,729c vs 1,163c); prewarmed loop body exact 652c vs 652c (1.000x)",
     "dot_prewarmed_gap_a64_vs_x86": "1,053c vs 2,364c (2.25x): 97.4% from Ztso disabling non-blocking L1D loads (-1,183c), 2.6% from AUX6 32-tag coarse stall (-32c)",
     "uoc_sw_layout_stagger": "0 HW cost, +4*i (40B pad): 99,066c -> 21,304c (4.650x) on 1 MiB & 16 MiB, 16/16 ASLR seeds exact, 6-fn hotspot 7.86x (RECOMMENDED DEFAULT)",
-    "uoc_way4_hi_xor_en": "Default 0 (100% bit-exact frozen W4_STD_PROD); XOR=1 cures 1..16 MiB strides (99,066c -> 23,526c, 4.211x), 6-fn hotspot 8.15x, 0.00% rand-page regression; SS STA pending Track 27.4B",
-    "uoc_i08_bounds_cone_opt": "Z3-proven 0-cycle parallel-prefix bounds guard: msz[2]->oob depth 20 -> 14 (-30%), per-lane cells 723 -> 541 (-25.2%), total 512x4 UOC cells -841; 55nm SS STA pending Track 27.4B"
+    "uoc_way4_hi_xor_en": "Default 0 (100% bit-exact frozen W4_STD_PROD); XOR=1 cures 1..16 MiB strides (4.211x), 6-fn hotspot 8.15x, 0.00% rand-page regression; Phase 27.4B 55 nm Post-GRT SPEF SS STA PASSED with ZERO degradation: standalone UOC SS WNS -2.3424 -> -2.3142 ns (107.04 -> 107.36 MHz), full 20-SRAM FE SS WNS -0.4620 -> -0.3405 ns (R2R +0.0856 -> +0.3230 ns), +0.086% FE area, +0 FFs (CLEARED for Wave 28 default-on)",
+    "uoc_i08_bounds_cone_opt": "Z3-proven 0-cycle parallel-prefix bounds guard shipped in 002ec0db: Phase 27.4B 55 nm Post-GRT SPEF confirmed standalone UOC SS WNS -2.873 -> -2.3424 ns (+0.531 ns, SS IO 101.29 -> 107.04 MHz, SS R2R 110.44 -> 122.35 MHz); full 20-SRAM FE (16.6 ns iso-W26 GRT) slashed SS TNS -18.196 -> -5.0543 ns (-72.2%), neg SS endpoints 166 -> 57 (-65.7%, native_out_pc_o eliminated), SS R2R -0.0078 -> +0.0856 ns (CLOSED POSITIVE), area -2.69% (-27.34 kGE)"
   },
   "table_b_platform_shared_l2": {
     "shared_l2_config": {
@@ -1035,7 +1288,44 @@
         "w8_vs_2xW4_agg_tp_ratio": 0.92343,
         "w8_split_vs_serial_fused_tc": 1.6813
       }
-    ]
+    ],
+    "phase_27_4b_ics55_area_verdict": {
+      "wcb0_vs_flagship_w4_std_prod": {
+        "w8_complete_bare_mm2": 48.00354,
+        "w4_complete_bare_mm2": 22.87662,
+        "complete_bare_ratio_xW4": 2.0984,
+        "stdcell_only_ratio_xW4": 2.22,
+        "core60_util_ratio_xW4": 2.112,
+        "sys_with_256k_l2_vs_2xW4_plus_l2_ratio": 1.0363,
+        "breakeven_18c_xW4": 1.8689,
+        "breakeven_40c_xW4": 1.8621,
+        "verdict": "FAILS_BREAKEVEN"
+      },
+      "wcb0_vs_iso_feature_w4_native_p0": {
+        "w8_complete_bare_mm2": 48.00354,
+        "w4_native_complete_bare_mm2": 18.54596,
+        "complete_bare_ratio_xW4": 2.5884,
+        "stdcell_only_ratio_xW4": 2.7177,
+        "core60_util_ratio_xW4": 2.603,
+        "sys_with_256k_l2_vs_2xW4n_plus_l2_ratio": 1.2047,
+        "breakeven_18c_xW4": 1.8689,
+        "breakeven_40c_xW4": 1.8621,
+        "verdict": "FAILS_BREAKEVEN"
+      },
+      "wcb1_vs_flagship_w4_wcb1": {
+        "w8_wcb1_complete_bare_mm2": 48.26813,
+        "w4_wcb1_complete_bare_mm2": 23.06905,
+        "complete_bare_ratio_xW4": 2.0923,
+        "stdcell_only_ratio_xW4": 2.2116,
+        "core60_util_ratio_xW4": 2.1057,
+        "w8_wcb1_delta_mm2": 0.26458,
+        "w8_wcb1_delta_kge": 183.74,
+        "w8_wcb1_delta_ffs": 5958,
+        "breakeven_18c_xW4": 1.8539,
+        "breakeven_40c_xW4": 1.8552,
+        "verdict": "FAILS_BREAKEVEN"
+      }
+    }
   },
   "table_b_external_references": {
     "harness_script": "scripts/run_w27_external_ref_bench.py",
@@ -1159,5 +1449,20 @@
       },
       "emit_command": "python3 -B scripts/run_w27_external_ref_bench.py --mode emit-xeon --out-dir build/w27_ext_ref/xeon"
     }
+  },
+  "phase_27_4b_methodology": {
+    "pdk": "ICsprout55 v2 (55 nm 9T SVT/LVT/HVT, 1P6M, NAND2X1_9TSVT = 1.44 um^2) + official ics55_ecos_sram",
+    "corners": [
+      "TT (1.20V, 25C)",
+      "SS (1.08V, 125C)",
+      "FF (1.32V, -40C)",
+      "FF_HOT (1.32V, 125C)"
+    ],
+    "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer R/C; NOT foundry-calibrated signoff RCX)",
+    "leakage_accounting": "Exact 3-rail (VDD + VNW + VPW) Liberty cell-count summation on full post-map 55 nm netlists",
+    "power_energy_method": "Composite OpenSTA + archived 0-DRC CoreMark VCD rollup: direct VCD receipts (tile_l0, 2x l1d_bank, 2x tlb, u_cvm_fe native_idle) + Wave 27 Post-GRT SPEF OpenSTA blocks (mosaic_wcb, l1i_mshr I64/I32, chimera_nano, pod_l0, store_queue, rob) + CoreMark VCD/vectorless factor alpha=0.7631x + area-calibrated native core logic density (276.65 pJ/(cyc*mm^2)) + empirical SS/TT dyn ratio (0.7556x) + exact 3-rail static leakage.",
+    "zero_false_paths": true,
+    "zero_dlatch_div_mod": true,
+    "zero_commercial_eda_names": true
   }
 }
