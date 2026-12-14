@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // ============================================================================
-// formal_ics55_sram_512x64.sv -- Formal Unconstrained Power-On Model for
-// `ics55_ecos_sram_512x64_m4` (NO initial block, NO reset -> arbitrary X/poison!)
+// formal_ics55_sram_512x64.sv -- Exact Uninitialized Power-On Model for
+// `ics55_ecos_sram_512x64_m4` (NO initial block, NO reset -> ALL 512x64 bits
+// start as arbitrary unconstrained power-on X/poison!)
 // ============================================================================
 `default_nettype none
 
@@ -18,9 +19,7 @@ module ics55_ecos_sram_512x64_m4 (
     input  logic [3:0]  MAR
     /* verilator lint_on UNUSEDSIGNAL */
 );
-  // Deliberately NO initial block and NO reset: Yosys/SMT2 leaves EVERY word
-  // in `mem[0:511]` and `Q` as completely unconstrained arbitrary power-on
-  // symbolic bit-vectors (mathematical proof of power-on X/poison immunity!).
+  // Deliberately NO initial block and NO reset: all 512x64 bits unconstrained at POR!
   logic [63:0] mem [0:511];
 
   always_ff @(posedge CLK) begin

@@ -4,30 +4,36 @@ bmc_data
 cover
 mutant_drop_flush
 mutant_stale_pf
+mutant_stale_pf_wr_race
 
 [options]
 bmc_ctrl: aigsmt z3
 bmc_ctrl: mode bmc
-bmc_ctrl: depth 20
+bmc_ctrl: depth 26
 bmc_data: aigsmt z3
 bmc_data: mode bmc
-bmc_data: depth 15
+bmc_data: depth 24
 cover: mode cover
-cover: depth 18
+cover: depth 24
 mutant_drop_flush: aigsmt z3
 mutant_drop_flush: mode bmc
-mutant_drop_flush: depth 10
+mutant_drop_flush: depth 12
 mutant_drop_flush: expect fail
 mutant_stale_pf: aigsmt z3
 mutant_stale_pf: mode bmc
-mutant_stale_pf: depth 16
+mutant_stale_pf: depth 18
 mutant_stale_pf: expect fail
+mutant_stale_pf_wr_race: aigsmt z3
+mutant_stale_pf_wr_race: mode bmc
+mutant_stale_pf_wr_race: depth 24
+mutant_stale_pf_wr_race: expect fail
 
 [engines]
 bmc_ctrl: abc bmc3
 bmc_data: abc bmc3
 mutant_drop_flush: abc bmc3
 mutant_stale_pf: abc bmc3
+mutant_stale_pf_wr_race: abc bmc3
 cover: smtbmc --nopresat z3
 
 [script]
@@ -41,12 +47,14 @@ output("plugin -i " + slang_so)
 # Real RTL mutants (injected ONLY into SBY staged copies, ZERO production RTL pollution!)
 mutant_drop_flush: !python3 -c "from pathlib import Path; p=Path('tang_l2_cache_64k.sv'); s=p.read_text(); old='flush_pend_q <= flush_req_c && !flush_start_c;'; assert old in s; p.write_text(s.replace(old, 'flush_pend_q <= 1\'b0;', 1))"
 mutant_stale_pf: !python3 -c "from pathlib import Path; p=Path('tang_l2_cache_64k.sv'); s=p.read_text(); old='wire pf_cap_dat_c      = mem_rsp_valid_i && (mem_inflight_q == MEM_PF) &&'; assert old in s; p.write_text(s.replace(old, 'wire pf_cap_dat_c      = l2_en_i && mem_rsp_valid_i && (mem_inflight_q == MEM_PF) &&', 1))"
+mutant_stale_pf_wr_race: !python3 -c "from pathlib import Path; p=Path('tang_l2_cache_64k.sv'); s=p.read_text(); old1='wire pf_cancel_now_c   = (st_q == ST_TAG_CHK) && ('; old2='if (pf_pending_q && (pf_req_addr32_q == req_addr32_w)) pf_pending_q <= 1\'b0;'; assert old1 in s and old2 in s; p.write_text(s.replace(old1, 'wire pf_cancel_now_c   = 1\'b0 && (st_q == ST_TAG_CHK) && (', 1).replace(old2, '// MUTANT: omit write-miss pf_pending clear', 1))"
 
 bmc_ctrl: read_slang --single-unit -I. --top tang_l2_flush_a0 -DFORMAL -DCTRL_ONLY tang_l2_cache_64k.sv tang_l2_flush_a0.sv
-bmc_data: read_slang --single-unit -I. --top tang_l2_flush_a0 -DFORMAL tang_l2_cache_64k.sv tang_l2_flush_a0.sv
+bmc_data: read_slang --single-unit -I. --top tang_l2_flush_a0 -DFORMAL -DBIT_SLICE_COH tang_l2_cache_64k.sv tang_l2_flush_a0.sv
 cover: read_slang --single-unit -I. --top tang_l2_flush_a0 -DFORMAL -DFORMAL_COVER tang_l2_cache_64k.sv tang_l2_flush_a0.sv
 mutant_drop_flush: read_slang --single-unit -I. --top tang_l2_flush_a0 -DFORMAL -DCTRL_ONLY tang_l2_cache_64k.sv tang_l2_flush_a0.sv
 mutant_stale_pf: read_slang --single-unit -I. --top tang_l2_flush_a0 -DFORMAL -DCTRL_ONLY tang_l2_cache_64k.sv tang_l2_flush_a0.sv
+mutant_stale_pf_wr_race: read_slang --single-unit -I. --top tang_l2_flush_a0 -DFORMAL -DBIT_SLICE_COH tang_l2_cache_64k.sv tang_l2_flush_a0.sv
 
 prep -flatten -top tang_l2_flush_a0
 opt -full

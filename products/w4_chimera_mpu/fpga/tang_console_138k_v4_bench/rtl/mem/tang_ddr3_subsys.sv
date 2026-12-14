@@ -152,11 +152,17 @@ module tang_ddr3_subsys #(
   /* verilator lint_on PINCONNECTEMPTY */
 
   // ---- SoC Clock Domain (`clk_i`) CDC Master ----
+  // 3-FF ack_sync_q vs 2-FF ddr_rst_req_sync_q guarantees ddr_rst_req_sync_q[1]
+  // always arrives no later than any ddr_ui_rst-induced 1->0 clear of ddr_ack_tog_q!
   logic [1:0]   calib_sync_q;
-  logic [1:0]   ack_sync_q;
+  logic [2:0]   ack_sync_q;
+  logic [1:0]   ddr_rst_req_sync_q;
+  logic [1:0]   ddr_rst_ack_sync_q;
   logic         ack_seen_q;
   logic         cdc_busy_q;
   logic         cdc_req_tog_q;
+  logic         soc_rst_req_q;
+  logic [1:0]   soc_st_q;
   logic         cdc_we_q;
   logic [28:0]  cdc_addr29_q;
   logic [255:0] cdc_wdata_q;
@@ -164,54 +170,128 @@ module tang_ddr3_subsys #(
   logic         rsp_valid_q;
   logic [255:0] rsp_rdata_q;
 
+  localparam logic [1:0] SST_RST_REQ = 2'd0;
+  localparam logic [1:0] SST_RST_REL = 2'd1;
+  localparam logic [1:0] SST_RUN     = 2'd2;
+
   // ---- DDR3 UI Clock Domain (`ddr_ui_clk`, 100 MHz) CDC Slave ----
-  logic [1:0]   req_sync_q;
+  // 3-FF req_sync_q vs 2-FF soc_rst_sync_q guarantees soc_rst_sync_q[1] arrives
+  // no later than any rst_i-induced 1->0 clear of cdc_req_tog_q (zero phantom op!).
+  logic [2:0]   req_sync_q;
+  logic [1:0]   soc_rst_sync_q;
   logic         req_seen_q;
   logic         ddr_ack_tog_q;
+  logic         ddr_rst_req_q;
+  logic         ddr_rst_ack_q;
   logic [255:0] ddr_rdata_q;
-  logic [1:0]   ddr_st_q;
+  logic [2:0]   ddr_st_q;
 
-  localparam logic [1:0] DST_IDLE = 2'd0;
-  localparam logic [1:0] DST_WR   = 2'd1;
-  localparam logic [1:0] DST_RD   = 2'd2;
+  localparam logic [2:0] DST_RST_INIT      = 3'd0;
+  localparam logic [2:0] DST_RST_WAIT_ZERO = 3'd1;
+  localparam logic [2:0] DST_RST_ACK       = 3'd2;
+  localparam logic [2:0] DST_IDLE          = 3'd3;
+  localparam logic [2:0] DST_WR            = 3'd4;
+  localparam logic [2:0] DST_RD            = 3'd5;
 
-  // Notice: `cdc_req_tog_q` does NOT reset on soft-reset to stay phase-locked with `req_seen_q`!
-  // Only `ddr_ui_rst` resets the DDR3 UI CDC side; SoC side syncs `ack_seen_q <= ack_sync_q[1]` during `rst_i`.
+  // Joint 4-phase synchronized CDC reset handshake (`rst_i` <-> `ddr_ui_rst`):
+  //   * `cdc_req_tog_q` resets deterministically to 1'b0 (zero power-on X-lockup!).
+  //   * Any `rst_i` OR `ddr_ui_rst` assertion forces both domains through a clean
+  //     handshake that drains in-flight EMIF ops, zeroes all toggles/syncs to 0,
+  //     and holds `mem_req_ready_o = 1'b0` until both sides re-enter RUN/IDLE.
+  //   * Payload regs (`cdc_we_q/addr29_q/wdata_q/wmask_q`) are NOT overwritten on
+  //     `rst_i` so an already-launched op draining in `ddr_ui_clk` stays glitch-free.
   always_ff @(posedge clk_i) begin : ff_soc_cdc
-    calib_sync_q <= {calib_sync_q[0], init_calib_complete};
-    ack_sync_q   <= {ack_sync_q[0],   ddr_ack_tog_q};
     if (rst_i) begin
-      cdc_busy_q  <= 1'b0;
-      ack_seen_q  <= ack_sync_q[1];
-      rsp_valid_q <= 1'b0;
+      calib_sync_q       <= 2'b00;
+      ack_sync_q         <= 3'b000;
+      ddr_rst_req_sync_q <= 2'b00;
+      ddr_rst_ack_sync_q <= 2'b00;
+      soc_st_q           <= SST_RST_REQ;
+      soc_rst_req_q      <= 1'b1;
+      cdc_req_tog_q      <= 1'b0;
+      ack_seen_q         <= 1'b0;
+      cdc_busy_q         <= 1'b0;
+      rsp_valid_q        <= 1'b0;
+      rsp_rdata_q        <= 256'd0;
     end else begin
-      rsp_valid_q <= 1'b0;
-      if (!cdc_busy_q) begin
-        if (mem_req_valid_i && calib_sync_q[1]) begin
-          cdc_we_q      <= mem_req_we_i;
-          // Exact 1 GiB 29-bit DDR3 BL8 mapping: Rank=0, [27:3]=addr32[24:0], [2:0]=3'b000
-          cdc_addr29_q  <= {1'b0, mem_req_addr32_i, 3'b000};
-          cdc_wdata_q   <= mem_req_wdata_i;
-          cdc_wmask_q   <= ~mem_req_wstrb_i; // Gowin DDR3 mask: 1=skip byte, 0=write byte!
-          cdc_req_tog_q <= ~cdc_req_tog_q;
-          cdc_busy_q    <= 1'b1;
+      calib_sync_q       <= {calib_sync_q[0],       init_calib_complete};
+      ack_sync_q         <= {ack_sync_q[1:0],       ddr_ack_tog_q};
+      ddr_rst_req_sync_q <= {ddr_rst_req_sync_q[0], ddr_rst_req_q};
+      ddr_rst_ack_sync_q <= {ddr_rst_ack_sync_q[0], ddr_rst_ack_q};
+      rsp_valid_q        <= 1'b0;
+
+      unique case (soc_st_q)
+        SST_RST_REQ: begin
+          soc_rst_req_q <= 1'b1;
+          cdc_req_tog_q <= 1'b0;
+          ack_seen_q    <= 1'b0;
+          cdc_busy_q    <= 1'b0;
+          if (ddr_rst_ack_sync_q[1] && !ddr_rst_req_sync_q[1] && (ack_sync_q == 3'b000)) begin
+            soc_rst_req_q <= 1'b0;
+            soc_st_q      <= SST_RST_REL;
+          end
         end
-      end else if (ack_sync_q[1] != ack_seen_q) begin
-        ack_seen_q  <= ack_sync_q[1];
-        cdc_busy_q  <= 1'b0;
-        rsp_valid_q <= 1'b1;
-        rsp_rdata_q <= ddr_rdata_q;
-      end
+
+        SST_RST_REL: begin
+          soc_rst_req_q <= 1'b0;
+          cdc_req_tog_q <= 1'b0;
+          ack_seen_q    <= 1'b0;
+          cdc_busy_q    <= 1'b0;
+          if (ddr_rst_req_sync_q[1]) begin
+            soc_rst_req_q <= 1'b1;
+            soc_st_q      <= SST_RST_REQ;
+          end else if (!ddr_rst_ack_sync_q[1]) begin
+            soc_st_q <= SST_RUN;
+          end
+        end
+
+        SST_RUN: begin
+          if (ddr_rst_req_sync_q[1]) begin
+            // DDR3 EMIF recalibrated (`ddr_ui_rst`) while `rst_i == 0`: re-sync cleanly!
+            soc_st_q      <= SST_RST_REQ;
+            soc_rst_req_q <= 1'b1;
+            cdc_req_tog_q <= 1'b0;
+            ack_seen_q    <= 1'b0;
+            cdc_busy_q    <= 1'b0;
+          end else if (!cdc_busy_q) begin
+            if (mem_req_valid_i && calib_sync_q[1]) begin
+              cdc_we_q      <= mem_req_we_i;
+              // Exact 1 GiB 29-bit DDR3 BL8 mapping: Rank=0, [27:3]=addr32[24:0], [2:0]=3'b000
+              cdc_addr29_q  <= {1'b0, mem_req_addr32_i, 3'b000};
+              cdc_wdata_q   <= mem_req_wdata_i;
+              cdc_wmask_q   <= ~mem_req_wstrb_i; // Gowin DDR3 mask: 1=skip byte, 0=write byte!
+              cdc_req_tog_q <= ~cdc_req_tog_q;
+              cdc_busy_q    <= 1'b1;
+            end
+          end else if (ack_sync_q[2] != ack_seen_q) begin
+            ack_seen_q  <= ack_sync_q[2];
+            cdc_busy_q  <= 1'b0;
+            rsp_valid_q <= 1'b1;
+            rsp_rdata_q <= ddr_rdata_q;
+          end
+        end
+
+        default: begin
+          soc_st_q      <= SST_RST_REQ;
+          soc_rst_req_q <= 1'b1;
+          cdc_req_tog_q <= 1'b0;
+          ack_seen_q    <= 1'b0;
+          cdc_busy_q    <= 1'b0;
+        end
+      endcase
     end
   end
 
   always_ff @(posedge ddr_ui_clk) begin : ff_ddr_ui_cdc
     if (ddr_ui_rst) begin
-      req_sync_q     <= 2'b00;
+      req_sync_q     <= 3'b000;
+      soc_rst_sync_q <= 2'b00;
       req_seen_q     <= 1'b0;
       ddr_ack_tog_q  <= 1'b0;
+      ddr_rst_req_q  <= 1'b1;
+      ddr_rst_ack_q  <= 1'b0;
       ddr_rdata_q    <= 256'd0;
-      ddr_st_q       <= DST_IDLE;
+      ddr_st_q       <= DST_RST_INIT;
       app_en_q       <= 1'b0;
       app_cmd_q      <= 3'd0;
       app_addr_q     <= 29'd0;
@@ -219,10 +299,52 @@ module tang_ddr3_subsys #(
       app_wdf_data_q <= 256'd0;
       app_wdf_mask_q <= 32'hFFFF_FFFF;
     end else begin
-      req_sync_q <= {req_sync_q[0], cdc_req_tog_q};
+      req_sync_q     <= {req_sync_q[1:0], cdc_req_tog_q};
+      soc_rst_sync_q <= {soc_rst_sync_q[0], soc_rst_req_q};
       unique case (ddr_st_q)
+        DST_RST_INIT: begin
+          ddr_rst_req_q <= 1'b1;
+          ddr_rst_ack_q <= 1'b0;
+          req_seen_q    <= 1'b0;
+          ddr_ack_tog_q <= 1'b0;
+          if (soc_rst_sync_q[1] && (req_sync_q == 3'b000)) begin
+            ddr_rst_req_q <= 1'b0;
+            ddr_rst_ack_q <= 1'b1;
+            ddr_st_q      <= DST_RST_ACK;
+          end
+        end
+
+        DST_RST_WAIT_ZERO: begin
+          ddr_rst_req_q <= 1'b0;
+          ddr_rst_ack_q <= 1'b0;
+          req_seen_q    <= 1'b0;
+          ddr_ack_tog_q <= 1'b0;
+          if (soc_rst_sync_q[1] && (req_sync_q == 3'b000)) begin
+            ddr_rst_ack_q <= 1'b1;
+            ddr_st_q      <= DST_RST_ACK;
+          end
+        end
+
+        DST_RST_ACK: begin
+          ddr_rst_req_q <= 1'b0;
+          ddr_rst_ack_q <= 1'b1;
+          req_seen_q    <= 1'b0;
+          ddr_ack_tog_q <= 1'b0;
+          if (!soc_rst_sync_q[1]) begin
+            ddr_rst_ack_q <= 1'b0;
+            ddr_st_q      <= DST_IDLE;
+          end
+        end
+
         DST_IDLE: begin
-          if (init_calib_complete && (req_sync_q[1] != req_seen_q)) begin
+          ddr_rst_req_q <= 1'b0;
+          ddr_rst_ack_q <= 1'b0;
+          if (soc_rst_sync_q[1]) begin
+            req_seen_q    <= 1'b0;
+            ddr_ack_tog_q <= 1'b0;
+            ddr_rdata_q   <= 256'd0;
+            ddr_st_q      <= DST_RST_WAIT_ZERO;
+          end else if (init_calib_complete && (req_sync_q[2] != req_seen_q)) begin
             app_addr_q <= cdc_addr29_q;
             app_cmd_q  <= cdc_we_q ? 3'b000 : 3'b001;
             app_en_q   <= 1'b1;
@@ -241,28 +363,48 @@ module tang_ddr3_subsys #(
           if (app_en_q && app_rdy)           app_en_q       <= 1'b0;
           if (app_wdf_wren_q && app_wdf_rdy) app_wdf_wren_q <= 1'b0;
           if ((!app_en_q || app_rdy) && (!app_wdf_wren_q || app_wdf_rdy)) begin
-            req_seen_q    <= req_sync_q[1];
-            ddr_ack_tog_q <= ~ddr_ack_tog_q;
-            ddr_st_q      <= DST_IDLE;
+            if (soc_rst_sync_q[1]) begin
+              req_seen_q    <= 1'b0;
+              ddr_ack_tog_q <= 1'b0;
+              ddr_rdata_q   <= 256'd0;
+              ddr_st_q      <= DST_RST_WAIT_ZERO;
+            end else begin
+              req_seen_q    <= req_sync_q[2];
+              ddr_ack_tog_q <= ~ddr_ack_tog_q;
+              ddr_st_q      <= DST_IDLE;
+            end
           end
         end
 
         DST_RD: begin
           if (app_en_q && app_rdy) app_en_q <= 1'b0;
           if (app_rd_data_valid) begin
-            ddr_rdata_q   <= app_rd_data;
-            req_seen_q    <= req_sync_q[1];
-            ddr_ack_tog_q <= ~ddr_ack_tog_q;
-            ddr_st_q      <= DST_IDLE;
+            if (soc_rst_sync_q[1]) begin
+              ddr_rdata_q   <= 256'd0;
+              req_seen_q    <= 1'b0;
+              ddr_ack_tog_q <= 1'b0;
+              ddr_st_q      <= DST_RST_WAIT_ZERO;
+            end else begin
+              ddr_rdata_q   <= app_rd_data;
+              req_seen_q    <= req_sync_q[2];
+              ddr_ack_tog_q <= ~ddr_ack_tog_q;
+              ddr_st_q      <= DST_IDLE;
+            end
           end
         end
 
-        default: ddr_st_q <= DST_IDLE;
+        default: begin
+          ddr_rst_req_q <= 1'b1;
+          ddr_rst_ack_q <= 1'b0;
+          req_seen_q    <= 1'b0;
+          ddr_ack_tog_q <= 1'b0;
+          ddr_st_q      <= DST_RST_INIT;
+        end
       endcase
     end
   end
 
-  assign mem_req_ready_o  = !cdc_busy_q && calib_sync_q[1];
+  assign mem_req_ready_o  = (soc_st_q == SST_RUN) && !ddr_rst_req_sync_q[1] && !cdc_busy_q && calib_sync_q[1];
   assign mem_rsp_valid_o  = rsp_valid_q;
   assign mem_rsp_rdata_o  = rsp_rdata_q;
   assign ddr_calib_done_o = calib_sync_q[1];

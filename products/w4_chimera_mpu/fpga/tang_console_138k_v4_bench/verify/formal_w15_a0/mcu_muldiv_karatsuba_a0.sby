@@ -1,23 +1,66 @@
 [tasks]
 prove
+prove_div_step
 cover
+bmc_div_corners_w
+bmc_div_corners_64
+bmc_div_euclid_w
+bmc_div_euclid_64
+cover_div
 mutant_sign_bug
 mutant_recomb_bug
+mutant_div0_bug
+mutant_div_ignore_w
 
 [options]
 prove: mode prove
 prove: depth 6
+prove_div_step: mode prove
+prove_div_step: depth 3
 cover: mode cover
 cover: depth 8
+bmc_div_corners_w: aigsmt z3
+bmc_div_corners_w: mode bmc
+bmc_div_corners_w: depth 37
+bmc_div_corners_64: aigsmt z3
+bmc_div_corners_64: mode bmc
+bmc_div_corners_64: depth 69
+bmc_div_euclid_w: aigsmt z3
+bmc_div_euclid_w: mode bmc
+bmc_div_euclid_w: depth 37
+bmc_div_euclid_64: aigsmt z3
+bmc_div_euclid_64: mode bmc
+bmc_div_euclid_64: depth 69
+cover_div: mode cover
+cover_div: depth 69
 mutant_sign_bug: mode bmc
 mutant_sign_bug: depth 5
 mutant_sign_bug: expect fail
 mutant_recomb_bug: mode bmc
 mutant_recomb_bug: depth 5
 mutant_recomb_bug: expect fail
+mutant_div0_bug: aigsmt z3
+mutant_div0_bug: mode bmc
+mutant_div0_bug: depth 37
+mutant_div0_bug: expect fail
+mutant_div_ignore_w: aigsmt z3
+mutant_div_ignore_w: mode bmc
+mutant_div_ignore_w: depth 37
+mutant_div_ignore_w: expect fail
 
 [engines]
-smtbmc --nopresat z3
+prove: smtbmc --nopresat z3
+prove_div_step: smtbmc --nopresat z3
+cover: smtbmc --nopresat z3
+bmc_div_corners_w: abc bmc3
+bmc_div_corners_64: abc bmc3
+bmc_div_euclid_w: abc bmc3
+bmc_div_euclid_64: abc bmc3
+cover_div: smtbmc --nopresat z3
+mutant_sign_bug: smtbmc --nopresat z3
+mutant_recomb_bug: smtbmc --nopresat z3
+mutant_div0_bug: abc bmc3
+mutant_div_ignore_w: abc bmc3
 
 [script]
 --pycode-begin--
@@ -27,19 +70,41 @@ slang_so = os.environ.get("YOSYS_SLANG_SO", str(Path.home() / "mosaic-ref/eda/yo
 output("plugin -i " + slang_so)
 --pycode-end--
 
-# Step 1 (Exact QF_NIA algebraic & bit-width overflow proof over all 2^130 inputs)
-prove: !python3 -c "import subprocess, sys; r=subprocess.run(['/opt/homebrew/bin/z3', 'karatsuba64_qfnia.smt2'], capture_output=True, text=True, check=True); lines=[x.strip() for x in r.stdout.splitlines() if x.strip()]; print('QF_NIA Z3 checks:', len(lines), lines); sys.exit(0 if (len(lines)==10 and all(x=='unsat' for x in lines)) else 1)"
+# Step 1 (Exact QF_NIA algebraic & bit-width overflow proofs over ALL 2^130 MUL + 2^128 DIV inputs)
+prove: !python3 -c "import subprocess, sys; r=subprocess.run(['/opt/homebrew/bin/z3', 'karatsuba64_qfnia.smt2'], capture_output=True, text=True, check=True); lines=[x.strip() for x in r.stdout.splitlines() if x.strip()]; print('Karatsuba QF_NIA Z3 checks:', len(lines), lines); sys.exit(0 if (len(lines)==10 and all(x=='unsat' for x in lines)) else 1)"
+prove_div_step: !python3 -c "import subprocess, sys; r=subprocess.run(['/opt/homebrew/bin/z3', 'div64_qfnia.smt2'], capture_output=True, text=True, check=True); lines=[x.strip() for x in r.stdout.splitlines() if x.strip()]; print('Restoring-DIV QF_NIA Z3 checks:', len(lines), lines); sys.exit(0 if (len(lines)==9 and all(x=='unsat' for x in lines)) else 1)"
 
 # Real RTL mutants (injected ONLY into SBY staged copies, ZERO production RTL pollution!)
 mutant_sign_bug: !python3 -c "from pathlib import Path; p=Path('mcu_muldiv_dsp.sv'); s=p.read_text(); old='p2_01_q <= '+chr(36)+'signed({1\'b0, ah0_c}) * bh1_c;'; assert old in s; p.write_text(s.replace(old, 'p2_01_q <= ah0_c * bh1_c;', 1))"
 mutant_recomb_bug: !python3 -c "from pathlib import Path; p=Path('mcu_muldiv_dsp.sv'); s=p.read_text(); old='{{28{mid_s_c[67]}}, mid_s_c}'; assert old in s; p.write_text(s.replace(old, '{28\'d0, mid_s_c}', 1))"
 
 prove: read_slang --single-unit -I. --top mcu_muldiv_karatsuba_a0 -DFORMAL mosaic_pkg.sv mosaic_muldiv.sv mcu_muldiv_dsp.sv mcu_muldiv_karatsuba_a0.sv
+prove_div_step: read_slang --single-unit -I. --top mcu_muldiv_div_step_a0 -DFORMAL mosaic_pkg.sv mosaic_muldiv.sv mcu_muldiv_dsp.sv mcu_muldiv_karatsuba_a0.sv
 cover: read_slang --single-unit -I. --top mcu_muldiv_karatsuba_a0 -DFORMAL -DFORMAL_COVER mosaic_pkg.sv mosaic_muldiv.sv mcu_muldiv_dsp.sv mcu_muldiv_karatsuba_a0.sv
 mutant_sign_bug: read_slang --single-unit -I. --top mcu_muldiv_karatsuba_a0 -DFORMAL mosaic_pkg.sv mosaic_muldiv.sv mcu_muldiv_dsp.sv mcu_muldiv_karatsuba_a0.sv
 mutant_recomb_bug: read_slang --single-unit -I. --top mcu_muldiv_karatsuba_a0 -DFORMAL mosaic_pkg.sv mosaic_muldiv.sv mcu_muldiv_dsp.sv mcu_muldiv_karatsuba_a0.sv
 
-prep -flatten -top mcu_muldiv_karatsuba_a0
+bmc_div_corners_w: read_slang --single-unit -I. --top mcu_muldiv_div_a0 -DFORMAL -DFORMAL_DIV_CORNERS_W mosaic_pkg.sv mosaic_muldiv.sv mcu_muldiv_dsp.sv mcu_muldiv_karatsuba_a0.sv
+bmc_div_corners_64: read_slang --single-unit -I. --top mcu_muldiv_div_a0 -DFORMAL -DFORMAL_DIV_CORNERS_64 mosaic_pkg.sv mosaic_muldiv.sv mcu_muldiv_dsp.sv mcu_muldiv_karatsuba_a0.sv
+bmc_div_euclid_w: read_slang --single-unit -I. --top mcu_muldiv_div_a0 -DFORMAL -DFORMAL_DIV_EUCLID_W mosaic_pkg.sv mosaic_muldiv.sv mcu_muldiv_dsp.sv mcu_muldiv_karatsuba_a0.sv
+bmc_div_euclid_64: read_slang --single-unit -I. --top mcu_muldiv_div_a0 -DFORMAL -DFORMAL_DIV_EUCLID_64 mosaic_pkg.sv mosaic_muldiv.sv mcu_muldiv_dsp.sv mcu_muldiv_karatsuba_a0.sv
+cover_div: read_slang --single-unit -I. --top mcu_muldiv_div_a0 -DFORMAL -DFORMAL_COVER mosaic_pkg.sv mosaic_muldiv.sv mcu_muldiv_dsp.sv mcu_muldiv_karatsuba_a0.sv
+mutant_div0_bug: read_slang --single-unit -I. --top mcu_muldiv_div_a0 -DFORMAL -DFORMAL_DIV_CORNERS_W -DMOSAIC_MULDIV_MUTANT_DIV0_ZERO mosaic_pkg.sv mosaic_muldiv.sv mcu_muldiv_dsp.sv mcu_muldiv_karatsuba_a0.sv
+mutant_div_ignore_w: read_slang --single-unit -I. --top mcu_muldiv_div_a0 -DFORMAL -DFORMAL_DIV_CORNERS_W -DMOSAIC_MULDIV_MUTANT_IGNORE_W mosaic_pkg.sv mosaic_muldiv.sv mcu_muldiv_dsp.sv mcu_muldiv_karatsuba_a0.sv
+
+prove: prep -flatten -top mcu_muldiv_karatsuba_a0
+prove_div_step: prep -flatten -top mcu_muldiv_div_step_a0
+cover: prep -flatten -top mcu_muldiv_karatsuba_a0
+mutant_sign_bug: prep -flatten -top mcu_muldiv_karatsuba_a0
+mutant_recomb_bug: prep -flatten -top mcu_muldiv_karatsuba_a0
+bmc_div_corners_w: prep -flatten -top mcu_muldiv_div_a0
+bmc_div_corners_64: prep -flatten -top mcu_muldiv_div_a0
+bmc_div_euclid_w: prep -flatten -top mcu_muldiv_div_a0
+bmc_div_euclid_64: prep -flatten -top mcu_muldiv_div_a0
+cover_div: prep -flatten -top mcu_muldiv_div_a0
+mutant_div0_bug: prep -flatten -top mcu_muldiv_div_a0
+mutant_div_ignore_w: prep -flatten -top mcu_muldiv_div_a0
+
 opt -full
 opt_share
 
@@ -49,4 +114,5 @@ config/mosaic_id_pkg.svh
 ../../../../rtl/core/mosaic_muldiv.sv
 rtl/mcu_core/mcu_muldiv_dsp.sv
 verify/formal_w15_a0/karatsuba64_qfnia.smt2
+verify/formal_w15_a0/div64_qfnia.smt2
 verify/formal_w15_a0/mcu_muldiv_karatsuba_a0.sv

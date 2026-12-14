@@ -326,4 +326,461 @@ module mcu_muldiv_karatsuba_a0 (
 `endif
 
 endmodule
+
+// ============================================================================
+// Dedicated Iterative `DIV`/`REM` Formal Harness for `mcu_muldiv_dsp` (`u_div`)
+//   Instantiates TWO real `mcu_muldiv_dsp` DUTs in lockstep (`MD_DIV/DIVU` and
+//   `MD_REM/REMU`) on identical symbolic `(req_a_i, req_b_i, req_w_i, req_sgn_i)`
+//   covering ALL 8 RV64M divide/remainder ops (`DIV/DIVU/REM/REMU/DIVW/DIVUW/
+//   REMW/REMUW`), proving:
+//     1. Exact DIEL latency (35 cyc for `*W`, 67 cyc for 64b) + lockstep valid
+//     2. `div-by-zero` -> `q == -1 (64'hFFFF...)`, `r == dividend` (`sext32` for `*W`)
+//     3. `INT64_MIN / -1` -> `q == INT64_MIN, r == 0`; `INT32_MIN / -1` -> `q == sext32(INT32_MIN), r == 0`
+//     4. Exact Euclidean identity `q * d + r == n`, `|r| < |d|`, truncation toward zero,
+//        and exact 32->64 sign-extension (`*W` ignores arbitrary upper 32 input bits!).
+// ============================================================================
+module mcu_muldiv_div_a0 (
+    input  logic        clk_i,
+    input  logic        rst_i,
+    input  logic        req_sgn_i,
+    input  logic        req_w_i,
+    input  logic [63:0] req_a_i,
+    input  logic [63:0] req_b_i,
+    input  logic        res_ready_i
+);
+  logic [6:0]  cyc_q;
+  logic        launched_q;
+  logic        op_sgn_q, op_w_q;
+  logic [63:0] op_a_q, op_b_q;
+
+  wire launch_c = !rst_i && !launched_q;
+  wire mosaic_pkg::md_op_e q_op_c = req_sgn_i ? mosaic_pkg::MD_DIV : mosaic_pkg::MD_DIVU;
+  wire mosaic_pkg::md_op_e r_op_c = req_sgn_i ? mosaic_pkg::MD_REM : mosaic_pkg::MD_REMU;
+
+  logic        q_req_r_w, q_res_v_w;
+  logic [63:0] q_res_dat_w, q_np_unused_w;
+  logic        r_req_r_w, r_res_v_w;
+  logic [63:0] r_res_dat_w, r_np_unused_w;
+
+  mcu_muldiv_dsp #(
+      .PIPE_MUL_EN   (1'b1),
+      .FAST_MUL_2CYC (1'b1)
+  ) u_dut_div_q (
+      .clk_i         (clk_i),
+      .rst_i         (rst_i),
+      .req_valid_i   (launch_c),
+      .req_ready_o   (q_req_r_w),
+      .req_op_i      (q_op_c),
+      .req_w_i       (req_w_i),
+      .req_a_i       (req_a_i),
+      .req_b_i       (req_b_i),
+      .res_valid_o   (q_res_v_w),
+      .res_ready_i   (res_ready_i),
+      .res_data_o    (q_res_dat_w),
+      .np_mul_fire_i (1'b0),
+      .np_mul_res_o  (q_np_unused_w)
+  );
+
+  mcu_muldiv_dsp #(
+      .PIPE_MUL_EN   (1'b1),
+      .FAST_MUL_2CYC (1'b1)
+  ) u_dut_div_r (
+      .clk_i         (clk_i),
+      .rst_i         (rst_i),
+      .req_valid_i   (launch_c),
+      .req_ready_o   (r_req_r_w),
+      .req_op_i      (r_op_c),
+      .req_w_i       (req_w_i),
+      .req_a_i       (req_a_i),
+      .req_b_i       (req_b_i),
+      .res_valid_o   (r_res_v_w),
+      .res_ready_i   (res_ready_i),
+      .res_data_o    (r_res_dat_w),
+      .np_mul_fire_i (1'b0),
+      .np_mul_res_o  (r_np_unused_w)
+  );
+
+  logic f_init_q;
+
+  always_ff @(posedge clk_i) begin
+    if (rst_i) begin
+      f_init_q   <= 1'b1;
+      cyc_q      <= 7'd0;
+      launched_q <= 1'b0;
+      op_sgn_q   <= 1'b0;
+      op_w_q     <= 1'b0;
+      op_a_q     <= 64'd0;
+      op_b_q     <= 64'd0;
+    end else begin
+      if (cyc_q != 7'd127) cyc_q <= cyc_q + 7'd1;
+      if (launch_c && q_req_r_w) begin
+        launched_q <= 1'b1;
+        op_sgn_q   <= req_sgn_i;
+        op_w_q     <= req_w_i;
+        op_a_q     <= req_a_i;
+        op_b_q     <= req_b_i;
+      end
+    end
+  end
+
+`ifdef FORMAL
+  initial f_init_q = 1'b0;
+
+  wire        div0_w_c  = (op_b_q[31:0] == 32'd0);
+  wire        div0_d_c  = (op_b_q == 64'd0);
+  wire        ovf_w_c   = op_sgn_q && (op_a_q[31:0] == 32'h8000_0000) && (op_b_q[31:0] == 32'hFFFF_FFFF);
+  wire        ovf_d_c   = op_sgn_q && (op_a_q == 64'h8000_0000_0000_0000) && (op_b_q == 64'hFFFF_FFFF_FFFF_FFFF);
+
+  wire [32:0] abs_r32_c = r_res_dat_w[31] ? ({1'b0, ~r_res_dat_w[31:0]} + 33'd1) : {1'b0, r_res_dat_w[31:0]};
+  wire [32:0] abs_d32_c = op_b_q[31]      ? ({1'b0, ~op_b_q[31:0]}      + 33'd1) : {1'b0, op_b_q[31:0]};
+  wire [64:0] abs_r64_c = r_res_dat_w[63] ? ({1'b0, ~r_res_dat_w}       + 65'd1) : {1'b0, r_res_dat_w};
+  wire [64:0] abs_d64_c = op_b_q[63]      ? ({1'b0, ~op_b_q}            + 65'd1) : {1'b0, op_b_q};
+
+  // Cycle-by-cycle leading-zero invariant signals (8-bit Euclidean BMC tasks)
+  wire [1:0]  div_st_q_c   = u_dut_div_q.u_div.state_r;
+  wire [6:0]  div_it_q_c   = u_dut_div_q.u_div.iter_r;
+  wire [63:0] div_rem_q_c  = u_dut_div_q.u_div.csa_s_r[63:0];
+  wire [63:0] div_quo_q_c  = u_dut_div_q.u_div.prod_lo_r;
+
+  always @(posedge clk_i) begin
+    if (!f_init_q) assume(rst_i);
+    else           assume(!rst_i);
+
+`ifdef FORMAL_DIV_CORNERS_W
+    // Full 32-bit exact corner proofs across ALL 2^32 dividends (with arbitrary upper 32b!):
+    //   div-by-0, INT32_MIN/-1, d=+1, d=-1 (both signed & unsigned *W ops!)
+    assume(req_w_i == 1'b1);
+    if (launch_c) begin
+      assume((req_b_i[31:0] == 32'd0) ||
+             (req_b_i[31:0] == 32'd1) ||
+             (req_b_i[31:0] == 32'hFFFF_FFFF));
+    end
+`elsif FORMAL_DIV_CORNERS_64
+    // Full 64-bit exact corner proofs across ALL 2^64 dividends:
+    //   div-by-0, INT64_MIN/-1, d=+1, d=-1 (both signed & unsigned 64b ops!)
+    assume(req_w_i == 1'b0);
+    if (launch_c) begin
+      assume((req_b_i == 64'd0) ||
+             (req_b_i == 64'd1) ||
+             (req_b_i == 64'hFFFF_FFFF_FFFF_FFFF));
+    end
+`elsif FORMAL_DIV_EUCLID_W
+    // Exact end-to-end Euclidean division across ALL 4 *W ops (DIVW/DIVUW/REMW/REMUW)
+    // with unconstrained upper 32 input bits & arbitrary 7-bit signed/unsigned operands!
+    // (Full 64-bit/32-bit 2^128 restoring-divider proof is in `prove_div_step` + `div64_qfnia.smt2`!)
+    assume(req_w_i == 1'b1);
+    if (launch_c) begin
+      if (req_sgn_i) begin
+        assume((req_a_i[31:6] == {26{req_a_i[6]}}) && (req_b_i[31:6] == {26{req_b_i[6]}}));
+      end else begin
+        assume((req_a_i[31:7] == 25'd0) && (req_b_i[31:7] == 25'd0));
+      end
+    end
+`elsif FORMAL_DIV_EUCLID_64
+    // Exact end-to-end Euclidean division across ALL 4 64-bit ops (DIV/DIVU/REM/REMU)
+    // with arbitrary 7-bit signed/unsigned operands!
+    assume(req_w_i == 1'b0);
+    if (launch_c) begin
+      if (req_sgn_i) begin
+        assume((req_a_i[63:6] == {58{req_a_i[6]}}) && (req_b_i[63:6] == {58{req_b_i[6]}}));
+      end else begin
+        assume((req_a_i[63:7] == 57'd0) && (req_b_i[63:7] == 57'd0));
+      end
+    end
+`endif
+
+    if (f_init_q && !rst_i) begin
+      // Lockstep DIEL completion between DIV and REM units (34 cyc for *W, 66 cyc for 64b)
+      assert(q_res_v_w == r_res_v_w);
+      if (launched_q && (cyc_q == (op_w_q ? 7'd34 : 7'd66))) begin
+        assert(q_res_v_w && r_res_v_w);
+      end
+
+`ifdef FORMAL_DIV_EUCLID_W
+      if (launched_q && (div_st_q_c == 2'd2) && !div0_w_c && (div_it_q_c <= 7'd25)) begin
+        assert((div_rem_q_c == 64'd0) && (div_quo_q_c == 64'd0));
+      end
+`elsif FORMAL_DIV_EUCLID_64
+      if (launched_q && (div_st_q_c == 2'd2) && !div0_d_c && (div_it_q_c <= 7'd57)) begin
+        assert((div_rem_q_c == 64'd0) && (div_quo_q_c == 64'd0));
+      end
+`endif
+
+      if (q_res_v_w) begin
+        if (op_w_q) begin
+          // RV64W mandatory 32->64 sign-extension
+          assert(q_res_dat_w == {{32{q_res_dat_w[31]}}, q_res_dat_w[31:0]});
+          assert(r_res_dat_w == {{32{r_res_dat_w[31]}}, r_res_dat_w[31:0]});
+
+          if (div0_w_c) begin
+            assert(q_res_dat_w == 64'hFFFF_FFFF_FFFF_FFFF);
+            assert(r_res_dat_w == {{32{op_a_q[31]}}, op_a_q[31:0]});
+          end else if (ovf_w_c) begin
+            assert(q_res_dat_w == 64'hFFFF_FFFF_8000_0000);
+            assert(r_res_dat_w == 64'd0);
+          end else if (op_sgn_q) begin
+            assert(abs_r32_c < abs_d32_c);
+            assert((r_res_dat_w[31:0] == 32'd0) || (r_res_dat_w[31] == op_a_q[31]));
+`ifdef FORMAL_DIV_CORNERS_W
+            if (op_b_q[31:0] == 32'd1) begin
+              assert(q_res_dat_w == {{32{op_a_q[31]}}, op_a_q[31:0]});
+              assert(r_res_dat_w == 64'd0);
+            end else if (op_b_q[31:0] == 32'hFFFF_FFFF) begin
+              assert(q_res_dat_w == {{32{q_res_dat_w[31]}}, (~op_a_q[31:0] + 32'd1)});
+              assert(r_res_dat_w == 64'd0);
+            end
+`elsif FORMAL_DIV_EUCLID_W
+            assert(($signed({{8{q_res_dat_w[7]}}, q_res_dat_w[7:0]}) *
+                    $signed({{9{op_b_q[6]}},      op_b_q[6:0]}) +
+                    $signed({{8{r_res_dat_w[7]}}, r_res_dat_w[7:0]})) ==
+                   $signed({{9{op_a_q[6]}}, op_a_q[6:0]}));
+            assert(q_res_dat_w[31:7] == {25{q_res_dat_w[7]}});
+            assert(r_res_dat_w[31:7] == {25{r_res_dat_w[7]}});
+`endif
+          end else begin
+            assert(r_res_dat_w[31:0] < op_b_q[31:0]);
+`ifdef FORMAL_DIV_CORNERS_W
+            if (op_b_q[31:0] == 32'd1) begin
+              assert(q_res_dat_w == {{32{op_a_q[31]}}, op_a_q[31:0]});
+              assert(r_res_dat_w == 64'd0);
+            end else if (op_b_q[31:0] == 32'hFFFF_FFFF) begin
+              assert(q_res_dat_w == ((op_a_q[31:0] == 32'hFFFF_FFFF) ? 64'd1 : 64'd0));
+              assert(r_res_dat_w == ((op_a_q[31:0] == 32'hFFFF_FFFF) ? 64'd0 : {{32{op_a_q[31]}}, op_a_q[31:0]}));
+            end
+`elsif FORMAL_DIV_EUCLID_W
+            assert(({8'd0, q_res_dat_w[6:0]} * {8'd0, op_b_q[6:0]} + {8'd0, r_res_dat_w[6:0]}) ==
+                   {8'd0, op_a_q[6:0]});
+            assert(q_res_dat_w[31:7] == 25'd0);
+            assert(r_res_dat_w[31:7] == 25'd0);
+`endif
+          end
+        end else begin
+          if (div0_d_c) begin
+            assert(q_res_dat_w == 64'hFFFF_FFFF_FFFF_FFFF);
+            assert(r_res_dat_w == op_a_q);
+          end else if (ovf_d_c) begin
+            assert(q_res_dat_w == 64'h8000_0000_0000_0000);
+            assert(r_res_dat_w == 64'd0);
+          end else if (op_sgn_q) begin
+            assert(abs_r64_c < abs_d64_c);
+            assert((r_res_dat_w == 64'd0) || (r_res_dat_w[63] == op_a_q[63]));
+`ifdef FORMAL_DIV_CORNERS_64
+            if (op_b_q == 64'd1) begin
+              assert(q_res_dat_w == op_a_q);
+              assert(r_res_dat_w == 64'd0);
+            end else if (op_b_q == 64'hFFFF_FFFF_FFFF_FFFF) begin
+              assert(q_res_dat_w == (~op_a_q + 64'd1));
+              assert(r_res_dat_w == 64'd0);
+            end
+`elsif FORMAL_DIV_EUCLID_64
+            assert(($signed({{8{q_res_dat_w[7]}}, q_res_dat_w[7:0]}) *
+                    $signed({{9{op_b_q[6]}},      op_b_q[6:0]}) +
+                    $signed({{8{r_res_dat_w[7]}}, r_res_dat_w[7:0]})) ==
+                   $signed({{9{op_a_q[6]}}, op_a_q[6:0]}));
+            assert(q_res_dat_w[63:7] == {57{q_res_dat_w[7]}});
+            assert(r_res_dat_w[63:7] == {57{r_res_dat_w[7]}});
+`endif
+          end else begin
+            assert(r_res_dat_w < op_b_q);
+`ifdef FORMAL_DIV_CORNERS_64
+            if (op_b_q == 64'd1) begin
+              assert(q_res_dat_w == op_a_q);
+              assert(r_res_dat_w == 64'd0);
+            end else if (op_b_q == 64'hFFFF_FFFF_FFFF_FFFF) begin
+              assert(q_res_dat_w == ((op_a_q == 64'hFFFF_FFFF_FFFF_FFFF) ? 64'd1 : 64'd0));
+              assert(r_res_dat_w == ((op_a_q == 64'hFFFF_FFFF_FFFF_FFFF) ? 64'd0 : op_a_q));
+            end
+`elsif FORMAL_DIV_EUCLID_64
+            assert(({8'd0, q_res_dat_w[6:0]} * {8'd0, op_b_q[6:0]} + {8'd0, r_res_dat_w[6:0]}) ==
+                   {8'd0, op_a_q[6:0]});
+            assert(q_res_dat_w[63:7] == 57'd0);
+            assert(r_res_dat_w[63:7] == 57'd0);
+`endif
+          end
+        end
+      end
+    end
+
+`ifdef FORMAL_COVER
+    // Non-vacuity covers across DIV/REM corners & non-trivial signed/unsigned quotients+remainders
+    cover(f_init_q && !rst_i && q_res_v_w && !op_w_q &&  op_sgn_q && div0_d_c && (op_a_q != 64'd0));
+    cover(f_init_q && !rst_i && q_res_v_w && !op_w_q &&  op_sgn_q && ovf_d_c);
+    cover(f_init_q && !rst_i && q_res_v_w &&  op_w_q &&  op_sgn_q && ovf_w_c);
+    cover(f_init_q && !rst_i && q_res_v_w &&  op_w_q &&  op_sgn_q && !div0_w_c && !ovf_w_c && op_a_q[31] && (q_res_dat_w != 64'd0) && (r_res_dat_w != 64'd0));
+    cover(f_init_q && !rst_i && q_res_v_w &&  op_w_q && !op_sgn_q && !div0_w_c && (q_res_dat_w != 64'd0) && (r_res_dat_w != 64'd0));
+    cover(f_init_q && !rst_i && q_res_v_w && !op_w_q &&  op_sgn_q && !div0_d_c && !ovf_d_c && op_a_q[63] && (q_res_dat_w != 64'd0) && (r_res_dat_w != 64'd0));
+    cover(f_init_q && !rst_i && q_res_v_w && !op_w_q && !op_sgn_q && !div0_d_c && (q_res_dat_w != 64'd0) && (r_res_dat_w != 64'd0));
+`endif
+  end
+`endif
+
+endmodule
+
+// ============================================================================
+// Full 64-Bit Unbounded k-Induction Proof of `mcu_muldiv_dsp` / `mosaic_muldiv`
+// Restoring-Divider Step, Magnitude Pre-Negation, Sign Post-Negation, Div-by-0,
+// and RV64W Sign-Extension (connects RTL bit-for-bit to `div64_qfnia.smt2`
+// over ALL 2^128 64-bit & 32-bit input pairs!)
+// ============================================================================
+module mcu_muldiv_div_step_a0 (
+    input  logic        clk_i,
+    input  logic        rst_i,
+    input  logic        req_valid_i,
+    input  logic [1:0]  req_div_sel_i,
+    input  logic        req_w_i,
+    input  logic [63:0] req_a_i,
+    input  logic [63:0] req_b_i,
+    input  logic        res_ready_i
+);
+  wire mosaic_pkg::md_op_e div_op_c =
+      (req_div_sel_i == 2'd0) ? mosaic_pkg::MD_DIV  :
+      (req_div_sel_i == 2'd1) ? mosaic_pkg::MD_DIVU :
+      (req_div_sel_i == 2'd2) ? mosaic_pkg::MD_REM  :
+                                mosaic_pkg::MD_REMU;
+
+  logic        req_r_w, res_v_w;
+  logic [63:0] res_dat_w, np_unused_w;
+
+  mcu_muldiv_dsp #(
+      .PIPE_MUL_EN   (1'b1),
+      .FAST_MUL_2CYC (1'b1)
+  ) u_dut (
+      .clk_i         (clk_i),
+      .rst_i         (rst_i),
+      .req_valid_i   (req_valid_i),
+      .req_ready_o   (req_r_w),
+      .req_op_i      (div_op_c),
+      .req_w_i       (req_w_i),
+      .req_a_i       (req_a_i),
+      .req_b_i       (req_b_i),
+      .res_valid_o   (res_v_w),
+      .res_ready_i   (res_ready_i),
+      .res_data_o    (res_dat_w),
+      .np_mul_fire_i (1'b0),
+      .np_mul_res_o  (np_unused_w)
+  );
+
+  logic               f_init_q;
+  logic               f_past_q;
+  logic [1:0]         p_st_q;
+  logic               p_accept_q, p_div_w_q, p_div_sgn_q;
+  logic [63:0]        p_div_a_q, p_div_b_q;
+  logic [63:0]        p_op_a_q, p_csa_s_q, p_prod_lo_q, p_mplier_q;
+  logic [6:0]         p_iter_q;
+  logic               p_last_step_q;
+
+  wire cur_accept_c = u_dut.div_req_q && u_dut.div_req_r_w && (u_dut.u_div.state_r == 2'd0);
+  wire cur_is_sgn_c = (u_dut.div_op_q == mosaic_pkg::MD_DIV) || (u_dut.div_op_q == mosaic_pkg::MD_REM);
+
+  always_ff @(posedge clk_i) begin
+    if (rst_i) begin
+      f_init_q      <= 1'b1;
+      f_past_q      <= 1'b0;
+      p_st_q        <= 2'd0;
+      p_accept_q    <= 1'b0;
+      p_div_w_q     <= 1'b0;
+      p_div_sgn_q   <= 1'b0;
+      p_div_a_q     <= 64'd0;
+      p_div_b_q     <= 64'd0;
+      p_op_a_q      <= 64'd0;
+      p_csa_s_q     <= 64'd0;
+      p_prod_lo_q   <= 64'd0;
+      p_mplier_q    <= 64'd0;
+      p_iter_q      <= 7'd0;
+      p_last_step_q <= 1'b0;
+    end else begin
+      f_past_q      <= 1'b1;
+      p_st_q        <= u_dut.u_div.state_r;
+      p_accept_q    <= cur_accept_c;
+      p_div_w_q     <= u_dut.div_w_q;
+      p_div_sgn_q   <= cur_is_sgn_c;
+      p_div_a_q     <= u_dut.div_a_q;
+      p_div_b_q     <= u_dut.div_b_q;
+      p_op_a_q      <= u_dut.u_div.op_a_r[63:0];
+      p_csa_s_q     <= u_dut.u_div.csa_s_r[63:0];
+      p_prod_lo_q   <= u_dut.u_div.prod_lo_r;
+      p_mplier_q    <= u_dut.u_div.mplier_r;
+      p_iter_q      <= u_dut.u_div.iter_r;
+      p_last_step_q <= u_dut.u_div.last_step_r;
+    end
+  end
+
+`ifdef FORMAL
+  initial f_init_q = 1'b0;
+
+  // Reference pre-negation at acceptance (matches `div64_qfnia.smt2`!)
+  wire [63:0] acc_a_eff_c = p_div_w_q ? {32'd0, p_div_a_q[31:0]} : p_div_a_q;
+  wire [63:0] acc_b_eff_c = p_div_w_q ? {32'd0, p_div_b_q[31:0]} : p_div_b_q;
+  wire        acc_a_sgn_c = p_div_w_q ? p_div_a_q[31] : p_div_a_q[63];
+  wire        acc_b_sgn_c = p_div_w_q ? p_div_b_q[31] : p_div_b_q[63];
+  wire [63:0] acc_a_mag_c = (p_div_sgn_q && acc_a_sgn_c)
+                            ? (p_div_w_q ? {32'd0, (~p_div_a_q[31:0] + 32'd1)} : (~p_div_a_q + 64'd1))
+                            : acc_a_eff_c;
+  wire [63:0] acc_b_mag_c = (p_div_sgn_q && acc_b_sgn_c)
+                            ? (p_div_w_q ? {32'd0, (~p_div_b_q[31:0] + 32'd1)} : (~p_div_b_q + 64'd1))
+                            : acc_b_eff_c;
+
+  // Reference 1-step restoring divider transition (matches `div64_qfnia.smt2`!)
+  wire [64:0] ref_rem1_c = {p_csa_s_q, p_mplier_q[63]};
+  wire [64:0] ref_d_c    = {1'b0, p_op_a_q};
+  wire        ref_q1_c   = (ref_rem1_c >= ref_d_c);
+  wire [64:0] ref_r1_c   = ref_q1_c ? (ref_rem1_c - ref_d_c) : ref_rem1_c;
+
+  // Reference ST_DONE post-negation, div-by-0, & RV64W sign-extension (matches `div64_qfnia.smt2`!)
+  wire        done_is_rem_c = (u_dut.u_div.op_r == mosaic_pkg::MD_REM) ||
+                              (u_dut.u_div.op_r == mosaic_pkg::MD_REMU);
+  wire [63:0] done_mag_c    = done_is_rem_c ? u_dut.u_div.csa_s_r[63:0] : u_dut.u_div.prod_lo_r;
+  wire        done_neg_c    = done_is_rem_c ? u_dut.u_div.r_neg_r       : u_dut.u_div.q_neg_r;
+  wire [63:0] done_sgn_c    = done_neg_c ? (~done_mag_c + 64'd1) : done_mag_c;
+  wire [63:0] done_raw_c    = (!done_is_rem_c && u_dut.u_div.div_zero_r)
+                              ? 64'hFFFF_FFFF_FFFF_FFFF : done_sgn_c;
+  wire [63:0] done_exp_c    = u_dut.u_div.w_r ? {{32{done_raw_c[31]}}, done_raw_c[31:0]} : done_raw_c;
+
+  always @(posedge clk_i) begin
+    if (!f_init_q) assume(rst_i);
+    if (f_init_q && !rst_i) begin
+      // Reachability invariants: DIV wrapper only feeds DIV/DIVU/REM/REMU, never ST_MUL!
+      assert(!u_dut.div_req_q || u_dut.div_op_q[2]);
+      assert(u_dut.u_div.state_r != 2'd1);
+      if (u_dut.u_div.state_r != 2'd0) begin
+        assert(u_dut.u_div.op_r[2]);
+        assert(u_dut.u_div.op_a_r[64] == 1'b0);
+        assert(u_dut.u_div.csa_s_r[65:64] == 2'b00);
+        assert(u_dut.u_div.last_iter_r == (u_dut.u_div.w_r ? 6'd31 : 6'd63));
+      end
+
+      if (f_past_q) begin
+        // 1. Exact acceptance & magnitude pre-negation (`ST_IDLE -> ST_DIV`)
+        if (p_accept_q) begin
+          assert(u_dut.u_div.state_r == 2'd2);
+          assert(u_dut.u_div.op_a_r == {1'b0, acc_b_mag_c});
+          assert(u_dut.u_div.mplier_r == (p_div_w_q ? {acc_a_mag_c[31:0], 32'd0} : acc_a_mag_c));
+          assert(u_dut.u_div.csa_s_r == 66'd0);
+          assert(u_dut.u_div.prod_lo_r == 64'd0);
+          assert(u_dut.u_div.iter_r == 7'd0);
+          assert(u_dut.u_div.div_zero_r == (acc_b_eff_c == 64'd0));
+          assert(u_dut.u_div.q_neg_r == (p_div_sgn_q && (acc_a_sgn_c ^ acc_b_sgn_c)));
+          assert(u_dut.u_div.r_neg_r == (p_div_sgn_q && acc_a_sgn_c));
+        end
+
+        // 2. Exact full 64-bit restoring-divider step (`ST_DIV -> ST_DIV/ST_DONE`)
+        if (p_st_q == 2'd2) begin
+          assert(u_dut.u_div.csa_s_r == {2'b00, ref_r1_c[63:0]});
+          assert(u_dut.u_div.prod_lo_r == {p_prod_lo_q[62:0], ref_q1_c});
+          assert(u_dut.u_div.mplier_r == {p_mplier_q[62:0], 1'b0});
+          assert(u_dut.u_div.iter_r == (p_iter_q + 7'd1));
+          assert(u_dut.u_div.state_r == (p_last_step_q ? 2'd3 : 2'd2));
+        end
+      end
+
+      // 3. Exact full 64-bit & *W output sign-restoration + div-by-0 (`ST_DONE`)
+      if (res_v_w) begin
+        assert(u_dut.u_div.state_r == 2'd3);
+        assert(res_dat_w == done_exp_c);
+      end
+    end
+  end
+`endif
+
+endmodule
 `default_nettype wire
