@@ -1,0 +1,52 @@
+[tasks]
+prove
+cover
+mutant_sign_bug
+mutant_recomb_bug
+
+[options]
+prove: mode prove
+prove: depth 6
+cover: mode cover
+cover: depth 8
+mutant_sign_bug: mode bmc
+mutant_sign_bug: depth 5
+mutant_sign_bug: expect fail
+mutant_recomb_bug: mode bmc
+mutant_recomb_bug: depth 5
+mutant_recomb_bug: expect fail
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+slang_so = os.environ.get("YOSYS_SLANG_SO", str(Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"))
+output("plugin -i " + slang_so)
+--pycode-end--
+
+# Step 1 (Exact QF_NIA algebraic & bit-width overflow proof over all 2^130 inputs)
+prove: !python3 -c "import subprocess, sys; r=subprocess.run(['/opt/homebrew/bin/z3', 'karatsuba64_qfnia.smt2'], capture_output=True, text=True, check=True); lines=[x.strip() for x in r.stdout.splitlines() if x.strip()]; print('QF_NIA Z3 checks:', len(lines), lines); sys.exit(0 if (len(lines)==10 and all(x=='unsat' for x in lines)) else 1)"
+
+# Real RTL mutants (injected ONLY into SBY staged copies, ZERO production RTL pollution!)
+mutant_sign_bug: !python3 -c "from pathlib import Path; p=Path('mcu_muldiv_dsp.sv'); s=p.read_text(); old='p2_01_q <= '+chr(36)+'signed({1\'b0, ah0_c}) * bh1_c;'; assert old in s; p.write_text(s.replace(old, 'p2_01_q <= ah0_c * bh1_c;', 1))"
+mutant_recomb_bug: !python3 -c "from pathlib import Path; p=Path('mcu_muldiv_dsp.sv'); s=p.read_text(); old='{{28{mid_s_c[67]}}, mid_s_c}'; assert old in s; p.write_text(s.replace(old, '{28\'d0, mid_s_c}', 1))"
+
+prove: read_slang --single-unit -I. --top mcu_muldiv_karatsuba_a0 -DFORMAL mosaic_pkg.sv mosaic_muldiv.sv mcu_muldiv_dsp.sv mcu_muldiv_karatsuba_a0.sv
+cover: read_slang --single-unit -I. --top mcu_muldiv_karatsuba_a0 -DFORMAL -DFORMAL_COVER mosaic_pkg.sv mosaic_muldiv.sv mcu_muldiv_dsp.sv mcu_muldiv_karatsuba_a0.sv
+mutant_sign_bug: read_slang --single-unit -I. --top mcu_muldiv_karatsuba_a0 -DFORMAL mosaic_pkg.sv mosaic_muldiv.sv mcu_muldiv_dsp.sv mcu_muldiv_karatsuba_a0.sv
+mutant_recomb_bug: read_slang --single-unit -I. --top mcu_muldiv_karatsuba_a0 -DFORMAL mosaic_pkg.sv mosaic_muldiv.sv mcu_muldiv_dsp.sv mcu_muldiv_karatsuba_a0.sv
+
+prep -flatten -top mcu_muldiv_karatsuba_a0
+opt -full
+opt_share
+
+[files]
+config/mosaic_id_pkg.svh
+../../../../rtl/core/mosaic_pkg.sv
+../../../../rtl/core/mosaic_muldiv.sv
+rtl/mcu_core/mcu_muldiv_dsp.sv
+verify/formal_w15_a0/karatsuba64_qfnia.smt2
+verify/formal_w15_a0/mcu_muldiv_karatsuba_a0.sv

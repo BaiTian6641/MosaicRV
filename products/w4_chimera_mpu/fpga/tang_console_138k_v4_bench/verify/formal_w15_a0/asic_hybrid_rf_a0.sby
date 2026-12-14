@@ -1,0 +1,70 @@
+[tasks]
+bmc_ctrl_victim
+bmc_x_immunity
+cover
+mutant_no_flush_scrub
+mutant_no_victim
+mutant_stale_victim_w0
+
+[options]
+bmc_ctrl_victim: aigsmt z3
+bmc_ctrl_victim: mode bmc
+bmc_ctrl_victim: depth 9
+bmc_x_immunity: aigsmt z3
+bmc_x_immunity: mode bmc
+bmc_x_immunity: depth 6
+cover: mode cover
+cover: depth 8
+mutant_no_flush_scrub: aigsmt z3
+mutant_no_flush_scrub: mode bmc
+mutant_no_flush_scrub: depth 6
+mutant_no_flush_scrub: expect fail
+mutant_no_victim: aigsmt z3
+mutant_no_victim: mode bmc
+mutant_no_victim: depth 9
+mutant_no_victim: expect fail
+mutant_stale_victim_w0: aigsmt z3
+mutant_stale_victim_w0: mode bmc
+mutant_stale_victim_w0: depth 9
+mutant_stale_victim_w0: expect fail
+
+[engines]
+bmc_ctrl_victim: abc bmc3
+bmc_x_immunity: abc bmc3
+mutant_no_flush_scrub: abc bmc3
+mutant_no_victim: abc bmc3
+mutant_stale_victim_w0: abc bmc3
+cover: smtbmc --nopresat z3
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+slang_so = os.environ.get("YOSYS_SLANG_SO", str(Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"))
+output("plugin -i " + slang_so)
+--pycode-end--
+
+# Real RTL mutants (injected ONLY into SBY staged copies, ZERO production RTL pollution!)
+mutant_no_flush_scrub: !python3 -c "from pathlib import Path; p=Path('mcu_id_rf_stage.sv'); s=p.read_text(); old='guest_init_q      <= {416\'d0, host_preload_b2_q, 23\'d0, host_preload_b1_q, 1\'b0};'; assert old in s; p.write_text(s.replace(old, '// MUTANT: no flush scrub', 1))"
+mutant_no_victim: !python3 -c "from pathlib import Path; p=Path('mcu_id_rf_stage.sv'); s=p.read_text(); old='if (cold_evict_vic_c) cold_victim_v_q <= 1\'b1;'; assert old in s; p.write_text(s.replace(old, 'if (1\'b0) cold_victim_v_q <= 1\'b1;', 1))"
+mutant_stale_victim_w0: !python3 -c "from pathlib import Path; p=Path('mcu_id_rf_stage.sv'); s=p.read_text(); old='if (cold_victim_v_q && (cold_victim_addr_q == rf_wb_addr9_c) && !cold_evict_vic_c) begin'; assert old in s; p.write_text(s.replace(old, 'if (1\'b0) begin', 1))"
+
+bmc_ctrl_victim: read_slang --single-unit -I. --top asic_hybrid_rf_a0 -DFORMAL -DCTRL_ONLY -DSYNTHESIS mosaic_pkg.sv mcu_core_pkg.sv mosaic_decoder.sv formal_ics55_sram_512x64.sv mcu_id_rf_stage.sv asic_hybrid_rf_a0.sv
+bmc_x_immunity: read_slang --single-unit -I. --top asic_hybrid_rf_a0 -DFORMAL -DSYNTHESIS mosaic_pkg.sv mcu_core_pkg.sv mosaic_decoder.sv formal_ics55_sram_512x64.sv mcu_id_rf_stage.sv asic_hybrid_rf_a0.sv
+cover: read_slang --single-unit -I. --top asic_hybrid_rf_a0 -DFORMAL -DFORMAL_COVER -DSYNTHESIS mosaic_pkg.sv mcu_core_pkg.sv mosaic_decoder.sv formal_ics55_sram_512x64.sv mcu_id_rf_stage.sv asic_hybrid_rf_a0.sv
+mutant_no_flush_scrub: read_slang --single-unit -I. --top asic_hybrid_rf_a0 -DFORMAL -DSYNTHESIS mosaic_pkg.sv mcu_core_pkg.sv mosaic_decoder.sv formal_ics55_sram_512x64.sv mcu_id_rf_stage.sv asic_hybrid_rf_a0.sv
+mutant_no_victim: read_slang --single-unit -I. --top asic_hybrid_rf_a0 -DFORMAL -DCTRL_ONLY -DSYNTHESIS mosaic_pkg.sv mcu_core_pkg.sv mosaic_decoder.sv formal_ics55_sram_512x64.sv mcu_id_rf_stage.sv asic_hybrid_rf_a0.sv
+mutant_stale_victim_w0: read_slang --single-unit -I. --top asic_hybrid_rf_a0 -DFORMAL -DCTRL_ONLY -DSYNTHESIS mosaic_pkg.sv mcu_core_pkg.sv mosaic_decoder.sv formal_ics55_sram_512x64.sv mcu_id_rf_stage.sv asic_hybrid_rf_a0.sv
+
+# IMPORTANT: Do NOT run `setundef -init -zero` and do NOT `memory_map` — leave 512x64 SRAM
+# and resetless FF arrays completely unconstrained at power-on to prove X/poison immunity!
+prep -flatten -top asic_hybrid_rf_a0
+opt -full
+
+[files]
+../../../../rtl/core/mosaic_pkg.sv
+rtl/mcu_core/mcu_core_pkg.sv
+../../../../rtl/core/mosaic_decoder.sv
+verify/formal_w15_a0/formal_ics55_sram_512x64.sv
+pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_id_rf_stage.sv
+verify/formal_w15_a0/asic_hybrid_rf_a0.sv

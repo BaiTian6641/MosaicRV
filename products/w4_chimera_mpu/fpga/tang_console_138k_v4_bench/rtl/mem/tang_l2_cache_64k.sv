@@ -37,7 +37,9 @@
 
 `default_nettype none
 
-module tang_l2_cache_64k (
+module tang_l2_cache_64k #(
+    parameter int unsigned L2_IDX_W = 11
+) (
     input  logic         clk_i,
     input  logic         rst_i,
 
@@ -104,22 +106,27 @@ module tang_l2_cache_64k (
     input  logic [255:0] mem_rsp_rdata_i
 );
 
+  localparam int unsigned           L2_LINES      = (1 << L2_IDX_W);
+  localparam int unsigned           L2_TAG_W      = 25 - L2_IDX_W;
+  localparam int unsigned           L2_TAG_RAM_W  = L2_TAG_W + 2;
+  localparam logic [L2_IDX_W-1:0]   L2_SWEEP_LAST = {L2_IDX_W{1'b1}};
+
   // =========================================================================
   // 1. 256-Bit-Wide Unreset Synchronous 1RW BSRAM Arrays (`34` BSRAMs total!)
   //    * Tag  RAM : 2048 x 16b (`{valid, dirty, tag[13:0]}` = 2 BSRAMs)
   //    * Data RAM : 2048 x 256b = 32 x (2048 x 8b) byte-enable BSRAMs = 32 BSRAMs!
   // =========================================================================
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [15:0] tag_mem [0:2047];
-  logic [15:0]  tag_rd_q;
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [L2_TAG_RAM_W-1:0] tag_mem [0:L2_LINES-1];
+  logic [L2_TAG_RAM_W-1:0] tag_rd_q;
 
-  logic         tag_we_c;
-  logic [10:0]  tag_addr_c;
-  logic [15:0]  tag_wdat_c;
+  logic                    tag_we_c;
+  logic [L2_IDX_W-1:0]     tag_addr_c;
+  logic [L2_TAG_RAM_W-1:0] tag_wdat_c;
 
-  logic [31:0]  dat_we_c;
-  logic [10:0]  dat_addr_c;
-  logic [255:0] dat_wdat_c;
-  logic [255:0] dat_rd_q;
+  logic [31:0]             dat_we_c;
+  logic [L2_IDX_W-1:0]     dat_addr_c;
+  logic [255:0]            dat_wdat_c;
+  logic [255:0]            dat_rd_q;
 
   always_ff @(posedge clk_i) begin : ff_bsram_tag
     if (tag_we_c) tag_mem[tag_addr_c] <= tag_wdat_c;
@@ -129,7 +136,7 @@ module tang_l2_cache_64k (
   genvar b;
   generate
     for (b = 0; b < 32; b = b + 1) begin : g_dat_b
-      (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [7:0] mem_q [0:2047];
+      (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [7:0] mem_q [0:L2_LINES-1];
       always_ff @(posedge clk_i) begin : ff_byte_bank
         if (dat_we_c[b]) mem_q[dat_addr_c] <= dat_wdat_c[b*8 +: 8];
         dat_rd_q[b*8 +: 8] <= mem_q[dat_addr_c];
@@ -198,8 +205,8 @@ module tang_l2_cache_64k (
   logic         req_dma_q;
 
   // Evict / Fill / Flush state
-  logic         in_flush_q;
-  logic [10:0]  sweep_idx_q;
+  logic                 in_flush_q;
+  logic [L2_IDX_W-1:0]  sweep_idx_q;
   logic [3:0]   hit_lat_q;
   logic         rsp_has_fill_q; // 1 = deliver rsp_line256_c on l2_fill256_data_o
   logic         rsp_from_pf_q;  // 0 = ST_RSP_R reads dat_rd_q directly; 1 = reads staged pf_data_q
@@ -230,14 +237,14 @@ module tang_l2_cache_64k (
   logic [63:0]  pmu_ddr_rd_bursts_q;
   logic [63:0]  pmu_ddr_wr_bursts_q;
 
-  wire [13:0] req_tag_w    = req_wadr_q[29:16];
-  wire [10:0] req_idx_w    = req_wadr_q[15:5];
-  wire [1:0]  req_word_w   = req_wadr_q[4:3];
-  wire [24:0] req_addr32_w = {req_tag_w, req_idx_w};
+  wire [L2_TAG_W-1:0] req_tag_w    = req_wadr_q[29 : 5+L2_IDX_W];
+  wire [L2_IDX_W-1:0] req_idx_w    = req_wadr_q[4+L2_IDX_W : 5];
+  wire [1:0]          req_word_w   = req_wadr_q[4:3];
+  wire [24:0]         req_addr32_w = {req_tag_w, req_idx_w};
 
-  wire        tag_valid_w    = tag_rd_q[15];
-  wire        tag_dirty_w    = tag_rd_q[14];
-  wire [13:0] tag_bits_w     = tag_rd_q[13:0];
+  wire                tag_valid_w    = tag_rd_q[L2_TAG_W+1];
+  wire                tag_dirty_w    = tag_rd_q[L2_TAG_W];
+  wire [L2_TAG_W-1:0] tag_bits_w     = tag_rd_q[L2_TAG_W-1:0];
   wire        tag_hit_w      = tag_valid_w && (tag_bits_w == req_tag_w);
   wire        victim_dirty_w = tag_valid_w && tag_dirty_w;
   wire [24:0] victim_addr32_w = {tag_bits_w, req_idx_w};
@@ -443,7 +450,7 @@ module tang_l2_cache_64k (
   always_comb begin : comb_bsram_ctrl
     tag_we_c   = 1'b0;
     tag_addr_c = req_idx_w;
-    tag_wdat_c = 16'd0;
+    tag_wdat_c = '0;
 
     dat_we_c   = 32'd0;
     dat_addr_c = req_idx_w;
@@ -454,19 +461,19 @@ module tang_l2_cache_64k (
       ST_INIT: begin
         tag_we_c   = 1'b1;
         tag_addr_c = sweep_idx_q;
-        tag_wdat_c = 16'd0;
+        tag_wdat_c = '0;
       end
 
       ST_IDLE: begin
         if (flush_req_c) begin
-          tag_addr_c = 11'd0;
-          dat_addr_c = 11'd0;
+          tag_addr_c = '0;
+          dat_addr_c = '0;
         end else if (s_axi_arvalid_i && l2_en_i) begin
-          tag_addr_c = s_axi_araddr_i[15:5];
-          dat_addr_c = s_axi_araddr_i[15:5];
+          tag_addr_c = s_axi_araddr_i[4+L2_IDX_W : 5];
+          dat_addr_c = s_axi_araddr_i[4+L2_IDX_W : 5];
         end else if (wr_pair_ready_c && l2_en_i) begin
-          tag_addr_c = wr_eff_adr_c[15:5];
-          dat_addr_c = wr_eff_adr_c[15:5];
+          tag_addr_c = wr_eff_adr_c[4+L2_IDX_W : 5];
+          dat_addr_c = wr_eff_adr_c[4+L2_IDX_W : 5];
         end
       end
 
@@ -509,7 +516,7 @@ module tang_l2_cache_64k (
         tag_addr_c = sweep_idx_q;
         dat_addr_c = sweep_idx_q;
         tag_we_c   = 1'b1;
-        tag_wdat_c = 16'd0;
+        tag_wdat_c = '0;
       end
 
       default: ;
@@ -531,7 +538,7 @@ module tang_l2_cache_64k (
       req_dma_q           <= 1'b0;
       in_flush_q          <= 1'b0;
       flush_pend_q        <= 1'b0;
-      sweep_idx_q         <= 11'd0;
+      sweep_idx_q         <= '0;
       hit_lat_q           <= 4'd0;
       rsp_has_fill_q      <= 1'b0;
       rsp_from_pf_q       <= 1'b0;
@@ -609,11 +616,11 @@ module tang_l2_cache_64k (
 
       unique case (st_q)
         ST_INIT: begin
-          if (sweep_idx_q == 11'h7FF) begin
-            sweep_idx_q <= 11'd0;
+          if (sweep_idx_q == L2_SWEEP_LAST) begin
+            sweep_idx_q <= '0;
             st_q        <= ST_IDLE;
           end else begin
-            sweep_idx_q <= sweep_idx_q + 11'd1;
+            sweep_idx_q <= sweep_idx_q + L2_IDX_W'(1);
           end
         end
 
@@ -621,7 +628,7 @@ module tang_l2_cache_64k (
           in_flush_q <= 1'b0;
           if (flush_req_c) begin
             in_flush_q  <= 1'b1;
-            sweep_idx_q <= 11'd0;
+            sweep_idx_q <= '0;
             if (wbb_valid_q || (mem_inflight_q != MEM_NONE)) begin
               wbb_drain_mode_q <= DRAIN_FOR_FLUSH_RD;
               st_q             <= ST_WBB_DRAIN;
@@ -785,7 +792,7 @@ module tang_l2_cache_64k (
               st_q <= ST_FLUSH_RD;
             end else if (wbb_drain_mode_q == DRAIN_FOR_FLUSH_DONE) begin
               in_flush_q  <= 1'b0;
-              sweep_idx_q <= 11'd0;
+              sweep_idx_q <= '0;
               st_q        <= ST_IDLE;
             end else if (wbb_drain_mode_q == DRAIN_FOR_EVICT) begin
               // Install dirty victim into WBB (via wbb_push_drain_c), launch read FIRST!
@@ -867,20 +874,20 @@ module tang_l2_cache_64k (
           if (tag_valid_w && tag_dirty_w) begin
             if (!l2_clear_ctrs_i) pmu_wb_q <= pmu_wb_q + 64'd1;
             wbb_valid_q <= 1'b1;
-            if (sweep_idx_q == 11'h7FF) begin
+            if (sweep_idx_q == L2_SWEEP_LAST) begin
               wbb_drain_mode_q <= DRAIN_FOR_FLUSH_DONE;
             end else begin
-              sweep_idx_q      <= sweep_idx_q + 11'd1;
+              sweep_idx_q      <= sweep_idx_q + L2_IDX_W'(1);
               wbb_drain_mode_q <= DRAIN_FOR_FLUSH_RD;
             end
             st_q <= ST_WBB_DRAIN;
           end else begin
-            if (sweep_idx_q == 11'h7FF) begin
+            if (sweep_idx_q == L2_SWEEP_LAST) begin
               in_flush_q  <= 1'b0;
-              sweep_idx_q <= 11'd0;
+              sweep_idx_q <= '0;
               st_q        <= ST_IDLE;
             end else begin
-              sweep_idx_q <= sweep_idx_q + 11'd1;
+              sweep_idx_q <= sweep_idx_q + L2_IDX_W'(1);
               st_q        <= ST_FLUSH_RD;
             end
           end

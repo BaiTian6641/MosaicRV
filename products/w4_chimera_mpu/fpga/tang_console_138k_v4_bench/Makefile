@@ -143,17 +143,18 @@ PAYLOAD_HDRS := fw/wasm_3d/wasm_payloads.h \
 FW_HDRS      := fw/rtos/soc_regs.h fw/rtos/rtos.h fw/rtos/FreeRTOSConfig.h \
                 fw/rtos/freertos_risc_v_chip_specific_extensions.h fw/rtos/linker.ld
 
-.PHONY: help wasm fw lint sim sim-ddr3-cdc sim-v51-redteam synth oss-bitstream flash-sram flash-spi flash-img r01 verify clean
+.PHONY: help wasm fw lint sim sim-ddr3-cdc sim-v51-redteam formal-w15-a0 synth oss-bitstream flash-sram flash-spi flash-img r01 verify clean
 
 help:
 	@echo "Tang Console 138K v4 Benchmark & Stress Suite:"
-	@echo "  make wasm          Build Wasm/v128, CoreMark/Dhrystone, Thumb-2, & GBA Wasm headers"
-	@echo "  make fw            Compile RV64IMAC + FreeRTOS-Kernel + wasm3 + 4-way benchmark firmware"
-	@echo "  make lint          Verilator -Wall zero-warning lint across all modular RTL"
-	@echo "  make sim           Run cycle-accurate Verilator full-SoC co-simulation"
-	@echo "  make sim-ddr3-cdc  Run real-EMIF dual-clock CDC Verilator verification"
-	@echo "  make sim-v51-redteam Run W1.5-v5.1 5-test directed red-team verification (base + noopt3 + ASIC)"
-	@echo "  make synth         Run Yosys (read_slang + synth_gowin -family gw5a) synthesis check"
+	@echo "  make wasm            Build Wasm/v128, CoreMark/Dhrystone, Thumb-2, & GBA Wasm headers"
+	@echo "  make fw              Compile RV64IMAC + FreeRTOS-Kernel + wasm3 + 4-way benchmark firmware"
+	@echo "  make lint            Verilator -Wall zero-warning lint across all modular RTL"
+	@echo "  make sim             Run cycle-accurate Verilator full-SoC co-simulation"
+	@echo "  make sim-ddr3-cdc    Run real-EMIF dual-clock CDC Verilator verification"
+	@echo "  make sim-v51-redteam Run W1.5-v5.2 directed red-team verification (base + wrap4 + noopt3 + ASIC)"
+	@echo "  make formal-w15-a0   Run 5-suite SymbiYosys (sby + z3 + abc) A0 formal proofs + cover + mutant kills"
+	@echo "  make synth           Run Yosys (read_slang + synth_gowin -family gw5a) synthesis check"
 	@echo "  make flash-img     Pack signed SPI Flash Wasm container payload"
 	@echo "  make r01           Run canonical Project Chimera R01 governance check"
 	@echo "  make verify        Run full verification suite (wasm + fw + lint + sim + sim-ddr3-cdc + synth + flash-img + r01)"
@@ -384,7 +385,8 @@ $(V51_RT_DIR)/fw_v51_redteam.bin: verify/fw_v51_redteam.S verify/fw_v51_redteam.
 
 sim-v51-redteam-build: $(V51_RT_DIR)/fw_v51_redteam.bin
 	@mkdir -p $(V51_RT_DIR)/l2 $(V51_RT_DIR)/asic_rf_poison $(V51_RT_DIR)/asic_rf_x0 $(V51_RT_DIR)/asic_rf_x1 \
-	          $(V51_RT_DIR)/core_base $(V51_RT_DIR)/core_noopt3 $(V51_RT_DIR)/core_asic
+	          $(V51_RT_DIR)/base_rf_wrap $(V51_RT_DIR)/core_base $(V51_RT_DIR)/core_wrap \
+	          $(V51_RT_DIR)/core_noopt3 $(V51_RT_DIR)/core_asic
 	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
 	  -Wall -Wno-DECLFILENAME $(INC_FLAGS) \
 	  --Mdir $(V51_RT_DIR)/l2 -o sim_v51_l2 \
@@ -412,8 +414,19 @@ sim-v51-redteam-build: $(V51_RT_DIR)/fw_v51_redteam.bin
 	  rtl/mcu_core/mcu_core_pkg.sv $(ASIC_OVR_DIR)/mcu_id_rf_stage.sv \
 	  verify/tb_v51_asic_rf_wrap.sv verify/tb_v51_asic_rf_redteam.cpp
 	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	  -Wall -Wno-DECLFILENAME -Wno-UNUSEDPARAM -GEPOCH_WRAP_MAX=4 $(INC_FLAGS) \
+	  --Mdir $(V51_RT_DIR)/base_rf_wrap -o sim_v52_base_rf_wrap \
+	  --top-module tb_v52_base_rf_wrap -CFLAGS "-O2 -std=c++17" \
+	  $(CANON_RTL) rtl/mcu_core/mcu_core_pkg.sv rtl/mcu_core/mcu_id_rf_stage.sv \
+	  verify/tb_v52_base_rf_wrap.sv verify/tb_v52_base_rf_wrap.cpp
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
 	  -Wall -Wno-DECLFILENAME -GRESET_PC=64\'h40000000 $(INC_FLAGS) \
 	  --Mdir $(V51_RT_DIR)/core_base -o sim_v51_core_base \
+	  --top-module mcu_core_top -CFLAGS "-O2 -std=c++17" \
+	  $(CORE_ONLY_RTL) verify/tb_v51_core_redteam.cpp
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	  -Wall -Wno-DECLFILENAME -GRESET_PC=64\'h40000000 -GEPOCH_WRAP_MAX=4 $(INC_FLAGS) \
+	  --Mdir $(V51_RT_DIR)/core_wrap -o sim_v52_core_wrap \
 	  --top-module mcu_core_top -CFLAGS "-O2 -std=c++17" \
 	  $(CORE_ONLY_RTL) verify/tb_v51_core_redteam.cpp
 	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
@@ -428,27 +441,51 @@ sim-v51-redteam-build: $(V51_RT_DIR)/fw_v51_redteam.bin
 	  $(ASIC_CORE_RTL) verify/tb_v51_core_redteam.cpp
 
 sim-v51-redteam: sim-v51-redteam-build
-	@echo "=== [1/7] Test 3 (P0-3): tang_l2_cache_64k flush under LCD DMA & mid-prefetch disable ==="
+	@echo "=== [1/9] Test 3 (P0-3): tang_l2_cache_64k flush under LCD DMA & mid-prefetch disable ==="
 	./$(V51_RT_DIR)/l2/sim_v51_l2
-	@echo "=== [2/7] Test 5B (P1-2/P1-3): ASIC RF -DICS55_POISON_INIT ==="
+	@echo "=== [2/9] Test 5B (P1-2/P1-3): ASIC RF -DICS55_POISON_INIT ==="
 	./$(V51_RT_DIR)/asic_rf_poison/sim_v51_asic_rf_poison
-	@echo "=== [3/7] Test 5B (P1-2/P1-3): ASIC RF -DICS55_X_INIT --x-initial 0 ==="
+	@echo "=== [3/9] Test 5B (P1-2/P1-3): ASIC RF -DICS55_X_INIT --x-initial 0 ==="
 	./$(V51_RT_DIR)/asic_rf_x0/sim_v51_asic_rf_x0
-	@echo "=== [4/7] Test 5B (P1-2/P1-3): ASIC RF -DICS55_X_INIT --x-initial 1 ==="
+	@echo "=== [4/9] Test 5B (P1-2/P1-3): ASIC RF -DICS55_X_INIT --x-initial 1 ==="
 	./$(V51_RT_DIR)/asic_rf_x1/sim_v51_asic_rf_x1
-	@echo "=== [5/7] Tests 1,2,4,5A: Base FPGA RTL (OPT3_RESCHED_EN=1) ==="
+	@echo "=== [5/9] Test 7 (P3-NEW-1): Base FPGA RF 32-bit Epoch Wraparound Scrub (-GEPOCH_WRAP_MAX=4) ==="
+	./$(V51_RT_DIR)/base_rf_wrap/sim_v52_base_rf_wrap
+	@echo "=== [6/9] Tests 1,2,4,5A,6: Base FPGA RTL (OPT3_RESCHED_EN=1) ==="
 	./$(V51_RT_DIR)/core_base/sim_v51_core_base $(V51_RT_DIR)/fw_v51_redteam.bin BASE_OPT3_1 > $(V51_RT_DIR)/log_base.txt && cat $(V51_RT_DIR)/log_base.txt
-	@echo "=== [6/7] Tests 1,2,4,5A: Base FPGA RTL Golden Reference (OPT3_RESCHED_EN=0) ==="
+	@echo "=== [7/9] Tests 1,2,4,5A,6: Base FPGA RTL w/ Epoch Wraparound (-GEPOCH_WRAP_MAX=4) ==="
+	./$(V51_RT_DIR)/core_wrap/sim_v52_core_wrap $(V51_RT_DIR)/fw_v51_redteam.bin BASE_WRAP4 > $(V51_RT_DIR)/log_wrap.txt && cat $(V51_RT_DIR)/log_wrap.txt
+	@echo "=== [8/9] Tests 1,2,4,5A,6: Base FPGA RTL Golden Reference (OPT3_RESCHED_EN=0) ==="
 	./$(V51_RT_DIR)/core_noopt3/sim_v51_core_noopt3 $(V51_RT_DIR)/fw_v51_redteam.bin BASE_OPT3_0 > $(V51_RT_DIR)/log_noopt3.txt && cat $(V51_RT_DIR)/log_noopt3.txt
-	@echo "=== [6b] Verifying bit-exact Test 1 resume parity (OPT3=1 vs OPT3=0) ==="
-	grep '\[INFO\] P0-1' $(V51_RT_DIR)/log_base.txt > $(V51_RT_DIR)/t1_base.txt
-	grep '\[INFO\] P0-1' $(V51_RT_DIR)/log_noopt3.txt > $(V51_RT_DIR)/t1_noopt3.txt
+	@echo "=== [8b] Verifying bit-exact Test 1 & Test 6 (P2-NEW-1) resume parity (OPT3=1 & WRAP4 vs OPT3=0) ==="
+	grep -E '\[INFO\] (P0-1|P2-NEW-1)' $(V51_RT_DIR)/log_base.txt > $(V51_RT_DIR)/t1_base.txt
+	grep -E '\[INFO\] (P0-1|P2-NEW-1)' $(V51_RT_DIR)/log_wrap.txt > $(V51_RT_DIR)/t1_wrap.txt
+	grep -E '\[INFO\] (P0-1|P2-NEW-1)' $(V51_RT_DIR)/log_noopt3.txt > $(V51_RT_DIR)/t1_noopt3.txt
 	diff -u $(V51_RT_DIR)/t1_noopt3.txt $(V51_RT_DIR)/t1_base.txt
-	@echo "=== [7/7] Tests 1,2,4,5A: 55nm ASIC Overrides (-DICS55_POISON_INIT) ==="
+	diff -u $(V51_RT_DIR)/t1_noopt3.txt $(V51_RT_DIR)/t1_wrap.txt
+	@echo "=== [9/9] Tests 1,2,4,5A,6: 55nm ASIC Overrides (-DICS55_POISON_INIT) ==="
 	./$(V51_RT_DIR)/core_asic/sim_v51_core_asic $(V51_RT_DIR)/fw_v51_redteam.bin ASIC_POISON > $(V51_RT_DIR)/log_asic.txt && cat $(V51_RT_DIR)/log_asic.txt
-	grep '\[INFO\] P0-1' $(V51_RT_DIR)/log_asic.txt > $(V51_RT_DIR)/t1_asic.txt
+	grep -E '\[INFO\] (P0-1|P2-NEW-1)' $(V51_RT_DIR)/log_asic.txt > $(V51_RT_DIR)/t1_asic.txt
 	diff -u $(V51_RT_DIR)/t1_noopt3.txt $(V51_RT_DIR)/t1_asic.txt
-	@echo "PASS: ALL 5 W1.5-v5.1 directed red-team tests PASSED across Base, OPT3=0, and ASIC Overrides!"
+	@echo "PASS: ALL W1.5-v5.2 directed red-team tests (incl. P2-NEW-1 & P3-NEW-1) PASSED across Base, WRAP4, OPT3=0, and ASIC Overrides!"
+
+SBY          ?= sby
+FORMAL_A0_DIR := $(BUILD_DIR)/formal_w15_a0
+FORMAL_A0_SUITES := mcu_amo_alu_a0 \
+                    mcu_muldiv_karatsuba_a0 \
+                    tang_l2_flush_a0 \
+                    asic_hybrid_rf_a0 \
+                    i08_sandbox_agu_a0
+
+formal-w15-a0:
+	@mkdir -p $(FORMAL_A0_DIR)
+	@SBY_PY_BIN="$$(ls -d /opt/homebrew/Cellar/sby/*/libexec/bin 2>/dev/null | head -n 1)"; \
+	if [ -n "$$SBY_PY_BIN" ]; then export PATH="$$SBY_PY_BIN:$$PATH"; fi; \
+	for suite in $(FORMAL_A0_SUITES); do \
+	  echo "=== [FORMAL A0] Running $$suite (prove/bmc + cover + mutant kill) ==="; \
+	  $(SBY) -f --prefix $(FORMAL_A0_DIR)/$$suite verify/formal_w15_a0/$$suite.sby || exit 1; \
+	done
+	@echo "PASS: ALL 5/5 W1.5 A0 Formal Proof Suites PASSED (5/5 proofs + 5/5 covers + 9/9 mutants KILLED)!"
 
 synth: fw
 	$(PYTHON) -B scripts/synth_gowin_demo.py --build-dir $(BUILD_DIR)/synth --ddr-words 4096

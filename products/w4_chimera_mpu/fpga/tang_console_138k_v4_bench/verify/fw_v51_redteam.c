@@ -747,11 +747,336 @@ static void test_cross_guest_isolation_e2e(void) {
           "P1-2 Wasm Guest B reads exact 0 across unwritten Bank 1 globals & Bank 2 locals (0 secret/poison leak)");
 }
 
+// ============================================================================
+// TEST 6 (`P2-NEW-1`): Resumable Demand-Paging Checkpoint Completeness (`flush=0`)
+//   (a) Thumb-2 `ITE EQ; LDREQ r0, [r1]; ADDNE r2, r3` + `LDR; ITT NE` (`pred_blk_q`)
+//   (b) Wasm deep spilled stack (`osp_mem_q > 0`) `i32.store` OOB + `drop` / `RAT_FILL`
+//   (c) Wasm `i32.load` OOB followed by `end; block` (`gcstk_mem` overwrite guard)
+// ============================================================================
+static void test_p2_new1_resumable_demand_paging(void) {
+    rt_puts("\n=== [Test 6 / P2-NEW-1] Resumable Demand-Paging (IT pred_blk, Spilled osp_mem, gcstk Guard) ===\n");
+    *(volatile uint32_t *)(GUEST_ARENA_BASE + 0x010ULL) = 0x11223344U;
+    *(volatile uint32_t *)(GUEST_ARENA_BASE + 0x200ULL) = 0xAABBCCDDU;
+
+    // ------------------------------------------------------------------------
+    // 6A-1: Thumb-2 `ITE EQ; LDREQ r0, [r1, #0]; ADDNE r2, r2, r3` (`Z=1`)
+    //   Iter 0 (`r1=0x10`, in-bounds) warms UOC; Iter 1 (`r1=0x200`, OOB @ lim=0x100)
+    //   faults on `LDREQ` AFTER `pred_blk_q` shifted `0x0C -> 0x18 -> 0x00`.
+    //   M-mode grows `linmem_lim` to `0x400` and `mret`s (`flush=0`):
+    //   - `LDREQ` MUST execute (`r0 == 0xAABBCCDD`, NOT falsely skipped!)
+    //   - `ADDNE` MUST be skipped (`r2 == 0x100`, NOT falsely executed!)
+    // ------------------------------------------------------------------------
+    load_thumb2_pack();
+    volatile uint16_t *tcode = (volatile uint16_t *)GUEST_CODE_BASE;
+    tcode[0] = 0x42A4; // +0:  cmp r4, r4           (Z=1)
+    tcode[1] = 0xBF0C; // +2:  ite eq               (pred_blk_q <= 0x0C: T=EQ, E=NE)
+    tcode[2] = 0x6808; // +4:  ldreq r0, [r1, #0]   (PC_LD = +4; faults OOB on iter 1!)
+    tcode[3] = 0x18D2; // +6:  addne r2, r2, r3     (MUST be skipped on Z=1!)
+    tcode[4] = 0x4629; // +8:  mov r1, r5           (set r1 = 0x200 for iter 1)
+    tcode[5] = 0x3E01; // +10: subs r6, #1
+    tcode[6] = 0xD1F8; // +12: bne +0               (target=0, pc=12 => (0-16)/2 = -8 = 0xF8)
+    tcode[7] = 0x4770; // +14: bx lr
+    fence_i();
+
+    csr_write(0x7C4, GUEST_ARENA_BASE);
+    csr_write(0x7C5, 0x100ULL);
+    chim_write_local(0, 0x0ULL);
+    chim_write_local(1, 0x10ULL);
+    chim_write_local(2, 0x100ULL);
+    chim_write_local(3, 0x55ULL);
+    chim_write_local(4, 0x42ULL);
+    chim_write_local(5, 0x200ULL);
+    chim_write_local(6, 2ULL);
+    chim_write_local(14, 0xFFFFFFFFULL);
+
+    uint64_t c_it1 = redteam_launch_guest(GUEST_CODE_BASE, thumb2_mode(1), 100000ULL, 0);
+    uint64_t epc_it1 = g_trap_mepc;
+    uint64_t tv_it1  = g_trap_mtval;
+    csr_write(0x7C5, 0x400ULL); // demand-page grow (flush=0!)
+    uint64_t cr_it1  = redteam_resume_guest(epc_it1, thumb2_mode(0), 100000ULL);
+    uint32_t r0_it1  = (uint32_t)g_trap_mtval;
+    uint32_t r2_it1  = (uint32_t)chim_read_local(2);
+    rt_puts("  [INFO] P2-NEW-1A1 ITE EQ resume: cause="); rt_putu(c_it1);
+    rt_puts(" epc="); rt_puthex(epc_it1); rt_puts(" tv="); rt_puthex(tv_it1);
+    rt_puts(" res_cause="); rt_putu(cr_it1);
+    rt_puts(" r0="); rt_puthex(r0_it1); rt_puts(" r2="); rt_puthex(r2_it1); rt_putc('\n');
+    check(c_it1 == 20ULL && epc_it1 == (GUEST_CODE_BASE + 4ULL) && tv_it1 == 0x200ULL &&
+          cr_it1 == 27ULL && r0_it1 == 0xAABBCCDDU && r2_it1 == 0x100U,
+          "P2-NEW-1(a1) ITE EQ; LDREQ OOB; ADDNE resume: LDREQ executes (0xAABBCCDD) & ADDNE skipped (r2=0x100)");
+
+    // ------------------------------------------------------------------------
+    // 6A-2: Faulting `LDR r0, [r1, #0]` immediately followed by `ITT NE` (`0xBF1C`)
+    //   `T2-PredBlk` fuses `LDR + ITT NE` and latches `pred_blk_q <= 0x1C` (NE) at T0!
+    //   On OOB fault + `flush=0` resume, `pred_blk_q` MUST restore to `0x00` so `LDR`
+    //   is NOT falsely skipped under `Z=1`, and BOTH subsequent `ADDNE`s are skipped!
+    // ------------------------------------------------------------------------
+    tcode[0] = 0x42A4; // +0:  cmp r4, r4           (Z=1)
+    tcode[1] = 0x6808; // +2:  ldr r0, [r1, #0]     (PC_LD = +2; faults OOB on iter 1!)
+    tcode[2] = 0xBF1C; // +4:  itt ne               (pred_blk_q <= 0x1C: 2x NE)
+    tcode[3] = 0x18D2; // +6:  addne r2, r2, r3     (MUST be skipped!)
+    tcode[4] = 0x18D2; // +8:  addne r2, r2, r3     (MUST be skipped!)
+    tcode[5] = 0x4629; // +10: mov r1, r5           (r1 = 0x200 on iter 1)
+    tcode[6] = 0x3E01; // +12: subs r6, #1
+    tcode[7] = 0xD1F7; // +14: bne +0               (target=0, pc=14 => (0-18)/2 = -9 = 0xF7)
+    tcode[8] = 0x4770; // +16: bx lr
+    fence_i();
+
+    csr_write(0x7C4, GUEST_ARENA_BASE);
+    csr_write(0x7C5, 0x100ULL);
+    chim_write_local(0, 0x0ULL);
+    chim_write_local(1, 0x10ULL);
+    chim_write_local(2, 0x200ULL);
+    chim_write_local(3, 0x77ULL);
+    chim_write_local(4, 0x42ULL);
+    chim_write_local(5, 0x200ULL);
+    chim_write_local(6, 2ULL);
+    chim_write_local(14, 0xFFFFFFFFULL);
+
+    uint64_t c_it2 = redteam_launch_guest(GUEST_CODE_BASE, thumb2_mode(1), 100000ULL, 0);
+    uint64_t epc_it2 = g_trap_mepc;
+    uint64_t tv_it2  = g_trap_mtval;
+    csr_write(0x7C5, 0x400ULL);
+    uint64_t cr_it2  = redteam_resume_guest(epc_it2, thumb2_mode(0), 100000ULL);
+    uint32_t r0_it2  = (uint32_t)g_trap_mtval;
+    uint32_t r2_it2  = (uint32_t)chim_read_local(2);
+    rt_puts("  [INFO] P2-NEW-1A2 LDR+ITT NE resume: cause="); rt_putu(c_it2);
+    rt_puts(" epc="); rt_puthex(epc_it2); rt_puts(" tv="); rt_puthex(tv_it2);
+    rt_puts(" res_cause="); rt_putu(cr_it2);
+    rt_puts(" r0="); rt_puthex(r0_it2); rt_puts(" r2="); rt_puthex(r2_it2); rt_putc('\n');
+    check(c_it2 == 20ULL && epc_it2 == (GUEST_CODE_BASE + 2ULL) && tv_it2 == 0x200ULL &&
+          cr_it2 == 27ULL && r0_it2 == 0xAABBCCDDU && r2_it2 == 0x200U,
+          "P2-NEW-1(a2) LDR OOB + ITT NE resume: pred_blk restored to 0 (r0=0xAABBCCDD, r2=0x200)");
+
+    // ------------------------------------------------------------------------
+    // 6B: Wasm deep spilled stack (`osp_mem_q == 2`, `rat_cnt_q == 2`) `i32.store` OOB
+    //     emptying `rat_cnt_q -> 0`, immediately followed by:
+    //       (b1) `drop` (decrements `osp_mem_q: 2 -> 1` while store is in-flight!)
+    //            + `i32.const 0x33; i32.add` -> MUST return `0x11 + 0x33 == 0x44`!
+    //       (b2) `i32.add` (triggers `FE_STREAM_RAT_FILL` popping `osp_mem_q: 2 -> 1`!)
+    //            -> MUST return `0x11 + 0x22 == 0x33`!
+    // ------------------------------------------------------------------------
+    load_wasm_pack();
+    volatile uint8_t  *wcode  = (volatile uint8_t  *)GUEST_CODE_BASE;
+    volatile uint64_t *cf_tbl = (volatile uint64_t *)GUEST_CF_BASE;
+    for (int i = 0; i < 256; ++i) { wcode[i] = 0x0B; cf_tbl[i] = 0ULL; }
+
+    // Func 0 @ +0x00: warm Func 1 (b1) with addr=0x10, then call Func 1 with OOB addr=0x200
+    int p = 0;
+    wcode[p++] = 0x41; wcode[p++] = 0x10;                // i32.const 0x10
+    wcode[p++] = 0x10; wcode[p++] = 0x01;                // call 1 (warm UOC)
+    wcode[p++] = 0x1A;                                   // drop
+    wcode[p++] = 0x41; wcode[p++] = 0x80; wcode[p++] = 0x04; // i32.const 0x200 (OOB!)
+    wcode[p++] = 0x10; wcode[p++] = 0x01;                // call 1
+    wcode[p++] = 0x0B;                                   // end
+
+    // Func 1 @ +0x20 (np=1 [addr], nloc=1, nr=1): deep spill (osp_mem=2) + i32.store + drop + RAT_FILL!
+    p = 0x20;
+    wcode[p++] = 0x41; wcode[p++] = 0x11;                // v0 = 0x11 -> spills to ostack_mem[0]
+    wcode[p++] = 0x41; wcode[p++] = 0x22;                // v1 = 0x22 -> spills to ostack_mem[1]
+    wcode[p++] = 0x20; wcode[p++] = 0x00;                // addr = local.get 0
+    wcode[p++] = 0x41; wcode[p++] = 0x25;                // val  = 0x25 (1-byte SLEB128)
+    for (int d = 0; d < 6; ++d) { wcode[p++] = 0x41; wcode[p++] = (uint8_t)(0x01 + d); } // 6 pushes -> spills v0, v1!
+    for (int d = 0; d < 6; ++d) { wcode[p++] = 0x1A; }   // 6 drops -> rat_cnt=2 ([addr,val]), osp_mem=2 ([0x11,0x22])!
+    const uint64_t b1_st_pc = GUEST_CODE_BASE + (uint64_t)p;
+    wcode[p++] = 0x36; wcode[p++] = 0x02; wcode[p++] = 0x00; // i32.store a=2 o=0 (rat_cnt: 2->0, OOB on 0x200!)
+    wcode[p++] = 0x1A;                                   // drop (osp_mem: 2->1 at T1 while store in-flight!)
+    wcode[p++] = 0x41; wcode[p++] = 0x33;                // i32.const 0x33
+    wcode[p++] = 0x6A;                                   // i32.add -> RAT_FILL pops 0x11 -> 0x11 + 0x33 = 0x44!
+    wcode[p++] = 0x0B;                                   // end
+
+    // Func 2 @ +0x60: warm Func 3 (b2) with addr=0x10, then call Func 3 with OOB addr=0x200
+    p = 0x60;
+    wcode[p++] = 0x41; wcode[p++] = 0x10;
+    wcode[p++] = 0x10; wcode[p++] = 0x03;
+    wcode[p++] = 0x1A;
+    wcode[p++] = 0x41; wcode[p++] = 0x80; wcode[p++] = 0x04;
+    wcode[p++] = 0x10; wcode[p++] = 0x03;
+    wcode[p++] = 0x0B;
+
+    // Func 3 @ +0x80 (np=1 [addr], nloc=1, nr=1): deep spill (osp_mem=2) + i32.store + immediate RAT_FILL (`i32.add`)!
+    p = 0x80;
+    wcode[p++] = 0x41; wcode[p++] = 0x11;                // v0 = 0x11 -> ostack_mem[0]
+    wcode[p++] = 0x41; wcode[p++] = 0x22;                // v1 = 0x22 -> ostack_mem[1]
+    wcode[p++] = 0x20; wcode[p++] = 0x00;                // addr = local.get 0
+    wcode[p++] = 0x41; wcode[p++] = 0x26;                // val  = 0x26 (1-byte SLEB128)
+    for (int d = 0; d < 6; ++d) { wcode[p++] = 0x41; wcode[p++] = (uint8_t)(0x01 + d); }
+    for (int d = 0; d < 6; ++d) { wcode[p++] = 0x1A; }
+    const uint64_t b2_st_pc = GUEST_CODE_BASE + (uint64_t)p;
+    wcode[p++] = 0x36; wcode[p++] = 0x02; wcode[p++] = 0x00; // i32.store a=2 o=0 (rat_cnt: 2->0, OOB on 0x200!)
+    wcode[p++] = 0x6A;                                   // i32.add -> immediate FE_STREAM_RAT_FILL pops 0x22, 0x11 -> 0x33!
+    wcode[p++] = 0x0B;                                   // end
+
+    for (uint64_t fi = 0; fi < 8ULL; ++fi) csr_write(0x7DD, fi << 57);
+    csr_write(0x7DD, (0ULL << 57) | (1ULL << 45) | (1ULL << 35) | (0ULL << 29) | (0ULL << 24) | 0x00ULL);
+    csr_write(0x7DD, (1ULL << 57) | (1ULL << 45) | (1ULL << 35) | (1ULL << 29) | (1ULL << 24) | 0x20ULL);
+    csr_write(0x7DD, (2ULL << 57) | (1ULL << 45) | (1ULL << 35) | (0ULL << 29) | (0ULL << 24) | 0x60ULL);
+    csr_write(0x7DD, (3ULL << 57) | (1ULL << 45) | (1ULL << 35) | (1ULL << 29) | (1ULL << 24) | 0x80ULL);
+    csr_write(0x7DE, (1ULL << 63) | (0x10000ULL << 16) | 0ULL);
+    csr_write(0x7DB, GUEST_CODE_BASE);
+    csr_write(0x7DC, GUEST_CF_BASE);
+    csr_write(0x7C4, GUEST_ARENA_BASE);
+    csr_write(0x7C5, 0x100ULL);
+    *(volatile uint32_t *)(GUEST_ARENA_BASE + 0x200ULL) = 0U;
+    fence_i();
+
+    uint64_t cb1 = redteam_launch_guest(GUEST_CODE_BASE, wasm_mode(1), 200000ULL, 0);
+    uint64_t eb1 = g_trap_mepc;
+    csr_write(0x7C5, 0x400ULL);
+    uint64_t crb1 = redteam_resume_guest(eb1, wasm_mode(0), 200000ULL);
+    uint32_t vb1  = (uint32_t)g_trap_mtval;
+    uint32_t mb1  = *(volatile uint32_t *)(GUEST_ARENA_BASE + 0x200ULL);
+    rt_puts("  [INFO] P2-NEW-1B1 Wasm osp_mem+drop resume: cause="); rt_putu(cb1);
+    rt_puts(" epc="); rt_puthex(eb1); rt_puts(" res="); rt_putu(crb1);
+    rt_puts(" ret="); rt_puthex(vb1); rt_puts(" mem200="); rt_puthex(mb1); rt_putc('\n');
+    check(cb1 == 20ULL && eb1 == b1_st_pc && crb1 == 27ULL && vb1 == 0x44U && mb1 == 0x25U,
+          "P2-NEW-1(b1) Wasm spilled osp_mem + i32.store OOB + drop resume: ret=0x44 & [0x200]=0x25");
+
+    csr_write(0x7C5, 0x100ULL);
+    *(volatile uint32_t *)(GUEST_ARENA_BASE + 0x200ULL) = 0U;
+    uint64_t cb2 = redteam_launch_guest(GUEST_CODE_BASE + 0x60ULL, wasm_mode(1), 200000ULL, 0);
+    uint64_t eb2 = g_trap_mepc;
+    csr_write(0x7C5, 0x400ULL);
+    uint64_t crb2 = redteam_resume_guest(eb2, wasm_mode(0), 200000ULL);
+    uint32_t vb2  = (uint32_t)g_trap_mtval;
+    uint32_t mb2  = *(volatile uint32_t *)(GUEST_ARENA_BASE + 0x200ULL);
+    rt_puts("  [INFO] P2-NEW-1B2 Wasm osp_mem+RAT_FILL resume: cause="); rt_putu(cb2);
+    rt_puts(" epc="); rt_puthex(eb2); rt_puts(" res="); rt_putu(crb2);
+    rt_puts(" ret="); rt_puthex(vb2); rt_puts(" mem200="); rt_puthex(mb2); rt_putc('\n');
+    check(cb2 == 20ULL && eb2 == b2_st_pc && crb2 == 27ULL && vb2 == 0x33U && mb2 == 0x26U,
+          "P2-NEW-1(b2) Wasm spilled osp_mem + i32.store OOB + RAT_FILL resume: ret=0x33 & [0x200]=0x26");
+
+    // ------------------------------------------------------------------------
+    // 6C: Wasm `i32.load` OOB followed by `end; block` (`gcstk_mem` overwrite guard!)
+    //   (c1) Speculative `br_if 0` after `i32.load` (iter 0 loads 0 -> trains NT and
+    //        falls through `end B1; block B2`; iter 1 faults OOB at 0x200 where
+    //        [0x200]==1 -> on resume `br_if 0` takes to TRUE `end_B1`, NOT `end_B2`!)
+    //   (c2) Non-speculative `i32.load` OOB -> `local.set 1; end B1; block B2 (br 0)`
+    //        where `end B1` drops `gcsp < ckpt.gcsp` with `spec_active_c == 0` so
+    //        `lm_gc_push_safe_c` stalls `block B2` cleanly until OOB resolves!
+    // ------------------------------------------------------------------------
+    for (int i = 0; i < 256; ++i) { wcode[i] = 0x0B; cf_tbl[i] = 0ULL; }
+    *(volatile uint32_t *)(GUEST_ARENA_BASE + 0x010ULL) = 0U;          // iter 0: br_if NOT taken
+    *(volatile uint32_t *)(GUEST_ARENA_BASE + 0x200ULL) = 1U;          // iter 1: OOB -> after grow loads 1 -> TAKEN!
+
+    // Func 0 @ +0x00: warm Func 1 with 0x10 (3x so UOC + BPU NT are 100% warm), then call with OOB 0x200
+    p = 0;
+    for (int w = 0; w < 3; ++w) {
+        wcode[p++] = 0x41; wcode[p++] = 0x10;
+        wcode[p++] = 0x10; wcode[p++] = 0x01;
+        wcode[p++] = 0x1A;
+    }
+    wcode[p++] = 0x41; wcode[p++] = 0x80; wcode[p++] = 0x04; // i32.const 0x200
+    wcode[p++] = 0x10; wcode[p++] = 0x01;                    // call 1
+    wcode[p++] = 0x0B;
+
+    // Func 1 @ +0x30 (np=1, nloc=2, nr=1):
+    //   block $B0 (result i32) {
+    //     block $B1 (void) {
+    //       local.get 0; i32.load; br_if 0
+    //       end $B1 -> falls through to block $B2 (void) { i32.const 0x22; br 1 } end $B2
+    //                  Wait: if br_if 0 jumps to `end_B1`, it lands AT `block $B2`!
+    //                  To distinguish `end_B1` from `end_B2`, put `$B1` around a `i32.const 0x11; br 1`!
+    //   block $B0 (result i32) {
+    //     block $B1 (void) {
+    //       block $B2 (void) {
+    //         local.get 0; i32.load; br_if 1   // jumps to end_B1 -> returns 0x55!
+    //       } // end $B2
+    //     } // end $B1 -> wait: put `i32.const 0x22; br 1` INSIDE $B1 after $B2!
+    //     Then on iter 0 (not taken), execution runs end $B2 -> block $B3 (distinct end_B3) -> i32.const 0x22; br 1!
+    //     And on iter 1 (taken after resume), br_if 1 jumps to end_B1 -> returns 0x55!
+    //   }
+    p = 0x30;
+    int off_b0 = p; wcode[p++] = 0x02; wcode[p++] = 0x7F; // block $B0 (result i32)
+    int off_b1 = p; wcode[p++] = 0x02; wcode[p++] = 0x40; // block $B1 (void)
+    int off_b2 = p; wcode[p++] = 0x02; wcode[p++] = 0x40; // block $B2 (void)
+    wcode[p++] = 0x20; wcode[p++] = 0x00;                 // local.get 0
+    wcode[p++] = 0x28; wcode[p++] = 0x02; wcode[p++] = 0x00; // i32.load a=2 o=0 (FAULTS OOB on 0x200!)
+    wcode[p++] = 0x0D; wcode[p++] = 0x01;                 // br_if 1 (exits $B1 -> lands at end_b1!)
+    wcode[p++] = 0x0B; int end_b2 = p;                    // end $B2
+    int off_b3 = p; wcode[p++] = 0x02; wcode[p++] = 0x40; // block $B3 (void -> overwrites gcstk[2] if unguarded!)
+    wcode[p++] = 0x41; wcode[p++] = 0x22;                 // i32.const 0x22 (not-taken path)
+    wcode[p++] = 0x0C; wcode[p++] = 0x02;                 // br 2 (exits $B0 with 0x22)
+    wcode[p++] = 0x0B; int end_b3 = p;                    // end $B3
+    wcode[p++] = 0x0B; int end_b1 = p;                    // end $B1
+    wcode[p++] = 0x41; wcode[p++] = 0x35;                 // i32.const 0x35 (TRUE end_B1 target!)
+    wcode[p++] = 0x0B; int end_b0 = p;                    // end $B0
+    wcode[p++] = 0x0B;                                    // fn end
+    cf_tbl[off_b0] = (1ULL << 24) | (uint64_t)end_b0;
+    cf_tbl[off_b1] = (0ULL << 24) | (uint64_t)end_b1;
+    cf_tbl[off_b2] = (0ULL << 24) | (uint64_t)end_b2;
+    cf_tbl[off_b3] = (0ULL << 24) | (uint64_t)end_b3;
+
+    // Func 2 @ +0x70: warm Func 3 (non-speculative i32.load -> local.set 1 -> end -> block -> br 0)
+    p = 0x70;
+    wcode[p++] = 0x41; wcode[p++] = 0x10;
+    wcode[p++] = 0x10; wcode[p++] = 0x03;
+    wcode[p++] = 0x1A;
+    wcode[p++] = 0x41; wcode[p++] = 0x80; wcode[p++] = 0x04;
+    wcode[p++] = 0x10; wcode[p++] = 0x03;
+    wcode[p++] = 0x0B;
+
+    // Func 3 @ +0x90 (np=1, nloc=2, nr=1): non-speculative `i32.load` OOB -> `end; block; br 0`
+    p = 0x90;
+    int c2_b0 = p; wcode[p++] = 0x02; wcode[p++] = 0x7F; // block $C0 (result i32)
+    int c2_b1 = p; wcode[p++] = 0x02; wcode[p++] = 0x40; // block $C1 (void)
+    wcode[p++] = 0x20; wcode[p++] = 0x00;                 // local.get 0
+    wcode[p++] = 0x28; wcode[p++] = 0x02; wcode[p++] = 0x00; // i32.load a=2 o=0 (OOB!)
+    wcode[p++] = 0x21; wcode[p++] = 0x01;                 // local.set 1
+    wcode[p++] = 0x0B; int c2_end_b1 = p;                 // end $C1 (gcsp: 2 -> 1 while i32.load in-flight!)
+    int c2_b2 = p; wcode[p++] = 0x02; wcode[p++] = 0x40; // block $C2 (stalled by lm_gc_push_safe_c!)
+    wcode[p++] = 0x20; wcode[p++] = 0x01;                 // local.get 1
+    wcode[p++] = 0x41; wcode[p++] = 0x33;                 // i32.const 0x33
+    wcode[p++] = 0x73;                                    // i32.xor
+    wcode[p++] = 0x0C; wcode[p++] = 0x01;                 // br 1 (exits $C0 with local[1] ^ 0x33!)
+    wcode[p++] = 0x0B; int c2_end_b2 = p;                 // end $C2
+    wcode[p++] = 0x41; wcode[p++] = 0x00;                 // fallback 0 (unreachable)
+    wcode[p++] = 0x0B; int c2_end_b0 = p;                 // end $C0
+    wcode[p++] = 0x0B;                                    // fn end
+    cf_tbl[c2_b0] = (1ULL << 24) | (uint64_t)c2_end_b0;
+    cf_tbl[c2_b1] = (0ULL << 24) | (uint64_t)c2_end_b1;
+    cf_tbl[c2_b2] = (0ULL << 24) | (uint64_t)c2_end_b2;
+
+    for (uint64_t fi = 0; fi < 8ULL; ++fi) csr_write(0x7DD, fi << 57);
+    csr_write(0x7DD, (0ULL << 57) | (1ULL << 45) | (1ULL << 35) | (0ULL << 29) | (0ULL << 24) | 0x00ULL);
+    csr_write(0x7DD, (1ULL << 57) | (1ULL << 45) | (1ULL << 35) | (2ULL << 29) | (1ULL << 24) | 0x30ULL);
+    csr_write(0x7DD, (2ULL << 57) | (1ULL << 45) | (1ULL << 35) | (0ULL << 29) | (0ULL << 24) | 0x70ULL);
+    csr_write(0x7DD, (3ULL << 57) | (1ULL << 45) | (1ULL << 35) | (2ULL << 29) | (1ULL << 24) | 0x90ULL);
+    csr_write(0x7DE, (1ULL << 63) | (0x10000ULL << 16) | 0ULL);
+    csr_write(0x7DB, GUEST_CODE_BASE);
+    csr_write(0x7DC, GUEST_CF_BASE);
+    csr_write(0x7C4, GUEST_ARENA_BASE);
+    csr_write(0x7C5, 0x100ULL);
+    fence_i();
+
+    uint64_t cc1 = redteam_launch_guest(GUEST_CODE_BASE, wasm_mode(1), 200000ULL, 0);
+    uint64_t ec1 = g_trap_mepc;
+    csr_write(0x7C5, 0x400ULL);
+    uint64_t crc1 = redteam_resume_guest(ec1, wasm_mode(0), 200000ULL);
+    uint32_t vc1  = (uint32_t)g_trap_mtval;
+    rt_puts("  [INFO] P2-NEW-1C1 Wasm i32.load+br_if+end+block resume: cause="); rt_putu(cc1);
+    rt_puts(" res="); rt_putu(crc1); rt_puts(" ret="); rt_puthex(vc1); rt_putc('\n');
+    check(cc1 == 20ULL && crc1 == 27ULL && vc1 == 0x35U,
+          "P2-NEW-1(c1) Wasm i32.load OOB + br_if + end; block resume preserves gcstk frame (ret=0x35)");
+
+    *(volatile uint32_t *)(GUEST_ARENA_BASE + 0x200ULL) = 0xAABBCCDDU;
+    csr_write(0x7C5, 0x100ULL);
+    uint64_t cc2 = redteam_launch_guest(GUEST_CODE_BASE + 0x70ULL, wasm_mode(1), 200000ULL, 0);
+    uint64_t ec2 = g_trap_mepc;
+    csr_write(0x7C5, 0x400ULL);
+    uint64_t crc2 = redteam_resume_guest(ec2, wasm_mode(0), 200000ULL);
+    uint32_t vc2  = (uint32_t)g_trap_mtval;
+    rt_puts("  [INFO] P2-NEW-1C2 Wasm i32.load+end+block resume: cause="); rt_putu(cc2);
+    rt_puts(" res="); rt_putu(crc2); rt_puts(" ret="); rt_puthex(vc2); rt_putc('\n');
+    check(cc2 == 20ULL && crc2 == 27ULL && vc2 == (0xAABBCCDDU ^ 0x33U),
+          "P2-NEW-1(c2) Wasm non-spec i32.load OOB + end; block stalls push & resumes bit-exact");
+}
+
 void redteam_main(void) {
-    rt_puts("=== W1.5-v5.1 Directed Red-Team Regression Suite ===\n");
+    rt_puts("=== W1.5-v5.2 A0-Prep Directed Red-Team Regression Suite ===\n");
     test_npipe_mem_err_p1_fp_squash_and_zacas_fail_ro();
     test_armv7m_rrx_64bit_shift_and_dfe();
     test_v5_t2_swap_oob_precise_trap();
+    test_p2_new1_resumable_demand_paging();
     test_cross_guest_isolation_e2e();
 
     MMIO_PASS_CNT = g_pass;

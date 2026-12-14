@@ -46,7 +46,8 @@ module mcu_core_top #(
     parameter bit          OPT2_FILLOPT_EN   = 1'b1,
     parameter bit          OPT3_RESCHED_EN   = 1'b1,
     parameter bit          OPT4_FRAME_EN     = 1'b1,
-    parameter bit          OPT5_TRACE_UOC_EN = 1'b1
+    parameter bit          OPT5_TRACE_UOC_EN = 1'b1,
+    parameter logic [31:0] EPOCH_WRAP_MAX    = 32'hFFFF_FFFE
 ) (
     input  logic         clk_i,
     input  logic         rst_i,
@@ -297,6 +298,7 @@ module mcu_core_top #(
   logic [7:0]  chim_mode_key_w, chim_saved_mode_w, chim_cond_pop_op_w, chim_cfg_idx_w;
   logic [1:0]  chim_cfg_lock_w, chim_cfg_op_w;
   logic        chim_op_byte_sel_w, chim_xcmd_v_w, chim_cfg_v_w, chim_cstack_flush_w, chim_guest_flush_w;
+  logic        rf_scrub_busy_w;
   logic [2:0]  chim_xcmd_op_w;
   logic [63:0] chim_xcmd_arg_w, chim_cfg_data_w, chim_linmem_base_w, chim_linmem_lim_w;
   logic [31:0] chim_linmem_max_w, chim_vloc_mask_w, chim_ret_sentinel_w;
@@ -383,7 +385,7 @@ module mcu_core_top #(
                           (pc_q[63:23] == 41'h0000_0000_040)   || // 8 MiB SPI Flash XIP
                           (pc_q[63:30] == 34'h0000_0000_1);       // 1 GiB DDR3
   wire np_enter_c       = (st_q == CORE_FETCH) && !core_trap_req_q.valid && !host_mret_q && !host_vset_we_q &&
-                          !irq_take_w && !wfi_halt_q && !guest_mode_c && pc_in_npipe_c;
+                          !rf_scrub_busy_w && !irq_take_w && !wfi_halt_q && !guest_mode_c && pc_in_npipe_c;
 
   wire np_stall_ex_c    = np_stall_mem_w || ex_md_stall_w;
   wire np_stall_id_c    = np_stall_ex_c || np_id_lu_w || np_id_drain_w || ex_i08_defer_w;
@@ -859,7 +861,11 @@ module mcu_core_top #(
       .pmu_mispreds_o       (bpu_pmu_mispreds_w)
   );
 
-  mcu_id_rf_stage #(.RESET_PC(RESET_PC), .PIPE_MUL_EN(PIPE_MUL_EN)) u_id_rf (
+  mcu_id_rf_stage #(
+      .RESET_PC       (RESET_PC),
+      .PIPE_MUL_EN    (PIPE_MUL_EN),
+      .EPOCH_WRAP_MAX (EPOCH_WRAP_MAX)
+  ) u_id_rf (
       .clk_i              (clk_i),
       .rst_i              (rst_i),
       .in_npipe_i         (in_npipe_c),
@@ -872,6 +878,7 @@ module mcu_core_top #(
       .np_stall_ex_i      (np_stall_ex_c),
       .irq_take_i         (irq_take_w),
       .chim_guest_flush_i (chim_guest_flush_w),
+      .rf_scrub_busy_o    (rf_scrub_busy_w),
       .mstatus_fs_on_i       (mstatus_fs_on_w),
       .frm_i                 (frm_w),
       .fp_busy_mask_i        (fp_busy_mask_q),
@@ -1715,8 +1722,8 @@ module mcu_core_top #(
       unique case (st_q)
         CORE_FETCH: begin
           cur_from_guest_q <= 1'b0;
-          if (core_trap_req_q.valid || host_mret_q || host_vset_we_q || fp_pipe_busy_w || fp_ld_skid_v_q || fp_p1_hold_v_q) begin
-            // 1-cycle settle bubble for CSR commit or older committed FP drain!
+          if (core_trap_req_q.valid || host_mret_q || host_vset_we_q || fp_pipe_busy_w || fp_ld_skid_v_q || fp_p1_hold_v_q || rf_scrub_busy_w) begin
+            // 1-cycle settle bubble for CSR commit, older committed FP drain, or RF epoch wraparound scrub!
           end else if (irq_take_w) begin
             wfi_halt_q                      <= 1'b0;
             host_rsv_clr_q                  <= 1'b1;

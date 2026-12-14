@@ -1,0 +1,38 @@
+[tasks]
+prove
+cover
+mutant_signed_ovf
+
+[options]
+prove: mode prove
+prove: depth 1
+cover: mode cover
+cover: depth 1
+mutant_signed_ovf: mode bmc
+mutant_signed_ovf: depth 1
+mutant_signed_ovf: expect fail
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+slang_so = os.environ.get("YOSYS_SLANG_SO", str(Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"))
+output("plugin -i " + slang_so)
+--pycode-end--
+
+mutant_signed_ovf: !python3 -c "from pathlib import Path; p=Path('mcu_amo_alu.sv'); s=p.read_text(); old='assign lt_s_c      = (a_sgn_c != b_sgn_c) ? a_sgn_c : lt_u_c;'; assert old in s; p.write_text(s.replace(old, 'assign lt_s_c      = sub_u_c[63];', 1))"
+
+prove: read_slang --single-unit -I. --top mcu_amo_alu_a0 -DFORMAL mosaic_pkg.sv mcu_amo_alu.sv mcu_amo_alu_a0.sv
+cover: read_slang --single-unit -I. --top mcu_amo_alu_a0 -DFORMAL -DFORMAL_COVER mosaic_pkg.sv mcu_amo_alu.sv mcu_amo_alu_a0.sv
+mutant_signed_ovf: read_slang --single-unit -I. --top mcu_amo_alu_a0 -DFORMAL mosaic_pkg.sv mcu_amo_alu.sv mcu_amo_alu_a0.sv
+
+prep -flatten -top mcu_amo_alu_a0
+opt -full
+
+[files]
+../../../../rtl/core/mosaic_pkg.sv
+rtl/mcu_core/mcu_amo_alu.sv
+verify/formal_w15_a0/mcu_amo_alu_a0.sv
