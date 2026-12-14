@@ -984,6 +984,24 @@ def compute_58macro_floorplan(
     return (die_w, die_h), (c0, c1, c2, c3), placed
 
 
+def extract_chimera_fe_seq_names(synth_v: Path) -> list[str]:
+    """Extract exact flattened FF + hard-SRAM instance names owned by u_chimera_fe for exact Native-Only ablation."""
+    txt = synth_v.read_text(errors="replace")
+    inst_re = re.compile(
+        r"^\s*(DFF\w*|SDFF\w*|EDFF\w*|CKGT\w*|ics55_ecos_sram_\w+)\s+(\\?\S+)\s*\((.*?)\);\s*$",
+        re.M | re.S,
+    )
+    fe_insts: list[str] = []
+    for m in inst_re.finditer(txt):
+        ctype, iname, body = m.group(1), m.group(2).lstrip("\\"), m.group(3)
+        if ctype.startswith("ics55_ecos_sram_"):
+            if "u_chimera_fe." in iname:
+                fe_insts.append(iname)
+        elif "u_chimera_fe." in iname or re.search(r"\.QN?\(\s*\\?u_chimera_fe\.", body):
+            fe_insts.append(iname)
+    return sorted(set(fe_insts))
+
+
 def run_post_synth_buffered_sta_and_ablation(
     *,
     synth_v: Path,
@@ -998,6 +1016,7 @@ def run_post_synth_buffered_sta_and_ablation(
     buf_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(synth_v, buf_dir / f"{TOP_MODULE}_synth.v")
     (buf_dir / f"{TOP_MODULE}.sdc").write_text(build_sdc(period_ns, io_frac=0.20))
+    (buf_dir / "chimera_fe_seq_insts.txt").write_text("\n".join(extract_chimera_fe_seq_names(synth_v)) + "\n")
 
     macros = sorted(EXPECTED_MACROS.keys())
     macro_lefs = "\n".join(f"read_lef {sram_container_paths(m)['lef']}" for m in macros)
@@ -1028,10 +1047,19 @@ puts [format "BUF_REPAIR_SS setup_wns=%.3f|setup_tns=%.3f" [sta::worst_slack -ma
         if ck in ("tt", "ss"):
             ablation_block = f"""
 # Diagnostic Native-Only Ablation (EXPLICITLY LABELED; NEVER functional signoff!)
+array unset _fe_set
+if {{[file exists /work/chimera_fe_seq_insts.txt]}} {{
+  set _fh [open /work/chimera_fe_seq_insts.txt r]
+  while {{[gets $_fh _ln] >= 0}} {{
+    set _ln [string trim $_ln]
+    if {{$_ln ne ""}} {{ set _fe_set($_ln) 1 }}
+  }}
+  close $_fh
+}}
 set fe_regs [list]
 foreach _r [all_registers -cells] {{
   set _rn [string map {{"\\\\" ""}} [get_property $_r full_name]]
-  if {{[string match "u_chimera_fe/*" $_rn] || [string match "*u_chimera_fe*" $_rn]}} {{
+  if {{[info exists _fe_set($_rn)] || [string match "u_chimera_fe/*" $_rn] || [string match "*u_chimera_fe*" $_rn]}} {{
     lappend fe_regs $_r
   }}
 }}
@@ -1672,10 +1700,19 @@ def build_post_pnr_sta_tcl(corner_key: str, period_ns: float, multi_vt: bool, th
     if run_ablation and corner_key in ("tt", "ss"):
         ablation_block = f"""
 puts "=== STAGE: POST_PNR_DIAGNOSTIC_NATIVE_ONLY_ABLATION ({upper}) ==="
+array unset _fe_set
+if {{[file exists /work/chimera_fe_seq_insts.txt]}} {{
+  set _fh [open /work/chimera_fe_seq_insts.txt r]
+  while {{[gets $_fh _ln] >= 0}} {{
+    set _ln [string trim $_ln]
+    if {{$_ln ne ""}} {{ set _fe_set($_ln) 1 }}
+  }}
+  close $_fh
+}}
 set fe_regs [list]
 foreach _r [all_registers -cells] {{
   set _rn [string map {{"\\\\" ""}} [get_property $_r full_name]]
-  if {{[string match "u_chimera_fe/*" $_rn] || [string match "*u_chimera_fe*" $_rn]}} {{
+  if {{[info exists _fe_set($_rn)] || [string match "u_chimera_fe/*" $_rn] || [string match "*u_chimera_fe*" $_rn]}} {{
     lappend fe_regs $_r
   }}
 }}
@@ -1804,6 +1841,7 @@ def run_openroad_pnr_and_4corner_sta(
     pnr_work.mkdir(parents=True, exist_ok=True)
     shutil.copy2(synth_v, pnr_work / synth_v.name)
     (pnr_work / f"{TOP_MODULE}.sdc").write_text(build_sdc(period_ns, io_frac=0.20))
+    (pnr_work / "chimera_fe_seq_insts.txt").write_text("\n".join(extract_chimera_fe_seq_names(synth_v)) + "\n")
 
     use_resume = resume_from_odb is not None
     if use_resume:
