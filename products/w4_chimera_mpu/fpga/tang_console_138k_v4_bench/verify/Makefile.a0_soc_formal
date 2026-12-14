@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: Apache-2.0
+# ============================================================================
+# verify/Makefile.a0_soc_formal -- Standalone W1.5-v5.3 A0 Verification Fragment
+#   * sim-a0-soc-cdc : Directed Verilator verification for [A0-P2-01]:
+#       - tang_axi4_smart_hub (PIPE_SLAVE=0 and PIPE_SLAVE=1, TIMEOUT_CYCLES=16)
+#       - tang_ddr3_subsys (-DGOWIN_DDR3_EMIF under --x-initial 0 AND --x-initial 1)
+#   * formal-a0-all  : All 6 upgraded SymbiYosys formal suites for [A0-P2-02]
+#       (mcu_amo_alu_a0, asic_hybrid_rf_a0, tang_l2_flush_a0,
+#        mcu_muldiv_karatsuba_a0, i08_sandbox_agu_a0, axi4_smarthub_a0)
+# Invoke from `products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/`:
+#   make -f verify/Makefile.a0_soc_formal sim-a0-soc-cdc
+#   make -f verify/Makefile.a0_soc_formal formal-a0-all
+# ============================================================================
+
+VERILATOR  ?= verilator
+SBY        ?= sby
+BUILD_JOBS ?= 8
+BUILD_DIR  := build/a0_soc_formal
+FORMAL_DIR := $(BUILD_DIR)/formal
+
+INC_FLAGS  := -Iconfig -Irtl -Irtl/mem -Irtl/soc
+
+HUB_RTL    := rtl/soc/rr_arbiter.sv \
+              rtl/soc/skid_buffer.sv \
+              rtl/soc/tang_axi4_reg_slice64.sv \
+              rtl/soc/tang_axi4_smart_hub.sv
+
+DDR3_RTL   := verify/ddr3_emif_stub.sv \
+              rtl/mem/tang_ddr3_subsys.sv
+
+FORMAL_A0_SUITES := mcu_amo_alu_a0 \
+                    asic_hybrid_rf_a0 \
+                    tang_l2_flush_a0 \
+                    mcu_muldiv_karatsuba_a0 \
+                    i08_sandbox_agu_a0 \
+                    axi4_smarthub_a0
+
+.PHONY: sim-a0-soc-cdc sim-a0-soc-cdc-build formal-a0-all clean-a0
+
+sim-a0-soc-cdc-build:
+	@mkdir -p $(BUILD_DIR)/hub_p0 $(BUILD_DIR)/hub_p1 $(BUILD_DIR)/ddr3_x0 $(BUILD_DIR)/ddr3_x1
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	  -Wall -Wno-DECLFILENAME $(INC_FLAGS) \
+	  -GPIPE_MASTER=1 -GPIPE_MASTER_WR=1 -GPIPE_SLAVE=0 -GTIMEOUT_CYCLES=16 \
+	  --Mdir $(BUILD_DIR)/hub_p0 -o sim_a0_hub_p0 \
+	  --top-module tang_axi4_smart_hub \
+	  -CFLAGS "-O2 -std=c++17 -DTEST_SMARTHUB" \
+	  $(HUB_RTL) verify/tb_a0_soc_bus_cdc.cpp
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	  -Wall -Wno-DECLFILENAME $(INC_FLAGS) \
+	  -GPIPE_MASTER=1 -GPIPE_MASTER_WR=1 -GPIPE_SLAVE=1 -GTIMEOUT_CYCLES=16 \
+	  --Mdir $(BUILD_DIR)/hub_p1 -o sim_a0_hub_p1 \
+	  --top-module tang_axi4_smart_hub \
+	  -CFLAGS "-O2 -std=c++17 -DTEST_SMARTHUB" \
+	  $(HUB_RTL) verify/tb_a0_soc_bus_cdc.cpp
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	  -Wall -Wno-DECLFILENAME $(INC_FLAGS) \
+	  -DGOWIN_DDR3_EMIF -DTANG138K_ENABLE_DDR3_PINS \
+	  --x-initial 0 --x-assign 0 \
+	  --Mdir $(BUILD_DIR)/ddr3_x0 -o sim_a0_ddr3_x0 \
+	  --top-module tang_ddr3_subsys \
+	  -CFLAGS "-O2 -std=c++17 -DTEST_DDR3_CDC" \
+	  $(DDR3_RTL) verify/tb_a0_soc_bus_cdc.cpp
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	  -Wall -Wno-DECLFILENAME $(INC_FLAGS) \
+	  -DGOWIN_DDR3_EMIF -DTANG138K_ENABLE_DDR3_PINS \
+	  --x-initial unique --x-assign 1 \
+	  --Mdir $(BUILD_DIR)/ddr3_x1 -o sim_a0_ddr3_x1 \
+	  --top-module tang_ddr3_subsys \
+	  -CFLAGS "-O2 -std=c++17 -DTEST_DDR3_CDC" \
+	  $(DDR3_RTL) verify/tb_a0_soc_bus_cdc.cpp
+
+sim-a0-soc-cdc: sim-a0-soc-cdc-build
+	@echo "=== [1/4] tang_axi4_smart_hub (PIPE_SLAVE=0, TIMEOUT=16) ==="
+	./$(BUILD_DIR)/hub_p0/sim_a0_hub_p0
+	@echo "=== [2/4] tang_axi4_smart_hub (PIPE_SLAVE=1, TIMEOUT=16) ==="
+	./$(BUILD_DIR)/hub_p1/sim_a0_hub_p1
+	@echo "=== [3/4] tang_ddr3_subsys (--x-initial 0 --x-assign 0) ==="
+	./$(BUILD_DIR)/ddr3_x0/sim_a0_ddr3_x0 x-initial-0
+	@echo "=== [4/4] tang_ddr3_subsys (--x-initial unique --x-assign 1) ==="
+	./$(BUILD_DIR)/ddr3_x1/sim_a0_ddr3_x1 x-initial-1
+	@echo "PASS: ALL 4/4 [A0-P2-01] AXI4 SmartHub & DDR3 CDC directed test binaries PASSED!"
+
+formal-a0-all:
+	@mkdir -p $(FORMAL_DIR)
+	@SBY_PY_BIN="$$(ls -d /opt/homebrew/Cellar/sby/*/libexec/bin 2>/dev/null | head -n 1)"; \
+	if [ -n "$$SBY_PY_BIN" ]; then export PATH="$$SBY_PY_BIN:$$PATH"; fi; \
+	for suite in $(FORMAL_A0_SUITES); do \
+	  echo "=== [FORMAL A0] Running $$suite (prove/bmc + cover + mutant kills) ==="; \
+	  $(SBY) -f --prefix $(FORMAL_DIR)/$$suite verify/formal_w15_a0/$$suite.sby || exit 1; \
+	done
+	@echo "PASS: ALL 6/6 [A0-P2-02] W1.5 A0 Formal Proof Suites PASSED!"
+
+clean-a0:
+	rm -rf $(BUILD_DIR)

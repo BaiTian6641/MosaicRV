@@ -2,6 +2,8 @@
 prove
 cover
 mutant_64b_wrap
+mutant_inverted_cap_oob
+mutant_pp_no_underflow
 
 [options]
 prove: mode prove
@@ -11,6 +13,12 @@ cover: depth 1
 mutant_64b_wrap: mode bmc
 mutant_64b_wrap: depth 1
 mutant_64b_wrap: expect fail
+mutant_inverted_cap_oob: mode bmc
+mutant_inverted_cap_oob: depth 1
+mutant_inverted_cap_oob: expect fail
+mutant_pp_no_underflow: mode bmc
+mutant_pp_no_underflow: depth 1
+mutant_pp_no_underflow: expect fail
 
 [engines]
 smtbmc --nopresat z3
@@ -23,11 +31,19 @@ slang_so = os.environ.get("YOSYS_SLANG_SO", str(Path.home() / "mosaic-ref/eda/yo
 output("plugin -i " + slang_so)
 --pycode-end--
 
+# Real RTL / formula mutants (injected ONLY into SBY staged copies!):
+# 1. Drop 66-bit wrap guard in canonical mosaic_chimera_nano_mcu_fe.sv
 mutant_64b_wrap: !python3 -c "from pathlib import Path; p=Path('mosaic_chimera_nano_mcu_fe.sv'); s=p.read_text(); old='(linmem_end66_c > {2\'b00, linmem_limit_i})'; assert old in s; p.write_text(s.replace(old, '(linmem_end66_c[63:0] > linmem_limit_i)', 1))"
+# 2. Reproduce the exact [A0-P0-02] inverted cap_is_oob_c escape bug!
+mutant_inverted_cap_oob: !python3 -c "from pathlib import Path; p=Path('i08_sandbox_agu_a0.sv'); s=p.read_text(); old='wire        cap_is_oob_c  = !cap_is_sent_c && (({32\'d0, cap_off32_c} >= linmem_limit_i) || cap_sum33_c[32]);'; assert old in s; p.write_text(s.replace(old, 'wire        cap_is_oob_c  = !cap_is_sent_c && (cap_tgt32_c < linmem_base_i[31:0]) && ({32\'d0, cap_tgt32_c} >= linmem_limit_i);', 1))"
+# 3. Drop FE_STREAM_PP PUSH underflow check (`pp_base_i < pp_span64_c`)!
+mutant_pp_no_underflow: !python3 -c "from pathlib import Path; p=Path('i08_sandbox_agu_a0.sv'); s=p.read_text(); old='wire        pp_db_oob_c  = (pp_cnt_i == 5\'d0) || (pp_base_i < pp_span64_c) || (pp_base_i > linmem_limit_i);'; assert old in s; p.write_text(s.replace(old, 'wire        pp_db_oob_c  = (pp_cnt_i == 5\'d0) || (pp_base_i > linmem_limit_i);', 1))"
 
 prove: read_slang --single-unit -I. --top i08_sandbox_agu_a0 -DFORMAL mosaic_icg.sv mosaic_chimera_nano_mcu_fe.sv i08_sandbox_agu_a0.sv
 cover: read_slang --single-unit -I. --top i08_sandbox_agu_a0 -DFORMAL -DFORMAL_COVER mosaic_icg.sv mosaic_chimera_nano_mcu_fe.sv i08_sandbox_agu_a0.sv
 mutant_64b_wrap: read_slang --single-unit -I. --top i08_sandbox_agu_a0 -DFORMAL mosaic_icg.sv mosaic_chimera_nano_mcu_fe.sv i08_sandbox_agu_a0.sv
+mutant_inverted_cap_oob: read_slang --single-unit -I. --top i08_sandbox_agu_a0 -DFORMAL mosaic_icg.sv mosaic_chimera_nano_mcu_fe.sv i08_sandbox_agu_a0.sv
+mutant_pp_no_underflow: read_slang --single-unit -I. --top i08_sandbox_agu_a0 -DFORMAL mosaic_icg.sv mosaic_chimera_nano_mcu_fe.sv i08_sandbox_agu_a0.sv
 
 prep -flatten -top i08_sandbox_agu_a0
 opt -full

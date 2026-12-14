@@ -233,7 +233,7 @@ module tang_axi4_smart_hub #(
     if ((addr[63:32] == 32'd0) && (addr[31:30] == 2'b01)) return 3'd0; // SLV0: 1 GiB DDR3 / 64 KiB L2
     if ((addr[63:32] == 32'd0) && (addr[31:23] == 9'h040))return 3'd1; // SLV1: 8 MiB XIP Cache+Prefetch
     if ((addr[63:32] == 32'd0) && (addr[31:14] == 18'h20000)) return 3'd2; // SLV2: 16 KiB BootROM
-    if (decode_mmio_sub(addr) != MMIO_NONE)               return 3'd3; // SLV3: MMIO Peripheral Sub-Bridge
+    if ((len == 8'd0) && (decode_mmio_sub(addr) != MMIO_NONE)) return 3'd3; // SLV3: MMIO Peripheral Sub-Bridge (single-beat)
     return S_IDX_W'(ERR_SLAVE);
   endfunction
   /* verilator lint_on UNUSEDSIGNAL */
@@ -388,7 +388,11 @@ module tang_axi4_smart_hub #(
   logic [NUM_MASTERS-1:0][3:0]         err_wid_q, err_rid_q;
   logic [NUM_MASTERS-1:0][7:0]         err_rlen_q;
   logic [NUM_MASTERS-1:0]              err_bvalid_q, err_rvalid_q;
-  logic [NUM_MASTERS-1:0]              err_wslverr_q, err_rslverr_q;
+  logic [NUM_MASTERS-1:0]              err_wslverr_q, err_rslverr_q, err_rtimeout_q;
+
+  logic [NUM_SLAVES-1:0]               slv_rd_quarantine_q;
+  logic [NUM_SLAVES-1:0]               slv_wr_quarantine_q;
+  logic [NUM_SLAVES-1:0]               slv_wr_q_send_w_q;
 
   logic [NUM_SLAVES-1:0][NUM_MASTERS-1:0] s_wr_req, s_wr_gnt, s_rd_req, s_rd_gnt;
   logic [NUM_SLAVES-1:0][M_IDX_W-1:0]     s_wr_win, s_rd_win;
@@ -400,15 +404,17 @@ module tang_axi4_smart_hub #(
   generate
     for (s_i = 0; s_i < NUM_SLAVES; s_i = s_i + 1) begin : gen_slave_arbs
       for (m_i = 0; m_i < NUM_MASTERS; m_i = m_i + 1) begin : gen_s_reqs
-        assign s_wr_req[s_i][m_i] = wr_busy_q[m_i] && (wr_tgt_q[m_i] == S_IDX_W'(s_i));
-        assign s_rd_req[s_i][m_i] = rd_busy_q[m_i] && (rd_tgt_q[m_i] == S_IDX_W'(s_i));
+        assign s_wr_req[s_i][m_i] = wr_busy_q[m_i] && (wr_tgt_q[m_i] == S_IDX_W'(s_i)) && !slv_wr_quarantine_q[s_i];
+        assign s_rd_req[s_i][m_i] = rd_busy_q[m_i] && (rd_tgt_q[m_i] == S_IDX_W'(s_i)) && !slv_rd_quarantine_q[s_i];
       end
 
-      assign s_wr_timeout[s_i] = (TIMEOUT_CYCLES == 262144) ? s_wr_wdog_q[s_i][18] : (s_wr_wdog_q[s_i] >= 19'(TIMEOUT_CYCLES));
-      assign s_rd_timeout[s_i] = (TIMEOUT_CYCLES == 262144) ? s_rd_wdog_q[s_i][18] : (s_rd_wdog_q[s_i] >= 19'(TIMEOUT_CYCLES));
+      assign s_wr_timeout[s_i] = s_wr_vld[s_i] &&
+          ((TIMEOUT_CYCLES == 262144) ? s_wr_wdog_q[s_i][18] : (s_wr_wdog_q[s_i] >= 19'(TIMEOUT_CYCLES)));
+      assign s_rd_timeout[s_i] = s_rd_vld[s_i] &&
+          ((TIMEOUT_CYCLES == 262144) ? s_rd_wdog_q[s_i][18] : (s_rd_wdog_q[s_i] >= 19'(TIMEOUT_CYCLES)));
 
-      wire s_wr_done_c = (ss_bvalid[s_i] && sm_bready[s_i]) || s_wr_timeout[s_i];
-      wire s_rd_done_c = (ss_rvalid[s_i] && sm_rready[s_i] && ss_rlast[s_i]) || s_rd_timeout[s_i];
+      wire s_wr_done_c = (s_wr_vld[s_i] && !slv_wr_quarantine_q[s_i] && ss_bvalid[s_i] && sm_bready[s_i]) || s_wr_timeout[s_i];
+      wire s_rd_done_c = (s_rd_vld[s_i] && !slv_rd_quarantine_q[s_i] && ss_rvalid[s_i] && sm_rready[s_i] && ss_rlast[s_i]) || s_rd_timeout[s_i];
 
       rr_arbiter #(
           .N            (NUM_MASTERS),
@@ -447,10 +453,17 @@ module tang_axi4_smart_hub #(
           s_wr_wdog_q[s_i] <= 19'd0;
           s_rd_wdog_q[s_i] <= 19'd0;
         end else begin
-          if (s_wr_vld[s_i] && !s_wr_done_c) s_wr_wdog_q[s_i] <= s_wr_wdog_q[s_i] + 19'd1;
-          else                               s_wr_wdog_q[s_i] <= 19'd0;
-          if (s_rd_vld[s_i] && !s_rd_done_c) s_rd_wdog_q[s_i] <= s_rd_wdog_q[s_i] + 19'd1;
-          else                               s_rd_wdog_q[s_i] <= 19'd0;
+          // Only tick watchdog while slave has not yet presented a valid response (never on master RREADY/BREADY stall!)
+          if (s_wr_vld[s_i] && !s_wr_done_c) begin
+            if (!ss_bvalid[s_i]) s_wr_wdog_q[s_i] <= s_wr_wdog_q[s_i] + 19'd1;
+          end else begin
+            s_wr_wdog_q[s_i] <= 19'd0;
+          end
+          if (s_rd_vld[s_i] && !s_rd_done_c) begin
+            if (!ss_rvalid[s_i]) s_rd_wdog_q[s_i] <= s_rd_wdog_q[s_i] + 19'd1;
+          end else begin
+            s_rd_wdog_q[s_i] <= 19'd0;
+          end
         end
       end
     end
@@ -485,7 +498,14 @@ module tang_axi4_smart_hub #(
       sm_arvalid[s] = 1'b0;
       sm_rready[s]  = 1'b0;
 
-      if (s_wr_vld[s] && !s_wr_timeout[s]) begin
+      if (slv_wr_quarantine_q[s]) begin
+        // Quarantine sink: drain orphaned write response (and zero-strobe W if AW was sent without W)
+        sm_wdata[s]  = 64'd0;
+        sm_wstrb[s]  = 8'h00;
+        sm_wlast[s]  = 1'b1;
+        sm_wvalid[s] = slv_wr_q_send_w_q[s];
+        sm_bready[s] = 1'b1;
+      end else if (s_wr_vld[s] && !s_wr_timeout[s]) begin
         sm_awid[s]    = ms_awid[s_wr_win[s]];
         sm_awaddr[s]  = ms_awaddr[s_wr_win[s]];
         sm_awlen[s]   = ms_awlen[s_wr_win[s]];
@@ -499,7 +519,10 @@ module tang_axi4_smart_hub #(
         sm_wvalid[s]  = ms_wvalid[s_wr_win[s]] && !wr_w_done_q[s_wr_win[s]];
         sm_bready[s]  = ms_bready[s_wr_win[s]];
       end
-      if (s_rd_vld[s] && !s_rd_timeout[s]) begin
+      if (slv_rd_quarantine_q[s]) begin
+        // Quarantine sink: absorb and discard all orphaned read beats until ss_rlast[s]
+        sm_rready[s] = 1'b1;
+      end else if (s_rd_vld[s] && !s_rd_timeout[s]) begin
         sm_arid[s]    = ms_arid[s_rd_win[s]];
         sm_araddr[s]  = ms_araddr[s_rd_win[s]];
         sm_arlen[s]   = ms_arlen[s_rd_win[s]];
@@ -533,20 +556,12 @@ module tang_axi4_smart_hub #(
           mm_bresp[m]   = err_wslverr_q[m] ? AXI_RESP_SLVERR : AXI_RESP_DECERR;
         end else begin
           sw_v = wr_tgt_q[m][$clog2(NUM_SLAVES)-1:0];
-          if (s_wr_gnt[sw_v][m]) begin
-            if (s_wr_timeout[sw_v]) begin
-              mm_awready[m] = !wr_aw_sent_q[m];
-              mm_wready[m]  = !wr_w_done_q[m];
-              mm_bvalid[m]  = 1'b1;
-              mm_bid[m]     = ms_awid[m];
-              mm_bresp[m]   = AXI_RESP_SLVERR;
-            end else begin
-              mm_awready[m] = ss_awready[sw_v] && !wr_aw_sent_q[m];
-              mm_wready[m]  = ss_wready[sw_v]  && !wr_w_done_q[m];
-              mm_bvalid[m]  = ss_bvalid[sw_v];
-              mm_bid[m]     = ss_bid[sw_v];
-              mm_bresp[m]   = ss_bresp[sw_v];
-            end
+          if (s_wr_gnt[sw_v][m] && !s_wr_timeout[sw_v]) begin
+            mm_awready[m] = ss_awready[sw_v] && !wr_aw_sent_q[m];
+            mm_wready[m]  = ss_wready[sw_v]  && !wr_w_done_q[m];
+            mm_bvalid[m]  = ss_bvalid[sw_v];
+            mm_bid[m]     = ss_bid[sw_v];
+            mm_bresp[m]   = ss_bresp[sw_v];
           end
         end
       end
@@ -556,27 +571,18 @@ module tang_axi4_smart_hub #(
           mm_arready[m] = !rd_ar_sent_q[m];
           mm_rvalid[m]  = err_rvalid_q[m];
           mm_rid[m]     = err_rid_q[m];
-          mm_rdata[m]   = 64'hBAD0_DEC0_BAD0_DEC0;
+          mm_rdata[m]   = err_rtimeout_q[m] ? 64'hDEAD_713E_DEAD_713E : 64'hBAD0_DEC0_BAD0_DEC0;
           mm_rresp[m]   = err_rslverr_q[m] ? AXI_RESP_SLVERR : AXI_RESP_DECERR;
           mm_rlast[m]   = (err_rlen_q[m] == 8'd0);
         end else begin
           sr_v = rd_tgt_q[m][$clog2(NUM_SLAVES)-1:0];
-          if (s_rd_gnt[sr_v][m]) begin
-            if (s_rd_timeout[sr_v]) begin
-              mm_arready[m] = !rd_ar_sent_q[m];
-              mm_rvalid[m]  = 1'b1;
-              mm_rid[m]     = ms_arid[m];
-              mm_rdata[m]   = 64'hDEAD_713E_DEAD_713E;
-              mm_rresp[m]   = AXI_RESP_SLVERR;
-              mm_rlast[m]   = 1'b1;
-            end else begin
-              mm_arready[m] = ss_arready[sr_v] && !rd_ar_sent_q[m];
-              mm_rvalid[m]  = ss_rvalid[sr_v];
-              mm_rid[m]     = ss_rid[sr_v];
-              mm_rdata[m]   = ss_rdata[sr_v];
-              mm_rresp[m]   = ss_rresp[sr_v];
-              mm_rlast[m]   = ss_rlast[sr_v];
-            end
+          if (s_rd_gnt[sr_v][m] && !s_rd_timeout[sr_v]) begin
+            mm_arready[m] = ss_arready[sr_v] && !rd_ar_sent_q[m];
+            mm_rvalid[m]  = ss_rvalid[sr_v];
+            mm_rid[m]     = ss_rid[sr_v];
+            mm_rdata[m]   = ss_rdata[sr_v];
+            mm_rresp[m]   = ss_rresp[sr_v];
+            mm_rlast[m]   = ss_rlast[sr_v];
           end
         end
       end
@@ -614,20 +620,51 @@ module tang_axi4_smart_hub #(
       err_rlen_q       <= '0;
       err_bvalid_q     <= '0;
       err_rvalid_q     <= '0;
-      err_wslverr_q    <= '0;
-      err_rslverr_q    <= '0;
-      txn_cnt_q        <= 64'd0;
-      err_cnt_q        <= 64'd0;
-      txn_inc_q        <= 3'd0;
-      err_inc_q        <= 3'd0;
-      timeout_sticky_q <= 1'b0;
+      err_wslverr_q       <= '0;
+      err_rslverr_q       <= '0;
+      err_rtimeout_q      <= '0;
+      slv_rd_quarantine_q <= '0;
+      slv_wr_quarantine_q <= '0;
+      slv_wr_q_send_w_q   <= '0;
+      txn_cnt_q           <= 64'd0;
+      err_cnt_q           <= 64'd0;
+      txn_inc_q           <= 3'd0;
+      err_inc_q           <= 3'd0;
+      timeout_sticky_q    <= 1'b0;
     end else begin
       automatic logic [2:0] t_inc_v = 3'd0;
       automatic logic [2:0] e_inc_v = 3'd0;
 
       if (|s_wr_timeout || |s_rd_timeout) timeout_sticky_q <= 1'b1;
 
+      // Per-Slave Post-Timeout Orphan Response Quarantine State Machines
+      for (int s = 0; s < int'(NUM_SLAVES); s = s + 1) begin
+        if (slv_rd_quarantine_q[s]) begin
+          if (ss_rvalid[s] && ss_rlast[s]) begin
+            slv_rd_quarantine_q[s] <= 1'b0;
+          end
+        end else if (s_rd_vld[s] && s_rd_timeout[s] && rd_ar_sent_q[s_rd_win[s]]) begin
+          slv_rd_quarantine_q[s] <= 1'b1;
+        end
+
+        if (slv_wr_quarantine_q[s]) begin
+          if (slv_wr_q_send_w_q[s] && ss_wready[s]) begin
+            slv_wr_q_send_w_q[s] <= 1'b0;
+          end
+          if (ss_bvalid[s]) begin
+            slv_wr_quarantine_q[s] <= 1'b0;
+            slv_wr_q_send_w_q[s]   <= 1'b0;
+          end
+        end else if (s_wr_vld[s] && s_wr_timeout[s] && wr_aw_sent_q[s_wr_win[s]]) begin
+          slv_wr_quarantine_q[s] <= 1'b1;
+          slv_wr_q_send_w_q[s]   <= !wr_w_done_q[s_wr_win[s]];
+        end
+      end
+
       for (int m = 0; m < int'(NUM_MASTERS); m = m + 1) begin
+        automatic logic [$clog2(NUM_SLAVES)-1:0] sw_m_v = wr_tgt_q[m][$clog2(NUM_SLAVES)-1:0];
+        automatic logic [$clog2(NUM_SLAVES)-1:0] sr_m_v = rd_tgt_q[m][$clog2(NUM_SLAVES)-1:0];
+
         // Write Channel Tracker
         if (!wr_busy_q[m]) begin
           if (ms_awvalid[m]) begin
@@ -639,6 +676,12 @@ module tang_axi4_smart_hub #(
             err_wslverr_q[m] <= 1'b0;
             err_bvalid_q[m]  <= 1'b0;
           end
+        end else if ((wr_tgt_q[m] != S_IDX_W'(ERR_SLAVE)) &&
+                     s_wr_gnt[sw_m_v][m] && s_wr_timeout[sw_m_v]) begin
+          // Transition timed-out write cleanly to ERR_SLAVE for stable AXI4 SLVERR completion
+          wr_tgt_q[m]      <= S_IDX_W'(ERR_SLAVE);
+          err_wslverr_q[m] <= 1'b1;
+          err_bvalid_q[m]  <= wr_aw_sent_q[m] && wr_w_done_q[m];
         end else begin
           automatic logic aw_now = wr_aw_sent_q[m] || (ms_awvalid[m] && mm_awready[m]);
           automatic logic w_now  = wr_w_done_q[m]  || (ms_wvalid[m]  && mm_wready[m] && ms_wlast[m]);
@@ -658,14 +701,23 @@ module tang_axi4_smart_hub #(
         // Read Channel Tracker
         if (!rd_busy_q[m]) begin
           if (ms_arvalid[m]) begin
-            rd_busy_q[m]     <= 1'b1;
-            rd_tgt_q[m]      <= decode_target64(ms_araddr[m], ms_arlen[m]);
-            rd_ar_sent_q[m]  <= 1'b0;
-            err_rid_q[m]     <= ms_arid[m];
-            err_rslverr_q[m] <= 1'b0;
-            err_rlen_q[m]    <= ms_arlen[m];
-            err_rvalid_q[m]  <= 1'b0;
+            rd_busy_q[m]      <= 1'b1;
+            rd_tgt_q[m]       <= decode_target64(ms_araddr[m], ms_arlen[m]);
+            rd_ar_sent_q[m]   <= 1'b0;
+            err_rid_q[m]      <= ms_arid[m];
+            err_rslverr_q[m]  <= 1'b0;
+            err_rtimeout_q[m] <= 1'b0;
+            err_rlen_q[m]     <= ms_arlen[m];
+            err_rvalid_q[m]   <= 1'b0;
           end
+        end else if ((rd_tgt_q[m] != S_IDX_W'(ERR_SLAVE)) &&
+                     s_rd_gnt[sr_m_v][m] && s_rd_timeout[sr_m_v]) begin
+          // Transition timed-out read cleanly to ERR_SLAVE: counts down remaining err_rlen_q[m]
+          // beats with RRESP=SLVERR and asserts RLAST ONLY on final beat (AMBA AXI4 A3.4.1)!
+          rd_tgt_q[m]       <= S_IDX_W'(ERR_SLAVE);
+          err_rslverr_q[m]  <= 1'b1;
+          err_rtimeout_q[m] <= 1'b1;
+          err_rvalid_q[m]   <= rd_ar_sent_q[m];
         end else begin
           if (ms_arvalid[m] && mm_arready[m]) begin
             rd_ar_sent_q[m] <= 1'b1;
@@ -673,11 +725,12 @@ module tang_axi4_smart_hub #(
           end
           if (mm_rvalid[m] && ms_rready[m]) begin
             if (mm_rlast[m]) begin
-              rd_busy_q[m]    <= 1'b0;
-              err_rvalid_q[m] <= 1'b0;
+              rd_busy_q[m]      <= 1'b0;
+              err_rvalid_q[m]   <= 1'b0;
+              err_rtimeout_q[m] <= 1'b0;
               t_inc_v = t_inc_v + 3'd1;
               if (mm_rresp[m] != AXI_RESP_OKAY) e_inc_v = e_inc_v + 3'd1;
-            end else if (rd_tgt_q[m] == S_IDX_W'(ERR_SLAVE)) begin
+            end else if (err_rlen_q[m] != 8'd0) begin
               err_rlen_q[m] <= err_rlen_q[m] - 8'd1;
             end
           end
@@ -752,20 +805,24 @@ module tang_axi4_smart_hub #(
   assign si_bid[1]       = so_awid[1];
 
   // ---- SLV2: 16 KiB Stage-0 BootROM Port B (Thin AXI4 -> 1RW WB Bridge) ----
-  logic        s2_busy_q, s2_we_q;
+  logic        s2_busy_q, s2_we_q, s2_err_q, s2_ack_hold_q;
   logic [3:0]  s2_id_q;
   logic [7:0]  s2_beats_q;
   logic [31:0] s2_addr_q;
 
   wire s2_rd_go_c   = !s2_busy_q && so_arvalid[2];
   wire s2_wr_go_c   = !s2_busy_q && !so_arvalid[2] && so_awvalid[2] && so_wvalid[2];
-  wire s2_rd_more_c = s2_busy_q && !s2_we_q && bram_wb_ack_i && (s2_beats_q != 8'd0);
+  wire s2_rd_vld_c  = s2_busy_q && !s2_we_q && (s2_err_q || s2_ack_hold_q || bram_wb_ack_i || bram_wb_err_i);
+  wire s2_rd_err_c  = s2_err_q || bram_wb_err_i;
+  wire s2_wr_vld_c  = s2_busy_q &&  s2_we_q && (s2_err_q || s2_ack_hold_q || bram_wb_ack_i || bram_wb_err_i);
+  wire s2_wr_err_c  = s2_err_q || bram_wb_err_i;
+  wire s2_rd_more_c = s2_rd_vld_c && !s2_rd_err_c && so_rready[2] && (s2_beats_q != 8'd0);
 
   assign si_arready[2] = s2_rd_go_c;
   assign si_awready[2] = s2_wr_go_c;
   assign si_wready[2]  = s2_wr_go_c;
 
-  assign bram_wb_cyc_o = s2_rd_go_c || s2_wr_go_c || s2_busy_q;
+  assign bram_wb_cyc_o = s2_rd_go_c || s2_wr_go_c || s2_rd_more_c || (s2_busy_q && !s2_err_q);
   assign bram_wb_stb_o = s2_rd_go_c || s2_wr_go_c || s2_rd_more_c;
   assign bram_wb_we_o  = s2_wr_go_c;
   assign bram_wb_adr_o = s2_rd_more_c ? (s2_addr_q + 32'd8)
@@ -774,50 +831,81 @@ module tang_axi4_smart_hub #(
   assign bram_wb_dat_o = so_wdata[2];
   assign bram_wb_sel_o = s2_wr_go_c ? so_wstrb[2] : 8'hFF;
 
-  assign si_rvalid[2]  = s2_busy_q && !s2_we_q && (bram_wb_ack_i || bram_wb_err_i);
-  assign si_rdata[2]   = bram_wb_dat_i;
-  assign si_rresp[2]   = bram_wb_err_i ? AXI_RESP_SLVERR : AXI_RESP_OKAY;
-  assign si_rlast[2]   = (s2_beats_q == 8'd0) || bram_wb_err_i;
+  assign si_rvalid[2]  = s2_rd_vld_c;
+  assign si_rdata[2]   = s2_rd_err_c ? 64'hBAD0_DEC0_BAD0_DEC0 : bram_wb_dat_i;
+  assign si_rresp[2]   = s2_rd_err_c ? AXI_RESP_SLVERR : AXI_RESP_OKAY;
+  assign si_rlast[2]   = (s2_beats_q == 8'd0);
   assign si_rid[2]     = s2_id_q;
 
-  assign si_bvalid[2]  = s2_busy_q && s2_we_q && (bram_wb_ack_i || bram_wb_err_i);
-  assign si_bresp[2]   = bram_wb_err_i ? AXI_RESP_SLVERR : AXI_RESP_OKAY;
+  assign si_bvalid[2]  = s2_wr_vld_c;
+  assign si_bresp[2]   = s2_wr_err_c ? AXI_RESP_SLVERR : AXI_RESP_OKAY;
   assign si_bid[2]     = s2_id_q;
 
   always_ff @(posedge clk_i) begin : ff_s2_bram_bridge
     if (!rst_ni) begin
-      s2_busy_q  <= 1'b0;
-      s2_we_q    <= 1'b0;
-      s2_id_q    <= 4'd0;
-      s2_beats_q <= 8'd0;
-      s2_addr_q  <= 32'd0;
+      s2_busy_q     <= 1'b0;
+      s2_we_q       <= 1'b0;
+      s2_err_q      <= 1'b0;
+      s2_ack_hold_q <= 1'b0;
+      s2_id_q       <= 4'd0;
+      s2_beats_q    <= 8'd0;
+      s2_addr_q     <= 32'd0;
     end else if (!s2_busy_q) begin
       if (s2_rd_go_c) begin
-        s2_busy_q  <= 1'b1;
-        s2_we_q    <= 1'b0;
-        s2_id_q    <= so_arid[2];
-        s2_beats_q <= so_arlen[2];
-        s2_addr_q  <= so_araddr[2][31:0];
+        s2_busy_q     <= 1'b1;
+        s2_we_q       <= 1'b0;
+        s2_err_q      <= 1'b0;
+        s2_ack_hold_q <= 1'b0;
+        s2_id_q       <= so_arid[2];
+        s2_beats_q    <= so_arlen[2];
+        s2_addr_q     <= so_araddr[2][31:0];
       end else if (s2_wr_go_c) begin
-        s2_busy_q  <= 1'b1;
-        s2_we_q    <= 1'b1;
-        s2_id_q    <= so_awid[2];
-        s2_beats_q <= 8'd0;
-        s2_addr_q  <= so_awaddr[2][31:0];
+        s2_busy_q     <= 1'b1;
+        s2_we_q       <= 1'b1;
+        s2_err_q      <= 1'b0;
+        s2_ack_hold_q <= 1'b0;
+        s2_id_q       <= so_awid[2];
+        s2_beats_q    <= 8'd0;
+        s2_addr_q     <= so_awaddr[2][31:0];
       end
-    end else if (bram_wb_ack_i || bram_wb_err_i) begin
-      if (!s2_we_q && !bram_wb_err_i && (s2_beats_q != 8'd0)) begin
-        s2_beats_q <= s2_beats_q - 8'd1;
-        s2_addr_q  <= s2_addr_q + 32'd8;
-      end else begin
-        s2_busy_q <= 1'b0;
+    end else if (!s2_we_q) begin
+      if (s2_rd_vld_c) begin
+        if (so_rready[2]) begin
+          s2_ack_hold_q <= 1'b0;
+          if (s2_beats_q != 8'd0) begin
+            s2_beats_q <= s2_beats_q - 8'd1;
+            if (s2_rd_err_c) begin
+              s2_err_q <= 1'b1;
+            end else begin
+              s2_addr_q <= s2_addr_q + 32'd8;
+            end
+          end else begin
+            s2_busy_q <= 1'b0;
+            s2_err_q  <= 1'b0;
+          end
+        end else begin
+          if (s2_rd_err_c) s2_err_q      <= 1'b1;
+          else             s2_ack_hold_q <= 1'b1;
+        end
+      end
+    end else begin
+      if (s2_wr_vld_c) begin
+        if (so_bready[2]) begin
+          s2_busy_q     <= 1'b0;
+          s2_err_q      <= 1'b0;
+          s2_ack_hold_q <= 1'b0;
+        end else begin
+          if (s2_wr_err_c) s2_err_q      <= 1'b1;
+          else             s2_ack_hold_q <= 1'b1;
+        end
       end
     end
   end
 
   // ---- SLV3: Low-Speed MMIO Peripheral Sub-Bridge (2-Tier Isolation!) ----
-  logic        s3_busy_q, s3_we_q;
+  logic        s3_busy_q, s3_we_q, s3_ack_hold_q, s3_err_hold_q;
   logic [3:0]  s3_id_q, s3_sub_q;
+  logic [63:0] s3_dat_hold_q;
 
   wire [3:0] s3_rd_sub_c   = decode_mmio_sub(so_araddr[3]);
   wire [3:0] s3_wr_sub_c   = decode_mmio_sub(so_awaddr[3]);
@@ -860,36 +948,55 @@ module tang_axi4_smart_hub #(
     endcase
   end
 
-  assign si_rvalid[3] = s3_busy_q && !s3_we_q && (s3_ack_c || s3_err_c);
-  assign si_rdata[3]  = s3_dat_c;
-  assign si_rresp[3]  = s3_err_c ? AXI_RESP_SLVERR : AXI_RESP_OKAY;
+  wire s3_rsp_vld_c = s3_busy_q && (s3_ack_hold_q || s3_err_hold_q || s3_ack_c || s3_err_c);
+  wire s3_rsp_err_c = s3_err_hold_q || (!s3_ack_hold_q && s3_err_c);
+  wire s3_rsp_rdy_c = s3_we_q ? so_bready[3] : so_rready[3];
+
+  assign si_rvalid[3] = s3_rsp_vld_c && !s3_we_q;
+  assign si_rdata[3]  = (s3_ack_hold_q || s3_err_hold_q) ? s3_dat_hold_q : s3_dat_c;
+  assign si_rresp[3]  = s3_rsp_err_c ? AXI_RESP_SLVERR : AXI_RESP_OKAY;
   assign si_rlast[3]  = 1'b1;
   assign si_rid[3]    = s3_id_q;
 
-  assign si_bvalid[3] = s3_busy_q && s3_we_q && (s3_ack_c || s3_err_c);
-  assign si_bresp[3]  = s3_err_c ? AXI_RESP_SLVERR : AXI_RESP_OKAY;
+  assign si_bvalid[3] = s3_rsp_vld_c && s3_we_q;
+  assign si_bresp[3]  = s3_rsp_err_c ? AXI_RESP_SLVERR : AXI_RESP_OKAY;
   assign si_bid[3]    = s3_id_q;
 
   always_ff @(posedge clk_i) begin : ff_s3_mmio_bridge
     if (!rst_ni) begin
-      s3_busy_q <= 1'b0;
-      s3_we_q   <= 1'b0;
-      s3_id_q   <= 4'd0;
-      s3_sub_q  <= MMIO_NONE;
+      s3_busy_q     <= 1'b0;
+      s3_we_q       <= 1'b0;
+      s3_ack_hold_q <= 1'b0;
+      s3_err_hold_q <= 1'b0;
+      s3_id_q       <= 4'd0;
+      s3_sub_q      <= MMIO_NONE;
+      s3_dat_hold_q <= 64'd0;
     end else if (!s3_busy_q) begin
       if (s3_rd_go_c) begin
-        s3_busy_q <= 1'b1;
-        s3_we_q   <= 1'b0;
-        s3_id_q   <= so_arid[3];
-        s3_sub_q  <= s3_rd_sub_c;
+        s3_busy_q     <= 1'b1;
+        s3_we_q       <= 1'b0;
+        s3_ack_hold_q <= 1'b0;
+        s3_err_hold_q <= 1'b0;
+        s3_id_q       <= so_arid[3];
+        s3_sub_q      <= s3_rd_sub_c;
       end else if (s3_wr_go_c) begin
-        s3_busy_q <= 1'b1;
-        s3_we_q   <= 1'b1;
-        s3_id_q   <= so_awid[3];
-        s3_sub_q  <= s3_wr_sub_c;
+        s3_busy_q     <= 1'b1;
+        s3_we_q       <= 1'b1;
+        s3_ack_hold_q <= 1'b0;
+        s3_err_hold_q <= 1'b0;
+        s3_id_q       <= so_awid[3];
+        s3_sub_q      <= s3_wr_sub_c;
       end
-    end else if (s3_ack_c || s3_err_c) begin
-      s3_busy_q <= 1'b0;
+    end else if (s3_rsp_vld_c) begin
+      if (s3_rsp_rdy_c) begin
+        s3_busy_q     <= 1'b0;
+        s3_ack_hold_q <= 1'b0;
+        s3_err_hold_q <= 1'b0;
+      end else if (!s3_ack_hold_q && !s3_err_hold_q) begin
+        s3_ack_hold_q <= s3_ack_c && !s3_err_c;
+        s3_err_hold_q <= s3_err_c;
+        s3_dat_hold_q <= s3_dat_c;
+      end
     end
   end
 

@@ -307,11 +307,22 @@ module tang_l2_cache_64k #(
   wire pf_buf_busy_rsp_c = ((st_q == ST_TAG_CHK) && pf_hit_w) ||
                            (st_q == ST_BUF_HIT) ||
                            ((st_q == ST_RSP_R) && rsp_from_pf_q);
+  // Same-cycle combinational cancel when ST_TAG_CHK hits/writes/evicts-dirty the exact
+  // in-flight MEM_PF line (closes 1-cycle race where `pf_cancel_q <= 1` lags `mem_rsp_valid_i`!).
+  wire pf_cancel_now_c   = (st_q == ST_TAG_CHK) && (
+                             (tag_hit_w && (pf_req_addr32_q == req_addr32_w)) ||
+                             (!tag_hit_w && victim_dirty_w && (pf_req_addr32_q == victim_addr32_w)) ||
+                             (!tag_hit_w && req_we_q && (pf_req_addr32_q == req_addr32_w) &&
+                              ((victim_dirty_w && wbb_valid_q) || wbb_hit_w))
+                           );
+  wire pf_consume_now_c  = (st_q == ST_TAG_CHK) && !tag_hit_w &&
+                           !(victim_dirty_w && wbb_valid_q) && !wbb_hit_w && !pf_hit_w &&
+                           pf_inflight_hit_w;
   // Always capture fresh MEM_PF data into pf_data_q if not cancelled so in-flight ST_TAG_CHK->ST_BUF_HIT
   // cannot return stale pf_data_q when l2_en_i drops or flush_req_c pulses on the response cycle!
   wire pf_cap_dat_c      = mem_rsp_valid_i && (mem_inflight_q == MEM_PF) &&
-                           !pf_cancel_q && !pf_buf_busy_rsp_c;
-  wire pf_cap_wr_c       = pf_cap_dat_c && l2_en_i && !flush_req_c && !in_flush_q;
+                           !pf_cancel_q && !pf_cancel_now_c && !pf_buf_busy_rsp_c;
+  wire pf_cap_wr_c       = pf_cap_dat_c && l2_en_i && !flush_req_c && !in_flush_q && !pf_consume_now_c;
   wire pf_ld_wbb_c       = (st_q == ST_BUF_HIT) && buf_hit_is_wbb_q &&
                            !req_we_q && !(buf_hit_bypass_r_c && s_axi_rready_i);
   wire pf_ld_mem_c       = ((st_q == ST_BYP_WAIT) || (st_q == ST_FILL_WAIT)) &&
@@ -703,7 +714,15 @@ module tang_l2_cache_64k #(
               end
             end
 
-            // Keep prefetch buffer coherent if a dirty victim is being evicted
+            // Keep prefetch buffer coherent on demand/write misses & dirty evictions!
+            if (pf_pending_q && (pf_req_addr32_q == req_addr32_w)) pf_pending_q <= 1'b0;
+            if (req_we_q) begin
+              if (pf_valid_q && (pf_addr32_q == req_addr32_w)) pf_valid_q <= 1'b0;
+              if ((mem_inflight_q == MEM_PF) && (pf_req_addr32_q == req_addr32_w) &&
+                  ((victim_dirty_w && wbb_valid_q) || wbb_hit_w)) begin
+                pf_cancel_q <= 1'b1;
+              end
+            end
             if (victim_dirty_w) begin
               if (pf_valid_q && (pf_addr32_q == victim_addr32_w)) pf_valid_q <= 1'b0;
               if ((mem_inflight_q == MEM_PF) && (pf_req_addr32_q == victim_addr32_w)) pf_cancel_q <= 1'b1;

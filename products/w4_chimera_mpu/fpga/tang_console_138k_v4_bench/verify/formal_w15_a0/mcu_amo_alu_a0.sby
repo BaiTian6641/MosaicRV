@@ -2,6 +2,7 @@
 prove
 cover
 mutant_signed_ovf
+mutant_cas_writes_on_fail
 
 [options]
 prove: mode prove
@@ -11,6 +12,9 @@ cover: depth 1
 mutant_signed_ovf: mode bmc
 mutant_signed_ovf: depth 1
 mutant_signed_ovf: expect fail
+mutant_cas_writes_on_fail: mode bmc
+mutant_cas_writes_on_fail: depth 1
+mutant_cas_writes_on_fail: expect fail
 
 [engines]
 smtbmc --nopresat z3
@@ -24,10 +28,12 @@ output("plugin -i " + slang_so)
 --pycode-end--
 
 mutant_signed_ovf: !python3 -c "from pathlib import Path; p=Path('mcu_amo_alu.sv'); s=p.read_text(); old='assign lt_s_c      = (a_sgn_c != b_sgn_c) ? a_sgn_c : lt_u_c;'; assert old in s; p.write_text(s.replace(old, 'assign lt_s_c      = sub_u_c[63];', 1))"
+mutant_cas_writes_on_fail: !python3 -c "from pathlib import Path; p=Path('mcu_amo_alu.sv'); s=p.read_text(); old='new_field_c = cas_en_i ? (cas_match_c ? b_u_c : a_u_c) : amo_res_c;'; assert old in s; p.write_text(s.replace(old, 'new_field_c = cas_en_i ? b_u_c : amo_res_c;', 1))"
 
 prove: read_slang --single-unit -I. --top mcu_amo_alu_a0 -DFORMAL mosaic_pkg.sv mcu_amo_alu.sv mcu_amo_alu_a0.sv
 cover: read_slang --single-unit -I. --top mcu_amo_alu_a0 -DFORMAL -DFORMAL_COVER mosaic_pkg.sv mcu_amo_alu.sv mcu_amo_alu_a0.sv
 mutant_signed_ovf: read_slang --single-unit -I. --top mcu_amo_alu_a0 -DFORMAL mosaic_pkg.sv mcu_amo_alu.sv mcu_amo_alu_a0.sv
+mutant_cas_writes_on_fail: read_slang --single-unit -I. --top mcu_amo_alu_a0 -DFORMAL mosaic_pkg.sv mcu_amo_alu.sv mcu_amo_alu_a0.sv
 
 prep -flatten -top mcu_amo_alu_a0
 opt -full
