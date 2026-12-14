@@ -95,6 +95,10 @@ package mcu_core_pkg;
   localparam logic [11:0] CSR_MCU_PWR_STAT     = 12'h7DF;
   localparam logic [11:0] CSR_FP_OPS64         = 12'h7E0;
   localparam logic [11:0] CSR_FP_DUAL64        = 12'h7E1;
+  // v5.3 A0 Hardening: Explicit Guest Code/CF Region Limits & Posted STB Bus-Error Status
+  localparam logic [11:0] CSR_CHIM_CODE_LIM    = 12'h7E2;
+  localparam logic [11:0] CSR_CHIM_CF_LIM      = 12'h7E3;
+  localparam logic [11:0] CSR_MCU_BUS_ERR      = 12'h7E4;
 
   // Canonical IEEE-754 FP Formats & Disaggregated Lane Operations (matches mcu_fp_lane.sv)
   /* verilator lint_off UNUSEDPARAM */
@@ -585,6 +589,7 @@ package mcu_core_pkg;
     logic                is_lr;
     logic                is_sc;
     logic                is_cas;
+    logic                is_casq;
     logic                we;
     logic                is_split;
     logic                zext32;

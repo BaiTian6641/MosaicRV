@@ -62,6 +62,7 @@ module mcu_id_rf_stage #(
     input  logic                       nif_p1_valid_i,
     input  logic [31:0]                nif_p1_word32_i,
     input  logic                       nif_p1_is_rvc_i,
+    input  logic                       nif_acc_err_i = 1'b0,
 
     // Chimera-Nano Pipelined Guest µop Injection -> Shared CORE_NPIPE ID (2-Wide Pipe-0 + Pipe-1!)
     input  logic                       fe_pipe_valid_i,
@@ -82,6 +83,7 @@ module mcu_id_rf_stage #(
     output logic [63:0]                id_next_pc_o,
     output logic [31:0]                id_ir_o,
     output logic                       id_is_rvc_o,
+    output logic                       id_acc_err_o,
     output mosaic_pkg::decode_ctl_t    np_dec_o,
     output logic                       np_id_is_fast_o,
     output logic                       np_id_lu_o,
@@ -179,7 +181,13 @@ module mcu_id_rf_stage #(
     output mcu_core_pkg::rvv_dec_t     rvv_dec_o,
     output mcu_core_pkg::fp_dec_t      cur_fp_dec_o,
     output logic [63:0]                vset_new_vtype_o,
-    output logic [7:0]                 vset_new_vl_o
+    output logic [7:0]                 vset_new_vl_o,
+    // [A0-P1-01]: Zero-overhead MBIST collar for u_rf_cold_sram (512x64 ECOS SRAM)
+    input  logic                       mbist_en_i   = 1'b0,
+    input  logic                       mbist_we_i   = 1'b0,
+    input  logic [8:0]                 mbist_addr_i = 9'd0,
+    input  logic [63:0]                mbist_din_i  = 64'd0,
+    output logic [63:0]                mbist_dout_o
 );
 
   import mcu_core_pkg::*;
@@ -195,6 +203,7 @@ module mcu_id_rf_stage #(
   logic [63:0]  id_next_pc_q;
   logic [31:0]  id_ir_q;
   logic         id_is_rvc_q;
+  logic         id_acc_err_q;
   bpu_pred_t    id_pred_q;
   fe_sideband_t id_sb_q;
 
@@ -245,6 +254,7 @@ module mcu_id_rf_stage #(
   assign id_next_pc_o    = id_next_pc_q;
   assign id_ir_o         = id_ir_q;
   assign id_is_rvc_o     = id_is_rvc_q;
+  assign id_acc_err_o    = id_acc_err_q;
   // Guest pipe is strictly independent of native EX branch squash (`ex_squash_w`): use `np_flush_all_i`!
   assign fe_pipe_ready_o = in_guest_pipe_i && !np_stall_id_i && !np_flush_all_i;
 
@@ -274,7 +284,8 @@ module mcu_id_rf_stage #(
                          p1_fp_dec_c.valid && p1_fp_dec_c.is_p1_ok;
 
   // MUL/DIV/REM + Full RV64B + Zicond + Disaggregated Scalar FP + Pipelined Guest µops ALL stay in CORE_NPIPE!
-  assign np_id_is_fast_c = id_from_guest_q ? 1'b1
+  assign np_id_is_fast_c = id_acc_err_q    ? 1'b0
+                         : id_from_guest_q ? 1'b1
                          : np_fp_dec_c.is_fp_insn ? id_p0_fp_fast_c
                          : (
                            np_dec_ext_c.valid && !np_dec_ext_c.illegal &&
@@ -663,15 +674,16 @@ module mcu_id_rf_stage #(
 
   ics55_ecos_sram_512x64_m4 u_rf_cold_sram (
       .CLK  (clk_i),
-      .CEB  (!(cold_we_c || cold_rd_go_c)),
-      .GWEB (!cold_we_c),
+      .CEB  (mbist_en_i ? 1'b0         : !(cold_we_c || cold_rd_go_c)),
+      .GWEB (mbist_en_i ? ~mbist_we_i  : !cold_we_c),
       .WEB  (64'h0000_0000_0000_0000),
-      .A    (cold_we_c ? rf_wb_addr9_c : cold_rd_addr_c),
-      .D    (rf_wb_data_i),
+      .A    (mbist_en_i ? mbist_addr_i : (cold_we_c ? rf_wb_addr9_c : cold_rd_addr_c)),
+      .D    (mbist_en_i ? mbist_din_i  : rf_wb_data_i),
       .Q    (cold_sram_q_w),
       .MARE (1'b0),
-      .MAR  (4'b0000)
+      .MAR  (4'b1000)
   );
+  assign mbist_dout_o = cold_sram_q_w;
 
 `ifndef SYNTHESIS
   always_ff @(posedge clk_i) begin : assert_w1_hot_only
@@ -910,29 +922,37 @@ module mcu_id_rf_stage #(
     f3_v            = cur_ir_i[14:12];
     f5_v            = cur_ir_i[31:27];
 
-    if (!cur_is_rvc_i && (cur_ir_i[6:0] == mosaic_pkg::OP_AMO) && (f3_v <= 3'b011)) begin
-      amo_dec_o.size = f3_v;
-      case (f5_v)
-        5'b00010: if ((cur_ir_i[24:20] == 5'd0) && (f3_v >= 3'b010)) begin
-          amo_dec_o.valid = 1'b1; amo_dec_o.is_lr = 1'b1;
-        end
-        5'b00011: if (f3_v >= 3'b010) begin
-          amo_dec_o.valid = 1'b1; amo_dec_o.is_sc = 1'b1;
-        end
-        5'b00101: begin
-          amo_dec_o.valid = 1'b1; amo_dec_o.is_cas = 1'b1; amo_dec_o.op = mosaic_pkg::AMO_SWAP;
-        end
-        5'b00001: begin amo_dec_o.valid = 1'b1; amo_dec_o.op = mosaic_pkg::AMO_SWAP; end
-        5'b00000: begin amo_dec_o.valid = 1'b1; amo_dec_o.op = mosaic_pkg::AMO_ADD;  end
-        5'b00100: begin amo_dec_o.valid = 1'b1; amo_dec_o.op = mosaic_pkg::AMO_XOR;  end
-        5'b01100: begin amo_dec_o.valid = 1'b1; amo_dec_o.op = mosaic_pkg::AMO_AND;  end
-        5'b01000: begin amo_dec_o.valid = 1'b1; amo_dec_o.op = mosaic_pkg::AMO_OR;   end
-        5'b10000: begin amo_dec_o.valid = 1'b1; amo_dec_o.op = mosaic_pkg::AMO_MIN;  end
-        5'b10100: begin amo_dec_o.valid = 1'b1; amo_dec_o.op = mosaic_pkg::AMO_MAX;  end
-        5'b11000: begin amo_dec_o.valid = 1'b1; amo_dec_o.op = mosaic_pkg::AMO_MINU; end
-        5'b11100: begin amo_dec_o.valid = 1'b1; amo_dec_o.op = mosaic_pkg::AMO_MAXU; end
-        default: ;
-      endcase
+    if (!cur_is_rvc_i && (cur_ir_i[6:0] == mosaic_pkg::OP_AMO)) begin
+      if (f3_v <= 3'b011) begin
+        amo_dec_o.size = f3_v;
+        case (f5_v)
+          5'b00010: if ((cur_ir_i[24:20] == 5'd0) && (f3_v >= 3'b010)) begin
+            amo_dec_o.valid = 1'b1; amo_dec_o.is_lr = 1'b1;
+          end
+          5'b00011: if (f3_v >= 3'b010) begin
+            amo_dec_o.valid = 1'b1; amo_dec_o.is_sc = 1'b1;
+          end
+          5'b00101: begin
+            amo_dec_o.valid = 1'b1; amo_dec_o.is_cas = 1'b1; amo_dec_o.op = mosaic_pkg::AMO_SWAP;
+          end
+          5'b00001: begin amo_dec_o.valid = 1'b1; amo_dec_o.op = mosaic_pkg::AMO_SWAP; end
+          5'b00000: begin amo_dec_o.valid = 1'b1; amo_dec_o.op = mosaic_pkg::AMO_ADD;  end
+          5'b00100: begin amo_dec_o.valid = 1'b1; amo_dec_o.op = mosaic_pkg::AMO_XOR;  end
+          5'b01100: begin amo_dec_o.valid = 1'b1; amo_dec_o.op = mosaic_pkg::AMO_AND;  end
+          5'b01000: begin amo_dec_o.valid = 1'b1; amo_dec_o.op = mosaic_pkg::AMO_OR;   end
+          5'b10000: begin amo_dec_o.valid = 1'b1; amo_dec_o.op = mosaic_pkg::AMO_MIN;  end
+          5'b10100: begin amo_dec_o.valid = 1'b1; amo_dec_o.op = mosaic_pkg::AMO_MAX;  end
+          5'b11000: begin amo_dec_o.valid = 1'b1; amo_dec_o.op = mosaic_pkg::AMO_MINU; end
+          5'b11100: begin amo_dec_o.valid = 1'b1; amo_dec_o.op = mosaic_pkg::AMO_MAXU; end
+          default: ;
+        endcase
+      end else if ((f3_v == 3'b100) && (f5_v == 5'b00101) && !cur_ir_i[7] && !cur_ir_i[20]) begin
+        // [A0-P2-03]: Ratified RV64 Zacas AMOCAS.Q (even register pairs rd[0]==0 && rs2[0]==0)
+        amo_dec_o.valid  = 1'b1;
+        amo_dec_o.is_cas = 1'b1;
+        amo_dec_o.size   = 3'b100;
+        amo_dec_o.op     = mosaic_pkg::AMO_SWAP;
+      end
     end
   end
 
@@ -958,8 +978,12 @@ module mcu_id_rf_stage #(
     vs2_v = cur_ir_i[24:20];
 
     if (!cur_is_rvc_i && ((opc_v == mosaic_pkg::OP_LOAD_FP) || (opc_v == mosaic_pkg::OP_STORE_FP))) begin
+      // [A0-P1-06]: Gate strictly on mew==0, nf==0, and supported unit/whole/strided lumop/sumop!
       if (((f3_v == 3'b000) || (f3_v == 3'b101) || (f3_v == 3'b110) || (f3_v == 3'b111)) &&
-          ((mop_v == 2'b00) || (mop_v == 2'b10))) begin
+          ((mop_v == 2'b00) || (mop_v == 2'b10)) &&
+          !cur_ir_i[28] && (cur_ir_i[31:29] == 3'b000) &&
+          ((mop_v == 2'b10) || (cur_ir_i[24:20] == 5'b00000) ||
+           ((opc_v == mosaic_pkg::OP_LOAD_FP) && (cur_ir_i[24:20] == 5'b01000) && cur_ir_i[25]))) begin
         rvv_dec_o.is_ldst      = 1'b1;
         rvv_dec_o.ldst_we      = (opc_v == mosaic_pkg::OP_STORE_FP);
         rvv_dec_o.ldst_strided = (mop_v == 2'b10);
@@ -972,7 +996,7 @@ module mcu_id_rf_stage #(
         endcase
       end
     end else if (!cur_is_rvc_i && (opc_v == mosaic_pkg::OP_V)) begin
-      if (f3_v == 3'b111) begin
+      if ((f3_v == 3'b111) && ((cur_ir_i[31:30] != 2'b10) || (cur_ir_i[29:25] == 5'b00000))) begin
         rvv_dec_o.is_vset = 1'b1;
       end else if ((f3_v == 3'b000) || (f3_v == 3'b100) || (f3_v == 3'b011)) begin
         rvv_dec_o.form      = (f3_v == 3'b100) ? 2'd1 : ((f3_v == 3'b011) ? 2'd2 : 2'd0);
@@ -1109,9 +1133,9 @@ module mcu_id_rf_stage #(
 
   always_comb begin : comb_vset_calc
     logic [63:0] raw_vt_v;
-    logic [8:0]  vt_res_v;
-    logic        vt_ok_v;
-    logic [7:0]  vlmax_v;
+    logic [8:0]  vt_res_v, old_vt_res_v;
+    logic        vt_ok_v, keep_vl_v, keep_vl_bad_v;
+    logic [7:0]  vlmax_v, old_vlmax_v;
     logic [63:0] avl_v;
     if (cur_ir_i[31] == 1'b0) begin
       raw_vt_v = {53'd0, cur_ir_i[30:20]};
@@ -1123,10 +1147,15 @@ module mcu_id_rf_stage #(
       raw_vt_v = rs2_val_o;
       avl_v    = (cur_ir_i[19:15] == 5'd0) ? ((cur_ir_i[11:7] == 5'd0) ? {56'd0, vl_i} : 64'd255) : rs1_val_o;
     end
-    vt_res_v = compute_vtype_vlmax(raw_vt_v);
-    vt_ok_v  = vt_res_v[8];
-    vlmax_v  = vt_res_v[7:0];
-    if (vt_ok_v) begin
+    vt_res_v      = compute_vtype_vlmax(raw_vt_v);
+    vt_ok_v       = vt_res_v[8];
+    vlmax_v       = vt_res_v[7:0];
+    // [A0-P1-06]: RVV 1.0 vsetvli/vsetvl x0, x0 must set vill=1, vl=0 if old vill=1 or VLMAX changes!
+    old_vt_res_v  = compute_vtype_vlmax(vtype_i);
+    old_vlmax_v   = old_vt_res_v[7:0];
+    keep_vl_v     = (cur_ir_i[31:30] != 2'b11) && (cur_ir_i[19:15] == 5'd0) && (cur_ir_i[11:7] == 5'd0);
+    keep_vl_bad_v = keep_vl_v && (vtype_i[63] || !old_vt_res_v[8] || (vlmax_v != old_vlmax_v));
+    if (vt_ok_v && !keep_vl_bad_v) begin
       vset_new_vtype_o = raw_vt_v;
       vset_new_vl_o    = (avl_v > {56'd0, vlmax_v}) ? vlmax_v : avl_v[7:0];
     end else begin
@@ -1174,6 +1203,7 @@ module mcu_id_rf_stage #(
       id_v_q          <= 1'b0;
       id_from_guest_q <= 1'b0;
       id_p1_v_q       <= 1'b0;
+      id_acc_err_q    <= 1'b0;
       ex_held_q       <= 1'b0;
     end else begin
       if (np_enter_i || np_flush_ex_i || !pipe_active_c) begin
@@ -1184,24 +1214,28 @@ module mcu_id_rf_stage #(
         ex_held_q <= 1'b0;
       end
 
-      // ID stage valid bits ONLY (3 FFs on np_flush_id_i instead of 400+ FFs!)
+      // ID stage valid bits ONLY (4 FFs on np_flush_id_i instead of 400+ FFs!)
       if (np_enter_i || np_flush_id_i || !pipe_active_c) begin
         id_v_q          <= 1'b0;
         id_from_guest_q <= 1'b0;
         id_p1_v_q       <= 1'b0;
+        id_acc_err_q    <= 1'b0;
       end else if (!np_stall_id_i) begin
         if (in_guest_pipe_i) begin
           id_v_q          <= fe_pipe_valid_i;
           id_from_guest_q <= fe_pipe_valid_i;
           id_p1_v_q       <= fe_pipe_valid_i && fe_pipe_p1_valid_i;
+          id_acc_err_q    <= 1'b0;
         end else if (nif_ready_i) begin
           id_v_q          <= 1'b1;
           id_from_guest_q <= 1'b0;
-          id_p1_v_q       <= nif_p1_valid_i;
+          id_p1_v_q       <= nif_p1_valid_i && !nif_acc_err_i;
+          id_acc_err_q    <= nif_acc_err_i;
         end else begin
           id_v_q          <= 1'b0;
           id_from_guest_q <= 1'b0;
           id_p1_v_q       <= 1'b0;
+          id_acc_err_q    <= 1'b0;
         end
       end
     end

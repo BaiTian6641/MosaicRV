@@ -227,6 +227,7 @@ module tang_console_138k_soc_top #(
   logic        chim_guest_active_w, chim_native_bypass_w, chim_warm_clk_en_w;
   logic [2:0]  chim_pack_state_w;
   logic [63:0] chim_oob_traps_w, chim_cstack_ops_w, arch_pc_w, mcycle_w, minstret_w;
+  logic [127:0] cpu_mbist_dout_w;
   /* verilator lint_on UNUSEDSIGNAL */
   logic [63:0] ic_pmu_hits_w, ic_pmu_misses_w;
 
@@ -302,7 +303,15 @@ module tang_console_138k_soc_top #(
       .ic_pmu_misses_o      (ic_pmu_misses_w),
       .arch_pc_o            (arch_pc_w),
       .mcycle_o             (mcycle_w),
-      .minstret_o           (minstret_w)
+      .minstret_o           (minstret_w),
+      .dft_scan_en_i        (1'b0),
+      .dft_test_mode_i      (1'b0),
+      .mbist_en_i           (1'b0),
+      .mbist_we_i           (1'b0),
+      .mbist_sel_i          (6'd0),
+      .mbist_addr_i         (11'd0),
+      .mbist_din_i          (128'd0),
+      .mbist_dout_o         (cpu_mbist_dout_w)
   );
 
   // =========================================================================

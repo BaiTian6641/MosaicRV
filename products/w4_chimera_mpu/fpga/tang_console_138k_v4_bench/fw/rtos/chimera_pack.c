@@ -189,7 +189,9 @@ int chimera_load_thumb2_pack(int inject_tamper, uint32_t *out_fault, uint32_t *o
 }
 
 static uint64_t s_wasm_glob_cache[8];
-static uint8_t  s_wasm_glob_valid = 0U;
+static uint8_t  s_wasm_glob_valid   = 0U;
+static uint32_t s_wasm_mod_code_lim = 32768U;
+static uint32_t s_wasm_mod_cf_lim   = 262144U;
 
 int chimera_ensure_pack(uint32_t want_pack) {
     if (want_pack != PACK_WASM) {
@@ -232,7 +234,9 @@ uint64_t chimera_run_wasm_func(uint64_t code_addr, uint32_t vloc_mask,
     csr_write(0x7C4, DDR_WASM_ARENA);
     csr_write(0x7C5, DDR_WASM_LIMIT);
     csr_write(0x7DB, code_addr);
+    csr_write(0x7E2, (code_addr == DDR_WASM_SLOT_FLASH) ? 8192ULL : 2048ULL);
     csr_write(0x7DC, DDR_MOD_CF_BASE);
+    csr_write(0x7E3, 262144ULL);
     csr_write(0x7D2, (uint64_t)vloc_mask);
     // Clear indirect table length for single-func arena calls
     csr_write(0x7DE, (1ULL << 63) | ((uint64_t)DDR_WASM_LIMIT << 16) | 0ULL);
@@ -273,7 +277,9 @@ uint64_t chimera_run_attack_payload(uint64_t code_addr, uint64_t wdt_quota, uint
     csr_write(0x7C4, DDR_WASM_ARENA);
     csr_write(0x7C5, DDR_WASM_LIMIT);
     csr_write(0x7DB, code_addr);
+    csr_write(0x7E2, 512ULL);
     csr_write(0x7DC, DDR_MOD_CF_BASE);
+    csr_write(0x7E3, 262144ULL);
     csr_write(0x7D2, 0ULL);
     csr_write(0x7DE, (1ULL << 63) | ((uint64_t)DDR_WASM_LIMIT << 16) | 0ULL);
     uint64_t mode_val = (3ULL << 8) | ((uint64_t)CHIMERA_COND_POP_OP << 16) |
@@ -288,6 +294,10 @@ uint64_t chimera_run_thumb2(uint64_t code_addr,
     chimera_ensure_pack(PACK_THUMB2);
     csr_write(0x7C4, DDR_WASM_ARENA);
     csr_write(0x7C5, DDR_WASM_LIMIT);
+    csr_write(0x7DB, DDR_WASM_ARENA);
+    csr_write(0x7E2, DDR_WASM_LIMIT);
+    csr_write(0x7DC, 0ULL);
+    csr_write(0x7E3, 0ULL);
     csr_write(0x7D3, 0xFFFFFFFEULL);
 
     for (uint64_t i = 0; i < 16ULL; ++i) {
@@ -653,8 +663,12 @@ int chimera_load_wasm_module(const uint8_t *mod, uint32_t mod_len,
     }
     s_wasm_glob_valid = 1U;
 
+    s_wasm_mod_code_lim = code_cur;
+    s_wasm_mod_cf_lim   = (br_tail + 7U) & ~7U;
     csr_write(0x7DB, DDR_MOD_CODE_BASE);
+    csr_write(0x7E2, (uint64_t)s_wasm_mod_code_lim);
     csr_write(0x7DC, DDR_MOD_CF_BASE);
+    csr_write(0x7E3, (uint64_t)s_wasm_mod_cf_lim);
     fence_i();
 
     uint64_t t1 = csr_read(mcycle);
@@ -670,6 +684,10 @@ uint64_t chimera_exec_loaded_wasm(uint64_t entry_pc, uint64_t arena_base, uint32
                                   uint64_t wdt_quota, uint64_t *ret_out, uint64_t *cycles_out) {
     csr_write(0x7C4, arena_base);
     csr_write(0x7C5, (uint64_t)init_lim);
+    csr_write(0x7DB, DDR_MOD_CODE_BASE);
+    csr_write(0x7E2, (uint64_t)s_wasm_mod_code_lim);
+    csr_write(0x7DC, DDR_MOD_CF_BASE);
+    csr_write(0x7E3, (uint64_t)s_wasm_mod_cf_lim);
     csr_write(0x7D2, 0ULL);
 
     for (uint64_t i = 0; i < 32ULL; ++i) {

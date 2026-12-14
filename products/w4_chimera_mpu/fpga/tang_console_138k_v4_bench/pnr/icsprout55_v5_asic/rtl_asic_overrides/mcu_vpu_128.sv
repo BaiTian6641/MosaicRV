@@ -30,10 +30,14 @@ module mcu_vpu_128 #(
 ) (
     input  logic         clk_i,
     input  logic         rst_i,
+    input  logic         dft_scan_en_i      = 1'b0,
 
     // Zero-Dark-Silicon Power Gating Controls (`mstatus.FS` & `mstatus.VS`)
     input  logic         mstatus_fs_on_i,
     input  logic         mstatus_vs_on_i,
+    input  logic         chim_guest_flush_i = 1'b0,
+    input  logic         vrf_clr_lo16_i     = 1'b0,
+    input  logic [15:0]  vrf_clr_mask_i     = 16'd0,
     output logic         vpu_fp_clken_o,
 
     // ------------------------------------------- Disaggregated Scalar FP Ports
@@ -107,7 +111,13 @@ module mcu_vpu_128 #(
     input  logic         ext_vrf_re_i,
     input  logic [4:0]   ext_vrf_raddr_i,
     output logic [127:0] ext_vrf_rdata_o,
-    output logic [127:0] v0_mask_o
+    output logic [127:0] v0_mask_o,
+    // [A0-P1-01]: Zero-overhead MBIST collar for 32x128b VRF ECOS SRAM
+    input  logic         mbist_en_i         = 1'b0,
+    input  logic         mbist_we_i         = 1'b0,
+    input  logic [4:0]   mbist_addr_i       = 5'd0,
+    input  logic [127:0] mbist_din_i        = 128'd0,
+    output logic [127:0] mbist_dout_o
 );
 
   // =========================================================================
@@ -183,10 +193,8 @@ module mcu_vpu_128 #(
   localparam logic [5:0] VFOP_MSUB     = 6'd24;
   localparam logic [5:0] VFOP_NMSUB    = 6'd25;
 
-  // Zero-Dark-Silicon Root Clock Gate for VPU/FPU (`mstatus.FS == Off && mstatus.VS == Off`)
-  // Uses canonical `mosaic_icg` (`CKGTX2_9TSVT` under `SYNTH_ICSPROUT55`); under RTL behavioral
-  // simulation & FPGA (`ICG_EN=0`), `u_icg_vpu_fp` stays cleanly instantiated while FP lanes
-  // clock synchronously on `clk_i` to prevent behavioral delta-cycle skew against `mcu_core_top`.
+  // [A0-P1-01]: Zero-Dark-Silicon Root Clock Gate for VPU/FPU (`mstatus.FS == Off && mstatus.VS == Off`)
+  // Live gated `vpu_fp_clk_w` exercised in ALL RTL sims & ASIC synthesis (with DFT `dft_scan_en_i` bypass)!
   logic vpu_fp_icg_clk_w;
   logic vpu_fp_clk_w;
   logic vpu_any_active_c;
@@ -197,18 +205,14 @@ module mcu_vpu_128 #(
       mosaic_icg u_icg_vpu_fp (
           .clk_i     (clk_i),
           .en_i      (vpu_fp_clken_o),
-          .test_en_i (1'b0),
+          .test_en_i (dft_scan_en_i),
           .gclk_o    (vpu_fp_icg_clk_w)
       );
-`ifdef SYNTH_ICSPROUT55
       assign vpu_fp_clk_w = vpu_fp_icg_clk_w;
-`else
-      /* verilator lint_off UNUSEDSIGNAL */
-      wire unused_vpu_icg_clk_w = vpu_fp_icg_clk_w;
-      /* verilator lint_on UNUSEDSIGNAL */
-      assign vpu_fp_clk_w = clk_i;
-`endif
     end else begin : g_vpu_fp_no_icg
+      /* verilator lint_off UNUSEDSIGNAL */
+      wire unused_dft_scan_w = dft_scan_en_i;
+      /* verilator lint_on UNUSEDSIGNAL */
       assign vpu_fp_icg_clk_w = clk_i;
       assign vpu_fp_clk_w     = clk_i;
     end
@@ -219,6 +223,8 @@ module mcu_vpu_128 #(
   // =========================================================================
   logic [127:0] vrf_rdata_q;
   logic [127:0] v0_shadow_q;
+  logic [31:0]  vrf_init_q;
+  logic         vrf_rd_valid_q;
 
   logic         int_vrf_we_c;
   logic [4:0]   int_vrf_waddr_c;
@@ -239,25 +245,50 @@ module mcu_vpu_128 #(
   assign vrf_raddr_c = ext_vrf_re_i ? ext_vrf_raddr_i : int_vrf_raddr_c;
 
   ics55_sram_1rw_32x128_hold u_vrf_sram (
-      .clk_i   (clk_i),
-      .rst_i   (rst_i),
-      .we_i    (vrf_we_c),
-      .waddr_i (vrf_waddr_c),
-      .wdata_i (vrf_wdata_c),
-      .re_i    (vrf_re_c),
-      .raddr_i (vrf_raddr_c),
-      .rdata_o (vrf_rdata_q)
+      .clk_i        (clk_i),
+      .rst_i        (rst_i),
+      .we_i         (vrf_we_c),
+      .waddr_i      (vrf_waddr_c),
+      .wdata_i      (vrf_wdata_c),
+      .re_i         (vrf_re_c),
+      .raddr_i      (vrf_raddr_c),
+      .rdata_o      (vrf_rdata_q),
+      .mbist_en_i   (mbist_en_i),
+      .mbist_we_i   (mbist_we_i),
+      .mbist_addr_i (mbist_addr_i),
+      .mbist_din_i  (mbist_din_i),
+      .mbist_q_o    (mbist_dout_o)
   );
 
-  always_ff @(posedge clk_i) begin : ff_v0_shadow
-    if (rst_i) begin
-      v0_shadow_q <= 128'd0;
-    end else if (vrf_we_c && (vrf_waddr_c == 5'd0)) begin
-      v0_shadow_q <= vrf_wdata_c;
+  always_ff @(posedge clk_i) begin : ff_vrf_init
+    if (rst_i || chim_guest_flush_i) begin
+      vrf_init_q     <= 32'd0;
+      vrf_rd_valid_q <= 1'b0;
+    end else begin
+      if (vrf_clr_lo16_i) begin
+        vrf_init_q[15:0] <= vrf_init_q[15:0] & ~vrf_clr_mask_i;
+      end
+      if (vrf_we_c) begin
+        vrf_init_q[vrf_waddr_c] <= 1'b1;
+      end
+      if (vrf_re_c) begin
+        vrf_rd_valid_q <= vrf_init_q[vrf_raddr_c];
+      end
     end
   end
 
-  assign ext_vrf_rdata_o = vrf_rdata_q;
+  always_ff @(posedge clk_i) begin : ff_v0_shadow
+    if (rst_i || chim_guest_flush_i) begin
+      v0_shadow_q <= 128'd0;
+    end else if (vrf_we_c && (vrf_waddr_c == 5'd0)) begin
+      v0_shadow_q <= vrf_wdata_c;
+    end else if (vrf_clr_lo16_i && vrf_clr_mask_i[0]) begin
+      v0_shadow_q <= 128'd0;
+    end
+  end
+
+  wire [127:0] vrf_rdata_safe_c = vrf_rd_valid_q ? vrf_rdata_q : 128'd0;
+  assign ext_vrf_rdata_o = vrf_rdata_safe_c;
   assign v0_mask_o       = v0_shadow_q;
 
   // =========================================================================
@@ -1483,6 +1514,7 @@ module mcu_vpu_128 #(
       .req_int_a_i      (sca0_req_i.int_a),
       .req_cvt_is64_i   (sca0_req_i.cvt_is64),
       .req_cvt_signed_i (sca0_req_i.cvt_signed),
+      .req_nan_prop_i   (vec_fp_active_c ? r_is_packed128_q : sca0_req_i.is_guest),
       .req_tag_i        (l0_req_tag_c),
       .rsp_valid_o      (l0_rsp_valid_w),
       .rsp_data_o       (l0_rsp_data_w),
@@ -1509,6 +1541,7 @@ module mcu_vpu_128 #(
       .req_int_a_i      (64'd0),
       .req_cvt_is64_i   (1'b0),
       .req_cvt_signed_i (1'b0),
+      .req_nan_prop_i   (vec_fp_active_c ? r_is_packed128_q : sca1_req_i.is_guest),
       .req_tag_i        (l1_req_tag_c),
       .rsp_valid_o      (l1_rsp_valid_w),
       .rsp_data_o       (l1_rsp_data_w),
@@ -1858,18 +1891,18 @@ module mcu_vpu_128 #(
         end
       end
       VST_RD_VS2: begin
-        op_vs2_q <= vrf_rdata_q;
+        op_vs2_q <= vrf_rd_valid_q ? vrf_rdata_q : 128'd0;
         if (!r_need_vs1_q) begin
           op_vs1_q <= 128'd0;
           if (!r_need_src3_q) op_src3_q <= 128'd0;
         end
       end
       VST_RD_VS1: begin
-        op_vs1_q <= vrf_rdata_q;
+        op_vs1_q <= vrf_rd_valid_q ? vrf_rdata_q : 128'd0;
         if (!r_need_src3_q) op_src3_q <= 128'd0;
       end
       VST_RD_SRC3: begin
-        op_src3_q <= vrf_rdata_q;
+        op_src3_q <= vrf_rd_valid_q ? vrf_rdata_q : 128'd0;
       end
       VST_EX_PERM: begin
         if (!ex_beat_q[0]) perm_lo_q <= perm8_vec_c;

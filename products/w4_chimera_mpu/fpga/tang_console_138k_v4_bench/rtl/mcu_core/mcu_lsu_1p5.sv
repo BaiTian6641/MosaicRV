@@ -138,18 +138,23 @@ module mcu_lsu_1p5 #(
     // STB & Reservation Status
     output logic                        stb_empty_o,
     output logic                        stb_drain_active_o,
+    input  logic                        stb_bus_err_clr_i = 1'b0,
+    output logic                        stb_bus_err_o,
+    output logic [63:0]                 stb_bus_err_adr_o,
     output logic                        rsv_valid_o,
-    output logic [60:0]                 rsv_addr_o,
+    output logic [61:0]                 rsv_addr_o,
+    output logic                        rsv_is_dword_o,
     input  logic                        rsv_clear_i,
 
     // Primary 1.0-LSU Scalar / Unaligned / AMO / Guest-Mem / VMEM Requests
     input  mcu_core_pkg::lsu_scalar_req_t scalar_req_i,
     input  mcu_core_pkg::lsu_vmem_req_t   vmem_req_i,
 
-    // Zacas Expected Value GPR Readback
+    // Zacas Expected & Quad-Swap Value GPR Readback
     output logic                        amo_rd_re_o,
     output logic [4:0]                  amo_rd_idx_o,
     input  logic [63:0]                 amo_rd_val_i,
+    input  logic [63:0]                 amo_rs2_hi_i,
 
     // Vector VRF External Port & Guest v128 Upper-Half I08 Check
     input  logic [127:0]                vmem_vrf_rdata_i,
@@ -204,6 +209,16 @@ module mcu_lsu_1p5 #(
   function automatic logic is_xip_or_bram_addr(input logic [63:0] a);
     return (a[63:32] == 32'd0) && ((a[31:23] == 9'b0010_0000_0) || (a[31:14] == 18'h20000));
   endfunction
+  // [A0-P1-03]: Zero-adder writable SoC target pre-check for atomic 2-beat unaligned split stores.
+  // Returns {hi_bad, lo_bad}: excludes read-only XIP/BootROM & unmapped holes without a 29-bit adder!
+  function automatic logic [1:0] split_wr_bad(input logic [63:0] a);
+    if (a[63:32] != 32'd0)                                                 return 2'b01;
+    if (a[31:30] == 2'b01)                                                 return {(&a[29:3]), 1'b0}; // 1 GiB DDR3
+    if ((a[31:14] == 18'h20000) && (a[13:12] != 2'b00))                    return {(&a[13:3]), 1'b0}; // 12 KiB BRAM_RAM
+    if (a[31:16] == 16'h0200)                                              return {(&a[15:3]), 1'b0}; // CLINT
+    if ((a[31:20] == 12'h100) && (a[15:8] == 8'h00) && (a[19:16] <= 4'd5)) return {(&a[7:3]),  1'b0}; // MMIO slaves
+    return 2'b01;
+  endfunction
   /* verilator lint_on UNUSEDSIGNAL */
 
   // =========================================================================
@@ -223,6 +238,11 @@ module mcu_lsu_1p5 #(
   logic [26:0] stb_dr_adr_q;
   logic [63:0] stb_dr_dat_q;
   logic [7:0]  stb_dr_sel_q;
+  logic        stb_bus_err_q;
+  logic        stb_b_err_pulse_q;
+  logic [26:0] stb_err_adr_q;
+  assign stb_bus_err_o     = stb_bus_err_q;
+  assign stb_bus_err_adr_o = stb_bus_err_q ? {34'd1, stb_err_adr_q, 3'b000} : 64'd0;
 
   wire stb_empty_w = (stb_cnt_q == 3'd0);
   wire stb_full_w  = (stb_cnt_q == 3'd4);
@@ -463,11 +483,12 @@ module mcu_lsu_1p5 #(
     end
   end
 
-  wire l0_inv_all_c      = l0_flash_inv_i || (l0_en_prev_q && !l0_en_i) || (l0_dtcm_en_prev_q && !l0_dtcm_en_i);
+  wire l0_inv_all_c      = l0_flash_inv_i || stb_b_err_pulse_q || (l0_en_prev_q && !l0_en_i) || (l0_dtcm_en_prev_q && !l0_dtcm_en_i);
   wire l0_fill_dom_ok_c  = (l0_fill_dom_q == l0_domain_id_i);
   wire [511:0] l0_fill_dat_c = {l0_fill_dat256_q, l0_fill_dat256_q};
   wire ex_dtcm_blk_c     = !l0_dtcm_en_i && is_dtcm_addr(ex_l0_req_pa_i);
   wire mem_dtcm_blk_c    = !l0_dtcm_en_i && is_dtcm_addr(mem_q.agu_addr);
+  wire stb_b_err_now_c   = stb_wr_active_q && stb_aw_sent_q && stb_w_sent_q && dmem_bvalid_i && dmem_b_err_c;
 
   // Registered 1-Cycle 32B Half-Line Sector Fill Capture on AXI4 RVALID
   wire l0_fill_cap_c = np_mem_ld_c && !mem_split_c && np_mem_is_ddr_c && l0_en_i && !mem_dtcm_blk_c &&
@@ -476,7 +497,7 @@ module mcu_lsu_1p5 #(
   // 0-Stall Pending 32B Fill-Buffer Hit (forwards same-sector loads while fill waits to commit!)
   wire mem_l0_fill_hit_c = np_mem_ld_c && !mem_split_c && np_mem_is_ddr_c && l0_en_i && !mem_dtcm_blk_c &&
                            !(mem_q.l0_probed && mem_q.l0_hit) &&
-                           l0_fill_pend_q && l0_fill_dom_ok_c && !l0_inv_all_c &&
+                           l0_fill_pend_q && l0_fill_dom_ok_c && !l0_inv_all_c && !stb_b_err_now_c &&
                            !stb_fwd_any_c && !np_mem_ar_sent_q &&
                            (mem_q.agu_addr[29:6] == l0_fill_pa24_q) &&
                            (mem_q.agu_addr[5] ? l0_fill_sm_q[2] : l0_fill_sm_q[0]);
@@ -496,7 +517,7 @@ module mcu_lsu_1p5 #(
   wire ex_l0_block_fill_c = ex_l0_likely_i && (!np_mem_ar_sent_q || dmem_rvalid_i);
   wire mem_l0_block_fill_c = in_npipe_i && mem_q.valid && mem_q.is_load && np_mem_is_ddr_c &&
                              !mem_q.l0_probed && !np_mem_miss_q && !np_mem_ar_sent_q;
-  wire l0_fill_fire_c     = l0_fill_pend_q && l0_fill_dom_ok_c && l0_en_i && !l0_inv_all_c &&
+  wire l0_fill_fire_c     = l0_fill_pend_q && l0_fill_dom_ok_c && l0_en_i && !l0_inv_all_c && !stb_b_err_now_c &&
                             !l0_upd_v_c && !ex_l0_block_fill_c && !mem_l0_block_fill_c;
   wire [63:0] l0_mux_pa_c = mem_l0_fb_probe_c ? {34'd1, mem_q.agu_addr[29:0]} : ex_l0_req_pa_i;
   wire [1:0]  l0_mux_sz_c = mem_l0_fb_probe_c ? mem_q.mem_size[1:0]           : ex_l0_req_sz_i;
@@ -506,6 +527,7 @@ module mcu_lsu_1p5 #(
 
   // Coherent pure-FF L0 hit ready (write-through l0_upd_v_c keeps resident L0 lines coherent!)
   wire mem_l0_hit_ready_c = np_mem_ld_c && !mem_split_c && np_mem_is_ddr_c && l0_en_i && !mem_dtcm_blk_c &&
+                            !l0_inv_all_c && !stb_b_err_now_c &&
                             mem_q.l0_probed && mem_q.l0_hit && !np_mem_miss_q;
   (* syn_maxfan = 32 *) wire [3:0] l0_dom_c = l0_domain_id_i;
 
@@ -627,7 +649,7 @@ module mcu_lsu_1p5 #(
       .inv_l1_evict_pa_i     (64'd0),
       .inv_page_i            (1'b0),
       .inv_page_ppn_i        (52'd0),
-      .inv_context_i         (l0_flash_inv_i),
+      .inv_context_i         (l0_flash_inv_i || stb_bus_err_q),
       .inv_context_by_asid_i (1'b0),
       .inv_context_asid_i    (16'd0),
       .inv_all_i             (l0_inv_all_c),
@@ -681,12 +703,19 @@ module mcu_lsu_1p5 #(
                           : (np_mem_is_ddr_c ? ((!l0_en_i || mem_dtcm_blk_c || mem_l0_known_miss_c) && !stb_fwd_partial_c && !stb_blk32_hit_c)
                                              : (stb_empty_w && !stb_wr_active_q))));
 
-  wire np_mem_need_aw_c = np_mem_np_st_c && stb_empty_w && !stb_wr_active_q;
+  // [A0-P1-03]: Zero-adder 2-beat unaligned split-store target pre-check (reuses existing np_agu_p8_c!)
+  wire [63:0] np_agu_p8_c           = {mem_q.agu_addr[63:3] + 61'd1, 3'b000};
+  wire [1:0]  np_sp_bad_c           = split_wr_bad(mem_q.agu_addr);
+  wire        np_split_st_pre_err_c = np_mem_np_st_c && mem_split_c && !np_split_hi_q &&
+                                      !np_mem_aw_sent_q && !np_mem_w_sent_q && (|np_sp_bad_c);
+
+  wire np_mem_need_aw_c = np_mem_np_st_c && !np_split_st_pre_err_c && stb_empty_w && !stb_wr_active_q;
 
   wire np_mem_rd_err_c  = np_mem_ld_c    && np_mem_ar_sent_q && dmem_rvalid_i && dmem_r_err_c;
-  wire np_mem_wr_err_c  = np_mem_np_st_c && np_mem_aw_sent_q && np_mem_w_sent_q && dmem_bvalid_i && dmem_b_err_c;
+  wire np_mem_wr_err_c  = np_split_st_pre_err_c ||
+                          (np_mem_np_st_c && np_mem_aw_sent_q && np_mem_w_sent_q && dmem_bvalid_i && dmem_b_err_c);
   wire np_mem_err_c     = np_mem_rd_err_c || np_mem_wr_err_c;
-  logic mem_swap_err_q;
+  logic mem_swap_err_q, mem_swap_err_hi_q;
   wire mem_swap_err_c   = in_npipe_i && np_mem_err_c && mem_q.p0_is_younger_swap && mem_q.p1_valid;
 
   // Zero-extra-stall MEM load completion straight into wb_q.data (no EX load-bypass path!)
@@ -789,15 +818,21 @@ module mcu_lsu_1p5 #(
   assign np_mem_err_we_o         = mem_q.is_store;
   assign np_mem_err_from_guest_o = mem_q.from_guest;
   assign np_mem_err_pc_o         = mem_q.pc;
-  assign np_mem_err_adr_o        = mem_q.agu_addr;
+  // [A0-P1-03]: Report exact Beat-2 address when faulting on Beat 2 (or Beat-2 pre-check)!
+  wire np_err_is_hi_c            = mem_swap_err_q ? mem_swap_err_hi_q
+                                                  : (np_split_hi_q || (np_split_st_pre_err_c && !np_sp_bad_c[0]));
+  assign np_mem_err_adr_o        = np_err_is_hi_c ? np_agu_p8_c : mem_q.agu_addr;
 
   // =========================================================================
   // 5. Primary 1.0-LSU (Unaligned / LR-SC / AMO / VMEM)
   // =========================================================================
+  // [A0-P0-04]: Exact {adr[63:2], is_dword} reservation precision!
   logic        rsv_valid_q;
-  logic [60:0] rsv_addr_q;
-  assign rsv_valid_o = rsv_valid_q;
-  assign rsv_addr_o  = rsv_addr_q;
+  logic [61:0] rsv_addr_q;
+  logic        rsv_is_dword_q;
+  assign rsv_valid_o    = rsv_valid_q;
+  assign rsv_addr_o     = rsv_addr_q;
+  assign rsv_is_dword_o = rsv_is_dword_q;
 
   logic [63:0] dmem_wdat_hi_q;
   logic [7:0]  dmem_sel_hi_q;
@@ -813,7 +848,7 @@ module mcu_lsu_1p5 #(
   logic [63:0] dmem_i08_tval_q;
 
   mosaic_pkg::amo_op_e amo_op_q;
-  logic        amo_is_cas_q, amo_cas_lat_q;
+  logic        amo_is_cas_q, amo_is_casq_q, amo_cas_lat_q, amo_cas_lo_eq_q, amo_casq_wb2_q;
   logic [63:0] amo_cas_exp_q, amo_operand_q;
 
   // Mutually-exclusive 1.0-LSU VMEM shares 5x 64-bit regs with Scalar/AMO (-320 FFs, -400+ LUTs!):
@@ -834,7 +869,7 @@ module mcu_lsu_1p5 #(
       .op_i        (amo_op_q),
       .size_i      (dmem_size_q),
       .lane_i      (dmem_adr_q[2:0]),
-      .old_win_i   (dmem_lo_q),
+      .old_win_i   ((amo_is_casq_q && dmem_hi_beat_q) ? dmem_wdat_hi_q : dmem_lo_q),
       .operand_i   (amo_operand_q),
       .new_win_o   (amo_new_win_w),
       .cas_en_i    (amo_is_cas_q),
@@ -842,8 +877,9 @@ module mcu_lsu_1p5 #(
       .cas_no_wr_o (amo_cas_no_wr_w)
   );
 
-  assign amo_rd_re_o  = (lsu_st_q == LSU_AMO_RD) && !lsu_ar_sent_q;
-  assign amo_rd_idx_o = dmem_rd_q;
+  assign amo_rd_re_o   = ((lsu_st_q == LSU_AMO_RD) && !lsu_ar_sent_q) ||
+                         ((lsu_st_q == LSU_AMO_WR) && amo_is_casq_q && !dmem_hi_beat_q);
+  assign amo_rd_idx_o  = dmem_hi_beat_q ? ((dmem_rd_q == 5'd0) ? 5'd0 : (dmem_rd_q | 5'd1)) : dmem_rd_q;
 
   // Unified Shared 120->64b Read Shifter + Load-Extend across mutually-exclusive NPIPE (`in_npipe_i`)
   // and 1.0-LSU (`LSU_DMEM_WB`, `LSU_VMEM_WB`, `LSU_AMO_CALC`, `LSU_AMO_WR`) — eliminates duplicate shifter!
@@ -946,8 +982,14 @@ module mcu_lsu_1p5 #(
                                 (lsu_st_q == LSU_AMO_RD) ||
                                 ((lsu_st_q == LSU_VMEM_WB) && !dmem_i08_oob_q && !vmem_we_q && vmem_elem_active_c)
                               );
+  // [A0-P1-03]: Zero-adder 1.0-LSU 2-beat unaligned split-store atomic target pre-check!
+  wire [63:0] dmem_adr_p8_c           = {dmem_adr_q[63:3] + 61'd1, 3'b000};
+  wire [1:0]  dm_sp_bad_c             = split_wr_bad(dmem_adr_q);
+  wire        dmem_split_st_pre_err_c = (lsu_st_q == LSU_DMEM_WB) && !dmem_i08_oob_q && dmem_we_q &&
+                                        dmem_split_q && !lsu_aw_sent_q && !lsu_w_sent_q && (|dm_sp_bad_c);
+
   wire        lsu_wr_need_c = !in_npipe_i && stb_empty_w && !stb_wr_active_q && (
-                                ((lsu_st_q == LSU_DMEM_WB) && !dmem_i08_oob_q && dmem_we_q && !dmem_post_stb_c) ||
+                                ((lsu_st_q == LSU_DMEM_WB) && !dmem_i08_oob_q && dmem_we_q && !dmem_post_stb_c && !dmem_split_st_pre_err_c) ||
                                 (lsu_st_q == LSU_AMO_WR) ||
                                 ((lsu_st_q == LSU_VMEM_WB) && !dmem_i08_oob_q && vmem_we_q && vmem_elem_active_c)
                               );
@@ -964,8 +1006,7 @@ module mcu_lsu_1p5 #(
       dmem_araddr_o  = {g_wb_adr_i[63:3], 3'b000};
     end else if (np_mem_need_ar_c) begin
       dmem_arvalid_o = !np_mem_ar_sent_q;
-      dmem_araddr_o  = np_split_hi_q ? {mem_q.agu_addr[63:3] + 61'd1, 3'b000}
-                                     : {mem_q.agu_addr[63:3], 3'b000};
+      dmem_araddr_o  = np_split_hi_q ? np_agu_p8_c : {mem_q.agu_addr[63:3], 3'b000};
     end else if (lsu_rd_need_c) begin
       dmem_arvalid_o = !lsu_ar_sent_q;
       dmem_araddr_o  = (lsu_st_q == LSU_VMEM_WB) ? vmem_wb_adr_c : {dmem_adr_q[63:3], 3'b000};
@@ -999,8 +1040,7 @@ module mcu_lsu_1p5 #(
       dmem_wstrb_o   = stb_dr_sel_q;
     end else if (np_mem_need_aw_c) begin
       dmem_awvalid_o = !np_mem_aw_sent_q;
-      dmem_awaddr_o  = np_split_hi_q ? {mem_q.agu_addr[63:3] + 61'd1, 3'b000}
-                                     : {mem_q.agu_addr[63:3], 3'b000};
+      dmem_awaddr_o  = np_split_hi_q ? np_agu_p8_c : {mem_q.agu_addr[63:3], 3'b000};
       dmem_wvalid_o  = !np_mem_w_sent_q;
       dmem_wdata_o   = np_split_hi_q ? mem_st_sh128_c[127:64] : mem_st_sh128_c[63:0];
       dmem_wstrb_o   = np_split_hi_q ? mem_st_m16_c[15:8]     : mem_st_m16_c[7:0];
@@ -1020,7 +1060,7 @@ module mcu_lsu_1p5 #(
   end
 
   assign dmem_bready_o = 1'b1;
-  assign lsu_busy_o    = (lsu_st_q != LSU_IDLE);
+  assign lsu_busy_o    = (lsu_st_q != LSU_IDLE) || amo_casq_wb2_q;
 
   // Resetless 288-bit L0 fill payload FFs (qualified by l0_fill_pend_q -> cuts rst_i/inv fanout!)
   always_ff @(posedge clk_i) begin : ff_l0_fill_payload
@@ -1052,6 +1092,9 @@ module mcu_lsu_1p5 #(
       stb_dr_adr_q       <= 27'd0;
       stb_dr_dat_q       <= 64'd0;
       stb_dr_sel_q       <= 8'd0;
+      stb_bus_err_q      <= 1'b0;
+      stb_b_err_pulse_q  <= 1'b0;
+      stb_err_adr_q      <= 27'd0;
 
       g_rd_active_q      <= 1'b0;
       g_ar_sent_q        <= 1'b0;
@@ -1080,6 +1123,7 @@ module mcu_lsu_1p5 #(
       np_split_hi_q      <= 1'b0;
       np_split_lo_q      <= 64'd0;
       mem_swap_err_q     <= 1'b0;
+      mem_swap_err_hi_q  <= 1'b0;
 
       wb_v_q             <= 1'b0;
       wb_reg_wr_q        <= 1'b0;
@@ -1110,7 +1154,8 @@ module mcu_lsu_1p5 #(
       l0_upd_1p0_sel_q   <= 8'd0;
 
       rsv_valid_q        <= 1'b0;
-      rsv_addr_q         <= 61'd0;
+      rsv_addr_q         <= 62'd0;
+      rsv_is_dword_q     <= 1'b0;
 
       lsu_st_q           <= LSU_IDLE;
       lsu_ar_sent_q      <= 1'b0;
@@ -1137,7 +1182,10 @@ module mcu_lsu_1p5 #(
       dmem_i08_tval_q    <= 64'd0;
       amo_op_q           <= mosaic_pkg::AMO_ADD;
       amo_is_cas_q       <= 1'b0;
+      amo_is_casq_q      <= 1'b0;
       amo_cas_lat_q      <= 1'b0;
+      amo_cas_lo_eq_q    <= 1'b0;
+      amo_casq_wb2_q     <= 1'b0;
       amo_cas_exp_q      <= 64'd0;
       amo_operand_q      <= 64'd0;
 
@@ -1173,6 +1221,11 @@ module mcu_lsu_1p5 #(
       lsu_err_is_oob_o   <= 1'b0;
       lsu_to_rf_o        <= 1'b0;
       vmem_vpu_cnt_inc_o <= 1'b0;
+      stb_b_err_pulse_q  <= 1'b0;
+      if (stb_bus_err_clr_i) begin
+        stb_bus_err_q <= 1'b0;
+        stb_err_adr_q <= 27'd0;
+      end
 
       if (rsv_clear_i) rsv_valid_q <= 1'b0;
 
@@ -1245,6 +1298,12 @@ module mcu_lsu_1p5 #(
 
       if (stb_pop_c) begin
         logic [1:0] next_hd_v;
+        // [A0-P1-03]: Latch posted STB AXI BRESP fault -> CSR 0x7E4 + Tile-L0 flash-invalidate!
+        if (dmem_b_err_c) begin
+          stb_bus_err_q     <= 1'b1;
+          stb_b_err_pulse_q <= 1'b1;
+          stb_err_adr_q     <= stb_dr_adr_q;
+        end
         next_hd_v = stb_head_q + 2'd1;
         if (!stb_enq_c || (stb_tail_q != stb_head_q)) begin
           stb_valid_q[stb_head_q] <= 1'b0;
@@ -1332,6 +1391,7 @@ module mcu_lsu_1p5 #(
           wb_p1_guest_extra_ret_q <= mem_q.p1_guest_extra_ret;
           rsv_valid_q             <= 1'b0;
           mem_swap_err_q          <= 1'b1;
+          mem_swap_err_hi_q       <= np_split_hi_q || (np_split_st_pre_err_c && !np_sp_bad_c[0]);
         end else if (np_mem_err_c) begin
           mem_q.valid      <= 1'b0;
           mem_q.p1_valid   <= 1'b0;
@@ -1442,7 +1502,16 @@ module mcu_lsu_1p5 #(
       end
 
       // ---- Primary 1.0-LSU (Scalar / Unaligned / AMO / VMEM over Split AXI4!) ----
-      unique case (lsu_st_q)
+      if (amo_casq_wb2_q) begin
+        // [A0-P2-03]: AMOCAS.Q Beat-2 GPR writeback (`rd|1 <= old_hi`) over existing single lsu_rdata_o port!
+        amo_casq_wb2_q <= 1'b0;
+        lsu_done_o     <= 1'b1;
+        lsu_is_vmem_o  <= 1'b0;
+        lsu_rd_bank_o  <= 4'd0;
+        lsu_rd_o       <= dmem_rd_q | 5'd1;
+        lsu_to_rf_o    <= (dmem_rd_q != 5'd0);
+        lsu_rdata_o    <= dmem_wdat_hi_q;
+      end else unique case (lsu_st_q)
         LSU_IDLE: begin
           lsu_ar_sent_q <= 1'b0;
           lsu_aw_sent_q <= 1'b0;
@@ -1468,7 +1537,9 @@ module mcu_lsu_1p5 #(
             dmem_i08_tval_q <= scalar_req_i.i08_tval;
             amo_op_q        <= scalar_req_i.amo_op;
             amo_is_cas_q    <= scalar_req_i.is_cas;
+            amo_is_casq_q   <= scalar_req_i.is_casq;
             amo_cas_lat_q   <= 1'b0;
+            amo_cas_lo_eq_q <= 1'b0;
             amo_operand_q   <= scalar_req_i.amo_operand;
             if (scalar_req_i.we || scalar_req_i.is_amo || scalar_req_i.is_sc) rsv_valid_q <= 1'b0;
             lsu_st_q        <= scalar_req_i.is_amo ? LSU_AMO_RD : LSU_DMEM_WB;
@@ -1528,7 +1599,7 @@ module mcu_lsu_1p5 #(
                 lsu_st_q         <= LSU_IDLE;
               end else if (dmem_split_q) begin
                 dmem_lo_q      <= dmem_rdata_i;
-                dmem_adr_q     <= {dmem_adr_q[63:3] + 61'd1, 3'b000};
+                dmem_adr_q     <= dmem_adr_p8_c;
                 dmem_split_q   <= 1'b0;
                 dmem_hi_beat_q <= 1'b1;
               end else begin
@@ -1539,12 +1610,23 @@ module mcu_lsu_1p5 #(
                 lsu_rdata_o   <= dmem_zext32_q ? {32'd0, dmem_ext_c[31:0]} : dmem_ext_c;
                 lsu_to_rf_o   <= !((dmem_rd_bank_q[3:1] == 3'd0) && (dmem_rd_q == 5'd0));
                 if (dmem_is_lr_q) begin
-                  rsv_valid_q <= 1'b1;
-                  rsv_addr_q  <= dmem_adr_q[63:3];
+                  rsv_valid_q    <= 1'b1;
+                  rsv_addr_q     <= dmem_adr_q[63:2];
+                  rsv_is_dword_q <= (dmem_size_q == 3'b011);
                 end
                 lsu_st_q <= LSU_IDLE;
               end
             end
+          end else if (dmem_split_st_pre_err_c) begin
+            // [A0-P1-03]: Fault unaligned 2-beat store atomically BEFORE Beat-0 AXI mutation!
+            rsv_valid_q      <= 1'b0;
+            lsu_done_o       <= 1'b1;
+            lsu_err_o        <= 1'b1;
+            lsu_err_is_oob_o <= 1'b0;
+            lsu_err_we_o     <= 1'b1;
+            lsu_err_tval_o   <= dm_sp_bad_c[0] ? dmem_adr_q : dmem_adr_p8_c;
+            lsu_is_vmem_o    <= 1'b0;
+            lsu_st_q         <= LSU_IDLE;
           end else begin
             // Write beat (non-posted: MMIO, SC, or unaligned split store)
             if (lsu_wr_need_c) begin
@@ -1564,7 +1646,7 @@ module mcu_lsu_1p5 #(
                 lsu_is_vmem_o    <= 1'b0;
                 lsu_st_q         <= LSU_IDLE;
               end else if (dmem_split_q) begin
-                dmem_adr_q     <= {dmem_adr_q[63:3] + 61'd1, 3'b000};
+                dmem_adr_q     <= dmem_adr_p8_c;
                 dmem_wdat_q    <= dmem_wdat_hi_q;
                 dmem_sel_q     <= dmem_sel_hi_q;
                 dmem_split_q   <= 1'b0;
@@ -1602,14 +1684,39 @@ module mcu_lsu_1p5 #(
               lsu_is_vmem_o    <= 1'b0;
               lsu_st_q         <= LSU_IDLE;
             end else begin
-              dmem_lo_q <= dmem_rdata_i;
-              lsu_st_q  <= LSU_AMO_CALC;
+              if (amo_is_casq_q && dmem_hi_beat_q) dmem_wdat_hi_q <= dmem_rdata_i;
+              else                                 dmem_lo_q      <= dmem_rdata_i;
+              lsu_st_q <= LSU_AMO_CALC;
             end
           end
         end
 
         LSU_AMO_CALC: begin
-          if (amo_cas_no_wr_w) begin
+          if (amo_is_casq_q && !dmem_hi_beat_q) begin
+            // [A0-P2-03]: AMOCAS.Q Beat-0 compare via shared u_amo_alu -> advance to Beat-1 read!
+            amo_cas_lo_eq_q <= !amo_cas_no_wr_w;
+            dmem_adr_q[3]   <= 1'b1;
+            dmem_hi_beat_q  <= 1'b1;
+            amo_cas_lat_q   <= 1'b0;
+            lsu_st_q        <= LSU_AMO_RD;
+          end else if (amo_is_casq_q) begin
+            if (!(amo_cas_lo_eq_q && !amo_cas_no_wr_w)) begin
+              // Ratified Zacas failed AMOCAS.Q: skip BOTH AXI writes, 2-cycle WB {old_lo, old_hi}!
+              lsu_rd_bank_o  <= 4'd0;
+              lsu_rd_o       <= dmem_rd_q;
+              lsu_to_rf_o    <= (dmem_rd_q != 5'd0);
+              lsu_rdata_o    <= dmem_lo_q;
+              amo_casq_wb2_q <= 1'b1;
+              lsu_st_q       <= LSU_IDLE;
+            end else begin
+              // Matched both 64b halves: write Beat-0 (swap_lo = amo_new_win_w) to addr+0!
+              dmem_adr_q[3]  <= 1'b0;
+              dmem_hi_beat_q <= 1'b0;
+              dmem_wdat_q    <= amo_new_win_w;
+              dmem_sel_q     <= 8'hFF;
+              lsu_st_q       <= LSU_AMO_WR;
+            end
+          end else if (amo_cas_no_wr_w) begin
             // Ratified Zacas failed-CAS: skip AXI AW/W and L0 write completely (0 side effects on RO/DMA)!
             lsu_done_o    <= 1'b1;
             lsu_is_vmem_o <= 1'b0;
@@ -1632,20 +1739,36 @@ module mcu_lsu_1p5 #(
           if (lsu_aw_sent_q && lsu_w_sent_q && dmem_bvalid_i) begin
             lsu_aw_sent_q <= 1'b0;
             lsu_w_sent_q  <= 1'b0;
-            lsu_done_o    <= 1'b1;
-            lsu_is_vmem_o <= 1'b0;
             if (dmem_b_err_c) begin
+              lsu_done_o       <= 1'b1;
+              lsu_is_vmem_o    <= 1'b0;
               lsu_err_o        <= 1'b1;
               lsu_err_is_oob_o <= 1'b0;
               lsu_err_we_o     <= 1'b1;
               lsu_err_tval_o   <= dmem_adr_q;
+              lsu_st_q         <= LSU_IDLE;
+            end else if (amo_is_casq_q && !dmem_hi_beat_q) begin
+              // [A0-P2-03]: AMOCAS.Q Beat-0 write done -> issue Beat-1 write (swap_hi -> addr+8)
+              dmem_adr_q[3]  <= 1'b1;
+              dmem_wdat_q    <= amo_rs2_hi_i;
+              dmem_hi_beat_q <= 1'b1;
+            end else if (amo_is_casq_q) begin
+              // [A0-P2-03]: AMOCAS.Q Beat-1 write done -> 2-cycle WB {old_lo, old_hi}
+              lsu_rd_bank_o  <= 4'd0;
+              lsu_rd_o       <= dmem_rd_q;
+              lsu_to_rf_o    <= (dmem_rd_q != 5'd0);
+              lsu_rdata_o    <= dmem_lo_q;
+              amo_casq_wb2_q <= 1'b1;
+              lsu_st_q       <= LSU_IDLE;
             end else begin
+              lsu_done_o    <= 1'b1;
+              lsu_is_vmem_o <= 1'b0;
               lsu_rd_bank_o <= 4'd0;
               lsu_rd_o      <= dmem_rd_q;
               lsu_to_rf_o   <= (dmem_rd_q != 5'd0);
               lsu_rdata_o   <= dmem_ext_c;
+              lsu_st_q      <= LSU_IDLE;
             end
-            lsu_st_q <= LSU_IDLE;
           end
         end
 

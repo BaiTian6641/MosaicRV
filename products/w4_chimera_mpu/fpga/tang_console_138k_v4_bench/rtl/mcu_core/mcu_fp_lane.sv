@@ -47,6 +47,7 @@ module mcu_fp_lane #(
     input  logic             req_cvt_is64_i,   // 1=64-bit int (L/LU), 0=32-bit int (W/WU)
     input  logic             req_cvt_signed_i, // 1=signed (W/L), 0=unsigned (WU/LU)
     /* verilator lint_on UNUSEDSIGNAL */
+    input  logic             req_nan_prop_i = 1'b0, // 1=canonical NaN propagation on MIN/MAX & 0 on CVT_FI(NaN)
     input  logic [TAG_W-1:0] req_tag_i,
 
     // Stage-3 Output Port (exact 3-cycle latency, always accepted)
@@ -532,7 +533,8 @@ module mcu_fp_lane #(
           : (req_op_i == FOP_NEG)   ? (~ua_v.sign)
                                     : ub_v.sign;
 
-    if (ua_v.is_nan && ub_v.is_nan) mm_bits = fp32_canon_nan(req_dst_fmt_i);
+    if ((ua_v.is_nan && ub_v.is_nan) || (req_nan_prop_i && any_nan))
+                                    mm_bits = fp32_canon_nan(req_dst_fmt_i);
     else if (ua_v.is_nan)           mm_bits = fp32_with_sign(req_b_i, ub_v.sign, req_dst_fmt_i);
     else if (ub_v.is_nan)           mm_bits = fp32_with_sign(req_a_i, ua_v.sign, req_dst_fmt_i);
     else if (both_zero)             mm_bits = fp32_zero((req_op_i == FOP_MIN) ? (ua_v.sign | ub_v.sign)
@@ -703,7 +705,7 @@ module mcu_fp_lane #(
   logic              s1_psgn_q, s1_csgn_q, s1_czero_q;
   // Optional conversion registers (pruned to 0 gates when HAS_SCALAR_CVT=0!)
   fp32_unp_t         s1_ua_q;
-  logic              s1_cvt_is64_q, s1_cvt_signed_q, s1_if_sign_q;
+  logic              s1_cvt_is64_q, s1_cvt_signed_q, s1_if_sign_q, s1_nan_prop_q;
   logic [63:0]       s1_if_abs64_q;
 
   // Two 24x12 unsigned partial products -> 2x MULTALU27X18 hard DSPs per lane!
@@ -846,7 +848,7 @@ module mcu_fp_lane #(
 
       if (s1_ua_q.is_nan) begin
         nv_f     = 1'b1;
-        fi_sel_v = s1_cvt_signed_q ? 3'd1 : 3'd3;
+        fi_sel_v = s1_nan_prop_q ? 3'd0 : (s1_cvt_signed_q ? 3'd1 : 3'd3);
       end else if (s1_ua_q.is_inf || (exp_s >= 10'sd64)) begin
         nv_f     = 1'b1;
         fi_sel_v = s1_cvt_signed_q ? (s1_ua_q.sign ? 3'd2 : 3'd1) : (s1_ua_q.sign ? 3'd0 : 3'd3);
@@ -1020,6 +1022,7 @@ module mcu_fp_lane #(
         s1_ua_q         <= s0_ua_c;
         s1_cvt_is64_q   <= req_cvt_is64_i;
         s1_cvt_signed_q <= req_cvt_signed_i;
+        s1_nan_prop_q   <= req_nan_prop_i;
         s1_if_sign_q    <= s0_if_sign_c;
         s1_if_abs64_q   <= s0_if_abs64_c;
       end

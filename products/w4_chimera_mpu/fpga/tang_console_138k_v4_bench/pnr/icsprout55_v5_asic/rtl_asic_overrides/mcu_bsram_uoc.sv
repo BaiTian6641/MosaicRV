@@ -104,7 +104,15 @@ module mcu_bsram_uoc #(
     output logic [63:0] rd_p2_aux64_o,
     output logic        rd_p2_msz0_o,
     output logic        rd_p2_is_mem_o,
-    output logic        scrub_busy_o
+    output logic        scrub_busy_o,
+    // [A0-P1-01]: Zero-overhead MBIST collar across 2*DBANKS*3 UOC 512x64b ECOS SRAMs
+    // `mbist_sel_i`: [4]=way(0..1), [3:2]=dbank(0..3), [1:0]=slice(0..2)
+    input  logic        mbist_en_i   = 1'b0,
+    input  logic        mbist_we_i   = 1'b0,
+    input  logic [4:0]  mbist_sel_i  = 5'd0,
+    input  logic [8:0]  mbist_addr_i = 9'd0,
+    input  logic [63:0] mbist_din_i  = 64'd0,
+    output logic [63:0] mbist_dout_o
 );
 
   localparam int unsigned SETS   = (ENTRIES <= 2) ? 1 : (ENTRIES / 2);
@@ -269,6 +277,10 @@ module mcu_bsram_uoc #(
   logic [63:0] way_s0_q [0:1][0:DBANKS-1];
   logic [63:0] way_s1_q [0:1][0:DBANKS-1];
   logic [63:0] way_s2_q [0:1][0:DBANKS-1];
+  logic [63:0] mb_s0_q  [0:1][0:DBANKS-1];
+  logic [63:0] mb_s1_q  [0:1][0:DBANKS-1];
+  logic [63:0] mb_s2_q  [0:1][0:DBANKS-1];
+  logic [4:0]  mbist_sel_q;
 
   genvar gw, gd;
   generate
@@ -276,43 +288,68 @@ module mcu_bsram_uoc #(
       for (gd = 0; gd < DBANKS; gd = gd + 1) begin : g_uoc_bank
         wire rd_sel_c = uoc_rd_ok_c && (rd_dbank_c == gd[DB_W-1:0]);
         wire wr_sel_c = (act_w_db_c == gd[DB_W-1:0]);
+        wire mb_wb_c  = mbist_en_i && (mbist_sel_i[4] == gw[0]) && (mbist_sel_i[3:2] == gd[1:0]);
 
         ics55_sram_1rw_512x64_hold u_s0 (
-            .clk_i     (clk_i),
-            .rst_i     (rst_i),
-            .we_i      (w_s0_we_c[gw] && wr_sel_c),
-            .wbit_en_i (w_s0_wm_c),
-            .waddr_i   (act_w_sa_c),
-            .wdata_i   (act_s0_d_c),
-            .re_i      (rd_sel_c),
-            .raddr_i   (rd_sram_a_c),
-            .rdata_o   (way_s0_q[gw][gd])
+            .clk_i        (clk_i),
+            .rst_i        (rst_i),
+            .we_i         (w_s0_we_c[gw] && wr_sel_c),
+            .wbit_en_i    (w_s0_wm_c),
+            .waddr_i      (act_w_sa_c),
+            .wdata_i      (act_s0_d_c),
+            .re_i         (rd_sel_c),
+            .raddr_i      (rd_sram_a_c),
+            .rdata_o      (way_s0_q[gw][gd]),
+            .mbist_en_i   (mb_wb_c && (mbist_sel_i[1:0] == 2'd0)),
+            .mbist_we_i   (mbist_we_i),
+            .mbist_addr_i (mbist_addr_i),
+            .mbist_din_i  (mbist_din_i),
+            .mbist_q_o    (mb_s0_q[gw][gd])
         );
         ics55_sram_1rw_512x64_hold u_s1 (
-            .clk_i     (clk_i),
-            .rst_i     (rst_i),
-            .we_i      (w_s1_we_c[gw] && wr_sel_c),
-            .wbit_en_i (w_s1_wm_c),
-            .waddr_i   (act_w_sa_c),
-            .wdata_i   (act_s1_d_c),
-            .re_i      (rd_sel_c),
-            .raddr_i   (rd_sram_a_c),
-            .rdata_o   (way_s1_q[gw][gd])
+            .clk_i        (clk_i),
+            .rst_i        (rst_i),
+            .we_i         (w_s1_we_c[gw] && wr_sel_c),
+            .wbit_en_i    (w_s1_wm_c),
+            .waddr_i      (act_w_sa_c),
+            .wdata_i      (act_s1_d_c),
+            .re_i         (rd_sel_c),
+            .raddr_i      (rd_sram_a_c),
+            .rdata_o      (way_s1_q[gw][gd]),
+            .mbist_en_i   (mb_wb_c && (mbist_sel_i[1:0] == 2'd1)),
+            .mbist_we_i   (mbist_we_i),
+            .mbist_addr_i (mbist_addr_i),
+            .mbist_din_i  (mbist_din_i),
+            .mbist_q_o    (mb_s1_q[gw][gd])
         );
         ics55_sram_1rw_512x64_hold u_s2 (
-            .clk_i     (clk_i),
-            .rst_i     (rst_i),
-            .we_i      (w_s2_we_c[gw] && wr_sel_c),
-            .wbit_en_i (w_s2_wm_c),
-            .waddr_i   (act_w_sa_c),
-            .wdata_i   (act_s2_d_c),
-            .re_i      (rd_sel_c),
-            .raddr_i   (rd_sram_a_c),
-            .rdata_o   (way_s2_q[gw][gd])
+            .clk_i        (clk_i),
+            .rst_i        (rst_i),
+            .we_i         (w_s2_we_c[gw] && wr_sel_c),
+            .wbit_en_i    (w_s2_wm_c),
+            .waddr_i      (act_w_sa_c),
+            .wdata_i      (act_s2_d_c),
+            .re_i         (rd_sel_c),
+            .raddr_i      (rd_sram_a_c),
+            .rdata_o      (way_s2_q[gw][gd]),
+            .mbist_en_i   (mb_wb_c && (mbist_sel_i[1:0] == 2'd2)),
+            .mbist_we_i   (mbist_we_i),
+            .mbist_addr_i (mbist_addr_i),
+            .mbist_din_i  (mbist_din_i),
+            .mbist_q_o    (mb_s2_q[gw][gd])
         );
       end
     end
   endgenerate
+
+  always_ff @(posedge clk_i) begin : ff_uoc_mbist_sel
+    if (rst_i) mbist_sel_q <= 5'd0;
+    else if (mbist_en_i) mbist_sel_q <= mbist_sel_i;
+  end
+  wire [DB_W-1:0] mb_db_c = (DBANKS <= 1) ? DB_W'(0) : mbist_sel_q[2 +: DB_W];
+  assign mbist_dout_o = (mbist_sel_q[1:0] == 2'd0) ? mb_s0_q[mbist_sel_q[4]][mb_db_c]
+                      : (mbist_sel_q[1:0] == 2'd1) ? mb_s1_q[mbist_sel_q[4]][mb_db_c]
+                                                   : mb_s2_q[mbist_sel_q[4]][mb_db_c];
 
   // Unpack selected depth bank for Way 0 & Way 1
   /* verilator lint_off UNUSEDSIGNAL */

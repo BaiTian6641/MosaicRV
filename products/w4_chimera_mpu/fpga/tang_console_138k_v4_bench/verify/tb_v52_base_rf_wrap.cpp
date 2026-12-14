@@ -187,9 +187,16 @@ int main(int argc, char** argv) {
   h.write_w0(2, 0, PRELOAD_R0, true);
 
   // Flush 4: epoch 4 == EPOCH_WRAP_MAX -> wraps to epoch 1 AND asserts 512-cycle deterministic scrub!
+  // [A0-P3-01]: Host M-mode (in_guest_pipe_i==0) is NOT stalled (np_id_lu_o==0); Guest pipe IS stalled (np_id_lu_o==1)!
   h.guest_flush();
-  CHECK(h.dut.rf_scrub_busy_o == 1 && h.dut.np_id_lu_o == 1 && h.dut.fe_pipe_ready_o == 0,
-        "Flush 4 (epoch 4->1 wrap): rf_scrub_busy_o=1, np_id_lu_o=1, fe_pipe_ready_o=0");
+  bool host_nonblock_ok = (h.dut.rf_scrub_busy_o == 1 && h.dut.np_id_lu_o == 0 && h.dut.fe_pipe_ready_o == 0);
+  h.dut.in_guest_pipe_i = 1;
+  h.dut.eval();
+  bool guest_block_ok = (h.dut.rf_scrub_busy_o == 1 && h.dut.np_id_lu_o == 1 && h.dut.fe_pipe_ready_o == 0);
+  h.dut.in_guest_pipe_i = 0;
+  h.dut.eval();
+  CHECK(host_nonblock_ok && guest_block_ok,
+        "Flush 4 (epoch 4->1 wrap): rf_scrub_busy_o=1, Host non-blocking (lu=0), Guest stalled (lu=1, fe_ready=0)");
 
   int scrub_cyc = 0;
   for (int t = 0; t < 600 && h.dut.rf_scrub_busy_o; ++t) {

@@ -30,7 +30,12 @@ module w4_tile_l0_data_ics55 #(
     input  logic [511:0]      wdata_i,
     input  logic [63:0]       wbe_i,
     output logic [511:0]      rdata_o,
-    output logic [3:0]        active_slices_o
+    output logic [3:0]        active_slices_o,
+    // [A0-P1-01]: Zero-overhead MBIST collar ports (default tied 0 when unused!)
+    input  logic [3:0]        mbist_en_i   = 4'd0,
+    input  logic              mbist_we_i   = 1'b0,
+    input  logic [4:0]        mbist_addr_i = 5'd0,
+    input  logic [127:0]      mbist_din_i  = 128'd0
 );
 
   logic [4:0] addr5_c;
@@ -70,11 +75,11 @@ module w4_tile_l0_data_ics55 #(
     for (gs = 0; gs < 4; gs = gs + 1) begin : g_slice
       ics55_ecos_sram_32x128_m4_vt2 u_sram (
           .CLK  (clk_i),
-          .CEB  (ceb_c[gs]),
-          .GWEB (gweb_c[gs]),
-          .WEB  (web_c[gs]),
-          .A    (addr5_c),
-          .D    (wdata_i[gs * 128 +: 128]),
+          .CEB  (mbist_en_i[gs] ? 1'b0         : ceb_c[gs]),
+          .GWEB (mbist_en_i[gs] ? ~mbist_we_i  : gweb_c[gs]),
+          .WEB  (mbist_en_i[gs] ? 128'd0       : web_c[gs]),
+          .A    (mbist_en_i[gs] ? mbist_addr_i : addr5_c),
+          .D    (mbist_en_i[gs] ? mbist_din_i  : wdata_i[gs * 128 +: 128]),
           .Q    (q_raw_w[gs * 128 +: 128]),
           .MARE (1'b0),
           .MAR  (4'b1000)

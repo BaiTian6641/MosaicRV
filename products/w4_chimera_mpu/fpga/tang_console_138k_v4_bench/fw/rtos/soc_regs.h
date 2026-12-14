@@ -268,6 +268,9 @@ static inline int l2_ddr3_calib_done(void) {
 #define CSR_MCU_PWR_STAT     0x7DF
 #define CSR_FP_OPS64         0x7E0
 #define CSR_FP_DUAL64        0x7E1
+#define CSR_CHIM_CODE_LIM    0x7E2
+#define CSR_CHIM_CF_LIM      0x7E3
+#define CSR_MCU_BUS_ERR      0x7E4
 
 #define XCMD_QUERY           0ULL
 #define XCMD_STAGE           1ULL

@@ -39,7 +39,15 @@ module mcu_icache_32k (
     input  logic        pmu_hit_inc_i,
     input  logic        pmu_miss_inc_i,
     output logic [63:0] pmu_hits_o,
-    output logic [63:0] pmu_misses_o
+    output logic [63:0] pmu_misses_o,
+
+    // [A0-P1-01]: Zero-overhead MBIST collar across 9x 512x64b ECOS SRAMs (0..7=data, 8=tag)
+    input  logic        mbist_en_i   = 1'b0,
+    input  logic        mbist_we_i   = 1'b0,
+    input  logic [3:0]  mbist_sel_i  = 4'd0,
+    input  logic [8:0]  mbist_addr_i = 9'd0,
+    input  logic [63:0] mbist_din_i  = 64'd0,
+    output logic [63:0] mbist_dout_o
 );
   wire [9:0]  rd_lidx_c = rd_adr_i[11:2] ^ {3'b000, rd_adr_i[18:12]};
   wire [11:0] rd_widx_c = {rd_lidx_c, rd_adr_i[1:0]};
@@ -54,21 +62,27 @@ module mcu_icache_32k (
 
   // 8 x 512x64b Hard-SRAM Data Banks (32 KiB)
   logic [63:0] dat_bank_q [0:7];
+  logic [63:0] dat_mbist_q [0:7];
   genvar gb;
   generate
     for (gb = 0; gb < 8; gb = gb + 1) begin : g_ic_dat
       wire b_we_c = wr_en_i && (wr_dbank_c == gb[2:0]);
       wire b_re_c = rd_en_i && !wr_en_i && (rd_dbank_c == gb[2:0]);
       ics55_sram_1rw_512x64_hold u_dat_sram (
-          .clk_i     (clk_i),
-          .rst_i     (rst_i),
-          .we_i      (b_we_c),
-          .wbit_en_i (64'hFFFF_FFFF_FFFF_FFFF),
-          .waddr_i   (wr_widx_c[8:0]),
-          .wdata_i   (wr_dat_i),
-          .re_i      (b_re_c),
-          .raddr_i   (rd_widx_c[8:0]),
-          .rdata_o   (dat_bank_q[gb])
+          .clk_i        (clk_i),
+          .rst_i        (rst_i),
+          .we_i         (b_we_c),
+          .wbit_en_i    (64'hFFFF_FFFF_FFFF_FFFF),
+          .waddr_i      (wr_widx_c[8:0]),
+          .wdata_i      (wr_dat_i),
+          .re_i         (b_re_c),
+          .raddr_i      (rd_widx_c[8:0]),
+          .rdata_o      (dat_bank_q[gb]),
+          .mbist_en_i   (mbist_en_i && (mbist_sel_i == gb[3:0])),
+          .mbist_we_i   (mbist_we_i),
+          .mbist_addr_i (mbist_addr_i),
+          .mbist_din_i  (mbist_din_i),
+          .mbist_q_o    (dat_mbist_q[gb])
       );
     end
   endgenerate
@@ -80,18 +94,30 @@ module mcu_icache_32k (
   /* verilator lint_off UNUSEDSIGNAL */
   logic [63:0] tag_row_w;
   /* verilator lint_on UNUSEDSIGNAL */
+  logic [63:0] tag_mbist_q_w;
+  logic [3:0]  mbist_sel_q;
 
   ics55_sram_1rw_512x64_hold u_tag_sram (
-      .clk_i     (clk_i),
-      .rst_i     (rst_i),
-      .we_i      (tag_we_c),
-      .wbit_en_i (tag_wmask_c),
-      .waddr_i   (wr_lidx_c[9:1]),
-      .wdata_i   (tag_wdat_c),
-      .re_i      (rd_en_i && !tag_we_c),
-      .raddr_i   (rd_lidx_c[9:1]),
-      .rdata_o   (tag_row_w)
+      .clk_i        (clk_i),
+      .rst_i        (rst_i),
+      .we_i         (tag_we_c),
+      .wbit_en_i    (tag_wmask_c),
+      .waddr_i      (wr_lidx_c[9:1]),
+      .wdata_i      (tag_wdat_c),
+      .re_i         (rd_en_i && !tag_we_c),
+      .raddr_i      (rd_lidx_c[9:1]),
+      .rdata_o      (tag_row_w),
+      .mbist_en_i   (mbist_en_i && (mbist_sel_i == 4'd8)),
+      .mbist_we_i   (mbist_we_i),
+      .mbist_addr_i (mbist_addr_i),
+      .mbist_din_i  (mbist_din_i),
+      .mbist_q_o    (tag_mbist_q_w)
   );
+  always_ff @(posedge clk_i) begin : ff_ic_mbist_sel
+    if (rst_i) mbist_sel_q <= 4'd0;
+    else if (mbist_en_i) mbist_sel_q <= mbist_sel_i;
+  end
+  assign mbist_dout_o = (mbist_sel_q == 4'd8) ? tag_mbist_q_w : dat_mbist_q[mbist_sel_q[2:0]];
 
   logic [2:0]    rd_dbank_q;
   logic [9:0]    rd_lidx_q;

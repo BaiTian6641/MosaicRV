@@ -54,6 +54,15 @@ module mcu_fpr_rf (
   logic [31:0] w0_r0a_q, w0_r0b_q, w0_r0c_q, w0_r1a_q, w0_r1b_q, w0_r1c_q;
   logic [31:0] w1_r0a_q, w1_r0b_q, w1_r0c_q, w1_r1a_q, w1_r1b_q, w1_r1c_q;
 
+  // Deterministic 32-cycle POR BSRAM scrubber (eliminates 6x 32:1 fpr_init_q muxes + 5th mux arm -> ~-900 LUTs!)
+  logic        scrub_busy_q;
+  logic [4:0]  scrub_idx_q;
+  logic [31:0] w0_written_q;
+  wire         scrub_we_c    = scrub_busy_q && !w0_we_i && !w0_written_q[scrub_idx_q];
+  wire         eff_w0_we_c   = w0_we_i || scrub_we_c;
+  wire [4:0]   eff_w0_addr_c = w0_we_i ? w0_addr_i : scrub_idx_q;
+  wire [31:0]  eff_w0_data_c = w0_we_i ? w0_data_i : 32'd0;
+
   // 2 Write-Banks x 6 Read-Ports = 12 x `32x32b` Storage Banks:
   //   * On Gowin GW5AST-138B (`GOWIN_EXT_PLL`): explicit 12 x hard `SDPB`
   //     (`BIT_WIDTH_0=32, BIT_WIDTH_1=32, READ_MODE=0`, 1 physical BSRAM per bank,
@@ -83,14 +92,14 @@ module mcu_fpr_rf (
           .RESET_MODE  ("SYNC")
       ) u_w0_sdpb (
           .DO      (w0_rd_w[gp]),
-          .DI      (w0_data_i),
+          .DI      (eff_w0_data_c),
           .BLKSELA (3'b000),
           .BLKSELB (3'b000),
-          .ADA     ({4'b0000, w0_addr_i, 1'b0, 4'b1111}),
+          .ADA     ({4'b0000, eff_w0_addr_c, 1'b0, 4'b1111}),
           .ADB     ({4'b0000, rd_addrs_w[gp], 5'b00000}),
           .CLKA    (clk_i),
           .CLKB    (clk_i),
-          .CEA     (w0_we_i),
+          .CEA     (eff_w0_we_c),
           .CEB     (re_i),
           .OCE     (1'b1),
           .RESET   (1'b0)
@@ -142,28 +151,28 @@ module mcu_fpr_rf (
 
   // Bank W0 Synchronous Storage Blocks
   always_ff @(posedge clk_i) begin : ff_fpr_w0_r0a
-    if (w0_we_i) w0_r0a_mem[w0_addr_i] <= w0_data_i;
-    if (re_i)    w0_r0a_q              <= w0_r0a_mem[r0a_addr_i];
+    if (eff_w0_we_c) w0_r0a_mem[eff_w0_addr_c] <= eff_w0_data_c;
+    if (re_i)        w0_r0a_q                  <= w0_r0a_mem[r0a_addr_i];
   end
   always_ff @(posedge clk_i) begin : ff_fpr_w0_r0b
-    if (w0_we_i) w0_r0b_mem[w0_addr_i] <= w0_data_i;
-    if (re_i)    w0_r0b_q              <= w0_r0b_mem[r0b_addr_i];
+    if (eff_w0_we_c) w0_r0b_mem[eff_w0_addr_c] <= eff_w0_data_c;
+    if (re_i)        w0_r0b_q                  <= w0_r0b_mem[r0b_addr_i];
   end
   always_ff @(posedge clk_i) begin : ff_fpr_w0_r0c
-    if (w0_we_i) w0_r0c_mem[w0_addr_i] <= w0_data_i;
-    if (re_i)    w0_r0c_q              <= w0_r0c_mem[r0c_addr_i];
+    if (eff_w0_we_c) w0_r0c_mem[eff_w0_addr_c] <= eff_w0_data_c;
+    if (re_i)        w0_r0c_q                  <= w0_r0c_mem[r0c_addr_i];
   end
   always_ff @(posedge clk_i) begin : ff_fpr_w0_r1a
-    if (w0_we_i) w0_r1a_mem[w0_addr_i] <= w0_data_i;
-    if (re_i)    w0_r1a_q              <= w0_r1a_mem[r1a_addr_i];
+    if (eff_w0_we_c) w0_r1a_mem[eff_w0_addr_c] <= eff_w0_data_c;
+    if (re_i)        w0_r1a_q                  <= w0_r1a_mem[r1a_addr_i];
   end
   always_ff @(posedge clk_i) begin : ff_fpr_w0_r1b
-    if (w0_we_i) w0_r1b_mem[w0_addr_i] <= w0_data_i;
-    if (re_i)    w0_r1b_q              <= w0_r1b_mem[r1b_addr_i];
+    if (eff_w0_we_c) w0_r1b_mem[eff_w0_addr_c] <= eff_w0_data_c;
+    if (re_i)        w0_r1b_q                  <= w0_r1b_mem[r1b_addr_i];
   end
   always_ff @(posedge clk_i) begin : ff_fpr_w0_r1c
-    if (w0_we_i) w0_r1c_mem[w0_addr_i] <= w0_data_i;
-    if (re_i)    w0_r1c_q              <= w0_r1c_mem[r1c_addr_i];
+    if (eff_w0_we_c) w0_r1c_mem[eff_w0_addr_c] <= eff_w0_data_c;
+    if (re_i)        w0_r1c_q                  <= w0_r1c_mem[r1c_addr_i];
   end
 
   // Bank W1 Synchronous Storage Blocks
@@ -193,55 +202,64 @@ module mcu_fpr_rf (
   end
 `endif
 
-  // Compact 32-bit Live-Value Table (`0`=W0 bank, `1`=W1 bank) + Reset-Free Init Mask
+  // Compact 32-bit Live-Value Table (`0`=W0 bank, `1`=W1 bank) + Tight 2-Bit 4:1 Bypass Selectors
   logic [31:0] fpr_lvt_q;
-  logic [31:0] fpr_init_q;
 
   // Same-Cycle Write-to-Read Bypass Registers (updated ONLY on `re_i` -> stall-safe!)
   logic [31:0] byp0_dat_q, byp1_dat_q;
-  logic [3:0]  sel_r0a_q, sel_r0b_q, sel_r0c_q, sel_r1a_q, sel_r1b_q, sel_r1c_q;
+  logic [1:0]  sel_r0a_q, sel_r0b_q, sel_r0c_q, sel_r1a_q, sel_r1b_q, sel_r1c_q;
 
-  // Returns {use_zero[3], use_byp_w1[2], use_byp_w0[1], sel_w1[0]}
-  function automatic logic [3:0] fpr_lvt_ctrl(input logic [4:0] a);
-    if (w1_we_i && (w1_addr_i == a)) return 4'b0100;
-    if (w0_we_i && (w0_addr_i == a)) return 4'b0010;
-    if (!fpr_init_q[a])              return 4'b1000;
-    return {3'b000, fpr_lvt_q[a]};
+  // Compact 2-bit encoding: 0=w0, 1=w1, 2=byp0, 3=byp1 (fits 4:1 mux in 2 LUT4s/bit!)
+  function automatic logic [1:0] fpr_lvt_ctrl(input logic [4:0] a);
+    if (w1_we_i && (w1_addr_i == a)) return 2'd3;
+    if (w0_we_i && (w0_addr_i == a)) return 2'd2;
+    return {1'b0, fpr_lvt_q[a]};
   endfunction
 
   function automatic logic [31:0] fpr_mux_rd(
-      input logic [3:0]  sel,
+      input logic [1:0]  sel,
       input logic [31:0] w0_d,
       input logic [31:0] w1_d,
       input logic [31:0] b0_d,
       input logic [31:0] b1_d
   );
-    if (sel[3]) return 32'd0;
-    if (sel[2]) return b1_d;
-    if (sel[1]) return b0_d;
-    return sel[0] ? w1_d : w0_d;
+    unique case (sel)
+      2'd0:    return w0_d;
+      2'd1:    return w1_d;
+      2'd2:    return b0_d;
+      default: return b1_d;
+    endcase
   endfunction
 
   always_ff @(posedge clk_i) begin : ff_fpr_lvt_ctrl
     if (rst_i) begin
-      fpr_lvt_q  <= 32'd0;
-      fpr_init_q <= 32'd0;
-      byp0_dat_q <= 32'd0;
-      byp1_dat_q <= 32'd0;
-      sel_r0a_q  <= 4'b1000;
-      sel_r0b_q  <= 4'b1000;
-      sel_r0c_q  <= 4'b1000;
-      sel_r1a_q  <= 4'b1000;
-      sel_r1b_q  <= 4'b1000;
-      sel_r1c_q  <= 4'b1000;
+      scrub_busy_q <= 1'b1;
+      scrub_idx_q  <= 5'd0;
+      w0_written_q <= 32'd0;
+      fpr_lvt_q    <= 32'd0;
+      byp0_dat_q   <= 32'd0;
+      byp1_dat_q   <= 32'd0;
+      sel_r0a_q    <= 2'd0;
+      sel_r0b_q    <= 2'd0;
+      sel_r0c_q    <= 2'd0;
+      sel_r1a_q    <= 2'd0;
+      sel_r1b_q    <= 2'd0;
+      sel_r1c_q    <= 2'd0;
     end else begin
+      if (scrub_busy_q && !w0_we_i) begin
+        if (scrub_idx_q == 5'd31) begin
+          scrub_busy_q <= 1'b0;
+          scrub_idx_q  <= 5'd0;
+        end else begin
+          scrub_idx_q  <= scrub_idx_q + 5'd1;
+        end
+      end
       if (w0_we_i) begin
-        fpr_lvt_q[w0_addr_i]  <= 1'b0;
-        fpr_init_q[w0_addr_i] <= 1'b1;
+        fpr_lvt_q[w0_addr_i]    <= 1'b0;
+        w0_written_q[w0_addr_i] <= 1'b1;
       end
       if (w1_we_i) begin
-        fpr_lvt_q[w1_addr_i]  <= 1'b1;
-        fpr_init_q[w1_addr_i] <= 1'b1;
+        fpr_lvt_q[w1_addr_i] <= 1'b1;
       end
       if (re_i) begin
         byp0_dat_q <= w0_data_i;

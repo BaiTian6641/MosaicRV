@@ -67,6 +67,7 @@ module mcu_if_stage #(
     output logic                    nif_in_bram_o,
     output logic                    nif_ready_o,
     output logic                    nif_consume_o,
+    output logic                    nif_acc_err_o,
     output mcu_core_pkg::bpu_pred_t nif_pred_o,
     // Canonical W1.5 Sidecar Pipe-1 Dual-Issue Fetch Outputs
     output logic                    nif_p1_valid_o,
@@ -77,6 +78,7 @@ module mcu_if_stage #(
     input  logic [63:0]             lookup_pc_i,
     input  logic                    ibuf_inval_i,
     input  logic                    ibuf_refill_start_i,
+    input  logic                    ibuf_hi_oob_i = 1'b0,
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic [63:0]             ibuf_refill_pc_i,
     /* verilator lint_on UNUSEDSIGNAL */
@@ -139,7 +141,8 @@ module mcu_if_stage #(
   logic [63:0] ic_fill_want_dat_q;
 
   wire         imem_err_c     = (imem_rresp_i != 2'b00);
-  wire         ic_wr_en_c     = ic_fill_active_q && ic_ar_sent_q && imem_rvalid_i && !imem_err_c && !ic_fill_err_q;
+  wire         ic_wr_en_c     = ic_fill_active_q && ic_ar_sent_q && imem_rvalid_i &&
+                                !imem_err_c && !ic_fill_err_q && !ic_fill_abort_q && !ic_flush_i;
   wire         ic_wr_commit_c = ic_wr_en_c && (ic_fill_beat_q == 2'd3);
   wire [28:0]  ic_wr_adr_c    = {ic_fill_line_q, ic_fill_beat_q};
   logic        ic_pmu_hit_c;
@@ -172,6 +175,8 @@ module mcu_if_stage #(
   logic [63:0] nib_hi_q;
   logic        nib_v0_q;
   logic        nib_v1_q;
+  logic        nib_err0_q;
+  logic        nib_err1_q;
   logic        nif_req_v_q;
   logic        nif_req_slot_q;
   logic        nif_req_is_ic_q;
@@ -199,6 +204,7 @@ module mcu_if_stage #(
   ibuf_st_e    ibuf_st_q;
   logic        ibuf_ar_sent_q;
   logic        ibuf_valid_q;
+  logic        ibuf_hi_oob_q;
   logic [63:0] ibuf_base_q;
   logic [63:0] ibuf_base_p8_q;
   logic [63:0] ibuf_lo_q;
@@ -523,9 +529,11 @@ module mcu_if_stage #(
 
   // Remove redundant `!stat_jmp_fire_c` from `nif_p1_valid_c` (p0_dual_ok_c is ALREADY 0 for JAL/C.J!)
   // and pre-mux pure-FF `nif_pc32_p{2,4,6,8}` + 3-bit `nif_cross8_c` (severs adder chain from ICache DO!)
+  // Note: faulting nib_lo/hi slots hold NOP (0x0000_0013), so stat_jmp/p1_j are already 0 on nif_acc_err_c!
+  wire nif_acc_err_c     = nib_err0_q || (!nif_is_rvc_c && (nif_off_c == 2'd3) && nib_err1_q);
   wire stat_jmp_fire_c   = if2_stat_jmp_c && is_npipe_pc32_hi(if2_stat_tgt32_c[31:14]);
   wire p1_j_ok_c         = p1_stat_j_c && !p0_is_ctrl_c && is_npipe_pc32_hi(p1_stat_tgt32_c[31:14]);
-  wire nif_p1_valid_c    = nif_ready_c && nif_i1_avail_c && !bpu_raw_taken_c &&
+  wire nif_p1_valid_c    = nif_ready_c && !nif_acc_err_c && nif_i1_avail_c && (nif_i1_in_lo_c || !nib_err1_q) && !bpu_raw_taken_c &&
                            p0_dual_ok_c &&
                            ((p1_alu_ok_c && !int_pair_haz_c) ||
                             (p1_fp_ok_c  && !fp_pair_haz_c)  ||
@@ -541,10 +549,11 @@ module mcu_if_stage #(
   assign nif_cross8_c    = nif_p1_valid_c ? nif_h2_c[2] : nif_h1_c[2];
   assign nif_consume_c   = in_npipe_i && nif_ready_c && !np_stall_id_i && !np_ex_redir_i;
 
-  wire [63:0] if2_redir_tgt_c = stat_jmp_fire_c ? if2_stat_tgt_c
-                              : p1_j_fire_c     ? p1_stat_tgt_c
-                                                : eff_bpu_pred_c.target;
-  wire        bpu_if2_taken_c = nif_consume_c && (stat_jmp_fire_c || bpu_raw_taken_c || p1_j_fire_c);
+  wire        nif_consume_ok_c = nif_consume_c && !nif_acc_err_c;
+  wire [63:0] if2_redir_tgt_c  = stat_jmp_fire_c ? if2_stat_tgt_c
+                               : p1_j_fire_c     ? p1_stat_tgt_c
+                                                 : eff_bpu_pred_c.target;
+  wire        bpu_if2_taken_c  = nif_consume_ok_c && (stat_jmp_fire_c || bpu_raw_taken_c || p1_j_fire_c);
   wire [63:0] next_if_pc_c = np_enter_i      ? enter_pc_i
                            : np_ex_redir_i   ? np_ex_redir_tgt_i
                            : bpu_if2_taken_c ? if2_redir_tgt_c
@@ -553,12 +562,12 @@ module mcu_if_stage #(
   // Drive IF1 BPU lookup whenever nif_pc_q advances (enter, EX redir, IF2 consume!)
   assign bpu_pred_en_o         = np_enter_i || (in_npipe_i && (np_ex_redir_i || nif_consume_c));
   assign bpu_pred_pc_o         = next_if_pc_c;
-  assign bpu_spec_redir_o      = nif_consume_c && (stat_jmp_fire_c || bpu_raw_taken_c);
+  assign bpu_spec_redir_o      = nif_consume_ok_c && (stat_jmp_fire_c || bpu_raw_taken_c);
   assign bpu_spec_is_call_o    = stat_jmp_fire_c ? if2_stat_call_c : eff_bpu_pred_c.is_call;
   assign bpu_spec_is_ret_o     = !stat_jmp_fire_c && eff_bpu_pred_c.is_ret;
   assign bpu_spec_link_pc_o    = nif_p0_seq_pc_c;
-  assign bpu_spec_cond_o       = nif_consume_c && !stat_jmp_fire_c && eff_bpu_pred_c.valid && eff_bpu_pred_c.is_cond;
-  assign bpu_spec_cond_taken_o = nif_consume_c && bpu_raw_taken_c;
+  assign bpu_spec_cond_o       = nif_consume_ok_c && !stat_jmp_fire_c && eff_bpu_pred_c.valid && eff_bpu_pred_c.is_cond;
+  assign bpu_spec_cond_taken_o = nif_consume_ok_c && bpu_raw_taken_c;
 
   assign nif_pc_o        = nif_pc_q;
   assign nif_next_pc_o   = nif_p0_seq_pc_c;
@@ -567,6 +576,7 @@ module mcu_if_stage #(
   assign nif_in_bram_o   = nif_in_npipe_c;
   assign nif_ready_o     = nif_ready_c;
   assign nif_consume_o   = nif_consume_c;
+  assign nif_acc_err_o   = nif_acc_err_c;
   assign nif_p1_valid_o  = nif_p1_valid_c;
   assign nif_p1_word32_o = nif_w1_c;
   assign nif_p1_is_rvc_o = nif_i1_rvc_c;
@@ -614,7 +624,7 @@ module mcu_if_stage #(
         slot_v        = 1'b0;
         tgt_w_v       = if2_redir_tgt_c[31:3];
         tgt_hi_zero_v = 1'b1;
-      end else if (nif_consume_c && nif_cross8_c) begin
+      end else if (nif_consume_c && nif_cross8_c && !nif_acc_err_c) begin
         // ZERO-BUBBLE 8B CROSSING LOOKAHEAD (pure-FF nib_base_p1/p2 — ZERO adder on DO path!)
         cand_v        = 1'b1;
         slot_v        = nif_hi_v_c;
@@ -625,7 +635,7 @@ module mcu_if_stage #(
         slot_v        = 1'b0;
         tgt_w_v       = nib_base_q;
         tgt_hi_zero_v = 1'b1;
-      end else if (nif_in_npipe_c && !nif_hi_v_c) begin
+      end else if (nif_in_npipe_c && !nif_hi_v_c && !nib_err0_q) begin
         cand_v        = 1'b1;
         slot_v        = 1'b1;
         tgt_w_v       = nib_base_p1_c;
@@ -680,6 +690,8 @@ module mcu_if_stage #(
       nib_hi_q           <= 64'd0;
       nib_v0_q           <= 1'b0;
       nib_v1_q           <= 1'b0;
+      nib_err0_q         <= 1'b0;
+      nib_err1_q         <= 1'b0;
       nif_req_v_q        <= 1'b0;
       nif_req_slot_q     <= 1'b0;
       nif_req_is_ic_q    <= 1'b0;
@@ -701,6 +713,7 @@ module mcu_if_stage #(
       ibuf_st_q          <= IBUF_IDLE;
       ibuf_ar_sent_q     <= 1'b0;
       ibuf_valid_q       <= 1'b0;
+      ibuf_hi_oob_q      <= 1'b0;
       ibuf_base_q        <= 64'd0;
       ibuf_base_p8_q     <= 64'd8;
       ibuf_lo_q          <= 64'd0;
@@ -713,7 +726,7 @@ module mcu_if_stage #(
 
       // ---- 32 KiB L1 I-Cache 4-Beat AXI4 Burst Refill FSM (Shared Native + Guest IBUF!) ----
       if (ic_fill_active_q) begin
-        if (!ic_fill_for_ibuf_q && (np_ex_redir_i || !in_npipe_i)) begin
+        if ((!ic_fill_for_ibuf_q && (np_ex_redir_i || !in_npipe_i)) || ic_flush_i) begin
           ic_fill_abort_q <= 1'b1;
         end
         if (!ic_ar_sent_q) begin
@@ -742,13 +755,27 @@ module mcu_if_stage #(
                 // Re-read freshly filled I-Cache line cleanly (eliminates 128b 3rd-source mux & beat matcher!)
                 ibuf_st_q <= (ibuf_st_q == IBUF_IC0) ? IBUF_IC0_REQ : IBUF_IC1_REQ;
               end
-            end else if (!imem_err_c && !ic_fill_err_q && !ic_fill_abort_q && !np_ex_redir_i && in_npipe_i) begin
-              if (!ic_fill_slot_q) begin
-                nib_lo_q <= (ic_fill_want_off_q == 2'd3) ? imem_rdata_i : ic_fill_want_dat_q;
-                nib_v0_q <= 1'b1;
+            end else if (!ic_fill_abort_q && !ic_flush_i && !np_ex_redir_i && in_npipe_i) begin
+              if (imem_err_c || ic_fill_err_q) begin
+                if (!ic_fill_slot_q) begin
+                  nib_lo_q   <= 64'h0000_0013_0000_0013;
+                  nib_v0_q   <= 1'b1;
+                  nib_err0_q <= 1'b1;
+                end else begin
+                  nib_hi_q   <= 64'h0000_0013_0000_0013;
+                  nib_v1_q   <= 1'b1;
+                  nib_err1_q <= 1'b1;
+                end
               end else begin
-                nib_hi_q <= (ic_fill_want_off_q == 2'd3) ? imem_rdata_i : ic_fill_want_dat_q;
-                nib_v1_q <= 1'b1;
+                if (!ic_fill_slot_q) begin
+                  nib_lo_q   <= (ic_fill_want_off_q == 2'd3) ? imem_rdata_i : ic_fill_want_dat_q;
+                  nib_v0_q   <= 1'b1;
+                  nib_err0_q <= 1'b0;
+                end else begin
+                  nib_hi_q   <= (ic_fill_want_off_q == 2'd3) ? imem_rdata_i : ic_fill_want_dat_q;
+                  nib_v1_q   <= 1'b1;
+                  nib_err1_q <= 1'b0;
+                end
               end
             end
           end else begin
@@ -774,6 +801,8 @@ module mcu_if_stage #(
         nib_base_q      <= enter_pc_i[31:3];
         nib_v0_q        <= 1'b0;
         nib_v1_q        <= 1'b0;
+        nib_err0_q      <= 1'b0;
+        nib_err1_q      <= 1'b0;
         nif_req_v_q     <= ic_fill_active_q ? 1'b0 : nif_next_req_v_c;
         nif_req_slot_q  <= 1'b0;
         nif_req_is_ic_q <= nif_next_req_is_ic_c;
@@ -785,6 +814,8 @@ module mcu_if_stage #(
           nib_base_q      <= np_ex_redir_tgt_i[31:3];
           nib_v0_q        <= 1'b0;
           nib_v1_q        <= 1'b0;
+          nib_err0_q      <= 1'b0;
+          nib_err1_q      <= 1'b0;
           nif_req_v_q     <= ic_fill_active_q ? 1'b0 : nif_next_req_v_c;
           nif_req_slot_q  <= 1'b0;
           nif_req_is_ic_q <= nif_next_req_is_ic_c;
@@ -796,6 +827,8 @@ module mcu_if_stage #(
           nib_base_q      <= if2_redir_tgt_c[31:3];
           nib_v0_q        <= 1'b0;
           nib_v1_q        <= 1'b0;
+          nib_err0_q      <= 1'b0;
+          nib_err1_q      <= 1'b0;
           nif_req_v_q     <= nif_next_req_v_c;
           nif_req_slot_q  <= 1'b0;
           nif_req_is_ic_q <= nif_next_req_is_ic_c;
@@ -804,11 +837,13 @@ module mcu_if_stage #(
         end else begin
           if (nif_req_hit_c) begin
             if (!nif_req_slot_q) begin
-              nib_lo_q <= nif_rsp_dat_c;
-              nib_v0_q <= 1'b1;
+              nib_lo_q   <= nif_rsp_dat_c;
+              nib_v0_q   <= 1'b1;
+              nib_err0_q <= 1'b0;
             end else begin
-              nib_hi_q <= nif_rsp_dat_c;
-              nib_v1_q <= 1'b1;
+              nib_hi_q   <= nif_rsp_dat_c;
+              nib_v1_q   <= 1'b1;
+              nib_err1_q <= 1'b0;
             end
           end
 
@@ -818,12 +853,15 @@ module mcu_if_stage #(
             if (nif_cross8_c) begin
               nib_base_q <= nif_next_pc_c[31:3];
               if (nif_next_pc_c[31:3] == (nib_base_q + 29'd1)) begin
-                nib_lo_q <= nif_hi_data_c;
-                nib_v0_q <= nif_hi_v_c;
+                nib_lo_q   <= nif_hi_data_c;
+                nib_v0_q   <= nif_hi_v_c;
+                nib_err0_q <= nib_v1_q ? nib_err1_q : 1'b0;
               end else begin
-                nib_v0_q <= 1'b0;
+                nib_v0_q   <= 1'b0;
+                nib_err0_q <= 1'b0;
               end
-              nib_v1_q <= 1'b0;
+              nib_v1_q   <= 1'b0;
+              nib_err1_q <= 1'b0;
             end
           end else if (!if_bpu_held_q) begin
             // Hold fresh BPU output across IF2 stall or I-Cache miss!
@@ -853,6 +891,7 @@ module mcu_if_stage #(
           ibuf_base_q    <= {ibuf_refill_pc_i[63:3], 3'b000};
           ibuf_base_p8_q <= {ibuf_refill_pc_i[63:3] + 61'd1, 3'b000};
           ibuf_valid_q   <= 1'b0;
+          ibuf_hi_oob_q  <= ibuf_hi_oob_i;
           ibuf_ar_sent_q <= 1'b0;
           if (!in_npipe_i && !np_enter_i && is_ic_pc(ibuf_refill_pc_i)) begin
             ibuf_st_q <= IBUF_IC0_REQ;
@@ -868,7 +907,14 @@ module mcu_if_stage #(
         end else if (ibuf_st_q == IBUF_IC0) begin
           if (ic_rd_hit_w) begin
             ibuf_lo_q <= ic_rd_dat_w;
-            ibuf_st_q <= is_ic_pc(ibuf_base_p8_q) ? IBUF_IC1_REQ : IBUF_RD1;
+            if (ibuf_hi_oob_q) begin
+              ibuf_hi_q          <= 64'd0;
+              ibuf_valid_q       <= 1'b1;
+              ibuf_st_q          <= IBUF_IDLE;
+              ibuf_refill_done_o <= 1'b1;
+            end else begin
+              ibuf_st_q <= is_ic_pc(ibuf_base_p8_q) ? IBUF_IC1_REQ : IBUF_RD1;
+            end
           end else begin
             ic_fill_active_q   <= 1'b1;
             ic_fill_abort_q    <= 1'b0;
@@ -905,7 +951,14 @@ module mcu_if_stage #(
               ibuf_refill_err_o  <= 1'b1;
             end else if (ibuf_st_q == IBUF_RD0) begin
               ibuf_lo_q <= imem_rdata_i;
-              ibuf_st_q <= IBUF_RD1;
+              if (ibuf_hi_oob_q) begin
+                ibuf_hi_q          <= 64'd0;
+                ibuf_valid_q       <= 1'b1;
+                ibuf_st_q          <= IBUF_IDLE;
+                ibuf_refill_done_o <= 1'b1;
+              end else begin
+                ibuf_st_q <= IBUF_RD1;
+              end
             end else begin
               ibuf_hi_q          <= imem_rdata_i;
               ibuf_valid_q       <= 1'b1;

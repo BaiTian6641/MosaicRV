@@ -437,7 +437,7 @@ sim-v51-redteam-build: $(V51_RT_DIR)/fw_v51_redteam.bin
 	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
 	  -Wall -Wno-DECLFILENAME -GRESET_PC=64\'h40000000 -DICS55_POISON_INIT $(INC_FLAGS) -I$(ASIC_OVR_DIR) \
 	  --Mdir $(V51_RT_DIR)/core_asic -o sim_v51_core_asic \
-	  --top-module mcu_core_top -CFLAGS "-O2 -std=c++17" \
+	  --top-module mcu_core_top -CFLAGS "-O2 -std=c++17 -DIS_ASIC_BUILD" \
 	  $(ASIC_CORE_RTL) verify/tb_v51_core_redteam.cpp
 
 sim-v51-redteam: sim-v51-redteam-build

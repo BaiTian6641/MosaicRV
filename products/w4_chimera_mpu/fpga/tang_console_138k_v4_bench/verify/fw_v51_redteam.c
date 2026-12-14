@@ -23,6 +23,8 @@
 #define MMIO_ZACAS_DMA    0x80000050ULL
 #define MMIO_ZACAS_RW     0x80000060ULL
 #define MMIO_GUEST_AXIERR 0x80000070ULL
+#define MMIO_ZACAS_Q_RO   0x80000080ULL
+#define MMIO_SPLIT_TOP    0x7FFFFFF8ULL
 
 #define MMIO_DONE         (*(volatile uint64_t *)0x80001000ULL)
 #define MMIO_PUTCHAR      (*(volatile uint64_t *)0x80001008ULL)
@@ -31,12 +33,23 @@
 #define MMIO_RO_AW_CNT    (*(volatile uint64_t *)0x80001020ULL)
 #define MMIO_DMA_MEM_VAL  (*(volatile uint64_t *)0x80001028ULL)
 #define MMIO_DMA_ARM      (*(volatile uint64_t *)0x80001030ULL)
+#define MMIO_IMEM_ERR_ADR (*(volatile uint64_t *)0x80001038ULL)
+#define MMIO_IMEM_STALL_N (*(volatile uint64_t *)0x80001040ULL)
+#define MMIO_BERR_ARM     (*(volatile uint64_t *)0x80001048ULL)
+#define MMIO_L0_MISS_CNT  (*(volatile uint64_t *)0x80001050ULL)
+#define MMIO_L0_INV_CNT   (*(volatile uint64_t *)0x80001058ULL)
+#define MMIO_SPLIT_AW_CNT (*(volatile uint64_t *)0x80001060ULL)
+#define MMIO_OOB_BUS_CNT  (*(volatile uint64_t *)0x80001068ULL)
+#define MMIO_OOB_BUS_LO   (*(volatile uint64_t *)0x80001070ULL)
+#define MMIO_OOB_BUS_HI   (*(volatile uint64_t *)0x80001078ULL)
+#define MMIO_CYC_NOW      (*(volatile uint64_t *)0x80001080ULL)
 #define MMIO_MTI_ARM      (*(volatile uint64_t *)0x800010E8ULL)
 #define MMIO_MTI_CLR      (*(volatile uint64_t *)0x800010F0ULL)
 
 #define GUEST_CODE_BASE   0x40030000ULL
 #define GUEST_CF_BASE     0x40040000ULL
 #define GUEST_ARENA_BASE  0x40050000ULL
+#define SCRATCH_RAM_BASE  0x40060000ULL
 
 #define csr_read(csr) ({ uint64_t __v; __asm__ volatile("csrr %0, " #csr : "=r"(__v)); __v; })
 #define csr_write(csr, val) do { uint64_t __v = (uint64_t)(val); __asm__ volatile("csrw " #csr ", %0" :: "r"(__v)); } while (0)
@@ -63,6 +76,27 @@ extern uint64_t redteam_npipe_lw_fadd(uint64_t addr, uint32_t f4_init_bits,
 extern uint64_t redteam_amocas_w(uint64_t expected, uint64_t addr, uint64_t swap, uint64_t *trapped_out);
 extern uint64_t redteam_amocas_d(uint64_t expected, uint64_t addr, uint64_t swap, uint64_t *trapped_out);
 extern uint64_t redteam_amocas_b(uint64_t expected, uint64_t addr, uint64_t swap, uint64_t *trapped_out);
+extern uint64_t redteam_amocas_h(uint64_t expected, uint64_t addr, uint64_t swap, uint64_t *trapped_out);
+extern uint64_t redteam_amocas_q(uint64_t exp_lo, uint64_t exp_hi, uint64_t sw_lo, uint64_t sw_hi,
+                                 uint64_t addr, uint64_t *hi_out, uint64_t *trapped_out);
+extern uint64_t redteam_amocas_q_x0rd(uint64_t sw_lo, uint64_t sw_hi, uint64_t addr, uint64_t *trapped_out);
+extern uint64_t redteam_amocas_q_x0rs2(uint64_t exp_lo, uint64_t exp_hi, uint64_t addr,
+                                       uint64_t *hi_out, uint64_t *trapped_out);
+extern uint64_t redteam_launch_guest_fsoff(uint64_t guest_pc, uint64_t mode_val, uint64_t wdt_quota);
+extern uint64_t redteam_trap_insn_1(uint64_t buf_pc, uint64_t arg0);
+extern uint64_t redteam_trap_lr_w(uint64_t addr, uint64_t *rd_after);
+extern uint64_t redteam_trap_lr_d(uint64_t addr, uint64_t *rd_after);
+extern uint64_t redteam_trap_sc_w(uint64_t addr, uint64_t *rd_after);
+extern uint64_t redteam_trap_sc_d(uint64_t addr, uint64_t *rd_after);
+extern uint64_t redteam_trap_amoadd_w(uint64_t addr, uint64_t *rd_after);
+extern uint64_t redteam_trap_amoadd_d(uint64_t addr, uint64_t *rd_after);
+extern uint64_t redteam_lrsc_seq(uint64_t lr_addr, uint64_t sc_addr, uint64_t mode, uint64_t sw_addr);
+extern uint64_t redteam_trap_sd(uint64_t addr, uint64_t val);
+extern uint64_t redteam_call_trapped(uint64_t fn_pc, uint64_t *cause_out);
+extern void     redteam_vset_change_x0x0(uint64_t *out_pair);
+extern uint64_t redteam_vs_off_csr(uint64_t which);
+extern uint64_t redteam_vs_dirty_csr(uint64_t which, uint64_t val);
+extern uint64_t redteam_wrap_irq_latency(void);
 
 static uint64_t g_pass = 0;
 static uint64_t g_fail = 0;
@@ -152,6 +186,10 @@ static void load_wasm_pack(void) {
                            CHIMERA_PACK_MAGIC, CHIMERA_PACK_REQ_CAPS, CHIMERA_PACK_CRC32C);
     check(rc == 0, "Loaded production Wasm pack (R16 CRC-32C active)");
     for (uint32_t i = 0; i < 256U; ++i) csr_write(0x7D1, (uint64_t)i << 16);
+    for (uint32_t i = 0; i < CHIMERA_VSUB_ENTRIES; ++i) {
+        csr_write(0x7D1, ((uint64_t)g_chimera_wasm_vsub_tbl[i].subop << 16) |
+                         (uint64_t)g_chimera_wasm_vsub_tbl[i].desc);
+    }
     csr_write(0x7D2, 0ULL);
     fence_i();
 }
@@ -264,6 +302,8 @@ static void test_armv7m_rrx_64bit_shift_and_dfe(void) {
     load_thumb2_pack();
     csr_write(0x7C4, GUEST_ARENA_BASE);
     csr_write(0x7C5, 0x1000ULL);
+    csr_write(0x7DB, GUEST_CODE_BASE);
+    csr_write(0x7E2, 0x1000ULL);
 
     // 2A: Warm-UOC loop testing RRXS, RRX (S=0), ADDS.W ..., RRX (DFE carry consumer!),
     //     ORRS.W ..., RRX, and ADCS.W ..., RRX across all (C_in in {0,1}, Rm[0] in {0,1})!
@@ -491,6 +531,8 @@ static void test_v5_t2_swap_oob_precise_trap(void) {
 
     csr_write(0x7C4, GUEST_ARENA_BASE);
     csr_write(0x7C5, 0x100ULL); // Iter 0 & 1 (r0=0x10) warm UOC + Slot-1; Iter 2 (r0=0x200) triggers T2-SWAP OOB!
+    csr_write(0x7DB, GUEST_CODE_BASE);
+    csr_write(0x7E2, 0x1000ULL);
     chim_write_local(0, 0x10ULL);
     chim_write_local(1, 0x10ULL);
     chim_write_local(2, 0x55555555ULL);
@@ -620,7 +662,9 @@ static void test_v5_t2_swap_oob_precise_trap(void) {
     csr_write(0x7DD, (2ULL << 57) | (1ULL << 45) | (1ULL << 35) | (8ULL << 29) | (0ULL << 24) | 0x60ULL);
     csr_write(0x7DE, (1ULL << 63) | (0x10000ULL << 16) | 0ULL);
     csr_write(0x7DB, GUEST_CODE_BASE);
+    csr_write(0x7E2, 0x1000ULL);
     csr_write(0x7DC, GUEST_CF_BASE);
+    csr_write(0x7E3, 0x8000ULL);
     csr_write(0x7C4, GUEST_ARENA_BASE);
     csr_write(0x7C5, 0x100ULL);
     fence_i();
@@ -660,6 +704,8 @@ static void test_cross_guest_isolation_e2e(void) {
     load_thumb2_pack();
     csr_write(0x7C4, GUEST_ARENA_BASE);
     csr_write(0x7C5, 0x1000ULL);
+    csr_write(0x7DB, GUEST_CODE_BASE);
+    csr_write(0x7E2, 0x1000ULL);
     volatile uint16_t *tcode = (volatile uint16_t *)GUEST_CODE_BASE;
     // Guest A: copy r0 (preloaded 0xCAFEBABE) into r1..r12 via mov rN, r0; bx lr
     int p = 0;
@@ -730,7 +776,9 @@ static void test_cross_guest_isolation_e2e(void) {
     wcode[p++] = 0x0B; // end
 
     csr_write(0x7DB, GUEST_CODE_BASE);
+    csr_write(0x7E2, 0x1000ULL);
     csr_write(0x7DC, GUEST_CF_BASE);
+    csr_write(0x7E3, 0x8000ULL);
     csr_write(0x7C4, GUEST_ARENA_BASE);
     csr_write(0x7C5, 0x1000ULL);
     fence_i();
@@ -780,6 +828,8 @@ static void test_p2_new1_resumable_demand_paging(void) {
 
     csr_write(0x7C4, GUEST_ARENA_BASE);
     csr_write(0x7C5, 0x100ULL);
+    csr_write(0x7DB, GUEST_CODE_BASE);
+    csr_write(0x7E2, 0x1000ULL);
     chim_write_local(0, 0x0ULL);
     chim_write_local(1, 0x10ULL);
     chim_write_local(2, 0x100ULL);
@@ -823,6 +873,8 @@ static void test_p2_new1_resumable_demand_paging(void) {
 
     csr_write(0x7C4, GUEST_ARENA_BASE);
     csr_write(0x7C5, 0x100ULL);
+    csr_write(0x7DB, GUEST_CODE_BASE);
+    csr_write(0x7E2, 0x1000ULL);
     chim_write_local(0, 0x0ULL);
     chim_write_local(1, 0x10ULL);
     chim_write_local(2, 0x200ULL);
@@ -913,7 +965,9 @@ static void test_p2_new1_resumable_demand_paging(void) {
     csr_write(0x7DD, (3ULL << 57) | (1ULL << 45) | (1ULL << 35) | (1ULL << 29) | (1ULL << 24) | 0x80ULL);
     csr_write(0x7DE, (1ULL << 63) | (0x10000ULL << 16) | 0ULL);
     csr_write(0x7DB, GUEST_CODE_BASE);
+    csr_write(0x7E2, 0x1000ULL);
     csr_write(0x7DC, GUEST_CF_BASE);
+    csr_write(0x7E3, 0x8000ULL);
     csr_write(0x7C4, GUEST_ARENA_BASE);
     csr_write(0x7C5, 0x100ULL);
     *(volatile uint32_t *)(GUEST_ARENA_BASE + 0x200ULL) = 0U;
@@ -1043,7 +1097,9 @@ static void test_p2_new1_resumable_demand_paging(void) {
     csr_write(0x7DD, (3ULL << 57) | (1ULL << 45) | (1ULL << 35) | (2ULL << 29) | (1ULL << 24) | 0x90ULL);
     csr_write(0x7DE, (1ULL << 63) | (0x10000ULL << 16) | 0ULL);
     csr_write(0x7DB, GUEST_CODE_BASE);
+    csr_write(0x7E2, 0x1000ULL);
     csr_write(0x7DC, GUEST_CF_BASE);
+    csr_write(0x7E3, 0x8000ULL);
     csr_write(0x7C4, GUEST_ARENA_BASE);
     csr_write(0x7C5, 0x100ULL);
     fence_i();
@@ -1071,13 +1127,733 @@ static void test_p2_new1_resumable_demand_paging(void) {
           "P2-NEW-1(c2) Wasm non-spec i32.load OOB + end; block stalls push & resumes bit-exact");
 }
 
+// ============================================================================
+// TEST 8 (`A0-P0-01` & `A0-P1-01`): VRF Isolation, vsp Underflow/Overflow,
+//   v128 Local Zeroing on Call Setup, and Live Gated `vpu_fp_clk_w` Wake!
+// ============================================================================
+static void test_a0_p0_01_vrf_security_and_live_icg(void) {
+    rt_puts("\n=== [Test 8 / A0-P0-01 & A0-P1-01] VRF Isolation, vsp Faults, v128 Locals & Live ICG ===\n");
+    load_wasm_pack();
+    volatile uint8_t  *wcode = (volatile uint8_t  *)GUEST_CODE_BASE;
+    volatile uint32_t *arena = (volatile uint32_t *)GUEST_ARENA_BASE;
+    for (int i = 0; i < 256; ++i) wcode[i] = 0x0B;
+
+    // Seed 16B secret at arena+0x00 and nonzero sentinel at arena+0x20
+    arena[0] = 0x55667788U; arena[1] = 0x11223344U;
+    arena[2] = 0xDEADBEEFU; arena[3] = 0xCAFEBABEU;
+    arena[8] = 0xAAAAAAAAU; arena[9] = 0xBBBBBBBBU;
+    arena[10]= 0xCCCCCCCCU; arena[11]= 0xDDDDDDDDU;
+
+    // 8A: Guest A loads secret into v0 (local 0, vloc_mask=0x3) & pushes v128 onto stack;
+    //     Guest B (after flush=1) reads unwritten local 0 & stores to arena+0x20 -> MUST be 0!
+    // Guest A @ +0x00: i32.const 0; v128.load a=0 o=0; local.tee 0; drop; i32.const 0; v128.load; drop; i32.const 0x42; end
+    int p = 0;
+    wcode[p++] = 0x41; wcode[p++] = 0x00;                     // i32.const 0
+    wcode[p++] = 0xFD; wcode[p++] = 0x00; wcode[p++] = 0x00; wcode[p++] = 0x00; // v128.load
+    wcode[p++] = 0x22; wcode[p++] = 0x00;                     // local.tee 0 (v0 = secret)
+    wcode[p++] = 0x21; wcode[p++] = 0x01;                     // local.set 1 (v1 = secret)
+    wcode[p++] = 0x41; wcode[p++] = 0x00;
+    wcode[p++] = 0xFD; wcode[p++] = 0x00; wcode[p++] = 0x00; wcode[p++] = 0x00; // leave secret on v16!
+    wcode[p++] = 0x41; wcode[p++] = 0x42;                     // i32.const 0x42
+    wcode[p++] = 0x0B;
+
+    // Guest B @ +0x40: i32.const 0x20; local.get 0; v128.store a=0 o=0; local.get 1; i32x4.extract_lane 0; end
+    p = 0x40;
+    wcode[p++] = 0x41; wcode[p++] = 0x20;                     // i32.const 0x20
+    wcode[p++] = 0x20; wcode[p++] = 0x00;                     // local.get 0 (unwritten v0 -> MUST be 0!)
+    wcode[p++] = 0xFD; wcode[p++] = 0x0B; wcode[p++] = 0x00; wcode[p++] = 0x00; // v128.store
+    wcode[p++] = 0x20; wcode[p++] = 0x01;                     // local.get 1 (unwritten v1 -> MUST be 0!)
+    wcode[p++] = 0xFD; wcode[p++] = 0x1B; wcode[p++] = 0x00;  // i32x4.extract_lane 0
+    wcode[p++] = 0x0B;
+
+    csr_write(0x7DB, GUEST_CODE_BASE);
+    csr_write(0x7E2, 0x1000ULL);
+    csr_write(0x7DC, GUEST_CF_BASE);
+    csr_write(0x7E3, 0x8000ULL);
+    csr_write(0x7C4, GUEST_ARENA_BASE);
+    csr_write(0x7C5, 0x1000ULL);
+    csr_write(0x7D2, 0x3ULL); // locals 0,1 are v128
+    fence_i();
+
+    uint64_t ca = redteam_launch_guest(GUEST_CODE_BASE, wasm_mode(1), 100000ULL, 0);
+    uint64_t cb = redteam_launch_guest(GUEST_CODE_BASE + 0x40ULL, wasm_mode(1), 100000ULL, 0);
+    uint32_t vb_lane0 = (uint32_t)g_trap_mtval;
+    int vrf_zero_ok = (arena[8] == 0U && arena[9] == 0U && arena[10] == 0U && arena[11] == 0U);
+    check(ca == 27ULL && cb == 27ULL && vrf_zero_ok && vb_lane0 == 0U,
+          "A0-P0-01A VRF cross-guest flush: Guest B v128.store & extract_lane read exact 0 (no secret/poison leak)");
+
+    // 8B: vsp_q underflow traps (unary v128.not @ vsp=0, binary v128.and @ vsp=1, ternary bitselect @ vsp=2)
+    p = 0x60; // unary underflow
+    wcode[p++] = 0xFD; wcode[p++] = 0x4D; wcode[p++] = 0x0B;
+    p = 0x70; // binary underflow (push 1, then v128.and)
+    wcode[p++] = 0x41; wcode[p++] = 0x00;
+    wcode[p++] = 0xFD; wcode[p++] = 0x00; wcode[p++] = 0x00; wcode[p++] = 0x00;
+    wcode[p++] = 0xFD; wcode[p++] = 0x4E; wcode[p++] = 0x0B;
+    p = 0x80; // ternary underflow (push 2, then v128.bitselect)
+    wcode[p++] = 0x41; wcode[p++] = 0x00;
+    wcode[p++] = 0xFD; wcode[p++] = 0x00; wcode[p++] = 0x00; wcode[p++] = 0x00;
+    wcode[p++] = 0x41; wcode[p++] = 0x00;
+    wcode[p++] = 0xFD; wcode[p++] = 0x00; wcode[p++] = 0x00; wcode[p++] = 0x00;
+    wcode[p++] = 0xFD; wcode[p++] = 0x52; wcode[p++] = 0x0B;
+    // 8C: vsp_q overflow trap (17 consecutive v128.loads -> push when vsp==16 MUST trap!)
+    p = 0xA0;
+    for (int k = 0; k < 17; ++k) {
+        wcode[p++] = 0x41; wcode[p++] = 0x00;
+        wcode[p++] = 0xFD; wcode[p++] = 0x00; wcode[p++] = 0x00; wcode[p++] = 0x00;
+    }
+    wcode[p++] = 0x0B;
+    fence_i();
+
+    uint64_t c_u1 = redteam_launch_guest(GUEST_CODE_BASE + 0x60ULL, wasm_mode(1), 100000ULL, 0);
+    uint64_t c_u2 = redteam_launch_guest(GUEST_CODE_BASE + 0x70ULL, wasm_mode(1), 100000ULL, 0);
+    uint64_t c_u3 = redteam_launch_guest(GUEST_CODE_BASE + 0x80ULL, wasm_mode(1), 100000ULL, 0);
+    uint64_t c_ov = redteam_launch_guest(GUEST_CODE_BASE + 0xA0ULL, wasm_mode(1), 100000ULL, 0);
+    check(c_u1 == 21ULL && c_u2 == 21ULL && c_u3 == 21ULL,
+          "A0-P0-01B vsp_q underflow traps EXC_CHIM_UNKNOWN_OP(21) on unary/binary/ternary v128 ops");
+    check(c_ov == 21ULL,
+          "A0-P0-01C vsp_q overflow (17th push at vsp==16) traps EXC_CHIM_UNKNOWN_OP(21) without wrapping");
+
+    // 8D: v128 locals zeroed on call setup (`FE_STREAM_CALL_SETUP` clears vrf_init_q[15:0] & ~vloc_mask)
+    for (int i = 0; i < 256; ++i) wcode[i] = 0x0B;
+    // Func 0 @ +0x00: load secret into local 1 (v1), then call Func 1
+    p = 0;
+    wcode[p++] = 0x41; wcode[p++] = 0x00;
+    wcode[p++] = 0xFD; wcode[p++] = 0x00; wcode[p++] = 0x00; wcode[p++] = 0x00;
+    wcode[p++] = 0x21; wcode[p++] = 0x01; // local.set 1 (v1 = secret!)
+    wcode[p++] = 0x10; wcode[p++] = 0x01; // call 1
+    wcode[p++] = 0x0B;
+    // Func 1 @ +0x20 (np=0, nloc=2, nr=1): read local 1 (uninitialized!) -> store to arena+0x20 & extract lane 0
+    p = 0x20;
+    wcode[p++] = 0x41; wcode[p++] = 0x20;
+    wcode[p++] = 0x20; wcode[p++] = 0x01;
+    wcode[p++] = 0xFD; wcode[p++] = 0x0B; wcode[p++] = 0x00; wcode[p++] = 0x00;
+    wcode[p++] = 0x20; wcode[p++] = 0x01;
+    wcode[p++] = 0xFD; wcode[p++] = 0x1B; wcode[p++] = 0x00;
+    wcode[p++] = 0x0B;
+    for (uint64_t fi = 0; fi < 4ULL; ++fi) csr_write(0x7DD, fi << 57);
+    csr_write(0x7DD, (0ULL << 57) | (1ULL << 45) | (1ULL << 35) | (2ULL << 29) | (0ULL << 24) | 0x00ULL);
+    csr_write(0x7DD, (1ULL << 57) | (1ULL << 45) | (1ULL << 35) | (2ULL << 29) | (0ULL << 24) | 0x20ULL);
+    csr_write(0x7D2, 0x2ULL); // local 1 is v128
+    arena[8] = 0xAAAAAAAAU; arena[9] = 0xBBBBBBBBU; arena[10] = 0xCCCCCCCCU; arena[11] = 0xDDDDDDDDU;
+    fence_i();
+    uint64_t c_loc = redteam_launch_guest(GUEST_CODE_BASE, wasm_mode(1), 100000ULL, 0);
+    int loc_zero_ok = (arena[8] == 0U && arena[9] == 0U && arena[10] == 0U && arena[11] == 0U && (uint32_t)g_trap_mtval == 0U);
+    check(c_loc == 27ULL && loc_zero_ok,
+          "A0-P0-01D v128 locals zeroed on FE_STREAM_CALL_SETUP (callee sees 0, not caller v1 secret)");
+
+    // 8E (`A0-P1-01`): Live gated `vpu_fp_clk_w` wakes cleanly from mstatus.FS=0 & VS=0!
+    // Program @ +0x50: f32.const 1.5f; f32.const 2.5f; f32.add; i32.reinterpret_f32; i32x4.splat;
+    //                  i32.const 1; i32x4.splat; i32x4.add; i32x4.extract_lane 0; end
+    // Result: 0x40800000 (4.0f) + 1 = 0x40800001!
+    p = 0x50;
+    wcode[p++] = 0x43; wcode[p++] = 0x00; wcode[p++] = 0x00; wcode[p++] = 0xC0; wcode[p++] = 0x3F; // 1.5f
+    wcode[p++] = 0x43; wcode[p++] = 0x00; wcode[p++] = 0x00; wcode[p++] = 0x20; wcode[p++] = 0x40; // 2.5f
+    wcode[p++] = 0x92; // f32.add -> 4.0f (0x40800000)
+    wcode[p++] = 0xBC; // i32.reinterpret_f32
+    wcode[p++] = 0xFD; wcode[p++] = 0x11; // i32x4.splat
+    wcode[p++] = 0x41; wcode[p++] = 0x01; // i32.const 1
+    wcode[p++] = 0xFD; wcode[p++] = 0x11; // i32x4.splat
+    wcode[p++] = 0xFD; wcode[p++] = 0xAE; wcode[p++] = 0x01; // i32x4.add (ULEB128 0xAE = 0xAE 0x01)
+    wcode[p++] = 0xFD; wcode[p++] = 0x1B; wcode[p++] = 0x00; // i32x4.extract_lane 0
+    wcode[p++] = 0x0B;
+    csr_write(0x7D2, 0ULL);
+    fence_i();
+    uint64_t c_icg = redteam_launch_guest_fsoff(GUEST_CODE_BASE + 0x50ULL, wasm_mode(1), 100000ULL);
+    check(c_icg == 27ULL && (uint32_t)g_trap_mtval == 0x40800001U,
+          "A0-P1-01 Live gated vpu_fp_clk_w wakes cleanly from FS=Off/VS=Off (f32.add + i32x4.add exact)");
+}
+
+// ============================================================================
+// TEST 9 (`A0-P0-02`): Guest Code-Fetch & `FE_CAP_PC` Sandbox Escape Closure
+// ============================================================================
+static void test_a0_p0_02_code_fetch_sandbox(void) {
+    rt_puts("\n=== [Test 9 / A0-P0-02] Guest Code-Fetch, BX r0, B.N, Fallthrough & LEB64/CF OOB ===\n");
+    load_thumb2_pack();
+    volatile uint16_t *tcode = (volatile uint16_t *)GUEST_CODE_BASE;
+    tcode[0] = 0x4700; // +0: bx r0
+    tcode[1] = 0x4770; // +2: bx lr
+    // B.N +0x40 at +0x10 (jumps to +0x50, past CODE_LIM=0x40!)
+    tcode[8] = 0xE01E; // b.n +0x40
+    // Sequential fallthrough past CODE_LIM=0x40 at +0x3C: 2 NOPs -> +0x40 OOB!
+    tcode[30] = 0x46C0; // +0x3C: nop
+    tcode[31] = 0x46C0; // +0x3E: nop
+    tcode[32] = 0x4770; // +0x40: OUTSIDE CODE_LIM (must NEVER be fetched!)
+    fence_i();
+
+    csr_write(0x7C4, GUEST_ARENA_BASE);
+    csr_write(0x7C5, 0x1000ULL);
+    csr_write(0x7DB, GUEST_CODE_BASE);
+    csr_write(0x7E2, 0x40ULL); // strict 64-byte code window!
+
+    // Arm OOB IMEM bus watcher: watch [GUEST_CODE_BASE, GUEST_CODE_BASE + 0x40)
+    MMIO_OOB_BUS_LO  = GUEST_CODE_BASE;
+    MMIO_OOB_BUS_HI  = GUEST_CODE_BASE + 0x40ULL;
+    MMIO_OOB_BUS_CNT = 0ULL;
+
+    // 9A: BX r0 into Host RAM (below code_base), BootROM (above code_base), exact upper edge, relative OOB
+    const uint32_t bad_targets[4] = { 0x40000001U, 0x80000001U, (uint32_t)(GUEST_CODE_BASE + 0x41ULL), 0x00000041U };
+    int bx_ok = 1;
+    for (int k = 0; k < 4; ++k) {
+        chim_write_local(0, bad_targets[k]);
+        chim_write_local(14, 0xFFFFFFFFULL);
+        uint64_t c = redteam_launch_guest(GUEST_CODE_BASE, thumb2_mode(1), 50000ULL, 0);
+        if (c != 20ULL) bx_ok = 0;
+    }
+    uint64_t bus_leaks_bx = MMIO_OOB_BUS_CNT;
+    check(bx_ok && bus_leaks_bx == 0ULL,
+          "A0-P0-02A Thumb-2 BX r0 escape (Host RAM, BootROM, upper edge, rel OOB) traps mcause=20 w/ 0 OOB AXI reads");
+
+    // 9B: B.N OOB and sequential fallthrough past CODE_LIM
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t c_bn = redteam_launch_guest(GUEST_CODE_BASE + 0x10ULL, thumb2_mode(1), 50000ULL, 0);
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t c_ft = redteam_launch_guest(GUEST_CODE_BASE + 0x3CULL, thumb2_mode(1), 50000ULL, 0);
+    uint64_t bus_leaks_br = MMIO_OOB_BUS_CNT;
+    MMIO_OOB_BUS_LO = 0ULL;
+    check(c_bn == 20ULL && c_ft == 20ULL && bus_leaks_br == 0ULL,
+          "A0-P0-02B Thumb-2 B.N OOB & sequential fallthrough past CODE_LIM trap mcause=20 w/ 0 OOB AXI reads");
+
+    // 9C: Wasm FE_LEB64 OOB (i64.const continuation bytes crossing CODE_LIM) & FE_CF_RD OOB (CF_LIM=8)
+    load_wasm_pack();
+    volatile uint8_t *wcode = (volatile uint8_t *)GUEST_CODE_BASE;
+    for (int i = 0; i < 64; ++i) wcode[i] = 0x0B;
+    // At +0x02..+0x07 (CODE_LIM = 8): 0x42 + 5 continuation bytes 0x81 -> FE_LEB64 tries byte +8 (OOB!)
+    wcode[2] = 0x42;
+    wcode[3] = 0x81; wcode[4] = 0x81; wcode[5] = 0x81; wcode[6] = 0x81; wcode[7] = 0x81;
+    wcode[8] = 0x01; // outside CODE_LIM=8!
+    csr_write(0x7DB, GUEST_CODE_BASE);
+    csr_write(0x7E2, 8ULL);
+    csr_write(0x7DC, GUEST_CF_BASE);
+    csr_write(0x7E3, 0x100ULL);
+    csr_write(0x7C4, GUEST_ARENA_BASE);
+    csr_write(0x7C5, 0x1000ULL);
+    fence_i();
+    uint64_t c_leb = redteam_launch_guest(GUEST_CODE_BASE + 2ULL, wasm_mode(1), 50000ULL, 0);
+
+    // FE_CF_RD OOB: block at offset 8 -> CF read at CF_BASE + 8*8 = CF_BASE + 64 >= CF_LIM (16)!
+    wcode[8] = 0x02; wcode[9] = 0x40; wcode[10] = 0x0B; wcode[11] = 0x0B;
+    csr_write(0x7E2, 32ULL);
+    csr_write(0x7E3, 16ULL); // only offsets 0..1 fit in CF_LIM=16!
+    fence_i();
+    uint64_t c_cf = redteam_launch_guest(GUEST_CODE_BASE + 8ULL, wasm_mode(1), 50000ULL, 0);
+    check(c_leb == 20ULL && c_cf == 20ULL,
+          "A0-P0-02C Wasm FE_LEB64 OOB & FE_CF_RD OOB trap EXC_CHIM_OOB(20) before any OOB read");
+}
+
+// ============================================================================
+// TEST 10 (`A0-P0-03`): `u_bsram_uoc` & `u_bpu` Cross-Tenant Flush & Epoch Isolation
+// ============================================================================
+static void test_a0_p0_03_uoc_bpu_isolation(void) {
+    rt_puts("\n=== [Test 10 / A0-P0-03] UOC & BPU Cross-Tenant Flush / Epoch Rotation ===\n");
+    load_thumb2_pack();
+    volatile uint16_t *tcode = (volatile uint16_t *)GUEST_CODE_BASE;
+    // Tenant A: loop 4x adding 0x11 -> returns 0x44 (warms UOC + BPU!)
+    tcode[0] = 0x2000; // movs r0, #0
+    tcode[1] = 0x2104; // movs r1, #4
+    tcode[2] = 0x3011; // loop: adds r0, #0x11
+    tcode[3] = 0x3901; // subs r1, #1
+    tcode[4] = 0xD1FC; // bne loop
+    tcode[5] = 0x4770; // bx lr
+    // Prepare two 2-way I$ set-0 eviction stubs at 0x40060000 and 0x40064000 (`ret` = 0x00008067)
+    *(volatile uint32_t *)(SCRATCH_RAM_BASE + 0x0000ULL) = 0x00008067U;
+    *(volatile uint32_t *)(SCRATCH_RAM_BASE + 0x4000ULL) = 0x00008067U;
+    fence_i();
+
+    csr_write(0x7C4, GUEST_ARENA_BASE);
+    csr_write(0x7C5, 0x1000ULL);
+    csr_write(0x7DB, GUEST_CODE_BASE);
+    csr_write(0x7E2, 0x100ULL);
+
+    // Run Tenant A twice (1st fills, 2nd settles 1RW ASIC UOC), then measure 3rd warm run (verify 0 UOC misses!)
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t ca1 = redteam_launch_guest(GUEST_CODE_BASE, thumb2_mode(1), 50000ULL, 0);
+    chim_write_local(14, 0xFFFFFFFFULL);
+    (void)redteam_launch_guest(GUEST_CODE_BASE, thumb2_mode(0), 50000ULL, 0);
+    uint64_t m_before = csr_read(0x7D6);
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t ca2 = redteam_launch_guest(GUEST_CODE_BASE, thumb2_mode(0), 50000ULL, 0);
+    uint64_t m_warm = csr_read(0x7D6) - m_before;
+
+    // Now overwrite RAM at GUEST_CODE_BASE with Tenant B (returns 0x99) WITHOUT calling fence.i!
+    // Evict ONLY the 2 I-Cache ways of set 0 by calling the two native `ret` stubs.
+    tcode[0] = 0x2099; // movs r0, #0x99
+    tcode[1] = 0x4770; // bx lr
+    uint64_t dummy_c = 0;
+    redteam_call_trapped(SCRATCH_RAM_BASE + 0x0000ULL, &dummy_c);
+    redteam_call_trapped(SCRATCH_RAM_BASE + 0x4000ULL, &dummy_c);
+
+    // Launch Tenant B with chim_guest_flush (flush=1, NO fence.i!):
+    // UOC MUST flush (miss count increments!) and Tenant B MUST execute 0x99 (NOT Tenant A's 0x44)!
+    uint64_t m_b0 = csr_read(0x7D6);
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t cb = redteam_launch_guest(GUEST_CODE_BASE, thumb2_mode(1), 50000ULL, 0);
+    uint64_t m_b_delta = csr_read(0x7D6) - m_b0;
+    uint32_t vb = (uint32_t)g_trap_mtval;
+
+    // Also run 9 consecutive flushes across 3-bit BPU epoch wraparound (0..7->0) to verify full BPU scrub!
+    int wrap_ok = 1;
+    for (int e = 0; e < 9; ++e) {
+        chim_write_local(14, 0xFFFFFFFFULL);
+        uint64_t cw = redteam_launch_guest(GUEST_CODE_BASE, thumb2_mode(1), 50000ULL, 0);
+        if (cw != 27ULL || (uint32_t)g_trap_mtval != 0x99U) wrap_ok = 0;
+    }
+    rt_puts("  [INFO] A0-P0-03: ca1="); rt_putu(ca1); rt_puts(" ca2="); rt_putu(ca2);
+    rt_puts(" m_warm="); rt_putu(m_warm); rt_puts(" cb="); rt_putu(cb);
+    rt_puts(" vb="); rt_puthex(vb); rt_puts(" m_b_delta="); rt_putu(m_b_delta);
+    rt_puts(" wrap_ok="); rt_putu((uint64_t)wrap_ok); rt_putc('\n');
+    check(ca1 == 27ULL && ca2 == 27ULL && m_warm == 0ULL &&
+          cb == 27ULL && vb == 0x99U && m_b_delta > 0ULL && wrap_ok,
+          "A0-P0-03 Cross-tenant chim_guest_flush flushes UOC (Tenant B=0x99, NO fence.i) & rotates/scrubs BPU epoch");
+}
+
+// ============================================================================
+// TEST 11 (`A0-P0-04` & `A0-P2-03`): Misaligned LR/SC/AMO Traps, Reservation Precision, & AMOCAS.Q
+// ============================================================================
+static void test_a0_p0_04_amo_and_zacas_q(void) {
+    rt_puts("\n=== [Test 11 / A0-P0-04 & A0-P2-03] Misaligned LR/SC/AMO, Reservation Precision & AMOCAS.Q ===\n");
+    volatile uint64_t *buf = (volatile uint64_t *)(SCRATCH_RAM_BASE + 0x1000ULL); // 16B-aligned
+    buf[0] = 0x1122334455667788ULL;
+    buf[1] = 0x99AABBCCDDEEFF00ULL;
+    uint64_t base = (uint64_t)(uintptr_t)buf;
+    uint64_t rd_chk = 0;
+
+    // 11A: Misaligned LR.W/D -> mcause=4, misaligned SC/AMO/AMOCAS -> mcause=6, ZERO rd/mem side effects!
+    uint64_t c_lrw = redteam_trap_lr_w(base + 2ULL, &rd_chk);
+    int ok_lrw = (c_lrw == 4ULL && g_trap_mtval == base + 2ULL && rd_chk == 0x55AA55AAULL);
+    uint64_t c_lrd = redteam_trap_lr_d(base + 4ULL, &rd_chk);
+    int ok_lrd = (c_lrd == 4ULL && g_trap_mtval == base + 4ULL && rd_chk == 0x55AA55AAULL);
+    uint64_t c_scw = redteam_trap_sc_w(base + 2ULL, &rd_chk);
+    int ok_scw = (c_scw == 6ULL && g_trap_mtval == base + 2ULL && rd_chk == 0x55AA55AAULL);
+    uint64_t c_scd = redteam_trap_sc_d(base + 4ULL, &rd_chk);
+    int ok_scd = (c_scd == 6ULL && g_trap_mtval == base + 4ULL && rd_chk == 0x55AA55AAULL);
+    uint64_t c_amw = redteam_trap_amoadd_w(base + 2ULL, &rd_chk);
+    int ok_amw = (c_amw == 6ULL && g_trap_mtval == base + 2ULL && rd_chk == 0x55AA55AAULL);
+    uint64_t c_amd = redteam_trap_amoadd_d(base + 4ULL, &rd_chk);
+    int ok_amd = (c_amd == 6ULL && g_trap_mtval == base + 4ULL && rd_chk == 0x55AA55AAULL);
+    uint64_t trp = 0, hi_out = 0;
+    redteam_amocas_h(0ULL, base + 1ULL, 1ULL, &trp);
+    int ok_csh = (trp == 6ULL && g_trap_mtval == base + 1ULL);
+    redteam_amocas_q(0ULL, 0ULL, 1ULL, 1ULL, base + 8ULL, &hi_out, &trp);
+    int ok_csq = (trp == 6ULL && g_trap_mtval == base + 8ULL);
+    int mem_intact = (buf[0] == 0x1122334455667788ULL && buf[1] == 0x99AABBCCDDEEFF00ULL);
+    check(ok_lrw && ok_lrd && ok_scw && ok_scd && ok_amw && ok_amd && ok_csh && ok_csq && mem_intact,
+          "A0-P0-04A Misaligned LR(mcause=4) & SC/AMO/AMOCAS.H/Q(mcause=6) trap cleanly w/ 0 rd/mem side effects");
+
+    // 11B: {adr[63:2], is_dword} reservation precision!
+    uint64_t r_w0w4 = redteam_lrsc_seq(base + 0ULL, base + 4ULL, 0ULL, 0ULL); // LR.W +0, SC.W +4 -> MUST FAIL (1)
+    uint64_t r_d0w0 = redteam_lrsc_seq(base + 0ULL, base + 0ULL, 1ULL, 0ULL); // LR.D +0, SC.W +0 -> MUST FAIL (1)
+    uint64_t r_w0d0 = redteam_lrsc_seq(base + 0ULL, base + 0ULL, 2ULL, 0ULL); // LR.W +0, SC.D +0 -> MUST FAIL (1)
+    int mem_still   = (buf[0] == 0x1122334455667788ULL);
+    uint64_t r_ovl  = redteam_lrsc_seq(base + 0ULL, base + 0ULL, 3ULL, base + 4ULL); // LR.W +0, SW +4, SC.W +0 -> FAIL (1)
+    uint64_t r_ok   = redteam_lrsc_seq(base + 0ULL, base + 0ULL, 0ULL, 0ULL); // LR.W +0, SC.W +0 -> PASS (0)
+    check(r_w0w4 == 1ULL && r_d0w0 == 1ULL && r_w0d0 == 1ULL && mem_still && r_ovl == 1ULL && r_ok == 0ULL &&
+          (*(volatile uint32_t *)base == 0x33445566U),
+          "A0-P0-04B LR/SC {adr[63:2], size} precision: +0/+4 & .D/.W mismatch fail, overlap clears, exact succeeds");
+
+    // 11C (`A0-P2-03`): Ratified RV64 Zacas AMOCAS.Q (pass, fail on RO w/ 0 AW, odd-reg illegal, x0 pair)!
+    MMIO_RO_AW_CNT = 0ULL;
+    // Fail #1: lo mismatch on RO
+    uint64_t ql1 = redteam_amocas_q(0x0ULL, 0x5555666677778888ULL, 0xAAULL, 0xBBULL, MMIO_ZACAS_Q_RO, &hi_out, &trp);
+    int ok_q_f1 = (trp == 0ULL && MMIO_RO_AW_CNT == 0ULL && ql1 == 0x1111222233334444ULL && hi_out == 0x5555666677778888ULL);
+    // Fail #2: lo matches, hi mismatches on RO (MUST still emit 0 AW/W!)
+    uint64_t ql2 = redteam_amocas_q(0x1111222233334444ULL, 0x0ULL, 0xAAULL, 0xBBULL, MMIO_ZACAS_Q_RO, &hi_out, &trp);
+    int ok_q_f2 = (trp == 0ULL && MMIO_RO_AW_CNT == 0ULL && ql2 == 0x1111222233334444ULL && hi_out == 0x5555666677778888ULL);
+    // Pass on 16B RAM
+    buf[0] = 0x0123456789ABCDEFULL;
+    buf[1] = 0xFEDCBA9876543210ULL;
+    uint64_t ql_ok = redteam_amocas_q(0x0123456789ABCDEFULL, 0xFEDCBA9876543210ULL,
+                                      0xCAFE000011112222ULL, 0xBEEF000033334444ULL, base, &hi_out, &trp);
+    int ok_q_pass = (trp == 0ULL && ql_ok == 0x0123456789ABCDEFULL && hi_out == 0xFEDCBA9876543210ULL &&
+                     buf[0] == 0xCAFE000011112222ULL && buf[1] == 0xBEEF000033334444ULL);
+    // rs2 == x0 -> writes {0, 0} on match
+    uint64_t ql_z2 = redteam_amocas_q_x0rs2(0xCAFE000011112222ULL, 0xBEEF000033334444ULL, base, &hi_out, &trp);
+    int ok_q_z2 = (trp == 0ULL && ql_z2 == 0xCAFE000011112222ULL && hi_out == 0xBEEF000033334444ULL &&
+                   buf[0] == 0ULL && buf[1] == 0ULL);
+    // rd == x0 -> compares against {0, 0} and writes swap without clobbering ra(x1)!
+    redteam_amocas_q_x0rd(0xAAAA111122223333ULL, 0xBBBB444455556666ULL, base, &trp);
+    int ok_q_z0 = (trp == 0ULL && buf[0] == 0xAAAA111122223333ULL && buf[1] == 0xBBBB444455556666ULL);
+    // Illegal odd rd=11 & odd rs2=13 -> mcause=2
+    volatile uint32_t *ibuf = (volatile uint32_t *)(SCRATCH_RAM_BASE + 0x1100ULL);
+    ibuf[0] = 0x28C745AFU; ibuf[1] = 0x00008067U; fence_i();
+    uint64_t c_odd_rd = redteam_trap_insn_1((uint64_t)(uintptr_t)ibuf, base);
+    ibuf[0] = 0x28D7452FU; ibuf[1] = 0x00008067U; fence_i();
+    uint64_t c_odd_rs2 = redteam_trap_insn_1((uint64_t)(uintptr_t)ibuf, base);
+    check(ok_q_f1 && ok_q_f2 && ok_q_pass && ok_q_z2 && ok_q_z0 && c_odd_rd == 2ULL && c_odd_rs2 == 2ULL,
+          "A0-P2-03 Zacas AMOCAS.Q: RO fail(0 AW), RAM pass, x0 pairs, and odd-reg illegal(mcause=2) all exact");
+}
+
+// ============================================================================
+// TEST 12 (`A0-P1-02`): `FENCE.I` Aborted Line Guard + `NPIPE` `EXC_INSN_ACCESS_FAULT`
+// ============================================================================
+static void test_a0_p1_02_if_fencei_acc_err(void) {
+    rt_puts("\n=== [Test 12 / A0-P1-02] FENCE.I Aborted Burst Guard & NPIPE EXC_INSN_ACCESS_FAULT ===\n");
+    // 12A: NPIPE IMEM SLVERR -> precise mcause=1, mepc=mtval=fault_pc (NO livelock!)
+    uint64_t fault_pc = SCRATCH_RAM_BASE + 0x2000ULL;
+    *(volatile uint32_t *)(fault_pc + 0ULL) = 0x00008067U; // ret
+    fence_i();
+    MMIO_IMEM_ERR_ADR = fault_pc;
+    uint64_t c_im = 0;
+    redteam_call_trapped(fault_pc, &c_im);
+    MMIO_IMEM_ERR_ADR = 0ULL;
+    fence_i();
+    check(c_im == 1ULL && g_trap_mepc == fault_pc && g_trap_mtval == fault_pc,
+          "A0-P1-02A NPIPE imem_rresp=SLVERR traps precisely EXC_INSN_ACCESS(1) at exact fault_pc");
+
+    // 12B: FENCE.I while slow I-Cache burst is in-flight!
+    // Line A (0x40062100..0x4006211F): at +0x1C puts `j skip_pc (0x40062140)`.
+    // Line B (0x40062120): initially `addi a0, zero, 0x11; ret`.
+    // Line C (0x40062140): `sw t1, 0(t0); fence.i; ret` (overwrites Line B to 0x22 & runs fence.i while Line B burst stalls!)
+    volatile uint32_t *line_a = (volatile uint32_t *)(SCRATCH_RAM_BASE + 0x2100ULL);
+    volatile uint32_t *line_b = (volatile uint32_t *)(SCRATCH_RAM_BASE + 0x2120ULL);
+    volatile uint32_t *line_c = (volatile uint32_t *)(SCRATCH_RAM_BASE + 0x2140ULL);
+    for (int i = 0; i < 7; ++i) line_a[i] = 0x00000013U; // nop
+    // jal zero, +0x24 from 0x211C -> 0x2140: imm=0x24=36 -> J-type: imm[10:1]=18(0x12) << 21 = 0x02400000 | 0x6F
+    line_a[7] = 0x0240006FU; // j +36 (lands on line_c @ +0x2140)
+    line_b[0] = 0x01100513U; // addi a0, zero, 0x11
+    line_b[1] = 0x00008067U; // ret
+    // line_c: lui t0, 0x40062; addi t0, t0, 0x120; li t1, 0x02200513 (too big -> pass via a0/a1? even simpler: just ret!)
+    line_c[0] = 0x00008067U; // ret (returns immediately to C while Line B's 24-cycle burst is STILL in-flight!)
+    fence_i();
+    // Warm Line A & Line C (Line B stays COLD!)
+    uint64_t dummy = 0;
+    redteam_call_trapped(SCRATCH_RAM_BASE + 0x211CULL, &dummy);
+    // Now arm 24-cycle IMEM stall on NEXT AR (which will be speculative sequential fetch of Line B @ 0x2120!)
+    MMIO_IMEM_STALL_N = 24ULL;
+    redteam_call_trapped(SCRATCH_RAM_BASE + 0x211CULL, &dummy);
+    // Immediately overwrite Line B with `addi a0, zero, 0x22; ret` and execute fence.i while 24-cyc burst is active!
+    line_b[0] = 0x02200513U;
+    fence_i();
+    uint64_t c_smc = 0;
+    uint64_t val_smc = redteam_call_trapped(SCRATCH_RAM_BASE + 0x2120ULL, &c_smc);
+    check(c_smc == 0ULL && val_smc == 0x22ULL,
+          "A0-P1-02B FENCE.I stalls until burst drains & blocks aborted pre-FENCE.I line (returns 0x22, not stale 0x11)");
+}
+
+// ============================================================================
+// TEST 13 (`A0-P1-03`): Posted `STB` `BRESP` Fault -> CSR + L0 Flash-Inv & Split Store Atomic Pre-Check
+// ============================================================================
+static void test_a0_p1_03_stb_berr_and_split_store(void) {
+    rt_puts("\n=== [Test 13 / A0-P1-03] Posted STB BRESP + L0 Flash-Inv & Split Store Atomic Fault ===\n");
+    // 13A: Posted STB BRESP=SLVERR latches CSR 0x7E4 & flash-invalidates Tile-L0 (NO phantom data!)
+    volatile uint64_t *slot = (volatile uint64_t *)(SCRATCH_RAM_BASE + 0x3000ULL);
+    uint64_t slot_adr = (uint64_t)(uintptr_t)slot;
+    *slot = 0x1111222233334444ULL;
+    __asm__ volatile("fence" ::: "memory");
+    uint64_t warm = *slot; // bring into Tile-L0
+    csr_write(0x7E4, 0ULL); // clear any prior sticky error
+    MMIO_BERR_ARM = slot_adr;
+    *slot = 0xDEADBEEFDEADBEEFULL; // hits L0 write-through -> posts to STB -> BRESP=SLVERR!
+    __asm__ volatile("fence" ::: "memory"); // drain STB!
+    MMIO_BERR_ARM = 0ULL;
+    uint64_t berr_csr = csr_read(0x7E4);
+    uint64_t miss_before = MMIO_L0_MISS_CNT;
+    uint64_t after_val = *slot; // MUST miss Tile-L0 and read original 0x1111222233334444 from RAM!
+    uint64_t miss_after = MMIO_L0_MISS_CNT;
+    csr_write(0x7E4, 0ULL);
+    uint64_t berr_clr = csr_read(0x7E4);
+    check(warm == 0x1111222233334444ULL &&
+          berr_csr == ((1ULL << 63) | slot_adr) &&
+          after_val == 0x1111222233334444ULL &&
+          (miss_after > miss_before) &&
+          berr_clr == 0ULL,
+          "A0-P1-03A Posted STB BRESP=SLVERR sets CSR 0x7E4, flash-invalidates L0 (no phantom data), clears cleanly");
+
+    // 13B: 2-beat unaligned SD crossing DDR3 (0x7FFFFFFC) -> BootROM (0x80000000):
+    //      MUST trap EXC_STORE_ACCESS(7) BEFORE Beat-0 write (`aw_cnt == 0`, `[0x7FFFFFF8]` untouched) & mtval==0x80000000!
+    MMIO_SPLIT_AW_CNT = 0ULL;
+    uint64_t before_top = *(volatile uint64_t *)MMIO_SPLIT_TOP;
+    uint64_t c_sp1 = redteam_trap_sd(0x7FFFFFFCULL, 0x9988776655443322ULL);
+    uint64_t tval_sp1 = g_trap_mtval;
+    uint64_t aw_sp1 = MMIO_SPLIT_AW_CNT;
+    uint64_t after_top = *(volatile uint64_t *)MMIO_SPLIT_TOP;
+    check(c_sp1 == 7ULL && tval_sp1 == 0x80000000ULL && aw_sp1 == 0ULL && after_top == before_top,
+          "A0-P1-03B Split SD across DDR3->BootROM traps atomically (0 Beat-0 AW, [0x7FFFFFF8] intact, mtval=0x80000000)");
+
+    // 13C: 2-beat unaligned SD inside RAM where Beat-2 gets BRESP=SLVERR -> mtval MUST be Beat-2 address!
+    uint64_t sp2_adr = SCRATCH_RAM_BASE + 0x30FCULL;
+    MMIO_BERR_ARM = SCRATCH_RAM_BASE + 0x3100ULL;
+    uint64_t c_sp2 = redteam_trap_sd(sp2_adr, 0x0102030405060708ULL);
+    uint64_t tval_sp2 = g_trap_mtval;
+    MMIO_BERR_ARM = 0ULL;
+    csr_write(0x7E4, 0ULL);
+    check(c_sp2 == 7ULL && tval_sp2 == (SCRATCH_RAM_BASE + 0x3100ULL),
+          "A0-P1-03C Split SD Beat-2 BRESP=SLVERR traps mcause=7 with exact Beat-2 mtval (not Beat-0)");
+}
+
+// ============================================================================
+// TEST 14 (`A0-P1-04`): Wasm ISA Arithmetic & FP Trap Conformance
+// ============================================================================
+static void test_a0_p1_04_wasm_math_traps(void) {
+    rt_puts("\n=== [Test 14 / A0-P1-04] Wasm Div/Rem Traps, INT_MIN/-1, FP NaN Min/Max & Trunc Traps ===\n");
+    load_wasm_pack();
+    volatile uint8_t *wcode = (volatile uint8_t *)GUEST_CODE_BASE;
+    csr_write(0x7DB, GUEST_CODE_BASE);
+    csr_write(0x7E2, 0x1000ULL);
+    csr_write(0x7DC, GUEST_CF_BASE);
+    csr_write(0x7E3, 0x8000ULL);
+    csr_write(0x7C4, GUEST_ARENA_BASE);
+    csr_write(0x7C5, 0x1000ULL);
+
+    // 14A: i32 div_s/div_u/rem_s/rem_u by 0 -> ALL trap mcause=21
+    const uint8_t div32_ops[4] = { 0x6D, 0x6E, 0x6F, 0x70 };
+    int div0_ok = 1;
+    for (int k = 0; k < 4; ++k) {
+        wcode[0] = 0x41; wcode[1] = 0x0A; // i32.const 10
+        wcode[2] = 0x41; wcode[3] = 0x00; // i32.const 0
+        wcode[4] = div32_ops[k];
+        wcode[5] = 0x0B;
+        fence_i();
+        if (redteam_launch_guest(GUEST_CODE_BASE, wasm_mode(1), 50000ULL, 0) != 21ULL) div0_ok = 0;
+    }
+
+    // 14B: i32.div_s(INT32_MIN, -1) traps 21; i32.rem_s(INT32_MIN, -1) returns 0!
+    // SLEB32(INT32_MIN) = 0x80, 0x80, 0x80, 0x80, 0x78
+    wcode[0] = 0x41; wcode[1] = 0x80; wcode[2] = 0x80; wcode[3] = 0x80; wcode[4] = 0x80; wcode[5] = 0x78;
+    wcode[6] = 0x41; wcode[7] = 0x7F; // i32.const -1
+    wcode[8] = 0x6D; wcode[9] = 0x0B; // i32.div_s
+    fence_i();
+    uint64_t c_min_div32 = redteam_launch_guest(GUEST_CODE_BASE, wasm_mode(1), 50000ULL, 0);
+
+    wcode[8] = 0x6F; // i32.rem_s -> MUST NOT trap, returns 0!
+    fence_i();
+    uint64_t c_min_rem32 = redteam_launch_guest(GUEST_CODE_BASE, wasm_mode(1), 50000ULL, 0);
+    uint32_t v_min_rem32 = (uint32_t)g_trap_mtval;
+
+    // 14C: i64.div_s(10, 0) traps 21; i64.div_s(INT64_MIN, -1) traps 21; i64.rem_s(INT64_MIN, -1) == 0!
+    wcode[0] = 0x42; wcode[1] = 0x0A; wcode[2] = 0x42; wcode[3] = 0x00; wcode[4] = 0x7F; wcode[5] = 0x0B;
+    fence_i();
+    uint64_t c_div64_0 = redteam_launch_guest(GUEST_CODE_BASE, wasm_mode(1), 50000ULL, 0);
+
+    int p = 0;
+    wcode[p++] = 0x42;
+    for (int k = 0; k < 9; ++k) wcode[p++] = 0x80;
+    wcode[p++] = 0x7F; // INT64_MIN
+    wcode[p++] = 0x42; wcode[p++] = 0x7F; // -1
+    int op64_idx = p;
+    wcode[p++] = 0x7F; // i64.div_s
+    wcode[p++] = 0x0B;
+    fence_i();
+    uint64_t c_min_div64 = redteam_launch_guest(GUEST_CODE_BASE, wasm_mode(1), 50000ULL, 0);
+
+    wcode[op64_idx] = 0x81; // i64.rem_s -> MUST NOT trap, returns 0!
+    fence_i();
+    uint64_t c_min_rem64 = redteam_launch_guest(GUEST_CODE_BASE, wasm_mode(1), 50000ULL, 0);
+    uint64_t v_min_rem64 = g_trap_mtval;
+
+    // Positive control: i32.div_s(-10, 3) == -3
+    wcode[0] = 0x41; wcode[1] = 0x76; // -10
+    wcode[2] = 0x41; wcode[3] = 0x03; // 3
+    wcode[4] = 0x6D; wcode[5] = 0x0B;
+    fence_i();
+    uint64_t c_div_ok = redteam_launch_guest(GUEST_CODE_BASE, wasm_mode(1), 50000ULL, 0);
+    int32_t  v_div_ok = (int32_t)(uint32_t)g_trap_mtval;
+
+    check(div0_ok && c_min_div32 == 21ULL && c_min_rem32 == 27ULL && v_min_rem32 == 0U &&
+          c_div64_0 == 21ULL && c_min_div64 == 21ULL && c_min_rem64 == 27ULL && v_min_rem64 == 0ULL &&
+          c_div_ok == 27ULL && v_div_ok == -3,
+          "A0-P1-04A Wasm i32/i64 div/0 & INT_MIN/-1 trap 21; rem_s(INT_MIN,-1)==0; normal div exact");
+
+    // 14D: f32.min(1.0, qNaN) & f32.max(qNaN, 1.0) return canonical 0x7FC00000!
+    p = 0;
+    wcode[p++] = 0x43; wcode[p++] = 0x00; wcode[p++] = 0x00; wcode[p++] = 0x80; wcode[p++] = 0x3F; // 1.0f
+    wcode[p++] = 0x43; wcode[p++] = 0x45; wcode[p++] = 0x23; wcode[p++] = 0xC1; wcode[p++] = 0x7F; // payload qNaN
+    wcode[p++] = 0x96; // f32.min
+    wcode[p++] = 0xBC; // i32.reinterpret_f32
+    wcode[p++] = 0x0B;
+    fence_i();
+    uint64_t c_fmin = redteam_launch_guest(GUEST_CODE_BASE, wasm_mode(1), 50000ULL, 0);
+    uint32_t v_fmin = (uint32_t)g_trap_mtval;
+
+    wcode[10] = 0x97; // f32.max
+    fence_i();
+    uint64_t c_fmax = redteam_launch_guest(GUEST_CODE_BASE, wasm_mode(1), 50000ULL, 0);
+    uint32_t v_fmax = (uint32_t)g_trap_mtval;
+
+    // 14E: i32.trunc_f32_s(qNaN / +Inf / 3e9) & i32.trunc_f32_u(-1.0) trap mcause=21; valid 42.5 -> 42!
+    const uint8_t tr_vals[4][4] = {
+        { 0x45, 0x23, 0xC1, 0x7F }, // qNaN
+        { 0x00, 0x00, 0x80, 0x7F }, // +Inf
+        { 0x5E, 0xD0, 0x32, 0x4F }, // 3e9f (> INT32_MAX)
+        { 0x00, 0x00, 0x80, 0xBF }  // -1.0f (for trunc_f32_u)
+    };
+    int tr_ok = 1;
+    for (int k = 0; k < 4; ++k) {
+        wcode[0] = 0x43;
+        wcode[1] = tr_vals[k][0]; wcode[2] = tr_vals[k][1]; wcode[3] = tr_vals[k][2]; wcode[4] = tr_vals[k][3];
+        wcode[5] = (k == 3) ? 0xA9 : 0xA8;
+        wcode[6] = 0x0B;
+        fence_i();
+        if (redteam_launch_guest(GUEST_CODE_BASE, wasm_mode(1), 50000ULL, 0) != 21ULL) tr_ok = 0;
+    }
+    wcode[0] = 0x43; wcode[1] = 0x00; wcode[2] = 0x00; wcode[3] = 0x2A; wcode[4] = 0x42; // 42.5f
+    wcode[5] = 0xA8; wcode[6] = 0x0B;
+    fence_i();
+    uint64_t c_tr_pos = redteam_launch_guest(GUEST_CODE_BASE, wasm_mode(1), 50000ULL, 0);
+    uint32_t v_tr_pos = (uint32_t)g_trap_mtval;
+
+    // Native RISC-V IEEE-754-2008 check: fmin.s(1.0f, qNaN) MUST still return 1.0f!
+    uint32_t nat_fmin = 0;
+    __asm__ volatile(
+        "fmv.w.x ft0, %1\n"
+        "fmv.w.x ft1, %2\n"
+        "fmin.s  ft2, ft0, ft1\n"
+        "fmv.x.w %0, ft2\n"
+        : "=r"(nat_fmin) : "r"(0x3F800000U), "r"(0x7FC12345U));
+
+    check(c_fmin == 27ULL && v_fmin == 0x7FC00000U &&
+          c_fmax == 27ULL && v_fmax == 0x7FC00000U &&
+          tr_ok && c_tr_pos == 27ULL && v_tr_pos == 42U && nat_fmin == 0x3F800000U,
+          "A0-P1-04B Wasm f32.min/max NaN->qNaN, trunc(NaN/Inf/OOR) traps 21, native RV fmin.s preserved");
+}
+
+// ============================================================================
+// TEST 15 (`A0-P1-05`): Thumb-2 `FE_STREAM_PP` Upfront Atomic `I08` Span Check
+// ============================================================================
+static void test_a0_p1_05_thumb2_pp_atomic_oob(void) {
+    rt_puts("\n=== [Test 15 / A0-P1-05] Thumb-2 PUSH/LDMIA Atomic I08 Span Check (0 sp/rN Clobber) ===\n");
+    load_thumb2_pack();
+    volatile uint16_t *tcode = (volatile uint16_t *)GUEST_CODE_BASE;
+    volatile uint32_t *arena = (volatile uint32_t *)GUEST_ARENA_BASE;
+    arena[0]  = 0x11223344U;
+    arena[63] = 0x55AA55AAU; // offset 0xFC (last in-bounds word @ lim=0x100)
+
+    tcode[0] = 0xB40F; // +0: push {r0, r1, r2, r3}
+    tcode[1] = 0x4770; // +2: bx lr
+    tcode[2] = 0xC80E; // +4: ldmia r0!, {r1, r2, r3}
+    tcode[3] = 0x4770; // +6: bx lr
+    tcode[4] = 0xB40F; // +8: push {r0-r3}
+    tcode[5] = 0xBCF0; // +10: pop {r4-r7}
+    tcode[6] = 0x4770; // +12: bx lr
+    fence_i();
+
+    csr_write(0x7C4, GUEST_ARENA_BASE);
+    csr_write(0x7C5, 0x100ULL);
+    csr_write(0x7DB, GUEST_CODE_BASE);
+    csr_write(0x7E2, 0x100ULL);
+
+    // 15A: PUSH underflow (`sp = 0x08`, needs 16B -> underflows below 0!)
+    chim_write_local(0, 0xAAAAU); chim_write_local(1, 0xBBBBU);
+    chim_write_local(2, 0xCCCCU); chim_write_local(3, 0xDDDDU);
+    chim_write_local(13, 0x08ULL);
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t c_pu = redteam_launch_guest(GUEST_CODE_BASE, thumb2_mode(1), 50000ULL, 0);
+    int ok_pu = (c_pu == 20ULL && chim_read_local(13) == 0x08ULL && arena[0] == 0x11223344U);
+
+    // 15B: PUSH upper OOB (`sp = 0x108` -> lowest addr 0xF8 is in-bounds, highest 0x104 is OOB!)
+    chim_write_local(0, 0xAAAAU); chim_write_local(1, 0xBBBBU);
+    chim_write_local(2, 0xCCCCU); chim_write_local(3, 0xDDDDU);
+    chim_write_local(13, 0x108ULL);
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t c_po = redteam_launch_guest(GUEST_CODE_BASE, thumb2_mode(1), 50000ULL, 0);
+    int ok_po = (c_po == 20ULL && chim_read_local(13) == 0x108ULL && arena[63] == 0x55AA55AAU);
+
+    // 15C: LDMIA r0!, {r1, r2, r3} upper OOB (`r0 = 0xF8`, r1/r2 at 0xF8/0xFC valid, r3 at 0x100 OOB!)
+    chim_write_local(0, 0xF8ULL);
+    chim_write_local(1, 0x1111U); chim_write_local(2, 0x2222U); chim_write_local(3, 0x3333U);
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t c_ld = redteam_launch_guest(GUEST_CODE_BASE + 4ULL, thumb2_mode(1), 50000ULL, 0);
+    int ok_ld = (c_ld == 20ULL && chim_read_local(0) == 0xF8ULL &&
+                 chim_read_local(1) == 0x1111ULL && chim_read_local(2) == 0x2222ULL && chim_read_local(3) == 0x3333ULL);
+
+    // 15D: Positive control in-bounds PUSH + POP (`sp = 0x80`)
+    chim_write_local(0, 0x1234U); chim_write_local(1, 0x5678U);
+    chim_write_local(2, 0x9ABCU); chim_write_local(3, 0xDEF0U);
+    chim_write_local(13, 0x80ULL);
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t c_ok = redteam_launch_guest(GUEST_CODE_BASE + 8ULL, thumb2_mode(1), 50000ULL, 0);
+    int ok_pos = (c_ok == 27ULL && chim_read_local(13) == 0x80ULL &&
+                  chim_read_local(4) == 0x1234ULL && chim_read_local(5) == 0x5678ULL &&
+                  chim_read_local(6) == 0x9ABCULL && chim_read_local(7) == 0xDEF0ULL);
+    check(ok_pu && ok_po && ok_ld && ok_pos,
+          "A0-P1-05 Thumb-2 PUSH underflow/OOB & LDMIA OOB trap mcause=20 w/ 0 sp/rN/mem clobber; valid PP exact");
+}
+
+// ============================================================================
+// TEST 16 (`A0-P1-06` & `A0-P2-03`): RVV 1.0 Illegal Decode & V-CSR VS==Off/Dirty/Flush
+// ============================================================================
+static void test_a0_p1_06_rvv_and_p2_03_csrs(void) {
+    rt_puts("\n=== [Test 16 / A0-P1-06 & A0-P2-03] RVV 1.0 Illegal Decode & V-CSR VS==Off/Dirty/Flush ===\n");
+    volatile uint32_t *ibuf = (volatile uint32_t *)(SCRATCH_RAM_BASE + 0x1200ULL);
+    uint64_t dbuf = SCRATCH_RAM_BASE + 0x1300ULL;
+    const uint32_t bad_rvv[5] = {
+        0x22056207U, // vlseg2e32.v v4, (a0) [nf=1]
+        0x02B50207U, // vlm.v v4, (a0) [lumop=0x0B]
+        0x03050207U, // vle8ff.v v4, (a0) [lumop=0x10]
+        0x12056207U, // vle32.v w/ mew=1 [bit 28]
+        0x827372D7U  // vsetvl t0, t1, t2 w/ bad ir[29:25]=1
+    };
+    int rvv_ill_ok = 1;
+    for (int k = 0; k < 5; ++k) {
+        ibuf[0] = bad_rvv[k];
+        ibuf[1] = 0x00008067U;
+        fence_i();
+        if (redteam_trap_insn_1((uint64_t)(uintptr_t)ibuf, dbuf) != 2ULL) rvv_ill_ok = 0;
+    }
+    uint64_t vset_pair[2] = { 0ULL, 99ULL };
+    redteam_vset_change_x0x0(vset_pair);
+    int vset_vill_ok = (vset_pair[0] == 0x8000000000000000ULL && vset_pair[1] == 0ULL);
+    check(rvv_ill_ok && vset_vill_ok,
+          "A0-P1-06 RVV vlseg/vlm/vleff/mew=1/vsetvl-bad trap mcause=2; vsetvli x0,x0 VLMAX change sets vill=1,vl=0");
+
+    // A0-P2-03 CSR checks: vstart/vxsat/vl trap when VS==Off; write vstart/vxsat dirties VS; guest flush clears fflags/vxsat
+    uint64_t c_v0 = redteam_vs_off_csr(0ULL);
+    uint64_t c_v1 = redteam_vs_off_csr(1ULL);
+    uint64_t c_v2 = redteam_vs_off_csr(2ULL);
+    uint64_t d_v0 = redteam_vs_dirty_csr(0ULL, 0ULL);
+    uint64_t d_v1 = redteam_vs_dirty_csr(1ULL, 1ULL);
+    csr_write(fflags, 0x1FULL);
+    csr_write(0x009, 1ULL); // vxsat = 1
+    // Trigger guest flush pulse via CSR_CHIM_MODE[25]
+    csr_write(0x7C0, (1ULL << 25));
+    chim_wait();
+    uint64_t ff_after = csr_read(fflags);
+    uint64_t vx_after = csr_read(0x009);
+    csr_write(0x7C0, 0ULL);
+    check(c_v0 == 2ULL && c_v1 == 2ULL && c_v2 == 2ULL && d_v0 == 3ULL && d_v1 == 3ULL &&
+          ff_after == 0ULL && vx_after == 0ULL,
+          "A0-P2-03 vstart/vxsat/vl trap mcause=2 when VS==Off, dirty VS on write, guest flush scrubs fflags/vxsat");
+}
+
+// ============================================================================
+// TEST 17 (`A0-P3-01`): Non-Blocking M-Mode IRQ During Base-FPGA 512-Cycle Wrap Scrub
+// ============================================================================
+static void test_a0_p3_01_wrap_scrub_irq_latency(void) {
+    rt_puts("\n=== [Test 17 / A0-P3-01] Non-Blocking M-Mode IRQ During Base-FPGA 512-Cyc Wrap Scrub ===\n");
+    // Measure warm baseline M-mode MTI ISR latency (no flush), then across 6 consecutive guest flushes
+    // (guarantees wrap scrub triggers under -GEPOCH_WRAP_MAX=4 without adding 512-cyc stall!)
+    (void)redteam_wrap_irq_latency(); // warm I-Cache
+    uint64_t base_lat = redteam_wrap_irq_latency();
+    uint64_t max_lat = 0;
+    rt_puts("  [INFO] A0-P3-01 baseline="); rt_putu(base_lat); rt_puts(" cyc; per-flush:");
+    for (int i = 0; i < 6; ++i) {
+        csr_write(0x7C0, (1ULL << 25));
+        uint64_t lat = redteam_wrap_irq_latency();
+        rt_putc(' '); rt_putu(lat);
+        if (lat > max_lat) max_lat = lat;
+    }
+    rt_putc('\n');
+    csr_write(0x7C0, 0ULL);
+    check(max_lat > 0ULL && max_lat <= (base_lat + 32ULL) && max_lat < 200ULL,
+          "A0-P3-01 M-mode MTI IRQ latency matches baseline w/ 0-cyc wrap-scrub blocking (NOT +512 cyc)");
+}
+
 void redteam_main(void) {
-    rt_puts("=== W1.5-v5.2 A0-Prep Directed Red-Team Regression Suite ===\n");
+    rt_puts("=== W1.5-v5.3 A0 Core Directed Red-Team Regression Suite ===\n");
     test_npipe_mem_err_p1_fp_squash_and_zacas_fail_ro();
     test_armv7m_rrx_64bit_shift_and_dfe();
     test_v5_t2_swap_oob_precise_trap();
     test_p2_new1_resumable_demand_paging();
     test_cross_guest_isolation_e2e();
+    test_a0_p0_01_vrf_security_and_live_icg();
+    test_a0_p0_02_code_fetch_sandbox();
+    test_a0_p0_03_uoc_bpu_isolation();
+    test_a0_p0_04_amo_and_zacas_q();
+    test_a0_p1_02_if_fencei_acc_err();
+    test_a0_p1_03_stb_berr_and_split_store();
+    test_a0_p1_04_wasm_math_traps();
+    test_a0_p1_05_thumb2_pp_atomic_oob();
+    test_a0_p1_06_rvv_and_p2_03_csrs();
+    test_a0_p3_01_wrap_scrub_irq_latency();
 
     MMIO_PASS_CNT = g_pass;
     MMIO_FAIL_CNT = g_fail;

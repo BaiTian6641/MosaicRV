@@ -76,6 +76,10 @@ module mcu_csr_pmu_trap #(
     input  logic                    vpu_fp_clken_i,
     input  logic                    sram_sleep_en_i, // Active-high SRAM CEB standby (`sram_ceb_standby` when guest idle)
     input  logic                    l0_dtcm_en_i,
+    // Posted Store-Buffer Asynchronous Bus-Error Sticky Telemetry (`[A0-P1-03]`)
+    input  logic                    stb_bus_err_i     = 1'b0,
+    input  logic [63:0]             stb_bus_err_adr_i = 64'd0,
+    output logic                    stb_bus_err_clr_o,
 
     // Guest Dynamic Memory Grow Update
     input  logic                    g_linmem_grow_we_i,
@@ -136,7 +140,10 @@ module mcu_csr_pmu_trap #(
     output logic [31:0]             chim_vloc_mask_o,
     output logic [31:0]             chim_ret_sentinel_o,
     output logic [63:0]             chim_code_base_o,
+    output logic [31:0]             chim_code_lim_o,
     output logic [63:0]             chim_cf_base_o,
+    output logic [31:0]             chim_cf_lim_o,
+    output logic                    chim_code_bounds_wr_o,
 
     // Glitch-Free Registered 1-Cycle Command Pulses to Chimera-Nano
     output logic                    chim_xcmd_v_o,
@@ -193,7 +200,11 @@ module mcu_csr_pmu_trap #(
   logic [31:0] chim_vloc_mask_q;
   logic [31:0] chim_ret_sentinel_q;
   logic [63:0] chim_code_base_q;
+  logic [31:0] chim_code_lim_q;
   logic [63:0] chim_cf_base_q;
+  logic [31:0] chim_cf_lim_q;
+  logic        chim_code_bounds_wr_q;
+  logic        stb_bus_err_clr_q;
 
   logic        chim_xcmd_v_q;
   logic [2:0]  chim_xcmd_op_q;
@@ -323,6 +334,9 @@ module mcu_csr_pmu_trap #(
                                           l0_dtcm_en_i, sram_sleep_en_i, vpu_fp_clken_i, nano_warm_clk_en_i};
       CSR_FP_OPS64:        csr_rdata_o = fp_ops_cnt_q;
       CSR_FP_DUAL64:       csr_rdata_o = {fp_dual2_cnt_q, fp_dual_mix_cnt_q};
+      CSR_CHIM_CODE_LIM:   csr_rdata_o = {32'd0, chim_code_lim_q};
+      CSR_CHIM_CF_LIM:     csr_rdata_o = {32'd0, chim_cf_lim_q};
+      CSR_MCU_BUS_ERR:     csr_rdata_o = {stb_bus_err_i, stb_bus_err_adr_i[62:0]};
       default:             csr_legal_o = 1'b0;
     endcase
 
@@ -387,7 +401,11 @@ module mcu_csr_pmu_trap #(
       chim_vloc_mask_q      <= 32'd0;
       chim_ret_sentinel_q   <= 32'hFFFF_FFFE;
       chim_code_base_q      <= 64'd0;
+      chim_code_lim_q       <= 32'd0;
       chim_cf_base_q        <= 64'd0;
+      chim_cf_lim_q         <= 32'd0;
+      chim_code_bounds_wr_q <= 1'b0;
+      stb_bus_err_clr_q     <= 1'b0;
 
       chim_xcmd_v_q         <= 1'b0;
       chim_xcmd_op_q        <= 3'd0;
@@ -408,8 +426,10 @@ module mcu_csr_pmu_trap #(
       mcycle_q            <= mcycle_q + 64'd1;
       chim_xcmd_v_q       <= 1'b0;
       chim_cfg_v_q        <= 1'b0;
-      chim_cstack_flush_q <= 1'b0;
-      chim_guest_flush_q  <= 1'b0;
+      chim_cstack_flush_q   <= 1'b0;
+      chim_guest_flush_q    <= 1'b0;
+      chim_code_bounds_wr_q <= 1'b0;
+      stb_bus_err_clr_q     <= 1'b0;
 
       if (retire_cnt_i != 4'd0)
         minstret_q       <= minstret_q + {60'd0, retire_cnt_i};
@@ -511,7 +531,11 @@ module mcu_csr_pmu_trap #(
             chim_saved_mode_q  <= csr_wdata_o[15:8];
             chim_cond_pop_op_q <= csr_wdata_o[23:16];
             if (csr_wdata_o[24]) chim_cstack_flush_q <= 1'b1;
-            if (csr_wdata_o[25]) chim_guest_flush_q  <= 1'b1;
+            if (csr_wdata_o[25]) begin
+              chim_guest_flush_q <= 1'b1;
+              fflags_q           <= 5'd0;
+              vxsat_q            <= 1'b0;
+            end
             chim_cfg_lock_q    <= csr_wdata_o[27:26];
             chim_op_byte_sel_q <= csr_wdata_o[28];
           end
@@ -528,8 +552,14 @@ module mcu_csr_pmu_trap #(
             chim_cfg_v_q    <= 1'b1;
             chim_cfg_data_q <= csr_wdata_o;
           end
-          CSR_CHIM_LINMEM_BASE: chim_linmem_base_q <= csr_wdata_o;
-          CSR_CHIM_LINMEM_LIM:  chim_linmem_lim_q  <= csr_wdata_o;
+          CSR_CHIM_LINMEM_BASE: begin
+            chim_linmem_base_q <= csr_wdata_o;
+            if (chim_code_lim_q == 32'd0) chim_code_bounds_wr_q <= 1'b1;
+          end
+          CSR_CHIM_LINMEM_LIM: begin
+            chim_linmem_lim_q <= csr_wdata_o;
+            if (chim_code_lim_q == 32'd0) chim_code_bounds_wr_q <= 1'b1;
+          end
           CSR_CHIM_WDT_QUOTA: begin
             chim_wdt_cnt_q <= csr_wdata_o[31:0];
             chim_wdt_eq1_q <= (csr_wdata_o[31:0] == 32'd1);
@@ -537,8 +567,19 @@ module mcu_csr_pmu_trap #(
           CSR_CHIM_LOCAL_IDX:   chim_local_idx_q    <= csr_wdata_o[6:0];
           CSR_CHIM_VLOC_MASK:   chim_vloc_mask_q    <= csr_wdata_o[31:0];
           CSR_CHIM_RET_SENT:    chim_ret_sentinel_q <= csr_wdata_o[31:0];
-          CSR_CHIM_CODE_BASE:   chim_code_base_q    <= csr_wdata_o;
+          CSR_CHIM_CODE_BASE: begin
+            chim_code_base_q      <= csr_wdata_o;
+            chim_code_bounds_wr_q <= 1'b1;
+          end
+          CSR_CHIM_CODE_LIM: begin
+            chim_code_lim_q       <= csr_wdata_o[31:0];
+            chim_code_bounds_wr_q <= 1'b1;
+          end
           CSR_CHIM_CF_BASE:     chim_cf_base_q      <= csr_wdata_o;
+          CSR_CHIM_CF_LIM:      chim_cf_lim_q       <= csr_wdata_o[31:0];
+          CSR_MCU_BUS_ERR: begin
+            if (!csr_wdata_o[63]) stb_bus_err_clr_q <= 1'b1;
+          end
           CSR_CHIM_ITBL_WR: begin
             if (csr_wdata_o[63]) chim_linmem_max_q <= csr_wdata_o[47:16];
           end
@@ -570,8 +611,12 @@ module mcu_csr_pmu_trap #(
   assign chim_local_idx_o    = chim_local_idx_q;
   assign chim_vloc_mask_o    = chim_vloc_mask_q;
   assign chim_ret_sentinel_o = chim_ret_sentinel_q;
-  assign chim_code_base_o    = chim_code_base_q;
-  assign chim_cf_base_o      = chim_cf_base_q;
+  assign chim_code_base_o      = chim_code_base_q;
+  assign chim_code_lim_o       = chim_code_lim_q;
+  assign chim_cf_base_o        = chim_cf_base_q;
+  assign chim_cf_lim_o         = chim_cf_lim_q;
+  assign chim_code_bounds_wr_o = chim_code_bounds_wr_q;
+  assign stb_bus_err_clr_o     = stb_bus_err_clr_q;
 
   assign chim_xcmd_v_o       = chim_xcmd_v_q;
   assign chim_xcmd_op_o      = chim_xcmd_op_q;
@@ -585,7 +630,7 @@ module mcu_csr_pmu_trap #(
   assign chim_cstack_ops_o   = total_cstack_ops64_c;
 
   /* verilator lint_off UNUSEDSIGNAL */
-  wire unused_csr_ok_w = &{1'b0, g_osp_i[8:6], mstatus_q[63]};
+  wire unused_csr_ok_w = &{1'b0, g_osp_i[8:6], mstatus_q[63], stb_bus_err_adr_i[63]};
   /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule : mcu_csr_pmu_trap

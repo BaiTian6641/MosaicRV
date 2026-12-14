@@ -67,6 +67,7 @@ module tb_v52_base_rf_wrap #(
 
   /* verilator lint_off UNUSEDSIGNAL */
   logic        id_v_w, id_from_guest_w, id_is_rvc_w, np_id_is_fast_w, np_id_drain_w, id_wr_nzcv_w;
+  logic        id_acc_err_w;
   logic [63:0] id_pc_w, id_next_pc_w, np_rs1_nol0_w, np_rs2_nol0_w, amo_rd_val_w, vset_vt_w;
   logic [31:0] id_ir_w;
   logic [7:0]  id_tos_busy_w, vset_vl_w;
@@ -105,6 +106,7 @@ module tb_v52_base_rf_wrap #(
       .nif_word32_i          (32'h0000_0013),
       .nif_is_rvc_i          (1'b0),
       .nif_in_bram_i         (1'b0),
+      .nif_acc_err_i         (1'b0),
       .nif_pred_i            (zero_pred_c),
       .nif_p1_valid_i        (1'b0),
       .nif_p1_word32_i       (32'h0000_0013),
@@ -125,6 +127,7 @@ module tb_v52_base_rf_wrap #(
       .id_next_pc_o          (id_next_pc_w),
       .id_ir_o               (id_ir_w),
       .id_is_rvc_o           (id_is_rvc_w),
+      .id_acc_err_o          (id_acc_err_w),
       .np_dec_o              (np_dec_w),
       .np_id_is_fast_o       (np_id_is_fast_w),
       .np_id_lu_o            (np_id_lu_o),

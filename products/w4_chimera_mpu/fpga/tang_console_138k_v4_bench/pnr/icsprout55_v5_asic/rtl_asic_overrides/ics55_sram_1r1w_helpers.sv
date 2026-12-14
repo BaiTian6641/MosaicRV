@@ -38,13 +38,20 @@ module ics55_sram_1rw_512x64_hold (
     input  logic [63:0] wdata_i,
     input  logic        re_i,
     input  logic [8:0]  raddr_i,
-    output logic [63:0] rdata_o
+    output logic [63:0] rdata_o,
+    // [A0-P1-01]: Zero-overhead MBIST collar (default tied 0 when unused!)
+    input  logic        mbist_en_i   = 1'b0,
+    input  logic        mbist_we_i   = 1'b0,
+    input  logic [8:0]  mbist_addr_i = 9'd0,
+    input  logic [63:0] mbist_din_i  = 64'd0,
+    output logic [63:0] mbist_q_o
 );
   wire        act_c  = we_i || re_i;
-  wire        ceb_c  = ~act_c;
-  wire        gweb_c = ~we_i;
-  wire [8:0]  addr_c = we_i ? waddr_i : raddr_i;
-  wire [63:0] web_c  = ~wbit_en_i;
+  wire        ceb_c  = mbist_en_i ? 1'b0         : ~act_c;
+  wire        gweb_c = mbist_en_i ? ~mbist_we_i  : ~we_i;
+  wire [8:0]  addr_c = mbist_en_i ? mbist_addr_i : (we_i ? waddr_i : raddr_i);
+  wire [63:0] web_c  = mbist_en_i ? 64'd0        : ~wbit_en_i;
+  wire [63:0] d_c    = mbist_en_i ? mbist_din_i  : wdata_i;
   logic [63:0] q_w;
   logic [63:0] hold_q;
   logic        rd_live_q;
@@ -55,7 +62,7 @@ module ics55_sram_1rw_512x64_hold (
       .GWEB (gweb_c),
       .WEB  (web_c),
       .A    (addr_c),
-      .D    (wdata_i),
+      .D    (d_c),
       .Q    (q_w),
       .MARE (1'b0),
       .MAR  (4'b1000)
@@ -67,11 +74,12 @@ module ics55_sram_1rw_512x64_hold (
       hold_q    <= 64'd0;
     end else begin
       if (rd_live_q) hold_q <= q_w;
-      rd_live_q <= re_i && !we_i;
+      rd_live_q <= re_i && !we_i && !mbist_en_i;
     end
   end
 
-  assign rdata_o = rd_live_q ? q_w : hold_q;
+  assign rdata_o   = rd_live_q ? q_w : hold_q;
+  assign mbist_q_o = q_w;
 endmodule : ics55_sram_1rw_512x64_hold
 
 // ----------------------------------------------------------------------------
@@ -85,11 +93,17 @@ module ics55_sram_1rw_256x64_hold (
     input  logic [63:0] wdata_i,
     input  logic        re_i,
     input  logic [7:0]  raddr_i,
-    output logic [63:0] rdata_o
+    output logic [63:0] rdata_o,
+    input  logic        mbist_en_i   = 1'b0,
+    input  logic        mbist_we_i   = 1'b0,
+    input  logic [7:0]  mbist_addr_i = 8'd0,
+    input  logic [63:0] mbist_din_i  = 64'd0,
+    output logic [63:0] mbist_q_o
 );
-  wire       ceb_c  = ~(we_i || re_i);
-  wire       gweb_c = ~we_i;
-  wire [7:0] addr_c = we_i ? waddr_i : raddr_i;
+  wire        ceb_c  = mbist_en_i ? 1'b0         : ~(we_i || re_i);
+  wire        gweb_c = mbist_en_i ? ~mbist_we_i  : ~we_i;
+  wire [7:0]  addr_c = mbist_en_i ? mbist_addr_i : (we_i ? waddr_i : raddr_i);
+  wire [63:0] d_c    = mbist_en_i ? mbist_din_i  : wdata_i;
   logic [63:0] q_w;
   logic [63:0] hold_q;
   logic        rd_live_q;
@@ -99,7 +113,7 @@ module ics55_sram_1rw_256x64_hold (
       .CEB  (ceb_c),
       .GWEB (gweb_c),
       .A    (addr_c),
-      .D    (wdata_i),
+      .D    (d_c),
       .Q    (q_w),
       .MARE (1'b0),
       .MAR  (4'b1000)
@@ -111,11 +125,12 @@ module ics55_sram_1rw_256x64_hold (
       hold_q    <= 64'd0;
     end else begin
       if (rd_live_q) hold_q <= q_w;
-      rd_live_q <= re_i && !we_i;
+      rd_live_q <= re_i && !we_i && !mbist_en_i;
     end
   end
 
-  assign rdata_o = rd_live_q ? q_w : hold_q;
+  assign rdata_o   = rd_live_q ? q_w : hold_q;
+  assign mbist_q_o = q_w;
 endmodule : ics55_sram_1rw_256x64_hold
 
 // ----------------------------------------------------------------------------
@@ -129,11 +144,17 @@ module ics55_sram_1rw_128x64_hold (
     input  logic [63:0] wdata_i,
     input  logic        re_i,
     input  logic [6:0]  raddr_i,
-    output logic [63:0] rdata_o
+    output logic [63:0] rdata_o,
+    input  logic        mbist_en_i   = 1'b0,
+    input  logic        mbist_we_i   = 1'b0,
+    input  logic [6:0]  mbist_addr_i = 7'd0,
+    input  logic [63:0] mbist_din_i  = 64'd0,
+    output logic [63:0] mbist_q_o
 );
-  wire       ceb_c  = ~(we_i || re_i);
-  wire       gweb_c = ~we_i;
-  wire [6:0] addr_c = we_i ? waddr_i : raddr_i;
+  wire        ceb_c  = mbist_en_i ? 1'b0         : ~(we_i || re_i);
+  wire        gweb_c = mbist_en_i ? ~mbist_we_i  : ~we_i;
+  wire [6:0]  addr_c = mbist_en_i ? mbist_addr_i : (we_i ? waddr_i : raddr_i);
+  wire [63:0] d_c    = mbist_en_i ? mbist_din_i  : wdata_i;
   logic [63:0] q_w;
   logic [63:0] hold_q;
   logic        rd_live_q;
@@ -144,7 +165,7 @@ module ics55_sram_1rw_128x64_hold (
       .GWEB (gweb_c),
       .WEB  (64'd0),
       .A    (addr_c),
-      .D    (wdata_i),
+      .D    (d_c),
       .Q    (q_w),
       .MARE (1'b0),
       .MAR  (4'b1000)
@@ -156,11 +177,12 @@ module ics55_sram_1rw_128x64_hold (
       hold_q    <= 64'd0;
     end else begin
       if (rd_live_q) hold_q <= q_w;
-      rd_live_q <= re_i && !we_i;
+      rd_live_q <= re_i && !we_i && !mbist_en_i;
     end
   end
 
-  assign rdata_o = rd_live_q ? q_w : hold_q;
+  assign rdata_o   = rd_live_q ? q_w : hold_q;
+  assign mbist_q_o = q_w;
 endmodule : ics55_sram_1rw_128x64_hold
 
 // ----------------------------------------------------------------------------
@@ -175,12 +197,18 @@ module ics55_sram_1rw_256x32_lp_hold (
     input  logic [31:0] wdata_i,
     input  logic        re_i,
     input  logic [7:0]  raddr_i,
-    output logic [31:0] rdata_o
+    output logic [31:0] rdata_o,
+    input  logic        mbist_en_i   = 1'b0,
+    input  logic        mbist_we_i   = 1'b0,
+    input  logic [7:0]  mbist_addr_i = 8'd0,
+    input  logic [31:0] mbist_din_i  = 32'd0,
+    output logic [31:0] mbist_q_o
 );
-  wire        ceb_c  = ~(we_i || re_i);
-  wire        gweb_c = ~we_i;
-  wire [7:0]  addr_c = we_i ? waddr_i : raddr_i;
-  wire [31:0] web_c  = ~wbit_en_i;
+  wire        ceb_c  = mbist_en_i ? 1'b0         : ~(we_i || re_i);
+  wire        gweb_c = mbist_en_i ? ~mbist_we_i  : ~we_i;
+  wire [7:0]  addr_c = mbist_en_i ? mbist_addr_i : (we_i ? waddr_i : raddr_i);
+  wire [31:0] web_c  = mbist_en_i ? 32'd0        : ~wbit_en_i;
+  wire [31:0] d_c    = mbist_en_i ? mbist_din_i  : wdata_i;
   logic [31:0] q_w;
   logic [31:0] hold_q;
   logic        rd_live_q;
@@ -194,7 +222,7 @@ module ics55_sram_1rw_256x32_lp_hold (
       .GWEB  (gweb_c),
       .WEB   (web_c),
       .A     (addr_c),
-      .D     (wdata_i),
+      .D     (d_c),
       .Q     (q_w),
       .MARE  (1'b0),
       .MAR   (4'b1000),
@@ -210,11 +238,12 @@ module ics55_sram_1rw_256x32_lp_hold (
       hold_q    <= 32'd0;
     end else begin
       if (rd_live_q) hold_q <= q_w;
-      rd_live_q <= re_i && !we_i;
+      rd_live_q <= re_i && !we_i && !mbist_en_i;
     end
   end
 
-  assign rdata_o = rd_live_q ? q_w : hold_q;
+  assign rdata_o   = rd_live_q ? q_w : hold_q;
+  assign mbist_q_o = q_w;
 endmodule : ics55_sram_1rw_256x32_lp_hold
 
 // ----------------------------------------------------------------------------
@@ -228,11 +257,17 @@ module ics55_sram_1rw_128x32_hold (
     input  logic [31:0] wdata_i,
     input  logic        re_i,
     input  logic [6:0]  raddr_i,
-    output logic [31:0] rdata_o
+    output logic [31:0] rdata_o,
+    input  logic        mbist_en_i   = 1'b0,
+    input  logic        mbist_we_i   = 1'b0,
+    input  logic [6:0]  mbist_addr_i = 7'd0,
+    input  logic [31:0] mbist_din_i  = 32'd0,
+    output logic [31:0] mbist_q_o
 );
-  wire       ceb_c  = ~(we_i || re_i);
-  wire       gweb_c = ~we_i;
-  wire [6:0] addr_c = we_i ? waddr_i : raddr_i;
+  wire        ceb_c  = mbist_en_i ? 1'b0         : ~(we_i || re_i);
+  wire        gweb_c = mbist_en_i ? ~mbist_we_i  : ~we_i;
+  wire [6:0]  addr_c = mbist_en_i ? mbist_addr_i : (we_i ? waddr_i : raddr_i);
+  wire [31:0] d_c    = mbist_en_i ? mbist_din_i  : wdata_i;
   logic [31:0] q_w;
   logic [31:0] hold_q;
   logic        rd_live_q;
@@ -242,7 +277,7 @@ module ics55_sram_1rw_128x32_hold (
       .CEB  (ceb_c),
       .GWEB (gweb_c),
       .A    (addr_c),
-      .D    (wdata_i),
+      .D    (d_c),
       .Q    (q_w),
       .MARE (1'b0),
       .MAR  (4'b1000)
@@ -254,11 +289,12 @@ module ics55_sram_1rw_128x32_hold (
       hold_q    <= 32'd0;
     end else begin
       if (rd_live_q) hold_q <= q_w;
-      rd_live_q <= re_i && !we_i;
+      rd_live_q <= re_i && !we_i && !mbist_en_i;
     end
   end
 
-  assign rdata_o = rd_live_q ? q_w : hold_q;
+  assign rdata_o   = rd_live_q ? q_w : hold_q;
+  assign mbist_q_o = q_w;
 endmodule : ics55_sram_1rw_128x32_hold
 
 // ----------------------------------------------------------------------------
@@ -272,11 +308,17 @@ module ics55_sram_1rw_64x64_hold (
     input  logic [63:0] wdata_i,
     input  logic        re_i,
     input  logic [5:0]  raddr_i,
-    output logic [63:0] rdata_o
+    output logic [63:0] rdata_o,
+    input  logic        mbist_en_i   = 1'b0,
+    input  logic        mbist_we_i   = 1'b0,
+    input  logic [5:0]  mbist_addr_i = 6'd0,
+    input  logic [63:0] mbist_din_i  = 64'd0,
+    output logic [63:0] mbist_q_o
 );
-  wire       ceb_c  = ~(we_i || re_i);
-  wire       gweb_c = ~we_i;
-  wire [5:0] addr_c = we_i ? waddr_i : raddr_i;
+  wire        ceb_c  = mbist_en_i ? 1'b0         : ~(we_i || re_i);
+  wire        gweb_c = mbist_en_i ? ~mbist_we_i  : ~we_i;
+  wire [5:0]  addr_c = mbist_en_i ? mbist_addr_i : (we_i ? waddr_i : raddr_i);
+  wire [63:0] d_c    = mbist_en_i ? mbist_din_i  : wdata_i;
   logic [63:0] q_w;
   logic [63:0] hold_q;
   logic        rd_live_q;
@@ -286,7 +328,7 @@ module ics55_sram_1rw_64x64_hold (
       .CEB  (ceb_c),
       .GWEB (gweb_c),
       .A    (addr_c),
-      .D    (wdata_i),
+      .D    (d_c),
       .Q    (q_w),
       .MARE (1'b0),
       .MAR  (4'b1000)
@@ -298,11 +340,12 @@ module ics55_sram_1rw_64x64_hold (
       hold_q    <= 64'd0;
     end else begin
       if (rd_live_q) hold_q <= q_w;
-      rd_live_q <= re_i && !we_i;
+      rd_live_q <= re_i && !we_i && !mbist_en_i;
     end
   end
 
-  assign rdata_o = rd_live_q ? q_w : hold_q;
+  assign rdata_o   = rd_live_q ? q_w : hold_q;
+  assign mbist_q_o = q_w;
 endmodule : ics55_sram_1rw_64x64_hold
 
 // ----------------------------------------------------------------------------
@@ -316,11 +359,17 @@ module ics55_sram_1rw_32x128_hold (
     input  logic [127:0] wdata_i,
     input  logic         re_i,
     input  logic [4:0]   raddr_i,
-    output logic [127:0] rdata_o
+    output logic [127:0] rdata_o,
+    input  logic         mbist_en_i   = 1'b0,
+    input  logic         mbist_we_i   = 1'b0,
+    input  logic [4:0]   mbist_addr_i = 5'd0,
+    input  logic [127:0] mbist_din_i  = 128'd0,
+    output logic [127:0] mbist_q_o
 );
-  wire       ceb_c  = ~(we_i || re_i);
-  wire       gweb_c = ~we_i;
-  wire [4:0] addr_c = we_i ? waddr_i : raddr_i;
+  wire         ceb_c  = mbist_en_i ? 1'b0         : ~(we_i || re_i);
+  wire         gweb_c = mbist_en_i ? ~mbist_we_i  : ~we_i;
+  wire [4:0]   addr_c = mbist_en_i ? mbist_addr_i : (we_i ? waddr_i : raddr_i);
+  wire [127:0] d_c    = mbist_en_i ? mbist_din_i  : wdata_i;
   logic [127:0] q_w;
   logic [127:0] hold_q;
   logic         rd_live_q;
@@ -331,7 +380,7 @@ module ics55_sram_1rw_32x128_hold (
       .GWEB (gweb_c),
       .WEB  (128'd0),
       .A    (addr_c),
-      .D    (wdata_i),
+      .D    (d_c),
       .Q    (q_w),
       .MARE (1'b0),
       .MAR  (4'b1000)
@@ -343,11 +392,12 @@ module ics55_sram_1rw_32x128_hold (
       hold_q    <= 128'd0;
     end else begin
       if (rd_live_q) hold_q <= q_w;
-      rd_live_q <= re_i && !we_i;
+      rd_live_q <= re_i && !we_i && !mbist_en_i;
     end
   end
 
-  assign rdata_o = rd_live_q ? q_w : hold_q;
+  assign rdata_o   = rd_live_q ? q_w : hold_q;
+  assign mbist_q_o = q_w;
 endmodule : ics55_sram_1rw_32x128_hold
 
 `default_nettype wire
