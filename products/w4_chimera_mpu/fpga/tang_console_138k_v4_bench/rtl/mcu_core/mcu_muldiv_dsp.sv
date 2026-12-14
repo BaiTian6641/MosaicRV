@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // ============================================================================
-// mcu_muldiv_dsp.sv -- 16-DSP 2-Cycle 64x64 Multiplier + Canonical Divider
+// mcu_muldiv_dsp.sv -- 12-Tile Karatsuba 2-Cycle 64x64 Multiplier + Divider
 // ============================================================================
-// Pin-compatible with `mosaic_muldiv`. Uses 16 x GW5AST-138B `MULTALU27X18`
-// hard DSP blocks (~650 LUTs, 2-cycle latency at 25 MHz -> only 1 stall cycle
-// inside `CORE_NPIPE` EX stage!) while delegating `DIV/DIVU/REM/REMU/DIVW/
+// Pin-compatible with `mosaic_muldiv`. Uses 1-level Karatsuba (`3 x 32b`-class
+// products decomposed into `12` `16x16`/`17x17`/`18x18` DSP/LUT tiles instead
+// of `16`, saving 25% multiplier area/DSPs with identical 2-cycle latency and
+// 1.00 MUL/cyc NPIPE throughput!) while delegating `DIV/DIVU/REM/REMU/DIVW/
 // DIVUW/REMW/REMUW` to unmodified canonical `mosaic_muldiv #(.PIPE_MUL_EN(1'b0))`.
 // ============================================================================
 
@@ -106,169 +107,157 @@ module mcu_muldiv_dsp #(
   );
 
   // =========================================================================
-  // 16-DSP (17x17 -> 34b) Signed/Unsigned 64x64 -> 128b Multiplier
+  // 12-Tile 1-Level Karatsuba Signed/Unsigned 64x64 -> 128b Multiplier
+  //   A = a_hi * 2^32 + a_lo, B = b_hi * 2^32 + b_lo
+  //   P0 = a_lo * b_lo (32u x 32u), P2 = a_hi * b_hi (33s x 33s),
+  //   P1 = (a_hi + a_lo) * (b_hi + b_lo) (34s x 34s)
+  //   P  = P0 + ((P1 - P2 - P0) << 32) + (P2 << 64)
   // =========================================================================
   logic        m1_v_q, m2_v_q, m3_v_q;
   logic [1:0]  m1_op_q, m2_op_q, np_m1_op_q;
   logic        m1_w_q,  m2_w_q,  np_m1_w_q;
   logic [63:0] m3_res_q;
 
-  logic signed [33:0] pp_q [0:15];
-  logic [127:0]       even_q;
-  logic [127:0]       odd_q;
+  logic [31:0]        p0_00_q, p0_01_q, p0_10_q, p0_11_q;
+  logic [31:0]        p2_00_q;
+  logic signed [33:0] p2_01_q, p2_10_q, p2_11_q;
+  logic [31:0]        p1_00_q;
+  logic signed [34:0] p1_01_q, p1_10_q;
+  logic signed [35:0] p1_11_q;
+  logic [127:0]       prod2_q;
 
-  logic a_sgn_c, b_sgn_c;
-  assign a_sgn_c = (req_op_i == mosaic_pkg::MD_MULH) || (req_op_i == mosaic_pkg::MD_MULHSU);
-  assign b_sgn_c = (req_op_i == mosaic_pkg::MD_MULH);
+  wire a_sgn_c = (req_op_i == mosaic_pkg::MD_MULH) || (req_op_i == mosaic_pkg::MD_MULHSU);
+  wire b_sgn_c = (req_op_i == mosaic_pkg::MD_MULH);
 
-  logic signed [16:0] al_c [0:3];
-  logic signed [16:0] bl_c [0:3];
-  assign al_c[0] = $signed({1'b0, req_a_i[15:0]});
-  assign al_c[1] = $signed({1'b0, req_a_i[31:16]});
-  assign al_c[2] = $signed({1'b0, req_a_i[47:32]});
-  assign al_c[3] = $signed({a_sgn_c & req_a_i[63], req_a_i[63:48]});
-  assign bl_c[0] = $signed({1'b0, req_b_i[15:0]});
-  assign bl_c[1] = $signed({1'b0, req_b_i[31:16]});
-  assign bl_c[2] = $signed({1'b0, req_b_i[47:32]});
-  assign bl_c[3] = $signed({b_sgn_c & req_b_i[63], req_b_i[63:48]});
+  wire [15:0]        al0_c = req_a_i[15:0];
+  wire [15:0]        al1_c = req_a_i[31:16];
+  wire [15:0]        bl0_c = req_b_i[15:0];
+  wire [15:0]        bl1_c = req_b_i[31:16];
+  wire [15:0]        ah0_c = req_a_i[47:32];
+  wire [15:0]        bh0_c = req_b_i[47:32];
+  wire signed [16:0] ah1_c = $signed({a_sgn_c & req_a_i[63], req_a_i[63:48]});
+  wire signed [16:0] bh1_c = $signed({b_sgn_c & req_b_i[63], req_b_i[63:48]});
 
-  logic [32:0]        d1_c;
-  logic [33:0]        d2_c;
-  logic signed [35:0] d3_c, d4_c;
-  logic signed [34:0] d5_c;
-  logic [63:0]        even_hi_c;
-  logic [111:0]       odd_hi_c;
-  logic [127:0]       even_c, odd_c;
+  wire signed [32:0] a_hi_c = $signed({a_sgn_c & req_a_i[63], req_a_i[63:32]});
+  wire signed [32:0] b_hi_c = $signed({b_sgn_c & req_b_i[63], req_b_i[63:32]});
+  wire signed [33:0] sa_c   = $signed({a_hi_c[32], a_hi_c}) + $signed({2'b00, req_a_i[31:0]});
+  wire signed [33:0] sb_c   = $signed({b_hi_c[32], b_hi_c}) + $signed({2'b00, req_b_i[31:0]});
+  wire [15:0]        sa0_c  = sa_c[15:0];
+  wire [15:0]        sb0_c  = sb_c[15:0];
+  wire signed [17:0] sa1_c  = $signed(sa_c[33:16]);
+  wire signed [17:0] sb1_c  = $signed(sb_c[33:16]);
 
-  always_comb begin : comb_dsp_reduce
-    logic signed [35:0] d3_a_v, d3_b_v, d4_a_v;
-    logic [33:0]        d2_a_v;
-    logic [63:0]        c4_hi_v, c6_hi_v, c46_v;
-    logic [79:0]        o3_v, o5_v, o35_v;
+  // Stage-1 exact Karatsuba recombination (100% combinational, 0 extra pipeline latency!)
+  wire [32:0]        p0_mid_c    = {1'b0, p0_01_q} + {1'b0, p0_10_q};
+  wire [63:0]        p0_64_c     = {p0_11_q, p0_00_q} + {15'd0, p0_mid_c, 16'd0};
 
-    d1_c   = {1'b0, pp_q[1][31:0]} + {1'b0, pp_q[4][31:0]};
-    d2_a_v = {2'd0, pp_q[2][31:0]} + {2'd0, pp_q[5][31:0]};
-    d2_c   = d2_a_v + {2'd0, pp_q[8][31:0]};
+  wire signed [34:0] p2_mid_c    = $signed({p2_01_q[33], p2_01_q}) + $signed({p2_10_q[33], p2_10_q});
+  wire signed [65:0] p2_66_c     = $signed({p2_11_q, p2_00_q}) + $signed({{15{p2_mid_c[34]}}, p2_mid_c, 16'd0});
 
-    d3_a_v = $signed({{2{pp_q[3][33]}},  pp_q[3]})  + $signed({{2{pp_q[6][33]}},  pp_q[6]});
-    d3_b_v = $signed({{2{pp_q[9][33]}},  pp_q[9]})  + $signed({{2{pp_q[12][33]}}, pp_q[12]});
-    d3_c   = d3_a_v + d3_b_v;
+  wire signed [35:0] p1_mid_c    = $signed({p1_01_q[34], p1_01_q}) + $signed({p1_10_q[34], p1_10_q});
+  wire signed [67:0] p1_68_c     = $signed({p1_11_q, p1_00_q}) + $signed({{16{p1_mid_c[35]}}, p1_mid_c, 16'd0});
 
-    d4_a_v = $signed({{2{pp_q[7][33]}},  pp_q[7]})  + $signed({{2{pp_q[10][33]}}, pp_q[10]});
-    d4_c   = d4_a_v + $signed({{2{pp_q[13][33]}}, pp_q[13]});
+  wire signed [67:0] mid_s_c     = p1_68_c - $signed({{2{p2_66_c[65]}}, p2_66_c}) - $signed({4'd0, p0_64_c});
+  wire [95:0]        prod_hi96_c = {p2_66_c[63:0], p0_64_c[63:32]} + {{28{mid_s_c[67]}}, mid_s_c};
+  wire [127:0]       prod128_c   = {prod_hi96_c, p0_64_c[31:0]};
 
-    d5_c   = $signed({pp_q[11][33], pp_q[11]}) + $signed({pp_q[14][33], pp_q[14]});
+  wire [127:0] sum_prod_c = FAST_MUL_2CYC ? prod128_c : prod2_q;
+  wire         sum_w_c    = FAST_MUL_2CYC ? m1_w_q    : m2_w_q;
+  wire [1:0]   sum_op_c   = FAST_MUL_2CYC ? m1_op_q   : m2_op_q;
 
-    c4_hi_v   = {{28{d4_c[35]}}, d4_c};
-    c6_hi_v   = {pp_q[15][31:0], 32'd0};
-    c46_v     = c4_hi_v + c6_hi_v;
-    even_hi_c = c46_v + {62'd0, d2_c[33:32]};
-    even_c    = {even_hi_c, d2_c[31:0], pp_q[0][31:0]};
+  wire [63:0] m_sel_c = sum_w_c            ? {{32{sum_prod_c[31]}}, sum_prod_c[31:0]}
+                      : (sum_op_c == 2'd0) ? sum_prod_c[63:0]
+                                           : sum_prod_c[127:64];
 
-    o3_v      = {{44{d3_c[35]}}, d3_c};
-    o5_v      = {{13{d5_c[34]}}, d5_c, 32'd0};
-    o35_v     = o3_v + o5_v;
-    odd_hi_c  = {o35_v + {79'd0, d1_c[32]}, d1_c[31:0]};
-    odd_c     = {odd_hi_c, 16'd0};
-  end
-
-  wire [127:0] sum_even_c = FAST_MUL_2CYC ? even_c : even_q;
-  wire [127:0] sum_odd_c  = FAST_MUL_2CYC ? odd_c  : odd_q;
-  wire         sum_w_c    = FAST_MUL_2CYC ? m1_w_q : m2_w_q;
-  wire [1:0]   sum_op_c   = FAST_MUL_2CYC ? m1_op_q : m2_op_q;
-
-  logic [64:0] prod_lo_c;
-  logic [64:0] prod_hi65_c;
-  logic [63:0] prod_hi_c;
-  logic [63:0] m_sel_c;
-
-  assign prod_lo_c   = {1'b0, sum_even_c[63:0]} + {1'b0, sum_odd_c[63:0]};
-  assign prod_hi65_c = {sum_even_c[127:64], prod_lo_c[64]} + {sum_odd_c[127:64], prod_lo_c[64]};
-  assign prod_hi_c   = prod_hi65_c[64:1];
-  assign m_sel_c     = sum_w_c ? {{32{prod_lo_c[31]}}, prod_lo_c[31:0]}
-                     : (sum_op_c == 2'd0) ? prod_lo_c[63:0]
-                     : prod_hi_c;
-
-  // Direct combinational reduction of `pp_q` in NPIPE MEM stage (latched into `wb_data_q`!)
-  wire [64:0] np_prod_lo_c   = {1'b0, even_c[63:0]} + {1'b0, odd_c[63:0]};
-  wire [64:0] np_prod_hi65_c = {even_c[127:64], np_prod_lo_c[64]} + {odd_c[127:64], np_prod_lo_c[64]};
-  assign np_mul_res_o        = np_m1_w_q             ? {{32{np_prod_lo_c[31]}}, np_prod_lo_c[31:0]}
-                             : (np_m1_op_q == 2'd0)  ? np_prod_lo_c[63:0]
-                                                     : np_prod_hi65_c[64:1];
+  assign np_mul_res_o = np_m1_w_q            ? {{32{prod128_c[31]}}, prod128_c[31:0]}
+                      : (np_m1_op_q == 2'd0) ? prod128_c[63:0]
+                                             : prod128_c[127:64];
 
   /* verilator lint_off UNUSEDSIGNAL */
-  wire unused_mul_bits_w = &{1'b0, prod_hi65_c[0], np_prod_hi65_c[0], m2_v_q, m2_op_q, m2_w_q, even_q, odd_q,
-      pp_q[0][33:32], pp_q[1][33:32], pp_q[2][33:32], pp_q[4][33:32],
-      pp_q[5][33:32], pp_q[8][33:32], pp_q[15][33:32]};
+  wire unused_mul_bits_w = &{1'b0, m2_v_q, m2_op_q, m2_w_q, prod2_q};
   /* verilator lint_on UNUSEDSIGNAL */
 
   logic mul_busy_c;
   assign mul_busy_c = m1_v_q || m2_v_q || m3_v_q;
 
+  // Reset-free 12-tile partial-product register bank (strictly write-before-read!)
+  always_ff @(posedge clk_i) begin : ff_karat12_pp
+    if (np_mul_fire_i || (req_valid_i && is_mul_req_c && req_ready_o)) begin
+      p0_00_q <= al0_c * bl0_c;
+      p0_01_q <= al0_c * bl1_c;
+      p0_10_q <= al1_c * bl0_c;
+      p0_11_q <= al1_c * bl1_c;
+
+      p2_00_q <= ah0_c * bh0_c;
+      p2_01_q <= $signed({1'b0, ah0_c}) * bh1_c;
+      p2_10_q <= ah1_c * $signed({1'b0, bh0_c});
+      p2_11_q <= ah1_c * bh1_c;
+
+      p1_00_q <= sa0_c * sb0_c;
+      p1_01_q <= $signed({1'b0, sa0_c}) * sb1_c;
+      p1_10_q <= sa1_c * $signed({1'b0, sb0_c});
+      p1_11_q <= sa1_c * sb1_c;
+    end
+  end
+
+  always_ff @(posedge clk_i) begin : ff_dsp_mul_data
+    if (FAST_MUL_2CYC) begin
+      if (m1_v_q && !res_ready_i) begin
+        m3_res_q <= m_sel_c;
+      end
+    end else begin
+      if (m2_v_q) begin
+        m3_res_q <= m_sel_c;
+      end
+      if (m1_v_q) begin
+        prod2_q <= prod128_c;
+      end
+    end
+  end
+
   always_ff @(posedge clk_i) begin : ff_dsp_mul
     if (rst_i) begin
-      m1_v_q   <= 1'b0;
-      m2_v_q   <= 1'b0;
-      m3_v_q   <= 1'b0;
+      m1_v_q     <= 1'b0;
+      m2_v_q     <= 1'b0;
+      m3_v_q     <= 1'b0;
       m1_op_q    <= 2'd0;
       m2_op_q    <= 2'd0;
       np_m1_op_q <= 2'd0;
       m1_w_q     <= 1'b0;
       m2_w_q     <= 1'b0;
       np_m1_w_q  <= 1'b0;
-      even_q   <= 128'd0;
-      odd_q    <= 128'd0;
-      m3_res_q <= 64'd0;
-      for (int i = 0; i < 16; i = i + 1) pp_q[i] <= 34'sd0;
     end else begin
       if (m3_v_q && res_ready_i) begin
         m3_v_q <= 1'b0;
       end
 
       if (FAST_MUL_2CYC) begin
-        // True 2-cycle hard-DSP multiply (1 stall cycle in CORE_NPIPE EX!):
-        //   Cycle 0: latch 16x DSP partial products into pp_q[0..15]
-        //   Cycle 1: m_sel_c valid directly! Hold in m3_res_q ONLY on backpressure!
         if (m1_v_q) begin
           m1_v_q <= 1'b0;
           if (!res_ready_i) begin
-            m3_v_q   <= 1'b1;
-            m3_res_q <= m_sel_c;
+            m3_v_q <= 1'b1;
           end
         end
       end else begin
         if (m2_v_q) begin
-          m2_v_q   <= 1'b0;
-          m3_v_q   <= 1'b1;
-          m3_res_q <= m_sel_c;
+          m2_v_q <= 1'b0;
+          m3_v_q <= 1'b1;
         end
         if (m1_v_q) begin
           m1_v_q  <= 1'b0;
           m2_v_q  <= 1'b1;
           m2_op_q <= m1_op_q;
           m2_w_q  <= m1_w_q;
-          even_q  <= even_c;
-          odd_q   <= odd_c;
         end
       end
 
       if (np_mul_fire_i) begin
         np_m1_op_q <= req_op_i[1:0];
         np_m1_w_q  <= req_w_i;
-        for (int i = 0; i < 4; i = i + 1) begin
-          for (int j = 0; j < 4; j = j + 1) begin
-            pp_q[i * 4 + j] <= al_c[i] * bl_c[j];
-          end
-        end
       end else if (req_valid_i && is_mul_req_c && req_ready_o) begin
         m1_v_q  <= 1'b1;
         m1_op_q <= req_op_i[1:0];
         m1_w_q  <= req_w_i;
-        for (int i = 0; i < 4; i = i + 1) begin
-          for (int j = 0; j < 4; j = j + 1) begin
-            pp_q[i * 4 + j] <= al_c[i] * bl_c[j];
-          end
-        end
       end
     end
   end

@@ -96,6 +96,7 @@ module mcu_chimera_ucode_seq #(
   wire [4:0]  g32_sh5_c      = {g_hw1_c[14:12], g_hw1_c[7:6]};
   wire [1:0]  g32_st2_c      = g_hw1_c[5:4];
   wire        g32_sr_movsh_c = g32_sr_alu_c && g32_rn15_c && (g32_op4_c == 4'd2);
+  wire        g32_is_rotx_c  = g32_sr_alu_c && (g32_st2_c == 2'd3) && (g32_sh5_c == 5'd0);
   wire        g32_sr_zba_c   = g32_sr_alu_c && !g32_sr_movsh_c && (g32_op4_c == 4'd8) && !g_hw0_c[4] &&
                                !g32_rd15_c && (g32_st2_c == 2'd0) && (g32_sh5_c >= 5'd1) && (g32_sh5_c <= 5'd3);
   wire        g32_sr_has_sh_c= g32_sr_alu_c && !g32_sr_movsh_c && !g32_sr_zba_c && ((g32_sh5_c != 5'd0) || (g32_st2_c != 2'd0));
@@ -104,7 +105,7 @@ module mcu_chimera_ucode_seq #(
   wire [11:0] g32_imm12_c    = {g_hw0_c[10], g_hw1_c[14:12], g_hw1_c[7:0]};
   wire [31:0] g32_mod_imm_c  = greg32_mod_imm(g32_imm12_c);
   wire        g32_mi_rsb_nz_c= g32_mi_alu_c && g32_is_rsb_c && (g32_mod_imm_c != 32'd0);
-  wire        g32_mi_rot_c   = g32_mi_alu_c && g_hw0_c[4] && !cur_ir_i[7] &&
+  wire        g32_mi_rot_c   = g32_mi_alu_c && g_hw0_c[4] &&
                                (g32_imm12_c[11:10] != 2'b00) && (g32_op4_c <= 4'd4);
 
   logic [3:0] g32_alu_fn_c;
@@ -144,11 +145,11 @@ module mcu_chimera_ucode_seq #(
   wire       g_wrrd_c   = (c0_sub_c == 5'd0) ? g_wrrd_16_c
                         : g32_rsh_c          ? 1'b1
                                              : !g32_rd15_c;
-  wire       g_setfl_c  = !cur_ir_i[7] && (
-                            (c0_sub_c == 5'd0)
-                            ? (!(in_pred_blk_i && g_wrrd_16_c) && (g_usesub_c ? gsubop_entry_i[4] : cur_ir_i[20]))
-                            : g_hw0_c[4]
-                          );
+  // Lossless Opt 2 DFE hint (`cur_ir_i[7]`): single-issue always updates architectural flags;
+  // suppression happens ONLY in `mcu_chimera_fe` when atomically dual-issued with next flag-writer!
+  wire       g_setfl_c  = (c0_sub_c == 5'd0)
+                        ? (!(in_pred_blk_i && g_wrrd_16_c) && (g_usesub_c ? gsubop_entry_i[4] : cur_ir_i[20]))
+                        : g_hw0_c[4];
   wire [3:0] g_fn_c     = (c0_sub_c != 5'd0) ? g32_alu_fn_c
                         : g_usesub_c ? gsubop_entry_i[3:0]
                         : ((g_fmt_c == 3'd6) ? (greg_word_i[7] ? 4'd2 : 4'd1)
@@ -296,7 +297,8 @@ module mcu_chimera_ucode_seq #(
     m_sz2_v      = cur_ir_i[23:22];
     m_f3_v       = {1'b0, m_sz2_v};
     m_imm32_v    = 32'd0;
-    alu_step_v   = (g32_sr_has_sh_c || g32_mi_rsb_nz_c || g32_mi_rot_c) ? (step_i - 4'd1) : step_i;
+    alu_step_v   = (g32_sr_has_sh_c && g32_is_rotx_c) ? (step_i - 4'd2)
+                 : (g32_sr_has_sh_c || g32_mi_rsb_nz_c || g32_mi_rot_c) ? (step_i - 4'd1) : step_i;
     alu_r1_bk_v  = (g32_is_rsb_c && (g32_sr_has_sh_c || g32_mi_rsb_nz_c)) ? BANK_WORK : BANK_GREG;
     alu_r2_bk_v  = (!g32_is_rsb_c && g32_sr_has_sh_c) ? BANK_WORK : BANK_GREG;
     alu_ra_v     = (g32_is_rsb_c && (g32_sr_has_sh_c || g32_mi_rsb_nz_c)) ? REG_T0 : g_ra_c;
@@ -565,7 +567,44 @@ module mcu_chimera_ucode_seq #(
           // Unified 16-bit (`c0_sub=0`) + 32-bit Shifted-Reg (`5`), Mod-Imm (`6`), Reg-Shift (`8`) ALU/Shift!
           uop_valid_o     = 1'b1;
           uop_sb_o.zext32 = 1'b1;
-          if (g32_sr_has_sh_c && (step_i == 4'd0)) begin
+          if (g32_sr_movsh_c && g32_is_rotx_c) begin
+            // Standalone 32b rotate-right-with-carry (`st2==3, sh5==0`): {saved_cin_i, Rm[31:1]}, C_out=Rm[0] when S=1!
+            if (step_i == 4'd0) begin
+              uop_sb_o.r1_bank = BANK_GREG;
+              uop_sb_o.rd_bank = BANK_WORK;
+              uop_sb_o.wr_nzcv = g_setfl_c ? 3'd5 : 3'd0; // SRLIW #1 sets C = Rm[0] (exact!)
+              uop_insn32_o     = rv_enc_i({7'b0000000, 5'd1}, {1'b0, g_hw1_c[3:0]}, 3'b101, REG_T0, mosaic_pkg::OP_IMM_32);
+              uop_is_last_o    = 1'b0;
+            end else begin
+              uop_sb_o.r1_bank      = BANK_WORK;
+              uop_sb_o.rd_bank      = g_dst_bank_v;
+              uop_sb_o.imm_override = 1'b1;
+              uop_sb_o.imm_val      = {32'd0, saved_cin_i, 31'd0};
+              uop_sb_o.wr_nzcv      = g_setfl_c ? 3'd3 : 3'd0; // Exact N/Z on final {C_in, Rm[31:1]}, preserves C=Rm[0]!
+              uop_insn32_o          = rv_enc_i(12'd0, REG_T0, 3'b110, g_dst_v, mosaic_pkg::OP_IMM); // ORI
+              uop_is_last_o         = 1'b1;
+              uop_sb_o.guest_commit = !g_wr_pc_v;
+              uop_cap_pc_o          = g_wr_pc_v;
+            end
+          end else if (g32_sr_has_sh_c && g32_is_rotx_c && (step_i < 4'd2)) begin
+            // Steps 0..1 of 32b Shifted-Register ALU with rotate-right-with-carry (`st2==3, sh5==0`):
+            //   Step 0: SRLIW REG_T0, Rm, 1 (sets C=Rm[0] ONLY for logical S=1; leaves C_in intact for ADC/SBC!)
+            //   Step 1: ORI   REG_T0, REG_T0, {saved_cin_i, 31'd0}
+            uop_is_last_o = 1'b0;
+            if (step_i == 4'd0) begin
+              uop_sb_o.r1_bank = BANK_GREG;
+              uop_sb_o.rd_bank = BANK_WORK;
+              uop_sb_o.wr_nzcv = (g_setfl_c && alu_is_log_v) ? 3'd5 : 3'd0;
+              uop_insn32_o     = rv_enc_i({7'b0000000, 5'd1}, {1'b0, g_hw1_c[3:0]}, 3'b101, REG_T0, mosaic_pkg::OP_IMM_32);
+            end else begin
+              uop_sb_o.r1_bank      = BANK_WORK;
+              uop_sb_o.rd_bank      = BANK_WORK;
+              uop_sb_o.imm_override = 1'b1;
+              uop_sb_o.imm_val      = {32'd0, saved_cin_i, 31'd0};
+              uop_sb_o.wr_nzcv      = 3'd0;
+              uop_insn32_o          = rv_enc_i(12'd0, REG_T0, 3'b110, REG_T0, mosaic_pkg::OP_IMM); // ORI
+            end
+          end else if (g32_sr_has_sh_c && (step_i == 4'd0)) begin
             // Step 0 of 32b Shifted-Register ALU: shift Rm -> REG_T0 (with exact logical shifter C-out if S=1!)
             uop_sb_o.r1_bank = BANK_GREG;
             uop_sb_o.rd_bank = BANK_WORK;

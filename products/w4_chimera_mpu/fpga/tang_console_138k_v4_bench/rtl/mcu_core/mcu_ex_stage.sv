@@ -99,6 +99,7 @@ module mcu_ex_stage #(
     input  logic                     np_i08_oob_i,
     input  logic [63:0]              np_i08_host_adr_i,
     output logic                     ex_i08_oob_o,
+    output logic                     ex_i08_defer_o,
     output logic [63:0]              ex_i08_pc_o,
     output logic [63:0]              ex_i08_tval_o,
 
@@ -179,31 +180,40 @@ module mcu_ex_stage #(
   // =========================================================================
   // 1. NPIPE EX Pipeline Register + In-Pipeline MulDiv State
   // =========================================================================
+  logic        ex_v_q;
+  /* verilator lint_off UNUSEDSIGNAL */
+  id_to_ex_t   ex_d_q;
+  /* verilator lint_on UNUSEDSIGNAL */
   id_to_ex_t   ex_q;
   logic        ex_md_sent_q;
   logic [3:0]  mem_nzcv_mask_q;
   logic [3:0]  mem_nzcv_val_q;
   logic        mem_mul_nz_v_q;
   logic        ex_i08_oob_q;
+  logic        ex_i08_defer_q;
+  logic        ex_i08_oob_c;
   logic [63:0] ex_i08_pc_q;
   logic [63:0] ex_i08_tval_q;
 
+  always_comb begin : comb_ex_q_pack
+    ex_q       = ex_d_q;
+    ex_q.valid = ex_v_q;
+  end
+
+  // Reset-free 650+ bit EX pipeline payload (strictly gated by resettable 1-bit `ex_v_q`!)
+  always_ff @(posedge clk_i) begin : ff_ex_data
+    if (!np_stall_ex_i) begin
+      ex_d_q <= id_to_ex_i;
+    end
+  end
+
   always_ff @(posedge clk_i) begin : ff_ex_reg
     if (rst_i) begin
-      ex_q          <= '0;
-      ex_q.pc       <= RESET_PC;
-      ex_q.next_pc  <= RESET_PC;
-      ex_q.br_tgt   <= RESET_PC;
-      ex_q.pred_tgt <= RESET_PC;
-      ex_q.pred_cnt <= 2'b01;
-    end else begin
-      if (!np_stall_ex_i) begin
-        ex_q <= id_to_ex_i;
-      end
-      // Decouple branch squash from 650+ ex_q data FFs (gates ONLY 1 valid FF!)
-      if (np_enter_i || np_flush_ex_i || !in_npipe_i) begin
-        ex_q.valid <= 1'b0;
-      end
+      ex_v_q <= 1'b0;
+    end else if (np_enter_i || np_flush_ex_i || !in_npipe_i || ex_i08_oob_c || ex_i08_defer_q || ex_i08_oob_q) begin
+      ex_v_q <= 1'b0;
+    end else if (!np_stall_ex_i) begin
+      ex_v_q <= id_to_ex_i.valid;
     end
   end
 
@@ -423,7 +433,9 @@ module mcu_ex_stage #(
   wire        np_i08_chk_v_c  = ex_q.valid && ex_q.from_guest && ex_q.is_linmem && np_ex_is_mem_c;
   wire [63:0] np_raw_agu_c    = np_rs1_fwd_i + ex_q.imm;
   wire [63:0] np_agu_addr_c   = (ex_q.from_guest && ex_q.is_linmem) ? np_i08_host_adr_i : np_raw_agu_c;
-  wire        ex_i08_oob_c    = in_npipe_i && !np_stall_mem_i && !ex_i08_oob_q && np_i08_chk_v_c && np_i08_oob_i;
+  assign      ex_i08_oob_c    = in_npipe_i && !np_stall_mem_i && !ex_i08_oob_q && !ex_i08_defer_q &&
+                                np_i08_chk_v_c && np_i08_oob_i;
+  wire        ex_i08_swap_c   = ex_i08_oob_c && ex_q.p0_is_younger_swap && ex_q.p1_valid;
 
   // Tightly-Coupled EX -> Tile-L0 Fast Lookup for Native + Non-Linmem Guest loads!
   // (Bit-exact theorem for all 12-bit signed load immediates `imm in [-4096, +4095]`:
@@ -448,7 +460,7 @@ module mcu_ex_stage #(
                                 : (ex_rs1_hi0_i && (np_raw_agu_c[31:30] == 2'b01));
   assign ex_l0_likely_o = in_npipe_i && ex_q.valid && (ex_q.mem_kind == mosaic_pkg::MEM_LOAD) &&
                           (ex_guest_linmem_c || ex_imm_small_c);
-  assign ex_l0_req_v_o  = ex_l0_likely_o && !np_stall_mem_i && !ex_md_stall_c && !ex_i08_oob_q &&
+  assign ex_l0_req_v_o  = ex_l0_likely_o && !np_stall_mem_i && !ex_md_stall_c && !ex_i08_oob_q && !ex_i08_defer_q &&
                           !ex_l0_split_c && ex_l0_ddr_ok_c;
   assign ex_l0_req_pa_o = {34'd1, ex_l0_pa30_c};
   assign ex_l0_req_sz_o = ex_q.mem_size[1:0];
@@ -458,6 +470,7 @@ module mcu_ex_stage #(
   assign np_i08_stat_o  = ex_q.imm[31:0];
   assign np_i08_sz_o    = size_to_bytes(ex_q.mem_size);
   assign ex_i08_oob_o   = ex_i08_oob_q;
+  assign ex_i08_defer_o = ex_i08_defer_q;
   assign ex_i08_pc_o    = ex_i08_pc_q;
   assign ex_i08_tval_o  = ex_i08_tval_q;
 
@@ -739,23 +752,34 @@ module mcu_ex_stage #(
       mem_nzcv_val_q  <= 4'd0;
       mem_mul_nz_v_q  <= 1'b0;
       ex_i08_oob_q    <= 1'b0;
+      ex_i08_defer_q  <= 1'b0;
       ex_i08_pc_q     <= RESET_PC;
       ex_i08_tval_q   <= 64'd0;
     end else begin
-      if (np_ex_guest_alu_c && !ex_i08_oob_c && !ex_i08_oob_q && (ex_comb_nz_mask_c != 4'd0)) begin
+      if (np_ex_guest_alu_c && ex_i08_swap_c && (ex_p1_nz_mask_c != 4'd0)) begin
+        mem_nzcv_mask_q <= ex_p1_nz_mask_c;
+        mem_nzcv_val_q  <= ex_p1_nz_val_c;
+      end else if (np_ex_guest_alu_c && !ex_i08_oob_c && !ex_i08_defer_q && !ex_i08_oob_q && (ex_comb_nz_mask_c != 4'd0)) begin
         mem_nzcv_mask_q <= ex_comb_nz_mask_c;
         mem_nzcv_val_q  <= ex_comb_nz_val_c;
       end else begin
         mem_nzcv_mask_q <= 4'd0;
       end
-      mem_mul_nz_v_q <= np_ex_guest_alu_c && ex_q.is_mul && (ex_q.wr_nzcv != 3'd0);
+      mem_mul_nz_v_q <= np_ex_guest_alu_c && ex_pred_pass_c && ex_q.is_mul && (ex_q.wr_nzcv != 3'd0);
 
       if (ex_i08_oob_c) begin
-        ex_i08_oob_q  <= 1'b1;
-        ex_i08_pc_q   <= ex_q.pc;
-        ex_i08_tval_q <= ex_i08_eff_c + {32'd0, ex_q.imm[31:0]};
+        // Opt 3 T2-SWAP: allow older Pipe-1 (op0) 1 cycle to reach WB while holding faulting op1_pc/tval!
+        ex_i08_defer_q <= ex_i08_swap_c;
+        ex_i08_oob_q   <= !ex_i08_swap_c;
+        ex_i08_pc_q    <= ex_q.pc;
+        ex_i08_tval_q  <= ex_i08_eff_c + {32'd0, ex_q.imm[31:0]};
+      end else if (ex_i08_defer_q) begin
+        if (!np_stall_mem_i) begin
+          ex_i08_defer_q <= 1'b0;
+          ex_i08_oob_q   <= 1'b1;
+        end
       end else begin
-        ex_i08_oob_q  <= 1'b0;
+        ex_i08_oob_q   <= 1'b0;
       end
     end
   end
@@ -815,10 +839,11 @@ module mcu_ex_stage #(
 
   always_comb begin : comb_ex_to_mem
     ex_to_mem_o                 = '0;
-    ex_to_mem_o.valid           = ex_q.valid && !ex_md_stall_c && !ex_i08_oob_c && !ex_i08_oob_q;
-    ex_to_mem_o.is_mul          = ex_q.is_mul;
-    ex_to_mem_o.l0_probed       = ex_l0_launched_i;
-    ex_to_mem_o.l0_hit          = ex_l0_launched_i && ex_l0_hit_i;
+    ex_to_mem_o.valid           = ex_q.valid && !ex_md_stall_c &&
+                                  ((!ex_i08_oob_c && !ex_i08_defer_q && !ex_i08_oob_q) || ex_i08_swap_c);
+    ex_to_mem_o.is_mul          = ex_i08_swap_c ? 1'b0 : ex_q.is_mul;
+    ex_to_mem_o.l0_probed       = ex_i08_swap_c ? 1'b0 : ex_l0_launched_i;
+    ex_to_mem_o.l0_hit          = ex_i08_swap_c ? 1'b0 : (ex_l0_launched_i && ex_l0_hit_i);
     ex_to_mem_o.pc              = ex_q.pc;
     ex_to_mem_o.alu_res         = ex_fin_res_c;
     ex_to_mem_o.agu_addr        = np_agu_addr_c;
@@ -826,17 +851,17 @@ module mcu_ex_stage #(
                                 : (ex_q.from_guest && ex_q.is_linmem && ex_q.cmp_imm_swap) ? {32'd0, ex_q.imm[63:32]}
                                 : np_rs2_fwd_i;
     ex_to_mem_o.st_sel          = size_to_wstrb8(ex_q.mem_size, np_agu_addr_c[2:0]);
-    ex_to_mem_o.is_load         = (ex_q.mem_kind == mosaic_pkg::MEM_LOAD);
-    ex_to_mem_o.is_store        = (ex_q.mem_kind == mosaic_pkg::MEM_STORE);
-    ex_to_mem_o.is_fp_ld        = ex_q.is_fp_ld;
+    ex_to_mem_o.is_load         = ex_i08_swap_c ? 1'b0 : (ex_q.mem_kind == mosaic_pkg::MEM_LOAD);
+    ex_to_mem_o.is_store        = ex_i08_swap_c ? 1'b0 : (ex_q.mem_kind == mosaic_pkg::MEM_STORE);
+    ex_to_mem_o.is_fp_ld        = ex_i08_swap_c ? 1'b0 : ex_q.is_fp_ld;
     ex_to_mem_o.fp_is_h         = ex_q.fp_is_h;
     ex_to_mem_o.mem_size        = ex_q.mem_size;
     ex_to_mem_o.mem_signed      = ex_q.mem_signed;
-    ex_to_mem_o.reg_write       = ex_q.reg_write && ex_pred_pass_c;
+    ex_to_mem_o.reg_write       = ex_i08_swap_c ? 1'b0 : (ex_q.reg_write && ex_pred_pass_c);
     ex_to_mem_o.rd_bank         = ex_q.rd_bank;
     ex_to_mem_o.rd              = ex_q.rd;
     // Unified Native + Guest Sidecar Pipe-1 Retire Payload (0 I08 dependency; Opt 5 inline branch-guard!)
-    ex_to_mem_o.p1_valid        = ex_q.valid && !ex_md_stall_c && ex_q.p1_valid &&
+    ex_to_mem_o.p1_valid        = ex_q.valid && !ex_md_stall_c && !ex_i08_defer_q && !ex_i08_oob_q && ex_q.p1_valid &&
                                   (ex_q.from_guest ? ex_p1_guard_ok_c : !np_ex_mispred_c);
     ex_to_mem_o.p1_reg_write    = ex_q.p1_reg_write && ex_pred_pass_c;
     ex_to_mem_o.p1_rd_bank      = ex_q.p1_rd_bank;
@@ -846,11 +871,12 @@ module mcu_ex_stage #(
     ex_to_mem_o.p1_guest_extra_ret = ex_q.from_guest ? ex_q.p1_guest_extra_ret : 2'd0;
     ex_to_mem_o.from_guest         = ex_q.from_guest;
     ex_to_mem_o.zext32             = ex_q.zext32;
-    ex_to_mem_o.guest_commit       = ex_q.guest_commit;
-    ex_to_mem_o.guest_commit2      = ex_q.guest_commit2;
-    ex_to_mem_o.guest_commit3      = ex_q.guest_commit3;
-    ex_to_mem_o.guest_extra_ret    = ex_q.from_guest ? ex_q.guest_extra_ret : 3'd0;
-    ex_to_mem_o.cap_kind           = ex_q.from_guest ? ex_q.cap_kind : 2'd0;
+    ex_to_mem_o.guest_commit       = ex_i08_swap_c ? 1'b0 : ex_q.guest_commit;
+    ex_to_mem_o.guest_commit2      = ex_i08_swap_c ? 1'b0 : ex_q.guest_commit2;
+    ex_to_mem_o.guest_commit3      = ex_i08_swap_c ? 1'b0 : ex_q.guest_commit3;
+    ex_to_mem_o.guest_extra_ret    = (ex_q.from_guest && !ex_i08_swap_c) ? ex_q.guest_extra_ret : 3'd0;
+    ex_to_mem_o.cap_kind           = (ex_q.from_guest && !ex_i08_swap_c) ? ex_q.cap_kind : 2'd0;
+    ex_to_mem_o.p0_is_younger_swap = ex_q.from_guest && ex_q.p0_is_younger_swap && !ex_i08_swap_c;
   end
 
   // =========================================================================

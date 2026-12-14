@@ -74,7 +74,7 @@ module mcu_csr_pmu_trap #(
     input  logic                    fp_dual2_inc_i,    // 2x FP/cyc dual-lane dispatch
     input  logic                    fp_dual_mix_inc_i, // Int/LSU + FP dual-issue dispatch
     input  logic                    vpu_fp_clken_i,
-    input  logic                    sram_sleep_en_i,
+    input  logic                    sram_sleep_en_i, // Active-high SRAM CEB standby (`sram_ceb_standby` when guest idle)
     input  logic                    l0_dtcm_en_i,
 
     // Guest Dynamic Memory Grow Update
@@ -317,6 +317,8 @@ module mcu_csr_pmu_trap #(
       CSR_CHIM_CF_BASE:    csr_rdata_o = chim_cf_base_q;
       CSR_CHIM_FTBL_WR:    csr_rdata_o = {56'd0, g_gcsp_i};
       CSR_CHIM_ITBL_WR:    csr_rdata_o = {16'd0, chim_linmem_max_q, g_itbl_len_i};
+      // [2] sram_sleep_en_i reports SRAM CEB standby (`sram_ceb_standby`: CEB=1 clock-off standby
+      //     when guest frontend is idle; ECOS 55nm macros tie dedicated .PWD/.RET/.NAP pins to 0).
       CSR_MCU_PWR_STAT:    csr_rdata_o = {48'd0, 8'h45, mstatus_q[10:9], mstatus_q[14:13],
                                           l0_dtcm_en_i, sram_sleep_en_i, vpu_fp_clken_i, nano_warm_clk_en_i};
       CSR_FP_OPS64:        csr_rdata_o = fp_ops_cnt_q;

@@ -4,7 +4,12 @@
 // for W1.5-v5 Dedicated ICS55 55nm ASIC (`mcu_core_top`).
 //
 // Provides stall-safe 1RW hard-SRAM wrappers (`hold_q` shields Q from
-// subsequent writes while holding an active read output across stalls):
+// subsequent writes while holding an active read output across stalls).
+// Standby Power Note (`CSR_MCU_PWR_STAT[2]` / `sram_ceb_standby`):
+//   All 55nm ECOS hard SRAMs enter active-high `CEB = 1` standby whenever
+//   `!(we_i || re_i)` (including guest-idle `sram_sleep_en` standby). The
+//   foundry ECOS macro views have no deep-sleep rail switch (dedicated
+//   power-down/retention/nap pins, where present, are tied inactive to 1'b0).
 //   - `ics55_sram_1rw_512x64_hold`    (`ics55_ecos_sram_512x64_m4`)
 //   - `ics55_sram_1rw_256x64_hold`    (`ics55_ecos_sram_256x64_m4_ww`)
 //   - `ics55_sram_1rw_128x64_hold`    (`ics55_ecos_sram_128x64_m4_vt2`)

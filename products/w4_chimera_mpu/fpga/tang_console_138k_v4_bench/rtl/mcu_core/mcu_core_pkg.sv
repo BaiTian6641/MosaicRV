@@ -198,6 +198,7 @@ package mcu_core_pkg;
     // Zero-stall EX-stage predication (R01 == 0: gates rd_we & wr_nzcv via live NZCV!)
     logic        pred_en;
     logic [3:0]  pred_cc;
+    logic        p0_is_younger_swap; // 1 = Opt 3 T2-SWAP hoisted younger Pipe-0 LD/ST ahead of older Pipe-1
   } fe_sideband_t;
 
   // Compact Sideband for Guest Sidecar Pipe-1 (`u_p1_alu`, 0 memory/branch/mul/CSR!)
@@ -395,6 +396,7 @@ package mcu_core_pkg;
     logic                  g_br_use_fe_tgt;
     logic                  pred_en;
     logic [3:0]            pred_cc;
+    logic                  p0_is_younger_swap;
     // Disaggregated Scalar FPU (`RV64F + Zfh + Zfbfmin`, Pipe-0 + Pipe-1!)
     logic                  is_fp_ld;
     logic                  is_fp_st;
@@ -465,6 +467,7 @@ package mcu_core_pkg;
     logic        guest_commit3;
     logic [2:0]  guest_extra_ret;
     logic [1:0]  cap_kind;
+    logic        p0_is_younger_swap;
   } ex_to_mem_t;
 
   // Decoded Scalar FP Instruction (`RV64F + Zfh + Zfbfmin`)

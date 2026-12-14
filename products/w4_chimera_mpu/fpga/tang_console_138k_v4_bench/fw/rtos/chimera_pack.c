@@ -188,7 +188,13 @@ int chimera_load_thumb2_pack(int inject_tamper, uint32_t *out_fault, uint32_t *o
     return rc;
 }
 
+static uint64_t s_wasm_glob_cache[8];
+static uint8_t  s_wasm_glob_valid = 0U;
+
 int chimera_ensure_pack(uint32_t want_pack) {
+    if (want_pack != PACK_WASM) {
+        s_wasm_glob_valid = 0U;
+    }
     if (g_rtos.active_pack == want_pack) {
         uint64_t st = csr_read(0x7C1);
         if ((st & 7ULL) == 3ULL) return 0;
@@ -641,9 +647,11 @@ int chimera_load_wasm_module(const uint8_t *mod, uint32_t mod_len,
     csr_write(0x7DE, (1ULL << 63) | (((uint64_t)mem_max_pages << 16) << 16) | (uint64_t)itbl_len);
 
     for (uint32_t g = 0; g < 8U; ++g) {
+        s_wasm_glob_cache[g] = init_glob[g];
         csr_write(0x7C8, 0x40ULL | (uint64_t)g);
         csr_write(0x7C9, init_glob[g]);
     }
+    s_wasm_glob_valid = 1U;
 
     csr_write(0x7DB, DDR_MOD_CODE_BASE);
     csr_write(0x7DC, DDR_MOD_CF_BASE);
@@ -672,6 +680,12 @@ uint64_t chimera_exec_loaded_wasm(uint64_t entry_pc, uint64_t arena_base, uint32
         csr_write(0x7C8, (uint64_t)i);
         csr_write(0x7C9, (uint64_t)args[i]);
     }
+    if (s_wasm_glob_valid) {
+        for (uint32_t g = 0; g < 8U; ++g) {
+            csr_write(0x7C8, 0x40ULL | (uint64_t)g);
+            csr_write(0x7C9, s_wasm_glob_cache[g]);
+        }
+    }
 
     uint64_t mode_val = (3ULL << 8) | ((uint64_t)CHIMERA_COND_POP_OP << 16) |
                         (1ULL << 24) | (1ULL << 25);
@@ -682,6 +696,12 @@ uint64_t chimera_exec_loaded_wasm(uint64_t entry_pc, uint64_t arena_base, uint32
     uint64_t cause = chimera_launch_guest_asm(entry_pc, mode_val, wdt_quota, &ret_val);
     uint64_t c1 = csr_read(mcycle);
     bench_exec_pmu_end();
+    if (s_wasm_glob_valid) {
+        for (uint32_t g = 0; g < 8U; ++g) {
+            csr_write(0x7C8, 0x40ULL | (uint64_t)g);
+            s_wasm_glob_cache[g] = csr_read(0x7C9);
+        }
+    }
     if (ret_out)    *ret_out    = ret_val;
     if (cycles_out) *cycles_out = c1 - c0;
     return cause;

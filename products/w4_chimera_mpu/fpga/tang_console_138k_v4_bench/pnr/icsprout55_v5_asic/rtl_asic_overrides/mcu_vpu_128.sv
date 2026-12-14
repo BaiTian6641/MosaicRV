@@ -1471,7 +1471,7 @@ module mcu_vpu_128 #(
   ) u_fp_lane0 (
       .clk_i            (vpu_fp_clk_w),
       .rst_i            (rst_i),
-      .s1_squash_i      (sca_s1_squash_i && !vec_fp_active_c),
+      .s1_squash_i      (1'b0),
       .req_valid_i      (l0_req_v_c),
       .req_op_i         (l0_req_op_c),
       .req_src_fmt_i    (l0_req_sfmt_c),

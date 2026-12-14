@@ -278,10 +278,14 @@ module tang_l2_cache_64k (
   // =========================================================================
   // 4. AXI4 Handshake Acceptance & Single-Beat Bypass Qualification
   // =========================================================================
-  wire accept_rd_c = (st_q == ST_IDLE) && !l2_flush_wb_i && s_axi_arvalid_i;
-  wire accept_wr_c = (st_q == ST_IDLE) && !l2_flush_wb_i && !s_axi_arvalid_i && wr_pair_ready_c;
+  logic flush_pend_q;
+  wire  flush_req_c   = flush_pend_q || l2_flush_wb_i;
+  wire  flush_start_c = (st_q == ST_IDLE) && flush_req_c;
 
-  assign s_axi_arready_o = (st_q == ST_IDLE) && !l2_flush_wb_i;
+  wire accept_rd_c = (st_q == ST_IDLE) && !flush_req_c && s_axi_arvalid_i;
+  wire accept_wr_c = (st_q == ST_IDLE) && !flush_req_c && !s_axi_arvalid_i && wr_pair_ready_c;
+
+  assign s_axi_arready_o = (st_q == ST_IDLE) && !flush_req_c;
   assign s_axi_awready_o = !aw_hold_q;
   assign s_axi_wready_o  = !w_hold_q;
 
@@ -296,9 +300,11 @@ module tang_l2_cache_64k (
   wire pf_buf_busy_rsp_c = ((st_q == ST_TAG_CHK) && pf_hit_w) ||
                            (st_q == ST_BUF_HIT) ||
                            ((st_q == ST_RSP_R) && rsp_from_pf_q);
-  wire pf_cap_wr_c       = mem_rsp_valid_i && (mem_inflight_q == MEM_PF) &&
-                           !pf_cancel_q && l2_en_i && !l2_flush_wb_i && !in_flush_q &&
-                           !pf_buf_busy_rsp_c;
+  // Always capture fresh MEM_PF data into pf_data_q if not cancelled so in-flight ST_TAG_CHK->ST_BUF_HIT
+  // cannot return stale pf_data_q when l2_en_i drops or flush_req_c pulses on the response cycle!
+  wire pf_cap_dat_c      = mem_rsp_valid_i && (mem_inflight_q == MEM_PF) &&
+                           !pf_cancel_q && !pf_buf_busy_rsp_c;
+  wire pf_cap_wr_c       = pf_cap_dat_c && l2_en_i && !flush_req_c && !in_flush_q;
   wire pf_ld_wbb_c       = (st_q == ST_BUF_HIT) && buf_hit_is_wbb_q &&
                            !req_we_q && !(buf_hit_bypass_r_c && s_axi_rready_i);
   wire pf_ld_mem_c       = ((st_q == ST_BYP_WAIT) || (st_q == ST_FILL_WAIT)) &&
@@ -313,7 +319,7 @@ module tang_l2_cache_64k (
   // Dedicated clean 256-bit data FF captures (shares pf_data_q for non-bypass R staging -> deletes 256b line_buf_q!)
   always_ff @(posedge clk_i) begin : ff_l2_wbb_pf_data
     if (wbb_push_any_c) wbb_data_q <= dat_rd_q;
-    if (pf_ld_wbb_c || pf_ld_mem_c || pf_cap_wr_c) begin
+    if (pf_ld_wbb_c || pf_ld_mem_c || pf_cap_dat_c) begin
       pf_data_q <= pf_ld_wbb_c ? wbb_data_q : mem_rsp_rdata_i;
     end
   end
@@ -371,11 +377,11 @@ module tang_l2_cache_64k (
                                !tag_hit_w && !wbb_hit_w && !pf_hit_w && !pf_inflight_hit_w &&
                                (!victim_dirty_w || !wbb_valid_q);
 
-  wire bg_wbb_eligible_st_c = ((st_q == ST_IDLE) && !l2_flush_wb_i && !accept_rd_c && !accept_wr_c) ||
+  wire bg_wbb_eligible_st_c = ((st_q == ST_IDLE) && !flush_req_c && !accept_rd_c && !accept_wr_c) ||
                               (st_q == ST_HIT_LAT) || (st_q == ST_RSP_R) || (st_q == ST_RSP_B) ||
                               (st_q == ST_WBB_DRAIN);
 
-  wire bg_pf_eligible_st_c  = ((st_q == ST_IDLE) && !l2_flush_wb_i && !accept_rd_c && !accept_wr_c) ||
+  wire bg_pf_eligible_st_c  = ((st_q == ST_IDLE) && !flush_req_c && !accept_rd_c && !accept_wr_c) ||
                               (st_q == ST_HIT_LAT) || ((st_q == ST_RSP_R) && !rsp_from_pf_q) || (st_q == ST_RSP_B);
 
   mem_op_t mem_launch_kind_c;
@@ -452,7 +458,7 @@ module tang_l2_cache_64k (
       end
 
       ST_IDLE: begin
-        if (l2_flush_wb_i) begin
+        if (flush_req_c) begin
           tag_addr_c = 11'd0;
           dat_addr_c = 11'd0;
         end else if (s_axi_arvalid_i && l2_en_i) begin
@@ -524,6 +530,7 @@ module tang_l2_cache_64k (
       req_beat_q          <= 2'd0;
       req_dma_q           <= 1'b0;
       in_flush_q          <= 1'b0;
+      flush_pend_q        <= 1'b0;
       sweep_idx_q         <= 11'd0;
       hit_lat_q           <= 4'd0;
       rsp_has_fill_q      <= 1'b0;
@@ -565,8 +572,11 @@ module tang_l2_cache_64k (
         else              pmu_ddr_rd_bursts_q <= pmu_ddr_rd_bursts_q + 64'd1;
       end
 
+      // Sticky 1-cycle flush latch: never drop L2_CTRL.FLUSH arriving during DMA / WBB / prefetch!
+      flush_pend_q <= flush_req_c && !flush_start_c;
+
       // Invalidate prefetch state whenever L2 is disabled or flushed
-      if (!l2_en_i || l2_flush_wb_i) begin
+      if (!l2_en_i || flush_req_c) begin
         pf_valid_q   <= 1'b0;
         pf_pending_q <= 1'b0;
         pf_conf_q    <= 2'd0;
@@ -609,7 +619,7 @@ module tang_l2_cache_64k (
 
         ST_IDLE: begin
           in_flush_q <= 1'b0;
-          if (l2_flush_wb_i) begin
+          if (flush_req_c) begin
             in_flush_q  <= 1'b1;
             sweep_idx_q <= 11'd0;
             if (wbb_valid_q || (mem_inflight_q != MEM_NONE)) begin
@@ -908,7 +918,7 @@ module tang_l2_cache_64k (
   assign s_axi_bresp_o      = 2'b00; // OKAY
   assign s_axi_bid_o        = req_id_q;
 
-  assign l2_busy_o           = (st_q != ST_IDLE) || aw_hold_q || w_hold_q ||
+  assign l2_busy_o           = (st_q != ST_IDLE) || flush_pend_q || aw_hold_q || w_hold_q ||
                                wbb_valid_q || (mem_inflight_q != MEM_NONE);
   assign pmu_hits_o          = pmu_hits_q;
   assign pmu_misses_o        = pmu_misses_q;

@@ -140,7 +140,12 @@ module mcu_core_top #(
   mosaic_pkg::decode_ctl_t dec_ctl_q;
   logic [4:0]              vpu_native_rd_q;
   logic                    slow_fp_wait_ds_q;
-  logic                    fp_p1_with_mem_q;
+  logic                    fp_p1_mem_pend_q, fp_p1_mem_kill_q;
+  logic                    fp_p1_s1_q, fp_p1_s2_q, fp_p1_s3_q;
+  logic                    fp_p1_hold_v_q;
+  logic [4:0]              fp_p1_hold_rd_q;
+  logic [31:0]             fp_p1_hold_dat_q;
+  logic [4:0]              fp_p1_hold_fflags_q;
   logic                    fp_ld_skid_v_q;
   logic [4:0]              fp_ld_skid_rd_q;
   logic [31:0]             fp_ld_skid_dat_q;
@@ -150,6 +155,7 @@ module mcu_core_top #(
 
   // Unified Registered Banked GPR Writeback Port (Host Bank 0 + Guest Banks 1..15, 2W!)
   logic        rf_wb_we_q;
+  logic        rf_wb_host_preload_q;
   logic [3:0]  rf_wb_bank_q;
   (* syn_maxfan = 16 *) logic [4:0]  rf_wb_addr_q;
   logic [63:0] rf_wb_data_q;
@@ -201,7 +207,7 @@ module mcu_core_top #(
   logic [7:0]  vset_new_vl_w;
 
   // EX (2x Canonical mosaic_alu + 1x mosaic_branch_cmp + 16-DSP u_muldiv + Unified Native/Guest EX Branch Resolver)
-  logic        ex_v_w, ex_from_guest_w, ex_is_mul_w, ex_wr_nzcv_w, ex_tos_fwd_v_w, ex_squash_w, ex_redir_w, ex_md_stall_w, ex_i08_oob_w;
+  logic        ex_v_w, ex_from_guest_w, ex_is_mul_w, ex_wr_nzcv_w, ex_tos_fwd_v_w, ex_squash_w, ex_redir_w, ex_md_stall_w, ex_i08_oob_w, ex_i08_defer_w;
   logic        g_ex_squash_w, g_ex_br_ok_w, g_ex_redir_w, g_ex_redir_taken_w;
   logic        ex_l0_likely_w, ex_l0_req_v_w, ex_l0_launched_w, ex_l0_hit_w;
   logic [63:0] ex_l0_req_pa_w, np_mul_res_w;
@@ -380,11 +386,11 @@ module mcu_core_top #(
                           !irq_take_w && !wfi_halt_q && !guest_mode_c && pc_in_npipe_c;
 
   wire np_stall_ex_c    = np_stall_mem_w || ex_md_stall_w;
-  wire np_stall_id_c    = np_stall_ex_c || np_id_lu_w || np_id_drain_w;
+  wire np_stall_id_c    = np_stall_ex_c || np_id_lu_w || np_id_drain_w || ex_i08_defer_w;
   // `!ex_v_w` already guarantees `!ex_squash_w`; removing redundant `!ex_squash_w` severs EX->np_flush_mem_i->LSU CE!
   // Drain in-flight scalar FP pipeline & scoreboard before CSR/VPU/IRQ/CORE_EXEC handoff (100% exact fflags/FPR!)
   wire np_id_handoff_c  = in_npipe_c && !ex_redir_w && !ex_v_w && !mem_v_w && !wb_v_w &&
-                          !fp_pipe_busy_w && !fp_ld_skid_v_q && (fp_busy_mask_q == 32'd0) &&
+                          !fp_pipe_busy_w && !fp_ld_skid_v_q && !fp_p1_hold_v_q && (fp_busy_mask_q == 32'd0) &&
                           stb_empty_w && !stb_drain_active_w && !ic_fill_busy_w && np_id_drain_w;
   wire guest_pipe_trap_c= in_guest_pipe_c && (ex_i08_oob_w || np_mem_err_w);
   wire np_flush_all_c   = (in_npipe_c && np_mem_err_w) || np_id_handoff_c || guest_pipe_trap_c;
@@ -401,10 +407,14 @@ module mcu_core_top #(
   wire [9:0]  fetch_rs12_c  = pre_extract_rs1_rs2(dec_word_c[24:0]);
 
   // Piggyback Host CSR_CHIM_LOCAL_DATA reads onto rs2 (CSR insns never read rs2!)
-  wire        host_csr_loc_rd_c = (st_q == CORE_FETCH) && !ibuf_fetch_is_rvc_w &&
-                                  (ibuf_win64_w[6:0] == mosaic_pkg::OP_SYSTEM) &&
-                                  (ibuf_win64_w[14:12] != 3'b000) &&
-                                  (ibuf_win64_w[31:20] == CSR_CHIM_LOCAL_DATA);
+  wire        host_csr_loc_rd_c = ((st_q == CORE_FETCH) && !ibuf_fetch_is_rvc_w &&
+                                   (ibuf_win64_w[6:0] == mosaic_pkg::OP_SYSTEM) &&
+                                   (ibuf_win64_w[14:12] != 3'b000) &&
+                                   (ibuf_win64_w[31:20] == CSR_CHIM_LOCAL_DATA)) ||
+                                  (in_npipe_c && id_v_w && !id_is_rvc_w &&
+                                   (id_ir_w[6:0] == mosaic_pkg::OP_SYSTEM) &&
+                                   (id_ir_w[14:12] != 3'b000) &&
+                                   (id_ir_w[31:20] == CSR_CHIM_LOCAL_DATA));
   wire [3:0]  csr_loc_bank_c    = chim_local_idx_w[6] ? 4'd1 : 4'd2;
   wire [4:0]  csr_loc_reg_c     = chim_local_idx_w[6] ? (5'd1 + {2'd0, chim_local_idx_w[2:0]}) : chim_local_idx_w[4:0];
 
@@ -453,10 +463,28 @@ module mcu_core_top #(
   wire [7:0]  tos_busy_mask_c       = id_tos_busy_mask_w | ex_tos_busy_mask_w | mem_tos_busy_mask_w;
 
   // Disaggregated Scalar FPU Request Muxes, 2-Write-Port LVT BSRAM FPR Arbiter & Scoreboard Masks
+  // Precise Pipe-1 Scalar FP Commit Hold & Squash across Multi-Cycle AXI MEM Stalls:
+  //   - 1-cycle MEM fault: squashes Lane-1 Stage 1 (`sca_s1_squash_c`).
+  //   - 2-cycle MEM fault: sets `fp_p1_mem_kill_q` to drop Lane-1 response on Stage 3 (`sca1_drop_c`).
+  //   - 3-cycle MEM fault: drops Lane-1 response immediately on Stage 3 (`sca1_drop_c`).
+  //   - >3-cycle MEM stall: captures Lane-1 response in 1-entry `fp_p1_hold_*_q`, dropping cleanly
+  //     on fault (`fp_p1_hold_drop_c`) or committing on clean MEM completion (`fp_p1_hold_ok_c`).
+  wire        fp_p1_new_mem_c   = ex_sca1_fire_w && (ex_mem_kind_w != mosaic_pkg::MEM_NONE);
+  wire        fp_p1_mem_err_c   = in_npipe_c && np_mem_err_w && fp_p1_mem_pend_q;
+  wire        fp_p1_mem_done_c  = fp_p1_mem_pend_q && (!in_npipe_c || (!np_stall_mem_w && !np_mem_err_w));
+  wire        fp_p1_keep_trk_c  = (fp_p1_mem_pend_q && !fp_p1_mem_done_c) || fp_p1_mem_err_c || fp_p1_mem_kill_q;
+  wire        sca_s1_squash_c   = fp_p1_mem_err_c && fp_p1_s1_q;
+
+  wire        sca1_drop_c       = sca1_rsp_w.valid && !sca1_rsp_w.is_guest && fp_p1_s3_q && (fp_p1_mem_kill_q || fp_p1_mem_err_c);
+  wire        sca1_hold_c       = sca1_rsp_w.valid && !sca1_rsp_w.is_guest && fp_p1_s3_q && !sca1_drop_c && fp_p1_mem_pend_q && !fp_p1_mem_done_c;
+  wire        sca1_live_ok_c    = sca1_rsp_w.valid && !sca1_rsp_w.is_guest && !sca1_drop_c && !sca1_hold_c;
+  wire        fp_p1_hold_drop_c = fp_p1_hold_v_q && (fp_p1_mem_err_c || !in_npipe_c);
+  wire        fp_p1_hold_ok_c   = fp_p1_hold_v_q && !fp_p1_hold_drop_c && !np_stall_mem_w;
+
   wire        wb_fp_ld_commit_c = in_npipe_c && wb_v_w && wb_is_fp_ld_w;
   wire [31:0] wb_fp_ld_dat_c    = wb_fp_is_h_w ? {16'hFFFF, wb_data_w[15:0]} : wb_data_w[31:0];
   wire        sca0_fpr_wr_c     = sca0_rsp_w.valid && !sca0_rsp_w.is_guest && sca0_rsp_w.dst_fp;
-  wire        sca1_fpr_wr_c     = sca1_rsp_w.valid && !sca1_rsp_w.is_guest && sca1_rsp_w.dst_fp;
+  wire        sca1_fpr_wr_c     = (sca1_live_ok_c && sca1_rsp_w.dst_fp) || fp_p1_hold_ok_c;
   wire        scad_fpr_wr_c     = scad_rsp_w.valid && !scad_rsp_w.is_guest;
 
   logic        fpr_w0_we_c, fpr_w1_we_c;
@@ -488,7 +516,9 @@ module mcu_core_top #(
       end
     end
 
-    if (sca1_fpr_wr_c) begin
+    if (fp_p1_hold_ok_c) begin
+      fpr_w1_we_c = 1'b1; fpr_w1_addr_c = fp_p1_hold_rd_q; fpr_w1_data_c = fp_p1_hold_dat_q;
+    end else if (sca1_fpr_wr_c) begin
       fpr_w1_we_c = 1'b1; fpr_w1_addr_c = sca1_rsp_w.rd; fpr_w1_data_c = sca1_rsp_w.data[31:0];
     end else if (fp_ld_skid_v_q && !fp_skid_take_c) begin
       fpr_w1_we_c = 1'b1; fpr_w1_addr_c = fp_ld_skid_rd_q; fpr_w1_data_c = fp_ld_skid_dat_q;
@@ -509,8 +539,10 @@ module mcu_core_top #(
   logic [31:0] fp_set_mask_c;
   always_comb begin : comb_fp_sb_masks
     fp_wb_clr_mask_c = 32'd0;
-    if (fpr_w0_we_c) fp_wb_clr_mask_c[fpr_w0_addr_c] = 1'b1;
-    if (fpr_w1_we_c) fp_wb_clr_mask_c[fpr_w1_addr_c] = 1'b1;
+    if (fpr_w0_we_c)        fp_wb_clr_mask_c[fpr_w0_addr_c]   = 1'b1;
+    if (fpr_w1_we_c)        fp_wb_clr_mask_c[fpr_w1_addr_c]   = 1'b1;
+    if (sca1_drop_c)        fp_wb_clr_mask_c[sca1_rsp_w.rd]   = 1'b1;
+    if (fp_p1_hold_drop_c)  fp_wb_clr_mask_c[fp_p1_hold_rd_q] = 1'b1;
 
     fp_set_mask_c = 32'd0;
     if (ex_fp_ld_fire_w || ex_scad_fire_w || (ex_sca0_fire_w && ex_fp_dst_fp_w)) begin
@@ -620,25 +652,35 @@ module mcu_core_top #(
   end
 
   wire       fp_flags_we_c = (sca0_rsp_w.valid && !sca0_rsp_w.is_guest) ||
-                             (sca1_rsp_w.valid && !sca1_rsp_w.is_guest) ||
+                             sca1_live_ok_c || fp_p1_hold_ok_c ||
                              scad_take_c;
   wire [4:0] fp_fflags_c   = ((sca0_rsp_w.valid && !sca0_rsp_w.is_guest) ? sca0_rsp_w.fflags : 5'd0) |
-                             ((sca1_rsp_w.valid && !sca1_rsp_w.is_guest) ? sca1_rsp_w.fflags : 5'd0) |
+                             (sca1_live_ok_c                             ? sca1_rsp_w.fflags : 5'd0) |
+                             (fp_p1_hold_ok_c                            ? fp_p1_hold_fflags_q : 5'd0) |
                              (scad_take_c                                ? scad_rsp_w.fflags : 5'd0);
   wire       fp_dirty_c    = wb_fp_ld_commit_c ||
                              (sca0_rsp_w.valid && !sca0_rsp_w.is_guest && sca0_rsp_w.mod_fs) ||
-                             (sca1_rsp_w.valid && !sca1_rsp_w.is_guest && sca1_rsp_w.mod_fs) ||
+                             (sca1_live_ok_c && sca1_rsp_w.mod_fs) ||
+                             fp_p1_hold_ok_c ||
                              scad_take_c;
   wire [1:0] fp_ops_inc_c  = {1'b0, (sca0_rsp_w.valid || ex_fp_ld_fire_w || ex_fp_st_fire_w)} +
-                             {1'b0, (sca1_rsp_w.valid || (scad_rsp_w.valid && scad_rsp_ready_c))};
+                             {1'b0, (sca1_live_ok_c || fp_p1_hold_ok_c || (scad_rsp_w.valid && scad_rsp_ready_c))};
 
   always_ff @(posedge clk_i) begin : ff_fpr_scoreboard
     if (rst_i) begin
-      fp_busy_mask_q   <= 32'd0;
-      fp_p1_with_mem_q <= 1'b0;
-      fp_ld_skid_v_q   <= 1'b0;
-      fp_ld_skid_rd_q  <= 5'd0;
-      fp_ld_skid_dat_q <= 32'd0;
+      fp_busy_mask_q      <= 32'd0;
+      fp_p1_mem_pend_q    <= 1'b0;
+      fp_p1_mem_kill_q    <= 1'b0;
+      fp_p1_s1_q          <= 1'b0;
+      fp_p1_s2_q          <= 1'b0;
+      fp_p1_s3_q          <= 1'b0;
+      fp_p1_hold_v_q      <= 1'b0;
+      fp_p1_hold_rd_q     <= 5'd0;
+      fp_p1_hold_dat_q    <= 32'd0;
+      fp_p1_hold_fflags_q <= 5'd0;
+      fp_ld_skid_v_q      <= 1'b0;
+      fp_ld_skid_rd_q     <= 5'd0;
+      fp_ld_skid_dat_q    <= 32'd0;
     end else begin
       if (wb_fp_ld_commit_c && !fp_ld_take_c) begin
         fp_ld_skid_v_q   <= 1'b1;
@@ -648,12 +690,25 @@ module mcu_core_top #(
         fp_ld_skid_v_q   <= 1'b0;
       end
 
-      if ((st_q == CORE_FETCH) && !fp_pipe_busy_w && !fp_ld_skid_v_q) begin
+      if ((st_q == CORE_FETCH) && !fp_pipe_busy_w && !fp_ld_skid_v_q && !fp_p1_hold_v_q) begin
         fp_busy_mask_q <= 32'd0;
       end else begin
         fp_busy_mask_q <= (fp_busy_mask_q & ~fp_wb_clr_mask_c) | fp_set_mask_c;
       end
-      fp_p1_with_mem_q <= ex_sca1_fire_w && (ex_mem_kind_w != mosaic_pkg::MEM_NONE);
+
+      fp_p1_mem_pend_q <= fp_p1_new_mem_c || (fp_p1_mem_pend_q && !fp_p1_mem_done_c && !fp_p1_mem_err_c);
+      fp_p1_mem_kill_q <= (fp_p1_mem_err_c && fp_p1_s2_q) || (fp_p1_mem_kill_q && !fp_p1_s3_q);
+      fp_p1_s1_q       <= fp_p1_new_mem_c;
+      fp_p1_s2_q       <= fp_p1_keep_trk_c && fp_p1_s1_q && !sca_s1_squash_c;
+      fp_p1_s3_q       <= fp_p1_keep_trk_c && fp_p1_s2_q;
+      if (sca1_hold_c) begin
+        fp_p1_hold_v_q      <= 1'b1;
+        fp_p1_hold_rd_q     <= sca1_rsp_w.rd;
+        fp_p1_hold_dat_q    <= sca1_rsp_w.data[31:0];
+        fp_p1_hold_fflags_q <= sca1_rsp_w.fflags;
+      end else if (fp_p1_hold_ok_c || fp_p1_hold_drop_c) begin
+        fp_p1_hold_v_q      <= 1'b0;
+      end
     end
   end
 
@@ -816,6 +871,7 @@ module mcu_core_top #(
       .np_stall_id_i      (np_stall_id_c),
       .np_stall_ex_i      (np_stall_ex_c),
       .irq_take_i         (irq_take_w),
+      .chim_guest_flush_i (chim_guest_flush_w),
       .mstatus_fs_on_i       (mstatus_fs_on_w),
       .frm_i                 (frm_w),
       .fp_busy_mask_i        (fp_busy_mask_q),
@@ -915,8 +971,9 @@ module mcu_core_top #(
       .rs2_val_o          (rs2_val_w),
       .amo_rd_val_o       (amo_rd_val_w),
       .amo_rd_idx_i       (amo_rd_idx_w),
-      .rf_wb_we_i         (rf_wb_we_q),
-      .rf_wb_bank_i       (rf_wb_bank_q),
+      .rf_wb_we_i           (rf_wb_we_q),
+      .rf_wb_host_preload_i (rf_wb_host_preload_q),
+      .rf_wb_bank_i         (rf_wb_bank_q),
       .rf_wb_addr_i       (rf_wb_addr_q),
       .rf_wb_data_i       (rf_wb_data_q),
       .rf_wb_p1_we_i      (rf_wb_p1_we_q),
@@ -998,6 +1055,7 @@ module mcu_core_top #(
       .np_i08_oob_i       (be_i08_oob_w),
       .np_i08_host_adr_i  (be_i08_host_adr_w),
       .ex_i08_oob_o       (ex_i08_oob_w),
+      .ex_i08_defer_o     (ex_i08_defer_w),
       .ex_i08_pc_o        (ex_i08_pc_w),
       .ex_i08_tval_o      (ex_i08_tval_w),
       .ex_l0_likely_o     (ex_l0_likely_w),
@@ -1380,6 +1438,10 @@ module mcu_core_top #(
       .fe_pipe_p1_insn32_o    (fe_pipe_p1_insn32_w),
       .fe_pipe_p1_sb_o        (fe_pipe_p1_sb_w),
       .fe_pipe_ready_i        (fe_pipe_ready_w),
+      .pipe_stall_ex_i        (np_stall_ex_c),
+      .pipe_stall_mem_i       (np_stall_mem_w),
+      .pipe_ex_defer_i        (ex_i08_defer_w),
+      .g_ex_squash_i          (g_ex_squash_w),
       .np_pipe_empty_i        (np_pipe_empty_c),
       .id_wr_nzcv_i           (id_wr_nzcv_w),
       .ex_wr_nzcv_i           (ex_wr_nzcv_w),
@@ -1516,7 +1578,7 @@ module mcu_core_top #(
       .mstatus_fs_on_i     (mstatus_fs_on_w),
       .mstatus_vs_on_i     (mstatus_vs_on_w),
       .vpu_fp_clken_o      (vpu_fp_clken_w),
-      .sca_s1_squash_i     (in_npipe_c && np_mem_err_w && fp_p1_with_mem_q),
+      .sca_s1_squash_i     (sca_s1_squash_c),
       .sca_ds_flush_i      (1'b0),
       .sca0_req_i          (mux_sca0_req_c),
       .sca0_rsp_o          (sca0_rsp_w),
@@ -1590,8 +1652,9 @@ module mcu_core_top #(
       dec_ctl_q           <= '0;
       vpu_native_rd_q     <= 5'd0;
       slow_fp_wait_ds_q   <= 1'b0;
-      rf_wb_we_q          <= 1'b0;
-      rf_wb_bank_q        <= 4'd0;
+      rf_wb_we_q           <= 1'b0;
+      rf_wb_host_preload_q <= 1'b0;
+      rf_wb_bank_q         <= 4'd0;
       rf_wb_addr_q        <= 5'd0;
       rf_wb_data_q        <= 64'd0;
       rf_wb_p1_we_q       <= 1'b0;
@@ -1623,8 +1686,9 @@ module mcu_core_top #(
       host_vstart_clr_q   <= 1'b0;
     end else begin
       // Single-cycle pulse defaults
-      rf_wb_we_q          <= 1'b0;
-      rf_wb_p1_we_q       <= 1'b0;
+      rf_wb_we_q           <= 1'b0;
+      rf_wb_host_preload_q <= 1'b0;
+      rf_wb_p1_we_q        <= 1'b0;
       be_done_q           <= 1'b0;
       be_err_q            <= 1'b0;
       host_ibuf_refill_q  <= 1'b0;
@@ -1651,7 +1715,7 @@ module mcu_core_top #(
       unique case (st_q)
         CORE_FETCH: begin
           cur_from_guest_q <= 1'b0;
-          if (core_trap_req_q.valid || host_mret_q || host_vset_we_q || fp_pipe_busy_w || fp_ld_skid_v_q) begin
+          if (core_trap_req_q.valid || host_mret_q || host_vset_we_q || fp_pipe_busy_w || fp_ld_skid_v_q || fp_p1_hold_v_q) begin
             // 1-cycle settle bubble for CSR commit or older committed FP drain!
           end else if (irq_take_w) begin
             wfi_halt_q                      <= 1'b0;
@@ -2014,10 +2078,11 @@ module mcu_core_top #(
             st_q                <= CORE_WAIT_LSU;
           end else if (exec_csr_v) begin
             if (dec_ctl_q.csr_writes && (dec_ctl_q.csr_addr == CSR_CHIM_LOCAL_DATA)) begin
-              rf_wb_we_q   <= 1'b1;
-              rf_wb_bank_q <= csr_loc_bank_c;
-              rf_wb_addr_q <= csr_loc_reg_c;
-              rf_wb_data_q <= csr_wdata_w;
+              rf_wb_we_q           <= 1'b1;
+              rf_wb_host_preload_q <= 1'b1;
+              rf_wb_bank_q         <= csr_loc_bank_c;
+              rf_wb_addr_q         <= csr_loc_reg_c;
+              rf_wb_data_q         <= csr_wdata_w;
             end else if (dec_ctl_q.reg_write && (rd_idx_c != 5'd0)) begin
               rf_wb_we_q   <= 1'b1;
               rf_wb_bank_q <= 4'd0;

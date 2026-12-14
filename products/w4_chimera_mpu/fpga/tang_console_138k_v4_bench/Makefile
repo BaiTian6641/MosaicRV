@@ -143,7 +143,7 @@ PAYLOAD_HDRS := fw/wasm_3d/wasm_payloads.h \
 FW_HDRS      := fw/rtos/soc_regs.h fw/rtos/rtos.h fw/rtos/FreeRTOSConfig.h \
                 fw/rtos/freertos_risc_v_chip_specific_extensions.h fw/rtos/linker.ld
 
-.PHONY: help wasm fw lint sim sim-ddr3-cdc synth oss-bitstream flash-sram flash-spi flash-img r01 verify clean
+.PHONY: help wasm fw lint sim sim-ddr3-cdc sim-v51-redteam synth oss-bitstream flash-sram flash-spi flash-img r01 verify clean
 
 help:
 	@echo "Tang Console 138K v4 Benchmark & Stress Suite:"
@@ -152,6 +152,7 @@ help:
 	@echo "  make lint          Verilator -Wall zero-warning lint across all modular RTL"
 	@echo "  make sim           Run cycle-accurate Verilator full-SoC co-simulation"
 	@echo "  make sim-ddr3-cdc  Run real-EMIF dual-clock CDC Verilator verification"
+	@echo "  make sim-v51-redteam Run W1.5-v5.1 5-test directed red-team verification (base + noopt3 + ASIC)"
 	@echo "  make synth         Run Yosys (read_slang + synth_gowin -family gw5a) synthesis check"
 	@echo "  make flash-img     Pack signed SPI Flash Wasm container payload"
 	@echo "  make r01           Run canonical Project Chimera R01 governance check"
@@ -323,6 +324,132 @@ sim-ddr3-cdc:
 	  verify/ddr3_emif_stub.sv rtl/mem/tang_ddr3_subsys.sv verify/tb_ddr3_emif_cdc.cpp
 	./$(BUILD_DIR)/sim_cdc/sim_ddr3_emif_cdc
 
+CORE_ONLY_RTL := $(CANON_RTL) \
+                 rtl/mcu_core/mcu_core_pkg.sv \
+                 rtl/mcu_core/mcu_amo_alu.sv \
+                 rtl/mcu_core/mcu_muldiv_dsp.sv \
+                 rtl/mcu_core/mcu_bsram_uoc.sv \
+                 rtl/mcu_core/mcu_bpu.sv \
+                 rtl/mcu_core/mcu_fp_lane.sv \
+                 rtl/mcu_core/mcu_fp_divsqrt.sv \
+                 rtl/mcu_core/mcu_fpr_rf.sv \
+                 rtl/mcu_core/mcu_vpu_128.sv \
+                 rtl/mcu_core/mcu_icache_32k.sv \
+                 rtl/mcu_core/mcu_if_stage.sv \
+                 rtl/mcu_core/mcu_id_rf_stage.sv \
+                 rtl/mcu_core/mcu_ex_stage.sv \
+                 rtl/mem/w4_tile_l0_data_gw5a.sv \
+                 rtl/mcu_core/mcu_lsu_1p5.sv \
+                 rtl/mcu_core/mcu_csr_pmu_trap.sv \
+                 rtl/mcu_core/mcu_chimera_ucode_seq.sv \
+                 rtl/mcu_core/mcu_chimera_fillopt.sv \
+                 rtl/mcu_core/mcu_chimera_fe.sv \
+                 rtl/mcu_core/mcu_core_top.sv
+
+ASIC_OVR_DIR  := pnr/icsprout55_v5_asic/rtl_asic_overrides
+ASIC_CORE_RTL := $(CANON_RTL) \
+                 $(ASIC_OVR_DIR)/ics55_sram_sim_models.sv \
+                 $(ASIC_OVR_DIR)/ics55_sram_1r1w_helpers.sv \
+                 rtl/mcu_core/mcu_core_pkg.sv \
+                 rtl/mcu_core/mcu_amo_alu.sv \
+                 rtl/mcu_core/mcu_muldiv_dsp.sv \
+                 $(ASIC_OVR_DIR)/mcu_bsram_uoc.sv \
+                 $(ASIC_OVR_DIR)/mcu_bpu.sv \
+                 rtl/mcu_core/mcu_fp_lane.sv \
+                 rtl/mcu_core/mcu_fp_divsqrt.sv \
+                 $(ASIC_OVR_DIR)/mcu_fpr_rf.sv \
+                 $(ASIC_OVR_DIR)/mcu_vpu_128.sv \
+                 $(ASIC_OVR_DIR)/mcu_icache_32k.sv \
+                 $(ASIC_OVR_DIR)/mcu_if_stage.sv \
+                 $(ASIC_OVR_DIR)/mcu_id_rf_stage.sv \
+                 $(ASIC_OVR_DIR)/mcu_ex_stage.sv \
+                 $(ASIC_OVR_DIR)/w4_tile_l0_data_ics55.sv \
+                 rtl/mcu_core/mcu_lsu_1p5.sv \
+                 rtl/mcu_core/mcu_csr_pmu_trap.sv \
+                 rtl/mcu_core/mcu_chimera_ucode_seq.sv \
+                 rtl/mcu_core/mcu_chimera_fillopt.sv \
+                 $(ASIC_OVR_DIR)/mcu_chimera_fe.sv \
+                 $(ASIC_OVR_DIR)/mcu_core_top.sv
+
+V51_RT_DIR := $(BUILD_DIR)/v51_redteam
+
+$(V51_RT_DIR)/fw_v51_redteam.bin: verify/fw_v51_redteam.S verify/fw_v51_redteam.c verify/fw_v51_redteam.ld
+	@mkdir -p $(V51_RT_DIR)
+	$(RISCV_GCC) -march=rv64imaf_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax \
+	  -O2 -ffreestanding -fno-builtin -nostdlib -nostartfiles -Wall -Wextra \
+	  -T verify/fw_v51_redteam.ld -o $(V51_RT_DIR)/fw_v51_redteam.elf \
+	  verify/fw_v51_redteam.S verify/fw_v51_redteam.c
+	$(RISCV_OBJCPY) -O binary $(V51_RT_DIR)/fw_v51_redteam.elf $@
+	$(RISCV_SIZE) $(V51_RT_DIR)/fw_v51_redteam.elf
+
+sim-v51-redteam-build: $(V51_RT_DIR)/fw_v51_redteam.bin
+	@mkdir -p $(V51_RT_DIR)/l2 $(V51_RT_DIR)/asic_rf_poison $(V51_RT_DIR)/asic_rf_x0 $(V51_RT_DIR)/asic_rf_x1 \
+	          $(V51_RT_DIR)/core_base $(V51_RT_DIR)/core_noopt3 $(V51_RT_DIR)/core_asic
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	  -Wall -Wno-DECLFILENAME $(INC_FLAGS) \
+	  --Mdir $(V51_RT_DIR)/l2 -o sim_v51_l2 \
+	  --top-module tang_l2_cache_64k -CFLAGS "-O2 -std=c++17" \
+	  rtl/mem/tang_l2_cache_64k.sv verify/tb_v51_l2_redteam.cpp
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	  -Wall -Wno-DECLFILENAME -Wno-UNUSEDPARAM -DICS55_POISON_INIT $(INC_FLAGS) -I$(ASIC_OVR_DIR) \
+	  --Mdir $(V51_RT_DIR)/asic_rf_poison -o sim_v51_asic_rf_poison \
+	  --top-module tb_v51_asic_rf_wrap -CFLAGS "-O2 -std=c++17" \
+	  $(CANON_RTL) $(ASIC_OVR_DIR)/ics55_sram_sim_models.sv $(ASIC_OVR_DIR)/ics55_sram_1r1w_helpers.sv \
+	  rtl/mcu_core/mcu_core_pkg.sv $(ASIC_OVR_DIR)/mcu_id_rf_stage.sv \
+	  verify/tb_v51_asic_rf_wrap.sv verify/tb_v51_asic_rf_redteam.cpp
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	  -Wall -Wno-DECLFILENAME -Wno-UNUSEDPARAM -DICS55_X_INIT --x-initial 0 --x-assign 0 $(INC_FLAGS) -I$(ASIC_OVR_DIR) \
+	  --Mdir $(V51_RT_DIR)/asic_rf_x0 -o sim_v51_asic_rf_x0 \
+	  --top-module tb_v51_asic_rf_wrap -CFLAGS "-O2 -std=c++17" \
+	  $(CANON_RTL) $(ASIC_OVR_DIR)/ics55_sram_sim_models.sv $(ASIC_OVR_DIR)/ics55_sram_1r1w_helpers.sv \
+	  rtl/mcu_core/mcu_core_pkg.sv $(ASIC_OVR_DIR)/mcu_id_rf_stage.sv \
+	  verify/tb_v51_asic_rf_wrap.sv verify/tb_v51_asic_rf_redteam.cpp
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	  -Wall -Wno-DECLFILENAME -Wno-UNUSEDPARAM -DICS55_X_INIT --x-initial unique --x-assign 1 $(INC_FLAGS) -I$(ASIC_OVR_DIR) \
+	  --Mdir $(V51_RT_DIR)/asic_rf_x1 -o sim_v51_asic_rf_x1 \
+	  --top-module tb_v51_asic_rf_wrap -CFLAGS "-O2 -std=c++17" \
+	  $(CANON_RTL) $(ASIC_OVR_DIR)/ics55_sram_sim_models.sv $(ASIC_OVR_DIR)/ics55_sram_1r1w_helpers.sv \
+	  rtl/mcu_core/mcu_core_pkg.sv $(ASIC_OVR_DIR)/mcu_id_rf_stage.sv \
+	  verify/tb_v51_asic_rf_wrap.sv verify/tb_v51_asic_rf_redteam.cpp
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	  -Wall -Wno-DECLFILENAME -GRESET_PC=64\'h40000000 $(INC_FLAGS) \
+	  --Mdir $(V51_RT_DIR)/core_base -o sim_v51_core_base \
+	  --top-module mcu_core_top -CFLAGS "-O2 -std=c++17" \
+	  $(CORE_ONLY_RTL) verify/tb_v51_core_redteam.cpp
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	  -Wall -Wno-DECLFILENAME -GRESET_PC=64\'h40000000 -GOPT3_RESCHED_EN=0 $(INC_FLAGS) \
+	  --Mdir $(V51_RT_DIR)/core_noopt3 -o sim_v51_core_noopt3 \
+	  --top-module mcu_core_top -CFLAGS "-O2 -std=c++17" \
+	  $(CORE_ONLY_RTL) verify/tb_v51_core_redteam.cpp
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	  -Wall -Wno-DECLFILENAME -GRESET_PC=64\'h40000000 -DICS55_POISON_INIT $(INC_FLAGS) -I$(ASIC_OVR_DIR) \
+	  --Mdir $(V51_RT_DIR)/core_asic -o sim_v51_core_asic \
+	  --top-module mcu_core_top -CFLAGS "-O2 -std=c++17" \
+	  $(ASIC_CORE_RTL) verify/tb_v51_core_redteam.cpp
+
+sim-v51-redteam: sim-v51-redteam-build
+	@echo "=== [1/7] Test 3 (P0-3): tang_l2_cache_64k flush under LCD DMA & mid-prefetch disable ==="
+	./$(V51_RT_DIR)/l2/sim_v51_l2
+	@echo "=== [2/7] Test 5B (P1-2/P1-3): ASIC RF -DICS55_POISON_INIT ==="
+	./$(V51_RT_DIR)/asic_rf_poison/sim_v51_asic_rf_poison
+	@echo "=== [3/7] Test 5B (P1-2/P1-3): ASIC RF -DICS55_X_INIT --x-initial 0 ==="
+	./$(V51_RT_DIR)/asic_rf_x0/sim_v51_asic_rf_x0
+	@echo "=== [4/7] Test 5B (P1-2/P1-3): ASIC RF -DICS55_X_INIT --x-initial 1 ==="
+	./$(V51_RT_DIR)/asic_rf_x1/sim_v51_asic_rf_x1
+	@echo "=== [5/7] Tests 1,2,4,5A: Base FPGA RTL (OPT3_RESCHED_EN=1) ==="
+	./$(V51_RT_DIR)/core_base/sim_v51_core_base $(V51_RT_DIR)/fw_v51_redteam.bin BASE_OPT3_1 > $(V51_RT_DIR)/log_base.txt && cat $(V51_RT_DIR)/log_base.txt
+	@echo "=== [6/7] Tests 1,2,4,5A: Base FPGA RTL Golden Reference (OPT3_RESCHED_EN=0) ==="
+	./$(V51_RT_DIR)/core_noopt3/sim_v51_core_noopt3 $(V51_RT_DIR)/fw_v51_redteam.bin BASE_OPT3_0 > $(V51_RT_DIR)/log_noopt3.txt && cat $(V51_RT_DIR)/log_noopt3.txt
+	@echo "=== [6b] Verifying bit-exact Test 1 resume parity (OPT3=1 vs OPT3=0) ==="
+	grep '\[INFO\] P0-1' $(V51_RT_DIR)/log_base.txt > $(V51_RT_DIR)/t1_base.txt
+	grep '\[INFO\] P0-1' $(V51_RT_DIR)/log_noopt3.txt > $(V51_RT_DIR)/t1_noopt3.txt
+	diff -u $(V51_RT_DIR)/t1_noopt3.txt $(V51_RT_DIR)/t1_base.txt
+	@echo "=== [7/7] Tests 1,2,4,5A: 55nm ASIC Overrides (-DICS55_POISON_INIT) ==="
+	./$(V51_RT_DIR)/core_asic/sim_v51_core_asic $(V51_RT_DIR)/fw_v51_redteam.bin ASIC_POISON > $(V51_RT_DIR)/log_asic.txt && cat $(V51_RT_DIR)/log_asic.txt
+	grep '\[INFO\] P0-1' $(V51_RT_DIR)/log_asic.txt > $(V51_RT_DIR)/t1_asic.txt
+	diff -u $(V51_RT_DIR)/t1_noopt3.txt $(V51_RT_DIR)/t1_asic.txt
+	@echo "PASS: ALL 5 W1.5-v5.1 directed red-team tests PASSED across Base, OPT3=0, and ASIC Overrides!"
+
 synth: fw
 	$(PYTHON) -B scripts/synth_gowin_demo.py --build-dir $(BUILD_DIR)/synth --ddr-words 4096
 
@@ -340,7 +467,7 @@ flash-img: wasm
 
 r01:
 	$(PYTHON) -B $(REPO_ROOT)/tools/chimera/isa_oracles.py --check-r01
-	$(PYTHON) -B -c 'import glob,re,sys; pat=re.compile(r"\b(wasm|webassembly|thumb-?2|cortex-?m|x86|arm7|arm64|aarch64|dalvik|jvm|ebpf)\b",re.I); hits=[(p,i,l.strip()) for p in sorted(glob.glob("rtl/**/*.sv",recursive=True)) for i,l in enumerate(open(p),1) if pat.search(l)]; print(f"R01_LOCAL_RTL_HITS={len(hits)}"); [print(f"  {p}:{i}: {t}") for p,i,t in hits]; sys.exit(1 if hits else 0)'
+	$(PYTHON) -B -c 'import glob,re,sys; pat=re.compile(r"\b(wasm|webassembly|thumb-?2|cortex-?m|x86|arm7|arm64|aarch64|dalvik|jvm|ebpf)\b",re.I); files=sorted(glob.glob("rtl/**/*.sv",recursive=True))+sorted(glob.glob("pnr/icsprout55_v5_asic/rtl_asic_overrides/*.sv")); hits=[(p,i,l.strip()) for p in files for i,l in enumerate(open(p),1) if pat.search(l)]; print(f"R01_LOCAL_RTL_HITS={len(hits)} (scanned {len(files)} files)"); [print(f"  {p}:{i}: {t}") for p,i,t in hits]; sys.exit(1 if hits else 0)'
 
 verify: wasm fw lint sim sim-ddr3-cdc synth flash-img r01
 	@echo "PASS: Tang Console 138K v4 Benchmark Suite full verification PASSED!"

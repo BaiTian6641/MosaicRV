@@ -40,6 +40,7 @@ module mcu_id_rf_stage #(
     input  logic                       np_stall_id_i,
     input  logic                       np_stall_ex_i,
     input  logic                       irq_take_i,
+    input  logic                       chim_guest_flush_i,
     // Disaggregated Scalar FPU Scoreboard & Mode Controls
     input  logic                       mstatus_fs_on_i,
     input  logic [2:0]                 frm_i,
@@ -155,6 +156,7 @@ module mcu_id_rf_stage #(
 
     // Registered Banked GPR Writeback Ports (W0: Primary + Guest/Slow; W1: Unified Sidecar Pipe-1!)
     input  logic                       rf_wb_we_i,
+    input  logic                       rf_wb_host_preload_i,
     input  logic [3:0]                 rf_wb_bank_i,
     input  logic [4:0]                 rf_wb_addr_i,
     input  logic [63:0]                rf_wb_data_i,
@@ -523,8 +525,9 @@ module mcu_id_rf_stage #(
     id_to_ex_o.g_br_cc        = id_sb_q.g_br_cc;
     id_to_ex_o.g_br_inv       = id_from_guest_q && id_sb_q.g_br_inv;
     id_to_ex_o.g_br_use_fe_tgt= id_from_guest_q && id_sb_q.g_br_use_fe_tgt;
-    id_to_ex_o.pred_en        = id_from_guest_q && id_sb_q.pred_en;
-    id_to_ex_o.pred_cc        = id_sb_q.pred_cc;
+    id_to_ex_o.pred_en           = id_from_guest_q && id_sb_q.pred_en;
+    id_to_ex_o.pred_cc           = id_sb_q.pred_cc;
+    id_to_ex_o.p0_is_younger_swap = id_from_guest_q && id_sb_q.p0_is_younger_swap;
   end
 
   // =========================================================================
@@ -538,8 +541,13 @@ module mcu_id_rf_stage #(
   // =========================================================================
   logic [127:0] rf_lvt_q;             // 128-bit LVT: [0..63]=Banks 0..1[0..31], [64..127]=Banks 2..5[0..15]
   logic [31:0]  host_init_q;          // Tracks post-reset written Bank-0 registers so uninitialized reads return 0!
+  logic [31:0]  guest_epoch_q;        // Cross-guest BSRAM epoch (incremented on chim_guest_flush_i -> 0 LUT4 bloat!)
+  logic [7:0]   host_preload_b1_q;    // Tracks Host CSR 0x7C9 preloaded Bank 1 globals [1..8]
+  logic [31:0]  host_preload_b2_q;    // Tracks Host CSR 0x7C9 preloaded Bank 2 args/locals [0..31]
+  logic [7:0]   survive_b1_q;         // Preloaded Bank 1 globals surviving the latest chim_guest_flush_i
+  logic [31:0]  survive_b2_q;         // Preloaded Bank 2 regs surviving the latest chim_guest_flush_i
 
-  // W0 (512x64b) & Full W1 (512x64b) BSRAM Banks (8 x 2 = 16 SDPB total, +0 extra BSRAMs!)
+  // W0 (512x64b) & Full W1 (512x64b) BSRAM Banks + 32-bit Epoch-Tag BSRAMs (Zero-Leakage Cross-Guest Isolation!)
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] regs_rs1_mem [0:511];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] regs_rs2_mem [0:511];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p1_w0_r1_mem [0:511];
@@ -548,6 +556,14 @@ module mcu_id_rf_stage #(
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p0_w1_r2_mem [0:511];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p1_w1_r1_mem [0:511];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p1_w1_r2_mem [0:511];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] ep_w0_p0_r1_mem [0:511];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] ep_w0_p0_r2_mem [0:511];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] ep_w0_p1_r1_mem [0:511];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] ep_w0_p1_r2_mem [0:511];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] ep_w1_p0_r1_mem [0:511];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] ep_w1_p0_r2_mem [0:511];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] ep_w1_p1_r1_mem [0:511];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] ep_w1_p1_r2_mem [0:511];
 
   logic        rf_re_c;
   logic [8:0]  rf_r1_addr9_c, rf_r2_addr9_c, rf_p1_r1_addr9_c, rf_p1_r2_addr9_c;
@@ -557,12 +573,21 @@ module mcu_id_rf_stage #(
   logic [63:0] p1_w0_rd1_q, p1_w0_rd2_q;
   logic [63:0] p0_w1_rd1_q, p0_w1_rd2_q;
   logic [63:0] p1_w1_rd1_q, p1_w1_rd2_q;
+  logic [31:0] ep_w0_p0_rd1_q, ep_w0_p0_rd2_q, ep_w0_p1_rd1_q, ep_w0_p1_rd2_q;
+  logic [31:0] ep_w1_p0_rd1_q, ep_w1_p0_rd2_q, ep_w1_p1_rd1_q, ep_w1_p1_rd2_q;
   logic [63:0] rf_byp_data_q, rf_byp_p1_data_q;
-  logic [3:0]  p0_r1_sel_q, p0_r2_sel_q, p1_r1_sel_q, p1_r2_sel_q;
+  logic [5:0]  p0_r1_sel_q, p0_r2_sel_q, p1_r1_sel_q, p1_r2_sel_q;
+
+  wire np_csr_loc_rd_c    = in_npipe_i && id_v_q && !id_from_guest_q && !id_is_rvc_q &&
+                            (id_ir_q[6:0] == mosaic_pkg::OP_SYSTEM) &&
+                            (id_ir_q[14:12] != 3'b000) &&
+                            (id_ir_q[31:20] == CSR_CHIM_LOCAL_DATA);
 
   assign rf_re_c          = pipe_active_c ? (!np_stall_ex_i && !np_id_lu_c) : slow_rf_re_i;
   assign rf_r1_addr9_c    = pipe_active_c ? {id_r1_bank_c,    np_id_rs12_c[4:0]} : {slow_rf_r1_bank_i, slow_rf_r1_i};
-  assign rf_r2_addr9_c    = pipe_active_c ? {id_r2_bank_c,    np_id_rs12_c[9:5]} : {slow_rf_r2_bank_i, slow_rf_r2_i};
+  assign rf_r2_addr9_c    = np_csr_loc_rd_c ? {slow_rf_r2_bank_i, slow_rf_r2_i}
+                          : pipe_active_c   ? {id_r2_bank_c,    np_id_rs12_c[9:5]}
+                                            : {slow_rf_r2_bank_i, slow_rf_r2_i};
   assign rf_p1_r1_addr9_c = {id_p1_r1_bank_c, p1_id_rs12_c[4:0]};
   assign rf_p1_r2_addr9_c = {id_p1_r2_bank_c, p1_id_rs12_c[9:5]};
   assign rf_wb_addr9_c    = {rf_wb_bank_i,    rf_wb_addr_i};
@@ -583,69 +608,133 @@ module mcu_id_rf_stage #(
     return (a9[8:6] == 3'd0) ? {1'b0, a9[5:0]} : {1'b1, ~a9[6], a9[5], a9[3:0]};
   endfunction
 
-  // Returns {use_zero[3], use_byp_w1[2], use_byp_w0[1], sel_w1[0]} for ANY 9-bit {bank, reg}
-  function automatic logic [3:0] rf_lvt_ctrl(input logic [8:0] a9);
-    if ((a9[8:6] == 3'd0) && (a9[4:0] == 5'd0))     return 4'b1000;
-    if (w1_en_c && (rf_wb_p1_addr9_c == a9))        return 4'b0100;
-    if (w0_en_c && (rf_wb_addr9_c    == a9))        return 4'b0010;
-    if ((a9[8:5] == 4'd0) && !host_init_q[a9[4:0]]) return 4'b1000;
-    return {3'b000, rf_lvt_ok(a9[8:6], a9[4]) ? rf_lvt_q[rf_lvt_idx7(a9)] : 1'b0};
+  function automatic logic is_survive_reg(input logic [8:0] a9);
+    if ((a9[8:5] == 4'd1) && (a9[4:0] >= 5'd1) && (a9[4:0] <= 5'd8))
+      return survive_b1_q[3'(a9[4:0] - 5'd1)];
+    if (a9[8:5] == 4'd2)
+      return survive_b2_q[a9[4:0]];
+    return 1'b0;
+  endfunction
+
+  // Returns {is_guest[5], is_survive[4], use_zero[3], use_byp_w1[2], use_byp_w0[1], sel_w1[0]} for ANY 9-bit {bank, reg}
+  function automatic logic [5:0] rf_lvt_ctrl(input logic [8:0] a9);
+    logic is_g_v, is_s_v;
+    is_g_v = (a9[8:5] != 4'd0);
+    is_s_v = is_survive_reg(a9);
+    if ((a9[8:6] == 3'd0) && (a9[4:0] == 5'd0))     return 6'b00_1000;
+    if (w1_en_c && (rf_wb_p1_addr9_c == a9))        return 6'b00_0100;
+    if (w0_en_c && (rf_wb_addr9_c    == a9))        return 6'b00_0010;
+    if ((a9[8:5] == 4'd0) && !host_init_q[a9[4:0]]) return 6'b00_1000;
+    return {is_g_v, is_s_v, 3'b000, rf_lvt_ok(a9[8:6], a9[4]) ? rf_lvt_q[rf_lvt_idx7(a9)] : 1'b0};
   endfunction
 
   function automatic logic [63:0] mux_rf_rd(
-      input logic [3:0]  sel,
+      input logic [5:0]  sel,
       input logic [63:0] w0_dat,
       input logic [63:0] w1_dat,
+      input logic [31:0] w0_ep,
+      input logic [31:0] w1_ep,
       input logic [63:0] byp0_dat,
       input logic [63:0] byp1_dat
   );
-    if (sel[3]) return 64'd0;
+    logic [31:0] ep_v;
+    logic        ep_ok_v;
+    ep_v    = sel[0] ? w1_ep : w0_ep;
+    ep_ok_v = !sel[3] && (!sel[5] || sel[4] || (ep_v == guest_epoch_q));
     if (sel[2]) return byp1_dat;
     if (sel[1]) return byp0_dat;
-    return sel[0] ? w1_dat : w0_dat;
+    return ep_ok_v ? (sel[0] ? w1_dat : w0_dat) : 64'd0;
   endfunction
 
   always_ff @(posedge clk_i) begin : ff_bsram_rf_w0_p0_r1
-    if (w0_en_c) regs_rs1_mem[rf_wb_addr9_c] <= rf_wb_data_i;
-    if (rf_re_c) rf_rd1_q                    <= regs_rs1_mem[rf_r1_addr9_c];
+    if (w0_en_c) begin
+      regs_rs1_mem[rf_wb_addr9_c]    <= rf_wb_data_i;
+      ep_w0_p0_r1_mem[rf_wb_addr9_c] <= guest_epoch_q;
+    end
+    if (rf_re_c) begin
+      rf_rd1_q       <= regs_rs1_mem[rf_r1_addr9_c];
+      ep_w0_p0_rd1_q <= ep_w0_p0_r1_mem[rf_r1_addr9_c];
+    end
   end
 
   always_ff @(posedge clk_i) begin : ff_bsram_rf_w0_p0_r2
-    if (w0_en_c) regs_rs2_mem[rf_wb_addr9_c] <= rf_wb_data_i;
-    if (rf_re_c) rf_rd2_q                    <= regs_rs2_mem[rf_r2_addr9_c];
+    if (w0_en_c) begin
+      regs_rs2_mem[rf_wb_addr9_c]    <= rf_wb_data_i;
+      ep_w0_p0_r2_mem[rf_wb_addr9_c] <= guest_epoch_q;
+    end
+    if (rf_re_c) begin
+      rf_rd2_q       <= regs_rs2_mem[rf_r2_addr9_c];
+      ep_w0_p0_rd2_q <= ep_w0_p0_r2_mem[rf_r2_addr9_c];
+    end
   end
 
   always_ff @(posedge clk_i) begin : ff_bsram_rf_w0_p1_r1
-    if (w0_en_c) p1_w0_r1_mem[rf_wb_addr9_c] <= rf_wb_data_i;
-    if (rf_re_c) p1_w0_rd1_q                 <= p1_w0_r1_mem[rf_p1_r1_addr9_c];
+    if (w0_en_c) begin
+      p1_w0_r1_mem[rf_wb_addr9_c]    <= rf_wb_data_i;
+      ep_w0_p1_r1_mem[rf_wb_addr9_c] <= guest_epoch_q;
+    end
+    if (rf_re_c) begin
+      p1_w0_rd1_q    <= p1_w0_r1_mem[rf_p1_r1_addr9_c];
+      ep_w0_p1_rd1_q <= ep_w0_p1_r1_mem[rf_p1_r1_addr9_c];
+    end
   end
 
   always_ff @(posedge clk_i) begin : ff_bsram_rf_w0_p1_r2
-    if (w0_en_c) p1_w0_r2_mem[rf_wb_addr9_c] <= rf_wb_data_i;
-    if (rf_re_c) p1_w0_rd2_q                 <= p1_w0_r2_mem[rf_p1_r2_addr9_c];
+    if (w0_en_c) begin
+      p1_w0_r2_mem[rf_wb_addr9_c]    <= rf_wb_data_i;
+      ep_w0_p1_r2_mem[rf_wb_addr9_c] <= guest_epoch_q;
+    end
+    if (rf_re_c) begin
+      p1_w0_rd2_q    <= p1_w0_r2_mem[rf_p1_r2_addr9_c];
+      ep_w0_p1_rd2_q <= ep_w0_p1_r2_mem[rf_p1_r2_addr9_c];
+    end
   end
 
   always_ff @(posedge clk_i) begin : ff_bsram_rf_w1_p0_r1
-    if (w1_en_c) p0_w1_r1_mem[rf_wb_p1_addr9_c] <= rf_wb_p1_data_i;
-    if (rf_re_c) p0_w1_rd1_q                    <= p0_w1_r1_mem[rf_r1_addr9_c];
+    if (w1_en_c) begin
+      p0_w1_r1_mem[rf_wb_p1_addr9_c]    <= rf_wb_p1_data_i;
+      ep_w1_p0_r1_mem[rf_wb_p1_addr9_c] <= guest_epoch_q;
+    end
+    if (rf_re_c) begin
+      p0_w1_rd1_q    <= p0_w1_r1_mem[rf_r1_addr9_c];
+      ep_w1_p0_rd1_q <= ep_w1_p0_r1_mem[rf_r1_addr9_c];
+    end
   end
 
   always_ff @(posedge clk_i) begin : ff_bsram_rf_w1_p0_r2
-    if (w1_en_c) p0_w1_r2_mem[rf_wb_p1_addr9_c] <= rf_wb_p1_data_i;
-    if (rf_re_c) p0_w1_rd2_q                    <= p0_w1_r2_mem[rf_r2_addr9_c];
+    if (w1_en_c) begin
+      p0_w1_r2_mem[rf_wb_p1_addr9_c]    <= rf_wb_p1_data_i;
+      ep_w1_p0_r2_mem[rf_wb_p1_addr9_c] <= guest_epoch_q;
+    end
+    if (rf_re_c) begin
+      p0_w1_rd2_q    <= p0_w1_r2_mem[rf_r2_addr9_c];
+      ep_w1_p0_rd2_q <= ep_w1_p0_r2_mem[rf_r2_addr9_c];
+    end
   end
 
   always_ff @(posedge clk_i) begin : ff_bsram_rf_w1_p1_r1
-    if (w1_en_c) p1_w1_r1_mem[rf_wb_p1_addr9_c] <= rf_wb_p1_data_i;
-    if (rf_re_c) p1_w1_rd1_q                    <= p1_w1_r1_mem[rf_p1_r1_addr9_c];
+    if (w1_en_c) begin
+      p1_w1_r1_mem[rf_wb_p1_addr9_c]    <= rf_wb_p1_data_i;
+      ep_w1_p1_r1_mem[rf_wb_p1_addr9_c] <= guest_epoch_q;
+    end
+    if (rf_re_c) begin
+      p1_w1_rd1_q    <= p1_w1_r1_mem[rf_p1_r1_addr9_c];
+      ep_w1_p1_rd1_q <= ep_w1_p1_r1_mem[rf_p1_r1_addr9_c];
+    end
   end
 
   always_ff @(posedge clk_i) begin : ff_bsram_rf_w1_p1_r2
-    if (w1_en_c) p1_w1_r2_mem[rf_wb_p1_addr9_c] <= rf_wb_p1_data_i;
-    if (rf_re_c) p1_w1_rd2_q                    <= p1_w1_r2_mem[rf_p1_r2_addr9_c];
+    if (w1_en_c) begin
+      p1_w1_r2_mem[rf_wb_p1_addr9_c]    <= rf_wb_p1_data_i;
+      ep_w1_p1_r2_mem[rf_wb_p1_addr9_c] <= guest_epoch_q;
+    end
+    if (rf_re_c) begin
+      p1_w1_rd2_q    <= p1_w1_r2_mem[rf_p1_r2_addr9_c];
+      ep_w1_p1_rd2_q <= ep_w1_p1_r2_mem[rf_p1_r2_addr9_c];
+    end
   end
 
-  // Resetless RF bypass data capture (qualified by p*_r*_sel_q which resets to 4'b1000!)
+  // Resetless RF bypass data capture (qualified by p*_r*_sel_q which resets to 6'b00_1000!)
   always_ff @(posedge clk_i) begin : ff_rf_byp_data
     if (rf_re_c) begin
       rf_byp_data_q    <= rf_wb_data_i;
@@ -655,12 +744,17 @@ module mcu_id_rf_stage #(
 
   always_ff @(posedge clk_i) begin : ff_lvt_and_byp
     if (rst_i) begin
-      rf_lvt_q         <= 128'd0;
-      host_init_q      <= 32'd0;
-      p0_r1_sel_q      <= 4'b1000;
-      p0_r2_sel_q      <= 4'b1000;
-      p1_r1_sel_q      <= 4'b1000;
-      p1_r2_sel_q      <= 4'b1000;
+      rf_lvt_q          <= 128'd0;
+      host_init_q       <= 32'd0;
+      guest_epoch_q     <= 32'd1;
+      host_preload_b1_q <= 8'd0;
+      host_preload_b2_q <= 32'd0;
+      survive_b1_q      <= 8'd0;
+      survive_b2_q      <= 32'd0;
+      p0_r1_sel_q       <= 6'b00_1000;
+      p0_r2_sel_q       <= 6'b00_1000;
+      p1_r1_sel_q       <= 6'b00_1000;
+      p1_r2_sel_q       <= 6'b00_1000;
     end else begin
       if (w0_en_c) begin
         if (rf_lvt_ok(rf_wb_addr9_c[8:6], rf_wb_addr9_c[4])) rf_lvt_q[rf_lvt_idx7(rf_wb_addr9_c)] <= 1'b0;
@@ -669,6 +763,25 @@ module mcu_id_rf_stage #(
       if (w1_en_c) begin
         if (rf_lvt_ok(rf_wb_p1_addr9_c[8:6], rf_wb_p1_addr9_c[4])) rf_lvt_q[rf_lvt_idx7(rf_wb_p1_addr9_c)] <= 1'b1;
         if (rf_wb_p1_bank_i == 4'd0) host_init_q[rf_wb_p1_addr_i] <= 1'b1;
+      end
+
+      if (chim_guest_flush_i) begin
+        guest_epoch_q     <= (guest_epoch_q == 32'hFFFF_FFFE) ? 32'd1 : (guest_epoch_q + 32'd1);
+        survive_b1_q      <= host_preload_b1_q;
+        survive_b2_q      <= host_preload_b2_q;
+        host_preload_b1_q <= 8'd0;
+        host_preload_b2_q <= 32'd0;
+      end else if (rf_wb_host_preload_i && w0_en_c) begin
+        if ((rf_wb_bank_i == 4'd1) && (rf_wb_addr_i >= 5'd1) && (rf_wb_addr_i <= 5'd8)) begin
+          host_preload_b1_q[3'(rf_wb_addr_i - 5'd1)] <= 1'b1;
+        end else if (rf_wb_bank_i == 4'd2) begin
+          host_preload_b2_q[rf_wb_addr_i] <= 1'b1;
+        end
+      end else if (in_guest_pipe_i ||
+                   (!rf_wb_host_preload_i && w0_en_c && (rf_wb_bank_i != 4'd0)) ||
+                   (w1_en_c && (rf_wb_p1_bank_i != 4'd0))) begin
+        host_preload_b1_q <= 8'd0;
+        host_preload_b2_q <= 32'd0;
       end
 
       if (rf_re_c) begin
@@ -680,10 +793,10 @@ module mcu_id_rf_stage #(
     end
   end
 
-  wire [63:0] p0_rf_r1_c = mux_rf_rd(p0_r1_sel_q, rf_rd1_q,    p0_w1_rd1_q, rf_byp_data_q, rf_byp_p1_data_q);
-  wire [63:0] p0_rf_r2_c = mux_rf_rd(p0_r2_sel_q, rf_rd2_q,    p0_w1_rd2_q, rf_byp_data_q, rf_byp_p1_data_q);
-  wire [63:0] p1_rf_r1_c = mux_rf_rd(p1_r1_sel_q, p1_w0_rd1_q, p1_w1_rd1_q, rf_byp_data_q, rf_byp_p1_data_q);
-  wire [63:0] p1_rf_r2_c = mux_rf_rd(p1_r2_sel_q, p1_w0_rd2_q, p1_w1_rd2_q, rf_byp_data_q, rf_byp_p1_data_q);
+  wire [63:0] p0_rf_r1_c = mux_rf_rd(p0_r1_sel_q, rf_rd1_q,    p0_w1_rd1_q, ep_w0_p0_rd1_q, ep_w1_p0_rd1_q, rf_byp_data_q, rf_byp_p1_data_q);
+  wire [63:0] p0_rf_r2_c = mux_rf_rd(p0_r2_sel_q, rf_rd2_q,    p0_w1_rd2_q, ep_w0_p0_rd2_q, ep_w1_p0_rd2_q, rf_byp_data_q, rf_byp_p1_data_q);
+  wire [63:0] p1_rf_r1_c = mux_rf_rd(p1_r1_sel_q, p1_w0_rd1_q, p1_w1_rd1_q, ep_w0_p1_rd1_q, ep_w1_p1_rd1_q, rf_byp_data_q, rf_byp_p1_data_q);
+  wire [63:0] p1_rf_r2_c = mux_rf_rd(p1_r2_sel_q, p1_w0_rd2_q, p1_w1_rd2_q, ep_w0_p1_rd2_q, ep_w1_p1_rd2_q, rf_byp_data_q, rf_byp_p1_data_q);
 
   assign rs1_val_o    = p0_rf_r1_c;
   assign rs2_val_o    = p0_rf_r2_c;

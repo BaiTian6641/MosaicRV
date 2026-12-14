@@ -300,10 +300,14 @@ module mcu_id_rf_stage #(
                          ? !np_fp_dec_c.src1_fp
                          : (np_dec_ext_c.uses_rs1 || np_dec_ext_c.is_branch || np_dec_ext_c.is_jalr ||
                             np_dec_ext_c.is_muldiv || (np_dec_ext_c.mem_kind != mosaic_pkg::MEM_NONE));
-  wire id_needs_rs2_c    = !id_p0_fp_fast_c &&
-                           (np_dec_ext_c.uses_rs2 || np_dec_ext_c.is_branch ||
-                            np_dec_ext_c.is_muldiv || (np_dec_ext_c.mem_kind == mosaic_pkg::MEM_STORE) ||
-                            id_idx_uses_rs2_c);
+  wire np_csr_loc_rd_c   = in_npipe_i && id_v_q && !id_from_guest_q && !id_is_rvc_q &&
+                           (id_ir_q[6:0] == mosaic_pkg::OP_SYSTEM) &&
+                           (id_ir_q[14:12] != 3'b000) &&
+                           (id_ir_q[31:20] == CSR_CHIM_LOCAL_DATA);
+  wire id_needs_rs2_c    = (!id_p0_fp_fast_c &&
+                            (np_dec_ext_c.uses_rs2 || np_dec_ext_c.is_branch ||
+                             np_dec_ext_c.is_muldiv || (np_dec_ext_c.mem_kind == mosaic_pkg::MEM_STORE) ||
+                             id_idx_uses_rs2_c)) || np_csr_loc_rd_c;
   wire id_p1_act_c       = id_v_q && id_p1_v_q && !id_p1_fp_act_c && p1_dec_ext_c.valid;
   wire [3:0] id_p1_r1_bank_c = id_from_guest_q ? id_p1_sb_q.r1_bank : 4'd0;
   wire [3:0] id_p1_r2_bank_c = id_from_guest_q ? id_p1_sb_q.r2_bank : 4'd0;
@@ -530,8 +534,9 @@ module mcu_id_rf_stage #(
     id_to_ex_o.g_br_cc        = id_sb_q.g_br_cc;
     id_to_ex_o.g_br_inv       = id_from_guest_q && id_sb_q.g_br_inv;
     id_to_ex_o.g_br_use_fe_tgt= id_from_guest_q && id_sb_q.g_br_use_fe_tgt;
-    id_to_ex_o.pred_en        = id_from_guest_q && id_sb_q.pred_en;
-    id_to_ex_o.pred_cc        = id_sb_q.pred_cc;
+    id_to_ex_o.pred_en           = id_from_guest_q && id_sb_q.pred_en;
+    id_to_ex_o.pred_cc           = id_sb_q.pred_cc;
+    id_to_ex_o.p0_is_younger_swap = id_from_guest_q && id_sb_q.p0_is_younger_swap;
   end
 
   // =========================================================================
@@ -574,7 +579,9 @@ module mcu_id_rf_stage #(
   logic [63:0]  cold_victim_dat_q;
 
   assign rf_r1_addr9_c    = pipe_active_c ? {id_r1_bank_c,    np_id_rs12_c[4:0]} : {slow_rf_r1_bank_i, slow_rf_r1_i};
-  assign rf_r2_addr9_c    = pipe_active_c ? {id_r2_bank_c,    np_id_rs12_c[9:5]} : {slow_rf_r2_bank_i, slow_rf_r2_i};
+  assign rf_r2_addr9_c    = np_csr_loc_rd_c ? {slow_rf_r2_bank_i, slow_rf_r2_i}
+                          : pipe_active_c   ? {id_r2_bank_c,    np_id_rs12_c[9:5]}
+                                            : {slow_rf_r2_bank_i, slow_rf_r2_i};
   assign rf_p1_r1_addr9_c = {id_p1_r1_bank_c, p1_id_rs12_c[4:0]};
   assign rf_p1_r2_addr9_c = {id_p1_r2_bank_c, p1_id_rs12_c[9:5]};
   assign rf_wb_addr9_c    = {rf_wb_bank_i,    rf_wb_addr_i};
@@ -701,7 +708,12 @@ module mcu_id_rf_stage #(
   wire [4:0] cold_w_cidx_c     = cold_cidx5(rf_wb_addr9_c);
   wire [4:0] cold_p_cidx_c     = cold_cidx5(cold_pend_addr_q);
   wire       cold_refill_go_c  = cold_pend_q && !(cold_we_c && (cold_w_cidx_c == cold_p_cidx_c));
-  wire       cold_evict_vic_c  = cold_refill_go_c && cold_v_q[cold_p_cidx_c] &&
+  wire       cold_vic_in_use_c = cold_victim_v_q && (
+                                   (cold_req_port_c[0] && (cold_a_c[0] == cold_victim_addr_q)) ||
+                                   (cold_req_port_c[1] && (cold_a_c[1] == cold_victim_addr_q)) ||
+                                   (cold_req_port_c[2] && (cold_a_c[2] == cold_victim_addr_q)) ||
+                                   (cold_req_port_c[3] && (cold_a_c[3] == cold_victim_addr_q)));
+  wire       cold_evict_vic_c  = cold_refill_go_c && !cold_vic_in_use_c && cold_v_q[cold_p_cidx_c] &&
                                  (cold_tag_q[cold_p_cidx_c] != cold_pend_addr_q[8:5]);
   wire [8:0] cold_evict_a9_c   = {cold_tag_q[cold_p_cidx_c],
                                   cold_tag_q[cold_p_cidx_c][0] ^ cold_p_cidx_c[4],
@@ -762,6 +774,13 @@ module mcu_id_rf_stage #(
           end else if (rf_wb_bank_i == 4'd2) begin
             host_preload_b2_q[rf_wb_addr_i] <= 1'b1;
           end
+        end else if (in_guest_pipe_i ||
+                     (!rf_wb_host_preload_i && w0_en_c && (rf_wb_bank_i != 4'd0)) ||
+                     (w1_en_c && (rf_wb_p1_bank_i != 4'd0))) begin
+          // End pre-launch preload window once guest executes/writes so stale preloads never
+          // leak across a subsequent cross-guest `chim_guest_flush_i`!
+          host_preload_b1_q <= 8'd0;
+          host_preload_b2_q <= 32'd0;
         end
 
         if (cold_refill_go_c) begin

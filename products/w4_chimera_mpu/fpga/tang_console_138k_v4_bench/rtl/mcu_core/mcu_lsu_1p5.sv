@@ -686,6 +686,8 @@ module mcu_lsu_1p5 #(
   wire np_mem_rd_err_c  = np_mem_ld_c    && np_mem_ar_sent_q && dmem_rvalid_i && dmem_r_err_c;
   wire np_mem_wr_err_c  = np_mem_np_st_c && np_mem_aw_sent_q && np_mem_w_sent_q && dmem_bvalid_i && dmem_b_err_c;
   wire np_mem_err_c     = np_mem_rd_err_c || np_mem_wr_err_c;
+  logic mem_swap_err_q;
+  wire mem_swap_err_c   = in_npipe_i && np_mem_err_c && mem_q.p0_is_younger_swap && mem_q.p1_valid;
 
   // Zero-extra-stall MEM load completion straight into wb_q.data (no EX load-bypass path!)
   wire np_mem_rd_done_c = np_mem_ld_c && (
@@ -700,7 +702,8 @@ module mcu_lsu_1p5 #(
 
   wire np_mem_done_c    = !mem_q.valid || (!mem_q.is_load && !mem_q.is_store) ||
                           np_mem_rd_done_c || np_mem_wr_done_c;
-  (* syn_maxfan = 64 *) wire np_stall_mem_c = in_npipe_i && mem_q.valid && !np_mem_done_c;
+  (* syn_maxfan = 64 *) wire np_stall_mem_c = (in_npipe_i && mem_q.valid && !np_mem_done_c) ||
+                                              mem_swap_err_c || mem_swap_err_q;
 
   // Synchronous L0 Data in MEM (`l0_req_rdata_q_w` is already byte-shifted inside `mosaic_tile_l0`!)
   wire [63:0] mem_l0_ext_raw_c = load_extend(l0_req_rdata_q_w, mem_q.mem_size, mem_q.mem_signed);
@@ -782,7 +785,7 @@ module mcu_lsu_1p5 #(
   assign wb_p1_data_o            = wb_p1_data_q;
   assign wb_p1_guest_commit_o    = wb_p1_guest_commit_q;
   assign wb_p1_guest_extra_ret_o = wb_p1_guest_extra_ret_q;
-  assign np_mem_err_o            = np_mem_err_c;
+  assign np_mem_err_o            = (np_mem_err_c && !(mem_q.p0_is_younger_swap && mem_q.p1_valid)) || mem_swap_err_q;
   assign np_mem_err_we_o         = mem_q.is_store;
   assign np_mem_err_from_guest_o = mem_q.from_guest;
   assign np_mem_err_pc_o         = mem_q.pc;
@@ -826,23 +829,25 @@ module mcu_lsu_1p5 #(
   logic        vmem_guest_wrap_q, vmem_guest_chk2_q;
 
   logic [63:0] amo_new_win_w;
+  logic        amo_cas_no_wr_w;
   mcu_amo_alu u_amo_alu (
-      .op_i      (amo_op_q),
-      .size_i    (dmem_size_q),
-      .lane_i    (dmem_adr_q[2:0]),
-      .old_win_i (dmem_lo_q),
-      .operand_i (amo_operand_q),
-      .new_win_o (amo_new_win_w),
-      .cas_en_i  (amo_is_cas_q),
-      .cas_exp_i (amo_cas_exp_q)
+      .op_i        (amo_op_q),
+      .size_i      (dmem_size_q),
+      .lane_i      (dmem_adr_q[2:0]),
+      .old_win_i   (dmem_lo_q),
+      .operand_i   (amo_operand_q),
+      .new_win_o   (amo_new_win_w),
+      .cas_en_i    (amo_is_cas_q),
+      .cas_exp_i   (amo_cas_exp_q),
+      .cas_no_wr_o (amo_cas_no_wr_w)
   );
 
   assign amo_rd_re_o  = (lsu_st_q == LSU_AMO_RD) && !lsu_ar_sent_q;
   assign amo_rd_idx_o = dmem_rd_q;
 
   // Unified Shared 120->64b Read Shifter + Load-Extend across mutually-exclusive NPIPE (`in_npipe_i`)
-  // and 1.0-LSU (`LSU_DMEM_WB`, `LSU_VMEM_WB`, `LSU_AMO_WR`) — eliminates duplicate 120->64b barrel shifter!
-  wire [119:0] dmem_cat120_c   = (lsu_st_q == LSU_AMO_WR)
+  // and 1.0-LSU (`LSU_DMEM_WB`, `LSU_VMEM_WB`, `LSU_AMO_CALC`, `LSU_AMO_WR`) — eliminates duplicate shifter!
+  wire [119:0] dmem_cat120_c   = ((lsu_st_q == LSU_AMO_WR) || (lsu_st_q == LSU_AMO_CALC))
                                ? {56'd0, dmem_lo_q}
                                : (((lsu_st_q == LSU_VMEM_WB) ? vmem_subhi_q : dmem_hi_beat_q)
                                   ? {dmem_rdata_i[55:0], dmem_lo_q}
@@ -866,7 +871,7 @@ module mcu_lsu_1p5 #(
   assign shared_ld_ext_c = load_extend(
       shared_ld_raw64_c,
       in_npipe_i ? mem_q.mem_size   : dmem_size_q,
-      in_npipe_i ? mem_q.mem_signed : ((lsu_st_q == LSU_AMO_WR) ? 1'b1 : dmem_signed_q)
+      in_npipe_i ? mem_q.mem_signed : (((lsu_st_q == LSU_AMO_WR) || (lsu_st_q == LSU_AMO_CALC)) ? 1'b1 : dmem_signed_q)
   );
   wire [63:0]  dmem_raw64_c  = shared_ld_raw64_c;
   wire [63:0]  dmem_ext_c    = shared_ld_ext_c;
@@ -1074,6 +1079,7 @@ module mcu_lsu_1p5 #(
       np_mem_w_sent_q    <= 1'b0;
       np_split_hi_q      <= 1'b0;
       np_split_lo_q      <= 64'd0;
+      mem_swap_err_q     <= 1'b0;
 
       wb_v_q             <= 1'b0;
       wb_reg_wr_q        <= 1'b0;
@@ -1284,6 +1290,7 @@ module mcu_lsu_1p5 #(
       if (np_enter_i || np_flush_mem_i) begin
         mem_q.valid      <= 1'b0;
         mem_q.p1_valid   <= 1'b0;
+        mem_swap_err_q   <= 1'b0;
         np_mem_miss_q    <= 1'b0;
         np_mem_ar_sent_q <= 1'b0;
         np_mem_aw_sent_q <= 1'b0;
@@ -1295,7 +1302,37 @@ module mcu_lsu_1p5 #(
         wb_cap_kind_q    <= 2'd0;
         wb_p1_v_q        <= 1'b0;
       end else if (in_npipe_i) begin
-        if (np_mem_err_c) begin
+        if (mem_swap_err_c) begin
+          // Opt 3 T2-SWAP precise exception: commit older Pipe-1 (op0) via WB while deferring
+          // younger hoisted Pipe-0 (op1) AXI bus error 1 cycle (keeping mem_q.pc/agu_addr/is_store!).
+          mem_q.valid             <= 1'b0;
+          mem_q.p1_valid          <= 1'b0;
+          mem_q.p0_is_younger_swap<= 1'b0;
+          np_mem_miss_q           <= 1'b0;
+          np_mem_ar_sent_q        <= 1'b0;
+          np_mem_aw_sent_q        <= 1'b0;
+          np_mem_w_sent_q         <= 1'b0;
+          np_split_hi_q           <= 1'b0;
+          wb_v_q                  <= 1'b1;
+          wb_reg_wr_q             <= 1'b0;
+          wb_is_fp_ld_q           <= 1'b0;
+          wb_fp_is_h_q            <= 1'b0;
+          wb_from_guest_q         <= mem_q.from_guest;
+          wb_guest_commit_q       <= 1'b0;
+          wb_guest_commit2_q      <= 1'b0;
+          wb_guest_commit3_q      <= 1'b0;
+          wb_guest_extra_ret_q    <= 3'd0;
+          wb_cap_kind_q           <= 2'd0;
+          wb_p1_v_q               <= 1'b1;
+          wb_p1_reg_wr_q          <= mem_q.p1_reg_write;
+          wb_p1_rd_bank_q         <= mem_q.p1_rd_bank;
+          wb_p1_rd_q              <= mem_q.p1_rd;
+          wb_p1_data_q            <= mem_q.p1_alu_res;
+          wb_p1_guest_commit_q    <= mem_q.p1_guest_commit;
+          wb_p1_guest_extra_ret_q <= mem_q.p1_guest_extra_ret;
+          rsv_valid_q             <= 1'b0;
+          mem_swap_err_q          <= 1'b1;
+        end else if (np_mem_err_c) begin
           mem_q.valid      <= 1'b0;
           mem_q.p1_valid   <= 1'b0;
           np_mem_miss_q    <= 1'b0;
@@ -1572,8 +1609,19 @@ module mcu_lsu_1p5 #(
         end
 
         LSU_AMO_CALC: begin
-          dmem_wdat_q <= amo_new_win_w;
-          lsu_st_q    <= LSU_AMO_WR;
+          if (amo_cas_no_wr_w) begin
+            // Ratified Zacas failed-CAS: skip AXI AW/W and L0 write completely (0 side effects on RO/DMA)!
+            lsu_done_o    <= 1'b1;
+            lsu_is_vmem_o <= 1'b0;
+            lsu_rd_bank_o <= 4'd0;
+            lsu_rd_o      <= dmem_rd_q;
+            lsu_to_rf_o   <= (dmem_rd_q != 5'd0);
+            lsu_rdata_o   <= dmem_ext_c;
+            lsu_st_q      <= LSU_IDLE;
+          end else begin
+            dmem_wdat_q <= amo_new_win_w;
+            lsu_st_q    <= LSU_AMO_WR;
+          end
         end
 
         LSU_AMO_WR: begin
