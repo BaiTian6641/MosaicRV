@@ -14,6 +14,13 @@
 //     ZERO stuck-at-0/1 bits and verifies at-speed `warm_clk_w` clocking on BOTH
 //     Chimera Nano 256x64 macros (`sel 14, 15`) with `dft_scan_en_i == 0`, plus
 //     all 8 Tile-L0 32x128 macros (`sel 35,39,43,47,51,55,59,63`)!
+//
+// Chip-Level DFT/MBIST Integration Contract (`[R3-A0-P3-02]`):
+//   While `mbist_en_i == 1`, the top-level MBIST wrapper MUST:
+//     1. Clamp functional memory/L0/IRQ ingress idle (as exercised below), and
+//     2. Assert synchronous `rst_i == 1` after destructive March testing before
+//        mission-mode boot so `pc_q`/CSRs and the BPU/UOC `0..SETS-1` POR
+//        scrubbers re-initialize cleanly from index 0.
 // ============================================================================
 #include <cstdint>
 #include <cstdio>

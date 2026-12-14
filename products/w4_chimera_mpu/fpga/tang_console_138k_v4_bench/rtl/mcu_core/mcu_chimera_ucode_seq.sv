@@ -28,7 +28,7 @@ module mcu_chimera_ucode_seq #(
     input  logic [31:0]               greg_word_i,
     input  logic [5:0]                gsubop_entry_i,
     input  logic [63:0]               const_val_i,
-    input  logic [31:0]               pcrel_off_i,
+    input  logic [33:0]               pcrel_off_i,
     input  logic [31:0]               cur_lr_val_i,
     input  logic [15:0]               mem_pages_i,
 
@@ -180,7 +180,7 @@ module mcu_chimera_ucode_seq #(
           g_uimm_c = 1'b1;
           if (cur_ir_i[30]) begin
             g_ra_c    = 5'd0;
-            g_imm32_c = pcrel_off_i;
+            g_imm32_c = pcrel_off_i[31:0];
           end else begin
             g_ra_c    = 5'd13;
             g_imm32_c = {22'd0, greg_word_i[7:0], 2'b00};
@@ -1012,7 +1012,7 @@ module mcu_chimera_ucode_seq #(
             unique case (cur_ir_i[26:24])
               3'd0:    m_imm32_v = {27'd0, greg_word_i[10:6]} << m_sz2_v;
               3'd2:    m_imm32_v = {22'd0, greg_word_i[7:0], 2'b00};
-              3'd3:    m_imm32_v = pcrel_off_i;
+              3'd3:    m_imm32_v = pcrel_off_i[31:0];
               default: m_imm32_v = 32'd0;
             endcase
             uop_valid_o = 1'b1;
@@ -1047,16 +1047,27 @@ module mcu_chimera_ucode_seq #(
               uop_sb_o.zext32  = 1'b1;
               uop_insn32_o     = rv_enc_r(7'b0000000, g_rb_c, g_ra_c, 3'b000, REG_T0, mosaic_pkg::OP_32);
               uop_is_last_o    = 1'b0;
+            end else if ((cur_ir_i[26:24] == 3'd3) && (pcrel_off_i[33:32] != 2'b00) && (step_i == 4'd0)) begin
+              // [R3-A0-P2-01]: Preserve 64-bit signed/overflow PC-rel offset in REG_T0 (`zext32=0`) for 66-bit I08!
+              uop_sb_o.r1_bank      = BANK_WORK;
+              uop_sb_o.rd_bank      = BANK_WORK;
+              uop_sb_o.imm_override = 1'b1;
+              uop_sb_o.imm_val      = {{30{pcrel_off_i[33]}}, pcrel_off_i};
+              uop_sb_o.zext32       = 1'b0;
+              uop_insn32_o          = rv_enc_i(12'd0, REG_ZERO, 3'b000, REG_T0, mosaic_pkg::OP_IMM);
+              uop_is_last_o         = 1'b0;
             end else begin
+              logic pcrel_hi_v;
+              pcrel_hi_v = (cur_ir_i[26:24] == 3'd3) && (pcrel_off_i[33:32] != 2'b00);
               bbank_v = (cur_ir_i[26:24] == 3'd1) || (cur_ir_i[26:24] == 3'd3) ? BANK_WORK : BANK_GREG;
-              breg_v  = (cur_ir_i[26:24] == 3'd1) ? REG_T0
+              breg_v  = ((cur_ir_i[26:24] == 3'd1) || pcrel_hi_v) ? REG_T0
                       : (cur_ir_i[26:24] == 3'd3) ? REG_ZERO : g_ra_c;
               uop_sb_o.r1_bank      = bbank_v;
               uop_sb_o.r2_bank      = BANK_GREG;
               uop_sb_o.rd_bank      = BANK_GREG;
               uop_sb_o.is_linmem    = 1'b1;
               uop_sb_o.imm_override = 1'b1;
-              uop_sb_o.imm_val      = {32'd0, m_imm32_v};
+              uop_sb_o.imm_val      = pcrel_hi_v ? 64'd0 : {32'd0, m_imm32_v};
               uop_sb_o.zext32       = 1'b1;
               uop_sb_o.guest_commit = 1'b1;
               uop_is_last_o         = 1'b1;
@@ -1198,7 +1209,7 @@ module mcu_chimera_ucode_seq #(
                   uop_sb_o.r1_bank      = (pl_rn_v == 5'd15) ? BANK_WORK : BANK_GREG;
                   uop_sb_o.rd_bank      = BANK_GREG;
                   uop_sb_o.imm_override = 1'b1;
-                  uop_sb_o.imm_val      = {32'd0, (pl_rn_v == 5'd15) ? pcrel_off_i : {20'd0, g32_imm12_c}};
+                  uop_sb_o.imm_val      = {32'd0, (pl_rn_v == 5'd15) ? pcrel_off_i[31:0] : {20'd0, g32_imm12_c}};
                   uop_insn32_o          = rv_enc_i(12'd0, (pl_rn_v == 5'd15) ? REG_ZERO : pl_rn_v,
                                                    3'b000, pl_rd_v, mosaic_pkg::OP_IMM);
                   uop_sb_o.guest_commit = 1'b1;
@@ -1207,7 +1218,7 @@ module mcu_chimera_ucode_seq #(
                   uop_sb_o.r1_bank      = (pl_rn_v == 5'd15) ? BANK_WORK : BANK_GREG;
                   uop_sb_o.rd_bank      = BANK_GREG;
                   uop_sb_o.imm_override = 1'b1;
-                  uop_sb_o.imm_val      = {32'd0, (pl_rn_v == 5'd15) ? pcrel_off_i : {20'd0, g32_imm12_c}};
+                  uop_sb_o.imm_val      = {32'd0, (pl_rn_v == 5'd15) ? pcrel_off_i[31:0] : {20'd0, g32_imm12_c}};
                   uop_insn32_o          = (pl_rn_v == 5'd15)
                                         ? rv_enc_i(12'd0, REG_ZERO, 3'b000, pl_rd_v, mosaic_pkg::OP_IMM)
                                         : rv_enc_r(7'b0100000, REG_ZERO, pl_rn_v, 3'b000, pl_rd_v, mosaic_pkg::OP_MUL_DIV);
@@ -1338,15 +1349,28 @@ module mcu_chimera_ucode_seq #(
             uop_valid_o   = 1'b1;
 
             if (ld32_rn_v == 5'd15) begin // PC-relative literal load
-              uop_sb_o.r1_bank      = BANK_WORK;
-              uop_sb_o.rd_bank      = ld32_dst_bk_v;
-              uop_sb_o.is_linmem    = 1'b1;
-              uop_sb_o.imm_override = 1'b1;
-              uop_sb_o.imm_val      = {32'd0, pcrel_off_i};
-              uop_sb_o.zext32       = 1'b1;
-              uop_sb_o.guest_commit = !ld32_wrpc_v;
-              uop_cap_pc_o          = ld32_wrpc_v;
-              uop_insn32_o          = rv_enc_i(12'd0, REG_ZERO, ld32_f3_v, ld32_dst_v, mosaic_pkg::OP_LOAD);
+              if ((pcrel_off_i[33:32] != 2'b00) && (step_i == 4'd0)) begin
+                // [R3-A0-P2-01]: Preserve 64-bit signed/overflow PC-rel offset in REG_T0 (`zext32=0`) for 66-bit I08!
+                uop_sb_o.r1_bank      = BANK_WORK;
+                uop_sb_o.rd_bank      = BANK_WORK;
+                uop_sb_o.imm_override = 1'b1;
+                uop_sb_o.imm_val      = {{30{pcrel_off_i[33]}}, pcrel_off_i};
+                uop_sb_o.zext32       = 1'b0;
+                uop_insn32_o          = rv_enc_i(12'd0, REG_ZERO, 3'b000, REG_T0, mosaic_pkg::OP_IMM);
+                uop_is_last_o         = 1'b0;
+              end else begin
+                logic pcrel32_hi_v;
+                pcrel32_hi_v          = (pcrel_off_i[33:32] != 2'b00);
+                uop_sb_o.r1_bank      = BANK_WORK;
+                uop_sb_o.rd_bank      = ld32_dst_bk_v;
+                uop_sb_o.is_linmem    = 1'b1;
+                uop_sb_o.imm_override = 1'b1;
+                uop_sb_o.imm_val      = pcrel32_hi_v ? 64'd0 : {32'd0, pcrel_off_i[31:0]};
+                uop_sb_o.zext32       = 1'b1;
+                uop_sb_o.guest_commit = !ld32_wrpc_v;
+                uop_cap_pc_o          = ld32_wrpc_v;
+                uop_insn32_o          = rv_enc_i(12'd0, pcrel32_hi_v ? REG_T0 : REG_ZERO, ld32_f3_v, ld32_dst_v, mosaic_pkg::OP_LOAD);
+              end
             end else if (ld32_u12_v) begin // [Rn, #imm12]
               uop_sb_o.r1_bank      = BANK_GREG;
               uop_sb_o.r2_bank      = BANK_GREG;
@@ -1423,19 +1447,20 @@ module mcu_chimera_ucode_seq #(
                                     ? rv_enc_i(12'd0, ld32_rn_v, ld32_f3_v, ld32_dst_v, mosaic_pkg::OP_LOAD)
                                     : rv_enc_s(12'd0, ld32_rt_v, ld32_rn_v, ld32_f3_v, mosaic_pkg::OP_STORE);
             end else if ((!ld32_p_v && ld32_w_v) || (ld32_p_v && ld32_u_v && ld32_w_v)) begin
-              // Post-index [Rn], #+/-imm8 OR Positive Pre-index [Rn, #+imm8]!
-              if (is_stream_i && !(ld32_ld_v && ((ld32_rt_v == ld32_rn_v) || ld32_wrpc_v))) begin
-                // 1-Cycle Dual-Issue: P0 Load/Store + P1 Base Writeback!
+              // Post-index [Rn], #+/-imm8 OR Positive Pre-index [Rn, #+imm8]! ([R3-A0-P2-02]: I08/LSU trap-atomic!)
+              if (is_stream_i && !(ld32_ld_v && (ld32_rt_v == ld32_rn_v))) begin
+                // 1-Cycle Atomic Dual-Issue: P0 Load/Store (incl. PC-cap!) + P1 Base Writeback (squashed on P0 fault!)
                 uop_sb_o.r1_bank      = BANK_GREG;
                 uop_sb_o.r2_bank      = BANK_GREG;
-                uop_sb_o.rd_bank      = BANK_GREG;
+                uop_sb_o.rd_bank      = ld32_dst_bk_v;
                 uop_sb_o.is_linmem    = 1'b1;
                 uop_sb_o.imm_override = 1'b1;
                 uop_sb_o.imm_val      = ld32_p_v ? {56'd0, g_hw1_c[7:0]} : 64'd0;
                 uop_sb_o.zext32       = 1'b1;
-                uop_sb_o.guest_commit = 1'b1;
+                uop_sb_o.guest_commit = !ld32_wrpc_v;
+                uop_cap_pc_o          = ld32_wrpc_v;
                 uop_insn32_o          = ld32_ld_v
-                                      ? rv_enc_i(12'd0, ld32_rn_v, ld32_f3_v, ld32_rt_v, mosaic_pkg::OP_LOAD)
+                                      ? rv_enc_i(12'd0, ld32_rn_v, ld32_f3_v, ld32_dst_v, mosaic_pkg::OP_LOAD)
                                       : rv_enc_s(12'd0, ld32_rt_v, ld32_rn_v, ld32_f3_v, mosaic_pkg::OP_STORE);
                 p1_valid_o            = 1'b1;
                 p1_sb_o.r1_bank       = BANK_GREG;
@@ -1444,83 +1469,98 @@ module mcu_chimera_ucode_seq #(
                 p1_sb_o.imm_val       = ld32_wb_off_v;
                 p1_sb_o.zext32        = 1'b1;
                 p1_insn32_o           = rv_enc_i(12'd0, ld32_rn_v, 3'b000, ld32_rn_v, mosaic_pkg::OP_IMM);
-              end else if (ld32_p_v) begin // Positive pre-index fallback (2 steps)
+              end else if (ld32_p_v) begin // Positive pre-index atomic fallback (T0=Rn+imm8 -> LD/ST -> Rn=T0 [-> CAP_PC])
                 if (step_i == 4'd0) begin
                   uop_sb_o.r1_bank      = BANK_GREG;
-                  uop_sb_o.rd_bank      = BANK_GREG;
+                  uop_sb_o.rd_bank      = BANK_WORK;
                   uop_sb_o.imm_override = 1'b1;
                   uop_sb_o.imm_val      = {56'd0, g_hw1_c[7:0]};
-                  uop_sb_o.zext32       = 1'b1;
-                  uop_insn32_o          = rv_enc_i(12'd0, ld32_rn_v, 3'b000, ld32_rn_v, mosaic_pkg::OP_IMM);
+                  uop_sb_o.zext32       = 1'b0;
+                  uop_insn32_o          = rv_enc_i(12'd0, ld32_rn_v, 3'b000, REG_T0, mosaic_pkg::OP_IMM);
                   uop_is_last_o         = 1'b0;
-                end else begin
-                  uop_sb_o.r1_bank      = BANK_GREG;
+                end else if (step_i == 4'd1) begin
+                  uop_sb_o.r1_bank      = BANK_WORK;
                   uop_sb_o.r2_bank      = BANK_GREG;
-                  uop_sb_o.rd_bank      = ld32_dst_bk_v;
+                  uop_sb_o.rd_bank      = ld32_wrpc_v ? BANK_WORK : BANK_GREG;
                   uop_sb_o.is_linmem    = 1'b1;
                   uop_sb_o.imm_override = 1'b1;
                   uop_sb_o.imm_val      = 64'd0;
                   uop_sb_o.zext32       = 1'b1;
-                  uop_sb_o.guest_commit = !ld32_wrpc_v;
-                  uop_cap_pc_o          = ld32_wrpc_v;
                   uop_insn32_o          = ld32_ld_v
-                                        ? rv_enc_i(12'd0, ld32_rn_v, ld32_f3_v, ld32_dst_v, mosaic_pkg::OP_LOAD)
-                                        : rv_enc_s(12'd0, ld32_rt_v, ld32_rn_v, ld32_f3_v, mosaic_pkg::OP_STORE);
+                                        ? rv_enc_i(12'd0, REG_T0, ld32_f3_v, ld32_wrpc_v ? REG_T1 : ld32_rt_v, mosaic_pkg::OP_LOAD)
+                                        : rv_enc_s(12'd0, ld32_rt_v, REG_T0, ld32_f3_v, mosaic_pkg::OP_STORE);
+                  uop_is_last_o         = 1'b0;
+                end else if (step_i == 4'd2) begin
+                  uop_sb_o.r1_bank      = BANK_WORK;
+                  uop_sb_o.rd_bank      = BANK_GREG;
+                  uop_sb_o.zext32       = 1'b1;
+                  uop_insn32_o          = rv_enc_i(12'd0, REG_T0, 3'b000, ld32_rn_v, mosaic_pkg::OP_IMM);
+                  uop_is_last_o         = !ld32_wrpc_v;
+                  uop_sb_o.guest_commit = !ld32_wrpc_v;
+                end else begin
+                  uop_sb_o.r1_bank      = BANK_WORK;
+                  uop_sb_o.rd_bank      = BANK_WORK;
+                  uop_sb_o.zext32       = 1'b1;
+                  uop_insn32_o          = rv_enc_i(12'd0, REG_T1, 3'b000, REG_ZERO, mosaic_pkg::OP_IMM);
+                  uop_cap_pc_o          = 1'b1;
                 end
-              end else begin // Post-index fallback (3 steps: save Rn -> update Rn -> Load/Store [t0], PC-safe!)
+              end else begin // Post-index atomic fallback (LD/ST [Rn] -> Rn=Rn+/-imm8 [-> CAP_PC])
                 if (step_i == 4'd0) begin
-                  uop_sb_o.r1_bank = BANK_GREG;
-                  uop_sb_o.rd_bank = BANK_WORK;
-                  uop_sb_o.zext32  = 1'b1;
-                  uop_insn32_o     = rv_enc_i(12'd0, ld32_rn_v, 3'b000, REG_T0, mosaic_pkg::OP_IMM);
-                  uop_is_last_o    = 1'b0;
+                  logic post_ld_tmp_v;
+                  post_ld_tmp_v         = ld32_wrpc_v || (ld32_ld_v && (ld32_rt_v == ld32_rn_v));
+                  uop_sb_o.r1_bank      = BANK_GREG;
+                  uop_sb_o.r2_bank      = BANK_GREG;
+                  uop_sb_o.rd_bank      = post_ld_tmp_v ? BANK_WORK : BANK_GREG;
+                  uop_sb_o.is_linmem    = 1'b1;
+                  uop_sb_o.imm_override = 1'b1;
+                  uop_sb_o.imm_val      = 64'd0;
+                  uop_sb_o.zext32       = 1'b1;
+                  uop_insn32_o          = ld32_ld_v
+                                        ? rv_enc_i(12'd0, ld32_rn_v, ld32_f3_v, post_ld_tmp_v ? REG_T1 : ld32_rt_v, mosaic_pkg::OP_LOAD)
+                                        : rv_enc_s(12'd0, ld32_rt_v, ld32_rn_v, ld32_f3_v, mosaic_pkg::OP_STORE);
+                  uop_is_last_o         = 1'b0;
                 end else if (step_i == 4'd1) begin
                   uop_sb_o.r1_bank      = BANK_GREG;
                   uop_sb_o.rd_bank      = BANK_GREG;
                   uop_sb_o.imm_override = 1'b1;
-                  uop_sb_o.imm_val      = {32'd0, ld32_wb_off_v};
+                  uop_sb_o.imm_val      = {{32{ld32_wb_off_v[31]}}, ld32_wb_off_v};
                   uop_sb_o.zext32       = 1'b1;
                   uop_insn32_o          = rv_enc_i(12'd0, ld32_rn_v, 3'b000, ld32_rn_v, mosaic_pkg::OP_IMM);
-                  uop_is_last_o         = 1'b0;
+                  uop_is_last_o         = !ld32_wrpc_v;
+                  uop_sb_o.guest_commit = !ld32_wrpc_v;
                 end else begin
                   uop_sb_o.r1_bank      = BANK_WORK;
-                  uop_sb_o.r2_bank      = BANK_GREG;
-                  uop_sb_o.rd_bank      = ld32_dst_bk_v;
-                  uop_sb_o.is_linmem    = 1'b1;
-                  uop_sb_o.imm_override = 1'b1;
-                  uop_sb_o.imm_val      = 64'd0;
+                  uop_sb_o.rd_bank      = BANK_WORK;
                   uop_sb_o.zext32       = 1'b1;
-                  uop_sb_o.guest_commit = !ld32_wrpc_v;
-                  uop_cap_pc_o          = ld32_wrpc_v;
-                  uop_insn32_o          = ld32_ld_v
-                                        ? rv_enc_i(12'd0, REG_T0, ld32_f3_v, ld32_dst_v, mosaic_pkg::OP_LOAD)
-                                        : rv_enc_s(12'd0, ld32_rt_v, REG_T0, ld32_f3_v, mosaic_pkg::OP_STORE);
+                  uop_insn32_o          = rv_enc_i(12'd0, REG_T1, 3'b000, REG_ZERO, mosaic_pkg::OP_IMM);
+                  uop_cap_pc_o          = 1'b1;
                 end
               end
-            end else begin // Negative pre-index [Rn, #-imm8] or [Rn, #-imm8]! (I08 trap-precise!)
+            end else begin // Negative pre-index [Rn, #-imm8] or [Rn, #-imm8]! ([R3-A0-P2-01]: signed 64b I08 + PC-safe!)
               if (step_i == 4'd0) begin
                 uop_sb_o.r1_bank      = BANK_GREG;
                 uop_sb_o.rd_bank      = BANK_WORK;
                 uop_sb_o.imm_override = 1'b1;
-                uop_sb_o.imm_val      = {32'd0, ld32_wb_off_v};
-                uop_sb_o.zext32       = 1'b1;
+                uop_sb_o.imm_val      = {{32{ld32_wb_off_v[31]}}, ld32_wb_off_v};
+                uop_sb_o.zext32       = 1'b0;
                 uop_insn32_o          = rv_enc_i(12'd0, ld32_rn_v, 3'b000, REG_T0, mosaic_pkg::OP_IMM);
                 uop_is_last_o         = 1'b0;
               end else if (step_i == 4'd1) begin
-                logic neg_p1_wb_v;
-                neg_p1_wb_v = ld32_w_v && is_stream_i && !(ld32_ld_v && ((ld32_rt_v == ld32_rn_v) || ld32_wrpc_v));
+                logic neg_p1_wb_v, neg_fin_v;
+                neg_p1_wb_v = ld32_w_v && is_stream_i && !(ld32_ld_v && (ld32_rt_v == ld32_rn_v));
+                neg_fin_v   = !ld32_w_v || neg_p1_wb_v;
                 uop_sb_o.r1_bank      = BANK_WORK;
                 uop_sb_o.r2_bank      = BANK_GREG;
-                uop_sb_o.rd_bank      = ld32_dst_bk_v;
+                uop_sb_o.rd_bank      = ld32_wrpc_v ? BANK_WORK : BANK_GREG;
                 uop_sb_o.is_linmem    = 1'b1;
                 uop_sb_o.imm_override = 1'b1;
                 uop_sb_o.imm_val      = 64'd0;
                 uop_sb_o.zext32       = 1'b1;
-                uop_is_last_o         = !ld32_w_v || neg_p1_wb_v;
-                uop_sb_o.guest_commit = (!ld32_w_v || neg_p1_wb_v) && !ld32_wrpc_v;
-                uop_cap_pc_o          = ld32_wrpc_v && (!ld32_w_v || neg_p1_wb_v);
+                uop_is_last_o         = neg_fin_v;
+                uop_sb_o.guest_commit = neg_fin_v && !ld32_wrpc_v;
+                uop_cap_pc_o          = ld32_wrpc_v && neg_fin_v;
                 uop_insn32_o          = ld32_ld_v
-                                      ? rv_enc_i(12'd0, REG_T0, ld32_f3_v, ld32_dst_v, mosaic_pkg::OP_LOAD)
+                                      ? rv_enc_i(12'd0, REG_T0, ld32_f3_v, (ld32_wrpc_v && !neg_fin_v) ? REG_T1 : ld32_dst_v, mosaic_pkg::OP_LOAD)
                                       : rv_enc_s(12'd0, ld32_rt_v, REG_T0, ld32_f3_v, mosaic_pkg::OP_STORE);
                 if (neg_p1_wb_v) begin
                   p1_valid_o      = 1'b1;
@@ -1529,12 +1569,19 @@ module mcu_chimera_ucode_seq #(
                   p1_sb_o.zext32  = 1'b1;
                   p1_insn32_o     = rv_enc_i(12'd0, REG_T0, 3'b000, ld32_rn_v, mosaic_pkg::OP_IMM);
                 end
-              end else begin
+              end else if (step_i == 4'd2) begin
                 uop_sb_o.r1_bank      = BANK_WORK;
                 uop_sb_o.rd_bank      = BANK_GREG;
                 uop_sb_o.zext32       = 1'b1;
                 uop_insn32_o          = rv_enc_i(12'd0, REG_T0, 3'b000, ld32_rn_v, mosaic_pkg::OP_IMM);
-                uop_sb_o.guest_commit = 1'b1;
+                uop_is_last_o         = !ld32_wrpc_v;
+                uop_sb_o.guest_commit = !ld32_wrpc_v;
+              end else begin
+                uop_sb_o.r1_bank      = BANK_WORK;
+                uop_sb_o.rd_bank      = BANK_WORK;
+                uop_sb_o.zext32       = 1'b1;
+                uop_insn32_o          = rv_enc_i(12'd0, REG_T1, 3'b000, REG_ZERO, mosaic_pkg::OP_IMM);
+                uop_cap_pc_o          = 1'b1;
               end
             end
           end
@@ -1782,7 +1829,7 @@ module mcu_chimera_ucode_seq #(
                 uop_sb_o.r1_bank      = (dd_rn_v == 5'd15) ? BANK_WORK : BANK_GREG;
                 uop_sb_o.rd_bank      = BANK_WORK;
                 uop_sb_o.imm_override = 1'b1;
-                uop_sb_o.imm_val      = (dd_rn_v == 5'd15) ? {32'd0, pcrel_off_i}
+                uop_sb_o.imm_val      = (dd_rn_v == 5'd15) ? {{30{pcrel_off_i[33]}}, pcrel_off_i}
                                       : (dd_p_v ? {{32{dd_signed_off_v[31]}}, dd_signed_off_v} : 64'd0);
                 uop_sb_o.zext32       = 1'b0;
                 uop_insn32_o          = rv_enc_i(12'd0, (dd_rn_v == 5'd15) ? REG_ZERO : dd_rn_v, 3'b000, REG_T0, mosaic_pkg::OP_IMM);

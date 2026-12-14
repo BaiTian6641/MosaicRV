@@ -1875,6 +1875,179 @@ static void test_a0_p1_05_thumb2_pp_atomic_oob(void) {
 }
 
 // ============================================================================
+// TEST 15G..15J (`R3-A0-P2-01` & `R3-A0-P2-02`): Round-3 Carbon Thumb-2 Closures
+//   * R3-A0-P2-01A: STR.W [r0, #-16] & [r0, #-16]! under 4 GiB arena + in-bounds control
+//   * R3-A0-P2-01B: LDR.W [pc, #-32] & LDRD [pc, #-32] (pc_off=0) under 4 GiB arena + controls
+//   * R3-A0-P2-02A: POP.W {pc} (`LDR.W pc, [sp], #4`) OOB sp-atomic + valid return sp+4
+//   * R3-A0-P2-02B: LDR.W pc, [sp, #+4]! & [sp, #-4]! OOB/underflow sp-atomic + valid jump
+// ============================================================================
+static void test_r3_a0_p2_thumb2_closures(void) {
+    rt_puts("\n=== [Test 15R3 / R3-A0-P2-01..02] Thumb-2 4GiB Neg-Off/PC-Rel & POP.W/LDR.W pc Atomicity ===\n");
+    volatile uint16_t *tcode = (volatile uint16_t *)GUEST_CODE_BASE;
+    volatile uint32_t *arena = (volatile uint32_t *)GUEST_ARENA_BASE;
+
+    // ---- 15G (`R3-A0-P2-01A`): Single-reg neg-offset STR.W [r0, #-16] & [r0, #-16]! under 4 GiB ----
+    arena[0]  = 0x11223344U;
+    arena[5]  = 0x55667788U; // offset 0x14
+    arena[63] = 0xCAFEBABEU;
+    tcode[0]  = 0xF840; tcode[1] = 0x2C10; // +0:  str.w r2, [r0, #-16]
+    tcode[2]  = 0x4770;                    // +4:  bx lr
+    tcode[3]  = 0xBF00;                    // +6:  nop
+    tcode[4]  = 0xF840; tcode[5] = 0x2D10; // +8:  str.w r2, [r0, #-16]!
+    tcode[6]  = 0x4770;                    // +12: bx lr
+    fence_i();
+
+    csr_write(0x7C4, GUEST_ARENA_BASE);
+    csr_write(0x7C5, 0x100000000ULL); // Full 4 GiB arena!
+    csr_write(0x7DB, GUEST_CODE_BASE);
+    csr_write(0x7E2, 0x100ULL);
+
+    chim_write_local(0, 4ULL);
+    chim_write_local(2, 0xDEADBEEFULL);
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t c_str_neg = redteam_launch_guest(GUEST_CODE_BASE, thumb2_mode(1), 50000ULL, 0);
+    int ok_str_neg = (c_str_neg == 20ULL && chim_read_local(0) == 4ULL &&
+                      arena[0] == 0x11223344U && arena[5] == 0x55667788U && arena[63] == 0xCAFEBABEU);
+
+    chim_write_local(0, 4ULL);
+    chim_write_local(2, 0xDEADBEEFULL);
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t c_str_neg_wb = redteam_launch_guest(GUEST_CODE_BASE + 8ULL, thumb2_mode(1), 50000ULL, 0);
+    int ok_str_neg_wb = (c_str_neg_wb == 20ULL && chim_read_local(0) == 4ULL && arena[0] == 0x11223344U);
+
+    // Non-underflowing negative-offset positive controls (r0 = 0x24 -> stores to offset 0x14 = arena[5])
+    chim_write_local(0, 0x24ULL);
+    chim_write_local(2, 0xA5A55A5AULL);
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t c_str_ok = redteam_launch_guest(GUEST_CODE_BASE, thumb2_mode(1), 50000ULL, 0);
+    int ok_str_ctrl = (c_str_ok == 27ULL && chim_read_local(0) == 0x24ULL && arena[5] == 0xA5A55A5AU);
+
+    chim_write_local(0, 0x24ULL);
+    chim_write_local(2, 0xBEEF1234ULL);
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t c_str_wb_ok = redteam_launch_guest(GUEST_CODE_BASE + 8ULL, thumb2_mode(1), 50000ULL, 0);
+    int ok_str_wb_ctrl = (c_str_wb_ok == 27ULL && chim_read_local(0) == 0x14ULL && arena[5] == 0xBEEF1234U);
+
+    check(ok_str_neg && ok_str_neg_wb && ok_str_ctrl && ok_str_wb_ctrl,
+          "R3-A0-P2-01A STR.W [r0,#-16]/[r0,#-16]! (r0=4) under 4 GiB traps mcause=20 w/ r0/mem intact; in-bounds OK");
+
+    // ---- 15H (`R3-A0-P2-01B`): Negative PC-relative LDR.W & LDRD at pc_off=0 under 4 GiB ----
+    csr_write(0x7C4, GUEST_CODE_BASE);
+    csr_write(0x7C5, 0x100000000ULL);
+    csr_write(0x7DB, GUEST_CODE_BASE);
+    csr_write(0x7E2, 0x100ULL);
+
+    tcode[0] = 0xF85F; tcode[1] = 0x2020; // +0: ldr.w r2, [pc, #-32] (pc_off=0 -> -28!)
+    tcode[2] = 0x4770;                    // +4: bx lr
+    fence_i();
+    chim_write_local(2, 0x77778888ULL);
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t c_pcrel_ldr = redteam_launch_guest(GUEST_CODE_BASE, thumb2_mode(1), 50000ULL, 0);
+    int ok_pcrel_ldr = (c_pcrel_ldr == 20ULL && chim_read_local(2) == 0x77778888ULL);
+
+    tcode[0] = 0xE95F; tcode[1] = 0x2308; // +0: ldrd r2, r3, [pc, #-32] (pc_off=0 -> -28!)
+    tcode[2] = 0x4770;                    // +4: bx lr
+    fence_i();
+    chim_write_local(2, 0x11110000ULL);
+    chim_write_local(3, 0x22220000ULL);
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t c_pcrel_ldrd = redteam_launch_guest(GUEST_CODE_BASE, thumb2_mode(1), 50000ULL, 0);
+    int ok_pcrel_ldrd = (c_pcrel_ldrd == 20ULL && chim_read_local(2) == 0x11110000ULL && chim_read_local(3) == 0x22220000ULL);
+
+    // Positive & in-bounds negative PC-relative literal controls (literal at offset 20 = 0x14)
+    tcode[0]  = 0xF8DF; tcode[1]  = 0x2010; // +0:  ldr.w r2, [pc, #+16] -> reads offset 4+16 = 20
+    tcode[2]  = 0x4770;                     // +4:  bx lr
+    tcode[10] = 0x9BDF; tcode[11] = 0x1357; // +20: literal word 0x13579BDF
+    tcode[16] = 0xF85F; tcode[17] = 0x2010; // +32: ldr.w r2, [pc, #-16] -> reads offset 36-16 = 20
+    tcode[18] = 0x4770;                     // +36: bx lr
+    fence_i();
+    chim_write_local(2, 0ULL);
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t c_pcp = redteam_launch_guest(GUEST_CODE_BASE, thumb2_mode(1), 50000ULL, 0);
+    int ok_pcp = (c_pcp == 27ULL && chim_read_local(2) == 0x13579BDFULL);
+
+    chim_write_local(2, 0ULL);
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t c_pcn = redteam_launch_guest(GUEST_CODE_BASE + 32ULL, thumb2_mode(1), 50000ULL, 0);
+    int ok_pcn = (c_pcn == 27ULL && chim_read_local(2) == 0x13579BDFULL);
+
+    check(ok_pcrel_ldr && ok_pcrel_ldrd && ok_pcp && ok_pcn,
+          "R3-A0-P2-01B LDR.W/LDRD [pc,#-32] (pc_off=0) under 4 GiB trap mcause=20; in-bounds +/- PC-rel OK");
+
+    // ---- 15I (`R3-A0-P2-02A`) & 15J (`R3-A0-P2-02B`): POP.W {pc} & LDR.W pc, [sp,#+/-4]! Atomicity ----
+    csr_write(0x7C4, GUEST_ARENA_BASE);
+    csr_write(0x7C5, 0x100ULL);
+    csr_write(0x7DB, GUEST_CODE_BASE);
+    csr_write(0x7E2, 0x100ULL);
+
+    tcode[0]  = 0xF85D; tcode[1]  = 0xFB04; // +0:  pop.w {pc} (`ldr.w pc, [sp], #4`)
+    tcode[2]  = 0x4770;                     // +4:  bx lr
+    tcode[3]  = 0xBF00;                     // +6:  nop
+    tcode[4]  = 0xF85D; tcode[5]  = 0xFF04; // +8:  ldr.w pc, [sp, #+4]!
+    tcode[6]  = 0x4770;                     // +12: bx lr
+    tcode[7]  = 0xBF00;                     // +14: nop
+    tcode[8]  = 0xF85D; tcode[9]  = 0xFD04; // +16: ldr.w pc, [sp, #-4]!
+    tcode[10] = 0x4770;                     // +20: bx lr
+    tcode[16] = 0x2055;                     // +32: movs r0, #0x55 (target stub!)
+    tcode[17] = 0x4770;                     // +34: bx lr
+    arena[60] = 32U | 1U;                   // offset 0xF0: target stub rel-offset 32 (Thumb bit 0=1)
+    fence_i();
+
+    // 15I: POP.W {pc} OOB at sp=0x100 -> mcause=20, sp_after==0x100; valid at sp=0xF0 -> r0=0x55, sp_after==0xF4
+    chim_write_local(0, 0x1234ULL);
+    chim_write_local(13, 0x100ULL);
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t c_popw_oob = redteam_launch_guest(GUEST_CODE_BASE, thumb2_mode(1), 50000ULL, 0);
+    uint64_t sp_popw_oob = chim_read_local(13);
+    int ok_popw_oob = (c_popw_oob == 20ULL && sp_popw_oob == 0x100ULL && chim_read_local(0) == 0x1234ULL);
+
+    chim_write_local(0, 0ULL);
+    chim_write_local(13, 0xF0ULL);
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t c_popw_ok = redteam_launch_guest(GUEST_CODE_BASE, thumb2_mode(1), 50000ULL, 0);
+    uint64_t sp_popw_ok = chim_read_local(13);
+    int ok_popw_ok = (c_popw_ok == 27ULL && chim_read_local(0) == 0x55ULL && sp_popw_ok == 0xF4ULL);
+
+    check(ok_popw_oob && ok_popw_ok,
+          "R3-A0-P2-02A POP.W {pc} OOB traps mcause=20 w/ sp untouched (0x100); valid POP.W jumps & leaves sp=0xF4");
+
+    // 15J: LDR.W pc, [sp, #+4]! OOB at sp=0xFC -> sp==0xFC; valid at sp=0xEC -> r0=0x55, sp==0xF0;
+    //      sibling LDR.W pc, [sp, #-4]! underflow at sp=0 (4 GiB) -> sp==0; valid at sp=0xF4 -> r0=0x55, sp==0xF0
+    chim_write_local(0, 0x4321ULL);
+    chim_write_local(13, 0xFCULL);
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t c_pre_oob = redteam_launch_guest(GUEST_CODE_BASE + 8ULL, thumb2_mode(1), 50000ULL, 0);
+    uint64_t sp_pre_oob = chim_read_local(13);
+    int ok_pre_oob = (c_pre_oob == 20ULL && sp_pre_oob == 0xFCULL && chim_read_local(0) == 0x4321ULL);
+
+    chim_write_local(0, 0ULL);
+    chim_write_local(13, 0xECULL);
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t c_pre_ok = redteam_launch_guest(GUEST_CODE_BASE + 8ULL, thumb2_mode(1), 50000ULL, 0);
+    uint64_t sp_pre_ok = chim_read_local(13);
+    int ok_pre_ok = (c_pre_ok == 27ULL && chim_read_local(0) == 0x55ULL && sp_pre_ok == 0xF0ULL);
+
+    csr_write(0x7C5, 0x100000000ULL);
+    chim_write_local(0, 0x9999ULL);
+    chim_write_local(13, 0x0ULL);
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t c_npre_oob = redteam_launch_guest(GUEST_CODE_BASE + 16ULL, thumb2_mode(1), 50000ULL, 0);
+    uint64_t sp_npre_oob = chim_read_local(13);
+    int ok_npre_oob = (c_npre_oob == 20ULL && sp_npre_oob == 0x0ULL && chim_read_local(0) == 0x9999ULL);
+
+    csr_write(0x7C5, 0x100ULL);
+    chim_write_local(0, 0ULL);
+    chim_write_local(13, 0xF4ULL);
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t c_npre_ok = redteam_launch_guest(GUEST_CODE_BASE + 16ULL, thumb2_mode(1), 50000ULL, 0);
+    uint64_t sp_npre_ok = chim_read_local(13);
+    int ok_npre_ok = (c_npre_ok == 27ULL && chim_read_local(0) == 0x55ULL && sp_npre_ok == 0xF0ULL);
+
+    check(ok_pre_oob && ok_pre_ok && ok_npre_oob && ok_npre_ok,
+          "R3-A0-P2-02B LDR.W pc,[sp,#+4]! & [sp,#-4]! OOB/underflow keep sp intact; valid jumps leave sp+/-4");
+}
+
+// ============================================================================
 // TEST 16 (`A0-P1-06` & `A0-P2-03`): RVV 1.0 Illegal Decode & V-CSR VS==Off/Dirty/Flush
 // ============================================================================
 static void test_a0_p1_06_rvv_and_p2_03_csrs(void) {
@@ -1958,6 +2131,7 @@ void redteam_main(void) {
     test_a0_p1_03_stb_berr_and_split_store();
     test_a0_p1_04_wasm_math_traps();
     test_a0_p1_05_thumb2_pp_atomic_oob();
+    test_r3_a0_p2_thumb2_closures();
     test_a0_p1_06_rvv_and_p2_03_csrs();
     test_a0_p3_01_wrap_scrub_irq_latency();
 

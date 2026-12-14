@@ -458,13 +458,15 @@ module mcu_core_top #(
                                 : host_csr_loc_rd_c ? csr_loc_reg_c : fetch_rs12_c[9:5];
 
   // Inline I08 Check Mux (Pure local `st_q == CORE_EXEC` select severs chim_mode_key_q & np_stall_mem_w from I08!)
+  // [R3-A0-P3-01]: Align slow-path `CORE_EXEC` check-only `is_linmem` uops (`MEM_NONE`, sz=4) with `mcu_ex_stage`!
   wire        exec_st_c           = (st_q == CORE_EXEC);
-  wire        exec_is_guest_mem_c = exec_st_c && cur_from_guest_q && cur_sb_q.is_linmem &&
-                                    (dec_ctl_q.mem_kind != mosaic_pkg::MEM_NONE);
+  wire        exec_is_guest_mem_c = exec_st_c && cur_from_guest_q && cur_sb_q.is_linmem;
   wire        mux_i08_chk_v_c     = (in_guest_pipe_c && np_i08_chk_v_w) || exec_is_guest_mem_c;
   wire [63:0] mux_i08_eff_c       = exec_st_c ? rs1_val_w             : np_i08_eff_w;
   wire [31:0] mux_i08_stat_c      = exec_st_c ? cur_sb_q.imm_val[31:0]: np_i08_stat_w;
-  wire [3:0]  mux_i08_sz_c        = exec_st_c ? size_to_bytes(dec_ctl_q.mem_size) : np_i08_sz_w;
+  wire [3:0]  mux_i08_sz_c        = exec_st_c
+                                  ? ((dec_ctl_q.mem_kind != mosaic_pkg::MEM_NONE) ? size_to_bytes(dec_ctl_q.mem_size) : 4'd4)
+                                  : np_i08_sz_w;
 
   // 8-Slot Stack-RAT Shadow Snoop + Live EX/MEM/WB/RF_WB Zero-Wait Forwarding (Pipe-0 + Pipe-1, Bank 1 x16..x23!)
   wire        ex_snoop_v_c          = in_guest_pipe_c && ex_tos_fwd_v_w;
@@ -2221,6 +2223,21 @@ module mcu_core_top #(
             lsu_req_q.rd_bank   <= cur_from_guest_q ? cur_sb_q.rd_bank : 4'd0;
             lsu_req_q.rd        <= rd_idx_c;
             st_q                <= CORE_WAIT_LSU;
+          end else if (exec_is_guest_mem_c && (dec_ctl_q.mem_kind == mosaic_pkg::MEM_NONE) && be_i08_oob_w) begin
+            // [R3-A0-P3-01]: Slow-path CORE_EXEC I08 trap for check-only `is_linmem` uops (`BSRAM_UOC_EN=0` parity!)
+            host_rsv_clr_q                <= 1'b1;
+            core_trap_req_q.valid         <= 1'b1;
+            core_trap_req_q.set_oob_seen  <= 1'b1;
+            core_trap_req_q.set_last_trap <= 1'b1;
+            core_trap_req_q.last_trap     <= 8'd20;
+            core_trap_req_q.epc           <= cur_pc_q;
+            core_trap_req_q.cause         <= EXC_CHIM_OOB;
+            core_trap_req_q.tval          <= rs1_val_w + {32'd0, cur_sb_q.imm_val[31:0]};
+            be_done_q                     <= 1'b1;
+            be_err_q                      <= 1'b1;
+            pc_q                          <= {mtvec_w[63:2], 2'b00};
+            ibuf_inval_q                  <= 1'b1;
+            st_q                          <= CORE_FETCH;
           end else if (exec_csr_v) begin
             if (!(rf_scrub_busy_w && (dec_ctl_q.csr_addr == CSR_CHIM_LOCAL_DATA))) begin
               if (dec_ctl_q.csr_writes && (dec_ctl_q.csr_addr == CSR_CHIM_LOCAL_DATA)) begin

@@ -958,17 +958,22 @@ module mcu_chimera_fe #(
   wire [23:0] cur_coff_c      = cur_coff_diff_c[23:0];
   wire        cur_coff_oob_c  = cur_coff_diff_c[32] || (|cur_coff_diff_c[31:24]);
   wire [32:0] cur_cf_adr_c    = {1'b0, chim_cf_base_i[31:0]} + {6'd0, cur_coff_c, 3'b000};
-  wire [31:0] greg_pc_al4_c= ({eff_pc_c[31:2], 2'b00} + 32'd4) - chim_linmem_base_i[31:0];
-  wire [31:0] greg_pcrel_c = (eff_ir_c[19:15] == 5'd7)
-                           ? (eff_greg_w_c[7] ? (greg_pc_al4_c + {20'd0, eff_greg_w_c[27:16]})
-                                              : (greg_pc_al4_c - {20'd0, eff_greg_w_c[27:16]}))
-                           : (eff_ir_c[19:15] == 5'd6)
-                           ? (eff_greg_w_c[7] ? (greg_pc_al4_c - {20'd0, eff_greg_w_c[10], eff_greg_w_c[30:28], eff_greg_w_c[23:16]})
-                                              : (greg_pc_al4_c + {20'd0, eff_greg_w_c[10], eff_greg_w_c[30:28], eff_greg_w_c[23:16]}))
-                           : (eff_ir_c[19:15] == 5'd10)
-                           ? (eff_greg_w_c[7] ? (greg_pc_al4_c + {22'd0, eff_greg_w_c[23:16], 2'b00})
-                                              : (greg_pc_al4_c - {22'd0, eff_greg_w_c[23:16], 2'b00}))
-                           : (greg_pc_al4_c + {22'd0, eff_greg_w_c[7:0], 2'b00});
+  // [R3-A0-P2-01]: 34-bit signed PC-relative offset preserves underflow & >=4 GiB overflow into 66-bit I08!
+  wire [32:0] greg_pc_lo_diff_c = {1'b0, eff_pc_c[31:2], 2'b00} - {1'b0, chim_linmem_base_i[31:0]};
+  wire [31:0] greg_pc_hi_diff_c = g_pc_hi_q - chim_linmem_base_i[63:32] - {31'd0, greg_pc_lo_diff_c[32]};
+  wire        greg_pc_far_oob_c = (greg_pc_hi_diff_c != 32'd0) && (greg_pc_hi_diff_c != 32'hFFFF_FFFF);
+  wire [33:0] greg_pc_al4_c     = {greg_pc_hi_diff_c[31], greg_pc_hi_diff_c[31], greg_pc_lo_diff_c[31:0]} + 34'd4;
+  wire [33:0] greg_pcrel_raw_c  = (eff_ir_c[19:15] == 5'd7)
+                                ? (eff_greg_w_c[7] ? (greg_pc_al4_c + {22'd0, eff_greg_w_c[27:16]})
+                                                   : (greg_pc_al4_c - {22'd0, eff_greg_w_c[27:16]}))
+                                : (eff_ir_c[19:15] == 5'd6)
+                                ? (eff_greg_w_c[7] ? (greg_pc_al4_c - {22'd0, eff_greg_w_c[10], eff_greg_w_c[30:28], eff_greg_w_c[23:16]})
+                                                   : (greg_pc_al4_c + {22'd0, eff_greg_w_c[10], eff_greg_w_c[30:28], eff_greg_w_c[23:16]}))
+                                : (eff_ir_c[19:15] == 5'd10)
+                                ? (eff_greg_w_c[7] ? (greg_pc_al4_c + {24'd0, eff_greg_w_c[23:16], 2'b00})
+                                                   : (greg_pc_al4_c - {24'd0, eff_greg_w_c[23:16], 2'b00}))
+                                : (greg_pc_al4_c + {24'd0, eff_greg_w_c[7:0], 2'b00});
+  wire [33:0] greg_pcrel_c      = greg_pc_far_oob_c ? {2'b11, greg_pcrel_raw_c[31:0]} : greg_pcrel_raw_c;
   wire [31:0] cur_lr_val_c = (eff_next_pc_c[31:0] - chim_linmem_base_i[31:0]) | 32'd1;
 
   logic signed [31:0] greg_br_disp_c;

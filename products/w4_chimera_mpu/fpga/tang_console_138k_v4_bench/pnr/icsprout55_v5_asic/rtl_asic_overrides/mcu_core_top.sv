@@ -128,7 +128,17 @@ module mcu_core_top #(
     output logic [63:0]  mcycle_o,
     output logic [63:0]  minstret_o,
 
-    // [A0-P1-01]: A0 Silicon DFT / Scan / MBIST Collar Ports (default tied 0 in FPGA/SoC functional mode!)
+    // [A0-P1-01] & [R3-A0-P3-02]: A0 Silicon DFT / Scan / 58-Macro ECOS SRAM MBIST Collar Ports
+    // (default tied 0 in FPGA/SoC functional mode).
+    // Chip-Level DFT/MBIST Wrapper Integration Contract:
+    //   1. While `mbist_en_i == 1'b1`, the 58 ECOS SRAM collars switch to MBIST control (with
+    //      `warm_clk_w` ICG bypass active even when `dft_scan_en_i == 1'b0`) and the BPU/UOC
+    //      POR scrubbers pause (`mbist_hold_i`), while `mcu_core_top`'s fetch/exec FSM continues
+    //      clocking unless held in reset. The chip-level MBIST wrapper MUST clamp functional
+    //      memory/L0/IRQ ingress idle (`imem_*`, `dmem_*`, `l0_*`, `irq_*`) while `mbist_en_i == 1'b1`.
+    //   2. After destructive March testing completes and `mbist_en_i` deasserts, the top-level
+    //      DFT/MBIST controller MUST assert synchronous `rst_i == 1'b1` before mission-mode boot
+    //      so `pc_q`/CSRs and the BPU/UOC `0..SETS-1` POR scrubbers re-initialize cleanly from index 0.
     input  logic         dft_scan_en_i    = 1'b0,
     input  logic         dft_test_mode_i  = 1'b0,
     input  logic         mbist_en_i       = 1'b0,
@@ -507,13 +517,15 @@ module mcu_core_top #(
                                 : host_csr_loc_rd_c ? csr_loc_reg_c : fetch_rs12_c[9:5];
 
   // Inline I08 Check Mux (Pure local `st_q == CORE_EXEC` select severs chim_mode_key_q & np_stall_mem_w from I08!)
+  // [R3-A0-P3-01]: Align slow-path `CORE_EXEC` check-only `is_linmem` uops (`MEM_NONE`, sz=4) with `mcu_ex_stage`!
   wire        exec_st_c           = (st_q == CORE_EXEC);
-  wire        exec_is_guest_mem_c = exec_st_c && cur_from_guest_q && cur_sb_q.is_linmem &&
-                                    (dec_ctl_q.mem_kind != mosaic_pkg::MEM_NONE);
+  wire        exec_is_guest_mem_c = exec_st_c && cur_from_guest_q && cur_sb_q.is_linmem;
   wire        mux_i08_chk_v_c     = (in_guest_pipe_c && np_i08_chk_v_w) || exec_is_guest_mem_c;
   wire [63:0] mux_i08_eff_c       = exec_st_c ? rs1_val_w             : np_i08_eff_w;
   wire [31:0] mux_i08_stat_c      = exec_st_c ? cur_sb_q.imm_val[31:0]: np_i08_stat_w;
-  wire [3:0]  mux_i08_sz_c        = exec_st_c ? size_to_bytes(dec_ctl_q.mem_size) : np_i08_sz_w;
+  wire [3:0]  mux_i08_sz_c        = exec_st_c
+                                  ? ((dec_ctl_q.mem_kind != mosaic_pkg::MEM_NONE) ? size_to_bytes(dec_ctl_q.mem_size) : 4'd4)
+                                  : np_i08_sz_w;
 
   // 8-Slot Stack-RAT Shadow Snoop + Live EX/MEM/WB/RF_WB Zero-Wait Forwarding (Pipe-0 + Pipe-1, Bank 1 x16..x23!)
   wire        ex_snoop_v_c          = in_guest_pipe_c && ex_tos_fwd_v_w;
@@ -2371,6 +2383,21 @@ module mcu_core_top #(
             lsu_req_q.rd_bank   <= cur_from_guest_q ? cur_sb_q.rd_bank : 4'd0;
             lsu_req_q.rd        <= rd_idx_c;
             st_q                <= CORE_WAIT_LSU;
+          end else if (exec_is_guest_mem_c && (dec_ctl_q.mem_kind == mosaic_pkg::MEM_NONE) && be_i08_oob_w) begin
+            // [R3-A0-P3-01]: Slow-path CORE_EXEC I08 trap for check-only `is_linmem` uops (`BSRAM_UOC_EN=0` parity!)
+            host_rsv_clr_q                <= 1'b1;
+            core_trap_req_q.valid         <= 1'b1;
+            core_trap_req_q.set_oob_seen  <= 1'b1;
+            core_trap_req_q.set_last_trap <= 1'b1;
+            core_trap_req_q.last_trap     <= 8'd20;
+            core_trap_req_q.epc           <= cur_pc_q;
+            core_trap_req_q.cause         <= EXC_CHIM_OOB;
+            core_trap_req_q.tval          <= rs1_val_w + {32'd0, cur_sb_q.imm_val[31:0]};
+            be_done_q                     <= 1'b1;
+            be_err_q                      <= 1'b1;
+            pc_q                          <= {mtvec_w[63:2], 2'b00};
+            ibuf_inval_q                  <= 1'b1;
+            st_q                          <= CORE_FETCH;
           end else if (exec_csr_v) begin
             if (dec_ctl_q.csr_writes && (dec_ctl_q.csr_addr == CSR_CHIM_LOCAL_DATA)) begin
               rf_wb_we_q           <= 1'b1;
