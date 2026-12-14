@@ -48,7 +48,10 @@ module mcu_fpr_rf (
     input  logic [31:0] w0_data_i,
     input  logic        w1_we_i,
     input  logic [4:0]  w1_addr_i,
-    input  logic [31:0] w1_data_i
+    input  logic [31:0] w1_data_i,
+
+    // [R2-A0-P3-01]: Expose 32-cycle POR BSRAM scrub status so ultra-early FP ops stall until clean
+    output logic        fpr_scrub_busy_o
 );
 
   logic [31:0] w0_r0a_q, w0_r0b_q, w0_r0c_q, w0_r1a_q, w0_r1b_q, w0_r1c_q;
@@ -280,6 +283,7 @@ module mcu_fpr_rf (
   assign r1a_data_o = fpr_mux_rd(sel_r1a_q, w0_r1a_q, w1_r1a_q, byp0_dat_q, byp1_dat_q);
   assign r1b_data_o = fpr_mux_rd(sel_r1b_q, w0_r1b_q, w1_r1b_q, byp0_dat_q, byp1_dat_q);
   assign r1c_data_o = fpr_mux_rd(sel_r1c_q, w0_r1c_q, w1_r1c_q, byp0_dat_q, byp1_dat_q);
+  assign fpr_scrub_busy_o = scrub_busy_q;
 
 endmodule : mcu_fpr_rf
 

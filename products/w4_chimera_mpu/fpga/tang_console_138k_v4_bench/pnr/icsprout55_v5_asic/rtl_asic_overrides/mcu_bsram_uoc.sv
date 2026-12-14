@@ -107,6 +107,7 @@ module mcu_bsram_uoc #(
     output logic        scrub_busy_o,
     // [A0-P1-01]: Zero-overhead MBIST collar across 2*DBANKS*3 UOC 512x64b ECOS SRAMs
     // `mbist_sel_i`: [4]=way(0..1), [3:2]=dbank(0..3), [1:0]=slice(0..2)
+    input  logic        mbist_hold_i = 1'b0,
     input  logic        mbist_en_i   = 1'b0,
     input  logic        mbist_we_i   = 1'b0,
     input  logic [4:0]  mbist_sel_i  = 5'd0,
@@ -253,8 +254,8 @@ module mcu_bsram_uoc #(
 
   always_comb begin : comb_uoc_way_ctrl
     logic [4:0] w0_b, w1_b, wm_b;
-    w0_b = scrub_busy_q ? 5'b00100 : ((act_wr_v_c && !act_wr_way_c) ? act_b_we_c : 5'b00000);
-    w1_b = scrub_busy_q ? 5'b00100 : ((act_wr_v_c &&  act_wr_way_c) ? act_b_we_c : 5'b00000);
+    w0_b = mbist_hold_i ? 5'b00000 : (scrub_busy_q ? 5'b00100 : ((act_wr_v_c && !act_wr_way_c) ? act_b_we_c : 5'b00000));
+    w1_b = mbist_hold_i ? 5'b00000 : (scrub_busy_q ? 5'b00100 : ((act_wr_v_c &&  act_wr_way_c) ? act_b_we_c : 5'b00000));
     wm_b = scrub_busy_q ? 5'b00100 : act_b_we_c;
 
     w_s0_we_c[0] = w0_b[0] || w0_b[2];
@@ -424,11 +425,13 @@ module mcu_bsram_uoc #(
       end
 
       if (scrub_busy_q) begin
-        if (scrub_idx_q == IDX_W'(SETS - 1)) begin
-          scrub_busy_q <= 1'b0;
-          scrub_idx_q  <= '0;
-        end else begin
-          scrub_idx_q <= scrub_idx_q + IDX_W'(1);
+        if (!mbist_hold_i) begin
+          if (scrub_idx_q == IDX_W'(SETS - 1)) begin
+            scrub_busy_q <= 1'b0;
+            scrub_idx_q  <= '0;
+          end else begin
+            scrub_idx_q <= scrub_idx_q + IDX_W'(1);
+          end
         end
         miss_vic_v_q <= 1'b0;
       end else if (flush_i) begin

@@ -69,6 +69,7 @@ module mcu_if_stage #(
     output logic                    nif_ready_o,
     output logic                    nif_consume_o,
     output logic                    nif_acc_err_o,
+    output logic                    nif_acc_err_hi_o,
     output mcu_core_pkg::bpu_pred_t nif_pred_o,
     // Canonical W1.5 Sidecar Pipe-1 Dual-Issue Fetch Outputs
     output logic                    nif_p1_valid_o,
@@ -554,7 +555,8 @@ module mcu_if_stage #(
 
   // Remove redundant `!stat_jmp_fire_c` from `nif_p1_valid_c` (p0_dual_ok_c is ALREADY 0 for JAL/C.J!)
   // and pre-mux pure-FF `nif_pc32_p{2,4,6,8}` + 3-bit `nif_cross8_c` (severs adder chain from ICache DO!)
-  wire nif_acc_err_c     = nib_err0_q || (!nif_is_rvc_c && (nif_off_c == 2'd3) && nib_err1_q);
+  wire nif_acc_err_hi_c  = !nib_err0_q && !nif_is_rvc_c && (nif_off_c == 2'd3) && nib_err1_q;
+  wire nif_acc_err_c     = nib_err0_q || nif_acc_err_hi_c;
   wire stat_jmp_fire_c   = if2_stat_jmp_c && is_npipe_pc32_hi(if2_stat_tgt32_c[31:14]);
   wire p1_j_ok_c         = p1_stat_j_c && !p0_is_ctrl_c && is_npipe_pc32_hi(p1_stat_tgt32_c[31:14]);
   wire nif_p1_valid_c    = nif_ready_c && !nif_acc_err_c && nif_i1_avail_c && (nif_i1_in_lo_c || !nib_err1_q) && !bpu_raw_taken_c &&
@@ -600,7 +602,8 @@ module mcu_if_stage #(
   assign nif_in_bram_o   = nif_in_npipe_c;
   assign nif_ready_o     = nif_ready_c;
   assign nif_consume_o   = nif_consume_c;
-  assign nif_acc_err_o   = nif_acc_err_c;
+  assign nif_acc_err_o    = nif_acc_err_c;
+  assign nif_acc_err_hi_o = nif_acc_err_hi_c;
   assign nif_p1_valid_o  = nif_p1_valid_c;
   assign nif_p1_word32_o = nif_w1_c;
   assign nif_p1_is_rvc_o = nif_i1_rvc_c;

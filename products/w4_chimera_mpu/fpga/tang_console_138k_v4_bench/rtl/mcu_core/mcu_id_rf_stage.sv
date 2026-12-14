@@ -51,6 +51,7 @@ module mcu_id_rf_stage #(
     input  logic [31:0]                ex_fp_wr_mask_i,
     input  logic                       vpu_sca_lanes_ready_i,
     input  logic                       vpu_scad_ready_i,
+    input  logic                       fpr_scrub_busy_i = 1'b0,
 
     // IF2 -> ID Inputs (Native NPIPE + IF1/IF2 BPU Prediction + W1.5 Sidecar Pipe-1)
     input  logic                       nif_ready_i,
@@ -63,7 +64,8 @@ module mcu_id_rf_stage #(
     input  logic                       nif_p1_valid_i,
     input  logic [31:0]                nif_p1_word32_i,
     input  logic                       nif_p1_is_rvc_i,
-    input  logic                       nif_acc_err_i = 1'b0,
+    input  logic                       nif_acc_err_i    = 1'b0,
+    input  logic                       nif_acc_err_hi_i = 1'b0,
 
     // Chimera-Nano Pipelined Guest µop Injection -> Shared CORE_NPIPE ID (2-Wide Pipe-0 + Pipe-1!)
     input  logic                       fe_pipe_valid_i,
@@ -85,6 +87,7 @@ module mcu_id_rf_stage #(
     output logic [31:0]                id_ir_o,
     output logic                       id_is_rvc_o,
     output logic                       id_acc_err_o,
+    output logic                       id_acc_err_hi_o,
     output mosaic_pkg::decode_ctl_t    np_dec_o,
     output logic                       np_id_is_fast_o,
     output logic                       np_id_lu_o,
@@ -198,6 +201,7 @@ module mcu_id_rf_stage #(
   logic [31:0]  id_ir_q;
   logic         id_is_rvc_q;
   logic         id_acc_err_q;
+  logic         id_acc_err_hi_q;
   bpu_pred_t    id_pred_q;
   fe_sideband_t id_sb_q;
 
@@ -249,6 +253,7 @@ module mcu_id_rf_stage #(
   assign id_ir_o         = id_ir_q;
   assign id_is_rvc_o     = id_is_rvc_q;
   assign id_acc_err_o    = id_acc_err_q;
+  assign id_acc_err_hi_o = id_acc_err_hi_q;
   // Guest pipe is strictly independent of native EX branch squash (`ex_squash_w`): use `np_flush_all_i`!
   assign fe_pipe_ready_o = in_guest_pipe_i && !np_stall_id_i && !np_flush_all_i;
 
@@ -362,7 +367,8 @@ module mcu_id_rf_stage #(
                                 (((id_p0_fp_fast_c && np_fp_dec_c.is_alu) || id_p1_fp_act_c) && !vpu_sca_lanes_ready_i) ||
                                 (id_p0_fp_fast_c && np_fp_dec_c.is_divsqrt && !vpu_scad_ready_i)
                               );
-  wire np_id_fp_haz_c       = p0_fp_sb_haz_c || p1_fp_sb_haz_c || fp_struct_haz_c;
+  wire np_id_fp_haz_c       = p0_fp_sb_haz_c || p1_fp_sb_haz_c || fp_struct_haz_c ||
+                              (fpr_scrub_busy_i && id_v_q && (id_p0_fp_fast_c || id_p1_fp_act_c || np_fp_dec_c.valid));
 
   // True 0-Cycle Load-Use on Pipe-0 (Native + Pure Guest ALU + Guest Store-Data)!
   // 1-Cycle Interlock ONLY for MUL-Use, Guest I08/Branch/NZCV Load-Use, Int-Load->FP-CVT, Pipe-0 LOAD->Pipe-1, FP Scoreboard, or Epoch Scrub!
@@ -1199,6 +1205,7 @@ module mcu_id_rf_stage #(
       id_from_guest_q <= 1'b0;
       id_p1_v_q       <= 1'b0;
       id_acc_err_q    <= 1'b0;
+      id_acc_err_hi_q <= 1'b0;
       ex_held_q       <= 1'b0;
     end else begin
       if (np_enter_i || np_flush_ex_i || !pipe_active_c) begin
@@ -1215,22 +1222,26 @@ module mcu_id_rf_stage #(
         id_from_guest_q <= 1'b0;
         id_p1_v_q       <= 1'b0;
         id_acc_err_q    <= 1'b0;
+        id_acc_err_hi_q <= 1'b0;
       end else if (!np_stall_id_i) begin
         if (in_guest_pipe_i) begin
           id_v_q          <= fe_pipe_valid_i;
           id_from_guest_q <= fe_pipe_valid_i;
           id_p1_v_q       <= fe_pipe_valid_i && fe_pipe_p1_valid_i;
           id_acc_err_q    <= 1'b0;
+          id_acc_err_hi_q <= 1'b0;
         end else if (nif_ready_i) begin
           id_v_q          <= 1'b1;
           id_from_guest_q <= 1'b0;
           id_p1_v_q       <= nif_p1_valid_i && !nif_acc_err_i;
           id_acc_err_q    <= nif_acc_err_i;
+          id_acc_err_hi_q <= nif_acc_err_hi_i;
         end else begin
           id_v_q          <= 1'b0;
           id_from_guest_q <= 1'b0;
           id_p1_v_q       <= 1'b0;
           id_acc_err_q    <= 1'b0;
+          id_acc_err_hi_q <= 1'b0;
         end
       end
     end

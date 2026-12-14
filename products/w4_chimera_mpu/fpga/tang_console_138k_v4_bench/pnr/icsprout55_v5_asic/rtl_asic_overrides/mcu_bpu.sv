@@ -77,6 +77,7 @@ module mcu_bpu (
     output logic [63:0] pmu_mispreds_o,
 
     // [A0-P1-01]: Zero-overhead MBIST collar across 6x BPU ECOS SRAMs (0=btb0,1=btb1,2=t0,3=t1,4=t2,5=ibtb)
+    input  logic        mbist_hold_i = 1'b0,
     input  logic        mbist_en_i   = 1'b0,
     input  logic        mbist_we_i   = 1'b0,
     input  logic [2:0]  mbist_sel_i  = 3'd0,
@@ -222,8 +223,8 @@ module mcu_bpu (
                                        upd_i.pc[31:29], (upd_i.pc[19:11] ^ upd_i.pc[28:20]), upd_i.pc[10:9],
                                        (upd_i.is_guest & upd_i.pc[0])};
   wire        upd_sel_way_c         = upd_i.btb_way;
-  wire        wr_btb_w0_en_c        = scrub_busy_q ? (scrub_idx_q[9:8] == 2'd0) : (upd_btb_alloc_c && !upd_sel_way_c);
-  wire        wr_btb_w1_en_c        = scrub_busy_q ? (scrub_idx_q[9:8] == 2'd0) : (upd_btb_alloc_c &&  upd_sel_way_c);
+  wire        wr_btb_w0_en_c        = !mbist_hold_i && (scrub_busy_q ? (scrub_idx_q[9:8] == 2'd0) : (upd_btb_alloc_c && !upd_sel_way_c));
+  wire        wr_btb_w1_en_c        = !mbist_hold_i && (scrub_busy_q ? (scrub_idx_q[9:8] == 2'd0) : (upd_btb_alloc_c &&  upd_sel_way_c));
   wire [55:0] wr_btb_dat_c          = (scrub_busy_q || upd_clear_false_btb_c)
                                     ? 56'd0
                                     : {1'b1, wr_btb_tag_c, upd_i.target[31:0],
@@ -253,7 +254,11 @@ module mcu_bpu (
     wr_t2_en_c  = 1'b0;
     wr_t2_dat_c = 14'd0;
 
-    if (scrub_busy_q) begin
+    if (mbist_hold_i) begin
+      wr_t0_en_c  = 1'b0;
+      wr_t1_en_c  = 1'b0;
+      wr_t2_en_c  = 1'b0;
+    end else if (scrub_busy_q) begin
       wr_t0_en_c  = 1'b1;
       wr_t0_dat_c = 5'b000_01;
       wr_t1_en_c  = !scrub_idx_q[9];
@@ -301,8 +306,8 @@ module mcu_bpu (
 
   // History-Hashed iBTB Update (indirect JALR excluding returns!)
   wire [5:0]  wr_ib_idx_c = scrub_busy_q ? scrub_idx_q[5:0] : hash_ib_idx(upd_i.pc, upd_i.ghr, upd_i.is_guest);
-  wire        wr_ib_en_c  = scrub_busy_q ? (scrub_idx_q[9:6] == 4'd0)
-                                         : (upd_i.valid && upd_i.is_indir && upd_i.mispred);
+  wire        wr_ib_en_c  = !mbist_hold_i && (scrub_busy_q ? (scrub_idx_q[9:6] == 4'd0)
+                                                           : (upd_i.valid && upd_i.is_indir && upd_i.mispred));
   wire [41:0] wr_ib_dat_c = scrub_busy_q ? 42'd0
                                          : {1'b1, upd_i.is_guest, hash_ib_tag(upd_i.pc, upd_i.ghr, upd_i.is_guest, guest_epoch_i), upd_i.target[31:0]};
 
@@ -563,7 +568,7 @@ module mcu_bpu (
         scrub_idx_q  <= 10'd0;
         btb_rr_q     <= 1'b0;
         rd_v_q       <= 1'b0;
-      end else if (scrub_busy_q) begin
+      end else if (scrub_busy_q && !mbist_hold_i) begin
         if (scrub_idx_q == 10'h3FF) begin
           scrub_busy_q <= 1'b0;
           scrub_idx_q  <= 10'd0;

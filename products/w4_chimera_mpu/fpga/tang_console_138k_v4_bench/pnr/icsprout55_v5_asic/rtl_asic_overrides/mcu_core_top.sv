@@ -253,7 +253,7 @@ module mcu_core_top #(
   logic [63:0] bpu_pmu_preds_w, bpu_pmu_mispreds_w;
 
   // ID/RF (Compact Hybrid Split Hot-FF + Cold-SRAM 512x64b)
-  logic        id_v_w, id_from_guest_w, id_is_rvc_w, id_acc_err_w, np_id_is_fast_w, np_id_lu_w, np_id_drain_w;
+  logic        id_v_w, id_from_guest_w, id_is_rvc_w, id_acc_err_w, id_acc_err_hi_w, np_id_is_fast_w, np_id_lu_w, np_id_drain_w;
   logic        id_wr_nzcv_w, fe_pipe_ready_w, slow_rf_busy_w;
   logic [7:0]  id_tos_busy_mask_w;
   logic [63:0] id_pc_w, id_next_pc_w;
@@ -368,13 +368,13 @@ module mcu_core_top #(
   logic [31:0] chim_code_lim_w, chim_cf_lim_w;
   logic        chim_code_bounds_wr_w;
   logic        stb_bus_err_clr_w;
-  logic        nif_acc_err_w;
+  logic        nif_acc_err_w, nif_acc_err_hi_w;
 
   // Chimera-Nano Pure Microcoded Frontend (Slow FSM + 1.00 uop/cyc Pipelined FE_STREAM!)
   logic [63:0] g_lookup_pc_w, g_arch_pc_w, g_linmem_grow_lim_w;
   logic        g_ibuf_refill_start_w, g_ibuf_hi_oob_w, fe_uop_valid_w;
   logic        g_vrf_clr_lo16_w;
-  logic [15:0] g_vrf_clr_mask_w;
+  logic [15:0] g_vrf_clr_mask_w, vrf_init_lo16_w;
   logic [31:0] fe_uop_insn32_w;
   fe_sideband_t fe_uop_sb_w;
   logic        in_guest_pipe_w, fe_pipe_valid_w, fe_pipe_p1_valid_w;
@@ -461,8 +461,15 @@ module mcu_core_top #(
   wire np_stall_id_c    = np_stall_ex_c || np_id_lu_w || np_id_drain_w || ex_i08_defer_w;
   // `!ex_v_w` already guarantees `!ex_squash_w`; removing redundant `!ex_squash_w` severs EX->np_flush_mem_i->LSU CE!
   // Drain in-flight scalar FP pipeline & scoreboard before CSR/VPU/IRQ/CORE_EXEC handoff (100% exact fflags/FPR!)
+  // [R2-A0-P3-01]: Mirrored FPR scrub busy wire (tied 0 on 1-cycle-reset ASIC FF FPR)
+  logic fpr_scrub_busy_w;
+  wire  id_is_fp_opc_c   = id_v_w && !id_is_rvc_w && ((id_ir_w[6:2] == 5'b00001) || (id_ir_w[6:2] == 5'b01001) ||
+                           (id_ir_w[6:4] == 3'b100) || (id_ir_w[6:3] == 4'b1010));
+  wire  slow_is_fp_opc_c = !ibuf_fetch_is_rvc_w && ((ibuf_win64_w[6:2] == 5'b00001) || (ibuf_win64_w[6:2] == 5'b01001) ||
+                           (ibuf_win64_w[6:4] == 3'b100) || (ibuf_win64_w[6:3] == 4'b1010));
   wire np_id_handoff_c  = in_npipe_c && !ex_redir_w && !ex_v_w && !mem_v_w && !wb_v_w && !np_id_lu_w &&
                           !fp_pipe_busy_w && !fp_ld_skid_v_q && !fp_p1_hold_v_q && (fp_busy_mask_q == 32'd0) &&
+                          !(fpr_scrub_busy_w && id_is_fp_opc_c) &&
                           stb_empty_w && !stb_drain_active_w && !ic_fill_busy_w && np_id_drain_w;
   wire guest_pipe_trap_c= in_guest_pipe_c && (ex_i08_oob_w || ex_div_trap_w || np_mem_err_w);
   wire np_flush_all_c   = (in_npipe_c && np_mem_err_w) || np_id_handoff_c || guest_pipe_trap_c;
@@ -655,9 +662,10 @@ module mcu_core_top #(
       .w0_we_i    (fpr_w0_we_c),
       .w0_addr_i  (fpr_w0_addr_c),
       .w0_data_i  (fpr_w0_data_c),
-      .w1_we_i    (fpr_w1_we_c),
-      .w1_addr_i  (fpr_w1_addr_c),
-      .w1_data_i  (fpr_w1_data_c)
+      .w1_we_i          (fpr_w1_we_c),
+      .w1_addr_i        (fpr_w1_addr_c),
+      .w1_data_i        (fpr_w1_data_c),
+      .fpr_scrub_busy_o (fpr_scrub_busy_w)
   );
 
   wire [1:0]  fpr_r0_fmt_c  = in_npipe_c ? ex_fp_sfmt_w : (rvv_dec_w.is_op ? rvv_dec_w.fp_fmt : cur_fp_dec_w.src_fmt);
@@ -845,14 +853,26 @@ module mcu_core_top #(
   logic [63:0] l0_pmu_hits_reg_q, l0_pmu_misses_reg_q, l0_pmu_invs_reg_q, l0_pmu_scrubs_reg_q;
   logic [63:0] chim_oob_traps_reg_q, chim_cstack_ops_reg_q, arch_pc_reg_q;
 
-  logic [63:0] mb_if_dout_w, mb_bpu_dout_w, mb_rf_dout_w, mb_fe_dout_w;
-  logic [127:0] mb_vpu_dout_w;
-  logic [5:0]  mbist_sel_q;
-  wire         mb_en_if_c  = mbist_en_i && (mbist_sel_i[5:4] == 2'b00);
-  wire         mb_en_bpu_c = mbist_en_i && (mbist_sel_i[5:3] == 3'b010) && (mbist_sel_i[2:0] <= 3'd5);
-  wire         mb_en_rf_c  = mbist_en_i && (mbist_sel_i == 6'd22);
-  wire         mb_en_vpu_c = mbist_en_i && (mbist_sel_i == 6'd23);
-  wire         mb_en_fe_c  = mbist_en_i && ((mbist_sel_i[5:3] == 3'b011) || mbist_sel_i[5]);
+  logic [63:0]  mb_if_dout_w, mb_bpu_dout_w, mb_rf_dout_w, mb_fe_dout_w;
+  logic [127:0] mb_vpu_dout_w, mb_lsu_dout_w;
+  logic [5:0]   mbist_sel_q;
+  // [R2-A0-P1-01]: Complete 58/58 ECOS hard-SRAM MBIST collar decode across 6-bit mbist_sel_i:
+  //   0..8                        (9):  I-Cache 512x64 (data 0..7, tag 8)
+  //   14..15                      (2):  Chimera Nano 256x64 (14=LUT, 15=TPL)
+  //   16..21                      (6):  BPU (BTB, T0/1/2, iBTB, RAS/meta)
+  //   22                          (1):  RF cold 512x64
+  //   23                          (1):  VPU VRF 32x128
+  //   24..30                      (7):  Chimera FE local SRAMs
+  //   32..62 (sel[1:0] != 2'd3)  (24):  BSRAM-UOC 512x64 (2 ways x 4 dbanks x 3 slices)
+  //   35,39,43,47,51,55,59,63     (8):  Tile-L0 32x128 (2 banks x 4 slices, sel[4]=bank, sel[3:2]=slice)
+  wire          mb_en_if_c  = mbist_en_i && (mbist_sel_i <= 6'd8);
+  wire          mb_en_bpu_c = mbist_en_i && (mbist_sel_i[5:3] == 3'b010) && (mbist_sel_i[2:0] <= 3'd5);
+  wire          mb_en_rf_c  = mbist_en_i && (mbist_sel_i == 6'd22);
+  wire          mb_en_vpu_c = mbist_en_i && (mbist_sel_i == 6'd23);
+  wire          mb_en_lsu_c = mbist_en_i && mbist_sel_i[5] && (mbist_sel_i[1:0] == 2'd3);
+  wire          mb_en_fe_c  = mbist_en_i && ((mbist_sel_i[5:1] == 5'b00111) ||
+                                             ((mbist_sel_i[5:3] == 3'b011) && (mbist_sel_i[2:0] <= 3'd6)) ||
+                                             (mbist_sel_i[5] && (mbist_sel_i[1:0] != 2'd3)));
 
   mcu_if_stage #(.RESET_PC(RESET_PC), .ASIC_PIPE_OPT(ASIC_PIPE_OPT)) u_if_stage (
       .clk_i                 (clk_i),
@@ -893,6 +913,7 @@ module mcu_core_top #(
       .nif_p1_word32_o       (nif_p1_word32_w),
       .nif_p1_is_rvc_o       (nif_p1_is_rvc_w),
       .nif_acc_err_o         (nif_acc_err_w),
+      .nif_acc_err_hi_o      (nif_acc_err_hi_w),
       .lookup_pc_i           (guest_mode_c ? g_lookup_pc_w : pc_q),
       .ibuf_inval_i          (ibuf_inval_q),
       .ibuf_refill_start_i   (guest_mode_c ? g_ibuf_refill_start_w : host_ibuf_refill_q),
@@ -952,6 +973,7 @@ module mcu_core_top #(
       .g_ras_cnt_o          (bpu_g_ras_cnt_w),
       .pmu_preds_o          (bpu_pmu_preds_w),
       .pmu_mispreds_o       (bpu_pmu_mispreds_w),
+      .mbist_hold_i         (mbist_en_i),
       .mbist_en_i           (mb_en_bpu_c),
       .mbist_we_i           (mbist_we_i),
       .mbist_sel_i          (mbist_sel_i[2:0]),
@@ -980,6 +1002,7 @@ module mcu_core_top #(
       .ex_fp_wr_mask_i       (ex_fp_wr_mask_w),
       .vpu_sca_lanes_ready_i (sca_lanes_ready_w),
       .vpu_scad_ready_i      (scad_ready_w && !ex_scad_fire_w),
+      .fpr_scrub_busy_i      (fpr_scrub_busy_w),
       .nif_ready_i        (nif_ready_w),
       .nif_pc_i           (nif_pc_w),
       .nif_next_pc_i      (nif_next_pc_w),
@@ -991,6 +1014,7 @@ module mcu_core_top #(
       .nif_p1_word32_i    (nif_p1_word32_w),
       .nif_p1_is_rvc_i    (nif_p1_is_rvc_w),
       .nif_acc_err_i      (nif_acc_err_w),
+      .nif_acc_err_hi_i   (nif_acc_err_hi_w),
       .fe_pipe_valid_i    (fe_pipe_valid_w),
       .fe_pipe_pc_i       (fe_pipe_pc_w),
       .fe_pipe_insn32_i   (fe_pipe_insn32_w),
@@ -1008,6 +1032,7 @@ module mcu_core_top #(
       .id_ir_o            (id_ir_w),
       .id_is_rvc_o        (id_is_rvc_w),
       .id_acc_err_o       (id_acc_err_w),
+      .id_acc_err_hi_o    (id_acc_err_hi_w),
       .np_dec_o           (np_dec_w),
       .np_id_is_fast_o    (np_id_is_fast_w),
       .np_id_lu_o         (np_id_lu_w),
@@ -1367,7 +1392,13 @@ module mcu_core_top #(
       .g_wb_gnt_o              (g_wb_gnt_w),
       .g_wb_ack_o              (g_wb_ack_w),
       .g_wb_err_o              (g_wb_err_w),
-      .g_wb_dat_o              (g_wb_rdat_w)
+      .g_wb_dat_o              (g_wb_rdat_w),
+      .mbist_en_i              (mb_en_lsu_c),
+      .mbist_we_i              (mbist_we_i),
+      .mbist_sel_i             (mbist_sel_i[4:2]),
+      .mbist_addr_i            (mbist_addr_i[4:0]),
+      .mbist_din_i             (mbist_din_i),
+      .mbist_dout_o            (mb_lsu_dout_w)
   );
 
   wire [3:0] pipe_wb_guest_cnt_c = (in_guest_pipe_c && wb_v_w)
@@ -1651,6 +1682,7 @@ module mcu_core_top #(
       .g_vrf_wdata_o         (g_vrf_wdata_w),
       .g_vrf_clr_lo16_o      (g_vrf_clr_lo16_w),
       .g_vrf_clr_mask_o      (g_vrf_clr_mask_w),
+      .vrf_init_lo16_i       (vrf_init_lo16_w),
       .vrf_rdata_i           (ext_vrf_rdata_w),
       .fe_sca0_req_o         (fe_sca0_req_w),
       .sca0_rsp_i            (sca0_rsp_w),
@@ -1701,6 +1733,7 @@ module mcu_core_top #(
       .g_greg_flags_o        (g_greg_flags_w),
       .g_vsp_o               (g_vsp_w),
       .g_cf_valid_o          (g_cf_valid_w),
+      .mbist_hold_i          (mbist_en_i),
       .mbist_en_i            (mb_en_fe_c),
       .mbist_we_i            (mbist_we_i),
       .mbist_sel_i           (mbist_sel_i),
@@ -1769,6 +1802,7 @@ module mcu_core_top #(
       .ext_vrf_raddr_i     (ext_vrf_ra_c),
       .ext_vrf_rdata_o     (ext_vrf_rdata_w),
       .v0_mask_o           (vpu_v0_mask_w),
+      .vrf_init_lo16_o     (vrf_init_lo16_w),
       .mbist_en_i          (mb_en_vpu_c),
       .mbist_we_i          (mbist_we_i),
       .mbist_addr_i        (mbist_addr_i[4:0]),
@@ -1781,11 +1815,12 @@ module mcu_core_top #(
     else if (mbist_en_i) mbist_sel_q <= mbist_sel_i;
   end
   always_comb begin : comb_top_mbist_out
-    if (mbist_sel_q[5] || (mbist_sel_q[5:3] == 3'b011)) mbist_dout_o = {64'd0, mb_fe_dout_w};
-    else if (mbist_sel_q == 6'd23)                       mbist_dout_o = mb_vpu_dout_w;
-    else if (mbist_sel_q == 6'd22)                       mbist_dout_o = {64'd0, mb_rf_dout_w};
-    else if (mbist_sel_q[5:3] == 3'b010)                 mbist_dout_o = {64'd0, mb_bpu_dout_w};
-    else                                                 mbist_dout_o = {64'd0, mb_if_dout_w};
+    if (mbist_sel_q[5] && (mbist_sel_q[1:0] == 2'd3))                                        mbist_dout_o = mb_lsu_dout_w;
+    else if (mbist_sel_q[5] || (mbist_sel_q[5:3] == 3'b011) || (mbist_sel_q[5:1] == 5'b00111)) mbist_dout_o = {64'd0, mb_fe_dout_w};
+    else if (mbist_sel_q == 6'd23)                                                           mbist_dout_o = mb_vpu_dout_w;
+    else if (mbist_sel_q == 6'd22)                                                           mbist_dout_o = {64'd0, mb_rf_dout_w};
+    else if (mbist_sel_q[5:3] == 3'b010)                                                     mbist_dout_o = {64'd0, mb_bpu_dout_w};
+    else                                                                                     mbist_dout_o = {64'd0, mb_if_dout_w};
   end
 
   // =========================================================================
@@ -1934,7 +1969,7 @@ module mcu_core_top #(
             end else if (np_enter_c) begin
               st_q <= CORE_NPIPE;
             end else if (ibuf_hit_w) begin
-              if (!slow_rf_busy_w) begin
+              if (!slow_rf_busy_w && !(fpr_scrub_busy_w && slow_is_fp_opc_c)) begin
                 cur_pc_q      <= pc_q;
                 cur_ir_q      <= ibuf_win64_w[31:0];
                 cur_is_rvc_q  <= ibuf_fetch_is_rvc_w;
@@ -1997,7 +2032,7 @@ module mcu_core_top #(
               core_trap_req_q.valid <= 1'b1;
               core_trap_req_q.epc   <= id_pc_w;
               core_trap_req_q.cause <= mosaic_pkg::EXC_INSN_ACCESS;
-              core_trap_req_q.tval  <= id_pc_w;
+              core_trap_req_q.tval  <= id_acc_err_hi_w ? (id_pc_w + 64'd2) : id_pc_w;
               pc_q                  <= {mtvec_w[63:2], 2'b00};
               ibuf_inval_q          <= 1'b1;
               st_q                  <= CORE_FETCH;

@@ -225,31 +225,76 @@ static void test_rd_timeout_and_quarantine() {
             h.dut.timeout_alert_o == 1,
         "1A.2: M0 4-beat read timeout emits exact 4 SLVERR beats, RLAST ONLY on Beat 3, stable under RREADY=0");
 
-  // Test 1B: Immediately launch a NEW read on M1 to SLV0 (0x4000_0100) while SLV0 is quarantined!
+  // Test 1B ([R2-A0-P2-01]): Permanently dead / still-quarantined slave Txn #2 (4-beat burst) & Txn #3
+  // MUST fast-terminate with exact ARLEN+1 SLVERR beats (ZERO hang, ZERO SLV0 AR leak!) while
+  // s0_rready_o=1 keeps sinking late orphans; post-orphan recovery read gets fresh SLV0 data!
   h.dut.m0_rready_i  = 1;
-  h.dut.m1_arvalid_i = 1;
-  h.dut.m1_araddr_i  = 0x40000100ULL;
-  h.dut.m1_arlen_i   = 0;
   h.dut.m1_rready_i  = 1;
   h.dut.s0_arready_i = 1;
-  h.dut.eval();
-
   bool leaked_ar_during_q = false;
-  bool leaked_r_to_masters = false;
   bool orphan_sunk_ok = true;
+  bool q_txn2_ok = false, q_txn3_ok = false;
 
-  // First 3 cycles: verify SLV0 AR is blocked & quarantine holds s0_rready_o == 1
-  for (int i = 0; i < 3; ++i) {
+  // Txn #2 while SLV0 is quarantined (4-beat ARLEN=3 on M1!)
+  {
+    h.dut.m1_arvalid_i = 1;
+    h.dut.m1_araddr_i  = 0x40000100ULL;
+    h.dut.m1_arlen_i   = 3;
     h.dut.eval();
-    if (h.dut.s0_arvalid_o) leaked_ar_during_q = true;
-    if (h.dut.m0_rvalid_o || h.dut.m1_rvalid_o) leaked_r_to_masters = true;
-    if (!h.dut.s0_rready_o) orphan_sunk_ok = false;
-    bool m1_ar_hs = (h.dut.m1_arvalid_i && h.dut.m1_arready_o);
-    h.tick();
-    if (m1_ar_hs) h.dut.m1_arvalid_i = 0;
+    int beats = 0;
+    bool ok = true;
+    for (int i = 0; i < 24; ++i) {
+      h.dut.eval();
+      if (h.dut.s0_arvalid_o) leaked_ar_during_q = true;
+      if (!h.dut.s0_rready_o) orphan_sunk_ok = false;
+      bool ar_hs = (h.dut.m1_arvalid_i && h.dut.m1_arready_o);
+      bool r_hs  = (h.dut.m1_rvalid_o  && h.dut.m1_rready_i);
+      if (r_hs) {
+        if (h.dut.m1_rresp_o != 2 || h.dut.m1_rdata_o != 0xDEAD713EDEAD713EULL) ok = false;
+        if ((beats < 3 && h.dut.m1_rlast_o) || (beats == 3 && !h.dut.m1_rlast_o)) ok = false;
+        beats++;
+      }
+      bool done = r_hs && (h.dut.m1_rlast_o != 0);
+      h.tick();
+      if (ar_hs) h.dut.m1_arvalid_i = 0;
+      if (done) break;
+    }
+    h.dut.m1_arvalid_i = 0;
+    q_txn2_ok = (beats == 4) && ok;
   }
 
+  // Txn #3 while SLV0 is STILL permanently dead & quarantined (single-beat on M0!)
+  {
+    h.dut.m0_arvalid_i = 1;
+    h.dut.m0_araddr_i  = 0x40000180ULL;
+    h.dut.m0_arlen_i   = 0;
+    h.dut.eval();
+    int beats = 0;
+    bool ok = true;
+    for (int i = 0; i < 20; ++i) {
+      h.dut.eval();
+      if (h.dut.s0_arvalid_o) leaked_ar_during_q = true;
+      if (!h.dut.s0_rready_o) orphan_sunk_ok = false;
+      bool ar_hs = (h.dut.m0_arvalid_i && h.dut.m0_arready_o);
+      bool r_hs  = (h.dut.m0_rvalid_o  && h.dut.m0_rready_i);
+      if (r_hs) {
+        if (h.dut.m0_rresp_o != 2 || h.dut.m0_rdata_o != 0xDEAD713EDEAD713EULL || !h.dut.m0_rlast_o) ok = false;
+        beats++;
+      }
+      bool done = r_hs && (h.dut.m0_rlast_o != 0);
+      h.tick();
+      if (ar_hs) h.dut.m0_arvalid_i = 0;
+      if (done) break;
+    }
+    h.dut.m0_arvalid_i = 0;
+    q_txn3_ok = (beats == 1) && ok;
+  }
+
+  CHECK(q_txn2_ok && q_txn3_ok && !leaked_ar_during_q && orphan_sunk_ok,
+        "1B.1: Quarantined dead-slave Read Txn #2 (4-beat) & #3 fast-terminate SLVERR w/ ZERO hang & ZERO SLV0 AR leak");
+
   // Now SLV0 wakes up and sends its 4 ORPHANED beats (0xBAAD_0000..0003, RLAST=0,0,0,1)
+  bool leaked_r_to_masters = false;
   for (int b = 0; b < 4; ++b) {
     h.dut.s0_rvalid_i = 1;
     h.dut.s0_rdata_i  = 0xBAAD000000000000ULL | uint64_t(b);
@@ -260,18 +305,22 @@ static void test_rd_timeout_and_quarantine() {
     if (h.dut.s0_arvalid_o) leaked_ar_during_q = true;
     if (h.dut.m0_rvalid_o || h.dut.m1_rvalid_o) leaked_r_to_masters = true;
     if (!h.dut.s0_rready_o) orphan_sunk_ok = false;
-    bool m1_ar_hs = (h.dut.m1_arvalid_i && h.dut.m1_arready_o);
     h.tick();
-    if (m1_ar_hs) h.dut.m1_arvalid_i = 0;
   }
   h.dut.s0_rvalid_i = 0;
   h.dut.s0_rlast_i  = 0;
   h.dut.eval();
 
   CHECK(!leaked_ar_during_q && !leaked_r_to_masters && orphan_sunk_ok,
-        "1B.1: Quarantine blocks new SLV0 AR grants & sinks all 4 orphaned R beats without master hijack");
+        "1B.2: Quarantine sinks all 4 orphaned R beats without master hijack and clears cleanly");
 
-  // Now quarantine has cleared! M1's waiting read should immediately issue AR to SLV0!
+  // Now quarantine has cleared! Issue fresh post-recovery read on M1 -> must reach SLV0 & get exact data!
+  h.dut.m1_arvalid_i = 1;
+  h.dut.m1_araddr_i  = 0x40000100ULL;
+  h.dut.m1_arlen_i   = 0;
+  h.dut.m1_rready_i  = 1;
+  h.dut.s0_arready_i = 1;
+  h.dut.eval();
   bool m1_ar_seen = false;
   uint32_t m1_ar_addr = 0;
   for (int i = 0; i < 10; ++i) {
@@ -317,7 +366,7 @@ static void test_rd_timeout_and_quarantine() {
     }
   }
   CHECK(m1_ar_seen && (m1_ar_addr == 0x00000100U) && m1_got_fresh,
-        "1B.2: Post-quarantine M1 read granted cleanly and receives exact fresh SLV0 data");
+        "1B.3: Post-quarantine M1 read granted cleanly and receives exact fresh SLV0 data");
 }
 
 // Test 1C: Mid-burst read timeout (SLV0 sends Beat 0 & Beat 1 OKAY, then hangs before Beat 2!)
@@ -515,36 +564,50 @@ static void test_wr_timeout_and_quarantine() {
   CHECK(bvalid_seen && (got_bresp == 2) && b_stable,
         "2A.2: Write timeout returns stable BVALID + BRESP=SLVERR across BREADY=0 backpressure");
 
-  // Test 2B: Immediately issue Write #2 to SLV0 (0x4000_2000) while SLV0 is quarantined!
-  h.dut.m1_awvalid_i = 1;
-  h.dut.m1_awaddr_i  = 0x40002000ULL;
-  h.dut.m1_wvalid_i  = 1;
-  h.dut.m1_wdata_i   = 0xAABBCCDDEEFF0011ULL;
-  h.dut.m1_wstrb_i   = 0xFF;
-  h.dut.m1_wlast_i   = 1;
+  // Test 2B ([R2-A0-P2-01]): Permanently dead / quarantined write slave Txn #2 & #3 fast-terminate
+  // with deterministic BRESP=SLVERR (ZERO hang, ZERO SLV0 AW leak!) while s0_bready_o=1 keeps sinking orphans!
   h.dut.m1_bready_i  = 1;
   h.dut.s0_awready_i = 1;
   h.dut.s0_wready_i  = 1;
-  h.dut.eval();
-
   bool leaked_aw = false;
-  bool leaked_b  = false;
   bool q_bready  = true;
+  bool q_wr2_ok  = false, q_wr3_ok = false;
 
-  for (int i = 0; i < 4; ++i) {
-    if (h.dut.s0_awvalid_o) leaked_aw = true;
-    if (h.dut.m1_bvalid_o)  leaked_b  = true;
-    if (!h.dut.s0_bready_o) q_bready  = false;
-    bool aw_hs = (h.dut.m1_awvalid_i && h.dut.m1_awready_o);
-    bool w_hs  = (h.dut.m1_wvalid_i  && h.dut.m1_wready_o);
-    h.tick();
-    if (aw_hs) h.dut.m1_awvalid_i = 0;
-    if (w_hs)  h.dut.m1_wvalid_i  = 0;
+  for (int txn = 0; txn < 2; ++txn) {
+    h.dut.m1_awvalid_i = 1;
+    h.dut.m1_awaddr_i  = (txn == 0) ? 0x40002000ULL : 0x40002080ULL;
+    h.dut.m1_wvalid_i  = 1;
+    h.dut.m1_wdata_i   = 0xAABBCCDDEEFF0011ULL + uint64_t(txn);
+    h.dut.m1_wstrb_i   = 0xFF;
+    h.dut.m1_wlast_i   = 1;
+    h.dut.eval();
+    bool got_b = false;
+    for (int i = 0; i < 20; ++i) {
+      h.dut.eval();
+      if (h.dut.s0_awvalid_o) leaked_aw = true;
+      if (!h.dut.s0_bready_o) q_bready  = false;
+      bool aw_hs = (h.dut.m1_awvalid_i && h.dut.m1_awready_o);
+      bool w_hs  = (h.dut.m1_wvalid_i  && h.dut.m1_wready_o);
+      bool b_hs  = (h.dut.m1_bvalid_o  && h.dut.m1_bready_i);
+      if (b_hs) got_b = (h.dut.m1_bresp_o == 2); // AXI_RESP_SLVERR
+      h.tick();
+      if (aw_hs) h.dut.m1_awvalid_i = 0;
+      if (w_hs)  h.dut.m1_wvalid_i  = 0;
+      if (b_hs)  break;
+    }
+    h.dut.m1_awvalid_i = 0;
+    h.dut.m1_wvalid_i  = 0;
+    if (txn == 0) q_wr2_ok = got_b;
+    else          q_wr3_ok = got_b;
   }
 
+  CHECK(q_wr2_ok && q_wr3_ok && !leaked_aw && q_bready,
+        "2B.1: Quarantined dead-slave Write Txn #2 & #3 fast-terminate SLVERR w/ ZERO hang & ZERO SLV0 AW leak");
+
   // Now SLV0 emits orphaned BVALID (BRESP=DECERR=3 to make any hijack unmistakable!)
+  bool leaked_b = false;
   h.dut.s0_bvalid_i = 1;
-  h.dut.s0_bresp_i  = 3; // Orphaned DECERR must be discarded, NOT delivered to Write #2!
+  h.dut.s0_bresp_i  = 3;
   h.dut.s0_bid_i    = 1;
   h.dut.eval();
   if (h.dut.s0_awvalid_o) leaked_aw = true;
@@ -556,9 +619,19 @@ static void test_wr_timeout_and_quarantine() {
   h.dut.eval();
 
   CHECK(!leaked_aw && !leaked_b && q_bready,
-        "2B.1: Write quarantine blocks Write #2 AW & sinks orphaned BVALID without master hijack");
+        "2B.2: Write quarantine sinks orphaned BVALID without master hijack and clears cleanly");
 
-  // Quarantine cleared -> Write #2 should now reach SLV0 and get its own fresh BRESP=OKAY!
+  // Quarantine cleared -> fresh post-recovery Write #4 reaches SLV0 and gets its own fresh BRESP=OKAY!
+  h.dut.m1_awvalid_i = 1;
+  h.dut.m1_awaddr_i  = 0x40002000ULL;
+  h.dut.m1_wvalid_i  = 1;
+  h.dut.m1_wdata_i   = 0xAABBCCDDEEFF0011ULL;
+  h.dut.m1_wstrb_i   = 0xFF;
+  h.dut.m1_wlast_i   = 1;
+  h.dut.m1_bready_i  = 1;
+  h.dut.s0_awready_i = 1;
+  h.dut.s0_wready_i  = 1;
+  h.dut.eval();
   bool w2_aw = false, w2_w = false;
   uint32_t w2_addr = 0;
   for (int i = 0; i < 10; ++i) {
@@ -594,7 +667,7 @@ static void test_wr_timeout_and_quarantine() {
     }
   }
   CHECK(w2_aw && w2_w && (w2_addr == 0x00002000U) && w2_b_ok,
-        "2B.2: Post-quarantine Write #2 delivered cleanly and gets its own fresh BRESP=OKAY");
+        "2B.3: Post-quarantine Write delivered cleanly and gets its own fresh BRESP=OKAY");
 }
 
 // Test 2C: Split AW-accepted / W-stalled write timeout -> quarantine emits zero-strobe WLAST & drains BVALID!
@@ -1040,9 +1113,9 @@ int main(int argc, char** argv) {
     }
 
     if (inflight) {
-      // Launch an in-flight read to addr 16, then drop PLL lock mid-flight!
+      // Launch an in-flight read to addr 16, then drop PLL lock across delays 0..3!
       if (!h.launch_inflight(16, false, canary)) { recal_fail++; break; }
-      h.step_soc_cycle();
+      for (int d = 0; d < (tc & 3); ++d) h.step_soc_cycle();
     }
 
     // Trigger DDR3 EMIF recalibration (`ddr_ui_rst = 1`) while `rst_i == 0`!
@@ -1051,22 +1124,24 @@ int main(int argc, char** argv) {
     h.dut.ddr_pll_lock_i = 1;
 
     // Wait for recalibration + joint CDC re-sync!
-    // Check ZERO spurious mem_rsp_valid_o across entire recalibration window!
+    // [R2-A0-P2-01]:
+    //   - When `inflight == false`: ZERO `mem_rsp_valid_o` across entire recalibration & idle window!
+    //   - When `inflight == true`: `replay_req_q` transparently replays the interrupted READ to addr 16
+    //     post-recalibration and delivers EXACTLY ONE `mem_rsp_valid_o` with exact `pats[0]` data!
     int wait = 0;
-    // First wait at least 6 SoC cycles so sync sees ddr_rst_req_q even for 1-DDR-cycle glitches
+    int rsp_cnt = 0;
+    std::array<uint32_t, 8> replay_rdata{};
     for (int s = 0; s < 8; ++s) {
       if (h.dut.mem_rsp_valid_o) {
-        std::fprintf(stderr, "    [recal tc %d inflight=%d] rsp in s=%d rdata0=%08x exp=%08x\n",
-                     tc, (int)inflight, s, h.dut.mem_rsp_rdata_o[0], pats[0][0]);
-        recal_spurious++;
+        rsp_cnt++;
+        for (int k = 0; k < 8; ++k) replay_rdata[k] = h.dut.mem_rsp_rdata_o[k];
       }
       h.step_soc_cycle();
     }
     while ((!h.dut.ddr_calib_done_o || !h.dut.mem_req_ready_o) && wait++ < 500) {
       if (h.dut.mem_rsp_valid_o) {
-        std::fprintf(stderr, "    [recal tc %d inflight=%d] rsp in wait=%d rdata0=%08x\n",
-                     tc, (int)inflight, wait, h.dut.mem_rsp_rdata_o[0]);
-        recal_spurious++;
+        rsp_cnt++;
+        for (int k = 0; k < 8; ++k) replay_rdata[k] = h.dut.mem_rsp_rdata_o[k];
       }
       h.step_soc_cycle();
     }
@@ -1075,14 +1150,33 @@ int main(int argc, char** argv) {
       recal_fail++;
       break;
     }
+    // `cdc_busy_q <= 0` and `rsp_valid_q <= 1` assert on the same cycle! Sample the exit cycle before idle check.
+    if (h.dut.mem_rsp_valid_o) {
+      rsp_cnt++;
+      for (int k = 0; k < 8; ++k) replay_rdata[k] = h.dut.mem_rsp_rdata_o[k];
+    }
+    h.step_soc_cycle();
 
-    // Stay idle 16 cycles -> verify ZERO phantom responses
+    // Stay idle 16 cycles -> verify ZERO extra/phantom responses
     for (int s = 0; s < 16; ++s) {
       if (h.dut.mem_rsp_valid_o) {
-        std::fprintf(stderr, "    [recal tc %d] spurious rsp in idle cycle %d\n", tc, s);
+        rsp_cnt++;
         recal_spurious++;
       }
       h.step_soc_cycle();
+    }
+
+    if (!inflight) {
+      if (rsp_cnt != 0) {
+        std::fprintf(stderr, "    [recal tc %d idle] unexpected rsp_cnt=%d\n", tc, rsp_cnt);
+        recal_spurious++;
+      }
+    } else {
+      if (rsp_cnt != 1 || replay_rdata != pats[0]) {
+        std::fprintf(stderr, "    [recal tc %d inflight] replay mismatch! rsp_cnt=%d got=%08x exp=%08x\n",
+                     tc, rsp_cnt, replay_rdata[0], pats[0][0]);
+        recal_fail++;
+      }
     }
 
     // Verify all seeded blocks + canary are 100% intact & CDC toggle is cleanly in sync!
@@ -1097,7 +1191,33 @@ int main(int argc, char** argv) {
     }
   }
   CHECK(recal_fail == 0 && recal_spurious == 0,
-        "4C: 8x ddr_ui_rst recalibration (1/2/6/20 DDR cyc, idle+inflight, rst_i==0) -> zero phantom op & 100% bit-exact");
+        "4C: 8x ddr_ui_rst recalibration (idle=0 rsp, mid-flight READ replays exact 1x pats[0] post-recal!)");
+
+  // 4E ([R2-A0-P2-01]): Mid-flight WRITE interrupted by `ddr_ui_rst` (`rst_i == 0`) replays & commits exact data!
+  {
+    auto wr_pat = make_pat(0xBEEFCAFEU);
+    bool launched = h.launch_inflight(55, true, wr_pat);
+    h.step_soc_cycle();
+    h.dut.ddr_pll_lock_i = 0;
+    for (int d = 0; d < 6; ++d) h.step_ddr_cycle();
+    h.dut.ddr_pll_lock_i = 1;
+    int wr_rsp_cnt = 0;
+    for (int s = 0; s < 8; ++s) {
+      if (h.dut.mem_rsp_valid_o) wr_rsp_cnt++;
+      h.step_soc_cycle();
+    }
+    int w = 0;
+    while ((!h.dut.ddr_calib_done_o || !h.dut.mem_req_ready_o) && w++ < 500) {
+      if (h.dut.mem_rsp_valid_o) wr_rsp_cnt++;
+      h.step_soc_cycle();
+    }
+    if (h.dut.mem_rsp_valid_o) wr_rsp_cnt++;
+    h.step_soc_cycle();
+    std::array<uint32_t, 8> rb{};
+    bool rb_ok = launched && (w < 500) && (wr_rsp_cnt == 1) && h.do_read(55, rb) && (rb == wr_pat);
+    CHECK(rb_ok,
+          "4E: Mid-flight WRITE during ddr_ui_rst (rst_i==0) replays 1x post-recal and commits exact 256b data");
+  }
 
   // 4D: Reverse POR release order (`rst_i` drops BEFORE `ddr_pll_lock_i` rises!)
   {

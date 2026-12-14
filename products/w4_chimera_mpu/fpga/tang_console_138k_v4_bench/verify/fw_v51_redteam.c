@@ -1213,17 +1213,21 @@ static void test_a0_p0_01_vrf_security_and_live_icg(void) {
     check(c_ov == 21ULL,
           "A0-P0-01C vsp_q overflow (17th push at vsp==16) traps EXC_CHIM_UNKNOWN_OP(21) without wrapping");
 
-    // 8D: v128 locals zeroed on call setup (`FE_STREAM_CALL_SETUP` clears vrf_init_q[15:0] & ~vloc_mask)
+    // 8D: Sequential v128 callee calls clear returned callee v128 locals (`OP_RET` + `FE_STREAM_CALL_SETUP` zeroing!)
+    // Func 0 @ +0x00 (no v128 locals): call 1 (sets v1=secret, returns -> v1 cleared!), then call 2 (reads v1 -> MUST be 0!)
     for (int i = 0; i < 256; ++i) wcode[i] = 0x0B;
-    // Func 0 @ +0x00: load secret into local 1 (v1), then call Func 1
     p = 0;
+    wcode[p++] = 0x10; wcode[p++] = 0x01; // call 1
+    wcode[p++] = 0x10; wcode[p++] = 0x02; // call 2 (returns i32 lane 0 of uninitialized local 1)
+    wcode[p++] = 0x0B;
+    // Func 1 @ +0x20 (np=0, nloc=2, nr=0): load secret into local 1 (v1), return!
+    p = 0x20;
     wcode[p++] = 0x41; wcode[p++] = 0x00;
     wcode[p++] = 0xFD; wcode[p++] = 0x00; wcode[p++] = 0x00; wcode[p++] = 0x00;
     wcode[p++] = 0x21; wcode[p++] = 0x01; // local.set 1 (v1 = secret!)
-    wcode[p++] = 0x10; wcode[p++] = 0x01; // call 1
     wcode[p++] = 0x0B;
-    // Func 1 @ +0x20 (np=0, nloc=2, nr=1): read local 1 (uninitialized!) -> store to arena+0x20 & extract lane 0
-    p = 0x20;
+    // Func 2 @ +0x40 (np=0, nloc=2, nr=1): read local 1 (uninitialized!) -> store to arena+0x20 & extract lane 0
+    p = 0x40;
     wcode[p++] = 0x41; wcode[p++] = 0x20;
     wcode[p++] = 0x20; wcode[p++] = 0x01;
     wcode[p++] = 0xFD; wcode[p++] = 0x0B; wcode[p++] = 0x00; wcode[p++] = 0x00;
@@ -1231,15 +1235,76 @@ static void test_a0_p0_01_vrf_security_and_live_icg(void) {
     wcode[p++] = 0xFD; wcode[p++] = 0x1B; wcode[p++] = 0x00;
     wcode[p++] = 0x0B;
     for (uint64_t fi = 0; fi < 4ULL; ++fi) csr_write(0x7DD, fi << 57);
-    csr_write(0x7DD, (0ULL << 57) | (1ULL << 45) | (1ULL << 35) | (2ULL << 29) | (0ULL << 24) | 0x00ULL);
-    csr_write(0x7DD, (1ULL << 57) | (1ULL << 45) | (1ULL << 35) | (2ULL << 29) | (0ULL << 24) | 0x20ULL);
+    csr_write(0x7DD, (0ULL << 57) | (1ULL << 45) | (1ULL << 35) | (0ULL << 29) | (0ULL << 24) | 0x00ULL);
+    csr_write(0x7DD, (1ULL << 57) | (1ULL << 45) | (0ULL << 35) | (2ULL << 29) | (0ULL << 24) | 0x20ULL);
+    csr_write(0x7DD, (2ULL << 57) | (1ULL << 45) | (1ULL << 35) | (2ULL << 29) | (0ULL << 24) | 0x40ULL);
     csr_write(0x7D2, 0x2ULL); // local 1 is v128
     arena[8] = 0xAAAAAAAAU; arena[9] = 0xBBBBBBBBU; arena[10] = 0xCCCCCCCCU; arena[11] = 0xDDDDDDDDU;
     fence_i();
     uint64_t c_loc = redteam_launch_guest(GUEST_CODE_BASE, wasm_mode(1), 100000ULL, 0);
     int loc_zero_ok = (arena[8] == 0U && arena[9] == 0U && arena[10] == 0U && arena[11] == 0U && (uint32_t)g_trap_mtval == 0U);
     check(c_loc == 27ULL && loc_zero_ok,
-          "A0-P0-01D v128 locals zeroed on FE_STREAM_CALL_SETUP (callee sees 0, not caller v1 secret)");
+          "A0-P0-01D v128 locals zeroed across sequential callee calls (callee 2 sees 0, not callee 1 v1 secret)");
+
+    // 8F ([R2-A0-P2-02A]): Caller with live v128 local + vsp temp calling scalar callee preserves v128 local & vsp!
+    // Func 0 @ +0x00: local.set 1 (v1 = arena[0..3] = 0xCAFE1111..), push v128 temp (0x00000077 splat -> vsp=1),
+    //                 call 1 (scalar callee nloc=1 -> cs_vloc_req=0! pushes extra junk v128 onto vsp & returns early!),
+    //                 after OP_RET: extract vsp top (MUST be 0x77, proving vsp restored!), store local 1 to arena+0x20,
+    //                 extract local 1 lane 0 (MUST be 0xCAFE1111!), add both -> 0xCAFE1188!
+    for (int i = 0; i < 256; ++i) wcode[i] = 0x0B;
+    arena[0] = 0xCAFE1111U; arena[1] = 0xBEEF2222U; arena[2] = 0xDEAD3333U; arena[3] = 0xF00D4444U;
+    arena[8] = 0U; arena[9] = 0U; arena[10] = 0U; arena[11] = 0U;
+    p = 0;
+    wcode[p++] = 0x41; wcode[p++] = 0x00;
+    wcode[p++] = 0xFD; wcode[p++] = 0x00; wcode[p++] = 0x00; wcode[p++] = 0x00; // v128.load arena[0..3]
+    wcode[p++] = 0x21; wcode[p++] = 0x01; // local.set 1 (v1 = 0xCAFE1111..)
+    wcode[p++] = 0x41; wcode[p++] = 0xF7; wcode[p++] = 0x00; // i32.const 0x77 (SLEB128!)
+    wcode[p++] = 0xFD; wcode[p++] = 0x11; // i32x4.splat (vsp: 0 -> 1, v16 = 0x77)
+    wcode[p++] = 0x10; wcode[p++] = 0x01; // call 1 (scalar callee, nloc=1 -> cs_vloc_req=0)
+    wcode[p++] = 0xFD; wcode[p++] = 0x1B; wcode[p++] = 0x00; // i32x4.extract_lane 0 of restored vsp top (v16 == 0x77!)
+    wcode[p++] = 0x41; wcode[p++] = 0x20;
+    wcode[p++] = 0x20; wcode[p++] = 0x01; // local.get 1 (caller's preserved v1!)
+    wcode[p++] = 0xFD; wcode[p++] = 0x0B; wcode[p++] = 0x00; wcode[p++] = 0x00; // v128.store arena+0x20
+    wcode[p++] = 0x20; wcode[p++] = 0x01; // local.get 1
+    wcode[p++] = 0xFD; wcode[p++] = 0x1B; wcode[p++] = 0x00; // i32x4.extract_lane 0 (0xCAFE1111)
+    wcode[p++] = 0x6A; // i32.add -> 0xCAFE1111 + 0x77 = 0xCAFE1188
+    wcode[p++] = 0x0B;
+    // Func 1 @ +0x30 (np=0, nloc=1, nr=0 -> local 0 scalar only; pushes 2 junk v128 temps onto vsp & returns!)
+    p = 0x30;
+    wcode[p++] = 0x41; wcode[p++] = 0x09;
+    wcode[p++] = 0xFD; wcode[p++] = 0x11; // i32x4.splat (vsp: 1 -> 2, junk 0x09)
+    wcode[p++] = 0x41; wcode[p++] = 0x0A;
+    wcode[p++] = 0xFD; wcode[p++] = 0x11; // i32x4.splat (vsp: 2 -> 3, junk 0x0A)
+    wcode[p++] = 0x0F; // explicit return with non-empty callee vsp!
+    wcode[p++] = 0x0B;
+    // Func 2 @ +0x50 (np=0, nloc=2, nr=0 -> declares local 1 v128! Overlaps caller's live v1 -> MUST trap mcause=21!)
+    p = 0x50;
+    wcode[p++] = 0x0B;
+    // Entry 8G @ +0x60: caller sets v1, then calls Func 2 (overlapping v128 local 1 -> MUST trap 21!)
+    p = 0x60;
+    wcode[p++] = 0x41; wcode[p++] = 0x00;
+    wcode[p++] = 0xFD; wcode[p++] = 0x00; wcode[p++] = 0x00; wcode[p++] = 0x00;
+    wcode[p++] = 0x21; wcode[p++] = 0x01; // local.set 1
+    wcode[p++] = 0x10; wcode[p++] = 0x02; // call 2 -> MUST trap mcause=21 BEFORE clobbering v1!
+    wcode[p++] = 0x0B;
+    for (uint64_t fi = 0; fi < 4ULL; ++fi) csr_write(0x7DD, fi << 57);
+    csr_write(0x7DD, (0ULL << 57) | (1ULL << 45) | (1ULL << 35) | (2ULL << 29) | (0ULL << 24) | 0x00ULL);
+    csr_write(0x7DD, (1ULL << 57) | (1ULL << 45) | (0ULL << 35) | (1ULL << 29) | (0ULL << 24) | 0x30ULL);
+    csr_write(0x7DD, (2ULL << 57) | (1ULL << 45) | (0ULL << 35) | (2ULL << 29) | (0ULL << 24) | 0x50ULL);
+    csr_write(0x7D2, 0x2ULL); // local 1 is v128
+    fence_i();
+    uint64_t c_pres = redteam_launch_guest(GUEST_CODE_BASE, wasm_mode(1), 100000ULL, 0);
+    int pres_ok = (c_pres == 27ULL && (uint32_t)g_trap_mtval == 0xCAFE1188U &&
+                   arena[8] == 0xCAFE1111U && arena[9] == 0xBEEF2222U &&
+                   arena[10] == 0xDEAD3333U && arena[11] == 0xF00D4444U);
+    check(pres_ok,
+          "R2-A0-P2-02A Caller v128 local & vsp_q preserved bit-exact across scalar callee OP_CALL/OP_RET");
+
+    uint64_t c_ovlp = redteam_launch_guest(GUEST_CODE_BASE + 0x60ULL, wasm_mode(1), 100000ULL, 0);
+    check(c_ovlp == 21ULL,
+          "R2-A0-P2-02B Nested callee overlapping caller live v128 local fails closed with mcause=21 (0 silent clobber)");
+    // Restore original secret words for subsequent tests
+    arena[0] = 0x11223344U; arena[1] = 0x55667788U; arena[2] = 0x99AABBCCU; arena[3] = 0xDDEEFF00U;
 
     // 8E (`A0-P1-01`): Live gated `vpu_fp_clk_w` wakes cleanly from mstatus.FS=0 & VS=0!
     // Program @ +0x50: f32.const 1.5f; f32.const 2.5f; f32.add; i32.reinterpret_f32; i32x4.splat;
@@ -1766,6 +1831,47 @@ static void test_a0_p1_05_thumb2_pp_atomic_oob(void) {
                   chim_read_local(6) == 0x9ABCULL && chim_read_local(7) == 0xDEF0ULL);
     check(ok_pu && ok_po && ok_ld && ok_pos,
           "A0-P1-05 Thumb-2 PUSH underflow/OOB & LDMIA OOB trap mcause=20 w/ 0 sp/rN/mem clobber; valid PP exact");
+
+    // 15E ([R2-A0-P2-03A]): Thumb-2 STRD r2, r3, [r0, #-16] with r0=4 under FULL 4 GiB arena MUST trap mcause=20!
+    // Encoding: STRD r2, r3, [r0, #-16] (P=1,U=0,W=0,L=0,Rn=0,Rt=2,Rt2=3,imm8=4) -> hw0=0xE940, hw1=0x2304
+    //           LDRD r0, r1, [r0, #0]   (P=1,U=1,W=0,L=1,Rn=0,Rt=0,Rt2=1,imm8=0) -> hw0=0xE9D0, hw1=0x0100
+    tcode[8]  = 0xE940; tcode[9]  = 0x2304; // +16: strd r2, r3, [r0, #-16]
+    tcode[10] = 0x4770;                     // +20: bx lr
+    tcode[11] = 0xE9D0; tcode[12] = 0x0100; // +22: ldrd r0, r1, [r0, #0]
+    tcode[13] = 0x4770;                     // +26: bx lr
+    arena[63] = 0xCAFEBABEU;                // offset 0xFC (Word 0 at lim=0x100)
+    arena[64] = 0xDEADBEEFU;                // offset 0x100 (Word 1 after demand-page grow!)
+    fence_i();
+
+    csr_write(0x7C4, GUEST_ARENA_BASE);
+    csr_write(0x7C5, 0x100000000ULL); // Full 4 GiB arena limit!
+    chim_write_local(0, 4ULL);
+    chim_write_local(2, 0x11112222ULL);
+    chim_write_local(3, 0x33334444ULL);
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t c_strd_neg = redteam_launch_guest(GUEST_CODE_BASE + 16ULL, thumb2_mode(1), 50000ULL, 0);
+    check(c_strd_neg == 20ULL,
+          "R2-A0-P2-03A Thumb-2 STRD [r0, #-16] (r0=4) under 4 GiB arena traps mcause=20 (0 zext32 wrap!)");
+
+    // 15F ([R2-A0-P2-03B]): Thumb-2 LDRD r0, r1, [r0, #0] (Rt==Rn) straddling lim-4 traps w/ r0 UNTOUCHED & resumes!
+    csr_write(0x7C4, GUEST_ARENA_BASE);
+    csr_write(0x7C5, 0x100ULL);
+    chim_write_local(0, 0xFCULL);
+    chim_write_local(1, 0x55556666ULL);
+    chim_write_local(14, 0xFFFFFFFFULL);
+    uint64_t c_ldrd_oob = redteam_launch_guest(GUEST_CODE_BASE + 22ULL, thumb2_mode(1), 50000ULL, 0);
+    uint64_t r0_after_fault = chim_read_local(0);
+    uint64_t r1_after_fault = chim_read_local(1);
+    uint64_t mepc_fault     = g_trap_mepc;
+    // Now simulate demand-paging: grow linmem_lim to 0x200 & resume at mepc (no guest flush!)
+    csr_write(0x7C5, 0x200ULL);
+    uint64_t c_ldrd_res = redteam_launch_guest(mepc_fault, thumb2_mode(0), 50000ULL, 0);
+    uint64_t r0_res = chim_read_local(0);
+    uint64_t r1_res = chim_read_local(1);
+    check(c_ldrd_oob == 20ULL && r0_after_fault == 0xFCULL && r1_after_fault == 0x55556666ULL &&
+          mepc_fault == (GUEST_CODE_BASE + 22ULL) &&
+          c_ldrd_res == 27ULL && r0_res == 0xCAFEBABEULL && r1_res == 0xDEADBEEFULL,
+          "R2-A0-P2-03B Thumb-2 LDRD r0,r1,[r0,#0] straddling lim-4 traps w/ r0 untouched & resumes bit-exact");
 }
 
 // ============================================================================

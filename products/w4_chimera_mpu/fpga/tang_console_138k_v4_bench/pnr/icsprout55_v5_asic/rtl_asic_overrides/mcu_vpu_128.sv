@@ -112,6 +112,7 @@ module mcu_vpu_128 #(
     input  logic [4:0]   ext_vrf_raddr_i,
     output logic [127:0] ext_vrf_rdata_o,
     output logic [127:0] v0_mask_o,
+    output logic [15:0]  vrf_init_lo16_o,
     // [A0-P1-01]: Zero-overhead MBIST collar for 32x128b VRF ECOS SRAM
     input  logic         mbist_en_i         = 1'b0,
     input  logic         mbist_we_i         = 1'b0,
@@ -290,6 +291,7 @@ module mcu_vpu_128 #(
   wire [127:0] vrf_rdata_safe_c = vrf_rd_valid_q ? vrf_rdata_q : 128'd0;
   assign ext_vrf_rdata_o = vrf_rdata_safe_c;
   assign v0_mask_o       = v0_shadow_q;
+  assign vrf_init_lo16_o = vrf_init_q[15:0];
 
   // =========================================================================
   // 2. FSM State & Latched Request Registers (100% FF-Isolated from Core)

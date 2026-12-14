@@ -42,7 +42,10 @@ module mcu_fpr_rf (
     input  logic [31:0] w0_data_i,
     input  logic        w1_we_i,
     input  logic [4:0]  w1_addr_i,
-    input  logic [31:0] w1_data_i
+    input  logic [31:0] w1_data_i,
+
+    // [R2-A0-P3-01]: ASIC FF-based FPR resets in 1 cycle (always 0!)
+    output logic        fpr_scrub_busy_o
 );
 
   logic [31:0] fpr_q [0:31];
@@ -83,6 +86,7 @@ module mcu_fpr_rf (
   assign r1a_data_o = r1a_q;
   assign r1b_data_o = r1b_q;
   assign r1c_data_o = r1c_q;
+  assign fpr_scrub_busy_o = 1'b0;
 
 endmodule : mcu_fpr_rf
 

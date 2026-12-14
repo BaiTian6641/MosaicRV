@@ -575,8 +575,14 @@ module mcu_csr_pmu_trap #(
             chim_code_lim_q       <= csr_wdata_o[31:0];
             chim_code_bounds_wr_q <= 1'b1;
           end
-          CSR_CHIM_CF_BASE:     chim_cf_base_q      <= csr_wdata_o;
-          CSR_CHIM_CF_LIM:      chim_cf_lim_q       <= csr_wdata_o[31:0];
+          CSR_CHIM_CF_BASE: begin
+            chim_cf_base_q        <= csr_wdata_o;
+            chim_code_bounds_wr_q <= 1'b1;
+          end
+          CSR_CHIM_CF_LIM: begin
+            chim_cf_lim_q         <= csr_wdata_o[31:0];
+            chim_code_bounds_wr_q <= 1'b1;
+          end
           CSR_MCU_BUS_ERR: begin
             if (!csr_wdata_o[63]) stb_bus_err_clr_q <= 1'b1;
           end

@@ -3,13 +3,14 @@ bmc
 cover
 mutant_early_rlast_s2
 mutant_no_rd_quarantine
+mutant_quarantine_hang
 
 [options]
 bmc: aigsmt z3
 bmc: mode bmc
-bmc: depth 18
+bmc: depth 24
 cover: mode cover
-cover: depth 18
+cover: depth 24
 mutant_early_rlast_s2: aigsmt z3
 mutant_early_rlast_s2: mode bmc
 mutant_early_rlast_s2: depth 10
@@ -18,11 +19,16 @@ mutant_no_rd_quarantine: aigsmt z3
 mutant_no_rd_quarantine: mode bmc
 mutant_no_rd_quarantine: depth 12
 mutant_no_rd_quarantine: expect fail
+mutant_quarantine_hang: aigsmt z3
+mutant_quarantine_hang: mode bmc
+mutant_quarantine_hang: depth 26
+mutant_quarantine_hang: expect fail
 
 [engines]
 bmc: abc bmc3
 mutant_early_rlast_s2: abc bmc3
 mutant_no_rd_quarantine: abc bmc3
+mutant_quarantine_hang: abc bmc3
 cover: smtbmc --nopresat z3
 
 [script]
@@ -36,11 +42,13 @@ output("plugin -i " + slang_so)
 # Real RTL mutants (injected ONLY into SBY staged copies, ZERO production RTL pollution!)
 mutant_early_rlast_s2: !python3 -c "from pathlib import Path; p=Path('tang_axi4_smart_hub.sv'); s=p.read_text(); old='assign si_rlast[2]   = (s2_beats_q == 8\'d0);'; assert old in s; p.write_text(s.replace(old, 'assign si_rlast[2]   = (s2_beats_q == 8\'d0) || bram_wb_err_i;', 1))"
 mutant_no_rd_quarantine: !python3 -c "from pathlib import Path; p=Path('tang_axi4_smart_hub.sv'); s=p.read_text(); old='slv_rd_quarantine_q[s] <= 1\'b1;'; assert old in s; p.write_text(s.replace(old, 'slv_rd_quarantine_q[s] <= 1\'b0;', 1))"
+mutant_quarantine_hang: !python3 -c "from pathlib import Path; p=Path('tang_axi4_smart_hub.sv'); s=p.read_text(); old='assign s_rd_req[s_i][m_i] = rd_busy_q[m_i] && (rd_tgt_q[m_i] == S_IDX_W\'(s_i));'; assert old in s; p.write_text(s.replace(old, 'assign s_rd_req[s_i][m_i] = rd_busy_q[m_i] && (rd_tgt_q[m_i] == S_IDX_W\'(s_i)) && !slv_rd_quarantine_q[s_i];', 1))"
 
 bmc: read_slang --single-unit -I. --top axi4_smarthub_a0 -DFORMAL rr_arbiter.sv skid_buffer.sv tang_axi4_reg_slice64.sv tang_axi4_smart_hub.sv axi4_smarthub_a0.sv
 cover: read_slang --single-unit -I. --top axi4_smarthub_a0 -DFORMAL -DFORMAL_COVER rr_arbiter.sv skid_buffer.sv tang_axi4_reg_slice64.sv tang_axi4_smart_hub.sv axi4_smarthub_a0.sv
 mutant_early_rlast_s2: read_slang --single-unit -I. --top axi4_smarthub_a0 -DFORMAL rr_arbiter.sv skid_buffer.sv tang_axi4_reg_slice64.sv tang_axi4_smart_hub.sv axi4_smarthub_a0.sv
 mutant_no_rd_quarantine: read_slang --single-unit -I. --top axi4_smarthub_a0 -DFORMAL rr_arbiter.sv skid_buffer.sv tang_axi4_reg_slice64.sv tang_axi4_smart_hub.sv axi4_smarthub_a0.sv
+mutant_quarantine_hang: read_slang --single-unit -I. --top axi4_smarthub_a0 -DFORMAL rr_arbiter.sv skid_buffer.sv tang_axi4_reg_slice64.sv tang_axi4_smart_hub.sv axi4_smarthub_a0.sv
 
 prep -flatten -top axi4_smarthub_a0
 opt -full

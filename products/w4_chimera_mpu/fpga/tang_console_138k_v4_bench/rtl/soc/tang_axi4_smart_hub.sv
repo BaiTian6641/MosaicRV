@@ -404,14 +404,17 @@ module tang_axi4_smart_hub #(
   generate
     for (s_i = 0; s_i < NUM_SLAVES; s_i = s_i + 1) begin : gen_slave_arbs
       for (m_i = 0; m_i < NUM_MASTERS; m_i = m_i + 1) begin : gen_s_reqs
-        assign s_wr_req[s_i][m_i] = wr_busy_q[m_i] && (wr_tgt_q[m_i] == S_IDX_W'(s_i)) && !slv_wr_quarantine_q[s_i];
-        assign s_rd_req[s_i][m_i] = rd_busy_q[m_i] && (rd_tgt_q[m_i] == S_IDX_W'(s_i)) && !slv_rd_quarantine_q[s_i];
+        // [R2-A0-P2-01]: Do NOT gate s_*_req by !slv_*_quarantine_q; quarantined-slave requests
+        // fast-terminate via ERR_SLAVE (SLVERR) while downstream sm_arvalid/awvalid remain 0
+        // and sm_rready/bready=1 keep sinking late orphans (ZERO Txn #2 master deadlock!).
+        assign s_wr_req[s_i][m_i] = wr_busy_q[m_i] && (wr_tgt_q[m_i] == S_IDX_W'(s_i));
+        assign s_rd_req[s_i][m_i] = rd_busy_q[m_i] && (rd_tgt_q[m_i] == S_IDX_W'(s_i));
       end
 
-      assign s_wr_timeout[s_i] = s_wr_vld[s_i] &&
-          ((TIMEOUT_CYCLES == 262144) ? s_wr_wdog_q[s_i][18] : (s_wr_wdog_q[s_i] >= 19'(TIMEOUT_CYCLES)));
-      assign s_rd_timeout[s_i] = s_rd_vld[s_i] &&
-          ((TIMEOUT_CYCLES == 262144) ? s_rd_wdog_q[s_i][18] : (s_rd_wdog_q[s_i] >= 19'(TIMEOUT_CYCLES)));
+      assign s_wr_timeout[s_i] = s_wr_vld[s_i] && (slv_wr_quarantine_q[s_i] ||
+          ((TIMEOUT_CYCLES == 262144) ? s_wr_wdog_q[s_i][18] : (s_wr_wdog_q[s_i] >= 19'(TIMEOUT_CYCLES))));
+      assign s_rd_timeout[s_i] = s_rd_vld[s_i] && (slv_rd_quarantine_q[s_i] ||
+          ((TIMEOUT_CYCLES == 262144) ? s_rd_wdog_q[s_i][18] : (s_rd_wdog_q[s_i] >= 19'(TIMEOUT_CYCLES))));
 
       wire s_wr_done_c = (s_wr_vld[s_i] && !slv_wr_quarantine_q[s_i] && ss_bvalid[s_i] && sm_bready[s_i]) || s_wr_timeout[s_i];
       wire s_rd_done_c = (s_rd_vld[s_i] && !slv_rd_quarantine_q[s_i] && ss_rvalid[s_i] && sm_rready[s_i] && ss_rlast[s_i]) || s_rd_timeout[s_i];

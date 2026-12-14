@@ -229,6 +229,8 @@ def git_head_sha() -> str:
 
 
 def get_v5_core_rtl_sources() -> tuple[list[str], list[str]]:
+    rel_bench = BENCH_DIR.relative_to(REPO_ROOT)
+    rel_ov = OVERRIDE_DIR.relative_to(REPO_ROOT)
     canon = [
         "rtl/core/mosaic_pkg.sv",
         "rtl/common/mosaic_icg.sv",
@@ -238,12 +240,10 @@ def get_v5_core_rtl_sources() -> tuple[list[str], list[str]]:
         "rtl/core/mosaic_branch_target.sv",
         "rtl/core/mosaic_muldiv.sv",
         "rtl/core/mosaic_amo_alu.sv",
-        "rtl/core/mosaic_chimera_nano_mcu_fe.sv",
-        "rtl/core/mosaic_tile_l0_bank.sv",
-        "rtl/core/mosaic_tile_l0.sv",
+        str(rel_ov / "mosaic_chimera_nano_mcu_fe.sv"),
+        str(rel_ov / "mosaic_tile_l0_bank.sv"),
+        str(rel_ov / "mosaic_tile_l0.sv"),
     ]
-    rel_bench = BENCH_DIR.relative_to(REPO_ROOT)
-    rel_ov = OVERRIDE_DIR.relative_to(REPO_ROOT)
     core_asic = [
         str(rel_ov / "ics55_sram_1r1w_helpers.sv"),
         str(rel_bench / "rtl/mcu_core/mcu_core_pkg.sv"),
@@ -260,7 +260,7 @@ def get_v5_core_rtl_sources() -> tuple[list[str], list[str]]:
         str(rel_ov / "mcu_id_rf_stage.sv"),
         str(rel_ov / "mcu_ex_stage.sv"),
         str(rel_ov / "w4_tile_l0_data_ics55.sv"),
-        str(rel_bench / "rtl/mcu_core/mcu_lsu_1p5.sv"),
+        str(rel_ov / "mcu_lsu_1p5.sv"),
         str(rel_bench / "rtl/mcu_core/mcu_csr_pmu_trap.sv"),
         str(rel_bench / "rtl/mcu_core/mcu_chimera_ucode_seq.sv"),
         str(rel_bench / "rtl/mcu_core/mcu_chimera_fillopt.sv"),

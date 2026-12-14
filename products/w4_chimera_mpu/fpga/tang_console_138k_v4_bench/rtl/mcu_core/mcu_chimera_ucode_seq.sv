@@ -1760,31 +1760,43 @@ module mcu_chimera_ucode_seq #(
               dd_rt2_v        = {1'b0, g_hw1_c[11:8]};
               dd_imm10_v      = {22'd0, g_hw1_c[7:0], 2'b00};
               dd_signed_off_v = dd_u_v ? dd_imm10_v : (32'd0 - dd_imm10_v);
-              dd_fast_v       = dd_p_v && dd_u_v && !dd_w_v && (dd_rn_v != 5'd15) && !(dd_ld_v && (dd_rt_v == dd_rn_v));
+              dd_fast_v       = dd_p_v && dd_u_v && !dd_w_v && (dd_rn_v != 5'd15) &&
+                                !(dd_ld_v && ((dd_rt_v == dd_rn_v) || (dd_rt2_v == dd_rn_v) || (dd_rt_v == dd_rt2_v)));
               uop_valid_o     = 1'b1;
               if (dd_fast_v) begin
+                // [R2-A0-P2-03]: Issue Word 1 (+4) first so straddling OOB traps before mutating Rt or Word 0!
                 uop_sb_o.r1_bank      = BANK_GREG;
                 uop_sb_o.r2_bank      = BANK_GREG;
                 uop_sb_o.rd_bank      = BANK_GREG;
                 uop_sb_o.is_linmem    = 1'b1;
                 uop_sb_o.imm_override = 1'b1;
-                uop_sb_o.imm_val      = (step_i == 4'd0) ? {32'd0, dd_imm10_v} : ({32'd0, dd_imm10_v} + 64'd4);
+                uop_sb_o.imm_val      = (step_i == 4'd0) ? ({32'd0, dd_imm10_v} + 64'd4) : {32'd0, dd_imm10_v};
                 uop_sb_o.zext32       = 1'b1;
                 uop_is_last_o         = (step_i != 4'd0);
                 uop_sb_o.guest_commit = (step_i != 4'd0);
                 uop_insn32_o          = dd_ld_v
-                                      ? rv_enc_i(12'd0, dd_rn_v, 3'b110, (step_i == 4'd0) ? dd_rt_v : dd_rt2_v, mosaic_pkg::OP_LOAD)
-                                      : rv_enc_s(12'd0, (step_i == 4'd0) ? dd_rt_v : dd_rt2_v, dd_rn_v, 3'b010, mosaic_pkg::OP_STORE);
+                                      ? rv_enc_i(12'd0, dd_rn_v, 3'b110, (step_i == 4'd0) ? dd_rt2_v : dd_rt_v, mosaic_pkg::OP_LOAD)
+                                      : rv_enc_s(12'd0, (step_i == 4'd0) ? dd_rt2_v : dd_rt_v, dd_rn_v, 3'b010, mosaic_pkg::OP_STORE);
               end else if (step_i == 4'd0) begin
+                // [R2-A0-P2-03]: Preserve 64-bit sign-extension on negative offset (`zext32=0`) into 66-bit I08!
                 uop_sb_o.r1_bank      = (dd_rn_v == 5'd15) ? BANK_WORK : BANK_GREG;
                 uop_sb_o.rd_bank      = BANK_WORK;
                 uop_sb_o.imm_override = 1'b1;
                 uop_sb_o.imm_val      = (dd_rn_v == 5'd15) ? {32'd0, pcrel_off_i}
-                                      : (dd_p_v ? {32'd0, dd_signed_off_v} : 64'd0);
-                uop_sb_o.zext32       = 1'b1;
+                                      : (dd_p_v ? {{32{dd_signed_off_v[31]}}, dd_signed_off_v} : 64'd0);
+                uop_sb_o.zext32       = 1'b0;
                 uop_insn32_o          = rv_enc_i(12'd0, (dd_rn_v == 5'd15) ? REG_ZERO : dd_rn_v, 3'b000, REG_T0, mosaic_pkg::OP_IMM);
                 uop_is_last_o         = 1'b0;
               end else if (step_i == 4'd1) begin
+                // [R2-A0-P2-03]: Upfront 66-bit I08 check on [T0 + 4, sz=4] before overwriting Rt (Rt==Rn safe!)
+                uop_sb_o.r1_bank      = BANK_WORK;
+                uop_sb_o.rd_bank      = BANK_WORK;
+                uop_sb_o.is_linmem    = 1'b1;
+                uop_sb_o.imm_override = 1'b1;
+                uop_sb_o.imm_val      = 64'd4;
+                uop_insn32_o          = rv_enc_i(12'd0, REG_T0, 3'b000, REG_ZERO, mosaic_pkg::OP_IMM);
+                uop_is_last_o         = 1'b0;
+              end else if (step_i == 4'd2) begin
                 uop_sb_o.r1_bank      = BANK_WORK;
                 uop_sb_o.r2_bank      = BANK_GREG;
                 uop_sb_o.rd_bank      = BANK_GREG;
@@ -1796,7 +1808,7 @@ module mcu_chimera_ucode_seq #(
                                       ? rv_enc_i(12'd0, REG_T0, 3'b110, dd_rt_v, mosaic_pkg::OP_LOAD)
                                       : rv_enc_s(12'd0, dd_rt_v, REG_T0, 3'b010, mosaic_pkg::OP_STORE);
                 uop_is_last_o         = 1'b0;
-              end else if (step_i == 4'd2) begin
+              end else if (step_i == 4'd3) begin
                 logic dd_p1_wb_v;
                 dd_p1_wb_v = dd_w_v && is_stream_i && !(dd_ld_v && (dd_rt2_v == dd_rn_v));
                 uop_sb_o.r1_bank      = BANK_WORK;
@@ -1824,7 +1836,7 @@ module mcu_chimera_ucode_seq #(
                 uop_sb_o.r1_bank      = BANK_WORK;
                 uop_sb_o.rd_bank      = BANK_GREG;
                 uop_sb_o.imm_override = 1'b1;
-                uop_sb_o.imm_val      = dd_p_v ? 64'd0 : {32'd0, dd_signed_off_v};
+                uop_sb_o.imm_val      = dd_p_v ? 64'd0 : {{32{dd_signed_off_v[31]}}, dd_signed_off_v};
                 uop_sb_o.zext32       = 1'b1;
                 uop_insn32_o          = rv_enc_i(12'd0, REG_T0, 3'b000, dd_rn_v, mosaic_pkg::OP_IMM);
                 uop_sb_o.guest_commit = 1'b1;

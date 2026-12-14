@@ -31,11 +31,13 @@ module w4_tile_l0_data_ics55 #(
     input  logic [63:0]       wbe_i,
     output logic [511:0]      rdata_o,
     output logic [3:0]        active_slices_o,
-    // [A0-P1-01]: Zero-overhead MBIST collar ports (default tied 0 when unused!)
+    // [R2-A0-P1-01]: Zero-overhead MBIST collar ports (full 128-bit readback across 4x 32x128 slices!)
+    input  logic              rst_i        = 1'b0,
     input  logic [3:0]        mbist_en_i   = 4'd0,
     input  logic              mbist_we_i   = 1'b0,
     input  logic [4:0]        mbist_addr_i = 5'd0,
-    input  logic [127:0]      mbist_din_i  = 128'd0
+    input  logic [127:0]      mbist_din_i  = 128'd0,
+    output logic [127:0]      mbist_dout_o
 );
 
   logic [4:0] addr5_c;
@@ -88,6 +90,16 @@ module w4_tile_l0_data_ics55 #(
   endgenerate
 
   assign rdata_o = q_raw_w;
+
+  logic [1:0] mbist_sel_q;
+  always_ff @(posedge clk_i) begin : ff_l0_mbist_sel
+    if (rst_i)              mbist_sel_q <= 2'd0;
+    else if (mbist_en_i[3]) mbist_sel_q <= 2'd3;
+    else if (mbist_en_i[2]) mbist_sel_q <= 2'd2;
+    else if (mbist_en_i[1]) mbist_sel_q <= 2'd1;
+    else if (mbist_en_i[0]) mbist_sel_q <= 2'd0;
+  end
+  assign mbist_dout_o = q_raw_w[mbist_sel_q * 128 +: 128];
 
 endmodule : w4_tile_l0_data_ics55
 

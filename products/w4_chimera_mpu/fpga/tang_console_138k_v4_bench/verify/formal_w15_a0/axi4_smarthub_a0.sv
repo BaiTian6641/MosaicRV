@@ -272,6 +272,8 @@ module axi4_smarthub_a0 (
   logic [1:0]  m1_bresp_prev_q;
 
   logic        q_rd0_prev_q, q_wr0_prev_q;
+  logic        m0_q_wait_act_q;
+  logic [4:0]  m0_q_wait_cnt_q;
   logic        s2_err_seen_q;
   logic        s0_r_stall_q, s0_b_stall_q;
   logic [63:0] s0_rdata_prev_q;
@@ -314,6 +316,8 @@ module axi4_smarthub_a0 (
       m1_bresp_prev_q  <= 2'd0;
       q_rd0_prev_q     <= 1'b0;
       q_wr0_prev_q     <= 1'b0;
+      m0_q_wait_act_q  <= 1'b0;
+      m0_q_wait_cnt_q  <= 5'd0;
       s2_err_seen_q    <= 1'b0;
       s0_r_stall_q     <= 1'b0;
       s0_b_stall_q     <= 1'b0;
@@ -405,6 +409,18 @@ module axi4_smarthub_a0 (
 
       q_rd0_prev_q    <= u_dut.slv_rd_quarantine_q[0];
       q_wr0_prev_q    <= u_dut.slv_wr_quarantine_q[0];
+
+      // [R2-A0-P3-03]: Bounded liveness timer for M0 read targeting already-quarantined SLV0
+      if (m0_rvalid_w) begin
+        m0_q_wait_act_q <= 1'b0;
+        m0_q_wait_cnt_q <= 5'd0;
+      end else if (m0_q_wait_act_q) begin
+        if (m0_q_wait_cnt_q != 5'd31) m0_q_wait_cnt_q <= m0_q_wait_cnt_q + 5'd1;
+      end else if (m0_arvalid_i && !m0_rd_out_q && (m0_araddr_i[63:30] == 34'd1) &&
+                   u_dut.slv_rd_quarantine_q[0]) begin
+        m0_q_wait_act_q <= 1'b1;
+        m0_q_wait_cnt_q <= 5'd1;
+      end
       s0_r_stall_q    <= (s0_rvalid_i && s0_rd_pend_q) && !s0_rready_w;
       s0_rdata_prev_q <= s0_rdata_i;
       s0_rresp_prev_q <= s0_rresp_i;
@@ -495,11 +511,11 @@ module axi4_smarthub_a0 (
       if (u_dut.slv_rd_quarantine_q[0]) begin
         assert(!s0_arvalid_w);
         assert(s0_rready_w);
-        assert(!u_dut.s_rd_vld[0]);
+        assert(!(u_dut.s_rd_vld[0] && !u_dut.s_rd_timeout[0]));
       end
-      // If an orphaned read response is still pending at SLV0 when NO master owns SLV0,
-      // SLV0 MUST be in quarantine (prevents unquarantined orphan hijack on next master!)
-      if (s0_rd_pend_q && !u_dut.s_rd_vld[0]) begin
+      // If an orphaned read response is still pending at SLV0 when NO master is attached
+      // to SLV0's R channel, SLV0 MUST remain in quarantine (prevents orphan hijack!)
+      if (s0_rd_pend_q && !(u_dut.s_rd_vld[0] && !u_dut.slv_rd_quarantine_q[0])) begin
         assert(u_dut.slv_rd_quarantine_q[0]);
       end
 
@@ -509,11 +525,19 @@ module axi4_smarthub_a0 (
       if (u_dut.slv_wr_quarantine_q[0]) begin
         assert(!s0_awvalid_w);
         assert(s0_bready_w);
-        assert(!u_dut.s_wr_vld[0]);
+        assert(!(u_dut.s_wr_vld[0] && !u_dut.s_wr_timeout[0]));
         if (s0_wvalid_w) assert(s0_wstrb_w == 8'h00);
       end
-      if (s0_aw_pend_q && !u_dut.s_wr_vld[0]) begin
+      if (s0_aw_pend_q && !(u_dut.s_wr_vld[0] && !u_dut.slv_wr_quarantine_q[0])) begin
         assert(u_dut.slv_wr_quarantine_q[0]);
+      end
+
+      // =====================================================================
+      // PROPERTY 5 ([R2-A0-P2-01] & [R2-A0-P3-03]): Bounded Quarantined-Slave
+      // Master-Response Liveness (`m0_arvalid_i |-> ##[1:16] m0_rvalid_w`)!
+      // =====================================================================
+      if (m0_q_wait_act_q) begin
+        assert(m0_q_wait_cnt_q < 5'd16);
       end
     end
 
@@ -529,6 +553,9 @@ module axi4_smarthub_a0 (
     // 4. M0 4-beat (ARLEN=3) SLV2 BootROM WB error completes all 4 beats with RLAST on final beat!
     cover(f_init_q && !rst_i && s2_err_seen_q && m0_rvalid_w && m0_rready_i &&
           m0_rlast_w && (m0_rresp_w == 2'b10));
+    // 5. [R2-A0-P3-03]: M0 Txn #2 targeting already-quarantined SLV0 receives fast SLVERR while quarantined!
+    cover(f_init_q && !rst_i && m0_q_wait_act_q && m0_rvalid_w && m0_rready_i &&
+          (m0_rresp_w == 2'b10) && u_dut.slv_rd_quarantine_q[0]);
 `endif
   end
 `endif

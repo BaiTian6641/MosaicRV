@@ -160,6 +160,7 @@ module tang_ddr3_subsys #(
   logic [1:0]   ddr_rst_ack_sync_q;
   logic         ack_seen_q;
   logic         cdc_busy_q;
+  logic         replay_req_q;
   logic         cdc_req_tog_q;
   logic         soc_rst_req_q;
   logic [1:0]   soc_st_q;
@@ -211,6 +212,7 @@ module tang_ddr3_subsys #(
       cdc_req_tog_q      <= 1'b0;
       ack_seen_q         <= 1'b0;
       cdc_busy_q         <= 1'b0;
+      replay_req_q       <= 1'b0;
       rsp_valid_q        <= 1'b0;
       rsp_rdata_q        <= 256'd0;
     end else begin
@@ -247,14 +249,20 @@ module tang_ddr3_subsys #(
 
         SST_RUN: begin
           if (ddr_rst_req_sync_q[1]) begin
-            // DDR3 EMIF recalibrated (`ddr_ui_rst`) while `rst_i == 0`: re-sync cleanly!
+            // [R2-A0-P2-01]: DDR3 EMIF recalibrated (`ddr_ui_rst`) while `rst_i == 0`:
+            // preserve any in-flight L2 request in `replay_req_q` so it replays post-recal!
+            if (cdc_busy_q) replay_req_q <= 1'b1;
             soc_st_q      <= SST_RST_REQ;
             soc_rst_req_q <= 1'b1;
             cdc_req_tog_q <= 1'b0;
             ack_seen_q    <= 1'b0;
             cdc_busy_q    <= 1'b0;
           end else if (!cdc_busy_q) begin
-            if (mem_req_valid_i && calib_sync_q[1]) begin
+            if (replay_req_q && calib_sync_q[1]) begin
+              replay_req_q  <= 1'b0;
+              cdc_req_tog_q <= ~cdc_req_tog_q;
+              cdc_busy_q    <= 1'b1;
+            end else if (mem_req_valid_i && calib_sync_q[1]) begin
               cdc_we_q      <= mem_req_we_i;
               // Exact 1 GiB 29-bit DDR3 BL8 mapping: Rank=0, [27:3]=addr32[24:0], [2:0]=3'b000
               cdc_addr29_q  <= {1'b0, mem_req_addr32_i, 3'b000};
@@ -290,7 +298,9 @@ module tang_ddr3_subsys #(
       ddr_ack_tog_q  <= 1'b0;
       ddr_rst_req_q  <= 1'b1;
       ddr_rst_ack_q  <= 1'b0;
-      ddr_rdata_q    <= 256'd0;
+      // [R2-A0-P2-01]: Do NOT zero ddr_rdata_q on ddr_ui_rst (an already-completed
+      // read whose ack_sync_q[2] crosses 1 cycle before ddr_rst_req_sync_q[1] must
+      // sample intact data; DST_RST_ACK clears ddr_rdata_q once clk_i is parked!).
       ddr_st_q       <= DST_RST_INIT;
       app_en_q       <= 1'b0;
       app_cmd_q      <= 3'd0;
@@ -330,6 +340,7 @@ module tang_ddr3_subsys #(
           ddr_rst_ack_q <= 1'b1;
           req_seen_q    <= 1'b0;
           ddr_ack_tog_q <= 1'b0;
+          ddr_rdata_q   <= 256'd0;
           if (!soc_rst_sync_q[1]) begin
             ddr_rst_ack_q <= 1'b0;
             ddr_st_q      <= DST_IDLE;
@@ -404,7 +415,7 @@ module tang_ddr3_subsys #(
     end
   end
 
-  assign mem_req_ready_o  = (soc_st_q == SST_RUN) && !ddr_rst_req_sync_q[1] && !cdc_busy_q && calib_sync_q[1];
+  assign mem_req_ready_o  = (soc_st_q == SST_RUN) && !ddr_rst_req_sync_q[1] && !cdc_busy_q && !replay_req_q && calib_sync_q[1];
   assign mem_rsp_valid_o  = rsp_valid_q;
   assign mem_rsp_rdata_o  = rsp_rdata_q;
   assign ddr_calib_done_o = calib_sync_q[1];
