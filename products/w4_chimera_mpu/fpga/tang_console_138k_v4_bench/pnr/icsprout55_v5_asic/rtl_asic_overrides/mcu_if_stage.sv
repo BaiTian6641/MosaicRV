@@ -108,6 +108,7 @@ module mcu_if_stage #(
     input  logic [63:0]             immu_pa_i         = 64'd0,
     input  logic [1:0]              immu_pbmt_i       = 2'b00,
     input  logic                    immu_pmp_ok_i     = 1'b1,
+    input  logic                    immu_pmp_uni_i    = 1'b1,
     input  logic                    immu_rsp_valid_i  = 1'b0,
     input  logic [63:0]             immu_rsp_pa_i     = 64'd0,
     input  logic [1:0]              immu_rsp_pbmt_i   = 2'b00,
@@ -608,7 +609,8 @@ module mcu_if_stage #(
                          : ((p1_stat_tgt_c[63:32] == 32'd0) && is_npipe_pc32_hi(p1_stat_tgt_c[31:14]));
   wire stat_jmp_fire_c   = if2_stat_jmp_c && if2_stat_ok_c;
   wire p1_j_ok_c         = p1_stat_j_c && !p0_is_ctrl_c && p1_stat_ok_c;
-  wire nif_p1_valid_c    = !pmp_if_en_i && nif_ready_c && !nif_acc_err_c && nif_i1_avail_c &&
+  wire nif_p1_valid_c    = (!pmp_if_en_i || (immu_pmp_ok_i && immu_pmp_uni_i && (nif_pc_q[11:3] != 9'h1FF))) &&
+                           nif_ready_c && !nif_acc_err_c && nif_i1_avail_c &&
                            (nif_i1_in_lo_c || (!nib_err1_q && (!if_xl_active_c || (nib_base_q[8:0] != 9'h1FF)))) &&
                            !bpu_raw_taken_c && p0_dual_ok_c &&
                            ((p1_alu_ok_c && !int_pair_haz_c) ||

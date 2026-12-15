@@ -10,13 +10,17 @@
 //      - `MMU_EN=0` instance: permanent 0-cycle bypass on I & D, zero PTW/uITLB.
 //      - `MMU_EN=1, PMP_EN=1` instance: exact 0-cycle combinational equivalence
 //        to `MMU_EN=0` whenever `satp.MODE == Bare` or effective priv == M.
-//   2. `mcu_mmu_wrap` 1-entry micro-ITLB flush safety:
-//      - Zero stale uITLB hit on `SFENCE.VMA`, `satp_write_i`, `priv_change`,
-//        `satp` field change, `pmp_csr_we_i`, or exit from Sv39.
-//      - Non-canonical Sv39 I-VA never hits uITLB; faulting I-rsp never installs.
+//   2. `mcu_mmu_wrap` 1-entry micro-ITLB & 4-entry micro-DTLB flush safety:
+//      - Zero stale uITLB / uDTLB hit on `SFENCE.VMA`, `satp_write_i`,
+//        `pmp_csr_we_i`, `priv_change` (uITLB), `satp` PPN/mode change, or
+//        exit from Sv39.
+//      - Non-canonical Sv39 I/D-VA, wrong ASID (when G=0), D=0 store,
+//        permission mismatch (U/S/SUM/MXR), PBMTE=0 with pbmt!=0, or AMO
+//        NEVER hits uDTLB; faulting responses NEVER install.
 //      - PTW read strictly gated by `stb_empty_i` (zero PTW read while STB busy).
 //   3. Zero transient data & zero `Tile-L0` fill on `Sv39` / `Svade` / `PMP`
-//      fault AND `Svpbmt NC/IO` (`pbmt != 0`) bypass through `mcu_mmu_wrap`.
+//      fault AND `Svpbmt NC/IO` (`pbmt != 0`) bypass through BOTH `mcu_mmu_wrap`
+//      TLB response path AND 4-entry `uDTLB` fast path.
 // ============================================================================
 
 `default_nettype none
@@ -94,10 +98,13 @@ module w15_mmu_wrap_a0 (
   logic [1:0]  off_i_pbmt_o, off_i_rsp_pbmt_o;
   logic [3:0]  off_i_rsp_cause_o;
   logic        off_d_bare_o, off_d_bypass_pmp_ok_o, off_d_rsp_valid_o, off_d_rsp_fault_o;
-  logic [63:0] off_d_bypass_pa_o, off_d_rsp_pa_o, off_d_rsp_tval_o;
-  logic [1:0]  off_d_rsp_pbmt_o;
+  logic        off_d_udtlb_hit_o, off_d_udtlb_pmp_ok_o;
+  logic [63:0] off_d_bypass_pa_o, off_d_udtlb_pa_o, off_d_rsp_pa_o, off_d_rsp_tval_o;
+  logic [1:0]  off_d_udtlb_pbmt_o, off_d_rsp_pbmt_o;
   logic [3:0]  off_d_rsp_cause_o;
   logic        off_ptw_rd_valid_o, off_obs_uitlb_valid_o, off_obs_tlb_busy_o;
+  logic [3:0]  off_obs_udtlb_valid_o;
+  logic [21:0] off_obs_udtlb_hit_meta_o;
   logic [63:0] off_ptw_rd_addr_o;
 
   mcu_mmu_wrap #(
@@ -138,6 +145,7 @@ module w15_mmu_wrap_a0 (
       .i_pbmt_o             (off_i_pbmt_o),
       .i_bare_o             (off_i_bare_o),
       .i_pmp_ok_o           (off_i_pmp_ok_o),
+      .i_pmp_uni_o          (),
       .i_rsp_valid_o        (off_i_rsp_valid_o),
       .i_rsp_pa_o           (off_i_rsp_pa_o),
       .i_rsp_pbmt_o         (off_i_rsp_pbmt_o),
@@ -150,9 +158,15 @@ module w15_mmu_wrap_a0 (
       .d_is_amo_i           (d_is_amo_i),
       .d_bytes_i            (d_bytes_i),
       .d_cancel_i           (d_cancel_i),
+      .d_udtlb_hit_inc_i    (1'b0),
+      .d_udtlb_fault_inc_i  (1'b0),
       .d_bare_o             (off_d_bare_o),
       .d_bypass_pa_o        (off_d_bypass_pa_o),
       .d_bypass_pmp_ok_o    (off_d_bypass_pmp_ok_o),
+      .d_udtlb_hit_o        (off_d_udtlb_hit_o),
+      .d_udtlb_pa_o         (off_d_udtlb_pa_o),
+      .d_udtlb_pbmt_o       (off_d_udtlb_pbmt_o),
+      .d_udtlb_pmp_ok_o     (off_d_udtlb_pmp_ok_o),
       .d_rsp_valid_o        (off_d_rsp_valid_o),
       .d_rsp_pa_o           (off_d_rsp_pa_o),
       .d_rsp_pbmt_o         (off_d_rsp_pbmt_o),
@@ -174,6 +188,8 @@ module w15_mmu_wrap_a0 (
       .obs_uitlb_vpn_o      (),
       .obs_uitlb_ppn_o      (),
       .obs_uitlb_pbmt_o     (),
+      .obs_udtlb_valid_o    (off_obs_udtlb_valid_o),
+      .obs_udtlb_hit_meta_o (off_obs_udtlb_hit_meta_o),
       .obs_tlb_busy_o       (off_obs_tlb_busy_o),
       .obs_tlb_gen_o        ()
   );
@@ -186,8 +202,9 @@ module w15_mmu_wrap_a0 (
   logic [1:0]  on_i_pbmt_o, on_i_rsp_pbmt_o;
   logic [3:0]  on_i_rsp_cause_o;
   logic        on_d_bare_o, on_d_bypass_pmp_ok_o, on_d_rsp_valid_o, on_d_rsp_fault_o;
-  logic [63:0] on_d_bypass_pa_o, on_d_rsp_pa_o, on_d_rsp_tval_o;
-  logic [1:0]  on_d_rsp_pbmt_o;
+  logic        on_d_udtlb_hit_o, on_d_udtlb_pmp_ok_o;
+  logic [63:0] on_d_bypass_pa_o, on_d_udtlb_pa_o, on_d_rsp_pa_o, on_d_rsp_tval_o;
+  logic [1:0]  on_d_udtlb_pbmt_o, on_d_rsp_pbmt_o;
   logic [3:0]  on_d_rsp_cause_o;
   logic        on_ptw_rd_valid_o;
   logic [63:0] on_ptw_rd_addr_o;
@@ -195,6 +212,8 @@ module w15_mmu_wrap_a0 (
   logic [26:0] on_obs_uitlb_vpn_o;
   logic [43:0] on_obs_uitlb_ppn_o;
   logic [1:0]  on_obs_uitlb_pbmt_o;
+  logic [3:0]  on_obs_udtlb_valid_o;
+  logic [21:0] on_obs_udtlb_hit_meta_o;
   logic [15:0] on_obs_tlb_gen_o;
 
   mcu_mmu_wrap #(
@@ -235,6 +254,7 @@ module w15_mmu_wrap_a0 (
       .i_pbmt_o             (on_i_pbmt_o),
       .i_bare_o             (on_i_bare_o),
       .i_pmp_ok_o           (on_i_pmp_ok_o),
+      .i_pmp_uni_o          (),
       .i_rsp_valid_o        (on_i_rsp_valid_o),
       .i_rsp_pa_o           (on_i_rsp_pa_o),
       .i_rsp_pbmt_o         (on_i_rsp_pbmt_o),
@@ -247,9 +267,15 @@ module w15_mmu_wrap_a0 (
       .d_is_amo_i           (d_is_amo_i),
       .d_bytes_i            (d_bytes_i),
       .d_cancel_i           (d_cancel_i),
+      .d_udtlb_hit_inc_i    (on_d_udtlb_hit_o && on_d_udtlb_pmp_ok_o),
+      .d_udtlb_fault_inc_i  (on_d_udtlb_hit_o && !on_d_udtlb_pmp_ok_o),
       .d_bare_o             (on_d_bare_o),
       .d_bypass_pa_o        (on_d_bypass_pa_o),
       .d_bypass_pmp_ok_o    (on_d_bypass_pmp_ok_o),
+      .d_udtlb_hit_o        (on_d_udtlb_hit_o),
+      .d_udtlb_pa_o         (on_d_udtlb_pa_o),
+      .d_udtlb_pbmt_o       (on_d_udtlb_pbmt_o),
+      .d_udtlb_pmp_ok_o     (on_d_udtlb_pmp_ok_o),
       .d_rsp_valid_o        (on_d_rsp_valid_o),
       .d_rsp_pa_o           (on_d_rsp_pa_o),
       .d_rsp_pbmt_o         (on_d_rsp_pbmt_o),
@@ -271,6 +297,8 @@ module w15_mmu_wrap_a0 (
       .obs_uitlb_vpn_o      (on_obs_uitlb_vpn_o),
       .obs_uitlb_ppn_o      (on_obs_uitlb_ppn_o),
       .obs_uitlb_pbmt_o     (on_obs_uitlb_pbmt_o),
+      .obs_udtlb_valid_o    (on_obs_udtlb_valid_o),
+      .obs_udtlb_hit_meta_o (on_obs_udtlb_hit_meta_o),
       .obs_tlb_busy_o       (on_obs_tlb_busy_o),
       .obs_tlb_gen_o        (on_obs_tlb_gen_o)
   );
@@ -278,12 +306,16 @@ module w15_mmu_wrap_a0 (
   // =========================================================================
   // 3. Canonical `mosaic_tile_l0` Gated by `mcu_mmu_wrap` D-Side Outputs
   //    (Models exact LSU gating: allow Tile-L0 fill/lookup ONLY on non-fault,
-  //     PMP-allowed, PBMT==PMA (0) access!)
+  //     PMP-allowed, PBMT==PMA (0) access on EITHER TLB rsp OR 4-entry uDTLB!)
   // =========================================================================
-  wire        d_sv39_ok_c    = on_d_rsp_valid_o && !on_d_rsp_fault_o && (on_d_rsp_pbmt_o == 2'b00);
+  wire        d_udtlb_ok_c   = !on_d_bare_o && on_d_udtlb_hit_o && on_d_udtlb_pmp_ok_o && (on_d_udtlb_pbmt_o == 2'b00);
+  wire        d_sv39_rsp_ok_c = on_d_rsp_valid_o && !on_d_rsp_fault_o && (on_d_rsp_pbmt_o == 2'b00);
+  wire        d_sv39_ok_c    = d_sv39_rsp_ok_c || d_udtlb_ok_c;
   wire        d_bare_ok_c    = on_d_bare_o && d_req_valid_i && !d_cancel_i && on_d_bypass_pmp_ok_o;
   wire        d_l0_allow_c   = on_d_bare_o ? d_bare_ok_c : d_sv39_ok_c;
-  wire [63:0] d_l0_pa_c      = on_d_bare_o ? on_d_bypass_pa_o : on_d_rsp_pa_o;
+  wire [63:0] d_l0_pa_c      = on_d_bare_o    ? on_d_bypass_pa_o
+                             : d_udtlb_ok_c   ? on_d_udtlb_pa_o
+                                              : on_d_rsp_pa_o;
 
   wire        l0_fill_valid_c = l0_fill_try_i && d_l0_allow_c;
   wire        l0_req_valid_c  = l0_req_try_i  && d_l0_allow_c;
@@ -443,8 +475,13 @@ module w15_mmu_wrap_a0 (
   // 5. Formal Properties (ALL Inductive-Safe for `prove_wrap` + `bmc_wrap`!)
   // =========================================================================
   wire i_va_noncanon_c = (i_va_i[63:39] != {25{i_va_i[38]}});
+  wire d_va_noncanon_c = (d_va_i[63:39] != {25{d_va_i[38]}});
   wire i_is_bare_c     = (satp_mode_i == MODE_BARE) || (priv_i == PRIV_M);
   wire d_is_bare_c     = (satp_mode_i == MODE_BARE) || (d_priv_i == PRIV_M);
+  wire [15:0] udtlb_hit_asid_c  = on_obs_udtlb_hit_meta_o[21:6];
+  wire        udtlb_hit_g_c     = on_obs_udtlb_hit_meta_o[5];
+  wire        udtlb_hit_d_c     = on_obs_udtlb_hit_meta_o[4];
+  wire [3:0]  udtlb_hit_perms_c = on_obs_udtlb_hit_meta_o[3:0];
 
   always_comb begin
     // -----------------------------------------------------------------------
@@ -461,11 +498,17 @@ module w15_mmu_wrap_a0 (
     assert (off_d_bare_o == 1'b1);
     assert (off_d_bypass_pa_o == d_va_i);
     assert (off_d_bypass_pmp_ok_o == 1'b1);
+    assert (off_d_udtlb_hit_o == 1'b0);
+    assert (off_d_udtlb_pa_o == 64'd0);
+    assert (off_d_udtlb_pbmt_o == 2'b00);
+    assert (off_d_udtlb_pmp_ok_o == 1'b1);
     assert (off_d_rsp_valid_o == 1'b0);
     assert (off_d_rsp_fault_o == 1'b0);
 
     assert (off_ptw_rd_valid_o == 1'b0);
     assert (off_obs_uitlb_valid_o == 1'b0);
+    assert (off_obs_udtlb_valid_o == 4'd0);
+    assert (off_obs_udtlb_hit_meta_o == 22'd0);
     assert (off_obs_tlb_busy_o == 1'b0);
 
     // -----------------------------------------------------------------------
@@ -482,18 +525,43 @@ module w15_mmu_wrap_a0 (
 
     if (d_is_bare_c) begin
       assert (on_d_bypass_pa_o == off_d_bypass_pa_o);
+      assert (on_d_udtlb_hit_o == 1'b0);
+      assert (on_d_udtlb_pa_o == 64'd0);
+      assert (on_d_udtlb_pbmt_o == 2'b00);
     end
 
     // -----------------------------------------------------------------------
-    // Property 2A: Combinational uITLB Safety & PTW STB-Drain Safety
+    // Property 2A: Combinational uITLB + 4-Entry uDTLB Safety & PTW STB-Drain
     // -----------------------------------------------------------------------
     // Non-canonical Sv39 I-VA MUST NEVER hit the 1-entry uITLB!
     if (!i_is_bare_c && i_va_noncanon_c) begin
       assert (!on_i_hit_o);
     end
-    // Concurrent SFENCE.VMA MUST suppress any combinational uITLB hit!
-    if (!i_is_bare_c && sfence_valid_i) begin
-      assert (!on_i_hit_o);
+    // Non-canonical Sv39 D-VA or AMO MUST NEVER hit the 4-entry uDTLB!
+    if (d_va_noncanon_c || d_is_amo_i) begin
+      assert (!on_d_udtlb_hit_o);
+    end
+    // Concurrent SFENCE.VMA, satp_write_i, pmp_csr_we_i, or non-Sv39 MUST suppress hits!
+    if (sfence_valid_i || satp_write_i || pmp_csr_we_i || (satp_mode_i != MODE_SV39)) begin
+      assert (!on_d_udtlb_hit_o);
+      if (!i_is_bare_c) begin
+        assert (!on_i_hit_o);
+      end
+    end
+    // Any uDTLB hit MUST strictly satisfy Sv39 ASID/G, D-bit, leaf_perm_ok, PBMTE, and 4 KiB PA offset!
+    if (on_d_udtlb_hit_o) begin
+      assert (!d_is_bare_c);
+      assert (!d_va_noncanon_c);
+      assert (!d_is_amo_i);
+      assert ((udtlb_hit_asid_c == satp_asid_i) || udtlb_hit_g_c);
+      assert ((d_kind_i != 2'd1) || udtlb_hit_d_c);
+      assert (mosaic_pkg::leaf_perm_ok(udtlb_hit_perms_c, d_kind_i, d_kind_i, d_priv_i, sum_i, mxr_i));
+      assert (udtlb_hit_perms_c[3:1] != 3'b010);
+      assert (pbmte_i || (on_d_udtlb_pbmt_o == 2'b00));
+      assert (on_d_udtlb_pa_o[11:0] == d_va_i[11:0]);
+      assert (on_d_udtlb_pa_o[63:56] == 8'd0);
+      // uDTLB hit & live TLB D-side rsp are mutually exclusive (shared u_pmp_d arbitration!)
+      assert (!on_d_rsp_valid_o);
     end
     // PTW physical read MUST NEVER issue while Posted STB is non-empty!
     if (!stb_empty_i) begin
@@ -530,8 +598,15 @@ module w15_mmu_wrap_a0 (
       assert (l0_data_ret_data_c == 64'd0);
     end
 
-    // Svpbmt NC (1) / IO (2) MUST bypass Tile-L0 completely!
+    // Svpbmt NC (1) / IO (2) MUST bypass Tile-L0 completely (BOTH TLB rsp AND uDTLB fast path)!
     if (!on_d_bare_o && on_d_rsp_valid_o && !on_d_rsp_fault_o && (on_d_rsp_pbmt_o != 2'b00)) begin
+      assert (!l0_fill_valid_c);
+      assert (!l0_req_valid_c);
+      assert (!l0_fill_installed_o);
+      assert (!l0_data_ret_valid_c);
+      assert (l0_data_ret_data_c == 64'd0);
+    end
+    if (!on_d_bare_o && on_d_udtlb_hit_o && (!on_d_udtlb_pmp_ok_o || (on_d_udtlb_pbmt_o != 2'b00))) begin
       assert (!l0_fill_valid_c);
       assert (!l0_req_valid_c);
       assert (!l0_fill_installed_o);
@@ -545,7 +620,8 @@ module w15_mmu_wrap_a0 (
       if (on_d_bare_o) begin
         assert (on_d_bypass_pmp_ok_o);
       end else begin
-        assert (on_d_rsp_valid_o && !on_d_rsp_fault_o && (on_d_rsp_pbmt_o == 2'b00));
+        assert ((on_d_rsp_valid_o && !on_d_rsp_fault_o && (on_d_rsp_pbmt_o == 2'b00)) ||
+                (on_d_udtlb_hit_o && on_d_udtlb_pmp_ok_o && (on_d_udtlb_pbmt_o == 2'b00)));
       end
     end
   end
@@ -563,6 +639,8 @@ module w15_mmu_wrap_a0 (
           $past(pmp_csr_we_i)   ||
           ($past(satp_mode_i) != MODE_SV39)) begin
         assert (on_obs_uitlb_valid_o == 1'b0);
+        assert (on_obs_udtlb_valid_o == 4'd0);
+        assert (on_d_udtlb_hit_o == 1'b0);
         if (!on_i_bare_o) begin
           assert (on_i_hit_o == 1'b0);
         end
@@ -580,9 +658,20 @@ module w15_mmu_wrap_a0 (
         end
       end
 
-      // Faulting I-side translation response MUST NEVER install into uITLB!
+      // SATP mode or PPN change flushes all 4 uDTLB entries!
+      if (f_past2_valid_q &&
+          (($past(satp_mode_i) != $past(f_satp_mode_prev_q)) ||
+           ($past(satp_ppn_i)  != $past(f_satp_ppn_prev_q)))) begin
+        assert (on_obs_udtlb_valid_o == 4'd0);
+        assert (on_d_udtlb_hit_o == 1'b0);
+      end
+
+      // Faulting I/D-side translation response MUST NEVER install into uITLB / uDTLB!
       if ($past(on_i_rsp_valid_o && on_i_rsp_fault_o) && !$past(on_obs_uitlb_valid_o)) begin
         assert (on_obs_uitlb_valid_o == 1'b0);
+      end
+      if ($past(on_d_rsp_valid_o && on_d_rsp_fault_o) && ($past(on_obs_udtlb_valid_o) == 4'd0)) begin
+        assert (on_obs_udtlb_valid_o == 4'd0);
       end
 
       // Tile-L0 fill counter MUST NOT advance on faulted or NC/IO cycle!
@@ -628,6 +717,18 @@ module w15_mmu_wrap_a0 (
       cover (!on_d_bare_o && on_d_rsp_valid_o && on_d_rsp_fault_o && ((on_d_rsp_cause_o == 4'd5) || (on_d_rsp_cause_o == 4'd7)) && l0_fill_try_i);
       // C11: PTW read deferred by !stb_empty_i then issued when stb_empty_i == 1
       cover ($past(!stb_empty_i && !on_ptw_rd_valid_o) && stb_empty_i && on_ptw_rd_valid_o);
+      // C12: Sv39 D-side walk installs uDTLB -> 0-cycle uDTLB hit installs into Tile-L0
+      cover (!on_d_bare_o && (on_obs_udtlb_valid_o != 4'd0) && on_d_udtlb_hit_o && on_d_udtlb_pmp_ok_o && (on_d_udtlb_pbmt_o == 2'b00) && l0_fill_installed_o);
+      // C13: uDTLB hit with live PMP deny blocks Tile-L0 fill
+      cover (!on_d_bare_o && on_d_udtlb_hit_o && !on_d_udtlb_pmp_ok_o && l0_fill_try_i && !l0_fill_installed_o);
+      // C14: uDTLB hit with Svpbmt NC/IO bypasses Tile-L0 fill
+      cover (!on_d_bare_o && on_d_udtlb_hit_o && on_d_udtlb_pmp_ok_o && (on_d_udtlb_pbmt_o != 2'b00) && l0_fill_try_i && !l0_fill_installed_o);
+      // C15: uDTLB flushed by SFENCE.VMA
+      cover (($past(on_obs_udtlb_valid_o) != 4'd0) && $past(sfence_valid_i) && (on_obs_udtlb_valid_o == 4'd0));
+      // C16: uDTLB flushed by satp_write_i
+      cover (($past(on_obs_udtlb_valid_o) != 4'd0) && $past(satp_write_i) && (on_obs_udtlb_valid_o == 4'd0));
+      // C17: uDTLB flushed by pmp_csr_we_i
+      cover (($past(on_obs_udtlb_valid_o) != 4'd0) && $past(pmp_csr_we_i) && (on_obs_udtlb_valid_o == 4'd0));
 `endif
     end
   end

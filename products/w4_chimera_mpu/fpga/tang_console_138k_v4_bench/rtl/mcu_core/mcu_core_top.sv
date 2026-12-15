@@ -325,7 +325,7 @@ module mcu_core_top #(
   logic         immu_req_valid_w, immu_cancel_w, immu_uitlb_hit_inc_w;
   logic [63:0]  immu_va_w;
   logic [3:0]   immu_bytes_w;
-  logic         immu_hit_w, immu_bare_w, immu_pmp_ok_w;
+  logic         immu_hit_w, immu_bare_w, immu_pmp_ok_w, immu_pmp_uni_w;
   logic [63:0]  immu_pa_w;
   logic [1:0]   immu_pbmt_w;
   logic         immu_rsp_valid_w, immu_rsp_fault_w;
@@ -339,6 +339,9 @@ module mcu_core_top #(
   logic [3:0]   dmmu_bytes_w;
   logic         dmmu_bare_w, dmmu_byp_pmp_ok_w;
   logic [63:0]  dmmu_byp_pa_w;
+  logic         dmmu_udtlb_hit_w, dmmu_udtlb_pmp_ok_w, dmmu_udtlb_hit_inc_w, dmmu_udtlb_fault_inc_w;
+  logic [63:0]  dmmu_udtlb_pa_w;
+  logic [1:0]   dmmu_udtlb_pbmt_w;
   logic         dmmu_rsp_valid_w, dmmu_rsp_fault_w;
   logic [63:0]  dmmu_rsp_pa_w, dmmu_rsp_tval_w;
   logic [1:0]   dmmu_rsp_pbmt_w;
@@ -352,6 +355,8 @@ module mcu_core_top #(
   logic [26:0]  obs_uitlb_vpn_w;
   logic [43:0]  obs_uitlb_ppn_w;
   logic [1:0]   obs_uitlb_pbmt_w;
+  logic [3:0]   obs_udtlb_valid_w;
+  logic [21:0]  obs_udtlb_hit_meta_w;
   logic [15:0]  obs_tlb_gen_w;
   /* verilator lint_on UNUSEDSIGNAL */
   logic [63:0] stb_bus_err_adr_w;
@@ -980,6 +985,7 @@ module mcu_core_top #(
       .immu_pa_i             (immu_pa_w),
       .immu_pbmt_i           (immu_pbmt_w),
       .immu_pmp_ok_i         (immu_pmp_ok_w),
+      .immu_pmp_uni_i        (immu_pmp_uni_w),
       .immu_rsp_valid_i      (immu_rsp_valid_w),
       .immu_rsp_pa_i         (immu_rsp_pa_w),
       .immu_rsp_pbmt_i       (immu_rsp_pbmt_w),
@@ -1458,6 +1464,12 @@ module mcu_core_top #(
       .dmmu_cancel_o           (dmmu_cancel_w),
       .dmmu_bare_i             (dmmu_bare_w),
       .dmmu_byp_pmp_ok_i       (dmmu_byp_pmp_ok_w),
+      .dmmu_udtlb_hit_i        (dmmu_udtlb_hit_w),
+      .dmmu_udtlb_pa_i         (dmmu_udtlb_pa_w),
+      .dmmu_udtlb_pbmt_i       (dmmu_udtlb_pbmt_w),
+      .dmmu_udtlb_pmp_ok_i     (dmmu_udtlb_pmp_ok_w),
+      .dmmu_udtlb_hit_inc_o    (dmmu_udtlb_hit_inc_w),
+      .dmmu_udtlb_fault_inc_o  (dmmu_udtlb_fault_inc_w),
       .dmmu_rsp_valid_i        (dmmu_rsp_valid_w),
       .dmmu_rsp_pa_i           (dmmu_rsp_pa_w),
       .dmmu_rsp_pbmt_i         (dmmu_rsp_pbmt_w),
@@ -1568,6 +1580,7 @@ module mcu_core_top #(
       .i_pbmt_o             (immu_pbmt_w),
       .i_bare_o             (immu_bare_w),
       .i_pmp_ok_o           (immu_pmp_ok_w),
+      .i_pmp_uni_o          (immu_pmp_uni_w),
       .i_rsp_valid_o        (immu_rsp_valid_w),
       .i_rsp_pa_o           (immu_rsp_pa_w),
       .i_rsp_pbmt_o         (immu_rsp_pbmt_w),
@@ -1580,9 +1593,15 @@ module mcu_core_top #(
       .d_is_amo_i           (dmmu_is_amo_w),
       .d_bytes_i            (dmmu_bytes_w),
       .d_cancel_i           (dmmu_cancel_w),
+      .d_udtlb_hit_inc_i    (dmmu_udtlb_hit_inc_w),
+      .d_udtlb_fault_inc_i  (dmmu_udtlb_fault_inc_w),
       .d_bare_o             (dmmu_bare_w),
       .d_bypass_pa_o        (dmmu_byp_pa_w),
       .d_bypass_pmp_ok_o    (dmmu_byp_pmp_ok_w),
+      .d_udtlb_hit_o        (dmmu_udtlb_hit_w),
+      .d_udtlb_pa_o         (dmmu_udtlb_pa_w),
+      .d_udtlb_pbmt_o       (dmmu_udtlb_pbmt_w),
+      .d_udtlb_pmp_ok_o     (dmmu_udtlb_pmp_ok_w),
       .d_rsp_valid_o        (dmmu_rsp_valid_w),
       .d_rsp_pa_o           (dmmu_rsp_pa_w),
       .d_rsp_pbmt_o         (dmmu_rsp_pbmt_w),
@@ -1605,6 +1624,8 @@ module mcu_core_top #(
       .obs_uitlb_vpn_o      (obs_uitlb_vpn_w),
       .obs_uitlb_ppn_o      (obs_uitlb_ppn_w),
       .obs_uitlb_pbmt_o     (obs_uitlb_pbmt_w),
+      .obs_udtlb_valid_o    (obs_udtlb_valid_w),
+      .obs_udtlb_hit_meta_o (obs_udtlb_hit_meta_w),
       .obs_tlb_busy_o       (obs_tlb_busy_w),
       .obs_tlb_gen_o        (obs_tlb_gen_w)
   );

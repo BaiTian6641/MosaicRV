@@ -208,12 +208,25 @@ module mcu_l1d_cache_16k #(
       logic [63:0]  pmu_hits_q;
       logic [63:0]  pmu_misses_q;
 
-      // Write channel handshake (1 outstanding write, completely decoupled from reads)
-      wire wr_can_aw_c = !wr_upd_pend_q && !wr_aw_seen_q && !wr_b_wait_q;
-      wire wr_can_w_c  = !wr_upd_pend_q && !wr_w_seen_q  && !wr_b_wait_q;
-      wire wr_aw_fire_c = s_awvalid_i && wr_can_aw_c && m_awready_i;
-      wire wr_w_fire_c  = s_wvalid_i  && wr_can_w_c  && m_wready_i;
-      wire wr_b_fire_c  = wr_b_wait_q && m_bvalid_i  && s_bready_i;
+      // Pipelined Write-Through Channel Handshake:
+      //   Allow write N+1 AW/W to launch downstream immediately while write N
+      //   completes its L1D tag/data write-through update in the background!
+      //   Gate B-completion on `wr_b_ok_c` so write N's L1D update commits
+      //   strictly before write N+1 overwrites `wr_upd_*_q` (0 extra stall
+      //   cycles on consecutive stores!).
+      wire wr_can_aw_c   = !wr_aw_seen_q && !wr_b_wait_q;
+      wire wr_can_w_c    = !wr_w_seen_q  && !wr_b_wait_q;
+      wire wr_b_ok_c     = !wr_upd_pend_q || (st_q == ST_WR_UPD) || flush_i;
+      wire wr_aw_fire_c  = s_awvalid_i && wr_can_aw_c && m_awready_i;
+      wire wr_w_fire_c   = s_wvalid_i  && wr_can_w_c  && m_wready_i;
+      wire wr_b_fire_c   = wr_b_wait_q && m_bvalid_i  && s_bready_i && wr_b_ok_c;
+      wire [7:0] wr_set_c = wr_addr_q[12:5];
+      wire wr_set_any_v_c = valid_w0_q[wr_set_c] || valid_w1_q[wr_set_c];
+      wire wr_b_new_upd_c = wr_b_fire_c && (m_bresp_i == 2'b00) &&
+                            is_l1d_pa_cacheable(wr_addr_q) && !flush_i &&
+                            wr_set_any_v_c;
+      wire fill_wr_haz_c  = wr_b_fire_c && (m_bresp_i == 2'b00) &&
+                            (rd_addr_q[35:5] == wr_addr_q[35:5]);
 
       assign m_awvalid_o = s_awvalid_i && wr_can_aw_c;
       assign s_awready_o = wr_can_aw_c && m_awready_i;
@@ -225,8 +238,8 @@ module mcu_l1d_cache_16k #(
       assign m_wstrb_o   = s_wstrb_i;
       assign m_wlast_o   = s_wlast_i;
 
-      assign s_bvalid_o  = wr_b_wait_q && m_bvalid_i;
-      assign m_bready_o  = wr_b_wait_q && s_bready_i;
+      assign s_bvalid_o  = wr_b_wait_q && m_bvalid_i && wr_b_ok_c;
+      assign m_bready_o  = wr_b_wait_q && s_bready_i && wr_b_ok_c;
       assign s_bresp_o   = m_bresp_i;
 
       // Active write address line-hazard guard against concurrent AR to the same 32B line
@@ -328,7 +341,7 @@ module mcu_l1d_cache_16k #(
             dat_addr_c = {rd_hit_way_c, rd_set_c};
           end
         end else if (st_q == ST_FILL_WR) begin
-          if (!flush_i && !rd_flushed_q && !miss_err_q) begin
+          if (!flush_i && !rd_flushed_q && !miss_err_q && !fill_wr_haz_c) begin
             tag_we_c       = 1'b1;
             tag_addr_c     = {1'b0, rd_set_c};
             tag_wdata_c    = {9'd0, rd_tag_c, 9'd0, rd_tag_c};
@@ -428,7 +441,7 @@ module mcu_l1d_cache_16k #(
             s_rdata_o         = refill_buf_q[{rd_off_c, 6'd0} +: 64];
             s_rresp_o         = 2'b00;
             s_rlast_o         = 1'b1;
-            s_fill256_valid_o = !flush_i && !rd_flushed_q && !miss_err_q;
+            s_fill256_valid_o = !flush_i && !rd_flushed_q && !miss_err_q && !fill_wr_haz_c;
             s_fill256_data_o  = refill_buf_q;
           end
           ST_MISS_ERR: begin
@@ -511,10 +524,12 @@ module mcu_l1d_cache_16k #(
           if (wr_b_fire_c) begin
             wr_b_wait_q <= 1'b0;
             if ((m_bresp_i == 2'b00) && is_l1d_pa_cacheable(wr_addr_q) && !flush_i) begin
-              wr_upd_pend_q <= 1'b1;
-              wr_upd_addr_q <= wr_addr_q[35:3];
-              wr_upd_data_q <= wr_data_q;
-              wr_upd_strb_q <= wr_strb_q;
+              if (wr_set_any_v_c) begin
+                wr_upd_pend_q <= 1'b1;
+                wr_upd_addr_q <= wr_addr_q[35:3];
+                wr_upd_data_q <= wr_data_q;
+                wr_upd_strb_q <= wr_strb_q;
+              end
               if ((st_q != ST_IDLE) && (rd_addr_q[35:5] == wr_addr_q[35:5])) begin
                 rd_flushed_q <= 1'b1;
               end
@@ -546,8 +561,8 @@ module mcu_l1d_cache_16k #(
             end
 
             ST_WR_UPD: begin
-              wr_upd_pend_q <= 1'b0;
-              st_q          <= ST_IDLE;
+              if (!wr_b_new_upd_c) wr_upd_pend_q <= 1'b0;
+              st_q <= ST_IDLE;
             end
 
             ST_TAG_CHK: begin
@@ -646,7 +661,7 @@ module mcu_l1d_cache_16k #(
             end
 
             ST_FILL_WR: begin
-              if (!flush_i && !rd_flushed_q && !miss_err_q) begin
+              if (!flush_i && !rd_flushed_q && !miss_err_q && !fill_wr_haz_c) begin
                 if (rd_victim_way_q) valid_w1_q[rd_set_c] <= 1'b1;
                 else                 valid_w0_q[rd_set_c] <= 1'b1;
                 lru_q[rd_set_c] <= ~rd_victim_way_q;

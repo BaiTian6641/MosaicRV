@@ -210,6 +210,12 @@ module mcu_lsu_1p5 #(
     output logic                        dmmu_cancel_o,
     input  logic                        dmmu_bare_i        = 1'b1,
     input  logic                        dmmu_byp_pmp_ok_i  = 1'b1,
+    input  logic                        dmmu_udtlb_hit_i   = 1'b0,
+    input  logic [63:0]                 dmmu_udtlb_pa_i    = 64'd0,
+    input  logic [1:0]                  dmmu_udtlb_pbmt_i  = 2'b00,
+    input  logic                        dmmu_udtlb_pmp_ok_i = 1'b1,
+    output logic                        dmmu_udtlb_hit_inc_o,
+    output logic                        dmmu_udtlb_fault_inc_o,
     input  logic                        dmmu_rsp_valid_i   = 1'b0,
     input  logic [63:0]                 dmmu_rsp_pa_i      = 64'd0,
     input  logic [1:0]                  dmmu_rsp_pbmt_i    = 2'b00,
@@ -393,23 +399,29 @@ module mcu_lsu_1p5 #(
   wire         d_bare_pmp_c     = !d_sv39_en_c && d_pmp_en_i;
   wire         g_xl_owns_c      = (g_st_q == G_XL);
 
-  // NPIPE translation predicates (0-cycle bypass when !d_xl_en_c!)
+  // NPIPE translation predicates (0-cycle bypass when !d_xl_en_c; 0-extra-cycle uDTLB fast path in Sv39!)
   wire         np_mem_op_c      = in_npipe_i && mem_q.valid && (mem_q.is_load || mem_q.is_store);
   wire         np_xl_need_c     = np_mem_op_c && d_sv39_en_c && (np_xl_st_q != XL_DONE);
   wire         np_pmp_need_c    = np_mem_op_c && d_bare_pmp_c &&
                                   !np_mem_ar_sent_q && !np_mem_aw_sent_q && !np_mem_w_sent_q && !np_split_hi_q;
-  wire         np_xl_req_c      = np_xl_need_c && !g_xl_owns_c;
+  wire         np_udtlb_try_c   = np_mem_op_c && d_sv39_en_c && !mem_split_c && (np_xl_st_q == XL_WAIT0) && !g_xl_owns_c;
+  wire         np_udtlb_ok_c    = np_udtlb_try_c && dmmu_udtlb_hit_i &&  dmmu_udtlb_pmp_ok_i;
+  wire         np_udtlb_pmp_err_c = np_udtlb_try_c && dmmu_udtlb_hit_i && !dmmu_udtlb_pmp_ok_i;
+  wire         np_xl_req_c      = np_xl_need_c && !g_xl_owns_c && !np_udtlb_ok_c && !np_udtlb_pmp_err_c;
   wire         np_xl_rsp_ok_c   = np_xl_req_c && dmmu_rsp_valid_i && !dmmu_rsp_fault_i;
   wire         np_xl_rsp_err_c  = np_xl_req_c && dmmu_rsp_valid_i &&  dmmu_rsp_fault_i;
   wire         np_bare_pmp_err_c = np_pmp_need_c && !dmmu_byp_pmp_ok_i;
   wire         np_xl_done_c     = !d_xl_en_c
                                 || (d_bare_pmp_c && (!np_pmp_need_c || dmmu_byp_pmp_ok_i))
-                                || (d_sv39_en_c && (np_xl_st_q == XL_DONE));
-  wire [63:0]  np_eff_pa0_c     = d_sv39_en_c ? np_pa0_q : mem_q.agu_addr;
+                                || (d_sv39_en_c && ((np_xl_st_q == XL_DONE) || np_udtlb_ok_c));
+  wire [63:0]  np_eff_pa0_c     = d_sv39_en_c ? (np_udtlb_ok_c ? dmmu_udtlb_pa_i   : np_pa0_q)  : mem_q.agu_addr;
   wire [63:0]  np_eff_pa1_c     = d_sv39_en_c ? np_pa1_q : np_agu_p8_c;
   wire [63:0]  np_eff_pa_c      = np_split_hi_q ? np_eff_pa1_c : np_eff_pa0_c;
-  wire [1:0]   np_eff_pbmt_c    = d_sv39_en_c ? (np_split_hi_q ? np_pbmt1_q : np_pbmt0_q) : 2'b00;
+  wire [1:0]   np_eff_pbmt_c    = d_sv39_en_c ? (np_split_hi_q ? np_pbmt1_q : (np_udtlb_ok_c ? dmmu_udtlb_pbmt_i : np_pbmt0_q)) : 2'b00;
   wire         np_mem_cacheable_c = (np_eff_pbmt_c == 2'b00);
+
+  assign dmmu_udtlb_hit_inc_o   = np_udtlb_ok_c;
+  assign dmmu_udtlb_fault_inc_o = np_udtlb_pmp_err_c;
 
   wire [3:0]   np_b0_bytes_c    = mem_split_c ? (4'd8 - {1'b0, mem_q.agu_addr[2:0]})
                                               : size_to_bytes(mem_q.mem_size);
@@ -815,9 +827,9 @@ module mcu_lsu_1p5 #(
 
   wire np_mem_need_aw_c = np_mem_np_st_c && !np_split_st_pre_err_c && stb_empty_w && !stb_wr_active_q;
 
-  wire np_mem_rd_err_c  = (np_mem_ld_c && (np_xl_rsp_err_c || np_bare_pmp_err_c)) ||
+  wire np_mem_rd_err_c  = (np_mem_ld_c && (np_xl_rsp_err_c || np_bare_pmp_err_c || np_udtlb_pmp_err_c)) ||
                           (np_mem_ld_go_c && np_mem_ar_sent_q && dmem_rvalid_i && dmem_r_err_c);
-  wire np_mem_wr_err_c  = (in_npipe_i && mem_q.valid && mem_q.is_store && (np_xl_rsp_err_c || np_bare_pmp_err_c)) ||
+  wire np_mem_wr_err_c  = (in_npipe_i && mem_q.valid && mem_q.is_store && (np_xl_rsp_err_c || np_bare_pmp_err_c || np_udtlb_pmp_err_c)) ||
                           np_split_st_pre_err_c ||
                           (np_mem_np_st_c && np_mem_aw_sent_q && np_mem_w_sent_q && dmem_bvalid_i && dmem_b_err_c);
   wire np_mem_err_c     = np_mem_rd_err_c || np_mem_wr_err_c;
@@ -927,7 +939,7 @@ module mcu_lsu_1p5 #(
   // [A0-P1-03] / v5.5: Exact VA & cause (`5/7/13/15`) for Sv39, PMP, split pre-check, or AXI bus fault!
   wire [3:0]  np_err_cause_live_c = np_xl_rsp_err_c ? dmmu_rsp_cause_i : (mem_q.is_store ? 4'd7 : 4'd5);
   wire [63:0] np_err_tval_live_c  = np_xl_rsp_err_c   ? dmmu_rsp_tval_i
-                                  : np_bare_pmp_err_c ? mem_q.agu_addr
+                                  : (np_bare_pmp_err_c || np_udtlb_pmp_err_c) ? mem_q.agu_addr
                                   : ((np_split_hi_q || (np_split_st_pre_err_c && !np_sp_bad_c[0]))
                                      ? np_agu_p8_c : mem_q.agu_addr);
   assign np_mem_err_adr_o        = mem_swap_err_q ? mem_swap_err_tval_q  : np_err_tval_live_c;
@@ -1168,8 +1180,8 @@ module mcu_lsu_1p5 #(
       dmmu_kind_o      = 2'd0;
       dmmu_is_amo_o    = 1'b0;
       dmmu_bytes_o     = 4'd8;
-    end else if (np_xl_req_c) begin
-      dmmu_req_valid_o = 1'b1;
+    end else if (np_xl_need_c) begin
+      dmmu_req_valid_o = !np_udtlb_ok_c && !np_udtlb_pmp_err_c;
       dmmu_va_o        = (np_xl_st_q == XL_WAIT1) ? np_agu_p8_c    : mem_q.agu_addr;
       dmmu_kind_o      = mem_q.is_store ? 2'd1 : 2'd0;
       dmmu_is_amo_o    = 1'b0;
@@ -1747,7 +1759,11 @@ module mcu_lsu_1p5 #(
           rsv_valid_q      <= 1'b0;
         end else begin
           // v5.5 NPIPE Sv39 Beat-0 / Beat-1 Translation Latch (atomic before any Beat-0 memory op!)
-          if (np_xl_rsp_ok_c) begin
+          if (np_udtlb_ok_c) begin
+            np_pa0_q   <= dmmu_udtlb_pa_i;
+            np_pbmt0_q <= dmmu_udtlb_pbmt_i;
+            np_xl_st_q <= XL_DONE;
+          end else if (np_xl_rsp_ok_c) begin
             if (np_xl_st_q == XL_WAIT0) begin
               np_pa0_q   <= dmmu_rsp_pa_i;
               np_pbmt0_q <= dmmu_rsp_pbmt_i;
