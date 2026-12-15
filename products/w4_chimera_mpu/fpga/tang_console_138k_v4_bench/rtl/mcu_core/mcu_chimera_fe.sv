@@ -304,7 +304,11 @@ module mcu_chimera_fe #(
   (* syn_maxfan = 16 *) fe_st_e fe_st_q;
   fe_st_e      rat_ret_st_q;
   fe_st_e      drain_next_st_q;
+`ifdef GOWIN_FPGA_FIT
+  (* syn_ramstyle = "registers" *) logic [31:0] rat_snoop_q [0:7];
+`else
   logic [31:0] rat_snoop_q [0:7];
+`endif
   logic [3:0]  tos_act_q; // 0=ret, 1=if, 2=br_if, 3=br_tbl, 4=call_ind, 5=v128_arg, 6=r0_ret, 7=v128_push
 
   // Guest PC (32b lower + single latched hi32 segment -> cuts 10x 64b adders & mux trees in half!) & Decoded Descriptor
@@ -963,6 +967,21 @@ module mcu_chimera_fe #(
   wire [31:0] greg_pc_hi_diff_c = g_pc_hi_q - chim_linmem_base_i[63:32] - {31'd0, greg_pc_lo_diff_c[32]};
   wire        greg_pc_far_oob_c = (greg_pc_hi_diff_c != 32'd0) && (greg_pc_hi_diff_c != 32'hFFFF_FFFF);
   wire [33:0] greg_pc_al4_c     = {greg_pc_hi_diff_c[31], greg_pc_hi_diff_c[31], greg_pc_lo_diff_c[31:0]} + 34'd4;
+`ifdef GOWIN_FPGA_FIT
+  logic [33:0] greg_pcrel_raw_c;
+  always_comb begin : comb_greg_pcrel_raw
+    logic [11:0] pr_off12_v;
+    logic        pr_sub_v;
+    case (eff_ir_c[19:15])
+      5'd7:    begin pr_off12_v = eff_greg_w_c[27:16];                                          pr_sub_v = !eff_greg_w_c[7]; end
+      5'd6:    begin pr_off12_v = {eff_greg_w_c[10], eff_greg_w_c[30:28], eff_greg_w_c[23:16]}; pr_sub_v =  eff_greg_w_c[7]; end
+      5'd10:   begin pr_off12_v = {2'b00, eff_greg_w_c[23:16], 2'b00};                          pr_sub_v = !eff_greg_w_c[7]; end
+      default: begin pr_off12_v = {2'b00, eff_greg_w_c[7:0],   2'b00};                          pr_sub_v = 1'b0; end
+    endcase
+    greg_pcrel_raw_c = pr_sub_v ? (greg_pc_al4_c - {22'd0, pr_off12_v})
+                                : (greg_pc_al4_c + {22'd0, pr_off12_v});
+  end
+`else
   wire [33:0] greg_pcrel_raw_c  = (eff_ir_c[19:15] == 5'd7)
                                 ? (eff_greg_w_c[7] ? (greg_pc_al4_c + {22'd0, eff_greg_w_c[27:16]})
                                                    : (greg_pc_al4_c - {22'd0, eff_greg_w_c[27:16]}))
@@ -973,10 +992,32 @@ module mcu_chimera_fe #(
                                 ? (eff_greg_w_c[7] ? (greg_pc_al4_c + {24'd0, eff_greg_w_c[23:16], 2'b00})
                                                    : (greg_pc_al4_c - {24'd0, eff_greg_w_c[23:16], 2'b00}))
                                 : (greg_pc_al4_c + {24'd0, eff_greg_w_c[7:0], 2'b00});
+`endif
   wire [33:0] greg_pcrel_c      = greg_pc_far_oob_c ? {2'b11, greg_pcrel_raw_c[31:0]} : greg_pcrel_raw_c;
   wire [31:0] cur_lr_val_c = (eff_next_pc_c[31:0] - chim_linmem_base_i[31:0]) | 32'd1;
 
   logic signed [31:0] greg_br_disp_c;
+`ifdef GOWIN_FPGA_FIT
+  always_comb begin : comb_greg_br_disp
+    logic signed [31:0] disp_raw_v;
+    logic s_v, i1_v, i2_v;
+    s_v  = eff_greg_w_c[10];
+    i1_v = ~(eff_greg_w_c[29] ^ s_v);
+    i2_v = ~(eff_greg_w_c[27] ^ s_v);
+    if (eff_ir_c[19:15] == 5'd11) begin
+      disp_raw_v = {25'd0, eff_greg_w_c[9], eff_greg_w_c[7:3], 1'b0};
+    end else if (eff_ir_c[19:15] == 5'd6) begin
+      disp_raw_v = eff_greg_w_c[28]
+                 ? {{8{s_v}}, i1_v, i2_v, eff_greg_w_c[9:0], eff_greg_w_c[26:16], 1'b0}
+                 : {{12{s_v}}, eff_greg_w_c[27], eff_greg_w_c[29], eff_greg_w_c[5:0], eff_greg_w_c[26:16], 1'b0};
+    end else unique case (eff_ir_c[21:20])
+      2'd0:    disp_raw_v = {{23{eff_greg_w_c[7]}},  eff_greg_w_c[7:0],  1'b0};
+      2'd1:    disp_raw_v = {{20{eff_greg_w_c[10]}}, eff_greg_w_c[10:0], 1'b0};
+      default: disp_raw_v = {{8{s_v}}, i1_v, i2_v, eff_greg_w_c[9:0], eff_greg_w_c[26:16], 1'b0};
+    endcase
+    greg_br_disp_c = disp_raw_v + 32'sd4;
+  end
+`else
   always_comb begin : comb_greg_br_disp
     logic [9:0]  d10;
     logic [12:0] d13;
@@ -1000,6 +1041,7 @@ module mcu_chimera_fe #(
       default: greg_br_disp_c = {{6{d26[25]}}, d26};
     endcase
   end
+`endif
   wire [31:0] greg_br_tgt_c = eff_pc_c + greg_br_disp_c;
   wire [3:0]  greg_bcc_cc_c = (eff_ir_c[19:15] == 5'd6) ? eff_greg_w_c[9:6] : eff_greg_w_c[11:8];
 
@@ -1406,6 +1448,18 @@ module mcu_chimera_fe #(
                                 );
   wire        p2_is_greg_it_c = p2_c0_v_c && (p2_f3_c == 3'd6) && (p2_sub_c == 5'd11) && (p2_greg_w_c[15:8] == 8'hBF);
   wire [3:0]  p2_bcc_cc_c     = (p2_sub_c == 5'd6) ? p2_greg_w_c[9:6] : p2_greg_w_c[11:8];
+`ifdef GOWIN_FPGA_FIT
+  wire        p2_s_v_c        = p2_greg_w_c[10];
+  wire signed [31:0] p2_bcc_raw_c = (p2_sub_c == 5'd6)
+                                  ? {{12{p2_s_v_c}}, p2_greg_w_c[27], p2_greg_w_c[29], p2_greg_w_c[5:0], p2_greg_w_c[26:16], 1'b0}
+                                  : {{23{p2_greg_w_c[7]}}, p2_greg_w_c[7:0], 1'b0};
+  wire signed [31:0] p2_b_raw_c   = (p2_sub_c == 5'd6)
+                                  ? {{8{p2_s_v_c}}, ~(p2_greg_w_c[29] ^ p2_s_v_c), ~(p2_greg_w_c[27] ^ p2_s_v_c),
+                                     p2_greg_w_c[9:0], p2_greg_w_c[26:16], 1'b0}
+                                  : {{20{p2_greg_w_c[10]}}, p2_greg_w_c[10:0], 1'b0};
+  wire signed [31:0] p2_rel_disp_c = (p2_is_greg_b_c ? p2_b_raw_c : p2_bcc_raw_c) + 32'sd4;
+  wire [31:31]       p2_bcc_disp_c = p2_rel_disp_c[31];
+`else
   wire [9:0]  p2_bcc_d10_c    = {p2_greg_w_c[7], p2_greg_w_c[7:0], 1'b0} + 10'd4;
   wire [12:0] p2_b_d13_c      = {p2_greg_w_c[10], p2_greg_w_c[10:0], 1'b0} + 13'd4;
   wire        p2_s_v_c        = p2_greg_w_c[10];
@@ -1419,6 +1473,7 @@ module mcu_chimera_fe #(
                                    ? ((p2_sub_c == 5'd6) ? {{6{p2_b_d26_c[25]}}, p2_b_d26_c}
                                                          : {{19{p2_b_d13_c[12]}}, p2_b_d13_c})
                                    : p2_bcc_disp_c;
+`endif
   wire [31:0] p2_rel_tgt_c    = p2_pc_c + p2_rel_disp_c;
   wire [31:0] p2_bcc_tgt_c    = p2_rel_tgt_c;
   wire [31:0] p2_b_tgt_c      = p2_rel_tgt_c;
@@ -1661,12 +1716,21 @@ module mcu_chimera_fe #(
     logic [31:0] wm_insn_v;
     fe_sideband_t wm_sb_v;
     logic signed [2:0] wm_dl_v;
+`ifdef GOWIN_FPGA_FIT
+    logic        wm_hit_v, wm_c2_v;
+    logic [2:0]  wm_eret_v;
+`endif
 
     iss_valid_c         = 1'b0;
     iss_t2_it_c         = 1'b0;
     wm_insn_v           = 32'h0000_0013;
     wm_sb_v             = '0;
     wm_dl_v             = 3'sd0;
+`ifdef GOWIN_FPGA_FIT
+    wm_hit_v            = 1'b0;
+    wm_c2_v             = 1'b0;
+    wm_eret_v           = 3'd0;
+`endif
     iss_cnt_c           = 2'd2;
     iss_p0_pc_c         = op0_pc_c;
     iss_swap_p1_dl_c    = 3'sd0;
@@ -2111,12 +2175,20 @@ module mcu_chimera_fe #(
     rat_after_pair_v = 5'sd0;
 
     // Export Slot-1 Reg-Bank ALU decoder for Opt 5 Speculative Conditional Trace-UOC P1!
+`ifdef GOWIN_FPGA_FIT_NOPAIR
+    trace_t2_p1_ok_c            = 1'b0;
+    trace_t2_p1_insn_c          = 32'h0000_0013;
+    trace_t2_p1_sb_c            = '0;
+
+    if (1'b0) begin
+`else
     trace_t2_p1_ok_c            = t2_p1_ok_v;
     trace_t2_p1_insn_c          = t2_p1_insn_v;
     trace_t2_p1_sb_c            = t2_p1_sb_v;
 
     if ((fe_st_q == FE_STREAM) && (step_q == 4'd0) && (!pred_blk_act_c || (pred_blk_last_c && s_ex_pred_ok_c)) &&
         nano_active_valid_o && op1_v_c) begin
+`endif
       // ---- Opt 5 Hot-Loop Micro-Trace UOC: Taken-Path Trace Execution (0 Branch Cycles!) ----
       if (op0_trace_p2_c) begin
         if (trace_greg_ubr_v && m1_ldst_ok_v) begin
@@ -2622,6 +2694,53 @@ module mcu_chimera_fe #(
       end
 
       // ---- W-BR / W-MRK: Any 1-Cycle Stack Op / OP_SUPER + Cached `br`/`else` OR 0-uop Marker (`drop`/`block`/`loop`/`end`/`SUP_MRK_RUN`) ----
+`ifdef GOWIN_FPGA_FIT
+      if (!iss_valid_c && (w0uop_base_ok_v || w0uop_sup_ok_v)) begin
+        wm_insn_v = w0uop_sup_ok_v ? sup0_p0_insn_w : seq_uop_insn_w;
+        wm_sb_v   = w0uop_sup_ok_v ? sup0_p0_sb_w   : seq_uop_sb_w;
+        wm_dl_v   = w0uop_sup_ok_v ? sup0_delta_w   : seq_stack_delta_w;
+        wm_hit_v  = 1'b0;
+        wm_c2_v   = 1'b1;
+        wm_eret_v = wm_sb_v.guest_extra_ret;
+        if (p2_br_cached_c && (eff_gcsp_c >= (frame_gcsp_base_q + p2_br_gdrop_c))) begin
+          wm_hit_v       = 1'b1;
+          iss_gc_drop_c  = p2_br_gdrop_c;
+          iss_next_pc_c  = p2_br_tgt_c;
+          iss_is_redir_c = 1'b1;
+        end else if (p2_is_drop_c && (($signed({1'b0, eff_rat_cnt_c}) + $signed({{2{wm_dl_v[2]}}, wm_dl_v})) >= 5'sd1)) begin
+          wm_hit_v       = 1'b1;
+          wm_dl_v        = wm_dl_v - 3'sd1;
+        end else if (p2_sup_end_v && (({1'b0, wm_sb_v.guest_extra_ret} + {1'b0, op1_c.ir[13:11]}) <= 4'd7)) begin
+          wm_hit_v       = 1'b1;
+          wm_c2_v        = 1'b0;
+          wm_eret_v      = wm_sb_v.guest_extra_ret + op1_c.ir[13:11];
+          iss_gc_drop_c  = {5'd0, op1_c.ir[13:11]};
+        end else if (p2_is_end_c) begin
+          wm_hit_v       = 1'b1;
+          iss_gc_drop_c  = 8'd1;
+        end else if (p2_sup_blk2_v && (({1'b0, wm_sb_v.guest_extra_ret} + 4'd2) <= 4'd7)) begin
+          wm_hit_v       = 1'b1;
+          wm_c2_v        = 1'b0;
+          wm_eret_v      = wm_sb_v.guest_extra_ret + 3'd2;
+          iss_gc_push_c  = 1'b1;
+          iss_gc_push2_c = 1'b1;
+        end else if ((p2_is_blk_c || p2_is_loop_c) && spec_gc_push_safe_c) begin
+          wm_hit_v         = 1'b1;
+          iss_gc_push_c    = 1'b1;
+          iss_gc_is_loop_c = p2_is_loop_c;
+        end
+        if (wm_hit_v) begin
+          iss_valid_c                 = 1'b1;
+          iss_p0_insn_c               = wm_insn_v;
+          iss_p0_sb_c                 = wm_sb_v;
+          iss_p0_sb_c.guest_commit    = 1'b1;
+          iss_p0_sb_c.guest_commit2   = wm_c2_v ? 1'b1 : wm_sb_v.guest_commit2;
+          iss_p0_sb_c.guest_extra_ret = wm_eret_v;
+          pair_imm_sel_v              = w0uop_sup_ok_v ? 4'd6 : 4'd0;
+          iss_stack_delta_c           = wm_dl_v;
+        end
+      end
+`else
       if (!iss_valid_c && (w0uop_base_ok_v || w0uop_sup_ok_v)) begin
         wm_insn_v = w0uop_sup_ok_v ? sup0_p0_insn_w : seq_uop_insn_w;
         wm_sb_v   = w0uop_sup_ok_v ? sup0_p0_sb_w   : seq_uop_sb_w;
@@ -2685,6 +2804,7 @@ module mcu_chimera_fe #(
           iss_gc_is_loop_c         = p2_is_loop_c;
         end
       end
+`endif
 
       // ---- Single-Layer Lean 3-Guest-Op Extension (`3B-Set`, `3C-Push`, active when Opt 2 OP_SUPER is disabled!) ----
       if (!OPT2_FILLOPT_EN && op2_v_c && !s_sup_v_c && iss_valid_c && (iss_cnt_c == 2'd2) && (p1_sel_v == 4'd0) &&
@@ -3078,6 +3198,10 @@ module mcu_chimera_fe #(
   wire         op0_is_trace_br_c  = op0_is_trace_ubr_c || op0_is_trace_cbr_c;
   // Opt 3: Safe Speculative 0-uop Marker Execution (exact checkpoint-safe gcstk + ret0 commit on branch resolve!)
   wire         spec_pop_ok_c      = guest_active_i && !fe_pipe_abort_i && g_ex_br_ok_i && !g_ex_redir_i && spec_active_c;
+`ifdef GOWIN_FPGA_FIT_NOPAIR
+  wire [2:0]   s_spec_0uop_add_c  = 3'd1;
+  wire         spec_0uop_fire_c   = 1'b0;
+`else
   wire         s_spec_0uop_elig_c = (s_is_drop_c && (eff_rat_cnt_c != 4'd0)) ||
                                     ((s_is_block_c || s_is_loop_c) && spec_gc_push_safe_c) ||
                                     (s_sup_blk_fast_c && spec_gc_push_safe_c) ||
@@ -3090,6 +3214,7 @@ module mcu_chimera_fe #(
                                     spec_active_c && !spec_gcsp_pend_c && !spec_pop_ok_c &&
                                     s_spec_0uop_elig_c &&
                                     (({1'b0, spec_last_ret0_c} + {1'b0, s_spec_0uop_add_c}) <= 4'd7);
+`endif
 
   always_comb begin : comb_stream_ctrl
     st0_consume_c       = 3'd0;
@@ -5743,12 +5868,17 @@ module mcu_chimera_fe #(
                 gcall_phase_q <= 1'b1;
               end
             end else begin
+`ifdef GOWIN_FPGA_FIT
+              gc_br_is_else_q <= 1'b0;
+              gc_br_depth_q   <= g_wb_dat_i[{g_wb_adr_q[2:0], 3'b000} +: 8];
+`else
               /* verilator lint_off UNUSEDSIGNAL */
               logic [63:0] sbsh_v;
               /* verilator lint_on UNUSEDSIGNAL */
               sbsh_v          = g_wb_dat_i >> {g_wb_adr_q[2:0], 3'b000};
               gc_br_is_else_q <= 1'b0;
               gc_br_depth_q   <= sbsh_v[7:0];
+`endif
               sbr_has_loc_q   <= 1'b0;
               sbr_from_bt_q   <= 1'b1;
               fe_st_q         <= FE_STREAM_BR;

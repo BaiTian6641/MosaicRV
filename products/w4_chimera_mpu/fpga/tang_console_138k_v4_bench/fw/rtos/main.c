@@ -922,6 +922,8 @@ static void exec_dynamic_thumb2(void) {
     con_puts(" cyc="); con_put_u64(cyc);
     con_puts(" canary_corrupt="); con_put_u64(bad);
     con_puts("\n");
+    // Restore 3D WebAssembly demo code & geometry tables so FreeRTOS live cube resumes cleanly
+    chimera_stage_payloads();
 }
 
 // ============================================================================
@@ -1133,7 +1135,7 @@ void rtos_main(void) {
 
     uint64_t misa = csr_read(misa);
     con_puts("\n====================================================================\n");
-    con_puts(" TANG CONSOLE 138K v4.6: W1.5-CHIMERA-MCU RV64IMACBF + DISAGG VPU/FPU\n");
+    con_puts(" TANG CONSOLE 138K W1.5-v5.4 A0: CHIMERA-MCU RV64IMACBF + DISAGG VPU/FPU\n");
     con_puts("====================================================================\n");
     con_puts("[BOOT] BOARD_ID=0x"); con_put_hex(GPIO_BOARD_ID, 16);
     con_puts(" MISA=0x"); con_put_hex(misa, 16);

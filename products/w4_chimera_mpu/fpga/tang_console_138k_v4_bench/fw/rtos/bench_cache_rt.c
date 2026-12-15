@@ -1352,10 +1352,12 @@ int run_vpu_audit_selftest(int verbose) {
     int sw_ok = ((uint32_t)sw_fpr0 == 0x40000000U) && ((uint32_t)sw_fpr1 == 0x41500000U) &&
                 (sw_vout[0] == 0x40800000U && sw_vout[1] == 0x3F800000U &&
                  sw_vout[2] == 0xA8800000U && sw_vout[3] == 0x3FC00001U);
+    int f9_dual_ok  = (delta_dual2 >= 12ULL) && (delta_dmix >= 4ULL);
+    int f9_1lane_ok = (delta_dual2 == 0ULL) && (delta_dmix == 0ULL);
     int f9_ok = ((uint32_t)r_dep0 == 0x42000000U) && // 32.0f
                 ((uint32_t)r_ind0 == 0x40800000U) && ((uint32_t)r_ind7 == 0x40800000U) && // 4.0f
                 ((uint32_t)r_nb_div == 0x3EAAAAABU) && ((uint32_t)r_nb_fma == 0x40C00000U) && // 6.0f
-                (cyc_dep > (cyc_dual2 * 2ULL)) && (delta_dual2 >= 12ULL) && (delta_dmix >= 4ULL) &&
+                (cyc_dep > (cyc_dual2 * 2ULL)) && (f9_dual_ok || f9_1lane_ok) &&
                 sw_ok;
 
     // --- Fix #10: Real W3C Wasm f32 Hardware FP32 Kernel (`V8_EXACT`) + 64-Tap FP32 TinyML/DSP FIR Benchmark ---
@@ -1530,6 +1532,7 @@ int run_vpu_audit_selftest(int verbose) {
         con_puts(" fir_speedup="); con_put_u64(fir_sp_x10 / 10ULL); con_putc('.'); con_put_u64(fir_sp_x10 % 10ULL);
         con_puts("x wasm_f32_cyc="); con_put_u64(wasm_f32_cyc);
         con_puts(" wasm_f32_bits=0x"); con_put_hex(wasm_f32_ret, 8);
+        con_puts(" fp_lanes="); con_put_u64(f9_dual_ok ? 2ULL : 1ULL);
         con_puts(all_ok ? " PASS\n" : " FAIL\n");
     }
     return all_ok;

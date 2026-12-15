@@ -321,6 +321,15 @@ module mcu_if_stage #(
   always_comb begin : comb_w15_elig
     logic [2:0] f3_0, f3_1;
     logic [6:0] f7_0, f7_1;
+`ifdef GOWIN_FPGA_FIT
+    logic       p0_rm_ok, p0_fmt_sh;
+    f3_0      = nif_word32_c[14:12];
+    f7_0      = nif_word32_c[31:25];
+    f3_1      = nif_w1_c[14:12];
+    f7_1      = nif_w1_c[31:25];
+    p0_rm_ok  = (f3_0 < 3'd5) || ((f3_0 == 3'd7) && frm_legal_i);
+    p0_fmt_sh = (f7_0[1:0] == 2'b00) || (f7_0[1:0] == 2'b10);
+`else
     logic       p0_rm_ok, p1_rm_ok, p0_fmt_sh, p1_fmt_sh;
     f3_0      = nif_word32_c[14:12];
     f7_0      = nif_word32_c[31:25];
@@ -330,6 +339,7 @@ module mcu_if_stage #(
     p1_rm_ok  = (f3_1 < 3'd5) || ((f3_1 == 3'd7) && frm_legal_i);
     p0_fmt_sh = (f7_0[1:0] == 2'b00) || (f7_0[1:0] == 2'b10);
     p1_fmt_sh = (f7_1[1:0] == 2'b00) || (f7_1[1:0] == 2'b10);
+`endif
 
     p0_dual_ok_c = 1'b0;
     p0_is_ctrl_c = 1'b0;
@@ -487,6 +497,7 @@ module mcu_if_stage #(
             default:    p1_alu_ok_c = 1'b0;
           endcase
         end
+`ifndef GOWIN_FPGA_FIT
         // Disaggregated Scalar FP on Pipe-1 (`u_fp_lane1`, `2x FP32 FMA/cyc` & `FLW/Int + FP`!)
         mosaic_pkg::OP_FMADD,
         mosaic_pkg::OP_FMSUB,
@@ -506,6 +517,7 @@ module mcu_if_stage #(
             endcase
           end
         end
+`endif
         default: p1_alu_ok_c = 1'b0;
       endcase
     end

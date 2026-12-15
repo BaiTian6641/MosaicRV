@@ -132,11 +132,19 @@ module mcu_bpu (
   logic [15:0] rd_ghr_q;
 
   // 8-Entry Speculative + Architectural Shadow RAS (0 intermediate array crossbars!)
+`ifdef GOWIN_FPGA_FIT
+  (* syn_ramstyle = "registers" *) logic [30:0] spec_ras_q [0:7];
+  logic [2:0]  spec_sp_q;
+  logic [3:0]  spec_cnt_q;
+
+  (* syn_ramstyle = "registers" *) logic [30:0] arch_ras_q [0:7];
+`else
   logic [30:0] spec_ras_q [0:7];
   logic [2:0]  spec_sp_q;
   logic [3:0]  spec_cnt_q;
 
   logic [30:0] arch_ras_q [0:7];
+`endif
   logic [2:0]  arch_sp_q;
   logic [3:0]  arch_cnt_q;
 

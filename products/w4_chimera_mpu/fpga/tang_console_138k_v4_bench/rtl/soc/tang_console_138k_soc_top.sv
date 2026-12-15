@@ -782,6 +782,22 @@ module tang_console_138k_soc_top #(
   assign usb_dp = usb_oe_w ? usb_dp_o_w : 1'bz;
   assign usb_dn = usb_oe_w ? usb_dn_o_w : 1'bz;
 
+`ifdef GOWIN_DISABLE_USB_CDC
+  assign usb_dp_o_w = 1'b0;
+  assign usb_dn_o_w = 1'b0;
+  assign usb_oe_w   = 1'b0;
+  assign usb_tx_r_w = 1'b0;
+  assign usb_rx_v_w = 1'b0;
+  assign usb_rx_d_w = 8'd0;
+  assign usb_cfgd_w = 1'b0;
+  assign usb_addr_w = 7'd0;
+  assign usb_enum_w = 8'd0;
+  assign usb_sof_w  = 8'd0;
+  assign usb_cerr_w = {6'd0, usb_dp, usb_dn};
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire unused_usb_dis_w = |{USB_RST_CYCLES[0], usb_clk_48m_w, usb_rst_c, usb_tx_v_w, usb_tx_d_w, usb_rx_r_w};
+  /* verilator lint_on UNUSEDSIGNAL */
+`else
   tang_usb_cdc_soft #(.BUS_RESET_CYCLES(USB_RST_CYCLES)) u_usb_cdc (
       .usb_clk_i         (usb_clk_48m_w),
       .usb_rst_i         (usb_rst_c),
@@ -804,6 +820,7 @@ module tang_console_138k_soc_top #(
       .usb_sof_cnt_o     (usb_sof_w),
       .usb_crc_err_cnt_o (usb_cerr_w)
   );
+`endif
 
   tang_uart_console #(
       .CLK_HZ            (CLK_HZ),

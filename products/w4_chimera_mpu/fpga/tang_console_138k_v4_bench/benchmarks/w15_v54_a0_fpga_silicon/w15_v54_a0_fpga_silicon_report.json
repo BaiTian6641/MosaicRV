@@ -1,0 +1,304 @@
+{
+  "release": "MosaicRV W1.5-v5.4 A0 (live physical FPGA silicon verification)",
+  "base_commit": "46ee30e3",
+  "branch": "feat/w15-v5.4-fpga-silicon",
+  "board": {
+    "name": "Sipeed Tang Console 138K",
+    "device": "GW5AST-LV138PG484AC1/I0 (GW5AST-138B)",
+    "spi_flash": "Winbond W25Q64 (JEDEC 0xEF4017, 64 Mbit / 8 MiB)",
+    "ddr3": "1 GiB DDR3 SDRAM (2x H5TQ4G63EFR-RDC 32-bit, 312.5 MHz / 78.125 MHz UI)",
+    "display": "ST7735S 128x160 RGB565 SPI LCD (live spinning 3D Wasm cube)",
+    "jtag_port": "/dev/cu.usbserial-20250414200",
+    "uart_port": "/dev/cu.usbserial-20250414201 (115200 8N1)"
+  },
+  "fpga_fit_profile": {
+    "defines": [
+      "GOWIN_FPGA_FIT",
+      "GOWIN_FPGA_FIT_NOPAIR",
+      "GOWIN_DISABLE_USB_CDC"
+    ],
+    "parameters": {
+      "CLK_HZ": 10000000,
+      "SYS_ODIV": 125,
+      "BSRAM_UOC_ENTRIES": 1024,
+      "OPT1_AGU_EN": 1,
+      "OPT2_FILLOPT_EN": 0,
+      "OPT3_RESCHED_EN": 1,
+      "OPT4_FRAME_EN": 1,
+      "OPT5_TRACE_UOC_EN": 0,
+      "FP_LANES": 1,
+      "MCU_FP_LANE_USE_DSP": 1
+    },
+    "canonical_rtl_preserved": [
+      "rtl/core/mosaic_alu.sv (both u_shared_alu and u_p1_alu unmodified)",
+      "rtl/core/mosaic_tile_l0.sv (2 KiB L0/DTCM unmodified)",
+      "rtl/core/mosaic_chimera_nano_mcu_fe.sv (unmodified)",
+      "100% of 46ee30e3 A0 security and ISA fixes (NON_FIT_BYTE_EXACT_ALL=1)"
+    ],
+    "notes": "Strictly FPGA-only fit knobs under GOWIN_FPGA_FIT/GOWIN_FPGA_FIT_NOPAIR/GOWIN_DISABLE_USB_CDC to close GW5AST-138B routing and timing cleanly; frozen 55 nm ASIC RTL remains 100% byte-identical when macros are undefined."
+  },
+  "gowin_eda_pnr": {
+    "tool": "Gowin EDA V1.9.11.03 Education (native macOS gw_sh)",
+    "logic_total": 95748,
+    "logic_max": 138240,
+    "logic_pct": 70,
+    "lut": 84428,
+    "alu": 9742,
+    "ssram_ram16": 263,
+    "register_ff": 28853,
+    "register_latch": 0,
+    "cls": 58198,
+    "cls_max": 69120,
+    "cls_pct": 85,
+    "bsram": 194,
+    "bsram_max": 340,
+    "bsram_pct": 58,
+    "dsp_multalu27x18": 28,
+    "dsp_max": 298,
+    "dsp_pct": 10,
+    "unrouted_nets": 0,
+    "pnr_elapsed": "10m 44s (routing 3m 50s)",
+    "bitstream_binary_bytes": 5283212,
+    "bitstream_binary_hex": "0x509D8C",
+    "flash_payload_offset": "0x580000",
+    "flash_margin_bytes": 483956,
+    "sta_endpoints_analyzed": 101279,
+    "sta_setup_violated": 0,
+    "sta_hold_violated": 0,
+    "clocks": {
+      "sys_clk": {
+        "constraint_mhz": 50.0,
+        "actual_fmax_mhz": 258.065,
+        "setup_tns_ns": 0.0,
+        "hold_tns_ns": 0.0
+      },
+      "clk_sys_pll": {
+        "constraint_mhz": 10.0,
+        "actual_fmax_mhz": 10.293,
+        "setup_tns_ns": 0.0,
+        "hold_tns_ns": 0.0
+      },
+      "clk_usb_48m": {
+        "constraint_mhz": 48.077,
+        "actual_fmax_mhz": null,
+        "setup_tns_ns": 0.0,
+        "hold_tns_ns": 0.0,
+        "note": "disabled via GOWIN_DISABLE_USB_CDC"
+      },
+      "ddr_mem_clk": {
+        "constraint_mhz": 312.5,
+        "actual_fmax_mhz": 2016.129,
+        "setup_tns_ns": 0.0,
+        "hold_tns_ns": 0.0
+      },
+      "ddr_ui_clk": {
+        "constraint_mhz": 78.125,
+        "actual_fmax_mhz": 102.015,
+        "setup_tns_ns": 0.0,
+        "hold_tns_ns": 0.0
+      }
+    }
+  },
+  "pre_flash_gates": {
+    "r01_canon_files_clean": 14,
+    "r01_local_hits": 0,
+    "outside_scope_files": 0,
+    "middle_dot_hits": 0,
+    "non_fit_byte_exact_all": true,
+    "verilator_lint_default_warnings": 0,
+    "verilator_lint_v54_fit_warnings": 0,
+    "sim_fast_v54_fit": "40 PASS, 0 FAIL",
+    "sim_v51_redteam_default": "9/9 suites PASS (77/77 across Base, WRAP4, OPT3=0, ASIC Overrides)"
+  },
+  "live_silicon_benchmarks": {
+    "boot": {
+      "banner": "TANG CONSOLE 138K W1.5-v5.4 A0: CHIMERA-MCU RV64IMACBF + DISAGG VPU/FPU",
+      "xip_boot": 1,
+      "xip_base": "0x20600000",
+      "xip_crc32c": "0x030306B4",
+      "ddr3_real": 1,
+      "ddr3_calib": 1,
+      "jedec": "0xEF4017",
+      "misa": "0x8000000000001127",
+      "icache_pct": 99.7,
+      "xip_cache_pct": 98.4,
+      "uoc_pct": 99,
+      "axi4_smart_hub_txns": 27028749,
+      "axi4_smart_hub_errs": 0,
+      "canary_corrupt": 0
+    },
+    "coremark_1_0": {
+      "golden_sig": "0xE9F5E7141FD78E3A",
+      "native_w1_rv64imacb_o3": {
+        "exec_cyc": 1166193,
+        "cm_per_mhz": 4.287,
+        "ipc": 1.127,
+        "status": "PASS"
+      },
+      "native_l0_on": {
+        "exec_cyc": 1476525,
+        "cm_per_mhz": 3.386,
+        "ipc": 1.115,
+        "status": "PASS"
+      },
+      "native_l0_off": {
+        "exec_cyc": 4379445,
+        "cm_per_mhz": 1.141,
+        "ipc": 0.376,
+        "status": "PASS"
+      },
+      "chimera_thumb2_hw": {
+        "exec_cyc": 620637,
+        "cm_per_mhz": 1.611,
+        "ipc": 0.594,
+        "vs_wasm3_x": 20.4,
+        "status": "PASS"
+      },
+      "chimera_wasm_hw": {
+        "exec_cyc": 1304463,
+        "cm_per_mhz": 0.766,
+        "ipc": 0.697,
+        "vs_wasm3_x": 9.7,
+        "status": "PASS"
+      },
+      "wasm3_mit": {
+        "exec_cyc": 12557288,
+        "cm_per_mhz": 0.079,
+        "ipc": 0.715,
+        "heap_bytes": 181584,
+        "status": "PASS"
+      }
+    },
+    "dhrystone_2_2": {
+      "golden_sig": "0x6B705F33111484FF",
+      "native_w1_rv64imacb_o3": {
+        "exec_cyc": 304244,
+        "dmips_per_mhz": 1.122,
+        "ipc": 0.965,
+        "status": "PASS"
+      },
+      "native_l0_on": {
+        "exec_cyc": 313800,
+        "dmips_per_mhz": 1.088,
+        "ipc": 0.937,
+        "status": "PASS"
+      },
+      "native_l0_off": {
+        "exec_cyc": 710112,
+        "dmips_per_mhz": 0.48,
+        "ipc": 0.414,
+        "status": "PASS"
+      },
+      "chimera_thumb2_hw": {
+        "exec_cyc": 440356,
+        "dmips_per_mhz": 0.258,
+        "ipc": 0.433,
+        "vs_wasm3_x": 13.6,
+        "status": "PASS"
+      },
+      "chimera_wasm_hw": {
+        "exec_cyc": 559707,
+        "dmips_per_mhz": 0.203,
+        "ipc": 0.559,
+        "vs_wasm3_x": 10.7,
+        "status": "PASS"
+      },
+      "wasm3_mit": {
+        "exec_cyc": 5975979,
+        "dmips_per_mhz": 0.019,
+        "ipc": 0.659,
+        "heap_bytes": 122320,
+        "status": "PASS"
+      }
+    },
+    "cube_3d_wasm": {
+      "crc": "0xEBC79F04",
+      "octa_crc": "0x39F9ABC0",
+      "bench_wasm_hw_cyc": 1028035,
+      "bench_rv64_cyc": 335480,
+      "bench_wasm3_exec_cyc": 9115112,
+      "bench_wasm_sw_cyc": 19003857,
+      "hw_vs_wasm3_x": 8.8,
+      "l0bench_T0_cyc": 1596708,
+      "l0bench_T1_cyc": 1084194,
+      "l0bench_T2_cyc": 1340112,
+      "l0bench_T3_cyc": 1000180,
+      "l0bench_T3_vs_T0_x": 1.59,
+      "v8_exact": "PASS"
+    },
+    "gbabench": {
+      "thumb_gba": {
+        "insns": 11196,
+        "r7": 0,
+        "fb_crc": "0x7CB92381",
+        "exec_cyc": 20858571,
+        "ips": 5367,
+        "status": "PASS"
+      },
+      "hello_gba": {
+        "insns": 9677,
+        "r7": 0,
+        "fb_crc": "0x9FBB1937",
+        "exec_cyc": 20141955,
+        "ips": 4804,
+        "status": "PASS"
+      }
+    },
+    "showdown_6x3": {
+      "attacks_hw_contained": 6,
+      "mcauses": [
+        20,
+        20,
+        26,
+        23,
+        21,
+        17
+      ],
+      "canary_corrupt": 0,
+      "post_3d_crc": "0xEBC79F04",
+      "oob_traps_delta": "0 -> 2",
+      "status": "PASS"
+    },
+    "vputest_10_10": {
+      "fp_lanes": 1,
+      "dep32_cyc": 140,
+      "dual32_cyc": 54,
+      "dual_gain_x": 2.59,
+      "nb_div_cyc": 49,
+      "fir_speedup_x": 29.5,
+      "wasm_f32_cyc": 5215,
+      "wasm_f32_bits": "0x40EB78B4",
+      "status": "PASS"
+    },
+    "cache_and_dtcm": {
+      "ptr_chase_le_2k_cyc_per_op": 1.12,
+      "ptr_chase_l2_cyc_per_op": 12.12,
+      "ptr_chase_ddr3_gt_64k_cyc_per_op": 15.35,
+      "zero_inversion_l2_gt_64k": "PASS",
+      "dtcm_hits": "256/256",
+      "dtcm_256w_cyc": 1555,
+      "l0_isolation_xdom_stale_hits": 0,
+      "status": "PASS"
+    },
+    "freertos_rtbench": {
+      "task_yield_ctx_switch_cyc": 579,
+      "task_yield_jitter_cyc": 0,
+      "isr_jitter_idle_cyc": {
+        "min": 236,
+        "avg": 250,
+        "max": 260
+      },
+      "isr_jitter_wasm_load_cyc": {
+        "min": 232,
+        "avg": 258,
+        "max": 618
+      },
+      "isr_jitter_thumb2_load_cyc": {
+        "min": 233,
+        "avg": 309,
+        "max": 2296
+      },
+      "status": "PASS"
+    }
+  }
+}
