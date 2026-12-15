@@ -1,0 +1,3474 @@
+{
+  "design": "MosaicRV W1.5-v5.4 A0-Frozen Dedicated ICsprout55 55 nm ASIC (0-DRC Pure SVT)",
+  "branch": "feat/w15-v5.4-ics55-pnr",
+  "frozen_rtl_base_sha": "46ee30e3f225c5f376292e7be1b7a5be76f1ef2e",
+  "frozen_rtl_tag": "w15-v5.4-a0-final-46ee30e3",
+  "frozen_rtl_invariant": "ZERO RTL files modified (rtl/**/* and pnr/icsprout55_v5_asic/rtl_asic_overrides/* 100.0% bit-identical to 46ee30e3).",
+  "pdk": "ICsprout55 v2 55 nm (N551P6M_ecos.lef, SC9T_BASIC_SVT, NAND2X1_9TSVT = 1.44 um^2, 58 official ics55_ecos_sram_* hard macros)",
+  "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer R/C; NOT calibrated foundry signoff RCX/DRC/LVS)",
+  "honesty_disclosures": {
+    "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer R/C; NOT calibrated foundry signoff RCX/DRC/LVS)",
+    "physical_stage": "Full OpenROAD 0-DRC TritonRoute Detailed Route (drc_violations=0 in 13 iterations, 0/0/0 GRT overflow across all 6 metal layers MET1..T4M2, 40.829 m wirelength, 4,484,796 vias, 58/58 ECOS hard SRAMs FIRM with 0 overlap and 100% VDD/VSS PDN verified, 0 DPL violations, 0 hold violations across all 4 corners TT/SS/FF/FF_HOT) with routed SPEF + propagated-clock Multi-Mode OpenSTA.",
+    "vt_mix_disclosure": "100.0% Pure SVT (564,797 active SVT stdcells, 0 LVT, 0 HVT, 0 X0P5, 0 XNOR4/XOR4). Zero Multi-VT NVT1/PVT1/NVT3/PVT3 MASTERSLICE implant-spacing DRC ambiguity.",
+    "zero_fake_false_path": "ZERO set_false_path waivers on all Full-Port, Mission-Mode, and MBIST-Mode STA runs; synchronous rst_i is explicitly constrained at T=8.000 ns (20% IO delay = 1.600 ns, 150 ps setup / 80 ps hold uncertainty, BUFX4_9TSVT driver, 20 fF load). set_false_path is applied ONLY in the explicitly labeled diagnostic Native-Only timing ablation.",
+    "spef_annotation_note": "Routed SPEF read_spef reported 0 partially unannotated drivers; 3,395 single-pin dangling/unused SRAM/PMU output nets have no load fanout and remain unannotated by construction.",
+    "ablation_boundary_note": "Post-route Native-Only ablation masked 6,727 exact u_chimera_fe FFs + 33 hard SRAMs. One boundary FF (_708751_, driving top-level telemetry net gcstk_ops_w[63]) retained its promoted top-level net name and bounds Native-Only ablation at 109.29 MHz TT / 58.00 MHz SS, so pure native Fmax is >= 109.29 MHz TT / >= 58.00 MHz SS.",
+    "sram_sleep_disclosure": "sram_sleep_en_o asserts active-low CEB=1 idle standby on ECOS SRAMs (zero dynamic precharge during idle/WFI), NOT power-gated array retention or supply collapse."
+  },
+  "gate_checks": {
+    "hard_sram_macros_yosys_eq_netlist_eq_openroad": true,
+    "hard_sram_macro_count": 58,
+    "all_macros_firm_and_pdn_vdd_vss_connected": true,
+    "icg_ckgtx2_9tsvt_count": 2,
+    "forbidden_cells_post_synth": [],
+    "x0p5_cells_post_synth": 0,
+    "x0p5_cells_post_route": 0,
+    "xnor4_xor4_cells_post_synth": 0,
+    "xnor4_xor4_cells_post_route": 0,
+    "grt_final_overflow": "0 / 0 / 0",
+    "drt_drc_violations": 0,
+    "dpl_violations": 0,
+    "hold_violations_all_4_corners_full_port": 0,
+    "hold_violations_all_4_corners_mission_mode": 0,
+    "hold_violations_all_3_corners_mbist_mode": 0,
+    "icg_clock_gating_all_4_corners_met": true
+  },
+  "clock_skew_post_route_ns": {
+    "tt": {
+      "min_latency_ns": 1.47,
+      "max_latency_ns": 1.81,
+      "skew_ns": 0.34
+    },
+    "ss": {
+      "min_latency_ns": 2.42,
+      "max_latency_ns": 3.01,
+      "skew_ns": 0.6
+    },
+    "ff": {
+      "min_latency_ns": 1.05,
+      "max_latency_ns": 1.28,
+      "skew_ns": 0.23
+    },
+    "ff_hot": {
+      "min_latency_ns": 1.17,
+      "max_latency_ns": 1.43,
+      "skew_ns": 0.26
+    }
+  },
+  "delta_vs_6506c3b0_v50_pre_a0": {
+    "note": "6506c3b0 was v5.0 pre-A0 Post-CTS-only (no 58-macro MBIST collars, no A0 R1/R2/R3 fixes, no DRT, 6.1074 mm^2 die). v5.4 (46ee30e3) is full A0-frozen 58/58 MBIST + 0-DRC Post-Route SPEF (7.7933 mm^2 die).",
+    "synth_stdcells_delta": -8484,
+    "synth_stdcells_delta_pct": -2.16,
+    "synth_ffs_delta": 519,
+    "synth_ffs_delta_pct": 1.39,
+    "synth_stdcell_kge_delta": 17.481,
+    "synth_stdcell_area_delta_pct": 2.23,
+    "synth_total_active_mm2_delta_pct": 1.05,
+    "buf_sta_tt_all_mhz_old_vs_new": [
+      160.98,
+      133.9
+    ],
+    "buf_sta_tt_r2r_mhz_old_vs_new": [
+      163.16,
+      147.73
+    ],
+    "buf_sta_ss_all_mhz_old_vs_new": [
+      88.8,
+      77.68
+    ],
+    "buf_sta_ss_r2r_mhz_old_vs_new": [
+      88.8,
+      80.81
+    ],
+    "phys_die_mm2_old_post_cts_vs_new_0drc": [
+      6.1074,
+      7.79328
+    ],
+    "phys_tt_fmax_old_post_cts_vs_new_0drc_full_vs_mission": [
+      117.95,
+      102.19,
+      102.2
+    ],
+    "phys_ss_fmax_old_post_cts_vs_new_0drc_full_vs_mission": [
+      64.52,
+      56.06,
+      56.06
+    ],
+    "phys_tt_3rail_mw_at_125mhz_old_vs_new_full_vs_mission": [
+      127.1747,
+      143.2508,
+      139.9508
+    ]
+  },
+  "delta_vs_v46_b1_0drc_svt": {
+    "note": "Direct 0-DRC Post-Route Pure-SVT apples-to-apples comparison vs v4.6 B1 (7.3008 mm^2, 54 SRAMs, 2K UOC, 0 MBIST, 78.38/95.80 MHz TT, 46.11/50.86 MHz SS, -0.010 ns FF hold viol).",
+    "die_mm2_delta_pct": 6.75,
+    "tt_all_paths_fmax_delta_pct": 30.39,
+    "tt_reg2reg_fmax_delta_pct": 6.68,
+    "ss_all_paths_fmax_delta_pct": 21.58,
+    "ss_reg2reg_fmax_delta_pct": 10.22,
+    "ff_hold_wns_ns_old_vs_new": [
+      -0.01,
+      0.086
+    ]
+  },
+  "stage1_synth": {
+    "git_head_sha": "46ee30e3f225c5f376292e7be1b7a5be76f1ef2e",
+    "abc_d_ps": 7500,
+    "elapsed_s": 0.0,
+    "yosys_audit": {
+      "mapped_arrays": [
+        "$auto$proc_rom.cc:155:do_switch$14",
+        "$auto$proc_rom.cc:155:do_switch$10",
+        "$auto$proc_rom.cc:155:do_switch$6",
+        "$auto$proc_rom.cc:155:do_switch$2",
+        "u_vpu_128.mul_pp2_q",
+        "u_vpu_128.mul_pp_q",
+        "u_chimera_fe.locz_stk_q",
+        "u_chimera_fe.gsubop_tbl_q",
+        "u_chimera_fe.vframe_stk_q",
+        "u_chimera_fe.rat_snoop_q",
+        "u_chimera_fe.u_chimera_nano.cstack_q",
+        "u_lsu_1p5.u_canonical_tile_l0.g_banked.r0_off_b_q",
+        "u_lsu_1p5.u_canonical_tile_l0.g_banked.g_b[1].u_bank.rr_q",
+        "u_lsu_1p5.u_canonical_tile_l0.g_banked.g_b[1].u_bank.sector_valid_q",
+        "u_lsu_1p5.u_canonical_tile_l0.g_banked.g_b[1].u_bank.g_tag_arr.way_tag_q",
+        "u_lsu_1p5.u_canonical_tile_l0.g_banked.g_b[0].u_bank.rr_q",
+        "u_lsu_1p5.u_canonical_tile_l0.g_banked.g_b[0].u_bank.sector_valid_q",
+        "u_lsu_1p5.u_canonical_tile_l0.g_banked.g_b[0].u_bank.g_tag_arr.way_tag_q",
+        "u_lsu_1p5.stb_dat_q",
+        "u_lsu_1p5.stb_sel_q",
+        "u_lsu_1p5.stb_adr_q",
+        "u_id_rf.hot_rf_q",
+        "u_id_rf.cold_cache_q",
+        "u_id_rf.cold_tag_q",
+        "u_bpu.arch_ras_q",
+        "u_bpu.spec_ras_q",
+        "u_fpr_rf.fpr_q"
+      ],
+      "forbidden_memory_map_hits": [],
+      "yosys_stat_macro_counts": {
+        "ics55_ecos_sram_128x32_m4_ww": 2,
+        "ics55_ecos_sram_128x64_m4_vt2": 1,
+        "ics55_ecos_sram_256x32_m4_lp": 4,
+        "ics55_ecos_sram_256x64_m4_ww": 5,
+        "ics55_ecos_sram_32x128_m4_vt2": 9,
+        "ics55_ecos_sram_512x64_m4": 34,
+        "ics55_ecos_sram_64x64_m4_ww": 3
+      },
+      "yosys_stat_icg_count": 2,
+      "synth_chip_area_um2": 2417044.2819,
+      "forbidden_postmap_cells": []
+    },
+    "physical": {
+      "stdcells": 383544,
+      "filler_cells": 0,
+      "tap_cells": 0,
+      "ffs": 37967,
+      "icg_ckgtx2_cells": 2,
+      "x0p5_cells": 0,
+      "stdcell_area_um2": 1154312.64,
+      "stdcell_seq_area_um2": 273362.4,
+      "stdcell_comb_area_um2": 880950.24,
+      "filler_area_um2": 0.0,
+      "tap_area_um2": 0.0,
+      "stdcell_kge": 801.606,
+      "stdcell_mm2": 1.15431,
+      "sram_macros": {
+        "ics55_ecos_sram_128x32_m4_ww": 2,
+        "ics55_ecos_sram_128x64_m4_vt2": 1,
+        "ics55_ecos_sram_256x32_m4_lp": 4,
+        "ics55_ecos_sram_256x64_m4_ww": 5,
+        "ics55_ecos_sram_32x128_m4_vt2": 9,
+        "ics55_ecos_sram_512x64_m4": 34,
+        "ics55_ecos_sram_64x64_m4_ww": 3
+      },
+      "sram_macro_count": 58,
+      "sram_bare_area_um2": 1262731.64,
+      "sram_bare_mm2": 1.26273,
+      "total_silicon_um2": 2417044.28,
+      "total_silicon_mm2": 2.41704,
+      "vt_counts": {
+        "LVT": 0,
+        "SVT": 383544,
+        "HVT": 0
+      },
+      "vt_pct": {
+        "LVT": 0.0,
+        "SVT": 100.0,
+        "HVT": 0.0
+      },
+      "unknown_cells": {},
+      "leakage_by_corner": {
+        "tt": {
+          "corner": "tt_v1p2_25c",
+          "stdcell_leak_vdd_uw": 128.061,
+          "stdcell_leak_vnw_uw": 0.235,
+          "stdcell_leak_vpw_uw": 0.0,
+          "stdcell_leak_total_uw": 128.296,
+          "sram_leak_vdd_uw": 128.564,
+          "sram_leak_vnw_uw": 0.0,
+          "sram_leak_vpw_uw": 0.0,
+          "sram_leak_total_uw": 128.564,
+          "total_leak_vdd_uw": 256.625,
+          "total_leak_all_rails_uw": 256.86,
+          "total_leak_all_rails_mw": 0.25686,
+          "vnw_share_of_stdcell_pct": 0.2
+        },
+        "ss": {
+          "corner": "ss_v1p08_125c",
+          "stdcell_leak_vdd_uw": 434.896,
+          "stdcell_leak_vnw_uw": 1101.756,
+          "stdcell_leak_vpw_uw": 0.0,
+          "stdcell_leak_total_uw": 1536.652,
+          "sram_leak_vdd_uw": 464.328,
+          "sram_leak_vnw_uw": 0.0,
+          "sram_leak_vpw_uw": 0.0,
+          "sram_leak_total_uw": 464.328,
+          "total_leak_vdd_uw": 899.224,
+          "total_leak_all_rails_uw": 2000.98,
+          "total_leak_all_rails_mw": 2.00098,
+          "vnw_share_of_stdcell_pct": 71.7
+        },
+        "ff": {
+          "corner": "ff_v1p32_-40c",
+          "stdcell_leak_vdd_uw": 173.684,
+          "stdcell_leak_vnw_uw": 0.635,
+          "stdcell_leak_vpw_uw": 0.0,
+          "stdcell_leak_total_uw": 174.319,
+          "sram_leak_vdd_uw": 167.357,
+          "sram_leak_vnw_uw": 0.0,
+          "sram_leak_vpw_uw": 0.0,
+          "sram_leak_total_uw": 167.357,
+          "total_leak_vdd_uw": 341.042,
+          "total_leak_all_rails_uw": 341.676,
+          "total_leak_all_rails_mw": 0.34168,
+          "vnw_share_of_stdcell_pct": 0.4
+        },
+        "ff_hot": {
+          "corner": "ff_v1p32_125c",
+          "stdcell_leak_vdd_uw": 43690.159,
+          "stdcell_leak_vnw_uw": 5327.863,
+          "stdcell_leak_vpw_uw": 0.0,
+          "stdcell_leak_total_uw": 49018.022,
+          "sram_leak_vdd_uw": 29201.055,
+          "sram_leak_vnw_uw": 0.0,
+          "sram_leak_vpw_uw": 0.0,
+          "sram_leak_total_uw": 29201.055,
+          "total_leak_vdd_uw": 72891.213,
+          "total_leak_all_rails_uw": 78219.076,
+          "total_leak_all_rails_mw": 78.21908,
+          "vnw_share_of_stdcell_pct": 10.9
+        }
+      }
+    }
+  },
+  "stage2_post_synth_buf_sta": {
+    "stage": "logical_pre_placement_buffered_post_synth",
+    "period_ns": 6.0,
+    "target_freq_mhz": 166.67,
+    "io_delay_ns": 1.2,
+    "rst_explicitly_timed": true,
+    "elapsed_s": 862.79,
+    "physical": {
+      "stdcells": 383608,
+      "filler_cells": 0,
+      "tap_cells": 0,
+      "ffs": 37967,
+      "icg_ckgtx2_cells": 2,
+      "x0p5_cells": 0,
+      "stdcell_area_um2": 1157786.28,
+      "stdcell_seq_area_um2": 273926.16,
+      "stdcell_comb_area_um2": 883860.12,
+      "filler_area_um2": 0.0,
+      "tap_area_um2": 0.0,
+      "stdcell_kge": 804.018,
+      "stdcell_mm2": 1.15779,
+      "sram_macros": {
+        "ics55_ecos_sram_128x32_m4_ww": 2,
+        "ics55_ecos_sram_128x64_m4_vt2": 1,
+        "ics55_ecos_sram_256x32_m4_lp": 4,
+        "ics55_ecos_sram_256x64_m4_ww": 5,
+        "ics55_ecos_sram_32x128_m4_vt2": 9,
+        "ics55_ecos_sram_512x64_m4": 34,
+        "ics55_ecos_sram_64x64_m4_ww": 3
+      },
+      "sram_macro_count": 58,
+      "sram_bare_area_um2": 1262731.64,
+      "sram_bare_mm2": 1.26273,
+      "total_silicon_um2": 2420517.92,
+      "total_silicon_mm2": 2.42052,
+      "vt_counts": {
+        "LVT": 0,
+        "SVT": 383608,
+        "HVT": 0
+      },
+      "vt_pct": {
+        "LVT": 0.0,
+        "SVT": 100.0,
+        "HVT": 0.0
+      },
+      "unknown_cells": {},
+      "leakage_by_corner": {
+        "tt": {
+          "corner": "tt_v1p2_25c",
+          "stdcell_leak_vdd_uw": 129.174,
+          "stdcell_leak_vnw_uw": 0.236,
+          "stdcell_leak_vpw_uw": 0.0,
+          "stdcell_leak_total_uw": 129.41,
+          "sram_leak_vdd_uw": 128.564,
+          "sram_leak_vnw_uw": 0.0,
+          "sram_leak_vpw_uw": 0.0,
+          "sram_leak_total_uw": 128.564,
+          "total_leak_vdd_uw": 257.738,
+          "total_leak_all_rails_uw": 257.974,
+          "total_leak_all_rails_mw": 0.25797,
+          "vnw_share_of_stdcell_pct": 0.2
+        },
+        "ss": {
+          "corner": "ss_v1p08_125c",
+          "stdcell_leak_vdd_uw": 438.545,
+          "stdcell_leak_vnw_uw": 1103.489,
+          "stdcell_leak_vpw_uw": 0.0,
+          "stdcell_leak_total_uw": 1542.034,
+          "sram_leak_vdd_uw": 464.328,
+          "sram_leak_vnw_uw": 0.0,
+          "sram_leak_vpw_uw": 0.0,
+          "sram_leak_total_uw": 464.328,
+          "total_leak_vdd_uw": 902.874,
+          "total_leak_all_rails_uw": 2006.362,
+          "total_leak_all_rails_mw": 2.00636,
+          "vnw_share_of_stdcell_pct": 71.6
+        },
+        "ff": {
+          "corner": "ff_v1p32_-40c",
+          "stdcell_leak_vdd_uw": 175.058,
+          "stdcell_leak_vnw_uw": 0.638,
+          "stdcell_leak_vpw_uw": 0.0,
+          "stdcell_leak_total_uw": 175.696,
+          "sram_leak_vdd_uw": 167.357,
+          "sram_leak_vnw_uw": 0.0,
+          "sram_leak_vpw_uw": 0.0,
+          "sram_leak_total_uw": 167.357,
+          "total_leak_vdd_uw": 342.415,
+          "total_leak_all_rails_uw": 343.053,
+          "total_leak_all_rails_mw": 0.34305,
+          "vnw_share_of_stdcell_pct": 0.4
+        },
+        "ff_hot": {
+          "corner": "ff_v1p32_125c",
+          "stdcell_leak_vdd_uw": 43980.38,
+          "stdcell_leak_vnw_uw": 5331.437,
+          "stdcell_leak_vpw_uw": 0.0,
+          "stdcell_leak_total_uw": 49311.817,
+          "sram_leak_vdd_uw": 29201.055,
+          "sram_leak_vnw_uw": 0.0,
+          "sram_leak_vpw_uw": 0.0,
+          "sram_leak_total_uw": 29201.055,
+          "total_leak_vdd_uw": 73181.435,
+          "total_leak_all_rails_uw": 78512.872,
+          "total_leak_all_rails_mw": 78.51287,
+          "vnw_share_of_stdcell_pct": 10.8
+        }
+      }
+    },
+    "corners": {
+      "tt": {
+        "corner": "tt_v1p2_25c",
+        "label": "TT (1.20V, 25C)",
+        "setup_wns_ns": -1.468,
+        "setup_tns_ns": -1097.857,
+        "hold_wns_ns": -0.251,
+        "hold_tns_ns": -630.7,
+        "reg2reg_setup_wns_ns": -0.769,
+        "fmax_all_paths_mhz": 133.9,
+        "fmax_reg2reg_mhz": 147.73,
+        "power": {
+          "internal_mw": 59.3,
+          "switching_mw": 3.71,
+          "dynamic_mw": 63.01,
+          "sta_leakage_vdd_only_mw": 0.253,
+          "leakage_vdd_mw": 0.25774,
+          "leakage_all_rails_mw": 0.25797,
+          "total_vdd_only_mw": 63.3,
+          "total_all_rails_mw": 63.268,
+          "stdcell_leak_3rail_uw": 129.41,
+          "sram_leak_3rail_uw": 128.564,
+          "vnw_share_of_stdcell_pct": 0.2
+        },
+        "top_5_setup_paths": [
+          {
+            "startpoint": "rst_i (input port clocked by core_clk)",
+            "endpoint": "_714282_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 7.29,
+            "required_ns": 5.822,
+            "slack_ns": -1.468,
+            "stages": 156,
+            "srams": []
+          },
+          {
+            "startpoint": "rst_i (input port clocked by core_clk)",
+            "endpoint": "_714294_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 7.315,
+            "required_ns": 5.852,
+            "slack_ns": -1.463,
+            "stages": 154,
+            "srams": []
+          },
+          {
+            "startpoint": "rst_i (input port clocked by core_clk)",
+            "endpoint": "_714292_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 7.275,
+            "required_ns": 5.823,
+            "slack_ns": -1.452,
+            "stages": 152,
+            "srams": []
+          },
+          {
+            "startpoint": "rst_i (input port clocked by core_clk)",
+            "endpoint": "_714274_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 7.264,
+            "required_ns": 5.844,
+            "slack_ns": -1.42,
+            "stages": 148,
+            "srams": []
+          },
+          {
+            "startpoint": "rst_i (input port clocked by core_clk)",
+            "endpoint": "_714279_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 7.265,
+            "required_ns": 5.851,
+            "slack_ns": -1.415,
+            "stages": 148,
+            "srams": []
+          }
+        ],
+        "top_5_reg2reg_paths": [
+          {
+            "startpoint": "_720891_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719440_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 6.593,
+            "required_ns": 5.824,
+            "slack_ns": -0.769,
+            "stages": 152,
+            "srams": []
+          },
+          {
+            "startpoint": "_720891_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719439_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 6.566,
+            "required_ns": 5.824,
+            "slack_ns": -0.742,
+            "stages": 150,
+            "srams": []
+          },
+          {
+            "startpoint": "_720891_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719438_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 6.562,
+            "required_ns": 5.825,
+            "slack_ns": -0.737,
+            "stages": 150,
+            "srams": []
+          },
+          {
+            "startpoint": "_720891_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719437_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 6.525,
+            "required_ns": 5.819,
+            "slack_ns": -0.706,
+            "stages": 148,
+            "srams": []
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_711518_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 6.492,
+            "required_ns": 5.82,
+            "slack_ns": -0.672,
+            "stages": 172,
+            "srams": []
+          }
+        ]
+      },
+      "ss": {
+        "corner": "ss_v1p08_125c",
+        "label": "SS (1.08V, 125C)",
+        "setup_wns_ns": -6.874,
+        "setup_tns_ns": -70882.279,
+        "hold_wns_ns": -0.464,
+        "hold_tns_ns": -1211.761,
+        "reg2reg_setup_wns_ns": -6.374,
+        "fmax_all_paths_mhz": 77.68,
+        "fmax_reg2reg_mhz": 80.81,
+        "power": {
+          "internal_mw": 44.6,
+          "switching_mw": 2.44,
+          "dynamic_mw": 47.04,
+          "sta_leakage_vdd_only_mw": 0.891,
+          "leakage_vdd_mw": 0.90287,
+          "leakage_all_rails_mw": 2.00636,
+          "total_vdd_only_mw": 47.9,
+          "total_all_rails_mw": 49.0464,
+          "stdcell_leak_3rail_uw": 1542.034,
+          "sram_leak_3rail_uw": 464.328,
+          "vnw_share_of_stdcell_pct": 71.6
+        },
+        "top_5_setup_paths": [
+          {
+            "startpoint": "rst_i (input port clocked by core_clk)",
+            "endpoint": "_714282_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 12.655,
+            "required_ns": 5.781,
+            "slack_ns": -6.874,
+            "stages": 156,
+            "srams": []
+          },
+          {
+            "startpoint": "rst_i (input port clocked by core_clk)",
+            "endpoint": "_714294_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 12.703,
+            "required_ns": 5.83,
+            "slack_ns": -6.872,
+            "stages": 154,
+            "srams": []
+          },
+          {
+            "startpoint": "rst_i (input port clocked by core_clk)",
+            "endpoint": "_714292_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 12.637,
+            "required_ns": 5.784,
+            "slack_ns": -6.853,
+            "stages": 152,
+            "srams": []
+          },
+          {
+            "startpoint": "rst_i (input port clocked by core_clk)",
+            "endpoint": "_714274_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 12.62,
+            "required_ns": 5.815,
+            "slack_ns": -6.805,
+            "stages": 148,
+            "srams": []
+          },
+          {
+            "startpoint": "rst_i (input port clocked by core_clk)",
+            "endpoint": "_714279_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 12.631,
+            "required_ns": 5.829,
+            "slack_ns": -6.802,
+            "stages": 148,
+            "srams": []
+          }
+        ],
+        "top_5_reg2reg_paths": [
+          {
+            "startpoint": "_714343_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_714282_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 12.155,
+            "required_ns": 5.781,
+            "slack_ns": -6.374,
+            "stages": 160,
+            "srams": []
+          },
+          {
+            "startpoint": "_714343_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_714294_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 12.203,
+            "required_ns": 5.83,
+            "slack_ns": -6.372,
+            "stages": 158,
+            "srams": []
+          },
+          {
+            "startpoint": "_714343_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_714292_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 12.137,
+            "required_ns": 5.784,
+            "slack_ns": -6.353,
+            "stages": 156,
+            "srams": []
+          },
+          {
+            "startpoint": "_714343_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_714274_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 12.12,
+            "required_ns": 5.815,
+            "slack_ns": -6.305,
+            "stages": 152,
+            "srams": []
+          },
+          {
+            "startpoint": "_714343_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_714279_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 12.131,
+            "required_ns": 5.829,
+            "slack_ns": -6.302,
+            "stages": 152,
+            "srams": []
+          }
+        ]
+      },
+      "ff": {
+        "corner": "ff_v1p32_-40c",
+        "label": "FF (1.32V, -40C)",
+        "setup_wns_ns": 0.732,
+        "setup_tns_ns": 0.0,
+        "hold_wns_ns": -0.167,
+        "hold_tns_ns": -416.656,
+        "reg2reg_setup_wns_ns": 1.32,
+        "fmax_all_paths_mhz": 189.83,
+        "fmax_reg2reg_mhz": 213.68,
+        "power": {
+          "internal_mw": 85.6,
+          "switching_mw": 5.56,
+          "dynamic_mw": 91.16,
+          "sta_leakage_vdd_only_mw": 0.336,
+          "leakage_vdd_mw": 0.34242,
+          "leakage_all_rails_mw": 0.34305,
+          "total_vdd_only_mw": 91.5,
+          "total_all_rails_mw": 91.5031,
+          "stdcell_leak_3rail_uw": 175.696,
+          "sram_leak_3rail_uw": 167.357,
+          "vnw_share_of_stdcell_pct": 0.4
+        },
+        "top_5_setup_paths": [
+          {
+            "startpoint": "rst_i (input port clocked by core_clk)",
+            "endpoint": "_714282_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 5.1,
+            "required_ns": 5.831,
+            "slack_ns": 0.732,
+            "stages": 152,
+            "srams": []
+          },
+          {
+            "startpoint": "rst_i (input port clocked by core_clk)",
+            "endpoint": "_714294_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 5.117,
+            "required_ns": 5.852,
+            "slack_ns": 0.735,
+            "stages": 150,
+            "srams": []
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "dmem_awaddr_o[22] (output port clocked by core_clk)",
+            "arrival_ns": 3.908,
+            "required_ns": 4.65,
+            "slack_ns": 0.742,
+            "stages": 124,
+            "srams": []
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "dmem_awaddr_o[23] (output port clocked by core_clk)",
+            "arrival_ns": 3.908,
+            "required_ns": 4.65,
+            "slack_ns": 0.742,
+            "stages": 124,
+            "srams": []
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "dmem_awaddr_o[25] (output port clocked by core_clk)",
+            "arrival_ns": 3.908,
+            "required_ns": 4.65,
+            "slack_ns": 0.742,
+            "stages": 124,
+            "srams": []
+          }
+        ],
+        "top_5_reg2reg_paths": [
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719110_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 4.51,
+            "required_ns": 5.831,
+            "slack_ns": 1.32,
+            "stages": 168,
+            "srams": []
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719112_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 4.51,
+            "required_ns": 5.831,
+            "slack_ns": 1.32,
+            "stages": 168,
+            "srams": []
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719114_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 4.51,
+            "required_ns": 5.831,
+            "slack_ns": 1.32,
+            "stages": 168,
+            "srams": []
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719115_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 4.51,
+            "required_ns": 5.831,
+            "slack_ns": 1.32,
+            "stages": 168,
+            "srams": []
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719116_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 4.51,
+            "required_ns": 5.831,
+            "slack_ns": 1.32,
+            "stages": 168,
+            "srams": []
+          }
+        ]
+      },
+      "ff_hot": {
+        "corner": "ff_v1p32_125c",
+        "label": "FF_HOT (1.32V, 125C)",
+        "setup_wns_ns": 0.103,
+        "setup_tns_ns": 0.0,
+        "hold_wns_ns": -0.196,
+        "hold_tns_ns": -464.375,
+        "reg2reg_setup_wns_ns": 0.708,
+        "fmax_all_paths_mhz": 169.58,
+        "fmax_reg2reg_mhz": 188.96,
+        "power": {
+          "internal_mw": 95.4,
+          "switching_mw": 5.41,
+          "dynamic_mw": 100.81,
+          "sta_leakage_vdd_only_mw": 70.8,
+          "leakage_vdd_mw": 73.18143,
+          "leakage_all_rails_mw": 78.51287,
+          "total_vdd_only_mw": 172.0,
+          "total_all_rails_mw": 179.3229,
+          "stdcell_leak_3rail_uw": 49311.817,
+          "sram_leak_3rail_uw": 29201.055,
+          "vnw_share_of_stdcell_pct": 10.8
+        },
+        "top_5_setup_paths": [
+          {
+            "startpoint": "rst_i (input port clocked by core_clk)",
+            "endpoint": "_714282_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 5.724,
+            "required_ns": 5.827,
+            "slack_ns": 0.103,
+            "stages": 150,
+            "srams": []
+          },
+          {
+            "startpoint": "rst_i (input port clocked by core_clk)",
+            "endpoint": "_714294_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 5.746,
+            "required_ns": 5.851,
+            "slack_ns": 0.105,
+            "stages": 150,
+            "srams": []
+          },
+          {
+            "startpoint": "rst_i (input port clocked by core_clk)",
+            "endpoint": "_714292_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 5.709,
+            "required_ns": 5.828,
+            "slack_ns": 0.119,
+            "stages": 148,
+            "srams": []
+          },
+          {
+            "startpoint": "rst_i (input port clocked by core_clk)",
+            "endpoint": "_714274_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 5.706,
+            "required_ns": 5.847,
+            "slack_ns": 0.141,
+            "stages": 144,
+            "srams": []
+          },
+          {
+            "startpoint": "rst_i (input port clocked by core_clk)",
+            "endpoint": "_714291_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 5.706,
+            "required_ns": 5.849,
+            "slack_ns": 0.143,
+            "stages": 144,
+            "srams": []
+          }
+        ],
+        "top_5_reg2reg_paths": [
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719110_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 5.119,
+            "required_ns": 5.827,
+            "slack_ns": 0.708,
+            "stages": 168,
+            "srams": []
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719112_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 5.119,
+            "required_ns": 5.827,
+            "slack_ns": 0.708,
+            "stages": 168,
+            "srams": []
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719114_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 5.119,
+            "required_ns": 5.827,
+            "slack_ns": 0.708,
+            "stages": 168,
+            "srams": []
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719115_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 5.119,
+            "required_ns": 5.827,
+            "slack_ns": 0.708,
+            "stages": 168,
+            "srams": []
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719116_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 5.119,
+            "required_ns": 5.827,
+            "slack_ns": 0.708,
+            "stages": 168,
+            "srams": []
+          }
+        ]
+      }
+    },
+    "native_only_ablation": {
+      "tt": {
+        "disclosure": "Diagnostic Native-Only ablation (set_false_path on u_chimera_fe); NOT functional signoff.",
+        "setup_wns_ns": -0.902,
+        "reg2reg_setup_wns_ns": -0.769,
+        "fmax_all_paths_mhz": 144.89,
+        "fmax_reg2reg_mhz": 147.73,
+        "top_5_setup_paths": [
+          {
+            "startpoint": "_705919_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "dmem_wdata_o[58] (output port clocked by core_clk)",
+            "arrival_ns": 5.552,
+            "required_ns": 4.65,
+            "slack_ns": -0.902,
+            "stages": 128,
+            "srams": []
+          },
+          {
+            "startpoint": "_705919_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "dmem_wdata_o[59] (output port clocked by core_clk)",
+            "arrival_ns": 5.512,
+            "required_ns": 4.65,
+            "slack_ns": -0.862,
+            "stages": 128,
+            "srams": []
+          },
+          {
+            "startpoint": "_705919_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "dmem_wdata_o[19] (output port clocked by core_clk)",
+            "arrival_ns": 5.511,
+            "required_ns": 4.65,
+            "slack_ns": -0.861,
+            "stages": 128,
+            "srams": []
+          },
+          {
+            "startpoint": "_705919_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "dmem_wdata_o[35] (output port clocked by core_clk)",
+            "arrival_ns": 5.493,
+            "required_ns": 4.65,
+            "slack_ns": -0.843,
+            "stages": 126,
+            "srams": []
+          },
+          {
+            "startpoint": "_705919_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "dmem_wdata_o[60] (output port clocked by core_clk)",
+            "arrival_ns": 5.488,
+            "required_ns": 4.65,
+            "slack_ns": -0.838,
+            "stages": 128,
+            "srams": []
+          }
+        ],
+        "top_5_reg2reg_paths": [
+          {
+            "startpoint": "_720891_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719440_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 6.593,
+            "required_ns": 5.824,
+            "slack_ns": -0.769,
+            "stages": 152,
+            "srams": []
+          },
+          {
+            "startpoint": "_720891_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719439_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 6.566,
+            "required_ns": 5.824,
+            "slack_ns": -0.742,
+            "stages": 150,
+            "srams": []
+          },
+          {
+            "startpoint": "_720891_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719438_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 6.562,
+            "required_ns": 5.825,
+            "slack_ns": -0.737,
+            "stages": 150,
+            "srams": []
+          },
+          {
+            "startpoint": "_720891_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719437_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 6.525,
+            "required_ns": 5.819,
+            "slack_ns": -0.706,
+            "stages": 148,
+            "srams": []
+          },
+          {
+            "startpoint": "_720891_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719435_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 6.479,
+            "required_ns": 5.819,
+            "slack_ns": -0.659,
+            "stages": 146,
+            "srams": []
+          }
+        ]
+      },
+      "ss": {
+        "disclosure": "Diagnostic Native-Only ablation (set_false_path on u_chimera_fe); NOT functional signoff.",
+        "setup_wns_ns": -6.268,
+        "reg2reg_setup_wns_ns": -6.268,
+        "fmax_all_paths_mhz": 81.51,
+        "fmax_reg2reg_mhz": 81.51,
+        "top_5_setup_paths": [
+          {
+            "startpoint": "_720891_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719440_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 12.054,
+            "required_ns": 5.787,
+            "slack_ns": -6.268,
+            "stages": 152,
+            "srams": []
+          },
+          {
+            "startpoint": "_720891_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719439_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 12.022,
+            "required_ns": 5.787,
+            "slack_ns": -6.235,
+            "stages": 150,
+            "srams": []
+          },
+          {
+            "startpoint": "_720891_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719438_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 12.012,
+            "required_ns": 5.79,
+            "slack_ns": -6.222,
+            "stages": 150,
+            "srams": []
+          },
+          {
+            "startpoint": "_720891_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719437_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 11.95,
+            "required_ns": 5.773,
+            "slack_ns": -6.177,
+            "stages": 148,
+            "srams": []
+          },
+          {
+            "startpoint": "_720891_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719435_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 11.857,
+            "required_ns": 5.774,
+            "slack_ns": -6.084,
+            "stages": 144,
+            "srams": []
+          }
+        ],
+        "top_5_reg2reg_paths": [
+          {
+            "startpoint": "_720891_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719440_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 12.054,
+            "required_ns": 5.787,
+            "slack_ns": -6.268,
+            "stages": 152,
+            "srams": []
+          },
+          {
+            "startpoint": "_720891_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719439_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 12.022,
+            "required_ns": 5.787,
+            "slack_ns": -6.235,
+            "stages": 150,
+            "srams": []
+          },
+          {
+            "startpoint": "_720891_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719438_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 12.012,
+            "required_ns": 5.79,
+            "slack_ns": -6.222,
+            "stages": 150,
+            "srams": []
+          },
+          {
+            "startpoint": "_720891_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719437_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 11.95,
+            "required_ns": 5.773,
+            "slack_ns": -6.177,
+            "stages": 148,
+            "srams": []
+          },
+          {
+            "startpoint": "_720891_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_719435_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 11.857,
+            "required_ns": 5.774,
+            "slack_ns": -6.084,
+            "stages": 144,
+            "srams": []
+          }
+        ]
+      }
+    },
+    "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer R/C; NOT calibrated foundry signoff RCX/DRC/LVS)"
+  },
+  "stage3_svt_pnr_0drc_full_port": {
+    "period_ns": 8.0,
+    "target_freq_mhz": 125.0,
+    "multi_vt": false,
+    "lvt_cap_pct": 0.0,
+    "lvt_preswap_count": 0,
+    "hvt_recovery_swap_count": 0,
+    "elapsed_s": 15485.8,
+    "die_um": [
+      3280.0,
+      2376.0
+    ],
+    "die_um2": 7793280.0,
+    "die_mm2": 7.79328,
+    "core_box_um": [
+      20.0,
+      21.6,
+      3260.0,
+      2354.4
+    ],
+    "core_um2": 7558272.0,
+    "core_mm2": 7.55827,
+    "placed_design_area_um2": 3348514.0,
+    "placed_util_pct": 44.0,
+    "drc_violations": 0,
+    "wirelength_um": 40829090.0,
+    "vias": 4484796,
+    "grt_final_usage_overflow": [
+      "35.52%",
+      "0"
+    ],
+    "openroad_db_macro_counts": {
+      "ics55_ecos_sram_128x32_m4_ww": 2,
+      "ics55_ecos_sram_128x64_m4_vt2": 1,
+      "ics55_ecos_sram_256x32_m4_lp": 4,
+      "ics55_ecos_sram_256x64_m4_ww": 5,
+      "ics55_ecos_sram_32x128_m4_vt2": 9,
+      "ics55_ecos_sram_512x64_m4": 34,
+      "ics55_ecos_sram_64x64_m4_ww": 3
+    },
+    "all_macros_pdn_connected": true,
+    "pdn_specialnets": {
+      "vdd_swires": 1,
+      "vss_swires": 1
+    },
+    "physical": {
+      "stdcells": 564797,
+      "filler_cells": 1385696,
+      "tap_cells": 68048,
+      "ffs": 37967,
+      "icg_ckgtx2_cells": 2,
+      "x0p5_cells": 0,
+      "stdcell_area_um2": 1963296.36,
+      "stdcell_seq_area_um2": 280241.28,
+      "stdcell_comb_area_um2": 1683055.08,
+      "filler_area_um2": 3976594.92,
+      "tap_area_um2": 122486.4,
+      "stdcell_kge": 1363.4,
+      "stdcell_mm2": 1.9633,
+      "sram_macros": {
+        "ics55_ecos_sram_128x32_m4_ww": 2,
+        "ics55_ecos_sram_128x64_m4_vt2": 1,
+        "ics55_ecos_sram_256x32_m4_lp": 4,
+        "ics55_ecos_sram_256x64_m4_ww": 5,
+        "ics55_ecos_sram_32x128_m4_vt2": 9,
+        "ics55_ecos_sram_512x64_m4": 34,
+        "ics55_ecos_sram_64x64_m4_ww": 3
+      },
+      "sram_macro_count": 58,
+      "sram_bare_area_um2": 1262731.64,
+      "sram_bare_mm2": 1.26273,
+      "total_silicon_um2": 3226028.0,
+      "total_silicon_mm2": 3.22603,
+      "vt_counts": {
+        "LVT": 0,
+        "SVT": 564797,
+        "HVT": 0
+      },
+      "vt_pct": {
+        "LVT": 0.0,
+        "SVT": 100.0,
+        "HVT": 0.0
+      },
+      "unknown_cells": {},
+      "leakage_by_corner": {
+        "tt": {
+          "corner": "tt_v1p2_25c",
+          "stdcell_leak_vdd_uw": 421.744,
+          "stdcell_leak_vnw_uw": 0.515,
+          "stdcell_leak_vpw_uw": 0.0,
+          "stdcell_leak_total_uw": 422.259,
+          "sram_leak_vdd_uw": 128.564,
+          "sram_leak_vnw_uw": 0.0,
+          "sram_leak_vpw_uw": 0.0,
+          "sram_leak_total_uw": 128.564,
+          "total_leak_vdd_uw": 550.308,
+          "total_leak_all_rails_uw": 550.823,
+          "total_leak_all_rails_mw": 0.55082,
+          "vnw_share_of_stdcell_pct": 0.1
+        },
+        "ss": {
+          "corner": "ss_v1p08_125c",
+          "stdcell_leak_vdd_uw": 1392.827,
+          "stdcell_leak_vnw_uw": 1746.981,
+          "stdcell_leak_vpw_uw": 0.0,
+          "stdcell_leak_total_uw": 3139.808,
+          "sram_leak_vdd_uw": 464.328,
+          "sram_leak_vnw_uw": 0.0,
+          "sram_leak_vpw_uw": 0.0,
+          "sram_leak_total_uw": 464.328,
+          "total_leak_vdd_uw": 1857.155,
+          "total_leak_all_rails_uw": 3604.136,
+          "total_leak_all_rails_mw": 3.60414,
+          "vnw_share_of_stdcell_pct": 55.6
+        },
+        "ff": {
+          "corner": "ff_v1p32_-40c",
+          "stdcell_leak_vdd_uw": 541.765,
+          "stdcell_leak_vnw_uw": 1.532,
+          "stdcell_leak_vpw_uw": 0.0,
+          "stdcell_leak_total_uw": 543.297,
+          "sram_leak_vdd_uw": 167.357,
+          "sram_leak_vnw_uw": 0.0,
+          "sram_leak_vpw_uw": 0.0,
+          "sram_leak_total_uw": 167.357,
+          "total_leak_vdd_uw": 709.123,
+          "total_leak_all_rails_uw": 710.654,
+          "total_leak_all_rails_mw": 0.71065,
+          "vnw_share_of_stdcell_pct": 0.3
+        },
+        "ff_hot": {
+          "corner": "ff_v1p32_125c",
+          "stdcell_leak_vdd_uw": 123555.58,
+          "stdcell_leak_vnw_uw": 8061.697,
+          "stdcell_leak_vpw_uw": 0.0,
+          "stdcell_leak_total_uw": 131617.277,
+          "sram_leak_vdd_uw": 29201.055,
+          "sram_leak_vnw_uw": 0.0,
+          "sram_leak_vpw_uw": 0.0,
+          "sram_leak_total_uw": 29201.055,
+          "total_leak_vdd_uw": 152756.634,
+          "total_leak_all_rails_uw": 160818.332,
+          "total_leak_all_rails_mw": 160.81833,
+          "vnw_share_of_stdcell_pct": 6.1
+        }
+      }
+    },
+    "corners": {
+      "tt": {
+        "corner": "tt_v1p2_25c",
+        "label": "TT (1.20V, 25C)",
+        "setup_wns_ns": -1.786,
+        "setup_tns_ns": -3346.206,
+        "hold_wns_ns": 0.109,
+        "hold_tns_ns": 0.0,
+        "reg2reg_setup_wns_ns": -1.786,
+        "fmax_all_paths_mhz": 102.19,
+        "fmax_reg2reg_mhz": 102.19,
+        "power": {
+          "internal_mw": 86.5,
+          "switching_mw": 56.2,
+          "dynamic_mw": 142.7,
+          "sta_leakage_vdd_only_mw": 0.531,
+          "leakage_vdd_mw": 0.55031,
+          "leakage_all_rails_mw": 0.55082,
+          "total_vdd_only_mw": 143.0,
+          "total_all_rails_mw": 143.2508,
+          "stdcell_leak_3rail_uw": 422.259,
+          "sram_leak_3rail_uw": 128.564,
+          "vnw_share_of_stdcell_pct": 0.1
+        },
+        "top_5_setup_paths": [
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 11.201,
+            "required_ns": 9.415,
+            "slack_ns": -1.786,
+            "stages": 258,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 11.174,
+            "required_ns": 9.404,
+            "slack_ns": -1.77,
+            "stages": 256,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s1.u_sram",
+            "arrival_ns": 11.177,
+            "required_ns": 9.41,
+            "slack_ns": -1.768,
+            "stages": 254,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 11.171,
+            "required_ns": 9.404,
+            "slack_ns": -1.767,
+            "stages": 256,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 11.171,
+            "required_ns": 9.405,
+            "slack_ns": -1.766,
+            "stages": 256,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          }
+        ],
+        "top_5_reg2reg_paths": [
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 11.201,
+            "required_ns": 9.415,
+            "slack_ns": -1.786,
+            "stages": 258,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 11.174,
+            "required_ns": 9.404,
+            "slack_ns": -1.77,
+            "stages": 256,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s1.u_sram",
+            "arrival_ns": 11.177,
+            "required_ns": 9.41,
+            "slack_ns": -1.768,
+            "stages": 254,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 11.171,
+            "required_ns": 9.404,
+            "slack_ns": -1.767,
+            "stages": 256,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 11.171,
+            "required_ns": 9.405,
+            "slack_ns": -1.766,
+            "stages": 256,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          }
+        ]
+      },
+      "ss": {
+        "corner": "ss_v1p08_125c",
+        "label": "SS (1.08V, 125C)",
+        "setup_wns_ns": -9.839,
+        "setup_tns_ns": -100518.58,
+        "hold_wns_ns": 0.001,
+        "hold_tns_ns": 0.0,
+        "reg2reg_setup_wns_ns": -9.839,
+        "fmax_all_paths_mhz": 56.06,
+        "fmax_reg2reg_mhz": 56.06,
+        "power": {
+          "internal_mw": 64.2,
+          "switching_mw": 42.9,
+          "dynamic_mw": 107.1,
+          "sta_leakage_vdd_only_mw": 1.83,
+          "leakage_vdd_mw": 1.85715,
+          "leakage_all_rails_mw": 3.60414,
+          "total_vdd_only_mw": 109.0,
+          "total_all_rails_mw": 110.7041,
+          "stdcell_leak_3rail_uw": 3139.808,
+          "sram_leak_3rail_uw": 464.328,
+          "vnw_share_of_stdcell_pct": 55.6
+        },
+        "top_5_setup_paths": [
+          {
+            "startpoint": "_709192_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 20.197,
+            "required_ns": 10.358,
+            "slack_ns": -9.839,
+            "stages": 248,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709192_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 20.152,
+            "required_ns": 10.339,
+            "slack_ns": -9.813,
+            "stages": 246,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709192_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 20.149,
+            "required_ns": 10.34,
+            "slack_ns": -9.809,
+            "stages": 246,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709192_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 20.148,
+            "required_ns": 10.34,
+            "slack_ns": -9.808,
+            "stages": 246,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709192_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 20.144,
+            "required_ns": 10.341,
+            "slack_ns": -9.803,
+            "stages": 246,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          }
+        ],
+        "top_5_reg2reg_paths": [
+          {
+            "startpoint": "_709192_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 20.197,
+            "required_ns": 10.358,
+            "slack_ns": -9.839,
+            "stages": 248,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709192_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 20.152,
+            "required_ns": 10.339,
+            "slack_ns": -9.813,
+            "stages": 246,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709192_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 20.149,
+            "required_ns": 10.34,
+            "slack_ns": -9.809,
+            "stages": 246,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709192_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 20.148,
+            "required_ns": 10.34,
+            "slack_ns": -9.808,
+            "stages": 246,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709192_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 20.144,
+            "required_ns": 10.341,
+            "slack_ns": -9.803,
+            "stages": 246,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          }
+        ]
+      },
+      "ff": {
+        "corner": "ff_v1p32_-40c",
+        "label": "FF (1.32V, -40C)",
+        "setup_wns_ns": 1.449,
+        "setup_tns_ns": 0.0,
+        "hold_wns_ns": 0.084,
+        "hold_tns_ns": 0.0,
+        "reg2reg_setup_wns_ns": 1.469,
+        "fmax_all_paths_mhz": 152.65,
+        "fmax_reg2reg_mhz": 153.12,
+        "power": {
+          "internal_mw": 121.0,
+          "switching_mw": 72.6,
+          "dynamic_mw": 193.6,
+          "sta_leakage_vdd_only_mw": 0.681,
+          "leakage_vdd_mw": 0.70912,
+          "leakage_all_rails_mw": 0.71065,
+          "total_vdd_only_mw": 195.0,
+          "total_all_rails_mw": 194.3106,
+          "stdcell_leak_3rail_uw": 543.297,
+          "sram_leak_3rail_uw": 167.357,
+          "vnw_share_of_stdcell_pct": 0.3
+        },
+        "top_5_setup_paths": [
+          {
+            "startpoint": "_709727_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "dmem_araddr_o[34] (output port clocked by core_clk)",
+            "arrival_ns": 4.801,
+            "required_ns": 6.25,
+            "slack_ns": 1.449,
+            "stages": 134,
+            "srams": []
+          },
+          {
+            "startpoint": "_709727_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "dmem_araddr_o[39] (output port clocked by core_clk)",
+            "arrival_ns": 4.801,
+            "required_ns": 6.25,
+            "slack_ns": 1.449,
+            "stages": 136,
+            "srams": []
+          },
+          {
+            "startpoint": "_709727_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "dmem_araddr_o[42] (output port clocked by core_clk)",
+            "arrival_ns": 4.799,
+            "required_ns": 6.25,
+            "slack_ns": 1.451,
+            "stages": 136,
+            "srams": []
+          },
+          {
+            "startpoint": "_709727_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "dmem_araddr_o[38] (output port clocked by core_clk)",
+            "arrival_ns": 4.799,
+            "required_ns": 6.25,
+            "slack_ns": 1.451,
+            "stages": 134,
+            "srams": []
+          },
+          {
+            "startpoint": "_709727_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "dmem_araddr_o[40] (output port clocked by core_clk)",
+            "arrival_ns": 4.799,
+            "required_ns": 6.25,
+            "slack_ns": 1.451,
+            "stages": 136,
+            "srams": []
+          }
+        ],
+        "top_5_reg2reg_paths": [
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 7.512,
+            "required_ns": 8.982,
+            "slack_ns": 1.469,
+            "stages": 258,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s1.u_sram",
+            "arrival_ns": 7.5,
+            "required_ns": 8.98,
+            "slack_ns": 1.479,
+            "stages": 250,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 7.492,
+            "required_ns": 8.974,
+            "slack_ns": 1.482,
+            "stages": 256,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s1.u_sram",
+            "arrival_ns": 7.391,
+            "required_ns": 8.874,
+            "slack_ns": 1.483,
+            "stages": 246,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 7.49,
+            "required_ns": 8.974,
+            "slack_ns": 1.484,
+            "stages": 256,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          }
+        ]
+      },
+      "ff_hot": {
+        "corner": "ff_v1p32_125c",
+        "label": "FF_HOT (1.32V, 125C)",
+        "setup_wns_ns": 0.542,
+        "setup_tns_ns": 0.0,
+        "hold_wns_ns": 0.091,
+        "hold_tns_ns": 0.0,
+        "reg2reg_setup_wns_ns": 0.542,
+        "fmax_all_paths_mhz": 134.08,
+        "fmax_reg2reg_mhz": 134.08,
+        "power": {
+          "internal_mw": 139.0,
+          "switching_mw": 71.8,
+          "dynamic_mw": 210.8,
+          "sta_leakage_vdd_only_mw": 148.0,
+          "leakage_vdd_mw": 152.75663,
+          "leakage_all_rails_mw": 160.81833,
+          "total_vdd_only_mw": 358.0,
+          "total_all_rails_mw": 371.6183,
+          "stdcell_leak_3rail_uw": 131617.277,
+          "sram_leak_3rail_uw": 29201.055,
+          "vnw_share_of_stdcell_pct": 6.1
+        },
+        "top_5_setup_paths": [
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 8.553,
+            "required_ns": 9.095,
+            "slack_ns": 0.542,
+            "stages": 258,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 8.529,
+            "required_ns": 9.086,
+            "slack_ns": 0.557,
+            "stages": 256,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s1.u_sram",
+            "arrival_ns": 8.533,
+            "required_ns": 9.091,
+            "slack_ns": 0.558,
+            "stages": 254,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 8.527,
+            "required_ns": 9.086,
+            "slack_ns": 0.559,
+            "stages": 256,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 8.527,
+            "required_ns": 9.086,
+            "slack_ns": 0.56,
+            "stages": 256,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          }
+        ],
+        "top_5_reg2reg_paths": [
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 8.553,
+            "required_ns": 9.095,
+            "slack_ns": 0.542,
+            "stages": 258,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 8.529,
+            "required_ns": 9.086,
+            "slack_ns": 0.557,
+            "stages": 256,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s1.u_sram",
+            "arrival_ns": 8.533,
+            "required_ns": 9.091,
+            "slack_ns": 0.558,
+            "stages": 254,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 8.527,
+            "required_ns": 9.086,
+            "slack_ns": 0.559,
+            "stages": 256,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          },
+          {
+            "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+            "arrival_ns": 8.527,
+            "required_ns": 9.086,
+            "slack_ns": 0.56,
+            "stages": 256,
+            "srams": [
+              "ics55_ecos_sram_512x64_m4"
+            ]
+          }
+        ]
+      }
+    },
+    "native_only_ablation": {
+      "tt": {
+        "disclosure": "Post-PnR SPEF Diagnostic Native-Only ablation (set_false_path on u_chimera_fe); NOT functional signoff.",
+        "setup_wns_ns": -1.15,
+        "reg2reg_setup_wns_ns": -1.15,
+        "fmax_all_paths_mhz": 109.29,
+        "fmax_reg2reg_mhz": 109.29,
+        "top_5_setup_paths": [
+          {
+            "startpoint": "_719709_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_708751_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 10.545,
+            "required_ns": 9.395,
+            "slack_ns": -1.15,
+            "stages": 236,
+            "srams": []
+          },
+          {
+            "startpoint": "_719709_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_708735_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 10.453,
+            "required_ns": 9.397,
+            "slack_ns": -1.056,
+            "stages": 236,
+            "srams": []
+          },
+          {
+            "startpoint": "_719709_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_708750_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 10.468,
+            "required_ns": 9.42,
+            "slack_ns": -1.048,
+            "stages": 236,
+            "srams": []
+          },
+          {
+            "startpoint": "_719709_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_708739_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 10.431,
+            "required_ns": 9.398,
+            "slack_ns": -1.032,
+            "stages": 236,
+            "srams": []
+          },
+          {
+            "startpoint": "_719709_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_708747_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 10.404,
+            "required_ns": 9.397,
+            "slack_ns": -1.007,
+            "stages": 234,
+            "srams": []
+          }
+        ],
+        "top_5_reg2reg_paths": [
+          {
+            "startpoint": "_719709_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_708751_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 10.545,
+            "required_ns": 9.395,
+            "slack_ns": -1.15,
+            "stages": 236,
+            "srams": []
+          },
+          {
+            "startpoint": "_719709_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_708735_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 10.453,
+            "required_ns": 9.397,
+            "slack_ns": -1.056,
+            "stages": 236,
+            "srams": []
+          },
+          {
+            "startpoint": "_719709_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_708750_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 10.468,
+            "required_ns": 9.42,
+            "slack_ns": -1.048,
+            "stages": 236,
+            "srams": []
+          },
+          {
+            "startpoint": "_719709_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_708739_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 10.431,
+            "required_ns": 9.398,
+            "slack_ns": -1.032,
+            "stages": 236,
+            "srams": []
+          },
+          {
+            "startpoint": "_719709_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_708747_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 10.404,
+            "required_ns": 9.397,
+            "slack_ns": -1.007,
+            "stages": 234,
+            "srams": []
+          }
+        ]
+      },
+      "ss": {
+        "disclosure": "Post-PnR SPEF Diagnostic Native-Only ablation (set_false_path on u_chimera_fe); NOT functional signoff.",
+        "setup_wns_ns": -9.24,
+        "reg2reg_setup_wns_ns": -9.24,
+        "fmax_all_paths_mhz": 58.0,
+        "fmax_reg2reg_mhz": 58.0,
+        "top_5_setup_paths": [
+          {
+            "startpoint": "_719709_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_708751_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 19.696,
+            "required_ns": 10.455,
+            "slack_ns": -9.24,
+            "stages": 232,
+            "srams": []
+          },
+          {
+            "startpoint": "_719709_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_708735_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 19.514,
+            "required_ns": 10.463,
+            "slack_ns": -9.051,
+            "stages": 232,
+            "srams": []
+          },
+          {
+            "startpoint": "_719709_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_708739_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 19.465,
+            "required_ns": 10.466,
+            "slack_ns": -8.999,
+            "stages": 232,
+            "srams": []
+          },
+          {
+            "startpoint": "_719709_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_708750_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 19.511,
+            "required_ns": 10.517,
+            "slack_ns": -8.994,
+            "stages": 232,
+            "srams": []
+          },
+          {
+            "startpoint": "_719709_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_708745_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 19.444,
+            "required_ns": 10.457,
+            "slack_ns": -8.987,
+            "stages": 226,
+            "srams": []
+          }
+        ],
+        "top_5_reg2reg_paths": [
+          {
+            "startpoint": "_719709_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_708751_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 19.696,
+            "required_ns": 10.455,
+            "slack_ns": -9.24,
+            "stages": 232,
+            "srams": []
+          },
+          {
+            "startpoint": "_719709_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_708735_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 19.514,
+            "required_ns": 10.463,
+            "slack_ns": -9.051,
+            "stages": 232,
+            "srams": []
+          },
+          {
+            "startpoint": "_719709_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_708739_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 19.465,
+            "required_ns": 10.466,
+            "slack_ns": -8.999,
+            "stages": 232,
+            "srams": []
+          },
+          {
+            "startpoint": "_719709_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_708750_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 19.511,
+            "required_ns": 10.517,
+            "slack_ns": -8.994,
+            "stages": 232,
+            "srams": []
+          },
+          {
+            "startpoint": "_719709_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "endpoint": "_708745_ (rising edge-triggered flip-flop clocked by core_clk)",
+            "arrival_ns": 19.444,
+            "required_ns": 10.457,
+            "slack_ns": -8.987,
+            "stages": 226,
+            "srams": []
+          }
+        ]
+      }
+    },
+    "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer R/C; NOT calibrated foundry signoff RCX/DRC/LVS)",
+    "multivt_disclosure": null
+  },
+  "stage3_svt_pnr_0drc_multimode": {
+    "period_ns": 8.0,
+    "elapsed_s": 479.21,
+    "parasitic_source": "estimated_lef_rc (N551P6M_ecos.lef nominal layer R/C; NOT calibrated foundry signoff RCX/DRC/LVS)",
+    "mission_mode": {
+      "case_analysis": "set_case_analysis 0 [get_ports {dft_scan_en_i dft_test_mode_i mbist_en_i}]",
+      "set_false_path_count": 0,
+      "corners": {
+        "tt": {
+          "corner": "tt_v1p2_25c",
+          "label": "TT (1.20V, 25C)",
+          "setup_wns_ns": -1.785,
+          "setup_tns_ns": -3341.862,
+          "hold_wns_ns": 0.113,
+          "hold_tns_ns": 0.0,
+          "reg2reg_setup_wns_ns": -1.785,
+          "fmax_all_paths_mhz": 102.2,
+          "fmax_reg2reg_mhz": 102.2,
+          "icg_checks": {
+            "warm_clk_w_setup_slack_ns": 5.027,
+            "warm_clk_w_hold_slack_ns": 1.59,
+            "warm_clk_w_setup_path": {
+              "startpoint": "_709727_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_chimera_nano.g_icg.u_warm_icg.i_icg",
+              "arrival_ns": 3.628,
+              "required_ns": 8.654,
+              "slack_ns": 5.027,
+              "stages": 46,
+              "srams": []
+            },
+            "vpu_fp_clk_w_setup_slack_ns": 3.918,
+            "vpu_fp_clk_w_hold_slack_ns": 0.8,
+            "vpu_fp_clk_w_setup_path": {
+              "startpoint": "_705436_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_vpu_128.g_vpu_fp_icg.u_icg_vpu_fp.i_icg",
+              "arrival_ns": 5.074,
+              "required_ns": 8.993,
+              "slack_ns": 3.918,
+              "stages": 78,
+              "srams": []
+            }
+          },
+          "power": {
+            "internal_mw": 86.6,
+            "switching_mw": 52.8,
+            "dynamic_mw": 139.4,
+            "sta_leakage_vdd_only_mw": 0.531,
+            "leakage_vdd_mw": 0.55031,
+            "leakage_all_rails_mw": 0.55082,
+            "total_vdd_only_mw": 140.0,
+            "total_all_rails_mw": 139.9508,
+            "stdcell_leak_3rail_uw": 422.259,
+            "sram_leak_3rail_uw": 128.564,
+            "vnw_share_of_stdcell_pct": 0.1
+          },
+          "top_5_setup_paths": [
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 11.201,
+              "required_ns": 9.415,
+              "slack_ns": -1.785,
+              "stages": 258,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 11.173,
+              "required_ns": 9.404,
+              "slack_ns": -1.769,
+              "stages": 256,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s1.u_sram",
+              "arrival_ns": 11.177,
+              "required_ns": 9.41,
+              "slack_ns": -1.768,
+              "stages": 254,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 11.17,
+              "required_ns": 9.404,
+              "slack_ns": -1.766,
+              "stages": 256,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 11.17,
+              "required_ns": 9.405,
+              "slack_ns": -1.766,
+              "stages": 256,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            }
+          ],
+          "top_5_reg2reg_paths": [
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 11.201,
+              "required_ns": 9.415,
+              "slack_ns": -1.785,
+              "stages": 258,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 11.173,
+              "required_ns": 9.404,
+              "slack_ns": -1.769,
+              "stages": 256,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s1.u_sram",
+              "arrival_ns": 11.177,
+              "required_ns": 9.41,
+              "slack_ns": -1.768,
+              "stages": 254,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 11.17,
+              "required_ns": 9.404,
+              "slack_ns": -1.766,
+              "stages": 256,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 11.17,
+              "required_ns": 9.405,
+              "slack_ns": -1.766,
+              "stages": 256,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            }
+          ]
+        },
+        "ss": {
+          "corner": "ss_v1p08_125c",
+          "label": "SS (1.08V, 125C)",
+          "setup_wns_ns": -9.838,
+          "setup_tns_ns": -100499.131,
+          "hold_wns_ns": 0.005,
+          "hold_tns_ns": 0.0,
+          "reg2reg_setup_wns_ns": -9.838,
+          "fmax_all_paths_mhz": 56.06,
+          "fmax_reg2reg_mhz": 56.06,
+          "icg_checks": {
+            "warm_clk_w_setup_slack_ns": 2.729,
+            "warm_clk_w_hold_slack_ns": 2.922,
+            "warm_clk_w_setup_path": {
+              "startpoint": "_709727_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_chimera_nano.g_icg.u_warm_icg.i_icg",
+              "arrival_ns": 6.376,
+              "required_ns": 9.105,
+              "slack_ns": 2.729,
+              "stages": 46,
+              "srams": []
+            },
+            "vpu_fp_clk_w_setup_slack_ns": 0.675,
+            "vpu_fp_clk_w_hold_slack_ns": 1.583,
+            "vpu_fp_clk_w_setup_path": {
+              "startpoint": "_705436_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_vpu_128.g_vpu_fp_icg.u_icg_vpu_fp.i_icg",
+              "arrival_ns": 8.999,
+              "required_ns": 9.673,
+              "slack_ns": 0.675,
+              "stages": 78,
+              "srams": []
+            }
+          },
+          "power": {
+            "internal_mw": 64.6,
+            "switching_mw": 40.3,
+            "dynamic_mw": 104.9,
+            "sta_leakage_vdd_only_mw": 1.83,
+            "leakage_vdd_mw": 1.85715,
+            "leakage_all_rails_mw": 3.60414,
+            "total_vdd_only_mw": 107.0,
+            "total_all_rails_mw": 108.5041,
+            "stdcell_leak_3rail_uw": 3139.808,
+            "sram_leak_3rail_uw": 464.328,
+            "vnw_share_of_stdcell_pct": 55.6
+          },
+          "top_5_setup_paths": [
+            {
+              "startpoint": "_709192_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 20.196,
+              "required_ns": 10.358,
+              "slack_ns": -9.838,
+              "stages": 248,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709192_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 20.152,
+              "required_ns": 10.339,
+              "slack_ns": -9.812,
+              "stages": 246,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709192_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 20.148,
+              "required_ns": 10.34,
+              "slack_ns": -9.808,
+              "stages": 246,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709192_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 20.147,
+              "required_ns": 10.34,
+              "slack_ns": -9.807,
+              "stages": 246,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709192_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 20.143,
+              "required_ns": 10.341,
+              "slack_ns": -9.802,
+              "stages": 246,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            }
+          ],
+          "top_5_reg2reg_paths": [
+            {
+              "startpoint": "_709192_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 20.196,
+              "required_ns": 10.358,
+              "slack_ns": -9.838,
+              "stages": 248,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709192_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 20.152,
+              "required_ns": 10.339,
+              "slack_ns": -9.812,
+              "stages": 246,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709192_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 20.148,
+              "required_ns": 10.34,
+              "slack_ns": -9.808,
+              "stages": 246,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709192_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 20.147,
+              "required_ns": 10.34,
+              "slack_ns": -9.807,
+              "stages": 246,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709192_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 20.143,
+              "required_ns": 10.341,
+              "slack_ns": -9.802,
+              "stages": 246,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            }
+          ]
+        },
+        "ff": {
+          "corner": "ff_v1p32_-40c",
+          "label": "FF (1.32V, -40C)",
+          "setup_wns_ns": 1.449,
+          "setup_tns_ns": 0.0,
+          "hold_wns_ns": 0.086,
+          "hold_tns_ns": 0.0,
+          "reg2reg_setup_wns_ns": 1.47,
+          "fmax_all_paths_mhz": 152.65,
+          "fmax_reg2reg_mhz": 153.14,
+          "icg_checks": {
+            "warm_clk_w_setup_slack_ns": 5.989,
+            "warm_clk_w_hold_slack_ns": 1.02,
+            "warm_clk_w_setup_path": {
+              "startpoint": "_709727_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_chimera_nano.g_icg.u_warm_icg.i_icg",
+              "arrival_ns": 2.467,
+              "required_ns": 8.456,
+              "slack_ns": 5.989,
+              "stages": 46,
+              "srams": []
+            },
+            "vpu_fp_clk_w_setup_slack_ns": 5.264,
+            "vpu_fp_clk_w_hold_slack_ns": 0.477,
+            "vpu_fp_clk_w_setup_path": {
+              "startpoint": "_705436_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_vpu_128.g_vpu_fp_icg.u_icg_vpu_fp.i_icg",
+              "arrival_ns": 3.428,
+              "required_ns": 8.693,
+              "slack_ns": 5.264,
+              "stages": 78,
+              "srams": []
+            }
+          },
+          "power": {
+            "internal_mw": 121.0,
+            "switching_mw": 68.3,
+            "dynamic_mw": 189.3,
+            "sta_leakage_vdd_only_mw": 0.681,
+            "leakage_vdd_mw": 0.70912,
+            "leakage_all_rails_mw": 0.71065,
+            "total_vdd_only_mw": 190.0,
+            "total_all_rails_mw": 190.0106,
+            "stdcell_leak_3rail_uw": 543.297,
+            "sram_leak_3rail_uw": 167.357,
+            "vnw_share_of_stdcell_pct": 0.3
+          },
+          "top_5_setup_paths": [
+            {
+              "startpoint": "_709727_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "dmem_araddr_o[34] (output port clocked by core_clk)",
+              "arrival_ns": 4.801,
+              "required_ns": 6.25,
+              "slack_ns": 1.449,
+              "stages": 134,
+              "srams": []
+            },
+            {
+              "startpoint": "_709727_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "dmem_araddr_o[39] (output port clocked by core_clk)",
+              "arrival_ns": 4.801,
+              "required_ns": 6.25,
+              "slack_ns": 1.449,
+              "stages": 136,
+              "srams": []
+            },
+            {
+              "startpoint": "_709727_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "dmem_araddr_o[42] (output port clocked by core_clk)",
+              "arrival_ns": 4.799,
+              "required_ns": 6.25,
+              "slack_ns": 1.451,
+              "stages": 136,
+              "srams": []
+            },
+            {
+              "startpoint": "_709727_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "dmem_araddr_o[38] (output port clocked by core_clk)",
+              "arrival_ns": 4.799,
+              "required_ns": 6.25,
+              "slack_ns": 1.451,
+              "stages": 134,
+              "srams": []
+            },
+            {
+              "startpoint": "_709727_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "dmem_araddr_o[40] (output port clocked by core_clk)",
+              "arrival_ns": 4.799,
+              "required_ns": 6.25,
+              "slack_ns": 1.451,
+              "stages": 136,
+              "srams": []
+            }
+          ],
+          "top_5_reg2reg_paths": [
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 7.511,
+              "required_ns": 8.982,
+              "slack_ns": 1.47,
+              "stages": 258,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s1.u_sram",
+              "arrival_ns": 7.5,
+              "required_ns": 8.98,
+              "slack_ns": 1.479,
+              "stages": 250,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 7.491,
+              "required_ns": 8.974,
+              "slack_ns": 1.483,
+              "stages": 256,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s1.u_sram",
+              "arrival_ns": 7.391,
+              "required_ns": 8.874,
+              "slack_ns": 1.483,
+              "stages": 246,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s1.u_sram",
+              "arrival_ns": 7.494,
+              "required_ns": 8.979,
+              "slack_ns": 1.485,
+              "stages": 254,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            }
+          ]
+        },
+        "ff_hot": {
+          "corner": "ff_v1p32_125c",
+          "label": "FF_HOT (1.32V, 125C)",
+          "setup_wns_ns": 0.543,
+          "setup_tns_ns": 0.0,
+          "hold_wns_ns": 0.094,
+          "hold_tns_ns": 0.0,
+          "reg2reg_setup_wns_ns": 0.543,
+          "fmax_all_paths_mhz": 134.1,
+          "fmax_reg2reg_mhz": 134.1,
+          "icg_checks": {
+            "warm_clk_w_setup_slack_ns": 5.713,
+            "warm_clk_w_hold_slack_ns": 1.184,
+            "warm_clk_w_setup_path": {
+              "startpoint": "_709727_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_chimera_nano.g_icg.u_warm_icg.i_icg",
+              "arrival_ns": 2.802,
+              "required_ns": 8.515,
+              "slack_ns": 5.713,
+              "stages": 46,
+              "srams": []
+            },
+            "vpu_fp_clk_w_setup_slack_ns": 4.888,
+            "vpu_fp_clk_w_hold_slack_ns": 0.572,
+            "vpu_fp_clk_w_setup_path": {
+              "startpoint": "_705436_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_vpu_128.g_vpu_fp_icg.u_icg_vpu_fp.i_icg",
+              "arrival_ns": 3.889,
+              "required_ns": 8.777,
+              "slack_ns": 4.888,
+              "stages": 78,
+              "srams": []
+            }
+          },
+          "power": {
+            "internal_mw": 138.0,
+            "switching_mw": 67.5,
+            "dynamic_mw": 205.5,
+            "sta_leakage_vdd_only_mw": 148.0,
+            "leakage_vdd_mw": 152.75663,
+            "leakage_all_rails_mw": 160.81833,
+            "total_vdd_only_mw": 353.0,
+            "total_all_rails_mw": 366.3183,
+            "stdcell_leak_3rail_uw": 131617.277,
+            "sram_leak_3rail_uw": 29201.055,
+            "vnw_share_of_stdcell_pct": 6.1
+          },
+          "top_5_setup_paths": [
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 8.552,
+              "required_ns": 9.095,
+              "slack_ns": 0.543,
+              "stages": 258,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 8.528,
+              "required_ns": 9.086,
+              "slack_ns": 0.558,
+              "stages": 256,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s1.u_sram",
+              "arrival_ns": 8.533,
+              "required_ns": 9.091,
+              "slack_ns": 0.558,
+              "stages": 254,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s1.u_sram",
+              "arrival_ns": 8.531,
+              "required_ns": 9.091,
+              "slack_ns": 0.56,
+              "stages": 254,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 8.526,
+              "required_ns": 9.086,
+              "slack_ns": 0.56,
+              "stages": 256,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            }
+          ],
+          "top_5_reg2reg_paths": [
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 8.552,
+              "required_ns": 9.095,
+              "slack_ns": 0.543,
+              "stages": 258,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 8.528,
+              "required_ns": 9.086,
+              "slack_ns": 0.558,
+              "stages": 256,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s1.u_sram",
+              "arrival_ns": 8.533,
+              "required_ns": 9.091,
+              "slack_ns": 0.558,
+              "stages": 254,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s1.u_sram",
+              "arrival_ns": 8.531,
+              "required_ns": 9.091,
+              "slack_ns": 0.56,
+              "stages": 254,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "_709728_ (rising edge-triggered flip-flop clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "arrival_ns": 8.526,
+              "required_ns": 9.086,
+              "slack_ns": 0.56,
+              "stages": 256,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "mbist_mode": {
+      "case_analysis": "set_case_analysis 1 [get_ports mbist_en_i]; set_case_analysis 0 [get_ports {dft_scan_en_i dft_test_mode_i}]",
+      "set_false_path_count": 0,
+      "corners": {
+        "tt": {
+          "corner": "tt_v1p2_25c",
+          "label": "TT (1.20V, 25C)",
+          "sram_cells_audited": 58,
+          "mbist_in_ports": 146,
+          "mbist_out_ports": 128,
+          "chip_all_setup_wns_ns": -1.518,
+          "chip_all_hold_wns_ns": 0.109,
+          "mbist_in_to_sram_setup_wns_ns": 2.951,
+          "mbist_in_to_sram_fmax_mhz": 198.06,
+          "mbist_sram_to_dout_setup_wns_ns": 1.171,
+          "mbist_sram_to_dout_fmax_mhz": 146.43,
+          "mbist_all_to_dout_setup_wns_ns": 1.171,
+          "mbist_all_to_dout_fmax_mhz": 146.43,
+          "mbist_collar_fmax_mhz": 146.43,
+          "mbist_in_to_sram_hold_wns_ns": 0.593,
+          "mbist_sram_to_dout_hold_wns_ns": 4.394,
+          "mbist_all_to_dout_hold_wns_ns": 3.809,
+          "power": {
+            "internal_mw": 83.0,
+            "switching_mw": 54.3,
+            "dynamic_mw": 137.3,
+            "sta_leakage_vdd_only_mw": 0.531,
+            "leakage_vdd_mw": 0.55031,
+            "leakage_all_rails_mw": 0.55082,
+            "total_vdd_only_mw": 138.0,
+            "total_all_rails_mw": 137.8508,
+            "stdcell_leak_3rail_uw": 422.259,
+            "sram_leak_3rail_uw": 128.564,
+            "vnw_share_of_stdcell_pct": 0.1
+          },
+          "top_in_to_sram_setup_paths": [
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[1].g_uoc_bank[1].u_s0.u_sram",
+              "arrival_ns": 6.638,
+              "required_ns": 9.589,
+              "slack_ns": 2.951,
+              "stages": 100,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "arrival_ns": 6.518,
+              "required_ns": 9.571,
+              "slack_ns": 3.053,
+              "stages": 94,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "arrival_ns": 6.484,
+              "required_ns": 9.571,
+              "slack_ns": 3.087,
+              "stages": 94,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[1].g_uoc_bank[0].u_s0.u_sram",
+              "arrival_ns": 6.49,
+              "required_ns": 9.609,
+              "slack_ns": 3.119,
+              "stages": 98,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "arrival_ns": 6.424,
+              "required_ns": 9.571,
+              "slack_ns": 3.147,
+              "stages": 94,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            }
+          ],
+          "top_sram_to_dout_setup_paths": [
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s1.u_sram",
+              "endpoint": "mbist_dout_o[27] (output port clocked by core_clk)",
+              "arrival_ns": 5.079,
+              "required_ns": 6.25,
+              "slack_ns": 1.171,
+              "stages": 36,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "endpoint": "mbist_dout_o[17] (output port clocked by core_clk)",
+              "arrival_ns": 5.027,
+              "required_ns": 6.25,
+              "slack_ns": 1.223,
+              "stages": 32,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "endpoint": "mbist_dout_o[25] (output port clocked by core_clk)",
+              "arrival_ns": 4.973,
+              "required_ns": 6.25,
+              "slack_ns": 1.277,
+              "stages": 30,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "endpoint": "mbist_dout_o[18] (output port clocked by core_clk)",
+              "arrival_ns": 4.934,
+              "required_ns": 6.25,
+              "slack_ns": 1.316,
+              "stages": 28,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[2].u_s0.u_sram",
+              "endpoint": "mbist_dout_o[2] (output port clocked by core_clk)",
+              "arrival_ns": 4.928,
+              "required_ns": 6.25,
+              "slack_ns": 1.322,
+              "stages": 30,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            }
+          ],
+          "top_all_to_dout_setup_paths": [
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s1.u_sram",
+              "endpoint": "mbist_dout_o[27] (output port clocked by core_clk)",
+              "arrival_ns": 5.079,
+              "required_ns": 6.25,
+              "slack_ns": 1.171,
+              "stages": 36,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "endpoint": "mbist_dout_o[17] (output port clocked by core_clk)",
+              "arrival_ns": 5.027,
+              "required_ns": 6.25,
+              "slack_ns": 1.223,
+              "stages": 32,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "endpoint": "mbist_dout_o[25] (output port clocked by core_clk)",
+              "arrival_ns": 4.973,
+              "required_ns": 6.25,
+              "slack_ns": 1.277,
+              "stages": 30,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "endpoint": "mbist_dout_o[18] (output port clocked by core_clk)",
+              "arrival_ns": 4.934,
+              "required_ns": 6.25,
+              "slack_ns": 1.316,
+              "stages": 28,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[2].u_s0.u_sram",
+              "endpoint": "mbist_dout_o[2] (output port clocked by core_clk)",
+              "arrival_ns": 4.928,
+              "required_ns": 6.25,
+              "slack_ns": 1.322,
+              "stages": 30,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            }
+          ],
+          "top_in_to_reg_setup_paths": [
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[1].g_uoc_bank[1].u_s0.u_sram",
+              "arrival_ns": 6.638,
+              "required_ns": 9.589,
+              "slack_ns": 2.951,
+              "stages": 100,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "arrival_ns": 6.518,
+              "required_ns": 9.571,
+              "slack_ns": 3.053,
+              "stages": 94,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "arrival_ns": 6.484,
+              "required_ns": 9.571,
+              "slack_ns": 3.087,
+              "stages": 94,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[1].g_uoc_bank[0].u_s0.u_sram",
+              "arrival_ns": 6.49,
+              "required_ns": 9.609,
+              "slack_ns": 3.119,
+              "stages": 98,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "arrival_ns": 6.424,
+              "required_ns": 9.571,
+              "slack_ns": 3.147,
+              "stages": 94,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            }
+          ]
+        },
+        "ss": {
+          "corner": "ss_v1p08_125c",
+          "label": "SS (1.08V, 125C)",
+          "sram_cells_audited": 58,
+          "mbist_in_ports": 146,
+          "mbist_out_ports": 128,
+          "chip_all_setup_wns_ns": -9.296,
+          "chip_all_hold_wns_ns": 0.001,
+          "mbist_in_to_sram_setup_wns_ns": 0.646,
+          "mbist_in_to_sram_fmax_mhz": 135.98,
+          "mbist_sram_to_dout_setup_wns_ns": -2.949,
+          "mbist_sram_to_dout_fmax_mhz": 91.33,
+          "mbist_all_to_dout_setup_wns_ns": -2.949,
+          "mbist_all_to_dout_fmax_mhz": 91.33,
+          "mbist_collar_fmax_mhz": 91.33,
+          "mbist_in_to_sram_hold_wns_ns": 0.082,
+          "mbist_sram_to_dout_hold_wns_ns": 6.73,
+          "mbist_all_to_dout_hold_wns_ns": 5.402,
+          "power": {
+            "internal_mw": 61.4,
+            "switching_mw": 41.4,
+            "dynamic_mw": 102.8,
+            "sta_leakage_vdd_only_mw": 1.83,
+            "leakage_vdd_mw": 1.85715,
+            "leakage_all_rails_mw": 3.60414,
+            "total_vdd_only_mw": 105.0,
+            "total_all_rails_mw": 106.4041,
+            "stdcell_leak_3rail_uw": 3139.808,
+            "sram_leak_3rail_uw": 464.328,
+            "vnw_share_of_stdcell_pct": 55.6
+          },
+          "top_in_to_sram_setup_paths": [
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[1].g_uoc_bank[1].u_s0.u_sram",
+              "arrival_ns": 10.082,
+              "required_ns": 10.728,
+              "slack_ns": 0.646,
+              "stages": 100,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[1].g_uoc_bank[0].u_s0.u_sram",
+              "arrival_ns": 9.786,
+              "required_ns": 10.809,
+              "slack_ns": 1.023,
+              "stages": 98,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "arrival_ns": 9.671,
+              "required_ns": 10.718,
+              "slack_ns": 1.047,
+              "stages": 94,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[1].g_uoc_bank[1].u_s0.u_sram",
+              "arrival_ns": 9.672,
+              "required_ns": 10.733,
+              "slack_ns": 1.062,
+              "stages": 92,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[1].g_uoc_bank[0].u_s0.u_sram",
+              "arrival_ns": 9.695,
+              "required_ns": 10.809,
+              "slack_ns": 1.114,
+              "stages": 92,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            }
+          ],
+          "top_sram_to_dout_setup_paths": [
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "endpoint": "mbist_dout_o[17] (output port clocked by core_clk)",
+              "arrival_ns": 9.199,
+              "required_ns": 6.25,
+              "slack_ns": -2.949,
+              "stages": 32,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[3].u_s0.u_sram",
+              "endpoint": "mbist_dout_o[25] (output port clocked by core_clk)",
+              "arrival_ns": 9.152,
+              "required_ns": 6.25,
+              "slack_ns": -2.902,
+              "stages": 30,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s1.u_sram",
+              "endpoint": "mbist_dout_o[27] (output port clocked by core_clk)",
+              "arrival_ns": 9.125,
+              "required_ns": 6.25,
+              "slack_ns": -2.875,
+              "stages": 36,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[2].u_s0.u_sram",
+              "endpoint": "mbist_dout_o[44] (output port clocked by core_clk)",
+              "arrival_ns": 9.109,
+              "required_ns": 6.25,
+              "slack_ns": -2.859,
+              "stages": 32,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[2].u_s0.u_sram",
+              "endpoint": "mbist_dout_o[2] (output port clocked by core_clk)",
+              "arrival_ns": 9.088,
+              "required_ns": 6.25,
+              "slack_ns": -2.838,
+              "stages": 30,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            }
+          ],
+          "top_all_to_dout_setup_paths": [
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "endpoint": "mbist_dout_o[17] (output port clocked by core_clk)",
+              "arrival_ns": 9.199,
+              "required_ns": 6.25,
+              "slack_ns": -2.949,
+              "stages": 32,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[3].u_s0.u_sram",
+              "endpoint": "mbist_dout_o[25] (output port clocked by core_clk)",
+              "arrival_ns": 9.152,
+              "required_ns": 6.25,
+              "slack_ns": -2.902,
+              "stages": 30,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s1.u_sram",
+              "endpoint": "mbist_dout_o[27] (output port clocked by core_clk)",
+              "arrival_ns": 9.125,
+              "required_ns": 6.25,
+              "slack_ns": -2.875,
+              "stages": 36,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[2].u_s0.u_sram",
+              "endpoint": "mbist_dout_o[44] (output port clocked by core_clk)",
+              "arrival_ns": 9.109,
+              "required_ns": 6.25,
+              "slack_ns": -2.859,
+              "stages": 32,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[2].u_s0.u_sram",
+              "endpoint": "mbist_dout_o[2] (output port clocked by core_clk)",
+              "arrival_ns": 9.088,
+              "required_ns": 6.25,
+              "slack_ns": -2.838,
+              "stages": 30,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            }
+          ],
+          "top_in_to_reg_setup_paths": [
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[1].g_uoc_bank[1].u_s0.u_sram",
+              "arrival_ns": 10.082,
+              "required_ns": 10.728,
+              "slack_ns": 0.646,
+              "stages": 100,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[1].g_uoc_bank[0].u_s0.u_sram",
+              "arrival_ns": 9.786,
+              "required_ns": 10.809,
+              "slack_ns": 1.023,
+              "stages": 98,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "arrival_ns": 9.671,
+              "required_ns": 10.718,
+              "slack_ns": 1.047,
+              "stages": 94,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[1].g_uoc_bank[1].u_s0.u_sram",
+              "arrival_ns": 9.672,
+              "required_ns": 10.733,
+              "slack_ns": 1.062,
+              "stages": 92,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[1].g_uoc_bank[0].u_s0.u_sram",
+              "arrival_ns": 9.695,
+              "required_ns": 10.809,
+              "slack_ns": 1.114,
+              "stages": 92,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            }
+          ]
+        },
+        "ff": {
+          "corner": "ff_v1p32_-40c",
+          "label": "FF (1.32V, -40C)",
+          "sram_cells_audited": 58,
+          "mbist_in_ports": 146,
+          "mbist_out_ports": 128,
+          "chip_all_setup_wns_ns": 1.449,
+          "chip_all_hold_wns_ns": 0.084,
+          "mbist_in_to_sram_setup_wns_ns": 3.912,
+          "mbist_in_to_sram_fmax_mhz": 244.62,
+          "mbist_sram_to_dout_setup_wns_ns": 2.766,
+          "mbist_sram_to_dout_fmax_mhz": 191.06,
+          "mbist_all_to_dout_setup_wns_ns": 2.766,
+          "mbist_all_to_dout_fmax_mhz": 191.06,
+          "mbist_collar_fmax_mhz": 191.06,
+          "mbist_in_to_sram_hold_wns_ns": 0.821,
+          "mbist_sram_to_dout_hold_wns_ns": 3.432,
+          "mbist_all_to_dout_hold_wns_ns": 3.132,
+          "power": {
+            "internal_mw": 117.0,
+            "switching_mw": 70.1,
+            "dynamic_mw": 187.1,
+            "sta_leakage_vdd_only_mw": 0.681,
+            "leakage_vdd_mw": 0.70912,
+            "leakage_all_rails_mw": 0.71065,
+            "total_vdd_only_mw": 188.0,
+            "total_all_rails_mw": 187.8106,
+            "stdcell_leak_3rail_uw": 543.297,
+            "sram_leak_3rail_uw": 167.357,
+            "vnw_share_of_stdcell_pct": 0.3
+          },
+          "top_in_to_sram_setup_paths": [
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "arrival_ns": 5.162,
+              "required_ns": 9.074,
+              "slack_ns": 3.912,
+              "stages": 94,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[1].g_uoc_bank[1].u_s0.u_sram",
+              "arrival_ns": 5.177,
+              "required_ns": 9.091,
+              "slack_ns": 3.914,
+              "stages": 100,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "arrival_ns": 5.149,
+              "required_ns": 9.074,
+              "slack_ns": 3.925,
+              "stages": 94,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "arrival_ns": 5.107,
+              "required_ns": 9.074,
+              "slack_ns": 3.967,
+              "stages": 94,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s0.u_sram",
+              "arrival_ns": 5.095,
+              "required_ns": 9.073,
+              "slack_ns": 3.978,
+              "stages": 92,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            }
+          ],
+          "top_sram_to_dout_setup_paths": [
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s1.u_sram",
+              "endpoint": "mbist_dout_o[27] (output port clocked by core_clk)",
+              "arrival_ns": 3.484,
+              "required_ns": 6.25,
+              "slack_ns": 2.766,
+              "stages": 36,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "endpoint": "mbist_dout_o[17] (output port clocked by core_clk)",
+              "arrival_ns": 3.368,
+              "required_ns": 6.25,
+              "slack_ns": 2.882,
+              "stages": 32,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "endpoint": "mbist_dout_o[18] (output port clocked by core_clk)",
+              "arrival_ns": 3.342,
+              "required_ns": 6.25,
+              "slack_ns": 2.908,
+              "stages": 28,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "endpoint": "mbist_dout_o[25] (output port clocked by core_clk)",
+              "arrival_ns": 3.316,
+              "required_ns": 6.25,
+              "slack_ns": 2.934,
+              "stages": 30,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "endpoint": "mbist_dout_o[4] (output port clocked by core_clk)",
+              "arrival_ns": 3.296,
+              "required_ns": 6.25,
+              "slack_ns": 2.954,
+              "stages": 30,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            }
+          ],
+          "top_all_to_dout_setup_paths": [
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s1.u_sram",
+              "endpoint": "mbist_dout_o[27] (output port clocked by core_clk)",
+              "arrival_ns": 3.484,
+              "required_ns": 6.25,
+              "slack_ns": 2.766,
+              "stages": 36,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "endpoint": "mbist_dout_o[17] (output port clocked by core_clk)",
+              "arrival_ns": 3.368,
+              "required_ns": 6.25,
+              "slack_ns": 2.882,
+              "stages": 32,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s2.u_sram",
+              "endpoint": "mbist_dout_o[18] (output port clocked by core_clk)",
+              "arrival_ns": 3.342,
+              "required_ns": 6.25,
+              "slack_ns": 2.908,
+              "stages": 28,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "endpoint": "mbist_dout_o[25] (output port clocked by core_clk)",
+              "arrival_ns": 3.316,
+              "required_ns": 6.25,
+              "slack_ns": 2.934,
+              "stages": 30,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "endpoint": "mbist_dout_o[4] (output port clocked by core_clk)",
+              "arrival_ns": 3.296,
+              "required_ns": 6.25,
+              "slack_ns": 2.954,
+              "stages": 30,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            }
+          ],
+          "top_in_to_reg_setup_paths": [
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "arrival_ns": 5.162,
+              "required_ns": 9.074,
+              "slack_ns": 3.912,
+              "stages": 94,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[1].g_uoc_bank[1].u_s0.u_sram",
+              "arrival_ns": 5.177,
+              "required_ns": 9.091,
+              "slack_ns": 3.914,
+              "stages": 100,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "arrival_ns": 5.149,
+              "required_ns": 9.074,
+              "slack_ns": 3.925,
+              "stages": 94,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[0].u_s0.u_sram",
+              "arrival_ns": 5.107,
+              "required_ns": 9.074,
+              "slack_ns": 3.967,
+              "stages": 94,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            },
+            {
+              "startpoint": "mbist_sel_i[2] (input port clocked by core_clk)",
+              "endpoint": "u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[1].u_s0.u_sram",
+              "arrival_ns": 5.095,
+              "required_ns": 9.073,
+              "slack_ns": 3.978,
+              "stages": 92,
+              "srams": [
+                "ics55_ecos_sram_512x64_m4"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  },
+  "sha256_manifest": {
+    "pnr/icsprout55_v5_asic/rtl_asic_overrides/ics55_sram_1r1w_helpers.sv": "5ccd6c9cc3ea8592807db468ee39fe902eaa5665f3ce7bb92384520a518de603",
+    "pnr/icsprout55_v5_asic/rtl_asic_overrides/ics55_sram_sim_models.sv": "b3399f74ac42ab212199b3ed399055c700fde8356f9004e912b512be52a03891",
+    "pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_bpu.sv": "b54ac09652f85e63c3efee244290e5ea5788df24000322f1c839f157579c1451",
+    "pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_bsram_uoc.sv": "41f0974fbd56a3d847ceba4843cfef59b289f54a115388d3c4478268aa5e81c9",
+    "pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_chimera_fe.sv": "f93b232f74217681a59a4287ed543635b20b620738047e9c6687ce770b814026",
+    "pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_core_top.sv": "f203c668d850d98d6d3755a836822c72af61faf067e7890057382aff7f481ba8",
+    "pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_ex_stage.sv": "f1055e92105315b1ce51091dc38a63cb376049337ac4723f88020fc9b84ad2d8",
+    "pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_fpr_rf.sv": "f9dd0630734e7dfd7de0ec5ae8e42ce215df40b10ac00c0a8cd513828e1451ad",
+    "pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_icache_32k.sv": "a7fab3e315fe92df0ee21505f229a9c41fbed80f39bd05181b5b6b7c9fd79226",
+    "pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_id_rf_stage.sv": "1c0f4544c3f4d22944838ed84df206cc8837b6af6c3207e17f6b85b8f242f47b",
+    "pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_if_stage.sv": "2009e2d3067ba40ec351a9b9c5a71bb4f8c694c7336af6658715e0c605e551b8",
+    "pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_lsu_1p5.sv": "0fefc378b140b5268c0c73ac128908eb10752de8824f951fbb1073c7c689d65a",
+    "pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_vpu_128.sv": "391fc16b9818d94835fbca314b2a6c6f471942fd47c56820f8f0d34fce8f79fc",
+    "pnr/icsprout55_v5_asic/rtl_asic_overrides/mosaic_chimera_nano_mcu_fe.sv": "c4f67fa9cc3d1177ceea57dfcb80d292520717e158a3649524aa0fe5c5d44d9a",
+    "pnr/icsprout55_v5_asic/rtl_asic_overrides/mosaic_tile_l0.sv": "92612ec97c39b9a74b3ef47e1dd83a5a7182e716368d753af24a1e9b3369471d",
+    "pnr/icsprout55_v5_asic/rtl_asic_overrides/mosaic_tile_l0_bank.sv": "d6efc5ef8539fdc2e866f5a2eec03f909d35d448a6dac5324ab510d09d6b8cc7",
+    "pnr/icsprout55_v5_asic/rtl_asic_overrides/w4_tile_l0_data_ics55.sv": "d1dcb89ce3e8882ef7b203483944ee1b5f3e51299312c99f675a21eea40d33a3",
+    "pnr/icsprout55_v5_asic/lcu_kogge_stone.v": "49146dffd240ccbcfb11d7d3527be7979229320404ef8503a733e0c258a98784",
+    "pnr/icsprout55_v5_asic/yosys_synth.log.xz": "31239eb8a66c9398430c59416a4aed625206343e298b54f6b61f6129e09af5b4",
+    "scripts/run_w15_v5_ics55_pnr_sta.py": "7c12b0bfc2dcff17b6e686df63d1c513ea080ce5bc8efd89a0d73ef095cb42b9",
+    "pnr/icsprout55_v5_asic/post_synth_buf_sta/sta_ablation_native_ss.rpt": "84d4778f81d85a8a8bb1f9e950a294323edead583ba9ba9c7e162dff60e91328",
+    "pnr/icsprout55_v5_asic/post_synth_buf_sta/sta_ablation_native_tt.rpt": "c66bb02968ee3901efa8174c39f7d56e75c261075908ba9a8ad32e816648f0a5",
+    "pnr/icsprout55_v5_asic/post_synth_buf_sta/sta_buf_hold_ff.rpt": "8514951da56eac489c4143bb0e56bd0347fa3aff9f5184efb07f196a2c178cf7",
+    "pnr/icsprout55_v5_asic/post_synth_buf_sta/sta_buf_hold_ff_hot.rpt": "5f43cf50ff1b2bf2bf8345e9f5f69664de99099cdf0d8f12c78489107a38ebcd",
+    "pnr/icsprout55_v5_asic/post_synth_buf_sta/sta_buf_hold_ss.rpt": "4da1f1037e2f78847c7fe642539ca03989b42596af06b9e3caa4be8e8e7a7c5a",
+    "pnr/icsprout55_v5_asic/post_synth_buf_sta/sta_buf_hold_tt.rpt": "f3b64762bc03a732eeb4867261135eccfc92469115d81668dfba2a300b9a733e",
+    "pnr/icsprout55_v5_asic/post_synth_buf_sta/sta_buf_power_ff.rpt": "74c97a291107655d2f954d3e7f3ce48b908ff4fa049f4b15a195091577dca6ca",
+    "pnr/icsprout55_v5_asic/post_synth_buf_sta/sta_buf_power_ff_hot.rpt": "0f7c5410696d02dcb7f66a79f05983283c357c59a62531201705f4e3c408863e",
+    "pnr/icsprout55_v5_asic/post_synth_buf_sta/sta_buf_power_ss.rpt": "ceff6d631bacd7df7ab71c6f28987fa4f51ffc2392129511c6ea89bdfa14eb83",
+    "pnr/icsprout55_v5_asic/post_synth_buf_sta/sta_buf_power_tt.rpt": "b60b35fb8752d2461ae03249414ea5b8b396cfaf6c2f150419aa8810562396c6",
+    "pnr/icsprout55_v5_asic/post_synth_buf_sta/sta_buf_setup_ff.rpt": "88b04a5464632294b4938a5b74403e1bad0a89a937fb6ecaff5ed98a29db1232",
+    "pnr/icsprout55_v5_asic/post_synth_buf_sta/sta_buf_setup_ff_hot.rpt": "4e817c88df2b9ce17b4abc69952b329da41a52c23800f4eddd1fff872c9861a5",
+    "pnr/icsprout55_v5_asic/post_synth_buf_sta/sta_buf_setup_ss.rpt": "9239c3b86db781ccebd3d804af9bb99b34afa467a2807fccf64540dca16f8114",
+    "pnr/icsprout55_v5_asic/post_synth_buf_sta/sta_buf_setup_tt.rpt": "024d852a9af079485bca58f4351bf90a69aa685312f47c5d85617d9383ba16cb",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/area.rpt": "3e2f0a20e1eed23f2454cb3b8b0fcc1c56f819c49be96e431548b3402bf2d899",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/clock_skew_ff.rpt": "4cf3581533f6e7683f3d4da46edaf5fe17f1a8789fd737f5d5fdf1a289c473f4",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/clock_skew_ff_hot.rpt": "50d6bc5825f55e0b0d304ec8c2143cc0ae84315038df03557afcfc6a6e1daac1",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/clock_skew_ss.rpt": "dd6695af8c04403260d04e5ec2f96880fee8f9369e80cc16651b269a0f3a2820",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/clock_skew_tt.rpt": "e810789a302b3a458839366fc1635f665e16dda863b0a242af2b1b6d6f30b33b",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/drt.drc": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/macro_signoff.rpt": "58ff9d4310120136240427cbb5dd5ce18337ae84ace64bfbf03ef402792cfaa9",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mbist_mode/mbist_hold_ff.rpt": "dce58cef711c009cae9afa37509c2dcba40bbd492ffa9efafd6314d3917443cd",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mbist_mode/mbist_hold_ss.rpt": "5993a38f62caa7d2019a37a72c26cee56857f0906dafbda026fc33228c9bed92",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mbist_mode/mbist_hold_tt.rpt": "34fa1d854dfb9af54008a48e3090e52bc8c1a36665c1c5bff95a38e37f306bbb",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mbist_mode/mbist_power_ff.rpt": "678884724916cd7e91fb957b9fdab0317da204c964c623130451af1718763eae",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mbist_mode/mbist_power_ss.rpt": "ebe1ca2318141b3bf19b83c312b6a64eb0aac1cfd96f6fffd6b926eb2bc86e73",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mbist_mode/mbist_power_tt.rpt": "598299e71984f12fa8b229ec9af85032ec9a340f59fbd46a182c90d4dbe8a947",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mbist_mode/mbist_setup_ff.rpt": "c08a10bd1c11d38ba13a2054efd145dc1a77b705734a69fdbe38d9ce60d6cae1",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mbist_mode/mbist_setup_ss.rpt": "ec93ceeec9da37d1da6670156d6ba6592f2e17dd9e3bd42f618ca53846200171",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mbist_mode/mbist_setup_tt.rpt": "972423513a173a0b3d83c69e608e1d73fbf4c0ff840a59f32f16acb6f93c793d",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mcu_core_top.sdc": "9b38427c0f2eb7ca956530636959acee19f4cdac95d9511a13d819fc7a258069",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mission_mode/mission_hold_ff.rpt": "44bb6535b262a93e92df92152b18715c4cb6b3efcdd0c1723aaf1e9184d61dff",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mission_mode/mission_hold_ff_hot.rpt": "10185473c937fc904e3044a4f71ab01eb8538a1cc176d4db2af9af54bef5bcb0",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mission_mode/mission_hold_ss.rpt": "51cec204d254341c21a0b2eba91515620f6525b9b9ce85bc673d7227d4335677",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mission_mode/mission_hold_tt.rpt": "88791f99731dcb748c32d469ee88022608bce13842ffe3403fd17363922bd9e2",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mission_mode/mission_icg_ff.rpt": "9c39d23cdbcda02b58332dffca86288373af8315480fc472c4b405ff8ca60c22",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mission_mode/mission_icg_ff_hot.rpt": "0da769caa2ece5144a950eefa7d6517760a2b7c0a3268c4a1ee03874d5a188f7",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mission_mode/mission_icg_ss.rpt": "c2208775d487fddf22fd2f988086fa672bc9291ea2ba8eb371ea354ca5cb884a",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mission_mode/mission_icg_tt.rpt": "d0960b6ee726cd3a9d1a16d31fd574eab88bcf0ea3a5baeb1a174a169b9cd202",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mission_mode/mission_power_ff.rpt": "45bb6e1ac6876d8baaab9e7041988974fc0a73f0e7e30d41228f8241aed197ff",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mission_mode/mission_power_ff_hot.rpt": "06b0b62bf62224487f995ceac6dc1fba66df75fefe47f8df4ed5e2986138a4cc",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mission_mode/mission_power_ss.rpt": "617592b093cc79566932529031beb8d9188b3372999eb1777936b44c7e9b7453",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mission_mode/mission_power_tt.rpt": "9b923cb3467201af1fa3c3f89f961a5172f7b8aa946352a28aa4e51339f68b73",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mission_mode/mission_setup_ff.rpt": "4638e078585dbb6fc451f7ca70fbe046909cde39d5a14e9e887f901a99e74e51",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mission_mode/mission_setup_ff_hot.rpt": "2e4e41e3d17dfa756dfe29b775984978a57069a7bf8f7912bf8ccafbc0a56c2d",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mission_mode/mission_setup_ss.rpt": "28713973392855befac185b12b9c39ed3bcfdbf5bad127ce8be1888631923d45",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/mission_mode/mission_setup_tt.rpt": "42f60f62ec1ab77df7c178d259ed763080a9f0d8f2b239513758877f6fe15e99",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/openroad.log.xz": "a0efdc8822e189d58db5f40822b62e2fd48aa8f4879a12e81811e4ce1c24640d",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/post_grt_timing.rpt": "cfd5734ff7ce32315efbbba3d871dada3e398746d4fa3d377a8ed036db3bc3cc",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/power_ff.rpt": "e144e2aa9e068b6c46b284a1689cbab49ec2b5557f1388c8e4f43bd67d0fec94",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/power_ff_hot.rpt": "73a8ec13ca768981b5164d75900af3f0436977686a56e84ee0e12263df9ac659",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/power_ss.rpt": "e550ca5aa8e07f9c10e2148994dd01c89f6836ae0624732f4fde046feda6d56a",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/power_tt.rpt": "a16c98a2863d27ec32d877142f867420af9b39169b6920a6ae89b4d5c444a274",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/pre_cts_openroad.log.xz": "7765df380ece71fa407eea38e41da0fd04de0160545ed6ca70420addf13742a7",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/timing_ablation_native_ss.rpt": "dcb32d0c12fe8dee6e4cc7355c18ca1bf1da17a52745dea1bebe936d0c258af5",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/timing_ablation_native_tt.rpt": "9f5ae0ee09067b9c7464377a5392b3eed6913c79725711132fc868868e0f043c",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/timing_hold_ff.rpt": "6b61ad3bd44287c4face2e1bebc02e32ff36755058d66474f4cfa7ba81926160",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/timing_hold_ff_hot.rpt": "f6a74ff3d29a346378aa818e296833ad2d928352e453d0ed7259d1fb84bc4d85",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/timing_hold_ss.rpt": "25dab4ed5f522287eaf972024066c7d4783887fb405fcb6d633ed6664ce4e945",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/timing_hold_tt.rpt": "73826c6462be2fbfd4155ab90757fda94782f0c44590ad2efad75cdd2fc29ca6",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/timing_setup_ff.rpt": "791aef07179ad34fe67b2a3b5db3da66b82f3c136fa56d0621bbf5985598bf87",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/timing_setup_ff_hot.rpt": "84ab0d9b81aa6138019d7e739b5976e7c19d1b3db95a31e05a2eb8b4e3270135",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/timing_setup_ss.rpt": "7d8a91d9e29101bae3e93682fa4090645281d99c26dd3c6fab9ed34836f61b1a",
+    "pnr/icsprout55_v5_asic/svt_pnr/post_pnr_sta/timing_setup_tt.rpt": "c69cda1d286ebadf972589b149b9f9f210412a6b379983e5917924034fbf033e"
+  }
+}

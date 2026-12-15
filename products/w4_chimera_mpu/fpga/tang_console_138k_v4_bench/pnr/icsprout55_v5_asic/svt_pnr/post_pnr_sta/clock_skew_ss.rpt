@@ -1,0 +1,21 @@
+Clock core_clk
+rise -> rise
+    min     max
+   0.00    0.00 source latency
+   2.42         network latency _713426_/CK
+           3.01 network latency u_bpu.u_tage_t0.u_sram/CLK
+---------------
+   2.42    3.01 latency
+           0.60 skew
+
+fall -> fall
+    min     max
+   0.00    0.00 source latency
+   2.37         network latency _713426_/CK
+           3.00 network latency u_bpu.u_tage_t0.u_sram/CLK
+---------------
+   2.37    3.00 latency
+           0.64 skew
+
+
+
