@@ -66,6 +66,7 @@ module tb_v51_asic_rf_wrap (
   /* verilator lint_off UNUSEDSIGNAL */
   logic        id_v_w, id_from_guest_w, id_is_rvc_w, np_id_is_fast_w, np_id_drain_w, id_wr_nzcv_w;
   logic        id_acc_err_w, id_acc_err_hi_w;
+  logic [3:0]  id_exc_cause_w;
   logic [63:0] id_pc_w, id_next_pc_w, np_rs1_nol0_w, np_rs2_nol0_w, amo_rd_val_w, vset_vt_w;
   logic [63:0] mbist_dout_w;
   logic [31:0] id_ir_w;
@@ -127,6 +128,7 @@ module tb_v51_asic_rf_wrap (
       .id_is_rvc_o           (id_is_rvc_w),
       .id_acc_err_o          (id_acc_err_w),
       .id_acc_err_hi_o       (id_acc_err_hi_w),
+      .id_exc_cause_o        (id_exc_cause_w),
       .np_dec_o              (np_dec_w),
       .np_id_is_fast_o       (np_id_is_fast_w),
       .np_id_lu_o            (np_id_lu_o),

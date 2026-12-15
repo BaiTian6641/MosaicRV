@@ -32,6 +32,10 @@ CANON_RTL    := $(CORE_RTL_DIR)/mosaic_pkg.sv \
                 $(CORE_RTL_DIR)/mosaic_branch_target.sv \
                 $(CORE_RTL_DIR)/mosaic_muldiv.sv \
                 $(CORE_RTL_DIR)/mosaic_amo_alu.sv \
+                $(CORE_RTL_DIR)/mosaic_ptw.sv \
+                $(CORE_RTL_DIR)/mosaic_ptw2.sv \
+                $(CORE_RTL_DIR)/mosaic_tlb.sv \
+                $(CORE_RTL_DIR)/mosaic_pmp.sv \
                 $(CORE_RTL_DIR)/mosaic_chimera_nano_mcu_fe.sv \
                 $(CORE_RTL_DIR)/mosaic_tile_l0_bank.sv \
                 $(CORE_RTL_DIR)/mosaic_tile_l0.sv
@@ -143,7 +147,7 @@ PAYLOAD_HDRS := fw/wasm_3d/wasm_payloads.h \
 FW_HDRS      := fw/rtos/soc_regs.h fw/rtos/rtos.h fw/rtos/FreeRTOSConfig.h \
                 fw/rtos/freertos_risc_v_chip_specific_extensions.h fw/rtos/linker.ld
 
-.PHONY: help wasm fw lint sim sim-ddr3-cdc sim-v51-redteam formal-w15-a0 synth oss-bitstream flash-sram flash-spi flash-img r01 verify clean
+.PHONY: help wasm fw lint sim sim-ddr3-cdc sim-v51-redteam sim-mbist58 sim-v55-core-mmu formal-w15-a0 synth oss-bitstream flash-sram flash-spi flash-img r01 verify clean
 
 help:
 	@echo "Tang Console 138K v4 Benchmark & Stress Suite:"
@@ -341,6 +345,8 @@ CORE_ONLY_RTL := $(CANON_RTL) \
                  rtl/mcu_core/mcu_ex_stage.sv \
                  rtl/mem/w4_tile_l0_data_gw5a.sv \
                  rtl/mcu_core/mcu_lsu_1p5.sv \
+                 rtl/mcu_core/mcu_l1d_cache_16k.sv \
+                 rtl/mcu_core/mcu_mmu_wrap.sv \
                  rtl/mcu_core/mcu_csr_pmu_trap.sv \
                  rtl/mcu_core/mcu_chimera_ucode_seq.sv \
                  rtl/mcu_core/mcu_chimera_fillopt.sv \
@@ -356,6 +362,10 @@ ASIC_CANON_RTL := $(CORE_RTL_DIR)/mosaic_pkg.sv \
                   $(CORE_RTL_DIR)/mosaic_branch_target.sv \
                   $(CORE_RTL_DIR)/mosaic_muldiv.sv \
                   $(CORE_RTL_DIR)/mosaic_amo_alu.sv \
+                  $(CORE_RTL_DIR)/mosaic_ptw.sv \
+                  $(CORE_RTL_DIR)/mosaic_ptw2.sv \
+                  $(CORE_RTL_DIR)/mosaic_tlb.sv \
+                  $(CORE_RTL_DIR)/mosaic_pmp.sv \
                   $(ASIC_OVR_DIR)/mosaic_chimera_nano_mcu_fe.sv \
                   $(ASIC_OVR_DIR)/mosaic_tile_l0_bank.sv \
                   $(ASIC_OVR_DIR)/mosaic_tile_l0.sv
@@ -377,6 +387,8 @@ ASIC_CORE_RTL  := $(ASIC_CANON_RTL) \
                   $(ASIC_OVR_DIR)/mcu_ex_stage.sv \
                   $(ASIC_OVR_DIR)/w4_tile_l0_data_ics55.sv \
                   $(ASIC_OVR_DIR)/mcu_lsu_1p5.sv \
+                  $(ASIC_OVR_DIR)/mcu_l1d_cache_16k.sv \
+                  rtl/mcu_core/mcu_mmu_wrap.sv \
                   rtl/mcu_core/mcu_csr_pmu_trap.sv \
                   rtl/mcu_core/mcu_chimera_ucode_seq.sv \
                   rtl/mcu_core/mcu_chimera_fillopt.sv \
@@ -488,6 +500,44 @@ sim-mbist58:
 	  --top-module mcu_core_top -CFLAGS "-O2 -std=c++17" \
 	  $(ASIC_CORE_RTL) verify/tb_v54_mbist58.cpp
 	./$(V51_RT_DIR)/mbist58/sim_v54_mbist58
+
+V55_MMU_DIR := $(BUILD_DIR)/v55_core_mmu
+
+sim-v55-core-mmu:
+	@mkdir -p $(V55_MMU_DIR)/fpga_byp $(V55_MMU_DIR)/fpga_full $(V55_MMU_DIR)/asic_full $(V55_MMU_DIR)/rt_byp
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	  -Wall -Wno-DECLFILENAME -GMMU_EN=0 -GPMP_EN=0 -GL1D_CACHE_EN=0 $(INC_FLAGS) \
+	  --Mdir $(V55_MMU_DIR)/fpga_byp -o sim_v55_fpga_byp \
+	  --top-module mcu_core_top -CFLAGS "-O2 -std=c++17" \
+	  $(CORE_ONLY_RTL) verify/tb_v55_core_mmu_l1d.cpp
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	  -Wall -Wno-DECLFILENAME -GMMU_EN=1 -GPMP_EN=1 -GL1D_CACHE_EN=1 $(INC_FLAGS) \
+	  --Mdir $(V55_MMU_DIR)/fpga_full -o sim_v55_fpga_full \
+	  --top-module mcu_core_top -CFLAGS "-O2 -std=c++17" \
+	  $(CORE_ONLY_RTL) verify/tb_v55_core_mmu_l1d.cpp
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	  -Wall -Wno-DECLFILENAME -DICS55_POISON_INIT -GASIC_PIPE_OPT=1 -GMMU_EN=1 -GPMP_EN=1 -GL1D_CACHE_EN=1 $(INC_FLAGS) -I$(ASIC_OVR_DIR) \
+	  --Mdir $(V55_MMU_DIR)/asic_full -o sim_v55_asic_full \
+	  --top-module mcu_core_top -CFLAGS "-O2 -std=c++17" \
+	  $(ASIC_CORE_RTL) verify/tb_v55_core_mmu_l1d.cpp
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	  -Wall -Wno-DECLFILENAME -GRESET_PC=64\'h40000000 -GMMU_EN=0 -GPMP_EN=0 -GL1D_CACHE_EN=0 $(INC_FLAGS) \
+	  --Mdir $(V55_MMU_DIR)/rt_byp -o sim_v55_rt_byp \
+	  --top-module mcu_core_top -CFLAGS "-O2 -std=c++17" \
+	  $(CORE_ONLY_RTL) verify/tb_v51_core_redteam.cpp
+	@echo "=== [v5.5 1/5] MMU_EN=0, L1D=0 Bare Latency Baseline ==="
+	./$(V55_MMU_DIR)/fpga_byp/sim_v55_fpga_byp --mode=bare-latency --bypass > $(V55_MMU_DIR)/bare_byp.txt && cat $(V55_MMU_DIR)/bare_byp.txt
+	@echo "=== [v5.5 2/5] MMU_EN=1, L1D=1 Bare Latency Parity & 12 KiB L1D Hit ==="
+	./$(V55_MMU_DIR)/fpga_full/sim_v55_fpga_full --mode=bare-latency > $(V55_MMU_DIR)/bare_full.txt && cat $(V55_MMU_DIR)/bare_full.txt
+	@python3 -B -c 'import re,sys; a=open("$(V55_MMU_DIR)/bare_byp.txt").read(); b=open("$(V55_MMU_DIR)/bare_full.txt").read(); ma=re.search(r"BARE_HOT_L0_CYC=(\d+) BARE_ALU_CYC=(\d+)",a); mb=re.search(r"BARE_HOT_L0_CYC=(\d+) BARE_ALU_CYC=(\d+)",b); print(f"BARE_PARITY: bypass=({ma.group(1)},{ma.group(2)}) full=({mb.group(1)},{mb.group(2)})"); sys.exit(0 if (ma and mb and ma.groups()==mb.groups()) else 1)'
+	@echo "=== [v5.5 3/5] FPGA Core Full MMU/Sv39/Svade/Svpbmt/PMP/L1D/Chimera Security Suite ==="
+	./$(V55_MMU_DIR)/fpga_full/sim_v55_fpga_full --mode=mmu-full
+	@echo "=== [v5.5 4/5] 55nm ASIC Core (ASIC_PIPE_OPT=1, POISON_INIT) 63/63 MBIST + Full MMU/L1D Suite ==="
+	./$(V55_MMU_DIR)/asic_full/sim_v55_asic_full --mode=mbist63
+	./$(V55_MMU_DIR)/asic_full/sim_v55_asic_full --mode=mmu-full
+	@echo "=== [v5.5 5/5] MMU_EN=0, L1D=0 Exact v5.4 Red-Team Regression ==="
+	./$(V55_MMU_DIR)/rt_byp/sim_v55_rt_byp $(V51_RT_DIR)/fw_v51_redteam.bin V54_BYPASS_PARITY
+	@echo "PASS: ALL W1.5-v5.5 Track A Core Micro-MMU + 16 KiB L1D + 63/63 ASIC MBIST tests PASSED!"
 
 SBY          ?= sby
 FORMAL_A0_DIR := $(BUILD_DIR)/formal_w15_a0

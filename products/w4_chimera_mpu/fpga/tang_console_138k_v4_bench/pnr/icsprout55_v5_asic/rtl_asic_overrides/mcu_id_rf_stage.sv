@@ -65,6 +65,7 @@ module mcu_id_rf_stage #(
     input  logic                       nif_p1_is_rvc_i,
     input  logic                       nif_acc_err_i    = 1'b0,
     input  logic                       nif_acc_err_hi_i = 1'b0,
+    input  logic [3:0]                 nif_exc_cause_i  = 4'd1,
 
     // Chimera-Nano Pipelined Guest µop Injection -> Shared CORE_NPIPE ID (2-Wide Pipe-0 + Pipe-1!)
     input  logic                       fe_pipe_valid_i,
@@ -87,6 +88,7 @@ module mcu_id_rf_stage #(
     output logic                       id_is_rvc_o,
     output logic                       id_acc_err_o,
     output logic                       id_acc_err_hi_o,
+    output logic [3:0]                 id_exc_cause_o,
     output mosaic_pkg::decode_ctl_t    np_dec_o,
     output logic                       np_id_is_fast_o,
     output logic                       np_id_lu_o,
@@ -208,6 +210,7 @@ module mcu_id_rf_stage #(
   logic         id_is_rvc_q;
   logic         id_acc_err_q;
   logic         id_acc_err_hi_q;
+  logic [3:0]   id_exc_cause_q;
   bpu_pred_t    id_pred_q;
   fe_sideband_t id_sb_q;
 
@@ -260,6 +263,7 @@ module mcu_id_rf_stage #(
   assign id_is_rvc_o     = id_is_rvc_q;
   assign id_acc_err_o    = id_acc_err_q;
   assign id_acc_err_hi_o = id_acc_err_hi_q;
+  assign id_exc_cause_o  = id_exc_cause_q;
   // Guest pipe is strictly independent of native EX branch squash (`ex_squash_w`): use `np_flush_all_i`!
   assign fe_pipe_ready_o = in_guest_pipe_i && !np_stall_id_i && !np_flush_all_i;
 
@@ -1211,6 +1215,7 @@ module mcu_id_rf_stage #(
       id_p1_v_q       <= 1'b0;
       id_acc_err_q    <= 1'b0;
       id_acc_err_hi_q <= 1'b0;
+      id_exc_cause_q  <= 4'd1;
       ex_held_q       <= 1'b0;
     end else begin
       if (np_enter_i || np_flush_ex_i || !pipe_active_c) begin
@@ -1228,6 +1233,7 @@ module mcu_id_rf_stage #(
         id_p1_v_q       <= 1'b0;
         id_acc_err_q    <= 1'b0;
         id_acc_err_hi_q <= 1'b0;
+        id_exc_cause_q  <= 4'd1;
       end else if (!np_stall_id_i) begin
         if (in_guest_pipe_i) begin
           id_v_q          <= fe_pipe_valid_i;
@@ -1235,18 +1241,21 @@ module mcu_id_rf_stage #(
           id_p1_v_q       <= fe_pipe_valid_i && fe_pipe_p1_valid_i;
           id_acc_err_q    <= 1'b0;
           id_acc_err_hi_q <= 1'b0;
+          id_exc_cause_q  <= 4'd1;
         end else if (nif_ready_i) begin
           id_v_q          <= 1'b1;
           id_from_guest_q <= 1'b0;
           id_p1_v_q       <= nif_p1_valid_i && !nif_acc_err_i;
           id_acc_err_q    <= nif_acc_err_i;
           id_acc_err_hi_q <= nif_acc_err_hi_i;
+          id_exc_cause_q  <= nif_exc_cause_i;
         end else begin
           id_v_q          <= 1'b0;
           id_from_guest_q <= 1'b0;
           id_p1_v_q       <= 1'b0;
           id_acc_err_q    <= 1'b0;
           id_acc_err_hi_q <= 1'b0;
+          id_exc_cause_q  <= 4'd1;
         end
       end
     end

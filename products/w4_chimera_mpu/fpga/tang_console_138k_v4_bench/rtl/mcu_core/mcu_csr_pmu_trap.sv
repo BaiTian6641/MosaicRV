@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // ============================================================================
-// mcu_csr_pmu_trap.sv -- M-Mode / RVV / Chimera Supervisor CSR Bank, 64-Bit
-// Hardware PMU Counters, I16 Guest Cycle Watchdog, & Trap / IRQ Controller.
+// mcu_csr_pmu_trap.sv -- M/S/U-Mode Privileged CSR Bank, RVV/FP/Chimera CSRs,
+// 64-Bit Hardware PMU Counters (incl. L1D & MMU/TLB), I16 Guest Cycle Watchdog,
+// & Delegating Trap / IRQ Controller.
 //
 // Features:
-//   * Full M-mode (`mstatus`, `mie`, `mtvec`, `mscratch`, `mepc`, `mcause`,
-//     `mtval`, `mip`, `mcycle`, `minstret`), FP (`fflags`, `frm`, `fcsr`),
-//     RVV 1.0 (`vstart`, `vxsat`, `vxrm`, `vcsr`, `vl`, `vtype`, `vlenb`),
-//     and Chimera-Nano Supervisor CSRs (`0x7C0..0x7DE`).
-//   * 64-bit MSB-wrap extension around unmodified canonical frontend 32-bit
-//     PMU counters (`UOC_HITS`, `UOC_MISS`, `CSTACK_OPS`, `OOB_TRAPS`) plus
-//     native 64-bit `VPU_OPS`, `BPU_PREDS`, `BPU_MISPREDS`.
+//   * Under `MMU_EN=1`: Full M/S/U privilege modes, `satp`, `sstatus`, `stvec`,
+//     `sscratch`, `sepc`, `scause`, `stval`, `sip`, `sie`, `scounteren`,
+//     `senvcfg`, `medeleg`, `mideleg`, `mcounteren`, `menvcfg` (`PBMTE` bit 62),
+//     `mstatus.{MPRV,SUM,MXR,TVM,TW,TSR,SPP,SPIE,SIE,MPP,MPIE,MIE,SXL,UXL}`,
+//     `pmpcfg0`, `pmpaddr0..7`, `SRET`, `MRET` (clears MPRV when MPP != M).
+//   * Under `MMU_EN=0`: Exact W1.5 v5.4 M-mode behavior (zero overhead!).
+//   * 64-bit Hardware PMU CSRs `0x7E5..0x7EA` for L1D & MMU/TLB counters.
 //   * Hardware `I16` Guest Cycle Watchdog Timer (counts ONLY in guest mode).
 //
 // Strictly ISA-Agnostic (`R01 == 0`), 0 latches, Verilator `-Wall` clean.
@@ -22,7 +23,9 @@
 `default_nettype none
 
 module mcu_csr_pmu_trap #(
-    parameter logic [63:0] RESET_PC = 64'h0000_0000_8000_0000
+    parameter logic [63:0] RESET_PC = 64'h0000_0000_8000_0000,
+    parameter bit          MMU_EN   = 1'b1,
+    parameter bit          PMP_EN   = 1'b1
 ) (
     input  logic                    clk_i,
     input  logic                    rst_i,
@@ -45,14 +48,28 @@ module mcu_csr_pmu_trap #(
     input  logic [4:0]              csr_rs1_idx_i,
     input  logic [63:0]             csr_rs1_val_i,
     input  logic                    csr_wr_en_i,
+    input  logic                    csr_writes_i      = 1'b0,
 
     output logic [63:0]             csr_rdata_o,
     output logic [63:0]             csr_wdata_o,
     output logic                    csr_legal_o,
 
-    // Trap & MRET Commit Ports
+    // Trap, MRET & SRET Commit Ports
     input  mcu_core_pkg::trap_req_t trap_req_i,
     input  logic                    mret_en_i,
+    input  logic                    sret_en_i         = 1'b0,
+
+    // External Canonical `mosaic_pmp` CSR Bridge (pmpcfg0 / pmpaddr0..7)
+    input  logic [63:0]             pmp_csr_rdata_i   = 64'd0,
+    output logic                    pmp_csr_we_o,
+
+    // v5.5 L1D & MMU/TLB 64-Bit Hardware PMU Inputs
+    input  logic [63:0]             l1d_pmu_hits_i    = 64'd0,
+    input  logic [63:0]             l1d_pmu_misses_i  = 64'd0,
+    input  logic [63:0]             mmu_pmu_hits_i    = 64'd0,
+    input  logic [63:0]             mmu_pmu_misses_i  = 64'd0,
+    input  logic [63:0]             mmu_pmu_walks_i   = 64'd0,
+    input  logic [63:0]             mmu_pmu_faults_i  = 64'd0,
 
     // Retire, VSET & VPU Updates (supports up to 4-wide guest + native dual-retire!)
     input  logic [3:0]              retire_cnt_i,
@@ -74,7 +91,7 @@ module mcu_csr_pmu_trap #(
     input  logic                    fp_dual2_inc_i,    // 2x FP/cyc dual-lane dispatch
     input  logic                    fp_dual_mix_inc_i, // Int/LSU + FP dual-issue dispatch
     input  logic                    vpu_fp_clken_i,
-    input  logic                    sram_sleep_en_i, // Active-high SRAM CEB standby (`sram_ceb_standby` when guest idle)
+    input  logic                    sram_sleep_en_i,   // Active-high SRAM CEB standby
     input  logic                    l0_dtcm_en_i,
     // Posted Store-Buffer Asynchronous Bus-Error Sticky Telemetry (`[A0-P1-03]`)
     input  logic                    stb_bus_err_i     = 1'b0,
@@ -115,9 +132,26 @@ module mcu_csr_pmu_trap #(
     input  logic [4:0]              g_vsp_i,
     input  logic [15:0]             g_cf_valid_i,
 
-    // Exported Architectural / Chimera Supervisor State
+    // Exported Architectural Privilege, MMU & Chimera Supervisor State
+    output logic [1:0]              priv_o,
+    output logic [1:0]              d_priv_o,
     output logic [63:0]             mtvec_o,
     output logic [63:0]             mepc_o,
+    output logic [63:0]             stvec_o,
+    output logic [63:0]             sepc_o,
+    output logic [63:0]             medeleg_o,
+    output logic [63:0]             mideleg_o,
+    output logic [3:0]              satp_mode_o,
+    output logic [43:0]             satp_ppn_o,
+    output logic [15:0]             satp_asid_o,
+    output logic                    mstatus_sum_o,
+    output logic                    mstatus_mxr_o,
+    output logic                    mstatus_tvm_o,
+    output logic                    mstatus_tw_o,
+    output logic                    mstatus_tsr_o,
+    output logic                    menvcfg_pbmte_o,
+    output logic                    satp_write_o,
+
     output logic                    mstatus_fs_on_o,
     output logic                    mstatus_vs_on_o,
     output logic [2:0]              frm_o,
@@ -162,9 +196,15 @@ module mcu_csr_pmu_trap #(
   import mcu_core_pkg::*;
 
   // =========================================================================
-  // 1. Architectural CSR Registers
+  // 1. Architectural CSR Registers (M-Mode + Optional S/U-Mode & Sv39)
   // =========================================================================
+  logic [1:0]  priv_q;
   logic [63:0] mstatus_q, mie_q, mtvec_q, mscratch_q, mepc_q, mcause_q, mtval_q;
+  logic [63:0] medeleg_q, mideleg_q, mcounteren_q, menvcfg_q;
+  logic [63:0] stvec_q, sscratch_q, sepc_q, scause_q, stval_q, scounteren_q, senvcfg_q, satp_q;
+  logic        ssip_q, stip_q, seip_q;
+  logic        satp_write_q;
+
   logic [63:0] mcycle_q, minstret_q;
   logic [4:0]  fflags_q;
   logic [2:0]  frm_q;
@@ -230,115 +270,239 @@ module mcu_csr_pmu_trap #(
   wire [63:0] total_uoc_hits64_c   = nano_uoc_hits64_c + bsram_uoc_hits_i;
   wire [63:0] total_cstack_ops64_c = nano_cstack64_c   + gcstk_ops_i;
 
-  // Interrupt priority encoder & mstatus.FS/VS/SD status
+  wire [1:0]  eff_priv_c           = MMU_EN ? priv_q : PRIV_M;
+  wire [1:0]  eff_d_priv_c         = (MMU_EN && (priv_q == PRIV_M) && mstatus_q[17])
+                                   ? mstatus_q[12:11] : eff_priv_c;
+
+  // Interrupt priority encoder & mstatus/sstatus status views
   wire        mstatus_fs_on_c = (mstatus_q[14:13] != 2'b00);
   wire        mstatus_vs_on_c = (mstatus_q[10:9]  != 2'b00);
   wire        mstatus_sd_c    = (mstatus_q[14:13] == 2'b11) || (mstatus_q[10:9] == 2'b11);
-  wire [63:0] mstatus_rd_c    = {mstatus_sd_c, mstatus_q[62:0]};
-  wire [63:0] mip64_c = {52'd0, irq_meip_i, 3'd0, irq_mtip_i, 3'd0, irq_msip_i, 3'd0};
-  assign irq_pending_o   = ((mip64_c & mie_q) != 64'd0);
-  assign irq_take_o      = mstatus_q[3] && irq_pending_o;
+  wire [63:0] mstatus_rd_c    = MMU_EN
+                              ? {mstatus_sd_c, 27'd0, 2'b10, 2'b10, 9'd0,
+                                 mstatus_q[22:17], 2'd0, mstatus_q[14:13], mstatus_q[12:11],
+                                 mstatus_q[10:9], mstatus_q[8], mstatus_q[7], 1'b0,
+                                 mstatus_q[5], 1'b0, mstatus_q[3], 1'b0, mstatus_q[1], 1'b0}
+                              : {mstatus_sd_c, mstatus_q[62:0]};
+  wire [63:0] sstatus_rd_c    = {mstatus_sd_c, 29'd0, 2'b10, 12'd0,
+                                 mstatus_q[19:18], 3'd0, mstatus_q[14:13], 2'd0,
+                                 mstatus_q[10:9], mstatus_q[8], 2'd0, mstatus_q[5],
+                                 3'd0, mstatus_q[1], 1'b0};
+  wire [63:0] mip64_c         = MMU_EN
+                              ? {52'd0, irq_meip_i, 1'b0, seip_q, 1'b0,
+                                 irq_mtip_i, 1'b0, stip_q, 1'b0,
+                                 irq_msip_i, 1'b0, ssip_q, 1'b0}
+                              : {52'd0, irq_meip_i, 3'd0, irq_mtip_i, 3'd0, irq_msip_i, 3'd0};
+  wire [63:0] irq_raw_pend_c  = mip64_c & mie_q;
+  wire [63:0] m_irq_pend_c    = MMU_EN ? (irq_raw_pend_c & ~mideleg_q) : irq_raw_pend_c;
+  wire [63:0] s_irq_pend_c    = MMU_EN ? (irq_raw_pend_c &  mideleg_q) : 64'd0;
+  wire        m_irq_en_c      = MMU_EN ? ((eff_priv_c != PRIV_M) || mstatus_q[3]) : mstatus_q[3];
+  wire        s_irq_en_c      = MMU_EN && ((eff_priv_c == PRIV_U) || ((eff_priv_c == PRIV_S) && mstatus_q[1]));
+  wire        m_irq_take_c    = m_irq_en_c && (m_irq_pend_c != 64'd0);
+  wire        s_irq_take_c    = s_irq_en_c && (s_irq_pend_c != 64'd0);
+
+  assign irq_pending_o   = (irq_raw_pend_c != 64'd0);
+  assign irq_take_o      = m_irq_take_c || s_irq_take_c;
   assign wdt_exp_o       = (chim_mode_key_q != 8'd0) && chim_wdt_eq1_q;
   assign mstatus_fs_on_o = mstatus_fs_on_c;
   assign mstatus_vs_on_o = mstatus_vs_on_c;
 
   always_comb begin : comb_irq_prio
-    if (mip64_c[11] && mie_q[11])    irq_cause_o = IRQ_CAUSE_MEI;
-    else if (mip64_c[3] && mie_q[3]) irq_cause_o = IRQ_CAUSE_MSI;
-    else                             irq_cause_o = IRQ_CAUSE_MTI;
+    if (m_irq_take_c) begin
+      if (m_irq_pend_c[11])     irq_cause_o = IRQ_CAUSE_MEI;
+      else if (m_irq_pend_c[3]) irq_cause_o = IRQ_CAUSE_MSI;
+      else if (m_irq_pend_c[7]) irq_cause_o = IRQ_CAUSE_MTI;
+      else if (m_irq_pend_c[9]) irq_cause_o = IRQ_CAUSE_SEI;
+      else if (m_irq_pend_c[1]) irq_cause_o = IRQ_CAUSE_SSI;
+      else                      irq_cause_o = IRQ_CAUSE_STI;
+    end else if (s_irq_take_c) begin
+      if (s_irq_pend_c[9])      irq_cause_o = IRQ_CAUSE_SEI;
+      else if (s_irq_pend_c[1]) irq_cause_o = IRQ_CAUSE_SSI;
+      else                      irq_cause_o = IRQ_CAUSE_STI;
+    end else begin
+      irq_cause_o = IRQ_CAUSE_MTI;
+    end
   end
 
+  wire is_pmp_csr_c = MMU_EN && PMP_EN &&
+                      ((csr_addr_i == CSR_PMPCFG0) ||
+                       ((csr_addr_i >= CSR_PMPADDR0) && (csr_addr_i <= CSR_PMPADDR7)));
+
   // =========================================================================
-  // 2. Combinational CSR Read & RMW Evaluator
+  // 2. Combinational CSR Legality (Pure FF-Fed, Zero False Loops!) & Read/RMW
   // =========================================================================
-  always_comb begin : comb_csr
+  always_comb begin : comb_csr_legal
+    logic priv_ok_v;
+    logic ro_wr_bad_v;
+    csr_legal_o = 1'b1;
+    priv_ok_v   = !MMU_EN || (eff_priv_c >= csr_addr_i[9:8]);
+    ro_wr_bad_v =  MMU_EN && csr_writes_i && (csr_addr_i[11:10] == 2'b11);
+
+    if (!priv_ok_v || ro_wr_bad_v) begin
+      csr_legal_o = 1'b0;
+    end else if (is_pmp_csr_c) begin
+      csr_legal_o = 1'b1;
+    end else begin
+      case (csr_addr_i)
+        CSR_FFLAGS, CSR_FRM, CSR_FCSR:
+          csr_legal_o = mstatus_fs_on_c;
+        CSR_VSTART, CSR_VXSAT, CSR_VXRM, CSR_VCSR, CSR_VL, CSR_VTYPE, CSR_VLENB:
+          csr_legal_o = mstatus_vs_on_c;
+        CSR_SSTATUS, CSR_SIE, CSR_STVEC, CSR_SCOUNTEREN, CSR_SENVCFG,
+        CSR_SSCRATCH, CSR_SEPC, CSR_SCAUSE, CSR_STVAL, CSR_SIP,
+        CSR_MEDELEG, CSR_MIDELEG, CSR_MCOUNTEREN, CSR_MENVCFG:
+          csr_legal_o = MMU_EN;
+        CSR_SATP:
+          csr_legal_o = MMU_EN && !((eff_priv_c == PRIV_S) && mstatus_q[20]);
+        CSR_CYCLE:
+          csr_legal_o = !(MMU_EN && (((eff_priv_c == PRIV_S) && !mcounteren_q[0]) ||
+                                     ((eff_priv_c == PRIV_U) && (!mcounteren_q[0] || !scounteren_q[0]))));
+        CSR_TIME:
+          csr_legal_o = !(MMU_EN && (((eff_priv_c == PRIV_S) && !mcounteren_q[1]) ||
+                                     ((eff_priv_c == PRIV_U) && (!mcounteren_q[1] || !scounteren_q[1]))));
+        CSR_INSTRET:
+          csr_legal_o = !(MMU_EN && (((eff_priv_c == PRIV_S) && !mcounteren_q[2]) ||
+                                     ((eff_priv_c == PRIV_U) && (!mcounteren_q[2] || !scounteren_q[2]))));
+        CSR_MSTATUS, CSR_MISA, CSR_MIE, CSR_MTVEC, CSR_MSCRATCH, CSR_MEPC,
+        CSR_MCAUSE, CSR_MTVAL, CSR_MIP, CSR_MCYCLE, CSR_MINSTRET,
+        CSR_MVENDORID, CSR_MARCHID, CSR_MIMPID, CSR_MHARTID,
+        CSR_CHIM_MODE, CSR_CHIM_XCMD, CSR_CHIM_CFG_ADDR, CSR_CHIM_CFG_DATA,
+        CSR_CHIM_LINMEM_BASE, CSR_CHIM_LINMEM_LIM, CSR_CHIM_WDT_QUOTA,
+        CSR_CHIM_STATUS, CSR_CHIM_LOCAL_IDX, CSR_CHIM_LOCAL_DATA,
+        CSR_CHIM_TRAP_INFO, CSR_CHIM_CRC_LIVE, CSR_CHIM_GUEST_CNT,
+        CSR_CHIM_PMU_UOC, CSR_CHIM_PMU_SEC, CSR_CHIM_CF_TBL,
+        CSR_CHIM_GSUB_CFG, CSR_CHIM_VSUB_CFG, CSR_CHIM_VLOC_MASK,
+        CSR_CHIM_RET_SENT, CSR_CHIM_VPU_PMU, CSR_CHIM_UOC_HITS64,
+        CSR_CHIM_UOC_MISS64, CSR_CHIM_CSTACK_OPS64, CSR_CHIM_OOB_TRAPS64,
+        CSR_BPU_PREDS64, CSR_BPU_MISPREDS64, CSR_CHIM_CODE_BASE,
+        CSR_CHIM_CF_BASE, CSR_CHIM_FTBL_WR, CSR_CHIM_ITBL_WR,
+        CSR_MCU_PWR_STAT, CSR_FP_OPS64, CSR_FP_DUAL64,
+        CSR_CHIM_CODE_LIM, CSR_CHIM_CF_LIM, CSR_MCU_BUS_ERR,
+        CSR_L1D_PMU_HITS64, CSR_L1D_PMU_MISS64,
+        CSR_MMU_PMU_HITS64, CSR_MMU_PMU_MISS64,
+        CSR_MMU_PMU_WALKS64, CSR_MMU_PMU_FAULT64:
+          csr_legal_o = 1'b1;
+        default:
+          csr_legal_o = 1'b0;
+      endcase
+    end
+  end
+
+  always_comb begin : comb_csr_rdata
     logic [63:0] op_v;
     csr_rdata_o = 64'd0;
-    csr_legal_o = 1'b1;
 
-    case (csr_addr_i)
-      CSR_FFLAGS:          begin csr_rdata_o = {59'd0, fflags_q};       if (!mstatus_fs_on_c) csr_legal_o = 1'b0; end
-      CSR_FRM:             begin csr_rdata_o = {61'd0, frm_q};          if (!mstatus_fs_on_c) csr_legal_o = 1'b0; end
-      CSR_FCSR:            begin csr_rdata_o = {56'd0, frm_q, fflags_q};if (!mstatus_fs_on_c) csr_legal_o = 1'b0; end
-      CSR_VSTART:          begin csr_rdata_o = {57'd0, vstart_q};       if (!mstatus_vs_on_c) csr_legal_o = 1'b0; end
-      CSR_VXSAT:           begin csr_rdata_o = {63'd0, vxsat_q};        if (!mstatus_vs_on_c) csr_legal_o = 1'b0; end
-      CSR_VXRM:            begin csr_rdata_o = {62'd0, vxrm_q};         if (!mstatus_vs_on_c) csr_legal_o = 1'b0; end
-      CSR_VCSR:            begin csr_rdata_o = {61'd0, vxrm_q, vxsat_q};if (!mstatus_vs_on_c) csr_legal_o = 1'b0; end
-      CSR_VL:              begin csr_rdata_o = {56'd0, vl_q};           if (!mstatus_vs_on_c) csr_legal_o = 1'b0; end
-      CSR_VTYPE:           begin csr_rdata_o = vtype_q;                 if (!mstatus_vs_on_c) csr_legal_o = 1'b0; end
-      CSR_VLENB:           begin csr_rdata_o = 64'd16;                  if (!mstatus_vs_on_c) csr_legal_o = 1'b0; end
-      CSR_MSTATUS:         csr_rdata_o = mstatus_rd_c;
-      CSR_MISA:            csr_rdata_o = MISA_VAL;
-      CSR_MIE:             csr_rdata_o = mie_q;
-      CSR_MTVEC:           csr_rdata_o = mtvec_q;
-      CSR_MSCRATCH:        csr_rdata_o = mscratch_q;
-      CSR_MEPC:            csr_rdata_o = mepc_q;
-      CSR_MCAUSE:          csr_rdata_o = mcause_q;
-      CSR_MTVAL:           csr_rdata_o = mtval_q;
-      CSR_MIP:             csr_rdata_o = mip64_c;
-      CSR_MCYCLE,
-      CSR_CYCLE:           csr_rdata_o = mcycle_q;
-      CSR_MINSTRET,
-      CSR_INSTRET:         csr_rdata_o = minstret_q;
-      CSR_TIME:            csr_rdata_o = mtime_i;
-      CSR_MVENDORID:       csr_rdata_o = 64'h0000_0000_4D53_5256; // "MSRV"
-      CSR_MARCHID:         csr_rdata_o = 64'h0000_0000_0000_0004; // v4
-      CSR_MIMPID:          csr_rdata_o = 64'h0000_0000_4E41_4E34; // "NAN4"
-      CSR_MHARTID:         csr_rdata_o = 64'd0;
+    if (is_pmp_csr_c) begin
+      csr_rdata_o = pmp_csr_rdata_i;
+    end else begin
+      case (csr_addr_i)
+        CSR_FFLAGS:          csr_rdata_o = {59'd0, fflags_q};
+        CSR_FRM:             csr_rdata_o = {61'd0, frm_q};
+        CSR_FCSR:            csr_rdata_o = {56'd0, frm_q, fflags_q};
+        CSR_VSTART:          csr_rdata_o = {57'd0, vstart_q};
+        CSR_VXSAT:           csr_rdata_o = {63'd0, vxsat_q};
+        CSR_VXRM:            csr_rdata_o = {62'd0, vxrm_q};
+        CSR_VCSR:            csr_rdata_o = {61'd0, vxrm_q, vxsat_q};
+        CSR_VL:              csr_rdata_o = {56'd0, vl_q};
+        CSR_VTYPE:           csr_rdata_o = vtype_q;
+        CSR_VLENB:           csr_rdata_o = 64'd16;
 
-      CSR_CHIM_MODE:       csr_rdata_o = {nano_pmu_cstack_ops_i, 1'b0,
-                                          nano_warm_clk_en_i, nano_native_bypass_i,
-                                          chim_op_byte_sel_q, chim_cfg_lock_q, 2'd0,
-                                          chim_cond_pop_op_q, chim_saved_mode_q, chim_mode_key_q};
-      CSR_CHIM_XCMD:       csr_rdata_o = {15'd0, g_osp_i[5:0], nano_cstack_depth_i,
-                                          nano_cfg_wr_cnt_i, nano_decode_epoch_i,
-                                          chim_xcmd_fault_lat_q,
-                                          chim_xcmd_rej_lat_q, chim_xcmd_ok_lat_q,
-                                          nano_active_valid_i, nano_pack_state_i};
-      CSR_CHIM_CFG_ADDR:   csr_rdata_o = {48'd0, chim_cfg_idx_q, 6'd0, chim_cfg_op_q};
-      CSR_CHIM_CFG_DATA:   csr_rdata_o = {nano_active_hash_i, nano_crc32c_live_i};
-      CSR_CHIM_LINMEM_BASE:csr_rdata_o = chim_linmem_base_q;
-      CSR_CHIM_LINMEM_LIM: csr_rdata_o = chim_linmem_lim_q;
-      CSR_CHIM_WDT_QUOTA:  csr_rdata_o = {32'd0, chim_wdt_cnt_q};
-      CSR_CHIM_STATUS:     csr_rdata_o = {nano_oob64_c[15:0],
-                                          total_cstack_ops64_c[15:0],
-                                          total_uoc_hits64_c[15:0],
-                                          nano_uoc_miss64_c[15:0]};
-      CSR_CHIM_LOCAL_IDX:  csr_rdata_o = {57'd0, chim_local_idx_q};
-      CSR_CHIM_LOCAL_DATA: csr_rdata_o = g_local_rdata_i;
-      CSR_CHIM_TRAP_INFO:  csr_rdata_o = {53'd0, chim_wdt_trap_seen_q, chim_oob_trap_seen_q,
-                                          chim_guest_ret_seen_q, chim_last_trap_q};
-      CSR_CHIM_CRC_LIVE:   csr_rdata_o = {nano_active_hash_i, nano_crc32c_live_i};
-      CSR_CHIM_GUEST_CNT:  csr_rdata_o = chim_guest_cnt_q;
-      CSR_CHIM_PMU_UOC:    csr_rdata_o = {nano_uoc_miss64_c[31:0], total_uoc_hits64_c[31:0]};
-      CSR_CHIM_PMU_SEC:    csr_rdata_o = {nano_oob64_c[31:0], total_cstack_ops64_c[31:0]};
-      CSR_CHIM_CF_TBL:     csr_rdata_o = {48'd0, g_cf_valid_i};
-      CSR_CHIM_GSUB_CFG:   csr_rdata_o = {60'd0, g_greg_flags_i};
-      CSR_CHIM_VSUB_CFG:   csr_rdata_o = {59'd0, g_vsp_i};
-      CSR_CHIM_VLOC_MASK:  csr_rdata_o = {32'd0, chim_vloc_mask_q};
-      CSR_CHIM_RET_SENT:   csr_rdata_o = {32'd0, chim_ret_sentinel_q};
-      CSR_CHIM_VPU_PMU:    csr_rdata_o = vpu_ops_cnt_q;
-      CSR_CHIM_UOC_HITS64: csr_rdata_o = total_uoc_hits64_c;
-      CSR_CHIM_UOC_MISS64: csr_rdata_o = nano_uoc_miss64_c;
-      CSR_CHIM_CSTACK_OPS64:csr_rdata_o= total_cstack_ops64_c;
-      CSR_CHIM_OOB_TRAPS64:csr_rdata_o = nano_oob64_c;
-      CSR_BPU_PREDS64:     csr_rdata_o = bpu_pmu_preds_i;
-      CSR_BPU_MISPREDS64:  csr_rdata_o = bpu_pmu_mispreds_i;
-      CSR_CHIM_CODE_BASE:  csr_rdata_o = chim_code_base_q;
-      CSR_CHIM_CF_BASE:    csr_rdata_o = chim_cf_base_q;
-      CSR_CHIM_FTBL_WR:    csr_rdata_o = {56'd0, g_gcsp_i};
-      CSR_CHIM_ITBL_WR:    csr_rdata_o = {16'd0, chim_linmem_max_q, g_itbl_len_i};
-      // [2] sram_sleep_en_i reports SRAM CEB standby (`sram_ceb_standby`: CEB=1 clock-off standby
-      //     when guest frontend is idle; ECOS 55nm macros tie dedicated .PWD/.RET/.NAP pins to 0).
-      CSR_MCU_PWR_STAT:    csr_rdata_o = {48'd0, 8'h45, mstatus_q[10:9], mstatus_q[14:13],
-                                          l0_dtcm_en_i, sram_sleep_en_i, vpu_fp_clken_i, nano_warm_clk_en_i};
-      CSR_FP_OPS64:        csr_rdata_o = fp_ops_cnt_q;
-      CSR_FP_DUAL64:       csr_rdata_o = {fp_dual2_cnt_q, fp_dual_mix_cnt_q};
-      CSR_CHIM_CODE_LIM:   csr_rdata_o = {32'd0, chim_code_lim_q};
-      CSR_CHIM_CF_LIM:     csr_rdata_o = {32'd0, chim_cf_lim_q};
-      CSR_MCU_BUS_ERR:     csr_rdata_o = {stb_bus_err_i, stb_bus_err_adr_i[62:0]};
-      default:             csr_legal_o = 1'b0;
-    endcase
+        // S-Mode Supervisor CSRs (enabled under MMU_EN=1)
+        CSR_SSTATUS:         csr_rdata_o = MMU_EN ? sstatus_rd_c                                      : 64'd0;
+        CSR_SIE:             csr_rdata_o = MMU_EN ? (mie_q & mideleg_q & 64'h0000_0000_0000_0222)     : 64'd0;
+        CSR_STVEC:           csr_rdata_o = MMU_EN ? stvec_q                                           : 64'd0;
+        CSR_SCOUNTEREN:      csr_rdata_o = MMU_EN ? scounteren_q                                      : 64'd0;
+        CSR_SENVCFG:         csr_rdata_o = MMU_EN ? senvcfg_q                                         : 64'd0;
+        CSR_SSCRATCH:        csr_rdata_o = MMU_EN ? sscratch_q                                        : 64'd0;
+        CSR_SEPC:            csr_rdata_o = MMU_EN ? sepc_q                                            : 64'd0;
+        CSR_SCAUSE:          csr_rdata_o = MMU_EN ? scause_q                                          : 64'd0;
+        CSR_STVAL:           csr_rdata_o = MMU_EN ? stval_q                                           : 64'd0;
+        CSR_SIP:             csr_rdata_o = MMU_EN ? (mip64_c & mideleg_q & 64'h0000_0000_0000_0222)   : 64'd0;
+        CSR_SATP:            csr_rdata_o = MMU_EN ? satp_q                                            : 64'd0;
+
+        // M-Mode Standard CSRs
+        CSR_MSTATUS:         csr_rdata_o = mstatus_rd_c;
+        CSR_MISA:            csr_rdata_o = MMU_EN ? MISA_VAL_MMU : MISA_VAL;
+        CSR_MEDELEG:         csr_rdata_o = MMU_EN ? medeleg_q    : 64'd0;
+        CSR_MIDELEG:         csr_rdata_o = MMU_EN ? mideleg_q    : 64'd0;
+        CSR_MIE:             csr_rdata_o = mie_q;
+        CSR_MTVEC:           csr_rdata_o = mtvec_q;
+        CSR_MCOUNTEREN:      csr_rdata_o = MMU_EN ? mcounteren_q : 64'd0;
+        CSR_MENVCFG:         csr_rdata_o = MMU_EN ? menvcfg_q    : 64'd0;
+        CSR_MSCRATCH:        csr_rdata_o = mscratch_q;
+        CSR_MEPC:            csr_rdata_o = mepc_q;
+        CSR_MCAUSE:          csr_rdata_o = mcause_q;
+        CSR_MTVAL:           csr_rdata_o = mtval_q;
+        CSR_MIP:             csr_rdata_o = mip64_c;
+        CSR_MCYCLE:          csr_rdata_o = mcycle_q;
+        CSR_MINSTRET:        csr_rdata_o = minstret_q;
+        CSR_CYCLE:           csr_rdata_o = mcycle_q;
+        CSR_TIME:            csr_rdata_o = mtime_i;
+        CSR_INSTRET:         csr_rdata_o = minstret_q;
+        CSR_MVENDORID:       csr_rdata_o = 64'h0000_0000_4D53_5256; // "MSRV"
+        CSR_MARCHID:         csr_rdata_o = 64'h0000_0000_0000_0004; // v4
+        CSR_MIMPID:          csr_rdata_o = 64'h0000_0000_4E41_4E34; // "NAN4"
+        CSR_MHARTID:         csr_rdata_o = 64'd0;
+
+        CSR_CHIM_MODE:       csr_rdata_o = {nano_pmu_cstack_ops_i, 1'b0,
+                                            nano_warm_clk_en_i, nano_native_bypass_i,
+                                            chim_op_byte_sel_q, chim_cfg_lock_q, 2'd0,
+                                            chim_cond_pop_op_q, chim_saved_mode_q, chim_mode_key_q};
+        CSR_CHIM_XCMD:       csr_rdata_o = {15'd0, g_osp_i[5:0], nano_cstack_depth_i,
+                                            nano_cfg_wr_cnt_i, nano_decode_epoch_i,
+                                            chim_xcmd_fault_lat_q,
+                                            chim_xcmd_rej_lat_q, chim_xcmd_ok_lat_q,
+                                            nano_active_valid_i, nano_pack_state_i};
+        CSR_CHIM_CFG_ADDR:   csr_rdata_o = {48'd0, chim_cfg_idx_q, 6'd0, chim_cfg_op_q};
+        CSR_CHIM_CFG_DATA:   csr_rdata_o = {nano_active_hash_i, nano_crc32c_live_i};
+        CSR_CHIM_LINMEM_BASE:csr_rdata_o = chim_linmem_base_q;
+        CSR_CHIM_LINMEM_LIM: csr_rdata_o = chim_linmem_lim_q;
+        CSR_CHIM_WDT_QUOTA:  csr_rdata_o = {32'd0, chim_wdt_cnt_q};
+        CSR_CHIM_STATUS:     csr_rdata_o = {nano_oob64_c[15:0],
+                                            total_cstack_ops64_c[15:0],
+                                            total_uoc_hits64_c[15:0],
+                                            nano_uoc_miss64_c[15:0]};
+        CSR_CHIM_LOCAL_IDX:  csr_rdata_o = {57'd0, chim_local_idx_q};
+        CSR_CHIM_LOCAL_DATA: csr_rdata_o = g_local_rdata_i;
+        CSR_CHIM_TRAP_INFO:  csr_rdata_o = {53'd0, chim_wdt_trap_seen_q, chim_oob_trap_seen_q,
+                                            chim_guest_ret_seen_q, chim_last_trap_q};
+        CSR_CHIM_CRC_LIVE:   csr_rdata_o = {nano_active_hash_i, nano_crc32c_live_i};
+        CSR_CHIM_GUEST_CNT:  csr_rdata_o = chim_guest_cnt_q;
+        CSR_CHIM_PMU_UOC:    csr_rdata_o = {nano_uoc_miss64_c[31:0], total_uoc_hits64_c[31:0]};
+        CSR_CHIM_PMU_SEC:    csr_rdata_o = {nano_oob64_c[31:0], total_cstack_ops64_c[31:0]};
+        CSR_CHIM_CF_TBL:     csr_rdata_o = {48'd0, g_cf_valid_i};
+        CSR_CHIM_GSUB_CFG:   csr_rdata_o = {60'd0, g_greg_flags_i};
+        CSR_CHIM_VSUB_CFG:   csr_rdata_o = {59'd0, g_vsp_i};
+        CSR_CHIM_VLOC_MASK:  csr_rdata_o = {32'd0, chim_vloc_mask_q};
+        CSR_CHIM_RET_SENT:   csr_rdata_o = {32'd0, chim_ret_sentinel_q};
+        CSR_CHIM_VPU_PMU:    csr_rdata_o = vpu_ops_cnt_q;
+        CSR_CHIM_UOC_HITS64: csr_rdata_o = total_uoc_hits64_c;
+        CSR_CHIM_UOC_MISS64: csr_rdata_o = nano_uoc_miss64_c;
+        CSR_CHIM_CSTACK_OPS64:csr_rdata_o= total_cstack_ops64_c;
+        CSR_CHIM_OOB_TRAPS64:csr_rdata_o = nano_oob64_c;
+        CSR_BPU_PREDS64:     csr_rdata_o = bpu_pmu_preds_i;
+        CSR_BPU_MISPREDS64:  csr_rdata_o = bpu_pmu_mispreds_i;
+        CSR_CHIM_CODE_BASE:  csr_rdata_o = chim_code_base_q;
+        CSR_CHIM_CF_BASE:    csr_rdata_o = chim_cf_base_q;
+        CSR_CHIM_FTBL_WR:    csr_rdata_o = {56'd0, g_gcsp_i};
+        CSR_CHIM_ITBL_WR:    csr_rdata_o = {16'd0, chim_linmem_max_q, g_itbl_len_i};
+        CSR_MCU_PWR_STAT:    csr_rdata_o = {48'd0, 8'h45, mstatus_q[10:9], mstatus_q[14:13],
+                                            l0_dtcm_en_i, sram_sleep_en_i, vpu_fp_clken_i, nano_warm_clk_en_i};
+        CSR_FP_OPS64:        csr_rdata_o = fp_ops_cnt_q;
+        CSR_FP_DUAL64:       csr_rdata_o = {fp_dual2_cnt_q, fp_dual_mix_cnt_q};
+        CSR_CHIM_CODE_LIM:   csr_rdata_o = {32'd0, chim_code_lim_q};
+        CSR_CHIM_CF_LIM:     csr_rdata_o = {32'd0, chim_cf_lim_q};
+        CSR_MCU_BUS_ERR:     csr_rdata_o = {stb_bus_err_i, stb_bus_err_adr_i[62:0]};
+        // v5.5 L1D & MMU/TLB 64-Bit PMU CSRs (0x7E5..0x7EA)
+        CSR_L1D_PMU_HITS64:  csr_rdata_o = l1d_pmu_hits_i;
+        CSR_L1D_PMU_MISS64:  csr_rdata_o = l1d_pmu_misses_i;
+        CSR_MMU_PMU_HITS64:  csr_rdata_o = mmu_pmu_hits_i;
+        CSR_MMU_PMU_MISS64:  csr_rdata_o = mmu_pmu_misses_i;
+        CSR_MMU_PMU_WALKS64: csr_rdata_o = mmu_pmu_walks_i;
+        CSR_MMU_PMU_FAULT64: csr_rdata_o = mmu_pmu_faults_i;
+        default:             csr_rdata_o = 64'd0;
+      endcase
+    end
 
     op_v = csr_imm_form_i ? {59'd0, csr_rs1_idx_i} : csr_rs1_val_i;
     case (csr_op_i)
@@ -349,18 +513,39 @@ module mcu_csr_pmu_trap #(
     endcase
   end
 
+  assign pmp_csr_we_o = !trap_req_i.valid && !mret_en_i && !(MMU_EN && sret_en_i) &&
+                        csr_wr_en_i && csr_legal_o && is_pmp_csr_c;
+
   // =========================================================================
-  // 3. Sequential CSR / PMU / WDT / Trap Commit
+  // 3. Sequential CSR / Privilege / PMU / WDT / Trap Commit
   // =========================================================================
   always_ff @(posedge clk_i) begin : ff_csr_pmu
     if (rst_i) begin
-      mstatus_q             <= MSTATUS_RESET;
+      priv_q                <= PRIV_M;
+      mstatus_q             <= MMU_EN ? MSTATUS_RESET_MMU : MSTATUS_RESET;
       mie_q                 <= 64'd0;
       mtvec_q               <= RESET_PC;
       mscratch_q            <= 64'd0;
       mepc_q                <= 64'd0;
       mcause_q              <= 64'd0;
       mtval_q               <= 64'd0;
+      medeleg_q             <= 64'd0;
+      mideleg_q             <= 64'd0;
+      mcounteren_q          <= 64'd0;
+      menvcfg_q             <= 64'd0;
+      stvec_q               <= 64'd0;
+      sscratch_q            <= 64'd0;
+      sepc_q                <= 64'd0;
+      scause_q              <= 64'd0;
+      stval_q               <= 64'd0;
+      scounteren_q          <= 64'd0;
+      senvcfg_q             <= 64'd0;
+      satp_q                <= 64'd0;
+      ssip_q                <= 1'b0;
+      stip_q                <= 1'b0;
+      seip_q                <= 1'b0;
+      satp_write_q          <= 1'b0;
+
       mcycle_q              <= 64'd0;
       minstret_q            <= 64'd0;
       fflags_q              <= 5'd0;
@@ -423,9 +608,10 @@ module mcu_csr_pmu_trap #(
       chim_oob_trap_seen_q  <= 1'b0;
       chim_wdt_trap_seen_q  <= 1'b0;
     end else begin
-      mcycle_q            <= mcycle_q + 64'd1;
-      chim_xcmd_v_q       <= 1'b0;
-      chim_cfg_v_q        <= 1'b0;
+      mcycle_q              <= mcycle_q + 64'd1;
+      satp_write_q          <= 1'b0;
+      chim_xcmd_v_q         <= 1'b0;
+      chim_cfg_v_q          <= 1'b0;
       chim_cstack_flush_q   <= 1'b0;
       chim_guest_flush_q    <= 1'b0;
       chim_code_bounds_wr_q <= 1'b0;
@@ -487,13 +673,27 @@ module mcu_csr_pmu_trap #(
         chim_linmem_lim_q <= g_linmem_grow_lim_i;
       end
 
-      // Authoritative Trap / MRET / CSR Write Priority
+      // Authoritative Trap / MRET / SRET / CSR Write Priority
       if (trap_req_i.valid) begin
-        mepc_q            <= trap_req_i.epc;
-        mcause_q          <= trap_req_i.cause;
-        mtval_q           <= trap_req_i.tval;
-        mstatus_q[7]      <= mstatus_q[3];
-        mstatus_q[3]      <= 1'b0;
+        if (trap_is_delegated(MMU_EN, eff_priv_c, trap_req_i.cause, medeleg_q, mideleg_q)) begin
+          sepc_q       <= trap_req_i.epc;
+          scause_q     <= trap_req_i.cause;
+          stval_q      <= trap_req_i.tval;
+          mstatus_q[5] <= mstatus_q[1];
+          mstatus_q[1] <= 1'b0;
+          mstatus_q[8] <= eff_priv_c[0]; // SPP: 0=U, 1=S
+          priv_q       <= PRIV_S;
+        end else begin
+          mepc_q            <= trap_req_i.epc;
+          mcause_q          <= trap_req_i.cause;
+          mtval_q           <= trap_req_i.tval;
+          mstatus_q[7]      <= mstatus_q[3];
+          mstatus_q[3]      <= 1'b0;
+          if (MMU_EN) begin
+            mstatus_q[12:11] <= eff_priv_c;
+            priv_q           <= PRIV_M;
+          end
+        end
         chim_saved_mode_q <= trap_req_i.save_guest_mode ? chim_mode_key_q : 8'd0;
         chim_mode_key_q   <= 8'd0;
         if (trap_req_i.clear_wdt) begin
@@ -505,9 +705,20 @@ module mcu_csr_pmu_trap #(
         if (trap_req_i.set_ret_seen)  chim_guest_ret_seen_q <= 1'b1;
         if (trap_req_i.set_last_trap) chim_last_trap_q      <= trap_req_i.last_trap;
       end else if (mret_en_i) begin
-        mstatus_q[3]    <= mstatus_q[7];
-        mstatus_q[7]    <= 1'b1;
+        mstatus_q[3] <= mstatus_q[7];
+        mstatus_q[7] <= 1'b1;
+        if (MMU_EN) begin
+          priv_q           <= mstatus_q[12:11];
+          mstatus_q[12:11] <= PRIV_U;
+          if (mstatus_q[12:11] != PRIV_M) mstatus_q[17] <= 1'b0; // Clear MPRV when MPP != M
+        end
         chim_mode_key_q <= chim_saved_mode_q;
+      end else if (MMU_EN && sret_en_i) begin
+        priv_q        <= {1'b0, mstatus_q[8]}; // SPP: 0=U, 1=S
+        mstatus_q[1]  <= mstatus_q[5];
+        mstatus_q[5]  <= 1'b1;
+        mstatus_q[8]  <= 1'b0;
+        mstatus_q[17] <= 1'b0; // SRET always clears MPRV
       end else if (csr_wr_en_i && csr_legal_o) begin
         case (csr_addr_i)
           CSR_FFLAGS:   begin fflags_q <= csr_wdata_o[4:0]; mstatus_q[14:13] <= 2'b11; end
@@ -517,14 +728,74 @@ module mcu_csr_pmu_trap #(
           CSR_VXSAT:    begin vxsat_q  <= csr_wdata_o[0];   mstatus_q[10:9]  <= 2'b11; end
           CSR_VXRM:     begin vxrm_q   <= csr_wdata_o[1:0]; mstatus_q[10:9]  <= 2'b11; end
           CSR_VCSR:     begin vxsat_q  <= csr_wdata_o[0];   vxrm_q <= csr_wdata_o[2:1]; mstatus_q[10:9] <= 2'b11; end
-          CSR_MSTATUS:  mstatus_q  <= {49'd0, csr_wdata_o[14:13], 2'b11, csr_wdata_o[10:9], 1'b0,
-                                       csr_wdata_o[7], 3'd0, csr_wdata_o[3], 3'd0};
-          CSR_MIE:      mie_q      <= csr_wdata_o & 64'h0000_0000_0000_0888;
-          CSR_MTVEC:    mtvec_q    <= {csr_wdata_o[63:2], 2'b00};
-          CSR_MSCRATCH: mscratch_q <= csr_wdata_o;
-          CSR_MEPC:     mepc_q     <= csr_wdata_o;
-          CSR_MCAUSE:   mcause_q   <= csr_wdata_o;
-          CSR_MTVAL:    mtval_q    <= csr_wdata_o;
+
+          // S-Mode Supervisor CSR Writes (MMU_EN=1)
+          CSR_SSTATUS: begin
+            if (MMU_EN) begin
+              mstatus_q[1]     <= csr_wdata_o[1];
+              mstatus_q[5]     <= csr_wdata_o[5];
+              mstatus_q[8]     <= csr_wdata_o[8];
+              mstatus_q[10:9]  <= csr_wdata_o[10:9];
+              mstatus_q[14:13] <= csr_wdata_o[14:13];
+              mstatus_q[18]    <= csr_wdata_o[18];
+              mstatus_q[19]    <= csr_wdata_o[19];
+            end
+          end
+          CSR_SIE: begin
+            if (MMU_EN) begin
+              logic [63:0] s_mask_v;
+              s_mask_v = mideleg_q & 64'h0000_0000_0000_0222;
+              mie_q   <= (mie_q & ~s_mask_v) | (csr_wdata_o & s_mask_v);
+            end
+          end
+          CSR_STVEC:      if (MMU_EN) stvec_q      <= {csr_wdata_o[63:2], 2'b00};
+          CSR_SCOUNTEREN: if (MMU_EN) scounteren_q <= {61'd0, csr_wdata_o[2:0]};
+          CSR_SENVCFG:    if (MMU_EN) senvcfg_q    <= {63'd0, csr_wdata_o[0]};
+          CSR_SSCRATCH:   if (MMU_EN) sscratch_q   <= csr_wdata_o;
+          CSR_SEPC:       if (MMU_EN) sepc_q       <= {csr_wdata_o[63:1], 1'b0};
+          CSR_SCAUSE:     if (MMU_EN) scause_q     <= csr_wdata_o;
+          CSR_STVAL:      if (MMU_EN) stval_q      <= csr_wdata_o;
+          CSR_SIP: begin
+            if (MMU_EN && mideleg_q[1]) ssip_q <= csr_wdata_o[1];
+          end
+          CSR_SATP: begin
+            if (MMU_EN && ((csr_wdata_o[63:60] == 4'd0) || (csr_wdata_o[63:60] == 4'd8))) begin
+              satp_q       <= csr_wdata_o;
+              satp_write_q <= 1'b1;
+            end
+          end
+
+          // M-Mode Standard CSR Writes
+          CSR_MSTATUS: begin
+            if (MMU_EN) begin
+              logic [1:0] next_mpp_v;
+              next_mpp_v = (csr_wdata_o[12:11] == 2'b10) ? mstatus_q[12:11] : csr_wdata_o[12:11];
+              mstatus_q  <= {28'd0, 2'b10, 2'b10, 9'd0,
+                             csr_wdata_o[22:17], 2'd0, csr_wdata_o[14:13], next_mpp_v,
+                             csr_wdata_o[10:9], csr_wdata_o[8], csr_wdata_o[7], 1'b0,
+                             csr_wdata_o[5], 1'b0, csr_wdata_o[3], 1'b0, csr_wdata_o[1], 1'b0};
+            end else begin
+              mstatus_q  <= {49'd0, csr_wdata_o[14:13], 2'b11, csr_wdata_o[10:9], 1'b0,
+                             csr_wdata_o[7], 3'd0, csr_wdata_o[3], 3'd0};
+            end
+          end
+          CSR_MEDELEG:    if (MMU_EN) medeleg_q    <= csr_wdata_o & 64'h0000_0000_0000_B3FF;
+          CSR_MIDELEG:    if (MMU_EN) mideleg_q    <= csr_wdata_o & 64'h0000_0000_0000_0222;
+          CSR_MIE:        mie_q        <= csr_wdata_o & (MMU_EN ? 64'h0000_0000_0000_0AAA : 64'h0000_0000_0000_0888);
+          CSR_MTVEC:      mtvec_q      <= {csr_wdata_o[63:2], 2'b00};
+          CSR_MCOUNTEREN: if (MMU_EN) mcounteren_q <= {61'd0, csr_wdata_o[2:0]};
+          CSR_MENVCFG:    if (MMU_EN) menvcfg_q    <= csr_wdata_o & 64'h4000_0000_0000_0001;
+          CSR_MSCRATCH:   mscratch_q   <= csr_wdata_o;
+          CSR_MEPC:       mepc_q       <= csr_wdata_o;
+          CSR_MCAUSE:     mcause_q     <= csr_wdata_o;
+          CSR_MTVAL:      mtval_q      <= csr_wdata_o;
+          CSR_MIP: begin
+            if (MMU_EN) begin
+              ssip_q <= csr_wdata_o[1];
+              stip_q <= csr_wdata_o[5];
+              seip_q <= csr_wdata_o[9];
+            end
+          end
 
           CSR_CHIM_MODE: begin
             chim_mode_key_q    <= csr_wdata_o[7:0];
@@ -596,8 +867,25 @@ module mcu_csr_pmu_trap #(
   end
 
   // Exported State Assignments
+  assign priv_o              = eff_priv_c;
+  assign d_priv_o            = eff_d_priv_c;
   assign mtvec_o             = mtvec_q;
   assign mepc_o              = mepc_q;
+  assign stvec_o             = stvec_q;
+  assign sepc_o              = sepc_q;
+  assign medeleg_o           = medeleg_q;
+  assign mideleg_o           = mideleg_q;
+  assign satp_mode_o         = MMU_EN ? satp_q[63:60] : 4'd0;
+  assign satp_ppn_o          = MMU_EN ? satp_q[43:0]  : 44'd0;
+  assign satp_asid_o         = MMU_EN ? satp_q[59:44] : 16'd0;
+  assign mstatus_sum_o       = MMU_EN && mstatus_q[18];
+  assign mstatus_mxr_o       = MMU_EN && mstatus_q[19];
+  assign mstatus_tvm_o       = MMU_EN && mstatus_q[20];
+  assign mstatus_tw_o        = MMU_EN && mstatus_q[21];
+  assign mstatus_tsr_o       = MMU_EN && mstatus_q[22];
+  assign menvcfg_pbmte_o     = MMU_EN && menvcfg_q[62];
+  assign satp_write_o        = MMU_EN && satp_write_q;
+
   assign frm_o               = frm_q;
   assign vl_o                = vl_q;
   assign vtype_o             = vtype_q;
@@ -617,12 +905,12 @@ module mcu_csr_pmu_trap #(
   assign chim_local_idx_o    = chim_local_idx_q;
   assign chim_vloc_mask_o    = chim_vloc_mask_q;
   assign chim_ret_sentinel_o = chim_ret_sentinel_q;
-  assign chim_code_base_o      = chim_code_base_q;
-  assign chim_code_lim_o       = chim_code_lim_q;
-  assign chim_cf_base_o        = chim_cf_base_q;
-  assign chim_cf_lim_o         = chim_cf_lim_q;
+  assign chim_code_base_o    = chim_code_base_q;
+  assign chim_code_lim_o     = chim_code_lim_q;
+  assign chim_cf_base_o      = chim_cf_base_q;
+  assign chim_cf_lim_o       = chim_cf_lim_q;
   assign chim_code_bounds_wr_o = chim_code_bounds_wr_q;
-  assign stb_bus_err_clr_o     = stb_bus_err_clr_q;
+  assign stb_bus_err_clr_o   = stb_bus_err_clr_q;
 
   assign chim_xcmd_v_o       = chim_xcmd_v_q;
   assign chim_xcmd_op_o      = chim_xcmd_op_q;
@@ -636,7 +924,10 @@ module mcu_csr_pmu_trap #(
   assign chim_cstack_ops_o   = total_cstack_ops64_c;
 
   /* verilator lint_off UNUSEDSIGNAL */
-  wire unused_csr_ok_w = &{1'b0, g_osp_i[8:6], mstatus_q[63], stb_bus_err_adr_i[63]};
+  wire unused_csr_ok_w = &{1'b0, g_osp_i[8:6], mstatus_q[63:23], mstatus_q[16:15],
+                           mstatus_q[6], mstatus_q[4], mstatus_q[2], mstatus_q[0],
+                           stb_bus_err_adr_i[63], menvcfg_q[63], menvcfg_q[61:0],
+                           pmp_csr_rdata_i};
   /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule : mcu_csr_pmu_trap

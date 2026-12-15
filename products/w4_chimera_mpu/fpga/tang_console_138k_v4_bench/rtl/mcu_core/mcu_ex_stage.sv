@@ -106,6 +106,7 @@ module mcu_ex_stage #(
     output logic                     ex_div_trap_o,
 
     // NPIPE EX -> MEM Output + Direct EX-Launched Tile-L0 Fast Lookup + MEM Fast-MUL Result
+    input  logic                     d_xl_active_i = 1'b0,
     output logic                     ex_l0_likely_o,
     output logic                     ex_l0_req_v_o,
     output logic [63:0]              ex_l0_req_pa_o,
@@ -478,9 +479,9 @@ module mcu_ex_stage #(
   wire        ex_l0_ddr_ok_c    = ex_guest_linmem_c
                                 ? (ex_guest_l0_sum_c[32:30] == 3'b001)
                                 : (ex_rs1_hi0_i && (np_raw_agu_c[31:30] == 2'b01));
-  assign ex_l0_likely_o = in_npipe_i && ex_q.valid && (ex_q.mem_kind == mosaic_pkg::MEM_LOAD) &&
+  assign ex_l0_likely_o = in_npipe_i && !d_xl_active_i && ex_q.valid && (ex_q.mem_kind == mosaic_pkg::MEM_LOAD) &&
                           (ex_guest_linmem_c || ex_imm_small_c);
-  assign ex_l0_req_v_o  = ex_l0_likely_o && !np_stall_mem_i && !ex_md_stall_c && !ex_i08_oob_q && !ex_i08_defer_q &&
+  assign ex_l0_req_v_o  = ex_l0_likely_o && !np_stall_mem_i && !ex_md_stall_c && !ex_i08_oob_c && !ex_i08_oob_q && !ex_i08_defer_q &&
                           !ex_l0_split_c && ex_l0_ddr_ok_c;
   assign ex_l0_req_pa_o = {34'd1, ex_l0_pa30_c};
   assign ex_l0_req_sz_o = ex_q.mem_size[1:0];

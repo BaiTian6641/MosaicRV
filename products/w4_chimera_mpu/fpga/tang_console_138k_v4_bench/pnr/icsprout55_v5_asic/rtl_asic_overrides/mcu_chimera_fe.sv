@@ -85,6 +85,7 @@ module mcu_chimera_fe #(
     input  logic [63:0]                 ibuf_win64_i,
     input  logic                        ibuf_refill_done_i,
     input  logic                        ibuf_refill_err_i,
+    input  logic [3:0]                  ibuf_refill_cause_i = 4'd1,
     output logic [63:0]                 g_lookup_pc_o,
     output logic                        g_ibuf_refill_start_o,
     output logic                        g_ibuf_hi_oob_o,
@@ -219,6 +220,7 @@ module mcu_chimera_fe #(
     input  logic                        g_wb_gnt_i,
     input  logic                        g_wb_ack_i,
     input  logic                        g_wb_err_i,
+    input  logic [3:0]                  g_wb_err_cause_i = 4'd5,
     input  logic [63:0]                 g_wb_dat_i,
 
     // Status, Retire, Dynamic Grow, Trap & PMU Outputs
@@ -6044,7 +6046,7 @@ module mcu_chimera_fe #(
             g_wb_sent_q <= 1'b0;
             if (g_wb_err_i) begin
               g_trap_req_o.valid <= 1'b1; g_trap_req_o.epc <= {g_pc_hi_q, cur_pc_q};
-              g_trap_req_o.cause <= mosaic_pkg::EXC_LOAD_ACCESS; g_trap_req_o.tval <= {chim_cf_base_i[63:32], g_wb_adr_q};
+              g_trap_req_o.cause <= {60'd0, g_wb_err_cause_i}; g_trap_req_o.tval <= {chim_cf_base_i[63:32], g_wb_adr_q};
               fe_st_q <= FE_IDLE;
             end else if (!gcall_phase_q) begin
               if (cur_const_q[31:0] >= {16'd0, g_wb_dat_i[39:24]}) begin
@@ -6104,7 +6106,7 @@ module mcu_chimera_fe #(
                 cold_pipe_live_q   <= 1'b0;
                 g_trap_req_o.valid <= 1'b1;
                 g_trap_req_o.epc   <= {g_pc_hi_q, g_pc_q};
-                g_trap_req_o.cause <= mosaic_pkg::EXC_INSN_ACCESS;
+                g_trap_req_o.cause <= {60'd0, ibuf_refill_cause_i};
                 g_trap_req_o.tval  <= {g_pc_hi_q, g_pc_q};
                 fe_st_q            <= FE_IDLE;
               end
@@ -6432,7 +6434,7 @@ module mcu_chimera_fe #(
             g_wb_sent_q <= 1'b0;
             if (g_wb_err_i) begin
               g_trap_req_o.valid <= 1'b1; g_trap_req_o.epc <= {g_pc_hi_q, cur_pc_q};
-              g_trap_req_o.cause <= mosaic_pkg::EXC_LOAD_ACCESS; g_trap_req_o.tval <= {chim_cf_base_i[63:32], g_wb_adr_q};
+              g_trap_req_o.cause <= {60'd0, g_wb_err_cause_i}; g_trap_req_o.tval <= {chim_cf_base_i[63:32], g_wb_adr_q};
               fe_st_q <= FE_IDLE;
             end else if (!cf_rd_is_if_q) begin
               if (gcsp_q < 8'd128) gcsp_q <= gcsp_q + 8'd1;
@@ -6641,7 +6643,7 @@ module mcu_chimera_fe #(
             g_wb_sent_q <= 1'b0;
             if (g_wb_err_i) begin
               g_trap_req_o.valid <= 1'b1; g_trap_req_o.epc <= {g_pc_hi_q, cur_pc_q};
-              g_trap_req_o.cause <= mosaic_pkg::EXC_LOAD_ACCESS; g_trap_req_o.tval <= {g_pc_hi_q, g_wb_adr_q};
+              g_trap_req_o.cause <= {60'd0, g_wb_err_cause_i}; g_trap_req_o.tval <= {g_pc_hi_q, g_wb_adr_q};
               fe_st_q <= FE_IDLE;
             end else begin
               logic [63:0] new_acc_v, s_ext_v;

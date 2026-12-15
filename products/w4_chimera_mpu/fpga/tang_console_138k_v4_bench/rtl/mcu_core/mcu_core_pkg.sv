@@ -13,8 +13,14 @@ package mcu_core_pkg;
 
   // MISA = RV64 (2<<62) | M(12) | I(8) | F(5) | C(2) | B(1) | A(0)
   // (Honest RV64IMACBF + Zfh + Zfbfmin + Zicond; V bit cleared since VEC_FP64_MODE=0)
+  // When MMU_EN=1, also advertises S(18) and U(20) privilege modes.
   localparam logic [63:0] MISA_VAL             = 64'h8000_0000_0000_1127;
+  localparam logic [63:0] MISA_VAL_MMU         = 64'h8000_0000_0014_1127;
   localparam logic [63:0] MSTATUS_RESET        = 64'h0000_0000_0000_3A00; // MPP=M(3), FS=Initial(1), VS=Initial(1)
+  localparam logic [63:0] MSTATUS_RESET_MMU    = 64'h0000_000A_0000_3A00; // SXL=2, UXL=2, MPP=M(3), FS=Initial, VS=Initial
+  localparam logic [1:0]  PRIV_U               = 2'b00;
+  localparam logic [1:0]  PRIV_S               = 2'b01;
+  localparam logic [1:0]  PRIV_M               = 2'b11;
   localparam logic [6:0]  OP_CUSTOM0           = 7'b000_1011;
   localparam logic [6:0]  OP_SUPER             = 7'b010_1011;
 
@@ -28,8 +34,9 @@ package mcu_core_pkg;
   localparam logic [2:0]  SUP_CMP_BR           = 3'd6; // Fused compare-and-branch (reg-reg / reg-imm / eqz / nez)
   localparam logic [2:0]  SUP_MRK_RUN          = 3'd7; // Collapsed multi-marker block-enter / block-exit run (2..7)
   localparam logic [31:0] INSN_WFI             = 32'h1050_0073;
+  localparam logic [31:0] INSN_SRET            = 32'h1020_0073;
 
-  // Standard M-mode + RVV + FP CSRs
+  // Standard M-mode + S-mode + RVV + FP CSRs
   localparam logic [11:0] CSR_FFLAGS           = 12'h001;
   localparam logic [11:0] CSR_FRM              = 12'h002;
   localparam logic [11:0] CSR_FCSR             = 12'h003;
@@ -37,15 +44,33 @@ package mcu_core_pkg;
   localparam logic [11:0] CSR_VXSAT            = 12'h009;
   localparam logic [11:0] CSR_VXRM             = 12'h00A;
   localparam logic [11:0] CSR_VCSR             = 12'h00F;
+  localparam logic [11:0] CSR_SSTATUS          = 12'h100;
+  localparam logic [11:0] CSR_SIE              = 12'h104;
+  localparam logic [11:0] CSR_STVEC            = 12'h105;
+  localparam logic [11:0] CSR_SCOUNTEREN       = 12'h106;
+  localparam logic [11:0] CSR_SENVCFG          = 12'h10A;
+  localparam logic [11:0] CSR_SSCRATCH         = 12'h140;
+  localparam logic [11:0] CSR_SEPC             = 12'h141;
+  localparam logic [11:0] CSR_SCAUSE           = 12'h142;
+  localparam logic [11:0] CSR_STVAL            = 12'h143;
+  localparam logic [11:0] CSR_SIP              = 12'h144;
+  localparam logic [11:0] CSR_SATP             = 12'h180;
   localparam logic [11:0] CSR_MSTATUS          = 12'h300;
   localparam logic [11:0] CSR_MISA             = 12'h301;
+  localparam logic [11:0] CSR_MEDELEG          = 12'h302;
+  localparam logic [11:0] CSR_MIDELEG          = 12'h303;
   localparam logic [11:0] CSR_MIE              = 12'h304;
   localparam logic [11:0] CSR_MTVEC            = 12'h305;
+  localparam logic [11:0] CSR_MCOUNTEREN       = 12'h306;
+  localparam logic [11:0] CSR_MENVCFG          = 12'h30A;
   localparam logic [11:0] CSR_MSCRATCH         = 12'h340;
   localparam logic [11:0] CSR_MEPC             = 12'h341;
   localparam logic [11:0] CSR_MCAUSE           = 12'h342;
   localparam logic [11:0] CSR_MTVAL            = 12'h343;
   localparam logic [11:0] CSR_MIP              = 12'h344;
+  localparam logic [11:0] CSR_PMPCFG0          = 12'h3A0;
+  localparam logic [11:0] CSR_PMPADDR0         = 12'h3B0;
+  localparam logic [11:0] CSR_PMPADDR7         = 12'h3B7;
   localparam logic [11:0] CSR_MCYCLE           = 12'hB00;
   localparam logic [11:0] CSR_MINSTRET         = 12'hB02;
   localparam logic [11:0] CSR_CYCLE            = 12'hC00;
@@ -99,6 +124,13 @@ package mcu_core_pkg;
   localparam logic [11:0] CSR_CHIM_CODE_LIM    = 12'h7E2;
   localparam logic [11:0] CSR_CHIM_CF_LIM      = 12'h7E3;
   localparam logic [11:0] CSR_MCU_BUS_ERR      = 12'h7E4;
+  // v5.5 L1D Cache & Micro-MMU/TLB 64-Bit Hardware PMU CSRs (0x7E5..0x7EA)
+  localparam logic [11:0] CSR_L1D_PMU_HITS64   = 12'h7E5;
+  localparam logic [11:0] CSR_L1D_PMU_MISS64   = 12'h7E6;
+  localparam logic [11:0] CSR_MMU_PMU_HITS64   = 12'h7E7;
+  localparam logic [11:0] CSR_MMU_PMU_MISS64   = 12'h7E8;
+  localparam logic [11:0] CSR_MMU_PMU_WALKS64  = 12'h7E9;
+  localparam logic [11:0] CSR_MMU_PMU_FAULT64  = 12'h7EA;
 
   // Canonical IEEE-754 FP Formats & Disaggregated Lane Operations (matches mcu_fp_lane.sv)
   /* verilator lint_off UNUSEDPARAM */
@@ -147,9 +179,12 @@ package mcu_core_pkg;
   localparam logic [63:0] EXC_CHIM_WDT         = 64'd26;
   localparam logic [63:0] EXC_CHIM_GUEST_RET   = 64'd27;
 
-  // Machine Interrupt Causes (bit 63 = 1)
+  // Machine & Supervisor Interrupt Causes (bit 63 = 1)
+  localparam logic [63:0] IRQ_CAUSE_SSI        = 64'h8000_0000_0000_0001;
   localparam logic [63:0] IRQ_CAUSE_MSI        = 64'h8000_0000_0000_0003;
+  localparam logic [63:0] IRQ_CAUSE_STI        = 64'h8000_0000_0000_0005;
   localparam logic [63:0] IRQ_CAUSE_MTI        = 64'h8000_0000_0000_0007;
+  localparam logic [63:0] IRQ_CAUSE_SEI        = 64'h8000_0000_0000_0009;
   localparam logic [63:0] IRQ_CAUSE_MEI        = 64'h8000_0000_0000_000B;
 
   // Top-Level MCU Core Coordination States
@@ -1823,6 +1858,23 @@ package mcu_core_pkg;
       unrot = {24'd0, 1'b1, im12[6:0]};
       r5    = im12[11:7];
       greg32_mod_imm = (unrot >> r5) | (unrot << (6'd32 - {1'b0, r5}));
+    end
+  endfunction
+
+  // Shared RISC-V Trap Delegation Predicate (M-mode vs S-mode trap entry)
+  function automatic logic trap_is_delegated(
+      input logic        mmu_en,
+      input logic [1:0]  priv,
+      input logic [63:0] cause,
+      input logic [63:0] medeleg,
+      input logic [63:0] mideleg
+  );
+    if (!mmu_en || (priv == PRIV_M)) begin
+      trap_is_delegated = 1'b0;
+    end else if (cause[63]) begin
+      trap_is_delegated = (cause[62:4] == 59'd0) && mideleg[{2'd0, cause[3:0]}];
+    end else begin
+      trap_is_delegated = (cause[63:6] == 58'd0) && medeleg[cause[5:0]];
     end
   endfunction
 

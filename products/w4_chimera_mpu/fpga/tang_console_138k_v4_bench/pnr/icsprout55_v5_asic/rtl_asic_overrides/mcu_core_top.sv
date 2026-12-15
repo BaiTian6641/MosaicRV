@@ -52,7 +52,10 @@ module mcu_core_top #(
 `else
     parameter bit          ASIC_ICS55_OPT    = 1'b0,
 `endif
-    parameter bit          ASIC_PIPE_OPT     = ASIC_ICS55_OPT
+    parameter bit          ASIC_PIPE_OPT     = ASIC_ICS55_OPT,
+    parameter bit          MMU_EN            = 1'b1,
+    parameter bit          PMP_EN            = 1'b1,
+    parameter bit          L1D_CACHE_EN      = 1'b1
 ) (
     input  logic         clk_i,
     input  logic         rst_i,
@@ -72,6 +75,7 @@ module mcu_core_top #(
     output logic         dmem_arvalid_o,
     input  logic         dmem_arready_i,
     output logic [63:0]  dmem_araddr_o,
+    output logic [7:0]   dmem_arlen_o,
     input  logic         dmem_rvalid_i,
     output logic         dmem_rready_o,
     input  logic [63:0]  dmem_rdata_i,
@@ -124,6 +128,12 @@ module mcu_core_top #(
     output logic [63:0]  chim_cstack_ops_o,
     output logic [63:0]  ic_pmu_hits_o,
     output logic [63:0]  ic_pmu_misses_o,
+    output logic [63:0]  l1d_pmu_hits_o,
+    output logic [63:0]  l1d_pmu_misses_o,
+    output logic [63:0]  mmu_pmu_hits_o,
+    output logic [63:0]  mmu_pmu_misses_o,
+    output logic [63:0]  mmu_pmu_walks_o,
+    output logic [63:0]  mmu_pmu_faults_o,
     output logic [63:0]  arch_pc_o,
     output logic [63:0]  mcycle_o,
     output logic [63:0]  minstret_o,
@@ -249,7 +259,8 @@ module mcu_core_top #(
   logic [31:0] nif_word32_w;
   logic        nif_is_rvc_w, nif_in_bram_w, nif_ready_w, nif_consume_w, ic_fill_busy_w;
   logic        ibuf_hit_w, ibuf_fetch_is_rvc_w, ibuf_refill_busy_w, ibuf_refill_done_w, ibuf_refill_err_w;
-  logic [63:0] ibuf_win64_w;
+  logic [3:0]  nif_exc_cause_w, id_exc_cause_w, ibuf_refill_cause_w;
+  logic [63:0] ibuf_win64_w, ibuf_refill_tval_w;
 
   logic        bpu_pred_en_w;
   logic [63:0] bpu_pred_pc_w;
@@ -340,7 +351,70 @@ module mcu_core_top #(
   logic [63:0] wb_p1_data_w;
   logic        np_mem_err_w, np_mem_err_we_w, np_mem_err_from_guest_w;
   logic [63:0] np_mem_err_pc_w, np_mem_err_adr_w;
-  logic        stb_empty_w, stb_drain_active_w, stb_bus_err_w, rsv_valid_w, rsv_is_dword_w;
+  logic [3:0]  np_mem_err_cause_w, lsu_err_cause_w, g_wb_err_cause_w;
+  logic        stb_empty_w, stb_drain_active_w, stb_bus_err_w, stb_b_err_pulse_w, rsv_valid_w, rsv_is_dword_w;
+  logic        d_bare_pmp_fault_w;
+
+  // v5.5 Internal LSU <-> 16 KiB L1D Cache AXI4 Interconnect
+  logic         lsu_dmem_arvalid_w, lsu_dmem_arready_w, lsu_dmem_ar_cacheable_w;
+  logic [63:0]  lsu_dmem_araddr_w;
+  logic         lsu_dmem_rvalid_w, lsu_dmem_rready_w, lsu_dmem_rlast_w, lsu_dmem_fill256_valid_w;
+  logic [63:0]  lsu_dmem_rdata_w;
+  logic [1:0]   lsu_dmem_rresp_w;
+  logic [255:0] lsu_dmem_fill256_data_w;
+  logic         lsu_dmem_awvalid_w, lsu_dmem_awready_w;
+  logic [63:0]  lsu_dmem_awaddr_w;
+  logic         lsu_dmem_wvalid_w, lsu_dmem_wready_w, lsu_dmem_wlast_w;
+  logic [63:0]  lsu_dmem_wdata_w;
+  logic [7:0]   lsu_dmem_wstrb_w;
+  logic         lsu_dmem_bvalid_w, lsu_dmem_bready_w;
+  logic [1:0]   lsu_dmem_bresp_w;
+  logic [63:0]  l1d_mbist_dout_w;
+
+  // v5.5 Micro-MMU + 8-Entry PMP Interconnect
+  logic [1:0]   priv_w, d_priv_w;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [63:0]  stvec_w, sepc_w, medeleg_w, mideleg_w;
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic [3:0]   satp_mode_w;
+  logic [43:0]  satp_ppn_w;
+  logic [15:0]  satp_asid_w;
+  logic         mstatus_sum_w, mstatus_mxr_w, mstatus_tvm_w, mstatus_tw_w, mstatus_tsr_w;
+  logic         menvcfg_pbmte_w, satp_write_w, pmp_csr_we_w, pmp_any_locked_w;
+  logic [63:0]  pmp_csr_rdata_w;
+
+  logic         immu_req_valid_w, immu_cancel_w, immu_uitlb_hit_inc_w;
+  logic [63:0]  immu_va_w;
+  logic [3:0]   immu_bytes_w;
+  logic         immu_hit_w, immu_bare_w, immu_pmp_ok_w;
+  logic [63:0]  immu_pa_w;
+  logic [1:0]   immu_pbmt_w;
+  logic         immu_rsp_valid_w, immu_rsp_fault_w;
+  logic [63:0]  immu_rsp_pa_w, immu_rsp_tval_w;
+  logic [1:0]   immu_rsp_pbmt_w;
+  logic [3:0]   immu_rsp_cause_w;
+
+  logic         dmmu_req_valid_w, dmmu_is_amo_w, dmmu_cancel_w;
+  logic [63:0]  dmmu_va_w;
+  logic [1:0]   dmmu_kind_w;
+  logic [3:0]   dmmu_bytes_w;
+  logic         dmmu_bare_w, dmmu_byp_pmp_ok_w;
+  logic [63:0]  dmmu_byp_pa_w;
+  logic         dmmu_rsp_valid_w, dmmu_rsp_fault_w;
+  logic [63:0]  dmmu_rsp_pa_w, dmmu_rsp_tval_w;
+  logic [1:0]   dmmu_rsp_pbmt_w;
+  logic [3:0]   dmmu_rsp_cause_w;
+
+  logic         ptw_rd_valid_w, ptw_rd_ready_w, ptw_rd_rsp_valid_w, ptw_rd_rsp_err_w;
+  logic [63:0]  ptw_rd_addr_w, ptw_rd_rsp_data_w;
+
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic         obs_uitlb_valid_w, obs_tlb_busy_w;
+  logic [26:0]  obs_uitlb_vpn_w;
+  logic [43:0]  obs_uitlb_ppn_w;
+  logic [1:0]   obs_uitlb_pbmt_w;
+  logic [15:0]  obs_tlb_gen_w;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic [63:0] stb_bus_err_adr_w;
   logic [61:0] rsv_addr_w;
   logic        amo_rd_re_w;
@@ -444,7 +518,11 @@ module mcu_core_top #(
   lsu_scalar_req_t lsu_req_q;
   lsu_vmem_req_t   vmem_req_q;
   trap_req_t       core_trap_req_q;
-  logic            host_mret_q, host_rsv_clr_q, host_fence_i_q;
+  logic            host_mret_q, host_sret_q, host_sfence_q, host_satp_wr_q, host_pmp_wr_q;
+  logic            host_ibuf_pmp_fault_q, host_rsv_clr_q, host_fence_i_q;
+  logic [63:0]     sfence_va_q;
+  logic            sfence_has_va_q, sfence_has_asid_q;
+  logic [15:0]     sfence_asid_q;
   logic [2:0]      bpu_guest_epoch_q;
   wire             bpu_gflush_c = chim_guest_flush_w ||
                                   (guest_enter_q && (guest_enter_pc_q[63:32] != g_arch_pc_w[63:32]));
@@ -461,10 +539,43 @@ module mcu_core_top #(
   wire in_guest_pipe_c  = in_guest_fe_c && in_guest_pipe_w;
   wire in_pipe_c        = in_npipe_c || in_guest_pipe_c;
 
-  wire pc_in_npipe_c    = (pc_q[63:14] == 50'h0000_0000_20000) || // 16 KiB Stage-0 BRAM
-                          (pc_q[63:23] == 41'h0000_0000_040)   || // 8 MiB SPI Flash XIP
-                          (pc_q[63:30] == 34'h0000_0000_1);       // 1 GiB DDR3
-  wire np_enter_c       = (st_q == CORE_FETCH) && !core_trap_req_q.valid && !host_mret_q && !host_vset_we_q &&
+  /* verilator lint_off UNUSEDSIGNAL */
+  function automatic logic is_npipe_pa(input logic [63:0] a);
+    return (a[63:14] == 50'h0000_0000_20000) || // 16 KiB Stage-0 BRAM
+           (a[63:24] == 40'h0000_0000_20)    || // 16 MiB SPI Flash XIP (CS0#)
+           (a[63:24] == 40'h0000_0000_30)    || // 16 MiB QSPI PSRAM XIP (CS1#)
+           (a[63:30] == 34'h0000_0000_1);       // Main SRAM / DDR3
+  endfunction
+
+  function automatic logic [63:0] calc_trap_vec(
+      input logic [63:0] cause,
+      input logic [1:0]  cur_priv,
+      input logic [63:0] medeleg,
+      input logic [63:0] mideleg,
+      input logic [63:0] mtvec,
+      input logic [63:0] stvec
+  );
+    if (MMU_EN && trap_is_delegated(MMU_EN, cur_priv, cause, medeleg, mideleg)) begin
+      return {stvec[63:2], 2'b00};
+    end else begin
+      return {mtvec[63:2], 2'b00};
+    end
+  endfunction
+  /* verilator lint_on UNUSEDSIGNAL */
+
+  wire if_mmu_active_c  = MMU_EN && (satp_mode_w == 4'd8) && (priv_w != PRIV_M);
+  wire if_pmp_active_c  = MMU_EN && PMP_EN && ((priv_w != PRIV_M) || pmp_any_locked_w);
+  wire if_xl_active_c   = if_mmu_active_c || if_pmp_active_c;
+  wire d_mmu_active_c   = MMU_EN && (satp_mode_w == 4'd8) && (d_priv_w != PRIV_M);
+  wire d_pmp_active_c   = MMU_EN && PMP_EN && ((d_priv_w != PRIV_M) || pmp_any_locked_w);
+
+  wire pc_in_npipe_c    = if_xl_active_c
+                        ? (immu_hit_w && immu_pmp_ok_w && (immu_pbmt_w == 2'b00) &&
+                           is_npipe_pa(immu_pa_w) && (pc_q[11:3] != 9'h1FF))
+                        : is_npipe_pa(pc_q);
+  wire np_enter_c       = (st_q == CORE_FETCH) && !core_trap_req_q.valid && !host_mret_q &&
+                          !host_sret_q && !host_sfence_q && !host_satp_wr_q && !host_pmp_wr_q &&
+                          !host_vset_we_q && !fp_pipe_busy_w && !fp_ld_skid_v_q && !fp_p1_hold_v_q &&
                           !irq_take_w && !wfi_halt_q && !guest_mode_c && pc_in_npipe_c;
 
   wire np_stall_ex_c    = np_stall_mem_w || ex_md_stall_w;
@@ -859,17 +970,22 @@ module mcu_core_top #(
   // =========================================================================
   logic [63:0] ic_pmu_hits_raw_w, ic_pmu_misses_raw_w;
   logic [63:0] l0_pmu_hits_raw_w, l0_pmu_misses_raw_w, l0_pmu_invs_raw_w, l0_pmu_scrubs_raw_w;
+  logic [63:0] l1d_pmu_hits_raw_w, l1d_pmu_misses_raw_w;
+  logic [63:0] mmu_pmu_hits_raw_w, mmu_pmu_misses_raw_w, mmu_pmu_walks_raw_w, mmu_pmu_faults_raw_w;
   logic [63:0] chim_oob_traps_raw_w, chim_cstack_ops_raw_w;
   logic [63:0] arch_pc_raw_c;
   logic [63:0] ic_pmu_hits_reg_q, ic_pmu_misses_reg_q;
   logic [63:0] l0_pmu_hits_reg_q, l0_pmu_misses_reg_q, l0_pmu_invs_reg_q, l0_pmu_scrubs_reg_q;
+  logic [63:0] l1d_pmu_hits_reg_q, l1d_pmu_misses_reg_q;
+  logic [63:0] mmu_pmu_hits_reg_q, mmu_pmu_misses_reg_q, mmu_pmu_walks_reg_q, mmu_pmu_faults_reg_q;
   logic [63:0] chim_oob_traps_reg_q, chim_cstack_ops_reg_q, arch_pc_reg_q;
 
   logic [63:0]  mb_if_dout_w, mb_bpu_dout_w, mb_rf_dout_w, mb_fe_dout_w;
   logic [127:0] mb_vpu_dout_w, mb_lsu_dout_w;
   logic [5:0]   mbist_sel_q;
-  // [R2-A0-P1-01]: Complete 58/58 ECOS hard-SRAM MBIST collar decode across 6-bit mbist_sel_i:
+  // [R2-A0-P1-01] + v5.5: Complete 63/63 ECOS hard-SRAM MBIST collar decode across 6-bit mbist_sel_i:
   //   0..8                        (9):  I-Cache 512x64 (data 0..7, tag 8)
+  //   9..13                       (5):  L1D Cache 16 KiB 512x64 (data 9..12, tag 13)
   //   14..15                      (2):  Chimera Nano 256x64 (14=LUT, 15=TPL)
   //   16..21                      (6):  BPU (BTB, T0/1/2, iBTB, RAS/meta)
   //   22                          (1):  RF cold 512x64
@@ -878,6 +994,8 @@ module mcu_core_top #(
   //   32..62 (sel[1:0] != 2'd3)  (24):  BSRAM-UOC 512x64 (2 ways x 4 dbanks x 3 slices)
   //   35,39,43,47,51,55,59,63     (8):  Tile-L0 32x128 (2 banks x 4 slices, sel[4]=bank, sel[3:2]=slice)
   wire          mb_en_if_c  = mbist_en_i && (mbist_sel_i <= 6'd8);
+  wire          mb_en_l1d_c = mbist_en_i && (mbist_sel_i >= 6'd9) && (mbist_sel_i <= 6'd13);
+  wire [5:0]    mb_l1d_idx_c = mbist_sel_i - 6'd9;
   wire          mb_en_bpu_c = mbist_en_i && (mbist_sel_i[5:3] == 3'b010) && (mbist_sel_i[2:0] <= 3'd5);
   wire          mb_en_rf_c  = mbist_en_i && (mbist_sel_i == 6'd22);
   wire          mb_en_vpu_c = mbist_en_i && (mbist_sel_i == 6'd23);
@@ -926,17 +1044,38 @@ module mcu_core_top #(
       .nif_p1_is_rvc_o       (nif_p1_is_rvc_w),
       .nif_acc_err_o         (nif_acc_err_w),
       .nif_acc_err_hi_o      (nif_acc_err_hi_w),
+      .nif_exc_cause_o       (nif_exc_cause_w),
       .lookup_pc_i           (guest_mode_c ? g_lookup_pc_w : pc_q),
       .ibuf_inval_i          (ibuf_inval_q),
       .ibuf_refill_start_i   (guest_mode_c ? g_ibuf_refill_start_w : host_ibuf_refill_q),
       .ibuf_refill_pc_i      (guest_mode_c ? g_lookup_pc_w : pc_q),
       .ibuf_hi_oob_i         (guest_mode_c ? g_ibuf_hi_oob_w : 1'b0),
+      .ibuf_for_guest_i      (guest_mode_c),
       .ibuf_hit_o            (ibuf_hit_w),
       .ibuf_win64_o          (ibuf_win64_w),
       .ibuf_fetch_is_rvc_o   (ibuf_fetch_is_rvc_w),
       .ibuf_refill_busy_o    (ibuf_refill_busy_w),
       .ibuf_refill_done_o    (ibuf_refill_done_w),
       .ibuf_refill_err_o     (ibuf_refill_err_w),
+      .ibuf_refill_cause_o   (ibuf_refill_cause_w),
+      .ibuf_refill_tval_o    (ibuf_refill_tval_w),
+      .mmu_if_en_i           (if_mmu_active_c),
+      .pmp_if_en_i           (if_pmp_active_c),
+      .immu_req_valid_o      (immu_req_valid_w),
+      .immu_va_o             (immu_va_w),
+      .immu_bytes_o          (immu_bytes_w),
+      .immu_cancel_o         (immu_cancel_w),
+      .immu_uitlb_hit_inc_o  (immu_uitlb_hit_inc_w),
+      .immu_hit_i            (immu_hit_w),
+      .immu_pa_i             (immu_pa_w),
+      .immu_pbmt_i           (immu_pbmt_w),
+      .immu_pmp_ok_i         (immu_pmp_ok_w),
+      .immu_rsp_valid_i      (immu_rsp_valid_w),
+      .immu_rsp_pa_i         (immu_rsp_pa_w),
+      .immu_rsp_pbmt_i       (immu_rsp_pbmt_w),
+      .immu_rsp_fault_i      (immu_rsp_fault_w),
+      .immu_rsp_cause_i      (immu_rsp_cause_w),
+      .immu_rsp_tval_i       (immu_rsp_tval_w),
       .imem_arvalid_o        (imem_arvalid_o),
       .imem_arready_i        (imem_arready_i),
       .imem_araddr_o         (imem_araddr_o),
@@ -1027,6 +1166,7 @@ module mcu_core_top #(
       .nif_p1_is_rvc_i    (nif_p1_is_rvc_w),
       .nif_acc_err_i      (nif_acc_err_w),
       .nif_acc_err_hi_i   (nif_acc_err_hi_w),
+      .nif_exc_cause_i    (nif_exc_cause_w),
       .fe_pipe_valid_i    (fe_pipe_valid_w),
       .fe_pipe_pc_i       (fe_pipe_pc_w),
       .fe_pipe_insn32_i   (fe_pipe_insn32_w),
@@ -1045,6 +1185,7 @@ module mcu_core_top #(
       .id_is_rvc_o        (id_is_rvc_w),
       .id_acc_err_o       (id_acc_err_w),
       .id_acc_err_hi_o    (id_acc_err_hi_w),
+      .id_exc_cause_o     (id_exc_cause_w),
       .np_dec_o           (np_dec_w),
       .np_id_is_fast_o    (np_id_is_fast_w),
       .np_id_lu_o         (np_id_lu_w),
@@ -1206,6 +1347,7 @@ module mcu_core_top #(
       .ex_i08_tval_o      (ex_i08_tval_w),
       .g_div_trap_en_i    (!chim_op_byte_sel_w),
       .ex_div_trap_o      (ex_div_trap_w),
+      .d_xl_active_i      (d_mmu_active_c || d_pmp_active_c),
       .ex_l0_likely_o     (ex_l0_likely_w),
       .ex_l0_req_v_o      (ex_l0_req_v_w),
       .ex_l0_req_pa_o     (ex_l0_req_pa_w),
@@ -1274,27 +1416,28 @@ module mcu_core_top #(
   mcu_lsu_1p5 #(.RESET_PC(RESET_PC)) u_lsu_1p5 (
       .clk_i                   (clk_i),
       .rst_i                   (rst_lsu_c),
-      .dmem_arvalid_o          (dmem_arvalid_o),
-      .dmem_arready_i          (dmem_arready_i),
-      .dmem_araddr_o           (dmem_araddr_o),
-      .dmem_rvalid_i           (dmem_rvalid_i),
-      .dmem_rready_o           (dmem_rready_o),
-      .dmem_rdata_i            (dmem_rdata_i),
-      .dmem_rresp_i            (dmem_rresp_i),
-      .dmem_rlast_i            (dmem_rlast_i),
-      .dmem_fill256_valid_i    (dmem_fill256_valid_i),
-      .dmem_fill256_data_i     (dmem_fill256_data_i),
-      .dmem_awvalid_o          (dmem_awvalid_o),
-      .dmem_awready_i          (dmem_awready_i),
-      .dmem_awaddr_o           (dmem_awaddr_o),
-      .dmem_wvalid_o           (dmem_wvalid_o),
-      .dmem_wready_i           (dmem_wready_i),
-      .dmem_wdata_o            (dmem_wdata_o),
-      .dmem_wstrb_o            (dmem_wstrb_o),
-      .dmem_wlast_o            (dmem_wlast_o),
-      .dmem_bvalid_i           (dmem_bvalid_i),
-      .dmem_bready_o           (dmem_bready_o),
-      .dmem_bresp_i            (dmem_bresp_i),
+      .dmem_arvalid_o          (lsu_dmem_arvalid_w),
+      .dmem_arready_i          (lsu_dmem_arready_w),
+      .dmem_araddr_o           (lsu_dmem_araddr_w),
+      .dmem_ar_cacheable_o     (lsu_dmem_ar_cacheable_w),
+      .dmem_rvalid_i           (lsu_dmem_rvalid_w),
+      .dmem_rready_o           (lsu_dmem_rready_w),
+      .dmem_rdata_i            (lsu_dmem_rdata_w),
+      .dmem_rresp_i            (lsu_dmem_rresp_w),
+      .dmem_rlast_i            (lsu_dmem_rlast_w),
+      .dmem_fill256_valid_i    (lsu_dmem_fill256_valid_w),
+      .dmem_fill256_data_i     (lsu_dmem_fill256_data_w),
+      .dmem_awvalid_o          (lsu_dmem_awvalid_w),
+      .dmem_awready_i          (lsu_dmem_awready_w),
+      .dmem_awaddr_o           (lsu_dmem_awaddr_w),
+      .dmem_wvalid_o           (lsu_dmem_wvalid_w),
+      .dmem_wready_i           (lsu_dmem_wready_w),
+      .dmem_wdata_o            (lsu_dmem_wdata_w),
+      .dmem_wstrb_o            (lsu_dmem_wstrb_w),
+      .dmem_wlast_o            (lsu_dmem_wlast_w),
+      .dmem_bvalid_i           (lsu_dmem_bvalid_w),
+      .dmem_bready_o           (lsu_dmem_bready_w),
+      .dmem_bresp_i            (lsu_dmem_bresp_w),
       .l0_en_i                 (l0_en_c),
       .l0_dtcm_en_i            (l0_dtcm_en_c),
       .l0_flash_inv_i          (l0_flash_inv_c),
@@ -1360,11 +1503,13 @@ module mcu_core_top #(
       .np_mem_err_from_guest_o (np_mem_err_from_guest_w),
       .np_mem_err_pc_o         (np_mem_err_pc_w),
       .np_mem_err_adr_o        (np_mem_err_adr_w),
+      .np_mem_err_cause_o      (np_mem_err_cause_w),
       .stb_empty_o             (stb_empty_w),
       .stb_drain_active_o      (stb_drain_active_w),
       .stb_bus_err_clr_i       (stb_bus_err_clr_w),
       .stb_bus_err_o           (stb_bus_err_w),
       .stb_bus_err_adr_o       (stb_bus_err_adr_w),
+      .stb_b_err_pulse_o       (stb_b_err_pulse_w),
       .rsv_valid_o             (rsv_valid_w),
       .rsv_addr_o              (rsv_addr_w),
       .rsv_is_dword_o          (rsv_is_dword_w),
@@ -1391,6 +1536,7 @@ module mcu_core_top #(
       .lsu_err_is_oob_o        (lsu_err_is_oob_w),
       .lsu_err_we_o            (lsu_err_we_w),
       .lsu_err_tval_o          (lsu_err_tval_w),
+      .lsu_err_cause_o         (lsu_err_cause_w),
       .lsu_rdata_o             (lsu_rdata_w),
       .lsu_rd_bank_o           (lsu_rd_bank_w),
       .lsu_rd_o                (lsu_rd_w),
@@ -1404,13 +1550,178 @@ module mcu_core_top #(
       .g_wb_gnt_o              (g_wb_gnt_w),
       .g_wb_ack_o              (g_wb_ack_w),
       .g_wb_err_o              (g_wb_err_w),
+      .g_wb_err_cause_o        (g_wb_err_cause_w),
       .g_wb_dat_o              (g_wb_rdat_w),
+      .d_mmu_en_i              (d_mmu_active_c),
+      .d_pmp_en_i              (d_pmp_active_c),
+      .dmmu_req_valid_o        (dmmu_req_valid_w),
+      .dmmu_va_o               (dmmu_va_w),
+      .dmmu_kind_o             (dmmu_kind_w),
+      .dmmu_is_amo_o           (dmmu_is_amo_w),
+      .dmmu_bytes_o            (dmmu_bytes_w),
+      .dmmu_cancel_o           (dmmu_cancel_w),
+      .dmmu_bare_i             (dmmu_bare_w),
+      .dmmu_byp_pmp_ok_i       (dmmu_byp_pmp_ok_w),
+      .dmmu_rsp_valid_i        (dmmu_rsp_valid_w),
+      .dmmu_rsp_pa_i           (dmmu_rsp_pa_w),
+      .dmmu_rsp_pbmt_i         (dmmu_rsp_pbmt_w),
+      .dmmu_rsp_fault_i        (dmmu_rsp_fault_w),
+      .dmmu_rsp_cause_i        (dmmu_rsp_cause_w),
+      .dmmu_rsp_tval_i         (dmmu_rsp_tval_w),
+      .d_bare_pmp_fault_o      (d_bare_pmp_fault_w),
+      .ptw_rd_valid_i          (ptw_rd_valid_w),
+      .ptw_rd_ready_o          (ptw_rd_ready_w),
+      .ptw_rd_addr_i           (ptw_rd_addr_w),
+      .ptw_rd_rsp_valid_o      (ptw_rd_rsp_valid_w),
+      .ptw_rd_rsp_data_o       (ptw_rd_rsp_data_w),
+      .ptw_rd_rsp_err_o        (ptw_rd_rsp_err_w),
       .mbist_en_i              (mb_en_lsu_c),
       .mbist_we_i              (mbist_we_i),
       .mbist_sel_i             (mbist_sel_i[4:2]),
       .mbist_addr_i            (mbist_addr_i[4:0]),
       .mbist_din_i             (mbist_din_i),
       .mbist_dout_o            (mb_lsu_dout_w)
+  );
+
+  // v5.5 16 KiB 2-Way PIPT L1 Data Cache (5x ics55_ecos_sram_512x64_m4, MBIST slots 9..13)
+  mcu_l1d_cache_16k #(
+      .L1D_CACHE_EN (L1D_CACHE_EN)
+  ) u_l1d_cache (
+      .clk_i                (clk_i),
+      .rst_i                (rst_lsu_c),
+      .flush_i              (host_fence_i_q || l0_flash_inv_c || stb_b_err_pulse_w),
+      .s_arvalid_i          (lsu_dmem_arvalid_w),
+      .s_arready_o          (lsu_dmem_arready_w),
+      .s_araddr_i           (lsu_dmem_araddr_w),
+      .s_ar_cacheable_i     (lsu_dmem_ar_cacheable_w),
+      .s_rvalid_o           (lsu_dmem_rvalid_w),
+      .s_rready_i           (lsu_dmem_rready_w),
+      .s_rdata_o            (lsu_dmem_rdata_w),
+      .s_rresp_o            (lsu_dmem_rresp_w),
+      .s_rlast_o            (lsu_dmem_rlast_w),
+      .s_fill256_valid_o    (lsu_dmem_fill256_valid_w),
+      .s_fill256_data_o     (lsu_dmem_fill256_data_w),
+      .s_awvalid_i          (lsu_dmem_awvalid_w),
+      .s_awready_o          (lsu_dmem_awready_w),
+      .s_awaddr_i           (lsu_dmem_awaddr_w),
+      .s_wvalid_i           (lsu_dmem_wvalid_w),
+      .s_wready_o           (lsu_dmem_wready_w),
+      .s_wdata_i            (lsu_dmem_wdata_w),
+      .s_wstrb_i            (lsu_dmem_wstrb_w),
+      .s_wlast_i            (lsu_dmem_wlast_w),
+      .s_bvalid_o           (lsu_dmem_bvalid_w),
+      .s_bready_i           (lsu_dmem_bready_w),
+      .s_bresp_o            (lsu_dmem_bresp_w),
+      .m_arvalid_o          (dmem_arvalid_o),
+      .m_arready_i          (dmem_arready_i),
+      .m_araddr_o           (dmem_araddr_o),
+      .m_arlen_o            (dmem_arlen_o),
+      .m_rvalid_i           (dmem_rvalid_i),
+      .m_rready_o           (dmem_rready_o),
+      .m_rdata_i            (dmem_rdata_i),
+      .m_rresp_i            (dmem_rresp_i),
+      .m_rlast_i            (dmem_rlast_i),
+      .m_fill256_valid_i    (dmem_fill256_valid_i),
+      .m_fill256_data_i     (dmem_fill256_data_i),
+      .m_awvalid_o          (dmem_awvalid_o),
+      .m_awready_i          (dmem_awready_i),
+      .m_awaddr_o           (dmem_awaddr_o),
+      .m_wvalid_o           (dmem_wvalid_o),
+      .m_wready_i           (dmem_wready_i),
+      .m_wdata_o            (dmem_wdata_o),
+      .m_wstrb_o            (dmem_wstrb_o),
+      .m_wlast_o            (dmem_wlast_o),
+      .m_bvalid_i           (dmem_bvalid_i),
+      .m_bready_o           (dmem_bready_o),
+      .m_bresp_i            (dmem_bresp_i),
+      .l1d_pmu_hits_o       (l1d_pmu_hits_raw_w),
+      .l1d_pmu_misses_o     (l1d_pmu_misses_raw_w),
+      .mbist_en_i           (mb_en_l1d_c),
+      .mbist_we_i           (mbist_we_i),
+      .mbist_sel_i          (mb_l1d_idx_c[2:0]),
+      .mbist_addr_i         (mbist_addr_i[8:0]),
+      .mbist_din_i          (mbist_din_i[63:0]),
+      .mbist_dout_o         (l1d_mbist_dout_w)
+  );
+
+  // v5.5 Micro-MMU (Unmodified Canonical mosaic_tlb + mosaic_ptw + mosaic_pmp + 1-Entry Micro-ITLB)
+  mcu_mmu_wrap #(
+      .MMU_EN   (MMU_EN),
+      .PMP_EN   (PMP_EN),
+      .TLB_SETS (8),
+      .TLB_WAYS (2)
+  ) u_mmu_wrap (
+      .clk_i                (clk_i),
+      .rst_i                (rst_csr_c),
+      .priv_i               (priv_w),
+      .d_priv_i             (d_priv_w),
+      .satp_mode_i          (satp_mode_w),
+      .satp_ppn_i           (satp_ppn_w),
+      .satp_asid_i          (satp_asid_w),
+      .sum_i                (mstatus_sum_w),
+      .mxr_i                (mstatus_mxr_w),
+      .pbmte_i              (menvcfg_pbmte_w),
+      .sfence_valid_i       (host_sfence_q),
+      .sfence_va_i          (sfence_va_q),
+      .sfence_has_va_i      (sfence_has_va_q),
+      .sfence_asid_i        (sfence_asid_q),
+      .sfence_has_asid_i    (sfence_has_asid_q),
+      .satp_write_i         (satp_write_w),
+      .pmp_csr_addr_i       (dec_ctl_q.csr_addr),
+      .pmp_csr_we_i         (pmp_csr_we_w),
+      .pmp_csr_wdata_i      (csr_wdata_w),
+      .pmp_csr_rdata_o      (pmp_csr_rdata_w),
+      .pmp_any_locked_o     (pmp_any_locked_w),
+      .stb_empty_i          (stb_empty_w && !stb_drain_active_w),
+      .i_va_i               (immu_va_w),
+      .i_bytes_i            (immu_bytes_w),
+      .i_req_valid_i        (immu_req_valid_w),
+      .i_cancel_i           (immu_cancel_w),
+      .i_uitlb_hit_inc_i    (immu_uitlb_hit_inc_w),
+      .i_hit_o              (immu_hit_w),
+      .i_pa_o               (immu_pa_w),
+      .i_pbmt_o             (immu_pbmt_w),
+      .i_bare_o             (immu_bare_w),
+      .i_pmp_ok_o           (immu_pmp_ok_w),
+      .i_rsp_valid_o        (immu_rsp_valid_w),
+      .i_rsp_pa_o           (immu_rsp_pa_w),
+      .i_rsp_pbmt_o         (immu_rsp_pbmt_w),
+      .i_rsp_fault_o        (immu_rsp_fault_w),
+      .i_rsp_cause_o        (immu_rsp_cause_w),
+      .i_rsp_tval_o         (immu_rsp_tval_w),
+      .d_req_valid_i        (dmmu_req_valid_w),
+      .d_va_i               (dmmu_va_w),
+      .d_kind_i             (dmmu_kind_w),
+      .d_is_amo_i           (dmmu_is_amo_w),
+      .d_bytes_i            (dmmu_bytes_w),
+      .d_cancel_i           (dmmu_cancel_w),
+      .d_bare_o             (dmmu_bare_w),
+      .d_bypass_pa_o        (dmmu_byp_pa_w),
+      .d_bypass_pmp_ok_o    (dmmu_byp_pmp_ok_w),
+      .d_rsp_valid_o        (dmmu_rsp_valid_w),
+      .d_rsp_pa_o           (dmmu_rsp_pa_w),
+      .d_rsp_pbmt_o         (dmmu_rsp_pbmt_w),
+      .d_rsp_fault_o        (dmmu_rsp_fault_w),
+      .d_rsp_cause_o        (dmmu_rsp_cause_w),
+      .d_rsp_tval_o         (dmmu_rsp_tval_w),
+      .ptw_rd_valid_o       (ptw_rd_valid_w),
+      .ptw_rd_ready_i       (ptw_rd_ready_w),
+      .ptw_rd_addr_o        (ptw_rd_addr_w),
+      .ptw_rd_rsp_valid_i   (ptw_rd_rsp_valid_w),
+      .ptw_rd_rsp_data_i    (ptw_rd_rsp_data_w),
+      .ptw_rd_rsp_err_i     (ptw_rd_rsp_err_w),
+      .pmp_bare_fault_inc_i (d_bare_pmp_fault_w || host_ibuf_pmp_fault_q ||
+                             (np_id_handoff_c && id_v_w && id_acc_err_w && if_pmp_active_c && !if_mmu_active_c)),
+      .mmu_pmu_hits_o       (mmu_pmu_hits_raw_w),
+      .mmu_pmu_misses_o     (mmu_pmu_misses_raw_w),
+      .mmu_pmu_walks_o      (mmu_pmu_walks_raw_w),
+      .mmu_pmu_faults_o     (mmu_pmu_faults_raw_w),
+      .obs_uitlb_valid_o    (obs_uitlb_valid_w),
+      .obs_uitlb_vpn_o      (obs_uitlb_vpn_w),
+      .obs_uitlb_ppn_o      (obs_uitlb_ppn_w),
+      .obs_uitlb_pbmt_o     (obs_uitlb_pbmt_w),
+      .obs_tlb_busy_o       (obs_tlb_busy_w),
+      .obs_tlb_gen_o        (obs_tlb_gen_w)
   );
 
   wire [3:0] pipe_wb_guest_cnt_c = (in_guest_pipe_c && wb_v_w)
@@ -1426,7 +1737,11 @@ module mcu_core_top #(
   wire [3:0] guest_retire_cnt_c  = {3'd0, core_guest_retire_q} + {1'b0, fe_retire_cnt_w} +
                                    pipe_wb_guest_cnt_c;
 
-  mcu_csr_pmu_trap #(.RESET_PC(RESET_PC)) u_csr_pmu_trap (
+  mcu_csr_pmu_trap #(
+      .RESET_PC (RESET_PC),
+      .MMU_EN   (MMU_EN),
+      .PMP_EN   (PMP_EN)
+  ) u_csr_pmu_trap (
       .clk_i                 (clk_i),
       .rst_i                 (rst_csr_c),
       .irq_msip_i            (irq_msip_c),
@@ -1443,11 +1758,21 @@ module mcu_core_top #(
       .csr_rs1_idx_i         (dec_ctl_q.rs1),
       .csr_rs1_val_i         (rs1_val_w),
       .csr_wr_en_i           (host_csr_wr_en_c),
+      .csr_writes_i          (dec_ctl_q.csr_writes),
       .csr_rdata_o           (csr_rdata_w),
       .csr_wdata_o           (csr_wdata_w),
       .csr_legal_o           (csr_legal_w),
       .trap_req_i            (mux_trap_req_c),
       .mret_en_i             (host_mret_q),
+      .sret_en_i             (host_sret_q),
+      .pmp_csr_rdata_i       (pmp_csr_rdata_w),
+      .pmp_csr_we_o          (pmp_csr_we_w),
+      .l1d_pmu_hits_i        (l1d_pmu_hits_raw_w),
+      .l1d_pmu_misses_i      (l1d_pmu_misses_raw_w),
+      .mmu_pmu_hits_i        (mmu_pmu_hits_raw_w),
+      .mmu_pmu_misses_i      (mmu_pmu_misses_raw_w),
+      .mmu_pmu_walks_i       (mmu_pmu_walks_raw_w),
+      .mmu_pmu_faults_i      (mmu_pmu_faults_raw_w),
       .retire_cnt_i          (total_retire_cnt_c),
       .guest_retire_cnt_i    (guest_retire_cnt_c),
       .vpu_ops_inc_i         (host_vpu_inc_q || g_vpu_ops_inc_w || vmem_vpu_cnt_inc_w),
@@ -1500,8 +1825,24 @@ module mcu_core_top #(
       .g_greg_flags_i        (g_greg_flags_w),
       .g_vsp_i               (g_vsp_w),
       .g_cf_valid_i          (g_cf_valid_w),
+      .priv_o                (priv_w),
+      .d_priv_o              (d_priv_w),
       .mtvec_o               (mtvec_w),
       .mepc_o                (mepc_w),
+      .stvec_o               (stvec_w),
+      .sepc_o                (sepc_w),
+      .medeleg_o             (medeleg_w),
+      .mideleg_o             (mideleg_w),
+      .satp_mode_o           (satp_mode_w),
+      .satp_ppn_o            (satp_ppn_w),
+      .satp_asid_o           (satp_asid_w),
+      .mstatus_sum_o         (mstatus_sum_w),
+      .mstatus_mxr_o         (mstatus_mxr_w),
+      .mstatus_tvm_o         (mstatus_tvm_w),
+      .mstatus_tw_o          (mstatus_tw_w),
+      .mstatus_tsr_o         (mstatus_tsr_w),
+      .menvcfg_pbmte_o       (menvcfg_pbmte_w),
+      .satp_write_o          (satp_write_w),
       .mstatus_fs_on_o       (mstatus_fs_on_w),
       .mstatus_vs_on_o       (mstatus_vs_on_w),
       .frm_o                 (frm_w),
@@ -1591,6 +1932,7 @@ module mcu_core_top #(
       .ibuf_win64_i          (ibuf_win64_w),
       .ibuf_refill_done_i    (ibuf_refill_done_w),
       .ibuf_refill_err_i     (ibuf_refill_err_w),
+      .ibuf_refill_cause_i   (ibuf_refill_cause_w),
       .g_lookup_pc_o         (g_lookup_pc_w),
       .g_ibuf_refill_start_o (g_ibuf_refill_start_w),
       .g_ibuf_hi_oob_o       (g_ibuf_hi_oob_w),
@@ -1710,6 +2052,7 @@ module mcu_core_top #(
       .g_wb_gnt_i            (g_wb_gnt_w),
       .g_wb_ack_i            (g_wb_ack_w),
       .g_wb_err_i            (g_wb_err_w),
+      .g_wb_err_cause_i      (g_wb_err_cause_w),
       .g_wb_dat_i            (g_wb_rdat_w),
       .g_arch_pc_o           (g_arch_pc_w),
       .g_retire_cnt_o        (fe_retire_cnt_w),
@@ -1832,6 +2175,7 @@ module mcu_core_top #(
     else if (mbist_sel_q == 6'd23)                                                           mbist_dout_o = mb_vpu_dout_w;
     else if (mbist_sel_q == 6'd22)                                                           mbist_dout_o = {64'd0, mb_rf_dout_w};
     else if (mbist_sel_q[5:3] == 3'b010)                                                     mbist_dout_o = {64'd0, mb_bpu_dout_w};
+    else if ((mbist_sel_q >= 6'd9) && (mbist_sel_q <= 6'd13))                                mbist_dout_o = {64'd0, l1d_mbist_dout_w};
     else                                                                                     mbist_dout_o = {64'd0, mb_if_dout_w};
   end
 
@@ -1852,6 +2196,12 @@ module mcu_core_top #(
       l0_pmu_misses_reg_q   <= 64'd0;
       l0_pmu_invs_reg_q     <= 64'd0;
       l0_pmu_scrubs_reg_q   <= 64'd0;
+      l1d_pmu_hits_reg_q    <= 64'd0;
+      l1d_pmu_misses_reg_q  <= 64'd0;
+      mmu_pmu_hits_reg_q    <= 64'd0;
+      mmu_pmu_misses_reg_q  <= 64'd0;
+      mmu_pmu_walks_reg_q   <= 64'd0;
+      mmu_pmu_faults_reg_q  <= 64'd0;
       chim_oob_traps_reg_q  <= 64'd0;
       chim_cstack_ops_reg_q <= 64'd0;
       arch_pc_reg_q         <= RESET_PC;
@@ -1862,6 +2212,12 @@ module mcu_core_top #(
       l0_pmu_misses_reg_q   <= l0_pmu_misses_raw_w;
       l0_pmu_invs_reg_q     <= l0_pmu_invs_raw_w;
       l0_pmu_scrubs_reg_q   <= l0_pmu_scrubs_raw_w;
+      l1d_pmu_hits_reg_q    <= l1d_pmu_hits_raw_w;
+      l1d_pmu_misses_reg_q  <= l1d_pmu_misses_raw_w;
+      mmu_pmu_hits_reg_q    <= mmu_pmu_hits_raw_w;
+      mmu_pmu_misses_reg_q  <= mmu_pmu_misses_raw_w;
+      mmu_pmu_walks_reg_q   <= mmu_pmu_walks_raw_w;
+      mmu_pmu_faults_reg_q  <= mmu_pmu_faults_raw_w;
       chim_oob_traps_reg_q  <= chim_oob_traps_raw_w;
       chim_cstack_ops_reg_q <= chim_cstack_ops_raw_w;
       arch_pc_reg_q         <= arch_pc_raw_c;
@@ -1874,6 +2230,12 @@ module mcu_core_top #(
   assign l0_pmu_misses_o   = ASIC_PIPE_OPT ? l0_pmu_misses_reg_q   : l0_pmu_misses_raw_w;
   assign l0_pmu_invs_o     = ASIC_PIPE_OPT ? l0_pmu_invs_reg_q     : l0_pmu_invs_raw_w;
   assign l0_pmu_scrubs_o   = ASIC_PIPE_OPT ? l0_pmu_scrubs_reg_q   : l0_pmu_scrubs_raw_w;
+  assign l1d_pmu_hits_o    = ASIC_PIPE_OPT ? l1d_pmu_hits_reg_q    : l1d_pmu_hits_raw_w;
+  assign l1d_pmu_misses_o  = ASIC_PIPE_OPT ? l1d_pmu_misses_reg_q  : l1d_pmu_misses_raw_w;
+  assign mmu_pmu_hits_o    = ASIC_PIPE_OPT ? mmu_pmu_hits_reg_q    : mmu_pmu_hits_raw_w;
+  assign mmu_pmu_misses_o  = ASIC_PIPE_OPT ? mmu_pmu_misses_reg_q  : mmu_pmu_misses_raw_w;
+  assign mmu_pmu_walks_o   = ASIC_PIPE_OPT ? mmu_pmu_walks_reg_q   : mmu_pmu_walks_raw_w;
+  assign mmu_pmu_faults_o  = ASIC_PIPE_OPT ? mmu_pmu_faults_reg_q  : mmu_pmu_faults_raw_w;
   assign chim_oob_traps_o  = ASIC_PIPE_OPT ? chim_oob_traps_reg_q  : chim_oob_traps_raw_w;
   assign chim_cstack_ops_o = ASIC_PIPE_OPT ? chim_cstack_ops_reg_q : chim_cstack_ops_raw_w;
   assign arch_pc_o         = ASIC_PIPE_OPT ? arch_pc_reg_q         : arch_pc_raw_c;
@@ -1912,6 +2274,15 @@ module mcu_core_top #(
       vmem_req_q          <= '0;
       core_trap_req_q     <= '0;
       host_mret_q         <= 1'b0;
+      host_sret_q         <= 1'b0;
+      host_sfence_q       <= 1'b0;
+      host_satp_wr_q      <= 1'b0;
+      host_pmp_wr_q       <= 1'b0;
+      host_ibuf_pmp_fault_q <= 1'b0;
+      sfence_va_q         <= 64'd0;
+      sfence_has_va_q     <= 1'b0;
+      sfence_asid_q       <= 16'd0;
+      sfence_has_asid_q   <= 1'b0;
       host_rsv_clr_q      <= 1'b0;
       host_fence_i_q      <= 1'b0;
       bpu_guest_epoch_q   <= 3'd1;
@@ -1942,6 +2313,11 @@ module mcu_core_top #(
       core_trap_req_q.set_oob_seen    <= 1'b0;
       core_trap_req_q.set_last_trap   <= 1'b0;
       host_mret_q         <= 1'b0;
+      host_sret_q         <= 1'b0;
+      host_sfence_q       <= 1'b0;
+      host_satp_wr_q      <= 1'b0;
+      host_pmp_wr_q       <= 1'b0;
+      host_ibuf_pmp_fault_q <= 1'b0;
       host_rsv_clr_q      <= 1'b0;
       host_fence_i_q      <= 1'b0;
       if (host_fence_i_q || (bpu_gflush_c && (bpu_guest_epoch_q == 3'd7))) begin
@@ -1961,8 +2337,10 @@ module mcu_core_top #(
       unique case (st_q)
         CORE_FETCH: begin
           cur_from_guest_q <= 1'b0;
-          if (core_trap_req_q.valid || host_mret_q || host_vset_we_q || fp_pipe_busy_w || fp_ld_skid_v_q || fp_p1_hold_v_q) begin
-            // 1-cycle settle bubble for CSR commit or older committed FP drain!
+          if (core_trap_req_q.valid || host_mret_q || host_sret_q || host_sfence_q ||
+              host_satp_wr_q || host_pmp_wr_q || host_vset_we_q ||
+              fp_pipe_busy_w || fp_ld_skid_v_q || fp_p1_hold_v_q) begin
+            // 1-cycle settle bubble for CSR/MMU/PMP/SRET/SFENCE/FP commit!
           end else if (irq_take_w) begin
             wfi_halt_q                      <= 1'b0;
             host_rsv_clr_q                  <= 1'b1;
@@ -1971,7 +2349,7 @@ module mcu_core_top #(
             core_trap_req_q.epc             <= pc_q;
             core_trap_req_q.cause           <= irq_cause_w;
             core_trap_req_q.tval            <= 64'd0;
-            pc_q                            <= {mtvec_w[63:2], 2'b00};
+            pc_q                            <= calc_trap_vec(irq_cause_w, priv_w, medeleg_w, mideleg_w, mtvec_w, stvec_w);
             ibuf_inval_q                    <= 1'b1;
           end else if (!wfi_halt_q) begin
             if (guest_mode_c) begin
@@ -1981,7 +2359,19 @@ module mcu_core_top #(
             end else if (np_enter_c) begin
               st_q <= CORE_NPIPE;
             end else if (ibuf_hit_w) begin
-              if (!slow_rf_busy_w && !(fpr_scrub_busy_w && slow_is_fp_opc_c)) begin
+              if (if_pmp_active_c && immu_hit_w && !immu_pmp_ok_w && (pc_q[11:3] != 9'h1FF)) begin
+                host_rsv_clr_q        <= 1'b1;
+                host_ibuf_pmp_fault_q <= 1'b1;
+                core_trap_req_q.valid <= 1'b1;
+                core_trap_req_q.epc   <= pc_q;
+                core_trap_req_q.cause <= mosaic_pkg::EXC_INSN_ACCESS;
+                core_trap_req_q.tval  <= pc_q;
+                pc_q                  <= calc_trap_vec(mosaic_pkg::EXC_INSN_ACCESS, priv_w, medeleg_w, mideleg_w, mtvec_w, stvec_w);
+                ibuf_inval_q          <= 1'b1;
+              end else if (if_mmu_active_c && !immu_hit_w && (pc_q[11:3] != 9'h1FF)) begin
+                host_ibuf_refill_q <= 1'b1;
+                st_q               <= CORE_IFETCH_WB;
+              end else if (!slow_rf_busy_w && !(fpr_scrub_busy_w && slow_is_fp_opc_c)) begin
                 cur_pc_q      <= pc_q;
                 cur_ir_q      <= ibuf_win64_w[31:0];
                 cur_is_rvc_q  <= ibuf_fetch_is_rvc_w;
@@ -2002,9 +2392,9 @@ module mcu_core_top #(
               host_rsv_clr_q        <= 1'b1;
               core_trap_req_q.valid <= 1'b1;
               core_trap_req_q.epc   <= pc_q;
-              core_trap_req_q.cause <= mosaic_pkg::EXC_INSN_ACCESS;
-              core_trap_req_q.tval  <= pc_q;
-              pc_q                  <= {mtvec_w[63:2], 2'b00};
+              core_trap_req_q.cause <= {60'd0, ibuf_refill_cause_w};
+              core_trap_req_q.tval  <= ibuf_refill_tval_w;
+              pc_q                  <= calc_trap_vec({60'd0, ibuf_refill_cause_w}, priv_w, medeleg_w, mideleg_w, mtvec_w, stvec_w);
             end
             st_q <= CORE_FETCH;
           end
@@ -2028,9 +2418,9 @@ module mcu_core_top #(
             host_rsv_clr_q        <= 1'b1;
             core_trap_req_q.valid <= 1'b1;
             core_trap_req_q.epc   <= np_mem_err_pc_w;
-            core_trap_req_q.cause <= np_mem_err_we_w ? mosaic_pkg::EXC_STORE_ACCESS : mosaic_pkg::EXC_LOAD_ACCESS;
+            core_trap_req_q.cause <= {60'd0, np_mem_err_cause_w};
             core_trap_req_q.tval  <= np_mem_err_adr_w;
-            pc_q                  <= {mtvec_w[63:2], 2'b00};
+            pc_q                  <= calc_trap_vec({60'd0, np_mem_err_cause_w}, priv_w, medeleg_w, mideleg_w, mtvec_w, stvec_w);
             ibuf_inval_q          <= 1'b1;
             st_q                  <= CORE_FETCH;
           end else if (np_id_handoff_c) begin
@@ -2039,13 +2429,13 @@ module mcu_core_top #(
               ibuf_inval_q <= 1'b1;
               st_q         <= CORE_FETCH;
             end else if (id_v_w && id_acc_err_w) begin
-              // [A0-P1-02]: Precise EXC_INSN_ACCESS from NPIPE I-Cache refill AXI error!
+              // [A0-P1-02] / v5.5: Precise I-side Access / Page Fault from NPIPE!
               host_rsv_clr_q        <= 1'b1;
               core_trap_req_q.valid <= 1'b1;
               core_trap_req_q.epc   <= id_pc_w;
-              core_trap_req_q.cause <= mosaic_pkg::EXC_INSN_ACCESS;
+              core_trap_req_q.cause <= {60'd0, id_exc_cause_w};
               core_trap_req_q.tval  <= id_acc_err_hi_w ? (id_pc_w + 64'd2) : id_pc_w;
-              pc_q                  <= {mtvec_w[63:2], 2'b00};
+              pc_q                  <= calc_trap_vec({60'd0, id_exc_cause_w}, priv_w, medeleg_w, mideleg_w, mtvec_w, stvec_w);
               ibuf_inval_q          <= 1'b1;
               st_q                  <= CORE_FETCH;
             end else if (id_v_w && !np_id_is_fast_w) begin
@@ -2084,7 +2474,7 @@ module mcu_core_top #(
           end
 
           if (fe_trap_req_w.valid) begin
-            pc_q         <= {mtvec_w[63:2], 2'b00};
+            pc_q         <= calc_trap_vec(fe_trap_req_w.cause, priv_w, medeleg_w, mideleg_w, mtvec_w, stvec_w);
             ibuf_inval_q <= 1'b1;
             st_q         <= CORE_FETCH;
           end else if (guest_pipe_trap_c) begin
@@ -2097,6 +2487,7 @@ module mcu_core_top #(
               core_trap_req_q.epc           <= ex_i08_pc_w;
               core_trap_req_q.cause         <= EXC_CHIM_OOB;
               core_trap_req_q.tval          <= ex_i08_tval_w;
+              pc_q                          <= calc_trap_vec(EXC_CHIM_OOB, priv_w, medeleg_w, mideleg_w, mtvec_w, stvec_w);
             end else if (ex_div_trap_w) begin
               // [A0-P1-04]: Stack-mode guest integer div-by-zero / signed div overflow trap!
               core_trap_req_q.set_last_trap <= 1'b1;
@@ -2104,13 +2495,14 @@ module mcu_core_top #(
               core_trap_req_q.epc           <= ex_i08_pc_w;
               core_trap_req_q.cause         <= EXC_CHIM_UNKNOWN_OP;
               core_trap_req_q.tval          <= 64'd0;
+              pc_q                          <= calc_trap_vec(EXC_CHIM_UNKNOWN_OP, priv_w, medeleg_w, mideleg_w, mtvec_w, stvec_w);
             end else begin
               core_trap_req_q.save_guest_mode <= 1'b1;
               core_trap_req_q.epc             <= np_mem_err_pc_w;
-              core_trap_req_q.cause           <= np_mem_err_we_w ? mosaic_pkg::EXC_STORE_ACCESS : mosaic_pkg::EXC_LOAD_ACCESS;
+              core_trap_req_q.cause           <= {60'd0, np_mem_err_cause_w};
               core_trap_req_q.tval            <= np_mem_err_adr_w;
+              pc_q                            <= calc_trap_vec({60'd0, np_mem_err_cause_w}, priv_w, medeleg_w, mideleg_w, mtvec_w, stvec_w);
             end
-            pc_q         <= {mtvec_w[63:2], 2'b00};
             ibuf_inval_q <= 1'b1;
             st_q         <= CORE_FETCH;
           end else if (!in_guest_pipe_w && fe_vmem_req_w.valid) begin
@@ -2131,31 +2523,39 @@ module mcu_core_top #(
 
         // ---- ONE UNIFIED CORE_EXEC (Native Slow RV64 + Complex Chimera-Nano uops!) ----
         CORE_EXEC: begin
-          logic exec_wfi_v, exec_amo_v, exec_vset_v, exec_vldst_v, exec_vop_v, exec_fp_v, exec_csr_v;
+          logic exec_wfi_v, exec_sret_v, exec_sfence_v, exec_amo_v, exec_vset_v, exec_vldst_v, exec_vop_v, exec_fp_v, exec_csr_v;
           logic exec_illegal_v;
           logic [63:0]  exec_eff_a_v;
           logic [2:0]   exec_off3_v;
           logic [15:0]  exec_m16_v;
-          exec_wfi_v   = !cur_from_guest_q && !cur_is_rvc_q && (cur_ir_q == INSN_WFI);
-          exec_amo_v   = !cur_from_guest_q && amo_dec_w.valid;
-          exec_vset_v  = !cur_from_guest_q && rvv_dec_w.is_vset;
-          exec_vldst_v = !cur_from_guest_q && rvv_dec_w.is_ldst;
-          exec_vop_v   = !cur_from_guest_q && rvv_dec_w.is_op;
-          exec_fp_v    = !cur_from_guest_q && cur_fp_dec_w.is_fp_insn;
-          exec_csr_v   = !cur_from_guest_q && (dec_ctl_q.csr_reads || dec_ctl_q.csr_writes);
-          exec_eff_a_v = exec_amo_v          ? rs1_val_w
-                       : exec_is_guest_mem_c ? be_i08_host_adr_w
-                       : (rs1_val_w + (cur_from_guest_q && cur_sb_q.imm_override ? cur_sb_q.imm_val : dec_ctl_q.imm));
-          exec_off3_v  = exec_eff_a_v[2:0];
-          exec_m16_v   = size_to_wstrb16(exec_amo_v ? amo_dec_w.size : dec_ctl_q.mem_size, exec_off3_v);
+          exec_wfi_v    = !cur_from_guest_q && !cur_is_rvc_q && (cur_ir_q == INSN_WFI);
+          exec_sret_v   = MMU_EN && !cur_from_guest_q && !cur_is_rvc_q && (cur_ir_q == INSN_SRET);
+          exec_sfence_v = MMU_EN && !cur_from_guest_q && !cur_is_rvc_q &&
+                          (cur_ir_q[31:25] == 7'b0001001) && (cur_ir_q[14:12] == 3'b000) &&
+                          (cur_ir_q[11:7]  == 5'd0)       && (cur_ir_q[6:0]   == mosaic_pkg::OP_SYSTEM);
+          exec_amo_v    = !cur_from_guest_q && amo_dec_w.valid;
+          exec_vset_v   = !cur_from_guest_q && rvv_dec_w.is_vset;
+          exec_vldst_v  = !cur_from_guest_q && rvv_dec_w.is_ldst;
+          exec_vop_v    = !cur_from_guest_q && rvv_dec_w.is_op;
+          exec_fp_v     = !cur_from_guest_q && cur_fp_dec_w.is_fp_insn;
+          exec_csr_v    = !cur_from_guest_q && (dec_ctl_q.csr_reads || dec_ctl_q.csr_writes);
+          exec_eff_a_v  = exec_amo_v          ? rs1_val_w
+                        : exec_is_guest_mem_c ? be_i08_host_adr_w
+                        : (rs1_val_w + (cur_from_guest_q && cur_sb_q.imm_override ? cur_sb_q.imm_val : dec_ctl_q.imm));
+          exec_off3_v   = exec_eff_a_v[2:0];
+          exec_m16_v    = size_to_wstrb16(exec_amo_v ? amo_dec_w.size : dec_ctl_q.mem_size, exec_off3_v);
           exec_illegal_v =
-            (exec_vset_v  && !mstatus_vs_on_w) ||
-            (exec_vldst_v && (!mstatus_vs_on_w || (vtype_w[63] && !rvv_dec_w.ldst_whole))) ||
-            (exec_vop_v   && (!mstatus_vs_on_w ||
-                              (rvv_dec_w.is_fp && (rvv_dec_w.form == 2'd1) && !mstatus_fs_on_w) ||
-                              (vtype_w[63] && !(cur_ir_q[31:26] == 6'b100111 && cur_ir_q[14:12] == 3'b011)))) ||
-            (exec_fp_v    && (!mstatus_fs_on_w || !cur_fp_dec_w.valid || cur_fp_dec_w.is_load || cur_fp_dec_w.is_store)) ||
-            (!exec_wfi_v && !exec_amo_v && !exec_vset_v && !exec_vldst_v && !exec_vop_v && !exec_fp_v &&
+            (exec_wfi_v    && MMU_EN && (priv_w != PRIV_M) && mstatus_tw_w) ||
+            (exec_sret_v   && ((priv_w == PRIV_U) || ((priv_w == PRIV_S) && mstatus_tsr_w))) ||
+            (exec_sfence_v && ((priv_w == PRIV_U) || ((priv_w == PRIV_S) && mstatus_tvm_w))) ||
+            (!cur_from_guest_q && dec_ctl_q.is_mret && MMU_EN && (priv_w != PRIV_M)) ||
+            (exec_vset_v   && !mstatus_vs_on_w) ||
+            (exec_vldst_v  && (!mstatus_vs_on_w || (vtype_w[63] && !rvv_dec_w.ldst_whole))) ||
+            (exec_vop_v    && (!mstatus_vs_on_w ||
+                               (rvv_dec_w.is_fp && (rvv_dec_w.form == 2'd1) && !mstatus_fs_on_w) ||
+                               (vtype_w[63] && !(cur_ir_q[31:26] == 6'b100111 && cur_ir_q[14:12] == 3'b011)))) ||
+            (exec_fp_v     && (!mstatus_fs_on_w || !cur_fp_dec_w.valid || cur_fp_dec_w.is_load || cur_fp_dec_w.is_store)) ||
+            (!exec_wfi_v && !exec_sret_v && !exec_sfence_v && !exec_amo_v && !exec_vset_v && !exec_vldst_v && !exec_vop_v && !exec_fp_v &&
              (!dec_ctl_q.valid || (exec_csr_v && !csr_legal_w)));
 
           if (exec_illegal_v) begin
@@ -2164,7 +2564,7 @@ module mcu_core_top #(
             core_trap_req_q.epc   <= cur_pc_q;
             core_trap_req_q.cause <= mosaic_pkg::EXC_ILLEGAL_INSN;
             core_trap_req_q.tval  <= {32'd0, cur_ir_q};
-            pc_q                  <= {mtvec_w[63:2], 2'b00};
+            pc_q                  <= calc_trap_vec(mosaic_pkg::EXC_ILLEGAL_INSN, priv_w, medeleg_w, mideleg_w, mtvec_w, stvec_w);
             ibuf_inval_q          <= 1'b1;
             st_q                  <= CORE_FETCH;
           end else if (exec_wfi_v) begin
@@ -2172,6 +2572,27 @@ module mcu_core_top #(
             pc_q          <= cur_next_pc_q;
             core_retire_q <= 1'b1;
             st_q          <= CORE_FETCH;
+          end else if (exec_sret_v) begin
+            host_rsv_clr_q <= 1'b1;
+            host_sret_q    <= 1'b1;
+            pc_q           <= {sepc_w[63:1], 1'b0};
+            ibuf_inval_q   <= 1'b1;
+            core_retire_q  <= 1'b1;
+            st_q           <= CORE_FETCH;
+          end else if (exec_sfence_v) begin
+            // Drain Posted STB & I-Cache fill before flushing TLB + micro-ITLB + IBUF!
+            if (stb_empty_w && !stb_drain_active_w && !ic_fill_busy_w) begin
+              host_rsv_clr_q    <= 1'b1;
+              host_sfence_q     <= 1'b1;
+              sfence_va_q       <= rs1_val_w;
+              sfence_has_va_q   <= (cur_ir_q[19:15] != 5'd0);
+              sfence_asid_q     <= rs2_val_w[15:0];
+              sfence_has_asid_q <= (cur_ir_q[24:20] != 5'd0);
+              ibuf_inval_q      <= 1'b1;
+              pc_q              <= cur_next_pc_q;
+              core_retire_q     <= 1'b1;
+              st_q              <= CORE_FETCH;
+            end
           end else if (exec_amo_v) begin
             // [A0-P0-04]: Strict natural-alignment traps on LR/SC/AMO/AMOCAS BEFORE any bus/RF side effect!
             logic amo_misalign_v;
@@ -2180,13 +2601,15 @@ module mcu_core_top #(
                              ((amo_dec_w.size == 3'b011) && |rs1_val_w[2:0])  ||
                              ((amo_dec_w.size == 3'b100) && |rs1_val_w[3:0]);
             if (amo_misalign_v) begin
+              logic [63:0] amo_mis_cause_v;
+              amo_mis_cause_v       = amo_dec_w.is_lr ? mosaic_pkg::EXC_LOAD_MISALIGNED
+                                                      : mosaic_pkg::EXC_STORE_MISALIGNED;
               host_rsv_clr_q        <= 1'b1;
               core_trap_req_q.valid <= 1'b1;
               core_trap_req_q.epc   <= cur_pc_q;
-              core_trap_req_q.cause <= amo_dec_w.is_lr ? mosaic_pkg::EXC_LOAD_MISALIGNED
-                                                       : mosaic_pkg::EXC_STORE_MISALIGNED;
+              core_trap_req_q.cause <= amo_mis_cause_v;
               core_trap_req_q.tval  <= rs1_val_w;
-              pc_q                  <= {mtvec_w[63:2], 2'b00};
+              pc_q                  <= calc_trap_vec(amo_mis_cause_v, priv_w, medeleg_w, mideleg_w, mtvec_w, stvec_w);
               ibuf_inval_q          <= 1'b1;
               st_q                  <= CORE_FETCH;
             end else if (amo_dec_w.is_lr) begin
@@ -2308,12 +2731,17 @@ module mcu_core_top #(
               end
             end
           end else if (!cur_from_guest_q && dec_ctl_q.is_ecall) begin
+            logic [63:0] ecall_cause_v;
+            ecall_cause_v         = !MMU_EN            ? mosaic_pkg::EXC_ECALL_M
+                                  : (priv_w == PRIV_U) ? mosaic_pkg::EXC_ECALL_U
+                                  : (priv_w == PRIV_S) ? mosaic_pkg::EXC_ECALL_S
+                                                       : mosaic_pkg::EXC_ECALL_M;
             host_rsv_clr_q        <= 1'b1;
             core_trap_req_q.valid <= 1'b1;
             core_trap_req_q.epc   <= cur_pc_q;
-            core_trap_req_q.cause <= mosaic_pkg::EXC_ECALL_M;
+            core_trap_req_q.cause <= ecall_cause_v;
             core_trap_req_q.tval  <= 64'd0;
-            pc_q                  <= {mtvec_w[63:2], 2'b00};
+            pc_q                  <= calc_trap_vec(ecall_cause_v, priv_w, medeleg_w, mideleg_w, mtvec_w, stvec_w);
             ibuf_inval_q          <= 1'b1;
             st_q                  <= CORE_FETCH;
           end else if (!cur_from_guest_q && dec_ctl_q.is_ebreak) begin
@@ -2322,7 +2750,7 @@ module mcu_core_top #(
             core_trap_req_q.epc   <= cur_pc_q;
             core_trap_req_q.cause <= mosaic_pkg::EXC_BREAKPOINT;
             core_trap_req_q.tval  <= cur_pc_q;
-            pc_q                  <= {mtvec_w[63:2], 2'b00};
+            pc_q                  <= calc_trap_vec(mosaic_pkg::EXC_BREAKPOINT, priv_w, medeleg_w, mideleg_w, mtvec_w, stvec_w);
             ibuf_inval_q          <= 1'b1;
             st_q                  <= CORE_FETCH;
           end else if (!cur_from_guest_q && dec_ctl_q.is_mret) begin
@@ -2355,7 +2783,7 @@ module mcu_core_top #(
               core_trap_req_q.tval          <= 64'd0;
               be_done_q                     <= 1'b1;
               be_err_q                      <= 1'b1;
-              pc_q                          <= {mtvec_w[63:2], 2'b00};
+              pc_q                          <= calc_trap_vec(EXC_CHIM_UNKNOWN_OP, priv_w, medeleg_w, mideleg_w, mtvec_w, stvec_w);
               ibuf_inval_q                  <= 1'b1;
               st_q                          <= CORE_FETCH;
             end else if (md_req_r_w) begin
@@ -2395,7 +2823,7 @@ module mcu_core_top #(
             core_trap_req_q.tval          <= rs1_val_w + {32'd0, cur_sb_q.imm_val[31:0]};
             be_done_q                     <= 1'b1;
             be_err_q                      <= 1'b1;
-            pc_q                          <= {mtvec_w[63:2], 2'b00};
+            pc_q                          <= calc_trap_vec(EXC_CHIM_OOB, priv_w, medeleg_w, mideleg_w, mtvec_w, stvec_w);
             ibuf_inval_q                  <= 1'b1;
             st_q                          <= CORE_FETCH;
           end else if (exec_csr_v) begin
@@ -2411,7 +2839,15 @@ module mcu_core_top #(
               rf_wb_addr_q <= rd_idx_c;
               rf_wb_data_q <= csr_rdata_w;
             end
-            if (dec_ctl_q.csr_writes && (dec_ctl_q.csr_addr == CSR_CHIM_MODE)) ibuf_inval_q <= 1'b1;
+            if (satp_write_w || pmp_csr_we_w) begin
+              host_rsv_clr_q <= 1'b1;
+              ibuf_inval_q   <= 1'b1;
+              host_satp_wr_q <= satp_write_w;
+              host_pmp_wr_q  <= pmp_csr_we_w;
+            end else if (dec_ctl_q.csr_writes &&
+                         ((dec_ctl_q.csr_addr == CSR_CHIM_MODE) || (dec_ctl_q.csr_addr == CSR_MENVCFG))) begin
+              ibuf_inval_q <= 1'b1;
+            end
             pc_q          <= cur_next_pc_q;
             core_retire_q <= 1'b1;
             st_q          <= CORE_FETCH;
@@ -2518,15 +2954,16 @@ module mcu_core_top #(
                 core_trap_req_q.set_last_trap <= 1'b1;
                 core_trap_req_q.last_trap     <= 8'd20;
                 core_trap_req_q.cause         <= EXC_CHIM_OOB;
+                pc_q                          <= calc_trap_vec(EXC_CHIM_OOB, priv_w, medeleg_w, mideleg_w, mtvec_w, stvec_w);
               end else begin
                 core_trap_req_q.save_guest_mode <= cur_from_guest_q;
-                core_trap_req_q.cause <= lsu_err_we_w ? mosaic_pkg::EXC_STORE_ACCESS : mosaic_pkg::EXC_LOAD_ACCESS;
+                core_trap_req_q.cause           <= {60'd0, lsu_err_cause_w};
+                pc_q                            <= calc_trap_vec({60'd0, lsu_err_cause_w}, priv_w, medeleg_w, mideleg_w, mtvec_w, stvec_w);
               end
               if (cur_from_guest_q) begin
                 be_done_q <= 1'b1;
                 be_err_q  <= 1'b1;
               end
-              pc_q         <= {mtvec_w[63:2], 2'b00};
               ibuf_inval_q <= 1'b1;
               st_q         <= CORE_FETCH;
             end else begin
@@ -2560,7 +2997,7 @@ module mcu_core_top #(
               core_trap_req_q.epc   <= cur_pc_q;
               core_trap_req_q.cause <= mosaic_pkg::EXC_ILLEGAL_INSN;
               core_trap_req_q.tval  <= {32'd0, cur_ir_q};
-              pc_q                  <= {mtvec_w[63:2], 2'b00};
+              pc_q                  <= calc_trap_vec(mosaic_pkg::EXC_ILLEGAL_INSN, priv_w, medeleg_w, mideleg_w, mtvec_w, stvec_w);
               ibuf_inval_q          <= 1'b1;
             end else begin
               host_vpu_inc_q    <= 1'b1;
@@ -2602,14 +3039,20 @@ module mcu_core_top #(
 
   /* verilator lint_off UNUSEDSIGNAL */
   wire unused_top_ok_w = &{1'b0, ASIC_ICS55_OPT, ASIC_PIPE_OPT, ibuf_refill_busy_w, lsu_busy_w, dec_ctl_q, np_dec_w,
-                           mbist_addr_i[10:9],
+                           mbist_addr_i[10:9], mb_l1d_idx_c[5:3],
                            cur_sb_q, chim_local_idx_w, nif_consume_w, id_from_guest_w,
                            ex_from_guest_w, ex_next_pc_w, wb_from_guest_w, np_mem_err_from_guest_w,
+                           np_mem_err_we_w, lsu_err_we_w, immu_bare_w, dmmu_byp_pa_w,
+                           obs_uitlb_valid_w, obs_uitlb_vpn_w, obs_uitlb_ppn_w, obs_uitlb_pbmt_w,
+                           obs_tlb_busy_w, obs_tlb_gen_w,
                            mem_fwd_data_w, mem_ld_hi0_w, cur_fp_dec_w, sca0_rsp_w, sca1_rsp_w, scad_rsp_w,
                            ex_fp_rs1_w, ex_fp_rs2_w, ex_fp_rs3_w,
                            ex_p1_fp_rs1_w, ex_p1_fp_rs2_w, ex_p1_fp_rs3_w,
                            ic_pmu_hits_reg_q, ic_pmu_misses_reg_q, l0_pmu_hits_reg_q, l0_pmu_misses_reg_q,
-                           l0_pmu_invs_reg_q, l0_pmu_scrubs_reg_q, chim_oob_traps_reg_q, chim_cstack_ops_reg_q,
+                           l0_pmu_invs_reg_q, l0_pmu_scrubs_reg_q,
+                           l1d_pmu_hits_reg_q, l1d_pmu_misses_reg_q,
+                           mmu_pmu_hits_reg_q, mmu_pmu_misses_reg_q, mmu_pmu_walks_reg_q, mmu_pmu_faults_reg_q,
+                           chim_oob_traps_reg_q, chim_cstack_ops_reg_q,
                            arch_pc_reg_q, rst_top_q, rst_if_q, rst_bpu_q, rst_id_q, rst_ex_q,
                            rst_lsu_q, rst_csr_q, rst_fe_q, rst_vpu_q, irq_msip_q, irq_mtip_q, irq_meip_q,
                            l0_en_q, l0_dtcm_en_q, l0_flash_inv_q, l0_domain_id_q, l0_clear_ctrs_q};
