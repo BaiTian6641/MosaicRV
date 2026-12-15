@@ -22,8 +22,9 @@
 //     4KB-Boundary & Illegal-Burst (`SLVERR`) + Unmapped (`DECERR`) Responder,
 //     and 64-Bit Hardware Telemetry (`perf_txn_cnt_o`, `perf_err_cnt_o`).
 //   * Clean 2-Tier Topology (4 Fast Slave Ports):
-//       - SLV0 (`0x4000_0000..0x7FFF_FFFF`): 64 KiB L2 / 1 GiB DDR3 (+256b L0 fill!)
-//       - SLV1 (`0x2000_0000..0x207F_FFFF`): 32 KiB Hardware XIP Cache+Prefetch
+//       - SLV0 (`0x4000_0000..0x7FFF_FFFF`): On-Chip Main SRAM / L2 / DDR3 (+256b L0 fill!)
+//       - SLV1 (`0x2000_0000..0x20FF_FFFF` Flash CS0#, `0x3000_0000..0x30FF_FFFF` PSRAM CS1#):
+//         32 KiB Hardware Dual-CS XIP/PSRAM Cache+Prefetch (full R/W + 256b fill!)
 //       - SLV2 (`0x8000_0000..0x8000_3FFF`): 16 KiB Stage-0 BootROM (Port B)
 //       - SLV3 (`0x0200_0000`, `0x1000_0000..0x1005_00FF`): MMIO Sub-Bridge
 //
@@ -122,10 +123,10 @@ module tang_axi4_smart_hub #(
     input  logic [1:0]   s0_bresp_i,
     input  logic [1:0]   s0_bid_i,
 
-    // ----------------------------------------------------------------- SLV1: 32 KiB XIP Cache + Prefetch
+    // ----------------------------------------------------------------- SLV1: 32 KiB Dual-CS XIP Flash/PSRAM Cache
     output logic         s1_arvalid_o,
     input  logic         s1_arready_i,
-    output logic [22:0]  s1_araddr_o,
+    output logic [24:0]  s1_araddr_o,       // [24]=0 Flash CS0# (0x20xx), [24]=1 PSRAM CS1# (0x30xx)
     output logic [7:0]   s1_arlen_o,
     output logic [1:0]   s1_arid_o,
     input  logic         s1_rvalid_i,
@@ -134,14 +135,21 @@ module tang_axi4_smart_hub #(
     input  logic [1:0]   s1_rresp_i,
     input  logic         s1_rlast_i,
     input  logic [1:0]   s1_rid_i,
+    input  logic         s1_fill256_valid_i = 1'b0,
+    input  logic [255:0] s1_fill256_data_i  = 256'd0,
 
     output logic         s1_awvalid_o,
     input  logic         s1_awready_i,
+    output logic [24:0]  s1_awaddr_o,
+    output logic [1:0]   s1_awid_o,
     output logic         s1_wvalid_o,
     input  logic         s1_wready_i,
+    output logic [63:0]  s1_wdata_o,
+    output logic [7:0]   s1_wstrb_o,
     input  logic         s1_bvalid_i,
     output logic         s1_bready_o,
     input  logic [1:0]   s1_bresp_i,
+    input  logic [1:0]   s1_bid_i           = 2'd0,
 
     // ----------------------------------------------------------------- SLV2: 16 KiB BootROM Port B (WB)
     output logic         bram_wb_cyc_o,
@@ -230,8 +238,8 @@ module tang_axi4_smart_hub #(
     if ((len != 8'd0) && ({1'b0, addr[11:3]} + {2'd0, len} >= 10'd512)) begin
       return S_IDX_W'(ERR_SLAVE);
     end
-    if ((addr[63:32] == 32'd0) && (addr[31:30] == 2'b01)) return 3'd0; // SLV0: 1 GiB DDR3 / 64 KiB L2
-    if ((addr[63:32] == 32'd0) && (addr[31:23] == 9'h040))return 3'd1; // SLV1: 8 MiB XIP Cache+Prefetch
+    if ((addr[63:32] == 32'd0) && (addr[31:30] == 2'b01)) return 3'd0; // SLV0: On-Chip Main SRAM / L2 / DDR3
+    if ((addr[63:32] == 32'd0) && ((addr[31:24] == 8'h20) || (addr[31:24] == 8'h30))) return 3'd1; // SLV1: 16 MiB Flash (0x20xx) + 16 MiB QSPI PSRAM (0x30xx)
     if ((addr[63:32] == 32'd0) && (addr[31:14] == 18'h20000)) return 3'd2; // SLV2: 16 KiB BootROM
     if ((len == 8'd0) && (decode_mmio_sub(addr) != MMIO_NONE)) return 3'd3; // SLV3: MMIO Peripheral Sub-Bridge (single-beat)
     return S_IDX_W'(ERR_SLAVE);
@@ -592,10 +600,14 @@ module tang_axi4_smart_hub #(
     end
   end
 
-  // Direct 256-Bit L2 -> Core-Internal Tile-L0 Line-Fill Return (Skid-aligned with M1 R!)
-  wire mm_fill256_v_c       = rd_busy_q[1] && (rd_tgt_q[1] == 3'd0) && s_rd_gnt[0][1] &&
-                              !s_rd_timeout[0] && s0_fill256_valid_i;
-  assign mm_ruser1_c        = {mm_fill256_v_c, s0_fill256_data_i};
+  // Direct 256-Bit SLV0 (Main SRAM/L2) + SLV1 (XIP$/PSRAM) -> Core-Internal Tile-L0 Line-Fill Return (Skid-aligned with M1 R!)
+  wire         mm_fill256_s0_v_c = rd_busy_q[1] && (rd_tgt_q[1] == 3'd0) && s_rd_gnt[0][1] &&
+                                   !s_rd_timeout[0] && s0_fill256_valid_i;
+  wire         mm_fill256_s1_v_c = rd_busy_q[1] && (rd_tgt_q[1] == 3'd1) && s_rd_gnt[1][1] &&
+                                   !s_rd_timeout[1] && s1_fill256_valid_i;
+  wire         mm_fill256_v_c    = mm_fill256_s0_v_c || mm_fill256_s1_v_c;
+  wire [255:0] mm_fill256_d_c    = mm_fill256_s1_v_c ? s1_fill256_data_i : s0_fill256_data_i;
+  assign mm_ruser1_c             = {mm_fill256_v_c, mm_fill256_d_c};
   assign {m1_fill256_valid_o, m1_fill256_data_o} = m1_ruser_w;
 
   // =========================================================================
@@ -785,10 +797,10 @@ module tang_axi4_smart_hub #(
   assign si_bresp[0]     = s0_bresp_i;
   assign si_bid[0]       = {2'd0, s0_bid_i};
 
-  // ---- SLV1: 32 KiB Hardware XIP Cache + Next-Line Stream Prefetcher ----
+  // ---- SLV1: 32 KiB Dual-CS Hardware XIP Flash (CS0#) / QSPI PSRAM (CS1#) Cache ----
   assign s1_arvalid_o    = so_arvalid[1];
   assign si_arready[1]   = s1_arready_i;
-  assign s1_araddr_o     = so_araddr[1][22:0];
+  assign s1_araddr_o     = {so_araddr[1][28], so_araddr[1][23:0]};
   assign s1_arlen_o      = so_arlen[1];
   assign s1_arid_o       = so_arid[1][1:0];
   assign si_rvalid[1]    = s1_rvalid_i;
@@ -800,12 +812,16 @@ module tang_axi4_smart_hub #(
 
   assign s1_awvalid_o    = so_awvalid[1];
   assign si_awready[1]   = s1_awready_i;
+  assign s1_awaddr_o     = {so_awaddr[1][28], so_awaddr[1][23:0]};
+  assign s1_awid_o       = so_awid[1][1:0];
   assign s1_wvalid_o     = so_wvalid[1];
   assign si_wready[1]    = s1_wready_i;
+  assign s1_wdata_o      = so_wdata[1];
+  assign s1_wstrb_o      = so_wstrb[1];
   assign si_bvalid[1]    = s1_bvalid_i;
   assign s1_bready_o     = so_bready[1];
   assign si_bresp[1]     = s1_bresp_i;
-  assign si_bid[1]       = so_awid[1];
+  assign si_bid[1]       = {2'd0, s1_bid_i};
 
   // ---- SLV2: 16 KiB Stage-0 BootROM Port B (Thin AXI4 -> 1RW WB Bridge) ----
   logic        s2_busy_q, s2_we_q, s2_err_q, s2_ack_hold_q;

@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: Apache-2.0
+# ============================================================================
+# verify/Makefile.v55_mmu_formal -- Standalone W1.5 (Lake Wingra) v5.5 Track B
+# Verification Fragment:
+#   * formal-v55-mmu  : Gate 1 SymbiYosys MMU + Tile-L0 Formal Proof Suite
+#       (bmc_mmu + prove_mmu + cover_mmu + 6/6 MOSAIC_TLB_MUTANT_* kills!)
+#   * sim-v55-sram-xip: Standalone Verilator -Wall suite for:
+#       - tang_main_sram_axi (64 KiB, 256 KiB, 1024 KiB + ICS55 ASIC 16-macro MBIST)
+#       - tang_xip_cache_prefetch + dual-CS tang_spi_flash (Flash CS0# + PSRAM CS1#)
+#       - tang_axi4_smart_hub (PIPE_SLAVE=0 & PIPE_SLAVE=1) + SLV0 SRAM + SLV1 XIP/PSRAM
+#
+# Invoke from `products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/`:
+#   make -f verify/Makefile.v55_mmu_formal formal-v55-mmu
+#   make -f verify/Makefile.v55_mmu_formal sim-v55-sram-xip
+# ============================================================================
+
+VERILATOR  ?= verilator
+SBY        ?= sby
+BUILD_JOBS ?= 8
+BUILD_DIR  := build/v55_track_b
+FORMAL_DIR := $(BUILD_DIR)/formal_w15_mmu_a0
+
+HUB_RTL    := rtl/soc/rr_arbiter.sv \
+              rtl/soc/skid_buffer.sv \
+              rtl/soc/tang_axi4_reg_slice64.sv \
+              rtl/soc/tang_axi4_smart_hub.sv
+
+ASIC_DIR   := pnr/icsprout55_v5_asic/rtl_asic_overrides
+
+.PHONY: formal-v55-mmu sim-v55-sram-xip sim-v55-sram-xip-build all-track-b clean-v55
+
+formal-v55-mmu:
+	@mkdir -p $(FORMAL_DIR)
+	@SBY_PY_BIN="$$(ls -d /opt/homebrew/Cellar/sby/*/libexec/bin 2>/dev/null | head -n 1)"; \
+	if [ -n "$$SBY_PY_BIN" ]; then export PATH="$$SBY_PY_BIN:$$PATH"; fi; \
+	echo "=== [Gate 1 MMU FORMAL] Running w15_mmu_a0 (bmc + prove + cover + 6/6 mutants) ==="; \
+	$(SBY) -f --prefix $(FORMAL_DIR)/w15_mmu_a0 verify/formal_w15_mmu_a0/w15_mmu_a0.sby
+	@echo "PASS: W1.5 v5.5 Gate 1 MMU Formal Suite PASSED (bmc + prove + cover + 6/6 mutants KILLED)!"
+
+sim-v55-sram-xip-build:
+	@mkdir -p $(BUILD_DIR)/sram64 $(BUILD_DIR)/sram256 $(BUILD_DIR)/sram1024 \
+	          $(BUILD_DIR)/sram64_asic $(BUILD_DIR)/xip_psram $(BUILD_DIR)/hub_p0 $(BUILD_DIR)/hub_p1
+	@for kb in 64 256 1024; do \
+	  $(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) -Wall -Wno-DECLFILENAME \
+	    -GMAIN_SRAM_KB=$$kb --Mdir $(BUILD_DIR)/sram$$kb -o sim_sram$$kb \
+	    --top-module tang_main_sram_axi \
+	    -CFLAGS "-O2 -std=c++17 -DTEST_MAIN_SRAM -DMAIN_SRAM_KB_VAL=$$kb" \
+	    rtl/mem/tang_main_sram_axi.sv verify/tb_v55_sram_xip_psram.cpp || exit 1; \
+	done
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) -Wall -Wno-DECLFILENAME \
+	  -GMAIN_SRAM_KB=64 -DICS55_POISON_INIT \
+	  --Mdir $(BUILD_DIR)/sram64_asic -o sim_sram64_asic \
+	  --top-module tang_main_sram_axi \
+	  -CFLAGS "-O2 -std=c++17 -DTEST_MAIN_SRAM -DTEST_ASIC_MBIST -DMAIN_SRAM_KB_VAL=64" \
+	  $(ASIC_DIR)/ics55_sram_sim_models.sv $(ASIC_DIR)/tang_main_sram_axi.sv \
+	  verify/tb_v55_sram_xip_psram.cpp
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) -Wall -Wno-DECLFILENAME \
+	  --Mdir $(BUILD_DIR)/xip_psram -o sim_xip_psram \
+	  --top-module tb_v55_xip_psram_wrap \
+	  -CFLAGS "-O2 -std=c++17 -DTEST_XIP_PSRAM" \
+	  rtl/mem/tang_xip_cache_prefetch.sv rtl/soc/tang_spi_flash.sv \
+	  verify/tb_v55_sram_xip_psram_subsys.sv verify/tb_v55_sram_xip_psram.cpp
+	@for ps in 0 1; do \
+	  $(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) -Wall -Wno-DECLFILENAME \
+	    -GPIPE_SLAVE=$$ps -GMAIN_SRAM_KB=64 \
+	    --Mdir $(BUILD_DIR)/hub_p$$ps -o sim_hub_p$$ps \
+	    --top-module tb_v55_hub_subsys_wrap \
+	    -CFLAGS "-O2 -std=c++17 -DTEST_HUB_SUBSYS" \
+	    $(HUB_RTL) rtl/mem/tang_main_sram_axi.sv rtl/mem/tang_xip_cache_prefetch.sv \
+	    rtl/soc/tang_spi_flash.sv verify/tb_v55_sram_xip_psram_subsys.sv \
+	    verify/tb_v55_sram_xip_psram.cpp || exit 1; \
+	done
+
+sim-v55-sram-xip: sim-v55-sram-xip-build
+	./$(BUILD_DIR)/sram64/sim_sram64
+	./$(BUILD_DIR)/sram256/sim_sram256
+	./$(BUILD_DIR)/sram1024/sim_sram1024
+	./$(BUILD_DIR)/sram64_asic/sim_sram64_asic
+	./$(BUILD_DIR)/xip_psram/sim_xip_psram
+	./$(BUILD_DIR)/hub_p0/sim_hub_p0 PIPE_SLAVE=0
+	./$(BUILD_DIR)/hub_p1/sim_hub_p1 PIPE_SLAVE=1
+	@echo "PASS: ALL 7/7 Track B SRAM / XIP / PSRAM / SmartHub Verilator binaries PASSED!"
+
+all-track-b: sim-v55-sram-xip formal-v55-mmu
+
+clean-v55:
+	rm -rf $(BUILD_DIR)
