@@ -1071,7 +1071,10 @@ module mcu_if_stage #(
         ibuf_g3_ok_q        <= 1'b0;
         ibuf_pmp_hi_is_g3_q <= 1'b0;
         if ((ibuf_st_q == IBUF_RD0) || (ibuf_st_q == IBUF_RD1)) begin
-          if (ibuf_ar_sent_q && imem_rvalid_i) begin
+          if (ic_fill_active_q && !ibuf_ar_sent_q) begin
+            ibuf_ar_sent_q <= 1'b0;
+            ibuf_st_q      <= IBUF_IDLE;
+          end else if (ibuf_ar_sent_q && imem_rvalid_i) begin
             ibuf_ar_sent_q <= 1'b0;
             ibuf_st_q      <= IBUF_IDLE;
           end else begin

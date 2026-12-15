@@ -513,7 +513,23 @@ sim-mbist58:
 V55_MMU_DIR := $(BUILD_DIR)/v55_core_mmu
 
 sim-v55-core-mmu:
-	@mkdir -p $(V55_MMU_DIR)/fpga_byp $(V55_MMU_DIR)/fpga_full $(V55_MMU_DIR)/asic_full $(V55_MMU_DIR)/rt_byp
+	@mkdir -p $(V55_MMU_DIR)/fpga_byp $(V55_MMU_DIR)/fpga_full $(V55_MMU_DIR)/asic_full $(V55_MMU_DIR)/rt_byp \
+	          $(V55_MMU_DIR)/if_fpga $(V55_MMU_DIR)/if_asic
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	  -Wall -Wno-DECLFILENAME -Wno-UNUSEDPARAM $(INC_FLAGS) \
+	  --Mdir $(V55_MMU_DIR)/if_fpga -o sim_v55_if_fpga \
+	  --top-module mcu_if_stage -CFLAGS "-O2 -std=c++17" \
+	  $(CORE_RTL_DIR)/mosaic_pkg.sv rtl/mcu_core/mcu_core_pkg.sv \
+	  rtl/mcu_core/mcu_icache_32k.sv rtl/mcu_core/mcu_if_stage.sv \
+	  verify/tb_v55_if_p1new1.cpp
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
+	  -Wall -Wno-DECLFILENAME -Wno-UNUSEDPARAM -DICS55_POISON_INIT -GASIC_PIPE_OPT=1 $(INC_FLAGS) -I$(ASIC_OVR_DIR) \
+	  --Mdir $(V55_MMU_DIR)/if_asic -o sim_v55_if_asic \
+	  --top-module mcu_if_stage -CFLAGS "-O2 -std=c++17 -DIS_ASIC_BUILD" \
+	  $(CORE_RTL_DIR)/mosaic_pkg.sv $(ASIC_OVR_DIR)/ics55_sram_sim_models.sv \
+	  $(ASIC_OVR_DIR)/ics55_sram_1r1w_helpers.sv rtl/mcu_core/mcu_core_pkg.sv \
+	  $(ASIC_OVR_DIR)/mcu_icache_32k.sv $(ASIC_OVR_DIR)/mcu_if_stage.sv \
+	  verify/tb_v55_if_p1new1.cpp
 	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
 	  -Wall -Wno-DECLFILENAME -GMMU_EN=0 -GPMP_EN=0 -GL1D_CACHE_EN=0 $(INC_FLAGS) \
 	  --Mdir $(V55_MMU_DIR)/fpga_byp -o sim_v55_fpga_byp \
@@ -534,19 +550,22 @@ sim-v55-core-mmu:
 	  --Mdir $(V55_MMU_DIR)/rt_byp -o sim_v55_rt_byp \
 	  --top-module mcu_core_top -CFLAGS "-O2 -std=c++17" \
 	  $(CORE_ONLY_RTL) verify/tb_v51_core_redteam.cpp
-	@echo "=== [v5.5 1/5] MMU_EN=0, L1D=0 Bare Latency Baseline ==="
+	@echo "=== [v5.5 1/6] MMU_EN=0, L1D=0 Bare Latency Baseline ==="
 	./$(V55_MMU_DIR)/fpga_byp/sim_v55_fpga_byp --mode=bare-latency --bypass > $(V55_MMU_DIR)/bare_byp.txt && cat $(V55_MMU_DIR)/bare_byp.txt
-	@echo "=== [v5.5 2/5] MMU_EN=1, L1D=1 Bare Latency Parity & 12 KiB L1D Hit ==="
+	@echo "=== [v5.5 2/6] MMU_EN=1, L1D=1 Bare Latency Parity & 12 KiB L1D Hit ==="
 	./$(V55_MMU_DIR)/fpga_full/sim_v55_fpga_full --mode=bare-latency > $(V55_MMU_DIR)/bare_full.txt && cat $(V55_MMU_DIR)/bare_full.txt
 	@python3 -B -c 'import re,sys; a=open("$(V55_MMU_DIR)/bare_byp.txt").read(); b=open("$(V55_MMU_DIR)/bare_full.txt").read(); ma=re.search(r"BARE_HOT_L0_CYC=(\d+) BARE_ALU_CYC=(\d+)",a); mb=re.search(r"BARE_HOT_L0_CYC=(\d+) BARE_ALU_CYC=(\d+)",b); print(f"BARE_PARITY: bypass=({ma.group(1)},{ma.group(2)}) full=({mb.group(1)},{mb.group(2)})"); sys.exit(0 if (ma and mb and ma.groups()==mb.groups()) else 1)'
-	@echo "=== [v5.5 3/5] FPGA Core Full MMU/Sv39/Svade/Svpbmt/PMP/L1D/Chimera Security Suite ==="
+	@echo "=== [v5.5 3/6] FPGA Core Full MMU/Sv39/Svade/Svpbmt/PMP/L1D/Chimera Security Suite ==="
 	./$(V55_MMU_DIR)/fpga_full/sim_v55_fpga_full --mode=mmu-full
-	@echo "=== [v5.5 4/5] 55nm ASIC Core (ASIC_PIPE_OPT=1, POISON_INIT) 63/63 MBIST + Full MMU/L1D Suite ==="
+	@echo "=== [v5.5 4/6] 55nm ASIC Core (ASIC_PIPE_OPT=1, POISON_INIT) 63/63 MBIST + Full MMU/L1D Suite ==="
 	./$(V55_MMU_DIR)/asic_full/sim_v55_asic_full --mode=mbist63
 	./$(V55_MMU_DIR)/asic_full/sim_v55_asic_full --mode=mmu-full
-	@echo "=== [v5.5 5/5] MMU_EN=0, L1D=0 Exact v5.4 Red-Team Regression ==="
+	@echo "=== [v5.5 5/6] MMU_EN=0, L1D=0 Exact v5.4 Red-Team Regression ==="
 	./$(V55_MMU_DIR)/rt_byp/sim_v55_rt_byp $(V51_RT_DIR)/fw_v51_redteam.bin V54_BYPASS_PARITY
-	@echo "PASS: ALL W1.5-v5.5 Track A Core Micro-MMU + 16 KiB L1D + 63/63 ASIC MBIST tests PASSED!"
+	@echo "=== [v5.5 6/6] Direct mcu_if_stage [P1-NEW-1] Unit Regression (FPGA + ASIC) ==="
+	./$(V55_MMU_DIR)/if_fpga/sim_v55_if_fpga FPGA
+	./$(V55_MMU_DIR)/if_asic/sim_v55_if_asic ASIC
+	@echo "PASS: ALL W1.5-v5.5 Track A Core Micro-MMU + 16 KiB L1D + 63/63 ASIC MBIST + P1-NEW-1/P2-NEW-1 tests PASSED!"
 
 SBY          ?= sby
 FORMAL_A0_DIR := $(BUILD_DIR)/formal_w15_a0

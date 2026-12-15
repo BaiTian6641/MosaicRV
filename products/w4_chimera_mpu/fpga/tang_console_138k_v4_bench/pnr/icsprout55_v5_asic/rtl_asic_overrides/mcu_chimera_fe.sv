@@ -4026,7 +4026,7 @@ module mcu_chimera_fe #(
     end
   end
   wire [3:0] disp_ibuf_len_c = (c0_valid_c && (c0_f3_c == 3'd1) && !cur_ir_q[26] && leb64_cont_c)
-                             ? 4'd6
+                             ? (guest_bytes_q[55] ? 4'd8 : 4'd7)
                              : (c0_valid_c && (c0_f3_c == 3'd7))
                              ? (4'd1 + leb_shared_c[67:64])
                              : ((uoc_wr_len_c == 4'd0) ? 4'd1 : uoc_wr_len_c);
