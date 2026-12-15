@@ -1,0 +1,283 @@
+Startpoint: _718157_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: u_lsu_1p5.u_canonical_tile_l0.g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   1.094    1.094   clock network delay (propagated)
+   0.000    1.094 ^ _718157_/CK (DFFQX4_9TSVT)
+   0.114    1.208 v _718157_/Q (DFFQX4_9TSVT)
+   0.071    1.279 v hold366085/Y (BUFX10_9TSVT)
+   0.060    1.339 v place341609/Y (BUFX5_9TSVT)
+   0.097    1.435 v place341608/Y (BUFX5_9TSVT)
+   0.077    1.512 ^ _395495_/Y (AOI22X1_9TSVT)
+   0.025    1.538 v _395497_/Y (OAI21X2_9TSVT)
+   0.034    1.572 v place219686/Y (BUFX10_9TSVT)
+   0.009    1.581 v u_lsu_1p5.u_canonical_tile_l0.g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram/D[93] (ics55_ecos_sram_32x128_m4_vt2)
+            1.581   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   1.222    1.222   clock network delay (propagated)
+   0.080    1.302   clock uncertainty
+   0.000    1.302   clock reconvergence pessimism
+            1.302 ^ u_lsu_1p5.u_canonical_tile_l0.g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram/CLK (ics55_ecos_sram_32x128_m4_vt2)
+   0.196    1.498   library hold time
+            1.498   data required time
+-----------------------------------------------------------
+            1.498   data required time
+           -1.581   data arrival time
+-----------------------------------------------------------
+            0.084   slack (MET)
+
+
+Startpoint: _722871_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: u_bpu.u_tage_t0.u_sram
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   1.133    1.133   clock network delay (propagated)
+   0.000    1.133 ^ _722871_/CK (DFFQX1_9TSVT)
+   0.074    1.207 v _722871_/Q (DFFQX1_9TSVT)
+   0.082    1.289 v hold367568/Y (DEL2X1_9TSVT)
+   0.035    1.324 v _405309_/Y (NAND2BX1_9TSVT)
+   0.061    1.386 v place327986/Y (BUFX2_9TSVT)
+   0.063    1.449 v _686389_/Y (OA21X1_9TSVT)
+   0.066    1.515 v _686467_/Y (MX3X1_9TSVT)
+   0.039    1.554 v place217374/Y (BUFX5_9TSVT)
+   0.004    1.558 v u_bpu.u_tage_t0.u_sram/A[7] (ics55_ecos_sram_256x32_m4_lp)
+            1.558   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   1.273    1.273   clock network delay (propagated)
+   0.080    1.353   clock uncertainty
+   0.000    1.353   clock reconvergence pessimism
+            1.353 ^ u_bpu.u_tage_t0.u_sram/CLK (ics55_ecos_sram_256x32_m4_lp)
+   0.120    1.473   library hold time
+            1.473   data required time
+-----------------------------------------------------------
+            1.473   data required time
+           -1.558   data arrival time
+-----------------------------------------------------------
+            0.085   slack (MET)
+
+
+Startpoint: _718159_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: u_lsu_1p5.u_canonical_tile_l0.g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   1.094    1.094   clock network delay (propagated)
+   0.000    1.094 ^ _718159_/CK (DFFQX4_9TSVT)
+   0.114    1.208 v _718159_/Q (DFFQX4_9TSVT)
+   0.071    1.279 v hold365761/Y (BUFX10_9TSVT)
+   0.059    1.338 v place341603/Y (BUFX5_9TSVT)
+   0.099    1.437 v place341602/Y (BUFX5_9TSVT)
+   0.084    1.520 ^ _395488_/Y (AOI221X1_9TSVT)
+   0.025    1.546 v _395489_/Y (AOI21BBX1_9TSVT)
+   0.034    1.580 v place220396/Y (BUFX10_9TSVT)
+   0.005    1.585 v u_lsu_1p5.u_canonical_tile_l0.g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram/D[95] (ics55_ecos_sram_32x128_m4_vt2)
+            1.585   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   1.222    1.222   clock network delay (propagated)
+   0.080    1.302   clock uncertainty
+   0.000    1.302   clock reconvergence pessimism
+            1.302 ^ u_lsu_1p5.u_canonical_tile_l0.g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram/CLK (ics55_ecos_sram_32x128_m4_vt2)
+   0.197    1.499   library hold time
+            1.499   data required time
+-----------------------------------------------------------
+            1.499   data required time
+           -1.585   data arrival time
+-----------------------------------------------------------
+            0.086   slack (MET)
+
+
+Startpoint: _715002_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: u_chimera_fe.u_chimera_nano.g_ics55_sram.u_lut_sram_256x64
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   1.115    1.115   clock network delay (propagated)
+   0.000    1.115 ^ _715002_/CK (DFFQX4_9TSVT)
+   0.087    1.202 ^ _715002_/Q (DFFQX4_9TSVT)
+   0.033    1.235 ^ place344676/Y (BUFX24_9TSVT)
+   0.088    1.323 ^ place344675/Y (BUFX8_9TSVT)
+   0.012    1.335 v _388758_/Y (NOR2X6_9TSVT)
+   0.045    1.380 v place316621/Y (BUFX1_9TSVT)
+   0.055    1.435 ^ _389649_/Y (CLKNAND2X8_9TSVT)
+   0.072    1.507 v _389764_/Y (OAI22BBX2_9TSVT)
+   0.002    1.509 v u_chimera_fe.u_chimera_nano.g_ics55_sram.u_lut_sram_256x64/D[14] (ics55_ecos_sram_256x64_m4_ww)
+            1.509   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   1.179    1.179   clock network delay (propagated)
+   0.080    1.259   clock uncertainty
+   0.000    1.259   clock reconvergence pessimism
+            1.259 ^ u_chimera_fe.u_chimera_nano.g_ics55_sram.u_lut_sram_256x64/CLK (ics55_ecos_sram_256x64_m4_ww)
+   0.163    1.422   library hold time
+            1.422   data required time
+-----------------------------------------------------------
+            1.422   data required time
+           -1.509   data arrival time
+-----------------------------------------------------------
+            0.086   slack (MET)
+
+
+Startpoint: _716982_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: u_lsu_1p5.u_canonical_tile_l0.g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   1.124    1.124   clock network delay (propagated)
+   0.000    1.124 ^ _716982_/CK (DFFQX1_9TSVT)
+   0.067    1.191 ^ _716982_/Q (DFFQX1_9TSVT)
+   0.084    1.275 ^ hold365916/Y (DEL2X1_9TSVT)
+   0.070    1.345 ^ _395522_/Y (AO222X4_9TSVT)
+   0.049    1.394 ^ place232390/Y (BUFX16_9TSVT)
+   0.100    1.494 v _395523_/Y (AOI221X1_9TSVT)
+   0.079    1.573 ^ _395524_/Y (AOI21BBX4_9TSVT)
+   0.009    1.582 ^ u_lsu_1p5.u_canonical_tile_l0.g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram/D[86] (ics55_ecos_sram_32x128_m4_vt2)
+            1.582   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   1.222    1.222   clock network delay (propagated)
+   0.080    1.302   clock uncertainty
+   0.000    1.302   clock reconvergence pessimism
+            1.302 ^ u_lsu_1p5.u_canonical_tile_l0.g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram/CLK (ics55_ecos_sram_32x128_m4_vt2)
+   0.192    1.494   library hold time
+            1.494   data required time
+-----------------------------------------------------------
+            1.494   data required time
+           -1.582   data arrival time
+-----------------------------------------------------------
+            0.088   slack (MET)
+
+
+
+
+=== REG2REG MIN (FF HOLD) ===
+Startpoint: _718157_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: u_lsu_1p5.u_canonical_tile_l0.g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   1.094    1.094   clock network delay (propagated)
+   0.000    1.094 ^ _718157_/CK (DFFQX4_9TSVT)
+   0.114    1.208 v _718157_/Q (DFFQX4_9TSVT)
+   0.071    1.279 v hold366085/Y (BUFX10_9TSVT)
+   0.060    1.339 v place341609/Y (BUFX5_9TSVT)
+   0.097    1.435 v place341608/Y (BUFX5_9TSVT)
+   0.077    1.512 ^ _395495_/Y (AOI22X1_9TSVT)
+   0.025    1.538 v _395497_/Y (OAI21X2_9TSVT)
+   0.034    1.572 v place219686/Y (BUFX10_9TSVT)
+   0.009    1.581 v u_lsu_1p5.u_canonical_tile_l0.g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram/D[93] (ics55_ecos_sram_32x128_m4_vt2)
+            1.581   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   1.222    1.222   clock network delay (propagated)
+   0.080    1.302   clock uncertainty
+   0.000    1.302   clock reconvergence pessimism
+            1.302 ^ u_lsu_1p5.u_canonical_tile_l0.g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram/CLK (ics55_ecos_sram_32x128_m4_vt2)
+   0.196    1.498   library hold time
+            1.498   data required time
+-----------------------------------------------------------
+            1.498   data required time
+           -1.581   data arrival time
+-----------------------------------------------------------
+            0.084   slack (MET)
+
+
+Startpoint: _722871_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: u_bpu.u_tage_t0.u_sram
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   1.133    1.133   clock network delay (propagated)
+   0.000    1.133 ^ _722871_/CK (DFFQX1_9TSVT)
+   0.074    1.207 v _722871_/Q (DFFQX1_9TSVT)
+   0.082    1.289 v hold367568/Y (DEL2X1_9TSVT)
+   0.035    1.324 v _405309_/Y (NAND2BX1_9TSVT)
+   0.061    1.386 v place327986/Y (BUFX2_9TSVT)
+   0.063    1.449 v _686389_/Y (OA21X1_9TSVT)
+   0.066    1.515 v _686467_/Y (MX3X1_9TSVT)
+   0.039    1.554 v place217374/Y (BUFX5_9TSVT)
+   0.004    1.558 v u_bpu.u_tage_t0.u_sram/A[7] (ics55_ecos_sram_256x32_m4_lp)
+            1.558   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   1.273    1.273   clock network delay (propagated)
+   0.080    1.353   clock uncertainty
+   0.000    1.353   clock reconvergence pessimism
+            1.353 ^ u_bpu.u_tage_t0.u_sram/CLK (ics55_ecos_sram_256x32_m4_lp)
+   0.120    1.473   library hold time
+            1.473   data required time
+-----------------------------------------------------------
+            1.473   data required time
+           -1.558   data arrival time
+-----------------------------------------------------------
+            0.085   slack (MET)
+
+
+Startpoint: _718159_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: u_lsu_1p5.u_canonical_tile_l0.g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram
+          (rising edge-triggered flip-flop clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   1.094    1.094   clock network delay (propagated)
+   0.000    1.094 ^ _718159_/CK (DFFQX4_9TSVT)
+   0.114    1.208 v _718159_/Q (DFFQX4_9TSVT)
+   0.071    1.279 v hold365761/Y (BUFX10_9TSVT)
+   0.059    1.338 v place341603/Y (BUFX5_9TSVT)
+   0.099    1.437 v place341602/Y (BUFX5_9TSVT)
+   0.084    1.520 ^ _395488_/Y (AOI221X1_9TSVT)
+   0.025    1.546 v _395489_/Y (AOI21BBX1_9TSVT)
+   0.034    1.580 v place220396/Y (BUFX10_9TSVT)
+   0.005    1.585 v u_lsu_1p5.u_canonical_tile_l0.g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram/D[95] (ics55_ecos_sram_32x128_m4_vt2)
+            1.585   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   1.222    1.222   clock network delay (propagated)
+   0.080    1.302   clock uncertainty
+   0.000    1.302   clock reconvergence pessimism
+            1.302 ^ u_lsu_1p5.u_canonical_tile_l0.g_banked.g_b[1].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[3].u_sram/CLK (ics55_ecos_sram_32x128_m4_vt2)
+   0.197    1.499   library hold time
+            1.499   data required time
+-----------------------------------------------------------
+            1.499   data required time
+           -1.585   data arrival time
+-----------------------------------------------------------
+            0.086   slack (MET)
+
+
+

@@ -860,15 +860,15 @@ def _snap_y(v: float) -> float:
 
 def compute_58macro_floorplan(
     macro_instances: dict[str, list[str]],
-    die_w: float = 3040.0,
-    die_h: float = 2232.0,
+    die_w: float = 3280.0,
+    die_h: float = 2376.0,
 ) -> tuple[tuple[float, float], tuple[float, float, float, float], list[tuple[str, str, float, float, str]]]:
     """
     Canyon-free SC9T_site-aligned (0.2 x 1.8 um) SINGLE-RING PERIMETER 58 hard SRAM macro
-    subsystem-affinity floorplan (default 3040.0 x 2232.0 um = 6.7853 mm^2 die,
-    -7.1% smaller die than 2K-UOC v4.6 B1's 7.3008 mm^2 while holding 2x UOC capacity (4K)
-    + all W1.5-v5 AOT-Killer at ~50% util, with 72.8 um column highways & ZERO double-wall
-    macro canyons for clean 0/0/0 GRT overflow and fast 0-DRC 6-metal routing!):
+    subsystem-affinity floorplan (default 3280.0 x 2376.0 um = 7.7933 mm^2 die for v5.4 A0
+    with 58/58 ECOS SRAM MBIST collars + 128-bit MBIST bus muxing, targeting ~42% util,
+    101.4 um North/South column highways, >=116 um East/West horizontal highways, and
+    70-77 um perimeter IO channels for 0/0/0 GRT overflow and fast 0-DRC 6-metal DRT!):
       - North ring (8 cols = 16x 512x64): 9x L1 I$ (NW Cols 0..4b) + 7x 4K UOC (NE Cols 4t..7)
       - South ring (Cols 0..7 = 15x 512x64): 1x Cold GPR (SW Col 0b) + 14x 4K UOC (Cols 1..7)
       - East single-column perimeter (rx1 ONLY, ZERO rx2 wall!): 3x 4K UOC + all 9x Chimera-FE tables
@@ -913,10 +913,13 @@ def compute_58macro_floorplan(
     assert len(bpu_256x32) == 3 and len(fe_256x32) == 1
     assert len(bpu_64x64) == 1 and len(fe_64x64) == 2
 
-    pitch_x = round((die_w - 140.0 - 298.83) / 7.0, 1)
-    x_cols = [_snap_x(70.0 + i * pitch_x) for i in range(8)]
-    bot_y0, bot_y1 = _snap_y(82.8), _snap_y(82.8 + 99.0)
-    top_y1 = _snap_y(die_h - 82.8 - 90.535)
+    wide_mode = (die_w >= 3200.0 and die_h >= 2340.0)
+    margin_x = 90.0 if wide_mode else 70.0
+    margin_y = 99.0 if wide_mode else 82.8
+    pitch_x = round((die_w - 2.0 * margin_x - 298.83) / 7.0, 1)
+    x_cols = [_snap_x(margin_x + i * pitch_x) for i in range(8)]
+    bot_y0, bot_y1 = _snap_y(margin_y), _snap_y(margin_y + 99.0)
+    top_y1 = _snap_y(die_h - margin_y - 90.535)
     top_y0 = _snap_y(top_y1 - 99.0)
 
     # North ring (16x 512x64): Cols 0..3 + Col 4 bot = 9x L1 I$, Col 4 top + Cols 5..7 = 7x 4K UOC (NE)
@@ -934,37 +937,48 @@ def compute_58macro_floorplan(
 
     # East single-column perimeter ONLY (rx1 = Col 7, ZERO double-wall canyons!): 3x UOC + all 9x FE tables
     rx1 = x_cols[7]
-    placed.append((uoc_512[7], "ics55_ecos_sram_512x64_m4", rx1, _snap_y(378.0), "R0"))
-    placed.append((uoc_512[8], "ics55_ecos_sram_512x64_m4", rx1, _snap_y(378.0 + 99.0), "MX"))
-    placed.append((uoc_512[9], "ics55_ecos_sram_512x64_m4", rx1, _snap_y(666.0), "R0"))
+    if wide_mode:
+        ey_uoc0, ey_uoc2 = 414.0, 720.0
+        ey_fe0, ey_fe2, ey_fe64, ey_m128, ey_fe32 = 936.0, 1188.0, 1422.0, 1638.0, 1872.0
+        wy_l0 = [414.0, 612.0, 810.0, 1008.0]
+        wy_vrf, wy_bpu0, wy_bpu1, bpu_gap_x = 1206.0, 1404.0, 1710.0, 100.0
+    else:
+        ey_uoc0, ey_uoc2 = 378.0, 666.0
+        ey_fe0, ey_fe2, ey_fe64, ey_m128, ey_fe32 = 864.0, 1098.0, 1314.0, 1512.0, 1728.0
+        wy_l0 = [378.0, 558.0, 738.0, 918.0]
+        wy_vrf, wy_bpu0, wy_bpu1, bpu_gap_x = 1098.0, 1296.0, 1566.0, 80.0
 
-    placed.append((fe_256x64[0], "ics55_ecos_sram_256x64_m4_ww", rx1, _snap_y(864.0), "R0"))
-    placed.append((fe_256x64[1], "ics55_ecos_sram_256x64_m4_ww", rx1, _snap_y(864.0 + 66.6), "MX"))
-    placed.append((fe_256x64[2], "ics55_ecos_sram_256x64_m4_ww", rx1, _snap_y(1098.0), "R0"))
-    placed.append((m128x64[0], "ics55_ecos_sram_128x64_m4_vt2", rx1, _snap_y(1098.0 + 66.6), "MX"))
-    placed.append((fe_64x64[0], "ics55_ecos_sram_64x64_m4_ww", rx1, _snap_y(1314.0), "R0"))
-    placed.append((fe_64x64[1], "ics55_ecos_sram_64x64_m4_ww", rx1, _snap_y(1314.0 + 43.2), "MX"))
+    placed.append((uoc_512[7], "ics55_ecos_sram_512x64_m4", rx1, _snap_y(ey_uoc0), "R0"))
+    placed.append((uoc_512[8], "ics55_ecos_sram_512x64_m4", rx1, _snap_y(ey_uoc0 + 99.0), "MX"))
+    placed.append((uoc_512[9], "ics55_ecos_sram_512x64_m4", rx1, _snap_y(ey_uoc2), "R0"))
+
+    placed.append((fe_256x64[0], "ics55_ecos_sram_256x64_m4_ww", rx1, _snap_y(ey_fe0), "R0"))
+    placed.append((fe_256x64[1], "ics55_ecos_sram_256x64_m4_ww", rx1, _snap_y(ey_fe0 + 66.6), "MX"))
+    placed.append((fe_256x64[2], "ics55_ecos_sram_256x64_m4_ww", rx1, _snap_y(ey_fe2), "R0"))
+    placed.append((m128x64[0], "ics55_ecos_sram_128x64_m4_vt2", rx1, _snap_y(ey_fe2 + 66.6), "MX"))
+    placed.append((fe_64x64[0], "ics55_ecos_sram_64x64_m4_ww", rx1, _snap_y(ey_fe64), "R0"))
+    placed.append((fe_64x64[1], "ics55_ecos_sram_64x64_m4_ww", rx1, _snap_y(ey_fe64 + 43.2), "MX"))
     rx1_32a = _snap_x(rx1 + 298.83 - 164.43)
-    placed.append((m128x32[0], "ics55_ecos_sram_128x32_m4_ww", rx1_32a, _snap_y(1512.0), "R0"))
-    placed.append((m128x32[1], "ics55_ecos_sram_128x32_m4_ww", rx1_32a, _snap_y(1512.0 + 50.4), "MX"))
+    placed.append((m128x32[0], "ics55_ecos_sram_128x32_m4_ww", rx1_32a, _snap_y(ey_m128), "R0"))
+    placed.append((m128x32[1], "ics55_ecos_sram_128x32_m4_ww", rx1_32a, _snap_y(ey_m128 + 50.4), "MX"))
     rx1_32b = _snap_x(rx1 + 298.83 - 167.43)
-    placed.append((fe_256x32[0], "ics55_ecos_sram_256x32_m4_lp", rx1_32b, _snap_y(1728.0), "R0"))
+    placed.append((fe_256x32[0], "ics55_ecos_sram_256x32_m4_lp", rx1_32b, _snap_y(ey_fe32), "R0"))
 
     # West-South wing (lx): 8x 32x128 Hybrid L0/DTCM (4 pairs) + 1x 32x128 VRF
-    lx = _snap_x(70.0)
-    for pi, py in enumerate([378.0, 558.0, 738.0, 918.0]):
+    lx = _snap_x(margin_x)
+    for pi, py in enumerate(wy_l0):
         placed.append((l0_32x128[2 * pi], "ics55_ecos_sram_32x128_m4_vt2", lx, _snap_y(py), "R0"))
         placed.append((l0_32x128[2 * pi + 1], "ics55_ecos_sram_32x128_m4_vt2", lx, _snap_y(py + 39.6), "MX"))
-    placed.append((vrf_32x128[0], "ics55_ecos_sram_32x128_m4_vt2", lx, _snap_y(1098.0), "R0"))
+    placed.append((vrf_32x128[0], "ics55_ecos_sram_32x128_m4_vt2", lx, _snap_y(wy_vrf), "R0"))
 
     # West-North wing (directly under NW L1 I$): all 6 BPU macros
-    placed.append((bpu_256x64[0], "ics55_ecos_sram_256x64_m4_ww", lx, _snap_y(1296.0), "R0"))
-    placed.append((bpu_256x64[1], "ics55_ecos_sram_256x64_m4_ww", lx, _snap_y(1296.0 + 66.6), "MX"))
-    placed.append((bpu_64x64[0], "ics55_ecos_sram_64x64_m4_ww", lx, _snap_y(1566.0), "R0"))
-    bx2 = _snap_x(lx + 298.83 + 80.0)
-    placed.append((bpu_256x32[0], "ics55_ecos_sram_256x32_m4_lp", bx2, _snap_y(1296.0), "R0"))
-    placed.append((bpu_256x32[1], "ics55_ecos_sram_256x32_m4_lp", bx2, _snap_y(1296.0 + 70.2), "MX"))
-    placed.append((bpu_256x32[2], "ics55_ecos_sram_256x32_m4_lp", bx2, _snap_y(1566.0), "R0"))
+    placed.append((bpu_256x64[0], "ics55_ecos_sram_256x64_m4_ww", lx, _snap_y(wy_bpu0), "R0"))
+    placed.append((bpu_256x64[1], "ics55_ecos_sram_256x64_m4_ww", lx, _snap_y(wy_bpu0 + 66.6), "MX"))
+    placed.append((bpu_64x64[0], "ics55_ecos_sram_64x64_m4_ww", lx, _snap_y(wy_bpu1), "R0"))
+    bx2 = _snap_x(lx + 298.83 + bpu_gap_x)
+    placed.append((bpu_256x32[0], "ics55_ecos_sram_256x32_m4_lp", bx2, _snap_y(wy_bpu0), "R0"))
+    placed.append((bpu_256x32[1], "ics55_ecos_sram_256x32_m4_lp", bx2, _snap_y(wy_bpu0 + 70.2), "MX"))
+    placed.append((bpu_256x32[2], "ics55_ecos_sram_256x32_m4_lp", bx2, _snap_y(wy_bpu1), "R0"))
 
     # Fail-closed geometric bounds + non-overlap + halo audit!
     rects = []
@@ -1324,7 +1338,7 @@ read_sdc /work/{TOP_MODULE}.sdc
 {ICS55_RC_ONLY_TCL}
 set_dont_use {{{dont_use_str}}}
 set_propagated_clock [all_clocks]
-set_placement_padding -global -left 1 -right 1
+set_placement_padding -global -left 2 -right 2
 """
     else:
         post_cts_save = "write_db /tmp/out/post_cts.odb" if (include_all_vt_lefs and not multi_vt) else "# post_cts checkpoint skipped"
@@ -1377,7 +1391,15 @@ puts "=== STAGE: IO_PINS ==="
 place_pins -hor_layers {{MET3 MET5}} -ver_layers {{MET2 MET4}}
 
 puts "=== STAGE: PLACEMENT ==="
-global_placement -density {gp_density:.2f} -routability_driven -timing_driven -pad_left 2 -pad_right 2
+# Set routing layers and derates BEFORE routability-driven global_placement so RePlAce sees true MET1..T4M2 congestion!
+set_routing_layers -signal MET1-T4M2 -clock MET3-T4M2
+set_global_routing_layer_adjustment MET1 0.60
+set_global_routing_layer_adjustment MET2 0.32
+set_global_routing_layer_adjustment MET3 0.22
+set_global_routing_layer_adjustment MET4 0.10
+set_global_routing_layer_adjustment MET5 0.06
+set_global_routing_layer_adjustment T4M2 0.00
+global_placement -density {gp_density:.2f} -routability_driven -timing_driven -pad_left 3 -pad_right 3
 set_placement_padding -global -left 2 -right 2
 catch {{repair_tie_fanout -separation 10 TIELOX1_9TSVT/Y}}
 catch {{repair_tie_fanout -separation 10 TIEHIX1_9TSVT/Y}}
@@ -1478,10 +1500,7 @@ puts [format "POST_GRT_FINAL setup_wns=%.3f hold_wns=%.3f" $cur_wns $cur_hwns]""
         repair_and_grt_block = f"""puts "=== STAGE: MULTI_CORNER_POST_CTS_REPAIR ==="
 estimate_parasitics -placement
 repair_timing -setup -setup_margin 0.100 -repair_tns 45 -max_passes 2 -max_iterations 450 -max_buffer_percent 15
-repair_timing -hold  -hold_margin  0.075 -max_passes 4 -max_iterations 1500 -max_buffer_percent 15
-if {{[sta::worst_slack -min] < 0.045}} {{
-  repair_timing -hold -hold_margin 0.065 -allow_setup_violations -max_passes 3 -max_iterations 800 -max_buffer_percent 10
-}}
+repair_timing -hold  -hold_margin  0.120 -allow_setup_violations -max_passes 5 -max_iterations 2500 -max_buffer_percent 20
 if {{[sta::worst_slack -max] < 0.050}} {{
   repair_timing -setup -setup_margin 0.050 -repair_tns 35 -max_passes 1 -max_iterations 300 -max_buffer_percent 15
 }}
@@ -1489,16 +1508,16 @@ detailed_placement
 
 puts "=== STAGE: GLOBAL_ROUTE ==="
 set_routing_layers -signal MET1-T4M2 -clock MET3-T4M2
-set_global_routing_layer_adjustment MET1 0.65
-set_global_routing_layer_adjustment MET2 0.35
-set_global_routing_layer_adjustment MET3 0.25
-set_global_routing_layer_adjustment MET4 0.15
-set_global_routing_layer_adjustment MET5 0.10
-set_global_routing_layer_adjustment T4M2 0.05
-global_route -congestion_iterations 25 -allow_congestion -verbose
+set_global_routing_layer_adjustment MET1 0.60
+set_global_routing_layer_adjustment MET2 0.32
+set_global_routing_layer_adjustment MET3 0.22
+set_global_routing_layer_adjustment MET4 0.10
+set_global_routing_layer_adjustment MET5 0.06
+set_global_routing_layer_adjustment T4M2 0.00
+global_route -congestion_iterations 30 -allow_congestion -verbose
 estimate_parasitics -global_routing
 
-for {{set grt_it 1}} {{$grt_it <= 2}} {{incr grt_it}} {{
+for {{set grt_it 1}} {{$grt_it <= 3}} {{incr grt_it}} {{
   set cur_wns  [sta::worst_slack -max]
   set cur_hwns [sta::worst_slack -min]
   puts [format "POST_GRT_CHECK iter=%d setup_wns=%.3f hold_wns=%.3f" $grt_it $cur_wns $cur_hwns]
@@ -1509,13 +1528,10 @@ for {{set grt_it 1}} {{$grt_it <= 2}} {{incr grt_it}} {{
     repair_timing -setup -setup_margin 0.050 -repair_tns 40 -max_passes 2 -max_iterations 350 -max_buffer_percent 15
   }}
   if {{[sta::worst_slack -min] < 0.060}} {{
-    repair_timing -hold -hold_margin 0.075 -max_passes 4 -max_iterations 1500 -max_buffer_percent 15
-    if {{[sta::worst_slack -min] < 0.045}} {{
-      repair_timing -hold -hold_margin 0.065 -allow_setup_violations -max_passes 3 -max_iterations 800 -max_buffer_percent 10
-    }}
+    repair_timing -hold -hold_margin 0.120 -allow_setup_violations -max_passes 5 -max_iterations 2500 -max_buffer_percent 20
   }}
   detailed_placement
-  global_route -congestion_iterations 25 -allow_congestion
+  global_route -congestion_iterations 30 -allow_congestion -verbose
   estimate_parasitics -global_routing
 }}
 set cur_wns  [sta::worst_slack -max]
@@ -1833,7 +1849,7 @@ def run_openroad_pnr_and_4corner_sta(
     include_all_vt_lefs: bool,
     threads: int,
     db: dict,
-    timeout_s: int = 21600,
+    timeout_s: int = 36000,
     archive_subdir: str = "svt_pnr",
     resume_from_odb: Path | None = None,
 ) -> dict:
@@ -2107,18 +2123,431 @@ exit $RC
     }
 
 
+def run_post_route_multimode_sta(
+    *,
+    pnr_out_dir: Path,
+    sdc_path: Path,
+    work_dir: Path,
+    period_ns: float,
+    pr_phys: dict,
+    threads: int = 8,
+    timeout_s: int = 1800,
+    archive_subdir: str = "svt_pnr",
+) -> dict:
+    """
+    Post-DRT Multi-Mode Signoff STA on the exact routed ODB + SPEF (ZERO set_false_path!):
+      1. Mission-Mode 4-Corner STA (TT, SS, FF, FF_HOT):
+         set_case_analysis 0 [get_ports {dft_scan_en_i dft_test_mode_i mbist_en_i}]
+         + explicit warm_clk_w & vpu_fp_clk_w CKGTX2_9TSVT clock-gating check reports!
+      2. MBIST-Mode 3-Corner STA (TT, SS, FF):
+         set_case_analysis 1 [get_ports mbist_en_i]
+         set_case_analysis 0 [get_ports {dft_scan_en_i dft_test_mode_i}]
+         + explicit mbist_sel/addr/we/din -> 58 SRAMs -> 128-bit mbist_dout_o March-C- capture timing!
+    """
+    mm_work = work_dir / "multimode_sta"
+    mm_work.mkdir(parents=True, exist_ok=True)
+    odb_src = pnr_out_dir / f"{TOP_MODULE}.odb"
+    spef_src = pnr_out_dir / f"{TOP_MODULE}.spef.gz"
+    if not odb_src.is_file() or not spef_src.is_file():
+        raise FileNotFoundError(f"Missing routed ODB or SPEF in {pnr_out_dir}")
+    shutil.copy2(sdc_path, mm_work / f"{TOP_MODULE}.sdc")
+
+    macros = sorted(EXPECTED_MACROS.keys())
+    mbist_corners = ("tt", "ss", "ff")
+    per_corner_threads = max(1, threads // 4)
+
+    for ck in CORNER_ORDER:
+        tag = ck.lower()
+        upper = ck.upper()
+        macro_libs = "\n".join(f"read_liberty {sram_container_paths(m)[f'lib_{ck}']}" for m in macros)
+        mbist_tcl_block = ""
+        if ck in mbist_corners:
+            mbist_tcl_block = f"""
+puts "=== STAGE: MBIST_MODE_{upper}_STA ==="
+# Switch only mbist_en_i -> 1 in-memory on the exact routed ODB + SPEF (ZERO set_false_path!)
+unset_case_analysis [get_ports mbist_en_i]
+set_case_analysis 1 [get_ports mbist_en_i]
+
+set sram_cells [get_cells -filter {{ref_name =~ ics55_ecos_sram_*}}]
+set mbist_in   [get_ports {{mbist_we_i mbist_sel_i* mbist_addr_i* mbist_din_i*}}]
+set mbist_out  [get_ports mbist_dout_o*]
+puts [format "MBIST_PORT_AUDIT_{upper} srams=%d|mbist_in=%d|mbist_out=%d" [llength $sram_cells] [llength $mbist_in] [llength $mbist_out]]
+
+set fp [open /tmp/out/mbist_setup_{tag}.rpt w]
+with_output_to_variable r_all {{report_checks -path_delay max -group_path_count 5 -fields {{slew cap input_pins fanout}} -digits 3}}
+puts $fp $r_all
+puts $fp "\\n=== MBIST IN-TO-SRAM MAX ({upper}) ==="
+with_output_to_variable r_i2s {{report_checks -from [get_ports {{mbist_we_i mbist_sel_i* mbist_addr_i* mbist_din_i*}}] -to [get_cells -filter {{ref_name =~ ics55_ecos_sram_*}}] -path_delay max -group_path_count 10 -fields {{slew cap input_pins fanout}} -digits 3}}
+puts $fp $r_i2s
+puts $fp "\\n=== MBIST SRAM-TO-DOUT MAX ({upper}) ==="
+with_output_to_variable r_s2o {{report_checks -from [get_cells -filter {{ref_name =~ ics55_ecos_sram_*}}] -to [get_ports mbist_dout_o*] -path_delay max -group_path_count 10 -fields {{slew cap input_pins fanout}} -digits 3}}
+puts $fp $r_s2o
+puts $fp "\\n=== MBIST ALL-TO-DOUT MAX ({upper}) ==="
+with_output_to_variable r_a2o {{report_checks -to [get_ports mbist_dout_o*] -path_delay max -group_path_count 10 -fields {{slew cap input_pins fanout}} -digits 3}}
+puts $fp $r_a2o
+puts $fp "\\n=== MBIST IN-TO-ALL-REGS MAX ({upper}) ==="
+with_output_to_variable r_i2r {{report_checks -from [get_ports {{mbist_we_i mbist_sel_i* mbist_addr_i* mbist_din_i*}}] -to [all_registers] -path_delay max -group_path_count 5 -fields {{slew cap input_pins fanout}} -digits 3}}
+puts $fp $r_i2r
+puts $fp "\\n=== MBIST ICG CLOCK-GATING ({upper}) ==="
+set icg_cells_mb [get_cells -filter {{ref_name == CKGTX2_9TSVT}}]
+foreach _ic $icg_cells_mb {{
+  set _cn [string map {{"\\\\" ""}} [get_property $_ic full_name]]
+  set ::_ep [get_pins -of_objects $_ic -filter {{name == E}}]
+  puts $fp "ICG_CELL: $_cn  slack_max=[get_property $::_ep slack_max]  slack_min=[get_property $::_ep slack_min]"
+  with_output_to_variable r_mcg {{report_checks -to $::_ep -path_delay max -digits 3}}
+  puts $fp $r_mcg
+}}
+close $fp
+
+set fp [open /tmp/out/mbist_hold_{tag}.rpt w]
+with_output_to_variable r_h_all {{report_checks -path_delay min -group_path_count 5 -digits 3}}
+puts $fp $r_h_all
+puts $fp "\\n=== MBIST IN-TO-SRAM MIN ({upper}) ==="
+with_output_to_variable r_h_i2s {{report_checks -from [get_ports {{mbist_we_i mbist_sel_i* mbist_addr_i* mbist_din_i*}}] -to [get_cells -filter {{ref_name =~ ics55_ecos_sram_*}}] -path_delay min -group_path_count 5 -digits 3}}
+puts $fp $r_h_i2s
+puts $fp "\\n=== MBIST SRAM-TO-DOUT MIN ({upper}) ==="
+with_output_to_variable r_h_s2o {{report_checks -from [get_cells -filter {{ref_name =~ ics55_ecos_sram_*}}] -to [get_ports mbist_dout_o*] -path_delay min -group_path_count 5 -digits 3}}
+puts $fp $r_h_s2o
+puts $fp "\\n=== MBIST ALL-TO-DOUT MIN ({upper}) ==="
+with_output_to_variable r_h_a2o {{report_checks -to [get_ports mbist_dout_o*] -path_delay min -group_path_count 5 -digits 3}}
+puts $fp $r_h_a2o
+close $fp
+
+set fp [open /tmp/out/mbist_power_{tag}.rpt w]
+with_output_to_variable r_pwr {{report_power}}
+puts $fp $r_pwr
+close $fp
+
+set swns [sta::worst_slack -max]
+set stns [sta::total_negative_slack -max]
+set hwns [sta::worst_slack -min]
+set htns [sta::total_negative_slack -min]
+puts [format "MBIST_{upper}_SUMMARY setup_wns=%.3f|setup_tns=%.3f|hold_wns=%.3f|hold_tns=%.3f" $swns $stns $hwns $htns]
+"""
+        (mm_work / f"multimode_{tag}.tcl").write_text(f"""puts "=== STAGE: MISSION_MODE_{upper}_STA ==="
+set_thread_count {per_corner_threads}
+read_liberty {std_container_lib("SVT", ck)}
+{macro_libs}
+read_db /pnr_out/{TOP_MODULE}.odb
+read_sdc /work/{TOP_MODULE}.sdc
+{ICS55_RC_ONLY_TCL}
+set_propagated_clock [all_clocks]
+read_spef /pnr_out/{TOP_MODULE}.spef.gz
+report_parasitic_annotation
+
+# Mission-Mode static mode straps ONLY (ZERO set_false_path!)
+set_case_analysis 0 [get_ports {{dft_scan_en_i dft_test_mode_i mbist_en_i}}]
+
+set fp [open /tmp/out/mission_setup_{tag}.rpt w]
+with_output_to_variable r_max {{report_checks -path_delay max -group_path_count 5 -fields {{slew cap input_pins fanout}} -digits 3}}
+puts $fp $r_max
+puts $fp "\\n=== REG2REG MAX MISSION_MODE ({upper}, period={period_ns:.3f}ns) ==="
+with_output_to_variable r_r2r {{report_checks -from [all_registers] -to [all_registers] -path_delay max -group_path_count 5 -fields {{slew cap input_pins fanout}} -digits 3}}
+puts $fp $r_r2r
+close $fp
+
+set fp [open /tmp/out/mission_hold_{tag}.rpt w]
+with_output_to_variable r_min {{report_checks -path_delay min -group_path_count 5 -digits 3}}
+puts $fp $r_min
+puts $fp "\\n=== REG2REG MIN MISSION_MODE ({upper} HOLD) ==="
+with_output_to_variable r_r2r_min {{report_checks -from [all_registers] -to [all_registers] -path_delay min -group_path_count 3 -digits 3}}
+puts $fp $r_r2r_min
+close $fp
+
+set fp [open /tmp/out/mission_icg_{tag}.rpt w]
+puts $fp "=== MISSION_MODE ICG CLOCK-GATING CHECKS ({upper}) ==="
+set icg_cells [get_cells -filter {{ref_name == CKGTX2_9TSVT}}]
+puts $fp [format "Matched CKGTX2_9TSVT instances: %d" [llength $icg_cells]]
+foreach _ic $icg_cells {{
+  set _cn [string map {{"\\\\" ""}} [get_property $_ic full_name]]
+  set ::_ep [get_pins -of_objects $_ic -filter {{name == E}}]
+  set _tp [get_pins -of_objects $_ic -filter {{name == TE}}]
+  set _tag [expr {{[string match "*u_warm_icg*" $_cn] ? "WARM_CLK_W" : "VPU_FP_CLK_W"}}]
+  puts $fp [format "\\nICG_SUMMARY %s inst=%s E_slack_max=%s E_slack_min=%s TE_slack_max=%s" $_tag $_cn [get_property $::_ep slack_max] [get_property $::_ep slack_min] [get_property $_tp slack_max]]
+  puts $fp "\\n=== ${{_tag}} ICG SETUP (MAX) ==="
+  with_output_to_variable r_is {{report_checks -to $::_ep -path_delay max -fields {{slew cap input_pins fanout}} -digits 3}}
+  puts $fp $r_is
+  puts $fp "\\n=== ${{_tag}} ICG HOLD (MIN) ==="
+  with_output_to_variable r_ih {{report_checks -to $::_ep -path_delay min -digits 3}}
+  puts $fp $r_ih
+}}
+close $fp
+
+set fp [open /tmp/out/mission_power_{tag}.rpt w]
+with_output_to_variable r_pwr {{report_power}}
+puts $fp $r_pwr
+close $fp
+
+set swns [sta::worst_slack -max]
+set stns [sta::total_negative_slack -max]
+set hwns [sta::worst_slack -min]
+set htns [sta::total_negative_slack -min]
+puts [format "MISSION_{upper}_SUMMARY setup_wns=%.3f|setup_tns=%.3f|hold_wns=%.3f|hold_tns=%.3f" $swns $stns $hwns $htns]
+{mbist_tcl_block}
+""")
+
+    run_sh = "\n".join(
+        [
+            "set -euo pipefail",
+            "mkdir -p /tmp/out",
+            f"export OPENROAD_THREADS={per_corner_threads}",
+            f"export OMP_NUM_THREADS={per_corner_threads}",
+        ]
+        + [
+            f"/OpenROAD-flow-scripts/tools/install/OpenROAD/bin/openroad -exit /work/multimode_{ck}.tcl > /tmp/out/multimode_{ck}.log 2>&1 &"
+            for ck in CORNER_ORDER
+        ]
+        + [
+            "FAIL=0",
+            "for p in $(jobs -p); do wait $p || FAIL=1; done",
+            "cat /tmp/out/multimode_tt.log /tmp/out/multimode_ss.log /tmp/out/multimode_ff.log /tmp/out/multimode_ff_hot.log > /tmp/out/multimode_sta.log",
+            "if [ $FAIL -ne 0 ]; then tail -n 60 /tmp/out/multimode_sta.log >&2; exit 1; fi",
+            'echo "===TAR_BEGIN==="',
+            "tar -cf - -C /tmp/out .",
+        ]
+    )
+    cmd = docker_prefix() + [
+        "run", "--rm", "--platform=linux/amd64",
+        f"--cpus={threads}",
+        "-e", f"OPENROAD_THREADS={threads}",
+        "-e", f"OMP_NUM_THREADS={threads}",
+        "-v", f"{mm_work}:/work:ro",
+        "-v", f"{pnr_out_dir}:/pnr_out:ro",
+        "-v", f"{PDK_HOST}:/pdk:ro",
+        ORFS_IMAGE,
+        "bash", "-c", run_sh,
+    ]
+
+    print(f"[multimode-sta] Running Post-DRT Mission-Mode (4-corner + ICG) & MBIST-Mode (3-corner, 58 SRAMs) SPEF STA (cpus={threads})...", flush=True)
+    t0 = time.time()
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_s)
+    dt = round(time.time() - t0, 2)
+    marker = b"===TAR_BEGIN===\n"
+    idx = proc.stdout.find(marker)
+    if proc.returncode != 0 or idx < 0:
+        raise RuntimeError(
+            f"Multi-Mode Post-Route STA failed (rc={proc.returncode}):\n"
+            + (proc.stdout + proc.stderr).decode("utf-8", "replace")[-2500:]
+        )
+
+    out_dir = mm_work / "out"
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(suffix=".tar", delete=False) as tf:
+        tf.write(proc.stdout[idx + len(marker):])
+        tmp_tar = tf.name
+    try:
+        with tarfile.open(tmp_tar, "r:") as tar:
+            tar.extractall(out_dir)
+    finally:
+        os.unlink(tmp_tar)
+    print(f"[multimode-sta] DONE in {dt:.1f}s", flush=True)
+
+    log_txt = (out_dir / "multimode_sta.log").read_text(errors="replace")
+
+    def _parse_section(rpt: Path, header: str, limit: int = 5) -> list[dict]:
+        if not rpt.is_file():
+            return []
+        txt = rpt.read_text(errors="replace")
+        if header:
+            m = re.search(rf"===\s*{re.escape(header)}[^\n]*===\n(.*?)(?=\n===|\Z)", txt, re.S)
+            sec = m.group(1) if m else ""
+        else:
+            sec = txt.split("\n===", 1)[0]
+        blocks = re.split(r"(?m)^Startpoint:\s+", sec)
+        res: list[dict] = []
+        for blk in blocks[1:]:
+            lines = blk.splitlines()
+            if not lines:
+                continue
+            sp = lines[0].strip()
+            ep = ""
+            arr = req = slk = None
+            srams = set()
+            stages = 0
+            for ln in lines[1:]:
+                if ln.startswith("Endpoint:"):
+                    ep = ln.split("Endpoint:", 1)[1].strip()
+                elif "data arrival time" in ln and arr is None:
+                    mm = re.search(r"([+-]?[0-9.]+)\s+data arrival time", ln)
+                    if mm:
+                        arr = float(mm.group(1))
+                elif "data required time" in ln:
+                    mm = re.search(r"([+-]?[0-9.]+)\s+data required time", ln)
+                    if mm:
+                        req = float(mm.group(1))
+                elif "slack (" in ln:
+                    mm = re.search(r"([+-]?[0-9.]+)\s+slack\s+\(", ln)
+                    if mm:
+                        slk = float(mm.group(1))
+                else:
+                    if re.search(r"\([A-Z0-9_]+_9T[SLH]VT\)", ln):
+                        stages += 1
+                    sm = re.search(r"\((ics55_ecos_sram_[A-Za-z0-9_]+)\)", ln)
+                    if sm:
+                        srams.add(sm.group(1))
+            if slk is not None:
+                res.append({
+                    "startpoint": sp[:140],
+                    "endpoint": ep[:140],
+                    "arrival_ns": arr,
+                    "required_ns": req,
+                    "slack_ns": slk,
+                    "stages": stages,
+                    "srams": sorted(srams),
+                })
+            if len(res) >= limit:
+                break
+        return res
+
+    def _fmax(wns: float | None) -> float | None:
+        if wns is None or (period_ns - wns) <= 0:
+            return None
+        return round(1000.0 / (period_ns - wns), 2)
+
+    mission_corners: dict[str, dict] = {}
+    for ck in CORNER_ORDER:
+        key = f"MISSION_{ck.upper()}_SUMMARY "
+        parsed: dict[str, float] = {}
+        for ln in log_txt.splitlines():
+            if ln.startswith(key):
+                for tok in ln[len(key):].split("|"):
+                    if "=" in tok:
+                        k, v = tok.split("=", 1)
+                        parsed[k.strip()] = float(v.strip())
+        swns = parsed.get("setup_wns")
+        rpt_s = out_dir / f"mission_setup_{ck}.rpt"
+        rpt_icg = out_dir / f"mission_icg_{ck}.rpt"
+        rpt_pwr = out_dir / f"mission_power_{ck}.rpt"
+        all_p = parse_timing_paths(rpt_s, limit=5, section="all")
+        r2r_p = parse_timing_paths(rpt_s, limit=5, section="reg2reg")
+        r2r_wns = r2r_p[0]["slack_ns"] if r2r_p else None
+        warm_s = _parse_section(rpt_icg, "WARM_CLK_W ICG SETUP", limit=1)
+        warm_h = _parse_section(rpt_icg, "WARM_CLK_W ICG HOLD", limit=1)
+        vpu_s = _parse_section(rpt_icg, "VPU_FP_CLK_W ICG SETUP", limit=1)
+        vpu_h = _parse_section(rpt_icg, "VPU_FP_CLK_W ICG HOLD", limit=1)
+        pwr = enrich_power_with_3rail(parse_opensta_power(rpt_pwr), pr_phys["leakage_by_corner"][ck])
+        mission_corners[ck] = {
+            "corner": STD_CORNERS[ck],
+            "label": CORNER_LABELS[ck],
+            "setup_wns_ns": swns,
+            "setup_tns_ns": parsed.get("setup_tns"),
+            "hold_wns_ns": parsed.get("hold_wns"),
+            "hold_tns_ns": parsed.get("hold_tns"),
+            "reg2reg_setup_wns_ns": r2r_wns,
+            "fmax_all_paths_mhz": _fmax(swns),
+            "fmax_reg2reg_mhz": _fmax(r2r_wns),
+            "icg_checks": {
+                "warm_clk_w_setup_slack_ns": warm_s[0]["slack_ns"] if warm_s else None,
+                "warm_clk_w_hold_slack_ns": warm_h[0]["slack_ns"] if warm_h else None,
+                "warm_clk_w_setup_path": warm_s[0] if warm_s else None,
+                "vpu_fp_clk_w_setup_slack_ns": vpu_s[0]["slack_ns"] if vpu_s else None,
+                "vpu_fp_clk_w_hold_slack_ns": vpu_h[0]["slack_ns"] if vpu_h else None,
+                "vpu_fp_clk_w_setup_path": vpu_s[0] if vpu_s else None,
+            },
+            "power": pwr,
+            "top_5_setup_paths": all_p,
+            "top_5_reg2reg_paths": r2r_p,
+        }
+
+    mbist_results: dict[str, dict] = {}
+    for ck in mbist_corners:
+        key = f"MBIST_{ck.upper()}_SUMMARY "
+        parsed: dict[str, float] = {}
+        for ln in log_txt.splitlines():
+            if ln.startswith(key):
+                for tok in ln[len(key):].split("|"):
+                    if "=" in tok:
+                        k, v = tok.split("=", 1)
+                        parsed[k.strip()] = float(v.strip())
+        audit_m = re.search(rf"MBIST_PORT_AUDIT_{ck.upper()} srams=(\d+)\|mbist_in=(\d+)\|mbist_out=(\d+)", log_txt)
+        rpt_s = out_dir / f"mbist_setup_{ck}.rpt"
+        rpt_h = out_dir / f"mbist_hold_{ck}.rpt"
+        rpt_pwr = out_dir / f"mbist_power_{ck}.rpt"
+        in2sram_s = _parse_section(rpt_s, "MBIST IN-TO-SRAM MAX", limit=5)
+        sram2dout_s = _parse_section(rpt_s, "MBIST SRAM-TO-DOUT MAX", limit=5)
+        all2dout_s = _parse_section(rpt_s, "MBIST ALL-TO-DOUT MAX", limit=5)
+        in2reg_s = _parse_section(rpt_s, "MBIST IN-TO-ALL-REGS MAX", limit=5)
+        in2sram_h = _parse_section(rpt_h, "MBIST IN-TO-SRAM MIN", limit=3)
+        sram2dout_h = _parse_section(rpt_h, "MBIST SRAM-TO-DOUT MIN", limit=3)
+        all2dout_h = _parse_section(rpt_h, "MBIST ALL-TO-DOUT MIN", limit=3)
+        i2s_wns = in2sram_s[0]["slack_ns"] if in2sram_s else None
+        s2o_wns = sram2dout_s[0]["slack_ns"] if sram2dout_s else None
+        a2o_wns = all2dout_s[0]["slack_ns"] if all2dout_s else None
+        mbist_crit_wns = min([x for x in (i2s_wns, s2o_wns, a2o_wns) if x is not None], default=None)
+        pwr = enrich_power_with_3rail(parse_opensta_power(rpt_pwr), pr_phys["leakage_by_corner"][ck])
+        mbist_results[ck] = {
+            "corner": STD_CORNERS[ck],
+            "label": CORNER_LABELS[ck],
+            "sram_cells_audited": int(audit_m.group(1)) if audit_m else 0,
+            "mbist_in_ports": int(audit_m.group(2)) if audit_m else 0,
+            "mbist_out_ports": int(audit_m.group(3)) if audit_m else 0,
+            "chip_all_setup_wns_ns": parsed.get("setup_wns"),
+            "chip_all_hold_wns_ns": parsed.get("hold_wns"),
+            "mbist_in_to_sram_setup_wns_ns": i2s_wns,
+            "mbist_in_to_sram_fmax_mhz": _fmax(i2s_wns),
+            "mbist_sram_to_dout_setup_wns_ns": s2o_wns,
+            "mbist_sram_to_dout_fmax_mhz": _fmax(s2o_wns),
+            "mbist_all_to_dout_setup_wns_ns": a2o_wns,
+            "mbist_all_to_dout_fmax_mhz": _fmax(a2o_wns),
+            "mbist_collar_fmax_mhz": _fmax(mbist_crit_wns),
+            "mbist_in_to_sram_hold_wns_ns": in2sram_h[0]["slack_ns"] if in2sram_h else None,
+            "mbist_sram_to_dout_hold_wns_ns": sram2dout_h[0]["slack_ns"] if sram2dout_h else None,
+            "mbist_all_to_dout_hold_wns_ns": all2dout_h[0]["slack_ns"] if all2dout_h else None,
+            "power": pwr,
+            "top_in_to_sram_setup_paths": in2sram_s,
+            "top_sram_to_dout_setup_paths": sram2dout_s,
+            "top_all_to_dout_setup_paths": all2dout_s,
+            "top_in_to_reg_setup_paths": in2reg_s,
+        }
+
+    arc_base = PNR_DIR / archive_subdir / "post_pnr_sta"
+    arc_mis = arc_base / "mission_mode"
+    arc_mb = arc_base / "mbist_mode"
+    arc_mis.mkdir(parents=True, exist_ok=True)
+    arc_mb.mkdir(parents=True, exist_ok=True)
+    for ck in CORNER_ORDER:
+        for fn in (f"mission_setup_{ck}.rpt", f"mission_hold_{ck}.rpt", f"mission_icg_{ck}.rpt", f"mission_power_{ck}.rpt"):
+            src = out_dir / fn
+            if src.is_file():
+                shutil.copy2(src, arc_mis / fn)
+    for ck in mbist_corners:
+        for fn in (f"mbist_setup_{ck}.rpt", f"mbist_hold_{ck}.rpt", f"mbist_power_{ck}.rpt"):
+            src = out_dir / fn
+            if src.is_file():
+                shutil.copy2(src, arc_mb / fn)
+
+    return {
+        "period_ns": period_ns,
+        "elapsed_s": dt,
+        "parasitic_source": PARASITIC_SOURCE,
+        "mission_mode": {
+            "case_analysis": "set_case_analysis 0 [get_ports {dft_scan_en_i dft_test_mode_i mbist_en_i}]",
+            "set_false_path_count": 0,
+            "corners": mission_corners,
+        },
+        "mbist_mode": {
+            "case_analysis": "set_case_analysis 1 [get_ports mbist_en_i]; set_case_analysis 0 [get_ports {dft_scan_en_i dft_test_mode_i}]",
+            "set_false_path_count": 0,
+            "corners": mbist_results,
+        },
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="W1.5-v5 Dedicated ICsprout55 55nm ASIC Synth + PnR + 4-Corner SPEF STA")
-    ap.add_argument("--stage", choices=("synth", "buf_sta", "pnr_svt", "pnr_mvt", "all"), default="all")
+    ap.add_argument("--stage", choices=("synth", "buf_sta", "pnr_svt", "multimode_sta", "pnr_mvt", "all"), default="all")
     ap.add_argument("--abc-d-ps", type=int, default=7500)
     ap.add_argument("--period-ns", type=float, default=8.000)
     ap.add_argument("--buf-period-ns", type=float, default=6.000)
-    ap.add_argument("--die-w", type=float, default=3040.0)
-    ap.add_argument("--die-h", type=float, default=2232.0)
-    ap.add_argument("--gp-density", type=float, default=0.28)
+    ap.add_argument("--die-w", type=float, default=3280.0)
+    ap.add_argument("--die-h", type=float, default=2376.0)
+    ap.add_argument("--gp-density", type=float, default=0.34)
     ap.add_argument("--max-lvt-pct", type=float, default=12.0)
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--reuse-synth", action="store_true")
+    ap.add_argument("--resume-svt-odb", type=str, default=None, help="Optional post_cts.odb checkpoint to resume pnr_svt from")
     args = ap.parse_args()
 
     synth_dir = BUILD_ROOT / "synth_final"
@@ -2183,6 +2612,7 @@ def main() -> int:
 
     svt_dir = BUILD_ROOT / "pnr_svt"
     if args.stage in ("pnr_svt", "all"):
+        svt_resume = Path(args.resume_svt_odb).resolve() if args.resume_svt_odb else None
         svt_res = run_openroad_pnr_and_4corner_sta(
             synth_v=synth_v,
             work_dir=svt_dir,
@@ -2196,6 +2626,7 @@ def main() -> int:
             threads=args.threads,
             db=db,
             archive_subdir="svt_pnr",
+            resume_from_odb=svt_resume,
         )
         (BUILD_ROOT / "pnr_svt_summary.json").write_text(json.dumps(svt_res, indent=2) + "\n")
         tt = svt_res["corners"]["tt"]
@@ -2210,6 +2641,33 @@ def main() -> int:
         )
         if args.stage == "pnr_svt":
             return 0
+
+    if args.stage == "multimode_sta":
+        svt_sum_path = BUILD_ROOT / "pnr_svt_summary.json"
+        if not svt_sum_path.is_file():
+            raise FileNotFoundError(f"Missing pnr_svt_summary.json: {svt_sum_path}")
+        svt_sum = json.loads(svt_sum_path.read_text())
+        mm_res = run_post_route_multimode_sta(
+            pnr_out_dir=svt_dir / "pnr" / "out",
+            sdc_path=svt_dir / "pnr" / f"{TOP_MODULE}.sdc",
+            work_dir=svt_dir,
+            period_ns=args.period_ns,
+            pr_phys=svt_sum["physical"],
+            threads=args.threads,
+            archive_subdir="svt_pnr",
+        )
+        (BUILD_ROOT / "multimode_sta_summary.json").write_text(json.dumps(mm_res, indent=2) + "\n")
+        mtt = mm_res["mission_mode"]["corners"]["tt"]
+        mss = mm_res["mission_mode"]["corners"]["ss"]
+        btt = mm_res["mbist_mode"]["corners"]["tt"]
+        bss = mm_res["mbist_mode"]["corners"]["ss"]
+        print(
+            f"[multimode-sta] Mission TT={mtt['fmax_all_paths_mhz']}/{mtt['fmax_reg2reg_mhz']} MHz (Hold={mtt['hold_wns_ns']}ns), "
+            f"SS={mss['fmax_all_paths_mhz']}/{mss['fmax_reg2reg_mhz']} MHz (Hold={mss['hold_wns_ns']}ns) | "
+            f"MBIST Collar TT={btt['mbist_collar_fmax_mhz']} MHz, SS={bss['mbist_collar_fmax_mhz']} MHz",
+            flush=True,
+        )
+        return 0
 
     mvt_dir = BUILD_ROOT / "pnr_mvt_sel"
     if args.stage in ("pnr_mvt", "all"):

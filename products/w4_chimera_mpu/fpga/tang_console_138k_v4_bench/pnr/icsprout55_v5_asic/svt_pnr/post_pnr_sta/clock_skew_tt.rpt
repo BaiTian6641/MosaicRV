@@ -1,0 +1,21 @@
+Clock core_clk
+rise -> rise
+    min     max
+   0.00    0.00 source latency
+   1.47         network latency _713426_/CK
+           1.81 network latency u_chimera_fe.u_bsram_uoc.g_uoc_way[0].g_uoc_bank[3].u_s0.u_sram/CLK
+---------------
+   1.47    1.81 latency
+           0.34 skew
+
+fall -> fall
+    min     max
+   0.00    0.00 source latency
+   1.46         network latency _713426_/CK
+           1.79 network latency u_bpu.u_tage_t0.u_sram/CLK
+---------------
+   1.46    1.79 latency
+           0.33 skew
+
+
+
