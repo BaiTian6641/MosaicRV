@@ -1,0 +1,86 @@
+[tasks]
+bmc_mmu
+prove_mmu
+cover_mmu
+mutant_sfence_noop
+mutant_fence_wrong_addr
+mutant_cancel_ignored
+mutant_satp_no_flush
+mutant_store_ignores_dirty
+mutant_noncanon_hit
+
+[options]
+bmc_mmu: aigsmt z3
+bmc_mmu: mode bmc
+bmc_mmu: depth 16
+prove_mmu: mode prove
+prove_mmu: depth 6
+cover_mmu: mode cover
+cover_mmu: depth 16
+mutant_sfence_noop: aigsmt z3
+mutant_sfence_noop: mode bmc
+mutant_sfence_noop: depth 12
+mutant_sfence_noop: expect fail
+mutant_fence_wrong_addr: aigsmt z3
+mutant_fence_wrong_addr: mode bmc
+mutant_fence_wrong_addr: depth 12
+mutant_fence_wrong_addr: expect fail
+mutant_cancel_ignored: aigsmt z3
+mutant_cancel_ignored: mode bmc
+mutant_cancel_ignored: depth 10
+mutant_cancel_ignored: expect fail
+mutant_satp_no_flush: aigsmt z3
+mutant_satp_no_flush: mode bmc
+mutant_satp_no_flush: depth 12
+mutant_satp_no_flush: expect fail
+mutant_store_ignores_dirty: aigsmt z3
+mutant_store_ignores_dirty: mode bmc
+mutant_store_ignores_dirty: depth 12
+mutant_store_ignores_dirty: expect fail
+mutant_noncanon_hit: aigsmt z3
+mutant_noncanon_hit: mode bmc
+mutant_noncanon_hit: depth 12
+mutant_noncanon_hit: expect fail
+
+[engines]
+bmc_mmu: abc bmc3
+prove_mmu: smtbmc --nopresat z3
+cover_mmu: smtbmc --nopresat z3
+mutant_sfence_noop: abc bmc3
+mutant_fence_wrong_addr: abc bmc3
+mutant_cancel_ignored: abc bmc3
+mutant_satp_no_flush: abc bmc3
+mutant_store_ignores_dirty: abc bmc3
+mutant_noncanon_hit: abc bmc3
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+slang_so = os.environ.get("YOSYS_SLANG_SO", str(Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"))
+output("plugin -i " + slang_so)
+--pycode-end--
+
+bmc_mmu: read_slang --single-unit -I. --top w15_mmu_a0 -DFORMAL mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_tlb.sv mosaic_tile_l0_bank.sv mosaic_tile_l0.sv w15_mmu_a0.sv
+prove_mmu: read_slang --single-unit -I. --top w15_mmu_a0 -DFORMAL -DFORMAL_PROVE mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_tlb.sv mosaic_tile_l0_bank.sv mosaic_tile_l0.sv w15_mmu_a0.sv
+cover_mmu: read_slang --single-unit -I. --top w15_mmu_a0 -DFORMAL -DFORMAL_COVER mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_tlb.sv mosaic_tile_l0_bank.sv mosaic_tile_l0.sv w15_mmu_a0.sv
+mutant_sfence_noop: read_slang --single-unit -I. --top w15_mmu_a0 -DFORMAL -DMOSAIC_TLB_MUTANT_SFENCE_NOOP mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_tlb.sv mosaic_tile_l0_bank.sv mosaic_tile_l0.sv w15_mmu_a0.sv
+mutant_fence_wrong_addr: read_slang --single-unit -I. --top w15_mmu_a0 -DFORMAL -DMOSAIC_TLB_MUTANT_FENCE_WRONG_ADDR mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_tlb.sv mosaic_tile_l0_bank.sv mosaic_tile_l0.sv w15_mmu_a0.sv
+mutant_cancel_ignored: read_slang --single-unit -I. --top w15_mmu_a0 -DFORMAL -DMOSAIC_TLB_MUTANT_CANCEL_IGNORED mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_tlb.sv mosaic_tile_l0_bank.sv mosaic_tile_l0.sv w15_mmu_a0.sv
+mutant_satp_no_flush: read_slang --single-unit -I. --top w15_mmu_a0 -DFORMAL -DMOSAIC_TLB_MUTANT_SATP_NO_FLUSH mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_tlb.sv mosaic_tile_l0_bank.sv mosaic_tile_l0.sv w15_mmu_a0.sv
+mutant_store_ignores_dirty: read_slang --single-unit -I. --top w15_mmu_a0 -DFORMAL -DMOSAIC_TLB_MUTANT_STORE_IGNORES_DIRTY mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_tlb.sv mosaic_tile_l0_bank.sv mosaic_tile_l0.sv w15_mmu_a0.sv
+mutant_noncanon_hit: read_slang --single-unit -I. --top w15_mmu_a0 -DFORMAL -DMOSAIC_TLB_MUTANT_NONCANON_HIT mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_tlb.sv mosaic_tile_l0_bank.sv mosaic_tile_l0.sv w15_mmu_a0.sv
+
+prep -flatten -top w15_mmu_a0
+memory_map
+opt -full
+
+[files]
+verify/formal_w15_mmu_a0/mosaic_cfg_pkg.svh
+../../../../rtl/core/mosaic_pkg.sv
+../../../../rtl/core/mosaic_ptw.sv
+../../../../rtl/core/mosaic_ptw2.sv
+../../../../rtl/core/mosaic_tlb.sv
+../../../../rtl/core/mosaic_tile_l0_bank.sv
+../../../../rtl/core/mosaic_tile_l0.sv
+verify/formal_w15_mmu_a0/w15_mmu_a0.sv
