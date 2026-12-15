@@ -885,8 +885,9 @@ int main(int argc, char** argv) {
 
   CHECK(has_line_with_all(sim.uart.log, 0, {"[STAGE0]", "XIP_HDR_OK", "entry=0x20600040"}),
         "16 KiB Stage-0 BootROM verified MRV4 CRC-32C over Hardware SPI Flash XIP & jumped to 0x20600040");
-  CHECK(has_line_with_all(sim.uart.log, 0, {"[BOOT]", "MISA=0x8000000000001127", "RV64IMACBF_HONEST_MISA=PASS"}),
-        "Audit Fix #4 / Wave B: MISA honestly reports RV64IMACBF (0x8000000000001127, F=1, B=1, V=0)");
+  CHECK((has_line_with_all(sim.uart.log, 0, {"[BOOT]", "MISA=0x8000000000141127", "RV64IMACBF_HONEST_MISA=PASS"}) ||
+         has_line_with_all(sim.uart.log, 0, {"[BOOT]", "MISA=0x8000000000001127", "RV64IMACBF_HONEST_MISA=PASS"})),
+        "Audit Fix #4 / v5.5: MISA honestly reports RV64IMACBFSU (MMU_EN=1) or RV64IMACBF (MMU_EN=0)");
   CHECK(has_line_with_all(sim.uart.log, 0, {"[BOOT]", "PIPE6_STB15_SELFTEST PASS"}),
         "6-stage modular pipeline + 1.5-LSU Posted STB self-test PASS");
   CHECK(has_line_with_all(sim.uart.log, 0, {"[BOOT]", "DDR3_UNCACHED_MEMTEST (L0=0,L2=0)", "PASS"}) &&
@@ -900,7 +901,8 @@ int main(int argc, char** argv) {
         "RV64A + Zabha + Zacas atomics + HW unaligned load/store PASS");
   CHECK(has_line_with_all(sim.uart.log, 0, {"[BOOT]", "RVV128_VPU_SELFTEST fp64_trap=1 PASS"}),
         "VLEN=128 VPU subset self-test + FP64 mcause=2 trap PASS");
-  CHECK(has_line_with_all(sim.uart.log, 0, {"[VPUTEST]", "misa=0x8000000000001127", "f1_vmerge=1", "f2_mask_bus=1", "(dw0=0,dw5=2,dr0=0,dr5=2)", "f3_vstart=1", "f4_vill=1", "f5_vfp32_fma=1", "f6_vfp16=1", "f7_scalar_f=1", "f8_zfh_bf16=1", "f9_disagg_fp=1", "f10_wasm_f32=1", "PASS"}),
+  CHECK((has_line_with_all(sim.uart.log, 0, {"[VPUTEST]", "misa=0x8000000000141127", "f1_vmerge=1", "f2_mask_bus=1", "(dw0=0,dw5=2,dr0=0,dr5=2)", "f3_vstart=1", "f4_vill=1", "f5_vfp32_fma=1", "f6_vfp16=1", "f7_scalar_f=1", "f8_zfh_bf16=1", "f9_disagg_fp=1", "f10_wasm_f32=1", "PASS"}) ||
+         has_line_with_all(sim.uart.log, 0, {"[VPUTEST]", "misa=0x8000000000001127", "f1_vmerge=1", "f2_mask_bus=1", "(dw0=0,dw5=2,dr0=0,dr5=2)", "f3_vstart=1", "f4_vill=1", "f5_vfp32_fma=1", "f6_vfp16=1", "f7_scalar_f=1", "f8_zfh_bf16=1", "f9_disagg_fp=1", "f10_wasm_f32=1", "PASS"})),
         "Disaggregated Dual-Lane VPU/FPU Audit 10/10 (vmerge, mask bus, vstart, vill, VFP32/16/BF16, Scalar RV64F+Zfh+Zfbfmin, Dual-Lane FP, Wasm f32) PASS!");
   CHECK(has_line_with_all(sim.uart.log, 0, {"[FPUTEST_BENCH]", "wasm_f32_bits=0x40EB78B4", "PASS"}),
         "Disaggregated Dual-Lane FP32 FIR Benchmark & Wasm f32 V8-exact PASS!");

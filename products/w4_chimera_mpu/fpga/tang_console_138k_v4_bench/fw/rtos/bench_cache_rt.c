@@ -744,9 +744,10 @@ int run_vpu_audit_selftest(int verbose) {
     static int32_t vmask_src[4] __attribute__((aligned(16))) = { 0x1111, 0x2222, 0x3333, 0x4444 };
     static int32_t vstart_out[4] __attribute__((aligned(16))) = { 0 };
 
-    // --- Fix #4a: Honest MISA (RV64IMACBF = 0x8000_0000_0000_1127, F=1, B=1, V=0!) ---
+    // --- Fix #4a: Honest MISA (v5.5 MMU_EN=1: RV64IMACBFSU=0x8000_0000_0014_1127; MMU_EN=0: RV64IMACBF=0x8000_0000_0000_1127) ---
     uint64_t misa = csr_read(misa);
-    int misa_ok = (misa == 0x8000000000001127ULL);
+    uint64_t exp_misa = (SOC_MEM_CFG & 1ULL) ? 0x8000000000141127ULL : 0x8000000000001127ULL;
+    int misa_ok = (misa == exp_misa);
 
     // --- Fix #1: vmerge.vvm & vmerge.vxm MUST write ALL lanes (v0 is selector ONLY!) ---
     uint64_t mask0101 = 0x5ULL; // bits 0 and 2 = 1; bits 1 and 3 = 0

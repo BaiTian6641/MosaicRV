@@ -228,6 +228,8 @@ module tang_xip_cache_prefetch #(
 
   // 4-beat line capture buffer (serves hit bursts, miss responses, and flush way-1 stash)
   logic [63:0]       fill_buf_q [0:3];
+  // Dedicated 4-beat background prefetch capture buffer (isolated from concurrent demand hits!)
+  logic [63:0]       pref_buf_q [0:3];
   // 4-beat dirty victim writeback buffer
   logic [63:0]       wb_buf_q   [0:3];
   logic [LINE_W-1:0] wb_line_q;
@@ -248,6 +250,7 @@ module tang_xip_cache_prefetch #(
   logic [LINE_W-1:0] pref_line_q;
   logic              pref_way_q;
   logic              pref_abort_for_dm_q;
+  logic              pref_aborted_q;
   // 1-cycle registered SPI MMIO busy flag (severs S3 -> S1 combinational loop!)
   logic              spi_mmio_busy_q;
 
@@ -299,13 +302,18 @@ module tang_xip_cache_prefetch #(
   wire [255:0]       hit_line256_c  = hit_way_c ? rd_line1_q : rd_line0_q;
   wire [255:0]       fill_line256_c = {fill_buf_q[3], fill_buf_q[2], fill_buf_q[1], fill_buf_q[0]};
 
-  wire               need_flush_c   = flush_pend_q || flush_i || scrub_pend_q;
-  wire               accept_ar_idle_c = (st_q == ST_IDLE) && !need_flush_c &&
-                                        !psram_wr_pend_c && s_axi_arvalid_i;
-  wire               accept_ar_pref_c = (st_q == ST_PREF_SPI) && !need_flush_c &&
-                                        !psram_wr_pend_c && s_axi_arvalid_i && !spi_mmio_busy_q;
+  wire               need_flush_c      = flush_pend_q || flush_i || scrub_pend_q;
+  wire               in_pref_spi_c     = (st_q == ST_PREF_SPI) || (st_q == ST_PREF_DM_CHK) || (st_q == ST_PREF_DM_HIT);
+  wire               pref_abort_trig_c = spi_mmio_busy_q || need_flush_c || psram_wr_pend_c;
+  wire               do_pref_abort_c   = (st_q == ST_PREF_ABORT) ||
+                                         (in_pref_spi_c && (pref_aborted_q || pref_abort_trig_c));
+  wire               accept_ar_idle_c  = (st_q == ST_IDLE) && !need_flush_c &&
+                                         !psram_wr_pend_c && s_axi_arvalid_i;
+  wire               accept_ar_pref_c  = (st_q == ST_PREF_SPI) && !pref_aborted_q && !pref_abort_trig_c &&
+                                         s_axi_arvalid_i;
   wire               promote_pref_now_c = accept_ar_pref_c && (s_axi_araddr_i[24:5] == pref_line_q);
-  wire               dm_chk_spi_busy_c  = (st_q == ST_PREF_DM_CHK) && spi_sent_q && xip_ack_i && !spi_mmio_busy_q;
+  wire               dm_chk_spi_busy_c  = (st_q == ST_PREF_DM_CHK) && spi_sent_q && xip_ack_i &&
+                                          !pref_aborted_q && !pref_abort_trig_c;
 
   wire [63:0]        miss_wr_word_c = (req_is_wr_q && (spi_beat_q == req_off_q))
                                       ? merge_bytes64(xip_dat_i, req_wdata_q, req_wstrb_q)
@@ -411,7 +419,7 @@ module tang_xip_cache_prefetch #(
       wr_data_c     = miss_wr_word_c;
       wr_strb_c     = 8'hFF;
     end else if (((st_q == ST_PREF_SPI) || (st_q == ST_PREF_DM_CHK) || (st_q == ST_PREF_DM_HIT)) &&
-                 spi_sent_q && xip_ack_i && !spi_mmio_busy_q && !need_flush_c) begin
+                 spi_sent_q && xip_ack_i && !pref_aborted_q && !pref_abort_trig_c) begin
       if (!(((st_q == ST_PREF_DM_CHK) || (st_q == ST_PREF_DM_HIT)) && (pref_set_w == req_set_w))) begin
         wr_en_v       = 1'b1;
         wr_way_v      = pref_way_q;
@@ -447,7 +455,7 @@ module tang_xip_cache_prefetch #(
       wr_lru_en_c   = (spi_beat_q == 2'd3);
       wr_lru_c      = ~fill_way_q;
     end else if (((st_q == ST_PREF_SPI) || (st_q == ST_PREF_DM_CHK) || (st_q == ST_PREF_DM_HIT)) &&
-                 spi_sent_q && xip_ack_i && !spi_mmio_busy_q && !need_flush_c) begin
+                 spi_sent_q && xip_ack_i && !pref_aborted_q && !pref_abort_trig_c) begin
       if (!(((st_q == ST_PREF_DM_CHK) || (st_q == ST_PREF_DM_HIT)) && (pref_set_w == req_set_w))) begin
         wr_meta_set_c = pref_set_w;
         wr_tag_c      = (spi_beat_q == 2'd3)
@@ -583,10 +591,6 @@ module tang_xip_cache_prefetch #(
     endcase
   end
 
-  wire in_pref_spi_c   = (st_q == ST_PREF_SPI) || (st_q == ST_PREF_DM_CHK) || (st_q == ST_PREF_DM_HIT);
-  wire do_pref_abort_c = (st_q == ST_PREF_ABORT) ||
-                         (in_pref_spi_c && (spi_mmio_busy_q || need_flush_c || psram_wr_pend_c));
-
   assign xip_we_o     = (st_q == ST_WB_SPI);
   assign xip_abort_o  = do_pref_abort_c;
   assign xip_cyc_o    = (st_q == ST_WB_SPI) || (st_q == ST_MISS_SPI) ||
@@ -636,6 +640,7 @@ module tang_xip_cache_prefetch #(
 
       for (int i = 0; i < 4; i = i + 1) begin
         fill_buf_q[i] <= 64'd0;
+        pref_buf_q[i] <= 64'd0;
         wb_buf_q[i]   <= 64'd0;
       end
       wb_line_q           <= {LINE_W{1'b0}};
@@ -652,6 +657,7 @@ module tang_xip_cache_prefetch #(
       pref_line_q         <= {LINE_W{1'b0}};
       pref_way_q          <= 1'b0;
       pref_abort_for_dm_q <= 1'b0;
+      pref_aborted_q      <= 1'b0;
       spi_mmio_busy_q     <= 1'b0;
 
       pmu_hits_q          <= 64'd0;
@@ -715,6 +721,7 @@ module tang_xip_cache_prefetch #(
         ST_IDLE: begin
           spi_sent_q          <= 1'b0;
           pref_abort_for_dm_q <= 1'b0;
+          pref_aborted_q      <= 1'b0;
           if (scrub_pend_q) begin
             scrub_set_q  <= {SET_W{1'b0}};
             scrub_pend_q <= 1'b0;
@@ -910,7 +917,8 @@ module tang_xip_cache_prefetch #(
         end
 
         ST_PREF_CHK: begin
-          pref_pend_q <= 1'b0;
+          pref_pend_q    <= 1'b0;
+          pref_aborted_q <= 1'b0;
           if (pref_hit_c || !pf_can_alloc_c || spi_mmio_busy_q || need_flush_c || psram_wr_pend_c) begin
             st_q <= ST_IDLE;
           end else begin
@@ -923,9 +931,10 @@ module tang_xip_cache_prefetch #(
         end
 
         ST_PREF_SPI: begin
-          if (spi_mmio_busy_q || need_flush_c || psram_wr_pend_c) begin
+          if (pref_aborted_q || pref_abort_trig_c) begin
             spi_sent_q          <= 1'b0;
             pref_abort_for_dm_q <= 1'b0;
+            pref_aborted_q      <= 1'b0;
             st_q                <= ST_PREF_ABORT;
           end else if (accept_ar_pref_c) begin
             req_line_q    <= s_axi_araddr_i[24:5];
@@ -936,8 +945,12 @@ module tang_xip_cache_prefetch #(
             req_is_wr_q   <= 1'b0;
             req_pending_q <= 1'b1;
             if (s_axi_araddr_i[24:5] == pref_line_q) begin
-              // IN-FLIGHT PREFETCH HIT! Promote seamlessly to ST_MISS_SPI!
-              fill_way_q <= pref_way_q;
+              // IN-FLIGHT PREFETCH HIT! Copy dedicated pref_buf_q -> fill_buf_q & promote!
+              fill_way_q    <= pref_way_q;
+              fill_buf_q[0] <= pref_buf_q[0];
+              fill_buf_q[1] <= pref_buf_q[1];
+              fill_buf_q[2] <= pref_buf_q[2];
+              fill_buf_q[3] <= pref_buf_q[3];
               if (!clear_ctrs_i) begin
                 pmu_hits_q      <= pmu_hits_q + 64'd1;
                 pmu_pref_hits_q <= pmu_pref_hits_q + 64'd1;
@@ -945,6 +958,7 @@ module tang_xip_cache_prefetch #(
               if (spi_sent_q && xip_ack_i) begin
                 spi_sent_q             <= 1'b0;
                 fill_buf_q[spi_beat_q] <= xip_dat_i;
+                pref_buf_q[spi_beat_q] <= xip_dat_i;
                 if (spi_beat_q == 2'd3) begin
                   if (pref_line_q[18:0] != 19'h7FFFF) begin
                     pref_pend_q <= 1'b1;
@@ -964,7 +978,7 @@ module tang_xip_cache_prefetch #(
                 st_q       <= ST_PREF_DM_CHK;
               end else if (xip_ack_i) begin
                 spi_sent_q             <= 1'b0;
-                fill_buf_q[spi_beat_q] <= xip_dat_i;
+                pref_buf_q[spi_beat_q] <= xip_dat_i;
                 if (spi_beat_q == 2'd3) begin
                   st_q <= ST_LOOKUP;
                 end else begin
@@ -980,7 +994,7 @@ module tang_xip_cache_prefetch #(
               spi_sent_q <= 1'b1;
             end else if (xip_ack_i) begin
               spi_sent_q             <= 1'b0;
-              fill_buf_q[spi_beat_q] <= xip_dat_i;
+              pref_buf_q[spi_beat_q] <= xip_dat_i;
               if (spi_beat_q == 2'd3) begin
                 st_q <= ST_IDLE;
               end else begin
@@ -993,13 +1007,14 @@ module tang_xip_cache_prefetch #(
         ST_PREF_DM_CHK: begin
           logic pref_done_now_v;
           pref_done_now_v = 1'b0;
-          if (spi_mmio_busy_q || need_flush_c || psram_wr_pend_c) begin
-            spi_sent_q <= 1'b0;
+          if (pref_aborted_q || pref_abort_trig_c) begin
+            spi_sent_q     <= 1'b0;
+            pref_aborted_q <= 1'b1;
           end else if (!spi_sent_q) begin
             spi_sent_q <= 1'b1;
           end else if (xip_ack_i) begin
             spi_sent_q             <= 1'b0;
-            fill_buf_q[spi_beat_q] <= xip_dat_i;
+            pref_buf_q[spi_beat_q] <= xip_dat_i;
             if (spi_beat_q == 2'd3) begin
               pref_done_now_v = 1'b1;
             end else begin
@@ -1021,7 +1036,7 @@ module tang_xip_cache_prefetch #(
             if (s_axi_rready_i) begin
               if (req_len_q == 2'd0) begin
                 req_pending_q <= 1'b0;
-                st_q          <= (spi_mmio_busy_q || need_flush_c || psram_wr_pend_c) ? ST_PREF_ABORT
+                st_q          <= (pref_aborted_q || pref_abort_trig_c) ? ST_PREF_ABORT
                                : pref_done_now_v ? ST_IDLE : ST_PREF_SPI;
               end else begin
                 req_beat_q <= 2'd1;
@@ -1035,6 +1050,7 @@ module tang_xip_cache_prefetch #(
             spi_beat_q          <= 2'd0;
             spi_sent_q          <= 1'b0;
             pref_abort_for_dm_q <= 1'b1;
+            pref_aborted_q      <= 1'b0;
             st_q                <= ST_PREF_ABORT;
           end
         end
@@ -1042,11 +1058,15 @@ module tang_xip_cache_prefetch #(
         ST_PREF_DM_HIT: begin
           logic pref_done_now_v;
           pref_done_now_v = 1'b0;
-          if (!(spi_mmio_busy_q || need_flush_c || psram_wr_pend_c)) begin
+          if (pref_aborted_q || pref_abort_trig_c) begin
+            spi_sent_q     <= 1'b0;
+            pref_aborted_q <= 1'b1;
+          end else begin
             if (!spi_sent_q) begin
               spi_sent_q <= 1'b1;
             end else if (xip_ack_i) begin
-              spi_sent_q <= 1'b0;
+              spi_sent_q             <= 1'b0;
+              pref_buf_q[spi_beat_q] <= xip_dat_i;
               if (spi_beat_q == 2'd3) begin
                 pref_done_now_v = 1'b1;
               end else begin
@@ -1058,7 +1078,7 @@ module tang_xip_cache_prefetch #(
           if (s_axi_rready_i) begin
             if (req_beat_q == req_len_q) begin
               req_pending_q <= 1'b0;
-              st_q          <= (spi_mmio_busy_q || need_flush_c || psram_wr_pend_c) ? ST_PREF_ABORT
+              st_q          <= (pref_aborted_q || pref_abort_trig_c) ? ST_PREF_ABORT
                              : pref_done_now_v ? ST_IDLE : ST_PREF_SPI;
             end else begin
               req_beat_q <= req_beat_q + 2'd1;
@@ -1070,7 +1090,8 @@ module tang_xip_cache_prefetch #(
         end
 
         ST_PREF_ABORT: begin
-          spi_sent_q <= 1'b0;
+          spi_sent_q     <= 1'b0;
+          pref_aborted_q <= 1'b0;
           if (!xip_busy_i) begin
             if (pref_abort_for_dm_q && req_pending_q) begin
               pref_abort_for_dm_q <= 1'b0;

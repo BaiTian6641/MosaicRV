@@ -132,6 +132,10 @@ set canon_rtl_files [list \
     "$repo_root/rtl/core/mosaic_branch_target.sv" \
     "$repo_root/rtl/core/mosaic_muldiv.sv" \
     "$repo_root/rtl/core/mosaic_amo_alu.sv" \
+    "$repo_root/rtl/core/mosaic_ptw.sv" \
+    "$repo_root/rtl/core/mosaic_ptw2.sv" \
+    "$repo_root/rtl/core/mosaic_tlb.sv" \
+    "$repo_root/rtl/core/mosaic_pmp.sv" \
     "$repo_root/rtl/core/mosaic_chimera_nano_mcu_fe.sv" \
     "$repo_root/rtl/core/mosaic_tile_l0_bank.sv" \
     "$repo_root/rtl/core/mosaic_tile_l0.sv" \

@@ -1479,11 +1479,11 @@ module mcu_core_top #(
   ) u_l1d_cache (
       .clk_i                (clk_i),
       .rst_i                (rst_i),
-      .flush_i              (host_fence_i_q || l0_flash_inv_i || stb_b_err_pulse_w),
+      .flush_i              (host_fence_i_q || l0_flash_inv_i || !l0_en_i || stb_b_err_pulse_w),
       .s_arvalid_i          (lsu_dmem_arvalid_w),
       .s_arready_o          (lsu_dmem_arready_w),
       .s_araddr_i           (lsu_dmem_araddr_w),
-      .s_ar_cacheable_i     (lsu_dmem_ar_cacheable_w),
+      .s_ar_cacheable_i     (l0_en_i && lsu_dmem_ar_cacheable_w),
       .s_rvalid_o           (lsu_dmem_rvalid_w),
       .s_rready_i           (lsu_dmem_rready_w),
       .s_rdata_o            (lsu_dmem_rdata_w),

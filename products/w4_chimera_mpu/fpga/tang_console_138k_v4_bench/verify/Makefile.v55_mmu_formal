@@ -27,15 +27,41 @@ HUB_RTL    := rtl/soc/rr_arbiter.sv \
 
 ASIC_DIR   := pnr/icsprout55_v5_asic/rtl_asic_overrides
 
-.PHONY: formal-v55-mmu sim-v55-sram-xip sim-v55-sram-xip-build all-track-b clean-v55
+.PHONY: formal-v55-mmu sim-v55-sram-xip sim-v55-sram-xip-build sim-v55-soc sim-v55-bench all-track-b clean-v55
+
+REPO_ROOT    := $(abspath ../../../..)
+CORE_RTL_DIR := $(REPO_ROOT)/rtl/core
+COMM_RTL_DIR := $(REPO_ROOT)/rtl/common
+RISCV_GCC    ?= riscv64-elf-gcc
+RISCV_OBJCPY ?= riscv64-elf-objcopy
+PYTHON       ?= python3
+
+SOC_INC_FLAGS := -Iconfig -I$(COMM_RTL_DIR) -I$(CORE_RTL_DIR) -Irtl -Irtl/mcu_core -Irtl/mem -Irtl/soc
+SOC_CANON_RTL := $(CORE_RTL_DIR)/mosaic_pkg.sv \
+                 $(COMM_RTL_DIR)/mosaic_icg.sv \
+                 $(CORE_RTL_DIR)/mosaic_decoder.sv \
+                 $(CORE_RTL_DIR)/mosaic_alu.sv \
+                 $(CORE_RTL_DIR)/mosaic_branch_cmp.sv \
+                 $(CORE_RTL_DIR)/mosaic_branch_target.sv \
+                 $(CORE_RTL_DIR)/mosaic_muldiv.sv \
+                 $(CORE_RTL_DIR)/mosaic_amo_alu.sv \
+                 $(CORE_RTL_DIR)/mosaic_ptw.sv \
+                 $(CORE_RTL_DIR)/mosaic_ptw2.sv \
+                 $(CORE_RTL_DIR)/mosaic_tlb.sv \
+                 $(CORE_RTL_DIR)/mosaic_pmp.sv \
+                 $(CORE_RTL_DIR)/mosaic_chimera_nano_mcu_fe.sv \
+                 $(CORE_RTL_DIR)/mosaic_tile_l0_bank.sv \
+                 $(CORE_RTL_DIR)/mosaic_tile_l0.sv
 
 formal-v55-mmu:
 	@mkdir -p $(FORMAL_DIR)
 	@SBY_PY_BIN="$$(ls -d /opt/homebrew/Cellar/sby/*/libexec/bin 2>/dev/null | head -n 1)"; \
 	if [ -n "$$SBY_PY_BIN" ]; then export PATH="$$SBY_PY_BIN:$$PATH"; fi; \
-	echo "=== [Gate 1 MMU FORMAL] Running w15_mmu_a0 (bmc + prove + cover + 6/6 mutants) ==="; \
-	$(SBY) -f --prefix $(FORMAL_DIR)/w15_mmu_a0 verify/formal_w15_mmu_a0/w15_mmu_a0.sby
-	@echo "PASS: W1.5 v5.5 Gate 1 MMU Formal Suite PASSED (bmc + prove + cover + 6/6 mutants KILLED)!"
+	echo "=== [Gate 1 MMU FORMAL 1/2] Running w15_mmu_a0 (bmc + prove + cover + 6/6 mutants) ==="; \
+	$(SBY) -f --prefix $(FORMAL_DIR)/w15_mmu_a0 verify/formal_w15_mmu_a0/w15_mmu_a0.sby || exit 1; \
+	echo "=== [Gate 1 MMU FORMAL 2/2] Running w15_mmu_wrap_a0 (mcu_mmu_wrap + mosaic_tile_l0: bmc + prove + cover) ==="; \
+	$(SBY) -f --prefix $(FORMAL_DIR)/w15_mmu_wrap_a0 verify/formal_w15_mmu_a0/w15_mmu_wrap_a0.sby || exit 1
+	@echo "PASS: W1.5 v5.5 Gate 1 MMU Formal Suite PASSED (w15_mmu_a0 9/9 + w15_mmu_wrap_a0 3/3 + 6/6 mutants KILLED)!"
 
 sim-v55-sram-xip-build:
 	@mkdir -p $(BUILD_DIR)/sram64 $(BUILD_DIR)/sram256 $(BUILD_DIR)/sram1024 \
@@ -82,6 +108,56 @@ sim-v55-sram-xip: sim-v55-sram-xip-build
 	@echo "PASS: ALL 7/7 Track B SRAM / XIP / PSRAM / SmartHub Verilator binaries PASSED!"
 
 all-track-b: sim-v55-sram-xip formal-v55-mmu
+
+sim-v55-soc:
+	@mkdir -p build/v55_soc
+	$(RISCV_GCC) -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -Os \
+	  -nostdlib -nostartfiles -Ttext=0x80000000 verify/fw_v55_bootrom.S -o build/v55_soc/bootrom_v55.elf
+	$(RISCV_OBJCPY) -O binary build/v55_soc/bootrom_v55.elf build/v55_soc/bootrom_v55.bin
+	$(PYTHON) -B fw/rtos/elf2hex64.py build/v55_soc/bootrom_v55.bin build/v55_soc/bootrom_v55.hex 2048
+	$(RISCV_GCC) -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -Os \
+	  -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -nostdlib -nostartfiles \
+	  -Wall -Wextra -Ifw/rtos -Ifw/rtos/bare_include -Ifw/thumb2 -Ifw/benchmarks \
+	  -T verify/fw_v55_soc_verify.ld verify/fw_v55_soc_verify.S verify/fw_v55_soc_verify.c \
+	  -Wl,--gc-sections -o build/v55_soc/fw_v55_soc_verify.elf
+	$(RISCV_OBJCPY) -O binary build/v55_soc/fw_v55_soc_verify.elf build/v55_soc/fw_v55_soc_verify.bin
+	@for l1d in 1 0; do \
+	  $(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) -Wall -Wno-DECLFILENAME -Wno-TIMESCALEMOD \
+	    --top-module tang_console_138k_soc_top $(SOC_INC_FLAGS) \
+	    -DSIM_EXT_USB_CLK -DSIM_FAST_TIMING -DTANG_DUAL_CS_PSRAM -DFORCE_DDR_BOOT_INIT=0 \
+	    -GUSE_ONCHIP_MAIN_SRAM=1 -GMAIN_SRAM_KB=64 -GMMU_EN=1 -GPMP_EN=1 -GL1D_CACHE_EN=$$l1d \
+	    -GUART_BAUD_DIV=16 '-GINIT_HEX="build/v55_soc/bootrom_v55.hex"' \
+	    $(SOC_CANON_RTL) -f rtl/rtl_sources.f verify/tb_v55_soc_mmu_sram_xip.cpp \
+	    --Mdir build/v55_soc/sim_l1d$$l1d -o sim_v55_soc_l1d$$l1d \
+	    -CFLAGS "-O2 -std=c++17 -DSIM_UART_BAUD_DIV=16" || exit 1; \
+	done
+	./build/v55_soc/sim_l1d1/sim_v55_soc_l1d1 build/v55_soc/fw_v55_soc_verify.bin V55_SOC_L1D1
+	./build/v55_soc/sim_l1d0/sim_v55_soc_l1d0 build/v55_soc/fw_v55_soc_verify.bin V55_SOC_L1D0
+
+sim-v55-bench:
+	@mkdir -p build/v55_bench build/v55_soc
+	$(RISCV_GCC) -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -Os \
+	  -nostdlib -nostartfiles -Ttext=0x80000000 verify/fw_v55_bootrom.S -o build/v55_soc/bootrom_v55.elf
+	$(RISCV_OBJCPY) -O binary build/v55_soc/bootrom_v55.elf build/v55_soc/bootrom_v55.bin
+	$(PYTHON) -B fw/rtos/elf2hex64.py build/v55_soc/bootrom_v55.bin build/v55_soc/bootrom_v55.hex 2048
+	$(RISCV_GCC) -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -Os \
+	  -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -nostdlib -nostartfiles \
+	  -Wall -Wextra -Ifw/rtos -Ifw/rtos/bare_include -Ifw/thumb2 -Ifw/benchmarks \
+	  -T verify/fw_v55_sv39_bench.ld verify/fw_v55_sv39_bench.S verify/fw_v55_sv39_bench.c \
+	  fw/rtos/bare_libc.c build/fw/cm_o3_bundle.o build/fw/dhry_o3_bundle.o \
+	  -Wl,--gc-sections -o build/v55_bench/fw_v55_sv39_bench.elf
+	$(RISCV_OBJCPY) -O binary build/v55_bench/fw_v55_sv39_bench.elf build/v55_bench/fw_v55_sv39_bench.bin
+	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) -Wall -Wno-DECLFILENAME -Wno-TIMESCALEMOD \
+	  --top-module tang_console_138k_soc_top $(SOC_INC_FLAGS) \
+	  -DSIM_EXT_USB_CLK -DSIM_FAST_TIMING -GUSE_ONCHIP_MAIN_SRAM=0 -GDDR_SIM_WORDS=524288 \
+	  -GSIM_DDR_LATENCY=1 -GBSRAM_UOC_EN=1 -GBSRAM_UOC_ENTRIES=4096 \
+	  -GOPT1_AGU_EN=1 -GOPT2_FILLOPT_EN=1 -GOPT3_RESCHED_EN=1 -GOPT4_FRAME_EN=1 -GOPT5_TRACE_UOC_EN=1 \
+	  -GMMU_EN=1 -GPMP_EN=1 -GL1D_CACHE_EN=1 -GUART_BAUD_DIV=16 -GPOR_CYCLES=16 \
+	  '-GINIT_HEX="build/v55_soc/bootrom_v55.hex"' \
+	  $(SOC_CANON_RTL) -f rtl/rtl_sources.f verify/tb_v55_sv39_bench.cpp \
+	  --Mdir build/v55_bench/sim -o sim_v55_sv39_bench \
+	  -CFLAGS "-O2 -std=c++17 -DSIM_UART_BAUD_DIV=16"
+	./build/v55_bench/sim/sim_v55_sv39_bench build/v55_bench/fw_v55_sv39_bench.bin
 
 clean-v55:
 	rm -rf $(BUILD_DIR)

@@ -16,12 +16,15 @@ rtl/mcu_core/mcu_id_rf_stage.sv
 rtl/mcu_core/mcu_ex_stage.sv
 rtl/mem/w4_tile_l0_data_gw5a.sv
 rtl/mcu_core/mcu_lsu_1p5.sv
+rtl/mcu_core/mcu_l1d_cache_16k.sv
+rtl/mcu_core/mcu_mmu_wrap.sv
 rtl/mcu_core/mcu_csr_pmu_trap.sv
 rtl/mcu_core/mcu_chimera_ucode_seq.sv
 rtl/mcu_core/mcu_chimera_fillopt.sv
 rtl/mcu_core/mcu_chimera_fe.sv
 rtl/mcu_core/mcu_core_top.sv
 rtl/mem/tang_bram_bootrom.sv
+rtl/mem/tang_main_sram_axi.sv
 rtl/mem/tang_xip_cache_prefetch.sv
 rtl/mem/tang_l2_cache_64k.sv
 rtl/mem/tang_ddr3_subsys.sv

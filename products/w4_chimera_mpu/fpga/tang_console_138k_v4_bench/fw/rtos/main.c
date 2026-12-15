@@ -1134,12 +1134,13 @@ void rtos_main(void) {
     g_rtos.cur_fps     = 30U;
 
     uint64_t misa = csr_read(misa);
+    uint64_t exp_misa = (SOC_MEM_CFG & 1ULL) ? 0x8000000000141127ULL : 0x8000000000001127ULL;
     con_puts("\n====================================================================\n");
-    con_puts(" TANG CONSOLE 138K W1.5-v5.4 A0: CHIMERA-MCU RV64IMACBF + DISAGG VPU/FPU\n");
+    con_puts(" TANG CONSOLE 138K W1.5-v5.5 A0: CHIMERA-MCU RV64IMACBFSU + DISAGG VPU/FPU\n");
     con_puts("====================================================================\n");
     con_puts("[BOOT] BOARD_ID=0x"); con_put_hex(GPIO_BOARD_ID, 16);
     con_puts(" MISA=0x"); con_put_hex(misa, 16);
-    con_puts((misa == 0x8000000000001127ULL) ? " RV64IMACBF_HONEST_MISA=PASS\n" : " RV64IMACBF_HONEST_MISA=FAIL\n");
+    con_puts((misa == exp_misa) ? " RV64IMACBF_HONEST_MISA=PASS\n" : " RV64IMACBF_HONEST_MISA=FAIL\n");
 
     int p6_ok = run_pipeline_stb_selftest();
     g_telem->pipe6_stb_ok = (uint64_t)p6_ok;

@@ -1,0 +1,47 @@
+[tasks]
+bmc_wrap
+prove_wrap
+cover_wrap
+
+[options]
+bmc_wrap: aigsmt z3
+bmc_wrap: mode bmc
+bmc_wrap: depth 14
+prove_wrap: mode prove
+prove_wrap: depth 4
+cover_wrap: mode cover
+cover_wrap: depth 16
+
+[engines]
+bmc_wrap: abc bmc3
+prove_wrap: smtbmc --nopresat z3
+cover_wrap: smtbmc --nopresat z3
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+slang_so = os.environ.get("YOSYS_SLANG_SO", str(Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"))
+output("plugin -i " + slang_so)
+--pycode-end--
+
+bmc_wrap: read_slang --single-unit -I. --top w15_mmu_wrap_a0 -DFORMAL mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_tlb.sv mosaic_pmp.sv mosaic_tile_l0_bank.sv mosaic_tile_l0.sv mcu_mmu_wrap.sv w15_mmu_wrap_a0.sv
+prove_wrap: read_slang --single-unit -I. --top w15_mmu_wrap_a0 -DFORMAL -DFORMAL_PROVE mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_tlb.sv mosaic_pmp.sv mosaic_tile_l0_bank.sv mosaic_tile_l0.sv mcu_mmu_wrap.sv w15_mmu_wrap_a0.sv
+cover_wrap: read_slang --single-unit -I. --top w15_mmu_wrap_a0 -DFORMAL -DFORMAL_COVER mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_tlb.sv mosaic_pmp.sv mosaic_tile_l0_bank.sv mosaic_tile_l0.sv mcu_mmu_wrap.sv w15_mmu_wrap_a0.sv
+
+prep -flatten -top w15_mmu_wrap_a0
+memory_map
+opt -full
+
+[files]
+config/mosaic_cfg_pkg.svh
+config/mosaic_csr_pkg.svh
+../../../../rtl/core/mosaic_pkg.sv
+../../../../rtl/core/mosaic_ptw.sv
+../../../../rtl/core/mosaic_ptw2.sv
+../../../../rtl/core/mosaic_tlb.sv
+../../../../rtl/core/mosaic_pmp.sv
+../../../../rtl/core/mosaic_tile_l0_bank.sv
+../../../../rtl/core/mosaic_tile_l0.sv
+rtl/mcu_core/mcu_mmu_wrap.sv
+verify/formal_w15_mmu_a0/w15_mmu_wrap_a0.sv

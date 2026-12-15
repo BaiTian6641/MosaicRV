@@ -299,7 +299,16 @@ lint:
 	  --top-module tang_console_138k_soc_top $(CANON_RTL) $(DEMO_RTL)
 	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -DSIM_EXT_USB_CLK -DTANG138K_ENABLE_DDR3_PINS \
 	  $(INC_FLAGS) --top-module tang_console_138k_soc_top $(CANON_RTL) $(DEMO_RTL)
-	@echo "PASS: Verilator -Wall lint clean (0 warnings, 0 errors)."
+	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -DSIM_EXT_USB_CLK -DTANG_DUAL_CS_PSRAM \
+	  -GUSE_ONCHIP_MAIN_SRAM=1 -GMAIN_SRAM_KB=64 -GMMU_EN=1 -GPMP_EN=1 -GL1D_CACHE_EN=1 \
+	  $(INC_FLAGS) --top-module tang_console_138k_soc_top $(CANON_RTL) $(DEMO_RTL)
+	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -DSIM_EXT_USB_CLK -DTANG138K_ENABLE_DDR3_PINS \
+	  -GUSE_ONCHIP_MAIN_SRAM=0 -GFPGA_PSRAM_ON_OCSRAM=1 -GMMU_EN=1 -GPMP_EN=1 -GL1D_CACHE_EN=1 \
+	  $(INC_FLAGS) --top-module tang_console_138k_soc_top $(CANON_RTL) $(DEMO_RTL)
+	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -DSIM_EXT_USB_CLK \
+	  -GMMU_EN=0 -GPMP_EN=0 -GL1D_CACHE_EN=0 \
+	  $(INC_FLAGS) --top-module tang_console_138k_soc_top $(CANON_RTL) $(DEMO_RTL)
+	@echo "PASS: Verilator -Wall lint clean across all 5 v5.5 SoC configs (0 warnings, 0 errors)."
 
 sim-build: fw
 	@mkdir -p $(BUILD_DIR)/sim

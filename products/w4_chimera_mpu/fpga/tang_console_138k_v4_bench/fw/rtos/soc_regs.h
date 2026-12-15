@@ -114,6 +114,9 @@
 #define L0_MISSES           REG64(0x10050010ULL)
 #define L0_FLASH_INVS       REG64(0x10050018ULL)
 #define L0_SCRUBS           REG64(0x10050020ULL)
+#define L1D_PMU_HITS        REG64(0x10050028ULL) // 16 KiB 2-way PIPT L1D hits
+#define L1D_PMU_MISSES      REG64(0x10050030ULL) // 16 KiB 2-way PIPT L1D misses
+#define SOC_MEM_CFG         REG64(0x10050038ULL) // R: [31:16]=MAIN_SRAM_KB, [5:0]={xip_flush_busy,fpga_ocsram,use_sram,l1d,pmp,mmu}; W[0]=clr SRAM ctrs
 
 // 64 KiB Write-Back L2 Cache (64-bit demand + word + DDR3 burst + 32 KiB L1 I$ PMUs!)
 #define L2_CTRL             REG64(0x10050040ULL)
@@ -133,7 +136,15 @@
 #define XIP_PREF_HITS       REG64(0x100500A0ULL) // R: Demand hits served/promoted from prefetched lines
 #define HUB_TXN_CNT         REG64(0x100500A8ULL) // R: AXI4 Smart Bus Hub completed transactions
 #define HUB_ERR_CNT         REG64(0x100500B0ULL) // R: AXI4 Smart Bus Hub SLVERR/DECERR count
-#define HUB_STATUS          REG64(0x100500B8ULL) // R: bit0=sticky watchdog timeout_alert_o
+#define HUB_STATUS          REG64(0x100500B8ULL) // R: bit0=sticky watchdog timeout_alert_o, bit1=xip_flush_busy
+#define XIP_PSRAM_WB        REG64(0x100500C0ULL) // R: Dual-CS XIP$ CS1# PSRAM dirty 32B writebacks
+#define MMU_PMU_HITS        REG64(0x100500C8ULL) // R: Micro-MMU (16-entry TLB + uITLB) hits
+#define MMU_PMU_MISSES      REG64(0x100500D0ULL) // R: Micro-MMU TLB misses
+#define MMU_PMU_WALKS       REG64(0x100500D8ULL) // R: Micro-MMU hardware Sv39 PTW walks
+#define MMU_PMU_FAULTS      REG64(0x100500E0ULL) // R: Micro-MMU Sv39/Svade/PMP faults
+#define SRAM_PMU_RD         REG64(0x100500E8ULL) // R: On-chip Main SRAM read txns
+#define SRAM_PMU_WR         REG64(0x100500F0ULL) // R: On-chip Main SRAM write txns
+#define SRAM_PMU_OOB        REG64(0x100500F8ULL) // R: On-chip Main SRAM OOB DECERR count
 
 static inline void xip_clear_pmu(void)   { XIP_CACHE_HITS = 1ULL; }
 static inline void xip_flush_cache(void) { XIP_CACHE_HITS = 2ULL; }

@@ -46,6 +46,12 @@ module tang_console_138k_soc_top #(
     parameter bit          OPT3_RESCHED_EN   = 1'b1,
     parameter bit          OPT4_FRAME_EN     = 1'b1,
     parameter bit          OPT5_TRACE_UOC_EN = 1'b1,
+    parameter bit          MMU_EN            = 1'b1,
+    parameter bit          PMP_EN            = 1'b1,
+    parameter bit          L1D_CACHE_EN      = 1'b1,
+    parameter bit          USE_ONCHIP_MAIN_SRAM = 1'b0,
+    parameter int unsigned MAIN_SRAM_KB      = 64,
+    parameter bit          FPGA_PSRAM_ON_OCSRAM = 1'b0,
     parameter int unsigned POR_CYCLES        = 255,
     parameter int unsigned BTN_DEBOUNCE_CYC  = 100_000,
     parameter int unsigned BTN_SOFTRST_CYC   = 20_000_000,
@@ -77,6 +83,11 @@ module tang_console_138k_soc_top #(
     output logic        flash_cs_n,
     output logic        flash_mosi,
     input  logic        flash_miso
+
+`ifdef TANG_DUAL_CS_PSRAM
+    ,
+    output logic        psram_cs_n
+`endif
 
 `ifdef SIM_EXT_USB_CLK
     ,
@@ -188,6 +199,7 @@ module tang_console_138k_soc_top #(
   // M1: CPU D-Side Split-Channel AXI4 (R + W decoupled + 256b Tile-L0 fill!)
   logic        m1_arvalid, m1_arready, m1_rvalid, m1_rready, m1_rlast, m1_fill256_valid;
   logic [63:0] m1_araddr, m1_rdata;
+  logic [7:0]  m1_arlen;
   logic [1:0]  m1_rresp;
   logic [255:0] m1_fill256_data;
   logic        m1_awvalid, m1_awready, m1_wvalid, m1_wready, m1_wlast, m1_bvalid, m1_bready;
@@ -218,8 +230,11 @@ module tang_console_138k_soc_top #(
   logic [63:0] l2_pmu_hits_w, l2_pmu_misses_w, l2_pmu_wb_w;
   logic [63:0] l2_pmu_word_txns_w, l2_pmu_ddr_rd_w, l2_pmu_ddr_wr_w;
 
-  logic        xip_clear_ctrs_q, xip_flush_q;
+  logic        xip_clear_ctrs_q, xip_flush_q, sram_clear_ctrs_q;
+  logic        xip_flush_busy_w;
   logic [63:0] xip_pmu_hits_w, xip_pmu_misses_w, xip_pmu_pref_iss_w, xip_pmu_pref_hits_w;
+  logic [63:0] xip_pmu_psram_wb_w;
+  logic [63:0] sram_pmu_rd_w, sram_pmu_wr_w, sram_pmu_oob_w;
   logic [63:0] hub_txn_cnt_w, hub_err_cnt_w;
   logic        hub_timeout_alert_w;
 
@@ -230,6 +245,8 @@ module tang_console_138k_soc_top #(
   logic [127:0] cpu_mbist_dout_w;
   /* verilator lint_on UNUSEDSIGNAL */
   logic [63:0] ic_pmu_hits_w, ic_pmu_misses_w;
+  logic [63:0] l1d_pmu_hits_w, l1d_pmu_misses_w;
+  logic [63:0] mmu_pmu_hits_w, mmu_pmu_misses_w, mmu_pmu_walks_w, mmu_pmu_faults_w;
 
   mcu_core_top #(
       .RESET_PC          (64'h0000_0000_8000_0000),
@@ -242,7 +259,10 @@ module tang_console_138k_soc_top #(
       .OPT2_FILLOPT_EN   (OPT2_FILLOPT_EN),
       .OPT3_RESCHED_EN   (OPT3_RESCHED_EN),
       .OPT4_FRAME_EN     (OPT4_FRAME_EN),
-      .OPT5_TRACE_UOC_EN (OPT5_TRACE_UOC_EN)
+      .OPT5_TRACE_UOC_EN (OPT5_TRACE_UOC_EN),
+      .MMU_EN            (MMU_EN),
+      .PMP_EN            (PMP_EN),
+      .L1D_CACHE_EN      (L1D_CACHE_EN)
   ) u_cpu (
       .clk_i                (sys_clk),
       .rst_i                (soc_rst_q),
@@ -258,6 +278,7 @@ module tang_console_138k_soc_top #(
       .dmem_arvalid_o       (m1_arvalid),
       .dmem_arready_i       (m1_arready),
       .dmem_araddr_o        (m1_araddr),
+      .dmem_arlen_o         (m1_arlen),
       .dmem_rvalid_i        (m1_rvalid),
       .dmem_rready_o        (m1_rready),
       .dmem_rdata_i         (m1_rdata),
@@ -301,6 +322,12 @@ module tang_console_138k_soc_top #(
       .chim_cstack_ops_o    (chim_cstack_ops_w),
       .ic_pmu_hits_o        (ic_pmu_hits_w),
       .ic_pmu_misses_o      (ic_pmu_misses_w),
+      .l1d_pmu_hits_o       (l1d_pmu_hits_w),
+      .l1d_pmu_misses_o     (l1d_pmu_misses_w),
+      .mmu_pmu_hits_o       (mmu_pmu_hits_w),
+      .mmu_pmu_misses_o     (mmu_pmu_misses_w),
+      .mmu_pmu_walks_o      (mmu_pmu_walks_w),
+      .mmu_pmu_faults_o     (mmu_pmu_faults_w),
       .arch_pc_o            (arch_pc_w),
       .mcycle_o             (mcycle_w),
       .minstret_o           (minstret_w),
@@ -332,14 +359,14 @@ module tang_console_138k_soc_top #(
   logic [63:0]  s0_wdata;
   logic [7:0]   s0_wstrb;
 
-  // S1: Hardware XIP Cache+Prefetcher AXI4
-  logic         s1_arvalid, s1_arready, s1_rvalid, s1_rready, s1_rlast;
-  logic [22:0]  s1_araddr;
-  logic [7:0]   s1_arlen;
-  logic [1:0]   s1_arid, s1_rresp, s1_rid;
-  logic [63:0]  s1_rdata;
+  // S1: Dual-CS Hardware XIP Flash / QSPI PSRAM Cache+Prefetcher AXI4 (25-bit {cs_sel, off[23:0]})
+  logic         s1_arvalid, s1_arready, s1_rvalid, s1_rready, s1_rlast, s1_fill256_valid;
+  logic [24:0]  s1_araddr, s1_awaddr;
+  logic [7:0]   s1_arlen, s1_wstrb;
+  logic [1:0]   s1_arid, s1_rresp, s1_rid, s1_awid, s1_bresp, s1_bid;
+  logic [63:0]  s1_rdata, s1_wdata;
+  logic [255:0] s1_fill256_data;
   logic         s1_awvalid, s1_awready, s1_wvalid, s1_wready, s1_bvalid, s1_bready;
-  logic [1:0]   s1_bresp;
 
   // S2: Stage-0 BRAM Port B (Thin WB)
   logic         bram_wb_cyc, bram_wb_stb, bram_wb_we, bram_ack, bram_err;
@@ -387,7 +414,7 @@ module tang_console_138k_soc_top #(
       .m1_arvalid_i       (m1_arvalid),
       .m1_arready_o       (m1_arready),
       .m1_araddr_i        (m1_araddr),
-      .m1_arlen_i         (8'd0),
+      .m1_arlen_i         (m1_arlen),
       .m1_rvalid_o        (m1_rvalid),
       .m1_rready_i        (m1_rready),
       .m1_rdata_o         (m1_rdata),
@@ -451,13 +478,20 @@ module tang_console_138k_soc_top #(
       .s1_rresp_i         (s1_rresp),
       .s1_rlast_i         (s1_rlast),
       .s1_rid_i           (s1_rid),
+      .s1_fill256_valid_i (s1_fill256_valid),
+      .s1_fill256_data_i  (s1_fill256_data),
       .s1_awvalid_o       (s1_awvalid),
       .s1_awready_i       (s1_awready),
+      .s1_awaddr_o        (s1_awaddr),
+      .s1_awid_o          (s1_awid),
       .s1_wvalid_o        (s1_wvalid),
       .s1_wready_i        (s1_wready),
+      .s1_wdata_o         (s1_wdata),
+      .s1_wstrb_o         (s1_wstrb),
       .s1_bvalid_i        (s1_bvalid),
       .s1_bready_o        (s1_bready),
       .s1_bresp_i         (s1_bresp),
+      .s1_bid_i           (s1_bid),
       .bram_wb_cyc_o      (bram_wb_cyc),
       .bram_wb_stb_o      (bram_wb_stb),
       .bram_wb_we_o       (bram_wb_we),
@@ -510,19 +544,21 @@ module tang_console_138k_soc_top #(
       l2_flush_wb_q    <= 1'b0;
       l2_clear_ctrs_q  <= 1'b0;
       l2_lat_cyc_q     <= 4'd5;
-      xip_clear_ctrs_q <= 1'b0;
-      xip_flush_q      <= 1'b0;
+      xip_clear_ctrs_q  <= 1'b0;
+      xip_flush_q       <= 1'b0;
+      sram_clear_ctrs_q <= 1'b0;
     end else begin
-      mtime_q          <= mtime_q + 64'd1;
-      irq_mtip_q       <= (mtime_q >= mtimecmp_q);
-      clint_ack        <= 1'b0;
-      l0_mmio_ack      <= 1'b0;
-      l0_flash_inv_q   <= 1'b0;
-      l0_clear_ctrs_q  <= 1'b0;
-      l2_flush_wb_q    <= 1'b0;
-      l2_clear_ctrs_q  <= 1'b0;
-      xip_clear_ctrs_q <= 1'b0;
-      xip_flush_q      <= 1'b0;
+      mtime_q           <= mtime_q + 64'd1;
+      irq_mtip_q        <= (mtime_q >= mtimecmp_q);
+      clint_ack         <= 1'b0;
+      l0_mmio_ack       <= 1'b0;
+      l0_flash_inv_q    <= 1'b0;
+      l0_clear_ctrs_q   <= 1'b0;
+      l2_flush_wb_q     <= 1'b0;
+      l2_clear_ctrs_q   <= 1'b0;
+      xip_clear_ctrs_q  <= 1'b0;
+      xip_flush_q       <= 1'b0;
+      sram_clear_ctrs_q <= 1'b0;
 
       if (mmio_req_active_w) begin
         if (mmio_slv_sel_w == SLV_CLINT) begin
@@ -555,14 +591,17 @@ module tang_console_138k_soc_top #(
               ddr_lat_cyc_q   <= mmio_dat_w[13:8];
               l0_domain_id_q  <= mmio_dat_w[19:16];
               l0_clear_ctrs_q <= mmio_dat_w[24];
+            end else if (mmio_adr_w[7:0] == 8'h38) begin
+              sram_clear_ctrs_q <= mmio_dat_w[0];
             end else if (mmio_adr_w[7:0] == 8'h40) begin
-              l2_en_q         <= mmio_dat_w[0];
-              l2_flush_wb_q   <= mmio_dat_w[1];
-              l2_lat_cyc_q    <= mmio_dat_w[11:8];
-              l2_clear_ctrs_q <= mmio_dat_w[24];
+              l2_en_q           <= mmio_dat_w[0];
+              l2_flush_wb_q     <= mmio_dat_w[1];
+              l2_lat_cyc_q      <= mmio_dat_w[11:8];
+              l2_clear_ctrs_q   <= mmio_dat_w[24];
+              sram_clear_ctrs_q <= mmio_dat_w[24];
             end else if (mmio_adr_w[7:0] == 8'h88) begin
-              xip_clear_ctrs_q <= mmio_dat_w[0];
-              xip_flush_q      <= mmio_dat_w[1];
+              xip_clear_ctrs_q  <= mmio_dat_w[0];
+              xip_flush_q       <= mmio_dat_w[1];
             end
           end else begin
             unique case (mmio_adr_w[7:0])
@@ -572,6 +611,10 @@ module tang_console_138k_soc_top #(
               8'h10:   l0_mmio_dat <= l0_pmu_misses_w;
               8'h18:   l0_mmio_dat <= l0_pmu_flash_invs_w;
               8'h20:   l0_mmio_dat <= l0_pmu_scrubs_w;
+              8'h28:   l0_mmio_dat <= l1d_pmu_hits_w;
+              8'h30:   l0_mmio_dat <= l1d_pmu_misses_w;
+              8'h38:   l0_mmio_dat <= {32'd0, 16'(MAIN_SRAM_KB), 10'd0, xip_flush_busy_w,
+                                       FPGA_PSRAM_ON_OCSRAM, USE_ONCHIP_MAIN_SRAM, L1D_CACHE_EN, PMP_EN, MMU_EN};
               8'h40:   l0_mmio_dat <= {32'd0, l2_busy_w, ddr_calib_done_w, ddr_is_real_emif_w,
                                        17'd0, l2_lat_cyc_q, 7'd0, l2_en_q};
               8'h48:   l0_mmio_dat <= l2_pmu_hits_w;
@@ -588,7 +631,15 @@ module tang_console_138k_soc_top #(
               8'hA0:   l0_mmio_dat <= xip_pmu_pref_hits_w;
               8'hA8:   l0_mmio_dat <= hub_txn_cnt_w;
               8'hB0:   l0_mmio_dat <= hub_err_cnt_w;
-              8'hB8:   l0_mmio_dat <= {63'd0, hub_timeout_alert_w};
+              8'hB8:   l0_mmio_dat <= {62'd0, xip_flush_busy_w, hub_timeout_alert_w};
+              8'hC0:   l0_mmio_dat <= xip_pmu_psram_wb_w;
+              8'hC8:   l0_mmio_dat <= mmu_pmu_hits_w;
+              8'hD0:   l0_mmio_dat <= mmu_pmu_misses_w;
+              8'hD8:   l0_mmio_dat <= mmu_pmu_walks_w;
+              8'hE0:   l0_mmio_dat <= mmu_pmu_faults_w;
+              8'hE8:   l0_mmio_dat <= sram_pmu_rd_w;
+              8'hF0:   l0_mmio_dat <= sram_pmu_wr_w;
+              8'hF8:   l0_mmio_dat <= sram_pmu_oob_w;
               default: l0_mmio_dat <= 64'd0;
             endcase
           end
@@ -622,153 +673,439 @@ module tang_console_138k_soc_top #(
       .wb_dat_o     (bram_dat)
   );
 
-  logic         l2_mem_req_v, l2_mem_req_r, l2_mem_req_we, l2_mem_req_dma;
-  logic [24:0]  l2_mem_req_adr32;
-  logic [255:0] l2_mem_req_wdata, l2_mem_rsp_rdata;
-  logic [31:0]  l2_mem_req_wstrb;
-  logic         l2_mem_rsp_v;
+  // SLV0 (`0x4000_0000+`): Either DDR3-Free On-Chip Main SRAM (`USE_ONCHIP_MAIN_SRAM=1`)
+  // OR Legacy Tang 138K 64 KiB Write-Back L2 + DDR3 Subsystem (`USE_ONCHIP_MAIN_SRAM=0`).
+  generate
+    if (USE_ONCHIP_MAIN_SRAM) begin : g_slv0_main_sram
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic [63:0] main_sram_mbist_dout_u;
+      wire unused_l2_ddr_cfg_w = &{1'b0, l2_en_q, l2_flush_wb_q, l2_clear_ctrs_q, l2_lat_cyc_q,
+                                   ddr_lat_cyc_q, DDR_SIM_WORDS[0], SIM_DDR_LATENCY,
+                                   DDR_COMPACT_MAP, ENABLE_DDR3_PINS};
+      /* verilator lint_on UNUSEDSIGNAL */
 
-  tang_l2_cache_64k u_l2_cache (
-      .clk_i               (sys_clk),
-      .rst_i               (soc_rst_q),
-      .l2_en_i             (l2_en_q),
-      .l2_flush_wb_i       (l2_flush_wb_q),
-      .l2_clear_ctrs_i     (l2_clear_ctrs_q),
-      .l2_lat_cyc_i        (l2_lat_cyc_q),
-      .l2_busy_o           (l2_busy_w),
-      .pmu_hits_o          (l2_pmu_hits_w),
-      .pmu_misses_o        (l2_pmu_misses_w),
-      .pmu_wb_evicts_o     (l2_pmu_wb_w),
-      .pmu_word_txns_o     (l2_pmu_word_txns_w),
-      .pmu_ddr_rd_bursts_o (l2_pmu_ddr_rd_w),
-      .pmu_ddr_wr_bursts_o (l2_pmu_ddr_wr_w),
-      .s_axi_arvalid_i     (s0_arvalid),
-      .s_axi_arready_o     (s0_arready),
-      .s_axi_araddr_i      (s0_araddr),
-      .s_axi_arlen_i       (s0_arlen),
-      .s_axi_arid_i        (s0_arid),
-      .s_axi_aruser_dma_i  (s0_aruser_dma),
-      .s_axi_rvalid_o      (s0_rvalid),
-      .s_axi_rready_i      (s0_rready),
-      .s_axi_rdata_o       (s0_rdata),
-      .s_axi_rresp_o       (s0_rresp),
-      .s_axi_rlast_o       (s0_rlast),
-      .s_axi_rid_o         (s0_rid),
-      .l2_fill256_valid_o  (s0_fill256_valid),
-      .l2_fill256_data_o   (s0_fill256_data),
-      .s_axi_awvalid_i     (s0_awvalid),
-      .s_axi_awready_o     (s0_awready),
-      .s_axi_awaddr_i      (s0_awaddr),
-      .s_axi_awid_i        (s0_awid),
-      .s_axi_wvalid_i      (s0_wvalid),
-      .s_axi_wready_o      (s0_wready),
-      .s_axi_wdata_i       (s0_wdata),
-      .s_axi_wstrb_i       (s0_wstrb),
-      .s_axi_bvalid_o      (s0_bvalid),
-      .s_axi_bready_i      (s0_bready),
-      .s_axi_bresp_o       (s0_bresp),
-      .s_axi_bid_o         (s0_bid),
-      .mem_req_valid_o     (l2_mem_req_v),
-      .mem_req_ready_i     (l2_mem_req_r),
-      .mem_req_we_o        (l2_mem_req_we),
-      .mem_req_addr32_o    (l2_mem_req_adr32),
-      .mem_req_wdata_o     (l2_mem_req_wdata),
-      .mem_req_wstrb_o     (l2_mem_req_wstrb),
-      .mem_req_is_dma_o    (l2_mem_req_dma),
-      .mem_rsp_valid_i     (l2_mem_rsp_v),
-      .mem_rsp_rdata_i     (l2_mem_rsp_rdata)
-  );
+      tang_main_sram_axi #(
+          .MAIN_SRAM_KB (MAIN_SRAM_KB)
+      ) u_main_sram (
+          .clk_i              (sys_clk),
+          .rst_i              (soc_rst_q),
+          .clear_ctrs_i       (sram_clear_ctrs_q),
+          .s_axi_arvalid_i    (s0_arvalid),
+          .s_axi_arready_o    (s0_arready),
+          .s_axi_araddr_i     (s0_araddr),
+          .s_axi_arlen_i      (s0_arlen),
+          .s_axi_arid_i       (s0_arid),
+          .s_axi_aruser_dma_i (s0_aruser_dma),
+          .s_axi_rvalid_o     (s0_rvalid),
+          .s_axi_rready_i     (s0_rready),
+          .s_axi_rdata_o      (s0_rdata),
+          .s_axi_rresp_o      (s0_rresp),
+          .s_axi_rlast_o      (s0_rlast),
+          .s_axi_rid_o        (s0_rid),
+          .s0_fill256_valid_o (s0_fill256_valid),
+          .s0_fill256_data_o  (s0_fill256_data),
+          .s_axi_awvalid_i    (s0_awvalid),
+          .s_axi_awready_o    (s0_awready),
+          .s_axi_awaddr_i     (s0_awaddr),
+          .s_axi_awid_i       (s0_awid),
+          .s_axi_wvalid_i     (s0_wvalid),
+          .s_axi_wready_o     (s0_wready),
+          .s_axi_wdata_i      (s0_wdata),
+          .s_axi_wstrb_i      (s0_wstrb),
+          .s_axi_bvalid_o     (s0_bvalid),
+          .s_axi_bready_i     (s0_bready),
+          .s_axi_bresp_o      (s0_bresp),
+          .s_axi_bid_o        (s0_bid),
+          .pmu_rd_txns_o      (sram_pmu_rd_w),
+          .pmu_wr_txns_o      (sram_pmu_wr_w),
+          .pmu_oob_errs_o     (sram_pmu_oob_w),
+          .mbist_en_i         (1'b0),
+          .mbist_we_i         (1'b0),
+          .mbist_macro_sel_i  (8'd0),
+          .mbist_addr_i       (9'd0),
+          .mbist_din_i        (64'd0),
+          .mbist_dout_o       (main_sram_mbist_dout_u)
+      );
 
-  tang_ddr3_subsys #(
-      .SIM_WORDS         (DDR_SIM_WORDS),
-      .SIM_DDR_LATENCY   (SIM_DDR_LATENCY),
-      .ENABLE_DDR3_PINS  (ENABLE_DDR3_PINS),
-      .COMPACT_BSRAM_MAP (DDR_COMPACT_MAP)
-  ) u_ddr3_subsys (
-      .clk_i              (sys_clk),
-      .rst_i              (soc_rst_q),
-      .mem_req_valid_i    (l2_mem_req_v),
-      .mem_req_ready_o    (l2_mem_req_r),
-      .mem_req_we_i       (l2_mem_req_we),
-      .mem_req_addr32_i   (l2_mem_req_adr32),
-      .mem_req_wdata_i    (l2_mem_req_wdata),
-      .mem_req_wstrb_i    (l2_mem_req_wstrb),
-      .ddr_lat_cyc_i      (ddr_lat_cyc_q),
-      .is_dma_i           (l2_mem_req_dma),
-      .mem_rsp_valid_o    (l2_mem_rsp_v),
-      .mem_rsp_rdata_o    (l2_mem_rsp_rdata),
-      .ddr_calib_done_o   (ddr_calib_done_w),
-      .ddr_is_real_emif_o (ddr_is_real_emif_w)
+      assign l2_busy_w          = 1'b0;
+      assign ddr_calib_done_w   = 1'b1;
+      assign ddr_is_real_emif_w = 1'b0;
+      assign l2_pmu_hits_w      = 64'd0;
+      assign l2_pmu_misses_w    = 64'd0;
+      assign l2_pmu_wb_w        = 64'd0;
+      assign l2_pmu_word_txns_w = 64'd0;
+      assign l2_pmu_ddr_rd_w    = 64'd0;
+      assign l2_pmu_ddr_wr_w    = 64'd0;
+
 `ifdef GOWIN_DDR3_EMIF
-      ,
-      .ddr_ref_clk_i      (ddr_ref_clk_i),
-      .ddr_mem_clk_i      (ddr_mem_clk_i),
-      .ddr_pll_lock_i     (ddr_pll_lock_i),
-      .ddr_pll_stop_o     (ddr_pll_stop_o)
+      assign ddr_pll_stop_o     = 1'b0;
 `endif
 `ifdef TANG138K_ENABLE_DDR3_PINS
-      ,
-      .ddr_addr_o         (ddr_addr),
-      .ddr_bank_o         (ddr_bank),
-      .ddr_dq_io          (ddr_dq),
-      .ddr_dqs_io         (ddr_dqs),
-      .ddr_dqs_nio        (ddr_dqs_n),
-      .ddr_dm_o           (ddr_dm),
-      .ddr_ck_o           (ddr_ck),
-      .ddr_ck_no          (ddr_ck_n),
-      .ddr_cke_o          (ddr_cke),
-      .ddr_cs_o           (ddr_cs),
-      .ddr_ras_o          (ddr_ras),
-      .ddr_cas_o          (ddr_cas),
-      .ddr_we_o           (ddr_we),
-      .ddr_odt_o          (ddr_odt),
-      .ddr_reset_no       (ddr_reset_n)
+      assign ddr_addr           = 15'd0;
+      assign ddr_bank           = 3'd0;
+      assign ddr_dq             = 32'bz;
+      assign ddr_dqs            = 4'bz;
+      assign ddr_dqs_n          = 4'bz;
+      assign ddr_dm             = 4'd0;
+      assign ddr_ck             = 1'b0;
+      assign ddr_ck_n           = 1'b1;
+      assign ddr_cke            = 1'b0;
+      assign ddr_cs             = 1'b1;
+      assign ddr_ras            = 1'b1;
+      assign ddr_cas            = 1'b1;
+      assign ddr_we             = 1'b1;
+      assign ddr_odt            = 1'b0;
+      assign ddr_reset_n        = 1'b0;
 `endif
-  );
+    end else begin : g_slv0_l2_ddr3
+      logic         l2_mem_req_v, l2_mem_req_r, l2_mem_req_we, l2_mem_req_dma;
+      logic [24:0]  l2_mem_req_adr32;
+      logic [255:0] l2_mem_req_wdata, l2_mem_rsp_rdata;
+      logic [31:0]  l2_mem_req_wstrb;
+      logic         l2_mem_rsp_v;
 
-  // 32 KiB Hardware XIP Cache + Autonomous Next-Line Stream Prefetcher
-  logic        xip_cyc, xip_stb, xip_we, xip_abort, xip_ack, xip_err, xip_busy, spi_mmio_active;
-  logic [22:0] xip_adr;
-  logic [63:0] xip_dat;
+      tang_l2_cache_64k u_l2_cache (
+          .clk_i               (sys_clk),
+          .rst_i               (soc_rst_q),
+          .l2_en_i             (l2_en_q),
+          .l2_flush_wb_i       (l2_flush_wb_q),
+          .l2_clear_ctrs_i     (l2_clear_ctrs_q),
+          .l2_lat_cyc_i        (l2_lat_cyc_q),
+          .l2_busy_o           (l2_busy_w),
+          .pmu_hits_o          (l2_pmu_hits_w),
+          .pmu_misses_o        (l2_pmu_misses_w),
+          .pmu_wb_evicts_o     (l2_pmu_wb_w),
+          .pmu_word_txns_o     (l2_pmu_word_txns_w),
+          .pmu_ddr_rd_bursts_o (l2_pmu_ddr_rd_w),
+          .pmu_ddr_wr_bursts_o (l2_pmu_ddr_wr_w),
+          .s_axi_arvalid_i     (s0_arvalid),
+          .s_axi_arready_o     (s0_arready),
+          .s_axi_araddr_i      (s0_araddr),
+          .s_axi_arlen_i       (s0_arlen),
+          .s_axi_arid_i        (s0_arid),
+          .s_axi_aruser_dma_i  (s0_aruser_dma),
+          .s_axi_rvalid_o      (s0_rvalid),
+          .s_axi_rready_i      (s0_rready),
+          .s_axi_rdata_o       (s0_rdata),
+          .s_axi_rresp_o       (s0_rresp),
+          .s_axi_rlast_o       (s0_rlast),
+          .s_axi_rid_o         (s0_rid),
+          .l2_fill256_valid_o  (s0_fill256_valid),
+          .l2_fill256_data_o   (s0_fill256_data),
+          .s_axi_awvalid_i     (s0_awvalid),
+          .s_axi_awready_o     (s0_awready),
+          .s_axi_awaddr_i      (s0_awaddr),
+          .s_axi_awid_i        (s0_awid),
+          .s_axi_wvalid_i      (s0_wvalid),
+          .s_axi_wready_o      (s0_wready),
+          .s_axi_wdata_i       (s0_wdata),
+          .s_axi_wstrb_i       (s0_wstrb),
+          .s_axi_bvalid_o      (s0_bvalid),
+          .s_axi_bready_i      (s0_bready),
+          .s_axi_bresp_o       (s0_bresp),
+          .s_axi_bid_o         (s0_bid),
+          .mem_req_valid_o     (l2_mem_req_v),
+          .mem_req_ready_i     (l2_mem_req_r),
+          .mem_req_we_o        (l2_mem_req_we),
+          .mem_req_addr32_o    (l2_mem_req_adr32),
+          .mem_req_wdata_o     (l2_mem_req_wdata),
+          .mem_req_wstrb_o     (l2_mem_req_wstrb),
+          .mem_req_is_dma_o    (l2_mem_req_dma),
+          .mem_rsp_valid_i     (l2_mem_rsp_v),
+          .mem_rsp_rdata_i     (l2_mem_rsp_rdata)
+      );
+
+      tang_ddr3_subsys #(
+          .SIM_WORDS         (DDR_SIM_WORDS),
+          .SIM_DDR_LATENCY   (SIM_DDR_LATENCY),
+          .ENABLE_DDR3_PINS  (ENABLE_DDR3_PINS),
+          .COMPACT_BSRAM_MAP (DDR_COMPACT_MAP)
+      ) u_ddr3_subsys (
+          .clk_i              (sys_clk),
+          .rst_i              (soc_rst_q),
+          .mem_req_valid_i    (l2_mem_req_v),
+          .mem_req_ready_o    (l2_mem_req_r),
+          .mem_req_we_i       (l2_mem_req_we),
+          .mem_req_addr32_i   (l2_mem_req_adr32),
+          .mem_req_wdata_i    (l2_mem_req_wdata),
+          .mem_req_wstrb_i    (l2_mem_req_wstrb),
+          .ddr_lat_cyc_i      (ddr_lat_cyc_q),
+          .is_dma_i           (l2_mem_req_dma),
+          .mem_rsp_valid_o    (l2_mem_rsp_v),
+          .mem_rsp_rdata_o    (l2_mem_rsp_rdata),
+          .ddr_calib_done_o   (ddr_calib_done_w),
+          .ddr_is_real_emif_o (ddr_is_real_emif_w)
+`ifdef GOWIN_DDR3_EMIF
+          ,
+          .ddr_ref_clk_i      (ddr_ref_clk_i),
+          .ddr_mem_clk_i      (ddr_mem_clk_i),
+          .ddr_pll_lock_i     (ddr_pll_lock_i),
+          .ddr_pll_stop_o     (ddr_pll_stop_o)
+`endif
+`ifdef TANG138K_ENABLE_DDR3_PINS
+          ,
+          .ddr_addr_o         (ddr_addr),
+          .ddr_bank_o         (ddr_bank),
+          .ddr_dq_io          (ddr_dq),
+          .ddr_dqs_io         (ddr_dqs),
+          .ddr_dqs_nio        (ddr_dqs_n),
+          .ddr_dm_o           (ddr_dm),
+          .ddr_ck_o           (ddr_ck),
+          .ddr_ck_no          (ddr_ck_n),
+          .ddr_cke_o          (ddr_cke),
+          .ddr_cs_o           (ddr_cs),
+          .ddr_ras_o          (ddr_ras),
+          .ddr_cas_o          (ddr_cas),
+          .ddr_we_o           (ddr_we),
+          .ddr_odt_o          (ddr_odt),
+          .ddr_reset_no       (ddr_reset_n)
+`endif
+      );
+    end
+  endgenerate
+
+  // SLV1 (`0x2000_0000` Flash CS0# + `0x3000_0000` PSRAM CS1# OR Optional 64 KiB On-Chip SRAM)
+  logic         xip_s1_arvalid, xip_s1_arready, xip_s1_rvalid, xip_s1_rready, xip_s1_rlast;
+  logic         xip_s1_fill256_valid;
+  logic [24:0]  xip_s1_araddr, xip_s1_awaddr;
+  logic [7:0]   xip_s1_arlen, xip_s1_wstrb;
+  logic [1:0]   xip_s1_arid, xip_s1_rresp, xip_s1_rid, xip_s1_awid, xip_s1_bresp, xip_s1_bid;
+  logic [63:0]  xip_s1_rdata, xip_s1_wdata;
+  logic [255:0] xip_s1_fill256_data;
+  logic         xip_s1_awvalid, xip_s1_awready, xip_s1_wvalid, xip_s1_wready, xip_s1_bvalid, xip_s1_bready;
+
+  generate
+    if (!USE_ONCHIP_MAIN_SRAM && FPGA_PSRAM_ON_OCSRAM) begin : g_slv1_fpga_ocsram_mux
+      logic         oc_arvalid, oc_arready, oc_rvalid, oc_rready, oc_rlast, oc_fill256_valid;
+      logic [63:0]  oc_rdata;
+      logic [1:0]   oc_rresp, oc_rid;
+      logic [255:0] oc_fill256_data;
+      logic         oc_awvalid, oc_awready, oc_wvalid, oc_wready, oc_bvalid, oc_bready;
+      logic [1:0]   oc_bresp, oc_bid;
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic [63:0]  oc_mbist_dout_u;
+      /* verilator lint_on UNUSEDSIGNAL */
+
+      logic s1_rd_busy_q, s1_rd_ocsram_q;
+      logic s1_wr_busy_q, s1_wr_ocsram_q, s1_wr_aw_done_q, s1_wr_w_done_q;
+
+      // Read 1-to-2 AXI4 demux: bit[24]==0 -> XIP Flash, bit[24]==1 -> 64 KiB On-Chip SRAM
+      assign xip_s1_arvalid = !s1_rd_busy_q && s1_arvalid && !s1_araddr[24];
+      assign oc_arvalid     = !s1_rd_busy_q && s1_arvalid &&  s1_araddr[24];
+      assign s1_arready     = !s1_rd_busy_q && (s1_araddr[24] ? oc_arready : xip_s1_arready);
+      assign xip_s1_araddr  = s1_araddr;
+      assign xip_s1_arlen   = s1_arlen;
+      assign xip_s1_arid    = s1_arid;
+
+      assign s1_rvalid        = s1_rd_busy_q && (s1_rd_ocsram_q ? oc_rvalid        : xip_s1_rvalid);
+      assign s1_rdata         = s1_rd_ocsram_q ? oc_rdata         : xip_s1_rdata;
+      assign s1_rresp         = s1_rd_ocsram_q ? oc_rresp         : xip_s1_rresp;
+      assign s1_rlast         = s1_rd_ocsram_q ? oc_rlast         : xip_s1_rlast;
+      assign s1_rid           = s1_rd_ocsram_q ? oc_rid           : xip_s1_rid;
+      assign s1_fill256_valid = s1_rd_busy_q && (s1_rd_ocsram_q ? oc_fill256_valid : xip_s1_fill256_valid);
+      assign s1_fill256_data  = s1_rd_ocsram_q ? oc_fill256_data  : xip_s1_fill256_data;
+      assign oc_rready        = s1_rd_busy_q &&  s1_rd_ocsram_q && s1_rready;
+      assign xip_s1_rready    = s1_rd_busy_q && !s1_rd_ocsram_q && s1_rready;
+
+      // Write 1-to-2 AXI4 demux (requires AWVALID to decode target bit[24], supports same-cycle or staggered AW/W)
+      wire wr_sel_c     = s1_wr_busy_q ? s1_wr_ocsram_q : s1_awaddr[24];
+      wire wr_aw_gate_c = s1_wr_busy_q ? !s1_wr_aw_done_q : 1'b1;
+      wire wr_w_gate_c  = s1_wr_busy_q ? !s1_wr_w_done_q  : s1_awvalid;
+
+      assign xip_s1_awvalid = wr_aw_gate_c && s1_awvalid && !wr_sel_c;
+      assign oc_awvalid     = wr_aw_gate_c && s1_awvalid &&  wr_sel_c;
+      assign s1_awready     = wr_aw_gate_c && (wr_sel_c ? oc_awready : xip_s1_awready);
+      assign xip_s1_awaddr  = s1_awaddr;
+      assign xip_s1_awid    = s1_awid;
+
+      assign xip_s1_wvalid  = wr_w_gate_c && s1_wvalid && !wr_sel_c;
+      assign oc_wvalid      = wr_w_gate_c && s1_wvalid &&  wr_sel_c;
+      assign s1_wready      = wr_w_gate_c && (wr_sel_c ? oc_wready : xip_s1_wready);
+      assign xip_s1_wdata   = s1_wdata;
+      assign xip_s1_wstrb   = s1_wstrb;
+
+      assign s1_bvalid      = s1_wr_busy_q && (s1_wr_ocsram_q ? oc_bvalid : xip_s1_bvalid);
+      assign s1_bresp       = s1_wr_ocsram_q ? oc_bresp : xip_s1_bresp;
+      assign s1_bid         = s1_wr_ocsram_q ? oc_bid   : xip_s1_bid;
+      assign oc_bready      = s1_wr_busy_q &&  s1_wr_ocsram_q && s1_bready;
+      assign xip_s1_bready  = s1_wr_busy_q && !s1_wr_ocsram_q && s1_bready;
+
+      wire s1_aw_fire_c = s1_awvalid && s1_awready;
+      wire s1_w_fire_c  = s1_wvalid  && s1_wready;
+
+      always_ff @(posedge sys_clk) begin : ff_s1_ocsram_mux
+        if (soc_rst_q) begin
+          s1_rd_busy_q    <= 1'b0;
+          s1_rd_ocsram_q  <= 1'b0;
+          s1_wr_busy_q    <= 1'b0;
+          s1_wr_ocsram_q  <= 1'b0;
+          s1_wr_aw_done_q <= 1'b0;
+          s1_wr_w_done_q  <= 1'b0;
+        end else begin
+          if (!s1_rd_busy_q) begin
+            if (s1_arvalid && s1_arready) begin
+              s1_rd_busy_q   <= 1'b1;
+              s1_rd_ocsram_q <= s1_araddr[24];
+            end
+          end else if (s1_rvalid && s1_rready && s1_rlast) begin
+            s1_rd_busy_q <= 1'b0;
+          end
+
+          if (!s1_wr_busy_q) begin
+            if (s1_aw_fire_c || s1_w_fire_c) begin
+              s1_wr_busy_q    <= 1'b1;
+              s1_wr_ocsram_q  <= s1_awaddr[24];
+              s1_wr_aw_done_q <= s1_aw_fire_c;
+              s1_wr_w_done_q  <= s1_w_fire_c;
+            end
+          end else begin
+            if (s1_aw_fire_c) s1_wr_aw_done_q <= 1'b1;
+            if (s1_w_fire_c)  s1_wr_w_done_q  <= 1'b1;
+            if (s1_bvalid && s1_bready) begin
+              s1_wr_busy_q    <= 1'b0;
+              s1_wr_aw_done_q <= 1'b0;
+              s1_wr_w_done_q  <= 1'b0;
+            end
+          end
+        end
+      end
+
+      tang_main_sram_axi #(
+          .MAIN_SRAM_KB (64)
+      ) u_fpga_ocsram (
+          .clk_i              (sys_clk),
+          .rst_i              (soc_rst_q),
+          .clear_ctrs_i       (sram_clear_ctrs_q),
+          .s_axi_arvalid_i    (oc_arvalid),
+          .s_axi_arready_o    (oc_arready),
+          .s_axi_araddr_i     ({6'd0, s1_araddr[23:0]}),
+          .s_axi_arlen_i      (s1_arlen),
+          .s_axi_arid_i       (s1_arid),
+          .s_axi_aruser_dma_i (1'b0),
+          .s_axi_rvalid_o     (oc_rvalid),
+          .s_axi_rready_i     (oc_rready),
+          .s_axi_rdata_o      (oc_rdata),
+          .s_axi_rresp_o      (oc_rresp),
+          .s_axi_rlast_o      (oc_rlast),
+          .s_axi_rid_o        (oc_rid),
+          .s0_fill256_valid_o (oc_fill256_valid),
+          .s0_fill256_data_o  (oc_fill256_data),
+          .s_axi_awvalid_i    (oc_awvalid),
+          .s_axi_awready_o    (oc_awready),
+          .s_axi_awaddr_i     ({6'd0, s1_awaddr[23:0]}),
+          .s_axi_awid_i       (s1_awid),
+          .s_axi_wvalid_i     (oc_wvalid),
+          .s_axi_wready_o     (oc_wready),
+          .s_axi_wdata_i      (s1_wdata),
+          .s_axi_wstrb_i      (s1_wstrb),
+          .s_axi_bvalid_o     (oc_bvalid),
+          .s_axi_bready_i     (oc_bready),
+          .s_axi_bresp_o      (oc_bresp),
+          .s_axi_bid_o        (oc_bid),
+          .pmu_rd_txns_o      (sram_pmu_rd_w),
+          .pmu_wr_txns_o      (sram_pmu_wr_w),
+          .pmu_oob_errs_o     (sram_pmu_oob_w),
+          .mbist_en_i         (1'b0),
+          .mbist_we_i         (1'b0),
+          .mbist_macro_sel_i  (8'd0),
+          .mbist_addr_i       (9'd0),
+          .mbist_din_i        (64'd0),
+          .mbist_dout_o       (oc_mbist_dout_u)
+      );
+    end else begin : g_slv1_direct_xip
+      assign xip_s1_arvalid   = s1_arvalid;
+      assign s1_arready       = xip_s1_arready;
+      assign xip_s1_araddr    = s1_araddr;
+      assign xip_s1_arlen     = s1_arlen;
+      assign xip_s1_arid      = s1_arid;
+      assign s1_rvalid        = xip_s1_rvalid;
+      assign xip_s1_rready    = s1_rready;
+      assign s1_rdata         = xip_s1_rdata;
+      assign s1_rresp         = xip_s1_rresp;
+      assign s1_rlast         = xip_s1_rlast;
+      assign s1_rid           = xip_s1_rid;
+      assign s1_fill256_valid = xip_s1_fill256_valid;
+      assign s1_fill256_data  = xip_s1_fill256_data;
+      assign xip_s1_awvalid   = s1_awvalid;
+      assign s1_awready       = xip_s1_awready;
+      assign xip_s1_awaddr    = s1_awaddr;
+      assign xip_s1_awid      = s1_awid;
+      assign xip_s1_wvalid    = s1_wvalid;
+      assign s1_wready        = xip_s1_wready;
+      assign xip_s1_wdata     = s1_wdata;
+      assign xip_s1_wstrb     = s1_wstrb;
+      assign s1_bvalid        = xip_s1_bvalid;
+      assign xip_s1_bready    = s1_bready;
+      assign s1_bresp         = xip_s1_bresp;
+      assign s1_bid           = xip_s1_bid;
+
+      if (!USE_ONCHIP_MAIN_SRAM) begin : g_no_ocsram_pmu
+        /* verilator lint_off UNUSEDSIGNAL */
+        wire unused_sram_clr_w = sram_clear_ctrs_q;
+        /* verilator lint_on UNUSEDSIGNAL */
+        assign sram_pmu_rd_w  = 64'd0;
+        assign sram_pmu_wr_w  = 64'd0;
+        assign sram_pmu_oob_w = 64'd0;
+      end
+    end
+  endgenerate
+
+  // 32 KiB Dual-CS Hardware XIP Flash (CS0#) / QSPI PSRAM (CS1#) Cache + Prefetcher
+  logic        xip_cyc, xip_stb, xip_we, xip_cs_sel, xip_abort, xip_ack, xip_err, xip_busy, spi_mmio_active;
+  logic [23:0] xip_adr;
+  logic [63:0] xip_wdata, xip_dat;
+  logic [7:0]  xip_wstrb;
 
   tang_xip_cache_prefetch #(.LINES(1024)) u_xip_cache (
-      .clk_i             (sys_clk),
-      .rst_i             (soc_rst_q),
-      .clear_ctrs_i      (xip_clear_ctrs_q),
-      .flush_i           (xip_flush_q),
-      .s_axi_arvalid_i   (s1_arvalid),
-      .s_axi_arready_o   (s1_arready),
-      .s_axi_araddr_i    (s1_araddr),
-      .s_axi_arlen_i     (s1_arlen),
-      .s_axi_arid_i      (s1_arid),
-      .s_axi_rvalid_o    (s1_rvalid),
-      .s_axi_rready_i    (s1_rready),
-      .s_axi_rdata_o     (s1_rdata),
-      .s_axi_rresp_o     (s1_rresp),
-      .s_axi_rlast_o     (s1_rlast),
-      .s_axi_rid_o       (s1_rid),
-      .s_axi_awvalid_i   (s1_awvalid),
-      .s_axi_awready_o   (s1_awready),
-      .s_axi_wvalid_i    (s1_wvalid),
-      .s_axi_wready_o    (s1_wready),
-      .s_axi_bvalid_o    (s1_bvalid),
-      .s_axi_bready_i    (s1_bready),
-      .s_axi_bresp_o     (s1_bresp),
-      .spi_mmio_req_i    (spi_mmio_req_w),
-      .spi_mmio_active_i (spi_mmio_active),
-      .xip_cyc_o         (xip_cyc),
-      .xip_stb_o         (xip_stb),
-      .xip_we_o          (xip_we),
-      .xip_adr_o         (xip_adr),
-      .xip_abort_o       (xip_abort),
-      .xip_ack_i         (xip_ack),
-      .xip_err_i         (xip_err),
-      .xip_dat_i         (xip_dat),
-      .xip_busy_i        (xip_busy),
-      .pmu_hits_o        (xip_pmu_hits_w),
-      .pmu_misses_o      (xip_pmu_misses_w),
-      .pmu_pref_issued_o (xip_pmu_pref_iss_w),
-      .pmu_pref_hits_o   (xip_pmu_pref_hits_w)
+      .clk_i                 (sys_clk),
+      .rst_i                 (soc_rst_q),
+      .clear_ctrs_i          (xip_clear_ctrs_q),
+      .flush_i               (xip_flush_q),
+      .s_axi_arvalid_i       (xip_s1_arvalid),
+      .s_axi_arready_o       (xip_s1_arready),
+      .s_axi_araddr_i        (xip_s1_araddr),
+      .s_axi_arlen_i         (xip_s1_arlen),
+      .s_axi_arid_i          (xip_s1_arid),
+      .s_axi_rvalid_o        (xip_s1_rvalid),
+      .s_axi_rready_i        (xip_s1_rready),
+      .s_axi_rdata_o         (xip_s1_rdata),
+      .s_axi_rresp_o         (xip_s1_rresp),
+      .s_axi_rlast_o         (xip_s1_rlast),
+      .s_axi_rid_o           (xip_s1_rid),
+      .s_axi_fill256_valid_o (xip_s1_fill256_valid),
+      .s_axi_fill256_data_o  (xip_s1_fill256_data),
+      .s_axi_awvalid_i       (xip_s1_awvalid),
+      .s_axi_awready_o       (xip_s1_awready),
+      .s_axi_awaddr_i        (xip_s1_awaddr),
+      .s_axi_awid_i          (xip_s1_awid),
+      .s_axi_wvalid_i        (xip_s1_wvalid),
+      .s_axi_wready_o        (xip_s1_wready),
+      .s_axi_wdata_i         (xip_s1_wdata),
+      .s_axi_wstrb_i         (xip_s1_wstrb),
+      .s_axi_bvalid_o        (xip_s1_bvalid),
+      .s_axi_bready_i        (xip_s1_bready),
+      .s_axi_bresp_o         (xip_s1_bresp),
+      .s_axi_bid_o           (xip_s1_bid),
+      .spi_mmio_req_i        (spi_mmio_req_w),
+      .spi_mmio_active_i     (spi_mmio_active),
+      .xip_cyc_o             (xip_cyc),
+      .xip_stb_o             (xip_stb),
+      .xip_we_o              (xip_we),
+      .xip_cs_sel_o          (xip_cs_sel),
+      .xip_adr_o             (xip_adr),
+      .xip_wdata_o           (xip_wdata),
+      .xip_wstrb_o           (xip_wstrb),
+      .xip_abort_o           (xip_abort),
+      .xip_ack_i             (xip_ack),
+      .xip_err_i             (xip_err),
+      .xip_dat_i             (xip_dat),
+      .xip_busy_i            (xip_busy),
+      .pmu_hits_o            (xip_pmu_hits_w),
+      .pmu_misses_o          (xip_pmu_misses_w),
+      .pmu_pref_issued_o     (xip_pmu_pref_iss_w),
+      .pmu_pref_hits_o       (xip_pmu_pref_hits_w),
+      .pmu_psram_wb_o        (xip_pmu_psram_wb_w),
+      .xip_flush_busy_o      (xip_flush_busy_w)
   );
 
   // =========================================================================
@@ -928,7 +1265,12 @@ module tang_console_138k_soc_top #(
       .ws2812_dout_o (ws2812_dout)
   );
 
-  tang_spi_flash #(.DEFAULT_HALF_DIV(2), .XIP_HALF_DIV(1)) u_spi_flash (
+  logic psram_cs_n_w;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [3:0] qspi_io_o_u, qspi_io_oe_o_u;
+  /* verilator lint_on UNUSEDSIGNAL */
+
+  tang_spi_flash #(.DEFAULT_HALF_DIV(2), .XIP_HALF_DIV(1), .ENABLE_QSPI(1'b0)) u_spi_flash (
       .clk_i         (sys_clk),
       .rst_i         (soc_rst_q),
       .wb_cyc_i      (mmio_req_active_w && (mmio_slv_sel_w == SLV_FLASH)),
@@ -945,6 +1287,10 @@ module tang_console_138k_soc_top #(
       .xip_wb_stb_i  (xip_stb),
       .xip_wb_we_i   (xip_we),
       .xip_wb_adr_i  (xip_adr),
+      .xip_cs_sel_i  (xip_cs_sel),
+      .xip_we_i      (xip_we),
+      .xip_wdata_i   (xip_wdata),
+      .xip_wstrb_i   (xip_wstrb),
       .xip_abort_i   (xip_abort),
       .xip_wb_ack_o  (xip_ack),
       .xip_wb_err_o  (xip_err),
@@ -953,12 +1299,20 @@ module tang_console_138k_soc_top #(
       .mmio_active_o (spi_mmio_active),
       .flash_sck_o   (flash_sck),
       .flash_cs_no   (flash_cs_n),
+      .psram_cs_no   (psram_cs_n_w),
       .flash_mosi_o  (flash_mosi),
-      .flash_miso_i  (flash_miso)
+      .flash_miso_i  (flash_miso),
+      .qspi_io_o     (qspi_io_o_u),
+      .qspi_io_oe_o  (qspi_io_oe_o_u),
+      .qspi_io_i     (4'd0)
   );
 
+`ifdef TANG_DUAL_CS_PSRAM
+  assign psram_cs_n = psram_cs_n_w;
+`endif
+
   /* verilator lint_off UNUSEDSIGNAL */
-  wire unused_soc_ok_w = &{1'b0, bram_stall, con_stall, lcd_stall, gpio_stall, ws_stall};
+  wire unused_soc_ok_w = &{1'b0, bram_stall, con_stall, lcd_stall, gpio_stall, ws_stall, psram_cs_n_w};
   /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule : tang_console_138k_soc_top
