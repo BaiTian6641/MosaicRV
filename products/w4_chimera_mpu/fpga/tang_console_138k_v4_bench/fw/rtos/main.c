@@ -982,6 +982,11 @@ void task2_compute_entry(void *arg) {
             run_rtbench_suite();
             continue;
         }
+        if (g_rtos.req_mmubench != 0U) {
+            g_rtos.req_mmubench = 0U;
+            run_mmubench_suite();
+            continue;
+        }
         if (g_rtos.req_vputest != 0U || g_rtos.req_fputest != 0U) {
             g_rtos.req_vputest = 0U;
             g_rtos.req_fputest = 0U;
@@ -1088,10 +1093,10 @@ void task2_compute_entry(void *arg) {
         g_telem->last_frame_pixels = px;
 
         if (g_rtos.ul_active || g_rtos.req_cmbench || g_rtos.req_cachebench ||
-            g_rtos.req_rtbench || g_rtos.req_gbabench || g_rtos.req_showdown ||
-            g_rtos.req_l0bench || g_rtos.req_vpubench || g_rtos.req_vputest ||
-            g_rtos.req_fputest || g_rtos.req_thumb2bench || g_rtos.req_bench ||
-            g_rtos.pending_attack != ATK_NONE) {
+            g_rtos.req_rtbench || g_rtos.req_mmubench || g_rtos.req_gbabench ||
+            g_rtos.req_showdown || g_rtos.req_l0bench || g_rtos.req_vpubench ||
+            g_rtos.req_vputest || g_rtos.req_fputest || g_rtos.req_thumb2bench ||
+            g_rtos.req_bench || g_rtos.pending_attack != ATK_NONE) {
             continue;
         }
 

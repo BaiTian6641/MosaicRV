@@ -13,6 +13,10 @@
         <File path="../../../../rtl/core/mosaic_branch_target.sv" type="file.verilog" enable="1"/>
         <File path="../../../../rtl/core/mosaic_muldiv.sv" type="file.verilog" enable="1"/>
         <File path="../../../../rtl/core/mosaic_amo_alu.sv" type="file.verilog" enable="1"/>
+        <File path="../../../../rtl/core/mosaic_ptw.sv" type="file.verilog" enable="1"/>
+        <File path="../../../../rtl/core/mosaic_ptw2.sv" type="file.verilog" enable="1"/>
+        <File path="../../../../rtl/core/mosaic_tlb.sv" type="file.verilog" enable="1"/>
+        <File path="../../../../rtl/core/mosaic_pmp.sv" type="file.verilog" enable="1"/>
         <File path="../../../../rtl/core/mosaic_chimera_nano_mcu_fe.sv" type="file.verilog" enable="1"/>
         <File path="../../../../rtl/core/mosaic_tile_l0_bank.sv" type="file.verilog" enable="1"/>
         <File path="../../../../rtl/core/mosaic_tile_l0.sv" type="file.verilog" enable="1"/>
@@ -29,17 +33,24 @@
         <File path="rtl/mcu_core/mcu_if_stage.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mcu_core/mcu_id_rf_stage.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mcu_core/mcu_ex_stage.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mem/w4_tile_l0_data_gw5a.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mcu_core/mcu_lsu_1p5.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mcu_core/mcu_l1d_cache_16k.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mcu_core/mcu_mmu_wrap.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mcu_core/mcu_csr_pmu_trap.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mcu_core/mcu_chimera_ucode_seq.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mcu_core/mcu_chimera_fillopt.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mcu_core/mcu_chimera_fe.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mcu_core/mcu_core_top.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mem/tang_bram_bootrom.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mem/tang_main_sram_axi.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mem/tang_xip_cache_prefetch.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mem/tang_l2_cache_64k.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mem/tang_ddr3_subsys.sv" type="file.verilog" enable="1"/>
-        <File path="rtl/mem/w4_tile_l0_data_gw5a.sv" type="file.verilog" enable="1"/>
-        <File path="rtl/mem/tang_tile_l0_wb_bridge.sv" type="file.verilog" enable="1"/>
-        <File path="rtl/soc/tang_wb_interconnect.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/soc/rr_arbiter.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/soc/skid_buffer.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/soc/tang_axi4_reg_slice64.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/soc/tang_axi4_smart_hub.sv" type="file.verilog" enable="1"/>
         <File path="rtl/soc/tang_st7735s_spi_dma.sv" type="file.verilog" enable="1"/>
         <File path="rtl/soc/tang_ws2812_ctrl.sv" type="file.verilog" enable="1"/>
         <File path="rtl/soc/tang_gpio_btn_led.sv" type="file.verilog" enable="1"/>

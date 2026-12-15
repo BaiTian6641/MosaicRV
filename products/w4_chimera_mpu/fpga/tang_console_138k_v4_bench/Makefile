@@ -84,7 +84,8 @@ FW_SRCS      := fw/rtos/start.S \
                 fw/rtos/wasm3_runner.c \
                 fw/rtos/bench_std.c \
                 fw/rtos/bench_cache_rt.c \
-                fw/rtos/bench_showdown.c
+                fw/rtos/bench_showdown.c \
+                fw/rtos/bench_mmu.c
 
 COMMON_ARCH  := -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax \
                 -ffunction-sections -fdata-sections -ffreestanding -fno-builtin
@@ -315,6 +316,7 @@ sim-build: fw
 	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
 	  -Wall -Wno-DECLFILENAME --pins-inout-enables -DSIM_EXT_USB_CLK \
 	  -GUART_BAUD_DIV=$(SIM_BAUD_DIV) -GDDR_SIM_WORDS=524288 \
+	  -GFPGA_PSRAM_ON_OCSRAM=1 \
 	  -GPOR_CYCLES=16 -GBTN_DEBOUNCE_CYC=8 -GBTN_SOFTRST_CYC=500000 \
 	  '-GINIT_HEX="fw/bootrom/bootrom.hex"' \
 	  --Mdir $(BUILD_DIR)/sim -o sim_tang_console_demo \
