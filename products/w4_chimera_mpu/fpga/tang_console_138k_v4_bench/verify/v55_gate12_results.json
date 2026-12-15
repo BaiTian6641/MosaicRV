@@ -97,9 +97,9 @@
           "mmu_hits": "741",
           "mmu_walks": "48"
         },
-        "flash_cs0_read_bytes": 21325,
+        "flash_cs0_read_bytes": 21326,
         "flash_cs0_write_bytes": 0,
-        "psram_cs1_read_bytes": 226957,
+        "psram_cs1_read_bytes": 226958,
         "psram_cs1_write_bytes": 139296,
         "cs_mutex_violations": 0
       },
@@ -200,7 +200,7 @@
           "status": "PASS",
           "l0_hit_pct": 100.0,
           "l1d_hit_pct": 100.0,
-          "l1i_hit_pct": 99.67,
+          "l1i_hit_pct": 99.675,
           "xip_hit_pct": 100.0,
           "tlb_hit_pct": null
         },
@@ -251,7 +251,7 @@
           "tlb_walks": 0,
           "status": "PASS",
           "l0_hit_pct": 0.0,
-          "l1d_hit_pct": 99.71,
+          "l1d_hit_pct": 99.707,
           "l1i_hit_pct": 100.0,
           "xip_hit_pct": 100.0,
           "tlb_hit_pct": null
@@ -303,9 +303,9 @@
           "tlb_walks": 0,
           "status": "PASS",
           "l0_hit_pct": null,
-          "l1d_hit_pct": 19.83,
+          "l1d_hit_pct": 19.828,
           "l1i_hit_pct": 100.0,
-          "xip_hit_pct": 0.29,
+          "xip_hit_pct": 0.292,
           "tlb_hit_pct": null
         },
         {
@@ -330,7 +330,7 @@
           "status": "PASS",
           "l0_hit_pct": 100.0,
           "l1d_hit_pct": 0.0,
-          "l1i_hit_pct": 99.69,
+          "l1i_hit_pct": 99.694,
           "xip_hit_pct": 100.0,
           "tlb_hit_pct": 100.0
         },
@@ -407,7 +407,7 @@
           "tlb_walks": 0,
           "status": "PASS",
           "l0_hit_pct": 0.0,
-          "l1d_hit_pct": 25.07,
+          "l1d_hit_pct": 25.073,
           "l1i_hit_pct": 100.0,
           "xip_hit_pct": null,
           "tlb_hit_pct": 100.0
@@ -435,8 +435,8 @@
           "l0_hit_pct": 0.0,
           "l1d_hit_pct": 24.78,
           "l1i_hit_pct": 100.0,
-          "xip_hit_pct": 0.39,
-          "tlb_hit_pct": 95.07
+          "xip_hit_pct": 0.388,
+          "tlb_hit_pct": 95.073
         },
         {
           "mode": "sv39",
@@ -459,10 +459,10 @@
           "tlb_walks": 99,
           "status": "PASS",
           "l0_hit_pct": null,
-          "l1d_hit_pct": 19.83,
+          "l1d_hit_pct": 19.828,
           "l1i_hit_pct": 100.0,
-          "xip_hit_pct": 0.29,
-          "tlb_hit_pct": 96.57
+          "xip_hit_pct": 0.292,
+          "tlb_hit_pct": 96.574
         }
       ]
     },
@@ -478,9 +478,9 @@
           "mmu_hits": "741",
           "mmu_walks": "48"
         },
-        "flash_cs0_read_bytes": 21323,
+        "flash_cs0_read_bytes": 21325,
         "flash_cs0_write_bytes": 0,
-        "psram_cs1_read_bytes": 228380,
+        "psram_cs1_read_bytes": 228381,
         "psram_cs1_write_bytes": 139296,
         "cs_mutex_violations": 0
       },
@@ -581,7 +581,7 @@
           "status": "PASS",
           "l0_hit_pct": 100.0,
           "l1d_hit_pct": null,
-          "l1i_hit_pct": 99.67,
+          "l1i_hit_pct": 99.675,
           "xip_hit_pct": 100.0,
           "tlb_hit_pct": null
         },
@@ -686,7 +686,7 @@
           "l0_hit_pct": null,
           "l1d_hit_pct": null,
           "l1i_hit_pct": 100.0,
-          "xip_hit_pct": 18.19,
+          "xip_hit_pct": 18.189,
           "tlb_hit_pct": null
         },
         {
@@ -711,7 +711,7 @@
           "status": "PASS",
           "l0_hit_pct": 100.0,
           "l1d_hit_pct": null,
-          "l1i_hit_pct": 99.69,
+          "l1i_hit_pct": 99.694,
           "xip_hit_pct": 100.0,
           "tlb_hit_pct": 100.0
         },
@@ -816,8 +816,8 @@
           "l0_hit_pct": 0.0,
           "l1d_hit_pct": null,
           "l1i_hit_pct": 100.0,
-          "xip_hit_pct": 24.38,
-          "tlb_hit_pct": 95.07
+          "xip_hit_pct": 24.376,
+          "tlb_hit_pct": 95.073
         },
         {
           "mode": "sv39",
@@ -842,8 +842,8 @@
           "l0_hit_pct": null,
           "l1d_hit_pct": null,
           "l1i_hit_pct": 100.0,
-          "xip_hit_pct": 18.19,
-          "tlb_hit_pct": 96.57
+          "xip_hit_pct": 18.189,
+          "tlb_hit_pct": 96.574
         }
       ]
     },
@@ -1032,7 +1032,7 @@
         "engine": "chimera_wasm_hw",
         "sig": "0x6B705F33111484FF",
         "exp": "0x6B705F33111484FF",
-        "cycles": 157807,
+        "cycles": 157806,
         "instret": 271770,
         "ipc": 1.722,
         "score": 0.721,
@@ -1131,16 +1131,16 @@
         "engine": "chimera_thumb2_hw",
         "sig": "0xE9F5E7141FD78E3A",
         "exp": "0xE9F5E7141FD78E3A",
-        "cycles": 459203,
+        "cycles": 467799,
         "instret": 325352,
-        "ipc": 0.708,
-        "score": 2.177,
+        "ipc": 0.695,
+        "score": 2.137,
         "score_unit": "CoreMark/MHz",
         "l0_hits": 66861,
         "l0_misses": 153,
         "l1d_hits": 50,
         "l1d_misses": 103,
-        "l1i_hits": 3620,
+        "l1i_hits": 5140,
         "l1i_misses": 351,
         "l2_hits": 18322,
         "l2_misses": 16,
@@ -1148,13 +1148,13 @@
         "xip_misses": 2,
         "uoc_hits": 336685,
         "uoc_misses": 3500,
-        "tlb_hits": 91267,
+        "tlb_hits": 92787,
         "tlb_misses": 7,
         "tlb_walks": 7,
         "status": "PASS",
         "l0_hit_pct": 99.772,
         "l1d_hit_pct": 32.68,
-        "l1i_hit_pct": 91.161,
+        "l1i_hit_pct": 93.608,
         "uoc_hit_pct": 98.971,
         "tlb_hit_pct": 99.992
       },
@@ -1164,16 +1164,16 @@
         "engine": "chimera_thumb2_hw",
         "sig": "0x6B705F33111484FF",
         "exp": "0x6B705F33111484FF",
-        "cycles": 245945,
+        "cycles": 248449,
         "instret": 159964,
-        "ipc": 0.65,
-        "score": 0.462,
+        "ipc": 0.643,
+        "score": 0.458,
         "score_unit": "DMIPS/MHz",
         "l0_hits": 38848,
         "l0_misses": 241,
         "l1d_hits": 209,
         "l1d_misses": 32,
-        "l1i_hits": 1086,
+        "l1i_hits": 1548,
         "l1i_misses": 113,
         "l2_hits": 20191,
         "l2_misses": 16,
@@ -1181,13 +1181,13 @@
         "xip_misses": 0,
         "uoc_hits": 160083,
         "uoc_misses": 963,
-        "tlb_hits": 71299,
+        "tlb_hits": 71761,
         "tlb_misses": 6,
         "tlb_walks": 6,
         "status": "PASS",
         "l0_hit_pct": 99.383,
         "l1d_hit_pct": 86.722,
-        "l1i_hit_pct": 90.575,
+        "l1i_hit_pct": 93.197,
         "uoc_hit_pct": 99.402,
         "tlb_hit_pct": 99.992
       },
@@ -1197,16 +1197,16 @@
         "engine": "chimera_wasm_hw",
         "sig": "0xE9F5E7141FD78E3A",
         "exp": "0xE9F5E7141FD78E3A",
-        "cycles": 600590,
+        "cycles": 612956,
         "instret": 817980,
-        "ipc": 1.361,
-        "score": 1.665,
+        "ipc": 1.334,
+        "score": 1.631,
         "score_unit": "CoreMark/MHz",
         "l0_hits": 55262,
         "l0_misses": 123,
         "l1d_hits": 217,
         "l1d_misses": 246,
-        "l1i_hits": 4092,
+        "l1i_hits": 6385,
         "l1i_misses": 360,
         "l2_hits": 14872,
         "l2_misses": 430,
@@ -1214,15 +1214,15 @@
         "xip_misses": 0,
         "uoc_hits": 541981,
         "uoc_misses": 5343,
-        "tlb_hits": 74857,
+        "tlb_hits": 77150,
         "tlb_misses": 44,
         "tlb_walks": 44,
         "status": "PASS",
         "l0_hit_pct": 99.778,
         "l1d_hit_pct": 46.868,
-        "l1i_hit_pct": 91.914,
+        "l1i_hit_pct": 94.663,
         "uoc_hit_pct": 99.024,
-        "tlb_hit_pct": 99.941
+        "tlb_hit_pct": 99.943
       },
       {
         "mode": "sv39",
@@ -1230,16 +1230,16 @@
         "engine": "chimera_wasm_hw",
         "sig": "0x6B705F33111484FF",
         "exp": "0x6B705F33111484FF",
-        "cycles": 180028,
+        "cycles": 184128,
         "instret": 271770,
-        "ipc": 1.509,
-        "score": 0.632,
+        "ipc": 1.475,
+        "score": 0.618,
         "score_unit": "DMIPS/MHz",
         "l0_hits": 21096,
         "l0_misses": 232,
         "l1d_hits": 533,
         "l1d_misses": 92,
-        "l1i_hits": 1546,
+        "l1i_hits": 2294,
         "l1i_misses": 180,
         "l2_hits": 11142,
         "l2_misses": 114,
@@ -1247,13 +1247,13 @@
         "xip_misses": 0,
         "uoc_hits": 142678,
         "uoc_misses": 1890,
-        "tlb_hits": 36671,
+        "tlb_hits": 37419,
         "tlb_misses": 13,
         "tlb_walks": 13,
         "status": "PASS",
         "l0_hit_pct": 98.912,
         "l1d_hit_pct": 85.28,
-        "l1i_hit_pct": 89.571,
+        "l1i_hit_pct": 92.724,
         "uoc_hit_pct": 98.693,
         "tlb_hit_pct": 99.965
       }
@@ -1711,8 +1711,8 @@
           0
         ]
       },
-      "fpga_mmu_full": "31 PASS, 0 FAIL",
-      "asic_mmu_full": "31 PASS, 0 FAIL",
+      "fpga_mmu_full": "51 PASS, 0 FAIL",
+      "asic_mmu_full": "51 PASS, 0 FAIL",
       "asic_mbist63": "63/63 macros, 504/504 checks PASS, 0 FAIL",
       "v54_bypass_parity": "77 PASS, 0 FAIL"
     },
@@ -1720,7 +1720,7 @@
       "status": "PASS",
       "binaries_passed": 7,
       "binaries_total": 7,
-      "details": "sram64(7/7), sram256(7/7), sram1024(7/7), sram64_asic_mbist(8/8), xip_psram(6/6), hub_p0(3/3), hub_p1(3/3)"
+      "details": "sram64(7/7), sram256(7/7), sram1024(7/7), sram64_asic_mbist(8/8), xip_psram(7/7 incl. P2-1 beat-3 same-set sweep), hub_p0(3/3), hub_p1(3/3)"
     },
     "sim_v51_redteam": {
       "status": "PASS",
@@ -1733,6 +1733,22 @@
     "sim_a0_soc_cdc": {
       "status": "PASS",
       "details": "SmartHub PIPE=0(16/16), PIPE=1(16/16), DDR3 CDC x0(7/7), x1(7/7)"
+    }
+  },
+  "carbon_high_audit_closure": {
+    "branch": "feat/w15-v5.5-p0fix",
+    "base_sha": "a92d2fa7",
+    "findings_closed": "7/7 (3x P0, 3x P1, 1x P2) + FPGA L1D Gowin BSRAM inference fix",
+    "asic_fpga_mirror_parity": "1-to-1 mirrored across rtl/mcu_core/ and pnr/icsprout55_v5_asic/rtl_asic_overrides/",
+    "directed_tests": {
+      "P0-1_TEST_P0_1_UOC_REVOCATION": "PASS (FPGA + ASIC: SFENCE.VMA, satp ASID 1->2, M-mode priv_change=0 SFENCE/satp/PMP L=1 X=0 all flush u_bsram_uoc)",
+      "P0-2_TEST_P0_2_ZOMBIE_IBUF_TRAP": "PASS (FPGA + ASIC: concurrent guest store fault during active IBUF imem_ar [IBUF_ABORT_DRAIN] & cold IBUF_XL0 [immu_cancel_o], stvec clean, imem AXI4 proto=1)",
+      "P0-3_TEST_P0_3_ASIC_BOOTROM_REDIR": "PASS (FPGA + ASIC ASIC_PIPE_OPT=1 -DICS55_POISON_INIT: +8B/+12B/+16B/+24B BNE & JALR BootROM EX redirects 5/5 bit-exact)",
+      "P1-1_TEST_P1_1_SATP_WRITE_FLUSH_IBUF": "PASS (FPGA + ASIC: Sv39 ASID switch @ 0x0800_0FF8, Sv39->Bare @ non-npipe VA, LR.D->csrw satp->SC.D fail)",
+      "P1-2_TEST_P1_2_GUEST_PAGE_BOUNDARY_AND_NA4_PMP": "PASS (FPGA + ASIC: 16b @ 0x...FFE & 1B @ 0x...FFF OK, 32b @ 0x...FFE & 2B @ 0x...FFF trap mcause=12 mtval=0x...000, 4B NA4 PMP deny [+4..+7] traps mcause=1 mtval=+4)",
+      "P1-3_ICS55_PNR_SCRIPT_63_MACROS": "PASS (38 RTL sources, 63/63 ECOS macros incl. 39x 512x64 placed cleanly on 3280x2376 um, 0 overlaps, Verilator -Wall ASIC lint 0 warnings)",
+      "P2-1_TEST_P2_1_XIP_PREF_BEAT3_SAMESET": "PASS (25-offset beat-3 sweep for same-set hit & miss, 13/25 pref hits preserved, 0 BSRAM R/W collision under $fatal RTL invariant)",
+      "FPGA_L1D_GOWIN_BSRAM_FIX": "PASS (tag_w0/w1_mem 256x23b split + 4x8 byte-wide 512x8b dat_b*_mem; verified in V55_SOC_L1D1 18/18, V55_SV39_BENCH 14/14, sim-v55-core-mmu 51/51, sim-fast 40/40)"
     }
   }
 }

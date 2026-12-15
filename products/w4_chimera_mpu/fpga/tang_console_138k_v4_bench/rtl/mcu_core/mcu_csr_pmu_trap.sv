@@ -203,7 +203,6 @@ module mcu_csr_pmu_trap #(
   logic [63:0] medeleg_q, mideleg_q, mcounteren_q, menvcfg_q;
   logic [63:0] stvec_q, sscratch_q, sepc_q, scause_q, stval_q, scounteren_q, senvcfg_q, satp_q;
   logic        ssip_q, stip_q, seip_q;
-  logic        satp_write_q;
 
   logic [63:0] mcycle_q, minstret_q;
   logic [4:0]  fflags_q;
@@ -515,6 +514,9 @@ module mcu_csr_pmu_trap #(
 
   assign pmp_csr_we_o = !trap_req_i.valid && !mret_en_i && !(MMU_EN && sret_en_i) &&
                         csr_wr_en_i && csr_legal_o && is_pmp_csr_c;
+  wire satp_mode_ok_c = (csr_wdata_o[63:60] == 4'd0) || (csr_wdata_o[63:60] == 4'd8);
+  assign satp_write_o = MMU_EN && !trap_req_i.valid && !mret_en_i && !sret_en_i &&
+                        csr_wr_en_i && csr_legal_o && (csr_addr_i == CSR_SATP) && satp_mode_ok_c;
 
   // =========================================================================
   // 3. Sequential CSR / Privilege / PMU / WDT / Trap Commit
@@ -544,7 +546,6 @@ module mcu_csr_pmu_trap #(
       ssip_q                <= 1'b0;
       stip_q                <= 1'b0;
       seip_q                <= 1'b0;
-      satp_write_q          <= 1'b0;
 
       mcycle_q              <= 64'd0;
       minstret_q            <= 64'd0;
@@ -609,7 +610,6 @@ module mcu_csr_pmu_trap #(
       chim_wdt_trap_seen_q  <= 1'b0;
     end else begin
       mcycle_q              <= mcycle_q + 64'd1;
-      satp_write_q          <= 1'b0;
       chim_xcmd_v_q         <= 1'b0;
       chim_cfg_v_q          <= 1'b0;
       chim_cstack_flush_q   <= 1'b0;
@@ -759,9 +759,8 @@ module mcu_csr_pmu_trap #(
             if (MMU_EN && mideleg_q[1]) ssip_q <= csr_wdata_o[1];
           end
           CSR_SATP: begin
-            if (MMU_EN && ((csr_wdata_o[63:60] == 4'd0) || (csr_wdata_o[63:60] == 4'd8))) begin
-              satp_q       <= csr_wdata_o;
-              satp_write_q <= 1'b1;
+            if (MMU_EN && satp_mode_ok_c) begin
+              satp_q <= csr_wdata_o;
             end
           end
 
@@ -884,7 +883,6 @@ module mcu_csr_pmu_trap #(
   assign mstatus_tw_o        = MMU_EN && mstatus_q[21];
   assign mstatus_tsr_o       = MMU_EN && mstatus_q[22];
   assign menvcfg_pbmte_o     = MMU_EN && menvcfg_q[62];
-  assign satp_write_o        = MMU_EN && satp_write_q;
 
   assign frm_o               = frm_q;
   assign vl_o                = vl_q;

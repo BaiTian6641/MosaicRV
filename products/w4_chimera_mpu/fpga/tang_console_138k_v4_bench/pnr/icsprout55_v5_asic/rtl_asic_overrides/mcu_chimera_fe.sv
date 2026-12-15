@@ -86,6 +86,11 @@ module mcu_chimera_fe #(
     input  logic                        ibuf_refill_done_i,
     input  logic                        ibuf_refill_err_i,
     input  logic [3:0]                  ibuf_refill_cause_i = 4'd1,
+    input  logic [63:0]                 ibuf_refill_tval_i  = 64'd0,
+    input  logic                        ibuf_hi_err_i       = 1'b0,
+    input  logic [3:0]                  ibuf_hi_err_lim_i   = 4'd0,
+    input  logic [3:0]                  ibuf_hi_err_cause_i = 4'd1,
+    input  logic [63:0]                 ibuf_hi_err_tval_i  = 64'd0,
     output logic [63:0]                 g_lookup_pc_o,
     output logic                        g_ibuf_refill_start_o,
     output logic                        g_ibuf_hi_oob_o,
@@ -325,6 +330,9 @@ module mcu_chimera_fe #(
   wire  [31:0] stream_pc_q = g_pc_q;
   logic [31:0] cur_ir_q, greg_word_q;
   logic [63:0] guest_bytes_q, cur_const_q;
+  logic        g_ibuf_err_q;
+  logic [3:0]  g_ibuf_err_lim_q, g_ibuf_err_cause_q;
+  logic [63:0] g_ibuf_err_tval_q;
   logic [3:0]  cur_glen_q;
   logic        cur_from_uoc_q;
   logic        cur_nano_is_mem_q, cur_nano_is_v128_q;
@@ -731,6 +739,7 @@ module mcu_chimera_fe #(
   logic [31:0] uoc_rd_pc_c;
   logic       uoc_wr_can_c, uoc_wr_en_c, uoc_wr_sext64_c, uoc_wr_is_v128_c;
   logic [3:0] uoc_wr_len_c;
+  logic       disp_hi_fault_c;
   logic [31:0] uoc_wr_aux32_c;
   logic       pair_wr_en_c;
   logic       sup_wr_en_c, sup_wr_clr_p2_c;
@@ -2937,7 +2946,7 @@ module mcu_chimera_fe #(
   wire        s_trace_cbr_push1_c  = s_trace_cbr_sup_c && (t2_sup_delta_w == 3'sd1);
 
   // Cold UOC-miss -> immediate FE_STREAM direct enqueue (0 FE_PIPE_DRAIN, 0 FE_FETCH bounce!)
-  wire disp_cold_stream_c = !cur_from_uoc_q && !shared_code_oob_c && uoc_wr_can_c && BSRAM_UOC_EN &&
+  wire disp_cold_stream_c = !cur_from_uoc_q && !shared_code_oob_c && !disp_hi_fault_c && uoc_wr_can_c && BSRAM_UOC_EN &&
                             nano_active_valid_o && !uoc_scrub_busy_w && !uoc_flush_c &&
                             c0_valid_c && !c0_local_is_vec_c &&
                             !((c0_f3_c == 3'd0) && (c0_sub_c == 5'd8)) &&
@@ -3975,50 +3984,56 @@ module mcu_chimera_fe #(
     uoc_wr_aux32_c   = 32'd0;
     uoc_wr_sext64_c  = 1'b0;
     uoc_wr_is_v128_c = cur_nano_is_v128_q;
-    if (BSRAM_UOC_EN) begin
-      if (cf_uoc_fill_q) begin
-        uoc_wr_can_c   = 1'b1;
-        uoc_wr_len_c   = 4'd2;
-        uoc_wr_aux32_c = cf_uoc_aux_q;
-      end else if ((fe_st_q == FE_DISPATCH) && !cur_from_uoc_q && c0_valid_c) begin
-        if ((c0_f3_c == 3'd0) || (c0_f3_c == 3'd4)) begin
-          uoc_wr_can_c = 1'b1;
-        end else if ((c0_f3_c == 3'd1) && cur_ir_q[26]) begin
-          // Generic 4-byte raw little-endian literal push (`len = 5` bytes)
-          uoc_wr_can_c    = 1'b1;
-          uoc_wr_len_c    = 4'd5;
-          uoc_wr_aux32_c  = guest_bytes_q[39:8];
-          uoc_wr_sext64_c = 1'b0;
-        end else if ((c0_f3_c == 3'd1) && !leb64_cont_c) begin
-          uoc_wr_can_c    = 1'b1;
-          uoc_wr_len_c    = 4'd1 + leb_shared_c[67:64];
-          uoc_wr_aux32_c  = leb_shared_c[31:0];
-          uoc_wr_sext64_c = cur_ir_q[25] && (leb_shared_c[63:32] == {32{leb_shared_c[31]}});
-          if (cur_ir_q[25] && (leb_shared_c[63:32] != {32{leb_shared_c[31]}})) uoc_wr_can_c = 1'b0;
-        end else if (c0_f3_c == 3'd2) begin
-          uoc_wr_can_c   = 1'b1;
-          uoc_wr_len_c   = ((c0_sub_c[2:0] == 3'd4) || (c0_sub_c[2:0] == 3'd5)) ? (4'd1 + leb_shared_c[67:64]) : cur_glen_q;
-          uoc_wr_aux32_c = leb_shared_c[31:0];
-        end else if (c0_f3_c == 3'd3) begin
-          uoc_wr_can_c   = 1'b1;
-          uoc_wr_len_c   = 4'd2 + leb_shared_c[67:64];
-          uoc_wr_aux32_c = leb_shared_c[31:0];
-        end else if ((c0_f3_c == 3'd5) && ((c0_sub_c == 5'd1) || (c0_sub_c == 5'd3) || (c0_sub_c == 5'd4) ||
-                                            (c0_sub_c == 5'd5) || (c0_sub_c == 5'd6) || (c0_sub_c == 5'd7) ||
-                                            (c0_sub_c == 5'd8) || (c0_sub_c == 5'd9) || (c0_sub_c == 5'd10))) begin
-          uoc_wr_can_c   = 1'b1;
-          uoc_wr_len_c   = (c0_sub_c == 5'd9)  ? (4'd1 + leb_shared_c[67:64])
-                         : (c0_sub_c == 5'd10) ? (4'd2 + leb_shared_c[67:64]) : cur_glen_q;
-          // Cold br/else MUST initialize aux32=0 so cached-target valid bit [31] starts clean 0!
-          uoc_wr_aux32_c = ((c0_sub_c == 5'd3) || (c0_sub_c == 5'd5)) ? 32'd0 : leb_shared_c[31:0];
-        end else if (c0_f3_c == 3'd6) begin
-          uoc_wr_can_c   = 1'b1;
-          uoc_wr_aux32_c = guest_bytes_q[31:0];
-        end
+    if (cf_uoc_fill_q) begin
+      uoc_wr_can_c   = BSRAM_UOC_EN;
+      uoc_wr_len_c   = 4'd2;
+      uoc_wr_aux32_c = cf_uoc_aux_q;
+    end else if ((fe_st_q == FE_DISPATCH) && !cur_from_uoc_q && c0_valid_c) begin
+      if ((c0_f3_c == 3'd0) || (c0_f3_c == 3'd4)) begin
+        uoc_wr_can_c = BSRAM_UOC_EN;
+      end else if ((c0_f3_c == 3'd1) && cur_ir_q[26]) begin
+        // Generic 4-byte raw little-endian literal push (`len = 5` bytes)
+        uoc_wr_can_c    = BSRAM_UOC_EN;
+        uoc_wr_len_c    = 4'd5;
+        uoc_wr_aux32_c  = guest_bytes_q[39:8];
+        uoc_wr_sext64_c = 1'b0;
+      end else if ((c0_f3_c == 3'd1) && !leb64_cont_c) begin
+        uoc_wr_can_c    = BSRAM_UOC_EN;
+        uoc_wr_len_c    = 4'd1 + leb_shared_c[67:64];
+        uoc_wr_aux32_c  = leb_shared_c[31:0];
+        uoc_wr_sext64_c = cur_ir_q[25] && (leb_shared_c[63:32] == {32{leb_shared_c[31]}});
+        if (cur_ir_q[25] && (leb_shared_c[63:32] != {32{leb_shared_c[31]}})) uoc_wr_can_c = 1'b0;
+      end else if (c0_f3_c == 3'd2) begin
+        uoc_wr_can_c   = BSRAM_UOC_EN;
+        uoc_wr_len_c   = ((c0_sub_c[2:0] == 3'd4) || (c0_sub_c[2:0] == 3'd5)) ? (4'd1 + leb_shared_c[67:64]) : cur_glen_q;
+        uoc_wr_aux32_c = leb_shared_c[31:0];
+      end else if (c0_f3_c == 3'd3) begin
+        uoc_wr_can_c   = BSRAM_UOC_EN;
+        uoc_wr_len_c   = 4'd2 + leb_shared_c[67:64];
+        uoc_wr_aux32_c = leb_shared_c[31:0];
+      end else if ((c0_f3_c == 3'd5) && ((c0_sub_c == 5'd1) || (c0_sub_c == 5'd3) || (c0_sub_c == 5'd4) ||
+                                          (c0_sub_c == 5'd5) || (c0_sub_c == 5'd6) || (c0_sub_c == 5'd7) ||
+                                          (c0_sub_c == 5'd8) || (c0_sub_c == 5'd9) || (c0_sub_c == 5'd10))) begin
+        uoc_wr_can_c   = BSRAM_UOC_EN;
+        uoc_wr_len_c   = (c0_sub_c == 5'd9)  ? (4'd1 + leb_shared_c[67:64])
+                       : (c0_sub_c == 5'd10) ? (4'd2 + leb_shared_c[67:64]) : cur_glen_q;
+        // Cold br/else MUST initialize aux32=0 so cached-target valid bit [31] starts clean 0!
+        uoc_wr_aux32_c = ((c0_sub_c == 5'd3) || (c0_sub_c == 5'd5)) ? 32'd0 : leb_shared_c[31:0];
+      end else if (c0_f3_c == 3'd6) begin
+        uoc_wr_can_c   = BSRAM_UOC_EN;
+        uoc_wr_aux32_c = guest_bytes_q[31:0];
       end
     end
   end
-  assign uoc_wr_en_c = uoc_wr_can_c && ((fe_st_q != FE_DISPATCH) || !shared_code_oob_c) &&
+  wire [3:0] disp_ibuf_len_c = (c0_valid_c && (c0_f3_c == 3'd1) && !cur_ir_q[26] && leb64_cont_c)
+                             ? 4'd6
+                             : (c0_valid_c && (c0_f3_c == 3'd7))
+                             ? (4'd1 + leb_shared_c[67:64])
+                             : ((uoc_wr_len_c == 4'd0) ? 4'd1 : uoc_wr_len_c);
+  assign disp_hi_fault_c     = (fe_st_q == FE_DISPATCH) && !cur_from_uoc_q && g_ibuf_err_q &&
+                               (({1'b0, cur_pc_q[2:0]} + disp_ibuf_len_c) > g_ibuf_err_lim_q);
+  assign uoc_wr_en_c = BSRAM_UOC_EN && uoc_wr_can_c && !disp_hi_fault_c &&
+                       ((fe_st_q != FE_DISPATCH) || !shared_code_oob_c) &&
                        (cf_uoc_fill_q || !cold_pipe_live_q || np_pipe_empty_i || disp_cold_stream_c);
 
   always_comb begin : comb_bsram_ctrl
@@ -4692,6 +4707,10 @@ module mcu_chimera_fe #(
       cur_ir_q            <= 32'h0000_0013;
       greg_word_q         <= 32'd0;
       cur_const_q         <= 64'd0;
+      g_ibuf_err_q        <= 1'b0;
+      g_ibuf_err_lim_q    <= 4'd0;
+      g_ibuf_err_cause_q  <= 4'd1;
+      g_ibuf_err_tval_q   <= 64'd0;
       cur_glen_q          <= 4'd1;
       cur_from_uoc_q      <= 1'b0;
       cur_nano_is_mem_q   <= 1'b0;
@@ -4962,6 +4981,7 @@ module mcu_chimera_fe #(
         g_pc_hi_q             <= enter_pc_i[63:32];
         g_pc_q                <= enter_pc_i[31:0];
         fetch_pc_q            <= enter_pc_i[31:0];
+        g_ibuf_err_q          <= 1'b0;
         step_q                <= 4'd0;
         uop_issued_q          <= 1'b0;
         gbuf_cnt_q            <= 3'd0;
@@ -4999,6 +5019,7 @@ module mcu_chimera_fe #(
           ret_rd_pend_q     <= (mem_lm_ckpt_q.call_sp != 4'd0);
         end
         fe_st_q               <= FE_IDLE;
+        g_ibuf_err_q          <= 1'b0;
         step_q                <= 4'd0;
         uop_issued_q          <= 1'b0;
         gbuf_cnt_q            <= 3'd0;
@@ -5067,9 +5088,13 @@ module mcu_chimera_fe #(
             uoc_miss_pend_q <= 1'b0;
             fe_st_q         <= FE_STREAM;
           end else if (ibuf_hit_i) begin
-            cur_pc_q      <= g_pc_q;
-            nano_sent_q   <= 1'b0;
-            fe_st_q       <= FE_WAIT_NANO;
+            cur_pc_q           <= g_pc_q;
+            g_ibuf_err_q       <= ibuf_hi_err_i;
+            g_ibuf_err_lim_q   <= ibuf_hi_err_lim_i;
+            g_ibuf_err_cause_q <= ibuf_hi_err_cause_i;
+            g_ibuf_err_tval_q  <= ibuf_hi_err_tval_i;
+            nano_sent_q        <= 1'b0;
+            fe_st_q            <= FE_WAIT_NANO;
           end else begin
             g_ibuf_refill_start_o <= 1'b1;
             g_ibuf_hi_oob_o       <= g_ibuf_hi_oob_c;
@@ -6086,9 +6111,13 @@ module mcu_chimera_fe #(
 
         FE_UOC_CHK: begin
           if (ibuf_hit_i) begin
-            nano_sent_q    <= 1'b0;
-            cur_from_uoc_q <= 1'b0;
-            fe_st_q        <= FE_WAIT_NANO;
+            g_ibuf_err_q       <= ibuf_hi_err_i;
+            g_ibuf_err_lim_q   <= ibuf_hi_err_lim_i;
+            g_ibuf_err_cause_q <= ibuf_hi_err_cause_i;
+            g_ibuf_err_tval_q  <= ibuf_hi_err_tval_i;
+            nano_sent_q        <= 1'b0;
+            cur_from_uoc_q     <= 1'b0;
+            fe_st_q            <= FE_WAIT_NANO;
           end else begin
             g_ibuf_refill_start_o <= 1'b1;
             g_ibuf_hi_oob_o       <= g_ibuf_hi_oob_c;
@@ -6107,14 +6136,18 @@ module mcu_chimera_fe #(
                 g_trap_req_o.valid <= 1'b1;
                 g_trap_req_o.epc   <= {g_pc_hi_q, g_pc_q};
                 g_trap_req_o.cause <= {60'd0, ibuf_refill_cause_i};
-                g_trap_req_o.tval  <= {g_pc_hi_q, g_pc_q};
+                g_trap_req_o.tval  <= ibuf_refill_tval_i;
                 fe_st_q            <= FE_IDLE;
               end
             end else begin
-              cur_pc_q       <= g_pc_q;
-              nano_sent_q    <= 1'b0;
-              cur_from_uoc_q <= 1'b0;
-              fe_st_q        <= FE_WAIT_NANO;
+              cur_pc_q           <= g_pc_q;
+              g_ibuf_err_q       <= ibuf_hi_err_i;
+              g_ibuf_err_lim_q   <= ibuf_hi_err_lim_i;
+              g_ibuf_err_cause_q <= ibuf_hi_err_cause_i;
+              g_ibuf_err_tval_q  <= ibuf_hi_err_tval_i;
+              nano_sent_q        <= 1'b0;
+              cur_from_uoc_q     <= 1'b0;
+              fe_st_q            <= FE_WAIT_NANO;
             end
           end
         end
@@ -6150,18 +6183,34 @@ module mcu_chimera_fe #(
               greg_word_q        <= guest_bytes_q[31:0];
               fe_st_q            <= FE_DISPATCH;
             end else if (nano_emit_cnt_w == 2'd0) begin
-              // Pure guest NOP (stay in FE_STREAM if non-draining cold pipe is live!)
-              g_pc_q         <= nano_emit_next_gpc_w[31:0];
-              fetch_pc_q     <= nano_emit_next_gpc_w[31:0];
-              g_retire_inc_q <= 1'b1;
-              if (cold_pipe_live_q && !np_pipe_empty_i && BSRAM_UOC_EN && nano_active_valid_o) begin
-                gbuf_cnt_q      <= 3'd0;
-                uoc_miss_pend_q <= 1'b0;
-                cold_pipe_live_q<= 1'b0;
-                fe_st_q         <= FE_STREAM;
+              // Pure guest NOP: still check deferred IBUF boundary fault if multi-byte!
+              if (g_ibuf_err_q &&
+                  (({1'b0, cur_pc_q[2:0]} + ((nano_emit_glen_w == 4'd0) ? 4'd1 : nano_emit_glen_w)) > g_ibuf_err_lim_q)) begin
+                if (cold_pipe_live_q && !np_pipe_empty_i) begin
+                  drain_next_st_q <= FE_FETCH;
+                  fe_st_q         <= FE_PIPE_DRAIN;
+                end else begin
+                  cold_pipe_live_q   <= 1'b0;
+                  g_trap_req_o.valid <= 1'b1;
+                  g_trap_req_o.epc   <= {g_pc_hi_q, cur_pc_q};
+                  g_trap_req_o.cause <= {60'd0, g_ibuf_err_cause_q};
+                  g_trap_req_o.tval  <= g_ibuf_err_tval_q;
+                  fe_st_q            <= FE_IDLE;
+                end
               end else begin
-                cold_pipe_live_q <= 1'b0;
-                fe_st_q          <= FE_FETCH;
+                // Pure guest NOP (stay in FE_STREAM if non-draining cold pipe is live!)
+                g_pc_q         <= nano_emit_next_gpc_w[31:0];
+                fetch_pc_q     <= nano_emit_next_gpc_w[31:0];
+                g_retire_inc_q <= 1'b1;
+                if (cold_pipe_live_q && !np_pipe_empty_i && BSRAM_UOC_EN && nano_active_valid_o) begin
+                  gbuf_cnt_q      <= 3'd0;
+                  uoc_miss_pend_q <= 1'b0;
+                  cold_pipe_live_q<= 1'b0;
+                  fe_st_q         <= FE_STREAM;
+                end else begin
+                  cold_pipe_live_q <= 1'b0;
+                  fe_st_q          <= FE_FETCH;
+                end
               end
             end else begin
               cur_ir_q           <= nano_emit_bits_w;
@@ -6178,7 +6227,20 @@ module mcu_chimera_fe #(
 
         // ---- 2. Dispatch Decoded Generic Pack Descriptor (Direct gbuf_q[0] Enqueue on Cold Stream!) ----
         FE_DISPATCH: begin
-          if (uoc_scrub_busy_w) begin
+          if (disp_hi_fault_c) begin
+            // Guest instruction actually spans past deferred IBUF page/PMP fault boundary!
+            if (cold_pipe_live_q && !np_pipe_empty_i) begin
+              drain_next_st_q <= FE_FETCH;
+              fe_st_q         <= FE_PIPE_DRAIN;
+            end else begin
+              cold_pipe_live_q   <= 1'b0;
+              g_trap_req_o.valid <= 1'b1;
+              g_trap_req_o.epc   <= {g_pc_hi_q, cur_pc_q};
+              g_trap_req_o.cause <= {60'd0, g_ibuf_err_cause_q};
+              g_trap_req_o.tval  <= g_ibuf_err_tval_q;
+              fe_st_q            <= FE_IDLE;
+            end
+          end else if (uoc_scrub_busy_w) begin
             // Hold until UOC scrub finishes so uoc_wr_en_c & disp_cold_stream_c always succeed!
           end else if (disp_cold_stream_c) begin
             // Non-draining cold fill -> direct enqueue into gbuf0_q (in ff_gbuf_entries!) & jump straight to FE_STREAM!
@@ -6505,7 +6567,13 @@ module mcu_chimera_fe #(
             vsub_desc_q       <= vsub_rd_q;
             cur_const_q[31:0] <= leb_shared_c[31:0];
             cur_next_pc_q     <= cur_pc_q + {28'd0, v128_len_c};
-            if ((vk_v == 4'd0) || vsp_fault_v) begin
+            if (g_ibuf_err_q && (({1'b0, cur_pc_q[2:0]} + v128_len_c) > g_ibuf_err_lim_q)) begin
+              g_trap_req_o.valid <= 1'b1;
+              g_trap_req_o.epc   <= {g_pc_hi_q, cur_pc_q};
+              g_trap_req_o.cause <= {60'd0, g_ibuf_err_cause_q};
+              g_trap_req_o.tval  <= g_ibuf_err_tval_q;
+              fe_st_q            <= FE_IDLE;
+            end else if ((vk_v == 4'd0) || vsp_fault_v) begin
               g_trap_req_o.valid         <= 1'b1;
               g_trap_req_o.set_last_trap <= 1'b1;
               g_trap_req_o.last_trap     <= 8'd21;

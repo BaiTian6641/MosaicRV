@@ -692,6 +692,106 @@ int main(int argc, char** argv) {
             f_post.data[0] == h.flash.read64(0x120u) && !h.cs_conflict,
         "2.6: SPI MMIO yields/aborts prefetch cleanly + ZERO Flash/PSRAM CS# overlap across all cycles");
 
+  // 7. [P2-1] TEST_P2_1_XIP_PREF_BEAT3_SAMESET:
+  //    Drive demand AR to the EXACT same BSRAM set S as an in-flight background prefetch
+  //    sweeping across the entire beat-3 xip_ack_i window (both same-set HIT & same-set MISS)!
+  //    Verify bit-exact data, zero BSRAM R/W collision ($fatal invariant in RTL), and intact
+  //    subsequent access to the prefetched line!
+  {
+    // XOR set hash: set = ln[8:0] ^ ln[17:9], line = addr[24:5] (32B line).
+    // L_trig = 0x020 (addr 0x000400, set 0x20) -> prefetches L_pref = 0x021 (addr 0x000420, set 0x21).
+    // L_a    = 0x220 (addr 0x004400, set = 0x20 ^ 1 = 0x21, SAME SET as L_pref, different tag!).
+    // L_b    = 0x423 (addr 0x008460, set = 0x23 ^ 2 = 0x21, SAME SET as L_pref, third tag -> miss!).
+    const uint32_t A_TRIG = 0x000400u;
+    const uint32_t A_PREF = 0x000420u;
+    const uint32_t A_LA   = 0x004400u;
+    const uint32_t A_LB   = 0x008460u;
+    for (uint32_t w = 0; w < 4; ++w) {
+      h.flash.write64(A_TRIG + w * 8u, 0xA000100000000000ULL | w);
+      h.flash.write64(A_PREF + w * 8u, 0xA000200000000000ULL | w);
+      h.flash.write64(A_LA   + w * 8u, 0xA000300000000000ULL | w);
+      h.flash.write64(A_LB   + w * 8u, 0xA000400000000000ULL | w);
+    }
+
+    // Measure exact cycle count from end of A_TRIG demand miss until beat-3 32nd byte finishes shifting
+    // (tang_spi_flash keeps CS0# asserted in continuous XIP streaming mode, so watch flash.read_bytes!).
+    h.do_flush();
+    (void)h.axi_read(A_TRIG, 0, 1);
+    uint64_t rb0 = h.flash.read_bytes;
+    int t_beat3  = 0;
+    for (int cyc = 1; cyc <= 3000; ++cyc) {
+      h.tick();
+      if ((h.flash.read_bytes - rb0) >= 32ULL) {
+        t_beat3 = cyc;
+        break;
+      }
+    }
+
+    bool p21_hit_ok  = (t_beat3 > 50);
+    bool p21_miss_ok = (t_beat3 > 50);
+    int  pref_hit_preserved = 0;
+
+    // Sweep arrival offsets around exact beat-3 xip_ack_i (-10 .. +14 cycles):
+    //   Case A: Same-set HIT (L_a resident in Way 0, prefetch filling Way 1 of same Set 0x21)
+    for (int off = -10; off <= 14 && p21_hit_ok; ++off) {
+      h.do_flush();
+      auto warm_a = h.axi_read(A_LA, 0, 1); // Populate L_a in Set 0x21 Way 0!
+      for (int k = 0; k < 1500; ++k) h.tick(); // Let L_a+1 prefetch settle completely
+      (void)h.axi_read(A_TRIG, 0, 1); // Miss on A_TRIG -> launches prefetch of A_PREF (Set 0x21 Way 1!)
+      int wait_c = (t_beat3 + off > 1) ? (t_beat3 + off) : 1;
+      for (int k = 0; k < wait_c; ++k) h.tick();
+      auto dm_a = h.axi_read(A_LA, 3, 0); // Demand AR to SAME SET 0x21 right on beat 3!
+      std::array<uint64_t, 4> exp_a = {0xA000300000000000ULL, 0xA000300000000001ULL,
+                                       0xA000300000000002ULL, 0xA000300000000003ULL};
+      if (warm_a.data.size() != 1 || dm_a.data.size() != 4 || dm_a.resp != 0 ||
+          !dm_a.fill_v || dm_a.fill256 != exp_a) {
+        std::fprintf(stderr, "  [DBG 2.7A] fail at off=%d t_beat3=%d\n", off, t_beat3);
+        p21_hit_ok = false;
+        break;
+      }
+      // Verify prefetched A_PREF returns bit-exact data (and fast hit once beat 3 completed!)
+      uint64_t ph_before = h.dut.pmu_pref_hits_o;
+      auto chk_p = h.axi_read(A_PREF, 3, 0);
+      std::array<uint64_t, 4> exp_p = {0xA000200000000000ULL, 0xA000200000000001ULL,
+                                       0xA000200000000002ULL, 0xA000200000000003ULL};
+      if (chk_p.data.size() != 4 || chk_p.resp != 0 || !chk_p.fill_v || chk_p.fill256 != exp_p) {
+        std::fprintf(stderr, "  [DBG 2.7A pref] fail at off=%d\n", off);
+        p21_hit_ok = false;
+        break;
+      }
+      if (h.dut.pmu_pref_hits_o > ph_before) pref_hit_preserved++;
+    }
+
+    //   Case B: Same-set MISS (L_b NOT in cache, SAME Set 0x21 arriving right on beat 3!)
+    for (int off = -10; off <= 14 && p21_miss_ok; ++off) {
+      h.do_flush();
+      (void)h.axi_read(A_TRIG, 0, 1); // Launches prefetch of A_PREF (Set 0x21)
+      int wait_c = (t_beat3 + off > 1) ? (t_beat3 + off) : 1;
+      for (int k = 0; k < wait_c; ++k) h.tick();
+      auto dm_b = h.axi_read(A_LB, 3, 0); // Demand MISS to SAME SET 0x21 right on beat 3!
+      std::array<uint64_t, 4> exp_b = {0xA000400000000000ULL, 0xA000400000000001ULL,
+                                       0xA000400000000002ULL, 0xA000400000000003ULL};
+      if (dm_b.data.size() != 4 || dm_b.resp != 0 || !dm_b.fill_v || dm_b.fill256 != exp_b) {
+        std::fprintf(stderr, "  [DBG 2.7B] fail at off=%d t_beat3=%d\n", off, t_beat3);
+        p21_miss_ok = false;
+        break;
+      }
+      auto chk_p = h.axi_read(A_PREF, 3, 0);
+      std::array<uint64_t, 4> exp_p = {0xA000200000000000ULL, 0xA000200000000001ULL,
+                                       0xA000200000000002ULL, 0xA000200000000003ULL};
+      if (chk_p.data.size() != 4 || chk_p.resp != 0 || !chk_p.fill_v || chk_p.fill256 != exp_p) {
+        std::fprintf(stderr, "  [DBG 2.7B pref] fail at off=%d\n", off);
+        p21_miss_ok = false;
+        break;
+      }
+    }
+
+    std::printf("  [INFO 2.7] t_beat3=%d cyc, pref_hit_preserved=%d/25 sweep offsets\n",
+                t_beat3, pref_hit_preserved);
+    CHECK(p21_hit_ok && p21_miss_ok && pref_hit_preserved > 0 && !h.cs_conflict,
+          "2.7: [P2-1] TEST_P2_1_XIP_PREF_BEAT3_SAMESET beat-3 sweep (same-set hit & miss, 0 BSRAM R/W collision)");
+  }
+
   std::printf("XIP_PSRAM SUMMARY: %d PASS, %d FAIL\n", g_pass, g_fail);
   return (g_fail == 0) ? 0 : 1;
 }

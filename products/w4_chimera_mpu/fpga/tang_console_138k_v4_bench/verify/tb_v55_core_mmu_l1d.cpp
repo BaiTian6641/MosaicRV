@@ -66,6 +66,9 @@ static constexpr uint64_t REG_WATCH_ADDR  = 0x10000078ULL;
 static constexpr uint64_t REG_WATCH_HITS  = 0x10000080ULL;
 static constexpr uint64_t REG_WATCH_ORD   = 0x10000088ULL;
 static constexpr uint64_t REG_L0_INV      = 0x10000090ULL;
+static constexpr uint64_t REG_IMEM_LAG    = 0x10000098ULL;
+static constexpr uint64_t REG_IMEM_PROTO  = 0x100000A0ULL;
+static constexpr uint64_t REG_IMEM_AR_CNT = 0x100000A8ULL;
 
 static constexpr uint64_t XIP_BASE        = 0x20000000ULL;
 static constexpr size_t   XIP_SIZE        = 256 * 1024;    // 256 KiB XIP Flash (RO)
@@ -112,9 +115,14 @@ static constexpr uint32_t CSR_CHIM_WDT    = 0x7C6;
 static constexpr uint32_t CSR_CHIM_LOCIDX = 0x7C8;
 static constexpr uint32_t CSR_CHIM_LOCDAT = 0x7C9;
 static constexpr uint32_t CSR_CHIM_GSUB   = 0x7D0;
+static constexpr uint32_t CSR_CHIM_VSUB   = 0x7D1;
+static constexpr uint32_t CSR_CHIM_VLOC   = 0x7D2;
 static constexpr uint32_t CSR_CHIM_RETSNT = 0x7D3;
 static constexpr uint32_t CSR_CHIM_CBASE  = 0x7DB;
+static constexpr uint32_t CSR_CHIM_DTBLB  = 0x7DC;
+static constexpr uint32_t CSR_CHIM_GUARD  = 0x7DE;
 static constexpr uint32_t CSR_CHIM_CLIM   = 0x7E2;
+static constexpr uint32_t CSR_CHIM_DTBLL  = 0x7E3;
 static constexpr uint32_t CSR_L1D_HITS    = 0x7E5;
 static constexpr uint32_t CSR_L1D_MISS    = 0x7E6;
 static constexpr uint32_t CSR_MMU_HITS    = 0x7E7;
@@ -283,6 +291,12 @@ struct RvAsm {
   void amoadd_w(uint32_t rd, uint32_t rs2, uint32_t rs1) {
     emit((0x00U << 27) | (rs2 << 20) | (rs1 << 15) | (2U << 12) | (rd << 7) | 0x2FU);
   }
+  void lr_d(uint32_t rd, uint32_t rs1) {
+    emit((0x02U << 27) | (0U << 20) | (rs1 << 15) | (3U << 12) | (rd << 7) | 0x2FU);
+  }
+  void sc_d(uint32_t rd, uint32_t rs2, uint32_t rs1) {
+    emit((0x03U << 27) | (rs2 << 20) | (rs1 << 15) | (3U << 12) | (rd << 7) | 0x2FU);
+  }
   void nop() { addi(X0, X0, 0); }
   void j(const std::string& lbl) { jal(X0, lbl); }
   void jr(uint32_t rs1) { jalr(X0, rs1, 0); }
@@ -343,6 +357,14 @@ struct V55Harness {
   uint8_t  im_len  = 0;
   uint8_t  im_beat = 0;
   int      im_wait = 0;
+  uint8_t  im_resp = 0;
+  int      imem_lag = 0;
+  uint64_t imem_ar_cnt = 0;
+  bool     imem_proto_ok = true;
+  bool     prev_im_arvalid = false;
+  bool     prev_im_arready = false;
+  uint64_t prev_im_araddr  = 0;
+  uint8_t  prev_im_arlen   = 0;
 
   // DMEM AXI4 Read Channel (supports both 1-beat fill256 and 4-beat ARLEN=3)
   bool     dr_busy      = false;
@@ -392,6 +414,14 @@ struct V55Harness {
     std::fill(psram.begin(), psram.end(), 0);
     bram_q          = 0x0000001300000013ULL;
     im_busy         = false;
+    im_resp         = 0;
+    imem_lag        = 0;
+    imem_ar_cnt     = 0;
+    imem_proto_ok   = true;
+    prev_im_arvalid = false;
+    prev_im_arready = false;
+    prev_im_araddr  = 0;
+    prev_im_arlen   = 0;
     dr_busy         = false;
     dw_aw_got       = false;
     dw_w_got        = false;
@@ -486,6 +516,15 @@ struct V55Harness {
     if (ptr) std::memcpy(ptr, &val, 2);
   }
 
+  void write_mem8(uint64_t pa, uint8_t val) {
+    uint8_t* ptr = nullptr;
+    if (pa >= SRAM_BASE && (pa - SRAM_BASE + 1) <= SRAM_SIZE)        ptr = &sram[pa - SRAM_BASE];
+    else if (pa >= PSRAM_BASE && (pa - PSRAM_BASE + 1) <= PSRAM_SIZE) ptr = &psram[pa - PSRAM_BASE];
+    else if (pa >= BRAM_BASE && (pa - BRAM_BASE + 1) <= BRAM_SIZE)    ptr = &bram[pa - BRAM_BASE];
+    else if (pa >= XIP_BASE && (pa - XIP_BASE + 1) <= XIP_SIZE)       ptr = &xip[pa - XIP_BASE];
+    if (ptr) *ptr = val;
+  }
+
   uint64_t read_mem64(uint64_t pa) const {
     uint64_t a = pa & ~7ULL;
     const uint8_t* ptr = nullptr;
@@ -524,8 +563,8 @@ struct V55Harness {
     bool im_r_now      = im_busy && (im_wait == 0);
     uint64_t im_ba     = im_addr + uint64_t(im_beat) * 8ULL;
     dut.imem_rvalid_i  = im_r_now ? 1 : 0;
-    dut.imem_rdata_i   = im_r_now ? read_mem64(im_ba) : 0ULL;
-    dut.imem_rresp_i   = 0;
+    dut.imem_rdata_i   = (im_r_now && (im_resp == 0)) ? read_mem64(im_ba) : 0ULL;
+    dut.imem_rresp_i   = im_r_now ? im_resp : 0;
     dut.imem_rlast_i   = (im_r_now && (im_beat == im_len)) ? 1 : 0;
 
     dut.dmem_arready_i = dr_busy ? 0 : 1;
@@ -567,6 +606,17 @@ struct V55Harness {
     uint8_t  im_ar_l   = dut.imem_arlen_o;
     bool     im_r      = dut.imem_rvalid_i && dut.imem_rready_o;
 
+    // AXI4 IMEM AR-channel stability monitor (valid/addr/len must stay constant while !arready!)
+    if (cyc > 0 && prev_im_arvalid && !prev_im_arready) {
+      if (!dut.imem_arvalid_o || dut.imem_araddr_o != prev_im_araddr || dut.imem_arlen_o != prev_im_arlen) {
+        imem_proto_ok = false;
+      }
+    }
+    prev_im_arvalid = (dut.imem_arvalid_o != 0);
+    prev_im_arready = (dut.imem_arready_i != 0);
+    prev_im_araddr  = dut.imem_araddr_o;
+    prev_im_arlen   = dut.imem_arlen_o;
+
     bool     dr_ar     = dut.dmem_arvalid_o && dut.dmem_arready_i;
     uint64_t dr_ar_a   = dut.dmem_araddr_o;
     uint8_t  dr_ar_l   = dut.dmem_arlen_o;
@@ -603,7 +653,16 @@ struct V55Harness {
       im_addr = im_ar_a & ~7ULL;
       im_len  = im_ar_l;
       im_beat = 0;
-      im_wait = 0;
+      im_wait = imem_lag;
+      imem_ar_cnt++;
+      if ((im_addr >= SRAM_BASE && im_addr < (SRAM_BASE + SRAM_SIZE)) ||
+          (im_addr >= XIP_BASE  && im_addr < (XIP_BASE  + XIP_SIZE))  ||
+          (im_addr >= PSRAM_BASE && im_addr < (PSRAM_BASE + PSRAM_SIZE)) ||
+          (im_addr >= BRAM_BASE && im_addr < (BRAM_BASE + BRAM_SIZE))) {
+        im_resp = 0;
+      } else {
+        im_resp = 2; // SLVERR on unmapped instruction PA
+      }
     }
 
     // Update DMEM Read FSM
@@ -641,6 +700,8 @@ struct V55Harness {
           case REG_MMU_FAULTS:  dr_mmio_val = dut.mmu_pmu_faults_o; break;
           case REG_WATCH_HITS:  dr_mmio_val = watch_ar_hits; break;
           case REG_WATCH_ORD:   dr_mmio_val = watch_ord_ok ? 1ULL : 0ULL; break;
+          case REG_IMEM_PROTO:  dr_mmio_val = imem_proto_ok ? 1ULL : 0ULL; break;
+          case REG_IMEM_AR_CNT: dr_mmio_val = imem_ar_cnt; break;
           default:              dr_mmio_val = 0ULL; break;
         }
       } else {
@@ -708,6 +769,8 @@ struct V55Harness {
           case REG_WATCH_ADDR:  watch_addr = dw_data; watch_ar_hits = 0; watch_last_wr_b = 0; watch_ord_ok = true; break;
           case REG_WATCH_HITS:  watch_ar_hits = 0; break;
           case REG_L0_INV:      l0_inv_pulse = true; break;
+          case REG_IMEM_LAG:    imem_lag = int(dw_data & 0x3FU); break;
+          case REG_IMEM_AR_CNT: imem_ar_cnt = 0; break;
           default: break;
         }
       } else {
@@ -2232,6 +2295,817 @@ static void test_t28_chimera_security_gate() {
 }
 
 // ============================================================================
+// Helper: Emit Chimera-Nano Signed Pack Loader into M-Mode RvAsm
+// ============================================================================
+static void emit_load_pack(RvAsm& m, V55Harness& h, uint64_t pa_tbl,
+                           const chimera_pack_entry_t* entries, uint32_t n_entries,
+                           uint32_t magic, uint32_t req_caps, uint32_t crc32c,
+                           const std::string& pfx) {
+  for (uint32_t i = 0; i < n_entries; ++i) {
+    uint64_t cfg_a = (uint64_t(entries[i].idx) << 8) | uint64_t(entries[i].op);
+    h.write_mem64(pa_tbl + i * 16ULL + 0, cfg_a);
+    h.write_mem64(pa_tbl + i * 16ULL + 8, entries[i].data);
+  }
+  m.li64(T0, 7ULL | (0ULL << 8) | (uint64_t(req_caps) << 12));
+  m.csrw(CSR_CHIM_XCMD, T0);
+  m.nop(); m.nop(); m.nop(); m.nop();
+  m.li64(T0, 7ULL | (1ULL << 8));
+  m.csrw(CSR_CHIM_XCMD, T0);
+  m.nop(); m.nop(); m.nop(); m.nop();
+
+  m.li64(S0, pa_tbl);
+  m.li64(S1, n_entries);
+  m.label(pfx + "_lp");
+  m.ld(T0, S0, 0); m.csrw(CSR_CHIM_CFGA, T0);
+  m.ld(T1, S0, 8); m.csrw(CSR_CHIM_CFGD, T1);
+  m.nop(); m.nop(); m.nop();
+  m.addi(S0, S0, 16);
+  m.addi(S1, S1, -1);
+  m.bne(S1, X0, pfx + "_lp");
+
+  m.li64(T0, 2ULL); m.csrw(CSR_CHIM_CFGA, T0);
+  m.li64(T1, uint64_t(magic) | (uint64_t(req_caps) << 32));
+  m.csrw(CSR_CHIM_CFGD, T1);
+  m.nop(); m.nop(); m.nop();
+  m.li64(T0, 3ULL); m.csrw(CSR_CHIM_CFGA, T0);
+  m.li64(T1, uint64_t(crc32c) | (uint64_t(n_entries) << 32));
+  m.csrw(CSR_CHIM_CFGD, T1);
+  m.nop(); m.nop(); m.nop();
+  m.li64(T0, 2ULL); m.csrw(CSR_CHIM_XCMD, T0); // VALIDATE
+  m.nop(); m.nop(); m.nop(); m.nop();
+  m.li64(T0, 3ULL); m.csrw(CSR_CHIM_XCMD, T0); // ACTIVATE
+  m.nop(); m.nop(); m.nop(); m.nop();
+}
+
+// ============================================================================
+// [P0-1] TEST_P0_1_UOC_REVOCATION:
+//   Proves VIVT `u_bsram_uoc` NEVER bypasses Sv39 PTE.X=0 + SFENCE.VMA,
+//   cross-ASID `satp` switch at identical VA, or PMP execute revocation
+//   (both in Sv39 S-mode AND in M-mode with ZERO privilege change!).
+// ============================================================================
+static void test_p0_1_uoc_revocation() {
+  std::printf("\n=== [P0-1] TEST_P0_1_UOC_REVOCATION (SFENCE / ASID / PMP / M-mode UOC flush) ===\n");
+  V55Harness h;
+  Sv39Builder pt(h, 0x40100000ULL);
+  uint64_t root1 = pt.alloc_pt();
+  uint64_t root2 = pt.alloc_pt();
+
+  const uint64_t PA_GCODE_A = 0x40030000ULL;
+  const uint64_t PA_GCODE_B = 0x40031000ULL;
+  const uint64_t PA_GCODE_M = 0x40032000ULL;
+  const uint64_t PA_PACK    = 0x40070000ULL;
+  const uint64_t VA_GCODE   = 0x0000000008000000ULL;
+
+  uint64_t pte_a_pa = pt.map_4k(root1, VA_GCODE, PA_GCODE_A, PTE_V|PTE_R|PTE_X|PTE_A);
+  pt.map_4k(root2, VA_GCODE, PA_GCODE_B, PTE_V|PTE_R|PTE_X|PTE_A);
+
+  // Tenant A: movs r0, #0x11; bx lr
+  h.write_mem16(PA_GCODE_A + 0x00, 0x2011);
+  h.write_mem16(PA_GCODE_A + 0x02, 0x4770);
+  // Tenant B: movs r0, #0x22; bx lr
+  h.write_mem16(PA_GCODE_B + 0x00, 0x2022);
+  h.write_mem16(PA_GCODE_B + 0x02, 0x4770);
+  // M-mode straight-line UOC latency probe (8x adds r0, #1 + bx lr -> clear warm vs cold delta!)
+  for (uint32_t i = 0; i < 8; ++i) h.write_mem16(PA_GCODE_M + i * 2ULL, 0x3001);
+  h.write_mem16(PA_GCODE_M + 16ULL, 0x4770);
+
+  RvAsm m(BRAM_BASE);
+  m.j("start");
+  emit_m_trap_handler(m, "m_trap");
+
+  m.label("start");
+  m.li64(T0, BRAM_BASE + 4ULL); m.csrw(CSR_MTVEC, T0);
+  // Allow-all PMP entry 7 baseline
+  m.li64(T0, 0x003FFFFFFFFFFFFFULL); m.csrw(CSR_PMPADDR0 + 7, T0);
+  m.li64(T0, 0x1FULL << 56);         m.csrw(CSR_PMPCFG0, T0);
+
+  emit_load_pack(m, h, PA_PACK, g_chimera_thumb2_pack, THUMB2_PACK_ENTRIES,
+                 THUMB2_PACK_MAGIC, THUMB2_PACK_REQ_CAPS, THUMB2_PACK_CRC32C, "p01_t2");
+  for (uint32_t i = 0; i < 16; ++i) {
+    m.li64(T0, (uint64_t(i) << 8) | uint64_t(g_thumb2_gsubop_tbl[i]));
+    m.csrw(CSR_CHIM_GSUB, T0);
+  }
+  m.li64(T0, 0xFFFFFFFEULL); m.csrw(CSR_CHIM_RETSNT, T0);
+  m.li64(T0, 0x20000000ULL); m.csrw(CSR_CHIM_LMBASE, T0);
+  m.li64(T0, 0x1000ULL);     m.csrw(CSR_CHIM_LMLIM,  T0);
+  m.li64(T0, VA_GCODE);      m.csrw(CSR_CHIM_CBASE,  T0);
+  m.li64(T0, 0x1000ULL);     m.csrw(CSR_CHIM_CLIM,   T0);
+  m.fence_i();
+
+  auto set_g = [&](uint64_t idx, uint64_t val) {
+    m.li64(T0, idx); m.csrw(CSR_CHIM_LOCIDX, T0);
+    m.li64(T1, val); m.csrw(CSR_CHIM_LOCDAT, T1);
+    m.nop(); m.nop();
+  };
+  auto run_guest = [&](uint64_t gpc, uint64_t mpp_bits, bool flush_uoc, const std::string& lbl) {
+    set_g(0, 0x100ULL);
+    set_g(14, 0xFFFFFFFFULL);
+    m.li64(T0, 10000ULL); m.csrw(CSR_CHIM_WDT, T0);
+    uint64_t mode = (0x12ULL << 8) | (0xFFULL << 16) | (1ULL << 28);
+    if (flush_uoc) mode |= (1ULL << 24) | (1ULL << 25);
+    m.li64(T0, mode); m.csrw(CSR_CHIM_MODE, T0);
+    m.li64(T0, gpc);  m.csrw(CSR_MEPC, T0);
+    m.li64(T0, mpp_bits | (1ULL << 13) | (1ULL << 9));
+    m.csrw(CSR_MSTATUS, T0);
+    m.jal(S11, "sk_" + lbl);
+    m.j(lbl);
+    m.label("sk_" + lbl);
+    m.mret();
+    m.label(lbl);
+  };
+
+  // --- 1A: Warm UOC at VA_GCODE (ASID=1) -> revoke PTE.X=0 + SFENCE.VMA (NO FENCE.I / NO guest flush!) ---
+  m.li64(T0, make_satp(1, root1)); m.csrw(CSR_SATP, T0);
+  m.sfence_vma(X0, X0);
+  run_guest(VA_GCODE, 1ULL << 11, true, "p01_1a_warm");
+  m.push_reg(A0, T6); // [0] 27
+  m.push_reg(A1, T6); // [1] 0x11
+
+  // Clear PTE.X on pte_a_pa and execute SFENCE.VMA ONLY
+  m.li64(T0, pte_a_pa);
+  m.li64(T1, make_pte(PA_GCODE_A, PTE_V|PTE_R|PTE_A)); // X=0!
+  m.sd(T1, T0, 0);
+  m.fence();
+  m.sfence_vma(X0, X0);
+  run_guest(VA_GCODE, 1ULL << 11, false, "p01_1a_rev");
+  m.push_reg(A0, T6); // [2] 12 (EXC_INSN_PAGE)
+  m.push_reg(A1, T6); // [3] VA_GCODE
+
+  // --- 1B: Restore PTE.X, warm ASID=1 -> switch satp to ASID=2 at EXACT SAME VA_GCODE (NO SFENCE/FENCE.I!) ---
+  m.li64(T0, pte_a_pa);
+  m.li64(T1, make_pte(PA_GCODE_A, PTE_V|PTE_R|PTE_X|PTE_A));
+  m.sd(T1, T0, 0);
+  m.fence();
+  m.sfence_vma(X0, X0);
+  run_guest(VA_GCODE, 1ULL << 11, false, "p01_1b_a1");
+  m.push_reg(A0, T6); // [4] 27
+  m.push_reg(A1, T6); // [5] 0x11
+
+  m.li64(T0, make_satp(2, root2)); m.csrw(CSR_SATP, T0); // NO sfence, NO fence.i, NO guest flush!
+  run_guest(VA_GCODE, 1ULL << 11, false, "p01_1b_a2");
+  m.push_reg(A0, T6); // [6] 27
+  m.push_reg(A1, T6); // [7] 0x22 (Tenant B!)
+
+  // --- 1C: M-mode (priv_change_c == 0 the ENTIRE time!) proving SFENCE, satp, AND PMP L=1 flush UOC! ---
+  m.li64(T0, PA_GCODE_M); m.csrw(CSR_CHIM_CBASE, T0);
+  m.li64(T0, 0x1000ULL);  m.csrw(CSR_CHIM_CLIM,  T0);
+  // Cold launch -> warms UOC in M-mode
+  run_guest(PA_GCODE_M, 3ULL << 11, true, "p01_m_cold");
+  m.push_reg(A0, T6); // [8] 27
+  m.push_reg(A1, T6); // [9] 0x108
+
+  // Warm UOC launch (measure mcycle delta)
+  m.csrr(S2, CSR_MCYCLE);
+  run_guest(PA_GCODE_M, 3ULL << 11, false, "p01_m_w1");
+  m.csrr(T1, CSR_MCYCLE); m.sub(S2, T1, S2);
+  m.push_reg(S2, T6); // [10] cyc_warm1
+
+  // SFENCE.VMA ONLY (M-mode -> M-mode, priv_change_c == 0!) -> UOC MUST be flushed -> slower cold decode!
+  m.sfence_vma(X0, X0);
+  m.csrr(S3, CSR_MCYCLE);
+  run_guest(PA_GCODE_M, 3ULL << 11, false, "p01_m_sf");
+  m.csrr(T1, CSR_MCYCLE); m.sub(S3, T1, S3);
+  m.push_reg(S3, T6); // [11] cyc_after_sfence (> cyc_warm1!)
+
+  // Warm UOC again
+  m.csrr(S4, CSR_MCYCLE);
+  run_guest(PA_GCODE_M, 3ULL << 11, false, "p01_m_w2");
+  m.csrr(T1, CSR_MCYCLE); m.sub(S4, T1, S4);
+  m.push_reg(S4, T6); // [12] cyc_warm2
+
+  // satp write ONLY (M-mode -> M-mode, priv_change_c == 0!) -> UOC MUST be flushed -> slower cold decode!
+  m.li64(T0, make_satp(1, root1)); m.csrw(CSR_SATP, T0);
+  m.csrr(S5, CSR_MCYCLE);
+  run_guest(PA_GCODE_M, 3ULL << 11, false, "p01_m_satp");
+  m.csrr(T1, CSR_MCYCLE); m.sub(S5, T1, S5);
+  m.push_reg(S5, T6); // [13] cyc_after_satp (> cyc_warm2!)
+
+  // Warm UOC once more, then revoke X via locked PMP L=1, TOR, R=1, W=0, X=0 (NO FENCE.I, priv_change_c == 0!)
+  run_guest(PA_GCODE_M, 3ULL << 11, false, "p01_m_w3");
+  m.li64(T0, PA_GCODE_M >> 2);             m.csrw(CSR_PMPADDR0 + 0, T0);
+  m.li64(T0, (PA_GCODE_M + 0x1000) >> 2);  m.csrw(CSR_PMPADDR0 + 1, T0);
+  m.li64(T0, (0x89ULL << 8) | (0x1FULL << 56)); // Entry 1 = L=1, TOR, R=1, X=0!
+  m.csrw(CSR_PMPCFG0, T0);
+  run_guest(PA_GCODE_M, 3ULL << 11, false, "p01_m_pmp");
+  m.push_reg(A0, T6); // [14] 1 (EXC_INSN_ACCESS)
+  m.push_reg(A1, T6); // [15] PA_GCODE_M
+
+  m.finish(0x0001ULL, T5, T6);
+  m.resolve();
+  h.load_asm(m);
+
+  bool ok = h.run_until_done(250000ULL);
+  check(ok && h.done_code == 0x0001ULL && h.pushed.size() == 16,
+        "P0-1 kernel ran to completion (16 telemetry values)");
+  if (h.pushed.size() == 16) {
+    const auto& p = h.pushed;
+    check(p[0] == 27 && uint32_t(p[1]) == 0x11U && p[2] == 12 && p[3] == VA_GCODE,
+          "P0-1A Warm UOC + PTE.X=0 + SFENCE.VMA -> mcause=12 at VA_GCODE (0 stale UOC exec)");
+    check(p[4] == 27 && uint32_t(p[5]) == 0x11U && p[6] == 27 && uint32_t(p[7]) == 0x22U,
+          "P0-1B Warm UOC + satp ASID 1->2 at identical VA -> Tenant B 0x22 (0 cross-ASID hit)");
+    std::printf("  [INFO P0-1C] M-mode (priv_change=0) cyc: warm1=%llu after_sfence=%llu warm2=%llu after_satp=%llu\n",
+                (unsigned long long)p[10], (unsigned long long)p[11],
+                (unsigned long long)p[12], (unsigned long long)p[13]);
+    check(p[8] == 27 && uint32_t(p[9]) == 0x108U && p[11] > p[10] + 15 && p[13] > p[12] + 15,
+          "P0-1C M-mode (priv_change=0): SFENCE.VMA & satp write each flush u_bsram_uoc immediately");
+    check(p[14] == 1 && p[15] == PA_GCODE_M,
+          "P0-1D M-mode (priv_change=0): Locked PMP L=1 X=0 flushes u_bsram_uoc -> mcause=1 at PA_GCODE_M");
+  }
+}
+
+// ============================================================================
+// [P0-2] TEST_P0_2_ZOMBIE_IBUF_TRAP:
+//   Triggers concurrent guest store page fault (mcause=15, delegated to S-mode
+//   stvec at a distinct Sv39 VA) WHILE `FE_IBUF_WAIT` is mid-refill in BOTH:
+//     (A) IBUF_IC0/IBUF_RD0 with `imem_ar` ALREADY ACCEPTED (imem_lag=24) ->
+//         proves clean `IBUF_ABORT_DRAIN`, zero `IMMU` corruption, zero AXI4 desync!
+//     (B) IBUF_XL0 waiting on cold ITLB page walk -> proves clean `immu_cancel_o`!
+// ============================================================================
+static void test_p0_2_zombie_ibuf_trap() {
+  std::printf("\n=== [P0-2] TEST_P0_2_ZOMBIE_IBUF_TRAP (Concurrent IBUF refill abort + stvec IMMU/AXI4) ===\n");
+  V55Harness h;
+  Sv39Builder pt(h, 0x40100000ULL);
+  uint64_t root = pt.alloc_pt();
+
+  const uint64_t PA_GCODE    = 0x40030000ULL;
+  const uint64_t PA_GCODE2   = 0x40031000ULL;
+  const uint64_t PA_STVEC    = 0x40032000ULL;
+  const uint64_t PA_GDATA_OK = 0x40040000ULL;
+  const uint64_t PA_GDATA_RO = 0x40041000ULL;
+  const uint64_t PA_PACK     = 0x40070000ULL;
+
+  const uint64_t VA_GCODE    = 0x0000000010000000ULL;
+  const uint64_t VA_GCODE2   = 0x0000000010001000ULL;
+  const uint64_t VA_STVEC    = 0x0000000010020000ULL;
+  const uint64_t VA_ARENA    = 0x0000000020000000ULL;
+
+  pt.map_4k(root, VA_GCODE,           PA_GCODE,    PTE_V|PTE_R|PTE_X|PTE_A);
+  pt.map_4k(root, VA_GCODE2,          PA_GCODE2,   PTE_V|PTE_R|PTE_X|PTE_A);
+  pt.map_4k(root, VA_STVEC,           PA_STVEC,    PTE_V|PTE_R|PTE_X|PTE_A);
+  pt.map_4k(root, VA_ARENA + 0x0000,  PA_GDATA_OK, PTE_V|PTE_R|PTE_W|PTE_A|PTE_D);
+  pt.map_4k(root, VA_ARENA + 0x2000,  PA_GDATA_RO, PTE_V|PTE_R|PTE_A|PTE_D); // W=0!
+
+  // Case A guest code at VA_GCODE + 0x000:
+  //   +0x000: str r1, [r0, #0]  (0x6001) -> cold DTLB walk (~12 cyc) -> mcause=15!
+  //   +0x002: b +0x040          (0xE01D: 0x002+4+(0x1D<<1)=0x040, same page -> ITLB HIT, cold I$ -> imem_ar!)
+  //   +0x040: adds r3, #1       (0x3301)
+  //   +0x042: bx lr             (0x4770)
+  h.write_mem16(PA_GCODE + 0x000, 0x6001);
+  h.write_mem16(PA_GCODE + 0x002, 0xE01D);
+  h.write_mem16(PA_GCODE + 0x040, 0x3301);
+  h.write_mem16(PA_GCODE + 0x042, 0x4770);
+
+  // Case B guest code at VA_GCODE + 0x800:
+  //   +0x800: str r1, [r0, #0]  (0x6001) -> cold DTLB walk -> mcause=15!
+  //   +0x802: b +0x1000         (0xE3FD: 0x802+4+(0x3FD<<1)=0x1000 -> VA_GCODE2, COLD in ITLB -> IBUF_XL0!)
+  h.write_mem16(PA_GCODE  + 0x800, 0x6001);
+  h.write_mem16(PA_GCODE  + 0x802, 0xE3FD);
+  h.write_mem16(PA_GCODE2 + 0x000, 0x3301);
+  h.write_mem16(PA_GCODE2 + 0x002, 0x4770);
+
+  // Clean follow-on guest at VA_GCODE + 0x100: movs r0, #0x77; bx lr
+  h.write_mem16(PA_GCODE + 0x100, 0x2077);
+  h.write_mem16(PA_GCODE + 0x102, 0x4770);
+
+  // S-mode trap handler at VA_STVEC (backed by PA_STVEC):
+  //   Captures scause -> s2, stval -> s3, sepc -> s4, unique sentinel -> s5, then ECALL (mcause=9 -> M-mode)!
+  RvAsm st(VA_STVEC);
+  st.csrr(S2, CSR_SCAUSE);
+  st.csrr(S3, CSR_STVAL);
+  st.csrr(S4, CSR_SEPC);
+  st.li64(S5, 0x57EC1234ULL);
+  st.ecall();
+  st.resolve();
+  for (size_t i = 0; i < st.code.size(); ++i) h.write_mem32(PA_STVEC + i * 4ULL, st.code[i]);
+
+  RvAsm m(BRAM_BASE);
+  m.j("start");
+  emit_m_trap_handler(m, "m_trap");
+
+  m.label("start");
+  m.li64(T0, BRAM_BASE + 4ULL); m.csrw(CSR_MTVEC, T0);
+  m.li64(T0, 0x003FFFFFFFFFFFFFULL); m.csrw(CSR_PMPADDR0 + 7, T0);
+  m.li64(T0, 0x1FULL << 56);         m.csrw(CSR_PMPCFG0, T0);
+
+  emit_load_pack(m, h, PA_PACK, g_chimera_thumb2_pack, THUMB2_PACK_ENTRIES,
+                 THUMB2_PACK_MAGIC, THUMB2_PACK_REQ_CAPS, THUMB2_PACK_CRC32C, "p02_t2");
+  for (uint32_t i = 0; i < 16; ++i) {
+    m.li64(T0, (uint64_t(i) << 8) | uint64_t(g_thumb2_gsubop_tbl[i]));
+    m.csrw(CSR_CHIM_GSUB, T0);
+  }
+  m.li64(T0, 0xFFFFFFFEULL); m.csrw(CSR_CHIM_RETSNT, T0);
+  m.li64(T0, VA_ARENA);      m.csrw(CSR_CHIM_LMBASE, T0);
+  m.li64(T0, 0x4000ULL);     m.csrw(CSR_CHIM_LMLIM,  T0);
+  m.li64(T0, VA_GCODE);      m.csrw(CSR_CHIM_CBASE,  T0);
+  m.li64(T0, 0x2000ULL);     m.csrw(CSR_CHIM_CLIM,   T0);
+
+  // Delegate Store Page Fault (mcause=15) to S-mode stvec = VA_STVEC!
+  m.li64(T0, 1ULL << 15); m.csrw(CSR_MEDELEG, T0);
+  m.li64(T0, VA_STVEC);   m.csrw(CSR_STVEC,   T0);
+  m.li64(T0, make_satp(1, root)); m.csrw(CSR_SATP, T0);
+  m.sfence_vma(X0, X0);
+  m.fence_i();
+
+  auto launch_s = [&](uint64_t gpc, uint64_t r0_val, const std::string& lbl) {
+    m.li64(T0, 0ULL);          m.csrw(CSR_CHIM_LOCIDX, T0);
+    m.li64(T1, r0_val);        m.csrw(CSR_CHIM_LOCDAT, T1); m.nop(); m.nop();
+    m.li64(T0, 1ULL);          m.csrw(CSR_CHIM_LOCIDX, T0);
+    m.li64(T1, 0xDEAD0001ULL); m.csrw(CSR_CHIM_LOCDAT, T1); m.nop(); m.nop();
+    m.li64(T0, 14ULL);         m.csrw(CSR_CHIM_LOCIDX, T0);
+    m.li64(T1, 0xFFFFFFFFULL); m.csrw(CSR_CHIM_LOCDAT, T1); m.nop(); m.nop();
+    m.li64(T0, 10000ULL); m.csrw(CSR_CHIM_WDT, T0);
+    uint64_t mode = (0x12ULL << 8) | (0xFFULL << 16) | (1ULL << 24) | (1ULL << 25) | (1ULL << 28);
+    m.li64(T0, mode); m.csrw(CSR_CHIM_MODE, T0);
+    m.li64(T0, gpc);  m.csrw(CSR_MEPC, T0);
+    m.li64(T0, (1ULL << 11) | (1ULL << 13) | (1ULL << 9)); // MPP=S
+    m.csrw(CSR_MSTATUS, T0);
+    m.mv(S2, X0); m.mv(S3, X0); m.mv(S4, X0); m.mv(S5, X0);
+    m.jal(S11, "sk_" + lbl);
+    m.j(lbl);
+    m.label("sk_" + lbl);
+    m.mret();
+    m.label(lbl);
+  };
+
+  // --- Case A: imem_lag = 24 -> IBUF in-flight imem_ar when guest store traps mcause=15 -> stvec! ---
+  m.li64(T0, REG_IMEM_LAG); m.li64(T1, 24ULL); m.sd(T1, T0, 0);
+  m.sfence_vma(X0, X0);
+  m.fence_i();
+  launch_s(VA_GCODE + 0x000, 0x2000ULL, "p02_a");
+  m.push_reg(A0, T6); // [0] 9 (S-mode ECALL from stvec!)
+  m.push_reg(S2, T6); // [1] scause == 15
+  m.push_reg(S3, T6); // [2] stval  == VA_ARENA + 0x2000
+  m.push_reg(S4, T6); // [3] sepc   == VA_GCODE + 0x000
+  m.push_reg(S5, T6); // [4] 0x57EC1234
+
+  // --- Case B: Cold ITLB walk on VA_GCODE2 (imem_lag = 16) -> IBUF in IBUF_XL0 when store traps -> stvec! ---
+  m.li64(T0, REG_IMEM_LAG); m.li64(T1, 16ULL); m.sd(T1, T0, 0);
+  m.sfence_vma(X0, X0);
+  m.fence_i();
+  launch_s(VA_GCODE + 0x800, 0x2000ULL, "p02_b");
+  m.push_reg(A0, T6); // [5] 9
+  m.push_reg(S2, T6); // [6] scause == 15
+  m.push_reg(S3, T6); // [7] stval  == VA_ARENA + 0x2000
+  m.push_reg(S4, T6); // [8] sepc   == VA_GCODE + 0x800
+  m.push_reg(S5, T6); // [9] 0x57EC1234
+
+  // --- Case C: Follow-on valid guest launch + AXI4 imem protocol health check ---
+  m.li64(T0, REG_IMEM_LAG); m.sd(X0, T0, 0);
+  launch_s(VA_GCODE + 0x100, 0x0000ULL, "p02_c");
+  m.push_reg(A0, T6); // [10] 27 (EXC_CHIM_GUEST_RET)
+  m.push_reg(A1, T6); // [11] 0x77
+  m.li64(T0, REG_IMEM_PROTO); m.ld(T1, T0, 0);
+  m.push_reg(T1, T6); // [12] 1 (zero AXI4 AR protocol violation!)
+
+  m.finish(0x0002ULL, T5, T6);
+  m.resolve();
+  h.load_asm(m);
+
+  bool ok = h.run_until_done(250000ULL);
+  check(ok && h.done_code == 0x0002ULL && h.pushed.size() == 13,
+        "P0-2 kernel ran to completion (13 telemetry values)");
+  if (h.pushed.size() == 13) {
+    const auto& p = h.pushed;
+    check(p[0] == 9 && p[1] == 15 && p[2] == (VA_ARENA + 0x2000) &&
+          p[3] == VA_GCODE && p[4] == 0x57EC1234ULL,
+          "P0-2A Concurrent guest store fault during active IBUF imem_ar -> stvec clean (IBUF_ABORT_DRAIN)");
+    check(p[5] == 9 && p[6] == 15 && p[7] == (VA_ARENA + 0x2000) &&
+          p[8] == (VA_GCODE + 0x800) && p[9] == 0x57EC1234ULL,
+          "P0-2B Concurrent guest store fault during cold IBUF_XL0 walk -> stvec clean (immu_cancel_o)");
+    check(p[10] == 27 && uint32_t(p[11]) == 0x77U && p[12] == 1ULL,
+          "P0-2C Post-abort guest fetch & imem AXI4 protocol integrity 100% clean");
+  }
+}
+
+// ============================================================================
+// [P0-3] TEST_P0_3_ASIC_BOOTROM_REDIR:
+//   Executes mispredicted short forward branches & JALR redirects inside
+//   Stage-0 BootROM (0x8000_0000..0x8000_3FFF) whose targets land 8B/12B/16B/24B
+//   behind sequential lookahead under ASIC_PIPE_OPT=1 (-DICS55_POISON_INIT).
+//   Hashes 6 consecutive distinct instructions across 3 doublewords at each target!
+// ============================================================================
+static void test_p0_3_asic_bootrom_redir() {
+  std::printf("\n=== [P0-3] TEST_P0_3_ASIC_BOOTROM_REDIR (Stage-0 BootROM EX Redirects under ASIC_PIPE_OPT=1) ===\n");
+  V55Harness h;
+  RvAsm a(BRAM_BASE);
+
+  // Wait for deterministic 1024-cycle BPU POR scrub so BPU + sequential lookahead are fully active!
+  a.li64(T1, 1100ULL);
+  a.label("wait_por");
+  a.csrr(T0, CSR_MCYCLE);
+  a.blt(T0, T1, "wait_por");
+
+  a.addi(T0, X0, 1); // T0 = 1 (taken condition; BPU cold -> predicts NT -> EX redirect!)
+  auto emit_hash_block = [&](const std::string& lbl, uint64_t seed, uint64_t& gold_out) {
+    a.label(lbl);
+    uint64_t g = 0;
+    for (int k = 0; k < 6; ++k) {
+      uint32_t nib = uint32_t((seed + k * 3U) & 0xFU);
+      a.slli(S0, S0, 4);
+      a.ori(S0, S0, int32_t(nib));
+      g = (g << 4) | nib;
+    }
+    gold_out = g;
+  };
+
+  uint64_t exp0 = 0, exp1 = 0, exp2 = 0, exp3 = 0, exp4 = 0;
+
+  // Case 0: Forward mispredicted BNE landing at +8B (2 instructions ahead = 1 doubleword!)
+  a.mv(S0, X0);
+  // Align branch to 8B boundary (word 0)
+  if ((a.pc() & 7ULL) != 0ULL) a.nop();
+  a.bne(T0, X0, "t_fwd8");
+  a.addi(S0, S0, 0x7FF); // fallthrough poison (must NOT execute!)
+  emit_hash_block("t_fwd8", 1, exp0);
+  a.push_reg(S0, T6); // [0]
+
+  // Case 1: Forward mispredicted BNE landing at +12B (misaligned +4 word!)
+  a.mv(S0, X0);
+  if ((a.pc() & 7ULL) != 0ULL) a.nop();
+  a.bne(T0, X0, "t_fwd12");
+  a.addi(S0, S0, 0x7FF);
+  a.addi(S0, S0, 0x7FF);
+  emit_hash_block("t_fwd12", 2, exp1);
+  a.push_reg(S0, T6); // [1]
+
+  // Case 2: Forward mispredicted BNE landing at +16B (2 doublewords!)
+  a.mv(S0, X0);
+  if ((a.pc() & 7ULL) != 0ULL) a.nop();
+  a.bne(T0, X0, "t_fwd16");
+  a.addi(S0, S0, 0x7FF);
+  a.addi(S0, S0, 0x7FF);
+  a.addi(S0, S0, 0x7FF);
+  emit_hash_block("t_fwd16", 5, exp2);
+  a.push_reg(S0, T6); // [2]
+
+  // Case 3: Forward mispredicted BNE landing at +24B (3 doublewords!)
+  a.mv(S0, X0);
+  if ((a.pc() & 7ULL) != 0ULL) a.nop();
+  a.bne(T0, X0, "t_fwd24");
+  for (int i = 0; i < 5; ++i) a.addi(S0, S0, 0x7FF);
+  emit_hash_block("t_fwd24", 7, exp3);
+  a.push_reg(S0, T6); // [3]
+
+  // Case 4: Cold indirect JALR landing +8B ahead (forces EX redirect right behind sequential lookahead!)
+  a.mv(S0, X0);
+  // Pre-compute target address = pc(jalr) + 8
+  uint64_t jalr_tgt = 0;
+  // Reserve space with known offset: li64 uses 2 instructions for 0x8000xxxx? Use auipc-free known addr:
+  // Emit a small fixed sequence: compute addr using jal(T2, next)+addi!
+  a.jal(T2, "p03_getpc");
+  a.label("p03_getpc");
+  // After p03_getpc: addi T2, T2, 16; jalr X0, T2, 0; addi poison; addi poison; t_jalr:
+  if ((a.pc() & 7ULL) != 0ULL) a.nop();
+  a.jal(T2, "p03_base");
+  a.label("p03_base");
+  // p03_base + 0: addi T2, T2, 12
+  // p03_base + 4: jalr X0, T2, 0
+  // p03_base + 8: addi S0, S0, 0x7FF (poison)
+  // p03_base + 12: t_jalr!
+  a.addi(T2, T2, 12);
+  a.jalr(X0, T2, 0);
+  a.addi(S0, S0, 0x7FF);
+  emit_hash_block("t_jalr", 9, exp4);
+  a.push_reg(S0, T6); // [4]
+  (void)jalr_tgt;
+
+  a.finish(0x0003ULL, T5, T6);
+  a.resolve();
+  h.load_asm(a);
+
+  bool ok = h.run_until_done(100000ULL);
+  check(ok && h.done_code == 0x0003ULL && h.pushed.size() == 5,
+        "P0-3 BootROM redirect kernel ran to completion (5 telemetry hashes)");
+  if (h.pushed.size() == 5) {
+    const auto& p = h.pushed;
+    bool all_ok = (p[0] == exp0 && p[1] == exp1 && p[2] == exp2 && p[3] == exp3 && p[4] == exp4);
+    if (!all_ok) {
+      std::printf("  [DBG P0-3] got={%llx,%llx,%llx,%llx,%llx} exp={%llx,%llx,%llx,%llx,%llx}\n",
+                  (unsigned long long)p[0], (unsigned long long)p[1], (unsigned long long)p[2],
+                  (unsigned long long)p[3], (unsigned long long)p[4],
+                  (unsigned long long)exp0, (unsigned long long)exp1, (unsigned long long)exp2,
+                  (unsigned long long)exp3, (unsigned long long)exp4);
+    }
+    check(all_ok,
+          "P0-3A All 5 Stage-0 BootROM EX redirects (+8B/+12B/+16B/+24B BNE & JALR) bit-exact under ASIC_PIPE_OPT=1");
+  }
+}
+
+// ============================================================================
+// [P1-1] TEST_P1_1_SATP_WRITE_FLUSH_IBUF:
+//   Proves combinational `satp_write_o` commit pulse flushes `IBUF` AND clears
+//   LR/SC reservation synchronously on `csrw satp`:
+//     (A) Sv39 -> Sv39 ASID switch at non-is_npipe_pa VA 0x0800_0FF8 (IBUF holds +0xFFC!)
+//     (B) Sv39 -> Bare (`csrw satp, x0`) at non-is_npipe_pa VA 0x0800_2000 (0 stale IBUF exec!)
+//     (C) LR.D -> `csrw satp` -> SC.D fails (`rd != 0`) proving `host_rsv_clr_q`!
+// ============================================================================
+static void test_p1_1_satp_write_flush_ibuf() {
+  std::printf("\n=== [P1-1] TEST_P1_1_SATP_WRITE_FLUSH_IBUF (csrw satp IBUF flush & LR/SC clear) ===\n");
+  V55Harness h;
+  Sv39Builder pt(h, 0x40100000ULL);
+  uint64_t root1 = pt.alloc_pt();
+  uint64_t root2 = pt.alloc_pt();
+
+  const uint64_t PA_SW1   = 0x40030000ULL;
+  const uint64_t PA_SW2   = 0x40031000ULL;
+  const uint64_t PA_SW2_P = 0x40032000ULL;
+  const uint64_t PA_BARE  = 0x40033000ULL;
+  const uint64_t PA_LRSC  = 0x40034000ULL;
+  const uint64_t PA_DATA  = 0x40035000ULL;
+
+  // All VAs are 0x0800_xxxx (NOT is_npipe_pa -> forces IBUF execution!)
+  const uint64_t VA_SW    = 0x0000000008000000ULL;
+  const uint64_t VA_SW_P  = 0x0000000008001000ULL;
+  const uint64_t VA_BARE  = 0x0000000008002000ULL;
+  const uint64_t VA_LRSC  = 0x0000000008004000ULL;
+  const uint64_t VA_DATA  = 0x0000000008005000ULL;
+
+  pt.map_4k(root1, VA_SW,   PA_SW1,   PTE_V|PTE_R|PTE_X|PTE_A);
+  pt.map_4k(root2, VA_SW,   PA_SW2,   PTE_V|PTE_R|PTE_X|PTE_A);
+  pt.map_4k(root2, VA_SW_P, PA_SW2_P, PTE_V|PTE_R|PTE_X|PTE_A);
+  pt.map_4k(root1, VA_BARE, PA_BARE,  PTE_V|PTE_R|PTE_X|PTE_A);
+  pt.map_4k(root1, VA_LRSC, PA_LRSC,  PTE_V|PTE_R|PTE_X|PTE_A);
+  pt.map_4k(root2, VA_LRSC, PA_LRSC,  PTE_V|PTE_R|PTE_X|PTE_A);
+  pt.map_4k(root1, VA_DATA, PA_DATA,  PTE_V|PTE_R|PTE_W|PTE_A|PTE_D);
+  pt.map_4k(root2, VA_DATA, PA_DATA,  PTE_V|PTE_R|PTE_W|PTE_A|PTE_D);
+
+  h.write_mem64(PA_DATA, 0x1122334455667788ULL);
+
+  // Code A1 at PA_SW1 + 0xFF8: csrw satp, s1; addi a4, x0, 0x7AD (POISON!); ecall
+  {
+    RvAsm c(VA_SW + 0xFF8);
+    c.csrw(CSR_SATP, S1);
+    c.addi(A4, X0, 0x7AD); // Poison if stale IBUF executes PA_SW1+0xFFC!
+    c.resolve();
+    h.write_mem32(PA_SW1 + 0xFF8, c.code[0]);
+    h.write_mem32(PA_SW1 + 0xFFC, c.code[1]);
+  }
+  // Code A2 at PA_SW2 + 0xFFC: addi a4, x0, 0x222 -> falls into VA_SW_P (PA_SW2_P+0): ecall
+  {
+    RvAsm c(VA_SW + 0xFFC);
+    c.addi(A4, X0, 0x222);
+    c.resolve();
+    h.write_mem32(PA_SW2 + 0xFFC, c.code[0]);
+    RvAsm p(VA_SW_P);
+    p.ecall();
+    p.resolve();
+    h.write_mem32(PA_SW2_P + 0x000, p.code[0]);
+  }
+  // Code B at PA_BARE + 0x000: csrw satp, x0; addi a5, x0, 0x7AD (POISON!); ecall
+  {
+    RvAsm c(VA_BARE);
+    c.csrw(CSR_SATP, X0);
+    c.addi(A5, X0, 0x7AD); // Poison if stale IBUF executes PA_BARE+0x004 after satp=0!
+    c.ecall();
+    c.resolve();
+    for (size_t i = 0; i < c.code.size(); ++i) h.write_mem32(PA_BARE + i * 4ULL, c.code[i]);
+  }
+  // Code C at PA_LRSC + 0x000: lr.d t0, (s2); csrw satp, s1; sc.d a6, t1, (s2); ecall
+  {
+    RvAsm c(VA_LRSC);
+    c.lr_d(T0, S2);
+    c.csrw(CSR_SATP, S1);
+    c.sc_d(A6, T1, S2);
+    c.ecall();
+    c.resolve();
+    for (size_t i = 0; i < c.code.size(); ++i) h.write_mem32(PA_LRSC + i * 4ULL, c.code[i]);
+  }
+
+  RvAsm m(BRAM_BASE);
+  m.j("start");
+  emit_m_trap_handler(m, "m_trap");
+
+  m.label("start");
+  m.li64(T0, BRAM_BASE + 4ULL); m.csrw(CSR_MTVEC, T0);
+  m.li64(T0, 0x003FFFFFFFFFFFFFULL); m.csrw(CSR_PMPADDR0 + 7, T0);
+  m.li64(T0, 0x1FULL << 56);         m.csrw(CSR_PMPCFG0, T0);
+
+  auto run_s = [&](uint64_t pc_va, const std::string& lbl) {
+    m.li64(T0, pc_va); m.csrw(CSR_MEPC, T0);
+    m.li64(T0, (1ULL << 11)); // MPP=S
+    m.csrw(CSR_MSTATUS, T0);
+    m.jal(S11, "sk_" + lbl);
+    m.j(lbl);
+    m.label("sk_" + lbl);
+    m.mret();
+    m.label(lbl);
+  };
+
+  // --- 1A: ASID switch at VA_SW + 0xFF8 ---
+  m.li64(T0, make_satp(1, root1)); m.csrw(CSR_SATP, T0);
+  m.sfence_vma(X0, X0);
+  m.li64(S1, make_satp(2, root2));
+  m.mv(A4, X0);
+  run_s(VA_SW + 0xFF8, "p11_a");
+  m.push_reg(A0, T6); // [0] 9 (S-ECALL)
+  m.push_reg(A4, T6); // [1] 0x222 (NOT 0x7AD!)
+
+  // --- 1B: Sv39 -> Bare (`csrw satp, x0`) at non-is_npipe_pa VA_BARE ---
+  m.li64(T0, make_satp(1, root1)); m.csrw(CSR_SATP, T0);
+  m.sfence_vma(X0, X0);
+  m.li64(A5, 0x111ULL);
+  run_s(VA_BARE, "p11_b");
+  m.push_reg(A0, T6); // [2] 1 (EXC_INSN_ACCESS at Bare 0x0800_2004!)
+  m.push_reg(A2, T6); // [3] mepc == VA_BARE + 4
+  m.push_reg(A5, T6); // [4] 0x111 (poison NOT executed!)
+
+  // --- 1C: LR.D -> csrw satp -> SC.D must fail! ---
+  m.li64(T0, make_satp(1, root1)); m.csrw(CSR_SATP, T0);
+  m.sfence_vma(X0, X0);
+  m.li64(S1, make_satp(2, root2));
+  m.li64(S2, VA_DATA);
+  m.li64(T1, 0xBAD0BAD0BAD0BAD0ULL);
+  m.mv(A6, X0);
+  run_s(VA_LRSC, "p11_c");
+  m.push_reg(A0, T6); // [5] 9 (S-ECALL)
+  m.push_reg(A6, T6); // [6] != 0 (SC.D failed!)
+
+  m.finish(0x0011ULL, T5, T6);
+  m.resolve();
+  h.load_asm(m);
+
+  bool ok = h.run_until_done(150000ULL);
+  check(ok && h.done_code == 0x0011ULL && h.pushed.size() == 7,
+        "P1-1 kernel ran to completion (7 telemetry values)");
+  if (h.pushed.size() == 7) {
+    const auto& p = h.pushed;
+    check(p[0] == 9 && p[1] == 0x222ULL,
+          "P1-1A Sv39 ASID switch at 0x0800_0FF8 flushes IBUF synchronously (+0xFFC executes ASID 2!)");
+    check(p[2] == 1 && p[3] == (VA_BARE + 4) && p[4] == 0x111ULL,
+          "P1-1B Sv39->Bare (csrw satp, x0) at non-npipe VA flushes IBUF (0 stale +4 exec, mcause=1)");
+    check(p[5] == 9 && p[6] != 0ULL && h.read_mem64(PA_DATA) == 0x1122334455667788ULL,
+          "P1-1C LR.D -> csrw satp -> SC.D fails cleanly (host_rsv_clr_q synchronous clear)");
+  }
+}
+
+// ============================================================================
+// [P1-2] TEST_P1_2_GUEST_PAGE_BOUNDARY_AND_NA4_PMP:
+//   (A) 16-bit Thumb-2 op at 0x...FFE when next 4 KiB page is UNMAPPED -> NO false fault!
+//   (B) 32-bit Thumb-2 op at 0x...FFE crossing into UNMAPPED 0x...000 -> mcause=12, mtval=0x...000!
+//   (C) 4B NA4 PMP deny on [+4..+7]: 16-bit op at +2 OK, 32-bit op at +2 -> mcause=1, mtval=+4!
+//   (D) 1-byte Wasm op at 0x...FFF when next page UNMAPPED -> NO false fault; 2-byte op at 0x...FFF -> mcause=12, mtval=0x...000!
+// ============================================================================
+static void test_p1_2_guest_page_boundary_and_na4_pmp() {
+  std::printf("\n=== [P1-2] TEST_P1_2_GUEST_PAGE_BOUNDARY_AND_NA4_PMP (Page boundary + NA4 PMP + exact tval) ===\n");
+  V55Harness h;
+  Sv39Builder pt(h, 0x40100000ULL);
+  uint64_t root = pt.alloc_pt();
+
+  const uint64_t PA_P0       = 0x40030000ULL;
+  const uint64_t PA_ARENA    = 0x40040000ULL;
+  const uint64_t PA_PACK_T2  = 0x40070000ULL;
+  const uint64_t PA_PACK_W   = 0x40074000ULL;
+
+  const uint64_t VA_P0       = 0x0000000010000000ULL; // Mapped RX; VA_P0 + 0x1000 intentionally UNMAPPED!
+  const uint64_t VA_ARENA    = 0x0000000020000000ULL;
+
+  pt.map_4k(root, VA_P0,    PA_P0,    PTE_V|PTE_R|PTE_X|PTE_A);
+  pt.map_4k(root, VA_ARENA, PA_ARENA, PTE_V|PTE_R|PTE_W|PTE_A|PTE_D);
+
+  // Initial guest bytes at PA_P0:
+  //   +0xFFE: 16-bit bx lr (0x4770)
+  //   +0x102: 16-bit bx lr (0x4770) -- [+0x104..+0x107] will be NA4 PMP denied!
+  //   +0x202: 32-bit MOVW r0, #0x99 (0xF240 at +0x202, 0x0099 at +0x204) -- [+0x204..+0x207] NA4 PMP denied!
+  h.write_mem16(PA_P0 + 0xFFE, 0x4770);
+  h.write_mem16(PA_P0 + 0x102, 0x4770);
+  h.write_mem16(PA_P0 + 0x202, 0xF240);
+  h.write_mem16(PA_P0 + 0x204, 0x0099);
+
+  RvAsm m(BRAM_BASE);
+  m.j("start");
+  emit_m_trap_handler(m, "m_trap");
+
+  m.label("start");
+  m.li64(T0, BRAM_BASE + 4ULL); m.csrw(CSR_MTVEC, T0);
+
+  // PMP: Entry 0 = NA4 NONE at PA_P0 + 0x104; Entry 1 = NA4 NONE at PA_P0 + 0x204; Entry 7 = NAPOT all RWX
+  m.li64(T0, (PA_P0 + 0x104) >> 2);  m.csrw(CSR_PMPADDR0 + 0, T0);
+  m.li64(T0, (PA_P0 + 0x204) >> 2);  m.csrw(CSR_PMPADDR0 + 1, T0);
+  m.li64(T0, 0x003FFFFFFFFFFFFFULL); m.csrw(CSR_PMPADDR0 + 7, T0);
+  m.li64(T0, 0x10ULL | (0x10ULL << 8) | (0x1FULL << 56)); // Entry 0/1 = NA4 NONE, Entry 7 = NAPOT RWX
+  m.csrw(CSR_PMPCFG0, T0);
+
+  emit_load_pack(m, h, PA_PACK_T2, g_chimera_thumb2_pack, THUMB2_PACK_ENTRIES,
+                 THUMB2_PACK_MAGIC, THUMB2_PACK_REQ_CAPS, THUMB2_PACK_CRC32C, "p12_t2");
+  for (uint32_t i = 0; i < 16; ++i) {
+    m.li64(T0, (uint64_t(i) << 8) | uint64_t(g_thumb2_gsubop_tbl[i]));
+    m.csrw(CSR_CHIM_GSUB, T0);
+  }
+  m.li64(T0, 0xFFFFFFFEULL); m.csrw(CSR_CHIM_RETSNT, T0);
+  m.li64(T0, VA_ARENA);      m.csrw(CSR_CHIM_LMBASE, T0);
+  m.li64(T0, 0x1000ULL);     m.csrw(CSR_CHIM_LMLIM,  T0);
+  m.li64(T0, VA_P0);         m.csrw(CSR_CHIM_CBASE,  T0);
+  m.li64(T0, 0x2000ULL);     m.csrw(CSR_CHIM_CLIM,   T0); // Allows crossing into unmapped VA_P0+0x1000!
+  m.li64(T0, make_satp(1, root)); m.csrw(CSR_SATP, T0);
+  m.sfence_vma(X0, X0);
+  m.fence_i();
+
+  auto launch_t2 = [&](uint64_t gpc, uint64_t r0_val, const std::string& lbl) {
+    m.li64(T0, 0ULL);          m.csrw(CSR_CHIM_LOCIDX, T0);
+    m.li64(T1, r0_val);        m.csrw(CSR_CHIM_LOCDAT, T1); m.nop(); m.nop();
+    m.li64(T0, 14ULL);         m.csrw(CSR_CHIM_LOCIDX, T0);
+    m.li64(T1, 0xFFFFFFFFULL); m.csrw(CSR_CHIM_LOCDAT, T1); m.nop(); m.nop();
+    m.li64(T0, 10000ULL); m.csrw(CSR_CHIM_WDT, T0);
+    uint64_t mode = (0x12ULL << 8) | (0xFFULL << 16) | (1ULL << 24) | (1ULL << 25) | (1ULL << 28);
+    m.li64(T0, mode); m.csrw(CSR_CHIM_MODE, T0);
+    m.li64(T0, gpc);  m.csrw(CSR_MEPC, T0);
+    m.li64(T0, (1ULL << 11) | (1ULL << 13) | (1ULL << 9)); // MPP=S
+    m.csrw(CSR_MSTATUS, T0);
+    m.jal(S11, "sk_" + lbl);
+    m.j(lbl);
+    m.label("sk_" + lbl);
+    m.mret();
+    m.label(lbl);
+  };
+
+  // --- 2A: 16-bit Thumb-2 op (`bx lr`) at VA_P0 + 0xFFE (next page UNMAPPED) -> MUST NOT FAULT! ---
+  launch_t2(VA_P0 + 0xFFE, 0x1234ULL, "p12_2a");
+  m.push_reg(A0, T6); // [0] 27
+  m.push_reg(A1, T6); // [1] 0x1234
+
+  // --- 2B: Overwrite PA_P0 + 0xFFE with 32-bit Thumb-2 `MOVW r0, #0x42` (0xF240) -> MUST FAULT at VA_P0+0x1000! ---
+  m.li64(T0, PA_P0 + 0xFFC);
+  m.li64(T1, 0xF2400000ULL); // +0xFFC = 0x0000, +0xFFE = 0xF240!
+  m.sw(T1, T0, 0);
+  m.fence();
+  m.fence_i();
+  launch_t2(VA_P0 + 0xFFE, 0x9999ULL, "p12_2b");
+  m.push_reg(A0, T6); // [2] 12 (EXC_INSN_PAGE)
+  m.push_reg(A1, T6); // [3] VA_P0 + 0x1000 (EXACT upper page VA!)
+
+  // --- 2C: 4B NA4 PMP deny on [+4..+7]: 16-bit at +0x102 OK; 32-bit at +0x202 -> mcause=1, mtval=+0x204! ---
+  launch_t2(VA_P0 + 0x102, 0x5678ULL, "p12_2c_ok");
+  m.push_reg(A0, T6); // [4] 27
+  m.push_reg(A1, T6); // [5] 0x5678
+
+  launch_t2(VA_P0 + 0x202, 0xAAAAULL, "p12_2c_deny");
+  m.push_reg(A0, T6); // [6] 1 (EXC_INSN_ACCESS)
+  m.push_reg(A1, T6); // [7] VA_P0 + 0x204 (EXACT denied NA4 granule VA!)
+
+  // --- 2D: Switch to Wasm pack: 1-byte Wasm op at 0xFFF OK; 2-byte Wasm op at 0xFFF -> mcause=12, mtval=0x1000! ---
+  emit_load_pack(m, h, PA_PACK_W, g_chimera_wasm_pack, CHIMERA_PACK_ENTRIES,
+                 CHIMERA_PACK_MAGIC, CHIMERA_PACK_REQ_CAPS, CHIMERA_PACK_CRC32C, "p12_w");
+  m.li64(T0, 0ULL);      m.csrw(CSR_CHIM_VLOC,     T0);
+  m.li64(T0, VA_ARENA);  m.csrw(CSR_CHIM_DTBLB,    T0);
+  m.li64(T0, 0x1000ULL); m.csrw(CSR_CHIM_DTBLL,    T0);
+  m.li64(T0, (1ULL << 63) | (0x1000ULL << 16)); m.csrw(CSR_CHIM_GUARD, T0);
+
+  // Write Wasm bytes at PA_P0 + 0xFFC..0xFFF: {0x01(nop), 0x41(i32.const), 0x2A(42), 0x0B(end)}
+  m.li64(T0, PA_P0 + 0xFFC);
+  m.li64(T1, 0x0B2A4101ULL); // +0xFFD=0x41, +0xFFE=0x2A, +0xFFF=0x0B!
+  m.sw(T1, T0, 0);
+  m.fence();
+  m.fence_i();
+
+  auto launch_wasm = [&](uint64_t gpc, const std::string& lbl) {
+    m.li64(T0, 10000ULL); m.csrw(CSR_CHIM_WDT, T0);
+    uint64_t wmode = (3ULL << 8) | (uint64_t(CHIMERA_COND_POP_OP) << 16) | (1ULL << 24) | (1ULL << 25);
+    m.li64(T0, wmode); m.csrw(CSR_CHIM_MODE, T0);
+    m.li64(T0, gpc);   m.csrw(CSR_MEPC, T0);
+    m.li64(T0, (1ULL << 11) | (1ULL << 13) | (1ULL << 9)); // MPP=S
+    m.csrw(CSR_MSTATUS, T0);
+    m.jal(S11, "sk_" + lbl);
+    m.j(lbl);
+    m.label("sk_" + lbl);
+    m.mret();
+    m.label(lbl);
+  };
+
+  launch_wasm(VA_P0 + 0xFFD, "p12_2d_ok");
+  m.push_reg(A0, T6); // [8] 27
+  m.push_reg(A1, T6); // [9] 42 (0x2A)
+
+  // Overwrite +0xFFF with 0x41 (`i32.const`, 2-byte op spanning [0xFFF..0x1000] into UNMAPPED page!)
+  m.li64(T0, PA_P0 + 0xFFC);
+  m.li64(T1, 0x412A4101ULL); // +0xFFF = 0x41!
+  m.sw(T1, T0, 0);
+  m.fence();
+  m.fence_i();
+  launch_wasm(VA_P0 + 0xFFF, "p12_2d_flt");
+  m.push_reg(A0, T6); // [10] 12 (EXC_INSN_PAGE)
+  m.push_reg(A1, T6); // [11] VA_P0 + 0x1000
+
+  m.finish(0x0012ULL, T5, T6);
+  m.resolve();
+  h.load_asm(m);
+
+  bool ok = h.run_until_done(250000ULL);
+  check(ok && h.done_code == 0x0012ULL && h.pushed.size() == 12,
+        "P1-2 kernel ran to completion (12 telemetry values)");
+  if (h.pushed.size() == 12) {
+    const auto& p = h.pushed;
+    check(p[0] == 27 && uint32_t(p[1]) == 0x1234U,
+          "P1-2A 16-bit Thumb-2 op at 0x...FFE (next page UNMAPPED) executes cleanly with 0 false fault");
+    check(p[2] == 12 && p[3] == (VA_P0 + 0x1000),
+          "P1-2B 32-bit Thumb-2 op at 0x...FFE crossing into unmapped 0x...000 -> mcause=12, exact mtval=0x...000");
+    check(p[4] == 27 && uint32_t(p[5]) == 0x5678U && p[6] == 1 && p[7] == (VA_P0 + 0x204),
+          "P1-2C 4B NA4 PMP deny [+4..+7]: 16-bit at +2 OK; 32-bit at +2 -> mcause=1, exact mtval=+4");
+    check(p[8] == 27 && uint32_t(p[9]) == 42U && p[10] == 12 && p[11] == (VA_P0 + 0x1000),
+          "P1-2D 1-byte Wasm op at 0x...FFF (next page UNMAPPED) OK; 2-byte op at 0x...FFF -> mcause=12, mtval=0x...000");
+  }
+}
+
+// ============================================================================
 // SUITE 3: 63/63 ASIC ECOS Hard-SRAM MBIST Collar Sweep (incl. L1D slots 9..13)
 // ============================================================================
 struct SramMacroDesc {
@@ -2407,6 +3281,11 @@ int main(int argc, char** argv) {
     test_t22_t25_asid_sfence_svpbmt();
     test_t26_t27_pmp_l1d();
     test_t28_chimera_security_gate();
+    test_p0_1_uoc_revocation();
+    test_p0_2_zombie_ibuf_trap();
+    test_p0_3_asic_bootrom_redir();
+    test_p1_1_satp_write_flush_ibuf();
+    test_p1_2_guest_page_boundary_and_na4_pmp();
   } else {
     std::fprintf(stderr, "Unknown --mode=%s\n", mode.c_str());
     return 2;

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """
-W1.5-v5 Dedicated ICsprout55 55 nm ASIC Optimization, Synthesis, 4-Corner STA,
-Tight 58-Macro OpenROAD Physical PnR (Pure SVT + Selective <=12% LVT / HVT),
+W1.5-v5.5 Dedicated ICsprout55 55 nm ASIC Optimization, Synthesis, 4-Corner STA,
+Tight 63-Macro OpenROAD Physical PnR (Pure SVT + Selective <=12% LVT / HVT),
 Post-PnR Native-Only Diagnostic Timing Ablation & 3-Rail (VDD+VNW+VPW) Signoff.
 
 Strictly scoped inside products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/
@@ -86,9 +86,9 @@ SRAM_CORNER_SUF = {
 
 C_TECH_LEF = "/pdk/icsprout55-pdk/prtech/techLEF/N551P6M_ecos.lef"
 
-# Exact expected 58 official ECOS hard SRAM macros in W1.5-v5 Dedicated ICS55 ASIC (mcu_core_top)
+# Exact expected 63 official ECOS hard SRAM macros in W1.5-v5.5 Dedicated ICS55 ASIC (mcu_core_top)
 EXPECTED_MACROS: dict[str, int] = {
-    "ics55_ecos_sram_512x64_m4": 34,      # 24x 4K UOC (2W x 4B x 3S) + 9x 32K L1 I$ + 1x Cold GPR
+    "ics55_ecos_sram_512x64_m4": 39,      # 24x 4K UOC (2W x 4B x 3S) + 9x 32K L1 I$ + 5x 16K L1D + 1x Cold GPR
     "ics55_ecos_sram_32x128_m4_vt2": 9,   # 8x Hybrid 2+2K L0/DTCM + 1x VRF 32x128b
     "ics55_ecos_sram_256x64_m4_ww": 5,    # 2x u_chimera_nano (lut+tpl) + 1x ostack + 2x BTB ways
     "ics55_ecos_sram_256x32_m4_lp": 4,    # 3x BPU TAGE (T0/T1/T2) + 1x vsubop
@@ -110,6 +110,7 @@ MACRO_SPECS: dict[str, dict[str, float | int]] = {
 
 FORBIDDEN_MEMORY_MAP_ARRAYS = [
     "dat_h0_mem", "dat_h1_mem", "dat_h2_mem", "dat_h3_mem", "tag_mem",
+    "tag_w0_mem", "tag_w1_mem", "dat_b0_mem", "dat_b1_mem", "dat_b2_mem", "dat_b3_mem",
     "w0_b0_mem", "w0_b1_mem", "w0_b2_mem", "w0_b3_mem", "w0_b4_mem",
     "w1_b0_mem", "w1_b1_mem", "w1_b2_mem", "w1_b3_mem", "w1_b4_mem",
     "regs_rs1_mem", "regs_rs2_mem", "p1_w0_r1_mem", "p1_w0_r2_mem",
@@ -240,6 +241,10 @@ def get_v5_core_rtl_sources() -> tuple[list[str], list[str]]:
         "rtl/core/mosaic_branch_target.sv",
         "rtl/core/mosaic_muldiv.sv",
         "rtl/core/mosaic_amo_alu.sv",
+        "rtl/core/mosaic_ptw.sv",
+        "rtl/core/mosaic_ptw2.sv",
+        "rtl/core/mosaic_tlb.sv",
+        "rtl/core/mosaic_pmp.sv",
         str(rel_ov / "mosaic_chimera_nano_mcu_fe.sv"),
         str(rel_ov / "mosaic_tile_l0_bank.sv"),
         str(rel_ov / "mosaic_tile_l0.sv"),
@@ -261,6 +266,8 @@ def get_v5_core_rtl_sources() -> tuple[list[str], list[str]]:
         str(rel_ov / "mcu_ex_stage.sv"),
         str(rel_ov / "w4_tile_l0_data_ics55.sv"),
         str(rel_ov / "mcu_lsu_1p5.sv"),
+        str(rel_ov / "mcu_l1d_cache_16k.sv"),
+        str(rel_bench / "rtl/mcu_core/mcu_mmu_wrap.sv"),
         str(rel_bench / "rtl/mcu_core/mcu_csr_pmu_trap.sv"),
         str(rel_bench / "rtl/mcu_core/mcu_chimera_ucode_seq.sv"),
         str(rel_bench / "rtl/mcu_core/mcu_chimera_fillopt.sv"),
@@ -832,7 +839,8 @@ write_verilog -noattr -noexpr -nohex -nodec {synth_v}
 
     env = os.environ.copy()
     env["OMP_NUM_THREADS"] = "4"
-    print(f"[yosys] Synthesizing W1.5-v5 {TOP_MODULE} (SS no-X0P5, Kogge-Stone+Booth, ICG_EN=1, ASIC_ICS55_OPT=1, 58 hard SRAMs, abc -D {abc_d_ps}ps)...", flush=True)
+    total_macros = sum(EXPECTED_MACROS.values())
+    print(f"[yosys] Synthesizing W1.5-v5.5 {TOP_MODULE} (SS no-X0P5, Kogge-Stone+Booth, ICG_EN=1, ASIC_ICS55_OPT=1, {total_macros} hard SRAMs, abc -D {abc_d_ps}ps)...", flush=True)
     t0 = time.time()
     proc = subprocess.run(
         ["yosys", "-m", SLANG_SO, "-s", str(ys_path)],
@@ -858,21 +866,22 @@ def _snap_y(v: float) -> float:
     return round(round(v / 1.8) * 1.8, 3)
 
 
-def compute_58macro_floorplan(
+def compute_63macro_floorplan(
     macro_instances: dict[str, list[str]],
     die_w: float = 3280.0,
     die_h: float = 2376.0,
 ) -> tuple[tuple[float, float], tuple[float, float, float, float], list[tuple[str, str, float, float, str]]]:
     """
-    Canyon-free SC9T_site-aligned (0.2 x 1.8 um) SINGLE-RING PERIMETER 58 hard SRAM macro
-    subsystem-affinity floorplan (default 3280.0 x 2376.0 um = 7.7933 mm^2 die for v5.4 A0
-    with 58/58 ECOS SRAM MBIST collars + 128-bit MBIST bus muxing, targeting ~42% util,
-    101.4 um North/South column highways, >=116 um East/West horizontal highways, and
+    Canyon-free SC9T_site-aligned (0.2 x 1.8 um) SINGLE-RING PERIMETER 63 hard SRAM macro
+    subsystem-affinity floorplan (default 3280.0 x 2376.0 um = 7.7933 mm^2 die for v5.5
+    with 63/63 ECOS SRAM MBIST collars + 128-bit MBIST bus muxing, targeting ~45% util,
+    101.4 um North/South column highways, >=100 um East/West horizontal highways, and
     70-77 um perimeter IO channels for 0/0/0 GRT overflow and fast 0-DRC 6-metal DRT!):
       - North ring (8 cols = 16x 512x64): 9x L1 I$ (NW Cols 0..4b) + 7x 4K UOC (NE Cols 4t..7)
-      - South ring (Cols 0..7 = 15x 512x64): 1x Cold GPR (SW Col 0b) + 14x 4K UOC (Cols 1..7)
+      - South ring (Cols 0..7 = 16x 512x64): 1x Cold GPR (SW Col 0b) + 1x L1D Tag (SW Col 0t) + 14x 4K UOC (Cols 1..7)
       - East single-column perimeter (rx1 ONLY, ZERO rx2 wall!): 3x 4K UOC + all 9x Chimera-FE tables
       - West-South (lx): 8x 32x128 Hybrid L0/DTCM (4 pairs) + 1x 32x128 VRF
+      - West-Inner LSU affinity (lx_l1d): 4x 512x64 16K L1D Data banks (2 pairs, directly east of L0!)
       - West-North (lx/bx2, directly under NW L1 I$): all 6x BPU macros (2x BTB, 3x TAGE, 1x iBTB)
     """
     c0, c1, c2, c3 = 20.0, 21.6, _snap_x(die_w - 20.0), _snap_y(die_h - 21.6)
@@ -886,18 +895,19 @@ def compute_58macro_floorplan(
     m128x32 = sorted(macro_instances.get("ics55_ecos_sram_128x32_m4_ww", []))
     m128x64 = sorted(macro_instances.get("ics55_ecos_sram_128x64_m4_vt2", []))
 
-    assert len(m512) == 34, len(m512)
-    assert len(m32x128) == 9, len(m32x128)
-    assert len(m256x64) == 5, len(m256x64)
-    assert len(m256x32) == 4, len(m256x32)
-    assert len(m64x64) == 3, len(m64x64)
-    assert len(m128x32) == 2, len(m128x32)
-    assert len(m128x64) == 1, len(m128x64)
+    assert len(m512) == EXPECTED_MACROS["ics55_ecos_sram_512x64_m4"], len(m512)
+    assert len(m32x128) == EXPECTED_MACROS["ics55_ecos_sram_32x128_m4_vt2"], len(m32x128)
+    assert len(m256x64) == EXPECTED_MACROS["ics55_ecos_sram_256x64_m4_ww"], len(m256x64)
+    assert len(m256x32) == EXPECTED_MACROS["ics55_ecos_sram_256x32_m4_lp"], len(m256x32)
+    assert len(m64x64) == EXPECTED_MACROS["ics55_ecos_sram_64x64_m4_ww"], len(m64x64)
+    assert len(m128x32) == EXPECTED_MACROS["ics55_ecos_sram_128x32_m4_ww"], len(m128x32)
+    assert len(m128x64) == EXPECTED_MACROS["ics55_ecos_sram_128x64_m4_vt2"], len(m128x64)
 
     ic_512 = [x for x in m512 if x.startswith("u_if_stage.u_icache.")]
+    l1d_512 = [x for x in m512 if x.startswith("u_l1d_cache.")]
     rf_512 = [x for x in m512 if x.startswith("u_id_rf.")]
     uoc_512 = [x for x in m512 if x.startswith("u_chimera_fe.u_bsram_uoc.")]
-    assert len(ic_512) == 9 and len(rf_512) == 1 and len(uoc_512) == 24
+    assert len(ic_512) == 9 and len(l1d_512) == 5 and len(rf_512) == 1 and len(uoc_512) == 24
 
     l0_32x128 = [x for x in m32x128 if x.startswith("u_lsu_1p5.")]
     vrf_32x128 = [x for x in m32x128 if x.startswith("u_vpu_128.")]
@@ -928,8 +938,9 @@ def compute_58macro_floorplan(
         placed.append((north_512[2 * ci], "ics55_ecos_sram_512x64_m4", xc, top_y0, "R0"))
         placed.append((north_512[2 * ci + 1], "ics55_ecos_sram_512x64_m4", xc, top_y1, "MX"))
 
-    # South ring (15x 512x64): Col 0 bot = 1x Cold GPR (SW), Cols 1..7 = 14x 4K UOC (S/SE)
+    # South ring (16x 512x64): Col 0 bot = 1x Cold GPR (SW), Col 0 top = 1x L1D Tag, Cols 1..7 = 14x 4K UOC (S/SE)
     placed.append((rf_512[0], "ics55_ecos_sram_512x64_m4", x_cols[0], bot_y0, "R0"))
+    placed.append((l1d_512[4], "ics55_ecos_sram_512x64_m4", x_cols[0], bot_y1, "MX"))
     for idx_c, ci in enumerate(range(1, 8)):
         xc = x_cols[ci]
         placed.append((uoc_512[10 + 2 * idx_c], "ics55_ecos_sram_512x64_m4", xc, bot_y0, "R0"))
@@ -971,6 +982,13 @@ def compute_58macro_floorplan(
         placed.append((l0_32x128[2 * pi + 1], "ics55_ecos_sram_32x128_m4_vt2", lx, _snap_y(py + 39.6), "MX"))
     placed.append((vrf_32x128[0], "ics55_ecos_sram_32x128_m4_vt2", lx, _snap_y(wy_vrf), "R0"))
 
+    # West-Inner LSU/L0-affinity wing (lx_l1d): 4x 512x64 16K L1D Data banks (2 pairs east of L0!)
+    lx_l1d = _snap_x(lx + 567.63 + (100.0 if wide_mode else 70.0))
+    placed.append((l1d_512[0], "ics55_ecos_sram_512x64_m4", lx_l1d, _snap_y(ey_uoc0), "R0"))
+    placed.append((l1d_512[1], "ics55_ecos_sram_512x64_m4", lx_l1d, _snap_y(ey_uoc0 + 99.0), "MX"))
+    placed.append((l1d_512[2], "ics55_ecos_sram_512x64_m4", lx_l1d, _snap_y(ey_uoc2), "R0"))
+    placed.append((l1d_512[3], "ics55_ecos_sram_512x64_m4", lx_l1d, _snap_y(ey_uoc2 + 99.0), "MX"))
+
     # West-North wing (directly under NW L1 I$): all 6 BPU macros
     placed.append((bpu_256x64[0], "ics55_ecos_sram_256x64_m4_ww", lx, _snap_y(wy_bpu0), "R0"))
     placed.append((bpu_256x64[1], "ics55_ecos_sram_256x64_m4_ww", lx, _snap_y(wy_bpu0 + 66.6), "MX"))
@@ -996,6 +1014,9 @@ def compute_58macro_floorplan(
                 raise RuntimeError(f"Macro overlap/halo violation: {n1} vs {n2}")
 
     return (die_w, die_h), (c0, c1, c2, c3), placed
+
+
+compute_58macro_floorplan = compute_63macro_floorplan
 
 
 def extract_chimera_fe_seq_names(synth_v: Path) -> list[str]:
@@ -1869,7 +1890,7 @@ def run_openroad_pnr_and_4corner_sta(
     for iname, mname in net_insts.items():
         by_master.setdefault(mname, []).append(iname)
 
-    die_um, core_box, placed = compute_58macro_floorplan(by_master, die_w=die_w, die_h=die_h)
+    die_um, core_box, placed = compute_63macro_floorplan(by_master, die_w=die_w, die_h=die_h)
     pnr_tcl = build_pnr_tcl(
         synth_v_name=synth_v.name,
         placed_macros=placed,

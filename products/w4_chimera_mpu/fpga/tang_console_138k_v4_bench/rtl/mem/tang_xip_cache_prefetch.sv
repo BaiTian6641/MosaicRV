@@ -379,7 +379,8 @@ module tang_xip_cache_prefetch #(
       end
 
       ST_PREF_SPI: begin
-        if (accept_ar_pref_c && (s_axi_araddr_i[24:5] != pref_line_q)) begin
+        // Never issue a same-set BSRAM read while prefetch may write pref_set_w on this clock edge!
+        if (accept_ar_pref_c && (s_axi_araddr_i[24:5] != pref_line_q) && (ar_set_w != pref_set_w)) begin
           data_rd_en_c = 1'b1;
           meta_rd_en_c = 1'b1;
           rd_set_c     = ar_set_w;
@@ -536,6 +537,22 @@ module tang_xip_cache_prefetch #(
     if (wr_lru_en_c)  lru_mem[wr_meta_set_c]  <= wr_lru_c;
     if (meta_rd_en_c) rd_lru_q                <= lru_mem[rd_set_c];
   end
+
+`ifndef SYNTHESIS
+`ifndef FORMAL
+  // Simulation invariant: ZERO simultaneous same-set BSRAM read-during-write collisions!
+  always @(posedge clk_i) begin : p_no_bsram_rw_coll
+    if (!rst_i) begin
+      if (data_rd_en_c && (wr_w0_en_c || wr_w1_en_c) && (rd_set_c == wr_data_set_c)) begin
+        $fatal(1, "tang_xip_cache_prefetch: BSRAM DATA same-set R/W collision set=%0d st=%0d", rd_set_c, st_q);
+      end
+      if (meta_rd_en_c && (wr_tag0_en_c || wr_tag1_en_c || wr_lru_en_c) && (rd_set_c == wr_meta_set_c)) begin
+        $fatal(1, "tang_xip_cache_prefetch: BSRAM META same-set R/W collision set=%0d st=%0d", rd_set_c, st_q);
+      end
+    end
+  end
+`endif
+`endif
 
   // =========================================================================
   // 5. Upstream AXI4 Read Outputs & Downstream Dual-CS SPI Master Outputs
@@ -980,7 +997,15 @@ module tang_xip_cache_prefetch #(
                 spi_sent_q             <= 1'b0;
                 pref_buf_q[spi_beat_q] <= xip_dat_i;
                 if (spi_beat_q == 2'd3) begin
-                  st_q <= ST_LOOKUP;
+                  if (ar_set_w == pref_set_w) begin
+                    // Same-set beat-3 arrival: let prefetch write commit cleanly, then re-read set in ST_PREF_ABORT!
+                    spi_beat_q          <= 2'd0;
+                    pref_abort_for_dm_q <= 1'b1;
+                    pref_aborted_q      <= 1'b0;
+                    st_q                <= ST_PREF_ABORT;
+                  end else begin
+                    st_q <= ST_LOOKUP;
+                  end
                 end else begin
                   spi_beat_q <= spi_beat_q + 2'd1;
                   st_q       <= ST_PREF_DM_CHK;
@@ -1023,7 +1048,16 @@ module tang_xip_cache_prefetch #(
           end
 
           if (dm_chk_spi_busy_c) begin
-            if (pref_done_now_v) st_q <= ST_LOOKUP;
+            if (pref_done_now_v) begin
+              if (pref_set_w == req_set_w) begin
+                spi_beat_q          <= 2'd0;
+                pref_abort_for_dm_q <= 1'b1;
+                pref_aborted_q      <= 1'b0;
+                st_q                <= ST_PREF_ABORT;
+              end else begin
+                st_q <= ST_LOOKUP;
+              end
+            end
           end else if (tag_hit_c && (pref_set_w != req_set_w)) begin
             if (!clear_ctrs_i) pmu_hits_q <= pmu_hits_q + 64'd1;
             if (was_pref_c && !clear_ctrs_i) begin

@@ -94,6 +94,10 @@ module mcu_if_stage #(
     output logic                    ibuf_refill_err_o,
     output logic [3:0]              ibuf_refill_cause_o,
     output logic [63:0]             ibuf_refill_tval_o,
+    output logic                    ibuf_hi_err_o,
+    output logic [3:0]              ibuf_hi_err_lim_o,
+    output logic [3:0]              ibuf_hi_err_cause_o,
+    output logic [63:0]             ibuf_hi_err_tval_o,
 
     // v5.5 I-Side Micro-ITLB / MMU + PMP Interface (0-cycle bypass when Bare/M!)
     input  logic                    mmu_if_en_i       = 1'b0,
@@ -166,9 +170,26 @@ module mcu_if_stage #(
   logic        ic_fill_slot_q;    // 0 -> nib_lo_q, 1 -> nib_hi_q
   logic [63:0] ic_fill_want_dat_q;
 
+  typedef enum logic [3:0] {
+    IBUF_IDLE        = 4'd0,
+    IBUF_RD0         = 4'd1,
+    IBUF_RD1         = 4'd2,
+    IBUF_IC0         = 4'd3,
+    IBUF_IC1         = 4'd4,
+    IBUF_IC0_REQ     = 4'd5,
+    IBUF_IC1_REQ     = 4'd6,
+    IBUF_XL0         = 4'd7,
+    IBUF_PMP_HI      = 4'd8,
+    IBUF_XL1         = 4'd9,
+    IBUF_ABORT_DRAIN = 4'd10
+  } ibuf_st_e;
+
+  ibuf_st_e    ibuf_st_q;
+
   wire         imem_err_c     = (imem_rresp_i != 2'b00);
   wire         ic_wr_en_c     = ic_fill_active_q && ic_ar_sent_q && imem_rvalid_i &&
-                                !imem_err_c && !ic_fill_err_q && !ic_fill_abort_q && !ic_flush_i;
+                                !imem_err_c && !ic_fill_err_q && !ic_fill_abort_q && !ic_flush_i &&
+                                !(ic_fill_for_ibuf_q && (ibuf_inval_i || (ibuf_st_q == IBUF_ABORT_DRAIN)));
   wire         ic_wr_commit_c = ic_wr_en_c && (ic_fill_beat_q == 2'd3);
   wire [28:0]  ic_wr_adr_c    = {ic_fill_line_q, ic_fill_beat_q};
   logic        ic_pmu_hit_c;
@@ -211,32 +232,26 @@ module mcu_if_stage #(
   logic        if_bpu_held_q;
   bpu_pred_t   if_bpu_hold_q;
 
+  wire         ibuf_axi_busy_c = (ibuf_st_q == IBUF_RD0) || (ibuf_st_q == IBUF_RD1) ||
+                                 ((ibuf_st_q == IBUF_ABORT_DRAIN) && !ic_fill_active_q);
   wire         if_xl_active_c = mmu_if_en_i || pmp_if_en_i;
   wire         nif_req_hit_c  = nif_req_v_q && (nif_req_is_ic_q ? ic_rd_hit_w : 1'b1);
-  wire         nif_req_miss_c = in_npipe_i && !ic_fill_active_q && nif_req_v_q &&
+  wire         nif_req_miss_c = in_npipe_i && !ic_fill_active_q && !ibuf_axi_busy_c && nif_req_v_q &&
                                 nif_req_is_ic_q && !ic_rd_hit_w && !np_ex_redir_i;
   assign       ic_fill_busy_o = ic_fill_active_q || (nif_req_v_q && nif_req_is_ic_q && !ic_rd_hit_w);
   wire [63:0]  nif_rsp_dat_c  = nif_req_is_ic_q ? ic_rd_dat_w : bram_if_dat_i;
 
-  typedef enum logic [3:0] {
-    IBUF_IDLE    = 4'd0,
-    IBUF_RD0     = 4'd1,
-    IBUF_RD1     = 4'd2,
-    IBUF_IC0     = 4'd3,
-    IBUF_IC1     = 4'd4,
-    IBUF_IC0_REQ = 4'd5,
-    IBUF_IC1_REQ = 4'd6,
-    IBUF_XL0     = 4'd7,
-    IBUF_PMP_HI  = 4'd8,
-    IBUF_XL1     = 4'd9
-  } ibuf_st_e;
-
-  ibuf_st_e    ibuf_st_q;
   logic        ibuf_ar_sent_q;
   logic        ibuf_valid_q;
   logic        ibuf_hi_valid_q;
   logic        ibuf_hi_oob_q;
   logic        ibuf_for_guest_q;
+  logic        ibuf_hi_err_q;
+  logic [3:0]  ibuf_hi_err_lim_q;
+  logic [3:0]  ibuf_hi_err_cause_q;
+  logic [63:0] ibuf_hi_err_tval_q;
+  logic        ibuf_pmp_hi_is_g3_q;
+  logic        ibuf_g3_ok_q;
   logic [63:0] ibuf_pc_q;
   logic [63:0] ibuf_base_q;
   logic [63:0] ibuf_base_p8_q;
@@ -249,7 +264,6 @@ module mcu_if_stage #(
 
   wire ibuf_ic_rd0_c     = !in_npipe_i && !np_enter_i && !ic_fill_active_q && (ibuf_st_q == IBUF_IC0_REQ);
   wire ibuf_ic_rd1_c     = !in_npipe_i && !np_enter_i && !ic_fill_active_q && (ibuf_st_q == IBUF_IC1_REQ);
-  wire ibuf_axi_active_c = (ibuf_st_q == IBUF_RD0) || (ibuf_st_q == IBUF_RD1);
 
   assign ic_pmu_hit_c  = (in_npipe_i && !ic_fill_active_q && nif_req_v_q && nif_req_is_ic_q && ic_rd_hit_w) ||
                          (!in_npipe_i && !ic_fill_active_q && ((ibuf_st_q == IBUF_IC0) || (ibuf_st_q == IBUF_IC1)) && ic_rd_hit_w);
@@ -648,21 +662,26 @@ module mcu_if_stage #(
   assign nif_p1_is_rvc_o = nif_i1_rvc_c;
 
   // Drive Micro-ITLB / MMU I-Side Translation & PMP Port (zero combinational loop with np_enter_i!)
+  // Aborted IBUF refills immediately assert immu_cancel_o and yield immu_va_o to trap/host lookup!
   always_comb begin : comb_immu_drive
     immu_req_valid_o = 1'b0;
     immu_va_o        = lookup_pc_i;
     immu_bytes_o     = (ibuf_hit_o && !ibuf_fetch_is_rvc_o && (lookup_pc_i[11:1] != 11'h7FF)) ? 4'd4 : 4'd2;
-    immu_cancel_o    = 1'b0;
-    if (ibuf_st_q == IBUF_XL0) begin
+    immu_cancel_o    = ibuf_inval_i && ((ibuf_st_q == IBUF_XL0) || (ibuf_st_q == IBUF_XL1));
+    if (!ibuf_inval_i && (ibuf_st_q == IBUF_XL0)) begin
       immu_va_o        = ibuf_pc_q;
-      immu_bytes_o     = 4'd2;
+      immu_bytes_o     = ibuf_for_guest_q ? 4'd1 : 4'd2;
       immu_req_valid_o = mmu_if_en_i && !immu_hit_i;
-    end else if (ibuf_st_q == IBUF_PMP_HI) begin
-      immu_va_o        = ibuf_pc_q + 64'd2;
-      immu_bytes_o     = 4'd2;
-    end else if (ibuf_st_q == IBUF_XL1) begin
+    end else if (!ibuf_inval_i && (ibuf_st_q == IBUF_PMP_HI)) begin
+      immu_va_o        = ibuf_for_guest_q
+                       ? (ibuf_pmp_hi_is_g3_q ? (ibuf_base_p8_q + 64'd4) : (ibuf_base_q + 64'd4))
+                       : (ibuf_pc_q + 64'd2);
+      immu_bytes_o     = ibuf_for_guest_q ? 4'd4 : 4'd2;
+    end else if (!ibuf_inval_i && (ibuf_st_q == IBUF_XL1)) begin
       immu_va_o        = ibuf_base_p8_q;
-      immu_bytes_o     = ibuf_for_guest_q ? {1'b0, ibuf_pc_q[2:0]} : 4'd2;
+      immu_bytes_o     = ibuf_for_guest_q
+                       ? ((ibuf_pc_q[2:0] >= 3'd4) ? 4'd4 : {1'b0, ibuf_pc_q[2:0]})
+                       : 4'd2;
       immu_req_valid_o = mmu_if_en_i && !immu_hit_i;
     end else if (in_npipe_i) begin
       immu_va_o        = nif_pc_q;
@@ -671,7 +690,7 @@ module mcu_if_stage #(
   end
   assign immu_uitlb_hit_inc_o = mmu_if_en_i && (
                                   (in_npipe_i && nif_consume_ok_c && immu_hit_i) ||
-                                  (((ibuf_st_q == IBUF_XL0) || (ibuf_st_q == IBUF_XL1)) && immu_hit_i));
+                                  (!ibuf_inval_i && ((ibuf_st_q == IBUF_XL0) || (ibuf_st_q == IBUF_XL1)) && immu_hit_i));
 
   always_comb begin : comb_nif_pred_out
     nif_pred_o        = eff_bpu_pred_c;
@@ -782,15 +801,24 @@ module mcu_if_stage #(
   wire   ibuf_needs_hi_now_c = ibuf_for_guest_i
                              ? (lookup_pc_i[2:0] != 3'd0)
                              : ((lookup_pc_i[2:1] == 2'd3) && !ibuf_fetch_is_rvc_o);
-  wire   ibuf_xl_exact_ok_c  = !if_xl_active_c || ibuf_for_guest_i ||
-                               (lookup_pc_i[11:3] != 9'h1FF) || (lookup_pc_i == ibuf_pc_q);
+  wire   ibuf_xl_exact_ok_c  = !if_xl_active_c ||
+                               (ibuf_for_guest_i
+                                ? (!ibuf_hi_err_q &&
+                                   (!pmp_if_en_i || ((lookup_pc_i[2:0] >= ibuf_pc_q[2:0]) &&
+                                                     ((lookup_pc_i[2:0] <= 3'd4) || ibuf_g3_ok_q))))
+                                : ((lookup_pc_i[11:3] != 9'h1FF) || (lookup_pc_i == ibuf_pc_q)));
   assign ibuf_hit_o          = ibuf_valid_q && ({lookup_pc_i[63:3], 3'b000} == ibuf_base_q) &&
+                               (ibuf_for_guest_q == ibuf_for_guest_i) &&
                                (ibuf_hi_valid_q || !ibuf_needs_hi_now_c) && ibuf_xl_exact_ok_c;
   assign ibuf_refill_busy_o  = (ibuf_st_q != IBUF_IDLE);
+  assign ibuf_hi_err_o       = ibuf_hi_err_q;
+  assign ibuf_hi_err_lim_o   = ibuf_hi_err_lim_q;
+  assign ibuf_hi_err_cause_o = ibuf_hi_err_cause_q;
+  assign ibuf_hi_err_tval_o  = ibuf_hi_err_tval_q;
 
   // Dedicated M0 AXI4 Read-Only Master (4-beat 32B I$ burst OR 1-beat non-IC IBUF, strictly PHYSICAL!)
   assign imem_arvalid_o = ic_fill_active_q ? !ic_ar_sent_q
-                                           : (ibuf_axi_active_c && !ibuf_ar_sent_q);
+                                           : (ibuf_axi_busy_c && !ibuf_ar_sent_q);
   assign imem_araddr_o  = ic_fill_active_q ? {32'd0, ic_fill_line_q, 5'b00000}
                                            : ((ibuf_st_q == IBUF_RD1) ? ibuf_pa1_q : ibuf_pa0_q);
   assign imem_arlen_o   = ic_fill_active_q ? 8'd3 : 8'd0;
@@ -833,6 +861,12 @@ module mcu_if_stage #(
       ibuf_hi_valid_q     <= 1'b0;
       ibuf_hi_oob_q       <= 1'b0;
       ibuf_for_guest_q    <= 1'b0;
+      ibuf_hi_err_q       <= 1'b0;
+      ibuf_hi_err_lim_q   <= 4'd0;
+      ibuf_hi_err_cause_q <= 4'd1;
+      ibuf_hi_err_tval_q  <= 64'd0;
+      ibuf_pmp_hi_is_g3_q <= 1'b0;
+      ibuf_g3_ok_q        <= 1'b0;
       ibuf_pc_q           <= RESET_PC;
       ibuf_base_q         <= 64'd0;
       ibuf_base_p8_q      <= 64'd8;
@@ -852,7 +886,9 @@ module mcu_if_stage #(
 
       // ---- 32 KiB L1 I-Cache 4-Beat AXI4 Burst Refill FSM (Shared Native + Guest IBUF!) ----
       if (ic_fill_active_q) begin
-        if ((!ic_fill_for_ibuf_q && (np_ex_redir_i || !in_npipe_i)) || ic_flush_i) begin
+        if ((!ic_fill_for_ibuf_q && (np_ex_redir_i || !in_npipe_i)) ||
+            (ic_fill_for_ibuf_q && (ibuf_inval_i || (ibuf_st_q == IBUF_ABORT_DRAIN))) ||
+            ic_flush_i) begin
           ic_fill_abort_q <= 1'b1;
         end
         if (!ic_ar_sent_q) begin
@@ -872,14 +908,31 @@ module mcu_if_stage #(
             ic_fill_for_ibuf_q <= 1'b0;
             ic_fill_err_q      <= 1'b0;
             if (ic_fill_for_ibuf_q) begin
-              if (imem_err_c || ic_fill_err_q) begin
-                ibuf_valid_q        <= 1'b0;
-                ibuf_hi_valid_q     <= 1'b0;
-                ibuf_st_q           <= IBUF_IDLE;
-                ibuf_refill_done_o  <= 1'b1;
-                ibuf_refill_err_o   <= 1'b1;
-                ibuf_refill_cause_o <= 4'd1;
-                ibuf_refill_tval_o  <= (ibuf_st_q == IBUF_IC1) ? ibuf_base_p8_q : ibuf_pc_q;
+              if (ic_fill_abort_q || ibuf_inval_i || (ibuf_st_q == IBUF_ABORT_DRAIN)) begin
+                ibuf_valid_q    <= 1'b0;
+                ibuf_hi_valid_q <= 1'b0;
+                ibuf_hi_err_q   <= 1'b0;
+                ibuf_st_q       <= IBUF_IDLE;
+              end else if (imem_err_c || ic_fill_err_q) begin
+                if (ibuf_for_guest_q && (ibuf_st_q == IBUF_IC1)) begin
+                  ibuf_hi_q           <= 64'd0;
+                  ibuf_hi_valid_q     <= 1'b0;
+                  ibuf_hi_err_q       <= 1'b1;
+                  ibuf_hi_err_lim_q   <= 4'd8;
+                  ibuf_hi_err_cause_q <= 4'd1;
+                  ibuf_hi_err_tval_q  <= ibuf_base_p8_q;
+                  ibuf_valid_q        <= 1'b1;
+                  ibuf_st_q           <= IBUF_IDLE;
+                  ibuf_refill_done_o  <= 1'b1;
+                end else begin
+                  ibuf_valid_q        <= 1'b0;
+                  ibuf_hi_valid_q     <= 1'b0;
+                  ibuf_st_q           <= IBUF_IDLE;
+                  ibuf_refill_done_o  <= 1'b1;
+                  ibuf_refill_err_o   <= 1'b1;
+                  ibuf_refill_cause_o <= 4'd1;
+                  ibuf_refill_tval_o  <= (ibuf_st_q == IBUF_IC1) ? ibuf_base_p8_q : ibuf_pc_q;
+                end
               end else begin
                 // Re-read freshly filled I-Cache line cleanly (eliminates 128b 3rd-source mux & beat matcher!)
                 ibuf_st_q <= (ibuf_st_q == IBUF_IC0) ? IBUF_IC0_REQ : IBUF_IC1_REQ;
@@ -1012,24 +1065,71 @@ module mcu_if_stage #(
 
       // ---- General / Guest 16-Byte Sliding Buffer (`IBUF`, Sv39/PMP-Aware + PIPT Shared 32 KiB I$!) ----
       if (ibuf_inval_i) begin
-        ibuf_valid_q    <= 1'b0;
-        ibuf_hi_valid_q <= 1'b0;
-      end
-
-      if (ibuf_st_q == IBUF_IDLE) begin
+        ibuf_valid_q        <= 1'b0;
+        ibuf_hi_valid_q     <= 1'b0;
+        ibuf_hi_err_q       <= 1'b0;
+        ibuf_g3_ok_q        <= 1'b0;
+        ibuf_pmp_hi_is_g3_q <= 1'b0;
+        if ((ibuf_st_q == IBUF_RD0) || (ibuf_st_q == IBUF_RD1)) begin
+          if (ibuf_ar_sent_q && imem_rvalid_i) begin
+            ibuf_ar_sent_q <= 1'b0;
+            ibuf_st_q      <= IBUF_IDLE;
+          end else begin
+            if (!ibuf_ar_sent_q && imem_arvalid_o && imem_arready_i) begin
+              ibuf_ar_sent_q <= 1'b1;
+            end
+            if (ibuf_st_q == IBUF_RD1) ibuf_pa0_q <= ibuf_pa1_q;
+            ibuf_st_q <= IBUF_ABORT_DRAIN;
+          end
+        end else if (((ibuf_st_q == IBUF_IC0) || (ibuf_st_q == IBUF_IC1)) &&
+                     ic_fill_active_q && ic_fill_for_ibuf_q) begin
+          if (ic_ar_sent_q && imem_rvalid_i && (imem_rlast_i || (ic_fill_beat_q == 2'd3))) begin
+            ibuf_st_q <= IBUF_IDLE;
+          end else begin
+            ibuf_st_q <= IBUF_ABORT_DRAIN;
+          end
+        end else if (ibuf_st_q == IBUF_ABORT_DRAIN) begin
+          if (!ic_fill_active_q) begin
+            if (!ibuf_ar_sent_q) begin
+              if (imem_arvalid_o && imem_arready_i) ibuf_ar_sent_q <= 1'b1;
+            end else if (imem_rvalid_i) begin
+              ibuf_ar_sent_q <= 1'b0;
+              ibuf_st_q      <= IBUF_IDLE;
+            end
+          end
+        end else begin
+          ibuf_ar_sent_q <= 1'b0;
+          ibuf_st_q      <= IBUF_IDLE;
+        end
+      end else if (ibuf_st_q == IBUF_ABORT_DRAIN) begin
+        if (!ic_fill_active_q) begin
+          if (!ibuf_ar_sent_q) begin
+            if (imem_arvalid_o && imem_arready_i) ibuf_ar_sent_q <= 1'b1;
+          end else if (imem_rvalid_i) begin
+            ibuf_ar_sent_q <= 1'b0;
+            ibuf_st_q      <= IBUF_IDLE;
+          end
+        end
+      end else if (ibuf_st_q == IBUF_IDLE) begin
         if (ibuf_refill_start_i) begin
-          ibuf_pc_q        <= ibuf_refill_pc_i;
-          ibuf_base_q      <= {ibuf_refill_pc_i[63:3], 3'b000};
-          ibuf_base_p8_q   <= {ibuf_refill_pc_i[63:3] + 61'd1, 3'b000};
-          ibuf_pa0_q       <= {ibuf_refill_pc_i[63:3], 3'b000};
-          ibuf_pa1_q       <= {ibuf_refill_pc_i[63:3] + 61'd1, 3'b000};
-          ibuf_pbmt0_q     <= 2'b00;
-          ibuf_pbmt1_q     <= 2'b00;
-          ibuf_valid_q     <= 1'b0;
-          ibuf_hi_valid_q  <= 1'b0;
-          ibuf_hi_oob_q    <= ibuf_hi_oob_i;
-          ibuf_for_guest_q <= ibuf_for_guest_i;
-          ibuf_ar_sent_q   <= 1'b0;
+          ibuf_pc_q           <= ibuf_refill_pc_i;
+          ibuf_base_q         <= {ibuf_refill_pc_i[63:3], 3'b000};
+          ibuf_base_p8_q      <= {ibuf_refill_pc_i[63:3] + 61'd1, 3'b000};
+          ibuf_pa0_q          <= {ibuf_refill_pc_i[63:3], 3'b000};
+          ibuf_pa1_q          <= {ibuf_refill_pc_i[63:3] + 61'd1, 3'b000};
+          ibuf_pbmt0_q        <= 2'b00;
+          ibuf_pbmt1_q        <= 2'b00;
+          ibuf_valid_q        <= 1'b0;
+          ibuf_hi_valid_q     <= 1'b0;
+          ibuf_hi_oob_q       <= ibuf_hi_oob_i;
+          ibuf_for_guest_q    <= ibuf_for_guest_i;
+          ibuf_hi_err_q       <= 1'b0;
+          ibuf_hi_err_lim_q   <= 4'd0;
+          ibuf_hi_err_cause_q <= 4'd1;
+          ibuf_hi_err_tval_q  <= 64'd0;
+          ibuf_pmp_hi_is_g3_q <= 1'b0;
+          ibuf_g3_ok_q        <= 1'b0;
+          ibuf_ar_sent_q      <= 1'b0;
           if (if_xl_active_c) begin
             ibuf_st_q <= IBUF_XL0;
           end else if (!in_npipe_i && !np_enter_i && is_ic_pc(ibuf_refill_pc_i)) begin
@@ -1075,7 +1175,53 @@ module mcu_if_stage #(
           end
         end
       end else if (ibuf_st_q == IBUF_PMP_HI) begin
-        if (!immu_pmp_ok_i) begin
+        if (ibuf_for_guest_q) begin
+          if (!ibuf_pmp_hi_is_g3_q) begin
+            // Checking granule G1 ([+4..+7]) for guest ops starting at offset 0..3
+            if (!immu_pmp_ok_i) begin
+              ibuf_hi_q           <= 64'd0;
+              ibuf_hi_valid_q     <= 1'b0;
+              ibuf_hi_err_q       <= 1'b1;
+              ibuf_hi_err_lim_q   <= 4'd4;
+              ibuf_hi_err_cause_q <= 4'd1;
+              ibuf_hi_err_tval_q  <= ibuf_base_q + 64'd4;
+              ibuf_valid_q        <= 1'b1;
+              ibuf_st_q           <= IBUF_IDLE;
+              ibuf_refill_done_o  <= 1'b1;
+            end else if (ibuf_hi_oob_q) begin
+              ibuf_hi_q          <= 64'd0;
+              ibuf_hi_valid_q    <= 1'b1;
+              ibuf_valid_q       <= 1'b1;
+              ibuf_st_q          <= IBUF_IDLE;
+              ibuf_refill_done_o <= 1'b1;
+            end else if (ibuf_pc_q[2:0] != 3'd0) begin
+              ibuf_st_q <= IBUF_XL1;
+            end else begin
+              ibuf_hi_q          <= 64'd0;
+              ibuf_hi_valid_q    <= 1'b0;
+              ibuf_valid_q       <= 1'b1;
+              ibuf_st_q          <= IBUF_IDLE;
+              ibuf_refill_done_o <= 1'b1;
+            end
+          end else begin
+            // Checking granule G3 ([+12..+15]) for guest ops starting at offset 5..7
+            ibuf_pmp_hi_is_g3_q <= 1'b0;
+            if (!immu_pmp_ok_i) begin
+              ibuf_hi_err_q       <= 1'b1;
+              ibuf_hi_err_lim_q   <= 4'd12;
+              ibuf_hi_err_cause_q <= 4'd1;
+              ibuf_hi_err_tval_q  <= ibuf_base_p8_q + 64'd4;
+              ibuf_g3_ok_q        <= 1'b0;
+            end else begin
+              ibuf_hi_err_q       <= 1'b0;
+              ibuf_g3_ok_q        <= 1'b1;
+            end
+            ibuf_hi_valid_q    <= 1'b1;
+            ibuf_valid_q       <= 1'b1;
+            ibuf_st_q          <= IBUF_IDLE;
+            ibuf_refill_done_o <= 1'b1;
+          end
+        end else if (!immu_pmp_ok_i) begin
           ibuf_valid_q        <= 1'b0;
           ibuf_st_q           <= IBUF_IDLE;
           ibuf_refill_done_o  <= 1'b1;
@@ -1092,12 +1238,24 @@ module mcu_if_stage #(
       end else if (ibuf_st_q == IBUF_XL1) begin
         if (immu_hit_i) begin
           if (!immu_pmp_ok_i) begin
-            ibuf_valid_q        <= 1'b0;
-            ibuf_st_q           <= IBUF_IDLE;
-            ibuf_refill_done_o  <= 1'b1;
-            ibuf_refill_err_o   <= 1'b1;
-            ibuf_refill_cause_o <= 4'd1;
-            ibuf_refill_tval_o  <= ibuf_base_p8_q;
+            if (ibuf_for_guest_q) begin
+              ibuf_hi_q           <= 64'd0;
+              ibuf_hi_valid_q     <= 1'b0;
+              ibuf_hi_err_q       <= 1'b1;
+              ibuf_hi_err_lim_q   <= 4'd8;
+              ibuf_hi_err_cause_q <= 4'd1;
+              ibuf_hi_err_tval_q  <= ibuf_base_p8_q;
+              ibuf_valid_q        <= 1'b1;
+              ibuf_st_q           <= IBUF_IDLE;
+              ibuf_refill_done_o  <= 1'b1;
+            end else begin
+              ibuf_valid_q        <= 1'b0;
+              ibuf_st_q           <= IBUF_IDLE;
+              ibuf_refill_done_o  <= 1'b1;
+              ibuf_refill_err_o   <= 1'b1;
+              ibuf_refill_cause_o <= 4'd1;
+              ibuf_refill_tval_o  <= ibuf_base_p8_q;
+            end
           end else begin
             ibuf_pa1_q   <= {immu_pa_i[63:3], 3'b000};
             ibuf_pbmt1_q <= immu_pbmt_i;
@@ -1109,12 +1267,24 @@ module mcu_if_stage #(
           end
         end else if (immu_rsp_valid_i) begin
           if (immu_rsp_fault_i) begin
-            ibuf_valid_q        <= 1'b0;
-            ibuf_st_q           <= IBUF_IDLE;
-            ibuf_refill_done_o  <= 1'b1;
-            ibuf_refill_err_o   <= 1'b1;
-            ibuf_refill_cause_o <= immu_rsp_cause_i;
-            ibuf_refill_tval_o  <= immu_rsp_tval_i;
+            if (ibuf_for_guest_q) begin
+              ibuf_hi_q           <= 64'd0;
+              ibuf_hi_valid_q     <= 1'b0;
+              ibuf_hi_err_q       <= 1'b1;
+              ibuf_hi_err_lim_q   <= 4'd8;
+              ibuf_hi_err_cause_q <= immu_rsp_cause_i;
+              ibuf_hi_err_tval_q  <= immu_rsp_tval_i;
+              ibuf_valid_q        <= 1'b1;
+              ibuf_st_q           <= IBUF_IDLE;
+              ibuf_refill_done_o  <= 1'b1;
+            end else begin
+              ibuf_valid_q        <= 1'b0;
+              ibuf_st_q           <= IBUF_IDLE;
+              ibuf_refill_done_o  <= 1'b1;
+              ibuf_refill_err_o   <= 1'b1;
+              ibuf_refill_cause_o <= immu_rsp_cause_i;
+              ibuf_refill_tval_o  <= immu_rsp_tval_i;
+            end
           end else begin
             ibuf_pa1_q   <= {immu_rsp_pa_i[63:3], 3'b000};
             ibuf_pbmt1_q <= immu_rsp_pbmt_i;
@@ -1137,7 +1307,10 @@ module mcu_if_stage #(
             lo_op2_v    = ic_rd_dat_w[{ibuf_pc_q[2:1], 4'd0} +: 2];
             lo_is_32b_v = (lo_op2_v == 2'b11);
             ibuf_lo_q  <= ic_rd_dat_w;
-            if (ibuf_hi_oob_q) begin
+            if (ibuf_for_guest_q && pmp_if_en_i && (ibuf_pc_q[2:0] <= 3'd3)) begin
+              ibuf_pmp_hi_is_g3_q <= 1'b0;
+              ibuf_st_q           <= IBUF_PMP_HI;
+            end else if (ibuf_hi_oob_q) begin
               ibuf_hi_q          <= 64'd0;
               ibuf_hi_valid_q    <= 1'b1;
               ibuf_valid_q       <= 1'b1;
@@ -1147,7 +1320,8 @@ module mcu_if_stage #(
               if (ibuf_for_guest_q ? (ibuf_pc_q[2:0] != 3'd0) : (lo_is_32b_v && (ibuf_pc_q[2:1] == 2'd3))) begin
                 ibuf_st_q <= IBUF_XL1;
               end else if (!ibuf_for_guest_q && lo_is_32b_v && pmp_if_en_i) begin
-                ibuf_st_q <= IBUF_PMP_HI;
+                ibuf_pmp_hi_is_g3_q <= 1'b0;
+                ibuf_st_q           <= IBUF_PMP_HI;
               end else begin
                 ibuf_hi_q          <= 64'd0;
                 ibuf_hi_valid_q    <= 1'b0;
@@ -1169,11 +1343,16 @@ module mcu_if_stage #(
           end
         end else if (ibuf_st_q == IBUF_IC1) begin
           if (ic_rd_hit_w) begin
-            ibuf_hi_q          <= ic_rd_dat_w;
-            ibuf_hi_valid_q    <= 1'b1;
-            ibuf_valid_q       <= 1'b1;
-            ibuf_st_q          <= IBUF_IDLE;
-            ibuf_refill_done_o <= 1'b1;
+            ibuf_hi_q <= ic_rd_dat_w;
+            if (ibuf_for_guest_q && pmp_if_en_i && (ibuf_pc_q[2:0] >= 3'd5)) begin
+              ibuf_pmp_hi_is_g3_q <= 1'b1;
+              ibuf_st_q           <= IBUF_PMP_HI;
+            end else begin
+              ibuf_hi_valid_q    <= 1'b1;
+              ibuf_valid_q       <= 1'b1;
+              ibuf_st_q          <= IBUF_IDLE;
+              ibuf_refill_done_o <= 1'b1;
+            end
           end else begin
             ic_fill_active_q   <= 1'b1;
             ic_fill_abort_q    <= 1'b0;
@@ -1189,20 +1368,35 @@ module mcu_if_stage #(
           end else if (imem_rvalid_i) begin
             ibuf_ar_sent_q <= 1'b0;
             if (imem_err_c) begin
-              ibuf_valid_q        <= 1'b0;
-              ibuf_hi_valid_q     <= 1'b0;
-              ibuf_st_q           <= IBUF_IDLE;
-              ibuf_refill_done_o  <= 1'b1;
-              ibuf_refill_err_o   <= 1'b1;
-              ibuf_refill_cause_o <= 4'd1;
-              ibuf_refill_tval_o  <= (ibuf_st_q == IBUF_RD1) ? ibuf_base_p8_q : ibuf_pc_q;
+              if (ibuf_for_guest_q && (ibuf_st_q == IBUF_RD1)) begin
+                ibuf_hi_q           <= 64'd0;
+                ibuf_hi_valid_q     <= 1'b0;
+                ibuf_hi_err_q       <= 1'b1;
+                ibuf_hi_err_lim_q   <= 4'd8;
+                ibuf_hi_err_cause_q <= 4'd1;
+                ibuf_hi_err_tval_q  <= ibuf_base_p8_q;
+                ibuf_valid_q        <= 1'b1;
+                ibuf_st_q           <= IBUF_IDLE;
+                ibuf_refill_done_o  <= 1'b1;
+              end else begin
+                ibuf_valid_q        <= 1'b0;
+                ibuf_hi_valid_q     <= 1'b0;
+                ibuf_st_q           <= IBUF_IDLE;
+                ibuf_refill_done_o  <= 1'b1;
+                ibuf_refill_err_o   <= 1'b1;
+                ibuf_refill_cause_o <= 4'd1;
+                ibuf_refill_tval_o  <= (ibuf_st_q == IBUF_RD1) ? ibuf_base_p8_q : ibuf_pc_q;
+              end
             end else if (ibuf_st_q == IBUF_RD0) begin
               logic [1:0]  lo_op2_v;
               logic        lo_is_32b_v;
               lo_op2_v    = imem_rdata_i[{ibuf_pc_q[2:1], 4'd0} +: 2];
               lo_is_32b_v = (lo_op2_v == 2'b11);
               ibuf_lo_q  <= imem_rdata_i;
-              if (ibuf_hi_oob_q) begin
+              if (ibuf_for_guest_q && pmp_if_en_i && (ibuf_pc_q[2:0] <= 3'd3)) begin
+                ibuf_pmp_hi_is_g3_q <= 1'b0;
+                ibuf_st_q           <= IBUF_PMP_HI;
+              end else if (ibuf_hi_oob_q) begin
                 ibuf_hi_q          <= 64'd0;
                 ibuf_hi_valid_q    <= 1'b1;
                 ibuf_valid_q       <= 1'b1;
@@ -1212,7 +1406,8 @@ module mcu_if_stage #(
                 if (ibuf_for_guest_q ? (ibuf_pc_q[2:0] != 3'd0) : (lo_is_32b_v && (ibuf_pc_q[2:1] == 2'd3))) begin
                   ibuf_st_q <= IBUF_XL1;
                 end else if (!ibuf_for_guest_q && lo_is_32b_v && pmp_if_en_i) begin
-                  ibuf_st_q <= IBUF_PMP_HI;
+                  ibuf_pmp_hi_is_g3_q <= 1'b0;
+                  ibuf_st_q           <= IBUF_PMP_HI;
                 end else begin
                   ibuf_hi_q          <= 64'd0;
                   ibuf_hi_valid_q    <= 1'b0;
@@ -1224,11 +1419,16 @@ module mcu_if_stage #(
                 ibuf_st_q <= IBUF_RD1;
               end
             end else begin
-              ibuf_hi_q          <= imem_rdata_i;
-              ibuf_hi_valid_q    <= 1'b1;
-              ibuf_valid_q       <= 1'b1;
-              ibuf_st_q          <= IBUF_IDLE;
-              ibuf_refill_done_o <= 1'b1;
+              ibuf_hi_q <= imem_rdata_i;
+              if (ibuf_for_guest_q && pmp_if_en_i && (ibuf_pc_q[2:0] >= 3'd5)) begin
+                ibuf_pmp_hi_is_g3_q <= 1'b1;
+                ibuf_st_q           <= IBUF_PMP_HI;
+              end else begin
+                ibuf_hi_valid_q    <= 1'b1;
+                ibuf_valid_q       <= 1'b1;
+                ibuf_st_q          <= IBUF_IDLE;
+                ibuf_refill_done_o <= 1'b1;
+              end
             end
           end
         end

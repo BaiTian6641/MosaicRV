@@ -145,19 +145,17 @@ module mcu_l1d_cache_16k #(
       assign mbist_dout_o = 64'd0;
 
       // =====================================================================
-      // 1. Storage Arrays (4 x 512x64b Data + 1 x 512x64b Packed 2-Way Tag)
-      //    Exact 1-to-1 structural & cycle match to 55nm ASIC 5x 512x64 macros
+      // 1. Storage Arrays (Gowin GW5AST-Friendly BSRAMs, Zero RMW Bit-Masks!)
+      //    * Data: 4 banks x 8 byte-wide 512x8b BSRAMs gated by `dat_wstrb_c[by]`
+      //    * Tag:  2 separate 256x23b BSRAMs (`tag_w0_mem`, `tag_w1_mem`) with
+      //            separate `tag_we_w0_c` / `tag_we_w1_c` (100% cycle-identical
+      //            to the 55nm ASIC 5x 512x64 hard-SRAM override!)
       // =====================================================================
-      (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] dat_b0_mem [0:511];
-      (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] dat_b1_mem [0:511];
-      (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] dat_b2_mem [0:511];
-      (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] dat_b3_mem [0:511];
-      (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] tag_mem    [0:511];
+      (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [22:0] tag_w0_mem [0:255];
+      (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [22:0] tag_w1_mem [0:255];
 
-      logic [63:0] dat_q0_q, dat_q1_q, dat_q2_q, dat_q3_q;
-      /* verilator lint_off UNUSEDSIGNAL */
-      logic [63:0] tag_q_q;
-      /* verilator lint_on UNUSEDSIGNAL */
+      logic [63:0] dat_q_q [0:3];
+      logic [22:0] tag_q0_q, tag_q1_q;
 
       logic [255:0] valid_w0_q;
       logic [255:0] valid_w1_q;
@@ -256,8 +254,8 @@ module mcu_l1d_cache_16k #(
       wire [22:0] rd_tag_c        = rd_addr_q[35:13];
       wire [1:0]  rd_off_c        = rd_addr_q[4:3];
 
-      wire [22:0] tag_w0_c        = tag_q_q[22:0];
-      wire [22:0] tag_w1_c        = tag_q_q[54:32];
+      wire [22:0] tag_w0_c        = tag_q0_q;
+      wire [22:0] tag_w1_c        = tag_q1_q;
       wire        rd_hit_w0_c     = !flush_i && !rd_flushed_q && valid_w0_q[rd_set_c] && (tag_w0_c == rd_tag_c);
       wire        rd_hit_w1_c     = !flush_i && !rd_flushed_q && valid_w1_q[rd_set_c] && (tag_w1_c == rd_tag_c);
       wire        rd_hit_any_c    = rd_hit_w0_c || rd_hit_w1_c;
@@ -272,7 +270,7 @@ module mcu_l1d_cache_16k #(
       wire        wu_hit_any_c    = wu_hit_w0_c || wu_hit_w1_c;
       wire        wu_hit_way_c    = wu_hit_w1_c ? 1'b1 : 1'b0;
 
-      wire [255:0] sram_line256_c = {dat_q3_q, dat_q2_q, dat_q1_q, dat_q0_q};
+      wire [255:0] sram_line256_c = {dat_q_q[3], dat_q_q[2], dat_q_q[1], dat_q_q[0]};
 
       // Pick next missing word index (0..3) when refilling from a non-fill256 single-beat slave
       function automatic logic [1:0] next_miss_word(input logic [2:0] got_m);
@@ -285,26 +283,21 @@ module mcu_l1d_cache_16k #(
       // =====================================================================
       // 3. Single-Port (1RW) SRAM Control Decode (Zero Structural Conflicts)
       // =====================================================================
-      logic        tag_re_c, tag_we_c;
-      logic [8:0]  tag_addr_c;
-      logic [63:0] tag_wdata_c, tag_wbit_c;
+      logic        tag_re_c, tag_we_w0_c, tag_we_w1_c;
+      logic [7:0]  tag_addr_c;
+      logic [22:0] tag_wdata_c;
 
       logic [3:0]  dat_re_c, dat_we_c;
       logic [8:0]  dat_addr_c;
       logic [63:0] dat_wdata_c [0:3];
-      logic [63:0] dat_wbit_c;
-
-      wire [63:0] wu_wbit64_c = {
-        {8{wr_upd_strb_q[7]}}, {8{wr_upd_strb_q[6]}}, {8{wr_upd_strb_q[5]}}, {8{wr_upd_strb_q[4]}},
-        {8{wr_upd_strb_q[3]}}, {8{wr_upd_strb_q[2]}}, {8{wr_upd_strb_q[1]}}, {8{wr_upd_strb_q[0]}}
-      };
+      logic [7:0]  dat_wstrb_c;
 
       always_comb begin : comb_sram_ctrl
         tag_re_c       = 1'b0;
-        tag_we_c       = 1'b0;
-        tag_addr_c     = 9'd0;
-        tag_wdata_c    = 64'd0;
-        tag_wbit_c     = 64'd0;
+        tag_we_w0_c    = 1'b0;
+        tag_we_w1_c    = 1'b0;
+        tag_addr_c     = 8'd0;
+        tag_wdata_c    = 23'd0;
 
         dat_re_c       = 4'd0;
         dat_we_c       = 4'd0;
@@ -313,15 +306,15 @@ module mcu_l1d_cache_16k #(
         dat_wdata_c[1] = 64'd0;
         dat_wdata_c[2] = 64'd0;
         dat_wdata_c[3] = 64'd0;
-        dat_wbit_c     = 64'd0;
+        dat_wstrb_c    = 8'h00;
 
         if (st_q == ST_IDLE) begin
           if (wr_upd_pend_q && !flush_i) begin
             tag_re_c   = 1'b1;
-            tag_addr_c = {1'b0, wu_set_c};
+            tag_addr_c = wu_set_c;
           end else if (s_arvalid_i && !ar_wr_haz_c && ar_cache_go_c) begin
             tag_re_c   = 1'b1;
-            tag_addr_c = {1'b0, ar_set_c};
+            tag_addr_c = ar_set_c;
             dat_re_c   = 4'b1111;
             dat_addr_c = {ar_mru_way_c, ar_set_c};
           end
@@ -333,7 +326,7 @@ module mcu_l1d_cache_16k #(
             dat_wdata_c[1]     = wr_upd_data_q;
             dat_wdata_c[2]     = wr_upd_data_q;
             dat_wdata_c[3]     = wr_upd_data_q;
-            dat_wbit_c         = wu_wbit64_c;
+            dat_wstrb_c        = wr_upd_strb_q;
           end
         end else if (st_q == ST_TAG_CHK) begin
           if (rd_hit_any_c && !rd_hit_fast_c) begin
@@ -342,50 +335,52 @@ module mcu_l1d_cache_16k #(
           end
         end else if (st_q == ST_FILL_WR) begin
           if (!flush_i && !rd_flushed_q && !miss_err_q && !fill_wr_haz_c) begin
-            tag_we_c       = 1'b1;
-            tag_addr_c     = {1'b0, rd_set_c};
-            tag_wdata_c    = {9'd0, rd_tag_c, 9'd0, rd_tag_c};
-            tag_wbit_c     = rd_victim_way_q ? 64'h007F_FFFF_0000_0000 : 64'h0000_0000_007F_FFFF;
+            tag_we_w0_c    = !rd_victim_way_q;
+            tag_we_w1_c    =  rd_victim_way_q;
+            tag_addr_c     = rd_set_c;
+            tag_wdata_c    = rd_tag_c;
             dat_we_c       = 4'b1111;
             dat_addr_c     = {rd_victim_way_q, rd_set_c};
             dat_wdata_c[0] = refill_buf_q[63:0];
             dat_wdata_c[1] = refill_buf_q[127:64];
             dat_wdata_c[2] = refill_buf_q[191:128];
             dat_wdata_c[3] = refill_buf_q[255:192];
-            dat_wbit_c     = 64'hFFFF_FFFF_FFFF_FFFF;
+            dat_wstrb_c    = 8'hFF;
           end
         end
       end
 
-      always_ff @(posedge clk_i) begin : ff_sram_arrays
-        if (tag_we_c) begin
-          tag_mem[tag_addr_c] <= (tag_mem[tag_addr_c] & ~tag_wbit_c) | (tag_wdata_c & tag_wbit_c);
+      always @(posedge clk_i) begin : ff_tag_w0_bsram
+        if (tag_we_w0_c) begin
+          tag_w0_mem[tag_addr_c] <= tag_wdata_c;
         end else if (tag_re_c) begin
-          tag_q_q <= tag_mem[tag_addr_c];
+          tag_q0_q <= tag_w0_mem[tag_addr_c];
         end
+      end
 
-        if (dat_we_c[0]) begin
-          dat_b0_mem[dat_addr_c] <= (dat_b0_mem[dat_addr_c] & ~dat_wbit_c) | (dat_wdata_c[0] & dat_wbit_c);
-        end else if (dat_re_c[0]) begin
-          dat_q0_q <= dat_b0_mem[dat_addr_c];
+      always @(posedge clk_i) begin : ff_tag_w1_bsram
+        if (tag_we_w1_c) begin
+          tag_w1_mem[tag_addr_c] <= tag_wdata_c;
+        end else if (tag_re_c) begin
+          tag_q1_q <= tag_w1_mem[tag_addr_c];
         end
+      end
 
-        if (dat_we_c[1]) begin
-          dat_b1_mem[dat_addr_c] <= (dat_b1_mem[dat_addr_c] & ~dat_wbit_c) | (dat_wdata_c[1] & dat_wbit_c);
-        end else if (dat_re_c[1]) begin
-          dat_q1_q <= dat_b1_mem[dat_addr_c];
-        end
+      genvar gb, by;
+      for (gb = 0; gb < 4; gb = gb + 1) begin : gen_l1d_bank
+        for (by = 0; by < 8; by = by + 1) begin : gen_l1d_byte
+          (* ram_style = "block", syn_ramstyle = "block_ram" *)
+          logic [7:0] mem_q [0:511];
 
-        if (dat_we_c[2]) begin
-          dat_b2_mem[dat_addr_c] <= (dat_b2_mem[dat_addr_c] & ~dat_wbit_c) | (dat_wdata_c[2] & dat_wbit_c);
-        end else if (dat_re_c[2]) begin
-          dat_q2_q <= dat_b2_mem[dat_addr_c];
-        end
-
-        if (dat_we_c[3]) begin
-          dat_b3_mem[dat_addr_c] <= (dat_b3_mem[dat_addr_c] & ~dat_wbit_c) | (dat_wdata_c[3] & dat_wbit_c);
-        end else if (dat_re_c[3]) begin
-          dat_q3_q <= dat_b3_mem[dat_addr_c];
+          always @(posedge clk_i) begin : ff_dat_byte_bsram
+            if (dat_we_c[gb]) begin
+              if (dat_wstrb_c[by]) begin
+                mem_q[dat_addr_c] <= dat_wdata_c[gb][by*8 +: 8];
+              end
+            end else if (dat_re_c[gb]) begin
+              dat_q_q[gb][by*8 +: 8] <= mem_q[dat_addr_c];
+            end
+          end
         end
       end
 

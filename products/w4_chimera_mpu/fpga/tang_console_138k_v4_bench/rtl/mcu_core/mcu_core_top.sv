@@ -200,6 +200,9 @@ module mcu_core_top #(
   logic        ibuf_hit_w, ibuf_fetch_is_rvc_w, ibuf_refill_busy_w, ibuf_refill_done_w, ibuf_refill_err_w;
   logic [3:0]  nif_exc_cause_w, id_exc_cause_w, ibuf_refill_cause_w;
   logic [63:0] ibuf_win64_w, ibuf_refill_tval_w;
+  logic        ibuf_hi_err_w;
+  logic [3:0]  ibuf_hi_err_lim_w, ibuf_hi_err_cause_w;
+  logic [63:0] ibuf_hi_err_tval_w;
 
   logic        bpu_pred_en_w;
   logic [63:0] bpu_pred_pc_w;
@@ -465,6 +468,10 @@ module mcu_core_top #(
   trap_req_t       core_trap_req_q;
   logic            host_mret_q, host_sret_q, host_sfence_q, host_satp_wr_q, host_pmp_wr_q;
   logic            host_ibuf_pmp_fault_q, host_rsv_clr_q, host_fence_i_q;
+  logic [1:0]      priv_prev_q;
+  wire             priv_change_c  = (priv_w != priv_prev_q);
+  wire             fe_uoc_flush_c = host_fence_i_q || host_sfence_q || host_satp_wr_q ||
+                                    host_pmp_wr_q || priv_change_c;
   logic [63:0]     sfence_va_q;
   logic            sfence_has_va_q, sfence_has_asid_q;
   logic [15:0]     sfence_asid_q;
@@ -522,6 +529,7 @@ module mcu_core_top #(
   wire np_enter_c       = (st_q == CORE_FETCH) && !core_trap_req_q.valid && !host_mret_q &&
                           !host_sret_q && !host_sfence_q && !host_satp_wr_q && !host_pmp_wr_q &&
                           !host_vset_we_q && !fp_pipe_busy_w && !fp_ld_skid_v_q && !fp_p1_hold_v_q &&
+                          !ibuf_refill_busy_w &&
                           !irq_take_w && !wfi_halt_q && !guest_mode_c && pc_in_npipe_c;
 
   wire np_stall_ex_c    = np_stall_mem_w || ex_md_stall_w;
@@ -974,6 +982,10 @@ module mcu_core_top #(
       .ibuf_refill_err_o     (ibuf_refill_err_w),
       .ibuf_refill_cause_o   (ibuf_refill_cause_w),
       .ibuf_refill_tval_o    (ibuf_refill_tval_w),
+      .ibuf_hi_err_o         (ibuf_hi_err_w),
+      .ibuf_hi_err_lim_o     (ibuf_hi_err_lim_w),
+      .ibuf_hi_err_cause_o   (ibuf_hi_err_cause_w),
+      .ibuf_hi_err_tval_o    (ibuf_hi_err_tval_w),
       .mmu_if_en_i           (if_mmu_active_c),
       .pmp_if_en_i           (if_pmp_active_c),
       .immu_req_valid_o      (immu_req_valid_w),
@@ -1563,7 +1575,7 @@ module mcu_core_top #(
       .sfence_has_va_i      (sfence_has_va_q),
       .sfence_asid_i        (sfence_asid_q),
       .sfence_has_asid_i    (sfence_has_asid_q),
-      .satp_write_i         (satp_write_w),
+      .satp_write_i         (host_satp_wr_q),
       .pmp_csr_addr_i       (dec_ctl_q.csr_addr),
       .pmp_csr_we_i         (pmp_csr_we_w),
       .pmp_csr_wdata_i      (csr_wdata_w),
@@ -1803,7 +1815,7 @@ module mcu_core_top #(
       .guest_active_i        (guest_mode_c),
       .guest_enter_i         (guest_enter_q),
       .enter_pc_i            (guest_enter_pc_q),
-      .fence_i_flush_i       (host_fence_i_q),
+      .fence_i_flush_i       (fe_uoc_flush_c),
       .irq_take_i            (irq_take_w),
       .irq_cause_i           (irq_cause_w),
       .wdt_exp_i             (wdt_exp_w),
@@ -1838,6 +1850,11 @@ module mcu_core_top #(
       .ibuf_refill_done_i    (ibuf_refill_done_w),
       .ibuf_refill_err_i     (ibuf_refill_err_w),
       .ibuf_refill_cause_i   (ibuf_refill_cause_w),
+      .ibuf_refill_tval_i    (ibuf_refill_tval_w),
+      .ibuf_hi_err_i         (ibuf_hi_err_w),
+      .ibuf_hi_err_lim_i     (ibuf_hi_err_lim_w),
+      .ibuf_hi_err_cause_i   (ibuf_hi_err_cause_w),
+      .ibuf_hi_err_tval_i    (ibuf_hi_err_tval_w),
       .g_lookup_pc_o         (g_lookup_pc_w),
       .g_ibuf_refill_start_o (g_ibuf_refill_start_w),
       .g_ibuf_hi_oob_o       (g_ibuf_hi_oob_w),
@@ -2110,6 +2127,7 @@ module mcu_core_top #(
       sfence_has_asid_q   <= 1'b0;
       host_rsv_clr_q      <= 1'b0;
       host_fence_i_q      <= 1'b0;
+      priv_prev_q         <= PRIV_M;
       bpu_guest_epoch_q   <= 3'd1;
       core_retire_q       <= 1'b0;
       core_guest_retire_q <= 1'b0;
@@ -2145,6 +2163,7 @@ module mcu_core_top #(
       host_ibuf_pmp_fault_q <= 1'b0;
       host_rsv_clr_q      <= 1'b0;
       host_fence_i_q      <= 1'b0;
+      priv_prev_q         <= priv_w;
       if (host_fence_i_q || (bpu_gflush_c && (bpu_guest_epoch_q == 3'd7))) begin
         bpu_guest_epoch_q <= 3'd1;
       end else if (bpu_gflush_c) begin
@@ -2165,8 +2184,9 @@ module mcu_core_top #(
           // [A0-P3-01] / v5.5: 1-cycle settle bubble for CSR/MMU/PMP/SRET/SFENCE/FP commit!
           if (core_trap_req_q.valid || host_mret_q || host_sret_q || host_sfence_q ||
               host_satp_wr_q || host_pmp_wr_q || host_vset_we_q ||
-              fp_pipe_busy_w || fp_ld_skid_v_q || fp_p1_hold_v_q) begin
-            // 1-cycle settle bubble for CSR commit or older committed FP drain!
+              fp_pipe_busy_w || fp_ld_skid_v_q || fp_p1_hold_v_q ||
+              ibuf_refill_busy_w) begin
+            // 1-cycle settle bubble for CSR commit, FP drain, or aborted IBUF drain!
           end else if (irq_take_w) begin
             wfi_halt_q                      <= 1'b0;
             host_rsv_clr_q                  <= 1'b1;
