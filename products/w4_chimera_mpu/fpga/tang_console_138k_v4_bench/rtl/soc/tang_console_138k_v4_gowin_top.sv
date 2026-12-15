@@ -153,9 +153,27 @@ module tang_console_138k_v4_gowin_top #(
       .ENABLE_DDR3_PINS  (1'b1),
       .NANO_UOC_ENTRIES  (0),
       .BSRAM_UOC_EN      (1'b1),
+`ifdef GOWIN_FPGA_FIT
+      // GW5AST-138B pragmatic FPGA-fit profile (zero changes to frozen A0 core ISA/security):
+      // 1024-entry 2-way BSRAM UOC + OPT1/OPT3/OPT4 enabled (OPT2/OPT5 disabled for clean CLS/routing fit).
       .BSRAM_UOC_ENTRIES (1024),
       .PIPE_MUL_EN       (1'b1),
       .ICG_EN            (1'b0),
+      .OPT1_AGU_EN       (1'b1),
+      .OPT2_FILLOPT_EN   (1'b0),
+      .OPT3_RESCHED_EN   (1'b1),
+      .OPT4_FRAME_EN     (1'b1),
+      .OPT5_TRACE_UOC_EN (1'b0),
+`else
+      .BSRAM_UOC_ENTRIES (4096),
+      .PIPE_MUL_EN       (1'b1),
+      .ICG_EN            (1'b0),
+      .OPT1_AGU_EN       (1'b1),
+      .OPT2_FILLOPT_EN   (1'b1),
+      .OPT3_RESCHED_EN   (1'b1),
+      .OPT4_FRAME_EN     (1'b1),
+      .OPT5_TRACE_UOC_EN (1'b1),
+`endif
       .POR_CYCLES        (255),
       .BTN_DEBOUNCE_CYC  (CLK_HZ / 100),
       .BTN_SOFTRST_CYC   (CLK_HZ * 2),

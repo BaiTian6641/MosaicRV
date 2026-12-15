@@ -81,7 +81,11 @@ module tang_uart_console #(
   logic [4:0]  utx_cnt_q;
 
   // USB TX Tee FIFO (64B, fed by registered tx_push_q to cut Wishbone CE path!)
+`ifdef GOWIN_FPGA_FIT
+  (* ram_style = "distributed", syn_ramstyle = "distributed_ram" *) logic [7:0]  usbtx_fifo_q [0:63];
+`else
   (* syn_ramstyle = "registers" *) logic [7:0]  usbtx_fifo_q [0:63];
+`endif
   logic [5:0]  usbtx_wr_q, usbtx_rd_q;
   logic [6:0]  usbtx_cnt_q;
 

@@ -457,7 +457,7 @@ static void shell_print_stats(void) {
     uint64_t uoc_pct = (uoc_h + uoc_m) ? ((uoc_h * 100ULL) / (uoc_h + uoc_m)) : 0ULL;
     uint64_t bpu_acc = bp_p ? (((bp_p - bp_m) * 1000ULL) / bp_p) : 0ULL; // tenths of %
 
-    con_puts("=== TANG CONSOLE 138K v4 MINI-MOSAIC RV + FREERTOS STATS ===\n");
+    con_puts("=== TANG CONSOLE 138K v4 (W1.5-v5.4 A0) MINI-MOSAIC RV + FREERTOS STATS ===\n");
     con_puts("MODE="); con_put_u64(g_rtos.mode);
     con_puts(" PACK="); con_puts(g_rtos.active_pack == PACK_THUMB2 ? "thumb2" : "wasm");
     con_puts(" SCENE="); con_put_u64(g_rtos.scene);

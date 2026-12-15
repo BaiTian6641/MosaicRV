@@ -143,7 +143,12 @@ foreach f $canon_rtl_files {
 }
 
 # Modular v4 SoC RTL loaded from single authoritative manifest `rtl/rtl_sources.f`
-set ddr_defs "`define GOWIN_EXT_PLL\n`define GOWIN_DDR3_EMIF\n`define TANG138K_ENABLE_DDR3_PINS"
+# GW5AST-138B pragmatic FPGA-fit defines (strictly FPGA-only; frozen A0 core RTL/security intact):
+#   - GOWIN_FPGA_FIT:        BSRAM I$-valid/LVT/PLRU, 1-lane FP + DSP offload, 1024-entry UOC, OPT1/3/4
+#   - GOWIN_FPGA_FIT_NOPAIR: bypasses dynamic 2-op pair matcher in mcu_chimera_fe for 84% CLS / >11 MHz closure
+#   - GOWIN_DISABLE_USB_CDC: disables unused soft USB-CDC PHY to reclaim CLS/routing (UART console primary)
+set fit_defs "`define GOWIN_FPGA_FIT\n`define GOWIN_FPGA_FIT_NOPAIR\n`define GOWIN_DISABLE_USB_CDC"
+set ddr_defs "`define GOWIN_EXT_PLL\n`define GOWIN_DDR3_EMIF\n`define TANG138K_ENABLE_DDR3_PINS\n$fit_defs"
 set mf [open "$demo_dir/rtl/rtl_sources.f" r]
 set manifest_lines [split [read $mf] "\n"]
 close $mf
@@ -152,12 +157,12 @@ foreach raw_line $manifest_lines {
     set rel [string trim $raw_line]
     if {$rel eq "" || [string match "#*" $rel]} { continue }
     if {$rel eq "rtl/mem/tang_bram_bootrom.sv"} {
-        # Replaced by direct 128x GW5A DPB BootROM generated above
+        # Replaced by direct 8x GW5A DPB BootROM generated above
         add_file -type verilog "$stage_dir/tang_bram_bootrom.sv"
     } elseif {$rel eq "rtl/mem/tang_ddr3_subsys.sv" || $rel eq "rtl/mem/w4_tile_l0_data_gw5a.sv" || $rel eq "rtl/mcu_core/mcu_fpr_rf.sv" || $rel eq "rtl/soc/tang_console_138k_soc_top.sv"} {
         add_file -type verilog [stage_sv "$demo_dir/$rel" $stage_dir $fw_hex $ddr_defs]
     } else {
-        add_file -type verilog [stage_sv "$demo_dir/$rel" $stage_dir $fw_hex]
+        add_file -type verilog [stage_sv "$demo_dir/$rel" $stage_dir $fw_hex $fit_defs]
     }
 }
 
@@ -181,6 +186,8 @@ set_option -output_base_name tang_console_138k_v4
 set_option -frequency 10
 set_option -maxfan 200
 set_option -resource_sharing 1
+set_option -enable_dsrm 1
+set_option -convert_sdp32_36_to_sdp16_18 0
 set_option -rw_check_on_ram 0
 set_option -replicate_resources 0
 set_option -timing_driven 1

@@ -69,10 +69,22 @@ module mcu_icache_32k (
 
   logic [15:0] rd_h0_q, rd_h1_q, rd_h2_q, rd_h3_q;
   logic [16:0] rd_tag_mem_q;
+`ifndef GOWIN_FPGA_FIT
   logic [9:0]  rd_lidx_q;
+`endif
   logic [16:0] rd_tag_req_q;
   logic        rd_clash_q;
+`ifdef GOWIN_FPGA_FIT
+  // GW5A FPGA-Fit: 1 x (1024 x 16b) Epoch BSRAM + transparent 1024-cycle POR/wrap scrubber
+  // replaces 1024-FF valid_q + 1024:1 mux + 1024-bit decoder (~-1400 LUTs, -1000 FFs, +1 BSRAM).
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [15:0] ic_ep_mem [0:1023];
+  logic [15:0] rd_ep_q;
+  logic [15:0] ic_gen_q;
+  logic        ic_scrub_q;
+  logic [9:0]  ic_scrub_idx_q;
+`else
   logic [1023:0] valid_q;
+`endif
 
   logic [63:0] pmu_hits_q;
   logic [63:0] pmu_misses_q;
@@ -102,6 +114,55 @@ module mcu_icache_32k (
     end
   end
 
+`ifdef GOWIN_FPGA_FIT
+  wire        ic_ep_we_c   = ic_scrub_q || (wr_en_i && !flush_i);
+  wire [9:0]  ic_ep_widx_c = ic_scrub_q ? ic_scrub_idx_q : wr_lidx_c;
+  wire [15:0] ic_ep_wdat_c = ic_scrub_q ? 16'd0 : (wr_commit_line_i ? ic_gen_q : 16'd0);
+
+  always_ff @(posedge clk_i) begin : ff_ic_ep_bsram
+    if (ic_ep_we_c) ic_ep_mem[ic_ep_widx_c] <= ic_ep_wdat_c;
+    if (rd_en_i)    rd_ep_q                 <= ic_ep_mem[rd_lidx_c];
+  end
+
+  always_ff @(posedge clk_i) begin : ff_ic_ctrl
+    if (rst_i) begin
+      ic_gen_q       <= 16'd1;
+      ic_scrub_q     <= 1'b1;
+      ic_scrub_idx_q <= 10'd0;
+      rd_tag_req_q   <= 17'd0;
+      rd_clash_q     <= 1'b0;
+      pmu_hits_q     <= 64'd0;
+      pmu_misses_q   <= 64'd0;
+    end else begin
+      if (ic_scrub_q) begin
+        if (ic_scrub_idx_q == 10'h3FF) begin
+          ic_scrub_q     <= 1'b0;
+          ic_scrub_idx_q <= 10'd0;
+        end else begin
+          ic_scrub_idx_q <= ic_scrub_idx_q + 10'd1;
+        end
+      end else if (flush_i) begin
+        if (ic_gen_q == 16'hFFFF) begin
+          ic_gen_q       <= 16'd1;
+          ic_scrub_q     <= 1'b1;
+          ic_scrub_idx_q <= 10'd0;
+        end else begin
+          ic_gen_q <= ic_gen_q + 16'd1;
+        end
+      end
+
+      if (rd_en_i) begin
+        rd_tag_req_q <= rd_tag_c;
+        rd_clash_q   <= wr_en_i && (wr_lidx_c == rd_lidx_c);
+      end
+
+      if (pmu_hit_inc_i)  pmu_hits_q   <= pmu_hits_q   + 64'd1;
+      if (pmu_miss_inc_i) pmu_misses_q <= pmu_misses_q + 64'd1;
+    end
+  end
+
+  assign rd_hit_o     = !ic_scrub_q && !rd_clash_q && (rd_ep_q == ic_gen_q) && (rd_tag_mem_q == rd_tag_req_q);
+`else
   // Control, 1-Cycle Flash-Invalidate Valid Vector & 64-bit PMUs
   always_ff @(posedge clk_i) begin : ff_ic_ctrl
     if (rst_i) begin
@@ -131,6 +192,7 @@ module mcu_icache_32k (
   end
 
   assign rd_hit_o     = !rd_clash_q && valid_q[rd_lidx_q] && (rd_tag_mem_q == rd_tag_req_q);
+`endif
   assign rd_dat_o     = {rd_h3_q, rd_h2_q, rd_h1_q, rd_h0_q};
   assign pmu_hits_o   = pmu_hits_q;
   assign pmu_misses_o = pmu_misses_q;

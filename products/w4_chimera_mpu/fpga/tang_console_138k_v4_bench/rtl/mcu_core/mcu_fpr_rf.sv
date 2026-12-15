@@ -80,12 +80,21 @@ module mcu_fpr_rf (
   assign rd_addrs_w[4] = r1b_addr_i;
   assign rd_addrs_w[5] = r1c_addr_i;
 
+`ifdef GOWIN_FPGA_FIT
+  wire [31:0] w0_rd_w [0:2];
+  wire [31:0] w1_rd_w [0:2];
+`else
   wire [31:0] w0_rd_w [0:5];
   wire [31:0] w1_rd_w [0:5];
+`endif
 
   genvar gp;
   generate
+`ifdef GOWIN_FPGA_FIT
+    for (gp = 0; gp < 3; gp = gp + 1) begin : g_fpr_sdpb_p
+`else
     for (gp = 0; gp < 6; gp = gp + 1) begin : g_fpr_sdpb_p
+`endif
       SDPB #(
           .READ_MODE   (1'b0),
           .BIT_WIDTH_0 (32),
@@ -134,9 +143,15 @@ module mcu_fpr_rf (
   assign w0_r0a_q = w0_rd_w[0]; assign w1_r0a_q = w1_rd_w[0];
   assign w0_r0b_q = w0_rd_w[1]; assign w1_r0b_q = w1_rd_w[1];
   assign w0_r0c_q = w0_rd_w[2]; assign w1_r0c_q = w1_rd_w[2];
+`ifdef GOWIN_FPGA_FIT
+  assign w0_r1a_q = 32'd0;      assign w1_r1a_q = 32'd0;
+  assign w0_r1b_q = 32'd0;      assign w1_r1b_q = 32'd0;
+  assign w0_r1c_q = 32'd0;      assign w1_r1c_q = 32'd0;
+`else
   assign w0_r1a_q = w0_rd_w[3]; assign w1_r1a_q = w1_rd_w[3];
   assign w0_r1b_q = w0_rd_w[4]; assign w1_r1b_q = w1_rd_w[4];
   assign w0_r1c_q = w0_rd_w[5]; assign w1_r1c_q = w1_rd_w[5];
+`endif
 `else
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] w0_r0a_mem [0:31];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] w0_r0b_mem [0:31];
@@ -280,9 +295,19 @@ module mcu_fpr_rf (
   assign r0a_data_o = fpr_mux_rd(sel_r0a_q, w0_r0a_q, w1_r0a_q, byp0_dat_q, byp1_dat_q);
   assign r0b_data_o = fpr_mux_rd(sel_r0b_q, w0_r0b_q, w1_r0b_q, byp0_dat_q, byp1_dat_q);
   assign r0c_data_o = fpr_mux_rd(sel_r0c_q, w0_r0c_q, w1_r0c_q, byp0_dat_q, byp1_dat_q);
+`ifdef GOWIN_FPGA_FIT
+  assign r1a_data_o = 32'd0;
+  assign r1b_data_o = 32'd0;
+  assign r1c_data_o = 32'd0;
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire unused_fpr_r1_w = |{w0_r1a_q, w0_r1b_q, w0_r1c_q, w1_r1a_q, w1_r1b_q, w1_r1c_q,
+                           sel_r1a_q, sel_r1b_q, sel_r1c_q};
+  /* verilator lint_on UNUSEDSIGNAL */
+`else
   assign r1a_data_o = fpr_mux_rd(sel_r1a_q, w0_r1a_q, w1_r1a_q, byp0_dat_q, byp1_dat_q);
   assign r1b_data_o = fpr_mux_rd(sel_r1b_q, w0_r1b_q, w1_r1b_q, byp0_dat_q, byp1_dat_q);
   assign r1c_data_o = fpr_mux_rd(sel_r1c_q, w0_r1c_q, w1_r1c_q, byp0_dat_q, byp1_dat_q);
+`endif
   assign fpr_scrub_busy_o = scrub_busy_q;
 
 endmodule : mcu_fpr_rf

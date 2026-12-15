@@ -137,7 +137,17 @@ module mcu_bsram_uoc #(
   logic [IDX_W-1:0] rd_idx_q;
   logic [TAG_W-1:0] rd_tag_q;
 
+`ifdef GOWIN_FPGA_FIT
+  // GW5A FPGA-fit: 1W1R 256x1 distributed RAM (mutually exclusive fill vs miss read,
+  // zeroed during existing reset/wrap hardware tag scrub -> 100% cycle-exact, -800 LUTs & -256 FFs!)
+  (* ram_style = "distributed", syn_ramstyle = "distributed_ram" *) logic plru_mem [0:255];
+  logic       plru_rbit_c;
+  logic       plru_we_c;
+  logic [7:0] plru_waddr_c;
+  logic       plru_wdat_c;
+`else
   logic [255:0]     plru_q;
+`endif
   logic             miss_vic_v_q;
   logic [IDX_W-1:0] miss_vic_idx_q;
   logic             miss_vic_way_q;
@@ -178,8 +188,14 @@ module mcu_bsram_uoc #(
   assign patch_ok_c   = aux_patch_en_i && !sram_sleep_en_i && !fill_ok_c && !sup_clr_p2_c && !scrub_busy_q && !flush_i;
   assign pair_idx_c   = pair_wr_idx_i[IDX_W-1:0];
   assign sup_idx_c    = sup_wr_idx_i[IDX_W-1:0];
+`ifdef GOWIN_FPGA_FIT
+  assign plru_rbit_c  = plru_mem[fill_ok_c ? wr_idx_c[7:0] : rd_idx_q[7:0]];
+  assign wr_way_c     = (miss_vic_v_q && (wr_idx_c == miss_vic_idx_q))
+                      ? miss_vic_way_q : plru_rbit_c;
+`else
   assign wr_way_c     = (miss_vic_v_q && (wr_idx_c == miss_vic_idx_q))
                       ? miss_vic_way_q : plru_q[wr_idx_c[7:0]];
+`endif
   assign w0_fill_c    = fill_ok_c && !wr_way_c;
   assign w1_fill_c    = fill_ok_c &&  wr_way_c;
   assign w0_b0_we_c   = w0_fill_c || (sup_ok_c && !sup_wr_way_i);
@@ -255,6 +271,19 @@ module mcu_bsram_uoc #(
   wire w0_hit_c    = rd_valid_q && !scrub_busy_q && !flush_i && w0_gen_ok_c && (rd_w0_b2_q[3 +: TAG_W] == rd_tag_q);
   wire w1_hit_c    = rd_valid_q && !scrub_busy_q && !flush_i && w1_gen_ok_c && (rd_w1_b2_q[3 +: TAG_W] == rd_tag_q);
   wire any_hit_c   = w0_hit_c || w1_hit_c;
+`ifdef GOWIN_FPGA_FIT
+  assign plru_we_c    = scrub_busy_q || (!flush_i && (fill_ok_c || (rd_valid_q && any_hit_c)));
+  assign plru_waddr_c = scrub_busy_q ? scrub_idx_q[7:0]
+                      : fill_ok_c    ? wr_idx_c[7:0]
+                                     : rd_idx_q[7:0];
+  assign plru_wdat_c  = scrub_busy_q ? 1'b0
+                      : fill_ok_c    ? (!wr_way_c)
+                                     : (w0_hit_c ? 1'b1 : 1'b0);
+
+  always_ff @(posedge clk_i) begin : ff_uoc_plru_ram
+    if (plru_we_c) plru_mem[plru_waddr_c] <= plru_wdat_c;
+  end
+`endif
 
   always_ff @(posedge clk_i) begin : ff_uoc_ctl
     if (rst_i) begin
@@ -265,7 +294,9 @@ module mcu_bsram_uoc #(
       rd_p2_clash_q  <= 1'b0;
       rd_idx_q       <= '0;
       rd_tag_q       <= '0;
+`ifndef GOWIN_FPGA_FIT
       plru_q         <= 256'd0;
+`endif
       miss_vic_v_q   <= 1'b0;
       miss_vic_idx_q <= '0;
       miss_vic_way_q <= 1'b0;
@@ -290,16 +321,24 @@ module mcu_bsram_uoc #(
       end else begin
         // Update PLRU & miss victim tracker
         if (fill_ok_c) begin
+`ifndef GOWIN_FPGA_FIT
           plru_q[wr_idx_c[7:0]] <= !wr_way_c;
+`endif
           miss_vic_v_q          <= 1'b0;
         end else if (rd_valid_q) begin
           if (any_hit_c) begin
+`ifndef GOWIN_FPGA_FIT
             plru_q[rd_idx_q[7:0]] <= w0_hit_c ? 1'b1 : 1'b0;
+`endif
           end else begin
             // Record empty way first, else PLRU victim for upcoming cold fill
             miss_vic_v_q   <= 1'b1;
             miss_vic_idx_q <= rd_idx_q;
+`ifdef GOWIN_FPGA_FIT
+            miss_vic_way_q <= !w0_gen_ok_c ? 1'b0 : (!w1_gen_ok_c ? 1'b1 : plru_rbit_c);
+`else
             miss_vic_way_q <= !w0_gen_ok_c ? 1'b0 : (!w1_gen_ok_c ? 1'b1 : plru_q[rd_idx_q[7:0]]);
+`endif
           end
         end
       end

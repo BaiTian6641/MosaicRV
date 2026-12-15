@@ -984,6 +984,9 @@ module mcu_lsu_1p5 #(
                               );
   // [A0-P1-03]: Zero-adder 1.0-LSU 2-beat unaligned split-store atomic target pre-check!
   wire [63:0] dmem_adr_p8_c           = {dmem_adr_q[63:3] + 61'd1, 3'b000};
+`ifdef GOWIN_FPGA_FIT
+  wire [63:0] dmem_adr_pstr_c         = dmem_adr_q + amo_operand_q;
+`endif
   wire [1:0]  dm_sp_bad_c             = split_wr_bad(dmem_adr_q);
   wire        dmem_split_st_pre_err_c = (lsu_st_q == LSU_DMEM_WB) && !dmem_i08_oob_q && dmem_we_q &&
                                         dmem_split_q && !lsu_aw_sent_q && !lsu_w_sent_q && (|dm_sp_bad_c);
@@ -1822,7 +1825,11 @@ module mcu_lsu_1p5 #(
               end
             end else begin
               vmem_idx_q <= vmem_idx_q + 5'd1;
+`ifdef GOWIN_FPGA_FIT
+              dmem_adr_q <= dmem_adr_pstr_c;
+`else
               dmem_adr_q <= dmem_adr_q + amo_operand_q;
+`endif
             end
           end else if (!vmem_we_q) begin
             if (!lsu_ar_sent_q) begin
@@ -1847,7 +1854,11 @@ module mcu_lsu_1p5 #(
                 end else begin
                   vmem_buf_q[63:0] <= dmem_rdata_i;
                   vmem_idx_q       <= 5'd1;
+`ifdef GOWIN_FPGA_FIT
+                  dmem_adr_q       <= dmem_adr_p8_c;
+`else
                   dmem_adr_q       <= dmem_adr_q + 64'd8;
+`endif
                 end
               end else begin
                 logic need_hi_v;
@@ -1855,7 +1866,11 @@ module mcu_lsu_1p5 #(
                 if (!vmem_subhi_q && need_hi_v) begin
                   dmem_lo_q      <= dmem_rdata_i;
                   vmem_subhi_q   <= 1'b1;
+`ifdef GOWIN_FPGA_FIT
+                  dmem_wdat_hi_q <= dmem_adr_p8_c;
+`else
                   dmem_wdat_hi_q <= {dmem_adr_q[63:3] + 61'd1, 3'b000};
+`endif
                 end else begin
                   logic [63:0] w64_v;
                   logic [15:0] we16_v;
@@ -1875,7 +1890,11 @@ module mcu_lsu_1p5 #(
                     lsu_st_q           <= LSU_VMEM_PREP;
                   end else begin
                     vmem_idx_q <= vmem_idx_q + 5'd1;
+`ifdef GOWIN_FPGA_FIT
+                    dmem_adr_q <= dmem_adr_pstr_c;
+`else
                     dmem_adr_q <= dmem_adr_q + amo_operand_q;
+`endif
                   end
                 end
               end
@@ -1906,14 +1925,22 @@ module mcu_lsu_1p5 #(
                   lsu_st_q           <= LSU_IDLE;
                 end else begin
                   vmem_idx_q <= 5'd1;
+`ifdef GOWIN_FPGA_FIT
+                  dmem_adr_q <= dmem_adr_p8_c;
+`else
                   dmem_adr_q <= dmem_adr_q + 64'd8;
+`endif
                 end
               end else begin
                 logic need_hi_v;
                 need_hi_v = ({1'b0, dmem_adr_q[2:0]} + size_to_bytes({1'b0, vmem_eew_q})) > 4'd8;
                 if (!vmem_subhi_q && need_hi_v) begin
                   vmem_subhi_q   <= 1'b1;
+`ifdef GOWIN_FPGA_FIT
+                  dmem_wdat_hi_q <= dmem_adr_p8_c;
+`else
                   dmem_wdat_hi_q <= {dmem_adr_q[63:3] + 61'd1, 3'b000};
+`endif
                 end else begin
                   vmem_subhi_q <= 1'b0;
                   if ((vmem_idx_q + 5'd1) >= vmem_cnt_q) begin
@@ -1923,7 +1950,11 @@ module mcu_lsu_1p5 #(
                     lsu_st_q           <= LSU_IDLE;
                   end else begin
                     vmem_idx_q <= vmem_idx_q + 5'd1;
+`ifdef GOWIN_FPGA_FIT
+                    dmem_adr_q <= dmem_adr_pstr_c;
+`else
                     dmem_adr_q <= dmem_adr_q + amo_operand_q;
+`endif
                   end
                 end
               end
