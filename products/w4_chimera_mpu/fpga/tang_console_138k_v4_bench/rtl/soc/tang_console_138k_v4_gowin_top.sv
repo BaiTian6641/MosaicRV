@@ -152,19 +152,23 @@ module tang_console_138k_v4_gowin_top #(
       .DDR_COMPACT_MAP   (1'b0),
       .ENABLE_DDR3_PINS  (1'b1),
       .NANO_UOC_ENTRIES  (0),
-      .BSRAM_UOC_EN      (1'b1),
 `ifdef GOWIN_FPGA_FIT
       // GW5AST-138B pragmatic FPGA-fit profile (zero changes to frozen A0 core ISA/security):
-      // 1024-entry 2-way BSRAM UOC + OPT1/OPT3/OPT4 enabled (OPT2/OPT5 disabled for clean CLS/routing fit).
+      // 1024-entry 2-way BSRAM UOC; iterative canonical MUL (`PIPE_MUL_EN=0`);
+      // OPT1..5 disabled and TLB_SETS=2 (4-entry 2-way) for clean CLS/routing closure
+      // with VPU/FPU/MMU/PMP/L1D/OCSRAM live.
+      .BSRAM_UOC_EN      (1'b1),
       .BSRAM_UOC_ENTRIES (1024),
-      .PIPE_MUL_EN       (1'b1),
+      .PIPE_MUL_EN       (1'b0),
       .ICG_EN            (1'b0),
-      .OPT1_AGU_EN       (1'b1),
+      .OPT1_AGU_EN       (1'b0),
       .OPT2_FILLOPT_EN   (1'b0),
-      .OPT3_RESCHED_EN   (1'b1),
-      .OPT4_FRAME_EN     (1'b1),
+      .OPT3_RESCHED_EN   (1'b0),
+      .OPT4_FRAME_EN     (1'b0),
       .OPT5_TRACE_UOC_EN (1'b0),
+      .TLB_SETS          (2),
 `else
+      .BSRAM_UOC_EN      (1'b1),
       .BSRAM_UOC_ENTRIES (4096),
       .PIPE_MUL_EN       (1'b1),
       .ICG_EN            (1'b0),
@@ -172,7 +176,8 @@ module tang_console_138k_v4_gowin_top #(
       .OPT2_FILLOPT_EN   (1'b1),
       .OPT3_RESCHED_EN   (1'b1),
       .OPT4_FRAME_EN     (1'b1),
-      .OPT5_TRACE_UOC_EN    (1'b1),
+      .OPT5_TRACE_UOC_EN (1'b1),
+      .TLB_SETS          (8),
 `endif
       .MMU_EN               (1'b1),
       .PMP_EN               (1'b1),

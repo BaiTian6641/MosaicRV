@@ -73,6 +73,13 @@ module mcu_chimera_ucode_seq #(
   localparam logic [4:0] REG_T0    = 5'd28;
   localparam logic [4:0] REG_T1    = 5'd29;
 
+`ifdef GOWIN_FPGA_FIT
+  // GW5AST-138B FPGA-Fit: single-issue Pipe-0 (disable Pipe-1 ucode pairs; keep 1-cyc Pipe-0 flags!)
+  wire p1_stream_en_c = 1'b0;
+`else
+  wire p1_stream_en_c = is_stream_i;
+`endif
+
   // Generic Custom-0 descriptor fields (R01 == 0)
   wire [2:0] c0_f3_c  = cur_ir_i[14:12];
   wire [4:0] c0_sub_c = cur_ir_i[19:15];
@@ -266,7 +273,43 @@ module mcu_chimera_ucode_seq #(
     logic [4:0]  alu_ra_v, alu_rb_v;
     logic        alu_uimm_v, alu_is_log_v;
     logic [31:0] alu_imm32_v;
+    logic        pcrel_hi_v;
+    logic [4:0]  pl_op5_v, pl_rd_v, pl_rn_v, bf_lsb_v, bf_w_v, bf_shl_v, bf_shr_v;
+    logic [15:0] pl_imm16_v;
+    logic [31:0] bf_fmask_v, bf_cmask_v;
+    logic        ld32_ld_v, ld32_u12_v, ld32_sgn_v, ld32_wrpc_v;
+    logic        ld32_p_v, ld32_u_v, ld32_w_v;
+    logic [1:0]  ld32_sz2_v, ld32_sh2_v;
+    logic [2:0]  ld32_f3_v;
+    logic [4:0]  ld32_rn_v, ld32_rt_v, ld32_rm_v, ld32_dst_v;
+    logic [3:0]  ld32_dst_bk_v;
+    logic [31:0] ld32_wb_off_v;
+    logic        pcrel32_hi_v, post_ld_tmp_v, neg_p1_wb_v, neg_fin_v;
+    logic [4:0]  e32_rn_v, e32_rd_v, e32_rm_v;
+    logic [1:0]  e32_rot2_v;
+    logic        ext_do_rot_v, ext_do_add_v;
+    logic [3:0]  ext_src_bk_v, ext_dst_bk_v;
+    logic [4:0]  ext_src_r_v, ext_dst_r_v;
+    logic [4:0]  m32_rn_v, m32_ra_v, m32_rd_v, m32_rm_v;
+    logic        dd_p_v, dd_u_v, dd_w_v, dd_ld_v, dd_fast_v, dd_p1_wb_v;
+    logic [4:0]  dd_rn_v, dd_rt_v, dd_rt2_v;
+    logic [31:0] dd_imm10_v, dd_signed_off_v;
 
+    pcrel_hi_v     = 1'b0;
+    pl_op5_v = 5'd0; pl_rd_v = 5'd0; pl_rn_v = 5'd0; bf_lsb_v = 5'd0; bf_w_v = 5'd0; bf_shl_v = 5'd0; bf_shr_v = 5'd0;
+    pl_imm16_v = 16'd0; bf_fmask_v = 32'd0; bf_cmask_v = 32'd0;
+    ld32_ld_v = 1'b0; ld32_u12_v = 1'b0; ld32_sgn_v = 1'b0; ld32_wrpc_v = 1'b0;
+    ld32_p_v = 1'b0; ld32_u_v = 1'b0; ld32_w_v = 1'b0;
+    ld32_sz2_v = 2'd0; ld32_sh2_v = 2'd0; ld32_f3_v = 3'd0;
+    ld32_rn_v = 5'd0; ld32_rt_v = 5'd0; ld32_rm_v = 5'd0; ld32_dst_v = 5'd0;
+    ld32_dst_bk_v = 4'd0; ld32_wb_off_v = 32'd0;
+    pcrel32_hi_v = 1'b0; post_ld_tmp_v = 1'b0; neg_p1_wb_v = 1'b0; neg_fin_v = 1'b0;
+    e32_rn_v = 5'd0; e32_rd_v = 5'd0; e32_rm_v = 5'd0; e32_rot2_v = 2'd0;
+    ext_do_rot_v = 1'b0; ext_do_add_v = 1'b0;
+    ext_src_bk_v = 4'd0; ext_dst_bk_v = 4'd0; ext_src_r_v = 5'd0; ext_dst_r_v = 5'd0;
+    m32_rn_v = 5'd0; m32_ra_v = 5'd0; m32_rd_v = 5'd0; m32_rm_v = 5'd0;
+    dd_p_v = 1'b0; dd_u_v = 1'b0; dd_w_v = 1'b0; dd_ld_v = 1'b0; dd_fast_v = 1'b0; dd_p1_wb_v = 1'b0;
+    dd_rn_v = 5'd0; dd_rt_v = 5'd0; dd_rt2_v = 5'd0; dd_imm10_v = 32'd0; dd_signed_off_v = 32'd0;
     uop_valid_o    = 1'b0;
     uop_insn32_o   = 32'h0000_0013; // ADDI x0, x0, 0 (NOP)
     uop_sb_o       = '0;
@@ -371,7 +414,7 @@ module mcu_chimera_ucode_seq #(
               4'd0: begin // CZERO.EQZ t0, THS, TOS (+ parallel P1 CZERO.NEZ t1, NOS, TOS in stream!)
                 uop_insn32_o  = rv_enc_r(7'b0000111, tos_r_i, ths_r_i, 3'b101, REG_T0, mosaic_pkg::OP_MUL_DIV);
                 uop_is_last_o = 1'b0;
-                if (is_stream_i) begin
+                if (p1_stream_en_c) begin
                   p1_valid_o  = 1'b1;
                   p1_insn32_o = rv_enc_r(7'b0000111, tos_r_i, nos_r_i, 3'b111, REG_T1, mosaic_pkg::OP_MUL_DIV);
                   step_inc_o  = 2'd2;
@@ -610,7 +653,7 @@ module mcu_chimera_ucode_seq #(
             uop_sb_o.rd_bank = BANK_WORK;
             uop_is_last_o    = 1'b0;
             if ((g32_st2_c == 2'd1) && (g32_sh5_c == 5'd0)) begin // LSR #32 -> 0, C=Rm[31]
-              if (g_setfl_c && alu_is_log_v && is_stream_i) begin
+              if (g_setfl_c && alu_is_log_v && p1_stream_en_c) begin
                 uop_sb_o.wr_nzcv = 3'd4;
                 uop_insn32_o     = rv_enc_i(12'd31, {1'b0, g_hw1_c[3:0]}, 3'b101, REG_ZERO, mosaic_pkg::OP_IMM_32);
                 p1_valid_o       = 1'b1;
@@ -813,7 +856,7 @@ module mcu_chimera_ucode_seq #(
               //       - LSL/LSR reg: 2-cyc `SLLW/SRLW` (exact C via `wr_nzcv=5`) + P1 `ANDI 0xE0` -> `CZERO.NEZ` (exact NZ)
               //       - ASR reg: 3-cyc `SRAW x0` (exact C via `wr_nzcv=5`) + P1 `ANDI 0xFF` -> `MINU 31` -> `SRAW` (exact NZ)
               4'd6, 4'd7, 4'd8, 4'd15: begin
-                if (!g_uimm_c && is_stream_i) begin
+                if (!g_uimm_c && p1_stream_en_c) begin
                   if (g_fn_c == 4'd15) begin // Variable RORS: 1-cycle RORW!
                     uop_sb_o.r1_bank      = BANK_GREG;
                     uop_sb_o.r2_bank      = BANK_GREG;
@@ -960,7 +1003,7 @@ module mcu_chimera_ucode_seq #(
                     uop_is_last_o         = 1'b1;
                     uop_sb_o.guest_commit = 1'b1;
                   end else if (sh_eff_v == 8'd32) begin // LSL/LSR == 32: res = 0, C = ga[0] (LSL) or ga[31] (LSR)
-                    if (is_c_step_v && is_stream_i) begin
+                    if (is_c_step_v && p1_stream_en_c) begin
                       uop_sb_o.rd_bank      = BANK_WORK;
                       uop_sb_o.wr_nzcv      = 3'd4;
                       uop_insn32_o          = (g_fn_c == 4'd6)
@@ -1016,7 +1059,7 @@ module mcu_chimera_ucode_seq #(
               default: m_imm32_v = 32'd0;
             endcase
             uop_valid_o = 1'b1;
-            if ((cur_ir_i[26:24] == 3'd1) && OPT1_AGU_EN && is_stream_i) begin
+            if ((cur_ir_i[26:24] == 3'd1) && OPT1_AGU_EN && is_stream_i && (!cur_ir_i[20] || p1_stream_en_c)) begin
               // Opt 1 Single-Cycle Indexed Sandbox AGU [Rn, Rm]: 1 uop with inline I08 bounds check!
               uop_sb_o.r1_bank       = BANK_GREG;
               uop_sb_o.r2_bank       = BANK_GREG;
@@ -1057,7 +1100,6 @@ module mcu_chimera_ucode_seq #(
               uop_insn32_o          = rv_enc_i(12'd0, REG_ZERO, 3'b000, REG_T0, mosaic_pkg::OP_IMM);
               uop_is_last_o         = 1'b0;
             end else begin
-              logic pcrel_hi_v;
               pcrel_hi_v = (cur_ir_i[26:24] == 3'd3) && (pcrel_off_i[33:32] != 2'b00);
               bbank_v = (cur_ir_i[26:24] == 3'd1) || (cur_ir_i[26:24] == 3'd3) ? BANK_WORK : BANK_GREG;
               breg_v  = ((cur_ir_i[26:24] == 3'd1) || pcrel_hi_v) ? REG_T0
@@ -1090,7 +1132,7 @@ module mcu_chimera_ucode_seq #(
               uop_sb_o.guest_commit = 1'b1;
             end else if (cur_ir_i[21:20] == 2'd3) begin // Indirect jump / link-call (`hw0[7]==1` writes r14!)
               uop_valid_o = 1'b1;
-              if (greg_word_i[7] && is_stream_i) begin
+              if (greg_word_i[7] && p1_stream_en_c) begin
                 uop_sb_o.r1_bank      = BANK_GREG;
                 uop_sb_o.rd_bank      = BANK_WORK;
                 uop_insn32_o          = rv_enc_i(12'd0, {1'b0, greg_word_i[6:3]}, 3'b000, REG_ZERO, mosaic_pkg::OP_IMM);
@@ -1189,9 +1231,6 @@ module mcu_chimera_ucode_seq #(
               uop_insn32_o          = rv_enc_i(12'd0, REG_ZERO, 3'b000, 5'd14, mosaic_pkg::OP_IMM);
               uop_sb_o.guest_commit = 1'b1;
             end else if (g32_pl_imm_c) begin
-              logic [4:0]  pl_op5_v, pl_rd_v, pl_rn_v, bf_lsb_v, bf_w_v, bf_shl_v, bf_shr_v;
-              logic [15:0] pl_imm16_v;
-              logic [31:0] bf_fmask_v, bf_cmask_v;
               pl_op5_v   = g_hw0_c[8:4];
               pl_rd_v    = {1'b0, g_hw1_c[11:8]};
               pl_rn_v    = {1'b0, g_hw0_c[3:0]};
@@ -1323,13 +1362,6 @@ module mcu_chimera_ucode_seq #(
 
           // c0_sub == 7: 32-bit Single Load / Store (Literal, Imm12, Scaled-Index Opt1 AGU, Pre/Post-Inc P0+P1!)
           5'd7: begin
-            logic        ld32_ld_v, ld32_u12_v, ld32_sgn_v, ld32_wrpc_v;
-            logic        ld32_p_v, ld32_u_v, ld32_w_v;
-            logic [1:0]  ld32_sz2_v, ld32_sh2_v;
-            logic [2:0]  ld32_f3_v;
-            logic [4:0]  ld32_rn_v, ld32_rt_v, ld32_rm_v, ld32_dst_v;
-            logic [3:0]  ld32_dst_bk_v;
-            logic [31:0] ld32_wb_off_v;
             ld32_ld_v     = g_hw0_c[4];
             ld32_sz2_v    = g_hw0_c[6:5];
             ld32_u12_v    = g_hw0_c[7];
@@ -1359,7 +1391,6 @@ module mcu_chimera_ucode_seq #(
                 uop_insn32_o          = rv_enc_i(12'd0, REG_ZERO, 3'b000, REG_T0, mosaic_pkg::OP_IMM);
                 uop_is_last_o         = 1'b0;
               end else begin
-                logic pcrel32_hi_v;
                 pcrel32_hi_v          = (pcrel_off_i[33:32] != 2'b00);
                 uop_sb_o.r1_bank      = BANK_WORK;
                 uop_sb_o.rd_bank      = ld32_dst_bk_v;
@@ -1385,7 +1416,7 @@ module mcu_chimera_ucode_seq #(
                                     ? rv_enc_i(12'd0, ld32_rn_v, ld32_f3_v, ld32_dst_v, mosaic_pkg::OP_LOAD)
                                     : rv_enc_s(12'd0, ld32_rt_v, ld32_rn_v, ld32_f3_v, mosaic_pkg::OP_STORE);
             end else if (!g_hw1_c[11]) begin // Scaled-Index [Rn, Rm, LSL #sh2]
-              if (OPT1_AGU_EN && is_stream_i && !ld32_wrpc_v) begin
+              if (OPT1_AGU_EN && is_stream_i && !ld32_wrpc_v && (ld32_ld_v || p1_stream_en_c)) begin
                 uop_sb_o.r1_bank       = BANK_GREG;
                 uop_sb_o.r2_bank       = BANK_GREG;
                 uop_sb_o.rd_bank       = BANK_GREG;
@@ -1448,7 +1479,7 @@ module mcu_chimera_ucode_seq #(
                                     : rv_enc_s(12'd0, ld32_rt_v, ld32_rn_v, ld32_f3_v, mosaic_pkg::OP_STORE);
             end else if ((!ld32_p_v && ld32_w_v) || (ld32_p_v && ld32_u_v && ld32_w_v)) begin
               // Post-index [Rn], #+/-imm8 OR Positive Pre-index [Rn, #+imm8]! ([R3-A0-P2-02]: I08/LSU trap-atomic!)
-              if (is_stream_i && !(ld32_ld_v && (ld32_rt_v == ld32_rn_v))) begin
+              if (p1_stream_en_c && !(ld32_ld_v && (ld32_rt_v == ld32_rn_v))) begin
                 // 1-Cycle Atomic Dual-Issue: P0 Load/Store (incl. PC-cap!) + P1 Base Writeback (squashed on P0 fault!)
                 uop_sb_o.r1_bank      = BANK_GREG;
                 uop_sb_o.r2_bank      = BANK_GREG;
@@ -1506,7 +1537,6 @@ module mcu_chimera_ucode_seq #(
                 end
               end else begin // Post-index atomic fallback (LD/ST [Rn] -> Rn=Rn+/-imm8 [-> CAP_PC])
                 if (step_i == 4'd0) begin
-                  logic post_ld_tmp_v;
                   post_ld_tmp_v         = ld32_wrpc_v || (ld32_ld_v && (ld32_rt_v == ld32_rn_v));
                   uop_sb_o.r1_bank      = BANK_GREG;
                   uop_sb_o.r2_bank      = BANK_GREG;
@@ -1546,8 +1576,7 @@ module mcu_chimera_ucode_seq #(
                 uop_insn32_o          = rv_enc_i(12'd0, ld32_rn_v, 3'b000, REG_T0, mosaic_pkg::OP_IMM);
                 uop_is_last_o         = 1'b0;
               end else if (step_i == 4'd1) begin
-                logic neg_p1_wb_v, neg_fin_v;
-                neg_p1_wb_v = ld32_w_v && is_stream_i && !(ld32_ld_v && (ld32_rt_v == ld32_rn_v));
+                neg_p1_wb_v = ld32_w_v && p1_stream_en_c && !(ld32_ld_v && (ld32_rt_v == ld32_rn_v));
                 neg_fin_v   = !ld32_w_v || neg_p1_wb_v;
                 uop_sb_o.r1_bank      = BANK_WORK;
                 uop_sb_o.r2_bank      = BANK_GREG;
@@ -1588,8 +1617,6 @@ module mcu_chimera_ucode_seq #(
 
           // c0_sub == 8 (non-regshift): 32b Extend (+rot/add), Byte-Rev, Count-Leading-Zeros (Zbb CLZW!)
           5'd8: begin
-            logic [4:0] e32_rn_v, e32_rd_v, e32_rm_v;
-            logic [1:0] e32_rot2_v;
             e32_rn_v   = {1'b0, g_hw0_c[3:0]};
             e32_rd_v   = {1'b0, g_hw1_c[11:8]};
             e32_rm_v   = {1'b0, g_hw1_c[3:0]};
@@ -1597,9 +1624,6 @@ module mcu_chimera_ucode_seq #(
             uop_valid_o     = 1'b1;
             uop_sb_o.zext32 = 1'b1;
             if (!g_hw0_c[7] && g_hw1_c[7]) begin // Sign/Zero Extend (+ optional rot & Rn add)
-              logic        ext_do_rot_v, ext_do_add_v;
-              logic [3:0]  ext_src_bk_v, ext_dst_bk_v;
-              logic [4:0]  ext_src_r_v, ext_dst_r_v;
               ext_do_rot_v = (e32_rot2_v != 2'd0);
               ext_do_add_v = (e32_rn_v != 5'd15);
               if (ext_do_rot_v && (step_i == 4'd0)) begin
@@ -1672,7 +1696,6 @@ module mcu_chimera_ucode_seq #(
 
           // c0_sub == 9: 32b Multiply, Mul-Add/Sub, Signed/Unsigned Divide, 64b Widening Multiply!
           5'd9: begin
-            logic [4:0] m32_rn_v, m32_ra_v, m32_rd_v, m32_rm_v;
             m32_rn_v = {1'b0, g_hw0_c[3:0]};
             m32_ra_v = {1'b0, g_hw1_c[15:12]};
             m32_rd_v = {1'b0, g_hw1_c[11:8]};
@@ -1717,7 +1740,7 @@ module mcu_chimera_ucode_seq #(
                 uop_sb_o.zext32  = 1'b0;
                 uop_insn32_o     = rv_enc_r(7'b0000001, m32_rm_v, m32_rn_v, 3'b000, REG_T0, mosaic_pkg::OP_MUL_DIV);
                 uop_is_last_o    = 1'b0;
-              end else if ((step_i == 4'd1) && is_stream_i) begin
+              end else if ((step_i == 4'd1) && p1_stream_en_c) begin
                 uop_sb_o.r1_bank      = BANK_WORK;
                 uop_sb_o.rd_bank      = BANK_GREG;
                 uop_insn32_o          = rv_enc_i(12'd0, REG_T0, 3'b000, m32_ra_v, mosaic_pkg::OP_IMM);
@@ -1745,7 +1768,7 @@ module mcu_chimera_ucode_seq #(
                 uop_sb_o.zext32  = 1'b0;
                 uop_insn32_o     = rv_enc_i(12'd0, m32_rn_v, 3'b000, REG_T0, mosaic_pkg::OP_IMM_32);
                 uop_is_last_o    = 1'b0;
-                if (is_stream_i) begin
+                if (p1_stream_en_c) begin
                   p1_valid_o      = 1'b1;
                   p1_sb_o.r1_bank = BANK_GREG;
                   p1_sb_o.rd_bank = BANK_WORK;
@@ -1765,7 +1788,7 @@ module mcu_chimera_ucode_seq #(
                 uop_sb_o.zext32  = 1'b0;
                 uop_insn32_o     = rv_enc_r(7'b0000001, REG_T1, REG_T0, 3'b000, REG_T0, mosaic_pkg::OP_MUL_DIV);
                 uop_is_last_o    = 1'b0;
-              end else if ((step_i == 4'd3) && is_stream_i) begin
+              end else if ((step_i == 4'd3) && p1_stream_en_c) begin
                 uop_sb_o.r1_bank      = BANK_WORK;
                 uop_sb_o.rd_bank      = BANK_GREG;
                 uop_insn32_o          = rv_enc_i(12'd0, REG_T0, 3'b000, m32_ra_v, mosaic_pkg::OP_IMM);
@@ -1795,9 +1818,6 @@ module mcu_chimera_ucode_seq #(
           // c0_sub == 10 (`hw0[6]==1`): 32b Dual-Word Load / Store (LDRD / STRD, 2..3 cycles!)
           5'd10: begin
             if (g_hw0_c[6]) begin
-              logic        dd_p_v, dd_u_v, dd_w_v, dd_ld_v, dd_fast_v;
-              logic [4:0]  dd_rn_v, dd_rt_v, dd_rt2_v;
-              logic [31:0] dd_imm10_v, dd_signed_off_v;
               dd_p_v          = g_hw0_c[8];
               dd_u_v          = g_hw0_c[7];
               dd_w_v          = g_hw0_c[5];
@@ -1856,8 +1876,7 @@ module mcu_chimera_ucode_seq #(
                                       : rv_enc_s(12'd0, dd_rt_v, REG_T0, 3'b010, mosaic_pkg::OP_STORE);
                 uop_is_last_o         = 1'b0;
               end else if (step_i == 4'd3) begin
-                logic dd_p1_wb_v;
-                dd_p1_wb_v = dd_w_v && is_stream_i && !(dd_ld_v && (dd_rt2_v == dd_rn_v));
+                dd_p1_wb_v = dd_w_v && p1_stream_en_c && !(dd_ld_v && (dd_rt2_v == dd_rn_v));
                 uop_sb_o.r1_bank      = BANK_WORK;
                 uop_sb_o.r2_bank      = BANK_GREG;
                 uop_sb_o.rd_bank      = BANK_GREG;

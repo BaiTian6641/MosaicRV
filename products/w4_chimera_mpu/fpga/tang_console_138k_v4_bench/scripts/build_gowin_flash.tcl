@@ -141,6 +141,9 @@ set canon_rtl_files [list \
     "$repo_root/rtl/core/mosaic_tile_l0.sv" \
 ]
 
+# Stage FPGA-Fit mosaic_cfg_pkg.svh (MOSAIC_PMP_ENTRIES=4) ahead of $demo_dir/config in -include_path
+stage_sv "$demo_dir/config/mosaic_cfg_pkg.svh" $stage_dir $fw_hex "`define GOWIN_FPGA_FIT"
+
 foreach f $canon_rtl_files {
     set sf [stage_sv $f $stage_dir $fw_hex]
     add_file -type verilog $sf
@@ -148,8 +151,8 @@ foreach f $canon_rtl_files {
 
 # Modular v4 SoC RTL loaded from single authoritative manifest `rtl/rtl_sources.f`
 # GW5AST-138B pragmatic FPGA-fit defines (strictly FPGA-only; frozen A0 core RTL/security intact):
-#   - GOWIN_FPGA_FIT:        BSRAM I$-valid/LVT/PLRU, 1-lane FP + DSP offload, 1024-entry UOC, OPT1/3/4
-#   - GOWIN_FPGA_FIT_NOPAIR: bypasses dynamic 2-op pair matcher in mcu_chimera_fe for 84% CLS / >11 MHz closure
+#   - GOWIN_FPGA_FIT:        BSRAM I$/L1D-valid, 1-wide Pipe-0 + 1-lane FP + DSP offload, 1024-entry UOC, non-spec FE_STREAM, 64b SoC refills
+#   - GOWIN_FPGA_FIT_NOPAIR: bypasses dynamic 2-op pair matcher in mcu_chimera_fe for clean CLS / 10 MHz closure
 #   - GOWIN_DISABLE_USB_CDC: disables unused soft USB-CDC PHY to reclaim CLS/routing (UART console primary)
 set fit_defs "`define GOWIN_FPGA_FIT\n`define GOWIN_FPGA_FIT_NOPAIR\n`define GOWIN_DISABLE_USB_CDC"
 set ddr_defs "`define GOWIN_EXT_PLL\n`define GOWIN_DDR3_EMIF\n`define TANG138K_ENABLE_DDR3_PINS\n$fit_defs"
@@ -163,7 +166,7 @@ foreach raw_line $manifest_lines {
     if {$rel eq "rtl/mem/tang_bram_bootrom.sv"} {
         # Replaced by direct 8x GW5A DPB BootROM generated above
         add_file -type verilog "$stage_dir/tang_bram_bootrom.sv"
-    } elseif {$rel eq "rtl/mem/tang_ddr3_subsys.sv" || $rel eq "rtl/mem/w4_tile_l0_data_gw5a.sv" || $rel eq "rtl/mcu_core/mcu_fpr_rf.sv" || $rel eq "rtl/soc/tang_console_138k_soc_top.sv"} {
+    } elseif {$rel eq "rtl/mem/tang_ddr3_subsys.sv" || $rel eq "rtl/mem/w4_tile_l0_data_gw5a.sv" || $rel eq "rtl/mcu_core/mcu_l1d_cache_16k.sv" || $rel eq "rtl/mcu_core/mcu_fpr_rf.sv" || $rel eq "rtl/soc/tang_console_138k_soc_top.sv"} {
         add_file -type verilog [stage_sv "$demo_dir/$rel" $stage_dir $fw_hex $ddr_defs]
     } else {
         add_file -type verilog [stage_sv "$demo_dir/$rel" $stage_dir $fw_hex $fit_defs]
@@ -191,13 +194,13 @@ set_option -frequency 10
 set_option -maxfan 200
 set_option -resource_sharing 1
 set_option -enable_dsrm 1
-set_option -convert_sdp32_36_to_sdp16_18 0
+set_option -convert_sdp32_36_to_sdp16_18 1
 set_option -rw_check_on_ram 0
 set_option -replicate_resources 0
 set_option -timing_driven 1
 set_option -place_option 4
 set_option -route_option 0
-set_option -route_maxfan 100
+set_option -route_maxfan 500
 set_option -correct_hold_violation 1
 set_option -gen_sdf 0
 set_option -gen_posp 0

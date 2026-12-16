@@ -62,25 +62,28 @@ static int run_l0_xdom_probe(uint64_t *xdom_stale_out, uint64_t *scrubs_out) {
     *probe = 0xCAFEBABE13370001ULL;
     __asm__ volatile("fence" ::: "memory");
     uint64_t v1 = *probe; (void)v1;
+    // Allow deferred 1-cycle L0 sector fill to commit before measuring domain-1 hit.
+    for (int d = 0; d < 8; ++d) { __asm__ volatile("" : "+r"(d)); }
     uint64_t v2 = *probe; (void)v2;
     uint64_t d1_hits = L0_HITS;
     for (int d = 0; d < 40; ++d) { __asm__ volatile("" : "+r"(d)); }
 
-    // Switch domain 1 -> domain 2 WITHOUT SW flash-inv (hardware MUST auto-invalidate & scrub!)
+    // Snapshot PMUs BEFORE switching domain 1 -> domain 2 (hardware MUST auto-invalidate & scrub!)
+    uint64_t h0 = L0_HITS, fi0 = L0_FLASH_INVS, sc0 = L0_SCRUBS;
     L0_CTRL = l0_make_ctrl(1U, 0U, lat, 2U, 0U);
     __asm__ volatile("fence" ::: "memory");
-    uint64_t h0 = L0_HITS, sc0 = L0_SCRUBS;
     uint64_t v3 = *probe; (void)v3;
     uint64_t xdom_stale = L0_HITS - h0;
     for (int d = 0; d < 40; ++d) { __asm__ volatile("" : "+r"(d)); }
-    uint64_t dscrub = L0_SCRUBS - sc0;
+    uint64_t auto_inv = L0_FLASH_INVS - fi0;
+    uint64_t dscrub   = L0_SCRUBS - sc0;
 
     L0_CTRL = (saved_l0 & 0x000F3F01ULL) | (1ULL << 1);
     if (mstat_prev & 8ULL) __asm__ volatile("csrsi mstatus, 8");
 
     if (xdom_stale_out) *xdom_stale_out = xdom_stale;
     if (scrubs_out)     *scrubs_out     = dscrub;
-    return (d1_hits >= 1ULL && xdom_stale == 0ULL && dscrub >= 1ULL);
+    return (d1_hits >= 1ULL && xdom_stale == 0ULL && auto_inv >= 1ULL && dscrub >= 1ULL);
 }
 
 void run_showdown_v4(uint32_t which_atk) {

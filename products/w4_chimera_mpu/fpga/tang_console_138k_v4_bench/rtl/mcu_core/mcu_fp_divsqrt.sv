@@ -489,6 +489,80 @@ module mcu_fp_divsqrt #(
   // =========================================================================
   // 6. Sequential FSM
   // =========================================================================
+`ifdef GOWIN_FPGA_FIT
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire unused_divsqrt_fit_w = &{1'b0, FP_FMT_S, FP_RM_RNE};
+  /* verilator lint_on UNUSEDSIGNAL */
+  // GW5AST-138B FPGA-Fit: keep only 3b st_q on (rst_i || flush_i); ~180b datapath FFs reset-free!
+  always_ff @(posedge clk_i) begin : ff_divsqrt_data_fit
+    unique case (st_q)
+      DS_IDLE: begin
+        if (req_valid_i) begin
+          r_is_sqrt_q <= req_is_sqrt_i;
+          r_fmt_q     <= req_fmt_i;
+          r_rm_q      <= req_rm_i;
+          r_tag_q     <= req_tag_i;
+          r_b_raw_q   <= req_b_i;
+          r_ua_q      <= unp_cur_c;
+          if (req_is_sqrt_i) begin
+            r_sign_q <= prep_sign_c;
+            r_exp_q  <= prep_exp_c;
+            iter_q   <= prep_iters_c;
+            rem_q    <= prep_rem_c;
+            quot_q   <= 27'd1;
+            aux_q    <= prep_aux_c;
+            if (prep_special_c) begin
+              res_data_q  <= prep_sp_bits_c;
+              res_flags_q <= prep_sp_flags_c;
+            end
+          end
+        end
+      end
+
+      DS_PREP_B: begin
+        r_sign_q <= prep_sign_c;
+        r_exp_q  <= prep_exp_c;
+        iter_q   <= prep_iters_c;
+        rem_q    <= prep_rem_c;
+        quot_q   <= 27'd1;
+        aux_q    <= prep_aux_c;
+        if (prep_special_c) begin
+          res_data_q  <= prep_sp_bits_c;
+          res_flags_q <= prep_sp_flags_c;
+        end
+      end
+
+      DS_ITER: begin
+        rem_q  <= step1_c.rem;
+        quot_q <= step1_c.quot;
+        aux_q  <= step1_c.aux;
+        if (iter_q != 5'd0) iter_q <= iter_q - 5'd1;
+      end
+
+      DS_PACK: begin
+        res_data_q  <= pack_res_c.bits;
+        res_flags_q <= pack_res_c.flags;
+      end
+
+      default: ;
+    endcase
+  end
+
+  always_ff @(posedge clk_i) begin : ff_divsqrt
+    if (rst_i || flush_i) begin
+      st_q <= DS_IDLE;
+    end else begin
+      unique case (st_q)
+        DS_IDLE:   if (req_valid_i) st_q <= req_is_sqrt_i ? (prep_special_c ? DS_DONE : DS_ITER) : DS_PREP_B;
+        DS_PREP_B: st_q <= prep_special_c ? DS_DONE : DS_ITER;
+        DS_ITER:   if (iter_q == 5'd0) st_q <= DS_PACK;
+        DS_PACK:   st_q <= DS_DONE;
+        DS_DONE:   if (rsp_ready_i) st_q <= DS_IDLE;
+        default:   st_q <= DS_IDLE;
+      endcase
+    end
+  end
+`else
   always_ff @(posedge clk_i) begin : ff_divsqrt
     if (rst_i || flush_i) begin
       st_q        <= DS_IDLE;
@@ -577,6 +651,7 @@ module mcu_fp_divsqrt #(
       endcase
     end
   end
+`endif
 
   assign req_ready_o  = (st_q == DS_IDLE);
   assign rsp_valid_o  = (st_q == DS_DONE);

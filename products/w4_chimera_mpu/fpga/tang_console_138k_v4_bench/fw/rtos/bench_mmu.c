@@ -545,8 +545,8 @@ static void mmu_pt_map_4k(mmubench_ctx_t *ctx, uint64_t root_pa,
 
 static void mmu_set_pmp_allow_all(void) {
     csr_write(0x3A0, 0ULL);
-    csr_write(0x3B7, 0x003FFFFFFFFFFFFFULL);
-    csr_write(0x3A0, 0x1FULL << 56);
+    csr_write(0x3B3, 0x003FFFFFFFFFFFFFULL);
+    csr_write(0x3A0, 0x1FULL << 24);
     sfence_all();
 }
 
@@ -1111,17 +1111,17 @@ void run_mmubench_suite(void) {
             uint64_t pmp_pa = sram_data_pa + 0x5000ULL;
             csr_write(0x3B0, pmp_pa >> 2);
             csr_write(0x3B1, (pmp_pa + 0x1000ULL) >> 2);
-            csr_write(0x3B7, 0x003FFFFFFFFFFFFFULL);
+            csr_write(0x3B3, 0x003FFFFFFFFFFFFFULL);
             // TOR R+W (X=0) -> fetch fault mcause=1
-            csr_write(0x3A0, ((0x08ULL | 0x03ULL) << 8) | (0x1FULL << 56));
+            csr_write(0x3A0, ((0x08ULL | 0x03ULL) << 8) | (0x1FULL << 24));
             sfence_all();
             c_pmp_x = mmubench_run_priv_asm(0x1000C000ULL, 0, 0, 0, MMU_MS_MPP_S|MMU_MS_FS_VS, &tv, &rv, NULL);
             // TOR R-only (W=0) -> store fault mcause=7
-            csr_write(0x3A0, ((0x08ULL | 0x01ULL) << 8) | (0x1FULL << 56));
+            csr_write(0x3A0, ((0x08ULL | 0x01ULL) << 8) | (0x1FULL << 24));
             sfence_all();
             c_pmp_w = mmubench_run_priv_asm(VA_S_STORE64, 0x1000C000ULL, 0x9999ULL, 0, MMU_MS_MPP_S|MMU_MS_FS_VS, &tv, &rv, NULL);
             // TOR NONE -> load fault mcause=5
-            csr_write(0x3A0, (0x08ULL << 8) | (0x1FULL << 56));
+            csr_write(0x3A0, (0x08ULL << 8) | (0x1FULL << 24));
             sfence_all();
             c_pmp_r = mmubench_run_priv_asm(VA_S_LOAD64, 0x1000C000ULL, 0, 0, MMU_MS_MPP_S|MMU_MS_FS_VS, &tv, &rv, NULL);
             mmu_set_pmp_allow_all();
@@ -1373,7 +1373,7 @@ void run_mmubench_suite(void) {
 
     con_puts("[MMUBENCH_PMU2] XIP_32K="); con_put_u64(dxip_h); con_putc('/'); con_put_u64(dxip_h + dxip_m);
     con_puts(" ("); con_put_pct_x10(dxip_h, dxip_m); con_puts(")");
-    con_puts(" TLB_16E="); con_put_u64(dmmu_h); con_putc('/'); con_put_u64(dmmu_h + dmmu_m);
+    con_puts(" TLB="); con_put_u64(dmmu_h); con_putc('/'); con_put_u64(dmmu_h + dmmu_m);
     con_puts(" ("); con_put_pct_x10(dmmu_h, dmmu_m); con_puts(")");
     con_puts(" walks="); con_put_u64(dmmu_w);
     con_puts(" faults="); con_put_u64(dmmu_f);

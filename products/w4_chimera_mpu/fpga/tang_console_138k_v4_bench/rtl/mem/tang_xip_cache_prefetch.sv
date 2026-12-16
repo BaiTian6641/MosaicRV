@@ -40,7 +40,8 @@
 `default_nettype none
 
 module tang_xip_cache_prefetch #(
-    parameter int unsigned LINES = 1024 // Total 32B lines across 2 ways (512 sets x 2 ways = 32 KiB)
+    parameter int unsigned LINES       = 1024, // Total 32B lines across 2 ways (512 sets x 2 ways = 32 KiB)
+    parameter bit          RO_XIP_ONLY = 1'b0  // 1: Read-Only Flash XIP$ (GOWIN_FPGA_FIT w/ OCSRAM: 16 BSRAMs, no PSRAM WB)
 ) (
     input  logic         clk_i,
     input  logic         rst_i,
@@ -112,11 +113,20 @@ module tang_xip_cache_prefetch #(
     output logic         xip_flush_busy_o
 );
 
-  localparam int unsigned SETS   = LINES / 2;      // 512 sets
-  localparam int unsigned SET_W  = $clog2(SETS);   // 9
-  localparam int unsigned LINE_W = 20;             // addr[24:5] = {cs_sel, addr[23:5]}
-  localparam int unsigned TAG_W  = LINE_W - SET_W; // 11 bits: {cs_sel, line[18:9]}
-  localparam int unsigned TAGRAM_W = 8 + 1 + 1 + TAG_W; // 21 bits: {gen[7:0], dirty, is_pref, tag[10:0]}
+  localparam bit          ONE_WAY_LP = 1'b0;
+`ifdef GOWIN_FPGA_FIT
+  // GW5AST-138B FPGA-Fit: 2-way 32 KiB (512 sets x 2 ways x 32 B) XOR-hashed RO Flash XIP$
+  // + Autonomous Next-Line Prefetcher (keeps 2-way associativity to absorb 1-way L1 I$ conflicts
+  // at 97%+ hit rate while cutting all PSRAM WB/dirty/merge/pref_buf LUTs & FFs!).
+  localparam bit          FIT_RO_LP  = RO_XIP_ONLY;
+`else
+  localparam bit          FIT_RO_LP  = 1'b0;
+`endif
+  localparam int unsigned SETS   = LINES / 2;                        // 512 sets x 2 ways = 32 KiB
+  localparam int unsigned SET_W  = $clog2(SETS);                     // 9
+  localparam int unsigned LINE_W = 20;                               // addr[24:5] = {cs_sel, addr[23:5]}
+  localparam int unsigned TAG_W  = LINE_W - SET_W;                   // 11 bits
+  localparam int unsigned TAGRAM_W = FIT_RO_LP ? (6 + 1 + TAG_W) : (8 + 1 + 1 + TAG_W); // 18b (SDPX9B) or 21b
 
   localparam logic [1:0] AXI_RESP_OKAY   = 2'b00;
   localparam logic [1:0] AXI_RESP_SLVERR = 2'b10;
@@ -150,6 +160,436 @@ module tang_xip_cache_prefetch #(
 
   // =========================================================================
   // 1. Unreset Synchronous 1R1W BSRAM Arrays
+  //    * FIT_RO_LP: Serial 2-way 32 KiB RO Flash XIP$ + Autonomous Next-Line Prefetch
+  //      (16 unified 1024x64b data BSRAMs = 1x 256b read bus, 0 way mux, 0 fill_buf FFs,
+  //       + 2 512x19b SDPX9B tags + 1 512x1b LRU = 19 BSRAMs; zero PSRAM WB!)
+  //    * Full mode: 2-way 32 KiB Dual-CS Flash + Coherent WB PSRAM XIP$
+  // =========================================================================
+  generate
+    if (FIT_RO_LP) begin : g_fit_ro_xip
+      /* verilator lint_off UNUSEDSIGNAL */
+      wire unused_fit_ro_xip_w = &{1'b0, s_axi_awaddr_i, s_axi_wdata_i, s_axi_wstrb_i, xip_err_i};
+      /* verilator lint_on UNUSEDSIGNAL */
+
+      logic [63:0]         rd_word64_q;
+      logic [TAGRAM_W-1:0] rd_tag0_q,  rd_tag1_q;
+      (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [TAGRAM_W-1:0] tag0_mem [0:SETS-1];
+      (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [TAGRAM_W-1:0] tag1_mem [0:SETS-1];
+
+      logic [5:0]       gen_q;
+      logic             lru_q;
+      logic [SET_W-1:0] scrub_set_q;
+      logic             scrub_pend_q;
+
+      // Immediate Flash SLVERR write responder (RO_XIP_ONLY=1: zero writeback hardware)
+      logic       aw_hold_q, w_hold_q, bvalid_q;
+      logic [1:0] aw_id_q, bid_q;
+      assign s_axi_awready_o = !aw_hold_q && !bvalid_q;
+      assign s_axi_wready_o  = !w_hold_q  && !bvalid_q;
+      assign s_axi_bvalid_o  = bvalid_q;
+      assign s_axi_bresp_o   = AXI_RESP_SLVERR;
+      assign s_axi_bid_o     = bid_q;
+      wire aw_hs_c         = s_axi_awvalid_i && s_axi_awready_o;
+      wire w_hs_c          = s_axi_wvalid_i  && s_axi_wready_o;
+      wire flash_wr_err_c  = aw_hold_q && w_hold_q && !bvalid_q;
+
+      typedef enum logic [3:0] {
+        RST_SCRUB      = 4'd0,
+        RST_IDLE       = 4'd1,
+        RST_LOOKUP     = 4'd2,
+        RST_HIT_RD     = 4'd3,
+        RST_MISS_SPI   = 4'd4,
+        RST_MISS_RD    = 4'd5,
+        RST_PREF_CHK   = 4'd6,
+        RST_PREF_SPI   = 4'd7,
+        RST_PREF_ABORT = 4'd8
+      } ro_st_e;
+
+      ro_st_e            st_q;
+      logic [LINE_W-1:0] req_line_q;
+      logic [1:0]        req_off_q, req_len_q, req_beat_q, req_id_q;
+      logic              req_pending_q;
+      logic              victim_way_q;
+      logic              hit_way_q;
+      logic              flush_pend_q;
+      logic [1:0]        spi_beat_q;
+      logic              spi_sent_q;
+      logic              pref_pend_q;
+      logic [LINE_W-1:0] pref_line_q;
+      logic              pref_abort_for_dm_q;
+      logic              spi_mmio_busy_q;
+      logic [31:0]       pmu_hits_q, pmu_misses_q, pmu_pref_issued_q, pmu_pref_hits_q;
+
+      wire [SET_W-1:0]   ar_set_w   = line_to_set(s_axi_araddr_i[24:5]);
+      wire [SET_W-1:0]   req_set_w  = line_to_set(req_line_q);
+      wire [TAG_W-1:0]   req_tag_w  = req_line_q[LINE_W-1:SET_W];
+      wire [SET_W-1:0]   pref_set_w = line_to_set(pref_line_q);
+      wire [TAG_W-1:0]   pref_tag_w = pref_line_q[LINE_W-1:SET_W];
+
+      wire               v0_c        = (rd_tag0_q[TAGRAM_W-1 -: 6] == gen_q);
+      wire               v1_c        = (rd_tag1_q[TAGRAM_W-1 -: 6] == gen_q);
+      wire               p0_c        = rd_tag0_q[TAG_W];
+      wire               p1_c        = rd_tag1_q[TAG_W];
+      wire [TAG_W-1:0]   t0_c        = rd_tag0_q[TAG_W-1:0];
+      wire [TAG_W-1:0]   t1_c        = rd_tag1_q[TAG_W-1:0];
+      wire               hit0_c      = v0_c && (t0_c == req_tag_w);
+      wire               hit1_c      = v1_c && (t1_c == req_tag_w);
+      wire               tag_hit_c   = hit0_c || hit1_c;
+      wire               hit_way_c   = hit1_c;
+      wire               was_pref_c  = hit_way_c ? p1_c : p0_c;
+      wire               pref_hit_c  = (v0_c && (t0_c == pref_tag_w)) ||
+                                       (v1_c && (t1_c == pref_tag_w));
+      wire               vic_way_c   = !v0_c ? 1'b0 : (!v1_c ? 1'b1 : lru_q);
+      wire               need_flush_c = flush_pend_q || flush_i || scrub_pend_q;
+      wire               pref_abort_trig_c = spi_mmio_busy_q || need_flush_c;
+      wire               accept_ar_idle_c = (st_q == RST_IDLE) && !need_flush_c && s_axi_arvalid_i;
+      wire               accept_ar_pref_c = (st_q == RST_PREF_SPI) && !pref_abort_trig_c && s_axi_arvalid_i;
+      wire               do_pref_abort_c  = (st_q == RST_PREF_ABORT) ||
+                                            ((st_q == RST_PREF_SPI) && (pref_abort_trig_c || s_axi_arvalid_i));
+
+      logic                data_rd_en_c, meta_rd_en_c;
+      logic                wr_w_en_c, wr_tag0_en_c, wr_tag1_en_c;
+      logic [SET_W-1:0]    rd_meta_set_c, wr_meta_set_c;
+      logic [SET_W+2:0]    rd_data_addr_c, wr_data_addr_c;
+      logic [TAGRAM_W-1:0] wr_tag_c;
+      wire [1:0]           next_rd_off_c = req_off_q + req_beat_q + 2'd1;
+
+      always_comb begin : comb_ro_bsram
+        data_rd_en_c   = 1'b0;
+        meta_rd_en_c   = 1'b0;
+        rd_meta_set_c  = req_set_w;
+        rd_data_addr_c = {hit_way_c, req_set_w, req_off_q};
+        wr_w_en_c      = 1'b0;
+        wr_data_addr_c = {victim_way_q, req_set_w, spi_beat_q};
+        wr_tag0_en_c   = 1'b0;
+        wr_tag1_en_c   = 1'b0;
+        wr_meta_set_c  = req_set_w;
+        wr_tag_c       = {TAGRAM_W{1'b0}};
+
+        if (st_q == RST_IDLE) begin
+          if (!need_flush_c) begin
+            if (s_axi_arvalid_i) begin
+              meta_rd_en_c  = 1'b1;
+              rd_meta_set_c = ar_set_w;
+            end else if (pref_pend_q && !spi_mmio_busy_q) begin
+              meta_rd_en_c  = 1'b1;
+              rd_meta_set_c = pref_set_w;
+            end
+          end
+        end else if ((st_q == RST_PREF_ABORT) && !xip_busy_i && pref_abort_for_dm_q && req_pending_q) begin
+          meta_rd_en_c  = 1'b1;
+          rd_meta_set_c = req_set_w;
+        end else if ((st_q == RST_LOOKUP) && tag_hit_c) begin
+          data_rd_en_c   = 1'b1;
+          rd_data_addr_c = {hit_way_c, req_set_w, req_off_q};
+        end else if (st_q == RST_MISS_RD) begin
+          data_rd_en_c   = 1'b1;
+          rd_data_addr_c = {victim_way_q, req_set_w, req_off_q};
+        end else if ((st_q == RST_HIT_RD) && s_axi_rready_i && (req_beat_q != req_len_q)) begin
+          data_rd_en_c   = 1'b1;
+          rd_data_addr_c = {hit_way_q, req_set_w, next_rd_off_c};
+        end
+
+        if ((st_q == RST_MISS_SPI) && spi_sent_q && xip_ack_i) begin
+          wr_w_en_c      = 1'b1;
+          wr_data_addr_c = {victim_way_q, req_set_w, spi_beat_q};
+        end else if ((st_q == RST_PREF_SPI) && spi_sent_q && xip_ack_i && !pref_abort_trig_c && !s_axi_arvalid_i) begin
+          wr_w_en_c      = 1'b1;
+          wr_data_addr_c = {victim_way_q, pref_set_w, spi_beat_q};
+        end
+
+        if (st_q == RST_SCRUB) begin
+          wr_meta_set_c = scrub_set_q;
+          wr_tag_c      = {TAGRAM_W{1'b0}};
+          wr_tag0_en_c  = 1'b1;
+          wr_tag1_en_c  = 1'b1;
+        end else if ((st_q == RST_MISS_SPI) && spi_sent_q && xip_ack_i && (spi_beat_q == 2'd3)) begin
+          wr_meta_set_c = req_set_w;
+          wr_tag_c      = {gen_q, 1'b0, req_tag_w};
+          wr_tag0_en_c  = !victim_way_q;
+          wr_tag1_en_c  =  victim_way_q;
+        end else if ((st_q == RST_PREF_SPI) && spi_sent_q && xip_ack_i &&
+                     !pref_abort_trig_c && !s_axi_arvalid_i && (spi_beat_q == 2'd3)) begin
+          wr_meta_set_c = pref_set_w;
+          wr_tag_c      = {gen_q, 1'b1, pref_tag_w};
+          wr_tag0_en_c  = !victim_way_q;
+          wr_tag1_en_c  =  victim_way_q;
+        end else if (st_q == RST_LOOKUP) begin
+          wr_meta_set_c = req_set_w;
+          if (tag_hit_c) begin
+            wr_tag_c     = {gen_q, 1'b0, req_tag_w};
+            wr_tag0_en_c = was_pref_c && !hit_way_c;
+            wr_tag1_en_c = was_pref_c &&  hit_way_c;
+          end else begin
+            wr_tag_c     = {TAGRAM_W{1'b0}};
+            wr_tag0_en_c = !vic_way_c;
+            wr_tag1_en_c =  vic_way_c;
+          end
+        end else if ((st_q == RST_PREF_CHK) && !pref_hit_c && !spi_mmio_busy_q && !need_flush_c) begin
+          wr_meta_set_c = pref_set_w;
+          wr_tag_c      = {TAGRAM_W{1'b0}};
+          wr_tag0_en_c  = !vic_way_c;
+          wr_tag1_en_c  =  vic_way_c;
+        end
+      end
+
+      // Unified 4096 x 64b data BSRAM ({way, set, beat}): 16 SDPBs, ONE 64-bit bus (cuts 384 routing wires & 4:1 mux!)
+      (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] w_mem [0:(8*SETS)-1];
+      always @(posedge clk_i) begin : ff_w_word
+        if (wr_w_en_c)    w_mem[wr_data_addr_c] <= xip_dat_i;
+        if (data_rd_en_c) rd_word64_q           <= w_mem[rd_data_addr_c];
+      end
+
+      always_ff @(posedge clk_i) begin : ff_ro_tag0_bsram
+        if (wr_tag0_en_c) tag0_mem[wr_meta_set_c] <= wr_tag_c;
+        if (meta_rd_en_c) rd_tag0_q               <= tag0_mem[rd_meta_set_c];
+      end
+
+      always_ff @(posedge clk_i) begin : ff_ro_tag1_bsram
+        if (wr_tag1_en_c) tag1_mem[wr_meta_set_c] <= wr_tag_c;
+        if (meta_rd_en_c) rd_tag1_q               <= tag1_mem[rd_meta_set_c];
+      end
+
+      assign s_axi_arready_o       = accept_ar_idle_c || accept_ar_pref_c;
+      assign s_axi_rresp_o         = AXI_RESP_OKAY;
+      assign s_axi_rid_o           = req_id_q;
+      assign s_axi_fill256_valid_o = 1'b0;
+      assign s_axi_fill256_data_o  = 256'd0;
+      assign s_axi_rvalid_o        = (st_q == RST_HIT_RD);
+      assign s_axi_rlast_o         = (req_beat_q == req_len_q);
+      assign s_axi_rdata_o         = rd_word64_q;
+
+      assign xip_we_o     = 1'b0;
+      assign xip_abort_o  = do_pref_abort_c;
+      assign xip_cyc_o    = (st_q == RST_MISS_SPI) || ((st_q == RST_PREF_SPI) && !do_pref_abort_c);
+      assign xip_stb_o    = xip_cyc_o && !spi_sent_q;
+      assign xip_cs_sel_o = (st_q == RST_MISS_SPI) ? req_line_q[19] : pref_line_q[19];
+      assign xip_adr_o    = (st_q == RST_MISS_SPI) ? {req_line_q[18:0],  spi_beat_q, 3'b000}
+                                                   : {pref_line_q[18:0], spi_beat_q, 3'b000};
+      assign xip_wdata_o  = 64'd0;
+      assign xip_wstrb_o  = 8'hFF;
+
+      always_ff @(posedge clk_i) begin : ff_ro_xip
+        if (rst_i) begin
+          st_q                <= RST_SCRUB;
+          gen_q               <= 6'd1;
+          lru_q               <= 1'b0;
+          scrub_set_q         <= {SET_W{1'b0}};
+          scrub_pend_q        <= 1'b0;
+          aw_hold_q           <= 1'b0;
+          aw_id_q             <= 2'd0;
+          w_hold_q            <= 1'b0;
+          bvalid_q            <= 1'b0;
+          bid_q               <= 2'd0;
+          req_line_q          <= {LINE_W{1'b0}};
+          req_off_q           <= 2'd0;
+          req_len_q           <= 2'd0;
+          req_beat_q          <= 2'd0;
+          req_id_q            <= 2'd0;
+          req_pending_q       <= 1'b0;
+          victim_way_q        <= 1'b0;
+          hit_way_q           <= 1'b0;
+          flush_pend_q        <= 1'b0;
+          spi_beat_q          <= 2'd0;
+          spi_sent_q          <= 1'b0;
+          pref_pend_q         <= 1'b0;
+          pref_line_q         <= {LINE_W{1'b0}};
+          pref_abort_for_dm_q <= 1'b0;
+          spi_mmio_busy_q     <= 1'b0;
+          pmu_hits_q          <= 32'd0;
+          pmu_misses_q        <= 32'd0;
+          pmu_pref_issued_q   <= 32'd0;
+          pmu_pref_hits_q     <= 32'd0;
+        end else begin
+          spi_mmio_busy_q <= spi_mmio_req_i || spi_mmio_active_i;
+          if (bvalid_q && s_axi_bready_i) bvalid_q <= 1'b0;
+          if (aw_hs_c) begin aw_hold_q <= 1'b1; aw_id_q <= s_axi_awid_i; end
+          if (w_hs_c)  w_hold_q <= 1'b1;
+          if (flash_wr_err_c) begin
+            aw_hold_q <= 1'b0;
+            w_hold_q  <= 1'b0;
+            bvalid_q  <= 1'b1;
+            bid_q     <= aw_id_q;
+          end
+          if (flush_i) begin
+            pref_pend_q  <= 1'b0;
+            flush_pend_q <= 1'b1;
+          end
+          if (clear_ctrs_i) begin
+            pmu_hits_q        <= 32'd0;
+            pmu_misses_q      <= 32'd0;
+            pmu_pref_issued_q <= 32'd0;
+            pmu_pref_hits_q   <= 32'd0;
+          end
+
+          unique case (st_q)
+            RST_SCRUB: begin
+              if (scrub_set_q == {SET_W{1'b1}}) begin
+                scrub_set_q  <= {SET_W{1'b0}};
+                scrub_pend_q <= 1'b0;
+                gen_q        <= 6'd1;
+                st_q         <= RST_IDLE;
+              end else begin
+                scrub_set_q <= scrub_set_q + SET_W'(1);
+              end
+            end
+
+            RST_IDLE: begin
+              spi_sent_q          <= 1'b0;
+              pref_abort_for_dm_q <= 1'b0;
+              if (scrub_pend_q) begin
+                scrub_set_q  <= {SET_W{1'b0}};
+                scrub_pend_q <= 1'b0;
+                pref_pend_q  <= 1'b0;
+                st_q         <= RST_SCRUB;
+              end else if (flush_pend_q || flush_i) begin
+                pref_pend_q <= 1'b0;
+                if (gen_q != 6'h3F) begin
+                  gen_q        <= gen_q + 6'd1;
+                  flush_pend_q <= 1'b0;
+                end else begin
+                  scrub_set_q  <= {SET_W{1'b0}};
+                  flush_pend_q <= 1'b0;
+                  st_q         <= RST_SCRUB;
+                end
+              end else if (s_axi_arvalid_i) begin
+                req_line_q    <= s_axi_araddr_i[24:5];
+                req_off_q     <= s_axi_araddr_i[4:3];
+                req_len_q     <= (s_axi_arlen_i[1:0] == 2'd3) ? 2'd3 : 2'd0;
+                req_beat_q    <= 2'd0;
+                req_id_q      <= s_axi_arid_i;
+                req_pending_q <= 1'b1;
+                st_q          <= RST_LOOKUP;
+              end else if (pref_pend_q && !spi_mmio_busy_q) begin
+                st_q <= RST_PREF_CHK;
+              end else if (spi_mmio_busy_q) begin
+                pref_pend_q <= 1'b0;
+              end
+            end
+
+            RST_LOOKUP: begin
+              if (tag_hit_c) begin
+                if (!clear_ctrs_i) pmu_hits_q <= pmu_hits_q + 32'd1;
+                hit_way_q <= hit_way_c;
+                lru_q <= ~hit_way_c;
+                if (was_pref_c) begin
+                  if (!clear_ctrs_i) pmu_pref_hits_q <= pmu_pref_hits_q + 32'd1;
+                  if (req_line_q[18:0] != 19'h7FFFF) begin
+                    pref_pend_q <= 1'b1;
+                    pref_line_q <= {req_line_q[19], req_line_q[18:0] + 19'd1};
+                  end
+                end
+                req_beat_q <= 2'd0;
+                st_q       <= RST_HIT_RD;
+              end else begin
+                if (!clear_ctrs_i) pmu_misses_q <= pmu_misses_q + 32'd1;
+                victim_way_q <= vic_way_c;
+                lru_q        <= ~vic_way_c;
+                spi_beat_q   <= 2'd0;
+                spi_sent_q   <= 1'b0;
+                st_q         <= RST_MISS_SPI;
+              end
+            end
+
+            RST_HIT_RD: begin
+              if (s_axi_rready_i) begin
+                if (req_beat_q == req_len_q) begin
+                  req_pending_q <= 1'b0;
+                  st_q          <= RST_IDLE;
+                end else begin
+                  req_beat_q <= req_beat_q + 2'd1;
+                end
+              end
+            end
+
+            RST_MISS_SPI: begin
+              if (!spi_sent_q) begin
+                spi_sent_q <= 1'b1;
+              end else if (xip_ack_i) begin
+                spi_sent_q <= 1'b0;
+                if (spi_beat_q == 2'd3) begin
+                  req_beat_q <= 2'd0;
+                  if (req_line_q[18:0] != 19'h7FFFF) begin
+                    pref_pend_q <= 1'b1;
+                    pref_line_q <= {req_line_q[19], req_line_q[18:0] + 19'd1};
+                  end
+                  st_q <= RST_MISS_RD;
+                end else begin
+                  spi_beat_q <= spi_beat_q + 2'd1;
+                end
+              end
+            end
+
+            RST_MISS_RD: begin
+              hit_way_q  <= victim_way_q;
+              req_beat_q <= 2'd0;
+              st_q       <= RST_HIT_RD;
+            end
+
+            RST_PREF_CHK: begin
+              pref_pend_q <= 1'b0;
+              if (pref_hit_c || spi_mmio_busy_q || need_flush_c) begin
+                st_q <= RST_IDLE;
+              end else begin
+                if (!clear_ctrs_i) pmu_pref_issued_q <= pmu_pref_issued_q + 32'd1;
+                victim_way_q <= vic_way_c;
+                spi_beat_q   <= 2'd0;
+                spi_sent_q   <= 1'b0;
+                st_q         <= RST_PREF_SPI;
+              end
+            end
+
+            RST_PREF_SPI: begin
+              if (pref_abort_trig_c) begin
+                spi_sent_q          <= 1'b0;
+                pref_abort_for_dm_q <= 1'b0;
+                st_q                <= RST_PREF_ABORT;
+              end else if (accept_ar_pref_c) begin
+                req_line_q          <= s_axi_araddr_i[24:5];
+                req_off_q           <= s_axi_araddr_i[4:3];
+                req_len_q           <= (s_axi_arlen_i[1:0] == 2'd3) ? 2'd3 : 2'd0;
+                req_beat_q          <= 2'd0;
+                req_id_q            <= s_axi_arid_i;
+                req_pending_q       <= 1'b1;
+                spi_sent_q          <= 1'b0;
+                pref_abort_for_dm_q <= 1'b1;
+                st_q                <= RST_PREF_ABORT;
+              end else if (!spi_sent_q) begin
+                spi_sent_q <= 1'b1;
+              end else if (xip_ack_i) begin
+                spi_sent_q <= 1'b0;
+                if (spi_beat_q == 2'd3) st_q <= RST_IDLE;
+                else                    spi_beat_q <= spi_beat_q + 2'd1;
+              end
+            end
+
+            RST_PREF_ABORT: begin
+              spi_sent_q <= 1'b0;
+              if (!xip_busy_i) begin
+                if (pref_abort_for_dm_q && req_pending_q) begin
+                  pref_abort_for_dm_q <= 1'b0;
+                  spi_beat_q          <= 2'd0;
+                  st_q                <= RST_LOOKUP;
+                end else begin
+                  st_q <= RST_IDLE;
+                end
+              end
+            end
+
+            default: st_q <= RST_IDLE;
+          endcase
+        end
+      end
+
+      assign pmu_hits_o        = {32'd0, pmu_hits_q};
+      assign pmu_misses_o      = {32'd0, pmu_misses_q};
+      assign pmu_pref_issued_o = {32'd0, pmu_pref_issued_q};
+      assign pmu_pref_hits_o   = {32'd0, pmu_pref_hits_q};
+      assign pmu_psram_wb_o    = 64'd0;
+      assign xip_flush_busy_o  = flush_pend_q || (st_q == RST_SCRUB);
+    end else begin : g_full_xip
+  // =========================================================================
+  // 1. Unreset Synchronous 1R1W BSRAM Arrays
   //    * Data: 2 ways x 4 x 64b byte-enabled banks x 512 sets = 32 KiB
   //    * Tags: 2 ways x 512 x 21b (`{gen[7:0], dirty, is_pref, tag[10:0]}`)
   //    * LRU : 512 x 1b
@@ -159,8 +599,6 @@ module tang_xip_cache_prefetch #(
   logic                rd_lru_q;
 
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [TAGRAM_W-1:0] tag0_mem [0:SETS-1];
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [TAGRAM_W-1:0] tag1_mem [0:SETS-1];
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic                lru_mem  [0:SETS-1];
 
   logic [7:0]       gen_q;
   logic [SET_W-1:0] scrub_set_q;
@@ -189,8 +627,8 @@ module tang_xip_cache_prefetch #(
   wire aw_hs_c         = s_axi_awvalid_i && s_axi_awready_o;
   wire w_hs_c          = s_axi_wvalid_i  && s_axi_wready_o;
   wire wr_pair_ready_c = aw_hold_q && w_hold_q && !wr_busy_q && !bvalid_q;
-  wire flash_wr_err_c  = wr_pair_ready_c && !aw_word_q[21];
-  wire psram_wr_pend_c = wr_pair_ready_c &&  aw_word_q[21];
+  wire flash_wr_err_c  = RO_XIP_ONLY ? wr_pair_ready_c : (wr_pair_ready_c && !aw_word_q[21]);
+  wire psram_wr_pend_c = RO_XIP_ONLY ? 1'b0            : (wr_pair_ready_c &&  aw_word_q[21]);
 
   // =========================================================================
   // 3. Main Dual-CS XIP/PSRAM Cache + Prefetch + Dirty-Writeback FSM
@@ -255,11 +693,16 @@ module tang_xip_cache_prefetch #(
   logic              spi_mmio_busy_q;
 
   // 64-bit Hardware PMUs
-  logic [63:0]       pmu_hits_q;
-  logic [63:0]       pmu_misses_q;
-  logic [63:0]       pmu_pref_issued_q;
-  logic [63:0]       pmu_pref_hits_q;
-  logic [63:0]       pmu_psram_wb_q;
+`ifdef GOWIN_FPGA_FIT
+  localparam int unsigned XIP_PMU_W = 32;
+`else
+  localparam int unsigned XIP_PMU_W = 64;
+`endif
+  logic [XIP_PMU_W-1:0] pmu_hits_q;
+  logic [XIP_PMU_W-1:0] pmu_misses_q;
+  logic [XIP_PMU_W-1:0] pmu_pref_issued_q;
+  logic [XIP_PMU_W-1:0] pmu_pref_hits_q;
+  logic [XIP_PMU_W-1:0] pmu_psram_wb_q;
 
   wire [SET_W-1:0]   ar_set_w    = line_to_set(s_axi_araddr_i[24:5]);
   wire [SET_W-1:0]   wr_set_w    = line_to_set(aw_word_q[21:2]);
@@ -268,38 +711,39 @@ module tang_xip_cache_prefetch #(
   wire [SET_W-1:0]   pref_set_w  = line_to_set(pref_line_q);
   wire [TAG_W-1:0]   pref_tag_w  = pref_line_q[LINE_W-1:SET_W];
 
-  wire               v0_c        = (rd_tag0_q[20:13] == gen_q);
-  wire               v1_c        = (rd_tag1_q[20:13] == gen_q);
-  wire               d0_c        = rd_tag0_q[12];
-  wire               d1_c        = rd_tag1_q[12];
-  wire               p0_c        = rd_tag0_q[11];
-  wire               p1_c        = rd_tag1_q[11];
+  wire               v0_c        = (rd_tag0_q[TAGRAM_W-1 -: 8] == gen_q);
+  wire               v1_c        = ONE_WAY_LP ? 1'b0 : (rd_tag1_q[TAGRAM_W-1 -: 8] == gen_q);
+  wire               d0_c        = RO_XIP_ONLY ? 1'b0 : rd_tag0_q[TAG_W+1];
+  wire               d1_c        = (RO_XIP_ONLY || ONE_WAY_LP) ? 1'b0 : rd_tag1_q[TAG_W+1];
+  wire               p0_c        = rd_tag0_q[TAG_W];
+  wire               p1_c        = ONE_WAY_LP ? 1'b0 : rd_tag1_q[TAG_W];
   wire [TAG_W-1:0]   t0_c        = rd_tag0_q[TAG_W-1:0];
-  wire [TAG_W-1:0]   t1_c        = rd_tag1_q[TAG_W-1:0];
+  wire [TAG_W-1:0]   t1_c        = ONE_WAY_LP ? {TAG_W{1'b0}} : rd_tag1_q[TAG_W-1:0];
 
   wire               hit0_c      = v0_c && (t0_c == req_tag_w);
-  wire               hit1_c      = v1_c && (t1_c == req_tag_w);
+  wire               hit1_c      = !ONE_WAY_LP && v1_c && (t1_c == req_tag_w);
   wire               tag_hit_c   = hit0_c || hit1_c;
   wire               hit_way_c   = hit1_c && !hit0_c;
   wire               was_pref_c  = hit_way_c ? p1_c : p0_c;
   wire               hit_dirty_c = hit_way_c ? d1_c : d0_c;
 
   wire               pref_hit0_c = v0_c && (t0_c == pref_tag_w);
-  wire               pref_hit1_c = v1_c && (t1_c == pref_tag_w);
+  wire               pref_hit1_c = !ONE_WAY_LP && v1_c && (t1_c == pref_tag_w);
   wire               pref_hit_c  = pref_hit0_c || pref_hit1_c;
 
-  wire               dm_vic_way_c   = !v0_c ? 1'b0 : (!v1_c ? 1'b1 : rd_lru_q);
+  wire               dm_vic_way_c   = ONE_WAY_LP ? 1'b0 : (!v0_c ? 1'b0 : (!v1_c ? 1'b1 : rd_lru_q));
   wire               dm_vic_dirty_c = dm_vic_way_c ? (v1_c && d1_c) : (v0_c && d0_c);
 
   // Speculative prefetch never evicts a dirty PSRAM line (avoids needless writeback stalls!)
-  wire               pf_can_alloc_c = !v0_c || !v1_c || !d0_c || !d1_c;
-  wire               pf_vic_way_c   = !v0_c ? 1'b0
+  wire               pf_can_alloc_c = ONE_WAY_LP ? 1'b1 : (!v0_c || !v1_c || !d0_c || !d1_c);
+  wire               pf_vic_way_c   = ONE_WAY_LP ? 1'b0
+                                    : !v0_c ? 1'b0
                                     : !v1_c ? 1'b1
                                     : (!rd_lru_q && !d0_c) ? 1'b0
                                     : ( rd_lru_q && !d1_c) ? 1'b1
                                     : !d0_c ? 1'b0 : 1'b1;
 
-  wire [255:0]       hit_line256_c  = hit_way_c ? rd_line1_q : rd_line0_q;
+  wire [255:0]       hit_line256_c  = ONE_WAY_LP ? rd_line0_q : (hit_way_c ? rd_line1_q : rd_line0_q);
   wire [255:0]       fill_line256_c = {fill_buf_q[3], fill_buf_q[2], fill_buf_q[1], fill_buf_q[0]};
 
   wire               need_flush_c      = flush_pend_q || flush_i || scrub_pend_q;
@@ -496,46 +940,88 @@ module tang_xip_cache_prefetch #(
       end
     end
 
-    wr_w0_en_c = wr_en_v && !wr_way_v;
-    wr_w1_en_c = wr_en_v &&  wr_way_v;
+    wr_w0_en_c = wr_en_v && (ONE_WAY_LP || !wr_way_v);
+    wr_w1_en_c = !ONE_WAY_LP && wr_en_v && wr_way_v;
   end
 
-  // 2 Ways x 4 x 64b Byte-Enabled Synchronous BSRAM Data Arrays (32 KiB)
+  // Synchronous BSRAM Data Arrays (32 KiB: 1-way 1024x64b under ONE_WAY_LP, or 2-way 512x64b)
   genvar gk, gb;
-  generate
-    for (gk = 0; gk < 4; gk = gk + 1) begin : g_bank
-      wire w0_b_we_c = wr_w0_en_c && (wr_bank_c == 2'(gk));
-      wire w1_b_we_c = wr_w1_en_c && (wr_bank_c == 2'(gk));
-      for (gb = 0; gb < 8; gb = gb + 1) begin : g_byte
-        (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [7:0] w0_mem [0:SETS-1];
-        (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [7:0] w1_mem [0:SETS-1];
+    if (ONE_WAY_LP) begin : g_ro_1w_banks
+      for (gk = 0; gk < 4; gk = gk + 1) begin : g_bank
+        wire w0_b_we_c = wr_w0_en_c && (wr_bank_c == 2'(gk));
+        (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] w0_mem [0:SETS-1];
 
-        always @(posedge clk_i) begin : ff_w0_byte
-          if (w0_b_we_c && wr_strb_c[gb]) w0_mem[wr_data_set_c] <= wr_data_c[gb*8 +: 8];
-          if (data_rd_en_c) rd_line0_q[gk*64 + gb*8 +: 8] <= w0_mem[rd_set_c];
+        always @(posedge clk_i) begin : ff_w0_word
+          if (w0_b_we_c)    w0_mem[wr_data_set_c]           <= wr_data_c;
+          if (data_rd_en_c) rd_line0_q[gk*64 +: 64]         <= w0_mem[rd_set_c];
+        end
+      end
+      assign rd_line1_q = 256'd0;
+      assign rd_tag1_q  = {TAGRAM_W{1'b0}};
+      assign rd_lru_q   = 1'b0;
+      /* verilator lint_off UNUSEDSIGNAL */
+      wire unused_ro1w_w = &{1'b0, wr_strb_c, wr_tag1_en_c, wr_lru_en_c, wr_lru_c, wr_w1_en_c,
+                             rd_line1_q, rd_tag1_q, rd_lru_q};
+      /* verilator lint_on UNUSEDSIGNAL */
+    end else if (RO_XIP_ONLY) begin : g_ro_banks
+      for (gk = 0; gk < 4; gk = gk + 1) begin : g_bank
+        wire w0_b_we_c = wr_w0_en_c && (wr_bank_c == 2'(gk));
+        wire w1_b_we_c = wr_w1_en_c && (wr_bank_c == 2'(gk));
+        (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] w0_mem [0:SETS-1];
+        (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] w1_mem [0:SETS-1];
+
+        always @(posedge clk_i) begin : ff_w0_word
+          if (w0_b_we_c)    w0_mem[wr_data_set_c]           <= wr_data_c;
+          if (data_rd_en_c) rd_line0_q[gk*64 +: 64]         <= w0_mem[rd_set_c];
         end
 
-        always @(posedge clk_i) begin : ff_w1_byte
-          if (w1_b_we_c && wr_strb_c[gb]) w1_mem[wr_data_set_c] <= wr_data_c[gb*8 +: 8];
-          if (data_rd_en_c) rd_line1_q[gk*64 + gb*8 +: 8] <= w1_mem[rd_set_c];
+        always @(posedge clk_i) begin : ff_w1_word
+          if (w1_b_we_c)    w1_mem[wr_data_set_c]           <= wr_data_c;
+          if (data_rd_en_c) rd_line1_q[gk*64 +: 64]         <= w1_mem[rd_set_c];
+        end
+      end
+      /* verilator lint_off UNUSEDSIGNAL */
+      wire unused_ro_strb_w = &{1'b0, wr_strb_c};
+      /* verilator lint_on UNUSEDSIGNAL */
+    end else begin : g_rw_banks
+      for (gk = 0; gk < 4; gk = gk + 1) begin : g_bank
+        wire w0_b_we_c = wr_w0_en_c && (wr_bank_c == 2'(gk));
+        wire w1_b_we_c = wr_w1_en_c && (wr_bank_c == 2'(gk));
+        for (gb = 0; gb < 8; gb = gb + 1) begin : g_byte
+          (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [7:0] w0_mem [0:SETS-1];
+          (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [7:0] w1_mem [0:SETS-1];
+
+          always @(posedge clk_i) begin : ff_w0_byte
+            if (w0_b_we_c && wr_strb_c[gb]) w0_mem[wr_data_set_c] <= wr_data_c[gb*8 +: 8];
+            if (data_rd_en_c) rd_line0_q[gk*64 + gb*8 +: 8] <= w0_mem[rd_set_c];
+          end
+
+          always @(posedge clk_i) begin : ff_w1_byte
+            if (w1_b_we_c && wr_strb_c[gb]) w1_mem[wr_data_set_c] <= wr_data_c[gb*8 +: 8];
+            if (data_rd_en_c) rd_line1_q[gk*64 + gb*8 +: 8] <= w1_mem[rd_set_c];
+          end
         end
       end
     end
-  endgenerate
+
+    if (!ONE_WAY_LP) begin : g_meta_way1
+      (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [TAGRAM_W-1:0] tag1_mem [0:SETS-1];
+      (* ram_style = "block", syn_ramstyle = "block_ram" *) logic                lru_mem  [0:SETS-1];
+
+      always_ff @(posedge clk_i) begin : ff_xip_tag1_bsram
+        if (wr_tag1_en_c) tag1_mem[wr_meta_set_c] <= wr_tag_c;
+        if (meta_rd_en_c) rd_tag1_q               <= tag1_mem[rd_set_c];
+      end
+
+      always_ff @(posedge clk_i) begin : ff_xip_lru_bsram
+        if (wr_lru_en_c)  lru_mem[wr_meta_set_c]  <= wr_lru_c;
+        if (meta_rd_en_c) rd_lru_q                <= lru_mem[rd_set_c];
+      end
+    end
 
   always_ff @(posedge clk_i) begin : ff_xip_tag0_bsram
     if (wr_tag0_en_c) tag0_mem[wr_meta_set_c] <= wr_tag_c;
     if (meta_rd_en_c) rd_tag0_q               <= tag0_mem[rd_set_c];
-  end
-
-  always_ff @(posedge clk_i) begin : ff_xip_tag1_bsram
-    if (wr_tag1_en_c) tag1_mem[wr_meta_set_c] <= wr_tag_c;
-    if (meta_rd_en_c) rd_tag1_q               <= tag1_mem[rd_set_c];
-  end
-
-  always_ff @(posedge clk_i) begin : ff_xip_lru_bsram
-    if (wr_lru_en_c)  lru_mem[wr_meta_set_c]  <= wr_lru_c;
-    if (meta_rd_en_c) rd_lru_q                <= lru_mem[rd_set_c];
   end
 
 `ifndef SYNTHESIS
@@ -677,11 +1163,11 @@ module tang_xip_cache_prefetch #(
       pref_aborted_q      <= 1'b0;
       spi_mmio_busy_q     <= 1'b0;
 
-      pmu_hits_q          <= 64'd0;
-      pmu_misses_q        <= 64'd0;
-      pmu_pref_issued_q   <= 64'd0;
-      pmu_pref_hits_q     <= 64'd0;
-      pmu_psram_wb_q      <= 64'd0;
+      pmu_hits_q          <= '0;
+      pmu_misses_q        <= '0;
+      pmu_pref_issued_q   <= '0;
+      pmu_pref_hits_q     <= '0;
+      pmu_psram_wb_q      <= '0;
     end else begin
       spi_mmio_busy_q <= spi_mmio_req_i || spi_mmio_active_i;
 
@@ -715,11 +1201,11 @@ module tang_xip_cache_prefetch #(
       end
 
       if (clear_ctrs_i) begin
-        pmu_hits_q        <= 64'd0;
-        pmu_misses_q      <= 64'd0;
-        pmu_pref_issued_q <= 64'd0;
-        pmu_pref_hits_q   <= 64'd0;
-        pmu_psram_wb_q    <= 64'd0;
+        pmu_hits_q        <= '0;
+        pmu_misses_q      <= '0;
+        pmu_pref_issued_q <= '0;
+        pmu_pref_hits_q   <= '0;
+        pmu_psram_wb_q    <= '0;
       end
 
       unique case (st_q)
@@ -750,6 +1236,10 @@ module tang_xip_cache_prefetch #(
               // Zero dirty PSRAM lines -> 1-cycle epoch bump flush!
               gen_q        <= gen_q + 8'd1;
               flush_pend_q <= 1'b0;
+            end else if (RO_XIP_ONLY) begin
+              scrub_set_q  <= {SET_W{1'b0}};
+              flush_pend_q <= 1'b0;
+              st_q         <= ST_SCRUB;
             end else begin
               flush_pend_q      <= 1'b1;
               flush_set_q       <= {SET_W{1'b0}};
@@ -789,9 +1279,9 @@ module tang_xip_cache_prefetch #(
 
         ST_LOOKUP: begin
           if (tag_hit_c) begin
-            if (!clear_ctrs_i) pmu_hits_q <= pmu_hits_q + 64'd1;
+            if (!clear_ctrs_i) pmu_hits_q <= pmu_hits_q + XIP_PMU_W'(1);
             if (was_pref_c) begin
-              if (!clear_ctrs_i) pmu_pref_hits_q <= pmu_pref_hits_q + 64'd1;
+              if (!clear_ctrs_i) pmu_pref_hits_q <= pmu_pref_hits_q + XIP_PMU_W'(1);
               if (!req_is_wr_q && (req_line_q[18:0] != 19'h7FFFF)) begin
                 pref_pend_q <= 1'b1;
                 pref_line_q <= {req_line_q[19], req_line_q[18:0] + 19'd1};
@@ -826,7 +1316,7 @@ module tang_xip_cache_prefetch #(
               end
             end
           end else begin
-            if (!clear_ctrs_i) pmu_misses_q <= pmu_misses_q + 64'd1;
+            if (!clear_ctrs_i) pmu_misses_q <= pmu_misses_q + XIP_PMU_W'(1);
             fill_way_q <= dm_vic_way_c;
             spi_beat_q <= 2'd0;
             spi_sent_q <= 1'b0;
@@ -839,7 +1329,7 @@ module tang_xip_cache_prefetch #(
               wb_buf_q[3]    <= dm_vic_way_c ? rd_line1_q[255:192] : rd_line0_q[255:192];
               wb_for_flush_q <= 1'b0;
               dirty_cnt_q    <= dirty_cnt_q - 11'd1;
-              if (!clear_ctrs_i) pmu_psram_wb_q <= pmu_psram_wb_q + 64'd1;
+              if (!clear_ctrs_i) pmu_psram_wb_q <= pmu_psram_wb_q + XIP_PMU_W'(1);
               st_q           <= ST_WB_SPI;
             end else begin
               st_q <= ST_MISS_SPI;
@@ -876,7 +1366,7 @@ module tang_xip_cache_prefetch #(
                 wb_buf_q[2]       <= fill_buf_q[2];
                 wb_buf_q[3]       <= fill_buf_q[3];
                 dirty_cnt_q       <= dirty_cnt_q - 11'd1;
-                if (!clear_ctrs_i) pmu_psram_wb_q <= pmu_psram_wb_q + 64'd1;
+                if (!clear_ctrs_i) pmu_psram_wb_q <= pmu_psram_wb_q + XIP_PMU_W'(1);
                 st_q              <= ST_WB_SPI;
               end else if (flush_set_q == {SET_W{1'b1}}) begin
                 flush_pend_q <= 1'b0;
@@ -939,7 +1429,7 @@ module tang_xip_cache_prefetch #(
           if (pref_hit_c || !pf_can_alloc_c || spi_mmio_busy_q || need_flush_c || psram_wr_pend_c) begin
             st_q <= ST_IDLE;
           end else begin
-            if (!clear_ctrs_i) pmu_pref_issued_q <= pmu_pref_issued_q + 64'd1;
+            if (!clear_ctrs_i) pmu_pref_issued_q <= pmu_pref_issued_q + XIP_PMU_W'(1);
             pref_way_q <= pf_vic_way_c;
             spi_beat_q <= 2'd0;
             spi_sent_q <= 1'b0;
@@ -969,8 +1459,8 @@ module tang_xip_cache_prefetch #(
               fill_buf_q[2] <= pref_buf_q[2];
               fill_buf_q[3] <= pref_buf_q[3];
               if (!clear_ctrs_i) begin
-                pmu_hits_q      <= pmu_hits_q + 64'd1;
-                pmu_pref_hits_q <= pmu_pref_hits_q + 64'd1;
+                pmu_hits_q      <= pmu_hits_q + XIP_PMU_W'(1);
+                pmu_pref_hits_q <= pmu_pref_hits_q + XIP_PMU_W'(1);
               end
               if (spi_sent_q && xip_ack_i) begin
                 spi_sent_q             <= 1'b0;
@@ -1059,9 +1549,9 @@ module tang_xip_cache_prefetch #(
               end
             end
           end else if (tag_hit_c && (pref_set_w != req_set_w)) begin
-            if (!clear_ctrs_i) pmu_hits_q <= pmu_hits_q + 64'd1;
+            if (!clear_ctrs_i) pmu_hits_q <= pmu_hits_q + XIP_PMU_W'(1);
             if (was_pref_c && !clear_ctrs_i) begin
-              pmu_pref_hits_q <= pmu_pref_hits_q + 64'd1;
+              pmu_pref_hits_q <= pmu_pref_hits_q + XIP_PMU_W'(1);
             end
             fill_buf_q[0] <= hit_line256_c[63:0];
             fill_buf_q[1] <= hit_line256_c[127:64];
@@ -1153,7 +1643,7 @@ module tang_xip_cache_prefetch #(
             wb_buf_q[3]    <= rd_line0_q[255:192];
             wb_for_flush_q <= 1'b1;
             dirty_cnt_q    <= dirty_cnt_q - 11'd1;
-            if (!clear_ctrs_i) pmu_psram_wb_q <= pmu_psram_wb_q + 64'd1;
+            if (!clear_ctrs_i) pmu_psram_wb_q <= pmu_psram_wb_q + XIP_PMU_W'(1);
             if (w1_dirty_v) begin
               flush_way1_pend_q <= 1'b1;
               flush_line1_q     <= tag_set_to_line(flush_set_q, t1_c);
@@ -1176,7 +1666,7 @@ module tang_xip_cache_prefetch #(
             wb_for_flush_q    <= 1'b1;
             flush_way1_pend_q <= 1'b0;
             dirty_cnt_q       <= dirty_cnt_q - 11'd1;
-            if (!clear_ctrs_i) pmu_psram_wb_q <= pmu_psram_wb_q + 64'd1;
+            if (!clear_ctrs_i) pmu_psram_wb_q <= pmu_psram_wb_q + XIP_PMU_W'(1);
             spi_beat_q        <= 2'd0;
             spi_sent_q        <= 1'b0;
             st_q              <= ST_WB_SPI;
@@ -1195,13 +1685,15 @@ module tang_xip_cache_prefetch #(
     end
   end
 
-  assign pmu_hits_o        = pmu_hits_q;
-  assign pmu_misses_o      = pmu_misses_q;
-  assign pmu_pref_issued_o = pmu_pref_issued_q;
-  assign pmu_pref_hits_o   = pmu_pref_hits_q;
-  assign pmu_psram_wb_o    = pmu_psram_wb_q;
+  assign pmu_hits_o        = 64'(pmu_hits_q);
+  assign pmu_misses_o      = 64'(pmu_misses_q);
+  assign pmu_pref_issued_o = 64'(pmu_pref_issued_q);
+  assign pmu_pref_hits_o   = 64'(pmu_pref_hits_q);
+  assign pmu_psram_wb_o    = 64'(pmu_psram_wb_q);
   assign xip_flush_busy_o  = flush_pend_q || (st_q == ST_FLUSH_RD) || (st_q == ST_FLUSH_CHK) ||
                              ((st_q == ST_WB_SPI) && wb_for_flush_q) || (st_q == ST_SCRUB);
+    end
+  endgenerate
 
 endmodule : tang_xip_cache_prefetch
 

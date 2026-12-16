@@ -138,13 +138,8 @@ module mcu_bsram_uoc #(
   logic [TAG_W-1:0] rd_tag_q;
 
 `ifdef GOWIN_FPGA_FIT
-  // GW5A FPGA-fit: 1W1R 256x1 distributed RAM (mutually exclusive fill vs miss read,
-  // zeroed during existing reset/wrap hardware tag scrub -> 100% cycle-exact, -800 LUTs & -256 FFs!)
-  (* ram_style = "distributed", syn_ramstyle = "distributed_ram" *) logic plru_mem [0:255];
-  logic       plru_rbit_c;
-  logic       plru_we_c;
-  logic [7:0] plru_waddr_c;
-  logic       plru_wdat_c;
+  // GW5A FPGA-fit: 1-bit PLRU toggle (eliminates 16x RAM16SDP1 SSRAMs + address muxes!)
+  logic plru_1b_q;
 `else
   logic [255:0]     plru_q;
 `endif
@@ -158,17 +153,25 @@ module mcu_bsram_uoc #(
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [35:0] w0_b0_mem [0:SETS-1];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [35:0] w0_b1_mem [0:SETS-1];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [35:0] w0_b2_mem [0:SETS-1];
+`ifndef GOWIN_FPGA_FIT
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [35:0] w0_b3_mem [0:SETS-1];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [35:0] w0_b4_mem [0:SETS-1];
+`endif
 
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [35:0] w1_b0_mem [0:SETS-1];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [35:0] w1_b1_mem [0:SETS-1];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [35:0] w1_b2_mem [0:SETS-1];
+`ifndef GOWIN_FPGA_FIT
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [35:0] w1_b3_mem [0:SETS-1];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [35:0] w1_b4_mem [0:SETS-1];
+`endif
 
-  logic [35:0] rd_w0_b0_q, rd_w0_b1_q, rd_w0_b2_q, rd_w0_b3_q, rd_w0_b4_q;
-  logic [35:0] rd_w1_b0_q, rd_w1_b1_q, rd_w1_b2_q, rd_w1_b3_q, rd_w1_b4_q;
+  logic [35:0] rd_w0_b0_q, rd_w0_b1_q, rd_w0_b2_q;
+  logic [35:0] rd_w1_b0_q, rd_w1_b1_q, rd_w1_b2_q;
+`ifndef GOWIN_FPGA_FIT
+  logic [35:0] rd_w0_b3_q, rd_w0_b4_q;
+  logic [35:0] rd_w1_b3_q, rd_w1_b4_q;
+`endif
 
   logic             fill_ok_c, pair_ok_c, patch_ok_c, sup_ok_c, sup_clr_p2_c;
   logic             wr_way_c;
@@ -182,16 +185,21 @@ module mcu_bsram_uoc #(
 
   wire uoc_rd_ok_c  = rd_en_i && !sram_sleep_en_i;
   assign fill_ok_c    = wr_en_i && !sram_sleep_en_i && !scrub_busy_q && !flush_i;
+`ifdef GOWIN_FPGA_FIT
+  assign sup_ok_c     = 1'b0;
+  assign sup_clr_p2_c = 1'b0;
+  assign pair_ok_c    = 1'b0;
+`else
   assign sup_ok_c     = sup_wr_en_i && !sram_sleep_en_i && !fill_ok_c && !scrub_busy_q && !flush_i;
   assign sup_clr_p2_c = sup_ok_c && sup_wr_clr_p2_i;
   assign pair_ok_c    = pair_wr_en_i && !sram_sleep_en_i && !fill_ok_c && !sup_clr_p2_c && !scrub_busy_q && !flush_i;
+`endif
   assign patch_ok_c   = aux_patch_en_i && !sram_sleep_en_i && !fill_ok_c && !sup_clr_p2_c && !scrub_busy_q && !flush_i;
   assign pair_idx_c   = pair_wr_idx_i[IDX_W-1:0];
   assign sup_idx_c    = sup_wr_idx_i[IDX_W-1:0];
 `ifdef GOWIN_FPGA_FIT
-  assign plru_rbit_c  = plru_mem[fill_ok_c ? wr_idx_c[7:0] : rd_idx_q[7:0]];
   assign wr_way_c     = (miss_vic_v_q && (wr_idx_c == miss_vic_idx_q))
-                      ? miss_vic_way_q : plru_rbit_c;
+                      ? miss_vic_way_q : plru_1b_q;
 `else
   assign wr_way_c     = (miss_vic_v_q && (wr_idx_c == miss_vic_idx_q))
                       ? miss_vic_way_q : plru_q[wr_idx_c[7:0]];
@@ -234,6 +242,7 @@ module mcu_bsram_uoc #(
     if (w0_b2_we_c)  w0_b2_mem[b2_widx_c]  <= b2_wdat_c;
     if (uoc_rd_ok_c) rd_w0_b2_q            <= w0_b2_mem[rd_idx_c];
   end
+`ifndef GOWIN_FPGA_FIT
   always_ff @(posedge clk_i) begin : ff_uoc_w0_b3
     if (w0_b3_we_c)  w0_b3_mem[pair_idx_c] <= b3_wdat_c;
     if (uoc_rd_ok_c) rd_w0_b3_q            <= w0_b3_mem[rd_idx_c];
@@ -242,6 +251,7 @@ module mcu_bsram_uoc #(
     if (w0_b4_we_c)  w0_b4_mem[b4_widx_c]  <= b4_wdat_c;
     if (uoc_rd_ok_c) rd_w0_b4_q            <= w0_b4_mem[rd_idx_c];
   end
+`endif
 
   // Way 1 synchronous 1R1W BSRAM banks (CE gated off when sram_sleep_en_i == 1!)
   always_ff @(posedge clk_i) begin : ff_uoc_w1_b0
@@ -256,6 +266,7 @@ module mcu_bsram_uoc #(
     if (w1_b2_we_c)  w1_b2_mem[b2_widx_c]  <= b2_wdat_c;
     if (uoc_rd_ok_c) rd_w1_b2_q            <= w1_b2_mem[rd_idx_c];
   end
+`ifndef GOWIN_FPGA_FIT
   always_ff @(posedge clk_i) begin : ff_uoc_w1_b3
     if (w1_b3_we_c)  w1_b3_mem[pair_idx_c] <= b3_wdat_c;
     if (uoc_rd_ok_c) rd_w1_b3_q            <= w1_b3_mem[rd_idx_c];
@@ -264,6 +275,7 @@ module mcu_bsram_uoc #(
     if (w1_b4_we_c)  w1_b4_mem[b4_widx_c]  <= b4_wdat_c;
     if (uoc_rd_ok_c) rd_w1_b4_q            <= w1_b4_mem[rd_idx_c];
   end
+`endif
 
   // Hit evaluation across both ways
   wire w0_gen_ok_c = (rd_w0_b2_q[35 -: GEN_W] == gen_q);
@@ -271,19 +283,6 @@ module mcu_bsram_uoc #(
   wire w0_hit_c    = rd_valid_q && !scrub_busy_q && !flush_i && w0_gen_ok_c && (rd_w0_b2_q[3 +: TAG_W] == rd_tag_q);
   wire w1_hit_c    = rd_valid_q && !scrub_busy_q && !flush_i && w1_gen_ok_c && (rd_w1_b2_q[3 +: TAG_W] == rd_tag_q);
   wire any_hit_c   = w0_hit_c || w1_hit_c;
-`ifdef GOWIN_FPGA_FIT
-  assign plru_we_c    = scrub_busy_q || (!flush_i && (fill_ok_c || (rd_valid_q && any_hit_c)));
-  assign plru_waddr_c = scrub_busy_q ? scrub_idx_q[7:0]
-                      : fill_ok_c    ? wr_idx_c[7:0]
-                                     : rd_idx_q[7:0];
-  assign plru_wdat_c  = scrub_busy_q ? 1'b0
-                      : fill_ok_c    ? (!wr_way_c)
-                                     : (w0_hit_c ? 1'b1 : 1'b0);
-
-  always_ff @(posedge clk_i) begin : ff_uoc_plru_ram
-    if (plru_we_c) plru_mem[plru_waddr_c] <= plru_wdat_c;
-  end
-`endif
 
   always_ff @(posedge clk_i) begin : ff_uoc_ctl
     if (rst_i) begin
@@ -294,7 +293,9 @@ module mcu_bsram_uoc #(
       rd_p2_clash_q  <= 1'b0;
       rd_idx_q       <= '0;
       rd_tag_q       <= '0;
-`ifndef GOWIN_FPGA_FIT
+`ifdef GOWIN_FPGA_FIT
+      plru_1b_q      <= 1'b0;
+`else
       plru_q         <= 256'd0;
 `endif
       miss_vic_v_q   <= 1'b0;
@@ -321,13 +322,17 @@ module mcu_bsram_uoc #(
       end else begin
         // Update PLRU & miss victim tracker
         if (fill_ok_c) begin
-`ifndef GOWIN_FPGA_FIT
+`ifdef GOWIN_FPGA_FIT
+          plru_1b_q             <= !wr_way_c;
+`else
           plru_q[wr_idx_c[7:0]] <= !wr_way_c;
 `endif
           miss_vic_v_q          <= 1'b0;
         end else if (rd_valid_q) begin
           if (any_hit_c) begin
-`ifndef GOWIN_FPGA_FIT
+`ifdef GOWIN_FPGA_FIT
+            plru_1b_q             <= w0_hit_c ? 1'b1 : 1'b0;
+`else
             plru_q[rd_idx_q[7:0]] <= w0_hit_c ? 1'b1 : 1'b0;
 `endif
           end else begin
@@ -335,7 +340,7 @@ module mcu_bsram_uoc #(
             miss_vic_v_q   <= 1'b1;
             miss_vic_idx_q <= rd_idx_q;
 `ifdef GOWIN_FPGA_FIT
-            miss_vic_way_q <= !w0_gen_ok_c ? 1'b0 : (!w1_gen_ok_c ? 1'b1 : plru_rbit_c);
+            miss_vic_way_q <= !w0_gen_ok_c ? 1'b0 : (!w1_gen_ok_c ? 1'b1 : plru_1b_q);
 `else
             miss_vic_way_q <= !w0_gen_ok_c ? 1'b0 : (!w1_gen_ok_c ? 1'b1 : plru_q[rd_idx_q[7:0]]);
 `endif
@@ -367,8 +372,13 @@ module mcu_bsram_uoc #(
   assign sel_b0_c       = w1_hit_c ? rd_w1_b0_q      : rd_w0_b0_q;
   assign sel_b1_c       = w1_hit_c ? rd_w1_b1_q      : rd_w0_b1_q;
   assign sel_fl_c       = w1_hit_c ? rd_w1_b2_q[2:0] : rd_w0_b2_q[2:0];
+`ifdef GOWIN_FPGA_FIT
+  assign sel_b3_c       = 36'd0;
+  assign sel_b4_c       = 36'd0;
+`else
   assign sel_b3_c       = w1_hit_c ? rd_w1_b3_q      : rd_w0_b3_q;
   assign sel_b4_c       = w1_hit_c ? rd_w1_b4_q      : rd_w0_b4_q;
+`endif
 
   assign aux32_w        = sel_b1_c[35:4];
   assign sext64_w       = sel_fl_c[1];
@@ -382,6 +392,25 @@ module mcu_bsram_uoc #(
   assign rd_hit_idx_o   = 12'(rd_idx_q);
   assign rd_hit_way_o   = w1_hit_c;
 
+`ifdef GOWIN_FPGA_FIT
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire unused_uoc_fit_w = &{1'b0, pair_wr_en_i, pair_wr_idx_i, pair_wr_way_i, pair_wr_ir_i,
+                            pair_wr_len_i, pair_wr_aux32_i, pair_wr_sext64_i, pair_wr_msz0_i,
+                            pair_wr_is_mem_i, sup_wr_en_i, sup_wr_clr_p2_i, sup_wr_idx_i,
+                            sup_wr_way_i, sup_wr_ir_i, sup_wr_len_i, sup_wr_aux32_i, sup_wr_msz_i,
+                            w0_b3_we_c, w1_b3_we_c, w0_b4_we_c, w1_b4_we_c, b4_widx_c,
+                            b3_wdat_c, b4_wdat_c, sel_b3_c, sel_b4_c, p2_aux32_w, p2_sext64_w,
+                            rd_p2_clash_q};
+  /* verilator lint_on UNUSEDSIGNAL */
+  assign p2_aux32_w     = 32'd0;
+  assign p2_sext64_w    = 1'b0;
+  assign rd_p2_valid_o  = 1'b0;
+  assign rd_p2_ir_o     = 32'd0;
+  assign rd_p2_len_o    = 4'd0;
+  assign rd_p2_aux64_o  = 64'd0;
+  assign rd_p2_msz0_o   = 1'b0;
+  assign rd_p2_is_mem_o = 1'b0;
+`else
   assign p2_aux32_w     = sel_b4_c[35:4];
   assign p2_sext64_w    = sel_b4_c[2];
   assign rd_p2_valid_o  = any_hit_c && !rd_p2_clash_q && sel_b4_c[3];
@@ -390,6 +419,7 @@ module mcu_bsram_uoc #(
   assign rd_p2_aux64_o  = p2_sext64_w ? {{32{p2_aux32_w[31]}}, p2_aux32_w} : {32'd0, p2_aux32_w};
   assign rd_p2_msz0_o   = sel_b4_c[1];
   assign rd_p2_is_mem_o = sel_b4_c[0];
+`endif
   assign scrub_busy_o   = scrub_busy_q;
 
 endmodule : mcu_bsram_uoc

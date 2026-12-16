@@ -11,7 +11,7 @@ create_clock -name sys_clk -period 20.000 -waveform {0 10} [get_ports {sys_clk}]
 create_clock -name clk_sys_pll -period 100.000 -waveform {0 50.000} [get_nets {clk_sys_pll_w}]
 create_clock -name clk_usb_48m -period 20.800 -waveform {0 10.400} [get_nets {clk_usb_48m_w}]
 create_clock -name ddr_mem_clk -period 3.200  -waveform {0 1.600}  [get_nets {ddr_mem_clk_w}]
-create_clock -name ddr_ui_clk  -period 12.800 -waveform {0 6.400}  [get_pins {u_soc/u_ddr3_subsys/u_ddr3_emif/gw3_top/u_ddr_phy_top/fclkdiv/CLKOUT}]
+create_clock -name ddr_ui_clk  -period 12.800 -waveform {0 6.400}  [get_pins {u_soc/g_slv0_l2_ddr3.u_ddr3_subsys/u_ddr3_emif/gw3_top/u_ddr_phy_top/fclkdiv/CLKOUT}]
 
 // 3. Asynchronous Clock Domain Groups (Glitch-free 2-FF toggle CDC bridges in RTL!)
 set_clock_groups -asynchronous -group [get_clocks {sys_clk}] -group [get_clocks {clk_sys_pll}] -group [get_clocks {clk_usb_48m}] -group [get_clocks {ddr_mem_clk}] -group [get_clocks {ddr_ui_clk}]

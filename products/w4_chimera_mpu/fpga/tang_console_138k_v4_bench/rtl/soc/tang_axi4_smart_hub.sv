@@ -282,7 +282,11 @@ module tang_axi4_smart_hub #(
   logic        m2_awr_u, m2_wr_u, m2_bv_u, m2_ru_u;
   logic [NUM_SLAVES-1:0] s_ru_u;
   /* verilator lint_on UNUSEDSIGNAL */
+`ifdef GOWIN_FPGA_FIT
+  logic        m1_ru_u;
+`else
   logic [256:0] mm_ruser1_c, m1_ruser_w;
+`endif
 
   // M0 Slice (CPU I-Side Read-Only, QoS = 10; bypassed -> saves 196 FFs + 70 LUTs & -1c I$ refill!)
   tang_axi4_reg_slice64 #(.BYPASS(1'b1)) u_m0_slice (
@@ -305,9 +309,13 @@ module tang_axi4_smart_hub #(
       .m_rvalid_i(mm_rvalid[0]), .m_rready_o(ms_rready[0])
   );
 
-  // M1 Slice (CPU D-Side Split R QoS = 10 + 257b L0 Fill Sideband, Posted-STB Write QoS = 6!)
+  // M1 Slice (CPU D-Side Split R QoS = 10 + optional 257b L0 Fill Sideband, Posted-STB Write QoS = 6!)
   tang_axi4_reg_slice64 #(
+`ifdef GOWIN_FPGA_FIT
+      .R_USER_W  (1),
+`else
       .R_USER_W  (257),
+`endif
       .BYPASS_AW (!PIPE_MASTER_WR),
       .BYPASS_W  (!PIPE_MASTER_WR),
       .BYPASS_B  (!PIPE_MASTER_WR),
@@ -321,7 +329,11 @@ module tang_axi4_smart_hub #(
       .s_bid_o(m1_bid_u), .s_bresp_o(m1_bresp_o), .s_bvalid_o(m1_bvalid_o), .s_bready_i(m1_bready_i),
       .s_arid_i(4'd1), .s_araddr_i(m1_araddr_i), .s_arlen_i(m1_arlen_i), .s_arsize_i(3'd3),
       .s_arburst_i(AXI_BURST_INCR), .s_arqos_i(QOS_CPU_DEMAND), .s_arvalid_i(m1_arvalid_i), .s_arready_o(m1_arready_o),
+`ifdef GOWIN_FPGA_FIT
+      .s_rid_o(m1_rid_u), .s_rdata_o(m1_rdata_o), .s_rresp_o(m1_rresp_o), .s_rlast_o(m1_rlast_o), .s_ruser_o(m1_ru_u),
+`else
       .s_rid_o(m1_rid_u), .s_rdata_o(m1_rdata_o), .s_rresp_o(m1_rresp_o), .s_rlast_o(m1_rlast_o), .s_ruser_o(m1_ruser_w),
+`endif
       .s_rvalid_o(m1_rvalid_o), .s_rready_i(m1_rready_i),
       .m_awid_o(ms_awid[1]), .m_awaddr_o(ms_awaddr[1]), .m_awlen_o(ms_awlen[1]), .m_awsize_o(ms_awsize[1]),
       .m_awburst_o(ms_awburst[1]), .m_awqos_o(ms_awqos[1]), .m_awvalid_o(ms_awvalid[1]), .m_awready_i(mm_awready[1]),
@@ -329,7 +341,11 @@ module tang_axi4_smart_hub #(
       .m_bid_i(mm_bid[1]), .m_bresp_i(mm_bresp[1]), .m_bvalid_i(mm_bvalid[1]), .m_bready_o(ms_bready[1]),
       .m_arid_o(ms_arid[1]), .m_araddr_o(ms_araddr[1]), .m_arlen_o(ms_arlen[1]), .m_arsize_o(ms_arsize[1]),
       .m_arburst_o(ms_arburst[1]), .m_arqos_o(ms_arqos[1]), .m_arvalid_o(ms_arvalid[1]), .m_arready_i(mm_arready[1]),
+`ifdef GOWIN_FPGA_FIT
+      .m_rid_i(mm_rid[1]), .m_rdata_i(mm_rdata[1]), .m_rresp_i(mm_rresp[1]), .m_rlast_i(mm_rlast[1]), .m_ruser_i(1'b0),
+`else
       .m_rid_i(mm_rid[1]), .m_rdata_i(mm_rdata[1]), .m_rresp_i(mm_rresp[1]), .m_rlast_i(mm_rlast[1]), .m_ruser_i(mm_ruser1_c),
+`endif
       .m_rvalid_i(mm_rvalid[1]), .m_rready_o(ms_rready[1])
   );
 
@@ -396,16 +412,25 @@ module tang_axi4_smart_hub #(
   logic [NUM_MASTERS-1:0][3:0]         err_wid_q, err_rid_q;
   logic [NUM_MASTERS-1:0][7:0]         err_rlen_q;
   logic [NUM_MASTERS-1:0]              err_bvalid_q, err_rvalid_q;
-  logic [NUM_MASTERS-1:0]              err_wslverr_q, err_rslverr_q, err_rtimeout_q;
-
+  logic [NUM_MASTERS-1:0]              err_wslverr_q, err_rslverr_q;
+`ifndef GOWIN_FPGA_FIT
+  logic [NUM_MASTERS-1:0]              err_rtimeout_q;
   logic [NUM_SLAVES-1:0]               slv_rd_quarantine_q;
   logic [NUM_SLAVES-1:0]               slv_wr_quarantine_q;
   logic [NUM_SLAVES-1:0]               slv_wr_q_send_w_q;
+`else
+  wire  [NUM_MASTERS-1:0]              err_rtimeout_q      = '0;
+  wire  [NUM_SLAVES-1:0]               slv_rd_quarantine_q = '0;
+  wire  [NUM_SLAVES-1:0]               slv_wr_quarantine_q = '0;
+  wire  [NUM_SLAVES-1:0]               slv_wr_q_send_w_q   = '0;
+`endif
 
   logic [NUM_SLAVES-1:0][NUM_MASTERS-1:0] s_wr_req, s_wr_gnt, s_rd_req, s_rd_gnt;
   logic [NUM_SLAVES-1:0][M_IDX_W-1:0]     s_wr_win, s_rd_win;
   logic [NUM_SLAVES-1:0]                  s_wr_vld, s_rd_vld;
+`ifndef GOWIN_FPGA_FIT
   logic [NUM_SLAVES-1:0][18:0]            s_wr_wdog_q, s_rd_wdog_q;
+`endif
   logic [NUM_SLAVES-1:0]                  s_wr_timeout, s_rd_timeout;
 
   genvar s_i, m_i;
@@ -416,17 +441,36 @@ module tang_axi4_smart_hub #(
         // fast-terminate via ERR_SLAVE (SLVERR) while downstream sm_arvalid/awvalid remain 0
         // and sm_rready/bready=1 keep sinking late orphans (ZERO Txn #2 master deadlock!).
         assign s_wr_req[s_i][m_i] = wr_busy_q[m_i] && (wr_tgt_q[m_i] == S_IDX_W'(s_i));
+`ifdef GOWIN_FPGA_FIT
+        assign s_rd_req[s_i][m_i] = ((m_i == 2) && (s_i != 0))
+                                  ? 1'b0
+                                  : (rd_busy_q[m_i] && (rd_tgt_q[m_i] == S_IDX_W'(s_i)));
+`else
         assign s_rd_req[s_i][m_i] = rd_busy_q[m_i] && (rd_tgt_q[m_i] == S_IDX_W'(s_i));
+`endif
       end
 
+`ifdef GOWIN_FPGA_FIT
+      assign s_wr_timeout[s_i] = 1'b0;
+      assign s_rd_timeout[s_i] = 1'b0;
+`else
       assign s_wr_timeout[s_i] = s_wr_vld[s_i] && (slv_wr_quarantine_q[s_i] ||
           ((TIMEOUT_CYCLES == 262144) ? s_wr_wdog_q[s_i][18] : (s_wr_wdog_q[s_i] >= 19'(TIMEOUT_CYCLES))));
       assign s_rd_timeout[s_i] = s_rd_vld[s_i] && (slv_rd_quarantine_q[s_i] ||
           ((TIMEOUT_CYCLES == 262144) ? s_rd_wdog_q[s_i][18] : (s_rd_wdog_q[s_i] >= 19'(TIMEOUT_CYCLES))));
+`endif
 
+`ifndef GOWIN_FPGA_FIT
       wire s_wr_done_c = (s_wr_vld[s_i] && !slv_wr_quarantine_q[s_i] && ss_bvalid[s_i] && sm_bready[s_i]) || s_wr_timeout[s_i];
+`endif
       wire s_rd_done_c = (s_rd_vld[s_i] && !slv_rd_quarantine_q[s_i] && ss_rvalid[s_i] && sm_rready[s_i] && ss_rlast[s_i]) || s_rd_timeout[s_i];
 
+`ifdef GOWIN_FPGA_FIT
+      // GW5AST-138B FPGA-Fit: M0 (I-fetch) and M2 (LCD DMA) are read-only; M1 (D-side) is the sole writer.
+      assign s_wr_gnt[s_i] = {1'b0, s_wr_req[s_i][1], 1'b0};
+      assign s_wr_win[s_i] = 2'd1;
+      assign s_wr_vld[s_i] = s_wr_req[s_i][1];
+`else
       rr_arbiter #(
           .N            (NUM_MASTERS),
           .ENABLE_AGING (1'b1),
@@ -442,10 +486,15 @@ module tang_axi4_smart_hub #(
           .idx_o   (s_wr_win[s_i]),
           .valid_o (s_wr_vld[s_i])
       );
+`endif
 
       rr_arbiter #(
           .N            (NUM_MASTERS),
+`ifdef GOWIN_FPGA_FIT
+          .ENABLE_AGING (1'b0),
+`else
           .ENABLE_AGING (1'b1),
+`endif
           .AGING_MAX    (AGING_MAX)
       ) u_rd_arb (
           .clk_i   (clk_i),
@@ -459,6 +508,7 @@ module tang_axi4_smart_hub #(
           .valid_o (s_rd_vld[s_i])
       );
 
+`ifndef GOWIN_FPGA_FIT
       always_ff @(posedge clk_i) begin : ff_wdog
         if (!rst_ni) begin
           s_wr_wdog_q[s_i] <= 19'd0;
@@ -477,6 +527,7 @@ module tang_axi4_smart_hub #(
           end
         end
       end
+`endif
     end
   endgenerate
 
@@ -517,6 +568,20 @@ module tang_axi4_smart_hub #(
         sm_wvalid[s] = slv_wr_q_send_w_q[s];
         sm_bready[s] = 1'b1;
       end else if (s_wr_vld[s] && !s_wr_timeout[s]) begin
+`ifdef GOWIN_FPGA_FIT
+        sm_awid[s]    = ms_awid[1];
+        sm_awaddr[s]  = ms_awaddr[1];
+        sm_awlen[s]   = ms_awlen[1];
+        sm_awsize[s]  = ms_awsize[1];
+        sm_awburst[s] = ms_awburst[1];
+        sm_awqos[s]   = ms_awqos[1];
+        sm_awvalid[s] = ms_awvalid[1] && !wr_aw_sent_q[1];
+        sm_wdata[s]   = ms_wdata[1];
+        sm_wstrb[s]   = ms_wstrb[1];
+        sm_wlast[s]   = ms_wlast[1];
+        sm_wvalid[s]  = ms_wvalid[1] && !wr_w_done_q[1];
+        sm_bready[s]  = ms_bready[1];
+`else
         sm_awid[s]    = ms_awid[s_wr_win[s]];
         sm_awaddr[s]  = ms_awaddr[s_wr_win[s]];
         sm_awlen[s]   = ms_awlen[s_wr_win[s]];
@@ -529,6 +594,7 @@ module tang_axi4_smart_hub #(
         sm_wlast[s]   = ms_wlast[s_wr_win[s]];
         sm_wvalid[s]  = ms_wvalid[s_wr_win[s]] && !wr_w_done_q[s_wr_win[s]];
         sm_bready[s]  = ms_bready[s_wr_win[s]];
+`endif
       end
       if (slv_rd_quarantine_q[s]) begin
         // Quarantine sink: absorb and discard all orphaned read beats until ss_rlast[s]
@@ -586,7 +652,11 @@ module tang_axi4_smart_hub #(
           mm_rresp[m]   = err_rslverr_q[m] ? AXI_RESP_SLVERR : AXI_RESP_DECERR;
           mm_rlast[m]   = (err_rlen_q[m] == 8'd0);
         end else begin
+`ifdef GOWIN_FPGA_FIT
+          sr_v = (m == 2) ? '0 : rd_tgt_q[m][$clog2(NUM_SLAVES)-1:0];
+`else
           sr_v = rd_tgt_q[m][$clog2(NUM_SLAVES)-1:0];
+`endif
           if (s_rd_gnt[sr_v][m] && !s_rd_timeout[sr_v]) begin
             mm_arready[m] = ss_arready[sr_v] && !rd_ar_sent_q[m];
             mm_rvalid[m]  = ss_rvalid[sr_v];
@@ -601,6 +671,12 @@ module tang_axi4_smart_hub #(
   end
 
   // Direct 256-Bit SLV0 (Main SRAM/L2) + SLV1 (XIP$/PSRAM) -> Core-Internal Tile-L0 Line-Fill Return (Skid-aligned with M1 R!)
+`ifdef GOWIN_FPGA_FIT
+  // GW5AST-138B FPGA-Fit: L1D gathers 4x64b AXI4 bursts & feeds 1-cycle 256b fills straight into Tile-L0 inside u_cpu,
+  // eliminating 1,024 cross-chip SoC fill256 wires + 512 skid FFs across L2/OCSRAM/XIP/Hub!
+  assign m1_fill256_valid_o = 1'b0;
+  assign m1_fill256_data_o  = 256'd0;
+`else
   wire         mm_fill256_s0_v_c = rd_busy_q[1] && (rd_tgt_q[1] == 3'd0) && s_rd_gnt[0][1] &&
                                    !s_rd_timeout[0] && s0_fill256_valid_i;
   wire         mm_fill256_s1_v_c = rd_busy_q[1] && (rd_tgt_q[1] == 3'd1) && s_rd_gnt[1][1] &&
@@ -609,17 +685,29 @@ module tang_axi4_smart_hub #(
   wire [255:0] mm_fill256_d_c    = mm_fill256_s1_v_c ? s1_fill256_data_i : s0_fill256_data_i;
   assign mm_ruser1_c             = {mm_fill256_v_c, mm_fill256_d_c};
   assign {m1_fill256_valid_o, m1_fill256_data_o} = m1_ruser_w;
+`endif
 
   // =========================================================================
   // 5. Per-Master Tracker FSMs + Pipelined 64-Bit Telemetry Counters
   // =========================================================================
-  logic [63:0] txn_cnt_q, err_cnt_q;
+`ifdef GOWIN_FPGA_FIT
+  localparam int unsigned HUB_PMU_W = 32;
+`else
+  localparam int unsigned HUB_PMU_W = 64;
+`endif
+  logic [HUB_PMU_W-1:0] txn_cnt_q, err_cnt_q;
   logic [2:0]  txn_inc_q, err_inc_q;
+`ifndef GOWIN_FPGA_FIT
   logic        timeout_sticky_q;
+`endif
 
-  assign perf_txn_cnt_o  = txn_cnt_q;
-  assign perf_err_cnt_o  = err_cnt_q;
+  assign perf_txn_cnt_o  = 64'(txn_cnt_q);
+  assign perf_err_cnt_o  = 64'(err_cnt_q);
+`ifdef GOWIN_FPGA_FIT
+  assign timeout_alert_o = 1'b0;
+`else
   assign timeout_alert_o = timeout_sticky_q;
+`endif
 
   always_ff @(posedge clk_i) begin : ff_hub_trackers
     if (!rst_ni) begin
@@ -637,19 +725,22 @@ module tang_axi4_smart_hub #(
       err_rvalid_q     <= '0;
       err_wslverr_q       <= '0;
       err_rslverr_q       <= '0;
+`ifndef GOWIN_FPGA_FIT
       err_rtimeout_q      <= '0;
       slv_rd_quarantine_q <= '0;
       slv_wr_quarantine_q <= '0;
       slv_wr_q_send_w_q   <= '0;
-      txn_cnt_q           <= 64'd0;
-      err_cnt_q           <= 64'd0;
+      timeout_sticky_q    <= 1'b0;
+`endif
+      txn_cnt_q           <= '0;
+      err_cnt_q           <= '0;
       txn_inc_q           <= 3'd0;
       err_inc_q           <= 3'd0;
-      timeout_sticky_q    <= 1'b0;
     end else begin
       automatic logic [2:0] t_inc_v = 3'd0;
       automatic logic [2:0] e_inc_v = 3'd0;
 
+`ifndef GOWIN_FPGA_FIT
       if (|s_wr_timeout || |s_rd_timeout) timeout_sticky_q <= 1'b1;
 
       // Per-Slave Post-Timeout Orphan Response Quarantine State Machines
@@ -675,12 +766,18 @@ module tang_axi4_smart_hub #(
           slv_wr_q_send_w_q[s]   <= !wr_w_done_q[s_wr_win[s]];
         end
       end
+`endif
 
       for (int m = 0; m < int'(NUM_MASTERS); m = m + 1) begin
         automatic logic [$clog2(NUM_SLAVES)-1:0] sw_m_v = wr_tgt_q[m][$clog2(NUM_SLAVES)-1:0];
+`ifndef GOWIN_FPGA_FIT
         automatic logic [$clog2(NUM_SLAVES)-1:0] sr_m_v = rd_tgt_q[m][$clog2(NUM_SLAVES)-1:0];
+`endif
 
         // Write Channel Tracker
+`ifdef GOWIN_FPGA_FIT
+        if (m == 1) begin
+`endif
         if (!wr_busy_q[m]) begin
           if (ms_awvalid[m]) begin
             wr_busy_q[m]     <= 1'b1;
@@ -712,19 +809,31 @@ module tang_axi4_smart_hub #(
             err_bvalid_q[m] <= 1'b1;
           end
         end
+`ifdef GOWIN_FPGA_FIT
+        end
+`endif
 
         // Read Channel Tracker
         if (!rd_busy_q[m]) begin
           if (ms_arvalid[m]) begin
             rd_busy_q[m]      <= 1'b1;
+`ifdef GOWIN_FPGA_FIT
+            rd_tgt_q[m]       <= (m == 2)
+                               ? (((ms_araddr[2][63:32] == 32'd0) && (ms_araddr[2][31:30] == 2'b01)) ? 3'd0 : S_IDX_W'(ERR_SLAVE))
+                               : decode_target64(ms_araddr[m], ms_arlen[m]);
+`else
             rd_tgt_q[m]       <= decode_target64(ms_araddr[m], ms_arlen[m]);
+`endif
             rd_ar_sent_q[m]   <= 1'b0;
             err_rid_q[m]      <= ms_arid[m];
             err_rslverr_q[m]  <= 1'b0;
+`ifndef GOWIN_FPGA_FIT
             err_rtimeout_q[m] <= 1'b0;
+`endif
             err_rlen_q[m]     <= ms_arlen[m];
             err_rvalid_q[m]   <= 1'b0;
           end
+`ifndef GOWIN_FPGA_FIT
         end else if ((rd_tgt_q[m] != S_IDX_W'(ERR_SLAVE)) &&
                      s_rd_gnt[sr_m_v][m] && s_rd_timeout[sr_m_v]) begin
           // Transition timed-out read cleanly to ERR_SLAVE: counts down remaining err_rlen_q[m]
@@ -733,6 +842,7 @@ module tang_axi4_smart_hub #(
           err_rslverr_q[m]  <= 1'b1;
           err_rtimeout_q[m] <= 1'b1;
           err_rvalid_q[m]   <= rd_ar_sent_q[m];
+`endif
         end else begin
           if (ms_arvalid[m] && mm_arready[m]) begin
             rd_ar_sent_q[m] <= 1'b1;
@@ -742,7 +852,9 @@ module tang_axi4_smart_hub #(
             if (mm_rlast[m]) begin
               rd_busy_q[m]      <= 1'b0;
               err_rvalid_q[m]   <= 1'b0;
+`ifndef GOWIN_FPGA_FIT
               err_rtimeout_q[m] <= 1'b0;
+`endif
               t_inc_v = t_inc_v + 3'd1;
               if (mm_rresp[m] != AXI_RESP_OKAY) e_inc_v = e_inc_v + 3'd1;
             end else if (err_rlen_q[m] != 8'd0) begin
@@ -753,16 +865,18 @@ module tang_axi4_smart_hub #(
       end
 
       if (clear_ctrs_i) begin
-        txn_cnt_q        <= 64'd0;
-        err_cnt_q        <= 64'd0;
+        txn_cnt_q        <= '0;
+        err_cnt_q        <= '0;
         txn_inc_q        <= 3'd0;
         err_inc_q        <= 3'd0;
+`ifndef GOWIN_FPGA_FIT
         timeout_sticky_q <= 1'b0;
+`endif
       end else begin
         txn_inc_q <= t_inc_v;
         err_inc_q <= e_inc_v;
-        txn_cnt_q <= txn_cnt_q + {61'd0, txn_inc_q};
-        err_cnt_q <= err_cnt_q + {61'd0, err_inc_q};
+        txn_cnt_q <= txn_cnt_q + HUB_PMU_W'(txn_inc_q);
+        err_cnt_q <= err_cnt_q + HUB_PMU_W'(err_inc_q);
       end
     end
   end
@@ -1020,10 +1134,17 @@ module tang_axi4_smart_hub #(
   end
 
   /* verilator lint_off UNUSEDSIGNAL */
-  wire unused_hub_ok_w = &{1'b0, m0_awr_u, m0_wr_u, m0_bv_u, m0_bid_u, m0_rid_u, m0_bresp_u,
+  wire unused_hub_ok_w = &{1'b0, (TIMEOUT_CYCLES == 0), m0_awr_u, m0_wr_u, m0_bv_u, m0_bid_u, m0_rid_u, m0_bresp_u,
       m1_bid_u, m1_rid_u, m2_awr_u, m2_wr_u, m2_bv_u, m2_bid_u, m2_rid_u, m2_bresp_u,
+      ms_awid, ms_awaddr, ms_awlen, ms_awsize, ms_awburst, ms_awqos, ms_awvalid,
+      ms_wdata, ms_wstrb, ms_wlast, ms_wvalid, ms_bready, s_wr_win, s_wr_req,
       so_awid, so_awaddr, so_awlen, so_awsize, so_awburst, so_awqos, so_wdata, so_wstrb, so_wlast,
-      so_arid, so_araddr, so_arlen, so_arsize, so_arburst, so_arqos, so_bready, so_rready};
+      so_arid, so_araddr, so_arlen, so_arsize, so_arburst, so_arqos, so_bready, so_rready,
+      s_wr_vld, s_rd_vld, s_rd_win, slv_wr_q_send_w_q, err_rtimeout_q
+`ifdef GOWIN_FPGA_FIT
+      , m1_ru_u, s0_fill256_valid_i, s0_fill256_data_i, s1_fill256_valid_i, s1_fill256_data_i
+`endif
+      };
   /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule : tang_axi4_smart_hub

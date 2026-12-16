@@ -92,8 +92,12 @@ module tang_main_sram_axi #(
 
   localparam int unsigned SRAM_BYTES = MAIN_SRAM_KB * 1024;
   localparam int unsigned SRAM_WORDS = SRAM_BYTES / 8;
+`ifdef GOWIN_FPGA_FIT
+  localparam int unsigned WORD_W     = (SRAM_WORDS <= 1) ? 1 : $clog2(SRAM_WORDS);
+`else
   localparam int unsigned NUM_LINES  = SRAM_BYTES / 32;
   localparam int unsigned LINE_W     = (NUM_LINES <= 1) ? 1 : $clog2(NUM_LINES);
+`endif
 
   localparam logic [1:0] AXI_RESP_OKAY   = 2'b00;
   localparam logic [1:0] AXI_RESP_DECERR = 2'b11;
@@ -102,14 +106,16 @@ module tang_main_sram_axi #(
   // 1. Read & Write State Registers
   // =========================================================================
   logic        rd_active_q;
+`ifndef GOWIN_FPGA_FIT
   logic        rd_fresh_q;
+  logic [255:0] rd_buf_q;
+`endif
   logic        rd_oob_q;
   logic        rd_oob_cntd_q;
   logic [26:0] rd_word_q;
   logic [7:0]  rd_len_q;
   logic [7:0]  rd_beat_q;
   logic [1:0]  rd_id_q;
-  logic [255:0] rd_buf_q;
 
   logic        aw_hold_q;
   logic [26:0] aw_word_q;
@@ -123,9 +129,14 @@ module tang_main_sram_axi #(
   logic [1:0]  bresp_q;
   logic [1:0]  bid_q;
 
-  logic [63:0] pmu_rd_txns_q;
-  logic [63:0] pmu_wr_txns_q;
-  logic [63:0] pmu_oob_errs_q;
+`ifdef GOWIN_FPGA_FIT
+  localparam int unsigned SRAM_PMU_W = 32;
+`else
+  localparam int unsigned SRAM_PMU_W = 64;
+`endif
+  logic [SRAM_PMU_W-1:0] pmu_rd_txns_q;
+  logic [SRAM_PMU_W-1:0] pmu_wr_txns_q;
+  logic [SRAM_PMU_W-1:0] pmu_oob_errs_q;
 
   // =========================================================================
   // 2. Handshake & 1RW Bank Arbitration (Zero Combinational Ready Loops!)
@@ -142,8 +153,12 @@ module tang_main_sram_axi #(
   wire        rd_beat_hs_c   = rd_active_q && s_axi_rready_i;
   wire [26:0] rd_next_word_c = rd_word_q + 27'd1;
   wire        rd_next_oob_c  = (rd_next_word_c >= 27'(SRAM_WORDS));
+`ifdef GOWIN_FPGA_FIT
+  wire        rd_refetch_c   = rd_beat_hs_c && !rd_is_last_c && !rd_next_oob_c;
+`else
   wire        rd_cross_c     = rd_beat_hs_c && !rd_is_last_c && (rd_word_q[1:0] == 2'b11);
   wire        rd_refetch_c   = rd_cross_c && !rd_next_oob_c;
+`endif
 
   wire        aw_hs_c        = s_axi_awvalid_i && s_axi_awready_o;
   wire        w_hs_c         = s_axi_wvalid_i  && s_axi_wready_o;
@@ -158,9 +173,47 @@ module tang_main_sram_axi #(
   wire        eff_wr_oob_c   = (eff_wr_word_c >= 27'(SRAM_WORDS));
 
   wire        sram_rd_en_c   = (ar_go_c && !ar_oob_c) || rd_refetch_c;
+`ifdef GOWIN_FPGA_FIT
+  wire        wr_exec_c      = wr_want_c && !sram_rd_en_c && !rd_active_q;
+`else
   wire        wr_exec_c      = wr_want_c && !sram_rd_en_c;
+`endif
   wire        sram_wr_en_c   = wr_exec_c && !eff_wr_oob_c;
 
+`ifdef GOWIN_FPGA_FIT
+  // GW5AST-138B FPGA-Fit: 64-bit wide unified 1RW byte-enabled BSRAM (32 SP/SDPB,
+  // zero 256-bit fill256 bus / zero rd_buf_q[255:0] -> cuts 384 long routing wires & 256 FFs!)
+  wire [WORD_W-1:0] fit_rd_addr_c   = rd_refetch_c ? rd_next_word_c[WORD_W-1:0] : ar_word_c[WORD_W-1:0];
+  wire [WORD_W-1:0] fit_sram_addr_c = sram_wr_en_c ? eff_wr_word_c[WORD_W-1:0]  : fit_rd_addr_c;
+  logic [63:0]      rd_word64_q;
+
+  genvar by;
+  generate
+    for (by = 0; by < 8; by = by + 1) begin : gen_byte_fit
+      (* ram_style = "block", syn_ramstyle = "block_ram" *)
+      logic [7:0] mem_q [0:SRAM_WORDS-1];
+
+      always @(posedge clk_i) begin : ff_sram_byte
+        if (sram_wr_en_c) begin
+          if (eff_wstrb_c[by]) begin
+            mem_q[fit_sram_addr_c] <= eff_wdata_c[by*8 +: 8];
+          end
+        end else if (sram_rd_en_c) begin
+          rd_word64_q[by*8 +: 8] <= mem_q[fit_sram_addr_c];
+        end
+      end
+    end
+  endgenerate
+
+  assign s_axi_rvalid_o     = rd_active_q;
+  assign s_axi_rdata_o      = rd_oob_q ? 64'hBAD0_DEC0_BAD0_DEC0 : rd_word64_q;
+  assign s_axi_rresp_o      = rd_oob_q ? AXI_RESP_DECERR : AXI_RESP_OKAY;
+  assign s_axi_rlast_o      = rd_is_last_c;
+  assign s_axi_rid_o        = rd_id_q;
+
+  assign s0_fill256_valid_o = 1'b0;
+  assign s0_fill256_data_o  = 256'd0;
+`else
   wire [LINE_W-1:0] rd_line_addr_c = rd_refetch_c ? rd_next_word_c[LINE_W+1:2]
                                                   : ar_word_c[LINE_W+1:2];
   wire [LINE_W-1:0] wr_line_addr_c = eff_wr_word_c[LINE_W+1:2];
@@ -218,14 +271,15 @@ module tang_main_sram_axi #(
 
   assign s0_fill256_valid_o = rd_active_q && !rd_oob_q;
   assign s0_fill256_data_o  = rd_line256_c;
+`endif
 
   assign s_axi_bvalid_o     = bvalid_q;
   assign s_axi_bresp_o      = bresp_q;
   assign s_axi_bid_o        = bid_q;
 
-  assign pmu_rd_txns_o      = pmu_rd_txns_q;
-  assign pmu_wr_txns_o      = pmu_wr_txns_q;
-  assign pmu_oob_errs_o     = pmu_oob_errs_q;
+  assign pmu_rd_txns_o      = 64'(pmu_rd_txns_q);
+  assign pmu_wr_txns_o      = 64'(pmu_wr_txns_q);
+  assign pmu_oob_errs_o     = 64'(pmu_oob_errs_q);
   assign mbist_dout_o       = 64'd0;
 
   // =========================================================================
@@ -234,14 +288,16 @@ module tang_main_sram_axi #(
   always_ff @(posedge clk_i) begin : ff_main_sram_ctrl
     if (rst_i) begin
       rd_active_q    <= 1'b0;
+`ifndef GOWIN_FPGA_FIT
       rd_fresh_q     <= 1'b0;
+      rd_buf_q       <= 256'd0;
+`endif
       rd_oob_q       <= 1'b0;
       rd_oob_cntd_q  <= 1'b0;
       rd_word_q      <= 27'd0;
       rd_len_q       <= 8'd0;
       rd_beat_q      <= 8'd0;
       rd_id_q        <= 2'd0;
-      rd_buf_q       <= 256'd0;
 
       aw_hold_q      <= 1'b0;
       aw_word_q      <= 27'd0;
@@ -255,9 +311,9 @@ module tang_main_sram_axi #(
       bresp_q        <= AXI_RESP_OKAY;
       bid_q          <= 2'd0;
 
-      pmu_rd_txns_q  <= 64'd0;
-      pmu_wr_txns_q  <= 64'd0;
-      pmu_oob_errs_q <= 64'd0;
+      pmu_rd_txns_q  <= '0;
+      pmu_wr_txns_q  <= '0;
+      pmu_oob_errs_q <= '0;
     end else begin
       automatic logic [1:0] oob_inc_v = 2'd0;
 
@@ -265,7 +321,9 @@ module tang_main_sram_axi #(
       if (!rd_active_q) begin
         if (ar_go_c) begin
           rd_active_q   <= 1'b1;
+`ifndef GOWIN_FPGA_FIT
           rd_fresh_q    <= !ar_oob_c;
+`endif
           rd_oob_q      <= ar_oob_c;
           rd_oob_cntd_q <= ar_oob_c;
           rd_word_q     <= ar_word_c;
@@ -275,14 +333,18 @@ module tang_main_sram_axi #(
           if (ar_oob_c) oob_inc_v = oob_inc_v + 2'd1;
         end
       end else begin
+`ifndef GOWIN_FPGA_FIT
         if (rd_fresh_q) begin
           rd_buf_q   <= rd_line256_c;
           rd_fresh_q <= 1'b0;
         end
+`endif
         if (s_axi_rready_i) begin
           if (rd_is_last_c) begin
             rd_active_q   <= 1'b0;
+`ifndef GOWIN_FPGA_FIT
             rd_fresh_q    <= 1'b0;
+`endif
             rd_oob_q      <= 1'b0;
             rd_oob_cntd_q <= 1'b0;
           end else begin
@@ -293,9 +355,11 @@ module tang_main_sram_axi #(
               rd_oob_cntd_q <= 1'b1;
               oob_inc_v = oob_inc_v + 2'd1;
             end
+`ifndef GOWIN_FPGA_FIT
             if (rd_cross_c) begin
               rd_fresh_q <= !rd_next_oob_c;
             end
+`endif
           end
         end
       end
@@ -331,13 +395,13 @@ module tang_main_sram_axi #(
 
       // 64-Bit PMU Counters
       if (clear_ctrs_i) begin
-        pmu_rd_txns_q  <= 64'd0;
-        pmu_wr_txns_q  <= 64'd0;
-        pmu_oob_errs_q <= 64'd0;
+        pmu_rd_txns_q  <= '0;
+        pmu_wr_txns_q  <= '0;
+        pmu_oob_errs_q <= '0;
       end else begin
-        if (ar_go_c)   pmu_rd_txns_q <= pmu_rd_txns_q + 64'd1;
-        if (wr_exec_c) pmu_wr_txns_q <= pmu_wr_txns_q + 64'd1;
-        if (oob_inc_v != 2'd0) pmu_oob_errs_q <= pmu_oob_errs_q + {62'd0, oob_inc_v};
+        if (ar_go_c)   pmu_rd_txns_q <= pmu_rd_txns_q + SRAM_PMU_W'(1);
+        if (wr_exec_c) pmu_wr_txns_q <= pmu_wr_txns_q + SRAM_PMU_W'(1);
+        if (oob_inc_v != 2'd0) pmu_oob_errs_q <= pmu_oob_errs_q + SRAM_PMU_W'(oob_inc_v);
       end
     end
   end

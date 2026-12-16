@@ -112,6 +112,9 @@ module mcu_if_stage #(
     input  logic [1:0]              immu_pbmt_i       = 2'b00,
     input  logic                    immu_pmp_ok_i     = 1'b1,
     input  logic                    immu_pmp_uni_i    = 1'b1,
+`ifdef GOWIN_FPGA_FIT
+    input  logic                    immu_pmp_gnt_i    = 1'b1,
+`endif
     input  logic                    immu_rsp_valid_i  = 1'b0,
     input  logic [63:0]             immu_rsp_pa_i     = 64'd0,
     input  logic [1:0]              immu_rsp_pbmt_i   = 2'b00,
@@ -253,10 +256,23 @@ module mcu_if_stage #(
   logic        ibuf_pmp_hi_is_g3_q;
   logic        ibuf_g3_ok_q;
   logic [63:0] ibuf_pc_q;
+`ifdef GOWIN_FPGA_FIT
+  wire  [63:0] ibuf_base_c    = {ibuf_pc_q[63:3], 3'b000};
+  wire  [63:0] ibuf_base_p8_c = {ibuf_pc_q[63:3] + 61'd1, 3'b000};
+  logic [29:0] ibuf_pa0_30_q;
+  logic [29:0] ibuf_pa1_30_q;
+  wire  [63:0] ibuf_pa0_c     = {31'd0, ibuf_pa0_30_q[29], ibuf_pa0_30_q[28:0], 3'b000};
+  wire  [63:0] ibuf_pa1_c     = {31'd0, ibuf_pa1_30_q[29], ibuf_pa1_30_q[28:0], 3'b000};
+`else
   logic [63:0] ibuf_base_q;
   logic [63:0] ibuf_base_p8_q;
   logic [63:0] ibuf_pa0_q;
   logic [63:0] ibuf_pa1_q;
+  wire  [63:0] ibuf_base_c    = ibuf_base_q;
+  wire  [63:0] ibuf_base_p8_c = ibuf_base_p8_q;
+  wire  [63:0] ibuf_pa0_c     = ibuf_pa0_q;
+  wire  [63:0] ibuf_pa1_c     = ibuf_pa1_q;
+`endif
   logic [1:0]  ibuf_pbmt0_q;
   logic [1:0]  ibuf_pbmt1_q;
   logic [63:0] ibuf_lo_q;
@@ -296,14 +312,19 @@ module mcu_if_stage #(
   end
 
   wire         nif_cross_pg_c = if_xl_active_c && (nif_pc_q[11:1] == 11'h7FF) && (!nif_lo_v_c || !nif_is_rvc_c);
-  wire         nif_pmp_err_c  = pmp_if_en_i && immu_hit_i && (immu_pbmt_i == 2'b00) &&
+`ifdef GOWIN_FPGA_FIT
+  wire         nif_pmp_gnt_c  = !pmp_if_en_i || immu_pmp_gnt_i;
+`else
+  wire         nif_pmp_gnt_c  = 1'b1;
+`endif
+  wire         nif_pmp_err_c  = pmp_if_en_i && immu_hit_i && nif_pmp_gnt_c && (immu_pbmt_i == 2'b00) &&
                                 is_npipe_pc(immu_pa_i) && !nif_cross_pg_c && !immu_pmp_ok_i;
   assign nif_is_rvc_c   = (nif_word32_c[1:0] != 2'b11);
   assign nif_in_npipe_c = if_xl_active_c
                         ? (immu_hit_i && (immu_pbmt_i == 2'b00) && is_npipe_pc(immu_pa_i) && !nif_cross_pg_c)
                         : is_npipe_pc(nif_pc_q);
   assign nif_ready_c    = (nif_pmp_err_c && !ic_fill_active_q) ||
-                          (nif_in_npipe_c && !ic_fill_active_q && !nif_req_miss_c && nif_lo_v_c &&
+                          (nif_in_npipe_c && nif_pmp_gnt_c && !ic_fill_active_q && !nif_req_miss_c && nif_lo_v_c &&
                            (nif_is_rvc_c || (nif_off_c != 2'd3) || nif_hi_v_c));
 
   // Effective BPU prediction for nif_pc_q (valid RIGHT HERE in IF2!)
@@ -319,12 +340,19 @@ module mcu_if_stage #(
   // Pre-computed pure-FF sequential PC & 8B word-base increments (ready at t=4.5ns, off ICache DO path!)
   wire [63:0] nif_pc64_p2_c  = nif_pc_q + 64'd2;
   wire [63:0] nif_pc64_p4_c  = nif_pc_q + 64'd4;
+`ifndef GOWIN_FPGA_FIT
   wire [63:0] nif_pc64_p6_c  = nif_pc_q + 64'd6;
   wire [63:0] nif_pc64_p8_c  = nif_pc_q + 64'd8;
+`endif
   wire [60:0] nib_base_p1_c  = nib_base_q + 61'd1;
   wire [60:0] nib_base_p2_c  = nib_base_q + 61'd2;
 
   // ---- Zero-Bubble IF2 Static JAL / C.J Pre-Decoder (full 64-bit canonical VA support!) ----
+`ifdef GOWIN_FPGA_FIT
+  wire        if2_stat_call_c = 1'b0;
+  wire [63:0] if2_stat_tgt_c  = 64'd0;
+  wire        stat_jmp_fire_c = 1'b0;
+`else
   wire        if2_is_jal32_c = !nif_is_rvc_c && (nif_word32_c[6:0] == 7'b1101111);
   wire        if2_is_cj16_c  =  nif_is_rvc_c && (nif_word32_c[1:0] == 2'b01) && (nif_word32_c[15:13] == 3'b101);
   wire        if2_stat_jmp_c = if2_is_jal32_c || if2_is_cj16_c;
@@ -336,10 +364,39 @@ module mcu_if_stage #(
                                   nif_word32_c[10:9], nif_word32_c[6], nif_word32_c[7],
                                   nif_word32_c[2], nif_word32_c[11], nif_word32_c[5:3], 1'b0};
   wire [63:0] if2_stat_tgt_c   = nif_pc_q + {{32{if2_stat_imm32_c[31]}}, if2_stat_imm32_c};
+`endif
 
   // ---- Canonical W1.5 Asymmetric Dual-Issue Pairing (`1 Full Pipe-0 + 0.5 ALU/Jump Pipe-1`) ----
-  wire [95:0]  nif_win96_c   = {nif_hi_data_c[47:0], nif_lo_data_c[63:16]};
   wire [2:0]   nif_h1_c      = {1'b0, nif_off_c} + (nif_is_rvc_c ? 3'd1 : 3'd2);
+  wire [63:0] nif_p0_seq_pc_c= nif_is_rvc_c ? nif_pc64_p2_c : nif_pc64_p4_c;
+  wire        bpu_tgt_ok_c   = if_xl_active_c
+                             ? (eff_bpu_pred_c.target[63:12] == nif_pc_q[63:12])
+                             : is_npipe_pc(eff_bpu_pred_c.target);
+  wire        bpu_raw_taken_c= eff_bpu_pred_c.valid && eff_bpu_pred_c.taken && bpu_tgt_ok_c;
+
+  wire nif_acc_err_hi_c  = !nib_err0_q && !nif_pmp_err_c && !nif_is_rvc_c && (nif_off_c == 2'd3) && nib_err1_q;
+  wire nif_acc_err_c     = nib_err0_q || nif_acc_err_hi_c || nif_pmp_err_c;
+`ifndef GOWIN_FPGA_FIT
+  wire if2_stat_ok_c     = if_xl_active_c
+                         ? (if2_stat_tgt_c[63:12] == nif_pc_q[63:12])
+                         : ((if2_stat_tgt_c[63:32] == 32'd0) && is_npipe_pc32_hi(if2_stat_tgt_c[31:14]));
+  wire stat_jmp_fire_c   = if2_stat_jmp_c && if2_stat_ok_c;
+`endif
+
+`ifdef GOWIN_FPGA_FIT
+  // GW5AST-138B FPGA-Fit: Native Pipe-1 dual-issue disabled (1-wide canonical Pipe-0, zero W1.5 pair decoder!)
+  wire [31:0] nif_w1_c       = 32'h0000_0013;
+  wire        nif_i1_rvc_c   = 1'b0;
+  wire [2:0]  nif_h2_c       = 3'd0;
+  wire [63:0] p1_stat_tgt_c  = 64'd0;
+  wire        nif_p1_valid_c = 1'b0;
+  wire        p1_j_fire_c    = 1'b0;
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire unused_if_p1_fit_w = &{1'b0, immu_pmp_uni_i, frm_legal_i, mstatus_fs_on_i,
+                              nif_h1_c, nif_w1_c, nif_i1_rvc_c, nif_h2_c};
+  /* verilator lint_on UNUSEDSIGNAL */
+`else
+  wire [95:0]  nif_win96_c   = {nif_hi_data_c[47:0], nif_lo_data_c[63:16]};
   logic [31:0] nif_w1_c;
   always_comb begin : comb_nif_w1
     unique case (nif_h1_c)
@@ -354,11 +411,6 @@ module mcu_if_stage #(
   wire [2:0]  nif_h2_c       = nif_h1_c + (nif_i1_rvc_c ? 3'd1 : 3'd2);
   wire        nif_i1_in_lo_c = (nif_h2_c <= 3'd4);
   wire        nif_i1_avail_c = nif_i1_in_lo_c || nif_hi_v_c;
-  wire [63:0] nif_p0_seq_pc_c= nif_is_rvc_c ? nif_pc64_p2_c : nif_pc64_p4_c;
-  wire        bpu_tgt_ok_c   = if_xl_active_c
-                             ? (eff_bpu_pred_c.target[63:12] == nif_pc_q[63:12])
-                             : is_npipe_pc(eff_bpu_pred_c.target);
-  wire        bpu_raw_taken_c= eff_bpu_pred_c.valid && eff_bpu_pred_c.taken && bpu_tgt_ok_c;
 
   // Pipe-1 Static Unconditional Jump (`J` = `JAL x0, imm` or `C.J imm`, 0-bubble fold)
   wire        p1_is_j32_c      = !nif_i1_rvc_c && (nif_w1_c[6:0] == 7'b1101111) && (nif_w1_c[11:7] == 5'd0);
@@ -378,15 +430,6 @@ module mcu_if_stage #(
   always_comb begin : comb_w15_elig
     logic [2:0] f3_0, f3_1;
     logic [6:0] f7_0, f7_1;
-`ifdef GOWIN_FPGA_FIT
-    logic       p0_rm_ok, p0_fmt_sh;
-    f3_0      = nif_word32_c[14:12];
-    f7_0      = nif_word32_c[31:25];
-    f3_1      = nif_w1_c[14:12];
-    f7_1      = nif_w1_c[31:25];
-    p0_rm_ok  = (f3_0 < 3'd5) || ((f3_0 == 3'd7) && frm_legal_i);
-    p0_fmt_sh = (f7_0[1:0] == 2'b00) || (f7_0[1:0] == 2'b10);
-`else
     logic       p0_rm_ok, p1_rm_ok, p0_fmt_sh, p1_fmt_sh;
     f3_0      = nif_word32_c[14:12];
     f7_0      = nif_word32_c[31:25];
@@ -396,7 +439,6 @@ module mcu_if_stage #(
     p1_rm_ok  = (f3_1 < 3'd5) || ((f3_1 == 3'd7) && frm_legal_i);
     p0_fmt_sh = (f7_0[1:0] == 2'b00) || (f7_0[1:0] == 2'b10);
     p1_fmt_sh = (f7_1[1:0] == 2'b00) || (f7_1[1:0] == 2'b10);
-`endif
 
     p0_dual_ok_c = 1'b0;
     p0_is_ctrl_c = 1'b0;
@@ -600,15 +642,9 @@ module mcu_if_stage #(
   // Remove redundant `!stat_jmp_fire_c` from `nif_p1_valid_c` (p0_dual_ok_c is ALREADY 0 for JAL/C.J!)
   // and pre-mux pure-FF `nif_pc32_p{2,4,6,8}` + 3-bit `nif_cross8_c` (severs adder chain from ICache DO!)
   // Note: faulting nib_lo/hi slots hold NOP (0x0000_0013), so stat_jmp/p1_j are already 0 on nif_acc_err_c!
-  wire nif_acc_err_hi_c  = !nib_err0_q && !nif_pmp_err_c && !nif_is_rvc_c && (nif_off_c == 2'd3) && nib_err1_q;
-  wire nif_acc_err_c     = nib_err0_q || nif_acc_err_hi_c || nif_pmp_err_c;
-  wire if2_stat_ok_c     = if_xl_active_c
-                         ? (if2_stat_tgt_c[63:12] == nif_pc_q[63:12])
-                         : ((if2_stat_tgt_c[63:32] == 32'd0) && is_npipe_pc32_hi(if2_stat_tgt_c[31:14]));
   wire p1_stat_ok_c      = if_xl_active_c
                          ? (p1_stat_tgt_c[63:12] == nif_pc_q[63:12])
                          : ((p1_stat_tgt_c[63:32] == 32'd0) && is_npipe_pc32_hi(p1_stat_tgt_c[31:14]));
-  wire stat_jmp_fire_c   = if2_stat_jmp_c && if2_stat_ok_c;
   wire p1_j_ok_c         = p1_stat_j_c && !p0_is_ctrl_c && p1_stat_ok_c;
   wire nif_p1_valid_c    = (!pmp_if_en_i || (immu_pmp_ok_i && immu_pmp_uni_i && (nif_pc_q[11:3] != 9'h1FF))) &&
                            nif_ready_c && !nif_acc_err_c && nif_i1_avail_c &&
@@ -618,11 +654,16 @@ module mcu_if_stage #(
                             (p1_fp_ok_c  && !fp_pair_haz_c)  ||
                             p1_j_ok_c);
   wire p1_j_fire_c       = nif_p1_valid_c && p1_j_ok_c;
+`endif
 
+`ifdef GOWIN_FPGA_FIT
+  assign nif_next_pc_c   = nif_is_rvc_c ? nif_pc64_p2_c : nif_pc64_p4_c;
+`else
   assign nif_next_pc_c   = nif_p1_valid_c
                          ? (nif_is_rvc_c ? (nif_i1_rvc_c ? nif_pc64_p4_c : nif_pc64_p6_c)
                                          : (nif_i1_rvc_c ? nif_pc64_p6_c : nif_pc64_p8_c))
                          : (nif_is_rvc_c ? nif_pc64_p2_c : nif_pc64_p4_c);
+`endif
   // Exact 3-bit 8B boundary crossing (`off<=3, P0<=2, P1<=2 -> h2<=7`: crosses by +1 iff bit 2 set!)
   assign nif_cross8_c    = nif_p1_valid_c ? nif_h2_c[2] : nif_h1_c[2];
   assign nif_consume_c   = in_npipe_i && nif_ready_c && !np_stall_id_i && !np_ex_redir_i;
@@ -657,9 +698,15 @@ module mcu_if_stage #(
   assign nif_acc_err_o    = nif_acc_err_c;
   assign nif_acc_err_hi_o = nif_acc_err_hi_c;
   assign nif_exc_cause_o  = 4'd1; // NPIPE fetch faults are bus/PMP access faults (Sv39 page faults handled via IBUF_XL0/XL1!)
+`ifdef GOWIN_FPGA_FIT
+  assign nif_p1_valid_o  = 1'b0;
+  assign nif_p1_word32_o = 32'h0000_0013;
+  assign nif_p1_is_rvc_o = 1'b0;
+`else
   assign nif_p1_valid_o  = nif_p1_valid_c;
   assign nif_p1_word32_o = nif_w1_c;
   assign nif_p1_is_rvc_o = nif_i1_rvc_c;
+`endif
 
   // Drive Micro-ITLB / MMU I-Side Translation & PMP Port (zero combinational loop with np_enter_i!)
   // Aborted IBUF refills immediately assert immu_cancel_o and yield immu_va_o to trap/host lookup!
@@ -674,11 +721,11 @@ module mcu_if_stage #(
       immu_req_valid_o = mmu_if_en_i && !immu_hit_i;
     end else if (!ibuf_inval_i && (ibuf_st_q == IBUF_PMP_HI)) begin
       immu_va_o        = ibuf_for_guest_q
-                       ? (ibuf_pmp_hi_is_g3_q ? (ibuf_base_p8_q + 64'd4) : (ibuf_base_q + 64'd4))
+                       ? (ibuf_pmp_hi_is_g3_q ? {ibuf_base_p8_c[63:3], 3'b100} : {ibuf_base_c[63:3], 3'b100})
                        : (ibuf_pc_q + 64'd2);
       immu_bytes_o     = ibuf_for_guest_q ? 4'd4 : 4'd2;
     end else if (!ibuf_inval_i && (ibuf_st_q == IBUF_XL1)) begin
-      immu_va_o        = ibuf_base_p8_q;
+      immu_va_o        = ibuf_base_p8_c;
       immu_bytes_o     = ibuf_for_guest_q
                        ? ((ibuf_pc_q[2:0] >= 3'd4) ? 4'd4 : {1'b0, ibuf_pc_q[2:0]})
                        : 4'd2;
@@ -690,7 +737,7 @@ module mcu_if_stage #(
   end
   assign immu_uitlb_hit_inc_o = mmu_if_en_i && (
                                   (in_npipe_i && nif_consume_ok_c && immu_hit_i) ||
-                                  (!ibuf_inval_i && ((ibuf_st_q == IBUF_XL0) || (ibuf_st_q == IBUF_XL1)) && immu_hit_i));
+                                  (!ibuf_inval_i && ((ibuf_st_q == IBUF_XL0) || (ibuf_st_q == IBUF_XL1)) && immu_hit_i && nif_pmp_gnt_c));
 
   always_comb begin : comb_nif_pred_out
     nif_pred_o        = eff_bpu_pred_c;
@@ -726,7 +773,7 @@ module mcu_if_stage #(
         slot_v        = 1'b0;
         tgt_w_v       = enter_pc_i[31:3];
         tgt_hi_zero_v = (enter_pc_i[63:32] == 32'd0);
-      end else if (immu_hit_i && immu_pmp_ok_i && (immu_pbmt_i == 2'b00)) begin
+      end else if (immu_hit_i && nif_pmp_gnt_c && immu_pmp_ok_i && (immu_pbmt_i == 2'b00)) begin
         cand_v        = 1'b1;
         slot_v        = 1'b0;
         tgt_w_v       = immu_pa_i[31:3];
@@ -787,7 +834,7 @@ module mcu_if_stage #(
     bram_if_adr_o        = {tgt_w_v, 3'b000};
     ic_rd_en_c           = (cand_v && tgt_is_ic_v) || ibuf_ic_rd0_c || ibuf_ic_rd1_c;
     ic_rd_adr_c          = (cand_v && tgt_is_ic_v) ? tgt_w_v
-                         : (ibuf_st_q == IBUF_IC1_REQ) ? ibuf_pa1_q[31:3] : ibuf_pa0_q[31:3];
+                         : (ibuf_st_q == IBUF_IC1_REQ) ? ibuf_pa1_c[31:3] : ibuf_pa0_c[31:3];
   end
 
   // =========================================================================
@@ -807,7 +854,7 @@ module mcu_if_stage #(
                                    (!pmp_if_en_i || ((lookup_pc_i[2:0] >= ibuf_pc_q[2:0]) &&
                                                      ((lookup_pc_i[2:0] <= 3'd4) || ibuf_g3_ok_q))))
                                 : ((lookup_pc_i[11:3] != 9'h1FF) || (lookup_pc_i == ibuf_pc_q)));
-  assign ibuf_hit_o          = ibuf_valid_q && ({lookup_pc_i[63:3], 3'b000} == ibuf_base_q) &&
+  assign ibuf_hit_o          = ibuf_valid_q && ({lookup_pc_i[63:3], 3'b000} == ibuf_base_c) &&
                                (ibuf_for_guest_q == ibuf_for_guest_i) &&
                                (ibuf_hi_valid_q || !ibuf_needs_hi_now_c) && ibuf_xl_exact_ok_c;
   assign ibuf_refill_busy_o  = (ibuf_st_q != IBUF_IDLE);
@@ -820,19 +867,93 @@ module mcu_if_stage #(
   assign imem_arvalid_o = ic_fill_active_q ? !ic_ar_sent_q
                                            : (ibuf_axi_busy_c && !ibuf_ar_sent_q);
   assign imem_araddr_o  = ic_fill_active_q ? {32'd0, ic_fill_line_q, 5'b00000}
-                                           : ((ibuf_st_q == IBUF_RD1) ? ibuf_pa1_q : ibuf_pa0_q);
+                                           : ((ibuf_st_q == IBUF_RD1) ? ibuf_pa1_c : ibuf_pa0_c);
   assign imem_arlen_o   = ic_fill_active_q ? 8'd3 : 8'd0;
   assign imem_rready_o  = 1'b1;
 
   // =========================================================================
   // 4. Sequential Update
   // =========================================================================
+`ifdef GOWIN_FPGA_FIT
+  wire [60:0] refill_p1_w61_c  = ibuf_refill_pc_i[63:3] + 61'd1;
+  wire        ic_fill_done_c   = ic_fill_active_q && ic_ar_sent_q && imem_rvalid_i &&
+                                 (imem_rlast_i || (ic_fill_beat_q == 2'd3));
+  wire        ic_fill_nib_wr_c = ic_fill_done_c && !ic_fill_for_ibuf_q && !ic_fill_abort_q &&
+                                 !ic_flush_i && !np_ex_redir_i && in_npipe_i;
+  wire        nib_normal_c     = !np_enter_i && in_npipe_i && !np_ex_redir_i && !bpu_if2_taken_c;
+  wire [63:0] ic_fill_nib_d_c  = (imem_err_c || ic_fill_err_q) ? 64'h0000_0013_0000_0013
+                               : ((ic_fill_want_off_q == 2'd3) ? imem_rdata_i : ic_fill_want_dat_q);
+
+  // Reset-free flat datapath FFs under GOWIN_FPGA_FIT (pulls ~600 data bits out of ff_if_stage!)
+  always_ff @(posedge clk_i) begin : ff_if_data_fit
+    if (ic_fill_active_q && ic_ar_sent_q && imem_rvalid_i && !ic_fill_for_ibuf_q &&
+        (ic_fill_beat_q == ic_fill_want_off_q)) begin
+      ic_fill_want_dat_q <= imem_rdata_i;
+    end
+    if (nib_normal_c && !nif_consume_c && !if_bpu_held_q) begin
+      if_bpu_hold_q <= bpu_pred_i;
+    end
+    if (nib_normal_c && nif_consume_c && nif_cross8_c && (nif_next_pc_c[63:3] == nib_base_p1_c)) begin
+      nib_lo_q <= nif_hi_data_c;
+    end else if (nib_normal_c && nif_req_hit_c && !nif_req_slot_q) begin
+      nib_lo_q <= nif_rsp_dat_c;
+    end else if (ic_fill_nib_wr_c && !ic_fill_slot_q) begin
+      nib_lo_q <= ic_fill_nib_d_c;
+    end
+    if (nib_normal_c && nif_req_hit_c && nif_req_slot_q) begin
+      nib_hi_q <= nif_rsp_dat_c;
+    end else if (ic_fill_nib_wr_c && ic_fill_slot_q) begin
+      nib_hi_q <= ic_fill_nib_d_c;
+    end
+    if (!ibuf_inval_i && (ibuf_st_q == IBUF_IDLE) && ibuf_refill_start_i) begin
+      ibuf_pc_q <= ibuf_refill_pc_i;
+    end
+    if (!ibuf_inval_i && !ic_fill_active_q && (ibuf_st_q == IBUF_IC0) && ic_rd_hit_w) begin
+      ibuf_lo_q <= ic_rd_dat_w;
+    end else if (!ibuf_inval_i && !ic_fill_active_q && (ibuf_st_q == IBUF_RD0) &&
+                 ibuf_ar_sent_q && imem_rvalid_i && !imem_err_c) begin
+      ibuf_lo_q <= imem_rdata_i;
+    end
+    if (!ibuf_inval_i && !ic_fill_active_q && (ibuf_st_q == IBUF_IC1) && ic_rd_hit_w) begin
+      ibuf_hi_q <= ic_rd_dat_w;
+    end else if (!ibuf_inval_i && !ic_fill_active_q && (ibuf_st_q == IBUF_RD1) &&
+                 ibuf_ar_sent_q && imem_rvalid_i && !imem_err_c) begin
+      ibuf_hi_q <= imem_rdata_i;
+    end else if (!ibuf_inval_i && ibuf_hi_oob_q &&
+                 (((ibuf_st_q == IBUF_PMP_HI) && nif_pmp_gnt_c && ibuf_for_guest_q &&
+                   !ibuf_pmp_hi_is_g3_q && immu_pmp_ok_i) ||
+                  (!ic_fill_active_q &&
+                   (((ibuf_st_q == IBUF_IC0) && ic_rd_hit_w) ||
+                    ((ibuf_st_q == IBUF_RD0) && ibuf_ar_sent_q && imem_rvalid_i && !imem_err_c))))) begin
+      ibuf_hi_q <= 64'd0;
+    end
+    if (ibuf_inval_i && (ibuf_st_q == IBUF_RD1)) begin
+      ibuf_pa0_30_q <= ibuf_pa1_30_q;
+    end else if (!ibuf_inval_i && (ibuf_st_q == IBUF_IDLE) && ibuf_refill_start_i) begin
+      ibuf_pa0_30_q <= {|ibuf_refill_pc_i[63:32], ibuf_refill_pc_i[31:3]};
+    end else if (!ibuf_inval_i && (ibuf_st_q == IBUF_XL0) && immu_hit_i && nif_pmp_gnt_c && immu_pmp_ok_i) begin
+      ibuf_pa0_30_q <= {|immu_pa_i[63:32], immu_pa_i[31:3]};
+    end else if (!ibuf_inval_i && (ibuf_st_q == IBUF_XL0) && !immu_hit_i && immu_rsp_valid_i && !immu_rsp_fault_i) begin
+      ibuf_pa0_30_q <= {|immu_rsp_pa_i[63:32], immu_rsp_pa_i[31:3]};
+    end
+    if (!ibuf_inval_i && (ibuf_st_q == IBUF_IDLE) && ibuf_refill_start_i) begin
+      ibuf_pa1_30_q <= {|refill_p1_w61_c[60:29], refill_p1_w61_c[28:0]};
+    end else if (!ibuf_inval_i && (ibuf_st_q == IBUF_XL1) && immu_hit_i && nif_pmp_gnt_c && immu_pmp_ok_i) begin
+      ibuf_pa1_30_q <= {|immu_pa_i[63:32], immu_pa_i[31:3]};
+    end else if (!ibuf_inval_i && (ibuf_st_q == IBUF_XL1) && !immu_hit_i && immu_rsp_valid_i && !immu_rsp_fault_i) begin
+      ibuf_pa1_30_q <= {|immu_rsp_pa_i[63:32], immu_rsp_pa_i[31:3]};
+    end
+  end
+`endif
+
   always_ff @(posedge clk_i) begin : ff_if_stage
     if (rst_i) begin
       nif_pc_q            <= RESET_PC;
       nib_base_q          <= RESET_PC[63:3];
+`ifndef GOWIN_FPGA_FIT
       nib_lo_q            <= 64'd0;
       nib_hi_q            <= 64'd0;
+`endif
       nib_v0_q            <= 1'b0;
       nib_v1_q            <= 1'b0;
       nib_err0_q          <= 1'b0;
@@ -842,7 +963,9 @@ module mcu_if_stage #(
       nif_req_is_ic_q     <= 1'b0;
       nif_req_adr_q       <= RESET_PC[31:3];
       if_bpu_held_q       <= 1'b0;
+`ifndef GOWIN_FPGA_FIT
       if_bpu_hold_q       <= '0;
+`endif
 
       ic_fill_active_q    <= 1'b0;
       ic_fill_abort_q     <= 1'b0;
@@ -853,7 +976,9 @@ module mcu_if_stage #(
       ic_fill_beat_q      <= 2'd0;
       ic_fill_want_off_q  <= 2'd0;
       ic_fill_slot_q      <= 1'b0;
+`ifndef GOWIN_FPGA_FIT
       ic_fill_want_dat_q  <= 64'd0;
+`endif
 
       ibuf_st_q           <= IBUF_IDLE;
       ibuf_ar_sent_q      <= 1'b0;
@@ -867,15 +992,19 @@ module mcu_if_stage #(
       ibuf_hi_err_tval_q  <= 64'd0;
       ibuf_pmp_hi_is_g3_q <= 1'b0;
       ibuf_g3_ok_q        <= 1'b0;
+`ifndef GOWIN_FPGA_FIT
       ibuf_pc_q           <= RESET_PC;
       ibuf_base_q         <= 64'd0;
       ibuf_base_p8_q      <= 64'd8;
       ibuf_pa0_q          <= 64'd0;
       ibuf_pa1_q          <= 64'd8;
+`endif
       ibuf_pbmt0_q        <= 2'b00;
       ibuf_pbmt1_q        <= 2'b00;
+`ifndef GOWIN_FPGA_FIT
       ibuf_lo_q           <= 64'd0;
       ibuf_hi_q           <= 64'd0;
+`endif
       ibuf_refill_done_o  <= 1'b0;
       ibuf_refill_err_o   <= 1'b0;
       ibuf_refill_cause_o <= 4'd1;
@@ -898,9 +1027,11 @@ module mcu_if_stage #(
           end
         end else if (imem_rvalid_i) begin
           if (imem_err_c) ic_fill_err_q <= 1'b1;
+`ifndef GOWIN_FPGA_FIT
           if (!ic_fill_for_ibuf_q && (ic_fill_beat_q == ic_fill_want_off_q)) begin
             ic_fill_want_dat_q <= imem_rdata_i;
           end
+`endif
           if (imem_rlast_i || (ic_fill_beat_q == 2'd3)) begin
             ic_ar_sent_q       <= 1'b0;
             ic_fill_active_q   <= 1'b0;
@@ -915,12 +1046,14 @@ module mcu_if_stage #(
                 ibuf_st_q       <= IBUF_IDLE;
               end else if (imem_err_c || ic_fill_err_q) begin
                 if (ibuf_for_guest_q && (ibuf_st_q == IBUF_IC1)) begin
+`ifndef GOWIN_FPGA_FIT
                   ibuf_hi_q           <= 64'd0;
+`endif
                   ibuf_hi_valid_q     <= 1'b0;
                   ibuf_hi_err_q       <= 1'b1;
                   ibuf_hi_err_lim_q   <= 4'd8;
                   ibuf_hi_err_cause_q <= 4'd1;
-                  ibuf_hi_err_tval_q  <= ibuf_base_p8_q;
+                  ibuf_hi_err_tval_q  <= ibuf_base_p8_c;
                   ibuf_valid_q        <= 1'b1;
                   ibuf_st_q           <= IBUF_IDLE;
                   ibuf_refill_done_o  <= 1'b1;
@@ -931,7 +1064,7 @@ module mcu_if_stage #(
                   ibuf_refill_done_o  <= 1'b1;
                   ibuf_refill_err_o   <= 1'b1;
                   ibuf_refill_cause_o <= 4'd1;
-                  ibuf_refill_tval_o  <= (ibuf_st_q == IBUF_IC1) ? ibuf_base_p8_q : ibuf_pc_q;
+                  ibuf_refill_tval_o  <= (ibuf_st_q == IBUF_IC1) ? ibuf_base_p8_c : ibuf_pc_q;
                 end
               end else begin
                 // Re-read freshly filled I-Cache line cleanly (eliminates 128b 3rd-source mux & beat matcher!)
@@ -940,21 +1073,29 @@ module mcu_if_stage #(
             end else if (!ic_fill_abort_q && !ic_flush_i && !np_ex_redir_i && in_npipe_i) begin
               if (imem_err_c || ic_fill_err_q) begin
                 if (!ic_fill_slot_q) begin
+`ifndef GOWIN_FPGA_FIT
                   nib_lo_q   <= 64'h0000_0013_0000_0013;
+`endif
                   nib_v0_q   <= 1'b1;
                   nib_err0_q <= 1'b1;
                 end else begin
+`ifndef GOWIN_FPGA_FIT
                   nib_hi_q   <= 64'h0000_0013_0000_0013;
+`endif
                   nib_v1_q   <= 1'b1;
                   nib_err1_q <= 1'b1;
                 end
               end else begin
                 if (!ic_fill_slot_q) begin
+`ifndef GOWIN_FPGA_FIT
                   nib_lo_q   <= (ic_fill_want_off_q == 2'd3) ? imem_rdata_i : ic_fill_want_dat_q;
+`endif
                   nib_v0_q   <= 1'b1;
                   nib_err0_q <= 1'b0;
                 end else begin
+`ifndef GOWIN_FPGA_FIT
                   nib_hi_q   <= (ic_fill_want_off_q == 2'd3) ? imem_rdata_i : ic_fill_want_dat_q;
+`endif
                   nib_v1_q   <= 1'b1;
                   nib_err1_q <= 1'b0;
                 end
@@ -1019,11 +1160,15 @@ module mcu_if_stage #(
         end else begin
           if (nif_req_hit_c) begin
             if (!nif_req_slot_q) begin
+`ifndef GOWIN_FPGA_FIT
               nib_lo_q   <= nif_rsp_dat_c;
+`endif
               nib_v0_q   <= 1'b1;
               nib_err0_q <= 1'b0;
             end else begin
+`ifndef GOWIN_FPGA_FIT
               nib_hi_q   <= nif_rsp_dat_c;
+`endif
               nib_v1_q   <= 1'b1;
               nib_err1_q <= 1'b0;
             end
@@ -1035,7 +1180,9 @@ module mcu_if_stage #(
             if (nif_cross8_c) begin
               nib_base_q <= nif_next_pc_c[63:3];
               if (nif_next_pc_c[63:3] == (nib_base_q + 61'd1)) begin
+`ifndef GOWIN_FPGA_FIT
                 nib_lo_q   <= nif_hi_data_c;
+`endif
                 nib_v0_q   <= nif_hi_v_c;
                 nib_err0_q <= nib_v1_q ? nib_err1_q : 1'b0;
               end else begin
@@ -1048,7 +1195,9 @@ module mcu_if_stage #(
           end else if (!if_bpu_held_q) begin
             // Hold fresh BPU output across IF2 stall or I-Cache miss!
             if_bpu_held_q <= 1'b1;
+`ifndef GOWIN_FPGA_FIT
             if_bpu_hold_q <= bpu_pred_i;
+`endif
           end
 
           if (!nif_req_miss_c) begin
@@ -1081,7 +1230,9 @@ module mcu_if_stage #(
             if (!ibuf_ar_sent_q && imem_arvalid_o && imem_arready_i) begin
               ibuf_ar_sent_q <= 1'b1;
             end
+`ifndef GOWIN_FPGA_FIT
             if (ibuf_st_q == IBUF_RD1) ibuf_pa0_q <= ibuf_pa1_q;
+`endif
             ibuf_st_q <= IBUF_ABORT_DRAIN;
           end
         end else if (((ibuf_st_q == IBUF_IC0) || (ibuf_st_q == IBUF_IC1)) &&
@@ -1115,11 +1266,13 @@ module mcu_if_stage #(
         end
       end else if (ibuf_st_q == IBUF_IDLE) begin
         if (ibuf_refill_start_i) begin
+`ifndef GOWIN_FPGA_FIT
           ibuf_pc_q           <= ibuf_refill_pc_i;
           ibuf_base_q         <= {ibuf_refill_pc_i[63:3], 3'b000};
           ibuf_base_p8_q      <= {ibuf_refill_pc_i[63:3] + 61'd1, 3'b000};
           ibuf_pa0_q          <= {ibuf_refill_pc_i[63:3], 3'b000};
           ibuf_pa1_q          <= {ibuf_refill_pc_i[63:3] + 61'd1, 3'b000};
+`endif
           ibuf_pbmt0_q        <= 2'b00;
           ibuf_pbmt1_q        <= 2'b00;
           ibuf_valid_q        <= 1'b0;
@@ -1143,20 +1296,24 @@ module mcu_if_stage #(
         end
       end else if (ibuf_st_q == IBUF_XL0) begin
         if (immu_hit_i) begin
-          if (!immu_pmp_ok_i) begin
-            ibuf_valid_q        <= 1'b0;
-            ibuf_st_q           <= IBUF_IDLE;
-            ibuf_refill_done_o  <= 1'b1;
-            ibuf_refill_err_o   <= 1'b1;
-            ibuf_refill_cause_o <= 4'd1;
-            ibuf_refill_tval_o  <= ibuf_pc_q;
-          end else begin
-            ibuf_pa0_q   <= {immu_pa_i[63:3], 3'b000};
-            ibuf_pbmt0_q <= immu_pbmt_i;
-            if (!in_npipe_i && !np_enter_i && (immu_pbmt_i == 2'b00) && is_ic_pc(immu_pa_i)) begin
-              ibuf_st_q <= IBUF_IC0_REQ;
+          if (nif_pmp_gnt_c) begin
+            if (!immu_pmp_ok_i) begin
+              ibuf_valid_q        <= 1'b0;
+              ibuf_st_q           <= IBUF_IDLE;
+              ibuf_refill_done_o  <= 1'b1;
+              ibuf_refill_err_o   <= 1'b1;
+              ibuf_refill_cause_o <= 4'd1;
+              ibuf_refill_tval_o  <= ibuf_pc_q;
             end else begin
-              ibuf_st_q <= IBUF_RD0;
+`ifndef GOWIN_FPGA_FIT
+              ibuf_pa0_q   <= {immu_pa_i[63:3], 3'b000};
+`endif
+              ibuf_pbmt0_q <= immu_pbmt_i;
+              if (!in_npipe_i && !np_enter_i && (immu_pbmt_i == 2'b00) && is_ic_pc(immu_pa_i)) begin
+                ibuf_st_q <= IBUF_IC0_REQ;
+              end else begin
+                ibuf_st_q <= IBUF_RD0;
+              end
             end
           end
         end else if (immu_rsp_valid_i) begin
@@ -1168,7 +1325,9 @@ module mcu_if_stage #(
             ibuf_refill_cause_o <= immu_rsp_cause_i;
             ibuf_refill_tval_o  <= immu_rsp_tval_i;
           end else begin
+`ifndef GOWIN_FPGA_FIT
             ibuf_pa0_q   <= {immu_rsp_pa_i[63:3], 3'b000};
+`endif
             ibuf_pbmt0_q <= immu_rsp_pbmt_i;
             if (!in_npipe_i && !np_enter_i && (immu_rsp_pbmt_i == 2'b00) && is_ic_pc(immu_rsp_pa_i)) begin
               ibuf_st_q <= IBUF_IC0_REQ;
@@ -1177,22 +1336,26 @@ module mcu_if_stage #(
             end
           end
         end
-      end else if (ibuf_st_q == IBUF_PMP_HI) begin
+      end else if ((ibuf_st_q == IBUF_PMP_HI) && nif_pmp_gnt_c) begin
         if (ibuf_for_guest_q) begin
           if (!ibuf_pmp_hi_is_g3_q) begin
             // Checking granule G1 ([+4..+7]) for guest ops starting at offset 0..3
             if (!immu_pmp_ok_i) begin
+`ifndef GOWIN_FPGA_FIT
               ibuf_hi_q           <= 64'd0;
+`endif
               ibuf_hi_valid_q     <= 1'b0;
               ibuf_hi_err_q       <= 1'b1;
               ibuf_hi_err_lim_q   <= 4'd4;
               ibuf_hi_err_cause_q <= 4'd1;
-              ibuf_hi_err_tval_q  <= ibuf_base_q + 64'd4;
+              ibuf_hi_err_tval_q  <= {ibuf_base_c[63:3], 3'b100};
               ibuf_valid_q        <= 1'b1;
               ibuf_st_q           <= IBUF_IDLE;
               ibuf_refill_done_o  <= 1'b1;
             end else if (ibuf_hi_oob_q) begin
+`ifndef GOWIN_FPGA_FIT
               ibuf_hi_q          <= 64'd0;
+`endif
               ibuf_hi_valid_q    <= 1'b1;
               ibuf_valid_q       <= 1'b1;
               ibuf_st_q          <= IBUF_IDLE;
@@ -1200,7 +1363,9 @@ module mcu_if_stage #(
             end else if (ibuf_pc_q[2:0] != 3'd0) begin
               ibuf_st_q <= IBUF_XL1;
             end else begin
+`ifndef GOWIN_FPGA_FIT
               ibuf_hi_q          <= 64'd0;
+`endif
               ibuf_hi_valid_q    <= 1'b0;
               ibuf_valid_q       <= 1'b1;
               ibuf_st_q          <= IBUF_IDLE;
@@ -1213,7 +1378,7 @@ module mcu_if_stage #(
               ibuf_hi_err_q       <= 1'b1;
               ibuf_hi_err_lim_q   <= 4'd12;
               ibuf_hi_err_cause_q <= 4'd1;
-              ibuf_hi_err_tval_q  <= ibuf_base_p8_q + 64'd4;
+              ibuf_hi_err_tval_q  <= {ibuf_base_p8_c[63:3], 3'b100};
               ibuf_g3_ok_q        <= 1'b0;
             end else begin
               ibuf_hi_err_q       <= 1'b0;
@@ -1232,7 +1397,9 @@ module mcu_if_stage #(
           ibuf_refill_cause_o <= 4'd1;
           ibuf_refill_tval_o  <= ibuf_pc_q + 64'd2;
         end else begin
+`ifndef GOWIN_FPGA_FIT
           ibuf_hi_q          <= 64'd0;
+`endif
           ibuf_hi_valid_q    <= 1'b0;
           ibuf_valid_q       <= 1'b1;
           ibuf_st_q          <= IBUF_IDLE;
@@ -1240,38 +1407,46 @@ module mcu_if_stage #(
         end
       end else if (ibuf_st_q == IBUF_XL1) begin
         if (immu_hit_i) begin
-          if (!immu_pmp_ok_i) begin
-            if (ibuf_for_guest_q) begin
-              ibuf_hi_q           <= 64'd0;
-              ibuf_hi_valid_q     <= 1'b0;
-              ibuf_hi_err_q       <= 1'b1;
-              ibuf_hi_err_lim_q   <= 4'd8;
-              ibuf_hi_err_cause_q <= 4'd1;
-              ibuf_hi_err_tval_q  <= ibuf_base_p8_q;
-              ibuf_valid_q        <= 1'b1;
-              ibuf_st_q           <= IBUF_IDLE;
-              ibuf_refill_done_o  <= 1'b1;
+          if (nif_pmp_gnt_c) begin
+            if (!immu_pmp_ok_i) begin
+              if (ibuf_for_guest_q) begin
+`ifndef GOWIN_FPGA_FIT
+                ibuf_hi_q           <= 64'd0;
+`endif
+                ibuf_hi_valid_q     <= 1'b0;
+                ibuf_hi_err_q       <= 1'b1;
+                ibuf_hi_err_lim_q   <= 4'd8;
+                ibuf_hi_err_cause_q <= 4'd1;
+                ibuf_hi_err_tval_q  <= ibuf_base_p8_c;
+                ibuf_valid_q        <= 1'b1;
+                ibuf_st_q           <= IBUF_IDLE;
+                ibuf_refill_done_o  <= 1'b1;
+              end else begin
+                ibuf_valid_q        <= 1'b0;
+                ibuf_st_q           <= IBUF_IDLE;
+                ibuf_refill_done_o  <= 1'b1;
+                ibuf_refill_err_o   <= 1'b1;
+                ibuf_refill_cause_o <= 4'd1;
+                ibuf_refill_tval_o  <= ibuf_base_p8_c;
+              end
             end else begin
-              ibuf_valid_q        <= 1'b0;
-              ibuf_st_q           <= IBUF_IDLE;
-              ibuf_refill_done_o  <= 1'b1;
-              ibuf_refill_err_o   <= 1'b1;
-              ibuf_refill_cause_o <= 4'd1;
-              ibuf_refill_tval_o  <= ibuf_base_p8_q;
-            end
-          end else begin
-            ibuf_pa1_q   <= {immu_pa_i[63:3], 3'b000};
-            ibuf_pbmt1_q <= immu_pbmt_i;
-            if (!in_npipe_i && !np_enter_i && (immu_pbmt_i == 2'b00) && is_ic_pc(immu_pa_i)) begin
-              ibuf_st_q <= IBUF_IC1_REQ;
-            end else begin
-              ibuf_st_q <= IBUF_RD1;
+`ifndef GOWIN_FPGA_FIT
+              ibuf_pa1_q   <= {immu_pa_i[63:3], 3'b000};
+`endif
+              ibuf_pbmt1_q <= immu_pbmt_i;
+              if (!in_npipe_i && !np_enter_i && (immu_pbmt_i == 2'b00) && is_ic_pc(immu_pa_i)) begin
+                ibuf_st_q <= IBUF_IC1_REQ;
+              end else begin
+                ibuf_st_q <= IBUF_RD1;
+              end
             end
           end
         end else if (immu_rsp_valid_i) begin
           if (immu_rsp_fault_i) begin
             if (ibuf_for_guest_q) begin
+`ifndef GOWIN_FPGA_FIT
               ibuf_hi_q           <= 64'd0;
+`endif
               ibuf_hi_valid_q     <= 1'b0;
               ibuf_hi_err_q       <= 1'b1;
               ibuf_hi_err_lim_q   <= 4'd8;
@@ -1289,7 +1464,9 @@ module mcu_if_stage #(
               ibuf_refill_tval_o  <= immu_rsp_tval_i;
             end
           end else begin
+`ifndef GOWIN_FPGA_FIT
             ibuf_pa1_q   <= {immu_rsp_pa_i[63:3], 3'b000};
+`endif
             ibuf_pbmt1_q <= immu_rsp_pbmt_i;
             if (!in_npipe_i && !np_enter_i && (immu_rsp_pbmt_i == 2'b00) && is_ic_pc(immu_rsp_pa_i)) begin
               ibuf_st_q <= IBUF_IC1_REQ;
@@ -1309,12 +1486,16 @@ module mcu_if_stage #(
             logic        lo_is_32b_v;
             lo_op2_v    = ic_rd_dat_w[{ibuf_pc_q[2:1], 4'd0} +: 2];
             lo_is_32b_v = (lo_op2_v == 2'b11);
+`ifndef GOWIN_FPGA_FIT
             ibuf_lo_q  <= ic_rd_dat_w;
+`endif
             if (ibuf_for_guest_q && pmp_if_en_i && (ibuf_pc_q[2:0] <= 3'd3)) begin
               ibuf_pmp_hi_is_g3_q <= 1'b0;
               ibuf_st_q           <= IBUF_PMP_HI;
             end else if (ibuf_hi_oob_q) begin
+`ifndef GOWIN_FPGA_FIT
               ibuf_hi_q          <= 64'd0;
+`endif
               ibuf_hi_valid_q    <= 1'b1;
               ibuf_valid_q       <= 1'b1;
               ibuf_st_q          <= IBUF_IDLE;
@@ -1326,14 +1507,16 @@ module mcu_if_stage #(
                 ibuf_pmp_hi_is_g3_q <= 1'b0;
                 ibuf_st_q           <= IBUF_PMP_HI;
               end else begin
+`ifndef GOWIN_FPGA_FIT
                 ibuf_hi_q          <= 64'd0;
+`endif
                 ibuf_hi_valid_q    <= 1'b0;
                 ibuf_valid_q       <= 1'b1;
                 ibuf_st_q          <= IBUF_IDLE;
                 ibuf_refill_done_o <= 1'b1;
               end
             end else begin
-              ibuf_st_q <= is_ic_pc(ibuf_pa1_q) ? IBUF_IC1_REQ : IBUF_RD1;
+              ibuf_st_q <= is_ic_pc(ibuf_pa1_c) ? IBUF_IC1_REQ : IBUF_RD1;
             end
           end else begin
             ic_fill_active_q   <= 1'b1;
@@ -1341,12 +1524,14 @@ module mcu_if_stage #(
             ic_fill_for_ibuf_q <= 1'b1;
             ic_fill_err_q      <= 1'b0;
             ic_ar_sent_q       <= 1'b0;
-            ic_fill_line_q     <= ibuf_pa0_q[31:5];
+            ic_fill_line_q     <= ibuf_pa0_c[31:5];
             ic_fill_beat_q     <= 2'd0;
           end
         end else if (ibuf_st_q == IBUF_IC1) begin
           if (ic_rd_hit_w) begin
+`ifndef GOWIN_FPGA_FIT
             ibuf_hi_q <= ic_rd_dat_w;
+`endif
             if (ibuf_for_guest_q && pmp_if_en_i && (ibuf_pc_q[2:0] >= 3'd5)) begin
               ibuf_pmp_hi_is_g3_q <= 1'b1;
               ibuf_st_q           <= IBUF_PMP_HI;
@@ -1362,7 +1547,7 @@ module mcu_if_stage #(
             ic_fill_for_ibuf_q <= 1'b1;
             ic_fill_err_q      <= 1'b0;
             ic_ar_sent_q       <= 1'b0;
-            ic_fill_line_q     <= ibuf_pa1_q[31:5];
+            ic_fill_line_q     <= ibuf_pa1_c[31:5];
             ic_fill_beat_q     <= 2'd0;
           end
         end else begin
@@ -1372,12 +1557,14 @@ module mcu_if_stage #(
             ibuf_ar_sent_q <= 1'b0;
             if (imem_err_c) begin
               if (ibuf_for_guest_q && (ibuf_st_q == IBUF_RD1)) begin
+`ifndef GOWIN_FPGA_FIT
                 ibuf_hi_q           <= 64'd0;
+`endif
                 ibuf_hi_valid_q     <= 1'b0;
                 ibuf_hi_err_q       <= 1'b1;
                 ibuf_hi_err_lim_q   <= 4'd8;
                 ibuf_hi_err_cause_q <= 4'd1;
-                ibuf_hi_err_tval_q  <= ibuf_base_p8_q;
+                ibuf_hi_err_tval_q  <= ibuf_base_p8_c;
                 ibuf_valid_q        <= 1'b1;
                 ibuf_st_q           <= IBUF_IDLE;
                 ibuf_refill_done_o  <= 1'b1;
@@ -1388,19 +1575,23 @@ module mcu_if_stage #(
                 ibuf_refill_done_o  <= 1'b1;
                 ibuf_refill_err_o   <= 1'b1;
                 ibuf_refill_cause_o <= 4'd1;
-                ibuf_refill_tval_o  <= (ibuf_st_q == IBUF_RD1) ? ibuf_base_p8_q : ibuf_pc_q;
+                ibuf_refill_tval_o  <= (ibuf_st_q == IBUF_RD1) ? ibuf_base_p8_c : ibuf_pc_q;
               end
             end else if (ibuf_st_q == IBUF_RD0) begin
               logic [1:0]  lo_op2_v;
               logic        lo_is_32b_v;
               lo_op2_v    = imem_rdata_i[{ibuf_pc_q[2:1], 4'd0} +: 2];
               lo_is_32b_v = (lo_op2_v == 2'b11);
+`ifndef GOWIN_FPGA_FIT
               ibuf_lo_q  <= imem_rdata_i;
+`endif
               if (ibuf_for_guest_q && pmp_if_en_i && (ibuf_pc_q[2:0] <= 3'd3)) begin
                 ibuf_pmp_hi_is_g3_q <= 1'b0;
                 ibuf_st_q           <= IBUF_PMP_HI;
               end else if (ibuf_hi_oob_q) begin
+`ifndef GOWIN_FPGA_FIT
                 ibuf_hi_q          <= 64'd0;
+`endif
                 ibuf_hi_valid_q    <= 1'b1;
                 ibuf_valid_q       <= 1'b1;
                 ibuf_st_q          <= IBUF_IDLE;
@@ -1412,7 +1603,9 @@ module mcu_if_stage #(
                   ibuf_pmp_hi_is_g3_q <= 1'b0;
                   ibuf_st_q           <= IBUF_PMP_HI;
                 end else begin
+`ifndef GOWIN_FPGA_FIT
                   ibuf_hi_q          <= 64'd0;
+`endif
                   ibuf_hi_valid_q    <= 1'b0;
                   ibuf_valid_q       <= 1'b1;
                   ibuf_st_q          <= IBUF_IDLE;
@@ -1422,7 +1615,9 @@ module mcu_if_stage #(
                 ibuf_st_q <= IBUF_RD1;
               end
             end else begin
+`ifndef GOWIN_FPGA_FIT
               ibuf_hi_q <= imem_rdata_i;
+`endif
               if (ibuf_for_guest_q && pmp_if_en_i && (ibuf_pc_q[2:0] >= 3'd5)) begin
                 ibuf_pmp_hi_is_g3_q <= 1'b1;
                 ibuf_st_q           <= IBUF_PMP_HI;

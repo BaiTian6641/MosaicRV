@@ -134,5 +134,5 @@ IO_LOC  "ddr_dqs[0]" Y3,AA3;  IO_PORT "ddr_dqs[0]"    IO_TYPE=SSTL15D PULL_MODE=
 
 // Verified GW5AST-138B Hard DDR3 PHY / DLL / PLL Locations (matches Sipeed Tang 138K!)
 INS_LOC "u_pll" PLL_L[0];
-INS_LOC "u_soc/u_ddr3_subsys/u_ddr3_emif/gw3_top/u_ddr_phy_top/u_dll" DDRDLLM_BL;
-INS_LOC "u_soc/u_ddr3_subsys/u_ddr3_emif/gw3_top/u_ddr_phy_top/fclkdiv" LEFTSIDE[4];
+INS_LOC "u_soc/g_slv0_l2_ddr3.u_ddr3_subsys/u_ddr3_emif/gw3_top/u_ddr_phy_top/u_dll" DDRDLLM_BL;
+INS_LOC "u_soc/g_slv0_l2_ddr3.u_ddr3_subsys/u_ddr3_emif/gw3_top/u_ddr_phy_top/fclkdiv" LEFTSIDE[4];

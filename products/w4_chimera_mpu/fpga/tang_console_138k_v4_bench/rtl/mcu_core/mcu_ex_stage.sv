@@ -306,6 +306,19 @@ module mcu_ex_stage #(
   // =========================================================================
   // 2B. Canonical W1.5 Sidecar Pipe-1 ALU (UNMODIFIED `rtl/core/mosaic_alu`!)
   // =========================================================================
+`ifdef GOWIN_FPGA_FIT
+  // GW5AST-138B FPGA-Fit: Pipe-1 disabled (single-issue canonical Pipe-0 `u_shared_alu`)
+  wire [63:0] p1_a_c = 64'd0;
+  wire [63:0] p1_b_c = 64'd0;
+  wire [5:0]  p1_op_c = 6'd0;
+  logic [63:0] p1_alu_res_w;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic        p1_alu_zero_w;
+  wire         unused_ex_p1_fit_w = &{1'b0, np_p1_rs1_fwd_i, np_p1_rs2_fwd_i, p1_a_c, p1_b_c, p1_op_c};
+  /* verilator lint_on UNUSEDSIGNAL */
+  assign p1_alu_res_w  = 64'd0;
+  assign p1_alu_zero_w = 1'b1;
+`else
   wire [63:0] p1_a_c  = ex_q.p1_is_auipc ? ex_q.next_pc : (ex_q.p1_uses_rs1 ? np_p1_rs1_fwd_i : 64'd0);
   wire [63:0] p1_b_c  = ex_q.p1_uses_imm ? ex_q.p1_imm : np_p1_rs2_fwd_i;
   wire [5:0]  p1_op_c = ex_q.p1_alu_op;
@@ -331,6 +344,7 @@ module mcu_ex_stage #(
       .cin_i       (1'b0),
       .flag_sz_i   (2'd2)
   );
+`endif
 
   // =========================================================================
   // 3. ONE SINGLE Canonical `mosaic_branch_cmp` (Serves NPIPE + Slow + Guest!)
@@ -456,7 +470,11 @@ module mcu_ex_stage #(
   wire [63:0] np_agu_addr_c   = (ex_q.from_guest && ex_q.is_linmem) ? np_i08_host_adr_i : np_raw_agu_c;
   assign      ex_i08_oob_c    = in_npipe_i && !np_stall_mem_i && !ex_i08_oob_q && !ex_i08_defer_q &&
                                 np_i08_chk_v_c && np_i08_oob_i;
+`ifdef GOWIN_FPGA_FIT
+  wire        ex_i08_swap_c   = 1'b0;
+`else
   wire        ex_i08_swap_c   = ex_i08_oob_c && ex_q.p0_is_younger_swap && ex_q.p1_valid;
+`endif
 
   // Tightly-Coupled EX -> Tile-L0 Fast Lookup for Native + Non-Linmem Guest loads!
   // (Bit-exact theorem for all 12-bit signed load immediates `imm in [-4096, +4095]`:
@@ -519,6 +537,18 @@ module mcu_ex_stage #(
 
   // Pure-FF 32-bit Guest F2 Flag Evaluator (ONLY ADD/SUB/AND/OR/XOR/ANDN/XNOR — zero barrel shifters!
   // Physically severs `Tile-L0 -> u_shared_alu -> ex_fused_nzcv_c -> g_ex_squash` STA chain!)
+`ifdef GOWIN_FPGA_FIT
+  // GW5AST-138B FPGA-Fit (10 MHz): reuse canonical `u_shared_alu` directly (zero duplicate 32b ALU!).
+  wire [31:0] g_ff_a32_c     = shared_alu_a_c[31:0];
+  wire [4:0]  g_ff_sh5_c     = shared_alu_b_c[4:0];
+  wire [31:0] g_ff_alu32_c   = shared_alu_res_w[31:0];
+  wire [3:0]  p0_shared_nzcv_c = eval_fast_nzcv32(shared_alu_a_c[31], shared_alu_b_c[31], shared_alu_res_w[31:0],
+                                                  (ex_q.alu_op == mosaic_pkg::ALU_SUB));
+  wire [3:0]  p0_fast_nzcv_c   = p0_shared_nzcv_c;
+  wire [3:0]  p1_fast_nzcv_c   = 4'd0;
+  wire        g_ff_srl_c_c     = shared_alu_res_w[0];
+  wire        g_ff_alu_z_c     = (shared_alu_res_w[31:0] == 32'd0);
+`else
   wire [31:0]  g_ff_a32_c = np_alu_a_ff_c[31:0];
   wire [31:0]  g_ff_b32_c = np_alu_b_ff_c[31:0];
   wire [4:0]   g_ff_sh5_c = np_alu_b_ff_c[4:0];
@@ -544,6 +574,7 @@ module mcu_ex_stage #(
                                                  (ex_q.p1_alu_op == mosaic_pkg::ALU_SUB));
   wire       g_ff_srl_c_c     = g_ff_a32_c[g_ff_sh5_c];
   wire       g_ff_alu_z_c     = (g_ff_alu32_c == 32'd0);
+`endif
 
   // Zero-stall EX-stage predication (pure-FF fe_live_nzcv_i -> 4-LUT eval_cond4, 0 memory/timing impact!)
   wire ex_pred_pass_c = !(ex_q.from_guest && ex_q.pred_en) || eval_cond4(ex_q.pred_cc, fe_live_nzcv_i);
@@ -553,12 +584,17 @@ module mcu_ex_stage #(
   logic [3:0] ex_fused_nzcv_c;
 
   always_comb begin : comb_ex_nzcv
-    logic [4:0] p0_cpos_v, p0_ff_cpos_v, p1_cpos_v;
+    logic [4:0] p0_cpos_v, p0_ff_cpos_v;
+`ifndef GOWIN_FPGA_FIT
+    logic [4:0] p1_cpos_v;
+`endif
     logic [7:0] p0_sh8_v;
     logic       p0_reg_c_v, p0_res_z_v;
     p0_cpos_v       = 5'd0;
     p0_ff_cpos_v    = 5'd0;
+`ifndef GOWIN_FPGA_FIT
     p1_cpos_v       = 5'd0;
+`endif
     p0_sh8_v        = shared_alu_b_c[7:0];
     p0_reg_c_v      = 1'b0;
     p0_res_z_v      = (shared_alu_res_w[31:0] == 32'd0);
@@ -631,6 +667,7 @@ module mcu_ex_stage #(
 
     ex_p1_nz_mask_c = 4'b0000;
     ex_p1_nz_val_c  = 4'b0000;
+`ifndef GOWIN_FPGA_FIT
     if (ex_q.from_guest && ex_q.p1_valid && ex_pred_pass_c) begin
       unique case (ex_q.p1_wr_nzcv)
         3'd3: begin ex_p1_nz_mask_c = 4'b1100; ex_p1_nz_val_c = {p1_alu_res_w[31], (p1_alu_res_w[31:0] == 32'd0), 2'b00}; end
@@ -643,6 +680,7 @@ module mcu_ex_stage #(
         default: ;
       endcase
     end
+`endif
 
     // `ex_fused_nzcv_c` uses strictly pure-FF `ex_p0_f2_*` + non-guarded `ex_p1_nz_*` (0 comb loop!).
     for (int b = 0; b < 4; b = b + 1) begin
@@ -670,6 +708,46 @@ module mcu_ex_stage #(
   wire        np_ex_guest_alu_c    = in_npipe_i && ex_q.valid &&  ex_q.from_guest && !np_stall_mem_i && !ex_md_stall_c;
 
   // Guest EX-Stage Conditional Branch Verification (zero bubbles on hit, registered redirect on miss!)
+`ifdef GOWIN_FPGA_FIT
+  // GW5AST-138B FPGA-Fit: Guest FE_STREAM runs strictly non-speculatively (g_br_chk == 0) -> zero EX guest redirect tree!
+  wire        g_ex_br_fire_c       = 1'b0;
+  wire        g_ex_actual_taken_c  = 1'b0;
+  wire [63:0] g_ex_tgt_c           = 64'd0;
+  wire        g_ex_mispred_c       = 1'b0;
+  wire        g_ex_squash_c        = 1'b0;
+  wire        g_ex_br_ok_c         = 1'b0;
+  wire        ex_p1_guard_ok_c     = 1'b0;
+  wire [3:0]  ex_comb_nz_mask_c    = ex_p0_nz_mask_c;
+  wire [3:0]  ex_comb_nz_val_c     = ex_p0_nz_val_c;
+
+  // EX-Stage Local Squash (`ID`/`EX`) + Registered 1-Cycle `IF1` Redirect
+  wire        ex_squash_c = np_ex_native_fire_c && np_ex_mispred_c;
+  logic       ex_redir_q;
+  logic [63:0] ex_redir_tgt_q;
+
+  always_ff @(posedge clk_i) begin : ff_ex_redir
+    if (rst_i || np_enter_i || np_flush_all_i || !in_npipe_i) begin
+      ex_redir_q     <= 1'b0;
+      ex_redir_tgt_q <= RESET_PC;
+    end else begin
+      if (ex_squash_c) begin
+        ex_redir_q     <= 1'b1;
+        ex_redir_tgt_q <= np_ex_actual_next_c;
+      end else begin
+        ex_redir_q     <= 1'b0;
+      end
+    end
+  end
+
+  assign ex_squash_o        = ex_squash_c;
+  assign ex_redir_o         = ex_redir_q;
+  assign ex_redir_tgt_o     = ex_redir_tgt_q;
+  assign g_ex_squash_o      = 1'b0;
+  assign g_ex_br_ok_o       = 1'b0;
+  assign g_ex_redir_o       = 1'b0;
+  assign g_ex_redir_taken_o = 1'b0;
+  assign g_ex_redir_tgt_o   = 64'd0;
+`else
   wire        g_ex_br_fire_c       = np_ex_guest_alu_c && ex_q.g_br_chk;
   wire        g_ex_actual_taken_c  = ((ex_q.g_br_kind == GBR_CMP) || (ex_q.g_br_kind == GBR_RAS))
                                    ? (ex_q.g_br_inv ? !br_taken_w : br_taken_w)
@@ -726,6 +804,7 @@ module mcu_ex_stage #(
   assign g_ex_redir_o       = g_ex_redir_q;
   assign g_ex_redir_taken_o = g_ex_redir_taken_q;
   assign g_ex_redir_tgt_o   = g_ex_redir_tgt_q;
+`endif
 
   // Registered EX -> Canonical MCU_PRED BPU Resolution Update (Unified Native + Guest!)
   always_ff @(posedge clk_i) begin : ff_bpu_upd
@@ -820,6 +899,16 @@ module mcu_ex_stage #(
 
   // Disaggregated Scalar FPU Dispatch Triggers & Scoreboard Mask (Zero OoO!)
   wire ex_p0_fp_any_c  = ex_q.is_fp_ld || ex_q.is_fp_st || ex_q.is_fp_alu || ex_q.is_fp_ds;
+`ifdef GOWIN_FPGA_FIT
+  wire ex_p1_fp_fire_c = 1'b0;
+  assign ex_sca0_fire_o    = np_ex_native_fire_c && ex_q.is_fp_alu;
+  assign ex_sca1_fire_o    = 1'b0;
+  assign ex_scad_fire_o    = np_ex_native_fire_c && ex_q.is_fp_ds;
+  assign ex_fp_ld_fire_o   = np_ex_native_fire_c && ex_q.is_fp_ld;
+  assign ex_fp_st_fire_o   = np_ex_native_fire_c && ex_q.is_fp_st;
+  assign ex_fp_dual2_o     = 1'b0;
+  assign ex_fp_dual_mix_o  = 1'b0;
+`else
   wire ex_p1_fp_fire_c = np_ex_native_fire_c && ex_q.p1_valid && ex_q.p1_is_fp && !np_ex_mispred_c;
   assign ex_sca0_fire_o    = np_ex_native_fire_c && ex_q.is_fp_alu;
   assign ex_sca1_fire_o    = ex_p1_fp_fire_c;
@@ -831,6 +920,7 @@ module mcu_ex_stage #(
   assign ex_fp_dual_mix_o  = np_ex_native_fire_c && ex_q.p1_valid && !np_ex_mispred_c &&
                              ((ex_p0_fp_any_c && !ex_q.p1_is_fp) ||
                               (!ex_q.is_fp_alu && !ex_q.is_fp_ds && ex_q.p1_is_fp));
+`endif
 
   always_comb begin : comb_ex_fp_wr_mask
     ex_fp_wr_mask_o = 32'd0;
@@ -890,6 +980,15 @@ module mcu_ex_stage #(
     ex_to_mem_o.rd_bank         = ex_q.rd_bank;
     ex_to_mem_o.rd              = ex_q.rd;
     // Unified Native + Guest Sidecar Pipe-1 Retire Payload (0 I08 dependency; Opt 5 inline branch-guard!)
+`ifdef GOWIN_FPGA_FIT
+    ex_to_mem_o.p1_valid           = 1'b0;
+    ex_to_mem_o.p1_reg_write       = 1'b0;
+    ex_to_mem_o.p1_rd_bank         = 4'd0;
+    ex_to_mem_o.p1_rd              = 5'd0;
+    ex_to_mem_o.p1_alu_res         = 64'd0;
+    ex_to_mem_o.p1_guest_commit    = 1'b0;
+    ex_to_mem_o.p1_guest_extra_ret = 2'd0;
+`else
     ex_to_mem_o.p1_valid        = ex_q.valid && !ex_md_stall_c && !ex_i08_defer_q && !ex_i08_oob_q && !ex_div_trap_c && !ex_div_trap_q && ex_q.p1_valid &&
                                   (ex_q.from_guest ? ex_p1_guard_ok_c : !np_ex_mispred_c);
     ex_to_mem_o.p1_reg_write    = ex_q.p1_reg_write && ex_pred_pass_c;
@@ -898,6 +997,7 @@ module mcu_ex_stage #(
     ex_to_mem_o.p1_alu_res         = p1_fin_res_c;
     ex_to_mem_o.p1_guest_commit    = ex_q.from_guest && ex_q.p1_guest_commit;
     ex_to_mem_o.p1_guest_extra_ret = ex_q.from_guest ? ex_q.p1_guest_extra_ret : 2'd0;
+`endif
     ex_to_mem_o.from_guest         = ex_q.from_guest;
     ex_to_mem_o.zext32             = ex_q.zext32;
     ex_to_mem_o.guest_commit       = ex_i08_swap_c ? 1'b0 : ex_q.guest_commit;
@@ -950,9 +1050,14 @@ module mcu_ex_stage #(
   assign slow_btgt_target_o = slow_btgt_target_q;
 
   /* verilator lint_off UNUSEDSIGNAL */
-  wire unused_ex_ok_w = &{1'b0, shared_alu_zero_w, p1_alu_zero_w, btgt_link_w, slow_dec_i,
+  wire unused_ex_ok_w = &{1'b0, shared_alu_zero_w, p1_alu_zero_w, p1_fin_res_c, btgt_link_w, slow_dec_i,
+                          p1_fast_nzcv_c, ex_p0_fp_any_c, ex_p1_fp_fire_c, g_ff_alu32_c,
+`ifdef GOWIN_FPGA_FIT
+                          np_ex_guest_alu_c, ex_fused_nzcv_c, fe_spec_br_tgt_i, fe_spec_force_mispred_i,
+                          ex_p1_nz_mask_c, ex_p1_nz_val_c, g_ex_squash_c, g_ex_br_ok_c, ex_p1_guard_ok_c,
+`endif
                           ex_q.fp_src1_fp, ex_q.fp_src2_fp, ex_q.fp_src3_fp,
-                          ex_q.p1_fp_src2_fp, ex_q.p1_fp_src3_fp};
+                          ex_q.p1_fp_src2_fp, ex_q.p1_fp_src3_fp, ex_q};
   /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule : mcu_ex_stage

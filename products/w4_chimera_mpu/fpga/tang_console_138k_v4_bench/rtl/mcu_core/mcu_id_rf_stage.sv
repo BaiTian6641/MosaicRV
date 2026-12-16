@@ -205,20 +205,35 @@ module mcu_id_rf_stage #(
   logic         id_acc_err_q;
   logic         id_acc_err_hi_q;
   logic [3:0]   id_exc_cause_q;
+`ifdef GOWIN_FPGA_FIT
+  /* verilator lint_off UNUSEDSIGNAL */
   bpu_pred_t    id_pred_q;
   fe_sideband_t id_sb_q;
+  /* verilator lint_on UNUSEDSIGNAL */
+`else
+  bpu_pred_t    id_pred_q;
+  fe_sideband_t id_sb_q;
+`endif
 
   // W1.5 Sidecar Pipe-1 ID Registers (Unified Native + Guest Dual-Issue!)
   logic         id_p1_v_q;
+`ifdef GOWIN_FPGA_FIT
+  wire [31:0]   id_p1_ir_q     = 32'h0000_0013;
+  wire          id_p1_is_rvc_q = 1'b0;
+  wire fe_p1_sb_t id_p1_sb_q   = '0;
+`else
   logic [31:0]  id_p1_ir_q;
   logic         id_p1_is_rvc_q;
   fe_p1_sb_t    id_p1_sb_q;
+`endif
 
   logic         ex_held_q;
   logic [63:0]  ex_rs1_hold_q;
   logic [63:0]  ex_rs2_hold_q;
+`ifndef GOWIN_FPGA_FIT
   logic [63:0]  ex_p1_rs1_hold_q;
   logic [63:0]  ex_p1_rs2_hold_q;
+`endif
 
   // Share ONE canonical `mosaic_decoder` + `apply_rvb_zicond_dec` across mutually-exclusive
   // active pipeline (`in_npipe_i || in_guest_pipe_i`) vs slow (`CORE_FETCH` / slow `CORE_GUEST_FE`)!
@@ -236,7 +251,11 @@ module mcu_id_rf_stage #(
 
   // Full RV64B (Zba/Zbb/Zbs) + Zicond + Compact Pipe-1 ALU & Disaggregated Scalar FP Decoders
   assign np_dec_ext_c   = apply_rvb_zicond_dec(dec0_word_c, dec0_16_c, np_dec_raw_w);
+`ifdef GOWIN_FPGA_FIT
+  assign p1_dec_ext_c   = '0;
+`else
   assign p1_dec_ext_c   = decode_p1_alu_fast(id_p1_ir_q, id_p1_is_rvc_q);
+`endif
 
   // Share one `decode_scalar_fp()` across mutually-exclusive NPIPE ID & slow CORE_EXEC!
   wire [31:0] fp_dec0_ir_c  = in_npipe_i ? id_ir_q     : cur_ir_i;
@@ -325,6 +344,14 @@ module mcu_id_rf_stage #(
                            (np_dec_ext_c.uses_rs2 || np_dec_ext_c.is_branch ||
                             np_dec_ext_c.is_muldiv || (np_dec_ext_c.mem_kind == mosaic_pkg::MEM_STORE) ||
                             id_idx_uses_rs2_c);
+`ifdef GOWIN_FPGA_FIT
+  wire id_p1_act_c       = 1'b0;
+  wire [3:0] id_p1_r1_bank_c = 4'd0;
+  wire [3:0] id_p1_r2_bank_c = 4'd0;
+  wire [3:0] id_p1_rd_bank_c = 4'd0;
+  wire [4:0] id_p1_rd_c      = 5'd0;
+  wire       id_p1_reg_wr_c  = 1'b0;
+`else
   wire id_p1_act_c       = id_v_q && id_p1_v_q && !id_p1_fp_act_c && p1_dec_ext_c.valid;
   wire [3:0] id_p1_r1_bank_c = id_from_guest_q ? id_p1_sb_q.r1_bank : 4'd0;
   wire [3:0] id_p1_r2_bank_c = id_from_guest_q ? id_p1_sb_q.r2_bank : 4'd0;
@@ -334,6 +361,7 @@ module mcu_id_rf_stage #(
                                (p1_dec_ext_c.reg_write ||
                                 (id_from_guest_q && (id_p1_rd_bank_c >= 4'd2))) &&
                                !((id_p1_rd_bank_c[3:1] == 3'd0) && (id_p1_rd_c == 5'd0));
+`endif
   wire p1_needs_rs1_c    = (id_p1_act_c && p1_dec_ext_c.uses_rs1) || (id_v_q && id_idx_uses_p1_c);
   wire p1_needs_rs2_c    = id_p1_act_c && p1_dec_ext_c.uses_rs2 && !(id_from_guest_q && id_p1_sb_q.imm_override);
   wire ex_rd_is_x0_c     = (ex_rd_bank_i[3:1] == 3'd0) && (ex_rd_i == 5'd0);
@@ -431,19 +459,34 @@ module mcu_id_rf_stage #(
     id_to_ex_o               = '0;
     id_to_ex_o.valid         = p0_go_v;
     id_to_ex_o.pc            = id_pc_q;
+`ifdef GOWIN_FPGA_FIT
+    id_to_ex_o.next_pc       = id_next_pc_q;
+    id_to_ex_o.pred_taken    = !id_from_guest_q && id_pred_q.taken;
+`else
     id_to_ex_o.next_pc       = (id_from_guest_q && id_sb_q.g_br_chk) ? {32'd0, id_sb_q.g_br_next_pc} : id_next_pc_q;
     id_to_ex_o.pred_taken    = id_from_guest_q ? (id_sb_q.g_br_chk && id_sb_q.g_br_pred_tkn) : id_pred_q.taken;
+`endif
     id_to_ex_o.pred_tgt      = id_pred_q.target;
-    id_to_ex_o.pred_ghr      = id_pred_q.ghr;
     id_to_ex_o.pred_btb_hit  = id_pred_q.btb_hit;
     id_to_ex_o.pred_btb_way  = id_pred_q.btb_way;
     id_to_ex_o.pred_cnt      = id_pred_q.bht_cnt;
+`ifdef GOWIN_FPGA_FIT
+    id_to_ex_o.pred_ghr      = '0;
+    id_to_ex_o.pred_prov     = 2'd0;
+    id_to_ex_o.pred_alt_diff = 1'b0;
+    id_to_ex_o.pred_t1_ctr   = 3'd0;
+    id_to_ex_o.pred_t2_ctr   = 3'd0;
+    id_to_ex_o.pred_t1_u     = 1'b0;
+    id_to_ex_o.pred_t2_u     = 1'b0;
+`else
+    id_to_ex_o.pred_ghr      = id_pred_q.ghr;
     id_to_ex_o.pred_prov     = id_pred_q.prov;
     id_to_ex_o.pred_alt_diff = id_pred_q.alt_diff;
     id_to_ex_o.pred_t1_ctr   = id_pred_q.t1_ctr;
     id_to_ex_o.pred_t2_ctr   = id_pred_q.t2_ctr;
     id_to_ex_o.pred_t1_u     = id_pred_q.t1_u;
     id_to_ex_o.pred_t2_u     = id_pred_q.t2_u;
+`endif
     id_to_ex_o.r1_bank       = id_r1_bank_c;
     id_to_ex_o.r2_bank       = id_r2_bank_c;
     id_to_ex_o.rd_bank       = id_rd_bank_c;
@@ -477,9 +520,33 @@ module mcu_id_rf_stage #(
     id_to_ex_o.mem_signed    = id_p0_fp_fast_c ? 1'b0                 : np_dec_ext_c.mem_signed;
     id_to_ex_o.imm           = id_p0_fp_fast_c ? np_fp_dec_c.imm
                              : ((id_from_guest_q && id_sb_q.imm_override) ? id_sb_q.imm_val : np_dec_ext_c.imm);
+`ifdef GOWIN_FPGA_FIT
+    id_to_ex_o.br_tgt        = id_pc_q + np_dec_ext_c.imm;
+`else
     id_to_ex_o.br_tgt        = (id_from_guest_q && id_sb_q.g_br_chk) ? {32'd0, id_sb_q.g_br_tgt} : (id_pc_q + np_dec_ext_c.imm);
+`endif
 
     // Canonical W1.5 Sidecar Pipe-1 Payload (Host Bank-0 + Guest Banks 1..15 + Disaggregated Scalar FP!)
+`ifdef GOWIN_FPGA_FIT
+    id_to_ex_o.p1_valid          = 1'b0;
+    id_to_ex_o.p1_reg_write      = 1'b0;
+    id_to_ex_o.p1_uses_rs1       = 1'b0;
+    id_to_ex_o.p1_uses_imm       = 1'b0;
+    id_to_ex_o.p1_is_auipc       = 1'b0;
+    id_to_ex_o.p1_r1_bank        = 4'd0;
+    id_to_ex_o.p1_r2_bank        = 4'd0;
+    id_to_ex_o.p1_rd_bank        = 4'd0;
+    id_to_ex_o.p1_rs1            = 5'd0;
+    id_to_ex_o.p1_rs2            = 5'd0;
+    id_to_ex_o.p1_rd             = 5'd0;
+    id_to_ex_o.p1_imm            = 64'd0;
+    id_to_ex_o.p1_alu_op         = mosaic_pkg::ALU_ADD;
+    id_to_ex_o.p1_zext32         = 1'b0;
+    id_to_ex_o.p1_wr_nzcv        = 3'd0;
+    id_to_ex_o.p1_guest_commit   = 1'b0;
+    id_to_ex_o.p1_guest_extra_ret= 2'd0;
+    id_to_ex_o.p1_spec_guard     = 1'b0;
+`else
     id_to_ex_o.p1_valid       = p0_go_v && (id_p1_act_c || id_p1_fp_act_c);
     id_to_ex_o.p1_reg_write   = id_p1_reg_wr_c;
     id_to_ex_o.p1_uses_rs1    = id_p1_act_c && p1_dec_ext_c.uses_rs1;
@@ -500,6 +567,7 @@ module mcu_id_rf_stage #(
     id_to_ex_o.p1_guest_commit   = id_from_guest_q && id_p1_sb_q.guest_commit;
     id_to_ex_o.p1_guest_extra_ret= id_from_guest_q ? id_p1_sb_q.guest_extra_ret : 2'd0;
     id_to_ex_o.p1_spec_guard     = id_from_guest_q && id_p1_sb_q.spec_guard;
+`endif
 
     // Disaggregated Scalar FPU Payload (Pipe-0 -> Lane 0 / DivSqrt / LSU; Pipe-1 -> Lane 1!)
     id_to_ex_o.is_fp_ld       = id_p0_fp_fast_c && np_fp_dec_c.is_load;
@@ -524,6 +592,18 @@ module mcu_id_rf_stage #(
     id_to_ex_o.fp_cvt_signed  = np_fp_dec_c.cvt_signed;
     id_to_ex_o.fp_mod_fs      = np_fp_dec_c.mod_fs;
 
+`ifdef GOWIN_FPGA_FIT
+    id_to_ex_o.p1_is_fp       = 1'b0;
+    id_to_ex_o.p1_fp_op       = 5'd0;
+    id_to_ex_o.p1_fp_fmt      = 2'd0;
+    id_to_ex_o.p1_fp_rm       = 3'd0;
+    id_to_ex_o.p1_fp_rd       = 5'd0;
+    id_to_ex_o.p1_fp_rs1      = 5'd0;
+    id_to_ex_o.p1_fp_rs2      = 5'd0;
+    id_to_ex_o.p1_fp_rs3      = 5'd0;
+    id_to_ex_o.p1_fp_src2_fp  = 1'b0;
+    id_to_ex_o.p1_fp_src3_fp  = 1'b0;
+`else
     id_to_ex_o.p1_is_fp       = id_p1_fp_act_c;
     id_to_ex_o.p1_fp_op       = p1_fp_dec_c.op;
     id_to_ex_o.p1_fp_fmt      = p1_fp_dec_c.dst_fmt;
@@ -534,6 +614,7 @@ module mcu_id_rf_stage #(
     id_to_ex_o.p1_fp_rs3      = p1_fp_dec_c.rs3;
     id_to_ex_o.p1_fp_src2_fp  = p1_fp_dec_c.src2_fp;
     id_to_ex_o.p1_fp_src3_fp  = p1_fp_dec_c.src3_fp;
+`endif
 
     // Chimera-Nano Shared-Backend Sideband
     id_to_ex_o.from_guest     = id_from_guest_q;
@@ -542,9 +623,15 @@ module mcu_id_rf_stage #(
     id_to_ex_o.cmp32          = id_from_guest_q && id_sb_q.cmp32;
     id_to_ex_o.cmp_imm_swap   = id_from_guest_q && id_sb_q.cmp_imm_swap;
     id_to_ex_o.is_linmem      = id_from_guest_q && id_sb_q.is_linmem;
+`ifdef GOWIN_FPGA_FIT
+    id_to_ex_o.linmem_idx_en  = 1'b0;
+    id_to_ex_o.linmem_idx_p1  = 1'b0;
+    id_to_ex_o.linmem_idx_sh  = 2'd0;
+`else
     id_to_ex_o.linmem_idx_en  = id_from_guest_q && id_sb_q.linmem_idx_en;
     id_to_ex_o.linmem_idx_p1  = id_from_guest_q && id_sb_q.linmem_idx_p1;
     id_to_ex_o.linmem_idx_sh  = id_sb_q.linmem_idx_sh;
+`endif
     id_to_ex_o.linmem_off     = chim_linmem_base32_i + id_sb_q.imm_val[31:0];
     id_to_ex_o.alu_ext_v      = id_from_guest_q && id_sb_q.alu_ext_v;
     id_to_ex_o.alu_ext_op     = id_sb_q.alu_ext_op;
@@ -555,14 +642,26 @@ module mcu_id_rf_stage #(
     id_to_ex_o.guest_commit3  = id_from_guest_q && id_sb_q.guest_commit3;
     id_to_ex_o.guest_extra_ret= id_from_guest_q ? id_sb_q.guest_extra_ret : 3'd0;
     id_to_ex_o.cap_kind       = id_from_guest_q ? id_sb_q.cap_kind : 2'd0;
+`ifdef GOWIN_FPGA_FIT
+    id_to_ex_o.g_br_chk       = 1'b0;
+    id_to_ex_o.g_br_kind      = 2'd0;
+    id_to_ex_o.g_br_cc        = 4'd0;
+    id_to_ex_o.g_br_inv       = 1'b0;
+    id_to_ex_o.g_br_use_fe_tgt= 1'b0;
+`else
     id_to_ex_o.g_br_chk       = id_from_guest_q && id_sb_q.g_br_chk;
     id_to_ex_o.g_br_kind      = id_sb_q.g_br_kind;
     id_to_ex_o.g_br_cc        = id_sb_q.g_br_cc;
     id_to_ex_o.g_br_inv       = id_from_guest_q && id_sb_q.g_br_inv;
     id_to_ex_o.g_br_use_fe_tgt= id_from_guest_q && id_sb_q.g_br_use_fe_tgt;
+`endif
     id_to_ex_o.pred_en           = id_from_guest_q && id_sb_q.pred_en;
     id_to_ex_o.pred_cc           = id_sb_q.pred_cc;
+`ifdef GOWIN_FPGA_FIT
+    id_to_ex_o.p0_is_younger_swap = 1'b0;
+`else
     id_to_ex_o.p0_is_younger_swap = id_from_guest_q && id_sb_q.p0_is_younger_swap;
+`endif
   end
 
   // =========================================================================
@@ -575,12 +674,7 @@ module mcu_id_rf_stage #(
   //   (Host + Work + 4 nested Guest Call Frames x 16 hot locals, 1-XOR zero-subtractor decode!).
   // =========================================================================
 `ifdef GOWIN_FPGA_FIT
-  // GW5A FPGA-Fit 2W4R XOR-LVT: Host Bank 0 in 32 FFs (zero wrap-scrub clash!) +
-  // Guest Banks 1..5 XOR-LVT packed into bit [32] of the existing 8 epoch SDPX9B BSRAMs
-  // (+0 extra BSRAMs!) with 2 tiny 128x1 distributed RAMs for write-side XOR lookup.
-  logic [31:0] rf_lvt_b0_q;
-  (* ram_style = "distributed", syn_ramstyle = "distributed_ram" *) logic lvt_b0_wr_mem [0:127];
-  (* ram_style = "distributed", syn_ramstyle = "distributed_ram" *) logic lvt_b1_wr_mem [0:127];
+  // GW5AST-138B FPGA-Fit 2R1W BSRAM GPR (Pipe-1 disabled -> 0 LVT, 6 BSRAMs vs 24 BSRAMs = -18 BSRAMs, -16 SSRAMs, -5.5k LUTs!)
 `else
   logic [127:0] rf_lvt_q;             // 128-bit LVT: [0..63]=Banks 0..1[0..31], [64..127]=Banks 2..5[0..15]
 `endif
@@ -591,27 +685,18 @@ module mcu_id_rf_stage #(
   logic [7:0]   survive_b1_q;         // Preloaded Bank 1 globals surviving the latest chim_guest_flush_i
   logic [31:0]  survive_b2_q;         // Preloaded Bank 2 regs surviving the latest chim_guest_flush_i
 
-  // W0 (512x64b) & Full W1 (512x64b) BSRAM Banks + 32-bit Epoch-Tag BSRAMs (Zero-Leakage Cross-Guest Isolation!)
+  // W0 (512x64b) BSRAM Banks + 32-bit Epoch-Tag BSRAMs (Zero-Leakage Cross-Guest Isolation!)
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] regs_rs1_mem [0:511];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] regs_rs2_mem [0:511];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] ep_w0_p0_r1_mem [0:511];
+  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] ep_w0_p0_r2_mem [0:511];
+`ifndef GOWIN_FPGA_FIT
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p1_w0_r1_mem [0:511];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p1_w0_r2_mem [0:511];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p0_w1_r1_mem [0:511];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p0_w1_r2_mem [0:511];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p1_w1_r1_mem [0:511];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [63:0] p1_w1_r2_mem [0:511];
-`ifdef GOWIN_FPGA_FIT
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [32:0] ep_w0_p0_r1_mem [0:511];
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [32:0] ep_w0_p0_r2_mem [0:511];
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [32:0] ep_w0_p1_r1_mem [0:511];
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [32:0] ep_w0_p1_r2_mem [0:511];
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [32:0] ep_w1_p0_r1_mem [0:511];
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [32:0] ep_w1_p0_r2_mem [0:511];
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [32:0] ep_w1_p1_r1_mem [0:511];
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [32:0] ep_w1_p1_r2_mem [0:511];
-`else
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] ep_w0_p0_r1_mem [0:511];
-  (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] ep_w0_p0_r2_mem [0:511];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] ep_w0_p1_r1_mem [0:511];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] ep_w0_p1_r2_mem [0:511];
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] ep_w1_p0_r1_mem [0:511];
@@ -625,18 +710,18 @@ module mcu_id_rf_stage #(
   logic [8:0]  rf_wb_addr9_c, rf_wb_p1_addr9_c;
   logic        rf_wb_is_x0_c, rf_wb_p1_is_x0_c;
   logic [63:0] rf_rd1_q, rf_rd2_q;
+  logic [31:0] ep_w0_p0_rd1_q, ep_w0_p0_rd2_q;
+  logic [63:0] rf_byp_data_q;
+  logic [5:0]  p0_r1_sel_q, p0_r2_sel_q;
+`ifndef GOWIN_FPGA_FIT
   logic [63:0] p1_w0_rd1_q, p1_w0_rd2_q;
   logic [63:0] p0_w1_rd1_q, p0_w1_rd2_q;
   logic [63:0] p1_w1_rd1_q, p1_w1_rd2_q;
-`ifdef GOWIN_FPGA_FIT
-  logic [32:0] ep_w0_p0_rd1_q, ep_w0_p0_rd2_q, ep_w0_p1_rd1_q, ep_w0_p1_rd2_q;
-  logic [32:0] ep_w1_p0_rd1_q, ep_w1_p0_rd2_q, ep_w1_p1_rd1_q, ep_w1_p1_rd2_q;
-`else
-  logic [31:0] ep_w0_p0_rd1_q, ep_w0_p0_rd2_q, ep_w0_p1_rd1_q, ep_w0_p1_rd2_q;
+  logic [31:0] ep_w0_p1_rd1_q, ep_w0_p1_rd2_q;
   logic [31:0] ep_w1_p0_rd1_q, ep_w1_p0_rd2_q, ep_w1_p1_rd1_q, ep_w1_p1_rd2_q;
+  logic [63:0] rf_byp_p1_data_q;
+  logic [5:0]  p1_r1_sel_q, p1_r2_sel_q;
 `endif
-  logic [63:0] rf_byp_data_q, rf_byp_p1_data_q;
-  logic [5:0]  p0_r1_sel_q, p0_r2_sel_q, p1_r1_sel_q, p1_r2_sel_q;
 
   assign rf_re_c          = pipe_active_c ? (!np_stall_ex_i && !np_id_lu_c) : slow_rf_re_i;
   assign rf_r1_addr9_c    = pipe_active_c ? {id_r1_bank_c,    np_id_rs12_c[4:0]} : {slow_rf_r1_bank_i, slow_rf_r1_i};
@@ -653,7 +738,11 @@ module mcu_id_rf_stage #(
   assign rf_wb_p1_is_x0_c = (rf_wb_p1_addr9_c[8:6] == 3'd0) && (rf_wb_p1_addr9_c[4:0] == 5'd0);
 
   wire        w0_en_c        = rf_wb_we_i    && !rf_wb_is_x0_c;
+`ifdef GOWIN_FPGA_FIT
+  wire        w1_en_c        = 1'b0;
+`else
   wire        w1_en_c        = rf_wb_p1_we_i && !rf_wb_p1_is_x0_c;
+`endif
 
   function automatic logic rf_lvt_ok(input logic [2:0] b3, input logic r4);
     return (b3 == 3'd0) || (!b3[2] && (b3[1] ^ b3[0]) && !r4);
@@ -681,85 +770,28 @@ module mcu_id_rf_stage #(
     if (w0_en_c && (rf_wb_addr9_c    == a9))        return 6'b00_0010;
     if ((a9[8:5] == 4'd0) && !host_init_q[a9[4:0]]) return 6'b00_1000;
 `ifdef GOWIN_FPGA_FIT
-    return {is_g_v, is_s_v, 3'b000, is_g_v ? rf_lvt_ok(a9[8:6], a9[4]) : rf_lvt_b0_q[a9[4:0]]};
+    return {is_g_v, is_s_v, 3'b000, 1'b0};
 `else
     return {is_g_v, is_s_v, 3'b000, rf_lvt_ok(a9[8:6], a9[4]) ? rf_lvt_q[rf_lvt_idx7(a9)] : 1'b0};
 `endif
   endfunction
 
 `ifdef GOWIN_FPGA_FIT
-  // Compact 2-level RF reader (pre-muxes w0/w1 once -> clean 4:1 LUT mux!)
-  function automatic logic [63:0] mux_rf_rd(
+  // Compact 1-write-port RF reader (zero W1/LVT mux!)
+  function automatic logic [63:0] mux_rf_rd_1w(
       input logic [5:0]  sel,
-      input logic        lvt_bit,
       input logic [63:0] w0_dat,
-      input logic [63:0] w1_dat,
       input logic [31:0] w0_ep,
-      input logic [31:0] w1_ep,
-      input logic [63:0] byp0_dat,
-      input logic [63:0] byp1_dat
+      input logic [63:0] byp0_dat
   );
-    logic [31:0] ep_v;
-    logic [63:0] raw_v;
-    logic        ep_ok_v, sel_w1_v;
-    logic [1:0]  m_sel_v;
-    sel_w1_v = sel[5] ? (sel[0] & lvt_bit) : sel[0];
-    raw_v    = sel_w1_v ? w1_dat : w0_dat;
-    ep_v     = sel_w1_v ? w1_ep  : w0_ep;
-    ep_ok_v  = !sel[3] && (!sel[5] || sel[4] || (ep_v == guest_epoch_q));
-    if (sel[2])        m_sel_v = 2'd3;
-    else if (sel[1])   m_sel_v = 2'd2;
-    else if (!ep_ok_v) m_sel_v = 2'd0;
-    else               m_sel_v = 2'd1;
-    unique case (m_sel_v)
-      2'd1:    return raw_v;
-      2'd2:    return byp0_dat;
-      2'd3:    return byp1_dat;
-      default: return 64'd0;
-    endcase
-  endfunction
-
-  // Fused RF + EX non-MEM forwarding for Pipe-1 (eliminates redundant intermediate mux_rf_rd stage!)
-  function automatic logic [63:0] mux_p1_nonmem_fused(
-      input logic        is_x0,
-      input logic [8:0]  a9,
-      input logic [63:0] hold_d,
-      input logic [5:0]  sel,
-      input logic        lvt_bit,
-      input logic [63:0] w0_dat,
-      input logic [63:0] w1_dat,
-      input logic [31:0] w0_ep,
-      input logic [31:0] w1_ep
-  );
-    logic [31:0] ep_v;
-    logic [63:0] raw_v;
-    logic        ep_ok_v, sel_w1_v;
-    logic [3:0]  s;
-    sel_w1_v = sel[5] ? (sel[0] & lvt_bit) : sel[0];
-    raw_v    = sel_w1_v ? w1_dat : w0_dat;
-    ep_v     = sel_w1_v ? w1_ep  : w0_ep;
-    ep_ok_v  = !sel[3] && (!sel[5] || sel[4] || (ep_v == guest_epoch_q));
-    if (is_x0)                                                    s = 4'd0;
-    else if (wb_p1_v_i && wb_p1_reg_wr_i && (wb_p1_rd_a9_c == a9)) s = 4'd1;
-    else if (wb_v_i    && wb_reg_wr_i    && (wb_rd_a9_c    == a9)) s = 4'd2;
-    else if (w1_en_c   && (rf_wb_p1_addr9_c == a9))               s = 4'd3;
-    else if (w0_en_c   && (rf_wb_addr9_c    == a9))               s = 4'd4;
-    else if (ex_held_q)                                           s = 4'd5;
-    else if (sel[2])                                              s = 4'd6;
-    else if (sel[1])                                              s = 4'd7;
-    else if (ep_ok_v)                                             s = 4'd8;
-    else                                                          s = 4'd0;
-    unique case (s)
-      4'd1:    return wb_p1_data_i;
-      4'd2:    return wb_data_i;
-      4'd3:    return rf_wb_p1_data_i;
-      4'd4:    return rf_wb_data_i;
-      4'd5:    return hold_d;
-      4'd6:    return rf_byp_p1_data_q;
-      4'd7:    return rf_byp_data_q;
-      4'd8:    return raw_v;
-      default: return 64'd0;
-    endcase
+    logic ep_ok_v;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic unused_sel_v;
+    unused_sel_v = sel[2] ^ sel[0];
+    /* verilator lint_on UNUSEDSIGNAL */
+    ep_ok_v = !sel[3] && (!sel[5] || sel[4] || (w0_ep == guest_epoch_q));
+    if (sel[1]) return byp0_dat;
+    return ep_ok_v ? w0_dat : 64'd0;
   endfunction
 `else
   function automatic logic [63:0] mux_rf_rd(
@@ -781,37 +813,10 @@ module mcu_id_rf_stage #(
   endfunction
 `endif
 
-`ifdef GOWIN_FPGA_FIT
-  wire [6:0] lvt_w0_idx_c    = rf_lvt_idx7(rf_wb_addr9_c);
-  wire [6:0] lvt_w1_idx_c    = rf_lvt_idx7(rf_wb_p1_addr9_c);
-  wire [6:0] ep_scrub_idx7_c = rf_lvt_idx7(ep_scrub_idx_q);
-  wire       lvt_w0_ok_c     = w0_en_c && (rf_wb_bank_i != 4'd0) && rf_lvt_ok(rf_wb_addr9_c[8:6], rf_wb_addr9_c[4]);
-  wire       lvt_w1_ok_c     = w1_en_c && (rf_wb_p1_bank_i != 4'd0) && rf_lvt_ok(rf_wb_p1_addr9_c[8:6], rf_wb_p1_addr9_c[4]);
-  wire       lvt_w0_clash_c  = lvt_w1_ok_c && (lvt_w0_idx_c == lvt_w1_idx_c);
-  wire       lvt_w0_we_c     = lvt_w0_ok_c && !lvt_w0_clash_c;
-  wire       lvt_w1_we_c     = lvt_w1_ok_c;
-  wire [6:0] lvt_b0_ridx_c   = ep_scrub_busy_q ? ep_scrub_idx7_c : lvt_w1_idx_c;
-  wire [6:0] lvt_b1_ridx_c   = ep_scrub_busy_q ? ep_scrub_idx7_c : lvt_w0_idx_c;
-  wire       lvt_b0_rd_c     = lvt_b0_wr_mem[lvt_b0_ridx_c];
-  wire       lvt_b1_rd_c     = lvt_b1_wr_mem[lvt_b1_ridx_c];
-  wire       lvt_w0_dat_c    = lvt_w0_clash_c ? lvt_b0_rd_c : lvt_b1_rd_c;
-  wire       lvt_w1_dat_c    = ~lvt_b0_rd_c;
-
-  always_ff @(posedge clk_i) begin : ff_lvt_xor_rams
-    if (lvt_w0_we_c) lvt_b0_wr_mem[lvt_w0_idx_c] <= lvt_w0_dat_c;
-    if (lvt_w1_we_c) lvt_b1_wr_mem[lvt_w1_idx_c] <= lvt_w1_dat_c;
-  end
-
-  wire        ep_w0_we_c   = ep_scrub_busy_q || (w0_en_c && (rf_wb_bank_i != 4'd0));
-  wire [8:0]  ep_w0_addr_c = ep_scrub_busy_q ? ep_scrub_idx_q : rf_wb_addr9_c;
-  wire [32:0] ep_w0_dat_c  = ep_scrub_busy_q ? {lvt_b0_rd_c, 32'd0} : {lvt_w0_dat_c, guest_epoch_q};
-  wire        ep_w1_we_c   = ep_scrub_busy_q || (w1_en_c && (rf_wb_p1_bank_i != 4'd0));
-  wire [8:0]  ep_w1_addr_c = ep_scrub_busy_q ? ep_scrub_idx_q : rf_wb_p1_addr9_c;
-  wire [32:0] ep_w1_dat_c  = ep_scrub_busy_q ? {lvt_b1_rd_c, 32'd0} : {lvt_w1_dat_c, guest_epoch_q};
-`else
   wire        ep_w0_we_c   = ep_scrub_busy_q || (w0_en_c && (rf_wb_bank_i != 4'd0));
   wire [8:0]  ep_w0_addr_c = ep_scrub_busy_q ? ep_scrub_idx_q : rf_wb_addr9_c;
   wire [31:0] ep_w0_dat_c  = ep_scrub_busy_q ? 32'd0          : guest_epoch_q;
+`ifndef GOWIN_FPGA_FIT
   wire        ep_w1_we_c   = ep_scrub_busy_q || (w1_en_c && (rf_wb_p1_bank_i != 4'd0));
   wire [8:0]  ep_w1_addr_c = ep_scrub_busy_q ? ep_scrub_idx_q : rf_wb_p1_addr9_c;
   wire [31:0] ep_w1_dat_c  = ep_scrub_busy_q ? 32'd0          : guest_epoch_q;
@@ -835,6 +840,7 @@ module mcu_id_rf_stage #(
     end
   end
 
+`ifndef GOWIN_FPGA_FIT
   always_ff @(posedge clk_i) begin : ff_bsram_rf_w0_p1_r1
     if (w0_en_c)    p1_w0_r1_mem[rf_wb_addr9_c]   <= rf_wb_data_i;
     if (ep_w0_we_c) ep_w0_p1_r1_mem[ep_w0_addr_c] <= ep_w0_dat_c;
@@ -888,21 +894,24 @@ module mcu_id_rf_stage #(
       ep_w1_p1_rd2_q <= ep_w1_p1_r2_mem[rf_p1_r2_addr9_c];
     end
   end
+`endif
 
   // Resetless RF bypass data capture (qualified by p*_r*_sel_q which resets to 6'b00_1000!)
   always_ff @(posedge clk_i) begin : ff_rf_byp_data
     if (rf_re_c) begin
       rf_byp_data_q    <= rf_wb_data_i;
+`ifndef GOWIN_FPGA_FIT
       rf_byp_p1_data_q <= rf_wb_p1_data_i;
+`endif
     end
   end
 
   always_ff @(posedge clk_i) begin : ff_lvt_and_byp
     if (rst_i) begin
-`ifdef GOWIN_FPGA_FIT
-      rf_lvt_b0_q       <= 32'd0;
-`else
+`ifndef GOWIN_FPGA_FIT
       rf_lvt_q          <= 128'd0;
+      p1_r1_sel_q       <= 6'b00_1000;
+      p1_r2_sel_q       <= 6'b00_1000;
 `endif
       host_init_q       <= 32'd0;
       guest_epoch_q     <= 32'd1;
@@ -914,25 +923,19 @@ module mcu_id_rf_stage #(
       survive_b2_q      <= 32'd0;
       p0_r1_sel_q       <= 6'b00_1000;
       p0_r2_sel_q       <= 6'b00_1000;
-      p1_r1_sel_q       <= 6'b00_1000;
-      p1_r2_sel_q       <= 6'b00_1000;
     end else begin
       if (w0_en_c) begin
-`ifdef GOWIN_FPGA_FIT
-        if (rf_wb_bank_i == 4'd0) rf_lvt_b0_q[rf_wb_addr_i] <= 1'b0;
-`else
+`ifndef GOWIN_FPGA_FIT
         if (rf_lvt_ok(rf_wb_addr9_c[8:6], rf_wb_addr9_c[4])) rf_lvt_q[rf_lvt_idx7(rf_wb_addr9_c)] <= 1'b0;
 `endif
         if (rf_wb_bank_i == 4'd0) host_init_q[rf_wb_addr_i] <= 1'b1;
       end
+`ifndef GOWIN_FPGA_FIT
       if (w1_en_c) begin
-`ifdef GOWIN_FPGA_FIT
-        if (rf_wb_p1_bank_i == 4'd0) rf_lvt_b0_q[rf_wb_p1_addr_i] <= 1'b1;
-`else
         if (rf_lvt_ok(rf_wb_p1_addr9_c[8:6], rf_wb_p1_addr9_c[4])) rf_lvt_q[rf_lvt_idx7(rf_wb_p1_addr9_c)] <= 1'b1;
-`endif
         if (rf_wb_p1_bank_i == 4'd0) host_init_q[rf_wb_p1_addr_i] <= 1'b1;
       end
+`endif
 
       if (ep_scrub_busy_q) begin
         if (ep_scrub_idx_q == 9'd511) begin
@@ -971,19 +974,17 @@ module mcu_id_rf_stage #(
       if (rf_re_c) begin
         p0_r1_sel_q      <= rf_lvt_ctrl(rf_r1_addr9_c);
         p0_r2_sel_q      <= rf_lvt_ctrl(rf_r2_addr9_c);
+`ifndef GOWIN_FPGA_FIT
         p1_r1_sel_q      <= rf_lvt_ctrl(rf_p1_r1_addr9_c);
         p1_r2_sel_q      <= rf_lvt_ctrl(rf_p1_r2_addr9_c);
+`endif
       end
     end
   end
 
 `ifdef GOWIN_FPGA_FIT
-  wire p0_r1_lvt_c = ep_w0_p0_rd1_q[32] ^ ep_w1_p0_rd1_q[32];
-  wire p0_r2_lvt_c = ep_w0_p0_rd2_q[32] ^ ep_w1_p0_rd2_q[32];
-  wire p1_r1_lvt_c = ep_w0_p1_rd1_q[32] ^ ep_w1_p1_rd1_q[32];
-  wire p1_r2_lvt_c = ep_w0_p1_rd2_q[32] ^ ep_w1_p1_rd2_q[32];
-  wire [63:0] p0_rf_r1_c = mux_rf_rd(p0_r1_sel_q, p0_r1_lvt_c, rf_rd1_q,    p0_w1_rd1_q, ep_w0_p0_rd1_q[31:0], ep_w1_p0_rd1_q[31:0], rf_byp_data_q, rf_byp_p1_data_q);
-  wire [63:0] p0_rf_r2_c = mux_rf_rd(p0_r2_sel_q, p0_r2_lvt_c, rf_rd2_q,    p0_w1_rd2_q, ep_w0_p0_rd2_q[31:0], ep_w1_p0_rd2_q[31:0], rf_byp_data_q, rf_byp_p1_data_q);
+  wire [63:0] p0_rf_r1_c = mux_rf_rd_1w(p0_r1_sel_q, rf_rd1_q, ep_w0_p0_rd1_q, rf_byp_data_q);
+  wire [63:0] p0_rf_r2_c = mux_rf_rd_1w(p0_r2_sel_q, rf_rd2_q, ep_w0_p0_rd2_q, rf_byp_data_q);
 `else
   wire [63:0] p0_rf_r1_c = mux_rf_rd(p0_r1_sel_q, rf_rd1_q,    p0_w1_rd1_q, ep_w0_p0_rd1_q, ep_w1_p0_rd1_q, rf_byp_data_q, rf_byp_p1_data_q);
   wire [63:0] p0_rf_r2_c = mux_rf_rd(p0_r2_sel_q, rf_rd2_q,    p0_w1_rd2_q, ep_w0_p0_rd2_q, ep_w1_p0_rd2_q, rf_byp_data_q, rf_byp_p1_data_q);
@@ -1012,8 +1013,13 @@ module mcu_id_rf_stage #(
   wire       ex_p1_r2_x0_c  = (ex_p1_r2_bank_i[3:1] == 3'd0) && (ex_p1_rs2_i == 5'd0);
 
   // Pipe-0 Top-Level MEM -> EX Forwarding (Younger MEM.P1 pure-FF > MEM.P0 L0/STB/ALU!)
+`ifdef GOWIN_FPGA_FIT
+  wire mem_p1_r1_c  = 1'b0;
+  wire mem_p1_r2_c  = 1'b0;
+`else
   wire mem_p1_r1_c  = !ex_r1_x0_c && mem_p1_v_i && mem_p1_reg_wr_i && (mem_p1_rd_a9_c == ex_r1_a9_c);
   wire mem_p1_r2_c  = !ex_r2_x0_c && mem_p1_v_i && mem_p1_reg_wr_i && (mem_p1_rd_a9_c == ex_r2_a9_c);
+`endif
   wire mem_fwd_r1_c = !ex_r1_x0_c && mem_v_i && mem_reg_wr_i && !mem_is_mul_i && (mem_rd_a9_c == ex_r1_a9_c);
   wire mem_fwd_r2_c = !ex_r2_x0_c && mem_v_i && mem_reg_wr_i && !mem_is_mul_i && (mem_rd_a9_c == ex_r2_a9_c);
 
@@ -1027,16 +1033,12 @@ module mcu_id_rf_stage #(
   );
     logic [2:0] s;
     if (is_x0)                                                  s = 3'd0;
-    else if (wb_p1_v_i && wb_p1_reg_wr_i && (wb_p1_rd_a9_c == a9)) s = 3'd1;
-    else if (wb_v_i    && wb_reg_wr_i    && (wb_rd_a9_c    == a9)) s = 3'd2;
-    else if (w1_en_c   && (rf_wb_p1_addr9_c == a9))             s = 3'd3;
-    else if (w0_en_c   && (rf_wb_addr9_c    == a9))             s = 3'd4;
+    else if (wb_v_i    && wb_reg_wr_i    && (wb_rd_a9_c == a9)) s = 3'd2;
+    else if (w0_en_c   && (rf_wb_addr9_c == a9))                s = 3'd4;
     else if (ex_held_q)                                         s = 3'd5;
     else                                                        s = 3'd6;
     unique case (s)
-      3'd1:    return wb_p1_data_i;
       3'd2:    return wb_data_i;
-      3'd3:    return rf_wb_p1_data_i;
       3'd4:    return rf_wb_data_i;
       3'd5:    return hold_d;
       3'd6:    return rf_d;
@@ -1082,18 +1084,10 @@ module mcu_id_rf_stage #(
   // Bank-Aware Pipe-1 EX Forwarding (100% Pure D-FF Sources Only — ZERO L0 combinational load path!)
   logic [63:0] np_p1_rs1_nonmem_c, np_p1_rs2_nonmem_c;
 `ifdef GOWIN_FPGA_FIT
-  assign np_p1_rs1_nonmem_c = mux_p1_nonmem_fused(ex_p1_r1_x0_c, ex_p1_r1_a9_c, ex_p1_rs1_hold_q,
-                                                  p1_r1_sel_q, p1_r1_lvt_c, p1_w0_rd1_q, p1_w1_rd1_q,
-                                                  ep_w0_p1_rd1_q[31:0], ep_w1_p1_rd1_q[31:0]);
-  assign np_p1_rs2_nonmem_c = mux_p1_nonmem_fused(ex_p1_r2_x0_c, ex_p1_r2_a9_c, ex_p1_rs2_hold_q,
-                                                  p1_r2_sel_q, p1_r2_lvt_c, p1_w0_rd2_q, p1_w1_rd2_q,
-                                                  ep_w0_p1_rd2_q[31:0], ep_w1_p1_rd2_q[31:0]);
-  wire mem_p1_p1_r1_c  = !ex_p1_r1_x0_c && mem_p1_v_i && mem_p1_reg_wr_i && (mem_p1_rd_a9_c == ex_p1_r1_a9_c);
-  wire mem_p0_p1_r1_c  = !ex_p1_r1_x0_c && mem_v_i && mem_reg_wr_i && !mem_is_mul_i && !mem_is_load_i && (mem_rd_a9_c == ex_p1_r1_a9_c);
-  wire mem_p1_p1_r2_c  = !ex_p1_r2_x0_c && mem_p1_v_i && mem_p1_reg_wr_i && (mem_p1_rd_a9_c == ex_p1_r2_a9_c);
-  wire mem_p0_p1_r2_c  = !ex_p1_r2_x0_c && mem_v_i && mem_reg_wr_i && !mem_is_mul_i && !mem_is_load_i && (mem_rd_a9_c == ex_p1_r2_a9_c);
-  assign np_p1_rs1_fwd_o = mem_p1_p1_r1_c ? mem_p1_data_i : (mem_p0_p1_r1_c ? mem_alu_res_i : np_p1_rs1_nonmem_c);
-  assign np_p1_rs2_fwd_o = mem_p1_p1_r2_c ? mem_p1_data_i : (mem_p0_p1_r2_c ? mem_alu_res_i : np_p1_rs2_nonmem_c);
+  assign np_p1_rs1_nonmem_c = 64'd0;
+  assign np_p1_rs2_nonmem_c = 64'd0;
+  assign np_p1_rs1_fwd_o    = 64'd0;
+  assign np_p1_rs2_fwd_o    = 64'd0;
 `else
   assign np_p1_rs1_nonmem_c = ex_p1_r1_x0_c ? 64'd0
                             : (wb_p1_v_i && wb_p1_reg_wr_i && (wb_p1_rd_a9_c    == ex_p1_r1_a9_c)) ? wb_p1_data_i
@@ -1384,8 +1378,10 @@ module mcu_id_rf_stage #(
     if (np_stall_ex_i && ex_v_i) begin
       ex_rs1_hold_q    <= np_rs1_nonmem_c;
       ex_rs2_hold_q    <= np_rs2_nonmem_c;
+`ifndef GOWIN_FPGA_FIT
       ex_p1_rs1_hold_q <= np_p1_rs1_nonmem_c;
       ex_p1_rs2_hold_q <= np_p1_rs2_nonmem_c;
+`endif
     end
     // ID stage data advance (pure !np_stall_id_i CE, qualified by id_v_q/id_p1_v_q!)
 `ifdef GOWIN_FPGA_FIT
@@ -1393,16 +1389,13 @@ module mcu_id_rf_stage #(
       id_pc_q        <= in_guest_pipe_i ? fe_pipe_pc_i        : nif_pc_i;
       id_ir_q        <= in_guest_pipe_i ? fe_pipe_insn32_i    : nif_word32_i;
       id_is_rvc_q    <= in_guest_pipe_i ? 1'b0                : nif_is_rvc_i;
-      id_pred_q      <= in_guest_pipe_i ? fe_pipe_pred_i      : nif_pred_i;
-      id_p1_ir_q     <= in_guest_pipe_i ? fe_pipe_p1_insn32_i : nif_p1_word32_i;
-      id_p1_is_rvc_q <= in_guest_pipe_i ? 1'b0                : nif_p1_is_rvc_i;
     end
     if (!np_stall_id_i && in_guest_pipe_i && fe_pipe_valid_i) begin
       id_sb_q    <= fe_pipe_sb_i;
-      id_p1_sb_q <= fe_pipe_p1_sb_i;
     end
     if (!np_stall_id_i && !in_guest_pipe_i && nif_ready_i) begin
       id_next_pc_q <= nif_next_pc_i;
+      id_pred_q    <= nif_pred_i;
     end
 `else
     if (!np_stall_id_i) begin
@@ -1458,14 +1451,22 @@ module mcu_id_rf_stage #(
         if (in_guest_pipe_i) begin
           id_v_q          <= fe_pipe_valid_i;
           id_from_guest_q <= fe_pipe_valid_i;
+`ifdef GOWIN_FPGA_FIT
+          id_p1_v_q       <= 1'b0;
+`else
           id_p1_v_q       <= fe_pipe_valid_i && fe_pipe_p1_valid_i;
+`endif
           id_acc_err_q    <= 1'b0;
           id_acc_err_hi_q <= 1'b0;
           id_exc_cause_q  <= 4'd1;
         end else if (nif_ready_i) begin
           id_v_q          <= 1'b1;
           id_from_guest_q <= 1'b0;
+`ifdef GOWIN_FPGA_FIT
+          id_p1_v_q       <= 1'b0;
+`else
           id_p1_v_q       <= nif_p1_valid_i && !nif_acc_err_i;
+`endif
           id_acc_err_q    <= nif_acc_err_i;
           id_acc_err_hi_q <= nif_acc_err_hi_i;
           id_exc_cause_q  <= nif_exc_cause_i;
@@ -1486,7 +1487,26 @@ module mcu_id_rf_stage #(
                           fe_pipe_pred_i.valid, fe_pipe_pred_i.is_cond, fe_pipe_pred_i.is_call, fe_pipe_pred_i.is_ret,
                           id_pred_q.valid, id_pred_q.is_cond, id_pred_q.is_call, id_pred_q.is_ret,
                           np_dec_ext_c, np_dec_raw_w, p1_dec_ext_c,
-                          np_fp_dec_c, p1_fp_dec_c};
+                          np_fp_dec_c, p1_fp_dec_c,
+                          nif_p1_valid_i, nif_p1_word32_i, nif_p1_is_rvc_i,
+                          fe_pipe_p1_valid_i, fe_pipe_p1_insn32_i, fe_pipe_p1_sb_i,
+                          ex_p1_r1_bank_i, ex_p1_r2_bank_i, ex_p1_rs1_i, ex_p1_rs2_i,
+                          mem_p1_v_i, mem_p1_reg_wr_i, mem_p1_rd_bank_i, mem_p1_rd_i, mem_p1_data_i,
+                          wb_p1_v_i, wb_p1_reg_wr_i, wb_p1_rd_bank_i, wb_p1_rd_i, wb_p1_data_i,
+                          rf_wb_p1_we_i, rf_wb_p1_bank_i, rf_wb_p1_addr_i, rf_wb_p1_data_i,
+                          id_p1_ir_q, id_p1_is_rvc_q, id_p1_sb_q, id_p1_v_q,
+`ifndef GOWIN_FPGA_FIT
+                          ex_p1_rs1_hold_q, ex_p1_rs2_hold_q,
+`else
+                          np_p1_rs1_nonmem_c, np_p1_rs2_nonmem_c,
+`endif
+`ifdef GOWIN_FPGA_FIT
+                          fe_pipe_pred_i,
+`endif
+                          p1_id_rs12_c,
+                          rf_p1_r1_addr9_c, rf_p1_r2_addr9_c, rf_wb_p1_addr9_c, rf_wb_p1_is_x0_c,
+                          ex_p1_r1_a9_c, ex_p1_r2_a9_c, mem_p1_rd_a9_c, wb_p1_rd_a9_c,
+                          ex_p1_r1_x0_c, ex_p1_r2_x0_c};
   /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule : mcu_id_rf_stage

@@ -86,8 +86,13 @@ module mcu_icache_32k (
   logic [1023:0] valid_q;
 `endif
 
-  logic [63:0] pmu_hits_q;
-  logic [63:0] pmu_misses_q;
+`ifdef GOWIN_FPGA_FIT
+  localparam int unsigned IC_PMU_W = 32;
+`else
+  localparam int unsigned IC_PMU_W = 64;
+`endif
+  logic [IC_PMU_W-1:0] pmu_hits_q;
+  logic [IC_PMU_W-1:0] pmu_misses_q;
 
   // Unreset synchronous BSRAM arrays
   always_ff @(posedge clk_i) begin : ff_ic_data_bsram
@@ -131,8 +136,8 @@ module mcu_icache_32k (
       ic_scrub_idx_q <= 10'd0;
       rd_tag_req_q   <= 17'd0;
       rd_clash_q     <= 1'b0;
-      pmu_hits_q     <= 64'd0;
-      pmu_misses_q   <= 64'd0;
+      pmu_hits_q     <= '0;
+      pmu_misses_q   <= '0;
     end else begin
       if (ic_scrub_q) begin
         if (ic_scrub_idx_q == 10'h3FF) begin
@@ -156,8 +161,8 @@ module mcu_icache_32k (
         rd_clash_q   <= wr_en_i && (wr_lidx_c == rd_lidx_c);
       end
 
-      if (pmu_hit_inc_i)  pmu_hits_q   <= pmu_hits_q   + 64'd1;
-      if (pmu_miss_inc_i) pmu_misses_q <= pmu_misses_q + 64'd1;
+      if (pmu_hit_inc_i)  pmu_hits_q   <= pmu_hits_q   + IC_PMU_W'(1);
+      if (pmu_miss_inc_i) pmu_misses_q <= pmu_misses_q + IC_PMU_W'(1);
     end
   end
 
@@ -194,8 +199,8 @@ module mcu_icache_32k (
   assign rd_hit_o     = !rd_clash_q && valid_q[rd_lidx_q] && (rd_tag_mem_q == rd_tag_req_q);
 `endif
   assign rd_dat_o     = {rd_h3_q, rd_h2_q, rd_h1_q, rd_h0_q};
-  assign pmu_hits_o   = pmu_hits_q;
-  assign pmu_misses_o = pmu_misses_q;
+  assign pmu_hits_o   = 64'(pmu_hits_q);
+  assign pmu_misses_o = 64'(pmu_misses_q);
 
 endmodule : mcu_icache_32k
 
