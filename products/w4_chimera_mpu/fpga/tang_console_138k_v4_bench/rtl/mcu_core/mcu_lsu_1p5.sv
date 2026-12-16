@@ -410,9 +410,9 @@ module mcu_lsu_1p5 #(
   wire         np_xl_req_c      = np_xl_need_c && !g_xl_owns_c && !np_udtlb_ok_c && !np_udtlb_pmp_err_c;
   wire         np_xl_rsp_ok_c   = np_xl_req_c && dmmu_rsp_valid_i && !dmmu_rsp_fault_i;
   wire         np_xl_rsp_err_c  = np_xl_req_c && dmmu_rsp_valid_i &&  dmmu_rsp_fault_i;
-  wire         np_bare_pmp_err_c = np_pmp_need_c && !dmmu_byp_pmp_ok_i;
+  wire         np_bare_pmp_err_c = np_pmp_need_c && !g_xl_owns_c && !dmmu_byp_pmp_ok_i;
   wire         np_xl_done_c     = !d_xl_en_c
-                                || (d_bare_pmp_c && (!np_pmp_need_c || dmmu_byp_pmp_ok_i))
+                                || (d_bare_pmp_c && (!np_pmp_need_c || (!g_xl_owns_c && dmmu_byp_pmp_ok_i)))
                                 || (d_sv39_en_c && ((np_xl_st_q == XL_DONE) || np_udtlb_ok_c));
   wire [63:0]  np_eff_pa0_c     = d_sv39_en_c ? (np_udtlb_ok_c ? dmmu_udtlb_pa_i   : np_pa0_q)  : mem_q.agu_addr;
   wire [63:0]  np_eff_pa1_c     = d_sv39_en_c ? np_pa1_q : np_agu_p8_c;
@@ -1115,7 +1115,7 @@ module mcu_lsu_1p5 #(
   wire        lsu_xl_req_c   = lsu_xl_need_c && !g_xl_owns_c;
   wire        lsu_xl_rsp_ok_c   = lsu_xl_req_c && dmmu_rsp_valid_i && !dmmu_rsp_fault_i;
   wire        lsu_xl_rsp_err_c  = lsu_xl_req_c && dmmu_rsp_valid_i &&  dmmu_rsp_fault_i;
-  wire        lsu_bare_pmp_err_c = lsu_pmp_need_c && !dmmu_byp_pmp_ok_i;
+  wire        lsu_bare_pmp_err_c = lsu_pmp_need_c && !g_xl_owns_c && !dmmu_byp_pmp_ok_i;
 
   wire [63:0] lsu_va0_c      = dmem_adr_q;
   wire [63:0] lsu_va1_c      = (lsu_in_amo_c && amo_is_casq_q) ? (dmem_adr_q | 64'd8) : dmem_adr_p8_c;
@@ -1149,7 +1149,7 @@ module mcu_lsu_1p5 #(
 
   assign lsu_xl_done_c = !d_xl_en_c
                        || (lsu_st_q == LSU_AMO_WR)
-                       || (d_bare_pmp_c && (!lsu_pmp_need_c || (!lsu_bare_2b_c && dmmu_byp_pmp_ok_i)))
+                       || (d_bare_pmp_c && (!lsu_pmp_need_c || (!g_xl_owns_c && !lsu_bare_2b_c && dmmu_byp_pmp_ok_i)))
                        || (d_sv39_en_c  && (lsu_xl_st_q == XL_DONE));
   assign lsu_eff_pa0_c  = d_sv39_en_c ? {lsu_pa0_q[63:3], 3'b000}
                                       : ((lsu_st_q == LSU_VMEM_WB) ? vmem_wb_adr_c : {dmem_adr_q[63:3], 3'b000});
@@ -1159,13 +1159,12 @@ module mcu_lsu_1p5 #(
                           : ((lsu_st_q == LSU_VMEM_WB) ? vmem_wb_adr_c : {dmem_adr_q[63:3], 3'b000});
   assign lsu_eff_pbmt_c = d_sv39_en_c ? (lsu_use_hi_pa_c ? lsu_pbmt1_q : lsu_pbmt0_q) : 2'b00;
 
-  // Aux Guest Read translation triggers (mutually exclusive with NPIPE/1.0-LSU)
-  wire g_pmp_try_c   = d_bare_pmp_c && (g_st_q == G_IDLE) && !g_rd_active_q && g_wb_req_i &&
-                       !np_pmp_need_c && !lsu_pmp_need_c;
-  wire g_xl_start_c  = d_sv39_en_c  && (g_st_q == G_IDLE) && !g_rd_active_q && g_wb_req_i &&
-                       !np_xl_need_c && !lsu_xl_need_c;
+  // Aux Guest Read translation/PMP trigger (mutually exclusive with NPIPE/1.0-LSU;
+  // routes BOTH Sv39 and Bare+PMP through registered G_XL so g_wb_req_i never feeds comb_dmmu_arb!)
+  wire g_xl_start_c  = d_xl_en_c && (g_st_q == G_IDLE) && !g_rd_active_q && g_wb_req_i &&
+                       !np_xl_need_c && !lsu_xl_need_c && !np_pmp_need_c && !lsu_pmp_need_c;
 
-  // Unified D-side MMU/PMP Port Drive (G_XL > NPIPE / 1.0-LSU > G_PMP_TRY)
+  // Unified D-side MMU/PMP Port Drive (G_XL > NPIPE / 1.0-LSU; strictly registered VA sources!)
   always_comb begin : comb_dmmu_arb
     dmmu_req_valid_o = 1'b0;
     dmmu_va_o        = 64'd0;
@@ -1175,7 +1174,7 @@ module mcu_lsu_1p5 #(
     dmmu_cancel_o    = 1'b0;
 
     if (g_xl_owns_c) begin
-      dmmu_req_valid_o = 1'b1;
+      dmmu_req_valid_o = d_sv39_en_c;
       dmmu_va_o        = g_va_q;
       dmmu_kind_o      = 2'd0;
       dmmu_is_amo_o    = 1'b0;
@@ -1203,15 +1202,11 @@ module mcu_lsu_1p5 #(
       dmmu_kind_o      = lsu_kind_c;
       dmmu_is_amo_o    = lsu_is_amo_c;
       dmmu_bytes_o     = lsu_bare_bytes_c;
-    end else if (g_pmp_try_c) begin
-      dmmu_va_o        = {g_wb_adr_i[63:3], 3'b000};
-      dmmu_kind_o      = 2'd0;
-      dmmu_is_amo_o    = 1'b0;
-      dmmu_bytes_o     = 4'd8;
     end
   end
 
-  assign d_bare_pmp_fault_o = np_bare_pmp_err_c || lsu_bare_pmp_err_c || (g_pmp_try_c && !dmmu_byp_pmp_ok_i);
+  wire g_bare_pmp_err_c = g_xl_owns_c && d_bare_pmp_c && !dmmu_byp_pmp_ok_i;
+  assign d_bare_pmp_fault_o = np_bare_pmp_err_c || lsu_bare_pmp_err_c || g_bare_pmp_err_c;
 
   // =========================================================================
   // 6. Split-Channel AXI4 D-Side Master Drive (AR/R Decoupled from AW/W/B!)
@@ -1294,7 +1289,7 @@ module mcu_lsu_1p5 #(
   assign ptw_rd_rsp_data_o  = dmem_rdata_i;
   assign ptw_rd_rsp_err_o   = dmem_r_err_c;
 
-  assign g_wb_gnt_o       = d_xl_en_c ? (g_pmp_try_c || g_xl_start_c)
+  assign g_wb_gnt_o       = d_xl_en_c ? g_xl_start_c
                                       : ((g_ar_sel_c || (g_rd_active_q && !g_ar_sent_q)) && dmem_arready_i);
   assign g_wb_ack_o       = (g_rd_active_q && g_ar_sent_q && dmem_rvalid_i && !dmem_r_err_c) ||
                             ((g_st_q == G_R) && dmem_rvalid_i && !dmem_r_err_c);
@@ -1653,23 +1648,22 @@ module mcu_lsu_1p5 #(
 
       unique case (g_st_q)
         G_IDLE: begin
-          if (g_pmp_try_c) begin
+          if (g_xl_start_c) begin
             g_va_q <= {g_wb_adr_i[63:3], 3'b000};
-            if (dmmu_byp_pmp_ok_i) begin
-              g_pa_q   <= {g_wb_adr_i[63:3], 3'b000};
+            g_st_q <= G_XL;
+          end
+        end
+        G_XL: begin
+          if (!d_sv39_en_c) begin
+            if (!d_bare_pmp_c || dmmu_byp_pmp_ok_i) begin
+              g_pa_q   <= g_va_q;
               g_pbmt_q <= 2'b00;
               g_st_q   <= G_AR;
             end else begin
               g_err_cause_q <= 4'd5;
               g_st_q        <= G_ERR;
             end
-          end else if (g_xl_start_c) begin
-            g_va_q <= {g_wb_adr_i[63:3], 3'b000};
-            g_st_q <= G_XL;
-          end
-        end
-        G_XL: begin
-          if (dmmu_rsp_valid_i) begin
+          end else if (dmmu_rsp_valid_i) begin
             if (dmmu_rsp_fault_i) begin
               g_err_cause_q <= dmmu_rsp_cause_i;
               g_st_q        <= G_ERR;
@@ -2088,7 +2082,7 @@ module mcu_lsu_1p5 #(
               lsu_pbmt1_q <= dmmu_rsp_pbmt_i;
               lsu_xl_st_q <= XL_DONE;
             end
-          end else if (d_bare_pmp_c && lsu_bare_2b_c && lsu_pmp_need_c) begin
+          end else if (d_bare_pmp_c && lsu_bare_2b_c && lsu_pmp_need_c && !g_xl_owns_c) begin
             lsu_xl_st_q <= (lsu_xl_st_q == XL_WAIT0) ? XL_WAIT1 : XL_DONE;
           end else if (!lsu_xl_done_c) begin
             // Wait for Sv39/PMP check before issuing AMO read
@@ -2277,7 +2271,7 @@ module mcu_lsu_1p5 #(
               lsu_pbmt1_q <= dmmu_rsp_pbmt_i;
               lsu_xl_st_q <= XL_DONE;
             end
-          end else if (d_bare_pmp_c && lsu_bare_2b_c && lsu_pmp_need_c) begin
+          end else if (d_bare_pmp_c && lsu_bare_2b_c && lsu_pmp_need_c && !g_xl_owns_c) begin
             lsu_xl_st_q <= (lsu_xl_st_q == XL_WAIT0) ? XL_WAIT1 : XL_DONE;
           end else if (!lsu_xl_done_c) begin
             // Wait for active VMEM element translation/PMP check

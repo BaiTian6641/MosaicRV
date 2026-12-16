@@ -2011,6 +2011,9 @@ module mcu_core_top #(
       .g_cf_valid_o          (g_cf_valid_w)
   );
 
+  // Pure-FF guest scalar FP wakeup for u_icg_vpu_fp/E (decoupled from NPIPE/MMU/LSU!)
+  wire guest_fp_req_c = in_guest_fe_c && (fe_sca0_req_w.valid || fe_scad_req_w.valid);
+
   mcu_vpu_128 #(.ICG_EN(ICG_EN)) u_vpu_128 (
       .clk_i               (clk_i),
       .rst_i               (rst_i),
@@ -2020,6 +2023,7 @@ module mcu_core_top #(
       .vrf_clr_mask_i      (g_vrf_clr_mask_w),
       .mstatus_fs_on_i     (mstatus_fs_on_w),
       .mstatus_vs_on_i     (mstatus_vs_on_w),
+      .guest_fp_req_i      (guest_fp_req_c),
       .vpu_fp_clken_o      (vpu_fp_clken_w),
       .sca_s1_squash_i     (sca_s1_squash_c),
       .sca_ds_flush_i      (1'b0),

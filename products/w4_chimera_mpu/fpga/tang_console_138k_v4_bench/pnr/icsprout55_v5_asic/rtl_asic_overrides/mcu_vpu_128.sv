@@ -35,6 +35,7 @@ module mcu_vpu_128 #(
     // Zero-Dark-Silicon Power Gating Controls (`mstatus.FS` & `mstatus.VS`)
     input  logic         mstatus_fs_on_i,
     input  logic         mstatus_vs_on_i,
+    input  logic         guest_fp_req_i     = 1'b0,
     input  logic         chim_guest_flush_i = 1'b0,
     input  logic         vrf_clr_lo16_i     = 1'b0,
     input  logic [15:0]  vrf_clr_mask_i     = 16'd0,
@@ -1578,8 +1579,10 @@ module mcu_vpu_128 #(
   assign fp_pipe_busy_o    = l0_busy_w || l1_busy_w || ds_busy_w;
   assign sca_lanes_ready_o = !vec_fp_active_c;
   assign scad_ready_o      = !vec_fp_active_c && ds_req_ready_w;
-  assign vpu_any_active_c  = (vst_q != VST_IDLE) || fp_pipe_busy_o ||
-                             req_valid_i || sca0_req_i.valid || sca1_req_i.valid || scad_req_i.valid;
+  // Pure registered-state ICG activity gate (decoupled from np_lsu_stall_w-gated sca0/sca1/scad_req_i.valid;
+  // native scalar FP fires require mstatus_fs_on_i == 1, vector FP fires run when vst_q != VST_IDLE,
+  // and guest scalar FP fires are covered by pure-FF guest_fp_req_i)
+  assign vpu_any_active_c  = (vst_q != VST_IDLE) || fp_pipe_busy_o || guest_fp_req_i;
 
   always_comb begin : comb_sca_rsp
     sca0_rsp_o          = '0;

@@ -865,6 +865,7 @@ module mcu_chimera_fe #(
                                    ));
   wire        in0_is_trace_br_c  = in0_is_trace_ubr_c || in0_is_trace_cbr_c;
   logic       shared_code_oob_c;
+  logic       v128_code_oob_c;
   logic       g_ibuf_hi_oob_c;
   logic [31:0] bnd_lo32_c;
   // UOC is flushed on any guest_flush/bounds/pc_hi change & fills are gated by !shared_code_oob_c -> hits are always in-bounds!
@@ -3040,7 +3041,7 @@ module mcu_chimera_fe #(
   always_comb begin : comb_code_bounds_chk
     logic [31:0] bnd_base_lo_v, bnd_lim32_v, off32_v;
     logic [3:0]  bnd_span4_v;
-    logic        bnd_use_rel_v, borrow_v, hi_bad_v, wrap64_v, rem_small_v;
+    logic        bnd_use_rel_v, borrow_v, hi_bad_v, wrap64_base_v, wrap64_v, wrap64_v128_v, rem_small_v, oob_base_v;
     logic [32:0] sub33_v, rem33_v;
 
     bnd_lo32_c    = g_pc_q;
@@ -3056,7 +3057,6 @@ module mcu_chimera_fe #(
       end
       FE_V128_SEQ: begin
         bnd_lo32_c  = cur_pc_q;
-        bnd_span4_v = v128_len_c;
       end
       FE_LEB64: begin
         bnd_lo32_c  = g_wb_adr_q;
@@ -3083,12 +3083,15 @@ module mcu_chimera_fe #(
     off32_v           = bnd_use_rel_v ? bnd_lo32_c : sub33_v[31:0];
     hi_bad_v          = !bnd_use_rel_v &&
                         (bnd_is_cf_c ? borrow_v : !(borrow_v ? eff_code_hi_eq1_c : eff_code_hi_eq0_c));
-    wrap64_v          = !bnd_use_rel_v && (bnd_is_cf_c ? (&chim_cf_base_i[63:32]) : (&g_pc_hi_q)) &&
-                        (&bnd_lo32_c[31:4]) && ({1'b0, bnd_lo32_c[3:0]} + {1'b0, bnd_span4_v} > 5'd16);
+    wrap64_base_v     = !bnd_use_rel_v && (bnd_is_cf_c ? (&chim_cf_base_i[63:32]) : (&g_pc_hi_q)) &&
+                        (&bnd_lo32_c[31:4]);
+    wrap64_v          = wrap64_base_v && ({1'b0, bnd_lo32_c[3:0]} + {1'b0, bnd_span4_v} > 5'd16);
+    wrap64_v128_v     = wrap64_base_v && ({1'b0, bnd_lo32_c[3:0]} + {1'b0, v128_len_c}  > 5'd16);
     rem33_v           = {1'b0, bnd_lim32_v} - {1'b0, off32_v};
     rem_small_v       = !(|rem33_v[31:4]);
-    shared_code_oob_c = (bnd_lim32_v == 32'd0) || hi_bad_v || wrap64_v ||
-                        rem33_v[32] || (rem_small_v && (rem33_v[3:0] < bnd_span4_v));
+    oob_base_v        = (bnd_lim32_v == 32'd0) || hi_bad_v || rem33_v[32];
+    shared_code_oob_c = oob_base_v || wrap64_v || (rem_small_v && (rem33_v[3:0] < bnd_span4_v));
+    v128_code_oob_c   = oob_base_v || wrap64_v128_v || (rem_small_v && (rem33_v[3:0] < v128_len_c));
     g_ibuf_hi_oob_c   = shared_code_oob_c || ((&g_pc_hi_q) && (&g_pc_q[31:3])) ||
                         (rem_small_v && (rem33_v[3:0] <= (4'd8 - {1'b0, g_pc_q[2:0]})));
   end
@@ -3098,12 +3101,13 @@ module mcu_chimera_fe #(
   wire        fe_oob_wb_st_c  = (fe_st_q == FE_CF_RD) || (fe_st_q == FE_LEB64) ||
                                 ((fe_st_q == FE_STREAM_BRTBL) && !bt_chk_q);
   wire        fe_oob_cd_st_c  = ((fe_st_q == FE_FETCH) && !irq_take_i && !wdt_exp_i) ||
-                                (fe_st_q == FE_UOC_CHK) || (fe_st_q == FE_DISPATCH) ||
-                                ((fe_st_q == FE_V128_SEQ) && (v128_phase_q == 2'd0));
+                                (fe_st_q == FE_UOC_CHK) || (fe_st_q == FE_DISPATCH);
+  wire        fe_oob_v128_st_c= (fe_st_q == FE_V128_SEQ) && (v128_phase_q == 2'd0);
   wire        fe_oob_cap_st_c = (fe_st_q == FE_STREAM_CAP) && !ras_pop_cap_pend_q &&
                                 pipe_cap_v_i && (pipe_cap_kind_i == FE_CAP_PC) && (cap_mode_q == FE_CAP_PC);
   wire        fe_oob_hit_c    = (fe_oob_wb_st_c && !g_wb_sent_q && g_wb_oob_c) ||
                                 (fe_oob_cd_st_c && shared_code_oob_c) ||
+                                (fe_oob_v128_st_c && v128_code_oob_c) ||
                                 (fe_oob_cap_st_c && cap_is_oob_c);
   wire        fe_oob_ready_c  = np_pipe_empty_i || fe_oob_cap_st_c ||
                                 (fe_st_q == FE_FETCH) || (fe_st_q == FE_V128_SEQ);
