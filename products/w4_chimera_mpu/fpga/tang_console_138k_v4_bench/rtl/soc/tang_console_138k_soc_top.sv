@@ -49,6 +49,7 @@ module tang_console_138k_soc_top #(
     parameter bit          MMU_EN            = 1'b1,
     parameter bit          PMP_EN            = 1'b1,
     parameter bit          L1D_CACHE_EN      = 1'b1,
+    parameter int unsigned TLB_SETS          = 8,
     parameter bit          USE_ONCHIP_MAIN_SRAM = 1'b0,
     parameter int unsigned MAIN_SRAM_KB      = 64,
     parameter bit          FPGA_PSRAM_ON_OCSRAM = 1'b0,
@@ -262,7 +263,8 @@ module tang_console_138k_soc_top #(
       .OPT5_TRACE_UOC_EN (OPT5_TRACE_UOC_EN),
       .MMU_EN            (MMU_EN),
       .PMP_EN            (PMP_EN),
-      .L1D_CACHE_EN      (L1D_CACHE_EN)
+      .L1D_CACHE_EN      (L1D_CACHE_EN),
+      .TLB_SETS          (TLB_SETS)
   ) u_cpu (
       .clk_i                (sys_clk),
       .rst_i                (soc_rst_q),
@@ -393,9 +395,15 @@ module tang_console_138k_soc_top #(
   logic         l0_mmio_ack;         logic [63:0] l0_mmio_dat;
 
   tang_axi4_smart_hub #(
+`ifdef GOWIN_FPGA_FIT
+      .PIPE_MASTER    (1'b0),
+      .PIPE_MASTER_WR (1'b0),
+      .PIPE_SLAVE     (1'b0),
+`else
       .PIPE_MASTER    (1'b1),
       .PIPE_MASTER_WR (1'b1),
       .PIPE_SLAVE     (1'b1),
+`endif
       .AGING_MAX      (16),
       .TIMEOUT_CYCLES (262144)
   ) u_axi_hub (
@@ -453,8 +461,13 @@ module tang_console_138k_soc_top #(
       .s0_rresp_i         (s0_rresp),
       .s0_rlast_i         (s0_rlast),
       .s0_rid_i           (s0_rid),
+`ifdef GOWIN_FPGA_FIT
+      .s0_fill256_valid_i (1'b0),
+      .s0_fill256_data_i  (256'd0),
+`else
       .s0_fill256_valid_i (s0_fill256_valid),
       .s0_fill256_data_i  (s0_fill256_data),
+`endif
       .s0_awvalid_o       (s0_awvalid),
       .s0_awready_i       (s0_awready),
       .s0_awaddr_o        (s0_awaddr),
@@ -478,8 +491,13 @@ module tang_console_138k_soc_top #(
       .s1_rresp_i         (s1_rresp),
       .s1_rlast_i         (s1_rlast),
       .s1_rid_i           (s1_rid),
+`ifdef GOWIN_FPGA_FIT
+      .s1_fill256_valid_i (1'b0),
+      .s1_fill256_data_i  (256'd0),
+`else
       .s1_fill256_valid_i (s1_fill256_valid),
       .s1_fill256_data_i  (s1_fill256_data),
+`endif
       .s1_awvalid_o       (s1_awvalid),
       .s1_awready_i       (s1_awready),
       .s1_awaddr_o        (s1_awaddr),
@@ -524,6 +542,62 @@ module tang_console_138k_soc_top #(
   // =========================================================================
   // 4. CLINT (`0x0200_0000`) & L0/L2/IC/XIP Control + 64b PMU MMIO (`0x1005_0000`)
   // =========================================================================
+`ifdef GOWIN_FPGA_FIT
+  always_ff @(posedge sys_clk) begin : ff_mmio_dat_fit
+    if (mmio_req_active_w && (mmio_slv_sel_w == SLV_CLINT)) begin
+      if (mmio_we_w)                          clint_dat <= 64'd0;
+      else if (mmio_adr_w[15:3] == 13'h0000)  clint_dat <= {63'd0, msip_q};
+      else if (mmio_adr_w[15:3] == 13'h0800)  clint_dat <= mtimecmp_q;
+      else if (mmio_adr_w[15:3] == 13'h17FF)  clint_dat <= mtime_q;
+      else                                    clint_dat <= 64'd0;
+    end
+    if (mmio_req_active_w && (mmio_slv_sel_w == SLV_L0)) begin
+      if (mmio_we_w) begin
+        l0_mmio_dat <= 64'd0;
+      end else begin
+        unique case (mmio_adr_w[7:0])
+          8'h00:   l0_mmio_dat <= {32'd0, l0_scrub_busy_w, 11'd0,
+                                   l0_domain_id_q, 2'd0, ddr_lat_cyc_q, 5'd0, l0_dtcm_en_q, 1'b0, l0_en_q};
+          8'h08:   l0_mmio_dat <= l0_pmu_hits_w;
+          8'h10:   l0_mmio_dat <= l0_pmu_misses_w;
+          8'h18:   l0_mmio_dat <= l0_pmu_flash_invs_w;
+          8'h20:   l0_mmio_dat <= l0_pmu_scrubs_w;
+          8'h28:   l0_mmio_dat <= l1d_pmu_hits_w;
+          8'h30:   l0_mmio_dat <= l1d_pmu_misses_w;
+          8'h38:   l0_mmio_dat <= {32'd0, 16'(MAIN_SRAM_KB), 10'd0, xip_flush_busy_w,
+                                   FPGA_PSRAM_ON_OCSRAM, USE_ONCHIP_MAIN_SRAM, L1D_CACHE_EN, PMP_EN, MMU_EN};
+          8'h40:   l0_mmio_dat <= {32'd0, l2_busy_w, ddr_calib_done_w, ddr_is_real_emif_w,
+                                   17'd0, l2_lat_cyc_q, 7'd0, l2_en_q};
+          8'h48:   l0_mmio_dat <= l2_pmu_hits_w;
+          8'h50:   l0_mmio_dat <= l2_pmu_misses_w;
+          8'h58:   l0_mmio_dat <= l2_pmu_wb_w;
+          8'h60:   l0_mmio_dat <= l2_pmu_word_txns_w;
+          8'h68:   l0_mmio_dat <= l2_pmu_ddr_rd_w;
+          8'h70:   l0_mmio_dat <= l2_pmu_ddr_wr_w;
+          8'h78:   l0_mmio_dat <= ic_pmu_hits_w;
+          8'h80:   l0_mmio_dat <= ic_pmu_misses_w;
+          8'h88:   l0_mmio_dat <= xip_pmu_hits_w;
+          8'h90:   l0_mmio_dat <= xip_pmu_misses_w;
+          8'h98:   l0_mmio_dat <= xip_pmu_pref_iss_w;
+          8'hA0:   l0_mmio_dat <= xip_pmu_pref_hits_w;
+          8'hA8:   l0_mmio_dat <= hub_txn_cnt_w;
+          8'hB0:   l0_mmio_dat <= hub_err_cnt_w;
+          8'hB8:   l0_mmio_dat <= {62'd0, xip_flush_busy_w, hub_timeout_alert_w};
+          8'hC0:   l0_mmio_dat <= xip_pmu_psram_wb_w;
+          8'hC8:   l0_mmio_dat <= mmu_pmu_hits_w;
+          8'hD0:   l0_mmio_dat <= mmu_pmu_misses_w;
+          8'hD8:   l0_mmio_dat <= mmu_pmu_walks_w;
+          8'hE0:   l0_mmio_dat <= mmu_pmu_faults_w;
+          8'hE8:   l0_mmio_dat <= sram_pmu_rd_w;
+          8'hF0:   l0_mmio_dat <= sram_pmu_wr_w;
+          8'hF8:   l0_mmio_dat <= sram_pmu_oob_w;
+          default: l0_mmio_dat <= 64'd0;
+        endcase
+      end
+    end
+  end
+`endif
+
   always_ff @(posedge sys_clk) begin : ff_clint_and_l0_mmio
     if (soc_rst_q) begin
       mtime_q          <= 64'd0;
@@ -531,9 +605,13 @@ module tang_console_138k_soc_top #(
       msip_q           <= 1'b0;
       irq_mtip_q       <= 1'b0;
       clint_ack        <= 1'b0;
+`ifndef GOWIN_FPGA_FIT
       clint_dat        <= 64'd0;
+`endif
       l0_mmio_ack      <= 1'b0;
+`ifndef GOWIN_FPGA_FIT
       l0_mmio_dat      <= 64'd0;
+`endif
       l0_en_q          <= 1'b1;
       l0_dtcm_en_q     <= 1'b0;
       l0_flash_inv_q   <= 1'b0;
@@ -564,7 +642,9 @@ module tang_console_138k_soc_top #(
         if (mmio_slv_sel_w == SLV_CLINT) begin
           clint_ack <= 1'b1;
           if (mmio_we_w) begin
+`ifndef GOWIN_FPGA_FIT
             clint_dat <= 64'd0;
+`endif
             if (mmio_adr_w[15:3] == 13'h0000) begin
               if (mmio_sel_w[0]) msip_q <= mmio_dat_w[0];
             end else if (mmio_adr_w[15:3] == 13'h0800) begin
@@ -574,16 +654,20 @@ module tang_console_138k_soc_top #(
               for (int b = 0; b < 8; b = b + 1)
                 if (mmio_sel_w[b]) mtime_q[b*8 +: 8] <= mmio_dat_w[b*8 +: 8];
             end
+`ifndef GOWIN_FPGA_FIT
           end else begin
             if (mmio_adr_w[15:3] == 13'h0000)      clint_dat <= {63'd0, msip_q};
             else if (mmio_adr_w[15:3] == 13'h0800) clint_dat <= mtimecmp_q;
             else if (mmio_adr_w[15:3] == 13'h17FF) clint_dat <= mtime_q;
             else                                   clint_dat <= 64'd0;
+`endif
           end
         end else if (mmio_slv_sel_w == SLV_L0) begin
           l0_mmio_ack <= 1'b1;
           if (mmio_we_w) begin
+`ifndef GOWIN_FPGA_FIT
             l0_mmio_dat <= 64'd0;
+`endif
             if (mmio_adr_w[7:0] == 8'h00) begin
               l0_en_q         <= mmio_dat_w[0];
               l0_flash_inv_q  <= mmio_dat_w[1] || (mmio_dat_w[19:16] != l0_domain_id_q);
@@ -603,6 +687,7 @@ module tang_console_138k_soc_top #(
               xip_clear_ctrs_q  <= mmio_dat_w[0];
               xip_flush_q       <= mmio_dat_w[1];
             end
+`ifndef GOWIN_FPGA_FIT
           end else begin
             unique case (mmio_adr_w[7:0])
               8'h00:   l0_mmio_dat <= {32'd0, l0_scrub_busy_w, 11'd0,
@@ -642,6 +727,7 @@ module tang_console_138k_soc_top #(
               8'hF8:   l0_mmio_dat <= sram_pmu_oob_w;
               default: l0_mmio_dat <= 64'd0;
             endcase
+`endif
           end
         end
       end
@@ -902,8 +988,16 @@ module tang_console_138k_soc_top #(
       assign s1_rresp         = s1_rd_ocsram_q ? oc_rresp         : xip_s1_rresp;
       assign s1_rlast         = s1_rd_ocsram_q ? oc_rlast         : xip_s1_rlast;
       assign s1_rid           = s1_rd_ocsram_q ? oc_rid           : xip_s1_rid;
+`ifdef GOWIN_FPGA_FIT
+      assign s1_fill256_valid = 1'b0;
+      assign s1_fill256_data  = 256'd0;
+      /* verilator lint_off UNUSEDSIGNAL */
+      wire unused_s1_f256_fit_w = &{1'b0, oc_fill256_valid, oc_fill256_data, xip_s1_fill256_valid, xip_s1_fill256_data};
+      /* verilator lint_on UNUSEDSIGNAL */
+`else
       assign s1_fill256_valid = s1_rd_busy_q && (s1_rd_ocsram_q ? oc_fill256_valid : xip_s1_fill256_valid);
       assign s1_fill256_data  = s1_rd_ocsram_q ? oc_fill256_data  : xip_s1_fill256_data;
+`endif
       assign oc_rready        = s1_rd_busy_q &&  s1_rd_ocsram_q && s1_rready;
       assign xip_s1_rready    = s1_rd_busy_q && !s1_rd_ocsram_q && s1_rready;
 
@@ -1056,7 +1150,12 @@ module tang_console_138k_soc_top #(
   logic [63:0] xip_wdata, xip_dat;
   logic [7:0]  xip_wstrb;
 
-  tang_xip_cache_prefetch #(.LINES(1024)) u_xip_cache (
+`ifdef GOWIN_FPGA_FIT
+  localparam bit XIP_RO_ONLY_LP = FPGA_PSRAM_ON_OCSRAM;
+`else
+  localparam bit XIP_RO_ONLY_LP = 1'b0;
+`endif
+  tang_xip_cache_prefetch #(.LINES(1024), .RO_XIP_ONLY(XIP_RO_ONLY_LP)) u_xip_cache (
       .clk_i                 (sys_clk),
       .rst_i                 (soc_rst_q),
       .clear_ctrs_i          (xip_clear_ctrs_q),
@@ -1312,7 +1411,11 @@ module tang_console_138k_soc_top #(
 `endif
 
   /* verilator lint_off UNUSEDSIGNAL */
-  wire unused_soc_ok_w = &{1'b0, bram_stall, con_stall, lcd_stall, gpio_stall, ws_stall, psram_cs_n_w};
+  wire unused_soc_ok_w = &{1'b0, bram_stall, con_stall, lcd_stall, gpio_stall, ws_stall, psram_cs_n_w
+`ifdef GOWIN_FPGA_FIT
+                           , s0_fill256_valid, s0_fill256_data, s1_fill256_valid, s1_fill256_data
+`endif
+                           };
   /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule : tang_console_138k_soc_top

@@ -211,15 +211,31 @@ module mcu_csr_pmu_trap #(
   logic        vxsat_q;
   logic [1:0]  vxrm_q;
   logic [7:0]  vl_q;
+`ifdef GOWIN_FPGA_FIT
+  logic        vtype_vill_q;
+  logic [8:0]  vtype_lo_q;
+  wire  [63:0] vtype_q = {vtype_vill_q, 54'd0, vtype_lo_q};
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire unused_vtype_fit_w = &{1'b0, vset_vtype_i[62:9]};
+  /* verilator lint_on UNUSEDSIGNAL */
+`else
   logic [63:0] vtype_q;
-  logic [63:0] vpu_ops_cnt_q;
-  logic [63:0] fp_ops_cnt_q;
+`endif
+`ifdef GOWIN_FPGA_FIT
+  localparam int unsigned CSR_PMU_W = 32;
+`else
+  localparam int unsigned CSR_PMU_W = 64;
+`endif
+  logic [CSR_PMU_W-1:0] vpu_ops_cnt_q;
+  logic [CSR_PMU_W-1:0] fp_ops_cnt_q;
   logic [31:0] fp_dual2_cnt_q;
   logic [31:0] fp_dual_mix_cnt_q;
 
   // 64-bit wrap extension for canonical 32-bit frontend PMUs
+`ifndef GOWIN_FPGA_FIT
   logic [31:0] nano_uoc_hits_hi_q, nano_uoc_miss_hi_q, nano_cstack_hi_q, nano_oob_hi_q;
   logic        nano_uoc_hits_msb_q, nano_uoc_miss_msb_q, nano_cstack_msb_q, nano_oob_msb_q;
+`endif
 
   // Chimera-Nano Supervisor CSRs
   logic [7:0]  chim_mode_key_q;
@@ -235,7 +251,7 @@ module mcu_csr_pmu_trap #(
   logic [31:0] chim_wdt_cnt_q;
   logic        chim_wdt_eq1_q;
   logic [6:0]  chim_local_idx_q;
-  logic [63:0] chim_guest_cnt_q;
+  logic [CSR_PMU_W-1:0] chim_guest_cnt_q;
   logic [31:0] chim_vloc_mask_q;
   logic [31:0] chim_ret_sentinel_q;
   logic [63:0] chim_code_base_q;
@@ -262,10 +278,17 @@ module mcu_csr_pmu_trap #(
   logic        chim_wdt_trap_seen_q;
 
   // 64-bit composed PMUs
+`ifdef GOWIN_FPGA_FIT
+  wire [63:0] nano_uoc_hits64_c    = {32'd0, nano_pmu_uoc_hits_i};
+  wire [63:0] nano_uoc_miss64_c    = {32'd0, nano_pmu_uoc_misses_i};
+  wire [63:0] nano_cstack64_c      = {32'd0, nano_pmu_cstack_ops_i};
+  wire [63:0] nano_oob64_c         = {32'd0, nano_pmu_oob_traps_i};
+`else
   wire [63:0] nano_uoc_hits64_c    = {nano_uoc_hits_hi_q, nano_pmu_uoc_hits_i};
   wire [63:0] nano_uoc_miss64_c    = {nano_uoc_miss_hi_q, nano_pmu_uoc_misses_i};
   wire [63:0] nano_cstack64_c      = {nano_cstack_hi_q,   nano_pmu_cstack_ops_i};
   wire [63:0] nano_oob64_c         = {nano_oob_hi_q,      nano_pmu_oob_traps_i};
+`endif
   wire [63:0] total_uoc_hits64_c   = nano_uoc_hits64_c + bsram_uoc_hits_i;
   wire [63:0] total_cstack_ops64_c = nano_cstack64_c   + gcstk_ops_i;
 
@@ -466,7 +489,7 @@ module mcu_csr_pmu_trap #(
         CSR_CHIM_TRAP_INFO:  csr_rdata_o = {53'd0, chim_wdt_trap_seen_q, chim_oob_trap_seen_q,
                                             chim_guest_ret_seen_q, chim_last_trap_q};
         CSR_CHIM_CRC_LIVE:   csr_rdata_o = {nano_active_hash_i, nano_crc32c_live_i};
-        CSR_CHIM_GUEST_CNT:  csr_rdata_o = chim_guest_cnt_q;
+        CSR_CHIM_GUEST_CNT:  csr_rdata_o = 64'(chim_guest_cnt_q);
         CSR_CHIM_PMU_UOC:    csr_rdata_o = {nano_uoc_miss64_c[31:0], total_uoc_hits64_c[31:0]};
         CSR_CHIM_PMU_SEC:    csr_rdata_o = {nano_oob64_c[31:0], total_cstack_ops64_c[31:0]};
         CSR_CHIM_CF_TBL:     csr_rdata_o = {48'd0, g_cf_valid_i};
@@ -474,7 +497,7 @@ module mcu_csr_pmu_trap #(
         CSR_CHIM_VSUB_CFG:   csr_rdata_o = {59'd0, g_vsp_i};
         CSR_CHIM_VLOC_MASK:  csr_rdata_o = {32'd0, chim_vloc_mask_q};
         CSR_CHIM_RET_SENT:   csr_rdata_o = {32'd0, chim_ret_sentinel_q};
-        CSR_CHIM_VPU_PMU:    csr_rdata_o = vpu_ops_cnt_q;
+        CSR_CHIM_VPU_PMU:    csr_rdata_o = 64'(vpu_ops_cnt_q);
         CSR_CHIM_UOC_HITS64: csr_rdata_o = total_uoc_hits64_c;
         CSR_CHIM_UOC_MISS64: csr_rdata_o = nano_uoc_miss64_c;
         CSR_CHIM_CSTACK_OPS64:csr_rdata_o= total_cstack_ops64_c;
@@ -487,7 +510,7 @@ module mcu_csr_pmu_trap #(
         CSR_CHIM_ITBL_WR:    csr_rdata_o = {16'd0, chim_linmem_max_q, g_itbl_len_i};
         CSR_MCU_PWR_STAT:    csr_rdata_o = {48'd0, 8'h45, mstatus_q[10:9], mstatus_q[14:13],
                                             l0_dtcm_en_i, sram_sleep_en_i, vpu_fp_clken_i, nano_warm_clk_en_i};
-        CSR_FP_OPS64:        csr_rdata_o = fp_ops_cnt_q;
+        CSR_FP_OPS64:        csr_rdata_o = 64'(fp_ops_cnt_q);
         CSR_FP_DUAL64:       csr_rdata_o = {fp_dual2_cnt_q, fp_dual_mix_cnt_q};
         CSR_CHIM_CODE_LIM:   csr_rdata_o = {32'd0, chim_code_lim_q};
         CSR_CHIM_CF_LIM:     csr_rdata_o = {32'd0, chim_cf_lim_q};
@@ -521,25 +544,69 @@ module mcu_csr_pmu_trap #(
   // =========================================================================
   // 3. Sequential CSR / Privilege / PMU / WDT / Trap Commit
   // =========================================================================
+`ifdef GOWIN_FPGA_FIT
+  // GW5AST-138B FPGA-Fit: reset-free 64b CSR payload registers (704 FFs off rst_i -> clean DFFE CE packing!)
+  wire csr_trap_del_c = trap_req_i.valid &&
+                        trap_is_delegated(MMU_EN, eff_priv_c, trap_req_i.cause, medeleg_q, mideleg_q);
+  wire csr_trap_m_c   = trap_req_i.valid && !csr_trap_del_c;
+  wire csr_wr_ok_c    = !trap_req_i.valid && !mret_en_i && !(MMU_EN && sret_en_i) &&
+                        csr_wr_en_i && csr_legal_o;
+
+  always_ff @(posedge clk_i) begin : ff_csr_data_fit
+    if (csr_trap_del_c) begin
+      sepc_q   <= trap_req_i.epc;
+      scause_q <= trap_req_i.cause;
+      stval_q  <= trap_req_i.tval;
+    end else if (csr_wr_ok_c && MMU_EN) begin
+      if (csr_addr_i == CSR_SEPC)   sepc_q   <= {csr_wdata_o[63:1], 1'b0};
+      if (csr_addr_i == CSR_SCAUSE) scause_q <= csr_wdata_o;
+      if (csr_addr_i == CSR_STVAL)  stval_q  <= csr_wdata_o;
+    end
+    if (csr_trap_m_c) begin
+      mepc_q   <= trap_req_i.epc;
+      mcause_q <= trap_req_i.cause;
+      mtval_q  <= trap_req_i.tval;
+    end else if (csr_wr_ok_c) begin
+      if (csr_addr_i == CSR_MEPC)   mepc_q   <= csr_wdata_o;
+      if (csr_addr_i == CSR_MCAUSE) mcause_q <= csr_wdata_o;
+      if (csr_addr_i == CSR_MTVAL)  mtval_q  <= csr_wdata_o;
+    end
+    if (csr_wr_ok_c) begin
+      if (csr_addr_i == CSR_MSCRATCH)                mscratch_q         <= csr_wdata_o;
+      if (MMU_EN && (csr_addr_i == CSR_SSCRATCH))    sscratch_q         <= csr_wdata_o;
+      if (MMU_EN && (csr_addr_i == CSR_STVEC))       stvec_q            <= {csr_wdata_o[63:2], 2'b00};
+      if (csr_addr_i == CSR_CHIM_XCMD)               chim_xcmd_arg_q    <= {8'd0, csr_wdata_o[63:8]};
+      if (csr_addr_i == CSR_CHIM_CFG_DATA)           chim_cfg_data_q    <= csr_wdata_o;
+      if (csr_addr_i == CSR_CHIM_LINMEM_BASE)        chim_linmem_base_q <= csr_wdata_o;
+      if (csr_addr_i == CSR_CHIM_CODE_BASE)          chim_code_base_q   <= csr_wdata_o;
+      if (csr_addr_i == CSR_CHIM_CF_BASE)            chim_cf_base_q     <= csr_wdata_o;
+    end
+  end
+`endif
+
   always_ff @(posedge clk_i) begin : ff_csr_pmu
     if (rst_i) begin
       priv_q                <= PRIV_M;
       mstatus_q             <= MMU_EN ? MSTATUS_RESET_MMU : MSTATUS_RESET;
       mie_q                 <= 64'd0;
       mtvec_q               <= RESET_PC;
+`ifndef GOWIN_FPGA_FIT
       mscratch_q            <= 64'd0;
       mepc_q                <= 64'd0;
       mcause_q              <= 64'd0;
       mtval_q               <= 64'd0;
+`endif
       medeleg_q             <= 64'd0;
       mideleg_q             <= 64'd0;
       mcounteren_q          <= 64'd0;
       menvcfg_q             <= 64'd0;
+`ifndef GOWIN_FPGA_FIT
       stvec_q               <= 64'd0;
       sscratch_q            <= 64'd0;
       sepc_q                <= 64'd0;
       scause_q              <= 64'd0;
       stval_q               <= 64'd0;
+`endif
       scounteren_q          <= 64'd0;
       senvcfg_q             <= 64'd0;
       satp_q                <= 64'd0;
@@ -555,12 +622,18 @@ module mcu_csr_pmu_trap #(
       vxsat_q               <= 1'b0;
       vxrm_q                <= 2'd0;
       vl_q                  <= 8'd4;
+`ifdef GOWIN_FPGA_FIT
+      vtype_vill_q          <= 1'b0;
+      vtype_lo_q            <= 9'h010;
+`else
       vtype_q               <= 64'h0000_0000_0000_0010;
-      vpu_ops_cnt_q         <= 64'd0;
-      fp_ops_cnt_q          <= 64'd0;
+`endif
+      vpu_ops_cnt_q         <= '0;
+      fp_ops_cnt_q          <= '0;
       fp_dual2_cnt_q        <= 32'd0;
       fp_dual_mix_cnt_q     <= 32'd0;
 
+`ifndef GOWIN_FPGA_FIT
       nano_uoc_hits_hi_q    <= 32'd0;
       nano_uoc_miss_hi_q    <= 32'd0;
       nano_cstack_hi_q      <= 32'd0;
@@ -569,6 +642,7 @@ module mcu_csr_pmu_trap #(
       nano_uoc_miss_msb_q   <= 1'b0;
       nano_cstack_msb_q     <= 1'b0;
       nano_oob_msb_q        <= 1'b0;
+`endif
 
       chim_mode_key_q       <= 8'd0;
       chim_saved_mode_q     <= 8'd0;
@@ -577,27 +651,37 @@ module mcu_csr_pmu_trap #(
       chim_op_byte_sel_q    <= 1'b0;
       chim_cfg_op_q         <= 2'd0;
       chim_cfg_idx_q        <= 8'd0;
+`ifndef GOWIN_FPGA_FIT
       chim_linmem_base_q    <= 64'd0;
+`endif
       chim_linmem_lim_q     <= 64'd0;
       chim_linmem_max_q     <= 32'h0001_0000;
       chim_wdt_cnt_q        <= 32'd0;
       chim_wdt_eq1_q        <= 1'b0;
       chim_local_idx_q      <= 7'd0;
-      chim_guest_cnt_q      <= 64'd0;
+      chim_guest_cnt_q      <= '0;
       chim_vloc_mask_q      <= 32'd0;
       chim_ret_sentinel_q   <= 32'hFFFF_FFFE;
+`ifndef GOWIN_FPGA_FIT
       chim_code_base_q      <= 64'd0;
+`endif
       chim_code_lim_q       <= 32'd0;
+`ifndef GOWIN_FPGA_FIT
       chim_cf_base_q        <= 64'd0;
+`endif
       chim_cf_lim_q         <= 32'd0;
       chim_code_bounds_wr_q <= 1'b0;
       stb_bus_err_clr_q     <= 1'b0;
 
       chim_xcmd_v_q         <= 1'b0;
       chim_xcmd_op_q        <= 3'd0;
+`ifndef GOWIN_FPGA_FIT
       chim_xcmd_arg_q       <= 64'd0;
+`endif
       chim_cfg_v_q          <= 1'b0;
+`ifndef GOWIN_FPGA_FIT
       chim_cfg_data_q       <= 64'd0;
+`endif
       chim_cstack_flush_q   <= 1'b0;
       chim_guest_flush_q    <= 1'b0;
 
@@ -620,9 +704,9 @@ module mcu_csr_pmu_trap #(
       if (retire_cnt_i != 4'd0)
         minstret_q       <= minstret_q + {60'd0, retire_cnt_i};
       if (guest_retire_cnt_i != 4'd0)
-        chim_guest_cnt_q <= chim_guest_cnt_q + {60'd0, guest_retire_cnt_i};
-      if (vpu_ops_inc_i)      vpu_ops_cnt_q    <= vpu_ops_cnt_q + 64'd1;
-      if (fp_ops_inc_i != 2'd0) fp_ops_cnt_q   <= fp_ops_cnt_q + {62'd0, fp_ops_inc_i};
+        chim_guest_cnt_q <= chim_guest_cnt_q + CSR_PMU_W'(guest_retire_cnt_i);
+      if (vpu_ops_inc_i)      vpu_ops_cnt_q    <= vpu_ops_cnt_q + CSR_PMU_W'(1);
+      if (fp_ops_inc_i != 2'd0) fp_ops_cnt_q   <= fp_ops_cnt_q + CSR_PMU_W'(fp_ops_inc_i);
       if (fp_dual2_inc_i)     fp_dual2_cnt_q   <= fp_dual2_cnt_q + 32'd1;
       if (fp_dual_mix_inc_i)  fp_dual_mix_cnt_q<= fp_dual_mix_cnt_q + 32'd1;
       if (vstart_clr_i)       vstart_q         <= 7'd0;
@@ -637,11 +721,17 @@ module mcu_csr_pmu_trap #(
       if (fp_dirty_i && mstatus_fs_on_c) mstatus_q[14:13] <= 2'b11;
       if ((vs_dirty_i || vpu_ops_inc_i || vset_we_i) && mstatus_vs_on_c) mstatus_q[10:9] <= 2'b11;
       if (vset_we_i) begin
+`ifdef GOWIN_FPGA_FIT
+        vtype_vill_q <= vset_vtype_i[63];
+        vtype_lo_q   <= vset_vtype_i[8:0];
+`else
         vtype_q  <= vset_vtype_i;
+`endif
         vl_q     <= vset_vl_i;
         vstart_q <= 7'd0;
       end
 
+`ifndef GOWIN_FPGA_FIT
       // 64-bit MSB-wrap extension for unmodified canonical 32-bit counters
       nano_uoc_hits_msb_q <= nano_pmu_uoc_hits_i[31];
       nano_uoc_miss_msb_q <= nano_pmu_uoc_misses_i[31];
@@ -651,6 +741,7 @@ module mcu_csr_pmu_trap #(
       if (nano_uoc_miss_msb_q && !nano_pmu_uoc_misses_i[31]) nano_uoc_miss_hi_q <= nano_uoc_miss_hi_q + 32'd1;
       if (nano_cstack_msb_q   && !nano_pmu_cstack_ops_i[31]) nano_cstack_hi_q   <= nano_cstack_hi_q   + 32'd1;
       if (nano_oob_msb_q      && !nano_pmu_oob_traps_i[31])  nano_oob_hi_q      <= nano_oob_hi_q      + 32'd1;
+`endif
 
       // Latch Chimera-Nano XCMD status
       if (nano_xcmd_ok_i) begin
@@ -676,17 +767,21 @@ module mcu_csr_pmu_trap #(
       // Authoritative Trap / MRET / SRET / CSR Write Priority
       if (trap_req_i.valid) begin
         if (trap_is_delegated(MMU_EN, eff_priv_c, trap_req_i.cause, medeleg_q, mideleg_q)) begin
+`ifndef GOWIN_FPGA_FIT
           sepc_q       <= trap_req_i.epc;
           scause_q     <= trap_req_i.cause;
           stval_q      <= trap_req_i.tval;
+`endif
           mstatus_q[5] <= mstatus_q[1];
           mstatus_q[1] <= 1'b0;
           mstatus_q[8] <= eff_priv_c[0]; // SPP: 0=U, 1=S
           priv_q       <= PRIV_S;
         end else begin
+`ifndef GOWIN_FPGA_FIT
           mepc_q            <= trap_req_i.epc;
           mcause_q          <= trap_req_i.cause;
           mtval_q           <= trap_req_i.tval;
+`endif
           mstatus_q[7]      <= mstatus_q[3];
           mstatus_q[3]      <= 1'b0;
           if (MMU_EN) begin
@@ -748,13 +843,17 @@ module mcu_csr_pmu_trap #(
               mie_q   <= (mie_q & ~s_mask_v) | (csr_wdata_o & s_mask_v);
             end
           end
+`ifndef GOWIN_FPGA_FIT
           CSR_STVEC:      if (MMU_EN) stvec_q      <= {csr_wdata_o[63:2], 2'b00};
+`endif
           CSR_SCOUNTEREN: if (MMU_EN) scounteren_q <= {61'd0, csr_wdata_o[2:0]};
           CSR_SENVCFG:    if (MMU_EN) senvcfg_q    <= {63'd0, csr_wdata_o[0]};
+`ifndef GOWIN_FPGA_FIT
           CSR_SSCRATCH:   if (MMU_EN) sscratch_q   <= csr_wdata_o;
           CSR_SEPC:       if (MMU_EN) sepc_q       <= {csr_wdata_o[63:1], 1'b0};
           CSR_SCAUSE:     if (MMU_EN) scause_q     <= csr_wdata_o;
           CSR_STVAL:      if (MMU_EN) stval_q      <= csr_wdata_o;
+`endif
           CSR_SIP: begin
             if (MMU_EN && mideleg_q[1]) ssip_q <= csr_wdata_o[1];
           end
@@ -784,10 +883,12 @@ module mcu_csr_pmu_trap #(
           CSR_MTVEC:      mtvec_q      <= {csr_wdata_o[63:2], 2'b00};
           CSR_MCOUNTEREN: if (MMU_EN) mcounteren_q <= {61'd0, csr_wdata_o[2:0]};
           CSR_MENVCFG:    if (MMU_EN) menvcfg_q    <= csr_wdata_o & 64'h4000_0000_0000_0001;
+`ifndef GOWIN_FPGA_FIT
           CSR_MSCRATCH:   mscratch_q   <= csr_wdata_o;
           CSR_MEPC:       mepc_q       <= csr_wdata_o;
           CSR_MCAUSE:     mcause_q     <= csr_wdata_o;
           CSR_MTVAL:      mtval_q      <= csr_wdata_o;
+`endif
           CSR_MIP: begin
             if (MMU_EN) begin
               ssip_q <= csr_wdata_o[1];
@@ -812,7 +913,9 @@ module mcu_csr_pmu_trap #(
           CSR_CHIM_XCMD: begin
             chim_xcmd_v_q   <= 1'b1;
             chim_xcmd_op_q  <= csr_wdata_o[2:0];
+`ifndef GOWIN_FPGA_FIT
             chim_xcmd_arg_q <= {8'd0, csr_wdata_o[63:8]};
+`endif
           end
           CSR_CHIM_CFG_ADDR: begin
             chim_cfg_op_q  <= csr_wdata_o[1:0];
@@ -820,10 +923,14 @@ module mcu_csr_pmu_trap #(
           end
           CSR_CHIM_CFG_DATA: begin
             chim_cfg_v_q    <= 1'b1;
+`ifndef GOWIN_FPGA_FIT
             chim_cfg_data_q <= csr_wdata_o;
+`endif
           end
           CSR_CHIM_LINMEM_BASE: begin
+`ifndef GOWIN_FPGA_FIT
             chim_linmem_base_q <= csr_wdata_o;
+`endif
             if (chim_code_lim_q == 32'd0) chim_code_bounds_wr_q <= 1'b1;
           end
           CSR_CHIM_LINMEM_LIM: begin
@@ -838,7 +945,9 @@ module mcu_csr_pmu_trap #(
           CSR_CHIM_VLOC_MASK:   chim_vloc_mask_q    <= csr_wdata_o[31:0];
           CSR_CHIM_RET_SENT:    chim_ret_sentinel_q <= csr_wdata_o[31:0];
           CSR_CHIM_CODE_BASE: begin
+`ifndef GOWIN_FPGA_FIT
             chim_code_base_q      <= csr_wdata_o;
+`endif
             chim_code_bounds_wr_q <= 1'b1;
           end
           CSR_CHIM_CODE_LIM: begin
@@ -846,7 +955,9 @@ module mcu_csr_pmu_trap #(
             chim_code_bounds_wr_q <= 1'b1;
           end
           CSR_CHIM_CF_BASE: begin
+`ifndef GOWIN_FPGA_FIT
             chim_cf_base_q        <= csr_wdata_o;
+`endif
             chim_code_bounds_wr_q <= 1'b1;
           end
           CSR_CHIM_CF_LIM: begin

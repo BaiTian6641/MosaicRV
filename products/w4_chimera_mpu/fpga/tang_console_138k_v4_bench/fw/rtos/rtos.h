@@ -125,6 +125,7 @@ typedef struct {
     volatile uint32_t req_thumb2bench;
     volatile uint32_t req_wasm3bench;
     volatile uint32_t req_gbabench;
+    volatile uint32_t req_mmubench;
     volatile uint32_t req_pack_swap;
     volatile uint32_t req_run_wasm;
     volatile uint32_t req_run_thumb2;
@@ -269,6 +270,7 @@ void     run_rtbench_suite(void);
 int      run_vpu_audit_selftest(int verbose);
 void     run_gbabench_suite(void);
 void     run_showdown_v4(uint32_t which_atk);
+void     run_mmubench_suite(void);
 
 // RTOS Supervisor Watchdog Hard-Kill Wrapper (in start.S)
 uint64_t rtos_run_guarded_container_asm(uint64_t (*fn)(uint64_t, uint64_t),

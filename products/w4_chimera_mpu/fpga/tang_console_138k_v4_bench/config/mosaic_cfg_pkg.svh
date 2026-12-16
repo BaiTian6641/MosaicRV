@@ -12,8 +12,13 @@ package mosaic_cfg_pkg;
   localparam int unsigned MOSAIC_ARCH_INT_REGS     = 32;
   localparam logic [63:0] MOSAIC_RESET_VECTOR      = 64'h0000_0000_8000_0000;
 
-  // W1.5 v5.5 Micro-MMU + 8-Entry PMP Geometry (matches canonical rtl/core/mosaic_pmp.sv)
+  // W1.5 v5.5 Micro-MMU + PMP Geometry (matches canonical rtl/core/mosaic_pmp.sv)
+  // GW5AST-138B FPGA-Fit: 4 PMP entries (full TOR/NA4/NAPOT/Lock/S/U/M); ASIC/non-FIT: 8 entries.
+`ifdef GOWIN_FPGA_FIT
+  localparam int unsigned MOSAIC_PMP_ENTRIES       = 4;
+`else
   localparam int unsigned MOSAIC_PMP_ENTRIES       = 8;
+`endif
   localparam int unsigned MOSAIC_PMP_GRAIN_BYTES   = 4;
   localparam int unsigned MOSAIC_PMP_G             = 0;
   localparam int unsigned MOSAIC_PMP_CFG_COUNT     = 1;

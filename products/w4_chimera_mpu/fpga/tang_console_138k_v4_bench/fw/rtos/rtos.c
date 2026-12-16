@@ -457,7 +457,7 @@ static void shell_print_stats(void) {
     uint64_t uoc_pct = (uoc_h + uoc_m) ? ((uoc_h * 100ULL) / (uoc_h + uoc_m)) : 0ULL;
     uint64_t bpu_acc = bp_p ? (((bp_p - bp_m) * 1000ULL) / bp_p) : 0ULL; // tenths of %
 
-    con_puts("=== TANG CONSOLE 138K v4 (W1.5-v5.4 A0) MINI-MOSAIC RV + FREERTOS STATS ===\n");
+    con_puts("=== TANG CONSOLE 138K v4 (W1.5-v5.5 A0) MINI-MOSAIC RV + FREERTOS STATS ===\n");
     con_puts("MODE="); con_put_u64(g_rtos.mode);
     con_puts(" PACK="); con_puts(g_rtos.active_pack == PACK_THUMB2 ? "thumb2" : "wasm");
     con_puts(" SCENE="); con_put_u64(g_rtos.scene);
@@ -564,6 +564,16 @@ static void shell_print_stats(void) {
     con_puts("\nAXI4_SMART_HUB_TXNS="); con_put_u64(HUB_TXN_CNT);
     con_puts(" HUB_ERRS="); con_put_u64(HUB_ERR_CNT);
     con_puts(" HUB_TIMEOUT="); con_put_u64(HUB_STATUS & 1ULL);
+    con_puts("\nMMU_L1D_CFG=0x"); con_put_hex(SOC_MEM_CFG, 8);
+    con_puts(" L1D_HITS="); con_put_u64(L1D_PMU_HITS);
+    con_puts(" L1D_MISS="); con_put_u64(L1D_PMU_MISSES);
+    con_puts(" TLB_HITS="); con_put_u64(MMU_PMU_HITS);
+    con_puts(" TLB_MISS="); con_put_u64(MMU_PMU_MISSES);
+    con_puts(" TLB_WALKS="); con_put_u64(MMU_PMU_WALKS);
+    con_puts(" TLB_FAULTS="); con_put_u64(MMU_PMU_FAULTS);
+    con_puts(" SRAM_RD="); con_put_u64(SRAM_PMU_RD);
+    con_puts(" SRAM_WR="); con_put_u64(SRAM_PMU_WR);
+    con_puts(" SRAM_OOB="); con_put_u64(SRAM_PMU_OOB);
 
     uint16_t lcol = 0, lrow = 0; uint32_t lbgr = 0;
     st7735s_get_offset(&lcol, &lrow, &lbgr);
@@ -590,7 +600,7 @@ static void shell_print_stats(void) {
 
 static void shell_exec(const char *cmd) {
     if (str_eq(cmd, "help")) {
-        con_puts("CMDS: help | stats | cmbench | cachebench | rtbench | gbabench | vputest | fputest | bench | vpubench | thumb2bench | wasm3bench | l0bench | showdown [all|oob|wrap|loop|cfi|badop|crc] | l0 <on|off> | l2 <on|off|flush> | l2lat <0..15> | lcd_off <col> <row> [bgr] | pack <wasm|thumb2> | mode <hw|native|sw|wasm3> | scene <cube|octa|gem|wire> | recover | flash\n");
+        con_puts("CMDS: help | stats | cmbench | cachebench | rtbench | mmubench | gbabench | vputest | fputest | bench | vpubench | thumb2bench | wasm3bench | l0bench | showdown [all|oob|wrap|loop|cfi|badop|crc] | l0 <on|off> | l2 <on|off|flush> | l2lat <0..15> | lcd_off <col> <row> [bgr] | pack <wasm|thumb2> | mode <hw|native|sw|wasm3> | scene <cube|octa|gem|wire> | recover | flash\n");
     } else if (str_eq(cmd, "stats")) {
         shell_print_stats();
     } else if (str_eq(cmd, "cmbench")) {
@@ -605,6 +615,9 @@ static void shell_exec(const char *cmd) {
     } else if (str_eq(cmd, "rtbench")) {
         g_rtos.req_rtbench = 1U;
         con_puts("[OK] rtbench queued\n");
+    } else if (str_eq(cmd, "mmubench")) {
+        g_rtos.req_mmubench = 1U;
+        con_puts("[OK] mmubench queued\n");
     } else if (str_eq(cmd, "gbabench")) {
         g_rtos.req_gbabench = 1U;
         con_puts("[OK] gbabench queued\n");

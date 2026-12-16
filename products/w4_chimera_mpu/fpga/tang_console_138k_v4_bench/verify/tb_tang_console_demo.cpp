@@ -1061,6 +1061,32 @@ int main(int argc, char** argv) {
           "FreeRTOS-Kernel rtbench (Idle + FromISR + Yield + Queue + Mutex PI + Wasm/Thumb-2 Load) PASS");
   }
 
+  // Phase 6b: W1.5-v5.5 Live Hardware Micro-MMU (Sv39/Svade/Svpbmt/PMP) & L1D Suite (`mmubench`)
+  std::printf("\n--- Phase 6b: W1.5-v5.5 Micro-MMU, Thumb-2 Fixed-VA Reloc & Svpbmt Suite (`mmubench`) ---\n");
+  {
+    size_t mh = sim.uart.log.size();
+    sim.uart_send_str("help\n");
+    bool h_done = sim.wait_uart_since("CMDS:", mh, 10000000ULL);
+    CHECK(h_done && has_line_with_all(sim.uart.log, mh, {"CMDS:", "mmubench"}),
+          "CLI `help` lists `mmubench` command");
+
+    size_t m = sim.uart.log.size();
+    sim.uart_send_str("mmubench\n");
+    bool done = sim.wait_uart_since("[MMUBENCH SUMMARY]", m, 180000000ULL);
+    CHECK(done &&
+          has_line_with_all(sim.uart.log, m, {"[MMUBENCH_CHK]", "name=T1_SV39_4K_2M_FLASH_SRAM_DDR3", "status=PASS"}) &&
+          has_line_with_all(sim.uart.log, m, {"[MMUBENCH_CHK]", "name=T2_BARE_VS_SV39_SWEEP", "status=PASS"}) &&
+          has_line_with_all(sim.uart.log, m, {"[MMUBENCH_CHK]", "name=T3_THUMB2_FIXED_VA_RELOC_WX", "status=PASS"}) &&
+          has_line_with_all(sim.uart.log, m, {"[MMUBENCH_CHK]", "name=T4A_SVADE_AD_WX_NONCANON", "status=PASS"}) &&
+          has_line_with_all(sim.uart.log, m, {"[MMUBENCH_CHK]", "name=T4B_SUM_MXR_MPRV_PMP", "status=PASS"}) &&
+          has_line_with_all(sim.uart.log, m, {"[MMUBENCH_CHK]", "name=T4C_SVPBMT_NC_IO_BYPASS", "status=PASS"}) &&
+          has_line_with_all(sim.uart.log, m, {"[MMUBENCH_CHK]", "name=T4D_RV64_FAULT_ZERO_TRANSIENT_ALLOC", "status=PASS"}) &&
+          has_line_with_all(sim.uart.log, m, {"[MMUBENCH_CHK]", "name=T5_ASID_GLOBAL_SFENCE_4FORMS", "status=PASS"}) &&
+          has_line_with_all(sim.uart.log, m, {"[MMUBENCH_CHK]", "name=T6_CHIMERA_OOB_AND_SV39_GUARD_ZERO_ALLOC", "status=PASS"}) &&
+          has_line_with_all(sim.uart.log, m, {"[MMUBENCH SUMMARY]", "fail=0", "canary_corrupt=0 PASS"}),
+          "W1.5-v5.5 `mmubench` (Bare/Sv39 4K+2M Flash/SRAM/DDR3 + Thumb-2 Fixed-VA + Svade/NonCanon/ASID/SFENCE/Svpbmt/ZeroAlloc) PASS");
+  }
+
   if (fast_perf) {
     std::printf("\n=== FAST-PERF VERILATOR SUMMARY: %d PASS, %d FAIL (cyc=%llu) ===\n",
                 g_pass, g_fail, (unsigned long long)sim.cyc50);

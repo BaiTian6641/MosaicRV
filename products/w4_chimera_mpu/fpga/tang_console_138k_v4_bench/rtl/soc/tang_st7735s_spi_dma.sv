@@ -164,6 +164,41 @@ module tang_st7735s_spi_dma #(
   assign buf_pop_c       = dma_active_q && (!spi_busy_q || spi_finishing_c) &&
                            (dma_tx_rem_q != 24'd0) && buf_valid_q && (buf_byte_idx_q == 3'd7);
 
+`ifdef GOWIN_FPGA_FIT
+  // GW5AST-138B FPGA-Fit: reset-free 64b DMA/MMIO data FFs (-256 FFs off soc_rst_q!)
+  wire dma_start_fit_c = wb_req_c && wb_we_i && (reg_sel_c == 3'd4) &&
+                         wb_dat_i[0] && !dma_active_q && !spi_busy_q && (dma_len_q != 24'd0);
+  always_ff @(posedge clk_i) begin : ff_st7735s_data_fit
+    if (dma_start_fit_c) begin
+      dma_rd_adr_q <= dma_base_q;
+    end else if (dma_push_c) begin
+      dma_rd_adr_q <= dma_rd_adr_q + 64'd8;
+    end
+    if (dma_push_c && (!buf_valid_q || (buf_pop_c && !pref_valid_q))) begin
+      buf_data_q <= dma_rdata_i;
+    end else if (buf_pop_c && pref_valid_q) begin
+      buf_data_q <= pref_data_q;
+    end
+    if (dma_push_c && !(!buf_valid_q || (buf_pop_c && !pref_valid_q))) begin
+      pref_data_q <= dma_rdata_i;
+    end
+    if (wb_req_c) begin
+      if (wb_we_i) begin
+        wb_dat_q <= 64'd0;
+      end else begin
+        unique case (reg_sel_c)
+          3'd0: wb_dat_q <= {48'd0, half_div_q, 5'd0, dc_man_q, cs_n_man_q, lcd_rst_n_q};
+          3'd1: wb_dat_q <= {62'd0, dma_active_q, spi_busy_q};
+          3'd2: wb_dat_q <= dma_base_q;
+          3'd3: wb_dat_q <= {40'd0, dma_len_q};
+          3'd4: wb_dat_q <= {dma_bytes_sent_q, dma_frames_done_q, 14'd0, spi_busy_q, dma_active_q};
+          default: wb_dat_q <= 64'd0;
+        endcase
+      end
+    end
+  end
+`endif
+
   always_ff @(posedge clk_i) begin : ff_st7735s
     if (rst_i) begin
       lcd_rst_n_q        <= 1'b1;
@@ -183,23 +218,31 @@ module tang_st7735s_spi_dma #(
       cs_n_active_q      <= 1'b1;
 
       dma_active_q       <= 1'b0;
+`ifndef GOWIN_FPGA_FIT
       dma_rd_adr_q       <= 64'd0;
+`endif
       dma_rd_rem_q       <= 24'd0;
       dma_tx_rem_q       <= 24'd0;
       dma_req_inflight_q <= 1'b0;
       dma_req_stb_q      <= 1'b0;
 
       buf_valid_q        <= 1'b0;
+`ifndef GOWIN_FPGA_FIT
       buf_data_q         <= 64'd0;
+`endif
       buf_byte_idx_q     <= 3'd0;
       pref_valid_q       <= 1'b0;
+`ifndef GOWIN_FPGA_FIT
       pref_data_q        <= 64'd0;
+`endif
 
       dma_frames_done_q  <= 16'd0;
       dma_bytes_sent_q   <= 32'd0;
 
       wb_ack_q           <= 1'b0;
+`ifndef GOWIN_FPGA_FIT
       wb_dat_q           <= 64'd0;
+`endif
     end else begin
       wb_ack_q <= wb_req_c;
 
@@ -237,15 +280,21 @@ module tang_st7735s_spi_dma #(
         end else if (dma_req_inflight_q) begin
           if (dma_rvalid_i) begin
             dma_req_inflight_q <= 1'b0;
+`ifndef GOWIN_FPGA_FIT
             dma_rd_adr_q       <= dma_rd_adr_q + 64'd8;
+`endif
             dma_rd_rem_q       <= (dma_rd_rem_q >= 24'd8) ? (dma_rd_rem_q - 24'd8) : 24'd0;
             if (!buf_valid_q || (buf_pop_c && !pref_valid_q)) begin
               buf_valid_q    <= 1'b1;
+`ifndef GOWIN_FPGA_FIT
               buf_data_q     <= dma_rdata_i;
+`endif
               buf_byte_idx_q <= 3'd0;
             end else begin
               pref_valid_q <= 1'b1;
+`ifndef GOWIN_FPGA_FIT
               pref_data_q  <= dma_rdata_i;
+`endif
             end
           end
         end else if ((dma_rd_rem_q != 24'd0) && (!buf_valid_q || !pref_valid_q)) begin
@@ -266,7 +315,9 @@ module tang_st7735s_spi_dma #(
             buf_byte_idx_q <= 3'd0;
             if (pref_valid_q) begin
               buf_valid_q  <= 1'b1;
+`ifndef GOWIN_FPGA_FIT
               buf_data_q   <= pref_data_q;
+`endif
               if (!dma_push_c) pref_valid_q <= 1'b0;
             end else if (!dma_push_c) begin
               buf_valid_q <= 1'b0;
@@ -285,7 +336,9 @@ module tang_st7735s_spi_dma #(
       // ------------------------------------------------ Slave MMIO Registers
       if (wb_req_c) begin
         if (wb_we_i) begin
+`ifndef GOWIN_FPGA_FIT
           wb_dat_q <= 64'd0;
+`endif
           unique case (reg_sel_c)
             3'd0: begin
               if (wb_sel_i[0]) begin
@@ -318,7 +371,9 @@ module tang_st7735s_spi_dma #(
               dma_swap16_q <= wb_dat_i[1];
               if (wb_dat_i[0] && !dma_active_q && !spi_busy_q && (dma_len_q != 24'd0)) begin
                 dma_active_q       <= 1'b1;
+`ifndef GOWIN_FPGA_FIT
                 dma_rd_adr_q       <= dma_base_q;
+`endif
                 dma_rd_rem_q       <= dma_len_q;
                 dma_tx_rem_q       <= dma_len_q;
                 dma_req_stb_q      <= 1'b1;
@@ -330,6 +385,7 @@ module tang_st7735s_spi_dma #(
             end
             default: ;
           endcase
+`ifndef GOWIN_FPGA_FIT
         end else begin
           unique case (reg_sel_c)
             3'd0: wb_dat_q <= {48'd0, half_div_q, 5'd0, dc_man_q, cs_n_man_q, lcd_rst_n_q};
@@ -339,6 +395,7 @@ module tang_st7735s_spi_dma #(
             3'd4: wb_dat_q <= {dma_bytes_sent_q, dma_frames_done_q, 14'd0, spi_busy_q, dma_active_q};
             default: wb_dat_q <= 64'd0;
           endcase
+`endif
         end
       end
     end

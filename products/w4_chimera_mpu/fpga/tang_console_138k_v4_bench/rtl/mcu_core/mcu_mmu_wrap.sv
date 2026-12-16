@@ -78,6 +78,9 @@ module mcu_mmu_wrap #(
     output logic        i_bare_o,
     output logic        i_pmp_ok_o,
     output logic        i_pmp_uni_o,
+`ifdef GOWIN_FPGA_FIT
+    output logic        i_pmp_gnt_o,
+`endif
     output logic        i_rsp_valid_o,
     output logic [63:0] i_rsp_pa_o,
     output logic [1:0]  i_rsp_pbmt_o,
@@ -92,11 +95,17 @@ module mcu_mmu_wrap #(
     input  logic        d_is_amo_i,       // 1=AMO (requires both R and W in PMP)
     input  logic [3:0]  d_bytes_i,
     input  logic        d_cancel_i,
+`ifdef GOWIN_FPGA_FIT
+    input  logic        d_pmp_need_i        = 1'b0,
+`endif
     input  logic        d_udtlb_hit_inc_i   = 1'b0,
     input  logic        d_udtlb_fault_inc_i = 1'b0,
     output logic        d_bare_o,
     output logic [63:0] d_bypass_pa_o,
     output logic        d_bypass_pmp_ok_o,
+`ifdef GOWIN_FPGA_FIT
+    output logic        d_pmp_gnt_o,
+`endif
     output logic        d_udtlb_hit_o,
     output logic [63:0] d_udtlb_pa_o,
     output logic [1:0]  d_udtlb_pbmt_o,
@@ -150,7 +159,11 @@ module mcu_mmu_wrap #(
                                sfence_has_va_i, sfence_asid_i, sfence_has_asid_i, satp_write_i,
                                pmp_csr_addr_i, pmp_csr_we_i, pmp_csr_wdata_i, stb_empty_i,
                                i_bytes_i, i_req_valid_i, i_cancel_i, i_uitlb_hit_inc_i,
+`ifdef GOWIN_FPGA_FIT
+                               d_req_valid_i, d_kind_i, d_is_amo_i, d_bytes_i, d_cancel_i, d_pmp_need_i,
+`else
                                d_req_valid_i, d_kind_i, d_is_amo_i, d_bytes_i, d_cancel_i,
+`endif
                                d_udtlb_hit_inc_i, d_udtlb_fault_inc_i,
                                ptw_rd_ready_i, ptw_rd_rsp_valid_i, ptw_rd_rsp_data_i, ptw_rd_rsp_err_i,
                                pmp_bare_fault_inc_i};
@@ -164,6 +177,9 @@ module mcu_mmu_wrap #(
       assign i_bare_o          = 1'b1;
       assign i_pmp_ok_o        = 1'b1;
       assign i_pmp_uni_o       = 1'b1;
+`ifdef GOWIN_FPGA_FIT
+      assign i_pmp_gnt_o       = 1'b1;
+`endif
       assign i_rsp_valid_o     = 1'b0;
       assign i_rsp_pa_o        = 64'd0;
       assign i_rsp_pbmt_o      = 2'b00;
@@ -174,6 +190,9 @@ module mcu_mmu_wrap #(
       assign d_bare_o          = 1'b1;
       assign d_bypass_pa_o     = d_va_i;
       assign d_bypass_pmp_ok_o = 1'b1;
+`ifdef GOWIN_FPGA_FIT
+      assign d_pmp_gnt_o       = 1'b1;
+`endif
       assign d_udtlb_hit_o     = 1'b0;
       assign d_udtlb_pa_o      = 64'd0;
       assign d_udtlb_pbmt_o    = 2'b00;
@@ -208,6 +227,15 @@ module mcu_mmu_wrap #(
       wire i_bare_c = (satp_mode_i == SATP_MODE_BARE) || (priv_i == PRIV_M);
       wire d_bare_c = (satp_mode_i == SATP_MODE_BARE) || (d_priv_i == PRIV_M);
 
+`ifdef GOWIN_FPGA_FIT
+      // GW5AST-138B FPGA-Fit: 1-Entry Micro-ITLB + 2-Entry Micro-DTLB (-1.8k Logic)
+      logic        uitlb_valid_q;
+      logic [26:0] uitlb_vpn_q;
+      logic [43:0] uitlb_ppn_q;
+      logic [1:0]  uitlb_pbmt_q;
+      logic [1:0]  uitlb_priv_q;
+      logic [15:0] uitlb_asid_q;
+`else
       logic [3:0]  uitlb_valid_q;
       logic [26:0] uitlb_vpn_q  [0:3];
       logic [43:0] uitlb_ppn_q  [0:3];
@@ -215,6 +243,7 @@ module mcu_mmu_wrap #(
       logic [1:0]  uitlb_priv_q [0:3];
       logic [15:0] uitlb_asid_q [0:3];
       logic [1:0]  uitlb_rr_q;
+`endif
 
       logic [1:0]  priv_prev_q;
       logic [3:0]  satp_mode_prev_q;
@@ -229,11 +258,22 @@ module mcu_mmu_wrap #(
                             (satp_ppn_i  != satp_ppn_prev_q)  ||
                             (satp_asid_i != satp_asid_prev_q);
 
-      logic [3:0]  uitlb_hit_vec_c;
       logic        uitlb_hit_c;
       logic [43:0] uitlb_hit_ppn_c;
       logic [1:0]  uitlb_hit_pbmt_c;
 
+`ifdef GOWIN_FPGA_FIT
+      always_comb begin : comb_uitlb_lookup
+        uitlb_hit_c = !i_bare_c && !uitlb_flush_c && i_va_canon_c &&
+                      uitlb_valid_q &&
+                      (i_va_i[38:12] == uitlb_vpn_q) &&
+                      (uitlb_priv_q  == priv_i) &&
+                      (uitlb_asid_q  == satp_asid_i);
+        uitlb_hit_ppn_c  = uitlb_ppn_q;
+        uitlb_hit_pbmt_c = uitlb_pbmt_q;
+      end
+`else
+      logic [3:0]  uitlb_hit_vec_c;
       always_comb begin : comb_uitlb_lookup
         for (int unsigned e = 0; e < 4; e = e + 1) begin
           uitlb_hit_vec_c[e] = !i_bare_c && !uitlb_flush_c && i_va_canon_c &&
@@ -257,6 +297,7 @@ module mcu_mmu_wrap #(
           uitlb_hit_pbmt_c = uitlb_pbmt_q[3];
         end
       end
+`endif
 
       assign i_bare_o     = i_bare_c;
       assign i_hit_o      = i_bare_c || uitlb_hit_c;
@@ -264,13 +305,26 @@ module mcu_mmu_wrap #(
       assign i_pbmt_o     = i_bare_c ? 2'b00  : uitlb_hit_pbmt_c;
 
       // =====================================================================
-      // 1b. 4-Entry Fully-Associative Micro-DTLB (0-Cycle Sv39 D-Side Fast Path)
+      // 1b. Fully-Associative Micro-DTLB (4-Entry default; 2-Entry under GOWIN_FPGA_FIT)
       //     Filled on non-faulting Sv39 D-side responses from `mosaic_tlb`;
       //     strictly flushed on `sfence_valid_i`, `satp_write_i`, `pmp_csr_we_i`,
       //     non-Sv39 mode, or `satp.PPN/MODE` change. Evaluated live against
       //     canonical VA, ASID/G, `mosaic_pkg::leaf_perm_ok`, `D` bit, `PBMTE`,
       //     and live 4B-grain canonical `mosaic_pmp`!
       // =====================================================================
+`ifdef GOWIN_FPGA_FIT
+      // GW5AST-138B FPGA-Fit: bypass Micro-DTLB (all Sv39 D-accesses hit canonical 4-entry 2-way `mosaic_tlb` + live `mosaic_pmp`!)
+      wire         d_udtlb_tag_hit_c = 1'b0;
+      wire [63:0]  d_udtlb_pa_c      = 64'd0;
+      wire [1:0]   d_udtlb_pbmt_c    = 2'b00;
+      wire [21:0]  d_udtlb_meta_c    = 22'd0;
+      /* verilator lint_off UNUSEDSIGNAL */
+      wire unused_udtlb_fit_w = &{1'b0, d_udtlb_hit_inc_i, d_udtlb_fault_inc_i,
+                                  d_udtlb_tag_hit_c,
+                                  d_udtlb_pa_c, d_udtlb_pbmt_c, d_udtlb_meta_c};
+      /* verilator lint_on UNUSEDSIGNAL */
+`else
+      localparam int unsigned UDTLB_N = 4;
       logic [3:0]  udtlb_valid_q;
       logic [26:0] udtlb_vpn_q   [0:3];
       logic [43:0] udtlb_ppn_q   [0:3];
@@ -288,14 +342,14 @@ module mcu_mmu_wrap #(
                             (satp_mode_i != satp_mode_prev_q) ||
                             (satp_ppn_i  != satp_ppn_prev_q);
 
-      logic [3:0]  udtlb_hit_vec_c;
+      logic [UDTLB_N-1:0] udtlb_hit_vec_c;
       logic        d_udtlb_tag_hit_c;
       logic [43:0] d_udtlb_ppn_c;
       logic [1:0]  d_udtlb_pbmt_c;
       logic [21:0] d_udtlb_meta_c;
 
       always_comb begin : comb_udtlb_lookup
-        for (int unsigned e = 0; e < 4; e = e + 1) begin
+        for (int unsigned e = 0; e < UDTLB_N; e = e + 1) begin
           logic asid_ok_v, ss_bad_v, perm_ok_v, d_ok_v, pbmt_ok_v;
           asid_ok_v = (udtlb_asid_q[e] == satp_asid_i) || udtlb_g_q[e];
           ss_bad_v  = (udtlb_perms_q[e][3:1] == 3'b010);
@@ -330,6 +384,7 @@ module mcu_mmu_wrap #(
       end
 
       wire [63:0] d_udtlb_pa_c = {8'd0, d_udtlb_ppn_c, d_va_i[11:0]};
+`endif
 
       assign d_bare_o      = d_bare_c;
       assign d_bypass_pa_o = d_va_i;
@@ -360,6 +415,7 @@ module mcu_mmu_wrap #(
       logic        tlb_cancel_c;
 
       logic        tlb_rsp_valid_w;
+      logic        tlb_rsp_ready_c;
       logic [63:0] tlb_rsp_pa_w;
       logic        tlb_rsp_fault_w;
       logic [3:0]  tlb_rsp_cause_w;
@@ -436,7 +492,7 @@ module mcu_mmu_wrap #(
           .xl_vs_pbmte_i       (1'b0),
           .xl_cancel_i         (tlb_cancel_c),
           .xl_rsp_valid_o      (tlb_rsp_valid_w),
-          .xl_rsp_ready_i      (1'b1),
+          .xl_rsp_ready_i      (tlb_rsp_ready_c),
           .xl_pa_o             (tlb_rsp_pa_w),
           .xl_fault_o          (tlb_rsp_fault_w),
           .xl_cause_o          (tlb_rsp_cause_w),
@@ -520,8 +576,42 @@ module mcu_mmu_wrap #(
       //   2. Completing Sv39 D-side translation (`tlb_rsp_valid_w && arb_st_q == ARB_D`)
       //   3. Live 4-entry uDTLB hit (`d_udtlb_pa_c`, 4B-grain live PMP enforcement!)
       //   4. Bare/M-mode combinational D-side query (`d_va_i`)
+      //   Under GOWIN_FPGA_FIT, single shared canonical `u_pmp_d` also serves I-side
+      //   (PTW > D-rsp > I-rsp > D-bare > I-fetch), saving ~4.5k LUTs with 0 security loss!
       wire         pmp_sel_ptw_c   = pte_req_valid_w && stb_empty_i && !ptw_bus_pend_q && !ptw_pmp_err_q;
       wire         pmp_sel_drsp_c  = !pmp_sel_ptw_c && (arb_st_q == ARB_D) && arb_req_sent_q && tlb_rsp_valid_w;
+      wire         pmp_sel_irsp_c  = !pmp_sel_ptw_c && !pmp_sel_drsp_c && (arb_st_q == ARB_I) && arb_req_sent_q && tlb_rsp_valid_w;
+`ifdef GOWIN_FPGA_FIT
+      /* verilator lint_off UNUSEDSIGNAL */
+      wire         pmp_sel_udtlb_c = 1'b0;
+      /* verilator lint_on UNUSEDSIGNAL */
+      wire         pmp_sel_dbyp_c  = !pmp_sel_ptw_c && !pmp_sel_drsp_c && !pmp_sel_irsp_c && d_pmp_need_i;
+      wire         pmp_sel_ibyp_c  = !pmp_sel_ptw_c && !pmp_sel_drsp_c && !pmp_sel_irsp_c && !d_pmp_need_i;
+      wire [63:0]  pmp_d_addr_c    = pmp_sel_ptw_c                    ? pte_req_addr_w
+                                   : (pmp_sel_drsp_c || pmp_sel_irsp_c) ? tlb_rsp_pa_w
+                                   : pmp_sel_dbyp_c                   ? d_va_i
+                                                                      : i_pa_o;
+      wire [3:0]   pmp_d_bytes_c   = pmp_sel_ptw_c                    ? 4'd8
+                                   : (pmp_sel_drsp_c || pmp_sel_irsp_c) ? arb_bytes_q
+                                   : pmp_sel_dbyp_c                   ? d_bytes_i
+                                                                      : i_bytes_i;
+      wire         pmp_d_r_c       = pmp_sel_ptw_c  ? 1'b1
+                                   : pmp_sel_drsp_c ? ((arb_kind_q == KIND_LOAD) && !arb_is_amo_q)
+                                   : pmp_sel_dbyp_c ? ((d_kind_i   == KIND_LOAD) && !d_is_amo_i)
+                                                    : 1'b0;
+      wire         pmp_d_w_c       = pmp_sel_ptw_c  ? 1'b0
+                                   : pmp_sel_drsp_c ? ((arb_kind_q == KIND_STORE) || arb_is_amo_q)
+                                   : pmp_sel_dbyp_c ? ((d_kind_i   == KIND_STORE) || d_is_amo_i)
+                                                    : 1'b0;
+      wire         pmp_d_x_c       = pmp_sel_irsp_c || pmp_sel_ibyp_c;
+      wire [1:0]   pmp_d_priv_c    = pmp_sel_ptw_c                    ? PRIV_S
+                                   : (pmp_sel_drsp_c || pmp_sel_irsp_c) ? arb_priv_q
+                                   : pmp_sel_dbyp_c                   ? d_priv_i
+                                                                      : priv_i;
+      wire [63:0]  pmp_i_addr_c    = 64'd0;
+      wire [3:0]   pmp_i_bytes_c   = 4'd4;
+      wire [1:0]   pmp_i_priv_c    = 2'd0;
+`else
       wire         pmp_sel_udtlb_c = !pmp_sel_ptw_c && !pmp_sel_drsp_c && d_udtlb_tag_hit_c;
       wire [63:0]  pmp_d_addr_c    = pmp_sel_ptw_c   ? pte_req_addr_w
                                    : pmp_sel_drsp_c  ? tlb_rsp_pa_w
@@ -536,15 +626,17 @@ module mcu_mmu_wrap #(
       wire         pmp_d_w_c       = pmp_sel_ptw_c  ? 1'b0
                                    : pmp_sel_drsp_c ? ((arb_kind_q == KIND_STORE) || arb_is_amo_q)
                                                     : ((d_kind_i   == KIND_STORE) || d_is_amo_i);
+      wire         pmp_d_x_c       = 1'b0;
       wire [1:0]   pmp_d_priv_c    = pmp_sel_ptw_c  ? PRIV_S
                                    : pmp_sel_drsp_c ? arb_priv_q
                                                     : d_priv_i;
-
       // I-side PMP query mux: completing I-side Sv39 translation OR combinational I-side fetch PA
-      wire         pmp_sel_irsp_c  = (arb_st_q == ARB_I) && arb_req_sent_q && tlb_rsp_valid_w;
       wire [63:0]  pmp_i_addr_c    = pmp_sel_irsp_c ? tlb_rsp_pa_w : i_pa_o;
       wire [3:0]   pmp_i_bytes_c   = pmp_sel_irsp_c ? arb_bytes_q  : i_bytes_i;
       wire [1:0]   pmp_i_priv_c    = pmp_sel_irsp_c ? arb_priv_q   : priv_i;
+`endif
+
+      assign tlb_rsp_ready_c = 1'b1;
 
       if (PMP_EN) begin : g_pmp_on
         /* verilator lint_off UNUSEDSIGNAL */
@@ -553,13 +645,14 @@ module mcu_mmu_wrap #(
         logic        pmp_d_f2_w, pmp_d_l0_w, pmp_d_sc0_w, pmp_d_sc1_w;
         logic [31:0] pmp_d_qctr_w, pmp_d_dctr_w, pmp_d_lctr_w, pmp_d_fdctr_w;
         logic [mosaic_cfg_pkg::MOSAIC_PMP_ENTRY_ADDR_W-1:0] pmp_d_addr_obs_w;
-
+`ifndef GOWIN_FPGA_FIT
         logic [63:0] pmp_i_csr_rd_w;
         logic        pmp_i_matched_w, pmp_i_locked_w, pmp_i_fa_w, pmp_i_fm_w, pmp_i_fl_w;
         logic        pmp_i_f2_w, pmp_i_l0_w, pmp_i_sc0_w, pmp_i_sc1_w;
         logic [31:0] pmp_i_qctr_w, pmp_i_dctr_w, pmp_i_lctr_w, pmp_i_fdctr_w;
         logic [mosaic_cfg_pkg::MOSAIC_PMP_ENTRY_CFG_W-1:0]  pmp_i_cfg_obs_w;
         logic [mosaic_cfg_pkg::MOSAIC_PMP_ENTRY_ADDR_W-1:0] pmp_i_addr_obs_w;
+`endif
         /* verilator lint_on UNUSEDSIGNAL */
 
         mosaic_pmp u_pmp_d (
@@ -573,7 +666,7 @@ module mcu_mmu_wrap #(
             .req_bytes_i        (pmp_d_bytes_c),
             .req_r_i            (pmp_d_r_c),
             .req_w_i            (pmp_d_w_c),
-            .req_x_i            (1'b0),
+            .req_x_i            (pmp_d_x_c),
             .req_priv_i         (pmp_d_priv_c),
             .allow_o            (pmp_d_allow_w),
             .matched_o          (pmp_d_matched_w),
@@ -607,6 +700,15 @@ module mcu_mmu_wrap #(
             .o_entry_addr_o     (pmp_d_addr_obs_w)
         );
 
+`ifdef GOWIN_FPGA_FIT
+        /* verilator lint_off UNUSEDSIGNAL */
+        wire unused_pmp_i_fit_w = &{1'b0, pmp_i_addr_c, pmp_i_bytes_c, pmp_i_priv_c};
+        /* verilator lint_on UNUSEDSIGNAL */
+        assign pmp_i_allow_w    = pmp_d_allow_w;
+        assign pmp_i_uni_w      = 1'b0; // Pipe-1 dual-issue disabled under GOWIN_FPGA_FIT
+        assign i_pmp_gnt_o      = pmp_sel_ibyp_c;
+        assign d_pmp_gnt_o      = !pmp_sel_ptw_c && !pmp_sel_drsp_c && !pmp_sel_irsp_c;
+`else
         mosaic_pmp u_pmp_i (
             .clk_i              (clk_i),
             .rst_i              (rst_i),
@@ -654,12 +756,20 @@ module mcu_mmu_wrap #(
         );
 
         assign pmp_i_uni_w      = pmp_i_fa_w;
-        assign pmp_any_locked_o = pmp_cfg_w[7]  | pmp_cfg_w[15] | pmp_cfg_w[23] | pmp_cfg_w[31] |
-                                  pmp_cfg_w[39] | pmp_cfg_w[47] | pmp_cfg_w[55] | pmp_cfg_w[63];
+`endif
+        always_comb begin : comb_pmp_any_locked
+          pmp_any_locked_o = 1'b0;
+          for (int unsigned pi = 0; pi < mosaic_cfg_pkg::MOSAIC_PMP_ENTRIES; pi = pi + 1) begin
+            pmp_any_locked_o = pmp_any_locked_o | pmp_cfg_w[pi*8 + 7];
+          end
+        end
       end else begin : g_pmp_off
         /* verilator lint_off UNUSEDSIGNAL */
         wire unused_pmp_off_w = &{1'b0, pmp_csr_addr_i, pmp_csr_wdata_i,
-                                  pmp_d_addr_c, pmp_d_bytes_c, pmp_d_r_c, pmp_d_w_c, pmp_d_priv_c,
+`ifdef GOWIN_FPGA_FIT
+                                  d_pmp_need_i,
+`endif
+                                  pmp_d_addr_c, pmp_d_bytes_c, pmp_d_r_c, pmp_d_w_c, pmp_d_x_c, pmp_d_priv_c,
                                   pmp_i_addr_c, pmp_i_bytes_c, pmp_i_priv_c};
         /* verilator lint_on UNUSEDSIGNAL */
         assign pmp_csr_rdata_o  = 64'd0;
@@ -667,6 +777,10 @@ module mcu_mmu_wrap #(
         assign pmp_d_allow_w    = 1'b1;
         assign pmp_i_allow_w    = 1'b1;
         assign pmp_i_uni_w      = 1'b1;
+`ifdef GOWIN_FPGA_FIT
+        assign i_pmp_gnt_o      = 1'b1;
+        assign d_pmp_gnt_o      = 1'b1;
+`endif
       end
 
       assign pmp_pte_allow_c   = pmp_d_allow_w;
@@ -677,10 +791,17 @@ module mcu_mmu_wrap #(
       assign i_pmp_ok_o        = pmp_i_allow_w;
       assign i_pmp_uni_o       = pmp_i_uni_w && !pmp_sel_irsp_c;
       assign d_bypass_pmp_ok_o = pmp_d_byp_allow_c;
+`ifdef GOWIN_FPGA_FIT
+      assign d_udtlb_hit_o     = 1'b0;
+      assign d_udtlb_pa_o      = 64'd0;
+      assign d_udtlb_pbmt_o    = 2'b00;
+      assign d_udtlb_pmp_ok_o  = 1'b1;
+`else
       assign d_udtlb_hit_o     = pmp_sel_udtlb_c;
       assign d_udtlb_pa_o      = pmp_sel_udtlb_c ? d_udtlb_pa_c   : 64'd0;
       assign d_udtlb_pbmt_o    = pmp_sel_udtlb_c ? d_udtlb_pbmt_c : 2'b00;
       assign d_udtlb_pmp_ok_o  = pmp_d_allow_w;
+`endif
 
       // =====================================================================
       // 4. PTW Read Bridge (Strictly Waits for `stb_empty_i` + PMP Check!)
@@ -719,11 +840,24 @@ module mcu_mmu_wrap #(
                                              : ((arb_kind_q == KIND_STORE || arb_is_amo_q) ? 4'd7 : 4'd5);
       assign d_rsp_tval_o  = tlb_rsp_fault_w ? tlb_rsp_tval_w  : arb_va_q;
 
+`ifdef GOWIN_FPGA_FIT
+      // GW5AST-138B FPGA-Fit: reuse canonical 32b `mosaic_tlb` hit/miss/walk counters directly (-224 FFs, -300 LUTs!)
+      logic [31:0] uitlb_hits_q, pmu_faults_q;
+`else
       logic [31:0] prev_tlb_hits_q, prev_tlb_miss_q, prev_tlb_walk_q;
       logic [63:0] pmu_hits_q, pmu_misses_q, pmu_walks_q, pmu_faults_q;
+`endif
 
       always_ff @(posedge clk_i) begin : ff_mmu_wrap
         if (rst_i) begin
+`ifdef GOWIN_FPGA_FIT
+          uitlb_valid_q    <= 1'b0;
+          uitlb_vpn_q      <= 27'd0;
+          uitlb_ppn_q      <= 44'd0;
+          uitlb_pbmt_q     <= 2'b00;
+          uitlb_priv_q     <= PRIV_M;
+          uitlb_asid_q     <= 16'd0;
+`else
           uitlb_valid_q    <= 4'd0;
           uitlb_rr_q       <= 2'd0;
           for (int unsigned e = 0; e < 4; e = e + 1) begin
@@ -745,6 +879,7 @@ module mcu_mmu_wrap #(
             udtlb_perms_q[e] <= 4'd0;
             udtlb_pbmt_q[e]  <= 2'b00;
           end
+`endif
 
           priv_prev_q      <= PRIV_M;
           satp_mode_prev_q <= SATP_MODE_BARE;
@@ -762,19 +897,37 @@ module mcu_mmu_wrap #(
           ptw_bus_pend_q   <= 1'b0;
           ptw_pmp_err_q    <= 1'b0;
 
+`ifdef GOWIN_FPGA_FIT
+          uitlb_hits_q     <= 32'd0;
+          pmu_faults_q     <= 32'd0;
+`else
           prev_tlb_hits_q  <= 32'd0;
           prev_tlb_miss_q  <= 32'd0;
           prev_tlb_walk_q  <= 32'd0;
-          pmu_hits_q       <= 64'd0;
-          pmu_misses_q     <= 64'd0;
-          pmu_walks_q      <= 64'd0;
-          pmu_faults_q     <= 64'd0;
+          pmu_hits_q       <= '0;
+          pmu_misses_q     <= '0;
+          pmu_walks_q      <= '0;
+          pmu_faults_q     <= '0;
+`endif
         end else begin
           priv_prev_q      <= priv_i;
           satp_mode_prev_q <= satp_mode_i;
           satp_ppn_prev_q  <= satp_ppn_i;
           satp_asid_prev_q <= satp_asid_i;
 
+`ifdef GOWIN_FPGA_FIT
+          // 1-Entry Micro-ITLB update & strict invalidation (uDTLB bypassed under GOWIN_FPGA_FIT)
+          if (uitlb_flush_c) begin
+            uitlb_valid_q <= 1'b0;
+          end else if (i_tlb_done_c && !tlb_rsp_fault_w && !tlb_rsp_bare_w && !i_pmp_deny_c) begin
+            uitlb_valid_q <= 1'b1;
+            uitlb_vpn_q   <= arb_va_q[38:12];
+            uitlb_ppn_q   <= tlb_rsp_pa_w[55:12];
+            uitlb_pbmt_q  <= tlb_rsp_pbmt_w;
+            uitlb_priv_q  <= arb_priv_q;
+            uitlb_asid_q  <= satp_asid_i;
+          end
+`else
           // 4-Entry Micro-ITLB update & strict invalidation (in-place or round-robin)
           if (uitlb_flush_c) begin
             uitlb_valid_q <= 4'd0;
@@ -824,6 +977,7 @@ module mcu_mmu_wrap #(
             udtlb_pbmt_q[slot_v]  <= tlb_rsp_pbmt_w;
             if (!found_v) udtlb_rr_q <= udtlb_rr_q + 2'd1;
           end
+`endif
 
           // PTW physical read tracking
           if (ptw_pmp_err_q) begin
@@ -877,7 +1031,7 @@ module mcu_mmu_wrap #(
                 arb_req_sent_q <= 1'b0;
               end else if (!arb_req_sent_q) begin
                 if (tlb_req_valid_c && tlb_req_ready_w) arb_req_sent_q <= 1'b1;
-              end else if (tlb_rsp_valid_w) begin
+              end else if (tlb_rsp_valid_w && tlb_rsp_ready_c) begin
                 arb_st_q       <= ARB_IDLE;
                 arb_req_sent_q <= 1'b0;
               end
@@ -889,7 +1043,14 @@ module mcu_mmu_wrap #(
             end
           endcase
 
-          // 64-Bit Hardware PMUs (delta tracking from canonical 32-bit counters + micro-ITLB hits + PMP denies)
+`ifdef GOWIN_FPGA_FIT
+          if (i_uitlb_hit_inc_i) uitlb_hits_q <= uitlb_hits_q + 32'd1;
+          pmu_faults_q <= pmu_faults_q
+                        + ((i_tlb_done_c && i_rsp_fault_o) ? 32'd1 : 32'd0)
+                        + ((d_tlb_done_c && d_rsp_fault_o) ? 32'd1 : 32'd0)
+                        + (pmp_bare_fault_inc_i ? 32'd1 : 32'd0);
+`else
+          // Hardware PMUs (delta tracking from canonical 32-bit counters + micro-ITLB hits + PMP denies)
           prev_tlb_hits_q <= tlb_hit_ctr_w;
           prev_tlb_miss_q <= tlb_miss_ctr_w;
           prev_tlb_walk_q <= tlb_walk_ctr_w;
@@ -905,9 +1066,23 @@ module mcu_mmu_wrap #(
                         + ((d_tlb_done_c && d_rsp_fault_o) ? 64'd1 : 64'd0)
                         + (d_udtlb_fault_inc_i ? 64'd1 : 64'd0)
                         + (pmp_bare_fault_inc_i ? 64'd1 : 64'd0);
+`endif
         end
       end
 
+`ifdef GOWIN_FPGA_FIT
+      assign mmu_pmu_hits_o    = {32'd0, (tlb_hit_ctr_w + uitlb_hits_q)};
+      assign mmu_pmu_misses_o  = {32'd0, tlb_miss_ctr_w};
+      assign mmu_pmu_walks_o   = {32'd0, tlb_walk_ctr_w};
+      assign mmu_pmu_faults_o  = {32'd0, pmu_faults_q};
+
+      assign obs_uitlb_valid_o    = uitlb_valid_q;
+      assign obs_uitlb_vpn_o      = uitlb_vpn_q;
+      assign obs_uitlb_ppn_o      = uitlb_ppn_q;
+      assign obs_uitlb_pbmt_o     = uitlb_pbmt_q;
+      assign obs_udtlb_valid_o    = 4'd0;
+      assign obs_udtlb_hit_meta_o = 22'd0;
+`else
       assign mmu_pmu_hits_o    = pmu_hits_q;
       assign mmu_pmu_misses_o  = pmu_misses_q;
       assign mmu_pmu_walks_o   = pmu_walks_q;
@@ -919,6 +1094,7 @@ module mcu_mmu_wrap #(
       assign obs_uitlb_pbmt_o     = uitlb_pbmt_q[0];
       assign obs_udtlb_valid_o    = udtlb_valid_q;
       assign obs_udtlb_hit_meta_o = pmp_sel_udtlb_c ? d_udtlb_meta_c : 22'd0;
+`endif
       assign obs_tlb_busy_o       = tlb_o_busy_w;
       assign obs_tlb_gen_o     = tlb_o_gen_w;
     end

@@ -188,7 +188,9 @@ module tang_l2_cache_64k #(
 
   localparam logic [1:0] DRAIN_FOR_FLUSH_RD   = 2'd0;
   localparam logic [1:0] DRAIN_FOR_EVICT      = 2'd1;
+`ifndef GOWIN_FPGA_FIT
   localparam logic [1:0] DRAIN_FOR_BYP        = 2'd2;
+`endif
   localparam logic [1:0] DRAIN_FOR_FLUSH_DONE = 2'd3;
 
   l2_st_t       st_q;
@@ -205,37 +207,51 @@ module tang_l2_cache_64k #(
   logic         req_dma_q;
 
   // Evict / Fill / Flush state
+`ifndef GOWIN_FPGA_FIT
   logic                 in_flush_q;
+`endif
   logic [L2_IDX_W-1:0]  sweep_idx_q;
   logic [3:0]   hit_lat_q;
   logic         rsp_has_fill_q; // 1 = deliver rsp_line256_c on l2_fill256_data_o
   logic         rsp_from_pf_q;  // 0 = ST_RSP_R reads dat_rd_q directly; 1 = reads staged pf_data_q
   logic [1:0]   wbb_drain_mode_q;
-  logic         buf_hit_is_wbb_q;
-
-  // 1-Entry Non-Blocking Victim Writeback Buffer (0 extra BSRAMs -> keeps chip BSRAM <= 77%!)
-  logic         wbb_valid_q;
+  // 1-Entry Non-Blocking Victim Writeback Buffer (disabled under GOWIN_FPGA_FIT: direct blocking
+  // writeback straight from BSRAM dat_rd_q deletes 256-bit wbb_data_q + 256-bit muxes -> -1k LUT, -300 FF!)
   logic [24:0]  wbb_addr32_q;
+`ifndef GOWIN_FPGA_FIT
+  logic         buf_hit_is_wbb_q;
+  logic         wbb_valid_q;
   logic [255:0] wbb_data_q;
+`else
+  logic         wb_sent_q;
+`endif
 
-  // 1-Entry Confidence-Filtered Next-Line (+32B / +64B) Prefetch Buffer (0 extra BSRAMs!)
+  // 1-Entry Confidence-Filtered Next-Line (+32B / +64B) Prefetch Buffer (disabled under GOWIN_FPGA_FIT;
+  // pf_data_q retained as ST_RSP_R line staging buffer for ST_BYP_WAIT/ST_FILL_WAIT/ST_BUF_HIT!)
+  logic [255:0] pf_data_q;
+`ifndef GOWIN_FPGA_FIT
   logic         pf_valid_q;
   logic [24:0]  pf_addr32_q;
-  logic [255:0] pf_data_q;
   logic         pf_pending_q;
   logic [24:0]  pf_req_addr32_q;
   logic         pf_cancel_q;
   logic [24:0]  pf_expect_addr32_q; // Expected +1 line address (req_last + 1)
   logic         pf_stride2_q;       // 0 = +32B (+1 line), 1 = +64B (+2 lines, L0 line stride!)
   logic [1:0]   pf_conf_q;          // 2-bit saturating confidence (>=2 enables prefetch)
+`endif
 
   // 64-bit Hardware PMUs
-  logic [63:0]  pmu_hits_q;
-  logic [63:0]  pmu_misses_q;
-  logic [63:0]  pmu_wb_q;
-  logic [63:0]  pmu_word_txns_q;
-  logic [63:0]  pmu_ddr_rd_bursts_q;
-  logic [63:0]  pmu_ddr_wr_bursts_q;
+`ifdef GOWIN_FPGA_FIT
+  localparam int unsigned L2_PMU_W = 32;
+`else
+  localparam int unsigned L2_PMU_W = 64;
+`endif
+  logic [L2_PMU_W-1:0]  pmu_hits_q;
+  logic [L2_PMU_W-1:0]  pmu_misses_q;
+  logic [L2_PMU_W-1:0]  pmu_wb_q;
+  logic [L2_PMU_W-1:0]  pmu_word_txns_q;
+  logic [L2_PMU_W-1:0]  pmu_ddr_rd_bursts_q;
+  logic [L2_PMU_W-1:0]  pmu_ddr_wr_bursts_q;
 
   wire [L2_TAG_W-1:0] req_tag_w    = req_wadr_q[29 : 5+L2_IDX_W];
   wire [L2_IDX_W-1:0] req_idx_w    = req_wadr_q[4+L2_IDX_W : 5];
@@ -249,6 +265,7 @@ module tang_l2_cache_64k #(
   wire        victim_dirty_w = tag_valid_w && tag_dirty_w;
   wire [24:0] victim_addr32_w = {tag_bits_w, req_idx_w};
 
+`ifndef GOWIN_FPGA_FIT
   wire        wbb_hit_w         = wbb_valid_q && (wbb_addr32_q == req_addr32_w);
   wire        pf_hit_w          = pf_valid_q  && (pf_addr32_q  == req_addr32_w);
   wire        pf_inflight_hit_w = (mem_inflight_q == MEM_PF) &&
@@ -261,9 +278,15 @@ module tang_l2_cache_64k #(
   wire        pf_any_match_c  = pf_match1_c || pf_match2_c;
   wire [24:0] pf_next_addr_c  = req_addr32_w + (pf_match2_c ? 25'd2 : 25'd1);
   wire        pf_addr_safe_c  = (req_addr32_w[24:4] != 21'h1FFFFF);
+`endif
 
-  // Single shared 4:1 256-bit line mux (reused by BOTH BSRAM write-merge AND AXI4 R / 256b L0 fill!)
+  // Single shared 256-bit line mux (reused by BOTH BSRAM write-merge AND AXI4 R / 256b L0 fill!)
   wire [31:0]   merge_byte_en_c = req_we_q ? ({24'd0, req_wsel_q} << {req_word_w, 3'b000}) : 32'd0;
+`ifdef GOWIN_FPGA_FIT
+  wire [255:0]  shared_line256_c = ((st_q == ST_FILL_WAIT) || (st_q == ST_BYP_WAIT)) ? mem_rsp_rdata_i :
+                                   rsp_from_pf_q                                      ? pf_data_q       :
+                                                                                        dat_rd_q;
+`else
   wire [1:0]    line_mux_sel_c  = ((st_q == ST_FILL_WAIT) || (st_q == ST_BYP_WAIT)) ? 2'd0 :
                                   ((st_q == ST_BUF_HIT) && buf_hit_is_wbb_q)        ? 2'd1 :
                                   ((st_q == ST_BUF_HIT) || rsp_from_pf_q)           ? 2'd2 :
@@ -272,6 +295,7 @@ module tang_l2_cache_64k #(
                                    (line_mux_sel_c == 2'd1) ? wbb_data_q      :
                                    (line_mux_sel_c == 2'd2) ? pf_data_q       :
                                                               dat_rd_q;
+`endif
   logic [255:0] merged256_c;
 
   always_comb begin : comb_merge_write
@@ -298,10 +322,21 @@ module tang_l2_cache_64k #(
 
   wire mem_rsp_bypass_r_c = ((st_q == ST_FILL_WAIT) || (st_q == ST_BYP_WAIT)) &&
                             !req_we_q && (req_len_q == 2'd0) && mem_rsp_valid_i;
-  wire buf_hit_bypass_r_c = (st_q == ST_BUF_HIT) && !req_we_q && (req_len_q == 2'd0);
-
   wire mem_rsp_bypass_b_c = ((st_q == ST_FILL_WAIT) || (st_q == ST_BYP_WAIT)) &&
                             req_we_q && mem_rsp_valid_i;
+`ifdef GOWIN_FPGA_FIT
+  wire buf_hit_bypass_r_c = 1'b0;
+  wire buf_hit_bypass_b_c = 1'b0;
+  wire pf_ld_mem_c        = ((st_q == ST_BYP_WAIT) || (st_q == ST_FILL_WAIT)) &&
+                            mem_rsp_valid_i && !req_we_q && !(mem_rsp_bypass_r_c && s_axi_rready_i);
+  wire wbb_push_tag_c     = (st_q == ST_TAG_CHK) && !tag_hit_w && victim_dirty_w;
+  wire wbb_push_flush_c   = (st_q == ST_FLUSH_CHK) && tag_valid_w && tag_dirty_w;
+
+  always_ff @(posedge clk_i) begin : ff_l2_wbb_pf_data
+    if (pf_ld_mem_c) pf_data_q <= mem_rsp_rdata_i;
+  end
+`else
+  wire buf_hit_bypass_r_c = (st_q == ST_BUF_HIT) && !req_we_q && (req_len_q == 2'd0);
   wire buf_hit_bypass_b_c = (st_q == ST_BUF_HIT) && req_we_q;
 
   wire pf_buf_busy_rsp_c = ((st_q == ST_TAG_CHK) && pf_hit_w) ||
@@ -341,6 +376,7 @@ module tang_l2_cache_64k #(
       pf_data_q <= pf_ld_wbb_c ? wbb_data_q : mem_rsp_rdata_i;
     end
   end
+`endif
 
   // Resetless write-before-read metadata/payload FFs (removes ~290 FFs from rst_i fanout!)
   always_ff @(posedge clk_i) begin : ff_l2_meta_data
@@ -354,7 +390,9 @@ module tang_l2_cache_64k #(
         w_strb_q <= s_axi_wstrb_i;
       end
     end
+`ifndef GOWIN_FPGA_FIT
     if (pf_cap_wr_c) pf_addr32_q <= pf_req_addr32_q;
+`endif
     if (st_q == ST_IDLE) begin
       if (accept_rd_c) begin
         req_wadr_q <= s_axi_araddr_i[29:3];
@@ -369,6 +407,7 @@ module tang_l2_cache_64k #(
       end
     end else if (st_q == ST_TAG_CHK) begin
       if (!tag_hit_w) begin
+`ifndef GOWIN_FPGA_FIT
         if (!req_we_q && !req_dma_q && l2_en_i) begin
           pf_expect_addr32_q <= req_addr32_w;
           if (pf_any_match_c && (pf_match2_c == pf_stride2_q) && (pf_conf_q >= 2'd1) &&
@@ -377,10 +416,13 @@ module tang_l2_cache_64k #(
             pf_req_addr32_q <= pf_next_addr_c;
           end
         end
+`endif
         if (wbb_push_tag_c) wbb_addr32_q <= victim_addr32_w;
       end
+`ifndef GOWIN_FPGA_FIT
     end else if (st_q == ST_WBB_DRAIN) begin
       if (wbb_push_drain_c) wbb_addr32_q <= victim_addr32_w;
+`endif
     end else if (st_q == ST_FLUSH_CHK) begin
       if (wbb_push_flush_c) wbb_addr32_q <= {tag_bits_w, sweep_idx_q};
     end
@@ -391,6 +433,54 @@ module tang_l2_cache_64k #(
   // =========================================================================
   wire can_launch_mem_c = (mem_inflight_q == MEM_NONE);
 
+`ifdef GOWIN_FPGA_FIT
+  wire tag_chk_launch_fill_c = (st_q == ST_TAG_CHK) && can_launch_mem_c &&
+                               !tag_hit_w && !victim_dirty_w;
+
+  mem_op_t mem_launch_kind_c;
+
+  always_comb begin : comb_mem_req
+    mem_req_valid_o   = 1'b0;
+    mem_req_we_o      = 1'b0;
+    mem_req_addr32_o  = req_addr32_w;
+    mem_req_wdata_o   = dat_rd_q;
+    mem_req_wstrb_o   = 32'hFFFF_FFFF;
+    mem_req_is_dma_o  = req_dma_q;
+    mem_launch_kind_c = MEM_NONE;
+
+    if (can_launch_mem_c) begin
+      if (st_q == ST_BYP_REQ) begin
+        mem_req_valid_o   = 1'b1;
+        mem_req_we_o      = req_we_q;
+        mem_req_addr32_o  = req_wadr_q[29:5];
+        mem_req_wdata_o   = {4{req_wdat_q}};
+        mem_req_wstrb_o   = merge_byte_en_c;
+        mem_launch_kind_c = MEM_DEMAND;
+      end else if (st_q == ST_FILL_REQ) begin
+        mem_req_valid_o   = 1'b1;
+        mem_req_we_o      = 1'b0;
+        mem_req_addr32_o  = req_addr32_w;
+        mem_req_wstrb_o   = 32'd0;
+        mem_launch_kind_c = MEM_DEMAND;
+      end else if (tag_chk_launch_fill_c) begin
+        mem_req_valid_o   = 1'b1;
+        mem_req_we_o      = 1'b0;
+        mem_req_addr32_o  = req_addr32_w;
+        mem_req_wstrb_o   = 32'd0;
+        mem_launch_kind_c = MEM_DEMAND;
+      end else if ((st_q == ST_WBB_DRAIN) && !wb_sent_q) begin
+        // Direct blocking dirty writeback straight from BSRAM dat_rd_q (0 extra 256b FF!)
+        mem_req_valid_o   = 1'b1;
+        mem_req_we_o      = 1'b1;
+        mem_req_addr32_o  = wbb_addr32_q;
+        mem_req_wdata_o   = dat_rd_q;
+        mem_req_wstrb_o   = 32'hFFFF_FFFF;
+        mem_req_is_dma_o  = 1'b0;
+        mem_launch_kind_c = MEM_WBB;
+      end
+    end
+  end
+`else
   wire tag_chk_launch_fill_c = (st_q == ST_TAG_CHK) && can_launch_mem_c &&
                                !tag_hit_w && !wbb_hit_w && !pf_hit_w && !pf_inflight_hit_w &&
                                (!victim_dirty_w || !wbb_valid_q);
@@ -454,6 +544,7 @@ module tang_l2_cache_64k #(
       end
     end
   end
+`endif
 
   // =========================================================================
   // 6. BSRAM Address & Write-Enable Steering
@@ -498,6 +589,7 @@ module tang_l2_cache_64k #(
         end
       end
 
+`ifndef GOWIN_FPGA_FIT
       ST_BUF_HIT: begin
         // Single-cycle 256-bit BSRAM install from WBB or PF!
         dat_we_c   = 32'hFFFF_FFFF;
@@ -506,6 +598,13 @@ module tang_l2_cache_64k #(
         tag_addr_c = req_idx_w;
         tag_wdat_c = {1'b1, (buf_hit_is_wbb_q || req_we_q), req_tag_w};
       end
+`else
+      ST_WBB_DRAIN: begin
+        // Hold dat_addr_c steady on dirty line so BSRAM dat_rd_q feeds DDR3 write directly!
+        dat_addr_c = (wbb_drain_mode_q == DRAIN_FOR_EVICT) ? req_idx_w : sweep_idx_q;
+        tag_addr_c = (wbb_drain_mode_q == DRAIN_FOR_EVICT) ? req_idx_w : sweep_idx_q;
+      end
+`endif
 
       ST_FILL_WAIT: begin
         if (mem_rsp_valid_i) begin
@@ -547,13 +646,18 @@ module tang_l2_cache_64k #(
       req_len_q           <= 2'd0;
       req_beat_q          <= 2'd0;
       req_dma_q           <= 1'b0;
+`ifndef GOWIN_FPGA_FIT
       in_flush_q          <= 1'b0;
+`endif
       flush_pend_q        <= 1'b0;
       sweep_idx_q         <= '0;
       hit_lat_q           <= 4'd0;
       rsp_has_fill_q      <= 1'b0;
       rsp_from_pf_q       <= 1'b0;
       wbb_drain_mode_q    <= DRAIN_FOR_FLUSH_RD;
+`ifdef GOWIN_FPGA_FIT
+      wb_sent_q           <= 1'b0;
+`else
       buf_hit_is_wbb_q    <= 1'b0;
       wbb_valid_q         <= 1'b0;
       pf_valid_q          <= 1'b0;
@@ -561,12 +665,13 @@ module tang_l2_cache_64k #(
       pf_cancel_q         <= 1'b0;
       pf_stride2_q        <= 1'b0;
       pf_conf_q           <= 2'd0;
-      pmu_hits_q          <= 64'd0;
-      pmu_misses_q        <= 64'd0;
-      pmu_wb_q            <= 64'd0;
-      pmu_word_txns_q     <= 64'd0;
-      pmu_ddr_rd_bursts_q <= 64'd0;
-      pmu_ddr_wr_bursts_q <= 64'd0;
+`endif
+      pmu_hits_q          <= '0;
+      pmu_misses_q        <= '0;
+      pmu_wb_q            <= '0;
+      pmu_word_txns_q     <= '0;
+      pmu_ddr_rd_bursts_q <= '0;
+      pmu_ddr_wr_bursts_q <= '0;
     end else begin
       // Write-channel skid capture (accepts AW & W independently whenever empty)
       if (accept_wr_c) begin
@@ -579,20 +684,21 @@ module tang_l2_cache_64k #(
 
       // PMU Counters
       if (l2_clear_ctrs_i) begin
-        pmu_hits_q          <= 64'd0;
-        pmu_misses_q        <= 64'd0;
-        pmu_wb_q            <= 64'd0;
-        pmu_word_txns_q     <= 64'd0;
-        pmu_ddr_rd_bursts_q <= 64'd0;
-        pmu_ddr_wr_bursts_q <= 64'd0;
+        pmu_hits_q          <= '0;
+        pmu_misses_q        <= '0;
+        pmu_wb_q            <= '0;
+        pmu_word_txns_q     <= '0;
+        pmu_ddr_rd_bursts_q <= '0;
+        pmu_ddr_wr_bursts_q <= '0;
       end else if (mem_req_valid_o && mem_req_ready_i) begin
-        if (mem_req_we_o) pmu_ddr_wr_bursts_q <= pmu_ddr_wr_bursts_q + 64'd1;
-        else              pmu_ddr_rd_bursts_q <= pmu_ddr_rd_bursts_q + 64'd1;
+        if (mem_req_we_o) pmu_ddr_wr_bursts_q <= pmu_ddr_wr_bursts_q + L2_PMU_W'(1);
+        else              pmu_ddr_rd_bursts_q <= pmu_ddr_rd_bursts_q + L2_PMU_W'(1);
       end
 
       // Sticky 1-cycle flush latch: never drop L2_CTRL.FLUSH arriving during DMA / WBB / prefetch!
       flush_pend_q <= flush_req_c && !flush_start_c;
 
+`ifndef GOWIN_FPGA_FIT
       // Invalidate prefetch state whenever L2 is disabled or flushed
       if (!l2_en_i || flush_req_c) begin
         pf_valid_q   <= 1'b0;
@@ -600,26 +706,35 @@ module tang_l2_cache_64k #(
         pf_conf_q    <= 2'd0;
         if (mem_inflight_q == MEM_PF) pf_cancel_q <= 1'b1;
       end
+`endif
 
       // Downstream DDR3 launch & completion tracking (1 outstanding DDR3 burst)
       if (mem_req_valid_o && mem_req_ready_i) begin
         mem_inflight_q <= mem_launch_kind_c;
+`ifdef GOWIN_FPGA_FIT
+        if (mem_launch_kind_c == MEM_WBB) wb_sent_q <= 1'b1;
+`else
         if (mem_launch_kind_c == MEM_PF) begin
           pf_pending_q <= 1'b0;
           pf_cancel_q  <= 1'b0;
         end
+`endif
       end
 
       if (mem_rsp_valid_i) begin
         if (mem_inflight_q == MEM_WBB) begin
           mem_inflight_q <= MEM_NONE;
+`ifndef GOWIN_FPGA_FIT
           wbb_valid_q    <= 1'b0;
+`endif
+`ifndef GOWIN_FPGA_FIT
         end else if (mem_inflight_q == MEM_PF) begin
           mem_inflight_q <= MEM_NONE;
           pf_cancel_q    <= 1'b0;
           if (pf_cap_wr_c) begin
             pf_valid_q <= 1'b1;
           end
+`endif
         end else if (mem_inflight_q == MEM_DEMAND) begin
           mem_inflight_q <= MEM_NONE;
         end
@@ -636,8 +751,14 @@ module tang_l2_cache_64k #(
         end
 
         ST_IDLE: begin
+`ifndef GOWIN_FPGA_FIT
           in_flush_q <= 1'b0;
+`endif
           if (flush_req_c) begin
+`ifdef GOWIN_FPGA_FIT
+            sweep_idx_q <= '0;
+            st_q        <= ST_FLUSH_RD;
+`else
             in_flush_q  <= 1'b1;
             sweep_idx_q <= '0;
             if (wbb_valid_q || (mem_inflight_q != MEM_NONE)) begin
@@ -646,6 +767,7 @@ module tang_l2_cache_64k #(
             end else begin
               st_q             <= ST_FLUSH_RD;
             end
+`endif
           end else if (accept_rd_c) begin
             req_we_q   <= 1'b0;
             req_len_q  <= (s_axi_arlen_i[1:0] == 2'd3) ? 2'd3 : 2'd0;
@@ -653,9 +775,11 @@ module tang_l2_cache_64k #(
             req_dma_q  <= s_axi_aruser_dma_i;
             if (l2_en_i) begin
               st_q <= ST_TAG_CHK;
+`ifndef GOWIN_FPGA_FIT
             end else if (wbb_valid_q || (mem_inflight_q != MEM_NONE)) begin
               wbb_drain_mode_q <= DRAIN_FOR_BYP;
               st_q             <= ST_WBB_DRAIN;
+`endif
             end else begin
               st_q <= ST_BYP_REQ;
             end
@@ -666,9 +790,11 @@ module tang_l2_cache_64k #(
             req_dma_q  <= 1'b0;
             if (l2_en_i) begin
               st_q <= ST_TAG_CHK;
+`ifndef GOWIN_FPGA_FIT
             end else if (wbb_valid_q || (mem_inflight_q != MEM_NONE)) begin
               wbb_drain_mode_q <= DRAIN_FOR_BYP;
               st_q             <= ST_WBB_DRAIN;
+`endif
             end else begin
               st_q <= ST_BYP_REQ;
             end
@@ -676,15 +802,17 @@ module tang_l2_cache_64k #(
         end
 
         ST_TAG_CHK: begin
-          if (!l2_clear_ctrs_i) pmu_word_txns_q <= pmu_word_txns_q + 64'd1;
+          if (!l2_clear_ctrs_i) pmu_word_txns_q <= pmu_word_txns_q + L2_PMU_W'(1);
 
           // Keep prefetch buffer strictly coherent with L2 hits/writes (reuses pf_hit_w / pf_inflight_hit_w!)
           if (tag_hit_w) begin
+`ifndef GOWIN_FPGA_FIT
             if (pf_hit_w) pf_valid_q <= 1'b0;
             if (pf_inflight_hit_w) pf_cancel_q <= 1'b1;
             if (pf_pending_q && (pf_req_addr32_q == req_addr32_w)) pf_pending_q <= 1'b0;
+`endif
 
-            if (!l2_clear_ctrs_i && !req_dma_q) pmu_hits_q <= pmu_hits_q + 64'd1;
+            if (!l2_clear_ctrs_i && !req_dma_q) pmu_hits_q <= pmu_hits_q + L2_PMU_W'(1);
             rsp_has_fill_q <= !req_we_q && !req_dma_q;
             rsp_from_pf_q  <= 1'b0;
             if ((l2_lat_cyc_i == 4'd0) || req_dma_q || req_we_q) begin
@@ -694,6 +822,7 @@ module tang_l2_cache_64k #(
               st_q      <= ST_HIT_LAT;
             end
           end else begin
+`ifndef GOWIN_FPGA_FIT
             // Train confidence-filtered next-line (+32B / +64B) prefetcher on CPU demand read misses
             if (!req_we_q && !req_dma_q && l2_en_i) begin
               if (pf_any_match_c) begin
@@ -728,29 +857,43 @@ module tang_l2_cache_64k #(
               if ((mem_inflight_q == MEM_PF) && (pf_req_addr32_q == victim_addr32_w)) pf_cancel_q <= 1'b1;
               if (pf_pending_q && (pf_req_addr32_q == victim_addr32_w)) pf_pending_q <= 1'b0;
             end
+`endif
 
-            // Priority resolution for L2 BSRAM miss (wbb_data_q/wbb_addr32_q written by wbb_push_tag_c!)
+            // Priority resolution for L2 BSRAM miss
+`ifdef GOWIN_FPGA_FIT
+            if (!l2_clear_ctrs_i) pmu_misses_q <= pmu_misses_q + L2_PMU_W'(1);
+            if (victim_dirty_w) begin
+              if (!l2_clear_ctrs_i) pmu_wb_q <= pmu_wb_q + L2_PMU_W'(1);
+              wb_sent_q        <= 1'b0;
+              wbb_drain_mode_q <= DRAIN_FOR_EVICT;
+              st_q             <= ST_WBB_DRAIN;
+            end else if (tag_chk_launch_fill_c && mem_req_ready_i) begin
+              st_q <= ST_FILL_WAIT;
+            end else begin
+              st_q <= ST_FILL_REQ;
+            end
+`else
             if (victim_dirty_w && wbb_valid_q) begin
-              if (!l2_clear_ctrs_i) pmu_misses_q <= pmu_misses_q + 64'd1;
-              if (!l2_clear_ctrs_i) pmu_wb_q     <= pmu_wb_q + 64'd1;
+              if (!l2_clear_ctrs_i) pmu_misses_q <= pmu_misses_q + L2_PMU_W'(1);
+              if (!l2_clear_ctrs_i) pmu_wb_q     <= pmu_wb_q + L2_PMU_W'(1);
               wbb_drain_mode_q <= DRAIN_FOR_EVICT;
               st_q             <= ST_WBB_DRAIN;
             end else if (wbb_hit_w) begin
-              if (!l2_clear_ctrs_i && !req_dma_q) pmu_hits_q <= pmu_hits_q + 64'd1;
+              if (!l2_clear_ctrs_i && !req_dma_q) pmu_hits_q <= pmu_hits_q + L2_PMU_W'(1);
               buf_hit_is_wbb_q <= 1'b1;
               st_q             <= ST_BUF_HIT;
             end else if (pf_hit_w) begin
-              if (!l2_clear_ctrs_i && !req_dma_q) pmu_hits_q <= pmu_hits_q + 64'd1;
+              if (!l2_clear_ctrs_i && !req_dma_q) pmu_hits_q <= pmu_hits_q + L2_PMU_W'(1);
               if (victim_dirty_w) begin
-                if (!l2_clear_ctrs_i) pmu_wb_q <= pmu_wb_q + 64'd1;
+                if (!l2_clear_ctrs_i) pmu_wb_q <= pmu_wb_q + L2_PMU_W'(1);
                 wbb_valid_q <= 1'b1;
               end
               buf_hit_is_wbb_q <= 1'b0;
               st_q             <= ST_BUF_HIT;
             end else if (pf_inflight_hit_w) begin
-              if (!l2_clear_ctrs_i) pmu_misses_q <= pmu_misses_q + 64'd1;
+              if (!l2_clear_ctrs_i) pmu_misses_q <= pmu_misses_q + L2_PMU_W'(1);
               if (victim_dirty_w) begin
-                if (!l2_clear_ctrs_i) pmu_wb_q <= pmu_wb_q + 64'd1;
+                if (!l2_clear_ctrs_i) pmu_wb_q <= pmu_wb_q + L2_PMU_W'(1);
                 wbb_valid_q <= 1'b1;
               end
               if (mem_rsp_valid_i) begin
@@ -763,9 +906,9 @@ module tang_l2_cache_64k #(
                 st_q           <= ST_FILL_WAIT;
               end
             end else begin
-              if (!l2_clear_ctrs_i) pmu_misses_q <= pmu_misses_q + 64'd1;
+              if (!l2_clear_ctrs_i) pmu_misses_q <= pmu_misses_q + L2_PMU_W'(1);
               if (victim_dirty_w) begin
-                if (!l2_clear_ctrs_i) pmu_wb_q <= pmu_wb_q + 64'd1;
+                if (!l2_clear_ctrs_i) pmu_wb_q <= pmu_wb_q + L2_PMU_W'(1);
                 wbb_valid_q <= 1'b1;
               end
               if (tag_chk_launch_fill_c && mem_req_ready_i) begin
@@ -775,9 +918,11 @@ module tang_l2_cache_64k #(
                 st_q <= ST_FILL_REQ;
               end
             end
+`endif
           end
         end
 
+`ifndef GOWIN_FPGA_FIT
         ST_BUF_HIT: begin
           // BSRAM install happens in comb_bsram_ctrl on this posedge
           if (buf_hit_is_wbb_q) begin
@@ -803,8 +948,24 @@ module tang_l2_cache_64k #(
             st_q           <= req_we_q ? ST_RSP_B : ST_RSP_R;
           end
         end
+`endif
 
         ST_WBB_DRAIN: begin
+`ifdef GOWIN_FPGA_FIT
+          // Direct blocking writeback completion (dat_rd_q written straight to DDR3)
+          if (wb_sent_q && mem_rsp_valid_i) begin
+            wb_sent_q <= 1'b0;
+            if (wbb_drain_mode_q == DRAIN_FOR_FLUSH_RD) begin
+              sweep_idx_q <= sweep_idx_q + L2_IDX_W'(1);
+              st_q        <= ST_FLUSH_RD;
+            end else if (wbb_drain_mode_q == DRAIN_FOR_FLUSH_DONE) begin
+              sweep_idx_q <= '0;
+              st_q        <= ST_IDLE;
+            end else begin
+              st_q        <= ST_FILL_REQ;
+            end
+          end
+`else
           // Wait until WBB is empty and no background DDR3 burst is in flight
           if (!wbb_valid_q && (mem_inflight_q == MEM_NONE)) begin
             if (wbb_drain_mode_q == DRAIN_FOR_FLUSH_RD) begin
@@ -821,6 +982,7 @@ module tang_l2_cache_64k #(
               st_q <= ST_BYP_REQ;
             end
           end
+`endif
         end
 
         ST_HIT_LAT: begin
@@ -849,9 +1011,15 @@ module tang_l2_cache_64k #(
 
         // ---- Uncached Bypass (`L2_EN == 0`) ----
         ST_BYP_REQ: begin
+`ifdef GOWIN_FPGA_FIT
+          if (can_launch_mem_c && mem_req_ready_i) begin
+            st_q <= ST_BYP_WAIT;
+          end
+`else
           if (can_launch_mem_c && !wbb_valid_q && mem_req_ready_i) begin
             st_q <= ST_BYP_WAIT;
           end
+`endif
         end
 
         ST_BYP_WAIT,
@@ -861,7 +1029,9 @@ module tang_l2_cache_64k #(
               if (s_axi_rready_i) begin
                 st_q <= ST_IDLE;
               end else begin
+`ifndef GOWIN_FPGA_FIT
                 pf_valid_q     <= 1'b0;
+`endif
                 rsp_has_fill_q <= !req_dma_q;
                 rsp_from_pf_q  <= 1'b1;
                 st_q           <= ST_RSP_R;
@@ -869,7 +1039,9 @@ module tang_l2_cache_64k #(
             end else if (mem_rsp_bypass_b_c) begin
               st_q <= s_axi_bready_i ? ST_IDLE : ST_RSP_B;
             end else begin
+`ifndef GOWIN_FPGA_FIT
               if (!req_we_q) pf_valid_q <= 1'b0;
+`endif
               rsp_has_fill_q <= !req_we_q && !req_dma_q;
               rsp_from_pf_q  <= !req_we_q;
               st_q           <= req_we_q ? ST_RSP_B : ST_RSP_R;
@@ -891,7 +1063,15 @@ module tang_l2_cache_64k #(
 
         ST_FLUSH_CHK: begin
           if (tag_valid_w && tag_dirty_w) begin
-            if (!l2_clear_ctrs_i) pmu_wb_q <= pmu_wb_q + 64'd1;
+            if (!l2_clear_ctrs_i) pmu_wb_q <= pmu_wb_q + L2_PMU_W'(1);
+`ifdef GOWIN_FPGA_FIT
+            wb_sent_q <= 1'b0;
+            if (sweep_idx_q == L2_SWEEP_LAST) begin
+              wbb_drain_mode_q <= DRAIN_FOR_FLUSH_DONE;
+            end else begin
+              wbb_drain_mode_q <= DRAIN_FOR_FLUSH_RD;
+            end
+`else
             wbb_valid_q <= 1'b1;
             if (sweep_idx_q == L2_SWEEP_LAST) begin
               wbb_drain_mode_q <= DRAIN_FOR_FLUSH_DONE;
@@ -899,10 +1079,13 @@ module tang_l2_cache_64k #(
               sweep_idx_q      <= sweep_idx_q + L2_IDX_W'(1);
               wbb_drain_mode_q <= DRAIN_FOR_FLUSH_RD;
             end
+`endif
             st_q <= ST_WBB_DRAIN;
           end else begin
             if (sweep_idx_q == L2_SWEEP_LAST) begin
+`ifndef GOWIN_FPGA_FIT
               in_flush_q  <= 1'b0;
+`endif
               sweep_idx_q <= '0;
               st_q        <= ST_IDLE;
             end else begin
@@ -944,14 +1127,19 @@ module tang_l2_cache_64k #(
   assign s_axi_bresp_o      = 2'b00; // OKAY
   assign s_axi_bid_o        = req_id_q;
 
+`ifdef GOWIN_FPGA_FIT
+  assign l2_busy_o           = (st_q != ST_IDLE) || flush_pend_q || aw_hold_q || w_hold_q ||
+                               (mem_inflight_q != MEM_NONE);
+`else
   assign l2_busy_o           = (st_q != ST_IDLE) || flush_pend_q || aw_hold_q || w_hold_q ||
                                wbb_valid_q || (mem_inflight_q != MEM_NONE);
-  assign pmu_hits_o          = pmu_hits_q;
-  assign pmu_misses_o        = pmu_misses_q;
-  assign pmu_wb_evicts_o     = pmu_wb_q;
-  assign pmu_word_txns_o     = pmu_word_txns_q;
-  assign pmu_ddr_rd_bursts_o = pmu_ddr_rd_bursts_q;
-  assign pmu_ddr_wr_bursts_o = pmu_ddr_wr_bursts_q;
+`endif
+  assign pmu_hits_o          = 64'(pmu_hits_q);
+  assign pmu_misses_o        = 64'(pmu_misses_q);
+  assign pmu_wb_evicts_o     = 64'(pmu_wb_q);
+  assign pmu_word_txns_o     = 64'(pmu_word_txns_q);
+  assign pmu_ddr_rd_bursts_o = 64'(pmu_ddr_rd_bursts_q);
+  assign pmu_ddr_wr_bursts_o = 64'(pmu_ddr_wr_bursts_q);
 
 endmodule : tang_l2_cache_64k
 
