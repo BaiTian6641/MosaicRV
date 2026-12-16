@@ -1,0 +1,21 @@
+Clock core_clk
+rise -> rise
+    min     max
+   0.00    0.00 source latency
+   1.64         network latency u_chimera_fe.u_chimera_nano.g_ics55_sram.u_tpl_sram_256x64/CLK
+           2.16 network latency u_bpu.u_btb_w1.u_sram/CLK
+---------------
+   1.64    2.16 latency
+           0.52 skew
+
+fall -> fall
+    min     max
+   0.00    0.00 source latency
+   1.63         network latency u_chimera_fe.u_chimera_nano.g_ics55_sram.u_tpl_sram_256x64/CLK
+           2.14 network latency u_lsu_1p5.u_canonical_tile_l0.g_banked.g_b[0].u_bank.g_ics55_hard_sram.u_ics55_data.g_slice[0].u_sram/CLK
+---------------
+   1.63    2.14 latency
+           0.51 skew
+
+
+

@@ -1,0 +1,219 @@
+=== MISSION_MODE ICG CLOCK-GATING CHECKS (FF_HOT) ===
+Matched CKGTX2_9TSVT instances: 2
+
+ICG_SUMMARY WARM_CLK_W inst=u_chimera_fe.u_chimera_nano.g_icg.u_warm_icg.i_icg E_slack_max=5.900079 E_slack_min=0.957828 TE_slack_max=INF
+
+=== WARM_CLK_W ICG SETUP (MAX) ===
+Startpoint: _883309_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: u_chimera_fe.u_chimera_nano.g_icg.u_warm_icg.i_icg
+          (rising clock gating-check end-point clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock core_clk (rise edge)
+                            1.438    1.438   clock network delay (propagated)
+                   0.021    0.000    1.438 ^ _883309_/CK (DFFQX1_9TSVT)
+     1    0.002    0.012    0.083    1.521 v _883309_/Q (DFFQX1_9TSVT)
+                   0.012    0.000    1.521 v _451692_/AN (NOR2BX1_9TSVT)
+     2    0.005    0.022    0.038    1.559 v _451692_/Y (NOR2BX1_9TSVT)
+                   0.022    0.000    1.559 v _451835_/B0 (AOI21X4_9TSVT)
+     1    0.003    0.012    0.069    1.628 ^ _451835_/Y (AOI21X4_9TSVT)
+                   0.012    0.000    1.628 ^ hold466304/A (DEL2X1_9TSVT)
+     3    0.018    0.090    0.138    1.765 ^ hold466304/Y (DEL2X1_9TSVT)
+                   0.090    0.000    1.766 ^ place410554/A (BUFX24_9TSVT)
+     1    0.072    0.023    0.046    1.811 ^ place410554/Y (BUFX24_9TSVT)
+                   0.031    0.011    1.823 ^ hold466305/A (BUFX10_9TSVT)
+     4    0.128    0.061    0.060    1.882 ^ hold466305/Y (BUFX10_9TSVT)
+                   0.070    0.017    1.900 ^ place410553/A (BUFX24_9TSVT)
+     3    0.129    0.022    0.043    1.943 ^ place410553/Y (BUFX24_9TSVT)
+                   0.030    0.010    1.952 ^ hold466306/A (DEL2X1_9TSVT)
+     1    0.019    0.091    0.142    2.095 ^ hold466306/Y (DEL2X1_9TSVT)
+                   0.091    0.001    2.095 ^ place410519/A (BUFX4_9TSVT)
+     1    0.024    0.033    0.049    2.145 ^ place410519/Y (BUFX4_9TSVT)
+                   0.033    0.001    2.146 ^ hold466307/A (DEL2X1_9TSVT)
+     2    0.039    0.183    0.203    2.349 ^ hold466307/Y (DEL2X1_9TSVT)
+                   0.183    0.003    2.353 ^ _461803_/B (NAND2BX2_9TSVT)
+     2    0.009    0.059    0.048    2.400 v _461803_/Y (NAND2BX2_9TSVT)
+                   0.059    0.000    2.401 v _461808_/C (NOR4X4_9TSVT)
+     1    0.006    0.060    0.061    2.462 ^ _461808_/Y (NOR4X4_9TSVT)
+                   0.060    0.000    2.462 ^ place391886/A (BUFX8_9TSVT)
+     1    0.055    0.037    0.050    2.512 ^ place391886/Y (BUFX8_9TSVT)
+                   0.039    0.007    2.520 ^ _461809_/C (NAND3X4_9TSVT)
+     2    0.032    0.080    0.064    2.584 v _461809_/Y (NAND3X4_9TSVT)
+                   0.080    0.002    2.586 v place370655/A (BUFX10_9TSVT)
+     2    0.026    0.019    0.049    2.635 v place370655/Y (BUFX10_9TSVT)
+                   0.019    0.002    2.637 v place370654/A (BUFX6_9TSVT)
+     3    0.114    0.058    0.061    2.697 v place370654/Y (BUFX6_9TSVT)
+                   0.058    0.001    2.698 v load_slew524105/A (BUFX24_9TSVT)
+     1    0.093    0.021    0.050    2.748 v load_slew524105/Y (BUFX24_9TSVT)
+                   0.045    0.021    2.768 v u_chimera_fe.u_chimera_nano.g_icg.u_warm_icg.i_icg/E (CKGTX2_9TSVT)
+                                     2.768   data arrival time
+
+                            8.000    8.000   clock core_clk (rise edge)
+                            0.853    8.853   clock network delay (propagated)
+                           -0.150    8.703   clock uncertainty
+                            0.000    8.703   clock reconvergence pessimism
+                                     8.703 ^ u_chimera_fe.u_chimera_nano.g_icg.u_warm_icg.i_icg/CK (CKGTX2_9TSVT)
+                           -0.034    8.668   library setup time
+                                     8.668   data required time
+---------------------------------------------------------------------------------
+                                     8.668   data required time
+                                    -2.768   data arrival time
+---------------------------------------------------------------------------------
+                                     5.900   slack (MET)
+
+
+
+
+=== WARM_CLK_W ICG HOLD (MIN) ===
+Startpoint: _867768_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: u_chimera_fe.u_chimera_nano.g_icg.u_warm_icg.i_icg
+          (rising clock gating-check end-point clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   1.331    1.331   clock network delay (propagated)
+   0.000    1.331 ^ _867768_/CK (DFFQX2_9TSVT)
+   0.082    1.412 ^ _867768_/Q (DFFQX2_9TSVT)
+   0.057    1.470 ^ place413762/Y (BUFX1_9TSVT)
+   0.025    1.494 v _461804_/Y (CLKINVX2_9TSVT)
+   0.023    1.517 ^ _461806_/Y (NAND2X2_9TSVT)
+   0.053    1.570 ^ _461807_/Y (OR4X1_9TSVT)
+   0.029    1.599 v _461808_/Y (NOR4X4_9TSVT)
+   0.045    1.643 v place391886/Y (BUFX8_9TSVT)
+   0.054    1.698 ^ _461809_/Y (NAND3X4_9TSVT)
+   0.040    1.738 ^ place370655/Y (BUFX10_9TSVT)
+   0.076    1.814 ^ place370654/Y (BUFX6_9TSVT)
+   0.047    1.861 ^ load_slew524105/Y (BUFX24_9TSVT)
+   0.021    1.882 ^ u_chimera_fe.u_chimera_nano.g_icg.u_warm_icg.i_icg/E (CKGTX2_9TSVT)
+            1.882   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   0.853    0.853   clock network delay (propagated)
+   0.080    0.933   clock uncertainty
+   0.000    0.933   clock reconvergence pessimism
+            0.933 ^ u_chimera_fe.u_chimera_nano.g_icg.u_warm_icg.i_icg/CK (CKGTX2_9TSVT)
+  -0.008    0.924   library hold time
+            0.924   data required time
+-----------------------------------------------------------
+            0.924   data required time
+           -1.882   data arrival time
+-----------------------------------------------------------
+            0.958   slack (MET)
+
+
+
+
+ICG_SUMMARY VPU_FP_CLK_W inst=u_vpu_128.g_vpu_fp_icg.u_icg_vpu_fp.i_icg E_slack_max=6.151305 E_slack_min=0.820371 TE_slack_max=INF
+
+=== VPU_FP_CLK_W ICG SETUP (MAX) ===
+Startpoint: _863148_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: u_vpu_128.g_vpu_fp_icg.u_icg_vpu_fp.i_icg
+          (rising clock gating-check end-point clocked by core_clk)
+Path Group: core_clk
+Path Type: max
+
+Fanout      Cap     Slew    Delay     Time   Description
+---------------------------------------------------------------------------------
+                            0.000    0.000   clock core_clk (rise edge)
+                            1.460    1.460   clock network delay (propagated)
+                   0.020    0.000    1.460 ^ _863148_/CK (DFFQX1_9TSVT)
+     2    0.007    0.036    0.091    1.551 ^ _863148_/Q (DFFQX1_9TSVT)
+                   0.036    0.000    1.551 ^ place443621/A (BUFX1_9TSVT)
+     4    0.023    0.112    0.101    1.652 ^ place443621/Y (BUFX1_9TSVT)
+                   0.112    0.000    1.653 ^ place443620/A (BUFX2_9TSVT)
+     7    0.041    0.098    0.097    1.749 ^ place443620/Y (BUFX2_9TSVT)
+                   0.098    0.003    1.753 ^ place443619/A (BUFX2_9TSVT)
+    16    0.060    0.142    0.126    1.879 ^ place443619/Y (BUFX2_9TSVT)
+                   0.142    0.002    1.881 ^ _461810_/AN (NOR2BX2_9TSVT)
+     2    0.005    0.041    0.054    1.935 ^ _461810_/Y (NOR2BX2_9TSVT)
+                   0.041    0.000    1.935 ^ place418385/A (BUFX1_9TSVT)
+     3    0.015    0.076    0.078    2.013 ^ place418385/Y (BUFX1_9TSVT)
+                   0.076    0.000    2.013 ^ _461811_/B (NAND2BX1_9TSVT)
+     2    0.009    0.063    0.061    2.073 v _461811_/Y (NAND2BX1_9TSVT)
+                   0.063    0.000    2.074 v _461812_/B (NOR2X4_9TSVT)
+     2    0.039    0.103    0.083    2.157 ^ _461812_/Y (NOR2X4_9TSVT)
+                   0.103    0.004    2.160 ^ _461813_/B (NAND2X4_9TSVT)
+     2    0.014    0.040    0.036    2.196 v _461813_/Y (NAND2X4_9TSVT)
+                   0.040    0.000    2.196 v place400715/A (BUFX16_9TSVT)
+     4    0.065    0.021    0.046    2.243 v place400715/Y (BUFX16_9TSVT)
+                   0.021    0.001    2.244 v _461814_/B (NOR2X4_9TSVT)
+     2    0.011    0.040    0.034    2.278 ^ _461814_/Y (NOR2X4_9TSVT)
+                   0.040    0.000    2.278 ^ place396920/A (BUFX16_9TSVT)
+     1    0.050    0.021    0.039    2.318 ^ place396920/Y (BUFX16_9TSVT)
+                   0.023    0.006    2.323 ^ _461815_/B (NAND2X4_9TSVT)
+     1    0.010    0.029    0.023    2.346 v _461815_/Y (NAND2X4_9TSVT)
+                   0.029    0.000    2.347 v place391885/A (BUFX24_9TSVT)
+     3    0.170    0.019    0.042    2.389 v place391885/Y (BUFX24_9TSVT)
+                   0.070    0.033    2.421 v place391883/A (BUFX1_9TSVT)
+     1    0.017    0.059    0.079    2.500 v place391883/Y (BUFX1_9TSVT)
+                   0.059    0.001    2.501 v _461818_/C (NAND4X6_9TSVT)
+     1    0.012    0.016    0.065    2.567 ^ _461818_/Y (NAND4X6_9TSVT)
+                   0.016    0.000    2.567 ^ place387603/A (BUFX24_9TSVT)
+     2    0.146    0.022    0.036    2.602 ^ place387603/Y (BUFX24_9TSVT)
+                   0.077    0.036    2.638 ^ place387602/A (BUFX8_9TSVT)
+     1    0.134    0.073    0.068    2.707 ^ place387602/Y (BUFX8_9TSVT)
+                   0.107    0.039    2.746 ^ wire524114/A (BUFX24_9TSVT)
+     1    0.146    0.027    0.050    2.796 ^ wire524114/Y (BUFX24_9TSVT)
+                   0.115    0.056    2.852 ^ u_vpu_128.g_vpu_fp_icg.u_icg_vpu_fp.i_icg/E (CKGTX2_9TSVT)
+                                     2.852   data arrival time
+
+                            8.000    8.000   clock core_clk (rise edge)
+                            1.205    9.205   clock network delay (propagated)
+                           -0.150    9.055   clock uncertainty
+                            0.000    9.055   clock reconvergence pessimism
+                                     9.055 ^ u_vpu_128.g_vpu_fp_icg.u_icg_vpu_fp.i_icg/CK (CKGTX2_9TSVT)
+                           -0.052    9.003   library setup time
+                                     9.003   data required time
+---------------------------------------------------------------------------------
+                                     9.003   data required time
+                                    -2.852   data arrival time
+---------------------------------------------------------------------------------
+                                     6.151   slack (MET)
+
+
+
+
+=== VPU_FP_CLK_W ICG HOLD (MIN) ===
+Startpoint: _869759_ (rising edge-triggered flip-flop clocked by core_clk)
+Endpoint: u_vpu_128.g_vpu_fp_icg.u_icg_vpu_fp.i_icg
+          (rising clock gating-check end-point clocked by core_clk)
+Path Group: core_clk
+Path Type: min
+
+   Delay     Time   Description
+-----------------------------------------------------------
+   0.000    0.000   clock core_clk (rise edge)
+   1.440    1.440   clock network delay (propagated)
+   0.000    1.440 ^ _869759_/CK (DFFQX1_9TSVT)
+   0.098    1.539 ^ _869759_/Q (DFFQX1_9TSVT)
+   0.016    1.555 v _418977_/Y (NOR2X4_9TSVT)
+   0.073    1.627 v place422159/Y (BUFX1_9TSVT)
+   0.074    1.702 v place422158/Y (BUFX5_9TSVT)
+   0.105    1.806 ^ _461818_/Y (NAND4X6_9TSVT)
+   0.036    1.842 ^ place387603/Y (BUFX24_9TSVT)
+   0.104    1.946 ^ place387602/Y (BUFX8_9TSVT)
+   0.089    2.035 ^ wire524114/Y (BUFX24_9TSVT)
+   0.056    2.092 ^ u_vpu_128.g_vpu_fp_icg.u_icg_vpu_fp.i_icg/E (CKGTX2_9TSVT)
+            2.092   data arrival time
+
+   0.000    0.000   clock core_clk (rise edge)
+   1.205    1.205   clock network delay (propagated)
+   0.080    1.285   clock uncertainty
+   0.000    1.285   clock reconvergence pessimism
+            1.285 ^ u_vpu_128.g_vpu_fp_icg.u_icg_vpu_fp.i_icg/CK (CKGTX2_9TSVT)
+  -0.014    1.271   library hold time
+            1.271   data required time
+-----------------------------------------------------------
+            1.271   data required time
+           -2.092   data arrival time
+-----------------------------------------------------------
+            0.820   slack (MET)
+
+
+

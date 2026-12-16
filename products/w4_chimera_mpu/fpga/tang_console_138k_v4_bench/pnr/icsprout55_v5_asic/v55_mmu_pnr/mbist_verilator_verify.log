@@ -1,0 +1,22 @@
+GIT_HEAD=3a82eda3633f928c1c6b44f6726d91fc4c39ec47
+=== W1.5-v5.5 63/63 Core ASIC ECOS Hard-SRAM MBIST Sweep (ASIC_PIPE_OPT=1, POISON_INIT) ===
+
+=== [Suite 3] 63/63 ASIC ECOS Hard-SRAM MBIST Collar Sweep (incl. L1D 9..13) ===
+  [PASS] MBIST table contains exact 63/63 ECOS hard-SRAM macros (58 legacy + 5 L1D)
+  Phase 0 (0xA5A5 unique-tag, dft_scan_en_i=0): 63 / 63 ECOS hard-SRAM macros bit-exact PASS
+  Phase 1 (0x5A5A complement, dft_scan_en_i=0): 63 / 63 ECOS hard-SRAM macros bit-exact PASS
+  [PASS] 63/63 ECOS hard-SRAM MBIST sweep (504/504 checks PASS, 0 FAIL, 0 aliasing)
+
+[V55_CORE_MMU_L1D mode=mbist63] SUMMARY: 2 PASS, 0 FAIL
+
+=== W1.5-v5.5 16/16 Main SRAM 64KB ASIC ECOS Hard-SRAM MBIST Sweep (POISON_INIT) ===
+=== [Track B] tang_main_sram_axi Verification (MAIN_SRAM_KB=64, ICS55 ASIC + MBIST) ===
+  [PASS] 1.1: 1-cycle 64-bit AXI4 writes across low/mid/last lines (all 4 banks) OKAY
+  [PASS] 1.2: 1-cycle single-beat reads (ARLEN=0) return exact data
+  [PASS] 1.3: 4-beat burst reads (ARLEN=3) + 1-cycle 256-bit s0_fill256 exact under backpressure
+  [PASS] 1.4: Byte-accurate wstrb (0xA5) + decoupled AW/W orderings + BREADY backpressure exact
+  [PASS] 1.5: OOB writes (>= MAIN_SRAM_KB*1024) return DECERR (2'b11) with ZERO wraparound to 0x0
+  [PASS] 1.6: OOB reads (ARLEN=0, ARLEN=3, boundary-crossing) return exact DECERR + fill256=0 + exact RLAST
+  [PASS] 1.7: 64-bit PMUs (pmu_rd_txns, pmu_wr_txns, pmu_oob_errs) exact and clear cleanly
+  [PASS] 1.8: ICS55 ASIC 16-macro MBIST collar march R/W + AXI physical cross-check bit-exact
+MAIN_SRAM(64KB) SUMMARY: 8 PASS, 0 FAIL
