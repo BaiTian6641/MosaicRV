@@ -1,0 +1,96 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* W1.5 v5.6 External Write-DMA Coherence firmware: startup + MPRV checkers.
+ *   v56_mprv_check(va, pa, nwords, seq, mstatus_val) -> #words != pattern(seq, pa)
+ *   v56_mprv_touch(va, nlines, mstatus_val)          -> XOR of 1 dword per 32B line
+ * Both routines execute with `mstatus_val` (MPRV=1/MPP=S -> Sv39 data
+ * translation, or MPRV=0 -> bare M-mode) and touch NO stack while MPRV=1.
+ * pattern(seq, pa) = (seq << 32) | pa[31:0]   (identical in tb_v56_dma_coherence.cpp)
+ */
+.section .text.init
+.global _start
+.global v56_mprv_check
+.global v56_mprv_touch
+.extern main_v56_dma
+
+_start:
+    csrw mie, zero
+    li   t0, 0x1800           /* MPP=M, MIE=0 */
+    csrw mstatus, t0
+    la   sp, __stack_top
+    la   t0, __data_lma
+    la   t1, __data_start
+    la   t2, __data_end
+1:  bgeu t1, t2, 2f
+    ld   t3, 0(t0)
+    sd   t3, 0(t1)
+    addi t0, t0, 8
+    addi t1, t1, 8
+    j    1b
+2:  la   t0, __bss_start
+    la   t1, __bss_end
+3:  bgeu t0, t1, 4f
+    sd   zero, 0(t0)
+    addi t0, t0, 8
+    j    3b
+4:  la   t0, v56_trap
+    csrw mtvec, t0
+    call main_v56_dma
+5:  wfi
+    j    5b
+
+.section .text
+.align 2
+v56_trap:
+    /* Any trap is fatal for this test: clear MPRV, report via a0=mcause loop */
+    li   t0, (1 << 17)
+    csrc mstatus, t0
+    csrr a0, mcause
+    csrr a1, mtval
+    csrr a2, mepc
+    la   t1, g_v56_trap_cause
+    sd   a0, 0(t1)
+    sd   a1, 8(t1)
+    sd   a2, 16(t1)
+6:  wfi
+    j    6b
+
+.align 2
+v56_mprv_check:
+    csrr t6, mstatus
+    slli a3, a3, 32
+    li   t5, 0
+    csrw mstatus, a4
+1:  beqz a2, 2f
+    ld   t0, 0(a0)
+    slli t1, a1, 32
+    srli t1, t1, 32
+    or   t1, t1, a3
+    beq  t0, t1, 3f
+    addi t5, t5, 1
+3:  addi a0, a0, 8
+    addi a1, a1, 8
+    addi a2, a2, -1
+    j    1b
+2:  csrw mstatus, t6
+    mv   a0, t5
+    ret
+
+.align 2
+v56_mprv_touch:
+    csrr t6, mstatus
+    li   t5, 0
+    csrw mstatus, a2
+1:  beqz a1, 2f
+    ld   t0, 0(a0)
+    xor  t5, t5, t0
+    addi a0, a0, 32
+    addi a1, a1, -1
+    j    1b
+2:  csrw mstatus, t6
+    mv   a0, t5
+    ret
+
+.section .bss
+.align 3
+.global g_v56_trap_cause
+g_v56_trap_cause: .quad 0, 0, 0

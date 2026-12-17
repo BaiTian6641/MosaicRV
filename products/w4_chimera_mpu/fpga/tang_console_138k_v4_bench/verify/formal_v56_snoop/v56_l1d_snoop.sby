@@ -1,0 +1,62 @@
+[tasks]
+l1d_bmc
+l1d_fill_race_bmc
+l1d_cover
+l1d_mut_snoop_off
+l1d_mut_no_fill_squash
+l1d_mut_no_snoop_path
+
+[options]
+l1d_bmc: mode bmc
+l1d_bmc: depth 16
+l1d_bmc: aigsmt z3
+l1d_fill_race_bmc: mode bmc
+l1d_fill_race_bmc: depth 14
+l1d_fill_race_bmc: aigsmt z3
+l1d_cover: mode cover
+l1d_cover: depth 16
+l1d_mut_snoop_off: mode bmc
+l1d_mut_snoop_off: depth 14
+l1d_mut_snoop_off: aigsmt z3
+l1d_mut_snoop_off: expect fail
+l1d_mut_no_fill_squash: mode bmc
+l1d_mut_no_fill_squash: depth 14
+l1d_mut_no_fill_squash: aigsmt z3
+l1d_mut_no_fill_squash: expect fail
+l1d_mut_no_snoop_path: mode bmc
+l1d_mut_no_snoop_path: depth 14
+l1d_mut_no_snoop_path: aigsmt z3
+l1d_mut_no_snoop_path: expect fail
+
+[engines]
+l1d_bmc: abc bmc3
+l1d_fill_race_bmc: abc bmc3
+l1d_cover: smtbmc --nopresat z3
+l1d_mut_snoop_off: abc bmc3
+l1d_mut_no_fill_squash: abc bmc3
+l1d_mut_no_snoop_path: abc bmc3
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+slang_so = os.environ.get("YOSYS_SLANG_SO", str(Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"))
+output("plugin -i " + slang_so)
+--pycode-end--
+
+l1d_bmc: read_slang --single-unit --top v56_l1d_snoop -DFORMAL -DFORMAL_V56_SNOOP mcu_l1d_cache_16k.sv v56_l1d_snoop.sv
+l1d_fill_race_bmc: read_slang --single-unit --top v56_l1d_snoop -DFORMAL -DFORMAL_V56_SNOOP -DFORMAL_V56_PULSE_SNOOP mcu_l1d_cache_16k.sv v56_l1d_snoop.sv
+l1d_cover: read_slang --single-unit --top v56_l1d_snoop -DFORMAL -DFORMAL_V56_SNOOP -DFORMAL_COVER mcu_l1d_cache_16k.sv v56_l1d_snoop.sv
+l1d_mut_snoop_off: read_slang --single-unit --top v56_l1d_snoop -DFORMAL -DFORMAL_V56_SNOOP -DFORMAL_V56_MUT_SNOOP_OFF mcu_l1d_cache_16k.sv v56_l1d_snoop.sv
+l1d_mut_no_fill_squash: read_slang --single-unit --top v56_l1d_snoop -DFORMAL -DFORMAL_V56_SNOOP -DFORMAL_V56_PULSE_SNOOP -DFORMAL_V56_MUT_NO_FILL_SQUASH mcu_l1d_cache_16k.sv v56_l1d_snoop.sv
+l1d_mut_no_snoop_path: read_slang --single-unit --top v56_l1d_snoop -DFORMAL -DFORMAL_V56_MUT_HARNESS_NO_SNOOP mcu_l1d_cache_16k.sv v56_l1d_snoop.sv
+
+prep -flatten -top v56_l1d_snoop
+memory_map
+techmap
+setundef -zero
+opt -full
+
+[files]
+rtl/mcu_core/mcu_l1d_cache_16k.sv
+verify/formal_v56_snoop/v56_l1d_snoop.sv

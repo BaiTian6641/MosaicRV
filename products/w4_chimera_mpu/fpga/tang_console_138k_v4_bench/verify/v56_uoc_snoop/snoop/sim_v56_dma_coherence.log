@@ -1,0 +1,76 @@
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -Os \
+	  -nostdlib -nostartfiles -Ttext=0x80000000 verify/fw_v55_bootrom.S -o build/v56_dma/bootrom_v56.elf
+/opt/homebrew/opt/riscv64-elf-binutils/bin/riscv64-elf-ld: warning: cannot find entry symbol _start; defaulting to 0000000080000000
+riscv64-elf-objcopy -O binary build/v56_dma/bootrom_v56.elf build/v56_dma/bootrom_v56.bin
+python3 -B fw/rtos/elf2hex64.py build/v56_dma/bootrom_v56.bin build/v56_dma/bootrom_v56.hex 2048
+[ELF2HEX64] build/v56_dma/bootrom_v56.bin (6 bytes = 1/2048 64b words) -> build/v56_dma/bootrom_v56.hex
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -O2 \
+	  -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -nostdlib -nostartfiles \
+	  -Wall -Wextra -T verify/v56_uoc_snoop/snoop/fw_v56_dma_coherence.ld \
+	  verify/v56_uoc_snoop/snoop/fw_v56_dma_coherence.S verify/v56_uoc_snoop/snoop/fw_v56_dma_coherence.c \
+	  -Wl,--gc-sections -o build/v56_dma/fw_v56_dma_coherence.elf
+riscv64-elf-objcopy -O binary build/v56_dma/fw_v56_dma_coherence.elf build/v56_dma/fw_v56_dma_coherence.bin
+make[1]: Nothing to be done for `default'.
+- V e r i l a t i o n   R e p o r t: Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905
+- Verilator: Built from 0.000 MB sources in 0 modules, into 0.000 MB in 0 C++ files needing 0.000 MB
+- Verilator: Walltime 0.028 s (elab=0.000, cvt=0.000, bld=0.026); cpu 0.003 s on 8 threads; allocated 3.547 MB
+make[1]: Nothing to be done for `default'.
+- V e r i l a t i o n   R e p o r t: Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905
+- Verilator: Built from 0.000 MB sources in 0 modules, into 0.000 MB in 0 C++ files needing 0.000 MB
+- Verilator: Walltime 0.028 s (elab=0.000, cvt=0.000, bld=0.026); cpu 0.002 s on 8 threads; allocated 3.500 MB
+./build/v56_dma/sim_l1d1/sim_v56_dma_l1d1 build/v56_dma/fw_v56_dma_coherence.bin V56_DMA_L1D1 1200 300
+
+=== W1.5 v5.6 EXTERNAL WRITE-DMA HW COHERENCE (CPU side) ===
+[V56_DMA_CPU] rounds=300 bare=100 sv39_pma=100 sv39_nc=100 words_checked=26922 stale=0 trap=0 sink=0
+[V56_DMA_DONE]
+
+==========================================================================
+ V56_DMA_L1D1  W1.5 v5.6 External Write-DMA HW Coherence (cyc=745823)
+   rounds=300 (bare=0 sv39_pma=0 sv39_nc=0 by CPU)  cpu_rounds=300
+   M3 bursts: data=1767 total=2113 illegal=45 beats=14752  (bare=634 sv39_pma=589 sv39_nc=544)
+   snoops: accepted=4989 expected=4989 core_pmu=4989  l0_res=1272 l1d_res=3889 both_res=1272 l1d_only_res=2617  fill_in_flight=769 (same_line=4)  max_wait=10 cyc
+   per-mode snoops: bare=1783 sv39_pma=1681 sv39_nc=1525
+   cpu_stale_words=0  b_order_viol=0  bresp_viol=0  illegal_snoop_viol=0
+==========================================================================
+  [PASS] Firmware reached [V56_DMA_DONE] cleanly over UART
+  [PASS] randomized M3 data bursts >= 1200 (got 1767)
+  [PASS] CPU verified every round (300/300, >= 300)
+  [PASS] 0 stale CPU reads across all rounds/modes (cpu_stale_words=0)
+  [PASS] exact snoop count: accepted=4989 expected=4989 core_pmu=4989
+  [PASS] M3 B never completes before its last snoop is accepted (violations=0)
+  [PASS] illegal bursts SLVERR/DECERR with 0 snoops (45 bursts)
+  [PASS] bursts in Bare + Sv39-PMA + Sv39-Svpbmt-NC rounds
+  [PASS] snoops hit Tile-L0-resident lines (1272)
+  [PASS] snoops hit L1D-only (2617), L0+L1D-both (1272), and L0 (1272) resident lines
+  [PASS] snoops raced concurrent in-flight CPU D-side reads (769, same_line=4)
+  [PASS] CPU summary reports stale=0
+V56_DMA_JSON {"tag":"V56_DMA_L1D1","cycles":745823,"rounds":300,"data_bursts":1767,"total_bursts":2113,"illegal_bursts":45,"beats":14752,"snoops":4989,"expected_snoops":4989,"core_snoop_pmu":4989,"l0_resident_at_snoop":1272,"l1d_resident_at_snoop":3889,"both_resident_at_snoop":1272,"l1d_only_resident_at_snoop":2617,"cpu_fill_in_flight_at_snoop":769,"same_line_fill_race":4,"max_snoop_accept_wait_cyc":10,"mode_bursts":[634,589,544],"stale_reads":0,"b_order_violations":0,"pass":12,"fail":0}
+SUMMARY [V56_DMA_L1D1]: 12 PASS, 0 FAIL
+./build/v56_dma/sim_l1d0/sim_v56_dma_l1d0 build/v56_dma/fw_v56_dma_coherence.bin V56_DMA_L1D0 1200 300
+
+=== W1.5 v5.6 EXTERNAL WRITE-DMA HW COHERENCE (CPU side) ===
+[V56_DMA_CPU] rounds=300 bare=100 sv39_pma=100 sv39_nc=100 words_checked=26922 stale=0 trap=0 sink=0
+[V56_DMA_DONE]
+
+==========================================================================
+ V56_DMA_L1D0  W1.5 v5.6 External Write-DMA HW Coherence (cyc=799384)
+   rounds=300 (bare=0 sv39_pma=0 sv39_nc=0 by CPU)  cpu_rounds=300
+   M3 bursts: data=1767 total=2113 illegal=45 beats=14752  (bare=634 sv39_pma=589 sv39_nc=544)
+   snoops: accepted=4989 expected=4989 core_pmu=4989  l0_res=1235 l1d_res=0 both_res=0 l1d_only_res=0  fill_in_flight=881 (same_line=0)  max_wait=1 cyc
+   per-mode snoops: bare=1783 sv39_pma=1681 sv39_nc=1525
+   cpu_stale_words=0  b_order_viol=0  bresp_viol=0  illegal_snoop_viol=0
+==========================================================================
+  [PASS] Firmware reached [V56_DMA_DONE] cleanly over UART
+  [PASS] randomized M3 data bursts >= 1200 (got 1767)
+  [PASS] CPU verified every round (300/300, >= 300)
+  [PASS] 0 stale CPU reads across all rounds/modes (cpu_stale_words=0)
+  [PASS] exact snoop count: accepted=4989 expected=4989 core_pmu=4989
+  [PASS] M3 B never completes before its last snoop is accepted (violations=0)
+  [PASS] illegal bursts SLVERR/DECERR with 0 snoops (45 bursts)
+  [PASS] bursts in Bare + Sv39-PMA + Sv39-Svpbmt-NC rounds
+  [PASS] snoops hit Tile-L0-resident lines (1235)
+  [PASS] snoops raced concurrent in-flight CPU D-side reads (881, same_line=0)
+  [PASS] CPU summary reports stale=0
+V56_DMA_JSON {"tag":"V56_DMA_L1D0","cycles":799384,"rounds":300,"data_bursts":1767,"total_bursts":2113,"illegal_bursts":45,"beats":14752,"snoops":4989,"expected_snoops":4989,"core_snoop_pmu":4989,"l0_resident_at_snoop":1235,"l1d_resident_at_snoop":0,"both_resident_at_snoop":0,"l1d_only_resident_at_snoop":0,"cpu_fill_in_flight_at_snoop":881,"same_line_fill_race":0,"max_snoop_accept_wait_cyc":1,"mode_bursts":[634,589,544],"stale_reads":0,"b_order_violations":0,"pass":11,"fail":0}
+SUMMARY [V56_DMA_L1D0]: 11 PASS, 0 FAIL
+PASS: W1.5 v5.6 External Write-DMA Cache Coherence Verilator Suite PASSED (L1D=1 & L1D=0, >=1200 randomized M3 bursts each, 0 stale reads)!

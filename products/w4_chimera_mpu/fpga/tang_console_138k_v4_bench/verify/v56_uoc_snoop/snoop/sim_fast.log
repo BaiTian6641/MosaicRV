@@ -1,0 +1,365 @@
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -Os -Dd_m3HasFloat=0 -Dd_m3CodePageAlignSize=4096 -Dd_m3MaxFunctionStackHeight=512 -Dd_m3VerboseErrorMessages=0 -Dd_m3HasRefTypes=0 -Dd_m3HasMultiMemory=0 -Dd_m3HasMemory64=0 -Dd_m3HasWideArithmetic=0 -Dd_m3HasAtomics=0 -Dd_m3HasExceptionHandling=0 -Dd_m3HasTypedRefs=0 -Dd_m3HasGasMetering=0 -Dd_m3EnableValidation=0 -Dd_m3MaxNativeStack=0 -Wno-unused-parameter -Wno-unused-function -Wno-sign-compare -Wno-type-limits -Ifw/rtos/bare_include -Ifw/third_party/wasm3 -c -o build/fw/wasm3_m3_core.o fw/third_party/wasm3/m3_core.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -Os -Dd_m3HasFloat=0 -Dd_m3CodePageAlignSize=4096 -Dd_m3MaxFunctionStackHeight=512 -Dd_m3VerboseErrorMessages=0 -Dd_m3HasRefTypes=0 -Dd_m3HasMultiMemory=0 -Dd_m3HasMemory64=0 -Dd_m3HasWideArithmetic=0 -Dd_m3HasAtomics=0 -Dd_m3HasExceptionHandling=0 -Dd_m3HasTypedRefs=0 -Dd_m3HasGasMetering=0 -Dd_m3EnableValidation=0 -Dd_m3MaxNativeStack=0 -Wno-unused-parameter -Wno-unused-function -Wno-sign-compare -Wno-type-limits -Ifw/rtos/bare_include -Ifw/third_party/wasm3 -c -o build/fw/wasm3_m3_env.o fw/third_party/wasm3/m3_env.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -Os -Dd_m3HasFloat=0 -Dd_m3CodePageAlignSize=4096 -Dd_m3MaxFunctionStackHeight=512 -Dd_m3VerboseErrorMessages=0 -Dd_m3HasRefTypes=0 -Dd_m3HasMultiMemory=0 -Dd_m3HasMemory64=0 -Dd_m3HasWideArithmetic=0 -Dd_m3HasAtomics=0 -Dd_m3HasExceptionHandling=0 -Dd_m3HasTypedRefs=0 -Dd_m3HasGasMetering=0 -Dd_m3EnableValidation=0 -Dd_m3MaxNativeStack=0 -Wno-unused-parameter -Wno-unused-function -Wno-sign-compare -Wno-type-limits -Ifw/rtos/bare_include -Ifw/third_party/wasm3 -c -o build/fw/wasm3_m3_module.o fw/third_party/wasm3/m3_module.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -Os -Dd_m3HasFloat=0 -Dd_m3CodePageAlignSize=4096 -Dd_m3MaxFunctionStackHeight=512 -Dd_m3VerboseErrorMessages=0 -Dd_m3HasRefTypes=0 -Dd_m3HasMultiMemory=0 -Dd_m3HasMemory64=0 -Dd_m3HasWideArithmetic=0 -Dd_m3HasAtomics=0 -Dd_m3HasExceptionHandling=0 -Dd_m3HasTypedRefs=0 -Dd_m3HasGasMetering=0 -Dd_m3EnableValidation=0 -Dd_m3MaxNativeStack=0 -Wno-unused-parameter -Wno-unused-function -Wno-sign-compare -Wno-type-limits -Ifw/rtos/bare_include -Ifw/third_party/wasm3 -c -o build/fw/wasm3_m3_parse.o fw/third_party/wasm3/m3_parse.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -Os -Dd_m3HasFloat=0 -Dd_m3CodePageAlignSize=4096 -Dd_m3MaxFunctionStackHeight=512 -Dd_m3VerboseErrorMessages=0 -Dd_m3HasRefTypes=0 -Dd_m3HasMultiMemory=0 -Dd_m3HasMemory64=0 -Dd_m3HasWideArithmetic=0 -Dd_m3HasAtomics=0 -Dd_m3HasExceptionHandling=0 -Dd_m3HasTypedRefs=0 -Dd_m3HasGasMetering=0 -Dd_m3EnableValidation=0 -Dd_m3MaxNativeStack=0 -Wno-unused-parameter -Wno-unused-function -Wno-sign-compare -Wno-type-limits -Ifw/rtos/bare_include -Ifw/third_party/wasm3 -c -o build/fw/wasm3_m3_compile.o fw/third_party/wasm3/m3_compile.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -Os -Dd_m3HasFloat=0 -Dd_m3CodePageAlignSize=4096 -Dd_m3MaxFunctionStackHeight=512 -Dd_m3VerboseErrorMessages=0 -Dd_m3HasRefTypes=0 -Dd_m3HasMultiMemory=0 -Dd_m3HasMemory64=0 -Dd_m3HasWideArithmetic=0 -Dd_m3HasAtomics=0 -Dd_m3HasExceptionHandling=0 -Dd_m3HasTypedRefs=0 -Dd_m3HasGasMetering=0 -Dd_m3EnableValidation=0 -Dd_m3MaxNativeStack=0 -Wno-unused-parameter -Wno-unused-function -Wno-sign-compare -Wno-type-limits -Ifw/rtos/bare_include -Ifw/third_party/wasm3 -c -o build/fw/wasm3_m3_code.o fw/third_party/wasm3/m3_code.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -Os -Dd_m3HasFloat=0 -Dd_m3CodePageAlignSize=4096 -Dd_m3MaxFunctionStackHeight=512 -Dd_m3VerboseErrorMessages=0 -Dd_m3HasRefTypes=0 -Dd_m3HasMultiMemory=0 -Dd_m3HasMemory64=0 -Dd_m3HasWideArithmetic=0 -Dd_m3HasAtomics=0 -Dd_m3HasExceptionHandling=0 -Dd_m3HasTypedRefs=0 -Dd_m3HasGasMetering=0 -Dd_m3EnableValidation=0 -Dd_m3MaxNativeStack=0 -Wno-unused-parameter -Wno-unused-function -Wno-sign-compare -Wno-type-limits -Ifw/rtos/bare_include -Ifw/third_party/wasm3 -c -o build/fw/wasm3_m3_exec.o fw/third_party/wasm3/m3_exec.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -Os -Dd_m3HasFloat=0 -Dd_m3CodePageAlignSize=4096 -Dd_m3MaxFunctionStackHeight=512 -Dd_m3VerboseErrorMessages=0 -Dd_m3HasRefTypes=0 -Dd_m3HasMultiMemory=0 -Dd_m3HasMemory64=0 -Dd_m3HasWideArithmetic=0 -Dd_m3HasAtomics=0 -Dd_m3HasExceptionHandling=0 -Dd_m3HasTypedRefs=0 -Dd_m3HasGasMetering=0 -Dd_m3EnableValidation=0 -Dd_m3MaxNativeStack=0 -Wno-unused-parameter -Wno-unused-function -Wno-sign-compare -Wno-type-limits -Ifw/rtos/bare_include -Ifw/third_party/wasm3 -c -o build/fw/wasm3_m3_function.o fw/third_party/wasm3/m3_function.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -Os -Dd_m3HasFloat=0 -Dd_m3CodePageAlignSize=4096 -Dd_m3MaxFunctionStackHeight=512 -Dd_m3VerboseErrorMessages=0 -Dd_m3HasRefTypes=0 -Dd_m3HasMultiMemory=0 -Dd_m3HasMemory64=0 -Dd_m3HasWideArithmetic=0 -Dd_m3HasAtomics=0 -Dd_m3HasExceptionHandling=0 -Dd_m3HasTypedRefs=0 -Dd_m3HasGasMetering=0 -Dd_m3EnableValidation=0 -Dd_m3MaxNativeStack=0 -Wno-unused-parameter -Wno-unused-function -Wno-sign-compare -Wno-type-limits -Ifw/rtos/bare_include -Ifw/third_party/wasm3 -c -o build/fw/wasm3_m3_bind.o fw/third_party/wasm3/m3_bind.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -Os -Dd_m3HasFloat=0 -Dd_m3CodePageAlignSize=4096 -Dd_m3MaxFunctionStackHeight=512 -Dd_m3VerboseErrorMessages=0 -Dd_m3HasRefTypes=0 -Dd_m3HasMultiMemory=0 -Dd_m3HasMemory64=0 -Dd_m3HasWideArithmetic=0 -Dd_m3HasAtomics=0 -Dd_m3HasExceptionHandling=0 -Dd_m3HasTypedRefs=0 -Dd_m3HasGasMetering=0 -Dd_m3EnableValidation=0 -Dd_m3MaxNativeStack=0 -Wno-unused-parameter -Wno-unused-function -Wno-sign-compare -Wno-type-limits -Ifw/rtos/bare_include -Ifw/third_party/wasm3 -c -o build/fw/wasm3_m3_info.o fw/third_party/wasm3/m3_info.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -O2 -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/wasm/port -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/coremark -DITERATIONS=1 -DPERFORMANCE_RUN=1 -Dmain=native_coremark_orig_main -Wno-unused-parameter -Wno-unused-variable -Wno-sign-compare -c -o build/fw/cm_core_main.o /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/coremark/core_main.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -O2 -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/wasm/port -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/coremark -DITERATIONS=1 -DPERFORMANCE_RUN=1 -Dmain=native_coremark_orig_main -Wno-unused-parameter -Wno-unused-variable -Wno-sign-compare -c -o build/fw/cm_core_list_join.o /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/coremark/core_list_join.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -O2 -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/wasm/port -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/coremark -DITERATIONS=1 -DPERFORMANCE_RUN=1 -Dmain=native_coremark_orig_main -Wno-unused-parameter -Wno-unused-variable -Wno-sign-compare -c -o build/fw/cm_core_matrix.o /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/coremark/core_matrix.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -O2 -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/wasm/port -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/coremark -DITERATIONS=1 -DPERFORMANCE_RUN=1 -Dmain=native_coremark_orig_main -Wno-unused-parameter -Wno-unused-variable -Wno-sign-compare -c -o build/fw/cm_core_state.o /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/coremark/core_state.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -O2 -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/wasm/port -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/coremark -DITERATIONS=1 -DPERFORMANCE_RUN=1 -Dmain=native_coremark_orig_main -Wno-unused-parameter -Wno-unused-variable -Wno-sign-compare -c -o build/fw/cm_core_util.o /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/coremark/core_util.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei_zba_zbb_zbs_zicond -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -O3 -flto -funroll-loops --param max-unroll-times=4 -finline-functions -finline-limit=250 -fipa-cp-clone -fomit-frame-pointer -falign-functions=8 -falign-loops=8 -fvisibility=hidden -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/wasm/port -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/coremark -DITERATIONS=1 -DPERFORMANCE_RUN=1 '-Dmain=__attribute__((externally_visible,visibility("default"))) native_coremark_o3_main' -Wno-unused-parameter -Wno-unused-variable -Wno-sign-compare -c -o build/fw/cm_o3_core_main.o /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/coremark/core_main.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei_zba_zbb_zbs_zicond -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -O3 -flto -funroll-loops --param max-unroll-times=4 -finline-functions -finline-limit=250 -fipa-cp-clone -fomit-frame-pointer -falign-functions=8 -falign-loops=8 -fvisibility=hidden -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/wasm/port -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/coremark -DITERATIONS=1 -DPERFORMANCE_RUN=1 '-Dmain=__attribute__((externally_visible,visibility("default"))) native_coremark_o3_main' -Wno-unused-parameter -Wno-unused-variable -Wno-sign-compare -c -o build/fw/cm_o3_core_list_join.o /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/coremark/core_list_join.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei_zba_zbb_zbs_zicond -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -O3 -flto -funroll-loops --param max-unroll-times=4 -finline-functions -finline-limit=250 -fipa-cp-clone -fomit-frame-pointer -falign-functions=8 -falign-loops=8 -fvisibility=hidden -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/wasm/port -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/coremark -DITERATIONS=1 -DPERFORMANCE_RUN=1 '-Dmain=__attribute__((externally_visible,visibility("default"))) native_coremark_o3_main' -Wno-unused-parameter -Wno-unused-variable -Wno-sign-compare -c -o build/fw/cm_o3_core_matrix.o /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/coremark/core_matrix.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei_zba_zbb_zbs_zicond -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -O3 -flto -funroll-loops --param max-unroll-times=4 -finline-functions -finline-limit=250 -fipa-cp-clone -fomit-frame-pointer -falign-functions=8 -falign-loops=8 -fvisibility=hidden -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/wasm/port -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/coremark -DITERATIONS=1 -DPERFORMANCE_RUN=1 '-Dmain=__attribute__((externally_visible,visibility("default"))) native_coremark_o3_main' -Wno-unused-parameter -Wno-unused-variable -Wno-sign-compare -c -o build/fw/cm_o3_core_state.o /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/coremark/core_state.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei_zba_zbb_zbs_zicond -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -O3 -flto -funroll-loops --param max-unroll-times=4 -finline-functions -finline-limit=250 -fipa-cp-clone -fomit-frame-pointer -falign-functions=8 -falign-loops=8 -fvisibility=hidden -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/wasm/port -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/coremark -DITERATIONS=1 -DPERFORMANCE_RUN=1 '-Dmain=__attribute__((externally_visible,visibility("default"))) native_coremark_o3_main' -Wno-unused-parameter -Wno-unused-variable -Wno-sign-compare -c -o build/fw/cm_o3_core_util.o /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/coremark/core_util.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei_zba_zbb_zbs_zicond -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -O3 -flto -funroll-loops --param max-unroll-times=4 -finline-functions -finline-limit=250 -fipa-cp-clone -fomit-frame-pointer -falign-functions=8 -falign-loops=8 -fvisibility=hidden -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/wasm/port -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/coremark -DITERATIONS=1 -DPERFORMANCE_RUN=1 '-Dmain=__attribute__((externally_visible,visibility("default"))) native_coremark_o3_main' -Wno-unused-parameter -Wno-unused-variable -Wno-sign-compare -fwhole-program -flto-partition=one -flinker-output=nolto-rel -r -nostdlib -o build/fw/cm_o3_bundle.o build/fw/cm_o3_core_main.o build/fw/cm_o3_core_list_join.o build/fw/cm_o3_core_matrix.o build/fw/cm_o3_core_state.o build/fw/cm_o3_core_util.o
+riscv64-elf-objcopy --keep-global-symbol=native_coremark_o3_main build/fw/cm_o3_bundle.o
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -O2 -std=gnu89 -fno-inline -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/wasm/port -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/dhrystone -DTIME -DNOSTRUCTASSIGN=0 -Dmain=native_dhrystone_main -Wno-unknown-pragmas -Wno-implicit-int -Wno-return-type -Wno-unused-parameter -Wno-unused-variable -c -o build/fw/dhry_dhrystone.o /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/dhrystone/dhrystone.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -O2 -std=gnu89 -fno-inline -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/wasm/port -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/dhrystone -DTIME -DNOSTRUCTASSIGN=0 -Dmain=native_dhrystone_main -Wno-unknown-pragmas -Wno-implicit-int -Wno-return-type -Wno-unused-parameter -Wno-unused-variable -c -o build/fw/dhry_dhrystone_main.o /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/dhrystone/dhrystone_main.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei_zba_zbb_zbs_zicond -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -O3 -funroll-loops -std=gnu89 -fno-inline -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/wasm/port -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/dhrystone -DTIME -DNOSTRUCTASSIGN=0 -Dmain=native_dhrystone_o3_main -Wno-unknown-pragmas -Wno-implicit-int -Wno-return-type -Wno-unused-parameter -Wno-unused-variable -c -o build/fw/dhry_o3_dhrystone.o /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/dhrystone/dhrystone.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei_zba_zbb_zbs_zicond -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -O3 -funroll-loops -std=gnu89 -fno-inline -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/wasm/port -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/dhrystone -DTIME -DNOSTRUCTASSIGN=0 -Dmain=native_dhrystone_o3_main -Wno-unknown-pragmas -Wno-implicit-int -Wno-return-type -Wno-unused-parameter -Wno-unused-variable -c -o build/fw/dhry_o3_dhrystone_main.o /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tests/benchmarks/vendor/dhrystone/dhrystone_main.c
+riscv64-elf-ld -r -o build/fw/dhry_o3_bundle.o build/fw/dhry_o3_dhrystone.o build/fw/dhry_o3_dhrystone_main.o
+riscv64-elf-objcopy \
+	  --redefine-sym Ptr_Glob=o3_Ptr_Glob \
+	  --redefine-sym Next_Ptr_Glob=o3_Next_Ptr_Glob \
+	  --redefine-sym Int_Glob=o3_Int_Glob \
+	  --redefine-sym Bool_Glob=o3_Bool_Glob \
+	  --redefine-sym Ch_1_Glob=o3_Ch_1_Glob \
+	  --redefine-sym Ch_2_Glob=o3_Ch_2_Glob \
+	  --redefine-sym Arr_1_Glob=o3_Arr_1_Glob \
+	  --redefine-sym Arr_2_Glob=o3_Arr_2_Glob \
+	  --redefine-sym Begin_Time=o3_Begin_Time \
+	  --redefine-sym End_Time=o3_End_Time \
+	  --redefine-sym User_Time=o3_User_Time build/fw/dhry_o3_bundle.o
+riscv64-elf-objcopy \
+	  --keep-global-symbol=native_dhrystone_o3_main \
+	  --keep-global-symbol=o3_Ptr_Glob \
+	  --keep-global-symbol=o3_Next_Ptr_Glob \
+	  --keep-global-symbol=o3_Int_Glob \
+	  --keep-global-symbol=o3_Bool_Glob \
+	  --keep-global-symbol=o3_Ch_1_Glob \
+	  --keep-global-symbol=o3_Ch_2_Glob \
+	  --keep-global-symbol=o3_Arr_1_Glob \
+	  --keep-global-symbol=o3_Arr_2_Glob \
+	  --keep-global-symbol=o3_Begin_Time \
+	  --keep-global-symbol=o3_End_Time \
+	  --keep-global-symbol=o3_User_Time build/fw/dhry_o3_bundle.o
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -Os -Ifw/rtos -Ifw/third_party/FreeRTOS-Kernel/include -Ifw/third_party/FreeRTOS-Kernel/portable/GCC/RISC-V -Ifw/rtos/bare_include -Wno-unused-parameter -Wno-sign-compare -c -o build/fw/frtos_hw_tasks.o fw/third_party/FreeRTOS-Kernel/tasks.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -Os -Ifw/rtos -Ifw/third_party/FreeRTOS-Kernel/include -Ifw/third_party/FreeRTOS-Kernel/portable/GCC/RISC-V -Ifw/rtos/bare_include -Wno-unused-parameter -Wno-sign-compare -c -o build/fw/frtos_hw_queue.o fw/third_party/FreeRTOS-Kernel/queue.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -Os -Ifw/rtos -Ifw/third_party/FreeRTOS-Kernel/include -Ifw/third_party/FreeRTOS-Kernel/portable/GCC/RISC-V -Ifw/rtos/bare_include -Wno-unused-parameter -Wno-sign-compare -c -o build/fw/frtos_hw_list.o fw/third_party/FreeRTOS-Kernel/list.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -Os -Ifw/rtos -Ifw/third_party/FreeRTOS-Kernel/include -Ifw/third_party/FreeRTOS-Kernel/portable/GCC/RISC-V -Ifw/rtos/bare_include -Wno-unused-parameter -Wno-sign-compare -c -o build/fw/frtos_hw_heap_4.o fw/third_party/FreeRTOS-Kernel/portable/MemMang/heap_4.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -Os -Ifw/rtos -Ifw/third_party/FreeRTOS-Kernel/include -Ifw/third_party/FreeRTOS-Kernel/portable/GCC/RISC-V -Ifw/rtos/bare_include -Wno-unused-parameter -Wno-sign-compare -c -o build/fw/frtos_hw_port.o fw/third_party/FreeRTOS-Kernel/portable/GCC/RISC-V/port.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -Os -Ifw/rtos -Ifw/third_party/FreeRTOS-Kernel/include -Ifw/third_party/FreeRTOS-Kernel/portable/GCC/RISC-V -Ifw/rtos/bare_include -Wno-unused-parameter -Wno-sign-compare -c -o build/fw/frtos_hw_portASM.o fw/third_party/FreeRTOS-Kernel/portable/GCC/RISC-V/portASM.S
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -Os -Wl,--gc-sections -nostdlib -nostartfiles -Wall -Wextra -Ifw/rtos -Ifw/third_party/FreeRTOS-Kernel/include -Ifw/third_party/FreeRTOS-Kernel/portable/GCC/RISC-V -Ifw/rtos/bare_include -Ifw/third_party/wasm3 -T fw/rtos/linker.ld -o build/fw/firmware.elf \
+	  fw/rtos/start.S fw/rtos/main.c fw/rtos/rtos.c fw/rtos/chimera_pack.c fw/rtos/st7735s_hud.c fw/rtos/renderer_native_sw.c fw/rtos/bare_libc.c fw/rtos/wasm3_runner.c fw/rtos/bench_std.c fw/rtos/bench_cache_rt.c fw/rtos/bench_showdown.c fw/rtos/bench_mmu.c build/fw/frtos_hw_tasks.o build/fw/frtos_hw_queue.o build/fw/frtos_hw_list.o build/fw/frtos_hw_heap_4.o build/fw/frtos_hw_port.o build/fw/frtos_hw_portASM.o build/fw/wasm3_m3_core.o build/fw/wasm3_m3_env.o build/fw/wasm3_m3_module.o build/fw/wasm3_m3_parse.o build/fw/wasm3_m3_compile.o build/fw/wasm3_m3_code.o build/fw/wasm3_m3_exec.o build/fw/wasm3_m3_function.o build/fw/wasm3_m3_bind.o build/fw/wasm3_m3_info.o build/fw/cm_core_main.o build/fw/cm_core_list_join.o build/fw/cm_core_matrix.o build/fw/cm_core_state.o build/fw/cm_core_util.o build/fw/cm_o3_bundle.o build/fw/dhry_dhrystone.o build/fw/dhry_dhrystone_main.o build/fw/dhry_o3_bundle.o
+riscv64-elf-objcopy -O binary build/fw/firmware.elf build/fw/firmware.bin
+riscv64-elf-size build/fw/firmware.elf
+   text	   data	    bss	    dec	    hex	filename
+ 292632	    576	1605824	1899032	 1cfa18	build/fw/firmware.elf
+python3 -B scripts/mk_xip_image.py build/fw/firmware.elf build/fw/firmware.bin build/fw/firmware_flash.bin
+[mk_xip_image] build/fw/firmware_flash.bin: total=300896 B (hdr=64, payload=300832, crc32c=0xC0E93EED, entry=0x20600040, data=576B @ 0x20649520->0x80001000, bss=7888B @ 0x80001240)
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -Os -Ifw/rtos -Ifw/third_party/FreeRTOS-Kernel/include -Ifw/third_party/FreeRTOS-Kernel/portable/GCC/RISC-V -Ifw/rtos/bare_include -Wno-unused-parameter -Wno-sign-compare -DSIM_FAST_TIMING -c -o build/fw/frtos_sim_tasks.o fw/third_party/FreeRTOS-Kernel/tasks.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -Os -Ifw/rtos -Ifw/third_party/FreeRTOS-Kernel/include -Ifw/third_party/FreeRTOS-Kernel/portable/GCC/RISC-V -Ifw/rtos/bare_include -Wno-unused-parameter -Wno-sign-compare -DSIM_FAST_TIMING -c -o build/fw/frtos_sim_queue.o fw/third_party/FreeRTOS-Kernel/queue.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -Os -Ifw/rtos -Ifw/third_party/FreeRTOS-Kernel/include -Ifw/third_party/FreeRTOS-Kernel/portable/GCC/RISC-V -Ifw/rtos/bare_include -Wno-unused-parameter -Wno-sign-compare -DSIM_FAST_TIMING -c -o build/fw/frtos_sim_list.o fw/third_party/FreeRTOS-Kernel/list.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -Os -Ifw/rtos -Ifw/third_party/FreeRTOS-Kernel/include -Ifw/third_party/FreeRTOS-Kernel/portable/GCC/RISC-V -Ifw/rtos/bare_include -Wno-unused-parameter -Wno-sign-compare -DSIM_FAST_TIMING -c -o build/fw/frtos_sim_heap_4.o fw/third_party/FreeRTOS-Kernel/portable/MemMang/heap_4.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -Os -Ifw/rtos -Ifw/third_party/FreeRTOS-Kernel/include -Ifw/third_party/FreeRTOS-Kernel/portable/GCC/RISC-V -Ifw/rtos/bare_include -Wno-unused-parameter -Wno-sign-compare -DSIM_FAST_TIMING -c -o build/fw/frtos_sim_port.o fw/third_party/FreeRTOS-Kernel/portable/GCC/RISC-V/port.c
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -Os -Ifw/rtos -Ifw/third_party/FreeRTOS-Kernel/include -Ifw/third_party/FreeRTOS-Kernel/portable/GCC/RISC-V -Ifw/rtos/bare_include -Wno-unused-parameter -Wno-sign-compare -DSIM_FAST_TIMING -c -o build/fw/frtos_sim_portASM.o fw/third_party/FreeRTOS-Kernel/portable/GCC/RISC-V/portASM.S
+riscv64-elf-gcc -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -Os -Wl,--gc-sections -nostdlib -nostartfiles -Wall -Wextra -Ifw/rtos -Ifw/third_party/FreeRTOS-Kernel/include -Ifw/third_party/FreeRTOS-Kernel/portable/GCC/RISC-V -Ifw/rtos/bare_include -Ifw/third_party/wasm3 -DSIM_FAST_TIMING -T fw/rtos/linker.ld -o build/fw/firmware_sim.elf \
+	  fw/rtos/start.S fw/rtos/main.c fw/rtos/rtos.c fw/rtos/chimera_pack.c fw/rtos/st7735s_hud.c fw/rtos/renderer_native_sw.c fw/rtos/bare_libc.c fw/rtos/wasm3_runner.c fw/rtos/bench_std.c fw/rtos/bench_cache_rt.c fw/rtos/bench_showdown.c fw/rtos/bench_mmu.c build/fw/frtos_sim_tasks.o build/fw/frtos_sim_queue.o build/fw/frtos_sim_list.o build/fw/frtos_sim_heap_4.o build/fw/frtos_sim_port.o build/fw/frtos_sim_portASM.o build/fw/wasm3_m3_core.o build/fw/wasm3_m3_env.o build/fw/wasm3_m3_module.o build/fw/wasm3_m3_parse.o build/fw/wasm3_m3_compile.o build/fw/wasm3_m3_code.o build/fw/wasm3_m3_exec.o build/fw/wasm3_m3_function.o build/fw/wasm3_m3_bind.o build/fw/wasm3_m3_info.o build/fw/cm_core_main.o build/fw/cm_core_list_join.o build/fw/cm_core_matrix.o build/fw/cm_core_state.o build/fw/cm_core_util.o build/fw/cm_o3_bundle.o build/fw/dhry_dhrystone.o build/fw/dhry_dhrystone_main.o build/fw/dhry_o3_bundle.o
+riscv64-elf-objcopy -O binary build/fw/firmware_sim.elf build/fw/firmware_sim.bin
+python3 -B scripts/mk_xip_image.py build/fw/firmware_sim.elf build/fw/firmware_sim.bin build/fw/firmware_sim_flash.bin
+[mk_xip_image] build/fw/firmware_sim_flash.bin: total=300896 B (hdr=64, payload=300832, crc32c=0xB8EA8884, entry=0x20600040, data=576B @ 0x20649520->0x80001000, bss=7888B @ 0x80001240)
+verilator --cc --exe --build -j 8 \
+	  -Wall -Wno-DECLFILENAME --pins-inout-enables -DSIM_EXT_USB_CLK \
+	  -GUART_BAUD_DIV=16 -GDDR_SIM_WORDS=524288 \
+	  -GFPGA_PSRAM_ON_OCSRAM=1 \
+	  -GPOR_CYCLES=16 -GBTN_DEBOUNCE_CYC=8 -GBTN_SOFTRST_CYC=500000 \
+	  '-GINIT_HEX="fw/bootrom/bootrom.hex"' \
+	  --Mdir build/sim -o sim_tang_console_demo \
+	  --top-module tang_console_138k_soc_top -Iconfig -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/common -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core -Irtl -Irtl/mcu_core -Irtl/mem -Irtl/soc \
+	  -CFLAGS "-O3 -std=c++17 -DSIM_UART_BAUD_DIV=16" \
+	  /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_pkg.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/common/mosaic_icg.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_decoder.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_alu.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_branch_cmp.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_branch_target.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_muldiv.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_amo_alu.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_ptw.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_ptw2.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_tlb.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_pmp.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_chimera_nano_mcu_fe.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_tile_l0_bank.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_tile_l0.sv rtl/mcu_core/mcu_core_pkg.sv rtl/mcu_core/mcu_amo_alu.sv rtl/mcu_core/mcu_muldiv_dsp.sv rtl/mcu_core/mcu_bsram_uoc.sv rtl/mcu_core/mcu_bpu.sv rtl/mcu_core/mcu_fp_lane.sv rtl/mcu_core/mcu_fp_divsqrt.sv rtl/mcu_core/mcu_fpr_rf.sv rtl/mcu_core/mcu_vpu_128.sv rtl/mcu_core/mcu_icache_32k.sv rtl/mcu_core/mcu_if_stage.sv rtl/mcu_core/mcu_id_rf_stage.sv rtl/mcu_core/mcu_ex_stage.sv rtl/mem/w4_tile_l0_data_gw5a.sv rtl/mcu_core/mcu_lsu_1p5.sv rtl/mcu_core/mcu_l1d_cache_16k.sv rtl/mcu_core/mcu_mmu_wrap.sv rtl/mcu_core/mcu_csr_pmu_trap.sv rtl/mcu_core/mcu_chimera_ucode_seq.sv rtl/mcu_core/mcu_chimera_fillopt.sv rtl/mcu_core/mcu_chimera_fe.sv rtl/mcu_core/mcu_core_top.sv rtl/mem/tang_bram_bootrom.sv rtl/mem/tang_main_sram_axi.sv rtl/mem/tang_xip_cache_prefetch.sv rtl/mem/tang_l2_cache_64k.sv rtl/mem/tang_ddr3_subsys.sv rtl/soc/rr_arbiter.sv rtl/soc/skid_buffer.sv rtl/soc/tang_axi4_reg_slice64.sv rtl/soc/tang_axi4_smart_hub.sv rtl/soc/tang_st7735s_spi_dma.sv rtl/soc/tang_ws2812_ctrl.sv rtl/soc/tang_gpio_btn_led.sv rtl/soc/tang_spi_flash.sv rtl/soc/tang_usb_cdc_soft.sv rtl/soc/tang_uart_console.sv rtl/soc/tang_console_138k_soc_top.sv verify/tb_tang_console_demo.cpp
+rm Vtang_console_138k_soc_top__ALL.verilator_deplist.tmp
+- V e r i l a t i o n   R e p o r t: Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905
+- Verilator: Built from 64.893 MB sources in 62 modules, into 26.152 MB in 26 C++ files needing 0.018 MB
+- Verilator: Walltime 8.043 s (elab=0.244, cvt=3.779, bld=3.634); cpu 4.529 s on 8 threads; allocated 368.875 MB
+./build/sim/sim_tang_console_demo --fast-perf
+[SIM-FLASH] Preloaded XIP image build/fw/firmware_sim_flash.bin (300896 B) at W25Q64 0x00600000
+==========================================================================
+ Tang Console 138K v4 Modular SoC + FreeRTOS + BPU + wasm3 + GBA Full Co-Sim
+==========================================================================
+
+[STAGE0] Tang138K-v4 BootROM (16KiB/8-DPB) JEDEC=0xEF4018 XIP=0x20600000
+[STAGE0] XIP_HDR_OK len=300832 crc=0xB8EA8884 entry=0x20600040 cyc=8115552
+
+====================================================================
+ TANG CONSOLE 138K W1.5-v5.5 A0: CHIMERA-MCU RV64IMACBFSU + DISAGG VPU/FPU
+====================================================================
+[BOOT] BOARD_ID=0x54433133384B4E41 MISA=0x8000000000141127 RV64IMACBF_HONEST_MISA=PASS
+[BOOT] PIPE6_STB15_SELFTEST PASS
+[BOOT] DDR3_CALIB_DONE=1 mode=SIM_4MiB_MODEL
+[BOOT] DDR3_UNCACHED_MEMTEST (L0=0,L2=0) span=4MiB regions=4 PASS
+[BOOT] DDR3_CONTIG_MEMTEST (L0=0,L2=0) bytes=65536 cyc=313617 PASS
+[BOOT] L2_64K_WB_COHERENCE l2_lat=5 l2_hits=14 wb_evicts=4 PASS
+[BOOT] RV64A_ATOMICS PASS
+[BOOT] ZABHA_ZACAS_ATOMICS PASS
+[BOOT] HW_UNALIGNED_MEM PASS
+[BOOT] RVV128_VPU_SELFTEST fp64_trap=1 PASS
+[BOOT] SPI_FLASH JEDEC=0xEF4018 BOOT=FLASH_VERIFIED len=1474 crc=0x941CD669
+[BOOT] R16_TAMPER_CTRL fault=17 state=0 PASS
+[BOOT] CHIMERA_PACK_ACTIVE state=3 hash=0x408B784D PASS
+[BOOT] ST7735S_LCD_INIT OK (128x160 RGB565, col_off=2 row_off=1)
+[VPUTEST] misa=0x8000000000141127 f1_vmerge=1 f2_mask_bus=1 (dw0=0,dw5=2,dr0=0,dr5=2) f3_vstart=1 f4_vill=1 f5_vfp32_fma=1 f6_vfp16=1 f7_scalar_f=1 f8_zfh_bf16=1 f9_disagg_fp=1 f10_wasm_f32=1 PASS
+[FPUTEST_BENCH] dep32_cyc=141 dual32_cyc=40 dual_gain=3.52x nb_div_cyc=51 fp_dual2=19 fp_dual_mix=6 fir_soft_cyc=140026 fir_hw_cyc=3407 fir_speedup=41.0x wasm_f32_cyc=10654 wasm_f32_bits=0x40EB78B4 fp_lanes=2 PASS
+[BOOT] VPU_FPU_DISAGG_AUDIT_10_10 PASS
+[BENCH WASM-HW] cause=27 px=4386 cyc=613598 fps=16 crc=0xEBC79F04 V8_EXACT=PASS
+[BENCH RV64IMAC] px=4386 cyc=442079 fps=22 crc=0xEBC79F04 V8_EXACT=PASS
+[BENCH WASM3-MIT] rc=0 px=4386 compile_cyc=1472345 exec_cyc=9453496 fps=1.0 hw_vs_wasm3=15.4x heap_peak=83328 crc=0xEBC79F04 V8_EXACT=PASS
+[BENCH WASM-SW] px=4386 cyc=23578253 fps=0.4 crc=0xEBC79F04 V8_EXACT=PASS
+[SCENE OCTA] px=2608 cyc=417079 crc=0x39F9ABC0 V8_EXACT=PASS
+
+====================================================================
+ VLEN=128 VPU BENCHMARK (MCU_VPU_128: RVV SUBSET & WASM v128)
+====================================================================
+[VPUBENCH NATIVE-RVV128] sum=0x79AE3800 crc=0x0D0588FC cyc=195521 V8_EXACT=PASS
+[VPUBENCH NATIVE-SCALAR] sum=0x79AE3800 crc=0x0D0588FC cyc=65484 rvv_speedup=0.33x V8_EXACT=PASS
+[VPUBENCH CHIM-WASM-V128] cause=27 sum=0x79AE3800 crc=0x0D0588FC cyc=507019 V8_EXACT=PASS
+[VPUBENCH CHIM-WASM-SCA ] cause=27 sum=0x79AE3800 crc=0x0D0588FC cyc=81608 v128_speedup=0.16x V8_EXACT=PASS
+[VPUBENCH WASM3-MIT     ] rc=0 sum=0x79AE3800 crc=0x0D0588FC cyc=2033110 v128_vs_wasm3=4.00x V8_EXACT=PASS
+[VPUBENCH V128-OPS-TEST ] cause=27 digest=0xFFF4F54A exp=0xFFF4F54A cyc=6174 V8_EXACT=PASS
+====================================================================
+
+====================================================================
+ MULTI-ISA PROOF (R01 == 0): ARM THUMB-2 LIVE PACK HOT-SWAP ON SILICON
+====================================================================
+[THUMB2 PACK_SWAP] rc=0 state=3 hash=0xB035EF05 PASS
+[MULTI_ISA_ROW] kernel=fib25 engine=native_rv64 res=0x00012511 exp=0x00012511 cyc=3399 status=PASS
+[MULTI_ISA_ROW] kernel=fib25 engine=chimera_thumb2_hw res=0x00012511 exp=0x00012511 cyc=4650 status=PASS
+[MULTI_ISA_ROW] kernel=dot64 engine=native_rv64 res=0x001A93E0 exp=0x001A93E0 cyc=2503 status=PASS
+[MULTI_ISA_ROW] kernel=dot64 engine=chimera_thumb2_hw res=0x001A93E0 exp=0x001A93E0 cyc=4936 status=PASS
+[MULTI_ISA_ROW] kernel=crc32c engine=native_rv64 res=0x0D505D78 exp=0x0D505D78 cyc=19809 status=PASS
+[MULTI_ISA_ROW] kernel=crc32c engine=chimera_thumb2_hw res=0x0D505D78 exp=0x0D505D78 cyc=26097 status=PASS
+[MULTI_ISA_ROW] kernel=bsort32 engine=native_rv64 res=0x00004713 exp=0x00004713 cyc=9961 status=PASS
+[MULTI_ISA_ROW] kernel=bsort32 engine=chimera_thumb2_hw res=0x00004713 exp=0x00004713 cyc=15080 status=PASS
+[THUMB2->WASM SWAP] pack_ok=1 post_3d_crc=0xEBC79F04 canary_corrupt=0 V8_EXACT=PASS
+[THUMB2 SUMMARY] MULTI_ISA_HOTSWAP PASS
+====================================================================
+[READY] RTOS_LIVE_DEMO_RUNNING  [PASS] Full v4 Modular SoC + FreeRTOS-Kernel + 3D + VPU + Thumb-2 booted cleanly
+  [PASS] 16 KiB Stage-0 BootROM verified MRV4 CRC-32C over Hardware SPI Flash XIP & jumped to 0x20600040
+  [PASS] Audit Fix #4 / v5.5: MISA honestly reports RV64IMACBFSU (MMU_EN=1) or RV64IMACBF (MMU_EN=0)
+  [PASS] 6-stage modular pipeline + 1.5-LSU Posted STB self-test PASS
+  [PASS] Uncached multi-region + contiguous DDR3 memtest (L0=0, L2=0) PASS
+  [PASS] 64 KiB Write-Back L2 cache (default L2_LAT=5) coherence PASS
+  [PASS] RV64A + Zabha + Zacas atomics + HW unaligned load/store PASS
+  [PASS] VLEN=128 VPU subset self-test + FP64 mcause=2 trap PASS
+  [PASS] Disaggregated Dual-Lane VPU/FPU Audit 10/10 (vmerge, mask bus, vstart, vill, VFP32/16/BF16, Scalar RV64F+Zfh+Zfbfmin, Dual-Lane FP, Wasm f32) PASS!
+  [PASS] Disaggregated Dual-Lane FP32 FIR Benchmark & Wasm f32 V8-exact PASS!
+  [PASS] Stage-0 SPI Flash boot verified JEDEC 0xEF4018 & CRC-32C signed image
+  [PASS] R16 CRC-32C tamper rejection & clean pack activation PASS
+  [PASS] 3D Cube Chimera-Nano HW Wasm bit-exact V8 PASS
+  [PASS] 3D Cube Native RV64IMAC bit-exact V8 PASS
+  [PASS] 3D Cube Unmodified wasm3 (MIT) bit-exact V8 PASS
+  [PASS] 3D Cube SW Reference Interpreter bit-exact V8 PASS
+  [PASS] 3D Octahedron Chimera-Nano HW Wasm bit-exact V8 PASS
+  [PASS] VPU + Wasm v128 + wasm3 benchmark suite ALL PASS
+  [PASS] Multi-ISA ARM Thumb-2 + Native RV64IMAC baselines + live hot-swap PASS
+  [PASS] ST7735S SPI wire init sequence verified
+  [PASS] ST7735S Green-Tab GRAM offset fix verified on SPI wire (CASET 2..129, RASET 1..160)
+  [PASS] ST7735S SPI DMA wire-captured Cube & Octa frames BIT-EXACT V8 (0 pixel shift!)
+  [PASS] ST7735S HUD left/right margin fix verified: ZERO clipped HUD pixels in x<4 or x>123!
+
+--- Phase 3: USB 1.1 FS CDC-ACM & BPU / 64-bit PMU Telemetry ---
+
+  [PASS] USB 1.1 FS CDC-ACM full enumeration (DEV/ADDR/CFG/SET_CFG) PASS
+  [PASS] USB-CDC EP1 BULK OUT 'stats\n' sent
+=== TANG CONSOLE 138K v4 (W1.5-v5.5 A0) MINI-MOSAIC RV + FREERTOS STATS ===
+MODE=0 PACK=wasm SCENE=0 FRAMES=2 FPS=16 CRC=0x39F9ABC0
+CYC_HW=613598 CYC_NAT=442079 CYC_WASM3=9453496 CYC_SW=23578253
+VPU_OPS=16502 VPU_RVV=195521 VPU_V128=507019 VPU_WSCA=81608 VPU_WASM3=2033110
+FREERTOS_TICKS=24107 FREE_HEAP=1491888 GUEST_PREEMPT=907
+ISR_JITTER_CYC min=229 avg=264 max=21452
+BPU_PREDS=11871424 BPU_MISPREDS=538063 BPU_ACC=95.4%
+TRAPS=0 CANARY_CORRUPT=0 CSTACK_OPS=55964 OOB_TRAPS=0
+NANO_FE ACTIVE=1 HASH=0x408B784D EPOCH=5 COLD_MISS=10703 HW_CSTACK_OPS=23 OOB_TRAPS=0 NATIVE_BYPASS=1 WARM_CLKEN=0
+PWR_STAT WARM_CLKEN=0 VPU_FP_CLKEN=1 SRAM_SLEEP=1 DTCM_EN=0 FS=1 VS=3 FP_OPS=6117 FP_DUAL2=41 FP_DUAL_MIX=2575
+UOC_HITS=1131122 UOC_MISS=10703 UOC_PCT=99% USB_CFG=1 USB_ADDR=5
+L0_2K=ON L0_HITS=5748363 L0_MISS=359881 L0_HIT_PCT=94% L0_INVS=24567 L0_SCRUBS=206728
+L2_64K=ON L2_LAT=5 L2_HITS=2680038 L2_MISS=59546 L2_PCT=97% L2_WB=55534 L2_WTXNS=2749327 DDR_RD=60940 DDR_WR=55552 DDR3_REAL=0 CALIB=1
+XIP_BOOT=1 XIP_BASE=0x20600000 XIP_CRC_OK=1 ICACHE_KB=32 ICACHE_HITS=31830093 ICACHE_MISSES=16515 ICACHE_PCT=99.9%
+XIP_CACHE_KB=32 XIP_CACHE_HITS=27217 XIP_CACHE_MISSES=1095 XIP_CACHE_PCT=96.1% XIP_PREF_ISSUED=12150 XIP_PREF_HITS=11481
+AXI4_SMART_HUB_TXNS=4956989 HUB_ERRS=0 HUB_TIMEOUT=0
+MMU_L1D_CFG=0x00400017 L1D_HITS=482075 L1D_MISS=30310 TLB_HITS=0 TLB_MISS=0 TLB_WALKS=0 TLB_FAULTS=0 SRAM_RD=0 SRAM_WR=0 SRAM_OOB=0
+LCD_OFF col=2 row=1 bgr=0
+BOOT_CHECK MISA=0x8000000000141127 JEDEC=0xEF4018 RV64A=1 ZABHA_ZACAS=1 UNAL=1 RVV=1 VPU_AUDIT=1 FPU_AUDIT=1 DTCM_OK=0 R16=1 PIPE6=1 DDR3=1 DDR3_1M=1 L2COH=1 THUMB2=1 GBA_THUMB=0 CLK_HZ=10000000
+  [PASS] USB-CDC 'stats' returned v4.5 FreeRTOS + Canonical Nano-FE + Power-Gating (WARM/VPU_FP/SRAM_SLEEP) + XIP$ + AXI4 Smart Hub + BPU telemetry!
+
+--- Phase 4: 4-Way CoreMark 1.0 & Dhrystone 2.2 (`cmfast`) ---
+[OK] cmfast queued
+
+====================================================================
+ STANDARD CROSS-ISA BENCHMARKS: COREMARK 1.0 & DHRYSTONE 2.2 (L2_LAT=5)
+====================================================================
+[CMBENCH_ROW] bench=coremark engine=native_l0_on l0=1 l2=1 l2lat=5 sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A compile_cyc=0 exec_cyc=587438 minstret=659038 ipc_x1000=1121 score_x1000=3404 l0_hits=107930 l0_miss=236 l2_hits=28247 l2_miss=5 l2_wb=5 ddr_rd=5 ddr_wr=5 bpu_preds=115624 bpu_mispreds=3571 uoc_hits=0 uoc_miss=0 xip_hits=40 xip_miss=2 xip_pref_iss=1 xip_pref_hits=1 heap_peak=0 status=PASS
+[CMBENCH_ROW] bench=coremark engine=native_l0_off l0=0 l2=1 l2lat=5 sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A compile_cyc=0 exec_cyc=1854173 minstret=659207 ipc_x1000=355 score_x1000=1078 l0_hits=0 l0_miss=0 l2_hits=133917 l2_miss=6 l2_wb=6 ddr_rd=6 ddr_wr=6 bpu_preds=115793 bpu_mispreds=3528 uoc_hits=0 uoc_miss=0 xip_hits=1202 xip_miss=6 xip_pref_iss=3 xip_pref_hits=3 heap_peak=0 status=PASS
+[CMBENCH_ROW] bench=coremark engine=native_w1_rv64imacb_o3 l0=1 l2=1 l2lat=5 sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A compile_cyc=0 exec_cyc=480460 minstret=525973 ipc_x1000=1094 score_x1000=4162 l0_hits=102741 l0_miss=173 l2_hits=21250 l2_miss=3 l2_wb=3 ddr_rd=3 ddr_wr=3 bpu_preds=101716 bpu_mispreds=4441 uoc_hits=0 uoc_miss=0 xip_hits=106 xip_miss=8 xip_pref_iss=31 xip_pref_hits=29 heap_peak=0 status=PASS
+[CMBENCH_ROW] bench=coremark engine=chimera_wasm_hw l0=1 l2=1 l2lat=5 sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A compile_cyc=1222923 exec_cyc=1008823 minstret=956203 ipc_x1000=947 score_x1000=991 l0_hits=75785 l0_miss=3228 l2_hits=36610 l2_miss=437 l2_wb=478 ddr_rd=554 ddr_wr=478 bpu_preds=68537 bpu_mispreds=3448 uoc_hits=542951 uoc_miss=11516 xip_hits=29 xip_miss=5 xip_pref_iss=12 xip_pref_hits=8 heap_peak=0 status=PASS
+[CMBENCH_ROW] bench=coremark engine=chimera_thumb2_hw l0=1 l2=1 l2lat=5 sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A compile_cyc=0 exec_cyc=700850 minstret=420111 ipc_x1000=599 score_x1000=1426 l0_hits=82679 l0_miss=2752 l2_hits=33395 l2_miss=51 l2_wb=39 ddr_rd=71 ddr_wr=39 bpu_preds=72020 bpu_mispreds=5956 uoc_hits=333867 uoc_miss=6514 xip_hits=39 xip_miss=5 xip_pref_iss=8 xip_pref_hits=4 heap_peak=0 status=PASS
+[CMBENCH_ROW] bench=dhrystone engine=native_l0_on l0=1 l2=1 l2lat=5 sig=0x6B705F33111484FF exp=0x6B705F33111484FF compile_cyc=0 exec_cyc=98264 minstret=98097 ipc_x1000=998 score_x1000=1158 l0_hits=12592 l0_miss=209 l2_hits=10603 l2_miss=0 l2_wb=0 ddr_rd=0 ddr_wr=0 bpu_preds=20411 bpu_mispreds=23 uoc_hits=0 uoc_miss=0 xip_hits=1 xip_miss=0 xip_pref_iss=0 xip_pref_hits=1 heap_peak=0 status=PASS
+[CMBENCH_ROW] bench=dhrystone engine=native_l0_off l0=0 l2=1 l2lat=5 sig=0x6B705F33111484FF exp=0x6B705F33111484FF compile_cyc=0 exec_cyc=250312 minstret=98097 ipc_x1000=391 score_x1000=454 l0_hits=0 l0_miss=0 l2_hits=23205 l2_miss=0 l2_wb=0 ddr_rd=0 ddr_wr=0 bpu_preds=20411 bpu_mispreds=8 uoc_hits=0 uoc_miss=0 xip_hits=2200 xip_miss=0 xip_pref_iss=0 xip_pref_hits=0 heap_peak=0 status=PASS
+[CMBENCH_ROW] bench=dhrystone engine=native_w1_rv64imacb_o3 l0=1 l2=1 l2lat=5 sig=0x6B705F33111484FF exp=0x6B705F33111484FF compile_cyc=0 exec_cyc=107553 minstret=97897 ipc_x1000=910 score_x1000=1058 l0_hits=12590 l0_miss=211 l2_hits=10603 l2_miss=0 l2_wb=0 ddr_rd=0 ddr_wr=0 bpu_preds=20211 bpu_mispreds=9 uoc_hits=0 uoc_miss=0 xip_hits=2408 xip_miss=0 xip_pref_iss=0 xip_pref_hits=0 heap_peak=0 status=PASS
+[CMBENCH_ROW] bench=dhrystone engine=chimera_wasm_hw l0=1 l2=1 l2lat=5 sig=0x6B705F33111484FF exp=0x6B705F33111484FF compile_cyc=570489 exec_cyc=495608 minstret=339599 ipc_x1000=685 score_x1000=229 l0_hits=32067 l0_miss=1548 l2_hits=21430 l2_miss=123 l2_wb=197 ddr_rd=221 ddr_wr=197 bpu_preds=24290 bpu_mispreds=1044 uoc_hits=144355 uoc_miss=12863 xip_hits=23 xip_miss=8 xip_pref_iss=13 xip_pref_hits=8 heap_peak=0 status=PASS
+[CMBENCH_ROW] bench=dhrystone engine=chimera_thumb2_hw l0=1 l2=1 l2lat=5 sig=0x6B705F33111484FF exp=0x6B705F33111484FF compile_cyc=0 exec_cyc=510093 minstret=229444 ipc_x1000=449 score_x1000=223 l0_hits=48709 l0_miss=2973 l2_hits=31543 l2_miss=29 l2_wb=22 ddr_rd=34 ddr_wr=22 bpu_preds=27110 bpu_mispreds=570 uoc_hits=150956 uoc_miss=10141 xip_hits=28 xip_miss=1 xip_pref_iss=2 xip_pref_hits=1 heap_peak=0 status=PASS
+[CMBENCH SUMMARY] ALL_4WAY_BITEXACT PASS
+=====  [PASS] cmfast completed end-to-end
+  [PASS] CoreMark 1.0 strict per-engine PASS: native_l0_on
+  [PASS] CoreMark 1.0 strict per-engine PASS: native_l0_off
+  [PASS] CoreMark 1.0 strict per-engine PASS: native_w1_rv64imacb_o3
+  [PASS] CoreMark 1.0 strict per-engine PASS: chimera_wasm_hw
+  [PASS] CoreMark 1.0 strict per-engine PASS: chimera_thumb2_hw
+  [PASS] Dhrystone 2.2 strict per-engine PASS: native_l0_on
+  [PASS] Dhrystone 2.2 strict per-engine PASS: native_l0_off
+  [PASS] Dhrystone 2.2 strict per-engine PASS: native_w1_rv64imacb_o3
+  [PASS] Dhrystone 2.2 strict per-engine PASS: chimera_wasm_hw
+  [PASS] Dhrystone 2.2 strict per-engine PASS: chimera_thumb2_hw
+
+--- Phase 5: 4-Combo Cache-Stress Suite (`cachebench`) ---
+===============================================================
+[OK] cachebench queued
+
+====================================================================
+ REAL 4-COMBO CACHE-STRESS SUITE (2KiB L0 vs 64KiB 5-CYC L2 vs DDR3)
+====================================================================
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=512 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=512 cyc=12362 cyc_per_op_x100=2414 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=513 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=512 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=512 cyc=583 cyc_per_op_x100=113 l0_hits=512 l0_miss=1 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=1 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=512 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=512 cyc=6730 cyc_per_op_x100=1314 l0_hits=0 l0_miss=0 l2_hits=513 l2_miss=0 l2_wb=0 l2_words=513 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=512 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=512 cyc=583 cyc_per_op_x100=113 l0_hits=512 l0_miss=1 l2_hits=1 l2_miss=0 l2_wb=0 l2_words=1 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1024 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=512 cyc=12362 cyc_per_op_x100=2414 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=513 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1024 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=512 cyc=585 cyc_per_op_x100=114 l0_hits=511 l0_miss=2 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=1 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1024 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=512 cyc=6727 cyc_per_op_x100=1313 l0_hits=0 l0_miss=0 l2_hits=513 l2_miss=0 l2_wb=0 l2_words=513 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=1024 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=512 cyc=583 cyc_per_op_x100=113 l0_hits=512 l0_miss=1 l2_hits=1 l2_miss=0 l2_wb=0 l2_words=1 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=2048 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=512 cyc=12359 cyc_per_op_x100=2413 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=513 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=2048 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=512 cyc=600 cyc_per_op_x100=117 l0_hits=496 l0_miss=17 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=1 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=2048 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=512 cyc=6730 cyc_per_op_x100=1314 l0_hits=0 l0_miss=0 l2_hits=513 l2_miss=0 l2_wb=0 l2_words=513 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=2048 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=512 cyc=583 cyc_per_op_x100=113 l0_hits=512 l0_miss=1 l2_hits=1 l2_miss=0 l2_wb=0 l2_words=1 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=4096 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=512 cyc=12362 cyc_per_op_x100=2414 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=513 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=4096 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=512 cyc=872 cyc_per_op_x100=170 l0_hits=224 l0_miss=289 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=1 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=4096 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=512 cyc=6727 cyc_per_op_x100=1313 l0_hits=0 l0_miss=0 l2_hits=513 l2_miss=0 l2_wb=0 l2_words=513 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=4096 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=512 cyc=893 cyc_per_op_x100=174 l0_hits=207 l0_miss=306 l2_hits=1 l2_miss=0 l2_wb=0 l2_words=1 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=16384 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=512 cyc=12359 cyc_per_op_x100=2413 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=513 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=16384 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=512 cyc=1883 cyc_per_op_x100=367 l0_hits=0 l0_miss=513 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=13 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=16384 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=512 cyc=6870 cyc_per_op_x100=1341 l0_hits=0 l0_miss=0 l2_hits=499 l2_miss=14 l2_wb=11 l2_words=513 ddr_rd=14 ddr_wr=11
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=16384 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=512 cyc=1771 cyc_per_op_x100=345 l0_hits=0 l0_miss=513 l2_hits=7 l2_miss=4 l2_wb=4 l2_words=11 ddr_rd=4 ddr_wr=4
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=65536 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=512 cyc=12359 cyc_per_op_x100=2413 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=513 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=65536 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=512 cyc=13383 cyc_per_op_x100=2613 l0_hits=0 l0_miss=513 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=513 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=65536 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=512 cyc=6793 cyc_per_op_x100=1326 l0_hits=0 l0_miss=0 l2_hits=507 l2_miss=6 l2_wb=6 l2_words=513 ddr_rd=6 ddr_wr=6
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=65536 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=512 cyc=7784 cyc_per_op_x100=1520 l0_hits=0 l0_miss=513 l2_hits=510 l2_miss=3 l2_wb=2 l2_words=513 ddr_rd=3 ddr_wr=2
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=262144 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=512 cyc=12359 cyc_per_op_x100=2413 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=513 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=262144 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=512 cyc=13383 cyc_per_op_x100=2613 l0_hits=0 l0_miss=513 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=513 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=262144 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=512 cyc=6837 cyc_per_op_x100=1335 l0_hits=0 l0_miss=0 l2_hits=502 l2_miss=11 l2_wb=9 l2_words=513 ddr_rd=11 ddr_wr=9
+[CACHEBENCH_ROW] kind=ptr_chase ws_bytes=262144 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=512 cyc=7828 cyc_per_op_x100=1528 l0_hits=0 l0_miss=513 l2_hits=505 l2_miss=8 l2_wb=5 l2_words=513 ddr_rd=8 ddr_wr=5
+[CACHEBENCH_ROW] kind=stencil2d ws_bytes=1024 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=392 cyc=354568 cyc_per_op_x100=90451 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=9392 ddr_wr=8121
+[CACHEBENCH_ROW] kind=stream64 ws_bytes=16384 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=512 cyc=162664 cyc_per_op_x100=31770 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=5404 ddr_wr=5223
+[CACHEBENCH_ROW] kind=hot_lut ws_bytes=1536 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=512 cyc=362831 cyc_per_op_x100=70865 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=9842 ddr_wr=8743
+[CACHEBENCH_ROW] kind=stencil2d ws_bytes=1024 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=392 cyc=9462 cyc_per_op_x100=2413 l0_hits=1409 l0_miss=110 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=737 ddr_wr=1383
+[CACHEBENCH_ROW] kind=stream64 ws_bytes=16384 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=512 cyc=15390 cyc_per_op_x100=3005 l0_hits=325 l0_miss=656 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=304 ddr_wr=1293
+[CACHEBENCH_ROW] kind=hot_lut ws_bytes=1536 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=512 cyc=38404 cyc_per_op_x100=7500 l0_hits=1272 l0_miss=363 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=94 ddr_wr=1381
+[CACHEBENCH_ROW] kind=stencil2d ws_bytes=1024 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=392 cyc=60490 cyc_per_op_x100=15431 l0_hits=0 l0_miss=0 l2_hits=4386 l2_miss=112 l2_wb=60 l2_words=4498 ddr_rd=143 ddr_wr=60
+[CACHEBENCH_ROW] kind=stream64 ws_bytes=16384 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=512 cyc=28116 cyc_per_op_x100=5491 l0_hits=0 l0_miss=0 l2_hits=3195 l2_miss=340 l2_wb=132 l2_words=3535 ddr_rd=371 ddr_wr=132
+[CACHEBENCH_ROW] kind=hot_lut ws_bytes=1536 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=512 cyc=90292 cyc_per_op_x100=17635 l0_hits=0 l0_miss=0 l2_hits=5088 l2_miss=94 l2_wb=107 l2_words=5182 ddr_rd=137 ddr_wr=107
+[CACHEBENCH_ROW] kind=stencil2d ws_bytes=1024 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=392 cyc=9126 cyc_per_op_x100=2328 l0_hits=1410 l0_miss=109 l2_hits=823 l2_miss=19 l2_wb=17 l2_words=842 ddr_rd=19 ddr_wr=17
+[CACHEBENCH_ROW] kind=stream64 ws_bytes=16384 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=512 cyc=13810 cyc_per_op_x100=2697 l0_hits=305 l0_miss=639 l2_hits=1383 l2_miss=81 l2_wb=75 l2_words=1464 ddr_rd=83 ddr_wr=75
+[CACHEBENCH_ROW] kind=hot_lut ws_bytes=1536 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=512 cyc=38371 cyc_per_op_x100=7494 l0_hits=1282 l0_miss=353 l2_hits=1300 l2_miss=59 l2_wb=57 l2_words=1359 ddr_rd=61 ddr_wr=57
+[CACHEBENCH_ROW] kind=stream_128k ws_bytes=131072 tier=T0_L0OFF_L2OFF l0=0 l2=0 l2lat=5 ops=2048 cyc=55307 cyc_per_op_x100=2700 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=2048 ddr_wr=0
+[CACHEBENCH_ROW] kind=stream_128k ws_bytes=131072 tier=T1_L0ON_L2OFF l0=1 l2=0 l2lat=5 ops=2048 cyc=59387 cyc_per_op_x100=2899 l0_hits=0 l0_miss=2048 l2_hits=0 l2_miss=0 l2_wb=0 l2_words=0 ddr_rd=2048 ddr_wr=0
+[CACHEBENCH_ROW] kind=stream_128k ws_bytes=131072 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=5 ops=2048 cyc=45075 cyc_per_op_x100=2200 l0_hits=0 l0_miss=0 l2_hits=0 l2_miss=2048 l2_wb=1 l2_words=2048 ddr_rd=2048 ddr_wr=1
+[CACHEBENCH_ROW] kind=stream_128k ws_bytes=131072 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=5 ops=2048 cyc=47145 cyc_per_op_x100=2302 l0_hits=0 l0_miss=2048 l2_hits=0 l2_miss=2048 l2_wb=19 l2_words=2048 ddr_rd=2048 ddr_wr=19
+[CACHEBENCH_ROW] kind=ptr_chase_lat0 ws_bytes=2048 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=0 ops=512 cyc=4170 cyc_per_op_x100=814 l0_hits=0 l0_miss=0 l2_hits=513 l2_miss=0 l2_wb=0 l2_words=513 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase_lat0 ws_bytes=2048 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=0 ops=512 cyc=586 cyc_per_op_x100=114 l0_hits=512 l0_miss=1 l2_hits=1 l2_miss=0 l2_wb=0 l2_words=1 ddr_rd=0 ddr_wr=0
+[CACHEBENCH_ROW] kind=ptr_chase_lat0 ws_bytes=16384 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=0 ops=512 cyc=4327 cyc_per_op_x100=845 l0_hits=0 l0_miss=0 l2_hits=502 l2_miss=11 l2_wb=8 l2_words=513 ddr_rd=11 ddr_wr=8
+[CACHEBENCH_ROW] kind=ptr_chase_lat0 ws_bytes=16384 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=0 ops=512 cyc=1711 cyc_per_op_x100=334 l0_hits=0 l0_miss=513 l2_hits=6 l2_miss=3 l2_wb=3 l2_words=9 ddr_rd=3 ddr_wr=3
+[CACHEBENCH_ROW] kind=ptr_chase_lat0 ws_bytes=262144 tier=T2_L0OFF_L2ON l0=0 l2=1 l2lat=0 ops=512 cyc=4279 cyc_per_op_x100=835 l0_hits=0 l0_miss=0 l2_hits=505 l2_miss=8 l2_wb=5 l2_words=513 ddr_rd=8 ddr_wr=5
+[CACHEBENCH_ROW] kind=ptr_chase_lat0 ws_bytes=262144 tier=T3_L0ON_L2ON l0=1 l2=1 l2lat=0 ops=512 cyc=5239 cyc_per_op_x100=1023 l0_hits=0 l0_miss=513 l2_hits=509 l2_miss=4 l2_wb=3 l2_words=513 ddr_rd=4 ddr_wr=3
+[CACHEBENCH SUMMARY] 4COMBO_STRESS PASS
+==========  [PASS] 4-combo cachebench (T0/T1/T2/T3 @ L2_LAT=5 + L2_LAT=0 + stencil/stream/hot_lut) PASS
+
+--- Phase 5b: 4-Combo 3D Hierarchy, Cross-Domain L0 Isolation & Hybrid Hard-RT DTCM (`l0bench`) ---
+==========================================================
+[OK] l0bench queued
+[RECOVER] FreeRTOS supervisor restored canaries
+
+====================================================================
+ 4-COMBO 3D HIERARCHY: 2KiB L0 (2-CYC) + 64KiB L2 (5-CYC) + 1GiB DDR3
+====================================================================
+[L0BENCH T0 L0=OFF L2=OFF] cyc=6295001 fps=1 vs_T0=1.00x l0_h=0 l0_m=0 l2_h=0 l2_m=0 ddr_r=857503 crc=0xEBC79F04 V8_EXACT=PASS
+[L0BENCH T1 L0=ON  L2=OFF] cyc=566219 fps=17 vs_T0=11.11x l0_h=125052 l0_m=5622 l2_h=0 l2_m=0 ddr_r=2642 crc=0xEBC79F04 V8_EXACT=PASS
+[L0BENCH T2 L0=OFF L2=ON ] cyc=1556440 fps=6 vs_T0=4.04x l0_h=0 l0_m=0 l2_h=431096 l2_m=3247 ddr_r=3907 crc=0xEBC79F04 V8_EXACT=PASS
+[L0BENCH T3 L0=ON  L2=ON ] cyc=559953 fps=17 vs_T0=11.24x l0_h=124199 l0_m=6072 l2_h=92211 l2_m=748 ddr_r=780 crc=0xEBC79F04 V8_EXACT=PASS
+[L0BENCH ISOLATION] dom1_hit=32 xdom_stale_hits=0 auto_inv=1 scrubs=4 PASS
+[L0BENCH DTCM] pwr_on=1 pwr_off=0 way0_thrash_miss=256 dtcm_hits=256 dtcm_miss=0 cyc_256w=2090 data_ok=1 PASS
+  [PASS] Hybrid L0/DTCM Determinism (0 misses under 8x Way-0 thrash!) & Cross-Domain Isolation PASS!
+
+--- Phase 6: Unmodified FreeRTOS-Kernel Real-Time Determinism (`rtbench`) ---
+====================================================================
+[OK] rtbench queued
+
+====================================================================
+ UNMODIFIED FreeRTOS-Kernel REAL-TIME DETERMINISM SUITE (`rtbench`)
+====================================================================
+[RTBENCH_ROW] metric=isr_jitter_idle samples=32 min_cyc=233 avg_cyc=257 p95_cyc=390 p99_cyc=395 max_cyc=395 extra=0
+[RTBENCH_HIST] metric=isr_jitter_idle buckets=0,0,0,8,24,0,0,0
+[RTBENCH_ROW] metric=sem_from_isr_wakeup samples=12 min_cyc=1432 avg_cyc=2082 p95_cyc=7920 p99_cyc=7920 max_cyc=7920 extra=0
+[RTBENCH_ROW] metric=task_yield_ctx_switch samples=64 min_cyc=893 avg_cyc=893 p95_cyc=893 p99_cyc=893 max_cyc=893 extra=57191
+[RTBENCH_ROW] metric=queue_send_recv samples=32 min_cyc=323 avg_cyc=1083 p95_cyc=2239 p99_cyc=17759 max_cyc=17759 extra=0
+[RTBENCH_ROW] metric=mutex_take_give samples=32 min_cyc=329 avg_cyc=589 p95_cyc=2199 p99_cyc=2202 max_cyc=2202 extra=0
+[RTBENCH_ROW] metric=mutex_prio_inherit samples=1 min_cyc=3263 avg_cyc=3263 p95_cyc=3263 p99_cyc=3263 max_cyc=3263 extra=5
+[RTBENCH_ROW] metric=isr_jitter_wasm_load samples=24 min_cyc=241 avg_cyc=309 p95_cyc=393 p99_cyc=681 max_cyc=681 extra=22
+[RTBENCH_HIST] metric=isr_jitter_wasm_load buckets=0,0,0,0,23,1,0,0
+[RTBENCH_ROW] metric=isr_jitter_thumb2_load samples=24 min_cyc=257 avg_cyc=291 p95_cyc=385 p99_cyc=417 max_cyc=417 extra=0
+[RTBENCH SUMMARY] wasm_load_ok=1 thumb2_load_ok=1 canary_corrupt=0 PASS
+=====  [PASS] FreeRTOS-Kernel rtbench (Idle + FromISR + Yield + Queue + Mutex PI + Wasm/Thumb-2 Load) PASS
+
+--- Phase 6b: W1.5-v5.5 Micro-MMU, Thumb-2 Fixed-VA Reloc & Svpbmt Suite (`mmubench`) ---
+===============================================================
+CMDS: help | stats | cmbench | cachebench | rtbench | mmubench | gbabench | vputest | fputest | bench | vpubench | thumb2bench | wasm3bench | l0bench | showdown [all|oob|wrap|loop|cfi|badop|crc] | l0 <on|off> | l2 <on|off|flush> | l2lat <0..15> | lcd_off <col> <row> [bgr] | pack <wasm|thumb2> | mode <hw|native|sw|wasm3> | scene <cube|octa|gem|wire> | recover | flash
+  [PASS] CLI `help` lists `mmubench` command
+[OK] mmubench queued
+
+====================================================================
+ W1.5-v5.5 LIVE HARDWARE MICRO-MMU (Sv39/Svade/Svpbmt/PMP) & L1D SUITE
+====================================================================
+[MMUBENCH_CFG] mmu=1 pmp=1 l1d=1 use_onchip_sram=0 fpga_ocsram=1 main_sram_kb=64 backing=onchip_bsram_sram_64k_0x30000000 (on-chip BSRAM SRAM on Tang 138K)
+[MMUBENCH_CHK] name=T0_OCSRAM64K_RW_AND_OOB_DECERR status=PASS d0=0x0000000500000001 d1=0x0000000200000002
+[MMUBENCH_CHK] name=T1_SV39_4K_2M_FLASH_SRAM_DDR3 status=PASS d0=0x000000014D525634 d1=0x5739000122223333
+[MMUBENCH_SWEEP] mode=bare label=1KiB_ddr3 ws=1024 steps=512 cyc=648 cpl_x100=126 l0_h=512 l0_m=1 l1d_h=0 l1d_m=3 l1i_h=478 l1i_m=4 xip_h=2 xip_m=2 tlb_h=0 tlb_m=0 tlb_w=0
+[MMUBENCH_SWEEP] mode=sv39 label=1KiB_ddr3 ws=1024 steps=512 cyc=1164 cpl_x100=227 l0_h=512 l0_m=0 l1d_h=0 l1d_m=0 l1i_h=566 l1i_m=2 xip_h=1 xip_m=1 tlb_h=1163 tlb_m=0 tlb_w=0
+[MMUBENCH_SWEEP] mode=bare label=1KiB_sram ws=1024 steps=512 cyc=1160 cpl_x100=226 l0_h=0 l0_m=1 l1d_h=512 l1d_m=3 l1i_h=480 l1i_m=0 xip_h=0 xip_m=0 tlb_h=0 tlb_m=0 tlb_w=0
+[MMUBENCH_SWEEP] mode=sv39 label=1KiB_sram ws=1024 steps=512 cyc=1160 cpl_x100=226 l0_h=0 l0_m=0 l1d_h=512 l1d_m=0 l1i_h=561 l1i_m=0 xip_h=0 xip_m=0 tlb_h=1162 tlb_m=0 tlb_w=0
+[MMUBENCH_SWEEP] mode=bare label=8KiB_sram ws=8192 steps=512 cyc=1164 cpl_x100=227 l0_h=0 l0_m=1 l1d_h=512 l1d_m=3 l1i_h=484 l1i_m=0 xip_h=0 xip_m=0 tlb_h=0 tlb_m=0 tlb_w=0
+[MMUBENCH_SWEEP] mode=sv39 label=8KiB_sram ws=8192 steps=512 cyc=1168 cpl_x100=228 l0_h=0 l0_m=0 l1d_h=512 l1d_m=0 l1i_h=569 l1i_m=0 xip_h=0 xip_m=0 tlb_h=1164 tlb_m=0 tlb_w=0
+[MMUBENCH_SWEEP] mode=bare label=12KiB_sram ws=12288 steps=512 cyc=1501 cpl_x100=293 l0_h=0 l0_m=1 l1d_h=512 l1d_m=3 l1i_h=480 l1i_m=0 xip_h=0 xip_m=0 tlb_h=0 tlb_m=0 tlb_w=0
+[MMUBENCH_SWEEP] mode=sv39 label=12KiB_sram ws=12288 steps=512 cyc=1501 cpl_x100=293 l0_h=0 l0_m=0 l1d_h=512 l1d_m=0 l1i_h=561 l1i_m=0 xip_h=0 xip_m=0 tlb_h=1162 tlb_m=0 tlb_w=0
+[MMUBENCH_SWEEP] mode=bare label=24KiB_sram ws=24576 steps=512 cyc=3720 cpl_x100=726 l0_h=0 l0_m=1 l1d_h=256 l1d_m=259 l1i_h=480 l1i_m=0 xip_h=0 xip_m=0 tlb_h=0 tlb_m=0 tlb_w=0
+[MMUBENCH_SWEEP] mode=sv39 label=24KiB_sram ws=24576 steps=512 cyc=4800 cpl_x100=937 l0_h=0 l0_m=0 l1d_h=256 l1d_m=256 l1i_h=561 l1i_m=0 xip_h=0 xip_m=0 tlb_h=1162 tlb_m=0 tlb_w=0
+[MMUBENCH_SWEEP] mode=bare label=64KiB_ddr3 ws=65536 steps=512 cyc=4777 cpl_x100=933 l0_h=0 l0_m=513 l1d_h=256 l1d_m=259 l1i_h=480 l1i_m=0 xip_h=0 xip_m=0 tlb_h=0 tlb_m=0 tlb_w=0
+[MMUBENCH_SWEEP] mode=sv39 label=64KiB_ddr3 ws=65536 steps=512 cyc=6884 cpl_x100=1344 l0_h=0 l0_m=512 l1d_h=256 l1d_m=256 l1i_h=561 l1i_m=0 xip_h=0 xip_m=0 tlb_h=1159 tlb_m=3 tlb_w=3
+[MMUBENCH_CHK] name=T2_BARE_VS_SV39_SWEEP status=PASS d0=0x0000000000000200 d1=0x0000000000000001
+[MMUBENCH_THUMB2_RELOC] va_flash=0x08000000 va_sram=0x20000000 fib25=0x00012511 bsort32=0x00004713 sorted=1 wx_rv64_mcause=15 wx_t2_mcause=15
+[MMUBENCH_CHK] name=T3_THUMB2_FIXED_VA_RELOC_WX status=PASS d0=0x0001251100004713 d1=0x0000000000000F0F
+[MMUBENCH_CHK] name=T4A_SVADE_AD_WX_NONCANON status=PASS d0=0x0000000C0D0F0D0F d1=0x0000008000000000
+[MMUBENCH_CHK] name=T4B_SUM_MXR_MPRV_PMP status=PASS d0=0x000000000D0D0157 d1=0x1111222233334444
+[MMUBENCH_CHK] name=T4C_SVPBMT_NC_IO_BYPASS status=PASS d0=0x0000000000000000 d1=0x000000000000000F
+[MMUBENCH_CHK] name=T4D_RV64_FAULT_ZERO_TRANSIENT_ALLOC status=PASS d0=0x0000000D00000000 d1=0xCAFE0001BEEF0002
+[MMUBENCH_CHK] name=T5_ASID_GLOBAL_SFENCE_4FORMS status=PASS d0=0x7777444466661111 d1=0x0000000000000000
+[MMUBENCH_CHK] name=T6_CHIMERA_OOB_AND_SV39_GUARD_ZERO_ALLOC status=PASS d0=0x0000000000140D0F d1=0x0000000000000000
+[MMUBENCH_PMU] L0_2K=60538/64445 (93.9%) L1D_16K=16990/21093 (80.5%) L1I_32K=320732/321993 (99.6%)
+[MMUBENCH_PMU2] XIP_32K=1644/1779 (92.4%) TLB=11160/11246 (99.2%) walks=86 faults=18 sram_rd=1974 sram_wr=14903 sram_oob=1
+[MMUBENCH SUMMARY] pass=10 fail=0 canary_corrupt=0 PASS
+=========  [PASS] W1.5-v5.5 `mmubench` (Bare/Sv39 4K+2M Flash/SRAM/DDR3 + Thumb-2 Fixed-VA + Svade/NonCanon/ASID/SFENCE/Svpbmt/ZeroAlloc) PASS
+
+=== FAST-PERF VERILATOR SUMMARY: 42 PASS, 0 FAIL (cyc=164937068) ===

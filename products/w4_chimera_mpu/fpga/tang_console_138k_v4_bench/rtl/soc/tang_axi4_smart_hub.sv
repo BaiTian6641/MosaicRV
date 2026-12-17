@@ -561,11 +561,11 @@ module tang_axi4_smart_hub #(
 
   // =========================================================================
   // 4. Split-Plane Non-Blocking Crossbar Switch Matrix
+  //    Factored into 5 direction/channel-disjoint combinational blocks so
+  //    forward M->S valid muxes (`sm_*`) and reverse S->M ready/response muxes
+  //    (`mm_*`) form a strict DAG even when all slices are bypassed.
   // =========================================================================
-  always_comb begin : comb_switch_matrix
-    logic [$clog2(NUM_SLAVES)-1:0] sw_v, sr_v;
-    sw_v = '0;
-    sr_v = '0;
+  always_comb begin : comb_sw_m2s_wr
     for (int s = 0; s < int'(NUM_SLAVES); s = s + 1) begin
       sm_awid[s]    = 4'd0;
       sm_awaddr[s]  = 64'd0;
@@ -579,14 +579,6 @@ module tang_axi4_smart_hub #(
       sm_wlast[s]   = 1'b1;
       sm_wvalid[s]  = 1'b0;
       sm_bready[s]  = 1'b0;
-      sm_arid[s]    = 4'd0;
-      sm_araddr[s]  = 64'd0;
-      sm_arlen[s]   = 8'd0;
-      sm_arsize[s]  = 3'd3;
-      sm_arburst[s] = AXI_BURST_INCR;
-      sm_arqos[s]   = 4'd0;
-      sm_arvalid[s] = 1'b0;
-      sm_rready[s]  = 1'b0;
 
       if (slv_wr_quarantine_q[s]) begin
         // Quarantine sink: drain orphaned write response (and zero-strobe W if AW was sent without W)
@@ -624,6 +616,20 @@ module tang_axi4_smart_hub #(
         sm_bready[s]  = ms_bready[s_wr_win[s]];
 `endif
       end
+    end
+  end
+
+  always_comb begin : comb_sw_m2s_rd
+    for (int s = 0; s < int'(NUM_SLAVES); s = s + 1) begin
+      sm_arid[s]    = 4'd0;
+      sm_araddr[s]  = 64'd0;
+      sm_arlen[s]   = 8'd0;
+      sm_arsize[s]  = 3'd3;
+      sm_arburst[s] = AXI_BURST_INCR;
+      sm_arqos[s]   = 4'd0;
+      sm_arvalid[s] = 1'b0;
+      sm_rready[s]  = 1'b0;
+
       if (slv_rd_quarantine_q[s]) begin
         // Quarantine sink: absorb and discard all orphaned read beats until ss_rlast[s]
         sm_rready[s] = 1'b1;
@@ -638,47 +644,61 @@ module tang_axi4_smart_hub #(
         sm_rready[s]  = ms_rready[s_rd_win[s]];
       end
     end
+  end
 
+  always_comb begin : comb_sw_s2m_wr_rdy
+    logic [$clog2(NUM_SLAVES)-1:0] sw_v;
+    sw_v = '0;
     for (int m = 0; m < int'(NUM_MASTERS); m = m + 1) begin
       mm_awready[m] = 1'b0;
       mm_wready[m]  = 1'b0;
-      mm_bvalid[m]  = 1'b0;
-      mm_bid[m]     = 4'd0;
-      mm_bresp[m]   = AXI_RESP_OKAY;
-      mm_arready[m] = 1'b0;
-      mm_rvalid[m]  = 1'b0;
-      mm_rid[m]     = 4'd0;
-      mm_rdata[m]   = 64'd0;
-      mm_rresp[m]   = AXI_RESP_OKAY;
-      mm_rlast[m]   = 1'b1;
-
       if (wr_busy_q[m]) begin
         if (wr_tgt_q[m] == S_IDX_W'(ERR_SLAVE)) begin
           mm_awready[m] = !wr_aw_sent_q[m];
           mm_wready[m]  = !wr_w_done_q[m];
-          mm_bvalid[m]  = err_bvalid_q[m];
-          mm_bid[m]     = err_wid_q[m];
-          mm_bresp[m]   = err_wslverr_q[m] ? AXI_RESP_SLVERR : AXI_RESP_DECERR;
         end else begin
           sw_v = wr_tgt_q[m][$clog2(NUM_SLAVES)-1:0];
           if (s_wr_gnt[sw_v][m] && !s_wr_timeout[sw_v]) begin
             mm_awready[m] = ss_awready[sw_v] && !wr_aw_sent_q[m];
             mm_wready[m]  = ss_wready[sw_v]  && !wr_w_done_q[m];
-            mm_bvalid[m]  = ss_bvalid[sw_v];
-            mm_bid[m]     = ss_bid[sw_v];
-            mm_bresp[m]   = ss_bresp[sw_v];
           end
         end
       end
+    end
+  end
 
+  always_comb begin : comb_sw_s2m_wr_rsp
+    logic [$clog2(NUM_SLAVES)-1:0] sw_v;
+    sw_v = '0;
+    for (int m = 0; m < int'(NUM_MASTERS); m = m + 1) begin
+      mm_bvalid[m] = 1'b0;
+      mm_bid[m]    = 4'd0;
+      mm_bresp[m]  = AXI_RESP_OKAY;
+      if (wr_busy_q[m]) begin
+        if (wr_tgt_q[m] == S_IDX_W'(ERR_SLAVE)) begin
+          mm_bvalid[m] = err_bvalid_q[m];
+          mm_bid[m]    = err_wid_q[m];
+          mm_bresp[m]  = err_wslverr_q[m] ? AXI_RESP_SLVERR : AXI_RESP_DECERR;
+        end else begin
+          sw_v = wr_tgt_q[m][$clog2(NUM_SLAVES)-1:0];
+          if (s_wr_gnt[sw_v][m] && !s_wr_timeout[sw_v]) begin
+            mm_bvalid[m] = ss_bvalid[sw_v];
+            mm_bid[m]    = ss_bid[sw_v];
+            mm_bresp[m]  = ss_bresp[sw_v];
+          end
+        end
+      end
+    end
+  end
+
+  always_comb begin : comb_sw_s2m_rd_rdy
+    logic [$clog2(NUM_SLAVES)-1:0] sr_v;
+    sr_v = '0;
+    for (int m = 0; m < int'(NUM_MASTERS); m = m + 1) begin
+      mm_arready[m] = 1'b0;
       if (rd_busy_q[m]) begin
         if (rd_tgt_q[m] == S_IDX_W'(ERR_SLAVE)) begin
           mm_arready[m] = !rd_ar_sent_q[m];
-          mm_rvalid[m]  = err_rvalid_q[m];
-          mm_rid[m]     = err_rid_q[m];
-          mm_rdata[m]   = err_rtimeout_q[m] ? 64'hDEAD_713E_DEAD_713E : 64'hBAD0_DEC0_BAD0_DEC0;
-          mm_rresp[m]   = err_rslverr_q[m] ? AXI_RESP_SLVERR : AXI_RESP_DECERR;
-          mm_rlast[m]   = (err_rlen_q[m] == 8'd0);
         end else begin
 `ifdef GOWIN_FPGA_FIT
           sr_v = (m == 2) ? '0 : rd_tgt_q[m][$clog2(NUM_SLAVES)-1:0];
@@ -687,11 +707,40 @@ module tang_axi4_smart_hub #(
 `endif
           if (s_rd_gnt[sr_v][m] && !s_rd_timeout[sr_v]) begin
             mm_arready[m] = ss_arready[sr_v] && !rd_ar_sent_q[m];
-            mm_rvalid[m]  = ss_rvalid[sr_v];
-            mm_rid[m]     = ss_rid[sr_v];
-            mm_rdata[m]   = ss_rdata[sr_v];
-            mm_rresp[m]   = ss_rresp[sr_v];
-            mm_rlast[m]   = ss_rlast[sr_v];
+          end
+        end
+      end
+    end
+  end
+
+  always_comb begin : comb_sw_s2m_rd_rsp
+    logic [$clog2(NUM_SLAVES)-1:0] sr_v;
+    sr_v = '0;
+    for (int m = 0; m < int'(NUM_MASTERS); m = m + 1) begin
+      mm_rvalid[m] = 1'b0;
+      mm_rid[m]    = 4'd0;
+      mm_rdata[m]  = 64'd0;
+      mm_rresp[m]  = AXI_RESP_OKAY;
+      mm_rlast[m]  = 1'b1;
+      if (rd_busy_q[m]) begin
+        if (rd_tgt_q[m] == S_IDX_W'(ERR_SLAVE)) begin
+          mm_rvalid[m] = err_rvalid_q[m];
+          mm_rid[m]    = err_rid_q[m];
+          mm_rdata[m]  = err_rtimeout_q[m] ? 64'hDEAD_713E_DEAD_713E : 64'hBAD0_DEC0_BAD0_DEC0;
+          mm_rresp[m]  = err_rslverr_q[m] ? AXI_RESP_SLVERR : AXI_RESP_DECERR;
+          mm_rlast[m]  = (err_rlen_q[m] == 8'd0);
+        end else begin
+`ifdef GOWIN_FPGA_FIT
+          sr_v = (m == 2) ? '0 : rd_tgt_q[m][$clog2(NUM_SLAVES)-1:0];
+`else
+          sr_v = rd_tgt_q[m][$clog2(NUM_SLAVES)-1:0];
+`endif
+          if (s_rd_gnt[sr_v][m] && !s_rd_timeout[sr_v]) begin
+            mm_rvalid[m] = ss_rvalid[sr_v];
+            mm_rid[m]    = ss_rid[sr_v];
+            mm_rdata[m]  = ss_rdata[sr_v];
+            mm_rresp[m]  = ss_rresp[sr_v];
+            mm_rlast[m]  = ss_rlast[sr_v];
           end
         end
       end
@@ -1039,15 +1088,14 @@ module tang_axi4_smart_hub #(
           dma_beats_q    <= '0;
           dma_snoops_q   <= '0;
         end else begin
-          // Crossbar-owned SLV0 write tracking (AW/W may complete in either order)
+          // Crossbar-owned SLV0 write tracking (AW/W may complete in either order;
+          // set beats clear on simultaneous B_prev + AW_next/W_next handshakes!)
           if (!dma_own_c) begin
-            if (s0_bvalid_i && so_bready[0]) begin
-              xb_aw_pend_q <= 1'b0;
-              xb_w_pend_q  <= 1'b0;
-            end else begin
-              if (so_awvalid[0] && s0_awready_i) xb_aw_pend_q <= 1'b1;
-              if (so_wvalid[0]  && s0_wready_i)  xb_w_pend_q  <= 1'b1;
-            end
+            if (so_awvalid[0] && s0_awready_i)    xb_aw_pend_q <= 1'b1;
+            else if (s0_bvalid_i && so_bready[0]) xb_aw_pend_q <= 1'b0;
+
+            if (so_wvalid[0] && s0_wready_i)      xb_w_pend_q  <= 1'b1;
+            else if (s0_bvalid_i && so_bready[0]) xb_w_pend_q  <= 1'b0;
           end
 
           unique case (dma_st_q)

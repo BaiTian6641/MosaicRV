@@ -1,0 +1,81 @@
+{
+  "upgrade": "W1.5 v5.6 Upgrade 2: Hardware External Write-DMA Cache Coherence",
+  "base_commit": "be3cfa84",
+  "branch": "feat/w15-v5.6-snoop",
+  "extra_sram_macros": 0,
+  "r01_local_rtl_hits": 0,
+  "r01_chimera_rtl_clean_files": 14,
+  "unoptflat_waivers": 0,
+  "middle_dot_u00b7_count": 0,
+  "gates": {
+    "make_lint_5_soc_configs": "PASS (0 warnings, 0 errors)",
+    "lint_gowin_fpga_fit_4_module_configs": "PASS (0 warnings, 0 errors, 0 UNOPTFLAT waivers)",
+    "make_r01": "PASS (0 hits across 60 RTL files)",
+    "formal_v55_mmu": "PASS (w15_mmu_a0 9/9 + w15_mmu_wrap_a0 3/3 = 12/12 tasks, 6/6 mutants KILLED)",
+    "formal_v56_snoop": {
+      "status": "PASS (10/10 SBY tasks: 3/3 BMC proofs + 2/2 cover suites + 5/5 mutants KILLED)",
+      "v56_l1d_snoop": {
+        "l1d_bmc_depth16": "PASS",
+        "l1d_fill_race_bmc_depth14": "PASS",
+        "l1d_cover": "PASS (2/2 cover points)",
+        "l1d_mut_snoop_off": "KILLED (expect fail, rc=0)",
+        "l1d_mut_no_fill_squash": "KILLED (expect fail, rc=0)",
+        "l1d_mut_no_snoop_path": "KILLED (expect fail, rc=0)"
+      },
+      "v56_l0_snoop": {
+        "l0_bmc_depth14": "PASS",
+        "l0_cover": "PASS (2/2 cover points)",
+        "l0_mut_no_guard": "KILLED (expect fail, rc=0)",
+        "l0_mut_no_snoop_path": "KILLED (expect fail, rc=0)"
+      }
+    },
+    "sim_v56_dma_coherence": {
+      "status": "PASS",
+      "V56_DMA_L1D1": {
+        "cycles": 745823,
+        "rounds": 300,
+        "mode_rounds": {"bare": 100, "sv39_pma": 100, "sv39_nc": 100},
+        "data_bursts": 1767,
+        "total_bursts": 2113,
+        "illegal_bursts": 45,
+        "beats": 14752,
+        "words_checked_by_cpu": 26922,
+        "snoops_accepted": 4989,
+        "expected_snoops": 4989,
+        "core_snoop_pmu": 4989,
+        "l0_resident_at_snoop": 1272,
+        "l1d_resident_at_snoop": 3889,
+        "both_resident_at_snoop": 1272,
+        "l1d_only_resident_at_snoop": 2617,
+        "cpu_fill_in_flight_at_snoop": 769,
+        "same_line_fill_race": 4,
+        "max_snoop_accept_wait_cyc": 10,
+        "stale_reads": 0,
+        "b_order_violations": 0,
+        "checks_passed": 12,
+        "checks_failed": 0
+      },
+      "V56_DMA_L1D0": {
+        "cycles": 799384,
+        "rounds": 300,
+        "data_bursts": 1767,
+        "total_bursts": 2113,
+        "illegal_bursts": 45,
+        "beats": 14752,
+        "snoops_accepted": 4989,
+        "expected_snoops": 4989,
+        "core_snoop_pmu": 4989,
+        "l0_resident_at_snoop": 1235,
+        "cpu_fill_in_flight_at_snoop": 881,
+        "max_snoop_accept_wait_cyc": 1,
+        "stale_reads": 0,
+        "b_order_violations": 0,
+        "checks_passed": 11,
+        "checks_failed": 0
+      }
+    },
+    "sim_v55_core_mmu": "PASS (6/6 sub-suites incl. 45/45 ASIC MBIST 1K-UOC, Bare latency parity, full Sv39/Svade/Svpbmt/PMP/L1D, V54 bypass 77/77, P1-NEW-1 4/4 FPGA+ASIC)",
+    "sim_v51_redteam": "PASS (9/9 sub-suites: L2 DMA flush, 3x ASIC RF, Base RF wrap4, Core Base/Wrap4/OPT3=0/ASIC 77/77 each + bit-exact resume parity)",
+    "sim_fast": "PASS (42/42 PASS, 0 FAIL, cyc=164937068)"
+  }
+}

@@ -1,0 +1,420 @@
+verilator --cc --exe --build -j 8 \
+	  -Wall -Wno-DECLFILENAME -Wno-UNUSEDPARAM -Iconfig -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/common -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core -Irtl -Irtl/mcu_core -Irtl/mem -Irtl/soc \
+	  --Mdir build/v55_core_mmu/if_fpga -o sim_v55_if_fpga \
+	  --top-module mcu_if_stage -CFLAGS "-O2 -std=c++17" \
+	  /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_pkg.sv rtl/mcu_core/mcu_core_pkg.sv \
+	  rtl/mcu_core/mcu_icache_32k.sv rtl/mcu_core/mcu_if_stage.sv \
+	  verify/tb_v55_if_p1new1.cpp
+python3 /opt/homebrew/Cellar/verilator/5.052/share/verilator/bin/verilator_includer -DVL_INCLUDE_OPT=include Vmcu_if_stage.cpp Vmcu_if_stage___024root__0.cpp Vmcu_if_stage__ConstPool__0__Slow.cpp Vmcu_if_stage___024root__Slow.cpp Vmcu_if_stage___024root__0__Slow.cpp Vmcu_if_stage__Syms__Slow.cpp > Vmcu_if_stage__ALL.cpp
+rm Vmcu_if_stage__ALL.verilator_deplist.tmp
+- V e r i l a t i o n   R e p o r t: Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905
+- Verilator: Built from 0.424 MB sources in 5 modules, into 0.704 MB in 6 C++ files needing 0.001 MB
+- Verilator: Walltime 2.103 s (elab=0.011, cvt=0.051, bld=2.018); cpu 0.090 s on 8 threads; allocated 25.172 MB
+verilator --cc --exe --build -j 8 \
+	  -Wall -Wno-DECLFILENAME -Wno-UNUSEDPARAM -DICS55_POISON_INIT -GASIC_PIPE_OPT=1 -Iconfig -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/common -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core -Irtl -Irtl/mcu_core -Irtl/mem -Irtl/soc -Ipnr/icsprout55_v5_asic/rtl_asic_overrides \
+	  --Mdir build/v55_core_mmu/if_asic -o sim_v55_if_asic \
+	  --top-module mcu_if_stage -CFLAGS "-O2 -std=c++17 -DIS_ASIC_BUILD" \
+	  /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_pkg.sv pnr/icsprout55_v5_asic/rtl_asic_overrides/ics55_sram_sim_models.sv \
+	  pnr/icsprout55_v5_asic/rtl_asic_overrides/ics55_sram_1r1w_helpers.sv rtl/mcu_core/mcu_core_pkg.sv \
+	  pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_icache_32k.sv pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_if_stage.sv \
+	  verify/tb_v55_if_p1new1.cpp
+python3 /opt/homebrew/Cellar/verilator/5.052/share/verilator/bin/verilator_includer -DVL_INCLUDE_OPT=include Vmcu_if_stage.cpp Vmcu_if_stage___024root__0.cpp Vmcu_if_stage__ConstPool__0__Slow.cpp Vmcu_if_stage___024root__Slow.cpp Vmcu_if_stage___024root__0__Slow.cpp Vmcu_if_stage__Syms__Slow.cpp > Vmcu_if_stage__ALL.cpp
+rm Vmcu_if_stage__ALL.verilator_deplist.tmp
+- V e r i l a t i o n   R e p o r t: Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905
+- Verilator: Built from 0.580 MB sources in 19 modules, into 0.846 MB in 6 C++ files needing 0.001 MB
+- Verilator: Walltime 2.144 s (elab=0.014, cvt=0.067, bld=2.036); cpu 0.113 s on 8 threads; allocated 28.344 MB
+verilator --cc --exe --build -j 8 \
+	  -Wall -Wno-DECLFILENAME -GMMU_EN=0 -GPMP_EN=0 -GL1D_CACHE_EN=0 -Iconfig -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/common -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core -Irtl -Irtl/mcu_core -Irtl/mem -Irtl/soc \
+	  --Mdir build/v55_core_mmu/fpga_byp -o sim_v55_fpga_byp \
+	  --top-module mcu_core_top -CFLAGS "-O2 -std=c++17" \
+	  /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_pkg.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/common/mosaic_icg.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_decoder.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_alu.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_branch_cmp.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_branch_target.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_muldiv.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_amo_alu.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_ptw.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_ptw2.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_tlb.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_pmp.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_chimera_nano_mcu_fe.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_tile_l0_bank.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_tile_l0.sv rtl/mcu_core/mcu_core_pkg.sv rtl/mcu_core/mcu_amo_alu.sv rtl/mcu_core/mcu_muldiv_dsp.sv rtl/mcu_core/mcu_bsram_uoc.sv rtl/mcu_core/mcu_bpu.sv rtl/mcu_core/mcu_fp_lane.sv rtl/mcu_core/mcu_fp_divsqrt.sv rtl/mcu_core/mcu_fpr_rf.sv rtl/mcu_core/mcu_vpu_128.sv rtl/mcu_core/mcu_icache_32k.sv rtl/mcu_core/mcu_if_stage.sv rtl/mcu_core/mcu_id_rf_stage.sv rtl/mcu_core/mcu_ex_stage.sv rtl/mem/w4_tile_l0_data_gw5a.sv rtl/mcu_core/mcu_lsu_1p5.sv rtl/mcu_core/mcu_l1d_cache_16k.sv rtl/mcu_core/mcu_mmu_wrap.sv rtl/mcu_core/mcu_csr_pmu_trap.sv rtl/mcu_core/mcu_chimera_ucode_seq.sv rtl/mcu_core/mcu_chimera_fillopt.sv rtl/mcu_core/mcu_chimera_fe.sv rtl/mcu_core/mcu_core_top.sv verify/tb_v55_core_mmu_l1d.cpp
+rm Vmcu_core_top__ALL.verilator_deplist.tmp
+- V e r i l a t i o n   R e p o r t: Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905
+- Verilator: Built from 29.444 MB sources in 46 modules, into 18.887 MB in 24 C++ files needing 0.018 MB
+- Verilator: Walltime 6.323 s (elab=0.165, cvt=2.776, bld=3.060); cpu 3.436 s on 8 threads; allocated 292.141 MB
+verilator --cc --exe --build -j 8 \
+	  -Wall -Wno-DECLFILENAME -GMMU_EN=1 -GPMP_EN=1 -GL1D_CACHE_EN=1 -Iconfig -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/common -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core -Irtl -Irtl/mcu_core -Irtl/mem -Irtl/soc \
+	  --Mdir build/v55_core_mmu/fpga_full -o sim_v55_fpga_full \
+	  --top-module mcu_core_top -CFLAGS "-O2 -std=c++17" \
+	  /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_pkg.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/common/mosaic_icg.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_decoder.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_alu.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_branch_cmp.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_branch_target.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_muldiv.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_amo_alu.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_ptw.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_ptw2.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_tlb.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_pmp.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_chimera_nano_mcu_fe.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_tile_l0_bank.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_tile_l0.sv rtl/mcu_core/mcu_core_pkg.sv rtl/mcu_core/mcu_amo_alu.sv rtl/mcu_core/mcu_muldiv_dsp.sv rtl/mcu_core/mcu_bsram_uoc.sv rtl/mcu_core/mcu_bpu.sv rtl/mcu_core/mcu_fp_lane.sv rtl/mcu_core/mcu_fp_divsqrt.sv rtl/mcu_core/mcu_fpr_rf.sv rtl/mcu_core/mcu_vpu_128.sv rtl/mcu_core/mcu_icache_32k.sv rtl/mcu_core/mcu_if_stage.sv rtl/mcu_core/mcu_id_rf_stage.sv rtl/mcu_core/mcu_ex_stage.sv rtl/mem/w4_tile_l0_data_gw5a.sv rtl/mcu_core/mcu_lsu_1p5.sv rtl/mcu_core/mcu_l1d_cache_16k.sv rtl/mcu_core/mcu_mmu_wrap.sv rtl/mcu_core/mcu_csr_pmu_trap.sv rtl/mcu_core/mcu_chimera_ucode_seq.sv rtl/mcu_core/mcu_chimera_fillopt.sv rtl/mcu_core/mcu_chimera_fe.sv rtl/mcu_core/mcu_core_top.sv verify/tb_v55_core_mmu_l1d.cpp
+rm Vmcu_core_top__ALL.verilator_deplist.tmp
+- V e r i l a t i o n   R e p o r t: Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905
+- Verilator: Built from 29.444 MB sources in 46 modules, into 22.752 MB in 27 C++ files needing 0.020 MB
+- Verilator: Walltime 7.497 s (elab=0.206, cvt=3.384, bld=3.555); cpu 4.133 s on 8 threads; allocated 322.438 MB
+verilator --cc --exe --build -j 8 \
+	  -Wall -Wno-DECLFILENAME -DICS55_POISON_INIT -GASIC_PIPE_OPT=1 -GMMU_EN=1 -GPMP_EN=1 -GL1D_CACHE_EN=1 -Iconfig -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/common -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core -Irtl -Irtl/mcu_core -Irtl/mem -Irtl/soc -Ipnr/icsprout55_v5_asic/rtl_asic_overrides \
+	  --Mdir build/v55_core_mmu/asic_full -o sim_v55_asic_full \
+	  --top-module mcu_core_top -CFLAGS "-O2 -std=c++17" \
+	  /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_pkg.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/common/mosaic_icg.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_decoder.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_alu.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_branch_cmp.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_branch_target.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_muldiv.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_amo_alu.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_ptw.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_ptw2.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_tlb.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_pmp.sv pnr/icsprout55_v5_asic/rtl_asic_overrides/mosaic_chimera_nano_mcu_fe.sv pnr/icsprout55_v5_asic/rtl_asic_overrides/mosaic_tile_l0_bank.sv pnr/icsprout55_v5_asic/rtl_asic_overrides/mosaic_tile_l0.sv pnr/icsprout55_v5_asic/rtl_asic_overrides/ics55_sram_sim_models.sv pnr/icsprout55_v5_asic/rtl_asic_overrides/ics55_sram_1r1w_helpers.sv rtl/mcu_core/mcu_core_pkg.sv rtl/mcu_core/mcu_amo_alu.sv rtl/mcu_core/mcu_muldiv_dsp.sv pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_bsram_uoc.sv pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_bpu.sv rtl/mcu_core/mcu_fp_lane.sv rtl/mcu_core/mcu_fp_divsqrt.sv pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_fpr_rf.sv pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_vpu_128.sv pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_icache_32k.sv pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_if_stage.sv pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_id_rf_stage.sv pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_ex_stage.sv pnr/icsprout55_v5_asic/rtl_asic_overrides/w4_tile_l0_data_ics55.sv pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_lsu_1p5.sv pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_l1d_cache_16k.sv rtl/mcu_core/mcu_mmu_wrap.sv rtl/mcu_core/mcu_csr_pmu_trap.sv rtl/mcu_core/mcu_chimera_ucode_seq.sv rtl/mcu_core/mcu_chimera_fillopt.sv pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_chimera_fe.sv pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_core_top.sv verify/tb_v55_core_mmu_l1d.cpp
+rm Vmcu_core_top__ALL.verilator_deplist.tmp
+- V e r i l a t i o n   R e p o r t: Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905
+- Verilator: Built from 30.694 MB sources in 58 modules, into 22.356 MB in 24 C++ files needing 0.020 MB
+- Verilator: Walltime 7.333 s (elab=0.209, cvt=3.358, bld=3.415); cpu 4.104 s on 8 threads; allocated 330.875 MB
+verilator --cc --exe --build -j 8 \
+	  -Wall -Wno-DECLFILENAME -GRESET_PC=64\'h40000000 -GMMU_EN=0 -GPMP_EN=0 -GL1D_CACHE_EN=0 -Iconfig -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/common -I/Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core -Irtl -Irtl/mcu_core -Irtl/mem -Irtl/soc \
+	  --Mdir build/v55_core_mmu/rt_byp -o sim_v55_rt_byp \
+	  --top-module mcu_core_top -CFLAGS "-O2 -std=c++17" \
+	  /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_pkg.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/common/mosaic_icg.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_decoder.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_alu.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_branch_cmp.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_branch_target.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_muldiv.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_amo_alu.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_ptw.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_ptw2.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_tlb.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_pmp.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_chimera_nano_mcu_fe.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_tile_l0_bank.sv /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/rtl/core/mosaic_tile_l0.sv rtl/mcu_core/mcu_core_pkg.sv rtl/mcu_core/mcu_amo_alu.sv rtl/mcu_core/mcu_muldiv_dsp.sv rtl/mcu_core/mcu_bsram_uoc.sv rtl/mcu_core/mcu_bpu.sv rtl/mcu_core/mcu_fp_lane.sv rtl/mcu_core/mcu_fp_divsqrt.sv rtl/mcu_core/mcu_fpr_rf.sv rtl/mcu_core/mcu_vpu_128.sv rtl/mcu_core/mcu_icache_32k.sv rtl/mcu_core/mcu_if_stage.sv rtl/mcu_core/mcu_id_rf_stage.sv rtl/mcu_core/mcu_ex_stage.sv rtl/mem/w4_tile_l0_data_gw5a.sv rtl/mcu_core/mcu_lsu_1p5.sv rtl/mcu_core/mcu_l1d_cache_16k.sv rtl/mcu_core/mcu_mmu_wrap.sv rtl/mcu_core/mcu_csr_pmu_trap.sv rtl/mcu_core/mcu_chimera_ucode_seq.sv rtl/mcu_core/mcu_chimera_fillopt.sv rtl/mcu_core/mcu_chimera_fe.sv rtl/mcu_core/mcu_core_top.sv verify/tb_v51_core_redteam.cpp
+rm Vmcu_core_top__ALL.verilator_deplist.tmp
+- V e r i l a t i o n   R e p o r t: Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905
+- Verilator: Built from 29.444 MB sources in 46 modules, into 18.887 MB in 24 C++ files needing 0.018 MB
+- Verilator: Walltime 6.324 s (elab=0.183, cvt=2.791, bld=3.011); cpu 3.473 s on 8 threads; allocated 304.141 MB
+=== [v5.5 1/6] MMU_EN=0, L1D=0 Bare Latency Baseline ===
+./build/v55_core_mmu/fpga_byp/sim_v55_fpga_byp --mode=bare-latency --bypass > build/v55_core_mmu/bare_byp.txt && cat build/v55_core_mmu/bare_byp.txt
+
+=== [Suite 1] Bare-Mode Zero-Jitter Latency Parity (MMU_EN=0,L1D=0) ===
+  [PASS] Bare-mode latency kernel completed cleanly
+  BARE_HOT_L0_CYC=267 BARE_ALU_CYC=311 L1D_PASS2_EXT_AR=384 L0_HITS=160 L1D_HITS=0 MMU_WALKS=0 MMU_FAULTS=0
+  [PASS] Hot Tile-L0 128-load checksum exact
+  [PASS] 12 KiB working-set Pass-1 == Pass-2 checksum exact
+  [PASS] Bare M-mode incurs ZERO MMU walks and ZERO MMU faults
+  [PASS] L1D_CACHE_EN=0 bypass has 0 L1D PMU activity
+
+[V55_CORE_MMU_L1D mode=bare-latency] SUMMARY: 5 PASS, 0 FAIL
+=== [v5.5 2/6] MMU_EN=1, L1D=1 Bare Latency Parity & 12 KiB L1D Hit ===
+./build/v55_core_mmu/fpga_full/sim_v55_fpga_full --mode=bare-latency > build/v55_core_mmu/bare_full.txt && cat build/v55_core_mmu/bare_full.txt
+
+=== [Suite 1] Bare-Mode Zero-Jitter Latency Parity (MMU_EN=1,L1D=1) ===
+  [PASS] Bare-mode latency kernel completed cleanly
+  BARE_HOT_L0_CYC=267 BARE_ALU_CYC=311 L1D_PASS2_EXT_AR=0 L0_HITS=160 L1D_HITS=384 MMU_WALKS=0 MMU_FAULTS=0
+  [PASS] Hot Tile-L0 128-load checksum exact
+  [PASS] 12 KiB working-set Pass-1 == Pass-2 checksum exact
+  [PASS] Bare M-mode incurs ZERO MMU walks and ZERO MMU faults
+  [PASS] 12 KiB working-set overflows 8 KiB Tile-L0 and hits 100% in 16 KiB L1D (0 external AR)
+
+[V55_CORE_MMU_L1D mode=bare-latency] SUMMARY: 5 PASS, 0 FAIL
+BARE_PARITY: bypass=(267,311) full=(267,311)
+=== [v5.5 3/6] FPGA Core Full MMU/Sv39/Svade/Svpbmt/PMP/L1D/Chimera Security Suite ===
+./build/v55_core_mmu/fpga_full/sim_v55_fpga_full --mode=mmu-full
+
+=== [T2.1 / T2.3 / T2.4] Sv39 4K+2M, M/S/U, medeleg, SUM/MXR/MPRV, Svade, W^X ===
+  [PASS] T2.1/T2.3/T2.4 kernel ran to completion (39 telemetry values)
+  [PASS] T2.1A Sv39 4 KiB & 2 MiB superpage I-fetch/load/store (VA!=PA) + S-ECALL(9)
+  [PASS] T2.1B SRET -> U-mode exec/data -> U-ECALL(8) delegated via medeleg to stvec (SPP=0)
+  [PASS] T2.3A mstatus.SUM=0 faults U-page(13, 0 transient) & SUM=1 succeeds
+  [PASS] T2.3B mstatus.MXR=0 faults X-only page(13, 0 transient) & MXR=1 succeeds
+  [PASS] T2.4A Svade A=0 load fault(13) & D=0 load-ok/store-fault(15, mem intact)
+  [PASS] T2.4B W^X RO store(15), non-X fetch(12) & Svade A=0 fetch(12)
+  [PASS] T2.4C Non-canonical VA(13), reserved W=1/R=0 PTE(13) & PBMTE=0 PBMT!=0 fault(13)
+  [PASS] T2.1C Trap controls TSR(SRET), TVM(satp & SFENCE.VMA), TW(WFI), & S-mode MRET -> mcause=2
+  [PASS] T2.3C MPRV=1(MPP=S) Sv39 load/store, MRET(MPP=S) clears MPRV, & M-ECALL(11)
+
+=== [T2.2 / T2.5] ASID+G, SFENCE.VMA 4 Forms, PTW STB-Drain, Svpbmt NC/IO ===
+  [PASS] T2.2/T2.5 kernel ran to completion (23 telemetry values)
+  [PASS] T2.2A ASID isolation (ASID 1 vs ASID 2 same VA -> distinct PAs without SFENCE)
+  [PASS] T2.2B G=1 survives SFENCE.VMA(x0,asid2) while ASID2 flushes; SFENCE.VMA(va,x0) flushes G=1
+  [PASS] T2.2C SFENCE.VMA(va,asid) + PTW waits for posted STB drain under STB_LAG=12 (watch_ord_ok=1)
+  [PASS] T2.5A Svpbmt NC (pbmt=1) bypasses Tile-L0 (0/0) AND L1D (0/0) across 4 loads
+  [PASS] T2.5B Svpbmt IO (pbmt=2) drains STB under STB_LAG=10 and bypasses Tile-L0 & L1D (0/0)
+
+=== [T2.6 / T2.7] PMP Enforcement (1/5/7, AMO-RO, L=1) & L1D 16K + ARLEN=3 + CSRs ===
+  [PASS] T2.6/T2.7 kernel ran to completion (38 telemetry values)
+  [PASS] T2.6A PMP NA4 RO: load OK, store faults(7), AMOADD.W faults(7, mem & rd intact)
+  [PASS] T2.6B PMP TOR NONE (Bare): load(5), store(7), fetch(1) denied with 0 transient data
+  [PASS] T2.6C Sv39 -> PMP order: VA->PA_PMP_TOR0 denied (5/1), mtval=VA, ZERO bus ARs
+  [PASS] T2.6D PMP L=1 NAPOT lock enforced in M-mode (store traps 7, unlock write ignored)
+  [PASS] T2.7A XIP Flash 4-beat ARLEN=3 refill -> L1D hit returns 256b fill256 (0 external AR)
+  [PASS] T2.7B QSPI PSRAM ARLEN=3 refill + write-through byte/word update-on-hit coherent
+  [PASS] T2.7C L1D 2-way set associativity (2 ways resident, 0 AR) + FENCE.I flush verified
+  [PASS] T2.7D CSRs 0x7E5..0x7EA match top-level L1D & MMU PMU outputs bit-exact
+
+=== [T2.8] Chimera Security Gate: (1) 66-bit OOB -> (2) Sv39 -> (3) PMP ===
+  [PASS] T2.8 Chimera Security Gate kernel ran to completion (31 telemetry values)
+  [PASS] T2.8A Chimera guest valid Sv39 VA!=PA load+add executes cleanly (0x12345678*2=0x2468ACF0)
+  [PASS] T2.8B (1) Chimera 66-bit OOB traps mcause=20 BEFORE Sv39 (0 walks/faults/L0/L1D, r1/r2 canary intact)
+  [PASS] T2.8C (2) Chimera in-bounds -> Sv39 fault(13): 0 transient data to r1/r2, 0 Tile-L0/L1D alloc
+  [PASS] T2.8D (2) Chimera in-bounds -> Sv39 RO store fault(15), backing PA untouched
+  [PASS] T2.8E (3) Chimera -> Sv39 -> PMP deny(5): 0 bus AR, 0 Tile-L0/L1D alloc, r1/r2 canary intact
+
+=== [P0-1] TEST_P0_1_UOC_REVOCATION (SFENCE / ASID / PMP / M-mode UOC flush) ===
+  [PASS] P0-1 kernel ran to completion (16 telemetry values)
+  [PASS] P0-1A Warm UOC + PTE.X=0 + SFENCE.VMA -> mcause=12 at VA_GCODE (0 stale UOC exec)
+  [PASS] P0-1B Warm UOC + satp ASID 1->2 at identical VA -> Tenant B 0x22 (0 cross-ASID hit)
+  [INFO P0-1C] M-mode (priv_change=0) cyc: warm1=132 after_sfence=213 warm2=132 after_satp=213
+  [PASS] P0-1C M-mode (priv_change=0): SFENCE.VMA & satp write each flush u_bsram_uoc immediately
+  [PASS] P0-1D M-mode (priv_change=0): Locked PMP L=1 X=0 flushes u_bsram_uoc -> mcause=1 at PA_GCODE_M
+
+=== [P0-2] TEST_P0_2_ZOMBIE_IBUF_TRAP (Concurrent IBUF refill abort + stvec IMMU/AXI4) ===
+  [PASS] P0-2 kernel ran to completion (13 telemetry values)
+  [PASS] P0-2A Concurrent guest store fault during active IBUF imem_ar -> stvec clean (IBUF_ABORT_DRAIN)
+  [PASS] P0-2B Concurrent guest store fault during cold IBUF_XL0 walk -> stvec clean (immu_cancel_o)
+  [PASS] P0-2C Post-abort guest fetch & imem AXI4 protocol integrity 100% clean
+
+=== [P0-3] TEST_P0_3_ASIC_BOOTROM_REDIR (Stage-0 BootROM EX Redirects under ASIC_PIPE_OPT=1) ===
+  [PASS] P0-3 BootROM redirect kernel ran to completion (5 telemetry hashes)
+  [PASS] P0-3A All 5 Stage-0 BootROM EX redirects (+8B/+12B/+16B/+24B BNE & JALR) bit-exact under ASIC_PIPE_OPT=1
+
+=== [P1-1] TEST_P1_1_SATP_WRITE_FLUSH_IBUF (csrw satp IBUF flush & LR/SC clear) ===
+  [PASS] P1-1 kernel ran to completion (7 telemetry values)
+  [PASS] P1-1A Sv39 ASID switch at 0x0800_0FF8 flushes IBUF synchronously (+0xFFC executes ASID 2!)
+  [PASS] P1-1B Sv39->Bare (csrw satp, x0) at non-npipe VA flushes IBUF (0 stale +4 exec, mcause=1)
+  [PASS] P1-1C LR.D -> csrw satp -> SC.D fails cleanly (host_rsv_clr_q synchronous clear)
+
+=== [P1-2] TEST_P1_2_GUEST_PAGE_BOUNDARY_AND_NA4_PMP (Page boundary + NA4 PMP + exact tval) ===
+  [PASS] P1-2 kernel ran to completion (12 telemetry values)
+  [PASS] P1-2A 16-bit Thumb-2 op at 0x...FFE (next page UNMAPPED) executes cleanly with 0 false fault
+  [PASS] P1-2B 32-bit Thumb-2 op at 0x...FFE crossing into unmapped 0x...000 -> mcause=12, exact mtval=0x...000
+  [PASS] P1-2C 4B NA4 PMP deny [+4..+7]: 16-bit at +2 OK; 32-bit at +2 -> mcause=1, exact mtval=+4
+  [PASS] P1-2D 1-byte Wasm op at 0x...FFF (next page UNMAPPED) OK; 2-byte op at 0x...FFF -> mcause=12, mtval=0x...000
+
+=== [P2-NEW-1] TEST_P2_NEW_1_LEB64_PAGE_BOUNDARY (7B/8B i64.const at 0xFFA/0xFF9 + W^X) ===
+  [PASS] P2-NEW-1 kernel ran to completion (15 telemetry values)
+  [PASS] P2-NEW-1A 7B+ i64.const at 0x...FFA -> unmapped 0x...000 traps mcause=12, mtval=0x...000 (not 13)
+  [PASS] P2-NEW-1B 8B+ i64.const at 0x...FF9 (guest_bytes_q[55]=1) -> unmapped 0x...000 traps mcause=12, mtval=0x...000
+  [PASS] P2-NEW-1C 7B i64.const at 0x...FF9 (guest_bytes_q[55]=0) retires cleanly (0 false fault; mepc=0x...000)
+  [PASS] P2-NEW-1D W^X: 7B@0xFFA & 8B@0xFF9 -> mapped R=1,X=0 page both trap mcause=12, mtval=0x...000
+
+=== [P1-NEW-1] TEST_P1_NEW_1_ICFILL_TO_NC_STVEC (Aborted NPIPE ic_fill + Svpbmt NC stvec) ===
+  [PASS] P1-NEW-1 core kernel ran to completion (6 telemetry values)
+  [PASS] P1-NEW-1E Aborted NPIPE ic_fill overlapping Svpbmt NC stvec (IBUF_RD0) executes cleanly (0 AXI4 desync)
+
+[V55_CORE_MMU_L1D mode=mmu-full] SUMMARY: 58 PASS, 0 FAIL
+=== [v5.5 4/6] 55nm ASIC Core (ASIC_PIPE_OPT=1, POISON_INIT) 45/45 MBIST (1K UOC) + Full MMU/L1D Suite ===
+./build/v55_core_mmu/asic_full/sim_v55_asic_full --mode=mbist63
+
+=== [Suite 3] 63/63 ASIC ECOS Hard-SRAM MBIST Collar Sweep (incl. L1D 9..13) ===
+  [PASS] MBIST table contains exact ECOS hard-SRAM macros (39 non-UOC + 6*UOC_DBANKS UOC)
+  Phase 0 (0xA5A5 unique-tag, dft_scan_en_i=0): 45 / 45 ECOS hard-SRAM macros bit-exact PASS
+  Phase 1 (0x5A5A complement, dft_scan_en_i=0): 45 / 45 ECOS hard-SRAM macros bit-exact PASS
+  [PASS] ECOS hard-SRAM MBIST sweep (all checks PASS, 0 FAIL, 0 aliasing)
+
+[V55_CORE_MMU_L1D mode=mbist63] SUMMARY: 2 PASS, 0 FAIL
+./build/v55_core_mmu/asic_full/sim_v55_asic_full --mode=mmu-full
+
+=== [T2.1 / T2.3 / T2.4] Sv39 4K+2M, M/S/U, medeleg, SUM/MXR/MPRV, Svade, W^X ===
+  [PASS] T2.1/T2.3/T2.4 kernel ran to completion (39 telemetry values)
+  [PASS] T2.1A Sv39 4 KiB & 2 MiB superpage I-fetch/load/store (VA!=PA) + S-ECALL(9)
+  [PASS] T2.1B SRET -> U-mode exec/data -> U-ECALL(8) delegated via medeleg to stvec (SPP=0)
+  [PASS] T2.3A mstatus.SUM=0 faults U-page(13, 0 transient) & SUM=1 succeeds
+  [PASS] T2.3B mstatus.MXR=0 faults X-only page(13, 0 transient) & MXR=1 succeeds
+  [PASS] T2.4A Svade A=0 load fault(13) & D=0 load-ok/store-fault(15, mem intact)
+  [PASS] T2.4B W^X RO store(15), non-X fetch(12) & Svade A=0 fetch(12)
+  [PASS] T2.4C Non-canonical VA(13), reserved W=1/R=0 PTE(13) & PBMTE=0 PBMT!=0 fault(13)
+  [PASS] T2.1C Trap controls TSR(SRET), TVM(satp & SFENCE.VMA), TW(WFI), & S-mode MRET -> mcause=2
+  [PASS] T2.3C MPRV=1(MPP=S) Sv39 load/store, MRET(MPP=S) clears MPRV, & M-ECALL(11)
+
+=== [T2.2 / T2.5] ASID+G, SFENCE.VMA 4 Forms, PTW STB-Drain, Svpbmt NC/IO ===
+  [PASS] T2.2/T2.5 kernel ran to completion (23 telemetry values)
+  [PASS] T2.2A ASID isolation (ASID 1 vs ASID 2 same VA -> distinct PAs without SFENCE)
+  [PASS] T2.2B G=1 survives SFENCE.VMA(x0,asid2) while ASID2 flushes; SFENCE.VMA(va,x0) flushes G=1
+  [PASS] T2.2C SFENCE.VMA(va,asid) + PTW waits for posted STB drain under STB_LAG=12 (watch_ord_ok=1)
+  [PASS] T2.5A Svpbmt NC (pbmt=1) bypasses Tile-L0 (0/0) AND L1D (0/0) across 4 loads
+  [PASS] T2.5B Svpbmt IO (pbmt=2) drains STB under STB_LAG=10 and bypasses Tile-L0 & L1D (0/0)
+
+=== [T2.6 / T2.7] PMP Enforcement (1/5/7, AMO-RO, L=1) & L1D 16K + ARLEN=3 + CSRs ===
+  [PASS] T2.6/T2.7 kernel ran to completion (38 telemetry values)
+  [PASS] T2.6A PMP NA4 RO: load OK, store faults(7), AMOADD.W faults(7, mem & rd intact)
+  [PASS] T2.6B PMP TOR NONE (Bare): load(5), store(7), fetch(1) denied with 0 transient data
+  [PASS] T2.6C Sv39 -> PMP order: VA->PA_PMP_TOR0 denied (5/1), mtval=VA, ZERO bus ARs
+  [PASS] T2.6D PMP L=1 NAPOT lock enforced in M-mode (store traps 7, unlock write ignored)
+  [PASS] T2.7A XIP Flash 4-beat ARLEN=3 refill -> L1D hit returns 256b fill256 (0 external AR)
+  [PASS] T2.7B QSPI PSRAM ARLEN=3 refill + write-through byte/word update-on-hit coherent
+  [PASS] T2.7C L1D 2-way set associativity (2 ways resident, 0 AR) + FENCE.I flush verified
+  [PASS] T2.7D CSRs 0x7E5..0x7EA match top-level L1D & MMU PMU outputs bit-exact
+
+=== [T2.8] Chimera Security Gate: (1) 66-bit OOB -> (2) Sv39 -> (3) PMP ===
+  [PASS] T2.8 Chimera Security Gate kernel ran to completion (31 telemetry values)
+  [PASS] T2.8A Chimera guest valid Sv39 VA!=PA load+add executes cleanly (0x12345678*2=0x2468ACF0)
+  [PASS] T2.8B (1) Chimera 66-bit OOB traps mcause=20 BEFORE Sv39 (0 walks/faults/L0/L1D, r1/r2 canary intact)
+  [PASS] T2.8C (2) Chimera in-bounds -> Sv39 fault(13): 0 transient data to r1/r2, 0 Tile-L0/L1D alloc
+  [PASS] T2.8D (2) Chimera in-bounds -> Sv39 RO store fault(15), backing PA untouched
+  [PASS] T2.8E (3) Chimera -> Sv39 -> PMP deny(5): 0 bus AR, 0 Tile-L0/L1D alloc, r1/r2 canary intact
+
+=== [P0-1] TEST_P0_1_UOC_REVOCATION (SFENCE / ASID / PMP / M-mode UOC flush) ===
+  [PASS] P0-1 kernel ran to completion (16 telemetry values)
+  [PASS] P0-1A Warm UOC + PTE.X=0 + SFENCE.VMA -> mcause=12 at VA_GCODE (0 stale UOC exec)
+  [PASS] P0-1B Warm UOC + satp ASID 1->2 at identical VA -> Tenant B 0x22 (0 cross-ASID hit)
+  [INFO P0-1C] M-mode (priv_change=0) cyc: warm1=180 after_sfence=244 warm2=178 after_satp=244
+  [PASS] P0-1C M-mode (priv_change=0): SFENCE.VMA & satp write each flush u_bsram_uoc immediately
+  [PASS] P0-1D M-mode (priv_change=0): Locked PMP L=1 X=0 flushes u_bsram_uoc -> mcause=1 at PA_GCODE_M
+
+=== [P0-2] TEST_P0_2_ZOMBIE_IBUF_TRAP (Concurrent IBUF refill abort + stvec IMMU/AXI4) ===
+  [PASS] P0-2 kernel ran to completion (13 telemetry values)
+  [PASS] P0-2A Concurrent guest store fault during active IBUF imem_ar -> stvec clean (IBUF_ABORT_DRAIN)
+  [PASS] P0-2B Concurrent guest store fault during cold IBUF_XL0 walk -> stvec clean (immu_cancel_o)
+  [PASS] P0-2C Post-abort guest fetch & imem AXI4 protocol integrity 100% clean
+
+=== [P0-3] TEST_P0_3_ASIC_BOOTROM_REDIR (Stage-0 BootROM EX Redirects under ASIC_PIPE_OPT=1) ===
+  [PASS] P0-3 BootROM redirect kernel ran to completion (5 telemetry hashes)
+  [PASS] P0-3A All 5 Stage-0 BootROM EX redirects (+8B/+12B/+16B/+24B BNE & JALR) bit-exact under ASIC_PIPE_OPT=1
+
+=== [P1-1] TEST_P1_1_SATP_WRITE_FLUSH_IBUF (csrw satp IBUF flush & LR/SC clear) ===
+  [PASS] P1-1 kernel ran to completion (7 telemetry values)
+  [PASS] P1-1A Sv39 ASID switch at 0x0800_0FF8 flushes IBUF synchronously (+0xFFC executes ASID 2!)
+  [PASS] P1-1B Sv39->Bare (csrw satp, x0) at non-npipe VA flushes IBUF (0 stale +4 exec, mcause=1)
+  [PASS] P1-1C LR.D -> csrw satp -> SC.D fails cleanly (host_rsv_clr_q synchronous clear)
+
+=== [P1-2] TEST_P1_2_GUEST_PAGE_BOUNDARY_AND_NA4_PMP (Page boundary + NA4 PMP + exact tval) ===
+  [PASS] P1-2 kernel ran to completion (12 telemetry values)
+  [PASS] P1-2A 16-bit Thumb-2 op at 0x...FFE (next page UNMAPPED) executes cleanly with 0 false fault
+  [PASS] P1-2B 32-bit Thumb-2 op at 0x...FFE crossing into unmapped 0x...000 -> mcause=12, exact mtval=0x...000
+  [PASS] P1-2C 4B NA4 PMP deny [+4..+7]: 16-bit at +2 OK; 32-bit at +2 -> mcause=1, exact mtval=+4
+  [PASS] P1-2D 1-byte Wasm op at 0x...FFF (next page UNMAPPED) OK; 2-byte op at 0x...FFF -> mcause=12, mtval=0x...000
+
+=== [P2-NEW-1] TEST_P2_NEW_1_LEB64_PAGE_BOUNDARY (7B/8B i64.const at 0xFFA/0xFF9 + W^X) ===
+  [PASS] P2-NEW-1 kernel ran to completion (15 telemetry values)
+  [PASS] P2-NEW-1A 7B+ i64.const at 0x...FFA -> unmapped 0x...000 traps mcause=12, mtval=0x...000 (not 13)
+  [PASS] P2-NEW-1B 8B+ i64.const at 0x...FF9 (guest_bytes_q[55]=1) -> unmapped 0x...000 traps mcause=12, mtval=0x...000
+  [PASS] P2-NEW-1C 7B i64.const at 0x...FF9 (guest_bytes_q[55]=0) retires cleanly (0 false fault; mepc=0x...000)
+  [PASS] P2-NEW-1D W^X: 7B@0xFFA & 8B@0xFF9 -> mapped R=1,X=0 page both trap mcause=12, mtval=0x...000
+
+=== [P1-NEW-1] TEST_P1_NEW_1_ICFILL_TO_NC_STVEC (Aborted NPIPE ic_fill + Svpbmt NC stvec) ===
+  [PASS] P1-NEW-1 core kernel ran to completion (6 telemetry values)
+  [PASS] P1-NEW-1E Aborted NPIPE ic_fill overlapping Svpbmt NC stvec (IBUF_RD0) executes cleanly (0 AXI4 desync)
+
+[V55_CORE_MMU_L1D mode=mmu-full] SUMMARY: 58 PASS, 0 FAIL
+=== [v5.5 5/6] MMU_EN=0, L1D=0 Exact v5.4 Red-Team Regression ===
+./build/v55_core_mmu/rt_byp/sim_v55_rt_byp build/v51_redteam/fw_v51_redteam.bin V54_BYPASS_PARITY
+=== W1.5-v5.3 A0 Core Directed Red-Team Regression Suite ===
+
+=== [Test 4 / P1-1 & P1-4] Pipe-1 FP Squash on AXI Fault + Zacas Failed-CAS RO ===
+  [INFO] P1-1 2-cyc fault: cause=5 f4=0x000000003F800000 fflags=0x0000000000000000 FS=2 dual_delta=1
+  [PASS] P1-1 (2-cyc AXI fault): LW+FADD.S dual-issued and trapped EXC_LOAD_ACCESS at exact LW PC
+  [PASS] P1-1 (2-cyc AXI fault): younger Pipe-1 FADD.S squashed (f4, fflags, mstatus.FS=Clean untouched)
+  [INFO] P1-1 8-cyc fault: cause=5 f4=0x000000003F800000 fflags=0x0000000000000000 FS=2
+  [PASS] P1-1 (8-cyc AXI fault): LW+FADD.S dual-issued and trapped EXC_LOAD_ACCESS at exact LW PC
+  [PASS] P1-1 (8-cyc AXI fault): held Pipe-1 FADD.S squashed cleanly (f4, fflags, mstatus.FS=Clean untouched)
+  [PASS] P1-1 positive control (8-cyc valid AXI): held Pipe-1 FADD.S commits 5.5f & mstatus.FS=Dirty
+  [INFO] P1-4 fail AMOCAS.W RO: ret=0xFFFFFFFF88776655 trapped=0 ro_aw=0
+  [PASS] P1-4 failed AMOCAS.W on RO: 0 AW/W txns, 0 traps, exact sign-extended loaded word
+  [PASS] P1-4 failed AMOCAS.D on RO: 0 AW/W txns, 0 traps, exact loaded dword
+  [PASS] P1-4 failed AMOCAS.B on RO: 0 AW/W txns, 0 traps, exact sign-extended loaded byte
+  [INFO] P1-4 fail AMOCAS.W DMA race: ret=0x0000000012345678 mem_after=0x00000000DEADC0DE
+  [PASS] P1-4 failed AMOCAS.W under DMA race: concurrent DMA write (0xDEADC0DE) NOT clobbered
+  [PASS] P1-4 positive control: succeeding AMOCAS.W returns old value & commits swap value
+
+=== [Test 2 / P0-2 & P1-5] ARMv7-M 32-bit RRX/RRXS & Lossless DFE ===
+  [PASS] Loaded production Cortex-M3 Thumb-2 pack (R16 CRC-32C active)
+  [PASS] P0-2 standalone RRXS (lsrs; rrxs; adcs) exact across all (C_in, Rm[0]) cold+warm
+  [PASS] P0-2 standalone RRX (S=0) shifts in C_in=1 and preserves APSR.C=1
+  [INFO] P0-2 warm loop adds.w ..., rrx: got=0x0000000080000110 exp=0x80000110
+  [PASS] P0-2 warm UOC (lsrs; adds.w r3, r4, r5, rrx): exact RRX operand & Opt 2 DFE preserves C write
+  [PASS] P0-2 orrs.w r3, r4, r5, rrx computes {C_in, r5>>1} and updates C=r5[0]
+  [PASS] P0-2 adcs.w r3, r4, r5, rrx uses C_in=1 for BOTH RRX shifter and ADC carry-in
+  [INFO] P1-5 MTI IRQ at PC_1 (adds r0,#1 | cmp r0,#9): hits=3 bad_nzcv=0
+  [PASS] P1-5 MTI IRQ at PC_1 between non-fused DFE pair observes exact architectural NZCV=0x0 (NOT stale 0x8)
+
+=== [Test 1 / P0-1] T2-SWAP Precise Exceptions & Lazy-Zero Integrity ===
+  [PASS] Loaded production Cortex-M3 Thumb-2 pack (R16 CRC-32C active)
+  [INFO] P0-1A T2-SWAP OOB: cause=20 mepc=0x0000000040030002 exp_pc1=0x0000000040030002 tval=0x0000000000000200 r2=0x0000000000000000 r4=0x0000000011223344 nzcv=0x0000000000000006
+  [PASS] P0-1A T2-SWAP OOB: EXC_CHIM_OOB reports exact op1_pc (mepc==PC_1) & mtval==0x200
+  [PASS] P0-1A T2-SWAP OOB: older op0 (Pipe-1) committed r2=0 & NZCV=0x6 (Z=1,C=1) while r4 untouched
+  [INFO] P0-1A T2-SWAP OOB resume: cause=27 ret=0x00000000AABBCCDD exp=0xAABBCCDD
+  [PASS] P0-1A T2-SWAP OOB resume after linmem grow finishes bit-exact (0xAABBCCDD == OPT3=0)
+  [INFO] P0-1B T2-SWAP AXI err: cause=5 mepc=0x0000000040030002 tval=0x0000000080000070 r2=0x0000000080000000 nzcv=0x0000000000000009
+  [PASS] P0-1B T2-SWAP AXI err: EXC_LOAD_ACCESS reports exact op1_pc (mepc==PC_1) & mtval==0x80000070
+  [PASS] P0-1B T2-SWAP AXI err: older op0 (Pipe-1) committed r2=0x80000000 & NZCV=0x9 cleanly
+  [PASS] Loaded production Wasm pack (R16 CRC-32C active)
+  [INFO] P0-1C Wasm OP_SUPER T2-SWAP OOB: cause=20 mepc=0x0000000040030047 exp_op1=0x0000000040030047 (op0=0x0000000040030040) tval=0x0000000000000200
+  [PASS] P0-1C Wasm OP_SUPER T2-SWAP OOB: mepc==op1_pc & mtval==0x200 (NOT op0_pc)
+  [INFO] P0-1C Wasm resume: cause=27 ret=0x00000000AABBCCE4 exp=0x00000000AABBCCE4
+  [PASS] P0-1C Wasm OP_SUPER T2-SWAP resume: ZERO stale lazy-zero leak (7 + 0xAABBCCDD == OPT3=0)
+
+=== [Test 6 / P2-NEW-1] Resumable Demand-Paging (IT pred_blk, Spilled osp_mem, gcstk Guard) ===
+  [PASS] Loaded production Cortex-M3 Thumb-2 pack (R16 CRC-32C active)
+  [INFO] P2-NEW-1A1 ITE EQ resume: cause=20 epc=0x0000000040030004 tv=0x0000000000000200 res_cause=27 r0=0x00000000AABBCCDD r2=0x0000000000000100
+  [PASS] P2-NEW-1(a1) ITE EQ; LDREQ OOB; ADDNE resume: LDREQ executes (0xAABBCCDD) & ADDNE skipped (r2=0x100)
+  [INFO] P2-NEW-1A2 LDR+ITT NE resume: cause=20 epc=0x0000000040030002 tv=0x0000000000000200 res_cause=27 r0=0x00000000AABBCCDD r2=0x0000000000000200
+  [PASS] P2-NEW-1(a2) LDR OOB + ITT NE resume: pred_blk restored to 0 (r0=0xAABBCCDD, r2=0x200)
+  [PASS] Loaded production Wasm pack (R16 CRC-32C active)
+  [INFO] P2-NEW-1B1 Wasm osp_mem+drop resume: cause=20 epc=0x000000004003003A res=27 ret=0x0000000000000044 mem200=0x0000000000000025
+  [PASS] P2-NEW-1(b1) Wasm spilled osp_mem + i32.store OOB + drop resume: ret=0x44 & [0x200]=0x25
+  [INFO] P2-NEW-1B2 Wasm osp_mem+RAT_FILL resume: cause=20 epc=0x000000004003009A res=27 ret=0x0000000000000033 mem200=0x0000000000000026
+  [PASS] P2-NEW-1(b2) Wasm spilled osp_mem + i32.store OOB + RAT_FILL resume: ret=0x33 & [0x200]=0x26
+  [INFO] P2-NEW-1C1 Wasm i32.load+br_if+end+block resume: cause=20 res=27 ret=0x0000000000000035
+  [PASS] P2-NEW-1(c1) Wasm i32.load OOB + br_if + end; block resume preserves gcstk frame (ret=0x35)
+  [INFO] P2-NEW-1C2 Wasm i32.load+end+block resume: cause=20 res=27 ret=0x00000000AABBCCEE
+  [PASS] P2-NEW-1(c2) Wasm non-spec i32.load OOB + end; block stalls push & resumes bit-exact
+
+=== [Test 5A / P1-2] Full-Core Cross-Guest Register Isolation (Banks 1..15) ===
+  [PASS] Loaded production Cortex-M3 Thumb-2 pack (R16 CRC-32C active)
+  [PASS] P1-2 Thumb-2 Guest A populated Bank 2 r0..r12 with secret 0xCAFEBABE
+  [INFO] P1-2 Thumb-2 Guest B unwritten r4..r12 OR = 0x0000000000000000
+  [PASS] P1-2 Thumb-2 Guest B reads exact 0 across unwritten Bank 2 r4..r12 (0 secret/poison leak)
+  [PASS] Loaded production Wasm pack (R16 CRC-32C active)
+  [PASS] P1-2 Wasm Guest A populated Bank 1 globals[0..7] & Bank 2 locals[0..11] with 0xCAFEBABE
+  [INFO] P1-2 Wasm Guest B unwritten globals+locals OR = 0x0000000000000000
+  [PASS] P1-2 Wasm Guest B reads exact 0 across unwritten Bank 1 globals & Bank 2 locals (0 secret/poison leak)
+
+=== [Test 8 / A0-P0-01 & A0-P1-01] VRF Isolation, vsp Faults, v128 Locals & Live ICG ===
+  [PASS] Loaded production Wasm pack (R16 CRC-32C active)
+  [PASS] A0-P0-01A VRF cross-guest flush: Guest B v128.store & extract_lane read exact 0 (no secret/poison leak)
+  [PASS] A0-P0-01B vsp_q underflow traps EXC_CHIM_UNKNOWN_OP(21) on unary/binary/ternary v128 ops
+  [PASS] A0-P0-01C vsp_q overflow (17th push at vsp==16) traps EXC_CHIM_UNKNOWN_OP(21) without wrapping
+  [PASS] A0-P0-01D v128 locals zeroed across sequential callee calls (callee 2 sees 0, not callee 1 v1 secret)
+  [PASS] R2-A0-P2-02A Caller v128 local & vsp_q preserved bit-exact across scalar callee OP_CALL/OP_RET
+  [PASS] R2-A0-P2-02B Nested callee overlapping caller live v128 local fails closed with mcause=21 (0 silent clobber)
+  [PASS] A0-P1-01 Live gated vpu_fp_clk_w wakes cleanly from FS=Off/VS=Off (f32.add + i32x4.add exact)
+
+=== [Test 9 / A0-P0-02] Guest Code-Fetch, BX r0, B.N, Fallthrough & LEB64/CF OOB ===
+  [PASS] Loaded production Cortex-M3 Thumb-2 pack (R16 CRC-32C active)
+  [PASS] A0-P0-02A Thumb-2 BX r0 escape (Host RAM, BootROM, upper edge, rel OOB) traps mcause=20 w/ 0 OOB AXI reads
+  [PASS] A0-P0-02B Thumb-2 B.N OOB & sequential fallthrough past CODE_LIM trap mcause=20 w/ 0 OOB AXI reads
+  [PASS] Loaded production Wasm pack (R16 CRC-32C active)
+  [PASS] A0-P0-02C Wasm FE_LEB64 OOB & FE_CF_RD OOB trap EXC_CHIM_OOB(20) before any OOB read
+
+=== [Test 10 / A0-P0-03] UOC & BPU Cross-Tenant Flush / Epoch Rotation ===
+  [PASS] Loaded production Cortex-M3 Thumb-2 pack (R16 CRC-32C active)
+  [INFO] A0-P0-03: ca1=27 ca2=27 m_warm=0 cb=27 vb=0x0000000000000099 m_b_delta=2 wrap_ok=1
+  [PASS] A0-P0-03 Cross-tenant chim_guest_flush flushes UOC (Tenant B=0x99, NO fence.i) & rotates/scrubs BPU epoch
+
+=== [Test 11 / A0-P0-04 & A0-P2-03] Misaligned LR/SC/AMO, Reservation Precision & AMOCAS.Q ===
+  [PASS] A0-P0-04A Misaligned LR(mcause=4) & SC/AMO/AMOCAS.H/Q(mcause=6) trap cleanly w/ 0 rd/mem side effects
+  [PASS] A0-P0-04B LR/SC {adr[63:2], size} precision: +0/+4 & .D/.W mismatch fail, overlap clears, exact succeeds
+  [PASS] A0-P2-03 Zacas AMOCAS.Q: RO fail(0 AW), RAM pass, x0 pairs, and odd-reg illegal(mcause=2) all exact
+
+=== [Test 12 / A0-P1-02] FENCE.I Aborted Burst Guard & NPIPE EXC_INSN_ACCESS_FAULT ===
+  [PASS] A0-P1-02A NPIPE imem_rresp=SLVERR traps precisely EXC_INSN_ACCESS(1) at exact fault_pc
+  [PASS] A0-P1-02B FENCE.I stalls until burst drains & blocks aborted pre-FENCE.I line (returns 0x22, not stale 0x11)
+
+=== [Test 13 / A0-P1-03] Posted STB BRESP + L0 Flash-Inv & Split Store Atomic Fault ===
+  [PASS] A0-P1-03A Posted STB BRESP=SLVERR sets CSR 0x7E4, flash-invalidates L0 (no phantom data), clears cleanly
+  [PASS] A0-P1-03B Split SD across DDR3->BootROM traps atomically (0 Beat-0 AW, [0x7FFFFFF8] intact, mtval=0x80000000)
+  [PASS] A0-P1-03C Split SD Beat-2 BRESP=SLVERR traps mcause=7 with exact Beat-2 mtval (not Beat-0)
+
+=== [Test 14 / A0-P1-04] Wasm Div/Rem Traps, INT_MIN/-1, FP NaN Min/Max & Trunc Traps ===
+  [PASS] Loaded production Wasm pack (R16 CRC-32C active)
+  [PASS] A0-P1-04A Wasm i32/i64 div/0 & INT_MIN/-1 trap 21; rem_s(INT_MIN,-1)==0; normal div exact
+  [PASS] A0-P1-04B Wasm f32.min/max NaN->qNaN, trunc(NaN/Inf/OOR) traps 21, native RV fmin.s preserved
+
+=== [Test 15 / A0-P1-05] Thumb-2 PUSH/LDMIA Atomic I08 Span Check (0 sp/rN Clobber) ===
+  [PASS] Loaded production Cortex-M3 Thumb-2 pack (R16 CRC-32C active)
+  [PASS] A0-P1-05 Thumb-2 PUSH underflow/OOB & LDMIA OOB trap mcause=20 w/ 0 sp/rN/mem clobber; valid PP exact
+  [PASS] R2-A0-P2-03A Thumb-2 STRD [r0, #-16] (r0=4) under 4 GiB arena traps mcause=20 (0 zext32 wrap!)
+  [PASS] R2-A0-P2-03B Thumb-2 LDRD r0,r1,[r0,#0] straddling lim-4 traps w/ r0 untouched & resumes bit-exact
+
+=== [Test 15R3 / R3-A0-P2-01..02] Thumb-2 4GiB Neg-Off/PC-Rel & POP.W/LDR.W pc Atomicity ===
+  [PASS] R3-A0-P2-01A STR.W [r0,#-16]/[r0,#-16]! (r0=4) under 4 GiB traps mcause=20 w/ r0/mem intact; in-bounds OK
+  [PASS] R3-A0-P2-01B LDR.W/LDRD [pc,#-32] (pc_off=0) under 4 GiB trap mcause=20; in-bounds +/- PC-rel OK
+  [PASS] R3-A0-P2-02A POP.W {pc} OOB traps mcause=20 w/ sp untouched (0x100); valid POP.W jumps & leaves sp=0xF4
+  [PASS] R3-A0-P2-02B LDR.W pc,[sp,#+4]! & [sp,#-4]! OOB/underflow keep sp intact; valid jumps leave sp+/-4
+
+=== [Test 16 / A0-P1-06 & A0-P2-03] RVV 1.0 Illegal Decode & V-CSR VS==Off/Dirty/Flush ===
+  [PASS] A0-P1-06 RVV vlseg/vlm/vleff/mew=1/vsetvl-bad trap mcause=2; vsetvli x0,x0 VLMAX change sets vill=1,vl=0
+  [PASS] A0-P2-03 vstart/vxsat/vl trap mcause=2 when VS==Off, dirty VS on write, guest flush scrubs fflags/vxsat
+
+=== [Test 17 / A0-P3-01] Non-Blocking M-Mode IRQ During Base-FPGA 512-Cyc Wrap Scrub ===
+  [INFO] A0-P3-01 baseline=147 cyc; per-flush: 143 143 143 143 143 143
+  [PASS] A0-P3-01 M-mode MTI IRQ latency matches baseline w/ 0-cyc wrap-scrub blocking (NOT +512 cyc)
+
+[V51_REDTEAM_V54_BYPASS_PARITY] SUMMARY: 77 PASS, 0 FAIL (cyc=298812)
+=== [v5.5 6/6] Direct mcu_if_stage [P1-NEW-1] Unit Regression (FPGA + ASIC) ===
+./build/v55_core_mmu/if_fpga/sim_v55_if_fpga FPGA
+
+=== [P1-NEW-1] Direct mcu_if_stage Regression (FPGA) ===
+  [PASS] P1-NEW-1A IBUF_RD0 + ibuf_inval on ic_fill ARREADY cycle: immediate IBUF_IDLE (0 deadlock, 0 spurious AR)
+  [PASS] P1-NEW-1B IBUF_RD0(IO) + ibuf_inval while ic_ar_sent=1: immediate IBUF_IDLE (0 spurious post-trap IO read)
+  [PASS] P1-NEW-1C IBUF_RD0(IO) + ibuf_inval while !ic_ar_sent && !arready: ic_fill AR stable, 0 spurious IO read
+  [PASS] P1-NEW-1D Control (!ic_fill_active): IBUF_RD0 abort holds ARVALID/ARADDR stable & drains cleanly
+
+[V55_IF_P1NEW1 FPGA] SUMMARY: 4 PASS, 0 FAIL
+./build/v55_core_mmu/if_asic/sim_v55_if_asic ASIC
+
+=== [P1-NEW-1] Direct mcu_if_stage Regression (ASIC) ===
+  [PASS] P1-NEW-1A IBUF_RD0 + ibuf_inval on ic_fill ARREADY cycle: immediate IBUF_IDLE (0 deadlock, 0 spurious AR)
+  [PASS] P1-NEW-1B IBUF_RD0(IO) + ibuf_inval while ic_ar_sent=1: immediate IBUF_IDLE (0 spurious post-trap IO read)
+  [PASS] P1-NEW-1C IBUF_RD0(IO) + ibuf_inval while !ic_ar_sent && !arready: ic_fill AR stable, 0 spurious IO read
+  [PASS] P1-NEW-1D Control (!ic_fill_active): IBUF_RD0 abort holds ARVALID/ARADDR stable & drains cleanly
+
+[V55_IF_P1NEW1 ASIC] SUMMARY: 4 PASS, 0 FAIL
+PASS: ALL W1.5-v5.5 Track A Core Micro-MMU + 16 KiB L1D + 45/45 ASIC MBIST (1K UOC) + P1-NEW-1/P2-NEW-1 tests PASSED!

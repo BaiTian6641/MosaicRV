@@ -611,3 +611,49 @@ verify: wasm fw lint sim sim-ddr3-cdc synth flash-img r01
 
 clean:
 	rm -rf $(BUILD_DIR)
+
+# ============================================================================
+# W1.5 v5.6 Upgrade 2: Hardware External Write-DMA Cache Coherence Gates
+# ============================================================================
+FORMAL_V56_SNOOP_DIR := $(BUILD_DIR)/formal_v56_snoop
+V56_DMA_DIR          := $(BUILD_DIR)/v56_dma
+V56_DMA_FW_DIR       := verify/v56_uoc_snoop/snoop
+
+.PHONY: formal-v56-snoop sim-v56-dma-coherence
+
+formal-v56-snoop:
+	@mkdir -p $(FORMAL_V56_SNOOP_DIR)
+	@SBY_PY_BIN="$$(ls -d /opt/homebrew/Cellar/sby/*/libexec/bin 2>/dev/null | head -n 1)"; \
+	if [ -n "$$SBY_PY_BIN" ]; then export PATH="$$SBY_PY_BIN:$$PATH"; fi; \
+	echo "=== [FORMAL v5.6 SNOOP 1/2] Running v56_l1d_snoop (L1D exact snoop + fill race + cover + 3/3 mutants) ==="; \
+	$(SBY) -f --prefix $(FORMAL_V56_SNOOP_DIR)/l1d verify/formal_v56_snoop/v56_l1d_snoop.sby || exit 1; \
+	echo "=== [FORMAL v5.6 SNOOP 2/2] Running v56_l0_snoop (Tile-L0 + fill-buffer guard + cover + 2/2 mutants) ==="; \
+	$(SBY) -f --prefix $(FORMAL_V56_SNOOP_DIR)/l0 verify/formal_v56_snoop/v56_l0_snoop.sby || exit 1
+	@echo "PASS: W1.5 v5.6 Snoop Formal Suite PASSED (2/2 proofs + 2/2 covers + 5/5 mutants KILLED)!"
+
+sim-v56-dma-coherence:
+	@mkdir -p $(V56_DMA_DIR) $(V56_DMA_FW_DIR)
+	$(RISCV_GCC) -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -Os \
+	  -nostdlib -nostartfiles -Ttext=0x80000000 verify/fw_v55_bootrom.S -o $(V56_DMA_DIR)/bootrom_v56.elf
+	$(RISCV_OBJCPY) -O binary $(V56_DMA_DIR)/bootrom_v56.elf $(V56_DMA_DIR)/bootrom_v56.bin
+	$(PYTHON) -B fw/rtos/elf2hex64.py $(V56_DMA_DIR)/bootrom_v56.bin $(V56_DMA_DIR)/bootrom_v56.hex 2048
+	$(RISCV_GCC) -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany -mno-relax -O2 \
+	  -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -nostdlib -nostartfiles \
+	  -Wall -Wextra -T $(V56_DMA_FW_DIR)/fw_v56_dma_coherence.ld \
+	  $(V56_DMA_FW_DIR)/fw_v56_dma_coherence.S $(V56_DMA_FW_DIR)/fw_v56_dma_coherence.c \
+	  -Wl,--gc-sections -o $(V56_DMA_DIR)/fw_v56_dma_coherence.elf
+	$(RISCV_OBJCPY) -O binary $(V56_DMA_DIR)/fw_v56_dma_coherence.elf $(V56_DMA_DIR)/fw_v56_dma_coherence.bin
+	@for l1d in 1 0; do \
+	  $(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) -Wall -Wno-DECLFILENAME -Wno-TIMESCALEMOD \
+	    --top-module tang_console_138k_soc_top $(INC_FLAGS) \
+	    -DSIM_EXT_USB_CLK -DSIM_FAST_TIMING -DFORCE_DDR_BOOT_INIT=0 \
+	    -GUSE_ONCHIP_MAIN_SRAM=1 -GMAIN_SRAM_KB=64 -GMMU_EN=1 -GPMP_EN=1 \
+	    -GL1D_CACHE_EN=$$l1d -GEXT_DMA_EN=1 \
+	    -GUART_BAUD_DIV=16 -GPOR_CYCLES=16 '-GINIT_HEX="$(V56_DMA_DIR)/bootrom_v56.hex"' \
+	    $(CANON_RTL) $(DEMO_RTL) verify/v56_uoc_snoop/tb_v56_dma_coherence.cpp \
+	    --Mdir $(V56_DMA_DIR)/sim_l1d$$l1d -o sim_v56_dma_l1d$$l1d \
+	    -CFLAGS "-O2 -std=c++17 -DSIM_UART_BAUD_DIV=16 -DV56_L1D=$$l1d" || exit 1; \
+	done
+	./$(V56_DMA_DIR)/sim_l1d1/sim_v56_dma_l1d1 $(V56_DMA_DIR)/fw_v56_dma_coherence.bin V56_DMA_L1D1 1200 300
+	./$(V56_DMA_DIR)/sim_l1d0/sim_v56_dma_l1d0 $(V56_DMA_DIR)/fw_v56_dma_coherence.bin V56_DMA_L1D0 1200 300
+	@echo "PASS: W1.5 v5.6 External Write-DMA Cache Coherence Verilator Suite PASSED (L1D=1 & L1D=0, >=1200 randomized M3 bursts each, 0 stale reads)!"

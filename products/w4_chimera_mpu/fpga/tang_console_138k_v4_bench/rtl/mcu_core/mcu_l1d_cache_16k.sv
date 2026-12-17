@@ -34,7 +34,8 @@
 `default_nettype none
 
 module mcu_l1d_cache_16k #(
-    parameter bit L1D_CACHE_EN = 1'b1
+    parameter bit          L1D_CACHE_EN = 1'b1,
+    parameter int unsigned L1D_SETS     = 256
 ) (
     input  logic         clk_i,
     input  logic         rst_i,
@@ -120,7 +121,7 @@ module mcu_l1d_cache_16k #(
   generate
     if (!L1D_CACHE_EN) begin : g_l1d_bypass
       /* verilator lint_off UNUSEDSIGNAL */
-      wire unused_l1d_byp_w = &{1'b0, clk_i, rst_i, flush_i, s_ar_cacheable_i,
+      wire unused_l1d_byp_w = &{1'b0, (L1D_SETS == 0), clk_i, rst_i, flush_i, s_ar_cacheable_i,
                                 mbist_en_i, mbist_we_i, mbist_sel_i, mbist_addr_i, mbist_din_i,
                                 snoop_inv_valid_i, snoop_inv_pa_i};
       /* verilator lint_on UNUSEDSIGNAL */
@@ -157,7 +158,7 @@ module mcu_l1d_cache_16k #(
       assign mbist_dout_o      = 64'd0;
     end else begin : g_l1d_active
       /* verilator lint_off UNUSEDSIGNAL */
-      wire unused_mbist_fpga_w = &{1'b0, mbist_en_i, mbist_we_i, mbist_sel_i, mbist_addr_i, mbist_din_i};
+      wire unused_mbist_fpga_w = &{1'b0, (L1D_SETS == 0), mbist_en_i, mbist_we_i, mbist_sel_i, mbist_addr_i, mbist_din_i};
       /* verilator lint_on UNUSEDSIGNAL */
       assign mbist_dout_o = 64'd0;
 
@@ -181,15 +182,20 @@ module mcu_l1d_cache_16k #(
       logic [8:0]  scrub_idx_q;
       logic        l1d_any_filled_q;
 `else
-      (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [22:0] tag_w0_mem [0:255];
-      (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [22:0] tag_w1_mem [0:255];
+      localparam int unsigned L1D_SET_W     = (L1D_SETS <= 1) ? 1 : $clog2(L1D_SETS);
+      localparam int unsigned L1D_TAG_W     = 31 - L1D_SET_W;
+      localparam int unsigned L1D_DAT_DEPTH = L1D_SETS * 2;
+      localparam int unsigned L1D_DAT_AW    = L1D_SET_W + 1;
 
-      logic [63:0] dat_q_q [0:3];
-      logic [22:0] tag_q0_q, tag_q1_q;
+      (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [L1D_TAG_W-1:0] tag_w0_mem [0:L1D_SETS-1];
+      (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [L1D_TAG_W-1:0] tag_w1_mem [0:L1D_SETS-1];
 
-      logic [255:0] valid_w0_q;
-      logic [255:0] valid_w1_q;
-      logic [255:0] lru_q; // 0 => way 0 is LRU victim (way 1 is MRU); 1 => way 1 is LRU victim
+      logic [63:0]          dat_q_q [0:3];
+      logic [L1D_TAG_W-1:0] tag_q0_q, tag_q1_q;
+
+      logic [L1D_SETS-1:0]  valid_w0_q;
+      logic [L1D_SETS-1:0]  valid_w1_q;
+      logic [L1D_SETS-1:0]  lru_q; // 0 => way 0 is LRU victim (way 1 is MRU); 1 => way 1 is LRU victim
 `endif
 
       // =====================================================================
@@ -270,7 +276,7 @@ module mcu_l1d_cache_16k #(
       wire wr_aw_fire_c  = s_awvalid_i && wr_can_aw_c && m_awready_i;
       wire wr_w_fire_c   = s_wvalid_i  && wr_can_w_c  && m_wready_i;
       wire wr_b_fire_c   = wr_b_wait_q && m_bvalid_i  && s_bready_i && wr_b_ok_c;
-      wire [7:0] wr_set_c = wr_addr_q[12:5];
+      wire [L1D_SET_W-1:0] wr_set_c = wr_addr_q[5 +: L1D_SET_W];
       wire wr_set_any_v_c = valid_w0_q[wr_set_c] || valid_w1_q[wr_set_c];
 `endif
 `ifdef GOWIN_FPGA_FIT
@@ -317,8 +323,10 @@ module mcu_l1d_cache_16k #(
       wire          snp_rd_match_c = snoop_inv_valid_i && (snoop_inv_pa_i[35:5] == rd_addr_q[35:5]);
 `endif
       wire          snp_fill_haz_c = snp_rd_match_c;
+      wire          snp_chk_match_c = snoop_inv_valid_i && (snoop_inv_pa_i[35:5] == snp_line_q);
 
-      assign snoop_inv_ready_o = (st_q == ST_SNP_CHK) || (snoop_inv_valid_i && !snp_cache_c);
+      assign snoop_inv_ready_o = ((st_q == ST_SNP_CHK) && snp_chk_match_c) ||
+                                 (snoop_inv_valid_i && !snp_cache_c);
 
       // Active write address line-hazard guard against concurrent AR to the same 32B line
       wire        wr_in_flight_c  = wr_aw_seen_q || wr_b_wait_q || wr_aw_fire_c;
@@ -356,38 +364,38 @@ module mcu_l1d_cache_16k #(
       wire        snp_hit_any_c   = tag_w0_v_c && (tag_w0_c == snp_tag_c);
 `endif
 `else
-      wire [7:0]  ar_set_c        = s_araddr_i[12:5];
-      wire        ar_mru_way_c    = ~lru_q[ar_set_c];
-      wire        ar_cache_go_c   = s_ar_cacheable_i && is_l1d_pa_cacheable(s_araddr_i) && !flush_i;
+      wire [L1D_SET_W-1:0] ar_set_c        = s_araddr_i[5 +: L1D_SET_W];
+      wire                 ar_mru_way_c    = ~lru_q[ar_set_c];
+      wire                 ar_cache_go_c   = s_ar_cacheable_i && is_l1d_pa_cacheable(s_araddr_i) && !flush_i;
 
-      wire [7:0]  rd_set_c        = rd_addr_q[12:5];
-      wire [22:0] rd_tag_c        = rd_addr_q[35:13];
-      wire [1:0]  rd_off_c        = rd_addr_q[4:3];
+      wire [L1D_SET_W-1:0] rd_set_c        = rd_addr_q[5 +: L1D_SET_W];
+      wire [L1D_TAG_W-1:0] rd_tag_c        = rd_addr_q[35 : 5 + L1D_SET_W];
+      wire [1:0]           rd_off_c        = rd_addr_q[4:3];
 
-      wire [22:0] tag_w0_c        = tag_q0_q;
-      wire [22:0] tag_w1_c        = tag_q1_q;
-      wire        rd_hit_w0_c     = !flush_i && !rd_flushed_q && valid_w0_q[rd_set_c] && (tag_w0_c == rd_tag_c);
-      wire        rd_hit_w1_c     = !flush_i && !rd_flushed_q && valid_w1_q[rd_set_c] && (tag_w1_c == rd_tag_c);
-      wire        rd_hit_any_c    = rd_hit_w0_c || rd_hit_w1_c;
-      wire        rd_hit_way_c    = rd_hit_w1_c ? 1'b1 : 1'b0;
-      wire        rd_hit_fast_c   = rd_hit_any_c && (rd_hit_way_c == rd_spec_way_q);
+      wire [L1D_TAG_W-1:0] tag_w0_c        = tag_q0_q;
+      wire [L1D_TAG_W-1:0] tag_w1_c        = tag_q1_q;
+      wire                 rd_hit_w0_c     = !flush_i && !rd_flushed_q && valid_w0_q[rd_set_c] && (tag_w0_c == rd_tag_c);
+      wire                 rd_hit_w1_c     = !flush_i && !rd_flushed_q && valid_w1_q[rd_set_c] && (tag_w1_c == rd_tag_c);
+      wire                 rd_hit_any_c    = rd_hit_w0_c || rd_hit_w1_c;
+      wire                 rd_hit_way_c    = rd_hit_w1_c ? 1'b1 : 1'b0;
+      wire                 rd_hit_fast_c   = rd_hit_any_c && (rd_hit_way_c == rd_spec_way_q);
 
-      wire [7:0]  wu_set_c        = wr_upd_addr_q[9:2];
-      wire [22:0] wu_tag_c        = wr_upd_addr_q[32:10];
-      wire [1:0]  wu_off_c        = wr_upd_addr_q[1:0];
-      wire        wu_hit_w0_c     = !flush_i && valid_w0_q[wu_set_c] && (tag_w0_c == wu_tag_c);
-      wire        wu_hit_w1_c     = !flush_i && valid_w1_q[wu_set_c] && (tag_w1_c == wu_tag_c);
-      wire        wu_hit_any_c    = wu_hit_w0_c || wu_hit_w1_c;
-      wire        wu_hit_way_c    = wu_hit_w1_c ? 1'b1 : 1'b0;
+      wire [L1D_SET_W-1:0] wu_set_c        = wr_upd_addr_q[2 +: L1D_SET_W];
+      wire [L1D_TAG_W-1:0] wu_tag_c        = wr_upd_addr_q[32 : 2 + L1D_SET_W];
+      wire [1:0]           wu_off_c        = wr_upd_addr_q[1:0];
+      wire                 wu_hit_w0_c     = !flush_i && valid_w0_q[wu_set_c] && (tag_w0_c == wu_tag_c);
+      wire                 wu_hit_w1_c     = !flush_i && valid_w1_q[wu_set_c] && (tag_w1_c == wu_tag_c);
+      wire                 wu_hit_any_c    = wu_hit_w0_c || wu_hit_w1_c;
+      wire                 wu_hit_way_c    = wu_hit_w1_c ? 1'b1 : 1'b0;
 
-      wire [7:0]  snp_set_c       = snp_line_q[7:0];
-      wire [22:0] snp_tag_c       = snp_line_q[30:8];
+      wire [L1D_SET_W-1:0] snp_set_c       = snp_line_q[L1D_SET_W-1:0];
+      wire [L1D_TAG_W-1:0] snp_tag_c       = snp_line_q[30 : L1D_SET_W];
 `ifdef FORMAL_V56_MUT_SNOOP_OFF
-      wire        snp_hit_w0_c    = 1'b0;
-      wire        snp_hit_w1_c    = 1'b0;
+      wire                 snp_hit_w0_c    = 1'b0;
+      wire                 snp_hit_w1_c    = 1'b0;
 `else
-      wire        snp_hit_w0_c    = valid_w0_q[snp_set_c] && (tag_w0_c == snp_tag_c);
-      wire        snp_hit_w1_c    = valid_w1_q[snp_set_c] && (tag_w1_c == snp_tag_c);
+      wire                 snp_hit_w0_c    = valid_w0_q[snp_set_c] && (tag_w0_c == snp_tag_c);
+      wire                 snp_hit_w1_c    = valid_w1_q[snp_set_c] && (tag_w1_c == snp_tag_c);
 `endif
 `endif
 
@@ -408,14 +416,15 @@ module mcu_l1d_cache_16k #(
 `ifdef GOWIN_FPGA_FIT
       logic [8:0]  tag_addr_c;
       logic [29:0] tag_wdata_c;
+      logic [8:0]  dat_addr_c;
 `else
-      logic        tag_we_w1_c;
-      logic [7:0]  tag_addr_c;
-      logic [22:0] tag_wdata_c;
+      logic                 tag_we_w1_c;
+      logic [L1D_SET_W-1:0] tag_addr_c;
+      logic [L1D_TAG_W-1:0] tag_wdata_c;
+      logic [L1D_DAT_AW-1:0] dat_addr_c;
 `endif
 
       logic [3:0]  dat_re_c, dat_we_c;
-      logic [8:0]  dat_addr_c;
       logic [63:0] dat_wdata_c [0:3];
       logic [7:0]  dat_wstrb_c;
 
@@ -430,7 +439,7 @@ module mcu_l1d_cache_16k #(
 
         dat_re_c       = 4'b0000;
         dat_we_c       = 4'b0000;
-        dat_addr_c     = 9'd0;
+        dat_addr_c     = '0;
         dat_wdata_c[0] = 64'd0;
         dat_wdata_c[1] = 64'd0;
         dat_wdata_c[2] = 64'd0;
@@ -459,7 +468,7 @@ module mcu_l1d_cache_16k #(
           end
         end else if (st_q == ST_SNP_CHK) begin
           // Exact-match epoch kill: gen=0 is never a live generation
-          if (snp_hit_any_c) begin
+          if (snp_chk_match_c && snp_hit_any_c) begin
             tag_we_w0_c = 1'b1;
             tag_addr_c  = snp_set_c;
             tag_wdata_c = 30'd0;
@@ -492,7 +501,7 @@ module mcu_l1d_cache_16k #(
         if (st_q == ST_IDLE) begin
           if (snp_req_c) begin
             tag_re_c   = 1'b1;
-            tag_addr_c = snoop_inv_pa_i[12:5];
+            tag_addr_c = snoop_inv_pa_i[5 +: L1D_SET_W];
           end else if (wr_upd_pend_q && !flush_i) begin
             tag_re_c   = 1'b1;
             tag_addr_c = wu_set_c;
@@ -583,7 +592,11 @@ module mcu_l1d_cache_16k #(
 `else
         for (by = 0; by < 8; by = by + 1) begin : gen_l1d_byte
           (* ram_style = "block", syn_ramstyle = "block_ram" *)
+`ifdef GOWIN_FPGA_FIT
           logic [7:0] mem_q [0:511];
+`else
+          logic [7:0] mem_q [0:L1D_DAT_DEPTH-1];
+`endif
 
           always @(posedge clk_i) begin : ff_dat_byte_bsram
             if (dat_we_c[gb]) begin
@@ -630,12 +643,12 @@ module mcu_l1d_cache_16k #(
           ST_TAG_CHK: begin
             if (rd_hit_fast_c) begin
               s_rvalid_o        = 1'b1;
-              s_fill256_valid_o = 1'b1;
+              s_fill256_valid_o = !snp_fill_haz_c;
             end
           end
           ST_HIT_HOLD: begin
             s_rvalid_o        = 1'b1;
-            s_fill256_valid_o = !rd_flushed_q;
+            s_fill256_valid_o = !rd_flushed_q && !snp_fill_haz_c;
           end
           ST_FILL_WR: begin
             s_rvalid_o        = 1'b1;
@@ -671,7 +684,7 @@ module mcu_l1d_cache_16k #(
               s_rdata_o         = sram_line256_c[{rd_off_c, 6'd0} +: 64];
               s_rresp_o         = 2'b00;
               s_rlast_o         = 1'b1;
-              s_fill256_valid_o = 1'b1;
+              s_fill256_valid_o = !snp_fill_haz_c;
               s_fill256_data_o  = sram_line256_c;
             end
           end
@@ -680,7 +693,7 @@ module mcu_l1d_cache_16k #(
             s_rdata_o         = sram_line256_c[{rd_off_c, 6'd0} +: 64];
             s_rresp_o         = 2'b00;
             s_rlast_o         = 1'b1;
-            s_fill256_valid_o = !flush_i && !rd_flushed_q;
+            s_fill256_valid_o = !flush_i && !rd_flushed_q && !snp_fill_haz_c;
             s_fill256_data_o  = sram_line256_c;
           end
           ST_HIT_HOLD: begin
@@ -688,7 +701,7 @@ module mcu_l1d_cache_16k #(
             s_rdata_o         = refill_buf_q[{rd_off_c, 6'd0} +: 64];
             s_rresp_o         = 2'b00;
             s_rlast_o         = 1'b1;
-            s_fill256_valid_o = !rd_flushed_q;
+            s_fill256_valid_o = !rd_flushed_q && !snp_fill_haz_c;
             s_fill256_data_o  = refill_buf_q;
           end
           ST_FILL_WR: begin
@@ -763,9 +776,9 @@ module mcu_l1d_cache_16k #(
           l1d_any_filled_q <= 1'b0;
           st_q            <= ST_SCRUB;
 `else
-          valid_w0_q      <= 256'd0;
-          valid_w1_q      <= 256'd0;
-          lru_q           <= 256'd0;
+          valid_w0_q      <= '0;
+          valid_w1_q      <= '0;
+          lru_q           <= '0;
           st_q            <= ST_IDLE;
           rd_addr_q       <= 64'd0;
           rd_spec_way_q   <= 1'b0;
@@ -810,8 +823,8 @@ module mcu_l1d_cache_16k #(
               end
             end
 `else
-            valid_w0_q    <= 256'd0;
-            valid_w1_q    <= 256'd0;
+            valid_w0_q    <= '0;
+            valid_w1_q    <= '0;
             wr_upd_pend_q <= 1'b0;
             if (st_q != ST_IDLE) rd_flushed_q <= 1'b1;
 `endif
@@ -864,10 +877,14 @@ module mcu_l1d_cache_16k #(
 
           // Primary Read / Refill / Write-Update FSM
           // v5.6: a snoop presented while a read/refill of the SAME 32B line is
-          // live poisons it (no L1D install, no Tile-L0 fill256 forward).
+          // live poisons it (no L1D install, no Tile-L0 fill256 forward), and
+          // drops any pending pre-snoop CPU write-update to that 32B line.
           if (snp_rd_match_c && (st_q != ST_IDLE) && (st_q != ST_SNP_CHK) &&
               (st_q != ST_WR_UPD) && (st_q != ST_SCRUB)) begin
             rd_flushed_q <= 1'b1;
+          end
+          if (snoop_inv_valid_i && wr_upd_pend_q && (snoop_inv_pa_i[35:5] == wr_upd_addr_q[32:2])) begin
+            wr_upd_pend_q <= 1'b0;
           end
 
           unique case (st_q)
@@ -921,8 +938,10 @@ module mcu_l1d_cache_16k #(
 
             ST_SNP_CHK: begin
 `ifndef GOWIN_FPGA_FIT
-              if (snp_hit_w0_c) valid_w0_q[snp_set_c] <= 1'b0;
-              if (snp_hit_w1_c) valid_w1_q[snp_set_c] <= 1'b0;
+              if (snp_chk_match_c) begin
+                if (snp_hit_w0_c) valid_w0_q[snp_set_c] <= 1'b0;
+                if (snp_hit_w1_c) valid_w1_q[snp_set_c] <= 1'b0;
+              end
 `endif
               st_q <= ST_IDLE;
             end
@@ -1092,9 +1111,10 @@ module mcu_l1d_cache_16k #(
       end
 
       always @(posedge clk_i) begin
-        if (f_past_q && !rst_i && !$past(rst_i) && ($past(st_q) == ST_SNP_CHK) && !$past(flush_i)) begin
-          a1_exact_w0: assert (valid_w0_q == ($past(valid_w0_q) & ~(256'($past(snp_hit_w0_c)) << $past(snp_set_c))));
-          a1_exact_w1: assert (valid_w1_q == ($past(valid_w1_q) & ~(256'($past(snp_hit_w1_c)) << $past(snp_set_c))));
+        if (f_past_q && !rst_i && !$past(rst_i) && ($past(st_q) == ST_SNP_CHK) &&
+            $past(snp_chk_match_c) && !$past(flush_i)) begin
+          a1_exact_w0: assert (valid_w0_q == ($past(valid_w0_q) & ~(L1D_SETS'($past(snp_hit_w0_c)) << $past(snp_set_c))));
+          a1_exact_w1: assert (valid_w1_q == ($past(valid_w1_q) & ~(L1D_SETS'($past(snp_hit_w1_c)) << $past(snp_set_c))));
           a2_gone_w0:  assert (!(valid_w0_q[$past(snp_set_c)] && (tag_w0_mem[$past(snp_set_c)] == $past(snp_tag_c))));
           a2_gone_w1:  assert (!(valid_w1_q[$past(snp_set_c)] && (tag_w1_mem[$past(snp_set_c)] == $past(snp_tag_c))));
         end
