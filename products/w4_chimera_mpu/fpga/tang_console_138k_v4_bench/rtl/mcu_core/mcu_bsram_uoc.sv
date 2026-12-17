@@ -117,24 +117,35 @@ module mcu_bsram_uoc #(
   localparam int unsigned TAG_W = 32 - IDX_W; // 22b for SETS=1024, 23b for SETS=512 (bijective!)
   localparam int unsigned GEN_W = 33 - TAG_W; // 11b for SETS=1024, 10b for SETS=512 (GEN+TAG+3 == 36b)
 
-  /* verilator lint_off UNUSEDSIGNAL */
-  function automatic logic [7:0] uoc_plru_idx(input logic [IDX_W-1:0] idx);
-    return 8'(idx);
+  // v5.6: Two-sided high-PC XOR fold (folds ONLY tag bits hi = pc[2*IDX_W : IDX_W+1], so the
+  // {idx, tag} pair stays 100% bijective over pc[31:0]): fold = rev(hi) ^ hi.
+  //   * rev(hi) maps the 1/2/4 KiB function-region bits (pc[10], pc[11], pc[12] ...) onto the
+  //     TOP index bits, hi maps them onto the BOTTOM bits -> hot code spaced by 512 B .. 64 KiB
+  //     no longer collides in the same 2-way set.
+  //   * Selected by trace-driven + live Verilator sweep over 7 fold candidates (1024-UOC):
+  //     Wasm Dhrystone 12,863 -> 4,281 misses, Thumb-2 Dhrystone 10,141 -> 964 misses,
+  //     CoreMark (capacity-bound) neutral (+/- 1%).
+  // IDX_W <= 15 for every legal ENTRIES (<= 64Ki) -> pc[2*IDX_W] <= pc[30] (always in range).
+  function automatic logic [IDX_W-1:0] uoc_hi_fold(input logic [31:0] pc);
+    logic [IDX_W-1:0] f;
+    for (int b = 0; b < IDX_W; b = b + 1) f[IDX_W-1-b] = pc[IDX_W+1+b] ^ pc[2*IDX_W-b];
+    return f;
   endfunction
-  /* verilator lint_on UNUSEDSIGNAL */
 
-  // Bijective ISA-agnostic folded set index + complete 22-bit tag covering all of pc[31:0]:
-  //   * idx = {pc[IDX_W] ^ pc[0], pc[IDX_W-1 : 1]}  (for SETS=1024, IDX_W=10: {pc[10]^pc[0], pc[9:1]})
-  //   * tag = {pc[31 : IDX_W+1], pc[0]}             (for SETS=1024, IDX_W=10: {pc[31:11], pc[0]} = 22b)
+  // Bijective ISA-agnostic folded set index + complete tag covering all of pc[31:0]:
+  //   * idx = {pc[IDX_W] ^ pc[0], pc[IDX_W-1 : 1]} ^ rev(hi) ^ hi,  hi = pc[2*IDX_W : IDX_W+1]
+  //           (SETS=512, IDX_W=9: {pc[9]^pc[0], pc[8:1]} ^ rev(pc[18:10]) ^ pc[18:10])
+  //   * tag = {pc[31 : IDX_W+1], pc[0]}   (SETS=512: {pc[31:10], pc[0]} = 23b)
+  //   pc[IDX_W-1:1] and pc[IDX_W] are uniquely recovered from {idx, tag} -> zero aliasing.
   logic [IDX_W-1:0] rd_idx_c, wr_idx_c;
   logic [TAG_W-1:0] rd_tag_c, wr_tag_c;
 
-  assign rd_idx_c = {rd_pc_i[IDX_W] ^ rd_pc_i[0], rd_pc_i[IDX_W-1:1]};
-  assign wr_idx_c = {wr_pc_i[IDX_W] ^ wr_pc_i[0], wr_pc_i[IDX_W-1:1]};
+  assign rd_idx_c = {rd_pc_i[IDX_W] ^ rd_pc_i[0], rd_pc_i[IDX_W-1:1]} ^ uoc_hi_fold(rd_pc_i[31:0]);
+  assign wr_idx_c = {wr_pc_i[IDX_W] ^ wr_pc_i[0], wr_pc_i[IDX_W-1:1]} ^ uoc_hi_fold(wr_pc_i[31:0]);
   assign rd_tag_c = {rd_pc_i[31 -: (TAG_W - 1)], rd_pc_i[0]};
   assign wr_tag_c = {wr_pc_i[31 -: (TAG_W - 1)], wr_pc_i[0]};
 
-  // Generation counter + reset/wrap hardware scrubber + 256b folded PLRU + empty-way miss tracker
+  // Generation counter + reset/wrap hardware scrubber + full SETS-bit PLRU + empty-way miss tracker
   logic [GEN_W-1:0] gen_q;
   logic             scrub_busy_q;
   logic [IDX_W-1:0] scrub_idx_q;
@@ -147,7 +158,8 @@ module mcu_bsram_uoc #(
   // GW5A FPGA-fit: 1-bit PLRU toggle (eliminates 16x RAM16SDP1 SSRAMs + address muxes!)
   logic plru_1b_q;
 `else
-  logic [255:0]     plru_q;
+  // v5.6: one LRU bit per set (no 256-bit aliasing of 512/1024/2048 sets onto shared bits)
+  logic [SETS-1:0]  plru_q;
 `endif
   logic             miss_vic_v_q;
   logic [IDX_W-1:0] miss_vic_idx_q;
@@ -208,7 +220,7 @@ module mcu_bsram_uoc #(
                       ? miss_vic_way_q : plru_1b_q;
 `else
   assign wr_way_c     = (miss_vic_v_q && (wr_idx_c == miss_vic_idx_q))
-                      ? miss_vic_way_q : plru_q[uoc_plru_idx(wr_idx_c)];
+                      ? miss_vic_way_q : plru_q[wr_idx_c];
 `endif
   assign w0_fill_c    = fill_ok_c && !wr_way_c;
   assign w1_fill_c    = fill_ok_c &&  wr_way_c;
@@ -302,7 +314,7 @@ module mcu_bsram_uoc #(
 `ifdef GOWIN_FPGA_FIT
       plru_1b_q      <= 1'b0;
 `else
-      plru_q         <= 256'd0;
+      plru_q         <= '0;
 `endif
       miss_vic_v_q   <= 1'b0;
       miss_vic_idx_q <= '0;
@@ -331,7 +343,7 @@ module mcu_bsram_uoc #(
 `ifdef GOWIN_FPGA_FIT
           plru_1b_q             <= !wr_way_c;
 `else
-          plru_q[uoc_plru_idx(wr_idx_c)] <= !wr_way_c;
+          plru_q[wr_idx_c] <= !wr_way_c;
 `endif
           miss_vic_v_q          <= 1'b0;
         end else if (rd_valid_q) begin
@@ -339,7 +351,7 @@ module mcu_bsram_uoc #(
 `ifdef GOWIN_FPGA_FIT
             plru_1b_q             <= w0_hit_c ? 1'b1 : 1'b0;
 `else
-            plru_q[uoc_plru_idx(rd_idx_q)] <= w0_hit_c ? 1'b1 : 1'b0;
+            plru_q[rd_idx_q] <= w0_hit_c ? 1'b1 : 1'b0;
 `endif
           end else begin
             // Record empty way first, else PLRU victim for upcoming cold fill
@@ -348,7 +360,7 @@ module mcu_bsram_uoc #(
 `ifdef GOWIN_FPGA_FIT
             miss_vic_way_q <= !w0_gen_ok_c ? 1'b0 : (!w1_gen_ok_c ? 1'b1 : plru_1b_q);
 `else
-            miss_vic_way_q <= !w0_gen_ok_c ? 1'b0 : (!w1_gen_ok_c ? 1'b1 : plru_q[uoc_plru_idx(rd_idx_q)]);
+            miss_vic_way_q <= !w0_gen_ok_c ? 1'b0 : (!w1_gen_ok_c ? 1'b1 : plru_q[rd_idx_q]);
 `endif
           end
         end
@@ -427,6 +439,20 @@ module mcu_bsram_uoc #(
   assign rd_p2_is_mem_o = sel_b4_c[0];
 `endif
   assign scrub_busy_o   = scrub_busy_q;
+
+`ifdef V56_UOC_TRACE
+  logic [31:0] tr_rd_pc_q;
+  always_ff @(posedge clk_i) begin : ff_v56_uoc_trace
+    if (rd_en_i) tr_rd_pc_q <= rd_pc_i[31:0];
+    if (!rst_i && !scrub_busy_q) begin
+      if (rd_valid_q) $display("UL %h %0d %h %0d %0d %h", tr_rd_pc_q, any_hit_c, rd_ir_o, rd_len_o, rd_p2_valid_o, rd_p2_ir_o);
+      if (fill_ok_c)  $display("UF %h %h %0d", wr_pc_i[31:0], wr_ir_i, wr_len_i);
+      if (sup_ok_c)   $display("US %h %0d %h %0d", sup_wr_idx_i, sup_wr_way_i, sup_wr_ir_i, sup_wr_len_i);
+      if (pair_ok_c)  $display("UP %h %0d %h", pair_wr_idx_i, pair_wr_way_i, pair_wr_ir_i);
+      if (flush_i)    $display("UX");
+    end
+  end
+`endif
 
 endmodule : mcu_bsram_uoc
 

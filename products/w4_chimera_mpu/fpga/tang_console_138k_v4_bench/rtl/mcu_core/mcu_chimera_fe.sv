@@ -74,6 +74,16 @@ module mcu_chimera_fe #(
     input  logic                        chim_cstack_flush_i,
     input  logic                        chim_guest_flush_i,
 
+    // v5.6 UOC Context-Retention Filter (CRF): physical write taps + retention permission.
+    // Defaults keep the legacy behaviour (UOC flushed on EVERY chim_guest_flush_i).
+    input  logic                        uoc_keep_allow_i    = 1'b0,  // bare PA==VA guest fetch, no DTCM
+    input  logic                        uoc_wr_tap0_v_i     = 1'b0,  // posted STB enqueue
+    input  logic [63:3]                 uoc_wr_tap0_pa_i    = 61'd0,
+    input  logic                        uoc_wr_tap1_v_i     = 1'b0,  // non-posted AXI AW
+    input  logic [63:3]                 uoc_wr_tap1_pa_i    = 61'd0,
+    input  logic                        uoc_wr_tap2_v_i     = 1'b0,  // external DMA snoop (32B line)
+    input  logic [63:5]                 uoc_wr_tap2_pa_i    = 59'd0,
+
     // Host CSR Table Write Port (active in M-mode CORE_EXEC)
     input  logic                        host_csr_wr_en_i,
     input  logic [11:0]                 host_csr_addr_i,
@@ -751,12 +761,101 @@ module mcu_chimera_fe #(
 
   // Generic 2-Way Paired Super-Entry BSRAM Micro-Op Cache (`mcu_bsram_uoc`, R01=0)
   // [A0-P0-03]: Always flush UOC on chim_guest_flush_i, bounds change, or upper-32b PC domain switch!
+  // v5.6 [A0-P0-03 preserved]: a guest flush (relaunch) now flushes the UOC ONLY if the decoded
+  // image may differ: any CPU/DMA write overlapping the guest code or CF window, any decode-
+  // relevant Chimera CSR change, translation/DTCM possible (!uoc_keep_allow_i), or reset.
+  logic       crf_gflush_q;
+  logic       crf_dirty_q;
+  logic       crf_flush_gf_c;
   wire        uoc_flush_c = (nano_decode_epoch_o != prev_decode_epoch_q) ||
                             (chim_xcmd_v_i && ((chim_xcmd_op_i == 3'd1) || (chim_xcmd_op_i == 3'd3) ||
                                                (chim_xcmd_op_i == 3'd6) ||
                                                ((chim_xcmd_op_i == 3'd7) && (chim_xcmd_arg_i[1:0] == 2'd1)))) ||
-                            fence_i_flush_i || chim_guest_flush_i || chim_code_bounds_wr_i ||
+                            fence_i_flush_i || crf_flush_gf_c || chim_code_bounds_wr_i ||
                             (guest_enter_i && (enter_pc_i[63:32] != g_pc_hi_q));
+
+  // ---- v5.6 UOC Context-Retention Filter (warm same-image relaunch, opt-in) ----
+  //   * Opt-in per launch via CSR_CHIM_MODE[29] ("retain UOC on same-image relaunch"); the default
+  //     (bit 29 = 0) keeps the legacy secure behaviour (multi-tenant containers never share UOC
+  //     timing state).
+  //   * Even when opted in, ANY of the following forces the legacy flush:
+  //       - a CPU write (posted STB enqueue / non-posted AW) or external-DMA snoop overlapping the
+  //         guest code window [code_base, +code_lim) or CF side-table window [cf_base, +cf_lim)
+  //         (an empty limit == whole address space, conservative);
+  //       - any write to a decode-relevant Chimera CSR (all of 0x7C0..0x7FF except pure data /
+  //         status / PMU CSRs; CSR_CHIM_MODE / VLOC_MASK only if their decode fields change);
+  //       - !uoc_keep_allow_i (Sv39 translation possible or Tile-L0 DTCM enabled), or reset.
+  function automatic logic crf_win_hit(input logic [63:0] lo_pa, input logic [63:0] hi_pa,
+                                       input logic [63:0] base, input logic [31:0] lim);
+    logic [64:0] end_v;
+    end_v = {1'b0, base} + {33'd0, lim};
+    return (lim == 32'd0) || (({1'b0, hi_pa} >= {1'b0, base}) && ({1'b0, lo_pa} < end_v));
+  endfunction
+
+  logic        crf_retain_q;
+  logic [26:0] crf_mode_sig_q;
+  logic        crf_t0_v_q, crf_t1_v_q, crf_t2_v_q;
+  logic [63:3] crf_t0_pa_q, crf_t1_pa_q;
+  logic [63:5] crf_t2_pa_q;
+  wire  [26:0] crf_mode_sig_c = {host_csr_wdata_i[28:26], host_csr_wdata_i[23:0]};
+  wire         crf_t0_hit_c = crf_t0_v_q &&
+                              (crf_win_hit({crf_t0_pa_q, 3'b000}, {crf_t0_pa_q, 3'b111}, chim_code_base_i, chim_code_lim_i) ||
+                               crf_win_hit({crf_t0_pa_q, 3'b000}, {crf_t0_pa_q, 3'b111}, chim_cf_base_i, chim_cf_lim_i));
+  wire         crf_t1_hit_c = crf_t1_v_q &&
+                              (crf_win_hit({crf_t1_pa_q, 3'b000}, {crf_t1_pa_q, 3'b111}, chim_code_base_i, chim_code_lim_i) ||
+                               crf_win_hit({crf_t1_pa_q, 3'b000}, {crf_t1_pa_q, 3'b111}, chim_cf_base_i, chim_cf_lim_i));
+  wire         crf_t2_hit_c = crf_t2_v_q &&
+                              (crf_win_hit({crf_t2_pa_q, 5'd0}, {crf_t2_pa_q, 5'h1F}, chim_code_base_i, chim_code_lim_i) ||
+                               crf_win_hit({crf_t2_pa_q, 5'd0}, {crf_t2_pa_q, 5'h1F}, chim_cf_base_i, chim_cf_lim_i));
+  wire         crf_csr_data_c = (host_csr_addr_i == CSR_CHIM_WDT_QUOTA)  || (host_csr_addr_i == CSR_CHIM_STATUS)     ||
+                                (host_csr_addr_i == CSR_CHIM_LOCAL_IDX)  || (host_csr_addr_i == CSR_CHIM_LOCAL_DATA) ||
+                                (host_csr_addr_i == CSR_CHIM_TRAP_INFO)  || (host_csr_addr_i == CSR_CHIM_CRC_LIVE)   ||
+                                (host_csr_addr_i == CSR_CHIM_GUEST_CNT)  || (host_csr_addr_i == CSR_CHIM_PMU_UOC)    ||
+                                (host_csr_addr_i == CSR_CHIM_PMU_SEC)    ||
+                                ((host_csr_addr_i >= CSR_CHIM_VPU_PMU)   && (host_csr_addr_i <= CSR_BPU_MISPREDS64)) ||
+                                (host_csr_addr_i == CSR_MCU_PWR_STAT)    || (host_csr_addr_i == CSR_FP_OPS64)        ||
+                                (host_csr_addr_i == CSR_FP_DUAL64)       ||
+                                ((host_csr_addr_i >= CSR_MCU_BUS_ERR)    && (host_csr_addr_i <= CSR_MMU_PMU_FAULT64));
+  wire         crf_csr_dirty_c = host_csr_wr_en_i && (
+                                   ((host_csr_addr_i == CSR_CHIM_MODE) && (crf_mode_sig_c != crf_mode_sig_q)) ||
+                                   ((host_csr_addr_i == CSR_CHIM_VLOC_MASK) && (host_csr_wdata_i[31:0] != chim_vloc_mask_i)) ||
+                                   (host_csr_addr_i == CSR_MENVCFG) ||
+                                   ((host_csr_addr_i[11:6] == 6'b0111_11) && (host_csr_addr_i != CSR_CHIM_MODE) &&
+                                    (host_csr_addr_i != CSR_CHIM_VLOC_MASK) && !crf_csr_data_c));
+  wire         crf_hit_now_c   = crf_t0_hit_c || crf_t1_hit_c || crf_t2_hit_c;
+  assign       crf_flush_gf_c  = crf_gflush_q &&
+                                 (!crf_retain_q || !uoc_keep_allow_i || crf_dirty_q || crf_hit_now_c);
+
+  always_ff @(posedge clk_i) begin : ff_uoc_crf
+    if (rst_i) begin
+      crf_gflush_q   <= 1'b0;
+      crf_dirty_q    <= 1'b1;
+      crf_retain_q   <= 1'b0;
+      crf_mode_sig_q <= '0;
+      crf_t0_v_q     <= 1'b0;
+      crf_t1_v_q     <= 1'b0;
+      crf_t2_v_q     <= 1'b0;
+      crf_t0_pa_q    <= '0;
+      crf_t1_pa_q    <= '0;
+      crf_t2_pa_q    <= '0;
+    end else begin
+      crf_gflush_q <= chim_guest_flush_i;
+      crf_t0_v_q   <= uoc_wr_tap0_v_i;
+      crf_t1_v_q   <= uoc_wr_tap1_v_i;
+      crf_t2_v_q   <= uoc_wr_tap2_v_i;
+      if (uoc_wr_tap0_v_i) crf_t0_pa_q <= uoc_wr_tap0_pa_i;
+      if (uoc_wr_tap1_v_i) crf_t1_pa_q <= uoc_wr_tap1_pa_i;
+      if (uoc_wr_tap2_v_i) crf_t2_pa_q <= uoc_wr_tap2_pa_i;
+      if (host_csr_wr_en_i && (host_csr_addr_i == CSR_CHIM_MODE)) begin
+        crf_retain_q   <= host_csr_wdata_i[29];
+        crf_mode_sig_q <= crf_mode_sig_c;
+      end
+      // Sticky dirty: set by any hazard, cleared ONLY by an actual UOC flush (a hazard in the
+      // flush cycle itself keeps it set).
+      if (uoc_flush_c) crf_dirty_q <= crf_hit_now_c || crf_csr_dirty_c || !uoc_keep_allow_i;
+      else if (crf_hit_now_c || crf_csr_dirty_c || !uoc_keep_allow_i) crf_dirty_q <= 1'b1;
+    end
+  end
   logic       uoc_rd_en_c;
   logic [31:0] uoc_rd_pc_c;
   logic       uoc_wr_can_c, uoc_wr_en_c, uoc_wr_sext64_c, uoc_wr_is_v128_c;
@@ -3170,7 +3269,14 @@ module mcu_chimera_fe #(
   assign sup_wr_clr_p2_c= 1'b0;
   assign pair_wr_en_c   = 1'b0;
 `else
-  wire [UOC_IDX_W_LP-1:0] uoc_rd_idx_c = {uoc_rd_pc_c[UOC_IDX_W_LP] ^ uoc_rd_pc_c[0], uoc_rd_pc_c[UOC_IDX_W_LP-1:1]};
+  // v5.6: MUST mirror `mcu_bsram_uoc` set index exactly (two-sided high-PC XOR fold rev(hi)^hi)
+  function automatic logic [UOC_IDX_W_LP-1:0] uoc_set_idx(input logic [31:0] pc);
+    logic [UOC_IDX_W_LP-1:0] f;
+    for (int b = 0; b < UOC_IDX_W_LP; b = b + 1)
+      f[UOC_IDX_W_LP-1-b] = pc[UOC_IDX_W_LP+1+b] ^ pc[2*UOC_IDX_W_LP-b];
+    return {pc[UOC_IDX_W_LP] ^ pc[0], pc[UOC_IDX_W_LP-1:1]} ^ f;
+  endfunction
+  wire [UOC_IDX_W_LP-1:0] uoc_rd_idx_c = uoc_set_idx(uoc_rd_pc_c);
   wire        sup_rd_clash_c= uoc_rd_en_c && (uoc_rd_idx_c == prev_uoc_idx_q);
   wire        in0_loc_vec_c = in0_c0_v_c && (in0_f3_c == 3'd2) && (in0_sub_c < 5'd4) &&
                               chim_vloc_mask_i[uoc_rd_ir_w[24:20]];
@@ -4981,6 +5087,16 @@ module mcu_chimera_fe #(
   end
 `endif
 
+`ifdef V56_UOC_TRACE
+  always_ff @(posedge clk_i) begin : ff_v56_fe_trace
+    if (!rst_i && (fe_st_q == FE_DISPATCH) && !cur_from_uoc_q)
+      $display("UD %h %h %h %0d %0d %0d", cur_pc_q, cur_ir_q, guest_bytes_q, c0_valid_c, uoc_wr_can_c, uoc_wr_en_c);
+    if (!rst_i && uoc_flush_c)
+      $display("UQ ep=%0d xcmd=%0d op=%0d fence=%0d gflush=%0d bnd=%0d enter_hi=%0d",
+               (nano_decode_epoch_o != prev_decode_epoch_q), chim_xcmd_v_i, chim_xcmd_op_i, fence_i_flush_i,
+               chim_guest_flush_i, chim_code_bounds_wr_i, (guest_enter_i && (enter_pc_i[63:32] != g_pc_hi_q)));
+  end
+`endif
   always_ff @(posedge clk_i) begin : ff_chimera_fe
     if (rst_i) begin
       fe_st_q             <= FE_IDLE;
