@@ -3406,9 +3406,12 @@ static std::vector<SramMacroDesc> build_63_macro_table() {
   tbl.push_back({29, "FE_ITbl_128x32", 128, 32});
   tbl.push_back({30, "FE_VSubop_256x32", 256, 32});
 
-  // 32..62 excl slice==3 (24): BSRAM-UOC 512x64
+#ifndef UOC_DBANKS
+#define UOC_DBANKS 1
+#endif
+  // 32..62 excl slice==3 (6 * UOC_DBANKS): BSRAM-UOC 512x64
   for (uint8_t w = 0; w < 2; ++w) {
-    for (uint8_t b = 0; b < 4; ++b) {
+    for (uint8_t b = 0; b < UOC_DBANKS; ++b) {
       for (uint8_t s = 0; s < 3; ++s) {
         uint8_t id = uint8_t(32 | (w << 4) | (b << 2) | s);
         tbl.push_back({id, "UOC_512x64", 512, 64});
@@ -3460,7 +3463,8 @@ static int run_mbist63() {
   for (int i = 0; i < 4; ++i) mbist_tick(dut);
 
   auto tbl = build_63_macro_table();
-  check(tbl.size() == 63, "MBIST table contains exact 63/63 ECOS hard-SRAM macros (58 legacy + 5 L1D)");
+  const size_t exp_macros = size_t(39 + 6 * UOC_DBANKS);
+  check(tbl.size() == exp_macros, "MBIST table contains exact ECOS hard-SRAM macros (39 non-UOC + 6*UOC_DBANKS UOC)");
 
   int checks_ok = 0;
   int checks_fail = 0;
@@ -3503,11 +3507,11 @@ static int run_mbist63() {
       }
       if (macro_ok) phase_macros_ok++;
     }
-    std::printf("  Phase %d (%s, dft_scan_en_i=0): %d / 63 ECOS hard-SRAM macros bit-exact PASS\n",
-                phase, inv ? "0x5A5A complement" : "0xA5A5 unique-tag", phase_macros_ok);
+    std::printf("  Phase %d (%s, dft_scan_en_i=0): %d / %zu ECOS hard-SRAM macros bit-exact PASS\n",
+                phase, inv ? "0x5A5A complement" : "0xA5A5 unique-tag", phase_macros_ok, exp_macros);
   }
-  check(checks_fail == 0 && checks_ok == 504,
-        "63/63 ECOS hard-SRAM MBIST sweep (504/504 checks PASS, 0 FAIL, 0 aliasing)");
+  check(checks_fail == 0 && checks_ok == int(exp_macros * 8),
+        "ECOS hard-SRAM MBIST sweep (all checks PASS, 0 FAIL, 0 aliasing)");
   return (checks_fail == 0 && g_fail == 0) ? 0 : 1;
 }
 

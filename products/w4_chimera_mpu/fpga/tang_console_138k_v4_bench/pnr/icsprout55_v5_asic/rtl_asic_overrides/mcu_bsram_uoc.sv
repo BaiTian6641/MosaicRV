@@ -29,7 +29,7 @@
 `default_nettype none
 
 module mcu_bsram_uoc #(
-    parameter int unsigned ENTRIES = 4096
+    parameter int unsigned ENTRIES = 1024
 ) (
     input  logic        clk_i,
     input  logic        rst_i,
@@ -131,9 +131,13 @@ module mcu_bsram_uoc #(
   endfunction
 
   function automatic logic [8:0] uoc_sram_a(input logic [IDX_W-1:0] idx);
-    if (DBANKS <= 1) return idx[8:0];
-    else if (DBANKS == 2) return idx[8:0];
-    else return idx[IDX_W-2:1];
+    if (DBANKS <= 1) return 9'(idx);
+    else if (DBANKS == 2) return 9'(idx);
+    else return 9'(idx >> 1);
+  endfunction
+
+  function automatic logic [7:0] uoc_plru_idx(input logic [IDX_W-1:0] idx);
+    return 8'(idx);
   endfunction
   /* verilator lint_on UNUSEDSIGNAL */
 
@@ -187,7 +191,7 @@ module mcu_bsram_uoc #(
                         (!sup_ok_c || ((pair_idx_c == sup_idx_c) && (pair_wr_way_i == sup_wr_way_i)));
 
   assign wr_way_c     = (miss_vic_v_q && (wr_idx_c == miss_vic_idx_q))
-                      ? miss_vic_way_q : plru_q[wr_idx_c[7:0]];
+                      ? miss_vic_way_q : plru_q[uoc_plru_idx(wr_idx_c)];
 
   assign b0_wdat_c    = fill_ok_c ? {wr_ir_i, wr_len_i} : {sup_wr_ir_i, sup_wr_len_i};
   assign b1_wdat_c    = fill_ok_c ? {wr_aux32_i, wr_msz_i}
@@ -281,7 +285,9 @@ module mcu_bsram_uoc #(
   logic [63:0] mb_s0_q  [0:1][0:DBANKS-1];
   logic [63:0] mb_s1_q  [0:1][0:DBANKS-1];
   logic [63:0] mb_s2_q  [0:1][0:DBANKS-1];
+  /* verilator lint_off UNUSEDSIGNAL */
   logic [4:0]  mbist_sel_q;
+  /* verilator lint_on UNUSEDSIGNAL */
 
   genvar gw, gd;
   generate
@@ -445,15 +451,15 @@ module mcu_bsram_uoc #(
         miss_vic_v_q <= 1'b0;
       end else begin
         if (fill_ok_c) begin
-          plru_q[wr_idx_c[7:0]] <= !wr_way_c;
+          plru_q[uoc_plru_idx(wr_idx_c)] <= !wr_way_c;
           miss_vic_v_q          <= 1'b0;
         end else if (rd_valid_q) begin
           if (any_hit_c) begin
-            plru_q[rd_idx_q[7:0]] <= w0_hit_c ? 1'b1 : 1'b0;
+            plru_q[uoc_plru_idx(rd_idx_q)] <= w0_hit_c ? 1'b1 : 1'b0;
           end else if (!(|way_rd_clash_q)) begin
             miss_vic_v_q   <= 1'b1;
             miss_vic_idx_q <= rd_idx_q;
-            miss_vic_way_q <= !w0_gen_ok_c ? 1'b0 : (!w1_gen_ok_c ? 1'b1 : plru_q[rd_idx_q[7:0]]);
+            miss_vic_way_q <= !w0_gen_ok_c ? 1'b0 : (!w1_gen_ok_c ? 1'b1 : plru_q[uoc_plru_idx(rd_idx_q)]);
           end
         end
       end

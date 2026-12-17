@@ -39,7 +39,7 @@ module mcu_core_top #(
     parameter logic [63:0] RESET_PC          = 64'h0000_0000_8000_0000,
     parameter int unsigned NANO_UOC_ENTRIES  = 0,
     parameter bit          BSRAM_UOC_EN      = 1'b1,
-    parameter int unsigned BSRAM_UOC_ENTRIES = 4096,
+    parameter int unsigned BSRAM_UOC_ENTRIES = 1024,
     parameter bit          PIPE_MUL_EN       = 1'b1,
     parameter bit          ICG_EN            = 1'b1,
     parameter bit          OPT1_AGU_EN       = 1'b1,

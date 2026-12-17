@@ -169,7 +169,7 @@ module tang_console_138k_v4_gowin_top #(
       .TLB_SETS          (2),
 `else
       .BSRAM_UOC_EN      (1'b1),
-      .BSRAM_UOC_ENTRIES (4096),
+      .BSRAM_UOC_ENTRIES (1024),
       .PIPE_MUL_EN       (1'b1),
       .ICG_EN            (1'b0),
       .OPT1_AGU_EN       (1'b1),

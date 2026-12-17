@@ -34,7 +34,7 @@
 `default_nettype none
 
 module mcu_bsram_uoc #(
-    parameter int unsigned ENTRIES = 2048
+    parameter int unsigned ENTRIES = 1024
 ) (
     input  logic        clk_i,
     input  logic        rst_i,
@@ -116,6 +116,12 @@ module mcu_bsram_uoc #(
   localparam int unsigned IDX_W = (SETS <= 1) ? 1 : $clog2(SETS);
   localparam int unsigned TAG_W = 32 - IDX_W; // 22b for SETS=1024, 23b for SETS=512 (bijective!)
   localparam int unsigned GEN_W = 33 - TAG_W; // 11b for SETS=1024, 10b for SETS=512 (GEN+TAG+3 == 36b)
+
+  /* verilator lint_off UNUSEDSIGNAL */
+  function automatic logic [7:0] uoc_plru_idx(input logic [IDX_W-1:0] idx);
+    return 8'(idx);
+  endfunction
+  /* verilator lint_on UNUSEDSIGNAL */
 
   // Bijective ISA-agnostic folded set index + complete 22-bit tag covering all of pc[31:0]:
   //   * idx = {pc[IDX_W] ^ pc[0], pc[IDX_W-1 : 1]}  (for SETS=1024, IDX_W=10: {pc[10]^pc[0], pc[9:1]})
@@ -202,7 +208,7 @@ module mcu_bsram_uoc #(
                       ? miss_vic_way_q : plru_1b_q;
 `else
   assign wr_way_c     = (miss_vic_v_q && (wr_idx_c == miss_vic_idx_q))
-                      ? miss_vic_way_q : plru_q[wr_idx_c[7:0]];
+                      ? miss_vic_way_q : plru_q[uoc_plru_idx(wr_idx_c)];
 `endif
   assign w0_fill_c    = fill_ok_c && !wr_way_c;
   assign w1_fill_c    = fill_ok_c &&  wr_way_c;
@@ -325,7 +331,7 @@ module mcu_bsram_uoc #(
 `ifdef GOWIN_FPGA_FIT
           plru_1b_q             <= !wr_way_c;
 `else
-          plru_q[wr_idx_c[7:0]] <= !wr_way_c;
+          plru_q[uoc_plru_idx(wr_idx_c)] <= !wr_way_c;
 `endif
           miss_vic_v_q          <= 1'b0;
         end else if (rd_valid_q) begin
@@ -333,7 +339,7 @@ module mcu_bsram_uoc #(
 `ifdef GOWIN_FPGA_FIT
             plru_1b_q             <= w0_hit_c ? 1'b1 : 1'b0;
 `else
-            plru_q[rd_idx_q[7:0]] <= w0_hit_c ? 1'b1 : 1'b0;
+            plru_q[uoc_plru_idx(rd_idx_q)] <= w0_hit_c ? 1'b1 : 1'b0;
 `endif
           end else begin
             // Record empty way first, else PLRU victim for upcoming cold fill
@@ -342,7 +348,7 @@ module mcu_bsram_uoc #(
 `ifdef GOWIN_FPGA_FIT
             miss_vic_way_q <= !w0_gen_ok_c ? 1'b0 : (!w1_gen_ok_c ? 1'b1 : plru_1b_q);
 `else
-            miss_vic_way_q <= !w0_gen_ok_c ? 1'b0 : (!w1_gen_ok_c ? 1'b1 : plru_q[rd_idx_q[7:0]]);
+            miss_vic_way_q <= !w0_gen_ok_c ? 1'b0 : (!w1_gen_ok_c ? 1'b1 : plru_q[uoc_plru_idx(rd_idx_q)]);
 `endif
           end
         end

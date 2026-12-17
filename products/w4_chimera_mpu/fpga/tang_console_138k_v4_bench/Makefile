@@ -506,7 +506,7 @@ sim-v51-redteam: sim-v51-redteam-build
 sim-mbist58:
 	@mkdir -p $(V51_RT_DIR)/mbist58
 	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
-	  -Wall -Wno-DECLFILENAME -DICS55_POISON_INIT $(INC_FLAGS) -I$(ASIC_OVR_DIR) \
+	  -Wall -Wno-DECLFILENAME -DICS55_POISON_INIT -GBSRAM_UOC_ENTRIES=4096 $(INC_FLAGS) -I$(ASIC_OVR_DIR) \
 	  --Mdir $(V51_RT_DIR)/mbist58 -o sim_v54_mbist58 \
 	  --top-module mcu_core_top -CFLAGS "-O2 -std=c++17" \
 	  $(ASIC_CORE_RTL) verify/tb_v54_mbist58.cpp
@@ -559,7 +559,7 @@ sim-v55-core-mmu:
 	@python3 -B -c 'import re,sys; a=open("$(V55_MMU_DIR)/bare_byp.txt").read(); b=open("$(V55_MMU_DIR)/bare_full.txt").read(); ma=re.search(r"BARE_HOT_L0_CYC=(\d+) BARE_ALU_CYC=(\d+)",a); mb=re.search(r"BARE_HOT_L0_CYC=(\d+) BARE_ALU_CYC=(\d+)",b); print(f"BARE_PARITY: bypass=({ma.group(1)},{ma.group(2)}) full=({mb.group(1)},{mb.group(2)})"); sys.exit(0 if (ma and mb and ma.groups()==mb.groups()) else 1)'
 	@echo "=== [v5.5 3/6] FPGA Core Full MMU/Sv39/Svade/Svpbmt/PMP/L1D/Chimera Security Suite ==="
 	./$(V55_MMU_DIR)/fpga_full/sim_v55_fpga_full --mode=mmu-full
-	@echo "=== [v5.5 4/6] 55nm ASIC Core (ASIC_PIPE_OPT=1, POISON_INIT) 63/63 MBIST + Full MMU/L1D Suite ==="
+	@echo "=== [v5.5 4/6] 55nm ASIC Core (ASIC_PIPE_OPT=1, POISON_INIT) 45/45 MBIST (1K UOC) + Full MMU/L1D Suite ==="
 	./$(V55_MMU_DIR)/asic_full/sim_v55_asic_full --mode=mbist63
 	./$(V55_MMU_DIR)/asic_full/sim_v55_asic_full --mode=mmu-full
 	@echo "=== [v5.5 5/6] MMU_EN=0, L1D=0 Exact v5.4 Red-Team Regression ==="
@@ -567,7 +567,7 @@ sim-v55-core-mmu:
 	@echo "=== [v5.5 6/6] Direct mcu_if_stage [P1-NEW-1] Unit Regression (FPGA + ASIC) ==="
 	./$(V55_MMU_DIR)/if_fpga/sim_v55_if_fpga FPGA
 	./$(V55_MMU_DIR)/if_asic/sim_v55_if_asic ASIC
-	@echo "PASS: ALL W1.5-v5.5 Track A Core Micro-MMU + 16 KiB L1D + 63/63 ASIC MBIST + P1-NEW-1/P2-NEW-1 tests PASSED!"
+	@echo "PASS: ALL W1.5-v5.5 Track A Core Micro-MMU + 16 KiB L1D + 45/45 ASIC MBIST (1K UOC) + P1-NEW-1/P2-NEW-1 tests PASSED!"
 
 SBY          ?= sby
 FORMAL_A0_DIR := $(BUILD_DIR)/formal_w15_a0
