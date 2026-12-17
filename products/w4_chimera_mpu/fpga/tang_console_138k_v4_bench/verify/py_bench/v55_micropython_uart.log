@@ -1,0 +1,27 @@
+
+====================================================================
+ W1.5 v5.5 (3c8a630a, 1024-UOC) Unmodified MicroPython ports/embed
+ MicroPython version: 1.30.0-preview git=483a622c44
+ CoreMark 1.0 (0xE9F5E7141FD78E3A) & Dhrystone 2.2 (0x6B705F33111484FF)
+====================================================================
+[PY_CFG] mmu=1 pmp=1 l1d=1 l2_lat=5 uoc_entries=1024 opt1_5=1
+[PY_STAGE] coremark compiled cyc=16168990 gc_compile=15904
+[V55_PY_ROW] mode=bare bench=coremark engine=micropython_embed_vm n_iters=1 sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A compile_cyc=16168990 compile_instret=15753635 setup_cyc=2027735 exec_cyc=52176270 exec_instret=42425764 ipc_x1000=813 score_x1e6=19165 l0_h=7501543 l0_m=523582 l1d_h=1874587 l1d_m=13645 l1i_h=24103123 l1i_m=126676 l2_h=5607745 l2_m=1494 l2_wb=921 ddr_rd=1511 ddr_wr=921 xip_h=136610 xip_m=38 xip_pi=43 xip_ph=23 bpu_p=7014579 bpu_mp=508957 tlb_h=0 tlb_m=0 tlb_w=0 gc_cfg=262144 gc_compile=15904 gc_alloc=57696 gc_exec=57696 gc_live=21088 gc_peak=66010 status=PASS
+[PY_STAGE] dhrystone compiled cyc=7938594 gc_compile=8224
+[V55_PY_ROW] mode=bare bench=dhrystone engine=micropython_embed_vm n_iters=200 sig=0x6B705F33111484FF exp=0x6B705F33111484FF compile_cyc=7938594 compile_instret=7346516 setup_cyc=286287 exec_cyc=8745560 exec_instret=5151661 ipc_x1000=589 score_x1e6=13015 l0_h=895473 l0_m=132546 l1d_h=246247 l1d_m=9713 l1i_h=3017040 l1i_m=30858 l2_h=704692 l2_m=46 l2_wb=45 ddr_rd=46 ddr_wr=45 xip_h=37616 xip_m=1210 xip_pi=13 xip_ph=8 bpu_p=898116 bpu_mp=103205 tlb_h=0 tlb_m=0 tlb_w=0 gc_cfg=262144 gc_compile=8224 gc_alloc=57952 gc_exec=57952 gc_live=31232 gc_peak=60752 status=PASS
+[PY_STAGE] coremark compiled cyc=24569559 gc_compile=15904
+[V55_PY_ROW] mode=sv39 bench=coremark engine=micropython_embed_vm n_iters=1 sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A compile_cyc=24569559 compile_instret=15754657 setup_cyc=3995979 exec_cyc=104597644 exec_instret=42462206 ipc_x1000=405 score_x1e6=9560 l0_h=6907879 l0_m=424491 l1d_h=1815137 l1d_m=11109 l1i_h=27420566 l1i_m=126138 l2_h=7314273 l2_m=1343 l2_wb=833 ddr_rd=1360 ddr_wr=833 xip_h=271085 xip_m=36 xip_pi=40 xip_ph=22 bpu_p=0 bpu_mp=0 tlb_h=51634908 tlb_m=559846 tlb_w=559846 gc_cfg=262144 gc_compile=15904 gc_alloc=57696 gc_exec=57696 gc_live=21088 gc_peak=66010 status=PASS
+[PY_STAGE] dhrystone compiled cyc=11195148 gc_compile=8224
+[V55_PY_ROW] mode=sv39 bench=dhrystone engine=micropython_embed_vm n_iters=200 sig=0x6B705F33111484FF exp=0x6B705F33111484FF compile_cyc=11195148 compile_instret=7346892 setup_cyc=437681 exec_cyc=18269053 exec_instret=5155274 ipc_x1000=282 score_x1e6=6230 l0_h=878026 l0_m=110107 l1d_h=234043 l1d_m=10713 l1i_h=3399830 l1i_m=30666 l2_h=1062075 l2_m=2462 l2_wb=1861 ddr_rd=2462 ddr_wr=1861 xip_h=50036 xip_m=1212 xip_pi=212 xip_ph=8 bpu_p=0 bpu_mp=0 tlb_h=6414423 tlb_m=119186 tlb_w=119186 gc_cfg=262144 gc_compile=8224 gc_alloc=57952 gc_exec=57952 gc_live=31232 gc_peak=60752 status=PASS
+[V55_PY_DONE] pass=4 fail=0
+
+==========================================================================
+ W1.5 v5.5 (1024-UOC) Unmodified MicroPython Benchmark (cyc=267118544)
+==========================================================================
+  [PASS] Reached [V55_PY_DONE] cleanly over real UART
+  [PASS] All 4/4 MicroPython benchmark runs (Bare + Sv39, CoreMark + Dhrystone) PASSED
+  [PASS] bare / coremark / micropython_embed_vm exact 0xE9F5E7141FD78E3A PASS
+  [PASS] bare / dhrystone / micropython_embed_vm exact 0x6B705F33111484FF PASS
+  [PASS] sv39 / coremark / micropython_embed_vm exact 0xE9F5E7141FD78E3A PASS
+  [PASS] sv39 / dhrystone / micropython_embed_vm exact 0x6B705F33111484FF PASS
+SUMMARY [V55_PY_BENCH]: 6 PASS, 0 FAIL
