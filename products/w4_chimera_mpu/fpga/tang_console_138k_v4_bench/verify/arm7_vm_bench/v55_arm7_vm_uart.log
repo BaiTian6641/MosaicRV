@@ -1,0 +1,22 @@
+
+====================================================================
+ W1.5 v5.5 (3c8a630a, 1024-UOC) ARMv7-M / Thumb-2 SW Interpreter VM
+ CoreMark 1.0 (0xE9F5E7141FD78E3A) & Dhrystone 2.2 (0x6B705F33111484FF)
+====================================================================
+[ARM7_VM_CFG] mmu=1 pmp=1 l1d=1 l2_lat=5 uoc_entries=1024 opt1_5=1 arena_bytes=65536
+[V55_ARM7_VM_ROW] mode=bare bench=coremark engine=arm7_thumb2_sw_vm n_iters=1 sig=0xE9F5E7141FD78E3A sig_reg=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A guest_insns=325194 exp_guest_insns=325194 cyc=10481871 instret=12075556 ipc_x1000=1152 cyc_per_guest_x1000=32232 host_per_guest_x1000=37133 score_x1e6=95402 l0_h=1088795 l0_m=3660 l1d_h=405970 l1d_m=547 l1i_h=7384200 l1i_m=308 l2_h=488279 l2_m=8 l2_wb=7 ddr_rd=7 ddr_wr=7 xip_h=222 xip_m=231 xip_pi=295 xip_ph=152 bpu_p=1835001 bpu_mp=179459 tlb_h=0 tlb_m=0 tlb_w=0 status=PASS
+[V55_ARM7_VM_ROW] mode=bare bench=dhrystone engine=arm7_thumb2_sw_vm n_iters=200 sig=0x6B705F33111484FF sig_reg=0x6B705F33111484FF exp=0x6B705F33111484FF guest_insns=159806 exp_guest_insns=159806 cyc=5587596 instret=6490423 ipc_x1000=1161 cyc_per_guest_x1000=34964 host_per_guest_x1000=40614 score_x1e6=20371 l0_h=605005 l0_m=11884 l1d_h=212373 l1d_m=187 l1i_h=3896332 l1i_m=271 l2_h=305234 l2_m=8 l2_wb=7 ddr_rd=7 ddr_wr=7 xip_h=340 xip_m=18 xip_pi=38 xip_ph=33 bpu_p=887988 bpu_mp=109616 tlb_h=0 tlb_m=0 tlb_w=0 status=PASS
+[V55_ARM7_VM_ROW] mode=sv39 bench=coremark engine=arm7_thumb2_sw_vm n_iters=1 sig=0xE9F5E7141FD78E3A sig_reg=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A guest_insns=325194 exp_guest_insns=325194 cyc=13530301 instret=12125507 ipc_x1000=896 cyc_per_guest_x1000=41606 host_per_guest_x1000=37286 score_x1e6=73908 l0_h=1087606 l0_m=4236 l1d_h=406546 l1d_m=548 l1i_h=7872719 l1i_m=309 l2_h=509346 l2_m=25 l2_wb=11 ddr_rd=25 ddr_wr=10 xip_h=31224 xip_m=141 xip_pi=151 xip_ph=92 bpu_p=0 bpu_mp=0 tlb_h=11840265 tlb_m=7025 tlb_w=7025 status=PASS
+[V55_ARM7_VM_ROW] mode=sv39 bench=dhrystone engine=arm7_thumb2_sw_vm n_iters=200 sig=0x6B705F33111484FF sig_reg=0x6B705F33111484FF exp=0x6B705F33111484FF guest_insns=159806 exp_guest_insns=159806 cyc=7214883 instret=6523328 ipc_x1000=904 cyc_per_guest_x1000=45147 host_per_guest_x1000=40820 score_x1e6=15777 l0_h=603874 l0_m=13014 l1d_h=213505 l1d_m=185 l1i_h=4104692 l1i_m=272 l2_h=306116 l2_m=15 l2_wb=11 ddr_rd=15 ddr_wr=10 xip_h=13986 xip_m=16 xip_pi=37 xip_ph=33 bpu_p=0 bpu_mp=0 tlb_h=6391033 tlb_m=10 tlb_w=10 status=PASS
+[V55_ARM7_VM_DONE] pass=4 fail=0
+
+==========================================================================
+ W1.5 v5.5 (1024-UOC) ARMv7-M / Thumb-2 SW VM Benchmark (cyc=38547408)
+==========================================================================
+  [PASS] Reached [V55_ARM7_VM_DONE] cleanly over real UART
+  [PASS] All 4/4 ARMv7-M SW VM benchmark runs (Bare + Sv39, CoreMark + Dhrystone) PASSED
+  [PASS] bare / coremark / arm7_thumb2_sw_vm exact 0xE9F5E7141FD78E3A (325194 insns) PASS
+  [PASS] bare / dhrystone / arm7_thumb2_sw_vm exact 0x6B705F33111484FF (159806 insns) PASS
+  [PASS] sv39 / coremark / arm7_thumb2_sw_vm exact 0xE9F5E7141FD78E3A (325194 insns) PASS
+  [PASS] sv39 / dhrystone / arm7_thumb2_sw_vm exact 0x6B705F33111484FF (159806 insns) PASS
+SUMMARY [V55_ARM7_VM_BENCH]: 6 PASS, 0 FAIL
