@@ -42,7 +42,8 @@ module tang_axi4_smart_hub #(
     parameter bit          PIPE_MASTER_WR = 1'b1,   // Zero-bubble skid slice on async STB AW/W/B!
     parameter bit          PIPE_SLAVE     = 1'b0,
     parameter int unsigned AGING_MAX      = 16,
-    parameter int unsigned TIMEOUT_CYCLES = 262144  // > full 64 KiB L2 dirty flush + DDR3 refresh
+    parameter int unsigned TIMEOUT_CYCLES = 262144, // > full 64 KiB L2 dirty flush + DDR3 refresh
+    parameter bit          EXT_DMA_EN     = 1'b1    // v5.6 M3 External Write-DMA -> SLV0 + snoop
 ) (
     input  logic         clk_i,
     input  logic         rst_i,
@@ -94,6 +95,33 @@ module tang_axi4_smart_hub #(
     output logic [1:0]   m2_rresp_o,
     output logic         m2_rlast_o,
 
+    // ----------------------------------------------------------------- M3: External Write-DMA (Write-Only -> SLV0)
+    // v5.6: 64-bit INCR bursts (AWSIZE=3, AWLEN<=255, no 4 KiB crossing) into
+    // SLV0 only. Each beat is committed to SLV0 as a single-beat write; after
+    // the last committed beat of every 32B line the hub presents a 32B-aligned
+    // `snoop_inv_*` request and HOLDS it until the CPU (L1D + Tile-L0) accepts
+    // it. M3 `bvalid` is only raised after the LAST snoop is accepted.
+    input  logic         m3_awvalid_i       = 1'b0,
+    output logic         m3_awready_o,
+    input  logic [63:0]  m3_awaddr_i        = 64'd0,
+    input  logic [7:0]   m3_awlen_i         = 8'd0,
+    input  logic [2:0]   m3_awsize_i        = 3'd3,
+    input  logic [1:0]   m3_awburst_i       = 2'b01,
+    input  logic         m3_wvalid_i        = 1'b0,
+    output logic         m3_wready_o,
+    input  logic [63:0]  m3_wdata_i         = 64'd0,
+    input  logic [7:0]   m3_wstrb_i         = 8'd0,
+    input  logic         m3_wlast_i         = 1'b0,
+    output logic         m3_bvalid_o,
+    input  logic         m3_bready_i        = 1'b1,
+    output logic [1:0]   m3_bresp_o,
+
+    // ----------------------------------------------------------------- CPU Snoop-Invalidate (valid/ready, hold until ready)
+    output logic         snoop_inv_valid_o,
+    output logic [63:0]  snoop_inv_pa_o,
+    input  logic         snoop_inv_ready_i  = 1'b1,
+    output logic [63:0]  ext_dma_beats_o,
+    output logic [63:0]  ext_dma_snoops_o,
     // ----------------------------------------------------------------- SLV0: 64 KiB L2 / 1 GiB DDR3
     output logic         s0_arvalid_o,
     input  logic         s0_arready_i,
@@ -898,16 +926,210 @@ module tang_axi4_smart_hub #(
   assign si_rlast[0]     = s0_rlast_i;
   assign si_rid[0]       = {2'd0, s0_rid_i};
 
-  assign s0_awvalid_o    = so_awvalid[0];
-  assign si_awready[0]   = s0_awready_i;
-  assign s0_awaddr_o     = so_awaddr[0][29:0];
-  assign s0_awid_o       = so_awid[0][1:0];
-  assign s0_wvalid_o     = so_wvalid[0];
-  assign si_wready[0]    = s0_wready_i;
-  assign s0_wdata_o      = so_wdata[0];
-  assign s0_wstrb_o      = so_wstrb[0];
-  assign si_bvalid[0]    = s0_bvalid_i;
-  assign s0_bready_o     = so_bready[0];
+  // ---- SLV0 Write Plane: Crossbar (M0..M2) + optional v5.6 M3 External Write-DMA Injector ----
+  generate
+    if (!EXT_DMA_EN) begin : g_m3_off
+      assign s0_awvalid_o    = so_awvalid[0];
+      assign si_awready[0]   = s0_awready_i;
+      assign s0_awaddr_o     = so_awaddr[0][29:0];
+      assign s0_awid_o       = so_awid[0][1:0];
+      assign s0_wvalid_o     = so_wvalid[0];
+      assign si_wready[0]    = s0_wready_i;
+      assign s0_wdata_o      = so_wdata[0];
+      assign s0_wstrb_o      = so_wstrb[0];
+      assign si_bvalid[0]    = s0_bvalid_i;
+      assign s0_bready_o     = so_bready[0];
+
+      assign m3_awready_o      = 1'b0;
+      assign m3_wready_o       = 1'b0;
+      assign m3_bvalid_o       = 1'b0;
+      assign m3_bresp_o        = AXI_RESP_OKAY;
+      assign snoop_inv_valid_o = 1'b0;
+      assign snoop_inv_pa_o    = 64'd0;
+      assign ext_dma_beats_o   = 64'd0;
+      assign ext_dma_snoops_o  = 64'd0;
+
+      /* verilator lint_off UNUSEDSIGNAL */
+      wire unused_m3_off_w = &{1'b0, m3_awvalid_i, m3_awaddr_i, m3_awlen_i, m3_awsize_i, m3_awburst_i,
+                               m3_wvalid_i, m3_wdata_i, m3_wstrb_i, m3_wlast_i, m3_bready_i,
+                               snoop_inv_ready_i};
+      /* verilator lint_on UNUSEDSIGNAL */
+    end else begin : g_m3_on
+      // -----------------------------------------------------------------------
+      // M3 FSM (one outstanding burst; SLV0 is never shared mid-beat):
+      //   IDLE  -> accept AW only when the crossbar SLV0 write plane is idle
+      //   BEAT  -> single-beat AW + W into SLV0 (M3 owns SLV0 write plane)
+      //   BWAIT -> SLV0 B = beat committed; last beat of a 32B line -> SNOOP
+      //   SNOOP -> hold snoop_inv_valid_o + 32B PA until CPU accepts it
+      //   GAP   -> yield SLV0 to pending CPU writes between lines, then BEAT
+      //   BRSP  -> M3 B (only after the final snoop was accepted)
+      //   ERRW  -> illegal AW (not SLV0 / not 64b INCR / 4 KiB cross): sink W,
+      //            SLVERR / DECERR with ZERO SLV0 writes and ZERO snoops
+      // -----------------------------------------------------------------------
+      localparam logic [2:0] DMA_IDLE  = 3'd0;
+      localparam logic [2:0] DMA_GAP   = 3'd1;
+      localparam logic [2:0] DMA_BEAT  = 3'd2;
+      localparam logic [2:0] DMA_BWAIT = 3'd3;
+      localparam logic [2:0] DMA_SNOOP = 3'd4;
+      localparam logic [2:0] DMA_BRSP  = 3'd5;
+      localparam logic [2:0] DMA_ERRW  = 3'd6;
+`ifdef GOWIN_FPGA_FIT
+      localparam int unsigned DMA_PMU_W = 32;
+`else
+      localparam int unsigned DMA_PMU_W = 64;
+`endif
+
+      logic [2:0]   dma_st_q;
+      logic [60:0]  dma_adr_q;       // current beat PA[63:3]
+      logic [7:0]   dma_left_q;      // beats remaining AFTER the current one
+      logic         dma_fin_q;       // final beat committed -> BRSP after snoop
+      logic         dma_aw_done_q, dma_w_done_q;
+      logic [1:0]   dma_resp_q;
+      logic [58:0]  dma_snp_line_q;  // PA[63:5] of the line being snooped
+      logic         xb_aw_pend_q, xb_w_pend_q;
+      logic [DMA_PMU_W-1:0] dma_beats_q, dma_snoops_q;
+
+      wire xb_busy_c   = xb_aw_pend_q || xb_w_pend_q || so_awvalid[0] || so_wvalid[0];
+      wire dma_own_c   = (dma_st_q == DMA_BEAT) || (dma_st_q == DMA_BWAIT);
+      wire m3_in_s0_c  = (m3_awaddr_i[63:32] == 32'd0) && (m3_awaddr_i[31:30] == 2'b01);
+      wire m3_aw_ok_c  = m3_in_s0_c && (m3_awsize_i == 3'd3) && (m3_awburst_i == AXI_BURST_INCR) &&
+                         (({1'b0, m3_awaddr_i[11:3]} + {2'd0, m3_awlen_i}) < 10'd512);
+      wire m3_aw_hs_c  = m3_awvalid_i && m3_awready_o;
+      wire dma_aw_hs_c = (dma_st_q == DMA_BEAT) && !dma_aw_done_q && s0_awready_i;
+      wire dma_w_hs_c  = (dma_st_q == DMA_BEAT) && !dma_w_done_q && m3_wvalid_i && s0_wready_i;
+      wire dma_b_hs_c  = (dma_st_q == DMA_BWAIT) && s0_bvalid_i;
+      wire dma_line_end_c = (dma_adr_q[1:0] == 2'b11) || (dma_left_q == 8'd0);
+
+      // SLV0 write plane mux (pure passthrough whenever M3 does not own it)
+      assign s0_awvalid_o  = dma_own_c ? ((dma_st_q == DMA_BEAT) && !dma_aw_done_q) : so_awvalid[0];
+      assign s0_awaddr_o   = dma_own_c ? {dma_adr_q[26:0], 3'b000}                  : so_awaddr[0][29:0];
+      assign s0_awid_o     = dma_own_c ? 2'd3                                       : so_awid[0][1:0];
+      assign s0_wvalid_o   = dma_own_c ? ((dma_st_q == DMA_BEAT) && !dma_w_done_q && m3_wvalid_i)
+                                       : so_wvalid[0];
+      assign s0_wdata_o    = dma_own_c ? m3_wdata_i : so_wdata[0];
+      assign s0_wstrb_o    = dma_own_c ? m3_wstrb_i : so_wstrb[0];
+      assign s0_bready_o   = dma_own_c ? (dma_st_q == DMA_BWAIT) : so_bready[0];
+      assign si_awready[0] = !dma_own_c && s0_awready_i;
+      assign si_wready[0]  = !dma_own_c && s0_wready_i;
+      assign si_bvalid[0]  = !dma_own_c && s0_bvalid_i;
+
+      assign m3_awready_o  = (dma_st_q == DMA_IDLE) && !xb_busy_c;
+      assign m3_wready_o   = ((dma_st_q == DMA_BEAT) && !dma_w_done_q && s0_wready_i) ||
+                             (dma_st_q == DMA_ERRW);
+      assign m3_bvalid_o   = (dma_st_q == DMA_BRSP);
+      assign m3_bresp_o    = dma_resp_q;
+
+      assign snoop_inv_valid_o = (dma_st_q == DMA_SNOOP);
+      assign snoop_inv_pa_o    = {dma_snp_line_q, 5'b00000};
+      assign ext_dma_beats_o   = 64'(dma_beats_q);
+      assign ext_dma_snoops_o  = 64'(dma_snoops_q);
+
+      always_ff @(posedge clk_i) begin : ff_m3_dma
+        if (rst_i) begin
+          dma_st_q       <= DMA_IDLE;
+          dma_adr_q      <= 61'd0;
+          dma_left_q     <= 8'd0;
+          dma_fin_q      <= 1'b0;
+          dma_aw_done_q  <= 1'b0;
+          dma_w_done_q   <= 1'b0;
+          dma_resp_q     <= AXI_RESP_OKAY;
+          dma_snp_line_q <= 59'd0;
+          xb_aw_pend_q   <= 1'b0;
+          xb_w_pend_q    <= 1'b0;
+          dma_beats_q    <= '0;
+          dma_snoops_q   <= '0;
+        end else begin
+          // Crossbar-owned SLV0 write tracking (AW/W may complete in either order)
+          if (!dma_own_c) begin
+            if (s0_bvalid_i && so_bready[0]) begin
+              xb_aw_pend_q <= 1'b0;
+              xb_w_pend_q  <= 1'b0;
+            end else begin
+              if (so_awvalid[0] && s0_awready_i) xb_aw_pend_q <= 1'b1;
+              if (so_wvalid[0]  && s0_wready_i)  xb_w_pend_q  <= 1'b1;
+            end
+          end
+
+          unique case (dma_st_q)
+            DMA_IDLE: begin
+              if (m3_aw_hs_c) begin
+                dma_adr_q     <= m3_awaddr_i[63:3];
+                dma_left_q    <= m3_awlen_i;
+                dma_fin_q     <= 1'b0;
+                dma_aw_done_q <= 1'b0;
+                dma_w_done_q  <= 1'b0;
+                if (m3_aw_ok_c) begin
+                  dma_resp_q <= AXI_RESP_OKAY;
+                  dma_st_q   <= DMA_BEAT;
+                end else begin
+                  dma_resp_q <= m3_in_s0_c ? AXI_RESP_SLVERR : AXI_RESP_DECERR;
+                  dma_st_q   <= DMA_ERRW;
+                end
+              end
+            end
+
+            DMA_GAP: begin
+              if (!xb_busy_c) dma_st_q <= DMA_BEAT;
+            end
+
+            DMA_BEAT: begin
+              if ((dma_aw_done_q || dma_aw_hs_c) && (dma_w_done_q || dma_w_hs_c)) begin
+                dma_aw_done_q <= 1'b0;
+                dma_w_done_q  <= 1'b0;
+                dma_st_q      <= DMA_BWAIT;
+              end else begin
+                if (dma_aw_hs_c) dma_aw_done_q <= 1'b1;
+                if (dma_w_hs_c)  dma_w_done_q  <= 1'b1;
+              end
+            end
+
+            DMA_BWAIT: begin
+              if (dma_b_hs_c) begin
+                dma_beats_q <= dma_beats_q + 1'b1;
+                if ((s0_bresp_i != AXI_RESP_OKAY) && (dma_resp_q == AXI_RESP_OKAY)) dma_resp_q <= s0_bresp_i;
+                if (dma_line_end_c) begin
+                  dma_snp_line_q <= dma_adr_q[60:2];
+                  dma_st_q       <= DMA_SNOOP;
+                end else begin
+                  dma_st_q       <= DMA_BEAT;
+                end
+                if (dma_left_q == 8'd0) begin
+                  dma_fin_q  <= 1'b1;
+                end else begin
+                  dma_left_q <= dma_left_q - 8'd1;
+                  dma_adr_q  <= dma_adr_q + 61'd1;
+                end
+              end
+            end
+
+            DMA_SNOOP: begin
+              if (snoop_inv_ready_i) begin
+                dma_snoops_q <= dma_snoops_q + 1'b1;
+                dma_st_q     <= dma_fin_q ? DMA_BRSP : DMA_GAP;
+              end
+            end
+
+            DMA_BRSP: begin
+              if (m3_bready_i) dma_st_q <= DMA_IDLE;
+            end
+
+            DMA_ERRW: begin
+              if (m3_wvalid_i) begin
+                if (dma_left_q == 8'd0) dma_st_q   <= DMA_BRSP;
+                else                    dma_left_q <= dma_left_q - 8'd1;
+              end
+            end
+
+            default: dma_st_q <= DMA_IDLE;
+          endcase
+        end
+      end
+
+      /* verilator lint_off UNUSEDSIGNAL */
+      wire unused_m3_on_w = &{1'b0, m3_wlast_i, m3_awaddr_i[2:0]};
+      /* verilator lint_on UNUSEDSIGNAL */
+    end
+  endgenerate
   assign si_bresp[0]     = s0_bresp_i;
   assign si_bid[0]       = {2'd0, s0_bid_i};
 

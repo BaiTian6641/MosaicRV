@@ -190,7 +190,8 @@ module tang_console_138k_v4_gowin_top #(
       .BTN_SOFTRST_CYC   (CLK_HZ * 2),
       .WS2812_RST_CYC    (((CLK_HZ / 1_000) * 300) / 1_000),
       .LCD_SPI_HALF_DIV  (LCD_SPI_HALF_DIV),
-      .USB_RST_CYCLES    (120)
+      .USB_RST_CYCLES    (120),
+      .EXT_DMA_EN        (1'b0)   // v5.6: no external DMA master pinned out on the board
   ) u_soc (
       .sys_clk         (clk_sys_pll_w),
       .btn_a_n         (btn_a_n),
@@ -210,6 +211,22 @@ module tang_console_138k_v4_gowin_top #(
       .flash_cs_n      (flash_cs_n),
       .flash_mosi      (flash_mosi),
       .flash_miso      (flash_miso),
+      // v5.6 M3 External Write-DMA: tied idle on the Tang Console 138K board
+      .ext_dma_awvalid_i    (1'b0),
+      .ext_dma_awready_o    (),
+      .ext_dma_awaddr_i     (64'd0),
+      .ext_dma_awlen_i      (8'd0),
+      .ext_dma_awsize_i     (3'd3),
+      .ext_dma_awburst_i    (2'b01),
+      .ext_dma_wvalid_i     (1'b0),
+      .ext_dma_wready_o     (),
+      .ext_dma_wdata_i      (64'd0),
+      .ext_dma_wstrb_i      (8'd0),
+      .ext_dma_wlast_i      (1'b0),
+      .ext_dma_bvalid_o     (),
+      .ext_dma_bready_i     (1'b1),
+      .ext_dma_bresp_o      (),
+      .ext_dma_snoop_invs_o (),
       .pll_usb_clk_48m (clk_usb_48m_w),
       .pll_ext_rst     (!pll_lock_sync_q[1]),
       .ddr_ref_clk_i   (sys_clk),

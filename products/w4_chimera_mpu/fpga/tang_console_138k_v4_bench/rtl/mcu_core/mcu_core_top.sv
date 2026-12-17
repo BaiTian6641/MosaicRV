@@ -104,6 +104,14 @@ module mcu_core_top #(
     output logic [63:0]  l0_pmu_scrubs_o,
     output logic         l0_scrub_busy_o,
 
+    // v5.6 External Write-DMA Snoop-Invalidate (valid/ready; SoC hub holds
+    // valid + 32B-aligned PA until ready). Accepted snoops (`valid && ready`)
+    // clear the exact L1D line AND the matching 64B Tile-L0 line/fill buffer.
+    input  logic         snoop_inv_valid_i = 1'b0,
+    input  logic [63:0]  snoop_inv_pa_i    = 64'd0,
+    output logic         snoop_inv_ready_o,
+    output logic [63:0]  snoop_pmu_invs_o,
+
     // Dedicated Port-A True Dual-Port Stage-0 BRAM I-Fetch (16 KiB window)
     output logic         bram_if_en_o,
     output logic [31:0]  bram_if_adr_o,
@@ -1411,6 +1419,16 @@ module mcu_core_top #(
       .md_res_data_o      (md_res_data_w)
   );
 
+  // v5.6 External Write-DMA Snoop handshake (see u_l1d_cache below)
+  logic l1d_snp_ready_w;
+  logic snp_acc_c;
+
+  // v5.6 CPU Store Write-Tap from u_lsu_1p5 (consumer: UOC retention filter)
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic        lsu_st_tap0_v_w, lsu_st_tap1_v_w;
+  logic [63:3] lsu_st_tap0_pa_w, lsu_st_tap1_pa_w;
+  /* verilator lint_on UNUSEDSIGNAL */
+
   mcu_lsu_1p5 #(.RESET_PC(RESET_PC)) u_lsu_1p5 (
       .clk_i                   (clk_i),
       .rst_i                   (rst_i),
@@ -1446,6 +1464,12 @@ module mcu_core_top #(
       .l0_pmu_invs_o           (l0_pmu_invs_o),
       .l0_pmu_scrubs_o         (l0_pmu_scrubs_o),
       .l0_scrub_busy_o         (l0_scrub_busy_o),
+      .snoop_inv_i             (snp_acc_c),
+      .snoop_inv_pa_i          (snoop_inv_pa_i),
+      .st_tap0_v_o             (lsu_st_tap0_v_w),
+      .st_tap0_pa_o            (lsu_st_tap0_pa_w),
+      .st_tap1_v_o             (lsu_st_tap1_v_w),
+      .st_tap1_pa_o            (lsu_st_tap1_pa_w),
       .in_npipe_i              (in_pipe_c),
       .np_enter_i              (np_enter_c),
       .np_flush_mem_i          (np_flush_all_c),
@@ -1638,10 +1662,30 @@ module mcu_core_top #(
       .m_bvalid_i           (dmem_bvalid_i),
       .m_bready_o           (dmem_bready_o),
       .m_bresp_i            (dmem_bresp_i),
+      .snoop_inv_valid_i    (snoop_inv_valid_i),
+      .snoop_inv_pa_i       (snoop_inv_pa_i),
+      .snoop_inv_ready_o    (l1d_snp_ready_w),
       .l1d_pmu_hits_o       (l1d_pmu_hits_o),
       .l1d_pmu_misses_o     (l1d_pmu_misses_o),
       .mbist_dout_o         (l1d_mbist_dout_w)
   );
+
+  // v5.6 Snoop accept = L1D exact tag clear done (0-wait when L1D_CACHE_EN=0);
+  // the SAME cycle pulses Tile-L0 `inv_snoop_i` + fill-buffer squash in u_lsu_1p5.
+  assign snoop_inv_ready_o = l1d_snp_ready_w;
+  assign snp_acc_c         = snoop_inv_valid_i && l1d_snp_ready_w;
+
+`ifdef GOWIN_FPGA_FIT
+  logic [31:0] snp_pmu_q;
+  assign snoop_pmu_invs_o = {32'd0, snp_pmu_q};
+`else
+  logic [63:0] snp_pmu_q;
+  assign snoop_pmu_invs_o = snp_pmu_q;
+`endif
+  always_ff @(posedge clk_i) begin : ff_snoop_pmu
+    if (rst_i)          snp_pmu_q <= '0;
+    else if (snp_acc_c) snp_pmu_q <= snp_pmu_q + 1'b1;
+  end
 
   // v5.5 Micro-MMU (Unmodified Canonical mosaic_tlb + mosaic_ptw + mosaic_pmp + Micro-ITLB/DTLB)
   mcu_mmu_wrap #(

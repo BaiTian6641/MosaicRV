@@ -78,6 +78,19 @@ module mcu_lsu_1p5 #(
     output logic [63:0]                 l0_pmu_scrubs_o,
     output logic                        l0_scrub_busy_o,
 
+    // v5.6 External Write-DMA Snoop-Invalidate pulse (1 cycle per accepted
+    // 32B-line snoop; already ordered behind the L1D tag clear by mcu_core_top)
+    input  logic                        snoop_inv_i        = 1'b0,
+    input  logic [63:0]                 snoop_inv_pa_i     = 64'd0,
+
+    // v5.6 CPU Store Write-Tap (UOC retention filter in mcu_chimera_fe):
+    //   tap0 = every posted STB enqueue/coalesce (PA form the STB drains with)
+    //   tap1 = every non-posted NPIPE/1.0-LSU/AMO/VMEM AW (STB drains excluded)
+    output logic                        st_tap0_v_o,
+    output logic [63:3]                 st_tap0_pa_o,
+    output logic                        st_tap1_v_o,
+    output logic [63:3]                 st_tap1_pa_o,
+
     // NPIPE Stages 5 & 6 (MEM / WB — serves BOTH Native & Pipelined Guest + EX-Launched L0!)
     input  logic                        in_npipe_i,
     input  logic                        np_enter_i,
@@ -732,6 +745,22 @@ module mcu_lsu_1p5 #(
                        l0_en_i && !mem_dtcm_blk_c &&
                        np_mem_ar_sent_q && dmem_rvalid_i && !dmem_r_err_c && dmem_fill256_valid_i;
 
+  // v5.6 Write-DMA Snoop vs. L0 Fill-Buffer Race Guard:
+  //   * `l0_snp_c`        : accepted snoop pulse inside the SLV0 (`0x4000_0000+`) window
+  //   * poison            : ANY snoop while this NPIPE read is in flight (AR accepted, R
+  //                         not yet returned) poisons its 32B sector capture (data may
+  //                         pre-date the DMA commit -> never enters the fill buffer)
+  //   * `l0_fill_cap_ok_c`: same-cycle snoop OR poisoned read -> no capture (payload FFs
+  //                         and `l0_fill_pend_q` keep their previous, consistent value)
+  //   * pending fill whose `l0_fill_pa24_q` matches the snoop line is squashed
+  //     (guard `snp_kill_c`); same-cycle fill-vs-snoop install is refused inside
+  //     canonical `mosaic_tile_l0` (`inv_any_fill_c`).
+  //   All state lives in `mcu_l0_snoop_fill_guard` (formally proven in
+  //   verify/formal_v56_snoop/ together with canonical `mosaic_tile_l0`).
+  logic l0_fill_cap_ok_c;
+  wire  l0_snp_c           = snoop_inv_i && is_ddr3_addr(snoop_inv_pa_i);
+  wire  l0_rd_ar_hs_c      = dmem_arvalid_o && dmem_arready_i;
+
 `ifdef GOWIN_FPGA_FIT
   // GW5AST-138B FPGA-Fit: keep 32B L0 sector fills live, bypass pending fill-buffer forwarding (-256b mux + 2x 32b PMUs!)
   wire mem_l0_fill_hit_c = 1'b0;
@@ -764,6 +793,25 @@ module mcu_lsu_1p5 #(
                              !mem_q.l0_probed && !np_mem_miss_q && !np_mem_ar_sent_q;
   wire l0_fill_fire_c     = l0_fill_pend_q && l0_fill_dom_ok_c && l0_en_i && !l0_inv_all_c && !stb_b_err_now_c &&
                             !l0_upd_v_c && !ex_l0_block_fill_c && !mem_l0_block_fill_c;
+
+  // v5.6 Snoop-vs-Fill-Buffer guard (owns l0_fill_pend_q / l0_fill_pa24_q state)
+  mcu_l0_snoop_fill_guard u_l0_snoop_guard (
+      .clk_i        (clk_i),
+      .rst_i        (rst_i),
+      .kill_all_i   (l0_inv_all_c || !l0_en_i),
+      .cap_i        (l0_fill_cap_c),
+      .cap_line_i   (np_eff_pa0_c[29:6]),
+      .drop_i       (!l0_fill_dom_ok_c || (l0_upd_v_c && (l0_upd_pa_c[29:6] == l0_fill_pa24_q))),
+      .fire_i       (l0_fill_fire_c),
+      .snoop_i      (l0_snp_c),
+      .snoop_line_i (snoop_inv_pa_i[29:6]),
+      .rd_out_i     (np_mem_ar_sent_q),
+      .rd_ar_hs_i   (l0_rd_ar_hs_c),
+      .rd_rvalid_i  (dmem_rvalid_i),
+      .cap_ok_o     (l0_fill_cap_ok_c),
+      .pend_o       (l0_fill_pend_q),
+      .line_o       (l0_fill_pa24_q)
+  );
   wire [63:0] l0_mux_pa_c = mem_l0_fb_probe_c ? {34'd1, np_eff_pa0_c[29:0]} : ex_l0_req_pa_i;
   wire [1:0]  l0_mux_sz_c = mem_l0_fb_probe_c ? mem_q.mem_size[1:0]         : ex_l0_req_sz_i;
 
@@ -887,8 +935,8 @@ module mcu_lsu_1p5 #(
       .upd_store_wstrb_i     (l0_upd_sel_c),
       .inv_amo_i             (1'b0),
       .inv_amo_pa_i          (64'd0),
-      .inv_snoop_i           (1'b0),
-      .inv_snoop_pa_i        (64'd0),
+      .inv_snoop_i           (l0_snp_c),
+      .inv_snoop_pa_i        (snoop_inv_pa_i),
       .inv_cmo_i             (1'b0),
       .inv_cmo_pa_i          (64'd0),
       .inv_l1_evict_i        (1'b0),
@@ -1443,6 +1491,13 @@ module mcu_lsu_1p5 #(
   wire [7:0]  stb_enq_sel_c = np_mem_post_st_c ? mem_st_m16_c[7:0]     : dmem_sel_q;
   wire        stb_pop_c     = stb_wr_active_q && stb_aw_sent_q && stb_w_sent_q && dmem_bvalid_i;
 
+  // v5.6 CPU Store Write-Tap (Tile-L0 incl. DTCM ways is strictly write-through:
+  // every store is either a posted STB enqueue/coalesce or a non-posted AW)
+  assign st_tap0_v_o  = stb_fire_c;
+  assign st_tap0_pa_o = {34'd1, stb_enq_adr_c};
+  assign st_tap1_v_o  = dmem_awvalid_o && !stb_wr_active_q;
+  assign st_tap1_pa_o = dmem_awaddr_o[63:3];
+
   wire        lsu_rd_need_c = !in_npipe_i && !g_rd_active_q && !ptw_ar_sent_q && !ptw_rd_valid_i &&
                               (g_st_q != G_AR) && (g_st_q != G_R) &&
                               stb_empty_w && !stb_wr_active_q && lsu_xl_done_c && (
@@ -1563,9 +1618,8 @@ module mcu_lsu_1p5 #(
 
   // Resetless 288-bit L0 fill payload FFs (qualified by l0_fill_pend_q -> cuts rst_i/inv fanout!)
   always_ff @(posedge clk_i) begin : ff_l0_fill_payload
-    if (l0_fill_cap_c) begin
+    if (l0_fill_cap_ok_c) begin
       l0_fill_dom_q    <= l0_domain_id_i;
-      l0_fill_pa24_q   <= np_eff_pa0_c[29:6];
       l0_fill_sm_q     <= np_eff_pa0_c[5] ? 4'b1100 : 4'b0011;
       l0_fill_dat256_q <= dmem_fill256_data_i;
     end
@@ -1804,7 +1858,6 @@ module mcu_lsu_1p5 #(
       wb_p1_guest_extra_ret_q <= 2'd0;
 `endif
 
-      l0_fill_pend_q     <= 1'b0;
 
       l0_upd_1p0_v_q     <= 1'b0;
 `ifndef GOWIN_FPGA_FIT
@@ -1929,18 +1982,7 @@ module mcu_lsu_1p5 #(
 `endif
       end
 
-      // ---- Registered 1-Cycle L0 Sector Fill Pipeline (Coherent with Store Update, Domain & Flush) ----
-      if (l0_inv_all_c || !l0_en_i) begin
-        l0_fill_pend_q <= 1'b0;
-      end else if (l0_fill_cap_c) begin
-        l0_fill_pend_q <= 1'b1;
-      end else if (l0_fill_pend_q) begin
-        if (!l0_fill_dom_ok_c || (l0_upd_v_c && (l0_upd_pa_c[29:6] == l0_fill_pa24_q))) begin
-          l0_fill_pend_q <= 1'b0;
-        end else if (l0_fill_fire_c) begin
-          l0_fill_pend_q <= 1'b0;
-        end
-      end
+      // ---- Registered 1-Cycle L0 Sector Fill Pipeline: see u_l0_snoop_guard (v5.6) ----
 
       // ---- Registered 1.0-LSU Store Update into L0 (severs vmem_idx_q -> L0 path!) ----
       if (dmem_post_stb_c || (lsu_wr_b_done_c && ((lsu_st_q == LSU_DMEM_WB) || (lsu_st_q == LSU_AMO_WR)) && is_ddr3_addr(lsu_eff_pa_c))) begin
@@ -2960,6 +3002,77 @@ module mcu_lsu_1p5 #(
   /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule : mcu_lsu_1p5
+
+// ============================================================================
+// mcu_l0_snoop_fill_guard -- v5.6 External Write-DMA Snoop vs. Tile-L0 32B
+// Sector Fill-Buffer Race Guard (1 pending sector fill, 24-bit PA[29:6] line).
+//   * `cap_ok_o`  : raw capture `cap_i` is accepted ONLY if no snoop is accepted
+//                   this cycle AND no snoop was accepted while the read was in
+//                   flight (`poison_q`). Rejected captures leave `pend_o`,
+//                   `line_o` (and the caller's payload FFs) untouched.
+//   * `snp_kill_c`: snoop line == pending line -> pending fill squashed.
+//   * `pend_o`    : cleared on `kill_all_i`, `drop_i`, `snp_kill_c`, `fire_i`.
+// Strictly ISA-Agnostic (`R01 == 0`), 0 latches, Verilator `-Wall` clean.
+// ============================================================================
+module mcu_l0_snoop_fill_guard (
+    input  logic        clk_i,
+    input  logic        rst_i,
+    input  logic        kill_all_i,
+    input  logic        cap_i,
+    input  logic [23:0] cap_line_i,
+    input  logic        drop_i,
+    input  logic        fire_i,
+    input  logic        snoop_i,
+    input  logic [23:0] snoop_line_i,
+    input  logic        rd_out_i,
+    input  logic        rd_ar_hs_i,
+    input  logic        rd_rvalid_i,
+    output logic        cap_ok_o,
+    output logic        pend_o,
+    output logic [23:0] line_o
+);
+  logic        pend_q, poison_q;
+  logic [23:0] line_q;
+  logic        snp_kill_c;
+
+`ifdef FORMAL_V56_MUT_L0_NO_GUARD
+  assign cap_ok_o   = cap_i;
+  assign snp_kill_c = 1'b0;
+`else
+  assign cap_ok_o   = cap_i && !snoop_i && !poison_q;
+  assign snp_kill_c = snoop_i && (snoop_line_i == line_q);
+`endif
+  assign pend_o     = pend_q;
+  assign line_o     = line_q;
+
+  // Resetless line tag (qualified by pend_q -> no reset fanout)
+  always_ff @(posedge clk_i) begin : ff_guard_line
+    if (cap_ok_o) line_q <= cap_line_i;
+  end
+
+  always_ff @(posedge clk_i) begin : ff_guard_ctrl
+    if (rst_i) begin
+      pend_q   <= 1'b0;
+      poison_q <= 1'b0;
+    end else begin
+      if (kill_all_i) begin
+        pend_q <= 1'b0;
+      end else if (cap_ok_o) begin
+        pend_q <= 1'b1;
+      end else if (pend_q && (drop_i || snp_kill_c || fire_i)) begin
+        pend_q <= 1'b0;
+      end
+
+      if (rd_out_i && rd_rvalid_i) begin
+        poison_q <= 1'b0;
+      end else if (snoop_i && (rd_out_i || rd_ar_hs_i)) begin
+        poison_q <= 1'b1;
+      end else if (!rd_out_i && !rd_ar_hs_i) begin
+        poison_q <= 1'b0;
+      end
+    end
+  end
+endmodule : mcu_l0_snoop_fill_guard
 
 `default_nettype wire
 `endif // MCU_LSU_1P5_SV_

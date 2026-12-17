@@ -58,7 +58,8 @@ module tang_console_138k_soc_top #(
     parameter int unsigned BTN_SOFTRST_CYC   = 20_000_000,
     parameter int unsigned WS2812_RST_CYC    = 3000,
     parameter int unsigned LCD_SPI_HALF_DIV  = 1,
-    parameter int unsigned USB_RST_CYCLES    = 120
+    parameter int unsigned USB_RST_CYCLES    = 120,
+    parameter bit          EXT_DMA_EN        = 1'b1  // v5.6 M3 External Write-DMA + HW snoop coherence
 ) (
     input  logic        sys_clk,
 
@@ -83,8 +84,26 @@ module tang_console_138k_soc_top #(
     output logic        flash_sck,
     output logic        flash_cs_n,
     output logic        flash_mosi,
-    input  logic        flash_miso
+    input  logic        flash_miso,
 
+    // v5.6 External Write-DMA AXI4 Master (M3 -> SLV0 Main SRAM / L2 only;
+    // 64-bit INCR bursts; B returned only after HW snoop-invalidate of every
+    // written 32B line in CPU L1D + Tile-L0). Defaults = idle.
+    input  logic        ext_dma_awvalid_i = 1'b0,
+    output logic        ext_dma_awready_o,
+    input  logic [63:0] ext_dma_awaddr_i  = 64'd0,
+    input  logic [7:0]  ext_dma_awlen_i   = 8'd0,
+    input  logic [2:0]  ext_dma_awsize_i  = 3'd3,
+    input  logic [1:0]  ext_dma_awburst_i = 2'b01,
+    input  logic        ext_dma_wvalid_i  = 1'b0,
+    output logic        ext_dma_wready_o,
+    input  logic [63:0] ext_dma_wdata_i   = 64'd0,
+    input  logic [7:0]  ext_dma_wstrb_i   = 8'd0,
+    input  logic        ext_dma_wlast_i   = 1'b0,
+    output logic        ext_dma_bvalid_o,
+    input  logic        ext_dma_bready_i  = 1'b1,
+    output logic [1:0]  ext_dma_bresp_o,
+    output logic [63:0] ext_dma_snoop_invs_o
 `ifdef TANG_DUAL_CS_PSRAM
     ,
     output logic        psram_cs_n
@@ -249,6 +268,13 @@ module tang_console_138k_soc_top #(
   logic [63:0] l1d_pmu_hits_w, l1d_pmu_misses_w;
   logic [63:0] mmu_pmu_hits_w, mmu_pmu_misses_w, mmu_pmu_walks_w, mmu_pmu_faults_w;
 
+  // v5.6 Hub -> CPU External Write-DMA Snoop-Invalidate (valid/ready)
+  logic        snoop_inv_valid_w, snoop_inv_ready_w;
+  logic [63:0] snoop_inv_pa_w;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [63:0] ext_dma_beats_w, ext_dma_snoops_w;
+  /* verilator lint_on UNUSEDSIGNAL */
+
   mcu_core_top #(
       .RESET_PC          (64'h0000_0000_8000_0000),
       .NANO_UOC_ENTRIES  (NANO_UOC_ENTRIES),
@@ -309,6 +335,10 @@ module tang_console_138k_soc_top #(
       .l0_pmu_invs_o        (l0_pmu_flash_invs_w),
       .l0_pmu_scrubs_o      (l0_pmu_scrubs_w),
       .l0_scrub_busy_o      (l0_scrub_busy_w),
+      .snoop_inv_valid_i    (snoop_inv_valid_w),
+      .snoop_inv_pa_i       (snoop_inv_pa_w),
+      .snoop_inv_ready_o    (snoop_inv_ready_w),
+      .snoop_pmu_invs_o     (ext_dma_snoop_invs_o),
       .bram_if_en_o         (cpu_bram_if_en),
       .bram_if_adr_o        (cpu_bram_if_adr),
       .bram_if_dat_i        (cpu_bram_if_dat),
@@ -405,7 +435,8 @@ module tang_console_138k_soc_top #(
       .PIPE_SLAVE     (1'b1),
 `endif
       .AGING_MAX      (16),
-      .TIMEOUT_CYCLES (262144)
+      .TIMEOUT_CYCLES (262144),
+      .EXT_DMA_EN     (EXT_DMA_EN)
   ) u_axi_hub (
       .clk_i              (sys_clk),
       .rst_i              (soc_rst_q),
@@ -449,6 +480,25 @@ module tang_console_138k_soc_top #(
       .m2_rdata_o         (m2_rdata),
       .m2_rresp_o         (m2_rresp),
       .m2_rlast_o         (m2_rlast),
+      .m3_awvalid_i       (ext_dma_awvalid_i),
+      .m3_awready_o       (ext_dma_awready_o),
+      .m3_awaddr_i        (ext_dma_awaddr_i),
+      .m3_awlen_i         (ext_dma_awlen_i),
+      .m3_awsize_i        (ext_dma_awsize_i),
+      .m3_awburst_i       (ext_dma_awburst_i),
+      .m3_wvalid_i        (ext_dma_wvalid_i),
+      .m3_wready_o        (ext_dma_wready_o),
+      .m3_wdata_i         (ext_dma_wdata_i),
+      .m3_wstrb_i         (ext_dma_wstrb_i),
+      .m3_wlast_i         (ext_dma_wlast_i),
+      .m3_bvalid_o        (ext_dma_bvalid_o),
+      .m3_bready_i        (ext_dma_bready_i),
+      .m3_bresp_o         (ext_dma_bresp_o),
+      .snoop_inv_valid_o  (snoop_inv_valid_w),
+      .snoop_inv_pa_o     (snoop_inv_pa_w),
+      .snoop_inv_ready_i  (snoop_inv_ready_w),
+      .ext_dma_beats_o    (ext_dma_beats_w),
+      .ext_dma_snoops_o   (ext_dma_snoops_w),
       .s0_arvalid_o       (s0_arvalid),
       .s0_arready_i       (s0_arready),
       .s0_araddr_o        (s0_araddr),
