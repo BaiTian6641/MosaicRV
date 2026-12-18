@@ -1423,11 +1423,9 @@ module mcu_core_top #(
   logic l1d_snp_ready_w;
   logic snp_acc_c;
 
-  // v5.6 CPU Store Write-Tap from u_lsu_1p5 (consumer: UOC retention filter)
-  /* verilator lint_off UNUSEDSIGNAL */
+  // v5.6 CPU Store Write-Tap from u_lsu_1p5 (consumer: u_chimera_fe UOC retention filter)
   logic        lsu_st_tap0_v_w, lsu_st_tap1_v_w;
   logic [63:3] lsu_st_tap0_pa_w, lsu_st_tap1_pa_w;
-  /* verilator lint_on UNUSEDSIGNAL */
 
   mcu_lsu_1p5 #(.RESET_PC(RESET_PC)) u_lsu_1p5 (
       .clk_i                   (clk_i),
@@ -1985,6 +1983,15 @@ module mcu_core_top #(
       .chim_cfg_data_i       (chim_cfg_data_w),
       .chim_cstack_flush_i   (chim_cstack_flush_w),
       .chim_guest_flush_i    (chim_guest_flush_w),
+      // v5.6 UOC Context-Retention Filter: PA==VA guest fetch only (satp.MODE == Bare, no DTCM);
+      // every CPU store (posted STB enqueue + non-posted AW) and accepted DMA snoop is tapped.
+      .uoc_keep_allow_i      (!(MMU_EN && (satp_mode_w != 4'd0)) && !l0_dtcm_en_i),
+      .uoc_wr_tap0_v_i       (lsu_st_tap0_v_w),
+      .uoc_wr_tap0_pa_i      (lsu_st_tap0_pa_w),
+      .uoc_wr_tap1_v_i       (lsu_st_tap1_v_w),
+      .uoc_wr_tap1_pa_i      (lsu_st_tap1_pa_w),
+      .uoc_wr_tap2_v_i       (snp_acc_c),
+      .uoc_wr_tap2_pa_i      (snoop_inv_pa_i[63:5]),
       .host_csr_wr_en_i      (host_csr_wr_en_c),
       .host_csr_addr_i       (dec_ctl_q.csr_addr),
       .host_csr_wdata_i      (csr_wdata_w),

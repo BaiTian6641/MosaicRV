@@ -77,8 +77,10 @@ module mcu_bsram_uoc #(
     input  logic [31:0] aux_patch_dat_i = 32'd0,
 
     // Fill/Learn-Time In-Place Super-Op Promotion & Dead-Flag Elimination Port (Opt 2)
-    input  logic        sup_wr_en_i     = 1'b0,
-    input  logic        sup_wr_clr_p2_i = 1'b0,
+    input  logic        sup_wr_en_i      = 1'b0,
+    input  logic        sup_wr_clr_p2_i  = 1'b0,
+    input  logic        sup_wr_b1_i      = 1'b0,
+    input  logic        sup_reclaim_rd_i = 1'b0,
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic [11:0] sup_wr_idx_i    = 12'd0,
     /* verilator lint_on UNUSEDSIGNAL */
@@ -89,7 +91,9 @@ module mcu_bsram_uoc #(
     input  logic [3:0]  sup_wr_msz_i    = 4'd0,
 
     // Registered lookup outputs
+    output logic        wr_way_o,
     output logic        rd_hit_o,
+    output logic        rd_learn_ok_o,
     output logic [11:0] rd_hit_idx_o,
     output logic        rd_hit_way_o,
     output logic [31:0] rd_ir_o,
@@ -136,16 +140,18 @@ module mcu_bsram_uoc #(
     else return 9'(idx >> 1);
   endfunction
 
-  function automatic logic [7:0] uoc_plru_idx(input logic [IDX_W-1:0] idx);
-    return 8'(idx);
+  function automatic logic [IDX_W-1:0] uoc_hi_fold(input logic [31:0] pc);
+    logic [IDX_W-1:0] f;
+    for (int b = 0; b < IDX_W; b = b + 1) f[IDX_W-1-b] = pc[IDX_W+1+b] ^ pc[2*IDX_W-b];
+    return f;
   endfunction
   /* verilator lint_on UNUSEDSIGNAL */
 
   logic [IDX_W-1:0] rd_idx_c, wr_idx_c;
   logic [TAG_W-1:0] rd_tag_c, wr_tag_c;
 
-  assign rd_idx_c = {rd_pc_i[IDX_W] ^ rd_pc_i[0], rd_pc_i[IDX_W-1:1]};
-  assign wr_idx_c = {wr_pc_i[IDX_W] ^ wr_pc_i[0], wr_pc_i[IDX_W-1:1]};
+  assign rd_idx_c = {rd_pc_i[IDX_W] ^ rd_pc_i[0], rd_pc_i[IDX_W-1:1]} ^ uoc_hi_fold(rd_pc_i[31:0]);
+  assign wr_idx_c = {wr_pc_i[IDX_W] ^ wr_pc_i[0], wr_pc_i[IDX_W-1:1]} ^ uoc_hi_fold(wr_pc_i[31:0]);
   assign rd_tag_c = {rd_pc_i[31 -: (TAG_W - 1)], rd_pc_i[0]};
   assign wr_tag_c = {wr_pc_i[31 -: (TAG_W - 1)], wr_pc_i[0]};
 
@@ -158,7 +164,7 @@ module mcu_bsram_uoc #(
   logic [IDX_W-1:0] rd_idx_q;
   logic [TAG_W-1:0] rd_tag_q;
 
-  logic [255:0]     plru_q;
+  logic [SETS-1:0]  plru_q;
   logic             miss_vic_v_q;
   logic [IDX_W-1:0] miss_vic_idx_q;
   logic             miss_vic_way_q;
@@ -174,7 +180,7 @@ module mcu_bsram_uoc #(
   logic [63:0]      wb_s2_d_q;
 
   // Incoming single-way write classification
-  logic             fill_ok_c, sup_ok_c, sup_clr_p2_c, patch_ok_c, pair_ok_c;
+  logic             fill_ok_c, sup_ok_c, sup_clr_p2_c, sup_b1_c, patch_ok_c, pair_ok_c;
   logic             wr_way_c;
   logic [IDX_W-1:0] pair_idx_c, sup_idx_c;
   logic [35:0]      b0_wdat_c, b1_wdat_c, b2_wdat_c, b3_wdat_c, b4_wdat_c;
@@ -183,19 +189,20 @@ module mcu_bsram_uoc #(
   assign fill_ok_c    = wr_en_i && !sram_sleep_en_i && !scrub_busy_q && !flush_i;
   assign sup_ok_c     = sup_wr_en_i && !sram_sleep_en_i && !fill_ok_c && !scrub_busy_q && !flush_i;
   assign sup_clr_p2_c = sup_ok_c && sup_wr_clr_p2_i;
+  assign sup_b1_c     = sup_ok_c && (sup_wr_clr_p2_i || sup_wr_b1_i);
   assign patch_ok_c   = aux_patch_en_i && !sram_sleep_en_i && !fill_ok_c && !sup_ok_c && !scrub_busy_q && !flush_i;
   assign pair_idx_c   = pair_wr_idx_i[IDX_W-1:0];
   assign sup_idx_c    = sup_wr_idx_i[IDX_W-1:0];
-  // Prioritize fill > sup > patch > pair; DFE (sup_ok_c && !sup_clr_p2_c) coalesces with same-idx/way pair_ok_c!
+  // Prioritize fill > sup > patch > pair; DFE/mark-tried (sup_ok_c && !sup_clr_p2_c) coalesces with same-idx/way pair_ok_c!
   assign pair_ok_c    = pair_wr_en_i && !sram_sleep_en_i && !fill_ok_c && !sup_clr_p2_c && !patch_ok_c && !scrub_busy_q && !flush_i &&
                         (!sup_ok_c || ((pair_idx_c == sup_idx_c) && (pair_wr_way_i == sup_wr_way_i)));
 
   assign wr_way_c     = (miss_vic_v_q && (wr_idx_c == miss_vic_idx_q))
-                      ? miss_vic_way_q : plru_q[uoc_plru_idx(wr_idx_c)];
+                      ? miss_vic_way_q : plru_q[wr_idx_c];
 
   assign b0_wdat_c    = fill_ok_c ? {wr_ir_i, wr_len_i} : {sup_wr_ir_i, sup_wr_len_i};
   assign b1_wdat_c    = fill_ok_c ? {wr_aux32_i, wr_msz_i}
-                      : sup_clr_p2_c ? {sup_wr_aux32_i, sup_wr_msz_i} : {aux_patch_dat_i, 4'd0};
+                      : sup_b1_c  ? {sup_wr_aux32_i, sup_wr_msz_i} : {aux_patch_dat_i, 4'd0};
   assign b2_wdat_c    = {gen_q, wr_tag_c, wr_is_mem_i, wr_sext64_i, wr_is_vec128_i};
   assign b3_wdat_c    = {pair_wr_ir_i, pair_wr_len_i};
   assign b4_wdat_c    = (fill_ok_c || sup_clr_p2_c) ? 36'd0 : {pair_wr_aux32_i, 1'b1, pair_wr_sext64_i, pair_wr_msz0_i, pair_wr_is_mem_i};
@@ -213,7 +220,7 @@ module mcu_bsram_uoc #(
                                  (fill_ok_c || sup_clr_p2_c || pair_ok_c), // b4
                                  pair_ok_c,                                // b3
                                  fill_ok_c,                                // b2
-                                 (fill_ok_c || sup_clr_p2_c || patch_ok_c),// b1
+                                 (fill_ok_c || sup_b1_c || patch_ok_c),    // b1
                                  (fill_ok_c || sup_ok_c)                   // b0
                                };
   wire        in_pair_only_c = pair_ok_c && !fill_ok_c && !sup_ok_c && !patch_ok_c;
@@ -416,7 +423,7 @@ module mcu_bsram_uoc #(
       way_rd_clash_q <= 2'b00;
       rd_idx_q       <= '0;
       rd_tag_q       <= '0;
-      plru_q         <= 256'd0;
+      plru_q         <= '0;
       miss_vic_v_q   <= 1'b0;
       miss_vic_idx_q <= '0;
       miss_vic_way_q <= 1'b0;
@@ -451,15 +458,15 @@ module mcu_bsram_uoc #(
         miss_vic_v_q <= 1'b0;
       end else begin
         if (fill_ok_c) begin
-          plru_q[uoc_plru_idx(wr_idx_c)] <= !wr_way_c;
-          miss_vic_v_q          <= 1'b0;
+          plru_q[wr_idx_c] <= !wr_way_c;
+          miss_vic_v_q     <= 1'b0;
         end else if (rd_valid_q) begin
           if (any_hit_c) begin
-            plru_q[uoc_plru_idx(rd_idx_q)] <= w0_hit_c ? 1'b1 : 1'b0;
+            plru_q[rd_idx_q] <= (sup_clr_p2_c && sup_reclaim_rd_i) ? (w0_hit_c ? 1'b0 : 1'b1) : (w0_hit_c ? 1'b1 : 1'b0);
           end else if (!(|way_rd_clash_q)) begin
             miss_vic_v_q   <= 1'b1;
             miss_vic_idx_q <= rd_idx_q;
-            miss_vic_way_q <= !w0_gen_ok_c ? 1'b0 : (!w1_gen_ok_c ? 1'b1 : plru_q[uoc_plru_idx(rd_idx_q)]);
+            miss_vic_way_q <= !w0_gen_ok_c ? 1'b0 : (!w1_gen_ok_c ? 1'b1 : plru_q[rd_idx_q]);
           end
         end
       end
@@ -498,6 +505,7 @@ module mcu_bsram_uoc #(
   assign rd_is_vec128_o = sel_fl_c[0];
   assign rd_aux64_o     = sext64_w ? {{32{aux32_w[31]}}, aux32_w} : {32'd0, aux32_w};
   assign rd_hit_o       = any_hit_c;
+  assign rd_learn_ok_o  = any_hit_c;
   assign rd_hit_idx_o   = 12'(rd_idx_q);
   assign rd_hit_way_o   = w1_hit_c;
 
@@ -509,6 +517,7 @@ module mcu_bsram_uoc #(
   assign rd_p2_aux64_o  = p2_sext64_w ? {{32{p2_aux32_w[31]}}, p2_aux32_w} : {32'd0, p2_aux32_w};
   assign rd_p2_msz0_o   = sel_b4_c[1];
   assign rd_p2_is_mem_o = sel_b4_c[0];
+  assign wr_way_o       = wr_way_c;
   assign scrub_busy_o   = scrub_busy_q;
 
 endmodule : mcu_bsram_uoc
